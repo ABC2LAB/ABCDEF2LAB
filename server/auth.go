@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -89,8 +90,10 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 			}
 		}
 	}
-	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) >= 32 {
-		return []byte(strings.TrimSpace(string(data))), nil
+	if data, err := os.ReadFile(path); err == nil {
+		if key, ok := jwtSigningKeyOf(data); ok {
+			return key, nil
+		}
 	}
 	key, err := randomToken(32)
 	if err != nil {
@@ -102,6 +105,20 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 	log.Printf(logT("[auth] 새 JWT 키를 %s 에 기록"), path)
 	return []byte(key), nil
 }
+
+// jwtSigningKeyOf는 jwt.key 파일 내용에서 서버가 서명에 쓰는 값을 꺼낸다(앞뒤 공백을 뺀 32바이트 이상). 서버의 두 읽기
+// (loadOrCreateJWTKey · readControlledReadAssemblyJWTKey)와 회차 밖 후보 모델의 보내기 전 검사 목록(protectCandidateJWTKey)이 같은
+// 값을 쓰게 한 곳에 둔다.
+func jwtSigningKeyOf(body []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < minJWTSigningKeyBytes {
+		return nil, false
+	}
+	return bytes.Clone(trimmed), true
+}
+
+// minJWTSigningKeyBytes는 jwt.key 서명 값의 하한이다(새로 만들 때 randomToken(32)).
+const minJWTSigningKeyBytes = 32
 
 // randomToken returns n characters drawn from keyChars with crypto/rand.
 func randomToken(n int) (string, error) {

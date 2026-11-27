@@ -37,7 +37,7 @@
 | `openrouter_api_key` | `llm_api_key` | 글 모양 | 회차 모델 결속(`bindFirstDiagnosisModel`) · 후보 모델 생성 — 외부 모델(OpenRouter)일 때만, 로컬 자리표시 값 `local-managed`는 뺌 | 꼭 지킴 |
 | `e2_rule_credential` | `rule_credential` | 글 모양 | E② 정책 적재(`loadE2HTTPRuntimeOptions`, E② 획득 전) | 4절 |
 | `e3_program_marker` | `e3_marker` | 표식 모양 | E② 실행의 표식 등록(`RegisterProgramMarker`) — 목록에 먼저 넣고, 못 넣으면 등록하지 않는다(등록이 안 되면 표식 요청도 안 나간다) | 32자 고정 |
-| `jwt_key` | `admin_api_token` | 글 모양 | 서버 생성 — 관리 API 토큰 서명 원본 `keys/jwt.key`(토큰 자체는 요청마다 지나가 미리 넣을 수 없다) | 꼭 지킴(읽기 하한 32바이트) |
+| `jwt_key` | `admin_api_token` | 글 모양 | 서버 생성 · 회차 밖 후보 모델 생성(서버 없이 만들어져 launch `key_dir`의 같은 파일을 서버와 같은 함수 `jwtSigningKeyOf`로 읽음 — 다른 작업이라 서버가 메모리에 든 값을 직접 받을 수는 없고, 키를 바꾸면 서비스를 다시 띄우는 전제. 못 읽으면 모델을 만들지 않음) — 관리 API 토큰 서명 원본 `keys/jwt.key`(토큰 자체는 요청마다 지나가 미리 넣을 수 없다) | 꼭 지킴(읽기 하한 32바이트) |
 | `e2_ca_key` | `e2_ca_private_key` | PEM 모양 | E② 정책 적재 | 꼭 지킴 |
 | `e2_journal_key` | `e2_journal_key` | 글 모양 | E② 정책 적재 — 정책 `audit_key`(Host 모드면 화면 사본 저널 키) | 꼭 지킴(32바이트 고정) |
 | `e2_remote_token` | `e2_authority_token` | 글 모양 | 평가 엔진 원격 E② 연결(`NewWithRemoteE2`) | 꼭 지킴(읽기 하한 32바이트) |

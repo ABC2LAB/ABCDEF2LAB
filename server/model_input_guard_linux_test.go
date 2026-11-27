@@ -360,9 +360,24 @@ func TestSelectedCandidateModelGuardStopsBeforeProviderPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := NewSelectedCandidateModel(t.Context(), s.m.pg.DB, profileID, FirstDiagnosisModelOptions{Mode: "local_only", LocalManifestPath: manifestPath, Budget: budget})
+	// 회차 밖 후보 모델은 서버 없이 만들어지므로 관리 API 토큰 서명 원본을 키 디렉터리에서 읽어 넣는다. 못 읽으면 만들지 않는다.
+	keyDir := t.TempDir()
+	if os.Chmod(keyDir, 0700) != nil {
+		t.Fatal("synthetic key directory unavailable")
+	}
+	if _, err := NewSelectedCandidateModel(t.Context(), s.m.pg.DB, profileID, FirstDiagnosisModelOptions{Mode: "local_only", LocalManifestPath: manifestPath, Budget: budget, KeyDir: keyDir}); !errors.Is(err, ErrCandidateModelUnavailable) {
+		t.Fatalf("jwt.key 없는 키 디렉터리 = %v", err)
+	}
+	jwtKey := strings.Repeat("9f", 32)
+	if os.WriteFile(filepath.Join(keyDir, jwtKeyFilename), []byte(jwtKey+"\n"), 0600) != nil {
+		t.Fatal("synthetic jwt key unavailable")
+	}
+	model, err := NewSelectedCandidateModel(t.Context(), s.m.pg.DB, profileID, FirstDiagnosisModelOptions{Mode: "local_only", LocalManifestPath: manifestPath, Budget: budget, KeyDir: keyDir})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if kind, found := budget.ModelInputGuard().Find([]byte(`{"k":"` + jwtKey + `"}`)); !found || kind != modelguard.KindAdminAPIToken {
+		t.Fatal("후보 모델 목록에 jwt.key가 없음")
 	}
 	// 로컬 모델 자리표시 키는 목록에 넣지 않는다.
 	if _, found := budget.ModelInputGuard().Find([]byte(`{"k":"` + LocalModelAPIKeyPlaceholder + `"}`)); found {
@@ -531,5 +546,38 @@ func TestSelectedCandidateModelGuardsOpenRouterKeyPostgres(t *testing.T) {
 				t.Fatalf("짧은 키 후보 모델: err=%v 목록=%v", err, found)
 			}
 		})
+	}
+}
+
+// 회차 밖 후보 목록의 jwt.key 값은 서버가 서명에 쓰는 값과 같다(같은 파일 · 같은 함수 jwtSigningKeyOf). 서명 값 모양이 아니면
+// 넣지 않고 오류다.
+func TestCandidateJWTKeyMatchesServerSigningKey(t *testing.T) {
+	keyDir, dataDir := t.TempDir(), t.TempDir()
+	if os.Chmod(keyDir, 0700) != nil {
+		t.Fatal("synthetic key directory unavailable")
+	}
+	path := filepath.Join(keyDir, jwtKeyFilename)
+	if os.WriteFile(path, []byte("  "+strings.Repeat("7c", 32)+"\n"), 0600) != nil {
+		t.Fatal("synthetic jwt key unavailable")
+	}
+	signing, err := loadOrCreateJWTKey(keyDir, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := modelguard.NewList()
+	if err := protectCandidateJWTKey(t.Context(), guard, keyDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := guard.Find([]byte(`{"t":"` + string(signing) + `"}`)); !found {
+		t.Fatal("후보 목록 값이 서버 서명 값과 다름")
+	}
+	if _, found := guard.Find([]byte(`{"t":"  ` + string(signing) + `\n"}`)); !found {
+		t.Fatal("시험 전제")
+	}
+	if os.WriteFile(path, []byte("short-signing-key\n"), 0600) != nil {
+		t.Fatal("synthetic jwt key unavailable")
+	}
+	if err := protectCandidateJWTKey(t.Context(), modelguard.NewList(), keyDir); err == nil {
+		t.Fatal("서명 값 모양이 아닌 jwt.key를 받음")
 	}
 }

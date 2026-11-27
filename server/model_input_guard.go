@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/internal/privateinput"
 	"github.com/Autumn-27/artex/modelguard"
 )
 
@@ -69,6 +71,27 @@ func protectModelInput(ctx context.Context, guard *modelguard.List, stage string
 		return errors.Join(ErrProtectedValueTooShort, err)
 	}
 	return err
+}
+
+// protectCandidateJWTKey는 회차 밖 후보 모델의 목록에 관리 API 토큰 서명 원본(keyDir/jwt.key)을 넣는다. 후보 모델은 서버 객체
+// 없이(다른 작업에서) 만들어져 서버 생성 때의 넣기를 지나지 않으므로, 서버와 같은 파일을 서버와 같은 함수(jwtSigningKeyOf)로 읽어
+// 서명 값과 같은 값을 넣는다(같은 출처 SourceJWTKey, 2026-11-27 최민준 확정). keyDir가 비면 넣지 않고, 있는데 못 읽거나 서명 값
+// 모양이 아니면 오류다.
+func protectCandidateJWTKey(ctx context.Context, guard *modelguard.List, keyDir string) error {
+	if keyDir == "" {
+		return nil
+	}
+	raw, err := privateinput.ReadFile(filepath.Join(keyDir, jwtKeyFilename), 4096)
+	defer clear(raw)
+	if err != nil {
+		return err
+	}
+	key, ok := jwtSigningKeyOf(raw)
+	defer clear(key)
+	if !ok {
+		return ErrProtectedValueTooShort
+	}
+	return protectModelInput(ctx, guard, "model_profile", modelguard.SourceJWTKey, false, key)
 }
 
 // protectRuleCredentials는 E② 정책 규칙의 자격 헤더 값과 파생 값을 넣는다. 결정 (나)(2026-11-27): 인증 토큰(Bearer 등) ·
