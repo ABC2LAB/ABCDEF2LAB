@@ -1,0 +1,99 @@
+# 모델 입력 보내기 전 검사 — 계약
+
+우리 제어 비밀 · E② 규칙 자격 헤더 · E③ 판정 표식은 모델 입력에 넣지 않는다(CLAUDE.md 절대 규칙 2). 이 계약은 그 규칙을 모델
+호출 직전에 프로그램이 한 번 더 지키는 경계다(2026-11-27 최민준 결정). 시험 계정 아이디 · 비밀번호와 대상이 발급한 세션 값은 모델
+입력에 넣어도 되는 값이라 이 검사 대상이 아니다.
+
+## 1. 동작
+
+- 회차 모델 호출을 보내기 직전(예약 전)에, 보낼 요청(`system` · `messages` · `tools`를 `encoding/json`으로 직렬화한 바이트)에
+  목록의 보호 값이 어느 모양으로든 들어 있는지 본다.
+- 들어 있으면 그 호출을 보내지 않는다(예약도 하지 않아 사용량 회계는 그대로 알고 있다). 회차 예산에 회차 멈춤이 걸려 있으면
+  회차를 멈춘다: 실행 상태 `cancelled` + `reason_code: model_input_protected_value`([실행 결과 상태 값](run-outcome-states.md)
+  §3.1, 준비 계획 중에 걸려도 같은 사유). 그 뒤 같은 예산의 모델 호출은 모두 거부한다.
+- 회차 밖 모델 호출(선택 후보 검증의 후보 분석 · 최종 판정)은 멈춤이 걸려 있지 않아 그 호출만 거부한다.
+- 모델 호출 기록(`llm_record`) 켜짐과 상관없이 돈다(공식 측정 · 파일럿처럼 기록을 끈 회차에서도).
+- 검사 함수는 `modelguard.List.Find` 하나다. ⑥-2c 기록 전 검사도 이 함수를 쓴다.
+
+## 2. 검사 자리
+
+모두 회차 예산의 `FirstDiagnosisModelBudget.reserve`(직렬화 바로 뒤) 한 곳을 지난다.
+
+| 호출자 | 쓰는 곳 |
+|---|---|
+| `firstDiagnosisModelProvider.Complete` | 첫 진단 서버의 Worker · Planner · Main, 목표 분해, 탐색 Worker, 대화 문맥 압축 |
+| `SelectedCandidateModel.Analyze` | 선택 후보 검증 — 후보 분석 |
+| `SelectedCandidateModel.Assess` | 선택 후보 검증 — 최종 판정 |
+
+모델 제공자를 만드는 자리(`newProfileProvider`)에는 두지 않는다. 공식 비교 O 회차는 제품 경로라 이 자리를 지난다
+(`docs/evaluation/official-run.md` §4.1: O는 제품 이미지로 돌고 `cmd/artex` 엔진 이미지는 빌드만 한다).
+
+## 3. 목록 — 출처 → 종류
+
+표는 `modelguard/guard.go`의 `sources`다. 새 보호 값은 표에 한 줄을 더하고, 그 값이 처음 생기는 자리에서 `Add`를 부른다.
+
+| 출처 | 종류(`protected_kind`) | 찾는 모양 | 넣는 자리 | 하한 |
+|---|---|---|---|---|
+| `openrouter_api_key` | `llm_api_key` | 글 모양 | 회차 모델 결속(`bindFirstDiagnosisModel`) · 후보 모델 생성 — 외부 모델(OpenRouter)일 때만, 로컬 자리표시 값 `local-managed`는 뺌 | 꼭 지킴 |
+| `e2_rule_credential` | `rule_credential` | 글 모양 | E② 정책 적재(`loadE2HTTPRuntimeOptions`, E② 획득 전) | 4절 |
+| `e3_program_marker` | `e3_marker` | 표식 모양 | E② 실행의 표식 등록(`RegisterProgramMarker`) — 목록에 먼저 넣고, 못 넣으면 등록하지 않는다(등록이 안 되면 표식 요청도 안 나간다) | 32자 고정 |
+| `jwt_key` | `admin_api_token` | 글 모양 | 서버 생성 — 관리 API 토큰 서명 원본 `keys/jwt.key`(토큰 자체는 요청마다 지나가 미리 넣을 수 없다) | 꼭 지킴(읽기 하한 32바이트) |
+| `e2_ca_key` | `e2_ca_private_key` | PEM 모양 | E② 정책 적재 | 꼭 지킴 |
+| `e2_journal_key` | `e2_journal_key` | 글 모양 | E② 정책 적재 — 정책 `audit_key`(Host 모드면 화면 사본 저널 키) | 꼭 지킴(32바이트 고정) |
+| `e2_remote_token` | `e2_authority_token` | 글 모양 | 평가 엔진 원격 E② 연결(`NewWithRemoteE2`) | 꼭 지킴(읽기 하한 32바이트) |
+| `admin_password_env` | `admin_password` | 글 모양 | 서버 생성 — `ARTEX_ADMIN_PASSWORD`가 있으면 | 짧으면 뺌(서버가 쓰지 않는 값) |
+
+- **글 모양**: 원문, Go 기본 JSON 이스케이프 한 겹(`<>&` → `<` 등), HTML 이스케이프 없는 한 겹, 두 겹(앞 겹이 Go 기본 ·
+  HTML 이스케이프 없음인 두 경우 — 이미 JSON으로 쓴 도구 결과가 다시 직렬화되는 경우).
+- **표식 모양**: `e3contract.MarkerFormsOf`(원문 · 대문자 · JSON `\u` · URL `%XX` · HTML 숫자 엔티티 10진 · 16진 — 확정 단계 시험이
+  쓰는 `MarkerForms`와 같은 목록) 각각에 글 모양을 덧씌운 것, 대소문자 무시.
+- **PEM 모양**: 파일의 본문 그대로(머리 · 꼬리 줄 사이), 표준 64자 줄 본문, 줄바꿈 없앤 본문, Ed25519면 32바이트 시드의 hex(소문자 ·
+  대문자) · base64(표준 · URL, 채움 있음 · 없음) — 각각에 글 모양. PKCS#8 Ed25519 본문 앞부분은 모든 키가 같으므로 본문은 통째로만
+  찾는다.
+
+### (A) 제품 · (B) 평가 엔진에서 실제로 검사되는지
+
+| 종류 | (A) 제품(prepare-service, 공식 O) | (B) 평가 엔진(`cmd/artex`) |
+|---|---|---|
+| `llm_api_key` | 검사됨(OpenRouter 회차) | 해당 없음(키는 LLM 게이트웨이에 있고 엔진은 자리표시만) |
+| `rule_credential` | 검사됨(제품 URL 회차는 규칙 자격이 없어 목록이 빔) | 해당 없음 — 규칙 자격은 eval-e2 프로세스에 있어 엔진 목록에 못 넣는다. 그래서 원격에서 `protected_session_proposal`이면 엔진을 시작하지 않는다 |
+| `e3_marker` | 검사됨(확정 단계는 모델 단계 뒤라 같은 회차 모델 호출과 겹치는 경로는 지금 없다) | 해당 없음(E③ 없음) |
+| `admin_api_token` | 검사됨 | 목록에 넣음 · **검사 안 됨** |
+| `e2_ca_private_key` | 검사됨 | 해당 없음(E② CA 없음, 원본 트래픽 프록시 CA는 따로) |
+| `e2_journal_key` | 검사됨 | 해당 없음 |
+| `e2_authority_token` | 해당 없음(제품 Host는 소켓 피어 확인, 토큰 없음) | 목록에 넣음 · **검사 안 됨** |
+| `admin_password` | 보통 없음(관리자 비밀번호는 bcrypt 해시뿐) | 목록에 넣음 · **검사 안 됨** |
+
+(B)의 모델 호출은 첫 진단 모드가 아니라(`firstDiagnosis=false`) 회차 예산을 쓰지 않으므로 2절의 자리를 지나지 않는다. (B)에 검사
+자리를 새로 두지 않는다(2026-11-27 결정).
+
+## 4. 규칙 자격 헤더의 하한 (결정 (나), 2026-11-27)
+
+| 자리 | 8바이트 미만이면 |
+|---|---|
+| 헤더 값 원문 전체 | 시작 거부(늘 검사) |
+| `Authorization` 방식 뒤 부분(Bearer 토큰 등, Basic이면 base64 덩어리) | 시작 거부 |
+| Basic을 푼 `아이디:비밀번호` · Basic 비밀번호 | 시작 거부 |
+| Basic 아이디 · 쿠키 값 하나 | 검사에서 뺌(`lang=ko`, `admin` 같은 값이 정상 회차를 멈추지 않게) |
+
+자리는 `e2proxy.RuleCredentialParts`가 나눈다. E② 실행의 보호 값 목록(응답 보류 · 출력 가림)도 같은 함수로 만들어 값 집합이 같다.
+
+## 5. 기록
+
+- 막은 요청: 진단 로그 `model_request_denied`(`stage: model_call`, `status: denied`, `reason_code: model_input_protected_value`,
+  `protected_kind`) 한 줄. 실행 결과에는 고정 사유만 남고 종류는 없다.
+- 시작 거부: 진단 로그 `stage_finished`(`status: failed`, `reason_code: protected_value_too_short` 또는 `protected_value_invalid`,
+  `protected_kind`).
+- 값 · 값 일부 · 해시 앞부분은 진단 로그 · 실행 결과 · 보고서 어디에도 남기지 않는다(종류마다 시험).
+
+## 6. 넣지 않는 값 · 한계
+
+- 시험 계정 비밀번호와 대상이 발급한 세션 값은 넣지 않는다(시험 고정).
+- 가진 쪽이 분리돼 있어 막힘(모델을 부르는 프로세스에 평문이 없다): Host 감사 키, (A) 관리자 비밀번호(bcrypt 해시뿐), 러너 서명 키.
+- 이번 목록 밖(후속): 런타임 DB 비밀번호, 웹 검색 API 키.
+- 모양 목록 밖 표현은 못 찾는다: 값 일부, 글자마다 섞인 인코딩, 일반 보호 값을 base64 · URL 인코딩으로 다시 감싼 것. E②의
+  응답 검사는 표식을 한 번 풀어 보는 방식이고 일반 보호 값은 원문만 찾는다. 여기는 모양 목록 방식이다(표식 모양은
+  `MarkerForms`와 같다).
+- 가로채기 판정 모델(`server/intercept.go`)은 `reserve`를 지나지 않는다. 판정 모델은 DB 설정 `llm_judge_enabled`가 참일 때만
+  켜지고(기본 거짓, 첫 진단 서버는 그 설정 API를 막음), OpenRouter 회차에서는 스트림 요청이 보내기 전에 거부되며, 로컬 모델 회차에서만
+  실제로 나간다.

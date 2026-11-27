@@ -39,6 +39,7 @@ symlink, hardlink, 상대·탈출 경로, 저장소 `.git` 아래 및 일반 `we
 - `model/provider`: 고정 허용 식별자만 원문. 임의 로컬 모델이나 승인된 provider 식별자는 별도 해시 참조다.
 - `duration_ms`, 토큰·비용·건수: 실제 관측값. 원문 에러를 분석해 숫자를 만들지 않는다.
 - 모델 제공자 요청 한도(429, `http_rate_limited`)의 `model_request_finished`에만 `retry_after_ms`(응답 `Retry-After`, 초·HTTP 날짜, 한 시간 상한), `provider_name`(응답 본문 `error.metadata.provider_name`, 영문·숫자·공백·`._/-`만 64바이트), `provider_error`(본문 `error.metadata.raw`, 없으면 `error.message`, 제어 문자는 공백·512바이트)가 있을 수 있다(사용자 결정 2026-11-26, 429 원인 분석). 진단 기록에서 원문을 싣는 유일한 칸이다. 전송이 이 호출의 API 키를 `[REDACTED]`로 가린 뒤에만 싣고, 제어 비밀은 남지 않는다(절대규칙 2). `provider_name`은 해시하지 않는다(`provider_ref`는 응답한 제공자의 해시 그대로).
+- `protected_kind`: 모델 입력 보내기 전 검사([계약](contracts/model-input-presend-check.md))가 막은 모델 요청(`model_request_denied` + `model_input_protected_value`)이나 시작 전에 거부한 보호 값(`stage_finished` + `protected_value_too_short` · `protected_value_invalid`)의 종류다(`llm_api_key` · `rule_credential` · `e3_marker` · `admin_api_token` · `e2_ca_private_key` · `e2_journal_key` · `e2_authority_token` · `admin_password`). 값 · 값 일부 · 해시는 남기지 않는다.
 - `count_known`이 있는 집계는 0과 조회 불가를 구분한다. 조회 불가를 0으로 확정하지 않는다.
 - `account_auth_checked`의 `account_label`은 설정에서 검증된 32자 이하 시험 계정 라벨이다. 다른 이벤트에는 이 칸을 허용하지 않는다. 설정에 따라 계정 라벨이 실제 사용자명과 같을 수 있으므로 보호 로그를 공유할 때는 라벨도 가린다. 자격 파일의 사용자명·비밀번호·토큰·쿠키와 대상 응답 본문은 기록하지 않는다. 재로그인 간격·횟수 제한이나 호출 시작 실패로 보내지 못했을 때는 `not_sent`·`auth_not_sent`를 남긴다.
 
@@ -83,6 +84,8 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 | `audit_failed`, `drain_failed` | 감사·실행 마감 실패. 로깅 장애와 다름 |
 | `closure_*`, `engine_task_failed` | 일반 HTTP 마감 판정에서 막은 검사(예: `closure_tool_outcome_invalid` 호출 분류, `closure_policy_limited_unmatched` 정책 제한 근거 없음, `closure_call_mismatch` 신뢰 결과와 E② 기록 불일치), 엔진이 작업을 실패로 표시함. 감독자 `stage_finished`·`run_finished`·`run_summary`에 `execution_failed` 대신 남음. 엔진이 계획 준비 실패로 작업을 실패로 표시했으면 `engine_task_failed` 대신 그 분기 사유(`planning_exploration_failed` 등)가 남는다(B1). 실패 실행의 `run_finished` 사유는 진단 상태·진단 준비 Job의 `reason_code`로도 간다([실행 결과 상태 값 계약](contracts/run-outcome-states.md) §3.1) |
 | `user_cancelled`, `cancelled` | 사용자/문맥 취소. 일부 요청이 이미 나갔는지는 E② 감사 확인 |
+| `model_input_protected_value` | 보낼 모델 요청에 보호 값(우리 제어 비밀 · 규칙 자격 · E③ 표식)이 있어 그 요청을 보내지 않음. 회차는 `cancelled` + 같은 사유로 멈추고 종류는 `protected_kind`에만 |
+| `protected_value_too_short`, `protected_value_invalid` | 꼭 지킬 보호 값이 8바이트보다 짧거나 찾을 모양으로 바꾸지 못해 회차를 시작하지 않음. 종류는 `protected_kind` |
 
 대상이 HTTP 4xx/5xx를 반환한 것은 응답을 받은 사실이며 모델 HTTP 오류나 정책 거절과 다르다.
 모델 비용 누락/응답 형식 문제는 `cost_uncertain` 등 기존 회계의 불확실성에 맞춰 기록한다.
