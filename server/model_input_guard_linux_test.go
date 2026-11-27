@@ -173,7 +173,7 @@ func TestModelInputGuardPassesCleanAndRefusesOnlyCallWithoutStop(t *testing.T) {
 }
 
 // 결정 (나): Bearer 토큰 · Basic 비밀번호는 짧으면 시작 거부, Basic 아이디 · 짧은 쿠키 값은 검사에서 빼고, 헤더 원문 전체는
-// 늘 검사한다.
+// 늘 검사하되 8바이트 미만이면 건너뛴다(그 안의 토큰 · 비밀번호는 조각 규칙이 거부).
 func TestRuleCredentialFloorDecisionB(t *testing.T) {
 	basic := func(user, password string) string {
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
@@ -181,6 +181,14 @@ func TestRuleCredentialFloorDecisionB(t *testing.T) {
 	pass := []http.Header{
 		{"Cookie": {"lang=ko; sid=synthetic-session-value"}},
 		{"Authorization": {basic("admin", "synthetic-password")}},
+	}
+	// 원문이 8바이트 미만인 헤더(쿠키 하나 lang=ko)는 시작을 막지 않고 검사에서도 빠진다.
+	shortRaw := modelguard.NewList()
+	if err := protectRuleCredentials(t.Context(), shortRaw, []e2proxy.Rule{{CredentialHeaders: http.Header{"Cookie": {"lang=ko"}}}}); err != nil {
+		t.Fatalf("짧은 헤더 원문이 시작을 막음: %v", err)
+	}
+	if _, found := shortRaw.Find([]byte(`{"text":"lang=ko"}`)); found {
+		t.Fatal("짧은 헤더 원문이 검사에 들어감")
 	}
 	for _, headers := range pass {
 		guard := modelguard.NewList()

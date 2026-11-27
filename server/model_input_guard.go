@@ -71,14 +71,15 @@ func protectModelInput(ctx context.Context, guard *modelguard.List, stage string
 	return err
 }
 
-// protectRuleCredentials는 E② 정책 규칙의 자격 헤더 값과 파생 값을 넣는다. 결정 (나)(2026-11-27): 헤더 원문 전체 · 인증
-// 토큰(Bearer 등) · Basic "아이디:비밀번호" · Basic 비밀번호는 꼭 지킬 값(짧으면 시작 거부), Basic 아이디와 쿠키 값은 짧으면
-// 검사에서 뺀다(lang=ko 같은 쿠키 · admin 같은 아이디가 정상 회차를 멈추지 않게).
+// protectRuleCredentials는 E② 정책 규칙의 자격 헤더 값과 파생 값을 넣는다. 결정 (나)(2026-11-27): 인증 토큰(Bearer 등) ·
+// Basic "아이디:비밀번호" · Basic 비밀번호는 꼭 지킬 값(짧으면 시작 거부), Basic 아이디와 쿠키 값은 짧으면 검사에서 뺀다(lang=ko
+// 같은 쿠키 · admin 같은 아이디가 정상 회차를 멈추지 않게). 헤더 원문 전체는 늘 검사하되 짧으면 건너뛴다 — 짧은 원문 안의 토큰 ·
+// 비밀번호는 위 조각 규칙이 이미 거부한다(2026-11-27 최민준 확정).
 func protectRuleCredentials(ctx context.Context, guard *modelguard.List, rules []e2proxy.Rule) error {
 	var required, optional [][]byte
 	for _, part := range e2proxy.RuleCredentialParts(rules) {
 		switch part.Kind {
-		case e2proxy.CredentialBasicUser, e2proxy.CredentialCookieValue:
+		case e2proxy.CredentialHeaderValue, e2proxy.CredentialBasicUser, e2proxy.CredentialCookieValue:
 			optional = append(optional, part.Value)
 		default:
 			required = append(required, part.Value)
