@@ -17,13 +17,17 @@
 
 ## 2. 검사 자리
 
-모두 회차 예산의 `FirstDiagnosisModelBudget.reserve`(직렬화 바로 뒤) 한 곳을 지난다.
+검사는 회차 예산의 `FirstDiagnosisModelBudget.reserve`(직렬화 바로 뒤) 한 곳이다. 아래 표의 "지남" 줄만 이 자리를 지나고,
+"지나지 않음" 줄은 예외다(검사 자리를 늘리지 않았다, 2026-11-27 최민준 확정).
 
-| 호출자 | 쓰는 곳 |
-|---|---|
-| `firstDiagnosisModelProvider.Complete` | 첫 진단 서버의 Worker · Planner · Main, 목표 분해, 탐색 Worker, 대화 문맥 압축 |
-| `SelectedCandidateModel.Analyze` | 선택 후보 검증 — 후보 분석 |
-| `SelectedCandidateModel.Assess` | 선택 후보 검증 — 최종 판정 |
+| 호출자 | 쓰는 곳 | 검사 |
+|---|---|---|
+| `firstDiagnosisModelProvider.Complete` | 첫 진단 서버의 Worker · Planner · Main, 목표 분해, 탐색 Worker, 대화 문맥 압축 | 지남 |
+| `SelectedCandidateModel.Analyze` | 선택 후보 검증 — 후보 분석 | 지남 |
+| `SelectedCandidateModel.Assess` | 선택 후보 검증 — 최종 판정 | 지남 |
+| 가로채기 판정 모델 `server/intercept.go`(`prov.Stream`) | 실행 서버 Worker 도구 호출 가로채기 — DB 설정 `llm_judge_enabled`가 참일 때만. 기본은 거짓이지만 관리 설정 저장(`PUT /api/intercept/judge` → `intercept/intercept.go` `SetJudgeConfig` → `db.SetBool`)으로 settings 표에 써서 켤 수 있다. 첫 진단 서버는 그 API를 막지만 같은 DB를 쓰는 다른 관리 경로로 켜 둔 값은 읽는다. 측정 설치에서 꺼져 있는지는 러너 사전 점검이 확인한다 | **지나지 않음** — OpenRouter 회차는 스트림 요청이 보내기 전에 거부돼 송신이 없고, 로컬 모델 회차에서만 실제로 나간다 |
+| `firstDiagnosisModelProvider`의 예산 없는 갈래(`Complete` · `Stream`) | 운영자 CLI `serve` · `run` · `gateway` · `prepare-intents`(제품 배포는 이 명령을 쓰지 않는다) | **지나지 않음** |
+| 평가 엔진 `cmd/artex`의 모델 호출 | (B) — 첫 진단 모드가 아니어서 회차 예산이 없다 | **지나지 않음**(3절 아래 표) |
 
 모델 제공자를 만드는 자리(`newProfileProvider`)에는 두지 않는다. 공식 비교 O 회차는 제품 경로라 이 자리를 지난다
 (`docs/evaluation/official-run.md` §4.1: O는 제품 이미지로 돌고 `cmd/artex` 엔진 이미지는 빌드만 한다).
@@ -94,6 +98,6 @@
 - 모양 목록 밖 표현은 못 찾는다: 값 일부, 글자마다 섞인 인코딩, 일반 보호 값을 base64 · URL 인코딩으로 다시 감싼 것. E②의
   응답 검사는 표식을 한 번 풀어 보는 방식이고 일반 보호 값은 원문만 찾는다. 여기는 모양 목록 방식이다(표식 모양은
   `MarkerForms`와 같다).
-- 가로채기 판정 모델(`server/intercept.go`)은 `reserve`를 지나지 않는다. 판정 모델은 DB 설정 `llm_judge_enabled`가 참일 때만
-  켜지고(기본 거짓, 첫 진단 서버는 그 설정 API를 막음), OpenRouter 회차에서는 스트림 요청이 보내기 전에 거부되며, 로컬 모델 회차에서만
-  실제로 나간다.
+- 검사 자리를 지나지 않는 모델 호출이 있다(2절 표의 "지나지 않음" 줄). 그중 제품 회차에서 실제로 나갈 수 있는 것은 가로채기 판정
+  모델(`llm_judge_enabled`가 참인 로컬 모델 회차)뿐이다. 이 값은 관리 설정 저장으로 DB에 써서 켤 수 있으므로, 측정 설치에서 꺼져
+  있는지는 러너 사전 점검이 확인한다. 검사 자리는 늘리지 않았다(2026-11-27 최민준 확정).
