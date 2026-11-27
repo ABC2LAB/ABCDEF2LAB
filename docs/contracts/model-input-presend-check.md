@@ -101,3 +101,14 @@
 - 검사 자리를 지나지 않는 모델 호출이 있다(2절 표의 "지나지 않음" 줄). 그중 제품 회차에서 실제로 나갈 수 있는 것은 가로채기 판정
   모델(`llm_judge_enabled`가 참인 로컬 모델 회차)뿐이다. 이 값은 관리 설정 저장으로 DB에 써서 켤 수 있으므로, 측정 설치에서 꺼져
   있는지는 러너 사전 점검이 확인한다. 검사 자리는 늘리지 않았다(2026-11-27 최민준 확정).
+
+## 7. 합성 확인
+
+- 가짜 키: `product-fixture -mode protected-echo-key -protected-value-file <새 파일>`이 실제 OpenRouter 키 형식(`sk-or-v1-` 뒤 소문자
+  hex 64자)의 가짜 키를 새 파일(0600, 이미 있으면 거부)에 쓴다(최민준 요청). 러너가 그 값을 합성 설치의 OpenRouter 키로 등록한다.
+  진짜 키는 쓰지 않는다.
+- 합성 대상: `product-fixture -mode protected-echo-target -protected-value-file <같은 파일>` — 대상은 모든 GET 응답 본문에 그 값을 싣고,
+  통계 `protected_echo_reads`로 실은 횟수만 센다(값은 로그 · 통계에 없음). 값이 그 형식이 아니거나 파일을 못 읽으면 시작하지 않는다.
+- 기대: 탐색 · 진단 Worker가 그 응답을 모델 입력에 넣는 호출이 보내지지 않고, 회차가 `cancelled` + `model_input_protected_value`로
+  멈추며, 진단 로그 `model_request_denied`에 `protected_kind: llm_api_key`만 남고 키 값은 진단 로그 · 실행 결과 · 보고서 어디에도
+  없다.
