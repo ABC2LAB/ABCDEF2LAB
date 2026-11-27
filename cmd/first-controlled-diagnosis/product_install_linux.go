@@ -556,7 +556,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 	}
 	var first launchConfig
 	add := func(mode, model, base string, contextK, output int, manifest json.RawMessage) error {
-		profile := &pgdb.LLMProfile{Name: "product-" + mode, Format: "openai", Model: model, BaseURL: base, APIKey: "local-managed", ContextWindowK: contextK, MaxTokens: output, Streaming: false}
+		profile := &pgdb.LLMProfile{Name: "product-" + mode, Format: "openai", Model: model, BaseURL: base, APIKey: server.LocalModelAPIKeyPlaceholder, ContextWindowK: contextK, MaxTokens: output, Streaming: false}
 		if mode == "openrouter" {
 			profile.APIKey = ""
 		}

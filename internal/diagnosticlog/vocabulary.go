@@ -30,10 +30,14 @@ var reasons = vocabulary(`auth_credential_unavailable auth_password_unprotectabl
  time_budget_reached scope_denied approval_denied approval_expired unsupported_request result_unknown tool_unknown tool_schema_invalid tool_execution_failed evidence_invalid candidate_storage_failed candidate_language_mixed duplicate
  closure_workflow_failed closure_workflow_not_ready closure_intent_read_failed closure_calls_without_intents closure_execution_missing closure_calls_missing closure_results_unavailable closure_result_not_closed closure_tool_outcome_invalid closure_result_mismatch closure_untrusted_intent_mismatch closure_program_call_open closure_call_mismatch closure_unknown_intent_mismatch closure_policy_limited_unmatched closure_intent_state_invalid closure_call_count_mismatch closure_not_ready_after_drain engine_task_failed engine_paused
  preparation_manager_failed preparation_supervisor_failed preparation_goal_binding_failed preparation_options_invalid preparation_server_failed preparation_supervisor_attach_failed preparation_interrupted_task_release_failed
- login_attempts_exhausted login_verification_pending login_history_unavailable`)
+ login_attempts_exhausted login_verification_pending login_history_unavailable model_input_protected_value protected_value_too_short protected_value_invalid`)
 var tools = vocabulary("graph_overview list_findings list_facts node_detail expand_digest get_worker_output get_worker_trace search_all_worker_traces list_goals add_intent list_companies list_assets list_untested_assets record_fact Bash bash submit_diagnostic_candidate WebFetch insert_assets prove_goal goal_met kill_work steer_work add_task_scope TodoWrite Read Write Edit LS refresh_session web_search")
 var roles = vocabulary("goals planner worker mainagent judge reporter unknown")
 
 // 지금 보내는 모델은 3.6이다. 3.5는 2026-11-14 전 진단 기록을 다시 읽을 때만 나온다.
 var models = vocabulary("qwen/qwen3.6-35b-a3b qwen/qwen3.5-35b-a3b")
 var providers = vocabulary("openrouter local")
+
+// protectedKinds는 모델 입력 보내기 전 검사가 남기는 보호 값 종류다(modelguard.Kind와 같아야 한다, 시험이 대조). 값은 남기지
+// 않는다.
+var protectedKinds = vocabulary("llm_api_key rule_credential e3_marker admin_api_token e2_ca_private_key e2_journal_key e2_authority_token admin_password")

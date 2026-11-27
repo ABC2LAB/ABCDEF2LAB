@@ -8,6 +8,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/llmpolicy"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -46,6 +47,10 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 	}
 	local, external, err := options.load()
 	if err != nil {
+		return nil, ErrCandidateModelUnavailable
+	}
+	// 외부 모델 API 키는 이 요청 예산의 보내기 전 검사 목록에 넣는다(짧으면 만들지 않는다).
+	if protectModelInput(ctx, options.Budget.ModelInputGuard(), "model_profile", modelguard.SourceOpenRouterAPIKey, false, openRouterAPIKey(external != nil, config)) != nil {
 		return nil, ErrCandidateModelUnavailable
 	}
 	var provider llm.Provider
