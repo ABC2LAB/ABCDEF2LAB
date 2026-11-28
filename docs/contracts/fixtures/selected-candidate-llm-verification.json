@@ -23,6 +23,7 @@
     {"case": "model_refuted", "latest": {"process_state": "completed", "verdict": "model_refuted", "reason": "model_evidence_checked"}},
     {"case": "insufficient", "latest": {"process_state": "completed", "verdict": "insufficient", "reason": "model_evidence_checked"}},
     {"case": "failed", "latest": {"process_state": "failed", "verdict": null, "reason": "candidate_execution_unavailable"}},
+    {"case": "account_verification_unavailable", "latest": {"process_state": "failed", "verdict": null, "reason": "candidate_account_verification_unavailable"}},
     {"case": "cancelled", "latest": {"process_state": "cancelled", "verdict": null, "reason": "candidate_execution_cancelled"}},
     {"case": "expired", "latest": {"process_state": "expired", "verdict": null, "reason": "candidate_execution_timeout"}}
   ],

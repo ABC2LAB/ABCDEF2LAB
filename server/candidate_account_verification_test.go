@@ -47,6 +47,28 @@ func TestCandidateAccountBoundApprovalRefused(t *testing.T) {
 	}
 }
 
+// 닫힌 표: 계정 붙은 후보의 실행 종료는 승인 다음 단계(6)의 실패에서만 고정 사유를 받는다. 다른 단계 · 모르는 사유는 표 밖이다.
+func TestCandidateLLMStepReasonTableAccountReason(t *testing.T) {
+	for _, c := range []struct {
+		step          int
+		state, reason string
+		rejected      bool
+	}{
+		{6, "failed", CandidateAccountVerificationUnavailable, false},
+		{6, "failed", "candidate_execution_unavailable", false},
+		{6, "running", "execution_started", false},
+		{5, "approved", "user_approved", false},
+		{7, "failed", CandidateAccountVerificationUnavailable, true},
+		{5, "failed", CandidateAccountVerificationUnavailable, true},
+		{6, "failed", "candidate_auth_preparation_unavailable", true},
+		{0, "requested", "selected_by_user", true},
+	} {
+		if got := candidateLLMStepReasonRejected(c.step, c.state, c.reason); got != c.rejected {
+			t.Fatalf("단계 %d %s/%s: 표 밖=%v, 기대 %v", c.step, c.state, c.reason, got, c.rejected)
+		}
+	}
+}
+
 func candidateErrorCode(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	var body map[string]string

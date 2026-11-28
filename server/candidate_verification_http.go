@@ -807,7 +807,8 @@ func validateCandidateActiveAttempt(row candidateVerificationAttempt, step int, 
 }
 
 // candidateLLMStepReasonRejected는 선택 검증(llm/v1) 이력의 마지막 단계 · 상태 · 사유가 닫힌 표 밖이면 참이다. 검증 행 전체 검사
-// (validateCandidateVerificationAttempt)에서 단계 표만 따로 시험하려고 뺐다(동작 그대로).
+// (validateCandidateVerificationAttempt)에서 단계 표만 따로 시험하려고 뺐다(동작 그대로). 계정 붙은 후보의 실행 종료(9칸-2a)는
+// 승인 다음 단계(6)에서 CandidateAccountVerificationUnavailable 로 끝난다.
 func candidateLLMStepReasonRejected(step int, state, reason string) bool {
 	return (step < 1 || step > 9) ||
 		(step == 1 && (state != "requested" || reason != "selected_by_user")) ||
@@ -829,7 +830,7 @@ func candidateLLMStepReasonRejected(step int, state, reason string) bool {
 			state == "failed" && (reason == "final_model_unavailable" || reason == "final_model_interrupted") ||
 			state == "completed" && reason == "stored_model_evidence_checked")) ||
 		(step == 6 && !(state == "running" && reason == "execution_started" ||
-			state == "failed" && reason == "candidate_execution_unavailable" ||
+			state == "failed" && (reason == "candidate_execution_unavailable" || reason == CandidateAccountVerificationUnavailable) ||
 			state == "cancelled" && reason == "candidate_execution_cancelled" ||
 			state == "expired" && reason == "candidate_execution_timeout")) ||
 		(step == 7 && !(state == "evidence_ready" && reason == "sealed_observations_available" ||

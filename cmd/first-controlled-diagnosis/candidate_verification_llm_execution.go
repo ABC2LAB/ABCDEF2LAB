@@ -107,13 +107,7 @@ func (b *urlPreparationRuntime) executeCandidateLLMVerification(ctx context.Cont
 		log.Printf("[candidate-llm-execution] request %d failed at %s", requestID, phase)
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), 10*time.Second)
 		defer cancel()
-		state, reason := "failed", "candidate_execution_unavailable"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			state, reason = "expired", "candidate_execution_timeout"
-		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			state, reason = "cancelled", "candidate_execution_cancelled"
-		}
+		state, reason := candidateLLMFailure(resultErr, ctx.Err())
 		if candidateLLMTerminalEvent(cleanup, pool, requestID, state, reason) != nil {
 			log.Printf("[candidate-llm-execution] request %d failure record unavailable", requestID)
 		}
@@ -166,12 +160,12 @@ WHERE q.id=$1 FOR UPDATE OF q`, requestID).Scan(&approvalEventID) != nil {
 	if err != nil || currentTarget == nil || !server.CandidateLLMPlanStillApproved(time.Now().UTC(), plan, ownerResp.Job.Input, *ownerResp.Job.Scope, *currentTarget) || l.current() != nil {
 		return errPreparation
 	}
-	if bindCandidateLLMAccount(l, plan) != nil {
-		return errPreparation
+	if err := bindCandidateLLMAccount(l, plan); err != nil {
+		return err
 	}
 	runtimeSeconds, count, err := shapeCandidateLLMPolicy(l, plan, digest)
 	if err != nil {
-		return errPreparation
+		return err
 	}
 	jobID := fmt.Sprintf("candidate-llm-%d-%s", requestID, digest[:16])
 	runRef := "run-" + jobID
@@ -488,7 +482,10 @@ func bindCandidateLLMAccount(l *urlLoadedProfile, plan server.CandidateLLMPlan) 
 	if plan.AccountRef == "" {
 		return l.prepareAnonymousCandidate(plan)
 	}
-	if l.policy.Auth == nil || l.policy.Auth.Login == nil || plan.AuthPreparation == nil || l.policy.HeaderMode != e2proxy.HeaderTestAccountPassthrough ||
+	if l.policy.Auth != nil && l.policy.Auth.Login == nil {
+		return errCandidateAccountUnavailable
+	}
+	if l.policy.Auth == nil || plan.AuthPreparation == nil || l.policy.HeaderMode != e2proxy.HeaderTestAccountPassthrough ||
 		l.policy.Auth.Login.Method != plan.AuthPreparation.Method || l.policy.Auth.Login.Path != plan.AuthPreparation.ExactPath ||
 		server.CandidateLoginDigest(*l.policy.Auth.Login) != plan.AuthPreparation.LoginDigest {
 		return errPreparation
@@ -549,7 +546,7 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 		// 계정 계획은 bindCandidateLLMAccount가 9칸 없는 인증 칸을 먼저 거부하지만, 그 분기가 바뀌어도(9칸-2) 역참조로 멈추지 않게
 		// 여기서도 닫힌 쪽으로 막는다.
 		if l.policy.Auth.Login == nil {
-			return 0, 0, errPreparation
+			return 0, 0, errCandidateAccountUnavailable
 		}
 		login := *l.policy.Auth.Login
 		l.policy.Rules = append(l.policy.Rules, server.E2HTTPFileRule{Ref: "auth-login", Origin: plan.Origin,
@@ -584,4 +581,22 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 		l.profile.ValidUntil = plan.ExpiresAt
 	}
 	return runtimeSeconds, count, nil
+}
+
+// errCandidateAccountUnavailable은 계정 붙은 #950 실행이 9칸(대상 로그인 방식) 없는 인증 칸을 만난 경우다(9칸-1 가드 두 곳).
+// 실행 종료 이벤트 사유가 계획 · 승인 API 409 와 같은 server.CandidateAccountVerificationUnavailable 이 된다(9칸-2a).
+var errCandidateAccountUnavailable = errors.New(server.CandidateAccountVerificationUnavailable)
+
+// candidateLLMFailure는 #950 실행 실패의 종료 상태 · 사유다. 문맥 시한 · 취소가 먼저이고, 계정 가드면 고정 사유, 나머지는
+// candidate_execution_unavailable 이다.
+func candidateLLMFailure(err, ctxErr error) (string, string) {
+	switch {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		return "expired", "candidate_execution_timeout"
+	case errors.Is(ctxErr, context.Canceled):
+		return "cancelled", "candidate_execution_cancelled"
+	case errors.Is(err, errCandidateAccountUnavailable):
+		return "failed", server.CandidateAccountVerificationUnavailable
+	}
+	return "failed", "candidate_execution_unavailable"
 }
