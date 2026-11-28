@@ -47,6 +47,23 @@ def check_model_login(draft):
         raise RuntimeError("model_login_not_recorded:" + str(draft.get("account_auth")))
 
 
+def check_learned_only_plan_refused(product, token, plan_route, analysis_digest, target_id, target_stats, pending_target,
+                                    model_stats, pending_model):
+    """S03·S04: learned만 있는 계정의 인증 후보 계획은 거부되고 대상·모델에 더 보내지 않는다. 계정은 learned로 남는다."""
+    status, refused = request(product, plan_route, token, body={"analysis_digest": analysis_digest}, expected=409, return_status=True)
+    if refused.get("error") != "candidate_learned_login_unusable" or refused.get("reason") != "learned_login_unverified":
+        raise RuntimeError("learned_only_plan_not_refused:" + str(refused.get("reason")))
+    accounts = request(product, "/api/product/targets/" + target_id + "/accounts", token).get("accounts") or []
+    states = [(a.get("login_method") or {}).get("state") for a in accounts if a.get("label") == "owned-a"]
+    if states != ["learned"]:
+        raise RuntimeError("model_login_method_not_learned:" + str(states))
+    time.sleep(2)
+    if request(target_stats, "/stats")["allowed_received"] != pending_target or request(target_stats, "/stats")["outside_received"] != 0:
+        raise RuntimeError("learned_only_plan_sent_target_request")
+    if request(model_stats, "/stats")["model_calls"] != pending_model:
+        raise RuntimeError("learned_only_plan_called_model")
+
+
 def request(base, path, token="", body=None, key="", control="", expected=200, binary=False, method=None,
             return_status=False):
     headers = {"Content-Type": "application/json"}
@@ -291,6 +308,18 @@ def main():
                                               expected=409, return_status=True)
             if denied.get("error") != "candidate_action_method_unsupported":
                 raise RuntimeError("unsupported_write_not_rejected_at_plan")
+        elif args.scenario in AUTH_SCENARIOS:
+            # #1002 verified 전용(선택 학습 로그인 계약 §2, 2026-11-27 팀 결정): 원본 회차에서 모델이 직접 로그인해 배운 방법이
+            # 저장되면(#996) 그 방법은 E③ 다시 로그인으로 검증되기 전까지 learned다. learned만 있으면 9칸이 있어도 계획하지 않고
+            # 대상에 보내지 않는다. verified 방법의 인증 재현은 VAmPI 학습 로그인 종단 시험이 맡는다.
+            check_learned_only_plan_refused(product, token, plan_route, analysis["digest"], target["id"], target_stats, pending_target,
+                                            model_stats, pending_model)
+            print(json.dumps({"scenario": args.scenario, "head": args.head, "status": "PASS", "initial_candidates": len(candidates),
+                              "before_approval_target_sends": pending_target - after_diagnosis_target,
+                              "approved_followup_sends": 0, "out_of_scope_sends": request(target_stats, "/stats")["outside_received"],
+                              "plan": "refused:learned_login_unverified", "account_login_method": "learned", "paid_model_calls": 0},
+                             sort_keys=True))
+            return
         else:
             plan_response = request(product, plan_route, token, body={"analysis_digest": analysis["digest"]})
         if args.scenario != "S06":
