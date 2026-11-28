@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/learnedlogin"
 )
 
 // 대상 계정(C14 결정 1·2, docs/account-login-decision.md). 계정은 대상 등록에 붙고 다른 대상에서 쓸 수 없다.
@@ -83,10 +84,12 @@ type productAccountEvent struct {
 	// login_method_verified 줄의 칸이다(모델 로그인 계약 §6-1-2, 값 없음). 이 줄의 CredentialSHA256은 그 회차에 결속된 자격
 	// 해시, TargetRevision은 그 회차의 대상 판이다.
 	MethodSHA256 string `json:"method_sha256,omitempty"`
-	RunRef       string `json:"run_ref,omitempty"`
-	Stage        string `json:"stage,omitempty"`
-	AttemptRef   string `json:"attempt_ref,omitempty"`
-	Evidence     string `json:"evidence,omitempty"`
+	// LoginMethod는 login_method_learned 줄의 방법 객체다(§6-1-2, 값 없음).
+	LoginMethod *learnedlogin.Method `json:"login_method,omitempty"`
+	RunRef      string               `json:"run_ref,omitempty"`
+	Stage       string               `json:"stage,omitempty"`
+	AttemptRef  string               `json:"attempt_ref,omitempty"`
+	Evidence    string               `json:"evidence,omitempty"`
 	// ReservationRef는 선택 후보 학습 로그인 예약·종료·verified 해제 줄의 예약 참조다(candidate_login_reservation.go, 값 없음).
 	ReservationRef string `json:"reservation_ref,omitempty"`
 }
@@ -118,6 +121,8 @@ type productAccountState struct {
 	// 대상 판·자격 판과 모두 같을 때만 상태에 반영한다(계약 §6-1-1·§6-1-2, loginMethodVerifiedFor). 다른 방법의 검증 줄이
 	// 지금 방법의 검증을 덮지 않게 방법마다 따로 둔다.
 	loginVerified map[string]*productLoginVerified
+	// loginLearned는 마지막 login_method_learned 줄이다(product_login_method.go).
+	loginLearned *productLoginLearned
 	// candidateLogin은 열린 선택 후보 학습 로그인 예약이다(candidate_login_reservation.go). 있으면 그 계정의 다른 선택 로그인을
 	// 막는다.
 	candidateLogin *productCandidateLoginReservation
@@ -130,16 +135,24 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 		return errPreparation
 	}
 	if e.Action == accountLoginMethodVerified {
-		if e.ReservationRef != "" {
+		if e.ReservationRef != "" || e.LoginMethod != nil {
 			return errPreparation
 		}
 		return r.replayLoginMethodVerified(rec, e)
 	}
 	switch e.Action {
 	case accountCandidateLoginReserved, accountCandidateLoginFinished, accountLoginVerifiedCleared:
+		if e.LoginMethod != nil {
+			return errPreparation
+		}
 		return r.replayCandidateLogin(e)
+	case accountLoginMethodLearned:
+		if e.ReservationRef != "" {
+			return errPreparation
+		}
+		return r.replayLoginMethodLearned(e)
 	}
-	if e.MethodSHA256 != "" || e.RunRef != "" || e.Stage != "" || e.AttemptRef != "" || e.Evidence != "" || e.ReservationRef != "" {
+	if e.MethodSHA256 != "" || e.RunRef != "" || e.Stage != "" || e.AttemptRef != "" || e.Evidence != "" || e.ReservationRef != "" || e.LoginMethod != nil {
 		return errPreparation
 	}
 	if e.Action == accountExternalConsent {
@@ -246,6 +259,7 @@ func (r *productTargetRegistry) accountResponse(rec productTargetRecord, st *pro
 	view.CredentialConfigured = r.credentialConfigured(rec.Target.ID, st)
 	_, hasLogin := r.logins[rec.Target.ID]
 	view.LoginMethodMissing = view.CredentialConfigured && !hasLogin
+	view.LoginMethod = loginMethodView(rec, st)
 	return view
 }
 

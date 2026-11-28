@@ -9,7 +9,9 @@ import {
   getAccounts,
   getProductTargets,
   isValidAccountLabel,
+  loginMethodBadge,
   type ProductTargetRef,
+  parseLoginMethod,
   registerAccount,
 } from "../live/accounts";
 
@@ -78,11 +80,24 @@ describe("getAccounts (실 GET · 매핑)", () => {
           origin: "https://a.example",
           credentialConfigured: false,
           registeredAt: Date.parse("2026-11-09T01:02:03.5Z"),
+          loginMethod: null,
         },
-        { ref: "peer", origin: "https://a.example", credentialConfigured: false, registeredAt: null },
+        {
+          ref: "peer",
+          origin: "https://a.example",
+          credentialConfigured: false,
+          registeredAt: null,
+          loginMethod: null,
+        },
         // 자격 등록 여부는 credential_configured 칸으로만 나른다(값 없음). 분류가 real 이어도 같다
-        { ref: "guest", origin: "https://a.example", credentialConfigured: true, registeredAt: null },
-        { ref: "odd", origin: "https://a.example", credentialConfigured: false, registeredAt: null },
+        {
+          ref: "guest",
+          origin: "https://a.example",
+          credentialConfigured: true,
+          registeredAt: null,
+          loginMethod: null,
+        },
+        { ref: "odd", origin: "https://a.example", credentialConfigured: false, registeredAt: null, loginMethod: null },
       ],
     });
   });
@@ -117,6 +132,149 @@ describe("등록 쓰기 — 자격 값 없이 label만", () => {
   });
 });
 
+// 배운 로그인 방법(서버 login_method, 계약 model-login-attempts §6-1-3). 닫힌 칸 · 값 목록이고 모르는 값은 받지 않는다.
+describe("login_method 파서", () => {
+  const method = {
+    http_method: "POST",
+    path: "/login",
+    format: "form",
+    identifier_field: "email",
+    password_field: "password",
+    other_fields: ["_csrf"],
+    fields_from_response: ["_csrf"],
+    session_source: "set_cookie",
+    session_names: ["connect.sid"],
+    session_sent_as: "cookie",
+  };
+  const learned = {
+    at: "2026-11-26T12:00:00Z",
+    run_ref: "run-1",
+    stage: "diagnosis",
+    attempt_ref: "diagnosis-3",
+    evidence: "observed_contrast",
+  };
+  const verified = {
+    at: "2026-11-26T12:30:00Z",
+    run_ref: "run-1",
+    attempt_ref: "confirmation-1",
+    evidence: "e3_relogin",
+  };
+
+  it("계약 예시(verified)를 그대로 읽는다", () => {
+    expect(parseLoginMethod({ state: "verified", learned, verified, method })).toEqual({
+      state: "verified",
+      clearedReason: null,
+      learned: {
+        at: Date.parse(learned.at),
+        runRef: "run-1",
+        stage: "diagnosis",
+        attemptRef: "diagnosis-3",
+        evidence: "observed_contrast",
+      },
+      verified: { at: Date.parse(verified.at), runRef: "run-1", attemptRef: "confirmation-1", evidence: "e3_relogin" },
+      method: {
+        httpMethod: "POST",
+        path: "/login",
+        format: "form",
+        identifierField: "email",
+        passwordField: "password",
+        otherFields: ["_csrf"],
+        fieldsFromResponse: ["_csrf"],
+        sessionSource: "set_cookie",
+        sessionNames: ["connect.sid"],
+        sessionSentAs: "cookie",
+      },
+    });
+  });
+
+  it("none · learned · 칸 없음", () => {
+    expect(parseLoginMethod({ state: "none" })).toEqual({
+      state: "none",
+      clearedReason: null,
+      learned: null,
+      verified: null,
+      method: null,
+    });
+    expect(parseLoginMethod({ state: "none", cleared_reason: "credential_changed" })).toMatchObject({
+      clearedReason: "credential_changed",
+    });
+    expect(parseLoginMethod({ state: "learned", learned, method })).toMatchObject({ state: "learned", verified: null });
+    // 서버가 이 칸을 싣기 전 응답 → 칸 없음(화면은 '아직 없음')
+    expect(parseLoginMethod(undefined)).toBeNull();
+  });
+
+  it("모르는 값 · 닫힌 칸 밖 · 상태와 안 맞는 칸 묶음은 받지 않는다", () => {
+    const bad: unknown[] = [
+      null,
+      "verified",
+      { state: "maybe" },
+      { state: "maybe", learned, method },
+      { state: "none", cleared_reason: "other" },
+      { state: "learned", cleared_reason: "target_reapproved", learned, method },
+      { state: "none", learned },
+      { state: "learned", method },
+      { state: "learned", learned },
+      { state: "learned", learned: { ...learned, evidence: "guess" }, method },
+      { state: "learned", learned: { ...learned, stage: "confirmation" }, method },
+      { state: "learned", learned: { ...learned, at: "어제" }, method },
+      { state: "learned", learned, method, verified },
+      { state: "verified", learned, method },
+      { state: "verified", learned, method, verified: { ...verified, evidence: "observed_contrast" } },
+      { state: "learned", learned, method: { ...method, format: "xml" } },
+      { state: "learned", learned, method: { ...method, session_source: "query" } },
+      { state: "learned", learned, method: { ...method, other_fields: "x" } },
+      { state: "learned", learned, method: { ...method, password: "seeded" } },
+      { state: "learned", learned: { ...learned, value: "x" }, method },
+      { state: "none", extra: true },
+      // 서버가 만들 수 없는 값(#996 경준 리뷰 P3): POST 밖 메서드 · 날짜만 있는 시각 · 모양 밖 세션 전달 방식
+      { state: "learned", learned, method: { ...method, http_method: "GET" } },
+      { state: "learned", learned: { ...learned, at: "2026-11-27" }, method },
+      { state: "verified", learned, method, verified: { ...verified, at: "2026-11-27" } },
+      { state: "learned", learned, method: { ...method, session_sent_as: "somewhere" } },
+      { state: "learned", learned, method: { ...method, identifier_field: 7 } },
+    ];
+    for (const v of bad) expect(parseLoginMethod(v)).toBe("invalid");
+  });
+
+  it("서버가 정상으로 내는 값은 받는다 — 빈 아이디 칸(비밀번호만 보내는 로그인) · 헤더 세션 전달 · 빈 세션 전달 방식(#996 경준 리뷰 P2 · P3)", () => {
+    expect(parseLoginMethod({ state: "learned", learned, method: { ...method, identifier_field: "" } })).toMatchObject({
+      method: { identifierField: "" },
+    });
+    const header = {
+      ...method,
+      format: "json",
+      other_fields: [],
+      fields_from_response: [],
+      session_source: "json_field",
+      session_names: ["token"],
+      session_sent_as: "Authorization:Bearer ",
+    };
+    expect(parseLoginMethod({ state: "learned", learned, method: header })).toMatchObject({
+      method: { sessionSentAs: "Authorization:Bearer " },
+    });
+    // 세션 전달 방식이 아직 없으면 빈 값이다(계약 §3 · §6-1-2, #996 경준 리뷰 P3)
+    expect(parseLoginMethod({ state: "learned", learned, method: { ...method, session_sent_as: "" } })).toMatchObject({
+      method: { sessionSentAs: "" },
+    });
+  });
+
+  it("getAccounts 가 계정마다 login_method 를 싣는다(형식 밖이면 invalid, 계정 행은 그대로)", async () => {
+    api.mockResolvedValueOnce({
+      accounts: [
+        { label: "owner", credential_configured: true, login_method: { state: "learned", learned, method } },
+        { label: "peer", login_method: { state: "learned" } },
+      ],
+    });
+    const r = await getAccounts(target);
+    expect(
+      r.accounts.map((a) => [a.ref, typeof a.loginMethod === "object" ? a.loginMethod?.state : a.loginMethod]),
+    ).toEqual([
+      ["owner", "learned"],
+      ["peer", "invalid"],
+    ]);
+  });
+});
+
 describe("자격 지우기(#982) — 값 없이 DELETE", () => {
   it("clearAccountCredential: DELETE …/credential, 응답이 미설정일 때만 참, 형식 밖 라벨은 보내지 않는다", async () => {
     api.mockResolvedValueOnce({ account: { label: "owner", credential_configured: false } });
@@ -133,5 +291,60 @@ describe("자격 지우기(#982) — 값 없이 DELETE", () => {
     api.mockClear();
     await expect(clearAccountCredential("t1", "User@x")).rejects.toThrow();
     expect(api).not.toHaveBeenCalled();
+  });
+});
+
+// 계정 줄 로그인 방법 꼬리표(§6-1-3 화면 몫). 글 · 색 종류 · 마우스 설명만이고 값은 없다.
+describe("login_method 꼬리표", () => {
+  const method = {
+    http_method: "POST",
+    path: "/login",
+    format: "form",
+    identifier_field: "email",
+    password_field: "password",
+    other_fields: [],
+    fields_from_response: [],
+    session_source: "set_cookie",
+    session_names: ["sid"],
+    session_sent_as: "cookie",
+  };
+  const learned = {
+    at: "2026-11-26T12:00:00Z",
+    run_ref: "run-1",
+    stage: "exploration",
+    attempt_ref: "a-1",
+    evidence: "observed_contrast",
+  };
+  const verified = { at: "2026-11-26T12:30:00Z", run_ref: "run-1", attempt_ref: "c-1", evidence: "e3_relogin" };
+  const badge = (v: unknown) => loginMethodBadge(parseLoginMethod(v));
+
+  it("칸이 없으면(그 칸을 싣기 전 서버) 꼬리표를 두지 않는다", () => {
+    expect(badge(undefined)).toBeNull();
+  });
+
+  it("검증됨 · 배움 · 아직 없음 · 확인 못 함을 색 종류와 같이 낸다", () => {
+    expect(badge({ state: "verified", learned, verified, method })).toMatchObject({
+      text: "로그인 방법 검증됨",
+      tone: "ok",
+    });
+    expect(badge({ state: "learned", learned, method })).toMatchObject({ text: "로그인 방법 배움", tone: "learned" });
+    expect(badge({ state: "none" })).toMatchObject({ text: "로그인 방법 아직 없음", tone: "none" });
+    expect(badge({ state: "learned" })).toMatchObject({ text: "로그인 방법 확인 못 함", tone: "unknown" });
+  });
+
+  it("마우스 설명: 배운 단계 · 방법 칸 이름을 싣고, 검증됨은 다시 로그인한 확인을 앞에 둔다", () => {
+    const l = badge({ state: "learned", learned, method });
+    expect(l?.title).toContain("탐색 단계에서 배움");
+    expect(l?.title).toContain("POST /login · form · 세션 sid");
+    expect(l?.title).toContain("'검증됨'이 됩니다");
+    const v = badge({ state: "verified", learned, verified, method });
+    if (!v) throw new Error("검증됨 꼬리표가 없음");
+    expect(v.title.split("\n")[0]).toContain("확정 단계에서 이 방법으로 다시 로그인해 확인했습니다");
+    expect(v.title).toContain("POST /login");
+  });
+
+  it("예전 방법이 지워진 까닭(cleared_reason)을 설명에 싣는다", () => {
+    expect(badge({ state: "none", cleared_reason: "target_reapproved" })?.title).toContain("대상을 다시 승인해서");
+    expect(badge({ state: "none", cleared_reason: "credential_changed" })?.title).toContain("자격을 다시 넣어서");
   });
 });
