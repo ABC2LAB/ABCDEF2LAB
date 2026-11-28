@@ -40,7 +40,8 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 				return e
 			}(), login: login, want: CandidateFirstReadLoginPage},
 		{name: "absolute action to login path", ev: html(responseevidence.StateComplete, responseevidence.HTMLForm{Method: "POST", Action: "absolute:/login"}), login: login, want: CandidateFirstReadLoginPage},
-		{name: "inputs omitted", ev: html(responseevidence.StateComplete, responseevidence.HTMLForm{Method: "post", Action: "/search", InputsOmitted: 3}), login: login, want: CandidateFirstReadLoginPage},
+		{name: "inputs omitted", ev: html(responseevidence.StateComplete, responseevidence.HTMLForm{Method: "post", Action: "/search", InputsOmitted: 3}), login: login, want: CandidateFirstReadUnconfirmed},
+		{name: "configured login inputs omitted", ev: html(responseevidence.StateComplete, responseevidence.HTMLForm{Method: "post", Action: "/search", InputsOmitted: 3}), want: CandidateFirstReadUnconfirmed},
 		{name: "forms omitted", ev: func() *responseevidence.Evidence {
 			e := html(responseevidence.StateComplete)
 			e.HTML.FormsOmitted = 2
@@ -48,6 +49,9 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 		}(), login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "html truncated", ev: html(responseevidence.StateTruncated, passwordChange), login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "html limited", ev: html(responseevidence.StateLimited), login: login, want: CandidateFirstReadUnconfirmed},
+		{name: "json limited", ev: &responseevidence.Evidence{State: responseevidence.StateLimited, MediaClass: "json"}, login: login, want: CandidateFirstReadUnconfirmed},
+		{name: "json truncated", ev: &responseevidence.Evidence{State: responseevidence.StateTruncated, MediaClass: "json"}, login: login, want: CandidateFirstReadUnconfirmed},
+		{name: "unsupported media", ev: &responseevidence.Evidence{State: responseevidence.StateUnsupportedMedia, MediaClass: "other"}, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "evidence missing", noEvid: true, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "evidence not recorded", ev: &responseevidence.Evidence{State: responseevidence.StateNotRecorded, MediaClass: "json"}, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "redirect", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 302 }, ev: &responseevidence.Evidence{State: responseevidence.StateComplete, MediaClass: "html"}, login: login, want: CandidateFirstReadUnconfirmed},
@@ -59,7 +63,7 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 		{name: "other account session", obs: func(o *e2proxy.HTTPObservation) {
 			o.RequestAccountRef = "2222222222222222222222222222222222222222222222222222222222222222"
 		}, login: login, want: CandidateFirstReadUnconfirmed},
-		{name: "head request", obs: func(o *e2proxy.HTTPObservation) { o.Method = "HEAD" }, noEvid: true, login: login, want: ""},
+		{name: "head request without body evidence", obs: func(o *e2proxy.HTTPObservation) { o.Method = "HEAD" }, noEvid: true, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "configured login has no learned form", ev: html(responseevidence.StateComplete, loginForm), want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

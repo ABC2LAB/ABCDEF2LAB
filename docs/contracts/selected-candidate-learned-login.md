@@ -25,7 +25,7 @@
 2. 저장된 학습 방법과 그 방법이 지금 것이 된 시각(`since`)을 #996 저장 상태(계정 저널 `login_method_learned`)에서 레지스트리 잠금 한 번으로 읽는다(`learnedLoginMethodState`, 지금 대상 판·자격 판에 묶인 것만).
    - 저장된 방법이 **실제로 없을 때만**(`learned_login_none`) 9칸으로 `configured`(전환 기간 호환, 9칸-2에서 없어짐). 9칸도 없으면 `none/learned_login_none`. 읽기 경계가 없거나(`since`를 못 주는 경계 포함) 저장 조회가 실패하면 방법 없음으로 보지 않는다(9칸으로 넘어가지 않음).
    - 대상 재승인·자격 변경·기록 손상(`learned_login_target_changed`·`learned_login_credential_changed`·`learned_login_record_invalid`)은 그 사유로 `none`. 9칸·다른 계정으로 넘어가지 않는다.
-3. 읽기 경계가 없거나 `since`가 비었거나 관찰 시각(`at`)보다 늦으면 `none/learned_login_verification_unavailable`(9칸으로 넘어가지 않음). 조회와 verified 판단·예약은 다른 잠금 구간이라, verified 판단·예약은 같은 잠금 안에서 지금 저장된 방법 digest·`since`·판본이 조회 결과와 같은지 다시 본다(그 사이 방법이 바뀌었거나 다시 지금 것이 됐으면 `learned_login_unverified`).
+3. 읽기 경계가 없거나 `since`가 비었거나 관찰 시각(`at`)보다 늦거나 저장 순서 세대가 없으면 `none/learned_login_verification_unavailable`(9칸으로 넘어가지 않음). 조회와 verified 판단·예약은 다른 잠금 구간이라, verified 판단·예약은 같은 잠금 안에서 지금 저장된 방법 digest·`since`·저장 순서 세대·판본이 조회 결과와 같은지 다시 본다(그 사이 방법이 바뀌었거나 다시 지금 것이 됐으면 `learned_login_unverified`).
 4. verified인지 본다(§3). 아니면 `none/learned_login_unverified`. 같은 계정의 다른 #950 로그인이 진행 중이면 `none/candidate_login_in_progress`, 앞선 로그인의 결과·해제를 남기지 못했으면 `none/candidate_login_unresolved`(§5-1).
 5. verified 방법의 원본 시도가 지금도 원본 회차 보호 기록과 맞는지 다시 본다(§3 표의 출처 재대조). 맞지 않으면 그 사유로 `none`. 통과하면 `learned`, `trust: verified`, `verified_ref`.
 
@@ -36,7 +36,7 @@
 #950은 verified 방법만 쓴다(2026-11-27 팀 결정: learned는 가입·탈퇴 POST를 거르지 못함). verified는 다음을 모두 만족하는 `login_method_verified` 줄이 있다는 뜻이다(`loginMethodVerifiedFor`, 계정 목록 API의 `verified` 상태와 같은 판독).
 
 - 지금 학습 방법과 같은 `method_sha256`, 지금 대상 판, 지금 자격 판.
-- 그 방법이 지금 것이 된 시각(`since`)보다 **늦음**. 관찰 시각(`at`)이 아니라 `since`다: 같은 방법을 다시 배우면 `at`만 늦어지고 `since`는 그대로라 그 사이의 검증도 인정하고, 다른 방법으로 바뀌었다 돌아오면 `since`가 새로 정해져 옛 검증을 인정하지 않는다. 같은 시각의 검증은 순서를 추정하지 않고 인정하지 않는다.
+- 그 방법이 지금 것이 된 시각(`since`)보다 **늦음**. 관찰 시각(`at`)이 아니라 `since`다: 같은 방법을 다시 배우면 `at`만 늦어지고 `since`는 그대로라 그 사이의 검증도 인정한다. 다른 방법으로 바뀌었다 돌아오면 이전 verified를 상태에서 버려 옛 검증을 인정하지 않는다(두 학습 시각이 같아도). 같은 시각의 검증은 순서를 추정하지 않고 인정하지 않는다. 읽기와 게이트 사이의 같은 시각 A→B→A는 저장 순서 세대가 막는다.
 - 선택 후보 로그인 실패·결과 불명으로 해제되지 않음(§5-1). 해제 뒤 E③가 다시 검증하면 새 검증 줄로 다시 verified가 된다(선택 후보 로그인 성공은 verified를 만들지 않음).
 
 출처 재대조는 verified를 대신하지 않는다. verified 방법의 원본 시도가 지금도 원본 회차 보호 기록과 맞는지 보는 추가 확인이다. 회차 상태에 남은 보호 기록만 다시 읽고 실행 메모리의 E② 감사 조회는 회차 뒤에 쓰지 않는다.
@@ -48,7 +48,7 @@
 
 원본 회차 재대조에서는 선택한 시도 참조·방법 digest와 함께 시도 시각도 저장 줄과 정확히 비교한다. 원본 실행 정책의 계정 자격 파일 이름에 현재 대상 ID가 결속됐는지, 로그인 규칙의 origin이 현재 승인 origin인지, 실행 시작 시각이 현재 대상 승인보다 이르지 않은지도 확인한다. 쓰지 않는 것: 탐색 근거 정책이 없는 이전 회차(`exploration_unaudited`), 감사 저널이 없거나 검증되지 않는 진단 단계 출처, 원본 회차 결속·기록·근거 유실·손상(`learned_login_record_invalid`·`learned_login_transport_unverified`).
 
-⑤-B(#996, 병합됨)와의 경계: 읽기 `learnedLoginMethodState`는 #996 저장 상태(`loginLearned.since`) 위에 이 PR이 구현한다(공통 저장 코드는 바꾸지 않음). ⑤-B 담당자에게 남은 요청: (c) 같은 시각 사건의 순서를 시각 비교로 정하지 않도록 저장 줄에 저널 순서(세대) 칸을 두는 것(지금은 같은 시각 검증을 인정하지 않는 보수 판정). (a) 저장 때 `ReadConfirmationHistory`(인계 실패 표지)·`VerifyTransport`/`VerifyExplorationEvidence`/`VerifyFieldSources`를 거친 시도만 남기고 그 출처 수준을 저장 줄에 남기기(#996 `5d3f7550`부터 인계 실패 표지는 막지만, 실제 송신 근거 대조 없이 `Select()` 결과를 `learned`로 남긴다 — 통합 시험 `TestLearnedStoreSkipsTransportProvenanceButSelectedRefuses`로 확인), (b) 읽기 경계가 방법이 지금 것이 된 시각(`since`)도 주기. 선택 검증의 재대조는 (a)가 들어와도 원본 기록 유실·변경을 보는 두 번째 확인으로 남긴다.
+⑤-B(#996, 병합됨)와의 경계: 읽기 `learnedLoginMethodState`는 #996 저장 상태(`loginLearned.since`) 위에 이 PR이 구현한다. 같은 시각 A→B→A에서 옛 verified가 되살아나지 않도록 이 PR은 저장 재생에서 방법 전환 시 옛 verified를 버리고, 재생 순서 세대를 계산해 단일 잠금 조회·게이트·예약에 결속한다. 이 세대는 계정 저널의 순서에서 다시 계산되며 외부 API에 쓰지 않는다. #996 저장은 인계 실패 표지는 확인하지만 실제 송신 근거 대조 없이 `Select()` 결과를 `learned`로 남긴다(통합 시험 `TestLearnedStoreSkipsTransportProvenanceButSelectedRefuses`). 선택 검증의 출처 재대조는 원본 기록 유실·변경을 보는 추가 확인으로 남긴다.
 
 ## 4. 실행 경계 (E②)
 
@@ -91,13 +91,14 @@
 |---|---|
 | 로그인 POST를 보낸 뒤 400 이상·로그인 화면 재등장(비밀번호 칸·로그인 경로 리다이렉트)·세션 없음 | 해제 `candidate_login_failed` |
 | 로그인 POST를 보낸 뒤 결과 불명(전달 시작했지만 기록이 not_sent인 경우 포함) | 해제 `candidate_login_result_unknown` |
+| 로그인 결과 훅이 오지 않아 POST 송신 여부를 확인할 수 없음 | 해제 `candidate_login_result_unknown` |
 | 로그인 직후 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403 | 해제 `candidate_first_read_denied`, 남은 행동 미송신 |
 | 첫 인증 읽기가 학습 방법의 로그인 화면으로 돌아옴(HTML 근거에 학습 로그인 경로로 가는 POST 폼, 또는 학습 방법의 아이디 칸과 비밀번호 칸이 함께 있는 폼) | 해제 `candidate_first_read_login_page`, 남은 행동 미송신 |
-| 로그인은 됐지만 첫 인증 읽기로 인증을 확인할 수 없음(응답 미완료·상태 없음, 이 계정 세션이 실리지 않음, 3xx, 응답 구조 근거 없음·불완전·폼 생략) | 해제 `candidate_auth_unconfirmed`, 남은 행동 미송신 |
+| 로그인은 됐지만 첫 인증 읽기로 인증을 확인할 수 없음(응답 미완료·상태 없음, 이 계정 세션이 실리지 않음, 3xx, 첫 행동 HEAD, 응답 구조 근거 없음·제한·불완전·폼/입력 생략) | 해제 `candidate_auth_unconfirmed`, 남은 행동 미송신 |
 | 예약을 잡은 프로세스가 결과를 남기기 전에 사라짐(재시작 뒤 남은 예약) | 해제 `candidate_login_interrupted` |
 | 승인 거절·예산 부족·송신 전 권한 철회·송신 전 취소·준비 GET만 보냄 | 유지(`not_sent`) |
 
-송신 여부는 E② 학습 로그인 결과(로그인 POST 영수증의 전달 시작·기록 칸)로 정한다. 서버가 실행 시작의 학습 로그인 바로 뒤, 권한 재확인보다 먼저 실행기에 결과를 넘긴다(`SelectedLogin` 훅). 과거 verified 줄은 지우거나 고치지 않고 현재 유효성만 바꾼다. 해제 줄이 있으면 계정 목록 API의 상태는 `verified`에서 `learned`로 돌아간다(새 `cleared_reason` 값은 없음).
+송신 여부는 E② 학습 로그인 결과(로그인 POST 영수증의 전달 시작·기록 칸)로 정한다. 서버가 실행 시작의 학습 로그인 바로 뒤, 권한 재확인보다 먼저 실행기에 결과를 넘긴다(`SelectedLogin` 훅). 훅이 없으면 미전송 근거가 없으므로 결과 불명으로 해제한다. 과거 verified 줄은 지우거나 고치지 않고 현재 유효성만 바꾼다. 해제 줄이 있으면 계정 목록 API의 상태는 `verified`에서 `learned`로 돌아간다(새 `cleared_reason` 값은 없음).
 
 같은 대상·계정(안정 식별자: 대상 ID + 라벨. 자격 판·방법 digest는 따로 대조)의 선택 로그인은 한 번에 하나다. 열린 예약이 있으면 두 번째 계획·실행은 `candidate_login_in_progress`로 멈춘다. 결과(종료·해제 줄)를 남기지 못하면 예약은 열린 채 남아 그 계정에 `candidate_login_unresolved`를 돌려준다. 쓰기 전에만 실패하고 보호 저널은 계속 정상이라면 다른 계정은 계속 쓸 수 있다. 보호 저널의 실제 append가 실패하면 저널 전체가 poisoned 상태가 되고 레지스트리의 `check()`가 실패하므로 다른 계정도 `candidate_login_unresolved`로 막힌다. 재시작 뒤 이 프로세스가 잡지 않은 열린 예약은 결과 불명으로 보고 해제 줄(`candidate_login_interrupted`)을 남긴 뒤에만 닫는다. 그 기록도 못 남기면 계속 막는다. 계정 저널은 디렉터리 배타 잠금으로 한 프로세스만 쓰므로 "이 프로세스가 잡은 예약" 판단이 다른 프로세스의 예약을 착각하지 않는다.
 
@@ -129,6 +130,6 @@
 ## 9. 알려진 한계
 
 - 원본 회차 디렉터리(`runs/<작업>`)를 보관 정책으로 지우면 verified 방법이라도 출처 재대조를 못 해 쓰지 않는다(안전 측).
-- 첫 인증 읽기는 E② 실행기가 다음 행동을 보내기 전에 본다(검증된 영수증 + 그 시도의 #999 응답 구조 근거, 새 요청 없음). 막힘·로그인 화면·확인 불가면 남은 행동을 보내지 않고, 이미 받은 첫 읽기 관찰은 실행 결과로 돌려준 뒤 실행을 실패(사유는 위 표의 해제 사유와 같음)로 끝낸다. 판정·근거 저장은 하지 않는다. 응답 구조 근거에 Location 값이 없어 3xx는 목적지를 보지 않고 확인 불가로 둔다. 비밀번호 칸만 있는 폼(비밀번호 변경 등)은 로그인 화면으로 보지 않는다. 계획한 재현 행동이 정당하게 403을 받거나 큰 HTML이라 근거가 제한(`limited`)되는 경우도 해제된다(확신이 없으면 해제, E③ 다시 검증으로 회복). 로그인 설정(9칸) 계획은 학습 방법이 없어 로그인 화면 판정 없이 상태·세션·근거 검사만 한다.
+- 첫 인증 읽기는 E② 실행기가 다음 행동을 보내기 전에 본다(검증된 영수증 + 그 시도의 #999 응답 구조 근거, 새 요청 없음). 막힘·로그인 화면·확인 불가면 남은 행동을 보내지 않고, 이미 받은 첫 읽기 관찰은 실행 결과로 돌려준 뒤 실행을 실패(사유는 위 표의 해제 사유와 같음)로 끝낸다. 판정·근거 저장은 하지 않는다. 응답 구조 근거에 Location 값이 없어 3xx는 목적지를 보지 않고 확인 불가로 둔다. 첫 행동 HEAD도 본문이 없어 200 로그인 화면 복귀를 배제할 수 없으므로 확인 불가다. 비밀번호 칸만 있는 폼(비밀번호 변경 등)은 로그인 화면으로 보지 않는다. 계획한 재현 행동이 정당하게 403을 받거나 응답 구조 근거가 제한(`limited`)되는 경우도 해제된다(확신이 없으면 해제, E③ 다시 검증으로 회복). 로그인 설정(9칸) 계획은 학습 방법이 없어 로그인 화면 판정 없이 상태·세션·근거 검사만 한다.
 - 여러 준비 GET이 필요한 로그인, MFA·OTP·캡차, Basic 로그인은 범위 밖이다.
 - 화면 표시(계획의 인증 준비 유형·준비 요청 수·출처 수준, 실패 사유)는 경준님 인계: [합성 fixture](fixtures/selected-candidate-learned-login.json).

@@ -230,7 +230,8 @@ func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string,
 		return CandidateFirstReadUnconfirmed
 	}
 	if o.Method == "HEAD" {
-		return ""
+		// 본문이 없는 첫 읽기로는 200 로그인 화면 복귀를 배제할 수 없다.
+		return CandidateFirstReadUnconfirmed
 	}
 	var ev *responseevidence.Evidence
 	for i := range trusted.Call.ResponseEvidence {
@@ -238,15 +239,20 @@ func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string,
 			ev = &trusted.Call.ResponseEvidence[i].Evidence
 		}
 	}
-	if ev == nil || ev.State == responseevidence.StateNotReceived || ev.State == responseevidence.StateIncomplete ||
-		ev.State == responseevidence.StateNotRecorded {
+	// 구조 추출이 제한되거나 실패한 응답에는 로그인 화면이 숨어 있을 수 있다.
+	if ev == nil || ev.State != responseevidence.StateComplete {
 		return CandidateFirstReadUnconfirmed
 	}
 	if ev.MediaClass != "html" {
 		return ""
 	}
-	if ev.State != responseevidence.StateComplete || ev.HTML == nil || ev.HTML.FormsOmitted > 0 {
+	if ev.HTML == nil || ev.HTML.FormsOmitted > 0 {
 		return CandidateFirstReadUnconfirmed
+	}
+	for _, form := range ev.HTML.Forms {
+		if form.InputsOmitted > 0 {
+			return CandidateFirstReadUnconfirmed
+		}
 	}
 	if selectedLoginFormPresent(ev.HTML, login) {
 		return CandidateFirstReadLoginPage
@@ -254,16 +260,12 @@ func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string,
 	return ""
 }
 
-// selectedLoginFormPresent는 HTML 근거에 학습 방법의 로그인 폼이 있는지다. 입력이 생략된 폼은 로그인 폼이 아니라고 단정할 수
-// 없어 있다고 본다(보수).
+// selectedLoginFormPresent는 완전한 HTML 근거에 학습 방법의 로그인 폼이 있는지다.
 func selectedLoginFormPresent(h *responseevidence.HTMLStructure, login *learnedlogin.Method) bool {
 	if login == nil {
 		return false
 	}
 	for _, f := range h.Forms {
-		if f.InputsOmitted > 0 {
-			return true
-		}
 		if strings.EqualFold(f.Method, "post") && strings.TrimPrefix(f.Action, "absolute:") == login.Path {
 			return true
 		}

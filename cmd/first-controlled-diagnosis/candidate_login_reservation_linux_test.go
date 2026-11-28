@@ -17,18 +17,19 @@ import (
 // reservationFixture는 두 계정(tester-a·tester-b)이 같은 방법을 verified로 가진 대상이다.
 type reservationFixture struct {
 	// actions는 고정 준비(검증 줄) 뒤에 쓴 계정 저널 action이다.
-	actions *[]string
-	r       *productTargetRegistry
-	root    string
-	rec     productTargetRecord
-	method  learnedlogin.Method
-	since   time.Time
+	actions    *[]string
+	r          *productTargetRegistry
+	root       string
+	rec        productTargetRecord
+	method     learnedlogin.Method
+	since      time.Time
+	generation uint64
 }
 
 func newReservationFixture(t *testing.T) reservationFixture {
 	t.Helper()
 	r, root, rec := learnedAccountTarget(t)
-	f := reservationFixture{r: r, root: root, rec: rec, method: learnedMethod("/login"), since: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)}
+	f := reservationFixture{r: r, root: root, rec: rec, method: learnedMethod("/login"), since: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC), generation: 1}
 	for _, label := range []string{"tester-a", "tester-b"} {
 		storeLearned(t, r, rec, label, learnedlogin.Learned{Method: f.method, Source: learnedlogin.Source{RunRef: "run-learned", AttemptRef: "diagnosis-1", At: f.since}})
 		verifyStored(t, r, rec, label, f.method, "confirmation-1", f.since.Add(time.Hour))
@@ -39,7 +40,7 @@ func newReservationFixture(t *testing.T) reservationFixture {
 }
 
 func (f reservationFixture) gate(label, holder string) (string, string) {
-	return f.r.candidateLoginGate(f.rec.Target.ID, label, f.method.Digest(), f.rec.Target.Revision, credentialOf(f.r, f.rec.Target.ID, label), f.since, holder)
+	return f.r.candidateLoginGate(f.rec.Target.ID, label, f.method.Digest(), f.rec.Target.Revision, credentialOf(f.r, f.rec.Target.ID, label), f.since, f.generation, holder)
 }
 
 func (f reservationFixture) reserve(t *testing.T, label, ref string) string {
@@ -48,7 +49,7 @@ func (f reservationFixture) reserve(t *testing.T, label, ref string) string {
 	if reason != "" {
 		return reason
 	}
-	return f.r.reserveCandidateLogin(f.rec.Target.ID, label, f.method.Digest(), f.rec.Target.Revision, credentialOf(f.r, f.rec.Target.ID, label), f.since,
+	return f.r.reserveCandidateLogin(f.rec.Target.ID, label, f.method.Digest(), f.rec.Target.Revision, credentialOf(f.r, f.rec.Target.ID, label), f.since, f.generation,
 		verified, ref)
 }
 
@@ -180,6 +181,7 @@ func TestCandidateLoginLateFailureKeepsNewerVerified(t *testing.T) {
 	// 새 자격으로는 학습 방법부터 다시 배운 뒤(#996: 자격이 바뀌면 옛 방법은 지금 방법이 아님) E③가 새로 검증한다.
 	f.since = f.since.Add(90 * time.Minute)
 	storeLearned(t, f.r, f.rec, "tester-a", learnedlogin.Learned{Method: f.method, Source: learnedlogin.Source{RunRef: "run-relearned", AttemptRef: "diagnosis-2", At: f.since}})
+	f.generation++
 	verifyStored(t, f.r, f.rec, "tester-a", f.method, "confirmation-2", f.since.Add(30*time.Minute))
 	if err := f.r.finishCandidateLogin(f.rec.Target.ID, "tester-a", "candidate-1", "", candidateLoginClearedFailed); err != nil {
 		t.Fatal(err)
@@ -344,7 +346,7 @@ func selectedObservation(seq uint64, account string, status int, complete bool) 
 	return o
 }
 
-// ST04~ST08·G11: 예약을 닫을 결과. 학습 로그인을 시작하지 않았거나 POST를 전달하지 않았으면 유지, 보낸 뒤 실패·결과 불명·첫
+// ST04~ST08·G11: 예약을 닫을 결과. 훅이 POST 미전송을 확인했을 때만 유지, 훅 누락·보낸 뒤 실패·결과 불명·첫
 // 인증 읽기 막힘(401·403)·첫 인증 읽기 미완료면 해제한다. 기록 칸이 not_sent여도 전달을 시작했으면 보낸 것으로 본다.
 func TestCandidateSelectedLoginClassify(t *testing.T) {
 	account := strings.Repeat("a", 64)
@@ -358,7 +360,7 @@ func TestCandidateSelectedLoginClassify(t *testing.T) {
 		firstRead         string
 		finished, cleared string
 	}{
-		{name: "login never started", finished: candidateLoginFinishedNotSent},
+		{name: "login result hook missing", cleared: candidateLoginClearedUnknown},
 		{name: "not sent (approval, budget, revoked)", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthNotSent,
 			Transport: learnedlogin.TransportNotSent}, finished: candidateLoginFinishedNotSent},
 		{name: "not_sent record but forwarded", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthNotSent,

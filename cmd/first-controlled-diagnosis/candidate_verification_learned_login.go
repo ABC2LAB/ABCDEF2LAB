@@ -64,11 +64,11 @@ func (r *productTargetRegistry) candidateAccount(principal, targetID, accountRef
 	return productCandidateAccount{rec: rec, label: found.label, credential: found.credentialSHA256, path: r.credentialPath(targetID, found.label)}, ""
 }
 
-// productLearnedMethodStateReader는 지금 배운 방법과 그 방법이 지금 것이 된 시각(since)을 한 번에 읽는 경계다(⑤-B 저장의
+// productLearnedMethodStateReader는 지금 배운 방법·그 방법이 지금 것이 된 시각(since)·저장 순서 세대를 한 번에 읽는 경계다(⑤-B 저장의
 // login_method_learned 상태). at(관찰 시각)은 같은 방법을 다시 배우면 바뀌지만 since는 바뀌지 않는다. verified는 since 뒤의
 // 검증만 인정한다(loginMethodVerifiedFor). 구현이 없으면 저장된 방법이 있어도 verified를 판단할 수 없어 쓰지 않는다.
 type productLearnedMethodStateReader interface {
-	learnedLoginMethodState(targetID, label string, revision uint64, credentialSHA256 string) (learnedlogin.Learned, time.Time, learnedlogin.Reason)
+	learnedLoginMethodState(targetID, label string, revision uint64, credentialSHA256 string) (learnedlogin.Learned, time.Time, uint64, learnedlogin.Reason)
 }
 
 // verifySelectedLearnedSource는 저장된 학습 방법의 원본 시도를 원본 회차의 보호 기록으로 다시 대조하고 출처 수준을 준다.
@@ -195,34 +195,35 @@ func (p *productRuntime) learnedMethodReader() productLearnedMethodReader {
 
 // candidateLearnedState는 지금 verified인 학습 방법과 계정·since다. 계획·예약·송신 직전 확인이 같은 판독을 쓴다.
 type candidateLearnedState struct {
-	account productCandidateAccount
-	learned learnedlogin.Learned
-	since   time.Time
+	account    productCandidateAccount
+	learned    learnedlogin.Learned
+	since      time.Time
+	generation uint64
 }
 
 // learnedLoginMethodState는 #996 저장(계정 저널 login_method_learned 상태)에서 지금 학습 방법·원본 시도·관찰 시각(at)과 그 방법이
-// 지금 것이 된 시각(since)을 레지스트리 잠금 한 번 안에서 읽는다(productLearnedMethodStateReader). 회차에 결속한 대상 판·자격 판과
+// 지금 것이 된 시각(since)·저장 순서 세대를 레지스트리 잠금 한 번 안에서 읽는다(productLearnedMethodStateReader). 회차에 결속한 대상 판·자격 판과
 // 같은 방법만 준다. since가 없거나 관찰 시각 뒤면 저장 상태가 어긋난 것이라 기록 오류다.
-func (r *productTargetRegistry) learnedLoginMethodState(targetID, label string, revision uint64, credentialSHA256 string) (learnedlogin.Learned, time.Time, learnedlogin.Reason) {
+func (r *productTargetRegistry) learnedLoginMethodState(targetID, label string, revision uint64, credentialSHA256 string) (learnedlogin.Learned, time.Time, uint64, learnedlogin.Reason) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.check() != nil {
-		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonRecordInvalid
+		return learnedlogin.Learned{}, time.Time{}, 0, learnedlogin.ReasonRecordInvalid
 	}
 	st := r.accounts[targetID][label]
 	if st == nil || st.loginLearned == nil {
-		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonNone
+		return learnedlogin.Learned{}, time.Time{}, 0, learnedlogin.ReasonNone
 	}
 	l := st.loginLearned
 	switch {
 	case l.targetRevision != revision:
-		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonTargetChanged
+		return learnedlogin.Learned{}, time.Time{}, 0, learnedlogin.ReasonTargetChanged
 	case l.credentialSHA256 != credentialSHA256 || st.credentialSHA256 != credentialSHA256:
-		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonCredentialChanged
-	case l.since.IsZero() || l.since.After(l.at):
-		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonRecordInvalid
+		return learnedlogin.Learned{}, time.Time{}, 0, learnedlogin.ReasonCredentialChanged
+	case l.since.IsZero() || l.since.After(l.at) || l.generation == 0:
+		return learnedlogin.Learned{}, time.Time{}, 0, learnedlogin.ReasonRecordInvalid
 	}
-	return learnedlogin.Learned{Method: l.method.Clone(), Source: learnedlogin.Source{RunRef: l.runRef, AttemptRef: l.attemptRef, At: l.at}}, l.since, ""
+	return learnedlogin.Learned{Method: l.method.Clone(), Source: learnedlogin.Source{RunRef: l.runRef, AttemptRef: l.attemptRef, At: l.at}}, l.since, l.generation, ""
 }
 
 // candidateLearnedLookup은 계정과 저장 방법·since를 한 번에 읽는다. 저장된 방법이 정말 없을 때만 ReasonNone이다(9칸 전환 판단은
@@ -236,16 +237,16 @@ func candidateLearnedLookup(targets *productTargetRegistry, reader productLearne
 	if !ok {
 		return candidateLearnedState{}, candidateReasonVerificationUnavailable
 	}
-	stored, since, reason := stateReader.learnedLoginMethodState(targetID, account.label, account.rec.Target.Revision, account.credential)
+	stored, since, generation, reason := stateReader.learnedLoginMethodState(targetID, account.label, account.rec.Target.Revision, account.credential)
 	switch {
 	case reason == learnedlogin.ReasonNone:
 		return candidateLearnedState{account: account}, string(learnedlogin.ReasonNone)
 	case reason != "":
 		return candidateLearnedState{}, string(reason)
-	case since.IsZero() || since.After(stored.Source.At):
+	case since.IsZero() || since.After(stored.Source.At) || generation == 0:
 		return candidateLearnedState{}, candidateReasonVerificationUnavailable
 	}
-	return candidateLearnedState{account: account, learned: stored, since: since}, ""
+	return candidateLearnedState{account: account, learned: stored, since: since, generation: generation}, ""
 }
 
 func candidateLoginChoice(targets *productTargetRegistry, reader productLearnedMethodReader, runsDir, principal, targetID, accountRef, holder string) diagnosisprep.ProductCandidateLogin {
@@ -254,7 +255,7 @@ func candidateLoginChoice(targets *productTargetRegistry, reader productLearnedM
 	}
 	state, reason := candidateLearnedLookup(targets, reader, principal, targetID, accountRef)
 	if reason == string(learnedlogin.ReasonNone) {
-		// 저장 경계가 없는 빌드이거나 저장된 방법이 없을 때만 로그인 설정(9칸)으로 계획한다(전환 기간 호환).
+		// 저장된 방법이 없을 때만 로그인 설정(9칸)으로 계획한다(전환 기간 호환).
 		login, err := targets.targetLogin(principal, targetID)
 		if err != nil || login == nil {
 			return none(string(learnedlogin.ReasonNone))
@@ -269,7 +270,7 @@ func candidateLoginChoice(targets *productTargetRegistry, reader productLearnedM
 	if m.Validate() != "" || m.Method != "POST" {
 		return none(string(learnedlogin.ReasonFormatUnsupported))
 	}
-	verifiedRef, gate := targets.candidateLoginGate(targetID, account.label, m.Digest(), account.rec.Target.Revision, account.credential, state.since, holder)
+	verifiedRef, gate := targets.candidateLoginGate(targetID, account.label, m.Digest(), account.rec.Target.Revision, account.credential, state.since, state.generation, holder)
 	if gate != "" {
 		return none(gate)
 	}
@@ -296,7 +297,7 @@ func (p *productRuntime) reserveCandidateLearnedLogin(principal, targetID, accou
 		return productCandidateAccount{}, reason
 	}
 	a := state.account
-	if reason := p.targets.reserveCandidateLogin(targetID, a.label, state.learned.Method.Digest(), a.rec.Target.Revision, a.credential, state.since,
+	if reason := p.targets.reserveCandidateLogin(targetID, a.label, state.learned.Method.Digest(), a.rec.Target.Revision, a.credential, state.since, state.generation,
 		verifiedRef, ref); reason != "" {
 		return productCandidateAccount{}, reason
 	}

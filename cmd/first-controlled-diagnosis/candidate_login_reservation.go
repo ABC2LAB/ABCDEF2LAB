@@ -150,15 +150,15 @@ func (r *productTargetRegistry) replayCandidateLogin(e productAccountEvent) erro
 
 // candidateVerifiedLocked는 지금 verified인 방법의 검증 줄과 그 참조다(해제된 것·판본 다른 것·since 앞의 것 제외). r.mu를
 // 잡은 채로 부른다.
-func (r *productTargetRegistry) candidateVerifiedLocked(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time) (*productLoginVerified, string) {
+func (r *productTargetRegistry) candidateVerifiedLocked(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time, generation uint64) (*productLoginVerified, string) {
 	rec, ok := r.records[targetID]
 	st := r.accounts[targetID][label]
 	if !ok || st == nil || rec.Target.Revision != revision || st.credentialSHA256 != credential {
 		return nil, ""
 	}
 	// 조회(learnedLoginMethodState)와 이 판단은 다른 잠금 구간이다. 그 사이 방법이 바뀌었거나 다시 지금 것이 됐으면(since가
-	// 다름) 오래된 조회 결과로 verified를 판단하지 않는다. 방법·since·판본을 같은 잠금 안에서 저장 상태와 다시 맞춘다.
-	if l := st.loginLearned; l == nil || l.methodSHA256 != methodSHA256 || !l.since.Equal(since) || l.targetRevision != revision ||
+	// 다름) 오래된 조회 결과로 verified를 판단하지 않는다. 방법·since·저장 순서 세대·판본을 같은 잠금 안에서 다시 맞춘다.
+	if l := st.loginLearned; l == nil || l.methodSHA256 != methodSHA256 || !l.since.Equal(since) || l.generation != generation || l.targetRevision != revision ||
 		l.credentialSHA256 != credential {
 		return nil, ""
 	}
@@ -172,7 +172,7 @@ func (r *productTargetRegistry) candidateVerifiedLocked(targetID, label, methodS
 // candidateLoginGate는 선택 후보 학습 로그인에 쓸 수 있는 verified인지와 그 참조다. holder는 지금 송신 중인 실행의 예약
 // 참조(실행 전·계획 때는 빈 값)다. 다른 실행의 열린 예약이 있으면 막고, 이 프로세스가 잡지 않은 열린 예약(재시작 뒤 남은
 // 예약)은 안전한 쪽(verified 해제)으로 닫아 본 뒤 판단한다.
-func (r *productTargetRegistry) candidateLoginGate(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time, holder string) (string, string) {
+func (r *productTargetRegistry) candidateLoginGate(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time, generation uint64, holder string) (string, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.check() != nil {
@@ -194,7 +194,7 @@ func (r *productTargetRegistry) candidateLoginGate(targetID, label, methodSHA256
 			}
 		}
 	}
-	v, ref := r.candidateVerifiedLocked(targetID, label, methodSHA256, revision, credential, since)
+	v, ref := r.candidateVerifiedLocked(targetID, label, methodSHA256, revision, credential, since, generation)
 	if v == nil {
 		return "", candidateReasonUnverified
 	}
@@ -242,7 +242,7 @@ func (r *productTargetRegistry) closeCandidateLoginLocked(targetID, label, ref, 
 
 // reserveCandidateLogin은 송신 전에 그 계정의 선택 로그인 예약을 남긴다. verifiedRef가 지금 verified 사건과 같고 열린 예약이
 // 없을 때만 쓴다. 쓰지 못하면(저장 실패 포함) 고정 사유이고 대상에 보내지 않는다.
-func (r *productTargetRegistry) reserveCandidateLogin(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time, verifiedRef, ref string) string {
+func (r *productTargetRegistry) reserveCandidateLogin(targetID, label, methodSHA256 string, revision uint64, credential string, since time.Time, generation uint64, verifiedRef, ref string) string {
 	if !candidateLoginReservationRef.MatchString(ref) || len(ref) > candidateLoginReservationRefLimit {
 		return candidateReasonUnresolved
 	}
@@ -265,7 +265,7 @@ func (r *productTargetRegistry) reserveCandidateLogin(targetID, label, methodSHA
 			return candidateReasonUnresolved
 		}
 	}
-	v, current := r.candidateVerifiedLocked(targetID, label, methodSHA256, revision, credential, since)
+	v, current := r.candidateVerifiedLocked(targetID, label, methodSHA256, revision, credential, since, generation)
 	if v == nil || current != verifiedRef {
 		return candidateReasonUnverified
 	}
@@ -333,7 +333,7 @@ func (c *candidateSelectedLoginCapture) done(observations []candidateverify.Stor
 }
 
 // classify는 예약을 닫을 결과다: finished(verified 유지) 또는 cleared(verified 해제 사유) 하나다(팀 결정 2026-11-27).
-//   - 학습 로그인을 시작하지 않았거나 로그인 POST를 전달하지 않았으면(not_sent) 유지한다. 준비 GET만 보낸 경우도 같다.
+//   - 로그인 POST 미전송이 결과 훅으로 확인됐을 때만(not_sent) 유지한다. 훅 자체가 없으면 송신 여부 불명이므로 해제한다.
 //   - 보낸 뒤 분명한 실패(400 이상·로그인 화면·세션 없음)면 candidate_login_failed, 결과 불명이면 candidate_login_result_unknown.
 //   - 로그인 뒤 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403이면 candidate_first_read_denied, 그 읽기가 학습 방법의
 //     로그인 화면으로 돌아왔으면 candidate_first_read_login_page, 그 읽기를 끝까지 받지 못했거나 인증을 확인할 수 없으면
@@ -341,7 +341,10 @@ func (c *candidateSelectedLoginCapture) done(observations []candidateverify.Stor
 func (c *candidateSelectedLoginCapture) classify(accountRef string) (string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.reported || !c.outcome.LoginPossiblySent() {
+	if !c.reported {
+		return "", candidateLoginClearedUnknown
+	}
+	if !c.outcome.LoginPossiblySent() {
 		return candidateLoginFinishedNotSent, ""
 	}
 	switch c.outcome.Result {
