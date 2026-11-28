@@ -75,7 +75,7 @@ func (r *E2HTTPRuntime) runSelectedCandidateGET(ctx context.Context, task *Task,
 // Every curl call uses the same protected Runner and trusted-result observer as
 // ordinary model work. The model has no shell, browser or direct HTTP tool.
 func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *Task, intent *db.Node,
-	origin string, actions []CandidateLLMPlanAction, accountRef string) (results []e2runner.TrustedResult, resultErr error) {
+	origin string, actions []CandidateLLMPlanAction, accountRef string, firstReadStatus int) (results []e2runner.TrustedResult, resultErr error) {
 	accountBound := accountRef != ""
 	if r == nil || task == nil || intent == nil || intent.Kind != db.KindIntent || len(actions) < 1 || len(actions) > 3 {
 		return nil, errCandidateE2Execution
@@ -175,7 +175,7 @@ func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *T
 		// 인증된 재현의 첫 읽기는 이 계정 세션이 지금도 통하는지의 첫 근거다. 다음 행동을 보내기 전에 본다: 막힘(401·403)·
 		// 로그인 화면 복귀·결과 확인 불가면 남은 행동을 보내지 않고, 이미 받은 관찰(감사 근거 포함)은 그대로 돌려준다.
 		if accountBound && len(results) == 1 {
-			if reason := selectedFirstReadRefusal(result.Trusted, accountRef, lease.SelectedLogin); reason != "" {
+			if reason := selectedFirstReadRefusal(result.Trusted, accountRef, lease.SelectedLogin, firstReadStatus); reason != "" {
 				log.Printf("[candidate-e2] first authenticated read refused: %s", reason)
 				return results, &CandidateFirstReadError{Reason: reason}
 			}
@@ -214,7 +214,7 @@ func CandidateFirstReadReason(err error) string {
 //   - HTML이면 근거가 끝까지 추출돼야 하고(폼·입력 생략 없음), 학습 방법의 로그인 폼(같은 로그인 경로로 가는 POST 폼, 또는
 //     학습 방법의 아이디 칸과 비밀번호 칸이 함께 있는 폼)이면 로그인 화면 복귀다. 비밀번호 칸만 있는 폼(비밀번호 변경 등)은
 //     로그인 화면으로 보지 않는다.
-func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string, login *learnedlogin.Method) string {
+func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string, login *learnedlogin.Method, firstReadStatus int) string {
 	if len(trusted.Call.Observations) != 1 {
 		return CandidateFirstReadUnconfirmed
 	}
@@ -228,10 +228,18 @@ func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string,
 		return CandidateFirstReadUnconfirmed
 	case o.StatusCode >= 300 && o.StatusCode < 400:
 		return CandidateFirstReadUnconfirmed
+	case o.StatusCode >= 400 && (firstReadStatus == 0 || o.StatusCode != firstReadStatus):
+		// 2xx가 아닌 응답(404·500 등)은 완전히 받았고 세션을 실었어도 대상이 그 세션을 인증했다는 근거가 아니다. 원본 인증
+		// 관찰(같은 기능·같은 계정)과 같은 상태일 때만 같은 인증 문맥의 응답으로 본다(오류 노출 후보의 재현 능력 보존).
+		return CandidateFirstReadUnconfirmed
 	}
 	if o.Method == "HEAD" {
-		// 본문이 없는 첫 읽기로는 200 로그인 화면 복귀를 배제할 수 없다.
-		return CandidateFirstReadUnconfirmed
+		if login != nil {
+			// 학습 로그인 실행: 본문이 없는 첫 읽기로는 200 로그인 화면 복귀를 배제할 수 없다(계획이 HEAD 첫 행동을 받지 않음).
+			return CandidateFirstReadUnconfirmed
+		}
+		// 로그인 설정(9칸) 실행은 학습 방법이 없어 로그인 화면 판정을 하지 않는다(상태·세션 검사만, 기존 범위).
+		return ""
 	}
 	var ev *responseevidence.Evidence
 	for i := range trusted.Call.ResponseEvidence {

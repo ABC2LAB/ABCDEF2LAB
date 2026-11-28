@@ -22,11 +22,13 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 	passwordChange := responseevidence.HTMLForm{Method: "post", Action: "/account/password",
 		Inputs: []responseevidence.HTMLInput{{Name: "current", Type: "password"}, {Name: "password", Type: "password"}, {Name: "_csrf", Type: "hidden"}}}
 	for _, tc := range []struct {
-		name   string
-		obs    func(*e2proxy.HTTPObservation)
-		ev     *responseevidence.Evidence
-		login  *learnedlogin.Method
-		want   string
+		name  string
+		obs   func(*e2proxy.HTTPObservation)
+		ev    *responseevidence.Evidence
+		login *learnedlogin.Method
+		want  string
+		// first는 계획의 first_read_status(원본 인증 관찰 상태, 0이면 없음)다.
+		first  int
 		noEvid bool
 	}{
 		{name: "authenticated json", ev: &responseevidence.Evidence{State: responseevidence.StateComplete, MediaClass: "json", StatusCode: 200}, login: login, want: ""},
@@ -65,6 +67,17 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 		}, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "head request without body evidence", obs: func(o *e2proxy.HTTPObservation) { o.Method = "HEAD" }, noEvid: true, login: login, want: CandidateFirstReadUnconfirmed},
 		{name: "configured login has no learned form", ev: html(responseevidence.StateComplete, loginForm), want: ""},
+		{name: "configured login head request", obs: func(o *e2proxy.HTTPObservation) { o.Method = "HEAD" }, noEvid: true, want: ""},
+		{name: "404 without original status", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 404 }, login: login, want: CandidateFirstReadUnconfirmed},
+		{name: "500 differs from authenticated original 200", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 500 }, first: 200, login: login,
+			want: CandidateFirstReadUnconfirmed},
+		{name: "500 same as authenticated original (error disclosure)", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 500 }, first: 500, login: login,
+			ev: &responseevidence.Evidence{State: responseevidence.StateComplete, MediaClass: "json", StatusCode: 500}, want: ""},
+		{name: "json validation error same as original", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 400 }, first: 400, login: login,
+			ev: &responseevidence.Evidence{State: responseevidence.StateComplete, MediaClass: "json", StatusCode: 400}, want: ""},
+		{name: "404 html login page same as original status", obs: func(o *e2proxy.HTTPObservation) { o.StatusCode = 404 }, first: 404, login: login,
+			ev: html(responseevidence.StateComplete, loginForm), want: CandidateFirstReadLoginPage},
+		{name: "200 when original was 500", first: 500, login: login, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := e2proxy.HTTPObservation{Sequence: 3, AttemptRef: "attempt-1", Method: "GET", StatusCode: 200, ResponseComplete: true,
@@ -81,7 +94,7 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 			if ev != nil {
 				trusted.Call.ResponseEvidence = []e2proxy.ResponseEvidence{{AttemptRef: "attempt-1", Sequence: 3, Evidence: *ev}}
 			}
-			if got := selectedFirstReadRefusal(trusted, account, tc.login); got != tc.want {
+			if got := selectedFirstReadRefusal(trusted, account, tc.login, tc.first); got != tc.want {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}
 		})
@@ -91,7 +104,7 @@ func TestSelectedFirstReadRefusal(t *testing.T) {
 	trusted.Call.Observations = []e2proxy.HTTPObservation{{Sequence: 3, AttemptRef: "attempt-1", Method: "GET", StatusCode: 200, ResponseComplete: true,
 		RequestAuthContext: "cookie", RequestAccountRef: account}}
 	trusted.Call.ResponseEvidence = []e2proxy.ResponseEvidence{{AttemptRef: "attempt-2", Sequence: 4, Evidence: responseevidence.Evidence{State: responseevidence.StateComplete, MediaClass: "json"}}}
-	if got := selectedFirstReadRefusal(trusted, account, login); got != CandidateFirstReadUnconfirmed {
+	if got := selectedFirstReadRefusal(trusted, account, login, 0); got != CandidateFirstReadUnconfirmed {
 		t.Fatalf("other attempt evidence accepted: %q", got)
 	}
 }

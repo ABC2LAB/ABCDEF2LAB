@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -190,8 +191,11 @@ type CandidateLLMPlan struct {
 	Actions         []CandidateLLMPlanAction     `json:"actions"`
 	MaxRequests     int                          `json:"max_requests"`
 	DurationSeconds int                          `json:"duration_seconds"`
-	ApprovedAt      time.Time                    `json:"target_approved_at"`
-	ExpiresAt       time.Time                    `json:"expires_at"`
+	// FirstReadStatus는 인증 계획의 첫 행동이 원본 인증 관찰과 같은 재현일 때 그 원본의 응답 상태다(값 없음). 실행기는 첫 인증
+	// 읽기가 2xx가 아니면 이 상태와 같을 때만 같은 인증 문맥의 응답으로 보고 다음 행동을 보낸다. 0이면 비교할 원본이 없다.
+	FirstReadStatus int       `json:"first_read_status,omitempty"`
+	ApprovedAt      time.Time `json:"target_approved_at"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 func candidateLLMPlanDigest(p CandidateLLMPlan) (string, error) {
@@ -395,6 +399,17 @@ func makeCandidateLLMPlan(now time.Time, candidate db.DiagnosticCandidate, origi
 	}
 	if !comparableReproduction {
 		return CandidateLLMPlan{}, "", ErrCandidateLLMPlan
+	}
+	if accountRef != "" {
+		first := p.Actions[0]
+		// 학습 로그인 계획의 첫 인증 읽기는 로그인 화면 복귀를 응답 본문 구조로 본다. HEAD가 첫 행동이면 늘 확인할 수 없어
+		// 실행하면 verified만 해제되므로 계획하지 않는다(새 요청을 더하거나 순서를 바꾸지 않음, 분석 제안 순서 그대로).
+		if p.AuthPreparation != nil && p.AuthPreparation.Kind != "" && first.Method == http.MethodHead {
+			return CandidateLLMPlan{}, "", ErrCandidateLLMPlan
+		}
+		if first.Kind == "" && selectedActionMatchesObservation(first, originalObservation.Source.Observation) {
+			p.FirstReadStatus = originalObservation.Source.Observation.StatusCode
+		}
 	}
 	if !candidateLLMPlanStillApproved(now, p, original, scope, target) {
 		return CandidateLLMPlan{}, "", ErrCandidateLLMPlan

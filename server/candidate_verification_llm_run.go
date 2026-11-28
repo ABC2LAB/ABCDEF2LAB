@@ -91,7 +91,7 @@ func ExecuteSelectedCandidateActions(ctx context.Context, manager *Manager, opti
 	if _, err := manager.StampTaskFirstRun(id); err != nil || manager.SetTaskPaused(id, false) != nil || manager.SetTaskStatus(id, "running") != nil {
 		return nil, ErrCandidateExecutionBinding
 	}
-	results, runErr := runtime.RunSelectedCandidateActions(ctx, intentID, plan.Origin, plan.Actions, plan.AccountRef)
+	results, runErr := runtime.RunSelectedCandidateActions(ctx, intentID, plan.Origin, plan.Actions, plan.AccountRef, plan.FirstReadStatus)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), options.CleanupTimeout)
 	defer cancel()
 	pauseErr := manager.SetTaskPaused(id, true)
