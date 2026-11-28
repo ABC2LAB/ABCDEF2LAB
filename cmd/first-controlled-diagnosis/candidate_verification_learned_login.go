@@ -96,11 +96,15 @@ func verifySelectedLearnedSource(ctx context.Context, runsDir string, learned le
 	if !bound {
 		return "", learnedlogin.ReasonCredentialChanged
 	}
-	loginOrigin := false
+	// 원본 회차의 로그인이 지금 승인 origin으로 갔는지 본다. 제품 회차 정책은 모든 규칙이 같은 origin이므로 규칙 전부가 지금
+	// 승인 origin이어야 한다. 로그인 설정(9칸) 결속은 인증 준비 규칙(RuleRef)이 정책에 있어야 하고, 9칸 없는 결속(9칸-1)은
+	// 인증 준비 규칙이 없다(모델이 일반 진단 규칙으로 직접 로그인).
+	loginOrigin, authRule := len(policy.Rules) > 0, policy.Auth.RuleRef == ""
 	for _, rule := range policy.Rules {
-		loginOrigin = loginOrigin || rule.Ref == policy.Auth.RuleRef && rule.Origin == origin
+		loginOrigin = loginOrigin && rule.Origin == origin
+		authRule = authRule || rule.Ref == policy.Auth.RuleRef
 	}
-	if !loginOrigin {
+	if !loginOrigin || !authRule {
 		return "", learnedlogin.ReasonRecordInvalid
 	}
 	stateDir := filepath.Join(runsDir, jobID, "state")

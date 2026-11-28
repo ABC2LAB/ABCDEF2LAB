@@ -188,6 +188,9 @@ func TestSelectedCandidateLearnedLoginTrust(t *testing.T) {
 		{name: "source login uses other origin", want: string(learnedlogin.ReasonRecordInvalid), change: func(p *server.E2HTTPFilePolicy, _ *learnedlogin.Row, _ *learnedlogin.ExplorationEvidence) {
 			p.Rules[1].Origin = "https://other.example.test"
 		}},
+		{name: "source auth rule missing from policy", want: string(learnedlogin.ReasonRecordInvalid), change: func(p *server.E2HTTPFilePolicy, _ *learnedlogin.Row, _ *learnedlogin.ExplorationEvidence) {
+			p.Auth.RuleRef = "auth-rule-not-in-policy"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, rec, ref := setup(t)
