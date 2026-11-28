@@ -17,6 +17,8 @@ import (
 type workflowLoginConfig struct {
 	loginPath, identityPath, usernameField, passwordField, tokenField, header, prefix string
 	exploreOnly, csrfMode                                                             bool
+	// selectedAccount는 인증 후보 모델이 로그인할 계정 라벨이다(비면 라벨 순서 첫 계정).
+	selectedAccount string
 }
 
 var (

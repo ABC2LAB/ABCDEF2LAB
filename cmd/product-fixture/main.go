@@ -47,6 +47,7 @@ func main() {
 	flag.StringVar(&login.tokenField, "token-field", "auth_token", "login response token field")
 	flag.StringVar(&login.header, "session-header", "Authorization", "session header")
 	flag.StringVar(&login.prefix, "session-prefix", "Bearer ", "session header value prefix")
+	flag.StringVar(&login.selectedAccount, "selected-account", "", "selected candidate fixture account label (default: first label)")
 	flag.Parse()
 	hosts, e := parseFixtureHosts(*hostsFlag)
 	must(e)
@@ -70,6 +71,10 @@ func main() {
 		must(serveCSRFTarget(*upstream))
 		return
 	}
+	if *mode == "selected-vampi-front" {
+		must(serveSelectedVampiFront(*upstream, "/rest/products/search", login.identityPath, login.loginPath))
+		return
+	}
 	var u *url.URL
 	readyAddress := ""
 	if *mode != "selected-target-nosniff" && *mode != "selected-target-auth-nosniff" {
@@ -89,7 +94,7 @@ func main() {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load()})
 	})
-	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
+	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /stats", stats)
 		mux.HandleFunc("POST /hold-next-final", func(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +117,13 @@ func main() {
 			handler = selectedNosniffModel(*target)
 		} else if *mode == "selected-model-stored-nosniff" {
 			handler = modelWithSelectionMode(*target, true, true, true, nil, false, false, false)
+		} else if *mode == "selected-model-auth-csrf-nosniff" {
+			// 학습 로그인 선택 검증 종단(#1002 B·C): 인증 후보 모델이 별도 경로 CSRF 발급 GET 뒤 로그인한다(계정 순서로 JSON·HTML).
+			if login.loginPath == "" {
+				must(fmt.Errorf("login_fixture_path_required"))
+			}
+			login.csrfMode = true
+			handler = modelWithSelectionMode(*target, true, true, false, &login, false, false, false)
 		} else if *mode == "selected-model-auth-nosniff" {
 			// 인증 후보 시나리오(S03·S04)는 모델이 지침의 등록 계정 줄로 직접 로그인한다. 대상 로그인 경로는 overlay가 준다.
 			if login.loginPath == "" {
