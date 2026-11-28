@@ -46,6 +46,8 @@ func TestSelectedAuthenticatedPlanFirstReadBinding(t *testing.T) {
 	}
 	get := CandidateProposedAction{Purpose: "Repeat authenticated read", Method: "GET", PathHint: "/rest/items"}
 	head := CandidateProposedAction{Purpose: "Check headers", Method: "HEAD", PathHint: "/rest/items"}
+	control := get
+	control.Kind = "normal_control"
 	learned := &CandidatePlanAuth{Learned: &CandidateLearnedLogin{Method: selectedJSONCSRFMethod(), Trust: CandidateLoginTrustVerified, VerifiedRef: strings.Repeat("e", 64)}}
 	configuredLogin := cookieAuth().Login
 	configuredLogin.Path = "/signin"
@@ -60,6 +62,7 @@ func TestSelectedAuthenticatedPlanFirstReadBinding(t *testing.T) {
 	}{
 		{"learned get reproduction 200", original(200, "GET"), learned, []CandidateProposedAction{get}, true, 200},
 		{"learned get reproduction 500 (error disclosure)", original(500, "GET"), learned, []CandidateProposedAction{get, head}, true, 500},
+		{"normal control first does not inherit original status", original(500, "GET"), learned, []CandidateProposedAction{control, get}, true, 0},
 		{"learned head first", original(200, "GET"), learned, []CandidateProposedAction{head, get}, false, 0},
 		{"configured head first still planned", original(200, "GET"), configured, []CandidateProposedAction{head, get}, true, 0},
 	} {

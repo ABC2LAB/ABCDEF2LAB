@@ -253,6 +253,23 @@ func TestSelectedLoginCountAndOrderGuard(t *testing.T) {
 			t.Fatalf("준비 GET 없이 로그인 POST: %+v %v", r, seen())
 		}
 	})
+	t.Run("A failed prep cannot authorize post or retry", func(t *testing.T) {
+		e, server, seen := selectedLoginFixture(t, 8)
+		c := selectedLoginCall(t, e)
+		parseFailure := func(*http.Response, []byte) (http.Header, error) { return nil, errors.New("invalid prep response") }
+		if _, r, err := c.LearnedLogin(t.Context(), get(server.URL), PurposeLoginPrep, parseFailure); !errors.Is(err, ErrAuthSession) || r.Reason != Complete || !r.ForwardAttempted {
+			t.Fatalf("준비 응답 파싱 실패: err=%v receipt=%+v", err, r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != PolicyDenied || r.ForwardAttempted {
+			t.Fatalf("실패한 준비 GET 뒤 로그인 POST: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), get(server.URL), PurposeLoginPrep, passHeader(http.Header{})); r.Reason != PolicyDenied || r.ForwardAttempted {
+			t.Fatalf("실패한 준비 GET 재전송: %+v", r)
+		}
+		if got := seen(); len(got) != 1 || !strings.HasPrefix(got[0], "GET /csrf") {
+			t.Fatalf("대상이 받은 요청: %v", got)
+		}
+	})
 	t.Run("A second prep and second post", func(t *testing.T) {
 		e, server, seen := selectedLoginFixture(t, 8)
 		c := selectedLoginCall(t, e)

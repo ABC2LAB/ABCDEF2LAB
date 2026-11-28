@@ -124,8 +124,9 @@ type Call struct {
 	// 규칙(auth_prep POST·login_prep GET)만 쓰고 Worker 규칙·확정 몫은 쓰지 않는다.
 	selectedLogin bool
 	// selectedPrep·selectedPost는 이 선택 로그인 호출이 받아들인 준비 GET·로그인 POST 수다(e.mu로 보호). 둘 다 최대 하나이고,
-	// 준비 규칙이 있는 실행이면 준비 GET을 먼저 받아야 로그인 POST를 받는다. 결과 불명·실패여도 다시 받지 않는다.
+	// 준비 규칙이 있는 실행이면 성공적으로 해석한 준비 GET 뒤에만 로그인 POST를 받는다. 결과 불명·실패여도 다시 받지 않는다.
 	selectedPrep, selectedPost int
+	selectedPrepComplete       bool
 	expires                    time.Time
 	closing                    bool
 	finalized                  bool
@@ -497,7 +498,7 @@ func (e *Execution) BeginSelectedLoginCall(parent context.Context, commandRef st
 }
 
 // admitSelectedLoginLocked는 선택 로그인 호출의 요청 하나를 횟수·순서로 받는다(e.mu를 잡은 채로 부른다). 준비 GET은 로그인
-// POST 전에 한 번, 로그인 POST는 한 번이다. 준비 규칙(login_prep)이 있는 실행은 준비 GET을 받은 뒤에만 로그인 POST를 받는다.
+// POST 전에 한 번, 로그인 POST는 한 번이다. 준비 규칙(login_prep)이 있는 실행은 준비 GET을 성공적으로 해석한 뒤에만 로그인 POST를 받는다.
 // 받은 수는 송신 결과와 상관없이 남는다(결과 불명·실패 뒤 다시 보내지 않음).
 func (c *Call) admitSelectedLoginLocked(purpose string) bool {
 	switch purpose {
@@ -507,7 +508,7 @@ func (c *Call) admitSelectedLoginLocked(purpose string) bool {
 		}
 		c.selectedPrep++
 	case PurposeLearnedLogin:
-		if c.selectedPost > 0 || c.selectedPrep == 0 && c.e.hasPurposeRuleLocked(PurposeLoginPrep) {
+		if c.selectedPost > 0 || !c.selectedPrepComplete && c.e.hasPurposeRuleLocked(PurposeLoginPrep) {
 			return false
 		}
 		c.selectedPost++
@@ -1541,6 +1542,12 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		}
 		if aerr != nil {
 			return nil, nil, rr, aerr
+		}
+		if c.selectedLogin && purpose == PurposeLoginPrep && cause == nil && rr.Reason == Complete {
+			// 준비 응답의 전송·추출·감사가 모두 성공해야 POST 권한을 연다. 실패한 준비 GET도 한 번의 몫은 쓴다.
+			c.e.mu.Lock()
+			c.selectedPrepComplete = true
+			c.e.mu.Unlock()
 		}
 		return resp, session, rr, cause
 	}
