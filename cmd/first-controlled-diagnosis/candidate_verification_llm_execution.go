@@ -420,6 +420,7 @@ VALUES($1,6,'running','execution_started','[]'::json,$2,'selected/llm-v1',$3)`, 
 	phase = "e2_execution"
 	observations, err := server.ExecuteSelectedCandidateActions(hard, manager, options, prepared.TaskID, runRef, plan)
 	selectedLogin.done(observations)
+	selectedLogin.refused(server.CandidateFirstReadReason(err))
 	if err != nil {
 		failReason = server.CandidateAuthFailureReason(err)
 		return errPreparation

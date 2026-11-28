@@ -7,12 +7,15 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2host"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/learnedlogin"
+	"github.com/Autumn-27/artex/responseevidence"
 )
 
 var errCandidateE2Execution = errors.New("candidate E2 execution unavailable")
@@ -72,7 +75,8 @@ func (r *E2HTTPRuntime) runSelectedCandidateGET(ctx context.Context, task *Task,
 // Every curl call uses the same protected Runner and trusted-result observer as
 // ordinary model work. The model has no shell, browser or direct HTTP tool.
 func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *Task, intent *db.Node,
-	origin string, actions []CandidateLLMPlanAction, accountBound bool) (results []e2runner.TrustedResult, resultErr error) {
+	origin string, actions []CandidateLLMPlanAction, accountRef string) (results []e2runner.TrustedResult, resultErr error) {
+	accountBound := accountRef != ""
 	if r == nil || task == nil || intent == nil || intent.Kind != db.KindIntent || len(actions) < 1 || len(actions) > 3 {
 		return nil, errCandidateE2Execution
 	}
@@ -168,8 +172,111 @@ func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *T
 			result.Trusted.SelectedProof = &e2runner.SelectedAuditProof{Event: verified.Event, Checkpoint: verified.Checkpoint}
 		}
 		results = append(results, result.Trusted)
+		// 인증된 재현의 첫 읽기는 이 계정 세션이 지금도 통하는지의 첫 근거다. 다음 행동을 보내기 전에 본다: 막힘(401·403)·
+		// 로그인 화면 복귀·결과 확인 불가면 남은 행동을 보내지 않고, 이미 받은 관찰(감사 근거 포함)은 그대로 돌려준다.
+		if accountBound && len(results) == 1 {
+			if reason := selectedFirstReadRefusal(result.Trusted, accountRef, lease.SelectedLogin); reason != "" {
+				log.Printf("[candidate-e2] first authenticated read refused: %s", reason)
+				return results, &CandidateFirstReadError{Reason: reason}
+			}
+		}
 	}
 	return results, nil
+}
+
+// 첫 인증 읽기 판정 결과(값 없음). 선택 로그인 예약을 닫는 해제 사유·실패 사유로 그대로 쓴다.
+const (
+	CandidateFirstReadDenied      = "candidate_first_read_denied"
+	CandidateFirstReadLoginPage   = "candidate_first_read_login_page"
+	CandidateFirstReadUnconfirmed = "candidate_auth_unconfirmed"
+)
+
+// CandidateFirstReadError는 인증된 재현의 첫 읽기가 그 계정 세션을 확인하지 못해 남은 행동을 보내지 않았다는 뜻이다.
+// 이미 보낸 첫 읽기의 관찰은 함께 돌려준다(버리지 않음). 결정적 판정을 만들지 않는다.
+type CandidateFirstReadError struct{ Reason string }
+
+func (e *CandidateFirstReadError) Error() string { return "candidate_first_read_refused" }
+
+// CandidateFirstReadReason은 첫 인증 읽기 거절 사유다. 그 오류가 아니면 빈 값이다.
+func CandidateFirstReadReason(err error) string {
+	var first *CandidateFirstReadError
+	if errors.As(err, &first) {
+		return first.Reason
+	}
+	return ""
+}
+
+// selectedFirstReadRefusal은 첫 인증 읽기가 선택 계정 세션으로 인증된 응답인지 본다. 새 요청을 만들지 않고 검증된 영수증과
+// 그 시도의 응답 구조 근거만 쓴다. 근거가 없거나 불완전하면 인증됐다고 추정하지 않는다.
+//   - 응답을 끝까지 받지 못했거나 상태가 없으면, 이 계정 세션이 실리지 않았으면(인증 범주 none·unknown, 다른 계정 참조) 확인 불가
+//   - 401·403이면 막힘(정당한 접근 거부와 세션 만료를 가를 근거가 없어 verified는 보수적으로 해제한다, 취약점 여부는 단정 안 함)
+//   - 3xx는 리다이렉트를 따라가지 않으므로 인증을 확인할 수 없다
+//   - HTML이면 근거가 끝까지 추출돼야 하고(폼·입력 생략 없음), 학습 방법의 로그인 폼(같은 로그인 경로로 가는 POST 폼, 또는
+//     학습 방법의 아이디 칸과 비밀번호 칸이 함께 있는 폼)이면 로그인 화면 복귀다. 비밀번호 칸만 있는 폼(비밀번호 변경 등)은
+//     로그인 화면으로 보지 않는다.
+func selectedFirstReadRefusal(trusted e2runner.TrustedResult, accountRef string, login *learnedlogin.Method) string {
+	if len(trusted.Call.Observations) != 1 {
+		return CandidateFirstReadUnconfirmed
+	}
+	o := trusted.Call.Observations[0]
+	switch {
+	case !o.ResponseComplete || o.StatusCode == 0:
+		return CandidateFirstReadUnconfirmed
+	case o.StatusCode == 401 || o.StatusCode == 403:
+		return CandidateFirstReadDenied
+	case o.RequestAccountRef != accountRef || o.RequestAuthContext == "" || o.RequestAuthContext == "none" || o.RequestAuthContext == "unknown":
+		return CandidateFirstReadUnconfirmed
+	case o.StatusCode >= 300 && o.StatusCode < 400:
+		return CandidateFirstReadUnconfirmed
+	}
+	if o.Method == "HEAD" {
+		return ""
+	}
+	var ev *responseevidence.Evidence
+	for i := range trusted.Call.ResponseEvidence {
+		if r := trusted.Call.ResponseEvidence[i]; r.AttemptRef == o.AttemptRef && r.Sequence == o.Sequence {
+			ev = &trusted.Call.ResponseEvidence[i].Evidence
+		}
+	}
+	if ev == nil || ev.State == responseevidence.StateNotReceived || ev.State == responseevidence.StateIncomplete ||
+		ev.State == responseevidence.StateNotRecorded {
+		return CandidateFirstReadUnconfirmed
+	}
+	if ev.MediaClass != "html" {
+		return ""
+	}
+	if ev.State != responseevidence.StateComplete || ev.HTML == nil || ev.HTML.FormsOmitted > 0 {
+		return CandidateFirstReadUnconfirmed
+	}
+	if selectedLoginFormPresent(ev.HTML, login) {
+		return CandidateFirstReadLoginPage
+	}
+	return ""
+}
+
+// selectedLoginFormPresent는 HTML 근거에 학습 방법의 로그인 폼이 있는지다. 입력이 생략된 폼은 로그인 폼이 아니라고 단정할 수
+// 없어 있다고 본다(보수).
+func selectedLoginFormPresent(h *responseevidence.HTMLStructure, login *learnedlogin.Method) bool {
+	if login == nil {
+		return false
+	}
+	for _, f := range h.Forms {
+		if f.InputsOmitted > 0 {
+			return true
+		}
+		if strings.EqualFold(f.Method, "post") && strings.TrimPrefix(f.Action, "absolute:") == login.Path {
+			return true
+		}
+		password, identifier := false, false
+		for _, in := range f.Inputs {
+			password = password || in.Type == "password" && in.Name == login.PasswordField
+			identifier = identifier || in.Type != "password" && in.Name == login.IdentifierField
+		}
+		if password && identifier {
+			return true
+		}
+	}
+	return false
 }
 
 func selectedVerifiedResult(trusted e2runner.TrustedResult, verified e2host.Verification) bool {
@@ -207,6 +314,9 @@ func (e *CandidateAuthPreparationError) Error() string { return "candidate_auth_
 
 // CandidateAuthFailureReason은 선택 후보 실행 실패의 인증 고정 사유다. 인증 준비 실패가 아니면 빈 값이다.
 func CandidateAuthFailureReason(err error) string {
+	if reason := CandidateFirstReadReason(err); reason != "" {
+		return reason
+	}
 	var auth *CandidateAuthPreparationError
 	if !errors.As(err, &auth) {
 		return ""

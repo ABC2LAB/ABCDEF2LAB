@@ -355,6 +355,7 @@ func TestCandidateSelectedLoginClassify(t *testing.T) {
 		reported          bool
 		outcome           server.E2HTTPSelectedLoginOutcome
 		observations      []candidateverify.StoredObservationV2
+		firstRead         string
 		finished, cleared string
 	}{
 		{name: "login never started", finished: candidateLoginFinishedNotSent},
@@ -377,6 +378,15 @@ func TestCandidateSelectedLoginClassify(t *testing.T) {
 		{name: "no authenticated read", reported: true, outcome: sent, observations: []candidateverify.StoredObservationV2{selectedObservation(2, "", 200, true)},
 			cleared: candidateLoginClearedUnconfirmed},
 		{name: "authenticated and first read ok", reported: true, outcome: sent, observations: ok, finished: candidateLoginFinishedAuthenticated},
+		// 실행기가 첫 인증 읽기에서 멈춘 사유(관찰이 200이어도 로그인 화면이면 해제)
+		{name: "first read login page", reported: true, outcome: sent, firstRead: server.CandidateFirstReadLoginPage,
+			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 200, true)}, cleared: candidateLoginClearedLoginPage},
+		{name: "first read refused denied", reported: true, outcome: sent, firstRead: server.CandidateFirstReadDenied,
+			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 403, true)}, cleared: candidateLoginClearedReadDenied},
+		{name: "first read refused unconfirmed", reported: true, outcome: sent, firstRead: server.CandidateFirstReadUnconfirmed,
+			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 302, true)}, cleared: candidateLoginClearedUnconfirmed},
+		{name: "first read refused but login not sent", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthNotSent,
+			Transport: learnedlogin.TransportNotSent}, firstRead: server.CandidateFirstReadDenied, finished: candidateLoginFinishedNotSent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var c candidateSelectedLoginCapture
@@ -384,6 +394,7 @@ func TestCandidateSelectedLoginClassify(t *testing.T) {
 				c.record(tc.outcome)
 			}
 			c.done(tc.observations)
+			c.refused(tc.firstRead)
 			finished, cleared := c.classify(account)
 			if finished != tc.finished || cleared != tc.cleared {
 				t.Fatalf("got %q/%q, want %q/%q", finished, cleared, tc.finished, tc.cleared)

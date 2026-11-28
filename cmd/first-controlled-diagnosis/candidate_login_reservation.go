@@ -48,6 +48,7 @@ const (
 	candidateLoginClearedUnknown      = "candidate_login_result_unknown"
 	candidateLoginClearedReadDenied   = "candidate_first_read_denied"
 	candidateLoginClearedUnconfirmed  = "candidate_auth_unconfirmed"
+	candidateLoginClearedLoginPage    = "candidate_first_read_login_page"
 	candidateLoginClearedInterrupted  = "candidate_login_interrupted"
 	candidateLoginReservationRefLimit = 64
 )
@@ -73,7 +74,7 @@ func validCandidateLoginEvidence(action, evidence string) bool {
 	case accountLoginVerifiedCleared:
 		switch evidence {
 		case candidateLoginClearedFailed, candidateLoginClearedUnknown, candidateLoginClearedReadDenied, candidateLoginClearedUnconfirmed,
-			candidateLoginClearedInterrupted:
+			candidateLoginClearedLoginPage, candidateLoginClearedInterrupted:
 			return true
 		}
 	}
@@ -303,6 +304,15 @@ type candidateSelectedLoginCapture struct {
 	reported     bool
 	outcome      server.E2HTTPSelectedLoginOutcome
 	observations []candidateverify.StoredObservationV2
+	// firstRead는 실행기가 첫 인증 읽기 뒤 남은 행동을 멈춘 사유다(server.CandidateFirstRead*). 비면 멈추지 않았다.
+	firstRead string
+}
+
+// refused는 실행기가 첫 인증 읽기에서 멈춘 사유를 남긴다(실행 오류에서 꺼냄).
+func (c *candidateSelectedLoginCapture) refused(reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.firstRead = reason
 }
 
 func (c *candidateSelectedLoginCapture) record(o server.E2HTTPSelectedLoginOutcome) {
@@ -325,8 +335,9 @@ func (c *candidateSelectedLoginCapture) done(observations []candidateverify.Stor
 // classify는 예약을 닫을 결과다: finished(verified 유지) 또는 cleared(verified 해제 사유) 하나다(팀 결정 2026-11-27).
 //   - 학습 로그인을 시작하지 않았거나 로그인 POST를 전달하지 않았으면(not_sent) 유지한다. 준비 GET만 보낸 경우도 같다.
 //   - 보낸 뒤 분명한 실패(400 이상·로그인 화면·세션 없음)면 candidate_login_failed, 결과 불명이면 candidate_login_result_unknown.
-//   - 로그인 뒤 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403이면 candidate_first_read_denied, 그 읽기를 끝까지 받지
-//     못했으면 candidate_auth_unconfirmed다(확신이 없으면 해제).
+//   - 로그인 뒤 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403이면 candidate_first_read_denied, 그 읽기가 학습 방법의
+//     로그인 화면으로 돌아왔으면 candidate_first_read_login_page, 그 읽기를 끝까지 받지 못했거나 인증을 확인할 수 없으면
+//     candidate_auth_unconfirmed다(확신이 없으면 해제). 실행기가 첫 읽기에서 멈췄으면 그 사유를 그대로 쓴다.
 func (c *candidateSelectedLoginCapture) classify(accountRef string) (string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -339,6 +350,15 @@ func (c *candidateSelectedLoginCapture) classify(accountRef string) (string, str
 		return "", candidateLoginClearedFailed
 	default:
 		return "", candidateLoginClearedUnknown
+	}
+	switch c.firstRead {
+	case server.CandidateFirstReadDenied:
+		return "", candidateLoginClearedReadDenied
+	case server.CandidateFirstReadLoginPage:
+		return "", candidateLoginClearedLoginPage
+	case "":
+	default:
+		return "", candidateLoginClearedUnconfirmed
 	}
 	var first *e2proxy.HTTPObservation
 	for i := range c.observations {

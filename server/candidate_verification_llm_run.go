@@ -91,11 +91,25 @@ func ExecuteSelectedCandidateActions(ctx context.Context, manager *Manager, opti
 	if _, err := manager.StampTaskFirstRun(id); err != nil || manager.SetTaskPaused(id, false) != nil || manager.SetTaskStatus(id, "running") != nil {
 		return nil, ErrCandidateExecutionBinding
 	}
-	results, runErr := runtime.RunSelectedCandidateActions(ctx, intentID, plan.Origin, plan.Actions, plan.AccountRef != "")
+	results, runErr := runtime.RunSelectedCandidateActions(ctx, intentID, plan.Origin, plan.Actions, plan.AccountRef)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), options.CleanupTimeout)
 	defer cancel()
 	pauseErr := manager.SetTaskPaused(id, true)
 	closeErr := runtime.Close(cleanup)
+	// 첫 인증 읽기 거절은 남은 행동을 보내지 않고 멈춘 것이다. 실행을 정상 마감·봉인한 뒤 이미 받은 관찰을 투영해 오류와 함께
+	// 돌려준다(관찰을 버리지 않음, 판정·근거 저장은 하지 않음). 마감이 안 되면 다른 실패와 같다.
+	if firstRead := CandidateFirstReadReason(runErr); firstRead != "" && pauseErr == nil && closeErr == nil && len(results) >= 1 && len(results) < len(plan.Actions)+1 {
+		for _, result := range results {
+			if !result.Final || !result.ProcessDrained || !result.ProxyDrained || !result.Execution.AuditComplete || result.Classification != "completed" {
+				return nil, errors.Join(ErrCandidateExecutionBinding, runErr)
+			}
+		}
+		projected, err := candidateverify.ProjectTrustedSelected(taskID, runRef, results)
+		if err != nil || len(projected) != len(results) {
+			return nil, errors.Join(ErrCandidateExecutionBinding, runErr)
+		}
+		return projected, runErr
+	}
 	if pauseErr != nil || closeErr != nil || runErr != nil || len(results) != len(plan.Actions) {
 		log.Printf("[candidate-e2] action finalization unavailable: paused=%t closed=%t run=%t count=%t",
 			pauseErr == nil, closeErr == nil, runErr == nil, len(results) == len(plan.Actions))

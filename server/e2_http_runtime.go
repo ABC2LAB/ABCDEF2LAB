@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/Autumn-27/artex/learnedlogin"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -135,6 +136,9 @@ type E2HTTPRunOptions struct {
 	sessionStore *e2HTTPSessionStore
 	// programCalls는 서버가 연 E② 호출(인증 준비 등)이다. 마감 대조가 Worker 결과 없이 따로 센다.
 	programCalls *e2HTTPProgramCalls
+	// SelectedLogin은 선택 후보 검증 실행의 학습 로그인 방법이다(값 없음). 첫 인증 읽기가 그 방법의 로그인 화면으로 돌아왔는지
+	// 판정할 때만 쓴다(runSelectedCandidateActions). 학습 로그인 실행이 아니면 nil이다.
+	SelectedLogin *learnedlogin.Method
 }
 
 // AccountBindings는 이 실행의 계정 결속 참조 조회다(E③ 프로그램 요청에 세션을 붙이는 E²가 쓴다). 세션 저장소가 없으면 nil이다.
