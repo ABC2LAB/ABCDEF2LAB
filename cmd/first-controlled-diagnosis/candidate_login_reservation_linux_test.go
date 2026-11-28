@@ -30,6 +30,7 @@ func newReservationFixture(t *testing.T) reservationFixture {
 	r, root, rec := learnedAccountTarget(t)
 	f := reservationFixture{r: r, root: root, rec: rec, method: learnedMethod("/login"), since: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)}
 	for _, label := range []string{"tester-a", "tester-b"} {
+		storeLearned(t, r, rec, label, learnedlogin.Learned{Method: f.method, Source: learnedlogin.Source{RunRef: "run-learned", AttemptRef: "diagnosis-1", At: f.since}})
 		verifyStored(t, r, rec, label, f.method, "confirmation-1", f.since.Add(time.Hour))
 	}
 	f.actions = &[]string{}
@@ -176,7 +177,10 @@ func TestCandidateLoginLateFailureKeepsNewerVerified(t *testing.T) {
 	if _, reason := f.gate("tester-a", "candidate-1"); reason != candidateReasonUnverified {
 		t.Fatalf("실행 중 자격 변경 뒤 송신 직전 확인 통과: %q", reason)
 	}
-	verifyStored(t, f.r, f.rec, "tester-a", f.method, "confirmation-2", f.since.Add(2*time.Hour))
+	// 새 자격으로는 학습 방법부터 다시 배운 뒤(#996: 자격이 바뀌면 옛 방법은 지금 방법이 아님) E③가 새로 검증한다.
+	f.since = f.since.Add(90 * time.Minute)
+	storeLearned(t, f.r, f.rec, "tester-a", learnedlogin.Learned{Method: f.method, Source: learnedlogin.Source{RunRef: "run-relearned", AttemptRef: "diagnosis-2", At: f.since}})
+	verifyStored(t, f.r, f.rec, "tester-a", f.method, "confirmation-2", f.since.Add(30*time.Minute))
 	if err := f.r.finishCandidateLogin(f.rec.Target.ID, "tester-a", "candidate-1", "", candidateLoginClearedFailed); err != nil {
 		t.Fatal(err)
 	}

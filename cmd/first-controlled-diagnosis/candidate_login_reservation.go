@@ -155,6 +155,12 @@ func (r *productTargetRegistry) candidateVerifiedLocked(targetID, label, methodS
 	if !ok || st == nil || rec.Target.Revision != revision || st.credentialSHA256 != credential {
 		return nil, ""
 	}
+	// 조회(learnedLoginMethodState)와 이 판단은 다른 잠금 구간이다. 그 사이 방법이 바뀌었거나 다시 지금 것이 됐으면(since가
+	// 다름) 오래된 조회 결과로 verified를 판단하지 않는다. 방법·since·판본을 같은 잠금 안에서 저장 상태와 다시 맞춘다.
+	if l := st.loginLearned; l == nil || l.methodSHA256 != methodSHA256 || !l.since.Equal(since) || l.targetRevision != revision ||
+		l.credentialSHA256 != credential {
+		return nil, ""
+	}
 	v := loginMethodVerifiedFor(rec, st, methodSHA256, since)
 	if v == nil {
 		return nil, ""

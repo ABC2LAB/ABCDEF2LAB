@@ -196,17 +196,37 @@ type candidateLearnedState struct {
 	since   time.Time
 }
 
-// candidateLearnedLookup은 계정·저장 방법·since를 읽는다. 방법이 없으면 ReasonNone이다(9칸 전환 판단은 호출자).
+// learnedLoginMethodState는 #996 저장(계정 저널 login_method_learned 상태)에서 지금 학습 방법·원본 시도·관찰 시각(at)과 그 방법이
+// 지금 것이 된 시각(since)을 레지스트리 잠금 한 번 안에서 읽는다(productLearnedMethodStateReader). 회차에 결속한 대상 판·자격 판과
+// 같은 방법만 준다. since가 없거나 관찰 시각 뒤면 저장 상태가 어긋난 것이라 기록 오류다.
+func (r *productTargetRegistry) learnedLoginMethodState(targetID, label string, revision uint64, credentialSHA256 string) (learnedlogin.Learned, time.Time, learnedlogin.Reason) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.check() != nil {
+		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonRecordInvalid
+	}
+	st := r.accounts[targetID][label]
+	if st == nil || st.loginLearned == nil {
+		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonNone
+	}
+	l := st.loginLearned
+	switch {
+	case l.targetRevision != revision:
+		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonTargetChanged
+	case l.credentialSHA256 != credentialSHA256 || st.credentialSHA256 != credentialSHA256:
+		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonCredentialChanged
+	case l.since.IsZero() || l.since.After(l.at):
+		return learnedlogin.Learned{}, time.Time{}, learnedlogin.ReasonRecordInvalid
+	}
+	return learnedlogin.Learned{Method: l.method.Clone(), Source: learnedlogin.Source{RunRef: l.runRef, AttemptRef: l.attemptRef, At: l.at}}, l.since, ""
+}
+
+// candidateLearnedLookup은 계정과 저장 방법·since를 한 번에 읽는다. 저장된 방법이 정말 없을 때만 ReasonNone이다(9칸 전환 판단은
+// 호출자). 읽기 경계가 없거나(nil·since를 못 주는 경계) 저장 조회가 실패하면 방법 없음으로 보지 않고 막는다(9칸 우회 금지).
 func candidateLearnedLookup(targets *productTargetRegistry, reader productLearnedMethodReader, principal, targetID, accountRef string) (candidateLearnedState, string) {
 	account, reason := targets.candidateAccount(principal, targetID, accountRef)
 	if reason != "" {
 		return candidateLearnedState{}, string(reason)
-	}
-	if reader == nil {
-		return candidateLearnedState{account: account}, string(learnedlogin.ReasonNone)
-	}
-	if _, reason := reader.learnedLoginMethod(targetID, account.label, account.rec.Target.Revision, account.credential); reason != "" {
-		return candidateLearnedState{account: account}, string(reason)
 	}
 	stateReader, ok := reader.(productLearnedMethodStateReader)
 	if !ok {
@@ -215,8 +235,7 @@ func candidateLearnedLookup(targets *productTargetRegistry, reader productLearne
 	stored, since, reason := stateReader.learnedLoginMethodState(targetID, account.label, account.rec.Target.Revision, account.credential)
 	switch {
 	case reason == learnedlogin.ReasonNone:
-		// 두 읽기 사이에 방법이 사라졌다. 방법 없음으로 보고 9칸으로 넘어가지 않는다.
-		return candidateLearnedState{}, candidateReasonVerificationUnavailable
+		return candidateLearnedState{account: account}, string(learnedlogin.ReasonNone)
 	case reason != "":
 		return candidateLearnedState{}, string(reason)
 	case since.IsZero() || since.After(stored.Source.At):

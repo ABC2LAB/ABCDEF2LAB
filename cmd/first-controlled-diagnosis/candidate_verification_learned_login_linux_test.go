@@ -43,10 +43,21 @@ func (s storedMethodReader) learnedLoginMethodState(_ string, label string, _ ui
 }
 
 // methodOnlyReader는 since를 주지 않는 이전 읽기 경계다(방법만). verified를 판단할 수 없어 쓰지 않아야 한다.
-type methodOnlyReader struct{ inner storedMethodReader }
+type methodOnlyReader struct{ inner productLearnedMethodReader }
 
 func (s methodOnlyReader) learnedLoginMethod(targetID, label string, revision uint64, credential string) (learnedlogin.Learned, learnedlogin.Reason) {
 	return s.inner.learnedLoginMethod(targetID, label, revision, credential)
+}
+
+// storeLearned는 #996 저장 경로(recordLoginMethodLearned)로 학습 방법을 남기고, 그 레지스트리를 읽기 경계로 돌려준다(가짜 읽기
+// 경계 대신 실제 since 판독을 쓴다).
+func storeLearned(t *testing.T, r *productTargetRegistry, rec productTargetRecord, label string, l learnedlogin.Learned) productLearnedMethodReader {
+	t.Helper()
+	if ok, err := r.recordLoginMethodLearned(rec.Target.ID, label, rec.Target.Revision, credentialOf(r, rec.Target.ID, label), l,
+		productLoginEvidenceObserved); err != nil || !ok {
+		t.Fatal("학습 방법 저장", ok, err)
+	}
+	return r
 }
 
 // verifyStored는 저장된 방법을 E③ 다시 로그인으로 검증한 줄을 남긴다(제품 쓰기 경로 recordLoginMethodVerified 그대로).
@@ -184,7 +195,7 @@ func TestSelectedCandidateLearnedLoginTrust(t *testing.T) {
 			if tc.after != nil {
 				tc.after(t, runs, &stored)
 			}
-			reader := storedMethodReader{learned: map[string]learnedlogin.Learned{"tester-a": stored}}
+			reader := storeLearned(t, r, rec, "tester-a", stored)
 			if c := candidateLoginChoice(r, reader, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone ||
 				c.Reason != candidateReasonUnverified {
 				t.Fatalf("verified 없이 출처 재대조만으로 씀: %+v", c)
@@ -234,10 +245,15 @@ func TestSelectedCandidateLearnedLoginVerifiedSince(t *testing.T) {
 			if tc.method != "" {
 				verifyStored(t, r, rec, "tester-a", learnedMethod(tc.method), "confirmation-1", stored.Source.At.Add(tc.verified))
 			}
-			var reader productLearnedMethodReader = storedMethodReader{learned: map[string]learnedlogin.Learned{"tester-a": stored},
-				since: map[string]time.Time{"tester-a": stored.Source.At.Add(tc.since)}}
+			if tc.since != 0 {
+				// 같은 방법을 since 시각에 먼저 배운 뒤 at에 다시 배운다(since는 처음 배운 시각 그대로).
+				earlier := stored
+				earlier.Source.AttemptRef, earlier.Source.At = "diagnosis-7", stored.Source.At.Add(tc.since)
+				storeLearned(t, r, rec, "tester-a", earlier)
+			}
+			var reader = storeLearned(t, r, rec, "tester-a", stored)
 			if tc.legacy {
-				reader = methodOnlyReader{reader.(storedMethodReader)}
+				reader = methodOnlyReader{reader}
 			}
 			c := candidateLoginChoice(r, reader, runs, "ARTEX", rec.Target.ID, server.CandidateAccountRevision("tester-a", cred), "")
 			got := c.Trust
@@ -257,15 +273,22 @@ func TestSelectedCandidateLoginPriority(t *testing.T) {
 	r, _, rec := learnedAccountTarget(t)
 	ref := server.CandidateAccountRevision("tester-a", credentialOf(r, rec.Target.ID, "tester-a"))
 	runs := t.TempDir()
-	if c := candidateLoginChoice(r, nil, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone || c.Reason != string(learnedlogin.ReasonNone) {
+	if c := candidateLoginChoice(r, r, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone || c.Reason != string(learnedlogin.ReasonNone) {
 		t.Fatalf("방법·설정 없음: %+v", c)
+	}
+	// 읽기 경계가 없으면 저장 방법이 없다고 보지 않는다(9칸 우회 금지).
+	if c := candidateLoginChoice(r, nil, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone || c.Reason != candidateReasonVerificationUnavailable {
+		t.Fatalf("읽기 경계 없음: %+v", c)
 	}
 	login := diagnosisprep.TargetLogin{Method: "POST", Path: "/read/login", Format: "form", UsernameField: "email", PasswordField: "password", Cookies: []string{"session"}}
 	if _, err := r.setTargetLogin("ARTEX", rec.Target.ID, login); err != nil {
 		t.Fatal(err)
 	}
-	if c := candidateLoginChoice(r, storedMethodReader{}, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginConfigured || c.Login == nil || c.Login.Path != "/read/login" {
+	if c := candidateLoginChoice(r, r, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginConfigured || c.Login == nil || c.Login.Path != "/read/login" {
 		t.Fatalf("학습 방법 없음 → 9칸: %+v", c)
+	}
+	if c := candidateLoginChoice(r, nil, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone || c.Reason != candidateReasonVerificationUnavailable {
+		t.Fatalf("읽기 경계 없음인데 9칸으로 넘어감: %+v", c)
 	}
 	for _, reason := range []learnedlogin.Reason{learnedlogin.ReasonTargetChanged, learnedlogin.ReasonCredentialChanged, learnedlogin.ReasonRecordInvalid} {
 		if c := candidateLoginChoice(r, storedMethodReader{reason: reason}, runs, "ARTEX", rec.Target.ID, ref, ""); c.Source != diagnosisprep.CandidateLoginNone || c.Reason != string(reason) {
@@ -301,8 +324,8 @@ func TestSelectedCandidateLearnedAccountBinding(t *testing.T) {
 	ref := server.CandidateAccountRevision("tester-a", cred)
 	runs, stored := selectedSourceRun(t, r, rec, nil)
 	verifyStored(t, r, rec, "tester-a", stored.Method, "confirmation-1", stored.Source.At.Add(time.Hour))
-	reader := storedMethodReader{learned: map[string]learnedlogin.Learned{"tester-a": stored}}
-	b := &urlPreparationRuntime{product: &productRuntime{targets: r, learnedMethods: reader, config: urlPreparationInstallation{RunsDir: runs}}}
+	storeLearned(t, r, rec, "tester-a", stored)
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r, config: urlPreparationInstallation{RunsDir: runs}}}
 	prep := currentLearnedPreparation(t, b, rec.Target.ID, ref)
 	plan := server.CandidateLLMPlan{TargetID: rec.Target.ID, AccountRef: ref, AuthPreparation: prep}
 	otherFile := bindingCredentialName(rec.Target.ID, "tester-b", credentialOf(r, rec.Target.ID, "tester-b"))
@@ -387,8 +410,8 @@ func TestSelectedCandidateLearnedBindingWithoutConfiguredLogin(t *testing.T) {
 	ref := server.CandidateAccountRevision("tester-a", cred)
 	runs, stored := selectedSourceRun(t, r, rec, nil)
 	verifyStored(t, r, rec, "tester-a", stored.Method, "confirmation-1", stored.Source.At.Add(time.Hour))
-	b := &urlPreparationRuntime{product: &productRuntime{targets: r, config: urlPreparationInstallation{RunsDir: runs},
-		learnedMethods: storedMethodReader{learned: map[string]learnedlogin.Learned{"tester-a": stored}}}}
+	storeLearned(t, r, rec, "tester-a", stored)
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r, config: urlPreparationInstallation{RunsDir: runs}}}
 	if login, err := r.targetLogin("ARTEX", rec.Target.ID); err != nil || login != nil {
 		t.Fatal("9칸 없는 대상 준비 실패")
 	}
@@ -399,5 +422,85 @@ func TestSelectedCandidateLearnedBindingWithoutConfiguredLogin(t *testing.T) {
 	}
 	if l.policy.Auth == nil || l.policy.Auth.LearnedMethod == nil || len(l.materials) != 1 || len(l.productAccounts) != 1 {
 		t.Fatal("계정 하나의 자격만 싣지 않음")
+	}
+}
+
+// G01: #996 실제 저장에서 방법·since를 한 번에 읽는다. 같은 방법을 다시 배우면 since가 유지되고, 다른 방법을 거쳐 이전 방법으로
+// 돌아오면 since가 새로 잡혀 그 전 verified를 쓰지 않는다. 대상 판·자격 판이 다르면 그 사유, 저장소 장애는 기록 오류다.
+func TestSelectedCandidateLearnedStateFromRegistry(t *testing.T) {
+	r, _, rec := learnedAccountTarget(t)
+	cred := credentialOf(r, rec.Target.ID, "tester-a")
+	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	learnAt := func(path, attempt string, at time.Time) {
+		storeLearned(t, r, rec, "tester-a", learnedlogin.Learned{Method: learnedMethod(path),
+			Source: learnedlogin.Source{RunRef: "run-learn", AttemptRef: attempt, At: at}})
+	}
+	if _, _, reason := r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision, cred); reason != learnedlogin.ReasonNone {
+		t.Fatalf("저장 전: %q", reason)
+	}
+	learnAt("/login", "diagnosis-1", base)
+	learnAt("/login", "diagnosis-2", base.Add(time.Hour))
+	m, since, reason := r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision, cred)
+	if reason != "" || !since.Equal(base) || !m.Source.At.Equal(base.Add(time.Hour)) || m.Source.AttemptRef != "diagnosis-2" ||
+		m.Method.Digest() != learnedMethod("/login").Digest() {
+		t.Fatalf("같은 방법 재학습: since %v at %v %q", since, m.Source.At, reason)
+	}
+	verifyStored(t, r, rec, "tester-a", learnedMethod("/login"), "confirmation-1", base.Add(2*time.Hour))
+	gate := func(path string, since time.Time) string {
+		_, reason := r.candidateLoginGate(rec.Target.ID, "tester-a", learnedMethod(path).Digest(), rec.Target.Revision, cred, since, "")
+		return reason
+	}
+	if reason := gate("/login", base); reason != "" {
+		t.Fatalf("since 뒤 검증된 지금 방법: %q", reason)
+	}
+	// 다른 방법으로 바뀌었다가 이전 방법으로 돌아오면 since가 새로 잡혀 그 전 검증은 지금 방법의 검증이 아니다.
+	learnAt("/other", "diagnosis-3", base.Add(3*time.Hour))
+	if reason := gate("/login", base); reason != candidateReasonUnverified {
+		t.Fatalf("방법이 바뀐 뒤 옛 조회 결과로 통과: %q", reason)
+	}
+	learnAt("/login", "diagnosis-4", base.Add(4*time.Hour))
+	_, since, _ = r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision, cred)
+	if !since.Equal(base.Add(4 * time.Hour)) {
+		t.Fatalf("이전 방법 복원 뒤 since: %v", since)
+	}
+	if reason := gate("/login", since); reason != candidateReasonUnverified {
+		t.Fatalf("복원한 방법에 과거 verified를 다시 씀: %q", reason)
+	}
+	if reason := gate("/login", base); reason != candidateReasonUnverified {
+		t.Fatalf("옛 since로 과거 verified를 씀: %q", reason)
+	}
+	if _, _, reason := r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision+1, cred); reason != learnedlogin.ReasonTargetChanged {
+		t.Fatalf("대상 판 다름: %q", reason)
+	}
+	if _, _, reason := r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision, strings.Repeat("f", 64)); reason != learnedlogin.ReasonCredentialChanged {
+		t.Fatalf("자격 판 다름: %q", reason)
+	}
+	r.accountJournal = &poisonedAppendJournal{productContactJournal: r.accountJournal, poisoned: true}
+	if _, _, reason := r.learnedLoginMethodState(rec.Target.ID, "tester-a", rec.Target.Revision, cred); reason != learnedlogin.ReasonRecordInvalid {
+		t.Fatalf("저장소 장애: %q", reason)
+	}
+}
+
+// G01 경쟁: 조회(learnedLoginMethodState)와 게이트·예약은 다른 잠금 구간이다. 그 사이 방법이 바뀌면 조회 결과(방법·since)로
+// verified를 판단하지 않고 예약도 하지 않는다.
+func TestSelectedCandidateLearnedLookupRaceWithRelearn(t *testing.T) {
+	r, _, rec := learnedAccountTarget(t)
+	cred := credentialOf(r, rec.Target.ID, "tester-a")
+	ref := server.CandidateAccountRevision("tester-a", cred)
+	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	storeLearned(t, r, rec, "tester-a", learnedlogin.Learned{Method: learnedMethod("/login"), Source: learnedlogin.Source{RunRef: "run-learn", AttemptRef: "diagnosis-1", At: base}})
+	verifyStored(t, r, rec, "tester-a", learnedMethod("/login"), "confirmation-1", base.Add(time.Hour))
+	state, reason := candidateLearnedLookup(r, r, "ARTEX", rec.Target.ID, ref)
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	storeLearned(t, r, rec, "tester-a", learnedlogin.Learned{Method: learnedMethod("/other"), Source: learnedlogin.Source{RunRef: "run-learn", AttemptRef: "diagnosis-2", At: base.Add(2 * time.Hour)}})
+	verified, gate := r.candidateLoginGate(rec.Target.ID, "tester-a", state.learned.Method.Digest(), rec.Target.Revision, cred, state.since, "")
+	if gate != candidateReasonUnverified || verified != "" {
+		t.Fatalf("조회 뒤 바뀐 방법으로 게이트 통과: %q %q", verified, gate)
+	}
+	if res := r.reserveCandidateLogin(rec.Target.ID, "tester-a", state.learned.Method.Digest(), rec.Target.Revision, cred, state.since,
+		strings.Repeat("a", 64), "candidate-7"); res == "" {
+		t.Fatal("조회 뒤 바뀐 방법으로 예약함")
 	}
 }
