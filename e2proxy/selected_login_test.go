@@ -15,6 +15,12 @@ import (
 // (/login, auth_prep)과 준비 GET 규칙(/csrf, login_prep). max는 실행 요청 예산이다.
 func selectedLoginFixture(t *testing.T, max uint64, excluded ...string) (*Execution, *httptest.Server, func() []string) {
 	t.Helper()
+	return selectedLoginFixtureWith(t, max, true, excluded...)
+}
+
+// selectedLoginFixtureWith는 준비 GET 규칙을 둘지(prep, A단계) 고른다. 없으면 D단계(로그인 POST 규칙 하나)다.
+func selectedLoginFixtureWith(t *testing.T, max uint64, prep bool, excluded ...string) (*Execution, *httptest.Server, func() []string) {
+	t.Helper()
 	var mu sync.Mutex
 	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,9 +49,11 @@ func selectedLoginFixture(t *testing.T, max uint64, excluded ...string) (*Execut
 	cfg.SelectedSessionHeaders = func() (http.Header, bool) { return nil, false }
 	cfg.Rules = append(cfg.Rules,
 		Rule{Ref: "auth-login", Purpose: PurposeAuthPrep, Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"),
-			PathPrefix: "/login", PathScopeRef: "auth-login-path", Methods: []string{"POST"}},
-		Rule{Ref: "auth-login-prep", Purpose: PurposeLoginPrep, Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"),
+			PathPrefix: "/login", PathScopeRef: "auth-login-path", Methods: []string{"POST"}})
+	if prep {
+		cfg.Rules = append(cfg.Rules, Rule{Ref: "auth-login-prep", Purpose: PurposeLoginPrep, Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"),
 			PathPrefix: "/csrf", PathScopeRef: "auth-login-prep-path", Methods: []string{"GET"}})
+	}
 	e, err := NewExecution(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -90,10 +98,10 @@ func TestSelectedLoginUsesPlanBoundRulesAndRunBudget(t *testing.T) {
 	if err != nil || r.Reason != Complete || r.RuleRef != "auth-login" || session.Get("Cookie") != "sid=selected-login-session" {
 		t.Fatalf("로그인 POST: %v %+v %v", err, r, session)
 	}
-	// 예산 2를 다 썼다. 계획에 없는 세 번째 요청은 나가지 않는다.
+	// 계획에 없는 세 번째 요청(로그인 뒤 준비 GET)은 나가지 않는다(횟수·순서 가드가 예산보다 먼저 막는다).
 	again, _ := http.NewRequest(http.MethodGet, server.URL+"/csrf", nil)
-	if _, r, _ := c.LearnedLogin(t.Context(), again, PurposeLoginPrep, passHeader(http.Header{})); r.Reason != BudgetExhausted || r.ForwardAttempted {
-		t.Fatalf("예산을 넘겨 보냄: %+v", r)
+	if _, r, _ := c.LearnedLogin(t.Context(), again, PurposeLoginPrep, passHeader(http.Header{})); r.Reason != PolicyDenied || r.ForwardAttempted {
+		t.Fatalf("계획 밖 요청을 보냄: %+v", r)
 	}
 	if got := seen(); len(got) != 2 || got[1] != `POST /login pre=prelogin-cookie {"csrf":"synthetic-csrf-token"}` {
 		t.Fatalf("대상이 받은 요청: %v", got)
@@ -216,4 +224,75 @@ func TestSelectedLoginRejectsAmbiguousPurposeRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 횟수·순서 가드: 실행 하나에 선택 로그인 호출 하나, 호출 하나에 준비 GET 하나·로그인 POST 하나, 준비 규칙이 있으면 준비 GET이
+// 먼저다. 정상 순서(A: GET→POST, D: POST)는 그대로 나가고, 반례는 대상에 닿지 않는다.
+func TestSelectedLoginCountAndOrderGuard(t *testing.T) {
+	post := func(url string) *http.Request {
+		req, _ := http.NewRequest(http.MethodPost, url+"/login", strings.NewReader(`{"u":"x"}`))
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+	get := func(url string) *http.Request {
+		req, _ := http.NewRequest(http.MethodGet, url+"/csrf", nil)
+		return req
+	}
+	session := func(resp *http.Response, _ []byte) (http.Header, error) { return http.Header{"Cookie": {"sid=x"}}, nil }
+	t.Run("second selected login call", func(t *testing.T) {
+		e, _, _ := selectedLoginFixture(t, 8)
+		_ = selectedLoginCall(t, e)
+		if _, err := e.BeginSelectedLoginCall(t.Context(), "selected-learned-login"); !errors.Is(err, ErrConfig) {
+			t.Fatalf("선택 로그인 호출을 두 번 엶: %v", err)
+		}
+	})
+	t.Run("A post without prep", func(t *testing.T) {
+		e, server, seen := selectedLoginFixture(t, 8)
+		c := selectedLoginCall(t, e)
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != PolicyDenied || r.ForwardAttempted || len(seen()) != 0 {
+			t.Fatalf("준비 GET 없이 로그인 POST: %+v %v", r, seen())
+		}
+	})
+	t.Run("A second prep and second post", func(t *testing.T) {
+		e, server, seen := selectedLoginFixture(t, 8)
+		c := selectedLoginCall(t, e)
+		if _, r, _ := c.LearnedLogin(t.Context(), get(server.URL), PurposeLoginPrep, passHeader(http.Header{})); r.Reason != Complete {
+			t.Fatalf("준비 GET: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), get(server.URL), PurposeLoginPrep, passHeader(http.Header{})); r.Reason != PolicyDenied || r.ForwardAttempted {
+			t.Fatalf("준비 GET 두 번: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != Complete {
+			t.Fatalf("로그인 POST: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != PolicyDenied || r.ForwardAttempted {
+			t.Fatalf("로그인 POST 두 번: %+v", r)
+		}
+		if got := seen(); len(got) != 2 || !strings.HasPrefix(got[0], "GET /csrf") || !strings.HasPrefix(got[1], "POST /login") {
+			t.Fatalf("대상이 받은 요청: %v", got)
+		}
+	})
+	t.Run("D single post", func(t *testing.T) {
+		e, server, seen := selectedLoginFixtureWith(t, 8, false)
+		c := selectedLoginCall(t, e)
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != Complete {
+			t.Fatalf("D단계 로그인 POST: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != PolicyDenied || r.ForwardAttempted {
+			t.Fatalf("D단계 로그인 POST 두 번: %+v", r)
+		}
+		if got := seen(); len(got) != 1 {
+			t.Fatalf("대상이 받은 요청: %v", got)
+		}
+	})
+	t.Run("budget exhausted before post", func(t *testing.T) {
+		e, server, seen := selectedLoginFixture(t, 1)
+		c := selectedLoginCall(t, e)
+		if _, r, _ := c.LearnedLogin(t.Context(), get(server.URL), PurposeLoginPrep, passHeader(http.Header{})); r.Reason != Complete {
+			t.Fatalf("준비 GET: %+v", r)
+		}
+		if _, r, _ := c.LearnedLogin(t.Context(), post(server.URL), PurposeLearnedLogin, session); r.Reason != BudgetExhausted || r.ForwardAttempted || len(seen()) != 1 {
+			t.Fatalf("예산을 넘겨 로그인 POST: %+v %v", r, seen())
+		}
+	})
 }

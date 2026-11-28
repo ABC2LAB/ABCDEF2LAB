@@ -60,19 +60,22 @@ type Execution struct {
 	calls      map[string]*Call
 	e3Admitted uint64
 	// modelClosed는 모델 단계가 마감됐는지다(CloseModelStage). 그 뒤로는 확정 단계 요청만 받는다.
-	modelClosed    bool
-	e3Created      map[e3contract.CallRef]string
-	callOrder      []*Call
-	events         []Event
-	counts         Counts
-	next           uint64
-	eventIndex     uint64
-	stopped        bool
-	auditFailed    bool
-	stopReason     Reason
-	controlPending bool
-	stopDone       chan struct{}
-	stopErr        error
+	modelClosed bool
+	// selectedLoginOpened는 이 실행이 선택 후보 학습 로그인 호출(BeginSelectedLoginCall)을 이미 열었는지다. 실행 하나에 한 번만
+	// 연다(로그인 POST·준비 GET 횟수 상한을 호출을 여러 번 열어 우회하지 못함).
+	selectedLoginOpened bool
+	e3Created           map[e3contract.CallRef]string
+	callOrder           []*Call
+	events              []Event
+	counts              Counts
+	next                uint64
+	eventIndex          uint64
+	stopped             bool
+	auditFailed         bool
+	stopReason          Reason
+	controlPending      bool
+	stopDone            chan struct{}
+	stopErr             error
 
 	// responseEvidenceBytes는 이 실행이 만든 응답 근거의 누적 직렬화 크기다(원격 조회 봉투 상한 보호).
 	responseEvidenceBytes int
@@ -120,14 +123,17 @@ type Call struct {
 	// selectedLogin은 선택 후보 검증 실행이 연 학습 로그인 호출이다(BeginSelectedLoginCall). 승인 계획에 결속한 전용
 	// 규칙(auth_prep POST·login_prep GET)만 쓰고 Worker 규칙·확정 몫은 쓰지 않는다.
 	selectedLogin bool
-	expires       time.Time
-	closing       bool
-	finalized     bool
-	active        int
-	idle          chan struct{}
-	counts        Counts
-	auditComplete bool
-	reason        Reason
+	// selectedPrep·selectedPost는 이 선택 로그인 호출이 받아들인 준비 GET·로그인 POST 수다(e.mu로 보호). 둘 다 최대 하나이고,
+	// 준비 규칙이 있는 실행이면 준비 GET을 먼저 받아야 로그인 POST를 받는다. 결과 불명·실패여도 다시 받지 않는다.
+	selectedPrep, selectedPost int
+	expires                    time.Time
+	closing                    bool
+	finalized                  bool
+	active                     int
+	idle                       chan struct{}
+	counts                     Counts
+	auditComplete              bool
+	reason                     Reason
 	// fence는 이 call의 요청 단위 실패가 상한에 닿았을 때의 사유다. 비어 있으면 열려 있다.
 	// 실행 전체가 아니라 이 call의 새 요청만 막는다. 이미 송신 중인 요청은 건드리지 않는다(C01).
 	fence Reason
@@ -480,7 +486,44 @@ func (e *Execution) BeginSelectedLoginCall(parent context.Context, commandRef st
 	if e == nil || parent == nil || !validRef(commandRef) || e.cfg.SelectedAccountRef == "" {
 		return nil, ErrConfig
 	}
+	e.mu.Lock()
+	opened := e.selectedLoginOpened
+	e.selectedLoginOpened = true
+	e.mu.Unlock()
+	if opened {
+		return nil, ErrConfig
+	}
 	return e.beginCall(parent, 0, ProgramAuthPrep, commandRef, false, true)
+}
+
+// admitSelectedLoginLocked는 선택 로그인 호출의 요청 하나를 횟수·순서로 받는다(e.mu를 잡은 채로 부른다). 준비 GET은 로그인
+// POST 전에 한 번, 로그인 POST는 한 번이다. 준비 규칙(login_prep)이 있는 실행은 준비 GET을 받은 뒤에만 로그인 POST를 받는다.
+// 받은 수는 송신 결과와 상관없이 남는다(결과 불명·실패 뒤 다시 보내지 않음).
+func (c *Call) admitSelectedLoginLocked(purpose string) bool {
+	switch purpose {
+	case PurposeLoginPrep:
+		if c.selectedPrep > 0 || c.selectedPost > 0 {
+			return false
+		}
+		c.selectedPrep++
+	case PurposeLearnedLogin:
+		if c.selectedPost > 0 || c.selectedPrep == 0 && c.e.hasPurposeRuleLocked(PurposeLoginPrep) {
+			return false
+		}
+		c.selectedPost++
+	default:
+		return false
+	}
+	return true
+}
+
+func (e *Execution) hasPurposeRuleLocked(purpose string) bool {
+	for _, r := range e.rules {
+		if r.Purpose == purpose {
+			return true
+		}
+	}
+	return false
 }
 
 // confirmationCall은 확정 단계 호출(E③ 프로그램 요청·확정 단계가 연 다시 로그인)인지다. 확정 몫을 쓰고, 모델 단계가
@@ -1535,6 +1578,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		rule, ok = e.matchLocked(req)
 	case learned && c.selectedLogin:
 		rule, ok = e.matchSelectedLoginLocked(req, purpose)
+		ok = ok && reason == Complete && c.admitSelectedLoginLocked(purpose)
 	case learned:
 		rule, ok = e.matchLearnedLoginLocked(req, purpose)
 	default:
