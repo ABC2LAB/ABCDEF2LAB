@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/modelguard"
 )
 
 func TestReportGraphReadRouteClosure(t *testing.T) {
@@ -62,7 +63,7 @@ func TestReportGraphPublicProjectionOmitsUntrustedValues(t *testing.T) {
 		{Key: "r:secret/parameter", Kind: "root_domain", Domain: "secret/parameter", Label: "secret"},
 		{Key: "c:1", Kind: "company", CompanyID: 1, Label: "secret"},
 	}, Edges: []db.CoverageGraphEdge{{Src: "a:2", Dst: "r:secret/parameter"}}}
-	g := publicCoverageGraph(stored, nil)
+	g := publicCoverageGraph(stored, modelguard.NewList())
 	raw, _ := json.Marshal(g)
 	for _, value := range []string{"secret", "password", "user:"} {
 		if strings.Contains(string(raw), value) {
@@ -73,7 +74,7 @@ func TestReportGraphPublicProjectionOmitsUntrustedValues(t *testing.T) {
 		t.Fatal("기존 노드·관계·검사 표시 유실")
 	}
 	before := string(raw)
-	raw, _ = json.Marshal(publicCoverageGraph(stored, nil))
+	raw, _ = json.Marshal(publicCoverageGraph(stored, modelguard.NewList()))
 	if before != string(raw) {
 		t.Fatal("같은 저장 자료의 공개 투영이 달라짐")
 	}

@@ -84,7 +84,7 @@ type coverageGraphPublic struct {
 // coverage-graph-display-path.md). 숫자·UUID·이름 조각을 가리지 않는다. 원문으로 받을 수 없는 모양이거나 보호 값이 든
 // 경로는 표시하지 않는다(unavailable). 디코드·재정규화하지 않아 저장된 경로의 의미를 바꾸지 않는다.
 func coverageGraphDisplayPath(escaped string, guard *modelguard.List) (string, PathDetailState) {
-	if !ObservedPathValid(escaped) || observedPathProtected(escaped, guard, nil) {
+	if guard == nil || !ObservedPathValid(escaped) || observedPathProtected(escaped, guard, nil) {
 		return "", PathDetailUnavailable
 	}
 	return escaped, PathDetailExact

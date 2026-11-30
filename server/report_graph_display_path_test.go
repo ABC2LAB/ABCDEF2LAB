@@ -90,6 +90,12 @@ func TestObservedPathProtectionNestedEncoding(t *testing.T) {
 	}
 }
 
+func TestReportGraphDisplayPathRequiresGuard(t *testing.T) {
+	if path, state := coverageGraphDisplayPath("/api/users/123", nil); path != "" || state != PathDetailUnavailable {
+		t.Fatalf("보호 목록 없이 원문 표시: %q / %q", path, state)
+	}
+}
+
 func TestReportGraphDisplayPathHandoffFixtures(t *testing.T) {
 	read := func(name string) []byte {
 		t.Helper()
@@ -121,7 +127,7 @@ func TestReportGraphDisplayPathHandoffFixtures(t *testing.T) {
 		row.URL += suffixes[row.Key]
 		stored.Nodes = append(stored.Nodes, row)
 	}
-	if got := publicCoverageGraph(&stored, nil); !reflect.DeepEqual(got, want) {
+	if got := publicCoverageGraph(&stored, modelguard.NewList()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("공개 투영과 합성 인계 자료가 다름: %+v", got)
 	}
 
