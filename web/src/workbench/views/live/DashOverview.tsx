@@ -870,6 +870,10 @@ function useFollowupReads(pairs: readonly FollowupPair[], enabled: boolean) {
   );
 }
 
+/** 판정 전 이행점검 항목이 마지막 점검의 어느 줄과 같은 취약점인지(서버가 잇지 않아 제목 · 메서드 · 경로로 견줌) */
+const sameVuln = (a: Vuln, b: Vuln) =>
+  a.title === b.title && (a.where?.m ?? null) === (b.where?.m ?? null) && a.where?.p === b.where?.p;
+
 const byVuln = (a: VulnRow, b: VulnRow) =>
   // 수정 확인(닫힌 취약점)은 맨 뒤로
   Number(a.fu === "fixed") - Number(b.fu === "fixed") ||
@@ -879,8 +883,13 @@ const byVuln = (a: VulnRow, b: VulnRow) =>
 
 /**
  * 마지막 점검 줄에 이행점검 결과를 얹는다. 담당자가 판정한 그 전 점검의 조치 중 다시 관찰됨은 근거로 고른 마지막 점검 줄에
- * 표시하고(같은 취약점을 두 줄로 세지 않게), 근거 줄이 없으면 · 수정 확인 · 확인 불가는 그 전 점검의 줄로 더한다. 판정 전 조치는
- * 마지막 점검의 줄이 '미점검'으로 이미 보인다.
+ * 표시하고(같은 취약점을 두 줄로 세지 않게), 근거 줄이 없으면 · 수정 확인 · 확인 불가는 그 전 점검의 줄로 더한다.
+ * 판정 전 조치도 빼지 않는다(#1030 경준 리뷰 P2 — 마지막 점검에서 안 보였다고 판정 없이 미조치에서 빼면 닫힌 것으로 세는 셈,
+ * 절대 규칙 5): 판정 전엔 근거 줄(evidence_entry_id)이 없어 같은 취약점인지 서버가 알려 주지 않으므로, 마지막 점검에 제목 ·
+ * 메서드 · 경로가 같은 줄이 있으면 그 줄을 '미점검'으로 두고, 없으면 그 전 점검의 줄을 '미점검'으로 더한다. 제목 · 경로가
+ * 바뀌어 다시 나온 취약점은 두 줄이 될 수 있다.
+ * 이행점검이 없는 짝(404 · 409)은 마지막 점검 줄만 그대로 둔다 — 짝은 앞 점검에 저장된 조치가 있을 때만 지어 결과는 준비돼
+ * 있으므로 409 는 대개 다른 대상 · 작업 결속 없음이다.
  */
 export function withFollowup(
   rows: readonly VulnRow[],
@@ -901,7 +910,15 @@ export function withFollowup(
     const prevItems = isStat(prevStat) ? prevStat.items : [];
     for (const item of read.value.items) {
       const st = followupState(item);
-      if (st === "pending") continue;
+      if (st === "pending") {
+        const it = prevItems.find((v) => v.key === item.entry_id);
+        if (!it) continue;
+        const same = mine.find((x) => sameVuln(x.it, it));
+        if (same) {
+          if (same.fu === "none") same.fu = "open";
+        } else out.push({ it, host: p.host, row: p.prev, task: p.prevTask, fu: "open" });
+        continue;
+      }
       if (st === "reproduced") {
         const ev = item.review?.evidence_entry_id;
         const hit = ev ? mine.find((x) => x.it.key === ev) : undefined;

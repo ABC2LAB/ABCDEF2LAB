@@ -750,7 +750,7 @@ it("이행점검 짝은 마지막 점검과, 그보다 앞에서 저장된 조�
   expect(followupPairsOf(groups, (r) => runs.get(r.id))).toEqual([]);
 });
 
-it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 확인 불가는 앞 점검 줄로 더하고, 판정 전은 더하지 않는다", () => {
+it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 확인 불가는 앞 점검 줄로, 판정 전은 같은 취약점 줄이 있으면 그 줄을 · 없으면 앞 점검 줄을 미점검으로(#1030 리뷰 P2)", () => {
   const last = row("2", "completed", "2026-11-30T01:00:00Z");
   const prev = row("1", "completed", "2026-11-29T01:00:00Z");
   const lastRows: VulnRow[] = [
@@ -763,9 +763,21 @@ it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 
     },
     { it: vuln("L2", "r", "none", "2026-11-30T01:00:00Z"), host: "a.example", row: last, task: "20", fu: "none" },
   ];
-  const prevItems = ["P1", "P2", "P3", "P4", "P5"].map((k) =>
-    vuln(k, "c", "mid", "2026-11-29T01:00:00Z", { fix: true }),
-  );
+  const prevItems = [
+    ...["P1", "P2", "P3", "P4", "P5"].map((k) => vuln(k, "c", "mid", "2026-11-29T01:00:00Z", { fix: true })),
+    // 마지막 점검의 L2 와 제목 · 메서드 · 경로가 같은 앞 점검 취약점
+    vuln("P6", "r", "none", "2026-11-29T01:00:00Z", {
+      fix: true,
+      title: "취약점 L2",
+      where: { m: "GET", p: "/api/L2", more: 0 },
+    }),
+    // 제목 · 경로는 같지만 메서드가 다르면 다른 취약점
+    vuln("P7", "r", "none", "2026-11-29T01:00:00Z", {
+      fix: true,
+      title: "취약점 L2",
+      where: { m: "POST", p: "/api/L2", more: 0 },
+    }),
+  ];
   const runs = new Map<string, EndedRun>([["1", run(stat({ confirmed: 5, items: prevItems, task: "10" }))]]);
   const pair: FollowupPair = { key: "10>20", host: "a.example", prev, prevTask: "10", lastTask: "20" };
   const page = {
@@ -775,18 +787,25 @@ it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 
       fuItem("P3", "inconclusive", { reason: "outside_scope", ...reviewed() }),
       fuItem("P4", "inconclusive", { reason: "not_checked" }),
       fuItem("P5", "reproduced", reviewed("없는 줄")),
+      fuItem("P6", "inconclusive", { reason: "not_checked" }),
+      fuItem("P7", "inconclusive", { reason: "not_checked" }),
     ],
   } as never;
   const out = withFollowup(lastRows, [pair], new Map([["10>20", { state: "ok" as const, value: page }]]), (r) =>
     runs.get(r.id),
   );
+  // P4(판정 전 · 마지막 점검에 같은 줄 없음)는 앞 점검 줄 미점검으로 남고, P6(판정 전 · L2 와 같은 취약점)은 줄을 더하지 않고 L2 를 미점검으로
   expect(out.map((x) => [x.it.key, x.fu, x.task])).toEqual([
     ["L1", "reproduced", "20"],
     ["P3", "inconclusive", "10"],
+    ["P4", "open", "10"],
     ["P5", "reproduced", "10"],
-    ["L2", "none", "20"],
+    ["L2", "open", "20"],
+    ["P7", "open", "10"],
     ["P2", "fixed", "10"],
   ]);
+  // 조치 현황: P4 · P7 은 미조치에 든다(판정 없이 닫힌 것으로 세지 않음)
+  expect(fixTallyOf(out, [], () => undefined)).toMatchObject({ total: 7, fixed: 1, open: 6 });
   // 읽는 중 · 못 읽음은 미점검으로 보이지 않는다(조치 없는 줄은 그대로 —)
   expect(withFollowup(lastRows, [pair], null, (r) => runs.get(r.id)).map((x) => x.fu)).toEqual(["loading", "none"]);
   expect(
