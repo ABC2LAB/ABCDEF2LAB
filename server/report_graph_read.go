@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -231,12 +232,13 @@ func (s *Server) serveCoverageGraph(w http.ResponseWriter, r *http.Request, boun
 		_, _ = w.Write(kgBody)
 	default:
 		w.Header().Set(reportReadScopeHeader, reportReadDigest(binding))
-		writeJSON(w, 200, publicCoverageGraph(graph))
+		writeJSON(w, 200, publicCoverageGraph(graph, s.modelInputGuard()))
 	}
 }
 
-// 공개 응답은 원문 URL의 자격·경로 조각·쿼리와 자유 문구를 제거한 복사본이다.
-func publicCoverageGraph(g *db.CoverageGraphData) coverageGraphPublic {
+// 공개 응답은 원문 URL의 자격·쿼리와 자유 문구를 제거한 복사본이다. 엔드포인트 경로는 원문 그대로 display_path에 싣고
+// (보호 값이 든 경로는 싣지 않는다, guard), url은 origin만 둔다.
+func publicCoverageGraph(g *db.CoverageGraphData, guard *modelguard.List) coverageGraphPublic {
 	out := coverageGraphPublic{
 		Nodes: make([]coverageGraphPublicNode, len(g.Nodes)),
 		Edges: slices.Clone(g.Edges),
@@ -270,7 +272,7 @@ func publicCoverageGraph(g *db.CoverageGraphData) coverageGraphPublic {
 		}
 		if u, err := url.Parse(n.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") && reportPublicHost(u.Hostname()) {
 			if n.Kind == "endpoint" {
-				n.DisplayPath, n.PathDetailState = coverageGraphDisplayPath(u.EscapedPath())
+				n.DisplayPath, n.PathDetailState = coverageGraphDisplayPath(u.EscapedPath(), guard)
 			}
 			n.URL = (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 			n.Label = n.URL

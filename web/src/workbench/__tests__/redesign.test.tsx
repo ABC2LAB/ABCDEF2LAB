@@ -1098,7 +1098,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getByText("/api/products/{id}")).toBeInTheDocument();
     expect(within(box).getByText(/값을 가린 경로 틀/)).toBeInTheDocument();
     expect(within(box).getAllByText(/헤더 · 본문 저장 안 함/)).toHaveLength(2);
-    expect(within(box).getAllByText(/헤더 · 본문 · 크기 · 경로 원문을 저장하지 않아요/)).toHaveLength(2);
+    expect(within(box).getAllByText(/헤더 · 본문 · 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
@@ -1199,12 +1199,12 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       at: "2026-11-11T01:00:01Z",
       kind: index === 1 ? "auth_prep" : "request",
       method: index === 1 ? "POST" : "GET",
-      path: index === 1 ? "/login" : `/api/items/{id}`,
+      path: index === 1 ? "/login" : `/api/items/${index}00`,
       status: 200,
       call_ref: `call-${index}`,
       attempt_id: attempt,
       index,
-      path_detail_state: "pattern_only",
+      path_detail_state: "exact",
     });
     vi.mocked(e2req.readE2Requests).mockImplementation(async (_t, cursor) =>
       cursor === null
@@ -1212,33 +1212,55 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
             rows: [
               r(1, A1),
               { ...r(2, A1), kind: "login_contrast", path: "/{too_long}", path_detail_state: "unavailable" },
+              { ...r(3, A1), path: "/{protected}", path_detail_state: "unavailable" },
+              { ...r(4, A1), path: "/api/items/{id}", path_detail_state: "pattern_only" },
             ],
-            total: 3,
-            next_cursor: 2,
+            total: 5,
+            next_cursor: 4,
           }
-        : { rows: [r(5, A2)], total: 3, next_cursor: null },
+        : { rows: [r(5, A2)], total: 5, next_cursor: null },
     );
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
       ok: true,
-      detail: { ...detail(A2), call_ref: "call-5", index: 5 },
+      detail: {
+        ...detail(A2),
+        call_ref: "call-5",
+        index: 5,
+        path_pattern: "/api/items/500",
+        path_detail_state: "exact",
+      },
     });
     mount([]);
     fireEvent.click(screen.getByRole("radio", { name: /진단 요청 전체/ }));
-    const all = await screen.findByText("2 / 3건");
+    const all = await screen.findByText("4 / 5건");
     expect(all).toBeInTheDocument();
     const list = document.getElementById("cReqLog") as HTMLElement;
     expect(within(list).getByText("프로그램 로그인")).toBeInTheDocument();
-    // 틀이 없는 경로는 지어내지 않고 '경로 틀 없음', 대조 요청은 프로그램 요청으로(#963 계약)
-    expect(within(list).getByText("경로 틀 없음")).toHaveAttribute("title", "경로가 너무 길어 틀로 남기지 않았어요");
+    // 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로, 대조 요청은 프로그램 요청으로(#963 계약)
+    expect(within(list).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
+      "title",
+      "경로가 너무 길어 원문을 남기지 않았어요",
+    );
+    expect(within(list).getByText("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
+    expect(within(list).getByText("/login").closest("[title]")).toHaveAttribute("title", "실제 요청 경로 원문");
+    expect(
+      within(list)
+        .getByText(/\/api\/items\//)
+        .closest("[title]"),
+    ).toHaveAttribute("title", expect.stringMatching(/이전 기록이라 값을 가린 경로 틀/));
     expect(within(list).getByText("프로그램 대조 요청")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
-    expect(await screen.findByText("3 / 3건")).toBeInTheDocument();
+    expect(await screen.findByText("5 / 5건")).toBeInTheDocument();
+    expect(within(list).getByText("/api/items/500")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
-    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 2]);
+    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
     fireEvent.click(within(list).getByRole("button", { name: /#5/ }));
     const aside = screen.getByRole("complementary", { name: "기록 상세" });
     expect(within(aside).getByText(/진단 요청 전체 ·/)).toBeInTheDocument();
     expect(await within(aside).findByText("허용")).toBeInTheDocument();
+    // 상세도 목록과 같은 원문 경로를 보인다
+    expect(within(aside).getAllByText("/api/items/500").length).toBeGreaterThan(0);
+    expect(within(aside).getByText("실제 요청 경로 원문")).toBeInTheDocument();
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-5", A2]);
   });
 

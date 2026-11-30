@@ -560,8 +560,8 @@ func TestE2HTTPRefreshForOnlyAuthenticatedTestAccountRuns(t *testing.T) {
 }
 
 // 로그인할 때마다 이전 세션을 무효로 하는 대상에서, 다시 로그인한 세션이 실행 세션 저장소에 반영돼 다음 Worker가 새 세션으로
-// 시작한다(#550 이동찬 리뷰). Worker 시작(읽기)과 다시 로그인(쓰기)이 겹쳐도 경쟁하지 않는다(-race). 다시 로그인한 세션 값도
-// 실행 가림에 들어가 표시용 경로 패턴에서 가려진다(#550 윤재상 리뷰, #548).
+// 시작한다(#550 이동찬 리뷰). Worker 시작(읽기)과 다시 로그인(쓰기)이 겹쳐도 경쟁하지 않는다(-race). 발급 세션은
+// 2026-11-26 DLP 폐기 결정대로 제품 화면용 경로 원문에서 가리지 않는다.
 func TestE2HTTPFactoryRefreshedSessionReachesNextWorker(t *testing.T) {
 	var mu sync.Mutex
 	current, issued := "", 0
@@ -638,7 +638,7 @@ func TestE2HTTPFactoryRefreshedSessionReachesNextWorker(t *testing.T) {
 	if got := next["tester-a"].Get("Cookie"); got != refreshed.Get("Cookie") || got != "session=rotatingsession0002value" {
 		t.Fatalf("next worker got a stale session: %q", got)
 	}
-	// 다음 Worker가 받은 세션으로 보낸 요청이 대상에서 통한다. 그 세션 값을 경로에 넣으면 표시용 패턴에서 가려진다.
+	// 다음 Worker가 받은 세션으로 보낸 요청이 대상에서 통한다. 경로에 들어간 발급 세션도 화면용 원문에 남는다.
 	call, err := lease.Execution.BeginCall(ctx, "next-worker")
 	if err != nil {
 		t.Fatal(err)
@@ -656,8 +656,9 @@ func TestE2HTTPFactoryRefreshedSessionReachesNextWorker(t *testing.T) {
 	defer done()
 	_, _ = call.Close(closeCtx)
 	data, err := os.ReadFile(filepath.Join(policy.StateDir, E2AttemptPatternsFile))
-	if err != nil || strings.Contains(string(data), "rotatingsession0002value") || !strings.Contains(string(data), `"/{id}/{id}/{id}"`) {
-		t.Fatalf("refreshed session not masked in display patterns: %q %v", data, err)
+	if err != nil || !strings.Contains(string(data), `"observed_path":"/allowed/rotatingsession0002value/items"`) ||
+		!strings.Contains(string(data), `"display_version":3`) {
+		t.Fatalf("refreshed session missing from observed paths: %q %v", data, err)
 	}
 }
 

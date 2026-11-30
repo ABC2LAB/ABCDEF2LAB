@@ -51,7 +51,7 @@ Authorization: Bearer <현재 관리자 JWT>
 - 그래프는 task 문맥이며 특정 실행·reset 세대의 관측 증명이 아니다. 소유·인가 관계나 Asset↔Resource 대응도 제공하지 않는다.
 - `in_scope=false`는 포함 관계를 잇는 문맥 노드다. 범위 밖 루트는 이름만 있는 `r:<domain>` 가상 노드로 만들며 다른 Job의 전역
   root-domain 자산 행·PK·회사 연결을 끌어오지 않는다. 참조된 회사는 `c:<id>`와 일반 라벨로 표시한다.
-- DTO 필드 이름·노드/관계 형태는 유지한다. 공개 URL과 URL 라벨은 origin만 남기고 userinfo·경로·query·fragment는 제거한다.
+- DTO 필드 이름·노드/관계 형태는 유지한다. 공개 URL과 URL 라벨은 origin만 남기고 userinfo·경로·query·fragment는 제거한다. 엔드포인트의 경로 원문은 `display_path`로 따로 싣는다([자산 그래프 표시 경로](coverage-graph-display-path.md), 2026-11-30 원문 표시).
   앱 이름·페이지 제목·서비스 자유 문구는 생략한다. 잘못된 호스트/IP는 생략하고 잘못된 가상 루트 키는 비가역 ID로 바꾼다.
   이 때문에 같은 origin의 여러 endpoint 라벨이 같을 수 있다. 선택·중복 제거는 `key`/`asset_id`를 사용한다.
 - 자산이 없으면 정상 **200**과 `{"nodes":[],"edges":[]}`다. 이 빈 값은 DB 오류나 미조회 상태를 대신하지 않는다.
