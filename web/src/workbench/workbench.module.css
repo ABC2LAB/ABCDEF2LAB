@@ -420,6 +420,9 @@
 .vm {
   min-width: 0;
   overflow-y: auto;
+  /* 스크롤 막대 자리를 늘 비워 둔다: 내용 길이가 바뀌어 막대가 생겼다 없어지면 본문 폭이 막대만큼(약 10px) 줄었다 늘어 오른쪽
+     끝 버튼이 좌우로 흔들렸다(자산 탐색 '최근 기록 | 진단 요청 전체' 전환, 사용자 11/30) */
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 30px;
