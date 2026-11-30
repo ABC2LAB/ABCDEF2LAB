@@ -42,7 +42,7 @@ export async function verifyDiagnosisTask(task: string, server: DiagnosisServer)
   } catch (error) {
     // report는 존재하는 task라도 저장 종료 기록이 없을 수 있다. 401/403은 다른 읽기로 우회하지 않는다.
     if (!(error instanceof ApiError) || error.status !== 404) throw error;
-    const report = await readRemediation(task, "internal");
+    const report = await readRemediation(task);
     if (String(report.task_id) !== task) throw new ApiError(422, "선택한 작업과 보고서가 일치하지 않아요.");
   }
 }

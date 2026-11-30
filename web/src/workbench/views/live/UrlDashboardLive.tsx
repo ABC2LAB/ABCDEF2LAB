@@ -469,7 +469,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   const a = useRequestApprovals(taskId, visible && approvalsOn);
   // 발견: 결과가 저장된 진단만 (보고서와 같은 원장 · 같은 조건)
   const reportTask = g.reportReadable && job?.task_id ? job.task_id : null;
-  const rem = usePoll(() => fetchRemediation(reportTask as string, "internal"), [reportTask], {
+  const rem = usePoll(() => fetchRemediation(reportTask as string), [reportTask], {
     enabled: visible && !!reportTask,
   });
   const remFor = !rem.error && reportTask && rem.data && String(rem.data.task_id) === reportTask ? rem.data : null;

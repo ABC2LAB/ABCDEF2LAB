@@ -22,7 +22,6 @@ const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string>
   not_supported: "캡처 미지원 또는 승인 없음",
   failed: "캡처 실패",
   storage_unavailable: "캡처 저장소 사용 불가",
-  shared_omitted: "공유용에서 생략",
   capacity_omitted: "용량 초과로 생략",
   binding_invalid: "현재 결속·이미지 검증 실패",
 };

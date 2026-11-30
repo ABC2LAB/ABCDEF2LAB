@@ -52,7 +52,7 @@ describe("첫 진단 서버 계약 연결", () => {
     vi.mocked(readDiagnosisRun).mockRejectedValue(new ApiError(404, "no outcome"));
     vi.mocked(readRemediation).mockResolvedValue({ task_id: 42, entries: [] });
     await verifyDiagnosisTask("42", "report");
-    expect(readRemediation).toHaveBeenCalledWith("42", "internal");
+    expect(readRemediation).toHaveBeenCalledWith("42");
   });
   it.each([401, 403, 503])("%i 실패 뒤 보고서로 우회하지 않는다", async (status) => {
     vi.mocked(readDiagnosisRun).mockRejectedValue(new ApiError(status, "failed"));
