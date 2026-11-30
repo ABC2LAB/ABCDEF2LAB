@@ -253,9 +253,13 @@ func TestRunListPublicEntryReconnectStopAndRestartOwnedPostgres(t *testing.T) {
 	if code != 200 || !strings.Contains(string(raw), "다시 찾은 합성 점검") {
 		t.Fatal("재시작 뒤 실제 저장 보고서 재연결 실패", code)
 	}
+	// 공개 범위를 비우면 내부 상세이고 공유용 사본은 없다(DLP 폐기 ⑥-2a).
 	code, raw = request("GET", "/api/report/diagnostic?task="+list.Page.Runs[0].TaskID, "", "", token)
-	if code != 200 || strings.Contains(string(raw), "다시 찾은 합성 점검") {
-		t.Fatal("기존 공유 보고서의 자유문장 비공개 계약 변경", code)
+	if code != 200 || !strings.Contains(string(raw), "다시 찾은 합성 점검") {
+		t.Fatal("공개 범위를 비운 보고서가 내부 상세가 아님", code)
+	}
+	if code, _ = request("GET", "/api/report/diagnostic?task="+list.Page.Runs[0].TaskID+"&audience=shared", "", "", token); code != 400 {
+		t.Fatal("공유용 보고서 요청이 거부되지 않음", code)
 	}
 	if code, _ := request("GET", base+"/runs", "", "", ""); code != 401 {
 		t.Fatal("미인증 목록 공개")

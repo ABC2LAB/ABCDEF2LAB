@@ -89,7 +89,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	}
 	w := &diagnosticWord{}
 	w.paragraph("Title", "웹 취약점 진단 결과보고서")
-	w.table([][]string{{"문서 정보", "값"}, {"작업", fmt.Sprintf("#%d", in.TaskID)}, {"형식", "diagnostic-report/v2"}, {"생성 시각", in.GeneratedAt.UTC().Format(time.RFC3339)}, {"공개 범위", map[bool]string{true: "공유용 마스킹 사본", false: "인증된 관리자 내부 상세"}[in.Shared]}})
+	w.table([][]string{{"문서 정보", "값"}, {"작업", fmt.Sprintf("#%d", in.TaskID)}, {"형식", "diagnostic-report/v2"}, {"생성 시각", in.GeneratedAt.UTC().Format(time.RFC3339)}, {"공개 범위", "인증된 관리자 내부 상세(대상 응답·시험 계정 값을 가리지 않음)"}})
 	w.paragraph("Normal", "이 보고서는 저장된 실행·증거·판정·조치 자료만 사용합니다. 보고서 생성은 새로운 진단이나 고객 코드 수정을 실행하지 않습니다.")
 	w.chapter("목차")
 	for _, t := range []string{"1장. 취약점 진단 개요", "2장. 진단 방법 및 수행 현황", "3장. 진단 결과 요약", "4장. 취약점별 상세 결과", "5장. 증적 부록"} {
@@ -103,7 +103,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			w.paragraph("Normal", "승인 모델 정책: "+scope.Model.Model+" / "+scope.Model.Provider)
 		}
 	} else {
-		w.paragraph("Normal", "저장된 승인 범위 상세 미확보 또는 공유용 비공개. 작업 목표는 승인 범위가 아닙니다.")
+		w.paragraph("Normal", "저장된 승인 범위 상세 미확보. 작업 목표는 승인 범위가 아닙니다.")
 	}
 	if len(in.ModelAccounting) == 0 {
 		w.paragraph("Normal", "저장된 준비·진단 단계 모델 정산 기록이 없습니다. 모델 미실행을 뜻하지 않습니다.")
@@ -141,19 +141,12 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 		}
 		rows := [][]string{{"메서드·경로", "승인 결정", "실행 상태"}}
 		for _, a := range in.WorkflowApprovals {
-			path := a.Path
-			if in.Shared {
-				path = "[공유용 경로 비공개]"
-			}
-			rows = append(rows, []string{a.Method + " " + path, a.State, a.ExecutionState})
+			rows = append(rows, []string{a.Method + " " + a.Path, a.State, a.ExecutionState})
 		}
 		w.table(rows)
 	}
 	w.chapter("3장. 진단 결과 요약")
 	w.paragraph("Normal", "실행 결과: "+in.RunText+". 실행 결과는 취약점이 없다는 뜻이 아닙니다.")
-	if in.ExposedCredentialValues > 0 {
-		w.paragraph("Normal", fmt.Sprintf("대상이 노출한 자격 값: 노출됨 %d건. 보고서에서는 값을 가렸습니다.", in.ExposedCredentialValues))
-	}
 	if in.SourceFailures > 0 {
 		w.paragraph("Normal", fmt.Sprintf("근거 불러오기 실패: %d건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.", in.SourceFailures))
 	}

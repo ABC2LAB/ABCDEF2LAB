@@ -40,24 +40,21 @@ func TestDiagnosticRunText(t *testing.T) {
 	}
 }
 
-// HTML·DOCX 모두 요약 장에 실행 결과 한 줄을 싣는다(공유 사본 포함).
+// HTML·DOCX 모두 요약 장에 실행 결과 한 줄을 싣는다.
 func TestDiagnosticExportsCarryRunResult(t *testing.T) {
 	in := diagnosticFixture()
 	in.Run = &DiagnosticRun{State: DiagnosticRunCompleted, Result: &diagnosis.RunResult{Outcome: diagnosis.OutcomePartial, IntentOutcomes: diagnosis.IntentOutcomes{Done: 1, Incomplete: 1}}}
 	want := "실행 결과: 일부 완료 · 남은 작업 1"
-	for _, shared := range []bool{false, true} {
-		in.Shared = shared
-		html, err := DiagnosticHTML(in)
-		if err != nil || !strings.Contains(string(html), want) {
-			t.Fatalf("html shared=%v err=%v", shared, err)
-		}
-		docx, err := DiagnosticDOCX(in)
-		if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), want) {
-			t.Fatalf("docx shared=%v err=%v", shared, err)
-		}
+	html, err := DiagnosticHTML(in)
+	if err != nil || !strings.Contains(string(html), want) {
+		t.Fatalf("html err=%v", err)
+	}
+	docx, err := DiagnosticDOCX(in)
+	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), want) {
+		t.Fatalf("docx err=%v", err)
 	}
 	in.Run = nil
-	html, err := DiagnosticHTML(in)
+	html, err = DiagnosticHTML(in)
 	if err != nil || !strings.Contains(string(html), "실행 결과: 저장된 실행 종료 기록 없음") {
 		t.Fatal("missing run record not stated", err)
 	}

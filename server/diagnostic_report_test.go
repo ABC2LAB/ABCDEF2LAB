@@ -107,9 +107,12 @@ func TestDiagnosticReportBusinessRuleReview(t *testing.T) {
 	if word.Code != 200 || !strings.Contains(diagnosticWordText(t, wordParts(t, word.Body.Bytes())["word/document.xml"]), entry.Question) {
 		t.Fatal("내부 DOCX에 검토 정보가 없음")
 	}
-	shared := request("GET", path, "")
-	if shared.Code != 200 || strings.Contains(shared.Body.String(), entry.Question) {
-		t.Fatal("공유 보고서에 내부 검토 정보가 포함됨")
+	// 공개 범위를 비우면 내부 상세다(공유용 사본 없음, DLP 폐기 ⑥-2a). shared는 고정 400이다.
+	if plain := request("GET", path, ""); plain.Code != 200 || !strings.Contains(plain.Body.String(), entry.Question) {
+		t.Fatal("공개 범위를 비운 보고서가 내부 상세가 아님")
+	}
+	if shared := request("GET", path+"&audience=shared", ""); shared.Code != 400 || !strings.Contains(shared.Body.String(), "공유용 사본은 없습니다") {
+		t.Fatalf("공유용 요청이 거부되지 않음: %d", shared.Code)
 	}
 	if got := request("GET", path+"&format=review-json", ""); got.Code != 400 {
 		t.Fatalf("내부 보고서 범위 지정 없이 조회됨: %d", got.Code)
@@ -149,9 +152,8 @@ func TestDiagnosticReportDatabaseScopeAndNoFalseConfirmation(t *testing.T) {
 		t.Fatalf("unverified results changed counts: %+v %v", prepared, err)
 	}
 	path := fmt.Sprintf("/api/report/diagnostic?task=%d", tid)
-	shared := req("GET", path, "")
-	if shared.Code != 200 || strings.Contains(shared.Body.String(), "합성 XSS 후보") {
-		t.Fatalf("shared export=%d", shared.Code)
+	if plain := req("GET", path, ""); plain.Code != 200 || !strings.Contains(plain.Body.String(), "합성 XSS 후보") {
+		t.Fatalf("default export=%d", plain.Code)
 	}
 	internal := req("GET", path+"&audience=internal&download=1", "")
 	if internal.Code != 200 || !strings.Contains(internal.Body.String(), "합성 XSS 후보") || !strings.Contains(internal.Body.String(), "프로그램 확정") || !strings.Contains(internal.Body.String(), "관찰 확인됨(모델 판정)") {
@@ -160,7 +162,7 @@ func TestDiagnosticReportDatabaseScopeAndNoFalseConfirmation(t *testing.T) {
 	if internal.Header().Get("Content-Disposition") == "" || internal.Header().Get("Content-Security-Policy") == "" || strings.Contains(internal.Body.String(), "<script>not executable") {
 		t.Fatal("unsafe download")
 	}
-	for _, bad := range []string{"/api/report/diagnostic", "/api/report/diagnostic?task=0", path + "&run=other", path + "&audience=public"} {
+	for _, bad := range []string{"/api/report/diagnostic", "/api/report/diagnostic?task=0", path + "&run=other", path + "&audience=public", path + "&audience=shared"} {
 		if req("GET", bad, "").Code != 400 {
 			t.Fatalf("scope accepted: %s", bad)
 		}
@@ -563,12 +565,11 @@ func TestDiagnosticWorkflowReportManyStoredEndpoints(t *testing.T) {
 	path := fmt.Sprintf("/api/report/diagnostic?task=%d", task)
 	for _, c := range []struct {
 		query, row string
-		shared     bool
 	}{
-		{"&audience=internal", "/stored-endpoint-", false},
-		{"&audience=internal&format=docx", "/stored-endpoint-", false},
-		{"", "[공유용 경로 비공개]", true},
-		{"&format=docx", "[공유용 경로 비공개]", true},
+		{"&audience=internal", "/stored-endpoint-"},
+		{"&audience=internal&format=docx", "/stored-endpoint-"},
+		{"", "/stored-endpoint-"},
+		{"&format=docx", "/stored-endpoint-"},
 	} {
 		response := request("GET", path+c.query, "")
 		if response.Code != 200 {
@@ -580,9 +581,6 @@ func TestDiagnosticWorkflowReportManyStoredEndpoints(t *testing.T) {
 		}
 		if got := strings.Count(body, c.row); got != endpoints {
 			t.Errorf("%q 엔드포인트 행 %d, 기대 %d", c.query, got, endpoints)
-		}
-		if c.shared && strings.Contains(body, "/stored-endpoint-") {
-			t.Errorf("%q 공유용에 저장 경로가 보임", c.query)
 		}
 	}
 

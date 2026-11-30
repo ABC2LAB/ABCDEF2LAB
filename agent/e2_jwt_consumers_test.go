@@ -124,15 +124,13 @@ func TestSessionValuesKeptAndControlSecretMaskedThroughWorkerCandidateReportsOwn
 		t.Fatal("시험 계정 세션 값을 활동 기록에서 가림")
 	}
 	candidate := candidates[0]
-	for _, shared := range []bool{false, true} {
-		doc := report.DiagnosticReport{TaskID: task.ID, GeneratedAt: time.Now().UTC(), Shared: shared, Entries: []report.DiagnosticEntry{{ID: fmt.Sprintf("candidate-%d", candidate.ID), Kind: "candidate", Run: candidate.RunRef, IntentID: id, Title: candidate.Name, VulnClass: candidate.VulnClass, Verification: candidate.Verification, Outcome: "review", Summary: candidate.Summary, Evidence: candidate.Evidence, EvidenceVersion: candidate.EvidenceVersion, Digest: candidate.EvidenceDigest, ObservedAt: candidate.ObservedAt}}}
-		html, err := report.DiagnosticHTML(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertNoControl(html)
-		if !shared && !strings.Contains(string(html), "ordinary observed body") {
-			t.Fatal("비민감 관찰을 통째로 제거함")
-		}
+	doc := report.DiagnosticReport{TaskID: task.ID, GeneratedAt: time.Now().UTC(), Entries: []report.DiagnosticEntry{{ID: fmt.Sprintf("candidate-%d", candidate.ID), Kind: "candidate", Run: candidate.RunRef, IntentID: id, Title: candidate.Name, VulnClass: candidate.VulnClass, Verification: candidate.Verification, Outcome: "review", Summary: candidate.Summary, Evidence: candidate.Evidence, EvidenceVersion: candidate.EvidenceVersion, Digest: candidate.EvidenceDigest, ObservedAt: candidate.ObservedAt}}}
+	html, err := report.DiagnosticHTML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoControl(html)
+	if !strings.Contains(string(html), "ordinary observed body") {
+		t.Fatal("비민감 관찰을 통째로 제거함")
 	}
 }

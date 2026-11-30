@@ -157,8 +157,8 @@ func followupOriginals(data report.DiagnosticReport, source *diagnosisprep.Job, 
 		if e.RemediationArtifactID <= 0 {
 			continue
 		}
-		item := followupItem{Entry: e.ID, Record: strconv.FormatInt(e.RemediationArtifactID, 10), Title: report.DiagnosticText(e.Title),
-			Summary: report.DiagnosticText(e.Summary), Result: "inconclusive", Reason: reason}
+		item := followupItem{Entry: e.ID, Record: strconv.FormatInt(e.RemediationArtifactID, 10), Title: e.Title,
+			Summary: e.Summary, Result: "inconclusive", Reason: reason}
 		if e.RemediationBundle == nil || e.RemediationStale || e.SourceLoadFailed || e.Stale || e.Kind == "candidate" && e.Run != "run-"+source.ID {
 			item.Reason = "original_evidence_unavailable"
 		} else {
@@ -205,7 +205,7 @@ func followupSteps(e report.DiagnosticEntry) []followupEvidence {
 		}
 	}
 	class := strings.ToLower(strings.TrimSpace(e.VulnClass))
-	if class == "unknown" || class != report.DiagnosticText(class) || strings.ContainsAny(class, "{}[]") {
+	if class == "unknown" || strings.ContainsAny(class, "{}[]") {
 		class = ""
 	}
 	var result []followupEvidence
@@ -214,11 +214,10 @@ func followupSteps(e report.DiagnosticEntry) []followupEvidence {
 		if !ok || s.Truncated || s.Method == "" || s.Method != o.Method {
 			continue
 		}
-		displayPath := report.DiagnosticText(s.Path)
+		displayPath := s.Path
 		_, pathOK := pathscope.Parse(s.Path)
-		// 접두 뒤 경로나 보호된 조각을 가린 표시값은 서로 다른 끝점을 가리킬 수 있다.
 		comparable := class != "" && pathOK && strings.HasPrefix(s.Path, "/") &&
-			!strings.ContainsAny(s.Path, "{}[]*;") && displayPath == s.Path && s.Path == o.Endpoint
+			!strings.ContainsAny(s.Path, "{}[]*;") && s.Path == o.Endpoint
 		result = append(result, followupEvidence{ID: s.ID, Digest: s.BindingDigest, Number: s.Number, Status: o.StatusCode,
 			followupRequest: followupRequest{Method: s.Method, Path: displayPath, VulnClass: class}, comparable: comparable})
 	}
@@ -267,10 +266,10 @@ func followupObservations(job *diagnosisprep.Job, data report.DiagnosticReport, 
 		for i := range steps {
 			steps[i].Reviewable = canReviewObservation(steps[i], job, scope)
 		}
-		run.Findings = append(run.Findings, followupFinding{Entry: e.ID, Title: report.DiagnosticText(e.Title), Outcome: e.Outcome, Steps: steps})
+		run.Findings = append(run.Findings, followupFinding{Entry: e.ID, Title: e.Title, Outcome: e.Outcome, Steps: steps})
 	}
 	for _, p := range data.ProductConfirmed {
-		run.Findings = append(run.Findings, followupFinding{Entry: "product-verdict-" + p.VerdictID, Title: report.DiagnosticText(p.ResourceType), Outcome: "confirmed", SealWarning: p.SealUnconfirmedReason})
+		run.Findings = append(run.Findings, followupFinding{Entry: "product-verdict-" + p.VerdictID, Title: p.ResourceType, Outcome: "confirmed", SealWarning: p.SealUnconfirmedReason})
 	}
 	switch {
 	case !job.Started || job.Outcome == diagnosis.OutcomeNoIntents:

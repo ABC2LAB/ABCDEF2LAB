@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/dlp"
 	"github.com/Autumn-27/artex/remediation"
 	"github.com/Autumn-27/artex/reportcapture"
 	"github.com/Autumn-27/artex/reproduction"
@@ -49,24 +48,22 @@ type DiagnosticProductConfirmation struct {
 	SealUnconfirmedReason   string
 }
 type DiagnosticReport struct {
-	SourceFailures          int
-	ExposedCredentialValues int
-	TaskTitle               string
-	TaskCreatedAt           time.Time
-	ApprovedScope           *diagnosisprep.Scope
-	ModelRecords            []DiagnosticModelRecord
-	ModelAccounting         []DiagnosticModelAccounting
-	ModelRecordState        string
-	ModelRecordsOmitted     int64
-	Workflow                *diagnosisflow.Snapshot
-	WorkflowApprovals       []WorkflowApproval
-	WorkflowApprovalTotal   int64
+	SourceFailures        int
+	TaskTitle             string
+	TaskCreatedAt         time.Time
+	ApprovedScope         *diagnosisprep.Scope
+	ModelRecords          []DiagnosticModelRecord
+	ModelAccounting       []DiagnosticModelAccounting
+	ModelRecordState      string
+	ModelRecordsOmitted   int64
+	Workflow              *diagnosisflow.Snapshot
+	WorkflowApprovals     []WorkflowApproval
+	WorkflowApprovalTotal int64
 	// Run은 저장된 실행 종료 기록이다(없으면 nil). RunText는 PrepareDiagnostic이 채우는 요약 한 줄이다.
 	Run                                               *DiagnosticRun
 	RunText                                           string
 	TaskID                                            int64
 	GeneratedAt                                       time.Time
-	Shared                                            bool
 	Entries                                           []DiagnosticEntry
 	ProductConfirmed                                  []DiagnosticProductConfirmation
 	ProductSuspected, ProductUndecidable              int
@@ -146,11 +143,7 @@ type DiagnosticVerificationSourceRef struct {
 	CallRef, AttemptRef, ObservationDigest string
 }
 
-// 자격정보 형식·연락처를 보수적으로 제거한다. 공유 사본은 자유문장 전체를 가린다.
-// 임의의 비밀을 판별하는 오라클은 아니며 원문 공유 허가를 대신하지 않는다.
 var diagnosticID = regexp.MustCompile(`^(candidate|finding|verdict)-[1-9][0-9]*$`)
-
-func DiagnosticText(s string) string { return dlp.DiagnosticText(s) }
 
 // WorkflowApprovalSummary는 승인 이력 일부만 실었을 때 저장된 전체 건수와 표시 건수를 알린다.
 func (r DiagnosticReport) WorkflowApprovalSummary() string {
@@ -165,7 +158,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 	if in.TaskID <= 0 || in.GeneratedAt.IsZero() || len(in.Entries)+len(in.ProductConfirmed) > MaxFindings {
 		return DiagnosticReport{}, ErrExportBlocked
 	}
-	in.ExposedCredentialValues = 0
 	if in.Workflow != nil {
 		if in.Workflow.Format != diagnosisflow.Version || in.Workflow.TaskID != strconv.FormatInt(in.TaskID, 10) || len(in.Workflow.Endpoints) > diagnosisflow.MaxWorkflowEndpoints {
 			return DiagnosticReport{}, ErrExportBlocked
@@ -176,18 +168,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			return DiagnosticReport{}, ErrExportBlocked
 		}
 		flow = diagnosisflow.Project(flow)
-		if in.Shared {
-			for i := range flow.Endpoints {
-				flow.Endpoints[i].Path = "[공유용 경로 비공개]"
-				flow.Endpoints[i].From = ""
-				flow.Endpoints[i].Request = ""
-				flow.Endpoints[i].Response = ""
-			}
-			flow.Plan = nil
-			flow.Activity = nil
-			flow.Events = nil
-			flow.CurrentPath = ""
-		}
 		in.Workflow = &flow
 	}
 	approvalRows := int64(len(in.WorkflowApprovals))
@@ -196,51 +176,26 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 		in.WorkflowApprovalTotal > approvalRows && approvalRows != MaxWorkflowApprovals {
 		return DiagnosticReport{}, ErrExportBlocked
 	}
+	// 보고서 글은 가리지 않는다(제품 기록은 내부 담당자만 봄, CLAUDE.md 절대규칙 2 · DLP 폐기 ⑥-2a, 공유용 사본 없음).
+	// 입력을 바꾸지 않게 사본에만 쓴다.
 	in.WorkflowApprovals = append([]WorkflowApproval(nil), in.WorkflowApprovals...)
-	for i := range in.WorkflowApprovals {
-		a := &in.WorkflowApprovals[i]
-		for _, field := range []*string{&a.Method, &a.Path, &a.State, &a.ExecutionState, &a.Attempt} {
-			*field = DiagnosticText(*field)
-		}
-	}
 	if in.ApprovedScope != nil {
 		scope := *in.ApprovedScope
-		scope.Origin = DiagnosticText(scope.Origin)
-		scope.ApprovalMode = DiagnosticText(scope.ApprovalMode)
 		scope.PathPrefixes = append([]string{}, scope.PathPrefixes...)
 		scope.Methods = append([]string{}, scope.Methods...)
-		for i := range scope.PathPrefixes {
-			scope.PathPrefixes[i] = DiagnosticText(scope.PathPrefixes[i])
-		}
-		for i := range scope.Methods {
-			scope.Methods[i] = DiagnosticText(scope.Methods[i])
-		}
 		if scope.Model != nil {
 			model := *scope.Model
-			model.Model = DiagnosticText(model.Model)
-			model.Provider = DiagnosticText(model.Provider)
 			scope.Model = &model
 		}
 		in.ApprovedScope = &scope
 	}
-	in.TaskTitle = DiagnosticText(in.TaskTitle)
 	in.RunText = DiagnosticRunText(in.Run)
 	records := append([]DiagnosticModelRecord{}, in.ModelRecords...)
 	if len(records) > MaxDiagnosticModelRecords {
 		in.ModelRecordsOmitted += int64(len(records) - MaxDiagnosticModelRecords)
 		records = records[:MaxDiagnosticModelRecords]
 	}
-	for i := range records {
-		records[i].Model = DiagnosticText(records[i].Model)
-		records[i].Worker = DiagnosticText(records[i].Worker)
-	}
 	in.ModelRecords = records
-	if in.Shared {
-		in.TaskTitle = "[REDACTED]"
-		in.ApprovedScope = nil
-		in.ModelRecords = nil
-		in.ModelAccounting = nil
-	}
 	in.Confirmed, in.Review, in.NotExecuted, in.Unknown, in.Negative = 0, 0, 0, 0, 0
 	in.ModelSupported, in.ModelRefuted = 0, 0
 	in.Suspected, in.Inconclusive, in.Unsupported = 0, 0, 0
@@ -361,11 +316,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 					if size > MaxDiagnosticReportBytes {
 						return DiagnosticReport{}, ErrExportBlocked
 					}
-					var count int
-					q.Question, count = dlp.DiagnosticTextCounted(q.Question)
-					in.ExposedCredentialValues += count
-					q.Answer, count = dlp.DiagnosticTextCounted(q.Answer)
-					in.ExposedCredentialValues += count
 				}
 				seenCalls, seenAttempts := map[string]bool{}, map[string]bool{}
 				for _, source := range latest.Sources {
@@ -386,9 +336,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 						if size > MaxDiagnosticReportBytes {
 							return DiagnosticReport{}, ErrExportBlocked
 						}
-						var count int
-						*field, count = dlp.DiagnosticTextCounted(*field)
-						in.ExposedCredentialValues += count
 					}
 				}
 			case "stored/v1":
@@ -437,9 +384,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			default:
 				return DiagnosticReport{}, ErrExportBlocked
 			}
-			latest.Reason = DiagnosticText(latest.Reason)
-			latest.InitialReason = DiagnosticText(latest.InitialReason)
-			latest.EarlierReason = DiagnosticText(latest.EarlierReason)
 			e.LatestVerification = &latest
 		}
 		switch e.Outcome {
@@ -511,20 +455,13 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			if size > MaxDiagnosticReportBytes {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
-			if p == &e.Title || p == &e.SeverityRationale || p == &e.Summary || p == &e.Remediation || p == &e.Evidence || p == &e.Report {
-				var count int
-				*p, count = dlp.DiagnosticTextCounted(*p)
-				in.ExposedCredentialValues += count
-			} else {
-				*p = DiagnosticText(*p)
-			}
 		}
-		// 등급은 판정을 바꾸지 않는다. 공유 사본에는 후보의 새 평가 정보를 내보내지 않는다.
+		// 등급은 판정을 바꾸지 않는다.
 		validEstimate := e.Kind == "candidate" && e.Outcome == "review" && e.Status == "completed" && !e.SourceLoadFailed && !e.Truncated && e.SeveritySource == "worker_estimate" && e.SeverityRationale != "" && knownSeverity(e.Severity)
-		if !validEstimate || in.Shared {
+		if !validEstimate {
 			e.SeveritySource, e.SeverityRationale = "", ""
 		}
-		if e.Outcome != "confirmed" && (!validEstimate || in.Shared) {
+		if e.Outcome != "confirmed" && !validEstimate {
 			e.Severity = "미평가"
 		}
 		if e.SourceLoadFailed {
@@ -537,11 +474,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 				sev = "미평가"
 			}
 			in.BySeverity[sev]++
-			if in.Shared {
-				in.ByType["[REDACTED]"]++
-			} else {
-				in.ByType[e.VulnClass]++
-			}
+			in.ByType[e.VulnClass]++
 		}
 		if e.RemediationBundle != nil {
 			if e.RemediationSource == nil || e.RemediationStale || e.RemediationBundle.FindingID != e.ID || e.RemediationBundle.EvidenceVersion != strconv.FormatInt(e.EvidenceVersion, 10) || remediation.IsStale(*e.RemediationBundle, *e.RemediationSource) {
@@ -555,7 +488,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			if size > MaxDiagnosticReportBytes {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
-			// 저장본 결속을 먼저 확인한 뒤 출력 사본만 가린다. 해시·원본은 바꾸지 않는다.
+			// 저장본 결속을 먼저 확인한 뒤 출력 사본을 만든다(글은 그대로). 해시·원본은 바꾸지 않는다.
 			e.RemediationBundle, err = diagnosticBundleCopy(raw)
 			if err != nil {
 				return DiagnosticReport{}, ErrExportBlocked
@@ -572,75 +505,24 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
 			if step.Capture.Status == "captured" {
-				if step.Capture.Ref != "shot-"+step.BindingDigest[:24] || (!in.Shared && reportcapture.Verify(step.Capture) != nil) {
+				if step.Capture.Ref != "shot-"+step.BindingDigest[:24] || reportcapture.Verify(step.Capture) != nil {
 					return DiagnosticReport{}, ErrExportBlocked
 				}
-				if !in.Shared {
-					imageBytes := ((len(step.Capture.PNG) + 2) / 3) * 4
-					if captureBytes+imageBytes > MaxDiagnosticCaptureBytes {
-						step.Capture = reproduction.Capture{Status: "capacity_omitted"}
-					} else {
-						captureBytes += imageBytes
-					}
+				imageBytes := ((len(step.Capture.PNG) + 2) / 3) * 4
+				if captureBytes+imageBytes > MaxDiagnosticCaptureBytes {
+					step.Capture = reproduction.Capture{Status: "capacity_omitted"}
+				} else {
+					captureBytes += imageBytes
 				}
 			} else if len(step.Capture.PNG) != 0 {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
 			for _, v := range []*string{&step.Title, &step.Method, &step.Path, &step.Prerequisites, &step.Observation} {
-				if v == &step.Title || v == &step.Prerequisites || v == &step.Observation {
-					var count int
-					*v, count = dlp.DiagnosticTextCounted(*v)
-					in.ExposedCredentialValues += count
-				} else {
-					*v = DiagnosticText(*v)
-				}
 				size += len(*v)
-			}
-			if in.Shared {
-				step.RunRef = "[REDACTED]"
-				step.CallRef = "[REDACTED]"
-				step.EvidenceRef = "[REDACTED]"
-				step.EvidenceDigest = "[REDACTED]"
-				step.BindingDigest = "[REDACTED]"
-				step.SourceStepID = "[REDACTED]"
-				step.Path = "[REDACTED]"
-				step.Prerequisites = "[REDACTED]"
-				step.Observation = "[REDACTED]"
-				step.DependsOn = nil
-				step.Capture = reproduction.Capture{Status: "shared_omitted"}
 			}
 		}
 		if size > MaxDiagnosticReportBytes {
 			return DiagnosticReport{}, ErrExportBlocked
-		}
-		if in.Shared {
-			e.BusinessRuleReview = nil
-			if e.LatestVerification != nil {
-				if e.LatestVerification.Final != nil {
-					e.LatestVerification.Final = &DiagnosticFinalReview{Claim: "[REDACTED]", NormalExplanation: "[REDACTED]",
-						Reason: "[REDACTED]", Limitations: "[REDACTED]", Remediation: "[REDACTED]", VerificationCriteria: "[REDACTED]"}
-				}
-				for i := range e.LatestVerification.BusinessQuestions {
-					e.LatestVerification.BusinessQuestions[i].Question = "[REDACTED]"
-					if e.LatestVerification.BusinessQuestions[i].Answered {
-						e.LatestVerification.BusinessQuestions[i].Answer = "[REDACTED]"
-					}
-				}
-			}
-			e.RemediationBundle = nil
-			e.RemediationSource = nil
-			e.Status = "[REDACTED]"
-			if e.Severity != "critical" && e.Severity != "high" && e.Severity != "medium" && e.Severity != "low" && e.Severity != "info" {
-				e.Severity = "미평가"
-			}
-			e.Title = "[REDACTED]"
-			e.VulnClass = "[REDACTED]"
-			e.Summary = "[REDACTED]"
-			e.Remediation = "[REDACTED]"
-			e.Evidence = "[REDACTED]"
-			e.Report = "[REDACTED]"
-			e.Run = "[REDACTED]"
-			e.Digest = "[REDACTED]"
 		}
 	}
 	in.ProductConfirmed = append([]DiagnosticProductConfirmation(nil), in.ProductConfirmed...)
@@ -660,11 +542,6 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 		in.Confirmed++
 		in.BySeverity["미평가"]++
 		in.ByType["제품 접근통제(IDOR)"]++
-		if in.Shared {
-			row.ResourceType = "[REDACTED]"
-		} else {
-			row.ResourceType = DiagnosticText(row.ResourceType)
-		}
 	}
 	return in, nil
 }
@@ -685,23 +562,23 @@ func DiagnosticHTML(in DiagnosticReport) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// 닫힌 JSON 스키마의 중첩 문자열까지 검사해 새 자유필드도 백스톱에서 빠지지 않게 한다.
+// diagnosticBundleCopy는 출력용 사본이다. 닫힌 JSON 스키마의 중첩 문자열까지 UTF-8·NUL을 검사한다(글은 가리지 않음).
 func diagnosticBundleCopy(raw []byte) (*remediation.Bundle, error) {
 	var data any
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil, err
 	}
-	var redact func(any) (any, error)
-	redact = func(value any) (any, error) {
+	var check func(any) (any, error)
+	check = func(value any) (any, error) {
 		switch v := value.(type) {
 		case string:
 			if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
 				return nil, ErrExportBlocked
 			}
-			return DiagnosticText(v), nil
+			return v, nil
 		case []any:
 			for i := range v {
-				item, err := redact(v[i])
+				item, err := check(v[i])
 				if err != nil {
 					return nil, err
 				}
@@ -709,7 +586,7 @@ func diagnosticBundleCopy(raw []byte) (*remediation.Bundle, error) {
 			}
 		case map[string]any:
 			for key := range v {
-				item, err := redact(v[key])
+				item, err := check(v[key])
 				if err != nil {
 					return nil, err
 				}
@@ -718,7 +595,7 @@ func diagnosticBundleCopy(raw []byte) (*remediation.Bundle, error) {
 		}
 		return value, nil
 	}
-	data, err := redact(data)
+	data, err := check(data)
 	if err != nil {
 		return nil, err
 	}
@@ -821,13 +698,13 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 @media print{body{background:white;margin:0;max-width:none}article{break-inside:auto}h2{break-after:avoid}}
 </style></head><body>
 <h1>웹 취약점 진단 결과보고서</h1><p>진단 종합 보고서 · 문서 형식 diagnostic-report/v2</p><h2>목차</h2><ol><li>취약점 진단 개요</li><li>진단 방법 및 수행 현황</li><li>진단 결과 요약</li><li>취약점별 상세 결과</li><li>증적 부록</li></ol><p>작업 #{{.TaskID}} · 전체 저장 회차 · 생성 {{.GeneratedAt}}</p>
-{{if .Shared}}<p>공유용 마스킹 사본. 자유문장과 원문 증거는 포함하지 않습니다.</p>{{else}}<p>인증된 관리자용 상세 사본. 자격정보 형식을 가렸습니다. 외부 공유 전 별도 검토가 필요합니다.</p>{{end}}
-<h2>1장. 취약점 진단 개요</h2><p>작업 {{.TaskTitle}} · 작업 생성 {{.TaskCreatedAt}}</p>{{with .ApprovedScope}}<h3>해당 회차의 저장 승인 범위</h3><dl><dt>대상</dt><dd>{{.Origin}}</dd><dt>경로·메서드</dt><dd>{{join .PathPrefixes ", "}} · {{join .Methods ", "}}</dd><dt>승인 방식·만료</dt><dd>{{.ApprovalMode}} · {{.ExpiresAt}}</dd><dt>요청·모델 요청 상한</dt><dd>{{.Budget.Requests}} · {{.Budget.ModelRequests}}</dd>{{with .Model}}<dt>승인 모델 정책</dt><dd>{{.Model}} · {{.Provider}}</dd>{{end}}</dl>{{else}}<p>저장된 승인 범위 상세 미확보 또는 공유용 비공개. 작업 목표를 승인 범위로 간주하지 않습니다.</p>{{end}}<h3>저장된 모델·실행 정보</h3>{{if .ModelAccounting}}<p>저장된 준비·진단 단계별 모델 사용량입니다. 비용 수치는 미확정 호출이 있으면 실제 청구액과 다를 수 있으며 단계 합계나 최종 청구액으로 단정하지 않습니다.</p><ul>{{range .ModelAccounting}}<li>{{.PhaseText}} · 호출 {{.Requests}}건 · 오류 {{.Errors}}건 · 입력 {{.InputTokens}}토큰 · 출력 {{.OutputTokens}}토큰 · 기록 비용 {{.CostText}}</li>{{end}}</ul>{{else}}<p>저장된 준비·진단 단계 모델 정산 기록이 없습니다. 모델 미실행을 뜻하지 않습니다.</p>{{end}}<p>작업별 LLM 세부 사용량 행 상태 {{.ModelRecordState}}. 이 상태는 위 단계별 정산 기록과 별개입니다.</p>{{if .ModelRecordsOmitted}}<p>추가 모델 사용량 묶음 {{.ModelRecordsOmitted}}개 생략. 저장된 원본 기록은 유지합니다.</p>{{end}}<ul>{{range .ModelRecords}}<li>{{.Model}} · {{.Worker}} · 사용량 기록 {{.Records}}행</li>{{end}}</ul><h3>진단 범위와 한계</h3><p>선택한 작업에 직접 속한 저장 결과만 포함합니다. 연결된 다른 작업·전체 자산·모든 검사항목의 검사 완료를 의미하지 않습니다.
+<p>인증된 관리자용 상세 사본. 대상 응답과 시험 계정 자격·세션 값을 가리지 않습니다(내부 담당자용). 외부에 내보내기 전에 별도로 검토하세요.</p>
+<h2>1장. 취약점 진단 개요</h2><p>작업 {{.TaskTitle}} · 작업 생성 {{.TaskCreatedAt}}</p>{{with .ApprovedScope}}<h3>해당 회차의 저장 승인 범위</h3><dl><dt>대상</dt><dd>{{.Origin}}</dd><dt>경로·메서드</dt><dd>{{join .PathPrefixes ", "}} · {{join .Methods ", "}}</dd><dt>승인 방식·만료</dt><dd>{{.ApprovalMode}} · {{.ExpiresAt}}</dd><dt>요청·모델 요청 상한</dt><dd>{{.Budget.Requests}} · {{.Budget.ModelRequests}}</dd>{{with .Model}}<dt>승인 모델 정책</dt><dd>{{.Model}} · {{.Provider}}</dd>{{end}}</dl>{{else}}<p>저장된 승인 범위 상세 미확보. 작업 목표를 승인 범위로 간주하지 않습니다.</p>{{end}}<h3>저장된 모델·실행 정보</h3>{{if .ModelAccounting}}<p>저장된 준비·진단 단계별 모델 사용량입니다. 비용 수치는 미확정 호출이 있으면 실제 청구액과 다를 수 있으며 단계 합계나 최종 청구액으로 단정하지 않습니다.</p><ul>{{range .ModelAccounting}}<li>{{.PhaseText}} · 호출 {{.Requests}}건 · 오류 {{.Errors}}건 · 입력 {{.InputTokens}}토큰 · 출력 {{.OutputTokens}}토큰 · 기록 비용 {{.CostText}}</li>{{end}}</ul>{{else}}<p>저장된 준비·진단 단계 모델 정산 기록이 없습니다. 모델 미실행을 뜻하지 않습니다.</p>{{end}}<p>작업별 LLM 세부 사용량 행 상태 {{.ModelRecordState}}. 이 상태는 위 단계별 정산 기록과 별개입니다.</p>{{if .ModelRecordsOmitted}}<p>추가 모델 사용량 묶음 {{.ModelRecordsOmitted}}개 생략. 저장된 원본 기록은 유지합니다.</p>{{end}}<ul>{{range .ModelRecords}}<li>{{.Model}} · {{.Worker}} · 사용량 기록 {{.Records}}행</li>{{end}}</ul><h3>진단 범위와 한계</h3><p>선택한 작업에 직접 속한 저장 결과만 포함합니다. 연결된 다른 작업·전체 자산·모든 검사항목의 검사 완료를 의미하지 않습니다.
 실행 허용 범위·계정 준비·대상·기간은 각 실행 기록에서 확인해야 합니다. 기록되지 않은 관찰, 캡처, 원인이나 검증 성공을 생성하지 않습니다.
 새 대상 요청·로그인·재현·외부 리소스 조회 없이 저장 자료만 사용했습니다.</p>
 <h2>2장. 진단 방법 및 수행 현황</h2><p>아래 내용은 실제 저장한 실행·탐색 기록입니다. 목록에 없는 검사나 환경·모델은 수행·확인한 것으로 추정하지 않습니다.</p>{{with .Workflow}}<h3>실제 탐색·선택 기록</h3><p>모드 {{.Mode}} · 저장 단계 {{.Stage}} · 마지막 저장 {{.UpdatedAt}}. 이 기록은 재실행 권한 또는 현재 실행 중임의 증거가 아닙니다.</p><p>발견 {{.Counts.Found}} · 응답 관찰 {{.Counts.Visited}} · 요청 쓰기 {{.Counts.Sent}} · 전송 시도 {{.Counts.Attempted}} · 차단 {{.Counts.Blocked}} · 불명 {{.Counts.Unknown}}</p><table><thead><tr><th>메서드</th><th>경로</th><th>실제 방문</th><th>선택</th><th>응답</th><th>증거 call</th></tr></thead><tbody>{{range .Endpoints}}<tr><td>{{.Method}}</td><td>{{.Path}}</td><td>{{.Visited}}</td><td>{{.Selected}}</td><td>{{.Status}}</td><td>{{.CallRef}}</td></tr>{{end}}</tbody></table><p>제한된 정적 탐색입니다. 미방문·미선택 항목을 검사 완료로 표시하지 않습니다. 엔드포인트 선택과 개별 송신 승인은 별개입니다.</p>{{end}}
-{{if .WorkflowApprovals}}<h3>저장된 요청 승인 이력</h3>{{with .WorkflowApprovalSummary}}<p>{{.}}</p>{{end}}<table><thead><tr><th>메서드</th><th>경로</th><th>결정</th><th>전송 결과</th><th>attempt</th></tr></thead><tbody>{{range .WorkflowApprovals}}<tr><td>{{.Method}}</td><td>{{if $.Shared}}[공유용 경로 비공개]{{else}}{{.Path}}{{end}}</td><td>{{.State}}</td><td>{{.ExecutionState}}</td><td>{{.Attempt}}</td></tr>{{end}}</tbody></table>{{end}}
-<h2>3장. 진단 결과 요약</h2><h3>관리자 요약</h3><p>실행 결과: {{.RunText}}. 실행 결과는 취약점이 없다는 뜻이 아닙니다.</p>{{if .SourceFailures}}<p>근거 불러오기 실패: {{.SourceFailures}}건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.</p>{{end}}{{if .ExposedCredentialValues}}<p>대상이 노출한 자격 값: 노출됨 {{.ExposedCredentialValues}}건. 보고서에서는 값을 가렸습니다.</p>{{end}}
+{{if .WorkflowApprovals}}<h3>저장된 요청 승인 이력</h3>{{with .WorkflowApprovalSummary}}<p>{{.}}</p>{{end}}<table><thead><tr><th>메서드</th><th>경로</th><th>결정</th><th>전송 결과</th><th>attempt</th></tr></thead><tbody>{{range .WorkflowApprovals}}<tr><td>{{.Method}}</td><td>{{.Path}}</td><td>{{.State}}</td><td>{{.ExecutionState}}</td><td>{{.Attempt}}</td></tr>{{end}}</tbody></table>{{end}}
+<h2>3장. 진단 결과 요약</h2><h3>관리자 요약</h3><p>실행 결과: {{.RunText}}. 실행 결과는 취약점이 없다는 뜻이 아닙니다.</p>{{if .SourceFailures}}<p>근거 불러오기 실패: {{.SourceFailures}}건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.</p>{{end}}
 <p>원본 발견 항목 {{len .Entries}}건 · 별도 E③ 확정 {{len .ProductConfirmed}}건. 발견 0건은 검사 범위 전체의 안전을 뜻하지 않습니다.</p>
 <table><thead><tr><th>의심</th><th>프로그램 확정</th><th>관찰 확인됨(모델 판정)</th><th>판단 불가</th><th>검증 미지원(의심에 포함)</th><th>미실행</th><th>확인 실패·결과 불명</th><th>프로그램 부정</th><th>아님(모델 판정)</th></tr></thead>
 <tbody><tr><td>{{.Suspected}}</td><td>{{.Confirmed}}</td><td>{{.ModelSupported}}</td><td>{{.Inconclusive}}</td><td>{{.Unsupported}}</td><td>{{.NotExecuted}}</td><td>{{.Unknown}}</td><td>{{.Negative}}</td><td>{{.ModelRefuted}}</td></tr></tbody></table>

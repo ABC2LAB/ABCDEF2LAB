@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 )
 
-func TestExportRedactsFreeText(t *testing.T) {
+// 내보내기는 글(이름·유형·요약·증거·보고서·작업 설명·note·URL)을 가리지 않는다(DLP 폐기 ⑥-2a). 파일 이름만 정해진
+// 심각도와 숫자 ID다. 원본은 바꾸지 않는다.
+func TestExportKeepsFreeText(t *testing.T) {
 	const secret = "private-export-canary-7e83"
 	f := sampleDBFinding()
 	f.Name, f.VulnClass, f.Summary = secret, secret, secret
@@ -27,13 +28,20 @@ func TestExportRedactsFreeText(t *testing.T) {
 		"markdown": FindingsMarkdown([]*db.DBFinding{f}, time.Time{}),
 		"single":   SingleFindingMarkdown(f, time.Time{}),
 		"csv":      string(FindingsCSV([]*db.DBFinding{f})),
-		"filename": FindingFilename(f),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if strings.Contains(out, secret) {
-				t.Fatal("export leaked a free-text canary")
+			if !strings.Contains(out, secret) || strings.Contains(out, "[REDACTED]") {
+				t.Fatal("export masked free text")
 			}
 		})
+	}
+	if FindingFilename(f) != "high_finding_123.md" {
+		t.Fatalf("filename = %q", FindingFilename(f))
+	}
+	for _, out := range []string{FindingsMarkdown([]*db.DBFinding{f}, time.Time{}), SingleFindingMarkdown(f, time.Time{})} {
+		if !strings.Contains(out, "https://"+secret+"/?token="+secret) {
+			t.Fatal("traffic URL masked")
+		}
 	}
 	after, err := json.Marshal(f)
 	if err != nil {
@@ -44,18 +52,32 @@ func TestExportRedactsFreeText(t *testing.T) {
 	}
 }
 
-func TestGraphReportRedactsFreeText(t *testing.T) {
+func TestGraphReportKeepsFreeText(t *testing.T) {
 	const secret = "private-graph-canary-4b17"
 	payload, err := json.Marshal(map[string]any{
-		"name": secret, "vulnclass": secret, "severity": "high",
-		"summary": secret, "evidence": map[string]string{"poc": secret},
+		"name": secret + "-name", "vulnclass": secret, "severity": "high",
+		"summary": secret + "-summary", "evidence": map[string]string{"poc": secret + "-poc"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := Markdown(Input{Title: secret, Goal: secret, AssetCounts: map[string]int{secret: 2}, Findings: []*db.Node{{Payload: payload}}})
-	if strings.Contains(out, secret) {
-		t.Fatal("graph report leaked a free-text canary")
+	out := Markdown(Input{Title: secret + "-title", Goal: secret + "-goal", Findings: []*db.Node{{Payload: payload}}})
+	for _, kept := range []string{"-title", "-goal", "-name", "-summary"} {
+		if !strings.Contains(out, secret+kept) {
+			t.Fatalf("graph report lost %s", kept)
+		}
+	}
+	// 판정 노드의 증거는 {"poc": …} 객체다(원본 ARTEX). PoC 칸에는 그 글만 싣는다(JSON 원문을 통째로 싣지 않음).
+	if !strings.Contains(out, "```\n"+secret+"-poc\n```") || strings.Contains(out, `"poc"`) {
+		t.Fatalf("graph report PoC is not the stored poc text:\n%s", out)
+	}
+	for raw, want := range map[string]string{`"plain-poc-text"`: "plain-poc-text", `{"other":1}`: `{"other":1}`, `null`: ""} {
+		if got := findingPoC(json.RawMessage(raw)); got != want {
+			t.Fatalf("findingPoC(%s) = %q, want %q", raw, got, want)
+		}
+	}
+	if strings.Contains(out, "[REDACTED]") {
+		t.Fatal("graph report still masks")
 	}
 }
 
@@ -97,6 +119,7 @@ func TestProjectFindingsPreservesMetadataAndOwnsCopies(t *testing.T) {
 	}
 }
 
+// 정해지지 않은 심각도·상태·역할·메서드도 그대로 싣는다(가리지 않음). 정렬·집계·파일 이름에서는 미분류로 센다.
 func TestProjectFindingsUnknownEnums(t *testing.T) {
 	for _, unknown := range []string{"", " HIGH ", "private-enum-canary", "GET\r\nAuthorization: private-enum-canary"} {
 		f := sampleDBFinding()
@@ -107,9 +130,19 @@ func TestProjectFindingsUnknownEnums(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := out[0]
-		if v.Severity != dlp.Redacted || v.Status != dlp.Redacted || v.TrafficBindings[0].Role != dlp.Redacted || v.TrafficBindings[0].Snapshot.Method != dlp.Redacted {
-			t.Fatal("unknown enum was accepted or replaced with a known verdict")
+		if v.Severity != unknown || v.Status != unknown || v.TrafficBindings[0].Role != unknown || v.TrafficBindings[0].Snapshot.Method != unknown {
+			t.Fatal("unknown enum was replaced")
 		}
+		if FindingFilename(f) != "unknown_finding_123.md" || !strings.Contains(FindingsMarkdown([]*db.DBFinding{f}, time.Time{}), "| 미분류 | 1 |") {
+			t.Fatal("unknown severity not counted as unclassified")
+		}
+	}
+	critical, odd := sampleDBFinding(), sampleDBFinding()
+	critical.ID, critical.Severity, odd.Severity = 1, "critical", "private-enum-canary"
+	items := []*db.DBFinding{odd, critical}
+	sortFindingsForExport(items)
+	if items[0] != critical {
+		t.Fatal("unknown severity sorted before critical")
 	}
 }
 
@@ -159,18 +192,19 @@ func TestProjectFindingsBlocksInvalidMetadata(t *testing.T) {
 
 func TestGraphReportFailsClosed(t *testing.T) {
 	for name, raw := range map[string]string{
-		"syntax":           `{"summary":"private-json-canary"`,
-		"duplicate":        `{"severity":"high","severity":"low"}`,
-		"unknown-field":    `{"private":"private-json-canary"}`,
-		"unknown-severity": `{"severity":"private-json-canary"}`,
-		"type":             `{"severity":200}`,
-		"size":             `{"summary":"` + strings.Repeat("x", 128<<10) + `"}`,
+		"syntax": `{"summary":"private-json-canary"`,
+		"type":   `{"severity":200}`,
+		"array":  `["private-json-canary"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if Markdown(Input{Findings: []*db.Node{{Payload: json.RawMessage(raw)}}}) != blockedReport {
 				t.Fatal("invalid graph payload did not fail closed")
 			}
 		})
+	}
+	big := json.RawMessage(`{"summary":"` + strings.Repeat("x", maxGraphBytes) + `"}`)
+	if Markdown(Input{Findings: []*db.Node{{Payload: big}}}) != blockedReport {
+		t.Fatal("graph payload over the total limit exported")
 	}
 	for _, in := range []Input{
 		{Findings: []*db.Node{nil}},
@@ -185,7 +219,8 @@ func TestGraphReportFailsClosed(t *testing.T) {
 	}
 }
 
-func FuzzExportTextCannotBecomeMetadata(f *testing.F) {
+// 어떤 글이든 그대로 옮기고(가리지 않음), 메타데이터(심각도·상태·메서드·HTTP 상태)를 바꾸지 않으며, 파일 이름에는 싣지 않는다.
+func FuzzExportKeepsTextAndMetadata(f *testing.F) {
 	for _, seed := range []string{"Authorization: Bearer test", "=HYPERLINK(\"fixture\")", "```\n# injected", "\x00\xff", "한글 개인정보"} {
 		f.Add(seed)
 	}
@@ -203,15 +238,18 @@ func FuzzExportTextCannotBecomeMetadata(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := json.Marshal(out)
-		if err != nil {
-			t.Fatal(err)
+		p, pb := out[0], out[0].TrafficBindings[0]
+		for _, field := range []string{p.Name, p.VulnClass, p.Summary, p.Evidence, p.Report, p.TaskDescription, pb.SnapshotID, pb.Note,
+			pb.Snapshot.ID, pb.Snapshot.SourceTrafficID, pb.Snapshot.URL, pb.Snapshot.ContentType, pb.Snapshot.ReqHead, pb.Snapshot.RespHead, pb.Snapshot.ReqHash, pb.Snapshot.RespHash} {
+			if field != secret {
+				t.Fatal("free text changed")
+			}
 		}
-		if strings.Contains(string(raw), "fuzz-private-canary-") || strings.Contains(FindingsMarkdown([]*db.DBFinding{v}, time.Time{}), "fuzz-private-canary-") || strings.Contains(string(FindingsCSV([]*db.DBFinding{v})), "fuzz-private-canary-") || strings.Contains(FindingFilename(v), "fuzz-private-canary-") {
-			t.Fatal("free text leaked")
+		if strings.Contains(FindingFilename(v), "fuzz-private-canary-") {
+			t.Fatal("free text reached the filename")
 		}
-		if out[0].Severity != "high" || out[0].Status != "confirmed" || out[0].TrafficBindings[0].Snapshot.Method != "POST" || out[0].TrafficBindings[0].Snapshot.Status != 200 {
-			t.Fatal("safe metadata lost")
+		if p.Severity != "high" || p.Status != "confirmed" || pb.Snapshot.Method != "POST" || pb.Snapshot.Status != 200 {
+			t.Fatal("metadata lost")
 		}
 	})
 }

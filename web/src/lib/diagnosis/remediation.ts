@@ -134,7 +134,12 @@ export type RemediationEntry = {
 };
 export type RemediationData = { task_id: number; entries: RemediationEntry[] };
 const base = "/api/report/diagnostic/remediation";
-export async function readRemediation(task: string, audience: string, signal?: AbortSignal): Promise<RemediationData> {
+/** 조치 자료는 내부 상세 하나다(공유용 사본 없음 — 서버는 audience=shared 를 400 으로 거부, DLP 폐기 ⑥-2a). */
+export async function readRemediation(
+  task: string,
+  audience: "internal",
+  signal?: AbortSignal,
+): Promise<RemediationData> {
   const data = await apiFetch<unknown>(`${base}?${new URLSearchParams({ task, audience })}`, {
     signal,
     cache: "no-store",
@@ -374,31 +379,17 @@ const dataSchema = z.object({ task_id: natural.positive(), entries: z.array(entr
 
 export function parseRemediationData(value: unknown, task: string, audience: string): RemediationData {
   const data = dataSchema.parse(value);
-  if (String(data.task_id) !== task || !["internal", "shared"].includes(audience))
-    throw new Error("보고서 작업 범위 불일치");
+  if (String(data.task_id) !== task || audience !== "internal") throw new Error("보고서 작업 범위 불일치");
   const ids = new Set<string>();
   for (const entry of data.entries) {
     if (ids.has(entry.entry_id)) throw new Error("보고서 결과 식별자 중복");
     ids.add(entry.entry_id);
-    if (
-      audience === "shared" &&
-      (entry.severity_source ||
-        entry.severity_rationale ||
-        entry.source_digest ||
-        entry.context ||
-        entry.technologies?.length ||
-        entry.record?.bundle ||
-        entry.steps?.length)
-    )
-      throw new Error("공유 보고서 공개 범위 불일치");
-    if (audience === "internal") {
-      const outcome = diagnosticOutcome(entry);
-      if (outcome !== entry.outcome) {
-        entry.available = false;
-        entry.unavailable_reason = "판정 또는 증거 정보를 확인하지 못했어요. 다시 조회해 주세요.";
-      }
-      entry.outcome = outcome;
+    const outcome = diagnosticOutcome(entry);
+    if (outcome !== entry.outcome) {
+      entry.available = false;
+      entry.unavailable_reason = "판정 또는 증거 정보를 확인하지 못했어요. 다시 조회해 주세요.";
     }
+    entry.outcome = outcome;
     if (
       entry.steps?.some(
         (step, i) =>

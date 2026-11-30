@@ -127,7 +127,7 @@ func writeDiagnosticBusinessRuleReviews(w http.ResponseWriter, data report.Diagn
 			if len(row.Observations) >= 2 {
 				break
 			}
-			summary := report.DiagnosticText(step.Observation)
+			summary := step.Observation
 			if len(summary) > 512 {
 				summary = "관찰 요약 일부 생략"
 			}
