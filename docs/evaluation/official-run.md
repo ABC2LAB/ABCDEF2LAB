@@ -18,6 +18,7 @@
 | 이 문서·공식 분리 배치 프로파일·러너 설정이 태그 커밋에 있다(2절) | 레포 |
 | **시작 시간대·제공자 상태(2026-11-22 사용자, 운영 절차 — 평가 의미는 안 바꿈)**: **공식 세션은 한국 시간 14~18시에 시작**한다(`--start-window-kst 14-18`). 파일럿은 시작 시간대 제한을 걸지 않고 준비되는 대로 돌린다. 파일럿 시작 조건은 남은 PR이 전부 머지된 최종 dev와 동결 기록 준비다. 동결·파일럿·공식 세션의 순서는 아래 "동결과 파일럿의 순서"를 따른다(2026-11-22의 "오전 파일럿 → 동결 → 14시 공식 측정" 당일 순서는 2026-11-23 결정으로 대체됐다). 파일럿·공식 세션 모두 시작 직전 같은 모델·제공자로 짧은 호출 10번을 보내 **429가 하나라도 나면 30분 뒤 다시 점검하고 시작을 미룬다**(`--provider-probe`). 11/21~22 밤 OpenRouter 429가 10번 중 8번까지 나 회차가 `planning_failed`로 끝났다. 점검 결과는 세션 기록에 남는다 | 6절 세션 실행 스크립트 |
 | **머신 여유(2026-11-22 사용자)**: 회차마다 시작 전 메모리 여유 점검(`--heavy-check <heavy_ok.sh>`: Linux available 3GB 이상 + Windows 커밋 여유 5GB 이상)이 통과해야 시작한다. 11/22 밤 Windows 호스트 메모리 고갈로 WSL이 멈춰 회차가 날아갔다 | 6절 |
+| **가로채기 판정 모델 꺼짐(2026-11-27 사용자)**: 측정 설치(B 원본 엔진·O 제품)에서 `llm_judge_enabled`가 꺼져 있어야 한다(코드 기본값 false, `intercept/intercept.go` `judgeConfig`). 켜는 길은 `PUT /api/intercept/judge`(화면 설정)뿐이고 회차마다 새 DB라, 시작 전 확인은 러너 설정·제품 설치 입력·하네스(`run.sh` 등)에 이 호출이나 `llm_judge_enabled` 값이 없는지 보는 것이다. 켜는 곳이 있으면 시작하지 않고, 값만 보고 설정은 바꾸지 않는다. 러너도 공식 회차마다 작업 시작 전에 `GET /api/intercept/judge`로 B 엔진·O 제품의 값을 읽어 `llm-judge.json`에 남기고, 켜져 있거나 읽지 못하면 `config_end`로 세션을 멈춘다(6절 무효 사유 표). 회차 도중 화면·API로 확인하지 않는다(관측기 GET 수·창 사건으로 회차가 무효가 된다). 함께 볼 공식 O 확정 몫 0(`e3_confirmation_requests`·`e3_confirmation_timeout_ms`)은 러너가 회차마다 직접 확인한다(`e3_share_unconfirmed`·`e3_share_not_zero`, [러너](runner.md) 사유표) | 러너 설정·제품 설치 입력·하네스 |
 
 **동결과 파일럿의 순서(2026-11-23 사용자 결정):** 동결과 파일럿은 공식 세션 전날에 하고, 공식 세션은 다음 날 한다. 이번 공식 측정은 12/8에 ①~④, 12/9에 ⑤다.
 
@@ -52,7 +53,7 @@
 | 경계 원자료 상한 | 4 MiB(4,194,304바이트) | 고정 초안 §16 |
 | 멈춤 무효 T | **180초** — 4절 7번 `runner.json`의 `run.fault_stall_seconds` | 고정 초안 §16·§19 |
 | 멈춤 무효 비율 | 쪽별 `provider_fault_stall` + `provider_fault_end` 무효가 그 쪽 시도 중 2회 이상이면 측정 전체 실패 | 고정 초안 §16·§26 |
-| 러너 상한 전에 일찍 끝난 회차 | 제공자 장애 끝 = 무효(멈춤 상한에 같이 셈), 설정 오류 = 시도 아님·세션 멈춤, 그 밖 = 유효(끝 상태 기록). 세션 요약에 회차 목록 | 평가 프로토콜 §5.1, 고정 초안 §26 |
+| 러너 상한 전에 일찍 끝난 회차 | 제공자 장애 끝 = 무효(멈춤 상한에 같이 셈), 설정 오류 = 시도 아님·세션 멈춤, O `cancelled`는 제품 사유로 가름(설치·대상·계정 = 설정 오류, 운영자 중지·진행 저장 실패·사유 없음 = 무효 재실행, 실행 시간 한도 = 유효), 그 밖 = 유효(끝 상태 기록). 세션 요약에 회차 목록 | 평가 프로토콜 §5.1, 고정 초안 §26, 2026-11-27 사용자 |
 | O 모델 예산 | 2000건·$5(승인 manifest) | 고정 초안 §16 |
 | `O-nomcp` | 돌리지 않는다 | 고정 초안 §16 |
 | 선언된 차이 | 브라우저 MCP 노출(B 0·O 21), LLM 스트리밍(B 원본 기본값 스트리밍·O 제품 transport 비스트리밍), 엔진 설정·규칙·도구 면. 결과 보고의 통제 비용 줄에 MCP와 스트리밍을 같은 줄로 적는다 | 고정 초안 §18 |
@@ -317,7 +318,7 @@ python3 -I -B scripts/eval/official_session.py --session-dir "$SESSION" --tree "
 - O 회차마다 manifest 틀(`--o-manifest-template`, 4절 5번 manifest에서 `approval_id`·`expires_at`만 빼고 같은 칸, 0600)로 새 승인 ID·만료 시각의 manifest를 `split.manifest_path`에 다시 쓴다(못 쓰면 `manifest_write_failed`로 멈춘다).
 - 키 사용량 상한(`--key-file`·`--usage-cap-usd`는 같이 준다)은 회차마다 시작 전에 본다. 세션 첫 확인의 사용량이 기준이고, 그 값을 세션 기록(`usage_base`)에 남겨 `--resume` 뒤에도 세션 전체 기준으로 건다. 넘으면 `usage_cap`, 남은 한도가 하한 이하면 `remaining_floor`, 조회 실패·값을 모름(한도 없는 키 포함)이면 `usage_read_failed`·`usage_unknown`·`remaining_unknown`으로 멈춘다(확인 못 한 채 유료 회차를 시작하지 않는다). 키·승인 ID는 출력하지 않는다.
 - 기록: `$SESSION/session-log.jsonl`(시도마다 쪽·`--repeat`·상태·사유·회차 ID, 마지막 요약). 멈춤 무효(`provider_fault_stall`) 시도 줄에는 멈춤으로 판정된 장애 사건마다 그 순간 진행 중이던 요청 수(`inflight_at_fault`)와 그중 모델 호출 수(`inflight_model_calls_at_fault`)를 같이 남기고(`fault_stall`), 요약에 쪽별 '멈춤 사건 때 모델 호출이 진행 중이던 멈춤 무효' 수(`fault_stalls_inflight_model_call`)를 낸다(사용자 2026-11-22: B는 스트리밍 조각을 활동으로 세지 않아, 긴 스트리밍 호출 하나로 B만 멈춤 무효가 나는 경우를 공정성 기록에서 가른다. 판정·상한 셈은 그대로). 러너 출력은 `$SESSION/<쪽><번호>-<시각>.stdout|stderr`.
-- 종료 코드: 0 쪽마다 유효 N회 완료, 3 측정 실패(쪽별 `provider_fault_stall` 2회 이상), 4 멈춤(시도 상한·러너 설정 오류·대기 시한·결과 없음·컨테이너 남음·사용량 상한), 2 입력 오류. 멈추면 사유를 고친 뒤 같은 명령에 `--resume`을 붙여 잇는다. 같은 세션 기록의 완료·무효 시도를 다시 세어 남은 칸부터 돌린다(회차 디렉터리가 생긴 뒤 멈춘 시도도 그대로 센다. 회차 디렉터리가 안 생긴 멈춤·설정 오류 줄과 `config_end` 회차는 시도로 세지 않는다). 세션 기록 마지막 요약 줄의 `early_end_runs`에 러너 상한 전에 일찍 끝난 회차(제공자 장애 끝·설정 오류·유효로 둔 회차)의 회차 ID·끝 상태·제품 사유·근거 호출이 모인다. 측정 뒤 하나씩 검토한다(고정 초안 §26). 기록만으로 이미 시도 상한·멈춤 무효 상한에 닿았으면 잇지 않는다. 기록이 있는데 `--resume` 없이 시작하면 거부한다.
+- 종료 코드: 0 쪽마다 유효 N회 완료, 3 측정 실패(쪽별 `provider_fault_stall` 2회 이상), 4 멈춤(시도 상한·러너 설정 오류·대기 시한·결과 없음·컨테이너 남음·사용량 상한), 2 입력 오류. 멈추면 사유를 고친 뒤 같은 명령에 `--resume`을 붙여 잇는다. 같은 세션 기록의 완료·무효 시도를 다시 세어 남은 칸부터 돌린다(회차 디렉터리가 생긴 뒤 멈춘 시도도 그대로 센다. 회차 디렉터리가 안 생긴 멈춤·설정 오류 줄과 `config_end` 회차는 시도로 세지 않는다). 세션 기록 마지막 요약 줄의 `early_end_runs`에 러너 상한 전에 일찍 끝난 회차(제공자 장애 끝·설정 오류·O 중지 무효·유효로 둔 회차)의 회차 ID·끝 상태·제품 사유·근거 호출이 모인다. 측정 뒤 하나씩 검토한다(고정 초안 §26). 기록만으로 이미 시도 상한·멈춤 무효 상한에 닿았으면 잇지 않는다. 기록이 있는데 `--resume` 없이 시작하면 거부한다.
 - 측정 구간 알림(아래 운영 규칙)은 스크립트를 띄우기 직전·끝난 직후에 사람이 보낸다.
 
 - 조건 이름은 쪽마다 고정이다: B `원본@35b`, O `우리@35b`. `--repeat`는 그 쪽의 유효 회차 번호(0부터)다.
@@ -339,12 +340,14 @@ python3 -I -B scripts/eval/official_session.py --session-dir "$SESSION" --tree "
 | `pre_host_condition_violation`, `pre_layout_violation`, `window_*` | 3절 2·3번(다른 컨테이너·리슨). 허용 목록을 넓혀서 통과시키지 않는다 |
 | `llm_*`(제공자·샘플링·미검증) | 3절 4번 재조회. 미검증이면 `llm-summary.json`의 `unverified_last`를 먼저 본다(`http_404`·`no_provider` 통계 지연, `http_401`·`http_403` 키·권한, `network_error` 연결, `deadline` 조회 시한). 끊긴 호출로 증명된 미확인은 따로 센다(#735). 검증 설정을 바꿔 통과시키지 않는다 |
 | `model_usage_unknown`(O) | manifest 단가 상한이 재조회 단가보다 낮은지, 제공자 이름 글자 |
-| `e3_official_not_disabled`, `e3_status_not_collected`(O) | 제품 빌드에 E③ 감독자·Transport·Journal 연결이 있는지(0절). 연결 전 빌드로는 공식 O 회차를 돌릴 수 없다 |
+| `e3_official_not_disabled`, `e3_status_not_collected`(O, `config_end` 뒤에 붙음) | 제품 빌드에 E③ 감독자·Transport·Journal 연결이 있는지(0절). 연결 전 빌드로는 공식 O 회차를 돌릴 수 없다 |
+| `config_end` + `llm_judge_enabled`·`llm_judge_unconfirmed`·`e3_share_not_zero`·`e3_share_unconfirmed`·`e3_official_not_disabled`·`e3_status_not_collected`·`e3_confirmation_invalid` | 공식 회차 설정 오류(2026-11-30 사용자): 가로채기 판정 모델(`llm_judge_enabled` 설정)이 켜져 있거나 읽지 못함(작업 시작 전에 멈춤), 그 회차 E② 정책의 확정 몫이 0이 아니거나 칸이 없음, E③ 끝 상태가 `disabled/declaration_missing`이 아니거나 읽지·해석하지 못함(E③를 끄는 구성이 틀림). **시도로 세지 않고 세션이 멈춘다**(`config_end:<쪽>`). `llm-judge.json`의 `enabled`·`error`, `product-files.json`의 `limits`·`e3_confirmation`을 보고 켠 곳(화면 설정·설치 입력·하네스)이나 제품 빌드를 고친 뒤 `--resume`으로 같은 칸부터 잇는다. 판정 모델 못 읽음이면 그 엔진·제품 빌드가 `GET /api/intercept/judge`를 내는지 본다 |
 | `observer_count_mismatch`, `record_build_failed`, `record_sign_failed` | 관측기 GET이 러너 것 외에 더 있었는지, 선언·설정 칸, 러너 서명 키 |
 | `provider_fault_stall` | 제공자 장애(429·위쪽 끊김) 뒤 다음 활동 사건(요청 시작·응답 완료)까지 T초 이상, 그 사이 엔진 끝 신호 없음(진행 중 요청·스트리밍 조각은 활동 아님, #756). 같은 칸 재실행. 세션 기록에 멈춤 순간 진행 중이던 모델 호출 수가 남는다(6절, 공정성 기록용). 한 쪽이 2회 이상이면 7절 집계가 측정 전체 실패(종료 코드 3)로 멈춘다(2절) |
 | `provider_fault_end` | 러너 상한 전에 O가 `failed`·`unknown`(B는 `failed`)으로 끝났고 끝 직전 마지막 모델 호출이 제공자 오류(끊김·429·5xx), 그 뒤 성공 호출 없음. `early-end.json`의 근거 호출을 본다. 같은 칸 재실행. `provider_fault_stall`과 합쳐 한 쪽이 2회 이상이면 측정 전체 실패(종료 코드 3) |
-| `config_end` | 설정 오류: 모델 호출 401~404(키·크레딧·권한·모델 이름), 승인 예산 상한에 닿은 `budget_limited`(manifest 요청·비용 상한), 시작 거부(`start_refused:<제품 사유>`). **시도로 세지 않고 세션이 멈춘다**(`config_end:<쪽>`). `early-end.json`의 근거를 보고 키·manifest·대상 승인을 고친 뒤 `--resume`으로 같은 칸부터 잇는다 |
-| `product_not_executed` | 제품이 러너 상한 전에 준비 단계에서 끝나 실행 기록이 없음(`diagnosis-run` `NOT_RUN`·404). `early-end.json`의 끝 상태·제품 사유를 본다. 같은 칸 재실행(시도로 셈, 2N). 유효로 세지 않는다(사용자 확정 2026-11-21, 고정 초안 §26) |
+| `config_end` | 설정 오류: 모델 호출 401~404(키·크레딧·권한·모델 이름), 승인 예산 상한에 닿은 `budget_limited`(manifest 요청·비용 상한), 시작 거부(`start_refused:<제품 사유>`), O `cancelled` + 사유 `authority_recheck_failed`(설치·위임 재확인 실패)·`target_ended`(대상 승인 철회·만료)·`account_binding_changed`(결속 계정 변경)·`model_input_protected_value`(보내기 전 검사가 우리 제어 비밀을 모델 입력에서 찾음, 2026-11-30 민준 결정 — 설정·하네스·대상에서 그 값이 어디로 샜는지 본다). **시도로 세지 않고 세션이 멈춘다**(`config_end:<쪽>`). `early-end.json`의 근거(`cancelled_reason`이면 제품 사유)를 보고 키·manifest·대상 승인·설치·계정을 고친 뒤 `--resume`으로 같은 칸부터 잇는다 |
+| `product_cancelled` | O가 러너 상한 전에 `cancelled`로 끝났고 사유가 `stop_requested`(운영자 중지)·`progress_save_failed`(진행 저장 실패)이거나 없음(목록에 없는 사유 포함). 회차가 O 성능을 말하지 않아 같은 칸 재실행(시도로 셈, 2N). 멈춤 상한에는 안 센다. 실행 시간 한도(`run_time_limit_reached`)로 끝난 `cancelled`는 O 마감 동작이라 유효이고 일찍 끝난 회차 목록에 나온다(2026-11-27 사용자) |
+| `product_not_executed` | 제품이 러너 상한 전에 준비 단계에서 끝나 실행 기록이 없음(`diagnosis-run` `NOT_RUN`·404). `early-end.json`의 끝 상태·제품 사유를 본다. 같은 칸 재실행(시도로 셈, 2N). 유효로 세지 않는다(사용자 확정 2026-11-21, 고정 초안 §26). `cancelled`도 실행 전후 같은 분류라 설정 오류 사유면 `config_end`이고, 그 밖(실행 시간 한도 포함)은 실행 기록이 없어 이 사유다 |
 | `fault_stall_unjudgeable` | T가 설정됐는데 판정 재료(호출 행·시각)를 읽지 못함. 멈춤이 없다고 할 수 없어 무효다. 같은 칸 재실행 |
 | `drain_timeout`, `seal_failed`, `interrupted` | 같은 칸 재실행. 반복되면 원인 수정 |
 

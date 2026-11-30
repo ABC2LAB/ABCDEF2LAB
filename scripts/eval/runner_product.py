@@ -25,6 +25,8 @@ from runner_engine import ADMIN_USERNAME, AdminSecret
 LOGIN_PATH = "/api/auth/login"
 MODEL_CREDENTIALS_PATH = "/api/product/model-credentials"
 CATALOG_PATH = "/api/diagnoses/v2/catalog"
+# 가로채기 판정 모델 설정(원본과 같은 경로, runner_engine.JUDGE_CONFIG_PATH). enabled만 읽는다.
+JUDGE_CONFIG_PATH = "/api/intercept/judge"
 TARGETS_PATH = "/api/product/targets"
 DRAFTS_PATH = "/api/diagnoses/v2/drafts"
 CONTROL_POLICY_FORMAT = "abc2lab.control-policy-view/v1"
@@ -175,6 +177,14 @@ class ProductDriver:
             raise ProductAPIError("product_login_response_invalid")
         self._token = token
         self._secrets.append(token)
+
+    def judge_enabled(self) -> bool:
+        """가로채기 판정 모델이 켜져 있는지(로그인 뒤, `GET /api/intercept/judge`의 enabled). 지침·프로필 칸은 남기지 않는다."""
+        value = self._call("GET", JUDGE_CONFIG_PATH)
+        enabled = value.get("enabled") if isinstance(value, dict) else None
+        if type(enabled) is not bool:
+            raise ProductAPIError("product_judge_invalid")
+        return enabled
 
     def set_model_key(self, profile_id: str, model: str, key: ModelKey) -> None:
         """설치 뒤 모델 키를 넣고, 키 칸 없이 '설정됨'·모델만 돌아오는지 확인한다(화면과 같은 투영)."""

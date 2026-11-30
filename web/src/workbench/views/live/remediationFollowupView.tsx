@@ -8,16 +8,22 @@ import { type ReactNode, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
+import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
-import { dateTimeOf } from "../../live/map";
+import { dateTimeOf, sevKey } from "../../live/map";
 import {
   canReview,
   evidenceFor,
   FOLLOWUP_RESULTS,
+  FOLLOWUP_STATES,
   type FollowupItem,
   type FollowupPage,
   type FollowupResult,
+  type FollowupState,
+  followupState,
   INCONCLUSIVE_REASONS,
   type InconclusiveReason,
   REASON_TEXT,
@@ -25,6 +31,7 @@ import {
   readFollowup,
   reasonText,
   SCOPE_TEXT,
+  STATE_TEXT,
   saveFollowupReview,
 } from "../../live/remediationFollowup";
 import { useUrlRuns } from "../../live/urlRunList";
@@ -35,9 +42,16 @@ import s from "../../workbench.module.css";
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
 
-const RESULT_TONE: Readonly<Record<FollowupResult, string>> = { fixed: "in", reproduced: "deny", inconclusive: "out" };
+const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
+  fixed: "in",
+  reproduced: "deny",
+  inconclusive: "out",
+  pending: "ex",
+};
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");
-const countOf = (p: FollowupPage, r: FollowupResult) => p.items.filter((i) => i.result === r).length;
+const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) => followupState(i) === st).length;
+/** 표 위험도 순서(높은 것부터, 위험도 없는 조치는 맨 뒤) */
+const SEV_ORDER = ["crit", "hi", "mid", "lo", "info"];
 
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
 
@@ -80,15 +94,53 @@ function useLater(source: string, enabled: boolean): Poll<Later[]> & { rows: URL
   return { ...poll, rows };
 }
 
-/** 뒤 회차 하나의 요약: 수정 확인 · 다시 관찰됨 · 확인 불가 · 추가 발견 */
-function summaryText(p: FollowupPage): string {
-  const parts = FOLLOWUP_RESULTS.map((r) => `${RESULT_TEXT[r]} ${countOf(p, r)}`);
-  if (p.general.results_state === "available") parts.push(`추가 발견 ${p.additional.length}`);
-  return parts.join(" · ");
-}
-
 /** 이유 칸: '아직 판정하지 않음'은 '판정 전'과 같은 말이라 두지 않는다 */
 const shownReason = (i: FollowupItem) => !!i.reason && !(i.reason === "no_linked_review" && !i.review);
+
+/** 표 '판정 근거' 칸: 저장된 판정은 담당자 · 판본 · 시각(+ 까닭), 판정 없는 조치는 까닭(같은 말 '아직 판정하지 않음'은 뺌) */
+function basisText(i: FollowupItem): string {
+  const parts = [
+    shownReason(i) ? reasonText(i.reason as string) : null,
+    i.review ? `${i.review.reviewer} · 판본 ${i.review.revision} · ${when(i.review.reviewed_at)}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "—";
+}
+
+/**
+ * 종결 현황(사용자 11/30): 조치 n건 기준으로 수정 확인 · 다시 관찰됨 · 확인 불가 · 판정 전을 쌓은 막대 하나와 '% 종결'.
+ * 종결 = 수정 확인 / 전체 — 다시 관찰됨 · 확인 불가는 아직 닫히지 않은 조치다
+ */
+function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
+  const total = page.items.length;
+  const fixed = stateCount(page, "fixed");
+  const pct = total ? Math.round((fixed / total) * 100) : 0;
+  return (
+    <section className={s["fu-close"]} aria-label="종결 현황">
+      <div className={s["fu-close-h"]}>
+        <b>종결 현황</b>
+        <span className={s.help}>{`조치 ${total}건 기준 · 비교 회차 #${run}`}</span>
+        <span className={s["fu-pct"]}>
+          <b>{`${pct}%`}</b> 종결
+        </span>
+      </div>
+      <div className={s["fu-bar"]} aria-hidden="true">
+        {FOLLOWUP_STATES.map((st) => {
+          const n = stateCount(page, st);
+          return n ? <span key={st} className={s[`fu-seg-${st}`]} style={{ flexGrow: n }} /> : null;
+        })}
+      </div>
+      <ul className={s["fu-legend"]}>
+        {FOLLOWUP_STATES.map((st) => (
+          <li key={st}>
+            <i className={cx(s["fu-dot"], s[`fu-seg-${st}`])} aria-hidden="true" />
+            <span>{STATE_TEXT[st]}</span>
+            <b className={s["fu-legend-n"]}>{stateCount(page, st)}</b>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** 판정 근거로 잇지 않은 뒤 점검 발견(서버 additional). 0건이면 '추가 발견 0건'(계약) — 제목은 접어 둔다 */
 function AdditionalFindings({ page }: { page: FollowupPage }) {
@@ -338,7 +390,14 @@ function FollowupPanel({
  * 보고서 [이행점검] 탭의 상태 · 화면 묶음. 보고서 화면은 showTab 으로 탭을 두고, body 를 탭 안에, panel 을 오른쪽 패널에 둔다.
  * 고른 뒤 회차 · 조치는 이 원래 작업에서만 쓴다.
  */
-export function useReportFollowup(source: string, visible: boolean, active: boolean, openInsp: () => void) {
+export function useReportFollowup(
+  source: string,
+  visible: boolean,
+  active: boolean,
+  openInsp: () => void,
+  /** 원래 보고서의 취약점(표의 위험도 · 원래 판정). 조치의 entry_id 로 잇는다 */
+  entries: readonly RemediationEntry[] = [],
+) {
   const base = useFollowupBase(source, visible);
   const tab = showTab(base);
   const later = useLater(source, visible && tab && active);
@@ -348,6 +407,9 @@ export function useReportFollowup(source: string, visible: boolean, active: bool
     item: null,
   });
   const [saved, setSaved] = useState<Record<string, FollowupPage>>({});
+  // 표 거르기(결과 칩) · 찾기(취약점 이름 · 경로)
+  const [only, setOnly] = useState<FollowupState | null>(null);
+  const [query, setQuery] = useState("");
   const mine = sel.source === source ? sel : { source, run: null, item: null };
   const runs = (later.data ?? []).map((x) =>
     x.page && saved[x.row.task_id as string] ? { ...x, page: saved[x.row.task_id as string] } : x,
@@ -356,6 +418,12 @@ export function useReportFollowup(source: string, visible: boolean, active: bool
   const chosen = usable.find((x) => x.row.task_id === mine.run) ?? usable[0] ?? null;
   const page = chosen?.page ?? null;
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
+  const entryOf = (id: string) => entries.find((e) => e.entry_id === id);
+  const sevRank = (i: FollowupItem) => {
+    const e = entryOf(i.entry_id);
+    const k = e ? sevKey(entrySeverity(e) ?? "") : null;
+    return k ? SEV_ORDER.indexOf(k) : SEV_ORDER.length;
+  };
 
   let body: ReactNode;
   if (base.error && !base.data)
@@ -368,72 +436,136 @@ export function useReportFollowup(source: string, visible: boolean, active: bool
     body = <p className={s.empty}>이행점검 정보를 읽는 중</p>;
   else {
     const scope = base.data.current_scope;
+    const failed = runs.filter((x) => !x.page);
+    const q = query.trim().toLowerCase();
+    const rows = (page?.items ?? [])
+      .filter((i) => !only || followupState(i) === only)
+      .filter(
+        (i) =>
+          !q ||
+          i.title.toLowerCase().includes(q) ||
+          i.original_requests.some((r) => `${r.method} ${r.path}`.toLowerCase().includes(q)),
+      )
+      .sort((a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"));
     body = (
       <div className={s["fu-wrap"]}>
-        <p className={s.help}>
-          {`조치 ${base.data.items.length}개${scope.state === "review_required" ? "" : ` · ${SCOPE_TEXT[scope.state] ?? scope.state}`}`}
-        </p>
-        <section aria-label="뒤에 돌린 점검">
-          <h3 className={s["fu-h"]}>뒤에 돌린 점검</h3>
-          {runs.length ? (
-            <ul className={s["fu-runs"]}>
-              {runs.map(({ row, page: p, error }) => (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    className={s["fu-run"]}
-                    aria-current={chosen?.row.id === row.id ? "true" : undefined}
-                    disabled={!p}
-                    onClick={() => setSel({ source, run: row.task_id ?? null, item: null })}
-                  >
-                    <b>{`#${row.task_id}`}</b>
-                    <span className={s.help}>{when(row.finished_at ?? row.started_at)}</span>
-                    <span>
-                      {p
-                        ? summaryText(p)
-                        : `읽지 못했어요${error instanceof ApiError ? ` (HTTP ${error.status})` : ""}`}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={s.empty}>
-              이 대상으로 뒤에 돌린 점검이 없어요. 끝난 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
-            </p>
-          )}
-        </section>
+        <div className={s["fu-top"]}>
+          {usable.length ? (
+            <label className={s["fu-pick"]}>
+              <span>비교할 회차</span>
+              <select
+                aria-label="비교할 회차"
+                value={chosen?.row.task_id ?? ""}
+                onChange={(e) => setSel({ source, run: e.target.value, item: null })}
+              >
+                {usable.map(({ row }) => (
+                  <option key={row.id} value={row.task_id}>
+                    {`#${row.task_id} · ${when(row.finished_at ?? row.started_at)}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <span className={s.help}>
+            {[
+              `조치 ${base.data.items.length}개`,
+              scope.state === "review_required" ? null : (SCOPE_TEXT[scope.state] ?? scope.state),
+              failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </div>
+        {!runs.length ? (
+          <p className={s.empty}>
+            이 대상으로 뒤에 돌린 점검이 없어요. 끝난 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
+          </p>
+        ) : null}
         {page && chosen ? (
-          <section aria-label={`후속 #${chosen.row.task_id} 조치별 결과`}>
-            <h3 className={s["fu-h"]}>{`후속 #${chosen.row.task_id} 조치별 결과`}</h3>
-            <ul className={s["fu-items"]}>
-              {page.items.map((i) => (
-                <li key={i.entry_id}>
+          <>
+            <ClosureBar page={page} run={chosen.row.task_id as string} />
+            <div className={s["fu-tools"]}>
+              {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
+              <div className={s.filters} role="group" aria-label="이행점검 결과 거르기">
+                <button type="button" className={s.fchip} aria-pressed={!only} onClick={() => setOnly(null)}>
+                  전체
+                  <span className={s.c}>{page.items.length}</span>
+                </button>
+                {FOLLOWUP_STATES.map((st) => (
                   <button
+                    key={st}
                     type="button"
-                    className={s["fu-item"]}
-                    aria-current={item?.entry_id === i.entry_id ? "true" : undefined}
-                    onClick={() => {
-                      setSel({ source, run: chosen.row.task_id ?? null, item: i.entry_id });
-                      openInsp();
-                    }}
+                    className={s.fchip}
+                    aria-pressed={only === st}
+                    onClick={() => setOnly(only === st ? null : st)}
                   >
-                    <span className={cx(s.tag, s[RESULT_TONE[i.result]])}>{RESULT_TEXT[i.result]}</span>
-                    <span className={s["fu-title"]}>{i.title}</span>
-                    <span className={s.help}>
-                      {[
-                        shownReason(i) ? reasonText(i.reason as string) : null,
-                        i.review ? `판본 ${i.review.revision} · ${i.review.reviewer}` : "판정 전",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
+                    {STATE_TEXT[st]}
+                    <span className={s.c}>{stateCount(page, st)}</span>
                   </button>
-                </li>
-              ))}
-            </ul>
+                ))}
+              </div>
+              <input
+                type="search"
+                className={s["fu-find"]}
+                aria-label="취약점 이름 · 경로 찾기"
+                placeholder="취약점 이름 · 경로"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <section className={s["fu-table"]} aria-label="조치별 이행점검 결과">
+              <div className={s["fu-th"]} aria-hidden="true">
+                <span>위험도</span>
+                <span>취약점</span>
+                <span>이행점검 결과</span>
+                <span>판정 근거</span>
+                <span>원래 판정</span>
+              </div>
+              {rows.length ? (
+                <ul className={s["fu-rows"]}>
+                  {rows.map((i) => {
+                    const e = entryOf(i.entry_id);
+                    const k = e ? sevKey(entrySeverity(e) ?? "") : null;
+                    const st = followupState(i);
+                    const req = i.original_requests[0];
+                    return (
+                      <li key={i.entry_id}>
+                        <button
+                          type="button"
+                          className={s["fu-row"]}
+                          aria-current={item?.entry_id === i.entry_id ? "true" : undefined}
+                          onClick={() => {
+                            setSel({ source, run: chosen.row.task_id ?? null, item: i.entry_id });
+                            openInsp();
+                          }}
+                        >
+                          <span>
+                            {e ? (
+                              <span className={cx(s.sev, k ? s[k] : s["sev-none"])}>{entrySeverityLabel(e)}</span>
+                            ) : (
+                              <span className={s.help}>—</span>
+                            )}
+                          </span>
+                          <span className={s["fu-name"]}>
+                            <b>{i.title}</b>
+                            {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
+                          </span>
+                          <span>
+                            <span className={cx(s.tag, s[RESULT_TONE[st]])}>{STATE_TEXT[st]}</span>
+                          </span>
+                          <span className={s.help}>{basisText(i)}</span>
+                          <span className={s.help}>{e ? diagnosticOutcomeLabels[diagnosticOutcome(e)] : "—"}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className={cx(s.empty, s["fu-none"])}>맞는 조치가 없어요</p>
+              )}
+            </section>
             {page.general.results_state === "available" ? <AdditionalFindings page={page} /> : null}
-          </section>
+          </>
         ) : null}
       </div>
     );

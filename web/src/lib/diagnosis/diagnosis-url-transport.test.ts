@@ -13,7 +13,6 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   localStorage.clear();
-  localStorage.setItem("abc2lab.devToken", "synthetic-test-session");
   seen.length = 0;
   vi.stubEnv("NEXT_PUBLIC_MOCK", "0");
 });
@@ -33,6 +32,12 @@ afterEach(async () => {
 
 async function listen(status: number) {
   server = createServer((request, response) => {
+    // 로그인은 시험 준비라 기록하지 않는다. 토큰은 이 탭 메모리에만 있으므로 로그인으로 세션을 만든다.
+    if (request.url === "/api/auth/login") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ token: "synthetic-test-session" }));
+      return;
+    }
     seen.push({
       path: request.url ?? "",
       method: request.method ?? "",
@@ -56,6 +61,9 @@ async function listen(status: number) {
   // 실제 apiFetch와 native Fetch를 통과한다. 상대 API 경로만 소유한 일회용 loopback 서버로 해석한다.
   const transport = vi.fn((path: string, init?: RequestInit) => nativeFetch(new URL(path, origin).href, init));
   vi.stubGlobal("fetch", transport);
+  const { signIn } = await import("./api");
+  await signIn("operator", "synthetic-password");
+  transport.mockClear();
   return transport;
 }
 

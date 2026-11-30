@@ -154,6 +154,18 @@ function check(value, code) {
       "select_missing",
     );
   };
+  // 관리 토큰은 탭 메모리에만 있어(#1020) 새로고침하면 로그인 화면이 다시 뜬다. 로그인 없이 이어지길 기대하지 않고,
+  // 새 문서가 다 뜬 뒤 보이는 로그인 칸이 나오는지 확인하고 다시 로그인한다(아이디 칸 기본값 ABC2LAB).
+  const reloadAndSignIn = async () => {
+    const previousDocument = await evaluate("performance.timeOrigin");
+    await send("Page.reload");
+    await wait(`performance.timeOrigin!==${JSON.stringify(previousDocument)}&&document.readyState==='complete'`, "new_document_not_ready");
+    const loginPass = 'section[data-view]:not([hidden]) input[autocomplete="current-password"]';
+    await wait(`document.querySelector(${JSON.stringify(loginPass)})!==null`, "login_after_reload_missing");
+    await fill(loginPass, FIXTURE_PASSWORD);
+    await click("로그인");
+    await wait(`document.querySelector(${JSON.stringify(loginPass)})===null`, "login_after_reload_failed");
+  };
   // 보이는 Kv(dt/dd) 한 줄의 값
   const fact = (label) =>
     `(Array.from(document.querySelectorAll('section[data-view]:not([hidden]) dt')).find(e=>e.textContent.trim()===${JSON.stringify(label)})?.nextElementSibling?.textContent.trim()??'')`;
@@ -286,7 +298,7 @@ function check(value, code) {
     );
     check(noLegacyExecution(), "v2_fell_back_to_legacy_execution");
     const mutations = mutationCount();
-    await send("Page.reload");
+    await reloadAndSignIn();
     await click("범위 확인");
     await wait(hasText("실행 전 검증 완료"), "refresh_did_not_restore");
     check(mutationCount() === mutations, "refresh_replayed_mutation");
@@ -326,8 +338,8 @@ function check(value, code) {
     check(startCount() === 1, "lost_start_was_retried");
     check(noLegacyExecution(), "lost_start_fell_back");
   } else if (phase === "url-recover") {
-    // 새로고침은 GET 만으로 같은 진단을 다시 읽는다
-    await send("Page.reload");
+    // 새로고침은 GET 만으로 같은 진단을 다시 읽는다(다시 로그인한 뒤)
+    await reloadAndSignIn();
     await wait(`!!(${button("점검 진행 보기")})`, "started_job_not_restored");
     await click("점검 진행 보기");
     await wait(hasText("진단 준비 중"), "api_restart_preparation_not_restored");
@@ -338,8 +350,8 @@ function check(value, code) {
     check(startCount() === 0 && mutationCount() === 0, "recovery_replayed_mutation");
   } else if (phase === "url-report") {
     await send("Page.navigate", { url: `${WORKBENCH}#live` });
-    // 응답 유실 뒤에는 새로고침의 GET 조회로 같은 영수증을 복원한다.
-    await send("Page.reload");
+    // 응답 유실 뒤에는 새로고침의 GET 조회로 같은 영수증을 복원한다(다시 로그인한 뒤).
+    await reloadAndSignIn();
     await click("점검 진행");
     // 진행 중에는 작업대가 2초마다 상태만 다시 읽는다(버튼으로도 조회 가능)
     await wait(hasText("실행 마감"), "real_execution_not_completed", 75000);

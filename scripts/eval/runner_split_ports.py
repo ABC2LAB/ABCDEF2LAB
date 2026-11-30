@@ -522,6 +522,9 @@ class DockerSplitPorts:
         self.registration = registration
         return {"target": target, "catalog_profile": profile, "draft": draft, "registration": registration}
 
+    def judge_enabled(self) -> bool:
+        return self.driver.judge_enabled()  # prepare_round가 로그인한 뒤에 부른다
+
     def start_round(self, prepared: dict) -> dict:
         draft = prepared["draft"]
         self.driver.start(draft)

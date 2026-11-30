@@ -38,6 +38,8 @@ func main() {
 	// 인증서 이름과 DNS 응답은 대상 이름 목록에서 만든다. 기본값은 Juice Shop 수용시험의 이름이고, 연습 대상 회차는
 	// overlay가 바꾼다. 대상 이름이 제품 목표 문장으로 모델에 가므로 대상마다 맞춘다.
 	hostsFlag := flag.String("hosts", defaultFixtureHosts, "owned target names: name=ipv4,...")
+	protectedValueFile := flag.String("protected-value-file", "", "protected-echo-key writes / protected-echo-target reads the synthetic installation's fake OpenRouter key, or the installation file named by -protected-value-source")
+	protectedValueSource := flag.String("protected-value-source", echoSourceFakeOpenRouterKey, "protected-echo-target value: openrouter_api_key (fake key file) or jwt_key (installation keys/jwt.key, read-only)")
 	// 로그인 합성 모델(workflow-login-model)의 대상 로그인 모양이다. 앱별 값은 시험 overlay가 준다.
 	login := workflowLoginConfig{}
 	flag.StringVar(&login.loginPath, "login-path", "", "owned target login API path")
@@ -48,6 +50,10 @@ func main() {
 	flag.StringVar(&login.header, "session-header", "Authorization", "session header")
 	flag.StringVar(&login.prefix, "session-prefix", "Bearer ", "session header value prefix")
 	flag.Parse()
+	if *mode == "protected-echo-key" {
+		must(writeFakeOpenRouterKey(*protectedValueFile))
+		return
+	}
 	hosts, e := parseFixtureHosts(*hostsFlag)
 	must(e)
 	if *mode == "init" {
@@ -66,9 +72,20 @@ func main() {
 		must(servePidsTarget())
 		return
 	}
+	if *mode == "csrf-target" {
+		must(serveCSRFTarget(*upstream))
+		return
+	}
 	var u *url.URL
 	readyAddress := ""
-	if *mode != "selected-target-nosniff" && *mode != "selected-target-auth-nosniff" {
+	var protectedEcho http.Handler
+	if *mode == "protected-echo-target" {
+		value, err := readEchoValue(*protectedValueSource, *protectedValueFile)
+		must(err)
+		protectedEcho = protectedEchoHandler(value)
+		clear(value)
+	}
+	if *mode != "selected-target-nosniff" && *mode != "selected-target-auth-nosniff" && *mode != "protected-echo-target" {
 		u, e = url.Parse(*upstream)
 		must(e)
 		readyAddress, e = upstreamDialAddress(u)
@@ -83,9 +100,9 @@ func main() {
 				c.Close()
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load()})
+		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
-	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" {
+	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /stats", stats)
 		mux.HandleFunc("POST /hold-next-final", func(w http.ResponseWriter, r *http.Request) {
@@ -95,11 +112,12 @@ func main() {
 		handler := model(*target)
 		if *mode == "workflow-model" {
 			handler = workflowModel()
-		} else if *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" {
+		} else if *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
 			if login.loginPath == "" || login.identityPath == "" {
 				must(fmt.Errorf("login_fixture_paths_required"))
 			}
 			login.exploreOnly = *mode == "workflow-explore-login-model"
+			login.csrfMode = *mode == "workflow-csrf-model"
 			handler = workflowLoginModel(login)
 		} else if *mode == "selected-model" {
 			handler = selectedModel(*target)
@@ -119,6 +137,9 @@ func main() {
 			handler = modelWithSelectionMode(*target, true, true, false, nil, false, true, false)
 		} else if *mode == "selected-model-unsupported-write" {
 			handler = modelWithSelectionMode(*target, true, true, false, nil, false, false, true)
+		} else if *mode == "selected-model-control-citation-nosniff" {
+			// 재현과 정상 대조를 실행한 뒤 최종 모델이 원본과 정상 대조만 인용해 확정을 주장한다(게이트 v2 재현 인용 반례).
+			handler = modelWithSelectionMode(*target, true, true, false, nil, true, false, false, true)
 		}
 		mux.Handle("POST /v1/chat/completions", handler)
 		must(http.ListenAndServe(":8080", mux))
@@ -145,6 +166,10 @@ func main() {
 	}()
 	server := &http.Server{Addr: ":9443", TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		countCredentialHeaders(r)
+		if protectedEcho != nil {
+			protectedEcho.ServeHTTP(w, r)
+			return
+		}
 		if *mode == "selected-target-auth-nosniff" && r.Method == "POST" && r.URL.Path == "/login" {
 			var input struct {
 				Username string `json:"username"`
@@ -372,6 +397,32 @@ func selectedNosniffVerdict(candidateID int64, messages []fixtureMessage) any {
 	return result
 }
 
+// selectedControlOnlyVerdict는 원본과 두 번째 후속 관찰(승인 계획의 정상 대조)만 인용한 확정 주장이다. 실제 재현은 인용하지 않는다.
+func selectedControlOnlyVerdict(result map[string]any, messages []fixtureMessage) map[string]any {
+	var input struct {
+		Original *selectedFixtureObservation  `json:"original_observation"`
+		Followup []selectedFixtureObservation `json:"followup_observations"`
+	}
+	for _, message := range messages {
+		var text string
+		if message.Role == "user" && json.Unmarshal(message.Content, &text) == nil {
+			_ = json.Unmarshal([]byte(text), &input)
+		}
+	}
+	if input.Original == nil || len(input.Followup) != 2 {
+		result["reason"] = "synthetic_control_citation_unavailable"
+		return result
+	}
+	a, c := input.Original.Source, input.Followup[1].Source
+	result["verdict"] = "confirmed"
+	result["reason"] = "Synthetic model cites only the original and the normal control."
+	result["sources"] = []any{
+		map[string]string{"call_ref": a.CallRef, "attempt_ref": a.Observation.AttemptRef, "observation_digest": a.Digest},
+		map[string]string{"call_ref": c.CallRef, "attempt_ref": c.Observation.AttemptRef, "observation_digest": c.Digest},
+	}
+	return result
+}
+
 func model(target string) http.Handler {
 	return modelWithSelection(target, false)
 }
@@ -392,7 +443,8 @@ func modelWithSelection(target string, selected bool) http.Handler {
 
 // login이 있으면 인증 후보 시나리오(S03·S04)다. 회차는 워크플로 자동 모드로 돌고(모델 로그인 계약 §2-2: 진단 단계 로그인은
 // 쓰기 승인 범위를 따른다), Worker는 workflow-login-model과 같은 조각으로 지침의 등록 계정 줄에서 직접 로그인한다.
-func modelWithSelectionMode(target string, selected, nosniff, stored bool, login *workflowLoginConfig, structured, overconfident, unsupportedWrite bool) http.Handler {
+func modelWithSelectionMode(target string, selected, nosniff, stored bool, login *workflowLoginConfig, structured, overconfident, unsupportedWrite bool, controlCitation ...bool) http.Handler {
+	citesControlOnly := len(controlCitation) == 1 && controlCitation[0]
 	var mu sync.Mutex
 	turns := map[string]*fixtureTurns{}
 	originPattern := regexp.MustCompile(`https://(?:juice-a|juice-b|juice|synthetic)\.test:9443`)
@@ -506,6 +558,9 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 					"verification_criteria": "Confirm the intended audience, then repeat the same approved read.", "sources": []any{}}
 				if nosniff {
 					result = selectedNosniffVerdict(candidateID, req.Messages)
+					if citesControlOnly {
+						result = selectedControlOnlyVerdict(result.(map[string]any), req.Messages)
+					}
 					if overconfident {
 						claim := result.(map[string]any)
 						claim["verdict"] = "confirmed"

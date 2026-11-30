@@ -995,6 +995,21 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+/* 단계 줄 + 오른쪽 끝 버튼(보고서 [이 주소로 다시 점검], 메타 밑, 사용자 11/27). 버튼(34px)이 단계 줄 높이 안이라 머리 높이가 같다 */
+.vh-phrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vh-phrow > .phases {
+  flex: 1;
+  min-width: 0;
+}
+.vh-phacts {
+  flex: none;
+  margin-top: 12px;
+  padding-bottom: 4px;
+}
 .ph {
   display: flex;
   align-items: center;
@@ -3132,7 +3147,233 @@ select.inp {
   font-family: var(--mono);
   word-break: break-all;
 }
+/* 보고서 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
+.rstats {
+  display: grid;
+  /* 시작 · 종료는 날짜 · 시각이라 조금 넓게, 나머지 수 일곱 칸은 같은 폭(오른쪽 패널을 열어도 한 줄) */
+  grid-template-columns: repeat(2, minmax(92px, 1.4fr)) repeat(7, minmax(60px, 1fr));
+  margin-bottom: 16px;
+  padding: 12px 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.rstat {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 10px;
+}
+/* 좁은 화면: 다섯 칸씩 꺾는다 */
+@media (max-width: 1100px) {
+  .rstats {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    row-gap: 10px;
+  }
+}
+.rstat + .rstat {
+  border-left: 1px solid var(--rule);
+}
+.rstat-k {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rstat-v {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rstat-note {
+  font-size: 11px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
 /* 보고서 이행점검 탭(11/26): 뒤에 돌린 점검 카드 줄 · 고른 회차의 조치별 결과 목록 · 오른쪽 패널 판정 칸 */
+/* 이행점검 탭(사용자 11/30): 비교할 회차 · 종결 막대 · 거르기 · 조치별 표 */
+.fu-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.fu-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.fu-pick > select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.fu-close {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.fu-close-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+.fu-pct {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fu-pct > b {
+  font-size: 20px;
+  color: var(--ink);
+}
+.fu-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--rule);
+}
+.fu-seg-fixed {
+  background: var(--ok);
+}
+.fu-seg-reproduced {
+  background: var(--hi);
+}
+.fu-seg-inconclusive {
+  background: var(--und);
+}
+.fu-seg-pending {
+  background: var(--rule-2);
+}
+.fu-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fu-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fu-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.fu-legend-n {
+  color: var(--ink);
+}
+.fu-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.fu-find {
+  width: min(260px, 100%);
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.fu-table {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.fu-th,
+.fu-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.fu-th {
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.fu-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-rows > li + li {
+  border-top: 1px solid var(--rule);
+}
+.fu-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.fu-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.fu-row[aria-current="true"] {
+  background: var(--accent-bg);
+}
+.fu-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.fu-name > b,
+.fu-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fu-name > b {
+  font-weight: 600;
+}
+.fu-none {
+  padding: 16px 14px;
+}
+/* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
+@media (max-width: 900px) {
+  .fu-th,
+  .fu-row {
+    grid-template-columns: 64px minmax(0, 1fr) 90px;
+  }
+  .fu-th > :nth-child(n + 4),
+  .fu-row > :nth-child(n + 4) {
+    display: none;
+  }
+}
 .fu-wrap {
   display: flex;
   flex-direction: column;
@@ -3143,71 +3384,6 @@ select.inp {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
-}
-.fu-runs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.fu-run {
-  display: grid;
-  gap: 2px;
-  min-width: 180px;
-  padding: 8px 12px;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.fu-run:hover:not(:disabled) {
-  border-color: var(--rule-2);
-}
-.fu-run[aria-current="true"] {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-}
-.fu-run:disabled {
-  color: var(--ink-3);
-  cursor: default;
-}
-.fu-items {
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  list-style: none;
-}
-.fu-items > li + li {
-  border-top: 1px solid var(--rule);
-}
-.fu-item {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 8px;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.fu-item:hover {
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
-}
-.fu-item[aria-current="true"] {
-  background: var(--accent-bg);
-}
-.fu-item > .tag {
-  justify-self: start;
 }
 .fu-title {
   overflow: hidden;
@@ -6413,7 +6589,7 @@ button.ov-tile:hover {
   font-size: 13px;
   color: var(--ink-2);
 }
-/* 판정 네 갈래 · 전송 통제 네 갈래 채움 */
+/* 판정 세 갈래 · 전송 통제 네 갈래 채움 */
 .ov-vc {
   background: var(--accent);
 }
@@ -6426,9 +6602,6 @@ button.ov-tile:hover {
 }
 .ov-vu {
   background: var(--ring-gray);
-}
-.ov-va {
-  background: var(--ring-gray-2);
 }
 .ov-ea {
   background: var(--ov-allow);
@@ -6739,41 +6912,8 @@ button.ov-tile:hover {
 .ov-fill > span {
   min-width: 3px;
 }
-.ov-meters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ov-meters li {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 28px;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-.ov-meters b {
-  color: var(--ink);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.ov-track {
-  display: block;
-  height: 10px;
-  border-radius: 999px;
-  background: var(--ring-track);
-}
-.ov-track > span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-}
-/* 대상별 · 확정 취약점 · 점검별 전송 목록 */
+/* 대상별 · 점검별 전송 목록 */
 .ov-tgts,
-.ov-finds,
 .ov-e2runs {
   display: flex;
   flex-direction: column;
@@ -6781,8 +6921,7 @@ button.ov-tile:hover {
   padding: 0;
   list-style: none;
 }
-.ov-tgt,
-.ov-find {
+.ov-tgt {
   display: grid;
   align-items: center;
   gap: 12px;
@@ -6797,12 +6936,10 @@ button.ov-tile:hover {
   text-align: left;
   cursor: pointer;
 }
-.ov-tgts > li:first-child > .ov-tgt,
-.ov-finds > li:first-child > .ov-find {
+.ov-tgts > li:first-child > .ov-tgt {
   border-top: 0;
 }
-.ov-tgt:hover,
-.ov-find:hover {
+.ov-tgt:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 .ov-tgt {
@@ -6838,13 +6975,11 @@ button.ov-tile:hover {
   font-size: 12.5px;
   color: var(--ink-3);
 }
-.ov-find {
-  grid-template-columns: 96px minmax(0, 1fr) auto 48px;
-}
-.ov-find > .sev {
+.ov-vrow > .sev,
+.ov-vrow > .vd {
   justify-self: start;
 }
-/* 확정 줄: 제목 + 관련 경로(같은 제목이 여러 줄일 때 가른다) */
+/* 취약점 줄: 제목 + 관련 경로(같은 제목이 여러 줄일 때 가른다) */
 .ov-ft {
   display: flex;
   flex-direction: column;
@@ -6860,6 +6995,160 @@ button.ov-tile:hover {
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--ink-3);
+}
+/* 발견된 취약점 원형(사용자 11/30): 원형 + 위험도 범례 줄(색 칸 · 이름 · 수). 좁으면 범례가 아래로 */
+.ov-dwrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+}
+.ov-donut {
+  position: relative;
+  flex: 0 0 auto;
+  width: 148px;
+  height: 148px;
+}
+.ov-donut > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ov-dc {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.ov-dn {
+  font-size: 34px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ov-dl {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.ov-dtrack {
+  stroke: var(--rule);
+}
+.ov-dleg {
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ov-dli {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ov-dlv {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+/* 전체 취약점 표(사용자 11/30): 거르기 줄 · 머리 줄 · 줄(위험도 · 취약점 + 경로 · 대상 · 판정 · 발견) */
+.ov-vt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ov-vtools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+/* 대상 고르기 · 찾기는 한 덩어리로 꺾는다(칩 옆에 자리가 없으면 둘이 함께 다음 줄로) */
+.ov-vfind {
+  display: inline-flex;
+  gap: 8px;
+}
+.ov-vsel,
+.ov-vq {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.ov-vsel {
+  max-width: 180px;
+}
+.ov-vq {
+  width: min(170px, 100%);
+}
+.ov-vth,
+.ov-vrow {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 128px) 76px 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 6px;
+}
+.ov-vth {
+  padding-block: 4px 6px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.ov-vrows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ov-vrow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ov-vrow:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.ov-vhost {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.ov-vmore {
+  align-self: center;
+  height: 30px;
+  padding: 0 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 .ov-e2runs {
   gap: 8px;
@@ -7006,6 +7295,14 @@ button.ov-tile:hover {
 @container (max-width: 900px) {
   .ov-todo {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ov-vth,
+  .ov-vrow {
+    grid-template-columns: 96px minmax(0, 1fr) 76px 44px;
+  }
+  .ov-vhost,
+  .ov-vth > :nth-child(3) {
+    display: none;
   }
   .ov-tr {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
