@@ -38,6 +38,15 @@
 
 ⑥-2a가 걷은 것은 보고서 경로의 형식 가림(`dlp.DiagnosticText`: 인증 헤더·쿠키·비밀번호·토큰·JWT·개인키 모양)과 엔진 내보내기의 전체 마스킹이다. 이것은 대상 응답과 시험 계정 값을 가리던 장치이고 제어 비밀을 골라 가리던 장치가 아니다. 다른 곳의 제어 비밀 가림은 그대로다: LLM 연결시험 출력([LLM 연결시험 출력 DLP](./llm-connection-output.md)), E③ 선언 칸 자격 모양 거부(`e3contract.CredentialField`), 429 진단 기록의 API 키 가림.
 
+`md-zip`이 다시 싣는 요청·응답 원문은 엔진 모드 기록 프록시(`traffic`)가 남긴 것이다. 그 자료에 제어 비밀이 들어갈 자리를 코드로 확인했다(2026-11-30):
+
+- 제품(첫 진단) 모드는 기록 프록시를 열지 않는다(`server.NewFirstDiagnosisManager`에 traffic 없음). 제품 보고서의 근거는 E② 저널의 구조화 관찰이고 `.http`가 없다.
+- 전역 상위 프록시 자격(`user:pass`)은 net/http가 상위 프록시로 보낼 때 붙인다(CONNECT·전송 단계). 기록 프록시가 남기는 요청 머리(`f.Request.Header`)에는 없다. 기록 프록시 자신은 프록시 인증을 쓰지 않는다.
+- 평가 엔진의 원격 E② 권한 토큰은 `e2RemoteClient`(`Proxy: nil`)로만 간다. 환경 프록시가 기록 프록시를 가리켜도 그 프록시를 타지 않는다.
+- 관리 API 토큰·`jwt.key`는 대상 요청에 실리지 않는다(관리 API는 기록 프록시를 지나지 않는다). LLM 제공자 호출은 프로필 프록시가 없으면 환경 프록시를 따르지 않고 바로 간다.
+- 한계: 도구가 스스로 `Proxy-Authorization` 같은 머리를 실어 보내면 기록 프록시(go-mitmproxy)는 그 머리를 그대로 대상에 넘기고 기록한다. 그 값은 도구(모델)가 가진 값이고, 모델 입력에는 제어 비밀을 넣지 않는다(제품은 보내기 전 검사가 막음). 운영자가 LLM 프로필 프록시를 기록 프록시 주소로 설정하면 제공자 요청이 기록될 수 있다(설정 실수, 막지 않음).
+- 시험 `TestReportExportCarriesNoControlSecrets`(server, PG): 실제 기록 프록시를 띄우고 자격이 필요한 상위 프록시를 거쳐 대상에 보낸 요청을 finding에 묶은 뒤 `md-zip`(.http·.bin·manifest·md)·`json`·`md-single`로 내보낸다. 상위 프록시 비밀번호·자격 문자열, 원격 E② 권한 토큰(같은 시험에서 환경 프록시를 기록 프록시로 두고 호출), `jwt.key`가 0건이고 기록 프록시에 E② 호출 기록이 0건이며, 대조로 대상에 보낸 시험 계정 세션과 대상 응답은 원문 그대로인지 본다.
+
 선택 후보 수용 대본(`scripts/eval/selected_candidate_product_acceptance.py`)은 종합 보고서 HTML·Word에 제품 관리자 비밀번호와 관리 API 토큰이 없는지 본다(`report_control_secret_exposure`). 시험 계정 자격·세션 값은 보여도 된다.
 
 ## 조치·복사용 프롬프트 경계
