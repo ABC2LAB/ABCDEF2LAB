@@ -15,6 +15,13 @@ func diagnosisLogOutcome(ctx context.Context, err error, fallback string) (strin
 	if err == nil {
 		return "succeeded", ""
 	}
+	// 보내기 전 검사가 막은 모델 요청이나 그 검사가 끊은 회차는 사용자 중지가 아니다(초안 사유와 같게).
+	if errors.Is(err, ErrModelInputProtectedValue) || ctx != nil && errors.Is(context.Cause(ctx), ErrModelInputProtectedValue) {
+		if errors.Is(err, context.Canceled) || ctx != nil && ctx.Err() != nil {
+			return "cancelled", ModelInputProtectedValueReason
+		}
+		return "failed", ModelInputProtectedValueReason
+	}
 	if errors.Is(err, context.DeadlineExceeded) || ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "timeout", "timeout"
 	}
@@ -181,6 +188,12 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 	event := diagnosticlog.Event{Component: "supervisor", Event: "run_summary", TaskID: task, RunRef: state.RunRef, Stage: "result_storage", Status: "succeeded", ResultStored: &stored, ExecutionClosed: &state.DrainComplete}
 	if state.Outcome == "cancelled" {
 		event.Status, event.ReasonCode = "cancelled", "user_cancelled"
+		s.mu.Lock()
+		runErr := s.runErr
+		s.mu.Unlock()
+		if errors.Is(runErr, ErrModelInputProtectedValue) {
+			event.ReasonCode = ModelInputProtectedValueReason
+		}
 	}
 	if state.Outcome == "failed" {
 		event.Status, event.ReasonCode = "failed", "execution_failed"

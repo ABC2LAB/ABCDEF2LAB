@@ -609,6 +609,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 	}
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "run_started", TaskID: mustFirstDiagnosisTaskNumber(taskID), IntentID: intentID, Stage: "admission", Status: "started"})
 	defer func() {
+		err = protectedValueStopError(ctx, err)
 		loggedErr := err
 		if observedRunErr != nil {
 			loggedErr = observedRunErr

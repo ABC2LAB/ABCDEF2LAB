@@ -173,19 +173,24 @@ func TestDiagnosisRunOutcomeWhitelistIndependently(t *testing.T) {
 }
 
 // 문맥 취소로 끝난 실행은 호출자가 운영자 중지로 확인했을 때만 cancelled로 저장한다(#454 재상 지적). 설치·위임
-// 검사 실패 같은 다른 문맥 취소는 failed 그대로이고, 마감 실패면 운영자 중지라도 failed다.
+// 검사 실패 같은 다른 문맥 취소는 failed 그대로이고, 마감 실패면 운영자 중지라도 failed다. 보내기 전 검사가 끊은 회차
+// (protectedValueStopError)는 초안처럼 cancelled이고, 막힌 모델 요청 오류만 있고 회차를 끊지 않았으면 failed다(2026-11-30).
 func TestDiagnosisRunStoresContextCancelAsStopOnlyForOperatorOwnedPostgres(t *testing.T) {
 	pg := approvalTestDB(t)
 	for _, tc := range []struct {
 		name         string
 		operatorStop bool
+		runErr       error
 		closureErr   error
 		wantPhase    string
 		wantOutcome  string
 	}{
-		{"operator-stop", true, nil, "closed", "cancelled"},
-		{"other-cancel", false, nil, "failed", "failed"},
-		{"operator-stop-closure-failed", true, errors.New("synthetic close failure"), "failed", "failed"},
+		{"operator-stop", true, firstDiagnosisFailure(context.Canceled), nil, "closed", "cancelled"},
+		{"other-cancel", false, firstDiagnosisFailure(context.Canceled), nil, "failed", "failed"},
+		{"operator-stop-closure-failed", true, firstDiagnosisFailure(context.Canceled), errors.New("synthetic close failure"), "failed", "failed"},
+		{"protected-value-stop", false, protectedValueStopError(protectedStopContext(t), firstDiagnosisFailure(errors.New("planning refused"))), nil, "closed", "cancelled"},
+		{"protected-value-stop-closure-failed", false, protectedValueStopError(protectedStopContext(t), firstDiagnosisFailure(errors.New("planning refused"))), errors.New("synthetic close failure"), "failed", "failed"},
+		{"refused-call-without-stop", false, firstDiagnosisFailure(ErrModelInputProtectedValue), nil, "failed", "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task, err := pg.CreateTask("synthetic cancelled run", "fixture", nil, 0, 0)
@@ -204,7 +209,7 @@ func TestDiagnosisRunStoresContextCancelAsStopOnlyForOperatorOwnedPostgres(t *te
 				t.Fatal(err)
 			}
 			service.runStarted(task.ID)
-			runErr := firstDiagnosisFailure(context.Canceled)
+			runErr := tc.runErr
 			if service.runFinished(task.ID, runErr, false) {
 				t.Fatal("unexpected stop request")
 			}

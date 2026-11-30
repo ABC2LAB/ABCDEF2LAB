@@ -10,7 +10,10 @@
   목록의 보호 값이 어느 모양으로든 들어 있는지 본다.
 - 들어 있으면 그 호출을 보내지 않는다(예약도 하지 않아 사용량 회계는 그대로 알고 있다). 회차 예산에 회차 멈춤이 걸려 있으면
   회차를 멈춘다: 실행 상태 `cancelled` + `reason_code: model_input_protected_value`([실행 결과 상태 값](run-outcome-states.md)
-  §3.1, 준비 계획 중에 걸려도 같은 사유). 그 뒤 같은 예산의 모델 호출은 모두 거부한다.
+  §3.1, 준비 계획 중에 걸려도 같은 사유). 그 뒤 같은 예산의 모델 호출은 모두 거부한다. 초안 상태 · 진단 실행 상태 ·
+  저장 실행 기록(`GET /api/tasks/{id}/diagnosis-run`의 `outcome`, 마감이 확인되면) · 진단 로그 `run_finished`·`stage_finished`·
+  `run_summary`가 모두 `cancelled` + `model_input_protected_value`로 같다(사용자 중지 `user_cancelled`와 구별, 2026-11-30 — 감독자가
+  이 원인으로 끝난 실행의 오류에 취소와 원인을 함께 싣는다, `server.protectedValueStopError`).
 - 회차 밖 모델 호출(선택 후보 검증의 후보 분석 · 최종 판정)은 멈춤이 걸려 있지 않아 그 호출만 거부한다.
 - 모델 호출 기록(`llm_record`) 켜짐과 상관없이 돈다(공식 측정 · 파일럿처럼 기록을 끈 회차에서도).
 - 검사 함수는 `modelguard.List.Find` 하나다. 모델 호출 기록(⑥-2c `llm_records`)은 따로 검사하지 않는다 — 기록기는 제공자가 응답한 호출만 본문을 남기므로([기록 규칙](dlp-projection.md#llmrec-저장-경계)) 이 검사에 걸려 보내지 않은 호출은 본문 기록이 생기지 않는다.

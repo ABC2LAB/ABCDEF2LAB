@@ -25,6 +25,17 @@ import (
 // 원인으로 끊으면 URL 실행기가 중지 사유 model_input_protected_value를 붙인다.
 var ErrModelInputProtectedValue = errors.New("model_input_protected_value")
 
+// protectedValueStopError는 보내기 전 검사가 회차를 멈춘(실행 문맥 원인 ErrModelInputProtectedValue) 실행의 오류다. 사용자 중지도
+// 실패도 아니므로 취소이면서 그 원인을 싣는다: 진단 실행 상태는 cancelled, 저장 기록(diagnosis-run)은 마감이 확인되면 cancelled,
+// 진단 로그 사유는 model_input_protected_value가 되어 초안(cancelled + model_input_protected_value)과 같다. 원래 오류도 남긴다.
+// 원인이 다르거나 오류가 없으면 그대로다.
+func protectedValueStopError(ctx context.Context, err error) error {
+	if err == nil || ctx == nil || !errors.Is(context.Cause(ctx), ErrModelInputProtectedValue) {
+		return err
+	}
+	return errors.Join(ErrModelInputProtectedValue, context.Canceled, err)
+}
+
 // ErrProtectedValueTooShort는 꼭 지킬 보호 값이 하한(modelguard.MinValueBytes)보다 짧아 회차를 시작하지 않는다는 뜻이다.
 var ErrProtectedValueTooShort = errors.New("protected_value_too_short")
 
