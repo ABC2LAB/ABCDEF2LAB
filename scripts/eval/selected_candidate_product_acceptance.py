@@ -429,12 +429,14 @@ def main():
     elif latest["process_state"] != "completed":
         raise RuntimeError("verification_not_completed:" + latest["process_state"] + ":" + latest.get("reason", ""))
     report = "/api/report/diagnostic?task=" + task
-    for audience in ("internal", "shared"):
-        for fmt in ("", "&format=docx"):
-            rendered = request(product, report + "&audience=" + audience + fmt, token, binary=True)
-            content = zipfile.ZipFile(io.BytesIO(rendered)).read("word/document.xml") if fmt else rendered
-            if b"synthetic-secret-a" in content or b"synthetic-session-a-" in content:
-                raise RuntimeError("report_secret_exposure")
+    # 보고서는 내부 상세 하나다(공유용 사본 없음, DLP 폐기 ⑥-2a). 시험 계정 자격·세션 값은 보여도 되고, 우리 제어 비밀
+    # (제품 관리자 비밀번호, 관리 API 토큰)은 어느 형식에도 없어야 한다(CLAUDE.md 절대규칙 2).
+    control_secrets = [config["admin_password"].encode(), token.encode()]
+    for fmt in ("", "&format=docx"):
+        rendered = request(product, report + "&audience=internal" + fmt, token, binary=True)
+        content = zipfile.ZipFile(io.BytesIO(rendered)).read("word/document.xml") if fmt else rendered
+        if any(secret and secret in content for secret in control_secrets):
+            raise RuntimeError("report_control_secret_exposure")
     current = request(product, "/api/report/diagnostic/remediation?task=" + task + "&audience=internal", token)
     current_candidate = next((row for row in current["entries"] if row.get("entry_id") == "candidate-" + candidate_id), None)
     if current_candidate is None:
