@@ -55,6 +55,16 @@ WHERE task_id=$1 AND source_kind='product' AND candidate_refs @> $2::jsonb)`, ta
 	return linked, nil
 }
 
+// CandidateAccountVerificationUnavailable은 계정 붙은 후보를 선택 검증(#950)에서 검증하지 않는다는 고정 사유다(9칸-2a,
+// 2026-11-29). 계획 API · 승인 API 의 409 와 실행 종료 이벤트가 같은 이름을 쓴다(사유 이름 목록 하나). 대상 로그인 방식(9칸)이
+// 있어도 같고, 모델 로그인 연결(D · A) 전까지다. 대상에는 아무것도 보내지 않는다.
+const CandidateAccountVerificationUnavailable = "candidate_account_verification_unavailable"
+
+// candidateLLMPlanAccountBound는 계획이 계정 결속(계정 참조 또는 로그인 준비)을 요구하는지다.
+func candidateLLMPlanAccountBound(plan CandidateLLMPlan) bool {
+	return plan.AccountRef != "" || plan.AuthPreparation != nil
+}
+
 type CandidateLLMPlanAction struct {
 	Purpose   string            `json:"purpose"`
 	Method    string            `json:"method"`

@@ -120,8 +120,9 @@ func (s *FirstDiagnosisSupervisor) PersistRunOutcomeStoredStop(ctx context.Conte
 		state.Phase, state.ClosureFailed, state.DrainComplete = "failed", true, false
 	}
 	// 운영자 중지로 확인된 문맥 취소는 마감이 확인됐을 때만 저장 기록에 중지(cancelled)로 남긴다. 그러지 않으면 화면은
-	// 중지, 저장 기록·보고서는 실패로 갈린다.
-	if operatorStop && closureErr == nil && state.Outcome == "failed" && !state.ClosureFailed && errors.Is(runErr, context.Canceled) {
+	// 중지, 저장 기록·보고서는 실패로 갈린다. 보내기 전 검사가 끊은 회차(protectedValueStopError)도 초안처럼 중지다.
+	stopped := operatorStop || errors.Is(runErr, ErrModelInputProtectedValue)
+	if stopped && closureErr == nil && state.Outcome == "failed" && !state.ClosureFailed && errors.Is(runErr, context.Canceled) {
 		state.Phase, state.Outcome, state.DrainComplete = "closed", "cancelled", true
 	}
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "result_save_started", TaskID: mustFirstDiagnosisTaskNumber(task), RunRef: state.RunRef, Stage: "result_storage", Status: "started"})

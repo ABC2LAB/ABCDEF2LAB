@@ -609,9 +609,13 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 	}
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "run_started", TaskID: mustFirstDiagnosisTaskNumber(taskID), IntentID: intentID, Stage: "admission", Status: "started"})
 	defer func() {
+		// 보내기 전 검사가 끊은 회차인지는 실행 문맥과 감독자 문맥 둘에서 본다(protectedRunStopError, #1024 러너 §7: 초안만
+		// 중지 사유를 받고 감독자는 user_cancelled였다).
+		protectedStop := func(e error) error { return protectedRunStopError(ctx, s.ctx, e) }
+		err = protectedStop(err)
 		loggedErr := err
 		if observedRunErr != nil {
-			loggedErr = observedRunErr
+			loggedErr = protectedStop(observedRunErr)
 		}
 		fallback := diagnosisFailureReason(stage, loggedErr)
 		diagnosisStage(ctx, mustFirstDiagnosisTaskNumber(taskID), diagnosisLogStage(stage), loggedErr, fallback, stageStartedAt)

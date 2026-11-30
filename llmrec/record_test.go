@@ -193,3 +193,42 @@ func TestRecordTextOmitsModelReasoning(t *testing.T) {
 		t.Fatalf("response reasoning not omitted: %v %s", err, response)
 	}
 }
+
+// refresh는 다른 프로세스가 쓴 양을 DB에서 다시 읽되, 이 프로세스가 잡고 아직 쓰지 않은 몫(pending)은 잃지 않는다.
+func TestRecordBudgetRefreshKeepsPendingAndFailsClosed(t *testing.T) {
+	b := newRecordBudget(100)
+	stored := int64(10)
+	load := func() (int64, error) { return stored, nil }
+	if ok, err := b.reserve("task-1", 20, load); !ok || err != nil {
+		t.Fatal("first reservation refused")
+	}
+	// 20바이트는 아직 DB에 없다(진행 중). 다른 프로세스가 50바이트를 썼다.
+	stored = 60
+	if err := b.refresh("task-1", load); err != nil {
+		t.Fatal(err)
+	}
+	if b.used["task-1"] != 80 {
+		t.Fatalf("refreshed bytes = %d, want stored 60 + pending 20", b.used["task-1"])
+	}
+	if ok, _ := b.reserve("task-1", 21, load); ok {
+		t.Fatal("refresh lost the other process's bytes or the pending reservation")
+	}
+	b.commit("task-1", 20)
+	stored = 80
+	if err := b.refresh("task-1", load); err != nil || b.used["task-1"] != 80 || b.pending["task-1"] != 0 {
+		t.Fatalf("committed bytes counted twice: used=%d pending=%d err=%v", b.used["task-1"], b.pending["task-1"], err)
+	}
+	if b.refresh("task-1", func() (int64, error) { return 0, errors.New("db down") }) == nil {
+		t.Fatal("unknown stored bytes must fail the refresh")
+	}
+	if _, cached := b.used["task-1"]; cached {
+		t.Fatal("a failed refresh must make the next call read the database again")
+	}
+	if ok, err := b.reserve("task-1", 20, load); !ok || err != nil || b.used["task-1"] != 100 {
+		t.Fatalf("reload after failed refresh: ok=%v err=%v used=%d", ok, err, b.used["task-1"])
+	}
+	b.release("task-1", 20)
+	if b.pending["task-1"] != 0 || b.used["task-1"] != 80 {
+		t.Fatalf("release left pending=%d used=%d", b.pending["task-1"], b.used["task-1"])
+	}
+}

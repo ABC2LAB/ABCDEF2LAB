@@ -8,10 +8,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"reflect"
 	"strconv"
 	"time"
 
+	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
@@ -143,27 +143,10 @@ WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method='llm/v1' FOR U
 		candidateVerificationError(w, 409, "candidate_original_observation_unavailable")
 		return
 	}
-	var auth *CandidatePlanAuth
-	if accountRef := originalContext.OriginalObservation.Source.Observation.RequestAccountRef; accountRef != "" {
-		// 선택 검증은 실행마다 로그인을 한 번만 보내고 다시 보내지 않는다. 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로
-		// 연달아 상한만큼 끝났으면 새 계획을 만들지 않는다(계정 잠금 방지, 모델 로그인 계약 §5의 연속 실패 상한과 같은 수).
-		failures, failureErr := candidateRecentAuthFailures(ctx, tx, ownerResp.Job.Scope.TargetRef, accountRef, candidateSelectedLoginMaxFailures)
-		if failureErr != nil {
-			candidateVerificationError(w, 503, "verification_storage_unavailable")
-			return
-		}
-		if failures >= candidateSelectedLoginMaxFailures {
-			candidateAuthPreparationError(w, string(learnedlogin.ReasonAttemptsExhausted))
-			return
-		}
-		var reason string
-		auth, reason = readCandidatePlanAuth(ctx, endpoint, owner, ownerResp.Job.Scope.TargetRef, accountRef)
-		if auth == nil {
-			candidateAuthPreparationError(w, reason)
-			return
-		}
+	if refuseAccountBoundCandidatePlan(w, originalContext.OriginalObservation) {
+		return
 	}
-	plan, digest, err := makeCandidateLLMPlan(time.Now().UTC(), candidate, originalContext.OriginalObservation, *analysis, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target, auth)
+	plan, digest, err := makeCandidateLLMPlan(time.Now().UTC(), candidate, originalContext.OriginalObservation, *analysis, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target, nil)
 	if err != nil {
 		candidateVerificationError(w, 409, "candidate_action_plan_unavailable")
 		return
@@ -178,7 +161,7 @@ WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method='llm/v1' FOR U
 		var prior CandidateLLMPlan
 		// 인증 준비 원천(9칸 digest·학습 방법 digest·준비 경로·출처 수준)이 승인 대기 중에 바뀌면 같은 계획으로 두지 않는다.
 		if strictJSON(stored, &prior) != nil || prior.AnalysisDigest != analysis.Digest || prior.AccountRef != plan.AccountRef ||
-			prior.Version != plan.Version || !reflect.DeepEqual(prior.AuthPreparation, plan.AuthPreparation) ||
+			prior.Version != plan.Version || prior.AuthPreparation != nil ||
 			!candidateLLMPlanStillApproved(time.Now().UTC(), prior, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target) {
 			// The stored plan is immutable. A changed target or policy needs a
 			// newly selected verification, never an in-place plan rewrite.
@@ -296,4 +279,20 @@ func consecutiveCandidateAuthFailures(latestFirst []string) int {
 		count++
 	}
 	return count
+}
+
+// candidateAccountBound는 원래 관찰에 계정 참조가 있는 후보(#950 계정 결속 회차의 후보)인지 본다. 9칸-2a에서 이런 후보는
+// 계획 · 승인 · 실행뿐 아니라 새 저장 관찰 판정(ReadCandidateStoredAssessmentContext)도 하지 않는다.
+func candidateAccountBound(original *candidateverify.StoredObservationV2) bool {
+	return original != nil && original.Source.Observation.RequestAccountRef != ""
+}
+
+// refuseAccountBoundCandidatePlan은 원래 관찰에 계정 참조가 있으면(계정 붙은 후보) 대상 로그인 방식(9칸) 조회 전에 409
+// CandidateAccountVerificationUnavailable 로 계획을 거부한다(9칸-2a: 9칸이 있어도 계획을 만들지 않고 송신 0). 거부했으면 참이다.
+func refuseAccountBoundCandidatePlan(w http.ResponseWriter, original *candidateverify.StoredObservationV2) bool {
+	if !candidateAccountBound(original) {
+		return false
+	}
+	candidateVerificationError(w, 409, CandidateAccountVerificationUnavailable)
+	return true
 }

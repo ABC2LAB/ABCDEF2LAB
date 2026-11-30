@@ -157,11 +157,9 @@ function RecordList({ finished }: { finished: boolean }) {
   const identity = useUrlSelectionKey();
   const gates = useUrlGates();
   const task = gates.reportReadable && job?.task_id ? job.task_id : null;
-  const rem = usePoll(
-    async () => ({ identity, report: await fetchRemediation(task as string, "internal") }),
-    [task, identity],
-    { enabled: visible && !!task },
-  );
+  const rem = usePoll(async () => ({ identity, report: await fetchRemediation(task as string) }), [task, identity], {
+    enabled: visible && !!task,
+  });
   const report =
     !rem.error && task && rem.data?.identity === identity && String(rem.data.report.task_id) === task
       ? rem.data.report

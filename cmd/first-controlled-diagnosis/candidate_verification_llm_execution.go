@@ -112,15 +112,9 @@ func (b *urlPreparationRuntime) executeCandidateLLMVerification(ctx context.Cont
 		log.Printf("[candidate-llm-execution] request %d failed at %s", requestID, phase)
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), 10*time.Second)
 		defer cancel()
-		state, reason := "failed", "candidate_execution_unavailable"
-		if failReason != "" {
+		state, reason := candidateLLMFailure(resultErr, ctx.Err())
+		if reason == "candidate_execution_unavailable" && failReason != "" {
 			reason = failReason
-		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			state, reason = "expired", "candidate_execution_timeout"
-		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			state, reason = "cancelled", "candidate_execution_cancelled"
 		}
 		if candidateLLMTerminalEvent(cleanup, pool, requestID, state, reason) != nil {
 			log.Printf("[candidate-llm-execution] request %d failure record unavailable", requestID)
@@ -176,6 +170,10 @@ WHERE q.id=$1 FOR UPDATE OF q`, requestID).Scan(&approvalEventID) != nil {
 	if err != nil || currentTarget == nil || !server.CandidateLLMPlanStillApproved(time.Now().UTC(), plan, ownerResp.Job.Input, *ownerResp.Job.Scope, *currentTarget) || l.current() != nil {
 		return errPreparation
 	}
+	// 9칸-2a 이전의 승인 계획을 다시 읽어도 계정 준비나 후속 송신을 시작하지 않는다.
+	if plan.AccountRef != "" || plan.AuthPreparation != nil {
+		return errCandidateAccountUnavailable
+	}
 	phase = "account_binding"
 	if plan.AccountRef != "" && plan.AuthPreparation != nil && plan.AuthPreparation.Kind != "" {
 		learnedPlan = true
@@ -192,7 +190,7 @@ WHERE q.id=$1 FOR UPDATE OF q`, requestID).Scan(&approvalEventID) != nil {
 	}
 	runtimeSeconds, count, err := shapeCandidateLLMPolicy(l, plan, digest)
 	if err != nil {
-		return errPreparation
+		return err
 	}
 	phase = "budget"
 	// 계정 판본을 먼저 대조한 뒤 설치 예산을 예약한다. 실패하면 새 대상 송신 없이 끝난다.
@@ -637,7 +635,10 @@ func bindCandidateLLMAccount(l *urlLoadedProfile, plan server.CandidateLLMPlan) 
 	if plan.AccountRef == "" {
 		return l.prepareAnonymousCandidate(plan)
 	}
-	if l.policy.Auth == nil || l.policy.Auth.Login == nil || plan.AuthPreparation == nil || l.policy.HeaderMode != e2proxy.HeaderTestAccountPassthrough ||
+	if l.policy.Auth != nil && l.policy.Auth.Login == nil {
+		return errCandidateAccountUnavailable
+	}
+	if l.policy.Auth == nil || plan.AuthPreparation == nil || l.policy.HeaderMode != e2proxy.HeaderTestAccountPassthrough ||
 		l.policy.Auth.Login.Method != plan.AuthPreparation.Method || l.policy.Auth.Login.Path != plan.AuthPreparation.ExactPath ||
 		server.CandidateLoginDigest(*l.policy.Auth.Login) != plan.AuthPreparation.LoginDigest {
 		return errPreparation
@@ -707,7 +708,7 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 		} else {
 			// 9칸 없는 일반 계정 정책은 모델 직접 로그인에만 쓰며, 이 프로그램 실행에서는 닫는다.
 			if l.policy.Auth.Login == nil {
-				return 0, 0, errPreparation
+				return 0, 0, errCandidateAccountUnavailable
 			}
 			loginPath, loginMethod = l.policy.Auth.Login.Path, l.policy.Auth.Login.Method
 		}
@@ -751,4 +752,22 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 		l.profile.ValidUntil = plan.ExpiresAt
 	}
 	return runtimeSeconds, count, nil
+}
+
+// errCandidateAccountUnavailable은 계정 붙은 #950 실행이 9칸(대상 로그인 방식) 없는 인증 칸을 만난 경우다(9칸-1 가드 두 곳).
+// 실행 종료 이벤트 사유가 계획 · 승인 API 409 와 같은 server.CandidateAccountVerificationUnavailable 이 된다(9칸-2a).
+var errCandidateAccountUnavailable = errors.New(server.CandidateAccountVerificationUnavailable)
+
+// candidateLLMFailure는 #950 실행 실패의 종료 상태 · 사유다. 문맥 시한 · 취소가 먼저이고, 계정 가드면 고정 사유, 나머지는
+// candidate_execution_unavailable 이다.
+func candidateLLMFailure(err, ctxErr error) (string, string) {
+	switch {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		return "expired", "candidate_execution_timeout"
+	case errors.Is(ctxErr, context.Canceled):
+		return "cancelled", "candidate_execution_cancelled"
+	case errors.Is(err, errCandidateAccountUnavailable):
+		return "failed", server.CandidateAccountVerificationUnavailable
+	}
+	return "failed", "candidate_execution_unavailable"
 }

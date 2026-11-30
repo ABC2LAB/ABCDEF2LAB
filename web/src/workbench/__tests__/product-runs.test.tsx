@@ -11,6 +11,7 @@ import { catalog, owner, ready, running } from "@/lib/diagnosis/diagnosis-url-fi
 
 import { cx } from "../lib/cx";
 import { LiveGate, setLiveAuthState, useLiveAuthBoot } from "../live/auth";
+import { useHiddenRunIDs } from "../live/hiddenRuns";
 import { LiveRailTasks } from "../live/rail";
 import { useSource } from "../live/source";
 import { resetUrl, runUrlAction, UrlFeeds, urlGates, useUrl } from "../live/urlDiagnosis";
@@ -18,6 +19,7 @@ import { urlHost, urlStateText } from "../live/urlMap";
 import { loadUrlRuns, refreshUrlRunsQuietly, useUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext, type View } from "../shell";
 import { DashboardByMode, FinishedByMode, LiveByMode, ReportByMode, RunningByMode } from "../views/live/byMode";
+import { RunRow } from "../views/live/runRows";
 import { Download } from "../views/live/UrlLiveLive";
 import s from "../workbench.module.css";
 
@@ -147,6 +149,25 @@ const fakeFetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   if (url.pathname === "/api/tasks") throw new Error("일반 tasks API로 제품 목록을 대체함");
   return json({ error: "fixture_not_provided" }, 404);
 };
+/**
+ * 시험용 점검 줄: 점검별 대시보드에서 진행 중 · 끝난 점검 목록을 뺀 뒤(사용자 11/30) 이 파일의 줄 시험(고르기 · 상태 확인 ·
+ * 승인 표시 · 사유 문구)은 진행 중 · 끝난 점검 화면과 같은 RunRow 를 여기 그려 고른다. 예전 대시보드 목록처럼 진행 중 다음
+ * 끝난 점검(화면에서 지운 점검은 뺌)
+ */
+function TestRunRows() {
+  const page = useUrlRuns((st) => st.page);
+  const hidden = useHiddenRunIDs(useUrlRuns((st) => st.owner));
+  const runs = page?.runs ?? [];
+  const rows = [...runs.filter(activeURLRun), ...runs.filter((r) => endedURLRun(r) && !hidden.includes(r.id))];
+  return (
+    <div>
+      {rows.map((r) => (
+        <RunRow key={r.id} row={r} />
+      ))}
+    </div>
+  );
+}
+
 function Harness({ initial = "dashboard" }: { initial?: View }) {
   const [view, setView] = useState<View>(initial);
   useLiveAuthBoot();
@@ -184,6 +205,7 @@ function Harness({ initial = "dashboard" }: { initial?: View }) {
           ))}
         </nav>
         {body[view]}
+        {view === "dashboard" ? <TestRunRows /> : null}
       </LiveGate>
     </ShellContext.Provider>
   );
@@ -293,7 +315,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(rowY).toHaveTextContent("소요 26분");
     expect(requests.filter((r) => /\/drafts\/job-[xy]\/status$/.test(r.path)).length).toBeGreaterThanOrEqual(2);
   });
-  it("대시보드엔 [새로고침] · [목록 새로 조회]가 없고 점검 목록은 바탕에서 깜빡임 없이 다시 읽는다(사용자 11/24)", async () => {
+  it("[새로고침] · [목록 새로 조회]는 어느 화면에도 없고 점검 목록은 바탕에서 깜빡임 없이 다시 읽는다(사용자 11/24 · 11/30)", async () => {
     const { unmount } = render(<Harness initial="dashboard" />);
     expect(await screen.findByRole("button", { name: /첫 번째 점검/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "새로고침" })).toBeNull();
@@ -319,9 +341,15 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(await screen.findByRole("button", { name: /다른 곳에서 시작한 점검/ })).toBeInTheDocument();
     expect(useUrlRuns.getState().error).toBe("");
     unmount();
-    // 끝난 점검 목록 화면엔 [목록 새로 조회]가 그대로 있다
-    render(<Harness initial="finished" />);
-    expect(await screen.findByRole("button", { name: "목록 새로 조회" })).toBeInTheDocument();
+    // 진행 중 · 끝난 점검 목록 화면에도 없다(사용자 11/30 — 15초마다 바탕에서 다시 읽어 손으로 다시 읽을 까닭이 없음)
+    for (const view of ["running", "finished"] as const) {
+      const { unmount: off } = render(<Harness initial={view} />);
+      expect(
+        (await screen.findAllByRole("button", { name: /첫 번째 점검|보존된 점검|실패한 점검/ })).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: /목록 새로 조회/ })).toBeNull();
+      off();
+    }
   });
   it("선택한 ID의 status를 검증하고 생성·시작 키 없이 task 활동·보고서를 연다", async () => {
     render(<Harness />);
@@ -622,7 +650,7 @@ describe("페이지·오류·명시적 중지", () => {
   it("report_available가 있어도 실제 보고서 GET 503은 오류로 보인다", async () => {
     route = (url) => (url.pathname === "/api/report/diagnostic" ? json({ error: "unavailable" }, 503) : undefined);
     render(<Download taskId="43" />);
-    fireEvent.click(screen.getByRole("button", { name: "내부 상세 사본" }));
+    fireEvent.click(screen.getByRole("button", { name: "HTML 보고서" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503");
     expect(screen.queryByText("이 점검은 보고서 파일을 제공하지 않습니다.")).toBeNull();
     expect(posts()).toEqual([]);

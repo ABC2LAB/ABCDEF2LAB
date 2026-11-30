@@ -48,7 +48,7 @@ export function UrlFindingLive() {
   useEffect(() => {
     if (!want || !taskId) return;
     let current = true;
-    fetchRemediation(taskId, "internal").then(
+    fetchRemediation(taskId).then(
       (data) => {
         if (current) setRead({ key: want, data, error: null });
       },

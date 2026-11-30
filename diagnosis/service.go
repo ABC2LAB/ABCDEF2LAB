@@ -27,7 +27,7 @@ type Service struct {
 	runner         Runner
 	snapshot       Snapshot
 	startKey       string
-	cancel         context.CancelFunc
+	cancel         context.CancelCauseFunc
 	done           chan struct{}
 	closed         bool
 	closeOnce      sync.Once
@@ -75,7 +75,7 @@ func (s *Service) Call(ctx context.Context, r Request) (Response, error) {
 		}
 		s.startKey = r.IdempotencyKey
 		s.snapshot.Started, s.snapshot.State = true, Running
-		runCtx, cancel := context.WithCancel(s.ctx)
+		runCtx, cancel := context.WithCancelCause(s.ctx)
 		s.cancel, s.done = cancel, make(chan struct{})
 		go s.execute(runCtx)
 	case Stop:
@@ -84,7 +84,7 @@ func (s *Service) Call(ctx context.Context, r Request) (Response, error) {
 		}
 		if s.snapshot.State == Running {
 			s.snapshot.State = Stopping
-			s.cancel()
+			s.cancel(context.Canceled)
 		}
 	case Result:
 		if !s.snapshot.ResultReady {
@@ -144,14 +144,25 @@ func (s *Service) execute(ctx context.Context) {
 }
 
 // Shutdown은 통신 종료도 신규 실행 차단·취소·마감으로 다룬다.
+// shutdownCause는 종료가 실행 문맥을 끊을 때 실을 원인이다. 상위 문맥이 이미 끝났으면(상위가 원인과 함께 끊겨 이 종료가 불렸으면)
+// 그 원인이다. 상위 문맥은 Done을 먼저 닫고 자식 문맥들을 차례로 끊으므로, 그 사이 이 종료가 원인 없는 취소로 실행 문맥을 먼저
+// 끊으면 상위 원인이 실행 문맥에 닿지 못한다(#1024: 보내기 전 검사가 끊은 회차를 감독자가 사용자 중지로 기록). 상위가 살아
+// 있으면(운영자 종료) 지금처럼 원인 없는 취소다.
+func shutdownCause(parent context.Context) error {
+	if parent.Err() == nil {
+		return context.Canceled
+	}
+	return context.Cause(parent)
+}
 func (s *Service) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		return ErrUnavailable
 	}
+	cause := shutdownCause(s.ctx)
 	s.mu.Lock()
 	s.closed = true
 	if s.cancel != nil {
-		s.cancel()
+		s.cancel(cause)
 	}
 	done := s.done
 	if done == nil {

@@ -709,41 +709,7 @@ func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step
 		return validateCandidateActiveAttempt(row, step, binding, candidate)
 	}
 	if row.Method == "llm/v1" {
-		if row.Plan != nil || (step < 1 || step > 9) ||
-			(step == 1 && (row.Latest.State != "requested" || row.Latest.Reason != "selected_by_user")) ||
-			(step == 2 && !(row.Latest.State == "cancelled" && row.Latest.Reason == "user_cancelled" ||
-				row.Latest.State == "failed" && (row.Latest.Reason == "analysis_unavailable" || row.Latest.Reason == "analysis_interrupted" || row.Latest.Reason == "budget_unavailable") ||
-				row.Latest.State == "checking_stored_evidence" && row.Latest.Reason == "analysis_started")) ||
-			(step == 3 && !(row.Latest.State == "cancelled" && row.Latest.Reason == "user_cancelled" ||
-				row.Latest.State == "analysis_ready" && row.Latest.Reason == "analysis_available" ||
-				row.Latest.State == "failed" && (row.Latest.Reason == "analysis_unavailable" || row.Latest.Reason == "analysis_interrupted" || row.Latest.Reason == "budget_unavailable"))) ||
-			(step == 4 && !(row.Latest.State == "cancelled" && row.Latest.Reason == "user_cancelled" ||
-				row.Latest.State == "awaiting_approval" && row.Latest.Reason == "action_approval_required" ||
-				row.Latest.State == "assessing" && row.Latest.Reason == "stored_final_model_started" ||
-				row.Latest.State == "failed" && row.Latest.Reason == "final_model_unavailable" ||
-				row.Latest.State == "expired" && row.Latest.Reason == "final_model_timeout")) ||
-			(step == 5 && !(row.Latest.State == "cancelled" && row.Latest.Reason == "user_cancelled" ||
-				row.Latest.State == "approved" && row.Latest.Reason == "user_approved" ||
-				row.Latest.State == "rejected" && row.Latest.Reason == "user_rejected" ||
-				row.Latest.State == "expired" && (row.Latest.Reason == "plan_expired" || row.Latest.Reason == "final_model_timeout") ||
-				row.Latest.State == "failed" && (row.Latest.Reason == "final_model_unavailable" || row.Latest.Reason == "final_model_interrupted") ||
-				row.Latest.State == "completed" && row.Latest.Reason == "stored_model_evidence_checked")) ||
-			(step == 6 && !(row.Latest.State == "running" && row.Latest.Reason == "execution_started" ||
-				row.Latest.State == "failed" && candidateLLMExecutionFailureReason(row.Latest.Reason) ||
-				row.Latest.State == "cancelled" && row.Latest.Reason == "candidate_execution_cancelled" ||
-				row.Latest.State == "expired" && row.Latest.Reason == "candidate_execution_timeout")) ||
-			(step == 7 && !(row.Latest.State == "evidence_ready" && row.Latest.Reason == "sealed_observations_available" ||
-				row.Latest.State == "failed" && candidateLLMExecutionFailureReason(row.Latest.Reason) ||
-				row.Latest.State == "cancelled" && row.Latest.Reason == "candidate_execution_cancelled" ||
-				row.Latest.State == "expired" && row.Latest.Reason == "candidate_execution_timeout")) ||
-			(step == 8 && !(row.Latest.State == "assessing" && row.Latest.Reason == "final_model_started" ||
-				row.Latest.State == "failed" && row.Latest.Reason == "final_model_unavailable" ||
-				row.Latest.State == "cancelled" && row.Latest.Reason == "candidate_execution_cancelled" ||
-				row.Latest.State == "expired" && row.Latest.Reason == "candidate_execution_timeout")) ||
-			(step == 9 && !(row.Latest.State == "completed" && row.Latest.Reason == "model_evidence_checked" ||
-				row.Latest.State == "failed" && (row.Latest.Reason == "final_model_unavailable" || row.Latest.Reason == "final_model_interrupted") ||
-				row.Latest.State == "cancelled" && row.Latest.Reason == "candidate_execution_cancelled" ||
-				row.Latest.State == "expired" && row.Latest.Reason == "candidate_execution_timeout")) ||
+		if row.Plan != nil || candidateLLMStepReasonRejected(step, row.Latest.State, row.Latest.Reason) ||
 			(row.Latest.State == "completed") != (row.Latest.Verdict != nil) ||
 			row.Latest.RuleVersion != diagnosisVerificationSelected ||
 			(step < 6 && row.Latest.ExecutionRef != "") ||
@@ -847,4 +813,45 @@ func validateCandidateActiveAttempt(row candidateVerificationAttempt, step int, 
 		return db.ErrDiagnosticCandidate
 	}
 	return nil
+}
+
+// candidateLLMStepReasonRejected는 선택 검증(llm/v1) 이력의 마지막 단계 · 상태 · 사유가 닫힌 표 밖이면 참이다. 검증 행 전체 검사
+// (validateCandidateVerificationAttempt)에서 단계 표만 따로 시험하려고 뺐다(동작 그대로). 계정 붙은 후보의 실행 종료(9칸-2a)는
+// 승인 다음 단계(6)에서 CandidateAccountVerificationUnavailable 로 끝난다.
+func candidateLLMStepReasonRejected(step int, state, reason string) bool {
+	return (step < 1 || step > 9) ||
+		(step == 1 && (state != "requested" || reason != "selected_by_user")) ||
+		(step == 2 && !(state == "cancelled" && reason == "user_cancelled" ||
+			state == "failed" && (reason == "analysis_unavailable" || reason == "analysis_interrupted" || reason == "budget_unavailable") ||
+			state == "checking_stored_evidence" && reason == "analysis_started")) ||
+		(step == 3 && !(state == "cancelled" && reason == "user_cancelled" ||
+			state == "analysis_ready" && reason == "analysis_available" ||
+			state == "failed" && (reason == "analysis_unavailable" || reason == "analysis_interrupted" || reason == "budget_unavailable"))) ||
+		(step == 4 && !(state == "cancelled" && reason == "user_cancelled" ||
+			state == "awaiting_approval" && reason == "action_approval_required" ||
+			state == "assessing" && reason == "stored_final_model_started" ||
+			state == "failed" && reason == "final_model_unavailable" ||
+			state == "expired" && reason == "final_model_timeout")) ||
+		(step == 5 && !(state == "cancelled" && reason == "user_cancelled" ||
+			state == "approved" && reason == "user_approved" ||
+			state == "rejected" && reason == "user_rejected" ||
+			state == "expired" && (reason == "plan_expired" || reason == "final_model_timeout") ||
+			state == "failed" && (reason == "final_model_unavailable" || reason == "final_model_interrupted") ||
+			state == "completed" && reason == "stored_model_evidence_checked")) ||
+		(step == 6 && !(state == "running" && reason == "execution_started" ||
+			state == "failed" && (candidateLLMExecutionFailureReason(reason) || reason == CandidateAccountVerificationUnavailable) ||
+			state == "cancelled" && reason == "candidate_execution_cancelled" ||
+			state == "expired" && reason == "candidate_execution_timeout")) ||
+		(step == 7 && !(state == "evidence_ready" && reason == "sealed_observations_available" ||
+			state == "failed" && candidateLLMExecutionFailureReason(reason) ||
+			state == "cancelled" && reason == "candidate_execution_cancelled" ||
+			state == "expired" && reason == "candidate_execution_timeout")) ||
+		(step == 8 && !(state == "assessing" && reason == "final_model_started" ||
+			state == "failed" && reason == "final_model_unavailable" ||
+			state == "cancelled" && reason == "candidate_execution_cancelled" ||
+			state == "expired" && reason == "candidate_execution_timeout")) ||
+		(step == 9 && !(state == "completed" && reason == "model_evidence_checked" ||
+			state == "failed" && (reason == "final_model_unavailable" || reason == "final_model_interrupted") ||
+			state == "cancelled" && reason == "candidate_execution_cancelled" ||
+			state == "expired" && reason == "candidate_execution_timeout"))
 }

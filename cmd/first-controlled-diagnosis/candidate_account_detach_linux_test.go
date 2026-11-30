@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -192,7 +193,32 @@ func TestShapeCandidateLLMPolicyRefusesAuthWithoutLogin(t *testing.T) {
 		_, _, err = shapeCandidateLLMPolicy(l, plan, strings.Repeat("f", 64))
 		return err
 	}()
-	if err != errPreparation {
-		t.Fatalf("9칸 없는 인증 칸으로 #950 정책을 좁힘: %v", err)
+	if !errors.Is(err, errCandidateAccountUnavailable) {
+		t.Fatalf("9칸 없는 인증 칸으로 #950 정책을 좁힘(고정 사유 아님): %v", err)
+	}
+}
+
+// 9칸-2a: 9칸-1 가드 두 곳(bind 계정 분기 · 정책 좁히기)이 타입 있는 오류를 내고, 실행 종료 사유가 계획 · 승인 API 409 와 같은
+// 이름이 된다. 문맥 시한 · 취소가 먼저이고, 다른 실패는 일반 사유 그대로다.
+func TestCandidateAccountGuardsEndWithFixedReason(t *testing.T) {
+	_, l, _, _ := detachTestProfile(t)
+	ref := server.CandidateAccountRevision("tester-a", l.policy.Auth.Accounts[0].Credential.SHA256)
+	plan := server.CandidateLLMPlan{TargetID: l.productTarget.Target.ID, AccountRef: ref,
+		AuthPreparation: &server.CandidateLLMAuthPreparation{Method: "POST", ExactPath: "/login"}}
+	if err := bindCandidateLLMAccount(l, plan); !errors.Is(err, errCandidateAccountUnavailable) {
+		t.Fatalf("9칸 없는 계정 계획 결속이 고정 사유가 아님: %v", err)
+	}
+	for _, c := range []struct {
+		err, ctxErr   error
+		state, reason string
+	}{
+		{errCandidateAccountUnavailable, nil, "failed", server.CandidateAccountVerificationUnavailable},
+		{errPreparation, nil, "failed", "candidate_execution_unavailable"},
+		{errCandidateAccountUnavailable, context.Canceled, "cancelled", "candidate_execution_cancelled"},
+		{errCandidateAccountUnavailable, context.DeadlineExceeded, "expired", "candidate_execution_timeout"},
+	} {
+		if state, reason := candidateLLMFailure(c.err, c.ctxErr); state != c.state || reason != c.reason {
+			t.Fatalf("%v/%v: %s/%s, 기대 %s/%s", c.err, c.ctxErr, state, reason, c.state, c.reason)
+		}
 	}
 }

@@ -169,10 +169,11 @@ export function UnfollowedActiveRuns() {
       <Icon name="alert" />
       <div>
         <p>{`이 브라우저가 이어 보지 않는 진행 중 점검이 ${active.length}건 있습니다. 승인 대기가 있을 수 있으니 열어 확인하세요.`}</p>
-        <ul className={s.policy}>
+        {/* .policy 는 아이콘 칸(16px)이 있는 줄 모양이라 이름이 그 칸에 끼어 한 글자씩 꺾였다(사용자 11/30) — 전용 줄 모양 */}
+        <ul className={s["unf-runs"]}>
           {active.map((row) => (
             <li key={row.id}>
-              <span>{`${row.display_name || row.id}${row.action_required ? " · 확인 필요" : ""}`}</span>{" "}
+              <span>{`${row.display_name || row.id}${row.action_required ? " · 확인 필요" : ""}`}</span>
               <button
                 className={cx(s.btn, s.sm)}
                 type="button"
@@ -737,14 +738,10 @@ export function UrlLiveLive() {
   // 오면 바로 다시 읽는다(그 사이엔 쉬었다가)
   const newestCandidate = finds.data?.items[0]?.candidateId ?? null;
   // 고른 후보가 바뀌어도 다시 읽지 않는다(이미 읽은 자료에 다 있다) — 다시 읽는 동안 줄 이름이 번호로 깜빡이지 않게
-  const pickedRem = usePoll(
-    () => fetchRemediation(job?.task_id as string, "internal"),
-    [job?.task_id, newestCandidate],
-    {
-      enabled: visible && !runEnded && !!job?.task_id && (!!picked || !!newestCandidate),
-      intervalMs: LIVE_DETAIL_POLL_MS,
-    },
-  );
+  const pickedRem = usePoll(() => fetchRemediation(job?.task_id as string), [job?.task_id, newestCandidate], {
+    enabled: visible && !runEnded && !!job?.task_id && (!!picked || !!newestCandidate),
+    intervalMs: LIVE_DETAIL_POLL_MS,
+  });
   // 이름은 점검마다 모아 둔다: 다시 읽는 동안(자료가 잠깐 비어도) 한 번 받은 이름은 그대로 보인다
   const titleBook = useRef<{ task: string | null; names: Map<string, string> }>({ task: null, names: new Map() });
   const candidateTitles = useMemo(() => {
@@ -772,7 +769,7 @@ export function UrlLiveLive() {
   const planTitle = (id: number) => flow?.plan?.find((p) => p.id === id)?.title;
   // 끝난 점검의 발견: 결과 저장이 확인된 task 의 저장 판정 결과 (보고서와 같은 자료)
   const savedTask = g.reportReadable && job?.task_id ? job.task_id : null;
-  const saved = usePoll(() => fetchRemediation(savedTask as string, "internal"), [savedTask], {
+  const saved = usePoll(() => fetchRemediation(savedTask as string), [savedTask], {
     enabled: visible && !!savedTask,
   });
   const savedVerdicts = useProductVerdicts(savedTask, visible);
@@ -1283,7 +1280,8 @@ type Format = "html" | "docx";
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
 const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 내려받는 중…` : "내려받는 중…");
 
-/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나다(공유용 사본 없음, DLP 폐기 ⑥-2a). */
+/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나라(공유용 사본 없음, DLP 폐기 ⑥-2a)
+ * 버튼 이름에 공개 범위를 붙이지 않는다. */
 export function Download({ taskId }: { taskId: string }) {
   const [st, setSt] = useState<{
     busy: Format | null;
@@ -1320,13 +1318,13 @@ export function Download({ taskId }: { taskId: string }) {
         <h2 id="rvDlH">내려받기</h2>
       </div>
       <div className={s.acts}>
-        {btn("html", "내부 상세 사본", true)}
-        {btn("docx", "Word 내부 상세")}
+        {btn("html", "HTML 보고서", true)}
+        {btn("docx", "Word 보고서")}
       </div>
       {st.err ? <ReportReadError error={st.err} /> : null}
       {st.done ? (
         <p className={s.help} role="status">
-          {`${st.done === "docx" ? "Word" : "HTML"} 내부 상세 파일을 저장했습니다.`}
+          {`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}
         </p>
       ) : null}
       <p className={s.help}>
@@ -1827,7 +1825,7 @@ export function UrlReportLive() {
   const g = useUrlGates();
   const host = useUrlHost();
   const taskId = g.reportReadable && job?.task_id ? job.task_id : null;
-  const rem = usePoll(() => fetchRemediation(taskId as string, "internal"), [taskId], {
+  const rem = usePoll(() => fetchRemediation(taskId as string), [taskId], {
     enabled: visible && !!taskId,
   });
   // 확정 단계(IDOR) 판정: 요약 '판정 확정' 칸이 일반 후보 판정만 세서 제품 판정 CONFIRMED 가 '확정 0'으로만 보였다(#875

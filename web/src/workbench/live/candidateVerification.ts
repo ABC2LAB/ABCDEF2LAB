@@ -386,6 +386,7 @@ export const VERDICT_TEXT: Readonly<Record<ModelVerdict, string>> = {
 };
 export const REASON_TEXT: Readonly<Record<string, string>> = {
   selected_by_user: "운영자가 검증을 요청함",
+  analysis_started: "모델 분석을 시작함",
   analysis_available: "모델 분석이 준비됨",
   action_approval_required: "새 요청 계획에 승인이 필요함",
   user_approved: "운영자가 계획을 승인함",
@@ -397,6 +398,10 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   model_evidence_checked: "새로 보낸 요청의 관찰로 판정함",
   stored_model_evidence_checked: "저장된 관찰로 판정함(새 요청 없음)",
   final_model_interrupted: "모델 판정이 끊김(자동으로 다시 보내지 않음)",
+  final_model_unavailable: "모델 판정을 할 수 없음",
+  final_model_timeout: "모델 판정 시간 상한에 닿음",
+  plan_expired: "계획 승인 기한이 지남",
+  sealed_observations_available: "보낸 요청의 관찰을 봉인해 판정을 준비함",
   analysis_unavailable: "모델 분석을 할 수 없음",
   analysis_interrupted: "모델 분석이 끊김(자동으로 다시 보내지 않음)",
   analysis_timeout: "모델 분석 시간 상한에 닿음",
@@ -404,6 +409,9 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_execution_unavailable: "검증 실행을 시작하지 못함",
   candidate_execution_cancelled: "검증 실행이 취소됨",
   candidate_execution_timeout: "검증 실행 시간이 지남",
+  // 9칸-2a(#1027): 이 이름이 단계 사유로 남는 곳은 9칸-2a 전에 승인한 계정 붙은 계획의 실행 단계(6) 종료뿐이다. 그때는
+  // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
+  candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
   selected_verification_required: "처음 진단: 검토 필요",
   independent_observation_missing: "독립된 관찰이 없음",
 };
@@ -424,6 +432,21 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_cancel_unavailable: "지금 상태에서는 취소할 수 없어요.",
   verification_scope_denied: "이 점검의 검증 권한이 없어요.",
   analysis_schedule_unavailable: "모델 분석을 예약하지 못했어요(설치 예산 · 모델 설정을 확인해 주세요).",
+  // 계획 만들기 · 승인 · 실행 다시 시작의 409 다. 이 버튼은 모델 분석이 끝난 뒤에만 보이고 원래 점검의 대상 요청도 이미 있으므로,
+  // 막은 범위를 이 동작이 새로 만들 대상 요청 · 모델 판정으로 좁혀 적는다(#1028 동찬 리뷰 P2)
+  candidate_account_verification_unavailable:
+    "시험 계정이 붙은 후보는 모델 로그인이 연결되기 전까지 실행 계획을 만들거나 승인할 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요. 이미 끝난 모델 분석과 원래 점검 기록은 그대로예요.",
+  // 아래 넷은 계획 만들기(분석 뒤)에서 받는다. 계획 API 는 대상 · 모델에 보내지 않으므로 이 동작의 송신만 없다고 적는다(#1028 P2)
+  candidate_action_method_unsupported:
+    "모델 분석이 읽기(GET · HEAD) 밖의 요청을 제안해서 실행 계획을 만들지 않았어요. 이 검증은 지금 읽기 요청만 보내요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+  candidate_action_plan_unavailable:
+    "모델 분석의 제안을 지금 대상 승인 범위 안의 실행 계획으로 만들 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+  candidate_original_observation_unavailable:
+    "원래 점검의 봉인된 관찰을 읽지 못해 실행 계획을 만들지 않았어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+  candidate_auth_preparation_unavailable:
+    "시험 계정의 대상 로그인 방식을 읽지 못해 실행 계획을 만들지 않았어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+  // 후보 선택: 같은 요청 키에 다른 방식의 검증 요청이 이미 기록됨(화면은 요청마다 새 키를 만든다)
+  verification_request_conflict: "같은 요청 키로 다른 검증 요청이 이미 기록돼 있어요. 다시 읽은 뒤 요청해 주세요.",
 };
 export const errorText = (e: unknown): string => {
   if (!(e instanceof ApiError)) return "요청을 보내지 못했어요(연결 실패).";

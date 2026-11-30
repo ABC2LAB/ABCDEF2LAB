@@ -11,7 +11,7 @@ import { Outcome, Sev } from "@/workbench/views/live/UrlLiveLive";
 import { signIn, signOut } from "./api";
 import { catalog, handle, running } from "./diagnosis-url-fixtures";
 import { diagnosticOutcome } from "./diagnostic-results";
-import { parseRemediationData, type RemediationEntry, readRemediation } from "./remediation";
+import { type RemediationEntry, readRemediation } from "./remediation";
 import { entrySeverity, entrySeverityLabel } from "./severity";
 
 const entry: RemediationEntry = {
@@ -74,7 +74,7 @@ it("실제 HTTP 파서가 내부 API의 예상 높음을 표시해도 후보는 
     }),
   );
   await signIn("synthetic-operator", "synthetic-password");
-  const data = await readRemediation("42", "internal");
+  const data = await readRemediation("42");
   expect(diagnosticOutcome(data.entries[0])).toBe("review");
   render(
     <>
@@ -124,11 +124,6 @@ it("확정 finding의 높음과 정보성은 예상 딱지 없이 표시한다",
   expect(screen.getByText("높음")).toBeInTheDocument();
   expect(screen.getByText("정보성")).toBeInTheDocument();
   expect(screen.queryByText(/예상/)).toBeNull();
-});
-it("공유용 공개 범위는 받지 않는다(공유용 사본 없음, DLP 폐기 ⑥-2a)", () => {
-  expect(() =>
-    parseRemediationData({ task_id: 42, entries: [{ ...entry, source_digest: "" }] }, "42", "shared"),
-  ).toThrow();
 });
 it("대시보드는 확정 분포와 후보 예상 분포를 구분하고 예상 등급으로 필터링한다", async () => {
   vi.stubGlobal(
