@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/internal/jwtkey"
 )
 
 // 합성 확인용 대상은 러너가 넘긴 값 파일(합성 설치의 가짜 OpenRouter 키)을 읽어 GET 응답마다 싣는다. 실제 키 형식이 아닌 값 ·
@@ -79,5 +81,58 @@ func TestFakeOpenRouterKeyHasRealFormat(t *testing.T) {
 	other, _ := readProtectedValueFile(again)
 	if string(other) == string(value) {
 		t.Fatal("가짜 키가 매번 같음")
+	}
+}
+
+// 로컬 모델 설치에도 목록에 들어가는 설치 값(jwt_key)을 실을 수 있다. 설치의 원래 파일을 읽기 전용으로 직접 읽고(내용 · 수정 시각 ·
+// 권한 그대로, 새 파일 없음), 값은 서버와 같은 jwtkey.SigningKeyOf 값이다. 기존 가짜 키 출처는 그대로이고, 모르는 출처(저널 키 포함) ·
+// 링크 · 상대 경로 · 짧은 값은 시작하지 않는다.
+func TestProtectedEchoInstallValueSources(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if os.WriteFile(path, []byte(body), 0o400) != nil {
+			t.Fatal("시험 파일을 쓰지 못함")
+		}
+		return path
+	}
+	jwt := strings.Repeat("5e", 32)
+	jwtFile := write("jwt.key", "  "+jwt+"\n")
+	before, err := os.Stat(jwtFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readEchoValue(echoSourceJWTKey, jwtFile)
+	server, ok := jwtkey.SigningKeyOf([]byte("  " + jwt + "\n"))
+	if err != nil || !ok || string(got) != jwt || string(got) != string(server) {
+		t.Fatal("jwt.key 값이 서버 읽기와 다름", err)
+	}
+	if got, err := readEchoValue(echoSourceFakeOpenRouterKey, write("fake", "sk-or-v1-"+strings.Repeat("0a", 32)+"\n")); err != nil || !fakeOpenRouterKey.Match(got) {
+		t.Fatal("가짜 키 출처가 바뀜", err)
+	}
+	link := filepath.Join(dir, "jwt-link")
+	if os.Symlink(jwtFile, link) != nil {
+		t.Fatal("링크를 만들지 못함")
+	}
+	for name, tc := range map[string][2]string{
+		"짧은 jwt":           {echoSourceJWTKey, write("short-jwt", strings.Repeat("a", 31)+"\n")},
+		"링크":               {echoSourceJWTKey, link},
+		"상대 경로":            {echoSourceJWTKey, "jwt.key"},
+		"없는 파일":            {echoSourceJWTKey, filepath.Join(dir, "missing")},
+		"저널 키 출처":          {"e2_journal_key", jwtFile},
+		"가짜 키 출처에 jwt.key": {echoSourceFakeOpenRouterKey, jwtFile},
+	} {
+		if _, err := readEchoValue(tc[0], tc[1]); !errors.Is(err, errProtectedValueFile) {
+			t.Fatalf("%s = %v", name, err)
+		}
+	}
+	after, err := os.Stat(jwtFile)
+	if err != nil || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() || after.Mode() != before.Mode() {
+		t.Fatal("설치 파일이 바뀜")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("값 파일이 복사됨: %d개", len(entries))
 	}
 }

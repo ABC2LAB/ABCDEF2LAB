@@ -38,7 +38,8 @@ func main() {
 	// 인증서 이름과 DNS 응답은 대상 이름 목록에서 만든다. 기본값은 Juice Shop 수용시험의 이름이고, 연습 대상 회차는
 	// overlay가 바꾼다. 대상 이름이 제품 목표 문장으로 모델에 가므로 대상마다 맞춘다.
 	hostsFlag := flag.String("hosts", defaultFixtureHosts, "owned target names: name=ipv4,...")
-	protectedValueFile := flag.String("protected-value-file", "", "protected-echo-key writes / protected-echo-target reads the synthetic installation's fake OpenRouter key")
+	protectedValueFile := flag.String("protected-value-file", "", "protected-echo-key writes / protected-echo-target reads the synthetic installation's fake OpenRouter key, or the installation file named by -protected-value-source")
+	protectedValueSource := flag.String("protected-value-source", echoSourceFakeOpenRouterKey, "protected-echo-target value: openrouter_api_key (fake key file) or jwt_key (installation keys/jwt.key, read-only)")
 	// 로그인 합성 모델(workflow-login-model)의 대상 로그인 모양이다. 앱별 값은 시험 overlay가 준다.
 	login := workflowLoginConfig{}
 	flag.StringVar(&login.loginPath, "login-path", "", "owned target login API path")
@@ -79,7 +80,7 @@ func main() {
 	readyAddress := ""
 	var protectedEcho http.Handler
 	if *mode == "protected-echo-target" {
-		value, err := readProtectedValueFile(*protectedValueFile)
+		value, err := readEchoValue(*protectedValueSource, *protectedValueFile)
 		must(err)
 		protectedEcho = protectedEchoHandler(value)
 		clear(value)
