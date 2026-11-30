@@ -833,6 +833,10 @@ func (s *Server) providerForProfile(id int64) (llm.Provider, agent.Config, bool)
 	if p, _ := s.m.pg.ProfileByID(id); p != nil && s.openRouterPolicy == nil {
 		prov = llmrec.Wrap(prov, s.m.PG(), cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, s.m.LLMRecordEnabled)
 		prov = bindSideProvider(prov, cfg, id, p.Name)
+	} else if p != nil && s.m.LLMRecordEnabled() {
+		// 제품 OpenRouter 설치는 기록을 켠 회차(설치 입력 llm_records)에서만 기록 칸 전용으로 감싼다. 꺼져 있으면 감싸지
+		// 않아 호출 경로가 기록 기능 전과 같다(공식 측정·파일럿 조건). 사용량·진단은 OpenRouter 정책이 그대로 남긴다.
+		prov = llmrec.WrapRecordsOnly(prov, s.m.PG(), cfg.Model, p.Name)
 	}
 	s.provCacheMu.Lock()
 	if generation != s.provCacheGen {
@@ -2469,12 +2473,22 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Freeze versions and bindings without copying private request/response blobs.
-	if err = s.evidenceStore().StageFindingsExport(r.Context(), fs, "", false); err != nil {
+	// 증거 버전·바인딩을 굳히고, md-zip이면 요청·응답 본문을 개인 디렉터리에 복사해 묶음에 원문을 싣는다(DLP 폐기 ⑥-2a).
+	stage, err := os.MkdirTemp("", "artex-finding-export-")
+	if err != nil {
+		writeErr(w, 500, "report export unavailable")
+		return
+	}
+	defer os.RemoveAll(stage)
+	if err = s.evidenceStore().StageFindingsExport(r.Context(), fs, stage, format == "md-zip"); err != nil {
 		reportExportEvidenceError(w, err)
 		return
 	}
-	writeFindingsExport(w, r, fs, format, time.Now())
+	var assets map[int64]*db.Asset
+	if format == "json" {
+		assets = s.resolveFindingAssets(fs)
+	}
+	writeFindingsExport(w, r, fs, format, stage, assets, time.Now())
 }
 
 func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTaskID string, inherited, allowed bool) {

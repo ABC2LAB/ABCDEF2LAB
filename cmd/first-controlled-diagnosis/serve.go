@@ -106,6 +106,7 @@ func startLaunchWithDatabase(ctx context.Context, c launchConfig, modelBudget *s
 		_ = pool.Close()
 		return nil, errPreparation
 	}
+	c.applyLLMRecords(manager)
 	d := &launchedDiagnosis{manager: manager}
 	fail := func(cause error) (*launchedDiagnosis, error) {
 		cleanup, cancel := launchCleanupContext(ctx, c)

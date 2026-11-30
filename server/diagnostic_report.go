@@ -23,6 +23,25 @@ import (
 
 var errDiagnosticReportScope = errors.New("diagnostic report scope invalid")
 
+// errDiagnosticAudienceShared는 공유용 사본 요청이다. 보고서·조치 자료의 독자는 내부 담당자 하나라 공유용 사본(가린
+// 사본)을 없앴다(CLAUDE.md 절대규칙 2, 2026-11-30 DLP 폐기 ⑥-2a). audience는 비우거나 internal이다.
+var errDiagnosticAudienceShared = errors.New("diagnostic report shared audience retired")
+
+// diagnosticAudienceSharedText는 audience=shared 요청에 돌려주는 고정 안내다.
+const diagnosticAudienceSharedText = "공유용 사본은 없습니다. 보고서는 내부 상세 하나입니다(audience를 비우거나 internal로 요청하세요)."
+
+// diagnosticAudience는 보고서 공개 범위 값을 검사한다. 비우면 내부 상세다.
+func diagnosticAudience(audience string) error {
+	switch audience {
+	case "", "internal":
+		return nil
+	case "shared":
+		return errDiagnosticAudienceShared
+	default:
+		return errDiagnosticReportScope
+	}
+}
+
 func diagnosticReadFailureCode(err error) int {
 	if errors.Is(err, sql.ErrNoRows) {
 		return http.StatusNotFound
@@ -58,10 +77,14 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := strconv.ParseInt(r.URL.Query().Get("task"), 10, 64)
 	audience := r.URL.Query().Get("audience")
+	if errors.Is(diagnosticAudience(audience), errDiagnosticAudienceShared) {
+		writeErr(w, 400, diagnosticAudienceSharedText)
+		return
+	}
 	format := r.URL.Query().Get("format")
 	reviewJSON := format == "review-json"
 	if (format != "" && format != "html" && format != "docx" && !reviewJSON) || (reviewJSON && audience != "internal") ||
-		err != nil || taskID <= 0 || r.URL.Query().Get("run") != "" || (audience != "" && audience != "shared" && audience != "internal") {
+		err != nil || taskID <= 0 || r.URL.Query().Get("run") != "" || diagnosticAudience(audience) != nil {
 		writeErr(w, 400, "작업 ID와 보고서 공개 범위를 확인하세요. 회차 필터는 지원하지 않습니다.")
 		return
 	}
@@ -69,7 +92,7 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "보고서 저장소를 사용할 수 없습니다.")
 		return
 	}
-	data, err := loadDiagnosticReportWithCaptures(r.Context(), s.m.pg, taskID, time.Now(), audience == "internal" && !reviewJSON)
+	data, err := loadDiagnosticReportWithCaptures(r.Context(), s.m.pg, taskID, time.Now(), !reviewJSON)
 	if err != nil {
 		code := diagnosticReadFailureCode(err)
 		writeErr(w, code, "보고서 범위 또는 저장 증거를 확인할 수 없습니다.")
@@ -102,7 +125,6 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	data.Shared = audience != "internal"
 	var body []byte
 	if format == "docx" {
 		body, err = report.DiagnosticDOCX(data)

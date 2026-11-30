@@ -264,10 +264,8 @@ func TestPracticalReportStoredE3CapturePromptAndRestart(t *testing.T) {
 	if copied.Code != 200 || p.Prompt != bundle.Bundle.AIPrompt {
 		t.Fatal("stored copy mismatch")
 	}
-	shared := req("GET", strings.Replace(base, "internal", "shared", 1)+"&format=docx", "")
-	sharedParts := wordParts(t, shared.Body.Bytes())
-	if len(sharedParts) != 5 || strings.Contains(string(sharedParts["word/document.xml"]), capture.Digest) || strings.Contains(string(sharedParts["word/document.xml"]), bundle.Bundle.InputDigest) {
-		t.Fatal("shared capture or prompt leaked")
+	if shared := req("GET", strings.Replace(base, "internal", "shared", 1)+"&format=docx", ""); shared.Code != 400 || !strings.Contains(shared.Body.String(), "공유용 사본은 없습니다") {
+		t.Fatal("shared audience was not refused", shared.Code)
 	}
 	for _, suffix := range []string{"&format=docx&format=html", "&format=pdf", "&bad=%zz"} {
 		if req("GET", base+suffix, "").Code != 400 {
@@ -372,10 +370,9 @@ func TestPracticalReportOverviewBindsStoredScopeAndModelRecords(t *testing.T) {
 	if e != nil || unbound.ApprovedScope != nil {
 		t.Fatal("foreign scope included", e)
 	}
-	data.Shared = true
-	shared, e := report.PrepareDiagnostic(data)
-	if e != nil || shared.ApprovedScope != nil || len(shared.ModelRecords) > 0 {
-		t.Fatal("shared overview leak", e)
+	prepared, e := report.PrepareDiagnostic(data)
+	if e != nil || prepared.ApprovedScope == nil || prepared.ApprovedScope.PathPrefixes[0] != "/read" || len(prepared.ModelRecords) != 1 || prepared.ModelRecords[0].Model != "actual-model" {
+		t.Fatal("prepared overview changed", e)
 	}
 }
 

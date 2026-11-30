@@ -63,6 +63,16 @@ type launchConfig struct {
 	// WebSearch는 진단 Planner·Worker의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 외부 API(openrouter) 일반 HTTP
 	// launch만 받는다. 키는 설치 보호 파일 pin으로만 싣는다.
 	WebSearch *launchWebSearch `json:"web_search,omitempty"`
+	// LLMRecords는 이 설치의 회차가 llm_records(모델 프롬프트·응답 기록)를 남기는지다(설치 입력 llm_records.enabled,
+	// DLP 폐기 ⑥-2c). 없으면 꺼짐이고 모델 호출 경로는 기록 기능이 없던 때와 같다.
+	LLMRecords bool `json:"llm_records,omitempty"`
+}
+
+// applyLLMRecords는 launch 설정의 기록 켬을 이 프로세스의 Manager에 싣는다. 꺼져 있으면 아무것도 하지 않는다.
+func (c launchConfig) applyLLMRecords(m *server.Manager) {
+	if c.LLMRecords {
+		m.UseLLMRecords(true)
+	}
 }
 
 type launchWebSearch struct {
