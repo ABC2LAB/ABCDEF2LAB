@@ -179,6 +179,45 @@ describe("표시 경로(display_path) — 원문", () => {
     expect(by.get("a:22")?.displayPath).not.toBe(by.get("a:23")?.displayPath);
   });
 
+  it("접힌 엔드포인트도 이름 중복에 포함하고 응답에서 버린 중복 노드는 세지 않는다", () => {
+    const raw = sample(FOLD_LIMIT + 1, FOLD_LIMIT);
+    const endpoints = raw.nodes.filter((n) => n.kind === "endpoint");
+    for (const n of endpoints) {
+      n.display_path = `/users/${n.asset_id}`;
+      n.path_detail_state = "exact";
+    }
+    endpoints[FOLD_LIMIT].display_path = endpoints[0].display_path;
+    raw.nodes.push({ ...endpoints[1] });
+    const graph = parseCoverageGraph(raw);
+    const visible = visibleCoverageGraph(graph, new Map());
+    expect(visible.nodes.some((n) => n.key === endpoints[FOLD_LIMIT].key)).toBe(false);
+    expect(labels(raw)).toMatchObject({ "a:100": "/users/100 · #100", "a:101": "/users/101" });
+  });
+
+  it("중복 원문 경로는 긴 화면 이름과 접근성 이름에서도 자산 번호로 구분한다", async () => {
+    const path = "/api/users/123/transactions/history";
+    serve({
+      nodes: [
+        ep(21, { display_path: path, path_detail_state: "exact" }),
+        ep(22, { display_path: path, path_detail_state: "exact", url: "https://other.example.test" }),
+        ep(23, { display_path: "/api/users/456", path_detail_state: "exact" }),
+      ],
+      edges: [],
+    });
+    render(<CoverageGraphSection taskId="1" active />);
+    const graph = within(await screen.findByTestId("coverage-graph"));
+    for (const id of [21, 22]) {
+      const button = graph.getByRole("button", { name: `엔드포인트 ${path} · #${id} · 미검사` });
+      expect(button.querySelector("text")?.textContent).toMatch(new RegExp(`… · #${id}$`));
+      fireEvent.keyDown(button, { key: "Enter" });
+      const detail = within(screen.getByTestId("coverage-graph-detail"));
+      expect(detail.getByRole("heading", { name: `엔드포인트 ${path} · #${id}` })).toBeInTheDocument();
+      expect(detail.getByText(`경로 ${path} — 저장된 경로 원문입니다(요청 · 진단 근거 아님)`)).toBeInTheDocument();
+    }
+    const unique = graph.getByRole("button", { name: "엔드포인트 /api/users/456 · 미검사" });
+    expect(unique.querySelector("text")?.textContent).toBe("/api/users/456");
+  });
+
   it("이전 서버의 가린 구조는 자산 번호로 가르고 원문(exact)으로 받지 않는다", () => {
     const g = parseCoverageGraph(MASKED_FIXTURE);
     expect(g.dropped).toEqual({ nodes: 0, edges: 0 });

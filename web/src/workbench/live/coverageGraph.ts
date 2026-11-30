@@ -34,6 +34,8 @@ export type CgNode = {
    * (`/{id}` 1~32개 + 끝 슬래시)를 준다. 서버가 안 주거나 두 모양 어느 쪽도 아니면 null
    */
   displayPath: string | null;
+  /** 그래프 이름에만 붙이는 자산 번호. 상세의 경로 원문에는 포함하지 않는다. */
+  pathLabelSuffix: string;
   /**
    * 엔드포인트만: 표시 경로의 상세 수준(coverage-graph-display-path.md). `exact` = 경로 원문, `pattern_only` = 이전 서버의
    * 가린 구조, `unavailable` = 표시할 경로가 없음(경로 없음 · 길이 상한 · 보호 값). 이전 서버(칸 없음) · 모르는 값 · 표시 경로와 어긋난 값이면 null
@@ -60,6 +62,7 @@ const posInt = (v: unknown): number | null => (typeof v === "number" && Number.i
 export function parseCoverageGraph(raw: CoverageGraph): CgGraph {
   const nodes: CgNode[] = [];
   const seen = new Set<string>();
+  const exactPathCounts = new Map<string, number>();
   let droppedNodes = 0;
   const malformed = !Array.isArray(raw.nodes) || !Array.isArray(raw.edges);
   for (const n of Array.isArray(raw.nodes) ? raw.nodes : []) {
@@ -74,6 +77,9 @@ export function parseCoverageGraph(raw: CoverageGraph): CgGraph {
     // 상태를 명시한 응답에서 짝이 어긋나면 경로도 표시하지 않는다. 이전 서버의 상태 없는
     // 응답만 검증된 가린 구조를 상세 수준 미상으로 유지한다.
     const displayPath = n.path_detail_state === undefined || pathDetail !== null ? candidatePath : null;
+    if (pathDetail === "exact" && displayPath) {
+      exactPathCounts.set(displayPath, (exactPathCounts.get(displayPath) ?? 0) + 1);
+    }
     nodes.push({
       key,
       kind: n.kind,
@@ -85,8 +91,15 @@ export function parseCoverageGraph(raw: CoverageGraph): CgGraph {
       statusCode: posInt((n as { status_code?: unknown }).status_code),
       origin: originOf(n.url),
       displayPath,
+      pathLabelSuffix: "",
       pathDetail,
     });
+  }
+  // 접힌 노드도 포함해야 펼치거나 접을 때 같은 자산의 이름이 바뀌지 않는다.
+  for (const n of nodes) {
+    if (n.displayPath && n.assetId && (n.pathDetail !== "exact" || (exactPathCounts.get(n.displayPath) ?? 0) > 1)) {
+      n.pathLabelSuffix = ` · #${n.assetId}`;
+    }
   }
   const edges: CgEdge[] = [];
   const parent = new Map<string, string>();
@@ -162,8 +175,8 @@ export function coverageGraphStats(g: CgGraph): { inScope: number; tested: numbe
 }
 
 /**
- * 노드 이름. 서비스는 포트 · 상태 코드다. 엔드포인트는 경로 원문(`/api/users/123`)이다. 원문이 아닌 표시 경로(이전 서버의
- * 가린 구조 · 상세 수준 모름)는 같은 모양이 여럿일 수 있어(#904) 자산 번호를 붙여 가른다. 표시 경로가 없으면 자산 번호만이다.
+ * 서비스는 포트와 상태 코드로 표시한다. 엔드포인트는 경로 원문을 쓰고 같은 경로가 여럿이면 자산 번호로 가른다.
+ * 이전 서버의 가린 구조나 상세 수준을 모르는 경로에도 번호를 붙인다. 표시 경로가 없으면 자산 번호만 쓴다.
  * 서버 공개 처리가 엔드포인트 라벨을 origin 으로 덮어 서로 같기 때문에 라벨은 쓰지 않는다.
  */
 export function coverageNodeLabel(n: CgNode): string {
@@ -172,9 +185,7 @@ export function coverageNodeLabel(n: CgNode): string {
     return parts.length ? parts.join(" · ") : n.label || assetName(n);
   }
   if (n.kind === "endpoint") {
-    if (!n.displayPath) return assetName(n);
-    if (n.pathDetail === "exact") return n.displayPath;
-    return n.assetId ? `${n.displayPath} · #${n.assetId}` : n.displayPath;
+    return n.displayPath ? n.displayPath + n.pathLabelSuffix : assetName(n);
   }
   // 공개할 수 없는 루트 도메인은 서버가 key 를 해시로 바꾸고 라벨을 '자산 #0'으로 둔다 — 번호처럼 보이지 않게
   if (!n.assetId && HIDDEN_LABEL.test(n.label)) return `${COVERAGE_KIND_TEXT[n.kind]}(이름 비공개)`;
