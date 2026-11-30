@@ -24,10 +24,13 @@ export function TimeLeftValue({ job, now }: { job: URLDiagnosisJob | null; now: 
   return <span title={RUN_TIME_LEFT_TITLE}>{runTimeLeftText(left)}</span>;
 }
 
-/** 확정 단계 값. 서버가 칸을 안 실었으면 null(줄째 빼고 그리지 않는다) */
+/**
+ * 확정 단계 값. 서버가 칸을 안 실었거나 지금 회차를 모르면(재조회 실패 등으로 job 이 없음) null — 줄째 빼고 그리지 않는다.
+ * 확정 단계 결과는 그 회차 상태 응답에 딸린 값이라 회차 없이 보이지 않는다(#1009 이동찬 P2)
+ */
 export function useConfirmationValue(job: URLDiagnosisJob | null): ReactNode | null {
   const confirmation = useUrl((st) => st.confirmation);
-  const view = runConfirmationView(confirmation, !!job && URL_ENDED_STATES.includes(job.state));
+  const view = job ? runConfirmationView(confirmation, URL_ENDED_STATES.includes(job.state)) : null;
   if (!view) return null;
   return (
     <span title={view.title}>

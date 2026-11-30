@@ -298,6 +298,8 @@ function releaseStaleBinding(saved: URLDiagnosisHandle | null, created: URLDiagn
     createdHandle: keep,
     selectedID: null,
     job: null,
+    confirmation: undefined,
+    clockOffsetMs: null,
     verified: false,
     uncertain: false,
     error: STALE_BINDING_TEXT,
@@ -602,7 +604,10 @@ async function runUrlActionNow(
   } catch (cause) {
     if (current !== generation) return false;
     const patch: Partial<UrlStore> = { error: urlDiagnosisError(cause), uncertain: true, verified: false };
-    if (kind === "refresh" || (cause instanceof ApiError && [401, 403].includes(cause.status))) patch.job = null;
+    // 회차를 비우면 그 회차 상태 응답에서 받은 확정 단계 · 시계 차도 같이 비운다 — 지금 상태를 확인하지 못했는데
+    // 앞 조회의 확정 단계 결과가 유효한 것처럼 남지 않게(#1009 이동찬 P2)
+    if (kind === "refresh" || (cause instanceof ApiError && [401, 403].includes(cause.status)))
+      Object.assign(patch, { job: null, confirmation: undefined, clockOffsetMs: null });
     if (cause instanceof ApiError && cause.status === 403) {
       forgetSelectedCreation();
       patch.handle = null;

@@ -2857,6 +2857,33 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     expect(within(detail).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 아직 기록 전");
   });
 
+  it("확정 단계: 상태 재조회가 실패하면 앞 조회의 확정 단계 줄 · 시계 차를 남기지 않는다(#1009 이동찬 P2)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(running);
+    statusExtra.mockReturnValue({
+      confirmation: { record: "recorded", status: "completed", reason: null },
+      serverTime: new Date().toISOString(),
+    });
+    mount("dashboard");
+    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
+    await act(async () => {
+      fireEvent.click(await within(region).findByRole("button", { name: /job-1/ }));
+    });
+    const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
+    await waitFor(() =>
+      expect(within(detail).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 마침"),
+    );
+    u.readURLStatus.mockRejectedValue(new Error("status read failed"));
+    await act(async () => {
+      await runUrlAction("refresh");
+    });
+    expect(useUrl.getState().job).toBeNull();
+    expect(useUrl.getState().confirmation).toBeUndefined();
+    expect(useUrl.getState().clockOffsetMs).toBeNull();
+    expect(screen.queryByText("확정 단계")).toBeNull();
+    expect(screen.queryByText("확정 단계 마침")).toBeNull();
+  });
+
   it("남은 시간 · 확정 단계: 시간 상한 · confirmation 칸이 없는 회차는 진행 요약에 줄을 두지 않는다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
