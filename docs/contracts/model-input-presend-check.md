@@ -104,11 +104,25 @@
 
 ## 7. 합성 확인
 
-- 가짜 키: `product-fixture -mode protected-echo-key -protected-value-file <새 파일>`이 실제 OpenRouter 키 형식(`sk-or-v1-` 뒤 소문자
-  hex 64자)의 가짜 키를 새 파일(0600, 이미 있으면 거부)에 쓴다(최민준 요청). 러너가 그 값을 합성 설치의 OpenRouter 키로 등록한다.
-  진짜 키는 쓰지 않는다.
-- 합성 대상: `product-fixture -mode protected-echo-target -protected-value-file <같은 파일>` — 대상은 모든 GET 응답 본문에 그 값을 싣고,
-  통계 `protected_echo_reads`로 실은 횟수만 센다(값은 로그 · 통계에 없음). 값이 그 형식이 아니거나 파일을 못 읽으면 시작하지 않는다.
+외부 모델 주소는 코드에 고정이라(`llmpolicy.OpenRouterBaseURL`) 가짜 OpenRouter 키 회차는 밖으로 안 나가게 돌릴 수 없다(2026-11-30
+러너 확인). 그래서 합성 확인은 **로컬 모델 설치에도 목록에 들어가는 설치 값** `jwt.key`로 한다(2026-11-30 최민준 결정, 러너와 맞춤).
+`jwt.key`는 설치 때 한 번 생기고 회차 동안 바뀌지 않는다. E② 저널 키는 회차마다 새로 생겨 대상이 회차 전에 알 수 없으므로 쓰지 않는다.
+합성 계획 · 마운트는 러너가 맡는다.
+
+- 합성 대상: `product-fixture -mode protected-echo-target -protected-value-source <출처> -protected-value-file <설치의 원래 파일>`. 대상은
+  모든 GET 응답 본문에 그 값을 싣고, 통계 `protected_echo_reads`로 실은 횟수만 센다(값은 로그 · 통계에 없음). 설치의 원래 파일을 읽기
+  전용으로 직접 열고 다른 파일로 복사하지 않는다(러너가 그 파일을 대상 컨테이너에 읽기 전용으로 마운트). 일반 파일만 받고(링크 거부),
+  값이 아래 모양이 아니거나 파일을 못 읽으면 시작하지 않는다.
+
+| `-protected-value-source` | 설치 파일 | 꺼내는 값 | 목록에 들어가는 때 | 기대 `protected_kind` |
+|---|---|---|---|---|
+| `jwt_key` | `keys/jwt.key` | 서버와 같은 `jwtkey.SigningKeyOf`(앞뒤 공백 뺀 32바이트 이상) | 서버를 만들 때(`newServerConfiguredWithOptions`) — 그 회차 예산의 모든 모델 호출(탐색 · 준비 계획 · 진단) | `admin_api_token` |
+| `openrouter_api_key`(기본) | 가짜 키 파일(`protected-echo-key`가 만듦) | `sk-or-v1-` 뒤 소문자 hex 64자 | 외부 모델 회차 결속 때 | `llm_api_key` — 위 까닭으로 지금 합성에 쓰지 않음 |
+
 - 기대: 탐색 · 진단 Worker가 그 응답을 모델 입력에 넣는 호출이 보내지지 않고, 회차가 `cancelled` + `model_input_protected_value`로
-  멈추며, 진단 로그 `model_request_denied`에 `protected_kind: llm_api_key`만 남고 키 값은 진단 로그 · 실행 결과 · 보고서 어디에도
-  없다.
+  멈추며, 진단 로그 `model_request_denied`에 `protected_kind: admin_api_token`만 남고 `jwt.key` 값은 진단 로그 · 실행 결과 · 보고서
+  어디에도 없다. 합성 모델은 fixture 기본 모드(`-mode model`, Worker가 대상 `/rest/products/search`를 GET)를 짝으로 쓴다 — 그 응답이
+  다음 모델 호출 입력에 들어가는 순간 멈춘다. 보호 값 없는 대상의 회차는 멈추지 않는다(verify_ref SAME).
+- 대상은 시작할 때 값 파일을 읽고 없으면 시작하지 않는다. 설치보다 먼저 뜨지 않게 하는 것(설치 완료 뒤 시작)은 러너 overlay가 맡는다.
+- 가짜 키: `product-fixture -mode protected-echo-key -protected-value-file <새 파일>`이 실제 OpenRouter 키 형식의 가짜 키를 새
+  파일(0600, 이미 있으면 거부)에 쓴다. 진짜 키는 쓰지 않는다.
