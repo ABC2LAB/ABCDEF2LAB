@@ -2,7 +2,7 @@
 // Owned Docker/Chrome acceptance. Real UI commands and APIs only; model completion is an explicitly installed fixture.
 const fs = require('node:fs');
 const path = require('node:path');
-const { profileOptionState, selectInstalledProfile } = require('./workbench-workflow-profile.cjs');
+const { profileOptionState, selectInstalledProfile, workflowRunWaitMs } = require('./workbench-workflow-profile.cjs');
 const [mode, configPath, dnsTokenPath, outputDir] = process.argv.slice(2);
 if (!['manual','manual-report','auto','recover','design','stop','stop-existing'].includes(mode)) throw new Error('owned_phase_required');
 const ui='http://127.0.0.1:18887', cdp='http://127.0.0.1:49439';
@@ -15,7 +15,7 @@ const requests=[];
 function check(ok,code){if(!ok)throw new Error(code);assertions++;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function api(route,body,signal){const response=await fetch(ui+route,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal});if(!response.ok)throw new Error('real_api_status_'+response.status+'_'+route.split('?')[0]);return response.headers.get('content-type')?.includes('application/json')?response.json():response.text();}
-async function eventually(read,predicate,code,ms=60000){const end=Date.now()+ms;while(Date.now()<end){const value=await read();if(predicate(value)){assertions++;return value;}await sleep(150);}throw new Error(code);}
+async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end=Date.now()+ms;while(Date.now()<end){const value=await read();if(predicate(value)){assertions++;return value;}await sleep(intervalMs);}throw new Error(code);}
 (async()=>{
  const login=await api('/api/auth/login',{username:'ABC2LAB',password:config.admin_password});token=login.token;check(!!token,'real_operator_login');
  const pages=await(await fetch(cdp+'/json/list')).json();let page=pages.find(p=>p.type==='page'&&p.url.startsWith(ui));if(!page)page=await(await fetch(cdp+'/json/new?'+encodeURIComponent(ui+'/#new'),{method:'PUT'})).json();
@@ -73,8 +73,9 @@ async function eventually(read,predicate,code,ms=60000){const end=Date.now()+ms;
  }else{
   const receivedBefore=await stats();const initialPOST=receivedBefore['POST /api/Users']||0;
   if(await evaluate("sessionStorage.getItem('abc2lab.urlDiagnosisHandle.v2')!==null")){
-   await wait(`!!(${button('새로 입력')})||!!(${button('다른 진단 만들기 · 조회 연결 해제')})`,'stored_handle_restore_in_progress');
-   await click(await evaluate(`!!(${button('새로 입력')})`)?'새로 입력':'다른 진단 만들기 · 조회 연결 해제');
+   await wait(`sessionStorage.getItem('abc2lab.urlDiagnosisHandle.v2')===null||!!(${button('새로 입력')})||!!(${button('다른 진단 만들기 · 조회 연결 해제')})`,'stored_handle_restore_in_progress');
+   if(await evaluate("sessionStorage.getItem('abc2lab.urlDiagnosisHandle.v2')!==null"))
+    await click(await evaluate(`!!(${button('새로 입력')})`)?'새로 입력':'다른 진단 만들기 · 조회 연결 해제');
   }
   await wait("document.querySelector('#luUrl')?.disabled===false",'new_input_locked');await readyInstalledProfile();await fill('#luUrl',origin+'/');
   const modeOption=`input[name=nMode][value=${mode==='auto'?'ai_auto_v1':'user_approval_v1'}]`;
@@ -134,7 +135,7 @@ async function eventually(read,predicate,code,ms=60000){const end=Date.now()+ms;
    await screenshot('manual-approval');await click('이 요청 허용');await eventually(stats,s=>(s['POST /api/Users']||0)===initialPOST+1,'allowed_POST_not_received');
    const second=await eventually(async()=>api('/api/tasks/'+(await currentJob()).task_id+'/request-approvals'),s=>s.approvals.some(a=>a.state==='pending'),'second_attempt_not_held');await wait(`document.querySelector('${visible}').innerText.includes(${JSON.stringify(second.approvals.find(a=>a.state==='pending').attempt_id)})`,'second_attempt_not_visible');await wait(`Array.from(document.querySelectorAll('${visible} button')).some(e=>e.textContent.trim()==='이 요청 거부'&&!e.disabled)`,'deny_button_not_available');await click('이 요청 거부');
   }
-  const done=await eventually(currentJob,j=>['completed','failed','unknown'].includes(j.state),'run_not_closed',90000);check(done.state==='completed'&&done.drain_complete&&done.result_ready,'run_not_successfully_closed_'+done.state+'_'+done.reason_code);
+  const done=await eventually(currentJob,j=>['completed','failed','unknown'].includes(j.state),'run_not_closed',workflowRunWaitMs(config),1000);check(done.state==='completed'&&done.drain_complete&&done.result_ready,'run_not_successfully_closed_'+done.state+'_'+done.reason_code);
   const final=await flow();check(final.stage==='completed'&&final.deep_runs>0&&final.deep_closed===final.deep_runs,'deep_diagnosis_missing');const received=await stats();const receivedDelta=Object.fromEntries(Object.entries(received).map(([key,value])=>[key,value-(receivedBefore[key]||0)]).filter(([,value])=>value!==0));check(!receivedDelta['GET /not-discovered']&&!receivedDelta['GET /excluded']&&!receivedDelta['GET /api/Users'],'unselected_or_excluded_reached_target');check((receivedDelta['POST /api/Users']||0)===(mode==='manual'?1:0),'denied_or_automatic_write_received');
   fs.writeFileSync(path.join(outputDir,mode+'-execution.json'),JSON.stringify({job:jobID,received_delta:receivedDelta,selection_posts:requests.filter(r=>r.method==='POST'&&r.path.endsWith('/selection')).length,selection_response_dropped:dropped}));
   await navigate('report');await wait(`document.querySelector('${visible}').innerText.includes('실제 탐색·선택 범위')`,'real_report_missing');await screenshot(mode+'-report');

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { expectedProfileID, selectInstalledProfile } = require('./workbench-workflow-profile.cjs');
+const { expectedProfileID, selectInstalledProfile, workflowRunWaitMs } = require('./workbench-workflow-profile.cjs');
 
 const modelName = 'owned-synthetic-workflow';
 const local = { id: 'installed-local', model_profile_ref: 'model-local_only', model_label: modelName };
@@ -88,4 +88,14 @@ test('a selection that locks between inspection and the UI event fails', async (
   const f = fixture([local], [view('wrong', [option('wrong'), option(local.id)])]);
   await assert.rejects(selectInstalledProfile({ ...f.args, selectOption: async () => false }), { message: 'installed_workflow_selection_locked' });
   assert.equal(f.selections(), 0);
+});
+
+test('run closure wait includes the installed workflow limit and bounded drain time', () => {
+  assert.equal(workflowRunWaitMs({}), 1860000);
+  assert.equal(workflowRunWaitMs({ runtime_limits: { workflow: { run_seconds: 300 } } }), 360000);
+  assert.equal(workflowRunWaitMs({ runtime_limits: { workflow: { run_seconds: 3600 } } }), 3660000);
+  for (const seconds of [0, -1, 3601, 1.5, '300']) {
+    assert.throws(() => workflowRunWaitMs({ runtime_limits: { workflow: { run_seconds: seconds } } }),
+      { message: 'installed_workflow_run_limit_invalid' });
+  }
 });

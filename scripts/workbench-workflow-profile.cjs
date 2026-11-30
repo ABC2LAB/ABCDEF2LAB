@@ -26,6 +26,13 @@ function profileOptionState(snapshot, id) {
   return snapshot.value === id ? 'selected' : 'select';
 }
 
+function workflowRunWaitMs(config) {
+  const seconds = config.runtime_limits?.workflow?.run_seconds ?? 1800;
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
+    throw new Error('installed_workflow_run_limit_invalid');
+  return (seconds + 60) * 1000;
+}
+
 async function selectInstalledProfile({ modelName, readCatalog, readSnapshot, selectOption, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), timeoutMs = 30000 }) {
   let catalog;
   try { catalog = await readCatalog(); }
@@ -51,4 +58,4 @@ async function selectInstalledProfile({ modelName, readCatalog, readSnapshot, se
   } while (true);
 }
 
-module.exports = { expectedProfileID, profileOptionState, selectInstalledProfile };
+module.exports = { expectedProfileID, profileOptionState, selectInstalledProfile, workflowRunWaitMs };
