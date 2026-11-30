@@ -73,3 +73,41 @@ it("묶음 사유는 앞부분으로 문구를 고르고, 정확한 문구가 �
     expect(text, c).not.toMatch(/[()_]/);
   }
 });
+
+/** 회차 시작 때 E③ 리셋 게이트(CheckRunStart)와 대상 묶기(attachRun)가 회차 사유로 싣는 거절 사유 */
+function startGateCodes(): string[] {
+  const transport = readFileSync(join(root, "e3contract/transport.go"), "utf8");
+  const values = new Map<string, string>();
+  for (const m of transport.matchAll(/(Refuse[A-Za-z0-9]+)\s+StartRefusal = "([a-z][a-z0-9_]*)"/g))
+    values.set(m[1], m[2]);
+  const gate = transport.slice(transport.indexOf("func CheckRunStart("));
+  const body = gate.slice(0, gate.indexOf("\n}\n"));
+  const codes = new Set<string>();
+  for (const m of body.matchAll(/return (Refuse[A-Za-z0-9]+)/g)) {
+    const v = values.get(m[1]);
+    if (v) codes.add(v);
+  }
+  const runtime = readFileSync(join(root, "cmd/first-controlled-diagnosis/product_e3_confirmation.go"), "utf8");
+  const attach = runtime.slice(runtime.indexOf("func (p *productRuntime) attachRun("));
+  for (const m of attach.slice(0, attach.indexOf("\n}\n")).matchAll(/return nil, "([a-z][a-z0-9_]*)"/g))
+    codes.add(m[1]);
+  return [...codes];
+}
+
+it("회차 시작 때 리셋 게이트 · 대상 묶기가 거절한 사유도 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+  const codes = startGateCodes();
+  expect(codes).toEqual(
+    expect.arrayContaining([
+      "reset_confirmation_missing",
+      "previous_markers_present",
+      "reset_state_unavailable",
+      "target_changed",
+      "target_approval_changed",
+    ]),
+  );
+  expect(codes.filter((c) => !urlReasonLabel(c))).toEqual([]);
+  for (const c of codes) {
+    expect(urlReasonLabel(c), c).toMatch(/[가-힣]/);
+    expect(urlReasonLabel(c), c).not.toMatch(/[()_]/);
+  }
+});
