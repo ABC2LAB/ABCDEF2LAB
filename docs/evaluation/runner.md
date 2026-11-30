@@ -247,7 +247,7 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
   `account_binding_changed`는 `config_end`, `stop_requested`·`progress_save_failed`·사유 없음(목록에 없는 사유 포함)은
   `product_cancelled`(분류 `ended_cancelled`, 무효 시도·같은 칸 재실행, 멈춤 상한에는 안 셈), `run_time_limit_reached`는 유효. 그 밖에
   일찍 끝난 회차는 유효로 두고 분류만 남는다. 호출 행을 읽지 못하거나 없으면(합성 O) 근거 없음으로 두고 무효로 빼지 않는다. 사유
-  순서는 설정 오류 → 멈춤 → 제공자 장애 끝 → 모델 호출 검증이다. 결과 요약 `early_end`에도 싣는다. O 제품이 준비 단계에서 끝나
+  순서는 설정 오류 → 멈춤 → 제공자 장애 끝 → O 중지 무효 → 모델 호출 검증이다. 결과 요약 `early_end`에도 싣는다. O 제품이 준비 단계에서 끝나
   실행 기록이 없으면(`diagnosis-run` `NOT_RUN`·404) 실행 기록을 요구하기 전에 분류하고, 설정 오류·제공자 장애 끝이 아니면
   `product_not_executed`(분류 `ended_not_executed`)로 끝낸다(무효 시도, 사용자 확정 2026-11-21).
 
