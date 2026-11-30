@@ -37,10 +37,12 @@ type urlPreparationRuntime struct {
 	recovery            map[string]*urlGatewayRunner
 	preparationRecovery map[string]*urlPreparationRecovery
 	reports             map[string]*savedReportService
-	product             *productRuntime
-	hostCapabilities    urlRuntimeHostCapabilities
-	candidateWorkers    map[int64]context.CancelFunc
-	candidateWG         sync.WaitGroup
+	// openReport는 저장 보고서 조회를 연다. nil이면 openURLReport다(시험이 바꾼다).
+	openReport       func(context.Context, *urlLoadedProfile, int64) (*savedReportService, error)
+	product          *productRuntime
+	hostCapabilities urlRuntimeHostCapabilities
+	candidateWorkers map[int64]context.CancelFunc
+	candidateWG      sync.WaitGroup
 }
 
 func newURLPreparationRuntime(ctx context.Context, path string) (*urlPreparationRuntime, error) {
@@ -723,9 +725,11 @@ type urlGatewayRunner struct {
 	// learnLoginMethods는 제품 대상 회차가 끝날 때 이 회차 모델 로그인에서 배운 방법을 남긴다(확정 단계가 없던 회차 포함,
 	// product_login_method.go). 없으면 하지 않는다.
 	learnLoginMethods func()
-	mu                sync.Mutex
-	closed            *diagnosis.Closure
-	runErr            error
+	// persist는 마감 결과를 저장 기록에 남긴다. nil이면 감독자의 PersistRunOutcomeStoredStop이다(시험이 바꾼다).
+	persist func(ctx context.Context, closureErr error, operatorStop bool) (bool, error)
+	mu      sync.Mutex
+	closed  *diagnosis.Closure
+	runErr  error
 }
 
 func (r *urlGatewayRunner) Run(ctx context.Context) error {
@@ -933,7 +937,7 @@ func (r *urlGatewayRunner) Close(ctx context.Context) (diagnosis.Closure, error)
 	if drained && r.learnLoginMethods != nil {
 		r.learnLoginMethods()
 	}
-	stored, saveErr := r.launch.supervisor.PersistRunOutcomeStoredStop(ctx, closureErr, r.operatorStop != nil && r.operatorStop())
+	stored, saveErr := r.persistOutcome(ctx, closureErr, r.operatorStop != nil && r.operatorStop())
 	result := diagnosis.Closure{DrainComplete: drained, ResultReady: stored && saveErr == nil, Result: r.launch.supervisor.ClosureResult(), AccountAuth: launchAccountAuth(r.launch.runtime)}
 	if drained {
 		// map 교체는 진행 중 HTTP handler가 끝난 뒤 수행한다. 실행 DB와 보고서 DB는 별개다.
@@ -947,15 +951,7 @@ func (r *urlGatewayRunner) Close(ctx context.Context) (diagnosis.Closure, error)
 			return result, errPreparation
 		}
 		if result.ResultReady {
-			task, _ := strconv.ParseInt(r.taskID, 10, 64)
-			report, err := r.backend.openURLReport(r.backend.ctx, r.loaded, task)
-			if err != nil {
-				saveErr = errors.Join(saveErr, errPreparation)
-			} else {
-				r.backend.mu.Lock()
-				r.backend.reports[r.taskID] = report
-				r.backend.mu.Unlock()
-			}
+			r.attachClosedReport(ctx)
 		}
 		if r.closeStores() != nil {
 			result.DrainComplete = false
@@ -971,6 +967,37 @@ func (r *urlGatewayRunner) Close(ctx context.Context) (diagnosis.Closure, error)
 		return result, errors.Join(resultErr, saveErr)
 	}
 	return result, runCloseError(resultErr, r.runErr, saveErr)
+}
+
+func (r *urlGatewayRunner) persistOutcome(ctx context.Context, closureErr error, operatorStop bool) (bool, error) {
+	if r.persist != nil {
+		return r.persist(ctx, closureErr, operatorStop)
+	}
+	return r.launch.supervisor.PersistRunOutcomeStoredStop(ctx, closureErr, operatorStop)
+}
+
+// attachClosedReport는 결과를 저장한 회차의 저장 보고서 조회를 미리 연다. 호출자는 runner.mu를 소유한다.
+// 열지 못해도 마감 오류로 돌려주지 않는다(B2). 결과 저장과 자원 종료는 이미 확인됐으므로, 조회 장애가 회차 상태를
+// unknown(closure_unconfirmed)으로 덮지 않게 한다. 보고서 경로는 다음 조회 때 다시 연다(ServeHTTP 저장 보고서 분기, 계속
+// 못 열면 503). 실패는 진단 로그 report_service 단계와 서버 로그에 남긴다.
+func (r *urlGatewayRunner) attachClosedReport(ctx context.Context) {
+	task, err := strconv.ParseInt(r.taskID, 10, 64)
+	var report *savedReportService
+	if err == nil {
+		open := r.backend.openReport
+		if open == nil {
+			open = r.backend.openURLReport
+		}
+		report, err = open(r.backend.ctx, r.loaded, task)
+	}
+	if err != nil || report == nil {
+		log.Printf("[report] 결과 저장 뒤 보고서 조회를 열지 못함: 다음 조회 때 다시 연다")
+		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "cli", Event: "stage_finished", Stage: "report_service", Status: "failed", ReasonCode: "report_service_failed"})
+		return
+	}
+	r.backend.mu.Lock()
+	r.backend.reports[r.taskID] = report
+	r.backend.mu.Unlock()
 }
 
 // runCloseError는 자원을 다 닫은 실행의 마감 오류다. 마감 오류가 Run이 돌려준 실행 실패와 정확히 같은 값이면 실행 결과이지
