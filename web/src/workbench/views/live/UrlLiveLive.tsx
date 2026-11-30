@@ -1828,7 +1828,14 @@ export function UrlReportLive() {
   // 승인 기록 탭: 끝난 점검의 저장 승인 이력(계약 saved-request-approvals). 기록이 없으면 탭을 두지 않는다
   const savedAp = useSavedApprovals(taskId, visible);
   const [tab, setTab] = useState<RTab>("list");
-  const fu = useReportFollowup(taskId ?? "", visible && !!taskId, tab === "followup", openInsp);
+  // 이행점검 표의 위험도 · 원래 판정은 이 보고서의 취약점에서 잇는다(사용자 11/30)
+  const fu = useReportFollowup(
+    taskId ?? "",
+    visible && !!taskId,
+    tab === "followup",
+    openInsp,
+    rem.error ? undefined : rem.data?.entries,
+  );
   const rTabs = R_TABS.filter(
     ([k]) => (k !== "approvals" || showApprovalTab(savedAp)) && (k !== "followup" || fu.showTab),
   );
