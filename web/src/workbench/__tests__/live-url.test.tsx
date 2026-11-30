@@ -35,14 +35,27 @@ vi.mock("../live/candidateVerification", async (original) => {
     },
   };
 });
-vi.mock("@/lib/diagnosis/diagnosis-url", async (original) => ({
-  ...(await original<typeof import("@/lib/diagnosis/diagnosis-url")>()),
-  readURLCatalog: vi.fn(),
-  createURLDraft: vi.fn(),
-  commandURLDiagnosis: vi.fn(),
-  readURLReceipt: vi.fn(),
-  readURLStatus: vi.fn(),
-}));
+vi.mock("@/lib/diagnosis/diagnosis-url", async (original) => {
+  const readURLStatus = vi.fn();
+  // 상태 한 번 읽기(#991 confirmation · server_time)는 가짜 readURLStatus 를 지나고, statusExtra(시험이 정함, 기본 없음)를
+  // 붙인다. 이 함수 자체는 vi.fn 이 아니어서 resetAllMocks 에도 그대로다
+  const statusExtra = vi.fn();
+  return {
+    ...(await original<typeof import("@/lib/diagnosis/diagnosis-url")>()),
+    readURLCatalog: vi.fn(),
+    createURLDraft: vi.fn(),
+    commandURLDiagnosis: vi.fn(),
+    readURLReceipt: vi.fn(),
+    readURLStatus,
+    statusExtra,
+    readURLStatusDetail: async (id: string, owner: string, signal?: AbortSignal) => ({
+      job: await readURLStatus(id, owner, signal),
+      confirmation: undefined,
+      serverTime: undefined,
+      ...statusExtra(),
+    }),
+  };
+});
 vi.mock("@/lib/diagnosis/diagnosis-runs", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/diagnosis-runs")>()),
   readURLRunPage: vi.fn(),

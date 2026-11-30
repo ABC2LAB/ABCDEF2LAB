@@ -796,17 +796,29 @@ export async function readURLReceipt(key: string, owner: string): Promise<URLDia
   );
 }
 export async function readURLStatus(id: string, owner: string, signal?: AbortSignal): Promise<URLDiagnosisJob> {
+  return (await readURLStatusDetail(id, owner, signal)).job;
+}
+
+/** 회차 상태 응답 하나에서 함께 읽는 값: 회차 · 확정 단계 결과(제품 설치만) · 서버 응답 시각(시간 상한이 있을 때만). */
+export type URLStatusDetail = {
+  job: URLDiagnosisJob;
+  confirmation: URLConfirmation | undefined;
+  serverTime: string | undefined;
+};
+
+/** readURLStatus 와 같은 요청 · 검증에 확정 단계 결과와 서버 응답 시각을 같이 돌려준다(남은 시간 · E③ 상태 화면). */
+export async function readURLStatusDetail(id: string, owner: string, signal?: AbortSignal): Promise<URLStatusDetail> {
   if (!ref(id)) return invalid();
-  const { job } = parseURLStatus(
-    await apiFetch<unknown>(
-      `${base}/drafts/${encodeURIComponent(id)}/status`,
-      { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
-      false,
-    ),
-    owner,
+  const raw = await apiFetch<unknown>(
+    `${base}/drafts/${encodeURIComponent(id)}/status`,
+    { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
+    false,
   );
+  const { job, confirmation } = parseURLStatus(raw, owner);
   if (job.id !== id) return invalid();
-  return job;
+  // parseURLJob 이 server_time 을 시간 상한과 함께만 받도록 이미 닫았다
+  const serverTime = job.time_limit === undefined ? undefined : String((raw as Record<string, unknown>).server_time);
+  return { job, confirmation, serverTime };
 }
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
