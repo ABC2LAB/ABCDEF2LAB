@@ -227,7 +227,7 @@ export function e2ReadOf(read: SourceRead<E2Flow>): E2Read {
 
 async function readEnded(task: string, signal: AbortSignal): Promise<EndedStat> {
   const [rem, pv, flow] = await Promise.all([
-    fetchRemediation(task, "internal"),
+    fetchRemediation(task),
     sourceOf(fetchProductVerdicts(task, signal)),
     sourceOf(getE2Flow(task, undefined, signal)),
   ]);

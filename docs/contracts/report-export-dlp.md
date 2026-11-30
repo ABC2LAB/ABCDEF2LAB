@@ -4,7 +4,7 @@
 
 ## 적용 경계
 
-- 제품(첫 진단) 보고서: 종합 보고서 `GET /api/report/diagnostic`(HTML·Word·`format=review-json`), 조치 자료 `GET`·`POST /api/report/diagnostic/remediation`, 프롬프트 복사 `GET /api/report/diagnostic/remediation/prompt`. 공개 범위는 내부 상세 하나다. `audience`는 비우거나 `internal`이다. `audience=shared`는 고정 400("공유용 사본은 없습니다. 보고서는 내부 상세 하나입니다…")이고, 그 밖의 값은 전처럼 400이다. 캡처 이미지 `GET /api/report/diagnostic/image`는 전처럼 `audience=internal`만 받는다. 화면의 내려받기는 내부 상세 HTML·Word 두 버튼이다.
+- 제품(첫 진단) 보고서: 종합 보고서 `GET /api/report/diagnostic`(HTML·Word·`format=review-json`), 조치 자료 `GET`·`POST /api/report/diagnostic/remediation`, 프롬프트 복사 `GET /api/report/diagnostic/remediation/prompt`. 공개 범위는 내부 상세 하나다. `audience`는 비우거나 `internal`이다. `audience=shared`는 고정 400("공유용 사본은 없습니다. 보고서는 내부 상세 하나입니다…")이고, 그 밖의 값은 전처럼 400이다. 캡처 이미지 `GET /api/report/diagnostic/image`는 전처럼 `audience=internal`만 받는다. 화면의 내려받기는 내부 상세 하나라 공개 범위를 이름에 붙이지 않은 'HTML 보고서'·'Word 보고서' 두 버튼이다.
 - 엔진(원본 ARTEX) 모드: 그래프 보고서 `report.Markdown`·`GET /api/report`, 취약점 내보내기 `GET /api/exploration/findings/export`(`md-single`·`md-zip`·`csv`·`json`), `FindingsMarkdown`·`SingleFindingMarkdown`·`FindingsCSV`·`FindingFilename`. 제품 모드는 이 경로를 열지 않는다.
 
 조회 화면의 일반 DTO, 원본 트래픽 열람·내려받기 API, archive/restore, DB 저장, 모델 입력, `llm_records`(⑥-2c)는 이 문서의 범위가 아니다. E② 실행 통제와 권한 검사는 별개다.

@@ -6,7 +6,7 @@
 // 종류의 이분 배치 inline SVG 다. 간선은 "검사한 조합"이고, 실선 화살표는 확정 · 의심 판정(judged)에만 쓴다 — 판정 불가 ·
 // 판정 없음 · 공유 선언 · 소유 선언을 접근 성공처럼 그리지 않는다(절대 규칙 5, O1). 자산 그래프와 잇지 않는다(D06).
 // 오류 · 대기 · 합계 칩 · 다시 읽기는 지도와 같은 틀(ProductMapBody · ProductMapSummary)을 쓴다(§5.3).
-// ※ 운영자 전용: 보고서 내보내기 · 공유용 보고서 · 모델 입력에 넣지 않는다.
+// ※ 운영자 전용: 보고서 내보내기 · 모델 입력에 넣지 않는다(공유용 보고서는 없어짐, DLP 폐기 ⑥-2a).
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useState } from "react";
 

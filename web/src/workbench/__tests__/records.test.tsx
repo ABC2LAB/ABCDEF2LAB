@@ -275,7 +275,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     vi.mocked(api.fetchRemediation).mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
     selectSaved(completed);
     records(true);
-    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
     const detail = screen.getByRole("complementary", { name: "선택한 점검" });
     await waitFor(() => expect(detail).toHaveTextContent("검토 필요"));
     const row = screen.getByRole("button", { name: /job-1/ });
@@ -555,7 +555,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
     vi.mocked(api.fetchRemediation).mockClear();
     selectSaved(completed);
-    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
     fireEvent.click(within(panel()).getByRole("button", { name: "목록에 다시 보이기" }));
     expect(window.localStorage.getItem(`abc2lab-hidden-runs:${catalog.ownerContext}`)).toBe("[]");
     // 기본 목록으로 돌아가면 다시 보인다
