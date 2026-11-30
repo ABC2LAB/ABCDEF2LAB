@@ -141,7 +141,7 @@
     {"call_ref": "call-…", "intent_id": 4, "closed": true, "closed_index": 41,
      "attempts": [
        {"attempt_id": "…", "index": 40, "sequence": 7, "stage": "result", "method": "POST", "rule_ref": "target-path-a",
-        "path_pattern": "/api/orders/{id}", "decision": "allowed", "reason": "unknown",
+        "path_pattern": "/api/orders/789", "decision": "allowed", "reason": "unknown",
         "forward_attempted": true, "request_written": true, "response_received": false, "response_complete": false,
         "status_code": 0, "response_truncated": false, "at": "2026-11-13T01:02:03Z"}
      ]}
@@ -151,7 +151,7 @@
 
 - `index`는 그 시도 행을 만든 마지막 사건 번호다(`intent`만 있으면 그 사건, `result`가 오면 `result` 사건). `closed_index`는 호출 마감 사건 번호다(아직 열려 있으면 칸 없음).
 - `status_code`가 0이면 응답을 받지 못한 것이다(화면 "응답 없음").
-- `path_pattern`은 해당 시도의 승인 규칙 틀과 실제 경로가 맞을 때 그 틀의 이름 조각과 `{username}` 같은 자리 이름만 남긴 표시값이다. 규칙 밖 조각과 실행의 보호값·시험 계정 사용자명에 해당하는 조각은 `{id}`로 가린다. 틀이 없거나 맞지 않으면 슬래시 구조만 남긴다. E② 경계가 시도 ID와 함께 실행 상태 디렉터리의 표시용 파일(`attempt-patterns.jsonl`)에 기록한다. 조회는 새 표시 버전만 그대로 사용하고 이전 버전 기록에는 모든 조각 가림을 적용한다. 기록이 없거나 형식이 맞지 않으면 비운다. 이 값은 승인 범위 판정이나 감사 검증에 쓰지 않는다.
+- `path_pattern`은 그 시도에서 E②가 본 실제 요청 경로 원문(정규화한 요청의 `url.URL.EscapedPath()`, 예: `/api/orders/789`)이다(2026-11-30 사용자 결정: 운영자 화면은 실제 관찰 경로를 `{id}` 등으로 가리지 않는다). 숫자·UUID·이름·인코딩 조각을 그대로 두고 디코드·재정규화하지 않는다. query·fragment·헤더·본문은 싣지 않는다. 거부된 시도도 관찰 경로가 있으면 싣되 보낸 요청으로 표시하지 않는다(`decision`·`forward_attempted`·`request_written` 그대로). 요청 URL을 만들지 못한 시도는 비운다(경로를 지어내지 않는다). 우리 보호 값(제어 비밀·E③ 표식: 회차 모델 입력 보호 목록과 실행 기록 가림 값)이 경로 원문이나 percent 디코드를 반복한 모양에 있으면 원문 전체를 싣지 않고 `/{protected}`를, 2048바이트를 넘으면 `/{too_long}`을 자리 표시로 둔다(EscapedPath는 `{`를 `%7B`로 내므로 실제 경로와 겹치지 않는다). 16회 뒤에도 디코드되면 원문을 싣지 않는다. 시험 계정 사용자명·비밀번호·발급 세션은 보호 값이 아니다(2026-11-26 DLP 폐기). E② 경계가 시도 ID와 함께 실행 상태 디렉터리의 0600 표시용 파일(`attempt-patterns.jsonl`)에 기록한다. 원문 행은 새 표시 버전 `display_version: 3`과 새 칸 `observed_path`(원문) 또는 `path_withheld`(`protected`·`too_long`·`invalid`, 원문을 싣지 않은 사유) 중 하나로 쓴다. 이전 버전(`display_version: 2`의 승인 틀 표시·버전 없는 행)의 `path_pattern`은 원문이 아니므로 v3으로 다시 해석하지 않는다: v2는 검증된 틀 그대로, 그 이전은 슬래시 구조만 남겨 이전 기록의 가린 틀로 보인다. 과거 회차는 다른 기록으로 원문을 추정해 채우지 않는다. 기록이 없거나 형식이 맞지 않거나 같은 시도 ID가 중복되면(두 칸이 함께 있음·모르는 사유·모르는 버전·원문 모양 아님) 비운다. 이 값은 승인 범위 판정이나 감사 검증에 쓰지 않는다. 흐름 응답은 기존 엄격 파서를 위해 칸을 늘리지 않으며, 상세 수준은 아래 요청 목록·상세의 `path_detail_state`가 같은 판독 경계(`attemptPathOf`)로 준다.
 - `stage`: `intent`(보내기 전 판정) · `result`(송신 결과) · `control`(실행 통제 사건) · `call_closed`(호출 마감).
 - `decision`: `allowed` · `denied` · `unsupported`.
 - `reason`: 아래 16개 중 하나. 웹 `e2flow.ts`의 옛 enum(#183 제안 값)은 이것으로 바꾼다.
@@ -183,7 +183,7 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 
 **전체 기록** `GET /api/tasks/{id}/e2-flow/requests?cursor=&limit=` (형식 `abc2lab.e2-flow-requests/v1`)
 
-- 줄: 대상에 요청을 보낸 시도(결과 행이 `request_written`)만, 시도마다 마지막 결과 행 하나, 저널 순서. 모양은 흐름 이벤트 줄과 같다: `at`·`kind`·`method`·`path`(시도별 화면용 경로 틀, 가린 값)·`status`·`call_ref`·`attempt_id`, 그리고 쪽 넘김용 `index`.
+- 줄: 대상에 요청을 보낸 시도(결과 행이 `request_written`)만, 시도마다 마지막 결과 행 하나, 저널 순서. 모양은 흐름 이벤트 줄과 같다: `at`·`kind`·`method`·`path`(시도별 화면용 경로: 실제 요청 경로 원문, 이전 회차는 가린 틀)·`status`·`call_ref`·`attempt_id`, 그리고 쪽 넘김용 `index`.
 - `kind`: `request`(모델 진단 요청) · `auth_prep` · `refresh_session`(프로그램 로그인) · `login_contrast`(프로그램 대조 요청, 모델 로그인 성공 확인용 세션 없는 GET) · `confirmation`(E③ 확정) · `unclassified`(이 판이 모르는 프로그램 호출 종류).
 - `total`: 보낸 시도 전체 수다. e2-flow `target_requests`의 `model + login + confirmation + unclassified`와 같다(시험 `TestE2RequestsPagesMatchFlowTargetRequests`). 탐색 요청은 E② 저널에 없어 여기 없다.
 - `limit` 기본 100·최대 200, `cursor`는 앞 쪽 마지막 줄의 `index`다. 다음 쪽이 있으면 `next_cursor`가 붙는다. 그 밖의 조회 조건·중복·형식이 틀린 값은 400이다.
@@ -191,8 +191,8 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 **요청 상세** `GET /api/tasks/{id}/e2-flow/requests/{call_ref}/{attempt_id}` (형식 `abc2lab.e2-flow-request/v1`, 조회 조건 없음)
 
 - 칸: `kind`·`index`·`at`·`method`·`path_pattern`·`path_detail_state`·`rule_ref`·`decision`·`reason`·`status_code`·`forward_attempted`·`request_written`·`response_received`·`response_complete`·`response_truncated`. 그 시도의 마지막 결과 행(없으면 의도 행)이다. 보내지 않은 시도도 저널에 있으면 열린다.
-- `path_detail_state`는 전체 요청 기록의 각 줄과 요청 상세에서 같은 기준으로 실린다. 표시 패턴이 있으면 `"pattern_only"`다. 패턴이 없거나 길이 상한 표식 `/{too_long}`만 있으면 `"unavailable"`이다. 기존 목록의 `path`와 상세의 `path_pattern`은 그대로 전달한다. 값을 조회 시 계산하며 과거 기록의 원문은 복원하지 않는다. 화면은 상태 필드가 없는 이전 서버 응답도 받는다. 흐름 `GET …/e2-flow`는 기존 엄격 파서를 위해 응답을 유지한다.
-- `request_headers`·`request_body`·`response_headers`·`response_body`: 늘 `{"state":"not_stored"}`다. E② 저널은 헤더·본문·크기·경로 원문을 저장하지 않는다. 저장 기록 가림(시험 계정 비밀번호 정확값·세션 토큰·쿠키)이 걸릴 값 자체가 응답에 없다.
+- `path_detail_state`는 전체 요청 기록의 각 줄과 요청 상세에서 같은 기준으로 실린다. v3 원문 행이면 `"exact"`, 이전 버전 가린 틀이면 `"pattern_only"`, 기록이 없거나 손상·형식 불일치·파일 상한 초과이거나 원문을 싣지 않은 행(`/{protected}`·`/{too_long}`)이면 `"unavailable"`이다. 세 조회(흐름 시도 행·목록·상세)는 같은 시도에 같은 경로를 보인다. 목록의 `path`와 상세의 `path_pattern`은 2048바이트 이하다. 값을 조회 시 계산하며 과거 기록의 원문은 복원하지 않는다. 화면은 상태 필드가 없는 이전 서버 응답도 받는다. 흐름 `GET …/e2-flow`는 기존 엄격 파서를 위해 응답 칸을 유지한다. 화면용 경로는 승인 권한이나 감사 증명의 근거가 아니며, 공식 평가용 경로 가림(`pathmask.Mask`, `E2AttemptPathsFile`, `scripts/eval/path_mask.py`)은 바뀌지 않는다.
+- `request_headers`·`request_body`·`response_headers`·`response_body`: 늘 `{"state":"not_stored"}`다. E② 저널은 헤더·본문·크기·경로 원문을 저장하지 않는다. 경로 원문은 별도 화면용 파일의 검증된 시도 행에서만 읽으며, 이 네 칸에는 값 자체가 없다.
 
 **못 읽는 경우의 이유 코드** (JSON `{"reason": ...}`)
 
@@ -253,7 +253,7 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 ## 순서
 
 1. 화면(이경준): 1절 계정 분류와 2절 접근통제 지도는 지금 연결한다. 4절 enum·문구와 3절 `approval_mode` 키는 서버 API 전에 바꿔 둘 수 있다.
-2. 서버(최민준): 3절 `control-policy`, 4절 `e2-flow` 읽기 API를 낸다. 응답이 이 문서와 다르면 이 문서를 먼저 고친다. 구현(2026-11-13): 제품 task 경로(`urlPreparationRuntime.ServeHTTP`)가 작업 결속을 확인한 뒤 그 작업의 실행 결속 디렉터리(`runs/<job>`)에서 직접 읽는다. 정책은 승인(`authority.json`) 해시와 같고 실행에 쓴 검증기를 통과해야 하고, 흐름은 감사 키 pin을 대조한 뒤 기록 전체를 검증해야 사건을 보인다(`e2proxy.VerifyJournalEvents`). `path_pattern`은 E② 시도 관찰 훅이 제품 실행(평가 문맥 없음)에서 남긴 표시용 패턴을 시도 ID로 붙인다.
+2. 서버(최민준): 3절 `control-policy`, 4절 `e2-flow` 읽기 API를 낸다. 응답이 이 문서와 다르면 이 문서를 먼저 고친다. 구현(2026-11-13): 제품 task 경로(`urlPreparationRuntime.ServeHTTP`)가 작업 결속을 확인한 뒤 그 작업의 실행 결속 디렉터리(`runs/<job>`)에서 직접 읽는다. 정책은 승인(`authority.json`) 해시와 같고 실행에 쓴 검증기를 통과해야 하고, 흐름은 감사 키 pin을 대조한 뒤 기록 전체를 검증해야 사건을 보인다(`e2proxy.VerifyJournalEvents`). `path_pattern`은 E② 시도 관찰 훅이 제품 실행(평가 문맥 없음)에서 남긴 표시용 경로(2026-11-30부터 원문)를 시도 ID로 붙인다.
 3. 수용시험 U01(쓰기 승인 때 어떤 쓰기가 나갈지 미리 보이는지): C21(#525) 뒤 범위 확인 화면이 쓰기 메서드를 보이므로 화면 담당이 돌릴 수 있다.
 
 

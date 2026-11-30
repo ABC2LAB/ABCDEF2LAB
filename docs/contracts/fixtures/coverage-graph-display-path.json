@@ -5,11 +5,13 @@
     {"key":"a:13","kind":"ip","label":"자산 #13","tested":false,"in_scope":true,"asset_id":13,"company_id":1,"ip":"192.0.2.13"},
     {"key":"a:14","kind":"service","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":14,"domain":"api.example.test","url":"https://api.example.test","port":443,"status_code":200},
     {"key":"a:15","kind":"app","label":"자산 #15","tested":false,"in_scope":true,"asset_id":15,"company_id":1},
-    {"key":"a:21","kind":"endpoint","label":"https://api.example.test","tested":true,"in_scope":true,"asset_id":21,"url":"https://api.example.test","display_path":"/{id}/{id}","path_detail_state":"pattern_only"},
-    {"key":"a:22","kind":"endpoint","label":"https://api.example.test","tested":true,"in_scope":true,"asset_id":22,"url":"https://api.example.test","display_path":"/{id}/{id}/{id}","path_detail_state":"pattern_only"},
-    {"key":"a:23","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":23,"url":"https://api.example.test","display_path":"/{id}/{id}/{id}","path_detail_state":"pattern_only"},
+    {"key":"a:21","kind":"endpoint","label":"https://api.example.test","tested":true,"in_scope":true,"asset_id":21,"url":"https://api.example.test","display_path":"/api/products","path_detail_state":"exact"},
+    {"key":"a:22","kind":"endpoint","label":"https://api.example.test","tested":true,"in_scope":true,"asset_id":22,"url":"https://api.example.test","display_path":"/api/users/123","path_detail_state":"exact"},
+    {"key":"a:23","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":23,"url":"https://api.example.test","display_path":"/api/users/456","path_detail_state":"exact"},
     {"key":"a:24","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":24,"url":"https://api.example.test","display_path":"/","path_detail_state":"exact"},
     {"key":"a:25","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":25,"url":"https://api.example.test","path_detail_state":"unavailable"},
+    {"key":"a:26","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":26,"url":"https://api.example.test","display_path":"/orders/789/items","path_detail_state":"exact"},
+    {"key":"a:27","kind":"endpoint","label":"https://api.example.test","tested":false,"in_scope":true,"asset_id":27,"url":"https://api.example.test","display_path":"/files/a%2Fb/%E2%9C%93/","path_detail_state":"exact"},
     {"key":"c:1","kind":"company","label":"회사 #1","tested":false,"in_scope":false,"company_id":1}
   ],
   "edges": [
@@ -22,6 +24,8 @@
     {"src":"a:22","dst":"a:14"},
     {"src":"a:23","dst":"a:14"},
     {"src":"a:24","dst":"a:14"},
-    {"src":"a:25","dst":"a:14"}
+    {"src":"a:25","dst":"a:14"},
+    {"src":"a:26","dst":"a:14"},
+    {"src":"a:27","dst":"a:14"}
   ]
 }

@@ -9,6 +9,7 @@ import {
   type DecisionClass,
   decisionClass,
   type E2Flow,
+  e2PathPlaceholderText,
   getE2Flow,
   mergeE2Flow,
   REASON_LABEL,
@@ -125,7 +126,8 @@ export function UrlE2FlowLive() {
       <div className={s.vb}>
         <div className={s.vm}>
           <p className={s.note}>
-            명령 원문·URL query·헤더·본문은 표시하지 않습니다. 실제 호출 참조·시도 ID·가린 경로·관측값만 보입니다.
+            명령 원문·URL query·헤더·본문은 표시하지 않습니다. 실제 호출 참조·시도 ID·요청 경로·관측값만 보입니다. 이전
+            회차 기록은 값을 가린 경로 틀(&#123;id&#125;)로 보일 수 있습니다.
           </p>
           {!task ? <p className={s.empty}>실제 진단 작업을 선택하세요.</p> : null}
           {task && !flow && !failed && !waiting ? <p className={s.empty}>불러오는 중…</p> : null}
@@ -194,7 +196,7 @@ export function UrlE2FlowLive() {
                           </p>
                           <p>
                             <code>
-                              {a.method} {a.path_pattern || "경로 없음"}
+                              {a.method} {e2PathPlaceholderText(a.path_pattern) ?? a.path_pattern}
                             </code>
                           </p>
                           {a.stage === "intent" ? (

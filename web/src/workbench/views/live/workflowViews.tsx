@@ -8,7 +8,7 @@
 import { Fragment, type ReactElement, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
-import { type E2Flow, REASON_LABEL } from "@/lib/diagnosis/e2flow";
+import { type E2Flow, e2PathPlaceholderText, REASON_LABEL } from "@/lib/diagnosis/e2flow";
 
 import { cx } from "../../lib/cx";
 import {
@@ -1062,7 +1062,9 @@ function E2RequestLog({
                   title={pathDetailText(row.path_detail_state, row.path) ?? undefined}
                 >
                   {row.path && row.path_detail_state !== "unavailable" ? <Pth p={row.path} /> : null}
-                  {!row.path || row.path_detail_state === "unavailable" ? "경로 틀 없음" : null}
+                  {!row.path || row.path_detail_state === "unavailable"
+                    ? (e2PathPlaceholderText(row.path) ?? "경로 없음")
+                    : null}
                 </span>
                 <span className={s.lk}>{requestKindText(row.kind)}</span>
                 <span className={cx(s.lk, s.mono)}>{`#${row.index}`}</span>

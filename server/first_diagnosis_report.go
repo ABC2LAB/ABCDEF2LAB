@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"os"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/modelguard"
 )
 
 // NewFirstDiagnosisReportHandler는 이미 저장된 한 작업만 제공한다.
@@ -22,8 +24,13 @@ func NewFirstDiagnosisReportHandler(ctx context.Context, pool *sql.DB, keyDir, d
 	if err != nil {
 		return nil, ErrControlledReadHostConfiguration
 	}
+	guard := modelguard.NewList()
+	if guard.Add(modelguard.SourceJWTKey, key) != nil || guard.AddOptional(modelguard.SourceAdminPasswordEnv, []byte(os.Getenv(adminPasswordEnv))) != nil {
+		clear(key)
+		return nil, ErrControlledReadHostConfiguration
+	}
 	// 전체 Server 생성자는 기존 실행을 복구할 수 있으므로 보고서와 인증이 쓰는 DB만 제공한다.
-	s := &Server{ctx: ctx, m: &Manager{pg: &db.DB{DB: pool}}, jwtKey: key}
+	s := &Server{ctx: ctx, m: &Manager{pg: &db.DB{DB: pool}}, jwtKey: key, modelGuard: guard}
 	if s.bootstrapFirstDiagnosisAuth() != nil || ctx.Err() != nil {
 		clear(key)
 		return nil, ErrControlledReadHostConfiguration
