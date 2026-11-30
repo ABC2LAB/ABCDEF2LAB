@@ -22,8 +22,8 @@ ACCEPTANCE = EVAL / "selected_candidate_product_acceptance.py"
 
 
 def built(*argv):
-    _, prefix, login_post, max_runs = installer.parse_args(["/unused", *argv])
-    return prefix, installer.build_config(prefix, login_post, max_runs)
+    _, prefix, login_post, max_runs, llm_records = installer.parse_args(["/unused", *argv])
+    return prefix, installer.build_config(prefix, login_post, max_runs, llm_records)
 
 
 class TestScenarioOptions(unittest.TestCase):
@@ -50,6 +50,20 @@ class TestScenarioOptions(unittest.TestCase):
         prefix, config = built()
         self.assertEqual((prefix, config["max_runs"]), ("172.31", installer.DEFAULT_MAX_RUNS))
         self.assertNotIn("workflow", config["target_policy"])
+
+    def test_llm_records_flag(self):
+        # 2026-11-30 사용자: 기록 켠 설치는 정식 옵션으로 만든다. 없으면 칸이 없어 설치 입력이 전과 같다.
+        self.assertNotIn("llm_records", built("10.93", "--scenario", "S02")[1])
+        for argv in (("10.93", "--scenario", "S02", "--llm-records"), ("10.93", "--llm-records", "--scenario", "S07B"),
+                     ("10.93", "allow-login-post", "--llm-records"), ("--llm-records",)):
+            with self.subTest(argv=argv):
+                prefix, config = built(*argv)
+                self.assertEqual(config["llm_records"], {"enabled": True})
+                plain = built(*[a for a in argv if a != "--llm-records"])
+                self.assertEqual(({k: v for k, v in config.items() if k not in ("llm_records", "admin_password")}, prefix),
+                                 ({k: v for k, v in plain[1].items() if k != "admin_password"}, plain[0]))
+        with self.assertRaises(SystemExit):  # 두 번 주면 남은 하나가 위치 인자 자리에 걸려 거부된다
+            installer.parse_args(["/unused", "10.93", "--llm-records", "--llm-records"])
 
     def test_bad_arguments_are_refused(self):
         for argv in (["10.93", "--scenario", "S99"], ["10.93", "--scenario"], ["10.93", "--scenario", "S01", "--scenario", "S02"],
@@ -84,6 +98,12 @@ class TestFiles(unittest.TestCase):
             config = json.loads((root / "install.json").read_text(encoding="utf-8"))
             self.assertEqual((config["max_runs"], config["database_host"]), (1, "10.93.252.10"))
             self.assertEqual(done.stdout, "")  # 자격값을 출력하지 않는다
+            self.assertNotIn("llm_records", config)
+            lit = Path(scratch) / "lit"
+            done = subprocess.run([sys.executable, "-I", "-B", str(EVAL / "create_selected_owned_install.py"), str(lit), "10.93",
+                                   "--scenario", "S02", "--llm-records"], cwd=EVAL.parents[1], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads((lit / "install.json").read_text(encoding="utf-8"))["llm_records"], {"enabled": True})
             # 이미 있는 디렉터리에는 쓰지 않는다
             again = subprocess.run([sys.executable, "-I", "-B", str(EVAL / "create_selected_owned_install.py"), str(root)],
                                    cwd=EVAL.parents[1], capture_output=True, text=True, timeout=60)
