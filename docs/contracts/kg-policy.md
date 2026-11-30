@@ -7,7 +7,8 @@
 개정: 2026-11-02 — §4.2 추가(지도 실데이터 읽기 어댑터 — 2단계 검증·셀 상태 재정의·scope·단계. Open #6 구체화 + verdict-record Open #4 공동 응답, 최민준·이동찬 리뷰 반영)
 개정: 2026-11-03 — §4.1 범위·상태 규칙을 §4.2로 정렬, 회차 메타 일치 검증·정상허용의 동일 자원 조건·레코드 ID 매핑·마스킹 참조 명확화
 개정: 2026-11-10 — 구현 현행화: §4 지도 읽기 1단계 구현(서버 projection #330·클라 매핑 #337) 반영, §6 Open #6 1단계 종결·잔여를 Open #7로 분리, 1단계 `resource_ref` type `address`(#334)
-상태: **§4 지도 읽기 1단계 구현됨** — 서버 projection `GET /api/tasks/{id}/access-map`([access-map-read](./access-map-read.md), #330) + 클라 매핑 `getAccessMap`·`mapApiAccessMap`(#337). 정본 정책 = fixture 레지스트리([kg-fixture-registry](./kg-fixture-registry.md)), 1단계 carrier `address`/`fullName`([kg-registry-stage1-skeleton](./kg-registry-stage1-skeleton.md)). **미구현**: KG 영속 저장소(§6 Open #3·#4), 지도 Phase 2·3 셀 상태·이력(§6 Open #7), 수직 축(§6 Open #2). [e3-oracle](./e3-oracle.md) Open #2·#3 에 대한 응답.
+개정: 2026-11-30 — [KG 조회 계약 v1](./kg-query-v1.md)·[제품 지도](./product-access-map.md)와 정렬: §1 자산 유형(company는 별도 표), §2 관측은 Resource·소유 근거가 아님(kg-query-v1 §1·D06) · 개별 Resource는 평가 fixture에서만, 제품 선언은 자원 종류 축(#1022 리뷰 P2), §4 데이터 소스를 평가 지도·제품 지도 둘로·자산 그래프와 잇지 않음, 지도 화면 재부착 현행화(#771·#871), §6 Open #1 제품 정본(정책 선언)·정책 출처 칸, Open #7 (a)·(d) 현행화
+상태: **§4 지도 읽기 1단계 구현됨** — 평가 지도: 서버 projection `GET /api/tasks/{id}/access-map`([access-map-read](./access-map-read.md), #330) + 클라 매핑 `getAccessMap`·`mapApiAccessMap`(#337), 보고서 '접근통제 지도' 탭에 연결(#771). 제품 지도: `GET /api/tasks/{id}/product-access-map`([product-access-map](./product-access-map.md), #871 · IPC #864, 11/23 VAmPI 수용). 정본 정책 = 평가는 fixture 레지스트리([kg-fixture-registry](./kg-fixture-registry.md)), 제품은 대상 정책 선언 동결본(§6 Open #1). 1단계 carrier `address`/`fullName`([kg-registry-stage1-skeleton](./kg-registry-stage1-skeleton.md)). 자산·관측 출처 조회는 [KG 조회 계약 v1](./kg-query-v1.md)(#751 서버·DB, #728 화면)이며 소유·접근을 판정하지 않는다. **미구현**: KG 영속 저장소(§6 Open #3·#4), 지도 Phase 2·3 셀 상태·이력(§6 Open #7), 수직 축(§6 Open #2). [e3-oracle](./e3-oracle.md) Open #2·#3 에 대한 응답.
 연결: [E③ 오라클](./e3-oracle.md) · [평가 프로토콜](../evaluation/evaluation-protocol.md) · [개선 계획 Phase 3](../development-plan.md)
 
 ## 0. 범위
@@ -21,7 +22,7 @@
 
 ## 1. 베이스에 있는 것 / 없는 것 (코드 조사 결과)
 **있는 것 (ARTEX 자산 그래프 = `db/assets.go`):**
-- `assets` 테이블: `type` ∈ {company, root_domain, subdomain, ip, app, service, endpoint}. 부모-자식은 엣지가 아니라 필드(root_domain/url/port…)에서 **파생**.
+- `assets` 테이블: `type` ∈ {root_domain, subdomain, ip, app, service, endpoint}(`db/schema.sql` CHECK). company는 자산 유형이 아니라 별도 `companies` 표이고 자산은 `company_id`로 가리킨다(2026-11-30 정정, [kg-query-v1](./kg-query-v1.md) §8). 부모-자식은 엣지가 아니라 필드(root_domain/url/port…)에서 **파생**.
 - 자산 **커버리지 그래프** — `CoverageGraphNode`/`CoverageGraphEdge`(child→parent **포함** 관계: endpoint→service→host→company), `AssetStore.BuildCoverageGraph(taskID)`, `GET /api/tasks/{id}/coverage-graph`, 작업별 스코프.
 - 자산 `Auth []AuthItem`(계정/크리덴셜 후보), `Params []ParamItem`(엔드포인트 파라미터 = 객체 id 가 사는 곳), finding asset tree(`db/finding_assets.go`).
 
@@ -34,8 +35,10 @@
 ## 2. KG 데이터 모델 (제안)
 값 의미는 오라클 입력 타입(`e3-oracle` §2)에 1:1 대응시킨다 — 어댑터에서 변환 손실이 없게.
 
-- **Principal** — 계정/역할/세션. 자산 `Auth` 승격 + 역할(권한 레벨) 라벨. `ref` = 안정 식별자(별칭/이름만, **계정 원문·비밀번호·토큰 값 금지** — 절대규칙 2; 값은 null/[REDACTED]).
-- **Resource** — `(endpoint, object-id, owner-principal)` 바인딩. object-id 는 `Params` 의 id류 파라미터에서 관측. 소유자 = 등록 principal.
+- **Principal** — 계정/역할/세션. 등록된 계정에서만 만든다: 평가는 fixture 레지스트리의 등록 주체(`owner_ref` · `evaluated_ref`), 제품은 정책 선언의 계정 역할 라벨 둘(소유 `owner` · 교차 `cross`, 각각 등록 시험 계정 라벨에 결속 — [product-access-map](./product-access-map.md) §2.2 `principals`). 두 정본은 Principal은 같은 단위(개별 계정)지만 Resource는 단위가 다르다(아래). 자산 `Auth`(관측된 계정 후보)는 후보일 뿐 Principal 근거가 아니다. `ref` = 안정 식별자(별칭/이름만, **계정 원문·비밀번호·토큰 값 금지** — 절대규칙 2; 값은 null/[REDACTED]).
+- **Resource** — `(endpoint, object-id, owner-principal)` 개별 바인딩. **평가 fixture 레지스트리의 전체 `resource_ref` 결속에서만** 만들고, 소유자 = 등록 principal.
+  - **제품 정책 선언은 개별 Resource를 주지 않는다.** 선언은 자원 **종류**(`resource_type`, 예: `baskets`)와 공유 여부, 소유 · 교차 계정 라벨만 준다. 제품 지도의 행은 이 종류 축이고, 개별 객체 ID · 엔드포인트 · `resource_ref`를 내보내지 않는다([product-access-map](./product-access-map.md) §0 · §2.2). 그래서 선언만으로 이 절의 `Resource`나 개별 객체의 소유 엣지를 만들지 않으며, 제품 지도의 '소유' 칸(`owner_control`)은 소유 계정 선언 근거이지 개별 객체 소유 입증이 아니다(같은 문서 §6 O1). 개별 객체 결속은 판정 상세의 `resource_ref`(ID digest)에만 있다.
+  - `Params`의 id류 파라미터·URL 발견·객체 ID 추정·HTTP 200·모델 추론은 어느 경로에서도 Resource나 소유 엣지의 근거가 아니며, 자산 PK ↔ `resource_ref` 대응도 추정하지 않는다([kg-query-v1](./kg-query-v1.md) §1·D06, 2026-11-30 정렬).
 - **Ownership edge** — principal —`owns`→ resource.
 - **PolicyRecord**(resource별 기대 접근):
   - `ExpectedAccess` ∈ {allow, deny, **unknown**}
@@ -98,11 +101,12 @@ KG `Canary` → 비교기 `idor.Marker` 매핑(1:1):
 ## 4. 접근통제 지도 (시각화 — 내 UI 담당)
 - **principal × resource 매트릭스** + 셀에 관측 결과(allow/deny/unknown/미검사) 오버레이. **수평**(같은 역할·교차 계정) 먼저, **수직**(역할 레벨차)은 후속.
 - 회색 = 미검사(T1.6 커버리지 세분: 계정×기능×검사항목). "미검사"와 "검사했으나 미관찰"을 색으로 구분 — 미실행을 "취약점 없음"으로 보이지 않게(절대규칙 5).
-- 데이터 소스 = KG API(신규). 배치는 기존 자산 커버리지 그래프(포함 트리) 위에 **접근 레이어**를 덧대는 방향 검토 — `function/assets` · `function/findings` 페이지와 연계.
+- 데이터 소스는 둘이다(2026-11-30 현행화). **평가 지도** = `access-map`(fixture 레지스트리 결속 + 평가 판정, [access-map-read](./access-map-read.md)). **제품 지도** = `product-access-map`(제품 판정 + 회차 정책 선언 동결본을 읽을 때 투영, 새 표 없음, 행 = 자원 **종류** × 열 = 소유 · 교차 계정, [product-access-map](./product-access-map.md)). 평가 지도의 열은 개별 자원(`resource_ref`)이라 두 지도의 자원 축 단위가 다르다(§2). 제품 회차에서 평가 지도는 결속이 없어 409다.
+- 자산 그래프(`coverage-graph?view=kg-v1`)와 **잇지 않는다.** 처음엔 자산 포함 트리 위에 접근 레이어를 덧대려 했으나, 자원 종류 ↔ 자산(엔드포인트) 대응 근거가 서버에 없어 접었다([kg-query-v1](./kg-query-v1.md) D06 · [product-access-map](./product-access-map.md) §5.1). 두 그래프는 따로 그리고, 소유 · 접근 관계 그래프는 제품 지도 응답을 다르게 그린 것이다(product-access-map §5).
 - ⚠️ **GT 상관 언급 주의(절대규칙 7 가드)** — 지도 resource 축은 `resource_ref`의 type을 평가 GT 상관과 **공유**한다(§6 Open #1·E² type 명명). 이 문서·UI·그 외 평가 밖 코드에서 평가 GT 상관을 적을 땐 **설명 + 디렉토리(`scripts/eval/`)로만** 쓰고 그 데이터 파일명·모듈 import 리터럴을 쓰지 않는다 — eval 가드(`test_gt_not_referenced_outside_eval`)가 평가 밖의 그 리터럴을 전부 막는다(PR #26에서 걸렸던 지점).
 
 ### 4.1 판정 레코드 → 지도 읽기 필드 (verdict-record Open #4 응답)
-판정 레코드([verdict-record §2](./verdict-record.md))를 접근통제 지도에 투영하는 계약이다. 서버 읽기 projection([access-map-read](./access-map-read.md), #330)과 클라이언트의 `getAccessMap`·`mapApiAccessMap`(#337)은 구현돼 있다. Workbench 통합에서 제거한 것은 지도 화면이며, 어댑터·매핑·리졸버는 `web/src/lib/diagnosis/kg.ts`에 보존했다. 현재 Workbench의 자산 화면은 서버가 승인한 진단 범위만 표시한다. 지도 패널 재부착은 이경준 담당 후속이며 현재의 실제 지도 표시 완료로 간주하지 않는다. 아래 필드 전체가 현재 UI 타입에 구현됐거나 레코드와 1:1로 대응한다는 뜻은 아니다. 레코드는 "셀 색"을 직접 담지 않고, 서버가 검증한 레코드·커버리지·KG 메타데이터를 어댑터가 조합한다. 응답 본문·canary **값**·자격 원문은 지도에 전달하지 않는다([verdict-record §3 마스킹](./verdict-record.md), 절대규칙 2·8).
+판정 레코드([verdict-record §2](./verdict-record.md))를 접근통제 지도에 투영하는 계약이다. 서버 읽기 projection([access-map-read](./access-map-read.md), #330)과 클라이언트의 `getAccessMap`·`mapApiAccessMap`(#337)은 구현돼 있다. Workbench 통합 때 뺀 지도 화면은 다시 붙었다: 평가 저장 지도는 보고서 '접근통제 지도' 탭과 지도 화면이 같은 패널(`AccessMapPanel`)을 쓰고(#771), 제품 회차는 제품 지도 격자 · 그래프로 보인다(#871, [product-access-map](./product-access-map.md) §3·§5). 어댑터·매핑·리졸버는 `web/src/lib/diagnosis/kg.ts`에 있다. 아래 필드 전체가 현재 UI 타입에 구현됐거나 레코드와 1:1로 대응한다는 뜻은 아니다. 레코드는 "셀 색"을 직접 담지 않고, 서버가 검증한 레코드·커버리지·KG 메타데이터를 어댑터가 조합한다. 응답 본문·canary **값**·자격 원문은 지도에 전달하지 않는다([verdict-record §3 마스킹](./verdict-record.md), 절대규칙 2·8).
 
 **(a) 축·헤더 — 향후 projection이 읽을 근거(조회 범위 규칙은 §4.2 (4)로 대체):**
 | 지도 요소 | 근거 | 현재 타입과의 경계 |
@@ -130,7 +134,7 @@ KG `Canary` → 비교기 `idor.Marker` 매핑(1:1):
 - 커버리지 부재는 시도 없음이 아니다. 레코드와 커버리지가 상충해도 `untested`나 정상색으로 내리지 않는다. "검사했으나 판정/근거 불명"과 "명시적으로 미검사"를 분리한다([판정 레코드 §4](./verdict-record.md#4-평가-읽기-계약-eval-count_basis--레코드)).
 - 셀 note = `reason_codes`(정책→신원→데이터 순) + canary 노출 시 `canary_fields`(응답 **필드명만**, 값 아님 — [verdict-record §3](./verdict-record.md)). 레코드의 enum 간 모순·미등록 값도 `unknown`으로 표시하고 사유를 남긴다.
 - 정책 유효창은 `policy_valid_from ≤ observed_at < policy_valid_until`로 평가한다. **관찰시각 기준** 만료·`hint_matches_canonical=false`로 UNDECIDABLE 된 셀은 `unknown`과 사유로 표시한다. 현재 시각에 만료됐다는 이유만으로 과거의 유효한 관찰을 덮지 않는다. reset 세대 교체는 새 실행/지도 범위에 이전 세대의 정책·표식·판정을 재사용하지 않는 별도 경계다.
-- v0.1 실제 연결은 horizontal 레코드만 판정 축으로 읽는다. vertical과 현재 목업 색/라벨은 후속 미리보기다. 실데이터 연결 상태(11/10): 서버 projection(#330)과 클라 매핑(#337, 확정/의심 별도 색·배지, 미등록 state·`projection_error`→`unknown`, 관측없음≠판단불가)까지 구현됐다. 지도 화면은 UI 재배치(Workbench 통합) 뒤 같은 매핑을 재사용해 다시 붙인다(§6 Open #7). 실제 진단 scope에서의 점등 확인은 아직 없다.
+- v0.1 실제 연결은 horizontal 레코드만 판정 축으로 읽는다. vertical과 현재 목업 색/라벨은 후속 미리보기다. 실데이터 연결 상태(11/10): 서버 projection(#330)과 클라 매핑(#337, 확정/의심 별도 색·배지, 미등록 state·`projection_error`→`unknown`, 관측없음≠판단불가)까지 구현됐다. 지도 화면은 같은 매핑으로 다시 붙었다(#771). 실제 점등은 제품 지도에서 11/23 VAmPI 회차로 확인했고(4칸: `owner_control` 2 · `confirmed` 1 · `na` 1, 판정 목록과 어긋남 0 — [product-access-map](./product-access-map.md) §4), 평가 지도의 실제 진단 점등 확인은 아직 없다.
 
 > 교차참조: 이 §4.1은 verdict-record "시각화 읽기 필드 = 이경준" 경계(verdict-record §0·Open #4)의 응답 제안이다. verdict-record.md 쪽 역링크는 그 문서 소유자(최민준)에게 리뷰로 제안한다 — 직접 편집하지 않음.
 
@@ -183,6 +187,7 @@ KG `Canary` → 비교기 `idor.Marker` 매핑(1:1):
    - `policy_version` = 정본 reader가 resolve 시점에 준 **snapshot 버전 문자열**(§3 이미 명시). 레코드의 `policy_valid_from/until`도 같은 reader가 싣고, 오라클이 `observed_at` 기준으로 유효성 판정(만료·`hint_matches_canonical=false` → UNDECIDABLE → 지도 `unknown`, §4.1).
    - **현재 구현과 구분**: `oracle.PolicyAssertion`·`idor.PolicyResolver.ResolvePolicy`는 정책 버전/reset 메타데이터를 반환하지 않는다. 위 snapshot 전달은 서버 관리 실행 묶음/어댑터의 보강 계약([seam §6.1](./idor-verifier-seam.md#61-현재-호출과-새-실행-책임))이며 정본 저장·발급 API는 아직 미정이다.
    - **이동찬 질문**: (a) 정본 reader = fixture 레지스트리인가 server config인가 — `policy_version` 문자열 **포맷·발급 주체**(지도 헤더·감사에 그대로 표기). (b) reset 세대 교체 시 정책 유효창 **무효화 지점**(세대 섞임 → 어댑터가 Evaluate 전 UNDECIDABLE, verdict-record §2d).
+   - **(c) 제품 경로(2026-11-30 정렬)**: 제품 회차의 정본은 fixture가 아니라 대상 정책 선언(`target_policy` 선언 API #705, 화면 #701)의 회차 동결본이다. 정책 출처는 평가 `kg_snapshot` · 제품 `product_declaration` 둘로 갈리므로, 출처를 kg-fixture로 고정하지 않고 응답의 정책 출처 칸(`kind` · `ref`)으로 구분한다([kg-query-v1](./kg-query-v1.md) §11-2). `policy_version` 포맷((a))은 평가 경로의 것이다.
    - **(a) 1단계 응답(#193 채택)**: 정본 reader = fixture 레지스트리([kg-fixture-registry](./kg-fixture-registry.md)). `policy_version` = `kg-fixture/v1:<snapshot_id>:<digest 64hex>` — resolver가 레지스트리 내용 digest로 **결정적 발급**(같은 내용=같은 값), ≤128바이트, 구분자 `:`만(§3). **지도 헤더 표기(이경준 확인)**: 이 문자열을 변형·절단 없이 그대로 표시하고 감사 표기와 1:1(§4.1 헤더 행). 포맷/길이 제약 추가 시 알려주면 반영. (b)는 kg-fixture-registry §4가 1단계 답(무효 snapshot → `ok=false` → UNDECIDABLE → 지도 `unknown`).
 2. **principal 역할 레벨(수직)의 소스** — 후속 수직 오라클 전에 선설계(권한 레벨 어디서 얻나).
 3. **canary 등록 저장 위치** — 자산 `Extra` 재사용 vs 신규 테이블. UX·`Trivial` 분류 주체는 KG 로 확정(§3.1), 등록 **계약 제안**(키·멱등·결속·역참조)은 §3.2 에서 정리하며 **저장 위치·물리 형식/API와 구현 연결**은 협의(최민준↔이동찬).
@@ -191,7 +196,7 @@ KG `Canary` → 비교기 `idor.Marker` 매핑(1:1):
 
 6. **지도 실데이터 읽기 어댑터** — **1단계 종결(11/9).** [access-map-read](./access-map-read.md)(#330)와 클라 매핑(#337)으로 범위 결속(task ID 입력·서버 내부 결속)·셀 키 `(principal, owner_ref, resource_ref, axis)`·복수 레코드 `selection_ambiguous`·세대 교체 무효화·applicability(`true`/`null`, `false`는 Phase 2)·관측없음(`observation_unavailable`)≠판단불가(`undecidable`) 분리가 정해졌다. 최민준 "상태 우선순위" 이견도 복수 레코드=unknown·우선 선택 없음으로 정렬됐다. 남은 범위는 Open #7. (이경준↔최민준↔이동찬)
 7. **지도 잔여 — Phase 2·3·이력·UI** (이경준↔최민준↔이동찬):
-   - (a) Phase 2 `untested`·`na`: 검사 계획(레지스트리 `policies[]`의 평가 주체)과 시도 기록을 대조한 명시적 미시도, 명시적 적용불가(`applicable=false`) 근거. **이경준 계약 제안 예정.**
+   - (a) Phase 2 `untested`·`na`: 검사 계획(레지스트리 `policies[]`의 평가 주체)과 시도 기록을 대조한 명시적 미시도, 명시적 적용불가(`applicable=false`) 근거. 제안 = [access-map-phase2-proposal](./access-map-phase2-proposal.md)(11/10, 미확정). 제품 지도의 `na`(`declared_shared`)는 선언 근거로 이미 산출한다([product-access-map](./product-access-map.md) §6 O3).
    - (b) Phase 3 `deny-ok`: 애플리케이션 정상 차단 관찰의 필드·서버 검증·실행 연결.
    - (c) 재검증 `evidence_revision` 선택·이력 조회.
-   - (d) 지도 화면 재부착: UI 재배치 뒤 `getAccessMap`·`mapApiAccessMap`·리졸버를 재사용하고, 실제 진단 scope에서 점등을 확인한다.
+   - (d) 지도 화면 재부착: **끝남**(#771 평가 저장 지도, #871 제품 지도). 남은 것은 평가 지도의 실제 진단 scope 점등 확인이다.
