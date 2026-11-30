@@ -33,7 +33,7 @@ import {
 import type { RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel, type SeverityLevel } from "@/lib/diagnosis/severity";
 
-import { SEVL, type SevKey } from "../../data/findings";
+import type { SevKey } from "../../data/findings";
 import { cx } from "../../lib/cx";
 import { downloadDiagnostic, fetchCoverage, fetchRemediation, type Remediation } from "../../live/api";
 import { renderedCopyText } from "../../live/copyMask";
@@ -60,7 +60,7 @@ import {
   sevKey,
 } from "../../live/map";
 import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
-import { runDurationMissingWhy, runDurationSec, runStartMissingWhy, runStartText } from "../../live/runTiming";
+import { runDurationMissingWhy, runDurationSec, runStartMissingWhy } from "../../live/runTiming";
 import type { SavedApproval } from "../../live/savedApprovals";
 import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { factText, URL_ENDED_STATES, type UrlState, urlOutcomeText, urlStateText } from "../../live/urlMap";
@@ -89,7 +89,7 @@ import {
   showApprovalTab,
   useSavedApprovals,
 } from "./savedApprovals";
-import { useE2FlowFor } from "./sentRequests";
+import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { TaskActivity } from "./TaskActivity";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
@@ -103,7 +103,7 @@ import {
   useUrlHost,
 } from "./urlParts";
 import { VerdictDetailCard } from "./VerdictDetailCard";
-import { CrawlMeters, crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
+import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
 const FINISHED = { href: "#finished", label: "끝난 점검" };
@@ -1807,6 +1807,17 @@ const R_TABS = [
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
 
+/** 회차 요약 칸 하나: 이름 · 값 · (있을 때만) 보조 글 */
+function RunStat({ k, v, note }: { k: string; v: ReactNode; note?: string | null }) {
+  return (
+    <div className={s.rstat}>
+      <span className={s["rstat-k"]}>{k}</span>
+      <b className={s["rstat-v"]}>{v}</b>
+      {note ? <span className={s["rstat-note"]}>{note}</span> : null}
+    </div>
+  );
+}
+
 /** live 보고서 (URL 진단): 결과 저장이 확인된 실제 task 만. */
 export function UrlReportLive() {
   const { route, goTo, openInsp, closeInsp, narrow } = useShell();
@@ -1916,19 +1927,6 @@ export function UrlReportLive() {
   const sorted = sortEntries(entries);
   const counts = rem.data && !rem.error ? summarizeDiagnosticEntries(entries) : null;
   const findings = sorted.filter((e) => diagnosticOutcome(e) !== "negative");
-  // 발견 칸 보조 글 (사용자 11/18 '간단하게'): 0건 등급은 빼고 확정 · 예상(검토 필요의 예상 심각도) · 위험도 미평가로 묶는다.
-  // '확정 심각 0 · 확정 높음 0 · …'처럼 등급마다 다 적으면 어지러웠다. 확정과 예상은 섞지 않는다(절대규칙 5)
-  const sevLine = (o: DiagnosticOutcome) =>
-    SEV_KEYS.map(
-      (k) =>
-        [k, findings.filter((e) => diagnosticOutcome(e) === o && sevKey(entrySeverity(e) ?? "") === k).length] as const,
-    )
-      .filter(([, n]) => n > 0)
-      .map(([k, n]) => `${SEVL[k]} ${n}`)
-      .join(", ");
-  const confirmedSev = sevLine("confirmed");
-  const estimatedSev = sevLine("review");
-  const noSev = findings.filter((e) => !sevKey(entrySeverity(e) ?? "")).length;
   // 고른 위험도에 해당하는 줄이 (다시 읽은 뒤) 없어졌으면 전체로 본다 — 빈 목록이 '발견 없음'으로 읽히지 않게
   const sevCount = (k: SevFilter) => (k === "all" ? sorted.length : sorted.filter((e) => sevOf(e) === k).length);
   const sevNow: SevFilter = sevCount(sevF) ? sevF : "all";
@@ -2049,27 +2047,21 @@ export function UrlReportLive() {
   // 자산 커버리지는 아래 요약 칸에 있어 머리에서 빼고 그 자리에 모델 사용량을 둔다(사용자 11/17).
   // 모델 사용량은 이 진단의 전송 통제 예산 기록(job.model_usage), 기록이 없으면 "—"
   const usage = job?.model_usage;
-  const startText = runStartText(job);
+  // 회차 요약 줄의 시작 · 종료(월/일 시:분, 마우스를 올리면 초까지)
+  const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
+  const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 두 줄(사용자 11/25): 위 시작 · 소요, 아래 모델 · 토큰
+  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다
   const meta = (
-    <>
-      <span className={s["vh-meta-ln"]}>
-        <span>시작 {startText ? <b>{startText}</b> : <NotYet why={runStartMissingWhy(job)} />}</span>
+    <span className={s["vh-meta-ln"]}>
+      {profile ? (
         <span>
-          소요 {durationSec !== null ? <b>{fmtDur(durationSec)}</b> : <NotYet why={runDurationMissingWhy(job)} />}
+          모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
         </span>
-      </span>
-      <span className={s["vh-meta-ln"]}>
-        {profile ? (
-          <span>
-            모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
-          </span>
-        ) : null}
-        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
-        <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
-      </span>
-    </>
+      ) : null}
+      {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+      <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
+    </span>
   );
 
   return (
@@ -2106,54 +2098,34 @@ export function UrlReportLive() {
         <div className={s.vb}>
           <div className={s.vm}>
             {counts ? (
-              // 요약 칸 (시안 짜임: 발견 · 판정 확정 · 검토 필요/판단 불가 · 자산 커버리지)
-              <section className={s.strip} aria-label="판정 집계">
-                <div className={s.cell}>
-                  <div className={s.k}>취약점</div>
-                  <div className={s.v}>{findings.length}</div>
-                  <div className={s.sub}>
-                    {[
-                      confirmedSev && `확정 ${confirmedSev}`,
-                      estimatedSev && `검토 필요 ${estimatedSev}`,
-                      noSev ? `위험도 미평가 ${noSev}` : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
-                </div>
-                <div className={s.cell}>
-                  <div className={s.k}>판정 확정</div>
-                  <div className={s.v}>{counts.confirmed + productConfirmed}</div>
-                  <div className={s.sub}>
-                    {productConfirmationNotice ??
-                      (productConfirmed ? `증거 충분 · 확정 단계 확정 ${productConfirmed}` : "증거 충분")}
-                  </div>
-                </div>
-                <div className={s.cell}>
-                  <div className={s.k}>{`${diagnosticOutcomeLabels.review} / 판단 불가`}</div>
-                  <div className={s.v}>
-                    {counts.review}
-                    <small>{`/ ${counts.not_executed + counts.unknown}`}</small>
-                  </div>
-                  <div className={s.sub}>추가 확인 권장</div>
-                </div>
-                <div className={s.cell}>
-                  <div className={s.k}>자산 커버리지</div>
-                  <div className={s.v}>
-                    {covPct !== null ? (
-                      <>
-                        {covPct}
-                        <small>%</small>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </div>
-                  <div className={s.sub}>{covSub}</div>
-                </div>
+              // 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자를 나란히. 보조 글은 경고(제품 판정 읽는 중 ·
+              // 못 읽음, 커버리지 없음 까닭)이거나 확정 단계 확정 수일 때만 둔다
+              <section className={s.rstats} aria-label="회차 요약">
+                <RunStat k="시작" v={startShort ?? <NotYet why={runStartMissingWhy(job)} />} />
+                <RunStat k="종료" v={endShort ?? "—"} />
+                <RunStat
+                  k="소요"
+                  v={durationSec !== null ? fmtDur(durationSec) : <NotYet why={runDurationMissingWhy(job)} />}
+                />
+                <RunStat
+                  k="판정 확정"
+                  v={counts.confirmed + productConfirmed}
+                  note={productConfirmationNotice ?? (productConfirmed ? `확정 단계 확정 ${productConfirmed}` : null)}
+                />
+                <RunStat k={diagnosticOutcomeLabels.review} v={counts.review} />
+                <RunStat k="판단 불가" v={counts.not_executed + counts.unknown} />
+                <RunStat k="발견한 API" v={flow ? flow.counts.found : "—"} />
+                <RunStat
+                  k="보낸 요청"
+                  v={flow ? <SentRequestsValue flow={crawlE2.data} failed={!!crawlE2.error && !crawlE2.data} /> : "—"}
+                />
+                <RunStat
+                  k="자산 커버리지"
+                  v={covPct !== null ? `${covPct}%` : "—"}
+                  note={covPct === null ? covSub : null}
+                />
               </section>
             ) : null}
-            {flow ? <CrawlMeters flow={flow} e2={crawlE2.data} e2Failed={!!crawlE2.error && !crawlE2.data} /> : null}
             <section className={s.sec}>
               <div className={s["seg-tabs"]} role="tablist" aria-label="보고서 내용" id="rTabs">
                 {rTabs.map(([k, label], i) => (
