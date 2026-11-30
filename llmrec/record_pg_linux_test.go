@@ -16,6 +16,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/google/uuid"
@@ -34,7 +35,9 @@ var errRecordRefused = errors.New("refused before send: " + recordProtected)
 type recordProvider struct {
 	refuse, failMid bool
 	// empty는 오류 없이 응답 사건 0개로 끝나는 스트림이다.
-	empty      bool
+	empty bool
+	// httpStatus는 거절 전에 OpenRouter transport처럼 상태 칸에 남길 HTTP 상태다(0이면 남기지 않음).
+	httpStatus int
 	calls      int
 	sawCapture bool
 	role       string
@@ -57,6 +60,9 @@ func (p *recordProvider) answer() llm.Message {
 func (p *recordProvider) Complete(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	p.observe(ctx)
 	if p.refuse {
+		if p.httpStatus != 0 {
+			llmpolicy.ObserveOpenRouterHTTPStatus(ctx, p.httpStatus)
+		}
 		return llm.Message{}, "", llm.Usage{}, errRecordRefused
 	}
 	return p.answer(), "tool_use", llm.Usage{InputTokens: 11, OutputTokens: 5}, nil
@@ -340,6 +346,33 @@ func TestRecorderEmptyStreamIsUnansweredError(t *testing.T) {
 		count, rec, leaked := storedRecords(t, pg, profile, recordPrompt)
 		if provider.calls != 1 || count != 1 || leaked != 0 || rec.Status != "error" || rec.Error != "no_response" || rec.RequestBody != "" || rec.ResponseBody != "" {
 			t.Fatalf("recordsOnly=%v: empty stream row = %+v leaked=%d", recordsOnly, rec, leaked)
+		}
+	}
+}
+
+// 제품 OpenRouter 설치의 기록 전용 감싸기는 Capture가 없고 제공자 감싸기가 HTTP 오류를 오류 하나로 바꾼다. transport가
+// 상태 칸에 남긴 숫자로 401·429·5xx를 가르고, 오류 글·본문은 싣지 않는다(동찬 리뷰 P2).
+func TestRecordsOnlyRecorderClassifiesOpenRouterHTTPStatus(t *testing.T) {
+	pg := recordPG(t)
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{401, "http_unauthorized"}, {429, "http_rate_limited"}, {502, "http_server_error"}, {400, "http_client_error"}, {0, "model_error"},
+	} {
+		profile := recordProfile(t, pg)
+		provider := &recordProvider{refuse: true, httpStatus: tc.status}
+		recorder := WrapRecordsOnly(provider, pg, "fixture-model", profile)
+		ctx := transcript.WithSessionID(t.Context(), "exp908-worker-"+uuid.NewString())
+		if err := runRecorder(t, recorder, ctx, false, recordRequest(" "+recordProtected)); !errors.Is(err, errRecordRefused) {
+			t.Fatalf("status=%d: provider error changed: %v", tc.status, err)
+		}
+		count, rec, leaked := storedRecords(t, pg, profile, recordProtected)
+		if provider.sawCapture || count != 1 || leaked != 0 || rec.Status != "error" || rec.Error != tc.want || rec.RequestBody != "" || rec.ResponseBody != "" {
+			t.Fatalf("status=%d: row = %+v leaked=%d capture=%v", tc.status, rec, leaked, provider.sawCapture)
+		}
+		if usageRows(t, pg, profile) != 0 {
+			t.Fatalf("status=%d: records-only wrote a metering row", tc.status)
 		}
 	}
 }

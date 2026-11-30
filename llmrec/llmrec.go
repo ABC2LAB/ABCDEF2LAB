@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -147,12 +148,14 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 
 	// Capture stays metadata-only: persistence reads only attempt status and
 	// presence, never wire bodies.
-	var capt *Capture
+	capt, httpStatus := (*Capture)(nil), (*llmpolicy.OpenRouterStatus)(nil)
 	if !r.recordsOnly {
 		ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
 		if recordBodies || diagnosticlog.From(ctx) != nil {
 			ctx, capt = NewMetadataCapture(ctx)
 		}
+	} else if recordBodies {
+		ctx, httpStatus = withRecordedHTTPStatus(ctx)
 	}
 
 	return func(yield func(llm.StreamEvent, error) bool) {
@@ -191,7 +194,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 			// Heavy trace row — only when body recording is on.
 			if recordBodies {
 				call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
-					errorCode: recordErrorCode(ctx, err, answered, capt)}
+					errorCode: recordErrorCode(ctx, err, answered, lastHTTPStatus(capt, httpStatus))}
 				if answered {
 					msg := acc.Message()
 					call.request, call.response = &req, &msg
@@ -255,12 +258,14 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		taskID = parsedID
 	}
 
-	var capt *Capture
+	capt, httpStatus := (*Capture)(nil), (*llmpolicy.OpenRouterStatus)(nil)
 	if !r.recordsOnly {
 		ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
 		if recordBodies || diagnosticlog.From(ctx) != nil {
 			ctx, capt = NewMetadataCapture(ctx)
 		}
+	} else if recordBodies {
+		ctx, httpStatus = withRecordedHTTPStatus(ctx)
 	}
 
 	diagnosticFinish := func(llm.Usage, error, bool, string) {}
@@ -280,7 +285,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		// 원자 호출은 오류 없이 돌아온 것만 응답을 받은 것으로 본다(오류와 같이 온 부분 응답은 본문으로 남기지 않는다).
 		answered := err == nil
 		call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
-			errorCode: recordErrorCode(ctx, err, answered, capt)}
+			errorCode: recordErrorCode(ctx, err, answered, lastHTTPStatus(capt, httpStatus))}
 		if answered {
 			call.request, call.response = &req, &msg
 		}

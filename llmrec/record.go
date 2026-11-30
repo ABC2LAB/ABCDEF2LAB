@@ -10,6 +10,7 @@ import (
 	"net"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -242,8 +243,8 @@ func recordableBlocks(blocks []llm.ContentBlock) []llm.ContentBlock {
 }
 
 // recordErrorCode는 error 칸의 고정 사유다. 오류 글은 싣지 않는다(제공자 응답·보호 값이 섞일 수 있다). 진단 기록
-// (diagnostic.go)과 같은 갈래로 나눈다.
-func recordErrorCode(ctx context.Context, err error, answered bool, capture *Capture) string {
+// (diagnostic.go)과 같은 갈래로 나눈다. httpStatus는 이 호출이 받은 마지막 HTTP 상태 숫자다(lastHTTPStatus, 없으면 0).
+func recordErrorCode(ctx context.Context, err error, answered bool, httpStatus int) string {
 	switch {
 	case err == nil && answered:
 		return ""
@@ -258,17 +259,31 @@ func recordErrorCode(ctx context.Context, err error, answered bool, capture *Cap
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		return "timeout"
 	}
-	if attempts := capture.Metadata(); len(attempts) > 0 {
-		switch status := attempts[len(attempts)-1].Status; {
-		case status == 401:
-			return "http_unauthorized"
-		case status == 429:
-			return "http_rate_limited"
-		case status >= 500 && status <= 599:
-			return "http_server_error"
-		case status >= 400 && status <= 499:
-			return "http_client_error"
-		}
+	switch {
+	case httpStatus == 401:
+		return "http_unauthorized"
+	case httpStatus == 429:
+		return "http_rate_limited"
+	case httpStatus >= 500 && httpStatus <= 599:
+		return "http_server_error"
+	case httpStatus >= 400 && httpStatus <= 499:
+		return "http_client_error"
 	}
 	return "model_error"
+}
+
+// lastHTTPStatus는 이 호출이 받은 마지막 HTTP 상태다. 기록기가 감싼 로컬 모델은 Capture의 시도 기록에서, 기록 전용
+// 감싸기(OpenRouter)는 transport가 남긴 상태 칸에서 읽는다. OpenRouter 제공자 감싸기는 HTTP 오류를 오류 하나로 바꾸고
+// Capture도 없으므로 상태 칸이 없으면 401·429·5xx를 가를 수 없다. 둘 다 숫자뿐이다(본문·헤더·오류 글 없음).
+func lastHTTPStatus(capture *Capture, status *llmpolicy.OpenRouterStatus) int {
+	if attempts := capture.Metadata(); len(attempts) > 0 {
+		return attempts[len(attempts)-1].Status
+	}
+	return status.HTTPStatus()
+}
+
+// withRecordedHTTPStatus는 기록 전용 감싸기가 호출 문맥에 상태 칸을 붙인다(기록을 켠 호출만).
+func withRecordedHTTPStatus(ctx context.Context) (context.Context, *llmpolicy.OpenRouterStatus) {
+	status := &llmpolicy.OpenRouterStatus{}
+	return llmpolicy.WithOpenRouterStatus(ctx, status), status
 }

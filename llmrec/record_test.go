@@ -1,14 +1,18 @@
 package llmrec
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -96,13 +100,37 @@ func TestRecordErrorCodeIsFixedVocabulary(t *testing.T) {
 	for _, tc := range []struct {
 		err      error
 		answered bool
+		status   int
 		want     string
 	}{
-		{nil, true, ""}, {nil, false, "no_response"}, {secret, false, "model_error"}, {secret, true, "model_error"},
+		{nil, true, 0, ""}, {nil, false, 0, "no_response"}, {secret, false, 0, "model_error"}, {secret, true, 0, "model_error"},
+		{secret, false, 401, "http_unauthorized"}, {secret, false, 429, "http_rate_limited"}, {secret, false, 503, "http_server_error"},
+		{secret, false, 404, "http_client_error"}, {secret, false, 200, "model_error"},
+		{fmt.Errorf("wrapped: %w", context.DeadlineExceeded), false, 429, "timeout"},
 	} {
-		if got := recordErrorCode(t.Context(), tc.err, tc.answered, nil); got != tc.want {
-			t.Fatalf("err=%v answered=%v code=%q want %q", tc.err, tc.answered, got, tc.want)
+		if got := recordErrorCode(t.Context(), tc.err, tc.answered, tc.status); got != tc.want {
+			t.Fatalf("err=%v answered=%v status=%d code=%q want %q", tc.err, tc.answered, tc.status, got, tc.want)
 		}
+	}
+}
+
+// 기록 전용 감싸기(OpenRouter)는 Capture가 없으므로 transport가 남긴 상태 칸에서 읽는다. Capture가 있으면 그 시도 기록이다.
+func TestLastHTTPStatusReadsCaptureThenOpenRouterSlot(t *testing.T) {
+	ctx, slot := withRecordedHTTPStatus(t.Context())
+	if lastHTTPStatus(nil, slot) != 0 {
+		t.Fatal("status before any response")
+	}
+	llmpolicy.ObserveOpenRouterHTTPStatus(ctx, 429)
+	if got := lastHTTPStatus(nil, slot); got != 429 {
+		t.Fatalf("OpenRouter slot status = %d, want 429", got)
+	}
+	_, capt := NewMetadataCapture(t.Context())
+	_ = capt.TeeResponse(503, io.NopCloser(strings.NewReader("")))
+	if got := lastHTTPStatus(capt, slot); got != 503 {
+		t.Fatalf("capture status = %d, want 503", got)
+	}
+	if lastHTTPStatus(nil, nil) != 0 {
+		t.Fatal("no capture and no slot must be 0")
 	}
 }
 
