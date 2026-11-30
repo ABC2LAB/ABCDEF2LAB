@@ -1474,9 +1474,6 @@ describe("대시보드", () => {
       .parentElement as HTMLElement;
     await waitFor(() => expect(decide).toHaveTextContent(/^결정 대기1승인 1$/));
     expect(screen.queryByRole("region", { name: "결정 대기" })).toBeNull();
-    expect(
-      within(screen.getByRole("region", { name: "진행 중인 점검" })).getByRole("button", { name: /job-1/ }),
-    ).toHaveTextContent("확인 필요");
     // 고르기 전 상세는 승인 대기 요청 (보내기 전에 사람이 정해야 함)
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
     expect(within(detail).getByText("PUT /api/users/2")).toBeInTheDocument();

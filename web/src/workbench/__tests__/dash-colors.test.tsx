@@ -1,0 +1,137 @@
+// 색 통일(사용자 11/30, dataviz 스킬): 위험도 원형 · 막대는 딱지와 같은 색 집안(심각 빨강 · 높음 분홍 · 중간 주황 · 낮음 노랑), 전송 통제 막음은
+// 위험도와 다른 색, 두 대시보드의 판정 색이 같다. 값 자체는 스킬 검증기로 골랐다 — 여기서는 그 약속이 깨지지 않게만 본다
+import "@testing-library/jest-dom/vitest";
+
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+
+import { DonutLegend, sevParts, type Vuln } from "../views/live/DashOverview";
+import { hatchFill, Ring, RingCard } from "../views/live/dashRings";
+import s from "../workbench.module.css";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8");
+/** 선택자 덩어리 안의 --이름: 값 */
+function tokens(selector: string): Record<string, string> {
+  const at = css.indexOf(`${selector} {`);
+  expect(at, selector).toBeGreaterThanOrEqual(0);
+  const body = css.slice(at, css.indexOf("\n}", at));
+  return Object.fromEntries([...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map((m) => [m[1], m[2].trim()]));
+}
+const base = tokens(".root");
+const darkOs = tokens('  .root:not([data-theme="light"])');
+const darkSet = tokens('.root[data-theme="dark"]');
+const SEVS = ["lo", "mid", "hi", "crit"] as const;
+
+afterEach(cleanup);
+
+it("원형 · 막대 심각은 딱지 심각 바탕 그대로(빨강)이고 어두운 화면도 따로 덮어쓰지 않는다 — 높음 · 중간 · 낮음은 서로 다른 값", () => {
+  expect(base["--ring-crit"]).toBe("var(--sev-crit-bg)");
+  for (const t of [darkOs, darkSet]) expect(t["--ring-crit"]).toBeUndefined();
+  for (const t of [base, darkOs]) {
+    const ring = SEVS.filter((k) => k !== "crit").map((k) => t[`--ring-${k}`]);
+    expect(new Set([...ring, t["--sev-crit-bg"]]).size).toBe(SEVS.length);
+  }
+  for (const k of ["--ring-hi", "--ring-mid", "--ring-lo", "--ring-allow", "--ring-block", "--ring-explore"])
+    expect(darkSet[k], k).toBe(darkOs[k]);
+});
+
+it("전송 통제 막음 · 허용 · 탐색 방문은 위험도 색과 겹치지 않고, 통합 대시보드도 같은 허용 색을 쓴다", () => {
+  for (const t of [base, darkOs]) {
+    const sev = [t["--sev-crit-bg"], ...SEVS.filter((k) => k !== "crit").map((k) => t[`--ring-${k}`])];
+    for (const k of ["--ring-block", "--ring-allow", "--ring-explore"]) expect(sev).not.toContain(t[k]);
+  }
+  expect(css).not.toContain("--ov-allow");
+  expect(css).toMatch(/\.ov-ea \{\s*background: var\(--ring-allow\);/);
+});
+
+it("원 조각 hatch 는 같은 색 빗금(패턴)으로 그리고 범례 칸도 빗금이다", () => {
+  render(
+    <RingCard
+      title="판정"
+      ring={
+        <Ring
+          segs={[
+            { key: "c", label: "확정", value: 1, color: "var(--accent)" },
+            { key: "r", label: "검토 필요", value: 2, color: "var(--accent)", hatch: true },
+          ]}
+          total={3}
+          center={3}
+          caption="전체"
+          label="판정 3"
+        />
+      }
+      legend={[
+        { key: "c", label: "확정", value: 1, color: "var(--accent)" },
+        { key: "r", label: "검토 필요", value: 2, color: "var(--accent)", hatch: true },
+      ]}
+    />,
+  );
+  const img = screen.getByRole("img", { name: "판정 3" });
+  const arcs = [...img.querySelectorAll("circle")].filter((c) => c.querySelector("title"));
+  expect(arcs.map((c) => c.getAttribute("stroke"))).toEqual([
+    "var(--accent)",
+    expect.stringMatching(/^url\(#dring-hatch-.+-r\)$/),
+  ]);
+  const id = (arcs[1]?.getAttribute("stroke") ?? "").slice(5, -1);
+  expect(img.querySelector(`pattern[id="${id}"]`)).not.toBeNull();
+  const sw = [...document.querySelectorAll("li i")] as HTMLElement[];
+  expect(sw[0]?.style.background).toBe("var(--accent)");
+  expect(sw[1]?.getAttribute("style")).toContain("repeating-linear-gradient");
+  expect(hatchFill("red")).toContain("color-mix(in srgb, red 22%, var(--bg))");
+});
+
+it("원형 범례는 위험도 딱지(목록과 같은 모양) + 수다 — 두 대시보드 모두(사용자 11/30)", () => {
+  const v = (sev: Vuln["sev"]): Vuln => ({
+    key: sev,
+    title: sev,
+    sev,
+    verdict: "c",
+    entry: null,
+    fix: false,
+    at: "x",
+    where: null,
+  });
+  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("none")])} />);
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "위험도 미평가1"]);
+  expect(rows[0]?.querySelector(`.${s.sev}.${s.crit}`)).not.toBeNull();
+  expect(rows[4]?.querySelector(`.${s.sev}.${s["sev-none"]}`)).not.toBeNull();
+  cleanup();
+  render(
+    <RingCard
+      title="위험도"
+      ring={null}
+      legend={[
+        { key: "hi", label: "높음", value: 2, color: "var(--ring-hi)", tag: <span className={s.sev}>높음</span> },
+      ]}
+    />,
+  );
+  const li = screen.getByRole("listitem");
+  expect(li.querySelector(`.${s.sev}`)).toHaveTextContent("높음");
+  expect(li.querySelector("i")).toBeNull();
+});
+
+it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 들어가는 폭 — 전체 취약점 표(사용자 11/30)", () => {
+  const MIN_SEV_COL = 96;
+  for (const cls of ["ov-vrow"]) {
+    const firsts = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, sel]) => sel.split(",").some((one) => one.trim() === `.${cls}`))
+      .flatMap(([, , body]) => [...body.matchAll(/grid-template-columns:\s*(\d+)px/g)].map((m) => Number(m[1])));
+    expect([cls, firsts.length > 0]).toEqual([cls, true]);
+    for (const w of firsts) expect([cls, w >= MIN_SEV_COL]).toEqual([cls, true]);
+  }
+});
+
+it("위험도 딱지는 보고서 목록 · 전체 취약점 표에서 칸을 채우고 글자 가운데 — 높음 · 위험도 미평가가 같은 자리(사용자 11/30)", () => {
+  // 주석이 선택자 앞에 붙어 있어 지우고 본다
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
+    sel.split(",").some((one) => one.trim() === ".lfind-row > .sev"),
+  );
+  const sels = (block?.[1] ?? "").split(",").map((one) => one.trim());
+  for (const want of [".frow > .sev", ".ov-vrow > .sev"]) expect(sels).toContain(want);
+  expect(block?.[2]).toMatch(/width:\s*100%/);
+  expect(block?.[2]).toMatch(/justify-content:\s*center/);
+});

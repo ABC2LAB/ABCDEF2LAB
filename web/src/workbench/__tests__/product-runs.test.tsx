@@ -11,6 +11,7 @@ import { catalog, owner, ready, running } from "@/lib/diagnosis/diagnosis-url-fi
 
 import { cx } from "../lib/cx";
 import { LiveGate, setLiveAuthState, useLiveAuthBoot } from "../live/auth";
+import { useHiddenRunIDs } from "../live/hiddenRuns";
 import { LiveRailTasks } from "../live/rail";
 import { useSource } from "../live/source";
 import { resetUrl, runUrlAction, UrlFeeds, urlGates, useUrl } from "../live/urlDiagnosis";
@@ -18,6 +19,7 @@ import { urlHost, urlStateText } from "../live/urlMap";
 import { loadUrlRuns, refreshUrlRunsQuietly, useUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext, type View } from "../shell";
 import { DashboardByMode, FinishedByMode, LiveByMode, ReportByMode, RunningByMode } from "../views/live/byMode";
+import { RunRow } from "../views/live/runRows";
 import { Download } from "../views/live/UrlLiveLive";
 import s from "../workbench.module.css";
 
@@ -147,6 +149,25 @@ const fakeFetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   if (url.pathname === "/api/tasks") throw new Error("일반 tasks API로 제품 목록을 대체함");
   return json({ error: "fixture_not_provided" }, 404);
 };
+/**
+ * 시험용 점검 줄: 점검별 대시보드에서 진행 중 · 끝난 점검 목록을 뺀 뒤(사용자 11/30) 이 파일의 줄 시험(고르기 · 상태 확인 ·
+ * 승인 표시 · 사유 문구)은 진행 중 · 끝난 점검 화면과 같은 RunRow 를 여기 그려 고른다. 예전 대시보드 목록처럼 진행 중 다음
+ * 끝난 점검(화면에서 지운 점검은 뺌)
+ */
+function TestRunRows() {
+  const page = useUrlRuns((st) => st.page);
+  const hidden = useHiddenRunIDs(useUrlRuns((st) => st.owner));
+  const runs = page?.runs ?? [];
+  const rows = [...runs.filter(activeURLRun), ...runs.filter((r) => endedURLRun(r) && !hidden.includes(r.id))];
+  return (
+    <div>
+      {rows.map((r) => (
+        <RunRow key={r.id} row={r} />
+      ))}
+    </div>
+  );
+}
+
 function Harness({ initial = "dashboard" }: { initial?: View }) {
   const [view, setView] = useState<View>(initial);
   useLiveAuthBoot();
@@ -184,6 +205,7 @@ function Harness({ initial = "dashboard" }: { initial?: View }) {
           ))}
         </nav>
         {body[view]}
+        {view === "dashboard" ? <TestRunRows /> : null}
       </LiveGate>
     </ShellContext.Provider>
   );

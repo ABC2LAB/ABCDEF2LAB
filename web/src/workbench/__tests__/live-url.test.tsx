@@ -2819,6 +2819,15 @@ describe("레일 (URL 진단)", () => {
   });
 });
 
+/** 점검별 대시보드에서 점검 고르기(볼 점검)로 고른다 — 진행 중 · 끝난 점검 목록은 11/30 에 뺐다 */
+async function pickDashRun(id: string) {
+  const sel = (await screen.findByRole("combobox", { name: "볼 점검" })) as HTMLSelectElement;
+  await waitFor(() => expect([...sel.options].some((o) => o.value === id)).toBe(true));
+  await act(async () => {
+    fireEvent.change(sel, { target: { value: id } });
+  });
+}
+
 describe("대시보드 · 인증 (URL 진단)", () => {
   it("점검 정보 '보낸 요청'은 대상에 나간 요청 총계(e2-flow target_requests), 마우스 올리면 내역(사용자 11/25)", async () => {
     saveHandle();
@@ -2863,25 +2872,13 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     expect(sent).toHaveTextContent(/^56건/);
   });
 
-  it("대시보드: 이어 보는 진단은 진행 중인 점검에 한 줄, 상세에서 알맞은 화면으로 간다", async () => {
+  it("대시보드(점검별): 진행 중 · 끝난 점검 목록은 없고(왼쪽 패널에 있음, 사용자 11/30) 점검 고르기로 고르면 상세에서 알맞은 화면으로 간다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const { goTo } = mount("dashboard");
-    const active = await screen.findByRole("region", { name: "진행 중인 점검" });
-    const row = await within(active).findByRole("button", { name: /job-1/ });
-    expect(within(row).getByText("엔진 실행 중")).toBeInTheDocument();
-    expect(screen.getByText("끝난 점검이 없습니다.")).toBeInTheDocument();
-    // 칸 제목 옆에 전체 건수, 오른쪽에 그 목록 화면으로 가는 '전체 보기' (시안 v55)
-    expect(within(active).getByText("1건")).toBeInTheDocument();
-    expect(within(active).getByRole("link", { name: "전체 보기" })).toHaveAttribute("href", "#running");
-    const done = screen.getByRole("region", { name: "보존된 끝난 점검" });
-    expect(within(done).getByText("0건")).toBeInTheDocument();
-    expect(within(done).getByRole("link", { name: "전체 보기" })).toHaveAttribute("href", "#finished");
-    // 줄 오른쪽은 시안 딱지 '점검 중'
-    expect(within(row).getByText("엔진 실행 중")).toBeInTheDocument();
-    await act(async () => {
-      fireEvent.click(row);
-    });
+    await pickDashRun("job-1");
+    expect(screen.queryByRole("region", { name: "진행 중인 점검" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "보존된 끝난 점검" })).toBeNull();
     expect(screen.getByText("합성 모델")).toBeInTheDocument();
     // 상세 (시안 act-shop): 진행 중 · 주소, 점검 진행, 진행 화면 열기
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
@@ -2896,11 +2893,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...running, started_at: startedAt });
     mount("dashboard");
-    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
-    const activeRow = await within(region).findByRole("button", { name: /job-1/ });
-    await act(async () => {
-      fireEvent.click(activeRow);
-    });
+    await pickDashRun("job-1");
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
     await waitFor(() =>
       expect(within(detail).getByText("시작").nextElementSibling).toHaveTextContent(
@@ -2941,10 +2934,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     cleanup();
     saveHandle();
     mount("dashboard");
-    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
-    await act(async () => {
-      fireEvent.click(await within(region).findByRole("button", { name: /job-1/ }));
-    });
+    await pickDashRun("job-1");
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
     await waitFor(() =>
       expect(within(detail).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
@@ -2960,10 +2950,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
       serverTime: new Date().toISOString(),
     });
     mount("dashboard");
-    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
-    await act(async () => {
-      fireEvent.click(await within(region).findByRole("button", { name: /job-1/ }));
-    });
+    await pickDashRun("job-1");
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
     await waitFor(() =>
       expect(within(detail).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 마침"),
@@ -3010,19 +2997,12 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const rings = screen.getByRole("region", { name: "분포" });
     const ring = (k: string) => within(rings).getByRole("region", { name: k });
     expect(ring("위험도")).toHaveTextContent("—");
-    expect(ring("위험도")).toHaveTextContent("결과가 저장되면 셉니다");
-    expect(ring("판정")).toHaveTextContent("결과가 저장되면 셉니다");
-    expect(ring("탐색")).toHaveTextContent("탐색 흐름이 있는 점검에서 셉니다");
+    // 원 밑 설명 글은 없다(사용자 11/30) — 문제(승인 대기 · 전송 기록 못 읽음 등)가 있을 때만 적는다
+    for (const k of ["위험도", "판정", "탐색"]) expect([k, ring(k).querySelector("p")]).toEqual([k, null]);
+    // 이 시험은 전송 기록 조회가 실패하는 서버라 그 문제 글만 남는다
+    expect(ring("전송 통제").querySelector("p")).toHaveTextContent(/^전송 기록을 읽지 못했습니다$/);
     expect(within(ring("위험도")).getByRole("img")).toHaveAccessibleName("결과 저장 전");
-    // 진행 중 줄 (시안 activeRowHtml): 진행 막대 · % 자리는 두되 서버에 진행률이 없어 빈 막대 · '—%'(0% 로 만들지 않음)
-    const activeRow = within(screen.getByRole("region", { name: "진행 중인 점검" })).getByRole("button", {
-      name: /job-1/,
-    });
-    expect(activeRow).not.toHaveTextContent(/%/);
-    expect(activeRow).not.toHaveTextContent(/\d+%/);
-    await act(async () => {
-      fireEvent.click(activeRow);
-    });
+    await pickDashRun("job-1");
     // 상세 (시안 act-shop): 지금 하는 일은 서버 단계, 시작 · 남은 시간 · 발견은 '연결 전', 결정 대기는 서버 값
     const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
     expect(within(detail).getByText("지금 하는 일")).toBeInTheDocument();
@@ -3160,11 +3140,6 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     expect(within(detail).getByRole("link", { name: /보고서 열기/ })).toHaveAttribute("href", "#report");
     // 발견 상세에 '연결 전' 자리(계정별 응답 비교 · 다음 단계)는 두지 않는다 (사용자 11/17)
     expect(within(detail).queryByText("계정별 응답 비교")).toBeNull();
-    // 최근 끝난 점검 줄 (시안 doneRowHtml): 확정 발견의 위험도 딱지 + 발견 수
-    const done = within(screen.getByRole("region", { name: "보존된 끝난 점검" })).getByRole("button", {
-      name: /job-1/,
-    });
-    expect(done).not.toHaveTextContent(/심각|높음|발견 4/);
     // 칩: 전체 4 · 심각 1 · 높음 1 · 중간 1 · 위험도 미평가 1 (0건인 낮음은 숨김)
     const chips = within(sec).getByRole("group", { name: "위험도로 거르기" });
     expect(within(chips).queryByRole("button", { name: /낮음/ })).toBeNull();
