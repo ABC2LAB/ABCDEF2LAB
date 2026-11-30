@@ -69,6 +69,13 @@ type productInstallInput struct {
 	// 설치 때 한 번). Statement는 productExternalTransferStatement와 글자 그대로 같아야 하고, openrouter_manifest가 있는
 	// 설치만 받는다. 없으면 설치 뒤 관리자가 화면에서 한 번 동의한다(그 전에는 외부 모델 회차가 시작하지 않음).
 	ExternalTransferConsent *productInstallConsent `json:"external_transfer_consent,omitempty"`
+	// LLMRecords는 모델 프롬프트·응답 기록(llm_records)을 켜는 선택 블록이다(DLP 폐기 ⑥-2c). 없거나 enabled가 거짓이면
+	// 꺼짐이고 모델 호출 경로는 지금과 같다. 확인 회차 설치만 켠다(공식 측정·파일럿은 끔).
+	LLMRecords *productLLMRecords `json:"llm_records,omitempty"`
+}
+
+type productLLMRecords struct {
+	Enabled bool `json:"enabled"`
 }
 
 type productInstallConsent struct {
@@ -579,6 +586,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 		if mode == "openrouter" {
 			launch.WebSearch = webSearch
 		}
+		launch.LLMRecords = c.LLMRecords != nil && c.LLMRecords.Enabled
 		budget := productRunBudget(c.TargetPolicy, contextK, output, runSeconds)
 		manifestPath := filepath.Join(config, mode+"-model.json")
 		var manifestSHA string
