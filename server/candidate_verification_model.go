@@ -86,7 +86,8 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 	// 기록을 켠 설치에서만 감싼다. 감싸기는 예산 reserve(보내기 전 검사) 안쪽이라 막힌 호출은 기록기에 오지 않는다. 사용량은
 	// 이 요청 예산이 후보 표에 저장하므로 사용량 행(llm_usage)은 쓰지 않는다.
 	if options.LLMRecords {
-		provider = llmrec.WrapOutOfRunRecords(provider, &db.DB{DB: pool}, profile.Model, profile.Name, external == nil)
+		provider = llmrec.WrapOutOfRunRecordsWithThinking(provider, &db.DB{DB: pool}, profile.Model, profile.Name, external == nil,
+			config.ThinkingType, config.ReasoningEffort)
 	}
 	return &SelectedCandidateModel{provider: provider, config: config, budget: options.Budget, records: options.LLMRecords}, nil
 }

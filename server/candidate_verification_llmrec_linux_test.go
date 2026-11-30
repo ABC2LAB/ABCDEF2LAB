@@ -86,7 +86,8 @@ func TestSelectedCandidateModelLLMRecordsPostgres(t *testing.T) {
 	defer modelHost.Close()
 	const apiKey = "synthetic-local-record-key"
 	profile := &db.LLMProfile{Name: fmt.Sprintf("selected-record-test-%d", time.Now().UnixNano()), Format: "openai", Model: "local:selected-record-test",
-		BaseURL: modelHost.URL + "/v1", APIKey: apiKey, Streaming: false, ContextWindowK: 64, MaxTokens: 512}
+		BaseURL: modelHost.URL + "/v1", APIKey: apiKey, Streaming: false, ContextWindowK: 64, MaxTokens: 512,
+		ThinkingType: "enabled", ReasoningEffort: "high"}
 	profileID, err := s.m.pg.SaveProfile(profile)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +169,8 @@ func TestSelectedCandidateModelLLMRecordsPostgres(t *testing.T) {
 	}
 	if json.Unmarshal([]byte(rows[0].RequestBody), &reqBody) != nil || json.Unmarshal([]byte(rows[0].ResponseBody), &respBody) != nil ||
 		reqBody.Format != "llmrec_text_v1" || respBody.Format != "llmrec_text_v1" ||
-		!strings.Contains(reqBody.Text, "followup-call") || !strings.Contains(respBody.Text, "Independent observations agree") || rows[0].RawRequest != "" || rows[0].RawResponse != "" {
+		!strings.Contains(reqBody.Text, "followup-call") || !strings.Contains(reqBody.Text, `"thinking":{"type":"enabled","effort":"high"}`) ||
+		!strings.Contains(respBody.Text, "Independent observations agree") || rows[0].RawRequest != "" || rows[0].RawResponse != "" {
 		t.Fatal("final verdict bodies are not llmrec_text_v1 envelopes of the sent request and answer")
 	}
 	if _, apiKeyRows := candidateRecordRows(t, s.m.pg, profile.Name, apiKey); apiKeyRows != 0 {

@@ -127,7 +127,14 @@ func WrapRecordsOnly(inner llm.Provider, pg *db.DB, model, profName string) *Rec
 // 쓴다. WrapRecordsOnly처럼 사용량 행·진단 사건·역할 문맥을 건드리지 않는다(사용량은 호출자 예산이 따로 저장한다). local이면
 // HTTP 상태를 숫자만 담는 Capture에서, 아니면 OpenRouter 상태 칸에서 읽는다. 행을 쓰기 전마다 회차 기록량을 DB에서 다시 읽는다.
 func WrapOutOfRunRecords(inner llm.Provider, pg *db.DB, model, profName string, local bool) *Recorder {
-	return &Recorder{inner: inner, pg: pg, model: model, prof: profName, recordsOnly: true, statusFromCapture: local, refreshTaskBytes: true}
+	return WrapOutOfRunRecordsWithThinking(inner, pg, model, profName, local, "", "")
+}
+
+// WrapOutOfRunRecordsWithThinking은 제공자가 프로필에서 받은 사고 설정도 기록 봉투에 싣는다. 요청의 Thinking 값은
+// 프로필의 사고 유형보다 우선하며, 실제 제공자에 전달한 설정과 같은 값을 사용한다.
+func WrapOutOfRunRecordsWithThinking(inner llm.Provider, pg *db.DB, model, profName string, local bool, thinkingType, reasoningEffort string) *Recorder {
+	return &Recorder{inner: inner, pg: pg, model: model, prof: profName, thinkingType: thinkingType, reasoningEffort: reasoningEffort,
+		recordsOnly: true, statusFromCapture: local, refreshTaskBytes: true}
 }
 
 // parseSession extracts task id and worker role from session strings like
