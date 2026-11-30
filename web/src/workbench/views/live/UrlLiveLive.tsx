@@ -169,10 +169,11 @@ export function UnfollowedActiveRuns() {
       <Icon name="alert" />
       <div>
         <p>{`이 브라우저가 이어 보지 않는 진행 중 점검이 ${active.length}건 있습니다. 승인 대기가 있을 수 있으니 열어 확인하세요.`}</p>
-        <ul className={s.policy}>
+        {/* .policy 는 아이콘 칸(16px)이 있는 줄 모양이라 이름이 그 칸에 끼어 한 글자씩 꺾였다(사용자 11/30) — 전용 줄 모양 */}
+        <ul className={s["unf-runs"]}>
           {active.map((row) => (
             <li key={row.id}>
-              <span>{`${row.display_name || row.id}${row.action_required ? " · 확인 필요" : ""}`}</span>{" "}
+              <span>{`${row.display_name || row.id}${row.action_required ? " · 확인 필요" : ""}`}</span>
               <button
                 className={cx(s.btn, s.sm)}
                 type="button"
