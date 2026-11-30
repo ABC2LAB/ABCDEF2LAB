@@ -2912,6 +2912,27 @@ select.inp {
   color: var(--ink-3);
   font-size: 12px;
 }
+/* 이어 보지 않는 진행 중 점검 목록: 이름(길면 말줄임) · [이 점검 열기]. 좁으면 버튼이 다음 줄로 */
+.unf-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.unf-runs > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 13px;
+}
+.unf-runs > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* 작은 (?) 버튼 → 메모처럼 뜨는 설명 (시안 v52) */
 /* 메모는 규칙 글 칸(.policy li > div) 기준으로 왼쪽에 맞춰 뜬다 (좁은 오른쪽 패널 밖으로 안 나가게) */
 .policy li > div {
