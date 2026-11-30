@@ -10,7 +10,8 @@
 2. 설정 오류(`config_end`, 시도로 세지 않고 세션 멈춤): 모델 호출이 401·402·403·404를 받음(키·크레딧·권한·모델 이름),
    제품이 승인 예산 상한에 닿아 `budget_limited`로 마감(manifest 요청·비용 상한과 승인 장부 대조), 시작 거부(제품 고정 사유
    `approval_expired`·`approval_required` 등), O 제품이 `cancelled`로 끝났고 사유가 설치·대상·계정 쪽
-   (`authority_recheck_failed`·`target_ended`·`account_binding_changed`).
+   (`authority_recheck_failed`·`target_ended`·`account_binding_changed`), 또는 모델 입력 보내기 전 검사가 우리 제어 비밀을 찾아 멈춤
+   (`model_input_protected_value`, 2026-11-30 민준 결정).
 3. O 중지 무효(`product_cancelled`, 무효, 같은 칸 다시·시도로 셈): O 제품이 `cancelled`로 끝났고 사유가 `progress_save_failed`·
    `stop_requested`이거나 없음(또는 아래 목록에 없는 사유).
 4. 그 밖에 일찍 끝남(`ended_valid`): 무효로 빼지 않고 유효로 둔다. O `cancelled` + `run_time_limit_reached`(마감이 실행 시간
@@ -57,10 +58,13 @@ START_CONFIG_CODES = frozenset({"approval_expired", "approval_required", "approv
                                 "target_not_approved", "path_not_approved", "target_approval_expired"})
 _PRODUCT_REASON = re.compile(r":([a-z][a-z0-9_]{0,63})\Z")
 # O 제품 `cancelled` 끝의 사유 코드(urlStopReason·진단 준비 서비스 stop_requested)별 분류(2026-11-27 사용자). 설치·위임 재확인
-# 실패·대상 승인 철회·결속 계정 변경은 설정을 고쳐야 다시 돌릴 수 있어 설정 오류다. 실행 시간 한도는 O 마감 동작이라 유효다.
+# 실패·대상 승인 철회·결속 계정 변경은 설정을 고쳐야 다시 돌릴 수 있어 설정 오류다. 보내기 전 검사가 우리 제어 비밀(관리 API 토큰
+# 서명 원본·모델 키 등)을 모델 입력에서 찾아 멈춘 것(model_input_protected_value)도 설정에서 샌 것이라 다시 돌려도 같이 멈춰 시도만
+# 깎는다 — 설정 오류로 세션을 멈추고 사람이 본다(2026-11-30 민준 결정). 실행 시간 한도는 O 마감 동작이라 유효다.
 # 진행 저장 실패·운영자 중지·사유 없음과 이 목록에 없는 사유는 회차 결과가 O 성능을 말하지 않아 무효로 같은 칸을 다시 돌린다.
 O_CANCELLED_STATE = "cancelled"
-CANCELLED_CONFIG_CODES = frozenset({"authority_recheck_failed", "target_ended", "account_binding_changed"})
+CANCELLED_CONFIG_CODES = frozenset({"authority_recheck_failed", "target_ended", "account_binding_changed",
+                                    "model_input_protected_value"})
 CANCELLED_VALID_CODES = frozenset({"run_time_limit_reached"})
 _CALL_FIELDS = ("seq", "decision", "status", "unfinished_end", "started_at", "completed_at")
 
