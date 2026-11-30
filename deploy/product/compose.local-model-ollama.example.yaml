@@ -1,0 +1,30 @@
+# Ollama 예시(README '로컬 추론 서버 연결'). 실모델로 아직 검증하지 않은 예시이며, 운영 조직이 서버 버전에 맞게 확인한다.
+# 배치 A(제품과 같은 프로젝트):
+#   ./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml -f deploy/product/compose.local-model-ollama.example.yaml up -d
+# 배치 B(별도 프로젝트): compose.local-model-external.yaml과 함께 쓴다(그 파일 머리말).
+# 설치 입력: "base_url": "http://172.31.246.20:11434/v1", "addresses": ["172.31.246.20"], "model": 서버에 적재한 모델 이름.
+# 이미지·가중치는 미리 준비한다. 이 컨테이너는 internal 망에만 있어 실행 중 내려받지 못한다.
+services:
+  local-model:
+    image: ${LOCAL_MODEL_IMAGE:?미리 받아 둔 Ollama 이미지(digest 고정 권장)}
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      # Ollama는 컨텍스트를 넘는 프롬프트를 오류 없이 자른다. 설치 context_window_k×1024 + max_tokens 이상(토큰)으로 둔다.
+      OLLAMA_CONTEXT_LENGTH: ${LOCAL_MODEL_CONTEXT_LENGTH:?설치 context_window_k×1024 + max_tokens 이상의 토큰 수}
+      # 회차 중 모델이 내려가 다시 적재되는 시간이 진단 시간에 섞이지 않게 상주시킨다.
+      OLLAMA_KEEP_ALIVE: '-1'
+      # 제품의 로컬 모델 동시 호출은 1이다. 병렬 슬롯마다 컨텍스트 메모리를 더 잡으므로 1로 둔다.
+      OLLAMA_NUM_PARALLEL: '1'
+    volumes:
+      # 다른 곳에서 `ollama pull`로 받은 모델 디렉터리(models/)를 그대로 옮긴 호스트 경로.
+      - ${LOCAL_MODEL_DATA:?모델을 미리 받아 둔 호스트 디렉터리}:/root/.ollama
+    networks:
+      local_model: {ipv4_address: 172.31.246.20}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    restart: unless-stopped
