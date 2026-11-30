@@ -86,6 +86,19 @@ class TestProductRead(unittest.TestCase):
             self.assertTrue(str(caught.exception).startswith(code), str(caught.exception))
 
 
+class TestSplitPorts(unittest.TestCase):
+    def test_real_ports_ask_the_logged_in_product_driver(self):
+        # 실제 O 포트는 prepare_round가 로그인한 구동기에 그대로 묻는다(값을 만들지 않는다)
+        from types import SimpleNamespace
+        from runner_split_ports import DockerSplitPorts
+        for enabled in (False, True):
+            asked = []
+            driver = SimpleNamespace(judge_enabled=lambda enabled=enabled: asked.append(1) or enabled)
+            with self.subTest(enabled=enabled):
+                self.assertIs(DockerSplitPorts.judge_enabled(SimpleNamespace(driver=driver)), enabled)
+                self.assertEqual(asked, [1])
+
+
 class TestRecord(unittest.TestCase):
     def test_values_and_read_failures(self):
         self.assertEqual(llm_judge_record(lambda: False), {"format": LLM_JUDGE_FORMAT, "enabled": False, "error": None})
