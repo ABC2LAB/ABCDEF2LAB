@@ -207,10 +207,16 @@ VALUES($1,4,'awaiting_approval','action_approval_required','[]'::json,$2,'select
 	writeJSON(w, 200, map[string]any{"request_id": strconv.FormatInt(requestID, 10), "process_state": "awaiting_approval", "plan": plan, "plan_digest": digest})
 }
 
+// candidateAccountBound는 원래 관찰에 계정 참조가 있는 후보(#950 계정 결속 회차의 후보)인지 본다. 9칸-2a에서 이런 후보는
+// 계획 · 승인 · 실행뿐 아니라 새 저장 관찰 판정(ReadCandidateStoredAssessmentContext)도 하지 않는다.
+func candidateAccountBound(original *candidateverify.StoredObservationV2) bool {
+	return original != nil && original.Source.Observation.RequestAccountRef != ""
+}
+
 // refuseAccountBoundCandidatePlan은 원래 관찰에 계정 참조가 있으면(계정 붙은 후보) 대상 로그인 방식(9칸) 조회 전에 409
 // CandidateAccountVerificationUnavailable 로 계획을 거부한다(9칸-2a: 9칸이 있어도 계획을 만들지 않고 송신 0). 거부했으면 참이다.
 func refuseAccountBoundCandidatePlan(w http.ResponseWriter, original *candidateverify.StoredObservationV2) bool {
-	if original == nil || original.Source.Observation.RequestAccountRef == "" {
+	if !candidateAccountBound(original) {
 		return false
 	}
 	candidateVerificationError(w, 409, CandidateAccountVerificationUnavailable)

@@ -4,12 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 )
 
 var ErrCandidateStoredLLMEvidence = errors.New("candidate stored evidence unavailable")
+
+// errCandidateAccountBoundStored는 계정 붙은 후보라 저장 관찰 판정을 하지 않는다는 뜻이다(9칸-2a, #1027 동찬 리뷰 P2). 저장
+// 근거가 없을 때와 같이 다뤄(ErrCandidateStoredLLMEvidence) 분석 뒤 자동 예약 · 재시작 복구 · 실행 · 계획 요청의 저장 관찰
+// 확인(모두 ReadCandidateStoredAssessmentContext)이 이 후보를 넘기지 않고, 계획 요청은 그 뒤 계정 가드에서 409
+// candidate_account_verification_unavailable로 끝난다.
+var errCandidateAccountBoundStored = fmt.Errorf("%w: %s", ErrCandidateStoredLLMEvidence, CandidateAccountVerificationUnavailable)
 
 // ReadCandidateStoredAssessmentContext is an evidence read, never a model
 // send fence. The final caller must authorize the requester and lock the
@@ -18,6 +25,11 @@ func ReadCandidateStoredAssessmentContext(ctx context.Context, pool *sql.DB, req
 	original, err := ReadCandidateStoredAssessmentOriginal(ctx, pool, requestID)
 	if err != nil {
 		return CandidateAssessmentContext{}, ErrCandidateStoredLLMEvidence
+	}
+	// 새 저장 관찰 판정의 입구에서만 막는다. 이미 저장된 판정을 다시 읽는 길(selectedStoredComparisons ·
+	// revalidateStoredCandidateEvidence)은 그대로 둔다.
+	if candidateAccountBound(original.OriginalObservation) {
+		return CandidateAssessmentContext{}, errCandidateAccountBoundStored
 	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
