@@ -482,3 +482,73 @@ func TestSnapshotReasonValidation(t *testing.T) {
 		t.Fatal("감싼 오류가 원래 오류로 보이지 않음")
 	}
 }
+
+// causeRunner는 실행 문맥이 끊긴 원인을 남긴다.
+type causeRunner struct {
+	started chan struct{}
+	cause   chan error
+}
+
+func (r *causeRunner) Run(ctx context.Context) error {
+	close(r.started)
+	<-ctx.Done()
+	r.cause <- context.Cause(ctx)
+	return ctx.Err()
+}
+func (r *causeRunner) Close(context.Context) (Closure, error) {
+	return Closure{DrainComplete: true, ResultReady: true}, nil
+}
+
+// gatedParent는 원인과 함께 끊긴 뒤 자식 문맥에 아직 그 취소가 닿지 않은 상위 문맥이다. 상위 cancelCtx는 Done을 닫은 뒤
+// 자식들을 차례로 끊는데, 그 사이에 Done을 본 쪽(URL 실행기)이 이 서비스를 종료하는 순간을 그대로 만든다. Err·Value는 안쪽
+// 문맥이고 Done만 gate다(자식은 gate가 닫혀야 상위 취소를 받는다).
+type gatedParent struct {
+	context.Context
+	gate chan struct{}
+}
+
+func (p gatedParent) Done() <-chan struct{} { return p.gate }
+
+// 상위 문맥이 원인과 함께 끊긴 뒤 종료가 불리면, 실행 문맥은 원인 없는 취소가 아니라 그 원인으로 끊긴다(#1024: 보내기 전
+// 검사가 끊은 회차를 감독자가 user_cancelled로 기록하던 경합). 상위가 살아 있는 종료(운영자 종료)는 원인 없는 취소다.
+func TestShutdownCarriesParentCauseToRun(t *testing.T) {
+	stopCause := errors.New("presend stop")
+	for _, tc := range []struct {
+		name         string
+		parentCancel bool
+		want         error
+	}{
+		{"parent stopped with cause", true, stopCause},
+		{"operator shutdown", false, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inner, stop := context.WithCancelCause(context.Background())
+			defer stop(nil)
+			parent := gatedParent{Context: inner, gate: make(chan struct{})}
+			defer close(parent.gate)
+			r := &causeRunner{started: make(chan struct{}), cause: make(chan error, 1)}
+			s, e := NewPrepared(parent, "23", "operator-prepared", r, time.Second)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if response, e := s.Call(t.Context(), request(Start)); e != nil || response.Error != "" {
+				t.Fatal(response, e)
+			}
+			<-r.started
+			if tc.parentCancel {
+				stop(stopCause)
+			}
+			if err := s.Shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-r.cause:
+				if !errors.Is(got, tc.want) {
+					t.Fatalf("run context cause = %v, want %v", got, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("run context was not cancelled")
+			}
+		})
+	}
+}

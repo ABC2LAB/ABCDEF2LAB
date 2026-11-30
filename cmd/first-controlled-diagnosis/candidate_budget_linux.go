@@ -12,6 +12,11 @@ import (
 
 func (b *urlPreparationRuntime) CandidateBudgetUsage(ctx context.Context, delegation string) (diagnosisprep.Budget, int64, error) {
 	var used diagnosisprep.Budget
+	// 선택 후보 검증은 제품 설치에서만 돈다(candidateDatabase가 제품 모델 결속을 요구한다). 제품이 아닌 URL 실행기(개발 ·
+	// 수용 시험 경로)에는 쓴 후보 예산이 없다. 여기서 실패를 돌려주면 그 경로의 시작이 늘 unavailable이 된다.
+	if b != nil && b.product == nil {
+		return used, 0, nil
+	}
 	pool, err := b.candidateDatabase(ctx)
 	if err != nil {
 		return used, 0, errPreparation
