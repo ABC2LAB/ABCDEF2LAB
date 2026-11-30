@@ -1,18 +1,20 @@
 "use client";
 
 // URL 진단(v2) 화면 넷(새 점검 · 범위 확인 · 점검 진행 · 보고서)이 함께 쓰는 부품.
-// 서버가 준 값만 그대로 보이고(텍스트로만), 진행률 · 남은 시간 · 판정은 만들지 않는다.
+// 서버가 준 값만 그대로 보이고(텍스트로만), 진행률 · 판정은 만들지 않는다. 남은 시간은 서버 시간 상한이 있을 때만 센다(#991).
 
 import { Fragment, type ReactNode } from "react";
 
 import { type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
 
 import { cx } from "../../lib/cx";
+import { useNow } from "../../live/parts";
 import { runUrlAction, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { urlHost, urlStateText, urlTone } from "../../live/urlMap";
 import { Icon } from "../../ui/icons";
 import { MenuButton, type PhaseKey, Phases } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { TIME_LEFT_TICK_MS, TimeLeftValue, useConfirmationValue } from "./runLimits";
 
 /** 받침 있는 말 뒤엔 '으로', 없거나 ㄹ 받침이면 '로' (읽기용 이름 '새 점검으로 돌아가기') */
 function toParticle(word: string): string {
@@ -161,8 +163,27 @@ export function startConfirmationText(input: URLDiagnosisJob["input"]): string {
 export function UrlFacts({ job }: { job: URLDiagnosisJob }) {
   const cap = useUrl((st) => st.cap);
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
+  // 남은 시간(#991 time_limit · server_time)은 실행 중이고 서버 시간 상한이 있을 때만(없는 회차는 자리도 두지 않는다),
+  // 확정 단계(confirmation)는 서버가 칸을 실었을 때만
+  const now = useNow(TIME_LEFT_TICK_MS);
+  const ticking = (job.state === "running" || job.state === "stopping") && !!job.time_limit;
+  const confirmation = useConfirmationValue(job);
   return (
     <dl className={s.frows}>
+      {ticking ? (
+        <div>
+          <dt>남은 시간</dt>
+          <dd>
+            <TimeLeftValue job={job} now={now} />
+          </dd>
+        </div>
+      ) : null}
+      {confirmation ? (
+        <div>
+          <dt>확정 단계</dt>
+          <dd>{confirmation}</dd>
+        </div>
+      ) : null}
       <div>
         <dt>대상</dt>
         <dd>{urlHost(job.input.target_url)}</dd>
