@@ -113,9 +113,10 @@ it("원형 범례는 위험도 딱지(목록과 같은 모양) + 수다 — 두 
   expect(li.querySelector("i")).toBeNull();
 });
 
-it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 들어가는 폭 — 전체 취약점 표(사용자 11/30)", () => {
+it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 들어가는 폭 — 이행점검 표 · 전체 취약점 표, 좁은 폭 포함(사용자 11/30)", () => {
+  // 이행점검 표 위험도 칸이 76px(좁은 폭 64px)이라 '위험도 미평가' 딱지가 취약점 제목을 덮었다
   const MIN_SEV_COL = 96;
-  for (const cls of ["ov-vrow"]) {
+  for (const cls of ["fu-row", "ov-vrow"]) {
     const firsts = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
       .filter(([, sel]) => sel.split(",").some((one) => one.trim() === `.${cls}`))
       .flatMap(([, , body]) => [...body.matchAll(/grid-template-columns:\s*(\d+)px/g)].map((m) => Number(m[1])));
@@ -124,14 +125,14 @@ it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 
   }
 });
 
-it("위험도 딱지는 보고서 목록 · 전체 취약점 표에서 칸을 채우고 글자 가운데 — 높음 · 위험도 미평가가 같은 자리(사용자 11/30)", () => {
+it("위험도 딱지는 보고서 목록 · 이행점검 표 · 전체 취약점 표에서 칸을 채우고 글자 가운데 — 높음 · 위험도 미평가가 같은 자리(사용자 11/30)", () => {
   // 주석이 선택자 앞에 붙어 있어 지우고 본다
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
     sel.split(",").some((one) => one.trim() === ".lfind-row > .sev"),
   );
   const sels = (block?.[1] ?? "").split(",").map((one) => one.trim());
-  for (const want of [".frow > .sev", ".ov-vrow > .sev"]) expect(sels).toContain(want);
+  for (const want of [".frow > .sev", ".fu-sevc > .sev", ".ov-vrow > .sev"]) expect(sels).toContain(want);
   expect(block?.[2]).toMatch(/width:\s*100%/);
   expect(block?.[2]).toMatch(/justify-content:\s*center/);
 });

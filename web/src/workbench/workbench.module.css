@@ -3349,10 +3349,11 @@ select.inp {
   border-radius: 8px;
   overflow: hidden;
 }
+/* 위험도 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 다음 칸 제목을 덮지 않게 보고서 목록과 같은 104px(사용자 11/30) */
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 76px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
@@ -3407,7 +3408,7 @@ select.inp {
 @media (max-width: 900px) {
   .fu-th,
   .fu-row {
-    grid-template-columns: 64px minmax(0, 1fr) 90px;
+    grid-template-columns: 104px minmax(0, 1fr) 90px;
   }
   .fu-th > :nth-child(n + 4),
   .fu-row > :nth-child(n + 4) {
@@ -5697,9 +5698,10 @@ button.smm:hover {
   background: var(--bg);
 }
 /* 목록 줄의 위험도 딱지는 칸 폭을 꽉 채워 길이를 맞춘다(사용자 11/23 '칸 맞춰줘') */
-/* 대시보드 전체 취약점 표(.ov-vrow)도 같게 — 높음 · 위험도 미평가 딱지가 같은 폭 · 같은 자리(사용자 11/30) */
+/* 이행점검 표(.fu-sevc) · 대시보드 전체 취약점 표(.ov-vrow)도 같게 — 높음 · 위험도 미평가 딱지가 같은 폭 · 같은 자리(사용자 11/30) */
 .frow > .sev,
 .lfind-row > .sev,
+.fu-sevc > .sev,
 .ov-vrow > .sev {
   width: 100%;
   box-sizing: border-box;

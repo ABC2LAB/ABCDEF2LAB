@@ -21,6 +21,7 @@ import { evidenceFor, parseFollowup } from "../live/remediationFollowup";
 import { resetUrlRuns, useUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext } from "../shell";
 import { useReportFollowup } from "../views/live/remediationFollowupView";
+import s from "../workbench.module.css";
 
 const noop = () => undefined;
 /** 받은 응답이 화면 상태로 들어갈 때까지 한 번 기다린다 */
@@ -286,6 +287,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent(/높음.*다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*판정 전/);
     expect(rows[0]).toHaveTextContent("확정");
+    // 위험도 딱지는 보고서 목록처럼 칸을 채우는 자리(.fu-sevc > .sev) — 높음 · 위험도 미평가가 같은 폭 · 자리(사용자 11/30)
+    expect(rows[0]?.querySelector(`.${s["fu-sevc"]} > .${s.sev}`)).toHaveTextContent("높음");
     // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
     // '아직 판정하지 않음'은 결과 칸 '판정 전'과 같은 말이라 근거 칸에 다시 쓰지 않는다
