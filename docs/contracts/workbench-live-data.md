@@ -31,17 +31,17 @@
 | `POST /api/product/external-transfer-consent` `{"statement_confirmed": true, "statement_sha256": "…"}` | 관리자 동의를 한 번 남긴다(이미 있으면 먼저 남긴 동의 그대로). `statement_sha256`은 화면이 보인 문장의 SHA-256(소문자 16진수) — 지금 문장과 다르면 409 `statement_changed`(화면은 새 문장을 다시 읽음). 거짓·빈 본문은 409 `statement_required`, 해시 형식 밖은 400, 외부 모델이 없는 설치는 409 `external_transfer_not_installed`. 설치 프로필을 읽지 못하면 조회 · 동의 모두 오류(외부 모델 없음으로 보이지 않음) |
 | `POST /api/product/targets/{id}/accounts` `{"label": "..."}` | 등록. 라벨은 소문자·숫자·`_`·`-`만(사용자명·이메일 원문 금지) |
 | ~~`POST …/accounts/{label}/mark-test`~~ · ~~`POST …/accounts/{label}/unmark`~~ | 계정 분류 폐지로 없앴다(404). 예전 저널의 표시 · 해제 줄은 서버가 그대로 다시 읽는다(해제 줄은 그때처럼 그 계정 자격을 지운 상태로 남는다) |
-| `GET`·`PUT /api/product/targets/{id}/login` | 대상 로그인 방식(경로·형식·필드 이름·세션 위치). 자격 값 없음 |
+| `GET`·`PUT /api/product/targets/{id}/login` | 대상 로그인 방식(경로·형식·필드 이름·세션 위치). 자격 값 없음. **9칸-2a부터 화면은 부르지 않는다**(입력 숨김, API는 9칸-2b까지 남음) |
 | `PUT …/accounts/{label}/credential` `{"username","password"}` | 자격 등록(서버 보호 파일, 응답·목록에 값·해시 없음). 사용자명 앞뒤에 공백이 있으면 `invalid_account_credential`(400). 화면도 등록 전에 같은 규칙을 확인한다. |
 | `DELETE …/accounts/{label}/credential`(본문 없음 또는 `{}`) | **그 계정만 자격 철회**(#982 — 예전 표시 해제가 하던 일). 감사 저널에 `credential_clear` 줄을 남기고 자격 파일과 실행 · 결속 디렉터리의 그 계정 사본을 지운다. 그 계정을 결속한 실행은 다음 확인에서 멈추고(새 송신 정지), 다음 회차에는 결속하지 않는다. 응답 `{"account": ProductAccount}`(`credential_configured` 없음). 자격이 없으면 기록 없이 그대로, 철회된 대상에도 받는다(더 안전한 쪽). 화면은 '자격 지우기' 버튼(계정 A · B 상자와 다른 계정 줄) |
 
-화면(`TargetAccountsLive` '시험 계정', 2026-11-21 · 11-26 분류 폐지): 대상을 고르면 로그인 방식을 읽어 칸에 채우고 저장한다(형식 검사는 서버 `ValidTargetLogin`과 같은 규칙, 승인 경로 안인지는 서버만 본다). 계정마다 자격을 입력한다. 자격 칸은 React 상태에 두지 않는 비제어 입력이고 보낼 때 한 번 읽고 바로 비운다(실패·형식 밖도). URL·브라우저 저장소·로그에 넣지 않는다. 브라우저 비밀번호 관리자에 들어가지 않게 form 제출을 쓰지 않고 `autoComplete="off"`·관리자 무시 표시를 단다(모든 브라우저가 저장 제안을 안 한다고 보장하지는 않는다). 비밀번호가 E② 보호 값 하한(6바이트)보다 짧으면 서버는 저장하지만 실행 때 그 계정으로 로그인하지 않으므로, 등록 뒤 라벨과 함께 따로 알린다(값 없음). 등록 여부는 목록의 `credential_configured`가 참일 때만 '자격 등록됨'이다. 쓰기 실패는 서버 사유 코드를 한국어 문구로 보인다.
+화면(`TargetAccountsLive` '시험 계정', 2026-11-21 · 11-26 분류 폐지): 대상을 고르면 계정마다 자격을 입력한다. 대상 로그인 방식(9칸) 입력 상자는 9칸-2a(#1027)에서 시험 계정 화면 · 새 점검 계정 칸 둘 다에서 숨겼다 — 모델이 직접 로그인하고(11/26 결정) 계정 붙은 #950 후보는 9칸이 있어도 검증하지 않는다. 상자 코드(`TargetLoginForm`)와 `login_method_missing`을 읽는 코드는 9칸-2b에서 걷는다. 자격 칸은 React 상태에 두지 않는 비제어 입력이고 보낼 때 한 번 읽고 바로 비운다(실패·형식 밖도). URL·브라우저 저장소·로그에 넣지 않는다. 브라우저 비밀번호 관리자에 들어가지 않게 form 제출을 쓰지 않고 `autoComplete="off"`·관리자 무시 표시를 단다(모든 브라우저가 저장 제안을 안 한다고 보장하지는 않는다). 비밀번호가 E② 보호 값 하한(6바이트)보다 짧으면 서버는 저장하지만 실행 때 그 계정으로 로그인하지 않으므로, 등록 뒤 라벨과 함께 따로 알린다(값 없음). 등록 여부는 목록의 `credential_configured`가 참일 때만 '자격 등록됨'이다. 쓰기 실패는 서버 사유 코드를 한국어 문구로 보인다.
 
 `ProductAccount`: `label`, `registered_by`, `registered_at`(등록 시각 — 목록은 라벨순이라 등록 순서는 이 값으로 본다), `credential_configured`(bool, 값 없음), `login_method_missing`(아래, 9칸-1부터 서버가 내지 않음). 예전 분류 칸(`classification`·`reason`·`classified_by`·`classified_at`·`marked_revision`)은 싣지 않는다.
 
 계정마다 배운 로그인 방법 `login_method`(`state` `none`·`learned`·`verified`, 언제·근거·값 없는 방법)를 싣는다. 칸 이름·값·모양은 [모델 로그인 시도 기록 계약](model-login-attempts.md) §6-1-3이다(모델 로그인 PR에서 서버·웹 파서를 같이 고침). 화면은 자격이 등록된 계정 줄(새 점검 시험 계정 A · B, 다른 계정 목록)에 꼬리표 하나만 붙인다: `verified`='로그인 방법 검증됨', `learned`='로그인 방법 배움', `none`='로그인 방법 아직 없음', 형식 밖='로그인 방법 확인 못 함', 칸 없음=꼬리표 없음. 배운 단계 · 시각 · 방법 칸 이름(메서드 · 경로 · 형식 · 세션 이름)과 검증 시각 · `cleared_reason` 설명은 마우스를 올렸을 때만 보인다(seam `loginMethodBadge`).
 
-9칸-1부터 서버는 `login_method_missing`을 내지 않는다(계정 목록 · 계정 변경 응답 둘 다). 자격이 있으면 대상 로그인 방식이 없어도 결속하고 모델이 직접 로그인한다. 실제 결과는 회차 `account_auth`다. 이 칸을 읽는 화면 정리는 9칸-2다.
+9칸-1부터 서버는 `login_method_missing`을 내지 않는다(계정 목록 · 계정 변경 응답 둘 다). 자격이 있으면 대상 로그인 방식이 없어도 결속하고 모델이 직접 로그인한다. 실제 결과는 회차 `account_auth`다. 이 칸을 읽는 화면 정리는 9칸-2b다(9칸-2a는 입력 숨김 · 사유 문구만).
 
 계정 분류 폐지(사용자 결정 2026-11-26, [모델 로그인 시도 기록 계약](model-login-attempts.md) §0): 프로그램은 계정을 시험 · 실계정으로 나누지 않고, 서버는 자격이 저장된 등록 계정을 회차에 결속한다(#967). 화면은 `label`·`registered_at`·`credential_configured`·`login_method_missing`만 읽는다. 새 점검 · 진행 화면의 '시험 계정 있음'(`lib/diagnosis/target-account-presence.ts`)도 `credential_configured`가 참인 계정 수로 센다. 서버도 표시 · 해제 API와 분류 칸 · 표시 진술을 걷었다(#972 뒤 서버 PR). 실행에서 계정별 로그인 결과는 실행 결과 `account_auth` 칸이다([실행 결과 계약](run-outcome-states.md) 3.4).
 
@@ -238,7 +238,7 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 |---|---|
 | 경로·메서드·쓰기 동의·요청 수·유효 시간 | 대상을 새로 등록하고 소유 확인·승인을 다시 받는다(`POST /api/product/targets` → `…/approve`) |
 | 제외 경로 | 점검마다 입력(`excluded_paths`) |
-| 시험 계정·로그인 방식 | 1절 계정 API |
+| 시험 계정 | 1절 계정 API(로그인 방식 입력은 9칸-2a에서 숨김) |
 | 설치 상한(실행 상한 `runtime_limits`, 허용 포트, 사설망 대역, 되돌릴 수 있는 쓰기 허용, 탐색 설정) | 설치 입력에서만(새 설치. `update.sh`는 기존 설치를 재사용해 반영하지 않음). 화면 저장 없음 |
 
 `control-policy.ts`의 편집·저장 칸은 두지 않는다. 대상 등록 패널(`TargetApprovalPanel`)이 그 역할이다.

@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/diagnosis/api";
 import { type Shell, ShellContext, type View } from "../shell";
 import { useWb } from "../store";
 import { TargetAccountsLive } from "../views/live/TargetAccountsLive";
+import { TargetLoginForm } from "../views/live/TargetLoginForm";
 
 /** 시험 계정 화면은 보일 때(경로 classify) 대상 목록을 읽는다(F2). 시험은 그 경로로 그린다. */
 function withRoute(route: View, goTo: (v: View) => void = () => undefined) {
@@ -480,8 +481,8 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
 
   it("저장된 로그인 방식을 칸에 채우고, 고쳐 저장하면 PUT login(자격 값 없음)", async () => {
     serveLogin({ login: SAVED_LOGIN });
-    render(withRoute("classify"));
-    await pickTarget();
+    // 9칸-2a: 시험 계정 화면에서는 숨겼고 상자 코드는 9칸-2b까지 남아 상자만 그려 본다
+    render(<TargetLoginForm targetId="t1" />);
     expect(await screen.findByLabelText("로그인 경로 (POST)")).toHaveValue("/session/new");
     expect(screen.getByLabelText("응답 JSON 칸 (점으로 구분)")).toHaveValue("data.access");
     expect(screen.getByLabelText("헤더 값 앞붙임 (선택)")).toHaveValue("Token ");
@@ -495,8 +496,8 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
 
   it("쿠키 방식으로 바꾸면 쿠키 이름만 보낸다", async () => {
     serveLogin({ login: SAVED_LOGIN });
-    render(withRoute("classify"));
-    await pickTarget();
+    // 9칸-2a: 시험 계정 화면에서는 숨겼고 상자 코드는 9칸-2b까지 남아 상자만 그려 본다
+    render(<TargetLoginForm targetId="t1" />);
     await screen.findByLabelText("로그인 경로 (POST)");
     fireEvent.change(screen.getByLabelText("세션 위치"), { target: { value: "cookies" } });
     fireEvent.change(screen.getByLabelText("세션 쿠키 이름 (쉼표로 구분 · 최대 8개)"), {
@@ -517,8 +518,8 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
 
   it("미설정이면 안내하고, 칸이 형식 밖이면 저장 버튼이 막힌다", async () => {
     serveLogin();
-    render(withRoute("classify"));
-    await pickTarget();
+    // 9칸-2a: 시험 계정 화면에서는 숨겼고 상자 코드는 9칸-2b까지 남아 상자만 그려 본다
+    render(<TargetLoginForm targetId="t1" />);
     expect(await loginSection().findByText(/저장된 로그인 방식이 없습니다/)).toBeInTheDocument();
     const save = screen.getByRole("button", { name: "로그인 방식 저장" });
     expect(save).toBeDisabled();
@@ -533,8 +534,8 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
 
   it("저장 실패는 서버 사유를 한국어 문구로 보인다", async () => {
     serveLogin({ login: SAVED_LOGIN, putLogin: () => Promise.reject(new Error("invalid_target_login")) });
-    render(withRoute("classify"));
-    await pickTarget();
+    // 9칸-2a: 시험 계정 화면에서는 숨겼고 상자 코드는 9칸-2b까지 남아 상자만 그려 본다
+    render(<TargetLoginForm targetId="t1" />);
     await screen.findByLabelText("로그인 경로 (POST)");
     fireEvent.click(screen.getByRole("button", { name: "로그인 방식 저장" }));
     expect(await loginSection().findByRole("alert")).toHaveTextContent(/승인 경로 밖/);
@@ -542,10 +543,21 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
 
   it("형식 밖 login 응답은 미설정이 아니라 읽기 실패로 보인다", async () => {
     serveLogin({ login: { method: "GET", path: "/x" } });
-    render(withRoute("classify"));
-    await pickTarget();
+    // 9칸-2a: 시험 계정 화면에서는 숨겼고 상자 코드는 9칸-2b까지 남아 상자만 그려 본다
+    render(<TargetLoginForm targetId="t1" />);
     expect(await loginSection().findByText("로그인 방식을 불러오지 못했습니다.")).toBeInTheDocument();
     expect(loginSection().queryByText(/저장된 로그인 방식이 없습니다/)).toBeNull();
+  });
+
+  it("9칸-2a: 시험 계정 화면에 대상 로그인 방식(9칸) 상자가 없고 …/login 을 읽지 않는다", async () => {
+    serveLogin({ login: SAVED_LOGIN });
+    render(withRoute("classify"));
+    await pickTarget();
+    const a = within(screen.getByRole("region", { name: "시험 계정" })).getByRole("group", { name: "계정 A" });
+    await waitFor(() => expect(a).toHaveTextContent("자격 등록됨"));
+    expect(screen.queryByRole("region", { name: "대상 로그인 방식" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "로그인 방식 저장" })).toBeNull();
+    expect(api.mock.calls.some(([path]) => path === "/api/product/targets/t1/login")).toBe(false);
   });
 
   it("자격 등록 표시는 credential_configured 로만 보인다", async () => {
