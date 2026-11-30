@@ -100,7 +100,8 @@ def prepare_split_inputs(run_directory: Path, *, manifest: dict | None, meter_po
                          workflow_defaults: dict, wide_writes: bool, valid_for_hours: int, max_runs: int, run_seconds: int,
                          path_key: bytes,
                          openssl: Openssl, random_bytes: Callable[[int], bytes] = os.urandom,
-                         local_model: dict | None = None, e2_audit_key_variable: str | None = None) -> SplitInputs:
+                         local_model: dict | None = None, e2_audit_key_variable: str | None = None,
+                         llm_records: bool = False) -> SplitInputs:
     """회차 디렉터리 안에 보호 입력을 만든다. 실패하면 만든 것을 지우고 고정 code로 멈춘다.
 
     path_key는 계측기 -path-key-file과 같은 키(러너 설정 path_key_file을 path_mask.read_path_key로 읽은 값)다. 경계는 이
@@ -127,7 +128,7 @@ def prepare_split_inputs(run_directory: Path, *, manifest: dict | None, meter_po
         install = install_input(admin_password=admin.reveal(), manifest=manifest, meter_port=meter_port,
                                 workflow_defaults=workflow_defaults, wide_writes=wide_writes,
                                 valid_for_hours=valid_for_hours, max_runs=max_runs, run_seconds=run_seconds,
-                                local_model=local_model)
+                                local_model=local_model, llm_records=llm_records)
         boundary = boundary_config(read_boundary_template(), explore_port, evidence_max_bytes)
         _write_new(files["install"], json.dumps(install, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         _write_new(files["postgres_password"], _secret_text(random_bytes, PASSWORD_BYTES).encode("ascii"))

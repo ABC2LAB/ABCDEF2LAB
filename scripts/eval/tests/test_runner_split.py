@@ -126,6 +126,17 @@ class TestInstallInput(unittest.TestCase):
         self.assertEqual(hashlib.sha256(statement.encode("utf-8")).hexdigest(),
                          "196eacb25b3086e967dd66f2b00e5e9b308ba1ede48d489dbc20d06ce144f16e")
 
+    def test_llm_records_is_absent_unless_turned_on(self):
+        # ⑥-2c 모델 호출 기록(2026-11-30 사용자): 끄면(기본) 칸이 없어 설치 입력이 전과 같고, 켜면 enabled 하나만 넣는다.
+        self.assertNotIn("llm_records", self.build())
+        self.assertEqual(json.dumps(self.build(llm_records=False), sort_keys=True), json.dumps(self.build(), sort_keys=True))
+        on = self.build(llm_records=True)
+        self.assertEqual(on["llm_records"], {"enabled": True})
+        self.assertEqual({k: v for k, v in on.items() if k != "llm_records"}, self.build())
+        for bad in (1, "true", None):
+            with self.subTest(bad=bad), self.assertRaises(SplitInputError):
+                self.build(llm_records=bad)
+
     def test_install_inputs_are_checked(self):
         for change in ({"admin_password": "short"}, {"manifest": dict(MANIFEST, version=2)}, {"manifest": []},
                        {"meter_port": 0}, {"meter_port": True}, {"wide_writes": 1}, {"valid_for_hours": 0}, {"max_runs": 0},
