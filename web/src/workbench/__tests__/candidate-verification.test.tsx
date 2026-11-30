@@ -13,7 +13,7 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
-import { parseVerificationPage, readVerifications } from "../live/candidateVerification";
+import { errorText, parseVerificationPage, REASON_TEXT, readVerifications } from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
 // 계약 합성 fixture(docs/contracts/fixtures/selected-candidate-llm-verification.json) — 상태별 부분 응답이라 바깥 칸을 붙여 읽는다
@@ -70,7 +70,8 @@ beforeEach(() => {
 });
 
 describe("선택 검증 파서(계약 fixture)", () => {
-  it("fixture 15가지 상태를 모두 읽고, 판정은 완료된 결과에서만 받는다", () => {
+  // fixture 예시 수는 서버 PR 마다 늘어난다(9칸-2a #1027 이 하나 더함) — 제목에 개수를 박지 않는다
+  it("fixture 의 모든 상태를 읽고, 판정은 완료된 결과에서만 받는다", () => {
     for (const ex of fixture.history_examples) {
       const p = parseVerificationPage(page([verification(ex.case)]), "42", "7");
       const v = p.verifications[0];
@@ -85,6 +86,25 @@ describe("선택 검증 파서(계약 fixture)", () => {
       .verifications[0];
     expect(plan.plan).toMatchObject({ account: true, auth_preparation: { method: "POST", exact_path: "/login" } });
     expect(plan.plan?.actions[1]).toMatchObject({ kind: "normal_control", query: [["view", "baseline"]] });
+  });
+
+  it("서버 이력 닫힌 표 · fixture 의 사유는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const go = readFileSync(resolve(process.cwd(), "../server/candidate_verification_http.go"), "utf8");
+    const codes = new Set<string>();
+    // 닫힌 단계 · 사유 표(validateCandidateVerificationAttempt, #1027 뒤 candidateLLMStepReasonRejected)의 사유 글자
+    for (const m of go.matchAll(/(?:Latest\.R|\br)eason == "([a-z][a-z0-9_]*)"/g)) codes.add(m[1]);
+    for (const ex of fixture.history_examples) codes.add((ex.latest as { reason: string }).reason);
+    expect([...codes]).toEqual(
+      expect.arrayContaining(["selected_by_user", "analysis_started", "plan_expired", "sealed_observations_available"]),
+    );
+    expect([...codes].filter((c) => !REASON_TEXT[c])).toEqual([]);
+  });
+
+  it("계정 붙은 후보(9칸-2a)는 실행 종료 사유 · 계획 · 승인 409 모두 고정 문구로 보인다", () => {
+    expect(REASON_TEXT.candidate_account_verification_unavailable).toBe("시험 계정이 붙은 후보라 지금은 검증하지 않음");
+    expect(errorText(new ApiError(409, "candidate_account_verification_unavailable"))).toMatch(
+      /^시험 계정이 붙은 후보는 아직 선택 검증을 하지 않아요/,
+    );
   });
 
   it("진행 중 상태에 판정이 붙어 오면 버린다(확정처럼 보이지 않게), 다른 후보 · 작업 응답은 받지 않는다", () => {

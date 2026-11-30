@@ -386,6 +386,7 @@ export const VERDICT_TEXT: Readonly<Record<ModelVerdict, string>> = {
 };
 export const REASON_TEXT: Readonly<Record<string, string>> = {
   selected_by_user: "운영자가 검증을 요청함",
+  analysis_started: "모델 분석을 시작함",
   analysis_available: "모델 분석이 준비됨",
   action_approval_required: "새 요청 계획에 승인이 필요함",
   user_approved: "운영자가 계획을 승인함",
@@ -397,6 +398,10 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   model_evidence_checked: "새로 보낸 요청의 관찰로 판정함",
   stored_model_evidence_checked: "저장된 관찰로 판정함(새 요청 없음)",
   final_model_interrupted: "모델 판정이 끊김(자동으로 다시 보내지 않음)",
+  final_model_unavailable: "모델 판정을 할 수 없음",
+  final_model_timeout: "모델 판정 시간 상한에 닿음",
+  plan_expired: "계획 승인 기한이 지남",
+  sealed_observations_available: "보낸 요청의 관찰을 봉인해 판정을 준비함",
   analysis_unavailable: "모델 분석을 할 수 없음",
   analysis_interrupted: "모델 분석이 끊김(자동으로 다시 보내지 않음)",
   analysis_timeout: "모델 분석 시간 상한에 닿음",
@@ -404,6 +409,8 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_execution_unavailable: "검증 실행을 시작하지 못함",
   candidate_execution_cancelled: "검증 실행이 취소됨",
   candidate_execution_timeout: "검증 실행 시간이 지남",
+  // 9칸-2a(#1027): 시험 계정이 붙은 후보는 모델 로그인 연결 전까지 선택 검증하지 않는다(계획 · 승인 409 와 실행 종료가 같은 이름)
+  candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 지금은 검증하지 않음",
   selected_verification_required: "처음 진단: 검토 필요",
   independent_observation_missing: "독립된 관찰이 없음",
 };
@@ -424,6 +431,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_cancel_unavailable: "지금 상태에서는 취소할 수 없어요.",
   verification_scope_denied: "이 점검의 검증 권한이 없어요.",
   analysis_schedule_unavailable: "모델 분석을 예약하지 못했어요(설치 예산 · 모델 설정을 확인해 주세요).",
+  candidate_account_verification_unavailable:
+    "시험 계정이 붙은 후보는 아직 선택 검증을 하지 않아요. 모델 로그인 연결 뒤에 검증할 수 있어요. 대상 · 모델에는 아무것도 보내지 않았어요.",
 };
 export const errorText = (e: unknown): string => {
   if (!(e instanceof ApiError)) return "요청을 보내지 못했어요(연결 실패).";
