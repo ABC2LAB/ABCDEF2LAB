@@ -90,10 +90,13 @@ class TestEarlyEndRecord(unittest.TestCase):
 
     def test_o_cancelled_is_classified_by_the_product_reason(self):
         # 2026-11-27 사용자 결정: 설치·대상·계정 쪽 사유는 설정 오류, 실행 시간 한도는 유효, 그 밖(사유 없음·모르는 사유 포함)은 중지 무효
-        self.assertEqual(CANCELLED_CONFIG_CODES, {"authority_recheck_failed", "target_ended", "account_binding_changed"})
+        # 2026-11-30 민준 결정: 보내기 전 검사가 우리 제어 비밀을 찾아 멈춘 것도 설정 오류(다시 돌려도 같이 멈춘다)
+        self.assertEqual(CANCELLED_CONFIG_CODES, {"authority_recheck_failed", "target_ended", "account_binding_changed",
+                                                  "model_input_protected_value"})
         self.assertEqual(CANCELLED_VALID_CODES, {"run_time_limit_reached"})
         cases = [("authority_recheck_failed", CLASS_CONFIG, CONFIG_END_REASON), ("target_ended", CLASS_CONFIG, CONFIG_END_REASON),
                  ("account_binding_changed", CLASS_CONFIG, CONFIG_END_REASON),
+                 ("model_input_protected_value", CLASS_CONFIG, CONFIG_END_REASON),
                  ("run_time_limit_reached", CLASS_ENDED_VALID, None),
                  ("progress_save_failed", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON),
                  ("stop_requested", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON),
@@ -321,6 +324,7 @@ class TestORound(unittest.TestCase):
                  ("target_ended", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
                  ("authority_recheck_failed", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
                  ("account_binding_changed", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
+                 ("model_input_protected_value", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
                  ("run_time_limit_reached", "complete", [], CLASS_ENDED_VALID)]
         for code, status, reasons, klass in cases:
             with self.subTest(code=code):
@@ -382,6 +386,7 @@ class TestONotExecuted(unittest.TestCase):
         not_run = lambda p: setattr(p, "record", dict(self.NOT_RUN))  # noqa: E731
         for code, reasons in (("account_binding_changed", [CONFIG_END_REASON, "product_not_executed"]),
                               ("target_ended", [CONFIG_END_REASON, "product_not_executed"]),
+                              ("model_input_protected_value", [CONFIG_END_REASON, "product_not_executed"]),
                               ("stop_requested", ["product_not_executed"]), (None, ["product_not_executed"]),
                               ("run_time_limit_reached", ["product_not_executed"])):
             with self.subTest(code=code):

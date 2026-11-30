@@ -244,7 +244,7 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
   고정 사유)는 `config_end`로 무효이고 세션이 시도로 세지 않고 멈춘다. 러너 상한 전에 O `failed`·`unknown`(B `failed`)으로 끝났고 끝 직전
   마지막 호출이 제공자 오류(끊김·429·5xx)이며 그 뒤 성공 호출이 없으면 `provider_fault_end`로 무효이고 멈춤 상한에 같이 센다. O가
   `cancelled`로 끝나면 제품 사유 코드로 가른다(2026-11-27 사용자, 호출 기록 없이 합성 O도 같음): `authority_recheck_failed`·`target_ended`·
-  `account_binding_changed`는 `config_end`, `stop_requested`·`progress_save_failed`·사유 없음(목록에 없는 사유 포함)은
+  `account_binding_changed`·`model_input_protected_value`(보내기 전 검사가 우리 제어 비밀을 찾아 멈춤, 2026-11-30 민준 결정)는 `config_end`, `stop_requested`·`progress_save_failed`·사유 없음(목록에 없는 사유 포함)은
   `product_cancelled`(분류 `ended_cancelled`, 무효 시도·같은 칸 재실행, 멈춤 상한에는 안 셈), `run_time_limit_reached`는 유효. 그 밖에
   일찍 끝난 회차는 유효로 두고 분류만 남는다. 호출 행을 읽지 못하거나 없으면(합성 O) 근거 없음으로 두고 무효로 빼지 않는다. 사유
   순서는 설정 오류 → 멈춤 → 제공자 장애 끝 → O 중지 무효 → 모델 호출 검증이다. 결과 요약 `early_end`에도 싣는다. O 제품이 준비 단계에서 끝나
