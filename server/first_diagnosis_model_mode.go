@@ -20,6 +20,9 @@ type FirstDiagnosisModelOptions struct {
 	// KeyDir는 관리 API 토큰 서명 원본(keys/jwt.key)이 있는 디렉터리다. 회차 밖 후보 모델(NewSelectedCandidateModel)이 그 값을
 	// 모델 입력 보내기 전 검사 목록에 넣는다(서버는 생성 때 스스로 넣는다). 비우면 넣지 않는다.
 	KeyDir string
+	// LLMRecords는 회차 밖 후보 모델(NewSelectedCandidateModel)의 호출을 llm_records에 남기는지다(설치 입력 llm_records.enabled,
+	// DLP 폐기 ⑥-2c 후속). 회차 안 호출은 Manager.UseLLMRecords가 켠다. 꺼져 있으면 후보 제공자를 감싸지 않는다.
+	LLMRecords bool
 }
 
 func (FirstDiagnosisModelOptions) String() string {

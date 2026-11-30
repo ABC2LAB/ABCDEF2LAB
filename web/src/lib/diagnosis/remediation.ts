@@ -12,7 +12,6 @@ export const DIAGNOSTIC_CAPTURE_STATUSES = [
   "not_supported",
   "failed",
   "storage_unavailable",
-  "shared_omitted",
   "capacity_omitted",
   "binding_invalid",
 ] as const;
@@ -134,17 +133,14 @@ export type RemediationEntry = {
 };
 export type RemediationData = { task_id: number; entries: RemediationEntry[] };
 const base = "/api/report/diagnostic/remediation";
-/** 조치 자료는 내부 상세 하나다(공유용 사본 없음 — 서버는 audience=shared 를 400 으로 거부, DLP 폐기 ⑥-2a). */
-export async function readRemediation(
-  task: string,
-  audience: "internal",
-  signal?: AbortSignal,
-): Promise<RemediationData> {
-  const data = await apiFetch<unknown>(`${base}?${new URLSearchParams({ task, audience })}`, {
+/** 조치 자료는 내부 상세 하나다(공유용 사본 없음 — 서버는 audience=shared 를 400 으로 거부, DLP 폐기 ⑥-2a). 그래서
+ * 공개 범위를 인자로 받지 않고 internal 로 고정한다. */
+export async function readRemediation(task: string, signal?: AbortSignal): Promise<RemediationData> {
+  const data = await apiFetch<unknown>(`${base}?${new URLSearchParams({ task, audience: "internal" })}`, {
     signal,
     cache: "no-store",
   });
-  return parseRemediationData(data, task, audience);
+  return parseRemediationData(data, task);
 }
 export function generateRemediation(
   task: string,
@@ -377,9 +373,9 @@ const entrySchema = z.object({
 });
 const dataSchema = z.object({ task_id: natural.positive(), entries: z.array(entrySchema) });
 
-export function parseRemediationData(value: unknown, task: string, audience: string): RemediationData {
+export function parseRemediationData(value: unknown, task: string): RemediationData {
   const data = dataSchema.parse(value);
-  if (String(data.task_id) !== task || audience !== "internal") throw new Error("보고서 작업 범위 불일치");
+  if (String(data.task_id) !== task) throw new Error("보고서 작업 범위 불일치");
   const ids = new Set<string>();
   for (const entry of data.entries) {
     if (ids.has(entry.entry_id)) throw new Error("보고서 결과 식별자 중복");

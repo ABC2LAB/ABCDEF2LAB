@@ -44,7 +44,6 @@ describe("diagnostic result DTO", () => {
         ],
       },
       "42",
-      "internal",
     );
     expect(summarizeDiagnosticEntries(data.entries)).toEqual({
       confirmed: 1,
@@ -72,7 +71,6 @@ describe("diagnostic result DTO", () => {
     const data = parseRemediationData(
       { task_id: 42, entries: [{ entry_id: "candidate-1", outcome: { invalid: true } }] },
       "42",
-      "internal",
     );
     expect(data.entries[0].outcome).toBe("unknown");
     expect(diagnosticOutcome(data.entries[0])).toBe("unknown");
@@ -87,7 +85,7 @@ describe("diagnostic result DTO", () => {
     { task_id: 42, entries: [{ ...valid, context: { component: {} } }] },
     { task_id: 42, entries: [{ ...valid, record: { id: 1, entry_id: "candidate-2", stale: false } }] },
   ])("rejects wrong scope, duplicate identity, and malformed nested data", (value) => {
-    expect(() => parseRemediationData(value, "42", "internal")).toThrow();
+    expect(() => parseRemediationData(value, "42")).toThrow();
   });
 
   it("preserves a legacy finding with evidence version zero as review, not confirmed", () => {
@@ -95,8 +93,8 @@ describe("diagnostic result DTO", () => {
   });
 
   it("distinguishes a valid empty ledger from a failed read", () => {
-    expect(parseRemediationData({ task_id: 42, entries: [] }, "42", "internal").entries).toEqual([]);
-    expect(() => parseRemediationData(undefined, "42", "internal")).toThrow();
+    expect(parseRemediationData({ task_id: 42, entries: [] }, "42").entries).toEqual([]);
+    expect(() => parseRemediationData(undefined, "42")).toThrow();
   });
 });
 
@@ -122,8 +120,7 @@ it("rejects reproduction steps bound to another task, entry, run or evidence ver
     truncated: false,
     capture: { status: "not_captured" },
   };
-  const read = (s: unknown, audience = "internal") =>
-    parseRemediationData({ task_id: 42, entries: [{ ...valid, steps: [s] }] }, "42", audience);
+  const read = (s: unknown) => parseRemediationData({ task_id: 42, entries: [{ ...valid, steps: [s] }] }, "42");
   expect(read(step).entries[0].steps?.[0].id).toBe(step.id);
   for (const change of [
     { task_id: 43 },
@@ -135,5 +132,6 @@ it("rejects reproduction steps bound to another task, entry, run or evidence ver
     { capture: { status: "captured", digest: "invalid" } },
   ])
     expect(() => read({ ...step, ...change })).toThrow();
-  expect(() => read(step, "shared")).toThrow();
+  // 공유용 사본이 없어 서버가 더 만들지 않는 캡처 상태(DLP 폐기 ⑥-2a)는 받지 않는다
+  expect(() => read({ ...step, capture: { status: "shared_omitted" } })).toThrow();
 });

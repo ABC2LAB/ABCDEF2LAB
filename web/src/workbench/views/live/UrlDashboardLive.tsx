@@ -1,6 +1,6 @@
 "use client";
 
-// 대시보드 (시안 짜임: 요약 4칸 · 발견 · 검토 대상 · 진행 중인 점검 · 최근 끝난 점검 + 오른쪽 상세).
+// 대시보드 (시안 짜임: 요약 4칸 · 발견 · 검토 대상 + 오른쪽 상세). 진행 중 · 끝난 점검 목록은 왼쪽 패널에 있어 뺐다(사용자 11/30).
 // 서버 보존 목록을 표시하고, 판정 집계는 선택한 진단의 저장된 보고서를 조회해 표시한다.
 // 발견 목록은 그 진단의 저장된 결과(보고서와 같은 원장)에서 정상 대조를 뺀 것만 보인다. 확정만 취약점이므로 제목은
 // 중립 이름("발견 · 검토 대상")으로 두고 건수 옆에 확정 수를 따로 보인다(검토 필요 · 미실행 · 결과 불명은 취약점이
@@ -9,7 +9,7 @@
 
 import { type ReactNode, useEffect, useState } from "react";
 
-import { activeURLRun, endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Counts, type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
 import type { RemediationEntry } from "@/lib/diagnosis/remediation";
@@ -35,7 +35,7 @@ import { ApprovalActions, ApprovalFacts, ApprovalRequestCode, useRequestApproval
 import { DashOverview } from "./DashOverview";
 import { Ring, RingCard, type RingSeg } from "./dashRings";
 import { JobSummary, jobResult, pendingRows, useCoveragePct } from "./jobSummary";
-import { ReportReadError, RunListControls, RunListStatus, RunRow, SelectedRunStatus } from "./runRows";
+import { ReportReadError, RunListControls, RunListStatus, SelectedRunStatus } from "./runRows";
 import { EntryEp, FindingDetail, ORDER, Outcome, Sev, UnfollowedActiveRuns } from "./UrlLiveLive";
 import { UrlHead } from "./urlParts";
 import { type Chip, Chips } from "./urlRecords";
@@ -45,8 +45,6 @@ const WRITE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 type Sel = { kind: "job" } | { kind: "approval"; id: string } | { kind: "finding"; id: string };
 
-/** 대시보드는 칸마다 최대 3개만 보인다 (시안 v55). 전체는 '전체 보기' → 진행 중인 점검 · 끝난 점검 화면. */
-export const DASH_MAX = 3;
 /** 발견 목록은 처음에 위험한 순으로 6개만, 나머지는 '모두 보기' (시안 v88). */
 export const FIND_MAX = 6;
 
@@ -164,6 +162,8 @@ const SEV_RING: Readonly<Record<SevF, string>> = {
   info: "var(--ring-gray)",
   none: "var(--ring-gray-2)",
 };
+/** 전송 통제 원 밑에 남기는 문제 글(못 읽음 · 검증 실패). 읽는 중 · 시작 전 같은 안내는 적지 않는다 */
+const E2_PROBLEM_NOTES: ReadonlySet<string> = new Set(["전송 기록을 읽지 못했습니다", "전송 기록 검증 실패"]);
 /** 진행 중 점검의 전송 통제 수를 다시 읽는 간격(ms). 끝난 점검은 한 번만 */
 const E2_RING_POLL_MS = 10_000;
 
@@ -213,8 +213,10 @@ function DashRingRow({
   const review = by("review");
   const undecided = by("unknown") + by("not_executed");
   const verdictSegs: RingSeg[] = [
-    { key: "confirmed", label: "확정", value: confirmed, color: "var(--ring-crit)" },
-    { key: "review", label: "검토 필요", value: review, color: "var(--ring-lo)" },
+    // 판정 색은 통합 대시보드와 같게: 확정 강조색 · 검토 필요 같은 색 빗금 · 판단 불가 회색(사용자 11/30 '색 통일' — 전엔
+    // 확정이 위험도 심각 빨강, 검토 필요가 파랑이었다)
+    { key: "confirmed", label: "확정", value: confirmed, color: "var(--accent)" },
+    { key: "review", label: "검토 필요", value: review, color: "var(--accent)", hatch: true },
     { key: "undecided", label: "판단 불가", value: undecided, color: "var(--ring-gray)" },
   ];
   // ③ 탐색
@@ -237,11 +239,16 @@ function DashRingRow({
       : [];
   const waiting = [approvals ? `승인 대기 ${approvals}` : null, selecting ? "경로 선택 대기" : null].filter(Boolean);
   const dash = "—";
-  let sevNote = "결과가 저장되면 셉니다";
-  if (ready && total) sevNote = "확정된 취약점의 위험도";
-  else if (ready) sevNote = "저장된 결과에 검토 대상이 없습니다(취약점이 없다는 뜻은 아닙니다)";
   let e2Text = e2 ? "E② 가 받은 진단 요청(탐색 요청은 제외)" : e2Note;
   if (e2Mismatch) e2Text = "전송 기록의 수가 맞지 않아 나누어 보이지 않습니다";
+  /**
+   * 원 밑 설명 글은 뺐다(사용자 11/30). 문제가 있을 때만 남긴다 — 승인 · 경로 선택 대기, 전송 기록을 못 읽음 · 검증 실패 ·
+   * 수가 맞지 않음(0 이나 빈 원을 '아무것도 안 보냄'으로 읽지 않게, 규칙 5)
+   */
+  const e2Problem = e2Mismatch || (!e2 && E2_PROBLEM_NOTES.has(e2Note)) ? e2Text : null;
+  let e2Shown: ReactNode;
+  if (waiting.length) e2Shown = <span className={s.warn}>{waiting.join(" · ")}</span>;
+  else if (e2Problem) e2Shown = e2Problem;
   return (
     <section className={s.drings} aria-label="분포">
       <RingCard
@@ -259,8 +266,14 @@ function DashRingRow({
             }
           />
         }
-        legend={sevRows.map((g) => ({ key: g.key, label: g.label, value: g.value, color: g.color }))}
-        note={sevNote}
+        legend={sevRows.map((g) => ({
+          key: g.key,
+          label: g.label,
+          value: g.value,
+          color: g.color,
+          // 위험도는 목록 · 보고서와 같은 딱지로(점 색 = 조각 색, 사용자 11/30)
+          tag: <span className={cx(s.sev, g.key === "none" ? s["sev-none"] : s[g.key])}>{g.label}</span>,
+        }))}
       />
       <RingCard
         title="판정"
@@ -273,15 +286,18 @@ function DashRingRow({
             label={ready ? `확정 ${confirmed} · 검토 필요 ${review} · 판단 불가 ${undecided}` : "결과 저장 전"}
           />
         }
-        legend={ready ? verdictSegs.map((g) => ({ key: g.key, label: g.label, value: g.value, color: g.color })) : []}
-        note={ready ? "판단 불가 = 결과 불명 + 미실행" : "결과가 저장되면 셉니다"}
+        legend={
+          ready
+            ? verdictSegs.map((g) => ({ key: g.key, label: g.label, value: g.value, color: g.color, hatch: g.hatch }))
+            : []
+        }
       />
       <RingCard
         title="탐색"
         ring={
           <Ring
             segs={
-              explore ? [{ key: "visited", label: "방문", value: explore.visited, color: "var(--ring-allow)" }] : []
+              explore ? [{ key: "visited", label: "방문", value: explore.visited, color: "var(--ring-explore)" }] : []
             }
             total={explore ? explore.found : 0}
             center={visitPct === null ? dash : `${visitPct}%`}
@@ -293,11 +309,10 @@ function DashRingRow({
           explore
             ? [
                 { key: "found", label: "발견한 API", value: explore.found },
-                { key: "visited", label: "방문", value: explore.visited, color: "var(--ring-allow)" },
+                { key: "visited", label: "방문", value: explore.visited, color: "var(--ring-explore)" },
               ]
             : []
         }
-        note={explore ? "탐색이 찾은 API 중 직접 방문한 비율" : "탐색 흐름이 있는 점검에서 셉니다"}
       />
       <RingCard
         title="전송 통제"
@@ -316,7 +331,7 @@ function DashRingRow({
           />
         }
         legend={e2Segs.map((g) => ({ key: g.key, label: g.label, value: g.value, color: g.color }))}
-        note={waiting.length ? <span className={s.warn}>{waiting.join(" · ")}</span> : e2Text}
+        note={e2Shown}
       />
     </section>
   );
@@ -454,10 +469,6 @@ export function UrlDashboardLive() {
 export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   const { route, openInsp } = useShell();
   const handle = useUrl((st) => st.handle);
-  const page = useUrlRuns((st) => st.page);
-  const rows = page?.runs ?? [];
-  const listReady = useUrlRuns((st) => !!st.page && !st.error);
-  const hiddenRuns = useHiddenRunIDs(useUrlRuns((st) => st.owner));
   const job = useUrl((st) => st.job);
   const verified = useUrl((st) => st.verified);
   const flow = useUrl((st) => st.flow);
@@ -469,7 +480,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   const a = useRequestApprovals(taskId, visible && approvalsOn);
   // 발견: 결과가 저장된 진단만 (보고서와 같은 원장 · 같은 조건)
   const reportTask = g.reportReadable && job?.task_id ? job.task_id : null;
-  const rem = usePoll(() => fetchRemediation(reportTask as string, "internal"), [reportTask], {
+  const rem = usePoll(() => fetchRemediation(reportTask as string), [reportTask], {
     enabled: visible && !!reportTask,
   });
   const remFor = !rem.error && reportTask && rem.data && String(rem.data.task_id) === reportTask ? rem.data : null;
@@ -563,12 +574,6 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
       </div>
     );
 
-  const actRows = rows.filter(activeURLRun);
-  const endedRows = rows.filter(endedURLRun);
-  // 화면에서 숨긴 끝난 점검(live/hiddenRuns)은 대시보드 목록에서도 뺀다. 서버 기록은 그대로다
-  const doneRows = endedRows.filter((row) => !hiddenRuns.includes(row.id));
-  const otherCount = rows.length - actRows.length - endedRows.length;
-
   // 오른쪽 상세
   const chosen: RequestApproval | undefined =
     sel.kind === "approval" ? a.pending.find((r) => r.id === sel.id) : undefined;
@@ -654,8 +659,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
         <div className={s.vm}>
           <RunListStatus />
           <SelectedRunStatus />
-          {/* 머리 [새로고침]이 목록까지 다시 읽어 [목록 새로 조회]는 두지 않는다(사용자 11/24) */}
-          <RunListControls refresh={false} />
+          <RunListControls />
           <DashStrip
             found={found}
             ready={!!remFor}
@@ -710,56 +714,6 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
               />
             ) : null}
             {findBody}
-          </section>
-          <section className={s.sec} aria-labelledby="dActH">
-            <div className={s.sh}>
-              <div className={s["sh-t"]}>
-                <h2 id="dActH">진행 중인 점검</h2>
-                <span className={s.n} id="dActN">
-                  {listReady ? `${actRows.length}건` : "—"}
-                </span>
-              </div>
-              <a className={s.aside} href="#running">
-                전체 보기
-              </a>
-            </div>
-            {actRows.length ? (
-              <div className={s.list} id="dActive">
-                {actRows.slice(0, DASH_MAX).map((row) => (
-                  <RunRow key={row.id} row={row} />
-                ))}
-              </div>
-            ) : (
-              <RunListStatus empty="진행 중인 점검이 없습니다." />
-            )}
-          </section>
-          {otherCount > 0 ? (
-            <p className={s.help}>
-              시작 전·상태 확인이 필요한 점검 {otherCount}건은 <a href="#running">진행·시작 전 점검 목록</a>에서
-              확인하세요.
-            </p>
-          ) : null}
-          <section className={s.sec} aria-labelledby="dDoneH">
-            <div className={s.sh}>
-              <div className={s["sh-t"]}>
-                <h2 id="dDoneH">보존된 끝난 점검</h2>
-                <span className={s.n} id="dDoneN">
-                  {listReady ? `${doneRows.length}건` : "—"}
-                </span>
-              </div>
-              <a className={s.aside} href="#finished">
-                전체 보기
-              </a>
-            </div>
-            {doneRows.length ? (
-              <div className={s.list} id="dDone">
-                {doneRows.slice(0, DASH_MAX).map((row) => (
-                  <RunRow key={row.id} row={row} />
-                ))}
-              </div>
-            ) : (
-              <RunListStatus empty="끝난 점검이 없습니다." />
-            )}
           </section>
         </div>
         <aside className={s.vi} id="dInsp" ref={inspRef} aria-label="선택한 항목 상세">

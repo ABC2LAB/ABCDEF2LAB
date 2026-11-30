@@ -19,5 +19,5 @@ func (c launchConfig) modelOptions() (server.FirstDiagnosisModelOptions, error) 
 	if err != nil {
 		return server.FirstDiagnosisModelOptions{}, err
 	}
-	return server.FirstDiagnosisModelOptions{Mode: c.ModelExecutionMode, LocalManifestPath: c.LocalLLMManifestPath, OpenRouterManifestPath: c.OpenRouterManifestPath, PlannerLimits: limits, WebSearch: search, KeyDir: c.KeyDir}, nil
+	return server.FirstDiagnosisModelOptions{Mode: c.ModelExecutionMode, LocalManifestPath: c.LocalLLMManifestPath, OpenRouterManifestPath: c.OpenRouterManifestPath, PlannerLimits: limits, WebSearch: search, KeyDir: c.KeyDir, LLMRecords: c.LLMRecords}, nil
 }

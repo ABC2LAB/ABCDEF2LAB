@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
@@ -141,19 +142,10 @@ WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method='llm/v1' FOR U
 		candidateVerificationError(w, 409, "candidate_original_observation_unavailable")
 		return
 	}
-	var login *diagnosisprep.TargetLogin
-	if originalContext.OriginalObservation != nil && originalContext.OriginalObservation.Source.Observation.RequestAccountRef != "" {
-		loginReq := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "candidate-llm-plan-login", Command: diagnosisprep.ProductControl,
-			Principal: owner, Product: &diagnosisprep.ProductRequest{Operation: "target_login", TargetID: ownerResp.Job.Scope.TargetRef}}
-		loginResp, loginErr := endpoint.Call(ctx, loginReq)
-		if loginErr != nil || diagnosisprep.ValidateResponse(loginReq, loginResp) != nil || loginResp.Error != "" ||
-			loginResp.Product == nil || loginResp.Product.Login == nil {
-			candidateVerificationError(w, 409, "candidate_auth_preparation_unavailable")
-			return
-		}
-		login = loginResp.Product.Login
+	if refuseAccountBoundCandidatePlan(w, originalContext.OriginalObservation) {
+		return
 	}
-	plan, digest, err := makeCandidateLLMPlan(time.Now().UTC(), candidate, originalContext.OriginalObservation, *analysis, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target, login)
+	plan, digest, err := makeCandidateLLMPlan(time.Now().UTC(), candidate, originalContext.OriginalObservation, *analysis, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target, nil)
 	if err != nil {
 		candidateVerificationError(w, 409, "candidate_action_plan_unavailable")
 		return
@@ -167,8 +159,7 @@ WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method='llm/v1' FOR U
 		}
 		var prior CandidateLLMPlan
 		if strictJSON(stored, &prior) != nil || prior.AnalysisDigest != analysis.Digest || prior.AccountRef != plan.AccountRef ||
-			(prior.AuthPreparation != nil && (login == nil || prior.AuthPreparation.LoginDigest != candidateLoginDigest(*login))) ||
-			(prior.AuthPreparation == nil && login != nil) ||
+			prior.AuthPreparation != nil ||
 			!candidateLLMPlanStillApproved(time.Now().UTC(), prior, ownerResp.Job.Input, *ownerResp.Job.Scope, *targetResp.Product.Target) {
 			// The stored plan is immutable. A changed target or policy needs a
 			// newly selected verification, never an in-place plan rewrite.
@@ -214,4 +205,20 @@ VALUES($1,4,'awaiting_approval','action_approval_required','[]'::json,$2,'select
 		return
 	}
 	writeJSON(w, 200, map[string]any{"request_id": strconv.FormatInt(requestID, 10), "process_state": "awaiting_approval", "plan": plan, "plan_digest": digest})
+}
+
+// candidateAccountBound는 원래 관찰에 계정 참조가 있는 후보(#950 계정 결속 회차의 후보)인지 본다. 9칸-2a에서 이런 후보는
+// 계획 · 승인 · 실행뿐 아니라 새 저장 관찰 판정(ReadCandidateStoredAssessmentContext)도 하지 않는다.
+func candidateAccountBound(original *candidateverify.StoredObservationV2) bool {
+	return original != nil && original.Source.Observation.RequestAccountRef != ""
+}
+
+// refuseAccountBoundCandidatePlan은 원래 관찰에 계정 참조가 있으면(계정 붙은 후보) 대상 로그인 방식(9칸) 조회 전에 409
+// CandidateAccountVerificationUnavailable 로 계획을 거부한다(9칸-2a: 9칸이 있어도 계획을 만들지 않고 송신 0). 거부했으면 참이다.
+func refuseAccountBoundCandidatePlan(w http.ResponseWriter, original *candidateverify.StoredObservationV2) bool {
+	if !candidateAccountBound(original) {
+		return false
+	}
+	candidateVerificationError(w, 409, CandidateAccountVerificationUnavailable)
+	return true
 }

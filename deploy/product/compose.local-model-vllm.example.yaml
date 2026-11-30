@@ -1,0 +1,43 @@
+# vLLM 예시(README '로컬 추론 서버 연결'). 실모델로 아직 검증하지 않은 예시이며, 이미지 버전의 진입점·인자를 운영 조직이 확인한다.
+# 배치 A(제품과 같은 프로젝트):
+#   ./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml -f deploy/product/compose.local-model-vllm.example.yaml up -d
+# 배치 B(별도 프로젝트): compose.local-model-external.yaml과 함께 쓴다(그 파일 머리말).
+# 설치 입력: "base_url": "http://172.31.246.20:8000/v1", "addresses": ["172.31.246.20"], "model": LOCAL_MODEL_NAME과 같은 값.
+# 이미지·가중치는 미리 준비한다. 이 컨테이너는 internal 망에만 있어 실행 중 내려받지 못한다.
+services:
+  local-model:
+    image: ${LOCAL_MODEL_IMAGE:?미리 받아 둔 vLLM OpenAI 호환 서버 이미지(digest 고정 권장)}
+    command:
+      - --model
+      - /models/${LOCAL_MODEL_DIR:?/models 아래 가중치 디렉터리 이름}
+      - --served-model-name
+      - ${LOCAL_MODEL_NAME:?설치 local_model.model과 같은 이름}
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8000'
+      # 넘치면 400으로 거부한다. 설치 context_window_k×1024 + max_tokens 이상(토큰, 입력+출력)으로 둔다.
+      - --max-model-len
+      - ${LOCAL_MODEL_CONTEXT_LENGTH:?설치 context_window_k×1024 + max_tokens 이상의 토큰 수}
+      # 제품 Planner·Worker는 도구 호출로 일한다. 모델에 맞는 parser가 없으면 도구를 넣은 요청이 실패한다.
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - ${LOCAL_MODEL_TOOL_PARSER:?모델에 맞는 vLLM tool call parser 이름}
+      # 사고(think) 출력 모델은 reasoning parser를 켜야 본문에 사고 과정이 섞이지 않는다. 필요하면 두 줄을 더한다:
+      # - --reasoning-parser
+      # - <모델에 맞는 parser>
+    environment:
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+    volumes:
+      - ${LOCAL_MODEL_DATA:?가중치를 미리 받아 둔 호스트 디렉터리}:/models:ro
+    shm_size: ${LOCAL_MODEL_SHM_SIZE:-8g}
+    networks:
+      local_model: {ipv4_address: 172.31.246.20}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    restart: unless-stopped

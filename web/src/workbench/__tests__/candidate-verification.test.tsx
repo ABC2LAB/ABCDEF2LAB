@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
@@ -13,7 +13,13 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
-import { parseVerificationPage, REASON_TEXT, readVerifications } from "../live/candidateVerification";
+import {
+  ERROR_TEXT,
+  errorText,
+  parseVerificationPage,
+  REASON_TEXT,
+  readVerifications,
+} from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
 // 계약 합성 fixture(docs/contracts/fixtures/selected-candidate-llm-verification.json) — 상태별 부분 응답이라 바깥 칸을 붙여 읽는다
@@ -98,6 +104,35 @@ describe("선택 검증 파서(계약 fixture)", () => {
       expect.arrayContaining(["selected_by_user", "analysis_started", "plan_expired", "sealed_observations_available"]),
     );
     expect([...codes].filter((c) => !REASON_TEXT[c])).toEqual([]);
+  });
+
+  it("화면이 부르는 후보 검증 API 의 409 는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const dir = resolve(process.cwd(), "../server");
+    const codes = new Set<string>();
+    for (const f of readdirSync(dir).filter((n) => /^candidate_verification.*\.go$/.test(n) && !n.endsWith("_test.go")))
+      for (const m of readFileSync(resolve(dir, f), "utf8").matchAll(
+        /candidateVerificationError\(w, 409, "([a-z][a-z0-9_]*)"\)/g,
+      ))
+        codes.add(m[1]);
+    expect([...codes]).toEqual(
+      expect.arrayContaining(["candidate_action_method_unsupported", "verification_request_conflict"]),
+    );
+    // active/v1 계획 실패 — 화면은 llm/v1 만 요청하므로 받지 않는다
+    const notCalled = new Set(["candidate_active_plan_unavailable"]);
+    expect([...codes].filter((c) => !notCalled.has(c) && !ERROR_TEXT[c])).toEqual([]);
+  });
+
+  it("계획 만들기 거부 문구는 이 동작의 송신만 없다고 말한다(분석 · 원래 점검 요청을 없던 것처럼 말하지 않게)", () => {
+    for (const code of [
+      "candidate_action_method_unsupported",
+      "candidate_action_plan_unavailable",
+      "candidate_original_observation_unavailable",
+      "candidate_auth_preparation_unavailable",
+    ]) {
+      const text = errorText(new ApiError(409, code));
+      expect(text).toMatch(/이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\.$/);
+      expect(text).not.toMatch(/아무것도 보내지 않았/);
+    }
   });
 
   it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {

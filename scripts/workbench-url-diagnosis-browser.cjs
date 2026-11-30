@@ -314,8 +314,8 @@ function check(value, code) {
     await wait(hasText("정상 종료"), "stored_run_record_missing");
     check((await evaluate(fact("실행 ID"))).length > 0, "run_ref_missing");
     const began = Date.now();
-    await click("공유용 사본");
-    await wait(hasText("공유용 사본 파일을 저장했습니다."), "html_download_not_requested");
+    await click("HTML 보고서");
+    await wait(hasText("HTML 보고서 파일을 저장했습니다."), "html_download_not_requested");
     let downloaded;
     for (let n = 0; n < 80; n++) {
       downloaded = fs
@@ -333,8 +333,8 @@ function check(value, code) {
     await wait(hasText("스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요"), "missing_capture_not_explained");
     check(mutationCount() === 0, "report_implicit_mutation");
     const wordBegan = Date.now();
-    await click("Word 내부 상세");
-    await wait(hasText("내부 상세 사본 파일을 저장했습니다."), "word_download_not_requested");
+    await click("Word 보고서");
+    await wait(hasText("Word 보고서 파일을 저장했습니다."), "word_download_not_requested");
     let wordFile;
     for (let n=0;n<80;n++) {
       wordFile = fs.readdirSync(outputDir).find(name=>name.endsWith(".docx") && fs.statSync(path.join(outputDir,name)).mtimeMs >= wordBegan);

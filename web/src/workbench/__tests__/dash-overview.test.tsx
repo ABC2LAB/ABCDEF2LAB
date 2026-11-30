@@ -8,38 +8,30 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/diagnosis/api";
 import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { catalog } from "@/lib/diagnosis/diagnosis-url-fixtures";
-import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 
 import { useFindingPick } from "../live/findingPick";
 import { resetUrl } from "../live/urlDiagnosis";
 import { resetUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext } from "../shell";
 import {
-  type ActiveInfo,
-  activeE2Text,
-  activeInfoOf,
   cutOf,
   Donut,
   E2_PARTS,
   type EndedRun,
   type EndedStat,
   e2CardSubOf,
-  e2ChipOf,
   e2ReadOf,
   e2TallyOf,
   endedStatOf,
+  type FollowupPair,
+  fixTallyOf,
+  followupPairsOf,
   groupTrend,
   hostParts,
-  journalText,
   mapLimit,
   needsRetry,
   partialNoteOf,
-  pendingTallyOf,
-  pendingTileOf,
   pickVuln,
-  readActiveApprovals,
-  scopeSubOf,
-  scopeUnreadOf,
   sevParts,
   sourceOf,
   ThinBar,
@@ -51,6 +43,7 @@ import {
   type VulnRow,
   VulnTable,
   vulnRowsOf,
+  withFollowup,
 } from "../views/live/DashOverview";
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 
@@ -98,12 +91,12 @@ afterEach(() => {
 
 it("대시보드 보기: 처음엔 전체(통합 대시보드), 점검별로 바꾸면 점검 하나 대시보드 — 고른 보기는 이 브라우저에 기억한다", async () => {
   mount();
-  expect(await screen.findByRole("region", { name: "지금 할 일" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "조치 현황" })).toBeInTheDocument();
   expect(modeRadio("전체")).toBeChecked();
 
   fireEvent.click(modeRadio("점검별"));
   expect(modeRadio("점검별")).toBeChecked();
-  expect(screen.queryByRole("region", { name: "지금 할 일" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "조치 현황" })).toBeNull();
   expect(localStorage.getItem("abc2lab-dash-mode")).toBe("run");
 
   // 다시 열면 기억한 보기로
@@ -111,10 +104,10 @@ it("대시보드 보기: 처음엔 전체(통합 대시보드), 점검별로 바
   mount();
   expect(await screen.findByRole("radiogroup", { name: "대시보드 보기" })).toBeInTheDocument();
   expect(modeRadio("점검별")).toBeChecked();
-  expect(screen.queryByRole("region", { name: "지금 할 일" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "조치 현황" })).toBeNull();
 
   fireEvent.click(modeRadio("전체"));
-  expect(await screen.findByRole("region", { name: "지금 할 일" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "조치 현황" })).toBeInTheDocument();
   expect(localStorage.getItem("abc2lab-dash-mode")).toBe("all");
 });
 
@@ -323,46 +316,7 @@ it("제품 판정 조회가 실패하면 확정 0건으로 합치지 않고 부�
   expect(partialNoteOf(targetGroupsOf(rows, (r) => runs.get(r.id)).groups)).toBeNull();
 });
 
-it("승인 대기 조회가 실패하면 '승인 대기 0'으로 보이지 않는다 — 못 읽은 점검 수를 따로 센다(이경준 P2-2)", () => {
-  const approval = {
-    id: "ap-1",
-    state: "pending",
-    created_at: "2026-11-26T01:00:00Z",
-    expires_at: "2026-11-26T01:10:00Z",
-  } as unknown as RequestApproval;
-  const info = (over: Partial<ActiveInfo>): ActiveInfo => ({
-    job: null,
-    jobFailed: false,
-    flow: null,
-    pending: null,
-    pendingFailed: false,
-    flowFailed: false,
-    e2: "absent",
-    ...over,
-  });
-  const r1 = row("1", "running", "2026-11-26T01:00:00Z");
-  const r2 = row("2", "running", "2026-11-26T01:00:00Z");
-  const r3 = row("3", "running", "2026-11-26T01:00:00Z");
-  // 한 점검만 승인 대기 조회 실패: 대기 0 이 아니라 '확인 못 함'
-  const oneFailed = pendingTallyOf([{ row: r1, info: info({ pendingFailed: true }) }]);
-  expect(oneFailed).toEqual({ pending: [], unread: 1 });
-  expect(pendingTileOf(oneFailed, true)).toEqual({ n: null, note: "못 읽은 점검 1건 · 승인 대기가 있을 수 있음" });
-  // 상태 조회 실패도 같다(어느 모드인지 몰라 승인 대기를 읽지 못함)
-  expect(pendingTallyOf([{ row: r2, info: info({ jobFailed: true }) }]).unread).toBe(1);
-  // 읽은 점검의 대기는 세고, 못 읽은 점검은 따로 붙인다
-  const mixed = pendingTallyOf([
-    { row: r1, info: info({ pending: [approval] }) },
-    { row: r2, info: info({ pendingFailed: true }) },
-    { row: r3, info: info({ pending: [] }) },
-  ]);
-  expect(mixed.pending).toHaveLength(1);
-  expect(pendingTileOf(mixed, true)).toEqual({ n: 1, note: "못 읽은 점검 1건" });
-  // 다 읽었고 대기가 없으면 진짜 0 이다. 아직 읽기 전이면 수를 적지 않는다
-  expect(pendingTileOf(pendingTallyOf([{ row: r3, info: info({ pending: [] }) }]), true)).toEqual({ n: 0, note: null });
-  expect(pendingTileOf(pendingTallyOf([{ row: r3, info: undefined }]), false)).toEqual({ n: null, note: null });
-});
-
-it("전송 기록 칩: 분모는 끝난 점검 수, 못 읽은 점검이 있으면 초록이 아니다(이경준 P2-3)", () => {
+it("전송 통제 카드 기준: 분모는 끝난 점검 수, 못 읽은 · 검증 실패 점검은 따로 적어 뺀다(이경준 P2-3, 운영 상태 칩은 11/30 뺌)", () => {
   const rows = ["5", "4", "3", "2", "1"].map((id) => row(id, "completed", `2026-11-2${id}T01:00:00Z`));
   const ok = () =>
     endedStatOf(
@@ -380,12 +334,11 @@ it("전송 기록 칩: 분모는 끝난 점검 수, 못 읽은 점검이 있으�
   ]);
   const tally = e2TallyOf(rows, (r) => runs.get(r.id));
   expect([tally.total, tally.verified.length, tally.invalid, tally.unread, tally.absent]).toEqual([5, 3, 0, 2, 0]);
-  expect(e2ChipOf(tally)).toEqual({ tone: "unk", text: "전송 기록 검증 3 / 5 · 못 읽음 2" });
-  // 다 읽고 다 검증됐을 때만 초록
+  expect(e2CardSubOf(tally)).toBe("못 읽음 2건 뺌");
   runs.set("2", run(ok()));
   runs.set("1", run(ok()));
-  expect(e2ChipOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toEqual({ tone: "ok", text: "전송 기록 검증 5 / 5" });
-  // 검증 실패가 하나라도 있으면 경고, 기록이 없는 점검(진단 요청 전에 끝남 · 결과 없음)은 따로 적는다
+  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBeNull();
+  // 검증 실패는 따로 적어 빼고, 기록이 없는 점검(결과 없음)은 검증 수에 넣지 않는다
   runs.set(
     "5",
     run(
@@ -393,12 +346,9 @@ it("전송 기록 칩: 분모는 끝난 점검 수, 못 읽은 점검이 있으�
     ),
   );
   runs.set("4", run("none"));
-  expect(e2ChipOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toEqual({
-    tone: "warn",
-    text: "전송 기록 검증 실패 1 / 5 · 기록 없음 1",
-  });
-  // 아직 읽기 전
-  expect(e2ChipOf(e2TallyOf(rows, () => undefined))).toEqual({ tone: "unk", text: "전송 기록 읽기 전" });
+  const mixed = e2TallyOf(rows, (r) => runs.get(r.id));
+  expect([mixed.verified.length, mixed.invalid, mixed.absent]).toEqual([3, 1, 1]);
+  expect(e2CardSubOf(mixed)).toBe("검증 실패 1건 뺌");
 });
 
 it("상태를 못 읽은 점검은 다른 대상으로 갈라 두 번 합치지 않는다 — 대상 합계에서 빼고 따로 센다(이경준 P2-4)", () => {
@@ -449,9 +399,8 @@ it("끝난 점검의 저널 없음은 '진단 요청 없음'으로 따로 센다
   const tally = e2TallyOf(rows, (r) => runs.get(r.id));
   expect([tally.total, tally.verified.length, tally.none, tally.invalid]).toEqual([2, 1, 1, 0]);
   // 취득 기록이 생기기 전 판의 회차는 지워진 저널과 none 을 가르지 못하므로(계약 §4 한계) '검증됨'으로 세지 않는다
-  expect(e2ChipOf(tally)).toEqual({ tone: "unk", text: "전송 기록 검증 1 / 2 · 진단 요청 없음 1" });
-  expect(e2CardSubOf(tally)).toBe("진단 요청 · 끝난 점검 2건 중 1건 · 진단 요청 없음 1건");
-  expect(journalText(e2ReadOf({ state: "ok", value: flowOf("none") }))).toBe("진단 요청 없음");
+  expect(e2CardSubOf(tally)).toBeNull();
+  expect(e2ReadOf({ state: "ok", value: flowOf("none") })).toBe("none");
 });
 
 it("검증 실패는 저널이 검증되지 않은 것(invalid)만이다 — 저널 없음과 섞지 않는다", () => {
@@ -462,11 +411,11 @@ it("검증 실패는 저널이 검증되지 않은 것(invalid)만이다 — 저
   ]);
   const tally = e2TallyOf(rows, (r) => runs.get(r.id));
   expect([tally.verified.length, tally.none, tally.invalid]).toEqual([0, 1, 1]);
-  expect(e2ChipOf(tally)).toEqual({ tone: "warn", text: "전송 기록 검증 실패 1 / 2 · 진단 요청 없음 1" });
-  expect(journalText(e2ReadOf({ state: "ok", value: flowOf("invalid") }))).toBe("검증 실패");
+  expect(e2CardSubOf(tally)).toBe("검증 실패 1건 뺌");
+  expect(e2ReadOf({ state: "ok", value: flowOf("invalid") })).toBe("invalid");
 });
 
-it("전송 통제 카드 머리는 끝난 점검 수 · 검증된 수 · 진단 요청 없음 · 뺀 것을 적는다", () => {
+it("전송 통제 카드 머리는 수에서 뺀 점검(검증 실패 · 못 읽음)이 있을 때만 적는다(기준 글은 11/30 뺌)", () => {
   const rows = ["5", "4", "3", "2", "1"].map((id) => row(id, "completed", `2026-11-2${id}T01:00:00Z`));
   const runs = new Map<string, EndedRun>([
     ["5", endedWith("verified", 1)],
@@ -475,23 +424,10 @@ it("전송 통제 카드 머리는 끝난 점검 수 · 검증된 수 · 진단 
     ["2", endedWith("none")],
     ["1", endedWith("none")],
   ]);
-  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBe(
-    "진단 요청 · 끝난 점검 5건 중 3건 · 진단 요청 없음 2건",
-  );
+  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBeNull();
   runs.set("2", endedWith("invalid"));
   runs.set("1", run("error"));
-  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBe(
-    "진단 요청 · 끝난 점검 5건 중 3건 · 검증 실패 1건 뺌 · 못 읽음 1건 뺌",
-  );
-});
-
-it("진행 중 점검의 저널 없음은 '진단 요청 전'이고 '검증 실패'가 보이지 않는다", () => {
-  const none = activeE2Text(e2ReadOf({ state: "ok", value: flowOf("none") }));
-  expect(none).toBe("진단 요청 전");
-  expect(none ?? "").not.toMatch(/검증 실패/);
-  // 검증 실패 · 검증된 기록은 지금처럼
-  expect(activeE2Text(e2ReadOf({ state: "ok", value: flowOf("invalid") }))).toBe("전송 기록 검증 실패");
-  expect(activeE2Text(e2ReadOf({ state: "ok", value: flowOf("verified", 2) }))).toBe("허용 2 · 막음 0");
+  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBe("검증 실패 1건 뺌 · 못 읽음 1건 뺌");
 });
 
 // ── #978 머지 뒤 리뷰(이경준): 503 은 조회 실패 · 흐름을 못 읽은 점검 ──
@@ -508,45 +444,6 @@ it("제품 판정 목록이 503 이면 확정 0건이 아니라 부분 결과이
   expect(partialNoteOf(targetGroupsOf(rows, () => run(st)).groups)).toBe(
     "제품 판정을 못 읽은 대상 1곳 — 합계는 부분 결과",
   );
-});
-
-it("승인 대기 목록이 403 · 503 이면 '승인 대기 0'으로 보이지 않는다 — 403 은 작업 조회 실패와 결속 없음을 가를 수 없다(#989 이동찬 P2)", async () => {
-  const r1 = row("1", "running", "2026-11-27T01:00:00Z");
-  for (const status of [403, 503]) {
-    const failed = activeInfoOf({
-      status: absent,
-      flow: absent,
-      approvals: await readActiveApprovals("1", () => rejected(status)),
-      e2: absent,
-    });
-    expect(failed.pendingFailed).toBe(true);
-    expect(pendingTileOf(pendingTallyOf([{ row: r1, info: failed }]), true)).toEqual({
-      n: null,
-      note: "못 읽은 점검 1건 · 승인 대기가 있을 수 있음",
-    });
-  }
-  // AI 자동 등 승인 대기를 묻지 않는 점검(absent)은 대기 0 이다
-  const notAsked = activeInfoOf({ status: absent, flow: absent, approvals: absent, e2: absent });
-  expect(notAsked.pendingFailed).toBe(false);
-  expect(pendingTileOf(pendingTallyOf([{ row: r1, info: notAsked }]), true)).toEqual({ n: 0, note: null });
-});
-
-it("탐색 흐름을 못 읽은 진행 중 점검은 '범위 확인 대기'를 확인하지 못한 점검으로 센다", async () => {
-  const failed = activeInfoOf({ status: absent, flow: await sourceOf(rejected(503)), approvals: absent, e2: absent });
-  expect(failed.flowFailed).toBe(true);
-  expect(scopeUnreadOf([{ info: failed }])).toBe(1);
-  // 칸 덧글은 상태 · 탐색 흐름 둘 다 센다는 뜻으로 쓴다(#989 이동찬 P3)
-  expect(scopeSubOf(1)).toBe("탐색이 끝나 점검할 경로를 골라야 함 · 상태 · 탐색 흐름을 못 읽은 점검 1건");
-  expect(scopeSubOf(0)).toBe("탐색이 끝나 점검할 경로를 골라야 함");
-  // 흐름이 아직 시작 전(읽은 값이 null)인 점검은 못 읽은 것이 아니다
-  const notStarted = activeInfoOf({
-    status: absent,
-    flow: { state: "ok", value: null },
-    approvals: absent,
-    e2: absent,
-  });
-  expect(notStarted.flowFailed).toBe(false);
-  expect(scopeUnreadOf([{ info: notStarted }])).toBe(0);
 });
 
 // ── 전체 취약점 · 원형(사용자 11/30) ──
@@ -613,6 +510,7 @@ const vuln = (key: string, verdict: Vuln["verdict"], sev: Vuln["sev"], at: strin
   sev,
   verdict,
   entry: key,
+  fix: false,
   at,
   where: { m: "GET", p: `/api/${key}`, more: 0 },
   ...more,
@@ -669,7 +567,13 @@ it("전체 취약점 목록은 대상마다 마지막 점검 줄을 모아 판�
 it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 고르고, 제품 판정 줄 · task 모르는 줄은 고르지 않는다", () => {
   const r = row("1", "completed", "2026-11-28T01:00:00Z");
   useFindingPick.setState({ task: null, entry: null });
-  pickVuln({ it: vuln("finding-9", "c", "hi", "2026-11-28T01:00:00Z"), host: "a.example", row: r, task: "42" });
+  pickVuln({
+    it: vuln("finding-9", "c", "hi", "2026-11-28T01:00:00Z"),
+    host: "a.example",
+    row: r,
+    task: "42",
+    fu: "none",
+  });
   expect(useFindingPick.getState()).toEqual({ task: "42", entry: "finding-9" });
   useFindingPick.setState({ task: null, entry: null });
   pickVuln({
@@ -677,8 +581,15 @@ it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 �
     host: "a.example",
     row: r,
     task: "42",
+    fu: "none",
   });
-  pickVuln({ it: vuln("finding-8", "c", "hi", "2026-11-28T01:00:00Z"), host: "a.example", row: r, task: null });
+  pickVuln({
+    it: vuln("finding-8", "c", "hi", "2026-11-28T01:00:00Z"),
+    host: "a.example",
+    row: r,
+    task: null,
+    fu: "none",
+  });
   expect(useFindingPick.getState()).toEqual({ task: null, entry: null });
 });
 
@@ -715,6 +626,7 @@ const vrow = (it: Vuln, host = "a.example"): VulnRow => ({
   host,
   row: row("1", "completed", "2026-11-28T01:00:00Z"),
   task: "1",
+  fu: "none",
 });
 
 it("전체 취약점 표: 판정 칩 · 찾기 · 대상 고르기로 거르고, 10줄 뒤는 더 보기, 줄을 누르면 그 줄로 연다", () => {
@@ -737,6 +649,11 @@ it("전체 취약점 표: 판정 칩 · 찾기 · 대상 고르기로 거르고,
   fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
   expect(list()).toHaveLength(13);
   expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+  // 펼친 뒤엔 접기로 처음 10줄로 돌아간다(사용자 11/30)
+  fireEvent.click(screen.getByRole("button", { name: "접기" }));
+  expect(list()).toHaveLength(10);
+  expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
+  expect(screen.getByRole("button", { name: "더 보기" })).toBeInTheDocument();
 
   fireEvent.click(within(chips).getByRole("button", { name: /^판단 불가/ }));
   expect(list().map((li) => li.textContent)).toEqual([expect.stringContaining("취약점 u1")]);
@@ -769,4 +686,201 @@ it("전체 취약점 표: 대상이 하나면 대상 고르기가 없고, 판정
       .getAllByRole("button")
       .map((b) => b.textContent),
   ).toEqual(["전체1", "확정1", "검토 필요0", "판단 불가0"]);
+});
+
+// ── 전체 취약점 이행점검 칸(사용자 11/30) ──
+const fuItem = (entry: string, result: string, more: Record<string, unknown> = {}) =>
+  ({
+    entry_id: entry,
+    record_id: "1",
+    title: entry,
+    original_observation: "",
+    criteria: [],
+    requested_changes: [],
+    original_requests: [],
+    result,
+    ...more,
+  }) as never;
+const reviewed = (evidence?: string) => ({
+  review: { reviewer: "운영자", revision: 1, reviewed_at: "x", evidence_entry_id: evidence },
+});
+
+it("저장된 조치가 있는 보고서 항목만 이행점검 대상(fix)이다", () => {
+  const rem = {
+    task_id: 1,
+    entries: [
+      entry("finding-1", "confirmed", "completed", "2026-11-29T03:00:00Z", {
+        record: { id: 7, entry_id: "finding-1", stale: false },
+      }),
+      entry("candidate-1", "review", "completed", "2026-11-29T02:00:00Z"),
+    ],
+  } as never;
+  expect(endedStatOf(rem, { state: "absent" }, { state: "absent" }).items.map((it) => [it.key, it.fix])).toEqual([
+    ["finding-1", true],
+    ["candidate-1", false],
+  ]);
+});
+
+it("이행점검 짝은 마지막 점검과, 그보다 앞에서 저장된 조치가 있는 가장 가까운 점검이다", () => {
+  const rows = [
+    row("3", "completed", "2026-11-30T01:00:00Z"),
+    row("2", "completed", "2026-11-29T01:00:00Z"),
+    row("1", "completed", "2026-11-28T01:00:00Z"),
+  ];
+  const runs = new Map<string, EndedRun>([
+    ["3", run(stat({ confirmed: 1, items: [vuln("c", "c", "hi", "x")], task: "30" }))],
+    ["2", run(stat({ confirmed: 1, items: [vuln("b", "c", "hi", "x")], task: "20" }))],
+    ["1", run(stat({ confirmed: 1, items: [vuln("a", "c", "hi", "x", { fix: true })], task: "10" }))],
+  ]);
+  const { groups } = targetGroupsOf(rows, (r) => runs.get(r.id));
+  expect(followupPairsOf(groups, (r) => runs.get(r.id)).map((p) => [p.key, p.prev.id])).toEqual([["10>30", "1"]]);
+  // 마지막 점검 줄의 기본 이행점검 칸: 조치가 있으면 미점검, 없으면 —
+  runs.set(
+    "3",
+    run(
+      stat({ confirmed: 2, items: [vuln("c", "c", "hi", "x", { fix: true }), vuln("d", "c", "hi", "x")], task: "30" }),
+    ),
+  );
+  expect(vulnRowsOf(targetGroupsOf(rows, (r) => runs.get(r.id)).groups).map((x) => [x.it.key, x.fu])).toEqual([
+    ["c", "open"],
+    ["d", "none"],
+  ]);
+  // 앞 점검에 조치가 하나도 없으면 짝이 없다
+  runs.set("1", run(stat({ confirmed: 1, items: [vuln("a", "c", "hi", "x")], task: "10" })));
+  expect(followupPairsOf(groups, (r) => runs.get(r.id))).toEqual([]);
+});
+
+it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 확인 불가는 앞 점검 줄로, 판정 전은 같은 취약점 줄이 있으면 그 줄을 · 없으면 앞 점검 줄을 미점검으로(#1030 리뷰 P2)", () => {
+  const last = row("2", "completed", "2026-11-30T01:00:00Z");
+  const prev = row("1", "completed", "2026-11-29T01:00:00Z");
+  const lastRows: VulnRow[] = [
+    {
+      it: vuln("L1", "c", "hi", "2026-11-30T01:00:00Z", { fix: true }),
+      host: "a.example",
+      row: last,
+      task: "20",
+      fu: "open",
+    },
+    { it: vuln("L2", "r", "none", "2026-11-30T01:00:00Z"), host: "a.example", row: last, task: "20", fu: "none" },
+  ];
+  const prevItems = [
+    ...["P1", "P2", "P3", "P4", "P5"].map((k) => vuln(k, "c", "mid", "2026-11-29T01:00:00Z", { fix: true })),
+    // 마지막 점검의 L2 와 제목 · 메서드 · 경로가 같은 앞 점검 취약점
+    vuln("P6", "r", "none", "2026-11-29T01:00:00Z", {
+      fix: true,
+      title: "취약점 L2",
+      where: { m: "GET", p: "/api/L2", more: 0 },
+    }),
+    // 제목 · 경로는 같지만 메서드가 다르면 다른 취약점
+    vuln("P7", "r", "none", "2026-11-29T01:00:00Z", {
+      fix: true,
+      title: "취약점 L2",
+      where: { m: "POST", p: "/api/L2", more: 0 },
+    }),
+  ];
+  const runs = new Map<string, EndedRun>([["1", run(stat({ confirmed: 5, items: prevItems, task: "10" }))]]);
+  const pair: FollowupPair = { key: "10>20", host: "a.example", prev, prevTask: "10", lastTask: "20" };
+  const page = {
+    items: [
+      fuItem("P1", "reproduced", reviewed("L1")),
+      fuItem("P2", "fixed", reviewed()),
+      fuItem("P3", "inconclusive", { reason: "outside_scope", ...reviewed() }),
+      fuItem("P4", "inconclusive", { reason: "not_checked" }),
+      fuItem("P5", "reproduced", reviewed("없는 줄")),
+      fuItem("P6", "inconclusive", { reason: "not_checked" }),
+      fuItem("P7", "inconclusive", { reason: "not_checked" }),
+    ],
+  } as never;
+  const out = withFollowup(lastRows, [pair], new Map([["10>20", { state: "ok" as const, value: page }]]), (r) =>
+    runs.get(r.id),
+  );
+  // P4(판정 전 · 마지막 점검에 같은 줄 없음)는 앞 점검 줄 미점검으로 남고, P6(판정 전 · L2 와 같은 취약점)은 줄을 더하지 않고 L2 를 미점검으로
+  expect(out.map((x) => [x.it.key, x.fu, x.task])).toEqual([
+    ["L1", "reproduced", "20"],
+    ["P3", "inconclusive", "10"],
+    ["P4", "open", "10"],
+    ["P5", "reproduced", "10"],
+    ["L2", "open", "20"],
+    ["P7", "open", "10"],
+    ["P2", "fixed", "10"],
+  ]);
+  // 조치 현황: P4 · P7 은 미조치에 든다(판정 없이 닫힌 것으로 세지 않음)
+  expect(fixTallyOf(out, [], () => undefined)).toMatchObject({ total: 7, fixed: 1, open: 6 });
+  // 읽는 중 · 못 읽음은 미점검으로 보이지 않는다(조치 없는 줄은 그대로 —)
+  expect(withFollowup(lastRows, [pair], null, (r) => runs.get(r.id)).map((x) => x.fu)).toEqual(["loading", "none"]);
+  expect(
+    withFollowup(lastRows, [pair], new Map([["10>20", { state: "failed" as const }]]), (r) => runs.get(r.id)).map(
+      (x) => x.fu,
+    ),
+  ).toEqual(["failed", "none"]);
+  // 이행점검이 없는 짝(404 · 409)은 그대로 미점검
+  expect(
+    withFollowup(lastRows, [pair], new Map([["10>20", { state: "absent" as const }]]), (r) => runs.get(r.id)).map(
+      (x) => x.fu,
+    ),
+  ).toEqual(["open", "none"]);
+});
+
+it("전체 취약점 표: 이행점검은 점검 · 미점검 두 가지만 보이고(실제 결과는 마우스 글), 칩도 둘(있는 것만, 누르면 그것만)", () => {
+  const rows: VulnRow[] = [
+    { ...vrow(vuln("a", "c", "hi", "2026-11-28T01:00:00Z")), fu: "open" },
+    { ...vrow(vuln("b", "c", "hi", "2026-11-28T01:00:00Z")), fu: "reproduced" },
+    { ...vrow(vuln("c", "c", "mid", "2026-11-28T01:00:00Z")), fu: "fixed" },
+    { ...vrow(vuln("d", "r", "none", "2026-11-28T01:00:00Z")), fu: "none" },
+  ];
+  render(<VulnTable rows={rows} onOpen={noop} />);
+  const fu = screen.getByRole("group", { name: "이행점검으로 거르기" });
+  expect(
+    within(fu)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["미점검1", "점검2"]);
+  const cell = (i: number) =>
+    (screen.getAllByRole("listitem")[i] as HTMLElement).querySelector("button > :nth-child(5)");
+  expect([0, 1, 2, 3].map((i) => cell(i)?.textContent)).toEqual(["미점검", "점검", "점검", "—"]);
+  expect(cell(1)).toHaveAttribute("title", "다시 관찰됨");
+  expect(cell(2)).toHaveAttribute("title", "수정 확인");
+  fireEvent.click(within(fu).getByRole("button", { name: /^점검/ }));
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    expect.stringContaining("취약점 b"),
+    expect.stringContaining("취약점 c"),
+  ]);
+  fireEvent.click(within(fu).getByRole("button", { name: /^점검/ }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(4);
+});
+
+it("조치 현황: 조치 완료 = 수정 확인, 미조치 = 나머지, 전체 = 합 — 이행점검을 못 읽은 줄이 있으면 조치 완료 · 미조치를 확정하지 않는다", () => {
+  const rows = [
+    row("3", "completed", "2026-11-30T01:00:00Z"),
+    row("2", "completed", "2026-11-29T01:00:00Z"),
+    row("1", "completed", "2026-11-28T01:00:00Z"),
+  ];
+  const other = row("9", "completed", "2026-11-30T02:00:00Z");
+  const runs = new Map<string, EndedRun>([
+    ["3", run(stat({ confirmed: 2, items: [vuln("a", "c", "hi", "x"), vuln("b", "c", "hi", "x")], task: "30" }))],
+    ["2", run(stat({ confirmed: 3, items: ["p", "q", "r"].map((k) => vuln(k, "c", "hi", "x")), task: "20" }))],
+    // 더 앞 점검은 세지 않는다(바로 앞 점검만)
+    ["1", run(stat({ confirmed: 4, items: ["s", "t", "u", "w"].map((k) => vuln(k, "c", "hi", "x")), task: "10" }))],
+    ["9", run(stat({ confirmed: 1, items: [vuln("z", "c", "hi", "x")], task: "90" }), "b.example")],
+  ]);
+  const { groups } = targetGroupsOf([other, ...rows], (r) => runs.get(r.id));
+  const fu = (marks: VulnRow["fu"][]) =>
+    marks.map((m, i) => ({ ...vrow(vuln(`v${i}`, "c", "hi", "x")), fu: m }) as VulnRow);
+  // 앞 점검은 a.example 의 2번(3건)만 — b.example 은 앞 점검이 없어 0
+  expect(
+    fixTallyOf(fu(["fixed", "open", "reproduced", "none", "inconclusive"]), groups, (r) => runs.get(r.id)),
+  ).toEqual({
+    total: 5,
+    fixed: 1,
+    open: 4,
+    prevTotal: 3,
+    unread: 0,
+  });
+  expect(fixTallyOf(fu(["fixed", "loading", "failed"]), groups, (r) => runs.get(r.id))).toEqual({
+    total: 3,
+    fixed: null,
+    open: null,
+    prevTotal: 3,
+    unread: 2,
+  });
 });

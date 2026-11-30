@@ -4,15 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/llmpolicy"
+	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
 )
 
 var ErrCandidateModelUnavailable = errors.New("selected candidate model unavailable")
+
+// 선택 후보 호출의 llm_records 일꾼 이름이다(회차 안 goals·planner·worker와 가른다).
+const (
+	candidateAnalysisRecordWorker = "candidate_analysis"
+	candidateVerdictRecordWorker  = "candidate_verdict"
+)
 
 // SelectedCandidateModel is a single installed-profile client. It has no
 // target tools and uses a new budget for the selected request. The caller must
@@ -21,6 +29,8 @@ type SelectedCandidateModel struct {
 	provider llm.Provider
 	config   agent.Config
 	budget   *FirstDiagnosisModelBudget
+	// records는 provider가 기록 전용 감싸기(llmrec.WrapOutOfRunRecords)인지다. 켜졌을 때만 호출 문맥에 기록 결속을 붙인다.
+	records bool
 }
 
 func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int64, options FirstDiagnosisModelOptions) (*SelectedCandidateModel, error) {
@@ -73,7 +83,13 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 	if err != nil || provider == nil {
 		return nil, ErrCandidateModelUnavailable
 	}
-	return &SelectedCandidateModel{provider: provider, config: config, budget: options.Budget}, nil
+	// 기록을 켠 설치에서만 감싼다. 감싸기는 예산 reserve(보내기 전 검사) 안쪽이라 막힌 호출은 기록기에 오지 않는다. 사용량은
+	// 이 요청 예산이 후보 표에 저장하므로 사용량 행(llm_usage)은 쓰지 않는다.
+	if options.LLMRecords {
+		provider = llmrec.WrapOutOfRunRecordsWithThinking(provider, &db.DB{DB: pool}, profile.Model, profile.Name, external == nil,
+			config.ThinkingType, config.ReasoningEffort)
+	}
+	return &SelectedCandidateModel{provider: provider, config: config, budget: options.Budget, records: options.LLMRecords}, nil
 }
 
 // Analyze uses one reservation and one provider call. A transport failure is
@@ -100,12 +116,29 @@ func (m *SelectedCandidateModel) Analyze(ctx context.Context, selected Candidate
 	}
 	call, cancel := m.budget.modelCallContext(ctx)
 	defer cancel()
+	call = m.recordContext(call, selected.TaskID, selected.RequestID, candidateAnalysisRecordWorker)
 	response, _, usage, callErr := m.provider.Complete(reserved.requestContext(call), request)
 	settleErr := m.budget.settle(reserved, usage, callErr)
 	if callErr != nil || settleErr != nil {
 		return CandidateAnalysisProposal{}, errors.Join(ErrCandidateModelUnavailable, callErr, settleErr)
 	}
 	return ParseCandidateAnalysisProposal([]byte(response.Text()), selected)
+}
+
+// recordContext는 기록이 켜졌을 때 호출을 원본 회차(task_id)·일꾼 이름·검증 요청(행 전용 session)에 묶는다. 원본 회차에
+// 묶어야 회차 삭제·archive·회차당 기록 상한이 그대로 따른다. session은 제공자 요청에 실리지 않는다.
+func (m *SelectedCandidateModel) recordContext(ctx context.Context, taskID, requestID int64, worker string) context.Context {
+	if !m.records {
+		return ctx
+	}
+	ctx = llmrec.WithTaskID(ctx, strconv.FormatInt(taskID, 10))
+	ctx = llmrec.WithWorker(ctx, worker)
+	return llmrec.WithRecordSession(ctx, candidateRecordSession(requestID, worker))
+}
+
+// candidateRecordSession은 선택 후보 호출 행의 session_id다(예: candidate-12-candidate_analysis).
+func candidateRecordSession(requestID int64, worker string) string {
+	return "candidate-" + strconv.FormatInt(requestID, 10) + "-" + worker
 }
 
 func (m *SelectedCandidateModel) Usage() (requests, inputTokens, outputTokens, costMicros int64) {

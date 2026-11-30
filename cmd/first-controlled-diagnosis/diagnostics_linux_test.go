@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/server"
 )
 
 func diagnosticRows(t *testing.T, root string) []diagnosticlog.Event {
@@ -338,5 +339,40 @@ func TestURLDiagnosticLogLossGoesToServerLog(t *testing.T) {
 	source, err := os.ReadFile("url_preparation_runtime.go")
 	if err != nil || !strings.Contains(string(source), "urlDiagnosticLogLoss(diagnostics.logger, log.Printf)") {
 		t.Fatal("URL finish does not report diagnostic log loss to the server log")
+	}
+}
+
+// 보내기 전 검사가 회차 문맥을 끊은 실행은 CLI 진단 로그에서도 사용자 중지(user_cancelled)가 아니라 그 사유다(#1024 러너 §7:
+// cli stage_finished execution이 user_cancelled였다). 실패로 닫는 단계(endError)도 같다.
+func TestDiagnosticFinalizationNamesProtectedValueStop(t *testing.T) {
+	for _, mode := range []string{"finish", "endError"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Chmod(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancelCause(context.Background())
+			defer stop(nil)
+			_, d, err := beginLaunchDiagnostics(ctx, launchConfig{DataDir: root}, "preparation", 7, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.next("execution", "execution_failed")
+			stop(server.ErrModelInputProtectedValue)
+			if mode == "endError" {
+				d.endError(context.Canceled, "execution_failed")
+			}
+			code := 1
+			d.finish(&code)
+			var got []string
+			for _, row := range diagnosticRows(t, root) {
+				if row.Component == "cli" && row.Event == "stage_finished" && row.Stage == "execution" {
+					got = append(got, row.Status+"/"+row.ReasonCode)
+				}
+			}
+			if len(got) != 1 || got[0] != "cancelled/"+server.ModelInputProtectedValueReason {
+				t.Fatalf("execution stage rows %v", got)
+			}
+		})
 	}
 }

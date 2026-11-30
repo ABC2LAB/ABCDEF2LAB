@@ -64,7 +64,13 @@ type urlProcessFixture struct {
 	// holdWorker면 Worker의 첫 모델 호출을 요청이 끊길 때까지 붙잡고 workerEntered를 닫는다(실행 중 중지).
 	holdWorker    bool
 	workerEntered chan struct{}
+	// echoProtected면 대상 /allowed 응답에 설치의 관리 API 토큰 서명 원본(jwt.key)을 싣는다. Worker 다음 모델 요청에 그 값이
+	// 들어가 보내기 전 검사가 회차를 멈춘다(계약 model-input-presend-check.md §7과 같은 길).
+	echoProtected bool
 }
+
+// urlFixtureJWTKey는 이 fixture 설치의 jwt.key 내용이다(서버가 서명 원본으로 읽고 보내기 전 검사 목록에 넣는 값).
+const urlFixtureJWTKey = "owned-url-jwt-material-at-least-32"
 
 // urlFullContextQuote는 이 시험 manifest에서 호출당 입력 상한 전체로 한 비용 견적이다(입력 262144 + 출력 2048, 가격 1).
 const urlFullContextQuote = 262144 + 2048
@@ -161,6 +167,10 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 			f.denied.Add(1)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if f.echoProtected {
+			_, _ = io.WriteString(w, `{"owned_fixture":true,"echo":"`+urlFixtureJWTKey+`"}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"owned_fixture":true}`)
 	}))
 	target.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER, caDER}, PrivateKey: key}}}
@@ -238,7 +248,7 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 			}
 		}
 	})
-	if os.WriteFile(filepath.Join(keyDir, jwtKeyFilename), []byte("owned-url-jwt-material-at-least-32"), 0600) != nil {
+	if os.WriteFile(filepath.Join(keyDir, jwtKeyFilename), []byte(urlFixtureJWTKey), 0600) != nil {
 		t.Fatal("시험 JWT 설치 실패")
 	}
 	dsn := urlRuntimeDSN(t, ctx, database.Runtime)
@@ -1175,4 +1185,90 @@ func runURLStopDuringPreparation(t *testing.T, external bool) {
 		t.Fatal("준비 중지 후 신규 모델·대상·실행 부작용")
 	}
 	t.Logf("URL_PREPARATION_STOP tasks=%d intents=%d runs=%d model_calls=%d additional_model_calls=0 target_sends=0 authority=not_issued started=false drain=true result=false state=%s usage_known=%v", tasks, intents, runs, calls, after.State, after.ModelUsage.UsageKnown)
+}
+
+// 보내기 전 검사가 회차를 멈춘 실제 제품 경로(준비 서비스 · 게이트웨이 · 감독자 · Worker · 모델 예산)에서 초안 · 저장 실행 기록
+// (diagnosis-run) · 진단 로그 run_finished가 모두 cancelled + model_input_protected_value인지 본다(사용자 2026-11-30, 러너 #1011·#1024
+// §7 관찰: 초안만 맞고 나머지는 failed · user_cancelled였음). 막힌 요청은 모델에 가지 않고, 보호 값은 진단 로그에 없다.
+func TestFirstDiagnosisURLProtectedValueStopOwnedPostgres(t *testing.T) {
+	if os.Getenv("ARTEX_URL_DIAGNOSIS_TEST") != "1" {
+		t.Skip("NOT_RUN: 소유 로컬 URL 프로세스 수용 시험 opt-in 필요")
+	}
+	f := newURLProcessFixtureMode(t, nil, false)
+	f.echoProtected = true
+	f.startPreparation()
+	f.startAPI()
+	client := f.api()
+	job := client.job("POST", diagnosisapi.URLBasePath+"/drafts", "owned-protected-create", map[string]any{"version": diagnosisapi.URLVersion, "input": diagnosisprep.Input{TargetURL: f.target + "/allowed", ProfileID: "owned-url", DisplayName: "URL 보호 값 중지 수용"}})
+	job = client.job("POST", diagnosisapi.URLBasePath+"/drafts/"+job.ID+"/validate", "", map[string]any{"version": diagnosisapi.URLVersion, "expected_revision": job.Revision})
+	if job.State != diagnosisprep.Ready {
+		t.Fatalf("보호 값 fixture 승인 실패 reason=%s", job.ReasonCode)
+	}
+	client.job("POST", diagnosisapi.URLBasePath+"/drafts/"+job.ID+"/start", "owned-protected-start", urlStartBody(job.Revision, false))
+	select {
+	case <-f.plannerEntered:
+	case <-time.After(25 * time.Second):
+		t.Fatal("실제 Planner 모델 준비 도달 실패")
+	}
+	f.releaseOnce.Do(func() { close(f.releasePlanner) })
+	var after diagnosisprep.Job
+	for deadline := time.Now().Add(60 * time.Second); ; {
+		after = client.job("GET", diagnosisapi.URLBasePath+"/drafts/"+job.ID+"/status", "", nil)
+		if after.State == diagnosisprep.Completed || after.State == diagnosisprep.Cancelled || after.State == diagnosisprep.Failed || after.State == diagnosisprep.Unknown {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("보호 값 중지 마감 시간 초과")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if after.State != diagnosisprep.Cancelled || after.ReasonCode != ModelInputProtectedValueReason || f.allowed.Load() != 1 {
+		t.Fatalf("초안 state=%s reason=%s allowed=%d", after.State, after.ReasonCode, f.allowed.Load())
+	}
+	var record diagnosisRunRecord
+	client.call("GET", "/api/tasks/"+after.TaskID+"/diagnosis-run", "", nil, &record)
+	files, err := filepath.Glob(filepath.Join(f.dataDir, "diagnostic-logs", "*", "*.jsonl"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("진단 로그 없음")
+	}
+	var runFinished, runSummary, cliExecution, denied []string
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(urlFixtureJWTKey)) {
+			t.Fatal("진단 로그에 보호 값")
+		}
+		for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+			var event diagnosticlog.Event
+			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			switch {
+			case event.Component == "supervisor" && event.Event == "run_finished":
+				runFinished = append(runFinished, event.Stage+"/"+event.Status+"/"+event.ReasonCode)
+			case event.Component == "supervisor" && event.Event == "run_summary":
+				runSummary = append(runSummary, event.Status+"/"+event.ReasonCode)
+			case event.Component == "cli" && event.Event == "stage_finished" && event.Stage == "execution":
+				cliExecution = append(cliExecution, event.Status+"/"+event.ReasonCode)
+			case event.Event == "model_request_denied":
+				denied = append(denied, event.ReasonCode+"/"+event.ProtectedKind)
+			}
+		}
+	}
+	t.Logf("URL_PROTECTED_STOP draft=%s/%s run=%s/%s run_finished=%v run_summary=%v cli_execution=%v denied=%v", after.State, after.ReasonCode, record.Run.Phase, record.Run.Outcome, runFinished, runSummary, cliExecution, denied)
+	if len(denied) != 1 || denied[0] != ModelInputProtectedValueReason+"/admin_api_token" {
+		t.Fatalf("막은 요청 기록 %v", denied)
+	}
+	if record.Run.Outcome != "cancelled" {
+		t.Fatalf("저장 실행 기록 outcome=%s phase=%s", record.Run.Outcome, record.Run.Phase)
+	}
+	want := "cancelled/" + ModelInputProtectedValueReason
+	if len(runFinished) != 1 || !strings.HasSuffix(runFinished[0], "/"+want) {
+		t.Fatalf("run_finished %v", runFinished)
+	}
+	if len(runSummary) != 1 || runSummary[0] != want || len(cliExecution) != 1 || cliExecution[0] != want {
+		t.Fatalf("run_summary %v cli execution %v", runSummary, cliExecution)
+	}
 }
