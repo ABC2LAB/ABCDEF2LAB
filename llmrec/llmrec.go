@@ -1,6 +1,7 @@
-// Package llmrec implements a recording decorator for llm.Provider. It intercepts
-// model calls and persists DLP-projected metadata to PostgreSQL. Message, wire
-// and error contents are never passed to the recording database writer.
+// Package llmrec implements a recording decorator for llm.Provider. It meters
+// every model call and, when recording is on, persists the prompt and response
+// the provider actually answered to PostgreSQL (llm_records). 기록 칸 규칙은
+// record.go, 회차당 상한은 budget.go에 있다(DLP 폐기 ⑥-2c).
 package llmrec
 
 import (
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -73,7 +73,9 @@ type Recorder struct {
 	thinkingType    string
 	reasoningEffort string
 	enabled         func() bool // reports whether recording is currently on; nil = always record
-	recordPolicy    *dlp.Policy
+	// recordsOnly는 기록 칸만 쓰는 감싸기다(WrapRecordsOnly). 사용량 행·진단 사건·Capture·역할 문맥을 건드리지 않아
+	// 감싼 제공자의 호출 경로·관측이 감싸기 전과 같다.
+	recordsOnly bool
 }
 
 // Wrap returns a Provider that records calls to pg when enabled() reports true.
@@ -81,15 +83,16 @@ type Recorder struct {
 // reasoningEffort are the config-level thinking params actually sent to the API
 // (empty = not sent). A nil enabled predicate records unconditionally.
 func Wrap(inner llm.Provider, pg *db.DB, model, profName, thinkingType, reasoningEffort string, enabled func() bool) *Recorder {
-	policy, err := newRecordingPolicy()
-	if err != nil {
-		log.Print("[llmrec] DLP policy unavailable; body recording blocked")
-	}
 	return &Recorder{
 		inner: inner, pg: pg, model: model, prof: profName,
 		thinkingType: thinkingType, reasoningEffort: reasoningEffort, enabled: enabled,
-		recordPolicy: policy,
 	}
+}
+
+// WrapRecordsOnly는 llm_records 칸만 쓰는 Recorder다. 제품 OpenRouter 설치에서 기록을 켠 회차에만 쓴다(설치 입력
+// llm_records). 사용량·진단은 OpenRouter 정책이 따로 남기므로 여기서는 세지 않고, 문맥(Capture·역할)도 바꾸지 않는다.
+func WrapRecordsOnly(inner llm.Provider, pg *db.DB, model, profName string) *Recorder {
+	return &Recorder{inner: inner, pg: pg, model: model, prof: profName, recordsOnly: true}
 }
 
 // parseSession extracts task id and worker role from session strings like
@@ -116,16 +119,17 @@ func parseSession(s string) (taskID, worker string) {
 	return taskID, worker
 }
 
-// Stream forwards provider events and records only their projected metadata.
+// Stream forwards provider events. With recording on it also accumulates the
+// answered response and stores one llm_records row when the stream ends.
 //
 // The session identifier (e.g. "exp1-worker-i3") is carried on ctx by the norma
 // harness via transcript.WithSessionID; reading it per-call is race-free even when
 // planner and multiple workers share one Recorder instance.
 func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-	// Projected trace recording is gated by the
-	// llm_record setting. Lightweight usage metering always runs — it powers token
-	// stats and must be complete even for interrupted/failed runs, so it is NOT
-	// gated. Only trace preparation and capture are skipped when off.
+	// Trace recording is gated by the llm_record setting. Lightweight usage
+	// metering always runs — it powers token stats and must be complete even for
+	// interrupted/failed runs, so it is NOT gated. Only trace accumulation and the
+	// llm_records row are skipped when off.
 	recordBodies := r.enabled == nil || r.enabled()
 	start := time.Now()
 	session := transcript.SessionIDFrom(ctx)
@@ -141,26 +145,32 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 		taskID = parsedID
 	}
 
-	// Never serialize message/tool contents for the recording sink. Capture stays
-	// transient; persistence reads only whether a wire attempt existed.
-	ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
-	var reqBody map[string]any
+	// Capture stays metadata-only: persistence reads only attempt status and
+	// presence, never wire bodies.
 	var capt *Capture
-	if recordBodies {
-		reqBody = r.requestMetadata(req)
-	}
-	if recordBodies || diagnosticlog.From(ctx) != nil {
-		ctx, capt = NewMetadataCapture(ctx)
+	if !r.recordsOnly {
+		ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
+		if recordBodies || diagnosticlog.From(ctx) != nil {
+			ctx, capt = NewMetadataCapture(ctx)
+		}
 	}
 
 	return func(yield func(llm.StreamEvent, error) bool) {
-		diagnosticFinish := r.startDiagnostic(ctx, capt)
+		diagnosticFinish := func(llm.Usage, error, bool, string) {}
+		if !r.recordsOnly {
+			diagnosticFinish = r.startDiagnostic(ctx, capt)
+		}
+		var acc *llm.Accumulator
+		if recordBodies {
+			acc = llm.NewAccumulator()
+		}
 		streamComplete := false
+		// answered는 제공자가 응답 사건을 하나라도 돌려줬는지다. 응답이 없던 호출(보내기 전 거부 포함)은 본문을 남기지 않는다.
+		answered := false
 		var (
-			hasThinking bool
-			usage       llm.Usage
-			stopReason  string
-			streamErr   error
+			usage      llm.Usage
+			stopReason string
+			streamErr  error
 		)
 
 		finished := false
@@ -169,16 +179,24 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 				return
 			}
 			finished = true
-			diagnosticFinish(usage, err, streamComplete, stopReason)
 			status := "ok"
 			if err != nil {
 				status = "error"
 			}
-			// Lightweight metering row — always written.
-			r.recordUsage(taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
+			if !r.recordsOnly {
+				diagnosticFinish(usage, err, streamComplete, stopReason)
+				// Lightweight metering row — always written.
+				r.recordUsage(taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
+			}
 			// Heavy trace row — only when body recording is on.
 			if recordBodies {
-				r.record(session, taskID, worker, reqBody, capt, start, hasThinking, usage, stopReason, err)
+				call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
+					errorCode: recordErrorCode(ctx, err, answered, capt)}
+				if answered {
+					msg := acc.Message()
+					call.request, call.response = &req, &msg
+				}
+				r.record(call)
 			}
 		}
 		defer func() { finish(ctx.Err()) }()
@@ -192,15 +210,16 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 				}
 				return
 			}
-			// Track usage and content presence without accumulating private text.
+			answered = true
+			if acc != nil {
+				acc.Add(ev)
+			}
 			// Anthropic (and the other providers) split token usage across events:
 			// message_start carries ONLY the input side (input + cache), message_delta
 			// ONLY the output. They must be FOLDED with Add — overwriting on delta
 			// would zero out the input already counted at start (mirrors the SDK's own
 			// llm.Accumulator; see norma/llm/accumulate.go).
 			switch ev.Type {
-			case llm.SEThinkingDelta:
-				hasThinking = hasThinking || ev.Text != ""
 			case llm.SEMessageStart:
 				usage.Add(ev.Usage)
 			case llm.SEMessageDelta:
@@ -221,7 +240,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 }
 
 // Complete implements the atomic completion path while preserving the same
-// usage metering, normalized body recording and raw wire capture as Stream.
+// usage metering and recording rules as Stream.
 func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	recordBodies := r.enabled == nil || r.enabled()
 	start := time.Now()
@@ -236,37 +255,38 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		taskID = parsedID
 	}
 
-	ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
-	var reqBody map[string]any
 	var capt *Capture
-	if recordBodies {
-		reqBody = r.requestMetadata(req)
-	}
-	if recordBodies || diagnosticlog.From(ctx) != nil {
-		ctx, capt = NewMetadataCapture(ctx)
-	}
-
-	diagnosticFinish := r.startDiagnostic(ctx, capt)
-	msg, stopReason, usage, err := r.inner.Complete(ctx, req)
-	diagnosticFinish(usage, err, true, stopReason)
-	status := "ok"
-	if err != nil {
-		status = "error"
-	}
-	r.recordUsage(taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
-	if recordBodies {
-		r.record(session, taskID, worker, reqBody, capt, start, hasThinkingContent(msg), usage, stopReason, err)
-	}
-	return msg, stopReason, usage, err
-}
-
-func hasThinkingContent(msg llm.Message) bool {
-	for _, block := range msg.Content {
-		if block.Type == llm.BlockThinking && block.Thinking != "" {
-			return true
+	if !r.recordsOnly {
+		ctx = diagnosticlog.WithRole(ctx, diagnosticCallRole(ctx, worker))
+		if recordBodies || diagnosticlog.From(ctx) != nil {
+			ctx, capt = NewMetadataCapture(ctx)
 		}
 	}
-	return false
+
+	diagnosticFinish := func(llm.Usage, error, bool, string) {}
+	if !r.recordsOnly {
+		diagnosticFinish = r.startDiagnostic(ctx, capt)
+	}
+	msg, stopReason, usage, err := r.inner.Complete(ctx, req)
+	if !r.recordsOnly {
+		diagnosticFinish(usage, err, true, stopReason)
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		r.recordUsage(taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
+	}
+	if recordBodies {
+		// 원자 호출은 오류 없이 돌아온 것만 응답을 받은 것으로 본다(오류와 같이 온 부분 응답은 본문으로 남기지 않는다).
+		answered := err == nil
+		call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
+			errorCode: recordErrorCode(ctx, err, answered, capt)}
+		if answered {
+			call.request, call.response = &req, &msg
+		}
+		r.record(call)
+	}
+	return msg, stopReason, usage, err
 }
 
 // recordUsage appends one lightweight metering row to llm_usage (no bodies). Skips
@@ -297,44 +317,92 @@ func (r *Recorder) recordUsage(taskID string, expID int64, worker string, usage 
 	}
 }
 
+// recordedCall은 llm_records 한 행의 재료다. request·response는 제공자가 응답한 호출에만 있다.
+type recordedCall struct {
+	session, taskID, worker string
+	start                   time.Time
+	usage                   llm.Usage
+	stopReason              string
+	err                     error
+	errorCode               string
+	request                 *llm.CompletionRequest
+	response                *llm.Message
+}
+
 // record persists one LLM call to PostgreSQL before the provider stream returns.
 // Keeping the write inside the owning task operation means task deletion can
 // drain calls and then remove records without a late async insert recreating one.
-func (r *Recorder) record(session, taskID, worker string, reqBody map[string]any, capt *Capture, start time.Time, hasThinking bool, usage llm.Usage, stopReason string, streamErr error) {
+//
+// 본문(프롬프트·응답)은 제공자가 응답한 호출(call.request != nil)만 싣는다. 응답이 없던 호출은 메타데이터와 고정 사유
+// 코드(error 칸)만 남는다. 프롬프트 직렬화도 이 갈래 안에서만 한다.
+func (r *Recorder) record(call recordedCall) {
 	if r.pg == nil {
 		return
 	}
-	bodies, err := r.projectBodies(reqBody, hasThinking, usage, stopReason, capt, streamErr != nil)
-	if err != nil {
-		log.Print("[llmrec] DLP projection failed; body recording blocked")
-		return
-	}
-	latency := int(time.Since(start).Milliseconds())
 	status := "ok"
-	if streamErr != nil {
+	if call.err != nil {
 		status = "error"
 	}
-
 	rec := &db.LLMRecord{
-		SessionID:    session,
-		TaskID:       taskID,
-		Worker:       worker,
+		SessionID:    call.session,
+		TaskID:       call.taskID,
+		Worker:       call.worker,
 		Model:        r.model,
 		ProfileName:  r.prof,
-		LatencyMs:    latency,
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		CacheRead:    usage.CacheReadTokens,
-		CacheWrite:   usage.CacheWriteTokens,
+		LatencyMs:    int(time.Since(call.start).Milliseconds()),
+		InputTokens:  call.usage.InputTokens,
+		OutputTokens: call.usage.OutputTokens,
+		CacheRead:    call.usage.CacheReadTokens,
+		CacheWrite:   call.usage.CacheWriteTokens,
 		Status:       status,
-		Error:        bodies.Error,
-		RequestBody:  string(bodies.Request),
-		ResponseBody: string(bodies.Response),
-		RawRequest:   bodies.RawRequest,
-		RawResponse:  bodies.RawResponse,
+		Error:        call.errorCode,
 	}
-
+	reserved := int64(0)
+	if call.request != nil && call.response != nil {
+		reserved = r.fillBodies(rec, call)
+	}
 	if err := r.pg.InsertLLMRecord(rec); err != nil {
+		runRecordBudget.release(call.taskID, reserved)
 		log.Print("[llmrec] insert failed")
 	}
+}
+
+// fillBodies는 본문 칸을 채우고 상한에서 잡은 바이트를 돌려준다. 회차 상한을 넘거나 직렬화하지 못하면 글 없이 크기·
+// 해시와 까닭만 남긴다.
+func (r *Recorder) fillBodies(rec *db.LLMRecord, call recordedCall) int64 {
+	var prompt, answer recordedText
+	reqText, reqErr := r.requestText(*call.request)
+	respText, respErr := responseText(*call.response, call.stopReason, call.usage)
+	if reqErr != nil || respErr != nil {
+		log.Print("[llmrec] 본문을 직렬화하지 못해 크기·해시 없이 표지만 남김")
+		prompt = recordedText{Format: recordFormat, Dropped: droppedSerializeError}
+		answer = prompt
+		r.setBodies(rec, prompt, answer)
+		runRecordBudget.add(call.taskID, int64(len(rec.RequestBody)+len(rec.ResponseBody)))
+		return 0
+	}
+	prompt = clipText(reqText, promptHeadBytes, promptTailBytes)
+	answer = clipText(respText, responseHeadBytes, 0)
+	if !r.setBodies(rec, prompt, answer) {
+		return 0
+	}
+	n := int64(len(rec.Error) + len(rec.RequestBody) + len(rec.ResponseBody))
+	if runRecordBudget.reserve(call.taskID, n, func() (int64, error) { return r.pg.LLMRecordBytesForTask(call.taskID) }) {
+		return n
+	}
+	r.setBodies(rec, droppedText(prompt, droppedRunLimit), droppedText(answer, droppedRunLimit))
+	runRecordBudget.add(call.taskID, int64(len(rec.RequestBody)+len(rec.ResponseBody)))
+	return 0
+}
+
+func (r *Recorder) setBodies(rec *db.LLMRecord, prompt, answer recordedText) bool {
+	request, reqErr := recordJSON(prompt)
+	response, respErr := recordJSON(answer)
+	if reqErr != nil || respErr != nil {
+		log.Print("[llmrec] 본문 칸 봉투를 만들지 못해 본문 없이 남김")
+		rec.RequestBody, rec.ResponseBody = "", ""
+		return false
+	}
+	rec.RequestBody, rec.ResponseBody = request, response
+	return true
 }
