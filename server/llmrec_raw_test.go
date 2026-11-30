@@ -11,17 +11,16 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/dlp"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/google/uuid"
 )
 
-// Full chain against a real PG: Recorder → norma provider → capturing transport
-// → DLP → llm_records. The model receives the original request and the consumer
-// receives the original stream, while stored normalized/raw bodies are redacted.
-func TestRecorderRedactsNormalizedAndRawWireBodies(t *testing.T) {
+// 실제 PG에서 Recorder → norma provider → transport → llm_records 전체 길. 모델은 원래 요청을, 호출자는 원래 스트림을
+// 받고, 제공자가 응답한 이 호출의 프롬프트 · 응답 · 도구 입력이 가림 없이 기록된다(DLP 폐기 ⑥-2c). raw 칸은 wire 캡처
+// (PR-2) 전까지 비어 있다.
+func TestRecorderStoresAnsweredWireCallBodies(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
@@ -32,7 +31,7 @@ func TestRecorderRedactsNormalizedAndRawWireBodies(t *testing.T) {
 		t.Fatalf("ensure table: %v", err)
 	}
 
-	const secret = "dlp-server-synthetic-secret"
+	const secret = "recorded-server-synthetic-value"
 	sse := strings.Join([]string{
 		`event: message_start`,
 		`data: {"type":"message_start","message":{"id":"msg_raw","usage":{"input_tokens":5,"output_tokens":0}}}`,
@@ -40,7 +39,7 @@ func TestRecorderRedactsNormalizedAndRawWireBodies(t *testing.T) {
 		`event: content_block_delta`,
 		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + secret + `"}}`,
 		``,
-		// Tool input is another raw-only path that must not bypass storage DLP.
+		// 도구 입력도 응답 칸에 기록된다.
 		`event: content_block_start`,
 		`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_raw","name":"bash"}}`,
 		``,
@@ -120,13 +119,18 @@ func TestRecorderRedactsNormalizedAndRawWireBodies(t *testing.T) {
 		t.Fatalf("GetLLMRecord: %v", err)
 	}
 
-	if got.RawRequest != dlp.Redacted || got.RawResponse != dlp.Redacted ||
-		!json.Valid([]byte(got.RequestBody)) || !json.Valid([]byte(got.ResponseBody)) {
-		t.Fatal("normalized/raw storage policy was bypassed")
+	var prompt, answer struct {
+		Format string `json:"format"`
+		Text   string `json:"text"`
 	}
-	encoded, err := json.Marshal(got)
-	if err != nil || strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), "toolu_raw") {
-		t.Fatal("sensitive provider content reached the stored record")
+	if got.RawRequest != "" || got.RawResponse != "" || got.Error != "" ||
+		json.Unmarshal([]byte(got.RequestBody), &prompt) != nil || json.Unmarshal([]byte(got.ResponseBody), &answer) != nil ||
+		prompt.Format != "llmrec_text_v1" || answer.Format != "llmrec_text_v1" {
+		t.Fatalf("stored record shape changed: %+v", got)
+	}
+	if strings.Count(prompt.Text, secret) != 2 || !strings.Contains(answer.Text, secret) || !strings.Contains(answer.Text, "toolu_raw") ||
+		!strings.Contains(answer.Text, `"command":"`+secret+`"`) {
+		t.Fatalf("answered call body not recorded: prompt=%s answer=%s", prompt.Text, answer.Text)
 	}
 	if got.InputTokens != 5 || got.OutputTokens != 9 || got.Status != "ok" {
 		t.Fatal("recording lost usage or call status")
