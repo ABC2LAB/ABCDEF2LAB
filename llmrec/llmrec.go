@@ -362,54 +362,70 @@ func (r *Recorder) record(call recordedCall) {
 		CacheRead:    call.usage.CacheReadTokens,
 		CacheWrite:   call.usage.CacheWriteTokens,
 		Status:       status,
-		Error:        call.errorCode,
 	}
-	reserved := int64(0)
-	if call.request != nil && call.response != nil {
-		reserved = r.fillBodies(rec, call)
-	}
+	reserved := r.fitRecordText(rec, call)
 	if err := r.pg.InsertLLMRecord(rec); err != nil {
 		runRecordBudget.release(call.taskID, reserved)
 		log.Print("[llmrec] insert failed")
 	}
 }
 
-// fillBodies는 본문 칸을 채우고 상한에서 잡은 바이트를 돌려준다. 회차 상한을 넘거나 직렬화하지 못하면 글 없이 크기·
-// 해시와 까닭만 남긴다.
-func (r *Recorder) fillBodies(rec *db.LLMRecord, call recordedCall) int64 {
-	var prompt, answer recordedText
+// recordTexts는 한 행의 글 칸(error·request_body·response_body)이다. 회차 상한은 이 칸들의 바이트 합으로 센다.
+type recordTexts struct {
+	errorCode, request, response string
+}
+
+func (t recordTexts) bytes() int64 {
+	return int64(len(t.errorCode) + len(t.request) + len(t.response))
+}
+
+// fitRecordText는 글 칸을 회차 상한 안에서 채우고 상한에서 잡은 바이트를 돌려준다. 고를 수 있는 모양을 큰 것부터 잡아
+// 본다: 본문 → 글 없이 크기·해시·까닭만 남긴 표지 → 본문 칸 비움(사유 코드만) → 글 칸 모두 비움. 표지와 사유 코드도
+// 상한 안에서 잡으므로 회차 총량은 상한을 넘지 않는다. 이미 쓴 양을 읽지 못하면 글 칸을 모두 비운다(상한을 지킬 수
+// 없음). 행(토큰·상태·지연)은 어느 경우에도 남는다.
+func (r *Recorder) fitRecordText(rec *db.LLMRecord, call recordedCall) int64 {
+	load := func() (int64, error) { return r.pg.LLMRecordBytesForTask(call.taskID) }
+	for _, choice := range append(r.bodyChoices(call), recordTexts{errorCode: call.errorCode}) {
+		n := choice.bytes()
+		ok, err := runRecordBudget.reserve(call.taskID, n, load)
+		if err != nil {
+			break
+		}
+		if ok {
+			rec.Error, rec.RequestBody, rec.ResponseBody = choice.errorCode, choice.request, choice.response
+			return n
+		}
+	}
+	rec.Error, rec.RequestBody, rec.ResponseBody = "", "", ""
+	return 0
+}
+
+// bodyChoices는 응답한 호출의 본문 모양을 큰 것부터 돌려준다(본문, 그다음 상한 표지). 직렬화하지 못하면 크기·해시 없는
+// 표지 하나다. 응답이 없던 호출은 없다.
+func (r *Recorder) bodyChoices(call recordedCall) []recordTexts {
+	if call.request == nil || call.response == nil {
+		return nil
+	}
 	reqText, reqErr := r.requestText(*call.request)
 	respText, respErr := responseText(*call.response, call.stopReason, call.usage)
 	if reqErr != nil || respErr != nil {
 		log.Print("[llmrec] 본문을 직렬화하지 못해 크기·해시 없이 표지만 남김")
-		prompt = recordedText{Format: recordFormat, Dropped: droppedSerializeError}
-		answer = prompt
-		r.setBodies(rec, prompt, answer)
-		runRecordBudget.add(call.taskID, int64(len(rec.RequestBody)+len(rec.ResponseBody)))
-		return 0
+		marker := recordedText{Format: recordFormat, Dropped: droppedSerializeError}
+		return envelopeChoice(call.errorCode, marker, marker)
 	}
-	prompt = clipText(reqText, promptHeadBytes, promptTailBytes)
-	answer = clipText(respText, responseHeadBytes, 0)
-	if !r.setBodies(rec, prompt, answer) {
-		return 0
-	}
-	n := int64(len(rec.Error) + len(rec.RequestBody) + len(rec.ResponseBody))
-	if runRecordBudget.reserve(call.taskID, n, func() (int64, error) { return r.pg.LLMRecordBytesForTask(call.taskID) }) {
-		return n
-	}
-	r.setBodies(rec, droppedText(prompt, droppedRunLimit), droppedText(answer, droppedRunLimit))
-	runRecordBudget.add(call.taskID, int64(len(rec.RequestBody)+len(rec.ResponseBody)))
-	return 0
+	prompt := clipText(reqText, promptHeadBytes, promptTailBytes)
+	answer := clipText(respText, responseHeadBytes, 0)
+	return append(envelopeChoice(call.errorCode, prompt, answer),
+		envelopeChoice(call.errorCode, droppedText(prompt, droppedRunLimit), droppedText(answer, droppedRunLimit))...)
 }
 
-func (r *Recorder) setBodies(rec *db.LLMRecord, prompt, answer recordedText) bool {
+// envelopeChoice는 두 본문 칸의 봉투다. 봉투를 만들지 못하면 그 모양은 고르지 않는다.
+func envelopeChoice(errorCode string, prompt, answer recordedText) []recordTexts {
 	request, reqErr := recordJSON(prompt)
 	response, respErr := recordJSON(answer)
 	if reqErr != nil || respErr != nil {
-		log.Print("[llmrec] 본문 칸 봉투를 만들지 못해 본문 없이 남김")
-		rec.RequestBody, rec.ResponseBody = "", ""
-		return false
+		log.Print("[llmrec] 본문 칸 봉투를 만들지 못해 그 모양을 건너뜀")
+		return nil
 	}
-	rec.RequestBody, rec.ResponseBody = request, response
-	return true
+	return []recordTexts{{errorCode: errorCode, request: request, response: response}}
 }

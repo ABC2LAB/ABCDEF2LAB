@@ -138,24 +138,39 @@ func TestRecordBudgetLimitsPerRunAndFailsClosedOnLoadError(t *testing.T) {
 	b := newRecordBudget(100)
 	loads := 0
 	load := func() (int64, error) { loads++; return 40, nil }
-	if !b.reserve("task-1", 60, load) || b.reserve("task-1", 1, load) {
+	reserve := func(task string, n int64, load func() (int64, error)) bool {
+		t.Helper()
+		ok, err := b.reserve(task, n, load)
+		if err != nil {
+			t.Fatalf("unexpected load error: %v", err)
+		}
+		return ok
+	}
+	if !reserve("task-1", 60, load) || reserve("task-1", 1, load) {
 		t.Fatal("stored bytes from the database were not counted toward the run limit")
+	}
+	if !reserve("task-1", 0, load) {
+		t.Fatal("an empty row must fit a run at its limit")
 	}
 	if loads != 1 {
 		t.Fatalf("stored bytes loaded %d times, want once", loads)
 	}
 	b.release("task-1", 60)
-	if !b.reserve("task-1", 60, load) {
+	if !reserve("task-1", 60, load) {
 		t.Fatal("released bytes were not returned")
 	}
-	if !b.reserve("task-2", 100, func() (int64, error) { return 0, nil }) {
+	if !reserve("task-2", 100, func() (int64, error) { return 0, nil }) {
 		t.Fatal("runs must not share one limit")
 	}
-	if b.reserve("task-3", 1, func() (int64, error) { return 0, errors.New("db down") }) {
-		t.Fatal("unknown stored bytes must not allow body recording")
+	if ok, err := b.reserve("task-3", 1, func() (int64, error) { return 0, errors.New("db down") }); ok || err == nil {
+		t.Fatal("unknown stored bytes must not allow recording")
 	}
-	if b.reserve("task-3", 1, func() (int64, error) { return 0, nil }) != true {
+	if !reserve("task-3", 1, func() (int64, error) { return 0, nil }) {
 		t.Fatal("a failed load must be retried on the next call")
+	}
+	// DB가 이미 상한을 넘긴 회차(옛 행 등)는 빈 행도 잡지 않는다.
+	if reserve("task-4", 0, func() (int64, error) { return 101, nil }) {
+		t.Fatal("a run already over the limit accepted more bytes")
 	}
 }
 

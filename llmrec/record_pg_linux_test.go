@@ -377,7 +377,9 @@ func TestRecordsOnlyRecorderClassifiesOpenRouterHTTPStatus(t *testing.T) {
 	}
 }
 
-func TestRecorderRunLimitDropsBodiesButKeepsSizeAndHash(t *testing.T) {
+// 회차 상한은 표지·사유 코드까지 센다: 본문이 안 들어가면 표지, 표지도 안 들어가면 본문 칸을 비우고, 사유 코드도 안
+// 들어가면 비운다. 상한에 닿은 뒤 호출이 이어져도 회차 총량(LLMRecordBytesForTask)은 상한을 넘지 않는다(동찬 리뷰 P2).
+func TestRecorderRunLimitCountsMarkersAndNeverExceedsLimit(t *testing.T) {
 	pg := recordPG(t)
 	const limit = 8 << 10
 	saved := runRecordBudget
@@ -385,35 +387,90 @@ func TestRecorderRunLimitDropsBodiesButKeepsSizeAndHash(t *testing.T) {
 	t.Cleanup(func() { runRecordBudget = saved })
 
 	profile := recordProfile(t, pg)
-	recorder := Wrap(&recordProvider{}, pg, "fixture-model", profile, "", "", func() bool { return true })
-	fresh := WithTaskID(transcript.WithSessionID(t.Context(), "exp906-worker-"+uuid.NewString()), "limit-fresh-"+uuid.NewString())
-	if err := runRecorder(t, recorder, fresh, false, recordRequest("")); err != nil {
-		t.Fatal(err)
+	recorder := WrapRecordsOnly(&recordProvider{}, pg, "fixture-model", profile)
+	req, msg := recordRequest(""), (&recordProvider{}).answer()
+	choices := recorder.bodyChoices(recordedCall{request: &req, response: &msg, stopReason: "tool_use", usage: llm.Usage{InputTokens: 11, OutputTokens: 5}})
+	if len(choices) != 2 {
+		t.Fatalf("answered call choices = %d, want body and marker", len(choices))
 	}
-	_, rec, _ := storedRecords(t, pg, profile, recordPrompt)
-	if decodeRecorded(t, rec.RequestBody).Text == "" {
-		t.Fatal("a run under the limit lost its body")
+	full, marker := choices[0].bytes(), choices[1].bytes()
+	if full >= limit || marker >= full || marker == 0 {
+		t.Fatalf("fixture sizes do not test the boundary: full=%d marker=%d", full, marker)
 	}
 
-	// 다른 프로세스가 이미 상한 가까이 쓴 회차: DB의 기록량부터 센다.
-	full := "limit-full-" + uuid.NewString()
-	if err := pg.InsertLLMRecord(&db.LLMRecord{TaskID: full, ProfileName: profile, Status: "ok", RequestBody: strings.Repeat("x", limit-16)}); err != nil {
-		t.Fatal(err)
+	run := func(task string, provider *recordProvider) *db.LLMRecord {
+		t.Helper()
+		ctx := WithTaskID(transcript.WithSessionID(t.Context(), "exp906-worker-"+uuid.NewString()), task)
+		_ = runRecorder(t, WrapRecordsOnly(provider, pg, "fixture-model", profile), ctx, false, req)
+		var id int64
+		if err := pg.QueryRow(`SELECT max(id) FROM llm_records WHERE task_id=$1`, task).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := pg.GetLLMRecord(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
 	}
-	ctx := WithTaskID(transcript.WithSessionID(t.Context(), "exp906-worker-"+uuid.NewString()), full)
-	if err := runRecorder(t, recorder, ctx, true, recordRequest("")); err != nil {
-		t.Fatal(err)
+	stored := func(task string) int64 {
+		t.Helper()
+		n, err := pg.LLMRecordBytesForTask(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
-	_, rec, _ = storedRecords(t, pg, profile, recordPrompt)
-	if rec.TaskID != full {
-		t.Fatal("limit row not found")
+	prefill := func(n int) string {
+		t.Helper()
+		task := "limit-" + uuid.NewString()
+		if err := pg.InsertLLMRecord(&db.LLMRecord{TaskID: task, ProfileName: profile, Status: "ok", RequestBody: strings.Repeat("x", n)}); err != nil {
+			t.Fatal(err)
+		}
+		return task
 	}
+
+	// 상한 아래 회차는 본문 그대로.
+	fresh := "limit-fresh-" + uuid.NewString()
+	if rec := run(fresh, &recordProvider{}); !strings.Contains(decodeRecorded(t, rec.RequestBody).Text, recordPrompt) || stored(fresh) != full {
+		t.Fatalf("a run under the limit lost its body: stored=%d full=%d", stored(fresh), full)
+	}
+
+	// 다른 프로세스가 표지 하나만큼 남기고 쓴 회차: 표지가 딱 들어가고 총량이 상한과 같다.
+	exact := prefill(limit - int(marker))
+	rec := run(exact, &recordProvider{})
 	for _, field := range []recordedText{decodeRecorded(t, rec.RequestBody), decodeRecorded(t, rec.ResponseBody)} {
 		if field.Dropped != droppedRunLimit || field.Text != "" || field.Head != "" || field.Bytes == 0 || field.OmittedBytes != field.Bytes || len(field.SHA256) != sha256.Size*2 {
 			t.Fatalf("over-limit body = %+v", field)
 		}
 	}
-	if strings.Contains(rec.RequestBody+rec.ResponseBody, recordPrompt) || rec.Status != "ok" {
-		t.Fatal("over-limit row kept text or lost status")
+	if rec.Status != "ok" || rec.InputTokens != 11 || stored(exact) != limit {
+		t.Fatalf("marker row = %+v stored=%d", rec, stored(exact))
+	}
+	// 상한에 닿은 회차에 호출이 이어져도 글 칸은 비고 행(토큰·상태)은 남는다.
+	for i := 0; i < 3; i++ {
+		rec = run(exact, &recordProvider{})
+		if rec.RequestBody != "" || rec.ResponseBody != "" || rec.Error != "" || rec.Status != "ok" || rec.InputTokens != 11 {
+			t.Fatalf("call %d after the limit = %+v", i, rec)
+		}
+	}
+	rec = run(exact, &recordProvider{refuse: true, httpStatus: 429})
+	if rec.Error != "" || rec.Status != "error" || stored(exact) != limit {
+		t.Fatalf("unanswered call after the limit = %+v stored=%d", rec, stored(exact))
+	}
+
+	// 표지가 1바이트 모자란 회차: 본문 칸을 비운다.
+	short := prefill(limit - int(marker) + 1)
+	if rec := run(short, &recordProvider{}); rec.RequestBody != "" || rec.ResponseBody != "" || stored(short) > limit {
+		t.Fatalf("marker over the limit was stored: %+v stored=%d", rec, stored(short))
+	}
+
+	// 사유 코드만 남는 호출도 상한 안에서: 들어가면 남기고, 안 들어가면 비운다(status는 error 그대로).
+	room := prefill(limit - len("http_rate_limited"))
+	if rec := run(room, &recordProvider{refuse: true, httpStatus: 429}); rec.Error != "http_rate_limited" || stored(room) != limit {
+		t.Fatalf("error code that fits was not kept: %+v stored=%d", rec, stored(room))
+	}
+	tight := prefill(limit - len("http_rate_limited") + 1)
+	if rec := run(tight, &recordProvider{refuse: true, httpStatus: 429}); rec.Error != "" || rec.Status != "error" || stored(tight) > limit {
+		t.Fatalf("error code over the limit was stored: %+v stored=%d", rec, stored(tight))
 	}
 }

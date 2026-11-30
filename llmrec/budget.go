@@ -20,34 +20,26 @@ func newRecordBudget(limit int64) *recordBudget {
 	return &recordBudget{limit: limit, used: map[string]int64{}}
 }
 
-// reserve는 n바이트를 쓸 수 있으면 잡고 true다. 이미 쓴 양을 읽지 못하면 쓰지 않는다(false, 상한을 지킬 수 없음).
-func (b *recordBudget) reserve(task string, n int64, load func() (int64, error)) bool {
+// reserve는 n바이트를 쓸 수 있으면 잡고 true다. 표지·사유 코드도 이걸로 잡는다(상한 밖에서 따로 세는 몫이 없다).
+// 이미 쓴 양을 읽지 못하면 오류다(상한을 지킬 수 없으니 호출자는 아무 글도 쓰지 않는다). 다음 호출이 다시 읽는다.
+func (b *recordBudget) reserve(task string, n int64, load func() (int64, error)) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	used, ok := b.used[task]
 	if !ok {
 		stored, err := load()
 		if err != nil {
-			log.Print("[llmrec] 회차 기록량을 읽지 못해 이번 호출 본문을 남기지 않음")
-			return false
+			log.Print("[llmrec] 회차 기록량을 읽지 못해 이번 호출 글 칸을 남기지 않음")
+			return false, err
 		}
 		used = stored
+		b.used[task] = used
 	}
 	if used+n > b.limit {
-		b.used[task] = used
-		return false
+		return false, nil
 	}
 	b.used[task] = used + n
-	return true
-}
-
-// add는 상한과 상관없이 센다(본문 대신 남기는 작은 표지).
-func (b *recordBudget) add(task string, n int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if used, ok := b.used[task]; ok {
-		b.used[task] = used + n
-	}
+	return true, nil
 }
 
 // release는 저장하지 못한 몫을 되돌린다.
