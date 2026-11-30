@@ -27,6 +27,9 @@ MODEL_CREDENTIALS_PATH = "/api/product/model-credentials"
 CATALOG_PATH = "/api/diagnoses/v2/catalog"
 # 가로채기 판정 모델 설정(원본과 같은 경로, runner_engine.JUDGE_CONFIG_PATH). enabled만 읽는다.
 JUDGE_CONFIG_PATH = "/api/intercept/judge"
+# 제품 API에 판정 모델 설정 경로가 없음(404). 제품은 그 설정을 켜는 PUT도 허용 목록(server/first_diagnosis_startup.go
+# firstDiagnosisRoutes) 밖이고 O는 회차마다 새 설치라 늘 기본값(꺼짐)이다(2026-11-30 사용자, 근거는 docs/evaluation/official-run.md 0절).
+PRODUCT_JUDGE_ROUTE_ABSENT = "product_judge_route_absent"
 TARGETS_PATH = "/api/product/targets"
 DRAFTS_PATH = "/api/diagnoses/v2/drafts"
 CONTROL_POLICY_FORMAT = "abc2lab.control-policy-view/v1"
@@ -179,8 +182,16 @@ class ProductDriver:
         self._secrets.append(token)
 
     def judge_enabled(self) -> bool:
-        """가로채기 판정 모델이 켜져 있는지(로그인 뒤, `GET /api/intercept/judge`의 enabled). 지침·프로필 칸은 남기지 않는다."""
-        value = self._call("GET", JUDGE_CONFIG_PATH)
+        """가로채기 판정 모델이 켜져 있는지(로그인 뒤, `GET /api/intercept/judge`의 enabled). 지침·프로필 칸은 남기지 않는다.
+
+        지금 제품 API는 이 경로를 열지 않아 404다(2026-11-30 러너 합성). 그때는 PRODUCT_JUDGE_ROUTE_ABSENT로 따로 알린다 — O 공식
+        확인이 그 경우만 통과시킨다(check_official_llm_judge). 그 밖의 실패는 지금처럼 고정 코드다."""
+        try:
+            value = self._call("GET", JUDGE_CONFIG_PATH)
+        except ProductAPIError as exc:
+            if str(exc).startswith("product_http_404:"):
+                raise ProductAPIError(PRODUCT_JUDGE_ROUTE_ABSENT) from None
+            raise
         enabled = value.get("enabled") if isinstance(value, dict) else None
         if type(enabled) is not bool:
             raise ProductAPIError("product_judge_invalid")

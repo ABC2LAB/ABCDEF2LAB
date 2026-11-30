@@ -185,6 +185,8 @@ LLM_JUDGE_NAME = "llm-judge.json"
 LLM_JUDGE_FORMAT = "abc2lab-eval-runner-llm-judge-v1"
 LLM_JUDGE_ENABLED_REASON = "llm_judge_enabled"
 LLM_JUDGE_UNCONFIRMED_REASON = "llm_judge_unconfirmed"
+# O 제품에 판정 모델 설정 경로가 없음(runner_product.PRODUCT_JUDGE_ROUTE_ABSENT와 같은 값, 시험이 대조). O 공식 확인만 이 경우를 통과시킨다.
+LLM_JUDGE_ROUTE_ABSENT = "product_judge_route_absent"
 _JUDGE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -202,9 +204,14 @@ def llm_judge_record(read: Callable[[], bool]) -> dict:
     return {"format": LLM_JUDGE_FORMAT, "enabled": enabled, "error": None}
 
 
-def check_official_llm_judge(record: dict) -> None:
-    """공식 회차의 판정 모델 꺼짐 확인. 켜졌거나 못 읽었으면(꺼졌다고 할 수 없음) 설정 오류이고 사유는 뒤에 붙인다."""
+def check_official_llm_judge(record: dict, *, route_absent_ok: bool = False) -> None:
+    """공식 회차의 판정 모델 꺼짐 확인. 켜졌거나 못 읽었으면(꺼졌다고 할 수 없음) 설정 오류이고 사유는 뒤에 붙인다.
+
+    route_absent_ok(O만, 2026-11-30 사용자): 제품에 설정 경로가 없다는 404(product_judge_route_absent)는 통과한다. 제품은 그 설정을
+    켤 경로가 막혀 있고 O는 회차마다 새 설치다. 경로가 생겨 200이 오면 값으로 확인하고, 그 밖의 실패는 그대로 설정 오류다."""
     if record.get("enabled") is None:
+        if route_absent_ok and record.get("error") == LLM_JUDGE_ROUTE_ABSENT:
+            return
         raise RunFailure(CONFIG_END_REASON, (LLM_JUDGE_UNCONFIRMED_REASON,))
     if record["enabled"]:
         raise RunFailure(CONFIG_END_REASON, (LLM_JUDGE_ENABLED_REASON,))
