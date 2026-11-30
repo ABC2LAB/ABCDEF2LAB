@@ -28,12 +28,23 @@ var ErrModelInputProtectedValue = errors.New("model_input_protected_value")
 // protectedValueStopError는 보내기 전 검사가 회차를 멈춘(실행 문맥 원인 ErrModelInputProtectedValue) 실행의 오류다. 사용자 중지도
 // 실패도 아니므로 취소이면서 그 원인을 싣는다: 진단 실행 상태는 cancelled, 저장 기록(diagnosis-run)은 마감이 확인되면 cancelled,
 // 진단 로그 사유는 model_input_protected_value가 되어 초안(cancelled + model_input_protected_value)과 같다. 원래 오류도 남긴다.
-// 원인이 다르거나 오류가 없으면 그대로다.
+// 원인이 다르거나 오류가 없으면 그대로다. 이미 그렇게 감싼 오류는 다시 감싸지 않는다(감독자는 문맥 둘에 차례로 쓴다).
 func protectedValueStopError(ctx context.Context, err error) error {
 	if err == nil || ctx == nil || !errors.Is(context.Cause(ctx), ErrModelInputProtectedValue) {
 		return err
 	}
+	if errors.Is(err, ErrModelInputProtectedValue) && errors.Is(err, context.Canceled) {
+		return err
+	}
 	return errors.Join(ErrModelInputProtectedValue, context.Canceled, err)
+}
+
+// protectedRunStopError는 감독자 Run이 끝날 때의 protectedValueStopError다. 실행 문맥(runCtx, 진단 서비스가 만든 자식)과 감독자
+// 문맥(supervisorCtx, URL 실행기의 회차 문맥 아래 값 문맥) 둘을 본다. 회차 문맥은 Done을 먼저 닫고 자식들을 차례로 끊으므로, 그
+// 사이 감독자가 다른 취소(감독자 문맥 감시 · 게이트웨이 종료)로 먼저 끝나면 실행 문맥에는 아직 원인이 없다(#1024 러너 §7).
+// 감독자 문맥의 원인은 회차 문맥 자체의 원인이라 그 순간에도 보인다.
+func protectedRunStopError(runCtx, supervisorCtx context.Context, err error) error {
+	return protectedValueStopError(supervisorCtx, protectedValueStopError(runCtx, err))
 }
 
 // ErrProtectedValueTooShort는 꼭 지킬 보호 값이 하한(modelguard.MinValueBytes)보다 짧아 회차를 시작하지 않는다는 뜻이다.

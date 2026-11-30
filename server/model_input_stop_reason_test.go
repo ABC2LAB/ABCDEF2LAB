@@ -100,3 +100,35 @@ func TestDiagnosisServiceCancelsProtectedValueStop(t *testing.T) {
 		}
 	}
 }
+
+// 감독자 실행 문맥이 회차 문맥의 원인을 받기 전에 다른 취소로 먼저 끊겨도(원인 없는 취소), 감독자 문맥이 보내기 전 검사의
+// 원인을 갖고 있으면 감독자 오류 · 진단 로그 사유는 보호 값 중지다(#1024 러너 §7: 초안만 맞고 감독자는 user_cancelled).
+// 두 문맥이 모두 그 원인이면 한 번만 감싼다. 감독자 문맥이 다른 원인이면 그대로 사용자 중지다.
+func TestProtectedRunStopErrorReadsSupervisorContext(t *testing.T) {
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	cancelRun()
+	original := firstDiagnosisFailure(context.Canceled)
+
+	err := protectedRunStopError(runCtx, protectedStopContext(t), original)
+	if !errors.Is(err, ErrModelInputProtectedValue) || !errors.Is(err, context.Canceled) || !errors.Is(err, original) {
+		t.Fatalf("supervisor context cause was not carried: %v", err)
+	}
+	if status, reason := diagnosisLogOutcome(runCtx, err, "execution_failed"); status != "cancelled" || reason != ModelInputProtectedValueReason {
+		t.Fatalf("log outcome = %s/%s", status, reason)
+	}
+
+	both := protectedStopContext(t)
+	once := protectedValueStopError(both, original)
+	if got := protectedRunStopError(both, protectedStopContext(t), original); got.Error() != once.Error() {
+		t.Fatalf("wrapped twice: %q, want %q", got, once)
+	}
+
+	otherCtx, stopOther := context.WithCancelCause(t.Context())
+	stopOther(errors.New("other stop"))
+	if got := protectedRunStopError(runCtx, otherCtx, original); got != original {
+		t.Fatalf("unrelated supervisor cause changed the error: %v", got)
+	}
+	if status, reason := diagnosisLogOutcome(runCtx, original, "execution_failed"); status != "cancelled" || reason != "user_cancelled" {
+		t.Fatalf("plain cancel outcome = %s/%s", status, reason)
+	}
+}

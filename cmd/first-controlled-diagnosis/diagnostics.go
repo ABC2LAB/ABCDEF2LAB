@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/server"
 )
 
 // CLI 단계는 원문 로그를 재해석하지 않고 실제 제어 흐름의 성공 여부만 기록한다.
@@ -82,7 +83,10 @@ func (d *launchDiagnostics) finish(code *int) {
 	if *code != 0 {
 		status, reason = "failed", d.reason
 	}
-	if errors.Is(d.ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(context.Cause(d.ctx), server.ErrModelInputProtectedValue) {
+		// 보내기 전 검사가 회차 문맥을 끊었다. 사용자 중지가 아니다(초안 · 감독자 기록과 같은 사유).
+		status, reason = "cancelled", server.ModelInputProtectedValueReason
+	} else if errors.Is(d.ctx.Err(), context.DeadlineExceeded) {
 		status, reason = "timeout", "timeout"
 	} else if errors.Is(d.ctx.Err(), context.Canceled) {
 		status, reason = "cancelled", "user_cancelled"
@@ -175,7 +179,9 @@ func diagnosticFailureCode(err error) string {
 
 func (d *launchDiagnostics) endError(err error, reason string) {
 	status := "failed"
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(context.Cause(d.ctx), server.ErrModelInputProtectedValue) {
+		status, reason = "cancelled", server.ModelInputProtectedValueReason
+	} else if errors.Is(err, context.DeadlineExceeded) {
 		status, reason = "timeout", "timeout"
 	} else if errors.Is(err, context.Canceled) {
 		status, reason = "cancelled", "user_cancelled"
