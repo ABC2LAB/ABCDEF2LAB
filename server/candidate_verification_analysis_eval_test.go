@@ -291,7 +291,9 @@ func TestSelectedCandidateAnalysisInputsForGoldCases(t *testing.T) {
 			if stored {
 				missing[c.ID] = input.EvidenceSummary.Missing
 				last := ctx.Observations[len(ctx.Observations)-1]
-				wantStored := last.Source.CallRef != ctx.Candidate.CallRef && storedComparisonEligible(ctx, *ctx.OriginalObservation, last)
+				// 계정 붙은 후보는 저장 관찰 평가를 하지 않는다(9칸-2a).
+				wantStored := !candidateAccountBound(ctx.OriginalObservation) && last.Source.CallRef != ctx.Candidate.CallRef &&
+					storedComparisonEligible(ctx, *ctx.OriginalObservation, last)
 				if input.EvidenceSummary.StoredAssessmentPending != wantStored {
 					t.Fatalf("%s: stored assessment flag %v", c.ID, input.EvidenceSummary.StoredAssessmentPending)
 				}
