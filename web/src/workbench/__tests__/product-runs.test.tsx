@@ -229,6 +229,39 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(posts()).toEqual([]);
     expect(requests.some((r) => r.path === "/api/tasks")).toBe(false);
   });
+  it("끝난 점검 줄은 실행 실패 · 중지 사유를 한국어 문구로 보인다 — 코드나 '서버 사유 있음'만 보이지 않는다(사용자 11/29)", async () => {
+    jobs = structuredClone({
+      "job-s": {
+        ...b,
+        id: "job-s",
+        task_id: "61",
+        state: "cancelled",
+        reason_code: "stop_requested",
+        input: { ...running.input, display_name: "멈춘 점검" },
+      },
+      "job-p": {
+        ...c,
+        id: "job-p",
+        task_id: "62",
+        reason_code: "planning_exploration_failed",
+        input: { ...running.input, display_name: "탐색 실패 점검" },
+      },
+      "job-x": {
+        ...c,
+        id: "job-x",
+        task_id: "63",
+        reason_code: "closure_new_check_name",
+        input: { ...running.input, display_name: "마감 검사 실패" },
+      },
+    });
+    render(<Harness />);
+    const row = async (name: string) => (await screen.findByRole("button", { name: new RegExp(name) })) as HTMLElement;
+    expect(await row("멈춘 점검")).toHaveTextContent("운영자가 점검을 멈췄어요.");
+    expect(await row("탐색 실패 점검")).toHaveTextContent("탐색 단계에서 실패했어요.");
+    // 이름이 새로 생긴 마감 검사 사유도 묶음 문구로
+    expect(await row("마감 검사 실패")).toHaveTextContent("실행 마감 검사에서 기록이 맞지 않아 실패로 끝났어요.");
+    expect(screen.queryByText("서버 사유 있음")).toBeNull();
+  });
   it("같은 이름 · 같은 대상의 끝난 점검도 줄마다 주소 · 진단 모드 · 시작 · 소요로 구분한다(사용자 11/24)", async () => {
     const x: URLDiagnosisJob = {
       ...b,

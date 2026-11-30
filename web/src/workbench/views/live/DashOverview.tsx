@@ -15,7 +15,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { activeURLRun, endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import { readURLStatus, type URLDiagnosisJob, urlReasonLabels } from "@/lib/diagnosis/diagnosis-url";
+import { readURLStatus, type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
 import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
 import type { RemediationData, RemediationEntry } from "@/lib/diagnosis/remediation";
@@ -1506,7 +1506,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                     const failed = cut === "failed";
                     const st = isStat(raw) && !usableStat(row, runOf(row)) ? "cut-empty" : raw;
                     const dur = runDurationSec(row);
-                    const reason = row.reason_code ? (urlReasonLabels[row.reason_code] ?? "서버 사유 있음") : null;
+                    const reason = row.reason_code ? (urlReasonLabel(row.reason_code) ?? "서버 사유 있음") : null;
                     const top = st !== "cut-empty" && isStat(st) ? SEV_RANK.find((k) => st.sev[k] > 0) : undefined;
                     let cells: ReactNode;
                     if (st === "cut-empty")
