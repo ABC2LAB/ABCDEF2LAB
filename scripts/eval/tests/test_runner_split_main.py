@@ -171,6 +171,27 @@ class TestSyntheticDeclared(SyntheticFixture):
                          synthetic_preflight(self.config)["ours"]["time_budget_seconds"] + 300)
         self.assertEqual(list(self.config.runs_root.iterdir()), [])  # 띄우기 전 실패는 회차 디렉터리를 남기지 않는다
 
+    def test_llm_records_setting_reaches_the_install_input(self):
+        # 설정 split.llm_records → prepare_split_inputs → 보호 입력 install.json(2026-11-30 사용자). 띄우기 직전에서 멈춰 본다.
+        seen, original = {}, runner_split_main.prepare_split_inputs
+
+        def capture(*args, **kwargs):
+            inputs = original(*args, **kwargs)
+            seen[kwargs["llm_records"]] = json.loads(inputs.files["install"].read_text(encoding="utf-8")).get("llm_records")
+            return inputs
+
+        def docker_runner(args, **kwargs):
+            raise DockerError("stop_here")
+        for value in (False, True):
+            config = dataclasses.replace(self.config, split=dataclasses.replace(self.config.split, llm_records=value))
+            with self.subTest(llm_records=value), \
+                    mock.patch.object(runner_split_main.Docker, "env_file_value", side_effect=AssertionError("key read")), \
+                    mock.patch.object(runner_split_main, "prepare_split_inputs", side_effect=capture), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(run_split_ours(config, synthetic_preflight(config), docker_runner=docker_runner,
+                                                condition="우리@test"), 2)
+        self.assertEqual(seen, {False: None, True: {"enabled": True}})
+
 
 class TestDeclared(Fixture):
     def test_reads_ours_declaration(self):
