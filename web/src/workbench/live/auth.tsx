@@ -234,7 +234,8 @@ function LoginPanel() {
       <div className={s.sec}>
         <h2 className={s["lv-gate-h"]}>엔진 로그인</h2>
         <p className={s.help}>
-          실제 엔진 데이터를 보려면 엔진 관리자 계정으로 로그인하세요. 팀 화면에서 로그인했다면 그대로 이어집니다.
+          실제 엔진 데이터를 보려면 엔진 관리자 계정으로 로그인하세요. 로그인은 이 탭에서만 유지됩니다. 새로고침하거나
+          새 탭을 열면 다시 로그인해야 합니다.
         </p>
       </div>
       <div className={s.field}>
