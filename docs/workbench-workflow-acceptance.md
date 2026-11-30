@@ -204,6 +204,79 @@ manual 실패 원인은 두 가지다. 대본은 실제 오류 원인을 이 기
 
 수동 대본의 새 화면 대응과 쓰기 동의 순서 재수용은 후속 작업이다.
 
+### 2026-12-01 수동 검수 정상화와 8개 모드 재수용(#1037)
+
+위 절의 `manual` 실패는 그대로 보존한다. 원인과 처리는 다음과 같다.
+
+**범위 확인 화면.** 현재 `ScopeSelection`(`web/src/workbench/views/live/workflowViews.tsx`)은 찾은 경로를 `#sTree`의 묶음 카드 알약으로 보인다.
+
+- 알약 부모의 `data-ep`가 서버 endpoint id다. 그 안에 `<METHOD> <path> 점검에 포함` 체크박스가 있다.
+- 고를 수 있는 조건은 서버 선택 검사와 같다: 범위 안, 막힘 아님, 사전 확인 읽기 또는 회차 쓰기 승인(`reversible_writes`).
+- 서버 선택이 없으면 고를 수 있는 사전 확인 읽기가 미리 체크된다.
+- 시작 버튼은 `#sStart`(선택한 범위로 점검 시작)다. `selection` POST 하나로 저장한다.
+
+대본([`workbench-workflow-manual.cjs`](../scripts/workbench-workflow-manual.cjs))의 선택 절차는 다음과 같다.
+
+1. 서버 endpoint에서 `GET /rest/products/search`와 `POST /api/Users`를 메서드·경로로 하나씩 정한다. 같은 경로의 다른 메서드는 다른 끝점이다.
+2. 알약 이름과 endpoint를 대조한다. 맞지 않으면 멈춘다.
+3. 미리 체크된 다른 읽기는 끄고 두 끝점만 남긴다. 묶음(상위) 체크박스는 쓰지 않는다.
+4. 화면 체크 상태와 서버 저장 선택이 정확히 두 id와 같아야 한다.
+
+쓰기 승인이 없어 POST를 고를 수 없으면 `manual_write_selection_unavailable`로 멈춘다.
+
+**승인 화면.** 대기 요청 칸(`ApprovalQueue`)은 먼저 온 대기 하나를 펼친다. 버튼은 '승인하고 보내기'·'거부'이고 '실제 attempt'가 함께 보인다. 옛 대본은 '이 요청 허용'·'이 요청 거부'를 찾았다.
+
+- 대본은 그 attempt 줄 안의 버튼만 누르고, 결정과 실행 상태를 승인 API로 대조한다(허용 `completed`, 거부 `not_sent`).
+- 일시정지 잠김은 버튼이 있고 꺼진 것으로만 센다.
+
+**대상 승인 재사용.** 12-01 이전 실행에서는 `stop`이 같은 `juice-a`를 쓰기 동의 없이 먼저 승인했다. 그래서 `manual`이 그 승인을 재사용해 `POST /api/Users`가 '제외'(고를 수 없음)였다. 저장 승인을 고치지 않고, 새 소유 설치에서 `manual`을 먼저 실행했다. 대상 등록 때 실제 UI의 되돌릴 수 있는 쓰기 동의와 설치 상한 `allow_reversible_writes`를 거쳤다.
+
+**중지 모드.** `stop-existing`은 실패한 대본이 남긴 진행 중 회차를 정리한다. 이를 위해 `stop` 대본이 회차를 만들고 `stop-execution.json`을 쓴 직후 프로세스를 강제 종료해 그 상태를 만들었다. `stop`·`stop-existing` 모두 그 회차의 중지 POST가 정확히 1건이어야 한다.
+
+**저장 회차 재조회 모드.** `manual-report`·`auto-report`·`recover`는 아래를 확인한다.
+
+- 새 진단 생성·시작 0
+- 대상 수신 불변
+- 합성 모델 호출 수 불변
+- 저장 job·task 일치
+
+실행 환경은 다음과 같다.
+
+- 새 소유 설치 `wbr1037m`(10.96 overlay, 같은 fixture·합성 모델·제외 `/excluded`), 이미지 revision `eb5ad7f4`(dev `bc9cb9a1` #1035 통합)
+- 이후 커밋은 scripts·docs뿐이다.
+- `stop`(3차)·`stop-existing`(2차)·`recover`·`design`은 중지 요청 단언을 더한 `89a9bc3e` 대본, 나머지는 `eb5ad7f4` 대본이다.
+- 유료 모델 호출은 0이다.
+
+| 모드 | 결과 | 확인 |
+|---|---|---|
+| `manual` | **91 PASS** | 아래 표 |
+| `manual-report` | **21 PASS** | 같은 job·task, 허용1·거부 미전송1 유지, HTML 다운로드, 새 진단·대상 수신·모델 호출 변화 0 |
+| `auto` | **54 PASS** | E② 5/수신 5 일치, 심화 `GET /not-discovered` 승인 규칙 결속, 제외·승인 밖·POST 0, 마감·HTML |
+| `auto-report` | **20 PASS** | 새 진단 0, 대상 수신·모델 호출 불변, HTML |
+| `stop` | **44 / 44 / 45 PASS**(3회) | 선택 대기 UI 취소, cancelled·drain, deep 0. 3차는 중지 POST 1건 단언 포함 |
+| `stop-existing` | **16 / 17 PASS**(2회) | 대본 강제 종료로 남은 회차를 UI 카드에서 골라 취소, 대상 수신 불변. 2차는 중지 POST 1건 단언 포함 |
+| 재시작 `recover` | **18 PASS** | manual·auto 두 회차 저장 결과·HTML 복구, 새 진단·대상·모델 호출 변화 0 |
+| `design` | **16 PASS** | 데스크톱 여섯 화면·태블릿·모바일, 가로 넘침 없음 |
+
+`manual` 실측은 다음과 같다.
+
+| 항목 | 결과 |
+|---|---|
+| 초기 탐색 뒤 | `awaiting_selection`, deep 0, POST 수신 0 |
+| 선택 | 화면·서버 모두 정확히 `GET /rest/products/search`·`POST /api/Users` 두 id. `selection` POST 1건이고 그 200 응답을 버린 뒤 상태 GET으로 복구 |
+| 심화 | 시작 1·마감 1 |
+| 승인 전 | 대기 attempt가 화면에 보이고 POST 수신 0 |
+| 일시정지 | 서버 `paused`, 2.2초 동안 대상 수신 불변, 승인·거부 버튼이 있고 꺼짐 |
+| 다시 시작 | 같은 attempt가 대기 |
+| 허용 | 그 attempt에만 결속, POST 수신 +1, 승인 행 `allowed/completed` |
+| 거부 | 다른 attempt에 결속, 승인 행 `denied/not_sent`, POST 수신 추가 0 |
+| 미선택 GET `/not-discovered` | E② 거부, 수신 0 |
+| 전송 판정 | E② 송신 5건과 대상 수신 5건 일치(GET 4 + POST 1), 제외·승인 밖·폼 GET 0, 워크플로 사건 23개(잘림 없음) |
+| 마감 | completed, `drain_complete`·`result_ready`, workflow completed, 감사 완료(실행 상태 볼륨의 E② 사건 21개 모두 `audit_complete`, 마지막 control `closed`. auto 회차도 17개 모두 완료) |
+| 보고서 | 실제 UI·HTML 다운로드, 승인 이력 허용1·거부 미전송1 |
+
+#1035(보고서 조회 준비 실패가 회차 상태를 덮지 않음)는 통합 이미지의 정상 경로에서 확인했다. 정상 경로는 completed·`result_ready`와 보고서 조회·다운로드다. 실패 경로는 브라우저 수용에서 일으키지 않았고, 같은 소스의 `TestURLClosureReportOpenFailureKeepsStoredOutcome`(하위 3개) PASS로 확인했다.
+
 ## 8. 미구현·미수용
 
 - **유료 OpenRouter Qwen NOT_RUN**. 승인 계정·실제 USD 상한·외부 데이터 전송/provider 조건이 준비되지 않았다. 기존 보호 키 UI/등록 서버 경로·예산 응답은 유지하고 회귀 시험으로 검증했으나 외부 키→유료 모델 Docker 종단 수용으로 계산하지 않는다.
