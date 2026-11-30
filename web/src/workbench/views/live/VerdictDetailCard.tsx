@@ -2,8 +2,10 @@
 
 // 후보 상세 페이지의 확정 단계 판정 (E③ 판정 상세, GET /api/tasks/{id}/finding-verdict-detail?candidate_id=…).
 // 보고서 목록의 제품 판정 줄과 같은 부품(VerdictBody · HiddenVerdict)으로 그려 봉인 표시 · 사유 문구 · 값 숨김 규칙이 같다.
-// 연결된 판정이 없으면(no_link) 두지 않는다 — '판정 없음' · '취약점 없음'으로 그리지 않는다(규칙 5). 확정이어도 후보는
-// 수동 검토 필요 그대로다(OD05).
+// 연결된 판정이 없으면(no_link) '이 후보에 이어진 확정 판정 없음' 한 줄만 둔다(계약 workbench-finding-verdict-detail-proposal
+// §6 '연결된 E③ 판정 없음', workbench-backend-additions-2026-11-27 §5) — 지금 실제 회차는 확정 단계가 모델 후보를 받지 않아
+// 늘 no_link 라, 칸이 없으면 확정 단계가 안 돈 것인지 이어지지 않은 것인지 모른다. '판정 없음' · '취약점 없음' ·
+// '미실행'으로는 그리지 않는다(규칙 5 · no_link 만으로 미실행을 정하지 않음). 확정이어도 후보는 수동 검토 필요 그대로다(OD05).
 
 import { ApiError } from "@/lib/diagnosis/api";
 
@@ -30,6 +32,10 @@ function failText(error: unknown): string {
   return text[status] ?? `판정 상세를 읽지 못했습니다 (HTTP ${status}).`;
 }
 
+/** no_link 한 줄. 판정 목록에 같은 점검의 다른 판정이 있을 수 있다 */
+export const NO_LINK_TEXT =
+  "이 후보에 이어진 확정 판정이 없습니다. 판정이 없다거나 취약점이 없다는 뜻은 아닙니다 · 이 점검의 판정은 보고서의 판정 목록에서 봅니다";
+
 export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId: string }) {
   const candidate = candidateIdOf(entryId);
   // 저장 자료라 한 번만 읽고 '다시 읽기'로만 갱신한다
@@ -54,7 +60,14 @@ export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId
       </section>
     );
   const d = poll.data;
-  if (!d || d.availability === "no_link") return null;
+  if (!d) return null;
+  if (d.availability === "no_link")
+    return (
+      <section className={s.isec} aria-label="확정 단계 판정">
+        {title}
+        <p className={s.help}>{NO_LINK_TEXT}</p>
+      </section>
+    );
   const r = d.row;
   return (
     <section className={s.isec} aria-label="확정 단계 판정">

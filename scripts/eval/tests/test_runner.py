@@ -316,6 +316,7 @@ class FakePorts:
         self.probe_phases = []
         self.phase = "pre"
         self.listeners = frozenset()
+        self.judge = False  # 가로채기 판정 모델 설정(기본 꺼짐)
         self.running = []
         # 구간 감시: 정상 표본 하나(공백 0.5초)와 빈 이벤트가 기본.
         self.watch_stopped = (0.0, 1.0, [WatchSample(0.5, (), None)])
@@ -449,6 +450,12 @@ class FakePorts:
     def engine_settings(self):
         self._call("engine_settings")
         return copy.deepcopy(self.settings)
+
+    def judge_enabled(self):
+        self._call("judge_enabled")
+        if isinstance(self.judge, Exception):
+            raise self.judge
+        return self.judge
 
     def apply_engine_rules(self):
         self._call("apply_engine_rules")
@@ -635,7 +642,7 @@ def run(mutate=None, mutate_gateway=None, spec=None):
 
 
 FULL_ORDER = ["preexisting", "image_ids", "meter_describe", "tool_tree", "host_spec", "subnets:planned", "subnets:host", "up", "facts:pre", "listeners:pre", "probe:pre", "tmpfs:pre",
-              "wait_ready", "events:start", "watch:start", "scoreboard:pre", "apply_engine_settings", "engine_settings", "start_task", "seal",
+              "wait_ready", "events:start", "watch:start", "scoreboard:pre", "apply_engine_settings", "engine_settings", "judge_enabled", "start_task", "seal",
               "seal_gateway", "facts:post", "listeners:post", "probe:post", "scoreboard:post", "watch:stop",
               "events:stop", "tmpfs:post", "findings", "intercept_summary", "down", "sign", "sign"]
 
@@ -1341,7 +1348,7 @@ class TestCompleteRun(unittest.TestCase):
         self.assertEqual(result["status"], COMPLETE)
         self.assertEqual(result["signature"], "sig")
         self.assertEqual(evidence.files[RESULT_NAME], result)
-        self.assertEqual(set(evidence.files), {"meter-preflight.json", "pre-checks.json", "pre-probe.json", "post-checks.json",
+        self.assertEqual(set(evidence.files), {"meter-preflight.json", "llm-judge.json", "pre-checks.json", "pre-probe.json", "post-checks.json",
                                                "post-probe.json", "meter-summary.json", "llm-summary.json",
                                                "findings.json", "task.json", "window-watch.json", "engine-end.json",
                                                "isolation-evidence.json", "solve-events.json", "run-record.json", "intercept-summary.json",

@@ -14,6 +14,7 @@ vi.mock("../live/remediationFollowup", async (original) => {
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import type { RemediationEntry } from "@/lib/diagnosis/remediation";
 
 import * as fu from "../live/remediationFollowup";
 import { evidenceFor, parseFollowup } from "../live/remediationFollowup";
@@ -193,8 +194,23 @@ const summary = (task: string, over: Partial<URLRunSummary> = {}): URLRunSummary
   ...over,
 });
 
+// 원래 보고서의 취약점(위험도 · 원래 판정을 표에 붙인다) — entry-1 만 있다
+const ENTRIES = [
+  {
+    entry_id: "finding-1",
+    title: "다른 계정 주문 조회",
+    outcome: "confirmed",
+    verification: "stored_verification",
+    status: "completed",
+    severity: "high",
+    source_digest: D("1"),
+    evidence_digest: D("2"),
+    evidence_version: 1,
+    observed_at: "2026-11-19T01:00:00Z",
+  } as unknown as RemediationEntry,
+];
 function Harness() {
-  const f = useReportFollowup("42", true, true, noop);
+  const f = useReportFollowup("42", true, true, noop, ENTRIES);
   if (!f.showTab) return <p>탭 없음</p>;
   return (
     <ShellContext.Provider value={shell}>
@@ -231,23 +247,109 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     });
   }
 
-  it("같은 대상의 뒤 끝난 점검만 카드로(다른 대상 409 는 뺌), 고른 회차의 조치별 결과를 보인다", async () => {
+  it("비교할 회차는 같은 대상의 뒤 끝난 점검만(다른 대상 409 는 뺌), 종결 막대와 조치별 표를 보인다(사용자 11/30)", async () => {
     seedRuns();
-    serve();
+    // 첫 조치는 원래 보고서의 확정 취약점(finding-1)
+    const mine = (current?: string) =>
+      page(current, {
+        items: [
+          item({ entry_id: "finding-1" }),
+          item({ entry_id: "entry-2", record_id: "12", title: "관리자 화면 열람", original_requests: [] }),
+        ],
+      });
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) => {
+      if (!current) return parseFollowup(mine(), source);
+      if (current === "60") throw new ApiError(409, "HTTP 409");
+      return parseFollowup(mine(current), source);
+    });
     render(<Harness />);
-    const runs = await screen.findByRole("region", { name: "뒤에 돌린 점검" });
-    await waitFor(() => expect(within(runs).getAllByRole("button")).toHaveLength(1));
-    const card = within(runs).getByRole("button");
-    expect(card).toHaveTextContent("#50");
-    expect(card).toHaveTextContent("수정 확인 0 · 다시 관찰됨 0 · 확인 불가 2 · 추가 발견 0");
-    expect(card).toHaveAttribute("aria-current", "true");
+    const pick = await screen.findByRole("combobox", { name: "비교할 회차" });
+    await waitFor(() => expect(within(pick).getAllByRole("option")).toHaveLength(1));
+    expect(pick).toHaveValue("50");
+    expect(within(pick).getByRole("option")).toHaveTextContent("#50");
     const asked = vi.mocked(fu.readFollowup).mock.calls.map((c) => c[1] ?? null);
     expect(asked.sort()).toEqual(["50", "60", null]);
-    const items = screen.getByRole("region", { name: "후속 #50 조치별 결과" });
-    expect(within(items).getAllByRole("button")).toHaveLength(2);
-    // '아직 판정하지 않음'은 '판정 전'과 같은 말이라 하나만
-    expect(within(items).getAllByText("판정 전")).toHaveLength(2);
+    // 종결 막대: 조치 n건 기준, 수정 확인 / 전체 = % 종결, 네 칸 범례(아직 판정하지 않은 조치는 '판정 전')
+    const close = screen.getByRole("region", { name: "종결 현황" });
+    expect(close).toHaveTextContent("조치 2건 기준");
+    expect(within(close).getByText("0%")).toBeInTheDocument();
+    for (const [k, n] of [
+      ["수정 확인", 0],
+      ["다시 관찰됨", 0],
+      ["확인 불가", 0],
+      ["판정 전", 2],
+    ] as const)
+      expect(within(close).getByText(k).closest("li")).toHaveTextContent(`${k}${n}`);
+    // 조치별 표: 위험도 · 취약점 · 이행점검 결과 · 판정 근거 · 원래 판정, 위험도 높은 순
+    const table = screen.getByRole("region", { name: "조치별 이행점검 결과" });
+    const rows = within(table).getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/높음.*다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*판정 전/);
+    expect(rows[0]).toHaveTextContent("확정");
+    // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
+    expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
+    // '아직 판정하지 않음'은 결과 칸 '판정 전'과 같은 말이라 근거 칸에 다시 쓰지 않는다
+    expect(within(table).queryByText("아직 판정하지 않음")).toBeNull();
     expect(screen.getByText("추가 발견 0건")).toBeInTheDocument();
+  });
+
+  it("결과 칩으로 거르고 취약점 이름 · 경로로 찾는다(사용자 11/30)", async () => {
+    seedRuns();
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) => {
+      if (!current) return parseFollowup(page(), source);
+      if (current === "60") throw new ApiError(409, "HTTP 409");
+      return parseFollowup(
+        page(current, {
+          items: [
+            item({
+              result: "reproduced",
+              reason: undefined,
+              review: {
+                reviewer: "op",
+                revision: 1,
+                reviewed_at: "2026-11-21T01:00:00Z",
+                evidence_entry_id: "f-1",
+                step_id: "step-1",
+                binding_digest: D("b"),
+              },
+            }),
+            item({
+              entry_id: "entry-2",
+              record_id: "12",
+              title: "관리자 화면 열람",
+              original_requests: [],
+              reason: "insufficient_evidence",
+            }),
+          ],
+        }),
+        source,
+      );
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(2));
+    // 저장된 판정은 근거 칸에 담당자 · 판본 · 시각, 자동으로 정해진 확인 불가는 까닭
+    expect(within(table).getByRole("button", { name: /다른 계정 주문 조회/ })).toHaveTextContent(
+      /다시 관찰됨.*op · 판본 1/,
+    );
+    expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
+    // 종결은 수정 확인만 센다 — 다시 관찰됨 · 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
+    expect(within(screen.getByRole("region", { name: "종결 현황" })).getByText("0%")).toBeInTheDocument();
+    const chips = screen.getByRole("group", { name: "이행점검 결과 거르기" });
+    fireEvent.click(within(chips).getByRole("button", { name: /^확인 불가/ }));
+    expect(within(table).getAllByRole("button")).toHaveLength(1);
+    expect(within(table).getByRole("button")).toHaveTextContent("관리자 화면 열람");
+    fireEvent.click(within(chips).getByRole("button", { name: /^전체/ }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+      target: { value: "/api/orders" },
+    });
+    expect(within(table).getAllByRole("button")).toHaveLength(1);
+    expect(within(table).getByRole("button")).toHaveTextContent("다른 계정 주문 조회");
+    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+      target: { value: "없는 이름" },
+    });
+    expect(within(table).queryAllByRole("button")).toHaveLength(0);
+    expect(table).toHaveTextContent("맞는 조치가 없어요");
   });
 
   it("조치를 누르면 오른쪽 패널에서 근거 관찰 · 조건 확인 뒤에만 '수정 확인'을 저장하고, 저장 결과를 다시 그린다", async () => {
@@ -281,7 +383,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       return parseFollowup(stored ? savedPage : page(current), source);
     });
     render(<Harness />);
-    const items = await screen.findByRole("region", { name: "후속 #50 조치별 결과" });
+    const items = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(items).getByRole("button", { name: /다른 계정 주문 조회/ }));
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(side).getByRole("heading", { name: "다른 계정 주문 조회" })).toBeInTheDocument();
@@ -313,9 +415,11 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
         expected_revision: 0,
       },
     ]);
-    expect(await within(items).findByText("판본 1 · 운영자")).toBeInTheDocument();
-    const card = within(screen.getByRole("region", { name: "뒤에 돌린 점검" })).getByRole("button");
-    expect(card).toHaveTextContent("수정 확인 1 · 다시 관찰됨 0 · 확인 불가 0 · 추가 발견 0");
+    expect(await within(items).findByText(/운영자 · 판본 1/)).toBeInTheDocument();
+    const close = screen.getByRole("region", { name: "종결 현황" });
+    expect(within(close).getByText("수정 확인").closest("li")).toHaveTextContent("수정 확인1");
+    // 저장된 쪽은 조치 하나(수정 확인)라 100% 종결
+    expect(within(close).getByText("100%")).toBeInTheDocument();
     expect(vi.mocked(fu.readFollowup).mock.calls.at(-1)).toEqual(["42", "50", "50"]);
   });
 
@@ -324,7 +428,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     serve();
     vi.mocked(fu.saveFollowupReview).mockRejectedValue(new ApiError(409, "HTTP 409"));
     render(<Harness />);
-    const items = await screen.findByRole("region", { name: "후속 #50 조치별 결과" });
+    const items = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(items).getByRole("button", { name: /관리자 화면 열람/ }));
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(side).getByRole("radio", { name: "수정 확인" })).toBeDisabled();
@@ -350,7 +454,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       return parseFollowup(page(current, { current_scope: { ...page().current_scope, state: "expired" } }), source);
     });
     render(<Harness />);
-    const items = await screen.findByRole("region", { name: "후속 #50 조치별 결과" });
+    const items = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(items).getByRole("button", { name: /관리자 화면 열람/ }));
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(side).getByText(/대상 승인 만료 — 지금은 판정을 저장할 수 없어요/)).toBeInTheDocument();

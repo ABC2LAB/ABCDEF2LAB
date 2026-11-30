@@ -36,7 +36,9 @@ class ProductViewRunnerBinding(unittest.TestCase):
         change(view["limits"])
         with self.assertRaises(RunFailure) as caught:
             check_official_e3_share(checked_control_policy(view, DRAFT)["limits"])
-        self.assertEqual(caught.exception.code, code)
+        # 몫 검사 사유는 설정 오류(config_end) 뒤에 붙고, 정책 보기 모양 오류는 그 사유 그대로다
+        got = (caught.exception.code, *caught.exception.also)
+        self.assertEqual(got, ("config_end", code) if code.startswith("e3_share_") else (code,))
 
     def test_missing_share_is_unconfirmed(self):
         def drop(limits):

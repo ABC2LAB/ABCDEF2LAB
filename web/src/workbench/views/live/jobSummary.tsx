@@ -3,7 +3,7 @@
 // 이어 보는 진단 한 줄 · 오른쪽 상세 (시안 activeRowHtml · doneRowHtml · inspFor 의 진행 중 · 끝난 점검 칸).
 // 대시보드 · 진행 중인 점검 · 끝난 점검이 같이 쓴다. 값은 서버 스토어(useUrl)와 저장된 판정(보고서 원장)만 쓴다.
 // 시안 줄 · 상세의 칸은 모두 둔다. 서버가 주지 않는 값(시작 · 남은 시간 · 소요 · 진행률 % · 막대 · 점검 중 발견)은
-// 만들지 않고 "—" · 빈 막대 · '연결 전' 딱지로 둔다.
+// 만들지 않고 "—" · 빈 막대 · '연결 전' 딱지로 둔다. 남은 시간은 서버 시간 상한(#991 time_limit)이 있을 때만 센다.
 // 묶음 계산(recRunKind · recDoneKinds)도 여기 둔다: 줄 딱지와 목록 필터가 같은 기준을 쓴다.
 
 import type { ReactNode } from "react";
@@ -52,6 +52,7 @@ import { HelpTip, InspHead, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import type { Approvals } from "./approvals";
 import { useHideRunConfirm } from "./hideRunConfirm";
+import { TimeLeftValue, useConfirmationValue } from "./runLimits";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { UrlNotices, UrlPill, UrlRefreshButton } from "./urlParts";
 
@@ -360,6 +361,30 @@ function summaryHead(
 }
 
 /**
+ * [이 주소로 다시 점검]: 이어 보는 끝난 점검의 주소 · 이름 · 모델 · 진단 모드 · 제외 경로를 새 점검에 다 채우고 그 화면으로 간다
+ * (사용자 11/27). 시작 확인 진술은 다시 받는다. 끝난 점검의 오른쪽 요약 패널과 보고서 머리 맨 오른쪽에 둔다
+ */
+export function RescanButton({ primary = false }: { primary?: boolean }) {
+  const { goTo } = useShell();
+  const input = useUrl((st) => st.handle?.input ?? null);
+  if (!input) return null;
+  return (
+    <button
+      className={cx(s.btn, primary && s.pri)}
+      type="button"
+      onClick={() => {
+        const { target_url, display_name, profile_id, workflow_mode, excluded_paths } = input;
+        disconnectUrl();
+        useWb.getState().nPrefill(target_url, { display_name, profile_id, workflow_mode, excluded_paths });
+        goTo("new");
+      }}
+    >
+      이 주소로 다시 점검
+    </button>
+  );
+}
+
+/**
  * 이어 보는 진단의 상세 (시안 inspFor). 진행 중: 지금 하는 일 · 점검 정보 · 결정 대기 · 화면 열기,
  * 끝난 점검: 발견 수 · 판정 · 보고서 열기 · 다시 점검. 이어 보는 진단이 없으면 그리지 않는다(화면이 빈 안내를 그린다).
  */
@@ -409,6 +434,8 @@ export function JobSummary({
       ? { job, owner: cap.catalog.ownerContext }
       : null,
   );
+  // 확정 단계 결과(#991 confirmation, 제품 설치의 상태 응답만). 칸이 없으면 줄을 그리지 않는다
+  const confirmationValue = useConfirmationValue(job);
   if (!handle) return null;
 
   const ended = !!job && URL_ENDED_STATES.includes(job.state);
@@ -430,7 +457,7 @@ export function JobSummary({
 
   // 시안 점검 정보 줄을 먼저 (진행 중: 시작 · 남은 시간 · 발견 · 결정 대기 / 끝난 점검: 점검일 · 소요 · 커버리지 · 판정).
   // 시작 · 경과 · 소요는 서버 started_at · finished_at 만 쓴다(diagnosis-run-timing.md 화면 인계). 서버가 주지 않는 값은
-  // '연결 전'. 남은 시간은 계약상 만들지 않는다. 그 뒤에 서버가 확인한 진단 정보.
+  // '연결 전'. 남은 시간은 서버 시간 상한(time_limit)이 있을 때만 센다. 그 뒤에 서버가 확인한 진단 정보.
   const startText = runStartText(job);
   const durationSec = runDurationSec(job);
   const elapsedSec = runElapsedSec(job, now);
@@ -448,7 +475,8 @@ export function JobSummary({
       ]
     : [
         ["시작", runningStart],
-        ["남은 시간", <NotYet key="r" why="서버가 남은 시간을 주지 않습니다" />],
+        // 서버가 집행하는 시간 상한까지(#991 time_limit · server_time). 상한이 없으면 '연결 전'
+        ["남은 시간", <TimeLeftValue key="r" job={job} now={now} />],
         ["발견", <NotYet key="f" why="점검 중 발견 수는 서버가 주지 않습니다. 결과가 저장되면 셉니다" />],
         ["결정 대기", decide ?? "—"],
       ];
@@ -470,6 +498,7 @@ export function JobSummary({
     // counts.sent(모델 진단 요청만)는 쓰지 않는다 — 11/24 화면 50건 vs 저널 56건(로그인 6)이 그 차이였다
     ...(sentTask ? [["보낸 요청", <SentRequestsValue key="sent" flow={sentFlow} failed={sentFailed} />] as const] : []),
     ...(outcomeText ? [["실행 결과", outcomeText] as const] : []),
+    ...(confirmationValue ? [["확정 단계", confirmationValue] as const] : []),
   ];
 
   const open =
@@ -479,20 +508,7 @@ export function JobSummary({
         {!ended && !pending ? <Icon name="arrow" /> : null}
       </button>
     ) : null;
-  const again = ended ? (
-    <button
-      className={cx(s.btn, to !== "report" && s.pri)}
-      type="button"
-      onClick={() => {
-        const url = handle.input.target_url;
-        disconnectUrl();
-        useWb.getState().nPrefill(url);
-        goTo("new");
-      }}
-    >
-      이 주소로 다시 점검
-    </button>
-  ) : null;
+  const again = ended ? <RescanButton primary={to !== "report"} /> : null;
 
   return (
     <>
