@@ -246,9 +246,9 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
         reason_code: "planning_exploration_failed",
         input: { ...running.input, display_name: "탐색 실패 점검" },
       },
-      "job-x": {
+      "job-close": {
         ...c,
-        id: "job-x",
+        id: "job-close",
         task_id: "63",
         reason_code: "closure_new_check_name",
         input: { ...running.input, display_name: "마감 검사 실패" },
