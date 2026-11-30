@@ -1126,6 +1126,8 @@ export const urlReasonLabels: Record<string, string> = {
   progress_save_failed: "점검 진행 상태를 저장하지 못해 점검을 멈췄어요.",
   run_time_limit_reached: "회차 실행 시간 한도에 닿아 점검이 끊겼어요.",
   installation_changed: "실행 중 설치 내용이 바뀌어 점검을 멈췄어요.",
+  // 보내기 전 검사(docs/contracts/model-input-presend-check.md): 모델 요청에 우리 보호 값이 들어 있어 그 호출을 보내지 않고 회차를 멈춤
+  model_input_protected_value: "모델에 보낼 요청에 보호 값이 들어 있어 보내지 않고 점검을 멈췄어요.",
   execution_closure_unconfirmed: "실행 마감과 결과 저장을 확인하지 못했어요. 완료로 보지 않아요.",
   execution_result_unconfirmed: "마감은 확인했지만 실행 결과가 없거나 형식이 맞지 않아요.",
   task_creation_unconfirmed: "점검 작업이 만들어졌는지 확인하지 못했어요.",
