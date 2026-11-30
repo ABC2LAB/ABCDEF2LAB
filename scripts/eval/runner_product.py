@@ -27,8 +27,10 @@ MODEL_CREDENTIALS_PATH = "/api/product/model-credentials"
 CATALOG_PATH = "/api/diagnoses/v2/catalog"
 # 가로채기 판정 모델 설정(원본과 같은 경로, runner_engine.JUDGE_CONFIG_PATH). enabled만 읽는다.
 JUDGE_CONFIG_PATH = "/api/intercept/judge"
-# 제품 API에 판정 모델 설정 경로가 없음(404). 제품은 그 설정을 켜는 PUT도 허용 목록(server/first_diagnosis_startup.go
-# firstDiagnosisRoutes) 밖이고 O는 회차마다 새 설치라 늘 기본값(꺼짐)이다(2026-11-30 사용자, 근거는 docs/evaluation/official-run.md 0절).
+# 제품 API에 판정 모델 설정 경로가 없음(404). 설치된 제품 API(server/product_http.go NewProductDiagnosisHandler)는 직접 받지 않은
+# /api/*를 server/diagnosis_url_management.go newURLDiagnosisManagementHandler로 넘기고 그 mux에 /api/intercept/*가 없어 GET·PUT
+# 모두 404다 — 제품에서는 그 설정을 켤 수도 없다. O는 회차마다 새 설치라 늘 기본값(꺼짐)이다(2026-11-30 사용자, 근거는
+# docs/evaluation/official-run.md 0절).
 PRODUCT_JUDGE_ROUTE_ABSENT = "product_judge_route_absent"
 TARGETS_PATH = "/api/product/targets"
 DRAFTS_PATH = "/api/diagnoses/v2/drafts"
