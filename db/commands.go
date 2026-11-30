@@ -216,6 +216,17 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 	return err
 }
 
+// LLMRecordBytesForTask는 한 회차(task)가 llm_records 본문 칸(error·request·response·raw)에 이미 쓴 바이트 합이다.
+// 기록기의 회차당 상한이 프로세스를 다시 띄워도 이어지게 처음 한 번 읽는다.
+func (d *DB) LLMRecordBytesForTask(task string) (int64, error) {
+	var total int64
+	err := d.QueryRow(`
+SELECT COALESCE(SUM(octet_length(COALESCE(error,'')) + octet_length(COALESCE(request_body,'')) + octet_length(COALESCE(response_body,''))
+  + octet_length(COALESCE(raw_request,'')) + octet_length(COALESCE(raw_response,''))), 0)
+FROM llm_records WHERE COALESCE(task_id,'') = $1`, task).Scan(&total)
+	return total, err
+}
+
 // ListLLMRecords returns paginated LLM records with optional filters.
 func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
 	if size <= 0 {

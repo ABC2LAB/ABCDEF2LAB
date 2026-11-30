@@ -406,6 +406,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		_ = pool.Close()
 		return knownFailure("preparation_host_failed", true)
 	}
+	l.launch.applyLLMRecords(manager)
 	supervisor, err := server.NewFirstDiagnosisSupervisor(prepareCtx, manager)
 	if err != nil {
 		diagnostics.reason = "preparation_supervisor_failed"
