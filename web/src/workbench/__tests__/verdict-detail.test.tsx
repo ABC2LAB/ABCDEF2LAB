@@ -14,7 +14,8 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { candidateIdOf, isProductVerdictsShapeError, parseVerdictDetail } from "../live/productVerdicts";
-import { VerdictDetailCard } from "../views/live/VerdictDetailCard";
+import { NO_LINK_TEXT, VerdictDetailCard } from "../views/live/VerdictDetailCard";
+import s from "../workbench.module.css";
 import golden from "./verdict-detail.server-golden.json";
 
 type Json = Record<string, unknown>;
@@ -183,13 +184,17 @@ describe("VerdictDetailCard", () => {
     expect(card).toHaveTextContent("document");
   });
 
-  it("연결된 판정이 없거나(no_link) 경로가 없으면(404) 그리지 않는다", async () => {
+  it("연결된 판정이 없으면(no_link) '이어진 확정 판정 없음' 한 줄만 — 판정 없음 · 취약점 없음 · 미실행으로 그리지 않는다, 경로가 없으면(404) 그리지 않는다", async () => {
     serve(cases.no_link);
     const a = render(
       <VerdictDetailCard taskId={cases.no_link.task_id} entryId={`candidate-${cases.no_link.selection.id}`} />,
     );
-    await waitFor(() => expect(apiFetch).toHaveBeenCalled());
-    expect(screen.queryByRole("region", { name: "확정 단계 판정" })).toBeNull();
+    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    expect(card).toHaveTextContent(NO_LINK_TEXT);
+    expect(card).toHaveTextContent("이 후보에 이어진 확정 판정이 없습니다");
+    // 판정 배지 · 판단불가 색 · 미실행 단정이 없다
+    expect(card.textContent).not.toMatch(/미실행|판단 불가|확정됨|의심/);
+    expect(card.querySelector(`.${s.tag}`)).toBeNull();
     a.unmount();
     serve(new ApiError(404, "verdict_detail_not_found"));
     render(<VerdictDetailCard taskId="2" entryId="candidate-5" />);

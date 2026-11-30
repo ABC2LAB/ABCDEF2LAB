@@ -274,6 +274,27 @@ export const RESULT_TEXT: Readonly<Record<FollowupResult, string>> = {
   reproduced: "다시 관찰됨",
   inconclusive: "확인 불가",
 };
+
+/**
+ * 표 · 종결 막대의 칸: 서버 결과 셋 + '판정 전'(사용자 11/30). 서버는 판정이 없는 조치를 확인 불가(inconclusive)로 두고 까닭을
+ * 적는데, 그중 담당자 판정이나 뒤 회차 결과를 기다리는 까닭은 '판정 전'으로 따로 센다 — 확인 불가로 '정해진' 것과 섞으면 아직
+ * 안 본 조치가 판단 끝난 것처럼 보인다(절대규칙 5). 저장된 판정(review)이 있으면 서버 결과 그대로
+ */
+export type FollowupState = FollowupResult | "pending";
+export const FOLLOWUP_STATES: readonly FollowupState[] = ["fixed", "reproduced", "inconclusive", "pending"];
+export const STATE_TEXT: Readonly<Record<FollowupState, string>> = { ...RESULT_TEXT, pending: "판정 전" };
+/** 판정 없이 둔 까닭 중 '기다리는 중'(담당자 판정 · 뒤 회차 고르기 · 결과 저장 · 결과 읽기 · 대상 승인 상태) */
+const PENDING_REASONS: ReadonlySet<string> = new Set([
+  "no_linked_review",
+  "not_checked",
+  "result_pending",
+  "result_unavailable",
+]);
+export function followupState(i: FollowupItem): FollowupState {
+  if (i.result !== "inconclusive" || i.review) return i.result;
+  if (!i.reason || PENDING_REASONS.has(i.reason) || i.reason.startsWith("scope_")) return "pending";
+  return "inconclusive";
+}
 export const REASON_TEXT: Readonly<Record<string, string>> = {
   insufficient_evidence: "증거 부족",
   outside_scope: "범위 밖",

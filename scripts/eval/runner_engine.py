@@ -37,6 +37,8 @@ LOGIN_PATH = "/api/auth/login"
 TASKS_PATH = "/api/tasks"
 # 작업 생성 전에 읽는 실행 설정. 두 응답은 baseline(e53a79f)과 개선 후가 같은 코드로 만든다(평가 프로토콜 §6).
 SETTINGS_PATHS = {"settings": "/api/settings", "llm": "/api/llm"}
+# 가로채기 판정 모델(원본 LLM 대체 승인, 설정 키 llm_judge_enabled) 설정. 응답의 판정 지침 원문은 읽고 버린다.
+JUDGE_CONFIG_PATH = "/api/intercept/judge"
 LLM_PROFILES_PATH = "/api/llm/profiles"
 LLM_ACTIVE_PROFILE_PATH = "/api/llm/profiles/active"
 ENGINE_PROFILE_NAME = "default"
@@ -498,6 +500,28 @@ class EngineLLMProfile:
     api_key: str
     context_window_k: int
     streaming: bool
+
+
+def engine_judge_enabled(port: int, secret: AdminSecret, timeout: float) -> bool:
+    """가로채기 판정 모델이 켜져 있는지(`GET /api/intercept/judge`의 enabled). 켜는 길은 같은 경로의 PUT(화면 설정)뿐이고 러너는
+    부르지 않는다. 측정 전 점검 15번(2026-11-27 사용자)을 회차마다 확인하는 근거다. 지침·프로필 칸은 남기지 않는다."""
+    token = login(port, secret, timeout)
+    try:
+        status, data = _get(port, JUDGE_CONFIG_PATH, {"Authorization": f"Bearer {token}"}, timeout, MAX_SETTINGS_RESPONSE_BYTES)
+    except (OSError, http.client.HTTPException, ValueError, OverflowError):
+        raise EngineAPIError("engine_judge_unreachable") from None
+    if status != 200:
+        raise EngineAPIError(f"engine_judge_http_{status}")
+    try:
+        if len(data) > MAX_SETTINGS_RESPONSE_BYTES:
+            raise ValueError
+        value = json.loads(data.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        raise EngineAPIError("engine_judge_response_invalid") from None
+    enabled = value.get("enabled") if isinstance(value, dict) else None
+    if type(enabled) is not bool:
+        raise EngineAPIError("engine_judge_response_invalid")
+    return enabled
 
 
 def apply_engine_settings(port: int, secret: AdminSecret, profile: EngineLLMProfile, workers: int, timeout: float) -> None:
