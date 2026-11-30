@@ -1101,7 +1101,7 @@ export const urlReasonLabels: Record<string, string> = {
   model_budget_invalid: "승인된 모델 요청·토큰·USD 예산을 결속할 수 없어요.",
   model_usage_unknown: "모델 응답·사용량·비용을 확인하지 못했어요. 예약을 유지하고 후속 호출을 차단했어요.",
   status_read_failed:
-    "실행 상태를 정한 횟수만큼 다시 물어도 확인하지 못해 실행을 멈췄어요. 결과를 확인하지 못했어요(취소·완료로 보지 않아요).",
+    "실행 상태를 정한 횟수만큼 다시 물어도 확인하지 못해 실행을 멈췄어요. 결과를 확인하지 못했어요. 취소나 완료로 보지 않아요.",
   diagnostic_logging_incomplete:
     "실행은 끝났지만 진단 기록(운영 로그) 일부가 남지 않았어요. 진단 결과와 감사 기록은 영향을 받지 않아요.",
   planning_failed: "모델 계획 준비가 완료되지 않았어요. 상태와 사용량을 확인해 주세요.",
@@ -1117,7 +1117,57 @@ export const urlReasonLabels: Record<string, string> = {
   approval_changed: "설치된 승인 내용이 바뀌었어요.",
   budget_exhausted: "승인된 실행·모델 예산이 소진됐어요.",
   unknown: "준비 또는 실행 결과를 확인하지 못했어요.",
+  // 실행 실패 · 결과 불명 · 중지 사유(#979 B1, 계약 run-outcome-states §3.1, 사용자 11/29). 중지(cancelled)는 운영자 중지와
+  // 그 밖의 까닭(대상 철회 · 계정 변경 · 재확인 실패 · 진행 저장 실패 · 시간 한도)이 갈려 보이게 쓴다
+  stop_requested: "운영자가 점검을 멈췄어요.",
+  target_ended: "대상 승인이 철회되거나 만료돼 점검을 멈췄어요.",
+  account_binding_changed: "결속한 시험 계정이 해제·만료되거나 바뀌어 점검을 멈췄어요.",
+  authority_recheck_failed: "실행 중 설치·위임을 다시 확인하지 못해 점검을 멈췄어요.",
+  progress_save_failed: "점검 진행 상태를 저장하지 못해 점검을 멈췄어요.",
+  run_time_limit_reached: "회차 실행 시간 한도에 닿아 점검이 끊겼어요.",
+  installation_changed: "실행 중 설치 내용이 바뀌어 점검을 멈췄어요.",
+  execution_closure_unconfirmed: "실행 마감과 결과 저장을 확인하지 못했어요. 완료로 보지 않아요.",
+  execution_result_unconfirmed: "마감은 확인했지만 실행 결과가 없거나 형식이 맞지 않아요.",
+  task_creation_unconfirmed: "점검 작업이 만들어졌는지 확인하지 못했어요.",
+  diagnostic_binding_failed: "진단 기록을 점검 작업에 묶었는지 확인하지 못했어요.",
+  preparation_drain_unconfirmed: "준비 단계 정리가 끝났는지 확인하지 못했어요.",
+  authority_issuance_unconfirmed: "실행 권한이 발급됐는지 확인하지 못했어요.",
+  gateway_startup_unconfirmed: "진단 실행기가 켜졌는지 확인하지 못했어요.",
+  gateway_start_unconfirmed: "진단 실행 시작을 확인하지 못했어요.",
+  gateway_unavailable: "진단 실행기에 연결하지 못했어요.",
+  planning_exploration_failed: "탐색 단계에서 실패했어요.",
+  planning_workflow_blocked: "진단 흐름이 막혀 점검 계획을 시작하지 못했어요.",
+  planning_authority_rejected: "실행 권한 확인이 거부돼 점검 계획을 시작하지 못했어요.",
+  planning_lease_invalid: "전송 통제 실행 결속을 확인하지 못해 점검 계획을 시작하지 못했어요.",
+  planning_context_closed: "점검 계획을 준비하는 중에 실행이 끝났어요.",
+  engine_task_failed: "진단 엔진 작업이 실패했어요.",
+  timeout: "실행 시한이 지나 실패로 끝났어요.",
+  task_binding_failed: "점검 작업을 실행에 묶지 못했어요.",
+  e2_policy_failed: "전송 통제 정책을 불러오지 못했어요.",
+  drain_failed: "진행 중인 요청을 정리하지 못했어요.",
+  audit_failed: "감사 기록을 남기지 못해 새 요청을 멈췄어요.",
+  execution_failed: "진단 실행이 실패했어요.",
+  workflow_failed: "진단 흐름이 실패했어요.",
+  workflow_projection_failed: "진단 흐름 마감 기록을 저장하지 못했어요.",
+  database_unavailable: "데이터베이스에 연결하지 못했어요.",
+  diagnostic_logging_unavailable: "진단 운영 로그를 쓸 수 없어 시작하지 않았어요.",
+  external_consent_unrecorded: "외부 전송 동의 기록을 남기지 못해 시작하지 않았어요.",
+  preparation_host_failed: "점검 준비 환경을 띄우지 못했어요.",
+  workflow_storage_unavailable: "진단 흐름 저장소를 쓸 수 없어 시작하지 않았어요.",
 };
+/**
+ * 앞부분이 같은 사유 묶음의 문구(계약의 `planning_task_*` · `closure_*`). 정확한 문구가 없을 때만 쓴다 — 감독자 마감 검사 ·
+ * 계획 준비 사유는 이름이 늘어나도 '서버 사유 있음'으로만 보이지 않게
+ */
+const URL_REASON_PREFIX_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["closure_", "실행 마감 검사에서 기록이 맞지 않아 실패로 끝났어요."],
+  ["planning_", "점검 계획을 준비하는 단계에서 멈췄어요."],
+];
+/** 사유 코드의 화면 문구: 정확한 문구 → 묶음 앞부분. 모르는 코드는 undefined(부르는 쪽이 '서버 사유 있음' 등으로) */
+export function urlReasonLabel(code: string): string | undefined {
+  if (Object.hasOwn(urlReasonLabels, code)) return urlReasonLabels[code];
+  return URL_REASON_PREFIX_LABELS.find(([prefix]) => code.startsWith(prefix))?.[1];
+}
 /** 새 시작 거절 사유(서버 diagnosisprep/start_refusal.go와 같은 닫힌 목록). 문구는 화면이 정한다. */
 export const URL_BUSY_REASONS = [
   "run_active",

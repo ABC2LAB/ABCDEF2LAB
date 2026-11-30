@@ -9,9 +9,16 @@
    성공한 모델 호출이 없다. 근거 호출이 없거나(합성 회차처럼 호출 기록이 없음) 마지막 호출이 제공자 오류가 아니면 빼지 않는다.
 2. 설정 오류(`config_end`, 시도로 세지 않고 세션 멈춤): 모델 호출이 401·402·403·404를 받음(키·크레딧·권한·모델 이름),
    제품이 승인 예산 상한에 닿아 `budget_limited`로 마감(manifest 요청·비용 상한과 승인 장부 대조), 시작 거부(제품 고정 사유
-   `approval_expired`·`approval_required` 등).
-3. 그 밖에 일찍 끝남(`ended_valid`): 무효로 빼지 않고 유효로 둔다. 실제 끝 상태·사유는 first_limit(`engine_ended:<상태>`)과 이
-   기록에 남는다.
+   `approval_expired`·`approval_required` 등), O 제품이 `cancelled`로 끝났고 사유가 설치·대상·계정 쪽
+   (`authority_recheck_failed`·`target_ended`·`account_binding_changed`).
+3. O 중지 무효(`product_cancelled`, 무효, 같은 칸 다시·시도로 셈): O 제품이 `cancelled`로 끝났고 사유가 `progress_save_failed`·
+   `stop_requested`이거나 없음(또는 아래 목록에 없는 사유).
+4. 그 밖에 일찍 끝남(`ended_valid`): 무효로 빼지 않고 유효로 둔다. O `cancelled` + `run_time_limit_reached`(마감이 실행 시간
+   한도까지 안 끝난 것은 O 동작이다)도 여기다. 실제 끝 상태·사유는 first_limit(`engine_ended:<상태>`)과 이 기록에 남는다.
+
+O `cancelled` 사유별 분류는 2026-11-27 사용자 결정이다(제품 사유 코드는 B1 #979, 계약 `docs/contracts/run-outcome-states.md`).
+사유 코드로만 가르므로 호출 기록이 없어도(합성 O) 같다. 실행 전후 상관없이 같은 분류다. 다만 실행 기록이 없는 회차(준비 단계에서
+끝남)는 유효로 둘 수 없어 설정 오류가 아니면 `product_not_executed`(무효)다(runner_split_run).
 
 기록에는 고정 칸만 남긴다(경로·본문·키 없음). 근거 호출은 순번·결정·상태·끝 모양·시각만이다.
 """
@@ -26,7 +33,9 @@ EARLY_END_FORMAT = "abc2lab-eval-runner-early-end-v1"
 EARLY_END_NAME = "early-end.json"
 PROVIDER_FAULT_END_REASON = "provider_fault_end"
 CONFIG_END_REASON = "config_end"
+PRODUCT_CANCELLED_REASON = "product_cancelled"
 CLASS_PROVIDER_FAULT, CLASS_CONFIG, CLASS_ENDED_VALID = "provider_fault", "config", "ended_valid"
+CLASS_CANCELLED = "ended_cancelled"
 # 러너 상한 전에 끝난 회차의 first_limit 앞부분(runner.first_limit). 정상 완료(engine_completed)는 일찍 끝남이 아니다.
 ENGINE_ENDED_PREFIX = "engine_ended:"
 PRODUCT_BUDGET_LIMIT = "product_limit:budget_limited"
@@ -47,6 +56,12 @@ MODERATION_POSSIBLE_STATUS = 403
 START_CONFIG_CODES = frozenset({"approval_expired", "approval_required", "approval_changed", "budget_exhausted",
                                 "target_not_approved", "path_not_approved", "target_approval_expired"})
 _PRODUCT_REASON = re.compile(r":([a-z][a-z0-9_]{0,63})\Z")
+# O 제품 `cancelled` 끝의 사유 코드(urlStopReason·진단 준비 서비스 stop_requested)별 분류(2026-11-27 사용자). 설치·위임 재확인
+# 실패·대상 승인 철회·결속 계정 변경은 설정을 고쳐야 다시 돌릴 수 있어 설정 오류다. 실행 시간 한도는 O 마감 동작이라 유효다.
+# 진행 저장 실패·운영자 중지·사유 없음과 이 목록에 없는 사유는 회차 결과가 O 성능을 말하지 않아 무효로 같은 칸을 다시 돌린다.
+O_CANCELLED_STATE = "cancelled"
+CANCELLED_CONFIG_CODES = frozenset({"authority_recheck_failed", "target_ended", "account_binding_changed"})
+CANCELLED_VALID_CODES = frozenset({"run_time_limit_reached"})
 _CALL_FIELDS = ("seq", "decision", "status", "unfinished_end", "started_at", "completed_at")
 
 
@@ -140,6 +155,8 @@ def early_end_record(side: str, limit: dict, first_terminal: dict | None, llm_ro
                                "evidence": dict(budget, kind="approval_budget")})
     if not value.startswith(ENGINE_ENDED_PREFIX):
         return record if rows_error is None else dict(record, evidence={"kind": rows_error})
+    if side == "ours" and status == O_CANCELLED_STATE:
+        return _cancelled_record(record)
     record["class"] = CLASS_ENDED_VALID
     if rows is None:
         return dict(record, evidence={"kind": rows_error or "no_call_records"})
@@ -158,6 +175,18 @@ def early_end_record(side: str, limit: dict, first_terminal: dict | None, llm_ro
     return dict(record, **{"class": CLASS_PROVIDER_FAULT, "reason": PROVIDER_FAULT_END_REASON, "evidence": evidence})
 
 
-__all__ = ["EARLY_END_FORMAT", "EARLY_END_NAME", "PROVIDER_FAULT_END_REASON", "CONFIG_END_REASON", "CLASS_PROVIDER_FAULT",
-           "CLASS_CONFIG", "CLASS_ENDED_VALID", "approval_budget", "early_end_record", "provider_error_kind",
+def _cancelled_record(record: dict) -> dict:
+    """O `cancelled` 끝을 제품 사유 코드로 가른다. 근거는 사유 코드 하나다(code가 None이면 사유 없음)."""
+    code = record["reason_code"] if isinstance(record["reason_code"], str) and record["reason_code"] else None
+    evidence = {"kind": "cancelled_reason", "code": code}
+    if code in CANCELLED_CONFIG_CODES:
+        return dict(record, **{"class": CLASS_CONFIG, "reason": CONFIG_END_REASON, "evidence": evidence})
+    if code in CANCELLED_VALID_CODES:
+        return dict(record, **{"class": CLASS_ENDED_VALID, "evidence": evidence})
+    return dict(record, **{"class": CLASS_CANCELLED, "reason": PRODUCT_CANCELLED_REASON, "evidence": evidence})
+
+
+__all__ = ["EARLY_END_FORMAT", "EARLY_END_NAME", "PROVIDER_FAULT_END_REASON", "CONFIG_END_REASON", "PRODUCT_CANCELLED_REASON",
+           "CLASS_PROVIDER_FAULT", "CLASS_CONFIG", "CLASS_ENDED_VALID", "CLASS_CANCELLED", "CANCELLED_CONFIG_CODES",
+           "CANCELLED_VALID_CODES", "approval_budget", "early_end_record", "provider_error_kind",
            "start_refusal_code", "start_refusal_record", "FaultRecordError"]
