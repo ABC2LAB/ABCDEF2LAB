@@ -18,7 +18,7 @@
 
 분석은 `requested → checking_stored_evidence → analysis_ready` 순서로 기록한다. 분석 중 장애·재시작은 `failed/analysis_unavailable` 또는 `failed/analysis_interrupted`, 시간 상한 도달은 `failed/analysis_timeout`이 되며, 미확인 호출을 자동 재송신하지 않는다. `GET` 이력의 `analysis`는 모델 제안·digest·사용량을 제공하고 `business_answers`는 질문 번호와 사용자 답변을 제공한다. `analysis_ready`는 취약점 판정이 아니다.
 
-`POST /api/product/tasks/{task}/candidates/{candidate}/verifications/{verification}/answers`는 `{"analysis_digest":"<sha256>","question_index":1,"answer":"<업무 진술>"}`을 받는다. 질문 번호는 분석의 `business_questions` 배열에서 1부터 시작한다. 작업 소유권·후보·분석 판본을 검사하고, 답변은 DLP 처리 후 immutable 행으로 저장한다. 같은 답변 재전송은 200, 다른 답변은 `409 business_answer_conflict`, 변경된 분석 판본은 `409 analysis_changed`, 분석 전 입력은 `409 analysis_not_ready`다. 이 API는 모델·대상 요청을 만들지 않으며 답변 자체는 행동 승인으로 해석하지 않는다.
+`POST /api/product/tasks/{task}/candidates/{candidate}/verifications/{verification}/answers`는 `{"analysis_digest":"<sha256>","question_index":1,"answer":"<업무 진술>"}`을 받는다. 질문 번호는 분석의 `business_questions` 배열에서 1부터 시작한다. 작업 소유권·후보·분석 판본을 검사하고, 답변은 가리지 않고(2026-11-26 DLP 폐기) immutable 행으로 저장한다. 같은 답변 재전송은 200, 다른 답변은 `409 business_answer_conflict`, 변경된 분석 판본은 `409 analysis_changed`, 분석 전 입력은 `409 analysis_not_ready`다. 이 API는 모델·대상 요청을 만들지 않으며 답변 자체는 행동 승인으로 해석하지 않는다.
 
 ## 설치 모델과 비용 경계
 
@@ -28,13 +28,13 @@
 
 ## 근거와 보고서
 
-새 회차의 관찰 projection은 `StoredObservationV2`의 revision 2 저장 봉투를 사용한다. 최종 E② 호출, 동일 작업·회차, 응답 및 감사 완료를 확인하고, 본문·쿠키·자격정보·원문 URL은 복제하지 않는다. `nosniff` 또는 `Server` 헤더가 있어야 저장하는 유형별 조건은 적용하지 않는다. 선택 회차의 일반 후보도 원본 호출의 Host 체크포인트를 저장하며, 증빙이 4096바이트 상한을 넘으면 증빙 없는 일반 관찰만 저장해 검증 가능 여부를 보수적으로 낮춘다. 중복 호출·시도 참조가 있으면 부분 projection을 저장하지 않는다.
+새 회차의 관찰 projection은 `StoredObservationV2`의 revision 2 저장 봉투를 사용한다. 2026-11-27부터 완결 응답의 구조 근거(`response_evidence`)를 같은 행에 선택적으로 결속하고, 최종 판정은 그 근거로 응답 근거 게이트를 거친다. 형식·결속·게이트·호환은 [응답 구조 근거 계약](selected-candidate-response-evidence.md)을 따른다. 최종 E② 호출, 동일 작업·회차, 응답 및 감사 완료를 확인하고, 본문·쿠키·자격정보·원문 URL은 복제하지 않는다. `nosniff` 또는 `Server` 헤더가 있어야 저장하는 유형별 조건은 적용하지 않는다. 선택 회차의 일반 후보도 원본 호출의 Host 체크포인트를 저장하며, 증빙이 4096바이트 상한을 넘으면 증빙 없는 일반 관찰만 저장해 검증 가능 여부를 보수적으로 낮춘다. 중복 호출·시도 참조가 있으면 부분 projection을 저장하지 않는다.
 
 보호 실행기용 `ReadCandidateSelectedContext`는 접수 상태의 선택 요청과 원본 후보·종료 기록·저장 관찰을 한 PostgreSQL snapshot에서 읽고 원본 digest 및 관찰 digest를 재검사한다. 취소된 요청이나 손상된 관찰은 읽지 않는다. 이 함수는 요청자 권한 검사 및 실제 실행 직전 상태 검사 자체를 대신하지 않으며, 모델이나 E②를 호출하지 않는다.
 
 `OriginalObservation`은 후보의 최초 `call_ref`와 저장된 E② 관찰의 시도·정책·회차 내용이 일치할 때만 제공한다. 원본 관찰이 없으면 `nil`이며, 후속 모델 단계가 다른 호출의 경로나 현재 대상의 응답을 원본인 것처럼 대체해서는 안 된다. 저장된 관찰에는 원문 URL과 본문이 없으므로, 원본 요청의 정확한 입력이 필요하지만 남아 있지 않은 후보는 추가 확인 없이 재현 성공으로 판정할 수 없다.
 
-`BuildCandidateAnalysisRequest`는 검증된 선택 문맥을 도구 없는 모델 입력으로 제한하고 비밀 형식을 다시 가린다. `ParseCandidateAnalysisProposal`은 후보 ID와 실제 제시한 `call_ref`를 확인하고, 모델이 이 단계에서 `verdict`를 추가하면 거부하며, 반환 설명·질문·행동 문구에도 DLP를 적용한다. 보호 실행기는 설치 모델 어댑터로 이를 한 번 호출하고 검증된 제안을 영속 저장한다. 업무 질문의 답변은 별도 출처로 저장한다. 행동 제안은 별도 승인 전까지 송신 권한이 아니다.
+`BuildCandidateAnalysisRequest`는 검증된 선택 문맥을 도구 없는 모델 입력으로 제한한다(후보 근거는 가리지 않고 길이만 자른다, 2026-11-26 DLP 폐기). `ParseCandidateAnalysisProposal`은 후보 ID와 실제 제시한 `call_ref`를 확인하고, 모델이 이 단계에서 `verdict`를 추가하면 거부하며, 반환 설명·질문·행동 문구는 가리지 않고 저장한다(2026-11-27 ⑥-2). 보호 실행기는 설치 모델 어댑터로 이를 한 번 호출하고 검증된 제안을 영속 저장한다. 업무 질문의 답변은 별도 출처로 저장한다. 행동 제안은 별도 승인 전까지 송신 권한이 아니다.
 
 정상 완료 보고서의 HTML·DOCX에는 의심 후보와 `selected_verification_required`가 남고, 후보 선택 요청이 있으면 최근 처리 상태를 별도로 투영한다. 모델 권고 `confirmed`/`negative`는 저장 내부값일 뿐이다. 공개 API와 보고서에는 각각 `model_supported`(관찰 확인됨·모델 판정), `model_refuted`(아님·모델 판정)로 표시하고 프로그램/E③의 `confirmed`/`negative`와 별도 집계한다. 모델 권고만으로 프로그램 확정 수나 확정 심각도 집계를 늘리지 않는다. 기존 보고서와 이행점검의 원본 근거는 수정하지 않는다.
 
@@ -46,7 +46,7 @@
 
 원본과 후속 요청은 실제 송신 헤더를 기준으로 `none`, `authorization`, `cookie`, `authorization_and_cookie`, 등록된 `custom`, 또는 `unknown` 범주로 기록한다. 보호 세션 저장소의 현재 시험 계정 세션과 실제 송신 자격값이 정확히 하나 일치하면, 계정 라벨과 자격 파일 판본을 비밀 없는 `request_account_ref`로 결속한다. 자격 파일에는 난수가 들어 있으므로 이 참조에서 자격값을 복원할 수 없다. 새 세션을 발급받아도 같은 계정·자격 판본이면 참조가 유지된다. 다른 계정, 변경된 자격 판본, 미등록 자격 헤더, 모호한 일치, 옛 기록의 빈 참조는 결정적인 모델 판정을 허용하지 않는다. 이 참조는 **시험 계정 자격 및 세션의 연속성**을 입증하며 대상 내부 주체 ID를 독립적으로 증명하지는 않는다. 그 구별이 필요한 주장에는 추가 신원 근거가 없으면 `insufficient`로 남겨야 한다. 자격값과 쿠키 원문은 저장 관찰·선택 검증 분석/판정 모델 입력·보고서에 복제하지 않는다. 최초 진단 모델의 시험 계정 세션 전달은 기존 실행 동의 정책을 따른다.
 
-후속 계획은 원본의 봉인된 관찰과 정확히 비교 가능한 재현 행동 하나 이상을 요구한다. 로그인 준비가 필요하면 경로·메서드·토큰 추출 설정을 포함한 로그인 계약 digest를 계획·승인에 묶는다. 최초 일반 진단 scope의 메서드·경로 목록은 읽기 규칙이며 별도 `auth_prep` 로그인 POST를 포함하지 않는다. 따라서 후속 로그인은 그 일반 읽기 목록에 억지로 포함시키지 않고, **현재 대상 승인**의 로그인 경로·POST 허용·제외 경로 및 새 E② `auth_prep` 규칙으로 검사한다. 실행은 현재 승인·작업 소유권·계정 판본을 재검사한 뒤 새 task/run과 새 E② 권한에서 해당 계정 하나만 로그인한다. 선택 검증 분석·판정 모델은 계정 세션 원문을 받지 않으며 E③ 발급·판정을 사용하지 않는다. 로그인 실패나 세션 불일치는 송신 성공·판정 성공으로 바꾸지 않는다.
+후속 계획은 원본의 봉인된 관찰과 정확히 비교 가능한 재현 행동 하나 이상을 요구한다. 로그인 준비가 필요하면 경로·메서드·토큰 추출 설정을 포함한 로그인 계약 digest를 계획·승인에 묶는다. 최초 일반 진단 scope의 메서드·경로 목록은 읽기 규칙이며 별도 `auth_prep` 로그인 POST를 포함하지 않는다. 따라서 후속 로그인은 그 일반 읽기 목록에 억지로 포함시키지 않고, **현재 대상 승인**의 로그인 경로·POST 허용·제외 경로 및 새 E② `auth_prep` 규칙으로 검사한다. 실행은 현재 승인·작업 소유권·계정 판본을 재검사한 뒤 새 task/run과 새 E② 권한에서 해당 계정 하나만 로그인한다. 그 실행의 비밀번호 응답 정책은 일반 제품 진단과 같은 `model_visible_v1`이다([비밀번호 반사 응답 보호](password-response-protection.md), 2026-11-26 DLP 폐기). 그래서 짧은 비밀번호 계정도 로그인하고, 대상이 비밀번호를 비춘 응답도 보류·가림 없이 완료 관찰로 남는다. 저장 관찰에는 응답 본문이 없으므로 이 정책이 선택 검증 모델 입력에 비밀번호를 더하지는 않는다. 우리 제어 비밀이 비친 응답의 보류와 E③ 표식 가림은 그대로다. 선택 검증 분석·판정 모델은 계정 세션 원문을 받지 않으며 E③ 발급·판정을 사용하지 않는다. 로그인 실패나 세션 불일치는 송신 성공·판정 성공으로 바꾸지 않는다.
 
 각 행동의 Query는 최대 4개의 짧은 비자격 키·값, 일반 헤더는 `Accept`, `Accept-Language`, `X-Requested-With`의 제한된 값만 허용한다. 계획 digest와 E② exact rule은 같은 canonical query와 헤더를 묶고 추가 헤더를 거부한다. 관찰은 실제 송신 조건의 digest와 제한된 응답 미디어 범주만 저장하며 원문 Query·헤더 값·본문은 저장하지 않는다. `normal_control`은 별도 대조 행동으로 기록된다. 결정적 모델 권고에는 원본과 같은 기능·메서드·입력 digest를 가진 재현 관찰이 반드시 하나 이상 필요하다. 대조 행동은 재현 관찰을 대체하지 않는다. 현재 Body, 쓰기 메서드, 동적 입력, 복구 자동화 및 임의 응답 본문 비교는 안전한 계획·복구 계약이 없어 송신하지 않는다. 이런 행동 제안의 계획 요청은 `409 candidate_action_method_unsupported`를 반환하고 후보를 확정하지 않는다.
 

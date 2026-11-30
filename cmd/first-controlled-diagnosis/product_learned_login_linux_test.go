@@ -20,15 +20,12 @@ import (
 	"github.com/Autumn-27/artex/server"
 )
 
-// learnedAccountTarget은 승인 대상에 시험 계정 둘(자격 있음)을 둔 레지스트리다.
+// learnedAccountTarget은 승인 대상에 계정 둘(자격 있음)을 둔 레지스트리다. 계정 분류는 없어서 등록 · 자격만 넣는다.
 func learnedAccountTarget(t *testing.T) (*productTargetRegistry, string, productTargetRecord) {
 	t.Helper()
 	r, root, target := accountTestTarget(t, true)
 	for i, label := range []string{"tester-a", "tester-b"} {
 		if _, err := r.registerAccount("ARTEX", target.ID, label); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.markTestAccount("ARTEX", target.ID, label, true); err != nil {
 			t.Fatal(err)
 		}
 		cred := diagnosisprep.AccountCredential{Username: "learned-user-" + string(rune('a'+i)), Password: "learned-pass-" + string(rune('a'+i))}
@@ -71,7 +68,7 @@ func verifiedOf(r *productTargetRegistry, id, label, path string, since ...time.
 
 // verified 줄(계약 §6-1-2)은 결속한 대상 판·자격 판이 지금도 같을 때만 쓰고, 같은 방법·판이면 다시 쓰지 않으며, 더 앞선
 // 시각의 결과로 되돌리지 않는다. 상태 반영은 지금 배운 방법의 해시·대상 판·자격 판이 모두 같을 때만이다. 재시작(저널 재생)
-// 뒤에도 같다. 자격 변경·표시 해제·대상 철회 뒤에는 반영하지 않는다.
+// 뒤에도 같다. 자격 변경·자격 철회·대상 철회 뒤에는 반영하지 않는다.
 func TestLoginMethodVerifiedJournal(t *testing.T) {
 	r, root, rec := learnedAccountTarget(t)
 	id, rev := rec.Target.ID, rec.Target.Revision
@@ -139,16 +136,16 @@ func TestLoginMethodVerifiedJournal(t *testing.T) {
 	if ok, _ := reopened.recordLoginMethodVerified(id, "tester-a", rev, credA2, digest, "run-job5", "confirmation-2", t0.Add(2*time.Hour)); !ok {
 		t.Fatal("새 자격 판의 verified를 남기지 못함")
 	}
-	// 표시 해제(자격 삭제) → 반영 안 함.
+	// 계정 자격 철회(자격 삭제) → 반영 안 함.
 	credB := credentialOf(reopened, id, "tester-b")
 	if ok, _ := reopened.recordLoginMethodVerified(id, "tester-b", rev, credB, digest, "run-job5", "confirmation-3", t0.Add(2*time.Hour)); !ok {
 		t.Fatal("B verified")
 	}
-	if _, err := reopened.unmarkAccount("ARTEX", id, "tester-b"); err != nil {
+	if _, err := reopened.clearAccountCredential("ARTEX", id, "tester-b"); err != nil {
 		t.Fatal(err)
 	}
 	if verifiedOf(reopened, id, "tester-b", "/login") != nil {
-		t.Fatal("해제 뒤 verified가 남음")
+		t.Fatal("자격 철회 뒤 verified가 남음")
 	}
 	// 대상 철회(판 변경) → 반영 안 함.
 	if _, err := reopened.revoke("ARTEX", id); err != nil {
@@ -364,8 +361,10 @@ func TestLearnedLoginReloginPriority(t *testing.T) {
 	creds := map[string]string{"tester-a": credentialOf(r, id, "tester-a"), "tester-b": credentialOf(r, id, "tester-b")}
 	runs, job := learnedRunDir(t, []learnedlogin.Row{modelSucceededRow("diagnosis-1", "tester-a", "/current")})
 	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
-	if ll.stored != nil {
-		t.Fatal("learned 저장(⑤-B)이 없는데 저장 방법 읽기가 연결됨")
+	// ⑤-B가 레지스트리에 learned 저장 읽기를 구현했다(product_login_method.go). #974 단독 판의 "연결되면 실패" 단언을 연결과
+	// 함께 뒤집는다(이동찬 · 최민준 2026-11-26 확인).
+	if ll.stored == nil {
+		t.Fatal("레지스트리의 저장 방법 읽기가 연결되지 않음")
 	}
 	// ⑤-B가 레지스트리에 구현할 저장 방법 읽기를 흉내 낸다. A는 이 회차 성공이 먼저다.
 	stored := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)

@@ -6,12 +6,15 @@
 //   등록 계정을 회차에 결속한다(#967). 그래서 화면은 시험 표시 · 해제 · 표시 진술을 다루지 않는다. 서버가 아직 싣는
 //   classification · account_statement 칸은 읽지 않는다(표시 · 해제 API를 서버에서 걷는 것은 따로).
 // ※ 읽기: getProductTargets(대상 목록)·getAccounts(대상)·getTargetLogin(로그인 방식)=실 GET. 쓰기: registerAccount=실 POST,
-//   setTargetLogin(로그인 방식)·setAccountCredential(자격)=실 PUT.
+//   setTargetLogin(로그인 방식)·setAccountCredential(자격)=실 PUT, clearAccountCredential(그 계정 자격 철회)=실 DELETE.
 // ※ 자격(setAccountCredential)은 이 seam 에서 유일하게 값을 보내는 쓰기다. 값은 인자로 받아 요청 본문에만 싣고 저장·반환·
 //   로그하지 않는다. 화면은 입력 칸 값을 보낼 때만 읽고 바로 비운다. 등록 여부는 목록의 credential_configured 로만 보인다.
 //   표현/데이터 분리 — 파싱은 전부 여기(seam), 화면은 그리기만.
 
 import { apiFetch } from "@/lib/diagnosis/api";
+import { validUTCInstant } from "@/lib/diagnosis/diagnosis-run-timing";
+
+import { dateTimeOf } from "./map";
 
 /** 대상에 등록된 계정 한 행. 자격 값은 응답에 없다 — 라벨 · 등록 여부만. */
 export type TargetAccount = {
@@ -21,10 +24,237 @@ export type TargetAccount = {
   credentialConfigured: boolean;
   /** 등록 시각(서버 registered_at, ms). 서버 목록은 라벨순이라 등록 순서는 이 값으로만 안다. 형식 밖이면 null */
   registeredAt: number | null;
+  /**
+   * 모델이 배운 로그인 방법(서버 login_method, 계약 model-login-attempts §6-1-3). 칸이 없으면(그 칸을 싣기 전 서버) null —
+   * 화면은 '아직 없음'. 닫힌 칸 · 값 목록 밖이면 "invalid"(받지 않음, 화면은 '확인 못 함'). 값(아이디 · 비밀번호 · 세션)은 없다.
+   */
+  loginMethod: TargetLoginMethod | "invalid" | null;
+};
+
+/** 배운 로그인 방법 상태(§6-1-1): 쓸 수 있는 방법 없음 · 배움 · 검증됨 */
+export type TargetLoginMethodState = "none" | "learned" | "verified";
+
+/** 값 없는 방법 객체(§6-1-2 칸 그대로) */
+export type TargetLoginMethodObject = {
+  httpMethod: string;
+  path: string;
+  format: "form" | "json" | "multipart";
+  identifierField: string;
+  passwordField: string;
+  otherFields: string[];
+  fieldsFromResponse: string[];
+  sessionSource: "set_cookie" | "json_field" | "header" | "continued";
+  sessionNames: string[];
+  sessionSentAs: string;
+};
+
+export type TargetLoginMethod = {
+  state: TargetLoginMethodState;
+  /** state none 이고 예전 방법이 무효가 됐을 때만 */
+  clearedReason: "target_reapproved" | "credential_changed" | null;
+  /** learned · verified 일 때. at 은 ms */
+  learned: {
+    at: number;
+    runRef: string;
+    stage: "exploration" | "diagnosis";
+    attemptRef: string;
+    evidence: "observed_contrast" | "probe_contrast";
+  } | null;
+  /** verified 일 때만 */
+  verified: { at: number; runRef: string; attemptRef: string; evidence: "e3_relogin" } | null;
+  /** learned · verified 일 때 */
+  method: TargetLoginMethodObject | null;
 };
 
 /** 한 대상의 계정 목록. */
 export type TargetAccounts = { accounts: TargetAccount[] };
+
+// ---------- login_method 파서(§6-1-3) ----------
+
+const LOGIN_METHOD_STATES: readonly string[] = ["none", "learned", "verified"];
+const CLEARED_REASONS: readonly string[] = ["target_reapproved", "credential_changed"];
+const LEARNED_STAGES: readonly string[] = ["exploration", "diagnosis"];
+const LEARNED_EVIDENCE: readonly string[] = ["observed_contrast", "probe_contrast"];
+const METHOD_FORMATS: readonly string[] = ["form", "json", "multipart"];
+const SESSION_SOURCES: readonly string[] = ["set_cookie", "json_field", "header", "continued"];
+
+/** 칸이 keys 안에서만 왔는지(닫힌 칸) */
+const closedKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(v).every((k) => keys.includes(k));
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
+const strList = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null;
+// 서버 시각은 RFC3339 UTC 다(날짜만 있는 값 등 Date.parse 가 받는 다른 모양은 막는다, #996 경준 리뷰 P3).
+const utcMs = (v: unknown): number | null => (validUTCInstant(v) ? Date.parse(v) : null);
+// 세션 전달 방식: 쿠키 세션은 "cookie", 헤더 세션은 "헤더이름:접두"(learnedlogin SentAsHeader — 헤더 이름 토큰 · 접두 16자 이하
+// 출력 가능 ASCII), 아직 없으면 빈 값(계약 §3 · §6-1-2). 서버가 만들 수 없는 다른 모양은 막는다(#996 경준 리뷰 P3).
+const SESSION_SENT_AS = /^(?:cookie|[!#$%&'*+.^_`|~0-9A-Za-z-]+:[\x20-\x7e]{0,16})?$/;
+
+function loginMethodObject(v: unknown): TargetLoginMethodObject | null {
+  const keys = [
+    "http_method",
+    "path",
+    "format",
+    "identifier_field",
+    "password_field",
+    "other_fields",
+    "fields_from_response",
+    "session_source",
+    "session_names",
+    "session_sent_as",
+  ];
+  if (!isObj(v) || !closedKeys(v, keys)) return null;
+  const otherFields = strList(v.other_fields);
+  const fieldsFromResponse = strList(v.fields_from_response);
+  const sessionNames = strList(v.session_names);
+  if (
+    // 서버(learnedlogin Method.Validate)는 POST 방법만 배운다(#996 경준 리뷰 P3)
+    v.http_method !== "POST" ||
+    !nonEmpty(v.path) ||
+    typeof v.format !== "string" ||
+    !METHOD_FORMATS.includes(v.format) ||
+    // 아이디 칸은 비어도 된다(비밀번호만 보내는 로그인 — 서버 Validate 가 허용, #996 경준 리뷰 P2)
+    typeof v.identifier_field !== "string" ||
+    !nonEmpty(v.password_field) ||
+    !otherFields ||
+    !fieldsFromResponse ||
+    typeof v.session_source !== "string" ||
+    !SESSION_SOURCES.includes(v.session_source) ||
+    !sessionNames ||
+    typeof v.session_sent_as !== "string" ||
+    !SESSION_SENT_AS.test(v.session_sent_as)
+  ) {
+    return null;
+  }
+  return {
+    httpMethod: v.http_method,
+    path: v.path,
+    format: v.format as TargetLoginMethodObject["format"],
+    identifierField: v.identifier_field,
+    passwordField: v.password_field,
+    otherFields,
+    fieldsFromResponse,
+    sessionSource: v.session_source as TargetLoginMethodObject["sessionSource"],
+    sessionNames,
+    sessionSentAs: v.session_sent_as,
+  };
+}
+
+/**
+ * 계정 행의 login_method(§6-1-3). 칸이 없으면 null(그 칸을 싣기 전 서버). 닫힌 칸 밖 · 모르는 state · evidence · cleared_reason ·
+ * 상태와 맞지 않는 칸 묶음이면 "invalid"(계약: 모르는 값은 파서가 거부한다).
+ */
+export function parseLoginMethod(v: unknown): TargetLoginMethod | "invalid" | null {
+  if (v === undefined) return null;
+  if (!isObj(v) || !closedKeys(v, ["state", "cleared_reason", "learned", "verified", "method"])) return "invalid";
+  if (typeof v.state !== "string" || !LOGIN_METHOD_STATES.includes(v.state)) return "invalid";
+  const state = v.state as TargetLoginMethodState;
+  let clearedReason: TargetLoginMethod["clearedReason"] = null;
+  if (v.cleared_reason !== undefined) {
+    if (state !== "none" || typeof v.cleared_reason !== "string" || !CLEARED_REASONS.includes(v.cleared_reason)) {
+      return "invalid";
+    }
+    clearedReason = v.cleared_reason as TargetLoginMethod["clearedReason"];
+  }
+  if (state === "none") {
+    return v.learned === undefined && v.verified === undefined && v.method === undefined
+      ? { state, clearedReason, learned: null, verified: null, method: null }
+      : "invalid";
+  }
+  const l = v.learned;
+  if (!isObj(l) || !closedKeys(l, ["at", "run_ref", "stage", "attempt_ref", "evidence"])) return "invalid";
+  const learnedAt = utcMs(l.at);
+  if (
+    learnedAt === null ||
+    !nonEmpty(l.run_ref) ||
+    typeof l.stage !== "string" ||
+    !LEARNED_STAGES.includes(l.stage) ||
+    !nonEmpty(l.attempt_ref) ||
+    typeof l.evidence !== "string" ||
+    !LEARNED_EVIDENCE.includes(l.evidence)
+  ) {
+    return "invalid";
+  }
+  const method = loginMethodObject(v.method);
+  if (!method) return "invalid";
+  let verified: TargetLoginMethod["verified"] = null;
+  if (state === "verified") {
+    const p = v.verified;
+    if (!isObj(p) || !closedKeys(p, ["at", "run_ref", "attempt_ref", "evidence"])) return "invalid";
+    const at = utcMs(p.at);
+    if (at === null || !nonEmpty(p.run_ref) || !nonEmpty(p.attempt_ref) || p.evidence !== "e3_relogin")
+      return "invalid";
+    verified = { at, runRef: p.run_ref, attemptRef: p.attempt_ref, evidence: "e3_relogin" };
+  } else if (v.verified !== undefined) {
+    return "invalid";
+  }
+  return {
+    state,
+    clearedReason,
+    learned: {
+      at: learnedAt,
+      runRef: l.run_ref,
+      stage: l.stage as "exploration" | "diagnosis",
+      attemptRef: l.attempt_ref,
+      evidence: l.evidence as "observed_contrast" | "probe_contrast",
+    },
+    verified,
+    method,
+  };
+}
+
+// ---------- login_method 화면 표시(§6-1-3 "화면에 어디까지 보일지는 화면 PR이 정한다") ----------
+
+/**
+ * 계정 줄에 붙일 로그인 방법 꼬리표. 글 · 색 종류 · 마우스 설명만이고 값(아이디 · 비밀번호 · 세션 값)은 없다 — 서버 방법
+ * 객체에 처음부터 값이 없다. tone: ok=검증됨 · learned=배움 · none=아직 없음 · unknown=읽지 못함.
+ */
+export type LoginMethodBadge = { text: string; tone: "ok" | "learned" | "none" | "unknown"; title: string };
+
+const STAGE_TEXT = { exploration: "탐색", diagnosis: "진단" } as const;
+const CLEARED_TEXT = {
+  target_reapproved: "대상을 다시 승인해서 전에 배운 방법을 지웠습니다",
+  credential_changed: "자격을 다시 넣어서 전에 배운 방법을 지웠습니다",
+} as const;
+
+/** 방법 객체 → "POST /login · form · 세션 connect.sid". 칸 이름만이고 값은 없다 */
+function methodText(m: TargetLoginMethodObject): string {
+  const session = m.sessionNames.length ? ` · 세션 ${m.sessionNames.join(", ")}` : "";
+  return `${m.httpMethod} ${m.path} · ${m.format}${session}`;
+}
+
+/**
+ * 계정 행 login_method → 꼬리표. 칸이 없으면(그 칸을 싣기 전 서버) null — 꼬리표를 두지 않는다. 자격이 없는 계정은 '자격 없음'
+ * 꼬리표가 이미 말하므로 부르는 쪽이 자격 등록된 계정에만 붙인다.
+ */
+export function loginMethodBadge(m: TargetAccount["loginMethod"]): LoginMethodBadge | null {
+  if (m === null) return null;
+  if (m === "invalid") {
+    return { text: "로그인 방법 확인 못 함", tone: "unknown", title: "서버가 보낸 로그인 방법 칸을 읽지 못했습니다" };
+  }
+  if (m.state === "none" || !m.learned || !m.method) {
+    return {
+      text: "로그인 방법 아직 없음",
+      tone: "none",
+      title: m.clearedReason
+        ? `${CLEARED_TEXT[m.clearedReason]}. 모델이 이 계정으로 다시 로그인에 성공하면 다시 배웁니다`
+        : "모델이 점검 중 이 계정으로 로그인에 성공하면 그 방법을 배웁니다",
+    };
+  }
+  const learned = `${STAGE_TEXT[m.learned.stage]} 단계에서 배움(${dateTimeOf(m.learned.at)}) · ${methodText(m.method)}`;
+  if (m.state === "verified" && m.verified) {
+    return {
+      text: "로그인 방법 검증됨",
+      tone: "ok",
+      title: `확정 단계에서 이 방법으로 다시 로그인해 확인했습니다(${dateTimeOf(m.verified.at)})\n${learned}`,
+    };
+  }
+  return {
+    text: "로그인 방법 배움",
+    tone: "learned",
+    title: `${learned}\n확정 단계에서 이 방법으로 다시 로그인에 성공하면 '검증됨'이 됩니다`,
+  };
+}
 
 // ---------- 실 API (읽기) ----------
 
@@ -76,6 +306,7 @@ export async function getAccounts(target: ProductTargetRef | null): Promise<Targ
       origin: target.origin,
       credentialConfigured: a.credential_configured === true,
       registeredAt: Number.isFinite(registeredAt) ? registeredAt : null,
+      loginMethod: parseLoginMethod(a.login_method),
     });
   }
   return { accounts };
@@ -146,11 +377,6 @@ const MAX_PREFIX_BYTES = 32;
 // 자격 길이(diagnosisprep.ValidAccountCredential, UTF-8 바이트).
 const MAX_USERNAME_BYTES = 256;
 const MAX_PASSWORD_BYTES = 512;
-/**
- * E② 보호 값 하한(e2proxy minProtectedValueBytes). 이보다 짧은 비밀번호는 서버가 저장은 하지만, 실행 때 보호 값으로 등록할 수
- * 없어 그 계정으로 로그인하지 않는다(11/21 VAmPI 기본 계정 5바이트에서 확인). 화면은 안내만 하고 막지 않는다.
- */
-export const MIN_USABLE_PASSWORD_BYTES = 6;
 
 /** Go unicode.IsControl(Cc: U+0000–U+001F, U+007F–U+009F). */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 제어 문자를 거르려는 검사
@@ -306,11 +532,6 @@ export function validAccountCredential(username: string, password: string): bool
   );
 }
 
-/** 비밀번호가 실행 때 E② 보호 값으로 쓰기에 짧은가(안내용, 바이트 수만 본다). */
-export function passwordTooShortForRun(password: string): boolean {
-  return utf8Bytes(password) < MIN_USABLE_PASSWORD_BYTES;
-}
-
 /**
  * 계정 자격 등록(PUT …/accounts/{label}/credential). 값은 요청 본문에만 싣고 어디에도 남기지 않는다. 응답에도 값이 없고,
  * 돌려주는 것은 credential_configured(참이어야 등록됨)뿐이다. 라벨·자격 형식이 밖이면 보내지 않는다.
@@ -329,6 +550,20 @@ export async function setAccountCredential(
     redirect: "error",
   });
   return isObj(res) && isObj(res.account) && res.account.credential_configured === true;
+}
+
+/**
+ * 그 계정만 저장 자격을 철회한다(DELETE …/accounts/{label}/credential, #982 이동찬 P2). 서버가 철회 줄을 감사 저널에 남기고
+ * 자격 파일과 실행 결속 사본을 지운다 — 그 계정을 결속한 실행은 다음 확인에서 멈추고, 다음 회차에는 결속하지 않는다.
+ * 값은 보내지도 받지도 않는다. 응답의 credential_configured 가 거짓일 때만 철회됨으로 본다.
+ */
+export async function clearAccountCredential(targetId: string, label: string): Promise<boolean> {
+  if (!ACCOUNT_LABEL.test(label)) throw new Error("invalid_account_label");
+  const res = await apiFetch<unknown>(`${accountsBase(targetId)}/${encodeURIComponent(label)}/credential`, {
+    method: "DELETE",
+    redirect: "error",
+  });
+  return isObj(res) && isObj(res.account) && res.account.credential_configured !== true;
 }
 
 /**
@@ -351,6 +586,7 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   product_control_unavailable: "제품 제어 서비스에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
   authentication_changed: "로그인 세션이 바뀌었습니다. 다시 로그인한 뒤 시도하세요.",
   invalid_login_response: "서버 응답 형식이 맞지 않아 결과를 확인하지 못했습니다. 목록을 다시 읽으세요.",
+  credential_not_cleared: "서버가 자격 철회를 확인하지 못했습니다. 목록을 다시 읽어 '자격 없음'인지 확인하세요.",
   credential_not_confirmed:
     "서버가 자격 등록을 확인하지 못했습니다. 목록의 '자격 등록됨' 표시를 확인하고 다시 입력하세요.",
 };
