@@ -168,8 +168,9 @@ function nodeStatus(n: CgNode): NodeStatus {
   return n.tested ? "tested" : "untested";
 }
 
-function trunc(v: string): string {
-  return v.length > LABEL_MAX ? `${v.slice(0, LABEL_MAX - 1)}…` : v;
+function trunc(label: string, suffix = ""): string {
+  const available = LABEL_MAX - suffix.length;
+  return (label.length > available ? `${label.slice(0, Math.max(0, available - 1))}…` : label) + suffix;
 }
 
 /** 배치 좌표 전체가 VIEW 안에 들어오는 이동 · 배율. */
@@ -463,7 +464,7 @@ function Node({
   }
   const node = n.node;
   const r = KIND_RADIUS[node.kind];
-  const name = coverageNodeLabel(node);
+  const name = node.displayPath ? trunc(node.displayPath, node.pathLabelSuffix) : trunc(coverageNodeLabel(node));
   const title = coverageNodeTitle(node);
   const status = nodeStatus(node);
   const state = STATUS_TEXT[status];
@@ -495,7 +496,7 @@ function Node({
       {selected ? <circle r={r + 7} style={{ fill: "none", stroke: "var(--ink)" }} strokeWidth={1.5 / k} /> : null}
       {labelled ? (
         <text y={r + fs * 1.3} textAnchor="middle" style={{ fill: "var(--ink-2)", fontSize: fs }}>
-          {trunc(name)}
+          {name}
         </text>
       ) : null}
     </g>
@@ -604,7 +605,7 @@ function Detail({ graph, node, kg }: { graph: CgGraph; node: CgNode | null; kg?:
         <li>{node.tested ? "검사함 — 탐색 · 점검이 다룬 자산입니다(취약점이 없다는 뜻은 아닙니다)" : "미검사"}</li>
         {node.assetId ? <li>{`자산 #${node.assetId}`}</li> : null}
         {node.origin ? <li>{`origin ${node.origin}`}</li> : null}
-        {pathLine ? <li>{pathLine}</li> : null}
+        {pathLine ? <li style={{ overflowWrap: "anywhere" }}>{pathLine}</li> : null}
         {node.port ? <li>{`포트 ${node.port}`}</li> : null}
         {node.statusCode ? <li>{`관찰한 상태 코드 ${node.statusCode}`}</li> : null}
         <li>{parent ? `속한 자산: ${coverageNodeTitle(parent)}` : "최상위 자산"}</li>

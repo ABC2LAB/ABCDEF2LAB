@@ -4,13 +4,12 @@ import (
 	"encoding/json"
 
 	"github.com/Autumn-27/artex/e2proxy"
-	"github.com/Autumn-27/artex/pathmask"
 )
 
-// E2AttemptPatternsFile은 제품 실행의 시도별 화면용 경로 패턴이다(작업대 e2-flow의 path_pattern, 계약
+// E2AttemptPatternsFile은 제품 실행의 시도별 화면용 경로 기록이다(작업대 e2-flow의 path_pattern·요청 목록의 path, 계약
 // docs/contracts/workbench-live-data.md §4). 실행 상태 디렉터리에 감사 저널과 따로 쓴다. 감사 기록이 아니라 표시용이며,
-// 행마다 시도 ID와 승인 틀에 있는 이름 조각만 남긴다(규칙 밖 원문 조각·query·헤더·본문 없음). 쓰지 못한 행은 빠지고
-// 화면은 그 시도의 path_pattern을 비운다. 평가 회차(Evaluation)에는 만들지 않는다(평가 경로 투영은 E2AttemptPathsFile).
+// 행마다 시도 ID와 그 시도의 실제 요청 경로 원문(EscapedPath)만 남긴다(query·헤더·본문 없음). 쓰지 못한 행은 빠지고
+// 화면은 그 시도의 경로를 비운다. 평가 회차(Evaluation)에는 만들지 않는다(평가 경로 투영은 E2AttemptPathsFile).
 const E2AttemptPatternsFile = "attempt-patterns.jsonl"
 
 // E2AcquireRecordFile은 실행이 E②를 잡았다는 기록이다(계약 docs/contracts/workbench-live-data.md §4, 2026-11-27 결정). E②를
@@ -22,20 +21,55 @@ const E2AcquireRecordFile = "e2-acquire.json"
 // e2AcquireRecordVersion은 E2AcquireRecordFile의 형식이다.
 const e2AcquireRecordVersion = "e2-acquire/v1"
 
-// E2AttemptPatternRow는 E2AttemptPatternsFile 한 줄이다.
+// E2AttemptObservedDisplayVersion은 실제 경로 원문을 observed_path에 담는 행의 표시 버전이다. 이전 버전(2: 승인 틀의 이름
+// 조각만 남긴 가림 패턴, 없음: 더 이전 형식)의 path_pattern은 원문이 아니므로 이 버전으로 다시 해석하지 않는다.
+const E2AttemptObservedDisplayVersion = 3
+
+// 원문을 싣지 않은 v3 행의 고정 사유다(path_withheld). 화면은 경로를 표시 불가로 둔다.
+const (
+	// E2PathWithheldProtected는 경로(원문 또는 percent 디코드 모양)에 우리 보호 값(제어 비밀·E③ 표식)이 있었다는 뜻이다.
+	E2PathWithheldProtected = "protected"
+	// E2PathWithheldTooLong은 경로가 ObservedPathMaxBytes를 넘었다는 뜻이다.
+	E2PathWithheldTooLong = "too_long"
+	// E2PathWithheldInvalid는 원문으로 받을 수 없는 모양이었다는 뜻이다(ObservedPathValid).
+	E2PathWithheldInvalid = "invalid"
+)
+
+// E2AttemptPatternRow는 E2AttemptPatternsFile 한 줄이다. v3은 ObservedPath(원문) 또는 PathWithheld(싣지 않은 사유) 중
+// 하나만 채운다. PathPattern은 이전 버전 행을 읽을 때만 쓴다.
 type E2AttemptPatternRow struct {
 	AttemptID      string `json:"attempt_id"`
-	PathPattern    string `json:"path_pattern"`
+	PathPattern    string `json:"path_pattern,omitempty"`
+	ObservedPath   string `json:"observed_path,omitempty"`
+	PathWithheld   string `json:"path_withheld,omitempty"`
 	DisplayVersion int    `json:"display_version,omitempty"`
 }
 
-func e2AttemptPatternLine(r e2proxy.Receipt, escaped, template string, sensitive func(string) bool) ([]byte, bool) {
+// e2AttemptPatternLine은 시도 하나의 v3 행이다. 요청 URL을 만들지 못한 시도(escaped "")는 행을 남기지 않는다(경로를
+// 지어내지 않는다). protected가 참이면 원문 대신 사유만 남긴다. protected가 없으면 보호 값을 확인할 수 없으므로 원문을
+// 싣지 않는다.
+func e2AttemptPatternLine(r e2proxy.Receipt, escaped string, protected func(string) bool) ([]byte, bool) {
 	if escaped == "" || r.AttemptID == "" {
 		return nil, false
 	}
-	row, err := json.Marshal(E2AttemptPatternRow{AttemptID: r.AttemptID, PathPattern: pathmask.DisplayWithTemplate(escaped, template, sensitive), DisplayVersion: 2})
+	row := E2AttemptPatternRow{AttemptID: r.AttemptID, DisplayVersion: E2AttemptObservedDisplayVersion}
+	switch {
+	case len(escaped) > ObservedPathMaxBytes:
+		row.PathWithheld = E2PathWithheldTooLong
+	case !ObservedPathValid(escaped):
+		row.PathWithheld = E2PathWithheldInvalid
+	case protected == nil || protected(escaped):
+		row.PathWithheld = E2PathWithheldProtected
+	default:
+		row.ObservedPath = escaped
+	}
+	line, err := json.Marshal(row)
 	if err != nil {
 		return nil, false
 	}
-	return append(row, '\n'), true
+	return append(line, '\n'), true
 }
+
+// E2ProtectedPathPlaceholder는 보호 값이 들어 있어 원문을 싣지 않은 시도의 화면 자리 표시다(pathmask.LongPath처럼
+// unavailable과 함께 간다). EscapedPath는 `{`를 %7B로 내므로 실제 경로와 겹치지 않는다.
+const E2ProtectedPathPlaceholder = "/{protected}"

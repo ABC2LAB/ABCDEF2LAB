@@ -8,12 +8,16 @@
 //   ③ 탐색: 탐색이 찾은 API 중 방문한 비율(탐색 흐름 counts — 끝난 점검도 읽힌다)
 //   ④ 전송 통제: E② 가 받은 진단 요청 중 허용 · 막음 · 결과 불명(e2-flow counts). 승인 대기가 있으면 노란 줄로 알린다
 
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 
 import { cx } from "../../lib/cx";
 import s from "../../workbench.module.css";
 
-export type RingSeg = { key: string; label: string; value: number; color: string };
+/** 조각 하나. hatch = 같은 색 빗금(검토 필요 — 통합 대시보드 막대와 같은 모양, 사용자 11/30 '색 통일') */
+export type RingSeg = { key: string; label: string; value: number; color: string; hatch?: boolean };
+/** 빗금 칸(범례 네모)의 바탕: 통합 대시보드 .ov-vr 과 같은 줄 굵기 · 간격 */
+export const hatchFill = (color: string) =>
+  `repeating-linear-gradient(135deg, ${color} 0 1.5px, color-mix(in srgb, ${color} 22%, var(--bg)) 1.5px 5px)`;
 
 /** 링 지름 · 두께(px). 가운데 큰 수가 들어가도록 */
 const SIZE = 104;
@@ -22,7 +26,19 @@ const STROKE = 12;
 const GAP = 2;
 
 /** 고리 하나: 바탕 + 조각(값이 0 인 것은 그리지 않음). total 이 0 이면 바탕만. 조각마다 이름 · 수 · 비율 툴팁 */
-function Arcs({ segs, total, r, stroke }: { segs: readonly RingSeg[]; total: number; r: number; stroke: number }) {
+function Arcs({
+  segs,
+  total,
+  r,
+  stroke,
+  hatchId,
+}: {
+  segs: readonly RingSeg[];
+  total: number;
+  r: number;
+  stroke: number;
+  hatchId: string;
+}) {
   const c = 2 * Math.PI * r;
   const mid = SIZE / 2;
   const shown = segs.filter((g) => g.value > 0);
@@ -39,7 +55,7 @@ function Arcs({ segs, total, r, stroke }: { segs: readonly RingSeg[]; total: num
               cy={mid}
               r={r}
               fill="none"
-              stroke={g.color}
+              stroke={g.hatch ? `url(#${hatchId}-${g.key})` : g.color}
               strokeWidth={stroke}
               strokeDasharray={`${len} ${c - len}`}
               strokeDashoffset={-offset}
@@ -54,6 +70,23 @@ function Arcs({ segs, total, r, stroke }: { segs: readonly RingSeg[]; total: num
       : null;
   return (
     <>
+      <defs>
+        {shown
+          .filter((g) => g.hatch)
+          .map((g) => (
+            <pattern
+              key={g.key}
+              id={`${hatchId}-${g.key}`}
+              patternUnits="userSpaceOnUse"
+              width="5"
+              height="5"
+              patternTransform="rotate(45)"
+            >
+              <rect width="5" height="5" style={{ fill: `color-mix(in srgb, ${g.color} 22%, var(--bg))` }} />
+              <rect width="1.5" height="5" style={{ fill: g.color }} />
+            </pattern>
+          ))}
+      </defs>
       <circle cx={mid} cy={mid} r={r} fill="none" stroke="var(--ring-track)" strokeWidth={stroke} />
       {arcs}
     </>
@@ -76,10 +109,11 @@ export function Ring({
   /** 읽기 프로그램용 한 줄 요약 */
   label: string;
 }) {
+  const hatchId = `dring-hatch-${useId().replace(/[^\w-]/g, "")}`;
   return (
     <div className={s["dring-ring"]}>
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={label}>
-        <Arcs segs={segs} total={total} r={(SIZE - STROKE) / 2} stroke={STROKE} />
+        <Arcs segs={segs} total={total} r={(SIZE - STROKE) / 2} stroke={STROKE} hatchId={hatchId} />
       </svg>
       <div className={s["dring-c"]} aria-hidden="true">
         <b>{center}</b>
@@ -99,7 +133,15 @@ export function RingCard({
 }: {
   title: string;
   ring: ReactNode;
-  legend: ReadonlyArray<{ key: string; label: string; value: ReactNode; color?: string }>;
+  /** tag 를 주면 색 칸 · 이름 대신 그 딱지를 보인다(위험도 원 — 목록 딱지와 같은 모양, 사용자 11/30) */
+  legend: ReadonlyArray<{
+    key: string;
+    label: string;
+    value: ReactNode;
+    color?: string;
+    hatch?: boolean;
+    tag?: ReactNode;
+  }>;
   /** 아래 작은 글(이유 · 보조 수) */
   note?: ReactNode;
   /** 사람이 할 일이 있으면 카드 테두리를 노랗게 */
@@ -113,8 +155,16 @@ export function RingCard({
         <ul className={s["dring-l"]}>
           {legend.map((l) => (
             <li key={l.key}>
-              <i className={s["dring-sw"]} style={l.color ? { background: l.color } : undefined} aria-hidden="true" />
-              <span>{l.label}</span>
+              {l.tag ?? (
+                <>
+                  <i
+                    className={s["dring-sw"]}
+                    style={l.color ? { background: l.hatch ? hatchFill(l.color) : l.color } : undefined}
+                    aria-hidden="true"
+                  />
+                  <span className={s["dring-lb"]}>{l.label}</span>
+                </>
+              )}
               <b>{l.value}</b>
             </li>
           ))}

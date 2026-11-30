@@ -3,7 +3,14 @@
 // 탐색 단계 요청은 E② 저널에 없어 여기 없다(탐색 경계를 지난 요청 · 원문 기록 없음).
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
-import { type E2LoginRefusal, type E2Reason, e2LoginRefusal, REASON_LABEL } from "@/lib/diagnosis/e2flow";
+import {
+  E2_LONG_PATH,
+  E2_PROTECTED_PATH,
+  type E2LoginRefusal,
+  type E2Reason,
+  e2LoginRefusal,
+  REASON_LABEL,
+} from "@/lib/diagnosis/e2flow";
 
 const LIST_FORMAT = "abc2lab.e2-flow-requests/v1";
 const DETAIL_FORMAT = "abc2lab.e2-flow-request/v1";
@@ -38,22 +45,23 @@ export const DECISION_TEXT = {
 } as const;
 export type E2Decision = keyof typeof DECISION_TEXT;
 
-/** 경로 칸이 무엇인가: 정확한 경로 · 값을 가린 틀 · 없음 */
+/** 경로 칸이 무엇인가: 실제 요청 경로 원문 · 이전 기록의 값을 가린 틀 · 없음 */
 export type PathDetailState = "exact" | "pattern_only" | "unavailable";
 const PATH_STATES: readonly PathDetailState[] = ["exact", "pattern_only", "unavailable"];
-/** 서버가 너무 긴 경로 대신 쓰는 자리 표시(pathmask.LongPath) */
-const LONG_PATH = "/{too_long}";
 
 /**
- * 경로 표시 글(전수조사 11/26: 요청 상세에 경로가 어떤 모양인지 보인다). 진단 요청 경로는 서버가 값을 가린 틀로만 남기고
- * (예: /users/{id}), 틀이 기록되지 않았거나 너무 길면 unavailable 이다(url_request_details attemptPathDetailState)
+ * 경로 표시 글(전수조사 11/26: 요청 상세에 경로가 어떤 모양인지 보인다). 지금 서버는 E②가 본 실제 요청 경로 원문(EscapedPath,
+ * 예: /users/123)을 exact 로 주고, 이전 회차 기록은 값을 가린 틀(예: /users/{id})이라 pattern_only 다. 기록이 없거나 너무 길거나
+ * 보호 값(제어 비밀 · E③ 표식)이 들어 원문을 싣지 않은 시도는 unavailable 이다(url_live_views attemptPathOf)
  */
 export function pathDetailText(state: PathDetailState | null, path?: string): string | null {
   // 이전 서버 응답(상태 칸 없음)은 모양을 지어내지 않는다(계약 §4.1 '상태 필드가 없는 이전 응답도 받는다')
   if (state === null) return null;
-  if (state === "exact") return "정확한 경로";
-  if (state === "pattern_only") return "값을 가린 경로 틀(숫자 · ID 자리를 {id} 처럼 바꿈)";
-  return path === LONG_PATH ? "경로가 너무 길어 틀로 남기지 않았어요" : "이 시도의 경로 틀이 기록되지 않았어요";
+  if (state === "exact") return "실제 요청 경로 원문";
+  if (state === "pattern_only") return "이전 기록이라 값을 가린 경로 틀(숫자 · ID 자리를 {id} 처럼 바꿈)";
+  if (path === E2_LONG_PATH) return "경로가 너무 길어 원문을 남기지 않았어요";
+  if (path === E2_PROTECTED_PATH) return "경로에 보호 값(제어 비밀 · E③ 표식)이 있어 원문을 표시하지 않아요";
+  return "이 시도의 경로가 기록되지 않았어요";
 }
 
 export type E2RequestRow = {
@@ -75,7 +83,7 @@ export type E2FieldState = "not_stored" | "unknown";
 export type E2Field = { state: E2FieldState; code: string };
 /** 저장 안 된 이유(이유 코드 → 글). 계약 workbench-live-data §4.1 */
 export const FIELD_REASON_TEXT: Readonly<Record<string, string>> = {
-  not_stored: "전송 기록(E② 저널)은 헤더 · 본문 · 크기 · 경로 원문을 저장하지 않아요",
+  not_stored: "전송 기록(E② 저널)은 헤더 · 본문 · 크기를 저장하지 않아요",
 };
 export const E2_FIELDS = ["request_headers", "request_body", "response_headers", "response_body"] as const;
 export type E2FieldKey = (typeof E2_FIELDS)[number];
@@ -127,7 +135,18 @@ function optional<T>(v: unknown, ok: (x: unknown) => x is T): T | undefined {
   return v;
 }
 const method = (v: unknown): v is string => typeof v === "string" && METHOD.test(v);
-const path = (v: unknown): v is string => text(v, 512);
+/** 경로 칸: 서버 상한(server.ObservedPathMaxBytes)과 같은 길이, `/`로 시작, 공백 · 제어 문자 · query · fragment 없음 */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: 화면용 경로의 제어 문자와 공백을 거부한다.
+const UNSAFE_PATH = /[?#\\\x00-\x20\x7f]/;
+const path = (v: unknown): v is string => text(v, 2048) && v.startsWith("/") && !UNSAFE_PATH.test(v);
+const EXACT_PATH = /^\/[\x21-\x7e]*$/;
+const INVALID_EXACT_PATH = /[{}]|%(?![0-9A-Fa-f]{2})/;
+function pathStateMatches(state: PathDetailState | null, value: string | undefined): boolean {
+  if (state === null) return true; // 이전 서버: 상세 수준 칸이 없음
+  if (state === "exact") return value !== undefined && EXACT_PATH.test(value) && !INVALID_EXACT_PATH.test(value);
+  if (state === "pattern_only") return value !== undefined;
+  return value === undefined || value === E2_LONG_PATH || value === E2_PROTECTED_PATH;
+}
 
 /** 경로 상태 칸: 없으면 null(이전 서버), 있으면 아는 값만 — 모르는 값은 다른 뜻을 붙일 수 없어 받지 않는다 */
 function pathStateOf(v: unknown): PathDetailState | null {
@@ -143,6 +162,7 @@ function rowOf(v: unknown): E2RequestRow {
   const pathState = pathStateOf(v.path_detail_state);
   const m = optional(v.method, method);
   const p = optional(v.path, path);
+  if (!pathStateMatches(pathState, p)) invalid();
   const st = optional(v.status, httpStatus);
   return {
     at: v.at,
@@ -189,6 +209,7 @@ export function parseE2RequestDetail(v: unknown, callRef: string, attemptId: str
   if (!flags.every(bool)) invalid();
   const m = optional(v.method, method);
   const pattern = optional(v.path_pattern, path);
+  if (!pathStateMatches(pathState, pattern)) invalid();
   const rule = optional(v.rule_ref, (x): x is string => text(x, 128));
   const status = optional(v.status_code, httpStatus);
   const decision = Object.hasOwn(DECISION_TEXT, v.decision) ? (v.decision as E2Decision) : "unknown";

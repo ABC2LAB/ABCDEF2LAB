@@ -59,6 +59,10 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 
 실행 시간 한도(`run_time_limit_reached`)는 시간 상한 마감(3.5, `completed` + `budget_limited`, #830·#964)과 다른 경로다. 감독자는 실행 끝 시각에서 확정 단계 몫·진행 중 작업 유예·결과 저장 여유를 뺀 때 마감을 시작해 보통 `budget_limited`로 끝낸다(범위 선택 대기 중이어도 #964). 그 마감이 남긴 여유 안에 끝나지 않으면 실행 문맥 기한(설치 승인 실행 시간)이 실행을 끊고, 그때 `cancelled` + `run_time_limit_reached`(마감을 확인하지 못하면 `unknown`)다.
 
+저장 보고서 조회 준비는 마감 확인에 들지 않는다(B2, 2026-11-30). 결과 저장과 자원 종료를 확인한 회차는 보고서 조회를 열지 못해도 `state`·`reason_code`가 그대로다(전에는 `unknown` + `execution_closure_unconfirmed`로 덮였다). 조회 가능 여부는 따로 보인다.
+- 보고서 경로: 다음 조회 때 다시 열고, 계속 못 열면 503이다.
+- 진단 로그: `cli` `stage_finished`, `report_service` 단계, `failed` + `report_service_failed`다.
+
 바뀌는 것: intent 결과, Planner 라운드·도구 호출·intent 재실행 상한, 모델 예산 소진(사용량은 확인됨), E② 승인 요청 예산 소진은 더 이상 `failed`가 아니다. 감사가 닫히면 `completed`이고, 아래 칸이 내용을 말한다.
 
 ### 3.2 새 칸

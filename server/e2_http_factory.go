@@ -75,7 +75,8 @@ type E2HTTPFileOptions struct {
 	Supervisor       E2HTTPExecutionSupervisor
 	ObserveEvent     func(context.Context, e2proxy.Event) error
 	ObserveResult    func(context.Context, e2runner.Result) error
-	// AttemptPathObserver는 수용시험 회차(eval-e2 설정 v2)에서만 설정한다. nil이면 실행 동작은 그대로다.
+	// AttemptPathObserver는 수용시험 회차(eval-e2 설정 v2)의 별도 경로 투영에 쓴다. 제품 화면용 관찰 훅은
+	// 옵션이 nil이고 평가 설정이 없을 때 factory가 건다.
 	AttemptPathObserver e2proxy.AttemptPathObserver
 	// PlannerLimits는 Plan당 상한이다(C26·C32). 0이면 기본값이다.
 	PlannerLimits agent.E2HTTPPlannerLimits
@@ -660,9 +661,8 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 			recorder = e2HTTPJournalObserver{next: recorder, observe: input.RequestApprovals.observe, observeE3: input.RequestApprovals.observeE3}
 		}
-		// 승인 틀의 이름 조각도 실행 자격값이나 시험 계정명과 같으면 가린다.
+		// 화면용 시도 경로 원문에 이 실행의 보호 값(E③ 표식·기록 가림 값)이 있는지 볼 때 쓴다.
 		var patternExecution atomic.Pointer[e2proxy.Execution]
-		var patternUsernames atomic.Pointer[map[string]bool]
 		var accountSessionStore atomic.Pointer[e2HTTPSessionStore]
 		var accountLoginAttempts atomic.Pointer[loginattempt.Tracker]
 		var resolveSentAccount func(http.Header) string
@@ -709,19 +709,15 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		observer := input.AttemptPathObserver
 		if productPatterns {
-			templates := make(map[string]string, len(policy.Rules))
-			for _, rule := range policy.Rules {
-				templates[rule.Ref] = rule.PathPrefix
-			}
-			observer = productAttemptPatterns(policy.StateDir, templates, func() func(string) bool {
+			guard := input.ModelGuard
+			observer = productAttemptPatterns(policy.StateDir, func(escaped string) bool {
 				e := patternExecution.Load()
 				if e == nil {
-					return nil
+					return true
 				}
-				names := patternUsernames.Load()
-				return func(segment string) bool {
-					return string(e.RedactRecord([]byte(segment))) != segment || names != nil && (*names)[segment]
-				}
+				return observedPathProtected(escaped, guard, func(form string) bool {
+					return string(e.RedactRecord([]byte(form))) != form
+				})
 			})
 		}
 		auditVersion := e2proxy.Version
@@ -742,10 +738,6 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			return failed(nil, nil)
 		}
 		patternExecution.Store(execution)
-		if policy.Auth != nil {
-			names := e2HTTPAccountUsernames(dir, *policy.Auth)
-			patternUsernames.Store(&names)
-		}
 		if input.RequestApprovals != nil {
 			input.RequestApprovals.attachExecution(request.TaskIDNumber, execution)
 		}

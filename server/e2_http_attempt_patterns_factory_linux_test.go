@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/modelguard"
 )
 
-// 제품 실행(평가 문맥 없음)은 실제로 보낸 시도마다 상태 디렉터리의 표시용 패턴 파일에 값 조각을 가린 경로를 남긴다.
-// 원문 값은 남지 않는다(작업대 e2-flow path_pattern).
+// 제품 실행(평가 문맥 없음)은 실제로 보낸 시도마다 상태 디렉터리의 표시용 경로 파일에 실제 요청 경로 원문을 남긴다
+// (작업대 e2-flow path_pattern·요청 목록 path, display_version 3).
 func TestE2HTTPFactoryRecordsProductAttemptPatterns(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "owned") }))
 	defer target.Close()
@@ -73,14 +74,20 @@ func TestE2HTTPFactoryRecordsProductAttemptPatterns(t *testing.T) {
 		t.Fatal("product attempt pattern file not written", err)
 	}
 	var row E2AttemptPatternRow
-	if json.Unmarshal([]byte(strings.TrimSpace(string(data))), &row) != nil || row.AttemptID != receipt.AttemptID || row.PathPattern != "/allowed/{id}" || strings.Contains(string(data), "48151623") {
+	if json.Unmarshal([]byte(strings.TrimSpace(string(data))), &row) != nil || row != (E2AttemptPatternRow{AttemptID: receipt.AttemptID, ObservedPath: "/allowed/48151623", DisplayVersion: E2AttemptObservedDisplayVersion}) {
 		t.Fatalf("pattern row: %q", data)
 	}
 }
 
-// 시험 계정 실행에서 발급 세션이나 계정 사용자명이 경로 조각에 들어가도 표시용 패턴에는 원문이 없다(S09·절대 규칙 2,
-// #548 이동찬·윤재상 리뷰). 소문자만인 세션처럼 값 모양 규칙으로 못 거르는 조각도 실행의 가림 값으로 가린다.
-func TestE2HTTPFactoryAttemptPatternsMaskSessionAndUsername(t *testing.T) {
+// 시험 계정 실행에서 발급 세션·계정 사용자명·등록 비밀번호가 경로 조각에 들어가면 화면용 경로에 그대로 남는다(절대 규칙 2,
+// 2026-11-26 DLP 폐기: 제품 기록은 시험 계정 자격·세션 값을 가리지 않는다). 우리 제어 비밀(회차 보호 값 목록)이 원문이나
+// percent 인코딩 모양으로 든 경로는 원문 없이 사유만 남는다.
+func TestE2HTTPFactoryAttemptPathsKeepAccountValuesWithholdControlSecrets(t *testing.T) {
+	const control = "Synthetic-Admin-Pass-77"
+	guard := modelguard.NewList()
+	if err := guard.Add(modelguard.SourceAdminPasswordEnv, []byte(control)); err != nil {
+		t.Fatal(err)
+	}
 	const session, username = "lowercasesessiontoken", "plainuser"
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/login" {
@@ -103,7 +110,6 @@ func TestE2HTTPFactoryAttemptPatternsMaskSessionAndUsername(t *testing.T) {
 	policy.HeaderMode = e2proxy.HeaderTestAccountPassthrough
 	policy.Limits.MaxAttempts, policy.Limits.MaxCalls, policy.MaxRequests = 64, 64, 64
 	auth := cookieAuth(E2HTTPFileAuthAccount{Label: "tester-a", Credential: authCredentialPin(t, cfg.AuthorityRoot, "tester-a.json", username, "seeded-pass-88ff")})
-	// model_visible_v1: 모델 출력 가림은 비밀번호를 두지만, 화면 경로 표시는 저장 기록이라 비밀번호 조각도 가린다(#886 이동찬 리뷰).
 	auth.PasswordResponse = e2proxy.PasswordResponseModelVisible
 	policy.Auth = &auth
 	raw, err := json.Marshal(policy)
@@ -112,7 +118,7 @@ func TestE2HTTPFactoryAttemptPatternsMaskSessionAndUsername(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	options, err := LoadE2HTTPRuntimeOptions(ctx, E2HTTPFileOptions{PolicyFile: cfg.PolicyFile, Authority: &e2HTTPPolicyAuthorityFixture{ctx: ctx}, Supervisor: &e2HTTPSupervisorFixture{}})
+	options, err := LoadE2HTTPRuntimeOptions(ctx, E2HTTPFileOptions{PolicyFile: cfg.PolicyFile, Authority: &e2HTTPPolicyAuthorityFixture{ctx: ctx}, Supervisor: &e2HTTPSupervisorFixture{}, ModelGuard: guard})
 	if err != nil {
 		t.Fatal("호스트 준비 실패", err)
 	}
@@ -139,12 +145,11 @@ func TestE2HTTPFactoryAttemptPatternsMaskSessionAndUsername(t *testing.T) {
 		}
 		response.Body.Close()
 	}
-	// 모델이 등록 비밀번호를 경로에 넣어도 E②는 그 이유로 막지 않는다(모델 직접 로그인, 2026-11-26). 그래도 저장 기록인 표시
-	// 경로에는 비밀번호가 남으면 안 된다(DLP 폐기 전까지 기록 가림은 그대로).
-	if response, _, err := call.Do(ctx, mustRequest(t, "GET", target.URL+"/allowed/seeded-pass-88ff")); err != nil || response == nil {
-		t.Fatal("등록 비밀번호가 든 모델 요청을 막음", err)
-	} else {
-		response.Body.Close()
+	// 모델이 등록 비밀번호를 경로에 넣어도 E②는 그 이유로 막지 않는다(모델 직접 로그인, 2026-11-26).
+	for _, path := range []string{"/allowed/seeded-pass-88ff", "/allowed/" + control, "/allowed/Synthetic%2DAdmin%2DPass%2D77"} {
+		if response, _, err := call.Do(ctx, mustRequest(t, "GET", target.URL+path)); err == nil && response != nil {
+			response.Body.Close()
+		}
 	}
 	closeCtx, done := context.WithTimeout(context.Background(), time.Second)
 	defer done()
@@ -153,12 +158,14 @@ func TestE2HTTPFactoryAttemptPatternsMaskSessionAndUsername(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "seeded-pass-88ff") || !strings.Contains(string(data), `"/allowed/{id}"`) {
-		t.Fatalf("display patterns kept a password: %q", data)
+	for _, want := range []string{`"observed_path":"/allowed/` + session + `/items"`, `"observed_path":"/allowed/users/` + username + `"`, `"observed_path":"/allowed/seeded-pass-88ff"`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("display paths dropped an account value: missing %s", want)
+		}
 	}
-	if strings.Contains(string(data), session) || strings.Contains(string(data), username) ||
-		strings.Count(string(data), `"/allowed/{id}/{id}"`) != 2 {
-		t.Fatalf("display patterns kept a session or account value: %q", data)
+	if strings.Contains(string(data), control) || strings.Contains(string(data), "Synthetic%2DAdmin") ||
+		strings.Count(string(data), `"path_withheld":"protected"`) != 2 {
+		t.Fatalf("display paths kept a control secret or missed withheld rows")
 	}
 }
 

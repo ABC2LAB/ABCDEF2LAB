@@ -25,6 +25,46 @@ import (
 
 const liveJob = "job-live-fixture"
 
+func TestAttemptPatternsDuplicateIDDoesNotRebindPath(t *testing.T) {
+	if _, ok := attemptPathOf(server.E2AttemptPatternRow{AttemptID: strings.Repeat("c", 32), PathPattern: "/{id}", DisplayVersion: 1}); ok {
+		t.Fatal("지원하지 않는 과거 표시 버전을 읽음")
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	rows := []server.E2AttemptPatternRow{
+		{AttemptID: a, ObservedPath: "/users/123", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+		{AttemptID: b, ObservedPath: "/users/456", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+		{AttemptID: a, ObservedPath: "/users/999", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+		{AttemptID: a, ObservedPath: "/users/123", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+	}
+	var raw []byte
+	for _, row := range rows {
+		line, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(append(raw, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state", server.E2AttemptPatternsFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	paths := attemptPatterns(&runBinding{root: root})
+	if _, ok := paths[a]; ok {
+		t.Fatal("중복 시도 ID에 늦은 경로를 결속함")
+	}
+	if paths[b] != (attemptPath{Path: "/users/456", State: server.PathDetailExact}) {
+		t.Fatalf("다른 시도의 경로가 유실됨: %+v", paths[b])
+	}
+}
+
 // liveRunFixture는 실행 결속 디렉터리(runs/<job>)를 실제 형식으로 만든다: 승인 해시가 맞는 정책, 감사 키, 감사 기록.
 func liveRunFixture(t *testing.T, events func(record func(e2proxy.Event))) (runsDir string, policy server.E2HTTPFilePolicy) {
 	t.Helper()
@@ -472,7 +512,35 @@ func TestE2FlowViewAttachesAttemptPatterns(t *testing.T) {
 	}
 	write(`{"attempt_id":"` + a1 + `","path_pattern":"/api/{username}/items/{title}","display_version":2}` + "\n")
 	if p1, p2 := pattern(); p1 != "/api/{username}/items/{title}" || p2 != "" {
-		t.Fatalf("new display pattern: %q %q", p1, p2)
+		t.Fatalf("v2 display pattern: %q %q", p1, p2)
+	}
+	// v3: 실제 경로 원문. 서로 다른 시도의 경로가 구분되고, 거부된 시도도 관찰 경로가 보인다.
+	write(`{"attempt_id":"` + a1 + `","observed_path":"/users/123","display_version":3}` + "\n" +
+		`{"attempt_id":"` + a2 + `","observed_path":"/users/456","display_version":3}` + "\n")
+	if p1, p2 := pattern(); p1 != "/users/123" || p2 != "/users/456" {
+		t.Fatalf("v3 observed paths: %q %q", p1, p2)
+	}
+	// 형식이 어긋난 v3 줄은 버린다(원문·사유 둘 다·둘 다 없음·가린 틀·중괄호·query·모르는 사유·모르는 버전).
+	for _, bad := range []string{
+		`{"attempt_id":"` + a1 + `","observed_path":"/a","path_withheld":"protected","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","path_pattern":"/a","observed_path":"/a","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","observed_path":"/api/{id}","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","observed_path":"/a?x=1","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","observed_path":"/a b","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","path_withheld":"other","display_version":3}`,
+		`{"attempt_id":"` + a1 + `","observed_path":"/a","display_version":4}`,
+		`{"attempt_id":"` + a1 + `","path_pattern":"/a","display_version":4}`,
+		`{"attempt_id":"` + a1 + `","observed_path":"/a"}`,
+	} {
+		write(bad + "\n")
+		if p1, _ := pattern(); p1 != "" {
+			t.Fatalf("malformed v3 row accepted: %s → %q", bad, p1)
+		}
+	}
+	write(`{"attempt_id":"` + a1 + `","path_withheld":"protected","display_version":3}` + "\n")
+	if p1, _ := pattern(); p1 != server.E2ProtectedPathPlaceholder {
+		t.Fatalf("protected row: %q", p1)
 	}
 }
 

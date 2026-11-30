@@ -62,6 +62,16 @@ export type E2LoginRefusal = (typeof E2_LOGIN_REFUSALS)[number];
 export function e2LoginRefusal(value: unknown): E2LoginRefusal | undefined {
   return E2_LOGIN_REFUSALS.find((code) => code === value);
 }
+/** 서버가 원문을 싣지 않은 시도에 두는 자리 표시(경로가 너무 김 · 보호 값 포함). EscapedPath 는 `{` 를 %7B 로 내므로 실제 경로와 겹치지 않는다 */
+export const E2_LONG_PATH = "/{too_long}";
+export const E2_PROTECTED_PATH = "/{protected}";
+/** 원문이 없는 시도의 짧은 이름. 자리 표시가 아니면 null(경로 그대로 보인다) */
+export function e2PathPlaceholderText(path: string | undefined): string | null {
+  if (!path) return "경로 없음";
+  if (path === E2_LONG_PATH) return "경로가 너무 김(원문 미기록)";
+  if (path === E2_PROTECTED_PATH) return "경로 표시 안 함(보호 값 포함)";
+  return null;
+}
 export type E2Call = {
   call_ref: string;
   intent_id: number;

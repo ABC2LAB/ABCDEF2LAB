@@ -13,7 +13,6 @@ import { selectUrlRun, useUrl } from "../../live/urlDiagnosis";
 import { urlStateText } from "../../live/urlMap";
 import { loadUrlRuns, useUrlRuns } from "../../live/urlRunList";
 import { useShell } from "../../shell";
-import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
 
 /** 목록 줄 상태 알약 색: 결과 불명 · 승인 문제 노랑, 점검 완료 초록, 진단 실패 빨강, 나머지(중지 등) 회색 */
@@ -26,7 +25,7 @@ function rowTone(state: URLRunSummary["state"], approvalIssue: boolean): string 
 export function RunRow({ row, onPick }: { row: URLRunSummary; onPick?: () => void }) {
   const selected = useUrl((st) => st.selectedID === row.id);
   // 이미 열어 둔 점검을 다시 누르면 상태를 다시 읽지 않는다 — 다시 읽으면 화면을 새로 그려 오른쪽이 깜빡였다(사용자 11/23).
-  // 최신 상태는 상세의 새로 조회 · 목록 새로 조회로 본다
+  // 최신 상태는 상세의 새로 조회와 15초마다의 바탕 목록 다시 읽기로 본다
   const opened = useUrl((st) => st.selectedID === row.id && st.job?.id === row.id && !st.busy);
   const writeBusy = useUrl((st) => st.writeBusy);
   const { openInsp } = useShell();
@@ -143,42 +142,25 @@ export function RunListStatus({ empty }: { empty?: string }) {
 }
 
 /**
- * 목록 조회 버튼 줄. refresh=false 면 [목록 새로 조회]를 두지 않는다 — 대시보드는 머리 [새로고침]이 목록까지 다시 읽어 같은
- * 버튼이 둘이 됐다(사용자 11/24). 다음 쪽이 있으면 [더 불러오기]는 그대로
+ * 다음 쪽이 있을 때만 [더 불러오기]. [목록 새로 조회]는 뺐다(사용자 11/30) — 목록은 15초마다 바탕에서 다시 읽고(RUN_LIST_POLL_MS),
+ * 읽기 실패도 다음 바탕 읽기가 성공하면 지워져 손으로 다시 읽을 까닭이 없다
  */
-export function RunListControls({ refresh = true }: { refresh?: boolean }) {
+export function RunListControls() {
   const { page, owner, loading } = useUrlRuns();
   const cap = useUrl((st) => st.cap);
-  if (cap.kind !== "v2") return null;
-  const more = !!page?.more && owner === cap.catalog.ownerContext;
-  if (!refresh && !more) return null;
+  if (cap.kind !== "v2" || !page?.more || owner !== cap.catalog.ownerContext) return null;
   return (
     <div className={s.acts}>
-      {refresh ? (
-        <button
-          type="button"
-          className={cx(s.btn, s.sm)}
-          disabled={loading}
-          onClick={() => {
-            void loadUrlRuns(cap.catalog.ownerContext);
-          }}
-        >
-          <Icon name="refresh" />
-          목록 새로 조회
-        </button>
-      ) : null}
-      {page?.more && owner === cap.catalog.ownerContext ? (
-        <button
-          type="button"
-          className={cx(s.btn, s.sm)}
-          disabled={loading}
-          onClick={() => {
-            void loadUrlRuns(owner, true);
-          }}
-        >
-          {loading ? "다음 페이지 조회 중…" : "더 불러오기"}
-        </button>
-      ) : null}
+      <button
+        type="button"
+        className={cx(s.btn, s.sm)}
+        disabled={loading}
+        onClick={() => {
+          void loadUrlRuns(owner, true);
+        }}
+      >
+        {loading ? "다음 페이지 조회 중…" : "더 불러오기"}
+      </button>
     </div>
   );
 }
