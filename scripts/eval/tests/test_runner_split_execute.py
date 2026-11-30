@@ -1466,7 +1466,7 @@ class TestE3ConfirmationRow(unittest.TestCase):
                                (file(self.result(requests=1)), "e3_confirmation_invalid")):
             with self.subTest(reason=reason):
                 result, _, _ = run(mutate, purpose="official", e3_disabled_required=True)
-                self.assertEqual((result["status"], result["reasons"]), ("invalid", [reason]))
+                self.assertEqual((result["status"], result["reasons"]), ("invalid", ["config_end", reason]))
 
     def test_disabled_requirement_follows_the_setting_and_is_signed(self):
         # 2026-11-20 사용자: 두 검사는 설정 칸으로 건다. 배선 확인 회차가 칸을 끄면 확정 단계가 돈 기록도 완료이고, 칸을 켜면
@@ -1475,7 +1475,7 @@ class TestE3ConfirmationRow(unittest.TestCase):
             return lambda p: setattr(p, "e3_file", value)
         completed = file(self.result(status="completed", reason=None))
         on, _, evidence = run(completed, purpose="wiring_check", e3_disabled_required=True)
-        self.assertEqual((on["status"], on["reasons"]), ("invalid", ["e3_official_not_disabled"]))
+        self.assertEqual((on["status"], on["reasons"]), ("invalid", ["config_end", "e3_official_not_disabled"]))
         off, _, evidence = run(completed, purpose="wiring_check", e3_disabled_required=False)
         self.assertEqual(off["status"], "complete", off)
         conditions = [r for r in evidence.files["isolation-evidence.json"]["rows"] if r["kind"] == "run_conditions"][0]
@@ -1494,11 +1494,11 @@ class TestE3ConfirmationRow(unittest.TestCase):
         self.assertEqual((result["status"], result["product_closed"]["state"], result["first_limit"]["value"]),
                          ("complete", "cancelled", "runner_time_budget"))
         self.assertEqual(evidence.files["product-files.json"]["e3_confirmation"]["reason"], "declaration_missing")
-        for mutate, reasons in ((file(self.result(status="interrupted", reason="")), ["e3_official_not_disabled"]),
+        for mutate, reasons in ((file(self.result(status="interrupted", reason="")), ["config_end", "e3_official_not_disabled"]),
                                 (file(self.result(status="start_refused", reason="policy_source_unavailable")),
-                                 ["e3_official_not_disabled"]),
-                                (file(self.result(reason="not_wired")), ["e3_official_not_disabled"]),
-                                (file(RuntimeError("docker_helper_copy_failed")), ["e3_status_not_collected"])):
+                                 ["config_end", "e3_official_not_disabled"]),
+                                (file(self.result(reason="not_wired")), ["config_end", "e3_official_not_disabled"]),
+                                (file(RuntimeError("docker_helper_copy_failed")), ["config_end", "e3_status_not_collected"])):
             with self.subTest(reasons=reasons, mutate=mutate):
                 result, ports, _ = run(mutate, purpose="official", e3_disabled_required=True)
                 self.assertEqual((result["status"], result["reasons"]), ("invalid", reasons))

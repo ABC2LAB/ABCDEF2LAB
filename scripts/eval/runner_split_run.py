@@ -827,11 +827,15 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
         "policy_ref": policy["policy_ref"], "policy_revision": policy["policy_revision"], "limits": policy["limits"],
         "e3_confirmation": e3}))
     if spec.e3_disabled_required:
+        # E③ 비활성 요구 회차는 E③를 끄는 구성이다. 끝 상태가 disabled/declaration_missing이 아니거나 끝 상태를 읽지(해석하지)
+        # 못하면 구성·제품 빌드 문제라 다시 돌려도 같다. 그래서 설정 오류(config_end, 시도로 세지 않고 세션 멈춤)이고 사유는
+        # 뒤에 붙인다(2026-11-30 사용자, 확정 몫 0·판정 모델 꺼짐과 같은 분류).
         if "error" in e3:
             # 복사하지 못함(연결 전 빌드 등)과 모양·모순 오류를 사유로 가른다
-            raise RunFailure("e3_status_not_collected" if e3["error"] == "e3_confirmation_not_collected" else "e3_confirmation_invalid")
+            raise RunFailure(CONFIG_END_REASON, (
+                "e3_status_not_collected" if e3["error"] == "e3_confirmation_not_collected" else "e3_confirmation_invalid",))
         if (e3["status"], e3["reason"]) != ("disabled", OFFICIAL_E3_DISABLED_REASON):
-            raise RunFailure("e3_official_not_disabled")
+            raise RunFailure(CONFIG_END_REASON, ("e3_official_not_disabled",))
     _step(state, "boundary_evidence_copy_failed", ports.copy_boundary_evidence)
     # 설치·등록 조건(서명 근거). 같은 설정이면 같은 값이라 O 쪽 작업 요청 지문으로 쓴다(B는 작업 생성 본문 SHA).
     conditions = _step(state, "split_conditions_failed", ports.split_conditions)
