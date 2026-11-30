@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/modelguard"
 )
 
 // 프로그램 표식은 공통 계약의 32자 소문자 영숫자 값만 받는다. 값은 실행 안에서만 보관한다.
@@ -47,6 +49,11 @@ func (e *Execution) RegisterProgramMarker(marker []byte) error {
 		return ErrConfig
 	}
 	if len(e.marker) == 0 {
+		// 표식을 모델 입력 보내기 전 검사 목록에 먼저 넣는다. 확정 단계는 등록이 성공해야 표식 요청을 보내므로(e2live.Live.Send),
+		// 목록에 없는 표식이 대상에 나가 응답으로 모델 입력에 돌아오는 순서는 생기지 않는다.
+		if e.cfg.ModelInputGuard != nil && e.cfg.ModelInputGuard.Add(modelguard.SourceE3Marker, marker) != nil {
+			return ErrConfig
+		}
 		e.marker = bytes.Clone(marker)
 	}
 	return nil

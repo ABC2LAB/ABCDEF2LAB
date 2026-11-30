@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"time"
+
+	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/modelguard"
 )
 
 const (
@@ -18,6 +21,8 @@ type E2RemoteEngineOptions struct {
 	TokenFile       string        `json:"-"`
 	RequestTimeout  time.Duration `json:"-"`
 	DescribeTimeout time.Duration `json:"-"`
+	// modelGuard는 엔진 서버의 모델 입력 보호 값 목록이다(NewWithRemoteE2가 채운다). 원격 E② 토큰을 넣는다.
+	modelGuard *modelguard.List
 }
 
 func (E2RemoteEngineOptions) String() string   { return "server.E2RemoteEngineOptions[protected]" }
@@ -25,11 +30,14 @@ func (E2RemoteEngineOptions) GoString() string { return "server.E2RemoteEngineOp
 
 // NewWithRemoteE2는 실행 자원을 eval-e2가 소유하는 엔진을 만든다. 정책과 한도도 eval-e2에서 받는다.
 func NewWithRemoteE2(ctx context.Context, m *Manager, skillDir, dataDir, keyDir string, o E2RemoteEngineOptions) (*Server, error) {
+	// 원격 E② 토큰은 이 서버의 보호 값 목록에 넣는다. 평가 엔진의 모델 호출은 회차 예산의 보내기 전 검사 자리를 지나지 않으므로
+	// 이 목록은 지금 검사되지 않는다(보내기 전 검사 PR 표).
+	o.modelGuard = modelguard.NewList()
 	runtime, err := newE2RemoteRuntime(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	return newServerConfiguredWithOptions(ctx, m, skillDir, dataDir, keyDir, nil, serverStartupOptions{e2HTTP: runtime}, nil)
+	return newServerConfiguredWithOptions(ctx, m, skillDir, dataDir, keyDir, nil, serverStartupOptions{e2HTTP: runtime, modelGuard: o.modelGuard}, nil)
 }
 
 func newE2RemoteRuntime(ctx context.Context, o E2RemoteEngineOptions) (*E2HTTPRuntime, error) {
@@ -40,9 +48,17 @@ func newE2RemoteRuntime(ctx context.Context, o E2RemoteEngineOptions) (*E2HTTPRu
 	if err != nil {
 		return nil, err
 	}
+	if o.modelGuard != nil && protectModelInput(ctx, o.modelGuard, "configuration", modelguard.SourceE2RemoteToken, false, []byte(client.token)) != nil {
+		return nil, ErrE2Control
+	}
 	described, err := waitE2RemoteDescribe(ctx, client, o.DescribeTimeout)
 	if err != nil {
 		return nil, err
+	}
+	// 원격 E②의 규칙 자격 헤더는 eval-e2 프로세스에 있어 이 엔진의 보내기 전 검사 목록에 넣을 수 없다. 자격 헤더를 쓰는
+	// protected_session_proposal은 원격으로 시작하지 않는다(2026-11-27 결정). 평가 원문 통과 · preserve는 규칙 자격이 없다.
+	if described.HeaderMode == e2proxy.HeaderProtectedSessionProposal {
+		return nil, ErrE2Control
 	}
 	runtime, err := NewE2HTTPRuntime(ctx, E2HTTPRuntimeOptions{
 		PromptProjection:        true,

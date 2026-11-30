@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
 	"iter"
 	"slices"
@@ -97,6 +98,17 @@ func (s *Server) bindFirstDiagnosisModel(ctx context.Context, task *Task) error 
 			return ErrFirstDiagnosisModel
 		}
 		return nil
+	}
+	// 결속한 외부 모델 프로필의 API 키를 회차 보내기 전 검사 목록에 넣는다. 준비 단계 · 실행 단계가 모델을 부르기 전에 여기를
+	// 지나므로 짧은 키는 회차 시작 전에 거부된다. 로컬 모델(자리표시 키)은 넣지 않는다.
+	if s.openRouterPolicy != nil {
+		cfg, ok := s.loadProfileConfig(actual.ProfileID)
+		if !ok {
+			return ErrFirstDiagnosisModel
+		}
+		if err := protectModelInput(ctx, s.modelInputGuard(), "model_profile", modelguard.SourceOpenRouterAPIKey, false, openRouterAPIKey(true, cfg)); err != nil {
+			return err
+		}
 	}
 	s.firstModel = &actual
 	return nil
