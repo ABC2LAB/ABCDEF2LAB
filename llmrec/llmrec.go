@@ -339,8 +339,10 @@ func (r *Recorder) record(call recordedCall) {
 	if r.pg == nil {
 		return
 	}
+	// 사유 코드가 있으면(응답이 없던 호출 — 오류 없이 응답 사건 0개로 끝난 스트림 포함) error다. 사유 코드는 응답하고
+	// 오류 없이 끝난 호출만 비어 있다(recordErrorCode).
 	status := "ok"
-	if call.err != nil {
+	if call.errorCode != "" {
 		status = "error"
 	}
 	rec := &db.LLMRecord{

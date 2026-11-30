@@ -33,9 +33,11 @@ var errRecordRefused = errors.New("refused before send: " + recordProtected)
 // recordProvider는 보내기 전에 거절하는 호출(응답 사건 없이 오류만)과 응답한 호출을 흉내 낸다.
 type recordProvider struct {
 	refuse, failMid bool
-	calls           int
-	sawCapture      bool
-	role            string
+	// empty는 오류 없이 응답 사건 0개로 끝나는 스트림이다.
+	empty      bool
+	calls      int
+	sawCapture bool
+	role       string
 }
 
 func (p *recordProvider) observe(ctx context.Context) {
@@ -63,6 +65,9 @@ func (p *recordProvider) Complete(ctx context.Context, _ llm.CompletionRequest) 
 func (p *recordProvider) Stream(ctx context.Context, _ llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
 		p.observe(ctx)
+		if p.empty {
+			return
+		}
 		if p.refuse {
 			yield(llm.StreamEvent{}, errRecordRefused)
 			return
@@ -315,6 +320,27 @@ func TestRecordsOnlyRecorderLeavesMeteringAndContextAlone(t *testing.T) {
 			}
 		}
 		_ = f.Close()
+	}
+}
+
+// 오류 없이 응답 사건 0개로 끝난 스트림은 응답이 없던 호출이다: status=error, error=no_response, 본문 없음(동찬 리뷰 P2).
+func TestRecorderEmptyStreamIsUnansweredError(t *testing.T) {
+	pg := recordPG(t)
+	for _, recordsOnly := range []bool{false, true} {
+		profile := recordProfile(t, pg)
+		provider := &recordProvider{empty: true}
+		recorder := Wrap(provider, pg, "fixture-model", profile, "", "", func() bool { return true })
+		if recordsOnly {
+			recorder = WrapRecordsOnly(provider, pg, "fixture-model", profile)
+		}
+		ctx := transcript.WithSessionID(t.Context(), "exp907-worker-"+uuid.NewString())
+		if err := runRecorder(t, recorder, ctx, true, recordRequest("")); err != nil {
+			t.Fatalf("recordsOnly=%v: empty stream returned %v", recordsOnly, err)
+		}
+		count, rec, leaked := storedRecords(t, pg, profile, recordPrompt)
+		if provider.calls != 1 || count != 1 || leaked != 0 || rec.Status != "error" || rec.Error != "no_response" || rec.RequestBody != "" || rec.ResponseBody != "" {
+			t.Fatalf("recordsOnly=%v: empty stream row = %+v leaked=%d", recordsOnly, rec, leaked)
+		}
 	}
 }
 
