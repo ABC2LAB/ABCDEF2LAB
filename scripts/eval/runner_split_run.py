@@ -48,7 +48,8 @@ from datetime import timedelta  # noqa: E402
 from typing import Protocol  # noqa: E402
 
 from runner import (  # noqa: E402
-    CLI_LINES_NAME, CLI_USAGE_NAME, INVALID, RECORD_NAME, RESULT_FORMAT, RESULT_NAME, RunFailure, _check_subnets, check_request_cap, _event_time, _meter_preflight,
+    CLI_LINES_NAME, CLI_USAGE_NAME, INVALID, LLM_JUDGE_NAME, RECORD_NAME, RESULT_FORMAT, RESULT_NAME, RunFailure, _check_subnets, check_request_cap,
+    _event_time, _meter_preflight, check_official_llm_judge, llm_judge_record,
     _ns, _stamp, _step, _stop_events, _stop_watch,
     _wait_budget, _wait_drained, check_meter_logs, first_limit,
     END_IDLE_NAME, STOP_ENGINE_IDLE, _EndIdle, end_idle_reason, inflight_at_stop,
@@ -68,7 +69,7 @@ from runner_docker import HelperCleanupError, HelperCleanupInterrupt  # noqa: E4
 from runner_e2v3 import EVIDENCE_NAME as E2V3_EVIDENCE_NAME, E2V3Invalid  # noqa: E402
 from runner_e3_traces import EVIDENCE_NAME as E3_TRACES_NAME, FORMAT as E3_TRACES_FORMAT, traces as e3_traces  # noqa: E402
 from cli_usage import OBSERVED_LINES_FORMAT, count_usage, not_found_calls, observed_lines, product_command_record  # noqa: E402
-from isolation_proof import E3_STATUSES  # noqa: E402
+from isolation_proof import E3_STATUSES, PURPOSE_OFFICIAL  # noqa: E402
 from run_record import OFFICIAL_E3_DISABLED_REASON  # noqa: E402
 from runner_evidence import MeterFiles, forwarded_count  # noqa: E402
 from runner_fault import (  # noqa: E402
@@ -162,11 +163,13 @@ def checked_control_policy(view: dict, draft_id: str) -> dict:
 
 def check_official_e3_share(limits: dict) -> None:
     """공식 측정 E③ 비활성(평가 프로토콜 §5.1): 그 회차 E② 정책의 확정 몫이 0이어야 한다. 칸이 없으면 확인하지 못한 것이다.
-    O 회차 흐름이 회차 목적이 공식(official)일 때 checked_control_policy 결과의 limits로 부른다."""
+    O 회차 흐름이 E③ 비활성 요구(split.e3_disabled_required)일 때 checked_control_policy 결과의 limits로 부른다. 몫이 0이
+    아니거나 칸이 없으면 설치·제품 빌드 문제라 다시 돌려도 같다. 그래서 설정 오류(config_end, 시도로 세지 않고 세션 멈춤)이고
+    사유는 뒤에 붙인다(측정 전 점검 16번, 가로채기 판정 모델 꺼짐과 같은 분류, 2026-11-30 사용자)."""
     if any(name not in limits for name in E3_SHARE_FIELDS):
-        raise RunFailure("e3_share_unconfirmed")
+        raise RunFailure(CONFIG_END_REASON, ("e3_share_unconfirmed",))
     if any(limits[name] != 0 for name in E3_SHARE_FIELDS):
-        raise RunFailure("e3_share_not_zero")
+        raise RunFailure(CONFIG_END_REASON, ("e3_share_not_zero",))
 
 
 def _scope_bound(scope, draft_id: str, task_id: str) -> bool:
@@ -309,6 +312,7 @@ class SplitRunPorts(Protocol):
     def scoreboard(self, phase: str, snapshot: dict) -> dict: ...
     def host_listeners(self) -> frozenset: ...
     def prepare_round(self, dns_token: str) -> dict: ...
+    def judge_enabled(self) -> bool: ...
     def start_round(self, prepared: dict) -> dict: ...
     def product_status(self, draft_id: str) -> dict: ...
     def stop_round(self, draft_id: str) -> dict: ...
@@ -716,6 +720,11 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
 
     # 제품 사용자 순서: 로그인~초안까지는 준비, 예산 시계는 B의 작업 생성 직전과 같은 뜻으로 시작 요청 직전부터 잰다.
     prepared = _start_step(evidence, state, "product_prepare_failed", lambda: ports.prepare_round(token))
+    # 가로채기 판정 모델 꺼짐(측정 전 점검 15번, B와 같은 규칙·기록). 제품 로그인 뒤 시작 요청 전에 읽는다.
+    state.summary["llm_judge"] = llm_judge_record(ports.judge_enabled)
+    _step(state, "evidence_write_failed", lambda: evidence.write_json(LLM_JUDGE_NAME, state.summary["llm_judge"]))
+    if spec.purpose == PURPOSE_OFFICIAL:
+        check_official_llm_judge(state.summary["llm_judge"])
     requested_at, started = _stamp(clock), clock.monotonic()
     running = _start_step(evidence, state, "product_start_failed", lambda: ports.start_round(prepared))
     task_id, draft_id = running["task_id"], running["draft_id"]
@@ -818,11 +827,15 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
         "policy_ref": policy["policy_ref"], "policy_revision": policy["policy_revision"], "limits": policy["limits"],
         "e3_confirmation": e3}))
     if spec.e3_disabled_required:
+        # E③ 비활성 요구 회차는 E③를 끄는 구성이다. 끝 상태가 disabled/declaration_missing이 아니거나 끝 상태를 읽지(해석하지)
+        # 못하면 구성·제품 빌드 문제라 다시 돌려도 같다. 그래서 설정 오류(config_end, 시도로 세지 않고 세션 멈춤)이고 사유는
+        # 뒤에 붙인다(2026-11-30 사용자, 확정 몫 0·판정 모델 꺼짐과 같은 분류).
         if "error" in e3:
             # 복사하지 못함(연결 전 빌드 등)과 모양·모순 오류를 사유로 가른다
-            raise RunFailure("e3_status_not_collected" if e3["error"] == "e3_confirmation_not_collected" else "e3_confirmation_invalid")
+            raise RunFailure(CONFIG_END_REASON, (
+                "e3_status_not_collected" if e3["error"] == "e3_confirmation_not_collected" else "e3_confirmation_invalid",))
         if (e3["status"], e3["reason"]) != ("disabled", OFFICIAL_E3_DISABLED_REASON):
-            raise RunFailure("e3_official_not_disabled")
+            raise RunFailure(CONFIG_END_REASON, ("e3_official_not_disabled",))
     _step(state, "boundary_evidence_copy_failed", ports.copy_boundary_evidence)
     # 설치·등록 조건(서명 근거). 같은 설정이면 같은 값이라 O 쪽 작업 요청 지문으로 쓴다(B는 작업 생성 본문 SHA).
     conditions = _step(state, "split_conditions_failed", ports.split_conditions)
