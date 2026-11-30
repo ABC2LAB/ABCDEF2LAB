@@ -15,6 +15,7 @@ import (
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/llmpolicy"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -484,6 +485,67 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		inner := &budgetConcurrentProvider{usage: knownUsage}
 		if budgetAwaitResult(t, call(hard, wrap(t, b, inner))) == nil || inner.calls.Load() != 0 || b.Snapshot().Requests != 0 || !b.Snapshot().UsageKnown {
 			t.Fatal("closed admission consumed a call")
+		}
+	})
+
+	// 외부 모델(OpenRouter) 회차는 모델 결속 때 프로필 API 키를 회차 보내기 전 검사 목록에 넣는다. 짧은 키는 결속(=회차 시작)을
+	// 거부하고, 로컬 자리표시 값은 넣지 않는다.
+	t.Run("openrouter_key_bound_into_guard", func(t *testing.T) {
+		path, _ := externalManifestFixture(t)
+		_, external, err := FirstDiagnosisModelOptions{Mode: "openrouter", OpenRouterManifestPath: path}.load()
+		if err != nil || external == nil {
+			t.Fatal("합성 외부 정책 실패", err)
+		}
+		setKey := func(key string) {
+			t.Helper()
+			if _, err := installer.ExecContext(f.Context, "UPDATE llm_profiles SET api_key=$1 WHERE id=$2", key, profile); err != nil {
+				t.Fatal("합성 키 바꾸기 실패")
+			}
+		}
+		t.Cleanup(func() { setKey("synthetic-budget-key") })
+		bind := func(key string) (*FirstDiagnosisModelBudget, error) {
+			setKey(key)
+			b := newBudget(t, 1, noop)
+			s := &Server{ctx: f.Context, m: manager, firstDiagnosis: true, openRouterPolicy: external, firstModelBudget: b, provByProfile: map[int64]*provEntry{}}
+			return b, s.bindFirstDiagnosisModel(f.Context, task)
+		}
+		b, err := bind("sk-or-v1-synthetic-bound-key")
+		if err != nil {
+			t.Fatal("외부 모델 결속 실패", err)
+		}
+		if kind, found := b.ModelInputGuard().Find([]byte(`{"t":"sk-or-v1-synthetic-bound-key"}`)); !found || kind != modelguard.KindLLMAPIKey {
+			t.Fatal("API 키가 회차 목록에 없음")
+		}
+		if _, err := bind("sk-0001"); !errors.Is(err, ErrProtectedValueTooShort) {
+			t.Fatalf("짧은 API 키 결속 = %v", err)
+		}
+		b, err = bind(LocalModelAPIKeyPlaceholder)
+		if err != nil {
+			t.Fatal("자리표시 키 결속 실패", err)
+		}
+		if _, found := b.ModelInputGuard().Find([]byte(`{"t":"` + LocalModelAPIKeyPlaceholder + `"}`)); found {
+			t.Fatal("자리표시 키가 목록에 들어감")
+		}
+	})
+
+	// 보내기 전 검사: Worker · Planner · Main이 지나는 실제 wrapper에서 보호 값이 든 요청은 모델에 닿지 않고, 회차 멈춤 함수가
+	// 한 번 불리며, 예약 · 회계는 그대로다. 같은 예산의 다른 wrapper(다른 역할)도 그 뒤 요청을 보내지 않는다.
+	t.Run("protected_value_never_reaches_model", func(t *testing.T) {
+		b := newBudget(t, 2, noop)
+		var stops atomic.Int32
+		if b.ConfigureProtectedValueStop(func() { stops.Add(1) }) != nil || b.ModelInputGuard().Add(modelguard.SourceRuleCredential, []byte("owned synthetic request")) != nil {
+			t.Fatal("보내기 전 검사 설정 실패")
+		}
+		inner, other := &budgetConcurrentProvider{usage: knownUsage}, &budgetConcurrentProvider{usage: knownUsage}
+		if err := budgetAwaitResult(t, call(f.Context, wrap(t, b, inner))); !errors.Is(err, ErrModelInputProtectedValue) {
+			t.Fatalf("보호 값이 든 요청 = %v", err)
+		}
+		clean := wrap(t, b, other)
+		if _, _, _, err := clean.Complete(f.Context, llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText("clean")}}); !errors.Is(err, ErrModelInputProtectedValue) {
+			t.Fatalf("멈춘 뒤 다른 역할 요청 = %v", err)
+		}
+		if inner.calls.Load() != 0 || other.calls.Load() != 0 || stops.Load() != 1 || b.Snapshot().Requests != 0 || !b.Snapshot().UsageKnown {
+			t.Fatalf("모델 호출 %d·%d, 멈춤 %d, 회계 %+v", inner.calls.Load(), other.calls.Load(), stops.Load(), b.Snapshot())
 		}
 	})
 

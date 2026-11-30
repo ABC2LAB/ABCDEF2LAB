@@ -3,7 +3,8 @@
 
 `--scenario <ID>` derives the install conditions a scenario needs, so a run cannot forget them: S03·S04 approve the
 owned target's login POST, S07B uses a single-run installation (`max_runs=1`) to exhaust the installation budget.
-The older trailing `allow-login-post` argument still works.
+The older trailing `allow-login-post` argument still works. `--llm-records` turns on the product's model call records
+(install input `llm_records.enabled`, products with DLP removal step 6-2c); without it the install input has no such field.
 """
 
 import json
@@ -17,10 +18,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from prepare_selected_owned_compose import MODES  # noqa: E402
 
 USAGE = ("usage: create_selected_owned_install.py <new-private-directory> [network-prefix] [allow-login-post] "
-         "[--scenario <ID>]")
+         "[--scenario <ID>] [--llm-records]")
 NETWORK_PREFIXES = ("172.31", "10.93")
 DEFAULT_NETWORK_PREFIX = "172.31"
 ALLOW_LOGIN_POST = "allow-login-post"
+# 제품 모델 호출 기록(⑥-2c llm_records, 2026-11-30 사용자 — 합성·실제 확인 회차에서 기록을 켤 때). 없으면 칸을 넣지 않는다.
+LLM_RECORDS = "--llm-records"
 # 설치 회차 한도. 시나리오는 설치마다 한 회차라 기본은 여유를 두고, S07B만 첫 회차가 한도를 다 써서 후보 예약이
 # budget_unavailable로 실패하는지 본다(수용 문서 S07B).
 DEFAULT_MAX_RUNS = 8
@@ -38,8 +41,11 @@ def scenario_options(scenario):
 
 
 def parse_args(argv):
-    """argv(프로그램 이름 뺀 것) → (디렉터리, 망 앞부분, 로그인 POST 승인, 설치 회차 한도)."""
+    """argv(프로그램 이름 뺀 것) → (디렉터리, 망 앞부분, 로그인 POST 승인, 설치 회차 한도, 모델 호출 기록)."""
     args = list(argv)
+    llm_records = LLM_RECORDS in args
+    if llm_records:
+        args.remove(LLM_RECORDS)
     scenario = None
     if "--scenario" in args:
         at = args.index("--scenario")
@@ -60,10 +66,10 @@ def parse_args(argv):
         if allow_login_post and not options["allow_login_post"]:
             raise SystemExit(f"allow-login-post is not part of scenario {scenario}")
         allow_login_post, max_runs = options["allow_login_post"], options["max_runs"]
-    return args[0], network_prefix, allow_login_post, max_runs
+    return args[0], network_prefix, allow_login_post, max_runs, llm_records
 
 
-def build_config(network_prefix, allow_login_post, max_runs):
+def build_config(network_prefix, allow_login_post, max_runs, llm_records=False):
     config = {
         "format": "abc2lab.product-install/v2",
         "database_host": f"{network_prefix}.252.10",
@@ -94,14 +100,16 @@ def build_config(network_prefix, allow_login_post, max_runs):
             "max_endpoints": 32, "max_response_bytes": 65536,
             "allow_reversible_writes": True,
         }
+    if llm_records:
+        config["llm_records"] = {"enabled": True}
     return config
 
 
 def main(argv=None):
-    directory, network_prefix, allow_login_post, max_runs = parse_args(sys.argv[1:] if argv is None else argv)
+    directory, network_prefix, allow_login_post, max_runs, llm_records = parse_args(sys.argv[1:] if argv is None else argv)
     root = pathlib.Path(directory).resolve()
     root.mkdir(mode=0o700)
-    config = build_config(network_prefix, allow_login_post, max_runs)
+    config = build_config(network_prefix, allow_login_post, max_runs, llm_records)
     for name, contents in (("install.json", json.dumps(config)), ("postgres-password", secrets.token_urlsafe(32))):
         path = root / name
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

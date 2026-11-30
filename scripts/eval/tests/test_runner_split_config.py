@@ -132,6 +132,33 @@ class TestRunnerConfigBlock(unittest.TestCase):
         config = parse_runner_config(official)
         self.assertEqual((config.purpose, config.split.target_name, config.split.e3_disabled_required), ("official", "app.eval.test", True))
 
+    def test_llm_records_option(self):
+        # 2026-11-30 사용자: 제품 모델 호출 기록 켜기는 합성·실제 확인 회차용 선택 칸이다. 공식 회차는 받지 않는다.
+        for purpose in ("browser_acceptance", "wiring_check"):
+            for value in (True, False):
+                with self.subTest(purpose=purpose, value=value):
+                    payload = runner_config()
+                    payload.update(purpose=purpose, path_key_file="/srv/eval/path.key", preservation=model_options(),
+                                   split=split_block(llm_records=value))
+                    self.assertIs(parse_runner_config(payload).split.llm_records, value)
+        payload = runner_config()
+        payload.update(purpose="wiring_check", path_key_file="/srv/eval/path.key", preservation=model_options(), split=split_block())
+        self.assertIs(parse_runner_config(payload).split.llm_records, False)  # 없으면 거짓
+        for bad in (1, "true", None, {"enabled": True}):
+            with self.subTest(bad=bad):
+                payload["split"] = split_block(llm_records=bad)
+                with self.assertRaises(RunnerConfigError) as caught:
+                    parse_runner_config(payload)
+                self.assertEqual(caught.exception.errors, ["config.split.llm_records: INVALID"])
+        official = runner_config()
+        official.update(path_key_file="/srv/eval/path.key", preservation=model_options(),
+                        split=split_block(e3_disabled_required=True, llm_records=True))
+        with self.assertRaises(RunnerConfigError) as caught:
+            parse_runner_config(official)
+        self.assertEqual(caught.exception.errors, ["config.split.llm_records: OFFICIAL_FORBIDDEN"])
+        official["split"] = split_block(e3_disabled_required=True, llm_records=False)
+        self.assertIs(parse_runner_config(official).split.llm_records, False)
+
     def test_e3_disabled_required_is_a_setting_not_the_purpose(self):
         # 2026-11-20 사용자: E③ 비활성 요구는 purpose가 아니라 설정 칸이다. 공식 회차는 켜야만 통과하고, 그 밖의 목적은 켜도 끄도 된다
         # (배선 확인·수용시험 회차가 확정 단계를 켤 수 있다).

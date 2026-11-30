@@ -113,6 +113,8 @@ func StartFirstDiagnosisHTTP(ctx context.Context, manager *Manager, options Firs
 		return nil, ErrFirstDiagnosisHTTPHost
 	}
 	options.Host = hostConfig
+	// 회차 예산의 보내기 전 검사 목록에 E② 정책의 보호 값을 넣게 한다(model_input_guard.go).
+	options.Host.ModelGuard = options.ModelBudget.ModelInputGuard()
 	if privateinput.CheckDirectory(options.SkillDir, false) != nil || privateinput.CheckDirectory(options.DataDir, false) != nil || privateinput.CheckDirectory(options.KeyDir, true) != nil {
 		return nil, ErrFirstDiagnosisHTTPHost
 	}

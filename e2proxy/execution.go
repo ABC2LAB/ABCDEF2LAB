@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -2181,45 +2180,9 @@ func (e *Execution) AddRedactValues(values ...[]byte) error {
 
 func credentialValues(rules []compiledRule) [][]byte {
 	seen := map[string]bool{}
-	add := func(v string) {
-		if v != "" {
-			seen[v] = true
-		}
-	}
 	for _, r := range rules {
-		for k, vs := range r.CredentialHeaders {
-			for _, v := range vs {
-				add(v)
-				switch strings.ToLower(k) {
-				case "authorization":
-					fields := strings.Fields(v)
-					if len(fields) >= 2 {
-						add(strings.Join(fields[1:], " "))
-						if strings.EqualFold(fields[0], "Basic") {
-							if decoded, err := base64.StdEncoding.DecodeString(fields[1]); err == nil {
-								add(string(decoded))
-								parts := strings.SplitN(string(decoded), ":", 2)
-								for _, p := range parts {
-									add(p)
-								}
-							}
-						}
-					}
-				case "cookie":
-					// Include the standard effective value (notably quoted cookies)
-					// without changing the protected field sent to the target.
-					request := &http.Request{Header: http.Header{"Cookie": {v}}}
-					for _, cookie := range request.Cookies() {
-						add(cookie.Value)
-					}
-					for _, p := range strings.Split(v, ";") {
-						pair := strings.SplitN(strings.TrimSpace(p), "=", 2)
-						if len(pair) == 2 {
-							add(pair[1])
-						}
-					}
-				}
-			}
+		for _, part := range CredentialHeaderParts(r.CredentialHeaders) {
+			seen[string(part.Value)] = true
 		}
 	}
 	out := make([][]byte, 0, len(seen))

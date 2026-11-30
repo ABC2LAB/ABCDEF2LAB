@@ -244,7 +244,7 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
   고정 사유)는 `config_end`로 무효이고 세션이 시도로 세지 않고 멈춘다. 러너 상한 전에 O `failed`·`unknown`(B `failed`)으로 끝났고 끝 직전
   마지막 호출이 제공자 오류(끊김·429·5xx)이며 그 뒤 성공 호출이 없으면 `provider_fault_end`로 무효이고 멈춤 상한에 같이 센다. O가
   `cancelled`로 끝나면 제품 사유 코드로 가른다(2026-11-27 사용자, 호출 기록 없이 합성 O도 같음): `authority_recheck_failed`·`target_ended`·
-  `account_binding_changed`는 `config_end`, `stop_requested`·`progress_save_failed`·사유 없음(목록에 없는 사유 포함)은
+  `account_binding_changed`·`model_input_protected_value`(보내기 전 검사가 우리 제어 비밀을 찾아 멈춤, 2026-11-30 민준 결정)는 `config_end`, `stop_requested`·`progress_save_failed`·사유 없음(목록에 없는 사유 포함)은
   `product_cancelled`(분류 `ended_cancelled`, 무효 시도·같은 칸 재실행, 멈춤 상한에는 안 셈), `run_time_limit_reached`는 유효. 그 밖에
   일찍 끝난 회차는 유효로 두고 분류만 남는다. 호출 행을 읽지 못하거나 없으면(합성 O) 근거 없음으로 두고 무효로 빼지 않는다. 사유
   순서는 설정 오류 → 멈춤 → 제공자 장애 끝 → O 중지 무효 → 모델 호출 검증이다. 결과 요약 `early_end`에도 싣는다. O 제품이 준비 단계에서 끝나
@@ -375,6 +375,8 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
 **O 화면 관찰 로그인 파일(선택 `split.observer_password_file`, 2026-11-20 사용자):** O 회차를 제품 화면으로 지켜볼 때(읽기만, 공식 회차 절차 6절) 로그인할 회차 관리자 아이디·비밀번호를 이 경로의 파일 하나에만 쓴다(`runner_observer.py`). 경로는 절대 경로이고 `runs_root` 밖이며, 그 디렉터리 안에 다른 설정 파일(비밀 env·러너 키·경로 가림 키·엔진 규칙·어휘·manifest·합성 계획)이 없어야 하고(`SHARED_DIRECTORY`), 부모는 러너 uid 소유 0700 디렉터리여야 한다(아니면 띄우기 전 설정 오류, 종료 코드 2, 회차 디렉터리 없음). 파일은 보호 입력을 만든 직후 새로 쓰고(O_EXCL·0600, 링크는 따르지 않음, 강제 종료로 남은 전 회차 파일은 러너 uid 소유 일반 파일이고 관찰 로그인 파일 모양일 때만 지우고 새로 씀(그 밖의 파일은 지우지 않고 `observer_file_not_ours`로 멈춤)), 회차가 어떻게 끝나도 보호 입력과 같이 지운다. 값·경로는 출력·결과·서명 근거에 남기지 않고, 설정 지문(러너 설정·구동기 설정 SHA)에도 넣지 않는다. 화면 관찰 여부는 회차 조건이 아니다. 대신 이 칸을 썼는지만 회차 결과에 `observer_login_file`(참/거짓, 완료·무효 결과 모두)로 남긴다. 공식 O 회차가 모두 같은 값인지 이것으로 본다(공식 회차 절차 4절 7번).
 
 **O E③ 비활성 요구(선택 `split.e3_disabled_required`, 2026-11-20 사용자):** 켜면 러너가 두 가지를 확인하고, 하나라도 아니면 회차를 무효로 낸다. ① 그 회차 E② 정책의 확정 몫이 0으로 적혀 있음(`e3_share_unconfirmed`·`e3_share_not_zero`, 이 둘은 `config_end` 뒤에 붙어 세션이 멈춘다). ② 확정 단계 기록이 `disabled/declaration_missing`(`e3_official_not_disabled`, 복사 못 함 `e3_status_not_collected`, 모양 오류 `e3_confirmation_invalid`, 셋도 `config_end` 뒤에 붙는다). 값은 회차 조건(`run_conditions.e3_disabled_required`, 서명 근거)에 남고, 격리 검증은 참인데 기록이 다르면 거부한다. 공식 회차(`purpose: official`)는 켜야만 설정 검사를 통과한다. 확정 단계를 켠 회차(수용시험·배선 확인 등)는 끈다. `purpose`는 채점 가능 여부만 정하고 이 검사를 걸지 않는다. 없으면 거짓이다.
+
+**O 제품 모델 호출 기록(선택 `split.llm_records`, 2026-11-30 사용자):** 참이면 O 제품 설치 입력에 `llm_records: {"enabled": true}`를 넣어 제품의 모델 호출 기록(⑥-2c, 계약 `docs/contracts/dlp-projection.md` llmrec 절)을 켠다. 합성·실제 확인 회차용이고 공식 회차(`purpose: official`)는 받지 않는다(`config.split.llm_records: OFFICIAL_FORBIDDEN`, 측정 조건의 설치 입력이 바뀌지 않게). 없거나 거짓이면 설치 입력에 칸이 없어 전과 같다. 불리언이 아니면 `config.split.llm_records: INVALID`. 이 칸을 받는 제품(⑥-2c PR-1 뒤)에서만 켠다.
 
 **O 합성 모델 모드(2026-11-18 사용자 결정 (a), 평가 전용):** `split.synthetic_model`(`plan_path` 절대 경로, `max_tokens`)이 있으면 O는 OpenRouter 대신 평가 overlay `deploy/eval/compose.split-synthetic.yaml`의 스크립트 모델(`scripts/eval/scripted_product_llm.py`)로 돈다. 제품 기본 설정·설치 화면에는 이 모드가 없고(렌더 시험이 제품 compose·예시·README·화면 코드에 이름이 없는지 본다), 제품 코드는 그대로이며 제품의 로컬 모델 설치(`local_model`)를 쓴다.
 - 조건: `manifest_path`는 null, 보존 옵션 `execution_source`는 `synthetic_fixture`, 목적은 공식이 아니어야 한다. 반대로 실제 모델 O 회차는 `execution_source`가 `model_run`이어야 한다(`config.split: EXECUTION_SOURCE_NOT_MODEL_RUN`).

@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/llmpolicy"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -69,6 +70,12 @@ type FirstDiagnosisModelBudget struct {
 	rateLimitedCall func(*firstDiagnosisModelCall) bool
 	// rejectedCall은 호출이 요청 내용 거부로 끝났는지 본다(시험이 바꿔 끼운다). nil이면 호출 칸의 표시다.
 	rejectedCall func(*firstDiagnosisModelCall) bool
+	// guard는 이 회차 모델 입력의 보호 값 목록이다(보내기 전 검사, model_input_guard.go). 늘 있다.
+	guard *modelguard.List
+	// protectedStop은 보호 값이 든 요청을 막았을 때 회차를 멈추는 함수다(ConfigureProtectedValueStop). 없으면 그 호출만 거부한다.
+	protectedStop func()
+	// protectedHit은 보호 값이 든 요청을 한 번 막았다는 표시다. 그 뒤 모델 요청은 받지 않는다.
+	protectedHit bool
 }
 
 // callRateLimited는 정산한 호출이 요청 한도(429)로 처리되지 않았는지 본다.
@@ -205,7 +212,7 @@ func NewFirstDiagnosisModelBudget(limits diagnosisprep.Budget, inputPerCall, out
 		inputPerCall > limits.InputTokens || outputPerCall > limits.OutputTokens || observe == nil {
 		return nil, ErrFirstDiagnosisModelBudget
 	}
-	return &FirstDiagnosisModelBudget{callGate: make(chan struct{}, 1), limits: limits, inputPerCall: inputPerCall, outputPerCall: outputPerCall, usage: diagnosisprep.ModelUsage{UsageKnown: true}, observe: observe, retryDelays: firstDiagnosisModelRetryDelays, rateLimitDelays: firstDiagnosisRateLimitRetryDelays}, nil
+	return &FirstDiagnosisModelBudget{callGate: make(chan struct{}, 1), limits: limits, inputPerCall: inputPerCall, outputPerCall: outputPerCall, usage: diagnosisprep.ModelUsage{UsageKnown: true}, observe: observe, retryDelays: firstDiagnosisModelRetryDelays, rateLimitDelays: firstDiagnosisRateLimitRetryDelays, guard: modelguard.NewList()}, nil
 }
 
 // 준비에서 실행으로 넘어가도 정책과 호출 gate 하나를 공유한다.
@@ -417,6 +424,12 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 	reserveInput := int64(len(raw)) + firstDiagnosisFramingTokens
 	if err != nil || reserveInput > b.inputPerCall {
 		return nil, ErrFirstDiagnosisModelBudget
+	}
+	// 보내기 전 검사: 보낼 요청(system · messages · tools)에 보호 값이 있으면 예약하지 않고 보내지 않는다. 기록기(llmrec)
+	// 켜짐과 상관없이 돈다.
+	if err := b.screenModelInput(ctx, raw); err != nil {
+		clear(raw)
+		return nil, err
 	}
 	clear(raw)
 	var cost int64

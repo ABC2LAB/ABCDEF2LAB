@@ -186,12 +186,15 @@ def product_run_seconds(time_budget_seconds: int) -> int:
 
 
 def install_input(*, admin_password: str, manifest: dict | None, meter_port: int, workflow_defaults: dict, wide_writes: bool,
-                  valid_for_hours: int, max_runs: int, run_seconds: int, local_model: dict | None = None) -> dict:
+                  valid_for_hours: int, max_runs: int, run_seconds: int, local_model: dict | None = None,
+                  llm_records: bool = False) -> dict:
     """평가 O 회차의 제품 설치 입력(v2). 결정안 B(a): 상한 칸(max_requests·max_targets·runtime_limits)은 넣지 않아 제품
     기본값을 쓴다. 예외 하나: 워크플로 회차 실행 시간(runtime_limits.workflow.run_seconds)은 run_seconds로 넣는다
     (product_run_seconds, 2026-11-25 사용자). 워크플로 블록은 제품 기본값 파일 그대로이고, 쓰기 허용만 회차 설정(wide_writes)을 따른다. 대상 망은
     평가 대역이고 http 대상(C22)이라 허용 포트는 계측기 본 입구 포트 하나, DNS 증명은 overlay의 fixture DNS로 한다.
-    모델 키는 여기 넣지 않는다(설치 뒤 제품 API로 넣는다). 관리자 비밀번호는 호출자가 회차마다 만든 값이다."""
+    모델 키는 여기 넣지 않는다(설치 뒤 제품 API로 넣는다). 관리자 비밀번호는 호출자가 회차마다 만든 값이다.
+    llm_records가 참이면 제품 설치 입력 `llm_records.enabled`를 켠다(⑥-2c 모델 호출 기록, 설정 split.llm_records). 거짓(기본)이면
+    칸을 넣지 않아 설치 입력이 전과 같다."""
     # 모델은 둘 중 하나다: 승인 OpenRouter manifest(실제 모델) 또는 합성 모드의 local_model(스크립트 모델 주소 하나).
     real = isinstance(manifest, dict) and manifest.get("version") == 3 and local_model is None
     synthetic = False
@@ -204,7 +207,7 @@ def install_input(*, admin_password: str, manifest: dict | None, meter_port: int
     if (not isinstance(admin_password, str) or len(admin_password) < 12 or not (real or synthetic)
             or type(meter_port) is not int or not 0 < meter_port < 65536
             or type(wide_writes) is not bool or type(valid_for_hours) is not int or valid_for_hours < 1
-            or type(max_runs) is not int or max_runs < 1
+            or type(max_runs) is not int or max_runs < 1 or type(llm_records) is not bool
             or type(run_seconds) is not int or not 1 <= run_seconds <= PRODUCT_MAX_RUN_SECONDS):
         raise SplitInputError("split_install_input_invalid")
     if not isinstance(workflow_defaults, dict) or set(workflow_defaults) != WORKFLOW_FIELDS:
@@ -217,6 +220,7 @@ def install_input(*, admin_password: str, manifest: dict | None, meter_port: int
                               "resolver_address": f"{FIXTURE_DNS_IP}:{FIXTURE_DNS_PORT}", "workflow": workflow,
                               "exploration": dict(EXPLORATION_BLOCK)},
             "runtime_limits": {"workflow": {"run_seconds": run_seconds}},
+            **({"llm_records": {"enabled": True}} if llm_records else {}),
             # 실제 모델 설치만 외부 전송 동의를 넣는다(합성 local_model 설치는 외부 전송이 없고, 설치기가 거부한다).
             **({"openrouter_manifest": manifest, "external_transfer_consent": {"statement": read_external_transfer_statement()}}
                if real else {"local_model": dict(local_model)})}

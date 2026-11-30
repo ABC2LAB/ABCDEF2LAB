@@ -218,7 +218,8 @@ def run_split_ours(config: RunnerConfig, preflight: object, *, repeat_index: int
                                       wide_writes=split.wide_writes, valid_for_hours=split.install_valid_hours,
                                       max_runs=split.max_runs, run_seconds=product_run_seconds(declared.time_budget_seconds),
                                       path_key=path_key, openssl=run_openssl, local_model=local_model,
-                                      e2_audit_key_variable=None if split.e2_v3 is None else split.e2_v3.audit_key_variable)
+                                      e2_audit_key_variable=None if split.e2_v3 is None else split.e2_v3.audit_key_variable,
+                                      llm_records=split.llm_records)
         if split.observer_password_file is not None:
             write_observer_password(split.observer_password_file, inputs.admin)
         env = split_compose_environment(plan, evidence_dir=directory.meter, protected_env=inputs.compose_env,

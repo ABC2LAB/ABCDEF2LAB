@@ -73,6 +73,8 @@
 | 429·일시 오류 처리 | SDK 재시도(0.5·1·2초, 3회) + 같은 제공자 재시도 2회, 영구 잠금 없음 | 2·6·15·30·30초 재시도(응답 `Retry-After`가 있으면 그 칸과 `Retry-After` 중 큰 쪽, 30초 상한, 2026-11-26 사용자 결정), 연속 8번이면 60초씩 쉬었다 시험 호출, 5분 뒤 잠금 | 같은 429 구간에서 포기하는 시점이 다르다. 무효 사유를 쪽별로 따로 센다 |
 | 가격 상한 | 없음(제공자 이름 고정만) | manifest 가격 상한(세션 시작 단가 × 1.5) | 세션 시작 때 상한 = 단가 × 1.5로 여유를 둔다. 이어 돌릴 때(`--resume`)는 상한 ≥ 지금 단가 × 1.2를 확인한다. 세션 도중 단가가 상한을 넘으면 O만 404로 끝난다 |
 | 샘플링 적용 위치 | 게이트웨이 | manifest | 적용값은 회차마다 대조한다 |
+| 모델 입력 보내기 전 검사 | 없음 | 있음. 보낼 모델 요청에 보호 값 목록(종류만 기록: `llm_api_key` · `rule_credential` · `e3_marker` · `admin_api_token` · `e2_ca_private_key` · `e2_journal_key` · `e2_authority_token` · `admin_password`, 8바이트 하한)이 있으면 그 호출을 보내지 않고 회차를 `cancelled` + `model_input_protected_value`로 멈춘다([계약](../contracts/model-input-presend-check.md)) | 러너가 이 사유를 무효로 분류한다. 공식 측정에서도 켜져 있다(모델 호출 기록 `llm_record`와 무관). 걸리지 않는 회차는 호출마다 직렬화한 요청을 훑는 시간만 더해진다(1 MiB 요청에 약 10ms) |
+| E③ 확정 몫 | 없음 | E③가 켜진 회차에서만 진단 요청 · 시간에서 떼어 둔다(고정 7 + 종류×4, 회차 요청 · 시간의 1/4 이하, #974에서 고정 4 → 7). 근거: `e2proxy` `e3ShareAvailableLocked`, `cmd/first-controlled-diagnosis` `url_preparation_runtime.go` `urlTimeBudgetClose` · `e3_share.go` `withE3ConfirmationShare`, `server/e3_confirmation_share.go` `ComputeE3ConfirmationShare` | 공식 측정은 E③ 비활성이라 몫이 0이고, 발급 정책에 `e3_confirmation_requests: 0`으로 적힌다(0도 늘 적어 칸 없음과 구분) |
 | 분리 배치·브라우저 MCP 등 | 고정 초안 §8·§18 | 고정 초안 §8·§18 | 고정 초안 참조 |
 
 ## 6.1 화면 관찰 규칙과 파일럿 관찰 결과

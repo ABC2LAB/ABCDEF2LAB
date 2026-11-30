@@ -23,6 +23,10 @@ func TestOpenRouterLaunchModeRequiresExplicitScope(t *testing.T) {
 	if err != nil || modelErr != nil || model.Mode != "openrouter" || c.LocalLLMManifestPath != "" {
 		t.Fatal("explicit external configuration rejected")
 	}
+	// 회차 밖 후보 모델이 jwt.key 를 보내기 전 검사 목록에 넣도록 키 디렉터리를 싣는다.
+	if model.KeyDir == "" || model.KeyDir != c.KeyDir {
+		t.Fatal("모델 옵션에 키 디렉터리가 없음")
+	}
 	cases := map[string]func(map[string]any){
 		"missing-mode":               func(c map[string]any) { delete(c, "model_execution_mode") },
 		"unknown-mode":               func(c map[string]any) { c["model_execution_mode"] = "external" },
