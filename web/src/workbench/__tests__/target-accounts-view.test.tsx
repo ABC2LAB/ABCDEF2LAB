@@ -211,6 +211,58 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(api).not.toHaveBeenCalledWith("/api/product/targets/t1/accounts/tester-a/credential", expect.anything());
   });
 
+  // #982 이동찬 P2: 표시 해제가 없어진 뒤에도 그 계정만 자격을 철회할 수 있다(A · B 상자와 다른 계정 줄 둘 다)
+  it("자격 지우기: 그 계정만 DELETE …/credential 을 보내고, 다시 읽어 '자격 없음'으로 보인다", async () => {
+    const configured = new Set(["owner", "legacy"]);
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: ["owner", "peer", "legacy"].map((label) => ({
+            label,
+            credential_configured: configured.has(label),
+          })),
+        }) as never;
+      if (path === "/api/product/targets/t1/login" && method === "GET") return Promise.resolve({}) as never;
+      const m = path.match(/^\/api\/product\/targets\/t1\/accounts\/([a-z-]+)\/credential$/);
+      if (m && method === "DELETE") {
+        configured.delete(m[1]);
+        return Promise.resolve({ account: { label: m[1], credential_configured: false } }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(withRoute("classify"));
+    await pickTarget();
+    // 다른 계정 줄(legacy)
+    const legacy = within(screen.getByLabelText("계정 목록")).getByText("legacy").closest("li") as HTMLElement;
+    fireEvent.click(within(legacy).getByRole("button", { name: "자격 지우기" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/api/product/targets/t1/accounts/legacy/credential",
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    expect(await within(legacy).findByText("자격 없음")).toBeInTheDocument();
+    // A · B 상자의 계정 A(owner)
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    const a = within(box.getByRole("group", { name: "계정 A" }));
+    fireEvent.click(await a.findByRole("button", { name: "자격 지우기" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/api/product/targets/t1/accounts/owner/credential",
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    expect(await a.findByText("자격 없음")).toBeInTheDocument();
+    // 자격이 없는 계정(peer = 계정 B)에는 버튼이 없고, 다른 계정 요청은 보내지 않는다
+    expect(
+      within(box.getByRole("group", { name: "계정 B" })).queryByRole("button", { name: "자격 지우기" }),
+    ).toBeNull();
+    expect(api).not.toHaveBeenCalledWith("/api/product/targets/t1/accounts/peer/credential", expect.anything());
+  });
+
   it("등록 안 된 줄(B)을 채워 저장하면 등록 뒤 자격을 보낸다", async () => {
     api.mockImplementation((path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
@@ -548,7 +600,7 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
     for (const spy of logs) spy.mockRestore();
   });
 
-  it("6바이트보다 짧은 비밀번호는 등록 뒤 '실행 때 로그인하지 않음'을 따로 알린다(값 없음)", async () => {
+  it("짧은 비밀번호도 따로 안내하지 않고 등록한다(#984 뒤 짧은 비밀번호 계정도 실행에 결속, 값 없음)", async () => {
     serveLogin({ configuredAfterWrite: true });
     const { container } = render(withRoute("classify"));
     await pickTarget();
@@ -556,16 +608,9 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
     fireEvent.change(within(row("legacy")).getByLabelText("사용자명"), { target: { value: USERNAME } });
     fireEvent.change(within(row("legacy")).getByLabelText("비밀번호"), { target: { value: "abcde" } });
     fireEvent.click(within(row("legacy")).getByRole("button", { name: "자격 등록" }));
-    expect(await screen.findByText(/legacy: 자격은 등록했지만 비밀번호가 6바이트보다 짧아/)).toBeInTheDocument();
-    expect(container.innerHTML).not.toContain("abcde");
-    // 6바이트면 안내하지 않는다.
-    fireEvent.click(within(row("legacy")).getByRole("button", { name: "자격 다시 입력" }));
-    expect(screen.queryByText(/자격은 등록했지만/)).toBeNull();
-    fireEvent.change(within(row("legacy")).getByLabelText("사용자명"), { target: { value: USERNAME } });
-    fireEvent.change(within(row("legacy")).getByLabelText("비밀번호"), { target: { value: "abcdef" } });
-    fireEvent.click(within(row("legacy")).getByRole("button", { name: "자격 등록" }));
     await waitFor(() => expect(within(row("legacy")).queryByLabelText("비밀번호")).toBeNull());
-    expect(screen.queryByText(/자격은 등록했지만/)).toBeNull();
+    expect(screen.queryByText(/자격은 등록했지만|바이트보다 짧/)).toBeNull();
+    expect(container.innerHTML).not.toContain("abcde");
   });
 
   it("등록이 실패해도 칸은 비어 있고, 서버 사유를 그 계정 줄에 한국어로 보인다", async () => {
@@ -628,5 +673,85 @@ describe("대상 목록 다시 읽기(사용자 2026-11-22, 1차 리허설 F2)",
     view.rerender(withRoute("new"));
     view.rerender(withRoute("classify"));
     expect(await screen.findByRole("option", { name: /https:\/\/a\.example/ })).toBeInTheDocument();
+  });
+});
+
+describe("TargetAccountsLive 로그인 방법 꼬리표(배움 · 검증됨)", () => {
+  const method = {
+    http_method: "POST",
+    path: "/session/new",
+    format: "json",
+    identifier_field: "user_name",
+    password_field: "pass_word",
+    other_fields: [],
+    fields_from_response: [],
+    session_source: "json_field",
+    session_names: ["token"],
+    session_sent_as: "Authorization:Bearer ",
+  };
+  const learned = {
+    at: "2026-11-26T12:00:00Z",
+    run_ref: "run-1",
+    stage: "diagnosis",
+    attempt_ref: "d-1",
+    evidence: "probe_contrast",
+  };
+  const verified = { at: "2026-11-26T12:30:00Z", run_ref: "run-1", attempt_ref: "c-1", evidence: "e3_relogin" };
+
+  it("자격 등록된 계정에만 서버 login_method 대로 꼬리표를 붙인다(A · B 상자와 다른 계정 목록 모두)", async () => {
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method_ = init?.method ?? "GET";
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method_ === "GET")
+        return Promise.resolve({
+          accounts: [
+            {
+              label: "owner",
+              registered_at: "2026-11-20T00:00:00Z",
+              credential_configured: true,
+              login_method: { state: "verified", learned, verified, method },
+            },
+            {
+              label: "peer",
+              registered_at: "2026-11-21T00:00:00Z",
+              credential_configured: true,
+              login_method: { state: "learned", learned, method },
+            },
+            {
+              label: "extra",
+              registered_at: "2026-11-22T00:00:00Z",
+              credential_configured: true,
+              login_method: { state: "none", cleared_reason: "credential_changed" },
+            },
+            { label: "legacy", registered_at: "2026-11-23T00:00:00Z", login_method: { state: "none" } },
+          ],
+        }) as never;
+      if (path === "/api/product/targets/t1/login" && method_ === "GET") return Promise.resolve({}) as never;
+      return Promise.reject(new Error(`unexpected ${method_} ${path}`)) as never;
+    });
+    render(withRoute("classify"));
+    await pickTarget();
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    const a = box.getByRole("group", { name: "계정 A" });
+    const b = box.getByRole("group", { name: "계정 B" });
+    await waitFor(() => expect(a).toHaveTextContent("로그인 방법 검증됨"));
+    expect(within(a).getByText("로그인 방법 검증됨")).toHaveAttribute(
+      "title",
+      expect.stringContaining("다시 로그인해 확인"),
+    );
+    expect(b).toHaveTextContent("로그인 방법 배움");
+    expect(within(b).getByText("로그인 방법 배움")).toHaveAttribute(
+      "title",
+      expect.stringContaining("진단 단계에서 배움"),
+    );
+    const listRow = (label: string) =>
+      within(screen.getByLabelText("계정 목록")).getByText(label).closest("li") as HTMLElement;
+    expect(within(listRow("extra")).getByText("로그인 방법 아직 없음")).toHaveAttribute(
+      "title",
+      expect.stringContaining("자격을 다시 넣어서"),
+    );
+    // 자격 없는 계정은 '자격 없음'만 — 로그인 방법 꼬리표는 붙이지 않는다
+    expect(within(listRow("legacy")).queryByText(/로그인 방법/)).toBeNull();
   });
 });

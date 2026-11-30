@@ -6,26 +6,25 @@
 //   않는 경우도). URL · 브라우저 저장소 · 로그에 넣지 않고, 등록 여부는 서버 목록의 credential_configured 로만 보인다.
 //   비밀번호 관리자에 들어가지 않게 form 요소를 쓰지 않고 autoComplete="off" · 관리자 무시 표시를 단다(#842 경준 리뷰).
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26): 시험 표시 · 해제 · 표시 진술은 없다. 서버는 자격이 저장된 등록 계정을 쓴다.
-// ※ 쓰기: 등록(label) · 자격 등록 · 로그인 방식 저장.
+// ※ 쓰기: 등록(label) · 자격 등록 · 자격 지우기(그 계정만 철회) · 로그인 방식 저장.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cx } from "../../lib/cx";
 import {
   accountWriteFailureText,
+  clearAccountCredential,
   getAccounts,
-  MIN_USABLE_PASSWORD_BYTES,
   NO_SPACE_USERNAME,
   type ProductTargetRef,
-  passwordTooShortForRun,
   setAccountCredential,
   type TargetAccount,
   validAccountCredential,
 } from "../../live/accounts";
 import { confirmationPlanOf } from "../../live/confirmationPlan";
 import { getDeclaration } from "../../live/declaration";
-import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
+import { LoginMethodTag } from "./LoginMethodTag";
 import { pairLabels, QuickTestAccount } from "./QuickTestAccount";
 
 /**
@@ -80,9 +79,6 @@ export function AccountManager({
   const [writeError, setWriteError] = useState("");
   // 자격 입력 칸을 연 계정 라벨. 칸 값은 상태가 아니라 DOM(비제어 입력)에만 있다.
   const [credentialFor, setCredentialFor] = useState<string | null>(null);
-  // 자격 등록 뒤 안내(계정 라벨과 바이트 하한만 담는다, 값 없음). 서버는 짧은 비밀번호도 저장해 목록은 '자격 등록됨'이 되므로
-  // 실행 때 쓰이지 않는다는 것을 따로 알린다(#842 경준 리뷰).
-  const [credentialNotice, setCredentialNotice] = useState("");
   const usernameInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   // 지금 화면에 결속된 대상 id. 쓰기·재조회 응답은 이 값과 같을 때만 반영한다(대상을 바꾼 뒤 늦게 온 이전 대상 응답은 버림).
@@ -95,7 +91,6 @@ export function AccountManager({
     setAccountsFailed(false);
     setWriteError("");
     setCredentialFor(null);
-    setCredentialNotice("");
     current.current = tref.id;
     getAccounts(tref)
       .then((r) => {
@@ -131,9 +126,6 @@ export function AccountManager({
     const password = p.value;
     u.value = "";
     p.value = "";
-    // 값이 아니라 바이트 수만 본다(실행 때 E② 보호 값 하한).
-    const tooShort = passwordTooShortForRun(password);
-    setCredentialNotice("");
     if (busy) return;
     if (!validAccountCredential(username, password)) {
       setWriteError(accountWriteFailureText(new Error("invalid_account_credential")));
@@ -145,13 +137,7 @@ export function AccountManager({
           if (!configured) throw new Error("credential_not_confirmed");
         }),
       label,
-      () => {
-        setCredentialFor(null);
-        if (tooShort)
-          setCredentialNotice(
-            `${label}: 자격은 등록했지만 비밀번호가 ${MIN_USABLE_PASSWORD_BYTES}바이트보다 짧아 실행 때 이 계정으로 로그인하지 않습니다. 더 긴 비밀번호의 시험 계정을 쓰세요.`,
-          );
-      },
+      () => setCredentialFor(null),
     );
   }
 
@@ -204,12 +190,6 @@ export function AccountManager({
         {!accounts && !accountsFailed ? <p className={s.empty}>불러오는 중…</p> : null}
         {accounts ? (
           <>
-            {credentialNotice ? (
-              <div className={cx(s.note, s.warn)} role="status">
-                <Icon name="alert" />
-                <span>{credentialNotice}</span>
-              </div>
-            ) : null}
             {writeError && !credentialFor ? (
               <p className={s.empty} role="alert">
                 {writeError}
@@ -225,6 +205,7 @@ export function AccountManager({
                       <span className={cx(s.tag, a.credentialConfigured ? s.in : s.ex)}>
                         {a.credentialConfigured ? "자격 등록됨" : "자격 없음"}
                       </span>
+                      <LoginMethodTag account={a} />
                       <span className={s["acct-acts"]}>
                         <button
                           className={cx(s.btn, s.sm)}
@@ -232,12 +213,30 @@ export function AccountManager({
                           disabled={busy}
                           onClick={() => {
                             setWriteError("");
-                            setCredentialNotice("");
                             setCredentialFor(credentialFor === a.ref ? null : a.ref);
                           }}
                         >
                           {a.credentialConfigured ? "자격 다시 입력" : "자격 입력"}
                         </button>
+                        {/* 그 계정만 자격 철회(#982 이동찬 P2): 다음 회차에 결속하지 않고, 그 계정을 결속한 실행은 멈춘다 */}
+                        {a.credentialConfigured ? (
+                          <button
+                            className={cx(s.btn, s.sm)}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              doWrite(
+                                (id, l) =>
+                                  clearAccountCredential(id, l).then((cleared) => {
+                                    if (!cleared) throw new Error("credential_not_cleared");
+                                  }),
+                                a.ref,
+                              )
+                            }
+                          >
+                            자격 지우기
+                          </button>
+                        ) : null}
                       </span>
                       {credentialFor === a.ref ? (
                         <div className={s.note}>
@@ -269,8 +268,7 @@ export function AccountManager({
                             <br />
                             <small>
                               보내면 칸을 바로 비웁니다. 값은 서버 보호 파일에만 남고 화면 · 목록에는 '자격 등록됨'만
-                              보입니다. 비밀번호가 {MIN_USABLE_PASSWORD_BYTES}바이트보다 짧으면 실행 때 보호 값으로
-                              등록할 수 없어 그 계정으로 로그인하지 않습니다.
+                              보입니다.
                             </small>
                             <br />
                             <button

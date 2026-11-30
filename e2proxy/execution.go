@@ -30,6 +30,7 @@ import (
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/internal/pathscope"
 	"github.com/Autumn-27/artex/loginattempt"
+	"github.com/Autumn-27/artex/responseevidence"
 	"github.com/Autumn-27/artex/transmit/budget"
 )
 
@@ -72,6 +73,10 @@ type Execution struct {
 	controlPending bool
 	stopDone       chan struct{}
 	stopErr        error
+
+	// responseEvidenceBytes는 이 실행이 만든 응답 근거의 누적 직렬화 크기다(원격 조회 봉투 상한 보호).
+	responseEvidenceBytes int
+
 	// slots는 동시 송신 자리다. 용량이 MaxConcurrent이고, 자리가 없으면 거부하지 않고 기다린다(C20).
 	// 기다리는 쪽은 제안 순서대로 자리를 얻는다(채널 송신 대기열). 대기 수는 프록시 연결 상한×call 수로 묶인다.
 	slots chan struct{}
@@ -100,6 +105,10 @@ type Call struct {
 	e                    *Execution
 	ctx                  context.Context
 	cancel               context.CancelFunc
+
+	// responseEvidence는 완결 응답의 구조 근거다(selected 후보 검증용). 워커 모델 결과에는 넣지 않는다.
+	responseEvidence []ResponseEvidence
+
 	// cancelCause는 call 문맥을 원인과 함께 끊는다(모델 단계 마감 ErrModelStageClosed).
 	cancelCause context.CancelCauseFunc
 	ref         string
@@ -819,7 +828,7 @@ func (c *Call) resultLocked() CallResult {
 	if c.finalized {
 		state = "closed"
 	}
-	return CallResult{Observations: cloneHTTPObservations(c.diagnostics), ObservationsTruncated: c.diagnosticsTruncated, IntentID: c.intentID, Program: c.program, CallRef: c.ref, CommandRef: c.commandRef, State: state, Counts: c.counts, AuditComplete: c.auditComplete && !c.e.auditFailed, Final: c.finalized, Reason: c.reason}
+	return CallResult{Observations: cloneHTTPObservations(c.diagnostics), ObservationsTruncated: c.diagnosticsTruncated, ResponseEvidence: cloneResponseEvidence(c.responseEvidence), IntentID: c.intentID, Program: c.program, CallRef: c.ref, CommandRef: c.commandRef, State: state, Counts: c.counts, AuditComplete: c.auditComplete && !c.e.auditFailed, Final: c.finalized, Reason: c.reason}
 }
 
 // Snapshot uses the original approval anchor. Counts remain execution-wide;
@@ -1245,6 +1254,27 @@ func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compi
 	return compiledRule{}, false
 }
 
+// matchLearnedLoginLocked는 확정 단계 학습 로그인 요청을 Worker 승인 규칙으로 본다(§6-2). 로그인 POST는 그 경로에 POST를
+// 승인한 규칙(쓰기 승인 범위)이, 로그인 화면·대조 GET은 GET을 승인한 규칙이 있어야 한다. 질의가 있거나 운영자 제외 경로면
+// 맞지 않는다(모델 요청과 같은 한 번 푼 경로로 본다).
+func (e *Execution) matchLearnedLoginLocked(req *http.Request, purpose string) (compiledRule, bool) {
+	if req == nil || req.URL == nil || req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.Fragment != "" {
+		return compiledRule{}, false
+	}
+	want := http.MethodGet
+	if purpose == PurposeLearnedLogin {
+		want = http.MethodPost
+	}
+	if req.Method != want {
+		return compiledRule{}, false
+	}
+	p, ok := requestPath(req.URL)
+	if !ok || len(e.cfg.ExcludedPaths) > 0 && pathscope.ExcludedAny(p, e.cfg.ExcludedPaths) {
+		return compiledRule{}, false
+	}
+	return e.matchLocked(req)
+}
+
 func matchE3ReadPath(template, actual string) bool {
 	want, got := strings.Split(template, "/"), strings.Split(actual, "/")
 	if len(want) != len(got) {
@@ -1330,6 +1360,20 @@ func (c *Call) AuthPrep(ctx context.Context, req *http.Request, extract AuthExtr
 	return session, r, err
 }
 
+// LearnedLogin은 확정 단계 다시 로그인 호출(BeginE3ReloginCall)이 학습한 로그인 방법의 요청 하나를 보낸다(계약
+// docs/contracts/model-login-attempts.md §6-2). purpose는 PurposeLearnedLogin(로그인 POST) 또는 PurposeLoginPrep(로그인 화면·
+// 세션 없는 대조 GET)이다. 전용 규칙이 아니라 그 실행의 Worker 승인 규칙이 메서드·경로를 덮어야 하고(쓰기 승인 범위),
+// 운영자 제외 경로에 들면 보내지 않는다. 질의는 받지 않는다. 대상·IP·TLS·감사·예산(확정 몫) 계수와 결과 불명 처리는
+// AuthPrep와 같고, 응답은 inspect만 본다(도구·모델로 가지 않음). inspect가 돌려준 헤더(세션·로그인 전 쿠키)는 보호 비밀번호가
+// 들어 있지 않은지 확인한 뒤에만 돌려준다. 자동 재시도는 없다.
+func (c *Call) LearnedLogin(ctx context.Context, req *http.Request, purpose string, inspect AuthExtractor) (http.Header, Receipt, error) {
+	if inspect == nil || !learnedLoginPurpose(purpose) {
+		return nil, Receipt{}, ErrConfig
+	}
+	_, session, r, err := c.do(ctx, req, purpose, inspect)
+	return session, r, err
+}
+
 func (c *Call) do(ctx context.Context, req *http.Request, purpose string, extract AuthExtractor) (*http.Response, http.Header, Receipt, error) {
 	return c.doWithE3(ctx, req, purpose, extract, nil)
 }
@@ -1342,7 +1386,14 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		e3 != nil && !c.program.isE3() {
 		return nil, nil, Receipt{}, ErrE3JournalUnavailable
 	}
-	if c.program == "" && purpose != "" ||
+	// 학습 로그인 목적은 확정 단계 다시 로그인 호출만 쓴다. Worker의 refresh_session·처음 인증 준비는 지금처럼 인증 준비
+	// 규칙 하나뿐이다.
+	learned := learnedLoginPurpose(purpose)
+	if learned {
+		if c.program != ProgramRefreshSession || !c.e3Share {
+			return nil, nil, Receipt{}, ErrConfig
+		}
+	} else if c.program == "" && purpose != "" ||
 		(c.program == ProgramAuthPrep || c.program == ProgramRefreshSession) && purpose != PurposeAuthPrep {
 		return nil, nil, Receipt{}, ErrConfig
 	}
@@ -1366,6 +1417,8 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var loginPlan loginattempt.Plan
 	var loginReq loginattempt.Request
 	var loginResp *loginattempt.Response
+	// 완결 응답의 구조 근거다. 본문을 도구에 돌려주기 전에 뽑고, 관찰 기록과 같은 시점에 붙인다.
+	var bodyEvidence *responseevidence.Evidence
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if e3 != nil {
 			e3.finish(&r, ctx)
@@ -1374,7 +1427,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		rr, aerr := c.finish(ctx, r, func(rr Receipt) {
 			// 로그인 판정을 관찰 기록보다 먼저 한다. 로그인 성공을 세운 요청도 그 계정으로 귀속된다(ResolveSentAccount).
 			finishLoginAttempt(loginTracker, loginPlan, loginReq, loginResp, rr)
-			c.observeHTTP(req, requestHeaders, resp, rr)
+			c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence)
 			attempt := rr
 			attempt.Reason = r.Reason
 			c.observeAttemptPath(req, attempt)
@@ -1423,9 +1476,12 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	}
 	var rule compiledRule
 	var ok bool
-	if purpose == "" {
+	switch {
+	case purpose == "":
 		rule, ok = e.matchLocked(req)
-	} else {
+	case learned:
+		rule, ok = e.matchLearnedLoginLocked(req, purpose)
+	default:
 		rule, ok = e.matchPurposeLocked(req, purpose)
 	}
 	revision := e.cfg.PolicyRevision
@@ -1465,7 +1521,8 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var body []byte
 	if req.Body != nil {
 		body, err = io.ReadAll(io.LimitReader(req.Body, e.cfg.Limits.MaxBodyBytes+1))
-		if e3 != nil {
+		// 학습 로그인 본문에는 등록 자격이 들어 있다. 보낸 뒤 이 사본도 지운다.
+		if e3 != nil || learned {
 			defer clear(body)
 		}
 		if err != nil || int64(len(body)) > e.cfg.Limits.MaxBodyBytes {
@@ -1473,6 +1530,11 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			r.Reason = Unsupported
 			return finish(nil, ErrDenied)
 		}
+	}
+	// 로그인 화면·대조 GET은 본문이 없다.
+	if purpose == PurposeLoginPrep && len(body) > 0 {
+		r.Decision, r.Reason = "unsupported", Unsupported
+		return finish(nil, ErrDenied)
 	}
 	r.RuleRef = rule.Ref
 	r.PolicyRevision = revision
@@ -1528,8 +1590,8 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		// 승인 이력이 닫힌 까닭(closed_reason)을 가리는 근거다.
 		approvalCtx, cancelApproval := context.WithCancelCause(c.ctx)
 		stopApproval := context.AfterFunc(ctx, func() { cancelApproval(requestCancelCause(ctx)) })
-		// 승인 미리보기는 운영자 화면·승인 기록에 남는 저장 기록이다. model_visible_v1에서는 모델이 대상이 비춘 비밀번호를
-		// 요청 본문에 넣을 수 있으므로, 모델 단계·확정 단계 모두 비밀번호까지 가린 본문을 남긴다.
+		// 승인 미리보기는 운영자 화면 · 승인 기록에 남는 저장 기록이다. 대상 값 · 시험 계정 자격은 가리지 않고(절대규칙 2,
+		// 2026-11-26 DLP 폐기) 우리 제어 비밀 · E③ 표식만 가린다(RedactRecord). 경로 · 질의도 승인 소비자가 같은 가림을 건다.
 		previewBody := e.RedactRecord(body)
 		// 확정 요청은 요청 전용 시간 상한(ctx 기한, 제품 기본 10초) 안에 승인돼야 보낸다. 승인 기한을 그 기한에 맞춰, 운영자가
 		// 결정하지 않으면 승인 기록도 만료(expired)로 남게 한다(#836 이동찬 리뷰).
@@ -1540,7 +1602,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		proposal := RequestApprovalProposal{
 			Receipt: r, OwnerRef: e.cfg.OwnerRef, AccountRef: e.cfg.AccountRef, SessionRef: e.cfg.SessionRef,
 			ExpiresAt: approvalExpires, Method: method, URL: req.URL.String(), Host: requestHost,
-			Headers: requestHeaders.Clone(), Body: previewBody,
+			Headers: requestHeaders.Clone(), Body: previewBody, Redact: e.RedactRecord,
 		}
 		// 보호 자격 원문은 승인 소비자에게 전달하지 않는다. 참조만 결속한다.
 		var allowed bool
@@ -1872,6 +1934,24 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		session = extracted
 		return finish(nil, nil)
 	}
+	if learned {
+		// 학습 로그인 응답도 도구·모델로 가지 않는다. 끝까지 받은 같은 표현의 본문만 판정 함수에 준다(잘림·부분·압축 응답은
+		// 판정할 수 없으니 보류: 대상은 답했으므로 결과 불명이 아니다).
+		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
+			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
+			clear(responseBody)
+			r.Reason, r.ResponseTruncated = Withheld, oversized
+			return finish(nil, ErrWithheld)
+		}
+		inspected, inspectErr := extract(resp, responseBody)
+		clear(responseBody)
+		r.ResponseComplete, r.Reason = true, Complete
+		if inspectErr != nil || !e.authSessionSafe(inspected) {
+			return finish(nil, ErrAuthSession)
+		}
+		session = inspected
+		return finish(nil, nil)
+	}
 	if e3 != nil {
 		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
 			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
@@ -1932,8 +2012,11 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	resp.Request = &http.Request{Method: req.Method}
 	r.Reason = Complete
 	if masked {
+		// 원래 표현은 일부 보류했다. 기존 v2 보류 영수증 모양을 유지하며 결과 불명으로 세지 않는다.
 		r.Reason, r.ResponseComplete = Withheld, false
-	} // 원래 표현은 일부 보류했다. 기존 v2 보류 영수증 모양을 유지하며 결과 불명으로 세지 않는다.
+	} else {
+		bodyEvidence = e.extractResponseEvidence(req.Method, resp, responseBody)
+	}
 	return finish(resp, nil)
 }
 
@@ -1942,13 +2025,17 @@ func (e *Execution) needsRequestApproval(purpose, method string, body []byte, vi
 	if e.cfg.RequestApproval == nil {
 		return false
 	}
-	if purpose == PurposeE3Create {
+	// 확정 단계 학습 로그인은 Worker 승인 규칙(쓰기 승인 범위)으로 나가므로 그 범위의 건별 승인도 같이 따른다(모델 로그인
+	// 계약 §2-2·§6-2): 로그인 POST는 E③ 생성처럼 늘 승인을 받고, 로그인 화면·대조 GET은 모델 GET과 같은 미리 승인한 읽기만
+	// 승인 없이 나간다(Codex 리뷰). 인증 준비(로그인 설정 9칸)는 지금처럼 승인 대기가 없다.
+	if purpose == PurposeE3Create || purpose == PurposeLearnedLogin {
 		return true
 	}
-	if purpose != "" {
+	if purpose != "" && purpose != PurposeLoginPrep {
 		return false
 	}
-	return !(e.cfg.ApprovalMode == ApprovalWorkbenchV1 && (method == "GET" || method == "HEAD") && len(body) == 0 && e.cfg.RequestBoundary.PreapprovedRead(view))
+	return !(e.cfg.ApprovalMode == ApprovalWorkbenchV1 && (method == "GET" || method == "HEAD") && len(body) == 0 && e.cfg.RequestBoundary != nil &&
+		e.cfg.RequestBoundary.PreapprovedRead(view))
 }
 func stripHeaders(h http.Header) {
 	for key := range h {

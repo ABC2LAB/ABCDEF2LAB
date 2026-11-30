@@ -14,18 +14,18 @@ import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { cx } from "../../lib/cx";
 import {
   accountWriteFailureText,
+  clearAccountCredential,
   getAccounts,
   isValidAccountLabel,
-  MIN_USABLE_PASSWORD_BYTES,
   NO_SPACE_USERNAME,
   type ProductTargetRef,
-  passwordTooShortForRun,
   registerAccount,
   setAccountCredential,
   type TargetAccount,
   validAccountCredential,
 } from "../../live/accounts";
 import s from "../../workbench.module.css";
+import { LoginMethodTag } from "./LoginMethodTag";
 import { TargetLoginForm } from "./TargetLoginForm";
 
 /**
@@ -139,8 +139,6 @@ export function QuickTestAccount({
         return;
       }
     }
-    // 바이트 수만 본다(값은 보지 않음) — 실행 때 E② 보호 값 하한보다 짧으면 등록은 되지만 그 계정으로 로그인하지 않는다
-    const short = filled.filter((x) => passwordTooShortForRun(x.password)).map((x) => `계정 ${x.key}`);
     const id = targetId;
     setBusy(true);
     (async () => {
@@ -155,11 +153,7 @@ export function QuickTestAccount({
       .then((r) => {
         if (current.current !== id) return;
         setRows(r.accounts);
-        setDone(
-          short.length
-            ? `저장함 · ${short.join(" · ")}은 비밀번호가 ${MIN_USABLE_PASSWORD_BYTES}바이트보다 짧아 실행 때 로그인하지 않습니다`
-            : "저장함",
-        );
+        setDone("저장함");
         onAdded?.();
       })
       .catch((e: unknown) => {
@@ -171,6 +165,30 @@ export function QuickTestAccount({
           })
           .catch(() => undefined);
         onAdded?.();
+      })
+      .finally(() => setBusy(false));
+  }
+
+  // 줄 버튼: 그 계정만 자격 철회. 값은 보내지 않는다
+  function clearOne(label: string) {
+    if (busy || !rows || !targetId) return;
+    const id = targetId;
+    setError("");
+    setDone("");
+    setBusy(true);
+    clearAccountCredential(id, label)
+      .then((cleared) => {
+        if (!cleared) throw new Error("credential_not_cleared");
+        return getAccounts({ id, origin: "", state: "approved" });
+      })
+      .then((r) => {
+        if (current.current !== id) return;
+        setRows(r.accounts);
+        setDone("자격을 지웠습니다");
+        onAdded?.();
+      })
+      .catch((e: unknown) => {
+        if (current.current === id) setError(accountWriteFailureText(e));
       })
       .finally(() => setBusy(false));
   }
@@ -196,6 +214,19 @@ export function QuickTestAccount({
               {/* 내부 별칭(vampi-a 등)은 서버 · 정책 선언이 계정을 가리키는 이름이라 화면엔 안 보이고 마우스를 올리면만(사용자 11/24) */}
               <b title={`별칭 ${x.label}`}>{`계정 ${x.key}`}</b>
               <span className={cx(s.tag, state === "자격 등록됨" ? s.in : s.ex)}>{state}</span>
+              {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
+              <LoginMethodTag account={a} />
+              {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}
+              {state === "자격 등록됨" ? (
+                <button
+                  className={cx(s.btn, s.sm, s["acct-pair-act"])}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => clearOne(x.label)}
+                >
+                  자격 지우기
+                </button>
+              ) : null}
             </div>
             <div className={s["acct-pair-in"]}>
               <input
