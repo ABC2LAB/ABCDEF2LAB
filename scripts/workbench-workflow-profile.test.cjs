@@ -54,6 +54,20 @@ test('empty, wrong, duplicate and invalid catalogs fail before any UI selection'
   assert.throws(() => expectedProfileID({ version: 'wrong', profiles: [local] }, modelName), { message: 'installed_workflow_catalog_invalid' });
 });
 
+test('a profile that differs only by model_profile_ref is not the installed local profile', async () => {
+  // model 칸이 없고 모델 이름도 같아 다른 조건으로 먼저 빠지지 않는다. ref 조건만 이 프로필을 거른다.
+  const otherRef = { id: 'same-name-other-ref', model_profile_ref: 'model-openrouter', model_label: modelName };
+  const alone = fixture([otherRef], [view(otherRef.id, [option(otherRef.id)])]);
+  await assert.rejects(selectInstalledProfile(alone.args), { message: 'installed_workflow_profile_missing' });
+  assert.equal(alone.selections(), 0);
+  const both = fixture([otherRef, local], [
+    view(otherRef.id, [option(otherRef.id), option(local.id)]),
+    view(local.id, [option(otherRef.id), option(local.id)]),
+  ]);
+  assert.equal(await selectInstalledProfile(both.args), local.id);
+  assert.equal(both.selections(), 1);
+});
+
 test('delayed UI catalog load succeeds within the bounded wait', async () => {
   const f = fixture([local], [{ exists: false }, view('', []), view(local.id, [option(local.id)])]);
   assert.equal(await selectInstalledProfile(f.args), local.id);
