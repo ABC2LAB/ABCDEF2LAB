@@ -75,6 +75,9 @@ func (p *recordProvider) Stream(ctx context.Context, _ llm.CompletionRequest) it
 			return
 		}
 		if p.refuse {
+			if p.httpStatus != 0 {
+				llmpolicy.ObserveOpenRouterHTTPStatus(ctx, p.httpStatus)
+			}
 			yield(llm.StreamEvent{}, errRecordRefused)
 			return
 		}
@@ -354,25 +357,27 @@ func TestRecorderEmptyStreamIsUnansweredError(t *testing.T) {
 // 상태 칸에 남긴 숫자로 401·429·5xx를 가르고, 오류 글·본문은 싣지 않는다(동찬 리뷰 P2).
 func TestRecordsOnlyRecorderClassifiesOpenRouterHTTPStatus(t *testing.T) {
 	pg := recordPG(t)
-	for _, tc := range []struct {
-		status int
-		want   string
-	}{
-		{401, "http_unauthorized"}, {429, "http_rate_limited"}, {502, "http_server_error"}, {400, "http_client_error"}, {0, "model_error"},
-	} {
-		profile := recordProfile(t, pg)
-		provider := &recordProvider{refuse: true, httpStatus: tc.status}
-		recorder := WrapRecordsOnly(provider, pg, "fixture-model", profile)
-		ctx := transcript.WithSessionID(t.Context(), "exp908-worker-"+uuid.NewString())
-		if err := runRecorder(t, recorder, ctx, false, recordRequest(" "+recordProtected)); !errors.Is(err, errRecordRefused) {
-			t.Fatalf("status=%d: provider error changed: %v", tc.status, err)
-		}
-		count, rec, leaked := storedRecords(t, pg, profile, recordProtected)
-		if provider.sawCapture || count != 1 || leaked != 0 || rec.Status != "error" || rec.Error != tc.want || rec.RequestBody != "" || rec.ResponseBody != "" {
-			t.Fatalf("status=%d: row = %+v leaked=%d capture=%v", tc.status, rec, leaked, provider.sawCapture)
-		}
-		if usageRows(t, pg, profile) != 0 {
-			t.Fatalf("status=%d: records-only wrote a metering row", tc.status)
+	for _, stream := range []bool{false, true} {
+		for _, tc := range []struct {
+			status int
+			want   string
+		}{
+			{401, "http_unauthorized"}, {429, "http_rate_limited"}, {502, "http_server_error"}, {400, "http_client_error"}, {0, "model_error"},
+		} {
+			profile := recordProfile(t, pg)
+			provider := &recordProvider{refuse: true, httpStatus: tc.status}
+			recorder := WrapRecordsOnly(provider, pg, "fixture-model", profile)
+			ctx := transcript.WithSessionID(t.Context(), "exp908-worker-"+uuid.NewString())
+			if err := runRecorder(t, recorder, ctx, stream, recordRequest(" "+recordProtected)); !errors.Is(err, errRecordRefused) {
+				t.Fatalf("stream=%v status=%d: provider error changed: %v", stream, tc.status, err)
+			}
+			count, rec, leaked := storedRecords(t, pg, profile, recordProtected)
+			if provider.sawCapture || count != 1 || leaked != 0 || rec.Status != "error" || rec.Error != tc.want || rec.RequestBody != "" || rec.ResponseBody != "" {
+				t.Fatalf("stream=%v status=%d: row = %+v leaked=%d capture=%v", stream, tc.status, rec, leaked, provider.sawCapture)
+			}
+			if usageRows(t, pg, profile) != 0 {
+				t.Fatalf("stream=%v status=%d: records-only wrote a metering row", stream, tc.status)
+			}
 		}
 	}
 }
