@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 	"github.com/Autumn-27/artex/report"
 )
 
@@ -36,9 +35,9 @@ func reportExportEvidenceError(w http.ResponseWriter, err error) {
 	writeErr(w, status, "report export unavailable")
 }
 
-// writeFindingsExport owns the final output boundary for every download format.
-// It never opens source evidence blobs or resolves raw asset labels.
-func writeFindingsExport(w http.ResponseWriter, r *http.Request, findings []*db.DBFinding, format string, now time.Time) {
+// writeFindingsExport는 모든 내보내기 형식의 출력 경계다. 글·URL·헤더·자산 이름·요청/응답 원문을 가리지 않는다(DLP 폐기
+// ⑥-2a). stage는 md-zip일 때 증거 본문을 복사해 둔 개인 디렉터리, assets는 json 자산 이름이다.
+func writeFindingsExport(w http.ResponseWriter, r *http.Request, findings []*db.DBFinding, format, stage string, assets map[int64]*db.Asset, now time.Time) {
 	if !validReportExportFormat(format) {
 		writeErr(w, 400, "bad export format")
 		return
@@ -69,11 +68,7 @@ func writeFindingsExport(w http.ResponseWriter, r *http.Request, findings []*db.
 	case "json":
 		out := make([]FindingDTO, 0, len(fs))
 		for _, f := range fs {
-			d := findingFromDB(f, nil)
-			for _, id := range f.AssetIDs {
-				d.Assets = append(d.Assets, FindingAssetDTO{ID: i64s(id), Type: dlp.Redacted, Label: dlp.Redacted})
-			}
-			out = append(out, d)
+			out = append(out, findingFromDB(f, assets))
 		}
 		payload, err = json.MarshalIndent(out, "", "  ")
 		if err != nil {
@@ -83,12 +78,6 @@ func writeFindingsExport(w http.ResponseWriter, r *http.Request, findings []*db.
 		payload = append(payload, '\n')
 		contentType, ext = "application/json; charset=utf-8", "json"
 	case "md-zip":
-		stage, err := os.MkdirTemp("", "artex-finding-export-")
-		if err != nil {
-			writeErr(w, 500, "report export unavailable")
-			return
-		}
-		defer os.RemoveAll(stage)
 		path := filepath.Join(stage, "findings.zip")
 		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
 			writeErr(w, 500, "report export unavailable")

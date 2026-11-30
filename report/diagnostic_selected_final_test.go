@@ -48,11 +48,9 @@ func TestSelectedFinalVerdictCountsAndExports(t *testing.T) {
 	if _, err := DiagnosticDOCX(stored); err != nil {
 		t.Fatal("stored-only final assessment blocked from DOCX", err)
 	}
-	shared := base
-	shared.Shared = true
-	sharedHTML, err := DiagnosticHTML(shared)
-	if err != nil || strings.Contains(string(sharedHTML), "Independent observations support the concern") {
-		t.Fatal("shared report leaked final reasoning", err)
+	fullHTML, err := DiagnosticHTML(base)
+	if err != nil || !strings.Contains(string(fullHTML), "Independent observations support the concern") {
+		t.Fatal("report lost final reasoning", err)
 	}
 	for _, test := range []struct {
 		verdict, outcome, verification    string

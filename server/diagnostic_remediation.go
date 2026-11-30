@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 	"github.com/Autumn-27/artex/remediation"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/reproduction"
@@ -92,13 +91,26 @@ func attachDiagnosticRemediations(ctx context.Context, tx *sql.Tx, taskID int64,
 	}
 	return nil
 }
-func remediationScope(r *http.Request) (int64, bool, error) {
-	id, err := strconv.ParseInt(r.URL.Query().Get("task"), 10, 64)
-	audience := r.URL.Query().Get("audience")
-	if err != nil || id <= 0 || r.URL.Query().Get("run") != "" || (audience != "" && audience != "shared" && audience != "internal") {
-		return 0, false, errDiagnosticReportScope
+
+// remediationScope는 조치 자료의 작업 ID다. 공개 범위는 내부 상세 하나다(shared는 errDiagnosticAudienceShared).
+func remediationScope(r *http.Request) (int64, error) {
+	if err := diagnosticAudience(r.URL.Query().Get("audience")); err != nil {
+		return 0, err
 	}
-	return id, audience == "internal", nil
+	id, err := strconv.ParseInt(r.URL.Query().Get("task"), 10, 64)
+	if err != nil || id <= 0 || r.URL.Query().Get("run") != "" {
+		return 0, errDiagnosticReportScope
+	}
+	return id, nil
+}
+
+// remediationScopeError는 범위 오류를 고정 400으로 쓴다. 공유용 사본 요청은 따로 안내한다.
+func remediationScopeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errDiagnosticAudienceShared) {
+		writeErr(w, 400, diagnosticAudienceSharedText)
+		return
+	}
+	writeErr(w, 400, "명시적인 작업과 공개 범위를 선택하세요.")
 }
 func remediationError(w http.ResponseWriter, err error) {
 	code := diagnosticReadFailureCode(err)
@@ -119,11 +131,11 @@ func writeRemediationJSON(w http.ResponseWriter, value any) {
 	_, _ = w.Write(payload)
 }
 
-// 기본 공유 응답에는 자유문장·생성 프롬프트·원본 digest를 제공하지 않는다.
+// 조치 자료는 내부 상세 하나다. 글은 가리지 않는다(제품 기록은 내부 담당자만 봄, DLP 폐기 ⑥-2a).
 func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Request) {
-	taskID, internal, err := remediationScope(r)
+	taskID, err := remediationScope(r)
 	if err != nil {
-		writeErr(w, 400, "명시적인 작업과 공개 범위를 선택하세요.")
+		remediationScopeError(w, err)
 		return
 	}
 	if s.m == nil || s.m.pg == nil {
@@ -144,48 +156,36 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 
 	entries := make([]diagnosticRemediationEntryDTO, 0, len(data.Entries))
 	for _, e := range data.Entries {
-		dto := diagnosticRemediationEntryDTO{EntryID: e.ID, VulnClass: dlp.Redacted, Severity: "미평가", Title: dlp.Redacted, Outcome: e.Outcome, Status: dlp.Redacted, Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: dlp.Redacted, Evidence: dlp.Redacted, Report: dlp.Redacted, Remediation: dlp.Redacted, Run: dlp.Redacted, IntentID: e.IntentID, ObservedAt: e.ObservedAt, UnavailableReason: "내부 상세 모드를 명시적으로 선택하세요."}
-		if internal {
-			dto.SourceLoadFailed, dto.Truncated = e.SourceLoadFailed, e.Truncated
-			dto.Steps = e.Steps
-			dto.StepsTruncated = e.StepsTruncated
-			dto.Title = dlp.DiagnosticText(e.Title)
-			dto.VulnClass = dlp.DiagnosticText(e.VulnClass)
-			dto.Severity = dlp.DiagnosticText(e.Severity)
-			dto.SeveritySource, dto.SeverityRationale = e.SeveritySource, dlp.DiagnosticText(e.SeverityRationale)
-			dto.Status = dlp.DiagnosticText(e.Status)
-			dto.Summary = dlp.DiagnosticText(e.Summary)
-			dto.Evidence = dlp.DiagnosticText(e.Evidence)
-			dto.Report = dlp.DiagnosticText(e.Report)
-			dto.Remediation = dlp.DiagnosticText(e.Remediation)
-			dto.Run = dlp.DiagnosticText(e.Run)
-			if e.CurrentSource == nil {
-				dto.UnavailableReason = "근거 불러오기 실패. 현재 증거 결속을 확인하세요."
-				entries = append(entries, dto)
-				continue
-			}
-			source := *e.CurrentSource
-			context := source.Context
-			dto.Context = &context
-			dto.SourceDigest = source.SourceDigest
-			dto.ReportVersion = source.ReportVersion
-			dto.EvidenceDigest = source.EvidenceDigest
-			preview, buildErr := remediation.Build(source)
-			if buildErr == nil {
-				dto.Technologies = preview.Technologies
-				dto.Context = &preview.Context
-			}
-			dto.Available = buildErr == nil
-			dto.UnavailableReason = ""
-			if !dto.Available {
-				dto.UnavailableReason = "현재 근거로 조치를 생성할 수 없습니다. 검증된 증거 스냅샷을 확인하세요."
-			}
-		}
+		dto := diagnosticRemediationEntryDTO{EntryID: e.ID, VulnClass: e.VulnClass, Severity: e.Severity, Title: e.Title, Outcome: e.Outcome, Status: e.Status,
+			Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: e.Summary, Evidence: e.Evidence, Report: e.Report,
+			Remediation: e.Remediation, Run: e.Run, IntentID: e.IntentID, ObservedAt: e.ObservedAt,
+			SourceLoadFailed: e.SourceLoadFailed, Truncated: e.Truncated, Steps: e.Steps, StepsTruncated: e.StepsTruncated,
+			SeveritySource: e.SeveritySource, SeverityRationale: e.SeverityRationale}
 		if e.RemediationArtifactID > 0 {
 			dto.Record = &diagnosticRemediationDTO{ID: e.RemediationArtifactID, EntryID: e.ID, CreatedAt: e.RemediationCreatedAt, Stale: e.RemediationStale}
-			if internal && !e.RemediationStale {
+			if !e.RemediationStale {
 				dto.Record.Bundle = e.RemediationBundle
 			}
+		}
+		if e.CurrentSource == nil {
+			dto.UnavailableReason = "근거 불러오기 실패. 현재 증거 결속을 확인하세요."
+			entries = append(entries, dto)
+			continue
+		}
+		source := *e.CurrentSource
+		context := source.Context
+		dto.Context = &context
+		dto.SourceDigest = source.SourceDigest
+		dto.ReportVersion = source.ReportVersion
+		dto.EvidenceDigest = source.EvidenceDigest
+		preview, buildErr := remediation.Build(source)
+		if buildErr == nil {
+			dto.Technologies = preview.Technologies
+			dto.Context = &preview.Context
+		}
+		dto.Available = buildErr == nil
+		if !dto.Available {
+			dto.UnavailableReason = "현재 근거로 조치를 생성할 수 없습니다. 검증된 증거 스냅샷을 확인하세요."
 		}
 		entries = append(entries, dto)
 	}
@@ -200,13 +200,9 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 	}{data.SourceFailures, taskID, entries})
 }
 func (s *Server) createDiagnosticRemediation(w http.ResponseWriter, r *http.Request) {
-	taskID, internal, err := remediationScope(r)
+	taskID, err := remediationScope(r)
 	if err != nil {
-		writeErr(w, 400, "명시적인 작업과 공개 범위를 선택하세요.")
-		return
-	}
-	if !internal {
-		writeErr(w, 403, "조치 생성은 내부 상세 모드에서 명시적으로 요청하세요.")
+		remediationScopeError(w, err)
 		return
 	}
 	if s.m == nil || s.m.pg == nil {
@@ -251,13 +247,9 @@ func (s *Server) createDiagnosticRemediation(w http.ResponseWriter, r *http.Requ
 	writeRemediationJSON(w, diagnosticRemediationDTO{ID: record.ID, EntryID: record.EntryID, CreatedAt: record.CreatedAt, Bundle: &record.Bundle})
 }
 func (s *Server) copyDiagnosticRemediation(w http.ResponseWriter, r *http.Request) {
-	taskID, internal, err := remediationScope(r)
+	taskID, err := remediationScope(r)
 	if err != nil {
-		writeErr(w, 400, "명시적인 작업과 공개 범위를 선택하세요.")
-		return
-	}
-	if !internal {
-		writeErr(w, 403, "프롬프트 복사는 내부 상세 모드에서만 가능합니다.")
+		remediationScopeError(w, err)
 		return
 	}
 	recordID, err := strconv.ParseInt(r.URL.Query().Get("record"), 10, 64)

@@ -59,26 +59,23 @@ func TestDiagnosticReportCountsOnlyVerifiedProductConfirmations(t *testing.T) {
 			if candidates != 1 {
 				t.Fatal("candidate missing from report")
 			}
-			for _, shared := range []bool{false, true} {
-				in.Shared = shared
-				html, err := report.DiagnosticHTML(in)
-				if err != nil || !strings.Contains(string(html), tc.wantText) {
-					t.Fatalf("product verdict missing from HTML (shared=%t): %v", shared, err)
+			html, err := report.DiagnosticHTML(in)
+			if err != nil || !strings.Contains(string(html), tc.wantText) {
+				t.Fatalf("product verdict missing from HTML: %v", err)
+			}
+			doc, err := report.DiagnosticDOCX(in)
+			if err != nil {
+				t.Fatalf("product verdict missing from DOCX: %v", err)
+			}
+			for _, body := range []string{string(html), diagnosticWordText(t, wordParts(t, doc)["word/document.xml"])} {
+				if !strings.Contains(body, tc.wantText) {
+					t.Fatal("보고서에 제품 판정 요약 없음")
 				}
-				doc, err := report.DiagnosticDOCX(in)
-				if err != nil {
-					t.Fatalf("product verdict missing from DOCX (shared=%t): %v", shared, err)
+				if (tc.unreadable > 0 || tc.noSource > 0) && strings.Contains(body, "확인 실패 1건(확정에 안 셈)") {
+					t.Fatal("읽지 못한 판정이 무결성 확인 실패로 표시됐다")
 				}
-				for _, body := range []string{string(html), diagnosticWordText(t, wordParts(t, doc)["word/document.xml"])} {
-					if !strings.Contains(body, tc.wantText) {
-						t.Fatalf("보고서에 제품 판정 요약 없음 (공유=%t)", shared)
-					}
-					if (tc.unreadable > 0 || tc.noSource > 0) && strings.Contains(body, "확인 실패 1건(확정에 안 셈)") {
-						t.Fatal("읽지 못한 판정이 무결성 확인 실패로 표시됐다")
-					}
-					if tc.confirmed > 0 && shared && (!strings.Contains(body, "자원 종류 [REDACTED]") || strings.Contains(body, "자원 종류 document")) {
-						t.Fatal("공유 보고서에 자원 종류 원문이 남았다")
-					}
+				if tc.confirmed > 0 && !strings.Contains(body, "자원 종류 document") {
+					t.Fatal("보고서에 자원 종류 원문이 없다")
 				}
 			}
 		})
@@ -176,21 +173,18 @@ func TestDiagnosticReportShowsUnconfirmedAndFailedEvidenceSeals(t *testing.T) {
 			if err != nil || prepared.Confirmed != tc.confirmed || prepared.ProductUnverified != tc.unverified {
 				t.Fatal("봉인 상태와 보고서 확정 집계가 다르다", err)
 			}
-			for _, shared := range []bool{false, true} {
-				in.Shared = shared
-				html, err := report.DiagnosticHTML(in)
-				if err != nil || !strings.Contains(string(html), tc.wantSummary) ||
-					tc.wantRow != "" && !strings.Contains(string(html), tc.wantRow) {
-					t.Fatal("HTML에 봉인 상태가 없다", err)
-				}
-				doc, err := report.DiagnosticDOCX(in)
-				if err != nil {
-					t.Fatal(err)
-				}
-				word := diagnosticWordText(t, wordParts(t, doc)["word/document.xml"])
-				if !strings.Contains(word, tc.wantSummary) || tc.wantRow != "" && !strings.Contains(word, tc.wantRow) {
-					t.Fatal("DOCX에 봉인 상태가 없다")
-				}
+			html, err := report.DiagnosticHTML(in)
+			if err != nil || !strings.Contains(string(html), tc.wantSummary) ||
+				tc.wantRow != "" && !strings.Contains(string(html), tc.wantRow) {
+				t.Fatal("HTML에 봉인 상태가 없다", err)
+			}
+			doc, err := report.DiagnosticDOCX(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			word := diagnosticWordText(t, wordParts(t, doc)["word/document.xml"])
+			if !strings.Contains(word, tc.wantSummary) || tc.wantRow != "" && !strings.Contains(word, tc.wantRow) {
+				t.Fatal("DOCX에 봉인 상태가 없다")
 			}
 		})
 	}
@@ -220,15 +214,12 @@ func TestDiagnosticReportShowsNonConfirmedProductVerdictCounts(t *testing.T) {
 			prepared.Confirmed, prepared.ProductUnverified, prepared.ProductSuspected, prepared.ProductUndecidable)
 	}
 	const summary = "독립 확정 0건 · 의심 1건 · 판정 불가 2건(확정에 세지 않음)"
-	for _, shared := range []bool{false, true} {
-		in.Shared = shared
-		html, err := report.DiagnosticHTML(in)
-		if err != nil || !strings.Contains(string(html), summary) {
-			t.Fatalf("HTML에 제품 판정 요약 없음 (공유=%t): %v", shared, err)
-		}
-		doc, err := report.DiagnosticDOCX(in)
-		if err != nil || !strings.Contains(diagnosticWordText(t, wordParts(t, doc)["word/document.xml"]), summary) {
-			t.Fatalf("DOCX에 제품 판정 요약 없음 (공유=%t): %v", shared, err)
-		}
+	html, err := report.DiagnosticHTML(in)
+	if err != nil || !strings.Contains(string(html), summary) {
+		t.Fatalf("HTML에 제품 판정 요약 없음: %v", err)
+	}
+	doc, err := report.DiagnosticDOCX(in)
+	if err != nil || !strings.Contains(diagnosticWordText(t, wordParts(t, doc)["word/document.xml"]), summary) {
+		t.Fatalf("DOCX에 제품 판정 요약 없음: %v", err)
 	}
 }

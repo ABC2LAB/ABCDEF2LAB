@@ -6,6 +6,7 @@
 // [저장]은 아이디 · 비밀번호를 채운 줄만 등록 → 자격 등록을 차례로 부르고, 이미 등록된 계정은 등록을 건너뛴다.
 // ※ 자격 칸은 React 상태에 두지 않는 비제어 입력이다. 누르자마자 DOM 칸에서 한 번 읽고 바로 비운다(보내지 않는 경우도). 값은
 //   요청 본문에만 실리고 URL · 브라우저 저장소 · 로그 · 화면에 남지 않는다. 비밀번호 관리자에 안 들어가게 form 을 쓰지 않는다.
+// ※ 대상 로그인 방식(9칸) 상자는 9칸-2a에서 뺐다(아래 그리는 자리 주석).
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26): 시험 표시 · 해제 · 표시 진술은 없다. 시험 계정만 등록하라는 공지는 사용자 책임이고,
 //   서버는 자격이 저장된 등록 계정을 회차에 쓴다(#967).
 
@@ -26,7 +27,6 @@ import {
 } from "../../live/accounts";
 import s from "../../workbench.module.css";
 import { LoginMethodTag } from "./LoginMethodTag";
-import { TargetLoginForm } from "./TargetLoginForm";
 
 /**
  * 두 줄의 계정 이름: 선언의 소유 · 교차 → 이미 있는 등록 계정(등록 순서) → 기본 이름. 두 이름이 같아지지 않게 한다.
@@ -199,8 +199,8 @@ export function QuickTestAccount({
 
   return (
     <section className={s["acct-quick"]} aria-label="시험 계정">
-      {/* 로그인 창처럼 위에서부터: 대상 로그인 방식 → 시험 계정 A · B(사용자 11/24) */}
-      <TargetLoginForm targetId={targetId} onSaved={onAdded} />
+      {/* 대상 로그인 방식(9칸) 입력은 9칸-2a(#1027)에서 숨겼다 — 모델이 직접 로그인하고(11/26 결정) 계정 붙은 #950 후보는 9칸이
+          있어도 검증하지 않는다. 운영자 API(GET · PUT …/login)는 9칸-2b까지 남고, 상자 코드(TargetLoginForm)는 9칸-2b에서 걷는다 */}
       <h3 className={s["acct-quick-h"]}>시험 계정</h3>
       {slots.map((x) => {
         const a = find(x.label);

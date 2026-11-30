@@ -64,7 +64,7 @@ func TestSelectedVerificationKeepsCandidateWithoutAutomaticVerdictPostgres(t *te
 		record.Verification.ObservationsCount != 2 {
 		t.Fatalf("selected run did not retain pending candidate and observations: %+v", record.Verification)
 	}
-	for _, suffix := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx"} {
+	for _, suffix := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
 		response := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), "")
 		if response.Code != 200 {
 			t.Fatalf("report %s: status=%d", suffix, response.Code)
@@ -101,7 +101,7 @@ func TestSelectedVerificationKeepsCandidateWithoutAutomaticVerdictPostgres(t *te
 		page.Verifications[0].Latest.Verdict != nil {
 		t.Fatalf("selected request not stored as unassessed: status=%d", selected.Code)
 	}
-	for _, suffix := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx"} {
+	for _, suffix := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
 		response := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), "")
 		if response.Code != 200 {
 			t.Fatalf("selected request blocked completed report %s: status=%d body=%s", suffix, response.Code, response.Body.String())
@@ -213,7 +213,7 @@ func TestSelectedVerificationPublishesZeroCandidateReportPostgres(t *testing.T) 
 	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx"} {
+	for _, suffix := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
 		response := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), "")
 		if response.Code != 200 {
 			t.Fatalf("zero-candidate report %s: status=%d", suffix, response.Code)
@@ -410,7 +410,7 @@ func TestSelectedAnalysisPersistsWithoutChangingVerdictPostgres(t *testing.T) {
 		page.Verifications[0].Latest.Verdict != nil || modelCalls.Load() != 1 {
 		t.Fatalf("business answer changed verdict or caused model activity: %d", answered.Code)
 	}
-	for _, suffix := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx"} {
+	for _, suffix := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
 		response := reportRequest("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), "")
 		if response.Code != 200 {
 			t.Fatalf("analysis broke completed report %s: %d", suffix, response.Code)
@@ -419,11 +419,7 @@ func TestSelectedAnalysisPersistsWithoutChangingVerdictPostgres(t *testing.T) {
 		if strings.Contains(suffix, "docx") {
 			content = diagnosticWordText(t, wordParts(t, response.Body.Bytes())["word/document.xml"])
 		}
-		if strings.Contains(suffix, "shared") {
-			if strings.Contains(content, "Is this access intended?") || strings.Contains(content, "No, that access is not intended") {
-				t.Fatal("business fact leaked to shared report")
-			}
-		} else if !strings.Contains(content, "Is this access intended?") || !strings.Contains(content, "No, that access is not intended") {
+		if !strings.Contains(content, "Is this access intended?") || !strings.Contains(content, "No, that access is not intended") {
 			t.Fatalf("business fact missing from %s report", suffix)
 		}
 	}

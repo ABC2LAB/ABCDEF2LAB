@@ -2473,12 +2473,22 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Freeze versions and bindings without copying private request/response blobs.
-	if err = s.evidenceStore().StageFindingsExport(r.Context(), fs, "", false); err != nil {
+	// 증거 버전·바인딩을 굳히고, md-zip이면 요청·응답 본문을 개인 디렉터리에 복사해 묶음에 원문을 싣는다(DLP 폐기 ⑥-2a).
+	stage, err := os.MkdirTemp("", "artex-finding-export-")
+	if err != nil {
+		writeErr(w, 500, "report export unavailable")
+		return
+	}
+	defer os.RemoveAll(stage)
+	if err = s.evidenceStore().StageFindingsExport(r.Context(), fs, stage, format == "md-zip"); err != nil {
 		reportExportEvidenceError(w, err)
 		return
 	}
-	writeFindingsExport(w, r, fs, format, time.Now())
+	var assets map[int64]*db.Asset
+	if format == "json" {
+		assets = s.resolveFindingAssets(fs)
+	}
+	writeFindingsExport(w, r, fs, format, stage, assets, time.Now())
 }
 
 func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTaskID string, inherited, allowed bool) {
