@@ -35,14 +35,27 @@ vi.mock("../live/candidateVerification", async (original) => {
     },
   };
 });
-vi.mock("@/lib/diagnosis/diagnosis-url", async (original) => ({
-  ...(await original<typeof import("@/lib/diagnosis/diagnosis-url")>()),
-  readURLCatalog: vi.fn(),
-  createURLDraft: vi.fn(),
-  commandURLDiagnosis: vi.fn(),
-  readURLReceipt: vi.fn(),
-  readURLStatus: vi.fn(),
-}));
+vi.mock("@/lib/diagnosis/diagnosis-url", async (original) => {
+  const readURLStatus = vi.fn();
+  // 상태 한 번 읽기(#991 confirmation · server_time)는 가짜 readURLStatus 를 지나고, statusExtra(시험이 정함, 기본 없음)를
+  // 붙인다. 이 함수 자체는 vi.fn 이 아니어서 resetAllMocks 에도 그대로다
+  const statusExtra = vi.fn();
+  return {
+    ...(await original<typeof import("@/lib/diagnosis/diagnosis-url")>()),
+    readURLCatalog: vi.fn(),
+    createURLDraft: vi.fn(),
+    commandURLDiagnosis: vi.fn(),
+    readURLReceipt: vi.fn(),
+    readURLStatus,
+    statusExtra,
+    readURLStatusDetail: async (id: string, owner: string, signal?: AbortSignal) => ({
+      job: await readURLStatus(id, owner, signal),
+      confirmation: undefined,
+      serverTime: undefined,
+      ...statusExtra(),
+    }),
+  };
+});
 vi.mock("@/lib/diagnosis/diagnosis-runs", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/diagnosis-runs")>()),
   readURLRunPage: vi.fn(),
@@ -122,6 +135,8 @@ import { WorkflowCrawlLive } from "../views/live/workflowViews";
 import s from "../workbench.module.css";
 
 const u = vi.mocked(url);
+/** 상태 응답의 확정 단계 · 서버 시각(가짜 readURLStatusDetail 이 붙인다) */
+const statusExtra = (url as unknown as { statusExtra: ReturnType<typeof vi.fn> }).statusExtra;
 const a = vi.mocked(api);
 const c = vi.mocked(cands);
 /** 서버 모양 그대로의 후보 쪽 (진짜 파서를 지나게 해 계약 밖 모의값이 화면에 닿지 않게). */
@@ -2864,8 +2879,86 @@ describe("대시보드 · 인증 (URL 진단)", () => {
         `${dateTimeOf(startedAt)} · 경과 1분`,
       ),
     );
-    // 남은 시간은 계약상 만들지 않는다
+    // 서버 시간 상한(time_limit)이 없는 회차는 남은 시간을 만들지 않는다(#991)
     expect(within(detail).getByText("남은 시간").nextElementSibling).toHaveTextContent("연결 전");
+  });
+
+  it("남은 시간 · 확정 단계(#991): 상태 응답의 시간 상한 · server_time 으로 서버 시계 기준 남은 시간, confirmation 은 그대로", async () => {
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    // 서버 시계가 브라우저보다 3분 빠르다. 상한은 서버 기준 7분 30초 뒤, 모델 호출 마감은 3분 30초 뒤
+    const server = now + 3 * 60_000;
+    const time_limit = {
+      run_deadline_at: iso(server + 7.5 * 60_000),
+      model_close_at: iso(server + 3.5 * 60_000),
+      model_drain_ms: 90_000,
+      confirmation_reserve_ms: 120_000,
+      shutdown_margin_ms: 30_000,
+    };
+    saveHandle();
+    u.readURLStatus.mockResolvedValue({ ...running, time_limit });
+    statusExtra.mockReturnValue({
+      serverTime: iso(server),
+      confirmation: { record: "absent", status: null, reason: null },
+    });
+    mount("live");
+    const insp = await screen.findByRole("complementary", { name: "진행 요약" });
+    // 브라우저 시계로 셌다면 10분 30초가 남은 것처럼 보였을 것
+    await waitFor(() =>
+      expect(within(insp).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
+    );
+    expect(within(insp).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 아직 기록 전");
+    expect(within(insp).queryByText(/꺼짐/)).toBeNull();
+    // 같은 값이 대시보드 상세(요약 패널)에도
+    cleanup();
+    saveHandle();
+    mount("dashboard");
+    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
+    await act(async () => {
+      fireEvent.click(await within(region).findByRole("button", { name: /job-1/ }));
+    });
+    const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
+    await waitFor(() =>
+      expect(within(detail).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
+    );
+    expect(within(detail).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 아직 기록 전");
+  });
+
+  it("확정 단계: 상태 재조회가 실패하면 앞 조회의 확정 단계 줄 · 시계 차를 남기지 않는다(#1009 이동찬 P2)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(running);
+    statusExtra.mockReturnValue({
+      confirmation: { record: "recorded", status: "completed", reason: null },
+      serverTime: new Date().toISOString(),
+    });
+    mount("dashboard");
+    const region = await screen.findByRole("region", { name: "진행 중인 점검" });
+    await act(async () => {
+      fireEvent.click(await within(region).findByRole("button", { name: /job-1/ }));
+    });
+    const detail = screen.getByRole("complementary", { name: "선택한 항목 상세" });
+    await waitFor(() =>
+      expect(within(detail).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 마침"),
+    );
+    u.readURLStatus.mockRejectedValue(new Error("status read failed"));
+    await act(async () => {
+      await runUrlAction("refresh");
+    });
+    expect(useUrl.getState().job).toBeNull();
+    expect(useUrl.getState().confirmation).toBeUndefined();
+    expect(useUrl.getState().clockOffsetMs).toBeNull();
+    expect(screen.queryByText("확정 단계")).toBeNull();
+    expect(screen.queryByText("확정 단계 마침")).toBeNull();
+  });
+
+  it("남은 시간 · 확정 단계: 시간 상한 · confirmation 칸이 없는 회차는 진행 요약에 줄을 두지 않는다", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(running);
+    mount("live");
+    const insp = await screen.findByRole("complementary", { name: "진행 요약" });
+    await within(insp).findByText("점검 정보");
+    expect(within(insp).queryByText("남은 시간")).toBeNull();
+    expect(within(insp).queryByText("확정 단계")).toBeNull();
   });
 
   it("대시보드: 결과가 저장되기 전에는 발견을 부르지 않고 '없음'이라 하지 않는다 · 위치 줄 없음", async () => {
