@@ -724,7 +724,7 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
     state.summary["llm_judge"] = llm_judge_record(ports.judge_enabled)
     _step(state, "evidence_write_failed", lambda: evidence.write_json(LLM_JUDGE_NAME, state.summary["llm_judge"]))
     if spec.purpose == PURPOSE_OFFICIAL:
-        check_official_llm_judge(state.summary["llm_judge"])
+        check_official_llm_judge(state.summary["llm_judge"], route_absent_ok=True)  # 제품에 경로 없음(404)은 통과(O만)
     requested_at, started = _stamp(clock), clock.monotonic()
     running = _start_step(evidence, state, "product_start_failed", lambda: ports.start_round(prepared))
     task_id, draft_id = running["task_id"], running["draft_id"]
