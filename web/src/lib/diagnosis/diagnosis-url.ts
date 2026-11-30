@@ -1127,6 +1127,15 @@ export const urlReasonLabels: Record<string, string> = {
   unsupported_protocol: "이 대상의 프로토콜은 현재 진단 경로에서 지원하지 않아요.",
   approval_required: "설치자 승인이 필요해요.",
   approval_changed: "설치된 승인 내용이 바뀌었어요.",
+  // 회차 시작 때 E③ 리셋 게이트 · 대상 묶기가 거절한 사유(e3contract.CheckRunStart · attachRun, 계약
+  // e3-product-confirmation-interface.md §8). 회차는 모델 단계 전에 failed 로 끝나고 대상 요청은 없다
+  reset_confirmation_missing:
+    "지난 확정 단계가 대상에 쓴 기록이 있는데 리셋 확인이 없어 시작하지 않았어요. 새 점검 화면에서 대상 리셋을 확인해 주세요.",
+  previous_markers_present:
+    "지난 점검이 남긴 시험 객체가 대상에 남아 있어 시작하지 않았어요. 대상을 리셋한 뒤 다시 시작해 주세요.",
+  reset_state_unavailable: "대상 리셋 상태를 확인하지 못해 시작하지 않았어요.",
+  target_changed: "실행 준비 뒤 대상 승인 세대가 바뀌어 시작하지 않았어요.",
+  target_approval_changed: "대상 승인이 바뀌어 점검을 대상에 묶지 못해 시작하지 않았어요.",
   budget_exhausted: "승인된 실행·모델 예산이 소진됐어요.",
   unknown: "준비 또는 실행 결과를 확인하지 못했어요.",
   // 실행 실패 · 결과 불명 · 중지 사유(#979 B1, 계약 run-outcome-states §3.1, 사용자 11/29). 중지(cancelled)는 운영자 중지와
