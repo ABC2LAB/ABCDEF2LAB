@@ -1,8 +1,8 @@
 # DLP 구조화 데이터 투영
 
-상태: 공통 Go 코어와 `llmrec.Recorder`의 신규 DB 기록 경계에 적용한다. 정규화 요청·응답, raw 요청·응답, 오류 내용을 투영한 뒤 저장한다. 이 저장 정책은 provider 입력, Capture 자체, 일반 로그·감사·리포트, 직접 DB writer와 기존 행에는 적용하지 않는다. 연결시험·공유 리포트 출력 보호는 아래에 연결한 별도 계약을 따른다. 외부 모델 사용 허가나 완전한 DLP 적용을 의미하지 않는다.
+상태: 공통 Go 코어(`dlp` 패키지)다. `llmrec.Recorder`의 DB 기록 경계에는 더 적용하지 않는다(2026-11-30 DLP 폐기 ⑥-2c, 아래 [llmrec 저장 경계](#llmrec-저장-경계)). 연결시험·공유 리포트 출력 보호는 아래에 연결한 별도 계약을 따른다. 외부 모델 사용 허가나 완전한 DLP 적용을 의미하지 않는다.
 
-`llm_records` 본문 기록은 `settings.llm_record`로 켜는 **기본 off 옵트인**이다. 이 스위치와 별도로 생성되는 **transcripts**(원문 대화 파일, `<dir>/transcripts`)와 **intercept `tool_input`**(원본 도구 입력의 DB 저장·목록 API 응답)은 이 DLP 보호 범위 밖이다. 신규 Recorder 행이 보호된다는 사실로 대화 저장소나 도구 승인 입력 전체가 보호됐다고 해석하지 않는다.
+`llm_records` 본문 기록은 **기본 off 옵트인**이다. 엔진(원본) 모드는 `settings.llm_record`로, 제품은 설치 입력 `llm_records.enabled`로만 켠다(제품 Manager는 `settings.llm_record`를 읽지 않는다). 이 스위치와 별도로 생성되는 **transcripts**(원문 대화 파일, `<dir>/transcripts`)와 **intercept `tool_input`**(원본 도구 입력의 DB 저장·목록 API 응답)은 이 문서 범위 밖이다.
 
 ## 목적과 신뢰 경계
 
@@ -59,25 +59,24 @@ return err
 
 ## llmrec 저장 경계
 
-`Wrap`은 기존 시그니처를 유지하며 내부에서 불변 호스트 정책을 만든다. recording을 켜도 원문 기록으로 되돌릴 수 없다. provider 요청과 호출자에게 전달되는 응답·이벤트·오류는 그대로다. DLP는 그 결과를 DB에 복제하는 경계에 적용한다. Recorder의 Capture는 상태·바이트 수·존재 여부만 보관하며 provider wire body를 복사하지 않는다.
+2026-11-30 DLP 폐기 ⑥-2c(CLAUDE.md 절대규칙 2: 제품 기록은 대상 응답·시험 계정 자격·세션 값을 가리지 않는다)로 `llm_records`에 투영·가림을 걸지 않는다. 대신 아래 기록 규칙을 따른다(`llmrec/record.go`·`llmrec/budget.go`). provider 요청과 호출자에게 전달되는 응답·이벤트·오류는 그대로다.
 
-| DB 필드 | 신규 Recorder 저장값 |
+**본문은 제공자가 응답한 호출만.** Recorder는 제공자 위(transport 위)에서 감싸므로 보내기 전에 막힌 호출도 지나간다. 그래서 본문 칸은 제공자가 응답한 호출에만 채운다: 스트림은 제공자 응답 사건을 하나라도 받았을 때, 원자 호출(Complete)은 오류 없이 돌아왔을 때다. 프롬프트 직렬화도 그 갈래 안에서만 한다. 응답이 없던 호출(보내기 전 검사·연결 실패·429 등)은 메타데이터와 고정 사유 코드만 남는다. 보내기 전 검사가 막는 보호 값(우리 제어 비밀·E③ 표식)은 실제로 나간 호출에 없으므로 기록에도 없다.
+
+| DB 필드 | 저장값 |
 |---|---|
-| `request_body` | 유효한 JSON. system/messages/tools/stop/thinking/temperature는 `[REDACTED]`, max_tokens/tools_count는 범위 검사한 정수 |
-| `response_body` | 유효한 JSON. text/thinking은 `[REDACTED]`, usage는 범위 검사한 정수, stop_reason은 고정된 알려진 값 또는 `[REDACTED]` |
-| `raw_request` | metadata-only Capture에서 전송 시도가 있으면 `[REDACTED]`, 시도가 없으면 빈 값. 본문은 저장하지 않음 |
-| `raw_response` | HTTP 응답 attempt가 있으면 빈 응답이어도 `[REDACTED]`, attempt가 없으면 빈 값 |
-| `error` | 호출 오류·취소가 있으면 `[REDACTED]`, 없으면 빈 값 |
+| `request_body` | 봉투 `{"format":"llmrec_text_v1","bytes","sha256","omitted_bytes", "text" 또는 "head"·"tail"}`. 글은 정규화 요청의 JSON(설정 칸 → `system` → `messages` 순, 도구는 이름만). 요청·응답 모두 모델 추론 블록은 싣지 않는다(내부 추론 비저장, [엔진 언어 전환 6단계](../engine-language-migration.md#내부-추론-6단계)) — 응답은 추론 글 바이트 수만 `thinking_bytes`로. 128 KiB를 넘으면 앞 32 KiB·뒤 96 KiB만(UTF-8 글자 경계), `bytes`·`sha256`은 자르기 전 전체 값 |
+| `response_body` | 같은 봉투. 글은 `{"stop_reason","usage","thinking_bytes","content"}`(도구 호출 블록을 앞으로). 64 KiB를 넘으면 앞 64 KiB만 |
+| `raw_request`·`raw_response` | 비움. 제공자 wire 원문은 PR-2(OpenRouter wire 캡처, 기본 꺼짐·확인 회차만)에서 겹치는 부분을 해시+길이로 바꿔 싣는다 |
+| `error` | 고정 사유 코드만: `timeout`·`cancelled`·`model_error`·`http_unauthorized`·`http_rate_limited`·`http_server_error`·`http_client_error`·`no_response`. 오류 글은 싣지 않는다 |
 
-호스트가 소유하는 model/profile/session/task/worker 참조, 상태, 지연시간, 사용량 메타데이터는 유지한다. 여기에 대상 원문이나 자격증명을 넣으면 안 된다. stop_reason은 고정 switch로 먼저 분류하고 고정 enum으로 검증한다. 제공자가 준 문자열을 enum에 동적으로 등록하지 않는다.
+응답이 없던 호출은 `request_body`·`response_body`가 비고 `status`가 `error`, `error`가 사유 코드다. 직렬화에 실패하면 봉투에 `"dropped":"serialize_failed"`만 남긴다.
 
-정규화 본문은 원문을 직렬화하기 전에 최소화하고, raw 본문은 Capture lock 안에서 존재 여부만 읽는다. 원문 wire를 DB용 문자열로 복사하거나 Stream의 text/thinking을 누적하지 않는다. 잘못된 메시지 내 RawMessage, 대형 본문, 임의 SSE framing도 이 기록 경계를 우회하지 않는다. 연결시험·Recorder의 metadata-only Capture는 응답 상태와 UTF-8이 아닌 wire 바이트 수만 남기며 원문 getter는 빈 값이다. 하위 transport의 기존 raw Capture API는 별도 테스트·진단 경로에서만 사용한다.
+**회차당 상한.** 한 회차(`task_id`)가 본문 칸에 쓰는 총량은 256 MiB다. 프로세스 안의 Recorder가 같이 세고, 처음 보는 회차는 DB에 이미 쓴 양(`LLMRecordBytesForTask`)에서 시작한다(준비·실행이 다른 프로세스여도 총량을 지킴). 넘으면 그 호출은 글 없이 `"dropped":"run_record_limit"`와 원래 `bytes`·`sha256`만 남기고 행(토큰·상태)은 그대로 쓴다. 이미 쓴 양을 읽지 못하면 그 호출 본문을 남기지 않는다.
 
-request/response/raw/error wrapper 전체가 `dlp.Project`를 통과한 뒤에만 각 컬럼으로 분해해 동기 INSERT한다. 정책 누락·오류·투영 실패는 `llm_records` 행을 저장하지 않으며 원문 fallback은 없다. `llm_usage` 기록과 provider 결과 전달은 유지한다. 실패 로그는 원문 없는 고정 문구다. 취소된 호출의 최종 안전 기록을 남기기 위해 투영은 bounded in-memory 작업에서 독립 context를 사용한다.
+**제품 연결.** 설치 입력 `llm_records.enabled`가 참이면 launch 설정 `llm_records`가 실리고, 준비·실행 프로세스의 Manager가 그 프로세스에서만 기록을 켠다(`Manager.UseLLMRecords`, settings 표에 쓰지 않음). 로컬 모델 설치는 원래 감싸던 Recorder가 켜진 값을 읽는다. OpenRouter 설치는 지금 Recorder로 감싸지 않으므로(사용량·진단은 OpenRouter 정책이 남김), 켠 때만 `WrapRecordsOnly`로 감싼다. 이 감싸기는 사용량 행·진단 사건·Capture·역할 문맥을 건드리지 않는다. 꺼져 있으면 감싸지 않아 호출 경로가 이 기능 전과 같다(공식 측정·파일럿 조건). 선택 후보 검증 모델(`server/candidate_verification_model.go`)은 따로 만든 제공자라 이 기록에 들지 않는다(후속).
 
-기록용 정책 한도는 최소화된 메타데이터에 적용하는 내부 구조 상한이다: 입력·출력 각 32 KiB, 값 깊이 8, 객체당 16필드, 배열당 1원소, 정수는 PostgreSQL INTEGER 범위의 비음수다. 원문 크기와 관계없이 저장 대상은 이 최소 메타데이터뿐이다.
-
-과거 원문 행을 삭제·이관하지 않는다. 운영 전환 시 기존 `llm_records` 원문 행의 보존·삭제는 별도 승인된 보존 정책으로 처리해야 한다. archive/restore와 `db.InsertLLMRecord` 직접 호출은 별도 책임이며 이 PR이 DB 전체에 보편적인 DLP를 강제하는 것은 아니다.
+기록은 내부 담당자용 DB 표다. 제품 관리 경로는 설정·기록 API를 내주지 않는다(404). 과거 행(가림 값으로 저장된 행)은 그대로 둔다. archive/restore와 `db.InsertLLMRecord` 직접 호출은 별도 책임이다.
 
 ## 후속 연결
 
