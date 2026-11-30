@@ -13,8 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from official_session import Outcome, Schedule, replay  # noqa: E402
 from runner_early_end import (  # noqa: E402
-    CLASS_CONFIG, CLASS_ENDED_VALID, CLASS_PROVIDER_FAULT, CONFIG_END_REASON, PROVIDER_FAULT_END_REASON, approval_budget,
-    early_end_record, provider_error_kind, start_refusal_code,
+    CANCELLED_CONFIG_CODES, CANCELLED_VALID_CODES, CLASS_CANCELLED, CLASS_CONFIG, CLASS_ENDED_VALID, CLASS_PROVIDER_FAULT,
+    CONFIG_END_REASON, PRODUCT_CANCELLED_REASON, PROVIDER_FAULT_END_REASON, approval_budget, early_end_record, provider_error_kind,
+    start_refusal_code,
 )
 from runner_product import ProductAPIError  # noqa: E402
 from runner_product_llm import ProductLLMError, ledger_totals  # noqa: E402
@@ -81,11 +82,47 @@ class TestEarlyEndRecord(unittest.TestCase):
         self.assertEqual((record["class"], record["reason"], record["evidence"]["kind"]), (CLASS_ENDED_VALID, None, "end_state_not_fault"))
 
     def test_other_end_states_stay_valid(self):
-        for status in ("cancelled", "done", "timeout"):
-            with self.subTest(status=status):
-                record = self.classify("ours", status, [row(1, 10, status=503)])
+        for side, status in (("ours", "done"), ("ours", "timeout"), ("baseline", "cancelled")):
+            with self.subTest(side=side, status=status):
+                record = self.classify(side, status, [row(1, 10, status=503)])
                 self.assertEqual((record["class"], record["reason"]), (CLASS_ENDED_VALID, None))
                 self.assertEqual(record["first_limit"], f"engine_ended:{status}")
+
+    def test_o_cancelled_is_classified_by_the_product_reason(self):
+        # 2026-11-27 사용자 결정: 설치·대상·계정 쪽 사유는 설정 오류, 실행 시간 한도는 유효, 그 밖(사유 없음·모르는 사유 포함)은 중지 무효
+        self.assertEqual(CANCELLED_CONFIG_CODES, {"authority_recheck_failed", "target_ended", "account_binding_changed"})
+        self.assertEqual(CANCELLED_VALID_CODES, {"run_time_limit_reached"})
+        cases = [("authority_recheck_failed", CLASS_CONFIG, CONFIG_END_REASON), ("target_ended", CLASS_CONFIG, CONFIG_END_REASON),
+                 ("account_binding_changed", CLASS_CONFIG, CONFIG_END_REASON),
+                 ("run_time_limit_reached", CLASS_ENDED_VALID, None),
+                 ("progress_save_failed", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON),
+                 ("stop_requested", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON),
+                 (None, CLASS_CANCELLED, PRODUCT_CANCELLED_REASON), ("", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON),
+                 ("new_unlisted_reason", CLASS_CANCELLED, PRODUCT_CANCELLED_REASON)]
+        for code, klass, reason in cases:
+            # 호출 기록이 없어도(합성 O)·읽지 못해도·성공 호출만 있어도 사유 코드로만 가른다
+            for rows, rows_error in ((None, None), ([row(1, 10)], None), ([row(1, 10)], "call_records_unreadable")):
+                with self.subTest(code=code, rows=rows, rows_error=rows_error):
+                    limit, terminal = ended("cancelled", reason_code=code)
+                    record = early_end_record("ours", limit, terminal, rows, rows_error=rows_error)
+                    self.assertEqual((record["class"], record["reason"]), (klass, reason))
+                    self.assertEqual((record["end_state"], record["reason_code"], record["first_limit"]),
+                                     ("cancelled", code, "engine_ended:cancelled"))
+                    self.assertEqual(record["evidence"], {"kind": "cancelled_reason", "code": code or None})
+
+    def test_o_cancelled_after_auth_status_is_a_model_config_end(self):
+        # 모델 401~404 근거가 먼저다(키를 고쳐야 하는 설정 오류가 중지 사유보다 앞선다)
+        record = self.classify("ours", "cancelled", [row(1, 10, status=401)], reason_code="stop_requested")
+        self.assertEqual((record["class"], record["reason"], record["evidence"]["kind"]),
+                         (CLASS_CONFIG, CONFIG_END_REASON, "model_auth_status"))
+
+    def test_o_cancelled_reason_needs_the_engine_end_first(self):
+        # 러너 상한이 먼저 걸린 회차(러너가 멈춰 제품이 나중에 cancelled가 된 경우 포함)는 분류하지 않는다
+        for value in ("runner_request_budget", "runner_time_budget"):
+            with self.subTest(value=value):
+                _, terminal = ended("cancelled", reason_code="stop_requested")
+                record = early_end_record("ours", {"value": value}, terminal, None)
+                self.assertEqual((record["class"], record["reason"], record["evidence"]), (None, None, None))
 
     def test_success_after_the_error_keeps_it_valid(self):
         # 오류 뒤 성공한 호출이 있으면(끝 뒤에 완료된 것까지) 제공자 장애로 끝났다고 하지 않는다
@@ -277,6 +314,36 @@ class TestORound(unittest.TestCase):
         self.assertEqual(result["reasons"], ["product_start_failed"])
         self.assertNotIn("early-end.json", evidence.files)
 
+    def test_cancelled_reasons_decide_the_round(self):
+        cases = [("stop_requested", "invalid", [PRODUCT_CANCELLED_REASON], CLASS_CANCELLED),
+                 ("progress_save_failed", "invalid", [PRODUCT_CANCELLED_REASON], CLASS_CANCELLED),
+                 (None, "invalid", [PRODUCT_CANCELLED_REASON], CLASS_CANCELLED),
+                 ("target_ended", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
+                 ("authority_recheck_failed", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
+                 ("account_binding_changed", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
+                 ("run_time_limit_reached", "complete", [], CLASS_ENDED_VALID)]
+        for code, status, reasons, klass in cases:
+            with self.subTest(code=code):
+                result, _, evidence = o_round("cancelled", [call(1, 0.2), call(2, 0.3)], reason_code=code)
+                self.assertEqual((result["status"], result.get("reasons", [])), (status, reasons), result)
+                record = evidence.files["early-end.json"]
+                self.assertEqual((record["class"], record["end_state"], record["reason_code"]), (klass, "cancelled", code))
+                self.assertEqual(record["first_limit"], "engine_ended:cancelled")
+                if status == "complete":
+                    self.assertEqual(result["early_end"], record)
+
+    def test_synthetic_cancelled_reasons_decide_the_round(self):
+        # 합성 O도 사유 코드 분류는 같다(호출 기록이 필요 없다)
+        for code, status, reasons, klass in (("stop_requested", "invalid", [PRODUCT_CANCELLED_REASON], CLASS_CANCELLED),
+                                             ("target_ended", "invalid", [CONFIG_END_REASON], CLASS_CONFIG),
+                                             ("run_time_limit_reached", "complete", [], CLASS_ENDED_VALID)):
+            def cancelled(ports, code=code):
+                ports.statuses = [{"id": "draft-1", "state": "running"}, {"id": "draft-1", "state": "cancelled", "reason_code": code}]
+            with self.subTest(code=code):
+                result, _, evidence = o_harness.run(cancelled, synthetic=True)
+                self.assertEqual((result["status"], result.get("reasons", [])), (status, reasons), result)
+                self.assertEqual(evidence.files["early-end.json"]["class"], klass)
+
     def test_synthetic_round_records_the_end_without_call_records(self):
         def failed(ports):
             ports.statuses = [{"id": "draft-1", "state": "running"}, {"id": "draft-1", "state": "failed", "reason_code": "planning_failed"}]
@@ -309,6 +376,19 @@ class TestONotExecuted(unittest.TestCase):
         record = evidence.files["early-end.json"]
         self.assertEqual((record["class"], record["reason"], record["end_state"], record["first_limit"]),
                          ("ended_not_executed", "product_not_executed", "failed", "engine_ended:failed"))
+
+    def test_cancelled_before_execution_keeps_the_same_class(self):
+        # 실행 전후 같은 분류: 설정 오류 사유는 config_end, 그 밖은 실행 기록이 없어 product_not_executed(무효)다
+        not_run = lambda p: setattr(p, "record", dict(self.NOT_RUN))  # noqa: E731
+        for code, reasons in (("account_binding_changed", [CONFIG_END_REASON, "product_not_executed"]),
+                              ("target_ended", [CONFIG_END_REASON, "product_not_executed"]),
+                              ("stop_requested", ["product_not_executed"]), (None, ["product_not_executed"]),
+                              ("run_time_limit_reached", ["product_not_executed"])):
+            with self.subTest(code=code):
+                result, _, evidence = o_round_with("cancelled", [call(1, 0.2)], not_run, reason_code=code)
+                self.assertEqual((result["status"], result["reasons"]), ("invalid", reasons))
+                record = evidence.files["early-end.json"]
+                self.assertEqual((record["reason_code"], record["evidence"]), (code, {"kind": "cancelled_reason", "code": code}))
 
     def test_synthetic_404_is_not_executed(self):
         def missing(ports):
@@ -430,6 +510,17 @@ class TestSession(unittest.TestCase):
         self.assertIsNone(schedule.stop_reason)
         schedule.record("baseline", Outcome("invalid", ["provider_fault_stall"], "b2"))
         self.assertEqual((schedule.stop_reason, schedule.failed, schedule.attempts["baseline"]), ("fault_stall_limit:baseline", True, 2))
+
+    def test_product_cancelled_is_an_attempt_and_reruns_the_cell(self):
+        schedule = Schedule(1)
+        schedule.record("baseline", Outcome("complete", run_id="b1"))
+        self.assertEqual(schedule.next_slot(), ("ours", 0))
+        early = {"class": CLASS_CANCELLED, "reason": PRODUCT_CANCELLED_REASON, "end_state": "cancelled", "reason_code": "stop_requested"}
+        schedule.record("ours", Outcome("invalid", [PRODUCT_CANCELLED_REASON], "o1", early_end=early))
+        # 시도로 세고 같은 칸을 다시 돌린다. 멈춤 상한에는 안 센다
+        self.assertEqual((schedule.attempts["ours"], schedule.stalls["ours"], schedule.stop_reason), (1, 0, None))
+        self.assertEqual(schedule.next_slot(), ("ours", 0))
+        self.assertEqual(schedule.summary()["early_end_runs"], [dict(early, run_id="o1", side="O", counted=True)])
 
     def test_session_runs_tables(self):
         def attempt(run_id, side, status, reason, early=None):

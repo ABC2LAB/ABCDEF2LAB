@@ -3,7 +3,7 @@
 import { ApiError } from "@/lib/diagnosis/api";
 import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { activeURLRun, endedURLRun, runApprovalLabels } from "@/lib/diagnosis/diagnosis-runs";
-import { urlPhaseLabels, urlReasonLabels } from "@/lib/diagnosis/diagnosis-url";
+import { urlPhaseLabels, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
 
 import { cx } from "../../lib/cx";
 import { fmtDur } from "../../live/map";
@@ -99,11 +99,7 @@ export function RunRow({ row, onPick }: { row: URLRunSummary; onPick?: () => voi
             {active ? <span>{urlPhaseLabels[row.phase]}</span> : null}
             {active || approvalIssue ? <span>{runApprovalLabels[row.approval_status]}</span> : null}
             {row.action_required && !endedExpired ? <span>확인 필요</span> : null}
-            {row.reason_code ? (
-              <span>
-                {Object.hasOwn(urlReasonLabels, row.reason_code) ? urlReasonLabels[row.reason_code] : "서버 사유 있음"}
-              </span>
-            ) : null}
+            {row.reason_code ? <span>{urlReasonLabel(row.reason_code) ?? "서버 사유 있음"}</span> : null}
           </span>
         ) : null}
       </span>
