@@ -470,7 +470,7 @@ func TestProductReportGraphsOwnedPostgres(t *testing.T) {
 		return id
 	}
 	serviceID = insert("service", target.URL+"/private-token?token=private-token", "", "", m.b.TaskID)
-	endpointID = insert("endpoint", target.URL+"/private-token?token=private-token", "", "", m.b.TaskID)
+	endpointID = insert("endpoint", target.URL+"/users/123?token=private-token", "", "", m.b.TaskID)
 	if _, err := pg.Exec(`INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2),($1,$3)`, m.b.IntentID, serviceID, endpointID); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestProductReportGraphsOwnedPostgres(t *testing.T) {
 				t.Fatal("실제 그래프 조회 실패", code, string(raw))
 			}
 			for _, n := range g.Nodes {
-				if (n.AssetID == endpointID && (n.DisplayPath != "/{id}" || n.PathDetailState != PathDetailPatternOnly)) ||
+				if (n.AssetID == endpointID && (n.DisplayPath != "/users/123" || n.PathDetailState != PathDetailExact)) ||
 					(n.AssetID != endpointID && (n.DisplayPath != "" || n.PathDetailState != "")) || n.URL != target.URL || n.Label != target.URL {
 					t.Fatal("엔드포인트의 표시 경로 또는 기존 origin 계약 불일치")
 				}

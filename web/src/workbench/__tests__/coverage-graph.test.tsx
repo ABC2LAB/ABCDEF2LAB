@@ -112,95 +112,82 @@ describe("parseCoverageGraph — 응답은 데이터(절대 규칙 4)", () => {
   });
 });
 
-// #904 서버 합성 응답(docs/contracts/fixtures/coverage-graph-display-path.json · coverage-graph-legacy.json)의 엔드포인트 부분 사본.
-// #904 머지 뒤에는 그 파일을 바로 읽어도 된다.
+// 서버 합성 응답(docs/contracts/fixtures/coverage-graph-display-path.json · coverage-graph-legacy.json)의 엔드포인트 부분 사본.
+const ep = (id: number, extra: Partial<CoverageGraph["nodes"][number]>) =>
+  node(`a:${id}`, "endpoint", {
+    label: "https://api.example.test",
+    asset_id: id,
+    url: "https://api.example.test",
+    ...extra,
+  });
+const SERVICE = node("a:14", "service", {
+  label: "https://api.example.test",
+  asset_id: 14,
+  url: "https://api.example.test",
+  port: 443,
+  status_code: 200,
+});
 const DISPLAY_FIXTURE: CoverageGraph = {
   nodes: [
     node("c:1", "company", { label: "회사 #1", in_scope: false }),
-    node("a:14", "service", {
-      label: "https://api.example.test",
-      asset_id: 14,
-      url: "https://api.example.test",
-      port: 443,
-      status_code: 200,
-    }),
-    node("a:21", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 21,
-      url: "https://api.example.test",
-      tested: true,
-      display_path: "/{id}/{id}",
-      path_detail_state: "pattern_only",
-    }),
-    node("a:22", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 22,
-      url: "https://api.example.test",
-      tested: true,
-      display_path: "/{id}/{id}/{id}",
-      path_detail_state: "pattern_only",
-    }),
-    node("a:23", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 23,
-      url: "https://api.example.test",
-      display_path: "/{id}/{id}/{id}",
-      path_detail_state: "pattern_only",
-    }),
-    node("a:24", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 24,
-      url: "https://api.example.test",
-      display_path: "/",
-      path_detail_state: "exact",
-    }),
-    node("a:25", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 25,
-      url: "https://api.example.test",
-      path_detail_state: "unavailable",
-    }),
+    SERVICE,
+    ep(21, { tested: true, display_path: "/api/products", path_detail_state: "exact" }),
+    ep(22, { tested: true, display_path: "/api/users/123", path_detail_state: "exact" }),
+    ep(23, { display_path: "/api/users/456", path_detail_state: "exact" }),
+    ep(24, { display_path: "/", path_detail_state: "exact" }),
+    ep(25, { path_detail_state: "unavailable" }),
+    ep(26, { display_path: "/orders/789/items", path_detail_state: "exact" }),
+    ep(27, { display_path: "/files/a%2Fb/%E2%9C%93/", path_detail_state: "exact" }),
   ],
-  edges: [{ src: "a:14", dst: "c:1" }, ...[21, 22, 23, 24, 25].map((id) => ({ src: `a:${id}`, dst: "a:14" }))],
+  edges: [{ src: "a:14", dst: "c:1" }, ...[21, 22, 23, 24, 25, 26, 27].map((id) => ({ src: `a:${id}`, dst: "a:14" }))],
+};
+// 이전 서버(#904 · #945)의 가린 구조 응답 — 새 화면도 그대로 읽고 원문으로 보이지 않는다
+const MASKED_FIXTURE: CoverageGraph = {
+  nodes: [
+    SERVICE,
+    ep(22, { tested: true, display_path: "/{id}/{id}/{id}", path_detail_state: "pattern_only" }),
+    ep(23, { display_path: "/{id}/{id}/{id}", path_detail_state: "pattern_only" }),
+    ep(24, { display_path: "/", path_detail_state: "exact" }),
+  ],
+  edges: [22, 23, 24].map((id) => ({ src: `a:${id}`, dst: "a:14" })),
 };
 const LEGACY_FIXTURE: CoverageGraph = {
-  nodes: [
-    node("a:14", "service", {
-      label: "https://api.example.test",
-      asset_id: 14,
-      url: "https://api.example.test",
-      port: 443,
-      status_code: 200,
-    }),
-    node("a:22", "endpoint", {
-      label: "https://api.example.test",
-      asset_id: 22,
-      url: "https://api.example.test",
-      tested: true,
-    }),
-  ],
+  nodes: [SERVICE, ep(22, { tested: true })],
   edges: [{ src: "a:22", dst: "a:14" }],
 };
 
-describe("표시 경로(display_path, #904)", () => {
+describe("표시 경로(display_path) — 원문", () => {
   const labels = (raw: CoverageGraph) => {
     const g = parseCoverageGraph(raw);
     return Object.fromEntries(g.nodes.map((n) => [n.key, coverageNodeLabel(n)]));
   };
 
-  it("엔드포인트는 가린 경로 + 자산 번호 — 같은 모양도 key · 번호로 갈린다, 없으면 자산 번호만", () => {
+  it("엔드포인트 이름은 경로 원문 — 서로 다른 실제 경로가 구분된다, 없으면 자산 번호만", () => {
     const g = parseCoverageGraph(DISPLAY_FIXTURE);
     expect(g.dropped).toEqual({ nodes: 0, edges: 0 });
     expect(labels(DISPLAY_FIXTURE)).toMatchObject({
-      "a:21": "/{id}/{id} · #21",
-      "a:22": "/{id}/{id}/{id} · #22",
-      "a:23": "/{id}/{id}/{id} · #23",
-      "a:24": "/ · #24",
+      "a:21": "/api/products",
+      "a:22": "/api/users/123",
+      "a:23": "/api/users/456",
+      "a:24": "/",
       "a:25": "엔드포인트 #25",
+      "a:26": "/orders/789/items",
+      "a:27": "/files/a%2Fb/%E2%9C%93/",
     });
     const by = new Map(g.nodes.map((n) => [n.key, n]));
     expect(by.get("a:21")?.origin).toBe("https://api.example.test");
-    expect(by.get("a:22")?.displayPath).toBe(by.get("a:23")?.displayPath);
+    expect(by.get("a:22")?.displayPath).not.toBe(by.get("a:23")?.displayPath);
+  });
+
+  it("이전 서버의 가린 구조는 자산 번호로 가르고 원문(exact)으로 받지 않는다", () => {
+    const g = parseCoverageGraph(MASKED_FIXTURE);
+    expect(g.dropped).toEqual({ nodes: 0, edges: 0 });
+    expect(labels(MASKED_FIXTURE)).toMatchObject({
+      "a:22": "/{id}/{id}/{id} · #22",
+      "a:23": "/{id}/{id}/{id} · #23",
+      "a:24": "/",
+    });
+    expect(g.nodes.find((n) => n.key === "a:22")?.pathDetail).toBe("pattern_only");
   });
 
   it("이전 응답(칸 없음)도 그대로 읽는다", () => {
@@ -210,37 +197,77 @@ describe("표시 경로(display_path, #904)", () => {
   });
 
   it("계약 밖 모양 · 엔드포인트 아닌 노드의 칸 · 경로 붙은 origin 은 쓰지 않는다", () => {
-    const bad = ["/api/users", "", "/{id}//{id}", "{id}", "/{ID}", `${"/{id}".repeat(33)}`, "/{id}/?q=1"];
+    const bad = [
+      "",
+      "api/users",
+      "/{id}//{id}",
+      "{id}",
+      "/{ID}",
+      `${"/{id}".repeat(33)}`,
+      "/{id}/?q=1",
+      "/api/users?id=1",
+      "/api#frag",
+      "/bad%escape",
+      "/a b",
+      "/a\tb",
+      "/a\\b",
+      "/api/{id}/x",
+      "/한글",
+      `/${"x".repeat(2048)}`,
+      "/a\u0000",
+    ];
     const raw: CoverageGraph = {
       nodes: [
         ...bad.map((p, i) => node(`e:${i}`, "endpoint", { asset_id: 300 + i, display_path: p })),
         node("e:ok", "endpoint", { asset_id: 400, display_path: `${"/{id}".repeat(32)}/` }),
+        node("e:raw", "endpoint", { asset_id: 401, display_path: `/${"x".repeat(2047)}` }),
         node("s:1", "service", { asset_id: 500, display_path: "/{id}", url: "https://user:pw@api.example.test/x?y=1" }),
       ],
       edges: [],
     };
     const g = parseCoverageGraph(raw);
-    for (const n of g.nodes.filter((x) => x.key.startsWith("e:") && x.key !== "e:ok"))
+    for (const n of g.nodes.filter((x) => x.key.startsWith("e:") && x.key !== "e:ok" && x.key !== "e:raw"))
       expect(n.displayPath, n.key).toBeNull();
     expect(g.nodes.find((n) => n.key === "e:ok")?.displayPath).toBe(`${"/{id}".repeat(32)}/`);
+    expect(g.nodes.find((n) => n.key === "e:raw")?.displayPath).toBe(`/${"x".repeat(2047)}`);
     const svc = g.nodes.find((n) => n.key === "s:1");
     expect(svc?.displayPath).toBeNull();
     expect(svc?.origin).toBeNull();
   });
 
-  it("상세에 origin 과 표시 경로를 따로 보인다", async () => {
+  it("그래프 노드와 상세에 origin 과 경로 원문을 따로 보인다", async () => {
     serve(DISPLAY_FIXTURE);
     render(<CoverageGraphSection taskId="1" active />);
     const svg = await screen.findByTestId("coverage-graph");
-    fireEvent.keyDown(within(svg).getByRole("button", { name: /엔드포인트 \/\{id\}\/\{id\} · #21/ }), { key: "Enter" });
+    within(svg).getByRole("button", { name: /엔드포인트 \/api\/users\/456/ });
+    within(svg).getByRole("button", { name: /엔드포인트 \/orders\/789\/items/ });
+    fireEvent.keyDown(within(svg).getByRole("button", { name: /엔드포인트 \/api\/users\/123/ }), { key: "Enter" });
     const detail = screen.getByTestId("coverage-graph-detail");
     expect(detail).toHaveTextContent("origin https://api.example.test");
-    expect(detail).toHaveTextContent("표시 경로 /{id}/{id}");
+    expect(detail).toHaveTextContent("경로 /api/users/123 — 저장된 경로 원문입니다");
     expect(detail).toHaveTextContent("요청 · 진단 근거 아님");
+    expect(detail).not.toHaveTextContent("{id}");
+  });
+
+  it("경로의 HTML 모양 글은 글자로만 보인다", async () => {
+    serve({
+      nodes: [SERVICE, ep(31, { display_path: "/x/<img src=x onerror=alert(1)>", path_detail_state: "exact" })],
+      edges: [{ src: "a:31", dst: "a:14" }],
+    });
+    // 공백이 든 값은 원문 모양이 아니라 버린다 — 인코딩된 모양만 글자로 보인다
+    const g = parseCoverageGraph({
+      nodes: [ep(32, { display_path: "/x/%3Cimg%3E", path_detail_state: "exact" })],
+      edges: [],
+    });
+    expect(g.nodes[0].displayPath).toBe("/x/%3Cimg%3E");
+    render(<CoverageGraphSection taskId="1" active />);
+    const svg = await screen.findByTestId("coverage-graph");
+    expect(svg.querySelector("img")).toBeNull();
+    expect(within(svg).getByRole("button", { name: /엔드포인트 #31/ })).toBeTruthy();
   });
 });
 
-describe("표시 경로 상세 수준(path_detail_state, #945)", () => {
+describe("표시 경로 상세 수준(path_detail_state)", () => {
   const nodes = (raw: CoverageGraph) => new Map(parseCoverageGraph(raw).nodes.map((n) => [n.key, n]));
   const line = (by: Map<string, CgNode>, key: string) => {
     const n = by.get(key);
@@ -248,15 +275,18 @@ describe("표시 경로 상세 수준(path_detail_state, #945)", () => {
     return coveragePathDetailLine(n);
   };
 
-  it("서버 합성 응답의 세 값을 읽고 상세 줄을 고른다", () => {
+  it("서버 합성 응답의 값을 읽고 상세 줄을 고른다", () => {
     const by = nodes(DISPLAY_FIXTURE);
-    expect(by.get("a:21")?.pathDetail).toBe("pattern_only");
+    expect(by.get("a:22")?.pathDetail).toBe("exact");
     expect(by.get("a:24")?.pathDetail).toBe("exact");
     expect(by.get("a:25")?.pathDetail).toBe("unavailable");
-    expect(line(by, "a:21")).toBe("표시 경로 /{id}/{id} — 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)");
-    expect(line(by, "a:24")).toBe("표시 경로 / — 루트 경로 그대로입니다(요청 · 진단 근거 아님)");
-    expect(line(by, "a:25")).toBe("상세 경로 표시 불가 — 이 자산은 표시할 경로를 만들 수 없습니다");
+    expect(line(by, "a:22")).toBe("경로 /api/users/123 — 저장된 경로 원문입니다(요청 · 진단 근거 아님)");
+    expect(line(by, "a:25")).toBe("상세 경로 표시 불가 — 이 자산은 표시할 경로가 없습니다");
     expect(line(by, "a:14")).toBeNull();
+    const old = nodes(MASKED_FIXTURE);
+    expect(line(old, "a:22")).toBe(
+      "표시 경로 /{id}/{id}/{id} — 이전 기록이라 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)",
+    );
   });
 
   it("이전 응답(칸 없음)은 상세 수준을 모름 — 표시 경로가 없으면 '표시 불가'로 단정하지 않는다", () => {
@@ -265,7 +295,7 @@ describe("표시 경로 상세 수준(path_detail_state, #945)", () => {
     expect(line(by, "a:22")).toBeNull();
     const old = nodes({ nodes: [node("e:1", "endpoint", { asset_id: 1, display_path: "/{id}" })], edges: [] });
     expect(old.get("e:1")?.pathDetail).toBeNull();
-    expect(line(old, "e:1")).toBe("표시 경로 /{id} — 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)");
+    expect(line(old, "e:1")).toBe("표시 경로 /{id} — 상세 수준을 확인할 수 없습니다(요청 · 진단 근거 아님)");
   });
 
   it("서버가 만들 수 없는 짝 · 모르는 값 · 엔드포인트 밖 칸은 상세 수준으로 쓰지 않는다", () => {
@@ -278,14 +308,18 @@ describe("표시 경로 상세 수준(path_detail_state, #945)", () => {
         node("e:5", "endpoint", { asset_id: 5, path_detail_state: "exact" }),
         node("e:6", "endpoint", { asset_id: 6, display_path: "/{id}", path_detail_state: "PATTERN_ONLY" }),
         node("e:7", "endpoint", { asset_id: 7, display_path: "/api/users", path_detail_state: "pattern_only" }),
-        node("s:1", "service", { asset_id: 8, path_detail_state: "unavailable" }),
+        node("e:8", "endpoint", { asset_id: 8, display_path: "/api/users", path_detail_state: "unavailable" }),
+        node("s:1", "service", { asset_id: 9, path_detail_state: "unavailable" }),
       ],
       edges: [],
     });
-    for (const k of ["e:1", "e:2", "e:3", "e:4", "e:5", "e:6", "e:7", "s:1"])
+    for (const k of ["e:1", "e:2", "e:3", "e:4", "e:5", "e:6", "e:7", "e:8", "s:1"])
       expect(by.get(k)?.pathDetail, k).toBeNull();
-    // 어긋난 짝이어도 검증을 넘은 표시 경로는 예전 문구로 보이고, 표시 경로가 없으면 줄을 두지 않는다
-    expect(line(by, "e:3")).toBe("표시 경로 /{id} — 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)");
+    // 명시된 상태와 경로가 어긋나면 화면에서도 그 경로를 쓰지 않는다.
+    expect(line(by, "e:1")).toBeNull();
+    expect(coverageNodeLabel(by.get("e:1") as CgNode)).toBe("엔드포인트 #1");
+    expect(by.get("e:7")?.displayPath).toBeNull();
+    expect(by.get("e:8")?.displayPath).toBeNull();
     expect(line(by, "e:4")).toBeNull();
     expect(line(by, "s:1")).toBeNull();
   });
