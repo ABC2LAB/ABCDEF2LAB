@@ -241,7 +241,7 @@ func TestPassiveV2ProductPostSaveAndRunningReportPostgres(t *testing.T) {
 				if !strings.Contains(wordText, tc.verdictText) || !strings.Contains(wordText, tc.reason) {
 					t.Fatalf("docx missing verdict or reason: %s", tc.name)
 				}
-				if shared := request("GET", path+"", ""); shared.Code != 400 {
+				if shared := request("GET", path+"&audience=shared", ""); shared.Code != 400 {
 					t.Fatalf("shared report %d", shared.Code)
 				}
 				if tc.name == "confirmed" {

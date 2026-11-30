@@ -288,8 +288,8 @@ func checkFirstDiagnosisStoredReportFlow(t *testing.T, runtime *FirstDiagnosisHT
 		method, path, body string
 		code               int
 	}{
-		{"POST", base, string(raw), 403},
-		{"GET", fmt.Sprintf("/api/report/diagnostic/remediation/prompt?task=%s&entry=%s&record=%d&digest=%s", task.ID, entry, record.ID, record.Bundle.InputDigest), "", 403},
+		{"POST", base + "&audience=shared", string(raw), 400},
+		{"GET", fmt.Sprintf("/api/report/diagnostic/remediation/prompt?task=%s&audience=shared&entry=%s&record=%d&digest=%s", task.ID, entry, record.ID, record.Bundle.InputDigest), "", 400},
 		{"GET", "/api/report/diagnostic?task=999999999", "", 403},
 		{"GET", "/api/report/diagnostic?task=999999999" + reviewQuery, "", 403},
 		{"POST", "/api/report/diagnostic/remediation?task=999999999&audience=internal", string(raw), 403},

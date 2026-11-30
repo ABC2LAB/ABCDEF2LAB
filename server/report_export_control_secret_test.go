@@ -44,31 +44,41 @@ func TestReportExportCarriesNoControlSecrets(t *testing.T) {
 	}))
 	t.Cleanup(target.Close)
 
-	// 전역 상위 프록시(자격 필요): 받은 Proxy-Authorization을 남기고 대상으로 넘긴다.
+	// 전역 상위 프록시(자격 필요). 기록 프록시(go-mitmproxy)는 평문 HTTP도 상위 프록시에 CONNECT 터널을 열어 보낸다
+	// (helper.GetProxyConn이 URL의 user:pass로 Proxy-Authorization을 그 CONNECT에 싣는다). 받은 자격을 남기고 대상까지 잇는다.
 	var mu sync.Mutex
 	var upstreamAuth []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		upstreamAuth = append(upstreamAuth, r.Header.Get("Proxy-Authorization"))
 		mu.Unlock()
-		out, err := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), r.Body)
-		if err != nil {
-			http.Error(w, "bad upstream request", http.StatusBadGateway)
+		if r.Method != http.MethodConnect {
+			http.Error(w, "upstream fixture expects CONNECT", http.StatusMethodNotAllowed)
 			return
 		}
-		out.Header = r.Header.Clone()
-		out.Header.Del("Proxy-Authorization")
-		resp, err := (&http.Transport{Proxy: nil}).RoundTrip(out)
+		dst, err := net.DialTimeout("tcp", r.Host, 5*time.Second)
 		if err != nil {
-			http.Error(w, "upstream failed", http.StatusBadGateway)
+			http.Error(w, "upstream dial failed", http.StatusBadGateway)
 			return
 		}
-		defer resp.Body.Close()
-		for k, v := range resp.Header {
-			w.Header()[k] = v
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			_ = dst.Close()
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
 		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
+		src, buffered, err := hijacker.Hijack()
+		if err != nil {
+			_ = dst.Close()
+			return
+		}
+		_, _ = src.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+		go func() {
+			_, _ = io.Copy(dst, buffered)
+			_ = dst.Close()
+		}()
+		_, _ = io.Copy(src, dst)
+		_ = src.Close()
 	}))
 	t.Cleanup(upstream.Close)
 

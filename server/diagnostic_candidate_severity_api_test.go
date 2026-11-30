@@ -130,8 +130,9 @@ func TestCandidateSeverityStoredAPIHTMLDOCXOwnedPostgres(t *testing.T) {
 		if format == "docx" {
 			text = diagnosticWordText(t, wordParts(t, response.Body.Bytes())["word/document.xml"])
 		}
-		if strings.Contains(text, "예상 높음") || strings.Contains(text, "비공개 문서가 다른") {
-			t.Fatal("공유 보고서 평가 노출")
+		// 공개 범위를 비우면 내부 상세다(공유용 사본 없음, DLP 폐기 ⑥-2a): 예상 평가와 근거를 그대로 싣는다.
+		if !strings.Contains(text, "예상 높음") || strings.Contains(text, "[REDACTED]") {
+			t.Fatal("공개 범위를 비운 보고서가 내부 상세가 아님")
 		}
 	}
 	if guard.calls != 0 {
