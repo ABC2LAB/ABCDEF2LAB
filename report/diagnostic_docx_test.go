@@ -81,17 +81,6 @@ func TestDOCXUsesSameVerdictsStepsAndStoredPromptAsHTML(t *testing.T) {
 	if err != nil || prepared.Confirmed != 3 || prepared.Review != 1 {
 		t.Fatal("different confirmed aggregate")
 	}
-	in.Shared = true
-	shared, err := DiagnosticDOCX(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sharedFiles := readWord(t, shared)
-	for _, private := range []string{"Actual response", "/safe", "run-a", bundle.InputDigest, "[Execution procedure]"} {
-		if strings.Contains(string(sharedFiles["word/document.xml"]), private) {
-			t.Fatalf("shared detail leaked: %s", private)
-		}
-	}
 }
 
 func TestDeniedAttemptExportsDoNotClaimSentResponse(t *testing.T) {

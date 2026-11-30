@@ -109,9 +109,8 @@ func TestCandidateSeverityStoredAPIHTMLDOCXOwnedPostgres(t *testing.T) {
 			t.Fatal("불충분한 후보 평가", name)
 		}
 	}
-	shared := req("GET", base, "")
-	if shared.Code != 200 || strings.Contains(shared.Body.String(), "severity_source") || strings.Contains(shared.Body.String(), "severity_rationale") {
-		t.Fatal("공유 DTO 평가 노출")
+	if shared := req("GET", base+"&audience=shared", ""); shared.Code != 400 {
+		t.Fatal("공유용 조치 목록 요청이 거부되지 않음", shared.Code)
 	}
 	path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
 	html := req("GET", path+"&audience=internal", "")

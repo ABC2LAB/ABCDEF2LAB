@@ -147,7 +147,7 @@ func TestPassiveV2ProductPostSaveAndRunningReportPostgres(t *testing.T) {
 				calls = nil
 			}
 			path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
-			for _, query := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx"} {
+			for _, query := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
 				got := request("GET", path+query, "")
 				if got.Code != 409 {
 					t.Fatalf("running report %s: %d", query, got.Code)
@@ -241,8 +241,7 @@ func TestPassiveV2ProductPostSaveAndRunningReportPostgres(t *testing.T) {
 				if !strings.Contains(wordText, tc.verdictText) || !strings.Contains(wordText, tc.reason) {
 					t.Fatalf("docx missing verdict or reason: %s", tc.name)
 				}
-				shared := request("GET", path+"&audience=shared", "")
-				if shared.Code != 200 || strings.Contains(shared.Body.String(), "모델 주장") {
+				if shared := request("GET", path+"", ""); shared.Code != 400 {
 					t.Fatalf("shared report %d", shared.Code)
 				}
 				if tc.name == "confirmed" {
@@ -250,7 +249,7 @@ func TestPassiveV2ProductPostSaveAndRunningReportPostgres(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					for _, query := range []string{"&audience=internal", "&audience=shared&format=docx", "&audience=internal&format=review-json"} {
+					for _, query := range []string{"&audience=internal", "&format=docx", "&audience=internal&format=review-json"} {
 						broken := request("GET", path+query, "")
 						if broken.Code != 422 || broken.Header().Get("Content-Disposition") != "" || strings.Contains(broken.Body.String(), "HTML 문서 보안 헤더 누락") {
 							t.Fatalf("tampered save fence exported %s: %d", query, broken.Code)
@@ -306,7 +305,7 @@ func TestPassiveV2CompletedZeroFindingsReportPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
-	for _, query := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx", "&audience=shared&format=docx"} {
+	for _, query := range []string{"&audience=internal", "", "&audience=internal&format=docx", "&format=docx"} {
 		got := request("GET", path+query, "")
 		if got.Code != 200 {
 			t.Fatalf("zero findings report %s: %d", query, got.Code)
@@ -348,7 +347,7 @@ func TestPassiveV2CorruptRunCannotExportPostgres(t *testing.T) {
 			}
 			storePassiveCandidate(t, s, taskID, "html_nosniff_missing", "nosniff_missing", "")
 			path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
-			for _, query := range []string{"&audience=internal", "&audience=shared", "&audience=internal&format=docx", "&audience=shared&format=docx"} {
+			for _, query := range []string{"&audience=internal", "", "&audience=internal&format=docx", "&format=docx"} {
 				if got := request("GET", path+query, ""); got.Code != 409 {
 					t.Fatalf("running report %s: %d", query, got.Code)
 				}
@@ -376,7 +375,7 @@ func TestPassiveV2CorruptRunCannotExportPostgres(t *testing.T) {
 				t.Fatalf("corrupt v2 run should fail at run loader: %v", err)
 			}
 			tx.Rollback()
-			for _, query := range []string{"&audience=internal", "&audience=shared", "&audience=internal&download=1", "&audience=shared&download=1", "&audience=internal&format=docx", "&audience=shared&format=docx"} {
+			for _, query := range []string{"&audience=internal", "", "&audience=internal&download=1", "&download=1", "&audience=internal&format=docx", "&format=docx"} {
 				got := request("GET", path+query, "")
 				if got.Code != 503 || strings.Contains(got.Body.String(), "합성 관찰") || strings.Contains(got.Body.String(), "HTML 문서 보안 헤더 누락") || got.Header().Get("Content-Disposition") != "" {
 					t.Fatalf("corrupt run export %s: status=%d disposition=%q", query, got.Code, got.Header().Get("Content-Disposition"))
@@ -415,7 +414,7 @@ func TestPassiveV2CorruptPolicyCannotBecomeLegacyPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
-			for _, query := range []string{"&audience=internal", "&audience=shared&download=1", "&audience=internal&format=docx", "&audience=shared&format=docx", "&audience=internal&format=review-json"} {
+			for _, query := range []string{"&audience=internal", "&download=1", "&audience=internal&format=docx", "&format=docx", "&audience=internal&format=review-json"} {
 				got := request("GET", path+query, "")
 				if got.Code != 503 || got.Header().Get("Content-Disposition") != "" || strings.Contains(got.Body.String(), "합성 관찰") {
 					t.Fatalf("damaged policy fell back to legacy export %s: %d", query, got.Code)

@@ -132,19 +132,6 @@ func TestDiagnosticReportShowsStoredPhaseModelUsage(t *testing.T) {
 			t.Fatal("준비 기록의 저장 시각·결과가 표시되지 않음")
 		}
 	}
-	data.Shared = true
-	shared, err := report.PrepareDiagnostic(data)
-	if err != nil || len(shared.ModelAccounting) != 0 {
-		t.Fatal("shared report exposed internal model accounting", err)
-	}
-	html, err = report.DiagnosticHTML(data)
-	if err != nil || strings.Contains(string(html), "$0.019000") || strings.Contains(string(html), "$0.010000") || strings.Contains(string(html), "준비 작업 성공") || strings.Contains(string(html), "준비 작업 실패") {
-		t.Fatal("shared HTML exposed internal model accounting", err)
-	}
-	docx, err = report.DiagnosticDOCX(data)
-	if err != nil || strings.Contains(diagnosticWordText(t, wordParts(t, docx)["word/document.xml"]), "준비 작업 ") {
-		t.Fatal("공유 DOCX에 준비 기록이 표시됨", err)
-	}
 	zeroTask, err := pg.CreateTask("synthetic uncertain model cost", "fixture", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)

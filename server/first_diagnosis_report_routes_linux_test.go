@@ -272,13 +272,17 @@ func checkFirstDiagnosisStoredReportFlow(t *testing.T, runtime *FirstDiagnosisHT
 		reviewPage.TaskID != task.ID || reviewPage.Entries == nil || len(reviewPage.Entries) != 0 {
 		t.Fatal("저장 보고서 전용 경로에서 빈 검토 목록을 읽지 못함")
 	}
-	shared := list(false)
-	if shared.Record == nil || shared.Record.Bundle != nil || shared.SourceDigest != "" {
-		t.Fatal("shared details exposed")
+	// 공개 범위를 비우면 내부 상세다(공유용 사본 없음, DLP 폐기 ⑥-2a). shared는 고정 400이다.
+	plain := list(false)
+	if plain.Record == nil || plain.Record.Bundle == nil || plain.SourceDigest == "" {
+		t.Fatal("default list is not the internal detail")
 	}
 	exported := request("GET", "/api/report/diagnostic?task="+task.ID+"&download=1", "")
-	if exported.Code != 200 || strings.Contains(exported.Body.String(), record.Bundle.InputDigest) {
-		t.Fatal("shared export exposed")
+	if exported.Code != 200 || !strings.Contains(exported.Body.String(), record.Bundle.InputDigest) {
+		t.Fatal("default export lost the prompt")
+	}
+	if got := request("GET", "/api/report/diagnostic?task="+task.ID+"&audience=shared&download=1", ""); got.Code != 400 {
+		t.Fatal("shared export accepted", got.Code)
 	}
 	for _, tc := range []struct {
 		method, path, body string
