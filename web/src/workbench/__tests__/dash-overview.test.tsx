@@ -91,7 +91,10 @@ afterEach(() => {
 
 it("대시보드 보기: 처음엔 전체(통합 대시보드), 점검별로 바꾸면 점검 하나 대시보드 — 고른 보기는 이 브라우저에 기억한다", async () => {
   mount();
-  expect(await screen.findByRole("region", { name: "조치 현황" })).toBeInTheDocument();
+  const kpis = await screen.findByRole("region", { name: "조치 현황" });
+  // 칸 이름: 미조치 → 수정 미확인(수정됐다고 확인 안 된 것 전부, 사용자 11/30)
+  expect(within(kpis).getByText("수정 미확인")).toBeInTheDocument();
+  expect(within(kpis).queryByText("미조치")).toBeNull();
   expect(modeRadio("전체")).toBeChecked();
 
   fireEvent.click(modeRadio("점검별"));
@@ -804,7 +807,7 @@ it("이행점검 합치기: 다시 관찰됨은 근거 줄에, 수정 확인 · 
     ["P7", "open", "10"],
     ["P2", "fixed", "10"],
   ]);
-  // 조치 현황: P4 · P7 은 미조치에 든다(판정 없이 닫힌 것으로 세지 않음)
+  // 조치 현황: P4 · P7 은 수정 미확인에 든다(판정 없이 닫힌 것으로 세지 않음)
   expect(fixTallyOf(out, [], () => undefined)).toMatchObject({ total: 7, fixed: 1, open: 6 });
   // 읽는 중 · 못 읽음은 미점검으로 보이지 않는다(조치 없는 줄은 그대로 —)
   expect(withFollowup(lastRows, [pair], null, (r) => runs.get(r.id)).map((x) => x.fu)).toEqual(["loading", "none"]);
@@ -849,7 +852,7 @@ it("전체 취약점 표: 이행점검은 점검 · 미점검 두 가지만 보�
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
 });
 
-it("조치 현황: 조치 완료 = 수정 확인, 미조치 = 나머지, 전체 = 합 — 이행점검을 못 읽은 줄이 있으면 조치 완료 · 미조치를 확정하지 않는다", () => {
+it("조치 현황: 조치 완료 = 수정 확인, 수정 미확인 = 나머지, 전체 = 합 — 이행점검을 못 읽은 줄이 있으면 조치 완료 · 수정 미확인를 확정하지 않는다", () => {
   const rows = [
     row("3", "completed", "2026-11-30T01:00:00Z"),
     row("2", "completed", "2026-11-29T01:00:00Z"),

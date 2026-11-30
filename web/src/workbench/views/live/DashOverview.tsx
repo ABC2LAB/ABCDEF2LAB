@@ -344,12 +344,12 @@ function useOpenRun() {
     });
 }
 
-// ── 조치 현황 한 줄(사용자 11/30, OFFen 대시보드 참고): 전체 발견 · 조치 완료 · 미조치 + 지난 점검 대비 ──
+// ── 조치 현황 한 줄(사용자 11/30, OFFen 대시보드 참고): 전체 발견 · 조치 완료 · 수정 미확인 + 지난 점검 대비 ──
 /**
- * 수는 '전체 취약점' 표 줄 기준: 조치 완료 = 이행점검 수정 확인(담당자 판정), 미조치 = 나머지(마지막 점검에서 다시 보인 것 ·
+ * 수는 '전체 취약점' 표 줄 기준: 조치 완료 = 이행점검 수정 확인(담당자 판정), 수정 미확인 = 나머지(마지막 점검에서 다시 보인 것 ·
  * 미점검 · 확인 불가 — 닫혔다고 볼 근거가 없음), 전체 발견 = 둘의 합. 지난 점검 대비 = 대상마다 그 앞 점검(결과가 있는 바로 앞
- * 점검, 없으면 0)의 취약점 수와 견준 합 — 그 앞 점검엔 '조치 완료'가 없으므로 전체 발견 · 미조치만 견준다.
- * 이행점검을 읽는 중이거나 못 읽은 대상이 있으면 조치 완료 · 미조치는 확정하지 않는다(절대 규칙 5)
+ * 점검, 없으면 0)의 취약점 수와 견준 합 — 그 앞 점검엔 '조치 완료'가 없으므로 전체 발견 · 수정 미확인만 견준다.
+ * 이행점검을 읽는 중이거나 못 읽은 대상이 있으면 조치 완료 · 수정 미확인는 확정하지 않는다(절대 규칙 5)
  */
 export type FixTally = { total: number; fixed: number | null; open: number | null; prevTotal: number; unread: number };
 export function fixTallyOf(
@@ -1338,7 +1338,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
           </div>
           <RunListStatus />
 
-          {/* ② 조치 현황: 전체 발견 · 조치 완료 · 미조치(전체 취약점 표 기준) */}
+          {/* ② 조치 현황: 전체 발견 · 조치 완료 · 수정 미확인(전체 취약점 표 기준). '미조치'는 '안 고친 게 확실'로 읽혀 이름을 바꿨다(사용자 11/30) */}
           <section className={s["ov-kpis"]} aria-label="조치 현황">
             <KpiTile
               k="전체 발견"
@@ -1351,7 +1351,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               sub={fixTally.unread ? `이행점검 확인 중 · 못 읽음 ${fixTally.unread}건` : "이행점검 수정 확인"}
             />
             <KpiTile
-              k="미조치"
+              k="수정 미확인"
               n={loading ? null : fixTally.open}
               alert
               sub={loading || fixTally.open === null ? "—" : <Delta d={fixTally.open - fixTally.prevTotal} bad />}
