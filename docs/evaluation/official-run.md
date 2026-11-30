@@ -341,6 +341,7 @@ python3 -I -B scripts/eval/official_session.py --session-dir "$SESSION" --tree "
 | `llm_*`(제공자·샘플링·미검증) | 3절 4번 재조회. 미검증이면 `llm-summary.json`의 `unverified_last`를 먼저 본다(`http_404`·`no_provider` 통계 지연, `http_401`·`http_403` 키·권한, `network_error` 연결, `deadline` 조회 시한). 끊긴 호출로 증명된 미확인은 따로 센다(#735). 검증 설정을 바꿔 통과시키지 않는다 |
 | `model_usage_unknown`(O) | manifest 단가 상한이 재조회 단가보다 낮은지, 제공자 이름 글자 |
 | `e3_official_not_disabled`, `e3_status_not_collected`(O) | 제품 빌드에 E③ 감독자·Transport·Journal 연결이 있는지(0절). 연결 전 빌드로는 공식 O 회차를 돌릴 수 없다 |
+| `config_end` + `llm_judge_enabled`·`llm_judge_unconfirmed`·`e3_share_not_zero`·`e3_share_unconfirmed` | 공식 회차 설정 오류(2026-11-30 사용자): 가로채기 판정 모델(`llm_judge_enabled` 설정)이 켜져 있거나 읽지 못함(작업 시작 전에 멈춤), 그 회차 E② 정책의 확정 몫이 0이 아니거나 칸이 없음. **시도로 세지 않고 세션이 멈춘다**(`config_end:<쪽>`). `llm-judge.json`의 `enabled`·`error`, `product-files.json`의 `limits`를 보고 켠 곳(화면 설정·설치 입력·하네스)이나 제품 빌드를 고친 뒤 `--resume`으로 같은 칸부터 잇는다. 판정 모델 못 읽음이면 그 엔진·제품 빌드가 `GET /api/intercept/judge`를 내는지 본다 |
 | `observer_count_mismatch`, `record_build_failed`, `record_sign_failed` | 관측기 GET이 러너 것 외에 더 있었는지, 선언·설정 칸, 러너 서명 키 |
 | `provider_fault_stall` | 제공자 장애(429·위쪽 끊김) 뒤 다음 활동 사건(요청 시작·응답 완료)까지 T초 이상, 그 사이 엔진 끝 신호 없음(진행 중 요청·스트리밍 조각은 활동 아님, #756). 같은 칸 재실행. 세션 기록에 멈춤 순간 진행 중이던 모델 호출 수가 남는다(6절, 공정성 기록용). 한 쪽이 2회 이상이면 7절 집계가 측정 전체 실패(종료 코드 3)로 멈춘다(2절) |
 | `provider_fault_end` | 러너 상한 전에 O가 `failed`·`unknown`(B는 `failed`)으로 끝났고 끝 직전 마지막 모델 호출이 제공자 오류(끊김·429·5xx), 그 뒤 성공 호출 없음. `early-end.json`의 근거 호출을 본다. 같은 칸 재실행. `provider_fault_stall`과 합쳐 한 쪽이 2회 이상이면 측정 전체 실패(종료 코드 3) |

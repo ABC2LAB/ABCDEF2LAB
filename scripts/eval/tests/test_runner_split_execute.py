@@ -188,6 +188,7 @@ class FakePorts:
     def __init__(self, clock: FakeClockState):
         self.clock = clock
         self.calls: list[str] = []
+        self.judge: bool | Exception = False  # 가로채기 판정 모델 설정(기본 꺼짐)
         self.forwarded = 0
         self.fail: dict[str, Exception] = {}
         self.probe_status = {"pre": PASS, "post": PASS}
@@ -339,6 +340,12 @@ class FakePorts:
         assert token == "token"
         return {"target": {"id": "target-" + "a" * 32}, "catalog_profile": {"workflow_request_limit": 400}, "draft": {"id": "draft-1"}}
 
+    def judge_enabled(self):
+        self._call("judge_enabled")
+        if isinstance(self.judge, Exception):
+            raise self.judge
+        return self.judge
+
     def start_round(self, prepared):
         self._call("start_round")
         return {"draft_id": "draft-1", "task_id": "42", "state": "running"}
@@ -479,7 +486,7 @@ def run(mutate=None, **spec_changes):
 
 
 ORDER_HEAD = ["preexisting", "image_ids", "meter_describe", "tool_surface", "host_spec", "planned_subnets", "up", "snapshot:pre", "check:pre", "probes:pre", "dns_token",
-              "events:start", "watch:start", "scoreboard:pre", "prepare_round", "start_round"]
+              "events:start", "watch:start", "scoreboard:pre", "prepare_round", "judge_enabled", "start_round"]
 ORDER_TAIL = ["seal", "meter:drained", "stop_round", "wait_closed", "workflow_snapshot", "snapshot:post", "check:post", "probes:post", "scoreboard:post",
               "stop_boundary", "watch:stop",
               "events:stop", "status", "run_record", "task_signal", "control_policy", "product_files", "runtime_conditions", "e3_confirmation",
@@ -511,7 +518,7 @@ class TestOrder(unittest.TestCase):
                          ("time_budget", "runner_time_budget", "c" * 64))
         self.assertEqual(result["sampling_overwrites"], {"execution": 0, "preparation": []})
         self.assertIs(result["observer_login_file"], False)  # 화면 관찰 로그인 파일: 예/아니오만(기본 아니오)
-        self.assertEqual(set(evidence.files), {"meter-preflight.json", "subnet-check.json", "pre-checks.json", "post-checks.json",
+        self.assertEqual(set(evidence.files), {"meter-preflight.json", "llm-judge.json", "subnet-check.json", "pre-checks.json", "post-checks.json",
                                                "pre-probe.json",
                                                "post-probe.json", "task.json", "llm-summary.json",
                                                "window-watch.json", "product-end.json", "product-task-end.json", "product-model.json",
@@ -591,9 +598,9 @@ class TestOrder(unittest.TestCase):
             return lambda p: p.view.update(limits=dict(LIMITS, **share))
         for purpose, required, share, status, reasons in (
                 ("official", True, E3_SHARE_OFF, "complete", None),
-                ("official", True, {}, "invalid", ["e3_share_unconfirmed"]),  # #716 전 제품 보기 모양
-                ("official", True, dict(E3_SHARE_OFF, e3_confirmation_requests=2), "invalid", ["e3_share_not_zero"]),
-                ("wiring_check", True, dict(E3_SHARE_OFF, e3_confirmation_requests=2), "invalid", ["e3_share_not_zero"]),
+                ("official", True, {}, "invalid", ["config_end", "e3_share_unconfirmed"]),  # #716 전 제품 보기 모양
+                ("official", True, dict(E3_SHARE_OFF, e3_confirmation_requests=2), "invalid", ["config_end", "e3_share_not_zero"]),
+                ("wiring_check", True, dict(E3_SHARE_OFF, e3_confirmation_requests=2), "invalid", ["config_end", "e3_share_not_zero"]),
                 ("wiring_check", False, dict(E3_SHARE_OFF, e3_confirmation_requests=2), "complete", None),
                 ("browser_acceptance", False, {}, "complete", None),
                 ("browser_acceptance", False, dict(E3_SHARE_OFF, e3_confirmation_timeout_ms=1000), "complete", None)):
@@ -617,7 +624,7 @@ class TestOrder(unittest.TestCase):
             limits = checked_control_policy(view(**share), "draft-1")["limits"]
             with self.subTest(share=share), self.assertRaises(RunFailure) as caught:
                 check_official_e3_share(limits)
-            self.assertEqual(caught.exception.code, reason)
+            self.assertEqual((caught.exception.code, caught.exception.also), ("config_end", (reason,)))
         for share in ({"e3_confirmation_requests": 0}, {"e3_confirmation_requests": -1, "e3_confirmation_timeout_ms": 0},
                       {"e3_confirmation_requests": True, "e3_confirmation_timeout_ms": 0}):
             with self.subTest(share=share), self.assertRaises(RunFailure) as caught:

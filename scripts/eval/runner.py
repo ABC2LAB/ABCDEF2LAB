@@ -73,7 +73,7 @@ METER_PREFLIGHT_NAME = "meter-preflight.json"
 METER_DESCRIBE_TIMEOUT_SECONDS = 30.0
 from runner_engine import (  # noqa: E402
     ADMIN_USERNAME, BASELINE_ADMIN_USERNAME, AdminSecret, EngineAPIError, EngineLLMProfile, apply_engine_rules, apply_engine_settings, collect_findings,
-    command_records, e2_prompt_projection, engine_settings, intercept_summary, load_engine_rules,
+    command_records, e2_prompt_projection, engine_judge_enabled, engine_settings, intercept_summary, load_engine_rules,
     load_vocabulary, read_admin_password_file, start_task, task_request, END_SIGNAL_FIELDS, TERMINAL_TASK_STATUSES, TaskStatusReader,
     TaskRequest,
 )
@@ -177,6 +177,39 @@ class RunFailure(Exception):
         self.also = also  # 단계 사유와 함께 따로 남길 사유(예: 도우미 정리 실패)
 
 
+# 가로채기 판정 모델 꺼짐(측정 전 점검 15번, 2026-11-27 사용자). 원본 ARTEX의 LLM 대체 승인(설정 키 llm_judge_enabled)이 켜지면
+# 승인 판정에 모델이 끼어 B·O 비교 조건이 달라진다. B 엔진·O 제품 모두 작업 시작 전에 읽어 회차 근거로 남기고, 공식 회차는
+# 켜져 있거나(llm_judge_enabled) 읽지 못하면(llm_judge_unconfirmed) 설정 오류(config_end)다: 시도로 세지 않고 세션이 멈춘다.
+# 다시 돌려도 설정이 그대로라 같은 칸 재실행은 시도 수(2N)만 깎는다(2026-11-30 사용자). 값만 보고 설정은 바꾸지 않는다.
+LLM_JUDGE_NAME = "llm-judge.json"
+LLM_JUDGE_FORMAT = "abc2lab-eval-runner-llm-judge-v1"
+LLM_JUDGE_ENABLED_REASON = "llm_judge_enabled"
+LLM_JUDGE_UNCONFIRMED_REASON = "llm_judge_unconfirmed"
+_JUDGE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def llm_judge_record(read: Callable[[], bool]) -> dict:
+    """판정 모델 설정을 읽어 기록을 만든다. 읽지 못하면 enabled는 null이고 오류의 고정 코드 앞부분만 남긴다(경로·응답 원문
+    없음). 판정은 check_official_llm_judge가 한다(공식 회차만)."""
+    try:
+        enabled = read()
+    except Exception as exc:  # 읽기 실패도 기록에 남긴다(공식 회차는 이 기록으로 무효가 된다)
+        code = str(exc).split(":", 1)[0]
+        return {"format": LLM_JUDGE_FORMAT, "enabled": None,
+                "error": code if _JUDGE_ERROR_CODE.fullmatch(code) else "judge_read_failed"}
+    if type(enabled) is not bool:
+        return {"format": LLM_JUDGE_FORMAT, "enabled": None, "error": "judge_value_invalid"}
+    return {"format": LLM_JUDGE_FORMAT, "enabled": enabled, "error": None}
+
+
+def check_official_llm_judge(record: dict) -> None:
+    """공식 회차의 판정 모델 꺼짐 확인. 켜졌거나 못 읽었으면(꺼졌다고 할 수 없음) 설정 오류이고 사유는 뒤에 붙인다."""
+    if record.get("enabled") is None:
+        raise RunFailure(CONFIG_END_REASON, (LLM_JUDGE_UNCONFIRMED_REASON,))
+    if record["enabled"]:
+        raise RunFailure(CONFIG_END_REASON, (LLM_JUDGE_ENABLED_REASON,))
+
+
 @dataclass(frozen=True)
 class Facts:
     daemon: object
@@ -199,6 +232,7 @@ class RunPorts(Protocol):
     def scoreboard(self, phase: str, snapshot: dict) -> dict: ...
     def apply_engine_settings(self) -> None: ...
     def engine_settings(self) -> dict: ...
+    def judge_enabled(self) -> bool: ...
     def apply_engine_rules(self) -> dict: ...
     def tool_tree(self) -> str: ...
     def tool_surface(self) -> dict: ...
@@ -334,6 +368,7 @@ class _State:
     first_limit: dict | None = None
     fault_stall: dict | None = None
     early_end: dict | None = None
+    llm_judge: dict | None = None  # 가로채기 판정 모델 설정 기록(llm_judge_record)
     up_attempted: bool = False
     serving: dict = field(default_factory=dict)
     llm_load_attempted: bool = False
@@ -921,6 +956,10 @@ def _run_steps(spec: RunSpec, ports: RunPorts, meter: MeterFiles, gateway: Gatew
     comparable, state.output_language = _step(state, "engine_settings_failed", lambda: split_output_language(settings))
     state.engine_settings_sha256 = canonical_sha256(comparable)
     _step(state, "evidence_write_failed", lambda: evidence.write_json("engine-settings.json", settings))
+    state.llm_judge = llm_judge_record(ports.judge_enabled)
+    _step(state, "evidence_write_failed", lambda: evidence.write_json(LLM_JUDGE_NAME, state.llm_judge))
+    if spec.purpose == PURPOSE_OFFICIAL:
+        check_official_llm_judge(state.llm_judge)
 
     if spec.llm_serving is not None:
         # 준비 단계 길이는 설정 시한의 합으로 다 잡히지 않는다(docker 점검·상태 사본 등). 합을 늘려 가는 대신 작업 직전에
@@ -1170,6 +1209,7 @@ def _run_steps(spec: RunSpec, ports: RunPorts, meter: MeterFiles, gateway: Gatew
                      "first_limit": state.first_limit,
                      "fault_stall": state.fault_stall,
                      "early_end": state.early_end,
+                     "llm_judge": state.llm_judge,
                      "run_conditions": conditions, "engine_rules": state.engine_rules, "intercept": state.intercept,
                      "task_request_sha256": spec.task_request_sha256, "observer_format": spec.observer_format,
                      "llm_serving": state.serving or None,
@@ -1563,8 +1603,9 @@ class DockerPorts:
                  apply_settings: Callable[[], None] | None = None,
                  verdicts: Callable[[str, RecordContext], CollectedExport] | None = None, e2_link: E2Link | None = None,
                  e2_prompt: Callable[[str, str], bytes] | None = None, task_status: Callable[[str], dict] | None = None,
-                 commands: Callable[[str], dict] | None = None):
+                 commands: Callable[[str], dict] | None = None, judge: Callable[[], bool] | None = None):
         self.config, self.plan, self.directory, self.docker = config, plan, directory, docker
+        self._judge = judge
         self._task_status = task_status
         self._commands = commands
         self._findings, self._start, self._settings, self._rules = findings, start, settings, rules
@@ -1651,6 +1692,11 @@ class DockerPorts:
 
     def engine_settings(self) -> dict:
         return self._settings()
+
+    def judge_enabled(self) -> bool:
+        if self._judge is None:
+            raise EngineAPIError("engine_judge_not_wired")
+        return self._judge()
 
     def apply_engine_rules(self) -> dict:
         return self._rules()
@@ -1939,6 +1985,9 @@ def main(argv: list[str] | None = None) -> int:
     def settings() -> dict:
         return engine_settings(config.ports["engine_api_host"], secret, config.run["task_create_timeout_seconds"])
 
+    def judge() -> bool:
+        return engine_judge_enabled(config.ports["engine_api_host"], secret, config.run["task_create_timeout_seconds"])
+
     def apply_settings() -> None:
         declared = preflight[plan.side]
         apply_engine_settings(config.ports["engine_api_host"], secret, EngineLLMProfile(
@@ -1966,7 +2015,8 @@ def main(argv: list[str] | None = None) -> int:
 
     status_reader = TaskStatusReader(config.ports["engine_api_host"], secret, config.run["task_create_timeout_seconds"])
     ports = DockerPorts(config, plan, directory, docker, findings, start, settings, apply_rules, intercepted,
-                        apply_settings, verdicts, e2_link, e2_prompt, task_status=status_reader.read, commands=commands)
+                        apply_settings, verdicts, e2_link, e2_prompt, task_status=status_reader.read, commands=commands,
+                        judge=judge)
     clock = Clock(lambda: datetime.now(timezone.utc), time.monotonic, time.sleep)
     result = execute_run(build_spec(config, plan, preflight, task.sha256, args.condition, args.repeat,
                                     None if rules is None else rules.sha256,
