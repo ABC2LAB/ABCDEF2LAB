@@ -32,10 +32,14 @@ func requestsFixture(t *testing.T) string {
 			add(e)
 		}
 	})
-	// 시도별 화면용 경로 틀(가린 값)을 붙인다. 원문 경로는 상세에 나오지 않는다.
+	// 시도별 화면용 경로: v3 원문(보낸 요청·거부된 요청), v3 원문 미기록(너무 김·보호 값), 이전 v2 가린 틀이 섞인 회차다.
+	v3 := server.E2AttemptObservedDisplayVersion
 	rows := []server.E2AttemptPatternRow{
-		{AttemptID: strings.Repeat("a", 32), PathPattern: "/api/users/{id}", DisplayVersion: 2},
-		{AttemptID: strings.Repeat("b", 32), PathPattern: pathmask.LongPath, DisplayVersion: 2},
+		{AttemptID: strings.Repeat("a", 32), ObservedPath: "/api/users/123", DisplayVersion: v3},
+		{AttemptID: strings.Repeat("b", 32), PathWithheld: server.E2PathWithheldTooLong, DisplayVersion: v3},
+		{AttemptID: strings.Repeat("c", 32), ObservedPath: "/api/users/456", DisplayVersion: v3},
+		{AttemptID: strings.Repeat("1", 32), PathPattern: "/api/{id}/login", DisplayVersion: 2},
+		{AttemptID: strings.Repeat("3", 32), PathWithheld: server.E2PathWithheldProtected, DisplayVersion: v3},
 	}
 	var raw []byte
 	for _, row := range rows {
@@ -94,8 +98,27 @@ func TestE2RequestsPagesMatchFlowTargetRequests(t *testing.T) {
 	if kinds[e2RequestKindModel] != flow.Model || kinds[string(e2proxy.ProgramAuthPrep)]+kinds[string(e2proxy.ProgramRefreshSession)]+kinds[string(e2proxy.ProgramLoginContrast)] != flow.Login || kinds[string(e2proxy.ProgramAuthPrep)] != 1 {
 		t.Fatalf("줄 종류 %+v, e2-flow %+v", kinds, flow)
 	}
-	if rows[1].Path != "/api/users/{id}" || rows[1].PathDetailState != server.PathDetailPatternOnly || rows[1].Kind != e2RequestKindModel || rows[1].Status != 200 {
-		t.Fatalf("모델 줄 경로 틀·코드 %+v", rows[1])
+	if rows[1].Path != "/api/users/123" || rows[1].PathDetailState != server.PathDetailExact || rows[1].Kind != e2RequestKindModel || rows[1].Status != 200 {
+		t.Fatalf("모델 줄 경로 원문·코드 %+v", rows[1])
+	}
+	byAttempt := map[string]e2RequestRow{}
+	for _, row := range rows {
+		byAttempt[row.AttemptID] = row
+	}
+	// 이전 v2 기록은 가린 틀 그대로 pattern_only, 보호 값이 든 경로는 자리 표시와 unavailable이다.
+	if r := byAttempt[strings.Repeat("1", 32)]; r.Path != "/api/{id}/login" || r.PathDetailState != server.PathDetailPatternOnly {
+		t.Fatalf("이전 기록 줄 %+v", r)
+	}
+	if r := byAttempt[strings.Repeat("3", 32)]; r.Path != server.E2ProtectedPathPlaceholder || r.PathDetailState != server.PathDetailUnavailable {
+		t.Fatalf("보호 값 줄 %+v", r)
+	}
+	// 목록과 상세는 같은 시도에 같은 경로·상태를 보인다.
+	for _, row := range rows {
+		var detail e2RequestDetail
+		w := requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/"+row.CallRef+"/"+row.AttemptID)
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.PathPattern != row.Path || detail.PathDetailState != row.PathDetailState {
+			t.Fatalf("목록 %+v와 상세 %+v의 경로가 다름", row, detail)
+		}
 	}
 	for _, bad := range []string{"?limit=0", "?limit=201", "?cursor=x", "?after=1", "?cursor=1&cursor=2", "?limit=01"} {
 		if w := requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests"+bad); w.Code != http.StatusBadRequest {
@@ -120,7 +143,7 @@ func TestE2RequestDetailShowsJournalFieldsAndReasons(t *testing.T) {
 		t.Fatalf("상세 %d: %s", w.Code, w.Body.String())
 	}
 	notStored := e2RequestField{State: e2FieldNotStored}
-	if detail.Format != e2RequestViewFormat || detail.Kind != e2RequestKindModel || detail.Method != "POST" || detail.PathPattern != "/api/users/{id}" || detail.PathDetailState != server.PathDetailPatternOnly || detail.RuleRef != "target-path-a" ||
+	if detail.Format != e2RequestViewFormat || detail.Kind != e2RequestKindModel || detail.Method != "POST" || detail.PathPattern != "/api/users/123" || detail.PathDetailState != server.PathDetailExact || detail.RuleRef != "target-path-a" ||
 		detail.Decision != "allowed" || detail.Reason != string(e2proxy.Complete) || detail.StatusCode != 200 || !detail.RequestWritten || !detail.ResponseReceived || !detail.ResponseComplete ||
 		detail.RequestHeaders != notStored || detail.RequestBody != notStored || detail.ResponseHeaders != notStored || detail.ResponseBody != notStored {
 		t.Fatalf("상세 칸 %+v", detail)
@@ -131,6 +154,13 @@ func TestE2RequestDetailShowsJournalFieldsAndReasons(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.Kind != string(e2proxy.ProgramAuthPrep) || detail.RequestWritten || detail.Decision != "denied" ||
 		detail.PathPattern != "" || detail.PathDetailState != server.PathDetailUnavailable {
 		t.Fatalf("거부 시도 상세 %d %+v", w.Code, detail)
+	}
+	// 거부된 모델 요청도 관찰 경로가 있으면 원문을 보이되 보낸 요청으로 표시하지 않는다.
+	detail = e2RequestDetail{}
+	w = requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/call-model-c/"+strings.Repeat("c", 32))
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.PathPattern != "/api/users/456" || detail.PathDetailState != server.PathDetailExact ||
+		detail.RequestWritten || detail.ForwardAttempted || detail.Decision != "denied" {
+		t.Fatalf("거부 모델 시도 상세 %d %+v", w.Code, detail)
 	}
 	detail = e2RequestDetail{}
 	w = requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/call-model-b/"+strings.Repeat("b", 32))
