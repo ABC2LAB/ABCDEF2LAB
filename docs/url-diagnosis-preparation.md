@@ -235,7 +235,11 @@ API 응답 mock이나 사전 task/intent 준비를 성공 근거로 삼지 않�
 - 설치된 전용 Chrome CDP·Node·script/output 경로를 ARTEX_FIRST_DIAGNOSIS_BROWSER_*에 명시하고
   go test -p 1 ./server -run '^TestFirstDiagnosisURLBrowserIndependentProcessesOwnedPostgres$' -count=1 -v
 - 구체 fixture 설정과 프로세스 수명은 [native 시험](../server/first_diagnosis_url_process_linux_test.go),
-  UI PR의 server/first_diagnosis_url_browser_process_linux_test.go와 scripts/url-diagnosis-browser.cjs를 따른다.
+  server/first_diagnosis_url_browser_process_linux_test.go와 브라우저 대본(작업대 scripts/workbench-url-diagnosis-browser.cjs ·
+  제품 scripts/product-diagnosis-browser.cjs)을 따른다. 옛 팀 화면 대본 scripts/url-diagnosis-browser.cjs는 지금 화면에 없는
+  로그인 칸을 기다려 지웠다.
+  다만 두 대본도 화면 개편 뒤 단계 전체를 다시 맞추지 않아, 지금 화면에 없는 글(예: '서버가 확인한 승인 범위' · '진단 시작' ·
+  '확인된 비용')을 기다린다(2026-11-30 정적 대조, 실제 브라우저 수용은 돌리지 않음). 수용 시험 전에 현재 화면에 맞춰야 한다.
 
 ### 동시 Worker와 추가 안전 경계 회귀
 
