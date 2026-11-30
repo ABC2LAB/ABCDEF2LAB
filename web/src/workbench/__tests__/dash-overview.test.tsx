@@ -10,6 +10,7 @@ import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { catalog } from "@/lib/diagnosis/diagnosis-url-fixtures";
 import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 
+import { useFindingPick } from "../live/findingPick";
 import { resetUrl } from "../live/urlDiagnosis";
 import { resetUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext } from "../shell";
@@ -18,6 +19,7 @@ import {
   activeE2Text,
   activeInfoOf,
   cutOf,
+  Donut,
   E2_PARTS,
   type EndedRun,
   type EndedStat,
@@ -34,15 +36,21 @@ import {
   partialNoteOf,
   pendingTallyOf,
   pendingTileOf,
+  pickVuln,
   readActiveApprovals,
   scopeSubOf,
   scopeUnreadOf,
+  sevParts,
   sourceOf,
   ThinBar,
   TrendChart,
   type TrendCol,
   targetGroupsOf,
   usableStat,
+  type Vuln,
+  type VulnRow,
+  VulnTable,
+  vulnRowsOf,
 } from "../views/live/DashOverview";
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 
@@ -110,13 +118,12 @@ it("대시보드 보기: 처음엔 전체(통합 대시보드), 점검별로 바
   expect(localStorage.getItem("abc2lab-dash-mode")).toBe("all");
 });
 
-const stat = (n: Partial<Record<"confirmed" | "aiReview" | "suspected" | "undecided" | "allowed", number>> = {}) =>
+const stat = (n: Partial<EndedStat> = {}) =>
   ({
     confirmed: 0,
     aiReview: 0,
     suspected: 0,
     undecided: 0,
-    allowed: 0,
     sev: { crit: 0, hi: 0, mid: 0, lo: 0, info: 0, none: 0 },
     items: [],
     e2: "absent",
@@ -215,8 +222,9 @@ it("추이 차트: 대상 이름 줄 · 끝까지 못 간 점검 표식(진단 �
 
   // 정상으로 끝난 0건은 진짜 0 이다
   const zero = screen.getByRole("button", { name: /zero\.example — 확정 0 · 검토 필요 0/ });
-  // 막대 자리의 0 하나 + 말풍선의 판정 네 갈래 수
-  expect(within(zero).getAllByText("0")).toHaveLength(5);
+  // 막대 자리의 0 하나 + 말풍선의 판정 세 갈래 수(정책상 허용은 대시보드에 없다, 사용자 11/30)
+  expect(within(zero).getAllByText("0")).toHaveLength(4);
+  expect(zero).not.toHaveTextContent("정책상 허용");
 
   // 중지했어도 남은 결과는 그리고, 일부라는 것을 적는다
   const partial = screen.getByRole("button", { name: /part\.example — 중지 · 일부 결과 · 확정 0 · 검토 필요 2/ });
@@ -303,7 +311,7 @@ it("제품 판정 조회가 실패하면 확정 0건으로 합치지 않고 부�
   const absent = endedStatOf(rem, { state: "absent" }, { state: "ok", value: flowOf("verified", 3) });
   expect(absent.pv).toBe("absent");
   expect(needsRetry(run(absent))).toBe(false);
-  // 지금 판정 칸의 안내: 못 읽은 점검이 든 합계는 부분 결과다
+  // 발견된 취약점 칸의 안내: 못 읽은 점검이 든 합계는 부분 결과다
   const rows = [row("2", "completed", "2026-11-26T01:00:00Z"), row("1", "completed", "2026-11-25T01:00:00Z")];
   const runs = new Map([
     ["2", run(failed, "a.example")],
@@ -539,4 +547,226 @@ it("탐색 흐름을 못 읽은 진행 중 점검은 '범위 확인 대기'를 �
   });
   expect(notStarted.flowFailed).toBe(false);
   expect(scopeUnreadOf([{ info: notStarted }])).toBe(0);
+});
+
+// ── 전체 취약점 · 원형(사용자 11/30) ──
+const HEX = (c: string) => c.repeat(64);
+const entry = (id: string, outcome: string, status: string, at: string, more: Record<string, unknown> = {}) =>
+  ({
+    entry_id: id,
+    title: `제목 ${id}`,
+    outcome,
+    status,
+    verification: id.startsWith("candidate-") ? "manual_review_required" : "stored_verification",
+    evidence_digest: HEX("a"),
+    source_digest: HEX("b"),
+    evidence_version: 1,
+    observed_at: at,
+    ...more,
+  }) as never;
+const pvRow = (id: string, value: string) =>
+  ({
+    verdictId: id,
+    recordStatus: "verified",
+    oracleValue: value,
+    resourceType: "orders",
+    resourceRef: `/api/orders/${id}`,
+    observedAt: "2026-11-29T01:00:00Z",
+  }) as never;
+
+it("전체 취약점 줄: 정상 · 정책상 허용(취약점이 아님)만 빼고 판정 세 갈래를 다 넣는다 — 줄 수와 발견된 취약점 합계가 같다", () => {
+  const rem = {
+    task_id: 7,
+    entries: [
+      entry("finding-1", "confirmed", "completed", "2026-11-29T03:00:00Z", { severity: "high" }),
+      entry("candidate-1", "review", "completed", "2026-11-29T02:00:00Z"),
+      entry("candidate-2", "not_executed", "policy_not_executed", "2026-11-29T02:00:00Z"),
+      entry("verdict-1", "negative", "allowed", "2026-11-29T02:00:00Z"),
+      // 근거 지문이 깨진 줄은 결과 불명(판단 불가)
+      entry("candidate-3", "review", "completed", "2026-11-29T02:00:00Z", { source_digest: "x" }),
+    ],
+  } as never;
+  const pv = {
+    state: "ok" as const,
+    value: { items: [pvRow("p1", "confirmed"), pvRow("p2", "suspected"), pvRow("p3", "allowed")] },
+  };
+  const st = endedStatOf(rem, pv, { state: "absent" });
+  expect(st.items.map((it) => [it.key, it.verdict, it.entry])).toEqual([
+    ["finding-1", "c", "finding-1"],
+    ["candidate-1", "r", "candidate-1"],
+    ["candidate-2", "u", "candidate-2"],
+    ["candidate-3", "u", "candidate-3"],
+    ["p1", "c", null],
+    ["p2", "r", null],
+  ]);
+  expect(st.items.length).toBe(st.confirmed + st.aiReview + st.suspected + st.undecided);
+  expect(st.confirmed + st.aiReview + st.suspected + st.undecided).toBe(6);
+  expect(st.items[0]?.sev).toBe("hi");
+  // 확정 위험도 수(대상별 줄의 가장 높은 등급)는 확정만 센다
+  expect(st.sev.hi).toBe(1);
+  expect(st.sev.none).toBe(1);
+});
+
+const vuln = (key: string, verdict: Vuln["verdict"], sev: Vuln["sev"], at: string, more: Partial<Vuln> = {}): Vuln => ({
+  key,
+  title: `취약점 ${key}`,
+  sev,
+  verdict,
+  entry: key,
+  at,
+  where: { m: "GET", p: `/api/${key}`, more: 0 },
+  ...more,
+});
+
+it("전체 취약점 목록은 대상마다 마지막 점검 줄을 모아 판정 · 위험도 · 최근 순으로 둔다", () => {
+  const rows = [row("2", "completed", "2026-11-29T01:00:00Z"), row("1", "completed", "2026-11-28T01:00:00Z")];
+  const runs = new Map<string, EndedRun>([
+    [
+      "2",
+      run(
+        stat({
+          aiReview: 2,
+          items: [vuln("a", "r", "hi", "2026-11-29T01:00:00Z"), vuln("b", "r", "crit", "2026-11-28T01:00:00Z")],
+          task: "20",
+        }),
+        "a.example",
+      ),
+    ],
+    [
+      "1",
+      run(
+        stat({
+          confirmed: 1,
+          undecided: 1,
+          items: [vuln("c", "u", "none", "2026-11-28T01:00:00Z"), vuln("d", "c", "lo", "2026-11-28T00:00:00Z")],
+          task: "10",
+        }),
+        "b.example",
+      ),
+    ],
+  ]);
+  const out = vulnRowsOf(targetGroupsOf(rows, (r) => runs.get(r.id)).groups);
+  expect(out.map((x) => [x.it.key, x.host, x.task, x.row.id])).toEqual([
+    ["d", "b.example", "10", "1"],
+    ["b", "a.example", "20", "2"],
+    ["a", "a.example", "20", "2"],
+    ["c", "b.example", "10", "1"],
+  ]);
+  // 같은 판정 · 위험도면 최근 것이 위
+  const same = vulnRowsOf(
+    targetGroupsOf([rows[0] as URLRunSummary], () =>
+      run(
+        stat({
+          items: [vuln("old", "r", "hi", "2026-11-01T00:00:00Z"), vuln("new", "r", "hi", "2026-11-02T00:00:00Z")],
+        }),
+        "a.example",
+      ),
+    ).groups,
+  );
+  expect(same.map((x) => x.it.key)).toEqual(["new", "old"]);
+});
+
+it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 고르고, 제품 판정 줄 · task 모르는 줄은 고르지 않는다", () => {
+  const r = row("1", "completed", "2026-11-28T01:00:00Z");
+  useFindingPick.setState({ task: null, entry: null });
+  pickVuln({ it: vuln("finding-9", "c", "hi", "2026-11-28T01:00:00Z"), host: "a.example", row: r, task: "42" });
+  expect(useFindingPick.getState()).toEqual({ task: "42", entry: "finding-9" });
+  useFindingPick.setState({ task: null, entry: null });
+  pickVuln({
+    it: vuln("p1", "c", "none", "2026-11-28T01:00:00Z", { entry: null }),
+    host: "a.example",
+    row: r,
+    task: "42",
+  });
+  pickVuln({ it: vuln("finding-8", "c", "hi", "2026-11-28T01:00:00Z"), host: "a.example", row: r, task: null });
+  expect(useFindingPick.getState()).toEqual({ task: null, entry: null });
+});
+
+it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + 정보성 · 미평가는 있을 때만 — 합은 전체 수(판정 갈래와 상관없이 다 센다)", () => {
+  const items = [vuln("a", "c", "hi", "x"), vuln("b", "r", "none", "x"), vuln("c", "u", "none", "x")];
+  const parts = sevParts(items);
+  expect(parts.map((p) => [p.name, p.n])).toEqual([
+    ["심각", 0],
+    ["높음", 1],
+    ["중간", 0],
+    ["낮음", 0],
+    ["위험도 미평가", 2],
+  ]);
+  expect(parts.reduce((n, p) => n + p.n, 0)).toBe(items.length);
+});
+
+it("원형: 0 이 아닌 위험도 조각만 그리고(등급 색), 합이 0 이면 빈 고리 하나", () => {
+  const parts = sevParts([vuln("a", "c", "hi", "x"), vuln("b", "r", "hi", "x"), vuln("c", "u", "none", "x")]);
+  const { container } = render(<Donut parts={parts} center={3} sub="전체" label="위험도별 · 전체 3" />);
+  const img = screen.getByRole("img", { name: "위험도별 · 전체 3" });
+  const segs = [...img.querySelectorAll("g circle")] as SVGCircleElement[];
+  expect(segs.map((c) => c.querySelector("title")?.textContent)).toEqual(["높음 2", "위험도 미평가 1"]);
+  expect(segs.map((c) => c.style.stroke)).toEqual(["var(--ring-hi)", "var(--ring-gray-2)"]);
+  expect(container).toHaveTextContent("3전체");
+  cleanup();
+  render(<Donut parts={sevParts([])} center="—" sub="판정할 결과 없음" label="없음" />);
+  const empty = screen.getByRole("img", { name: "없음" });
+  expect(empty.querySelectorAll("g circle")).toHaveLength(0);
+  expect(empty.querySelectorAll("circle")).toHaveLength(1);
+});
+
+const vrow = (it: Vuln, host = "a.example"): VulnRow => ({
+  it,
+  host,
+  row: row("1", "completed", "2026-11-28T01:00:00Z"),
+  task: "1",
+});
+
+it("전체 취약점 표: 판정 칩 · 찾기 · 대상 고르기로 거르고, 10줄 뒤는 더 보기, 줄을 누르면 그 줄로 연다", () => {
+  const rows: VulnRow[] = [
+    vrow(vuln("c1", "c", "hi", "2026-11-28T01:00:00Z", { title: "주문 조회" })),
+    ...Array.from({ length: 11 }, (_, i) => vrow(vuln(`r${i}`, "r", "none", "2026-11-28T01:00:00Z"), "b.example")),
+    vrow(vuln("u1", "u", "none", "2026-11-28T01:00:00Z")),
+  ];
+  const onOpen = vi.fn();
+  render(<VulnTable rows={rows} onOpen={onOpen} />);
+  const chips = screen.getByRole("group", { name: "판정으로 거르기" });
+  expect(
+    within(chips)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["전체13", "확정1", "검토 필요11", "판단 불가1"]);
+  const list = () => screen.queryAllByRole("listitem");
+  expect(list()).toHaveLength(10);
+  expect(list()[0]).toHaveTextContent(/^높음취약점 c1|^높음주문 조회GET \/api\/c1a\.example확정/);
+  fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  expect(list()).toHaveLength(13);
+  expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+
+  fireEvent.click(within(chips).getByRole("button", { name: /^판단 불가/ }));
+  expect(list().map((li) => li.textContent)).toEqual([expect.stringContaining("취약점 u1")]);
+  fireEvent.click(within(chips).getByRole("button", { name: /^판단 불가/ }));
+  expect(list()).toHaveLength(10);
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+    target: { value: "/api/c1" },
+  });
+  expect(list()).toHaveLength(1);
+  fireEvent.click(within(list()[0] as HTMLElement).getByRole("button"));
+  expect(onOpen).toHaveBeenCalledWith(rows[0]);
+  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), { target: { value: "" } });
+
+  fireEvent.change(screen.getByRole("combobox", { name: "대상" }), { target: { value: "a.example" } });
+  expect(
+    within(chips)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["전체2", "확정1", "검토 필요0", "판단 불가1"]);
+  expect(list()).toHaveLength(2);
+});
+
+it("전체 취약점 표: 대상이 하나면 대상 고르기가 없고, 판정 칩에 정책상 허용이 없다", () => {
+  render(<VulnTable rows={[vrow(vuln("c1", "c", "hi", "2026-11-28T01:00:00Z"))]} onOpen={noop} />);
+  expect(screen.queryByRole("combobox", { name: "대상" })).toBeNull();
+  const chips = screen.getByRole("group", { name: "판정으로 거르기" });
+  expect(
+    within(chips)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["전체1", "확정1", "검토 필요0", "판단 불가0"]);
 });
