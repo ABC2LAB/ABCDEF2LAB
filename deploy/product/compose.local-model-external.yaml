@@ -1,0 +1,9 @@
+# 모델 서버를 제품과 다른 Compose 프로젝트로 운영할 때(README '로컬 추론 서버 연결' 배치 B) 모델 프로젝트에 더하는
+# 파일이다. 제품이 compose.local-model.yaml로 만든 전용망에 외부 망으로 붙는다. 제품을 먼저 올려 망이 있어야 한다.
+#   docker compose -p abc2lab-local-model -f deploy/product/compose.local-model-external.yaml \
+#     -f deploy/product/compose.local-model-ollama.example.yaml up -d
+# 제품 프로젝트 이름을 바꿨으면 LOCAL_MODEL_NETWORK를 '<제품 프로젝트>_local_model'로 준다.
+networks:
+  local_model:
+    external: true
+    name: ${LOCAL_MODEL_NETWORK:-abc2lab-product_local_model}

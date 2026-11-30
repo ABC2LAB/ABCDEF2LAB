@@ -32,7 +32,7 @@ Linux Docker Engine 26 이상과 Compose 2.35 이상이 필요하다. UID 1000�
 }
 ```
 
-`192.0.2.*`는 문서용 모델 주소다. 실제 승인된 고정 모델 endpoint를 지정한다. OpenRouter만 사용할 때는 `local_model` 대신 아래의 보호된 `openrouter_manifest`를 제공한다.
+`192.0.2.*`는 문서용 모델 주소다. 실제 승인된 고정 모델 endpoint를 지정한다. OpenRouter만 사용할 때는 `local_model` 대신 아래의 보호된 `openrouter_manifest`를 제공한다. 로컬 추론 서버를 Docker로 붙이는 배치와 서버 조건은 [로컬 추론 서버 연결](#로컬-추론-서버-연결)을 따른다.
 
 실행 상한은 선택 블록 `runtime_limits`로 바꿀 수 있다([결정안](../../docs/install-limits-decision.md), C32). 없으면 설치 기본값이다(결정안 §8 표: 회차 대상 요청 400, E② Bash 호출 1000, 동시 송신 16, 요청 60초, 호출 600초, Worker 턴 1000·시간 1200초, Planner 라운드 100, 실행 1800초). 모드별로 `product`·`workflow` 칸을 따로 주고, 안의 칸은 모두 선택이다: `request_timeout_ms`(E② 요청 시간, 제품 모드는 프록시 요청 시간도 같이·워크플로 모드는 프록시 요청 시간 그대로), `call_timeout_ms`, `max_calls`(E② 호출과 Worker 도구 호출 상한), `max_attempts`, `worker_turns`, `worker_timeout_ms`, `planner_rounds`, `intent_runs`, `run_seconds`(회차 하나의 실행 시간, 기본 1800초), `model_concurrency`(동시 모델 호출 수. 기본은 OpenRouter launch 4(승인 `max_concurrent`가 더 작으면 그 값), 로컬 모델 launch 1. 값을 주면 OpenRouter만 설치했을 때 그 승인 `max_concurrent` 이하, 로컬 모델이 설치에 있으면 1만), `planner_turns_per_plan`·`planner_seconds_per_plan`(진단 Planner 한 번의 턴 수·시간(초), 기본 16턴·170초. 준비 계획과 실행 계획 모두. 이 상한에 닿은 뒤 원본처럼 마무리 단계가 에이전트 설정의 마무리 턴 수(기본 10턴)까지 더 돌고, 마무리 단계는 시간 상한을 보지 않는다. 실행 시간 상한과 모델 예산은 마무리 단계도 자른다), `status_read_retries`(실행 상태 조회가 연속으로 실패해도 다시 묻는 횟수, 기본 0 = 첫 실패에서 멈춤. 다 쓰면 결과 불명, 상한 200), `max_response_body_bytes`(진단 응답을 도구에 줄 본문 상한, 기본은 요청 본문 상한과 같음 — 제품 16 MiB·워크플로는 대상 정책의 `max_response_bytes`. 상한은 제품 64 MiB, 워크플로는 대상 정책의 `max_response_bytes`. 넘는 응답은 앞부분만 준다), `max_response_scan_bytes`(보호 값 반사를 검사할 만큼 읽는 상한, 기본 응답 상한 + 가장 긴 보호 값 길이, 상한 65 MiB. 주면 응답 상한 이상이어야 하고, 보호 값이 있으면 응답 상한 + 가장 긴 보호 값 길이 − 1 이상이어야 한다). 상한은 코드가 정한 검사 상한(요청 시간 60초, Worker 턴·도구 호출 1000, Worker 시간 1시간, Planner 라운드 100, intent 실행 10, 실행 시간 3600초(2026-11-14 600초에서 올림), Plan당 턴 1000·시간 3600초 등)이고, 범위 밖·0 이하(밀리초 값이 시간으로 바꿀 때 넘치는 값 포함)는 설치 전에 거부한다. 값은 E② 정책 파일(정책 지문)이나 설치 기록의 회차 예산(`run_seconds`, 회차 승인 범위에도 남음), launch 설정(`model_concurrency`·Plan당 상한·`status_read_retries`, 설치 기록 해시)에 묶인다. 예: `"runtime_limits": {"product": {"worker_turns": 16, "planner_rounds": 12}}`. 값은 설치할 때 정책 파일·설치 기록에 들어가므로 바꾸려면 새로 설치한다. 설치 갱신(`./update.sh`)은 기존 설치를 그대로 재사용해(`product_already_installed`) 바뀐 `runtime_limits`나 새 기본값을 반영하지 않는다.
 
@@ -63,6 +63,62 @@ Workbench는 `http://127.0.0.1:8787/`, 사용자명은 `ABC2LAB`, 비밀번호�
 설치 수명 `valid_for_hours`는 1…8760시간, 위임 실행 `max_runs`는 1…100000회까지 설정할 수 있다. 생략하면 기본값 720시간(30일)·100회다(2026-11-23 사용자 결정). 외부 모델(OpenRouter) 설치도 v4 승인이면 같은 `max_runs`까지 점검을 돌린다(v1~v3 승인은 1회). 발표·시연처럼 정해진 날 쓰는 설치는 그날 끝까지 남도록, 실행 횟수는 리허설까지 포함해 잡는다(결과 불명 회차도 횟수에 든다). 설치 기한이 지나면 대상 승인이 남아 있어도 새 실행을 시작할 수 없고(회차 정책 기한은 설치·대상 승인 기한을 넘지 않음), 값은 설치 때 정해진다. 대상 승인 유효 시간은 Workbench 대상 등록 칸에서 4시간(기본)~30일 중 고른다.
 `target_policy.max_targets`는 2…1024이며 기본값 32를 유지한다. 승인·소유 확인 기한이 남은 대상만
 자리를 차지하고 철회·만료 이력은 보존한다. 코드 상한 확대가 기존 설정값·실행 예산을 자동 확대하지 않는다.
+
+## 로컬 추론 서버 연결
+
+제품은 로컬 모델을 OpenAI 호환 Chat Completions(비스트리밍)로 부른다. 서버 종류(Ollama·vLLM 등)와 모델은 설치 입력 `local_model`로 정하고 코드에 고정하지 않는다. 연결은 설치 때 고정한 주소로만 나가며, 실패해도 외부 모델이나 다른 프로필로 넘어가지 않는다(그 회차의 모델 호출이 실패하거나 모델 예산이 막혀 끝난다). 아래 서버 예시는 실모델로 아직 검증하지 않았다.
+
+**서버가 맞춰야 할 조건.** 하나라도 어긋나면 회차가 막히거나 잘못 동작한다. 아래 점검 도구는 실제 요청으로 일부 조건을 확인한다. 서버 컨텍스트 설정과 모델 능력은 운영자가 따로 확인해야 한다.
+
+| 조건 | 이유 |
+|---|---|
+| `POST {base_url}/chat/completions` 비스트리밍 응답에 `usage.prompt_tokens`(0보다 큼)·`completion_tokens` | 제품은 호출마다 사용량을 정산한다. 사용량을 모르는 성공 응답 뒤에는 그 회차의 모델 호출을 막는다 |
+| 도구 호출(`tools` → `tool_calls`)과 도구 결과 메시지 처리 | Planner·Worker가 도구 호출로 일한다. vLLM은 `--enable-auto-tool-choice`·`--tool-call-parser`가 필요하다 |
+| `max_tokens` 준수 | 출력이 `max_tokens`를 넘으면 회계를 믿을 수 없어 막는다 |
+| 서버 컨텍스트(토큰) ≥ `context_window_k`×1024 + `max_tokens` | 제품의 한 요청 상한은 요청 JSON 바이트 + 4096이 `context_window_k`×1024 바이트 이하인 크기다. 입력 토큰 수는 그 바이트 수보다 적고, 서버 컨텍스트는 입력과 출력을 합해 세므로 이 값이면 잘리지 않는다. Ollama는 넘는 프롬프트를 오류 없이 자르므로 `OLLAMA_CONTEXT_LENGTH`를 꼭 맞춘다 |
+| 사고(think) 출력은 `reasoning_content`/`reasoning` 필드로 분리 | 본문에 `<think>`가 섞이면 후보 분석 JSON·화면 칸이 깨진다. vLLM은 모델에 맞는 `--reasoning-parser`를 켠다 |
+| 인증 없음 | 제품은 `Authorization: Bearer local-managed`(자리표시)를 보낸다. 서버 API 키(예: vLLM `--api-key`)는 지금 지원하지 않는다 |
+| `http`, 또는 제품 이미지의 시스템 CA로 검증되는 `https` | 사설 CA 인증서는 지금 지원하지 않는다 |
+| 리다이렉트·프록시 없음 | 제품 경로는 모델 요청의 리다이렉트를 따라가지 않고 프록시를 쓰지 않는다 |
+| 사설·루프백 고정 주소 | `addresses`는 10/8·172.16/12·192.168/16·127/8·::1·fc00::/7 안의 IP만 받는다. `base_url`이 DNS 이름이면 요청마다 다시 해석해 결과 전부가 `addresses` 안일 때만 접속한다(주소가 바뀌면 보내기 전에 막는다) |
+
+`base_url`은 `http://주소:포트/v1`처럼 끝에 `/`나 `/chat/completions`를 붙이지 않는다. 붙이면 설치는 통과하지만 실행 때 프로필 결속이 어긋나 모든 모델 호출이 막힌다. `context_window_k`는 토큰 수가 아니라 제품이 한 요청에 쓰는 **바이트** 상한(×1024)으로도 쓰인다. 대화가 길어진 진단 Worker 요청은 100KB 안팎까지 커진 기록이 있으므로(2026-11-14 회차, [결정안 C28](../../docs/run-outcome-model-decision.md)) 너무 작게 잡으면 긴 Worker 호출이 예약 단계에서 거부된다. 서버 컨텍스트를 이 기준보다 작게 잡으면 그 요청이 잘리거나(Ollama) 거부될(vLLM) 수 있다. 점검 도구의 `max_request_input_tokens`는 영어 단어 채움 기준이라 실제 요청의 토큰 수보다 작게 나올 수 있으니 서버 컨텍스트를 줄이는 근거로 쓰지 않는다. 모델 전용망 대역(아래 172.31.246.0/24)은 `target_policy.private_cidrs`에 넣지 않는다.
+
+**배치.** 모델 서버는 고정 주소로 둔다. 서버 이미지·가중치는 인터넷이 되는 곳에서 미리 받아 옮긴다(아래 예시의 모델 컨테이너는 internal 망에만 있어 실행 중 내려받지 못한다).
+
+- **A. 같은 Compose 프로젝트**: 제품에 전용망 overlay [`compose.local-model.yaml`](compose.local-model.yaml)과 서버 예시([`compose.local-model-ollama.example.yaml`](compose.local-model-ollama.example.yaml) 또는 [`compose.local-model-vllm.example.yaml`](compose.local-model-vllm.example.yaml))를 더한다. 전용망 `172.31.246.0/24`(internal)에는 preparation(`.12`)과 모델 서버(`.20`)만 붙는다. 모델 서버는 DB·E② Host가 있는 control 망과 인터넷에 닿지 않고, 포트를 호스트에 공개하지 않는다. 설치 입력은 `"base_url": "http://172.31.246.20:<포트>/v1"`, `"addresses": ["172.31.246.20"]`이다.
+  ```sh
+  ./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml -f deploy/product/compose.local-model-ollama.example.yaml up -d
+  ```
+- **B. 별도 Compose 프로젝트**: 제품은 A의 전용망 overlay만 더해 올리고, 모델 서버는 [`compose.local-model-external.yaml`](compose.local-model-external.yaml)과 서버 예시로 다른 프로젝트에서 올려 그 망(`abc2lab-product_local_model`)에 외부 망으로 붙는다. 제품을 먼저 올린다. 설치 입력은 A와 같다.
+  ```sh
+  ./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml up -d
+  docker compose -p abc2lab-local-model -f deploy/product/compose.local-model-external.yaml -f deploy/product/compose.local-model-ollama.example.yaml up -d
+  ```
+- **C. 내부망의 별도 GPU 서버**: overlay 없이 그 서버의 사설 IP·포트를 설치 입력에 넣는다. preparation은 frontend 망을 거쳐 호스트 경로로 나간다. 서버는 고정 IP로 운영하고, DNS 이름을 쓰면 그 이름이 고정 IP로만 풀리게 한다.
+
+**점검.** 제품 이미지의 `/app/local-model-check`가 설치 입력과 같은 manifest·연결 정책·provider로 모델 서버에만 요청해 위 조건을 확인한다(진단 대상에는 요청하지 않는다). preparation과 같은 망·DNS에서 돌려야 실제 경로를 본다. 설치 전(preparation이 아직 없을 때)은 `run`, 설치 뒤에는 `exec`을 쓴다.
+
+```sh
+./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml run --rm --no-deps --entrypoint /app/local-model-check preparation \
+  --base-url http://172.31.246.20:11434/v1 --model <모델 이름> --addresses 172.31.246.20 --context-window-k 128 --max-tokens 2048
+./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml exec preparation /app/local-model-check <같은 인자>
+```
+
+결과 `state`는 `compatible`(시험한 조건 충족), `model_limited`(모델이 도구 호출·JSON 지시를 따르지 못함 — 모델 능력), `incompatible`(시험한 서버 설정·응답이 제품과 맞지 않음, 종료 코드 1)이다. 항목별 `code`·`message`가 고칠 곳을 알려 준다. 모델 출력·오류 원문은 싣지 않는다. 통과가 진단 품질을 뜻하지는 않는다. 큰 요청 점검(`context`)은 영어 단어로 채운 한 요청과 설정한 `max_tokens`를 보내 잘림을 추정한다. 서버의 실제 최대 컨텍스트나 다른 언어·도구 대화를 증명하지 않으므로 서버 설정을 위 표의 값과 별도로 대조한다. CPU 서빙이면 오래 걸리므로 `--call-timeout`을 늘리거나 `--skip-context`로 뺄 수 있다.
+
+**모델 바꾸기.** 모델 이름·endpoint·주소·컨텍스트는 설치 때 정책 파일과 설치 기록에 묶인다. 바꾸려면 새 볼륨으로 다시 설치한다(`./update.sh`는 기존 설치를 재사용해 반영하지 않는다). 이전 설치의 진단 이력은 이전 볼륨에 남는다. 실행 중인 서비스는 시작 때 읽은 정책을 프로세스 수명 동안 쓰므로 진행 중 회차의 모델이 바뀌지 않는다. 같은 이름으로 서버의 가중치만 바꾸는 것은 제품이 알아차리지 못하므로 운영 기록으로 관리한다.
+
+**완전 로컬 운영의 망 차단.** 로컬 모델만 있는 설치는 엔진이 외부 LLM·웹 검색으로 보내지 않는다. 다만 preparation이 붙은 frontend 망은 호스트 포트 공개 때문에 internal이 아니어서 호스트 경로가 있다. 인터넷이 닿는 호스트에서 망 수준으로도 막으려면 호스트의 `DOCKER-USER` 체인에서 frontend 망(172.31.250.0/24)의 새 연결을 승인 대상·모델 서버(배치 C)로만 허용한다. 배치 A·B의 모델 전용망은 internal이라 이 규칙이 필요 없다. IPv6를 켠 호스트는 `ip6tables`도 같이 둔다. 규칙은 호스트 정책이므로 제품이 자동으로 바꾸지 않는다.
+
+```sh
+iptables -I DOCKER-USER 1 -s 172.31.250.0/24 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+iptables -I DOCKER-USER 2 -s 172.31.250.0/24 -d <승인 대상 CIDR> -j RETURN
+iptables -I DOCKER-USER 3 -s 172.31.250.0/24 -d <모델 서버 IP>/32 -p tcp --dport <포트> -j RETURN
+iptables -I DOCKER-USER 4 -s 172.31.250.0/24 -j DROP
+```
+
+설치(`./install.sh`)는 지금 소스에서 이미지를 빌드하므로 베이스 이미지·Go·npm 의존성을 받을 인터넷이 필요하다. 인터넷이 없는 곳에 미리 만든 이미지를 옮겨 설치하는 절차는 아직 없다.
 
 ## 사용 흐름과 외부 LLM
 

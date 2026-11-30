@@ -1,0 +1,15 @@
+# 로컬 추론 서버 전용망 overlay(README '로컬 추론 서버 연결'). 제품 compose에 더해 쓴다.
+#   ./scripts/product-compose.sh -f deploy/product/compose.local-model.yaml up -d
+# 모델 서버와 preparation만 붙는 internal 망을 만든다. 모델 서버를 DB·E② Host가 있는 control 망에 넣지 않고,
+# 모델 서버에서 인터넷으로 나가는 길도 두지 않는다(완전 로컬 모드, CLAUDE.md 절대 규칙 8).
+# api·workbench는 preparation의 network namespace를 공유하므로 따로 붙지 않는다. 이 망에는 리슨을 열지 않는다.
+# 모델 서버는 고정 주소로 붙여 설치 입력 local_model.addresses와 같게 둔다(재기동해도 주소가 바뀌지 않게).
+services:
+  preparation:
+    networks:
+      local_model: {ipv4_address: 172.31.246.12}
+networks:
+  local_model:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.246.0/24}]
