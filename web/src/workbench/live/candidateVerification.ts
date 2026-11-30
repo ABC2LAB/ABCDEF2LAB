@@ -409,8 +409,9 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_execution_unavailable: "검증 실행을 시작하지 못함",
   candidate_execution_cancelled: "검증 실행이 취소됨",
   candidate_execution_timeout: "검증 실행 시간이 지남",
-  // 9칸-2a(#1027): 시험 계정이 붙은 후보는 모델 로그인 연결 전까지 선택 검증하지 않는다(계획 · 승인 409 와 실행 종료가 같은 이름)
-  candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 지금은 검증하지 않음",
+  // 9칸-2a(#1027): 이 이름이 단계 사유로 남는 곳은 9칸-2a 전에 승인한 계정 붙은 계획의 실행 단계(6) 종료뿐이다. 그때는
+  // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
+  candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
   selected_verification_required: "처음 진단: 검토 필요",
   independent_observation_missing: "독립된 관찰이 없음",
 };
@@ -431,8 +432,10 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_cancel_unavailable: "지금 상태에서는 취소할 수 없어요.",
   verification_scope_denied: "이 점검의 검증 권한이 없어요.",
   analysis_schedule_unavailable: "모델 분석을 예약하지 못했어요(설치 예산 · 모델 설정을 확인해 주세요).",
+  // 계획 만들기 · 승인 · 실행 다시 시작의 409 다. 이 버튼은 모델 분석이 끝난 뒤에만 보이고 원래 점검의 대상 요청도 이미 있으므로,
+  // 막은 범위를 이 동작이 새로 만들 대상 요청 · 모델 판정으로 좁혀 적는다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable:
-    "시험 계정이 붙은 후보는 아직 선택 검증을 하지 않아요. 모델 로그인 연결 뒤에 검증할 수 있어요. 대상 · 모델에는 아무것도 보내지 않았어요.",
+    "시험 계정이 붙은 후보는 모델 로그인이 연결되기 전까지 실행 계획을 만들거나 승인할 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요. 이미 끝난 모델 분석과 원래 점검 기록은 그대로예요.",
 };
 export const errorText = (e: unknown): string => {
   if (!(e instanceof ApiError)) return "요청을 보내지 못했어요(연결 실패).";

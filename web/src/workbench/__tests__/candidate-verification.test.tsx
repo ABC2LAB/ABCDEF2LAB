@@ -13,7 +13,7 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
-import { errorText, parseVerificationPage, REASON_TEXT, readVerifications } from "../live/candidateVerification";
+import { parseVerificationPage, REASON_TEXT, readVerifications } from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
 // 계약 합성 fixture(docs/contracts/fixtures/selected-candidate-llm-verification.json) — 상태별 부분 응답이라 바깥 칸을 붙여 읽는다
@@ -100,10 +100,9 @@ describe("선택 검증 파서(계약 fixture)", () => {
     expect([...codes].filter((c) => !REASON_TEXT[c])).toEqual([]);
   });
 
-  it("계정 붙은 후보(9칸-2a)는 실행 종료 사유 · 계획 · 승인 409 모두 고정 문구로 보인다", () => {
-    expect(REASON_TEXT.candidate_account_verification_unavailable).toBe("시험 계정이 붙은 후보라 지금은 검증하지 않음");
-    expect(errorText(new ApiError(409, "candidate_account_verification_unavailable"))).toMatch(
-      /^시험 계정이 붙은 후보는 아직 선택 검증을 하지 않아요/,
+  it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {
+    expect(REASON_TEXT.candidate_account_verification_unavailable).toBe(
+      "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
     );
   });
 
@@ -214,6 +213,40 @@ describe("취약점 상세 선택 검증 칸", () => {
     fireEvent.click(within(card()).getByRole("button", { name: "실행 계획 만들기" }));
     expect(await within(card()).findByRole("status")).toHaveTextContent(/새 요청 계획 없이 판정을 진행해요/);
     expect(await within(card()).findByText("모델 판정 중")).toBeInTheDocument();
+  });
+
+  // 9칸-2a(#1027) 409 는 분석이 끝난 뒤(계획 만들기 · 승인 버튼)에만 받는다. 이미 있었던 분석 · 원래 점검 요청을 없던 것처럼
+  // 말하지 않고, 이 동작이 새로 만들 송신이 없다는 범위만 말하는지 본다(#1028 동찬 리뷰 P2)
+  const accountRefused =
+    /^시험 계정이 붙은 후보는 모델 로그인이 연결되기 전까지 실행 계획을 만들거나 승인할 수 없어요\. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\. 이미 끝난 모델 분석과 원래 점검 기록은 그대로예요\.$/;
+  const refuseAccountBound = (state: string) => {
+    vi.mocked(apiFetch).mockImplementation(async (_p, init) => {
+      if ((init as RequestInit | undefined)?.method === "POST")
+        throw new ApiError(409, "candidate_account_verification_unavailable");
+      return page([verification(state)]);
+    });
+  };
+
+  it("분석 뒤 계정 붙은 후보라 계획이 409 면 새 송신이 없다는 범위로 알리고, 분석은 그대로 보인다", async () => {
+    serve(page([verification("analysis_ready")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    await screen.findByText("합성 응답에서 내부 정보가 보임");
+    refuseAccountBound("analysis_ready");
+    fireEvent.click(within(card()).getByRole("button", { name: "실행 계획 만들기" }));
+    const alert = await within(card()).findByRole("alert");
+    expect(alert).toHaveTextContent(accountRefused);
+    expect(alert).not.toHaveTextContent(/아무것도 보내지 않았|아직 선택 검증을 하지 않/);
+    await settle();
+    expect(within(card()).getByText("합성 응답에서 내부 정보가 보임")).toBeInTheDocument();
+  });
+
+  it("9칸-2a 전에 만든 계정 붙은 계획의 승인이 409 면 같은 범위로 알린다", async () => {
+    serve(page([verification("awaiting_approval_authenticated")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    await screen.findByRole("list", { name: "보낼 요청" });
+    refuseAccountBound("awaiting_approval_authenticated");
+    fireEvent.click(within(card()).getByRole("button", { name: "승인하고 보내기" }));
+    expect(await within(card()).findByRole("alert")).toHaveTextContent(accountRefused);
   });
 
   it("계획 승인 대기: 보낼 요청 · 정상 대조 · 로그인 준비 · 상한을 보이고, 승인은 계획 판본으로 결정한다", async () => {
