@@ -3,7 +3,6 @@
 package report
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 )
 
 // Input bundles what the report needs.
@@ -33,28 +31,43 @@ type findingView struct {
 	PoC       string
 }
 
-func parseFinding(n *db.Node, policy *dlp.Policy) (findingView, error) {
+// parseFinding은 판정 노드 payload의 보고서 칸을 그대로 읽는다(가리지 않음, DLP 폐기 ⑥-2a). JSON 객체가 아니면 막는다.
+func parseFinding(n *db.Node) (findingView, error) {
 	if n == nil || n.ID < 0 || n.FindingID < 0 {
 		return findingView{}, ErrExportBlocked
 	}
-	safe, err := policy.Project(context.Background(), n.Payload)
-	if err != nil {
-		return findingView{}, ErrExportBlocked
-	}
 	var p struct {
-		VulnClass string `json:"vulnclass"`
-		Name      string `json:"name"`
-		Severity  string `json:"severity"`
-		Summary   string `json:"summary"`
-		Evidence  string `json:"evidence"`
+		VulnClass string          `json:"vulnclass"`
+		Name      string          `json:"name"`
+		Severity  string          `json:"severity"`
+		Summary   string          `json:"summary"`
+		Evidence  json.RawMessage `json:"evidence"`
 	}
-	if err := json.Unmarshal(safe.Bytes(), &p); err != nil {
+	if err := json.Unmarshal(n.Payload, &p); err != nil {
 		return findingView{}, ErrExportBlocked
 	}
-	return findingView{NodeID: n.ID, FindingID: n.FindingID, VulnClass: p.VulnClass, Name: p.Name, Severity: exportSeverity(p.Severity), Summary: p.Summary, PoC: p.Evidence}, nil
+	return findingView{NodeID: n.ID, FindingID: n.FindingID, VulnClass: p.VulnClass, Name: p.Name, Severity: p.Severity, Summary: p.Summary, PoC: findingPoC(p.Evidence)}, nil
 }
 
-var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5, dlp.Redacted: 5}
+// findingPoC는 증거 칸의 PoC다. 판정 노드는 {"poc": "..."} 객체로 남기고(원본 ARTEX), 글이면 글, 그 밖의 모양은 JSON 원문이다.
+func findingPoC(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var evidence struct {
+		PoC string `json:"poc"`
+	}
+	if json.Unmarshal(raw, &evidence) == nil && evidence.PoC != "" {
+		return evidence.PoC
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	return string(raw)
+}
+
+var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
 
 // Markdown renders the report.
 func Markdown(in Input) string {
@@ -65,15 +78,6 @@ func Markdown(in Input) string {
 	if err != nil {
 		return blockedReport
 	}
-	policy, err := dlp.New(dlp.Limits{
-		MaxInputBytes: 128 << 10, MaxOutputBytes: 4 << 10, MaxDepth: 16, MaxObjectFields: 32, MaxArrayItems: 256,
-	}, map[string]dlp.Rule{
-		"vulnclass": dlp.Redact(), "name": dlp.Redact(), "summary": dlp.Redact(), "evidence": dlp.Redact(),
-		"severity": dlp.Enum("critical", "high", "medium", "low", "info", ""),
-	})
-	if err != nil {
-		return blockedReport
-	}
 	fs := make([]findingView, 0, len(in.Findings))
 	inputBytes := 0
 	for _, n := range in.Findings {
@@ -81,16 +85,15 @@ func Markdown(in Input) string {
 			return blockedReport
 		}
 		inputBytes += len(n.Payload)
-		f, err := parseFinding(n, policy)
+		f, err := parseFinding(n)
 		if err != nil {
 			return blockedReport
 		}
 		fs = append(fs, f)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# 침투 테스트 보고서: %s\n\n", nz(maskText(in.Title), "이름 없는 작업"))
-	b.WriteString(exportNotice)
-	fmt.Fprintf(&b, "- **작업 목표**: %s\n", nz(maskText(in.Goal), "(지정되지 않음)"))
+	fmt.Fprintf(&b, "# 침투 테스트 보고서: %s\n\n", nz(in.Title, "이름 없는 작업"))
+	fmt.Fprintf(&b, "- **작업 목표**: %s\n", nz(in.Goal, "(지정되지 않음)"))
 	fmt.Fprintf(&b, "- **생성 시각**: %s\n\n", in.GeneratedAt.UTC().Format("2006-01-02 15:04:05"))
 
 	// summary
@@ -115,7 +118,7 @@ func Markdown(in Input) string {
 	if len(in.Findings) == 0 {
 		b.WriteString("_이번에 확인된 취약점이 없습니다._\n\n")
 	} else {
-		sort.SliceStable(fs, func(i, j int) bool { return sevRank[fs[i].Severity] < sevRank[fs[j].Severity] })
+		sort.SliceStable(fs, func(i, j int) bool { return severityRank(fs[i].Severity) < severityRank(fs[j].Severity) })
 		for i, f := range fs {
 			fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), nz(f.Name, nz(f.VulnClass, "미분류")))
 			fmt.Fprintf(&b, "- **판정 노드**: #%d\n", f.NodeID)

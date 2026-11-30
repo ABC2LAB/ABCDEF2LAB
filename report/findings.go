@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 )
 
 // 취약점 페이지의 「내보내기」용 렌더링: 여러 건의 findings 테이블 행을 요약 Markdown,
@@ -19,7 +18,7 @@ import (
 // sortFindingsForExport 는 심각도 내림차순, 그다음 시각 역순으로 정렬한다. 요약 보고서의 그룹화와 동일하다.
 func sortFindingsForExport(fs []*db.DBFinding) {
 	sort.SliceStable(fs, func(i, j int) bool {
-		ri, rj := sevRank[fs[i].Severity], sevRank[fs[j].Severity]
+		ri, rj := severityRank(fs[i].Severity), severityRank(fs[j].Severity)
 		if ri != rj {
 			return ri < rj // sevRank 는 값이 작을수록 심각하다
 		}
@@ -43,20 +42,19 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 
 	var b strings.Builder
 	b.WriteString("# 취약점 요약 보고서\n\n")
-	b.WriteString(exportNotice)
 	fmt.Fprintf(&b, "- **생성 시각**: %s\n", generatedAt.UTC().Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- **취약점 총계**: %d건\n\n", len(items))
 
 	// 요약: 심각도별 집계.
 	counts := map[string]int{}
 	for _, f := range items {
-		counts[f.Severity]++
+		counts[severityKey(f.Severity)]++
 	}
 	b.WriteString("## 요약\n\n")
 	b.WriteString("| 심각도 | 개수 |\n| --- | --- |\n")
 	for _, s := range []struct{ key, label string }{
 		{"critical", "심각"}, {"high", "높음"}, {"medium", "중간"}, {"low", "낮음"},
-		{"info", "정보"}, {dlp.Redacted, "미분류"},
+		{"info", "정보"}, {"", "미분류"},
 	} {
 		fmt.Fprintf(&b, "| %s | %d |\n", s.label, counts[s.key])
 	}
@@ -104,7 +102,6 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	f = items[0]
 	var b strings.Builder
 	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
-	b.WriteString(exportNotice)
 	if f.VulnClass != "" {
 		fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
 	}
@@ -130,14 +127,13 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	return b.String()
 }
 
-// FindingFilename uses only fixed severity labels and an internal numeric ID;
-// sanitizing a raw title would still leak its letters into the ZIP directory.
+// FindingFilename은 정해진 심각도 이름과 내부 숫자 ID만 쓴다(제목 글자는 파일 시스템에 안전하지 않다).
 func FindingFilename(f *db.DBFinding) string {
 	if f == nil || f.ID < 0 {
 		return "finding.md"
 	}
 	sev := "unknown"
-	if s := exportSeverity(f.Severity); s != dlp.Redacted {
+	if s := severityKey(f.Severity); s != "" {
 		sev = s
 	}
 	return fmt.Sprintf("%s_finding_%d.md", sev, f.ID)

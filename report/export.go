@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
 )
 
 var ErrExportBlocked = errors.New("report: export blocked")
@@ -18,13 +17,13 @@ const (
 	maxExportAssets   = 10000
 	maxExportCount    = 1<<31 - 1
 	maxGraphBytes     = 8 << 20
-	blockedReport     = "민감정보 보호 정책으로 보고서를 내보낼 수 없습니다.\n"
-	exportNotice      = "> 공유용 사본: 자유문장·URL·원문 PoC와 요청·응답은 [REDACTED]로 가렸습니다. 재현에는 권한이 있는 원본 증거를 별도로 확인하세요.\n\n"
+	blockedReport     = "보고서 형식 검사에 실패해 내보낼 수 없습니다.\n"
 )
 
-// ProjectFindings builds an export-only copy from a closed set of fields. A
-// shallow copy would silently expose future DB fields and retain raw evidence.
-// This does not change the evidence used by the oracle or the internal UI.
+// ProjectFindings는 내보내기 사본을 닫힌 필드 목록으로 만든다(얕은 복사는 앞으로 DB 타입에 생길 칸까지 따라 나간다).
+// 글(이름·요약·증거·보고서·URL·헤더·note)은 가리지 않는다: 제품 기록은 내부 담당자만 보므로 대상 응답과 시험 계정
+// 자격·세션 값을 가리지 않는다(CLAUDE.md 절대규칙 2, 2026-11-26 DLP 폐기 ⑥-2a — 공유용 사본 없음). 참조·버전·길이·
+// HTTP 상태·시각은 검사해 어긋나면 막는다. 판정이 쓰는 원본 증거와 화면은 바꾸지 않는다.
 func ProjectFindings(in []*db.DBFinding) ([]*db.DBFinding, error) {
 	if len(in) > MaxFindings {
 		return nil, ErrExportBlocked
@@ -42,9 +41,9 @@ func ProjectFindings(in []*db.DBFinding) ([]*db.DBFinding, error) {
 		}
 		v := &db.DBFinding{
 			ID: f.ID, EvidenceVersion: f.EvidenceVersion, ReportEvidenceVersion: f.ReportEvidenceVersion,
-			VulnClass: maskText(f.VulnClass), Name: maskText(f.Name), Severity: exportSeverity(f.Severity),
-			Summary: maskText(f.Summary), Evidence: maskText(f.Evidence), Report: maskText(f.Report),
-			Status: exportStatus(f.Status), TaskDescription: maskText(f.TaskDescription), CreatedAt: f.CreatedAt.UTC(),
+			VulnClass: f.VulnClass, Name: f.Name, Severity: f.Severity,
+			Summary: f.Summary, Evidence: f.Evidence, Report: f.Report,
+			Status: f.Status, TaskDescription: f.TaskDescription, CreatedAt: f.CreatedAt.UTC(),
 		}
 		if f.TaskID != nil {
 			id := *f.TaskID
@@ -73,18 +72,14 @@ func ProjectFindings(in []*db.DBFinding) ([]*db.DBFinding, error) {
 				!validExportTime(b.CreatedAt) || !validExportTime(s.CreatedAt) {
 				return nil, ErrExportBlocked
 			}
-			role := dlp.Redacted
-			if db.ValidTrafficRole(b.Role) {
-				role = b.Role
-			}
 			v.TrafficBindings = append(v.TrafficBindings, db.FindingTrafficBinding{
-				ID: b.ID, FindingID: b.FindingID, SnapshotID: maskText(b.SnapshotID),
-				Role: role, Note: maskText(b.Note), Position: b.Position, CreatedAt: b.CreatedAt.UTC(),
+				ID: b.ID, FindingID: b.FindingID, SnapshotID: b.SnapshotID,
+				Role: b.Role, Note: b.Note, Position: b.Position, CreatedAt: b.CreatedAt.UTC(),
 				Snapshot: db.TrafficEvidenceSnapshot{
-					ID: maskText(s.ID), SourceTrafficID: maskText(s.SourceTrafficID), CapturedAt: s.CapturedAt,
-					URL: maskText(s.URL), Method: exportMethod(s.Method), Status: s.Status,
-					ContentType: maskText(s.ContentType), ReqHead: maskText(s.ReqHead), RespHead: maskText(s.RespHead),
-					ReqHash: maskText(s.ReqHash), RespHash: maskText(s.RespHash), ReqLen: s.ReqLen, RespLen: s.RespLen,
+					ID: s.ID, SourceTrafficID: s.SourceTrafficID, CapturedAt: s.CapturedAt,
+					URL: s.URL, Method: s.Method, Status: s.Status,
+					ContentType: s.ContentType, ReqHead: s.ReqHead, RespHead: s.RespHead,
+					ReqHash: s.ReqHash, RespHash: s.RespHash, ReqLen: s.ReqLen, RespLen: s.RespLen,
 					CreatedAt: s.CreatedAt.UTC(),
 				},
 			})
@@ -95,34 +90,20 @@ func ProjectFindings(in []*db.DBFinding) ([]*db.DBFinding, error) {
 	return out, nil
 }
 
-func maskText(s string) string {
-	if s == "" {
-		return ""
-	}
-	return dlp.Redacted
-}
-
-func exportSeverity(s string) string {
+// severityKey는 정렬·집계·파일 이름에 쓰는 심각도다. 정해진 값이 아니면 미분류("")로 센다(글은 그대로 싣는다).
+func severityKey(s string) string {
 	if db.ValidSeverity(s) || s == "info" {
 		return s
 	}
-	return dlp.Redacted
+	return ""
 }
 
-func exportStatus(s string) string {
-	if db.ValidFindingStatus(s) {
-		return s
+// severityRank는 심각한 것부터 작은 값이다. 미분류는 맨 뒤다.
+func severityRank(s string) int {
+	if rank, ok := sevRank[severityKey(s)]; ok {
+		return rank
 	}
-	return dlp.Redacted
-}
-
-func exportMethod(s string) string {
-	switch s {
-	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
-		return s
-	default:
-		return dlp.Redacted
-	}
+	return sevRank[""]
 }
 
 func validExportTime(t time.Time) bool {

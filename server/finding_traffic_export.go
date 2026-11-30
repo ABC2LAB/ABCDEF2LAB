@@ -11,23 +11,27 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/dlp"
+	"github.com/Autumn-27/artex/evidence"
 	"github.com/Autumn-27/artex/report"
 )
 
-func writeFindingsEvidenceZip(out io.Writer, findings []*db.DBFinding, _ string, now time.Time) error {
+// writeFindingsEvidenceZip은 취약점마다 Markdown과 증거별 요청·응답 원문(.http 머리+본문, .bin 본문)을 묶는다. stage는
+// 내보내기 시작 때 증거 결속을 굳히며 본문을 복사해 둔 개인 디렉터리다. 원문은 가리지 않는다(제품 기록은 내부 담당자만
+// 봄, DLP 폐기 ⑥-2a). 본문 해시·길이가 맞지 않으면 실패한다(evidence.Store.OpenBody).
+func writeFindingsEvidenceZip(out io.Writer, findings []*db.DBFinding, stage string, now time.Time) error {
 	findings, err := report.ProjectFindings(findings)
 	if err != nil {
 		return err
 	}
 	zw := zip.NewWriter(out)
-	if err := writeFindingsZipEntries(zw, findings, now); err != nil {
+	if err := writeFindingsZipEntries(zw, findings, stage, now); err != nil {
 		return errors.Join(err, zw.Close())
 	}
 	return zw.Close()
 }
 
-func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, now time.Time) error {
+func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage string, now time.Time) error {
+	store := evidence.New(nil, nil, stage) // 내보내기용 개인 사본(GC 대상 아님)
 	used := map[string]int{}
 	for _, f := range findings {
 		base := report.FindingFilename(f)
@@ -53,17 +57,44 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, now time.
 				return err
 			}
 			for _, side := range []string{"request", "response"} {
-				w, err := zw.Create(prefix + side + ".http")
-				if err != nil {
-					return err
-				}
-				if _, err := io.WriteString(w, dlp.Redacted+"\n"); err != nil {
+				if err := writeEvidenceSide(zw, store, prefix, b.Snapshot, side); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func writeEvidenceSide(zw *zip.Writer, store *evidence.Store, prefix string, snapshot db.TrafficEvidenceSnapshot, side string) error {
+	body, _, err := store.OpenBody(snapshot, side)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	w, err := zw.Create(prefix + side + ".http")
+	if err != nil {
+		return err
+	}
+	head := snapshot.ReqHead
+	if side == "response" {
+		head = snapshot.RespHead
+	}
+	if _, err = io.WriteString(w, strings.TrimRight(head, "\r\n")+"\n\n"); err != nil {
+		return err
+	}
+	if _, err = io.Copy(w, body); err != nil {
+		return err
+	}
+	if _, err = body.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	w, err = zw.Create(prefix + side + ".bin")
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, body)
+	return err
 }
 
 func buildFindingsEvidenceZip(path string, findings []*db.DBFinding, stage string, now time.Time) error {

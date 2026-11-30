@@ -17,7 +17,7 @@ import (
 
 // This integration test only uses the dedicated test database configured by
 // ARTEX_PG_DSN. The fixture skips when that database is not available.
-func TestReportExportDLPDatabaseAndSourcePreserved(t *testing.T) {
+func TestReportExportDatabaseKeepsTextAndBodies(t *testing.T) {
 	s, finding, req := trafficEvidenceServer(t)
 	body := []byte(reportExportCanary + "\x00\xff")
 	seedServerEvidenceFlow(t, s, "report-export-source", body)
@@ -54,14 +54,16 @@ func TestReportExportDLPDatabaseAndSourcePreserved(t *testing.T) {
 			if w.Code != 200 {
 				t.Fatalf("export status=%d", w.Code)
 			}
-			if strings.Contains(w.Body.String(), reportExportCanary) {
-				t.Fatal("raw finding leaked")
+			if format != "md-zip" && !strings.Contains(w.Body.String(), reportExportCanary) {
+				t.Fatal("export masked finding text")
 			}
 			if format == "md-zip" {
 				z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
 				if err != nil {
 					t.Fatal(err)
 				}
+				// 묶음은 원래 ARTEX처럼 증거별 요청·응답 원문을 싣는다(.http 머리+본문, .bin 본문).
+				responseBin, responseHTTP, markdown := false, false, false
 				for _, entry := range z.File {
 					r, err := entry.Open()
 					if err != nil {
@@ -72,9 +74,17 @@ func TestReportExportDLPDatabaseAndSourcePreserved(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if bytes.Contains(v, body) || bytes.Contains(v, []byte(reportExportCanary)) || strings.HasSuffix(entry.Name, ".bin") {
-						t.Fatal("raw source leaked into ZIP")
+					switch {
+					case strings.HasSuffix(entry.Name, "/response.bin"):
+						responseBin = bytes.Equal(v, body)
+					case strings.HasSuffix(entry.Name, "/response.http"):
+						responseHTTP = bytes.HasSuffix(v, body)
+					case strings.HasSuffix(entry.Name, ".md"):
+						markdown = bytes.Contains(v, []byte(reportExportCanary))
 					}
+				}
+				if !responseBin || !responseHTTP || !markdown {
+					t.Fatalf("ZIP lost raw evidence: bin=%v http=%v md=%v", responseBin, responseHTTP, markdown)
 				}
 			}
 		})
@@ -105,7 +115,7 @@ func TestReportExportDLPDatabaseAndSourcePreserved(t *testing.T) {
 	}
 }
 
-func TestReportExportDLPBoundsDatabaseRead(t *testing.T) {
+func TestReportExportBoundsDatabaseRead(t *testing.T) {
 	s, finding, req := trafficEvidenceServer(t)
 	f, err := s.m.pg.GetFinding(finding.FindingID)
 	if err != nil || f == nil || f.TaskID == nil {

@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +24,34 @@ import (
 )
 
 const reportExportCanary = "report-export-private-canary-8f31"
+
+// 증거 본문(요청·응답). 내보내기 묶음(md-zip)은 stage에 복사된 이 본문을 해시·길이로 확인하고 그대로 싣는다.
+var (
+	reportExportRequestBody  = []byte("request-body-" + reportExportCanary + "\x00")
+	reportExportResponseBody = []byte("response-body-" + reportExportCanary + "\xff")
+)
+
+func reportExportHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// stageReportExportBodies는 StageFindingsExport가 본문을 복사해 두는 모양(blobs/<앞 2자>/<해시>.bin)으로 stage를 채운다.
+func stageReportExportBodies(t *testing.T) string {
+	t.Helper()
+	stage := t.TempDir()
+	for _, body := range [][]byte{reportExportRequestBody, reportExportResponseBody} {
+		hash := reportExportHash(body)
+		dir := filepath.Join(stage, "blobs", hash[:2])
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, hash+".bin"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return stage
+}
 
 func reportExportFixture() *db.DBFinding {
 	return &db.DBFinding{
@@ -38,9 +69,9 @@ func reportExportFixture() *db.DBFinding {
 				ID: reportExportCanary, SourceTrafficID: reportExportCanary,
 				CapturedAt: 123, URL: "https://" + reportExportCanary + "/?token=" + reportExportCanary,
 				Method: "POST", Status: 200, ContentType: "application/" + reportExportCanary,
-				ReqHead: reportExportCanary, RespHead: reportExportCanary,
-				ReqHash: reportExportCanary, RespHash: reportExportCanary,
-				ReqLen: 12, RespLen: 34,
+				ReqHead: "POST /?token=" + reportExportCanary + " HTTP/1.1", RespHead: "HTTP/1.1 200 OK\r\nSet-Cookie: session=" + reportExportCanary,
+				ReqHash: reportExportHash(reportExportRequestBody), RespHash: reportExportHash(reportExportResponseBody),
+				ReqLen: int64(len(reportExportRequestBody)), RespLen: int64(len(reportExportResponseBody)),
 			},
 		}},
 	}
@@ -50,11 +81,13 @@ func invokeReportExport(t *testing.T, format string, f *db.DBFinding) *httptest.
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/exploration/findings/export", nil)
 	w := httptest.NewRecorder()
-	writeFindingsExport(w, req, []*db.DBFinding{f}, format, time.Date(2026, 11, 2, 2, 3, 4, 0, time.UTC))
+	assets := map[int64]*db.Asset{77: {ID: 77, Type: "subdomain", Domain: reportExportCanary + ".owned.test"}}
+	writeFindingsExport(w, req, []*db.DBFinding{f}, format, stageReportExportBodies(t), assets, time.Date(2026, 11, 2, 2, 3, 4, 0, time.UTC))
 	return w
 }
 
-func TestReportExportDLPAllFormats(t *testing.T) {
+// 내보내기는 글·URL·헤더·자산 이름·요청/응답 원문을 가리지 않는다(제품 기록은 내부 담당자만 봄, DLP 폐기 ⑥-2a).
+func TestReportExportKeepsTextInAllFormats(t *testing.T) {
 	for _, format := range []string{"md-single", "csv", "json", "md-zip"} {
 		t.Run(format, func(t *testing.T) {
 			f := reportExportFixture()
@@ -71,8 +104,11 @@ func TestReportExportDLPAllFormats(t *testing.T) {
 			if err != nil || disposition != "attachment" || params["filename"] != "findings-20261102-020304."+ext {
 				t.Fatal("export has an invalid download filename header")
 			}
-			if bytes.Contains(w.Body.Bytes(), []byte(reportExportCanary)) {
-				t.Fatal("export contains a free-text canary")
+			if !bytes.Contains(w.Body.Bytes(), []byte(reportExportCanary)) && format != "md-zip" {
+				t.Fatal("export masked free text")
+			}
+			if bytes.Contains(w.Body.Bytes(), []byte("[REDACTED]")) {
+				t.Fatal("export still masks")
 			}
 			after, err := json.Marshal(f)
 			if err != nil {
@@ -106,21 +142,19 @@ func TestReportExportDLPAllFormats(t *testing.T) {
 					t.Fatalf("unexpected assets: %#v", doc["assets"])
 				}
 				asset, ok := assets[0].(map[string]any)
-				if !ok || asset["id"] != "77" || asset["type"] != "[REDACTED]" || asset["label"] != "[REDACTED]" {
-					t.Fatalf("unsafe asset projection: %#v", assets[0])
+				if !ok || asset["id"] != "77" || asset["type"] != "subdomain" || asset["label"] != reportExportCanary+".owned.test" {
+					t.Fatalf("asset name not exported: %#v", assets[0])
+				}
+				if doc["name"] != reportExportCanary || doc["summary"] != reportExportCanary {
+					t.Fatalf("finding text not exported: %#v", doc)
 				}
 			case "md-zip":
 				archive, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(archive.File) == 0 {
-					t.Fatal("empty export archive")
-				}
+				files := map[string][]byte{}
 				for _, entry := range archive.File {
-					if strings.HasSuffix(entry.Name, ".bin") {
-						t.Fatalf("raw body attachment present: %s", entry.Name)
-					}
 					r, err := entry.Open()
 					if err != nil {
 						t.Fatal(err)
@@ -130,21 +164,32 @@ func TestReportExportDLPAllFormats(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if bytes.Contains(data, []byte(reportExportCanary)) {
-						t.Fatal("archive entry contains a free-text canary")
-					}
+					files[entry.Name] = data
 					if strings.HasSuffix(entry.Name, "manifest.json") {
 						var manifest db.FindingTrafficBinding
 						if err := json.Unmarshal(data, &manifest); err != nil {
 							t.Fatal(err)
 						}
-						if manifest.ID != 9 || manifest.Role != "proof" || manifest.Snapshot.Status != 200 {
-							t.Fatalf("unsafe or missing manifest metadata: %#v", manifest)
+						if manifest.ID != 9 || manifest.Role != "proof" || manifest.Snapshot.Status != 200 || manifest.Note != reportExportCanary {
+							t.Fatalf("missing manifest metadata: %#v", manifest)
 						}
 					}
-					if strings.HasSuffix(entry.Name, ".http") && string(data) != "[REDACTED]\n" {
-						t.Fatalf("unexpected HTTP attachment marker: %q", data)
+				}
+				prefix := "evidence/41/9/"
+				for side, body := range map[string][]byte{"request": reportExportRequestBody, "response": reportExportResponseBody} {
+					if !bytes.Equal(files[prefix+side+".bin"], body) {
+						t.Fatalf("%s body not exported verbatim", side)
 					}
+					head := f.TrafficBindings[0].Snapshot.ReqHead
+					if side == "response" {
+						head = f.TrafficBindings[0].Snapshot.RespHead
+					}
+					if want := append([]byte(head+"\n\n"), body...); !bytes.Equal(files[prefix+side+".http"], want) {
+						t.Fatalf("%s message not exported verbatim: %q", side, files[prefix+side+".http"])
+					}
+				}
+				if md := files["high_finding_41.md"]; !bytes.Contains(md, []byte(reportExportCanary)) {
+					t.Fatal("ZIP markdown masked free text")
 				}
 			}
 		})
@@ -172,18 +217,18 @@ func assertSafeCSV(t *testing.T, raw []byte) {
 	}
 }
 
-func TestReportExportDLPRejectsUnknownFormatBeforeDownload(t *testing.T) {
+func TestReportExportRejectsUnknownFormatBeforeDownload(t *testing.T) {
 	f := reportExportFixture()
 	w := invokeReportExport(t, "unknown", f)
 	if w.Code < 400 || strings.Contains(w.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("unknown format was not rejected before download: status=%d", w.Code)
 	}
 	if bytes.Contains(w.Body.Bytes(), []byte(reportExportCanary)) {
-		t.Fatal("error response leaked a free-text canary")
+		t.Fatal("error response echoed finding text")
 	}
 }
 
-func TestReportExportDLPRejectsInvalidMetadataAndCancellation(t *testing.T) {
+func TestReportExportRejectsInvalidMetadataAndCancellation(t *testing.T) {
 	for name, mutate := range map[string]func(*db.DBFinding){
 		"negative-status": func(f *db.DBFinding) { f.TrafficBindings[0].Snapshot.Status = -1 },
 		"invalid-time":    func(f *db.DBFinding) { f.CreatedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) },
@@ -194,7 +239,7 @@ func TestReportExportDLPRejectsInvalidMetadataAndCancellation(t *testing.T) {
 			mutate(f)
 			w := invokeReportExport(t, "json", f)
 			if w.Code < 400 || bytes.Contains(w.Body.Bytes(), []byte(reportExportCanary)) {
-				t.Fatalf("invalid metadata was not fail-closed: status=%d", w.Code)
+				t.Fatalf("invalid metadata was not blocked: status=%d", w.Code)
 			}
 		})
 	}
@@ -204,13 +249,13 @@ func TestReportExportDLPRejectsInvalidMetadataAndCancellation(t *testing.T) {
 	cancel()
 	req = req.WithContext(ctx)
 	w := httptest.NewRecorder()
-	writeFindingsExport(w, req, []*db.DBFinding{f}, "json", time.Now())
+	writeFindingsExport(w, req, []*db.DBFinding{f}, "json", t.TempDir(), nil, time.Now())
 	if w.Code < 400 || strings.Contains(w.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("cancelled export was not blocked: status=%d", w.Code)
 	}
 }
 
-func TestReportExportDLPRejectsInvalidRouteInputs(t *testing.T) {
+func TestReportExportRejectsInvalidRouteInputs(t *testing.T) {
 	for name, target := range map[string]string{
 		"format": "/api/exploration/findings/export?format=unknown",
 		"scope":  "/api/exploration/findings/export?format=json&scope=invalid",
@@ -228,7 +273,7 @@ func TestReportExportDLPRejectsInvalidRouteInputs(t *testing.T) {
 	}
 }
 
-func TestReportExportDLPRejectsExcessSelectedBeforeDB(t *testing.T) {
+func TestReportExportRejectsExcessSelectedBeforeDB(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/exploration/findings/export?format=json&scope=selected&ids="+strings.Repeat("1,", report.MaxFindings)+"1", nil)
 	w := httptest.NewRecorder()
 	var s *Server
@@ -278,12 +323,16 @@ func TestReportExportEvidenceErrorClassifiesWithoutEcho(t *testing.T) {
 	}
 }
 
-func TestReportExportDLPZipDoesNotReadRawStageAndDisambiguatesNames(t *testing.T) {
+// 묶음은 stage의 본문을 해시·길이로 확인한다. 본문이 없으면 묶지 않는다(원문 대신 빈 안내로 바꾸지 않음).
+func TestReportExportZipNeedsStagedBodiesAndDisambiguatesNames(t *testing.T) {
 	first, second := reportExportFixture(), reportExportFixture()
 	second.ID = 42
 	second.TrafficBindings[0].FindingID = 42
+	if err := buildFindingsEvidenceZip(t.TempDir()+"/missing.zip", []*db.DBFinding{first, second}, "/path/that/does/not/exist", time.Now()); err == nil {
+		t.Fatal("ZIP built without staged bodies")
+	}
 	path := t.TempDir() + "/findings.zip"
-	if err := buildFindingsEvidenceZip(path, []*db.DBFinding{first, second}, "/path/that/does/not/exist", time.Now()); err != nil {
+	if err := buildFindingsEvidenceZip(path, []*db.DBFinding{first, second}, stageReportExportBodies(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := zip.OpenReader(path)
@@ -304,5 +353,4 @@ func TestReportExportDLPZipDoesNotReadRawStageAndDisambiguatesNames(t *testing.T
 	if len(seen) != 2 {
 		t.Fatalf("expected two finding markdown files, got %d", len(seen))
 	}
-	_ = os.Remove(path)
 }
