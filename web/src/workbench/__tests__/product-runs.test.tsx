@@ -315,7 +315,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(rowY).toHaveTextContent("소요 26분");
     expect(requests.filter((r) => /\/drafts\/job-[xy]\/status$/.test(r.path)).length).toBeGreaterThanOrEqual(2);
   });
-  it("대시보드엔 [새로고침] · [목록 새로 조회]가 없고 점검 목록은 바탕에서 깜빡임 없이 다시 읽는다(사용자 11/24)", async () => {
+  it("[새로고침] · [목록 새로 조회]는 어느 화면에도 없고 점검 목록은 바탕에서 깜빡임 없이 다시 읽는다(사용자 11/24 · 11/30)", async () => {
     const { unmount } = render(<Harness initial="dashboard" />);
     expect(await screen.findByRole("button", { name: /첫 번째 점검/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "새로고침" })).toBeNull();
@@ -341,9 +341,15 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(await screen.findByRole("button", { name: /다른 곳에서 시작한 점검/ })).toBeInTheDocument();
     expect(useUrlRuns.getState().error).toBe("");
     unmount();
-    // 끝난 점검 목록 화면엔 [목록 새로 조회]가 그대로 있다
-    render(<Harness initial="finished" />);
-    expect(await screen.findByRole("button", { name: "목록 새로 조회" })).toBeInTheDocument();
+    // 진행 중 · 끝난 점검 목록 화면에도 없다(사용자 11/30 — 15초마다 바탕에서 다시 읽어 손으로 다시 읽을 까닭이 없음)
+    for (const view of ["running", "finished"] as const) {
+      const { unmount: off } = render(<Harness initial={view} />);
+      expect(
+        (await screen.findAllByRole("button", { name: /첫 번째 점검|보존된 점검|실패한 점검/ })).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: /목록 새로 조회/ })).toBeNull();
+      off();
+    }
   });
   it("선택한 ID의 status를 검증하고 생성·시작 키 없이 task 활동·보고서를 연다", async () => {
     render(<Harness />);

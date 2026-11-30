@@ -659,8 +659,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
         <div className={s.vm}>
           <RunListStatus />
           <SelectedRunStatus />
-          {/* 머리 [새로고침]이 목록까지 다시 읽어 [목록 새로 조회]는 두지 않는다(사용자 11/24) */}
-          <RunListControls refresh={false} />
+          <RunListControls />
           <DashStrip
             found={found}
             ready={!!remFor}
