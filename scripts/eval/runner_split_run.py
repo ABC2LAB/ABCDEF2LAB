@@ -80,8 +80,8 @@ from runner_product_llm import (  # noqa: E402
     ProductLLMError, call_record_lines, call_records_reasons, ledger_reservations, ledger_totals, product_model_usage,
 )
 from runner_early_end import (  # noqa: E402
-    CONFIG_END_REASON, EARLY_END_NAME, ENGINE_ENDED_PREFIX, PRODUCT_BUDGET_LIMIT, PROVIDER_FAULT_END_REASON, approval_budget,
-    early_end_record,
+    CONFIG_END_REASON, EARLY_END_NAME, ENGINE_ENDED_PREFIX, PRODUCT_BUDGET_LIMIT, PRODUCT_CANCELLED_REASON, PROVIDER_FAULT_END_REASON,
+    approval_budget, early_end_record,
     start_refusal_code, start_refusal_record,
 )
 from runner_split_probe import SplitProbeOutcome  # noqa: E402
@@ -644,8 +644,10 @@ def _start_step(evidence, state, code: str, action):
 
 def _split_early_end(spec, evidence, state, limit: dict, engine_end: dict, calls: bytes | None, ledger: bytes | None,
                      not_executed: bool = False) -> dict:
-    """일찍 끝난 회차 분류 기록을 만들어 요약과 근거에 남긴다. 호출 기록이 없으면(합성) 근거 없음으로 분류한다. not_executed면
-    (준비 단계에서 끝나 실행 기록 없음) 설정 오류·제공자 장애 끝이 아닌 분류를 실행 전 끝남(product_not_executed)으로 둔다."""
+    """일찍 끝난 회차 분류 기록을 만들어 요약과 근거에 남긴다. 호출 기록이 없으면(합성) 호출 근거 없음으로 분류한다(O `cancelled`
+    사유 코드 분류는 그대로). not_executed면(준비 단계에서 끝나 실행 기록 없음) 설정 오류·제공자 장애 끝이 아닌 분류를 실행 전
+    끝남(product_not_executed)으로 둔다. 중지 무효도 무효 시도라 같은 셈이고, 실행 시간 한도 중지는 실행 기록이 없어 유효로
+    둘 수 없다. 제품 사유 코드는 기록의 reason_code·근거에 남는다."""
     rows = None if calls is None else _call_rows(calls)
     budget = None
     if ledger is not None and spec.approval_caps is not None and limit["value"] == PRODUCT_BUDGET_LIMIT:
@@ -838,10 +840,13 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
         _step(state, "evidence_write_failed", lambda: evidence.write_json("product-model.json", {
             "usage": usage, "call_records": None, "verification": LLM_NOT_APPLICABLE}))
         _step(state, "evidence_write_failed", lambda: evidence.write_json("llm-summary.json", dict(llm_summary, reasons=[])))
-        # 합성 회차는 호출 기록이 없어 제공자 장애·설정 오류 근거가 없다. 일찍 끝났으면 유효로 두고 끝 상태만 남는다.
-        _split_early_end(spec, evidence, state, limit, engine_end, None, None)
+        # 합성 회차는 호출 기록이 없어 호출 근거(제공자 장애·모델 401~404)가 없다. O `cancelled` 사유 코드 분류(설정 오류·중지
+        # 무효)는 호출 기록 없이 제품 사유로만 가르므로 실제 모델 회차와 같다. 그 밖에 일찍 끝났으면 유효로 두고 끝 상태만 남는다.
+        early = _split_early_end(spec, evidence, state, limit, engine_end, None, None)
         if idle is not None:  # 호출 기록이 없어 진행 중 호출은 모름(null), 근거는 제품 정리 끝뿐이다
             _step(state, "evidence_write_failed", lambda: evidence.write_json(END_IDLE_NAME, idle.record(None)))
+        if early["reason"] in (CONFIG_END_REASON, PRODUCT_CANCELLED_REASON):
+            raise RunFailure(early["reason"])
         _finish_split_summary(spec, state, stop_reason, forwarded_at_stop, limit, drained, settled, pre_board, post_board,
                               goal, window, usage, task_id, draft_id, files, fingerprint, entered, closed)
         _split_record(spec, evidence, state, llm_summary, **record_inputs)
@@ -895,6 +900,9 @@ def _run_split_steps(spec: SplitRunSpec, ports: SplitRunPorts, meter: MeterFiles
     if early["reason"] == PROVIDER_FAULT_END_REASON:
         # 제공자 장애로 끝남은 멈춤과 같은 부류다(B와 같은 순서: 멈춤 다음, 모델 호출 검증 사유 앞).
         raise RunFailure(PROVIDER_FAULT_END_REASON, tuple(llm_reasons))
+    if early["reason"] == PRODUCT_CANCELLED_REASON:
+        # O 중지 무효(운영자 중지·진행 저장 실패·사유 없음, 2026-11-27 사용자): 같은 칸을 다시 돌린다. 멈춤 상한에는 안 센다.
+        raise RunFailure(PRODUCT_CANCELLED_REASON, tuple(llm_reasons))
     if idle_reason:
         raise RunFailure(idle_reason, tuple(llm_reasons))
     if llm_reasons:
