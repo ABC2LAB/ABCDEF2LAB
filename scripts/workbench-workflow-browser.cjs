@@ -37,7 +37,8 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
  async function screenshot(name){const r=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(outputDir,name+'.png'),Buffer.from(r.data,'base64'));}
  async function navigate(view){await evaluate(`location.hash=${JSON.stringify('#'+view)}`);await wait(`document.querySelector('section[data-view=${view}]:not([hidden])')!==null`,'view_unavailable_'+view);}
  async function waitForReport(code){await wait(`(()=>{const text=document.querySelector('${visible}')?.innerText||'';return text.includes('탐색 · 선택 범위')||text.includes('실제 탐색·선택 범위')})()`,code);}
- async function openReport(code){await navigate('report');if(await evaluate("document.querySelector('#rtab-doc')?.getAttribute('aria-selected')==='false'"))await evaluate("document.querySelector('#rtab-doc').click()");await waitForReport(code);}
+ // 보고서 화면은 탭을 늦게 그린다. 탭(또는 탭 없는 이전 화면의 보고서 글)이 나타난 뒤에 문서 탭을 고른다(한 번만 보면 그리기 전에 지나친다).
+ async function openReport(code){await navigate('report');await wait(`!!document.querySelector('#rtab-doc')||(document.querySelector('${visible}')?.innerText||'').includes('탐색 · 선택 범위')`,code);if(await evaluate("document.querySelector('#rtab-doc')?.getAttribute('aria-selected')==='false'"))await evaluate("document.querySelector('#rtab-doc').click()");await waitForReport(code);}
  async function openSavedRun(id){await wait(`!!document.querySelector('button[data-url-run=${JSON.stringify(id)}]')`,'saved_run_not_listed');await evaluate(`document.querySelector('button[data-url-run=${JSON.stringify(id)}]').click()`);}
  function hasDownloadedReport(files,taskID){return files.includes('diagnostic-task-'+taskID+'.html')||files.includes('diagnostic-task-'+taskID+'-internal.html');}
  async function stopFromUI(){
