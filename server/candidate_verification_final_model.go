@@ -317,6 +317,7 @@ func (m *SelectedCandidateModel) Assess(ctx context.Context, selected CandidateA
 	}
 	call, cancel := m.budget.modelCallContext(ctx)
 	defer cancel()
+	call = m.recordContext(call, selected.Original.TaskID, selected.Original.RequestID, candidateVerdictRecordWorker)
 	response, _, usage, callErr := m.provider.Complete(reserved.requestContext(call), request)
 	settleErr := m.budget.settle(reserved, usage, callErr)
 	if callErr != nil || settleErr != nil {
