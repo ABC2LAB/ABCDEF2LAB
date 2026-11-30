@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * 로그인: LoginScreen 이 signIn 으로 토큰을 받는다. 인증이 끊기면 subscribeAuthRequired 로 알려
  * 화면이 로그인으로 돌아간다.
+ * 토큰은 이 탭의 메모리에만 둔다(브라우저 저장소에 쓰지 않음) — 새로고침 · 새 탭은 다시 로그인한다.
  *
  */
 
@@ -25,33 +26,31 @@ export function subscribeSessionChanged(listener: (signedIn: boolean) => void): 
   };
 }
 
-const TOKEN_KEY = "abc2lab.devToken";
+/**
+ * 관리 API 토큰은 이 탭의 메모리에만 둔다(#29 B안, 2026-11-30 팀 결정). 브라우저 저장소에 두면 화면에 스크립트 주입이
+ * 생겼을 때 토큰이 그대로 읽혀 나가고 브라우저를 닫아도 남는다. 대신 새로고침 · 새 탭은 다시 로그인한다.
+ * 화면 전환은 주소 해시만 바꿔 페이지를 다시 읽지 않으므로 메뉴 이동에는 영향이 없다.
+ */
+const LEGACY_TOKEN_KEY = "abc2lab.devToken";
+let legacyTokenDropped = false;
 
-function readStoredToken(): string | null {
+/** 예전 화면이 localStorage 에 남긴 토큰을 한 번 지운다. 다시 읽어 쓰지 않는다. */
+function dropLegacyToken(): void {
+  if (legacyTokenDropped) return;
+  legacyTokenDropped = true;
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
-    return null;
+    /* localStorage 불가(프라이빗 모드 등) — 지울 것도 없다 */
   }
 }
 
-function storeToken(value: string | null): void {
-  try {
-    if (value) localStorage.setItem(TOKEN_KEY, value);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* localStorage 불가(프라이빗 모드 등) — 토큰은 메모리에만 */
-  }
-}
+// 화면이 이 모듈을 읽는 순간(부팅) 지운다. 세션 확인 때 지우면 설치 상태 조회가 연결 실패(offline)·초기 설정 전
+// (uninitialized)으로 일찍 끝나는 길에서 옛 토큰이 남는다(#1020 리뷰 P1). 사전 렌더(서버)에는 localStorage 가 없어 건너뛴다.
+if (typeof window !== "undefined") dropLegacyToken();
 
 async function ensureSession(): Promise<Session | null> {
-  if (session) return session;
-  const stored = readStoredToken();
-  if (stored) {
-    session = { token: stored };
-    return session;
-  }
-  return null;
+  return session;
 }
 
 export class ApiError extends Error {
@@ -89,7 +88,6 @@ export function subscribeAuthRequired(listener: () => void): () => void {
 
 function startSession(value: string): Session {
   session = { token: value };
-  storeToken(value);
   for (const listener of sessionListeners) listener(true);
   return session;
 }
@@ -97,7 +95,6 @@ function startSession(value: string): Session {
 function dropSession(): void {
   loginGeneration++;
   session = null;
-  storeToken(null);
   for (const listener of sessionListeners) listener(false);
 }
 
@@ -139,7 +136,7 @@ async function responseError(res: Response): Promise<ApiError> {
   return err;
 }
 
-/** 저장된 토큰이나 개발용 자동 로그인으로 세션을 잇는다. 토큰의 유효성은 첫 API 응답이 판단한다. */
+/** 이 탭에서 로그인한 세션이 메모리에 남아 있는지 본다. 새로고침 뒤에는 늘 false 다. 토큰의 유효성은 첫 API 응답이 판단한다. */
 export async function restoreSession(): Promise<boolean> {
   return (await ensureSession()) !== null;
 }

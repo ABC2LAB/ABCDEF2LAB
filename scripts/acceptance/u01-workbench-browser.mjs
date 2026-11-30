@@ -232,7 +232,11 @@ async function paused(event, session) {
 	state.apiReads++;
 	let code = 200,
 		body = {};
-	if (event.request.method !== "GET") {
+	// 관리 토큰은 탭 메모리에만 있어(#1020) 미리 넣지 않고 화면에서 로그인한다. 합성 토큰만 주고 대상 · 진단 쓰기로 세지 않는다.
+	if (event.request.method === "POST" && url.pathname === "/api/auth/login") {
+		state.logins++;
+		body = { token: "synthetic-u01-session" };
+	} else if (event.request.method !== "GET") {
 		state.mutations++;
 		code = 403;
 		body = { error: "fixture_read_only" };
@@ -290,6 +294,7 @@ try {
 				f,
 				apiReads: 0,
 				mutations: 0,
+				logins: 0,
 				blockedExternal: 0,
 				receiptRead: false,
 				failure: null,
@@ -318,11 +323,22 @@ try {
 			await send(
 				"Page.addScriptToEvaluateOnNewDocument",
 				{
-					source: `localStorage.clear();sessionStorage.clear();localStorage.setItem("abc2lab.devToken","synthetic-u01-session");sessionStorage.setItem("abc2lab.urlDiagnosisHandle.v2",${JSON.stringify(JSON.stringify(f.handle))});`,
+					source: `localStorage.clear();sessionStorage.clear();sessionStorage.setItem("abc2lab.urlDiagnosisHandle.v2",${JSON.stringify(JSON.stringify(f.handle))});`,
 				},
 				sessionId,
 			);
 			await send("Page.navigate", { url: ui.origin + "/#new" }, sessionId);
+			// 토큰이 없으니 로그인 화면이 먼저 뜬다 → 합성 비밀번호로 로그인한다(아이디 칸 기본값 ABC2LAB, 응답은 위 fixture)
+			const loginPass = 'section[data-view="new"] input[autocomplete="current-password"]';
+			await waitFor(sessionId, `!!document.querySelector(${JSON.stringify(loginPass)})`);
+			await evaluate(
+				sessionId,
+				`(()=>{const e=document.querySelector(${JSON.stringify(loginPass)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'synthetic-u01-password');e.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+			);
+			await waitFor(
+				sessionId,
+				`(()=>{const b=[...document.querySelectorAll('section[data-view="new"] button')].find(b=>b.textContent.trim()==="로그인"&&!b.disabled);if(!b)return false;b.click();return true;})()`,
+			);
 			await waitFor(
 				sessionId,
 				`document.querySelector('[data-view="new"] h1')?.textContent?.includes('새 점검') && !!document.querySelector('[data-view="new"] #luPolicy')`,
@@ -405,6 +421,7 @@ try {
 				throw new Error("invalid_scope_not_rejected");
 			if (c.scheme === "http" && !observed.plain)
 				throw new Error("plaintext_warning_missing");
+			if (state.logins !== 1) throw new Error("operator_login_count");
 			if (state.mutations !== 0 || state.failure)
 				throw new Error("unexpected_mutation_or_route_failure");
 			const shot = await send(
@@ -420,6 +437,7 @@ try {
 				...observed,
 				api_reads: state.apiReads,
 				mutation_requests: state.mutations,
+				operator_logins: state.logins,
 				blocked_external_resources: state.blockedExternal,
 				fixture_sha256: createHash("sha256")
 					.update(JSON.stringify(f))

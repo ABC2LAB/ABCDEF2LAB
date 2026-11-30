@@ -48,7 +48,7 @@ let runId = 0;
 const V2_SERVICE_UNAVAILABLE = 503;
 
 /**
- * 연결·세션 확인: readAuthStatus(설치 상태·연결) → restoreSession(저장된 토큰) → 토큰 확인.
+ * 연결·세션 확인: readAuthStatus(설치 상태·연결) → restoreSession(이 탭 메모리의 토큰, 새로고침 뒤엔 없음) → 토큰 확인.
  * 토큰 확인은 v2 catalog(읽기 전용, 실행 요청 아님)를 먼저 본다. 성공이면 URL 진단 서버라 /api/tasks 를 부르지 않는다
  * (그 서버의 /api/tasks 는 하위 경로 리다이렉트라 개발 프록시와 맞물려 반복된다). 503 은 v2 준비 서비스만 안 되는
  * 상태라 ready 로 두고 화면이 '확인 불가'를 보인다. 그 밖(404·501·403·응답 계약 불일치 등)은 v2 가 아니므로 기존처럼

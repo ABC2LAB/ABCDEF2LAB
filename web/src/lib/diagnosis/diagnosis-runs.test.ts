@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, apiFetchLimitedJSON, signIn, signOut } from "./api";
+import { ApiError, apiFetchLimitedJSON, restoreSession, signIn, signOut } from "./api";
 import { appendURLRunPage, matchURLRun, parseURLRunPage, readURLRunPage, type URLRunSummary } from "./diagnosis-runs";
 import {
   matchURLHandle,
@@ -204,7 +204,7 @@ describe("읽기 전용 HTTP 경계와 세션 경쟁", () => {
     signOut();
     finish(new Response(JSON.stringify({ token: "synthetic-old-token" })));
     await expect(signing).rejects.toMatchObject({ status: 409 });
-    expect(localStorage.getItem("abc2lab.devToken")).toBeNull();
+    await expect(restoreSession()).resolves.toBe(false);
   });
   it("주체 교체 중 받은 늦은 JSON 본문을 전달하지 않는다", async () => {
     let enqueue: ReadableStreamDefaultController<Uint8Array> | undefined;
