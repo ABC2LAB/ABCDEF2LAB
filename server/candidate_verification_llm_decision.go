@@ -43,6 +43,9 @@ func candidateVerificationLLMDecision(w http.ResponseWriter, r *http.Request, ct
 		return
 	}
 	if step == 5 && state == decision {
+		if refuseAccountBoundCandidateApproval(w, plan, decision) {
+			return
+		}
 		start := "not_requested"
 		if decision == "approved" {
 			start = triggerCandidateLLMExecution(ctx, endpoint, owner, requestID, digest)
@@ -64,6 +67,9 @@ VALUES($1,5,'expired','plan_expired','[]'::json,$2,'selected/llm-v1')`, requestI
 			return
 		}
 		candidateVerificationError(w, 409, "verification_plan_expired")
+		return
+	}
+	if refuseAccountBoundCandidateApproval(w, plan, decision) {
 		return
 	}
 	targetReq := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "candidate-llm-decision-target", Command: diagnosisprep.ProductControl,
@@ -119,4 +125,15 @@ func triggerCandidateLLMExecution(ctx context.Context, endpoint diagnosisprep.En
 		return "unavailable"
 	}
 	return "scheduled"
+}
+
+// refuseAccountBoundCandidateApproval은 9칸-2a 전에 만든 계정 붙은 계획(계정 참조 · 로그인 준비)의 승인과 승인된 계획의 실행
+// 다시 시작을 409 CandidateAccountVerificationUnavailable 로 거부한다(계획 API 와 같은 이름). 거부는 송신이 없어 그대로 받는다.
+// 거부했으면 참이다.
+func refuseAccountBoundCandidateApproval(w http.ResponseWriter, plan CandidateLLMPlan, decision string) bool {
+	if decision != "approved" || !candidateLLMPlanAccountBound(plan) {
+		return false
+	}
+	candidateVerificationError(w, 409, CandidateAccountVerificationUnavailable)
+	return true
 }

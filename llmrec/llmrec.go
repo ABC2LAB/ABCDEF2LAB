@@ -20,6 +20,7 @@ import (
 
 type taskIDContextKey struct{}
 type workerContextKey struct{}
+type recordSessionContextKey struct{}
 
 // WithTaskID attaches the owning task registry id to an LLM call. Session ids
 // are based on exploration ids, which are not interchangeable with task ids.
@@ -53,6 +54,26 @@ func WithWorker(ctx context.Context, worker string) context.Context {
 	return context.WithValue(ctx, workerContextKey{}, worker)
 }
 
+// WithRecordSession은 llm_records 행의 session_id만 정한다. transcript 세션(transcript.WithSessionID)과 달리 제공자
+// 요청에 실리지 않는다(세션 헤더 키가 있는 프로필도 wire가 그대로다). 회차 밖 호출(선택 후보 검증)이 어느 검증 실행에 속하는지를
+// 기록 행에서 가르려고 쓴다. transcript 세션이 있으면 그 값이 이긴다.
+func WithRecordSession(ctx context.Context, session string) context.Context {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, recordSessionContextKey{}, session)
+}
+
+// rowSession은 행의 session_id다. transcript 세션이 없을 때만 WithRecordSession 값을 쓴다.
+func rowSession(ctx context.Context, transcriptSession string) string {
+	if transcriptSession != "" || ctx == nil {
+		return transcriptSession
+	}
+	session, _ := ctx.Value(recordSessionContextKey{}).(string)
+	return session
+}
+
 // workerFrom returns the explicit lane override, or "" when none is set.
 func workerFrom(ctx context.Context) string {
 	if ctx == nil {
@@ -77,6 +98,12 @@ type Recorder struct {
 	// recordsOnly는 기록 칸만 쓰는 감싸기다(WrapRecordsOnly). 사용량 행·진단 사건·Capture·역할 문맥을 건드리지 않아
 	// 감싼 제공자의 호출 경로·관측이 감싸기 전과 같다.
 	recordsOnly bool
+	// statusFromCapture는 기록 전용 감싸기가 HTTP 상태를 숫자만 담는 Capture(NewMetadataCapture)에서 읽는지다. 로컬 모델
+	// transport는 OpenRouter 상태 칸을 채우지 않고 Capture 시도 기록만 남기므로 회차 밖 로컬 호출에서 켠다(WrapOutOfRunRecords).
+	statusFromCapture bool
+	// refreshTaskBytes는 행을 쓰기 전에 회차 기록량을 DB에서 다시 읽는지다. 회차 밖 호출은 같은 회차의 다른 프로세스(실행
+	// 단계)가 쓴 뒤에 오므로, 이 프로세스가 앞서 읽어 둔 양만 믿으면 회차 상한을 넘을 수 있다.
+	refreshTaskBytes bool
 }
 
 // Wrap returns a Provider that records calls to pg when enabled() reports true.
@@ -94,6 +121,20 @@ func Wrap(inner llm.Provider, pg *db.DB, model, profName, thinkingType, reasonin
 // llm_records). 사용량·진단은 OpenRouter 정책이 따로 남기므로 여기서는 세지 않고, 문맥(Capture·역할)도 바꾸지 않는다.
 func WrapRecordsOnly(inner llm.Provider, pg *db.DB, model, profName string) *Recorder {
 	return &Recorder{inner: inner, pg: pg, model: model, prof: profName, recordsOnly: true}
+}
+
+// WrapOutOfRunRecords는 회차 밖에서 따로 만든 제공자(선택 후보 분석·최종 판정)의 기록 칸 전용 감싸기다. 기록을 켠 회차에서만
+// 쓴다. WrapRecordsOnly처럼 사용량 행·진단 사건·역할 문맥을 건드리지 않는다(사용량은 호출자 예산이 따로 저장한다). local이면
+// HTTP 상태를 숫자만 담는 Capture에서, 아니면 OpenRouter 상태 칸에서 읽는다. 행을 쓰기 전마다 회차 기록량을 DB에서 다시 읽는다.
+func WrapOutOfRunRecords(inner llm.Provider, pg *db.DB, model, profName string, local bool) *Recorder {
+	return WrapOutOfRunRecordsWithThinking(inner, pg, model, profName, local, "", "")
+}
+
+// WrapOutOfRunRecordsWithThinking은 제공자가 프로필에서 받은 사고 설정도 기록 봉투에 싣는다. 요청의 Thinking 값은
+// 프로필의 사고 유형보다 우선하며, 실제 제공자에 전달한 설정과 같은 값을 사용한다.
+func WrapOutOfRunRecordsWithThinking(inner llm.Provider, pg *db.DB, model, profName string, local bool, thinkingType, reasoningEffort string) *Recorder {
+	return &Recorder{inner: inner, pg: pg, model: model, prof: profName, thinkingType: thinkingType, reasoningEffort: reasoningEffort,
+		recordsOnly: true, statusFromCapture: local, refreshTaskBytes: true}
 }
 
 // parseSession extracts task id and worker role from session strings like
@@ -154,6 +195,8 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 		if recordBodies || diagnosticlog.From(ctx) != nil {
 			ctx, capt = NewMetadataCapture(ctx)
 		}
+	} else if recordBodies && r.statusFromCapture {
+		ctx, capt = NewMetadataCapture(ctx)
 	} else if recordBodies {
 		ctx, httpStatus = withRecordedHTTPStatus(ctx)
 	}
@@ -193,7 +236,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 			}
 			// Heavy trace row — only when body recording is on.
 			if recordBodies {
-				call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
+				call := recordedCall{session: rowSession(ctx, session), taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
 					errorCode: recordErrorCode(ctx, err, answered, lastHTTPStatus(capt, httpStatus))}
 				if answered {
 					msg := acc.Message()
@@ -264,6 +307,8 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		if recordBodies || diagnosticlog.From(ctx) != nil {
 			ctx, capt = NewMetadataCapture(ctx)
 		}
+	} else if recordBodies && r.statusFromCapture {
+		ctx, capt = NewMetadataCapture(ctx)
 	} else if recordBodies {
 		ctx, httpStatus = withRecordedHTTPStatus(ctx)
 	}
@@ -284,7 +329,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 	if recordBodies {
 		// 원자 호출은 오류 없이 돌아온 것만 응답을 받은 것으로 본다(오류와 같이 온 부분 응답은 본문으로 남기지 않는다).
 		answered := err == nil
-		call := recordedCall{session: session, taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
+		call := recordedCall{session: rowSession(ctx, session), taskID: taskID, worker: worker, start: start, usage: usage, stopReason: stopReason, err: err,
 			errorCode: recordErrorCode(ctx, err, answered, lastHTTPStatus(capt, httpStatus))}
 		if answered {
 			call.request, call.response = &req, &msg
@@ -367,7 +412,9 @@ func (r *Recorder) record(call recordedCall) {
 	if err := r.pg.InsertLLMRecord(rec); err != nil {
 		runRecordBudget.release(call.taskID, reserved)
 		log.Print("[llmrec] insert failed")
+		return
 	}
+	runRecordBudget.commit(call.taskID, reserved)
 }
 
 // recordTexts는 한 행의 글 칸(error·request_body·response_body)이다. 회차 상한은 이 칸들의 바이트 합으로 센다.
@@ -385,6 +432,10 @@ func (t recordTexts) bytes() int64 {
 // 없음). 행(토큰·상태·지연)은 어느 경우에도 남는다.
 func (r *Recorder) fitRecordText(rec *db.LLMRecord, call recordedCall) int64 {
 	load := func() (int64, error) { return r.pg.LLMRecordBytesForTask(call.taskID) }
+	if r.refreshTaskBytes && runRecordBudget.refresh(call.taskID, load) != nil {
+		rec.Error, rec.RequestBody, rec.ResponseBody = "", "", ""
+		return 0
+	}
 	for _, choice := range append(r.bodyChoices(call), recordTexts{errorCode: call.errorCode}) {
 		n := choice.bytes()
 		ok, err := runRecordBudget.reserve(call.taskID, n, load)

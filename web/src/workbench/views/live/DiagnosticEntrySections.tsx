@@ -22,7 +22,6 @@ const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string>
   not_supported: "캡처 미지원 또는 승인 없음",
   failed: "캡처 실패",
   storage_unavailable: "캡처 저장소 사용 불가",
-  shared_omitted: "공유용에서 생략",
   capacity_omitted: "용량 초과로 생략",
   binding_invalid: "현재 결속·이미지 검증 실패",
 };
@@ -344,7 +343,7 @@ export function DiagnosticEntrySections({
     <>
       {/* ARTEX 발견 상세처럼(사용자 11/17): 판정 · 유형 · 위험도 · 시각은 위 상태 칸이 말하고, 상세 보고(Markdown) · 증거는
           칸 안 카드로 펼쳐 두되 높이를 묶은 상자에서 스크롤한다. 검증 방식 · 실행 · 증거 버전 · 단계별 호출/근거 ID · digest
-          같은 기록 값('기술 정보')은 보는 사람에게 필요 없어 뺐다(사용자 11/19) — 내부 상세 사본(내려받기)에는 남는다 */}
+          같은 기록 값('기술 정보')은 보는 사람에게 필요 없어 뺐다(사용자 11/19) — HTML · Word 보고서(내려받기)에는 남는다 */}
       {/* 업무 규칙 검토(#914): 사람이 확인할 일이라 맨 위에 둔다. 서버가 준 후보에만 */}
       <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
       <Isec>

@@ -275,7 +275,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     vi.mocked(api.fetchRemediation).mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
     selectSaved(completed);
     records(true);
-    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
     const detail = screen.getByRole("complementary", { name: "선택한 점검" });
     await waitFor(() => expect(detail).toHaveTextContent("검토 필요"));
     const row = screen.getByRole("button", { name: /job-1/ });
@@ -555,7 +555,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
     vi.mocked(api.fetchRemediation).mockClear();
     selectSaved(completed);
-    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
     fireEvent.click(within(panel()).getByRole("button", { name: "목록에 다시 보이기" }));
     expect(window.localStorage.getItem(`abc2lab-hidden-runs:${catalog.ownerContext}`)).toBe("[]");
     // 기본 목록으로 돌아가면 다시 보인다
@@ -574,7 +574,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     setItem.mockRestore();
   });
 
-  it("대시보드의 끝난 점검 목록에서도 숨긴 점검을 뺀다", () => {
+  it("대시보드(점검별) 점검 고르기에서도 숨긴 점검을 뺀다 — 진행 중 · 끝난 점검 목록은 11/30 에 뺐다", async () => {
     savedRows([completed]);
     window.localStorage.setItem(`abc2lab-hidden-runs:${catalog.ownerContext}`, JSON.stringify([completed.id]));
     render(
@@ -582,9 +582,11 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
         <UrlDashboardLive />
       </ShellContext.Provider>,
     );
-    const done = screen.getByRole("heading", { name: "보존된 끝난 점검" }).closest("section") as HTMLElement;
-    expect(done).toHaveTextContent("0건");
-    expect(within(done).queryByRole("button", { name: /job-1/ })).toBeNull();
+    await screen.findByRole("region", { name: "요약" });
+    expect(screen.queryByRole("heading", { name: "보존된 끝난 점검" })).toBeNull();
+    // 고를 점검이 숨긴 것뿐이면 고르기 칸 자체가 없다
+    const picker = screen.queryByRole("combobox", { name: "볼 점검" }) as HTMLSelectElement | null;
+    expect(picker ? [...picker.options].map((o) => o.value) : []).not.toContain(completed.id);
   });
 
   it("레일의 이어 보지 않는 끝난 점검 수에서 숨긴 점검을 뺀다", () => {

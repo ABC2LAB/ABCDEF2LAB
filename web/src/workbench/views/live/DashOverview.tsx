@@ -1,7 +1,7 @@
 "use client";
 
 // 통합 대시보드(전체 보기, 2026-11-26): 점검 하나가 아니라 최근 점검 전체를 모아 본다.
-// 위에서 아래로 '운영 상태 → 지금 할 일 → 판정(추이 · 지금 구성) → 대상별 · 전송 통제 → 전체 취약점 · 진행 중 → 끝난 점검'.
+// 위에서 아래로 '집계 기준 → 조치 현황 → 판정(추이 · 발견된 취약점) → 전체 취약점(한 줄) → 대상별 · 전송 통제'(끝난 점검 표는 왼쪽 목록에 있어 뺐다, 사용자 11/30).
 // - 서버에 전체 합계 API 가 없어 목록 한 쪽(최근 n건)의 점검마다 읽어 더한다. 그래서 머리에 '최근 n건 기준'을 늘 적는다.
 // - 같은 대상을 여러 번 점검하면 같은 취약점이 겹쳐 세지므로, 발견된 취약점 · 대상별 · 전체 취약점 목록은 '대상마다 마지막 점검'만 쓴다.
 //   점검마다의 결과는 추이 차트(점검 하나 = 막대 하나, 같은 대상끼리 묶어 시간 순)로 따로 보인다.
@@ -15,58 +15,47 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
-import { activeURLRun, endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import { readURLStatus, type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
+import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { readURLStatus, type URLDiagnosisJob } from "@/lib/diagnosis/diagnosis-url";
 import { type DiagnosticOutcome, diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
 import type { RemediationData, RemediationEntry } from "@/lib/diagnosis/remediation";
-import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 import { entrySeverity } from "@/lib/diagnosis/severity";
 
 import { SEVL, type SevKey } from "../../data/findings";
 import { cx } from "../../lib/cx";
-import { fetchRemediation, fetchRequestApprovals, type RequestApprovalState } from "../../live/api";
+import { fetchRemediation } from "../../live/api";
 import { pickFinding } from "../../live/findingPick";
 import { useHiddenRunIDs } from "../../live/hiddenRuns";
-import { dateTimeOf, fmtDur, sevKey } from "../../live/map";
+import { dateTimeOf, sevKey } from "../../live/map";
 import {
   fetchProductVerdicts,
   type OracleValue,
   type ProductVerdictList,
   type ProductVerdictShown,
 } from "../../live/productVerdicts";
-import { useRunInput } from "../../live/runInput";
-import { runDurationSec, runElapsedSec } from "../../live/runTiming";
-import { HEALTH_PATH } from "../../live/stuckRelease";
-import { selectUrlRun, useUrl } from "../../live/urlDiagnosis";
+import { type FollowupPage, followupState, readFollowup } from "../../live/remediationFollowup";
+import { selectUrlRun } from "../../live/urlDiagnosis";
 import { urlHost, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { usePoll } from "../../live/usePoll";
-import { readWorkflow, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell, type View } from "../../shell";
-import { HelpTip } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { RunListStatus } from "./runRows";
 import { entryEp } from "./UrlLiveLive";
 import { UrlHead } from "./urlParts";
 
-/** 끝난 점검 표 · 진행 중 목록에 보이는 줄 수. 나머지는 '전체 보기' */
-const OVERVIEW_ROWS = 5;
 /** 추이 차트에 그리는 끝난 점검 수(오래된 것부터 왼쪽) */
 const TREND_RUNS = 14;
 /** 대상별 · 점검별 전송 줄 수 */
 const LIST_ROWS = 6;
 /** 전체 취약점 목록에 처음 보이는 줄 수. 나머지는 [더 보기]로 이만큼씩 */
 const VULN_ROWS = 10;
-/** 진행 중 점검(승인 대기 · 단계 · 전송 통제)을 다시 읽는 간격(ms) */
-const ACTIVE_POLL_MS = 10_000;
 /** 끝난 점검 읽기가 일부 실패했을 때 실패한 점검만 다시 읽는 간격(ms)과 횟수 상한(#978 이동찬 리뷰: 일시 오류가 남지 않게) */
 const ENDED_RETRY_MS = 15_000;
 const ENDED_RETRIES = 4;
 /** 점검마다 읽는 요청을 한 번에 보내는 점검 수(#978 이경준 리뷰 P3: 최근 25건을 한꺼번에 보내지 않는다) */
 const READ_CONCURRENCY = 5;
-/** 대상 승인이 이 안에 끝나면 '만료 임박'(ms) */
-const EXPIRY_SOON_MS = 60 * 60 * 1000;
 /** 큰 막대 안에 수를 적는 최소 비율(더 좁으면 범례가 수를 맡는다) */
 const INLINE_LABEL_SHARE = 0.12;
 /** 추이 차트 세로 눈금 최대 칸 수 */
@@ -134,6 +123,8 @@ export type Vuln = {
   sev: SevF;
   verdict: VKey;
   entry: string | null;
+  /** 저장된 조치가 있어 이행점검 대상인지(서버 이행점검 항목 = 조치 산출물이 있는 보고서 항목) */
+  fix: boolean;
   at: string;
   where: { m: string | null; p: string; more: number } | null;
 };
@@ -227,7 +218,7 @@ export function e2ReadOf(read: SourceRead<E2Flow>): E2Read {
 
 async function readEnded(task: string, signal: AbortSignal): Promise<EndedStat> {
   const [rem, pv, flow] = await Promise.all([
-    fetchRemediation(task, "internal"),
+    fetchRemediation(task),
     sourceOf(fetchProductVerdicts(task, signal)),
     sourceOf(getE2Flow(task, undefined, signal)),
   ]);
@@ -259,6 +250,7 @@ export function endedStatOf(
       sev: sevOf(e),
       verdict: OUTCOME_V[diagnosticOutcome(e) as Exclude<DiagnosticOutcome, "negative">],
       entry: e.entry_id,
+      fix: !!e.record,
       at: e.observed_at,
       where: entryEp(e),
     })),
@@ -268,6 +260,7 @@ export function endedStatOf(
       sev: "none" as const,
       verdict: PV_V[r.oracleValue],
       entry: null,
+      fix: false,
       at: r.observedAt,
       where: { m: null, p: r.resourceRef, more: 0 },
     })),
@@ -299,82 +292,6 @@ async function readEndedRun(row: URLRunSummary, owner: string | null, signal: Ab
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     return { host, hostFailed, stat: "error" };
   }
-}
-
-/** 끝난 점검 표 '전송 기록' 칸: 감사 기록 검증 결과(기록이 없으면 —, 조회에 실패했으면 못 읽음) */
-export function journalText(e2: E2Read): string {
-  if (e2 === "absent") return "—";
-  if (e2 === "none") return "진단 요청 없음";
-  if (e2 === "failed") return "못 읽음";
-  return e2 === "invalid" ? "검증 실패" : "검증됨";
-}
-
-/** 진행 중 점검 줄의 전송 통제 글(기록이 없으면 null) */
-export function activeE2Text(e2: E2Read): string | null {
-  if (isE2Sum(e2)) return `허용 ${e2.allowed} · 막음 ${e2Blocked(e2)}`;
-  if (e2 === "none") return "진단 요청 전";
-  if (e2 === "invalid") return "전송 기록 검증 실패";
-  return e2 === "failed" ? "전송 기록 못 읽음" : null;
-}
-
-/** 진행 중 점검 하나: 상태 · 탐색 흐름(단계) · 승인 대기 · 전송 통제 */
-export type ActiveInfo = {
-  job: URLDiagnosisJob | null;
-  /** 상태 조회 실패(어느 모드 · 단계인지 모른다 — 승인 대기 · 만료 임박을 확인하지 못함) */
-  jobFailed: boolean;
-  flow: WorkflowSnapshot | null;
-  pending: RequestApproval[] | null;
-  /** 사용자 승인 모드인데 승인 대기 조회에 실패함 */
-  pendingFailed: boolean;
-  /** 탐색 흐름 조회 실패(범위 확인 대기인지 모른다) */
-  flowFailed: boolean;
-  e2: E2Read;
-};
-
-/** 진행 중 점검 하나의 읽은 결과를 모은다(읽기는 readActive) */
-export function activeInfoOf(reads: {
-  status: SourceRead<URLDiagnosisJob>;
-  flow: SourceRead<WorkflowSnapshot | null>;
-  approvals: SourceRead<Pick<RequestApprovalState, "approvals">>;
-  e2: SourceRead<E2Flow>;
-}): ActiveInfo {
-  const { status, flow, approvals, e2 } = reads;
-  return {
-    job: status.state === "ok" ? status.value : null,
-    jobFailed: status.state === "failed",
-    flow: flow.state === "ok" ? flow.value : null,
-    pending:
-      approvals.state === "ok" && approvals.value.approvals
-        ? approvals.value.approvals.filter((a) => a.state === "pending")
-        : null,
-    pendingFailed: approvals.state === "failed",
-    flowFailed: flow.state === "failed",
-    e2: e2ReadOf(e2),
-  };
-}
-
-/**
- * 진행 중 사용자 승인 점검의 승인 대기를 읽는다. 403 은 실행 결속 없음만이 아니라 작업 조회 일시 실패도 같은 403 이라 가를 수
- * 없어 조회 실패로 둔다(#989 이동찬 P2). 결속은 작업을 띄울 때(admitRun) 잡혀 진행 중 점검에선 거의 늘 있다.
- */
-export function readActiveApprovals(
-  task: string,
-  read: (task: string) => Promise<RequestApprovalState> = fetchRequestApprovals,
-): Promise<SourceRead<RequestApprovalState>> {
-  return sourceOf(read(task));
-}
-
-async function readActive(row: URLRunSummary, owner: string, signal: AbortSignal): Promise<ActiveInfo> {
-  const status = await sourceOf(readURLStatus(row.id, owner, signal));
-  const job = status.state === "ok" ? status.value : null;
-  const task = row.task_id ?? job?.task_id ?? null;
-  const none: SourceRead<never> = { state: "absent" };
-  const [flow, approvals, e2] = await Promise.all([
-    job?.input.workflow_mode && job.started ? sourceOf(readWorkflow(job)) : none,
-    task && job?.input.workflow_mode === "user_approval_v1" ? readActiveApprovals(task) : none,
-    task && job?.started ? sourceOf(getE2Flow(task, undefined, signal)) : none,
-  ]);
-  return activeInfoOf({ status, flow, approvals, e2 });
 }
 
 /**
@@ -411,38 +328,6 @@ function useEndedRuns(rows: readonly URLRunSummary[], owner: string | null, enab
   return poll;
 }
 
-function useActiveInfos(rows: readonly URLRunSummary[], owner: string | null, enabled: boolean) {
-  return usePoll(
-    async (signal) => {
-      const out = new Map<string, ActiveInfo>();
-      await mapLimit(rows, READ_CONCURRENCY, async (r) => {
-        out.set(r.id, await readActive(r, owner as string, signal));
-      });
-      return out;
-    },
-    [rows.map((r) => `${r.id}:${r.revision}`).join(",")],
-    { enabled: enabled && !!owner && rows.length > 0, intervalMs: ACTIVE_POLL_MS },
-  );
-}
-
-/** 준비 서비스 health(인증 없음). 404 면 이 경로가 없는 서버라 칸을 두지 않는다 */
-type Health = "ready" | "not_ready" | "absent" | "error";
-async function readHealth(signal: AbortSignal): Promise<Health> {
-  try {
-    const res = await fetch(HEALTH_PATH, { cache: "no-store", redirect: "error", signal });
-    if (res.status === 404) return "absent";
-    if (!res.ok) return "not_ready";
-    const body: unknown = await res.json();
-    return typeof body === "object" && body !== null && (body as { ready?: unknown }).ready === true
-      ? "ready"
-      : "not_ready";
-  } catch {
-    return "error";
-  }
-}
-
-const minutesAgo = (iso: string, now: number) => Math.max(0, Math.round((now - (Date.parse(iso) || now)) / 60000));
-const minutesLeft = (iso: string, now: number) => Math.round(((Date.parse(iso) || now) - now) / 60000);
 /** 'MM/DD'(서버 시각이 없으면 null) */
 const monthDay = (iso: string | undefined | null) =>
   iso ? dateTimeOf(iso).slice(5, 10).replace("-", "/") || null : null;
@@ -459,61 +344,64 @@ function useOpenRun() {
     });
 }
 
-/** 점검 이름: 주소(그 점검 입력을 한 번 읽음), 못 읽으면 표시 이름 · ID */
-function RunName({ row }: { row: URLRunSummary }) {
-  const owner = useUrlRuns((st) => st.owner);
-  const info = useRunInput(row.id, owner);
-  return (
-    <span className={s["ov-name"]}>
-      {row.task_id ? <span className={s["r-no"]}>{`${row.task_id}.`}</span> : null}
-      <b>{info ? info.host : row.display_name?.trim() || row.id}</b>
-      {info?.mode ? <span className={s["ov-mut"]}>{info.mode}</span> : null}
-    </span>
-  );
+// ── 조치 현황 한 줄(사용자 11/30, OFFen 대시보드 참고): 전체 발견 · 조치 완료 · 미조치 + 지난 점검 대비 ──
+/**
+ * 수는 '전체 취약점' 표 줄 기준: 조치 완료 = 이행점검 수정 확인(담당자 판정), 미조치 = 나머지(마지막 점검에서 다시 보인 것 ·
+ * 미점검 · 확인 불가 — 닫혔다고 볼 근거가 없음), 전체 발견 = 둘의 합. 지난 점검 대비 = 대상마다 그 앞 점검(결과가 있는 바로 앞
+ * 점검, 없으면 0)의 취약점 수와 견준 합 — 그 앞 점검엔 '조치 완료'가 없으므로 전체 발견 · 미조치만 견준다.
+ * 이행점검을 읽는 중이거나 못 읽은 대상이 있으면 조치 완료 · 미조치는 확정하지 않는다(절대 규칙 5)
+ */
+export type FixTally = { total: number; fixed: number | null; open: number | null; prevTotal: number; unread: number };
+export function fixTallyOf(
+  rows: readonly VulnRow[],
+  groups: readonly TargetGroup[],
+  runOf: (r: URLRunSummary) => EndedRun | undefined,
+): FixTally {
+  const unread = rows.filter((x) => x.fu === "loading" || x.fu === "failed").length;
+  const fixed = rows.filter((x) => x.fu === "fixed").length;
+  let prevTotal = 0;
+  for (const g of groups) {
+    if (!g.latest) continue;
+    for (const r of g.rows.slice(g.rows.indexOf(g.latest) + 1)) {
+      const st = usableStat(r, runOf(r));
+      if (st) {
+        prevTotal += st.items.length;
+        break;
+      }
+    }
+  }
+  return {
+    total: rows.length,
+    fixed: unread ? null : fixed,
+    open: unread ? null : rows.length - fixed,
+    prevTotal,
+    unread,
+  };
 }
 
-/** 지금 할 일 칸: 이름 · 수 · 보조 글, 수가 있으면 노랗게, 누르면 그 화면 */
-function TodoTile({
-  k,
-  n,
-  sub,
-  onOpen,
-  tip,
-}: {
-  k: string;
-  n: number | null;
-  sub: ReactNode;
-  onOpen?: () => void;
-  tip?: ReactNode;
-}) {
-  const body = (
-    <>
-      <span className={s["ov-tk"]}>
-        {k}
-        {tip}
-      </span>
-      <span className={s["ov-tv"]}>{n ?? "—"}</span>
-      <span className={s["ov-ts"]}>{sub}</span>
-    </>
-  );
-  const hot = !!n;
-  return onOpen && hot ? (
-    <button className={cx(s["ov-tile"], s.hot)} type="button" onClick={onOpen}>
-      {body}
-    </button>
-  ) : (
-    <div className={cx(s["ov-tile"], hot && s.hot)}>{body}</div>
-  );
-}
-
-/** 운영 상태 칩: 글 + 모양(●/▲/–). 색만으로 뜻을 전하지 않는다 */
-function Chip({ tone, title, children }: { tone: "ok" | "warn" | "unk" | "bad"; title?: string; children: ReactNode }) {
-  const mark = { ok: "●", warn: "▲", unk: "–", bad: "✕" }[tone];
+/** 지난 점검 대비 글: ▲ 늘어남 · ▼ 줄어듦 · − 그대로. bad = 늘어나면 나쁜 수(빨강) */
+function Delta({ d, bad }: { d: number; bad: boolean }) {
+  let mark = "−";
+  let tone: string | null = null;
+  if (d !== 0) {
+    mark = d > 0 ? "▲" : "▼";
+    tone = d > 0 === bad ? "ov-dbad" : "ov-dgood";
+  }
   return (
-    <span className={cx(s["ov-chip"], s[`ov-${tone}`])} title={title}>
+    <span className={cx(s["ov-kd"], tone && s[tone])}>
       <span aria-hidden="true">{mark}</span>
-      {children}
+      {` ${Math.abs(d)} 지난 점검 대비`}
     </span>
+  );
+}
+
+function KpiTile({ k, n, sub, alert }: { k: string; n: number | null; sub: ReactNode; alert?: boolean }) {
+  return (
+    <div className={s["ov-kpi"]}>
+      <span className={s["ov-tk"]}>{k}</span>
+      <span className={cx(s["ov-kv"], alert && !!n && s["ov-kalert"])}>{n ?? "—"}</span>
+      <span className={s["ov-ts"]}>{sub}</span>
+    </div>
   );
 }
 
@@ -807,15 +695,6 @@ export function ThinBar({ parts, max }: { parts: { cls: string; n: number }[]; m
   );
 }
 
-const SEV_BAR: Record<SevF, string> = {
-  crit: "ov-scrit",
-  hi: "ov-shi",
-  mid: "ov-smid",
-  lo: "ov-slo",
-  info: "ov-sinfo",
-  none: "ov-snone",
-};
-
 function SevTag({ k }: { k: SevF }) {
   return <span className={cx(s.sev, k === "none" ? s["sev-none"] : s[k])}>{sevText(k)}</span>;
 }
@@ -838,8 +717,8 @@ const SEV_PAINT: Readonly<Record<SevF, string>> = {
 };
 /** 위험도별 범례에 0 이어도 늘 보이는 등급(정보성 · 미평가는 있을 때만) */
 const MAIN_SEVS: ReadonlySet<SevF> = new Set<SevF>(["crit", "hi", "mid", "lo"]);
-/** 원형 조각 하나: sw = 범례 네모 칸 class, paint = 고리 색 */
-export type DonutPart = { key: string; name: string; n: number; sw: string; paint: string };
+/** 원형 조각 하나: key = 위험도, paint = 고리 색(위험도 딱지 점과 같은 색) */
+export type DonutPart = { key: SevF; name: string; n: number; paint: string };
 /** 위험도별 조각: 취약점 줄 전부의 위험도(검토 필요는 추정 등급 · 없으면 미평가) — 가운데 전체 수와 합이 같다 */
 export function sevParts(items: readonly Vuln[]): DonutPart[] {
   const n = (k: SevF) => items.filter((it) => it.sev === k).length;
@@ -847,7 +726,6 @@ export function sevParts(items: readonly Vuln[]): DonutPart[] {
     key: k,
     name: sevText(k),
     n: n(k),
-    sw: SEV_BAR[k],
     paint: SEV_PAINT[k],
   }));
 }
@@ -909,14 +787,13 @@ export function Donut({
   );
 }
 
-/** 원형 범례: 줄마다 색 칸 · 이름 · 수(0 도 적는다) */
-function DonutLegend({ parts }: { parts: readonly DonutPart[] }) {
+/** 원형 범례: 줄마다 위험도 딱지(목록 · 보고서와 같은 모양, 점 색 = 조각 색) · 수(0 도 적는다, 사용자 11/30) */
+export function DonutLegend({ parts }: { parts: readonly DonutPart[] }) {
   return (
     <ul className={s["ov-dleg"]}>
       {parts.map((p) => (
         <li key={p.key} className={s["ov-dli"]}>
-          <span className={cx(s["ov-sw"], s[p.sw])} aria-hidden="true" />
-          <span>{p.name}</span>
+          <SevTag k={p.key} />
           <b className={s["ov-dlv"]}>{p.n}</b>
         </li>
       ))}
@@ -926,7 +803,137 @@ function DonutLegend({ parts }: { parts: readonly DonutPart[] }) {
 
 // ── 전체 취약점 목록(사용자 11/30): 대상마다 마지막 점검의 취약점 줄 전부 ──
 /** 목록 줄 하나: 취약점 · 대상 · 그 점검(누르면 보고서) · task(그 취약점을 고름) */
-export type VulnRow = { it: Vuln; host: string; row: URLRunSummary; task: string | null };
+/**
+ * 이행점검 칸(사용자 11/30): 수정 확인 · 다시 관찰됨 · 확인 불가는 담당자가 그 전 점검의 조치를 판정한 것(서버가 지어내지
+ * 않는다), 미점검 = 조치는 있는데 아직 판정 전이거나 뒤에 돌린 점검이 없음, none = 저장된 조치가 없어 이행점검 대상이 아님,
+ * loading · failed = 이행점검 결과를 읽는 중 · 못 읽음(미점검으로 보이지 않게 — 절대 규칙 5)
+ */
+export type FuMark = "fixed" | "reproduced" | "inconclusive" | "open" | "none" | "loading" | "failed";
+export type VulnRow = { it: Vuln; host: string; row: URLRunSummary; task: string | null; fu: FuMark };
+/**
+ * 화면에는 점검 · 미점검 두 가지만(사용자 11/30). 담당자 판정 셋(수정 확인 · 다시 관찰됨 · 확인 불가)은 '점검'으로 묶고 실제 결과는
+ * 마우스를 올리면 보인다. 조치 없음(—) · 읽는 중 · 못 읽음은 칩에 넣지 않는다
+ */
+type FuShown = "done" | "open";
+const fuShownOf = (fu: FuMark): FuShown | null => {
+  if (fu === "open") return "open";
+  return fu === "fixed" || fu === "reproduced" || fu === "inconclusive" ? "done" : null;
+};
+const FU_SHOWN_TEXT: Readonly<Record<FuShown, string>> = { done: "점검", open: "미점검" };
+/** 점검 = 강조색 바탕, 미점검 = 점선(.tag 갈래) */
+const FU_SHOWN_TAG: Readonly<Record<FuShown, string>> = { done: "lg", open: "ex" };
+/** 칸 글(점검 · 미점검이 아닐 때)과 마우스를 올렸을 때 보이는 실제 결과 */
+const FU_TEXT: Readonly<Record<FuMark, string>> = {
+  fixed: "수정 확인",
+  reproduced: "다시 관찰됨",
+  inconclusive: "확인 불가",
+  open: "아직 판정 전이거나 뒤에 돌린 점검이 없어요",
+  none: "—",
+  loading: "확인 중",
+  failed: "못 읽음",
+};
+/** 이행점검으로 거르는 칩(있는 것만) */
+const FU_CHIPS: readonly FuShown[] = ["open", "done"];
+/** 이행점검 조회에서 '이 짝은 이행점검이 없음'으로 읽는 상태: 조치 없음 · 경로 없음(404), 다른 대상 · 순서 아님(409) */
+const FOLLOWUP_ABSENT: readonly number[] = [404, 409];
+
+/** 대상 하나의 이행점검 짝: 마지막 점검(last)이 그 전 점검(prev, 저장된 조치가 있는 가장 가까운 앞 점검)의 조치를 다시 본 회차 */
+export type FollowupPair = { key: string; host: string; prev: URLRunSummary; prevTask: string; lastTask: string };
+export function followupPairsOf(
+  groups: readonly TargetGroup[],
+  runOf: (r: URLRunSummary) => EndedRun | undefined,
+): FollowupPair[] {
+  return groups.flatMap((g) => {
+    const lastTask = g.stat?.task;
+    if (!g.latest || !lastTask) return [];
+    const older = g.rows.slice(g.rows.indexOf(g.latest) + 1);
+    for (const prev of older) {
+      const st = runOf(prev)?.stat;
+      if (isStat(st) && st.task && st.items.some((it) => it.fix))
+        return [{ key: `${st.task}>${lastTask}`, host: g.host, prev, prevTask: st.task, lastTask }];
+    }
+    return [];
+  });
+}
+
+/** 짝마다 그 전 점검의 이행점검(뒤 회차 = 마지막 점검)을 읽는다. 한 번에 READ_CONCURRENCY 건씩 */
+function useFollowupReads(pairs: readonly FollowupPair[], enabled: boolean) {
+  return usePoll(
+    async (signal) => {
+      const out = await mapLimit(pairs, READ_CONCURRENCY, (p) =>
+        sourceOf(readFollowup(p.prevTask, p.lastTask, undefined, signal), FOLLOWUP_ABSENT),
+      );
+      return new Map(pairs.map((p, i) => [p.key, out[i] as SourceRead<FollowupPage>]));
+    },
+    [pairs.map((p) => p.key).join(",")],
+    { enabled: enabled && pairs.length > 0 },
+  );
+}
+
+/** 판정 전 이행점검 항목이 마지막 점검의 어느 줄과 같은 취약점인지(서버가 잇지 않아 제목 · 메서드 · 경로로 견줌) */
+const sameVuln = (a: Vuln, b: Vuln) =>
+  a.title === b.title && (a.where?.m ?? null) === (b.where?.m ?? null) && a.where?.p === b.where?.p;
+
+const byVuln = (a: VulnRow, b: VulnRow) =>
+  // 수정 확인(닫힌 취약점)은 맨 뒤로
+  Number(a.fu === "fixed") - Number(b.fu === "fixed") ||
+  V_ORDER.indexOf(a.it.verdict) - V_ORDER.indexOf(b.it.verdict) ||
+  SEV_RANK.indexOf(a.it.sev) - SEV_RANK.indexOf(b.it.sev) ||
+  b.it.at.localeCompare(a.it.at);
+
+/**
+ * 마지막 점검 줄에 이행점검 결과를 얹는다. 담당자가 판정한 그 전 점검의 조치 중 다시 관찰됨은 근거로 고른 마지막 점검 줄에
+ * 표시하고(같은 취약점을 두 줄로 세지 않게), 근거 줄이 없으면 · 수정 확인 · 확인 불가는 그 전 점검의 줄로 더한다.
+ * 판정 전 조치도 빼지 않는다(#1030 경준 리뷰 P2 — 마지막 점검에서 안 보였다고 판정 없이 미조치에서 빼면 닫힌 것으로 세는 셈,
+ * 절대 규칙 5): 판정 전엔 근거 줄(evidence_entry_id)이 없어 같은 취약점인지 서버가 알려 주지 않으므로, 마지막 점검에 제목 ·
+ * 메서드 · 경로가 같은 줄이 있으면 그 줄을 '미점검'으로 두고, 없으면 그 전 점검의 줄을 '미점검'으로 더한다. 제목 · 경로가
+ * 바뀌어 다시 나온 취약점은 두 줄이 될 수 있다.
+ * 이행점검이 없는 짝(404 · 409)은 마지막 점검 줄만 그대로 둔다 — 짝은 앞 점검에 저장된 조치가 있을 때만 지어 결과는 준비돼
+ * 있으므로 409 는 대개 다른 대상 · 작업 결속 없음이다.
+ */
+export function withFollowup(
+  rows: readonly VulnRow[],
+  pairs: readonly FollowupPair[],
+  reads: ReadonlyMap<string, SourceRead<FollowupPage>> | null,
+  runOf: (r: URLRunSummary) => EndedRun | undefined,
+): VulnRow[] {
+  const out = rows.map((x) => ({ ...x }));
+  for (const p of pairs) {
+    const mine = out.filter((x) => x.task === p.lastTask);
+    const read = reads?.get(p.key);
+    if (!read || read.state === "failed") {
+      for (const x of mine) if (x.it.fix) x.fu = read ? "failed" : "loading";
+      continue;
+    }
+    if (read.state === "absent") continue;
+    const prevStat = runOf(p.prev)?.stat;
+    const prevItems = isStat(prevStat) ? prevStat.items : [];
+    for (const item of read.value.items) {
+      const st = followupState(item);
+      if (st === "pending") {
+        const it = prevItems.find((v) => v.key === item.entry_id);
+        if (!it) continue;
+        const same = mine.find((x) => sameVuln(x.it, it));
+        if (same) {
+          if (same.fu === "none") same.fu = "open";
+        } else out.push({ it, host: p.host, row: p.prev, task: p.prevTask, fu: "open" });
+        continue;
+      }
+      if (st === "reproduced") {
+        const ev = item.review?.evidence_entry_id;
+        const hit = ev ? mine.find((x) => x.it.key === ev) : undefined;
+        if (hit) {
+          hit.fu = "reproduced";
+          continue;
+        }
+      }
+      // 그 전 점검의 결과에 없는 항목은 줄을 지어내지 않는다(판정 · 위험도를 모름)
+      const it = prevItems.find((v) => v.key === item.entry_id);
+      if (it) out.push({ it, host: p.host, row: p.prev, task: p.prevTask, fu: st });
+    }
+  }
+  return out.sort(byVuln);
+}
 const V_ORDER: readonly VKey[] = ["c", "r", "u"];
 const V_NAME = Object.fromEntries(VERDICTS) as Record<VKey, string>;
 /** 판정 딱지 모양(보고서와 같게): 확정 = 기본, 검토 필요 = 점선, 판단 불가 = 회색 */
@@ -937,14 +944,17 @@ export function vulnRowsOf(groups: readonly TargetGroup[]): VulnRow[] {
   return groups
     .flatMap((g) => {
       const { stat, latest } = g;
-      return stat && latest ? stat.items.map((it) => ({ it, host: g.host, row: latest, task: stat.task ?? null })) : [];
+      return stat && latest
+        ? stat.items.map((it) => ({
+            it,
+            host: g.host,
+            row: latest,
+            task: stat.task ?? null,
+            fu: (it.fix ? "open" : "none") as FuMark,
+          }))
+        : [];
     })
-    .sort(
-      (a, b) =>
-        V_ORDER.indexOf(a.it.verdict) - V_ORDER.indexOf(b.it.verdict) ||
-        SEV_RANK.indexOf(a.it.sev) - SEV_RANK.indexOf(b.it.sev) ||
-        b.it.at.localeCompare(a.it.at),
-    );
+    .sort(byVuln);
 }
 
 /** 전체 취약점 줄을 누를 때: 보고서 항목이면 보고서가 그 취약점 상세를 열도록 고른다(제품 판정 줄은 보고서만 연다) */
@@ -955,12 +965,14 @@ export function pickVuln(x: VulnRow): void {
 const whereText = (w: NonNullable<Vuln["where"]>) =>
   [w.m, w.p, w.more ? `외 ${w.more}곳` : null].filter(Boolean).join(" ");
 
-/** 전체 취약점 표: 판정 칩 · 대상 고르기 · 찾기, 위험도 · 취약점 + 경로 · 대상 · 판정 · 발견 */
+/** 전체 취약점 표: 판정 칩 · 이행점검 칩 · 대상 고르기 · 찾기, 위험도 · 취약점 + 경로 · 대상 · 판정 · 이행점검 · 발견 */
 export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: (x: VulnRow) => void }) {
   const [only, setOnly] = useState<VKey | null>(null);
+  const [fuOnly, setFuOnly] = useState<FuShown | null>(null);
   const [host, setHost] = useState("");
   const [q, setQ] = useState("");
   const [pages, setPages] = useState(1);
+  const top = useRef<HTMLDivElement>(null);
   const hosts = [...new Set(rows.map((x) => x.host))].sort();
   const hostNow = hosts.includes(host) ? host : "";
   const needle = q.trim().toLowerCase();
@@ -970,14 +982,15 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
       (!needle || [x.it.title, x.it.where?.p ?? ""].some((t) => t.toLowerCase().includes(needle))),
   );
   const count = (k: VKey) => base.filter((x) => x.it.verdict === k).length;
-  const shown = only ? base.filter((x) => x.it.verdict === only) : base;
+  const fuCount = (k: FuShown) => base.filter((x) => fuShownOf(x.fu) === k).length;
+  const shown = base.filter((x) => (!only || x.it.verdict === only) && (!fuOnly || fuShownOf(x.fu) === fuOnly));
   const limit = VULN_ROWS * pages;
   const pick = (k: VKey | null) => {
     setOnly(k);
     setPages(1);
   };
   return (
-    <div className={s["ov-vt"]}>
+    <div className={s["ov-vt"]} ref={top}>
       <div className={s["ov-vtools"]}>
         {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
         <div className={s.filters} role="group" aria-label="판정으로 거르기">
@@ -995,6 +1008,25 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
             >
               {name}
               <span className={s.c}>{count(k)}</span>
+            </button>
+          ))}
+        </div>
+        {/* 이행점검 칩: 누르면 그 결과만, 다시 누르면 전체(보고서 위험도 칩과 같은 방식) */}
+        {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
+        <div className={cx(s.filters, s["ov-vfu"])} role="group" aria-label="이행점검으로 거르기">
+          {FU_CHIPS.filter((k) => fuCount(k) > 0).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={s.fchip}
+              aria-pressed={fuOnly === k}
+              onClick={() => {
+                setFuOnly(fuOnly === k ? null : k);
+                setPages(1);
+              }}
+            >
+              {FU_SHOWN_TEXT[k]}
+              <span className={s.c}>{fuCount(k)}</span>
             </button>
           ))}
         </div>
@@ -1035,12 +1067,14 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
         <span>취약점</span>
         <span>대상</span>
         <span>판정</span>
+        <span>이행점검</span>
         <span>발견</span>
       </div>
       {shown.length ? (
         <ul className={s["ov-vrows"]}>
           {shown.slice(0, limit).map((x) => {
             const vd = VD_CLASS[x.it.verdict];
+            const fuShown = fuShownOf(x.fu);
             return (
               <li key={`${x.row.id}:${x.it.key}`}>
                 <button type="button" className={s["ov-vrow"]} onClick={() => onOpen(x)}>
@@ -1051,6 +1085,18 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
                   </span>
                   <span className={s["ov-vhost"]}>{x.host}</span>
                   <span className={cx(s.vd, vd && s[vd])}>{V_NAME[x.it.verdict]}</span>
+                  {fuShown ? (
+                    <span className={cx(s.tag, s[FU_SHOWN_TAG[fuShown]])} title={FU_TEXT[x.fu]}>
+                      {FU_SHOWN_TEXT[fuShown]}
+                    </span>
+                  ) : (
+                    <span
+                      className={s["ov-mut"]}
+                      title={x.fu === "none" ? "저장된 조치가 없어 이행점검 대상이 아니에요" : undefined}
+                    >
+                      {FU_TEXT[x.fu]}
+                    </span>
+                  )}
                   <span className={s["ov-mut"]}>{monthDay(x.it.at) ?? "—"}</span>
                 </button>
               </li>
@@ -1060,10 +1106,27 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
       ) : (
         <p className={s["ov-note"]}>맞는 취약점이 없어요</p>
       )}
-      {shown.length > limit ? (
-        <button type="button" className={s["ov-vmore"]} onClick={() => setPages((n) => n + 1)}>
-          더 보기
-        </button>
+      {shown.length > limit || pages > 1 ? (
+        <div className={s["ov-vmores"]}>
+          {shown.length > limit ? (
+            <button type="button" className={s["ov-vmore"]} onClick={() => setPages((n) => n + 1)}>
+              더 보기
+            </button>
+          ) : null}
+          {/* 펼친 뒤 처음 10줄로 돌아가기(사용자 11/30) — 줄어든 표의 머리가 보이게 올린다 */}
+          {pages > 1 ? (
+            <button
+              type="button"
+              className={s["ov-vmore"]}
+              onClick={() => {
+                setPages(1);
+                top.current?.scrollIntoView?.({ block: "nearest" });
+              }}
+            >
+              접기
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -1081,19 +1144,6 @@ export const E2_PARTS: readonly [keyof E2Sum, string, string][] = [
 ];
 const e2Blocked = (e2: E2Sum) => e2.denied + e2.unsupported;
 const e2Sum = (e2: E2Sum) => E2_PARTS.reduce((n, [k]) => n + e2[k], 0);
-
-const STAGES: readonly [string, string][] = [
-  ["crawl", "자산 탐색"],
-  ["scope", "범위 확인"],
-  ["live", "점검 진행"],
-  ["report", "보고서"],
-];
-function stageAt(info: ActiveInfo | undefined): number {
-  const st = info?.flow?.stage;
-  if (st === "crawling") return 0;
-  if (st === "awaiting_selection") return 1;
-  return 2;
-}
 
 /** 대상 하나: 그 대상의 끝난 점검(새것부터) · 결과가 있는 마지막 점검 */
 export type TargetGroup = {
@@ -1170,67 +1220,16 @@ export function e2TallyOf(rows: readonly URLRunSummary[], runOf: (r: URLRunSumma
   }
   return tally;
 }
-/**
- * 운영 상태의 전송 기록 칩. 끝난 점검을 모두 읽고 모두 검증됐을 때만 초록이다. 저널 없음(진단 요청 없음)은 검증으로 세지 않는다 —
- * 취득 기록이 생기기 전 판의 회차는 지워진 저널과 가르지 못한다(계약 workbench-live-data §4 한계)
- */
-export function e2ChipOf(tally: E2Tally): { tone: "ok" | "warn" | "unk"; text: string } {
-  if (!tally.loaded || !tally.total) return { tone: "unk", text: "전송 기록 읽기 전" };
-  const base = tally.invalid
-    ? `전송 기록 검증 실패 ${tally.invalid} / ${tally.total}`
-    : `전송 기록 검증 ${tally.verified.length} / ${tally.total}`;
-  const text = [
-    base,
-    tally.none ? `진단 요청 없음 ${tally.none}` : null,
-    tally.unread ? `못 읽음 ${tally.unread}` : null,
-    tally.absent ? `기록 없음 ${tally.absent}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  if (tally.invalid) return { tone: "warn", text };
-  return { tone: tally.verified.length === tally.total ? "ok" : "unk", text };
-}
-
 /** 전송 통제 카드 머리: 끝난 점검 수 중 검증된 수, 진단 요청 없음 · 검증 실패 · 못 읽음 수 */
-export function e2CardSubOf(tally: E2Tally): string {
-  return [
-    `진단 요청 · 끝난 점검 ${tally.total}건 중 ${tally.verified.length}건`,
-    tally.none ? `진단 요청 없음 ${tally.none}건` : null,
+export function e2CardSubOf(tally: E2Tally): string | null {
+  // 기준 글은 뺐다(사용자 11/30) — 수에서 뺀 점검(검증 실패 · 못 읽음)이 있을 때만 적는다(부분 결과를 온전한 수로 보이지 않게)
+  const note = [
     tally.invalid ? `검증 실패 ${tally.invalid}건 뺌` : null,
     tally.unread ? `못 읽음 ${tally.unread}건 뺌` : null,
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-/**
- * 진행 중 점검의 승인 대기. unread = 승인 대기를 확인하지 못한 점검 수(상태 조회 실패 · 사용자 승인 모드인데 승인 대기 조회
- * 실패). 못 읽은 점검이 있으면 대기 0 을 '할 일 없음'으로 단정하지 않는다(#978 이경준 P2-2).
- */
-export type PendingTally = { pending: { row: URLRunSummary; a: RequestApproval }[]; unread: number };
-export function pendingTallyOf(infos: readonly { row: URLRunSummary; info: ActiveInfo | undefined }[]): PendingTally {
-  return {
-    pending: infos.flatMap(({ row, info }) => (info?.pending ?? []).map((a) => ({ row, a }))),
-    unread: infos.filter(({ info }) => !!info && (info.jobFailed || info.pendingFailed)).length,
-  };
-}
-/** '승인 대기' 칸의 수와 덧글. 못 읽은 점검이 있고 읽은 대기가 0 이면 수를 적지 않는다(0 으로 단정하지 않음) */
-export function pendingTileOf(tally: PendingTally, loaded: boolean): { n: number | null; note: string | null } {
-  if (!loaded) return { n: null, note: null };
-  if (!tally.unread) return { n: tally.pending.length, note: null };
-  return tally.pending.length
-    ? { n: tally.pending.length, note: `못 읽은 점검 ${tally.unread}건` }
-    : { n: null, note: `못 읽은 점검 ${tally.unread}건 · 승인 대기가 있을 수 있음` };
-}
-
-/** '범위 확인 대기'를 확인하지 못한 진행 중 점검 수(상태나 탐색 흐름을 못 읽음, #978 머지 뒤 이경준 리뷰 P3) */
-export function scopeUnreadOf(infos: readonly { info: ActiveInfo | undefined }[]): number {
-  return infos.filter(({ info }) => info?.jobFailed || info?.flowFailed).length;
-}
-/** '범위 확인 대기' 칸 덧글. 못 읽은 수는 상태 · 탐색 흐름 둘 다 센다(scopeUnreadOf, #989 이동찬 P3) */
-export function scopeSubOf(unread: number): string {
-  const base = "탐색이 끝나 점검할 경로를 골라야 함";
-  return unread ? `${base} · 상태 · 탐색 흐름을 못 읽은 점검 ${unread}건` : base;
+  return note || null;
 }
 
 /** 통합 대시보드. tabs = 머리 제목 옆 보기 전환(전체 · 점검별) */
@@ -1246,14 +1245,9 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const owner = useUrlRuns((st) => st.owner);
   const listReady = useUrlRuns((st) => !!st.page && !st.error);
   const hidden = useHiddenRunIDs(owner);
-  const cap = useUrl((st) => st.cap);
   const rows = page?.runs ?? [];
-  const actRows = rows.filter(activeURLRun);
   const doneRows = rows.filter((r) => endedURLRun(r) && !hidden.includes(r.id)).sort(newestFirst);
   const ended = useEndedRuns(doneRows, owner, visible);
-  const active = useActiveInfos(actRows, owner, visible);
-  const health = usePoll((signal) => readHealth(signal), [], { enabled: visible });
-  const now = Date.now();
   const runOf = (r: URLRunSummary) => ended.data?.get(r.id);
   const loading = doneRows.length > 0 && !ended.data;
 
@@ -1267,8 +1261,6 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     r: sum((x) => x.aiReview + x.suspected),
     u: sum((x) => x.undecided),
   };
-  const aiReview = sum((x) => x.aiReview);
-  const suspected = sum((x) => x.suspected);
   const failedReads = doneRows.filter((r) => runOf(r)?.stat === "error").length;
   const noResult = doneRows.filter((r) => runOf(r)?.stat === "none" && !cutOf(r.state)).length;
   /** 최근 끝난 점검 중 진단 실패 */
@@ -1282,12 +1274,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     const cut = last ? cutOf(last.state) : null;
     return last && cut ? [{ cut, counted: !!usableStat(last, runOf(last)) }] : [];
   });
-  const cutOut = (c: Cut) => lastCuts.filter((x) => x.cut === c && !x.counted).length;
   const cutPartial = lastCuts.filter((x) => x.counted).length;
-  const cutOutText = (["failed", "stopped"] as const)
-    .filter((c) => cutOut(c) > 0)
-    .map((c) => `${CUT_TEXT[c]} ${cutOut(c)}곳`)
-    .join(" · ");
   const noVerdict = !loading && latestStats.length === 0;
 
   // ── 전송 통제(최근 끝난 점검 전부 — 판정이 아니라 보낸 요청이라 겹쳐 세지 않음) ──
@@ -1297,59 +1284,18 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const e2All = E2_PARTS.reduce((n, [k]) => n + e2Total(k), 0);
 
   // ── 전체 취약점(대상마다 마지막 점검) ──
-  const vulnRows = vulnRowsOf(groups);
-  const donutParts = sevParts(vulnRows.map((x) => x.it));
-
-  // ── 진행 중 ──
-  const infos = actRows.map((r) => ({ row: r, info: active.data?.get(r.id) }));
-  const pendingTally = pendingTallyOf(infos);
-  const pendingAll = pendingTally.pending;
-  const pendingTile = pendingTileOf(pendingTally, !!active.data || !actRows.length);
-  const oldest = pendingAll.reduce<{ row: URLRunSummary; a: RequestApproval } | null>(
-    (m, x) => (!m || Date.parse(x.a.created_at) < Date.parse(m.a.created_at) ? x : m),
-    null,
-  );
-  const soonest = pendingAll.reduce<RequestApproval | null>(
-    (m, x) => (!m || Date.parse(x.a.expires_at) < Date.parse(m.expires_at) ? x.a : m),
-    null,
-  );
-  /** '승인 대기' 칸 덧글: 가장 오래된 대기 · 만료, 못 읽은 점검이 있으면 그 수 */
-  let pendingLead: string | null = "보낼 요청 승인 · 만료되면 보내지 않음";
-  if (oldest && soonest)
-    pendingLead = `가장 오래 ${minutesAgo(oldest.a.created_at, now)}분 · ${Math.max(0, minutesLeft(soonest.expires_at, now))}분 뒤 만료`;
-  else if (pendingTile.note) pendingLead = null;
-  const pendingSub = [pendingLead, pendingTile.note].filter(Boolean).join(" · ");
-  const selecting = infos.filter(({ info }) => info?.flow?.stage === "awaiting_selection");
-  /** 상태나 탐색 흐름을 못 읽어 단계 · 승인 만료를 확인하지 못한 진행 중 점검 수 */
-  const statusUnread = scopeUnreadOf(infos);
-  const approvalIssue = rows.filter(
-    (r) =>
-      r.action_required &&
-      ["revoked", "changed", "unavailable"].includes(r.approval_status) &&
-      !(endedURLRun(r) && hidden.includes(r.id)),
-  );
-  const expirySoon = infos.filter(({ info }) => {
-    const at = info?.job?.scope?.expires_at;
-    return !!at && Date.parse(at) - now < EXPIRY_SOON_MS;
-  });
-  const models = cap.kind === "v2" ? cap.catalog.profiles : [];
-  const externalModels = models.filter((p) => p.model?.external_transfer).length;
-  const localModels = models.length - externalModels;
-  const modelText = [localModels ? `로컬 ${localModels}` : null, externalModels ? `외부 API ${externalModels}` : null]
-    .filter(Boolean)
-    .join(" · ");
+  const latestRows = vulnRowsOf(groups);
+  const donutParts = sevParts(latestRows.map((x) => x.it));
+  // 이행점검: 대상마다 그 전 점검의 조치를 마지막 점검으로 판정한 결과(원형 · 합계에는 넣지 않는다 — 표에만)
+  const fuPairs = followupPairsOf(groups, runOf);
+  const fuReads = useFollowupReads(fuPairs, visible);
+  const vulnRows = withFollowup(latestRows, fuPairs, fuReads.data, runOf);
+  const fixTally = fixTallyOf(vulnRows, groups, runOf);
 
   // ── 머리: 집계 기준 ──
   const scopeText = listReady
     ? `최근 점검 ${rows.length}건 기준${page?.more ? " · 더 있음 · 그 뒤는 세지 않음" : ""}`
     : "점검 목록을 읽는 중";
-
-  const e2ChipView = e2ChipOf(e2Tally);
-  const e2Chip: ReactNode = <Chip tone={e2ChipView.tone}>{e2ChipView.text}</Chip>;
-  let healthChip: ReactNode = null;
-  if (health.data === "ready") healthChip = <Chip tone="ok">준비 서비스 준비됨</Chip>;
-  else if (health.data === "not_ready") healthChip = <Chip tone="warn">준비 서비스 준비 안 됨</Chip>;
-  else if (health.data === "error") healthChip = <Chip tone="unk">준비 서비스 확인 못 함</Chip>;
 
   const trendCols: TrendCol[] = doneRows
     .slice(0, TREND_RUNS)
@@ -1370,8 +1316,6 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const tgtMax = Math.max(0, ...tgtShown.map((g) => statTotal(g.stat)));
   const e2Shown = e2Ok.slice(0, LIST_ROWS - 1);
   const e2Max = Math.max(0, ...e2Shown.map((x) => e2Sum(x.e2)));
-  const doneShown = doneRows.slice(0, OVERVIEW_ROWS);
-  const doneMax = Math.max(0, ...doneShown.map((r) => statTotal(usableStat(r, runOf(r)))));
   const notReadText = [
     noResult ? `결과 없이 끝남 ${noResult}건` : null,
     failedReads ? `결과 못 읽음 ${failedReads}건` : null,
@@ -1386,66 +1330,31 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
       <UrlHead title="대시보드" crumb="대시보드" pill={tabs} />
       <div className={cx(s.vb, s.solo)}>
         <div className={cx(s.vm, s["ov-page"])}>
-          {/* ① 운영 상태: 폐쇄망 설치는 대신 지켜보는 공급사가 없어 통제 상태를 첫 화면에 */}
+          {/* ① 집계 기준. 운영 상태 칩(준비 서비스 · 설치된 모델 · 진단 실패 · 전송 기록 · 대상 승인)은 뺐다(사용자 11/30) —
+              진단 실패는 추이 · 대상별 · 발견된 취약점에, 전송 기록은 전송 통제 카드에, 승인 대기 · 대상 승인은 왼쪽 진행 중
+              목록('확인 필요')에 있다 */}
           <div className={s["ov-top"]}>
             <p className={s["ov-scope"]}>{scopeText}</p>
-            <section className={s["ov-status"]} aria-label="운영 상태">
-              {healthChip}
-              {models.length ? (
-                <Chip
-                  tone="ok"
-                  title="이 설치에 등록된 모델 수예요. 외부 API 모델로 점검하면 대상 데이터와 프롬프트가 그 제공자로 나가요."
-                >
-                  {`설치된 모델 ${modelText}`}
-                </Chip>
-              ) : null}
-              {failedRuns.length ? <Chip tone="bad">{`진단 실패 ${failedRuns.length}건`}</Chip> : null}
-              {e2Chip}
-              {approvalIssue.length || expirySoon.length ? (
-                <Chip tone="warn">
-                  {[
-                    approvalIssue.length ? `대상 승인 문제 ${approvalIssue.length}` : null,
-                    expirySoon.length ? `승인 만료 임박 ${expirySoon.length}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Chip>
-              ) : (
-                <Chip tone="ok">대상 승인 문제 없음</Chip>
-              )}
-            </section>
           </div>
           <RunListStatus />
 
-          {/* ② 지금 할 일: 승인 · 범위 고르기 · 검토 · 대상 승인 확인 */}
-          <section className={s["ov-todo"]} aria-label="지금 할 일">
-            <TodoTile
-              k="승인 대기"
-              n={pendingTile.n}
-              sub={pendingSub}
-              onOpen={oldest ? () => open(oldest.row, "live") : undefined}
+          {/* ② 조치 현황: 전체 발견 · 조치 완료 · 미조치(전체 취약점 표 기준) */}
+          <section className={s["ov-kpis"]} aria-label="조치 현황">
+            <KpiTile
+              k="전체 발견"
+              n={loading ? null : fixTally.total}
+              sub={loading ? "—" : <Delta d={fixTally.total - fixTally.prevTotal} bad />}
             />
-            <TodoTile
-              k="범위 확인 대기"
-              n={(active.data || !actRows.length) && (selecting.length > 0 || !statusUnread) ? selecting.length : null}
-              sub={scopeSubOf(statusUnread)}
-              onOpen={selecting[0] ? () => open(selecting[0].row, "scope") : undefined}
+            <KpiTile
+              k="조치 완료"
+              n={loading ? null : fixTally.fixed}
+              sub={fixTally.unread ? `이행점검 확인 중 · 못 읽음 ${fixTally.unread}건` : "이행점검 수정 확인"}
             />
-            <TodoTile
-              k="검토 필요"
-              n={loading ? null : now4.r}
-              sub={`AI 후보 ${aiReview} · 확정 단계 의심 ${suspected}`}
-              tip={
-                <HelpTip label="검토 필요 설명">
-                  취약점 수가 아니에요. AI 가 낸 후보와 확정 단계가 의심으로 남긴 것으로, 사람이 보고서에서 확인해야
-                  해요. 대상마다 마지막 점검 기준이에요.
-                </HelpTip>
-              }
-            />
-            <TodoTile
-              k="대상 승인 확인"
-              n={listReady ? approvalIssue.length : null}
-              sub="승인 철회 · 변경 · 확인 불가"
+            <KpiTile
+              k="미조치"
+              n={loading ? null : fixTally.open}
+              alert
+              sub={loading || fixTally.open === null ? "—" : <Delta d={fixTally.open - fixTally.prevTotal} bad />}
             />
           </section>
 
@@ -1454,7 +1363,6 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
             <Card
               id="ovTrendH"
               title="대상별 판정 추이"
-              sub={`끝난 점검 ${Math.min(doneRows.length, TREND_RUNS)}건 · 같은 대상끼리 시간 순 · 막대를 누르면 그 보고서`}
               side={
                 <VerdictLegend
                   fail={trendCols.some(({ row }) => cutOf(row.state) === "failed")}
@@ -1477,15 +1385,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
             <Card
               id="ovNowH"
               title="발견된 취약점"
-              sub={`대상 ${groups.length}곳 · 각 대상의 마지막 결과${notReadText ? ` · ${notReadText}` : ""}`}
+              // 기준 글은 뺐다(사용자 11/30) — 못 읽은 점검이 있을 때만 적는다
+              sub={notReadText || undefined}
               wide="w5"
             >
-              {!loading && cutOutText ? (
-                <p className={cx(s["ov-alert"], !cutOut("failed") && s.quiet)}>
-                  <span aria-hidden="true">{CUT_MARK[cutOut("failed") ? "failed" : "stopped"]}</span>
-                  {`마지막 점검 ${cutOutText} · 판정에서 뺌`}
-                </p>
-              ) : null}
               {!loading && cutPartial ? (
                 <p className={s["ov-note"]}>{`마지막 점검이 끝까지 못 간 ${cutPartial}곳은 남은 결과만 셌어요`}</p>
               ) : null}
@@ -1510,11 +1413,25 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               ) : null}
             </Card>
 
-            {/* ⑥ 대상별: 목록 줄의 주소로 묶음(서버 대상 칸이 생기면 그것으로) */}
+            {/* 전체 취약점(판정 아래 한 줄 전체, 사용자 11/30): 대상마다 마지막 점검의 취약점 줄 전부(확정 · 검토 필요 · 판단 불가), 판정 · 위험도 순 */}
+            <Card id="ovVulnH" title="전체 취약점" wide="w12">
+              {vulnRows.length ? (
+                <VulnTable rows={vulnRows} onOpen={openVuln} />
+              ) : (
+                <p className={s["ov-note"]}>
+                  {loading ? "결과를 읽는 중" : null}
+                  {!loading && noVerdict
+                    ? `판정할 결과가 없어요${failedRuns.length ? ` · 진단 실패 ${failedRuns.length}건` : ""}`
+                    : null}
+                  {!loading && !noVerdict ? "찾은 취약점이 없어요 — 0건은 취약점이 없다는 뜻이 아니에요" : null}
+                </p>
+              )}
+            </Card>
+
+            {/* ⑥ 대상별(전체 취약점 아래, 옆은 전송 통제): 목록 줄의 주소로 묶음(서버 대상 칸이 생기면 그것으로) */}
             <Card
               id="ovTgtH"
               title="대상별"
-              sub={`대상 ${groups.length}곳 · 마지막 결과 기준`}
               side={<VerdictLegend />}
               wide="w7"
               // 옆(전송 통제)은 점검이 하나라도 있으면 늘 길다 — 그때만 줄인다(둘 다 짧으면 높이를 맞춘다)
@@ -1588,8 +1505,8 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               )}
             </Card>
 
-            {/* 전송 통제: 진단 요청의 허용 · 막음(E²) — 우리만 보이는 통제 지표 */}
-            <Card id="ovE2H" title="전송 통제" sub={e2CardSubOf(e2Tally)} wide="w5">
+            {/* 전송 통제(대상별 옆 — 진행 중 카드는 왼쪽 패널에 있어 뺐다, 사용자 11/30): 진단 요청의 허용 · 막음(E²) — 우리만 보이는 통제 지표 */}
+            <Card id="ovE2H" title="전송 통제" sub={e2CardSubOf(e2Tally) ?? undefined} wide="w5">
               <div className={s["ov-hero"]}>
                 <span className={s["ov-hn"]}>{e2Ok.length ? e2All : "—"}</span>
                 <span className={s["ov-hl"]}>진단 요청</span>
@@ -1627,184 +1544,6 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   </ul>
                 </div>
               ) : null}
-            </Card>
-
-            {/* 전체 취약점: 대상마다 마지막 점검의 취약점 줄 전부(확정 · 검토 필요 · 판단 불가), 판정 · 위험도 순 */}
-            <Card
-              id="ovVulnH"
-              title="전체 취약점"
-              sub="대상마다 마지막 점검 · 판정 · 위험도 순"
-              wide="w7"
-              // 옆 카드(진행 중)가 길 때만 줄인다 — 둘 다 짧으면 높이를 맞춰 아래 줄이 어긋나지 않게
-              fit={vulnRows.length <= SHORT_LIST && actRows.length > SHORT_LIST}
-            >
-              {vulnRows.length ? (
-                <VulnTable rows={vulnRows} onOpen={openVuln} />
-              ) : (
-                <p className={s["ov-note"]}>
-                  {loading ? "결과를 읽는 중" : null}
-                  {!loading && noVerdict
-                    ? `판정할 결과가 없어요${failedRuns.length ? ` · 진단 실패 ${failedRuns.length}건` : ""}`
-                    : null}
-                  {!loading && !noVerdict ? "찾은 취약점이 없어요 — 0건은 취약점이 없다는 뜻이 아니에요" : null}
-                </p>
-              )}
-            </Card>
-
-            {/* ④ 진행 중: 단계 줄 · 경과 · 승인 대기 · 전송 통제 */}
-            <Card
-              id="ovActH"
-              title="진행 중"
-              sub={listReady ? `${actRows.length}건` : "—"}
-              side={
-                <a className={s.aside} href="#running">
-                  전체 보기
-                </a>
-              }
-              wide="w5"
-              fit={actRows.length <= SHORT_LIST && vulnRows.length > SHORT_LIST}
-            >
-              {actRows.length ? (
-                <div className={s["ov-acts"]}>
-                  {infos.slice(0, OVERVIEW_ROWS).map(({ row, info }) => {
-                    const at = stageAt(info);
-                    const el = runElapsedSec(row, now);
-                    const e2 = info?.e2;
-                    return (
-                      <button
-                        key={row.id}
-                        className={s["ov-act"]}
-                        type="button"
-                        onClick={() => open(row, at === 1 ? "scope" : "live")}
-                      >
-                        <span className={s["ov-actt"]}>
-                          <RunName row={row} />
-                          {info?.pending?.length ? (
-                            <span className={cx(s.pill, s.wait)}>{`승인 대기 ${info.pending.length}`}</span>
-                          ) : null}
-                          {row.action_required && !info?.pending?.length ? (
-                            <span className={cx(s.pill, s.wait)}>확인 필요</span>
-                          ) : null}
-                        </span>
-                        <span className={s["ov-steps"]}>
-                          {STAGES.map(([k, l], i) => (
-                            <span
-                              key={k}
-                              className={cx(i < at && s.done, i === at && s.now)}
-                              aria-current={i === at ? "step" : undefined}
-                            >
-                              {i < at ? "✓ " : ""}
-                              {l}
-                            </span>
-                          ))}
-                        </span>
-                        <span className={s["ov-mut"]}>
-                          {[el !== null ? `경과 ${fmtDur(el)}` : null, e2 ? activeE2Text(e2) : null]
-                            .filter(Boolean)
-                            .join(" · ") || "—"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <RunListStatus empty="진행 중인 점검이 없어요." />
-              )}
-            </Card>
-
-            {/* ⑤ 끝난 점검 표: 확정 · 검토 필요 · 판단 불가를 각각 열로, 위험도 딱지는 확정에만 */}
-            <Card
-              id="ovDoneH"
-              title="끝난 점검"
-              sub={listReady ? `${doneRows.length}건 · 끝난 순` : "—"}
-              side={
-                <a className={s.aside} href="#finished">
-                  전체 보기
-                </a>
-              }
-              wide="w12"
-            >
-              {doneRows.length ? (
-                <div className={s["ov-table"]}>
-                  <div className={s["ov-tr"]} aria-hidden="true">
-                    {[
-                      "점검",
-                      "끝남 · 소요",
-                      "결과",
-                      "판정",
-                      "확정",
-                      "검토 필요",
-                      "판단 불가",
-                      "확정 최고 위험도",
-                      "전송 기록",
-                    ].map((h) => (
-                      <span key={h}>{h}</span>
-                    ))}
-                  </div>
-                  {doneShown.map((row) => {
-                    const raw = runOf(row)?.stat;
-                    const cut = cutOf(row.state);
-                    const failed = cut === "failed";
-                    const st = isStat(raw) && !usableStat(row, runOf(row)) ? "cut-empty" : raw;
-                    const dur = runDurationSec(row);
-                    const reason = row.reason_code ? (urlReasonLabel(row.reason_code) ?? "서버 사유 있음") : null;
-                    const top = st !== "cut-empty" && isStat(st) ? SEV_RANK.find((k) => st.sev[k] > 0) : undefined;
-                    let cells: ReactNode;
-                    if (st === "cut-empty")
-                      cells = <span className={s["ov-span"]}>{`${CUT_TEXT[cut ?? "failed"]} · 판정 없음`}</span>;
-                    else if (st === "none") cells = <span className={s["ov-span"]}>결과 없음</span>;
-                    else if (st === "error") cells = <span className={s["ov-span"]}>결과 못 읽음</span>;
-                    else if (!st) cells = <span className={s["ov-span"]}>읽는 중</span>;
-                    else
-                      cells = (
-                        <>
-                          <ThinBar parts={vParts(vOf(st))} max={doneMax} />
-                          <b>{st.confirmed}</b>
-                          <span>{st.aiReview + st.suspected}</span>
-                          <span>{st.undecided}</span>
-                          <span>{top ? <SevTag k={top} /> : "—"}</span>
-                          <span>{journalText(st.e2)}</span>
-                        </>
-                      );
-                    const partialRow = st !== "cut-empty" && isStat(st) && st.pv === "failed";
-                    return (
-                      <button
-                        key={row.id}
-                        className={cx(s["ov-tr"], s["ov-trow"])}
-                        type="button"
-                        onClick={() => open(row, row.report_available ? "report" : "live")}
-                      >
-                        <span>
-                          <RunName row={row} />
-                        </span>
-                        <span className={s["ov-mut"]}>
-                          {[
-                            row.finished_at ? dateTimeOf(row.finished_at).slice(5, 16).replace("-", "/") : null,
-                            dur !== null ? fmtDur(dur) : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ") || "—"}
-                        </span>
-                        {failed ? (
-                          <span className={s["ov-res"]}>
-                            <span className={cx(s.pill, s.fail)}>{urlStateText(row.state)}</span>
-                            {reason ? <span className={s["ov-mut"]}>{reason}</span> : null}
-                          </span>
-                        ) : (
-                          <span>
-                            {[urlStateText(row.state), reason, partialRow ? "제품 판정 못 읽음 · 부분 결과" : null]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        )}
-                        {cells}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <RunListStatus empty="끝난 점검이 없어요." />
-              )}
             </Card>
           </div>
         </div>

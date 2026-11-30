@@ -539,7 +539,7 @@ export function useReportFollowup(
                             openInsp();
                           }}
                         >
-                          <span>
+                          <span className={s["fu-sevc"]}>
                             {e ? (
                               <span className={cx(s.sev, k ? s[k] : s["sev-none"])}>{entrySeverityLabel(e)}</span>
                             ) : (

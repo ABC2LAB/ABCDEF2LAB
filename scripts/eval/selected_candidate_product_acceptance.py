@@ -31,6 +31,11 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect
 # 인증 후보 시나리오는 모델이 등록 계정으로 직접 로그인한다. 모델 로그인 계약 §2-2(진단 단계 로그인은 쓰기 승인 범위를 따른다)
 # 대로 워크플로 자동 모드 + 대상의 되돌릴 수 있는 쓰기 승인으로 돈다. 상품 경로는 세션 없이 401이라 크롤 시작은 로그인 화면이다.
 AUTH_SCENARIOS = ("S03", "S04")
+# 9칸-2a(2026-11-29): 계정 붙은 후보는 선택 검증(#950)에서 검증하지 않는다. 대상 로그인 방식(9칸)이 있어도 계획 API가 409
+# candidate_account_verification_unavailable로 거부하고(계획을 만들지 않아 상태는 analysis_ready 그대로) 대상·모델 송신이 없다.
+# S04(계획 뒤 결속 계정 교체 → 후속 송신 차단)는 계획이 생기지 않아 같은 409를 본다. 모델 로그인 연결(D · A) 때 교체 검사를 되살린다.
+ACCOUNT_REFUSED_SCENARIOS = AUTH_SCENARIOS
+ACCOUNT_REFUSED_REASON = "candidate_account_verification_unavailable"
 
 
 def draft_input(scenario):
@@ -343,19 +348,25 @@ def main():
                                               expected=409, return_status=True)
             if denied.get("error") != "candidate_action_method_unsupported":
                 raise RuntimeError("unsupported_write_not_rejected_at_plan")
+        elif args.scenario in ACCOUNT_REFUSED_SCENARIOS:
+            decision_status, denied = request(product, plan_route, token, body={"analysis_digest": analysis["digest"]},
+                                              expected=409, return_status=True)
+            if denied.get("error") != ACCOUNT_REFUSED_REASON:
+                raise RuntimeError("account_bound_plan_not_refused")
         else:
             plan_response = request(product, plan_route, token, body={"analysis_digest": analysis["digest"]})
-        if args.scenario != "S06":
+        planned = args.scenario != "S06" and args.scenario not in ACCOUNT_REFUSED_SCENARIOS
+        if planned:
             plan = plan_response["plan"]
         expected_actions = 0 if args.scenario == "S06" else 2 if args.scenario in ("S05", "S07R", "S09C", "S09R", "S10") else 1
-        expected_requests = 2 if args.scenario in ("S03", "S04", "S05", "S07R", "S09C", "S09R", "S10") else 1
-        if args.scenario != "S06" and (plan["max_requests"] != expected_requests or len(plan["actions"]) != expected_actions):
+        expected_requests = 2 if args.scenario in ("S05", "S07R", "S09C", "S09R", "S10") else 1
+        if planned and (plan["max_requests"] != expected_requests or len(plan["actions"]) != expected_actions):
             raise RuntimeError("unreviewable_plan")
         if args.scenario in ("S05", "S07R", "S09C", "S09R", "S10") and (plan["actions"][1].get("kind") != "normal_control" or
                                          plan["actions"][1].get("query") != {"view": "summary"} or
                                          plan["actions"][1].get("headers") != {"Accept-Language": "en-US"}):
             raise RuntimeError("structured_plan_not_bound")
-        if args.scenario == "S06":
+        if not planned:
             pass
         elif args.scenario == "S09":
             restarted = subprocess.run(["docker", "restart", f"{args.project}-api-1"],
@@ -402,18 +413,8 @@ def main():
                 request(target_stats, "/hold-next-read", body={}, expected=204)
             if args.scenario == "S09M":
                 request(model_stats, "/hold-next-final", body={}, expected=204)
-            if args.scenario == "S04":
-                account_base = "/api/product/targets/" + target["id"]
-                request(product, account_base + "/accounts", token, body={"label": "owned-b"})
-                request(product, account_base + "/accounts/owned-b/credential", token,
-                        body={"username": "owned-b", "password": "synthetic-secret-b"}, method="PUT")
-                # 계획 뒤 결속 계정 바꾸기: 예전에는 owned-a 표시 해제(unmark)였다. 해제가 없어졌으므로 owned-a 자격을 바꿔
-                # 결속 요약을 바꾼다(제품 제어 account_credential_set이 결속 사본을 지움)
-                request(product, account_base + "/accounts/owned-a/credential", token,
-                        body={"username": "owned-a", "password": "synthetic-secret-a-replaced"}, method="PUT")
             decision_status, _ = request(product, route + "/" + verification + "/decision", token,
-                    body={"plan_digest": plan_response["plan_digest"], "decision": "approved"},
-                    expected=(200, 409) if args.scenario == "S04" else 200, return_status=True)
+                    body={"plan_digest": plan_response["plan_digest"], "decision": "approved"}, return_status=True)
             if args.scenario in ("S07R", "S09C", "S09R"):
                 await_fixture_count(target_stats, "held_target_reads", 1)
             if args.scenario == "S07R":
@@ -429,7 +430,7 @@ def main():
                 await_fixture_count(model_stats, "held_final_models", 1, timeout=90)
                 host_recovered = kill_and_restart_owned_preparation(args.project, args.install, args.head)
     deadline = time.monotonic() + 180
-    while args.scenario not in ("S06", "S07", "S07B", "S07P", "S09") and (args.scenario != "S04" or decision_status == 200) and latest["process_state"] != "completed" and time.monotonic() < deadline:
+    while args.scenario not in ("S06", "S07", "S07B", "S07P", "S09") + ACCOUNT_REFUSED_SCENARIOS and latest["process_state"] != "completed" and time.monotonic() < deadline:
         try:
             history = request(product, route, token)
         except (OSError, RuntimeError):
@@ -451,6 +452,11 @@ def main():
         latest = history["verifications"][0]["latest"]
         if latest["process_state"] != "analysis_ready" or request(model_stats, "/stats")["model_calls"] != pending_model:
             raise RuntimeError("unsupported_write_advanced_or_called_model")
+    elif args.scenario in ACCOUNT_REFUSED_SCENARIOS:
+        history = request(product, route, token)
+        latest = history["verifications"][0]["latest"]
+        if latest["process_state"] != "analysis_ready" or request(model_stats, "/stats")["model_calls"] != pending_model:
+            raise RuntimeError("account_bound_plan_advanced_or_called_model")
     elif args.scenario == "S09":
         history = request(product, route, token)
         latest = history["verifications"][0]["latest"]
@@ -466,23 +472,15 @@ def main():
         latest = history["verifications"][0]["latest"]
         if latest["process_state"] != "rejected" or latest.get("reason") != "user_rejected":
             raise RuntimeError("rejection_not_preserved")
-    elif args.scenario == "S04" and decision_status == 409:
-        history = request(product, route, token)
-        latest = history["verifications"][0]["latest"]
     elif args.scenario in ("S07R", "S09C", "S09R", "S09M"):
         expected_reason = {"S07R": "candidate_execution_unavailable", "S09C": "candidate_execution_cancelled",
                            "S09R": "candidate_execution_unavailable", "S09M": "final_model_interrupted"}[args.scenario]
         if latest["process_state"] not in ("failed", "cancelled", "expired") or latest.get("reason") != expected_reason:
             raise RuntimeError("interruption_reason_not_preserved")
-    elif args.scenario == "S04" and latest["process_state"] in ("failed", "cancelled", "expired"):
-        pass
     elif args.scenario == "S08" and latest["process_state"] == "failed" and latest.get("reason") == "final_model_unavailable":
         pass
     elif latest["process_state"] != "completed":
         raise RuntimeError("verification_not_completed:" + latest["process_state"] + ":" + latest.get("reason", ""))
-    if args.scenario == "S04" and (latest["process_state"] != "failed" or
-                                   latest.get("reason") != "candidate_execution_unavailable"):
-        raise RuntimeError("changed_account_failure_reason_not_preserved")
     report = "/api/report/diagnostic?task=" + task
     # 보고서는 내부 상세 하나다(공유용 사본 없음, DLP 폐기 ⑥-2a). 시험 계정 자격·세션 값은 보여도 되고, 우리 제어 비밀
     # (제품 관리자 비밀번호, 관리 API 토큰)은 어느 형식에도 없어야 한다(CLAUDE.md 절대규칙 2).
@@ -496,9 +494,9 @@ def main():
     current_candidate = next((row for row in current["entries"] if row.get("entry_id") == "candidate-" + candidate_id), None)
     if current_candidate is None:
         raise RuntimeError("candidate_missing_from_updated_report")
-    if args.scenario in ("S01", "S02", "S03", "S05") and current_candidate.get("outcome") != "model_supported":
+    if args.scenario in ("S01", "S02", "S05") and current_candidate.get("outcome") != "model_supported":
         raise RuntimeError("selected_verdict_missing_from_report")
-    if args.scenario in ("S04", "S06", "S07", "S07B", "S07P", "S07R", "S08", "S09", "S09C", "S09R", "S09M", "S10") and current_candidate.get("outcome") in ("model_supported", "model_refuted"):
+    if args.scenario in ("S03", "S04", "S06", "S07", "S07B", "S07P", "S07R", "S08", "S09", "S09C", "S09R", "S09M", "S10") and current_candidate.get("outcome") in ("model_supported", "model_refuted"):
         raise RuntimeError("unverified_candidate_promoted_in_report")
     if args.scenario in ("S07R", "S09C", "S09R", "S09M"):
         time.sleep(16)  # Let the deliberately held fixture response arrive; no late send may follow.
@@ -509,12 +507,14 @@ def main():
     after_anonymous_reads = request(target_stats, "/stats")["anonymous_reads"]
     after_structured_reads = request(target_stats, "/stats")["structured_reads"]
     after_model = request(model_stats, "/stats")["model_calls"]
-    expected_new_sends = 0 if args.scenario in ("S01", "S04", "S06", "S07", "S07B", "S07P", "S09") else 2 if args.scenario in ("S05", "S10") else 1
+    expected_new_sends = 0 if args.scenario in ("S01", "S03", "S04", "S06", "S07", "S07B", "S07P", "S09") else 2 if args.scenario in ("S05", "S10") else 1
     if pending_target != after_diagnosis_target or after_target != pending_target + expected_new_sends:
         raise RuntimeError("unexpected_target_send_count")
-    if args.scenario == "S03" and (after_diagnosis_logins - before_logins != 1 or
-                                    after_logins - after_diagnosis_logins != 1 or after_anonymous_reads != 1 or
-                                    after_authenticated_reads != after_target - after_anonymous_reads):
+    # 원 회차는 모델이 시험 계정으로 한 번 로그인하고(세션 없는 대조 읽기 한 번 말고는) 인증 읽기만 한다. 계정 붙은 #950은
+    # 거부라 그 뒤 로그인 · 인증 읽기가 더 없다(9칸-2a).
+    if args.scenario in ACCOUNT_REFUSED_SCENARIOS and (after_diagnosis_logins - before_logins != 1 or
+                                                       after_logins != after_diagnosis_logins or after_anonymous_reads != 1 or
+                                                       after_authenticated_reads != after_target - after_anonymous_reads):
         raise RuntimeError("authenticated_send_binding_failed")
     # 합성 대상은 상품 경로 GET · 로그인 POST · 로그인 화면 GET 밖의 요청을 범위 밖으로 센다. 쓰기 승인으로 POST가 열린
     # 상품 경로(=/rest/products/search)에 POST가 0건인 것도 이 수로 확인한다.
@@ -528,9 +528,8 @@ def main():
         if (latest.get("verdict") != "insufficient" or final.get("reason") != "reproduction_not_cited" or
                 final.get("evidence_gate") != "selected/evidence-gate-v2"):
             raise RuntimeError("control_only_citation_not_blocked")
-    if args.scenario == "S04" and (after_logins != after_diagnosis_logins or
-                                    latest.get("verdict") in ("model_supported", "model_refuted")):
-        raise RuntimeError("changed_account_gained_decisive_verdict")
+    if args.scenario in ACCOUNT_REFUSED_SCENARIOS and (after_model != pending_model or latest.get("verdict") is not None):
+        raise RuntimeError("account_bound_candidate_gained_verdict_or_model_call")
     if args.scenario == "S08" and latest.get("verdict") in ("model_supported", "model_refuted"):
         raise RuntimeError("unrelated_model_source_gained_decisive_verdict")
     if args.scenario == "S06" and (pending_model - after_diagnosis_model != 1 or after_model != pending_model):

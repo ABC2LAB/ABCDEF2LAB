@@ -93,7 +93,7 @@ describe("UrlFindingLive (단독 발견 상세 · 저장 결과)", () => {
     pickFinding("42", "candidate-2");
     const goTo = mount();
     const page = await screen.findByRole("region", { name: "취약점 상세 페이지" });
-    expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal");
+    expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     expect(screen.getByRole("heading", { level: 2, name: "후보 2" })).toBeInTheDocument();
     expect(page).toHaveTextContent(/유형idor/);
     expect(screen.queryByText(/예시/)).toBeNull();
