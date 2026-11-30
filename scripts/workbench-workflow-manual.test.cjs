@@ -78,6 +78,7 @@ test('approval and denial must bind to distinct exact attempts', () => {
   assert.throws(() => nextPending(rows, [], 'GET', '/api/Users'), { message: 'pending_approval_missing' });
   assert.equal(decisionBound(rows, 'a1', 'allow'), null);
   assert.equal(decisionBound(rows, 'a2', 'allow'), 'allowed_attempt_not_sent');
+  assert.equal(decisionBound([{ ...rows[0], execution_state: 'awaiting_dispatch' }], 'a1', 'allow'), 'allowed_attempt_not_sent');
   assert.equal(decisionBound([{ ...rows[1], state: 'denied' }], 'a2', 'deny'), null);
   assert.equal(decisionBound([{ ...rows[1], state: 'denied', execution_state: 'completed' }], 'a2', 'deny'), 'denied_attempt_not_closed_unsent');
   assert.equal(decisionBound(rows, 'a9', 'deny'), 'approval_attempt_missing');
