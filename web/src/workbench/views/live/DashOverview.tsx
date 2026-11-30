@@ -1091,7 +1091,7 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
                     </span>
                   ) : (
                     <span
-                      className={s["ov-mut"]}
+                      className={cx(s["ov-mut"], s["ov-vfum"])}
                       title={x.fu === "none" ? "저장된 조치가 없어 이행점검 대상이 아니에요" : undefined}
                     >
                       {FU_TEXT[x.fu]}

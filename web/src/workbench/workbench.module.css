@@ -6962,11 +6962,18 @@ select.dash-pick {
   font-size: 12.5px;
   color: var(--ink-3);
 }
+/* 판정 · 이행점검 딱지도 위험도 딱지처럼 칸을 채우고 글자 가운데 — 확정 · 검토 필요, 점검 · 미점검이 줄마다 같은 폭 · 같은
+   자리(사용자 11/30). 딱지 없는 이행점검 칸(— · 확인 중 · 못 읽음)도 가운데 */
 .ov-vrow > .vd,
 .ov-vrow > .tag {
-  justify-self: start;
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
   /* .tag.out 의 위쪽 붙임(세로 칸용)을 줄 안에서는 가운데로 */
   align-self: center;
+}
+.ov-vrow > .ov-vfum {
+  text-align: center;
 }
 /* 취약점 줄: 제목 + 관련 경로(같은 제목이 여러 줄일 때 가른다) */
 .ov-ft {
@@ -7094,7 +7101,7 @@ select.dash-pick {
 .ov-vth,
 .ov-vrow {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 128px) 76px 92px 44px;
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 128px) 76px 76px 44px;
   align-items: center;
   gap: 12px;
   padding: 9px 6px;

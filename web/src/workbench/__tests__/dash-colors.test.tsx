@@ -136,3 +136,15 @@ it("위험도 딱지는 보고서 목록 · 이행점검 표 · 전체 취약점
   expect(block?.[2]).toMatch(/width:\s*100%/);
   expect(block?.[2]).toMatch(/justify-content:\s*center/);
 });
+
+it("전체 취약점 표의 판정 · 이행점검 딱지도 칸을 채우고 글자 가운데 — 확정 · 검토 필요, 점검 · 미점검이 같은 폭(사용자 11/30)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
+    sel.split(",").some((one) => one.trim() === ".ov-vrow > .vd"),
+  );
+  const sels = (block?.[1] ?? "").split(",").map((one) => one.trim());
+  expect(sels).toContain(".ov-vrow > .tag");
+  expect(block?.[2]).toMatch(/width:\s*100%/);
+  expect(block?.[2]).toMatch(/justify-content:\s*center/);
+  expect(block?.[2]).not.toMatch(/justify-self:\s*start/);
+});
