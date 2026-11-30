@@ -622,7 +622,7 @@ describe("페이지·오류·명시적 중지", () => {
   it("report_available가 있어도 실제 보고서 GET 503은 오류로 보인다", async () => {
     route = (url) => (url.pathname === "/api/report/diagnostic" ? json({ error: "unavailable" }, 503) : undefined);
     render(<Download taskId="43" />);
-    fireEvent.click(screen.getByRole("button", { name: "공유용 사본" }));
+    fireEvent.click(screen.getByRole("button", { name: "내부 상세 사본" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503");
     expect(screen.queryByText("이 점검은 보고서 파일을 제공하지 않습니다.")).toBeNull();
     expect(posts()).toEqual([]);

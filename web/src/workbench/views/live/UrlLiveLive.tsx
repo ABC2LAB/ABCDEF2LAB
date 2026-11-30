@@ -1279,41 +1279,39 @@ export function prettyEvidence(raw: string): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
-type Audience = "shared" | "internal";
 type Format = "html" | "docx";
-const AUD_TEXT: Readonly<Record<Audience, string>> = { shared: "공유용", internal: "내부 상세" };
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
 const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 내려받는 중…` : "내려받는 중…");
 
-/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word, 각각 공유용 · 내부 상세. */
+/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나다(공유용 사본 없음, DLP 폐기 ⑥-2a). */
 export function Download({ taskId }: { taskId: string }) {
   const [st, setSt] = useState<{
-    busy: `${Audience}:${Format}` | null;
+    busy: Format | null;
     err: unknown;
-    done: { aud: Audience; format: Format } | null;
+    done: Format | null;
   }>({ busy: null, err: null, done: null });
   const ctrl = useRef<AbortController | null>(null);
   useEffect(() => () => ctrl.current?.abort(), []);
-  const run = async (aud: Audience, format: Format) => {
+  const run = async (format: Format) => {
     ctrl.current?.abort();
     const c = new AbortController();
     ctrl.current = c;
-    setSt({ busy: `${aud}:${format}`, err: null, done: null });
+    setSt({ busy: format, err: null, done: null });
     try {
-      await downloadDiagnostic(taskId, aud, c.signal, format);
-      if (!c.signal.aborted) setSt({ busy: null, err: null, done: { aud, format } });
+      await downloadDiagnostic(taskId, c.signal, format);
+      if (!c.signal.aborted) setSt({ busy: null, err: null, done: format });
     } catch (err) {
       if (!c.signal.aborted) setSt({ busy: null, err, done: null });
     }
   };
-  const btn = (aud: Audience, format: Format, label: string, pri = false) => (
+  const btn = (format: Format, label: string, pri = false) => (
     <button
       className={cx(s.btn, s.sm, pri && s.pri)}
       type="button"
       disabled={!!st.busy}
-      onClick={() => void run(aud, format)}
+      onClick={() => void run(format)}
     >
-      {st.busy === `${aud}:${format}` ? busyText(label, format) : label}
+      {st.busy === format ? busyText(label, format) : label}
     </button>
   );
   return (
@@ -1322,20 +1320,18 @@ export function Download({ taskId }: { taskId: string }) {
         <h2 id="rvDlH">내려받기</h2>
       </div>
       <div className={s.acts}>
-        {btn("shared", "html", "공유용 사본", true)}
-        {btn("internal", "html", "내부 상세 사본")}
-        {btn("shared", "docx", "Word 공유용")}
-        {btn("internal", "docx", "Word 내부 상세")}
+        {btn("html", "내부 상세 사본", true)}
+        {btn("docx", "Word 내부 상세")}
       </div>
       {st.err ? <ReportReadError error={st.err} /> : null}
       {st.done ? (
         <p className={s.help} role="status">
-          {`${st.done.format === "docx" ? "Word" : "HTML"} ${AUD_TEXT[st.done.aud]} 파일을 저장했습니다.`}
+          {`${st.done === "docx" ? "Word" : "HTML"} 내부 상세 파일을 저장했습니다.`}
         </p>
       ) : null}
       <p className={s.help}>
-        종합 HTML · Word 보고서를 같은 저장 자료로 만듭니다. 공유용은 서버가 자유문장까지 가립니다. 내부 상세는 외부로
-        보내기 전에 민감정보를 검토하세요.
+        종합 HTML · Word 보고서를 같은 저장 자료로 만듭니다. 보고서는 대상 응답과 시험 계정 자격 · 세션 값을 가리지
+        않습니다(내부 담당자용). 외부로 보내기 전에 검토하세요.
       </p>
     </section>
   );

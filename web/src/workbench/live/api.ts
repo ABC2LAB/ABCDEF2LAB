@@ -924,11 +924,10 @@ export function fetchDiagnosisRun(taskId: string): Promise<DiagnosisRunView> {
 export type Remediation = RemediationData;
 
 /**
- * GET /api/report/diagnostic/remediation?task=&audience= — 우선 조치 자료.
- * audience="shared" 면 제목·요약·조치가 서버에서 `[REDACTED]` 로 가려지고 bundle 이 없다 → 화면은 기본 "internal".
+ * GET /api/report/diagnostic/remediation?task=&audience=internal — 우선 조치 자료(내부 상세 하나, 공유용 사본 없음).
  * 첫 진단 모드(결속된 task)에서만 된다. 일반 모드는 보통 403/404/422.
  */
-export function fetchRemediation(taskId: string, audience: "internal" | "shared" = "internal"): Promise<Remediation> {
+export function fetchRemediation(taskId: string, audience: "internal" = "internal"): Promise<Remediation> {
   return call(async () => {
     const r = await readRemediation(taskId, audience);
     return { task_id: num(r?.task_id), entries: arr(r?.entries) };
@@ -936,19 +935,19 @@ export function fetchRemediation(taskId: string, audience: "internal" | "shared"
 }
 
 /**
- * GET /api/report/diagnostic?task=&audience=&download=1 — 종합 HTML 보고서를 **파일로 저장**한다.
+ * GET /api/report/diagnostic?task=&audience=internal&download=1 — 종합 HTML · Word 보고서를 **파일로 저장**한다.
+ * 보고서는 내부 상세 하나다(공유용 사본 없음 — 서버는 audience=shared 를 400 으로 거부, DLP 폐기 ⑥-2a).
  * apiFetchBlob 으로 받아 object URL + `<a download>` 로 내려받고, 그 페이지로 이동하거나 열지 않는다.
  * 첫 진단 모드(결속된 task) 전용. 실패는 ApiError(403/404/422/503 …).
  */
 export function downloadDiagnostic(
   taskId: string,
-  audience: "shared" | "internal" = "shared",
   signal?: AbortSignal,
   format: "html" | "docx" = "html",
 ): Promise<void> {
   return call(async () => {
     if (!/^[1-9][0-9]*$/.test(taskId)) throw new ApiError(400, "점검 id 가 올바르지 않습니다.");
-    const q = new URLSearchParams({ task: taskId, audience, download: "1" });
+    const q = new URLSearchParams({ task: taskId, audience: "internal", download: "1" });
     if (format === "docx") q.set("format", "docx");
     const blob =
       format === "docx"
@@ -962,7 +961,7 @@ export function downloadDiagnostic(
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `diagnostic-task-${taskId}-${audience}.${format}`;
+    a.download = `diagnostic-task-${taskId}-internal.${format}`;
     a.rel = "noopener";
     a.hidden = true;
     document.body.appendChild(a);
