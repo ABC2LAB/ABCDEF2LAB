@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { apiFetch } from "./api";
-import { parseURLConfirmation, parseURLServerTime, readURLReceipt, readURLStatus } from "./diagnosis-url";
+import {
+  parseURLConfirmation,
+  parseURLServerTime,
+  readURLReceipt,
+  readURLStatus,
+  readURLStatusDetail,
+} from "./diagnosis-url";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -31,6 +37,27 @@ describe("회차 상태의 확정 단계 결과", () => {
     expect(job.time_limit).toEqual(draft.time_limit);
     expect(parseURLServerTime(status, status.owner_context, "status")).toBe(limited.server_time);
     expect(parseURLConfirmation(status, status.owner_context)).toEqual(confirmation);
+    // 화면 스토어가 쓰는 한 번 읽기: 같은 응답에서 회차 · 확정 단계 · 서버 시각을 함께(#991 화면 연결)
+    vi.mocked(apiFetch).mockResolvedValueOnce(status);
+    const detail = await readURLStatusDetail(draft.id, status.owner_context);
+    expect(detail.job).toEqual(job);
+    expect(detail.confirmation).toEqual(confirmation);
+    expect(detail.serverTime).toBe(limited.server_time);
+  });
+
+  it("상태 한 번 읽기: 시간 상한이 없으면 서버 시각도 없고, 확정 단계 칸이 없으면 undefined(꺼짐으로 추정하지 않음)", async () => {
+    const plain = example.cases.find(({ name }) => name === "running_not_recorded")?.status;
+    if (!plain) throw new Error("shared example missing");
+    const { confirmation: _omit, ...withoutConfirmation } = plain;
+    const draft = plain.draft as { id: string; time_limit?: unknown };
+    vi.mocked(apiFetch).mockResolvedValueOnce(withoutConfirmation);
+    const detail = await readURLStatusDetail(draft.id, plain.owner_context);
+    expect(detail.confirmation).toBeUndefined();
+    expect(draft.time_limit).toBeUndefined();
+    expect(detail.serverTime).toBeUndefined();
+    // 다른 회차 id 의 응답은 받지 않는다(readURLStatus 와 같은 결속)
+    vi.mocked(apiFetch).mockResolvedValueOnce(plain);
+    await expect(readURLStatusDetail("job-other", plain.owner_context)).rejects.toThrow();
   });
 
   it("공유 예시 여덟 경우를 모두 확인한다", () => {

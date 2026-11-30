@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import { parseURLJob, type URLDiagnosisJob } from "@/lib/diagnosis/diagnosis-url";
 
 import { dateTimeOf, fmtDur } from "../live/map";
+import { runConfirmationView } from "../live/runConfirmation";
 import {
   runDurationMissingWhy,
   runDurationSec,
   runElapsedSec,
   runStartMissingWhy,
   runStartText,
+  runTimeLeft,
+  runTimeLeftMissingWhy,
+  runTimeLeftText,
 } from "../live/runTiming";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -85,5 +89,78 @@ describe("점검 시작 · 경과 · 소요 표시 (diagnosis-run-timing.md 화�
     expect(runDurationSec(undefined)).toBeNull();
     expect(runElapsedSec(null, START)).toBeNull();
     expect(runStartMissingWhy(null)).toBe("점검 상태를 아직 읽지 못했습니다");
+  });
+});
+
+describe("남은 시간 (diagnosis-run-timing.md §시간 상한, #991 화면 연결)", () => {
+  // 예시: 상한 01:12:00 · 모델 호출 마감 01:08:10 · server_time 01:05:03. 브라우저 시계가 서버보다 3분 늦은 경우로 본다
+  const SERVER = Date.parse("2026-11-17T01:05:03Z");
+  const LATE = 3 * 60_000;
+  const browser = SERVER - LATE;
+
+  it("서버 지금 = 브라우저 지금 + 시계 차로 센다 — 브라우저 시계가 틀려도 같은 값", () => {
+    const j = job("running_with_time_limit");
+    const left = runTimeLeft(j, browser, LATE);
+    expect(left).toEqual({ runSec: 6 * 60 + 57, modelSec: 3 * 60 + 7 });
+    expect(runTimeLeftText(left as NonNullable<typeof left>)).toBe(`${fmtDur(417)} · 모델 호출 ${fmtDur(187)} 남음`);
+    // 시계 차를 무시했으면 3분이 더 남은 것처럼 보였을 것
+    expect(runTimeLeft(j, browser, 0)?.runSec).toBe(417 + 180);
+  });
+
+  it("모델 호출 마감이 지나면 '모델 호출 마감됨', 상한이 지나면 0 — 음수로 세지 않는다", () => {
+    const j = job("running_with_time_limit");
+    const after = runTimeLeft(j, browser + 4 * 60_000, LATE);
+    expect(after).toEqual({ runSec: 2 * 60 + 57, modelSec: 0 });
+    expect(runTimeLeftText(after as NonNullable<typeof after>)).toBe(`${fmtDur(177)} · 모델 호출 마감됨`);
+    expect(runTimeLeft(j, browser + 60 * 60_000, LATE)).toEqual({ runSec: 0, modelSec: 0 });
+  });
+
+  it("실행 중이 아니거나 상한 · 시계 차가 없으면 세지 않는다 — started_at 등으로 대신 세지 않는다", () => {
+    expect(runTimeLeft(job("cancelled_keeps_time_limit"), browser, LATE)).toBeNull();
+    expect(runTimeLeft(job("running_with_start"), browser, LATE)).toBeNull();
+    expect(runTimeLeft(job("running_with_time_limit"), browser, null)).toBeNull();
+    expect(runTimeLeft(job("running_with_time_limit"), 0, LATE)).toBeNull();
+    expect(runTimeLeft(null, browser, LATE)).toBeNull();
+  });
+
+  it("'연결 전' 이유는 시작 전 · 상한 없는 회차 · 서버 시각 대기 · 끝난 점검 · 결과 불명을 나눈다", () => {
+    expect(runTimeLeftMissingWhy(job("ready_without_times"))).toBe("점검이 시작되면 서버가 시간 상한을 정합니다");
+    expect(runTimeLeftMissingWhy(job("running_with_start"))).toMatch(/시간 상한을 주지 않았습니다/);
+    expect(runTimeLeftMissingWhy(job("running_with_time_limit"))).toBe("서버 시각을 받으면 셉니다");
+    expect(runTimeLeftMissingWhy(job("cancelled_keeps_time_limit"))).toBe("끝난 점검은 남은 시간을 세지 않습니다");
+    expect(runTimeLeftMissingWhy({ ...job("running_with_start"), state: "unknown" })).toMatch(/확인하지 못해/);
+    expect(runTimeLeftMissingWhy(null)).toBe("점검 상태를 아직 읽지 못했습니다");
+  });
+});
+
+describe("확정 단계 결과 글 (e3-product-confirmation-interface.md §7.4)", () => {
+  it("칸이 없으면 글도 없다 — 꺼짐으로 추정하지 않는다", () => {
+    expect(runConfirmationView(undefined, false)).toBeNull();
+    expect(runConfirmationView(undefined, true)).toBeNull();
+  });
+
+  it("absent 는 실행 중이면 '아직 기록 전', 끝났으면 '결과 없음'이고 어느 쪽도 '꺼짐'이 아니다", () => {
+    const absent = { record: "absent", status: null, reason: null } as const;
+    expect(runConfirmationView(absent, false)?.text).toBe("확정 단계 아직 기록 전");
+    expect(runConfirmationView(absent, true)?.text).toBe("확정 단계 결과 없음");
+    for (const ended of [false, true]) expect(runConfirmationView(absent, ended)?.text).not.toMatch(/꺼짐/);
+  });
+
+  it("unreadable 은 '읽지 못함', recorded 는 상태 · 사유 그대로", () => {
+    expect(runConfirmationView({ record: "unreadable", status: null, reason: null }, true)?.text).toBe(
+      "확정 단계 결과 파일을 읽지 못함",
+    );
+    const failed = runConfirmationView(
+      { record: "recorded", status: "confirmation_integrity_failed", reason: "journal_integrity_failed" },
+      true,
+    );
+    expect(failed?.text).toBe("확정 단계 결과 무결성 실패");
+    expect(failed?.reason).toBeTruthy();
+    // 무결성 실패를 '발견 없음'으로 보이지 않는다
+    expect(`${failed?.text} ${failed?.reason}`).not.toMatch(/발견 없음|취약점 없음/);
+    const done = runConfirmationView({ record: "recorded", status: "completed", reason: null }, true);
+    expect(done).toMatchObject({ text: "확정 단계 마침", reason: null });
+    // 확정 단계 마침은 취약점 확정이 아니라고 설명한다
+    expect(done?.title).toMatch(/판정 목록/);
   });
 });

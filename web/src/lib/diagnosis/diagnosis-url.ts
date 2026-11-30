@@ -796,17 +796,29 @@ export async function readURLReceipt(key: string, owner: string): Promise<URLDia
   );
 }
 export async function readURLStatus(id: string, owner: string, signal?: AbortSignal): Promise<URLDiagnosisJob> {
+  return (await readURLStatusDetail(id, owner, signal)).job;
+}
+
+/** 회차 상태 응답 하나에서 함께 읽는 값: 회차 · 확정 단계 결과(제품 설치만) · 서버 응답 시각(시간 상한이 있을 때만). */
+export type URLStatusDetail = {
+  job: URLDiagnosisJob;
+  confirmation: URLConfirmation | undefined;
+  serverTime: string | undefined;
+};
+
+/** readURLStatus 와 같은 요청 · 검증에 확정 단계 결과와 서버 응답 시각을 같이 돌려준다(남은 시간 · E③ 상태 화면). */
+export async function readURLStatusDetail(id: string, owner: string, signal?: AbortSignal): Promise<URLStatusDetail> {
   if (!ref(id)) return invalid();
-  const { job } = parseURLStatus(
-    await apiFetch<unknown>(
-      `${base}/drafts/${encodeURIComponent(id)}/status`,
-      { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
-      false,
-    ),
-    owner,
+  const raw = await apiFetch<unknown>(
+    `${base}/drafts/${encodeURIComponent(id)}/status`,
+    { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
+    false,
   );
+  const { job, confirmation } = parseURLStatus(raw, owner);
   if (job.id !== id) return invalid();
-  return job;
+  // parseURLJob 이 server_time 을 시간 상한과 함께만 받도록 이미 닫았다
+  const serverTime = job.time_limit === undefined ? undefined : String((raw as Record<string, unknown>).server_time);
+  return { job, confirmation, serverTime };
 }
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -1187,6 +1199,22 @@ export function urlBusyReason(cause: unknown): URLBusyReason | undefined {
   return URL_BUSY_REASONS.find((reason) => reason === cause.busyReason);
 }
 
+/**
+ * 새 시작 거절 사유별 화면 안내(docs/contracts/workbench-backend-additions-2026-11-27.md §2). 사유는 시작을 허용하거나
+ * 잠금을 풀지 않는다 — 무엇이 막고 있는지와 다음에 할 일만 말한다. 사유가 없거나 목록 밖이면 기존 409 안내를 쓴다.
+ */
+export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
+  run_active: "다른 점검이 진행 중이라 새 점검을 시작하지 않았어요. 그 점검이 끝나면 시작해 주세요.",
+  run_stopping: "다른 점검이 중지·마감 중이라 시작하지 않았어요. 잠시 뒤 상태를 다시 조회해 주세요.",
+  candidate_verification_active: "선택 후보 검증이 진행 중이라 시작하지 않았어요. 검증이 끝나면 시작해 주세요.",
+  closure_unconfirmed:
+    "이전 점검의 결과나 마감을 확인하지 못해 시작하지 않았어요. 조금 기다리거나 운영자에게 알려 주세요.",
+  release_available: "멈춘 이전 점검이 새 시작을 막고 있어요. 운영자가 새 점검 화면의 '멈춘 작업 해제'로 풀 수 있어요.",
+  release_pending_restart: "멈춘 작업 해제가 기록됐고 재기동을 기다리고 있어요. 재기동 뒤 상태를 다시 조회해 주세요.",
+  recovery_unsupported: "이 설치는 화면에서 멈춘 작업을 해제할 수 없어요. 운영자가 전체 재기동으로 복구해야 해요.",
+  multiple_blockers: "여러 작업이 새 시작을 막고 있어요. 운영자 확인이 필요해요.",
+};
+
 export function urlDiagnosisError(cause: unknown): string {
   if (cause instanceof ApiError) {
     if (cause.status === 401) return "로그인이 만료됐어요. 다시 로그인한 뒤 같은 진단의 상태를 조회해 주세요.";
@@ -1199,6 +1227,8 @@ export function urlDiagnosisError(cause: unknown): string {
       return "외부 모델 점검은 비용 상한 · 범위 시작 확인에 체크해야 시작할 수 있어요.";
     if (cause.message === "approval_required")
       return "설치자 승인이 필요해요. URL 입력이나 사용자 확인만으로 실행 권위가 생기지 않아요.";
+    const busy = urlBusyReason(cause);
+    if (busy) return urlBusyReasonLabels[busy];
     if (cause.status === 409) return "승인 범위·설정 세대·실행 상태가 바뀌었어요. 현재 상태를 다시 조회해 주세요.";
     if (cause.status === 422) return "입력 또는 서버 응답 계약을 확인하지 못했어요. 실행·완료로 판단하지 않아요.";
     if (cause.status === 503) return "준비 서비스의 응답을 확인하지 못했어요. 같은 진단의 상태만 다시 조회해 주세요.";

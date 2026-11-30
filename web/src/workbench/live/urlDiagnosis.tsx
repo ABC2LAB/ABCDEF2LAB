@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { ApiError, subscribeSessionChanged } from "@/lib/diagnosis/api";
+import { utcNanos } from "@/lib/diagnosis/diagnosis-run-timing";
 import { matchURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import {
   commandURLDiagnosis,
@@ -24,15 +25,17 @@ import {
   readURLHandle,
   readURLReceipt,
   readURLSelection,
-  readURLStatus,
+  readURLStatusDetail,
   sameURLInput,
   storeURLHandle,
+  type URLConfirmation,
   type URLDiagnosisCatalog,
   type URLDiagnosisHandle,
   type URLDiagnosisInput,
   type URLDiagnosisJob,
   type URLJobHandle,
   type URLRecoveredHandle,
+  type URLStatusDetail,
   urlDiagnosisError,
   urlDiagnosisInput,
 } from "@/lib/diagnosis/diagnosis-url";
@@ -78,6 +81,16 @@ export interface UrlStore {
   job: URLDiagnosisJob | null;
   /** job 이 이번 조회에서 서버와 맞춰 본 값인가 */
   verified: boolean;
+  /**
+   * 회차 상태 응답의 확정 단계 결과(e3-product-confirmation-interface.md §7.4). 상태(GET status) 응답에서만 받고,
+   * 칸이 없으면(제품 설치가 아님 · 이전 서버) undefined — 꺼짐으로 추정하지 않는다.
+   */
+  confirmation: URLConfirmation | undefined;
+  /**
+   * 서버 시계 − 브라우저 시계(ms). 시간 상한이 있는 상태 응답의 server_time 을 받은 순간에 잰다(diagnosis-run-timing.md
+   * §시간 상한). 남은 시간은 상한 − (브라우저 지금 + 이 값)으로 센다. 시간 상한이 없으면 null.
+   */
+  clockOffsetMs: number | null;
   /** 결과 불명: 조회(GET)만 허용한다 */
   uncertain: boolean;
   /** 요청 중 */
@@ -104,6 +117,8 @@ const cleared = (): JobFields => ({
   writeBusy: false,
   job: null,
   verified: false,
+  confirmation: undefined,
+  clockOffsetMs: null,
   uncertain: false,
   busy: false,
   confirmed: false,
@@ -169,8 +184,17 @@ function forgetSelectedCreation(): void {
   useUrl.setState({ createdHandle: keep });
 }
 
-/** 서버가 준 진단을 핸들에 맞춰 보고 받아들인다. 맞지 않으면 던진다(호출부가 결과 불명으로 처리). */
-function accept(next: URLDiagnosisJob, saved: URLJobHandle): void {
+/** 상태 응답의 server_time 으로 잰 서버 − 브라우저 시계 차(ms). 시각이 없으면 null. */
+function clockOffsetOf(serverTime: string | undefined): number | null {
+  const nanos = utcNanos(serverTime);
+  return nanos === undefined ? null : Number(nanos / BigInt(1_000_000)) - Date.now();
+}
+
+/**
+ * 서버가 준 진단을 핸들에 맞춰 보고 받아들인다. 맞지 않으면 던진다(호출부가 결과 불명으로 처리).
+ * detail(상태 응답)이 있으면 확정 단계 결과 · 시계 차를 새로 쓰고, 없으면(초안 · 명령 응답) 같은 회차의 앞 값을 둔다.
+ */
+function accept(next: URLDiagnosisJob, saved: URLJobHandle, detail?: URLStatusDetail): void {
   matchURLHandle(next, saved);
   const updated: URLJobHandle = {
     ...saved,
@@ -180,6 +204,15 @@ function accept(next: URLDiagnosisJob, saved: URLJobHandle): void {
     ...(saved.bindingLocked || saved.startKey || next.preparation_started ? { bindingLocked: true as const } : {}),
   };
   storeURLHandle(updated);
+  const st = useUrl.getState();
+  // 상태 응답이 아니면(초안 · 명령 응답) 같은 회차의 앞 값을 두고, 다른 회차면 비운다
+  const same = st.job?.id === next.id;
+  let confirmation = same ? st.confirmation : undefined;
+  let clockOffsetMs = same ? st.clockOffsetMs : null;
+  if (detail) {
+    confirmation = detail.confirmation;
+    clockOffsetMs = clockOffsetOf(detail.serverTime);
+  }
   useUrl.setState({
     handle: updated,
     ...(updated.kind !== "recovered" ? { createdHandle: updated } : {}),
@@ -188,6 +221,8 @@ function accept(next: URLDiagnosisJob, saved: URLJobHandle): void {
     job: next,
     verified: true,
     uncertain: next.state === "unknown",
+    confirmation,
+    clockOffsetMs,
   });
 }
 
@@ -216,12 +251,14 @@ async function bootJob(owner: string): Promise<void> {
   selectionRequest = request;
   try {
     let next: URLDiagnosisJob;
-    if (selected) next = await readURLStatus(selected.id, owner, request.signal);
-    else if (saved?.id) next = await readURLStatus(saved.id, owner, request.signal);
+    let detail: URLStatusDetail | undefined;
+    if (selected) detail = await readURLStatusDetail(selected.id, owner, request.signal);
+    else if (saved?.id) detail = await readURLStatusDetail(saved.id, owner, request.signal);
+    if (detail) next = detail.job;
     else if (saved) next = await readURLReceipt(saved.creationKey, owner);
     else return;
     if (current !== generation) return;
-    accept(next, saved ?? recoveredHandle(next, owner));
+    accept(next, saved ?? recoveredHandle(next, owner), detail);
   } catch (cause) {
     if (current !== generation) return;
     if (cause instanceof ApiError && cause.status === 404) {
@@ -261,6 +298,8 @@ function releaseStaleBinding(saved: URLDiagnosisHandle | null, created: URLDiagn
     createdHandle: keep,
     selectedID: null,
     job: null,
+    confirmation: undefined,
+    clockOffsetMs: null,
     verified: false,
     uncertain: false,
     error: STALE_BINDING_TEXT,
@@ -293,10 +332,11 @@ export async function selectUrlRun(row: URLRunSummary): Promise<boolean> {
   selectionRequest = request;
   useUrl.setState({ selectedID: row.id, busy: true });
   try {
-    const next = await readURLStatus(row.id, owner, request.signal);
+    const detail = await readURLStatusDetail(row.id, owner, request.signal);
+    const next = detail.job;
     if (current !== generation || ownerOf(useUrl.getState().cap) !== owner) return false;
     matchURLRun(next, row);
-    accept(next, saved ?? recoveredHandle(next, owner));
+    accept(next, saved ?? recoveredHandle(next, owner), detail);
     return true;
   } catch (error) {
     if (current !== generation) return false;
@@ -486,10 +526,13 @@ async function runUrlActionNow(
   try {
     let saved = st.handle;
     let next: URLDiagnosisJob;
+    let detail: URLStatusDetail | undefined;
     if (kind === "refresh") {
       if (!saved) return false;
-      if (saved.id) next = await readURLStatus(saved.id, owner);
-      else {
+      if (saved.id) {
+        detail = await readURLStatusDetail(saved.id, owner);
+        next = detail.job;
+      } else {
         if (saved.kind === "recovered") return false;
         next = await readURLReceipt(saved.creationKey, owner);
       }
@@ -533,11 +576,12 @@ async function runUrlActionNow(
         useUrl.setState({ handle: saved, createdHandle: saved });
       }
       if (kind === "stop") {
-        const fresh = await readURLStatus(job.id, owner);
+        const freshDetail = await readURLStatusDetail(job.id, owner);
+        const fresh = freshDetail.job;
         if (current !== generation) return false;
         matchURLJob(fresh, job);
         matchURLHandle(fresh, saved);
-        accept(fresh, saved);
+        accept(fresh, saved, freshDetail);
         if (!["preparing", "running"].includes(fresh.state)) {
           void loadUrlRuns(owner);
           return true;
@@ -552,7 +596,7 @@ async function runUrlActionNow(
         allowPreStartRebind: !saved.startKey && !saved.bindingLocked && (kind === "validate" || kind === "refresh"),
       });
     }
-    accept(next, saved);
+    accept(next, saved, detail);
     if (kind !== "refresh") void loadUrlRuns(owner);
     // 바탕 조회는 시작 때 오류 글을 지우지 않으므로(지웠다 다시 뜨면 깜빡인다) 성공했을 때 지운다
     if (quiet) useUrl.setState({ error: "" });
@@ -560,7 +604,10 @@ async function runUrlActionNow(
   } catch (cause) {
     if (current !== generation) return false;
     const patch: Partial<UrlStore> = { error: urlDiagnosisError(cause), uncertain: true, verified: false };
-    if (kind === "refresh" || (cause instanceof ApiError && [401, 403].includes(cause.status))) patch.job = null;
+    // 회차를 비우면 그 회차 상태 응답에서 받은 확정 단계 · 시계 차도 같이 비운다 — 지금 상태를 확인하지 못했는데
+    // 앞 조회의 확정 단계 결과가 유효한 것처럼 남지 않게(#1009 이동찬 P2)
+    if (kind === "refresh" || (cause instanceof ApiError && [401, 403].includes(cause.status)))
+      Object.assign(patch, { job: null, confirmation: undefined, clockOffsetMs: null });
     if (cause instanceof ApiError && cause.status === 403) {
       forgetSelectedCreation();
       patch.handle = null;
