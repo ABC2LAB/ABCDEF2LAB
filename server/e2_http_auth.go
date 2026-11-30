@@ -521,25 +521,6 @@ func e2HTTPRefreshSession(ctx context.Context, execution *e2proxy.Execution, dir
 	return sessions[label], result
 }
 
-// e2HTTPAccountUsernames는 결속된 시험 계정명을 표시용 틀 가림에만 사용한다.
-func e2HTTPAccountUsernames(dir string, auth E2HTTPFileAuth) map[string]bool {
-	out := map[string]bool{}
-	for _, account := range auth.Accounts {
-		raw, err := e2HTTPPinnedBytes(dir, account.Credential, maxAuthCredentialBytes)
-		if err != nil {
-			continue
-		}
-		var cred struct {
-			Username string `json:"username"`
-		}
-		if json.Unmarshal(raw, &cred) == nil && cred.Username != "" {
-			out[cred.Username] = true
-		}
-		clear(raw)
-	}
-	return out
-}
-
 // e2HTTPAccountCredentials는 결속된 등록 계정의 자격을 읽어 모델 지침에 넣을 값으로 돌려준다(사용자 결정 2026-11-26:
 // 모델이 직접 로그인한다, CLAUDE.md 절대규칙 2). 읽은 비밀번호는 이 실행에 등록한다. model_visible_v1(제품)은 저장 기록에서도
 // 가리지 않으므로(2026-11-26 DLP 폐기) E②가 받기만 하고, 짧은 비밀번호 계정도 결속된다. 이전 정책 실행은 보호 값으로
