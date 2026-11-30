@@ -2226,7 +2226,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "보고서" }));
     const docTab = screen.getByRole("tabpanel", { name: "보고서" });
     expect(within(docTab).getByRole("heading", { name: "내려받기" })).toBeInTheDocument();
-    expect(within(docTab).getByRole("button", { name: "내부 상세 사본" })).toBeInTheDocument();
+    expect(within(docTab).getByRole("button", { name: "HTML 보고서" })).toBeInTheDocument();
     // 모델 사용량은 머리 줄에(따로 제목 칸을 두지 않는다)
     expect(screen.queryByRole("heading", { name: "모델 사용량" })).toBeNull();
   });

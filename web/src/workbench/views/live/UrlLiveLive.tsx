@@ -1283,7 +1283,8 @@ type Format = "html" | "docx";
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
 const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 내려받는 중…` : "내려받는 중…");
 
-/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나다(공유용 사본 없음, DLP 폐기 ⑥-2a). */
+/** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나라(공유용 사본 없음, DLP 폐기 ⑥-2a)
+ * 버튼 이름에 공개 범위를 붙이지 않는다. */
 export function Download({ taskId }: { taskId: string }) {
   const [st, setSt] = useState<{
     busy: Format | null;
@@ -1320,13 +1321,13 @@ export function Download({ taskId }: { taskId: string }) {
         <h2 id="rvDlH">내려받기</h2>
       </div>
       <div className={s.acts}>
-        {btn("html", "내부 상세 사본", true)}
-        {btn("docx", "Word 내부 상세")}
+        {btn("html", "HTML 보고서", true)}
+        {btn("docx", "Word 보고서")}
       </div>
       {st.err ? <ReportReadError error={st.err} /> : null}
       {st.done ? (
         <p className={s.help} role="status">
-          {`${st.done === "docx" ? "Word" : "HTML"} 내부 상세 파일을 저장했습니다.`}
+          {`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}
         </p>
       ) : null}
       <p className={s.help}>
