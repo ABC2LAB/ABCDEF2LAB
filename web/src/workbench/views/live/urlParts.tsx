@@ -5,7 +5,7 @@
 
 import { Fragment, type ReactNode } from "react";
 
-import { type URLDiagnosisJob, urlReasonLabels } from "@/lib/diagnosis/diagnosis-url";
+import { type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
 
 import { cx } from "../../lib/cx";
 import { runUrlAction, useUrl, useUrlGates } from "../../live/urlDiagnosis";
@@ -135,7 +135,7 @@ export function UrlPill({ job, verified }: { job: Pick<URLDiagnosisJob, "state">
 
 /** 서버 사유 글 (모르는 코드는 원문 그대로). */
 export function reasonText(code: string): string {
-  return `${urlReasonLabels[code] ?? code} (${code})`;
+  return `${urlReasonLabel(code) ?? code} (${code})`;
 }
 
 /** 점검 방식 글 (탐색 흐름이 없는 점검은 설치 범위로 바로 진단). */
