@@ -62,9 +62,18 @@ func TestGraphReportKeepsFreeText(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := Markdown(Input{Title: secret + "-title", Goal: secret + "-goal", Findings: []*db.Node{{Payload: payload}}})
-	for _, kept := range []string{"-title", "-goal", "-name", "-summary", "-poc"} {
+	for _, kept := range []string{"-title", "-goal", "-name", "-summary"} {
 		if !strings.Contains(out, secret+kept) {
 			t.Fatalf("graph report lost %s", kept)
+		}
+	}
+	// 판정 노드의 증거는 {"poc": …} 객체다(원본 ARTEX). PoC 칸에는 그 글만 싣는다(JSON 원문을 통째로 싣지 않음).
+	if !strings.Contains(out, "```\n"+secret+"-poc\n```") || strings.Contains(out, `"poc"`) {
+		t.Fatalf("graph report PoC is not the stored poc text:\n%s", out)
+	}
+	for raw, want := range map[string]string{`"plain-poc-text"`: "plain-poc-text", `{"other":1}`: `{"other":1}`, `null`: ""} {
+		if got := findingPoC(json.RawMessage(raw)); got != want {
+			t.Fatalf("findingPoC(%s) = %q, want %q", raw, got, want)
 		}
 	}
 	if strings.Contains(out, "[REDACTED]") {

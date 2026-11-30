@@ -98,12 +98,9 @@ func severityKey(s string) string {
 	return ""
 }
 
-// severityRank는 심각한 것부터 작은 값이다. 미분류는 맨 뒤다.
+// severityRank는 심각한 것부터 작은 값이다. 미분류("")는 맨 뒤다(severityKey는 늘 sevRank에 있는 키를 준다).
 func severityRank(s string) int {
-	if rank, ok := sevRank[severityKey(s)]; ok {
-		return rank
-	}
-	return sevRank[""]
+	return sevRank[severityKey(s)]
 }
 
 func validExportTime(t time.Time) bool {
