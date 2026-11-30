@@ -1950,6 +1950,35 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(await screen.findByText("중지·마감 중")).toBeInTheDocument();
   });
 
+  it("보고서 회차 요약은 한 줄 아홉 칸(시작 · 종료 · 소요 · 판정 확정 · 검토 필요 · 판단 불가 · 발견한 API · 보낸 요청 · 자산 커버리지), 옛 요약 칸 · 자산 탐색 칸은 없다(사용자 11/30)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
+    // 두 번째 후보는 근거 지문이 깨져 결과 불명 — 판단 불가 = 미실행 + 결과 불명
+    a.fetchRemediation.mockResolvedValue({
+      task_id: 42,
+      entries: [candidate(1), { ...candidate(2), source_digest: "x" }],
+    });
+    mount("report");
+    const strip = await screen.findByRole("region", { name: "회차 요약" });
+    await waitFor(() => expect(within(strip).getByText("검토 필요").parentElement).toHaveTextContent(/^검토 필요1$/));
+    expect(within(strip).getByText("판단 불가").parentElement).toHaveTextContent(/^판단 불가1$/);
+    expect([...strip.children].map((c) => c.firstElementChild?.textContent)).toEqual([
+      "시작",
+      "종료",
+      "소요",
+      "판정 확정",
+      "검토 필요",
+      "판단 불가",
+      "발견한 API",
+      "보낸 요청",
+      "자산 커버리지",
+    ]);
+    // 탐색 흐름이 없는 점검은 발견한 API · 보낸 요청이 '—'(0 으로 지어내지 않음)
+    expect(within(strip).getByText("발견한 API").parentElement).toHaveTextContent(/^발견한 API—$/);
+    expect(screen.queryByRole("region", { name: "판정 집계" })).toBeNull();
+    expect(document.getElementById("cFound")).toBeNull();
+  });
+
   it("보고서 머리 메타(모델 · 토큰) 밑, 단계 줄 오른쪽 끝에 [이 주소로 다시 점검] — 누르면 이전 점검 값을 넘기고 새 점검으로 간다(사용자 11/27)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
@@ -1972,22 +2001,28 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
   });
 
-  it("보고서 머리: 서버 시작 · 마감 시각이 둘 다 있으면 시작 시각과 소요(finished − started)를 보인다", async () => {
+  it("보고서 회차 요약 줄: 서버 시작 · 마감 시각이 둘 다 있으면 시작 · 종료(월/일 시:분)와 소요(finished − started)를 보인다(사용자 11/30)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
     mount("report");
-    const header = (await screen.findByRole("heading", { level: 1, name: "target.example 보고서" })).closest(
-      "header",
-    ) as HTMLElement;
-    await waitFor(() => expect(within(header).getByText(/^소요/)).toHaveTextContent(/^소요 5분$/));
-    expect(within(header).getByText(/^시작/)).toHaveTextContent(`시작 ${dateTimeOf(STARTED_AT)}`);
-    expect(header).not.toHaveTextContent("연결 전");
+    const strip = await screen.findByRole("region", { name: "회차 요약" });
+    const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
+    await waitFor(() => expect(cell("소요")).toHaveTextContent(/^소요5분$/));
+    expect(cell("시작")).toHaveTextContent(`시작${dateTimeOf(STARTED_AT).slice(5, 16).replace("-", "/")}`);
+    expect(cell("종료")).toHaveTextContent(`종료${dateTimeOf(FINISHED_AT).slice(5, 16).replace("-", "/")}`);
+    expect(strip).not.toHaveTextContent("연결 전");
+    // 머리 메타는 모델 · 토큰 한 줄 — 시작 · 소요는 요약 줄에만(겹쳐 보이지 않게)
+    const header = screen
+      .getByRole("heading", { level: 1, name: "target.example 보고서" })
+      .closest("header") as HTMLElement;
+    expect(within(header).queryByText(/^시작/)).toBeNull();
+    expect(within(header).queryByText(/^소요/)).toBeNull();
   });
 
   it.each([
-    ["mixed_integrity", "판정 확정1증거 충분 · 확정 단계 확정 1"],
-    ["source_not_found", "판정 확정0증거 충분"],
+    ["mixed_integrity", "판정 확정1확정 단계 확정 1"],
+    ["source_not_found", "판정 확정0"],
   ])("보고서 요약에 검증된 제품 확정만 합산한다 (%s)", async (fixture, summary) => {
     const { parseProductVerdicts } = await import("../live/productVerdicts");
     const golden = (await import("./product-verdicts.server-golden.json")).default as Record<
@@ -2000,7 +2035,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
     mount("report");
-    const strip = await screen.findByRole("region", { name: "판정 집계" });
+    const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = within(strip).getByText("판정 확정").parentElement as HTMLElement;
     if (fixture === "source_not_found") {
       expect(await screen.findAllByText(/당시 원본 미확인 · 당시 정책 동결본/)).toHaveLength(2);
@@ -2034,7 +2069,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const summary =
       view === "live"
         ? await within(await screen.findByRole("region", { name: "지금 상태" })).findByText("발견")
-        : within(await screen.findByRole("region", { name: "판정 집계" })).getByText("판정 확정");
+        : within(await screen.findByRole("region", { name: "회차 요약" })).getByText("판정 확정");
     const cell = summary.parentElement as HTMLElement;
     const known = view === "live" ? "판정 확정 1" : "판정 확정1";
     expect(cell).toHaveTextContent(known);
@@ -2110,18 +2145,15 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
     // 저장된 실행 기록(diagnosis-run)은 보고서에서 쓰지 않아 부르지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
     expect(a.fetchDiagnosisRun).not.toHaveBeenCalled();
-    // 판정 집계 (시안 짜임: 발견 · 판정 확정 · 의심/판단 불가 · 커버리지): 후보는 검토 필요, 확정 0 (팀 lib 분류).
-    // 판단 불가 = 미실행 + 결과 불명. 커버리지는 서버 값 그대로
-    const strip = await screen.findByRole("region", { name: "판정 집계" });
+    // 회차 요약 한 줄(사용자 11/30): 후보는 검토 필요, 확정 0 (팀 lib 분류). 판단 불가 = 미실행 + 결과 불명.
+    // 커버리지는 서버 값 그대로
+    const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = (label: string) => within(strip).getByText(label).parentElement as HTMLElement;
-    await waitFor(() =>
-      expect(cell("검토 필요 / 판단 불가")).toHaveTextContent(/^검토 필요 \/ 판단 불가1\/ 0추가 확인 권장$/),
-    );
-    expect(cell("판정 확정")).toHaveTextContent(/^판정 확정0증거 충분$/);
-    expect(within(cell("취약점")).getByText("1")).toBeInTheDocument();
+    await waitFor(() => expect(cell("검토 필요")).toHaveTextContent(/^검토 필요1$/));
+    expect(cell("판단 불가")).toHaveTextContent(/^판단 불가0$/);
+    expect(cell("판정 확정")).toHaveTextContent(/^판정 확정0$/);
     // 자산 커버리지(방문 · 검사한 자산 비율)라고 이름 붙인다 — 판정 커버리지로 읽히지 않게 (리뷰 #479)
-    await waitFor(() => expect(cell("자산 커버리지")).toHaveTextContent("40%"));
-    expect(cell("자산 커버리지")).toHaveTextContent("미검사 60%");
+    await waitFor(() => expect(cell("자산 커버리지")).toHaveTextContent(/^자산 커버리지40%$/));
     // 머리 줄: 시작 · 소요 · 모델 · 토큰(모델 사용량, 사용자 11/19 짧게). 서버가 주지 않는 시작 · 소요는 '연결 전'(값을
     // 만들지 않음). 자산 커버리지는 요약 칸에만 두고 머리에서 뺐다(사용자 11/17). 모델 사용량 기록이 없으면 '—'
     const header = screen
@@ -2136,8 +2168,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(steps).getByRole("link", { name: /자산 탐색/ })).toHaveAttribute("href", "#crawl");
     expect(within(steps).getByRole("link", { name: /범위 확인/ })).toHaveAttribute("href", "#scope");
     expect(within(steps).getByRole("link", { name: /점검 진행/ })).toHaveAttribute("href", "#live");
-    expect(within(header).getByText(/^시작/)).toHaveTextContent("연결 전");
-    expect(within(header).getByText(/^소요/)).toHaveTextContent("연결 전");
+    // 서버가 주지 않는 시작 · 소요는 요약 줄에서 '연결 전'(값을 만들지 않음), 머리엔 없다
+    expect(cell("시작")).toHaveTextContent("연결 전");
+    expect(cell("소요")).toHaveTextContent("연결 전");
+    expect(within(header).queryByText(/^시작/)).toBeNull();
     expect(header).not.toHaveTextContent(/task #|모델 요청/);
     // 시안 머리 버튼은 '발견 상세'(좁은 화면) 하나
     expect(within(header).queryByRole("button", { name: /새로고침/ })).toBeNull();
@@ -2349,12 +2383,6 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     mount("report");
     const list = await screen.findByRole("tabpanel", { name: "취약점 목록" });
-    // 발견 칸 보조 글은 0건 등급을 빼고 확정 · 검토 필요 · 위험도 미평가로 묶는다(사용자 11/18 '간단하게', 11/24 '예상' 뺌).
-    // 확정 0 이라 '확정 …'은 없고, 결과 불명(다른 계정 책 조회 4)의 높음은 예상으로 세지 않는다
-    const strip = screen.getByRole("region", { name: "판정 집계" });
-    expect((within(strip).getByText("취약점").parentElement as HTMLElement).lastElementChild).toHaveTextContent(
-      /^검토 필요 높음 1, 낮음 1 · 위험도 미평가 2$/,
-    );
     const names = () =>
       [...(document.getElementById("rList") as HTMLElement).querySelectorAll("button")].map(
         (b) => /다른 계정 책 조회 \d/.exec(b.textContent ?? "")?.[0],
@@ -3632,12 +3660,12 @@ it("보고서 재조회가 실패하면 이전 성공 자료로 이번 오류를
     </ShellContext.Provider>
   );
   const view = render(frame("report"));
-  await waitFor(() => expect(screen.getByRole("region", { name: "판정 집계" })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("region", { name: "회차 요약" })).toBeInTheDocument());
   view.rerender(frame("live"));
   a.fetchRemediation.mockRejectedValue(new ApiError(503, "unavailable"));
   view.rerender(frame("report"));
   expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
-  expect(screen.queryByRole("region", { name: "판정 집계" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "회차 요약" })).toBeNull();
   expect(screen.queryByRole("button", { name: /다른 계정 책 조회 1/ })).toBeNull();
 });
 

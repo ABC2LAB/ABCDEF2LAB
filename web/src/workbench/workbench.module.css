@@ -3147,7 +3147,233 @@ select.inp {
   font-family: var(--mono);
   word-break: break-all;
 }
+/* 보고서 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
+.rstats {
+  display: grid;
+  /* 시작 · 종료는 날짜 · 시각이라 조금 넓게, 나머지 수 일곱 칸은 같은 폭(오른쪽 패널을 열어도 한 줄) */
+  grid-template-columns: repeat(2, minmax(92px, 1.4fr)) repeat(7, minmax(60px, 1fr));
+  margin-bottom: 16px;
+  padding: 12px 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.rstat {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 10px;
+}
+/* 좁은 화면: 다섯 칸씩 꺾는다 */
+@media (max-width: 1100px) {
+  .rstats {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    row-gap: 10px;
+  }
+}
+.rstat + .rstat {
+  border-left: 1px solid var(--rule);
+}
+.rstat-k {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rstat-v {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rstat-note {
+  font-size: 11px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
 /* 보고서 이행점검 탭(11/26): 뒤에 돌린 점검 카드 줄 · 고른 회차의 조치별 결과 목록 · 오른쪽 패널 판정 칸 */
+/* 이행점검 탭(사용자 11/30): 비교할 회차 · 종결 막대 · 거르기 · 조치별 표 */
+.fu-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.fu-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.fu-pick > select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.fu-close {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.fu-close-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+.fu-pct {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fu-pct > b {
+  font-size: 20px;
+  color: var(--ink);
+}
+.fu-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--rule);
+}
+.fu-seg-fixed {
+  background: var(--ok);
+}
+.fu-seg-reproduced {
+  background: var(--hi);
+}
+.fu-seg-inconclusive {
+  background: var(--und);
+}
+.fu-seg-pending {
+  background: var(--rule-2);
+}
+.fu-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fu-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fu-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.fu-legend-n {
+  color: var(--ink);
+}
+.fu-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.fu-find {
+  width: min(260px, 100%);
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.fu-table {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.fu-th,
+.fu-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.fu-th {
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.fu-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-rows > li + li {
+  border-top: 1px solid var(--rule);
+}
+.fu-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.fu-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.fu-row[aria-current="true"] {
+  background: var(--accent-bg);
+}
+.fu-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.fu-name > b,
+.fu-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fu-name > b {
+  font-weight: 600;
+}
+.fu-none {
+  padding: 16px 14px;
+}
+/* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
+@media (max-width: 900px) {
+  .fu-th,
+  .fu-row {
+    grid-template-columns: 64px minmax(0, 1fr) 90px;
+  }
+  .fu-th > :nth-child(n + 4),
+  .fu-row > :nth-child(n + 4) {
+    display: none;
+  }
+}
 .fu-wrap {
   display: flex;
   flex-direction: column;
@@ -3158,71 +3384,6 @@ select.inp {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
-}
-.fu-runs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.fu-run {
-  display: grid;
-  gap: 2px;
-  min-width: 180px;
-  padding: 8px 12px;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.fu-run:hover:not(:disabled) {
-  border-color: var(--rule-2);
-}
-.fu-run[aria-current="true"] {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-}
-.fu-run:disabled {
-  color: var(--ink-3);
-  cursor: default;
-}
-.fu-items {
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  list-style: none;
-}
-.fu-items > li + li {
-  border-top: 1px solid var(--rule);
-}
-.fu-item {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 8px;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.fu-item:hover {
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
-}
-.fu-item[aria-current="true"] {
-  background: var(--accent-bg);
-}
-.fu-item > .tag {
-  justify-self: start;
 }
 .fu-title {
   overflow: hidden;
