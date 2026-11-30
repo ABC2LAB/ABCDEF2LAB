@@ -293,4 +293,30 @@ describe("토큰은 이 탭 메모리에만", () => {
     await expect(api.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 401 });
     expect(seen.every((item) => item.auth === null)).toBe(true);
   });
+
+  // 부팅 인증 확인이 세션 확인 전에 끝나는 두 길(#1020 리뷰 P1): 설치 상태 조회 연결 실패 · 초기 설정 전
+  async function bootWithLegacyToken(status: () => Promise<Response>) {
+    localStorage.setItem(LEGACY_TOKEN_KEY, "issued");
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path !== "/api/auth/status") throw new Error(`unexpected ${path}`);
+      return status();
+    });
+    vi.resetModules();
+    const { checkLiveAuth } = await import("@/workbench/live/auth");
+    return checkLiveAuth();
+  }
+
+  it("설치 상태 조회가 연결 실패로 끝나도 옛 토큰을 지운다", async () => {
+    await expect(
+      bootWithLegacyToken(async () => {
+        throw new TypeError("network down");
+      }),
+    ).resolves.toBe("offline");
+    expect(localStorage.getItem(LEGACY_TOKEN_KEY)).toBeNull();
+  });
+
+  it("초기 설정 전 설치여도 옛 토큰을 지운다", async () => {
+    await expect(bootWithLegacyToken(async () => json(200, { initialized: false }))).resolves.toBe("uninitialized");
+    expect(localStorage.getItem(LEGACY_TOKEN_KEY)).toBeNull();
+  });
 });

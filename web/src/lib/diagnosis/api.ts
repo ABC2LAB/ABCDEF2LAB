@@ -45,8 +45,11 @@ function dropLegacyToken(): void {
   }
 }
 
+// 화면이 이 모듈을 읽는 순간(부팅) 지운다. 세션 확인 때 지우면 설치 상태 조회가 연결 실패(offline)·초기 설정 전
+// (uninitialized)으로 일찍 끝나는 길에서 옛 토큰이 남는다(#1020 리뷰 P1). 사전 렌더(서버)에는 localStorage 가 없어 건너뛴다.
+if (typeof window !== "undefined") dropLegacyToken();
+
 async function ensureSession(): Promise<Session | null> {
-  dropLegacyToken();
   return session;
 }
 
@@ -84,7 +87,6 @@ export function subscribeAuthRequired(listener: () => void): () => void {
 }
 
 function startSession(value: string): Session {
-  dropLegacyToken();
   session = { token: value };
   for (const listener of sessionListeners) listener(true);
   return session;
