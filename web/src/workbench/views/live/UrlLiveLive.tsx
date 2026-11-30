@@ -737,14 +737,10 @@ export function UrlLiveLive() {
   // 오면 바로 다시 읽는다(그 사이엔 쉬었다가)
   const newestCandidate = finds.data?.items[0]?.candidateId ?? null;
   // 고른 후보가 바뀌어도 다시 읽지 않는다(이미 읽은 자료에 다 있다) — 다시 읽는 동안 줄 이름이 번호로 깜빡이지 않게
-  const pickedRem = usePoll(
-    () => fetchRemediation(job?.task_id as string, "internal"),
-    [job?.task_id, newestCandidate],
-    {
-      enabled: visible && !runEnded && !!job?.task_id && (!!picked || !!newestCandidate),
-      intervalMs: LIVE_DETAIL_POLL_MS,
-    },
-  );
+  const pickedRem = usePoll(() => fetchRemediation(job?.task_id as string), [job?.task_id, newestCandidate], {
+    enabled: visible && !runEnded && !!job?.task_id && (!!picked || !!newestCandidate),
+    intervalMs: LIVE_DETAIL_POLL_MS,
+  });
   // 이름은 점검마다 모아 둔다: 다시 읽는 동안(자료가 잠깐 비어도) 한 번 받은 이름은 그대로 보인다
   const titleBook = useRef<{ task: string | null; names: Map<string, string> }>({ task: null, names: new Map() });
   const candidateTitles = useMemo(() => {
@@ -772,7 +768,7 @@ export function UrlLiveLive() {
   const planTitle = (id: number) => flow?.plan?.find((p) => p.id === id)?.title;
   // 끝난 점검의 발견: 결과 저장이 확인된 task 의 저장 판정 결과 (보고서와 같은 자료)
   const savedTask = g.reportReadable && job?.task_id ? job.task_id : null;
-  const saved = usePoll(() => fetchRemediation(savedTask as string, "internal"), [savedTask], {
+  const saved = usePoll(() => fetchRemediation(savedTask as string), [savedTask], {
     enabled: visible && !!savedTask,
   });
   const savedVerdicts = useProductVerdicts(savedTask, visible);
@@ -1828,7 +1824,7 @@ export function UrlReportLive() {
   const g = useUrlGates();
   const host = useUrlHost();
   const taskId = g.reportReadable && job?.task_id ? job.task_id : null;
-  const rem = usePoll(() => fetchRemediation(taskId as string, "internal"), [taskId], {
+  const rem = usePoll(() => fetchRemediation(taskId as string), [taskId], {
     enabled: visible && !!taskId,
   });
   // 확정 단계(IDOR) 판정: 요약 '판정 확정' 칸이 일반 후보 판정만 세서 제품 판정 CONFIRMED 가 '확정 0'으로만 보였다(#875

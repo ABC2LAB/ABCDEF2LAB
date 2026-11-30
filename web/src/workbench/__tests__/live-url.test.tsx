@@ -1375,7 +1375,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(await screen.findByRole("complementary", { name: "진행 요약" })).toBeInTheDocument();
     // 후보 줄에는 무슨 취약점인지(보고서 자료의 그 후보 제목)를 붙인다 — 고르기 전에도 읽는다(사용자 11/24). 아직 저장 안 된
     // 후보는 번호 그대로
-    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42"));
     const row1 = (await within(finds).findByText("다른 계정 책 조회 1")).closest("li") as HTMLElement;
     expect(row1).toHaveTextContent(/다른 계정 책 조회 1관측/);
     expect(row1).not.toHaveTextContent("후보");
@@ -1383,7 +1383,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     fireEvent.click(await within(finds).findByRole("button", { name: /다른 계정 책 조회 1/ }));
     expect(within(finds).getByRole("button", { name: /다른 계정 책 조회 1/ })).toHaveAttribute("aria-current", "true");
     const side = await screen.findByRole("complementary", { name: "취약점 상세" });
-    expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal");
+    expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     expect(await within(side).findByRole("heading", { name: "다른 계정 책 조회 1" })).toBeInTheDocument();
     expect(side).toHaveTextContent("검토 필요");
     // 아직 저장되지 않은 후보는 그렇게 적는다('없음'으로 단정하지 않음)
@@ -1910,7 +1910,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].tagName).toBe("BUTTON");
     expect(rows[0]).toHaveTextContent(/^위험도 미평가다른 계정 책 조회 1\/api\/items\/\{id\}idor검토 필요$/);
-    expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal");
+    expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     // 끝난 점검은 제품 서버가 점검 중 후보 조회를 닫으므로(409) 부르지 않는다. '점검이 끝나 진행 중 후보 목록을 …' 안내
     // 문장은 뺐다(사용자 11/23)
     expect(c.fetchLiveCandidates).not.toHaveBeenCalled();
@@ -2142,7 +2142,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(crumb).getByRole("link", { name: "끝난 점검" })).toHaveAttribute("href", "#finished");
     expect(crumb).toHaveTextContent(/^끝난 점검\/target\.example$/);
     expect(crumb).not.toHaveTextContent("작업대");
-    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42"));
     // 저장된 실행 기록(diagnosis-run)은 보고서에서 쓰지 않아 부르지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
     expect(a.fetchDiagnosisRun).not.toHaveBeenCalled();
     // 회차 요약 한 줄(사용자 11/30): 후보는 검토 필요, 확정 0 (팀 lib 분류). 판단 불가 = 미실행 + 결과 불명.
@@ -3114,7 +3114,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     });
     mount("dashboard");
     const sec = await screen.findByRole("region", { name: "발견 · 검토 대상" });
-    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42", "internal"));
+    await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42"));
     const titles = () =>
       Array.from(
         sec.querySelectorAll("[data-dsel^='fd-']"),

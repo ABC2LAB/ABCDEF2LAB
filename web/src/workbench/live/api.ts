@@ -927,9 +927,9 @@ export type Remediation = RemediationData;
  * GET /api/report/diagnostic/remediation?task=&audience=internal — 우선 조치 자료(내부 상세 하나, 공유용 사본 없음).
  * 첫 진단 모드(결속된 task)에서만 된다. 일반 모드는 보통 403/404/422.
  */
-export function fetchRemediation(taskId: string, audience: "internal" = "internal"): Promise<Remediation> {
+export function fetchRemediation(taskId: string): Promise<Remediation> {
   return call(async () => {
-    const r = await readRemediation(taskId, audience);
+    const r = await readRemediation(taskId);
     return { task_id: num(r?.task_id), entries: arr(r?.entries) };
   });
 }
