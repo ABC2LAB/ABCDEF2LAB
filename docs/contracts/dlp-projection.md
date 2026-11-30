@@ -68,13 +68,13 @@ return err
 | `request_body` | 봉투 `{"format":"llmrec_text_v1","bytes","sha256","omitted_bytes", "text" 또는 "head"·"tail"}`. 글은 정규화 요청의 JSON(설정 칸 → `system` → `messages` 순, 도구는 이름만). 요청·응답 모두 모델 추론 블록은 싣지 않는다(내부 추론 비저장, [엔진 언어 전환 6단계](../engine-language-migration.md#내부-추론-6단계)) — 응답은 추론 글 바이트 수만 `thinking_bytes`로. 128 KiB를 넘으면 앞 32 KiB·뒤 96 KiB만(UTF-8 글자 경계), `bytes`·`sha256`은 자르기 전 전체 값 |
 | `response_body` | 같은 봉투. 글은 `{"stop_reason","usage","thinking_bytes","content"}`(도구 호출 블록을 앞으로). 64 KiB를 넘으면 앞 64 KiB만 |
 | `raw_request`·`raw_response` | 비움. 제공자 wire 원문은 PR-2(OpenRouter wire 캡처, 기본 꺼짐·확인 회차만)에서 겹치는 부분을 해시+길이로 바꿔 싣는다 |
-| `error` | 고정 사유 코드만: `timeout`·`cancelled`·`model_error`·`http_unauthorized`·`http_rate_limited`·`http_server_error`·`http_client_error`·`no_response`. 오류 글은 싣지 않는다 |
+| `error` | 고정 사유 코드만: `timeout`·`cancelled`·`model_error`·`http_unauthorized`·`http_rate_limited`·`http_server_error`·`http_client_error`·`no_response`. 오류 글은 싣지 않는다. `http_*`는 그 호출이 받은 마지막 HTTP 상태 숫자로 가른다 — 로컬 모델은 Capture 시도 기록, OpenRouter 기록 전용 감싸기는 transport가 호출 문맥의 상태 칸(`llmpolicy.OpenRouterStatus`)에 남긴 숫자(제공자 감싸기가 HTTP 오류를 오류 하나로 바꾸므로) |
 
-응답이 없던 호출은 `request_body`·`response_body`가 비고 `status`가 `error`, `error`가 사유 코드다. 직렬화에 실패하면 봉투에 `"dropped":"serialize_failed"`만 남긴다.
+응답이 없던 호출(오류 없이 응답 사건 0개로 끝난 스트림 포함, `no_response`)은 `request_body`·`response_body`가 비고 `status`가 `error`, `error`가 사유 코드다. 직렬화에 실패하면 봉투에 `"dropped":"serialize_failed"`만 남긴다.
 
-**회차당 상한.** 한 회차(`task_id`)가 본문 칸에 쓰는 총량은 256 MiB다. 프로세스 안의 Recorder가 같이 세고, 처음 보는 회차는 DB에 이미 쓴 양(`LLMRecordBytesForTask`)에서 시작한다(준비·실행이 다른 프로세스여도 총량을 지킴). 넘으면 그 호출은 글 없이 `"dropped":"run_record_limit"`와 원래 `bytes`·`sha256`만 남기고 행(토큰·상태)은 그대로 쓴다. 이미 쓴 양을 읽지 못하면 그 호출 본문을 남기지 않는다.
+**회차당 상한.** 한 회차(`task_id`)가 글 칸(`error`·`request_body`·`response_body`·`raw_*`)에 쓰는 총량은 256 MiB이고, 표지와 사유 코드도 이 안에서 센다. 프로세스 안의 Recorder가 같이 세고, 처음 보는 회차는 DB에 이미 쓴 양(`LLMRecordBytesForTask`)에서 시작한다(준비·실행이 다른 프로세스여도 총량을 지킴). 행을 쓸 때마다 들어갈 모양을 큰 것부터 잡는다: 본문 → 글 없이 `"dropped":"run_record_limit"`와 원래 `bytes`·`sha256`만 남긴 표지 → 본문 칸 비움(사유 코드만) → 글 칸 모두 비움. 행(토큰·상태·지연)은 어느 경우에도 쓴다. 이미 쓴 양을 읽지 못하면 그 행의 글 칸을 모두 비운다.
 
-**제품 연결.** 설치 입력 `llm_records.enabled`가 참이면 launch 설정 `llm_records`가 실리고, 준비·실행 프로세스의 Manager가 그 프로세스에서만 기록을 켠다(`Manager.UseLLMRecords`, settings 표에 쓰지 않음). 로컬 모델 설치는 원래 감싸던 Recorder가 켜진 값을 읽는다. OpenRouter 설치는 지금 Recorder로 감싸지 않으므로(사용량·진단은 OpenRouter 정책이 남김), 켠 때만 `WrapRecordsOnly`로 감싼다. 이 감싸기는 사용량 행·진단 사건·Capture·역할 문맥을 건드리지 않는다. 꺼져 있으면 감싸지 않아 호출 경로가 이 기능 전과 같다(공식 측정·파일럿 조건). 선택 후보 검증 모델(`server/candidate_verification_model.go`)은 따로 만든 제공자라 이 기록에 들지 않는다(후속).
+**제품 연결.** 설치 입력 `llm_records.enabled`가 참이면 launch 설정 `llm_records`가 실리고, 준비·실행 프로세스의 Manager가 그 프로세스에서만 기록을 켠다(`Manager.UseLLMRecords`, settings 표에 쓰지 않음). 로컬 모델 설치는 원래 감싸던 Recorder가 켜진 값을 읽는다. OpenRouter 설치는 지금 Recorder로 감싸지 않으므로(사용량·진단은 OpenRouter 정책이 남김), 켠 때만 `WrapRecordsOnly`로 감싼다. 이 감싸기는 사용량 행·진단 사건·Capture·역할 문맥을 건드리지 않고, 기록하는 호출 문맥에 HTTP 상태 숫자만 받는 칸(`llmpolicy.WithOpenRouterStatus`)을 붙인다. 꺼져 있으면 감싸지 않아 호출 경로가 이 기능 전과 같다(공식 측정·파일럿 조건). 선택 후보 검증 모델(`server/candidate_verification_model.go`)은 따로 만든 제공자라 이 기록에 들지 않는다(후속).
 
 기록은 내부 담당자용 DB 표다. 제품 관리 경로는 설정·기록 API를 내주지 않는다(404). 과거 행(가림 값으로 저장된 행)은 그대로 둔다. archive/restore와 `db.InsertLLMRecord` 직접 호출은 별도 책임이다.
 
