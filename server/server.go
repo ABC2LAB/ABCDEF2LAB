@@ -28,6 +28,7 @@ import (
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/artex/notify"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/traffic"
@@ -133,6 +134,10 @@ type Server struct {
 	firstModel                     *firstDiagnosisModelPin
 	firstDiagnosisAdmissionStopped atomic.Bool
 	firstDiagnosis                 bool // 첫 기동에서는 복구·예약·비지원 도구 경로를 자동으로 열지 않는다.
+
+	// modelGuard는 이 서버 모델 입력의 보호 값 목록이다(model_input_guard.go). 회차 예산이 있으면 그 예산의 목록이고, 없으면
+	// 이 서버만의 목록이다(평가 엔진 등은 이 목록을 검사하는 자리를 지나지 않는다).
+	modelGuard *modelguard.List
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -268,6 +273,8 @@ type serverStartupOptions struct {
 	noAutomaticAdmission bool
 	e2HTTP               *E2HTTPRuntime
 	preparationOnly      bool
+	// modelGuard는 원격 E② 엔진처럼 서버 생성 전에 보호 값을 넣은 목록이다. 없으면 회차 예산의 목록 또는 새 목록을 쓴다.
+	modelGuard *modelguard.List
 }
 
 func newServerConfigured(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, localResolver *llmpolicy.ProfileResolver, bootstrap func(*Server) error) (*Server, error) {
@@ -288,7 +295,22 @@ func newServerConfiguredWithOptions(ctx context.Context, m *Manager, skillDir st
 	if err != nil {
 		return nil, fmt.Errorf("[auth] JWT key: %w", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, localResolver: localResolver, openRouterPolicy: startup.openRouterPolicy, firstModelBudget: startup.firstModelBudget, firstPlannerLimits: startup.firstPlannerLimits, firstWebSearch: startup.firstWebSearch, chatBusy: map[string]bool{},
+	guard := startup.modelGuard
+	if guard == nil {
+		guard = startup.firstModelBudget.ModelInputGuard()
+	}
+	if guard == nil {
+		guard = modelguard.NewList()
+	}
+	// 관리 API 토큰의 서명 원본과 관리자 비밀번호 평문(있으면)은 모델 입력에 넣지 않는다(절대 규칙 2). 비밀번호는 서버가
+	// 받는 하한보다 짧으면 쓰지 않으므로 검사에서 뺀다.
+	if err := protectModelInput(ctx, guard, "configuration", modelguard.SourceJWTKey, false, key); err != nil {
+		return nil, err
+	}
+	if err := protectModelInput(ctx, guard, "configuration", modelguard.SourceAdminPasswordEnv, true, []byte(os.Getenv(adminPasswordEnv))); err != nil {
+		return nil, err
+	}
+	s := &Server{modelGuard: guard, m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, localResolver: localResolver, openRouterPolicy: startup.openRouterPolicy, firstModelBudget: startup.firstModelBudget, firstPlannerLimits: startup.firstPlannerLimits, firstWebSearch: startup.firstWebSearch, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},

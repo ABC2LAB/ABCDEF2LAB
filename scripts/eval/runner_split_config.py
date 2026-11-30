@@ -43,7 +43,9 @@ SPLIT_FIELDS = frozenset({"product_tag", "product_source_sha", "image_ids", "man
 # e3_disabled_required: E③ 비활성 요구(2026-11-20 사용자). 켜면 러너가 그 회차 정책의 확정 몫이 0이고 확정 단계 기록이
 # disabled/declaration_missing인지 확인한다(아니면 회차 무효). 공식 회차(purpose official)는 켜져 있어야 설정 검사를 통과한다.
 # 확정 단계를 켠 회차는 끈다. purpose는 채점 가능 여부만 정하고 이 검사를 걸지 않는다.
-SPLIT_OPTIONAL_FIELDS = frozenset({"synthetic_model", "e2_v3", "observer_password_file", "e3_disabled_required"})
+# llm_records: 제품 설치 입력 llm_records.enabled를 켠다(⑥-2c 모델 호출 기록, 2026-11-30 사용자 — 합성·실제 확인 회차용). 공식 회차는
+# 받지 않는다(측정 조건의 설치 입력이 바뀌지 않게). 없으면 거짓이고 설치 입력에 칸이 없다.
+SPLIT_OPTIONAL_FIELDS = frozenset({"synthetic_model", "e2_v3", "observer_password_file", "e3_disabled_required", "llm_records"})
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_EVIDENCE_BYTES = 1 << 30
 MAX_HOURS = 24 * 30
@@ -94,6 +96,8 @@ class SplitConfig:
     observer_password_file: Path | None = None
     # E③ 비활성 요구(위 SPLIT_OPTIONAL_FIELDS 설명). 없으면 거짓.
     e3_disabled_required: bool = False
+    # 제품 모델 호출 기록 켜기(위 SPLIT_OPTIONAL_FIELDS 설명). 없으면 거짓.
+    llm_records: bool = False
 
     @property
     def synthetic(self) -> bool:
@@ -197,6 +201,11 @@ def parse_split(raw: object, config: RunnerConfig) -> SplitConfig:
         errors.append("config.split.e3_disabled_required: INVALID")
     elif config.purpose == "official" and not e3_disabled_required:
         errors.append("config.split.e3_disabled_required: OFFICIAL_REQUIRES_TRUE")  # 공식 측정은 E③ 비활성(프로토콜 §5.1)
+    llm_records = raw.get("llm_records", False)
+    if type(llm_records) is not bool:
+        errors.append("config.split.llm_records: INVALID")
+    elif config.purpose == "official" and llm_records:
+        errors.append("config.split.llm_records: OFFICIAL_FORBIDDEN")
     e2_v3 = None
     if "e2_v3" in raw:
         try:
@@ -219,7 +228,7 @@ def parse_split(raw: object, config: RunnerConfig) -> SplitConfig:
                        synthetic_max_tokens=None if synthetic is None else synthetic["max_tokens"],
                        cli_usage_names=cli_names, e2_v3=e2_v3,
                        observer_password_file=None if observer is None else Path(observer),
-                       e3_disabled_required=e3_disabled_required)
+                       e3_disabled_required=e3_disabled_required, llm_records=llm_records)
 
 
 def read_manifest(path: Path) -> dict:

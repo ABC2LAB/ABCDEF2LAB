@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/internal/privateinput"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/artex/transmit"
 )
 
@@ -39,6 +40,8 @@ type FirstDiagnosisHTTPHostConfig struct {
 	// WebSearch는 진단 Planner·Worker의 원본 검색 도구 설정이다(launch 설정, 루프 복원 결정안 §2-1). 파일 입력이 아니다.
 	// 외부 API 실행에서만 켤 수 있다(firstDiagnosisHTTPModelConfig가 검사).
 	WebSearch agent.E2HTTPWebSearch `json:"-"`
+	// ModelGuard는 회차 모델 입력의 보호 값 목록이다(StartFirstDiagnosisHTTP가 회차 예산의 목록으로 채운다). 파일 입력이 아니다.
+	ModelGuard *modelguard.List `json:"-"`
 }
 
 func (FirstDiagnosisHTTPHostConfig) String() string {
@@ -142,7 +145,7 @@ func NewFirstDiagnosisHTTPHost(ctx context.Context, cfg FirstDiagnosisHTTPHostCo
 	if len(hooks) == 1 {
 		hook = hooks[0]
 	}
-	options, err := LoadE2HTTPRuntimeOptions(ctx, E2HTTPFileOptions{HostSocket: hook.HostSocket, CaptureSelectedProof: cfg.CaptureSelectedProof, Workflow: hook.Workflow, RequestApprovals: hook.RequestApprovals, CheckAuthority: hook.CheckAuthority, PolicyFile: cfg.PolicyFile, Authority: authority, Supervisor: h, ObserveEvent: hook.ObserveEvent, ObserveResult: hook.ObserveResult, OnAcquire: hook.OnAcquire, PlannerLimits: cfg.PlannerLimits, WebSearch: cfg.WebSearch, SealChecked: hook.SealChecked})
+	options, err := LoadE2HTTPRuntimeOptions(ctx, E2HTTPFileOptions{HostSocket: hook.HostSocket, CaptureSelectedProof: cfg.CaptureSelectedProof, Workflow: hook.Workflow, RequestApprovals: hook.RequestApprovals, CheckAuthority: hook.CheckAuthority, PolicyFile: cfg.PolicyFile, Authority: authority, Supervisor: h, ObserveEvent: hook.ObserveEvent, ObserveResult: hook.ObserveResult, OnAcquire: hook.OnAcquire, PlannerLimits: cfg.PlannerLimits, WebSearch: cfg.WebSearch, SealChecked: hook.SealChecked, ModelGuard: cfg.ModelGuard})
 	if err != nil {
 		authority.revoke()
 		_ = authority.close()

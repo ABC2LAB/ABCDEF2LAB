@@ -190,6 +190,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		if ctx.Err() != nil {
 			state = diagnosisprep.Cancelled
 		}
+		code = urlFailureReason(ctx, code)
 		return p.set(func(u *diagnosisprep.Update) {
 			u.State = state
 			u.Phase = diagnosisprep.Closure
@@ -306,6 +307,10 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		modelBudget, err = server.NewFirstDiagnosisModelBudget(l.profile.Budget, l.profile.InputTokensPerCall, l.profile.OutputTokensPerCall, observe)
 	}
 	if err != nil || modelBudget.ConfigureConcurrency(max(l.launch.ModelConcurrency, 1)) != nil {
+		return knownFailure("model_budget_invalid", true)
+	}
+	// 보호 값이 든 모델 요청을 막으면 회차를 멈춘다(보내기 전 검사, 2026-11-27 결정). 사유는 urlStopReason이 붙인다.
+	if modelBudget.ConfigureProtectedValueStop(urlProtectedValueStop(stopTarget)) != nil {
 		return knownFailure("model_budget_invalid", true)
 	}
 	if l.productTarget != nil && modelBudget.ConfigureTargetDrain(hard, min(time.Duration(l.launch.ShutdownTimeoutSeconds)*time.Second/2, 30*time.Second), check) != nil {
@@ -1169,8 +1174,8 @@ func stopRunForProgress(stopTarget context.CancelCauseFunc, cancel context.Cance
 }
 
 // urlStopReason은 중지(cancelled) 실행의 사유 코드다. 결속한 시험 계정이 해제·만료·판 변경·자격 교체되어 새 송신을
-// 멈춘 경우(C14), 대상 승인이 철회·만료된 경우, 실행 중 설치·위임 재확인이나 진행 저장이 실패한 경우, 회차 실행 시간
-// 한도(hard 문맥 기한)에 닿은 경우(B1)에 이름을 붙인다. 운영자 중지의 stop_requested는 진단 준비 서비스가 중지 요청 때
+// 멈춘 경우(C14), 대상 승인이 철회·만료된 경우, 실행 중 설치·위임 재확인이나 진행 저장이 실패한 경우, 모델 요청에 보호 값이
+// 들어 있어 보내기 전 검사가 멈춘 경우, 회차 실행 시간 한도(hard 문맥 기한)에 닿은 경우(B1)에 이름을 붙인다. 운영자 중지의 stop_requested는 진단 준비 서비스가 중지 요청 때
 // 붙이고 끝 상태에서 지우지 않는다. 원인을 모르는 중지는 사유 없이 둔다.
 //
 // 실행 시간 한도는 시간 상한 마감(budget_limited, #830·#964)과 다른 경로다. 감독자는 실행 끝 시각에서 확정 몫·유예·결과
@@ -1186,10 +1191,27 @@ func urlStopReason(ctx context.Context) string {
 		return "authority_recheck_failed"
 	case errors.Is(cause, errProgressSaveFailed):
 		return "progress_save_failed"
+	case errors.Is(cause, server.ErrModelInputProtectedValue):
+		return server.ModelInputProtectedValueReason
 	case errors.Is(cause, context.DeadlineExceeded):
 		return "run_time_limit_reached"
 	}
 	return ""
+}
+
+// urlProtectedValueStop은 보내기 전 검사가 보호 값이 든 모델 요청을 막았을 때 회차 실행 문맥을 그 원인으로 끊는 함수다
+// (urlStopReason이 model_input_protected_value를 붙인다).
+func urlProtectedValueStop(stopTarget context.CancelCauseFunc) func() {
+	return func() { stopTarget(server.ErrModelInputProtectedValue) }
+}
+
+// urlFailureReason은 알려진 실패의 사유다. 보내기 전 검사가 회차를 멈췄으면(실행 문맥 원인 ErrModelInputProtectedValue) 그 뒤
+// 어느 단계(준비 계획 등)에서 실패로 끝나도 그 사유를 남긴다. 아니면 code 그대로다.
+func urlFailureReason(ctx context.Context, code string) string {
+	if errors.Is(context.Cause(ctx), server.ErrModelInputProtectedValue) {
+		return server.ModelInputProtectedValueReason
+	}
+	return code
 }
 
 // urlOperatorStop은 실행 문맥이 운영자 중지(진단 준비 서비스가 상위 문맥을 취소)·대상 철회
