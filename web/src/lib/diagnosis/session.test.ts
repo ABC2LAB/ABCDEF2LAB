@@ -1,6 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const TOKEN_KEY = "abc2lab.devToken";
+// 예전 화면이 토큰을 남기던 localStorage 칸. 지금은 읽지도 쓰지도 않고 지우기만 한다.
+const LEGACY_TOKEN_KEY = "abc2lab.devToken";
+
+/** 토큰 값이 브라우저 저장소(localStorage · sessionStorage) 어디에도 없는지 본다. */
+function expectNoStoredToken(token: string) {
+  for (const store of [localStorage, sessionStorage]) {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i) ?? "";
+      expect(key).not.toContain(token);
+      expect(store.getItem(key) ?? "").not.toContain(token);
+    }
+  }
+}
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -17,6 +29,7 @@ function fakeEngine(responses: { other?: () => Response } = {}) {
     if (path === "/api/auth/login") {
       const body = JSON.parse(String(init.body)) as { password: string };
       if (body.password === "no-token") return json(200, {});
+      if (body.password === "expired") return json(200, { token: "expired" });
       return body.password === "right" ? json(200, { token: "issued" }) : json(401, { error: "bad credential" });
     }
     if (responses.other) return responses.other();
@@ -33,6 +46,7 @@ async function freshApi() {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -77,7 +91,8 @@ describe("지나간 세션의 늦은 401", () => {
     held[0].respond(json(401, { error: "expired" }));
 
     await expect(old).rejects.toMatchObject({ status: 401 });
-    expect(localStorage.getItem(TOKEN_KEY)).toBe("session-2");
+    expectNoStoredToken("session-2");
+    await expect(api.restoreSession()).resolves.toBe(true);
     expect(required).toHaveBeenCalledTimes(1);
 
     const next = api.apiFetch("/api/next");
@@ -101,7 +116,8 @@ describe("지나간 세션의 늦은 401", () => {
     held[0].respond(json(401, { error: "expired" }));
 
     await expect(old).rejects.toMatchObject({ status: 401, message: "expired" });
-    expect(localStorage.getItem(TOKEN_KEY)).toBe("session-2");
+    expectNoStoredToken("session-2");
+    await expect(api.restoreSession()).resolves.toBe(true);
     expect(required).toHaveBeenCalledTimes(1);
     expect(held.filter((item) => item.method === "POST")).toHaveLength(1);
   });
@@ -128,7 +144,8 @@ describe("지나간 세션의 늦은 401", () => {
     finishBody({ error: "expired" });
 
     await expect(old).rejects.toMatchObject({ status: 401 });
-    expect(localStorage.getItem(TOKEN_KEY)).toBe("session-2");
+    expectNoStoredToken("session-2");
+    await expect(api.restoreSession()).resolves.toBe(true);
     expect(required).toHaveBeenCalledTimes(1);
   });
 
@@ -151,7 +168,7 @@ describe("지나간 세션의 늦은 401", () => {
     await expect(first).rejects.toMatchObject({ status: 401 });
 
     expect(required).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    await expect(api.restoreSession()).resolves.toBe(false);
   });
 });
 
@@ -180,7 +197,6 @@ describe("로그인 세션", () => {
     fakeEngine();
     const api = await freshApi();
     await expect(api.signIn("ABC2LAB", "wrong")).rejects.toMatchObject({ status: 401, message: "bad credential" });
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
     await expect(api.restoreSession()).resolves.toBe(false);
   });
 
@@ -201,37 +217,37 @@ describe("로그인 세션", () => {
 
   it("만료된 토큰은 세션을 지우고 로그인이 필요하다고 알린다", async () => {
     fakeEngine();
-    localStorage.setItem(TOKEN_KEY, "expired");
     const api = await freshApi();
+    await api.signIn("ABC2LAB", "expired");
     const required = vi.fn();
     api.subscribeAuthRequired(required);
     await expect(api.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 401 });
     expect(required).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    await expect(api.restoreSession()).resolves.toBe(false);
   });
 
   it("재시도 금지 요청은 401 이어도 다시 보내지 않고 로그인을 요구한다", async () => {
     const seen = fakeEngine();
-    localStorage.setItem(TOKEN_KEY, "expired");
     const api = await freshApi();
+    await api.signIn("ABC2LAB", "expired");
     const required = vi.fn();
     api.subscribeAuthRequired(required);
     await expect(api.apiFetch("/api/decide", { method: "POST", body: "{}" }, false)).rejects.toMatchObject({
       status: 401,
     });
-    expect(seen.filter((item) => item.method === "POST")).toHaveLength(1);
+    expect(seen.filter((item) => item.path === "/api/decide")).toHaveLength(1);
     expect(required).toHaveBeenCalledTimes(1);
   });
 
   it("권한 오류(403)는 로그인 만료가 아니므로 세션을 유지한다", async () => {
     fakeEngine({ other: () => json(403, { error: "forbidden" }) });
-    localStorage.setItem(TOKEN_KEY, "issued");
     const api = await freshApi();
+    await api.signIn("ABC2LAB", "right");
     const required = vi.fn();
     api.subscribeAuthRequired(required);
     await expect(api.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 403 });
     expect(required).not.toHaveBeenCalled();
-    expect(localStorage.getItem(TOKEN_KEY)).toBe("issued");
+    await expect(api.restoreSession()).resolves.toBe(true);
   });
 
   it("로그아웃은 세션을 지우고 구독을 해제한 쪽에는 알리지 않는다", async () => {
@@ -245,7 +261,36 @@ describe("로그인 세션", () => {
     api.signOut();
     expect(kept).toHaveBeenCalledTimes(1);
     expect(removed).not.toHaveBeenCalled();
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
     await expect(api.restoreSession()).resolves.toBe(false);
+  });
+});
+
+describe("토큰은 이 탭 메모리에만", () => {
+  it("로그인한 토큰을 브라우저 저장소에 쓰지 않는다", async () => {
+    fakeEngine();
+    const api = await freshApi();
+    await api.signIn("ABC2LAB", "right");
+    await expect(api.apiFetch("/api/tasks")).resolves.toEqual({ ok: true });
+    expectNoStoredToken("issued");
+  });
+
+  it("화면을 새로 읽으면(새로고침) 앞 로그인을 잇지 않고 토큰 없이 보낸다", async () => {
+    const seen = fakeEngine();
+    const before = await freshApi();
+    await before.signIn("ABC2LAB", "right");
+    const after = await freshApi();
+    await expect(after.restoreSession()).resolves.toBe(false);
+    await expect(after.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 401 });
+    expect(seen.filter((item) => item.path === "/api/tasks").map((item) => item.auth)).toEqual([null, null]);
+  });
+
+  it("예전 화면이 localStorage 에 남긴 토큰은 쓰지 않고 지운다", async () => {
+    const seen = fakeEngine();
+    localStorage.setItem(LEGACY_TOKEN_KEY, "issued");
+    const api = await freshApi();
+    await expect(api.restoreSession()).resolves.toBe(false);
+    expect(localStorage.getItem(LEGACY_TOKEN_KEY)).toBeNull();
+    await expect(api.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 401 });
+    expect(seen.every((item) => item.auth === null)).toBe(true);
   });
 });
