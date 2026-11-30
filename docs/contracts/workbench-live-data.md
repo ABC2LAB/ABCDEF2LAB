@@ -262,6 +262,15 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 `GET /api/diagnoses/v2/runs`는 기존 URL v2 Bearer 인증으로 보호 준비 Job 저널에서 자기 회차만 조회한다. 멱등 키 없이 현재 task를 다시 찾을 수 있다. 개수·바이트·snapshot cursor·상태/승인 표시와 이경준·윤재상 UI 인계는 [제품 진단 목록 계약](product-run-list.md)을 따른다. 기존 일반 `/api/tasks`나 브라우저 저장소를 원천으로 대체하지 않는다. 목록은 실행·재개 권위가 아니다.
 
 
+## 9. 회차 상태의 남은 시간 · 확정 단계 · 시작 거절 (화면, 2026-11-30)
+
+서버 칸은 #991([작업대 서버 응답 추가](workbench-backend-additions-2026-11-27.md))이고, 여기는 화면이 어떻게 보이는지다. 세 칸 모두 선택 칸이라 없으면 추정하지 않는다.
+
+- **읽기**: 화면 스토어는 회차 상태를 `readURLStatusDetail`로 읽어 회차 · `confirmation` · `server_time`을 한 응답에서 같이 받는다(`readURLStatus`는 회차만 돌려주는 같은 요청). 받은 순간 `server_time − 브라우저 지금`을 시계 차로 두고, 초안 · 명령 응답처럼 이 칸들이 없는 응답을 받으면 같은 회차의 앞 값을 그대로 둔다. 회차가 바뀌면 비운다.
+- **남은 시간**: 실행 중(`running` · `stopping`)이고 `time_limit`과 시계 차가 있을 때만, 오른쪽 '점검 정보'에 '7분 · 모델 호출 3분 남음'(모델 호출 마감 뒤는 '모델 호출 마감됨')으로 10초마다 다시 센다. 서버 지금 = 브라우저 지금 + 시계 차, 지난 값은 0이다. 진행 요약(점검 진행 화면)은 상한이 없는 회차에 줄을 두지 않고, 요약 패널(대시보드 · 목록 상세)은 '연결 전'과 이유(시작 전 · 상한 없는 회차 · 서버 시각 대기 · 결과 불명)를 보인다. 일시정지해도 상한은 흐른다는 설명은 마우스를 올리면 보인다. seam `runTimeLeft` · `runTimeLeftText` · `runTimeLeftMissingWhy`(`live/runTiming.ts`).
+- **확정 단계**: `confirmation`이 있을 때만 '점검 정보'에 '확정 단계' 줄. 문구는 판정 목록과 같은 `CONFIRMATION_TEXT`에 사유(`verdictReasonText`)를 붙인다. `absent`는 실행 중 '확정 단계 아직 기록 전', 끝나면 '확정 단계 결과 없음'이고 '꺼짐'으로 보이지 않는다. `unreadable`은 '확정 단계 결과 파일을 읽지 못함'. 확정 단계 '마침'은 취약점 확정이 아니라고 마우스 설명에 적는다. seam `runConfirmationView`(`live/runConfirmation.ts`).
+- **시작 거절**: 409 `busy`의 `busy_reason`이 목록 안이면 오류 안내를 사유별 문구(`urlBusyReasonLabels`)로 보인다. 칸이 없거나 목록 밖이면 기존 409 안내 그대로다. 문구는 무엇이 막는지와 다음에 할 일만 말하고, 시작을 허용하거나 잠금을 푼다고 하지 않는다.
+
 ## 진단 후보 예상 심각도
 
 내부 remediation 응답의 선택 필드 `severity_source=worker_estimate`, `severity_rationale`는 저장 후보의 예상 등급 근거다. 등급은 기존 `severity`를 사용하며 판정과 분리한다. 후보 예상 등급을 확정 집계에 넣지 않는다. 공유 응답에서는 새 평가 필드를 내보내지 않는다. 상세 수용·호환·지문 규칙은 [진단 후보 예상 심각도 계약](diagnostic-candidate-severity.md)을 따른다.
