@@ -17,6 +17,9 @@ type FirstDiagnosisModelOptions struct {
 	// WebSearch는 준비 Planner의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 외부 API(openrouter) 모드에서만 켤 수 있다.
 	// 실행 서버는 host 설정의 값을 쓴다.
 	WebSearch agent.E2HTTPWebSearch
+	// KeyDir는 관리 API 토큰 서명 원본(keys/jwt.key)이 있는 디렉터리다. 회차 밖 후보 모델(NewSelectedCandidateModel)이 그 값을
+	// 모델 입력 보내기 전 검사 목록에 넣는다(서버는 생성 때 스스로 넣는다). 비우면 넣지 않는다.
+	KeyDir string
 }
 
 func (FirstDiagnosisModelOptions) String() string {

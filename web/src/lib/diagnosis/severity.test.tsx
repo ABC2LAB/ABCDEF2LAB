@@ -125,7 +125,7 @@ it("확정 finding의 높음과 정보성은 예상 딱지 없이 표시한다",
   expect(screen.getByText("정보성")).toBeInTheDocument();
   expect(screen.queryByText(/예상/)).toBeNull();
 });
-it("공유 API가 새 평가 정보를 보내면 공개 계약 위반으로 거부한다", () => {
+it("공유용 공개 범위는 받지 않는다(공유용 사본 없음, DLP 폐기 ⑥-2a)", () => {
   expect(() =>
     parseRemediationData({ task_id: 42, entries: [{ ...entry, source_digest: "" }] }, "42", "shared"),
   ).toThrow();

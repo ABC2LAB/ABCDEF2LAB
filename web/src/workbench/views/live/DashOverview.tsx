@@ -1,22 +1,23 @@
 "use client";
 
 // 통합 대시보드(전체 보기, 2026-11-26): 점검 하나가 아니라 최근 점검 전체를 모아 본다.
-// 위에서 아래로 '운영 상태 → 지금 할 일 → 판정(추이 · 지금 구성) → 대상별 · 전송 통제 → 확정 취약점 · 진행 중 → 끝난 점검'.
+// 위에서 아래로 '운영 상태 → 지금 할 일 → 판정(추이 · 지금 구성) → 대상별 · 전송 통제 → 전체 취약점 · 진행 중 → 끝난 점검'.
 // - 서버에 전체 합계 API 가 없어 목록 한 쪽(최근 n건)의 점검마다 읽어 더한다. 그래서 머리에 '최근 n건 기준'을 늘 적는다.
-// - 같은 대상을 여러 번 점검하면 같은 취약점이 겹쳐 세지므로, 지금 판정 · 대상별 · 확정 목록은 '대상마다 마지막 점검'만 쓴다.
+// - 같은 대상을 여러 번 점검하면 같은 취약점이 겹쳐 세지므로, 발견된 취약점 · 대상별 · 전체 취약점 목록은 '대상마다 마지막 점검'만 쓴다.
 //   점검마다의 결과는 추이 차트(점검 하나 = 막대 하나, 같은 대상끼리 묶어 시간 순)로 따로 보인다.
 // - 확정(증거)만 취약점이다. 검토 필요(AI 후보 · 확정 단계 의심)는 '할 일', 판단 불가는 이유가 있는 상태다. 확정 0 을
 //   '취약점 없음'으로 쓰지 않고, 결과가 없거나 못 읽은 점검 · 끝까지 못 간 점검(진단 실패 · 중지)의 0건은 0 으로 그리지
 //   않는다(절대 규칙 5).
 // - 위험도 색은 확정의 위험도에만 쓴다. 판정은 강조색(확정) · 같은 색 빗금(검토 필요) · 회색 두 단계로 가르고 범례를 늘 둔다.
-// - 원형 차트는 쓰지 않는다(양은 막대 길이로). 막대 · 줄은 누르면 그 점검으로 간다.
+// - 발견된 취약점만 원형이다(가운데 전체 수, 위험도별로 나눔 — 사용자 11/30). 나머지 양은 막대 길이로. 막대 · 줄은 누르면 그
+//   점검으로 간다.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { activeURLRun, endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import { readURLStatus, type URLDiagnosisJob, urlReasonLabels } from "@/lib/diagnosis/diagnosis-url";
-import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
+import { readURLStatus, type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
+import { type DiagnosticOutcome, diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
 import type { RemediationData, RemediationEntry } from "@/lib/diagnosis/remediation";
 import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
@@ -25,9 +26,15 @@ import { entrySeverity } from "@/lib/diagnosis/severity";
 import { SEVL, type SevKey } from "../../data/findings";
 import { cx } from "../../lib/cx";
 import { fetchRemediation, fetchRequestApprovals, type RequestApprovalState } from "../../live/api";
+import { pickFinding } from "../../live/findingPick";
 import { useHiddenRunIDs } from "../../live/hiddenRuns";
 import { dateTimeOf, fmtDur, sevKey } from "../../live/map";
-import { fetchProductVerdicts, type ProductVerdictList, type ProductVerdictShown } from "../../live/productVerdicts";
+import {
+  fetchProductVerdicts,
+  type OracleValue,
+  type ProductVerdictList,
+  type ProductVerdictShown,
+} from "../../live/productVerdicts";
 import { useRunInput } from "../../live/runInput";
 import { runDurationSec, runElapsedSec } from "../../live/runTiming";
 import { HEALTH_PATH } from "../../live/stuckRelease";
@@ -47,8 +54,10 @@ import { UrlHead } from "./urlParts";
 const OVERVIEW_ROWS = 5;
 /** 추이 차트에 그리는 끝난 점검 수(오래된 것부터 왼쪽) */
 const TREND_RUNS = 14;
-/** 확정 취약점 · 대상별 · 점검별 전송 줄 수 */
+/** 대상별 · 점검별 전송 줄 수 */
 const LIST_ROWS = 6;
+/** 전체 취약점 목록에 처음 보이는 줄 수. 나머지는 [더 보기]로 이만큼씩 */
+const VULN_ROWS = 10;
 /** 진행 중 점검(승인 대기 · 단계 · 전송 통제)을 다시 읽는 간격(ms) */
 const ACTIVE_POLL_MS = 10_000;
 /** 끝난 점검 읽기가 일부 실패했을 때 실패한 점검만 다시 읽는 간격(ms)과 횟수 상한(#978 이동찬 리뷰: 일시 오류가 남지 않게) */
@@ -115,14 +124,38 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
   return out;
 }
 
-/** 확정 하나(확정 목록 줄). where = 관련 경로(같은 제목이 여러 줄일 때 가르는 칸) · 제품 판정이면 자원 참조 */
-type Confirmed = {
+/**
+ * 취약점 하나(전체 취약점 목록 줄). verdict = 판정 네 갈래, sev = 위험도(검토 필요는 Worker 추정 등급, 없으면 none),
+ * entry = 보고서 항목 ID(제품 판정 줄은 null — 보고서 취약점 목록에 없다), where = 관련 경로 · 제품 판정이면 자원 참조
+ */
+export type Vuln = {
   key: string;
   title: string;
   sev: SevF;
+  verdict: VKey;
+  entry: string | null;
   at: string;
   where: { m: string | null; p: string; more: number } | null;
 };
+/** 보고서 판정 → 판정 세 갈래(정상은 목록에 넣지 않는다) */
+const OUTCOME_V: Readonly<Record<Exclude<DiagnosticOutcome, "negative">, VKey>> = {
+  confirmed: "c",
+  review: "r",
+  unknown: "u",
+  not_executed: "u",
+};
+/**
+ * 확정 단계 판정 → 판정 세 갈래. '정책상 허용'(소유자 정책이 다른 계정 접근을 허용 — 취약점이 아님)은 대시보드에 넣지 않는다
+ * (사용자 11/30)
+ */
+const PV_V: Readonly<Record<Exclude<OracleValue, "allowed">, VKey>> = {
+  confirmed: "c",
+  suspected: "r",
+  undecidable: "u",
+};
+const isShownPv = (
+  r: ProductVerdictShown,
+): r is ProductVerdictShown & { oracleValue: Exclude<OracleValue, "allowed"> } => r.oracleValue !== "allowed";
 
 /** 끝난 점검 하나의 판정 집계 */
 export type EndedStat = {
@@ -132,11 +165,12 @@ export type EndedStat = {
   /** 확정 단계가 낸 '의심' */
   suspected: number;
   undecided: number;
-  /** 확정 단계 '정책상 허용'(소유자 정책상 다른 계정 접근이 허용된 것) */
-  allowed: number;
   /** 확정의 위험도(확정 단계 확정은 위험도가 없어 none) */
   sev: Record<SevF, number>;
-  items: Confirmed[];
+  /** 이 점검의 취약점 줄 전부(정상 · 정책상 허용 빼고) */
+  items: Vuln[];
+  /** 이 점검의 task(줄을 누르면 그 보고서의 그 취약점을 연다). 시험 등에서 없을 수 있다 */
+  task?: string;
   e2: E2Read;
   /** 제품 판정 읽기: failed 면 위 수에 제품 판정이 빠져 있다(부분 결과) */
   pv: "ok" | "absent" | "failed";
@@ -176,7 +210,7 @@ const CUT_MARK: Readonly<Record<Cut, string>> = { failed: "✕", stopped: "■" 
 export function usableStat(row: Pick<URLRunSummary, "state">, run: EndedRun | undefined): EndedStat | null {
   if (!isStat(run?.stat)) return null;
   const st = run.stat;
-  const total = st.confirmed + st.aiReview + st.suspected + st.undecided + st.allowed;
+  const total = st.confirmed + st.aiReview + st.suspected + st.undecided;
   return cutOf(row.state) && total === 0 ? null : st;
 }
 
@@ -197,7 +231,7 @@ async function readEnded(task: string, signal: AbortSignal): Promise<EndedStat> 
     sourceOf(fetchProductVerdicts(task, signal)),
     sourceOf(getE2Flow(task, undefined, signal)),
   ]);
-  return endedStatOf(rem, pv, flow);
+  return { ...endedStatOf(rem, pv, flow), task };
 }
 
 /**
@@ -218,30 +252,31 @@ export function endedStatOf(
   const confirmedEntries = found.filter((e) => diagnosticOutcome(e) === "confirmed");
   for (const e of confirmedEntries) sev[sevOf(e)] += 1;
   sev.none += pvBy("confirmed");
-  const items: Confirmed[] = [
-    ...confirmedEntries.map((e) => ({
+  const items: Vuln[] = [
+    ...found.map((e) => ({
       key: e.entry_id,
       title: e.title,
       sev: sevOf(e),
+      verdict: OUTCOME_V[diagnosticOutcome(e) as Exclude<DiagnosticOutcome, "negative">],
+      entry: e.entry_id,
       at: e.observed_at,
       where: entryEp(e),
     })),
-    ...pvRows
-      .filter((r) => r.oracleValue === "confirmed")
-      .map((r) => ({
-        key: r.verdictId,
-        title: `${r.resourceType} · 교차 계정 조회`,
-        sev: "none" as const,
-        at: r.observedAt,
-        where: { m: null, p: r.resourceRef, more: 0 },
-      })),
+    ...pvRows.filter(isShownPv).map((r) => ({
+      key: r.verdictId,
+      title: `${r.resourceType} · 교차 계정 조회`,
+      sev: "none" as const,
+      verdict: PV_V[r.oracleValue],
+      entry: null,
+      at: r.observedAt,
+      where: { m: null, p: r.resourceRef, more: 0 },
+    })),
   ];
   return {
     confirmed: confirmedEntries.length + pvBy("confirmed"),
     aiReview: by("review"),
     suspected: pvBy("suspected"),
     undecided: by("unknown") + by("not_executed") + pvBy("undecidable"),
-    allowed: pvBy("allowed"),
     sev,
     items,
     e2: e2ReadOf(flow),
@@ -515,21 +550,19 @@ function Card({
   );
 }
 
-// ── 판정 네 갈래: 확정(강조색) · 검토 필요(같은 색 빗금) · 판단 불가(회색) · 정책상 허용(옅은 회색) ──
-type VKey = "c" | "r" | "u" | "a";
+// ── 판정 세 갈래: 확정(강조색) · 검토 필요(같은 색 빗금) · 판단 불가(회색) ──
+type VKey = "c" | "r" | "u";
 const VERDICTS: readonly [VKey, string][] = [
   ["c", "확정"],
   ["r", "검토 필요"],
   ["u", "판단 불가"],
-  ["a", "정책상 허용"],
 ];
 const vOf = (x: EndedStat): Record<VKey, number> => ({
   c: x.confirmed,
   r: x.aiReview + x.suspected,
   u: x.undecided,
-  a: x.allowed,
 });
-const vTotal = (v: Record<VKey, number>) => v.c + v.r + v.u + v.a;
+const vTotal = (v: Record<VKey, number>) => v.c + v.r + v.u;
 const vText = (v: Record<VKey, number>) => VERDICTS.map(([k, l]) => `${l} ${v[k]}`).join(" · ");
 
 function VerdictLegend({ v, fail, stop }: { v?: Record<VKey, number>; fail?: boolean; stop?: boolean }) {
@@ -660,10 +693,10 @@ export function TrendChart({ groups, onOpen }: { groups: TrendGroup[]; onOpen: (
                   const v = st ? vOf(st) : null;
                   const cut = cutOf(row.state);
                   let state = "읽는 중";
-                  if (run && cut) state = `${CUT_TEXT[cut]} · 판정 없음(0으로 세지 않음)`;
-                  else if (run?.stat === "none") state = "결과 없음(0으로 세지 않음)";
-                  else if (run?.stat === "error") state = "결과 못 읽음(0으로 세지 않음)";
-                  const partial = v && cut ? `${CUT_TEXT[cut]}(일부 결과) · ` : "";
+                  if (run && cut) state = `${CUT_TEXT[cut]} · 판정 없음`;
+                  else if (run?.stat === "none") state = "결과 없음";
+                  else if (run?.stat === "error") state = "결과 못 읽음";
+                  const partial = v && cut ? `${CUT_TEXT[cut]} · 일부 결과 · ` : "";
                   const label = `${date ?? "날짜 없음"} ${g.host} — ${v ? `${partial}${vText(v)}` : state}`;
                   return (
                     <li key={row.id}>
@@ -787,12 +820,261 @@ function SevTag({ k }: { k: SevF }) {
   return <span className={cx(s.sev, k === "none" ? s["sev-none"] : s[k])}>{sevText(k)}</span>;
 }
 
+// ── 발견된 취약점 원형(사용자 11/30, OFFen 대시보드 참고): 가운데 전체 수, 위험도별로 나눈다(판정은 전체 취약점 표 칩) ──
+/** 원형 그림 한 변(viewBox 단위)과 고리 두께 */
+const DONUT_SIZE = 132;
+const DONUT_STROKE = 18;
+/** 조각 사이 틈(둘레 단위). 카드 바탕이 비쳐 이웃 조각을 가른다 */
+const DONUT_GAP = 2;
+/** 아주 작은 조각도 보이게 하는 최소 길이(둘레 단위) */
+const DONUT_MIN = 1.5;
+const SEV_PAINT: Readonly<Record<SevF, string>> = {
+  crit: "var(--ring-crit)",
+  hi: "var(--ring-hi)",
+  mid: "var(--ring-mid)",
+  lo: "var(--ring-lo)",
+  info: "var(--ring-gray)",
+  none: "var(--ring-gray-2)",
+};
+/** 위험도별 범례에 0 이어도 늘 보이는 등급(정보성 · 미평가는 있을 때만) */
+const MAIN_SEVS: ReadonlySet<SevF> = new Set<SevF>(["crit", "hi", "mid", "lo"]);
+/** 원형 조각 하나: sw = 범례 네모 칸 class, paint = 고리 색 */
+export type DonutPart = { key: string; name: string; n: number; sw: string; paint: string };
+/** 위험도별 조각: 취약점 줄 전부의 위험도(검토 필요는 추정 등급 · 없으면 미평가) — 가운데 전체 수와 합이 같다 */
+export function sevParts(items: readonly Vuln[]): DonutPart[] {
+  const n = (k: SevF) => items.filter((it) => it.sev === k).length;
+  return SEV_RANK.filter((k) => MAIN_SEVS.has(k) || n(k) > 0).map((k) => ({
+    key: k,
+    name: sevText(k),
+    n: n(k),
+    sw: SEV_BAR[k],
+    paint: SEV_PAINT[k],
+  }));
+}
+
+/** 원형(도넛). 합이 0 이면 빈 고리. 조각에 마우스를 올리면 이름 · 수 */
+export function Donut({
+  parts,
+  center,
+  sub,
+  label,
+}: {
+  parts: readonly DonutPart[];
+  center: ReactNode;
+  sub: string;
+  label: string;
+}) {
+  const mid = DONUT_SIZE / 2;
+  const r = (DONUT_SIZE - DONUT_STROKE) / 2;
+  const circ = 2 * Math.PI * r;
+  const shown = parts.filter((p) => p.n > 0);
+  const total = shown.reduce((n, p) => n + p.n, 0);
+  const one = shown.length === 1;
+  let at = 0;
+  return (
+    <div className={s["ov-donut"]}>
+      <svg viewBox={`0 0 ${DONUT_SIZE} ${DONUT_SIZE}`} role="img" aria-label={label}>
+        {total ? null : (
+          <circle cx={mid} cy={mid} r={r} fill="none" strokeWidth={DONUT_STROKE} className={s["ov-dtrack"]} />
+        )}
+        <g transform={`rotate(-90 ${mid} ${mid})`}>
+          {shown.map((p) => {
+            const arc = (p.n / total) * circ;
+            const len = one ? circ : Math.max(arc - DONUT_GAP, DONUT_MIN);
+            const from = one ? 0 : at + DONUT_GAP / 2;
+            at += arc;
+            return (
+              <circle
+                key={p.key}
+                cx={mid}
+                cy={mid}
+                r={r}
+                fill="none"
+                strokeWidth={DONUT_STROKE}
+                strokeDasharray={`${len} ${circ - len}`}
+                strokeDashoffset={-from}
+                style={{ stroke: p.paint }}
+              >
+                <title>{`${p.name} ${p.n}`}</title>
+              </circle>
+            );
+          })}
+        </g>
+      </svg>
+      <div className={s["ov-dc"]} aria-hidden="true">
+        <b className={s["ov-dn"]}>{center}</b>
+        <span className={s["ov-dl"]}>{sub}</span>
+      </div>
+    </div>
+  );
+}
+
+/** 원형 범례: 줄마다 색 칸 · 이름 · 수(0 도 적는다) */
+function DonutLegend({ parts }: { parts: readonly DonutPart[] }) {
+  return (
+    <ul className={s["ov-dleg"]}>
+      {parts.map((p) => (
+        <li key={p.key} className={s["ov-dli"]}>
+          <span className={cx(s["ov-sw"], s[p.sw])} aria-hidden="true" />
+          <span>{p.name}</span>
+          <b className={s["ov-dlv"]}>{p.n}</b>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ── 전체 취약점 목록(사용자 11/30): 대상마다 마지막 점검의 취약점 줄 전부 ──
+/** 목록 줄 하나: 취약점 · 대상 · 그 점검(누르면 보고서) · task(그 취약점을 고름) */
+export type VulnRow = { it: Vuln; host: string; row: URLRunSummary; task: string | null };
+const V_ORDER: readonly VKey[] = ["c", "r", "u"];
+const V_NAME = Object.fromEntries(VERDICTS) as Record<VKey, string>;
+/** 판정 딱지 모양(보고서와 같게): 확정 = 기본, 검토 필요 = 점선, 판단 불가 = 회색 */
+const VD_CLASS: Readonly<Record<VKey, string | null>> = { c: null, r: "sus", u: "und" };
+
+/** 대상마다 마지막 점검의 취약점 줄을 모아 판정 · 위험도 · 최근 순으로 */
+export function vulnRowsOf(groups: readonly TargetGroup[]): VulnRow[] {
+  return groups
+    .flatMap((g) => {
+      const { stat, latest } = g;
+      return stat && latest ? stat.items.map((it) => ({ it, host: g.host, row: latest, task: stat.task ?? null })) : [];
+    })
+    .sort(
+      (a, b) =>
+        V_ORDER.indexOf(a.it.verdict) - V_ORDER.indexOf(b.it.verdict) ||
+        SEV_RANK.indexOf(a.it.sev) - SEV_RANK.indexOf(b.it.sev) ||
+        b.it.at.localeCompare(a.it.at),
+    );
+}
+
+/** 전체 취약점 줄을 누를 때: 보고서 항목이면 보고서가 그 취약점 상세를 열도록 고른다(제품 판정 줄은 보고서만 연다) */
+export function pickVuln(x: VulnRow): void {
+  if (x.it.entry && x.task) pickFinding(x.task, x.it.entry);
+}
+
+const whereText = (w: NonNullable<Vuln["where"]>) =>
+  [w.m, w.p, w.more ? `외 ${w.more}곳` : null].filter(Boolean).join(" ");
+
+/** 전체 취약점 표: 판정 칩 · 대상 고르기 · 찾기, 위험도 · 취약점 + 경로 · 대상 · 판정 · 발견 */
+export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: (x: VulnRow) => void }) {
+  const [only, setOnly] = useState<VKey | null>(null);
+  const [host, setHost] = useState("");
+  const [q, setQ] = useState("");
+  const [pages, setPages] = useState(1);
+  const hosts = [...new Set(rows.map((x) => x.host))].sort();
+  const hostNow = hosts.includes(host) ? host : "";
+  const needle = q.trim().toLowerCase();
+  const base = rows.filter(
+    (x) =>
+      (!hostNow || x.host === hostNow) &&
+      (!needle || [x.it.title, x.it.where?.p ?? ""].some((t) => t.toLowerCase().includes(needle))),
+  );
+  const count = (k: VKey) => base.filter((x) => x.it.verdict === k).length;
+  const shown = only ? base.filter((x) => x.it.verdict === only) : base;
+  const limit = VULN_ROWS * pages;
+  const pick = (k: VKey | null) => {
+    setOnly(k);
+    setPages(1);
+  };
+  return (
+    <div className={s["ov-vt"]}>
+      <div className={s["ov-vtools"]}>
+        {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
+        <div className={s.filters} role="group" aria-label="판정으로 거르기">
+          <button type="button" className={s.fchip} aria-pressed={!only} onClick={() => pick(null)}>
+            전체
+            <span className={s.c}>{base.length}</span>
+          </button>
+          {VERDICTS.map(([k, name]) => (
+            <button
+              key={k}
+              type="button"
+              className={s.fchip}
+              aria-pressed={only === k}
+              onClick={() => pick(only === k ? null : k)}
+            >
+              {name}
+              <span className={s.c}>{count(k)}</span>
+            </button>
+          ))}
+        </div>
+        <span className={s["ov-vfind"]}>
+          {hosts.length > 1 ? (
+            <select
+              className={s["ov-vsel"]}
+              aria-label="대상"
+              value={hostNow}
+              onChange={(e) => {
+                setHost(e.target.value);
+                setPages(1);
+              }}
+            >
+              <option value="">모든 대상</option>
+              {hosts.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <input
+            type="search"
+            className={s["ov-vq"]}
+            aria-label="취약점 이름 · 경로 찾기"
+            placeholder="취약점 이름 · 경로"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPages(1);
+            }}
+          />
+        </span>
+      </div>
+      <div className={s["ov-vth"]} aria-hidden="true">
+        <span>위험도</span>
+        <span>취약점</span>
+        <span>대상</span>
+        <span>판정</span>
+        <span>발견</span>
+      </div>
+      {shown.length ? (
+        <ul className={s["ov-vrows"]}>
+          {shown.slice(0, limit).map((x) => {
+            const vd = VD_CLASS[x.it.verdict];
+            return (
+              <li key={`${x.row.id}:${x.it.key}`}>
+                <button type="button" className={s["ov-vrow"]} onClick={() => onOpen(x)}>
+                  <SevTag k={x.it.sev} />
+                  <span className={s["ov-ft"]}>
+                    <span>{x.it.title}</span>
+                    {x.it.where ? <span className={s["ov-fp"]}>{whereText(x.it.where)}</span> : null}
+                  </span>
+                  <span className={s["ov-vhost"]}>{x.host}</span>
+                  <span className={cx(s.vd, vd && s[vd])}>{V_NAME[x.it.verdict]}</span>
+                  <span className={s["ov-mut"]}>{monthDay(x.it.at) ?? "—"}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className={s["ov-note"]}>맞는 취약점이 없어요</p>
+      )}
+      {shown.length > limit ? (
+        <button type="button" className={s["ov-vmore"]} onClick={() => setPages((n) => n + 1)}>
+          더 보기
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * 전송 통제 갈래. '막음'은 점검 하나 대시보드 · 진행 요약과 같은 말이고(정책으로 막음 + 미지원 경로 막음), 줄의
  * '허용 n · 막음 n'의 막음은 그 둘의 합이다 — 그래서 둘을 같은 색(채움 · 빗금)으로 그린다.
  */
 export const E2_PARTS: readonly [keyof E2Sum, string, string][] = [
-  ["allowed", "허용(응답 받음)", "ov-ea"],
+  ["allowed", "허용 · 응답 받음", "ov-ea"],
   ["denied", "정책으로 막음", "ov-ed"],
   ["unsupported", "미지원 경로 막음", "ov-eu"],
   ["unsure", "결과 불명 · 실패", "ov-ex"],
@@ -956,6 +1238,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const { route } = useShell();
   const visible = route === "dashboard";
   const open = useOpenRun();
+  const openVuln = (x: VulnRow) => {
+    pickVuln(x);
+    open(x.row, "report");
+  };
   const page = useUrlRuns((st) => st.page);
   const owner = useUrlRuns((st) => st.owner);
   const listReady = useUrlRuns((st) => !!st.page && !st.error);
@@ -980,11 +1266,9 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     c: sum((x) => x.confirmed),
     r: sum((x) => x.aiReview + x.suspected),
     u: sum((x) => x.undecided),
-    a: sum((x) => x.allowed),
   };
   const aiReview = sum((x) => x.aiReview);
   const suspected = sum((x) => x.suspected);
-  const sevSum = (k: SevF) => sum((x) => x.sev[k]);
   const failedReads = doneRows.filter((r) => runOf(r)?.stat === "error").length;
   const noResult = doneRows.filter((r) => runOf(r)?.stat === "none" && !cutOf(r.state)).length;
   /** 최근 끝난 점검 중 진단 실패 */
@@ -1012,10 +1296,9 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const e2Total = (k: keyof E2Sum) => e2Ok.reduce((n, x) => n + x.e2[k], 0);
   const e2All = E2_PARTS.reduce((n, [k]) => n + e2Total(k), 0);
 
-  // ── 확정 목록(대상마다 마지막 점검) ──
-  const confirmedList = groups
-    .flatMap((g) => (g.stat && g.latest ? g.stat.items.map((it) => ({ it, g, row: g.latest as URLRunSummary })) : []))
-    .sort((a, b) => SEV_RANK.indexOf(a.it.sev) - SEV_RANK.indexOf(b.it.sev) || (a.it.at < b.it.at ? 1 : -1));
+  // ── 전체 취약점(대상마다 마지막 점검) ──
+  const vulnRows = vulnRowsOf(groups);
+  const donutParts = sevParts(vulnRows.map((x) => x.it));
 
   // ── 진행 중 ──
   const infos = actRows.map((r) => ({ row: r, info: active.data?.get(r.id) }));
@@ -1058,7 +1341,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
 
   // ── 머리: 집계 기준 ──
   const scopeText = listReady
-    ? `최근 점검 ${rows.length}건 기준${page?.more ? " · 더 있음(그 뒤는 세지 않음)" : ""}`
+    ? `최근 점검 ${rows.length}건 기준${page?.more ? " · 더 있음 · 그 뒤는 세지 않음" : ""}`
     : "점검 목록을 읽는 중";
 
   const e2ChipView = e2ChipOf(e2Tally);
@@ -1073,10 +1356,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     .reverse()
     .map((row) => ({ row, run: runOf(row) }));
   const trendGroups = groupTrend(trendCols);
-  const confirmedSevs = SEV_RANK.filter((k) => sevSum(k) > 0);
-  const sevMax = Math.max(1, ...confirmedSevs.map(sevSum));
-  const vParts = (v: Record<VKey, number>) =>
-    VERDICTS.map(([k, name]) => ({ cls: `ov-v${k}`, n: v[k], name, ink: k === "a" ? ("dark" as const) : undefined }));
+  const vParts = (v: Record<VKey, number>) => VERDICTS.map(([k, name]) => ({ cls: `ov-v${k}`, n: v[k], name }));
   // 목록마다 줄끼리 크기를 견줄 수 있게 그 목록의 가장 큰 합을 꽉 찬 길이로(같은 눈금)
   const statTotal = (st: EndedStat | null | undefined) => (st ? vTotal(vOf(st)) : 0);
   const tgtShown = groups
@@ -1096,7 +1376,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     noResult ? `결과 없이 끝남 ${noResult}건` : null,
     failedReads ? `결과 못 읽음 ${failedReads}건` : null,
     // 주소를 못 읽은 점검은 어느 대상인지 몰라 합계에 넣지 않는다(#978 이경준 P2-4)
-    unknownTargets.length ? `대상 확인 못 함 ${unknownTargets.length}건(합계에서 뺌)` : null,
+    unknownTargets.length ? `대상 확인 못 함 ${unknownTargets.length}건 · 합계에서 뺌` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1193,10 +1473,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               {!loading && !trendCols.length ? <RunListStatus empty="끝난 점검이 없어요." /> : null}
             </Card>
 
-            {/* ③-2 지금 판정 구성: 대상마다 마지막 점검 */}
+            {/* ③-2 발견된 취약점: 대상마다 마지막 점검. 원형 가운데 전체 수, 위험도별(사용자 11/30) */}
             <Card
               id="ovNowH"
-              title="지금 판정"
+              title="발견된 취약점"
               sub={`대상 ${groups.length}곳 · 각 대상의 마지막 결과${notReadText ? ` · ${notReadText}` : ""}`}
               wide="w5"
             >
@@ -1210,36 +1490,24 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                 <p className={s["ov-note"]}>{`마지막 점검이 끝까지 못 간 ${cutPartial}곳은 남은 결과만 셌어요`}</p>
               ) : null}
               {!loading && partialNote ? <p className={s["ov-note"]}>{partialNote}</p> : null}
-              <div className={s["ov-hero"]}>
-                <span className={s["ov-hn"]}>{loading || noVerdict ? "—" : now4.c}</span>
-                <span className={s["ov-hl"]}>{noVerdict ? "판정할 결과 없음" : "확정 취약점"}</span>
+              <div className={s["ov-dwrap"]}>
+                <Donut
+                  parts={loading || noVerdict ? [] : donutParts}
+                  center={loading || noVerdict ? "—" : vTotal(now4)}
+                  sub={noVerdict ? "판정할 결과 없음" : "전체"}
+                  label={
+                    loading || noVerdict
+                      ? "판정할 결과 없음"
+                      : `위험도별 · 전체 ${vTotal(now4)} · ${donutParts.map((p) => `${p.name} ${p.n}`).join(" · ")}`
+                  }
+                />
+                {loading || noVerdict ? null : <DonutLegend parts={donutParts} />}
               </div>
-              {noVerdict ? null : (
-                <>
-                  <SplitBar parts={vParts(now4)} label={vText(now4)} />
-                  <VerdictLegend v={now4} />
-                  <div className={s["ov-sub"]}>
-                    <h3>확정 위험도</h3>
-                    {now4.c ? (
-                      <ul className={s["ov-meters"]}>
-                        {confirmedSevs.map((k) => (
-                          <li key={k}>
-                            <span>{sevText(k)}</span>
-                            <span className={s["ov-track"]}>
-                              <span className={s[SEV_BAR[k]]} style={{ width: `${(sevSum(k) / sevMax) * 100}%` }} />
-                            </span>
-                            <b>{sevSum(k)}</b>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className={s["ov-note"]}>
-                        {`확정 0 · 판단 불가 ${now4.u} — 확정 0은 취약점이 없다는 뜻이 아니에요`}
-                      </p>
-                    )}
-                  </div>
-                </>
-              )}
+              {!loading && !noVerdict && !now4.c ? (
+                <p
+                  className={s["ov-note"]}
+                >{`확정 0 · 판단 불가 ${now4.u} — 확정 0은 취약점이 없다는 뜻이 아니에요`}</p>
+              ) : null}
             </Card>
 
             {/* ⑥ 대상별: 목록 줄의 주소로 묶음(서버 대상 칸이 생기면 그것으로) */}
@@ -1361,51 +1629,24 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               ) : null}
             </Card>
 
-            {/* 확정 취약점: 대상마다 마지막 점검에서 확정된 것, 위험도 순 */}
+            {/* 전체 취약점: 대상마다 마지막 점검의 취약점 줄 전부(확정 · 검토 필요 · 판단 불가), 판정 · 위험도 순 */}
             <Card
-              id="ovConfH"
-              title="확정 취약점"
-              sub="대상마다 마지막 점검 · 위험도 순"
-              side={
-                confirmedList.length > LIST_ROWS ? (
-                  <span className={s["ov-mut"]}>{`${LIST_ROWS} / ${confirmedList.length}`}</span>
-                ) : null
-              }
+              id="ovVulnH"
+              title="전체 취약점"
+              sub="대상마다 마지막 점검 · 판정 · 위험도 순"
               wide="w7"
               // 옆 카드(진행 중)가 길 때만 줄인다 — 둘 다 짧으면 높이를 맞춰 아래 줄이 어긋나지 않게
-              fit={confirmedList.length <= SHORT_LIST && actRows.length > SHORT_LIST}
+              fit={vulnRows.length <= SHORT_LIST && actRows.length > SHORT_LIST}
             >
-              {confirmedList.length ? (
-                <ul className={s["ov-finds"]}>
-                  {confirmedList.slice(0, LIST_ROWS).map(({ it, g, row }) => (
-                    <li key={`${g.key}:${it.key}`}>
-                      <button type="button" className={s["ov-find"]} onClick={() => open(row, "report")}>
-                        <SevTag k={it.sev} />
-                        <span className={s["ov-ft"]}>
-                          <span>{it.title}</span>
-                          {it.where ? (
-                            <span className={s["ov-fp"]}>
-                              {[it.where.m, it.where.p, it.where.more ? `외 ${it.where.more}곳` : null]
-                                .filter(Boolean)
-                                .join(" ")}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className={s["ov-mut"]}>{g.host}</span>
-                        <span className={s["ov-mut"]}>{monthDay(it.at) ?? "—"}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              {vulnRows.length ? (
+                <VulnTable rows={vulnRows} onOpen={openVuln} />
               ) : (
                 <p className={s["ov-note"]}>
                   {loading ? "결과를 읽는 중" : null}
                   {!loading && noVerdict
                     ? `판정할 결과가 없어요${failedRuns.length ? ` · 진단 실패 ${failedRuns.length}건` : ""}`
                     : null}
-                  {!loading && !noVerdict
-                    ? `확정 0건 · 검토 필요 ${now4.r}건 — 확정 0은 취약점이 없다는 뜻이 아니에요`
-                    : null}
+                  {!loading && !noVerdict ? "찾은 취약점이 없어요 — 0건은 취약점이 없다는 뜻이 아니에요" : null}
                 </p>
               )}
             </Card>
@@ -1421,7 +1662,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                 </a>
               }
               wide="w5"
-              fit={actRows.length <= SHORT_LIST && confirmedList.length > SHORT_LIST}
+              fit={actRows.length <= SHORT_LIST && vulnRows.length > SHORT_LIST}
             >
               {actRows.length ? (
                 <div className={s["ov-acts"]}>
@@ -1506,18 +1747,13 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                     const failed = cut === "failed";
                     const st = isStat(raw) && !usableStat(row, runOf(row)) ? "cut-empty" : raw;
                     const dur = runDurationSec(row);
-                    const reason = row.reason_code ? (urlReasonLabels[row.reason_code] ?? "서버 사유 있음") : null;
+                    const reason = row.reason_code ? (urlReasonLabel(row.reason_code) ?? "서버 사유 있음") : null;
                     const top = st !== "cut-empty" && isStat(st) ? SEV_RANK.find((k) => st.sev[k] > 0) : undefined;
                     let cells: ReactNode;
                     if (st === "cut-empty")
-                      cells = (
-                        <span className={s["ov-span"]}>
-                          {`판정 없음(${CUT_TEXT[cut ?? "failed"]} — 0으로 세지 않음)`}
-                        </span>
-                      );
+                      cells = <span className={s["ov-span"]}>{`${CUT_TEXT[cut ?? "failed"]} · 판정 없음`}</span>;
                     else if (st === "none") cells = <span className={s["ov-span"]}>결과 없음</span>;
-                    else if (st === "error")
-                      cells = <span className={s["ov-span"]}>결과 못 읽음(0으로 세지 않음)</span>;
+                    else if (st === "error") cells = <span className={s["ov-span"]}>결과 못 읽음</span>;
                     else if (!st) cells = <span className={s["ov-span"]}>읽는 중</span>;
                     else
                       cells = (
@@ -1556,7 +1792,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                           </span>
                         ) : (
                           <span>
-                            {[urlStateText(row.state), reason, partialRow ? "제품 판정 못 읽음(부분 결과)" : null]
+                            {[urlStateText(row.state), reason, partialRow ? "제품 판정 못 읽음 · 부분 결과" : null]
                               .filter(Boolean)
                               .join(" · ")}
                           </span>

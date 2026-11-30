@@ -362,7 +362,7 @@ func TestSelectedCandidateLearnedPolicyValidation(t *testing.T) {
 	for name, change := range map[string]func(*E2HTTPFilePolicy){
 		"not selected run": func(p *E2HTTPFilePolicy) { p.SelectedAccountRef = "" },
 		"configured login too": func(p *E2HTTPFilePolicy) {
-			p.Auth.Login = diagnosisprep.TargetLogin{Method: "POST", Path: "/api/login"}
+			p.Auth.Login = &diagnosisprep.TargetLogin{Method: "POST", Path: "/api/login"}
 		},
 		"model login":           func(p *E2HTTPFilePolicy) { p.Auth.ModelLogin = true },
 		"prep rule other path":  func(p *E2HTTPFilePolicy) { p.Rules[2].PathPrefix = "/api/other" },

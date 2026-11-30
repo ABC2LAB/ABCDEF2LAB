@@ -30,6 +30,7 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/privateinput"
 	"github.com/Autumn-27/artex/loginattempt"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/artex/transmit"
 	"github.com/Autumn-27/artex/transmit/budget"
 )
@@ -87,6 +88,9 @@ type E2HTTPFileOptions struct {
 	// SealChecked는 E② Host가 봉인 뒤 근거 체크포인트마다 봉인 head 포함 여부를 확인한 결과를 기록한다(E③ 판정 저장 E1,
 	// docs/contracts/e3-product-verdict-store.md §6). nil이면 기록하지 않는다(표시는 봉인 미확인).
 	SealChecked func(context.Context, E2HTTPSealCheck) error
+	// ModelGuard는 이 회차 모델 입력의 보호 값 목록이다(보내기 전 검사, model_input_guard.go). 있으면 정책을 적재할 때 규칙 자격
+	// 헤더 · CA 개인키 · 저널 키를 넣고(E② 획득 전), 실행에도 넘겨 확정 단계 표식을 넣게 한다. nil이면 넣지 않는다.
+	ModelGuard *modelguard.List
 }
 
 // E2HTTPSealCheck는 회차 하나의 봉인 확인 결과다. Host가 신뢰 저장소의 sealed head로 확인했다.
@@ -456,6 +460,16 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		rules = append(rules, e2proxy.Rule{Ref: rule.Ref, Purpose: rule.Purpose, Origin: rule.Origin, ConnectIP: ip, TLSSPKISHA256: rule.TLSSPKISHA256, PathPrefix: rule.PathPrefix, PathMatch: rule.PathMatch, ExactQuery: rule.ExactQuery, StrictHeaders: rule.StrictHeaders, Headers: selectedActionHeaders(rule.RequestHeaders), PathScopeRef: rule.PathScopeRef, Methods: append([]string(nil), rule.Methods...), CredentialHeaders: credentials})
 	}
+	// 모델 입력 보내기 전 검사 목록에 규칙 자격 헤더(결정 (나)의 하한) · CA 개인키 · 저널 키를 E② 획득 전에 넣는다. 꼭 지킬
+	// 값이 짧으면 실행을 시작하지 않는다(진단 로그에 종류만).
+	if input.ModelGuard != nil {
+		if protectRuleCredentials(ctx, input.ModelGuard, rules) != nil ||
+			protectModelInput(ctx, input.ModelGuard, "e2_policy", modelguard.SourceE2CAKey, false, keyBytes) != nil ||
+			protectModelInput(ctx, input.ModelGuard, "e2_policy", modelguard.SourceE2JournalKey, false, auditKey) != nil {
+			clear(auditKey)
+			return empty, ErrE2HTTPHost
+		}
+	}
 	requestTimeout, ok1 := e2HTTPMilliseconds(policy.Limits.RequestTimeoutMS, time.Minute)
 	callTimeout, ok2 := e2HTTPMilliseconds(policy.Limits.CallTimeoutMS, time.Hour)
 	headerTimeout, ok3 := e2HTTPMilliseconds(policy.Proxy.HeaderTimeoutMS, time.Minute)
@@ -724,7 +738,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		if hostRecorder != nil {
 			e3Verifier = e2HostE3Verifier{host: hostRecorder}
 		}
-		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
+		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
 			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer})
 		if createErr != nil {
 			return failed(nil, nil)
@@ -775,18 +789,12 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			// 인증 준비(C14): 프로그램이 계정마다 로그인 요청을 E② 인증 준비 규칙으로 한 번 보낸다. 모델 로그인을 켜지 않은
 			// 정책(이전 결속)과 선택 후보 검증 회차(#950, 모델이 없는 프로그램 회차)다. 세션 값은 출력 가림 전용 값으로 등록되고
 			// 실행 메모리에만 있다. 결과(값 없음)는 계정별로 실행 기록에 남긴다.
-			origin := ""
-			for _, rule := range policy.Rules {
-				if rule.Ref == policy.Auth.RuleRef {
-					origin = rule.Origin
-				}
-			}
 			var authErr error
 			if policy.Auth.LearnedMethod != nil {
 				// 선택 후보 검증의 학습 로그인(계획에 결속한 방법·계정 하나, 전용 규칙). 로그인 설정(9칸)을 쓰지 않는다.
-				auth, authErr = e2HTTPSelectedLearnedLogin(taskctx, execution, dir, origin, *policy.Auth, input.SelectedLogin)
+				auth, authErr = e2HTTPSelectedLearnedLogin(taskctx, execution, dir, e2HTTPApprovedOrigin(policy), *policy.Auth, input.SelectedLogin)
 			} else {
-				auth, authErr = e2HTTPAuthPrep(taskctx, execution, dir, origin, *policy.Auth)
+				auth, authErr = e2HTTPAuthPrep(taskctx, execution, dir, e2HTTPApprovedOrigin(policy), *policy.Auth)
 			}
 			accountAuth = auth.AccountAuth
 			if authErr != nil || current(taskctx) != nil {
@@ -842,12 +850,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		// 선택 후보 학습 로그인 실행에는 다시 로그인 경로가 없다(로그인 설정이 없고 E③ 확정 몫도 없음, 한 번만 로그인).
 		if policy.Auth != nil && policy.Auth.LearnedMethod == nil && policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && (len(credentials) > 0 || len(auth.Sessions) > 0) {
-			authPolicy, origin := *policy.Auth, ""
-			for _, rule := range policy.Rules {
-				if rule.Ref == authPolicy.RuleRef {
-					origin = rule.Origin
-				}
-			}
+			authPolicy, origin := *policy.Auth, e2HTTPApprovedOrigin(policy)
 			// 모델 회차에는 Worker의 refresh_session이 없다(모델이 직접 다시 로그인한다, 2026-11-26). 선택 후보 검증 회차(#950)는
 			// 프로그램이 같은 계정 세션을 다시 받아야 하므로(두 번째 재검증 등) 그 경로를 남긴다.
 			if len(auth.Sessions) > 0 {

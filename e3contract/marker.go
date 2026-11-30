@@ -101,7 +101,16 @@ func MarkerForms(m Marker) [][]byte {
 	if !m.Valid() {
 		return nil
 	}
-	raw := string(m.value)
+	return MarkerFormsOf(m.value)
+}
+
+// MarkerFormsOf는 MarkerForms와 같은 모양들을 표식 바이트에서 만든다. E②는 표식을 바이트로만 보관하므로(RegisterProgramMarker)
+// 모델 입력 보내기 전 검사(modelguard)가 같은 모양 목록을 쓰려고 둔다. 계약 모양(32자 소문자 영숫자)이 아니면 nil이다.
+func MarkerFormsOf(value []byte) [][]byte {
+	if !(Marker{value: value}).Valid() {
+		return nil
+	}
+	raw := string(value)
 	var jsonEsc, pct, htmlDec, htmlHex strings.Builder
 	for _, r := range raw {
 		fmt.Fprintf(&jsonEsc, `\u%04x`, r)

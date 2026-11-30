@@ -15,7 +15,7 @@ import (
 	"github.com/Autumn-27/artex/reproduction"
 )
 
-func TestImageBudgetOmitsPicturesAndPreservesTextAndSharedPrivacy(t *testing.T) {
+func TestImageBudgetOmitsPicturesAndPreservesText(t *testing.T) {
 	in := diagnosticFixture()
 	in.Entries = in.Entries[:1]
 	e := &in.Entries[0]
@@ -71,16 +71,6 @@ func TestImageBudgetOmitsPicturesAndPreservesTextAndSharedPrivacy(t *testing.T) 
 	}
 	if _, err := DiagnosticDOCX(in); err != nil {
 		t.Fatal(err)
-	}
-	in.Shared = true
-	shared, err := PrepareDiagnostic(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range shared.Entries[0].Steps {
-		if step.Capture.Status != "shared_omitted" || len(step.Capture.PNG) != 0 || step.Capture.Digest != "" {
-			t.Fatal("private capture survived shared projection")
-		}
 	}
 	if bytes.Contains(html, []byte("private-trailing-metadata")) {
 		t.Fatal("unexpected metadata")

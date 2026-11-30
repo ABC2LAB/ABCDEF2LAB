@@ -150,7 +150,7 @@ func runSelectedFirstReadFixture(t *testing.T, firstRead int) (int64, int64, []c
 	policy.Limits.CallTimeoutMS, policy.Limits.RequestTimeoutMS, policy.Proxy.RequestTimeoutMS = 20000, 15000, 15000
 	policy.Runtime.WorkerTimeoutMS = 30000
 	plan := CandidateLLMPlan{Version: "candidate-llm-plan/v1", Origin: target.URL, Actions: actions, MaxRequests: 4, AccountRef: policy.SelectedAccountRef,
-		AuthPreparation: &CandidateLLMAuthPreparation{Method: login.Method, ExactPath: login.Path, LoginDigest: CandidateLoginDigest(login)}}
+		AuthPreparation: &CandidateLLMAuthPreparation{Method: login.Method, ExactPath: login.Path, LoginDigest: CandidateLoginDigest(*login)}}
 	raw, err := json.Marshal(policy)
 	if err != nil || os.WriteFile(cfg.PolicyFile, raw, 0600) != nil {
 		t.Fatal("synthetic E2 policy unavailable")

@@ -51,7 +51,7 @@ func TestSelectedAuthenticatedPlanFirstReadBinding(t *testing.T) {
 	learned := &CandidatePlanAuth{Learned: &CandidateLearnedLogin{Method: selectedJSONCSRFMethod(), Trust: CandidateLoginTrustVerified, VerifiedRef: strings.Repeat("e", 64)}}
 	configuredLogin := cookieAuth().Login
 	configuredLogin.Path = "/signin"
-	configured := &CandidatePlanAuth{Configured: &configuredLogin}
+	configured := &CandidatePlanAuth{Configured: configuredLogin}
 	for _, tc := range []struct {
 		name   string
 		obs    *candidateverify.StoredObservationV2

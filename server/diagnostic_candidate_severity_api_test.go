@@ -109,9 +109,8 @@ func TestCandidateSeverityStoredAPIHTMLDOCXOwnedPostgres(t *testing.T) {
 			t.Fatal("불충분한 후보 평가", name)
 		}
 	}
-	shared := req("GET", base, "")
-	if shared.Code != 200 || strings.Contains(shared.Body.String(), "severity_source") || strings.Contains(shared.Body.String(), "severity_rationale") {
-		t.Fatal("공유 DTO 평가 노출")
+	if shared := req("GET", base+"&audience=shared", ""); shared.Code != 400 {
+		t.Fatal("공유용 조치 목록 요청이 거부되지 않음", shared.Code)
 	}
 	path := fmt.Sprintf("/api/report/diagnostic?task=%d", taskID)
 	html := req("GET", path+"&audience=internal", "")
@@ -131,8 +130,9 @@ func TestCandidateSeverityStoredAPIHTMLDOCXOwnedPostgres(t *testing.T) {
 		if format == "docx" {
 			text = diagnosticWordText(t, wordParts(t, response.Body.Bytes())["word/document.xml"])
 		}
-		if strings.Contains(text, "예상 높음") || strings.Contains(text, "비공개 문서가 다른") {
-			t.Fatal("공유 보고서 평가 노출")
+		// 공개 범위를 비우면 내부 상세다(공유용 사본 없음, DLP 폐기 ⑥-2a): 예상 평가와 근거를 그대로 싣는다.
+		if !strings.Contains(text, "예상 높음") || strings.Contains(text, "[REDACTED]") {
+			t.Fatal("공개 범위를 비운 보고서가 내부 상세가 아님")
 		}
 	}
 	if guard.calls != 0 {

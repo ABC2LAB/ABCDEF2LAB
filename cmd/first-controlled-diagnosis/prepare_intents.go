@@ -63,6 +63,7 @@ func runPrepareIntents(ctx context.Context, args []string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "계획 준비 호스트를 만들 수 없습니다")
 		return 1
 	}
+	c.applyLLMRecords(manager)
 	supervisor, err := server.NewFirstDiagnosisSupervisor(ctx, manager)
 	if err != nil {
 		manager.Close()

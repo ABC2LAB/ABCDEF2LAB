@@ -46,7 +46,6 @@ ORDER BY id LIMIT $3`, taskID, flow.RunRef, report.MaxWorkflowApprovals)
 		if rows.Scan(&v.Method, &v.Path, &v.State, &v.ExecutionState, &v.Attempt, &out.WorkflowApprovalTotal) != nil {
 			return errDiagnosticReportScope
 		}
-		v.Path = report.DiagnosticText(v.Path)
 		out.WorkflowApprovals = append(out.WorkflowApprovals, v)
 	}
 	return rows.Err()

@@ -65,6 +65,9 @@ func (b *urlPreparationRuntime) issueSelectedCandidate(l *urlLoadedProfile, jobI
 	}
 	loginPath, loginMethod := "", ""
 	if l.policy.Auth != nil && learned == nil {
+		if l.policy.Auth.Login == nil {
+			return launchConfig{}, errPreparation
+		}
 		loginPath, loginMethod = l.policy.Auth.Login.Path, l.policy.Auth.Login.Method
 	} else if learned != nil {
 		loginPath, loginMethod = learned.Path, "POST"

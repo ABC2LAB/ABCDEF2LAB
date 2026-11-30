@@ -796,17 +796,29 @@ export async function readURLReceipt(key: string, owner: string): Promise<URLDia
   );
 }
 export async function readURLStatus(id: string, owner: string, signal?: AbortSignal): Promise<URLDiagnosisJob> {
+  return (await readURLStatusDetail(id, owner, signal)).job;
+}
+
+/** 회차 상태 응답 하나에서 함께 읽는 값: 회차 · 확정 단계 결과(제품 설치만) · 서버 응답 시각(시간 상한이 있을 때만). */
+export type URLStatusDetail = {
+  job: URLDiagnosisJob;
+  confirmation: URLConfirmation | undefined;
+  serverTime: string | undefined;
+};
+
+/** readURLStatus 와 같은 요청 · 검증에 확정 단계 결과와 서버 응답 시각을 같이 돌려준다(남은 시간 · E③ 상태 화면). */
+export async function readURLStatusDetail(id: string, owner: string, signal?: AbortSignal): Promise<URLStatusDetail> {
   if (!ref(id)) return invalid();
-  const { job } = parseURLStatus(
-    await apiFetch<unknown>(
-      `${base}/drafts/${encodeURIComponent(id)}/status`,
-      { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
-      false,
-    ),
-    owner,
+  const raw = await apiFetch<unknown>(
+    `${base}/drafts/${encodeURIComponent(id)}/status`,
+    { cache: "no-store", redirect: "error", ...(signal ? { signal } : {}) },
+    false,
   );
+  const { job, confirmation } = parseURLStatus(raw, owner);
   if (job.id !== id) return invalid();
-  return job;
+  // parseURLJob 이 server_time 을 시간 상한과 함께만 받도록 이미 닫았다
+  const serverTime = job.time_limit === undefined ? undefined : String((raw as Record<string, unknown>).server_time);
+  return { job, confirmation, serverTime };
 }
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -1101,7 +1113,7 @@ export const urlReasonLabels: Record<string, string> = {
   model_budget_invalid: "승인된 모델 요청·토큰·USD 예산을 결속할 수 없어요.",
   model_usage_unknown: "모델 응답·사용량·비용을 확인하지 못했어요. 예약을 유지하고 후속 호출을 차단했어요.",
   status_read_failed:
-    "실행 상태를 정한 횟수만큼 다시 물어도 확인하지 못해 실행을 멈췄어요. 결과를 확인하지 못했어요(취소·완료로 보지 않아요).",
+    "실행 상태를 정한 횟수만큼 다시 물어도 확인하지 못해 실행을 멈췄어요. 결과를 확인하지 못했어요. 취소나 완료로 보지 않아요.",
   diagnostic_logging_incomplete:
     "실행은 끝났지만 진단 기록(운영 로그) 일부가 남지 않았어요. 진단 결과와 감사 기록은 영향을 받지 않아요.",
   planning_failed: "모델 계획 준비가 완료되지 않았어요. 상태와 사용량을 확인해 주세요.",
@@ -1115,9 +1127,72 @@ export const urlReasonLabels: Record<string, string> = {
   unsupported_protocol: "이 대상의 프로토콜은 현재 진단 경로에서 지원하지 않아요.",
   approval_required: "설치자 승인이 필요해요.",
   approval_changed: "설치된 승인 내용이 바뀌었어요.",
+  // 회차 시작 때 E③ 리셋 게이트 · 대상 묶기가 거절한 사유(e3contract.CheckRunStart · attachRun, 계약
+  // e3-product-confirmation-interface.md §8). 회차는 모델 단계 전에 failed 로 끝나고 대상 요청은 없다
+  reset_confirmation_missing:
+    "지난 확정 단계가 대상에 쓴 기록이 있는데 리셋 확인이 없어 시작하지 않았어요. 새 점검 화면에서 대상 리셋을 확인해 주세요.",
+  previous_markers_present:
+    "지난 점검이 남긴 시험 객체가 대상에 남아 있어 시작하지 않았어요. 대상을 리셋한 뒤 다시 시작해 주세요.",
+  reset_state_unavailable: "대상 리셋 상태를 확인하지 못해 시작하지 않았어요.",
+  target_changed: "실행 준비 뒤 대상 승인 세대가 바뀌어 시작하지 않았어요.",
+  target_approval_changed: "대상 승인이 바뀌어 점검을 대상에 묶지 못해 시작하지 않았어요.",
   budget_exhausted: "승인된 실행·모델 예산이 소진됐어요.",
   unknown: "준비 또는 실행 결과를 확인하지 못했어요.",
+  // 실행 실패 · 결과 불명 · 중지 사유(#979 B1, 계약 run-outcome-states §3.1, 사용자 11/29). 중지(cancelled)는 운영자 중지와
+  // 그 밖의 까닭(대상 철회 · 계정 변경 · 재확인 실패 · 진행 저장 실패 · 시간 한도)이 갈려 보이게 쓴다
+  stop_requested: "운영자가 점검을 멈췄어요.",
+  target_ended: "대상 승인이 철회되거나 만료돼 점검을 멈췄어요.",
+  account_binding_changed: "결속한 시험 계정이 해제·만료되거나 바뀌어 점검을 멈췄어요.",
+  authority_recheck_failed: "실행 중 설치·위임을 다시 확인하지 못해 점검을 멈췄어요.",
+  progress_save_failed: "점검 진행 상태를 저장하지 못해 점검을 멈췄어요.",
+  run_time_limit_reached: "회차 실행 시간 한도에 닿아 점검이 끊겼어요.",
+  installation_changed: "실행 중 설치 내용이 바뀌어 점검을 멈췄어요.",
+  // 보내기 전 검사(docs/contracts/model-input-presend-check.md): 모델 요청에 우리 보호 값이 들어 있어 그 호출을 보내지 않고 회차를 멈춤.
+  // '보호 값'만 쓰면 대상 쪽 비밀로 읽히기 쉬워 우리 쪽 값(제어 비밀 · 판정 표식)임을 말하고, 러너가 무효로 분류하는 회차임을 같이 보인다(#1011 리뷰 P3)
+  model_input_protected_value:
+    "모델에 보낼 요청에 제어 비밀이나 판정 표식 같은 우리 쪽 보호 값이 들어 있어 그 요청을 보내지 않고 점검을 멈췄어요. 이 회차는 무효예요.",
+  execution_closure_unconfirmed: "실행 마감과 결과 저장을 확인하지 못했어요. 완료로 보지 않아요.",
+  execution_result_unconfirmed: "마감은 확인했지만 실행 결과가 없거나 형식이 맞지 않아요.",
+  task_creation_unconfirmed: "점검 작업이 만들어졌는지 확인하지 못했어요.",
+  diagnostic_binding_failed: "진단 기록을 점검 작업에 묶었는지 확인하지 못했어요.",
+  preparation_drain_unconfirmed: "준비 단계 정리가 끝났는지 확인하지 못했어요.",
+  authority_issuance_unconfirmed: "실행 권한이 발급됐는지 확인하지 못했어요.",
+  gateway_startup_unconfirmed: "진단 실행기가 켜졌는지 확인하지 못했어요.",
+  gateway_start_unconfirmed: "진단 실행 시작을 확인하지 못했어요.",
+  gateway_unavailable: "진단 실행기에 연결하지 못했어요.",
+  planning_exploration_failed: "탐색 단계에서 실패했어요.",
+  planning_workflow_blocked: "진단 흐름이 막혀 점검 계획을 시작하지 못했어요.",
+  planning_authority_rejected: "실행 권한 확인이 거부돼 점검 계획을 시작하지 못했어요.",
+  planning_lease_invalid: "전송 통제 실행 결속을 확인하지 못해 점검 계획을 시작하지 못했어요.",
+  planning_context_closed: "점검 계획을 준비하는 중에 실행이 끝났어요.",
+  engine_task_failed: "진단 엔진 작업이 실패했어요.",
+  timeout: "실행 시한이 지나 실패로 끝났어요.",
+  task_binding_failed: "점검 작업을 실행에 묶지 못했어요.",
+  e2_policy_failed: "전송 통제 정책을 불러오지 못했어요.",
+  drain_failed: "진행 중인 요청을 정리하지 못했어요.",
+  audit_failed: "감사 기록을 남기지 못해 새 요청을 멈췄어요.",
+  execution_failed: "진단 실행이 실패했어요.",
+  workflow_failed: "진단 흐름이 실패했어요.",
+  workflow_projection_failed: "진단 흐름 마감 기록을 저장하지 못했어요.",
+  database_unavailable: "데이터베이스에 연결하지 못했어요.",
+  diagnostic_logging_unavailable: "진단 운영 로그를 쓸 수 없어 시작하지 않았어요.",
+  external_consent_unrecorded: "외부 전송 동의 기록을 남기지 못해 시작하지 않았어요.",
+  preparation_host_failed: "점검 준비 환경을 띄우지 못했어요.",
+  workflow_storage_unavailable: "진단 흐름 저장소를 쓸 수 없어 시작하지 않았어요.",
 };
+/**
+ * 앞부분이 같은 사유 묶음의 문구(계약의 `planning_task_*` · `closure_*`). 정확한 문구가 없을 때만 쓴다 — 감독자 마감 검사 ·
+ * 계획 준비 사유는 이름이 늘어나도 '서버 사유 있음'으로만 보이지 않게
+ */
+const URL_REASON_PREFIX_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["closure_", "실행 마감 검사에서 기록이 맞지 않아 실패로 끝났어요."],
+  ["planning_", "점검 계획을 준비하는 단계에서 멈췄어요."],
+];
+/** 사유 코드의 화면 문구: 정확한 문구 → 묶음 앞부분. 모르는 코드는 undefined(부르는 쪽이 '서버 사유 있음' 등으로) */
+export function urlReasonLabel(code: string): string | undefined {
+  if (Object.hasOwn(urlReasonLabels, code)) return urlReasonLabels[code];
+  return URL_REASON_PREFIX_LABELS.find(([prefix]) => code.startsWith(prefix))?.[1];
+}
 /** 새 시작 거절 사유(서버 diagnosisprep/start_refusal.go와 같은 닫힌 목록). 문구는 화면이 정한다. */
 export const URL_BUSY_REASONS = [
   "run_active",
@@ -1137,6 +1212,22 @@ export function urlBusyReason(cause: unknown): URLBusyReason | undefined {
   return URL_BUSY_REASONS.find((reason) => reason === cause.busyReason);
 }
 
+/**
+ * 새 시작 거절 사유별 화면 안내(docs/contracts/workbench-backend-additions-2026-11-27.md §2). 사유는 시작을 허용하거나
+ * 잠금을 풀지 않는다 — 무엇이 막고 있는지와 다음에 할 일만 말한다. 사유가 없거나 목록 밖이면 기존 409 안내를 쓴다.
+ */
+export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
+  run_active: "다른 점검이 진행 중이라 새 점검을 시작하지 않았어요. 그 점검이 끝나면 시작해 주세요.",
+  run_stopping: "다른 점검이 중지·마감 중이라 시작하지 않았어요. 잠시 뒤 상태를 다시 조회해 주세요.",
+  candidate_verification_active: "선택 후보 검증이 진행 중이라 시작하지 않았어요. 검증이 끝나면 시작해 주세요.",
+  closure_unconfirmed:
+    "이전 점검의 결과나 마감을 확인하지 못해 시작하지 않았어요. 조금 기다리거나 운영자에게 알려 주세요.",
+  release_available: "멈춘 이전 점검이 새 시작을 막고 있어요. 운영자가 새 점검 화면의 '멈춘 작업 해제'로 풀 수 있어요.",
+  release_pending_restart: "멈춘 작업 해제가 기록됐고 재기동을 기다리고 있어요. 재기동 뒤 상태를 다시 조회해 주세요.",
+  recovery_unsupported: "이 설치는 화면에서 멈춘 작업을 해제할 수 없어요. 운영자가 전체 재기동으로 복구해야 해요.",
+  multiple_blockers: "여러 작업이 새 시작을 막고 있어요. 운영자 확인이 필요해요.",
+};
+
 export function urlDiagnosisError(cause: unknown): string {
   if (cause instanceof ApiError) {
     if (cause.status === 401) return "로그인이 만료됐어요. 다시 로그인한 뒤 같은 진단의 상태를 조회해 주세요.";
@@ -1149,6 +1240,8 @@ export function urlDiagnosisError(cause: unknown): string {
       return "외부 모델 점검은 비용 상한 · 범위 시작 확인에 체크해야 시작할 수 있어요.";
     if (cause.message === "approval_required")
       return "설치자 승인이 필요해요. URL 입력이나 사용자 확인만으로 실행 권위가 생기지 않아요.";
+    const busy = urlBusyReason(cause);
+    if (busy) return urlBusyReasonLabels[busy];
     if (cause.status === 409) return "승인 범위·설정 세대·실행 상태가 바뀌었어요. 현재 상태를 다시 조회해 주세요.";
     if (cause.status === 422) return "입력 또는 서버 응답 계약을 확인하지 못했어요. 실행·완료로 판단하지 않아요.";
     if (cause.status === 503) return "준비 서비스의 응답을 확인하지 못했어요. 같은 진단의 상태만 다시 조회해 주세요.";

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -2288,45 +2287,9 @@ func (e *Execution) AddRedactValues(values ...[]byte) error {
 
 func credentialValues(rules []compiledRule) [][]byte {
 	seen := map[string]bool{}
-	add := func(v string) {
-		if v != "" {
-			seen[v] = true
-		}
-	}
 	for _, r := range rules {
-		for k, vs := range r.CredentialHeaders {
-			for _, v := range vs {
-				add(v)
-				switch strings.ToLower(k) {
-				case "authorization":
-					fields := strings.Fields(v)
-					if len(fields) >= 2 {
-						add(strings.Join(fields[1:], " "))
-						if strings.EqualFold(fields[0], "Basic") {
-							if decoded, err := base64.StdEncoding.DecodeString(fields[1]); err == nil {
-								add(string(decoded))
-								parts := strings.SplitN(string(decoded), ":", 2)
-								for _, p := range parts {
-									add(p)
-								}
-							}
-						}
-					}
-				case "cookie":
-					// Include the standard effective value (notably quoted cookies)
-					// without changing the protected field sent to the target.
-					request := &http.Request{Header: http.Header{"Cookie": {v}}}
-					for _, cookie := range request.Cookies() {
-						add(cookie.Value)
-					}
-					for _, p := range strings.Split(v, ";") {
-						pair := strings.SplitN(strings.TrimSpace(p), "=", 2)
-						if len(pair) == 2 {
-							add(pair[1])
-						}
-					}
-				}
-			}
+		for _, part := range CredentialHeaderParts(r.CredentialHeaders) {
+			seen[string(part.Value)] = true
 		}
 	}
 	out := make([][]byte, 0, len(seen))
@@ -2484,11 +2447,14 @@ func compilePolicyTemplate(cfg Config) ([]compiledRule, HeaderMode, *EvaluationC
 		return nil, "", nil, ErrConfig
 	}
 	if cfg.PasswordResponse != "" {
+		// 모델 직접 로그인은 프로그램 인증 준비 규칙 없이 결속 계정을 쓴다. model_visible_v1은 그 회차에도 필요하지만,
+		// mask_spans_v1은 기존처럼 인증 준비 규칙이 있는 정책에서만 받는다.
 		login := false
 		for _, rule := range rules {
 			login = login || rule.Purpose == PurposeAuthPrep
 		}
-		if cfg.PasswordResponse != PasswordResponseMaskSpans && cfg.PasswordResponse != PasswordResponseModelVisible || cfg.HeaderMode != HeaderTestAccountPassthrough || !login {
+		if cfg.PasswordResponse != PasswordResponseMaskSpans && cfg.PasswordResponse != PasswordResponseModelVisible || cfg.HeaderMode != HeaderTestAccountPassthrough ||
+			cfg.PasswordResponse == PasswordResponseMaskSpans && !login {
 			return nil, "", nil, ErrConfig
 		}
 	}

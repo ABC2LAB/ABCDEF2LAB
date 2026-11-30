@@ -63,7 +63,9 @@ func TestDiagnosticReportRejectsContradictoryAssessment(t *testing.T) {
 		}
 	}
 }
-func TestDiagnosticReportInternalSharedAndEscaping(t *testing.T) {
+
+// 보고서 글은 가리지 않는다(대상 응답·시험 계정 자격·세션, DLP 폐기 ⑥-2a). HTML 이스케이프는 그대로다.
+func TestDiagnosticReportKeepsTextAndEscapes(t *testing.T) {
 	in := diagnosticFixture()
 	in.Entries[0].Title = "<img src=x onerror=alert(1)>"
 	in.Entries[0].Summary = "Authorization: Bearer synthetic-secret\npassword=fixture-password\nhttps://user:password@example.invalid/a?token=private\nuser@example.invalid"
@@ -72,80 +74,59 @@ func TestDiagnosticReportInternalSharedAndEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"synthetic-secret", "fixture-password", "user:password", "token=private", "user@example.invalid", "<script>alert", "<img src=x"} {
-		if strings.Contains(string(internal), secret) {
-			t.Fatalf("unsafe output %q", secret)
+	for _, kept := range []string{"synthetic-secret", "fixture-password", "user:password", "token=private", "user@example.invalid", "&lt;script&gt;", "&lt;img src=x"} {
+		if !strings.Contains(string(internal), kept) {
+			t.Fatalf("report lost %q", kept)
 		}
 	}
-	if !strings.Contains(string(internal), "&lt;script&gt;") {
-		t.Fatal("evidence was not escaped")
-	}
-	in.Shared = true
-	shared, err := DiagnosticHTML(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(shared), "SQL injection candidate") || strings.Contains(string(shared), "&lt;script&gt;") {
-		t.Fatal("shared free text leaked")
+	for _, unsafe := range []string{"<script>alert", "<img src=x", "[REDACTED]"} {
+		if strings.Contains(string(internal), unsafe) {
+			t.Fatalf("unsafe or masked output %q", unsafe)
+		}
 	}
 	prepared, err := PrepareDiagnostic(in)
-	if err != nil || prepared.Suspected != 1 || prepared.Confirmed != 3 || prepared.ModelSupported != 0 || prepared.NotExecuted != 1 || !strings.Contains(string(shared), "프로그램 확정") {
-		t.Fatal("shared counts changed")
+	if err != nil || prepared.Suspected != 1 || prepared.Confirmed != 3 || prepared.ModelSupported != 0 || prepared.NotExecuted != 1 || !strings.Contains(string(internal), "프로그램 확정") {
+		t.Fatal("counts changed")
 	}
 }
 
-func TestDiagnosticReportMasksProseCredentials(t *testing.T) {
+func TestDiagnosticReportKeepsTargetCredentials(t *testing.T) {
 	in := diagnosticFixture()
 	in.Entries[0].Summary = "The default password is `synthetic-pass-83z`. The response confirmed that the configuration was exposed."
 	in.Entries[0].Evidence = "Session token `synthetic-token-83z`\n인증 쿠키는 `synthetic-cookie-83z`"
 	in.Entries[0].Report = "비밀번호 노출\n| 계정 | Password |\n| --- | --- |\n| admin | synthetic-pass-83z |\n| tester | synthetic-pass-84z |"
 	in.Entries[0].Evidence += "\nfixture1/synthetic-one, fixture2/synthetic-two 평문으로 노출됨"
-	for _, shared := range []bool{false, true} {
-		in.Shared = shared
-		out, err := DiagnosticHTML(in)
-		if err != nil {
-			t.Fatal(err)
+	out, err := DiagnosticHTML(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"synthetic-pass-83z", "synthetic-token-83z", "synthetic-cookie-83z", "synthetic-pass-84z", "fixture1/synthetic-one", "configuration was exposed"} {
+		if !strings.Contains(string(out), kept) {
+			t.Fatalf("report lost %q", kept)
 		}
-		if strings.Contains(string(out), "synthetic-") {
-			t.Fatalf("credential exposed (shared=%t)", shared)
-		}
-		if !shared && !strings.Contains(string(out), "자격정보 2건 노출됨") {
-			t.Fatal("credential table count missing")
-		}
-		if !shared && !strings.Contains(string(out), "configuration was exposed") {
-			t.Fatal("lost the non-secret finding context")
-		}
-		if !shared && !strings.Contains(string(out), "자격정보 2건") {
-			t.Fatal("lost the evidence count")
-		}
+	}
+	if strings.Contains(string(out), "[REDACTED]") || strings.Contains(string(out), "자격정보 2건") {
+		t.Fatal("report still masks target credentials")
 	}
 }
 
-func TestDiagnosticReportSummarizesNewCredentialRedactions(t *testing.T) {
+// 가림이 없으므로 '노출 자격 값을 가렸다'는 요약 줄도 없다. HTML·DOCX 둘 다 값을 그대로 싣는다.
+func TestDiagnosticReportHasNoCredentialRedactionSummary(t *testing.T) {
 	in := diagnosticFixture()
 	in.Entries[0].Summary = "비밀번호 alpha/synthetic-one, beta(synthetic-two) 노출"
 	in.Entries[0].Evidence = "- **Password**: `synthetic-three`"
 	in.Entries[0].Report = "비밀번호 노출\n| 계정 | Password |\n| --- | --- |\n| tester | synthetic-four |"
-	in.Entries[1].Summary = "비밀번호 변경 요청은 HTTP/1.1 200, 토큰은 application/json 본문"
-	in.Entries[1].Evidence = "이미 가린 값 password=[REDACTED], 주소 user@owned.test"
-	for _, shared := range []bool{false, true} {
-		in.Shared = shared
-		prepared, err := PrepareDiagnostic(in)
-		if err != nil || prepared.ExposedCredentialValues != 4 {
-			t.Fatalf("shared=%v 노출 건수=%d 오류=%v", shared, prepared.ExposedCredentialValues, err)
-		}
-		body, err := DiagnosticHTML(in)
-		if err != nil || !strings.Contains(string(body), "대상이 노출한 자격 값: 노출됨 4건") || strings.Contains(string(body), "synthetic-") {
-			t.Fatalf("shared=%v HTML 요약 또는 가림 오류: %v", shared, err)
-		}
-		doc, err := DiagnosticDOCX(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		word := wordDocumentText(t, readWord(t, doc)["word/document.xml"])
-		if !strings.Contains(word, "대상이 노출한 자격 값: 노출됨 4건") || strings.Contains(word, "synthetic-") {
-			t.Fatalf("shared=%v DOCX 요약 또는 가림 오류", shared)
-		}
+	body, err := DiagnosticHTML(in)
+	if err != nil || strings.Contains(string(body), "대상이 노출한 자격 값") || !strings.Contains(string(body), "synthetic-four") {
+		t.Fatalf("HTML 요약 줄 또는 값 오류: %v", err)
+	}
+	doc, err := DiagnosticDOCX(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := wordDocumentText(t, readWord(t, doc)["word/document.xml"])
+	if strings.Contains(word, "대상이 노출한 자격 값") || !strings.Contains(word, "synthetic-one") || !strings.Contains(word, "synthetic-four") {
+		t.Fatal("DOCX 요약 줄 또는 값 오류")
 	}
 }
 func TestDiagnosticReportRejectsUnverifiedConfirmationAndBounds(t *testing.T) {
@@ -206,7 +187,7 @@ func TestPrepareDiagnosticValidatesProductConfirmation(t *testing.T) {
 	}
 }
 
-func TestDiagnosticReportRemediationBindingAndSharing(t *testing.T) {
+func TestDiagnosticReportRemediationBinding(t *testing.T) {
 	in := diagnosticFixture()
 	source := remediation.Input{FindingID: "candidate-4", ReportVersion: "sha256:" + strings.Repeat("a", 64), EvidenceVersion: "1", EvidenceDigest: strings.Repeat("b", 64), SourceDigest: strings.Repeat("c", 64), VulnClass: "sql_injection", Status: "review", EvidenceCount: 1, Technologies: []remediation.Technology{{Kind: "language", Name: "Java", Version: "17", Source: "user_provided", Confidence: "confirmed"}}}
 	bundle, err := remediation.Build(source)
@@ -222,18 +203,9 @@ func TestDiagnosticReportRemediationBindingAndSharing(t *testing.T) {
 	if !strings.Contains(html.UnescapeString(string(body)), bundle.AIPrompt) {
 		t.Fatal("stored prompt changed")
 	}
-	in.Shared = true
-	body, err = DiagnosticHTML(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(body), "PreparedStatement") || strings.Contains(string(body), bundle.InputDigest) {
-		t.Fatal("shared action leaked")
-	}
 	if in.Entries[3].RemediationBundle == nil {
 		t.Fatal("source bundle mutated")
 	}
-	in.Shared = false
 	in.Entries[3].RemediationStale = true
 	if _, err = DiagnosticHTML(in); err == nil {
 		t.Fatal("stale prompt rendered")
@@ -285,19 +257,10 @@ func TestDiagnosticReportPreservesProvenanceAndExecutionScope(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
-	in.Shared = true
-	body, err = DiagnosticHTML(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, secret := range []string{"Original response", "Manual correction", "evidence-1", "orders-api", bundle.AIPrompt} {
-		if strings.Contains(string(body), secret) {
-			t.Fatalf("shared leak %q", secret)
-		}
-	}
 }
 
-func TestDiagnosticBundleCopyRedactsEveryNestedString(t *testing.T) {
+// 출력 사본은 글을 그대로 옮기고(가림 없음) 원본을 바꾸지 않으며, 중첩 문자열의 NUL은 막는다.
+func TestDiagnosticBundleCopyKeepsNestedStrings(t *testing.T) {
 	bundle := remediation.Bundle{AIPrompt: "Authorization: Bearer prompt-fixture-private", Context: remediation.Context{Observation: "password=observation-fixture-private", Observations: []remediation.ContextObservation{{Observation: "Authorization: Bearer step-fixture-private"}}}, SecurityCondition: []string{"password=condition-fixture-private"}, CodeExample: []string{"password=example-fixture-private"}, Technologies: []remediation.Technology{{Name: "person-fixture@example.invalid"}}}
 	raw, err := json.Marshal(bundle)
 	if err != nil {
@@ -311,10 +274,8 @@ func TestDiagnosticBundleCopyRedactsEveryNestedString(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"prompt-fixture-private", "observation-fixture-private", "step-fixture-private", "condition-fixture-private", "example-fixture-private", "person-fixture@example.invalid"} {
-		if strings.Contains(string(encoded), secret) {
-			t.Fatalf("bundle leak %s", secret)
-		}
+	if string(encoded) != string(raw) {
+		t.Fatal("bundle copy changed text")
 	}
 	original, err := json.Marshal(bundle)
 	if err != nil || string(raw) != string(original) {

@@ -5,29 +5,38 @@ afterEach(() => {
   vi.resetModules();
   localStorage.clear();
 });
+/** 토큰은 이 탭 메모리에만 있으므로 로그인 응답을 먼저 한 번 돌려준다. */
+const login = (token: string) =>
+  new Response(JSON.stringify({ token }), { headers: { "Content-Type": "application/json" } });
+
 it("uses the existing bearer session without URL credentials and rejects redirects", async () => {
-  localStorage.setItem("abc2lab.devToken", "synthetic-token");
   const fetcher = vi
     .fn()
+    .mockResolvedValueOnce(login("synthetic-token"))
     .mockResolvedValue(new Response("<html>safe</html>", { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   vi.stubGlobal("fetch", fetcher);
-  const { apiFetchBlob } = await import("./api");
+  const { apiFetchBlob, signIn } = await import("./api");
+  await signIn("operator", "synthetic-password");
   const blob = await apiFetchBlob("/api/report/diagnostic?task=42&audience=shared&download=1");
   expect(blob.type).toBe("application/octet-stream");
-  const [url, init] = fetcher.mock.calls[0];
+  const [url, init] = fetcher.mock.calls[1];
   expect(url).not.toContain("synthetic-token");
   expect(init.headers.get("Authorization")).toBe("Bearer synthetic-token");
   expect(init.redirect).toBe("error");
   expect(init.cache).toBe("no-store");
 });
 it("clears expired auth, retries once and never downloads an error", async () => {
-  localStorage.setItem("abc2lab.devToken", "expired");
-  const fetcher = vi.fn().mockResolvedValue(new Response("{}", { status: 401 }));
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(login("expired"))
+    .mockResolvedValue(new Response("{}", { status: 401 }));
   vi.stubGlobal("fetch", fetcher);
-  const { apiFetchBlob } = await import("./api");
+  const { apiFetchBlob, restoreSession, signIn } = await import("./api");
+  await signIn("operator", "synthetic-password");
   await expect(apiFetchBlob("/api/report/diagnostic?task=42")).rejects.toMatchObject({ status: 401 });
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(localStorage.getItem("abc2lab.devToken")).toBeNull();
+  // 로그인 1 + 만료 토큰 1 + 토큰 없이 한 번 다시 1
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await expect(restoreSession()).resolves.toBe(false);
 });
 it("rejects a non-HTML success response", async () => {
   vi.stubGlobal(

@@ -2,7 +2,6 @@
 package server
 
 import (
-	"bytes"
 	"github.com/Autumn-27/artex/internal/privateinput"
 	"path/filepath"
 	"strings"
@@ -29,9 +28,9 @@ func readControlledReadAssemblyJWTKey(keyDir, dataDir string) ([]byte, error) {
 	if err != nil {
 		return nil, ErrControlledReadHostConfiguration
 	}
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) < 32 {
+	key, ok := jwtSigningKeyOf(body)
+	if !ok {
 		return nil, ErrControlledReadHostConfiguration
 	}
-	return bytes.Clone(trimmed), nil
+	return key, nil
 }

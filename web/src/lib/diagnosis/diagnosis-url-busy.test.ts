@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiFetch } from "./api";
-import { URL_BUSY_REASONS, urlBusyReason } from "./diagnosis-url";
+import { URL_BUSY_REASONS, urlBusyReason, urlBusyReasonLabels, urlDiagnosisError } from "./diagnosis-url";
 
 // 새 시작 거절(409 busy)의 사유 코드(docs/url-diagnosis-preparation.md '새 시작 거절 사유').
 describe("새 시작 거절 사유", () => {
@@ -34,5 +34,22 @@ describe("새 시작 거절 사유", () => {
     expect(
       urlBusyReason(await refused({ version: "diagnosis-api.v2", error: "busy", busy_reason: "run_active" }, 503)),
     ).toBeUndefined();
+  });
+
+  it.each(URL_BUSY_REASONS)("화면 안내는 사유별 문구다: %s", async (reason) => {
+    const cause = await refused({ version: "diagnosis-api.v2", error: "busy", busy_reason: reason });
+    expect(urlDiagnosisError(cause)).toBe(urlBusyReasonLabels[reason]);
+    expect(urlBusyReasonLabels[reason]).toMatch(/[가-힣]/);
+    expect(urlBusyReasonLabels[reason]).not.toMatch(/[()_]/);
+  });
+
+  it("사유가 없거나 목록 밖이면 기존 409 안내 그대로다", async () => {
+    const plain = urlDiagnosisError(await refused({ version: "diagnosis-api.v2", error: "busy" }));
+    expect(plain).toBe(urlDiagnosisError(new ApiError(409, "busy")));
+    expect(plain).toContain("다시 조회");
+    expect(
+      urlDiagnosisError(await refused({ version: "diagnosis-api.v2", error: "busy", busy_reason: "job_running" })),
+    ).toBe(plain);
+    expect(Object.values(urlBusyReasonLabels)).not.toContain(plain);
   });
 });

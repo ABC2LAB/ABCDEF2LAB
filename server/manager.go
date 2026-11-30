@@ -502,6 +502,14 @@ func (m *Manager) LLMRecordEnabled() bool {
 	return m.llmRecOn
 }
 
+// UseLLMRecords는 이 프로세스의 llm_records 기록만 켜거나 끈다. 설정 표(settings)에는 쓰지 않는다. 제품 Manager는
+// settings.llm_record를 읽지 않으므로, 제품 회차는 설치 입력 llm_records를 실은 launch 설정으로만 켠다(DLP 폐기 ⑥-2c).
+func (m *Manager) UseLLMRecords(on bool) {
+	m.mu.Lock()
+	m.llmRecOn = on
+	m.mu.Unlock()
+}
+
 // SetLLMRecordEnabled persists and applies the LLM-record toggle. Effective at
 // once — no applyLLM needed, since the recorder reads the flag on every call.
 func (m *Manager) SetLLMRecordEnabled(on bool) error {

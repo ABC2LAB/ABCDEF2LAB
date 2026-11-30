@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/artex/transmit"
 )
 
@@ -169,6 +170,9 @@ type Limits struct {
 	MaxUnknown   uint64
 }
 type Config struct {
+	// ModelInputGuard는 이 실행이 속한 회차의 모델 입력 보호 값 목록이다(modelguard, 보내기 전 검사). 있으면 확정 단계 표식을
+	// 등록할 때 표식을 먼저 이 목록에 넣고, 넣지 못하면 등록하지 않는다(그러면 표식 요청도 나가지 않는다). nil이면 넣지 않는다.
+	ModelInputGuard *modelguard.List `json:"-"`
 	// E3Verifier가 없으면 v3 저널 선택만으로 프로그램 송신이 열리지 않는다.
 	E3Verifier E3Verifier `json:"-"`
 	// E③ 몫은 회차 전체 대상 예산 안에서 별도로 센다. 0이면 프로그램 송신은 닫힌다.

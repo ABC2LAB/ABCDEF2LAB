@@ -340,6 +340,8 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		diagnostic.HTTPStatus = resp.StatusCode
 	}
 	record.Status = resp.StatusCode
+	// 호출 기록이 붙인 상태 칸에만 숫자를 남긴다(llm_records를 켠 설치만 붙임, 없으면 아무 일도 없음).
+	ObserveOpenRouterHTTPStatus(r.Context(), resp.StatusCode)
 	if resp.Body == nil {
 		diagnostic.ReasonCode = "response_invalid"
 		return nil, ErrOpenRouterPolicy
