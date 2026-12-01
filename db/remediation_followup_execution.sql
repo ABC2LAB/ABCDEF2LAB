@@ -97,7 +97,16 @@ DECLARE
     previous remediation_followup_execution_events%ROWTYPE;
     item_count integer;
     last_position integer;
+    selected record;
 BEGIN
+    -- The execution DB role may append runtime events but cannot create an
+    -- operator decision. The schema owner remains available for migrations
+    -- and isolated tests; the installed API role owns normal decisions.
+    IF NEW.state IN ('requested','planned','awaiting_approval','approved','rejected') AND current_user <> 'product_api' AND
+       NOT EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname=TG_TABLE_SCHEMA
+           AND pg_has_role(current_user,n.nspowner,'MEMBER')) THEN
+        RAISE EXCEPTION 'followup operator decision forbidden' USING ERRCODE='42501';
+    END IF;
     SELECT source_task INTO source_id FROM remediation_followup_execution_requests
     WHERE id=NEW.request_id FOR UPDATE;
     IF source_id IS NULL THEN
@@ -140,6 +149,20 @@ BEGIN
             AND p.plan_digest=NEW.plan_digest AND p.expires_at>clock_timestamp()) THEN
             RAISE EXCEPTION 'followup approval expired' USING ERRCODE='23514';
         END IF;
+        -- Serialize approvals on original rows in a stable order. A second
+        -- request key must not run the same original while an approved or
+        -- running request already owns it. Terminal history stays immutable.
+        FOR selected IN SELECT record_id FROM remediation_followup_execution_items
+            WHERE request_id=NEW.request_id ORDER BY record_id LOOP
+            PERFORM id FROM exploration_nodes WHERE id=selected.record_id FOR UPDATE;
+            IF EXISTS (SELECT 1 FROM remediation_followup_execution_items i
+                JOIN LATERAL (SELECT state FROM remediation_followup_execution_events
+                    WHERE request_id=i.request_id ORDER BY step DESC LIMIT 1) e ON true
+                WHERE i.record_id=selected.record_id AND i.request_id<>NEW.request_id
+                  AND e.state IN ('approved','running')) THEN
+                RAISE EXCEPTION 'followup original already active' USING ERRCODE='23514';
+            END IF;
+        END LOOP;
     ELSIF NEW.state='running' THEN
         IF previous.state<>'approved' OR NEW.plan_digest IS DISTINCT FROM previous.plan_digest OR
            NEW.approval_ref<>previous.approval_ref OR NEW.execution_task IS NULL OR

@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/transmit"
 	"github.com/Autumn-27/artex/transmit/auditlog"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -305,7 +306,11 @@ func newControlledLocalDatabaseFixture(t *testing.T) *controlledLocalDatabaseFix
 	}
 	installer, err := pgdb.Open(installDSN)
 	if err != nil {
-		t.Fatal("격리 설치 schema migration 실패")
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			t.Fatalf("격리 설치 schema migration 실패: SQLSTATE %s: %s", pgErr.Code, pgErr.Message)
+		}
+		t.Fatalf("격리 설치 schema migration 실패: %T", err)
 	}
 	t.Cleanup(func() { _ = installer.Close() })
 	for _, migrate := range []func(context.Context, *sql.DB) error{auditcheckpoint.Migrate, auditkeys.Migrate, evidencerevision.Migrate} {

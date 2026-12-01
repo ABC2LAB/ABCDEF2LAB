@@ -54,10 +54,10 @@ type DiagnosticRemediationFollowup struct {
 	EntryID         string `json:"entry_id"`
 	RequestID       int64  `json:"request_id"`
 	State           string `json:"state"`
-	Outcome         string `json:"outcome,omitempty"`
+	Outcome         string `json:"outcome"`
 	Reason          string `json:"reason"`
-	PreviousOutcome string `json:"previous_outcome,omitempty"`
-	Stale           bool   `json:"stale,omitempty"`
+	PreviousOutcome string `json:"previous_outcome"`
+	Stale           bool   `json:"stale"`
 }
 type DiagnosticReport struct {
 	SourceFailures        int

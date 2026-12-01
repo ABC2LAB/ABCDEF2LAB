@@ -53,6 +53,10 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || p.MarkerField == "" {
 			return nil, ErrRemediationFollowupExecution
 		}
+		if p.OwnerLabel != plans[0].OwnerLabel || p.CrossLabel != plans[0].CrossLabel ||
+			p.OwnerRevision != plans[0].OwnerRevision || p.CrossRevision != plans[0].CrossRevision {
+			return nil, ErrRemediationFollowupExecution
+		}
 	}
 	bound, finish, err := r.PrepareWork(ctx, task, intent)
 	if err != nil || finish == nil {
@@ -82,16 +86,59 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 		return nil, ErrRemediationFollowupExecution
 	}
 	defer clear(key)
+	// The E② refresh counter is per execution. Log in each registered account
+	// once, then verify identity separately for every selected object. Repeating
+	// LearnedRelogin per item hits the cooldown and may resend an unknown POST.
+	auth := prepareRemediationFollowupAuth(bound, lease, plans[0], methods, key)
 	out = make([]db.FollowupResult, 0, len(plans))
 	for i, p := range plans {
 		if bound.Err() != nil || ctx.Err() != nil {
 			return nil, ErrRemediationFollowupExecution
 		}
-		result := runRemediationFollowupItem(bound, lease, origin, p, methods, key)
+		result := runRemediationFollowupItem(bound, lease, origin, p, auth, key)
 		result.Position = i + 1
 		out = append(out, result)
 	}
 	return out, nil
+}
+
+type remediationFollowupAuth struct {
+	ownerLogin, crossLogin       followup.Login
+	ownerBinding, crossBinding   string
+	ownerExpected, crossExpected string
+	refs                         []db.FollowupAuditRef
+	unknown                      bool
+}
+
+func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions, p followup.Plan,
+	methods map[string]learnedlogin.Method, key []byte) remediationFollowupAuth {
+	auth := remediationFollowupAuth{refs: make([]db.FollowupAuditRef, 0, 4)}
+	ownerMethod, ownerOK := methods[p.OwnerLabel]
+	crossMethod, crossOK := methods[p.CrossLabel]
+	if !ownerOK || !crossOK || ownerMethod.Validate() != "" || crossMethod.Validate() != "" {
+		auth.ownerLogin, auth.crossLogin = followup.LoginMethodUnverified, followup.LoginMethodUnverified
+		return auth
+	}
+	login := func(label string, method learnedlogin.Method) (followup.Login, string, string, bool) {
+		result := lease.sessionStore.LearnedRelogin(ctx, E2HTTPLearnedLoginRequest{Label: label, Method: method, MaxFailures: 3})
+		if result.Result == E2HTTPAuthResultUnknown {
+			return followup.LoginFailed, "", "", true
+		}
+		if !followupVerifiedLogin(ctx, lease, result, &auth.refs) {
+			return followup.LoginFailed, "", "", false
+		}
+		if _, err := lease.sessionStore.BoundSession(lease.Execution.Snapshot().Scope.RunRef, label, result.BindingRef); err != nil {
+			return followup.LoginFailed, "", "", false
+		}
+		return followup.LoginOK, result.BindingRef, e2proxy.FollowupSubjectDigest(key, result.Identifier), false
+	}
+	auth.ownerLogin, auth.ownerBinding, auth.ownerExpected, auth.unknown = login(p.OwnerLabel, ownerMethod)
+	if auth.ownerLogin == followup.LoginOK {
+		var unknown bool
+		auth.crossLogin, auth.crossBinding, auth.crossExpected, unknown = login(p.CrossLabel, crossMethod)
+		auth.unknown = auth.unknown || unknown
+	}
+	return auth
 }
 
 func followupAuditMatches(receipt e2proxy.Receipt, verified e2host.Verification, kind e2proxy.ProgramCallKind) bool {
@@ -196,30 +243,11 @@ func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, labe
 }
 
 func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, origin string, p followup.Plan,
-	methods map[string]learnedlogin.Method, key []byte) db.FollowupResult {
+	auth remediationFollowupAuth, key []byte) db.FollowupResult {
 	evidence := followup.Evidence{}
-	refs := make([]db.FollowupAuditRef, 0, 10)
-	ownerMethod, ownerOK := methods[p.OwnerLabel]
-	crossMethod, crossOK := methods[p.CrossLabel]
-	if !ownerOK || !crossOK || ownerMethod.Validate() != "" || crossMethod.Validate() != "" {
-		evidence.OwnerLogin = followup.LoginMethodUnverified
-		evidence.CrossLogin = followup.LoginMethodUnverified
-	} else {
-		login := func(label string, method learnedlogin.Method) (followup.Login, string, string) {
-			result := lease.sessionStore.LearnedRelogin(ctx, E2HTTPLearnedLoginRequest{Label: label, Method: method, MaxFailures: 3})
-			if !followupVerifiedLogin(ctx, lease, result, &refs) {
-				return followup.LoginFailed, "", ""
-			}
-			if _, err := lease.sessionStore.BoundSession(lease.Execution.Snapshot().Scope.RunRef, label, result.BindingRef); err != nil {
-				return followup.LoginFailed, "", ""
-			}
-			return followup.LoginOK, result.BindingRef, e2proxy.FollowupSubjectDigest(key, result.Identifier)
-		}
-		var ownerBinding, crossBinding, ownerExpected, crossExpected string
-		evidence.OwnerLogin, ownerBinding, ownerExpected = login(p.OwnerLabel, ownerMethod)
-		if evidence.OwnerLogin == followup.LoginOK {
-			evidence.CrossLogin, crossBinding, crossExpected = login(p.CrossLabel, crossMethod)
-		}
+	refs := append(make([]db.FollowupAuditRef, 0, 10), auth.refs...)
+	evidence.OwnerLogin, evidence.CrossLogin = auth.ownerLogin, auth.crossLogin
+	if !auth.unknown {
 		if evidence.OwnerLogin == followup.LoginOK && evidence.CrossLogin == followup.LoginOK {
 			identity := func(label, binding string) (followup.Identity, string) {
 				var digest string
@@ -230,10 +258,10 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 				return followup.Identity{Step: step}, digest
 			}
 			var ownerSubject, crossSubject string
-			evidence.OwnerIdentity, ownerSubject = identity(p.OwnerLabel, ownerBinding)
-			evidence.CrossIdentity, crossSubject = identity(p.CrossLabel, crossBinding)
-			evidence.OwnerIdentity.Matches = ownerExpected != "" && crossExpected != "" && ownerExpected != crossExpected && ownerSubject == ownerExpected
-			evidence.CrossIdentity.Matches = ownerExpected != "" && crossExpected != "" && ownerExpected != crossExpected && crossSubject == crossExpected
+			evidence.OwnerIdentity, ownerSubject = identity(p.OwnerLabel, auth.ownerBinding)
+			evidence.CrossIdentity, crossSubject = identity(p.CrossLabel, auth.crossBinding)
+			evidence.OwnerIdentity.Matches = auth.ownerExpected != "" && auth.crossExpected != "" && auth.ownerExpected != auth.crossExpected && ownerSubject == auth.ownerExpected
+			evidence.CrossIdentity.Matches = auth.ownerExpected != "" && auth.crossExpected != "" && auth.ownerExpected != auth.crossExpected && crossSubject == auth.crossExpected
 			if evidence.OwnerIdentity.Matches && evidence.CrossIdentity.Matches &&
 				evidence.OwnerIdentity.AuditComplete && evidence.CrossIdentity.AuditComplete {
 				read := func(label, binding string) followup.Read {
@@ -246,11 +274,11 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 						}, &refs)
 					return followup.Read{Step: step, Normal: normal, FieldPresent: present, FieldDigest: digest}
 				}
-				evidence.Owner = read(p.OwnerLabel, ownerBinding)
+				evidence.Owner = read(p.OwnerLabel, auth.ownerBinding)
 				if evidence.Owner.AuditComplete && evidence.Owner.Normal == oracle.StateYes && evidence.Owner.FieldPresent {
-					evidence.Cross = read(p.CrossLabel, crossBinding)
+					evidence.Cross = read(p.CrossLabel, auth.crossBinding)
 					if evidence.Cross.AuditComplete && (evidence.Cross.Status == 401 || evidence.Cross.Status == 403 || evidence.Cross.Status == 404) {
-						recheck, digest := identity(p.CrossLabel, crossBinding)
+						recheck, digest := identity(p.CrossLabel, auth.crossBinding)
 						recheck.Matches = digest != "" && digest == crossSubject
 						evidence.CrossRecheck = &recheck
 					}
@@ -259,6 +287,9 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 		}
 	}
 	judged := followup.Judge(p, evidence)
+	if auth.unknown {
+		judged.Outcome, judged.Reason = followup.Inconclusive, followup.ReasonResultUnknown
+	}
 	raw, _ := json.Marshal(struct {
 		Policy string
 		Path   string

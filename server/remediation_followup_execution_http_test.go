@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/report"
 )
 
 type followupRequestTestEndpoint struct {
@@ -97,6 +98,32 @@ func TestRemediationFollowupReportProjectsLatestWithoutRewritingE3(t *testing.T)
 	if len(data.ProductConfirmed) != 1 || len(data.RemediationFollowups) != 1 || data.RemediationFollowups[0].State != "failed" ||
 		data.RemediationFollowups[0].Outcome != "" || data.RemediationFollowups[0].PreviousOutcome != followup.Fixed {
 		t.Fatalf("latest attempt rewrote original verdict: %+v", data.RemediationFollowups)
+	}
+	view := httptest.NewRecorder()
+	s.diagnosticReport(view, httptest.NewRequest(http.MethodGet,
+		fmt.Sprintf("/api/report/diagnostic?task=%d&audience=internal&format=followup-json", taskID), nil).WithContext(ctx))
+	var projection struct {
+		Version              string                                 `json:"version"`
+		RemediationFollowups []report.DiagnosticRemediationFollowup `json:"remediation_followups"`
+	}
+	if view.Code != http.StatusOK || json.Unmarshal(view.Body.Bytes(), &projection) != nil ||
+		projection.Version != "remediation-followup-report/v1" || len(projection.RemediationFollowups) != 1 ||
+		projection.RemediationFollowups[0].State != "failed" || projection.RemediationFollowups[0].PreviousOutcome != followup.Fixed {
+		t.Fatalf("followup JSON projection unavailable: %d %s", view.Code, view.Body.String())
+	}
+	for _, field := range []string{`"outcome":""`, `"previous_outcome":"fixed"`, `"stale":false`} {
+		if !strings.Contains(view.Body.String(), field) {
+			t.Fatalf("followup JSON field %s missing", field)
+		}
+	}
+	if view.Header().Get("Content-Type") != "application/json; charset=utf-8" || view.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("followup JSON response headers missing")
+	}
+	denied := httptest.NewRecorder()
+	s.diagnosticReport(denied, httptest.NewRequest(http.MethodGet,
+		fmt.Sprintf("/api/report/diagnostic?task=%d&format=followup-json", taskID), nil).WithContext(ctx))
+	if denied.Code != http.StatusBadRequest {
+		t.Fatal("followup JSON without internal audience accepted")
 	}
 	unverified, err := loadDiagnosticReportWithCaptures(t.Context(), s.m.pg, taskID, time.Now(), false)
 	if err != nil || len(unverified.RemediationFollowups) != 1 || !unverified.RemediationFollowups[0].Stale ||

@@ -58,6 +58,14 @@ POST 본문은 `application/json`이다. 처리 상태는 `requested → planned
 
 ## 보고서 연동
 
-기존 보고서 JSON의 `remediation_followups`는 원본 E③ 확정 행을 변경하지 않는 현재 투영이다. 각 행은 `entry_id`, `request_id`, `state`, `reason`, `outcome`, `previous_outcome`, `stale`를 제공한다. 최신 시도가 실패·취소되면 `outcome`은 비고 과거 완료 판정은 `previous_outcome`에 남는다. 원본 조치 digest가 바뀌면 `stale=true`, `reason=original_changed`이며 현재 고쳐짐으로 표시하지 않는다. 원본 E③ 제품 확정 근거가 현재 보고서에서 유효하게 투영되지 않으면 `stale=true`, `reason=original_verdict_unverified`로 표시한다. 서버 생성 HTML·DOCX도 같은 투영을 쓴다. 과거 다운로드 파일은 바뀌지 않는다.
+한 후속 실행의 A·B 등록 계정은 각각 최대 한 번 재로그인한다. 여러 조치를 선택해도 로그인 POST를 조치마다 반복하지 않고, 각 조치의 신원 GET·객체 GET은 별도로 송신·감사한다. 로그인 POST 결과가 불명이면 남은 조치의 대상 송신을 멈추고 `result_unknown`으로 남긴다. Host의 v3 봉인 확인 결과가 없거나 발급 근거가 봉인 체인에 포함되지 않으면 완료 판정을 저장하지 않는다.
+
+DB 사건 트리거는 `requested`·`planned`·`awaiting_approval`·`approved`·`rejected`의 추가를 관리 API 역할 또는 설치 소유자로 제한한다. 실행 역할은 송신·마감 사건만 추가할 수 있으며 승인 사건을 직접 만들 수 없다. 같은 원본 조치에 대해 첫 요청이 `approved` 또는 `running`인 동안 다른 요청의 승인은 원본 행 잠금 아래 거부된다. 종료 뒤 새 요청은 별도 이력으로 가능하다.
+
+`GET /api/report/diagnostic?task={task_id}&audience=internal&format=followup-json`은 인증된 내부 보고서 호스트의 읽기 전용 현재 투영이다. 응답은 `version: remediation-followup-report/v1`, `task_id`, `remediation_followups`를 제공한다. 각 행은 `entry_id`, `request_id`, `state`, `reason`, `outcome`, `previous_outcome`, `stale`를 제공한다. 행이 없으면 빈 배열이다. 이는 `review-json`(업무 규칙 검토)과 다른 형식이며 조회만으로 대상 송신이나 모델 호출을 하지 않는다. 최신 시도가 실패·취소되면 `outcome`은 비고 과거 완료 판정은 `previous_outcome`에 남는다. 원본 조치 digest가 바뀌면 `stale=true`, `reason=original_changed`이며 현재 고쳐짐으로 표시하지 않는다. 원본 E③ 제품 확정 근거가 현재 보고서에서 유효하게 투영되지 않으면 `stale=true`, `reason=original_verdict_unverified`로 표시한다. 서버 생성 HTML·DOCX도 같은 투영을 쓴다. 과거 다운로드 파일은 바뀌지 않는다.
+
+```json
+{"version":"remediation-followup-report/v1","task_id":42,"remediation_followups":[{"entry_id":"product-verdict-7","request_id":16,"state":"failed","outcome":"","reason":"execution_interrupted","previous_outcome":"fixed","stale":false}]}
+```
 
 UI는 원래 진단 보고서에서 확정 항목의 조치 기록을 선택하고, 계획·승인·상태 조회·중지·이력을 위 API에 연결한다. 화면 문구와 버튼 구현은 UI 담당 범위다.

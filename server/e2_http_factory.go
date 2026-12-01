@@ -23,6 +23,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/e2checkpoint"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2export"
 	"github.com/Autumn-27/artex/e2host"
@@ -44,6 +45,18 @@ type E2HTTPPolicyAuthority interface {
 }
 type E2HTTPExecutionSupervisor interface {
 	AuthorizeExecution(context.Context, transmit.Scope, int64) error
+}
+
+func validRemediationFollowupSeal(result *e2host.SealResult) bool {
+	if result == nil || result.Phase != e2checkpoint.Sealed {
+		return false
+	}
+	for _, check := range result.Checks {
+		if !check.Included {
+			return false
+		}
+	}
+	return true
 }
 
 // 신뢰한 Go 조립에서만 사용하는 실제 자원이다. AuditKey 사본은 callback 반환 직후 지운다.
@@ -630,11 +643,22 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 				if err != nil {
 					return err
 				}
+				// A follow-up result becomes durable after Close. For this
+				// program-only run an unverified or divergent Host seal cannot
+				// be treated as a completed fixed/reproduced verdict.
+				if policy.FollowupOnly && !validRemediationFollowupSeal(result) {
+					return ErrE2HTTPHost
+				}
 				// 봉인은 이미 저장소에 게시됐다. 확인 결과를 남기지 못해도 봉인 성공이고, 판정 표시는 봉인 미확인이다.
 				if result != nil && input.SealChecked != nil {
 					if recordErr := recordE2HTTPSealCheck(ctx, input.SealChecked, E2HTTPSealCheck{TaskID: request.TaskIDNumber, RunRef: scope.RunRef, Result: *result}); recordErr != nil {
+						if policy.FollowupOnly {
+							return ErrE2HTTPHost
+						}
 						log.Printf(logT("[e2-host] task %d 봉인 확인 기록 실패(판정은 봉인 미확인)"), request.TaskIDNumber)
 					}
+				} else if policy.FollowupOnly {
+					return ErrE2HTTPHost
 				}
 			}
 			return nil

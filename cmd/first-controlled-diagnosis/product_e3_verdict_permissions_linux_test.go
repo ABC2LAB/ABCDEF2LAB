@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/Autumn-27/artex/evidencerevision"
 	"github.com/Autumn-27/artex/oracle"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // 제품 실행 역할은 E③ 판정·봉인 확인을 INSERT만 한다(docs/contracts/e3-product-verdict-store.md §5). 판정 행·봉인 확인
@@ -92,6 +94,15 @@ func TestProductRuntimeE3VerdictInsertOnly(t *testing.T) {
 	if err := productGrantRoles(t.Context(), installer.DB, name); err != nil {
 		t.Fatal("제품 GRANT 실패", err)
 	}
+	{
+		var runtimeInsert, apiInsert bool
+		if err := installer.QueryRowContext(t.Context(), `SELECT
+			has_table_privilege('product_runtime','remediation_followup_execution_events','INSERT'),
+			has_table_privilege('product_api','remediation_followup_execution_events','INSERT')`).
+			Scan(&runtimeInsert, &apiInsert); err != nil || !runtimeInsert || !apiInsert {
+			t.Fatalf("followup event append roles invalid: %v/%v err=%v", runtimeInsert, apiInsert, err)
+		}
+	}
 	for _, table := range []string{"e3_evidence_manifests", "e3_oracle_verdicts", "e3_verdict_issuances", "e3_seal_checks", "e3_verdict_links"} {
 		var runtimeInsert, runtimeUpdate, runtimeDelete, runtimeTruncate, apiSelect, apiInsert bool
 		if err := installer.QueryRowContext(t.Context(), `SELECT has_table_privilege('product_runtime',$1,'INSERT'),
@@ -153,6 +164,33 @@ func TestProductRuntimeE3VerdictInsertOnly(t *testing.T) {
 	if err := runtime.QueryRowContext(t.Context(), "SELECT current_user").Scan(&current); err != nil || current != "product_runtime" {
 		t.Fatalf("실행 역할로 접속하지 못함: %q %v", current, err)
 	}
+	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
+		VALUES(0,1,'approved','operator_approved')`); err == nil {
+		t.Fatal("execution role inserted an operator approval")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatal("operator decision was not blocked at the DB boundary")
+		}
+	}
+	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
+		VALUES(0,1,'planned','planned')`); err == nil {
+		t.Fatal("execution role inserted an API planning event")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatal("API planning event was not blocked at the DB boundary")
+		}
+	}
+	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
+		VALUES(0,1,'failed','execution_interrupted')`); err == nil {
+		t.Fatal("missing followup request accepted")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatal("execution role could not append a permitted runtime state")
+		}
+	}
 	// The worker serializes its append-only events on the immutable request.
 	// PostgreSQL requires UPDATE on one column even for a read-only row lock.
 	var lockID, otherUpdate, apiLockID, apiOtherUpdate bool
@@ -177,6 +215,15 @@ has_column_privilege('product_api','diagnostic_candidate_verification_requests',
 		t.Fatal(err)
 	}
 	defer apiPool.Close()
+	if _, err := apiPool.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
+		VALUES(0,1,'approved','operator_approved')`); err == nil {
+		t.Fatal("missing followup request accepted by API role")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatal("API role was prevented from operator decision path")
+		}
+	}
 	apiRows, err := apiPool.QueryContext(t.Context(), `SELECT id FROM diagnostic_candidate_verification_requests WHERE false FOR UPDATE`)
 	if err != nil {
 		t.Fatal("selected request API row lock unavailable", err)
