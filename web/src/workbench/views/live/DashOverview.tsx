@@ -67,6 +67,8 @@ const SHORT_LIST = 2;
 
 type SevF = SevKey | "none";
 const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "info", "none"];
+/** 위험도가 매겨진 취약점인지 — 미평가는 대시보드(원형 · 조치 현황 · 전체 취약점 표)에서 뺀다(사용자 12/01) */
+const isRated = (v: { sev: SevF }) => v.sev !== "none";
 const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "none";
 const sevText = (k: SevF) => (k === "none" ? "위험도 미평가" : SEVL[k]);
 
@@ -365,7 +367,7 @@ export function fixTallyOf(
     for (const r of g.rows.slice(g.rows.indexOf(g.latest) + 1)) {
       const st = usableStat(r, runOf(r));
       if (st) {
-        prevTotal += st.items.length;
+        prevTotal += st.items.filter(isRated).length;
         break;
       }
     }
@@ -719,10 +721,10 @@ const SEV_PAINT: Readonly<Record<SevF, string>> = {
 const MAIN_SEVS: ReadonlySet<SevF> = new Set<SevF>(["crit", "hi", "mid", "lo"]);
 /** 원형 조각 하나: key = 위험도, paint = 고리 색(위험도 딱지 점과 같은 색) */
 export type DonutPart = { key: SevF; name: string; n: number; paint: string };
-/** 위험도별 조각: 취약점 줄 전부의 위험도(검토 필요는 추정 등급 · 없으면 미평가) — 가운데 전체 수와 합이 같다 */
+/** 위험도별 조각: 위험도가 매겨진 취약점 줄의 위험도(검토 필요는 추정 등급) — 미평가는 대시보드에서 뺀다(사용자 12/01) */
 export function sevParts(items: readonly Vuln[]): DonutPart[] {
   const n = (k: SevF) => items.filter((it) => it.sev === k).length;
-  return SEV_RANK.filter((k) => MAIN_SEVS.has(k) || n(k) > 0).map((k) => ({
+  return SEV_RANK.filter((k) => k !== "none" && (MAIN_SEVS.has(k) || n(k) > 0)).map((k) => ({
     key: k,
     name: sevText(k),
     n: n(k),
@@ -789,11 +791,15 @@ export function Donut({
 
 /** 원형 범례: 줄마다 위험도 딱지(목록 · 보고서와 같은 모양, 점 색 = 조각 색) · 수(0 도 적는다, 사용자 11/30) */
 export function DonutLegend({ parts }: { parts: readonly DonutPart[] }) {
+  // 원형 밑 줄 목록(사용자 12/01 예시): 조각 색 점 · 위험도 이름 · 오른쪽 수
   return (
     <ul className={s["ov-dleg"]}>
       {parts.map((p) => (
         <li key={p.key} className={s["ov-dli"]}>
-          <SevTag k={p.key} />
+          <span className={s["ov-dlk"]}>
+            <i className={s["ov-dldot"]} style={{ background: p.paint }} aria-hidden="true" />
+            {p.name}
+          </span>
           <b className={s["ov-dlv"]}>{p.n}</b>
         </li>
       ))}
@@ -832,8 +838,6 @@ const FU_TEXT: Readonly<Record<FuMark, string>> = {
   loading: "확인 중",
   failed: "못 읽음",
 };
-/** 이행점검으로 거르는 칩(있는 것만) */
-const FU_CHIPS: readonly FuShown[] = ["open", "done"];
 /** 이행점검 조회에서 '이 짝은 이행점검이 없음'으로 읽는 상태: 조치 없음 · 경로 없음(404), 다른 대상 · 순서 아님(409) */
 const FOLLOWUP_ABSENT: readonly number[] = [404, 409];
 
@@ -934,6 +938,35 @@ export function withFollowup(
   }
   return out.sort(byVuln);
 }
+/** 전체 취약점 표 발견 시각 순서: 기본(판정 · 위험도 · 최근) · 최근 순 · 오래된 순 */
+export type TimeSort = "default" | "desc" | "asc";
+const TIME_SORT_NEXT: Readonly<Record<TimeSort, TimeSort>> = { default: "desc", desc: "asc", asc: "default" };
+const TIME_SORT_TEXT: Readonly<Record<TimeSort, string>> = {
+  default: "기본(판정 · 위험도 순)",
+  desc: "최근 순",
+  asc: "오래된 순",
+};
+/** 발견 시각(진단 중 그 후보를 기록한 observed_at)으로 늘어놓는다. 시각을 못 읽는 줄은 맨 뒤 */
+export function byTime(rows: readonly VulnRow[], sort: TimeSort): VulnRow[] {
+  if (sort === "default") return [...rows];
+  const at = (x: VulnRow) => Date.parse(x.it.at);
+  return [...rows].sort((a, b) => {
+    const ta = at(a);
+    const tb = at(b);
+    if (Number.isNaN(ta) || Number.isNaN(tb)) return Number(Number.isNaN(ta)) - Number(Number.isNaN(tb));
+    return sort === "desc" ? tb - ta : ta - tb;
+  });
+}
+
+/** 대시보드 취약점 줄(조치 현황 · 전체 취약점 표): 이행점검을 미평가 줄까지 넣어 합친 뒤 미평가를 뺀다(사용자 12/01) */
+export function ratedVulnRows(
+  rows: readonly VulnRow[],
+  pairs: readonly FollowupPair[],
+  reads: ReadonlyMap<string, SourceRead<FollowupPage>> | null,
+  runOf: (r: URLRunSummary) => EndedRun | undefined,
+): VulnRow[] {
+  return withFollowup(rows, pairs, reads, runOf).filter((x) => isRated(x.it));
+}
 const V_ORDER: readonly VKey[] = ["c", "r", "u"];
 const V_NAME = Object.fromEntries(VERDICTS) as Record<VKey, string>;
 /** 판정 딱지 모양(보고서와 같게): 확정 = 기본, 검토 필요 = 점선, 판단 불가 = 회색 */
@@ -967,69 +1000,37 @@ const whereText = (w: NonNullable<Vuln["where"]>) =>
 
 /** 전체 취약점 표: 판정 칩 · 이행점검 칩 · 대상 고르기 · 찾기, 위험도 · 취약점 + 경로 · 대상 · 판정 · 이행점검 · 발견 */
 export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: (x: VulnRow) => void }) {
-  const [only, setOnly] = useState<VKey | null>(null);
-  const [fuOnly, setFuOnly] = useState<FuShown | null>(null);
+  const [sevOnly, setSevOnly] = useState<SevF | null>(null);
+  const [timeSort, setTimeSort] = useState<TimeSort>("default");
   const [host, setHost] = useState("");
   const [q, setQ] = useState("");
   const [pages, setPages] = useState(1);
   const top = useRef<HTMLDivElement>(null);
-  const hosts = [...new Set(rows.map((x) => x.host))].sort();
+  // 위험도 미평가 줄은 표에 두지 않는다(사용자 12/01 — 대부분 결론 없는 검토 필요 · 판단 불가라 대시보드에선 보지 않음).
+  // 화면에서 덜 보이는 것뿐 기록은 그대로다: 위 조치 현황 · 발견된 취약점 원형은 계속 세고, 보고서 취약점 목록엔 다 남는다
+  const rated = rows.filter((x) => x.it.sev !== "none");
+  const hosts = [...new Set(rated.map((x) => x.host))].sort();
   const hostNow = hosts.includes(host) ? host : "";
   const needle = q.trim().toLowerCase();
-  const base = rows.filter(
+  const base = rated.filter(
     (x) =>
       (!hostNow || x.host === hostNow) &&
       (!needle || [x.it.title, x.it.where?.p ?? ""].some((t) => t.toLowerCase().includes(needle))),
   );
-  const count = (k: VKey) => base.filter((x) => x.it.verdict === k).length;
-  const fuCount = (k: FuShown) => base.filter((x) => fuShownOf(x.fu) === k).length;
-  const shown = base.filter((x) => (!only || x.it.verdict === only) && (!fuOnly || fuShownOf(x.fu) === fuOnly));
+  const sevCount = (k: SevF) => base.filter((x) => x.it.sev === k).length;
+  const shown = byTime(
+    base.filter((x) => !sevOnly || x.it.sev === sevOnly),
+    timeSort,
+  );
   const limit = VULN_ROWS * pages;
-  const pick = (k: VKey | null) => {
-    setOnly(k);
+  const pick = (k: SevF | null) => {
+    setSevOnly(k);
     setPages(1);
   };
   return (
     <div className={s["ov-vt"]} ref={top}>
       <div className={s["ov-vtools"]}>
-        {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
-        <div className={s.filters} role="group" aria-label="판정으로 거르기">
-          <button type="button" className={s.fchip} aria-pressed={!only} onClick={() => pick(null)}>
-            전체
-            <span className={s.c}>{base.length}</span>
-          </button>
-          {VERDICTS.map(([k, name]) => (
-            <button
-              key={k}
-              type="button"
-              className={s.fchip}
-              aria-pressed={only === k}
-              onClick={() => pick(only === k ? null : k)}
-            >
-              {name}
-              <span className={s.c}>{count(k)}</span>
-            </button>
-          ))}
-        </div>
-        {/* 이행점검 칩: 누르면 그 결과만, 다시 누르면 전체(보고서 위험도 칩과 같은 방식) */}
-        {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
-        <div className={cx(s.filters, s["ov-vfu"])} role="group" aria-label="이행점검으로 거르기">
-          {FU_CHIPS.filter((k) => fuCount(k) > 0).map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={s.fchip}
-              aria-pressed={fuOnly === k}
-              onClick={() => {
-                setFuOnly(fuOnly === k ? null : k);
-                setPages(1);
-              }}
-            >
-              {FU_SHOWN_TEXT[k]}
-              <span className={s.c}>{fuCount(k)}</span>
-            </button>
-          ))}
-        </div>
+        {/* 대상 고르기 · 찾기는 왼쪽 맨 앞(사용자 12/01), 위험도 버튼은 그 뒤 */}
         <span className={s["ov-vfind"]}>
           {hosts.length > 1 ? (
             <select
@@ -1061,14 +1062,49 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
             }}
           />
         </span>
+        {/* 거르기 버튼은 위험도만(사용자 12/01 — 판정 · 이행점검 버튼은 뺐다: 미평가를 뺀 뒤엔 거의 다 확정이고, 줄이 적어
+            표의 판정 · 이행점검 칸으로 충분). 있는 위험도만, 누르면 그 위험도만 · 다시 누르거나 전체를 누르면 다 */}
+        {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 버튼 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
+        <div className={s.filters} role="group" aria-label="위험도로 거르기">
+          <button type="button" className={s.fchip} aria-pressed={!sevOnly} onClick={() => pick(null)}>
+            전체
+            <span className={s.c}>{base.length}</span>
+          </button>
+          {SEV_RANK.filter((k) => sevCount(k) > 0).map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={s.fchip}
+              aria-pressed={sevOnly === k}
+              onClick={() => pick(sevOnly === k ? null : k)}
+            >
+              {sevText(k)}
+              <span className={s.c}>{sevCount(k)}</span>
+            </button>
+          ))}
+        </div>
       </div>
-      <div className={s["ov-vth"]} aria-hidden="true">
+      <div className={s["ov-vth"]}>
         <span>위험도</span>
         <span>취약점</span>
         <span>대상</span>
         <span>판정</span>
         <span>이행점검</span>
-        <span>발견</span>
+        {/* 발견을 누르면 발견 시각 순서(사용자 12/01): 기본(판정 · 위험도) → 최근 순 → 오래된 순 → 기본 */}
+        <button
+          type="button"
+          className={s["ov-vsort"]}
+          aria-pressed={timeSort !== "default"}
+          aria-label={`발견 시각 순서: ${TIME_SORT_TEXT[timeSort]}`}
+          title={TIME_SORT_TEXT[timeSort]}
+          onClick={() => setTimeSort(TIME_SORT_NEXT[timeSort])}
+        >
+          발견
+          {/* 누를 수 있다는 표시(사용자 12/01): 기본일 땐 옅은 ▼, 최근 순 ▼ · 오래된 순 ▲ 은 진하게 */}
+          <span className={cx(s["ov-varr"], timeSort === "default" && s["ov-varr-idle"])} aria-hidden="true">
+            {timeSort === "asc" ? "▲" : "▼"}
+          </span>
+        </button>
       </div>
       {shown.length ? (
         <ul className={s["ov-vrows"]}>
@@ -1104,7 +1140,9 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           })}
         </ul>
       ) : (
-        <p className={s["ov-note"]}>맞는 취약점이 없어요</p>
+        <p className={s["ov-note"]}>
+          {rows.length && !rated.length ? "위험도가 매겨진 취약점이 없어요" : "맞는 취약점이 없어요"}
+        </p>
       )}
       {shown.length > limit || pages > 1 ? (
         <div className={s["ov-vmores"]}>
@@ -1284,12 +1322,16 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const e2All = E2_PARTS.reduce((n, [k]) => n + e2Total(k), 0);
 
   // ── 전체 취약점(대상마다 마지막 점검) ──
+  // 위험도 미평가 줄은 대시보드(원형 · 조치 현황 · 표)에서 뺀다(사용자 12/01 — 대부분 결론 없는 검토 필요 · 판단 불가라
+  // 보지 않음). 화면에서 덜 보이는 것뿐 기록은 그대로 — 보고서 취약점 목록 · 점검별 대시보드엔 남는다. 이행점검 합치기는
+  // 미평가 줄까지 넣고 한 뒤에 뺀다(근거 줄이 미평가여도 같은 취약점을 앞 점검 줄로 다시 세지 않게)
   const latestRows = vulnRowsOf(groups);
   const donutParts = sevParts(latestRows.map((x) => x.it));
+  const donutTotal = donutParts.reduce((n, p) => n + p.n, 0);
   // 이행점검: 대상마다 그 전 점검의 조치를 마지막 점검으로 판정한 결과(원형 · 합계에는 넣지 않는다 — 표에만)
   const fuPairs = followupPairsOf(groups, runOf);
   const fuReads = useFollowupReads(fuPairs, visible);
-  const vulnRows = withFollowup(latestRows, fuPairs, fuReads.data, runOf);
+  const vulnRows = ratedVulnRows(latestRows, fuPairs, fuReads.data, runOf);
   const fixTally = fixTallyOf(vulnRows, groups, runOf);
 
   // ── 머리: 집계 기준 ──
@@ -1396,12 +1438,12 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               <div className={s["ov-dwrap"]}>
                 <Donut
                   parts={loading || noVerdict ? [] : donutParts}
-                  center={loading || noVerdict ? "—" : vTotal(now4)}
+                  center={loading || noVerdict ? "—" : donutTotal}
                   sub={noVerdict ? "판정할 결과 없음" : "전체"}
                   label={
                     loading || noVerdict
                       ? "판정할 결과 없음"
-                      : `위험도별 · 전체 ${vTotal(now4)} · ${donutParts.map((p) => `${p.name} ${p.n}`).join(" · ")}`
+                      : `위험도별 · 전체 ${donutTotal} · ${donutParts.map((p) => `${p.name} ${p.n}`).join(" · ")}`
                   }
                 />
                 {loading || noVerdict ? null : <DonutLegend parts={donutParts} />}
@@ -1423,7 +1465,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   {!loading && noVerdict
                     ? `판정할 결과가 없어요${failedRuns.length ? ` · 진단 실패 ${failedRuns.length}건` : ""}`
                     : null}
-                  {!loading && !noVerdict ? "찾은 취약점이 없어요 — 0건은 취약점이 없다는 뜻이 아니에요" : null}
+                  {!loading && !noVerdict && latestRows.length ? "위험도가 매겨진 취약점이 없어요" : null}
+                  {!loading && !noVerdict && !latestRows.length
+                    ? "찾은 취약점이 없어요 — 0건은 취약점이 없다는 뜻이 아니에요"
+                    : null}
                 </p>
               )}
             </Card>
@@ -1441,7 +1486,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                 <ul className={s["ov-tgts"]}>
                   {tgtShown.map((g) => {
                     const v = g.stat ? vOf(g.stat) : null;
-                    const top = g.stat ? SEV_RANK.find((k) => (g.stat as EndedStat).sev[k] > 0) : undefined;
+                    // 미평가는 대표 위험도로 보이지 않는다(사용자 12/01)
+                    const top = g.stat
+                      ? SEV_RANK.find((k) => k !== "none" && (g.stat as EndedStat).sev[k] > 0)
+                      : undefined;
                     const last = g.rows[0];
                     const lastCut = last ? cutOf(last.state) : null;
                     const lastBad = !lastCut && last && !isStat(runOf(last)?.stat);

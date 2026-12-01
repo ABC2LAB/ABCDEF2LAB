@@ -5,6 +5,7 @@
 // 점검 단계(자산 탐색 · 범위 확인 · 점검 진행 · 보고서)는 레일이 아니라 각 화면 머리의 단계 표시로 옮겨 다닌다.
 
 import { cx } from "../lib/cx";
+import { setDashMode } from "../live/dashMode";
 import { LiveRailBadge, LiveRailTasks } from "../live/rail";
 import { useShell } from "../shell";
 import { useWb } from "../store";
@@ -13,7 +14,7 @@ import { AccountMenu } from "./AccountMenu";
 import { BrandMark, Icon } from "./icons";
 
 export function Rail() {
-  const { route, railOpen, closeRail, foldRail, openRail } = useShell();
+  const { route, railOpen, closeRail, foldRail, openRail, goTo } = useShell();
   // 넓은 화면에서 접으면 아이콘 줄(64px)만 남는다 (시안 rail-min). 글자는 가리고 마우스를 올리면 이름이 뜬다.
   // 글자 칸은 시안의 .lbl 대신 .rlbl: 시안은 .app.rail-min .lbl 로 숨겨 새 점검 폼의 칸 이름(.lbl)까지 같이 숨긴다.
   const folded = useWb((st) => st.railMin);
@@ -22,11 +23,20 @@ export function Rail() {
   return (
     <aside className={cx(s.rail, railOpen && s.open)} id="rail" aria-label="주 메뉴">
       <div className={s["rail-top"]}>
-        {/* 솔루션 이름 JinDo (화면 표시만 · 엔진 계정 이름 · 저장 키는 그대로) */}
-        <a className={s.brand} href="#dashboard" title={tip("JinDo")}>
+        {/* 솔루션 이름 JinDo (화면 표시만 · 엔진 계정 이름 · 저장 키는 그대로). 누르면 첫 화면인 전체 대시보드 —
+            대시보드가 점검별 보기였어도 전체로 바꾼다(사용자 12/01) */}
+        <button
+          type="button"
+          className={s.brand}
+          title={tip("JinDo")}
+          onClick={() => {
+            setDashMode("all");
+            goTo("dashboard");
+          }}
+        >
           <BrandMark />
           <span className={s.rlbl}>JinDo</span>
-        </a>
+        </button>
         {/* 휴대폰보다 넓은 화면: 레일을 아이콘 줄로 접고 · 같은 버튼으로 다시 펼친다 */}
         <button
           className={cx(s["icon-btn"], s["rail-fold"])}
