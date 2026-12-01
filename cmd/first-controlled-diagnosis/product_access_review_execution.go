@@ -226,7 +226,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	// 실행 결속과 step 2 running을 먼저 남긴 뒤에만 권한을 발급하고 송신을 연다.
 	if err := server.StartAccessReviewExecution(hard, pool, requestID, prepared.TaskID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
-		plan.declarationDigest, plan.policyDigest); err != nil {
+		plan.declarationDigest, plan.policyDigest, plan.applied); err != nil {
 		_, _ = runtimePool.ExecContext(context.WithoutCancel(ctx), `UPDATE tasks SET status='failed' WHERE id=$1 AND paused AND first_run_at IS NULL`, prepared.TaskID)
 		return nil, errPreparation
 	}

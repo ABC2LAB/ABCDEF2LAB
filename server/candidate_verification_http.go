@@ -138,6 +138,8 @@ type candidateVerificationPage struct {
 	Verifications  []candidateVerificationAttempt `json:"verifications"`
 	Truncated      bool                           `json:"truncated"`
 	NextBefore     string                         `json:"next_before,omitempty"`
+	// AccessClass는 접근통제 후보의 분류(보고서 D4)다. 보고서 항목과 같은 규칙으로 정한다(접근통제 후보가 아니면 없음).
+	AccessClass *candidateAccessClassView `json:"access_class,omitempty"`
 }
 
 type candidateVerificationStored struct {
@@ -270,6 +272,14 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 	page := candidateVerificationPage{TaskID: strconv.FormatInt(route.task, 10), CandidateID: strconv.FormatInt(candidate.ID, 10), EvidenceDigest: candidate.EvidenceDigest,
 		Automatic: candidateVerificationAutomatic{Status: automatic.Status, Reason: automatic.Reason}}
 	page.StoredEvidence.State = "not_stored"
+	if run.VerificationVersion == diagnosisVerificationSelected {
+		class, classErr := candidateAccessClass(ctx, tx, route.task, candidate)
+		if classErr != nil {
+			candidateVerificationError(w, 503, "verification_evidence_invalid")
+			return
+		}
+		page.AccessClass = class
+	}
 	if run.VerificationObservationsStored {
 		observations, readErr := readCandidateObservations(ctx, tx, route.task, run.RunRef)
 		if readErr != nil || len(observations) != run.VerificationObservationsCount {

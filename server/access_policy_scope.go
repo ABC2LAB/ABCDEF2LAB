@@ -3,6 +3,9 @@ package server
 import (
 	"regexp"
 	"strings"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/report"
 )
 
 // 후보별 접근통제 정책 확인·후속 검토의 범위 규칙(계약 access-policy-confirmation §2, selected-access-review §2). 관리 API(후속 검토
@@ -56,4 +59,18 @@ func AccessPolicyKindOf(labels ...string) string {
 		}
 	}
 	return ""
+}
+
+// accessClassOfCandidate는 최초 후보 표기(유형·주장·이름)에서 유도한 접근통제 분류다(보고서 D4, 미검증). 기능 수준은 BFLA, 객체
+// 수준은 BOLA이고, 후보가 스스로 IDOR(직접 객체 참조)라고 적었으면 그 세부 표시를 단다. 접근통제 후보가 아니면 nil이다.
+func accessClassOfCandidate(c db.DiagnosticCandidate) *report.DiagnosticAccessClass {
+	switch AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name) {
+	case AccessPolicyFunction:
+		return &report.DiagnosticAccessClass{Class: report.AccessClassBFLA, Source: report.AccessClassFromCandidate}
+	case AccessPolicyObject:
+		text := strings.ToLower(c.VulnClass + " " + c.VerificationClaim + " " + c.Name)
+		direct := strings.Contains(text, "idor") || strings.Contains(text, "direct object") || strings.Contains(text, "직접 객체")
+		return &report.DiagnosticAccessClass{Class: report.AccessClassBOLA, DirectObjectReference: direct, Source: report.AccessClassFromCandidate}
+	}
+	return nil
 }

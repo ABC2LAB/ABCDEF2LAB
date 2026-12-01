@@ -150,11 +150,30 @@ func ReadAccessReviewCandidate(ctx context.Context, pool *sql.DB, r AccessReview
 var accessReviewRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
 var accessReviewDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// StartAccessReviewExecution은 후속 실행 결속과 step 2 running을 한 트랜잭션에 남긴다. 요청이 선택(step 1) 상태가 아니면 실패한다
-// (저장소 트리거도 같은 조건을 강제한다). 남긴 뒤에만 송신을 연다.
-func StartAccessReviewExecution(ctx context.Context, pool *sql.DB, requestID, followupTask int64, runRef, scopeDigest, declarationDigest, policyDigest string) error {
+// AccessReviewApplied는 후속 실행을 열 때 함께 남기는 적용 분류와 적용 정책 요약이다(보고서 D4, 계약 selected-access-review §6).
+// 분류는 이 실행이 실제로 비교하는 종류다: 객체 수평 확정은 BOLA(그 객체를 {id} 경로로 읽으므로 세부 IDOR), 기능 수직 비교는 BFLA.
+// 정책은 그때 적용한 판의 요약일 뿐 송신 승인·확정이 아니다.
+type AccessReviewApplied struct {
+	Class                        string
+	DirectObjectReference        bool
+	PolicyChoice, PolicyOrigin   string
+	PolicyReadOnly, PolicyReused bool
+	PolicyStatedBy               string
+	PolicyStatedAt               time.Time
+}
+
+func (a AccessReviewApplied) valid() bool {
+	class := report.DiagnosticAccessClass{Class: a.Class, DirectObjectReference: a.DirectObjectReference, Source: report.AccessClassFromProgram}
+	review := report.DiagnosticAccessReview{FollowupTaskID: 1, PolicyChoice: a.PolicyChoice, PolicyOrigin: a.PolicyOrigin,
+		PolicyReadOnly: a.PolicyReadOnly, PolicyReused: a.PolicyReused, PolicyStatedBy: a.PolicyStatedBy, PolicyStatedAt: a.PolicyStatedAt, Recorded: true}
+	return class.Valid() && review.Valid(class)
+}
+
+// StartAccessReviewExecution은 후속 실행 결속(적용 분류·정책 포함)과 step 2 running을 한 트랜잭션에 남긴다. 요청이 선택(step 1)
+// 상태가 아니면 실패한다(저장소 트리거도 같은 조건을 강제한다). 남긴 뒤에만 송신을 연다.
+func StartAccessReviewExecution(ctx context.Context, pool *sql.DB, requestID, followupTask int64, runRef, scopeDigest, declarationDigest, policyDigest string, applied AccessReviewApplied) error {
 	if pool == nil || requestID <= 0 || followupTask <= 0 || !accessReviewRef.MatchString(runRef) || !accessReviewDigest.MatchString(scopeDigest) ||
-		!accessReviewDigest.MatchString(declarationDigest) || !accessReviewDigest.MatchString(policyDigest) {
+		!accessReviewDigest.MatchString(declarationDigest) || !accessReviewDigest.MatchString(policyDigest) || !applied.valid() {
 		return ErrAccessReview
 	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -166,8 +185,10 @@ func StartAccessReviewExecution(ctx context.Context, pool *sql.DB, requestID, fo
 	if tx.QueryRowContext(ctx, `SELECT id FROM diagnostic_candidate_verification_requests WHERE id=$1 AND method=$2 FOR UPDATE`, requestID, AccessReviewMethod).Scan(&locked) != nil {
 		return ErrAccessReview
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_access_review_executions(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest) VALUES($1,$2,$3,$4,$5,$6)`,
-		requestID, followupTask, runRef, scopeDigest, declarationDigest, policyDigest); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_access_review_executions(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest,
+access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		requestID, followupTask, runRef, scopeDigest, declarationDigest, policyDigest, applied.Class, applied.DirectObjectReference, applied.PolicyChoice,
+		applied.PolicyReadOnly, applied.PolicyReused, applied.PolicyOrigin, applied.PolicyStatedBy, applied.PolicyStatedAt.UTC()); err != nil {
 		return ErrAccessReview
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources,sources_digest,rule_version,execution_ref) VALUES($1,2,'running','execution_started','[]'::json,$2,$3,$4)`,

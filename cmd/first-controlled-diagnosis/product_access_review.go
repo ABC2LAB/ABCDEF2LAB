@@ -7,6 +7,8 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/server"
 )
 
 // 사용자 선택형 접근통제 후속 검토의 준비 조건(계약 docs/contracts/selected-access-review.md §2·§3). 정책 확인 API의 GET과 후속
@@ -47,6 +49,16 @@ type accessReviewPlan struct {
 	privileged   string
 	unprivileged string
 	vertical     e3contract.VerticalPolicy
+	// applied는 실행 결속 행에 함께 남길 적용 분류·정책 요약이다(보고서 D4). 이 실행이 실제로 비교하는 종류와 그때 쓴 정책 판이다.
+	applied server.AccessReviewApplied
+}
+
+// appliedOperatorPolicy는 정책 확인 저널 판에서 적용 요약을 만든다. 이 후보·회차가 아닌 곳에서 받은 답이면 재사용이다.
+func appliedOperatorPolicy(class string, direct bool, job *diagnosisprep.Job, candidateID int64, journal *productAccessPolicy) server.AccessReviewApplied {
+	return server.AccessReviewApplied{Class: class, DirectObjectReference: direct, PolicyChoice: journal.Choice,
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyReadOnly: journal.ReadOnly,
+		PolicyReused:   journal.Source.TaskID != job.TaskID || journal.Source.CandidateID != candidateID,
+		PolicyStatedBy: journal.StatedBy, PolicyStatedAt: journal.StatedAt}
 }
 
 // reviewReadiness는 후보 종류에 맞는 후속 검토 준비 조건이다.
@@ -116,7 +128,8 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 	return nil, &accessReviewPlan{kind: accessPolicyFunction, record: rec, declaration: decl, declarationDigest: digest,
 		policyDigest: journal.Digest, candidate: e3contract.Candidate{Ref: function.Ref, Method: obs.Method, PathPattern: obs.Template},
 		function: function, privileged: admins[0], unprivileged: member,
-		vertical: e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: exception, ReadOnly: true, Registered: true}}
+		vertical: e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: exception, ReadOnly: true, Registered: true},
+		applied:  appliedOperatorPolicy(report.AccessClassBFLA, false, job, candidateID, journal)}
 }
 
 // verticalAccountLabels는 지금 자격 판에 관리자·일반 사용자로 진술되고(재확인 대기 아님) 자격이 있는 계정 라벨이다(이름순).
@@ -203,10 +216,15 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	if digest == "" {
 		return []string{accessWaitDeclarationMissing}, nil
 	}
+	// 객체 수평 확정은 그 객체를 {id} 경로로 읽어 비교하므로 BOLA·세부 IDOR(직접 객체 참조)다. 정책 답이 없으면 선언의 소유자 전용
+	// 진술을 그대로 쓴다(정책 확인 화면의 decl- 재사용과 같은 판).
 	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
-		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: obs.Template}}
+		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: obs.Template},
+		applied: server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+			PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: decl.DeclaredBy, PolicyStatedAt: decl.DeclaredAt}}
 	if journal != nil {
 		plan.policyDigest = journal.Digest
+		plan.applied = appliedOperatorPolicy(report.AccessClassBOLA, true, job, candidateID, journal)
 	}
 	return nil, plan
 }

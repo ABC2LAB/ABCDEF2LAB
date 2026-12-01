@@ -7,6 +7,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -49,6 +50,12 @@ func TestAccessReviewReadiness(t *testing.T) {
 		plan.declarationDigest == "" || plan.policyDigest != plan.declarationDigest || plan.record.Target.ID != target.ID {
 		t.Fatalf("ready with declaration policy reuse: %v %+v", w, plan)
 	}
+	// 보고서 D4: 객체 수평 확정은 BOLA·세부 IDOR, 정책 답이 없으면 선언의 소유자 전용 진술을 재사용한 판으로 남긴다.
+	if plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+		PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: plan.declaration.DeclaredBy,
+		PolicyStatedAt: plan.declaration.DeclaredAt}) {
+		t.Fatalf("declaration plan applied summary: %+v", plan.applied)
+	}
 	if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
 		t.Fatal("unchanged plan rejected")
 	}
@@ -81,7 +88,10 @@ func TestAccessReviewReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, plan := waitFor(obs, &owner); len(w) != 0 || plan == nil || plan.policyDigest != owner.Digest {
+	if w, plan := waitFor(obs, &owner); len(w) != 0 || plan == nil || plan.policyDigest != owner.Digest ||
+		plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+			PolicyOrigin: report.AccessPolicyOriginOperator, PolicyReused: owner.Source.TaskID != job.TaskID,
+			PolicyStatedBy: owner.StatedBy, PolicyStatedAt: owner.StatedAt}) {
 		t.Fatalf("journal owner_only: %v %+v", w, plan)
 	}
 	if b.accessReviewPlanCurrent(job, obs, 7, plan) {
@@ -208,7 +218,10 @@ func TestFunctionReviewReadiness(t *testing.T) {
 	if len(w) != 0 || plan == nil || plan.kind != accessPolicyFunction || plan.privileged != "admin-a" || plan.unprivileged != "tester-a" ||
 		plan.function != (e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/users", DataPath: "."}) ||
 		plan.candidate.Ref != "candidate-11" || plan.policyDigest != readOnly.Digest || plan.declarationDigest == "" ||
-		plan.vertical != (e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: oracle.ResolvedNone, ReadOnly: true, Registered: true}) {
+		plan.vertical != (e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: oracle.ResolvedNone, ReadOnly: true, Registered: true}) ||
+		plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBFLA, PolicyChoice: "admin_only", PolicyOrigin: report.AccessPolicyOriginOperator,
+			PolicyReadOnly: true, PolicyReused: readOnly.Source.TaskID != job.TaskID || readOnly.Source.CandidateID != 11,
+			PolicyStatedBy: readOnly.StatedBy, PolicyStatedAt: readOnly.StatedAt}) {
 		t.Fatalf("ready function plan: %v %+v", w, plan)
 	}
 	if !b.accessReviewPlanCurrent(job, obs, 11, plan) {

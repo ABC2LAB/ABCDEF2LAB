@@ -339,10 +339,36 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_access_review_executions (
     policy_digest text NOT NULL CHECK (policy_digest ~ '^[0-9a-f]{64}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- 보고서 D4(계약 selected-access-review §6): 후속 실행이 실제로 비교한 접근통제 분류와 그때 적용한 정책 요약. 분류는 객체 수준(bola)과
+-- 기능 수준(bfla) 하나이고 IDOR는 bola의 세부 표시(direct_object_reference)다 — 한 발견을 BOLA·IDOR로 두 번 세지 않는다. 이 칸이 없던
+-- 시험 판에서 만든 행은 비어 있고(보고서는 후보 표기로 대신 보인다), 새 행은 결속 트리거가 모두 채우게 한다.
+ALTER TABLE diagnostic_candidate_access_review_executions
+    ADD COLUMN IF NOT EXISTS access_class text,
+    ADD COLUMN IF NOT EXISTS direct_object_reference boolean,
+    ADD COLUMN IF NOT EXISTS policy_choice text,
+    ADD COLUMN IF NOT EXISTS policy_read_only boolean,
+    ADD COLUMN IF NOT EXISTS policy_reused boolean,
+    ADD COLUMN IF NOT EXISTS policy_origin text,
+    ADD COLUMN IF NOT EXISTS policy_stated_by text,
+    ADD COLUMN IF NOT EXISTS policy_stated_at timestamptz;
+ALTER TABLE diagnostic_candidate_access_review_executions DROP CONSTRAINT IF EXISTS diagnostic_candidate_access_review_executions_applied_check;
+ALTER TABLE diagnostic_candidate_access_review_executions ADD CONSTRAINT diagnostic_candidate_access_review_executions_applied_check CHECK (
+    (access_class IS NULL AND direct_object_reference IS NULL AND policy_choice IS NULL AND policy_read_only IS NULL AND
+     policy_reused IS NULL AND policy_origin IS NULL AND policy_stated_by IS NULL AND policy_stated_at IS NULL) OR
+    (access_class IS NOT NULL AND access_class IN ('bola','bfla') AND direct_object_reference IS NOT NULL AND
+     (access_class='bola' OR NOT direct_object_reference) AND
+     policy_choice IS NOT NULL AND
+     (access_class='bola' AND policy_choice IN ('owner_only','same_org','delegated','public','other') OR
+      access_class='bfla' AND policy_choice IN ('admin_only','role_specific','any_authenticated','public','other')) AND
+     policy_read_only IS NOT NULL AND
+     (access_class='bfla' AND policy_read_only OR access_class='bola' AND NOT policy_read_only) AND policy_reused IS NOT NULL AND
+     policy_origin IS NOT NULL AND policy_origin IN ('operator','declaration') AND
+     (policy_origin='operator' OR access_class='bola' AND policy_choice='owner_only' AND policy_reused) AND
+     policy_stated_by IS NOT NULL AND length(policy_stated_by) BETWEEN 1 AND 128 AND policy_stated_at IS NOT NULL));
 CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_execution_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (
+    IF NEW.access_class IS NULL OR NOT EXISTS (
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
             WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true

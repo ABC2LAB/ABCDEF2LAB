@@ -259,6 +259,8 @@ func followupObservations(job *diagnosisprep.Job, data report.DiagnosticReport, 
 		if !e.SourceLoadFailed && (e.Stale || e.Outcome == "unknown" || e.Outcome == "not_executed") {
 			run.SourceFailures++
 		}
+		// 후속 접근 검토의 negative는 그 후보의 정상 허용 판정일 뿐 원래 조치의 수정 확인 근거가 아니다.
+		// 비교 가능한 재관찰이 없으면 원래 조치는 확인 불가로 남긴다.
 		if e.SourceLoadFailed || e.Stale || (e.Outcome != "confirmed" && e.Outcome != "review") {
 			continue
 		}
