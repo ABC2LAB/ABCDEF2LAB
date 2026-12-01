@@ -34,6 +34,7 @@
 | `identity{path, subject_id_path}` | 신원 확인 GET. 대상마다 하나(결정 §5.1이 대상 단위로 확인하므로) |
 | `types[]` | 자원 종류마다 `type`·`sharing`·`owner_only_fields`·`create{path, method(POST·PUT), body_kind(json·form), body_template, marker_field, id_path 또는 id_field}`·`read{path_template, data_path, status_path?, normal_value?}` |
 | `owner_account_label`·`cross_account_label`·`accounts_same_privilege` | 확정 단계 계정 역할(선택, 2026-11-19 사용자 결정). 소유·생성 시험 계정(A), 교차 조회 시험 계정(B), 두 계정이 같은 권한 등급이라는 운영자 확인. §4 |
+| `read.id_query`(구현 전) | 조회 ID를 쿼리 칸으로 넣는 선택 칸. [결정안](e3-read-query-id-decision.md), 지금 형식에는 없다 |
 
 - `owner_only`이고 `marker_field`가 `owner_only_fields`에 있는 종류만 시험한다. `shared` 종류는 요청 칸을 두지 않고, 확정 단계는 요청도 판정 행도 만들지 않고 `skipped`로 보인다. 판정 값은 오라클만 만들기 때문에, 사유만으로 UNDECIDABLE 행을 꾸미지 않는다.
 - 경로는 승인 범위 안 절대 경로다. query·조각·점 조각·공백을 받지 않는다. `read.path_template`에는 `{id}` 조각이 정확히 하나다. 승인 범위 안인지는 E²가 요청마다 다시 본다.
@@ -287,6 +288,8 @@ E②를 닫는 순서는 이렇다(사유별로 E②를 닫지 않는다).
 ## 9. 후보 연결
 
 후보(메서드·E² 시도 경로 패턴, `pathmask.Readable` 모양)를 시험한 종류의 조회 경로 틀과 조각마다 맞춘다. 가린 조각(`{…}`)은 가린 조각끼리만 맞는다. GET이고 정확히 한 종류와 맞을 때만 잇고, 0개면 `link_none`, 둘 이상이면 `link_ambiguous`다. 이어진 판정이 CONFIRMED일 때만 후보 `level`이 `confirmed`이고, 그 밖에는 `suspected`다. 판정에는 검증된 연결의 후보 참조만 들어간다(`candidate_refs`).
+
+- (결정안, 구현 전) 조회 ID가 쿼리에 있는 종류(`read.id_query`)는 경로만으로 잇지 않는다. 후보 시도의 E② 관찰이 실제로 보낸 쿼리 키 이름 근거에 그 키가 있을 때만 잇고, 근거가 없으면 `link_none`이다([쿼리 ID 결정안](e3-read-query-id-decision.md) §3.4·§8-6).
 
 ## 10. 계약 시험
 
