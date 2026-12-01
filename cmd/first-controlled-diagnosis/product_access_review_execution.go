@@ -263,8 +263,11 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	var res e3contract.RunResult
 	var ran bool
 	err = server.ExecuteSelectedAccessReview(hard, manager, options, prepared.TaskID, func(bound context.Context, taskID string, h server.AccessReviewHandle) error {
-		// 모델 단계는 없다. 먼저 닫아 이 실행에서는 확정 단계(E③ 목적) 요청만 나가게 한다.
+		// 모델 단계는 없다. 닫힌 모델 단계 시도의 결과 기록까지 기다린 뒤 확정 단계(E③ 목적)를 시작한다.
 		h.Execution.CloseModelStage()
+		if err := h.Execution.WaitModelStageSettled(bound); err != nil {
+			return err
+		}
 		confirmation.handle = func(string) (*e2proxy.Execution, server.E2HTTPAccountBindings, string) {
 			return h.Execution, h.Accounts, ""
 		}

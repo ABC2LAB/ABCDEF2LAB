@@ -1080,6 +1080,25 @@ func TestE2HTTPModelLoginAttemptsThroughE2(t *testing.T) {
 	if err == nil || refusedReceipt.Reason != e2proxy.PolicyDenied || posts.Load() != before {
 		t.Fatalf("연속 실패 상한 뒤에도 보냄: %+v %v posts=%d→%d", refusedReceipt, err, before, posts.Load())
 	}
+	// 로그인 판정은 그 요청의 관찰(trusted call observations[].login_attempt)로 Worker에게 돌아간다(계약 §6-4, 사용자 결정
+	// 2026-12-01). 응답 직후 값이라 맞는 로그인은 unconfirmed이고(대조 전), 로그인이 아닌 요청에는 칸이 없다. 값은 싣지 않는다.
+	var judged []string
+	for _, o := range call.Result().Observations {
+		if o.LoginAttempt == nil {
+			judged = append(judged, o.Method+" -")
+			continue
+		}
+		judged = append(judged, fmt.Sprintf("%s %s %s %s %d", o.Method, o.LoginAttempt.Account, o.LoginAttempt.Outcome, o.LoginAttempt.Refusal, o.LoginAttempt.ConsecutiveFailures))
+	}
+	wantJudged := []string{"GET -", "POST tester-a failed  1", "POST tester-a failed  2", "POST tester-a unconfirmed  2", "GET -",
+		"POST tester-a failed  1", "POST tester-a failed  2", "POST tester-a failed  3", "POST tester-a not_sent login_attempts_exhausted 3"}
+	if strings.Join(judged, "|") != strings.Join(wantJudged, "|") {
+		t.Fatalf("관찰의 로그인 판정:\n got %q\nwant %q", judged, wantJudged)
+	}
+	if encoded, err := json.Marshal(call.Result().Observations); err != nil || strings.Contains(string(encoded), "seeded-pass-88ff") ||
+		strings.Contains(string(encoded), "wrong-pass-1") || strings.Contains(string(encoded), token) || strings.Contains(string(encoded), "tester@owned.test") {
+		t.Fatalf("관찰에 값이 실림: %v", err)
+	}
 	path := filepath.Join(policy.StateDir, E2HTTPLoginAttemptsFile)
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {

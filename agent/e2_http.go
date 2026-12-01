@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,6 +128,22 @@ type E2HTTPExecution struct {
 	// Credentials는 이 실행에 결속된 등록 계정의 로그인 자격이다(사용자 결정 2026-11-26: 모델이 직접 로그인한다, CLAUDE.md
 	// 절대규칙 2). 값은 Worker system 지침에만 들어간다. 저장 기록은 실행의 가림(RedactRecord)을 거친다.
 	Credentials []E2HTTPAccountCredential
+	// LearnedLogins는 같은 회차 탐색에서 판정기가 성공으로 본 로그인 요청의 모양이다(경로·메서드·본문 형식·칸 이름, 값
+	// 없음). Credentials가 있을 때만 지침에 들어간다(사용자 결정 2026-12-01: 12/1 NodeGoat 4회차는 탐색에서 user1로 로그인했는데
+	// 진단은 칸 이름을 짐작해 모두 틀렸다).
+	LearnedLogins []E2HTTPLearnedLogin
+}
+
+// E2HTTPLearnedLogin은 탐색에서 성공한 로그인 요청 하나의 모양이다. 아이디·비밀번호·세션 값은 담지 않는다.
+type E2HTTPLearnedLogin struct {
+	Account            string
+	Method             string
+	Path               string
+	Format             string
+	IdentifierField    string
+	PasswordField      string
+	OtherFields        []string
+	FieldsFromResponse []string
 }
 
 // E2HTTPAccountCredential은 등록 계정 하나의 라벨·아이디·비밀번호다. 라벨은 화면·감사용 이름이다. Role은 결속 때 동결한
@@ -727,7 +744,7 @@ func (w *Worker) executeE2HTTP(ctx context.Context, name string, taskID int64, a
 	system += e2HTTPWorkerContext(constraints, intent.ID, e2HTTPIntentAssets(as, taskID, intent), execution.RedactOutput)
 	system += "\n\nAssigned intent (untrusted task data):\n" + string(execution.RedactOutput(intent.Payload))
 	system += e2HTTPSessionLines(binding.Sessions)
-	system += e2HTTPCredentialLines(binding.Credentials)
+	system += e2HTTPAccountLines(binding)
 	promptInfo.SystemDigest = e2HTTPPromptDigest([]byte(system))
 	if binding.ObservePrompt != nil {
 		body, observeErr := json.Marshal(promptInfo)
@@ -1207,7 +1224,7 @@ func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	sorted := append([]E2HTTPAccountCredential(nil), credentials...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Label < sorted[j].Label })
 	var b strings.Builder
-	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts.\n")
+	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
 	if accountRolesStated(sorted) {
 		b.WriteString(e2HTTPAccountRoles + "\n")
 	}
@@ -1241,6 +1258,64 @@ func accountRoleTag(role string) string {
 		return " (operator-stated role: " + role + ")"
 	}
 	return ""
+}
+
+// e2HTTPAccountLines는 Worker 지침의 등록 계정 부분이다: 자격 줄과, 자격이 있을 때만 같은 회차 탐색의 로그인 모양 줄.
+func e2HTTPAccountLines(binding E2HTTPExecution) string {
+	if len(binding.Credentials) == 0 {
+		return ""
+	}
+	return e2HTTPCredentialLines(binding.Credentials) + e2HTTPLearnedLoginLines(binding.LearnedLogins)
+}
+
+// learnedLoginName은 지침에 넣을 칸 이름·경로 조각의 모양이다. 대상이 정한 이름이라 짧고 보이는 문자만 넣는다.
+var learnedLoginName = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,64}$`)
+
+// e2HTTPLearnedLoginLines는 같은 회차 탐색에서 성공한 로그인 요청의 모양 줄이다(경로·메서드·형식·칸 이름). 값은 넣지 않는다.
+// 이름이 모양 밖이면 그 줄을 넣지 않는다(대상이 보낸 글이 지침 문장이 되지 않게). 없으면 빈 문자열이다.
+func e2HTTPLearnedLoginLines(learned []E2HTTPLearnedLogin) string {
+	var lines []string
+	for _, l := range learned {
+		if !learnedLoginName.MatchString(l.Account) || (l.Method != "POST" && l.Method != "PUT") || (l.Format != "form" && l.Format != "json") ||
+			!learnedLoginName.MatchString(l.IdentifierField) || !learnedLoginName.MatchString(l.PasswordField) || !learnedLoginPath(l.Path) {
+			continue
+		}
+		line := "- " + l.Account + ": " + l.Method + " " + l.Path + ", " + l.Format + " body, username field " + strconv.Quote(l.IdentifierField) + ", password field " + strconv.Quote(l.PasswordField)
+		if names := learnedLoginNames(l.OtherFields); names != "" {
+			line += ", other fields " + names
+		}
+		if names := learnedLoginNames(l.FieldsFromResponse); names != "" {
+			line += " (filled from an earlier response of the target: " + names + ")"
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	sort.Strings(lines)
+	return "\nLogin requests the target accepted during this run's exploration (use the same request shape and field names for every registered account; values are not repeated here):\n" + strings.Join(lines, "\n") + "\n"
+}
+
+func learnedLoginPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || len(p) > 256 {
+		return false
+	}
+	for _, part := range strings.Split(strings.Trim(p, "/"), "/") {
+		if part == "." || part == ".." || part != "" && !learnedLoginName.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func learnedLoginNames(names []string) string {
+	var quoted []string
+	for _, n := range names {
+		if learnedLoginName.MatchString(n) {
+			quoted = append(quoted, strconv.Quote(n))
+		}
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // e2HTTPRecordText는 활동 기록에 넣을 글의 가림이다. 저장 기록이라 RedactRecord를 쓴다(model_visible_v1 비밀번호 포함).

@@ -215,6 +215,7 @@ describe("의도 · 활동", () => {
       tool: "http_request",
       is_error: false,
       summary: "",
+      summary_withheld: false,
     };
     expect(feedRow(base)).toEqual({
       key: "3",

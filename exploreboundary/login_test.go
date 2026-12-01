@@ -306,3 +306,36 @@ func TestDirectIngressLoginFollowsSameRules(t *testing.T) {
 		t.Fatalf("세션 없는 직접 로그인을 막음: %+v", d)
 	}
 }
+
+// 로그인 화면이 없는 API 전용 대상(사용자 결정 2026-12-01, 12/1 VAmPI 탐색 로그인 0): 직접 입구(Bash curl)로 대상 로그인
+// API에 등록 쌍을 JSON 본문으로 그대로 보내면 쓰기 승인이 없어도 로그인 예외로 보내고, 같은 아이디 연속 실패 상한을 받는다.
+// 등록 쌍이 아닌 로그인(틀린 비밀번호)은 예외를 받지 않는다(쓰기 승인 없는 회차에서는 보내지 않음).
+func TestDirectIngressJSONLoginForAPIOnlyTarget(t *testing.T) {
+	jsonLogin := func(user, pass string) Request {
+		r := approved("POST", "/app/api/login")
+		r.Ingress, r.FetchMode = DirectIngress, ""
+		r.ContentType = "application/json"
+		r.Body = []byte(`{"username":"` + user + `","password":"` + pass + `"}`)
+		r.Header = http.Header{}
+		return r
+	}
+	s := loginSession(t, exploration.ReadOnly)
+	if d, _ := s.Admit(t.Context(), jsonLogin("user1", "wrong-pass-9")); d.Forward || d.Reason != ReasonMethodNotApproved {
+		t.Fatalf("등록 쌍이 아닌 JSON 로그인을 예외로 보냄: %+v", d)
+	}
+	for i := 0; i < 3; i++ {
+		d, ticket := s.Admit(t.Context(), jsonLogin("user1", "alpha-pass-1"))
+		if !d.Forward {
+			t.Fatalf("%d번째 API 로그인을 예외로 못 보냄: %+v", i+1, d)
+		}
+		ticket.Done(Result{Status: 401, ResponseReceived: true, ResponseHeader: http.Header{}})
+		row := lastRow(t, s)
+		if row.AccountLabel != "tester-a" || row.Format != loginattempt.FormatJSON || row.IdentifierField != "username" || row.PasswordField != "password" ||
+			row.Stage != loginattempt.StageExploration || !row.WriteException || row.Outcome != loginattempt.OutcomeFailed {
+			t.Fatalf("API 로그인 기록: %+v", row)
+		}
+	}
+	if d, _ := s.Admit(t.Context(), jsonLogin("user1", "alpha-pass-1")); d.Forward || d.Reason != ReasonLoginAttemptsExhausted {
+		t.Fatalf("API 로그인이 연속 실패 상한을 피함: %+v", d)
+	}
+}

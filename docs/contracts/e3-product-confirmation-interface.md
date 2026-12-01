@@ -34,6 +34,7 @@
 | `identity{path, subject_id_path}` | 신원 확인 GET. 대상마다 하나(결정 §5.1이 대상 단위로 확인하므로) |
 | `types[]` | 자원 종류마다 `type`·`sharing`·`owner_only_fields`·`create{path, method(POST·PUT), body_kind(json·form), body_template, marker_field, id_path 또는 id_field}`·`read{path_template, data_path, status_path?, normal_value?}` |
 | `owner_account_label`·`cross_account_label`·`accounts_same_privilege` | 확정 단계 계정 역할(선택, 2026-11-19 사용자 결정). 소유·생성 시험 계정(A), 교차 조회 시험 계정(B), 두 계정이 같은 권한 등급이라는 운영자 확인. §4 |
+| `read.id_query`(구현 전) | 조회 ID를 쿼리 칸으로 넣는 선택 칸. [결정안](e3-read-query-id-decision.md), 지금 형식에는 없다 |
 
 - `owner_only`이고 `marker_field`가 `owner_only_fields`에 있는 종류만 시험한다. `shared` 종류는 요청 칸을 두지 않고, 확정 단계는 요청도 판정 행도 만들지 않고 `skipped`로 보인다. 판정 값은 오라클만 만들기 때문에, 사유만으로 UNDECIDABLE 행을 꾸미지 않는다.
 - 경로는 승인 범위 안 절대 경로다. query·조각·점 조각·공백을 받지 않는다. `read.path_template`에는 `{id}` 조각이 정확히 하나다. 승인 범위 안인지는 E²가 요청마다 다시 본다.
@@ -146,6 +147,8 @@
 | `product_data_check_contradiction`(추가, 2026-11-20) | B 조회가 거부 응답(401·403·404)인데 표식 검사가 `present` | - |
 | `product_session_expired`(추가, 2026-11-20) | B 조회 거부 뒤 B 신원 재확인 응답도 401·403(세션 만료일 수 있음) | - (다시 로그인해 다시 조회하지 않음) |
 | `product_cross_denial_unverified`(추가, 2026-11-20) | B 조회 거부 뒤 B 신원을 다시 확인하지 못함(보내지 못함·결과 불명·시간 초과·몫 끝·중지·처음과 다른 주체·그 밖의 비정상 응답) | - |
+| `product_journal_verification_pending`(추가, 2026-12-01) | 확정 요청의 저널 확인을 감사 Host가 시한(5초) 안에 답하지 못함(같은 저널의 다른 시도 송신 중). 저널이 깨진 진위 실패(`journal_integrity_failed`)가 아니다 | 다시 보내지 않음. 그 관찰만 근거 없음 |
+| `product_journal_proof_limit`(추가, 2026-12-01) | 감사 Host가 이 실행에 내줄 근거 체크포인트 수 상한(128)에 닿음. 진위 실패가 아니다 | 다시 보내지 않음. 그 관찰만 근거 없음 |
 
 **B 조회 해석 순서(사용자 결정 2026-11-20).** B 조회 응답은 이 순서로 본다.
 1. 결과 불명·시간 초과·보내지 않음은 위 사유 코드다.
@@ -198,6 +201,9 @@ A(소유) 조회는 이 순서를 쓰지 않는다. A 조회가 정상이 아니
 E②를 닫는 순서는 이렇다(사유별로 E②를 닫지 않는다).
 - 엔진 취소(`cancelExec`, 사유 무관)는 E② 실행을 닫지 않고 **모델 단계만 마감**한다(`CloseModelStage`). 그 뒤 E②는 확정 단계 요청(E③ 프로그램 요청·확정 단계가 연 다시 로그인)만 받고, 진행 중 모델 단계 요청은 끊으며 새 모델 단계 호출·인증 준비·Worker `refresh_session`은 열지 않는다.
 - 자연 마감은 감독자가 모델 단계를 마감하고(`CloseModelStage`) → 확정 단계 훅 → **감독자가 E② 실행을 닫는다**(`FenceTask`) → drain·감사 마감 순이다.
+  - 확정 단계 훅 전에 감독자는 마감으로 끊은 모델 단계 호출과 로그인 대조 요청이 결과 기록까지 끝나기를 기다린다(`SettleModelStage`, 2026-12-01).
+    - 대조 요청은 엔진 작업 밖이라 엔진의 진행 중 수에 안 잡혀 따로 센다. 마감 뒤로는 새 대조 요청을 꺼내지 않고, 쌓여 있던 요청은 보내지 않은 것으로 판정기에 돌려준다.
+    - 시한은 drain 시한(`DrainTimeout`)이다. 넘으면 남은 시도는 결과 불명으로 두고 다시 보내지 않으며, 확정 단계는 그대로 돈다. 확정 근거 조회는 그 시도를 '아직 못 답함'으로 보고 그 근거만 없는 것으로 친다(#1043 `product_journal_verification_pending`).
 - 강제 마감(운영자 중지·초안 중지·대상 철회·결속 계정 변경·문맥 취소·실패)은 그 중지 경로가 E② 실행을 끝내고(요청 승인 중지·작업 문맥 취소), 감독자는 중지 기록만 남긴다.
 
 | 마감 경로 | 기록 결과 | 모델 단계 마감 | E② 실행 닫기 | 확정 단계 |
@@ -282,6 +288,8 @@ E②를 닫는 순서는 이렇다(사유별로 E②를 닫지 않는다).
 ## 9. 후보 연결
 
 후보(메서드·E² 시도 경로 패턴, `pathmask.Readable` 모양)를 시험한 종류의 조회 경로 틀과 조각마다 맞춘다. 가린 조각(`{…}`)은 가린 조각끼리만 맞는다. GET이고 정확히 한 종류와 맞을 때만 잇고, 0개면 `link_none`, 둘 이상이면 `link_ambiguous`다. 이어진 판정이 CONFIRMED일 때만 후보 `level`이 `confirmed`이고, 그 밖에는 `suspected`다. 판정에는 검증된 연결의 후보 참조만 들어간다(`candidate_refs`).
+
+- (결정안, 구현 전) 조회 ID가 쿼리에 있는 종류(`read.id_query`)는 경로만으로 잇지 않는다. 후보 시도의 E② 관찰이 실제로 보낸 쿼리 키 이름 근거에 그 키가 있을 때만 잇고, 근거가 없으면 `link_none`이다([쿼리 ID 결정안](e3-read-query-id-decision.md) §3.4·§8-6).
 
 ## 10. 계약 시험
 

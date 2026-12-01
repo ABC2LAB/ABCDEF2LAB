@@ -49,6 +49,17 @@ type HTTPObservation struct {
 	Technologies       []HTTPTechnology `json:"technologies,omitempty"`
 	// HTMLSecurity는 성공한 HTML 응답의 비밀 없는 헤더 속성만 담는다.
 	HTMLSecurity string `json:"html_security,omitempty"`
+	// LoginAttempt는 이 요청을 모델 로그인 시도로 판정했을 때 그 판정이다(docs/contracts/model-login-attempts.md §6-4).
+	// 계정 라벨·결과·거부 사유·연속 실패 수만 싣고 아이디·비밀번호·세션 값은 싣지 않는다.
+	LoginAttempt *LoginAttemptObservation `json:"login_attempt,omitempty"`
+}
+
+// LoginAttemptObservation은 Worker에게 돌려주는 로그인 시도 판정이다(사용자 결정 2026-12-01).
+type LoginAttemptObservation struct {
+	Account             string `json:"account,omitempty"`
+	Outcome             string `json:"outcome"`
+	Refusal             string `json:"refusal,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
 }
 type HTTPTechnology struct {
 	Name    string `json:"name"`
@@ -63,6 +74,10 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	out := append([]HTTPObservation(nil), in...)
 	for i := range out {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
+		if login := out[i].LoginAttempt; login != nil {
+			copied := *login
+			out[i].LoginAttempt = &copied
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
 	return out
@@ -70,7 +85,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 
 // observeHTTP는 진단 관찰 한 건을 남기고, 그 관찰의 계정 귀속(RequestAuthContext·RequestAccountRef)을 돌려준다. 화면용
 // 시도 기록(AttemptObserver)이 같은 값을 쓴다. 관찰을 남기지 않으면 둘 다 빈 값이다.
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence) (authContext, accountRef string) {
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation) (authContext, accountRef string) {
 	if req == nil || req.URL == nil {
 		return "", ""
 	}
@@ -110,7 +125,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		method = "UNSUPPORTED"
 	}
 	exactInput := req.URL.RawQuery == "" || exactQuery != "" && req.URL.RawQuery == exactQuery
-	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At}
+	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At, LoginAttempt: login}
 	if r.ForwardAttempted {
 		if exactQuery != "" && req.URL.RawQuery == exactQuery {
 			sum := sha256.Sum256([]byte(exactQuery))

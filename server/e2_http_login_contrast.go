@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/loginattempt"
@@ -22,10 +23,72 @@ type loginContrastProber struct {
 	calls     *e2HTTPProgramCalls
 	origin    *url.URL
 	signal    chan struct{}
+
+	// 진행 중 대조 요청(꺼낸 뒤 결과를 판정기에 돌려줄 때까지)과 멈춤. 확정 단계는 모델 단계를 마감한 뒤 이 수가 0이 되기를
+	// 기다린다. 대조 요청은 엔진 작업 밖이라 엔진의 진행 중 수에 안 잡힌다(2026-12-01).
+	mu      sync.Mutex
+	active  int
+	idle    chan struct{}
+	stopped bool
+	// sendProbe는 대조 요청 하나를 보내고 결과를 판정기에 돌려준다(시험이 바꿔 끼운다). nil이면 send다.
+	sendProbe func(context.Context, loginattempt.Probe)
 }
 
 func newLoginContrastProber(origin *url.URL) *loginContrastProber {
-	return &loginContrastProber{origin: origin, signal: make(chan struct{}, 1)}
+	idle := make(chan struct{})
+	close(idle)
+	return &loginContrastProber{origin: origin, signal: make(chan struct{}, 1), idle: idle}
+}
+
+// begin은 대조 요청 하나를 꺼내기 전에 진행 중으로 센다. 멈췄으면 거짓이다.
+func (p *loginContrastProber) begin() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopped {
+		return false
+	}
+	if p.active == 0 {
+		p.idle = make(chan struct{})
+	}
+	p.active++
+	return true
+}
+
+func (p *loginContrastProber) end() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.active--
+	if p.active == 0 {
+		close(p.idle)
+	}
+}
+
+// settle은 새 대조 요청을 멈추고, 진행 중인 요청이 결과를 판정기에 돌려줄 때까지 기다린다. 그 뒤 쌓여 있던 요청은 보내지
+// 않은 것으로 판정기에 돌려준다(모델 단계 마감 뒤 E②가 거부하던 때와 같은 결과). ctx가 먼저 끝나면 오류이고, 그때 진행 중인
+// 요청은 결과 불명으로 남는다(다시 보내지 않음). 여러 번 불러도 같다.
+func (p *loginContrastProber) settle(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	p.stopped = true
+	idle := p.idle
+	p.mu.Unlock()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if p.tracker != nil {
+		for {
+			probe, ok := p.tracker.NextProbe()
+			if !ok {
+				break
+			}
+			p.tracker.ProbeDone(probe, nil)
+		}
+	}
+	return nil
 }
 
 // notify는 판정기 잠금 안에서 불린다. 막지 않는다.
@@ -46,11 +109,20 @@ func (p *loginContrastProber) run(ctx context.Context) {
 		case <-p.signal:
 		}
 		for {
+			if !p.begin() {
+				return
+			}
 			probe, ok := p.tracker.NextProbe()
 			if !ok {
+				p.end()
 				break
 			}
-			p.send(ctx, probe)
+			if p.sendProbe != nil {
+				p.sendProbe(ctx, probe)
+			} else {
+				p.send(ctx, probe)
+			}
+			p.end()
 		}
 	}
 }
