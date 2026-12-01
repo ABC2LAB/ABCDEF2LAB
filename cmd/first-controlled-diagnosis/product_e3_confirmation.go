@@ -184,6 +184,71 @@ func (c *productE3Confirmation) confirm(ctx context.Context, taskID string, begi
 	return res, nil
 }
 
+// confirmVertical은 기능 수준 후보 하나의 읽기 전용 수직 비교(BFLA D1, 계약 selected-access-review §5)를 한 번 돌고 결과를
+// 돌려준다. 결속·정책 기간·확정 몫은 수평 확정과 같은 회차 기록에서 읽고, 관리자·일반 사용자 계정은 준비 서비스가 실행 전에 고른
+// 운영자 역할 진술 계정이다(결속 뒤 진술이 바뀌었으면 재확인 필요로 바뀌어 요청 없이 꺼진다). 결과 파일·판정 저장은 confirm과 같다.
+func (c *productE3Confirmation) confirmVertical(ctx context.Context, taskID string, plan *accessReviewPlan) (e3contract.RunResult, error) {
+	if plan == nil || plan.kind != accessPolicyFunction {
+		return e3contract.RunResult{}, errors.New("e3_vertical_plan_invalid")
+	}
+	base, share := c.input(taskID)
+	roles := map[string]string{}
+	if binding, err := openRunBinding(c.runsDir, c.jobID); err == nil {
+		if binding.policy.Auth != nil {
+			for _, a := range binding.policy.Auth.Accounts {
+				roles[a.Label] = c.currentBoundRole(a)
+			}
+		}
+		if binding.Close() != nil {
+			log.Printf("[e3-confirmation] 회차 %s 실행 정책 닫기 실패", c.jobID)
+		}
+	}
+	results := map[string]string{}
+	if c.accounts != nil {
+		results = c.accounts()
+	}
+	account := func(label string) e3contract.Account {
+		return e3contract.Account{Label: label, Authenticated: results[label] == server.E2HTTPAuthAuthenticated, Role: roles[label]}
+	}
+	privileged, unprivileged := account(plan.privileged), account(plan.unprivileged)
+	if ll := c.learnedLoginState(); ll != nil {
+		privileged, unprivileged = usableLearnedAccounts(privileged, unprivileged, ll.usable)
+	}
+	in := e3contract.VerticalInput{Binding: base.Binding, TargetRef: base.TargetRef, Privileged: privileged, Unprivileged: unprivileged,
+		Function: plan.function, Policy: plan.vertical, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil,
+		Candidate: plan.candidate, RequestTimeout: base.RequestTimeout}
+	if base.AdmittedTypes < 1 {
+		// 확정 몫을 받지 못했다(confirmation_share_unavailable로 요청 없이 꺼진다).
+		in.RequestTimeout = 0
+	}
+	confirmCtx := ctx
+	if share > 0 {
+		var cancel context.CancelFunc
+		confirmCtx, cancel = context.WithTimeout(ctx, share)
+		defer cancel()
+	}
+	deps, release, checkpoint := c.wiredDeps(taskID)
+	defer release()
+	vdeps := e3contract.VerticalDeps{Journal: deps.Journal, Declarations: deps.Declarations, Random: deps.Random, Now: deps.Now,
+		Logger: deps.Logger, Relogin: deps.Relogin}
+	if vertical, ok := deps.Transport.(e3contract.VerticalTransport); ok {
+		vdeps.Transport = vertical
+	}
+	res := e3contract.RunVertical(confirmCtx, vdeps, in)
+	c.finishLearned(acceptedIdentityEvidence(res))
+	c.storeVerdicts(ctx, taskID, res, checkpoint)
+	raw, err := json.Marshal(res)
+	if err == nil {
+		err = writeRunPrivateFile(c.runsDir, c.jobID, productE3ConfirmationFile, raw)
+	}
+	log.Printf("[e3-confirmation] 회차 %s 수직 비교 %s %s 요청 %d", c.jobID, res.Status, res.Reason, res.Requests)
+	if err != nil {
+		log.Printf("[e3-confirmation] 회차 %s 기록 실패: e3_result_unrecorded", c.jobID)
+		return res, errors.New("e3_result_unrecorded")
+	}
+	return res, nil
+}
+
 // stopped는 감독자의 중지 기록 훅이다. 확정 단계를 돌리지 못하고 실행이 끝났을 때(중지·취소·실패) 요청 없이 그 회차의 확정
 // 단계 상태를 결과 파일에 남긴다(e3contract.RunStopped). 비활성 근거가 있으면 disabled(사유), 돌 수 있었으면 interrupted다.
 // 결과 파일이 없을 때 비활성으로 추정하지 않게 하려는 것이다(#738 이동찬 리뷰).
@@ -424,6 +489,10 @@ func lastE3Evidence(verdicts []e3contract.Verdict) (e3contract.CallRef, bool) {
 
 // productE3ResourceRef는 저장 판정의 자원 참조 <종류>:<생성 객체 ID digest>다(OD11). 객체를 만들지 못한 종류는 unknown이다.
 func productE3ResourceRef(v e3contract.Verdict) string {
+	// 수직 비교(BFLA D1) 판정은 객체가 아니라 고른 기능 하나다. 기능 참조(후보 참조)로 가리킨다.
+	if v.ResourceType == e3contract.FunctionResourceType && len(v.CandidateRefs) == 1 {
+		return v.ResourceType + ":" + v.CandidateRefs[0]
+	}
 	if v.ObjectIDDigest == "" {
 		return v.ResourceType + ":unknown"
 	}
@@ -708,6 +777,16 @@ func (p *productRuntime) attachAccessReview(ctx context.Context, rec productTarg
 			log.Printf("[e3-confirmation] 회차 %s 시작 거부 기록 실패: e3_result_unrecorded", jobID)
 		}
 		return nil, string(refusal)
+	}
+	return release, ""
+}
+
+// attachFunctionReview는 기능 수준 후속 비교(BFLA D1) 실행을 대상에 묶기만 한다. 생성·쓰기가 없어 지난 E③ 쓰기의 리셋 게이트와
+// 상관없다(계약 selected-access-review §5).
+func (p *productRuntime) attachFunctionReview(_ context.Context, rec productTargetRecord, jobID, _ string, cancel context.CancelFunc) (func(), string) {
+	release, err := p.attach(rec, jobID, cancel)
+	if err != nil {
+		return nil, "target_approval_changed"
 	}
 	return release, ""
 }

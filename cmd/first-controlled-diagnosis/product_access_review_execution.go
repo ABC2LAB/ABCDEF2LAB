@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,12 +17,14 @@ import (
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/server"
 	"github.com/Autumn-27/artex/transmit"
 )
 
-// 사용자 선택형 접근통제 후속 검토 실행(계약 docs/contracts/selected-access-review.md §4). 운영자가 고른 e3/v1 요청 하나만 새
-// task·회차·E② 권한·예산으로 E③ 수평 확정을 한 번 돈다. 모델 호출은 없고, 프로그램 intent 하나가 E② 임대를 잡는다.
+// 사용자 선택형 접근통제 후속 검토 실행(계약 docs/contracts/selected-access-review.md §4·§5). 운영자가 고른 e3/v1 요청 하나만 새
+// task·회차·E② 권한·예산으로 E③ 확정을 한 번 돈다: 객체 수준 후보는 수평 확정, 기능 수준 후보는 읽기 전용 수직 비교(BFLA D1)다.
+// 모델 호출은 없고, 프로그램 intent 하나가 E② 임대를 잡는다.
 const (
 	// accessReviewMaxSeconds는 후속 실행 하나의 시간 상한이다(설치 회차 상한이 더 짧으면 그쪽). 확정 단계는 계정 재로그인·신원·
 	// 생성·조회 몇 건이라 회차 전체 시간이 필요 없다.
@@ -137,14 +140,14 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	var journal *productAccessPolicy
 	policy, ok, err := b.product.targets.currentAccessPolicy("ARTEX", job.Scope.TargetRef,
-		accessPolicyScope{Kind: accessPolicyObject, Method: obs.Method, PathTemplate: obs.Template})
+		accessPolicyScope{Kind: body.Kind, Method: obs.Method, PathTemplate: obs.Template})
 	if err != nil {
 		return nil, errPreparation
 	}
 	if ok {
 		journal = &policy
 	}
-	waiting, plan := b.accessReviewReadiness(job, obs, req.CandidateID, journal)
+	waiting, plan := b.reviewReadiness(body.Kind, job, obs, req.CandidateID, journal)
 	if len(waiting) != 0 || plan == nil {
 		return waiting, nil
 	}
@@ -171,8 +174,13 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	jobID := fmt.Sprintf("e3-review-%d-%s", requestID, req.EvidenceDigest[:16])
 	hard, cancel := context.WithTimeout(ctx, time.Duration(runtimeSeconds)*time.Second)
 	defer cancel()
-	// 대상 묶기와 지난 E③ 쓰기의 리셋 게이트(계약 §4). 거절이면 실행을 열지 않는다.
-	release, refusal := b.product.attachAccessReview(hard, *l.productTarget, jobID, b.config.RunsDir, cancel)
+	// 대상 묶기와 지난 E③ 쓰기의 리셋 게이트(계약 §4). 거절이면 실행을 열지 않는다. 기능 수준 비교는 쓰기가 없어 표식 잔존과
+	// 상관없으므로 리셋 게이트를 보지 않고 대상만 묶는다(계약 §5).
+	attach := b.product.attachAccessReview
+	if plan.kind == accessPolicyFunction {
+		attach = b.product.attachFunctionReview
+	}
+	release, refusal := attach(hard, *l.productTarget, jobID, b.config.RunsDir, cancel)
 	if refusal != "" {
 		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 		defer stop()
@@ -201,7 +209,11 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		return nil, errPreparation
 	}
 	defer runtimePool.Close()
-	prepared, err := server.PrepareFirstDiagnosisTask(hard, runtimePool, "선택 접근통제 후보 프로그램 확정", "운영자가 고른 후보 하나의 E3 수평 확정", l.launch.ModelProfileID, runtimeSeconds)
+	title, goal := "선택 접근통제 후보 프로그램 확정", "운영자가 고른 후보 하나의 E3 수평 확정"
+	if plan.kind == accessPolicyFunction {
+		title, goal = "선택 기능 권한 후보 프로그램 비교", "운영자가 고른 기능 하나의 읽기 전용 관리자·일반 회원·비로그인 비교"
+	}
+	prepared, err := server.PrepareFirstDiagnosisTask(hard, runtimePool, title, goal, l.launch.ModelProfileID, runtimeSeconds)
 	if err != nil {
 		return nil, errPreparation
 	}
@@ -219,7 +231,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		return nil, errPreparation
 	}
 	started = true
-	launch, err := b.issueAccessReview(l, jobID, prepared)
+	launch, err := b.issueAccessReview(l, jobID, prepared, plan)
 	if err != nil {
 		return nil, errPreparation
 	}
@@ -274,7 +286,11 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		confirmation.store = h.Store
 		confirmation.accounts = h.AccountAuth
 		var runErr error
-		res, runErr = confirmation.confirm(bound, taskID, nil)
+		if plan.kind == accessPolicyFunction {
+			res, runErr = confirmation.confirmVertical(bound, taskID, plan)
+		} else {
+			res, runErr = confirmation.confirm(bound, taskID, nil)
+		}
 		ran = true
 		return runErr
 	})
@@ -298,7 +314,7 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 		return false
 	}
 	policy, found, err := b.product.targets.currentAccessPolicy("ARTEX", expected.record.Target.ID,
-		accessPolicyScope{Kind: accessPolicyObject, Method: obs.Method, PathTemplate: obs.Template})
+		accessPolicyScope{Kind: expected.kind, Method: obs.Method, PathTemplate: obs.Template})
 	if err != nil {
 		return false
 	}
@@ -306,9 +322,11 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 	if found {
 		currentPolicy = &policy
 	}
-	waiting, current := b.accessReviewReadiness(job, obs, candidateID, currentPolicy)
-	return len(waiting) == 0 && current != nil && current.declarationDigest == expected.declarationDigest &&
-		current.policyDigest == expected.policyDigest
+	waiting, current := b.reviewReadiness(expected.kind, job, obs, candidateID, currentPolicy)
+	// 기능 수준은 고른 관리자·일반 사용자 계정과 기능 경로도 그대로여야 한다(계정 교체·역할 철회 뒤 다음 송신을 막는다, D5).
+	return len(waiting) == 0 && current != nil && current.kind == expected.kind && current.declarationDigest == expected.declarationDigest &&
+		current.policyDigest == expected.policyDigest && current.function == expected.function &&
+		current.privileged == expected.privileged && current.unprivileged == expected.unprivileged
 }
 
 // shapeAccessReviewPolicy는 후속 실행의 권한 모양이다: 원본 승인 범위 그대로(E③ 목적 규칙은 원본 Worker 범위 안이어야 한다),
@@ -358,6 +376,10 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 		}
 		for _, v := range res.Verdicts {
 			if v.ResourceType == c.ResourceType {
+				// 기능 수준 비교에서 일반 사용자 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
+				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 && slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) {
+					return "insufficient", server.AccessReviewReasonAccessDenied
+				}
 				return server.AccessReviewVerdict(string(v.Value))
 			}
 		}

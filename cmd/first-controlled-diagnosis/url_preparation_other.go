@@ -16,7 +16,7 @@ func (b *urlPreparationRuntime) issue(l *urlLoadedProfile, jobID string, actual 
 func (b *urlPreparationRuntime) issueSelectedCandidate(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask) (launchConfig, error) {
 	return launchConfig{}, errPreparation
 }
-func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask) (launchConfig, error) {
+func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, plan *accessReviewPlan) (launchConfig, error) {
 	return launchConfig{}, errPreparation
 }
 func runURLPreparationService(ctx context.Context, args []string, stdout, stderr io.Writer) int {

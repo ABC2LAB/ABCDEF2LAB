@@ -20,24 +20,36 @@ import (
 // storeObjectAccessCandidate는 계정 세션으로 관찰한 객체 조회 후보(IDOR 의심) 하나를 남긴다. 판정은 모델 몫이 아니므로 확인 주장은 없다.
 func storeObjectAccessCandidate(t *testing.T, s *Server, taskID int64) int64 {
 	t.Helper()
+	return storeAccessCandidate(t, s, taskID, accessCandidateFixture{vulnClass: "idor", name: "주문 객체 교차 조회 의심", endpoint: "/api/orders/12",
+		attempt: "access-attempt-a", call: "access-call-a", sequence: 2})
+}
+
+// accessCandidateFixture는 접근통제 후보 하나의 관찰 모양이다(후보마다 시도·호출 참조와 순번이 달라야 한다).
+type accessCandidateFixture struct {
+	vulnClass, name, endpoint, attempt, call string
+	sequence                                 uint64
+}
+
+func storeAccessCandidate(t *testing.T, s *Server, taskID int64, f accessCandidateFixture) int64 {
+	t.Helper()
 	task := s.m.ResolveTask(fmt.Sprint(taskID))
 	intent, err := task.Store.AddIntent(map[string]any{"description": "synthetic cross-account object read"}, 5, nil, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation := e2proxy.HTTPObservation{Sequence: 2, AttemptRef: "access-attempt-a", Method: "GET", Endpoint: "/api/orders/12", ExactFunction: true,
+	observation := e2proxy.HTTPObservation{Sequence: f.sequence, AttemptRef: f.attempt, Method: "GET", Endpoint: f.endpoint, ExactFunction: true,
 		RequestAuthContext: "cookie", RuleRef: "approved-rule", Decision: "allowed", StatusCode: 200, ResponseComplete: true, ForwardAttempted: true,
 		AuditComplete: true, ObservedAt: time.Now().UTC()}
 	primary := map[string]any{"trusted": map[string]any{"classification": "completed", "final": true, "output_truncated": false,
 		"execution": map[string]any{"scope": map[string]string{"TaskRef": fmt.Sprint(taskID), "RunRef": passiveRunRef}, "intent_id": intent, "policy_revision": "synthetic-policy", "header_mode": "preserve"},
-		"call":      map[string]any{"call_ref": "access-call-a", "intent_id": intent, "final": true, "audit_complete": true, "observations": []e2proxy.HTTPObservation{observation}},
+		"call":      map[string]any{"call_ref": f.call, "intent_id": intent, "final": true, "audit_complete": true, "observations": []e2proxy.HTTPObservation{observation}},
 	}}
 	raw, err := json.Marshal(primary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := db.DiagnosticCandidate{TaskID: taskID, IntentID: intent, RunRef: passiveRunRef, CallRef: "access-call-a", VulnClass: "idor",
-		Name: "주문 객체 교차 조회 의심", Summary: "다른 계정 주문이 보일 수 있음", Classification: "completed", Verification: "manual_review_required",
+	c := db.DiagnosticCandidate{TaskID: taskID, IntentID: intent, RunRef: passiveRunRef, CallRef: f.call, VulnClass: f.vulnClass,
+		Name: f.name, Summary: "다른 계정 권한으로 보일 수 있음", Classification: "completed", Verification: "manual_review_required",
 		EvidenceVersion: 1, Evidence: string(raw), EvidenceDigest: db.DiagnosticEvidenceDigest(string(raw)), ObservedAt: time.Now().UTC()}
 	scope, err := json.Marshal(map[string]string{"TaskRef": fmt.Sprint(taskID), "RunRef": passiveRunRef})
 	if err != nil {
@@ -66,8 +78,10 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	}
 	other := storePassiveCandidate(t, s, taskID, "html_nosniff_missing", "nosniff_missing", "")
 	access := storeObjectAccessCandidate(t, s, taskID)
+	function := storeAccessCandidate(t, s, taskID, accessCandidateFixture{vulnClass: "bfla", name: "관리자 사용자 목록 일반 회원 조회 의심",
+		endpoint: "/api/admin/users", attempt: "access-attempt-f", call: "access-call-f", sequence: 3})
 	rows, err := s.m.ResolveTask(fmt.Sprint(taskID)).Store.ListDiagnosticCandidates(taskID, passiveRunRef, 4)
-	if err != nil || len(rows) != 2 {
+	if err != nil || len(rows) != 3 {
 		t.Fatalf("candidate read: count=%d err=%v", len(rows), err)
 	}
 	digest := map[int64]string{}
@@ -130,6 +144,16 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	var unselected int
 	if err := s.m.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_requests WHERE candidate_id=$1`, other).Scan(&unselected); err != nil || unselected != 0 {
 		t.Fatalf("unselected candidate gained a request row: count=%d err=%v", unselected, err)
+	}
+	// 기능 수준(BFLA) 후보도 사용자가 고르면 e3/v1 선택 기록만 남는다(D1 읽기 전용 수직 비교는 준비 서비스가 조건을 다시 본 뒤 연다).
+	if err := s.m.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_requests WHERE candidate_id=$1`, function).Scan(&unselected); err != nil || unselected != 0 {
+		t.Fatalf("function candidate gained a request row before selection: count=%d err=%v", unselected, err)
+	}
+	var functionPage candidateVerificationPage
+	if got := invoke(function, body("function-review-1", function)); got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &functionPage) != nil ||
+		len(functionPage.Verifications) != 1 || functionPage.Verifications[0].Method != AccessReviewMethod ||
+		functionPage.Verifications[0].Latest.State != "requested" || functionPage.Verifications[0].Latest.Verdict != nil {
+		t.Fatalf("function candidate selection not stored as e3/v1 request: status=%d body=%s", got.Code, got.Body.String())
 	}
 	reportOK := func(stage string) {
 		t.Helper()
@@ -290,13 +314,18 @@ func TestAccessReviewVerdictSummary(t *testing.T) {
 	if accessReviewCompletedReason("confirmed", AccessReviewReasonAllowed) || accessReviewCompletedReason("unsupported", AccessReviewReasonNotRun) {
 		t.Fatal("mismatched verdict reason accepted")
 	}
+	// 접근 거부 관찰은 판단 불가 안에서만 남는다(취약점 없음이 아니다).
+	if !accessReviewCompletedReason("insufficient", AccessReviewReasonAccessDenied) || accessReviewCompletedReason("negative", AccessReviewReasonAccessDenied) {
+		t.Fatal("access-denied reason must stay insufficient")
+	}
 	for _, c := range []struct {
 		labels []string
 		want   bool
 	}{
 		{[]string{"idor", "", "주문"}, true},
 		{[]string{"broken_access_control", "", ""}, true},
-		{[]string{"bfla", "", "관리자 기능"}, false},
+		// 기능 수준(BFLA)도 사용자 선택형 후속 검토(D1 읽기 전용 수직 비교)를 받는다.
+		{[]string{"bfla", "", "관리자 기능"}, true},
 		{[]string{"security_headers", "html_nosniff_missing", ""}, false},
 	} {
 		got := AccessReviewCandidate(db.DiagnosticCandidate{VulnClass: c.labels[0], VerificationClaim: c.labels[1], Name: c.labels[2]})

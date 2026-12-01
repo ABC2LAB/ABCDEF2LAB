@@ -306,7 +306,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 				input.Method = "stored/v1"
 			}
 		}
-		// 접근통제 후속 검토(e3/v1)는 selected 회차의 객체 수준 접근통제 후보만 받는다(계약 selected-access-review §2). 선택 기록만
+		// 접근통제 후속 검토(e3/v1)는 selected 회차의 객체·기능 수준 접근통제 후보만 받는다(계약 selected-access-review §2·§5). 선택 기록만
 		// 남기고 대상·모델 송신 권한을 주지 않는다. 실행은 준비 서비스가 정책·선언·계정 조건을 다시 본 뒤에만 연다.
 		accessReview := input.Method == AccessReviewMethod
 		if run.VerificationVersion == diagnosisVerificationSelected && input.Method != "llm/v1" && !accessReview ||

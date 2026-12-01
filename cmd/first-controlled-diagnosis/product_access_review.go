@@ -1,10 +1,12 @@
 package main
 
 import (
+	"sort"
 	"strconv"
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/oracle"
 )
 
 // 사용자 선택형 접근통제 후속 검토의 준비 조건(계약 docs/contracts/selected-access-review.md §2·§3). 정책 확인 API의 GET과 후속
@@ -17,19 +19,131 @@ const (
 	accessWaitAccountsUnconfirmed = "accounts_unconfirmed"
 	accessWaitWriteConsent        = "write_consent_missing"
 	accessWaitTargetNotApproved   = "target_not_approved"
+	// 기능 수준(BFLA D1) 후속 검토만의 대기 사유다.
+	// function_not_read_only: 운영자가 이 기능을 조회 전용이라고 진술하지 않았다(D1은 읽기 전용 비교만 허용).
+	// policy_not_admin_only: 정책 답이 일반 회원에게 허용(정상 허용 접근)이라 수직 비교가 필요 없다.
+	// admin_account_missing: 지금 자격 판에 관리자로 진술된 시험 계정이 없다.
+	// function_path_unsupported: 관찰 요청이 GET이 아니거나 경로에 가변 조각·질의가 있어 정확한 기능 하나로 묶을 수 없다.
+	accessWaitFunctionNotReadOnly = "function_not_read_only"
+	accessWaitPolicyNotAdminOnly  = "policy_not_admin_only"
+	accessWaitAdminMissing        = "admin_account_missing"
+	accessWaitFunctionPath        = "function_path_unsupported"
 )
 
 // accessPolicyFromDeclarationPrefix는 지금 E③ 선언의 그 종류 owner_only를 재사용한 정책 표시 ID의 머리다(운영자가 선언에서 이미
 // 확인한 규칙). 뒤는 선언 digest 앞 32자리다. 정책 저널 판(ap-…)이 아니므로 그 답을 바꿀 때 supersedes로 쓰지 않는다.
 const accessPolicyFromDeclarationPrefix = "decl-"
 
-// accessReviewPlan은 준비가 끝난 후보의 후속 검토 입력이다.
+// accessReviewPlan은 준비가 끝난 후보의 후속 검토 입력이다. kind가 기능 수준이면 수직 비교 칸(function·계정·정책)을 쓴다.
 type accessReviewPlan struct {
+	kind              string
 	record            productTargetRecord
 	declaration       e3contract.Declaration
 	declarationDigest string
 	policyDigest      string
 	candidate         e3contract.Candidate
+	// 기능 수준(BFLA D1)만: 비교할 정확한 기능, 관리자·일반 사용자 계정 라벨(운영자 역할 진술), 판정 입력 정책.
+	function     e3contract.FunctionSpec
+	privileged   string
+	unprivileged string
+	vertical     e3contract.VerticalPolicy
+}
+
+// reviewReadiness는 후보 종류에 맞는 후속 검토 준비 조건이다.
+func (b *urlPreparationRuntime) reviewReadiness(kind string, job *diagnosisprep.Job, obs *candidateAccessObservationView, candidateID int64, journal *productAccessPolicy) ([]string, *accessReviewPlan) {
+	if kind == accessPolicyFunction {
+		return b.functionReviewReadiness(job, obs, candidateID, journal)
+	}
+	return b.accessReviewReadiness(job, obs, candidateID, journal)
+}
+
+// functionReviewReadiness는 기능 수준 후보의 수직 비교(BFLA D1) 대기 사유와(없으면) 실행 입력을 만든다. 정책은 정책 확인 저널의
+// 지금 판만 쓴다(선언에 기능 정책이 없다). 정책 답이 없거나 모름이면 그 사유는 policy_unresolved로 이미 보인다. 쓰기가 없으므로
+// 쓰기 동의·리셋 가능 표시는 보지 않는다. 신원 확인 경로가 지금 선언에 있으므로 유효 선언은 필요하다.
+func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, obs *candidateAccessObservationView, candidateID int64, journal *productAccessPolicy) ([]string, *accessReviewPlan) {
+	var waiting []string
+	if job == nil || job.Scope == nil || b.product == nil || b.product.targets == nil {
+		return []string{accessWaitTargetNotApproved}, nil
+	}
+	rec, approved := b.product.targets.approvedRecord("ARTEX", job.Scope.TargetRef)
+	if !approved {
+		return []string{accessWaitTargetNotApproved}, nil
+	}
+	decl, active := b.product.targets.activeDeclaration(rec)
+	if !active {
+		waiting = append(waiting, accessWaitDeclarationMissing)
+	}
+	function := e3contract.FunctionSpec{Ref: accessReviewCandidateRef(candidateID), DataPath: "."}
+	if obs != nil {
+		function.Path = obs.Path
+	}
+	// 정확한 기능 하나만 비교한다: GET이고, 관찰 경로가 가린 조각 없는 경로 틀과 같아야 한다(가변 ID 경로는 객체 수준 비교다).
+	if obs == nil || obs.Method != "GET" || obs.Path == "" || obs.Path != obs.Template || !function.Valid() {
+		waiting = append(waiting, accessWaitFunctionPath)
+	}
+	switch {
+	case journal == nil || journal.Choice == "unknown" || journal.Structured.MemberAccess == "unknown":
+		// 정책 질문(policy_unresolved)이 이미 보인다.
+	case journal.Structured.MemberAccess != "deny":
+		waiting = append(waiting, accessWaitPolicyNotAdminOnly)
+	case !journal.ReadOnly:
+		waiting = append(waiting, accessWaitFunctionNotReadOnly)
+	}
+	admins, members := b.product.targets.verticalAccountLabels(rec.Target.ID)
+	if len(admins) == 0 {
+		waiting = append(waiting, accessWaitAdminMissing)
+	}
+	member := ""
+	if active && containsString(members, decl.OwnerAccountLabel) {
+		member = decl.OwnerAccountLabel
+	} else if len(members) > 0 {
+		member = members[0]
+	}
+	if member == "" {
+		waiting = append(waiting, accessWaitAccountsUnconfirmed)
+	}
+	if len(waiting) != 0 || journal == nil || journal.Structured.MemberAccess != "deny" || !journal.ReadOnly {
+		return waiting, nil
+	}
+	digest := accessDeclarationDigest(decl)
+	if digest == "" {
+		return []string{accessWaitDeclarationMissing}, nil
+	}
+	exception := oracle.ResolutionUnknown
+	if journal.Structured.Exception == "resolved_none" {
+		exception = oracle.ResolvedNone
+	}
+	return nil, &accessReviewPlan{kind: accessPolicyFunction, record: rec, declaration: decl, declarationDigest: digest,
+		policyDigest: journal.Digest, candidate: e3contract.Candidate{Ref: function.Ref, Method: obs.Method, PathPattern: obs.Template},
+		function: function, privileged: admins[0], unprivileged: member,
+		vertical: e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: exception, ReadOnly: true, Registered: true}}
+}
+
+// verticalAccountLabels는 지금 자격 판에 관리자·일반 사용자로 진술되고(재확인 대기 아님) 자격이 있는 계정 라벨이다(이름순).
+// 역할은 운영자 진술만 쓴다(D2). 자격을 바꾸면 진술이 재확인 대기가 되어 빠진다(D5).
+func (r *productTargetRegistry) verticalAccountLabels(targetID string) (admins, members []string) {
+	if r == nil {
+		return nil, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.check() != nil {
+		return nil, nil
+	}
+	for label, st := range r.accounts[targetID] {
+		if st == nil || st.roleReconfirm || !r.credentialConfigured(targetID, st) {
+			continue
+		}
+		switch st.role {
+		case e3contract.AccountRoleAdmin:
+			admins = append(admins, label)
+		case e3contract.AccountRoleMember:
+			members = append(members, label)
+		}
+	}
+	sort.Strings(admins)
+	sort.Strings(members)
+	return admins, members
 }
 
 // accessReviewReadiness는 객체 수준 후보의 후속 검토 대기 사유와(없으면) 실행 입력을 만든다. 정책은 정책 저널의 지금 판을 먼저
@@ -89,7 +203,7 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	if digest == "" {
 		return []string{accessWaitDeclarationMissing}, nil
 	}
-	plan := &accessReviewPlan{record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
+	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
 		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: obs.Template}}
 	if journal != nil {
 		plan.policyDigest = journal.Digest

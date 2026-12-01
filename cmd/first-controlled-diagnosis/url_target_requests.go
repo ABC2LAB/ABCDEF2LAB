@@ -152,7 +152,7 @@ func targetRequestsOf(events []e2proxy.Event, exploration explorationRequestsRec
 		case e2proxy.ProgramAuthPrep, e2proxy.ProgramRefreshSession, e2proxy.ProgramLoginContrast:
 			// 프로그램 대조 요청도 로그인 몫이다(사용자 결정 2026-11-26, 계약 model-login-attempts §4).
 			out.Login++
-		case e2proxy.ProgramE3Identity, e2proxy.ProgramE3Create, e2proxy.ProgramE3Read:
+		case e2proxy.ProgramE3Identity, e2proxy.ProgramE3Create, e2proxy.ProgramE3Read, e2proxy.ProgramE3FunctionRead:
 			out.Confirmation++
 		default:
 			// 모르는 프로그램 호출 종류는 어느 내역에도 넣지 않고 따로 센다. 합은 모름으로 둔다(#929 재상 봇 P3).
