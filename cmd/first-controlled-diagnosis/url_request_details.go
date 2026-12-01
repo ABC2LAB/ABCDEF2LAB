@@ -272,7 +272,7 @@ func serveE2Requests(w http.ResponseWriter, r *http.Request, b *runBinding, view
 		http.Error(w, "조회 조건이 맞지 않습니다", http.StatusBadRequest)
 		return
 	}
-	events, verified, err := e2FlowEvents(r, b)
+	events, verified, err := e2FlowEvents(r.Context(), b)
 	switch {
 	case errors.Is(err, errRunNotBound):
 		writeE2RequestError(w, http.StatusNotFound, e2RequestNotJournaled)

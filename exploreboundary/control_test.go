@@ -190,6 +190,71 @@ func TestControlTargetEndedFromServerStopsSession(t *testing.T) {
 }
 
 // 기록은 쪽으로 나눠 읽어도 빠짐·중복 없이 전부 돌아온다. 닫은 뒤에도 읽는다.
+func TestCapCloseObservationsAreBoundToClosedSession(t *testing.T) {
+	m, client, source := controlFixture(t, sameUID)
+	ctx := t.Context()
+	binding := fixtureBinding(exploration.ReadOnly, exploration.FullLocal)
+	boundary := ControlBoundary{Client: client, SourceDigest: fixtureDigest, Target: source.Current}
+	lease, err := boundary.Open(ctx, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := ControlReader{Client: client, Binding: binding, Flow: m.Current().flow}
+	if rows, err := reader.CapCloseObservations(ctx); err != nil || rows != nil {
+		t.Fatal("열린 세션에 상한 종료 기록이 생김", rows, err)
+	}
+	if _, err := lease.Close(ctx, exploration.Completed); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := reader.CapCloseObservations(ctx); err != nil || rows != nil {
+		t.Fatal("정상 종료에 상한 종료 기록이 생김", rows, err)
+	}
+	binding.SessionRef = "session-two"
+	lease, err = boundary.Open(ctx, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.CapCloseObservations(ctx); err == nil {
+		t.Fatal("새 세션이 열린 뒤 이전 결속의 읽기를 허용함")
+	}
+	reader = ControlReader{Client: client, Binding: binding, Flow: m.Current().flow}
+	if _, err := lease.Close(ctx, exploration.CapExhausted); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := reader.CapCloseObservations(ctx); err != nil || rows == nil || len(rows) != 0 {
+		t.Fatal("빈 상한 마감이 누락됨", rows, err)
+	}
+}
+
+func TestCapCloseObservationsReadPastDeniedPages(t *testing.T) {
+	m, client, source := controlFixture(t, sameUID)
+	m.Policy.MaxDeniedRecords = recordsPerPage
+	ctx := t.Context()
+	binding := fixtureBinding(exploration.ReadOnly, exploration.FullLocal)
+	boundary := ControlBoundary{Client: client, SourceDigest: fixtureDigest, Target: source.Current}
+	lease, err := boundary.Open(ctx, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Current()
+	for i := 0; i < recordsPerPage; i++ {
+		s.Refuse(approved("GET", "/outside"), ReasonOutOfScopePath)
+	}
+	decision, ticket := s.Admit(ctx, approved("GET", "/app/final"))
+	if !decision.Forward {
+		t.Fatal(decision)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true})
+	if _, err := lease.Close(ctx, exploration.CapExhausted); err != nil {
+		t.Fatal(err)
+	}
+	reader := ControlReader{Client: client, Binding: binding, Flow: s.flow}
+	rows, err := reader.CapCloseObservations(ctx)
+	if err != nil || len(rows) != 1 || rows[0].Seq != ticket.Seq() {
+		t.Fatal("차단 행 뒤의 완료 행 누락", len(rows), err)
+	}
+}
+
 func TestControlReaderRecordsReadsAllPages(t *testing.T) {
 	m, client, source := controlFixture(t, sameUID)
 	want := recordsPerPage*2 + 3

@@ -302,11 +302,17 @@ func (r *E2HTTPRuntime) AccountAuth() map[string]string {
 // currentAccountAuth는 최초 인증 결과에 지금 회차의 세션 결속을 덮은 값이다(갱신 성공으로 새 세션을 얻은 계정은
 // authenticated, 최초에 authenticated였지만 지금 세션이 없는 계정은 session_not_found). current는 지금 lease를 볼 수
 // 있었는지다. 볼 수 없으면 최초 결과 사본을 그대로 돌려준다(덮지 않음).
-func (r *E2HTTPRuntime) currentAccountAuth() (auth map[string]string, current bool) {
+//
+// strict가 거짓이면(화면 상태) session_not_found 덮기는 프로그램 인증 준비 결과가 있는 계정에만 한다. 모델 로그인 판정기
+// 값은 계약 §4 표 그대로 둔다: 탐색에서 모델이 로그인에 성공한 계정은 세션이 진단으로 넘어오지 않으므로(기록 행만 인계)
+// 진단 세션 저장소가 비어 있어도 authenticated다(model-login-attempts.md §4, 2026-12-01 NodeGoat 실제 회차에서 user1이 진단
+// 시작부터 session_not_found로 보였다). 확정 단계용(strict)은 지금처럼 실제로 결속된 세션이 있어야 한다.
+func (r *E2HTTPRuntime) currentAccountAuth(strict bool) (auth map[string]string, current bool) {
 	auth = r.AccountAuth()
 	if r == nil || len(auth) == 0 {
 		return auth, false
 	}
+	program := r.programAuthLabels()
 	r.mu.Lock()
 	task := r.task
 	r.mu.Unlock()
@@ -323,18 +329,31 @@ func (r *E2HTTPRuntime) currentAccountAuth() (auth map[string]string, current bo
 	for label, initial := range auth {
 		if _, ok := lease.sessionStore.AccountBindingRef(r.options.Expected.RunRef, label); ok {
 			auth[label] = E2HTTPAuthAuthenticated
-		} else if initial == E2HTTPAuthAuthenticated {
+		} else if initial == E2HTTPAuthAuthenticated && (strict || program[label]) {
 			auth[label] = E2HTTPAuthSessionNotFound
 		}
 	}
 	return auth, true
 }
 
+// programAuthLabels는 프로그램 인증 준비 결과가 있는 계정 라벨이다. 모델 로그인 판정기가 없는 회차(프로그램 로그인 결속·선택
+// 후보 검증·판정 설정 없는 정책)는 계정 상태가 모두 프로그램 결과라 모든 계정이 여기에 든다(세션을 잃으면 session_not_found로
+// 덮는 #936 동작 유지, #1042 재상 봇·동찬 P2).
+func (r *E2HTTPRuntime) programAuthLabels() map[string]bool {
+	r.accountAuthMu.Lock()
+	defer r.accountAuthMu.Unlock()
+	out := make(map[string]bool, len(r.accountAuth))
+	for label := range r.accountAuth {
+		out[label] = true
+	}
+	return out
+}
+
 // AccountAuthForE3는 최초 인증 결과를 덮어쓰지 않고, E③ 직전에 같은 회차에 현재 결속된 세션이 있는지 다시 본다.
 // 갱신 성공으로 새 세션을 얻은 계정도 허용하되 토큰의 현재 유효성·신원은 이후 E③ 재로그인과 신원 요청이 검증한다.
 // 지금 lease를 볼 수 없으면 세션을 쓸 수 없는 것으로 본다(authenticated → session_not_found).
 func (r *E2HTTPRuntime) AccountAuthForE3() map[string]string {
-	auth, current := r.currentAccountAuth()
+	auth, current := r.currentAccountAuth(true)
 	if !current {
 		for label, initial := range auth {
 			if initial == E2HTTPAuthAuthenticated {
@@ -349,7 +368,7 @@ func (r *E2HTTPRuntime) AccountAuthForE3() map[string]string {
 // (최초 인증 결과 + 지금 세션 결속)이다. 인증 준비 전이거나(계정 결속 없음 포함) 지금 lease를 볼 수 없으면 ok가 거짓이고,
 // 호출자는 앞에 실은 값을 유지한다(모르는 순간을 session_not_found로 바꾸지 않는다). 자격·세션 값은 없다.
 func (r *E2HTTPRuntime) AccountAuthNow() (map[string]string, bool) {
-	auth, current := r.currentAccountAuth()
+	auth, current := r.currentAccountAuth(false)
 	if !current {
 		return nil, false
 	}

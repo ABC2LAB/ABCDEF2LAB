@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 )
 
 // 작업대 '보낸 요청' 총계(2026-11-25 사용자 지시). 화면의 보낸 요청(diagnosisflow counts.sent)은 모델이 진단 단계에서
@@ -28,6 +29,8 @@ const (
 	maxExplorationRequests    = 1 << 10
 	// 탐색 중 경계에 지금 요청 수를 묻는 시간 상한. 화면 조회라 짧게 둔다.
 	explorationLiveTimeout = 2 * time.Second
+	// 회차 요약(request_split)에서 저널을 검증해 읽는 시간 상한.
+	requestSplitReadTimeout = 10 * time.Second
 )
 
 // 탐색 요청 수 상태.
@@ -43,10 +46,15 @@ type explorationRequestsRecord struct {
 	Format         string  `json:"format"`
 	State          string  `json:"state"`
 	TargetRequests *uint64 `json:"target_requests,omitempty"`
+	// RequestCap은 이 회차 탐색에 준 대상 요청 상한이다(회차 요약용, 2026-12-01). 탐색을 연 회차만 있다.
+	RequestCap *uint64 `json:"request_cap,omitempty"`
 }
 
 func (r explorationRequestsRecord) valid() bool {
 	if r.Format != explorationRequestsFormat {
+		return false
+	}
+	if r.RequestCap != nil && (r.State == explorationNone || r.TargetRequests != nil && *r.TargetRequests > *r.RequestCap) {
 		return false
 	}
 	switch r.State {
@@ -207,4 +215,49 @@ func (b *urlPreparationRuntime) liveExplorationRequests(ctx context.Context, job
 		return 0, false
 	}
 	return st.TargetRequests, true
+}
+
+// runRequestSplit은 회차 대상 요청 수 N을 탐색·진단·확정이 나눈 상한과 쓴 수다(진단 로그 cli run_summary). 다음 실제 회차에서
+// 탐색 비율이 맞는지 보려고 남긴다(2026-12-01 사용자 지시). 실행 정책을 못 읽으면(실행 발급 전에 끝난 회차 등) nil이다. 쓴 수는
+// 기록을 확인했을 때만 싣는다: 탐색은 경계가 확정한 수, 진단(모델·로그인)·확정은 검증한 E② 저널에서 요청을 쓴 시도 수다.
+func runRequestSplit(ctx context.Context, runsDir, jobID string) *diagnosticlog.RequestSplit {
+	// 중지·시간 상한으로 끝난 회차도 요약을 남긴다. 로컬 파일 읽기라 짧게 묶는다.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestSplitReadTimeout)
+	defer cancel()
+	b, err := openRunBinding(runsDir, jobID)
+	if err != nil {
+		return nil
+	}
+	defer b.Close()
+	split := &diagnosticlog.RequestSplit{RunRequests: b.policy.MaxRequests}
+	if c := b.policy.Limits.E3ConfirmationRequests; c != nil {
+		split.ConfirmationCap = *c
+	}
+	exploration, err := readExplorationRequests(b)
+	if err != nil {
+		exploration = explorationRequestsRecord{Format: explorationRequestsFormat, State: explorationUnknown}
+	}
+	split.ExplorationCap, split.ExplorationRequests = cloneUint64(exploration.RequestCap), cloneUint64(exploration.TargetRequests)
+	events, ok, err := e2FlowEvents(ctx, b)
+	switch {
+	case errors.Is(err, errRunNotBound):
+		// E②를 한 번도 잡지 않은 회차다(저널·취득 기록 없음). 진단·확정 요청은 0건이다.
+		zero := uint64(0)
+		split.DiagnosisRequests, split.ConfirmationRequests = &zero, cloneUint64(&zero)
+	case err == nil && ok:
+		counts := targetRequestsOf(events, exploration)
+		if counts.Unclassified == 0 {
+			diagnosis, confirmation := uint64(counts.Model+counts.Login), uint64(counts.Confirmation)
+			split.DiagnosisRequests, split.ConfirmationRequests = &diagnosis, &confirmation
+		}
+	}
+	return split
+}
+
+func cloneUint64(v *uint64) *uint64 {
+	if v == nil {
+		return nil
+	}
+	n := *v
+	return &n
 }

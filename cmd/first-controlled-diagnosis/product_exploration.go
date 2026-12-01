@@ -37,13 +37,57 @@ func urlExplorationStageFrom(ctx context.Context) server.ExplorationStageFactory
 	return stage
 }
 
-func (b *urlPreparationRuntime) productExplorationOptions(l *urlLoadedProfile, e diagnosisprep.Execution, taskID string, flow *diagnosisflow.Controller) (server.ExplorationPipelineOptions, bool) {
+// explorationRunBudget은 발급한 실행 정책(운영자 승인에 결속)에서 읽은 회차 대상 요청 수 N과 E③ 확정 몫이다.
+type explorationRunBudget struct {
+	Requests     uint64
+	Confirmation uint64
+}
+
+// issuedExplorationRunBudget은 발급한 실행 정책에서 탐색 상한 계산에 쓸 N과 확정 몫을 읽는다.
+func issuedExplorationRunBudget(runsDir, jobID string) (explorationRunBudget, error) {
+	binding, err := openRunBinding(runsDir, jobID)
+	if err != nil {
+		return explorationRunBudget{}, err
+	}
+	out := explorationRunBudget{Requests: binding.policy.MaxRequests}
+	if c := binding.policy.Limits.E3ConfirmationRequests; c != nil {
+		out.Confirmation = *c
+	}
+	if err := binding.Close(); err != nil {
+		return explorationRunBudget{}, err
+	}
+	return out, nil
+}
+
+// explorationRequestCap은 탐색이 쓸 수 있는 회차 대상 요청 수다. E③ 확정 몫(최대 N/4)을 먼저 떼고 나머지에 설치 비율을 곱한다
+// (내림). 진단 E②는 N에서 탐색이 쓴 수를 뺀 나머지를 받고 그 안에서 확정 몫을 따로 잡아 두므로(e2proxy 확정 몫 예약) 탐색·진단·
+// 확정의 합은 N을 넘지 않는다(2026-12-01 사용자 결정). 남는 몫이 없으면 0이다(탐색을 열지 않는다).
+func explorationRequestCap(run explorationRunBudget, percent uint64) uint64 {
+	if run.Requests == 0 || run.Confirmation >= run.Requests || percent == 0 || percent > explorationRequestShareMax {
+		return 0
+	}
+	rest := run.Requests - run.Confirmation
+	return rest/100*percent + rest%100*percent/100
+}
+
+func (b *urlPreparationRuntime) productExplorationOptions(l *urlLoadedProfile, e diagnosisprep.Execution, taskID string, flow *diagnosisflow.Controller, run explorationRunBudget) (server.ExplorationPipelineOptions, bool) {
 	if b == nil || b.product == nil || l == nil || l.productTarget == nil || flow == nil {
+		return server.ExplorationPipelineOptions{}, false
+	}
+	percent := uint64(explorationRequestShareDefault)
+	if host := b.product.exploration; host != nil {
+		percent = explorationRequestShare(host.requestSharePercent)
+	}
+	share := explorationRequestCap(run, percent)
+	if share == 0 {
 		return server.ExplorationPipelineOptions{}, false
 	}
 	requests := min(l.profile.Budget.Requests, l.productTarget.Target.Requests)
 	if requests < 0 {
 		requests = 0
+	}
+	if uint64(requests) > share {
+		requests = int64(share)
 	}
 	timeout := time.Duration(l.policy.Runtime.WorkerTimeoutMS) * time.Millisecond
 	seconds := min(l.profile.Budget.DurationSeconds, int64((timeout+time.Second-1)/time.Second))
@@ -85,19 +129,31 @@ func (b *urlPreparationRuntime) productExplorationOptions(l *urlLoadedProfile, e
 		if e.Job.Input.ExcludedPaths != "" {
 			excluded = strings.Split(e.Job.Input.ExcludedPaths, "\n")
 		}
+		options.RecordCapClose = func(call context.Context) {
+			stateDir := filepath.Join(b.config.RunsDir, e.Job.ID, "state")
+			if err := host.saveCapCloseObservations(call, stateDir, binding, e.Job.SourceDigest); err != nil {
+				log.Printf("[first-diagnosis] 탐색 종료 관찰 기록을 확인하지 못함 (회차 %s): %v", e.Job.ID, err)
+			}
+		}
 		options.OpenHost = host.factory(*l.productTarget, b.product.targets.current, e.Job.SourceDigest, excluded, limits.MaxResponseBytes, l.productConnection, productExplorationLogin(credentials))
 	}
 
 	return options, true
 }
 
-func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e diagnosisprep.Execution, taskID string, flow *diagnosisflow.Controller) server.ExplorationStageFactory {
+func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e diagnosisprep.Execution, taskID string, flow *diagnosisflow.Controller, run explorationRunBudget) server.ExplorationStageFactory {
 	// 작업대 '보낸 요청' 총계의 탐색 몫(url_target_requests.go). 탐색 단계가 없는 회차도 없음을 기록한다(기록이 없으면 모름).
 	stateDir := filepath.Join(b.config.RunsDir, e.Job.ID, "state")
-	options, ok := b.productExplorationOptions(l, e, taskID, flow)
+	options, ok := b.productExplorationOptions(l, e, taskID, flow, run)
 	if !ok {
 		recordExplorationStage(stateDir, explorationKnown(explorationNone, 0))
 		return nil
+	}
+	// 회차 요약(진단 로그 request_split)에 실제로 준 탐색 상한을 남긴다.
+	capped := func(r explorationRequestsRecord) explorationRequestsRecord {
+		n := options.Binding.Limits.MaxRequests
+		r.RequestCap = &n
+		return r
 	}
 	return func(host *server.Server) server.E2HTTPExplorationStage {
 		return func(ctx context.Context, task *server.Task) (server.ExplorationCharge, error) {
@@ -111,10 +167,10 @@ func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e d
 				log.Print("[first-diagnosis] 탐색 로그인 기록 인계 표지를 쓰지 못해 탐색을 열지 않음")
 				return server.ExplorationCharge{Known: true}, errExplorationLoginHandover
 			}
-			recordExplorationStage(stateDir, explorationRequestsRecord{Format: explorationRequestsFormat, State: explorationRunning})
+			recordExplorationStage(stateDir, capped(explorationRequestsRecord{Format: explorationRequestsFormat, State: explorationRunning}))
 			result, err := host.RunExplorationPipeline(ctx, task, options)
 			notRun := result.Status == "NOT_RUN"
-			recordExplorationStage(stateDir, explorationResultRecord(notRun, result.Charge.Known, result.Charge.Requests))
+			recordExplorationStage(stateDir, capped(explorationResultRecord(notRun, result.Charge.Known, result.Charge.Requests)))
 			// 탐색 단계 로그인 시도 행을 회차 기록에 옮긴다. 진단 단계(E②)가 이 행으로 아이디별 연속 실패를 이어 센다(계약 §5).
 			if tracked {
 				b.recordExplorationLoginAttempts(ctx, stateDir, options.Binding, options.SourceDigest, options.Credentials, notRun)
@@ -122,6 +178,30 @@ func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e d
 			return result.Charge, err
 		}
 	}
+}
+
+const capCloseObservationsFile = "exploration-cap-close.json"
+
+type capCloseObservations struct {
+	Binding      diagnosisflow.ExplorationBinding `json:"binding"`
+	Reason       exploration.Reason               `json:"reason"`
+	Observations []exploreboundary.Record         `json:"observations"`
+}
+
+// saveCapCloseObservations는 경계가 상한으로 닫힐 때까지 모은 행을 운영자용 회차 파일에만 쓴다.
+func (h *productExplorationHost) saveCapCloseObservations(ctx context.Context, stateDir string, b exploration.Binding, digest string) error {
+	flow := diagnosisflow.ExplorationBinding{SessionRef: b.SessionRef, RunRef: b.RunRef, JobID: b.JobID, TaskID: b.TaskID,
+		TargetRef: b.TargetRef, TargetRevision: b.TargetRevision, SourceDigest: digest}
+	reader := exploreboundary.ControlReader{Client: h.control, Binding: b, Flow: flow}
+	rows, err := reader.CapCloseObservations(ctx)
+	if err != nil || rows == nil {
+		return err
+	}
+	data, err := json.Marshal(capCloseObservations{Binding: flow, Reason: exploration.CapExhausted, Observations: rows})
+	if err != nil {
+		return err
+	}
+	return writePrivateFileAtomic(filepath.Join(stateDir, capCloseObservationsFile), data)
 }
 
 // productExplorationPaths는 실행에 결속된 대상 승인 경로다(승인 기록 그대로, 순서 유지). 없으면 nil이다.
