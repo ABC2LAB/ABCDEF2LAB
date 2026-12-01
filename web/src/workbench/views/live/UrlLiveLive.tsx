@@ -72,6 +72,7 @@ import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
 import { SelectedVerificationCard } from "./candidateVerificationView";
 import { AssetGraphTab } from "./coverageGraphView";
@@ -91,7 +92,6 @@ import {
   useSavedApprovals,
 } from "./savedApprovals";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
-import { TaskActivity } from "./TaskActivity";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
@@ -1028,12 +1028,16 @@ export function UrlLiveLive() {
           {ended && !savedTask ? <p className={s.empty}>결과 저장이 확인되면 발견 목록이 여기에 나옵니다.</p> : null}
           {a.message ? <p role="status">{a.message}</p> : null}
           {a.unresolved ? <p role="alert">결정 결과 불명 · 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
-          {/* 활동 기록(탐색 흐름 활동 · 워커 콘솔)은 두지 않는다(사용자 11/17): 서버가 도구 입출력 · 모델 글이 비밀을 품을 수
-              있어 원문 대신 고정 문장만 준다(diagnosisflow postgres.go publicActivity) — 보여 줄 내용이 없다.
-              흐름이 없는 점검만 점검 중에 서버 진단 활동(#642 TaskActivity, product-run-list.md 인계 5, #661 이경준 리뷰)을
-              둔다 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
-          {!job.input.workflow_mode && !ended && job.task_id && verified ? (
-            <TaskActivity key={job.task_id} taskId={job.task_id} enabled={visible} />
+          {/* 에이전트 활동(사용자 12/01, 이동찬 승인): 점검 중에 계획 · 작업자가 하는 일을 줄로 따라 본다. 서버 공개 활동이
+              종류 · 도구 이름 · 한 줄 요약을 준다(계약 public-activity — 11/17 엔 고정 문장뿐이라 뺐던 칸). 작업(task)이
+              생긴 뒤 점검 중에만 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
+          {!ended && job.task_id && verified ? (
+            <AgentActivity
+              key={job.task_id}
+              taskId={job.task_id}
+              enabled={visible}
+              titleOf={(intent) => planTitle(Number(intent))}
+            />
           ) : null}
         </div>
         {/* 오른쪽 진행 요약: 서버가 점검 중에 주는 값만(전송 통제 · 탐색 현황 · 커버리지 · 점검 정보).
@@ -1799,6 +1803,8 @@ const R_TABS = [
   ["approvals", "승인 기록"],
   // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 저장된 조치가 있을 때만
   ["followup", "이행점검"],
+  // 끝난 점검의 에이전트 활동 기록(사용자 12/01): 점검 중에 보던 계획 · 작업 기록을 저장본으로 다시 본다
+  ["activity", "에이전트 활동"],
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
 
@@ -2208,6 +2214,17 @@ export function UrlReportLive() {
               </div>
               <div role="tabpanel" id="rp-followup" aria-label="이행점검" hidden={tab !== "followup"}>
                 {fuMode ? fu.body : null}
+              </div>
+              <div role="tabpanel" id="rp-activity" aria-label="에이전트 활동" hidden={tab !== "activity"}>
+                {/* 탭을 열 때만 읽는다(기록이 길 수 있다) */}
+                {tab === "activity" ? (
+                  <SavedAgentActivity
+                    key={taskId}
+                    taskId={taskId}
+                    enabled={visible}
+                    titleOf={(intent) => flow?.plan?.find((p) => p.id === Number(intent))?.title}
+                  />
+                ) : null}
               </div>
             </section>
           </div>

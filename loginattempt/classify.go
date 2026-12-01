@@ -178,10 +178,15 @@ var switchValues = []string{"", "on", "off", "true", "false", "yes", "no", "1", 
 func switchValue(v string) bool { return has(switchValues, strings.ToLower(strings.TrimSpace(v))) }
 
 // pickIdentifier는 §2-1의 세 규칙을 차례로 보고 처음 맞는 칸을 고른다. 규칙이 먼저고, 같은 규칙 안에서는 칸 순서다.
+// 규칙 1(값이 등록 아이디와 같은 칸)은 그 값이 앞선 대상 응답에 그대로 나왔어도 고른다. 자기 프로필·사용자 목록처럼 응답에
+// 아이디가 나오는 일은 흔한데, 그 칸을 빼면 등록 계정 로그인이 계정에 귀속되지 않는다(2026-12-01 실제 VAmPI 회차:
+// /users/v1·_debug 응답에 사용자 이름이 나와 등록 계정 로그인이 모두 이름표 없이 남았고 account_auth not_attempted →
+// E③ test_accounts_unavailable). 앞선 응답에 나온 값(CSRF 토큰 같은 칸) 거르기는 칸 이름으로 고르는 규칙 2·3에만 건다.
 func pickIdentifier(fields []field, password int, responded map[int]bool, accounts []Account) int {
-	usable := func(i int) bool { return i != password && fields[i].isText && !responded[i] }
+	text := func(i int) bool { return i != password && fields[i].isText }
+	byName := func(i int) bool { return text(i) && !responded[i] }
 	for i, f := range fields {
-		if !usable(i) {
+		if !text(i) {
 			continue
 		}
 		for _, a := range accounts {
@@ -191,12 +196,12 @@ func pickIdentifier(fields []field, password int, responded map[int]bool, accoun
 		}
 	}
 	for i, f := range fields {
-		if usable(i) && has(identifierNames, strings.ToLower(f.name)) {
+		if byName(i) && has(identifierNames, strings.ToLower(f.name)) {
 			return i
 		}
 	}
 	for i, f := range fields {
-		if usable(i) && has(identifierEndNames, endPiece(f.name)) {
+		if byName(i) && has(identifierEndNames, endPiece(f.name)) {
 			return i
 		}
 	}

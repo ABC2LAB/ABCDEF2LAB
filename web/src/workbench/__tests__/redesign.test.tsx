@@ -1975,10 +1975,9 @@ describe("점검 진행", () => {
     await waitFor(() => expect(stat("발견한 취약점")).toHaveTextContent(/^발견한 취약점3심각 · 높음 1$/));
     await waitFor(() => expect(stat("확인 필요")).toHaveTextContent(/^확인 필요2승인 대기$/));
     expect(stat("확인 필요").className).toMatch(/warn/);
-    // 계획 단계 목록 · '계획 보기/접기'는 없다(완료 수만 숫자 칸에), 서버 진단 활동 칸도 없다 (사용자 11/17)
+    // 계획 단계 목록 · '계획 보기/접기'는 없다(완료 수만 숫자 칸에, 사용자 11/17)
     expect(document.getElementById("lPlan")).toBeNull();
     expect(within(card).queryByRole("button", { name: /계획 (보기|접기)/ })).toBeNull();
-    expect(screen.queryByRole("region", { name: "서버 진단 활동" })).toBeNull();
     // 승인 요청 줄 = 메서드 · 경로 · 계획 제목 · 상태 · 받은 시각(사용자 11/24). 대기 요청은 처음부터 펼쳐 미리보기 · 승인/거부가
     // 바로 보이고, 여러 개여도 먼저 온 하나만 그 자리에(사용자 11/25) — 남은 수는 머리 '대기 n'. 줄을 누르면 접힌다
     const decide = await screen.findByRole("region", { name: "승인 요청" });
