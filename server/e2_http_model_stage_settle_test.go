@@ -15,8 +15,13 @@ import (
 // contrastTracker는 로그인 성공 뒤 세션으로 연 URL에 세션 없는 응답이 없어 대조 요청 하나가 쌓인 판정기다.
 func contrastTracker(t *testing.T) *loginattempt.Tracker {
 	t.Helper()
+	return contrastTrackerWithSink(t, nil)
+}
+
+func contrastTrackerWithSink(t *testing.T, sink func(loginattempt.Row)) *loginattempt.Tracker {
+	t.Helper()
 	origin, _ := url.Parse("http://target.test:4000")
-	tracker, err := loginattempt.New(loginattempt.Config{RunRef: "run-1", Stage: loginattempt.StageDiagnosis, Origin: origin,
+	tracker, err := loginattempt.New(loginattempt.Config{RunRef: "run-1", Stage: loginattempt.StageDiagnosis, Origin: origin, Sink: sink,
 		Accounts:               []loginattempt.Account{{Label: "tester-b", Username: "user2", Password: "bravo-pass-2"}},
 		MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16})
 	if err != nil {
