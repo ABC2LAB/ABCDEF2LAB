@@ -94,10 +94,8 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 			return failed(followup.ReasonOriginalRequestUnavailable)
 		}
 		source, reason := productFollowupSource(ctx, b.config.RunsDir, productFollowupVerdict{
-			ResourceType: verified.ResourceType, Value: verified.Value, Binding: verified.Binding, RecordIntact: true},
-			func(c context.Context, binding db.ProductBinding) (map[string]string, error) {
-				return productFollowupOriginalAccounts(c, b.config.RunsDir, request.SourceTask, binding)
-			})
+			TaskID: request.SourceTask, ResourceType: verified.ResourceType, Value: verified.Value,
+			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir))
 		if reason != "" {
 			return failed(reason)
 		}
