@@ -281,20 +281,30 @@ const (
 	notReadyFirstWait = 20 * time.Millisecond
 	notReadyMaxWait   = 400 * time.Millisecond
 	notReadyDeadline  = 5 * time.Second
+	// notReadyReplyMargin은 다시 묻기 전에 시한까지 남아 있어야 하는 응답 여유다. 다시 묻는 조회가 시한에 끊기면 클라이언트를
+	// 실패로 두므로, Host가 저널을 검증해 답하는 시간(부하 때 포함)보다 넉넉히 둔다.
+	notReadyReplyMargin = time.Second
 )
 
 // verification은 근거 조회 하나다. Host가 아직 못 답하면(ErrNotReady) 시한 안에서 다시 묻는다. 묻는 동안만 연결 잠금을
 // 잡아, 그 사이 송신 중이던 시도의 결과 기록(Record)이 같은 연결로 나갈 수 있게 한다. 시한 안에 못 받으면 ErrNotReady를
 // 돌려주고, 부른 쪽은 그 근거만 없는 것으로 친다(연결·클라이언트는 그대로 쓴다).
+//
+// 시한(notReadyDeadline)은 다시 묻는 조회가 진행 중일 때도 지킨다(#1043 이동찬 P2: Host 응답이 늦으면 소켓 시한 20초까지
+// 기다려 6초 넘게 걸렸다). 다시 묻는 조회가 시한에 끊기면 응답을 다 못 읽은 연결이라 클라이언트를 실패로 두고 다시 쓰지
+// 않는다(ErrUnavailable). 첫 조회는 이 PR 전처럼 부른 쪽 시한(소켓 시한 20초 안)으로 묻는다.
 func (c *Client) verification(ctx context.Context, request message) (Verification, error) {
 	if c == nil || ctx == nil {
 		return Verification{}, ErrUnavailable
 	}
 	deadline := time.Now().Add(notReadyDeadline)
+	retryCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	call := ctx
 	wait := notReadyFirstWait
 	for {
 		c.mu.Lock()
-		response, err := c.exchangeReply(ctx, request)
+		response, err := c.exchangeReply(call, request)
 		if err == nil && (response.Event == nil || response.Checkpoint == nil) {
 			c.failed = true
 			err = ErrUnavailable
@@ -303,11 +313,16 @@ func (c *Client) verification(ctx context.Context, request message) (Verificatio
 		if err == nil {
 			return Verification{Event: *response.Event, Checkpoint: *response.Checkpoint}, nil
 		}
-		if !errors.Is(err, ErrNotReady) || !time.Now().Add(wait).Before(deadline) {
+		if !errors.Is(err, ErrNotReady) {
 			return Verification{}, err
 		}
-		// 부른 쪽 시한이 다음 조회 도중에 끝나면 응답을 못 읽은 연결이 실패로 굳는다. 여유가 없으면 다시 묻지 않는다.
-		if end, ok := ctx.Deadline(); ok && time.Until(end) < wait+notReadyMaxWait {
+		// 다음 조회가 시한(전체 시한과 부른 쪽 시한 중 이른 쪽) 안에 끝날 여유가 없으면 다시 묻지 않는다. 조회 도중에 시한이
+		// 끝나면 응답을 못 읽은 연결이 실패로 굳기 때문이다.
+		end := deadline
+		if callerEnd, ok := ctx.Deadline(); ok && callerEnd.Before(end) {
+			end = callerEnd
+		}
+		if time.Until(end) < wait+notReadyReplyMargin {
 			return Verification{}, ErrNotReady
 		}
 		timer := time.NewTimer(wait)
@@ -317,6 +332,7 @@ func (c *Client) verification(ctx context.Context, request message) (Verificatio
 			return Verification{}, ErrNotReady
 		case <-timer.C:
 		}
+		call = retryCtx
 		wait = min(2*wait, notReadyMaxWait)
 	}
 }
