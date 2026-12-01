@@ -465,7 +465,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByRole("button", { name: "판정 저장" })).toBeDisabled();
   });
 
-  it("탭은 늘 있다: 뒤에 돌린 점검이 없으면 다시 점검 안내, 조치가 없거나 404 · 409 면 빈 안내(뒤 회차는 묻지 않음), 그 밖의 실패는 까닭을 적는다(사용자 12/01)", async () => {
+  it("탭은 늘 있다: 조치 0개·404만 빈 안내, 409·계약 오류는 읽기 실패를 보인다", async () => {
     seedRuns();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(), "42"));
     const first = render(<Harness />);
@@ -486,16 +486,22 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     await settle();
     expect(vi.mocked(fu.readFollowup).mock.calls.every(([, current]) => !current)).toBe(true);
     second.unmount();
-    for (const status of [404, 409]) {
-      vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(status, `HTTP ${status}`));
-      const r = render(<Harness />);
-      expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+    vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(404, "HTTP 404"));
+    const missing = render(<Harness />);
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+    expect(screen.getByText("탭 수 없음")).toBeInTheDocument();
+    missing.unmount();
+    for (const error of [
+      new ApiError(409, "HTTP 409"),
+      new ApiError(422, "invalid_contract"),
+      new ApiError(503, "HTTP 503"),
+    ]) {
+      vi.mocked(fu.readFollowup).mockRejectedValue(error);
+      const failed = render(<Harness />);
+      expect(await screen.findByText(`이행점검 정보를 읽지 못했어요 (HTTP ${error.status}).`)).toBeInTheDocument();
+      expect(screen.queryByText(EMPTY)).toBeNull();
       expect(screen.getByText("탭 수 없음")).toBeInTheDocument();
-      r.unmount();
+      failed.unmount();
     }
-    vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(503, "HTTP 503"));
-    render(<Harness />);
-    expect(await screen.findByText(/이행점검 정보를 읽지 못했어요 \(HTTP 503\)/)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY)).toBeNull();
   });
 });

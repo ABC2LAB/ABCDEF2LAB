@@ -61,14 +61,14 @@ function useFollowupBase(task: string, enabled: boolean): Poll<FollowupPage> {
 }
 
 /**
- * 이행점검할 조치가 없다고 봐도 되는 읽기 결과: 저장된 조치 0개이거나, 서버가 이 점검엔 이행점검이 없다고 한 것
- * (404 · 409 · 모양 틀림). 그 밖의 읽기 실패는 없다고 단정할 수 없어 까닭을 적는다.
+ * 이행점검할 조치가 없다고 봐도 되는 읽기 결과: 저장된 조치 0개이거나, 서버가 조치 기록이 없다고 한 404.
+ * 409(원본 결과 미준비 등)와 계약 밖 응답은 조치가 없는 것으로 단정하지 않고 읽기 실패로 보인다.
  * 탭은 늘 둔다 — 취약점이 없는 보고서에서 탭이 통째로 사라지면 기능이 없는 것처럼 보인다(사용자 12/01).
  */
 function nothingToFollow(base: Poll<FollowupPage>): boolean {
   if (base.data) return base.data.items.length === 0;
   const e = base.error;
-  return e instanceof ApiError && ([404, 409].includes(e.status) || e.message === "invalid_contract");
+  return e instanceof ApiError && e.status === 404;
 }
 
 /** 같은 대상으로 뒤에 돌린 끝난 점검: 회차마다 물어 서버가 받아 준 것만(다른 대상 · 권한 없음 409 · 403 은 뺀다) */
