@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,9 +103,10 @@ type followupItem struct {
 	Review           *followupReview   `json:"review,omitempty"`
 }
 type followupRequest struct {
-	Method    string `json:"method"`
-	Path      string `json:"path"`
-	VulnClass string `json:"vuln_class,omitempty"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	PathDigest string `json:"path_digest,omitempty"`
+	VulnClass  string `json:"vuln_class,omitempty"`
 }
 
 type followupEvidence struct {
@@ -114,7 +117,14 @@ type followupEvidence struct {
 	Status     int    `json:"http_status"`
 	Reviewable bool   `json:"reviewable"`
 	comparable bool
+	exactPath  string
 }
+
+func sameFollowupRequest(a, b followupRequest) bool {
+	return a.Method == b.Method && a.VulnClass == b.VulnClass &&
+		a.PathDigest != "" && a.PathDigest == b.PathDigest
+}
+
 type followupFinding struct {
 	Entry       string             `json:"entry_id"`
 	Title       string             `json:"title"`
@@ -167,7 +177,7 @@ func followupOriginals(data report.DiagnosticReport, source *diagnosisprep.Job, 
 			item.EvidenceDigest = e.RemediationBundle.EvidenceDigest
 			item.Digest = e.RemediationBundle.InputDigest
 			for _, step := range followupSteps(e) {
-				if step.comparable && !slices.Contains(item.OriginalRequests, step.followupRequest) {
+				if step.comparable && !slices.ContainsFunc(item.OriginalRequests, func(r followupRequest) bool { return sameFollowupRequest(r, step.followupRequest) }) {
 					item.OriginalRequests = append(item.OriginalRequests, step.followupRequest)
 				}
 			}
@@ -175,6 +185,32 @@ func followupOriginals(data report.DiagnosticReport, source *diagnosisprep.Job, 
 		items = append(items, item)
 	}
 	return items
+}
+
+// This is an equality key for followup comparison, not a change to the
+// candidate's original vulnerability label. Keep distinct security classes
+// distinct even when the report UI displays them in a common family.
+func followupVulnClass(value string) string {
+	class := strings.ToLower(strings.TrimSpace(value))
+	if class == "other" || class == "unclassified" || class == "miscellaneous" || strings.ContainsAny(class, "{}[]+/,|&;") {
+		return ""
+	}
+	switch class {
+	case "", "unknown":
+		return ""
+	case "sqli", "sql injection", "sql_injection":
+		return "sql_injection"
+	case "xss", "cross-site scripting", "cross_site_scripting":
+		return "xss"
+	case "ssrf", "server-side request forgery", "server_side_request_forgery":
+		return "ssrf"
+	case "idor", "insecure direct object reference":
+		return "idor"
+	case "bola", "broken object level authorization":
+		return "bola"
+	default:
+		return class
+	}
 }
 
 // 이미 저장된 후보의 HTTP 관찰과 검증된 재현 단계가 같은 호출·시도를 가리키는 경우만 사람이 연결할 수 있다.
@@ -196,30 +232,47 @@ func followupSteps(e report.DiagnosticEntry) []followupEvidence {
 	}
 	type key struct{ call, step string }
 	observed := map[key]e2proxy.HTTPObservation{}
+	conflicted := map[key]bool{}
 	for _, v := range append(envelope.Related, envelope.callEvidence) {
 		call := v.Trusted.Call
 		for _, o := range call.Observations {
-			if o.Decision == "allowed" && o.ResponseComplete && o.ForwardAttempted && o.AuditComplete && !o.ResponseTruncated && o.StatusCode >= http.StatusOK && o.StatusCode <= maxObservedHTTPStatus {
-				observed[key{call.CallRef, fmt.Sprintf("attempt-%d", o.Sequence)}] = o
+			if call.CallRef != "" && o.Sequence != 0 && o.AttemptRef != "" && o.Decision == "allowed" && o.ResponseComplete && o.ForwardAttempted && o.AuditComplete && !o.ResponseTruncated && o.StatusCode >= http.StatusOK && o.StatusCode <= maxObservedHTTPStatus {
+				k := key{call.CallRef, fmt.Sprintf("attempt-%d", o.Sequence)}
+				if _, exists := observed[k]; exists {
+					conflicted[k] = true
+				}
+				observed[k] = o
 			}
 		}
 	}
-	class := strings.ToLower(strings.TrimSpace(e.VulnClass))
-	if class == "unknown" || strings.ContainsAny(class, "{}[]") {
-		class = ""
-	}
+	class := followupVulnClass(e.VulnClass)
 	var result []followupEvidence
 	for _, s := range e.Steps {
 		o, ok := observed[key{s.CallRef, s.SourceStepID}]
-		if !ok || s.Truncated || s.Method == "" || s.Method != o.Method {
+		if !ok || conflicted[key{s.CallRef, s.SourceStepID}] || s.Truncated || s.Method == "" || s.Method != o.Method {
 			continue
 		}
-		displayPath := s.Path
-		_, pathOK := pathscope.Parse(s.Path)
-		comparable := class != "" && pathOK && strings.HasPrefix(s.Path, "/") &&
-			!strings.ContainsAny(s.Path, "{}[]*;") && s.Path == o.Endpoint
+		// s.Path is a report presentation; it may contain a generalized
+		// resource placeholder. The bound E② attempt owns the comparison path.
+		actualPath := o.RequestPath
+		_, pathOK := pathscope.Parse(actualPath)
+		sum := sha256.Sum256([]byte(actualPath))
+		comparable := class != "" && pathOK && strings.HasPrefix(actualPath, "/") &&
+			!strings.ContainsAny(actualPath, "{}[]*;") && o.RequestPathDigest != "" &&
+			o.RequestPathDigest == hex.EncodeToString(sum[:])
+		shownPath := s.Path // display only; never a comparison key
+		if shownPath == "" {
+			shownPath = o.Endpoint
+		}
+		if shownPath == "" || len(shownPath) > 1024 {
+			continue
+		}
+		pathDigest := ""
+		if comparable {
+			pathDigest = o.RequestPathDigest
+		}
 		result = append(result, followupEvidence{ID: s.ID, Digest: s.BindingDigest, Number: s.Number, Status: o.StatusCode,
-			followupRequest: followupRequest{Method: s.Method, Path: displayPath, VulnClass: class}, comparable: comparable})
+			followupRequest: followupRequest{Method: s.Method, Path: shownPath, PathDigest: pathDigest, VulnClass: class}, comparable: comparable, exactPath: actualPath})
 	}
 	return result
 }
@@ -288,17 +341,17 @@ func canReviewObservation(step followupEvidence, job *diagnosisprep.Job, scope f
 	if !step.comparable || job.Scope == nil || !job.Started || job.State != diagnosisprep.Completed || (scope.State != "review_required" && scope.State != "changed") {
 		return false
 	}
-	if !strings.HasPrefix(step.Path, "/") || !slices.Contains(scope.Methods, step.Method) || !slices.Contains(job.Scope.Methods, step.Method) {
+	if !strings.HasPrefix(step.exactPath, "/") || !slices.Contains(scope.Methods, step.Method) || !slices.Contains(job.Scope.Methods, step.Method) {
 		return false
 	}
-	if !slices.ContainsFunc(job.Scope.PathPrefixes, func(p string) bool { return pathscope.Allows(step.Path, false, p) }) {
+	if !slices.ContainsFunc(job.Scope.PathPrefixes, func(p string) bool { return pathscope.Allows(step.exactPath, false, p) }) {
 		return false
 	}
-	if job.Input.ExcludedPaths != "" && pathscope.ExcludedAny(step.Path, strings.Split(job.Input.ExcludedPaths, "\n")) {
+	if job.Input.ExcludedPaths != "" && pathscope.ExcludedAny(step.exactPath, strings.Split(job.Input.ExcludedPaths, "\n")) {
 		return false
 	}
 	for _, p := range scope.Paths {
-		if pathscope.Allows(step.Path, true, p) || p == "="+step.Path && slices.Contains(job.Scope.PathPrefixes, p) {
+		if pathscope.Allows(step.exactPath, true, p) || p == "="+step.exactPath && slices.Contains(job.Scope.PathPrefixes, p) {
 			return true
 		}
 	}
@@ -481,12 +534,14 @@ func (p followupDraft) unreviewedReason() string {
 		return "result_unavailable"
 	}
 	bindings := p.Current.bindings()
+	hasComparable := false
 	for _, step := range bindings {
 		if step.Reviewable {
 			return "no_linked_review"
 		}
+		hasComparable = hasComparable || step.comparable
 	}
-	if p.Scope.State == "changed" || len(bindings) > 0 {
+	if p.Scope.State == "changed" || hasComparable {
 		return "outside_scope"
 	}
 	return "insufficient_evidence"

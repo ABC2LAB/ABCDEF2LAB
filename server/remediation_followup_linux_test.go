@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -17,8 +18,95 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/reproduction"
 	"golang.org/x/crypto/bcrypt"
 )
+
+func TestFollowupActualAttemptPathAndClass(t *testing.T) {
+	path := "/documents/42"
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
+	observation := e2proxy.HTTPObservation{Sequence: 2, AttemptRef: "attempt-2", Method: "GET", Endpoint: "/documents/{resource}", RequestPath: path, RequestPathDigest: digest,
+		Decision: "allowed", ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, StatusCode: 200}
+	evidence, err := json.Marshal(map[string]any{"trusted": map[string]any{"call": map[string]any{"call_ref": "call-1", "observations": []e2proxy.HTTPObservation{observation}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := report.DiagnosticEntry{Kind: "candidate", VulnClass: "SQL Injection", Evidence: string(evidence), Steps: []reproduction.Step{{ID: "step", CallRef: "call-1", SourceStepID: "attempt-2", Method: "GET", Path: "/documents/{resource}"}}}
+	check := func(want bool) {
+		t.Helper()
+		steps := followupSteps(entry)
+		if len(steps) != 1 || steps[0].comparable != want || steps[0].VulnClass != "sql_injection" || steps[0].Path != entry.Steps[0].Path || steps[0].exactPath != observation.RequestPath {
+			t.Fatalf("actual path binding: %+v", steps)
+		}
+		if want && steps[0].PathDigest != digest || !want && steps[0].PathDigest != "" {
+			t.Fatalf("non-sensitive comparison digest: %+v", steps[0])
+		}
+	}
+	check(true) // generalized report path does not erase the actual path binding
+	if !sameFollowupRequest(followupRequest{Method: "GET", Path: "/documents/{resource}", PathDigest: digest, VulnClass: "sql_injection"},
+		followupRequest{Method: "GET", Path: "/books/{id}", PathDigest: digest, VulnClass: "sql_injection"}) {
+		t.Fatal("different safe display paths must not change exact comparison")
+	}
+	otherDigest := fmt.Sprintf("%x", sha256.Sum256([]byte("/documents/43")))
+	if sameFollowupRequest(followupRequest{Method: "GET", Path: "/documents/{resource}", PathDigest: digest, VulnClass: "sql_injection"},
+		followupRequest{Method: "GET", Path: "/documents/{resource}", PathDigest: otherDigest, VulnClass: "sql_injection"}) {
+		t.Fatal("same path template merged different objects")
+	}
+	observation.RequestPath = "/documents/43"
+	evidence, _ = json.Marshal(map[string]any{"trusted": map[string]any{"call": map[string]any{"call_ref": "call-1", "observations": []e2proxy.HTTPObservation{observation}}}})
+	entry.Evidence = string(evidence)
+	check(false)                 // path and digest cannot describe different attempts
+	observation.RequestPath = "" // legacy or withheld actual path
+	observation.RequestPathDigest = ""
+	evidence, _ = json.Marshal(map[string]any{"trusted": map[string]any{"call": map[string]any{"call_ref": "call-1", "observations": []e2proxy.HTTPObservation{observation}}}})
+	entry.Evidence = string(evidence)
+	check(false)
+	legacy := followupDraft{Scope: followupScope{State: "review_required"}, Current: followupRun{ResultState: "available", Findings: []followupFinding{{Entry: "candidate-1", Steps: followupSteps(entry)}}}}
+	if got := legacy.unreviewedReason(); got != "insufficient_evidence" {
+		t.Fatalf("missing exact attempt path reason: %s", got)
+	}
+	for _, pair := range [][2]string{{"SQLi", "sql_injection"}, {"XSS", "xss"}, {"Cross-Site Scripting", "xss"}, {"SSRF", "ssrf"}, {"Server-Side Request Forgery", "ssrf"}} {
+		if got := followupVulnClass(pair[0]); got != pair[1] {
+			t.Fatalf("class %q => %q", pair[0], got)
+		}
+	}
+	for _, pair := range [][2]string{{"IDOR", "BOLA"}, {"SQLi", "Command Injection"}, {"authentication", "authorization"}} {
+		if followupVulnClass(pair[0]) == followupVulnClass(pair[1]) {
+			t.Fatalf("distinct classes merged: %q %q", pair[0], pair[1])
+		}
+	}
+	for _, value := range []string{"other", "SQLi / Command Injection", "unclassified"} {
+		if class := followupVulnClass(value); class != "" {
+			t.Fatalf("ambiguous class unexpectedly made precise: %q", class)
+		}
+	}
+}
+
+func TestFollowupAttemptPathUsesCallAndSequence(t *testing.T) {
+	makeObservation := func(sequence uint64, path string) e2proxy.HTTPObservation {
+		return e2proxy.HTTPObservation{Sequence: sequence, AttemptRef: fmt.Sprintf("attempt-%d", sequence), Method: "GET",
+			Endpoint: "/documents/{resource}", RequestPath: path, RequestPathDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(path))),
+			Decision: "allowed", ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, StatusCode: 200}
+	}
+	a := makeObservation(1, "/documents/12")
+	b := makeObservation(2, "/documents/27")
+	c := makeObservation(1, "/documents/99")
+	evidence, err := json.Marshal(map[string]any{
+		"trusted":       map[string]any{"call": map[string]any{"call_ref": "call-a", "observations": []e2proxy.HTTPObservation{a, b}}},
+		"related_calls": []any{map[string]any{"trusted": map[string]any{"call": map[string]any{"call_ref": "call-b", "observations": []e2proxy.HTTPObservation{c}}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := report.DiagnosticEntry{Kind: "candidate", VulnClass: "XSS", Evidence: string(evidence)}
+	for _, ref := range [][2]string{{"call-a", "attempt-1"}, {"call-a", "attempt-2"}, {"call-b", "attempt-1"}} {
+		entry.Steps = append(entry.Steps, reproduction.Step{ID: ref[0] + ref[1], CallRef: ref[0], SourceStepID: ref[1], Method: "GET", Path: "/documents/{resource}"})
+	}
+	steps := followupSteps(entry)
+	if len(steps) != 3 || steps[0].exactPath != "/documents/12" || steps[1].exactPath != "/documents/27" || steps[2].exactPath != "/documents/99" {
+		t.Fatalf("call/attempt path association: %+v", steps)
+	}
+}
 
 type followupFixture struct {
 	jobs   map[string]*diagnosisprep.Job
@@ -137,7 +225,7 @@ func TestRemediationFollowupProduct(t *testing.T) {
 	call := func(method, suffix, token string, edit *followupEdit, want int) followupDraft {
 		return request(t, method, suffix, token, edit, want)
 	}
-	o := e2proxy.HTTPObservation{Sequence: 1, AttemptRef: "test", Method: "GET", Endpoint: "/safe", Decision: "allowed", StatusCode: 200, ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, ObservedAt: time.Now().UTC()}
+	o := e2proxy.HTTPObservation{Sequence: 1, AttemptRef: "test", Method: "GET", Endpoint: "/safe", RequestPath: "/safe", RequestPathDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("/safe"))), Decision: "allowed", StatusCode: 200, ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, ObservedAt: time.Now().UTC()}
 	add := func(task int64, run string, obs ...e2proxy.HTTPObservation) string {
 		return fmt.Sprintf("candidate-%d", diagnosticServerRunCandidate(t, s, task, run, "completed", "XSS", obs...))
 	}
@@ -189,7 +277,7 @@ func TestRemediationFollowupProduct(t *testing.T) {
 	step := findStep(t, p, proofEntry)
 	original := p.Items[0]
 	if !step.Reviewable || len(original.OriginalRequests) != 1 ||
-		original.OriginalRequests[0] != (followupRequest{Method: "GET", Path: "/safe", VulnClass: "xss"}) {
+		original.OriginalRequests[0] != (followupRequest{Method: "GET", Path: "/safe", PathDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("/safe"))), VulnClass: "xss"}) {
 		t.Fatal("원래 조치의 비교 근거 누락", original.OriginalRequests)
 	}
 	rev := int64(0)
@@ -213,6 +301,8 @@ func TestRemediationFollowupProduct(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			observation := o
 			observation.Endpoint, observation.Method = tc.path, tc.method
+			observation.RequestPath = tc.path
+			observation.RequestPathDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(tc.path)))
 			id := diagnosticServerRunCandidate(t, s, current, "run-job-"+fmt.Sprint(current), "completed", tc.class, observation)
 			t.Cleanup(func() {
 				if _, err := s.m.pg.Exec("DELETE FROM exploration_nodes WHERE id=$1", id); err != nil {

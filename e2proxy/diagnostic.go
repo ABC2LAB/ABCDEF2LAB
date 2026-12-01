@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -40,7 +41,13 @@ type HTTPObservation struct {
 	RequestAuthContext string `json:"request_auth_context,omitempty"`
 	// RequestAccountRef is a non-secret revision of a protected test account.
 	// Empty means the actual sent credential could not be bound to one account.
-	RequestAccountRef   string `json:"request_account_ref,omitempty"`
+	RequestAccountRef string `json:"request_account_ref,omitempty"`
+	// RequestPath is the bounded actual EscapedPath for this attempt, only when
+	// neither encoded nor decoded form contains our protected values. It has no
+	// query, host, headers or body. Empty covers older and withheld observations.
+	RequestPath string `json:"request_path,omitempty"`
+	// RequestPathDigest detects inconsistent path projections on later reads.
+	RequestPathDigest   string `json:"request_path_digest,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
 	RequestHeaderDigest string `json:"request_header_digest,omitempty"`
 	// ResponseMediaClass is a bounded content-type category, never a raw
@@ -59,6 +66,25 @@ type HTTPTechnology struct {
 var diagnosticPathPart = regexp.MustCompile(`^[a-zA-Z][a-zA-Z-]{0,30}$`)
 var diagnosticProduct = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9._+-]{0,31})(?:/([0-9]+(?:\.[0-9]+){0,3}))?$`)
 
+// The protected-value guard must also see percent-encoded and nested encoded
+// forms before an exact target path is copied to a diagnostic observation.
+func (c *Call) diagnosticPathUnprotected(path string) bool {
+	for i := 0; i < 8; i++ {
+		if string(c.e.RedactRecord([]byte(path))) != path {
+			return false
+		}
+		decoded, err := url.PathUnescape(path)
+		if err != nil {
+			return false
+		}
+		if decoded == path {
+			return true
+		}
+		path = decoded
+	}
+	return false
+}
+
 func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	out := append([]HTTPObservation(nil), in...)
 	for i := range out {
@@ -71,7 +97,8 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	if req == nil || req.URL == nil {
 		return
 	}
-	// 승인된 prefix만 위치 의미로 남긴다. 실제 trailing 자원값·query·host는 보존하지 않는다.
+	// Endpoint는 승인된 prefix로 일반화한다. 정확한 요청 경로는 아래의
+	// 별도 보호 검사를 통과한 경우에만 RequestPath에 남긴다.
 	prefix := ""
 	var ruleHeaders http.Header
 	exactQuery := ""
@@ -109,6 +136,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	exactInput := req.URL.RawQuery == "" || exactQuery != "" && req.URL.RawQuery == exactQuery
 	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At}
 	if r.ForwardAttempted {
+		path := req.URL.EscapedPath()
+		if strings.HasPrefix(path, "/") && len(path) <= 1024 && req.URL.RawQuery == "" &&
+			c.diagnosticPathUnprotected(path) {
+			sum := sha256.Sum256([]byte(path))
+			obs.RequestPath = path
+			obs.RequestPathDigest = hex.EncodeToString(sum[:])
+		}
 		if exactQuery != "" && req.URL.RawQuery == exactQuery {
 			sum := sha256.Sum256([]byte(exactQuery))
 			obs.RequestQueryDigest = hex.EncodeToString(sum[:])
