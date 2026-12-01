@@ -361,7 +361,9 @@ func TestClientRejectsMalformedCheckpointReplies(t *testing.T) {
 		"mismatch_with_checkpoint": {"verified", reply{Mismatch: true, Checkpoint: &good}},
 		"record_with_checkpoint":   {"record", reply{OK: true, Checkpoint: &good}},
 		"record_with_seal":         {"record", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{}}}},
-		"seal_bad_head":            {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Checks: []SealCheck{}}}},
+		// status 응답 칸은 세션 없는 status 연산(QueryAdmission)만 쓴다. 실행 연결의 응답에 오면 계약 밖이다(#1046 재상 봇 P3).
+		"record_with_status": {"record", reply{OK: true, Status: &AdmissionStatus{OpenAllowed: true}}},
+		"seal_bad_head":      {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Checks: []SealCheck{}}}},
 		// 봉인 응답은 정상 봉인만 말한다. interrupted는 Host 볼륨 기록에만 남는다.
 		"seal_interrupted_phase":   {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Interrupted, Head: good, Checks: []SealCheck{}}}},
 		"seal_no_phase":            {"seal", reply{OK: true, Seal: &SealResult{Head: good, Checks: []SealCheck{}}}},
