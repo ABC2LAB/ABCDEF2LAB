@@ -108,6 +108,8 @@ type remediationFollowupAuth struct {
 	ownerExpected, crossExpected string
 	refs                         []db.FollowupAuditRef
 	unknown                      bool
+	// budget는 E②가 예산·시도 상한으로 로그인을 보내지 않았다는 뜻이다(④ 근거 칸 BudgetExhausted).
+	budget bool
 }
 
 func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions, p followup.Plan,
@@ -121,6 +123,9 @@ func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions
 	}
 	login := func(label string, method learnedlogin.Method) (followup.Login, string, string, bool) {
 		result := lease.sessionStore.LearnedRelogin(ctx, E2HTTPLearnedLoginRequest{Label: label, Method: method, MaxFailures: 3})
+		if result.Reason == learnedlogin.ReasonBudgetExhausted {
+			auth.budget = true
+		}
 		if result.Result == E2HTTPAuthResultUnknown {
 			return followup.LoginFailed, "", "", true
 		}
@@ -210,8 +215,10 @@ func followupVerifiedLogin(ctx context.Context, lease *E2HTTPRunOptions, result 
 	return false
 }
 
+// followupReadStep은 후속 GET 하나를 E②로 보낸다. E②가 예산·시도 상한(budget_exhausted·attempt_limit)으로 보내지 않았으면
+// budget을 참으로 둔다. 그래야 ④가 미송신(request_not_sent)이 아니라 예산 소진(budget_exhausted)으로 판정한다.
 func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, label, bindingRef, path string,
-	inspect func(*http.Response, []byte), refs *[]db.FollowupAuditRef) followup.Step {
+	inspect func(*http.Response, []byte), refs *[]db.FollowupAuditRef, budget *bool) followup.Step {
 	var step followup.Step
 	if lease == nil || lease.sessionStore == nil || !validSelectedExactPath(path) {
 		return step
@@ -231,6 +238,9 @@ func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, labe
 	}
 	lease.programCalls.add(call.Ref())
 	receipt, sendErr := call.FollowupRead(ctx, request, inspect)
+	if receipt.Reason == e2proxy.BudgetExhausted || receipt.Reason == e2proxy.AttemptLimit {
+		*budget = true
+	}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	_, closeErr := call.Close(closeCtx)
 	cancel()
@@ -244,7 +254,7 @@ func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, labe
 
 func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, origin string, p followup.Plan,
 	auth remediationFollowupAuth, key []byte) db.FollowupResult {
-	evidence := followup.Evidence{}
+	evidence := followup.Evidence{BudgetExhausted: auth.budget}
 	refs := append(make([]db.FollowupAuditRef, 0, 10), auth.refs...)
 	evidence.OwnerLogin, evidence.CrossLogin = auth.ownerLogin, auth.crossLogin
 	if !auth.unknown {
@@ -254,7 +264,7 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 				step := followupReadStep(ctx, lease, origin, label, binding, p.Identity.Path,
 					func(resp *http.Response, body []byte) {
 						digest = e2proxy.InspectFollowupIdentity(resp, body, p.Identity.SubjectIDPath, key)
-					}, &refs)
+					}, &refs, &evidence.BudgetExhausted)
 				return followup.Identity{Step: step}, digest
 			}
 			var ownerSubject, crossSubject string
@@ -271,7 +281,7 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 					step := followupReadStep(ctx, lease, origin, label, binding, p.Path,
 						func(resp *http.Response, body []byte) {
 							normal, present, digest = e2proxy.InspectFollowupRead(resp, body, p.Read.DataPath, p.Read.StatusPath, p.Read.NormalValue, p.MarkerField, key)
-						}, &refs)
+						}, &refs, &evidence.BudgetExhausted)
 					return followup.Read{Step: step, Normal: normal, FieldPresent: present, FieldDigest: digest}
 				}
 				evidence.Owner = read(p.OwnerLabel, auth.ownerBinding)
