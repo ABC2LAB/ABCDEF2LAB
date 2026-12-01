@@ -761,3 +761,91 @@ describe("객체 ID 출처 id_field", () => {
     expect(draftFieldOf("types[0].create.id_field")).toBe("types.0.create.idField");
   });
 });
+
+// 조회 쿼리 ID(read.id_query, docs/contracts/e3-read-query-id-decision.md §3.5): 서버는 쿼리 ID 조회 선언에만 칸을 싣는다(omitempty).
+describe("조회 쿼리 ID id_query", () => {
+  const withIDQuery = () => {
+    const j = storedJson() as Record<string, unknown> & { types: Record<string, unknown>[] };
+    j.types[0] = {
+      ...j.types[0],
+      read: { path_template: "/api/note_report", id_query: "report_id", data_path: "." },
+    };
+    return j;
+  };
+
+  it("id_query 선언을 읽고 화면 값으로 옮겨 다시 저장해도 id_query를 지우지 않는다", () => {
+    const cur = parseDeclarationResponse(activeRes(withIDQuery()), "target-1");
+    expect(cur.state).toBe("current");
+    if (cur.state !== "current") return;
+    expect(cur.declaration.types[0].read).toMatchObject({ pathTemplate: "/api/note_report", idQuery: "report_id" });
+    const draft = draftFromStored(cur.declaration);
+    expect(draft.types[0].read.idQuery).toBe("report_id");
+    expect(validateDraft(draft)).toEqual([]);
+    for (const d of [draft, normalizeDraft(draft)]) {
+      const body = toRequestBody(d, 3) as { declaration: { types: { read?: Json }[] } };
+      expect(body.declaration.types[0].read).toEqual({
+        path_template: "/api/note_report",
+        id_query: "report_id",
+        data_path: ".",
+      });
+    }
+  });
+
+  it("경로 {id} 선언·공유 종류는 칸 모양이 그대로이고 저장 본문에 id_query를 넣지 않는다", () => {
+    const cur = parseDeclarationResponse(activeRes(storedJson()), "target-1");
+    if (cur.state !== "current") throw new Error("current 아님");
+    expect(cur.declaration.types[0].read).not.toHaveProperty("idQuery");
+    const body = toRequestBody(draftFromStored(cur.declaration), 3) as { declaration: { types: { read?: Json }[] } };
+    expect(body.declaration.types[0].read).not.toHaveProperty("id_query");
+  });
+
+  it.each<[string, Json]>([
+    // 서버는 빈 id_query를 내보내지 않는다(omitempty)
+    ["id_query 빈 값", { id_query: "" }],
+    ["id_query 문자열 아님", { id_query: 1 }],
+    ["모르는 칸", { id_query_value: "x" }],
+  ])("어긋난 read 응답은 계약 밖이다: %s", (_name, read) => {
+    const j = withIDQuery();
+    j.types[0] = { ...j.types[0], read: { ...(j.types[0].read as Json), ...read } };
+    expect(parseDeclarationResponse(activeRes(j), "target-1").state).toBe("invalid");
+  });
+
+  it("공유 종류 read에 id_query 칸이 있으면 계약 밖이다", () => {
+    const j = storedJson() as Record<string, unknown> & { types: Record<string, unknown>[] };
+    j.types[1] = { ...j.types[1], read: { ...(j.types[1].read as Json), id_query: "" } };
+    expect(parseDeclarationResponse(activeRes(j), "target-1").state).toBe("invalid");
+  });
+
+  it.each<[string, { pathTemplate: string; idQuery?: string }, string[]]>([
+    ["경로 {id} 하나", { pathTemplate: "/api/notes/{id}" }, []],
+    ["id_query + {id} 없는 경로", { pathTemplate: "/api/note_report", idQuery: "report_id" }, []],
+    [
+      "id_query 빈 값이면 경로 {id} 규칙",
+      { pathTemplate: "/api/note_report", idQuery: "" },
+      ["types.0.read.pathTemplate"],
+    ],
+    ["id_query + {id} 경로", { pathTemplate: "/api/notes/{id}", idQuery: "report_id" }, ["types.0.read.pathTemplate"]],
+    [
+      "id_query + query 붙은 경로",
+      { pathTemplate: "/api/note_report?x=1", idQuery: "report_id" },
+      ["types.0.read.pathTemplate"],
+    ],
+    ["키 모양 밖(공백)", { pathTemplate: "/api/note_report", idQuery: "report id" }, ["types.0.read.idQuery"]],
+    ["키 모양 밖(%)", { pathTemplate: "/api/note_report", idQuery: "report%5Fid" }, ["types.0.read.idQuery"]],
+    ["키 65자", { pathTemplate: "/api/note_report", idQuery: "k".repeat(65) }, ["types.0.read.idQuery"]],
+  ])("validateDraft: %s", (_name, read, fields) => {
+    const d = edit((x) => Object.assign(x.types[0].read, read));
+    expect(validateDraft(d).map((i) => i.field)).toEqual(fields);
+  });
+
+  it("자격 모양 검사에 쿼리 키 칸도 들어간다(서버 CredentialField와 같음)", () => {
+    const d = base();
+    Object.assign(d.types[0].read, { pathTemplate: "/api/note_report", idQuery: "session_id=1" });
+    expect(credentialFields(d)).toContain("types.0.read.idQuery");
+    expect(credentialFields(edit((x) => Object.assign(x.types[0].read, { idQuery: "report_id" })))).toEqual([]);
+  });
+
+  it("서버 칸 이름 read.id_query를 화면 칸으로 옮긴다", () => {
+    expect(draftFieldOf("types[0].read.id_query")).toBe("types.0.read.idQuery");
+  });
+});
