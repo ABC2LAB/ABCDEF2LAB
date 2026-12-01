@@ -111,7 +111,7 @@ func diagnosticLinkedTechnologies(ctx context.Context, q DiagnosticRemediationQu
 		}
 		suffix = " FOR SHARE OF a,l"
 	}
-	rows, err := q.QueryContext(ctx, `SELECT a.id,array_to_json(a.technologies)::text,a.last_seen
+	rows, err := q.QueryContext(ctx, `SELECT a.id,array_to_json(a.technologies)::text
  FROM assets a JOIN task_asset_links l ON l.asset_id=a.id AND l.task_id=$1
  WHERE a.type='service' AND (a.id=ANY($3::bigint[]) OR EXISTS(SELECT 1 FROM exploration_anchors x JOIN exploration_nodes n ON n.id=x.node_id JOIN tasks t ON t.exploration_id=n.exploration_id WHERE t.id=$1 AND x.node_id=$2 AND x.asset_id=a.id))
  ORDER BY a.id LIMIT 129`+suffix, taskID, anchorID, ids)
@@ -128,8 +128,7 @@ func diagnosticLinkedTechnologies(ctx context.Context, q DiagnosticRemediationQu
 		}
 		var id int64
 		var raw string
-		var seen time.Time
-		if err := rows.Scan(&id, &raw, &seen); err != nil {
+		if err := rows.Scan(&id, &raw); err != nil {
 			return "", err
 		}
 		if len(raw) > 16<<10 {
@@ -139,16 +138,20 @@ func diagnosticLinkedTechnologies(ctx context.Context, q DiagnosticRemediationQu
 		if json.Unmarshal([]byte(raw), &names) != nil {
 			return "", ErrDiagnosticRemediation
 		}
-		fingerprints = append(fingerprints, []any{id, json.RawMessage(raw), seen})
+		// last_seen is a crawl freshness marker, not an observation of this
+		// technology. A later crawl must not invalidate the remediation source.
+		fingerprints = append(fingerprints, []any{id, json.RawMessage(raw)})
 		for _, name := range names {
-			addDiagnosticTechnology(in, remediation.Technology{Kind: "server", Name: name, Version: "unknown", Component: "asset-" + strconv.FormatInt(id, 10), ComponentRole: "unknown", Source: "inferred", Confidence: "unknown", EvidenceRef: "asset-" + strconv.FormatInt(id, 10), ObservedAt: seen.UTC().Format(time.RFC3339Nano)})
+			addDiagnosticTechnology(in, remediation.Technology{Kind: "server", Name: name, Version: "unknown", Component: "asset-" + strconv.FormatInt(id, 10), ComponentRole: "unknown", Source: "inferred", Confidence: "unknown", EvidenceRef: "asset-" + strconv.FormatInt(id, 10)})
 
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	return diagnosticSourceHash(fingerprints), nil
+	// Explicitly version the projection: old bundles used last_seen in both
+	// the source fingerprint and the inferred technology timestamp.
+	return diagnosticSourceHash([]any{"linked-assets/v2", fingerprints}), nil
 }
 
 // 반복된 제품 흔적은 첫 근거에 연결한다. 모든 요청 단계의 관측 참조는 따로 보존한다.

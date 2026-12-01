@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -206,7 +207,7 @@ func readDiagnosticReport(ctx context.Context, tx *sql.Tx, taskID int64, at time
 	return readDiagnosticReportWithCaptures(ctx, tx, taskID, at, true)
 }
 func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images bool) (report.DiagnosticReport, error) {
-	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false)
+	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false, false)
 	if err == nil {
 		err = readDiagnosticOverview(ctx, tx, taskID, &out)
 	}
@@ -216,7 +217,7 @@ func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID in
 	return out, err
 }
 
-func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions bool) (report.DiagnosticReport, error) {
+func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions, privateEvidence bool) (report.DiagnosticReport, error) {
 	out := report.DiagnosticReport{TaskID: taskID, GeneratedAt: at}
 	if taskID <= 0 {
 		return out, errDiagnosticReportScope
@@ -501,8 +502,74 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			return out, err
 		}
 	}
+	if !privateEvidence {
+		for i := range out.Entries {
+			if out.Entries[i].Kind == "candidate" {
+				out.Entries[i].Evidence = withoutExactObservationPaths(out.Entries[i].Evidence)
+			}
+		}
+	}
 	return out, nil
 }
+
+// Exact attempt paths are internal comparison material. Candidate evidence is
+// also rendered verbatim in HTML, DOCX and remediation detail, so remove this
+// newly added projection only from those public report views. The stored
+// candidate and the private followup reader retain their original digest.
+func withoutExactObservationPaths(raw string) string {
+	var root map[string]any
+	if json.Unmarshal([]byte(raw), &root) != nil {
+		return raw
+	}
+	changed := false
+	strip := func(envelope any) {
+		outer, ok := envelope.(map[string]any)
+		if !ok {
+			return
+		}
+		trusted, ok := outer["trusted"].(map[string]any)
+		if !ok {
+			return
+		}
+		call, ok := trusted["call"].(map[string]any)
+		if !ok {
+			return
+		}
+		observations, ok := call["observations"].([]any)
+		if !ok {
+			return
+		}
+		for _, value := range observations {
+			observation, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, ok := observation["request_path"]; ok {
+				delete(observation, "request_path")
+				changed = true
+			}
+			if _, ok := observation["request_path_digest"]; ok {
+				delete(observation, "request_path_digest")
+				changed = true
+			}
+		}
+	}
+	strip(root)
+	if related, ok := root["related_calls"].([]any); ok {
+		for _, value := range related {
+			strip(value)
+		}
+	}
+	if !changed {
+		return raw
+	}
+	projection, err := json.Marshal(root)
+	if err != nil {
+		return "관찰 표시를 생성할 수 없습니다. 원본은 보호된 저장소에서 확인하세요."
+	}
+	return string(projection)
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
