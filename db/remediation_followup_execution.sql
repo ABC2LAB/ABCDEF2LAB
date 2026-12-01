@@ -183,9 +183,15 @@ CREATE TABLE IF NOT EXISTS remediation_followup_execution_results (
     completed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (request_id, position),
     FOREIGN KEY (request_id, position) REFERENCES remediation_followup_execution_items(request_id, position) ON DELETE CASCADE,
-    CHECK ((outcome='fixed' AND reason='cross_read_denied') OR
-           (outcome='reproduced' AND reason='cross_read_exposed') OR
-           (outcome='inconclusive' AND reason NOT IN ('cross_read_denied','cross_read_exposed')))
+    CHECK ((outcome='fixed' AND reason='cross_read_denied' AND jsonb_array_length(audit_refs)>0) OR
+           (outcome='reproduced' AND reason='cross_read_exposed' AND jsonb_array_length(audit_refs)>0) OR
+           (outcome='inconclusive' AND reason IN (
+               'original_request_unavailable','original_not_read_only','class_not_supported',
+               'account_changed','login_method_unverified','account_login_failed',
+               'account_identity_unverified','object_missing','owner_read_failed',
+               'cross_response_ambiguous','protected_data_uncomparable','scope_changed',
+               'budget_exhausted','request_not_sent','result_unknown','response_truncated',
+               'target_error','audit_incomplete')))
 );
 
 CREATE OR REPLACE FUNCTION remediation_followup_execution_result_bind() RETURNS trigger

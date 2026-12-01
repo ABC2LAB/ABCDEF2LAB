@@ -134,6 +134,16 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	}
 	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_results
 		(request_id,position,outcome,reason,rule_version,evidence_digest)
+		VALUES($1,1,'fixed','cross_read_denied','remediation-followup-program/v1',$2)`, good, digest); err == nil {
+		t.Fatal("fixed result accepted without audit references")
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_results
+		(request_id,position,outcome,reason,rule_version,evidence_digest)
+		VALUES($1,1,'inconclusive','invented_reason','remediation-followup-program/v1',$2)`, good, digest); err == nil {
+		t.Fatal("uncontracted result reason accepted")
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_results
+		(request_id,position,outcome,reason,rule_version,evidence_digest)
 		VALUES($1,1,'inconclusive','object_missing','remediation-followup-program/v1',$2)`, good, digest); err != nil {
 		t.Fatal(err)
 	}
