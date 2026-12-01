@@ -54,6 +54,9 @@ var (
 	actorPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`)
 )
 
+// queryKeyPattern은 조회 쿼리 ID 키 이름이다(read.id_query). 인코딩이 필요 없는 이름만 받는다(결정안 §3.1).
+var queryKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
 // CreateSpec은 표식을 심을 시험 객체를 만드는 요청이다. 경로는 승인 범위 안의 정규 경로와 정확히 같아야 한다.
 type CreateSpec struct {
 	Path   string   `json:"path"`
@@ -74,8 +77,11 @@ type CreateSpec struct {
 
 // ReadSpec은 객체 조회 경로 틀과 응답 모양이다.
 type ReadSpec struct {
-	// PathTemplate은 {id} 조각 하나만 있는 GET 경로 틀이다(예: /api/things/{id}).
+	// PathTemplate은 {id} 조각 하나만 있는 GET 경로 틀이다(예: /api/things/{id}). IDQuery가 있으면 {id} 없는 고정 경로다.
 	PathTemplate string `json:"path_template"`
+	// IDQuery는 객체 ID를 담는 쿼리 키 이름이다(선택, docs/contracts/e3-read-query-id-decision.md). 있으면 조회는 정확히
+	// <PathTemplate>?<IDQuery>=<QueryEscape(id)> 한 모양뿐이다. 없으면 정본 바이트가 이 칸을 넣기 전과 같다.
+	IDQuery string `json:"id_query,omitempty"`
 	// DataPath는 응답 JSON에서 객체 데이터 위치다. "."은 본문 전체다.
 	DataPath string `json:"data_path"`
 	// StatusPath·NormalValue는 선택이다. 둘 다 주거나 둘 다 비운다. 비우면 정상 응답은 E²의 HTTP 상태 판정을 따른다.
@@ -282,7 +288,12 @@ func (t TypeDeclaration) validate(i int) error {
 	}
 	r := t.Read
 	switch {
-	case !readTemplate(r.PathTemplate):
+	case r.IDQuery != "" && !ValidQueryKey(r.IDQuery):
+		return bad("read.id_query")
+	// 쿼리 ID 조회는 {id} 없는 고정 경로, 그 밖에는 {id} 조각 하나다.
+	case r.IDQuery != "" && !plainPath(r.PathTemplate):
+		return bad("read.path_template")
+	case r.IDQuery == "" && !readTemplate(r.PathTemplate):
 		return bad("read.path_template")
 	case r.DataPath != "." && !fieldPathPattern.MatchString(r.DataPath):
 		return bad("read.data_path")
@@ -336,7 +347,7 @@ func CredentialField(d Declaration) string {
 		fields = append(fields, field{p + "type", t.Type}, field{p + "create.path", t.Create.Path},
 			field{p + "create.body_template", t.Create.BodyTemplate}, field{p + "create.marker_field", t.Create.MarkerField},
 			field{p + "create.id_path", t.Create.IDPath}, field{p + "create.id_field", t.Create.IDField},
-			field{p + "read.path_template", t.Read.PathTemplate},
+			field{p + "read.path_template", t.Read.PathTemplate}, field{p + "read.id_query", t.Read.IDQuery},
 			field{p + "read.data_path", t.Read.DataPath}, field{p + "read.status_path", t.Read.StatusPath},
 			field{p + "read.normal_value", t.Read.NormalValue})
 		for j, f := range t.OwnerOnlyFields {
@@ -418,6 +429,9 @@ func jsonCredentialForms(v any) []string {
 	}
 	return out
 }
+
+// ValidQueryKey는 조회 쿼리 ID 키 이름 모양이다(read.id_query). E²·제품 저장 검사가 같은 규칙을 쓴다.
+func ValidQueryKey(k string) bool { return queryKeyPattern.MatchString(k) }
 
 // plainPath는 {id} 없는 절대 경로다. query·조각·점 조각·공백·제어 문자를 받지 않는다.
 func plainPath(p string) bool {
