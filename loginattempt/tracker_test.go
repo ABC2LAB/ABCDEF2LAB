@@ -655,3 +655,31 @@ func TestSeedFollowsTransitionOrder(t *testing.T) {
 		t.Fatalf("탐색 최종 실패 수 0을 이어받지 못함(상한 1에 걸림): %+v", p)
 	}
 }
+
+// 2026-12-01 실제 VAmPI 회차 모양: 사용자 목록 응답(다른 경로)에 등록 아이디가 먼저 나온 뒤 그 아이디로 JSON 로그인한다.
+// 아이디 칸은 응답에서 온 값으로 빠지지 않고 등록 계정에 귀속되며(이름표·password_registered), 토큰 대조 뒤 계정 상태가
+// authenticated가 된다. 고치기 전에는 이름표 없음·fields_from_response=[username]·source_unresolved로 남아 not_attempted였다.
+func TestLoginAfterIdentifierSeenInResponseKeepsAccount(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	jsonResp := func(s string) Response {
+		return Response{Status: 200, Header: hdr("Content-Type", "application/json"), Body: []byte(s)}
+	}
+	tr.Observe(get("/users/v1"), jsonResp(`{"users":[{"username":"user1@owned.test"},{"username":"someone-else"}]}`))
+	login := Request{Method: "POST", Path: "/users/v1/login", ContentType: "application/json",
+		Body: []byte(`{"username":"user1@owned.test","password":"alpha-pass-1"}`), Header: http.Header{}}
+	p := tr.Prepare(login, true)
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.c2lnbmF0dXJlLXZhbHVl"
+	tr.Complete(p, "1", login, jsonResp(`{"auth_token":"`+tok+`","status":"success"}`))
+	r := rec.last("exploration-1")
+	if r.AccountLabel != "tester-a" || !r.PasswordRegistered || r.IdentifierField != "username" || len(r.FieldsFromResponse) != 0 || r.SourceUnresolved {
+		t.Fatalf("응답에 나온 등록 아이디 로그인이 귀속되지 않음: %+v", r)
+	}
+	tr.Observe(get("/users/v1/me", "Authorization", "Bearer "+tok), jsonResp(`{"data":{}}`))
+	tr.Observe(get("/users/v1/me"), Response{Status: 401, Header: http.Header{}})
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded {
+		t.Fatalf("대조 뒤 성공 아님: %+v", r)
+	}
+	if got := tr.AccountAuth()["tester-a"]; got != "authenticated" {
+		t.Fatalf("account_auth=%q", got)
+	}
+}

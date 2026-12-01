@@ -64,10 +64,11 @@
     - 값이 등록 계정 비밀번호와 정확히 같은 칸
     - 값이 든 문자열 칸 가운데, 칸 이름 전체나 나눈 조각 가운데 하나가 `password`·`passwd`·`passphrase`·`pass`·`pwd`인 칸. 값이 `on`·`off`·`true`·`false`·`yes`·`no`·`1`·`0`·빈 값인 켜고 끄는 칸(`rememberPassword=on`·`showPassword:false`)은 이름이 맞아도 후보가 아니다(#963 재상 봇 P3, 등록 비밀번호와 값이 같은 칸은 그대로 후보)(예: `password`, `user[password]`, `loginPassword`, `user.pwd`, `oldPassword`, `newPassword`, `passwordConfirm`). 끝 조각만 보면 가입의 `passwordConfirm`(끝 조각 `confirm`)을 놓쳐 후보가 하나로 남는다(구현에서 찾음).
   - 비밀번호 후보가 **정확히 하나**일 때만 그 칸이 비밀번호 칸이다. 둘 이상이면 로그인 시도가 아니다. 예: 비밀번호 바꾸기 `oldPassword`·`newPassword`, 가입 `password`·`passwordConfirm`.
-  - **아이디 칸**은 비밀번호 칸과 `fields_from_response`(§3, CSRF 토큰 같은 칸)를 뺀 문자열 칸 가운데 아래 순서로 처음 맞는 하나다. 없으면 아이디 칸 없음으로 남긴다.
-    1. 값이 등록 계정 아이디와 정확히 같은 칸
-    2. 칸 이름 전체가 `username`·`user`·`login`·`email`·`mail`·`account`·`id` 가운데 하나인 칸(예: NodeGoat `userName`)
-    3. 끝 조각이 `username`·`user`·`login`·`email`·`mail`·`account` 가운데 하나인 칸. `id`는 끝 조각으로는 보지 않는다(`csrf_id` 같은 칸을 잡지 않게).
+  - **아이디 칸**은 비밀번호 칸을 뺀 문자열 칸 가운데 아래 순서로 처음 맞는 하나다. 없으면 아이디 칸 없음으로 남긴다.
+    1. 값이 등록 계정 아이디와 정확히 같은 칸. 그 값이 같은 회차의 앞선 대상 응답에 그대로 나왔어도(§3 `fields_from_response` 조건) 이 규칙으로 고른다. 자기 프로필·사용자 목록처럼 응답에 아이디가 나오는 일은 흔하고, 그 칸을 빼면 등록 계정 로그인이 계정에 귀속되지 않는다(2026-12-01 실제 VAmPI 회차: `/users/v1`·`_debug` 응답에 사용자 이름이 나와 등록 계정 로그인이 모두 이름표 없이 남았고 `account_auth`가 `not_attempted`, E③가 `test_accounts_unavailable`).
+    2. 칸 이름 전체가 `username`·`user`·`login`·`email`·`mail`·`account`·`id` 가운데 하나인 칸(예: NodeGoat `userName`). 값이 앞선 대상 응답에 그대로 나온 칸(CSRF 토큰 같은 칸)은 고르지 않는다.
+    3. 끝 조각이 `username`·`user`·`login`·`email`·`mail`·`account` 가운데 하나인 칸. `id`는 끝 조각으로는 보지 않는다(`csrf_id` 같은 칸을 잡지 않게). 2와 같이 앞선 응답에 나온 값의 칸은 고르지 않는다.
+  - 아이디 칸으로 고른 칸은 `fields_from_response`에 넣지 않는다. 아이디 칸이 아닌 칸 가운데 앞선 응답에 나온 값의 칸만 넣는다.
   - 본문 상한은 이 판정을 위해 따로 두지 않는다. 경계·E②의 요청 본문 상한을 그대로 쓴다.
 
 이것은 로그인 시도로 보지 않는다.
@@ -139,7 +140,7 @@
 | `write_exception` | 쓰기 승인 없이 §2-2 탐색 예외로 보냈는지(참·거짓) |
 | `identifier_field`·`password_field` | 아이디·비밀번호 칸 이름. JSON은 점 경로(`user.email`)로 남긴다 |
 | `other_fields` | 나머지 본문 칸 이름(32개·64바이트까지, 값 없음) |
-| `fields_from_response` | 비밀번호 칸 말고 값이 같은 회차에서 앞서 받은 대상 응답에 그대로 있던 칸 이름. CSRF 토큰처럼 로그인 화면에서 먼저 받아야 하는 칸을 배우는 데 쓴다 |
+| `fields_from_response` | 비밀번호 칸·아이디 칸 말고 값이 같은 회차에서 앞서 받은 대상 응답에 그대로 있던 칸 이름(§2-1: 등록 아이디와 같은 칸은 응답에 나왔어도 아이디 칸). CSRF 토큰처럼 로그인 화면에서 먼저 받아야 하는 칸을 배우는 데 쓴다 |
 | `field_sources` (선택) | 별도 GET 경로에서 실제 추출 위치까지 찾은 동적 칸. 항목은 `destination`, `source_method: GET`, `source_path`, `source_type: json_field\|html_hidden`, `source_field`, `source_ref`(원래 경계 순번 또는 E② 호출/시도), `source_status`. 토큰 값은 없다 |
 | `source_unresolved` (선택) | 값은 다른 경로의 응답에 있었지만 출처·계정 문맥·추출 위치를 하나로 결속하지 못한 경우 `true`. 이 행은 E③ 재현하지 않는다 |
 | `status` | 응답 상태. 응답이 없으면 0 |
