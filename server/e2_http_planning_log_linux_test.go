@@ -111,6 +111,16 @@ func TestPlanningFailureReasonsPreserveReturnAndBudgets(t *testing.T) {
 			}
 			return task, ctx
 		}},
+		// 앞 의도가 E② 실행을 열지 못한 회차(2026-12-01 VAmPI 4·5회차)는 탐색 단계가 있어도 탐색 실패가 아니라 자기 사유다.
+		{"e2-acquire-with-exploration", "planning_e2_acquire_failed", "failed", ErrE2HTTPHost, false, func(r *E2HTTPRuntime, task *Task, ctx context.Context) (*Task, context.Context) {
+			r.options.Exploration = func(context.Context, *Task) (ExplorationCharge, error) { return ExplorationCharge{}, private }
+			r.task.acquireFailed, r.task.blocked = true, true
+			return task, ctx
+		}},
+		{"e2-acquire-without-exploration", "planning_e2_acquire_failed", "failed", ErrE2HTTPHost, false, func(r *E2HTTPRuntime, task *Task, ctx context.Context) (*Task, context.Context) {
+			r.task.acquireFailed, r.task.blocked = true, true
+			return task, ctx
+		}},
 		{"closed", "planning_task_closed", "failed", ErrE2HTTPHost, false, func(r *E2HTTPRuntime, task *Task, ctx context.Context) (*Task, context.Context) {
 			r.task.closed = true
 			return task, ctx
@@ -158,7 +168,7 @@ func TestPlanningFailureReasonsPreserveReturnAndBudgets(t *testing.T) {
 				t.Fatal(err)
 			}
 			// 분기 시험의 합성 lease는 실제 Runner 자원이 아니다. fixture 종료가 이를 실행기로 사용하지 않게 한다.
-			defer func() { runtime.task.lease = nil; runtime.task.closed = false }()
+			defer func() { runtime.task.lease = nil; runtime.task.closed = false; runtime.task.blocked = false }()
 			inputTask, inputCtx := task, ctx
 			if tc.setup != nil {
 				inputTask, inputCtx = tc.setup(runtime, task, ctx)
@@ -307,5 +317,43 @@ func TestPlanningTimeBudgetMarkClearedByLaterPlanning(t *testing.T) {
 	}
 	if runtime.planningStoppedByTimeBudget(task.ID) {
 		t.Fatal("다시 통과한 계획 준비 뒤에도 시간 상한 표시가 남음")
+	}
+}
+
+// 실제 경로: E② 실행 획득이 실패하면(Host가 막힘 등) 그 회차의 다음 계획 준비는 planning_e2_acquire_failed로 끝난다.
+// 탐색 단계가 있는 회차에서 전에는 탐색 준비가 막힌 작업을 보고 planning_exploration_failed로 감쌌다.
+func TestE2AcquireFailureHasOwnPlanningReasonOwnedPostgres(t *testing.T) {
+	_, task, intent := firstDiagnosisActualTask(t)
+	logger, err := diagnosticlog.Create(firstDiagnosisPrivateTemp(t), "run", 7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logger.Close()
+	ctx := diagnosticlog.With(t.Context(), logger)
+	acquired := 0
+	runtime, _ := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) {
+		o.RunRequests = budgetFixtureRunRequests
+		o.Exploration = func(context.Context, *Task) (ExplorationCharge, error) {
+			return ExplorationCharge{Requests: 1, Known: true}, nil
+		}
+		o.Acquire = func(context.Context, E2HTTPRequest) (E2HTTPRunOptions, error) {
+			acquired++
+			return E2HTTPRunOptions{}, ErrE2HTTPHost
+		}
+	})
+	runtime.ctx = diagnosticlog.With(runtime.ctx, logger)
+	if err := runtime.AdmitTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.PrepareWork(ctx, task, intent); !errors.Is(err, ErrE2HTTPHost) || acquired != 1 {
+		t.Fatal("획득 실패가 E② Host 오류로 돌아오지 않음", err, acquired)
+	}
+	_, err = runtime.PreparePlanning(ctx, task)
+	if reason, ok := diagnosisCheckReason(err); !errors.Is(err, ErrE2HTTPHost) || !ok || reason != "planning_e2_acquire_failed" {
+		t.Fatalf("획득 실패 뒤 계획 준비 사유 %q, %v", reason, err)
+	}
+	rows := planningLogRows(t, logger)
+	if len(rows) != 1 || rows[0]["reason_code"] != "planning_e2_acquire_failed" || rows[0]["status"] != "failed" {
+		t.Fatal("진단 로그 사유 불일치", rows)
 	}
 }

@@ -5471,6 +5471,215 @@ button.smm:hover {
   font-size: 12px;
   color: var(--ink-3);
 }
+/* 에이전트 활동(점검 진행, 사용자 12/01): 왼쪽 세션 목록(계획 · 작업마다 하나) + 오른쪽 고른 세션의 기록.
+   모든 줄이 한꺼번에 흐르지 않게 고른 세션만 이어진다 */
+.act-box {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  height: 460px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.act-side {
+  min-width: 0;
+  padding: 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--rule);
+  scrollbar-width: thin;
+}
+.act-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.act-grp {
+  margin: 10px 8px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+/* 세션 줄: 상태 · 의도 번호 · 이름(넘치면 말줄임) */
+.act-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.act-item:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.act-item[aria-current="true"] {
+  background: var(--accent-bg);
+  font-weight: 600;
+}
+.act-no {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.act-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 상태 표시: 진행 중 = 깜빡이는 점, 끝남 = 초록 체크, 오류 = 빨간 x */
+.act-st {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+.act-st svg {
+  width: 13px;
+  height: 13px;
+}
+.act-st-run::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: act-live 1.6s ease-in-out infinite;
+}
+/* 끝난 점검에서 결과 줄 없이 멈춘 세션: 깜빡이지 않는 빈 점 */
+.act-st-cut::before {
+  background: none;
+  border: 1.5px solid var(--ink-3);
+  animation: none;
+}
+.act-st-done {
+  color: var(--ok);
+}
+.act-st-error {
+  color: var(--hi);
+}
+.act-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.act-ph {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.act-ph > b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.act-ph > span {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.act-log {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+/* 기록 줄: 시각 · 종류 · 도구 이름 + 요약(줄바꿈 허용) */
+.act-row {
+  display: grid;
+  grid-template-columns: 62px 68px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+.act-row.fresh {
+  animation: fresh 1.4s ease-out;
+}
+.act-row > .tag {
+  justify-content: center;
+}
+.act-t {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.act-sum {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.act-tool {
+  margin-right: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.act-err {
+  margin-right: 8px;
+  font-size: 11.5px;
+  color: var(--hi);
+}
+/* 보호 값이 걸려 서버가 요약을 싣지 않은 줄 */
+.act-held {
+  font-style: italic;
+  color: var(--ink-3);
+}
+/* 머리 오른쪽 '실시간' 표시: 점이 천천히 깜빡인다(움직임 줄이기 설정이면 멈춤) */
+.act-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.act-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  animation: act-live 1.6s ease-in-out infinite;
+}
+@keyframes act-live {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .act-dot,
+  .act-st-run::before,
+  .act-row.fresh {
+    animation: none;
+  }
+}
+/* 좁은 폭: 세션 목록을 위로 올린다 */
+@container (max-width: 640px) {
+  .act-box {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 150px minmax(0, 1fr);
+  }
+  .act-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+}
 .flist {
   display: flex;
   flex-direction: column;

@@ -18,6 +18,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/modelguard"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -64,7 +65,27 @@ func TestRunListPublicEntryReconnectStopAndRestartOwnedPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtimeServer := &Server{m: &Manager{pg: installer, tasks: map[string]*Task{taskID: {ID: taskID, Store: store}}}}
+	// 운영자 화면의 에이전트 활동(계약 public-activity): 보여도 되는 종류는 도구 이름 · 한 줄 요약이 나가고, 보호 값이 걸린
+	// 줄은 요약이 빠진다. 상세 원문은 어느 줄에서도 나가지 않는다.
+	const protectedValue = "synthetic-e2-journal-key-0123456789"
+	intent, err := store.AddIntent(map[string]any{"summary": "합성 의도"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolUseID, err := store.AppendActivity(db.Activity{NodeID: &intent, Worker: "work#1", Kind: "tool_use", Tool: "E2HTTP",
+		Summary: `E2HTTP {"method":"GET","path":"/api/orders/1012"}`, Detail: "저장된 합성 도구 인자 원문"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	protectedID, err := store.AppendActivity(db.Activity{Worker: "planner", Kind: "text", Summary: "본 값 " + protectedValue, Detail: "저장된 합성 모델 글 원문"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := modelguard.NewList()
+	if err := guard.Add(modelguard.SourceE2JournalKey, []byte(protectedValue)); err != nil {
+		t.Fatal(err)
+	}
+	runtimeServer := &Server{modelGuard: guard, m: &Manager{pg: installer, tasks: map[string]*Task{taskID: {ID: taskID, Store: store}}}}
 	runtimeMux := http.NewServeMux()
 	runtimeMux.HandleFunc("GET /api/exploration/activity", runtimeServer.activity)
 	runtimeMux.HandleFunc("GET /api/report/diagnostic", runtimeServer.diagnosticReport)
@@ -194,12 +215,29 @@ func TestRunListPublicEntryReconnectStopAndRestartOwnedPostgres(t *testing.T) {
 	code, raw = request("GET", "/api/exploration/activity?task="+run.TaskID, "", "", token)
 	var activities struct {
 		Items []struct {
-			Seq     int64  `json:"seq"`
-			Summary string `json:"summary"`
+			Seq             int64  `json:"seq"`
+			Worker          string `json:"worker"`
+			IntentID        string `json:"intent_id"`
+			Kind            string `json:"kind"`
+			Tool            string `json:"tool"`
+			Summary         string `json:"summary"`
+			SummaryWithheld bool   `json:"summary_withheld"`
 		}
 	}
-	if code != 200 || json.Unmarshal(raw, &activities) != nil || len(activities.Items) != 1 || activities.Items[0].Seq != activityID || activities.Items[0].Summary != "진단 활동 기록" || strings.Contains(string(raw), "저장된 합성 관찰") {
+	if code != 200 || json.Unmarshal(raw, &activities) != nil || len(activities.Items) != 3 || activities.Items[0].Seq != activityID || activities.Items[0].Summary != "진단 활동 기록" || strings.Contains(string(raw), "저장된 합성 관찰") {
 		t.Fatal("실제 저장 활동 재연결 실패", code)
+	}
+	if use := activities.Items[1]; use.Seq != toolUseID || use.Worker != "work#1" || use.IntentID != strconv.FormatInt(intent, 10) || use.Kind != "tool_use" || use.Tool != "E2HTTP" ||
+		use.Summary != `E2HTTP {"method":"GET","path":"/api/orders/1012"}` || use.SummaryWithheld {
+		t.Fatalf("도구 호출 활동의 공개 모양이 다름: %+v", use)
+	}
+	if hidden := activities.Items[2]; hidden.Seq != protectedID || hidden.Kind != "text" || !hidden.SummaryWithheld || hidden.Summary != publicActivityWithheldSummary {
+		t.Fatalf("보호 값이 걸린 활동의 공개 모양이 다름: %+v", hidden)
+	}
+	for _, leak := range []string{protectedValue, "저장된 합성 도구 인자 원문", "저장된 합성 모델 글 원문"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatal("공개 활동에 보호 값 또는 상세 원문이 실림")
+		}
 	}
 	code, raw = request("GET", base+"/drafts/"+run.ID+"/status", "", "", token)
 	if code != 200 || json.Unmarshal(raw, &draft) != nil {

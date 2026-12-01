@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -360,12 +361,26 @@ func (h *Host) checkRestoredHeads(ctx context.Context, recoverDisconnected bool,
 				}
 				acceptedOpen = err == nil
 			} else {
-				err = ErrUnavailable
+				// 복구 기록 없이 열린 저널이 남았다. 운영자 복구(InspectUnfinished·RecoverUnfinished)가 풀 수 있는 경우, 곧 저널이
+				// 검증되고 결과 없는 시도가 있을 때만 복구 필요다. 손상된 저널이나 결과 없는 시도가 없는 저널은 그 복구로 풀 수
+				// 없으므로 지금처럼 무결성 오류로 둔다(#1046 이동찬 P2: 손상된 저널도 'E② 복구 필요'로 안내했다).
+				var events []e2proxy.Event
+				events, _, err = r.verifiedEvents(ctx)
+				if err == nil {
+					if pending, valid := unfinishedAttempts(events); valid && len(pending) != 0 {
+						err = ErrRecoveryRequired
+					} else {
+						err = ErrUnavailable
+					}
+				}
 			}
 		} else if matched {
 			err = r.completeAudit(ctx, expected.Phase)
 		}
 		h.remove(r)
+		if errors.Is(err, ErrRecoveryRequired) {
+			return ErrRecoveryRequired
+		}
 		if !matched || err != nil ||
 			(actual.Phase != e2checkpoint.Sealed && actual.Phase != e2checkpoint.Interrupted && !acceptedOpen) || actual != expected {
 			return ErrUnavailable

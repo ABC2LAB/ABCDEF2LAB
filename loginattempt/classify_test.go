@@ -70,6 +70,32 @@ func TestClassifyIdentifierOrderAndResponseFields(t *testing.T) {
 	}
 }
 
+// 등록 아이디가 앞선 대상 응답(자기 프로필·사용자 목록)에 그대로 나왔어도 그 칸은 규칙 1로 아이디 칸이고 등록 계정에 귀속된다
+// (2026-12-01 실제 VAmPI 회차). 응답에서 온 거르기는 이름 규칙(2·3)에만 남는다: 등록 아이디가 아닌 응답 값은 이름이
+// username이어도 아이디로 고르지 않고, CSRF 같은 칸은 그대로 fields_from_response다.
+func TestClassifyRegisteredIdentifierSeenInResponse(t *testing.T) {
+	seen := map[string]bool{"user1@owned.test": true, "csrf-token-1234567": true, "listed-other-user": true}
+	fromResponse := func(v string) bool { return seen[v] }
+	body := `{"username":"user1@owned.test","token":"csrf-token-1234567","password":"alpha-pass-1"}`
+	c, ok := Classify("POST", "application/json", []byte(body), testAccounts, fromResponse)
+	if !ok || c.IdentifierField != "username" || c.AccountLabel != "tester-a" || !c.PasswordRegistered || !c.Pair {
+		t.Fatalf("응답에 나온 등록 아이디를 귀속 못 함: id=%q label=%q registered=%v pair=%v", c.IdentifierField, c.AccountLabel, c.PasswordRegistered, c.Pair)
+	}
+	if strings.Join(c.FieldsFromResponse, ",") != "token" || strings.Join(c.OtherFields, ",") != "token" {
+		t.Fatalf("from=%v other=%v", c.FieldsFromResponse, c.OtherFields)
+	}
+	wrong := `{"username":"user1@owned.test","password":"not-the-pass"}`
+	c, ok = Classify("POST", "application/json", []byte(wrong), testAccounts, fromResponse)
+	if !ok || c.IdentifierField != "username" || c.AccountLabel != "tester-a" || c.PasswordRegistered {
+		t.Fatalf("틀린 비밀번호도 계정 귀속은 돼야 함(§5 아이디별 실패 셈): id=%q label=%q registered=%v", c.IdentifierField, c.AccountLabel, c.PasswordRegistered)
+	}
+	other := `{"username":"listed-other-user","password":"x"}`
+	c, ok = Classify("POST", "application/json", []byte(other), testAccounts, fromResponse)
+	if !ok || c.IdentifierField != "" || c.AccountLabel != "" || strings.Join(c.FieldsFromResponse, ",") != "username" {
+		t.Fatalf("등록 아이디가 아닌 응답 값을 이름 규칙으로 고름: id=%q label=%q from=%v", c.IdentifierField, c.AccountLabel, c.FieldsFromResponse)
+	}
+}
+
 func TestClassifyMultipartAndMethods(t *testing.T) {
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)

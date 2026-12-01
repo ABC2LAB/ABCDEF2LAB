@@ -452,6 +452,7 @@ func (s *Service) Call(ctx context.Context, r Request) (Response, error) {
 	case ReleaseStatus:
 		s.completeReleasesLocked(ctx)
 		view := s.releaseViewLocked()
+		view.E2HostRecoveryRequired = s.e2HostRecoveryRequired(ctx)
 		return Response{Version: Version, RequestID: r.RequestID, Release: &view}, nil
 	}
 	record, exists := s.jobs[r.JobID]
@@ -569,6 +570,14 @@ func (s *Service) Call(ctx context.Context, r Request) (Response, error) {
 		}
 		if runs >= inspect.MaxRuns || !withinBudget(used, inspect.Scope.Budget, inspect.AggregateBudget) {
 			return responseError(r, "budget_exhausted"), nil
+		}
+		// E② 감사 Host가 새 실행을 열 수 없으면(이전 회차의 열린 기록 등) 탐색·모델 비용을 쓰기 전에 거절한다. 시작 기록을
+		// 남기지 않으므로 초안은 ready로 남고 실행 횟수도 쓰지 않는다.
+		if admission, ok := s.backend.(E2HostAdmission); ok {
+			if reason := admission.E2HostAdmission(ctx, Execution{Principal: r.Principal, Job: record.Job, Inspection: inspect}); reason != "" {
+				log.Printf("진단 준비: E② 감사 Host가 새 실행을 열 수 없어 시작을 거절합니다(%s)", reason)
+				return busyResponse(r, reason), nil
+			}
 		}
 		if s.ctx.Err() != nil {
 			return responseError(r, "service_closed"), nil
