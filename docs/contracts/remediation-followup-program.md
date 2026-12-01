@@ -32,7 +32,7 @@
 | 판정 | DB 판정 행의 종류·값·결속(`job_ref`·`run_ref`·`e2_policy_ref`·세대·인스턴스·정책 참조·digest·대상 승인 판) | 행이 진위 실패(`record_integrity_failed`)이거나 봉인 `inclusion_failed`면 거부. 봉인 미확인은 진행 |
 | `Declaration`·`Policy` | `runs/<job_ref>/e3-declaration.json`·`e3-policy.json` | `VerifyFrozen`, 정책 참조·digest·대상 승인 판이 DB 행과 같음 |
 | `Verdict`·`Writes` | `runs/<job_ref>/e3-confirmation.json`(모르는 칸·뒤 바이트·다른 판 거부) | 실행 결속이 DB 행과 같고, 그 종류 판정이 하나이며 값이 DB 행과 같음 |
-| `Accounts` | 그 회차 E② 결속 정책의 `auth.accounts[].{label, credential.sha256}`(결속 디렉터리 찾기는 E② 결속 쪽이 정함) | 읽지 못하거나 비면 거부 |
+| `Accounts` | 그 회차 실행 결속 `runs/<job_ref>/policy.json`의 `auth.accounts[].{label, credential.sha256}`(`openRunBinding`: 운영자 승인 `authority.json`의 정책 해시와 같고 실행 정책 검증을 지남, #1069 이동찬 조사) | 정책 `run_ref`·`policy_ref`가 DB 행 결속과 같고 지금 발급 규칙(`run-<job>`·`policy-<job>`)이며, 승인 `task_id`가 판정 행 task와 같음. 계정 칸이 없거나 읽지 못하면 거부 |
 
 자격 판은 별도 번호가 아니라 자격 보호 파일 sha256이다(학습 로그인 재사용의 `credential_changed`와 같은 기준). 지금 판(`Current.Accounts`)은 실행 결속과 같은 규칙(`runAccounts`: 보호 파일이 저널 해시와 같은 등록 계정)으로 만든다.
 
