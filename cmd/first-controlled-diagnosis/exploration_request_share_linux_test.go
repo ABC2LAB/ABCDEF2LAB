@@ -31,6 +31,7 @@ func TestExplorationRequestCapReservesConfirmationThenShares(t *testing.T) {
 		{"floor", explorationRunBudget{Requests: 3}, 50, 1},
 		{"nothing left", explorationRunBudget{Requests: 1}, 50, 0},
 		{"confirmation takes all", explorationRunBudget{Requests: 8, Confirmation: 8}, 50, 0},
+		{"confirmation over run", explorationRunBudget{Requests: 8, Confirmation: 9}, 50, 0},
 		{"unknown run budget", explorationRunBudget{}, 50, 0},
 		{"zero share", explorationRunBudget{Requests: 400}, 0, 0},
 		{"share over limit", explorationRunBudget{Requests: 400}, 101, 0},
