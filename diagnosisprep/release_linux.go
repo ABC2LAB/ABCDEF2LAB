@@ -246,8 +246,15 @@ func (s *Service) releaseLocked(ctx context.Context, r Request, record receipt) 
 	// 응답의 기록은 방금 남긴 것이다(벽시계로 고르는 '최신'은 시계가 뒤로 가면 다른 작업 기록일 수 있다).
 	written := cloneReceipt(next).OperatorRelease
 	out.Record = written
+	out.E2HostRecoveryRequired = s.e2HostRecoveryRequired(ctx)
 	job := cloneReceipt(next).Job
 	return Response{Version: Version, RequestID: r.RequestID, Job: &job, Release: &out}
+}
+
+// e2HostRecoveryRequired는 backend가 E② 감사 Host의 열린 기록을 알려 줄 수 있으면 묻는다(해제 상태·결과의 "E② 복구 남음").
+func (s *Service) e2HostRecoveryRequired(ctx context.Context) bool {
+	reporter, ok := s.backend.(E2HostRecoveryReporter)
+	return ok && reporter.E2HostRecoveryRequired(ctx)
 }
 
 func explorationSession(closed bool) string {

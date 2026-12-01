@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -31,6 +32,22 @@ var ErrNotReady = errors.New("e2host: verification not ready")
 // ErrProofLimit은 이 실행이 내줄 수 있는 근거 체크포인트 수(maxSealChecks)를 다 썼다는 뜻이다. 다시 물어도 같으므로 부른
 // 쪽은 그 근거만 없는 것으로 친다. 기록 연결은 끊지 않는다.
 var ErrProofLimit = errors.New("e2host: evidence checkpoint limit reached")
+
+// ErrRecoveryRequired는 이전 실행의 열린 저널(복구 기록 없음)이 남아 새 실행을 열 수 없다는 뜻이다. 오프라인 운영자 복구
+// (product-e2-recover)가 필요하다. 결과 불명 시도를 숨기지 않으려고 자동으로 풀지 않는다(2026-12-01 사용자 결정).
+// ErrUnavailable로도 보인다.
+var ErrRecoveryRequired = fmt.Errorf("%w: open run needs operator recovery", ErrUnavailable)
+
+// AdmissionStatus는 Host가 지금 새 실행을 열 수 있는지다(읽기 전용, 실행 참조·MAC·시도 ID 같은 값은 싣지 않는다).
+// 회차 시작 전에 막혀 있으면 탐색 비용을 쓰기 전에 시작을 거절하려고 쓴다(2026-12-01 사용자 결정, VAmPI 4·5회차).
+type AdmissionStatus struct {
+	// ActiveRuns는 지금 이 Host에 열린 실행 수다(0이 아니면 새 실행을 열 수 없다).
+	ActiveRuns int `json:"active_runs"`
+	// OpenAllowed는 지금 새 실행을 열 수 있는지다(활성 실행 없음, 남은 저널 검사 통과).
+	OpenAllowed bool `json:"open_allowed"`
+	// RecoveryRequired는 이전 실행의 열린 저널이 남아 운영자 복구가 필요하다는 뜻이다.
+	RecoveryRequired bool `json:"recovery_required"`
+}
 
 // Host는 보관소 접속과 감사 키를 실행 프로세스에 넘기지 않는다.
 type Host struct {
@@ -179,14 +196,42 @@ func (h *Host) CheckEpoch(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// Admission은 새 실행을 열 수 있는지 본다(Open과 같은 검사, 실행은 만들지 않음). 이전 실행의 열린 저널이 남아 있으면
+// RecoveryRequired, 그 밖에 검사를 통과하지 못하면 오류다.
+func (h *Host) Admission(ctx context.Context) (AdmissionStatus, error) {
+	if h == nil || ctx == nil || ctx.Err() != nil {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	h.mu.Lock()
+	active := len(h.active)
+	h.mu.Unlock()
+	if active != 0 {
+		return AdmissionStatus{ActiveRuns: active}, nil
+	}
+	h.scanMu.Lock()
+	defer h.scanMu.Unlock()
+	switch err := h.checkRestoredHeads(ctx, false, "", nil); {
+	case err == nil:
+		return AdmissionStatus{OpenAllowed: true}, nil
+	case errors.Is(err, ErrRecoveryRequired):
+		return AdmissionStatus{RecoveryRequired: true}, nil
+	default:
+		return AdmissionStatus{}, err
+	}
+}
+
 func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision string) (*Session, error) {
 	if h == nil || ctx == nil || ctx.Err() != nil || scope.RunRef == "" || policyRevision == "" {
 		return nil, ErrUnavailable
 	}
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
-	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다.
-	if h.checkRestoredHeads(ctx, false, "", nil) != nil {
+	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다. 열린 저널이 남아 운영자 복구가 필요하면
+	// 그 오류(ErrRecoveryRequired, ErrUnavailable로도 보임)를 그대로 돌려준다.
+	if err := h.checkRestoredHeads(ctx, false, "", nil); err != nil {
+		if errors.Is(err, ErrRecoveryRequired) {
+			return nil, ErrRecoveryRequired
+		}
 		return nil, ErrUnavailable
 	}
 	h.mu.Lock()
