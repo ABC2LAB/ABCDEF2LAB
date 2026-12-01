@@ -21,10 +21,12 @@ import (
 // 후속, 사용자 결정 2026-12-01: #1038 뒤로 거의 모든 회차가 상한에 닿아 매번 마지막 관찰이 진단에서 빠졌다). 같은 경로면 기존
 // 발견에 합치고, 마감 뒤에 끝난 요청은 싣지 않는다. 흐름 탐색 수는 실은 만큼 늘고(경계 수와 맞춤) 예산에 쓰는 경계 몫은 그대로다.
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
-	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패), paused(통로 있음 + 상한 직전 일시정지).
+	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패), paused(통로 있음 + 상한 직전 일시정지),
+	// slow(순번 조회가 문맥이 끝날 때까지 멈춤), late(문맥이 끝난 뒤에야 순번을 돌려줘 관찰 저장이 다 쓴 시간 위에서 돎).
 	run := func(t *testing.T, variant string) (diagnosisflow.Snapshot, ExplorationPipelineResult) {
 		server, task, o, b, browser, http, _ := pipelineFixture(t)
 		audited, finalized := false, false
+		var capDeadline, finalizeDeadline time.Time
 		o.RecordCapClose = func(context.Context) {
 			if audited || finalized {
 				t.Error("종료 기록을 중복 호출했거나 마감 순서가 바뀜")
@@ -36,6 +38,10 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 			host, err := factory(ctx, binding, w)
 			// 상태 조회가 먼저 닫힘을 보는 길(원래도 cap_exhausted)과 섞이지 않게 조회 간격을 늘린다.
 			host.Session.StatusInterval = time.Second
+			if variant == "slow" || variant == "late" {
+				// 마감 몫을 짧게 해서 멈춘 순번 조회가 Finalize 몫을 다 쓰는지 빨리 본다(#1063 이동찬 P2).
+				host.Session.CloseTimeout = 2 * time.Second
+			}
 			reader := host.Reader.(*pipelinePrivateReader)
 			sequences := host.Sequences
 			stopped := false
@@ -84,10 +90,20 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 					}
 					return append([]uint64(nil), capClose...), nil
 				}
+			case "slow", "late":
+				host.CapCloseSequences = func(ctx context.Context, _ diagnosisflow.ExplorationBinding) ([]uint64, error) {
+					capDeadline, _ = ctx.Deadline()
+					<-ctx.Done()
+					if variant == "slow" {
+						return nil, ctx.Err()
+					}
+					return append([]uint64(nil), capClose...), nil
+				}
 			}
 			finalize := host.Session.Finalize
 			host.Session.Finalize = func(call context.Context, binding exploration.Binding) error {
 				finalized = true
+				finalizeDeadline, _ = call.Deadline()
 				if !audited {
 					t.Error("종료 기록을 비우기 전에 마감함")
 				}
@@ -105,6 +121,12 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 		}
 		if !audited || !finalized {
 			t.Fatal("운영자 종료 기록 또는 마감 누락")
+		}
+		if variant == "slow" || variant == "late" {
+			// 상한 마감 관찰 싣기는 Finalize 몫의 앞 절반에서 끝나야 흐름 마감 몫이 남는다.
+			if capDeadline.IsZero() || finalizeDeadline.IsZero() || !capDeadline.Before(finalizeDeadline) {
+				t.Fatalf("상한 마감 관찰 싣기 기한 %v가 마감 기한 %v 앞이 아님", capDeadline, finalizeDeadline)
+			}
 		}
 		if !result.Charge.Known || b.lease.closed() != 1 || browser.closes.Load() != 1 || http.deleted.Load() != 1 {
 			t.Fatal("pipeline lost the confirmed charge or left exploration resources alive", result.Charge)
@@ -125,6 +147,13 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 	failing, _ := run(t, "error")
 	// 일시정지 중 상한 마감: 이 PR 전처럼 PARTIAL·cap_exhausted로 진단에 넘어가고(run이 확인), 상한 직전 관찰은 싣지 않는다.
 	paused, pausedResult := run(t, "paused")
+	// 순번 조회가 멈추거나 늦어 상한 마감 관찰 싣기가 제 몫을 다 써도 흐름 마감은 남은 몫으로 끝나 PARTIAL·cap_exhausted로
+	// 진단에 넘어간다(run이 확인). 늦게 받은 순번은 이미 끝난 문맥이라 싣지 않는다.
+	slow, slowResult := run(t, "slow")
+	late, lateResult := run(t, "late")
+	if slowResult.Charge != withoutResult.Charge || lateResult.Charge != withoutResult.Charge {
+		t.Fatalf("늦은 상한 마감에서 경계 몫이 바뀜: %+v %+v", slowResult.Charge, lateResult.Charge)
+	}
 	if pausedResult.Charge != withoutResult.Charge {
 		t.Fatalf("일시정지 마감에서 경계 몫이 바뀜: %+v", pausedResult.Charge)
 	}
@@ -134,6 +163,12 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 		}
 		if n, _ := count(paused, path); n != 0 {
 			t.Fatalf("일시정지 중 마감에서 %s를 실음", path)
+		}
+		if n, _ := count(slow, path); n != 0 {
+			t.Fatalf("멈춘 순번 조회 뒤 %s가 발견에 들어감", path)
+		}
+		if n, _ := count(late, path); n != 0 {
+			t.Fatalf("시간이 끝난 뒤 받은 순번 %s를 실음", path)
 		}
 		if n, _ := count(without, path); n != 0 {
 			t.Fatalf("상한 마감 순번 없이 %s가 발견에 들어감", path)

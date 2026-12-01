@@ -122,6 +122,19 @@ func explorationFlowBinding(b exploration.Binding, digest string) diagnosisflow.
 	return diagnosisflow.ExplorationBinding{SessionRef: b.SessionRef, RunRef: b.RunRef, JobID: b.JobID, TaskID: b.TaskID, TargetRef: b.TargetRef, TargetRevision: b.TargetRevision, SourceDigest: digest}
 }
 
+// capCloseFinalizeShare는 상한 마감 관찰 싣기가 마감(Finalize) 문맥의 남은 시간 중 쓰는 몫의 분모다(절반). 나머지는 흐름
+// 마감(FinishExploration)과 host 마감 몫이다. 경계 순번 조회나 관찰 저장이 늦어도 회차는 부분 마감으로 진단에 넘어간다
+// (#1063 이동찬 P2).
+const capCloseFinalizeShare = 2
+
+// capCloseContext는 상한 마감 관찰 싣기용 문맥이다. 마감 문맥에 기한이 없으면 그 문맥을 그대로 따른다.
+func capCloseContext(call context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := call.Deadline(); ok {
+		return context.WithTimeout(call, time.Until(deadline)/capCloseFinalizeShare)
+	}
+	return context.WithCancel(call)
+}
+
 // RunExplorationPipeline는 정적 크롤→원본 Worker→private 관찰 마감→세션 종료를 실제 제품 단계에서 실행한다.
 // 경계 어댑터가 없으면 NOT_RUN을 남기고 기존 정적 크롤을 계속 쓸 수 있다. 목업·대체 모델을 만들지 않는다.
 func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o ExplorationPipelineOptions) (out ExplorationPipelineResult, err error) {
@@ -309,9 +322,11 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 			// 닫히는 순간의 도구 결과는 관찰 싣기가 닫힌 세션을 읽지 못해 빠졌다. 이미 실은 순번은 건너뛰고, 요청 수는 그대로다.
 			// 더 싣는 단계라 실패해도 지금처럼(#1039) 그 관찰만 빠지고 마감은 그대로 한다. 실패는 서버 로그에 남긴다.
 			if reason == string(exploration.CapExhausted) && host.CapCloseSequences != nil {
-				if e = drainCapClose(call); e != nil {
+				capCall, cancelCap := capCloseContext(call)
+				if e = drainCapClose(capCall); e != nil {
 					exploration.ReportFailure("cap_close_observed", e)
 				}
+				cancelCap()
 			}
 			// 취소·철회·경계 마감 뒤 새 observed 승격은 하지 않는다. 저장한 partial과 마감만 보존한다.
 			if e = o.Workflow.FinishExploration(call, b, reason); e != nil {
