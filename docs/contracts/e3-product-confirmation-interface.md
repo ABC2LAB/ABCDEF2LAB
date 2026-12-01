@@ -289,6 +289,8 @@ E②를 닫는 순서는 이렇다(사유별로 E②를 닫지 않는다).
 
 후보(메서드·E² 시도 경로 패턴, `pathmask.Readable` 모양)를 시험한 종류의 조회 경로 틀과 조각마다 맞춘다. 가린 조각(`{…}`)은 가린 조각끼리만 맞는다. GET이고 정확히 한 종류와 맞을 때만 잇고, 0개면 `link_none`, 둘 이상이면 `link_ambiguous`다. 이어진 판정이 CONFIRMED일 때만 후보 `level`이 `confirmed`이고, 그 밖에는 `suspected`다. 판정에는 검증된 연결의 후보 참조만 들어간다(`candidate_refs`).
 
+- (결정안, 구현 전) 조회 ID가 쿼리에 있는 종류(`read.id_query`)는 경로만으로 잇지 않는다. 후보 시도의 E② 관찰이 실제로 보낸 쿼리 키 이름 근거에 그 키가 있을 때만 잇고, 근거가 없으면 `link_none`이다([쿼리 ID 결정안](e3-read-query-id-decision.md) §3.4·§8-6).
+
 ## 10. 계약 시험
 
 `e3contract/run_test.go`·`types_test.go`. 실패 상태마다 판정·후보에 CONFIRMED가 없음을 공통으로 단언한다. 양성 대조로 정상 흐름은 CONFIRMED가 나와야 한다(아래 시험들이 공허하지 않게).

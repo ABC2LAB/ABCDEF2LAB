@@ -2,7 +2,7 @@
 
 상태: 결정안, 구현 전. 리뷰: 이동찬(E② 쪽 변경 포함). 구현은 승인 뒤 별도 PR이다.
 
-근거: 2026-12-01 실제 회차에서 crAPI의 확정 단계가 `declaration_missing`으로 꺼졌다. crAPI의 알려진 BOLA 중 정비 보고서 조회(`GET /workshop/api/mechanic/mechanic_report?report_id=…`)는 객체 ID가 쿼리에 있어서, 지금 선언 형식으로는 저장할 수 없다([2단계 대상](../evaluation/phase2-targets.md) §0.3·§2). 이 문서는 그 조회 하나를 선언으로 확정할 수 있게 하는 **최소 확장**만 정한다.
+근거: 2026-12-01 실제 회차에서 crAPI의 확정 단계가 `declaration_missing`으로 꺼졌다. 대상 구조로 보면 crAPI의 소유자 전용 자원 가운데 표식 텍스트 칸이 있고 시험 계정이 직접 만들 수 있는 것은 정비 보고서뿐이다(주문은 숫자 칸만 있고, 차량은 이미 있는 객체이며, 커뮤니티 글은 공유 자원이다, §7). 그런데 정비 보고서 조회(`GET /workshop/api/mechanic/mechanic_report?report_id=…`)는 객체 ID가 쿼리에 있어서 지금 선언 형식으로는 저장할 수 없다([2단계 대상](../evaluation/phase2-targets.md) §0.3·§2). 선언 대상은 대상 구조로만 고른다. 알려진 취약점 목록은 사람이 결과를 읽을 때만 본다([2단계 대상](../evaluation/phase2-targets.md) §0.1). 이 문서는 그 조회 하나를 선언으로 확정할 수 있게 하는 **최소 확장**만 정한다.
 
 ## 1. 지금 쿼리를 막는 곳
 
@@ -90,7 +90,13 @@
 ### 3.4 확정 단계·후보 연결
 
 - 조회 요청 칸은 그대로다(`ReadRequest`, ID는 생성 관찰 참조로 E²가 채움).
-- 모델 후보 연결(`run.go` `pathPatternMatches`): 후보의 경로 모양은 쿼리를 뺀 경로다. `id_query` 종류는 `path_template`(고정 경로)과 정확히 같을 때 맞는다.
+- 모델 후보 연결(`run.go` `linkCandidates`·`pathPatternMatches`, [인터페이스](e3-product-confirmation-interface.md) §9): 경로만으로 잇지 않는다(이동찬 리뷰 P2).
+  - 지금 후보(`e3contract.Candidate`)는 `Method`·`PathPattern`뿐이고 쿼리가 없다. `id_query` 종류의 고정 경로와 경로만 맞추면, 같은 경로에 `report_id`가 없거나 다른 쿼리 키만 있는 후보에도 CONFIRMED 판정이 붙는다.
+  - 그래서 후보에 검증된 쿼리 **키 이름** 근거를 더한다(`QueryKeys`, 키 이름만·정렬·값 없음). 출처는 그 후보 시도의 E② 관찰이 실제로 보낸 요청의 쿼리 키다. 모델이 적은 글은 출처가 아니다.
+  - `id_query` 종류는 GET이고, 경로가 `path_template`(고정 경로)과 정확히 같고, 키 근거에 `id_query` 키가 있을 때만 잇는다. 다른 키가 같이 있어도 된다(대상이 붙이는 다른 쿼리).
+  - 키 근거가 없거나(`QueryKeys` 비어 있음, 관찰 없음, 옛 후보) `id_query` 키가 없으면 `link_none`이다. 이어지지 않은 후보는 지금처럼 `suspected`이고 판정에 그 후보 참조가 들어가지 않는다.
+  - 경로 `{id}` 종류(지금 선언)는 지금 규칙 그대로다. 쿼리 키 근거를 보지 않는다.
+  - 키 근거는 E② 관찰 칸(`HTTPObservation`)에 쿼리 키 이름 목록이 없으면 새로 더해야 한다(값·digest 아님, 키 이름만). 이 칸을 더하는 것도 E② 변경이라 같은 구현 PR에서 이동찬님 리뷰를 받는다.
 - 리셋 게이트 잔존 점검이 생기면 같은 송신 규칙(쿼리 ID)을 쓴다.
 
 ### 3.5 화면
@@ -151,3 +157,11 @@
 3. 서버와 웹 파서를 한 PR에 넣는다.
 4. 정비 요청 본문 틀 안내: `mechanic_api`는 대상 자기 주소, 반복 최소.
 5. 구현 전 §6 확인을 러너가 한다.
+6. `id_query` 종류의 후보 연결은 경로와 검증된 쿼리 키 근거(`id_query` 키 있음)가 함께 맞을 때만 한다. 근거가 없으면 `link_none`이다(§3.4, 이동찬 리뷰 P2). 구현 PR의 회귀 시험 조건은 다음과 같다.
+   - `report_id`만 있는 후보: 연결된다.
+   - `report_id`와 다른 키가 같이 있는 후보: 연결된다.
+   - 쿼리 없는 후보: `link_none`.
+   - 다른 키만 있는 후보: `link_none`.
+   - 키 근거가 없는 옛 후보: `link_none`.
+   - 경로 `{id}` 종류의 지금 연결: 그대로다.
+   - 연결되지 않은 후보: CONFIRMED가 붙지 않는다(`suspected`).
