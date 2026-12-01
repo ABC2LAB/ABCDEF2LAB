@@ -82,7 +82,7 @@ it("원 조각 hatch 는 같은 색 빗금(패턴)으로 그리고 범례 칸도
   expect(hatchFill("red")).toContain("color-mix(in srgb, red 22%, var(--bg))");
 });
 
-it("원형 범례는 위험도 딱지(목록과 같은 모양) + 수다 — 두 대시보드 모두(사용자 11/30)", () => {
+it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + 수 줄(사용자 12/01 예시), 점검별은 위험도 딱지 + 수", () => {
   const v = (sev: Vuln["sev"]): Vuln => ({
     key: sev,
     title: sev,
@@ -93,11 +93,14 @@ it("원형 범례는 위험도 딱지(목록과 같은 모양) + 수다 — 두 
     at: "x",
     where: null,
   });
-  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("none")])} />);
+  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none")])} />);
   const rows = screen.getAllByRole("listitem");
-  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "위험도 미평가1"]);
-  expect(rows[0]?.querySelector(`.${s.sev}.${s.crit}`)).not.toBeNull();
-  expect(rows[4]?.querySelector(`.${s.sev}.${s["sev-none"]}`)).not.toBeNull();
+  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01)
+  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1"]);
+  // 딱지가 아니라 점 + 이름, 점 색 = 원형 조각 색
+  expect(rows[0]?.querySelector(`.${s.sev}`)).toBeNull();
+  expect((rows[0]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-crit)");
+  expect((rows[1]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-hi)");
   cleanup();
   render(
     <RingCard
@@ -147,4 +150,19 @@ it("전체 취약점 표의 판정 · 이행점검 딱지도 칸을 채우고 �
   expect(block?.[2]).toMatch(/width:\s*100%/);
   expect(block?.[2]).toMatch(/justify-content:\s*center/);
   expect(block?.[2]).not.toMatch(/justify-self:\s*start/);
+});
+
+it("전체 취약점 표의 위험도 딱지는 앞 점 없이 글자만(사용자 12/01)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
+    sel.split(",").some((one) => one.trim() === ".ov-vrow > .sev::before"),
+  );
+  expect(block?.[2]).toMatch(/display:\s*none/);
+});
+
+it("전체 취약점 표의 대상 고르기 · 찾기는 오른쪽으로 밀지 않는다(왼쪽 맨 앞, 사용자 12/01)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ov-vfind");
+  expect(block?.[2]).toBeDefined();
+  expect(block?.[2]).not.toMatch(/margin-left:\s*auto/);
 });
