@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
@@ -20,6 +21,10 @@ import (
 
 var ErrExplorationClosure = errors.New("exploration_cleanup_incomplete")
 var ErrExplorationObservation = errors.New("exploration_observation_unavailable")
+
+// errExplorationReaderClosed는 관찰 싣기가 경계 세션을 읽지 못해 실패한 경우다(diagnosisflow.ErrExplorationReaderClosed). 그 밖의
+// 관찰 싣기 실패와 같이 exploration.ErrUnavailable로도 보인다. 경계가 상한으로 닫힌 경합인지 가르는 데만 쓴다.
+var errExplorationReaderClosed = fmt.Errorf("%w: exploration reader session closed", exploration.ErrUnavailable)
 
 type explorationMCPContextKey struct{}
 
@@ -308,10 +313,11 @@ func (s *ExplorationSession) Run(ctx context.Context, w *agent.Worker, o agent.E
 				return nil
 			}
 			return &explorationObservedTool{CoreTool: tool, observe: func(ctx context.Context) error {
-				if s.options.Observe(ctx, s.options.Binding) != nil {
-					// 관찰 싣기는 활성 경계 세션에서만 읽는다. 도구 호출 도중 경계가 상한으로 먼저 닫았으면 관찰 실패가 아니라
-					// 상한 마감이다(1초 상태 조회보다 도구가 먼저 끝난 경우, 2026-12-01 NodeGoat 2회차 planning_exploration_failed).
-					if ctx.Err() == nil && s.boundaryCapClosed(ctx) {
+				if observeErr := s.options.Observe(ctx, s.options.Binding); observeErr != nil {
+					// 관찰 싣기는 활성 경계 세션에서만 읽는다. 도구 호출 도중 경계가 상한으로 먼저 닫아 관찰을 못 읽었으면 관찰 실패가
+					// 아니라 상한 마감이다(1초 상태 조회보다 도구가 먼저 끝난 경우, 2026-12-01 NodeGoat 2회차 planning_exploration_failed).
+					// 닫힌 세션을 못 읽은 실패만 그렇게 본다. 순번 0·중복, 관찰·저장 검증 실패는 같은 경합이어도 관찰 오류다(#1039 리뷰).
+					if ctx.Err() == nil && errors.Is(observeErr, errExplorationReaderClosed) && s.boundaryCapClosed(ctx) {
 						s.mu.Lock()
 						s.boundaryClosed = exploration.CapExhausted
 						s.mu.Unlock()

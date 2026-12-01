@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -84,5 +85,58 @@ func TestExplorationSessionCloseAdoptsBoundaryCap(t *testing.T) {
 	b.lease.stop(exploration.TargetEnded)
 	if err := session.Close(t.Context(), exploration.Completed); err != nil || session.ClosedReason() != exploration.Completed {
 		t.Fatalf("non-cap boundary close was relabeled: %s err=%v", session.ClosedReason(), err)
+	}
+}
+
+// readableClosedReader는 경계가 닫힌 뒤에도 세션을 읽는 reader다(닫힌 세션도 다음 세션 전까지 읽게 하는 수정 뒤의 모양).
+type readableClosedReader struct{ *pipelinePrivateReader }
+
+func (r readableClosedReader) Session(context.Context) (diagnosisflow.ExplorationBinding, error) {
+	return r.binding, nil
+}
+
+// 경계가 상한으로 닫히는 같은 경합에서도, 닫힌 세션을 못 읽은 실패가 아니면 관찰 오류로 남는다(#1039 이동찬 리뷰 P2):
+// 순번 0(결속 오류)과, 세션은 읽히는데 관찰 검증이 실패하는 경우를 상한 마감으로 덮지 않는다.
+func TestExplorationPipelineBoundaryCapDoesNotHideObservationErrors(t *testing.T) {
+	for _, mode := range []string{"zero-sequence", "invalid-observation"} {
+		t.Run(mode, func(t *testing.T) {
+			server, task, o, b, _, http, _ := pipelineFixture(t)
+			factory := o.OpenHost
+			o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
+				host, err := factory(ctx, binding, w)
+				host.Session.StatusInterval = time.Second
+				reader := host.Reader.(*pipelinePrivateReader)
+				if mode == "invalid-observation" {
+					host.Reader = readableClosedReader{reader}
+				}
+				sequences := host.Sequences
+				stopped := false
+				host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
+					if http.navigate.Load() == 0 || stopped {
+						return sequences(ctx, fb)
+					}
+					stopped = true
+					reader.mu.Lock()
+					seq := reader.add("/read/last", diagnosisflow.SourceBrowserXHR, nil)
+					if mode == "invalid-observation" {
+						row := reader.rows[seq]
+						row.Method = "DELETE"
+						reader.rows[seq] = row
+					}
+					reader.mu.Unlock()
+					b.lease.stop(exploration.CapExhausted)
+					seqs, err := sequences(ctx, fb)
+					if mode == "zero-sequence" {
+						seqs = append(seqs, 0)
+					}
+					return seqs, err
+				}
+				return host, err
+			}
+			_, err := server.RunExplorationPipeline(t.Context(), task, o)
+			if !errors.Is(err, ErrExplorationObservation) {
+				t.Fatal("observation error was hidden as a boundary cap close", err)
+			}
+		})
 	}
 }
