@@ -29,6 +29,10 @@ const SAVED_ACTIVITY_KEEP = Number.POSITIVE_INFINITY;
 /** 기록 칸 바닥에서 이만큼(px) 안에 있으면 새 줄이 올 때 바닥을 따라간다(위로 올려 읽는 중이면 그대로 둔다) */
 const FOLLOW_SLACK_PX = 48;
 
+/** 점검 중 칸의 활동 조회가 닫혔을 때(403) 안내 */
+export const LIVE_CLOSED_TEXT =
+  "활동 조회가 닫혔습니다. 점검이 끝났다면 보고서의 [에이전트 활동] 탭에서 저장된 기록을 볼 수 있습니다.";
+
 /** 주체 이름: 계획 · 주 에이전트 · 시스템 · 작업자 N(엔진 work#N). 그 밖은 서버가 worker 로 접어 준다 */
 export function whoText(worker: string): string {
   if (worker === "planner") return "계획";
@@ -267,6 +271,10 @@ function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live
     // 끝난 점검의 저장 활동 조회가 없는 서버(이 기능 전 판)는 403 으로 닫혀 있다 — 권한 문제처럼 보이지 않게 따로 말한다
     if (!live && activity.error instanceof ApiError && activity.error.status === 403)
       return <p className={s.empty}>이 서버는 끝난 점검의 활동 기록을 주지 않습니다.</p>;
+    // 점검 중 칸: 점검이 끝나면 제품 서버가 활동 조회를 닫는다(403). 화면이 '끝남'을 알아 칸을 치우기 전 잠깐 이 응답을 받을 수
+    // 있어, 읽기 실패 · [다시 시도]가 아니라 닫혔다고만 말한다(#1044 이경준 리뷰 참고). 저장 기록은 보고서 탭에서 본다
+    if (live && activity.error instanceof ApiError && activity.error.status === 403)
+      return <p className={s.empty}>{LIVE_CLOSED_TEXT}</p>;
     return <RunReadError resource="활동" error={activity.error} onRetry={activity.reload} />;
   }
   if (!activity.data) return <LoadingRow />;
