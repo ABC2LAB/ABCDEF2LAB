@@ -8,10 +8,11 @@
 // ※ 대상 로그인 방식(9칸) 상자는 9칸-2a에서 뺐다(아래 그리는 자리 주석).
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26): 시험 표시 · 해제 · 표시 진술은 없다. 시험 계정만 등록하라는 공지는 사용자 책임이고,
 //   서버는 자격이 저장된 등록 계정을 회차에 쓴다(#967).
-// ※ 계정 역할(계약 multi-account-authorization §2 · §2-1): 줄마다 운영자가 대상 서비스 역할(일반 사용자 · 관리자)을 고른다. 라벨 ·
-//   아이디로 짐작하지 않고 기본값도 두지 않는다(관리자를 일반 사용자로 잘못 두면 수평 확정이 거짓 확정을 낼 수 있다). 역할은
-//   자격을 저장한 계정에만 정해진다. 자격을 다시 넣으면 서버가 '다시 확인'으로 돌리고, 운영자가 새로 고른 역할만 다시 보낸다.
-//   세 번째 줄(계정 C)은 관리자 계정 등 선택 칸이다 — 비워 둬도 점검은 시작된다. JinDo 제품 관리자와는 상관없다.
+// ※ 계정 역할(계약 multi-account-authorization §2 · §2-1, 사용자 결정 D2 2026-12-01): 칸이 곧 역할이다 — 일반 회원 A · B 칸은
+//   member(같은 권한 등급), 관리자 칸은 admin 이다. 운영자가 그 칸에 자격을 저장하면 [저장]이 칸의 역할을 지금 자격 판에 진술한다
+//   (소속 · 직급 · 세부 역할은 묻지 않는다). 자격을 바꾸면 서버가 예전 진술을 다시 확인으로 돌리고, 같은 저장이 칸의 역할을 새 자격에
+//   다시 진술한다(D5: 예전 신원 · 소유 · 권한 확인은 승계하지 않음 — 실제 신원은 실행이 다시 확인). 관리자 칸은 비워 둬도 점검은
+//   시작된다. 대상 서비스 관리자이며 JinDo 제품 관리자와는 상관없다.
 
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 
@@ -46,9 +47,25 @@ export function pairLabels(rows: TargetAccount[] | null, owner?: string, cross?:
     return at(x) < at(y) ? -1 : 1;
   };
   // 정렬은 안정 정렬이라 같은 시각 · 모르는 시각끼리는 서버 순서가 남는다
-  const known = [...(rows ?? [])].sort(byRegistered).map((a) => a.ref);
-  const a = owner ?? known[0] ?? "tester-a";
-  const b = cross ?? known.find((r) => r !== a) ?? (a === "tester-b" ? "tester-a" : "tester-b");
+  // C에 먼저 등록한 관리자가 등록 순서만으로 A로 옮겨지면, 다음 A 입력이 관리자 자격을 덮어쓴다.
+  const reserved = (rows ?? [])
+    .filter((x) => x.role === "admin" || (x.roleReconfirmRequired && x.previousRole === "admin"))
+    .map((x) => x.ref);
+  const known = [...(rows ?? [])]
+    .filter((x) => !reserved.includes(x.ref))
+    .sort(byRegistered)
+    .map((a) => a.ref);
+  const available = (base: string, avoid: string[]): string => {
+    if (!avoid.includes(base)) return base;
+    for (let i = 2; i < 100; i++) {
+      const label = `${base}${i}`;
+      if (!avoid.includes(label)) return label;
+    }
+    return base;
+  };
+  const a = owner ?? known[0] ?? available("tester-a", reserved);
+  const b =
+    cross ?? known.find((r) => r !== a) ?? available(a === "tester-b" ? "tester-a" : "tester-b", [...reserved, a]);
   return [a, b];
 }
 
@@ -76,6 +93,10 @@ export function thirdLabel(rows: TargetAccount[] | null, a: string, b: string): 
 type Slot = {
   key: "A" | "B" | "C";
   label: string;
+  /** 칸의 역할(D2): A · B 는 일반 회원, C 는 관리자 */
+  role: AccountRole;
+  /** 화면 이름 */
+  title: string;
   user: RefObject<HTMLInputElement | null>;
   pass: RefObject<HTMLInputElement | null>;
 };
@@ -109,8 +130,6 @@ export function QuickTestAccount({
   const passB = useRef<HTMLInputElement>(null);
   const userC = useRef<HTMLInputElement>(null);
   const passC = useRef<HTMLInputElement>(null);
-  // 줄별로 고른 역할(라벨 → 값, 저장 전). 저장 · 대상 변경 때 비운다
-  const [roleEdits, setRoleEdits] = useState<Record<string, AccountRole | "">>({});
   // 지금 화면 대상. 늦게 온 이전 대상 응답은 버린다
   const current = useRef<string | null>(targetId);
 
@@ -120,7 +139,6 @@ export function QuickTestAccount({
     setRows(null);
     setError("");
     setDone("");
-    setRoleEdits({});
   }, [targetId]);
   // 지금 계정(상태 표시 · 이미 등록된 계정은 등록을 건너뛰려고). 대상 · 바깥 변경 때 다시 읽는다(안내는 그대로)
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision 은 다시 읽는 트리거
@@ -144,16 +162,11 @@ export function QuickTestAccount({
   const labelC = thirdLabel(rows, labelA, labelB);
   const slots: Slot[] = [
     // 줄 이름은 '계정 A · 계정 B'만(사용자 11/24: 소유 · 교차 글자는 헷갈려서 뺌 — A 가 만들고 B 가 읽는 역할은 정책 선언이 정함)
-    { key: "A", label: labelA, user: userA, pass: passA },
-    { key: "B", label: labelB, user: userB, pass: passB },
-    { key: "C", label: labelC, user: userC, pass: passC },
+    { key: "A", label: labelA, role: "member", title: "계정 A", user: userA, pass: passA },
+    { key: "B", label: labelB, role: "member", title: "계정 B", user: userB, pass: passB },
+    { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
   ];
   const find = (label: string) => rows?.find((a) => a.ref === label);
-  // 고른 역할(저장 전). 없으면 서버 진술을 보인다. 서버 진술이 없거나 다시 확인 대기면 '선택 안 함'이다.
-  const roleOf = (label: string): AccountRole | "" => {
-    if (Object.hasOwn(roleEdits, label)) return roleEdits[label];
-    return find(label)?.role ?? "";
-  };
 
   function save() {
     // 값은 여기서 한 번 읽고 바로 비운다(보내지 않는 경우도)
@@ -168,29 +181,20 @@ export function QuickTestAccount({
     setDone("");
     if (busy || !rows || !targetId) return;
     const filled = typed.filter((x) => x.username || x.password);
-    // 역할을 보낼 줄: 운영자가 이번 화면에서 역할을 고른 줄만 자격 교체 뒤 다시 진술한다. 기존 표시 역할을 자동으로
-    // 재진술하면 새 자격의 실제 역할을 확인하지 않은 채 예전 역할에 묶어 수평 비교를 잘못 허용할 수 있다.
-    const roleWrites = typed.flatMap((x) => {
-      const wanted = roleOf(x.label);
+    // 역할을 진술할 줄(D2): 이번에 자격을 넣은 칸, 그리고 자격은 있는데 진술이 없거나 자격 교체로 다시 확인 대기인 칸이다. 칸과 다른
+    // 역할이 이미 진술된 계정은 자격을 새로 넣지 않는 한 덮지 않는다(아래 꼬리표로 알린다).
+    const roleWrites = typed.filter((x) => {
       const server = find(x.label);
-      const typedCredential = !!(x.username || x.password);
-      const changed =
-        wanted !== (server?.role ?? "") ||
-        (wanted === "" && !!server?.roleReconfirmRequired && Object.hasOwn(roleEdits, x.label));
-      return changed || (typedCredential && Object.hasOwn(roleEdits, x.label) && wanted !== "")
-        ? [{ ...x, role: wanted === "" ? null : wanted }]
-        : [];
+      if (x.username || x.password) return true;
+      return (
+        !!server?.credentialConfigured &&
+        server.role === null &&
+        (!server.roleReconfirmRequired || server.previousRole === null || server.previousRole === x.role)
+      );
     });
     if (!filled.length && !roleWrites.length) {
       setError("아이디 · 비밀번호를 넣으세요");
       return;
-    }
-    for (const x of roleWrites) {
-      const hasCredential = !!find(x.label)?.credentialConfigured || filled.some((f) => f.key === x.key);
-      if (x.role !== null && !hasCredential) {
-        setError(`계정 ${x.key}: ${accountWriteFailureText(new Error("account_credential_required"))}`);
-        return;
-      }
     }
     for (const x of filled) {
       if (!isValidAccountLabel(x.label) || !validAccountCredential(x.username, x.password)) {
@@ -207,9 +211,8 @@ export function QuickTestAccount({
         if (!(await setAccountCredential(id, x.label, x.username, x.password)))
           throw new Error("credential_not_confirmed");
       }
-      // 역할은 자격 뒤에 보낸다(자격 교체가 서버 진술을 다시 확인으로 돌린 뒤에 새로 진술).
+      // 칸의 역할은 자격 뒤에 진술한다(자격 교체가 서버 진술을 다시 확인으로 돌린 뒤 새 자격에 묶이게).
       for (const x of roleWrites) {
-        if (x.role === null && !find(x.label)) continue;
         if (!(await setAccountRole(id, x.label, x.role))) throw new Error("role_not_confirmed");
       }
       return getAccounts({ id, origin: "", state: "approved" });
@@ -217,7 +220,6 @@ export function QuickTestAccount({
       .then((r) => {
         if (current.current !== id) return;
         setRows(r.accounts);
-        setRoleEdits({});
         setDone("저장함");
         onAdded?.();
       })
@@ -274,34 +276,52 @@ export function QuickTestAccount({
         else if (rows) state = a?.credentialConfigured ? "자격 등록됨" : "자격 없음";
         return (
           // biome-ignore lint/a11y/useSemanticElements: 아이디 · 비밀번호 두 칸 묶음(fieldset 테두리 없이)
-          <div className={s["acct-pair"]} role="group" aria-label={`계정 ${x.key}`} key={x.key}>
+          <div
+            className={s["acct-pair"]}
+            role="group"
+            aria-label={`계정 ${x.key}`}
+            key={`${targetId}:${x.key}:${x.label}`}
+          >
             <div className={s["acct-pair-h"]}>
               {/* 내부 별칭(vampi-a 등)은 서버 · 정책 선언이 계정을 가리키는 이름이라 화면엔 안 보이고 마우스를 올리면만(사용자 11/24) */}
-              <b title={`별칭 ${x.label}`}>{x.key === "C" ? "계정 C (선택)" : `계정 ${x.key}`}</b>
+              <b title={`별칭 ${x.label}`}>{x.title}</b>
+              {/* 칸의 역할(D2): 이 칸에 저장한 계정은 이 역할로 진술된다 */}
+              <span
+                className={cx(s.tag, s.in)}
+                title="대상 서비스에서의 권한입니다(JinDo 관리자와 상관없음). 보낼 수 있는 요청을 늘리지 않습니다."
+              >
+                {x.role === "admin" ? "관리자" : "일반 회원"}
+              </span>
               <span className={cx(s.tag, state === "자격 등록됨" ? s.in : s.ex)}>{state}</span>
               {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
               <LoginMethodTag account={a} />
-              {/* 자격을 바꿔 예전 역할 진술이 무효가 된 계정(§2-1): 역할을 다시 골라야 계정 비교에 쓴다 */}
+              {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 이전 역할이 다르면 자격을 다시 넣어야 한다. */}
               {a?.roleReconfirmRequired ? (
                 <span
                   className={cx(s.tag, s.out)}
-                  title={`자격이 바뀌어 예전 역할(${a.previousRole ? ACCOUNT_ROLE_TEXT[a.previousRole] : "모름"})을 새 자격에 이어 쓰지 않습니다. 역할을 다시 골라 저장하세요.`}
+                  title={
+                    a.previousRole && a.previousRole !== x.role
+                      ? "이전 역할이 칸과 달라 자격을 이 칸에 다시 넣어야 합니다."
+                      : "자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. [저장]하면 이 칸의 역할로 다시 진술합니다."
+                  }
                 >
                   역할 다시 확인
                 </span>
               ) : null}
-              <select
-                className={s.inp}
-                aria-label={`계정 ${x.key} 역할`}
-                title="대상 서비스에서 이 계정의 권한입니다(JinDo 관리자와 상관없음). 계정 비교(수평 · 수직 접근통제)에만 쓰고 보낼 수 있는 요청을 늘리지 않습니다."
-                value={roleOf(x.label)}
-                disabled={busy || !targetId || !rows}
-                onChange={(ev) => setRoleEdits((m) => ({ ...m, [x.label]: ev.target.value as AccountRole | "" }))}
-              >
-                <option value="">역할 선택 안 함</option>
-                <option value="member">{ACCOUNT_ROLE_TEXT.member}</option>
-                <option value="admin">{ACCOUNT_ROLE_TEXT.admin}</option>
-              </select>
+              {a?.roleReconfirmRequired && a.previousRole && a.previousRole !== x.role ? (
+                <span className={cx(s.tag, s.out)} title={`이전 진술은 ${ACCOUNT_ROLE_TEXT[a.previousRole]}였습니다.`}>
+                  이전 역할이 칸과 다름
+                </span>
+              ) : null}
+              {/* 칸과 다른 역할이 이미 진술된 계정(예: 관리자로 진술한 계정이 일반 회원 칸에 있음). 자격을 새로 넣어 저장해야 칸의 역할이 된다 */}
+              {a?.role && a.role !== x.role ? (
+                <span
+                  className={cx(s.tag, s.out)}
+                  title={`이 계정은 ${ACCOUNT_ROLE_TEXT[a.role]}(으)로 진술돼 있습니다.`}
+                >
+                  역할이 칸과 다름
+                </span>
+              ) : null}
               {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}
               {state === "자격 등록됨" ? (
                 <button

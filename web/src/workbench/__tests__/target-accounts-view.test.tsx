@@ -6,8 +6,10 @@ vi.mock("@/lib/diagnosis/api", () => ({ apiFetch: vi.fn() }));
 
 import { apiFetch } from "@/lib/diagnosis/api";
 
+import type { TargetAccount } from "../live/accounts";
 import { type Shell, ShellContext, type View } from "../shell";
 import { useWb } from "../store";
+import { pairLabels, QuickTestAccount, thirdLabel } from "../views/live/QuickTestAccount";
 import { TargetAccountsLive } from "../views/live/TargetAccountsLive";
 import { TargetLoginForm } from "../views/live/TargetLoginForm";
 
@@ -59,6 +61,11 @@ function serve() {
     if (method === "POST") return Promise.resolve({}) as never; // 등록
     if (method === "PUT" && path.endsWith("/credential"))
       return Promise.resolve({ account: { credential_configured: true } }) as never;
+    // 칸의 역할 진술(D2): 보낸 역할을 그대로 돌려준다
+    if (method === "PUT" && path.endsWith("/role"))
+      return Promise.resolve({
+        account: { credential_configured: true, role: JSON.parse(String(init?.body)).role },
+      }) as never;
     return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
   });
 }
@@ -166,14 +173,14 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(await box.findByText("저장함")).toBeInTheDocument();
   });
 
-  // 계정 역할(계약 multi-account-authorization §2 · §2-1): 줄마다 운영자가 고르고 기본값이 없다. 자격을 새로 넣으면서 고른 역할은
-  // 자격 PUT 뒤에 보낸다(서버가 자격 교체 때 진술을 다시 확인으로 돌리므로). 자격을 바꿔 무효가 된 진술은 '역할 다시 확인'으로
-  // 보이고, 관리자로 진술한 계정은 세 번째 줄(계정 C)에 온다. 다른 등록 계정은 아래 목록에 그대로 남는다(화면 배치 유지).
-  it("역할: 기본값 없이 고르고, 자격 뒤에 역할을 보내며, 다시 확인 · 관리자 줄을 보인다", async () => {
-    const calls: string[] = [];
+  // 계정 역할(D2, 계약 multi-account-authorization §2 · §2-1): 칸이 곧 역할이다 — A · B 는 일반 회원, C 는 관리자. 자격을 넣어 저장한
+  // 칸은 그 역할을 자격 PUT 뒤에 진술하고, 자격은 있는데 진술이 없거나 자격 교체로 다시 확인 대기인 칸도 칸의 역할로 진술한다. 관리자로
+  // 진술한 계정은 C 칸에 오고, 이미 맞게 진술된 칸은 다시 보내지 않는다. 다른 등록 계정은 아래 목록에 그대로 남는다(화면 배치 유지).
+  it("역할(D2): 칸의 역할을 자격 뒤에 진술하고, 다시 확인 대기 칸도 진술하며, 맞는 칸은 다시 보내지 않는다", async () => {
+    const calls: Array<{ call: string; body?: string }> = [];
     api.mockImplementation((path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push(`${method} ${path}`);
+      calls.push({ call: `${method} ${path}`, body: init?.body ? String(init.body) : undefined });
       if (path === "/api/product/targets")
         return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
       if (path === "/api/product/targets/t1/accounts" && method === "GET")
@@ -200,71 +207,214 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
         }) as never;
       if (method === "PUT" && path.endsWith("/credential"))
         return Promise.resolve({ account: { credential_configured: true } }) as never;
-      if (method === "PUT" && path.endsWith("/role")) {
-        const role = JSON.parse(String(init?.body)).role;
-        return Promise.resolve({ account: { credential_configured: true, role } }) as never;
-      }
+      if (method === "PUT" && path.endsWith("/role"))
+        return Promise.resolve({
+          account: { credential_configured: true, role: JSON.parse(String(init?.body)).role },
+        }) as never;
       return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
     });
     render(withRoute("classify"));
     fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
     const box = within(await screen.findByRole("region", { name: "시험 계정" }));
-    await waitFor(() => expect(box.getByLabelText("계정 C 역할")).toHaveValue("admin"));
-    expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
-      "title",
-      "별칭 svc-admin",
+    await waitFor(() =>
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+        "title",
+        "별칭 svc-admin",
+      ),
     );
-    // 진술이 없으면 '선택 안 함'(라벨 · 아이디로 짐작하지 않는다)
-    expect(box.getByLabelText("계정 A 역할")).toHaveValue("");
-    // 자격을 바꿔 무효가 된 진술은 다시 확인으로 보이고, 선택은 비어 있다
+    expect(within(box.getByRole("group", { name: "계정 A" })).getByText("일반 회원")).toBeInTheDocument();
+    expect(within(box.getByRole("group", { name: "계정 C" })).getByText("관리자")).toBeInTheDocument();
+    // 역할 선택 상자는 없다(칸이 곧 역할)
+    expect(box.queryByLabelText("계정 A 역할")).toBeNull();
     expect(within(box.getByRole("group", { name: "계정 B" })).getByText("역할 다시 확인")).toBeInTheDocument();
-    expect(box.getByLabelText("계정 B 역할")).toHaveValue("");
-    // 관리자도 A · B 도 아닌 계정은 아래 목록에 그대로 있다
     expect(within(screen.getByLabelText("계정 목록")).getByText("extra")).toBeInTheDocument();
 
-    // A: 자격을 새로 넣으며 일반 사용자, B: 역할만 다시 골라 저장
     fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "u-a" } });
     fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-pass-a-1234" } });
-    fireEvent.change(box.getByLabelText("계정 A 역할"), { target: { value: "member" } });
-    fireEvent.change(box.getByLabelText("계정 B 역할"), { target: { value: "member" } });
     calls.length = 0;
     fireEvent.click(box.getByRole("button", { name: "저장" }));
     expect(await box.findByText("저장함")).toBeInTheDocument();
-    const writes = calls.filter((c) => !c.startsWith("GET"));
-    expect(writes).toEqual([
+    const writes = calls.filter((c) => !c.call.startsWith("GET"));
+    expect(writes.map((c) => c.call)).toEqual([
       "PUT /api/product/targets/t1/accounts/member-a/credential",
       "PUT /api/product/targets/t1/accounts/member-a/role",
       "PUT /api/product/targets/t1/accounts/member-b/role",
     ]);
-    // 손대지 않은 관리자 줄은 다시 보내지 않는다
-    expect(calls).not.toContain("PUT /api/product/targets/t1/accounts/svc-admin/role");
+    expect(writes.slice(1).map((c) => JSON.parse(c.body ?? "{}").role)).toEqual(["member", "member"]);
+    // 이미 관리자로 진술된 C 칸은 다시 보내지 않는다
+    expect(calls.map((c) => c.call)).not.toContain("PUT /api/product/targets/t1/accounts/svc-admin/role");
   });
 
-  it("기존 역할을 다시 고르지 않고 자격만 바꾸면 역할을 자동 재진술하지 않는다", async () => {
-    const writes: string[] = [];
+  // 칸과 다른 역할이 이미 진술된 계정은 자격을 새로 넣지 않는 한 덮지 않는다(꼬리표로 알림). 자격을 넣어 저장하면 칸의 역할이 된다.
+  it("역할(D2): 칸과 다른 진술은 자격을 새로 넣을 때만 칸의 역할로 바뀐다", async () => {
+    const calls: string[] = [];
+    let role = "admin";
     api.mockImplementation((path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
       if (path === "/api/product/targets")
         return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
       if (path === "/api/product/targets/t1/accounts" && method === "GET")
         return Promise.resolve({
-          accounts: [{ label: "tester-a", credential_configured: true, role: "member" }],
+          accounts: [
+            {
+              label: "tester-a",
+              credential_configured: true,
+              role,
+              role_stated_by: "ARTEX",
+              role_stated_at: "2026-11-26T10:03:00Z",
+            },
+          ],
         }) as never;
-      if (method === "PUT") {
-        writes.push(path);
-        if (path.endsWith("/credential")) return Promise.resolve({ account: { credential_configured: true } }) as never;
+      if (method === "PUT" && path.endsWith("/credential"))
+        return Promise.resolve({ account: { credential_configured: true } }) as never;
+      if (method === "PUT" && path.endsWith("/role")) {
+        role = JSON.parse(String(init?.body)).role;
+        return Promise.resolve({ account: { credential_configured: true, role } }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(
+      <QuickTestAccount
+        target={{ id: "t1", origin: "https://a.example", state: "approved" }}
+        owner="tester-a"
+        cross="tester-b"
+      />,
+    );
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    await waitFor(() =>
+      expect(within(box.getByRole("group", { name: "계정 A" })).getByText("역할이 칸과 다름")).toBeInTheDocument(),
+    );
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(calls.some((c) => c.endsWith("/role"))).toBe(false);
+    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "u-a2" } });
+    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-pass-a-5678" } });
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("저장함")).toBeInTheDocument();
+    expect(role).toBe("member");
+  });
+
+  it("관리자 C를 먼저 등록해도 C에 남고, 다음 A의 자격은 새 일반 회원 라벨에 저장한다", async () => {
+    const calls: string[] = [];
+    const accounts: Array<{ label: string; credential_configured: boolean; role?: string; registered_at: string }> = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({ accounts: accounts.map((a) => ({ ...a })) }) as never;
+      if (method === "POST") {
+        const label = JSON.parse(String(init?.body)).label as string;
+        accounts.push({ label, credential_configured: false, registered_at: "2026-12-01T10:00:00Z" });
+        return Promise.resolve({ account: { label } }) as never;
+      }
+      const label = path.split("/").at(-2) ?? "";
+      const account = accounts.find((a) => a.label === label);
+      if (method === "PUT" && path.endsWith("/credential") && account) {
+        account.credential_configured = true;
+        return Promise.resolve({ account: { ...account } }) as never;
+      }
+      if (method === "PUT" && path.endsWith("/role") && account) {
+        account.role = JSON.parse(String(init?.body)).role;
+        return Promise.resolve({ account: { ...account } }) as never;
       }
       return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
     });
     render(withRoute("classify"));
     fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
-    const box = within(await screen.findByRole("region", { name: "시험 계정" }));
-    await waitFor(() => expect(box.getByLabelText("계정 A 역할")).toHaveValue("member"));
-    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "new-user" } });
-    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-new-pass-1234" } });
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    await waitFor(() => expect(box.getByRole("button", { name: "저장" })).toBeEnabled());
+    fireEvent.change(box.getByLabelText("계정 C 아이디"), { target: { value: "admin-user" } });
+    fireEvent.change(box.getByLabelText("계정 C 비밀번호"), { target: { value: "synthetic-admin-pass" } });
     fireEvent.click(box.getByRole("button", { name: "저장" }));
-    expect(await box.findByText("저장함")).toBeInTheDocument();
-    expect(writes).toEqual(["/api/product/targets/t1/accounts/tester-a/credential"]);
+    await waitFor(() => expect(accounts.find((a) => a.label === "tester-c")?.role).toBe("admin"));
+    await waitFor(() =>
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+        "title",
+        "별칭 tester-c",
+      ),
+    );
+    expect(within(box.getByRole("group", { name: "계정 A" })).getByText("계정 A")).toHaveAttribute(
+      "title",
+      "별칭 tester-a",
+    );
+    calls.length = 0;
+    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "member-user" } });
+    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-member-pass" } });
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(accounts.find((a) => a.label === "tester-a")?.role).toBe("member"));
+    expect(calls).toContain("PUT /api/product/targets/t1/accounts/tester-a/credential");
+    expect(calls).not.toContain("PUT /api/product/targets/t1/accounts/tester-c/credential");
+  });
+
+  it("기존 관리자 라벨이 기본 A 이름과 같아도 자동 배치에서 제외한다", () => {
+    const admin = {
+      ref: "tester-a",
+      role: "admin",
+      roleReconfirmRequired: false,
+      previousRole: null,
+      registeredAt: 1,
+    } as TargetAccount;
+    const [a, b] = pairLabels([admin]);
+    expect([a, b, thirdLabel([admin], a, b)]).toEqual(["tester-a2", "tester-b", "tester-a"]);
+  });
+
+  it("선언 변경으로 칸의 계정 라벨이 바뀌면 남아 있던 자격 입력을 지운다", async () => {
+    const calls: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({ accounts: [] }) as never;
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    const target = { id: "t1", origin: "https://a.example", state: "approved" as const };
+    const view = (owner: string) => <QuickTestAccount target={target} owner={owner} cross="peer" />;
+    const { rerender } = render(view("old-owner"));
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    await waitFor(() => expect(box.getByRole("button", { name: "저장" })).toBeEnabled());
+    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "old-user" } });
+    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-old-pass" } });
+    rerender(view("new-owner"));
+    expect(box.getByLabelText("계정 A 아이디")).toHaveValue("");
+    expect(box.getByLabelText("계정 A 비밀번호")).toHaveValue("");
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
+  });
+
+  it("이전 관리자 진술이 다시 확인 대기인 A는 빈 저장으로 member로 바꾸지 않는다", async () => {
+    const calls: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [
+            {
+              label: "owner",
+              credential_configured: true,
+              role_reconfirm_required: true,
+              previous_role: "admin",
+            },
+          ],
+        }) as never;
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(
+      <QuickTestAccount
+        target={{ id: "t1", origin: "https://a.example", state: "approved" }}
+        owner="owner"
+        cross="peer"
+      />,
+    );
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    expect(await box.findByText("이전 역할이 칸과 다름")).toBeInTheDocument();
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
   });
 
   // #972 이동찬 P2: 서버 목록은 라벨순이다. 선언이 없으면 A · B 는 등록 순서라, 뒤에 등록한 라벨 앞 계정이 A 를 빼앗지 않는다
@@ -285,6 +435,11 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       if (path === "/api/product/targets/t1/login" && method === "GET") return Promise.resolve({}) as never;
       if (method === "PUT" && path.endsWith("/credential"))
         return Promise.resolve({ account: { credential_configured: true } }) as never;
+      // 칸의 역할 진술(D2): 보낸 역할을 그대로 돌려준다
+      if (method === "PUT" && path.endsWith("/role"))
+        return Promise.resolve({
+          account: { credential_configured: true, role: JSON.parse(String(init?.body)).role },
+        }) as never;
       return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
     });
     render(withRoute("classify"));
@@ -376,6 +531,11 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       if (method === "POST") return Promise.resolve({}) as never;
       if (method === "PUT" && path.endsWith("/credential"))
         return Promise.resolve({ account: { credential_configured: true } }) as never;
+      // 칸의 역할 진술(D2): 보낸 역할을 그대로 돌려준다
+      if (method === "PUT" && path.endsWith("/role"))
+        return Promise.resolve({
+          account: { credential_configured: true, role: JSON.parse(String(init?.body)).role },
+        }) as never;
       return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
     });
     render(withRoute("classify"));
