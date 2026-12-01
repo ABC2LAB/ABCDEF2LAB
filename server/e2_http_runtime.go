@@ -335,16 +335,15 @@ func (r *E2HTTPRuntime) currentAccountAuth(strict bool) (auth map[string]string,
 	return auth, true
 }
 
-// programAuthLabels는 프로그램 인증 준비 결과가 있는 계정 라벨이다. 모델 로그인 판정기가 없으면 모든 계정이 여기에 든다.
+// programAuthLabels는 프로그램 인증 준비 결과가 있는 계정 라벨이다. 모델 로그인 판정기가 없는 회차(프로그램 로그인 결속·선택
+// 후보 검증·판정 설정 없는 정책)는 계정 상태가 모두 프로그램 결과라 모든 계정이 여기에 든다(세션을 잃으면 session_not_found로
+// 덮는 #936 동작 유지, #1042 재상 봇·동찬 P2).
 func (r *E2HTTPRuntime) programAuthLabels() map[string]bool {
 	r.accountAuthMu.Lock()
 	defer r.accountAuthMu.Unlock()
 	out := make(map[string]bool, len(r.accountAuth))
 	for label := range r.accountAuth {
 		out[label] = true
-	}
-	if r.loginAttempts == nil {
-		out = nil
 	}
 	return out
 }
