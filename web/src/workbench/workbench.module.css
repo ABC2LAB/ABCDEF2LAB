@@ -6704,7 +6704,7 @@ select.dash-pick {
   font-weight: 650;
   line-height: 1.15;
 }
-/* 미조치가 있으면 빨강 */
+/* 수정 미확인이 있으면 빨강 */
 .ov-kalert {
   color: var(--hi);
 }
