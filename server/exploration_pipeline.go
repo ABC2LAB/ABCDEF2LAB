@@ -194,6 +194,9 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 				continue
 			}
 			if _, e = o.Workflow.ReportObserved(call, b, seq); e != nil {
+				if errors.Is(e, diagnosisflow.ErrExplorationReaderClosed) {
+					return errExplorationReaderClosed
+				}
 				return exploration.ErrUnavailable
 			}
 			lastSeq = seq

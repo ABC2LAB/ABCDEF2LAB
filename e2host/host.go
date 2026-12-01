@@ -253,7 +253,12 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		return Verification{}, ErrUnavailable
 	}
 	events, head, err := r.verifiedEvents(ctx)
-	if err != nil || head.Phase != e2checkpoint.Open || !allAttemptsFinished(events) ||
+	// 다른 호출의 시도가 아직 송신 중이어도(intent만 있음) 근거를 낸다. 찾는 결과 행이 그 시도가 끝났다는 근거이고, 내준
+	// 체크포인트는 봉인 때 최종 저널의 앞부분인지 따로 확인한다. 저널 전체가 끝나기를 요구하면 동시 Worker가 있는 회차에서
+	// 근거 조회가 거부되고, 그 거부가 기록 연결을 끊어 송신 중이던 시도의 결과 기록이 실패한다(감사 잠금 → 마감 미확인,
+	// 2026-12-01 crAPI 실제 회차). 짝이 깨진 저널은 지금처럼 거부한다.
+	_, paired := unfinishedAttempts(events)
+	if err != nil || head.Phase != e2checkpoint.Open || !paired ||
 		head.Checkpoint.Version != e2proxy.JournalVersionV3 || head.Checkpoint.Scope != r.scope {
 		return Verification{}, ErrUnavailable
 	}

@@ -271,6 +271,7 @@ func TestProductExplorationPolicyValidation(t *testing.T) {
 		"mcp path":          func(p *productExplorationPolicy) { p.MCPURL = "http://explore-mcp:8931/other" },
 		"mcp https":         func(p *productExplorationPolicy) { p.MCPURL = "https://explore-mcp:8931/mcp" },
 		"external cap":      func(p *productExplorationPolicy) { p.MaxExternalRequests = maxExplorationExternal + 1 },
+		"request share":     func(p *productExplorationPolicy) { p.RequestSharePercent = explorationRequestShareMax + 1 },
 	} {
 		p := good
 		change(&p)
@@ -311,17 +312,17 @@ func TestProductExplorationOptionsUseInstalledHost(t *testing.T) {
 	f := newHostFixture(t)
 	f.host.maxExternalRequests = 6
 	runtime.product = &productRuntime{exploration: f.host, targets: &productTargetRegistry{}}
-	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow)
+	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
 	if !ok || options.OpenHost == nil || options.Binding.Limits.MaxExternalRequests != 6 || options.Binding.Validate() != nil {
 		t.Fatalf("installed exploration host not used: %+v", options.Binding.Limits)
 	}
 	loaded.launch.ModelExecutionMode = "local"
-	options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow)
+	options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
 	if options.OpenHost == nil || options.Binding.Limits.MaxExternalRequests != 0 || options.Binding.Validate() != nil {
 		t.Fatalf("full local mode got external requests: %+v", options.Binding.Limits)
 	}
 	runtime.product.exploration = nil
-	if options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow); options.OpenHost != nil {
+	if options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget); options.OpenHost != nil {
 		t.Fatal("exploration host invented without an installed policy block")
 	}
 }
@@ -363,7 +364,7 @@ func TestProductExplorationOptionsBindRunCredentials(t *testing.T) {
 	loaded.productConnection = &productTargetConnection{IP: rec.SelectedIP, SPKI: rec.Target.TLSSPKISHA256, jobID: execution.Job.ID}
 	loaded.policy.Auth = &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "a", Credential: server.E2HTTPFilePin{File: "cred-a.json"}}}}
 	loaded.materials = map[string][]byte{"cred-a.json": []byte(`{"username":"tester-a","password":"12345"}`)}
-	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow)
+	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
 	if !ok || options.OpenHost == nil {
 		t.Fatal("installed exploration host not used")
 	}

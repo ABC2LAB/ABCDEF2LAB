@@ -484,6 +484,11 @@
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.03em;
+  /* 누르면 전체 대시보드로 가는 버튼(사용자 12/01) — 버튼 기본 모양을 걷는다 */
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 /* 로고는 JinDo 글자와 같은 색(.brand의 --rail-ink)을 물려받는다 */
 .brand svg {
@@ -6962,11 +6967,22 @@ select.dash-pick {
   font-size: 12.5px;
   color: var(--ink-3);
 }
+/* 판정 · 이행점검 딱지도 위험도 딱지처럼 칸을 채우고 글자 가운데 — 확정 · 검토 필요, 점검 · 미점검이 줄마다 같은 폭 · 같은
+   자리(사용자 11/30). 딱지 없는 이행점검 칸(— · 확인 중 · 못 읽음)도 가운데 */
 .ov-vrow > .vd,
 .ov-vrow > .tag {
-  justify-self: start;
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
   /* .tag.out 의 위쪽 붙임(세로 칸용)을 줄 안에서는 가운데로 */
   align-self: center;
+}
+.ov-vrow > .ov-vfum {
+  text-align: center;
+}
+/* 전체 취약점 표의 위험도 딱지는 앞 점 없이 글자만(사용자 12/01) */
+.ov-vrow > .sev::before {
+  display: none;
 }
 /* 취약점 줄: 제목 + 관련 경로(같은 제목이 여러 줄일 때 가른다) */
 .ov-ft {
@@ -6986,11 +7002,12 @@ select.dash-pick {
   color: var(--ink-3);
 }
 /* 발견된 취약점 원형(사용자 11/30): 원형 + 위험도 범례 줄(색 칸 · 이름 · 수). 좁으면 범례가 아래로 */
+/* 발견된 취약점(사용자 12/01 예시): 원형을 가운데 위에, 밑에 위험도별 줄 목록 */
 .ov-dwrap {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 16px 28px;
+  gap: 18px;
 }
 .ov-donut {
   position: relative;
@@ -7027,7 +7044,7 @@ select.dash-pick {
   stroke: var(--rule);
 }
 .ov-dleg {
-  flex: 1 1 180px;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -7040,10 +7057,25 @@ select.dash-pick {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 2px;
-  border-bottom: 1px solid var(--rule);
+  padding: 9px 4px;
   font-size: 13px;
   color: var(--ink-2);
+}
+.ov-dli + .ov-dli {
+  border-top: 1px solid var(--rule);
+}
+/* 줄 앞: 조각 색 점 + 위험도 이름 */
+.ov-dlk {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ov-dldot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
 }
 .ov-dlv {
   color: var(--ink);
@@ -7063,15 +7095,11 @@ select.dash-pick {
   align-items: center;
   gap: 8px 12px;
 }
-.ov-vfu {
-  padding-left: 12px;
-  border-left: 1px solid var(--rule);
-}
-/* 대상 고르기 · 찾기는 한 덩어리로 꺾는다(칩 옆에 자리가 없으면 둘이 함께 다음 줄로) */
+
+/* 대상 고르기 · 찾기는 한 덩어리로 거르기 줄 왼쪽 맨 앞(사용자 12/01) — 좁으면 위험도 버튼이 다음 줄로 */
 .ov-vfind {
   display: inline-flex;
   gap: 8px;
-  margin-left: auto;
 }
 .ov-vsel,
 .ov-vq {
@@ -7094,7 +7122,7 @@ select.dash-pick {
 .ov-vth,
 .ov-vrow {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 128px) 76px 92px 44px;
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 128px) 76px 76px 44px;
   align-items: center;
   gap: 12px;
   padding: 9px 6px;
@@ -7104,6 +7132,31 @@ select.dash-pick {
   border-bottom: 1px solid var(--rule);
   font-size: 12px;
   color: var(--ink-3);
+}
+/* 머리 줄 '발견' 정렬 버튼: 머리 글자처럼 보이게, 누른 동안만 진하게(사용자 12/01) */
+.ov-vsort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ov-vsort:hover,
+.ov-vsort[aria-pressed="true"] {
+  color: var(--ink);
+}
+/* 정렬 화살표: 작게, 기본(정렬 전)일 땐 옅게 */
+.ov-varr {
+  font-size: 9px;
+  line-height: 1;
+}
+.ov-varr-idle {
+  opacity: 0.45;
 }
 .ov-vrows {
   display: flex;

@@ -44,6 +44,11 @@ type productExplorationPolicy struct {
 	// 명령은 진단 Bash와 같은 격리 실행 안에서 돌고 나가는 길은 직접 입구 하나다(exploresandbox). 엔진 컨테이너가 진단 Bash
 	// 샌드박스를 띄울 수 없으면 그 회차는 Bash 없이 탐색한다.
 	DirectBash *bool `json:"direct_bash,omitempty"`
+	// RequestSharePercent는 회차 대상 요청 수 N에서 E③ 확정 몫을 뗀 나머지 가운데 탐색이 쓸 수 있는 비율(1~100%)이다.
+	// 진단은 N에서 탐색이 실제로 쓴 수를 뺀 나머지를 받으므로(P1-E), 탐색이 덜 쓰면 남은 몫은 진단이 쓴다. 탐색이 N을 다 써서
+	// 진단이 굶지 않게 한다(2026-12-01 NodeGoat 실제 회차, 사용자 결정). 비우면 기본값(절반)이고, 이 칸이 없는 이전 설치도
+	// 기본값으로 읽는다.
+	RequestSharePercent uint64 `json:"request_share_percent,omitempty"`
 }
 
 const (
@@ -54,6 +59,9 @@ const (
 	// unix 소켓 경로(sun_path) 상한보다 짧게 둔다.
 	maxExplorationSocketPath = 100
 	maxExplorationExternal   = 4096
+	// 탐색이 쓸 수 있는 회차 대상 요청 비율의 기본값·상한(%, request_share_percent).
+	explorationRequestShareDefault = 50
+	explorationRequestShareMax     = 100
 	// 탐색 직접 Bash: 진단 Bash와 같은 helper, 명령 하나의 시간·정리 상한, 출력 캡처 상한(모델 입력은 바깥에서 가린다).
 	explorationBashHelper  = "/app/e2-bash-sandbox"
 	explorationBashTimeout = 2 * time.Minute
@@ -74,7 +82,7 @@ var errExplorationPolicy = errors.New("exploration_policy_invalid")
 func (p productExplorationPolicy) validate() error {
 	if !filepath.IsAbs(p.ControlSocket) || filepath.Clean(p.ControlSocket) != p.ControlSocket || len(p.ControlSocket) > maxExplorationSocketPath ||
 		!filepath.IsAbs(p.BoundaryCAFile) || filepath.Clean(p.BoundaryCAFile) != p.BoundaryCAFile || !validSHA256Hex(p.BoundaryCASHA256) ||
-		p.MaxExternalRequests > maxExplorationExternal {
+		p.MaxExternalRequests > maxExplorationExternal || p.RequestSharePercent > explorationRequestShareMax {
 		return errExplorationPolicy
 	}
 	proxy, err := url.Parse(p.DirectProxy)
@@ -96,7 +104,16 @@ func withExplorationDefaults(p productExplorationPolicy) productExplorationPolic
 		on := true
 		p.DirectBash = &on
 	}
+	p.RequestSharePercent = explorationRequestShare(p.RequestSharePercent)
 	return p
+}
+
+// explorationRequestShare는 설치 칸의 탐색 비율이다. 비었으면(이전 설치 포함) 기본값이다.
+func explorationRequestShare(percent uint64) uint64 {
+	if percent == 0 {
+		return explorationRequestShareDefault
+	}
+	return percent
 }
 
 func validSHA256Hex(s string) bool {
@@ -118,6 +135,8 @@ type productExplorationHost struct {
 	roots               *x509.CertPool
 	mcpURL              string
 	maxExternalRequests uint64
+	// requestSharePercent는 탐색이 쓸 수 있는 회차 대상 요청 비율이다(request_share_percent, 기본값 채움).
+	requestSharePercent uint64
 	// 직접 Bash(정책이 끄지 않았을 때). caPEM은 경계 CA 사본, bashRoot는 호출 디렉터리를 둘 0700 디렉터리다(처음 쓸 때
 	// 만든다. 호출 디렉터리는 호출이 끝날 때 지운다).
 	directBash bool
@@ -147,7 +166,7 @@ func newProductExplorationHost(p productExplorationPolicy, caPEM []byte) (*produ
 	}
 	proxy, _ := url.Parse(p.DirectProxy)
 	return &productExplorationHost{control: exploreboundary.ControlClient{Path: p.ControlSocket, Timeout: explorationControlTimeout}, proxy: proxy, roots: roots,
-		mcpURL: p.MCPURL, maxExternalRequests: p.MaxExternalRequests, directBash: p.DirectBash != nil && *p.DirectBash, bashHelper: explorationBashHelper,
+		mcpURL: p.MCPURL, maxExternalRequests: p.MaxExternalRequests, requestSharePercent: explorationRequestShare(p.RequestSharePercent), directBash: p.DirectBash != nil && *p.DirectBash, bashHelper: explorationBashHelper,
 		caPEM: append([]byte(nil), caPEM...)}, nil
 }
 
