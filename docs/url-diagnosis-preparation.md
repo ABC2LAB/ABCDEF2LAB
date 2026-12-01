@@ -419,8 +419,9 @@ E② 실행 자원(러너·샌드박스·E² 송신)뿐이다. 다른 컨테이�
 
 URL v2 공개 관리 API는 영속 준비 영수증에 결속한 같은 운영자의 task에만
 `POST /api/tasks/{id}/control`의 `pause`·`resume`을 전달한다. chat·steer·rerun·설정 API는 열지 않는다.
-활동 조회·history·stream·seq 상세는 task를 명시해야 한다. 상속된 다른 task 의도 세션은 열지 않으며,
-원문 명령·도구 인자·모델 문장·자격·metadata는 공개 활동 응답에 포함하지 않는다. 스트림은 즉시
+활동 조회·history·stream·seq 상세는 task를 명시해야 한다. 상속된 다른 task 의도 세션은 열지 않는다.
+공개 활동 응답은 종류·도구 이름·한 줄 요약만 싣고(2026-12-01, `docs/contracts/public-activity.md`), 상세 원문
+(도구 인자 전체·출력 전체·프롬프트)·metadata·토큰 수와 보호 값이 걸린 줄의 요약은 포함하지 않는다. 스트림은 즉시
 flush하며 매 이벤트에서 인증·결속을 재검사한다. 현재 스트림은 준비 HTTP 요청마다 **최대 5초**이며
 API·backend WriteTimeout은 10초다. 요청 종료 뒤 클라이언트가 커서로 다시 연결한다.
 preparation-only 내부 서버 차단은 유지한다.
