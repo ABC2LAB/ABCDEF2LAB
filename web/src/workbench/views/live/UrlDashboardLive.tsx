@@ -19,6 +19,7 @@ import { entrySeverity } from "@/lib/diagnosis/severity";
 import { SEVL, type SevKey } from "../../data/findings";
 import { cx } from "../../lib/cx";
 import { fetchRemediation } from "../../live/api";
+import { type DashMode, loadDashMode, setDashMode, useDashModeStore } from "../../live/dashMode";
 import { useHiddenRunIDs } from "../../live/hiddenRuns";
 import { dateTimeOf, fmtTokens, sevKey } from "../../live/map";
 import { LoadingRow, NotYet } from "../../live/parts";
@@ -352,38 +353,19 @@ export function dashFindings(entries: readonly RemediationEntry[]): RemediationE
  * live 대시보드(2026-11-26). 보기 둘: 전체 = 최근 점검을 모은 통합 대시보드(DashOverview), 점검별 = 고른 점검 하나 기준의
  * 대시보드(UrlDashboardSingle).
  */
-/**
- * 대시보드 보기(사용자 11/26): 전체(모든 점검을 모은 통합 대시보드) · 점검별(고른 점검 하나 — 예전 대시보드).
- * 마지막으로 고른 보기는 이 브라우저에 기억한다(못 읽으면 전체).
- */
-type DashMode = "all" | "run";
-const DASH_MODE_KEY = "abc2lab-dash-mode";
+/** 대시보드 보기 고르기(전체 · 점검별). 값은 live/dashMode — 레일 로고도 전체로 바꾼다 */
 const DASH_MODES: readonly [DashMode, string][] = [
   ["all", "전체"],
   ["run", "점검별"],
 ];
 
-/** 기억한 보기. 읽기 전(null)에는 본문을 그리지 않는다 — 전체가 잠깐 그려졌다 바뀌며 깜빡이고 모든 점검 결과를 읽지 않게 */
+/** 기억한 보기(열릴 때마다 다시 읽음). 읽기 전(null)에는 본문을 그리지 않는다 */
 function useDashMode(): [DashMode | null, (m: DashMode) => void] {
-  const [mode, setMode] = useState<DashMode | null>(null);
+  const mode = useDashModeStore((st) => st.mode);
   useEffect(() => {
-    let saved: DashMode = "all";
-    try {
-      if (localStorage.getItem(DASH_MODE_KEY) === "run") saved = "run";
-    } catch {
-      // 저장소를 못 쓰면 전체로 연다
-    }
-    setMode(saved);
+    loadDashMode();
   }, []);
-  const change = (m: DashMode) => {
-    setMode(m);
-    try {
-      localStorage.setItem(DASH_MODE_KEY, m);
-    } catch {
-      // 기억하지 못해도 지금 화면은 바뀐다
-    }
-  };
-  return [mode, change];
+  return [mode, setDashMode];
 }
 
 /** 점검 고르기 줄 하나: 번호 · 주소 · 상태 · 시각 */

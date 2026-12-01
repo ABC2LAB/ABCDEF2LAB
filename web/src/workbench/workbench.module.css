@@ -484,6 +484,11 @@
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.03em;
+  /* 누르면 전체 대시보드로 가는 버튼(사용자 12/01) — 버튼 기본 모양을 걷는다 */
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 /* 로고는 JinDo 글자와 같은 색(.brand의 --rail-ink)을 물려받는다 */
 .brand svg {
