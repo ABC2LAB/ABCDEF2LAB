@@ -1,0 +1,199 @@
+package report
+
+import (
+	"strconv"
+	"time"
+)
+
+// 접근통제 분류(보고서 D4, 계약 selected-access-review §6). 원본 후보 하나가 발견 하나이고 분류도 하나다. 객체 수준 권한 위반(BOLA)과
+// 기능 수준 권한 위반(BFLA)이 기본 유형이고, IDOR는 BOLA가 직접 객체 참조로 일어났다는 세부 표시다 — BOLA 1건과 IDOR 1건으로 따로
+// 세지 않는다. 범용 CWE·OWASP 분류 체계는 만들지 않는다(대응 참고표는 계약 문서에만 둔다).
+const (
+	AccessClassBOLA = "bola"
+	AccessClassBFLA = "bfla"
+	// AccessClassFromCandidate는 최초 후보 표기(모델이 붙인 유형·주장·이름)에서 유도한 분류다(미검증).
+	AccessClassFromCandidate = "candidate"
+	// AccessClassFromProgram은 사용자가 고른 후속 검토(e3/v1)가 실제로 비교한 종류다(후속 실행 결속 행에 저장).
+	AccessClassFromProgram = "program"
+	// 적용 정책 출처: 운영자가 정책 확인에서 답한 판, 또는 E③ 선언의 소유자 전용 진술(객체 수준만).
+	AccessPolicyOriginOperator    = "operator"
+	AccessPolicyOriginDeclaration = "declaration"
+)
+
+// DiagnosticAccessClass는 원본 후보 항목에 붙는 접근통제 분류 하나다.
+type DiagnosticAccessClass struct {
+	Class                 string
+	DirectObjectReference bool
+	Source                string
+}
+
+func (c DiagnosticAccessClass) Valid() bool {
+	return (c.Class == AccessClassBOLA || c.Class == AccessClassBFLA && !c.DirectObjectReference) &&
+		(c.Source == AccessClassFromCandidate || c.Source == AccessClassFromProgram)
+}
+
+// Label은 분류 이름이다(세부 표시 포함, 출처 없음). 집계 열쇠와 작업대 딱지가 같은 말을 쓴다.
+func (c DiagnosticAccessClass) Label() string {
+	if c.Class == AccessClassBFLA {
+		return "BFLA(기능 수준 권한 위반)"
+	}
+	if c.DirectObjectReference {
+		return "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"
+	}
+	return "BOLA(객체 수준 권한 위반)"
+}
+
+// Text는 분류와 그 출처 한 줄이다.
+func (c DiagnosticAccessClass) Text() string {
+	if c.Source == AccessClassFromProgram {
+		return c.Label() + " — 후속 검토가 실제로 비교한 종류"
+	}
+	return c.Label() + " — 최초 후보 표기(미검증)"
+}
+
+// DiagnosticAccessReview는 사용자 선택형 후속 검토(e3/v1)가 실제 실행을 열 때 남긴 결속과 적용 정책 요약이다. 실행을 열지 않았으면
+// (조건 대기·시작 전 종료) 없다.
+type DiagnosticAccessReview struct {
+	FollowupTaskID               int64
+	PolicyChoice, PolicyOrigin   string
+	PolicyReadOnly, PolicyReused bool
+	PolicyStatedBy               string
+	PolicyStatedAt               time.Time
+	// Recorded는 적용 분류·정책 칸이 저장된 실행인지다(그 칸이 생기기 전 시험 판에서 만든 행은 거짓이고 정책 칸이 비어 있다).
+	Recorded bool
+}
+
+var accessPolicyChoiceText = map[string]string{
+	"owner_only": "소유자만 볼 수 있음", "same_org": "같은 조직의 사용자도 볼 수 있음",
+	"delegated": "지정된 관리자 또는 위임받은 사용자도 볼 수 있음", "public": "누구나 볼 수 있음", "other": "다른 정책이 적용됨",
+	"admin_only": "관리자만 사용할 수 있음", "role_specific": "특정 역할의 일반 사용자도 사용할 수 있음",
+	"any_authenticated": "로그인한 모든 사용자가 사용할 수 있음",
+}
+
+func accessPolicyChoiceValid(class, choice string) bool {
+	switch class {
+	case AccessClassBOLA:
+		switch choice {
+		case "owner_only", "same_org", "delegated", "public", "other":
+			return true
+		}
+	case AccessClassBFLA:
+		switch choice {
+		case "admin_only", "role_specific", "any_authenticated", "public", "other":
+			return true
+		}
+	}
+	return false
+}
+
+func (r DiagnosticAccessReview) Valid(class DiagnosticAccessClass) bool {
+	if r.FollowupTaskID <= 0 {
+		return false
+	}
+	if !r.Recorded {
+		return r.PolicyChoice == "" && r.PolicyOrigin == "" && !r.PolicyReadOnly && !r.PolicyReused && r.PolicyStatedBy == "" && r.PolicyStatedAt.IsZero()
+	}
+	return accessPolicyChoiceValid(class.Class, r.PolicyChoice) && class.Source == AccessClassFromProgram && r.PolicyStatedBy != "" && len(r.PolicyStatedBy) <= 128 && !r.PolicyStatedAt.IsZero() &&
+		(class.Class == AccessClassBFLA && r.PolicyReadOnly || class.Class == AccessClassBOLA && !r.PolicyReadOnly) &&
+		(r.PolicyOrigin == AccessPolicyOriginOperator ||
+			r.PolicyOrigin == AccessPolicyOriginDeclaration && class.Class == AccessClassBOLA && r.PolicyChoice == "owner_only" && r.PolicyReused)
+}
+
+// PolicyText는 후속 검토에 적용한 서비스 권한 규칙 한 줄이다(진술일 뿐 송신 승인·확정이 아님).
+func (r DiagnosticAccessReview) PolicyText() string {
+	if !r.Recorded {
+		return "적용 정책 기록 없음(이 칸이 생기기 전 실행)"
+	}
+	text := accessPolicyChoiceText[r.PolicyChoice]
+	if r.PolicyReadOnly {
+		text += " · 조회 전용 기능으로 확인"
+	}
+	if r.PolicyOrigin == AccessPolicyOriginDeclaration {
+		text += " · E③ 선언의 소유자 전용 진술을 다시 씀"
+	} else if r.PolicyReused {
+		text += " · 이전에 확인한 같은 범위의 정책을 다시 씀"
+	}
+	return text + " · 확인 " + r.PolicyStatedBy + " " + r.PolicyStatedAt.UTC().Format(time.RFC3339)
+}
+
+// AccessStateText는 접근통제 후보의 보고서 상태다(지시 §27 표): 미선택은 취약 의심·미재현, 선택 뒤 진행 중은 검토 중, 완료는 프로그램
+// 판정, 끝났지만 판정이 없으면 판단 불가다. 접근통제 후보가 아니면 빈 문자열이다.
+func (e DiagnosticEntry) AccessStateText() string {
+	if e.Access == nil {
+		return ""
+	}
+	v := e.LatestVerification
+	if v == nil || v.Method != "e3/v1" {
+		if e.Outcome != "review" {
+			return "재현 검증을 고르지 않음 · 현재 판정 그대로"
+		}
+		return "취약 의심 · 미재현(재현 검증을 고르지 않음)"
+	}
+	switch v.State {
+	case "requested":
+		return "검토 중 · 정책·조건 확인 대기"
+	case "running":
+		return "검토 중 · 후속 실행 진행"
+	case "completed":
+		switch v.Verdict {
+		case "confirmed":
+			return "확정 · 프로그램(E③)"
+		case "negative":
+			return "정상 허용 · 프로그램(E③)"
+		}
+		return "판단 불가 · 근거 부족"
+	}
+	return "판단 불가 · 후속 검토가 판정 없이 끝남(취약 의심 유지)"
+}
+
+// AccessSendText는 사용자가 고른 뒤 새 재현 요청을 보냈는지다. e3/v1은 저장 근거만으로 판정하지 않는다.
+func (e DiagnosticEntry) AccessSendText() string {
+	if e.LatestVerification == nil || e.LatestVerification.Method != "e3/v1" {
+		return "새 재현 요청 없음(최초 진단의 저장 관찰만 있음)"
+	}
+	if e.AccessReview == nil {
+		return "새 재현 요청 없음(후속 실행을 열지 않음)"
+	}
+	return "후속 작업 #" + strconv.FormatInt(e.AccessReview.FollowupTaskID, 10) + "에서 새 실행으로 다시 확인(저장 근거만으로 판정하지 않음, 요청·감사 근거는 그 작업의 E② 기록)"
+}
+
+// accessReasonText는 후속 검토(e3/v1) 사유 코드의 보고서 문구다(작업대 candidateVerification.ts와 같은 뜻). 모르는 코드는 그대로 보인다.
+var accessReasonText = map[string]string{
+	"selected_by_user":      "운영자가 재현 검증을 고름",
+	"execution_started":     "후속 실행 시작",
+	"e3_confirmed":          "프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함",
+	"e3_allowed":            "프로그램 확정 단계에서 그 접근이 정책상 허용된 범위로 확인됨",
+	"e3_access_denied":      "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
+	"e3_undecidable":        "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
+	"e3_not_run":            "확정 단계가 돌지 못함(조건·계정·대상 상태)",
+	"e3_candidate_unlinked": "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
+	"execution_failed":      "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
+	"execution_interrupted": "후속 실행이 끊김(자동으로 다시 보내지 않음)",
+}
+
+// AccessReasonText는 접근통제 후속 검토의 최종 사유 한 줄이다(코드와 문구를 함께 남긴다).
+func (e DiagnosticEntry) AccessReasonText() string {
+	v := e.LatestVerification
+	if v == nil || v.Method != "e3/v1" {
+		return ""
+	}
+	if text, ok := accessReasonText[v.Reason]; ok {
+		return text + " (" + v.Reason + ")"
+	}
+	return v.Reason
+}
+
+// DiagnosticAccessClassCount는 분류별 원본 후보 수와 그중 프로그램 확정 수다.
+type DiagnosticAccessClassCount struct {
+	Label            string
+	Total, Confirmed int
+}
+
+// DiagnosticFollowupOrigin은 이 작업이 어느 원본 후보의 후속 검토인지다. 판정은 원본 보고서의 그 후보 항목에 한 번만 센다.
+type DiagnosticFollowupOrigin struct{ TaskID, CandidateID int64 }
+
+// ProductFunctionResourceType은 기능 수준 비교(BFLA D1) E③ 판정 행의 자원 종류다(e3contract.FunctionResourceType과 같은 값).
+const ProductFunctionResourceType = "function"
+
+// AccessReviewVerification은 사용자가 고른 접근통제 후속 검토(e3/v1)의 프로그램 확정을 원본 후보에 투영한 검증 방법이다.
+const AccessReviewVerification = "selected_access_review_e3"
