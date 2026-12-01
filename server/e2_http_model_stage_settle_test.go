@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,5 +108,50 @@ func TestSettleModelStageWaitsForContrastProbe(t *testing.T) {
 	}
 	if err := runtime.SettleModelStage(t.Context(), "8"); err != nil {
 		t.Fatal("다른 작업이면 할 일 없음", err)
+	}
+}
+
+// 실제 run 루프가 대조 요청을 보내는 도중에 마감하면, settle은 그 요청이 판정기에 결과를 돌려줄 때까지 기다리고 그 뒤 쌓인
+// 요청은 꺼내지 않는다(#1047 윤재상 P3: run의 begin/end 연결을 지키는 시험).
+func TestLoginContrastProberSettleWaitsForRunLoopSend(t *testing.T) {
+	p := newLoginContrastProber(nil)
+	p.tracker = contrastTracker(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var sent atomic.Int64
+	p.sendProbe = func(_ context.Context, probe loginattempt.Probe) {
+		sent.Add(1)
+		close(entered)
+		<-release
+		p.tracker.ProbeDone(probe, nil)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go p.run(ctx)
+	p.notify()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("run 루프가 대조 요청을 보내지 않음")
+	}
+	settled := make(chan error, 1)
+	go func() { settled <- p.settle(t.Context()) }()
+	select {
+	case err := <-settled:
+		t.Fatal("보내는 중인 대조 요청을 기다리지 않음", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-settled:
+		if err != nil {
+			t.Fatal("보낸 요청이 끝났는데 마감 대기 실패", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("보낸 요청이 끝났는데 마감 대기가 안 끝남")
+	}
+	p.notify()
+	time.Sleep(20 * time.Millisecond)
+	if sent.Load() != 1 {
+		t.Fatal("마감 뒤 run 루프가 새 대조 요청을 보냄", sent.Load())
 	}
 }

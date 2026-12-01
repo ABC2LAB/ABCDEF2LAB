@@ -30,6 +30,8 @@ type loginContrastProber struct {
 	active  int
 	idle    chan struct{}
 	stopped bool
+	// sendProbe는 대조 요청 하나를 보내고 결과를 판정기에 돌려준다(시험이 바꿔 끼운다). nil이면 send다.
+	sendProbe func(context.Context, loginattempt.Probe)
 }
 
 func newLoginContrastProber(origin *url.URL) *loginContrastProber {
@@ -115,7 +117,11 @@ func (p *loginContrastProber) run(ctx context.Context) {
 				p.end()
 				break
 			}
-			p.send(ctx, probe)
+			if p.sendProbe != nil {
+				p.sendProbe(ctx, probe)
+			} else {
+				p.send(ctx, probe)
+			}
 			p.end()
 		}
 	}
