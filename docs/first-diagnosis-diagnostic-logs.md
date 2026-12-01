@@ -159,7 +159,8 @@ E② 감사 저널, 체크포인트, 증거, 결과 DB, 원래 보호 설정은 
 | `planning_task_cancelled` | task context 종료 |
 | `planning_round_limit` | Planner 라운드 상한 |
 | `planning_tool_limit` | 도구 호출 상한 |
-| `planning_lease_invalid` | lease 결속·조회 검증 실패 |
+| `planning_lease_invalid` | 이미 연 실행(lease)의 결속·조회 재검증 실패 |
+| `planning_e2_acquire_failed` | 앞 의도가 E② 실행을 열지 못함(실행 획득 오류 또는 받은 실행의 결속 검사 실패). 탐색 단계가 있어도 탐색 실패로 감싸지 않는다(2026-12-01). 서버 로그에 `[E2] task N E② 실행을 열지 못함(acquire_error\|lease_invalid)` |
 | `planning_request_budget` | 검증된 lease의 승인 요청 예산 소진 |
 
 context 취소/기한 종료의 status는 cancelled/timeout이고, 권한 거부는 failed다. 라운드·도구·요청 예산은 blocked로 관측해도 반환은 기존 `ErrE2HTTPBudgetLimited`다. 검증된 복구나 재시작을 새로 허용하지 않는다. 실제 24b 마감 실패 원인의 확정이나 목표 달성 수정의 성능 근거로 계산하지 않는다.

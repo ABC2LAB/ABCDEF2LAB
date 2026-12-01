@@ -21,10 +21,17 @@ const (
 	BusyRecoveryUnsupported = "recovery_unsupported"
 	// BusyMultipleBlockers는 둘 이상의 작업이 새 시작을 막는다는 뜻이다. 운영자 확인이 필요하다.
 	BusyMultipleBlockers = "multiple_blockers"
+	// BusyE2HostRecoveryRequired는 E② 감사 Host에 이전 회차의 열린 기록(결과 불명 시도)이 남아 새 회차의 전송 통제 실행을 열
+	// 수 없다는 뜻이다. 오프라인 운영자 복구(E② 복구)가 필요하다. 운영자 해제(멈춘 작업 해제)로는 풀리지 않는다(2026-12-01 사용자
+	// 결정: 시작 뒤 탐색 비용만 쓰고 진단에서 실패하지 않게 시작 전에 거절).
+	BusyE2HostRecoveryRequired = "e2_host_recovery_required"
+	// BusyE2HostUnavailable은 E② 감사 Host에 새 실행을 열 수 있는지 묻지 못했거나 다른 실행이 Host를 쥐고 있다는 뜻이다.
+	BusyE2HostUnavailable = "e2_host_unavailable"
 )
 
 var busyReasons = []string{BusyRunActive, BusyRunStopping, BusyCandidateVerification, BusyClosureUnconfirmed,
-	BusyReleaseAvailable, BusyReleasePendingRestart, BusyRecoveryUnsupported, BusyMultipleBlockers}
+	BusyReleaseAvailable, BusyReleasePendingRestart, BusyRecoveryUnsupported, BusyMultipleBlockers,
+	BusyE2HostRecoveryRequired, BusyE2HostUnavailable}
 
 // ValidBusyReason은 닫힌 사유 목록에 있는지다.
 func ValidBusyReason(code string) bool {

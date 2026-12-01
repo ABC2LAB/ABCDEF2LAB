@@ -260,7 +260,7 @@ function Canvas({ graph, onReload, kg }: { graph: CgGraph; onReload: () => void;
     prev.current = layout;
   }, [layout]);
   const [view, setView] = useState<View>(() => fitView(layout.values()));
-  const svgRef = useRef<SVGSVGElement>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const stats = coverageGraphStats(graph);
 
@@ -278,23 +278,32 @@ function Canvas({ graph, onReload, kg }: { graph: CgGraph; onReload: () => void;
   }, []);
 
   // Ctrl · ⌘ + 휠 확대는 기본 동작(브라우저 확대)을 막아야 해서 passive 가 아닌 리스너로 단다(React onWheel 은 passive).
-  // Canvas 는 svg 와 함께 붙고 떨어지므로 mount 때 한 번 달면 된다
-  useEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const onWheel = (ev: WheelEvent) => {
-      // 그냥 휠은 페이지 스크롤로 둔다 — 그래프 위를 지나가며 내릴 때 확대로 가로채지 않게(#902 리뷰 윤재상)
-      if (!ev.ctrlKey && !ev.metaKey) return;
-      ev.preventDefault();
-      const p = toSvg(ev.clientX, ev.clientY);
-      setView((v) => {
-        const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.k * Math.exp(-ev.deltaY * WHEEL_RATE)));
-        return { k, x: p.x - ((p.x - v.x) * k) / v.k, y: p.y - ((p.y - v.y) * k) / v.k };
-      });
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [toSvg]);
+  // svg ref 콜백에서 단다: ref 는 svg 가 DOM 에 붙는 commit 안에서 바로 불리므로, 그래프가 (다시) 그려진 직후의 휠도
+  // 리스너가 받는다. useEffect 는 React 19 에서 화면을 그린 뒤 따로 돌아 그 사이 Ctrl+휠이 브라우저 확대로 새던 틈이
+  // 있었다(시험이 가끔 실패한 까닭, 이동찬 12/01). toSvg 는 바뀌지 않아 콜백도 한 번만 만들어진다
+  const attachSvg = useCallback(
+    (el: SVGSVGElement | null) => {
+      svgRef.current = el;
+      if (!el) return;
+      const onWheel = (ev: WheelEvent) => {
+        // 그냥 휠은 페이지 스크롤로 둔다 — 그래프 위를 지나가며 내릴 때 확대로 가로채지 않게(#902 리뷰 윤재상)
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        const p = toSvg(ev.clientX, ev.clientY);
+        setView((v) => {
+          const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.k * Math.exp(-ev.deltaY * WHEEL_RATE)));
+          return { k, x: p.x - ((p.x - v.x) * k) / v.k, y: p.y - ((p.y - v.y) * k) / v.k };
+        });
+      };
+      el.addEventListener("wheel", onWheel, { passive: false });
+      // React 19: ref 콜백이 정리 함수를 돌려주면 떼어 낼 때 null 대신 이것을 부른다
+      return () => {
+        el.removeEventListener("wheel", onWheel);
+        if (svgRef.current === el) svgRef.current = null;
+      };
+    },
+    [toSvg],
+  );
 
   const activate = (n: VisNode) => {
     if (n.fold) {
@@ -364,7 +373,7 @@ function Canvas({ graph, onReload, kg }: { graph: CgGraph; onReload: () => void;
         />
         {/* biome-ignore lint/a11y/useSemanticElements: SVG 그림이라 fieldset 을 둘 수 없다 — 노드(버튼)를 묶는 group 이다 */}
         <svg
-          ref={svgRef}
+          ref={attachSvg}
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           width="100%"
           style={{ display: "block", height: VIEW_H, touchAction: "none", cursor: "grab", userSelect: "none" }}
