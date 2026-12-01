@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS remediation_followup_execution_items (
     request_id bigint NOT NULL REFERENCES remediation_followup_execution_requests(id) ON DELETE CASCADE,
     position integer NOT NULL CHECK (position BETWEEN 1 AND 8),
     record_id bigint NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
-    entry_id text NOT NULL CHECK (entry_id ~ '^(verdict|product-verdict)-[1-9][0-9]{0,18}$'),
+    entry_id text NOT NULL CHECK (entry_id ~ '^product-verdict-[1-9][0-9]{0,18}$'),
     original_digest text NOT NULL CHECK (original_digest ~ '^[0-9a-f]{64}$'),
     PRIMARY KEY (request_id, position),
     UNIQUE (request_id, record_id)
@@ -38,12 +38,12 @@ BEGIN
           AND n.payload->'diagnostic_remediation_v1'->>'task_id'=q.source_task::text
           AND n.payload->'diagnostic_remediation_v1'->>'entry_id'=NEW.entry_id
           AND n.payload->'diagnostic_remediation_v1'->'bundle'->>'input_digest'=NEW.original_digest
-          AND (NEW.entry_id ~ '^verdict-' OR EXISTS (
+          AND EXISTS (
               SELECT 1 FROM e3_verdict_issuances i
               JOIN e3_oracle_verdicts v ON v.id=i.verdict_id
               WHERE i.task_id=q.source_task AND i.source_kind='product'
                 AND i.verdict_id=(substring(NEW.entry_id from '^product-verdict-([1-9][0-9]{0,18})$'))::bigint
-                AND v.oracle_value='confirmed'))
+                AND v.oracle_value='confirmed')
     ) THEN
         RAISE EXCEPTION 'followup original binding invalid' USING ERRCODE='23514';
     END IF;

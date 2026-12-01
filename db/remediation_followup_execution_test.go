@@ -48,10 +48,12 @@ func TestRemediationFollowupProductVerdictBinding(t *testing.T) {
 
 func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	d := e3TestDB(t)
-	a, err := d.CreateTask("synthetic followup source", "synthetic only", nil, 0, 0)
+	f := e3FixtureFor(t, d, oracle.Confirmed, true)
+	original, err := d.RecordProductVerdict(t.Context(), productVerdictFor(f.taskID, "followup-history-run", "book", oracle.Confirmed))
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry := "product-verdict-" + strconv.FormatInt(original.VerdictID, 10)
 	b, err := d.CreateTask("synthetic other source", "synthetic only", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +61,8 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	var record int64
 	if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
-		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, a.ExplorationID,
-		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(a.ID, 10)+`,"entry_id":"verdict-1","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&record); err != nil {
+		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, f.explorationID,
+		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(f.taskID, 10)+`,"entry_id":"`+entry+`","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&record); err != nil {
 		t.Fatal(err)
 	}
 	request := func(taskID int64, key string) int64 {
@@ -72,27 +74,31 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 		}
 		return id
 	}
-	good := request(a.ID, "followup-good")
+	good := request(f.taskID, "followup-good")
 	foreign := request(b.ID, "followup-foreign")
 	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_requests(source_task,requester,request_key)
-		VALUES($1,'ARTEX','followup-good')`, a.ID); err == nil {
+		VALUES($1,'ARTEX','followup-good')`, f.taskID); err == nil {
 		t.Fatal("same request key created a second execution")
 	}
 	insertItem := func(id int64, position int, original string) error {
 		_, err := d.Exec(`INSERT INTO remediation_followup_execution_items
-			(request_id,position,record_id,entry_id,original_digest) VALUES($1,$2,$3,'verdict-1',$4)`, id, position, record, original)
+			(request_id,position,record_id,entry_id,original_digest) VALUES($1,$2,$3,$4,$5)`, id, position, record, entry, original)
 		return err
 	}
 	if err := insertItem(good, 1, digest); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
+		(request_id,position,record_id,entry_id,original_digest) VALUES($1,2,$2,'verdict-1',$3)`, good, record, digest); err == nil {
+		t.Fatal("evaluation verdict accepted as product followup source")
 	}
 	if err := insertItem(foreign, 1, digest); err == nil {
 		t.Fatal("other task reused original record")
 	}
 	var unissuedProductRecord int64
 	if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
-		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, a.ExplorationID,
-		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(a.ID, 10)+`,"entry_id":"product-verdict-999","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&unissuedProductRecord); err != nil {
+		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, f.explorationID,
+		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(f.taskID, 10)+`,"entry_id":"product-verdict-999","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&unissuedProductRecord); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
@@ -164,15 +170,15 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	}
 	var laterRecord int64
 	if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
-		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, a.ExplorationID,
-		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(a.ID, 10)+`,"entry_id":"verdict-2","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&laterRecord); err != nil {
+		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, f.explorationID,
+		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(f.taskID, 10)+`,"entry_id":"`+entry+`","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&laterRecord); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
-		(request_id,position,record_id,entry_id,original_digest) VALUES($1,2,$2,'verdict-2',$3)`, good, laterRecord, digest); err == nil {
+		(request_id,position,record_id,entry_id,original_digest) VALUES($1,2,$2,$3,$4)`, good, laterRecord, entry, digest); err == nil {
 		t.Fatal("selection enlarged after plan")
 	}
-	if err := event(5, "running", "synthetic-approval", &a.ID); err == nil {
+	if err := event(5, "running", "synthetic-approval", &f.taskID); err == nil {
 		t.Fatal("original task reused as followup execution")
 	}
 	if err := event(5, "running", "synthetic-approval", &b.ID); err != nil {

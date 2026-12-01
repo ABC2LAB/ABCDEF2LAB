@@ -1044,7 +1044,7 @@ func (b *urlPreparationRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request
 	if auth.Job.Scope != nil {
 		r = r.WithContext(server.WithDiagnosticReportScope(r.Context(), task, *auth.Job.Scope))
 	}
-	if b.product != nil && r.URL.Path == "/api/report/diagnostic" {
+	if b.product != nil && (r.URL.Path == "/api/report/diagnostic" || r.URL.Path == "/api/report/diagnostic/remediation") {
 		r = r.WithContext(server.WithDiagnosticProductReport(r.Context(), task, auth.Job.ID,
 			productPreparationEndpoint{base: b.endpoint, product: b.product}))
 	}
