@@ -3,9 +3,12 @@
 // 점검 진행 화면의 '에이전트 활동'(사용자 12/01, 이동찬 승인): 지금 계획 · 작업자가 무엇을 하는지 본다.
 // 서버 공개 활동(계약 docs/contracts/public-activity.md)이 주는 종류 · 도구 이름 · 한 줄 요약만 쓴다 — 상세 원문은 없다.
 // 모든 줄이 한꺼번에 흐르면 눈이 아파(사용자 12/01) 왼쪽에 세션 목록(계획 · 작업마다 하나), 오른쪽에 고른 세션의 기록만
-// 둔다. 고른 세션은 새 줄이 아래로 이어진다. 점검 중에만 읽힌다(끝나면 제품 서버가 활동 조회를 닫는다, 403).
+// 둔다. 점검 중에는 2초마다 이어 받아 새 줄이 아래로 이어지고(AgentActivity), 끝난 점검은 보고서 [에이전트 활동] 탭에서
+// 저장된 기록을 한 번 읽어 같은 모양으로 본다(SavedAgentActivity, 사용자 12/01).
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { ApiError } from "@/lib/diagnosis/api";
 
 import { cx } from "../../lib/cx";
 import type { LiveActivity } from "../../live/api";
@@ -19,6 +22,10 @@ import { RunReadError } from "./runRows";
 /** 새 줄을 받아 오는 간격(ms)과 화면에 남기는 최근 줄 수(세션 목록을 만들려면 한 줄 목록보다 넉넉해야 한다) */
 export const ACTIVITY_POLL_MS = 2000;
 export const ACTIVITY_KEEP = 2000;
+/** 끝난 점검의 저장 기록: 한 번에 이어 읽는 최대 쪽 수(쪽당 500줄). 더 길면 [이어 읽기]로 그 뒤를 붙인다 */
+export const SAVED_ACTIVITY_PAGES = 10;
+/** 저장 기록은 처음부터 다시 보는 자료라 앞 줄을 버리지 않는다(점검 중 칸만 최근 줄로 자른다) */
+const SAVED_ACTIVITY_KEEP = Number.POSITIVE_INFINITY;
 /** 기록 칸 바닥에서 이만큼(px) 안에 있으면 새 줄이 올 때 바닥을 따라간다(위로 올려 읽는 중이면 그대로 둔다) */
 const FOLLOW_SLACK_PX = 48;
 
@@ -110,15 +117,20 @@ const STATE_TEXT: Readonly<Record<ActivitySession["state"], string>> = {
   error: "오류로 끝남",
   none: "",
 };
+/** 끝난 점검에서 결과 줄 없이 멈춘 세션은 '진행 중'이 아니다(점검이 그 전에 끝났다) */
+const CUT_TEXT = "결과 없이 끝남";
+const stateText = (state: ActivitySession["state"], live: boolean) =>
+  !live && state === "run" ? CUT_TEXT : STATE_TEXT[state];
 
-function StateMark({ state }: { state: ActivitySession["state"] }) {
+function StateMark({ state, live }: { state: ActivitySession["state"]; live: boolean }) {
   if (state === "none") return <span className={s["act-st"]} aria-hidden="true" />;
+  const text = stateText(state, live);
   return (
     <span
-      className={cx(s["act-st"], s[`act-st-${state}`])}
+      className={cx(s["act-st"], s[`act-st-${state}`], !live && state === "run" && s["act-st-cut"])}
       role="img"
-      aria-label={STATE_TEXT[state]}
-      title={STATE_TEXT[state]}
+      aria-label={text}
+      title={text}
     >
       {state === "done" ? <Icon name="check" /> : null}
       {state === "error" ? <Icon name="x" /> : null}
@@ -126,11 +138,21 @@ function StateMark({ state }: { state: ActivitySession["state"] }) {
   );
 }
 
-function SessionItem({ sess, on, onPick }: { sess: ActivitySession; on: boolean; onPick: () => void }) {
+function SessionItem({
+  sess,
+  on,
+  live,
+  onPick,
+}: {
+  sess: ActivitySession;
+  on: boolean;
+  live: boolean;
+  onPick: () => void;
+}) {
   return (
     <li>
       <button type="button" className={s["act-item"]} aria-current={on ? "true" : undefined} onClick={onPick}>
-        <StateMark state={sess.state} />
+        <StateMark state={sess.state} live={live} />
         {sess.intent ? <span className={s["act-no"]}>{`#${sess.intent}`}</span> : null}
         <span className={s["act-name"]} title={sess.label}>
           {sess.label}
@@ -155,22 +177,25 @@ function LogRow({ row, fresh }: { row: LiveActivity; fresh: boolean }) {
   );
 }
 
-/** 고른 세션의 기록: 오래된 줄이 위, 새 줄이 아래로 이어진다. 바닥을 보고 있으면 따라 내려간다 */
-function SessionLog({ sess, freshFrom }: { sess: ActivitySession; freshFrom: number }) {
+/**
+ * 고른 세션의 기록: 오래된 줄이 위, 새 줄이 아래. 점검 중에는 바닥을 보고 있으면 새 줄을 따라 내려가고,
+ * 끝난 점검의 저장 기록은 처음부터 읽게 맨 위에 둔다.
+ */
+function SessionLog({ sess, freshFrom, live }: { sess: ActivitySession; freshFrom: number; live: boolean }) {
   const box = useRef<HTMLUListElement>(null);
   const follow = useRef(true);
   const count = sess.rows.length;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 줄 수 · 세션이 바뀔 때만 바닥을 따라간다
   useEffect(() => {
     const el = box.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [count, sess.key]);
+    if (el && live && follow.current) el.scrollTop = el.scrollHeight;
+  }, [count, sess.key, live]);
   return (
     <div className={s["act-pane"]}>
       <div className={s["act-ph"]}>
         <b title={sess.label}>{sess.label}</b>
         <span>
-          {[sess.intent ? `의도 #${sess.intent}` : null, sess.who, STATE_TEXT[sess.state] || null]
+          {[sess.intent ? `의도 #${sess.intent}` : null, sess.who, stateText(sess.state, live) || null]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -192,80 +217,98 @@ function SessionLog({ sess, freshFrom }: { sess: ActivitySession; freshFrom: num
   );
 }
 
-/**
- * 새 task 결속마다 커서를 새로 만든다(key). titleOf = 의도 번호 → 계획 제목(탐색 흐름이 있는 점검만 받는다).
- * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다.
- */
-export function AgentActivity({
-  taskId,
-  enabled,
-  titleOf,
-}: {
+type ActivityProps = {
   taskId: string | null;
   enabled: boolean;
+  /** 의도 번호 → 계획 제목(탐색 흐름이 있는 점검만 받는다) */
   titleOf?: (intent: string) => string | undefined;
-}) {
-  const activity = useActivityTail(taskId, { enabled, intervalMs: ACTIVITY_POLL_MS, keep: ACTIVITY_KEEP });
+};
+
+/**
+ * 세션 목록 + 고른 세션 기록. live = 점검 중(2초마다 이어 받음), 아니면 끝난 점검의 저장 기록(한 번 읽음).
+ * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다.
+ */
+function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live: boolean }) {
+  const activity = useActivityTail(
+    taskId,
+    live
+      ? { enabled, intervalMs: ACTIVITY_POLL_MS, keep: ACTIVITY_KEEP }
+      : { enabled, intervalMs: 0, keep: SAVED_ACTIVITY_KEEP, maxPages: SAVED_ACTIVITY_PAGES },
+  );
   const [picked, setPicked] = useState<string | null>(null);
-  // 방금 들어온 줄만 잠깐 강조한다: 앞 조회의 커서보다 큰 순번(첫 조회는 강조하지 않음)
+  // 방금 들어온 줄만 잠깐 강조한다: 앞 조회의 커서보다 큰 순번(첫 조회 · 저장 기록은 강조하지 않음)
   const seen = useRef<{ cursor: number; prev: number }>({ cursor: 0, prev: 0 });
   const cursor = activity.data?.cursor ?? 0;
   if (cursor !== seen.current.cursor) seen.current = { cursor, prev: seen.current.cursor };
-  const freshFrom = seen.current.prev;
+  const freshFrom = live ? seen.current.prev : 0;
 
   const sessions = sessionsOf(activity.data?.items ?? [], titleOf);
   const work = sessions.filter((x) => x.intent !== null || x.key.startsWith("worker:"));
   const fixed = sessions.filter((x) => !work.includes(x));
   const current = sessions.find((x) => x.key === picked) ?? work[0] ?? sessions[0] ?? null;
 
-  let body: ReactNode = <LoadingRow />;
-  if (activity.error) body = <RunReadError resource="활동" error={activity.error} onRetry={activity.reload} />;
-  else if (activity.data)
-    body = (
-      <>
-        {current ? (
-          <div className={s["act-box"]}>
-            <nav className={s["act-side"]} aria-label="세션 목록">
-              {fixed.length ? (
-                <ul>
-                  {fixed.map((x) => (
-                    <SessionItem key={x.key} sess={x} on={x === current} onPick={() => setPicked(x.key)} />
-                  ))}
-                </ul>
-              ) : null}
-              {work.length ? (
-                <>
-                  <p className={s["act-grp"]}>{`작업 ${work.length}`}</p>
-                  <ul>
-                    {work.map((x) => (
-                      <SessionItem key={x.key} sess={x} on={x === current} onPick={() => setPicked(x.key)} />
-                    ))}
-                  </ul>
-                </>
-              ) : null}
-            </nav>
-            <SessionLog key={current.key} sess={current} freshFrom={freshFrom} />
-          </div>
-        ) : (
-          <p className={s.empty}>아직 활동이 없습니다.</p>
-        )}
-        {!activity.data.caughtUp ? <p className={s.help}>이전 활동을 이어 조회하는 중입니다.</p> : null}
-      </>
-    );
+  if (activity.error) {
+    // 끝난 점검의 저장 활동 조회가 없는 서버(이 기능 전 판)는 403 으로 닫혀 있다 — 권한 문제처럼 보이지 않게 따로 말한다
+    if (!live && activity.error instanceof ApiError && activity.error.status === 403)
+      return <p className={s.empty}>이 서버는 끝난 점검의 활동 기록을 주지 않습니다.</p>;
+    return <RunReadError resource="활동" error={activity.error} onRetry={activity.reload} />;
+  }
+  if (!activity.data) return <LoadingRow />;
+  const pick = (x: ActivitySession) => (
+    <SessionItem key={x.key} sess={x} on={x === current} live={live} onPick={() => setPicked(x.key)} />
+  );
+  return (
+    <>
+      {current ? (
+        <div className={s["act-box"]}>
+          <nav className={s["act-side"]} aria-label="세션 목록">
+            {fixed.length ? <ul>{fixed.map(pick)}</ul> : null}
+            {work.length ? (
+              <>
+                <p className={s["act-grp"]}>{`작업 ${work.length}`}</p>
+                <ul>{work.map(pick)}</ul>
+              </>
+            ) : null}
+          </nav>
+          <SessionLog key={current.key} sess={current} freshFrom={freshFrom} live={live} />
+        </div>
+      ) : (
+        <p className={s.empty}>{live ? "아직 활동이 없습니다." : "저장된 활동이 없습니다."}</p>
+      )}
+      {!activity.data.caughtUp && live ? <p className={s.help}>이전 활동을 이어 조회하는 중입니다.</p> : null}
+      {!activity.data.caughtUp && !live ? (
+        <p className={s.help}>
+          기록이 많아 앞부분만 읽었습니다.{" "}
+          <button type="button" className={cx(s.btn, s.sm)} onClick={activity.reload}>
+            이어 읽기
+          </button>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** 점검 진행 화면의 칸. 새 task 결속마다 커서를 새로 만든다(key) */
+export function AgentActivity(props: ActivityProps) {
   return (
     <section className={s.sec} aria-label="에이전트 활동">
       <div className={s.sh}>
         <div className={s["sh-t"]}>
           <h2>에이전트 활동</h2>
         </div>
-        {enabled && !activity.error ? (
+        {props.enabled ? (
           <span className={s["act-live"]}>
             <i className={s["act-dot"]} aria-hidden="true" />
             실시간
           </span>
         ) : null}
       </div>
-      {body}
+      <ActivityBody {...props} live />
     </section>
   );
+}
+
+/** 보고서 [에이전트 활동] 탭: 끝난 점검의 저장 기록(저장 보고서 조회가 같은 경로로 준다, 계약 public-activity §끝난 회차) */
+export function SavedAgentActivity(props: ActivityProps) {
+  return <ActivityBody {...props} live={false} />;
 }

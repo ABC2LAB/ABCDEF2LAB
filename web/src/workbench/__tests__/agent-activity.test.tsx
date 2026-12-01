@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/diagnosis/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/diagnosis/api")>()),
@@ -11,7 +12,22 @@ import * as teamApi from "@/lib/diagnosis/api";
 
 import { fetchActivity, type LiveActivity } from "../live/api";
 import { ACTIVITY_KIND_LABEL } from "../live/map";
-import { sessionsOf, shownActivity, summaryText, whoText } from "../views/live/AgentActivity";
+import {
+  ACTIVITY_POLL_MS,
+  AgentActivity,
+  SAVED_ACTIVITY_PAGES,
+  SavedAgentActivity,
+  sessionsOf,
+  shownActivity,
+  summaryText,
+  whoText,
+} from "../views/live/AgentActivity";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.mocked(teamApi.apiFetch).mockReset();
+});
 
 const row = (over: Partial<LiveActivity>): LiveActivity => ({
   seq: 1,
@@ -144,4 +160,103 @@ describe("에이전트 활동(계약 public-activity)", () => {
     ]);
     expect(page.items.every((a) => !("detail" in a))).toBe(true);
   });
+});
+
+describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, 계약 public-activity §끝난 회차)", () => {
+  const saved = [
+    row({ seq: 1, worker: "planner", kind: "round", summary: "계획 1회차" }),
+    row({ seq: 2, worker: "work#1", intent_id: "3", kind: "tool_use", tool: "E2HTTP", summary: "E2HTTP GET /a" }),
+    row({ seq: 3, worker: "work#1", intent_id: "3", kind: "result", summary: "확인 끝" }),
+    // 결과 줄 없이 멈춘 작업: 점검이 끝났으니 '진행 중'이 아니다
+    row({ seq: 4, worker: "work#2", intent_id: "5", kind: "tool_use", tool: "E2HTTP", summary: "E2HTTP GET /b" }),
+  ];
+
+  it("한 번 읽어 세션 목록 · 고른 세션 기록을 보인다 — 실시간 표시 없음, 결과 없이 멈춘 작업은 '결과 없이 끝남'", async () => {
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: saved, cursor: 4 } as never);
+    render(
+      <SavedAgentActivity taskId="42" enabled titleOf={(intent) => (intent === "3" ? "공개 경로 탐색" : undefined)} />,
+    );
+    const side = await screen.findByRole("navigation", { name: "세션 목록" });
+    expect(vi.mocked(teamApi.apiFetch).mock.calls[0]?.[0]).toBe("/api/exploration/activity?task=42&limit=500");
+    expect(
+      within(side)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["계획", "#5의도 #5", "#3공개 경로 탐색"]);
+    expect(within(side).getByRole("img", { name: "결과 없이 끝남" })).toBeInTheDocument();
+    expect(within(side).getByRole("img", { name: "끝남" })).toBeInTheDocument();
+    expect(within(side).queryByRole("img", { name: "진행 중" })).toBeNull();
+    expect(screen.queryByText("실시간")).toBeNull();
+    // 고른 세션의 줄만
+    fireEvent.click(within(side).getByRole("button", { name: /공개 경로 탐색$/ }));
+    const log = screen.getByRole("list", { name: "공개 경로 탐색 기록" });
+    expect(within(log).getAllByRole("listitem")).toHaveLength(2);
+    expect(log).toHaveTextContent("GET /a");
+    expect(log).not.toHaveTextContent("GET /b");
+  });
+
+  it("끝난 점검의 저장 기록은 다시 읽지 않고, 점검 중 칸은 간격마다 이어 받는다", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: saved, cursor: 4 } as never);
+    const first = render(<SavedAgentActivity taskId="42" enabled />);
+    await screen.findByRole("navigation", { name: "세션 목록" });
+    await vi.advanceTimersByTimeAsync(ACTIVITY_POLL_MS * 3);
+    expect(vi.mocked(teamApi.apiFetch)).toHaveBeenCalledTimes(1);
+    first.unmount();
+    vi.mocked(teamApi.apiFetch).mockClear();
+    render(<AgentActivity taskId="42" enabled />);
+    await screen.findByRole("navigation", { name: "세션 목록" });
+    await vi.advanceTimersByTimeAsync(ACTIVITY_POLL_MS * 3);
+    expect(vi.mocked(teamApi.apiFetch).mock.calls.length).toBeGreaterThan(1);
+    expect(vi.mocked(teamApi.apiFetch).mock.calls.at(-1)?.[0]).toBe(
+      "/api/exploration/activity?task=42&limit=500&since=4",
+    );
+  });
+
+  it("같은 자료라도 점검 중 칸은 결과 없는 작업을 '진행 중'으로, '실시간' 표시와 함께 보인다", async () => {
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: saved, cursor: 4 } as never);
+    render(<AgentActivity taskId="42" enabled />);
+    const side = await screen.findByRole("navigation", { name: "세션 목록" });
+    expect(within(side).getByRole("img", { name: "진행 중" })).toBeInTheDocument();
+    expect(within(side).queryByRole("img", { name: "결과 없이 끝남" })).toBeNull();
+    expect(screen.getByText("실시간")).toBeInTheDocument();
+  });
+
+  it("저장된 활동이 없으면 빈 안내, 저장 활동 조회가 없는 서버(403)는 권한 오류가 아니라 따로 말한다", async () => {
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: [], cursor: 0 } as never);
+    const first = render(<SavedAgentActivity taskId="42" enabled />);
+    expect(await screen.findByText("저장된 활동이 없습니다.")).toBeInTheDocument();
+    first.unmount();
+    vi.mocked(teamApi.apiFetch).mockRejectedValue(new teamApi.ApiError(403, "닫힘"));
+    render(<SavedAgentActivity taskId="43" enabled />);
+    expect(await screen.findByText("이 서버는 끝난 점검의 활동 기록을 주지 않습니다.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    // 다른 실패는 실패 줄 + 다시 조회
+    vi.mocked(teamApi.apiFetch).mockRejectedValue(new teamApi.ApiError(503, "꺼짐"));
+    render(<SavedAgentActivity taskId="44" enabled />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("활동 조회 실패 (HTTP 503)");
+  });
+
+  it("기록이 쪽 한도보다 길면 읽은 데까지 보이고 [이어 읽기]로 그 뒤를 이어 받는다", async () => {
+    let seq = 0;
+    const page = (n: number) => ({
+      items: Array.from({ length: n }, () => row({ seq: ++seq, worker: "planner", kind: "text", summary: "글" })),
+      cursor: seq,
+    });
+    vi.mocked(teamApi.apiFetch).mockImplementation(async () => page(500) as never);
+    render(<SavedAgentActivity taskId="42" enabled />);
+    const more = await screen.findByRole("button", { name: "이어 읽기" }, { timeout: 5000 });
+    expect(vi.mocked(teamApi.apiFetch)).toHaveBeenCalledTimes(SAVED_ACTIVITY_PAGES);
+    // 다음 읽기는 읽은 마지막 줄 뒤부터, 짧은 쪽이 오면 끝
+    vi.mocked(teamApi.apiFetch).mockImplementation(async () => page(3) as never);
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "이어 읽기" })).toBeNull());
+    expect(vi.mocked(teamApi.apiFetch).mock.calls.at(-1)?.[0]).toBe(
+      `/api/exploration/activity?task=42&limit=500&since=${SAVED_ACTIVITY_PAGES * 500}`,
+    );
+    expect(within(screen.getByRole("list", { name: "계획 기록" })).getAllByRole("listitem")).toHaveLength(
+      SAVED_ACTIVITY_PAGES * 500 + 3,
+    );
+  }, 20000);
 });

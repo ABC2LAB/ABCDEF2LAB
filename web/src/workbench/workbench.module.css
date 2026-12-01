@@ -5555,6 +5555,12 @@ button.smm:hover {
   background: var(--accent);
   animation: act-live 1.6s ease-in-out infinite;
 }
+/* 끝난 점검에서 결과 줄 없이 멈춘 세션: 깜빡이지 않는 빈 점 */
+.act-st-cut::before {
+  background: none;
+  border: 1.5px solid var(--ink-3);
+  animation: none;
+}
 .act-st-done {
   color: var(--ok);
 }

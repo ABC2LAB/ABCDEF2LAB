@@ -2154,6 +2154,52 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toContain("제품 E③ 확정 단계");
   });
 
+  it("보고서 [에이전트 활동] 탭: 이행점검 뒤 자리, 열 때만 저장된 활동을 읽어 세션 목록으로 보인다(사용자 12/01)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
+    const activityCalls = () =>
+      vi.mocked(teamApi.apiFetch).mock.calls.filter(([path]) => String(path).startsWith("/api/exploration/activity"));
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path) =>
+      String(path).startsWith("/api/exploration/activity?")
+        ? ({
+            items: [
+              { seq: 1, ts: "", worker: "planner", intent_id: "", kind: "round", summary: "계획 1회차" },
+              {
+                seq: 2,
+                ts: "",
+                worker: "work#1",
+                intent_id: "8",
+                kind: "tool_use",
+                tool: "E2HTTP",
+                summary: "E2HTTP GET /a",
+              },
+            ],
+            cursor: 2,
+          } as never)
+        : (undefined as never),
+    );
+    mount("report");
+    const tab = await screen.findByRole("tab", { name: "에이전트 활동" });
+    // 탭 줄의 맨 끝(이행점검 · 승인 기록이 있으면 그 뒤)
+    expect(screen.getAllByRole("tab").at(-1)).toBe(tab);
+    // 열기 전엔 읽지 않는다
+    expect(activityCalls()).toHaveLength(0);
+    fireEvent.click(tab);
+    const panel = screen.getByRole("tabpanel", { name: "에이전트 활동" });
+    const side = await within(panel).findByRole("navigation", { name: "세션 목록" });
+    expect(activityCalls().map(([path]) => path)).toEqual(["/api/exploration/activity?task=42&limit=500"]);
+    expect(
+      within(side)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["계획", "#8의도 #8"]);
+    // 끝난 점검이라 '실시간' 표시 · 진행 중 표시는 없다
+    expect(within(panel).queryByText("실시간")).toBeNull();
+    expect(within(side).getByRole("img", { name: "결과 없이 끝남" })).toBeInTheDocument();
+    expect(within(panel).getByRole("list", { name: "의도 #8 기록" })).toHaveTextContent("GET /a");
+  });
+
   it("보고서는 결과 저장이 확인된 뒤에만 실제 task 의 조치 자료를 부른다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);

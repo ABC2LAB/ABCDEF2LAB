@@ -72,7 +72,7 @@ import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
 import s from "../../workbench.module.css";
-import { AgentActivity } from "./AgentActivity";
+import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
 import { SelectedVerificationCard } from "./candidateVerificationView";
 import { AssetGraphTab } from "./coverageGraphView";
@@ -1803,6 +1803,8 @@ const R_TABS = [
   ["approvals", "승인 기록"],
   // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 저장된 조치가 있을 때만
   ["followup", "이행점검"],
+  // 끝난 점검의 에이전트 활동 기록(사용자 12/01): 점검 중에 보던 계획 · 작업 기록을 저장본으로 다시 본다
+  ["activity", "에이전트 활동"],
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
 
@@ -2212,6 +2214,17 @@ export function UrlReportLive() {
               </div>
               <div role="tabpanel" id="rp-followup" aria-label="이행점검" hidden={tab !== "followup"}>
                 {fuMode ? fu.body : null}
+              </div>
+              <div role="tabpanel" id="rp-activity" aria-label="에이전트 활동" hidden={tab !== "activity"}>
+                {/* 탭을 열 때만 읽는다(기록이 길 수 있다) */}
+                {tab === "activity" ? (
+                  <SavedAgentActivity
+                    key={taskId}
+                    taskId={taskId}
+                    enabled={visible}
+                    titleOf={(intent) => flow?.plan?.find((p) => p.id === Number(intent))?.title}
+                  />
+                ) : null}
               </div>
             </section>
           </div>
