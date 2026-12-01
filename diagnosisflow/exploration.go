@@ -256,20 +256,16 @@ func (c *Controller) ReportObserved(ctx context.Context, b ExplorationBinding, s
 // 2026-12-01). 상한 마감 순간 도구 결과를 싣던 관찰 싣기는 닫힌 세션을 읽지 못해(ErrExplorationReaderClosed) 마지막
 // 관찰이 빠졌다. 경계 세션은 닫혀 있으므로 열린 세션 확인만 하지 않고, 같은 결속의 관찰을 같은 검증으로 읽어 같은 길로
 // 싣는다(같은 경로면 기존 발견에 합침, 이미 실은 순번은 건너뜀). 순번은 서버가 경계의 상한 마감 행(마감 전에 끝난 승인
-// 대상 전달 행)에서만 준다. 요청 수는 지금 센 그대로 둔다(사용자 결정): 경계 몫에는 이미 들었고, 흐름 탐색 요청 수는 올리지 않는다.
+// 대상 전달 행)에서만 준다. 실제로 보낸 요청이라 흐름 탐색 요청 수에도 평소처럼 더해 경계 수와 맞춘다(사용자 결정 2026-12-01).
+// 예산·요청 상한은 흐름 수가 아니라 경계 몫(탐색 파이프라인 Charge)으로 계산하므로 바뀌지 않는다.
 func (c *Controller) ReportCapCloseObserved(ctx context.Context, b ExplorationBinding, seq uint64) (int, error) {
 	o, err := c.readExplorationAt(ctx, b, seq, false)
 	if err != nil {
 		return 0, err
 	}
-	return c.reportObservedRecordCounted(ctx, b, seq, o, false)
+	return c.reportObservedRecord(ctx, b, seq, o)
 }
 func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
-	return c.reportObservedRecordCounted(ctx, b, seq, o, true)
-}
-
-// reportObservedRecordCounted는 관찰 하나를 발견 목록에 싣는다. countRequest면 흐름 탐색 요청 수에 더한다.
-func (c *Controller) reportObservedRecordCounted(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation, countRequest bool) (int, error) {
 	// 진행 중 응답은 버리지 않고 재개를 기다린다. 일시정지는 결속 실패가 아니다.
 	for {
 		if err := c.Wait(ctx); err != nil {
@@ -308,9 +304,7 @@ func (c *Controller) reportObservedRecordCounted(ctx context.Context, b Explorat
 		// 경로가 어긋날 틈이 생김). 사용자 결정 2026-11-26 (가), NodeGoat 회차 1에서 이 관찰 하나로 회차가 실패했다.
 		// 크롤도 같은 경로를 형식 밖 경로(invalid_paths)로 센다.
 		state.LastSequence, state.LastDigest = seq, digest
-		if countRequest {
-			c.record.Snapshot.Counts.ExplorationRequests++
-		}
+		c.record.Snapshot.Counts.ExplorationRequests++
 		c.record.Snapshot.Counts.InvalidPaths++
 		return 0, c.saveLocked(ctx, false, EventExplorationObservedSkipped, o.Method, "", o.Status)
 	}
@@ -343,9 +337,7 @@ func (c *Controller) reportObservedRecordCounted(ctx context.Context, b Explorat
 		e.InScope, e.Change = c.endpointScope(o.Method, path, e.Kind, o.Source)
 		accepted = 1
 	}
-	if countRequest {
-		c.record.Snapshot.Counts.ExplorationRequests++
-	}
+	c.record.Snapshot.Counts.ExplorationRequests++
 	return accepted, c.saveLocked(ctx, false, "exploration_observed", o.Method, path, o.Status)
 }
 

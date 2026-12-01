@@ -19,7 +19,7 @@ import (
 //
 // 상한이 닫히기 전에 끝난 승인 대상 관찰(경계의 상한 마감 행)은 마감 때 같은 결속으로 다시 읽어 observed 발견으로 싣는다(#1049
 // 후속, 사용자 결정 2026-12-01: #1038 뒤로 거의 모든 회차가 상한에 닿아 매번 마지막 관찰이 진단에서 빠졌다). 같은 경로면 기존
-// 발견에 합치고, 마감 뒤에 끝난 요청은 싣지 않으며, 요청 수(흐름 탐색 요청 수·경계 몫)는 지금 센 그대로다.
+// 발견에 합치고, 마감 뒤에 끝난 요청은 싣지 않는다. 흐름 탐색 수는 실은 만큼 늘고(경계 수와 맞춤) 예산에 쓰는 경계 몫은 그대로다.
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
 	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패).
 	run := func(t *testing.T, variant string) (diagnosisflow.Snapshot, ExplorationPipelineResult) {
@@ -137,8 +137,14 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 	if n, _ := count(with, "/read/bad-source"); n != 0 {
 		t.Fatal("검증에 걸린 관찰이 발견에 들어감")
 	}
-	if with.Counts.ExplorationRequests != without.Counts.ExplorationRequests || withResult.Charge != withoutResult.Charge {
-		t.Fatalf("요청 수가 바뀜: 흐름 %d→%d 몫 %+v→%+v", without.Counts.ExplorationRequests, with.Counts.ExplorationRequests, withoutResult.Charge, withResult.Charge)
+	// 흐름 화면의 탐색 수는 실제로 보낸 요청이라 실은 관찰만큼 늘어 경계 수와 맞는다(사용자 결정 2026-12-01): last-one·
+	// last-two·item(합침)·after-bad 넷. 검증에 걸린 관찰과 이미 실은 순번은 세지 않는다. 예산·요청 상한은 흐름 수가 아니라 경계
+	// 몫(Charge → E2HTTPRuntime.diagnosisAllowanceLocked)으로 계산하므로 그대로다.
+	if with.Counts.ExplorationRequests != without.Counts.ExplorationRequests+4 {
+		t.Fatalf("흐름 탐색 수: %d→%d, 기대 +4", without.Counts.ExplorationRequests, with.Counts.ExplorationRequests)
+	}
+	if withResult.Charge != withoutResult.Charge || !withResult.Charge.Known {
+		t.Fatalf("예산 계산에 쓰는 경계 몫이 바뀜: %+v→%+v", withoutResult.Charge, withResult.Charge)
 	}
 }
 
