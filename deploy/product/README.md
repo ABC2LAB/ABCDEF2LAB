@@ -287,7 +287,7 @@ fixture-init이 만든 새 `/target-tls/control-token`을 stdout에 노출하지
 
 ## E② 미완료 intent 수동 복구
 
-기존 Host가 `open` 저널의 미완료 intent 때문에 기동하지 못할 때만 [격리 계약](../../docs/contracts/e2-host-operator-recovery.md)을 적용한다. 정상 봉인이나 `interrupted`로 바꾸는 절차가 아니다. 먼저 기존 회차의 결과 불명, 상태 변경 가능 요청의 대상 리셋 필요 여부, 현재 예산을 운영자가 확인한다. 기존 실행을 재전송하지 않는다.
+기존 Host가 `open` 저널의 미완료 intent 때문에 기동하지 못하거나 새 실행을 열지 못할 때만 [격리 계약](../../docs/contracts/e2-host-operator-recovery.md)을 적용한다. 새 점검 시작이 `409 busy` + `busy_reason` `e2_host_recovery_required`로 거절되거나, 운영자 해제 상태에 `e2_host_recovery_required: true`가 보이면 이 경우다(2026-12-01). 멈춘 작업 해제는 준비 서비스만 다시 띄우고 이 기록은 풀지 않는다. 정상 봉인이나 `interrupted`로 바꾸는 절차가 아니다. 먼저 기존 회차의 결과 불명, 상태 변경 가능 요청의 대상 리셋 필요 여부, 현재 예산을 운영자가 확인한다. 기존 실행을 재전송하지 않는다.
 
 운영자는 실제 설치 Compose 프로젝트와 이미지 SHA를 확인하고 모든 제품 서비스를 정지한다. PostgreSQL만 다시 시작한 상태에서, 기존 설치의 `e2-host-state` 및 `e2-host-ipc` 볼륨을 그대로 마운트한 일회성 복구 컨테이너를 실행한다. `DOCKER_GID`는 Docker 소켓 그룹 ID다. Docker 소켓에 접근하는 컨테이너는 사실상 호스트 root와 같은 권한을 가진다. `:ro` 바인드, 읽기 전용 rootfs, capability 제거는 Docker API의 쓰기 요청을 막지 않는다. 따라서 신뢰할 수 있는 호스트 운영자만 이 오버레이를 일회성으로 실행하고, `run --rm` 종료 직후 컨테이너가 제거됐는지 확인한다. 소켓을 컨테이너에 주지 않는 호스트 측 운영 도구 또는 권한을 제한한 Docker API 프록시는 향후 대안이지만 이 복구 명령의 현재 증거 계약은 이를 구현하지 않는다. 기존 설치 환경변수와 Compose 프로젝트명을 그대로 유지한다. 다음 명령은 형식 예시이며 `RUN_REF`, `REVISION`, `CHECKPOINT`, `OPERATOR`를 실제 비민감 참조로 바꾼다.
 

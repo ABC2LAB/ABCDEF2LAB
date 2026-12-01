@@ -318,3 +318,16 @@ type Backend interface {
 type ClosureVerifier interface {
 	VerifyClosure(context.Context, Execution) error
 }
+
+// E2HostAdmission은 새 회차를 시작하기 전에 그 실행이 쓸 E② 감사 Host가 새 실행을 열 수 있는지 본다(2026-12-01 사용자
+// 결정). 막혀 있으면 BusyE2HostRecoveryRequired·BusyE2HostUnavailable을, 열 수 있거나 Host를 쓰지 않는 실행이면 ""를
+// 돌려준다. 읽기 전용이고 Host 상태·예약을 바꾸지 않는다.
+type E2HostAdmission interface {
+	E2HostAdmission(context.Context, Execution) string
+}
+
+// E2HostRecoveryReporter는 멈춘 작업 해제 상태·결과에 "E② 복구가 따로 남음"을 싣기 위해 E② 감사 Host에 이전 회차의 열린
+// 기록이 남았는지 본다. 확인하지 못하면 거짓이다. 읽기 전용이다.
+type E2HostRecoveryReporter interface {
+	E2HostRecoveryRequired(context.Context) bool
+}

@@ -39,6 +39,8 @@ type reply struct {
 	Event      *e2proxy.Event             `json:"event,omitempty"`
 	Checkpoint *e2proxy.JournalCheckpoint `json:"checkpoint,omitempty"`
 	Seal       *SealResult                `json:"seal,omitempty"`
+	// Status는 status 연산(세션 없는 읽기 전용 Admission)의 응답만 싣는다.
+	Status *AdmissionStatus `json:"status,omitempty"`
 }
 
 func decodeLine(reader *bufio.Reader, target any) error {
@@ -115,6 +117,7 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 		var responseEvent *e2proxy.Event
 		var responseCheckpoint *e2proxy.JournalCheckpoint
 		var responseSeal *SealResult
+		var responseStatus *AdmissionStatus
 		switch request.Operation {
 		case "open":
 			if session != nil || request.Event != nil || request.Binding != nil || request.Ref != nil || request.Observation != nil || request.PolicyRevision == "" {
@@ -158,6 +161,18 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 					responseEvent, responseCheckpoint = &verified.Event, &verified.Checkpoint
 				}
 			}
+		case "status":
+			// 회차 시작 전 확인(새 실행을 열 수 있는지). 세션 없이 한 번 묻고 연결을 닫는다. 실행을 만들거나 저널을 바꾸지 않는다.
+			if session != nil || request.Event != nil || request.Scope != (transmit.Scope{}) || request.PolicyRevision != "" ||
+				request.Binding != nil || request.Ref != nil || request.Observation != nil {
+				actionErr = ErrUnavailable
+			} else {
+				var status AdmissionStatus
+				status, actionErr = h.Admission(ctx)
+				if actionErr == nil {
+					responseStatus = &status
+				}
+			}
 		default:
 			actionErr = ErrUnavailable
 		}
@@ -165,9 +180,10 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 			sealed = true
 		}
 		response := reply{OK: actionErr == nil, Missing: errors.Is(actionErr, ErrEventMissing),
-			Mismatch: errors.Is(actionErr, ErrBindingMismatch), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal}
+			Mismatch: errors.Is(actionErr, ErrBindingMismatch), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal,
+			Status: responseStatus}
 		if json.NewEncoder(conn).Encode(response) != nil ||
-			actionErr != nil && !response.Missing && !response.Mismatch || request.Operation == "seal" {
+			actionErr != nil && !response.Missing && !response.Mismatch || request.Operation == "seal" || request.Operation == "status" {
 			return
 		}
 	}
@@ -222,7 +238,7 @@ func (c *Client) exchangeReply(ctx context.Context, request message) (reply, err
 	var response reply
 	if decodeLine(c.reader, &response) != nil || ctx.Err() != nil ||
 		request.Operation != "verified" && request.Operation != "observed" && (!response.OK || response.Missing || response.Mismatch || response.Event != nil || response.Checkpoint != nil) ||
-		request.Operation != "seal" && response.Seal != nil ||
+		request.Operation != "seal" && response.Seal != nil || response.Status != nil ||
 		request.Operation == "seal" && response.Seal != nil && !validSealResult(*response.Seal) ||
 		(request.Operation == "verified" || request.Operation == "observed") && (!response.OK && !response.Missing && !response.Mismatch ||
 			response.OK && (response.Missing || response.Mismatch || response.Event == nil || response.Checkpoint == nil ||
@@ -349,4 +365,32 @@ func (c *Client) Abort() {
 	defer c.mu.Unlock()
 	c.failed, c.closed = true, true
 	_ = c.conn.Close()
+}
+
+// QueryAdmission은 감사 Host에 새 실행을 열 수 있는지 한 번 묻는다(status 연산, 읽기 전용). 실행 세션을 열지 않으므로
+// Host 쪽 복구·마감이 돌지 않는다. 응답 모양이 틀리면 오류다.
+func QueryAdmission(ctx context.Context, socket string) (AdmissionStatus, error) {
+	if ctx == nil || ctx.Err() != nil || socket == "" {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(20 * time.Second)
+	if userDeadline, ok := ctx.Deadline(); ok && userDeadline.Before(deadline) {
+		deadline = userDeadline
+	}
+	_ = conn.SetDeadline(deadline)
+	if err := json.NewEncoder(conn).Encode(message{Operation: "status"}); err != nil {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	var response reply
+	if decodeLine(bufio.NewReaderSize(conn, maxMessage), &response) != nil || !response.OK || response.Status == nil ||
+		response.Missing || response.Mismatch || response.Event != nil || response.Checkpoint != nil || response.Seal != nil ||
+		response.Status.ActiveRuns < 0 || response.Status.OpenAllowed && (response.Status.RecoveryRequired || response.Status.ActiveRuns != 0) {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	return *response.Status, nil
 }

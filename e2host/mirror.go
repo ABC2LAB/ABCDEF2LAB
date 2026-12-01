@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -360,12 +361,16 @@ func (h *Host) checkRestoredHeads(ctx context.Context, recoverDisconnected bool,
 				}
 				acceptedOpen = err == nil
 			} else {
-				err = ErrUnavailable
+				// 복구 기록 없이 열린 저널이 남았다(이전 실행이 결과 불명 시도와 함께 끊김). 운영자 복구 대상이다.
+				err = ErrRecoveryRequired
 			}
 		} else if matched {
 			err = r.completeAudit(ctx, expected.Phase)
 		}
 		h.remove(r)
+		if errors.Is(err, ErrRecoveryRequired) {
+			return ErrRecoveryRequired
+		}
 		if !matched || err != nil ||
 			(actual.Phase != e2checkpoint.Sealed && actual.Phase != e2checkpoint.Interrupted && !acceptedOpen) || actual != expected {
 			return ErrUnavailable
