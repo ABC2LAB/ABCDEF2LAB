@@ -12,10 +12,33 @@ import (
 	"github.com/Autumn-27/artex/oracle"
 )
 
-// Account는 C14 인증 준비가 끝난 시험 계정이다. 서버가 실행 결속에서 채운다.
+// Account는 C14 인증 준비가 끝난 시험 계정이다. 서버가 실행 결속에서 채운다. Role은 결속 때 동결한 운영자 역할
+// 진술(member·admin, 없으면 빈 값)이다(docs/contracts/multi-account-authorization.md §2). 수평 확정은 같은 권한 등급끼리만
+// 하므로, 진술이 관리자이거나 두 진술이 다르면 요청 없이 끈다.
 type Account struct {
 	Label         string
 	Authenticated bool
+	Role          string
+}
+
+// 역할 진술 값이다(diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같은 값).
+const (
+	AccountRoleMember = "member"
+	AccountRoleAdmin  = "admin"
+)
+
+// horizontalRolesConflict는 수평 확정(A·B 같은 권한 등급)과 운영자 역할 진술이 어긋나는지다. 관리자 계정을 교차 조회자(B)나
+// 소유자(A)로 쓰면 정상 권한으로 읽은 것을 거짓 CONFIRMED로 낼 수 있다. 진술이 없는 계정은 선언의 같은 등급 확인을 따른다.
+func horizontalRolesConflict(owner, cross Account) bool {
+	for _, role := range []string{owner.Role, cross.Role} {
+		if role != "" && role != AccountRoleMember && role != AccountRoleAdmin {
+			return true
+		}
+	}
+	if owner.Role == AccountRoleAdmin || cross.Role == AccountRoleAdmin {
+		return true
+	}
+	return owner.Role != "" && cross.Role != "" && owner.Role != cross.Role
 }
 
 // Input은 확정 단계 한 회의 입력이다. 모두 서버가 실행 결속에서 채우고 모델이 쓴 값은 없다.
@@ -183,6 +206,11 @@ func (r *run) run(ctx context.Context) RunResult {
 		return r.result(StatusDisabled, string(DisabledAccountsUnverified))
 	}
 	if !decl.AccountsSamePrivilege {
+		return r.result(StatusDisabled, string(DisabledPrivilegeUnconfirmed))
+	}
+	// 선언의 같은 등급 확인이 있어도 계정 역할 진술이 어긋나면 같은 등급이 확인된 것이 아니다. 사유 어휘는 늘리지 않는다
+	// (화면 사유 목록이 닫혀 있다): accounts_privilege_unconfirmed로 끈다.
+	if horizontalRolesConflict(r.in.Owner, r.in.Cross) {
 		return r.result(StatusDisabled, string(DisabledPrivilegeUnconfirmed))
 	}
 	r.decl = decl
