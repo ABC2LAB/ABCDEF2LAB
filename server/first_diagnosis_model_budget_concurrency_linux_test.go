@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"net/netip"
 	"strings"
@@ -427,6 +428,33 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		other := &budgetFlakyProvider{failures: 3, usage: knownUsage}
 		if _, _, _, err := wrap(t, b, other).Complete(ctx, syntheticRequest); err == nil || compaction.IsOverflow(err) || errors.Is(err, ErrFirstDiagnosisModelContextOverflow) {
 			t.Fatal("다른 실패가 context 초과로 보임", err)
+		}
+	})
+	t.Run("openrouter_over_window_marked_on_slot", func(t *testing.T) {
+		// 제품 OpenRouter 경로: transport는 거부 본문을 버리고 정책 오류만 돌려준다. 그래서 오류 문구가 아니라 호출 칸의 context
+		// 초과 표시(transport가 남김, llmpolicy TestOpenRouterContextOverflowRejectionMarksSlot)로 압축 오류를 붙인다. 다른 요청
+		// 내용 거부는 붙이지 않는다. 둘 다 다시 보내지 않는다(#1048 이동찬·윤재상 P2).
+		policyErr := fmt.Errorf("Post %q: %w", llmpolicy.OpenRouterBaseURL+"/chat/completions", llmpolicy.ErrOpenRouterPolicy)
+		if compaction.IsOverflow(policyErr) {
+			t.Fatal("fixture 정책 오류 문구가 이미 context 초과로 보임")
+		}
+		for _, overflow := range []bool{true, false} {
+			ctx, cancel := context.WithCancel(f.Context)
+			b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 2, InputTokens: 2 * 65536, OutputTokens: 256}, 65536, 128, noop)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+			b.rejectedCall = func(*firstDiagnosisModelCall) bool { return true }
+			b.overflowCall = func(*firstDiagnosisModelCall) bool { return overflow }
+			provider := &budgetFlakyProvider{failures: 1, usage: knownUsage, failure: policyErr}
+			_, _, _, err = wrap(t, b, provider).Complete(ctx, overWindowBytes)
+			cancel()
+			if !errors.Is(err, ErrFirstDiagnosisModelBudget) || provider.calls.Load() != 1 ||
+				errors.Is(err, ErrFirstDiagnosisModelContextOverflow) != overflow || compaction.IsOverflow(err) != overflow {
+				t.Fatalf("OpenRouter 거부(context 초과 %v): calls=%d err=%v", overflow, provider.calls.Load(), err)
+			}
 		}
 	})
 	t.Run("request_limit_after_wait", func(t *testing.T) {

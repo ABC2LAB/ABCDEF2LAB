@@ -768,3 +768,22 @@ func TestFirstDiagnosisGoalFallbackOnlyWithoutStoredGoals(t *testing.T) {
 		t.Fatal("목표 만들기 상한 뒤 폴백 판단")
 	}
 }
+
+// OpenRouter 호출 칸의 context 초과 표시를 모델 예산이 읽는다(그 표시는 transport가 거부 본문을 보고 남긴다).
+func TestFirstDiagnosisModelCallContextOverflowReadsSlot(t *testing.T) {
+	b, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 100}
+	call, err := b.reserve(context.Background(), cfg, &req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.callContextOverflow(call) {
+		t.Fatal("빈 호출 칸이 context 초과로 보임")
+	}
+	call.result = func() llmpolicy.OpenRouterCallResult {
+		return llmpolicy.OpenRouterCallResult{Reserved: true, Rejected: true, ContextOverflow: true}
+	}
+	if !b.callContextOverflow(call) || b.callContextOverflow(nil) {
+		t.Fatal("호출 칸의 context 초과 표시를 읽지 않음")
+	}
+}
