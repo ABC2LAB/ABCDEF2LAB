@@ -1,0 +1,114 @@
+# 프로그램 이행점검 — 원본 재현 입력(②)·판정(④) 계약
+
+상태: v1 구현(`followup` 패키지). 근거는 설계 초안 `docs/implementation/programmatic-remediation-followup-design.md`(#1065)의 §21 결정(#1065 댓글에서 최민준·이동찬 합의, 2026-12-01)이다. 실행 방식은 사용자 결정(2026-12-01)으로 **별도 후속 실행**이다.
+
+이 문서는 ①후속 실행 틀·③계정 로그인·⑤결과 저장(이동찬)이 ②·④(최민준)와 만나는 경계만 적는다. 송신·로그인·저장·화면은 여기서 정하지 않는다.
+
+## 1. 범위 (v1)
+- 대상: **E③가 CONFIRMED로 확정한 소유자 전용 종류**의 조회 하나.
+  - 종류 선언이 `Confirmable()`(소유자 전용이고 표식 칸이 소유자 전용 필드)이어야 한다.
+  - 모델 후보 BOLA·공유 종류·그 밖의 유형은 `class_not_supported`다.
+- 다시 보내는 것은 원래 회차 동결 선언의 신원 확인 GET과 조회 GET(`read.path_template` + 원래 객체 ID)뿐이다.
+  - 쓰기·표식 생성은 없다. 그래서 E③ 리셋 게이트(리셋 확인·잔존 표식 점검)를 거치지 않는다.
+  - 새 E② 권한과 송신 직전 검사는 그대로 거친다.
+  - 대상이 리셋돼 원래 객체가 없으면 `object_missing`이다. 고쳐짐이 아니다.
+- 원래 객체 ID는 요청 본문 칸 ID(`create.id_field`) 종류에만 있다(`RunResult.Writes[].object_id`).
+  - 응답 경로 ID(`id_path`) 종류는 ID가 E② 밖으로 나오지 않으므로 v1에서 `original_request_unavailable`이다.
+
+## 2. ② 재현 입력 — `followup.Prepare(Source, Current) (Plan, reason)`
+`Source`는 준비 서비스가 원래 회차에서 읽어 채운다.
+
+| 칸 | 출처 |
+|---|---|
+| `ResourceType`, `Verdict` | 조치가 가리키는 E③ 판정 |
+| `Declaration`, `Policy` | 원래 회차 동결 선언과 정책 출처. `VerifyFrozen`으로 대조한다 |
+| `Writes` | 원래 회차 `e3-confirmation.json`의 `writes` |
+| `Accounts` | 원래 회차 계정 라벨 → 자격 판 |
+
+`Current`는 ①이 새 lease를 받기 전에 채운다.
+- `Accounts`: 지금 등록된 계정 라벨 → 자격 판.
+- `Allows(method, pathAndQuery)`: 지금 승인 범위·제외 경로·대상 판으로 그 요청을 보낼 수 있는지. 없으면 막힌 것으로 본다.
+
+계획을 만들지 못하면 송신 없이 아래 사유로 확인 못 함이다.
+
+| 조건 | 사유 |
+|---|---|
+| CONFIRMED 아님, 소유자 전용 확정 가능 종류 아님 | `class_not_supported` |
+| 동결 선언 digest 불일치, 종류 없음, A·B 역할 미선언, 같은 권한 미확인, 원래 자격 판 모름, `id_path` 종류, 생성된 객체 ID 없음·둘 이상·경로 조각 문자 포함 | `original_request_unavailable` |
+| A·B 중 하나라도 지금 자격 판이 원래와 다르거나 없음(D5, 승계 없음) | `account_changed` |
+| 조회 경로나 신원 확인 경로가 지금 승인 범위 밖 | `scope_changed` |
+
+`Plan`에는 다음이 들어간다. 객체 ID와 실제 경로는 ①이 E②로 보낼 때만 쓰고, 모델 입력·공유 기록에는 넣지 않는다(E③ 객체 ID와 같은 취급).
+- A·B 라벨과 자격 판
+- 신원 확인 선언
+- 조회 선언과 원래 객체 ID
+- 실제 경로: E②와 같은 `url.PathEscape` 규칙으로 만든다
+- 표식 칸
+- 원래 동결 선언 digest
+- 조치당 요청 상한
+
+## 3. 예산 (§21-5)
+- 조치당 대상 요청 **최대 10건**(`MaxRequestsPerItem`).
+  - 계정당 CSRF 준비 GET + 로그인 POST
+  - 무세션 대조 1
+  - 신원 확인 2
+  - A·B 조회 2
+  - B 거부 뒤 신원 재확인 1
+- 실행당 조치 **최대 8개**(`MaxItemsPerRun`).
+- 다시 보내기는 없다. 결과 불명이면 `result_unknown`이다.
+- 요청당 시한은 E③ 확정 요청 시한과 같다.
+- 실행 기한은 승인·lease 만료와 예약 시간 중 이른 값이다.
+- 추가 모델 비용은 0이다.
+- 이 예산은 E③ 확정 몫·진단 예산과 따로 예약한다. 모자라면 그 조치는 `budget_exhausted`이고 보내지 않는다.
+
+## 4. ④ 판정 — `followup.Judge(Plan, Evidence) Result`
+`Evidence`는 ①·③이 E② 관찰·감사에서 채운다. 응답 본문과 표식 원문은 없다.
+
+| 칸 | 채우는 쪽 | 뜻 |
+|---|---|---|
+| `BudgetExhausted` | ① | 이 조치 몫이 모자라 (일부를) 보내지 않음 |
+| `OwnerLogin`, `CrossLogin` | ③ | `ok`, `method_unverified`(검증된 방법 없음, 보내지 않음), `failed`(실패·결과 불명·연속 실패 상한) |
+| `OwnerIdentity`, `CrossIdentity`, `CrossRecheck` | ③ | 신원 확인 GET의 송신 사실과 `Matches`(응답 신원이 그 계정과 같음). `CrossRecheck`는 B 조회가 거부된 뒤 B 세션으로 다시 한 확인 |
+| `Owner`, `Cross` | ① | 조회 GET의 송신 사실, `Normal`, `FieldPresent`, `FieldDigest` |
+
+송신 사실(`Step`) 칸은 `Sent`, `Unknown`, `AuditComplete`, `ResponseComplete`, `Truncated`, `Status`다. 쓸 수 없는 송신은 다음 순서로 사유가 정해진다.
+1. 결과 불명 → `result_unknown`
+2. 미송신 → `request_not_sent`
+3. 감사 누락 → `audit_incomplete`
+4. 잘림 → `response_truncated`
+5. 응답 미완료·5xx → `target_error`
+
+`Normal`과 `FieldDigest`는 E②가 E③ 조회와 같은 규칙(`e2proxy` `inspectRead`)으로 정한다.
+- `Normal`
+  - 예: 2xx·JSON이고, 선언 `status_path`가 있으면 그 값이 `normal_value`일 때
+  - 아니오: 2xx가 아니거나 상태 값이 다를 때
+  - 모름: JSON이 아니거나 상태 칸이 없을 때
+- `FieldDigest`: 응답 `data_path` 아래 표식 칸(문자열) 값의 실행 키 digest. 값은 메모리에서만 다룬다(§21-3).
+
+판정 규칙(`Result.rule_version` = `remediation-followup-program/v1`):
+- **`fixed`/`cross_read_denied`** — 아래가 모두 참일 때다.
+  - A·B 로그인 `ok`, 신원 확인 통과
+  - A 조회가 2xx·`Normal` 예·표식 칸 있음
+  - B 조회가 401·403·404
+  - 그 뒤 B 세션 신원 재확인 통과
+- **`reproduced`/`cross_read_exposed`** — B 조회가 2xx·`Normal` 예이고 표식 칸 digest가 A와 같을 때다.
+- 나머지는 **`inconclusive`**다. 실패를 정상으로 올리지 않는다.
+  - A 조회 404·410 → `object_missing`
+  - A 조회가 2xx가 아니거나 `Normal` 아니오 → `owner_read_failed`
+  - A 응답에서 비교할 칸이 없거나 `Normal` 모름 → `protected_data_uncomparable`
+  - B가 거부도 노출도 아님(다른 내용 200, 3xx, 400 등) → `cross_response_ambiguous`
+  - B 거부 뒤 재확인이 없거나 실패 → `account_identity_unverified`, 또는 재확인 송신 사유
+- 401·403·404 하나만으로는 `fixed`가 아니다.
+
+확인 못 함 사유 18개는 `followup.InconclusiveReasons`에 있다.
+- `original_not_read_only`는 ①이 재현 조건이 모호할 때 쓴다(이동찬 §21 답).
+- 화면·보고서 문구 표는 윤재상·이경준 몫이다(§21-4). 서버는 결과·사유 코드·출처(`program`)·규칙 판·실행 참조·E② 호출 참조만 넘긴다.
+
+## 5. 수용 순서 (§21-6, VAmPI)
+1. `vulnerable=1` 회차에서 E③가 책 BOLA를 CONFIRMED로 판정한다.
+2. 조치를 저장한다.
+3. 같은 DB·계정을 유지한 채 `vulnerable=0`으로 바꾼다.
+4. 후속 실행을 한다. 기대 결과는 `fixed`다.
+
+- `vulnerable` 값을 바꿀 때 컨테이너를 새로 만들면 sqlite DB가 초기화된다. 그러면 `object_missing`이 된다. 그래서 DB를 볼륨에 두고, `/createdb`·계정 재가입을 하지 않는다(러너 준비 조건).
+- 원래 계정 자격 판도 그대로여야 한다. 바뀌면 `account_changed`다.
