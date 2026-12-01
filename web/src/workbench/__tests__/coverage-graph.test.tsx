@@ -2,7 +2,7 @@
 // 버리고 센다. 같은 부모 · 같은 종류가 FOLD_LIMIT 를 넘으면 '…'로 접고 누르면 FOLD_STEP 씩 펼친다. 배치는 결정적이다.
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
@@ -530,10 +530,18 @@ describe("#902 리뷰 반영", () => {
     serve(sample(3));
     render(<CoverageGraphSection taskId="1" active />);
     const svg = await screen.findByTestId("coverage-graph");
+    // 리스너가 실제로 붙어 있는 상태에서 본다 — 리스너가 없으면 아래 '가로채지 않음'은 늘 통과해 검사가 안 된다(이동찬 12/01)
+    const fitted = scaleOf(svg);
+    const ctrl = new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, bubbles: true, cancelable: true });
+    svg.dispatchEvent(ctrl);
+    expect(ctrl.defaultPrevented).toBe(true);
+    await waitFor(() => expect(scaleOf(svg)).toBeGreaterThan(fitted));
     const before = scaleOf(svg);
     const plain = new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true });
     svg.dispatchEvent(plain);
     expect(plain.defaultPrevented).toBe(false);
+    // 가로챘다면 생겼을 배율 갱신까지 흘려 보낸 뒤 본다
+    await act(() => Promise.resolve());
     expect(scaleOf(svg)).toBe(before);
     fireEvent.click(screen.getByRole("button", { name: "확대" }));
     expect(scaleOf(svg)).toBeGreaterThan(before);

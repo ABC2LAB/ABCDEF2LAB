@@ -485,6 +485,9 @@ type ActivityDTO struct {
 	SourceTaskID string          `json:"source_task_id,omitempty"`
 	Inherited    bool            `json:"inherited,omitempty"`
 	MainSeg      *int            `json:"main_seg,omitempty"` // main-agent conversation segment (nil for non-mainagent rows)
+	// Protected는 이 줄의 요약 · 도구 이름에 보호 값(우리 제어 비밀 · E③ 표식)이 걸렸다는 표시다(Server.taskActivityDTO).
+	// 제품 공개 활동 중계(publicActivity)는 이 줄의 요약을 싣지 않는다.
+	Protected bool `json:"protected,omitempty"`
 	// token usage (set only on kind='result'); used for per-session token totals.
 	InputTokens      *int `json:"input_tokens,omitempty"`
 	OutputTokens     *int `json:"output_tokens,omitempty"`
@@ -521,6 +524,28 @@ func activityDTO(a db.Activity) ActivityDTO {
 	}
 	d.Inherited = a.Inherited
 	return d
+}
+
+// taskActivityDTO는 작업 활동 한 줄을 응답 모양으로 바꾸고, 요약 · 도구 이름을 이 서버의 보호 값 목록(모델 입력 보호와 같은
+// 목록: 우리 제어 비밀 · E② 규칙 자격 헤더 · E③ 표식)과 대조해 걸리면 Protected를 단다. 엔진은 기록할 때 이미 가리지만
+// (agent/capture.go), 가림 없이 기록한 세션이나 기록 뒤에 등록된 값까지 조회 때 한 번 더 본다. 값은 응답 · 로그에 남기지 않는다.
+func (s *Server) taskActivityDTO(a db.Activity) ActivityDTO {
+	d := activityDTO(a)
+	guard := s.modelInputGuard()
+	if _, hit := guard.Find([]byte(d.Summary)); hit {
+		d.Protected = true
+	} else if _, hit := guard.Find([]byte(d.Tool)); hit {
+		d.Protected = true
+	}
+	return d
+}
+
+func (s *Server) taskActivityDTOs(in []db.Activity) []ActivityDTO {
+	out := make([]ActivityDTO, 0, len(in))
+	for _, a := range in {
+		out = append(out, s.taskActivityDTO(a))
+	}
+	return out
 }
 
 func activityDTOs(in []db.Activity) []ActivityDTO {

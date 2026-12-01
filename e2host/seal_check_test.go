@@ -225,7 +225,8 @@ func TestHostSealCheckRejectsCheckpointOutsideSealedChain(t *testing.T) {
 	}
 }
 
-// 확인 목록 상한을 넘는 새 근거는 내주지 않는다. 이미 내준 head는 계속 근거로 쓸 수 있다.
+// 확인 목록 상한을 넘는 새 근거는 내주지 않는다. 이미 내준 head는 계속 근거로 쓸 수 있다. 상한 거절은 무결성 실패가
+// 아니라 별도 거절(ErrProofLimit)이라 연결을 끊지 않는다(사용자 12/1, ErrUnavailable로 보이지 않음).
 func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 	host, _, scope := fixture(t)
 	session, err := host.Open(t.Context(), scope, "revision-host")
@@ -247,8 +248,8 @@ func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 		t.Fatal("이미 내준 head가 상한에 막힘", err)
 	}
 	second := recordE3Call(t, session, scope, "call-second", 3)
-	if _, err := session.VerifiedAt(t.Context(), binding, second); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("상한을 넘는 새 근거를 내줌", err)
+	if _, err := session.VerifiedAt(t.Context(), binding, second); !errors.Is(err, ErrProofLimit) || errors.Is(err, ErrUnavailable) {
+		t.Fatal("상한을 넘는 새 근거를 내주거나 무결성 실패로 거절함", err)
 	}
 	if len(session.run.issued) != maxSealChecks {
 		t.Fatal("상한을 넘어 목록이 늘어남", len(session.run.issued))
@@ -360,7 +361,9 @@ func TestClientRejectsMalformedCheckpointReplies(t *testing.T) {
 		"mismatch_with_checkpoint": {"verified", reply{Mismatch: true, Checkpoint: &good}},
 		"record_with_checkpoint":   {"record", reply{OK: true, Checkpoint: &good}},
 		"record_with_seal":         {"record", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{}}}},
-		"seal_bad_head":            {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Checks: []SealCheck{}}}},
+		// status 응답 칸은 세션 없는 status 연산(QueryAdmission)만 쓴다. 실행 연결의 응답에 오면 계약 밖이다(#1046 재상 봇 P3).
+		"record_with_status": {"record", reply{OK: true, Status: &AdmissionStatus{OpenAllowed: true}}},
+		"seal_bad_head":      {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Checks: []SealCheck{}}}},
 		// 봉인 응답은 정상 봉인만 말한다. interrupted는 Host 볼륨 기록에만 남는다.
 		"seal_interrupted_phase":   {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Interrupted, Head: good, Checks: []SealCheck{}}}},
 		"seal_no_phase":            {"seal", reply{OK: true, Seal: &SealResult{Head: good, Checks: []SealCheck{}}}},

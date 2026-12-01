@@ -92,6 +92,10 @@ type ReleaseView struct {
 	ReceiptUpdatedAt *time.Time     `json:"receipt_updated_at,omitempty"`
 	EligibleAt       *time.Time     `json:"eligible_at,omitempty"`
 	Record           *ReleaseRecord `json:"record,omitempty"` // 가장 최근 해제 감사 기록(대기 중 포함)
+	// E2HostRecoveryRequired는 E② 감사 Host에 이전 회차의 열린 기록이 남아 오프라인 E② 복구가 따로 필요하다는 뜻이다. 멈춘
+	// 작업 해제(이 해제)는 준비 서비스만 다시 띄우고 Host 기록은 풀지 않으므로, 해제가 끝나도 새 회차는 E② 복구 전까지
+	// e2_host_recovery_required로 거절된다(2026-12-01 사용자 결정). 확인하지 못하면 거짓이다(칸 없음).
+	E2HostRecoveryRequired bool `json:"e2_host_recovery_required,omitempty"`
 }
 
 // ActivityReporter는 그 실행의 엔진(Planner·Worker) 마지막 활동 시각을 준비 서비스 프로세스 안에서 알려 준다.

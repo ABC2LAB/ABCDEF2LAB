@@ -36,18 +36,14 @@ import (
 	"github.com/Autumn-27/artex/e3contract/e3v3"
 	"github.com/Autumn-27/artex/e3contract/e3v3/e2live"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/loginattempt"
 	"github.com/Autumn-27/artex/transmit"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/sys/unix"
 )
 
-func firstDiagnosisSupervisorConstructorClose(t *testing.T, manager *Manager, installer *pgdb.DB, task *Task, checks ...func(*FirstDiagnosisHTTPRuntime)) {
+func firstDiagnosisPrepareSupervisorFixture(t *testing.T, ctx context.Context, installer *pgdb.DB, task *Task) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("M01 실제 비특권 운영자 UID가 필요함")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
 	// 제품은 인증 자료를 생성하지 않는다. 일회용 설치자가 먼저 준비한 자료만 공급한다.
 	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-owned-constructor-fixture"), bcrypt.MinCost)
 	if err != nil || installer.SetSetting(authPassKey, string(hash)) != nil {
@@ -57,6 +53,16 @@ func firstDiagnosisSupervisorConstructorClose(t *testing.T, manager *Manager, in
 		t.Fatal("명시한 fixture task의 준비 상태 저장 실패")
 	}
 	task.updateLifecycle(func(state *taskLifecycleState) { state.Paused = true; state.Queued = false })
+}
+
+func firstDiagnosisSupervisorConstructorClose(t *testing.T, manager *Manager, installer *pgdb.DB, task *Task, checks ...func(*FirstDiagnosisHTTPRuntime)) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("M01 실제 비특권 운영자 UID가 필요함")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	firstDiagnosisPrepareSupervisorFixture(t, ctx, installer, task)
 	cfg, grant, policy := e2HostPolicyFixture(t)
 	grant.TaskID = mustFirstDiagnosisTaskNumber(task.ID)
 	grant.ExplorationID = task.ExpID
@@ -505,6 +511,13 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + "/allowed"
 	}
 	plannerProvider := &firstDiagnosisPlannerProbeProvider{firstDiagnosisE2Provider: firstDiagnosisE2Provider{command: "curl --silent --show-error --max-time 1 " + target.URL + "/denied"}, textOnly: mode != "planner-only"}
+	// 진단 Planner에는 goal_met이 없다(원본 기본값, 12/1 crAPI 회차가 "기다리겠다"며 goal_met으로 끝남). 모든 모드의
+	// 마감(의도 소진·요청 예산·시간·목표 증명·중지)이 goal_met 없이 일어나는지 실제 엔진이 Planner에게 준 도구로 본다.
+	t.Cleanup(func() {
+		if plannerProvider.goalMetExposed || plannerProvider.calls > 0 && !plannerProvider.proveGoalExposed {
+			t.Errorf("진단 Planner 도구: goal_met=%v prove_goal=%v calls=%d", plannerProvider.goalMetExposed, plannerProvider.proveGoalExposed, plannerProvider.calls)
+		}
+	})
 	if mode == "plan-turns" {
 		plannerProvider.loopTool = "list_goals"
 		// SDK가 붙이는 TodoWrite를 한 번 불러 진단 기록에 등록 도구로 남는지 본다(C26).
@@ -613,7 +626,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	// 불린다. 확정 단계가 실제로 시작할 때만(begin) 엔진 정리 상태가 된다. e3-hook-error는 훅이 실패해도 모델 단계 실행 결과가
 	// 그대로인지, e3-hook-disabled는 꺼진 확정 단계(선언 없음·연결 없음)가 begin을 부르지 않아 감독자 흐름이 E③ 없는 실행과
 	// 같은지 본다(Go 조건 2).
-	e3Hooked := mode == "e3-hook" || mode == "e3-hook-error" || mode == "e3-hook-disabled"
+	e3Hooked := mode == "e3-hook" || mode == "e3-hook-error" || mode == "e3-hook-disabled" || mode == "e3-hook-pending-result"
 	// 중지 마감(cancel·user-stop)에서도 E③ 결과가 남도록 중지 기록 훅이 한 번 불리는지 본다(#738 이동찬 리뷰).
 	// 마감 경로 관찰(사용자 결정 2026-11-20): 확정 단계 훅(Run)·중지 기록(Stopped)이 불린 때의 E② 연결 사유·모델 단계
 	// 마감 여부와 그때까지의 대상 요청 수를 남긴다. 실행 뒤 경로별 기대와 "모델 단계 마감 뒤 모델 단계 송신 0"을 본다.
@@ -656,9 +669,23 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	// 확정 단계 훅 때 E② 실행 연결(E3Handle)을 꺼낼 수 있는지 본다. 이 픽스처는 시험 계정을 결속하지 않는다. 그래도 연결이
 	// 있어야 제품 확정 단계가 어댑터를 붙여, 공식 회차처럼 계정·선언이 없는 회차가 not_wired 대신 실제 사유를 낸다(Go 조건 2).
 	var e3HandleOK bool
+	var resultRecorded <-chan loginattempt.Row
+	if mode == "e3-hook-pending-result" {
+		resultRecorded = holdLastContrastResult(t, ctx, runtime.host.runtime)
+	}
 	if e3Hooked {
 		if err := supervisor.SetE3Confirmation(FirstDiagnosisE3Hooks{Stopped: stopRecord, Run: func(hookCtx context.Context, taskID string, begin func()) error {
 			e3Calls++
+			if e3Calls == 1 && resultRecorded != nil {
+				select {
+				case row := <-resultRecorded:
+					if row.AccountLabel != "tester-b" || row.Outcome != loginattempt.OutcomeSucceeded {
+						t.Errorf("확정 단계가 받은 마지막 결과가 다름: %s / %s", row.AccountLabel, row.Outcome)
+					}
+				default:
+					t.Error("마지막 요청 결과를 기록하기 전에 확정 단계가 시작됨")
+				}
+			}
 			probeClose(taskID, false)
 			exec, _, ok := runtime.E3Handle(taskID)
 			e3HandleOK = ok && exec != nil
@@ -1635,6 +1662,57 @@ func (*firstDiagnosisIntentWorker) Stream(context.Context, llm.CompletionRequest
 	return func(yield func(llm.StreamEvent, error) bool) {
 		yield(llm.StreamEvent{}, errors.New("unexpected fixture streaming"))
 	}
+}
+
+// 마지막 대조 응답은 고정값으로 주고 실제 판정기의 결과 저장 콜백을 붙잡는다.
+// 감독자가 모델 단계를 닫아 이 요청을 기다리기 시작하면 기록을 완료한다.
+func holdLastContrastResult(t *testing.T, ctx context.Context, runtime *E2HTTPRuntime) <-chan loginattempt.Row {
+	t.Helper()
+	prober := newLoginContrastProber(nil)
+	writing := make(chan struct{})
+	recorded := make(chan loginattempt.Row, 1)
+	prober.tracker = contrastTrackerWithSink(t, func(row loginattempt.Row) {
+		if row.Outcome != loginattempt.OutcomeSucceeded {
+			return
+		}
+		close(writing)
+		poll := time.NewTicker(time.Millisecond)
+		defer poll.Stop()
+		for {
+			prober.mu.Lock()
+			waiting := prober.stopped && prober.active == 1
+			prober.mu.Unlock()
+			if waiting {
+				recorded <- row
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-poll.C:
+			}
+		}
+	})
+	prober.sendProbe = func(_ context.Context, probe loginattempt.Probe) {
+		prober.tracker.ProbeDone(probe, &loginattempt.Response{Status: http.StatusUnauthorized})
+	}
+	acquire := runtime.options.Acquire
+	runtime.options.Acquire = func(callCtx context.Context, req E2HTTPRequest) (E2HTTPRunOptions, error) {
+		options, err := acquire(callCtx, req)
+		if err != nil {
+			return options, err
+		}
+		options.loginContrast = prober
+		return options, nil
+	}
+	go prober.run(ctx)
+	prober.notify()
+	select {
+	case <-writing:
+	case <-ctx.Done():
+		t.Fatal("마지막 요청 결과 기록에 진입하지 못함", ctx.Err())
+	}
+	return recorded
 }
 
 func firstDiagnosisSupervisorModelManifest(t *testing.T, installer *pgdb.DB) string {

@@ -1,6 +1,7 @@
 package e2proxy
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -134,5 +135,93 @@ func TestCloseModelStageNil(t *testing.T) {
 	e.CloseModelStage()
 	if e.ModelStageClosed() {
 		t.Fatal("nil 실행이 닫힘으로 보임")
+	}
+}
+
+// 모델 단계 마감 뒤 확정 단계는 끊은 호출의 결과 기록까지 기다린 뒤 시작한다(2026-12-01). 결과 기록이 늦으면 그동안 끝나지
+// 않고, 시한이 먼저 끝나면 ErrDrain이며 그 요청을 다시 보내지 않는다. 마감 전에 부르면 ErrConfig다.
+func TestWaitModelStageSettledWaitsForCutResult(t *testing.T) {
+	var hits atomic.Int64
+	entered := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/allowed/held" {
+			hits.Add(1)
+			entered <- struct{}{}
+			<-r.Context().Done()
+		}
+	}))
+	defer server.Close()
+	rec := &coreRecorder{blockStage: "result", entered: make(chan struct{}, 1), release: make(chan struct{})}
+	e, err := NewExecution(t.Context(), coreConfig(t, server.URL, rec, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.WaitModelStageSettled(t.Context()); !errors.Is(err, ErrConfig) {
+		t.Fatal("마감 전 대기가 설정 오류가 아님", err)
+	}
+	worker, err := e.BeginCall(t.Context(), "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		resp, _, err := worker.Do(t.Context(), coreRequest(t, "GET", server.URL+"/allowed/held"))
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("붙잡힌 요청이 대상에 닿지 않음")
+	}
+	e.CloseModelStage()
+	select {
+	case <-rec.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("끊은 요청의 결과 기록이 시작되지 않음")
+	}
+	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	if err := e.WaitModelStageSettled(short); !errors.Is(err, ErrDrain) {
+		t.Fatal("결과 기록 전인데 대기가 끝남", err)
+	}
+	cancel()
+	settled := make(chan error, 1)
+	go func() { settled <- e.WaitModelStageSettled(t.Context()) }()
+	select {
+	case err := <-settled:
+		t.Fatal("결과 기록 전에 대기가 끝남", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(rec.release)
+	select {
+	case err := <-settled:
+		if err != nil {
+			t.Fatal("결과 기록 뒤 대기 실패", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("결과 기록 뒤에도 대기가 안 끝남")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("끊은 요청이 성공으로 끝남")
+	}
+	rec.mu.Lock()
+	var intents, results int
+	for _, ev := range rec.events {
+		switch ev.Stage {
+		case "intent":
+			intents++
+		case "result":
+			results++
+		}
+	}
+	rec.mu.Unlock()
+	if intents != 1 || results != 1 || hits.Load() != 1 {
+		t.Fatalf("끊은 요청 기록·송신: intent %d result %d 대상 %d", intents, results, hits.Load())
+	}
+	// 확정 단계 호출만 남아 있으면 기다리지 않는다.
+	if err := e.WaitModelStageSettled(t.Context()); err != nil {
+		t.Fatal("남은 모델 단계 시도가 없는데 대기 실패", err)
 	}
 }

@@ -2964,7 +2964,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": activityDTOs(items), "cursor": cursor})
+	writeJSON(w, 200, map[string]any{"items": s.taskActivityDTOs(items), "cursor": cursor})
 }
 
 // parseActivitySession maps a stable session key (main | plan | intent:<ID>) to a
@@ -3095,7 +3095,7 @@ func (s *Server) activityHistory(w http.ResponseWriter, r *http.Request) {
 		earliest = items[0].ID
 	}
 	writeJSON(w, 200, map[string]any{
-		"items":           activityDTOs(items),
+		"items":           s.taskActivityDTOs(items),
 		"snapshot_cursor": snapshot,
 		"earliest_cursor": earliest,
 		"has_more":        hasMore,
@@ -3313,7 +3313,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	// Emit a standard SSE id: line so the browser echoes it as Last-Event-ID on
 	// auto-reconnect (see cursor precedence above).
 	sendSSE := func(a db.Activity) {
-		b, _ := json.Marshal(activityDTO(a))
+		b, _ := json.Marshal(s.taskActivityDTO(a))
 		fmt.Fprintf(w, "id: %d\ndata: %s\n\n", a.ID, b)
 		flusher.Flush()
 	}

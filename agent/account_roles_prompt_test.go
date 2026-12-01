@@ -10,7 +10,7 @@ import (
 func TestE2HTTPCredentialLinesWithoutRolesUnchanged(t *testing.T) {
 	creds := []E2HTTPAccountCredential{{Label: "tester-b", Username: "user2", Password: "beta-pass-2"}, {Label: "tester-a", Username: "user1", Password: "alpha-pass-1"}}
 	got := e2HTTPCredentialLines(creds)
-	want := "\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts.\n" +
+	want := "\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n" +
 		"- tester-a: username " + strconv.Quote("user1") + ", password " + strconv.Quote("alpha-pass-1") + "\n" +
 		"- tester-b: username " + strconv.Quote("user2") + ", password " + strconv.Quote("beta-pass-2") + "\n"
 	if got != want {
@@ -75,5 +75,9 @@ func TestExplorationPromptAccountCoverageAndRoles(t *testing.T) {
 	got = explorationSystemPrompt(false, false, roles, true)
 	if !strings.Contains(got, explorationAccountRoles) || !strings.Contains(got, "- admin-user (operator-stated role: admin): username") {
 		t.Fatalf("role prompt: %s", got)
+	}
+	got = explorationSystemPrompt(true, false, roles, true)
+	if !strings.Contains(got, explorationAPILogin) || !strings.Contains(got, explorationAccountCoverage) || !strings.Contains(got, explorationAccountRoles) {
+		t.Fatalf("API 로그인·계정 순회·역할 안내 조합 누락: %s", got)
 	}
 }

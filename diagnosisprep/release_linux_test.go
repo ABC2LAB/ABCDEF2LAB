@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,7 +23,9 @@ type releaseBackend struct {
 	onClose    func() // 경계 닫기 중에 일어나는 일(엔진 활동 등)
 	closeCalls int
 	clearCalls int
-	verifies   int
+	// hostRecovery는 E② 감사 Host에 열린 기록이 남았는지다(해제 상태·결과의 "E② 복구 남음").
+	hostRecovery atomic.Bool
+	verifies     int
 }
 
 func (b *releaseBackend) LastActivity(e Execution) (time.Time, bool) {
