@@ -49,15 +49,20 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
   const [changing, setChanging] = useState(false);
   useEffect(() => {
     if (!candidate) return;
     let live = true;
     setError("");
     setChanging(false);
+    setReadOnly(false);
     getCandidateAccessPolicy(task, candidate)
       .then((view) => {
-        if (live) setGot({ key, view, failed: false });
+        if (live) {
+          setGot({ key, view, failed: false });
+          setReadOnly(view.policy?.readOnly ?? false);
+        }
       })
       .catch((e: unknown) => {
         if (!live) return;
@@ -81,7 +86,14 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   const kind = v.kind;
   const tag = STATUS_TAG[v.status];
   const o = v.observation;
-  const ask = (v.status === "policy_needed" || v.status === "policy_unknown" || changing) && o && o.template;
+  // 관리자만 정책에 조회 전용 진술만 빠졌으면 바로 다시 묻는다(정책 바꾸기를 누르지 않아도 됨)
+  const ask =
+    (v.status === "policy_needed" ||
+      v.status === "policy_unknown" ||
+      changing ||
+      v.missing.includes("function_not_read_only")) &&
+    o &&
+    o.template;
 
   function answer(choice: string) {
     if (busy || !v) return;
@@ -91,12 +103,14 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       evidenceDigest: v.evidenceDigest,
       choice,
       note: note.trim() || undefined,
+      readOnly: kind === "function" && readOnly,
       supersedes: v.policy?.id.startsWith("ap-") ? v.policy.id : null,
     })
       .then((next) => {
         setGot({ key, view: next, failed: false });
         setChanging(false);
         setNote("");
+        setReadOnly(next.policy?.readOnly ?? false);
       })
       .catch((e: unknown) => {
         const code = e instanceof Error ? e.message : "";
@@ -133,6 +147,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
               <dt>확인한 정책</dt>
               <dd>
                 {chosen}
+                {v.policy?.readOnly ? " · 조회 전용 기능으로 확인" : ""}
                 {v.policy?.reused ? " (이전에 확인한 같은 범위의 정책을 다시 씀)" : ""}
                 {v.policy?.note ? ` — ${v.policy.note}` : ""}
               </dd>
@@ -156,6 +171,19 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     </button>
                   ))}
                 </span>
+                {kind === "function" ? (
+                  // D1: 권한 비교는 조회 전용 기능만 보낸다. 메서드 이름으로 추정하지 않고 운영자 진술로 받는다
+                  <label className={s.ckline}>
+                    <input
+                      type="checkbox"
+                      aria-label="조회 전용 기능 확인"
+                      checked={readOnly}
+                      disabled={busy}
+                      onChange={(ev) => setReadOnly(ev.target.checked)}
+                    />
+                    <span>이 기능은 조회만 해요(데이터 · 설정을 바꾸지 않아요)</span>
+                  </label>
+                ) : null}
                 <input
                   className={s.inp}
                   type="text"

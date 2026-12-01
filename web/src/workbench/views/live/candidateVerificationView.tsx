@@ -308,7 +308,7 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
 
 /**
  * 사용자 선택형 접근통제 후속 검토(e3/v1)의 현재 상태. 단계는 선택 → 후속 실행 → 판정 셋이고, 판정은 프로그램(E③) 딱지다(모델
- * 판정과 따로 셈). 선택 뒤 조건 대기면 같은 칸 안에 권한 정책 확인 상자를 둔다(질문은 고른 뒤에만, selected-access-review §5).
+ * 판정과 따로 셈). 선택 뒤 조건 대기면 같은 칸 안에 권한 정책 확인 상자를 둔다(질문은 고른 뒤에만, selected-access-review §6).
  */
 /** 후속 검토에서 다르게 읽히는 상태 글(선택 뒤 조건 대기 · 새 실행) */
 const REVIEW_STATE_TEXT: Partial<Record<ProcessState, string>> = {
@@ -476,12 +476,17 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   const [open, setOpen] = useState(false);
   // 종류를 읽지 못하면 검증 방법을 임의로 고르지 않는다.
   const [accessReview, setAccessReview] = useState<boolean | null>(null);
+  // 기능 수준(BFLA) 후보는 프로그램 확정이 읽기 전용 권한 비교다(D1). 안내 문구만 다르다
+  const [functionReview, setFunctionReview] = useState(false);
   useEffect(() => {
     let live = true;
     setAccessReview(null);
+    setFunctionReview(false);
     getCandidateAccessPolicy(taskId, Number(candidate))
       .then((view) => {
-        if (live) setAccessReview(view.kind === "object");
+        if (!live) return;
+        setAccessReview(view.kind === "object" || view.kind === "function");
+        setFunctionReview(view.kind === "function");
       })
       .catch(() => {
         if (live) setAccessReview(null);
@@ -532,7 +537,9 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   let requestHint = "후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.";
   if (accessReview === true) {
     titleText = "선택 검증 · 프로그램 확정";
-    requestHint = "고른 후보만 새 실행으로 확인해요. 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
+    requestHint = functionReview
+      ? "고른 기능 하나를 관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
+      : "고른 후보만 새 실행으로 확인해요. 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
   } else if (accessReview === false) {
     titleText = "선택 검증 · 모델";
     requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";
