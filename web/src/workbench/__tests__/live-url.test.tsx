@@ -2217,6 +2217,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // '증거 · 요청 기록' 탭은 없고 머리 줄은 토큰(입 · 출)에서 끝난다(사용자 11/19 — 요청 수는 두지 않음).
     // 실행 종료 기록(단계 · 결과 · 실행 ID · 감사)은 어디에도 없다
     expect(screen.queryByRole("tab", { name: "증거 · 요청 기록" })).toBeNull();
+    // 이행점검 탭은 저장된 조치가 없어도(이 시험은 이행점검 자료를 주지 않는다) 늘 있다(사용자 12/01)
+    expect(screen.getByRole("tab", { name: /^이행점검/ })).toBeInTheDocument();
     expect(within(header).queryByText(/^요청/)).toBeNull();
     // ('정상 종료'는 오른쪽 취약점 상세의 안내 글에도 있어 실행 종료 기록 칸 자체로 확인한다. 실행 ID 는 기술 정보를 뺀 뒤로
     // 화면 어디에도 없다)

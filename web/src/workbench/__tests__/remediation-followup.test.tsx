@@ -212,9 +212,9 @@ const ENTRIES = [
 ];
 function Harness() {
   const f = useReportFollowup("42", true, true, noop, ENTRIES);
-  if (!f.showTab) return <p>탭 없음</p>;
   return (
     <ShellContext.Provider value={shell}>
+      <p>{`탭 수 ${f.count ?? "없음"}`}</p>
       <div role="tabpanel" aria-label="이행점검">
         {f.body}
       </div>
@@ -465,25 +465,37 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByRole("button", { name: "판정 저장" })).toBeDisabled();
   });
 
-  it("뒤에 돌린 점검이 없으면 다시 점검 안내, 조치가 없거나 404 · 409 면 탭을 두지 않고, 그 밖의 실패는 탭에 까닭을 적는다", async () => {
+  it("탭은 늘 있다: 뒤에 돌린 점검이 없으면 다시 점검 안내, 조치가 없거나 404 · 409 면 빈 안내(뒤 회차는 묻지 않음), 그 밖의 실패는 까닭을 적는다(사용자 12/01)", async () => {
+    seedRuns();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(), "42"));
     const first = render(<Harness />);
-    expect(await screen.findByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
+    expect(await screen.findByText(`탭 수 ${page().items.length}`)).toBeInTheDocument();
     first.unmount();
+    useUrlRuns.setState({ owner: "o", page: { snapshot: D("c"), limit: 25, more: false, runs: [] } });
+    const lone = render(<Harness />);
+    expect(await screen.findByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
+    lone.unmount();
+    seedRuns();
+    const EMPTY = "저장된 조치가 없어 이행점검할 항목이 없어요.";
+    vi.mocked(fu.readFollowup).mockClear();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(undefined, { items: [] }), "42"));
     const second = render(<Harness />);
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+    // 조치가 0개면 탭 수 0, 뒤 회차는 묻지 않는다(원래 작업 한 번만 읽음)
+    expect(screen.getByText("탭 수 0")).toBeInTheDocument();
     await settle();
-    expect(screen.getByText("탭 없음")).toBeInTheDocument();
+    expect(vi.mocked(fu.readFollowup).mock.calls.every(([, current]) => !current)).toBe(true);
     second.unmount();
     for (const status of [404, 409]) {
       vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(status, `HTTP ${status}`));
       const r = render(<Harness />);
-      await settle();
-      expect(screen.getByText("탭 없음")).toBeInTheDocument();
+      expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+      expect(screen.getByText("탭 수 없음")).toBeInTheDocument();
       r.unmount();
     }
     vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(503, "HTTP 503"));
     render(<Harness />);
     expect(await screen.findByText(/이행점검 정보를 읽지 못했어요 \(HTTP 503\)/)).toBeInTheDocument();
+    expect(screen.queryByText(EMPTY)).toBeNull();
   });
 });

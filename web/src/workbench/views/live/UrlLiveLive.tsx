@@ -1797,7 +1797,8 @@ const R_TABS = [
   ["doc", "보고서"],
   // 끝난 점검의 승인 · 거부 기록(사용자 11/26) — 기록이 있을 때만(showApprovalTab)
   ["approvals", "승인 기록"],
-  // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 저장된 조치가 있을 때만
+  // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 탭은 늘 두고, 저장된 조치가 없으면
+  // 탭 안에 빈 안내(사용자 12/01: 취약점 없는 보고서에서 탭이 통째로 없으면 헷갈림)
   ["followup", "이행점검"],
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
@@ -1842,9 +1843,7 @@ export function UrlReportLive() {
     openInsp,
     rem.error ? undefined : rem.data?.entries,
   );
-  const rTabs = R_TABS.filter(
-    ([k]) => (k !== "approvals" || showApprovalTab(savedAp)) && (k !== "followup" || fu.showTab),
-  );
+  const rTabs = R_TABS.filter(([k]) => k !== "approvals" || showApprovalTab(savedAp));
   const { confirmed: productConfirmed, notice: productConfirmationNotice } = productConfirmationSummary(verdicts);
   // 저장된 실행 기록(diagnosis-run)은 보고서에서 더 쓰지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
   // 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청)를 보고서에도(사용자 11/25). 보고서는 끝난 점검이라 전송 기록을
@@ -2145,7 +2144,7 @@ export function UrlReportLive() {
                     {k === "approvals" && savedAp.data ? (
                       <span className={s.c}>{savedAp.data.approvals.length}</span>
                     ) : null}
-                    {k === "followup" && fu.count ? <span className={s.c}>{fu.count}</span> : null}
+                    {k === "followup" && fu.count !== null ? <span className={s.c}>{fu.count}</span> : null}
                   </button>
                 ))}
               </div>
