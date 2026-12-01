@@ -565,8 +565,12 @@ func TestExplorationLoginHandoverKeepsMarkerUntilConfirmed(t *testing.T) {
 					t.Fatal("시험 조건: 기록 생성과 표지 다시 쓰기가 둘 다 실패해야 함")
 				}
 			}
-			if got, _ := handOverExplorationLogins(dir, tc.read, []string{"tester-a"}); got != tc.handedOver || marker(dir) == tc.handedOver {
+			got, auth := handOverExplorationLogins(dir, tc.read, []string{"tester-a"})
+			if got != tc.handedOver || marker(dir) == tc.handedOver {
 				t.Fatalf("인계 %v·표지 %v, 기대 인계 %v", got, marker(dir), tc.handedOver)
+			}
+			if !got && auth != nil {
+				t.Fatalf("인계 실패 뒤 로그인 결과를 사용함: %+v", auth)
 			}
 		})
 	}

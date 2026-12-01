@@ -85,3 +85,27 @@ func TestSessionOfIgnoresCookieSharedByAccounts(t *testing.T) {
 		t.Fatalf("고유 쿠키 B를 혼합으로 셈: %+v", got)
 	}
 }
+
+// 로그인 응답이 쿠키와 토큰을 함께 줘도 쿠키로 대조한 성공 세션은 토큰만 실은 요청에 귀속하지 않는다.
+func TestSessionOfConfirmedCookieRejectsTokenOnly(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	tr.Observe(get("/home"), redirect("/login"))
+	login := formLogin("user2", "bravo-pass-2")
+	plan := tr.Prepare(login, true)
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.c2lnbmF0dXJlLXZhbHVl"
+	tr.Complete(plan, "1", login, Response{Status: 200, Header: hdr("Content-Type", "application/json", "Set-Cookie", "sid=confirmed-cookie-1"),
+		Body: []byte(`{"token":"` + tok + `"}`)})
+	if got := tr.SessionOf(hdr("Authorization", "Bearer "+tok)); got != (SessionUse{Label: "tester-b"}) {
+		t.Fatalf("대조 전 토큰 표지가 시험에 포함되지 않음: %+v", got)
+	}
+	tr.Observe(get("/home", "Cookie", "sid=confirmed-cookie-1"), html(200, "<p>home</p>"))
+	if row := rec.last("exploration-1"); row.Outcome != OutcomeSucceeded || row.SessionSentAs != "cookie" {
+		t.Fatalf("쿠키 대조가 성립하지 않음: %+v", row)
+	}
+	if got := tr.SessionOf(hdr("Authorization", "Bearer "+tok)); got != (SessionUse{}) {
+		t.Fatalf("확인하지 않은 토큰 전송 방식으로 귀속함: %+v", got)
+	}
+	if got := tr.SessionOf(hdr("Cookie", "sid=confirmed-cookie-1")); got != (SessionUse{Label: "tester-b", Confirmed: true}) {
+		t.Fatalf("확인된 쿠키 전송 방식을 잃음: %+v", got)
+	}
+}

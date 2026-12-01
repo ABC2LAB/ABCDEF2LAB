@@ -704,6 +704,19 @@ func TestProductE3RolesUseCurrentSessionBinding(t *testing.T) {
 	}
 }
 
+// 수평 확정 단계는 선언의 A·B 라벨에 실행 시작 때 결속한 운영자 역할 진술을 붙여야 한다.
+func TestProductE3InputUsesBoundAccountRoles(t *testing.T) {
+	f := newE3HookFixture(t, true, func(p *server.E2HTTPFilePolicy) {
+		cross := p.Auth.Accounts[0]
+		cross.Label, cross.Role = "tester-b", diagnosisprep.AccountRoleAdmin
+		p.Auth.Accounts = append(p.Auth.Accounts, cross)
+	})
+	in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+	if in.Owner.Label != "tester-a" || in.Owner.Role != "" || in.Cross.Label != "tester-b" || in.Cross.Role != diagnosisprep.AccountRoleAdmin {
+		t.Fatalf("결속 역할이 확정 입력에 실리지 않음: owner=%+v cross=%+v", in.Owner, in.Cross)
+	}
+}
+
 // 쓰기 기록을 남기지 못하면 훅이 오류를 돌려준다(감독자가 단계·상태를 남긴다). 결과 파일은 그래도 쓴다.
 // failingWrites는 쓰기 기록의 Reserve·Settle 중 하나를 실패시키고 나머지는 실제 기록에 넘긴다.
 type failingWrites struct {

@@ -118,6 +118,11 @@ func TestE2HTTPFactoryLoadsModelLoginWithoutLoginMethod(t *testing.T) {
 	if err != nil || options.PolicyFingerprintSHA256 != fingerprint {
 		t.Fatalf("9칸 없는 Host 정책 로딩 실패: %v", err)
 	}
+	policy.Auth.Accounts[0].Role = "root"
+	if _, _, err := ValidateE2HTTPRunPolicyDocument(write()); err == nil {
+		t.Fatal("알 수 없는 계정 역할을 실행 정책으로 수용")
+	}
+	policy.Auth.Accounts[0].Role = ""
 	policy.Auth.PasswordResponse = e2proxy.PasswordResponseMaskSpans
 	if _, _, err := ValidateE2HTTPRunPolicyDocument(write()); err == nil {
 		t.Fatal("인증 준비 규칙 없는 mask_spans 정책 수용")
