@@ -62,17 +62,22 @@ npm run build:static
 4. PR의 base는 `dev`이며, 무엇을 바꿨는지·왜 필요한지·어떻게 확인했는지를 적습니다. 본인 외 리뷰어를 한 명 이상 요청합니다.
 5. 검토가 끝나기 전에는 병합하지 않습니다. 병합은 merge commit 방식이며 `dev`에서 `main`으로의 통합은 저장소 관리자가 진행합니다.
 6. 병합은 리뷰어가 합니다. 필요한 승인이 모두 현재 head에 있고, CI가 모두 통과하고, 열린 변경 요청이 없을 때 head를 고정해(`--match-head-commit`) merge commit으로 병합합니다. 어떤 승인 뒤 바뀐 것이 문서뿐이면 그 승인을 인정하고, 병합 코멘트에 "○○ 승인(커밋) 뒤 바뀐 것은 문서만"이라고 적습니다. 코드가 한 줄이라도 바뀌었으면 그 리뷰어의 재승인을 받습니다.
-7. 아래 실행 경로의 파일을 하나라도 바꾼 PR은 `합성 통과` 라벨이 있을 때만 병합합니다(사람·봇 모두). 시험 파일(`*_test.go`)만 바뀐 PR은 해당하지 않습니다. 라벨은 러너 세션의 무료 합성 회차(실제 제품을 끝까지 한 번 돌리는 확인)가 통과하면 러너 세션이나 저장소 관리자가 붙이고, 결과는 PR 코멘트로 남깁니다. 라벨을 붙인 뒤 새 커밋이 올라오면 그 라벨은 무효이므로(라벨 시각보다 head 커밋이 늦으면) 병합하지 않고 다시 확인합니다. 단위 시험은 통과했는데 실제 회차에서 깨진 일이 반복돼 생긴 규칙입니다.
-   - E②(실제 전송 통제): `e2proxy/`, `e2runner/`, `e2host/`, `e2sandbox/`, `e2config/`, `e2checkpoint/`, `transmit/`, `agent/e2_*`, `server/e2_*`, `cmd/e2-*/`, `deploy/e2-network-boundary/`
-   - E③(증거 판정): `e3contract/`, `e3binding/`, `e3record/`, `oracle/`, `server/e3_*`, `cmd/first-controlled-diagnosis/product_e3*`
-   - 준비 서비스: `diagnosisprep/`, `diagnosis/`, `server/first_diagnosis_*`, `server/diagnosis_*`, `cmd/first-controlled-diagnosis/url_preparation*`, `cmd/first-controlled-diagnosis/product_runtime*`, `cmd/first-controlled-diagnosis/product_targets*`, `cmd/first-controlled-diagnosis/product_policy*`, `cmd/first-controlled-diagnosis/product_preflight*`, `cmd/first-controlled-diagnosis/product_exploration*`
-   - 인증: `server/auth.go`, `server/*auth*`, `cmd/first-controlled-diagnosis/product_accounts*`
-   - 진단 흐름: `diagnosisflow/`
-   - 엔진: `server/engine*.go`
-   - 탐색 경계: `exploreboundary/`, `exploresandbox/`, `exploration/`
-   - 설치: `cmd/first-controlled-diagnosis/product_install*`, `deploy/product/`, `deploy/engine-isolated/`, `install.sh`, `update.sh`, `reset-password.sh`, `docker-compose.yml`, `Dockerfile*`
-   - DB 스키마: `db/*.sql`
-8. 보고서 내보내기 경로(`report/`, `server/diagnostic_*`, `server/report_*`, `cmd/first-controlled-diagnosis/report.go`)는 `합성 통과` 라벨 대신 큰 회차 고정 시험으로 확인합니다. 지금 합성 회차는 보고서를 내보내지 않기 때문입니다. 고정 시험은 `report` 패키지 `TestWorkflowReportEndpointLimits`(엔드포인트 58·256개로 내부용·공유용 HTML·Word 생성, 257개 거부)와 `server` 패키지 `TestDiagnosticWorkflowReportManyStoredEndpoints`(엔드포인트 58개가 저장된 흐름 기록으로 보고서 조회 API의 내부용·공유용 HTML·Word와 검토 목록 `review-json`이 모두 200이고 행 수가 맞음)입니다. 이 경로를 바꾼 PR은 이 시험이 CI에서 통과해야 하고, 보고서 상한·형식을 바꾸면 고정 시험도 같은 PR에서 함께 고칩니다.
+7. 아래 실행 경로의 파일을 바꾼 PR도 CI가 모두 통과하고 필요한 승인이 현재 head에 있으면(6번) 병합합니다. 실제 제품을 끝까지 한 번 돌리는 확인(러너 세션의 무료 합성 회차)은 PR마다 하지 않고 `dev`에서 합니다.
+   - 실행 경로 PR 병합이 몇 개 쌓이면, 그리고 실제 회차 전에는 반드시 최신 `dev`에서 러너 무료 합성 회차를 돌립니다. 결과는 그 `dev` 커밋 기준으로 기록합니다(어느 커밋에서 통과·실패했는지).
+   - `dev` 합성이 실패하면 원인 PR을 찾아 고치는 것이 최우선입니다. 고칠 때까지 실행 경로 PR 병합을 멈춥니다.
+   - 유료 실제 회차는 합성을 통과한 `dev` 커밋에서만 돌립니다.
+   - 이 확인은 단위 시험은 통과했는데 실제 회차에서 깨진 일이 반복돼 생겼습니다. 처음에는 PR마다 `합성 통과` 라벨을 요구했고, 2026-12-01부터 확인 시점을 PR에서 `dev`로 옮겼습니다. 확인을 없앤 것이 아니라 병합 뒤 `dev`에서 묶어서 합니다.
+   - 실행 경로:
+     - E②(실제 전송 통제): `e2proxy/`, `e2runner/`, `e2host/`, `e2sandbox/`, `e2config/`, `e2checkpoint/`, `transmit/`, `agent/e2_*`, `server/e2_*`, `cmd/e2-*/`, `deploy/e2-network-boundary/`
+     - E③(증거 판정): `e3contract/`, `e3binding/`, `e3record/`, `oracle/`, `server/e3_*`, `cmd/first-controlled-diagnosis/product_e3*`
+     - 준비 서비스: `diagnosisprep/`, `diagnosis/`, `server/first_diagnosis_*`, `server/diagnosis_*`, `cmd/first-controlled-diagnosis/url_preparation*`, `cmd/first-controlled-diagnosis/product_runtime*`, `cmd/first-controlled-diagnosis/product_targets*`, `cmd/first-controlled-diagnosis/product_policy*`, `cmd/first-controlled-diagnosis/product_preflight*`, `cmd/first-controlled-diagnosis/product_exploration*`
+     - 인증: `server/auth.go`, `server/*auth*`, `cmd/first-controlled-diagnosis/product_accounts*`
+     - 진단 흐름: `diagnosisflow/`
+     - 엔진: `server/engine*.go`
+     - 탐색 경계: `exploreboundary/`, `exploresandbox/`, `exploration/`
+     - 설치: `cmd/first-controlled-diagnosis/product_install*`, `deploy/product/`, `deploy/engine-isolated/`, `install.sh`, `update.sh`, `reset-password.sh`, `docker-compose.yml`, `Dockerfile*`
+     - DB 스키마: `db/*.sql`
+8. 보고서 내보내기 경로(`report/`, `server/diagnostic_*`, `server/report_*`, `cmd/first-controlled-diagnosis/report.go`)는 합성 회차 대신 큰 회차 고정 시험으로 확인합니다. 지금 합성 회차는 보고서를 내보내지 않기 때문입니다. 고정 시험은 `report` 패키지 `TestWorkflowReportEndpointLimits`(엔드포인트 58·256개로 내부용·공유용 HTML·Word 생성, 257개 거부)와 `server` 패키지 `TestDiagnosticWorkflowReportManyStoredEndpoints`(엔드포인트 58개가 저장된 흐름 기록으로 보고서 조회 API의 내부용·공유용 HTML·Word와 검토 목록 `review-json`이 모두 200이고 행 수가 맞음)입니다. 이 경로를 바꾼 PR은 이 시험이 CI에서 통과해야 하고, 보고서 상한·형식을 바꾸면 고정 시험도 같은 PR에서 함께 고칩니다.
 
 루트 설정·CI·Compose·라이선스 변경은 저장소 관리자와 조율합니다.
 자동 도구 서명이나 개인 작업 세션 링크를 커밋·PR 본문에 넣지 않습니다.
