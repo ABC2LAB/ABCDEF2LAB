@@ -166,8 +166,9 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
       within(admin).getByText(/역할 다시 확인 필요 · 로그인 성공 확인 안 됨 · 이 계정으로 탐색 안 함/),
     ).toBeInTheDocument();
     const matrix = within(within(section).getByRole("table", { name: "요청 경로 × 계정 접근 관찰" }));
+    expect(matrix.getByText("자격 헤더 없음")).toBeInTheDocument();
     const order = matrix.getByText("GET /api/orders/1").closest("tr") as HTMLElement;
-    expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 세션 없음 · 관리자 · 보내지 않음
+    expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 자격 헤더 없음 · 관리자 · 보내지 않음
     expect(within(order).getByText("응답 관찰 1 (200)")).toBeInTheDocument();
     expect(within(section).getByText(/다중 계정 진단 완료가 아닙니다/)).toBeInTheDocument();
     // 표 칸은 관찰만 말한다(안내 문단의 '접근 성공 · 위반은 확정 단계 판정만 정합니다'는 표 밖이다)

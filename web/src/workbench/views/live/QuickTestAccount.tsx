@@ -181,18 +181,8 @@ export function QuickTestAccount({
     setDone("");
     if (busy || !rows || !targetId) return;
     const filled = typed.filter((x) => x.username || x.password);
-    // 역할을 진술할 줄(D2): 이번에 자격을 넣은 칸, 그리고 자격은 있는데 진술이 없거나 자격 교체로 다시 확인 대기인 칸이다. 칸과 다른
-    // 역할이 이미 진술된 계정은 자격을 새로 넣지 않는 한 덮지 않는다(아래 꼬리표로 알린다).
-    const roleWrites = typed.filter((x) => {
-      const server = find(x.label);
-      if (x.username || x.password) return true;
-      return (
-        !!server?.credentialConfigured &&
-        server.role === null &&
-        (!server.roleReconfirmRequired || server.previousRole === null || server.previousRole === x.role)
-      );
-    });
-    if (!filled.length && !roleWrites.length) {
+    // D2: 이 저장에서 자격을 넣은 칸만 운영자의 역할 진술로 본다. 손대지 않은 이전 계정을 자동으로 진술하지 않는다.
+    if (!filled.length) {
       setError("아이디 · 비밀번호를 넣으세요");
       return;
     }
@@ -212,7 +202,7 @@ export function QuickTestAccount({
           throw new Error("credential_not_confirmed");
       }
       // 칸의 역할은 자격 뒤에 진술한다(자격 교체가 서버 진술을 다시 확인으로 돌린 뒤 새 자격에 묶이게).
-      for (const x of roleWrites) {
+      for (const x of filled) {
         if (!(await setAccountRole(id, x.label, x.role))) throw new Error("role_not_confirmed");
       }
       return getAccounts({ id, origin: "", state: "approved" });
@@ -295,15 +285,11 @@ export function QuickTestAccount({
               <span className={cx(s.tag, state === "자격 등록됨" ? s.in : s.ex)}>{state}</span>
               {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
               <LoginMethodTag account={a} />
-              {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 이전 역할이 다르면 자격을 다시 넣어야 한다. */}
+              {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. */}
               {a?.roleReconfirmRequired ? (
                 <span
                   className={cx(s.tag, s.out)}
-                  title={
-                    a.previousRole && a.previousRole !== x.role
-                      ? "이전 역할이 칸과 달라 자격을 이 칸에 다시 넣어야 합니다."
-                      : "자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. [저장]하면 이 칸의 역할로 다시 진술합니다."
-                  }
+                  title="자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. 자격을 이 칸에 다시 넣고 저장하면 역할을 진술합니다."
                 >
                   역할 다시 확인
                 </span>
