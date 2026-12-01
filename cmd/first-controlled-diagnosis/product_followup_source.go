@@ -20,6 +20,8 @@ import (
 
 // productFollowupVerdict는 조치가 가리키는 DB 제품 판정 행에서 읽은 것이다. 후속 실행 틀(①)이 행을 읽어 넘긴다.
 type productFollowupVerdict struct {
+	// TaskID는 판정 행의 task다. 원래 회차 운영자 승인(authority.json)의 task와 같아야 한다.
+	TaskID       int64
 	ResourceType string
 	Value        oracle.VerdictValue
 	Binding      db.ProductBinding
@@ -29,9 +31,9 @@ type productFollowupVerdict struct {
 	SealInclusionFailed bool
 }
 
-// productFollowupAccountsReader는 원래 회차에 결속한 계정 라벨 → 자격 보호 파일 sha256을 그 회차 E② 결속 정책
-// (policy.json의 auth.accounts)에서 읽는다. 결속 디렉터리를 찾는 길은 E② 결속 쪽이 정한다.
-type productFollowupAccountsReader func(ctx context.Context, binding db.ProductBinding) (map[string]string, error)
+// productFollowupAccountsReader는 원래 회차에 결속한 계정 라벨 → 자격 보호 파일 sha256을 읽는다(제품은
+// productFollowupRunAccounts).
+type productFollowupAccountsReader func(ctx context.Context, v productFollowupVerdict) (map[string]string, error)
 
 // productFollowupSource는 판정 행과 회차 보호 입력으로 followup.Source를 만든다. 만들 수 없으면 확인 못 함 사유를 돌려준다.
 func productFollowupSource(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader) (followup.Source, string) {
@@ -67,7 +69,7 @@ func productFollowupSource(ctx context.Context, runsDir string, v productFollowu
 	if found != 1 {
 		return unavailable()
 	}
-	original, err := accounts(ctx, v.Binding)
+	original, err := accounts(ctx, v)
 	if err != nil || len(original) == 0 {
 		return unavailable()
 	}
@@ -104,6 +106,36 @@ func readProductConfirmationResult(runsDir, job string) (e3contract.RunResult, e
 		return e3contract.RunResult{}, errPreparation
 	}
 	return res, nil
+}
+
+// productFollowupRunAccounts는 원래 회차의 실행 결속(runs/<job>/policy.json, 운영자 승인 authority.json과 해시 대조 —
+// openRunBinding)에서 계정 라벨 → 자격 보호 파일 sha256을 읽는다(#1069 이동찬 조사). 실행 정책의 run·정책 참조가 DB 행 결속과
+// 같고 지금 발급 규칙(run-<job>·policy-<job>)이며, 승인의 task가 판정 행 task와 같아야 한다. 자격 원문·파일 경로는 내보내지 않는다.
+func productFollowupRunAccounts(runsDir string) productFollowupAccountsReader {
+	return func(ctx context.Context, v productFollowupVerdict) (map[string]string, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		job := v.Binding.JobRef
+		run, err := openRunBinding(runsDir, job)
+		if err != nil {
+			return nil, err
+		}
+		defer run.Close()
+		p := run.policy
+		if p.RunRef != v.Binding.RunRef || p.PolicyRef != v.Binding.E2PolicyRef || p.RunRef != "run-"+job || p.PolicyRef != "policy-"+job ||
+			run.taskID < 1 || run.taskID != v.TaskID || p.Auth == nil {
+			return nil, errPreparation
+		}
+		out := make(map[string]string, len(p.Auth.Accounts))
+		for _, a := range p.Auth.Accounts {
+			if _, dup := out[a.Label]; dup || a.Label == "" || !urlDigestValid(a.Credential.SHA256) {
+				return nil, errPreparation
+			}
+			out[a.Label] = a.Credential.SHA256
+		}
+		return out, nil
+	}
 }
 
 // productFollowupCurrentAccounts는 지금 대상에 결속할 계정 라벨 → 자격 보호 파일 sha256이다(followup.Current.Accounts).
