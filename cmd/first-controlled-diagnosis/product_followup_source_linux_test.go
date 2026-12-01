@@ -143,6 +143,7 @@ func TestProductFollowupSourceRefusals(t *testing.T) {
 		"record integrity failed": {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.RecordIntact = false }},
 		"seal inclusion failed":   {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.SealInclusionFailed = true }},
 		"job ref escapes":         {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = ".." }},
+		"job ref with path":       {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = "job-e3/../job-e3" }},
 		"other job":               {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = "job-other" }},
 		"policy ref": {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) {
 			v.Binding.Policy.Ref = "declaration-job-other"
