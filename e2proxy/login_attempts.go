@@ -50,3 +50,16 @@ func finishLoginAttempt(t *loginattempt.Tracker, p loginattempt.Plan, req logina
 		t.Observe(req, *resp)
 	}
 }
+
+// loginAttemptObservation은 모델 요청 하나의 로그인 판정을 관찰 칸으로 만든다(계약 §6-4). 로그인 시도가 아니면 nil이다.
+// 판정기가 응답을 본 직후의 값이다: 응답에 실패 신호가 있으면 failed, 아니면 unconfirmed(세션은 받았고 대조 전)이다.
+func loginAttemptObservation(t *loginattempt.Tracker, p loginattempt.Plan) *LoginAttemptObservation {
+	if t == nil {
+		return nil
+	}
+	res, ok := t.Result(p)
+	if !ok {
+		return nil
+	}
+	return &LoginAttemptObservation{Account: res.Account, Outcome: res.Outcome, Refusal: res.Refusal, ConsecutiveFailures: res.ConsecutiveFailures}
+}
