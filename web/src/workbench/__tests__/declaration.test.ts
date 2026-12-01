@@ -800,8 +800,8 @@ describe("조회 쿼리 ID id_query", () => {
   });
 
   it.each<[string, Json]>([
-    // 서버는 빈 id_query를 내보내지 않는다(omitempty)
-    ["id_query 빈 값", { id_query: "" }],
+    // 서버는 빈 id_query를 내보내지 않는다(omitempty). 경로 {id} 선언이라 칸 검사(validateDraft)로는 걸리지 않는 모양이다
+    ["id_query 빈 값", { path_template: "/api/notes/{id}", id_query: "" }],
     ["id_query 문자열 아님", { id_query: 1 }],
     ["모르는 칸", { id_query_value: "x" }],
   ])("어긋난 read 응답은 계약 밖이다: %s", (_name, read) => {
