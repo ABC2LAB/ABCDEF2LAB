@@ -417,10 +417,15 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         observation: { ...objectPolicy().observation, path: "/api/admin/users", template: "/api/admin/users" },
       }),
     );
-    serve(page(), page([review("requested")]));
+    const bfla = { access_class: { class: "bfla", direct_object_reference: false, source: "candidate" } };
+    serve(page([], bfla), page([review("requested")], bfla));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
     expect(screen.getByText(/관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
+    // 분류(D4)는 보고서와 같은 문구로 보인다(최초 후보 표기, 미검증)
+    expect(
+      within(card()).getByText("접근통제 분류 · BFLA(기능 수준 권한 위반) — 최초 후보 표기(미검증)"),
+    ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
     const post = calls().findIndex((c) => c[1] === "POST");
@@ -430,18 +435,21 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
   it("완료된 후속 검토는 프로그램(E③) 판정 딱지로 보인다(모델 판정 글이 아님)", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
     serve(
-      page([
-        review("completed", {
-          latest: {
-            process_state: "completed",
-            verdict: "confirmed",
-            reason: "e3_confirmed",
-            sources: [],
-            execution_ref: "run-e3-review-101-9999999999999999",
-            at: "2026-12-01T01:05:00Z",
-          },
-        }),
-      ]),
+      page(
+        [
+          review("completed", {
+            latest: {
+              process_state: "completed",
+              verdict: "confirmed",
+              reason: "e3_confirmed",
+              sources: [],
+              execution_ref: "run-e3-review-101-9999999999999999",
+              at: "2026-12-01T01:05:00Z",
+            },
+          }),
+        ],
+        { access_class: { class: "bola", direct_object_reference: true, source: "program" } },
+      ),
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(
@@ -449,5 +457,30 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
     expect(within(card()).getByText("프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.")).toBeInTheDocument();
     expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+    expect(
+      within(card()).getByText(
+        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("분류 칸은 정해진 모양만 받는다(BFLA 에 IDOR 세부 표시 · 모르는 분류 · 덧붙은 칸이면 응답을 버림)", () => {
+    expect(parseVerificationPage(page(), "42", "7").access_class).toBeNull();
+    expect(
+      parseVerificationPage(
+        page([], { access_class: { class: "bola", direct_object_reference: false, source: "candidate" } }),
+        "42",
+        "7",
+      ).access_class,
+    ).toEqual({ class: "bola", directObjectReference: false, source: "candidate" });
+    for (const bad of [
+      { class: "bfla", direct_object_reference: true, source: "program" },
+      { class: "idor", direct_object_reference: true, source: "program" },
+      { class: "bola", direct_object_reference: "true", source: "program" },
+      { class: "bola", direct_object_reference: true, source: "model" },
+      { class: "bola", direct_object_reference: true, source: "program", cwe: "CWE-639" },
+      "bola",
+    ])
+      expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
   });
 });

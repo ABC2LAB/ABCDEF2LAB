@@ -14,6 +14,7 @@ import { getCandidateAccessPolicy } from "../../live/accessPolicy";
 import {
   ACCESS_REVIEW_METHOD,
   ACCESS_REVIEW_VERDICT_TEXT,
+  accessClassText,
   answerQuestion,
   CANCELABLE,
   cancelVerification,
@@ -569,6 +570,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       <p className={s.help}>
         {`저장 관찰 ${data.stored_evidence.observation_count}건 · ${reasonText(data.automatic.reason)}`}
       </p>
+      {data.access_class ? <p className={s.help}>{`접근통제 분류 · ${accessClassText(data.access_class)}`}</p> : null}
       {latest ? (
         <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} evidenceDigest={data.evidence_digest} />
       ) : null}

@@ -96,7 +96,36 @@ export type VerificationPage = {
   verifications: Verification[];
   truncated: boolean;
   next_before: string | null;
+  /** 접근통제 후보의 분류(보고서 D4) — 보고서 항목과 같은 값. 접근통제 후보가 아니면 null */
+  access_class: AccessClass | null;
 };
+
+/**
+ * 접근통제 분류(보고서 D4, selected-access-review §6): 원본 후보 하나에 분류 하나. 객체 수준(BOLA)·기능 수준(BFLA)이 기본 유형이고
+ * IDOR 는 BOLA 의 세부 표시다(따로 세지 않음). source 가 program 이면 고른 후속 검토가 실제로 비교한 종류, candidate 면 최초 후보 표기.
+ */
+export type AccessClass = { class: "bola" | "bfla"; directObjectReference: boolean; source: "candidate" | "program" };
+
+/** 보고서(report/access_class.go Text)와 같은 문구 */
+export function accessClassText(c: AccessClass): string {
+  let label = "BFLA(기능 수준 권한 위반)";
+  if (c.class === "bola")
+    label = c.directObjectReference
+      ? "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"
+      : "BOLA(객체 수준 권한 위반)";
+  return `${label} — ${c.source === "program" ? "후속 검토가 실제로 비교한 종류" : "최초 후보 표기(미검증)"}`;
+}
+
+function accessClassOf(v: unknown): AccessClass | null {
+  if (v === undefined) return null;
+  if (!obj(v) || Object.keys(v).length !== 3) invalid();
+  const { class: c, direct_object_reference: d, source } = v;
+  if ((c !== "bola" && c !== "bfla") || typeof d !== "boolean" || (source !== "candidate" && source !== "program"))
+    invalid();
+  // BFLA 에는 직접 객체 참조 세부 표시가 없다
+  if (c === "bfla" && d) invalid();
+  return { class: c, directObjectReference: d, source };
+}
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown, max = 8192): v is string => typeof v === "string" && v.length <= max;
@@ -261,6 +290,7 @@ export function parseVerificationPage(v: unknown, task: string, candidate: strin
     verifications: list(v.verifications, (x) => verificationOf(x, candidate), 200),
     truncated: v.truncated === true,
     next_before: typeof v.next_before === "string" && ID.test(v.next_before) ? v.next_before : null,
+    access_class: accessClassOf(v.access_class),
   };
 }
 
