@@ -606,6 +606,79 @@ func (t *Tracker) AccountOf(h http.Header) string {
 	return label
 }
 
+// SessionUse는 요청 하나가 실은 등록 계정 세션의 귀속이다(docs/contracts/multi-account-authorization.md §3). 계정별 탐색
+// 범위를 셀 때 쓴다. 판정 근거가 아니라 관찰 집계다.
+type SessionUse struct {
+	// Label은 요청이 실은 세션의 등록 계정 라벨이다. 계정 세션이 없거나 등록 밖 아이디의 세션이면 빈 값이다.
+	Label string
+	// Confirmed는 그 세션이 성공(authenticated_contrast)한 로그인의 것이고 확인한 방식 그대로 실렸다는 뜻이다(AccountOf와 같은 기준).
+	Confirmed bool
+	// Mixed는 한 요청이 서로 다른 등록 계정의 세션을 함께 실었다는 뜻이다. 이때 Label은 비어 있다(어느 계정에도 귀속하지 않음).
+	Mixed bool
+}
+
+// SessionOf는 요청 헤더가 실은 등록 계정 세션을 찾는다. 실패하지 않고 보낸 로그인(성공·미확인)의 쿠키 값이나 토큰 값이
+// 그대로 실렸으면 그 계정이다. 두 계정 이상이 맞으면 Mixed다. 실패·결과 불명·미전송 시도의 세션은 보지 않는다.
+func (t *Tracker) SessionOf(h http.Header) SessionUse {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sent := requestCookies(h)
+	labels := map[string]bool{}
+	for _, a := range t.attempts {
+		if !a.done || a.seeded || a.cand.AccountLabel == "" || a.row.Transport != TransportSent ||
+			a.row.Outcome != OutcomeSucceeded && a.row.Outcome != OutcomeUnconfirmed {
+			continue
+		}
+		if a.row.Outcome == OutcomeSucceeded && carriesSession(a, h) ||
+			a.row.Outcome == OutcomeUnconfirmed && carriesAnySession(a, h, sent) {
+			labels[a.cand.AccountLabel] = true
+		}
+	}
+	switch len(labels) {
+	case 0:
+		return SessionUse{}
+	case 1:
+		for label := range labels {
+			confirmed := false
+			for _, a := range t.attempts {
+				confirmed = confirmed || !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && carriesSession(a, h)
+			}
+			return SessionUse{Label: label, Confirmed: confirmed}
+		}
+	}
+	return SessionUse{Mixed: true}
+}
+
+// carriesAnySession은 미확인 로그인 세션의 쿠키나 토큰이 요청에 실렸는지 본다. 확인 전에는 토큰의 실제 전송 헤더를
+// 모르므로 토큰만 있는 헤더 또는 Authorization의 정해진 scheme만 받는다. 부분 문자열은 관계없는 헤더를 계정 세션으로
+// 잘못 귀속시키므로 쓰지 않는다. 성공 세션의 확인된 방식은 carriesSession이 따로 검사한다.
+func carriesAnySession(a *attempt, h http.Header, sent map[string]string) bool {
+	for name, value := range a.cookies {
+		if sent[name] == value {
+			return true
+		}
+	}
+	for _, tk := range a.tokens {
+		for name, values := range h {
+			if http.CanonicalHeaderKey(name) == "Cookie" {
+				continue
+			}
+			for _, v := range values {
+				if v == tk.value || http.CanonicalHeaderKey(name) == "Authorization" &&
+					(v == "Bearer "+tk.value || v == "Token "+tk.value) {
+					return true
+				}
+			}
+		}
+		for _, value := range sent {
+			if value == tk.value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // carriesConfirmedLocked는 요청이 그 계정의 성공한 로그인 세션(확인한 방식 그대로)을 실었는지 본다. 닫힌 브라우저 문맥의
 // 세션도 센다(서버 세션은 살아 있을 수 있다).
 func (t *Tracker) carriesConfirmedLocked(h http.Header, label string) bool {

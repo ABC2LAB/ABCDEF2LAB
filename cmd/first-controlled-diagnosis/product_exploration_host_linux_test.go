@@ -494,7 +494,7 @@ func TestWriteLoginSummaryFromExplorationRows(t *testing.T) {
 		{Schema: loginattempt.Schema, AttemptRef: "exploration-3", AccountLabel: "tester-b", Outcome: loginattempt.OutcomeUnconfirmed},
 		{Schema: loginattempt.Schema, AttemptRef: "exploration-3", AccountLabel: "tester-b", Outcome: loginattempt.OutcomeSucceeded},
 	}
-	if err := writeLoginSummary(dir, loginattempt.AccountAuthOfRows(rows, []string{"tester-a", "tester-b", "tester-c"})); err != nil {
+	if err := writeLoginSummary(dir, loginSummary{Format: loginSummaryFormat, Exploration: loginattempt.AccountAuthOfRows(rows, []string{"tester-a", "tester-b", "tester-c"})}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(dir, loginSummaryFile))
@@ -565,7 +565,7 @@ func TestExplorationLoginHandoverKeepsMarkerUntilConfirmed(t *testing.T) {
 					t.Fatal("시험 조건: 기록 생성과 표지 다시 쓰기가 둘 다 실패해야 함")
 				}
 			}
-			if got := handOverExplorationLogins(dir, tc.read, []string{"tester-a"}); got != tc.handedOver || marker(dir) == tc.handedOver {
+			if got, _ := handOverExplorationLogins(dir, tc.read, []string{"tester-a"}); got != tc.handedOver || marker(dir) == tc.handedOver {
 				t.Fatalf("인계 %v·표지 %v, 기대 인계 %v", got, marker(dir), tc.handedOver)
 			}
 		})

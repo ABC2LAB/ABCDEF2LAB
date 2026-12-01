@@ -326,6 +326,14 @@ func (h *productExplorationHost) factory(rec productTargetRecord, current func(p
 }
 
 // loginAttempts는 이 결속 탐색 세션의 로그인 시도 행을 경계에서 읽는다(세션을 닫은 뒤에도 다음 세션 전까지).
+// accountCoverage는 탐색 경계의 계정별 범위 집계를 읽는다(계약 multi-account-authorization §3).
+func (h *productExplorationHost) accountCoverage(ctx context.Context, b exploration.Binding) (exploreboundary.AccountCoverageReport, error) {
+	if h == nil {
+		return exploreboundary.AccountCoverageReport{}, exploration.ErrUnavailable
+	}
+	return exploreboundary.ControlReader{Client: h.control, Binding: b}.AccountCoverage(ctx)
+}
+
 func (h *productExplorationHost) loginAttempts(ctx context.Context, b exploration.Binding) ([]loginattempt.Row, uint64, error) {
 	if h == nil {
 		return nil, 0, exploration.ErrUnavailable
