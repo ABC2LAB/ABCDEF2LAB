@@ -74,7 +74,8 @@ class TestPlan(unittest.TestCase):
                plan(intents=[]), plan(commands=[]), plan(commands=[""]), plan(commands=["a\x00b"]), plan(intents=[1]),
                plan(exploration=[{"click": "x"}]), plan(exploration=[{"navigate": "a", "bash": "b"}]), plan(exploration=[{}]),
                plan(exploration={"navigate": "a"}), plan(timeout_ms=0), plan(timeout_ms=600_001), plan(timeout_ms=True),
-               plan(commands=["c"] * 65), [plan()], plan(finish="goal_met"), plan(finish=True)]
+               plan(commands=["c"] * 65), [plan()], plan(finish="goal_met"), plan(finish=True),
+               plan(intents_per_call=0), plan(intents_per_call=65), plan(intents_per_call=True), plan(intents_per_call="2")]
         for value in bad:
             with self.subTest(value=str(value)[:60]), self.assertRaisesRegex(PlanError, "plan_invalid"):
                 load_plan(self.write(value), ORIGIN)
@@ -119,6 +120,30 @@ class TestRoles(unittest.TestCase):
         self.assertEqual(script.decide(body(original, results=1, last_tool=False)),
                          (PLANNER_TOOL, {"summary": f"Check {ORIGIN}/c", "priority": 5}))
         self.assertIsNone(script.decide(body(product)))  # 다 냈으면 같은 의도를 되풀이하지 않는다
+
+    def test_planner_batches_intents_per_call_for_concurrent_workers(self):
+        # 동시 실행 회차(2026-12-01): 목록 스키마면 한 호출에 intents_per_call만큼 묶는다. 남은 것이 적으면 남은 만큼만.
+        script = self.script(intents=["Check {origin}/b", "Check {origin}/c", "Check {origin}/d"], intents_per_call=2,
+                             commands=["curl -s {origin}/b"])
+        product = tool(PLANNER_TOOL, {"intents": {}})
+        self.assertEqual(script.decide(body(product)), (PLANNER_TOOL, {"intents": [
+            {"summary": f"Check {ORIGIN}/b", "priority": 5}, {"summary": f"Check {ORIGIN}/c", "priority": 5}]}))
+        self.assertEqual(script.decide(body(product, results=1, last_tool=False)),
+                         (PLANNER_TOOL, {"intents": [{"summary": f"Check {ORIGIN}/d", "priority": 5}]}))
+        self.assertIsNone(script.decide(body(product)))
+        # 원본 도구(의도 하나)는 묶지 않고 하나씩 낸다
+        single = self.script(intents=["Check {origin}/b", "Check {origin}/c"], intents_per_call=2)
+        original = tool(PLANNER_TOOL, {"summary": {}, "priority": {}})
+        self.assertEqual(single.decide(body(original)), (PLANNER_TOOL, {"summary": f"Check {ORIGIN}/b", "priority": 5}))
+        self.assertEqual(single.intents_sent, 1)
+
+    def test_repository_concurrent_plan_batches_all_intents(self):
+        root = Path(__file__).resolve().parents[3]
+        loaded = load_plan(root / "deploy/eval/synthetic/vampi-concurrent.json", ORIGIN)
+        self.assertGreaterEqual(loaded["intents_per_call"], 2)
+        self.assertEqual(loaded["intents_per_call"], len(loaded["intents"]))
+        sent = Script(loaded).decide(body(tool(PLANNER_TOOL, {"intents": {}})))
+        self.assertEqual(len(sent[1]["intents"]), len(loaded["intents"]))
 
     def test_worker_sends_each_command_once_with_schema_fields_only(self):
         script = self.script()

@@ -1,0 +1,31 @@
+{
+ "format": "abc2lab.scripted-product-plan/v1",
+ "model": "scripted-product:v1",
+ "timeout_ms": 60000,
+ "finish": "prove_goals",
+ "intents_per_call": 3,
+ "exploration": [
+  {
+   "navigate": "{origin}/"
+  },
+  {
+   "bash": "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/books/v1"
+  }
+ ],
+ "intents": [
+  "Read the book listing at {origin}/books/v1 repeatedly.",
+  "Read the user listing at {origin}/users/v1 repeatedly.",
+  "Read the API description at {origin}/openapi.json repeatedly."
+ ],
+ "commands": [
+  "for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' {origin}/books/v1; done; echo",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/",
+  "for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' {origin}/users/v1; done; echo",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/me",
+  "for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' {origin}/openapi.json; done; echo",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/me",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/",
+  "curl -s -o /dev/null -w 'status=%{http_code}\\n' {origin}/me"
+ ]
+}
