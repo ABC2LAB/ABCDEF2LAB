@@ -204,3 +204,86 @@ func TestClientVerificationIntegrityFailureStillDisconnects(t *testing.T) {
 		t.Fatal("Host kept the connection after an integrity failure")
 	}
 }
+
+// 근거 상한(maxSealChecks)에 닿으면 그 근거만 거절하고(ErrProofLimit, 다시 묻지 않음) 연결은 살려 둔다. 같은 연결의 기록은
+// 계속 된다. 긴 회차에서 상한에 닿아 연결이 끊기면 crAPI 회차와 같은 마감 실패가 난다.
+func TestClientVerificationProofLimitKeepsRecording(t *testing.T) {
+	host, _, scope := fixture(t)
+	path, ctx, done := serveTestHost(t, host)
+	client, err := OpenClient(ctx, path, scope, "revision-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, result := hostSentEvents(scope)
+	for _, e := range []e2proxy.Event{intent, result} {
+		if err := client.Record(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host.mu.Lock()
+	r := host.active[scope.RunRef]
+	host.mu.Unlock()
+	if r == nil {
+		t.Fatal("no active run")
+	}
+	r.mu.Lock()
+	r.issued = make([]e2proxy.JournalCheckpoint, maxSealChecks)
+	for i := range r.issued {
+		r.issued[i].Sequence = uint64(1000 + i)
+	}
+	r.mu.Unlock()
+	ref := ObservationRef{CallRef: result.CallRef, AttemptID: result.AttemptID, Sequence: result.Sequence}
+	started := time.Now()
+	if _, err := client.ObservedAt(ctx, ref); !errors.Is(err, ErrProofLimit) {
+		t.Fatal("checkpoint limit was not reported as a limit", err)
+	}
+	if time.Since(started) >= notReadyFirstWait*2 {
+		t.Fatal("limit refusal was retried like not ready")
+	}
+	other, otherResult := otherAttempt(scope, 3)
+	for _, e := range []e2proxy.Event{other, otherResult} {
+		if err := client.Record(ctx, e); err != nil {
+			t.Fatal("client stopped recording after a limit refusal", err)
+		}
+	}
+	client.Abort()
+	<-done
+}
+
+// 이미 끝난 실행(마감·fence된 실행)의 근거 조회는 지금처럼 연결을 끊고 클라이언트를 실패로 둔다.
+func TestClientVerificationFinishedRunStillDisconnects(t *testing.T) {
+	host, _, scope := fixture(t)
+	path, ctx, done := serveTestHost(t, host)
+	client, err := OpenClient(ctx, path, scope, "revision-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, result := hostSentEvents(scope)
+	for _, e := range []e2proxy.Event{intent, result} {
+		if err := client.Record(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host.mu.Lock()
+	r := host.active[scope.RunRef]
+	if r != nil {
+		r.fenced = true
+	}
+	host.mu.Unlock()
+	if r == nil {
+		t.Fatal("no active run")
+	}
+	ref := ObservationRef{CallRef: result.CallRef, AttemptID: result.AttemptID, Sequence: result.Sequence}
+	if _, err := client.ObservedAt(ctx, ref); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNotReady) || errors.Is(err, ErrProofLimit) {
+		t.Fatal("finished run lookup was not a disconnecting failure", err)
+	}
+	other, _ := otherAttempt(scope, 3)
+	if err := client.Record(ctx, other); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("client kept recording after a finished-run refusal", err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("Host kept the connection for a finished run")
+	}
+}
