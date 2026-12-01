@@ -166,6 +166,107 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(await box.findByText("저장함")).toBeInTheDocument();
   });
 
+  // 계정 역할(계약 multi-account-authorization §2 · §2-1): 줄마다 운영자가 고르고 기본값이 없다. 자격을 새로 넣으면서 고른 역할은
+  // 자격 PUT 뒤에 보낸다(서버가 자격 교체 때 진술을 다시 확인으로 돌리므로). 자격을 바꿔 무효가 된 진술은 '역할 다시 확인'으로
+  // 보이고, 관리자로 진술한 계정은 세 번째 줄(계정 C)에 온다. 다른 등록 계정은 아래 목록에 그대로 남는다(화면 배치 유지).
+  it("역할: 기본값 없이 고르고, 자격 뒤에 역할을 보내며, 다시 확인 · 관리자 줄을 보인다", async () => {
+    const calls: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${path}`);
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [
+            { label: "member-a", credential_configured: true, registered_at: "2026-11-26T10:00:00Z" },
+            {
+              label: "member-b",
+              credential_configured: true,
+              registered_at: "2026-11-26T10:01:00Z",
+              role_reconfirm_required: true,
+              previous_role: "member",
+            },
+            {
+              label: "svc-admin",
+              credential_configured: true,
+              registered_at: "2026-11-26T10:02:00Z",
+              role: "admin",
+              role_stated_by: "ARTEX",
+              role_stated_at: "2026-11-26T10:03:00Z",
+            },
+            { label: "extra", credential_configured: true, registered_at: "2026-11-26T10:04:00Z" },
+          ],
+        }) as never;
+      if (method === "PUT" && path.endsWith("/credential"))
+        return Promise.resolve({ account: { credential_configured: true } }) as never;
+      if (method === "PUT" && path.endsWith("/role")) {
+        const role = JSON.parse(String(init?.body)).role;
+        return Promise.resolve({ account: { credential_configured: true, role } }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(withRoute("classify"));
+    fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
+    const box = within(await screen.findByRole("region", { name: "시험 계정" }));
+    await waitFor(() => expect(box.getByLabelText("계정 C 역할")).toHaveValue("admin"));
+    expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+      "title",
+      "별칭 svc-admin",
+    );
+    // 진술이 없으면 '선택 안 함'(라벨 · 아이디로 짐작하지 않는다)
+    expect(box.getByLabelText("계정 A 역할")).toHaveValue("");
+    // 자격을 바꿔 무효가 된 진술은 다시 확인으로 보이고, 선택은 비어 있다
+    expect(within(box.getByRole("group", { name: "계정 B" })).getByText("역할 다시 확인")).toBeInTheDocument();
+    expect(box.getByLabelText("계정 B 역할")).toHaveValue("");
+    // 관리자도 A · B 도 아닌 계정은 아래 목록에 그대로 있다
+    expect(within(screen.getByLabelText("계정 목록")).getByText("extra")).toBeInTheDocument();
+
+    // A: 자격을 새로 넣으며 일반 사용자, B: 역할만 다시 골라 저장
+    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "u-a" } });
+    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-pass-a-1234" } });
+    fireEvent.change(box.getByLabelText("계정 A 역할"), { target: { value: "member" } });
+    fireEvent.change(box.getByLabelText("계정 B 역할"), { target: { value: "member" } });
+    calls.length = 0;
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("저장함")).toBeInTheDocument();
+    const writes = calls.filter((c) => !c.startsWith("GET"));
+    expect(writes).toEqual([
+      "PUT /api/product/targets/t1/accounts/member-a/credential",
+      "PUT /api/product/targets/t1/accounts/member-a/role",
+      "PUT /api/product/targets/t1/accounts/member-b/role",
+    ]);
+    // 손대지 않은 관리자 줄은 다시 보내지 않는다
+    expect(calls).not.toContain("PUT /api/product/targets/t1/accounts/svc-admin/role");
+  });
+
+  it("기존 역할을 다시 고르지 않고 자격만 바꾸면 역할을 자동 재진술하지 않는다", async () => {
+    const writes: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [{ label: "tester-a", credential_configured: true, role: "member" }],
+        }) as never;
+      if (method === "PUT") {
+        writes.push(path);
+        if (path.endsWith("/credential")) return Promise.resolve({ account: { credential_configured: true } }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(withRoute("classify"));
+    fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
+    const box = within(await screen.findByRole("region", { name: "시험 계정" }));
+    await waitFor(() => expect(box.getByLabelText("계정 A 역할")).toHaveValue("member"));
+    fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "new-user" } });
+    fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-new-pass-1234" } });
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByText("저장함")).toBeInTheDocument();
+    expect(writes).toEqual(["/api/product/targets/t1/accounts/tester-a/credential"]);
+  });
+
   // #972 이동찬 P2: 서버 목록은 라벨순이다. 선언이 없으면 A · B 는 등록 순서라, 뒤에 등록한 라벨 앞 계정이 A 를 빼앗지 않는다
   it("선언이 없으면 A · B 는 등록 시각 순 — 라벨순 서버 목록에서 뒤에 등록한 tester-a 가 A 를 빼앗지 않는다", async () => {
     api.mockImplementation((path: string, init?: RequestInit) => {
