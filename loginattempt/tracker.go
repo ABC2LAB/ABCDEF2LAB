@@ -222,6 +222,40 @@ type Plan struct {
 	Exception bool
 	Refusal   string
 	attempt   *attempt
+	// account·failures는 거부한 시도의 계정 라벨과 그때 연속 실패 수다(Result가 돌려준다). 보낸 시도는 attempt 행에서 읽는다.
+	account  string
+	failures int
+}
+
+// Result는 로그인 시도 하나의 지금 판정이다. 시도를 보낸 Worker에게 그대로 돌려준다(사용자 결정 2026-12-01: 12/1 NodeGoat
+// 회차에서 판정기는 실패로 봤는데 모델은 "로그인 성공"으로 사실에 적었다). 아이디·비밀번호·세션 값은 싣지 않는다.
+type Result struct {
+	// Account는 등록 계정 라벨이다. 등록 계정에 귀속되지 않은 시도는 빈 값이다.
+	Account string
+	// Outcome은 §3 outcome(succeeded·unconfirmed·failed·not_sent·result_unknown)이다. 응답 직후에는 failed 아니면
+	// unconfirmed이고, 대조가 끝나면 succeeded·failed로 바뀐다(이 값은 부른 순간의 값).
+	Outcome string
+	// Refusal은 보내지 않은 까닭(§5 거부 사유)이다.
+	Refusal string
+	// ConsecutiveFailures는 이 아이디의 연속 실패 수다(상한 MaxConsecutiveFailures).
+	ConsecutiveFailures int
+}
+
+// Result는 Prepare가 돌려준 계획의 지금 판정이다. 로그인 시도가 아니면 거짓이다.
+func (t *Tracker) Result(p Plan) (Result, bool) {
+	if t == nil || !p.Login {
+		return Result{}, false
+	}
+	if p.Refusal != "" {
+		return Result{Account: p.account, Outcome: OutcomeNotSent, Refusal: p.Refusal, ConsecutiveFailures: p.failures}, true
+	}
+	if p.attempt == nil {
+		return Result{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	row := p.attempt.row
+	return Result{Account: row.AccountLabel, Outcome: row.Outcome, Refusal: row.Refusal, ConsecutiveFailures: row.ConsecutiveFailures}, true
 }
 
 // Tracker는 회차·단계 하나의 로그인 시도 판정기다. 세션 값과 질의 값은 이 메모리에만 있고 회차가 끝나면 버린다.
@@ -322,22 +356,22 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 	t.attempts = append(t.attempts, a)
 	if t.cfg.HistoryUnavailable {
 		t.refuseLocked(a, RefusalHistoryUnavailable)
-		return Plan{Login: true, Refusal: RefusalHistoryUnavailable}
+		return Plan{Login: true, Refusal: RefusalHistoryUnavailable, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	if t.failures[cand.Identifier] >= t.cfg.MaxConsecutiveFailures {
 		t.refuseLocked(a, RefusalExhausted)
-		return Plan{Login: true, Refusal: RefusalExhausted}
+		return Plan{Login: true, Refusal: RefusalExhausted, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	if req.Context != "" && cand.AccountLabel != "" && t.contextHeldLocked(req.Context, cand.AccountLabel) {
 		t.refuseLocked(a, RefusalContextInUse)
-		return Plan{Login: true, Refusal: RefusalContextInUse}
+		return Plan{Login: true, Refusal: RefusalContextInUse, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	plan := Plan{Login: true, attempt: a}
 	if t.cfg.Exception && !writeAllowed && cand.Pair {
 		switch st := t.stateLocked(cand.AccountLabel); st {
 		case StateVerifying:
 			t.refuseLocked(a, RefusalPending)
-			return Plan{Login: true, Refusal: RefusalPending}
+			return Plan{Login: true, Refusal: RefusalPending, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 		case StateLoggedOut:
 			// 그 계정의 확인된 세션 값을 실은 요청은 로그인됨으로 보고 예외를 주지 않는다. 브라우저 문맥을 바꿔 상태가 '로그인
 			// 안 됨'이 돼도 직접 요청(curl)은 그 세션을 들고 있을 수 있다(사용자 결정 2026-11-26). 상태는 바꾸지 않는다(세션

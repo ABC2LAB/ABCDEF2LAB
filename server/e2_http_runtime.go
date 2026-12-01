@@ -130,6 +130,8 @@ type E2HTTPRunOptions struct {
 	RefreshSession func(ctx context.Context, label string) (http.Header, string)
 	// Credentials는 결속된 등록 계정의 로그인 자격이다(모델 직접 로그인, 사용자 결정 2026-11-26). Worker 지침에만 들어간다.
 	Credentials []agent.E2HTTPAccountCredential
+	// LearnedLogins는 같은 회차 탐색에서 성공한 로그인 요청의 모양이다(값 없음, 계약 §6-4). Credentials와 같이 Worker 지침에 들어간다.
+	LearnedLogins []agent.E2HTTPLearnedLogin
 	// LoginAttempts는 모델 직접 로그인 회차의 로그인 시도 판정기다. 계정별 인증 상태(account_auth)를 여기서 읽는다.
 	LoginAttempts *loginattempt.Tracker
 	// sessionStore는 다시 로그인을 반영한 지금 세션이다. 있으면 Worker 지침은 이 사본으로 만든다.
@@ -891,7 +893,7 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	t.mu.Unlock()
 	workCtx := agent.WithE2HTTPWebSearch(e2HTTPTaskContext(ctx, t.ctx), r.options.WebSearch)
 	observePrompt := r.promptObserver(ctx, t, actual.ID)
-	bound := agent.WithE2HTTPExecution(workCtx, agent.E2HTTPExecution{Sessions: e2HTTPWorkerSessions(r.options.HeaderMode, lease), RefreshSession: e2HTTPRefreshFor(r.options.HeaderMode, lease), Credentials: e2HTTPWorkerCredentials(r.options.HeaderMode, lease), Workflow: r.options.Workflow, CaptureSelectedProof: r.options.CaptureSelectedProof, ObservePrompt: observePrompt, Runner: lease.Runner, Control: t.control, TaskID: t.number, IntentID: actual.ID, TaskRef: t.id, RunRef: r.options.Expected.RunRef, MaxTurns: r.options.MaxWorkerTurns, MaxDuration: r.options.WorkerTimeout, ApprovedOrigins: append([]string(nil), r.options.ApprovedOrigins...), ObserveResult: func(observeCtx context.Context, result e2runner.Result) error {
+	bound := agent.WithE2HTTPExecution(workCtx, agent.E2HTTPExecution{Sessions: e2HTTPWorkerSessions(r.options.HeaderMode, lease), RefreshSession: e2HTTPRefreshFor(r.options.HeaderMode, lease), Credentials: e2HTTPWorkerCredentials(r.options.HeaderMode, lease), LearnedLogins: e2HTTPWorkerLearnedLogins(r.options.HeaderMode, lease), Workflow: r.options.Workflow, CaptureSelectedProof: r.options.CaptureSelectedProof, ObservePrompt: observePrompt, Runner: lease.Runner, Control: t.control, TaskID: t.number, IntentID: actual.ID, TaskRef: t.id, RunRef: r.options.Expected.RunRef, MaxTurns: r.options.MaxWorkerTurns, MaxDuration: r.options.WorkerTimeout, ApprovedOrigins: append([]string(nil), r.options.ApprovedOrigins...), ObserveResult: func(observeCtx context.Context, result e2runner.Result) error {
 		return r.observeResult(observeCtx, t, lease, actual.ID, result)
 	}})
 	var once sync.Once
@@ -1579,6 +1581,14 @@ func e2HTTPWorkerCredentials(mode e2proxy.HeaderMode, lease *E2HTTPRunOptions) [
 		return nil
 	}
 	return append([]agent.E2HTTPAccountCredential(nil), lease.Credentials...)
+}
+
+// e2HTTPWorkerLearnedLogins는 Worker 지침에 넣을 탐색 로그인 모양이다. 자격과 같은 조건(시험 계정 실행)에서만 준다.
+func e2HTTPWorkerLearnedLogins(mode e2proxy.HeaderMode, lease *E2HTTPRunOptions) []agent.E2HTTPLearnedLogin {
+	if lease == nil || mode != e2proxy.HeaderTestAccountPassthrough || len(lease.Credentials) == 0 {
+		return nil
+	}
+	return append([]agent.E2HTTPLearnedLogin(nil), lease.LearnedLogins...)
 }
 
 func e2HTTPRefreshFor(mode e2proxy.HeaderMode, lease *E2HTTPRunOptions) agent.E2HTTPRefreshSession {
