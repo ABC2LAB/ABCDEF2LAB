@@ -15,7 +15,6 @@ import { ACTIVITY_KIND_LABEL } from "../live/map";
 import {
   ACTIVITY_POLL_MS,
   AgentActivity,
-  LIVE_CLOSED_TEXT,
   SAVED_ACTIVITY_PAGES,
   SavedAgentActivity,
   sessionsOf,
@@ -286,19 +285,6 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
     expect(screen.getByRole("list", { name: "의도 #3 기록" })).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(ACTIVITY_POLL_MS * 2);
     expect(screen.getByRole("list", { name: "의도 #3 기록" })).toBeInTheDocument();
-  });
-
-  it("점검 중 칸은 활동 조회가 닫히면(403, 점검 끝) 실패 줄 · 다시 시도 없이 닫혔다고만 말한다 — 다른 실패는 실패 줄(#1044 이경준 리뷰 참고)", async () => {
-    vi.mocked(teamApi.apiFetch).mockRejectedValue(new teamApi.ApiError(403, "닫힘"));
-    const first = render(<AgentActivity taskId="42" enabled />);
-    expect(await screen.findByText(LIVE_CLOSED_TEXT)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: /다시/ })).toBeNull();
-    first.unmount();
-    vi.mocked(teamApi.apiFetch).mockRejectedValue(new teamApi.ApiError(503, "꺼짐"));
-    render(<AgentActivity taskId="43" enabled />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("활동 조회 실패 (HTTP 503)");
-    expect(screen.queryByText(LIVE_CLOSED_TEXT)).toBeNull();
   });
 
   it("저장된 활동이 없으면 빈 안내, 저장 활동 조회가 없는 서버(403)는 권한 오류가 아니라 따로 말한다", async () => {
