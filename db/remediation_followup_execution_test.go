@@ -4,7 +4,47 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/oracle"
 )
+
+func TestRemediationFollowupProductVerdictBinding(t *testing.T) {
+	d := e3TestDB(t)
+	f := e3FixtureFor(t, d, oracle.Confirmed, true)
+	digest := strings.Repeat("d", 64)
+	request := func(key string) int64 {
+		t.Helper()
+		var id int64
+		if err := d.QueryRow(`INSERT INTO remediation_followup_execution_requests(source_task,requester,request_key)
+			VALUES($1,'ARTEX',$2) RETURNING id`, f.taskID, key).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	tryVerdict := func(kind string, verdict oracle.VerdictValue, key string) error {
+		t.Helper()
+		stored, err := d.RecordProductVerdict(t.Context(), productVerdictFor(f.taskID, "followup-product-"+kind, kind, verdict))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := "product-verdict-" + strconv.FormatInt(stored.VerdictID, 10)
+		payload := `{"diagnostic_remediation_v1":{"task_id":` + strconv.FormatInt(f.taskID, 10) + `,"entry_id":"` + entry + `","bundle":{"input_digest":"` + digest + `"}}}`
+		var record int64
+		if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
+			VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, f.explorationID, payload).Scan(&record); err != nil {
+			t.Fatal(err)
+		}
+		_, err = d.Exec(`INSERT INTO remediation_followup_execution_items
+			(request_id,position,record_id,entry_id,original_digest) VALUES($1,1,$2,$3,$4)`, request(key), record, entry, digest)
+		return err
+	}
+	if err := tryVerdict("book", oracle.Confirmed, "product-confirmed"); err != nil {
+		t.Fatal("confirmed product verdict rejected:", err)
+	}
+	if err := tryVerdict("note", oracle.Undecidable, "product-undecidable"); err == nil {
+		t.Fatal("undecidable product verdict accepted for automatic followup")
+	}
+}
 
 func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	d := e3TestDB(t)
@@ -48,6 +88,17 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 	}
 	if err := insertItem(foreign, 1, digest); err == nil {
 		t.Fatal("other task reused original record")
+	}
+	var unissuedProductRecord int64
+	if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
+		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, a.ExplorationID,
+		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(a.ID, 10)+`,"entry_id":"product-verdict-999","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&unissuedProductRecord); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
+		(request_id,position,record_id,entry_id,original_digest)
+		VALUES($1,2,$2,'product-verdict-999',$3)`, good, unissuedProductRecord, digest); err == nil {
+		t.Fatal("unissued product verdict accepted as confirmed source")
 	}
 	if err := insertItem(good, 2, strings.Repeat("b", 64)); err == nil {
 		t.Fatal("changed original digest accepted")
