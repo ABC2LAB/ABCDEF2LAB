@@ -11,7 +11,7 @@ import * as teamApi from "@/lib/diagnosis/api";
 
 import { fetchActivity, type LiveActivity } from "../live/api";
 import { ACTIVITY_KIND_LABEL } from "../live/map";
-import { shownActivity, summaryText, whoText } from "../views/live/AgentActivity";
+import { sessionsOf, shownActivity, summaryText, whoText } from "../views/live/AgentActivity";
 
 const row = (over: Partial<LiveActivity>): LiveActivity => ({
   seq: 1,
@@ -55,6 +55,34 @@ describe("에이전트 활동(계약 public-activity)", () => {
   it("토큰 사용량 행은 줄로 그리지 않는다(서버가 종류만 준다)", () => {
     const rows = [row({ seq: 1 }), row({ seq: 2, kind: "usage" }), row({ seq: 3, kind: "status" })];
     expect(shownActivity(rows).map((a) => a.seq)).toEqual([1, 3]);
+  });
+
+  it("세션 묶기: 계획 · 주 에이전트 · 시스템은 주체마다, 작업은 의도마다(없으면 작업자 이름마다) — 이름은 계획 제목 · 없으면 '의도 #n'", () => {
+    const rows = [
+      row({ seq: 1, worker: "planner", kind: "round" }),
+      row({ seq: 2, worker: "work#1", intent_id: "31", kind: "tool_use" }),
+      row({ seq: 3, worker: "system", kind: "llm_switch" }),
+      row({ seq: 4, worker: "work#2", intent_id: "32", kind: "text" }),
+      row({ seq: 5, worker: "work#1", intent_id: "31", kind: "usage" }),
+      row({ seq: 6, worker: "work#1", intent_id: "31", kind: "result" }),
+      row({ seq: 7, worker: "work#3", intent_id: "", kind: "text" }),
+      row({ seq: 8, worker: "work#2", intent_id: "32", kind: "result", is_error: true }),
+      // 결과 뒤에 같은 의도가 다시 움직이면 진행 중으로 돌아간다(다른 작업자가 이어받아도 같은 세션)
+      row({ seq: 9, worker: "work#4", intent_id: "31", kind: "tool_use" }),
+    ];
+    const titles: Record<string, string> = { "31": "주문 조회 소유자 확인", "32": "  " };
+    const got = sessionsOf(rows, (id) => titles[id]);
+    expect(got.map((x) => [x.key, x.label, x.intent, x.who, x.state, x.rows.map((r) => r.seq), x.last])).toEqual([
+      ["planner", "계획", null, null, "none", [1], 1],
+      ["system", "시스템", null, null, "none", [3], 3],
+      // 작업 세션은 최근에 움직인 것이 위. 토큰 사용량 행(seq 5)은 세션 줄에 없다
+      ["intent:31", "주문 조회 소유자 확인", "31", "작업자 4", "run", [2, 6, 9], 9],
+      ["intent:32", "의도 #32", "32", "작업자 2", "error", [4, 8], 8],
+      ["worker:work#3", "작업자 3", null, "작업자 3", "run", [7], 7],
+    ]);
+    // 제목을 못 받으면 의도 번호로
+    expect(sessionsOf(rows).find((x) => x.key === "intent:31")?.label).toBe("의도 #31");
+    expect(sessionsOf([])).toEqual([]);
   });
 
   it("서버 공개 종류마다 화면 이름이 있다(모르는 종류는 '기록')", () => {

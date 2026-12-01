@@ -1032,7 +1032,12 @@ export function UrlLiveLive() {
               종류 · 도구 이름 · 한 줄 요약을 준다(계약 public-activity — 11/17 엔 고정 문장뿐이라 뺐던 칸). 작업(task)이
               생긴 뒤 점검 중에만 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
           {!ended && job.task_id && verified ? (
-            <AgentActivity key={job.task_id} taskId={job.task_id} enabled={visible} />
+            <AgentActivity
+              key={job.task_id}
+              taskId={job.task_id}
+              enabled={visible}
+              titleOf={(intent) => planTitle(Number(intent))}
+            />
           ) : null}
         </div>
         {/* 오른쪽 진행 요약: 서버가 점검 중에 주는 값만(전송 통제 · 탐색 현황 · 커버리지 · 점검 정보).

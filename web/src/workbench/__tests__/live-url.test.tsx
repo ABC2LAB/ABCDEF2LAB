@@ -1586,7 +1586,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
   });
-  it("에이전트 활동 줄: 시각 · 주체 · 종류 · 도구 이름 · 요약, 최신이 위 · 토큰 사용량 행은 줄로 그리지 않고 주체로 거른다(사용자 12/01)", async () => {
+  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 최근에 움직인 작업이 위)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const ts = "2026-11-19T01:02:03Z";
@@ -1625,37 +1625,50 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
         summary_withheld: true,
       },
       { seq: 8, ts: "", worker: "worker", intent_id: "", kind: "status", is_error: false, summary: "진단 활동 기록" },
+      { seq: 9, ts, worker: "work#1", intent_id: "8", kind: "result", tool: "", is_error: false, summary: "확인 끝" },
     ];
     vi.mocked(teamApi.apiFetch).mockImplementation(async (path) =>
-      String(path).startsWith("/api/exploration/activity?") ? ({ items, cursor: 8 } as never) : (undefined as never),
+      String(path).startsWith("/api/exploration/activity?") ? ({ items, cursor: 9 } as never) : (undefined as never),
     );
     mount("live");
     const region = await screen.findByRole("region", { name: "에이전트 활동" });
-    await waitFor(() => expect(within(region).getAllByRole("listitem")).toHaveLength(5));
-    const rows = () => within(region).getAllByRole("listitem");
-    // 최신이 위, 토큰 사용량 행(seq 5)은 없다
-    expect(rows().map((li) => li.textContent)).toEqual([
-      "#8작업자기록진단 활동 기록",
-      `${clockOf(ts)}작업자 1 · 의도 #8모델 글보호 값이 들어 있어 요약을 싣지 않습니다`,
-      `${clockOf(ts)}작업자 2 · 의도 #7도구 결과오류E2HTTPHTTP 403 forbidden`,
-      // 도구 호출 요약 앞의 도구 이름은 한 번만
-      `${clockOf(ts)}작업자 2 · 의도 #7도구 호출E2HTTP{"method":"GET","path":"/api/orders/1012"}`,
-      `${clockOf(ts)}계획계획 회차계획 2회차`,
-    ]);
-    expect(region).toHaveTextContent("최근 5줄");
-    expect(region).not.toHaveTextContent("공개 활동에 싣지 않습니다");
-    // 주체로 거르기: 있는 주체만, 계획 → 작업자 번호 순 → 이름 없는 작업자
-    const who = within(region).getByRole("group", { name: "주체로 거르기" });
+    const side = await within(region).findByRole("navigation", { name: "세션 목록" });
+    // 계획이 먼저, 작업 세션은 최근에 움직인 것이 위(의도 8 → 이름 없는 작업자 → 의도 7)
     expect(
-      within(who)
+      within(side)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["전체5", "계획1", "작업자 11", "작업자 22", "작업자1"]);
-    fireEvent.click(within(who).getByRole("button", { name: /^작업자 2/ }));
-    expect(rows()).toHaveLength(2);
-    expect(rows().every((li) => li.textContent?.includes("작업자 2"))).toBe(true);
-    fireEvent.click(within(who).getByRole("button", { name: /^작업자 2/ }));
-    expect(rows()).toHaveLength(5);
+    ).toEqual(["계획", "#8의도 #8", "작업자", "#7의도 #7"]);
+    expect(side).toHaveTextContent("작업 3");
+    // 상태: 결과 줄이 있는 의도 8 은 끝남, 의도 7 은 진행 중
+    expect(within(within(side).getByRole("button", { name: /의도 #8/ })).getByRole("img")).toHaveAccessibleName("끝남");
+    expect(within(within(side).getByRole("button", { name: /의도 #7/ })).getByRole("img")).toHaveAccessibleName(
+      "진행 중",
+    );
+    // 처음엔 가장 최근에 움직인 작업 세션(의도 8)의 기록만 — 다른 세션 줄은 섞이지 않는다
+    const log = () => within(region).getAllByRole("list").at(-1) as HTMLElement;
+    const lines = () =>
+      within(log())
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(within(side).getByRole("button", { name: /의도 #8/ })).toHaveAttribute("aria-current", "true");
+    expect(lines()).toEqual([
+      `${clockOf(ts)}모델 글보호 값이 들어 있어 요약을 싣지 않습니다`,
+      `${clockOf(ts)}결과확인 끝`,
+    ]);
+    // 의도 7 을 고르면 그 기록만: 오래된 줄이 위, 토큰 사용량 행(seq 5)은 없고 도구 이름은 한 번만
+    fireEvent.click(within(side).getByRole("button", { name: /의도 #7/ }));
+    expect(lines()).toEqual([
+      `${clockOf(ts)}도구 호출E2HTTP{"method":"GET","path":"/api/orders/1012"}`,
+      `${clockOf(ts)}도구 결과오류E2HTTPHTTP 403 forbidden`,
+    ]);
+    expect(region).toHaveTextContent("의도 #7 · 작업자 2 · 진행 중");
+    fireEvent.click(within(side).getByRole("button", { name: "계획" }));
+    expect(lines()).toEqual([`${clockOf(ts)}계획 회차계획 2회차`]);
+    // 시각이 없는 줄은 순번으로
+    fireEvent.click(within(side).getByRole("button", { name: /진행 중\s*작업자$/ }));
+    expect(lines()).toEqual(["#8기록진단 활동 기록"]);
+    expect(region).not.toHaveTextContent("공개 활동에 싣지 않습니다");
   });
 
   it("점검 진행 발견 후보가 없으면 '없음'을 안전으로 읽히지 않게 말한다", async () => {
