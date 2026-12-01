@@ -77,7 +77,14 @@ def check(run: Path) -> dict:
     shapes = {row.get("seq"): row.get("path_pattern") for row in _lines(run / "meter" / "engine-paths.jsonl")}
     main = sorted((row for row in requests if row.get("ingress") == MAIN and row.get("kind") == REQUEST
                    and row.get("outcome") == COMPLETED and isinstance(row.get("seq"), int)), key=lambda row: row["seq"])
-    paths = [shapes.get(row["seq"]) or "?" for row in main]
+    paths = []
+    for row in main:
+        path = shapes.get(row["seq"])
+        # 완료된 진단 요청의 경로 근거가 빠지면 끼어듦을 판정할 수 없다. "?"로
+        # 채우면 그 빈칸 자체가 반복 경로가 되거나 실제 경로를 여러 덩어리로 쪼갠다.
+        if not isinstance(path, str) or not path:
+            raise InputError("missing:engine-paths.jsonl")
+        paths.append(path)
     counts, runs = Counter(paths), blocks(paths)
     loops = {path: {"requests": counts[path], "blocks": runs[path]} for path in counts if counts[path] >= MIN_LOOP}
     interleaved = sorted(path for path, value in loops.items() if value["blocks"] >= 2)

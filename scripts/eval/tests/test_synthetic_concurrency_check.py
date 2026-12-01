@@ -71,6 +71,17 @@ class TestCheck(unittest.TestCase):
         self.assertEqual(report["failures"], ["no_interleaving"])
         self.assertEqual(report["loop_paths"], {"/books/v1": {"requests": 10, "blocks": 1}, "/users/v1": {"requests": 10, "blocks": 1}})
 
+    def test_missing_path_measurements_are_input_error(self):
+        # 같은 경로를 순차 요청한 회차의 경로 기록 일부가 빠져도 끼어듦 통과로 만들지 않는다.
+        root = self.run.write(["/users/v1"] * 30)
+        path_file = root / "meter" / "engine-paths.jsonl"
+        rows = [json.loads(line) for line in path_file.read_text(encoding="utf-8").splitlines()]
+        missing = {4, 7, 11, 16, 22, 29}
+        path_file.write_text("".join(json.dumps(row) + "\n" for row in rows if row["seq"] not in missing), encoding="utf-8")
+        with self.assertRaisesRegex(InputError, "missing:engine-paths.jsonl"):
+            check(root)
+        self.assertEqual(main([str(root)]), 2)
+
     def test_end_states_and_missing_requests_fail(self):
         self.assertEqual(check(self.run.write(CONCURRENT, status="invalid"))["failures"], ["runner_not_complete"])
         self.assertEqual(check(self.run.write(CONCURRENT, state="unknown"))["failures"], ["product_not_completed"])
