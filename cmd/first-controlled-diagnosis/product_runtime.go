@@ -669,6 +669,13 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			} else {
 				control.Reason, err = e.backend.scheduleCandidateLLMExecution(ctx, r.Product.JobID, r.Product.CommandKey)
 			}
+		case "access_review_schedule":
+			// 사용자 선택형 접근통제 후속 검토(계약 selected-access-review §4). 준비 조건이 안 맞으면 송신 없이 대기로 남는다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleAccessReview(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_llm_cancel":
 			if e.backend == nil {
 				err = errPreparation
