@@ -17,6 +17,7 @@ import { MenuButton } from "../ui/MenuButton";
 import s from "../workbench.module.css";
 import { fetchTasks } from "./api";
 import { errorText, isOffline } from "./map";
+import { clearRunInputCache } from "./runInput";
 import { useSource } from "./source";
 
 /**
@@ -195,6 +196,8 @@ export function useLiveAuthBoot(): void {
     if (source !== "live") return;
     const off = subscribeAuthRequired(() => {
       runId++;
+      // 로그아웃(signOut) · 회복 못 한 401 모두 여기로 온다. 앞 세션에서 읽어 둔 점검 주소 · 진단 모드를 남기지 않는다
+      clearRunInputCache();
       useAuthStore.setState({ state: "login", detail: null });
     });
     if (useAuthStore.getState().state !== "ready") void checkLiveAuth();

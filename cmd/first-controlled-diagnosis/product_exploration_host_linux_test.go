@@ -298,6 +298,26 @@ func TestProductCapClosePreservesLastTwoObservations(t *testing.T) {
 			t.Fatalf("운영자 종료 기록 불일치: %+v", audit)
 		}
 	}
+	// 발견 목록에 싣는 쪽(#1049 후속, 사용자 결정 2026-12-01): 같은 마감 행의 순번만 주고(마감 뒤에 끝난 late 제외), 닫힌
+	// 세션에서도 같은 결속의 관찰을 읽을 수 있다. 다른 결속은 거부한다.
+	if host.CapCloseSequences == nil {
+		t.Fatal("제품 host에 상한 마감 순번 통로가 없음")
+	}
+	seqs, err := host.CapCloseSequences(ctx, f.flow)
+	if err != nil || len(seqs) != 2 || seqs[0] != first.Seq() || seqs[1] != second.Seq() {
+		t.Fatal("상한 마감 순번 불일치", seqs, err)
+	}
+	for _, seq := range seqs {
+		o, err := host.Reader.ReadObservation(ctx, f.flow, seq)
+		if err != nil || o.Seq != seq || o.Binding != f.flow || !o.Forwarded {
+			t.Fatal("닫힌 세션의 상한 마감 관찰을 읽지 못함", seq, o, err)
+		}
+	}
+	wrong := f.flow
+	wrong.SessionRef += "-other"
+	if _, err := host.CapCloseSequences(ctx, wrong); err == nil {
+		t.Fatal("다른 결속으로 상한 마감 순번을 읽음")
+	}
 	if st := s.Status(); st != closed || st.TargetRequests != 3 || f.hits.Load() != 0 {
 		t.Fatal("종료 기록을 읽는 동안 경계 상태나 실제 전송 수가 바뀜", st, f.hits.Load())
 	}

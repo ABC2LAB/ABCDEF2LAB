@@ -1205,6 +1205,8 @@ export const URL_BUSY_REASONS = [
   "release_pending_restart",
   "recovery_unsupported",
   "multiple_blockers",
+  "e2_host_recovery_required",
+  "e2_host_unavailable",
 ] as const;
 export type URLBusyReason = (typeof URL_BUSY_REASONS)[number];
 
@@ -1228,6 +1230,11 @@ export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
   release_pending_restart: "멈춘 작업 해제가 기록됐고 재기동을 기다리고 있어요. 재기동 뒤 상태를 다시 조회해 주세요.",
   recovery_unsupported: "이 설치는 화면에서 멈춘 작업을 해제할 수 없어요. 운영자가 전체 재기동으로 복구해야 해요.",
   multiple_blockers: "여러 작업이 새 시작을 막고 있어요. 운영자 확인이 필요해요.",
+  // 시작 전 E② 감사 Host 확인(#1046). 복구 필요는 운영자가 서버에서 오프라인으로 풀어야 하고 멈춘 작업 해제와는 다른 길이다
+  e2_host_recovery_required:
+    "E② 복구 필요 · 이전 점검이 남긴 전송 통제 감사 기록이 열려 있어 새 점검을 시작하지 않았어요. 운영자가 서버에서 오프라인 E② 복구를 마친 뒤 다시 시작해 주세요. 멈춘 작업 해제로는 풀리지 않아요.",
+  e2_host_unavailable:
+    "E② 감사 Host가 응답하지 않거나 다른 실행이 쓰고 있어 새 점검을 시작하지 않았어요. 잠시 뒤 다시 시작하고, 계속되면 운영자에게 알려 주세요.",
 };
 
 export function urlDiagnosisError(cause: unknown): string {

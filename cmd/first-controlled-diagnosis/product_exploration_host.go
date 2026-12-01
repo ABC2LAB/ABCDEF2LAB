@@ -321,7 +321,7 @@ func (h *productExplorationHost) factory(rec productTargetRecord, current func(p
 		} else {
 			session.DirectBash = shell
 		}
-		return server.ExplorationPipelineHost{Session: session, Reader: reader, Fetch: fetch.Fetch, Sequences: reader.Sequences}, nil
+		return server.ExplorationPipelineHost{Session: session, Reader: reader, Fetch: fetch.Fetch, Sequences: reader.Sequences, CapCloseSequences: reader.CapCloseSequences}, nil
 	}
 }
 
