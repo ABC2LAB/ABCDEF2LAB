@@ -251,6 +251,42 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
     expect(screen.getByText("실시간")).toBeInTheDocument();
   });
 
+  it("점검 중에 작업 둘이 번갈아 움직여도 오른쪽 기록은 처음 보인 세션에 머물고, 누를 때만 바뀐다(#1044 이경준 P2)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = [
+      row({ seq: 1, worker: "work#1", intent_id: "3", kind: "tool_use", summary: "GET /a" }),
+      row({ seq: 2, worker: "work#2", intent_id: "5", kind: "tool_use", summary: "GET /b" }),
+    ];
+    let next = 2;
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (url) => {
+      if (!String(url).includes("since=")) return { items: first, cursor: 2 } as never;
+      // 이어 받을 때마다 두 작업이 번갈아 한 줄씩 받는다 — 가장 최근에 움직인 작업이 매번 바뀐다
+      next += 1;
+      const intent = next % 2 === 1 ? "3" : "5";
+      const item = row({
+        seq: next,
+        worker: intent === "3" ? "work#1" : "work#2",
+        intent_id: intent,
+        kind: "text",
+        summary: `글 ${next}`,
+      });
+      return { items: [item], cursor: next } as never;
+    });
+    render(<AgentActivity taskId="42" enabled />);
+    // 처음엔 가장 최근에 움직인 작업(#5)
+    expect(await screen.findByRole("list", { name: "의도 #5 기록" })).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(ACTIVITY_POLL_MS * 3);
+    await waitFor(() => expect(next).toBeGreaterThanOrEqual(5));
+    expect(screen.getByRole("list", { name: "의도 #5 기록" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "의도 #3 기록" })).toBeNull();
+    // 누르면 그 세션으로, 이어 받아도 거기 머문다
+    const side = screen.getByRole("navigation", { name: "세션 목록" });
+    fireEvent.click(within(side).getByRole("button", { name: /의도 #3$/ }));
+    expect(screen.getByRole("list", { name: "의도 #3 기록" })).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(ACTIVITY_POLL_MS * 2);
+    expect(screen.getByRole("list", { name: "의도 #3 기록" })).toBeInTheDocument();
+  });
+
   it("저장된 활동이 없으면 빈 안내, 저장 활동 조회가 없는 서버(403)는 권한 오류가 아니라 따로 말한다", async () => {
     vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: [], cursor: 0 } as never);
     const first = render(<SavedAgentActivity taskId="42" enabled />);

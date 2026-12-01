@@ -254,6 +254,14 @@ function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live
   const work = sessions.filter((x) => x.intent !== null || x.key.startsWith("worker:"));
   const fixed = sessions.filter((x) => !work.includes(x));
   const current = sessions.find((x) => x.key === picked) ?? work[0] ?? sessions[0] ?? null;
+  // 처음 보인 세션을 고른 것으로 붙잡아 둔다. 안 그러면 점검 중 2초 조회마다 가장 최근에 움직인 작업(work[0])을 따라
+  // 오른쪽 기록이 세션 사이를 옮겨 다니고 읽던 자리도 잃는다(#1044 이경준 P2). 고른 세션이 최근 기록 창(ACTIVITY_KEEP)에서
+  // 밀려나 사라졌을 때도 그때 보이는 세션으로 다시 붙잡는다.
+  const currentKey = current?.key ?? null;
+  const pickedShown = picked !== null && sessions.some((x) => x.key === picked);
+  useEffect(() => {
+    if (!pickedShown && currentKey !== null) setPicked(currentKey);
+  }, [pickedShown, currentKey]);
 
   if (activity.error) {
     // 끝난 점검의 저장 활동 조회가 없는 서버(이 기능 전 판)는 403 으로 닫혀 있다 — 권한 문제처럼 보이지 않게 따로 말한다
