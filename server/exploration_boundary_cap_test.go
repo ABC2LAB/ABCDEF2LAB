@@ -16,63 +16,129 @@ import (
 // 탐색 작업자의 도구 호출 도중 경계가 요청 상한에서 세션을 먼저 닫으면, 그 직후 관찰 싣기는 닫힌 세션을 읽지 못한다. 이것은
 // 관찰 실패가 아니라 상한 마감이다: 탐색은 PARTIAL·cap_exhausted로 끝나고 진단으로 이어진다(2026-12-01 NodeGoat 2회차는 이
 // 경합으로 탐색 boundary_unavailable → planning_exploration_failed였다).
+//
+// 상한이 닫히기 전에 끝난 승인 대상 관찰(경계의 상한 마감 행)은 마감 때 같은 결속으로 다시 읽어 observed 발견으로 싣는다(#1049
+// 후속, 사용자 결정 2026-12-01: #1038 뒤로 거의 모든 회차가 상한에 닿아 매번 마지막 관찰이 진단에서 빠졌다). 같은 경로면 기존
+// 발견에 합치고, 마감 뒤에 끝난 요청은 싣지 않으며, 요청 수(흐름 탐색 요청 수·경계 몫)는 지금 센 그대로다.
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
-	server, task, o, b, browser, http, _ := pipelineFixture(t)
-	audited, finalized := false, false
-	o.RecordCapClose = func(context.Context) {
-		if audited || finalized {
-			t.Error("종료 기록을 중복 호출했거나 마감 순서가 바뀜")
-		}
-		audited = true
-	}
-	factory := o.OpenHost
-	o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
-		host, err := factory(ctx, binding, w)
-		// 상태 조회가 먼저 닫힘을 보는 길(원래도 cap_exhausted)과 섞이지 않게 조회 간격을 늘린다.
-		host.Session.StatusInterval = time.Second
-		reader := host.Reader.(*pipelinePrivateReader)
-		sequences := host.Sequences
-		stopped := false
-		host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
-			if http.navigate.Load() > 0 && !stopped {
-				// 도구가 끝낸 두 관찰을 발견에 싣기 전에 경계가 상한으로 닫힌다.
-				reader.mu.Lock()
-				reader.add("/read/last-one", diagnosisflow.SourceBrowserXHR, nil)
-				reader.add("/read/last-two", diagnosisflow.SourceBrowserXHR, nil)
-				reader.mu.Unlock()
-				b.lease.stop(exploration.CapExhausted)
-				stopped = true
+	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패).
+	run := func(t *testing.T, variant string) (diagnosisflow.Snapshot, ExplorationPipelineResult) {
+		server, task, o, b, browser, http, _ := pipelineFixture(t)
+		audited, finalized := false, false
+		o.RecordCapClose = func(context.Context) {
+			if audited || finalized {
+				t.Error("종료 기록을 중복 호출했거나 마감 순서가 바뀜")
 			}
-			return sequences(ctx, fb)
+			audited = true
 		}
-		finalize := host.Session.Finalize
-		host.Session.Finalize = func(call context.Context, binding exploration.Binding) error {
-			finalized = true
-			if !audited {
-				t.Error("종료 기록을 비우기 전에 마감함")
+		factory := o.OpenHost
+		o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
+			host, err := factory(ctx, binding, w)
+			// 상태 조회가 먼저 닫힘을 보는 길(원래도 cap_exhausted)과 섞이지 않게 조회 간격을 늘린다.
+			host.Session.StatusInterval = time.Second
+			reader := host.Reader.(*pipelinePrivateReader)
+			sequences := host.Sequences
+			stopped := false
+			var capClose []uint64
+			host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
+				if http.navigate.Load() > 0 && !stopped {
+					// 도구가 끝낸 관찰 셋을 발견에 싣기 전에 경계가 상한으로 닫힌다. 셋째는 이미 발견에 있는 경로다(합침).
+					// 닫힌 뒤에 끝난 요청(after-close)은 상한 마감 행에 없다.
+					reader.mu.Lock()
+					// 넷째는 검증에 걸리는 관찰(모르는 출처)이다: 그것만 빠지고 뒤 순번은 실린다.
+					capClose = append(capClose, reader.add("/read/last-one", diagnosisflow.SourceBrowserXHR, nil),
+						reader.add("/read/last-two", diagnosisflow.SourceBrowserXHR, nil), reader.add("/read/item", diagnosisflow.SourceBrowserXHR, nil))
+					bad := reader.add("/read/bad-source", diagnosisflow.SourceBrowserXHR, nil)
+					row := reader.rows[bad]
+					row.Source = "unknown_source"
+					reader.rows[bad] = row
+					capClose = append(capClose, bad, reader.add("/read/after-bad", diagnosisflow.SourceBrowserXHR, nil))
+					// 순번 1은 크롤이 이미 실은 관찰이다(흐름 커서 안). 다시 싣지 않고 건너뛴다(다시 싣으면 순번 충돌로 뒤가 빠진다).
+					capClose = append(capClose, 1)
+					b.lease.stop(exploration.CapExhausted)
+					reader.add("/read/after-close", diagnosisflow.SourceBrowserXHR, nil)
+					reader.mu.Unlock()
+					stopped = true
+				}
+				return sequences(ctx, fb)
 			}
-			if finalize != nil {
-				return finalize(call, binding)
+			switch variant {
+			case "error":
+				host.CapCloseSequences = func(context.Context, diagnosisflow.ExplorationBinding) ([]uint64, error) {
+					return nil, diagnosisflow.ErrUnavailable
+				}
+			case "with":
+				host.CapCloseSequences = func(_ context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
+					if fb != reader.binding {
+						return nil, diagnosisflow.ErrExplorationBinding
+					}
+					return append([]uint64(nil), capClose...), nil
+				}
 			}
-			return nil
+			finalize := host.Session.Finalize
+			host.Session.Finalize = func(call context.Context, binding exploration.Binding) error {
+				finalized = true
+				if !audited {
+					t.Error("종료 기록을 비우기 전에 마감함")
+				}
+				if finalize != nil {
+					return finalize(call, binding)
+				}
+				return nil
+			}
+			return host, err
 		}
-		return host, err
+		result, err := server.RunExplorationPipeline(t.Context(), task, o)
+		snapshot, _ := o.Workflow.Snapshot()
+		if err != nil || result.Status != "PARTIAL" || result.Reason != "cap_exhausted" || snapshot.Stage != "diagnosing" || !snapshot.InitialCompleted {
+			t.Fatal("boundary cap during a worker tool call was treated as an observation failure", err, result.Status, result.Reason, snapshot.Stage)
+		}
+		if !audited || !finalized {
+			t.Fatal("운영자 종료 기록 또는 마감 누락")
+		}
+		if !result.Charge.Known || b.lease.closed() != 1 || browser.closes.Load() != 1 || http.deleted.Load() != 1 {
+			t.Fatal("pipeline lost the confirmed charge or left exploration resources alive", result.Charge)
+		}
+		return snapshot, result
 	}
-	result, err := server.RunExplorationPipeline(t.Context(), task, o)
-	snapshot, _ := o.Workflow.Snapshot()
-	if err != nil || result.Status != "PARTIAL" || result.Reason != "cap_exhausted" || snapshot.Stage != "diagnosing" || !snapshot.InitialCompleted {
-		t.Fatal("boundary cap during a worker tool call was treated as an observation failure", err, result.Status, result.Reason, snapshot.Stage)
+	count := func(s diagnosisflow.Snapshot, path string) (n int, observed bool) {
+		for _, ep := range s.Endpoints {
+			if ep.Path == path {
+				n++
+				observed = ep.DiscoveryConfidence == "observed"
+			}
+		}
+		return n, observed
 	}
-	if !audited || !finalized {
-		t.Fatal("운영자 종료 기록 또는 마감 누락")
-	}
-	for _, ep := range snapshot.Endpoints {
-		if ep.Path == "/read/last-one" || ep.Path == "/read/last-two" {
-			t.Fatalf("마감 후 관찰이 자동 진단 발견에 들어감: %+v", ep)
+	without, withoutResult := run(t, "none")
+	with, withResult := run(t, "with")
+	failing, _ := run(t, "error")
+	for _, path := range []string{"/read/last-one", "/read/last-two", "/read/after-bad"} {
+		if n, _ := count(failing, path); n != 0 {
+			t.Fatalf("상한 마감 순번을 못 읽었는데 %s가 발견에 들어감", path)
+		}
+		if n, _ := count(without, path); n != 0 {
+			t.Fatalf("상한 마감 순번 없이 %s가 발견에 들어감", path)
+		}
+		if n, observed := count(with, path); n != 1 || !observed {
+			t.Fatalf("상한 직전 관찰 %s: 발견 %d개 observed=%v", path, n, observed)
 		}
 	}
-	if !result.Charge.Known || b.lease.closed() != 1 || browser.closes.Load() != 1 || http.deleted.Load() != 1 {
-		t.Fatal("pipeline lost the confirmed charge or left exploration resources alive", result.Charge)
+	// 크롤이 먼저 실은 경로와 같은 관찰은 그 발견에 합친다(겹친 줄 없음).
+	if before, _ := count(without, "/read/item"); before != 1 {
+		t.Fatalf("고정 회차 전제: /read/item 발견 %d개", before)
+	}
+	if n, observed := count(with, "/read/item"); n != 1 || !observed {
+		t.Fatalf("이미 있는 경로가 겹침: %d개 observed=%v", n, observed)
+	}
+	if n, _ := count(with, "/read/after-close"); n != 0 {
+		t.Fatal("마감 뒤에 끝난 요청이 발견에 들어감")
+	}
+	if n, _ := count(with, "/read/bad-source"); n != 0 {
+		t.Fatal("검증에 걸린 관찰이 발견에 들어감")
+	}
+	if with.Counts.ExplorationRequests != without.Counts.ExplorationRequests || withResult.Charge != withoutResult.Charge {
+		t.Fatalf("요청 수가 바뀜: 흐름 %d→%d 몫 %+v→%+v", without.Counts.ExplorationRequests, with.Counts.ExplorationRequests, withoutResult.Charge, withResult.Charge)
 	}
 }
 

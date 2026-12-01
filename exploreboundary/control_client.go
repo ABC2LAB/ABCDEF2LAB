@@ -184,6 +184,23 @@ func (r ControlReader) CapCloseObservations(ctx context.Context) ([]Record, erro
 	return nil, ErrUnavailable
 }
 
+// CapCloseSequences는 상한으로 닫힌 세션에서 마감 전에 끝난 승인 대상 전달 행의 순번이다(발견 목록에 싣는 쪽, #1049 후속).
+// 상한으로 닫히지 않았거나 열린 세션이면 빈 목록이다.
+func (r ControlReader) CapCloseSequences(ctx context.Context, b diagnosisflow.ExplorationBinding) ([]uint64, error) {
+	if b != r.Flow {
+		return nil, ErrConfig
+	}
+	rows, err := r.CapCloseObservations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seqs := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		seqs = append(seqs, row.Seq)
+	}
+	return seqs, nil
+}
+
 // LoginAttempts는 이 결속 세션의 로그인 시도 행 전체와 상한으로 생략한 행 수다. 쪽으로 나눠 읽는다. 세션을 닫은 뒤에도
 // 다음 세션을 열기 전까지 읽을 수 있다.
 func (r ControlReader) LoginAttempts(ctx context.Context) ([]loginattempt.Row, uint64, error) {

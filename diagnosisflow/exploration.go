@@ -185,16 +185,24 @@ func (c *Controller) explorationReaderFor(ctx context.Context, b ExplorationBind
 	return c.explorationReader, nil
 }
 func (c *Controller) readExploration(ctx context.Context, b ExplorationBinding, seq uint64) (ExplorationObservation, error) {
+	return c.readExplorationAt(ctx, b, seq, true)
+}
+
+// readExplorationAt은 결속된 host reader로 관찰 하나를 읽고 검증한다. requireOpen이면 경계 세션이 열려 있어야 한다. 상한 마감
+// 관찰(ReportCapCloseObserved)만 닫힌 세션을 읽는다: 결속·순번·전달·출처 검사는 그대로다.
+func (c *Controller) readExplorationAt(ctx context.Context, b ExplorationBinding, seq uint64, requireOpen bool) (ExplorationObservation, error) {
 	reader, err := c.explorationReaderFor(ctx, b)
 	if err != nil {
 		return ExplorationObservation{}, err
 	}
-	active, err := reader.Session(ctx)
-	if err != nil {
-		return ExplorationObservation{}, errors.Join(ErrExplorationBinding, ErrExplorationReaderClosed)
-	}
-	if active != b {
-		return ExplorationObservation{}, ErrExplorationBinding
+	if requireOpen {
+		active, err := reader.Session(ctx)
+		if err != nil {
+			return ExplorationObservation{}, errors.Join(ErrExplorationBinding, ErrExplorationReaderClosed)
+		}
+		if active != b {
+			return ExplorationObservation{}, ErrExplorationBinding
+		}
 	}
 	if seq == 0 {
 		return ExplorationObservation{}, ErrExplorationObservation
@@ -243,7 +251,25 @@ func (c *Controller) ReportObserved(ctx context.Context, b ExplorationBinding, s
 	}
 	return c.reportObservedRecord(ctx, b, seq, o)
 }
+
+// ReportCapCloseObserved는 경계가 상한으로 닫히기 전에 끝난 승인 대상 관찰을 발견 목록에 싣는다(#1049 후속, 사용자 결정
+// 2026-12-01). 상한 마감 순간 도구 결과를 싣던 관찰 싣기는 닫힌 세션을 읽지 못해(ErrExplorationReaderClosed) 마지막
+// 관찰이 빠졌다. 경계 세션은 닫혀 있으므로 열린 세션 확인만 하지 않고, 같은 결속의 관찰을 같은 검증으로 읽어 같은 길로
+// 싣는다(같은 경로면 기존 발견에 합침, 이미 실은 순번은 건너뜀). 순번은 서버가 경계의 상한 마감 행(마감 전에 끝난 승인
+// 대상 전달 행)에서만 준다. 요청 수는 지금 센 그대로 둔다(사용자 결정): 경계 몫에는 이미 들었고, 흐름 탐색 요청 수는 올리지 않는다.
+func (c *Controller) ReportCapCloseObserved(ctx context.Context, b ExplorationBinding, seq uint64) (int, error) {
+	o, err := c.readExplorationAt(ctx, b, seq, false)
+	if err != nil {
+		return 0, err
+	}
+	return c.reportObservedRecordCounted(ctx, b, seq, o, false)
+}
 func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
+	return c.reportObservedRecordCounted(ctx, b, seq, o, true)
+}
+
+// reportObservedRecordCounted는 관찰 하나를 발견 목록에 싣는다. countRequest면 흐름 탐색 요청 수에 더한다.
+func (c *Controller) reportObservedRecordCounted(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation, countRequest bool) (int, error) {
 	// 진행 중 응답은 버리지 않고 재개를 기다린다. 일시정지는 결속 실패가 아니다.
 	for {
 		if err := c.Wait(ctx); err != nil {
@@ -282,7 +308,9 @@ func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBind
 		// 경로가 어긋날 틈이 생김). 사용자 결정 2026-11-26 (가), NodeGoat 회차 1에서 이 관찰 하나로 회차가 실패했다.
 		// 크롤도 같은 경로를 형식 밖 경로(invalid_paths)로 센다.
 		state.LastSequence, state.LastDigest = seq, digest
-		c.record.Snapshot.Counts.ExplorationRequests++
+		if countRequest {
+			c.record.Snapshot.Counts.ExplorationRequests++
+		}
 		c.record.Snapshot.Counts.InvalidPaths++
 		return 0, c.saveLocked(ctx, false, EventExplorationObservedSkipped, o.Method, "", o.Status)
 	}
@@ -315,7 +343,9 @@ func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBind
 		e.InScope, e.Change = c.endpointScope(o.Method, path, e.Kind, o.Source)
 		accepted = 1
 	}
-	c.record.Snapshot.Counts.ExplorationRequests++
+	if countRequest {
+		c.record.Snapshot.Counts.ExplorationRequests++
+	}
 	return accepted, c.saveLocked(ctx, false, "exploration_observed", o.Method, path, o.Status)
 }
 
