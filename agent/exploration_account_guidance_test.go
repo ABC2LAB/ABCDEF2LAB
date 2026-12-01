@@ -57,6 +57,14 @@ func TestExplorationPromptAccountGuidance(t *testing.T) {
 		if !strings.Contains(got, explorationLogin) || !strings.Contains(got, "- acct-a: username \"synthetic-user-a\", password \"synthetic-pass-a\"\n") {
 			t.Fatal("기존 로그인 안내나 자격 줄이 바뀜")
 		}
+		// 같은 지침 안에 서로 어긋나는 로그인 명령이 없다(#1059 이동찬 리뷰 P2): 브라우저 로그인 문장은 '브라우저로만'이라고
+		// 하지 않고, Bash 로그인은 로그인 화면이 없을 때만의 예외다.
+		if strings.Contains(got, "only through the browser") || strings.Contains(got, "Log in only") {
+			t.Fatal("브라우저 로그인만 허용하는 문장이 남아 API 로그인 안내와 어긋남")
+		}
+		if tc.apiLogin && !strings.Contains(got, "Only if the target has no login page of its own") {
+			t.Fatal("API 로그인이 로그인 화면 없는 대상의 예외로 적히지 않음")
+		}
 		for _, other := range []string{"Roles in parentheses", "administrator", "admin", "privilege", "role"} {
 			if strings.Contains(strings.ToLower(got), strings.ToLower(other)) {
 				t.Fatalf("#1052의 역할·관리자 문장이 들어감: %q", other)
