@@ -25,6 +25,9 @@ func TestE2HTTPPlannerAccountsSummary(t *testing.T) {
 		"- tester-a: operator-stated role member; login authenticated; 12 diagnosis requests with this account's session (2 answered 401/403)",
 		"- tester-b: operator-stated role member; login not_attempted; no diagnosis request with this account's session yet",
 		"- tester-c: role not stated (privilege unknown); login unknown",
+		"For an account with login not_attempted, plan the Worker login with its bound credentials before the comparison",
+		"compare only after that account's session is confirmed",
+		"leave the comparison unverified until login succeeds",
 		"BOLA", "BFLA", "Never plan state-changing admin functions",
 	} {
 		if !strings.Contains(got, want) {
