@@ -1164,6 +1164,8 @@ export const urlReasonLabels: Record<string, string> = {
   planning_workflow_blocked: "진단 흐름이 막혀 점검 계획을 시작하지 못했어요.",
   planning_authority_rejected: "실행 권한 확인이 거부돼 점검 계획을 시작하지 못했어요.",
   planning_lease_invalid: "전송 통제 실행 결속을 확인하지 못해 점검 계획을 시작하지 못했어요.",
+  planning_e2_acquire_failed:
+    "전송 통제(E②) 실행을 열지 못해 진단을 이어가지 못했어요. 이전 점검의 감사 기록이 남아 있으면 운영자의 E② 복구가 필요해요.",
   planning_context_closed: "점검 계획을 준비하는 중에 실행이 끝났어요.",
   engine_task_failed: "진단 엔진 작업이 실패했어요.",
   timeout: "실행 시한이 지나 실패로 끝났어요.",

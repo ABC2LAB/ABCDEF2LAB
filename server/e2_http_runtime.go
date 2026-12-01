@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -357,6 +358,9 @@ func (r *E2HTTPRuntime) AccountAuthNow() (map[string]string, bool) {
 
 type e2HTTPRuntimeTask struct {
 	notSentCommands map[string]bool
+	// acquireFailed는 E② 실행을 열지 못했다는 뜻이다(Acquire 오류 또는 잡은 실행이 결속 검사를 통과하지 못함). 다음 계획 준비가
+	// 이 사유(planning_e2_acquire_failed)로 회차를 끝낸다. 작업 닫힘·문맥 취소로 막힌 경우는 아니다.
+	acquireFailed bool
 
 	workerCount       int
 	id                string
@@ -625,6 +629,14 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	if r.options.CheckAuthority != nil && r.options.CheckAuthority(ctx) != nil {
 		return ctx, r.planningFailed(ctx, "failed", "planning_authority_rejected", ErrE2HTTPHost)
 	}
+	// 앞 의도가 E② 실행을 열지 못했으면 그 사유로 끝낸다. 탐색 단계가 있는 회차는 아래 탐색 준비가 막힌 작업을 보고 탐색
+	// 실패(planning_exploration_failed)로 잘못 감쌌다(2026-12-01 VAmPI 4·5회차: 탐색은 끝났는데 E② 감사 Host가 막혀 있었다).
+	t.mu.Lock()
+	acquireFailed := t.acquireFailed
+	t.mu.Unlock()
+	if acquireFailed {
+		return ctx, r.planningFailed(ctx, "failed", "planning_e2_acquire_failed", ErrE2HTTPHost)
+	}
 	if err := r.prepareExploration(ctx, task, t); err != nil {
 		if timeBudgetDrained(ctx) {
 			return ctx, r.planningTimeBudget(ctx, task)
@@ -813,6 +825,15 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 		t.lease = &acquired
 		lease = t.lease
 		if acquireErr != nil || t.closed || t.ctx.Err() != nil || !r.validLease(t, acquired, actual.ID) {
+			if !t.closed && t.ctx.Err() == nil {
+				t.acquireFailed = true
+				// Acquire 원래 오류는 원문을 남기지 않고 고정 분류만 남긴다(2026-12-01 VAmPI 4·5회차는 원인을 알 수 없었다).
+				kind := "lease_invalid"
+				if acquireErr != nil {
+					kind = "acquire_error"
+				}
+				log.Printf("[E2] task %s E② 실행을 열지 못함(%s)", t.id, kind)
+			}
 			t.blocked = true
 			t.cancel()
 			t.mu.Unlock()
