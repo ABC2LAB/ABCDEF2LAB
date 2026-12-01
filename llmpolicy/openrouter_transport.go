@@ -400,6 +400,11 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 			// 확인하지 않았으므로 5xx처럼 예약량을 쓴 것으로 둔다(C05).
 			diagnostic.ReasonCode = "http_client_error"
 			slot.rejected()
+			// context 초과 거부만 고정 표시로 가려 호출 칸에 남긴다(원문은 싣지 않음). 모델 예산이 하네스에 압축 뒤 다시 보낼 수
+			// 있는 오류를 넘기는 근거다(#1048 이동찬·윤재상 P2: 본문을 버려 압축이 걸리지 않았다).
+			if resp.StatusCode == http.StatusRequestEntityTooLarge || complete && openRouterContextOverflow(data) {
+				slot.contextOverflow()
+			}
 		case resp.StatusCode >= 400 && resp.StatusCode <= 499:
 			diagnostic.ReasonCode = "http_client_error"
 			if resp.StatusCode == http.StatusNotFound {
@@ -645,6 +650,33 @@ func openRouterBearer(header string) string {
 // openRouterRateLimitDetail은 요청 한도 응답 본문({"error":{"message","metadata":{"provider_name","raw"}}})의 제공자 이름과
 // 원문 오류다. 원문은 metadata.raw(문자열이 아니면 JSON 그대로), 없으면 message다. 둘 다 진단 기록 형식으로 다듬고, 원문에서
 // API 키(secret)를 가린다. 읽지 못하면 빈 값이다.
+// openRouterContextOverflowMarkers는 거부 본문의 오류 문구가 context 초과라는 표시다. norma 하네스의 압축 판정
+// (compaction.IsOverflow)과 같은 문구다.
+var openRouterContextOverflowMarkers = []string{"too long", "context length", "context_length", "maximum context"}
+
+// openRouterContextOverflow는 요청 내용 거부(400·422) 본문의 오류 문구(error.message, metadata.raw)가 context 초과인지
+// 본다. 문구는 판정에만 쓰고 어디에도 남기지 않는다.
+func openRouterContextOverflow(data []byte) bool {
+	var body struct {
+		Error struct {
+			Message  string `json:"message"`
+			Metadata struct {
+				Raw json.RawMessage `json:"raw"`
+			} `json:"metadata"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return false
+	}
+	text := strings.ToLower(body.Error.Message + " " + string(body.Error.Metadata.Raw))
+	for _, marker := range openRouterContextOverflowMarkers {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func openRouterRateLimitDetail(data []byte, secret string) (string, string) {
 	var body struct {
 		Error struct {
