@@ -70,3 +70,28 @@ func TestProductAccountRoleResponseValidation(t *testing.T) {
 		}
 	}
 }
+
+// 재확인 필요(계약 §2-1)는 진술이 없고 무효가 된 진술 값이 있을 때만이다.
+func TestProductAccountRoleReconfirmResponseValidation(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	base := ProductAccount{Label: "member-a", RegisteredBy: "ARTEX", RegisteredAt: at, CredentialConfigured: true}
+	reconfirm := base
+	reconfirm.RoleReconfirmRequired, reconfirm.PreviousRole = true, AccountRoleAdmin
+	if !validProductAccount(reconfirm) {
+		t.Fatal("reconfirm state rejected")
+	}
+	for name, mutate := range map[string]func(*ProductAccount){
+		"reconfirm without previous": func(a *ProductAccount) { a.PreviousRole = "" },
+		"previous without reconfirm": func(a *ProductAccount) { a.RoleReconfirmRequired = false },
+		"unknown previous":           func(a *ProductAccount) { a.PreviousRole = "root" },
+		"reconfirm with stated role": func(a *ProductAccount) {
+			a.Role, a.RoleStatedBy, a.RoleStatedAt = AccountRoleMember, "ARTEX", &at
+		},
+	} {
+		a := reconfirm
+		mutate(&a)
+		if validProductAccount(a) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

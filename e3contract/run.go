@@ -21,17 +21,22 @@ type Account struct {
 	Role          string
 }
 
-// 역할 진술 값이다(diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같은 값).
+// 역할 진술 값이다(diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같은 값). AccountRoleReconfirm은 진술 값이 아니라,
+// 진술한 뒤 자격이 바뀌었거나 결속 뒤 진술이 바뀌어 이 실행의 계정 역할을 믿을 수 없다는 서버 표시다(계약
+// multi-account-authorization §2-1).
 const (
-	AccountRoleMember = "member"
-	AccountRoleAdmin  = "admin"
+	AccountRoleMember    = "member"
+	AccountRoleAdmin     = "admin"
+	AccountRoleReconfirm = "reconfirm_required"
 )
 
 // horizontalRolesConflict는 수평 확정(A·B 같은 권한 등급)과 운영자 역할 진술이 어긋나는지다. 관리자 계정을 교차 조회자(B)나
 // 소유자(A)로 쓰면 정상 권한으로 읽은 것을 거짓 CONFIRMED로 낼 수 있다. 진술이 없는 계정은 선언의 같은 등급 확인을 따른다.
+// 재확인 필요(AccountRoleReconfirm)는 진술이 없는 것과 다르다: 예전 진술이 다른 신원에 대한 것이었을 수 있어(예: 일반 사용자로
+// 진술한 라벨의 자격을 관리자로 바꿈) 선언의 같은 등급 확인으로 되돌아가지 않고 끈다.
 func horizontalRolesConflict(owner, cross Account) bool {
 	for _, role := range []string{owner.Role, cross.Role} {
-		if role != "" && role != AccountRoleMember && role != AccountRoleAdmin {
+		if role == AccountRoleReconfirm || role != "" && role != AccountRoleMember && role != AccountRoleAdmin {
 			return true
 		}
 	}

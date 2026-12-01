@@ -704,17 +704,87 @@ func TestProductE3RolesUseCurrentSessionBinding(t *testing.T) {
 	}
 }
 
-// 수평 확정 단계는 선언의 A·B 라벨에 실행 시작 때 결속한 운영자 역할 진술을 붙여야 한다.
+// 수평 확정 단계는 선언의 A·B 라벨에 실행 시작 때 결속한 운영자 역할 진술을 붙여야 한다. 결속 뒤 역할이 바뀌거나 결속 때
+// 이미 재확인 필요였던 계정은 재확인 필요로 실려 수평 확정이 꺼진다(계약 multi-account-authorization §2-1).
 func TestProductE3InputUsesBoundAccountRoles(t *testing.T) {
-	f := newE3HookFixture(t, true, func(p *server.E2HTTPFilePolicy) {
-		cross := p.Auth.Accounts[0]
-		cross.Label, cross.Role = "tester-b", diagnosisprep.AccountRoleAdmin
-		p.Auth.Accounts = append(p.Auth.Accounts, cross)
-	})
-	in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
-	if in.Owner.Label != "tester-a" || in.Owner.Role != "" || in.Cross.Label != "tester-b" || in.Cross.Role != diagnosisprep.AccountRoleAdmin {
-		t.Fatalf("결속 역할이 확정 입력에 실리지 않음: owner=%+v cross=%+v", in.Owner, in.Cross)
+	setup := func(t *testing.T, reconfirm bool) e3HookFixture {
+		f := newE3HookFixture(t, true, func(p *server.E2HTTPFilePolicy) {
+			cross := p.Auth.Accounts[0]
+			cross.Label, cross.Role, cross.RoleRevision, cross.RoleReconfirmRequired = "tester-b", diagnosisprep.AccountRoleAdmin, 1, false
+			if reconfirm {
+				cross.Role, cross.RoleRevision, cross.RoleReconfirmRequired = "", 0, true
+			}
+			p.Auth.Accounts = append(p.Auth.Accounts, cross)
+		})
+		for _, label := range []string{"tester-a", "tester-b"} {
+			if _, err := f.r.registerAccount("ARTEX", f.target.ID, label); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.r.setAccountCredential("ARTEX", f.target.ID, label, diagnosisprep.AccountCredential{Username: "u-" + label, Password: "p-" + label}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.r.setAccountRole("ARTEX", f.target.ID, "tester-b", diagnosisprep.AccountRoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		return f
 	}
+	t.Run("bound role", func(t *testing.T) {
+		f := setup(t, false)
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Owner.Label != "tester-a" || in.Owner.Role != "" || in.Cross.Label != "tester-b" || in.Cross.Role != diagnosisprep.AccountRoleAdmin {
+			t.Fatalf("결속 역할이 확정 입력에 실리지 않음: owner=%+v cross=%+v", in.Owner, in.Cross)
+		}
+	})
+	t.Run("role changed after binding", func(t *testing.T) {
+		f := setup(t, false)
+		if _, err := f.r.setAccountRole("ARTEX", f.target.ID, "tester-b", diagnosisprep.AccountRoleMember); err != nil {
+			t.Fatal(err)
+		}
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Cross.Role != e3contract.AccountRoleReconfirm {
+			t.Fatalf("결속 뒤 바뀐 역할을 그대로 씀: %+v", in.Cross)
+		}
+	})
+	t.Run("same role restated after binding", func(t *testing.T) {
+		f := setup(t, false)
+		if _, err := f.r.setAccountRole("ARTEX", f.target.ID, "tester-b", diagnosisprep.AccountRoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Cross.Role != e3contract.AccountRoleReconfirm {
+			t.Fatalf("같은 역할 재진술을 놓침: %+v", in.Cross)
+		}
+	})
+	t.Run("role changed back after binding", func(t *testing.T) {
+		f := setup(t, false)
+		for _, role := range []string{diagnosisprep.AccountRoleMember, diagnosisprep.AccountRoleAdmin} {
+			if _, err := f.r.setAccountRole("ARTEX", f.target.ID, "tester-b", role); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Cross.Role != e3contract.AccountRoleReconfirm {
+			t.Fatalf("역할 변경 뒤 원복을 놓침: %+v", in.Cross)
+		}
+	})
+	t.Run("role cleared after binding", func(t *testing.T) {
+		f := setup(t, false)
+		if _, err := f.r.clearAccountRole("ARTEX", f.target.ID, "tester-b"); err != nil {
+			t.Fatal(err)
+		}
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Cross.Role != e3contract.AccountRoleReconfirm {
+			t.Fatalf("결속 뒤 철회된 역할을 그대로 씀: %+v", in.Cross)
+		}
+	})
+	t.Run("bound reconfirm", func(t *testing.T) {
+		f := setup(t, true)
+		in, _ := f.confirmation(nil, e3HookAccounts(), nil).input("9")
+		if in.Cross.Role != e3contract.AccountRoleReconfirm || in.Owner.Role != "" {
+			t.Fatalf("결속의 재확인 필요가 확정 입력에 실리지 않음: owner=%+v cross=%+v", in.Owner, in.Cross)
+		}
+	})
 }
 
 // 쓰기 기록을 남기지 못하면 훅이 오류를 돌려준다(감독자가 단계·상태를 남긴다). 결과 파일은 그래도 쓴다.

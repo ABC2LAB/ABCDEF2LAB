@@ -331,6 +331,9 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 	if withAccounts.policy.Auth == nil || len(withAccounts.policy.Auth.Accounts) != 1 || withAccounts.policy.Auth.Accounts[0].Role != diagnosisprep.AccountRoleMember {
 		t.Fatal("role statement missing from frozen policy")
 	}
+	if withAccounts.policy.Auth.Accounts[0].RoleRevision == 0 {
+		t.Fatal("역할 진술 판이 실행 정책에 없음")
+	}
 	withAccounts.clearMaterials()
 	if accountSource == plainSource {
 		t.Fatal("account binding shares the plain binding digest")
@@ -342,6 +345,16 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 	if resp, err := endpoint.Call(t.Context(), replace); err != nil || resp.Product == nil || resp.Product.Reason != "" {
 		t.Fatalf("credential replace: %v %+v", err, resp)
 	}
+	// 자격을 바꾼 뒤의 결속은 예전 진술을 새 자격에 싣지 않고 재확인 필요로 동결한다(계약 multi-account-authorization §2-1).
+	reconfirm, err := runtime.load("ARTEX", input, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconfirmSource := diagnosisprep.SourceDigest(input, reconfirm.inspection.InstallationDigest)
+	if a := reconfirm.policy.Auth; a == nil || len(a.Accounts) != 1 || a.Accounts[0].Role != "" || !a.Accounts[0].RoleReconfirmRequired {
+		t.Fatalf("binding after credential change carried the old role: %+v", reconfirm.policy.Auth)
+	}
+	reconfirm.clearMaterials()
 	if _, err := r.clearAccountRole("ARTEX", target.ID, "tester-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +364,7 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 	for name, c := range map[string]struct {
 		source string
 		auth   bool
-	}{"plain run": {plainSource, false}, "account run": {accountSource, true}} {
+	}{"plain run": {plainSource, false}, "account run": {accountSource, true}, "reconfirm run": {reconfirmSource, true}} {
 		report, err := runtime.load("ARTEX", input, true, target.ID, c.source)
 		if err != nil {
 			t.Fatalf("%s report after revoke: %v", name, err)
@@ -359,7 +372,13 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 		if got := diagnosisprep.SourceDigest(input, report.inspection.InstallationDigest); got != c.source || (report.policy.Auth != nil) != c.auth {
 			t.Errorf("%s report opened another binding (auth=%v)", name, report.policy.Auth != nil)
 		}
-		if c.auth && (report.policy.Auth == nil || len(report.policy.Auth.Accounts) != 1 || report.policy.Auth.Accounts[0].Role != diagnosisprep.AccountRoleMember) {
+		wantRole, wantReconfirm := diagnosisprep.AccountRoleMember, false
+		if c.source == reconfirmSource {
+			wantRole, wantReconfirm = "", true
+		}
+		if c.auth && (report.policy.Auth == nil || len(report.policy.Auth.Accounts) != 1 || report.policy.Auth.Accounts[0].Role != wantRole ||
+			report.policy.Auth.Accounts[0].RoleReconfirmRequired != wantReconfirm ||
+			(report.policy.Auth.Accounts[0].RoleRevision != 0) != (wantRole != "")) {
 			t.Errorf("%s report lost frozen role statement", name)
 		}
 		report.clearMaterials()

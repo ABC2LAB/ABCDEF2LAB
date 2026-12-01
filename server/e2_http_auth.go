@@ -44,8 +44,13 @@ type E2HTTPFileAuthAccount struct {
 	Label string `json:"label"`
 	// Role은 결속 때 동결한 운영자 역할 진술(member·admin)이다(docs/contracts/multi-account-authorization.md §2). 없으면 역할을
 	// 모른다. 역할은 전송 권한을 바꾸지 않고, 모델 지침·확정 단계 역할 검사에만 쓴다. 진술이 없는 정책의 JSON은 바뀌지 않는다.
-	Role       string        `json:"role,omitempty"`
-	Credential E2HTTPFilePin `json:"credential"`
+	Role string `json:"role,omitempty"`
+	// RoleRevision은 결속 때의 역할 진술 순서다. 같은 역할을 다시 진술해도 확정 단계가 변경을 감지한다.
+	RoleRevision uint64 `json:"role_revision,omitempty"`
+	// RoleReconfirmRequired는 역할을 진술했지만 그 뒤 자격이 바뀌어 지금 자격의 역할을 모른다는 결속 표시다(Role은 빈 값,
+	// 계약 §2-1). 확정 단계는 이 계정이 낀 권한 비교를 끈다. 거짓이면 칸이 없어 정책 JSON이 바뀌지 않는다.
+	RoleReconfirmRequired bool          `json:"role_reconfirm_required,omitempty"`
+	Credential            E2HTTPFilePin `json:"credential"`
 }
 
 // CandidateAccountRevision is a non-secret stable reference for one marked
@@ -123,7 +128,7 @@ func validE2HTTPFileAuth(a *E2HTTPFileAuth, mode e2proxy.HeaderMode, rules []E2H
 	seen := map[string]bool{}
 	for _, account := range a.Accounts {
 		if !diagnosisprep.ValidAccountLabel(account.Label) || seen[account.Label] || !e2HTTPHostRef.MatchString(account.Credential.File) || !e2HTTPHash(account.Credential.SHA256) ||
-			account.Role != "" && !diagnosisprep.ValidAccountRole(account.Role) {
+			account.Role != "" && !diagnosisprep.ValidAccountRole(account.Role) || account.RoleReconfirmRequired && account.Role != "" || account.RoleRevision != 0 && account.Role == "" {
 			return false
 		}
 		seen[account.Label] = true

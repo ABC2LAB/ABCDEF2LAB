@@ -201,6 +201,11 @@ type ProductAccount struct {
 	Role         string     `json:"role,omitempty"`
 	RoleStatedBy string     `json:"role_stated_by,omitempty"`
 	RoleStatedAt *time.Time `json:"role_stated_at,omitempty"`
+	// RoleReconfirmRequired는 역할을 진술한 뒤 자격이 바뀌거나 철회되어 그 진술을 지금 자격의 신원에 넘기지 않았다는 것이다
+	// (계약 §2-1). 이때 Role은 비어 있고 PreviousRole이 무효가 된 진술 값이다(다시 물을 때 보여 주는 용도). 재진술·철회 전까지
+	// 이 계정이 낀 권한 비교는 확정하지 않는다.
+	RoleReconfirmRequired bool   `json:"role_reconfirm_required,omitempty"`
+	PreviousRole          string `json:"previous_role,omitempty"`
 }
 
 // ProductLoginMethod는 계정의 배운 로그인 방법 상태다(계약 §6-1-3). 아이디·비밀번호·세션 값은 없다.
@@ -311,6 +316,10 @@ func validProductAccount(a ProductAccount) bool {
 	// 역할 진술은 값·주체·시각이 함께 있거나 함께 없다.
 	roleStated := a.Role != "" || a.RoleStatedBy != "" || a.RoleStatedAt != nil
 	if roleStated && (!ValidAccountRole(a.Role) || !reference.MatchString(a.RoleStatedBy) || a.RoleStatedAt == nil || a.RoleStatedAt.IsZero()) {
+		return false
+	}
+	// 재확인 필요는 진술이 없고 무효가 된 진술 값이 있을 때뿐이다.
+	if a.RoleReconfirmRequired != (a.PreviousRole != "") || a.RoleReconfirmRequired && (roleStated || !ValidAccountRole(a.PreviousRole)) {
 		return false
 	}
 	return ValidAccountLabel(a.Label) && reference.MatchString(a.RegisteredBy) && !a.RegisteredAt.IsZero() && (!a.LoginMethodMissing || a.CredentialConfigured)

@@ -444,7 +444,7 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		in.AdmittedTypes, share = productE3Admitted(binding.policy.Limits)
 		if binding.policy.Auth != nil {
 			for _, a := range binding.policy.Auth.Accounts {
-				roles[a.Label] = a.Role
+				roles[a.Label] = c.currentBoundRole(a)
 			}
 		}
 		if binding.Close() != nil {
@@ -486,6 +486,32 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		in.Owner, in.Cross = usableLearnedAccounts(in.Owner, in.Cross, ll.usable)
 	}
 	return in, share
+}
+
+// currentBoundRole은 결속한 계정 역할을 확정 단계 입력 값으로 바꾼다(계약 multi-account-authorization §2-1). 결속 때 이미 재확인
+// 필요였거나, 결속 뒤 운영자가 그 계정의 역할을 진술·변경·철회했으면 이 실행의 역할을 믿을 수 없어 재확인 필요로 낸다(수평
+// 확정이 요청 없이 꺼진다). 역할을 결속한 계정의 지금 상태를 읽지 못해도 같다. 결속 역할보다 더 허용하는 쪽으로는 바꾸지 않는다.
+// 자격 교체·철회는 계정 결속 확인(accountsCurrent)이 실행을 먼저 멈춘다.
+func (c *productE3Confirmation) currentBoundRole(a server.E2HTTPFileAuthAccount) string {
+	if a.RoleReconfirmRequired {
+		return e3contract.AccountRoleReconfirm
+	}
+	if c.registry == nil {
+		if a.Role != "" {
+			return e3contract.AccountRoleReconfirm
+		}
+		return ""
+	}
+	role, revision, reconfirm, ok := c.registry.accountRoleState(c.target.Target.ID, a.Label)
+	switch {
+	case !ok && a.Role == "":
+		// 역할을 결속하지 않은 계정은 역할 진술 전과 같다(선언의 같은 등급 확인을 따른다).
+		return ""
+	case !ok || reconfirm || role != a.Role || a.Role != "" && revision != a.RoleRevision:
+		log.Printf("[e3-confirmation] 회차 %s 계정 %s 역할이 결속 뒤 바뀌어 재확인 필요로 봄", c.jobID, a.Label)
+		return e3contract.AccountRoleReconfirm
+	}
+	return a.Role
 }
 
 // learnedLoginState는 이 회차 학습 로그인 재사용 상태를 한 번 만든다. 실행 정책에 결속 계정이 없으면 nil이다(배울 계정 없음).

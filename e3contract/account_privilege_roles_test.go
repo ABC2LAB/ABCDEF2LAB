@@ -23,6 +23,10 @@ func TestRunHorizontalRoleStatementGate(t *testing.T) {
 		"one_unstated":      {e3contract.AccountRoleMember, "", false},
 		"none_stated":       {"", "", false},
 		"unknown_role":      {"owner", e3contract.AccountRoleMember, true},
+		// 진술 뒤 자격이 바뀐 계정(§2-1)은 진술 없음으로 되돌아가지 않는다: 선언이 같은 등급이라고 해도 끈다.
+		"reconfirm_cross": {e3contract.AccountRoleMember, e3contract.AccountRoleReconfirm, true},
+		"reconfirm_owner": {e3contract.AccountRoleReconfirm, "", true},
+		"reconfirm_both":  {e3contract.AccountRoleReconfirm, e3contract.AccountRoleReconfirm, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
