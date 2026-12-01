@@ -84,3 +84,16 @@ func TestReleaseStatusCarriesE2HostRecovery(t *testing.T) {
 		t.Fatalf("Host 복구 남음이 해제 상태에 없음: %#v", view)
 	}
 }
+
+func (b *releaseBackend) E2HostRecoveryRequired(context.Context) bool { return b.hostRecovery.Load() }
+
+// 멈춘 작업 해제 결과에도 "E② 복구 남음"이 실린다. 해제는 기록되지만 Host 기록은 그대로라 새 시작은 따로 막힌다.
+func TestReleaseResultCarriesE2HostRecovery(t *testing.T) {
+	f := unknownFixture(t)
+	f.clock.Advance(DefaultReleaseQuiet)
+	f.b.hostRecovery.Store(true)
+	res := release(t, f.s, f.job, "운영자 확인")
+	if res.Error != "" || res.Release == nil || !res.Release.E2HostRecoveryRequired || res.Release.Record == nil {
+		t.Fatalf("해제 결과에 E② 복구 남음이 없음: %#v", res)
+	}
+}
