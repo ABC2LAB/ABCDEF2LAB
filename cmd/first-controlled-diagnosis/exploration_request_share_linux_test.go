@@ -132,6 +132,11 @@ func TestRunRequestSplitCountsEachPhase(t *testing.T) {
 		record(liveEvent("result", "call-a", strings.Repeat("a", 32), 1, "allowed", e2proxy.Complete))
 		record(liveEvent("result", "call-b", strings.Repeat("b", 32), 2, "allowed", e2proxy.Complete))
 		record(liveEvent("result", "call-c", strings.Repeat("c", 32), 3, "denied", e2proxy.BudgetExhausted))
+		// 확정 단계 투영(Host 모드 화면 사본) 한 건은 확정 몫으로 센다.
+		confirm := liveEvent("result", "call-e3", strings.Repeat("e", 32), 4, "allowed", e2proxy.Complete)
+		confirm.IntentID, confirm.Program, confirm.Method, confirm.RuleRef = 0, e2proxy.ProgramE3Identity, "GET", "e3-rule"
+		confirm.E3Audit = &e2proxy.E3Audit{AccountLabel: "tester-a", ResourceType: "book"}
+		record(e2proxy.E3ScreenProjection(confirm))
 	}, func(p *server.E2HTTPFilePolicy) {
 		requests, timeout := uint64(16), int64(160000)
 		p.Limits.E3ConfirmationRequests, p.Limits.E3ConfirmationTimeoutMS = &requests, &timeout
@@ -144,7 +149,7 @@ func TestRunRequestSplitCountsEachPhase(t *testing.T) {
 	split := runRequestSplit(t.Context(), runsDir, liveJob)
 	if split == nil || split.RunRequests != 64 || split.ConfirmationCap != 16 || split.ExplorationCap == nil || *split.ExplorationCap != 24 ||
 		split.ExplorationRequests == nil || *split.ExplorationRequests != 20 || split.DiagnosisRequests == nil || *split.DiagnosisRequests != 2 ||
-		split.ConfirmationRequests == nil || *split.ConfirmationRequests != 0 {
+		split.ConfirmationRequests == nil || *split.ConfirmationRequests != 1 {
 		t.Fatalf("request split: %+v", split)
 	}
 
