@@ -372,7 +372,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     // #641의 진행 요약 짜임에서도 #642의 복구 task 활동과 조회 전용 결속을 함께 보존한다.
     const summary = screen.getByRole("complementary", { name: "진행 요약" });
     expect(within(summary).getByRole("heading", { level: 3, name: "전송 통제" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "서버 진단 활동" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "에이전트 활동" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "테스트 이동 finished" }));
     await pick("보존된 점검");
     fireEvent.click(screen.getByRole("button", { name: "테스트 이동 report" }));
@@ -820,10 +820,10 @@ it.each([403, 404, 503])("활동 조회 HTTP %s를 미지원이나 빈 활동으
   await pick("첫 번째 점검");
   fireEvent.click(screen.getByRole("button", { name: "테스트 이동 live" }));
   await waitFor(() =>
-    expect(screen.getByRole("region", { name: "서버 진단 활동" })).toHaveTextContent(`활동 조회 실패 (HTTP ${status})`),
+    expect(screen.getByRole("region", { name: "에이전트 활동" })).toHaveTextContent(`활동 조회 실패 (HTTP ${status})`),
   );
-  expect(screen.getByRole("region", { name: "서버 진단 활동" })).not.toHaveTextContent(
-    /제공되지 않음|반환된 활동 기록이 없습니다/,
+  expect(screen.getByRole("region", { name: "에이전트 활동" })).not.toHaveTextContent(
+    /제공되지 않음|아직 활동이 없습니다/,
   );
   expect(posts()).toEqual([]);
 });

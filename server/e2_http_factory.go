@@ -815,6 +815,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		// 첫 요청을 보내기 전에 붙인다. 판정기를 못 만들면 상한을 지킬 수 없으므로 실행을 열지 않는다.
 		var loginAttempts *loginattempt.Tracker
 		var prober *loginContrastProber
+		var learnedLogins []agent.E2HTTPLearnedLogin
 		// 계정 등록 여부와 상관없이 판정 설정이 있는 제품 회차면 붙인다. 이전 결속(프로그램 로그인)과 선택 후보 검증 회차는 제외다.
 		if policy.LoginAttempts != nil && policy.SelectedAccountRef == "" && (policy.Auth == nil || policy.Auth.ModelLogin) {
 			var trackerErr error
@@ -825,6 +826,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 			execution.AttachLoginAttempts(loginAttempts)
 			accountLoginAttempts.Store(loginAttempts)
+			learnedLogins = e2HTTPExplorationLearnedLogins(policy.StateDir, credentials)
 
 		}
 		programCalls := newE2HTTPProgramCalls(auth.CallRefs...)
@@ -866,7 +868,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		if hostRecorder != nil {
 			verifySelected = hostRecorder.ObservedAt
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls}, nil
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))

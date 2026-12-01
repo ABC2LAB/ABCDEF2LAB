@@ -279,16 +279,20 @@ export function parseIntentSummary(payload: string): { summary: string; assetIds
 
 // ---------- 활동 ----------
 
-/** 활동 종류 이름. */
+/** 활동 종류 이름. status 는 제품 공개 활동이 요약 없이 접어 준 줄(내부 추론 · 사용자 글 · 모르는 종류) */
 export const ACTIVITY_KIND_LABEL: Readonly<Record<string, string>> = {
-  text: "메모",
+  text: "모델 글",
   tool_use: "도구 호출",
+  tool_result: "도구 결과",
   result: "결과",
-  round: "단계",
+  round: "계획 회차",
+  e2_prompt: "작업 지시",
+  e2_execution: "전송 통제",
   llm_switch: "모델 전환",
   usage: "사용량",
   user: "사용자",
   thinking: "추론",
+  status: "기록",
 };
 
 /** 지난 활동 한 줄. dot 은 `.fd.{dot}` 색 (ok 결과 · col 도구 호출 · blk 오류), 없으면 null. text 는 아직 안 가린 원문. */
