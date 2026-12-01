@@ -308,7 +308,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			}
 		}
 		w.paragraph("Heading3", "저장된 실제 증거")
-		w.paragraph("Code", e.Evidence)
+		w.paragraph("Code", e.PublicEvidence())
 		w.paragraph("Heading2", "③ 보안 조치")
 		w.paragraph("Normal", e.Remediation)
 		if b := e.RemediationBundle; b != nil {

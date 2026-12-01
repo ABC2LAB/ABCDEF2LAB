@@ -228,6 +228,10 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 		if len(m) == 0 {
 			return nil, ErrConfig
 		}
+		// 쿼리 ID 키는 E③ 조회 목적 규칙에만 있다. 모델 규칙·다른 목적에 붙으면 뜻이 없는 칸이라 정책을 거부한다.
+		if r.IDQuery != "" && r.Purpose != PurposeE3Read {
+			return nil, ErrConfig
+		}
 		if r.Purpose != "" {
 			// 프로그램 규칙에는 임의 헤더나 자격 원문을 저장하지 않는다.
 			if len(r.CredentialHeaders) != 0 || len(r.Headers) != 0 || len(m) != 1 {
@@ -239,7 +243,7 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 					return nil, ErrConfig
 				}
 			case PurposeE3Identity, PurposeE3Create, PurposeE3Read, PurposeE3FunctionRead:
-				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read) ||
+				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read, r.IDQuery) ||
 					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read || r.Purpose == PurposeE3FunctionRead) && !m["GET"] ||
 					r.Purpose == PurposeE3Create && !m["POST"] && !m["PUT"] {
 					return nil, ErrConfig
@@ -270,8 +274,12 @@ func validPath(p string) bool {
 	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\\%\r\n") && !strings.Contains(p, "//") && path.Clean(p) == strings.TrimSuffix(p, "/") || p == "/"
 }
 
-// E③ 선언 경로와 같은 모양만 받는다. 조회 틀의 ID는 독립된 조각 하나다.
-func validE3RulePath(p string, read bool) bool {
+// E③ 선언 경로와 같은 모양만 받는다. 조회 틀의 ID는 독립된 조각 하나다. 쿼리 ID 조회(idQuery)면 경로는 {id} 없는 고정
+// 경로이고 키 이름은 선언과 같은 모양이다(e3contract.ValidQueryKey).
+func validE3RulePath(p string, read bool, idQuery string) bool {
+	if idQuery != "" && (!read || !e3contract.ValidQueryKey(idQuery)) {
+		return false
+	}
 	if !validPath(p) || strings.HasSuffix(p, "/") || p == "/{id}" || len(p) > 512 || !utf8.ValidString(p) || strings.ContainsAny(p, "?# \t\r\n\\%") {
 		return false
 	}
@@ -288,11 +296,12 @@ func validE3RulePath(p string, read bool) bool {
 			return false
 		}
 	}
-	return read && ids == 1 || !read && ids == 0
+	return read && idQuery == "" && ids == 1 || (!read || idQuery != "") && ids == 0
 }
 
 // e3InWorkerScope는 같은 승인 규칙 하나가 목적 규칙의 연결·메서드·경로 전체를 덮는지 확인한다.
-// 조회 틀은 ID 앞의 고정 접두 전체가 승인되어야 한다. 정확 일치는 가변 ID를 덮지 못한다.
+// 조회 틀은 ID 앞의 고정 접두 전체가 승인되어야 한다. 정확 일치는 가변 ID를 덮지 못한다. 쿼리 ID 조회는 고정 경로 전체를
+// 쿼리가 붙은 채로 덮는 접두 규칙이어야 한다(정확 규칙은 가변 ID 쿼리를 덮지 못한다).
 func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 	prefix := program.PathPrefix
 	read := program.Purpose == PurposeE3Read
@@ -308,7 +317,7 @@ func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 			continue
 		}
 		scope := pathscope.Scope{Path: worker.PathPrefix, Mode: pathscope.Mode(worker.PathMatch)}
-		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, false) {
+		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "") {
 			return true
 		}
 	}
@@ -1262,23 +1271,32 @@ func (e *Execution) matchLocked(req *http.Request) (compiledRule, bool) {
 	return compiledRule{}, false
 }
 
-// matchPurposeLocked는 목적 규칙만 본다. 조회 틀의 ID 조각을 제외한 경로는 정확히 같아야 한다.
+// matchPurposeLocked는 목적 규칙만 본다. 조회 틀의 ID 조각을 제외한 경로는 정확히 같아야 한다. 쿼리는 쿼리 ID 조회
+// 규칙의 <키>=<값> 한 모양만 받고, 그 밖의 목적 요청에 쿼리가 있으면 맞지 않는다.
 func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compiledRule, bool) {
 	if req == nil || req.URL == nil {
 		return compiledRule{}, false
 	}
 	a, err := canonicalAuthority(req.URL)
 	p, ok := requestPath(req.URL)
-	if err != nil || !ok || purpose == "" || req.URL.RawQuery != "" || req.URL.ForceQuery {
+	if err != nil || !ok || purpose == "" || req.URL.ForceQuery {
 		return compiledRule{}, false
 	}
 	for _, r := range e.rules {
 		if r.Purpose != purpose {
 			continue
 		}
-		pathOK := p == r.PathPrefix
-		if purpose == PurposeE3Read {
+		var pathOK bool
+		switch {
+		case r.IDQuery != "":
+			// 조각(#)이 있는 요청은 canonicalAuthority가 이미 거부한다.
+			pathOK = p == r.PathPrefix && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
+		case req.URL.RawQuery != "":
+			pathOK = false
+		case purpose == PurposeE3Read:
 			pathOK = matchE3ReadPath(r.PathPrefix, p)
+		default:
+			pathOK = p == r.PathPrefix
 		}
 		if req.URL.Scheme == r.origin.Scheme && a == r.authority && r.methods[req.Method] && pathOK {
 			// Restrict로 Worker 승인이 줄어들 수 있다. 조회 ID를 채운 실제 경로도 제외 목록에 대조한다.
@@ -1310,6 +1328,18 @@ func (e *Execution) matchLearnedLoginLocked(req *http.Request, purpose string) (
 		return compiledRule{}, false
 	}
 	return e.matchLocked(req)
+}
+
+// matchE3IDQuery는 쿼리가 정확히 <key>=<값> 하나이고 값이 비어 있지 않으며 정규 인코딩(url.QueryEscape)인지다. 키는
+// 인코딩이 필요 없는 이름이라 글자 그대로 같아야 한다. 같은 값을 다르게 인코딩한 요청('&'·';' 끼우기, %-표기 바꾸기)은
+// 다시 인코딩한 값이 원문과 달라 맞지 않는다(결정안 §3.3).
+func matchE3IDQuery(key, raw string) bool {
+	name, value, ok := strings.Cut(raw, "=")
+	if !ok || name != key || value == "" {
+		return false
+	}
+	id, err := url.QueryUnescape(value)
+	return err == nil && id != "" && url.QueryEscape(id) == value
 }
 
 func matchE3ReadPath(template, actual string) bool {
@@ -2362,7 +2392,8 @@ func compilePolicyTemplate(cfg Config) ([]compiledRule, HeaderMode, *EvaluationC
 		}
 		p := rule.PathPrefix
 		if rule.Purpose == PurposeE3Read {
-			// '?'는 제외 패턴의 리터럴에 쓸 수 없다. ID 자리를 덮는 '*'나 ID 앞에서 끝나는 패턴만 일치한다.
+			// '?'는 제외 패턴의 리터럴에 쓸 수 없다. ID 자리를 덮는 '*'나 ID 앞에서 끝나는 패턴만 일치한다. 쿼리 ID 조회는
+			// 경로가 고정이라 바꿀 자리가 없고, 제외 패턴은 지금처럼 경로만 대조한다.
 			p = strings.Replace(p, "{id}", "?", 1)
 		}
 		if !e3InWorkerScope(rule, rules) || pathscope.ExcludedAny(p, cfg.ExcludedPaths) {

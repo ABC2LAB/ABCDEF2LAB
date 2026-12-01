@@ -40,7 +40,7 @@ func (e *Execution) SendE3FunctionRead(ctx context.Context, in E3FunctionReadInp
 		in.Binding.Policy.ValidateProduct() != nil || in.Accounts == nil || !in.Marker.Valid() ||
 		(in.Role != e3contract.RolePrivileged && in.Role != e3contract.RoleUnprivileged && !anonymous) ||
 		anonymous && in.AccountLabel != "" || !anonymous && !validJournalRef(in.AccountLabel) ||
-		!in.Spec.Valid() || !validE3RulePath(in.Spec.Path, false) ||
+		!in.Spec.Valid() || !validE3RulePath(in.Spec.Path, false, "") ||
 		(in.Spec.DataPath != "." && !e3SubjectPathPattern.MatchString(in.Spec.DataPath)) ||
 		len(in.DigestKey) != sha256.Size || in.Timeout <= 0 {
 		return Event{}, ErrConfig

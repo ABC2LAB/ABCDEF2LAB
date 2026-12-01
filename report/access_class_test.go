@@ -120,6 +120,31 @@ func TestAccessReviewNegativeRemainsOneCandidate(t *testing.T) {
 	}
 }
 
+func TestAccessReviewExactPathHiddenAfterDigestValidation(t *testing.T) {
+	in := accessReportFixture()
+	e := &in.Entries[0]
+	e.Evidence = `{"tool_output":"saved observation","trusted":{"call":{"observations":[{"endpoint":"/orders/{id}","request_path":"/orders/12","request_path_digest":"synthetic-digest"}]}}}`
+	sum := sha256.Sum256([]byte(e.Evidence))
+	e.Digest = hex.EncodeToString(sum[:])
+	e.LatestVerification.EvidenceDigest = e.Digest
+	if _, err := PrepareDiagnostic(in); err != nil {
+		t.Fatalf("원본 근거 digest 검증 실패: %v", err)
+	}
+	html, err := DiagnosticHTML(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := DiagnosticDOCX(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []string{string(html), string(readWord(t, doc)["word/document.xml"])} {
+		if strings.Contains(output, "/orders/12") || strings.Contains(output, "synthetic-digest") || !strings.Contains(output, "saved observation") {
+			t.Fatal("검증된 원본의 정확 경로가 출력에 남거나 다른 근거가 사라짐")
+		}
+	}
+}
+
 func TestAccessReviewProjectionRejectsMismatch(t *testing.T) {
 	for name, change := range map[string]func(*DiagnosticReport){
 		"확정 투영인데 실행 결속 없음":     func(r *DiagnosticReport) { r.Entries[0].AccessReview = nil },

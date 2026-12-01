@@ -546,7 +546,8 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
         .getAllByText(/^\/(api\/admin\/\*|logout)$/)
         .map((x) => x.textContent),
     ).toEqual(["/api/admin/*", "/logout"]);
-    expect(box).toHaveTextContent("탐색 · 진단에서 아예 보내지 않아 아래 목록에 없을 수 있습니다");
+    // 안내 문장은 두지 않는다(사용자 12/01) — 뺀 경로만 보인다
+    expect(within(box).queryByText(/아래 목록에 없을 수 있습니다/)).toBeNull();
   });
 
   it("발견한 API: 아직 안 나온 묶음 · 거르기별 빈 글 · 로그인 범례 자리 · 경로 상세의 요청 횟수 · 기능 자리 (시안 v24 · v32)", () => {

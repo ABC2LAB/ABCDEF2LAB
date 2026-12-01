@@ -157,7 +157,7 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 	entries := make([]diagnosticRemediationEntryDTO, 0, len(data.Entries))
 	for _, e := range data.Entries {
 		dto := diagnosticRemediationEntryDTO{EntryID: e.ID, VulnClass: e.VulnClass, Severity: e.Severity, Title: e.Title, Outcome: e.Outcome, Status: e.Status,
-			Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: e.Summary, Evidence: e.Evidence, Report: e.Report,
+			Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: e.Summary, Evidence: e.PublicEvidence(), Report: e.Report,
 			Remediation: e.Remediation, Run: e.Run, IntentID: e.IntentID, ObservedAt: e.ObservedAt,
 			SourceLoadFailed: e.SourceLoadFailed, Truncated: e.Truncated, Steps: e.Steps, StepsTruncated: e.StepsTruncated,
 			SeveritySource: e.SeveritySource, SeverityRationale: e.SeverityRationale}

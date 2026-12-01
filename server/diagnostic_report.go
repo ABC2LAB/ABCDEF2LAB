@@ -517,6 +517,13 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 	}
 	return out, nil
 }
+
+// Keep the report display helper for the exact-path projection test. The report
+// package applies it only after validating the unchanged evidence digest.
+func withoutExactObservationPaths(raw string) string {
+	return (report.DiagnosticEntry{Kind: "candidate", Evidence: raw}).PublicEvidence()
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

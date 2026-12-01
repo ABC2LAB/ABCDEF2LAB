@@ -153,6 +153,8 @@ type E2HTTPFileRule struct {
 	Credentials     *E2HTTPFilePin         `json:"credentials,omitempty"`
 	// Purpose는 인증 준비 전용 규칙 표시다(e2proxy.PurposeAuthPrep). 비면 모델 요청 규칙이다.
 	Purpose string `json:"purpose,omitempty"`
+	// IDQuery는 E③ 조회 목적 규칙의 객체 ID 쿼리 키다(선언 read.id_query, e2proxy.Rule.IDQuery). 다른 규칙에는 없다.
+	IDQuery string `json:"id_query,omitempty"`
 }
 type E2HTTPFileLimits struct {
 	MaxAttempts   uint64 `json:"max_attempts"`
@@ -455,7 +457,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 			credentials = secret.Headers
 		}
-		rules = append(rules, e2proxy.Rule{Ref: rule.Ref, Purpose: rule.Purpose, Origin: rule.Origin, ConnectIP: ip, TLSSPKISHA256: rule.TLSSPKISHA256, PathPrefix: rule.PathPrefix, PathMatch: rule.PathMatch, ExactQuery: rule.ExactQuery, StrictHeaders: rule.StrictHeaders, Headers: selectedActionHeaders(rule.RequestHeaders), PathScopeRef: rule.PathScopeRef, Methods: append([]string(nil), rule.Methods...), CredentialHeaders: credentials})
+		rules = append(rules, e2proxy.Rule{Ref: rule.Ref, Purpose: rule.Purpose, Origin: rule.Origin, ConnectIP: ip, TLSSPKISHA256: rule.TLSSPKISHA256, PathPrefix: rule.PathPrefix, PathMatch: rule.PathMatch, ExactQuery: rule.ExactQuery, StrictHeaders: rule.StrictHeaders, Headers: selectedActionHeaders(rule.RequestHeaders), PathScopeRef: rule.PathScopeRef, Methods: append([]string(nil), rule.Methods...), CredentialHeaders: credentials, IDQuery: rule.IDQuery})
 	}
 	// 모델 입력 보내기 전 검사 목록에 규칙 자격 헤더(결정 (나)의 하한) · CA 개인키 · 저널 키를 E② 획득 전에 넣는다. 꼭 지킬
 	// 값이 짧으면 실행을 시작하지 않는다(진단 로그에 종류만).

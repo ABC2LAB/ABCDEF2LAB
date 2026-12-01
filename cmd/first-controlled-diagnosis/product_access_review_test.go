@@ -46,7 +46,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 		}
 	}
 	w, plan := waitFor(obs, nil)
-	if len(w) != 0 || plan == nil || plan.candidate != (e3contract.Candidate{Ref: "candidate-7", Method: "GET", PathPattern: "/app/notes/{id}"}) ||
+	if len(w) != 0 || plan == nil || plan.candidate.Ref != "candidate-7" || plan.candidate.Method != "GET" ||
+		plan.candidate.PathPattern != "/app/notes/{id}" || len(plan.candidate.QueryKeys) != 0 ||
 		plan.declarationDigest == "" || plan.policyDigest != plan.declarationDigest || plan.record.Target.ID != target.ID {
 		t.Fatalf("ready with declaration policy reuse: %v %+v", w, plan)
 	}
@@ -217,7 +218,8 @@ func TestFunctionReviewReadiness(t *testing.T) {
 	w, plan := waitFor(obs, &readOnly)
 	if len(w) != 0 || plan == nil || plan.kind != accessPolicyFunction || plan.privileged != "admin-a" || plan.unprivileged != "tester-a" ||
 		plan.function != (e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/users", DataPath: "."}) ||
-		plan.candidate.Ref != "candidate-11" || plan.policyDigest != readOnly.Digest || plan.declarationDigest == "" ||
+		plan.candidate.Ref != "candidate-11" || plan.candidate.Method != "GET" || plan.candidate.PathPattern != "/app/admin/users" ||
+		len(plan.candidate.QueryKeys) != 0 || plan.policyDigest != readOnly.Digest || plan.declarationDigest == "" ||
 		plan.vertical != (e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: oracle.ResolvedNone, ReadOnly: true, Registered: true}) ||
 		plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBFLA, PolicyChoice: "admin_only", PolicyOrigin: report.AccessPolicyOriginOperator,
 			PolicyReadOnly: true, PolicyReused: readOnly.Source.TaskID != job.TaskID || readOnly.Source.CandidateID != 11,
