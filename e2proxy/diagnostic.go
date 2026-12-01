@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/responseevidence"
 )
 
@@ -43,6 +45,10 @@ type HTTPObservation struct {
 	RequestAccountRef   string `json:"request_account_ref,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
 	RequestHeaderDigest string `json:"request_header_digest,omitempty"`
+	// RequestQueryKeys는 실제로 보낸 요청의 쿼리 키 이름이다(값·digest 없음, 오름차순·중복 없음). E③ 쿼리 ID 조회 종류의
+	// 후보 연결 근거다(docs/contracts/e3-read-query-id-decision.md §3.4). 선언 키 모양(e3contract.ValidQueryKey)이 아니거나
+	// 제어 비밀·표식이 든 이름은 싣지 않고, MaxRequestQueryKeys개까지만 싣는다.
+	RequestQueryKeys []string `json:"request_query_keys,omitempty"`
 	// ResponseMediaClass is a bounded content-type category, never a raw
 	// target-controlled header value or response body.
 	ResponseMediaClass string           `json:"response_media_class,omitempty"`
@@ -74,6 +80,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	out := append([]HTTPObservation(nil), in...)
 	for i := range out {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
+		out[i].RequestQueryKeys = append([]string(nil), out[i].RequestQueryKeys...)
 		if login := out[i].LoginAttempt; login != nil {
 			copied := *login
 			out[i].LoginAttempt = &copied
@@ -136,6 +143,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			}
 		}
 		obs.RequestAuthContext = requestAuthContext(sentHeaders, c.e.cfg.TargetCredentialHeader)
+		obs.RequestQueryKeys = requestQueryKeys(req.URL.RawQuery, c.e.RedactRecord)
 		if c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
 		}
@@ -189,6 +197,34 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		c.e.responseEvidenceBytes += encodedBytes
 		c.responseEvidence = append(c.responseEvidence, *attached)
 	}
+}
+
+// MaxRequestQueryKeys는 관찰 하나에 싣는 쿼리 키 이름 수 상한이다(e3contract.MaxCandidateQueryKeys와 같다).
+const MaxRequestQueryKeys = e3contract.MaxCandidateQueryKeys
+
+// requestQueryKeys는 보낸 쿼리의 키 이름만 오름차순·중복 없이 돌려준다. 키는 대상이 읽는 대로 한 번 풀고('&'로 나눔), 선언 키
+// 모양이 아니거나 우리 제어 비밀·E③ 표식이 든 이름은 뺀다. 상한을 넘는 키는 뒤에서 버린다(빠진 키는 연결 근거가 되지 않아
+// link_none 쪽으로만 기운다).
+func requestQueryKeys(raw string, redact func([]byte) []byte) []string {
+	if raw == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, part := range strings.Split(raw, "&") {
+		name, _, _ := strings.Cut(part, "=")
+		key, err := url.QueryUnescape(name)
+		if err != nil || seen[key] || !e3contract.ValidQueryKey(key) || string(redact([]byte(key))) != key {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if len(keys) > MaxRequestQueryKeys {
+		keys = keys[:MaxRequestQueryKeys]
+	}
+	return keys
 }
 
 // 응답 근거 크기 상한이다. 근거 하나는 저장 관찰 행(4096바이트)에 Host 증빙과 같이 들어가야 하고, 실행 전체 근거는 원격 실행
