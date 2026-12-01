@@ -153,3 +153,44 @@ func countLines(b []byte) int {
 	}
 	return n
 }
+
+// #1046 이동찬 P2: 복구 기록 없는 열린 저널이라도 운영자 복구가 풀 수 없는 경우(저널 손상, 결과 없는 시도 없음)는 복구 필요가
+// 아니라 오류다. 'E② 복구 필요'로 안내하면 운영자 복구가 그 저널을 검증하지 못해 풀리지 않는다.
+func TestHostAdmissionOpenJournalNotRecoverableIsNotRecoveryRequired(t *testing.T) {
+	for _, mode := range []string{"damaged", "no-pending"} {
+		t.Run(mode, func(t *testing.T) {
+			host, _, scope := fixture(t)
+			session, err := host.Open(t.Context(), scope, "revision-host")
+			if err != nil {
+				t.Fatal(err)
+			}
+			intent, result := hostSentEvents(scope)
+			if err := session.Record(t.Context(), intent); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "no-pending" {
+				if err := session.Record(t.Context(), result); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := session.Abort(); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "damaged" {
+				digest := sha256.Sum256([]byte(scope.RunRef))
+				if err := os.WriteFile(filepath.Join(host.root, hex.EncodeToString(digest[:]), "events.jsonl"), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := host.Admission(t.Context())
+			if err == nil || errors.Is(err, ErrRecoveryRequired) || got.RecoveryRequired || got.OpenAllowed {
+				t.Fatalf("풀 수 없는 열린 저널 admission = %+v, %v", got, err)
+			}
+			next := scope
+			next.RunRef = "run-after-unrecoverable-journal"
+			if _, err := host.Open(t.Context(), next, "revision-host"); err == nil || errors.Is(err, ErrRecoveryRequired) {
+				t.Fatal("풀 수 없는 열린 저널인데 Open이 복구 필요로 안내함", err)
+			}
+		})
+	}
+}
