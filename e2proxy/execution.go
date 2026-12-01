@@ -472,6 +472,44 @@ func (e *Execution) CloseModelStage() {
 	}
 }
 
+// WaitModelStageSettled는 모델 단계 마감(CloseModelStage) 뒤, 끊은 호출(확정 단계 밖)의 진행 중 시도가 모두 결과 기록까지
+// 끝나기를 기다린다. 확정 단계는 이 뒤에 시작해야 감사 저널에 모델 단계의 결과 없는 송신 의도가 남은 채로 확정 근거를
+// 조회하지 않는다(2026-12-01). 마감 뒤에 오는 확정 단계 밖 요청은 intent 기록 전에 closed로 거부되므로 새로 기다릴 시도가
+// 생기지 않는다. ctx가 먼저 끝나면 ErrDrain이다. 그때 남은 시도는 결과 불명으로 남고, 이 함수는 아무것도 다시 보내지 않는다.
+// 마감 전에 부르면 ErrConfig다.
+func (e *Execution) WaitModelStageSettled(ctx context.Context) error {
+	if e == nil {
+		return nil
+	}
+	if ctx == nil {
+		return ErrConfig
+	}
+	for {
+		e.mu.Lock()
+		if !e.modelClosed {
+			e.mu.Unlock()
+			return ErrConfig
+		}
+		var waits []chan struct{}
+		for _, c := range e.calls {
+			if !c.confirmationCall() && c.active > 0 {
+				waits = append(waits, c.idle)
+			}
+		}
+		e.mu.Unlock()
+		if len(waits) == 0 {
+			return nil
+		}
+		for _, idle := range waits {
+			select {
+			case <-idle:
+			case <-ctx.Done():
+				return ErrDrain
+			}
+		}
+	}
+}
+
 // ModelStageClosed는 모델 단계가 마감됐는지다.
 func (e *Execution) ModelStageClosed() bool {
 	if e == nil {
