@@ -90,6 +90,11 @@ const (
 	// ReasonRequestTimeout은 확정 요청이 전용 시간 상한을 넘겨 결과 불명인 경우다(사용자 결정 2026-11-18). 결과 불명의
 	// 한 갈래이지만, 상한 값(VAmPI 파일럿에서 확정)을 정할 근거가 되도록 따로 센다.
 	ReasonRequestTimeout ProductReason = "product_request_timeout"
+	// ReasonJournalVerificationPending은 확정 요청의 저널 확인이 시한 안에 끝나지 않아(감사 Host가 다른 시도 송신 중) 그 관찰을
+	// 판정에 쓰지 못한 경우다. 저널이 깨진 진위 실패(journal_integrity_failed)와 다르다(2026-12-01 사용자 결정). 다시 보내지 않는다.
+	ReasonJournalVerificationPending ProductReason = "product_journal_verification_pending"
+	// ReasonJournalProofLimit은 감사 Host의 근거 체크포인트 상한에 닿아 그 관찰을 판정에 쓰지 못한 경우다. 다시 보내지 않는다.
+	ReasonJournalProofLimit ProductReason = "product_journal_proof_limit"
 	// ReasonWriteRecordUnavailable은 생성 요청 전에 쓰기 기록을 남기지 못해 보내지 않은 경우다(기록하고 나서 보내기).
 	ReasonWriteRecordUnavailable ProductReason = "product_write_record_unavailable"
 	// ReasonCreateRequestUnavailable은 생성 요청을 만들 수 없어(객체 ID 난수 실패·표식과 겹침, 본문 틀에 표식·ID를 넣을 수

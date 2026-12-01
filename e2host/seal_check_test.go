@@ -225,7 +225,8 @@ func TestHostSealCheckRejectsCheckpointOutsideSealedChain(t *testing.T) {
 	}
 }
 
-// 확인 목록 상한을 넘는 새 근거는 내주지 않는다. 이미 내준 head는 계속 근거로 쓸 수 있다.
+// 확인 목록 상한을 넘는 새 근거는 내주지 않는다. 이미 내준 head는 계속 근거로 쓸 수 있다. 상한 거절은 무결성 실패가
+// 아니라 별도 거절(ErrProofLimit)이라 연결을 끊지 않는다(사용자 12/1, ErrUnavailable로 보이지 않음).
 func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 	host, _, scope := fixture(t)
 	session, err := host.Open(t.Context(), scope, "revision-host")
@@ -247,8 +248,8 @@ func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 		t.Fatal("이미 내준 head가 상한에 막힘", err)
 	}
 	second := recordE3Call(t, session, scope, "call-second", 3)
-	if _, err := session.VerifiedAt(t.Context(), binding, second); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("상한을 넘는 새 근거를 내줌", err)
+	if _, err := session.VerifiedAt(t.Context(), binding, second); !errors.Is(err, ErrProofLimit) || errors.Is(err, ErrUnavailable) {
+		t.Fatal("상한을 넘는 새 근거를 내주거나 무결성 실패로 거절함", err)
 	}
 	if len(session.run.issued) != maxSealChecks {
 		t.Fatal("상한을 넘어 목록이 늘어남", len(session.run.issued))

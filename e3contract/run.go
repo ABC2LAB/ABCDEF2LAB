@@ -107,9 +107,11 @@ type run struct {
 	in          Input
 	marker      Marker
 	// random은 이 회차의 난수원이다(Deps.Random, 없으면 crypto/rand). 표식과 요청 본문 칸 ID가 같은 출처에서 새 바이트를 읽는다.
-	random    io.Reader
-	decl      Declaration
-	requests  int
+	random   io.Reader
+	decl     Declaration
+	requests int
+	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
+	pending   ProductReason
 	seen      map[string]bool
 	integrity IntegrityReason
 	budget    bool // 확정 단계 전용 몫이 다 됐다. 더 보내지 않는다.
@@ -350,6 +352,7 @@ func unknownSubjects() oracle.SubjectContext {
 // call은 요청 하나를 부르고 관찰을 검증한다. ok=false면 그 요청의 결과를 쓸 수 없다(결과 불명이거나 진위 실패).
 // 진위 실패는 r.integrity에 남는다.
 func (r *run) call(ctx context.Context, want Observation, send func() (Observation, error)) (Observation, bool) {
+	r.pending = ""
 	if err := ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			r.budget = true // 확정 단계 시간 몫이 끝났다.
@@ -413,6 +416,16 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 			} else {
 				r.stopped = true
 			}
+			return Observation{}, false
+		}
+		// 감사 Host가 시한 안에 답하지 못했거나(다른 시도 송신 중) 근거 상한에 닿은 것은 저널이 깨진 것이 아니다. 그 관찰만
+		// 판정에 쓰지 않고 그 종류를 따로 사유로 남긴다(무결성 실패로 찍으면 보고서에서 장부 손상처럼 보인다, 2026-12-01).
+		if errors.Is(err, ErrJournalVerificationPending) {
+			r.pending = ReasonJournalVerificationPending
+			return Observation{}, false
+		}
+		if errors.Is(err, ErrJournalProofLimit) {
+			r.pending = ReasonJournalProofLimit
 			return Observation{}, false
 		}
 		// 검증된 스냅샷에 이벤트가 없는 것과 저널을 검증하지 못한 것을 나눠 남긴다(v3 계약 §5·§7). 그 밖의 오류도 검증을
@@ -487,6 +500,12 @@ func (r *run) identity(ctx context.Context) (oracle.SubjectContext, ProductReaso
 		// 집계에 들어가게 한다(#727 이동찬 리뷰). 다른 계정이 다른 이유로 실패해도 시간 초과를 우선한다.
 		if ok && obs.Sent && obs.TimedOut {
 			reason = ReasonRequestTimeout
+			continue
+		}
+		if !ok && r.pending != "" {
+			if reason == "" {
+				reason = r.pending
+			}
 			continue
 		}
 		if !ok || !obs.Sent || !obs.ResponseComplete || obs.Normal != oracle.StateYes || obs.SubjectDigest == "" {
@@ -742,6 +761,9 @@ func (r *run) notUsable(obs Observation, create bool) ProductReason {
 func (r *run) unusableReason(obs Observation, received, create bool) ProductReason {
 	if r.budget {
 		return ReasonConfirmationBudgetExhaust
+	}
+	if !received && r.pending != "" {
+		return r.pending
 	}
 	if received && obs.Sent && obs.TimedOut {
 		return ReasonRequestTimeout

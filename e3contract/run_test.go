@@ -1352,3 +1352,30 @@ func (e expireOnCreate) Sealed(ctx context.Context, b e3contract.RunBinding, ref
 	}
 	return e.Transport.Sealed(ctx, b, ref)
 }
+
+// 감사 Host가 시한 안에 답하지 못했거나 근거 상한에 닿은 저널 확인은 진위 실패가 아니다(2026-12-01 사용자 결정). 확정
+// 단계는 completed로 끝나고, 그 관찰을 쓴 종류만 따로 사유로 UNDECIDABLE이다. 보고서에서 장부 손상처럼 보이지 않게 한다.
+func TestRunJournalPendingIsNotIntegrityFailure(t *testing.T) {
+	for name, c := range map[string]struct {
+		err    error
+		reason e3contract.ProductReason
+	}{
+		"verification_pending": {fmt.Errorf("host not ready: %w", e3contract.ErrJournalVerificationPending), e3contract.ReasonJournalVerificationPending},
+		"proof_limit":          {e3contract.ErrJournalProofLimit, e3contract.ReasonJournalProofLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.fake.SealedErr = c.err
+			res := f.run(t)
+			noConfirmed(t, res)
+			if res.Status != e3contract.StatusCompleted || res.Reason != "" || len(res.Verdicts) != 2 {
+				t.Fatalf("status=%s reason=%s verdicts=%d", res.Status, res.Reason, len(res.Verdicts))
+			}
+			for _, v := range res.Verdicts {
+				if !hasReason(v, c.reason) {
+					t.Fatalf("%s 판정 사유: %+v", v.ResourceType, v.ProductReasons)
+				}
+			}
+		})
+	}
+}

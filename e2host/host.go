@@ -24,6 +24,15 @@ var ErrUnavailable = errors.New("e2host: product audit host unavailable")
 var ErrEventMissing = errors.New("e2host: verified event missing")
 var ErrBindingMismatch = errors.New("e2host: verified event binding mismatch")
 
+// ErrNotReady는 근거 조회에 아직 답할 수 없다는 뜻이다(같은 저널의 다른 시도가 송신 중이거나, 찾는 시도의 결과가 아직
+// 기록되지 않음). 무결성 문제가 아니므로 Host는 기록 연결을 끊지 않고, 부른 쪽은 시한 안에서 다시 묻는다(2026-12-01 사용자
+// 결정: 조회 하나의 거부가 기록 연결을 통째로 끊어 감사 잠금으로 회차 마감을 확인하지 못한 crAPI 실제 회차).
+var ErrNotReady = errors.New("e2host: verification not ready")
+
+// ErrProofLimit은 이 실행이 내줄 수 있는 근거 체크포인트 수(maxSealChecks)를 다 썼다는 뜻이다. 다시 물어도 같으므로 부른
+// 쪽은 그 근거만 없는 것으로 친다. 기록 연결은 끊지 않는다.
+var ErrProofLimit = errors.New("e2host: evidence checkpoint limit reached")
+
 // ErrRecoveryRequired는 이전 실행의 열린 저널(복구 기록 없음)이 남아 새 실행을 열 수 없다는 뜻이다. 오프라인 운영자 복구
 // (product-e2-recover)가 필요하다. 결과 불명 시도를 숨기지 않으려고 자동으로 풀지 않는다(2026-12-01 사용자 결정).
 // ErrUnavailable로도 보인다.
@@ -298,7 +307,12 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		return Verification{}, ErrUnavailable
 	}
 	events, head, err := r.verifiedEvents(ctx)
-	if err != nil || head.Phase != e2checkpoint.Open || !allAttemptsFinished(events) ||
+	// 다른 호출의 시도가 아직 송신 중이어도(intent만 있음) 근거를 낸다. 찾는 결과 행이 그 시도가 끝났다는 근거이고, 내준
+	// 체크포인트는 봉인 때 최종 저널의 앞부분인지 따로 확인한다. 저널 전체가 끝나기를 요구하면 동시 Worker가 있는 회차에서
+	// 근거 조회가 거부되고, 그 거부가 기록 연결을 끊어 송신 중이던 시도의 결과 기록이 실패한다(감사 잠금 → 마감 미확인,
+	// 2026-12-01 crAPI 실제 회차). 짝이 깨진 저널은 지금처럼 거부한다.
+	pending, paired := unfinishedAttempts(events)
+	if err != nil || head.Phase != e2checkpoint.Open || !paired ||
 		head.Checkpoint.Version != e2proxy.JournalVersionV3 || head.Checkpoint.Scope != r.scope {
 		return Verification{}, ErrUnavailable
 	}
@@ -312,6 +326,12 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		}
 	}
 	if matched.Stage == "" {
+		// 찾는 시도가 송신 중이면(intent만 있음) 결과가 곧 기록된다. 없는 이벤트가 아니라 아직 못 답하는 것이다.
+		for _, attempt := range pending {
+			if attempt == ref.AttemptID {
+				return Verification{}, ErrNotReady
+			}
+		}
 		return Verification{}, ErrEventMissing
 	}
 	if matched.Scope != r.scope || matched.PolicyRevision != r.revision || matched.Program != "" || matched.E3Audit != nil ||
@@ -319,8 +339,8 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		matched.NotSent || matched.ResponseTruncated {
 		return Verification{}, ErrBindingMismatch
 	}
-	if !r.issue(head.Checkpoint) {
-		return Verification{}, ErrUnavailable
+	if err := r.issue(head.Checkpoint); err != nil {
+		return Verification{}, err
 	}
 	return Verification{Event: matched, Checkpoint: head.Checkpoint}, nil
 }
@@ -347,9 +367,16 @@ func (s *Session) verified(ctx context.Context, binding e3contract.RunBinding, r
 		return e2proxy.Event{}, none, ErrBindingMismatch
 	}
 	events, head, err := r.verifiedEvents(ctx)
-	if err != nil || head.Phase != e2checkpoint.Open || !allAttemptsFinished(events) ||
+	if err != nil || head.Phase != e2checkpoint.Open ||
 		head.Checkpoint.Version != e2proxy.JournalVersionV3 || head.Checkpoint.Scope != r.scope {
 		return e2proxy.Event{}, none, ErrUnavailable
+	}
+	// 확정 결과는 "지금 head의 마지막 E③ 결과"라 송신 중 시도가 있으면 답하지 않는다(더 새 결과가 생길 수 있음). 다만
+	// 그것은 상태이지 무결성 문제가 아니므로 연결을 끊지 않고 ErrNotReady다. 짝이 깨진 저널만 무결성 실패다.
+	if pending, paired := unfinishedAttempts(events); !paired {
+		return e2proxy.Event{}, none, ErrUnavailable
+	} else if len(pending) != 0 {
+		return e2proxy.Event{}, none, ErrNotReady
 	}
 	var latest e2proxy.Event
 	for _, event := range events {
@@ -368,31 +395,32 @@ func (s *Session) verified(ctx context.Context, binding e3contract.RunBinding, r
 		latest.E3Audit.E3.Policy != binding.Policy {
 		return e2proxy.Event{}, none, ErrBindingMismatch
 	}
-	if !r.issue(head.Checkpoint) {
-		return e2proxy.Event{}, none, ErrUnavailable
+	if err := r.issue(head.Checkpoint); err != nil {
+		return e2proxy.Event{}, none, err
 	}
 	return latest, head.Checkpoint, nil
 }
 
 // issue는 내줄 체크포인트를 봉인 확인 목록에 넣는다. 같은 head면 한 번만 넣고, 상한을 넘는 새 체크포인트는 내주지
 // 않는다(봉인 때 확인하지 못할 근거를 주지 않는다). 목록은 내주기 전에 Host 볼륨에 남겨, 연결이 끊겨 Host가
-// interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다.
-func (r *run) issue(checkpoint e2proxy.JournalCheckpoint) bool {
+// interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다. 상한에 닿으면
+// ErrProofLimit(연결 유지), 목록을 남기지 못하면 ErrUnavailable(Host 저장 장애)이다.
+func (r *run) issue(checkpoint e2proxy.JournalCheckpoint) error {
 	for _, issued := range r.issued {
 		if issued == checkpoint {
-			return true
+			return nil
 		}
 	}
 	if len(r.issued) >= maxSealChecks {
-		return false
+		return ErrProofLimit
 	}
 	next := append(append([]e2proxy.JournalCheckpoint(nil), r.issued...), checkpoint)
 	data, err := json.Marshal(issuedRecord{Version: issuedVersion, Checkpoints: next})
 	if err != nil || writePrivateFile(r.directory, issuedFile, data) != nil {
-		return false
+		return ErrUnavailable
 	}
 	r.issued = next
-	return true
+	return nil
 }
 
 type issuedRecord struct {
