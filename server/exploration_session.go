@@ -59,6 +59,8 @@ type ExplorationSessionOptions struct {
 	Redact   func([]byte) []byte
 	// RedactRecord는 저장 기록에만 Redact 뒤에 더 거는 가림이다(agent.ExplorationRunOptions.RedactRecord). nil이면 Redact만 쓴다.
 	RedactRecord func([]byte) []byte
+	// RecordCapClose는 같은 결속 경계에서 상한 전에 완료된 행을 운영자 기록에 옮긴다.
+	RecordCapClose func(context.Context)
 	// Finalize는 모델/도구와 브라우저 폐쇄 뒤 보호 저장소의 기존 관찰만 배출한다. 새 송신·모델 호출·원문 로그를 만들지 않으며 문맥 상한을 지킨다.
 	Finalize func(context.Context, exploration.Binding) error
 	// Observe는 각 경계 도구 결과 뒤 private 관찰만 저장하고 다음 모델 호출 전에 돌아온다.
@@ -461,6 +463,12 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 				s.reason = reason
 				s.mu.Unlock()
 			}
+			cancel()
+		}
+		// 경계가 먼저 닫았으면 발견을 마감하기 전에 완료 행을 별도 운영자 기록에 남긴다.
+		if reason == exploration.CapExhausted && s.options.RecordCapClose != nil {
+			ctx, cancel := context.WithTimeout(base, budget)
+			s.options.RecordCapClose(ctx)
 			cancel()
 		}
 		// 브라우저의 정상 종료가 끝난 뒤 기존 관찰을 읽는다. 이 동안 경계의 private reader는 닫지 않는다.

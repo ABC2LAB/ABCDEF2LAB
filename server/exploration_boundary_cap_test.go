@@ -17,6 +17,13 @@ import (
 // 경합으로 탐색 boundary_unavailable → planning_exploration_failed였다).
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
 	server, task, o, b, browser, http, _ := pipelineFixture(t)
+	audited, finalized := false, false
+	o.RecordCapClose = func(context.Context) {
+		if audited || finalized {
+			t.Error("종료 기록을 중복 호출했거나 마감 순서가 바뀜")
+		}
+		audited = true
+	}
 	factory := o.OpenHost
 	o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
 		host, err := factory(ctx, binding, w)
@@ -27,14 +34,26 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 		stopped := false
 		host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
 			if http.navigate.Load() > 0 && !stopped {
-				// 상한에 닿은 마지막 요청을 경계가 세고 세션을 닫는다.
+				// 도구가 끝낸 두 관찰을 발견에 싣기 전에 경계가 상한으로 닫힌다.
 				reader.mu.Lock()
-				reader.add("/read/last", diagnosisflow.SourceBrowserXHR, nil)
+				reader.add("/read/last-one", diagnosisflow.SourceBrowserXHR, nil)
+				reader.add("/read/last-two", diagnosisflow.SourceBrowserXHR, nil)
 				reader.mu.Unlock()
 				b.lease.stop(exploration.CapExhausted)
 				stopped = true
 			}
 			return sequences(ctx, fb)
+		}
+		finalize := host.Session.Finalize
+		host.Session.Finalize = func(call context.Context, binding exploration.Binding) error {
+			finalized = true
+			if !audited {
+				t.Error("종료 기록을 비우기 전에 마감함")
+			}
+			if finalize != nil {
+				return finalize(call, binding)
+			}
+			return nil
 		}
 		return host, err
 	}
@@ -42,6 +61,14 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 	snapshot, _ := o.Workflow.Snapshot()
 	if err != nil || result.Status != "PARTIAL" || result.Reason != "cap_exhausted" || snapshot.Stage != "diagnosing" || !snapshot.InitialCompleted {
 		t.Fatal("boundary cap during a worker tool call was treated as an observation failure", err, result.Status, result.Reason, snapshot.Stage)
+	}
+	if !audited || !finalized {
+		t.Fatal("운영자 종료 기록 또는 마감 누락")
+	}
+	for _, ep := range snapshot.Endpoints {
+		if ep.Path == "/read/last-one" || ep.Path == "/read/last-two" {
+			t.Fatalf("마감 후 관찰이 자동 진단 발견에 들어감: %+v", ep)
+		}
 	}
 	if !result.Charge.Known || b.lease.closed() != 1 || browser.closes.Load() != 1 || http.deleted.Load() != 1 {
 		t.Fatal("pipeline lost the confirmed charge or left exploration resources alive", result.Charge)
