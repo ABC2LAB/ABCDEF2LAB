@@ -399,22 +399,13 @@ func TestFirstDiagnosisModelBudgetReservesRequestSize(t *testing.T) {
 	if _, err := b.reserve(context.Background(), cfg, &req); err == nil {
 		t.Fatal("call accepted although settled usage leaves less than one reservation")
 	}
-	// 바이트에 framing 여유를 더하면 창(65536)을 넘어도 보내고, 창만큼 예약한다. 실제 토큰은 바이트보다 훨씬 적다
-	// (2026-12-01 crAPI 탐색: 입력 74,920토큰인 대화의 다음 호출을 바이트 기준으로 보내기 전에 거부했다).
+	// 창(65536)에 framing 여유를 더하면 넘는 요청은 보내지 않는다.
 	b, cfg = modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
 	want = reservedInputFor(t, req)
 	big := llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText(strings.Repeat("a", 65536-firstDiagnosisFramingTokens))}}
-	if reservedInputFor(t, big) <= 65536 {
-		t.Fatal("fixture request does not exceed the window in bytes")
+	if b.before(context.Background(), cfg, &big) == nil || b.Snapshot().Requests != 0 {
+		t.Fatal("request larger than the context window reserved")
 	}
-	if b.before(context.Background(), cfg, &big) != nil || b.Snapshot().Requests != 1 || b.Snapshot().ReservedInputTokens != 65536 {
-		t.Fatalf("request larger than the window in bytes not reserved at the window: %+v", b.Snapshot())
-	}
-	// 실제 입력(바이트의 1/4)은 예약 안이라 사용량을 안다.
-	if b.after(llm.Usage{InputTokens: 16384, OutputTokens: 1}, 128, nil) != nil || !b.Snapshot().UsageKnown || b.Snapshot().InputTokens != 16384 {
-		t.Fatalf("usage within the window reservation not settled: %+v", b.Snapshot())
-	}
-	b, cfg = modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
 	// 보고된 입력이 예약(요청 바이트 + 여유)을 넘으면 상한 가정이 깨진 것이라 막는다.
 	if b.before(context.Background(), cfg, &req) != nil {
 		t.Fatal("reservation")
