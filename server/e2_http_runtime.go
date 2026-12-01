@@ -135,6 +135,8 @@ type E2HTTPRunOptions struct {
 	sessionStore *e2HTTPSessionStore
 	// programCalls는 서버가 연 E② 호출(인증 준비 등)이다. 마감 대조가 Worker 결과 없이 따로 센다.
 	programCalls *e2HTTPProgramCalls
+	// loginContrast는 모델 로그인 회차의 프로그램 대조 요청 송신기다. 확정 단계 전에 진행 중 요청을 기다린다(SettleModelStage).
+	loginContrast *loginContrastProber
 }
 
 // AccountBindings는 이 실행의 계정 결속 참조 조회다(E③ 프로그램 요청에 세션을 붙이는 E²가 쓴다). 세션 저장소가 없으면 nil이다.
@@ -1065,6 +1067,44 @@ func (r *E2HTTPRuntime) CloseModelStage(taskID string) {
 	}
 	t.mu.Unlock()
 	exec.CloseModelStage()
+}
+
+// SettleModelStage는 모델 단계를 마감하고(CloseModelStage), 끊은 모델 단계 호출과 로그인 대조 요청이 결과 기록까지 끝나기를
+// 기다린다(시한 DrainTimeout). 확정 단계는 이 뒤에 시작한다(2026-12-01 사용자: 마감 직전 나간 대조 요청이나 끊기는 중인 늦은
+// 모델 단계 요청이 결과 없이 남은 순간에 확정 조회가 오던 틈). 시한이 넘으면 ErrE2HTTPClosure다. 그때 남은 시도는 결과
+// 불명으로 남고 아무것도 다시 보내지 않는다. 다른 작업이거나 실행을 잡지 않았으면 마감만 한다.
+func (r *E2HTTPRuntime) SettleModelStage(ctx context.Context, taskID string) error {
+	if r == nil {
+		return nil
+	}
+	r.CloseModelStage(taskID)
+	r.mu.Lock()
+	t := r.task
+	r.mu.Unlock()
+	if t == nil || t.id != taskID || ctx == nil {
+		return nil
+	}
+	t.mu.Lock()
+	var exec *e2proxy.Execution
+	var prober *loginContrastProber
+	if t.lease != nil {
+		if local, ok := t.lease.Runner.(localE2HTTPRun); ok {
+			exec = local.runner.Execution()
+		}
+		prober = t.lease.loginContrast
+	}
+	t.mu.Unlock()
+	wait, cancel := context.WithTimeout(ctx, r.options.DrainTimeout)
+	defer cancel()
+	// 대조 요청 먼저: 그 요청의 E② 호출도 아래 실행 대기에 들지만, 판정기에 결과를 돌려주는 것까지 끝나야 확정 단계가 읽는
+	// 계정 상태가 바뀌지 않는다.
+	if err := prober.settle(wait); err != nil {
+		return errors.Join(ErrE2HTTPClosure, err)
+	}
+	if err := exec.WaitModelStageSettled(wait); err != nil {
+		return errors.Join(ErrE2HTTPClosure, err)
+	}
+	return nil
 }
 
 func (r *E2HTTPRuntime) FenceTask(taskID string) error {
