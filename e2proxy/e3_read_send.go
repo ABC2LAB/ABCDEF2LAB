@@ -31,13 +31,13 @@ type E3ReadInput struct {
 	Timeout      time.Duration
 }
 
-// SendE3Read는 Host가 검증한 생성 사건의 ID만 선언된 경로 틀에 넣어 GET 한 건을 보낸다.
+// SendE3Read는 Host가 검증한 생성 사건의 ID만 선언된 경로 틀(또는 쿼리 ID 키)에 넣어 GET 한 건을 보낸다.
 func (e *Execution) SendE3Read(ctx context.Context, in E3ReadInput) (Event, error) {
 	if e == nil || ctx == nil || ctx.Err() != nil || in.Binding.Validate() != nil ||
 		in.Binding.Policy.ValidateProduct() != nil || !e3ResourceTypePattern.MatchString(in.ResourceType) ||
 		(in.Role != e3contract.RoleOwner && in.Role != e3contract.RoleCross) ||
 		!validJournalRef(in.AccountLabel) || in.Accounts == nil || !in.Marker.Valid() ||
-		!validE3RulePath(in.Spec.PathTemplate, true) ||
+		!validE3RulePath(in.Spec.PathTemplate, true, in.Spec.IDQuery) ||
 		(in.Spec.DataPath != "." && !e3SubjectPathPattern.MatchString(in.Spec.DataPath)) ||
 		!e3SubjectPathPattern.MatchString(in.MarkerField) ||
 		(in.Spec.StatusPath == "") != (in.Spec.NormalValue == "") ||
@@ -55,7 +55,8 @@ func (e *Execution) SendE3Read(ctx context.Context, in E3ReadInput) (Event, erro
 	id := e.e3Created[in.CreateRef]
 	var origin string
 	for _, rule := range e.rules {
-		if rule.Purpose == PurposeE3Read && rule.PathPrefix == in.Spec.PathTemplate && rule.methods["GET"] {
+		if rule.Purpose == PurposeE3Read && rule.PathPrefix == in.Spec.PathTemplate && rule.IDQuery == in.Spec.IDQuery &&
+			rule.methods["GET"] {
 			origin = rule.origin.Scheme + "://" + rule.authority
 			break
 		}
@@ -112,6 +113,11 @@ func (e *Execution) SendE3Read(ctx context.Context, in E3ReadInput) (Event, erro
 		}
 	}
 	actual := strings.Replace(in.Spec.PathTemplate, "{id}", url.PathEscape(id), 1)
+	// 쿼리 ID 조회는 고정 경로에 <키>=<QueryEscape(id)> 하나만 붙인다(결정안 §3.3). 목적 규칙 일치가 같은 모양만 받는다.
+	// ID 원문은 이 요청에만 있고 v3 이벤트·영수증에는 object_id_digest만 남는다(경로 {id}와 같음).
+	if in.Spec.IDQuery != "" {
+		actual = in.Spec.PathTemplate + "?" + in.Spec.IDQuery + "=" + url.QueryEscape(id)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+actual, nil)
 	if err != nil || e3contract.ContainsMarker([]byte(request.URL.String()), in.Marker) {
 		return Event{}, ErrDenied

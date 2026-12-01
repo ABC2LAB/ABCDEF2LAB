@@ -86,7 +86,7 @@ func (e *Execution) SendE3Identity(ctx context.Context, in E3IdentityInput) (Eve
 	if e == nil || ctx == nil || ctx.Err() != nil || in.Binding.Validate() != nil ||
 		in.Binding.Policy.ValidateProduct() != nil || in.Accounts == nil || !in.Marker.Valid() ||
 		(in.Role != e3contract.RoleOwner && in.Role != e3contract.RoleCross) ||
-		!validJournalRef(in.AccountLabel) || !validE3RulePath(in.Spec.Path, false) ||
+		!validJournalRef(in.AccountLabel) || !validE3RulePath(in.Spec.Path, false, "") ||
 		!e3SubjectPathPattern.MatchString(in.Spec.SubjectIDPath) || len(in.DigestKey) != sha256.Size || in.Timeout <= 0 {
 		return Event{}, ErrConfig
 	}
