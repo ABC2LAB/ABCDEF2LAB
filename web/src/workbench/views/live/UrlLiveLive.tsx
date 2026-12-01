@@ -1553,7 +1553,7 @@ export function FindingPage({
  * 보고서 발견 목록 위험도 거르기 값: 전체 · 심각 · 높음 · 중간 · 낮음. '등급 없음'(서버가 심각도를 안 줌)은 거르기로 두지 않는다
  * (사용자 11/17) — 그런 줄은 전체(거르기 안 함)에서 본다. 화면에 '전체' 칸은 두지 않고 고른 등급을 다시 누르면 전체(11/18).
  */
-export type SevFilter = "all" | SevKey;
+export type SevFilter = "all" | SevKey | "none";
 /** 보고서 발견 목록 정렬: 판정 순(기본) · 위험도 순 · 발견 시각 최신 순 · 오래된 순. */
 export type EntryOrder = "verdict" | "sev" | "new" | "old";
 // 위험도는 #666 entrySeverity 기준(확정 등급 · 근거 있는 후보 예상 등급만, 나머지는 미평가)
@@ -1594,6 +1594,8 @@ const SEV_FILTERS: ReadonlyArray<readonly [SevFilter, string]> = [
   ["mid", "중간"],
   ["lo", "낮음"],
   ["info", "정보성"],
+  // 위험도가 매겨지지 않은 줄도 따로 골라 볼 수 있게(사용자 12/01 — 목록에 섞여 있는데 거르기에는 없었다)
+  ["none", "위험도 미평가"],
 ];
 
 /** 목록 줄 안에 넣는 글: 줄바꿈을 띄어쓰기로(목록이 깨지지 않게). 서버 글은 가리지 않는다(DLP 폐기). */
