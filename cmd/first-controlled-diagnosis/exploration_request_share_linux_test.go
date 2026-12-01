@@ -159,3 +159,18 @@ func TestRunRequestSplitCountsEachPhase(t *testing.T) {
 		t.Fatal("split invented without an issued policy")
 	}
 }
+
+// 설치 칸이 비면(이전 설치 포함) 기본 절반을 보호 정책에 적고, 넣은 값은 그대로 둔다. 상한(100%)까지는 받는다.
+func TestExplorationRequestShareInstallDefaults(t *testing.T) {
+	if p := withExplorationDefaults(productExplorationPolicy{}); p.RequestSharePercent != explorationRequestShareDefault {
+		t.Fatalf("empty share default: %d", p.RequestSharePercent)
+	}
+	if p := withExplorationDefaults(productExplorationPolicy{RequestSharePercent: 30}); p.RequestSharePercent != 30 {
+		t.Fatalf("installed share changed: %d", p.RequestSharePercent)
+	}
+	good := productExplorationPolicy{ControlSocket: "/run/explore-control/control.sock", DirectProxy: "http://explore-boundary:3129", BoundaryCAFile: "/run/explore-ca/ca.pem",
+		BoundaryCASHA256: strings.Repeat("a", 64), MCPURL: "http://explore-mcp:8931/mcp", RequestSharePercent: explorationRequestShareMax}
+	if good.validate() != nil {
+		t.Fatal("whole-share policy rejected")
+	}
+}

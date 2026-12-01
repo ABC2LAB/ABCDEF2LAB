@@ -271,6 +271,7 @@ func TestProductExplorationPolicyValidation(t *testing.T) {
 		"mcp path":          func(p *productExplorationPolicy) { p.MCPURL = "http://explore-mcp:8931/other" },
 		"mcp https":         func(p *productExplorationPolicy) { p.MCPURL = "https://explore-mcp:8931/mcp" },
 		"external cap":      func(p *productExplorationPolicy) { p.MaxExternalRequests = maxExplorationExternal + 1 },
+		"request share":     func(p *productExplorationPolicy) { p.RequestSharePercent = explorationRequestShareMax + 1 },
 	} {
 		p := good
 		change(&p)
