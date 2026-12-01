@@ -623,40 +623,64 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	sent := requestCookies(h)
-	labels := map[string]bool{}
+	// 같은 값을 두 계정의 로그인 응답이 함께 준 경우(예: 공통 CSRF/테마 쿠키), 그 값만으로는 어느 계정 세션인지
+	// 알 수 없다. 계정별 고유 표지만 귀속에 쓴다.
+	markers := map[string]map[string]bool{}
 	for _, a := range t.attempts {
 		if !a.done || a.seeded || a.cand.AccountLabel == "" || a.row.Transport != TransportSent ||
 			a.row.Outcome != OutcomeSucceeded && a.row.Outcome != OutcomeUnconfirmed {
 			continue
 		}
-		if a.row.Outcome == OutcomeSucceeded && carriesSession(a, h) ||
-			a.row.Outcome == OutcomeUnconfirmed && carriesAnySession(a, h, sent) {
-			labels[a.cand.AccountLabel] = true
+		for _, marker := range sessionMarkers(a, h, sent) {
+			labels := markers[marker]
+			if labels == nil {
+				labels = map[string]bool{}
+				markers[marker] = labels
+			}
+			labels[a.cand.AccountLabel] = labels[a.cand.AccountLabel] || a.row.Outcome == OutcomeSucceeded
+		}
+	}
+	labels := map[string]bool{}
+	for _, owners := range markers {
+		if len(owners) != 1 {
+			continue
+		}
+		for label, confirmed := range owners {
+			labels[label] = labels[label] || confirmed
 		}
 	}
 	switch len(labels) {
 	case 0:
 		return SessionUse{}
 	case 1:
-		for label := range labels {
-			confirmed := false
-			for _, a := range t.attempts {
-				confirmed = confirmed || !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && carriesSession(a, h)
-			}
+		for label, confirmed := range labels {
 			return SessionUse{Label: label, Confirmed: confirmed}
 		}
 	}
 	return SessionUse{Mixed: true}
 }
 
-// carriesAnySession은 미확인 로그인 세션의 쿠키나 토큰이 요청에 실렸는지 본다. 확인 전에는 토큰의 실제 전송 헤더를
-// 모르므로 토큰만 있는 헤더 또는 Authorization의 정해진 scheme만 받는다. 부분 문자열은 관계없는 헤더를 계정 세션으로
-// 잘못 귀속시키므로 쓰지 않는다. 성공 세션의 확인된 방식은 carriesSession이 따로 검사한다.
-func carriesAnySession(a *attempt, h http.Header, sent map[string]string) bool {
+// sessionMarkers는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인
+// 로그인은 정확한 쿠키 값·토큰 값(또는 Authorization의 알려진 접두사)만 받는다. 부분 문자열은 받지 않는다.
+func sessionMarkers(a *attempt, h http.Header, sent map[string]string) []string {
+	var out []string
+	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
+		for name, values := range sessionHeader(a) {
+			for _, v := range h.Values(name) {
+				if v == values[0] {
+					return []string{"header:" + http.CanonicalHeaderKey(name) + "\x00" + v}
+				}
+			}
+		}
+		return nil
+	}
 	for name, value := range a.cookies {
 		if sent[name] == value {
-			return true
+			out = append(out, "cookie:"+name+"\x00"+value)
 		}
+	}
+	if a.row.Outcome == OutcomeSucceeded {
+		return out
 	}
 	for _, tk := range a.tokens {
 		for name, values := range h {
@@ -666,17 +690,17 @@ func carriesAnySession(a *attempt, h http.Header, sent map[string]string) bool {
 			for _, v := range values {
 				if v == tk.value || http.CanonicalHeaderKey(name) == "Authorization" &&
 					(v == "Bearer "+tk.value || v == "Token "+tk.value) {
-					return true
+					out = append(out, "token:"+tk.value)
 				}
 			}
 		}
 		for _, value := range sent {
 			if value == tk.value {
-				return true
+				out = append(out, "token:"+tk.value)
 			}
 		}
 	}
-	return false
+	return out
 }
 
 // carriesConfirmedLocked는 요청이 그 계정의 성공한 로그인 세션(확인한 방식 그대로)을 실었는지 본다. 닫힌 브라우저 문맥의

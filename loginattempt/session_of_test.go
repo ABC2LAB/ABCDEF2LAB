@@ -57,3 +57,31 @@ func TestSessionOfAttributesAccountSessions(t *testing.T) {
 		t.Fatalf("섞인 세션: %+v", got)
 	}
 }
+
+// 두 로그인 응답이 같은 보조 쿠키를 주어도 고유 세션 쿠키가 있는 요청을 혼합 세션으로 잘못 세지 않는다.
+func TestSessionOfIgnoresCookieSharedByAccounts(t *testing.T) {
+	tr, _ := newTracker(t, false)
+	tr.Observe(get("/home"), redirect("/login"))
+	for i, tc := range []struct{ user, password, sid string }{
+		{"user1@owned.test", "alpha-pass-1", "sid-a"},
+		{"user2", "bravo-pass-2", "sid-b"},
+	} {
+		login := formLogin(tc.user, tc.password)
+		plan := tr.Prepare(login, true)
+		tr.Complete(plan, string(rune('1'+i)), login, Response{Status: 302, Header: http.Header{
+			"Location": {"/home"}, "Set-Cookie": {"sid=" + tc.sid + "; Path=/", "theme=shared; Path=/"},
+		}})
+		if i == 0 {
+			tr.Observe(get("/home", "Cookie", "sid=sid-a; theme=shared"), html(200, "<p>home</p>"))
+		}
+	}
+	if got := tr.SessionOf(hdr("Cookie", "theme=shared")); got != (SessionUse{}) {
+		t.Fatalf("공유 쿠키만으로 계정을 귀속함: %+v", got)
+	}
+	if got := tr.SessionOf(hdr("Cookie", "sid=sid-a; theme=shared")); got != (SessionUse{Label: "tester-a", Confirmed: true}) {
+		t.Fatalf("고유 쿠키 A를 혼합으로 셈: %+v", got)
+	}
+	if got := tr.SessionOf(hdr("Cookie", "sid=sid-b; theme=shared")); got != (SessionUse{Label: "tester-b"}) {
+		t.Fatalf("고유 쿠키 B를 혼합으로 셈: %+v", got)
+	}
+}
