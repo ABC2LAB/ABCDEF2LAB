@@ -10,7 +10,17 @@
 `GET /api/exploration/activity/stream?task={task}[&since=]`(SSE)는 제품 관리 중계(`server/diagnosis_management_bridge.go`)가
 인증한 운영자의 결속된 task에만 실행 서버로 넘긴다. task 명시 · 허용 질의 · 스트림의 매 이벤트 인증/결속 재검사 · 스트림
 상한은 `docs/url-diagnosis-preparation.md`의 공개 관리 API 절과 같다(바꾸지 않았다). 읽기 전용이며 새 전송 · admission을
-열지 않는다. 회차가 끝나 제품 서버가 보고서 전용으로 바뀌면 조회는 닫힌다(403) — 화면은 점검 중에만 이 칸을 둔다.
+열지 않는다.
+
+### 끝난 회차
+
+회차가 끝나면 제품 서버는 그 task의 저장 보고서 조회(`NewFirstDiagnosisReportHandler`)로 바뀐다. 이 조회는 저장된 활동
+목록 하나만 연다(2026-12-01 사용자 — 끝난 점검의 기록을 다시 봐야 한다): `GET /api/exploration/activity?task={task}[&since=&limit=]`.
+- 그 task의 저장된 활동을 순번 오름차순으로 준다(`items` · `cursor`, 실행 중 목록과 같은 모양). `limit` 기본 300 · 최대 500.
+- `task` · `since` · `limit`만, 하나씩 정규 자연수로 받는다. 다른 task · 다른 질의 · 이력 · 스트림 · 상세 · 쓰기는 403.
+- 읽기 전용 DB 조회다. 실행 · 모델 · 전송을 시작하지 않고, 보고서 전용 DB 역할이 이미 가진 `activity` 읽기 권한만 쓴다.
+- 중계는 실행 중과 같은 투영(아래 '싣는 것' · '싣지 않는 것')을 그대로 쓴다. 내부 추론 행은 저장 조회에서도 읽지 않는다.
+- 이 기능 전 판의 서버는 끝난 회차의 활동 조회를 403으로 닫는다.
 
 ## 싣는 것
 
@@ -49,6 +59,10 @@
 요약은 200자(최종 답 400자)에서 잘린 글이라, 가림 없이 기록된 줄에서 보호 값이 잘린 자리에 걸치면 2의 대조에 걸리지
 않는다. 그런 값이 요약에 들어올 길은 1에서 막혀 있다.
 
+끝난 회차의 저장 조회는 실행이 끝나 그 회차의 보호 값 목록(모델 키 · E② 권한 · 규칙 자격 · E③ 표식)이 없다. 2의 대조는
+저장 보고서 서버가 가진 값(관리 API 서명 키 · 관리자 비밀번호)으로만 하고, 나머지는 1(기록할 때의 가림과 모델 입력 보호)에
+기댄다. 실행 중보다 두 번째 겹이 얇다는 뜻이다 — 회차 목록까지 대조하려면 값이 아닌 대조용 자료를 회차와 함께 남겨야 한다(후속).
+
 ## 화면
 
 - 점검 진행 화면 가운데 '에이전트 활동'(`web/src/workbench/views/live/AgentActivity.tsx`): 작업이 생긴 뒤 점검 중에만,
@@ -60,6 +74,10 @@
   움직이면 진행 중. 서버가 준 상태가 아니라 받은 줄에서 화면이 읽은 것이다.
 - `usage` 행은 줄로 그리지 않는다. 도구 호출 요약 앞의 도구 이름은 한 번만 보인다.
 - 조회 실패(403 · 404 · 503 등)는 빈 활동이나 미지원으로 바꾸지 않고 실패로 보인다.
+- 끝난 점검: 보고서 탭 줄 끝 [에이전트 활동](`SavedAgentActivity`). 탭을 열 때 한 번 읽고 다시 읽지 않는다. 같은 세션 목록 ·
+  기록 모양이고 맨 위(처음)부터 본다. 줄을 버리지 않는다 — 한 번에 10쪽(5000줄)까지 읽고 더 있으면 [이어 읽기]. 결과 줄 없이
+  멈춘 작업은 '진행 중'이 아니라 '결과 없이 끝남'. 저장 조회가 없는 서버(403)는 '이 서버는 끝난 점검의 활동 기록을 주지
+  않습니다'로 보인다(권한 오류로 보이지 않게).
 
 ## 검증
 
@@ -67,5 +85,7 @@
   상세 응답, 실행 서버의 `protected` 표시와 목록 · 이력 · 스트림 배선(전용 PostgreSQL).
 - `server/diagnosis_runs_public_linux_test.go` `TestRunListPublicEntryReconnectStopAndRestartOwnedPostgres`: 실제 설치 인증 →
   URL v2 → 보호 Unix IPC → 저장된 활동 → 실행 서버 처리기 → 중계까지 끝에서 끝.
+- `server/saved_activity_linux_test.go`: 끝난 회차 — 실제 설치 인증 · 보고서 전용 DB 역할로 저장 활동 목록(순서 · `since` ·
+  `limit` · 내부 추론 제외 · 보호 값 표시 · 중계 투영), 다른 task · 다른 질의 · 이력 · 스트림 · 상세 · 쓰기 403(전용 PostgreSQL).
 - `server/diagnosis_operations_public_test.go`: 금지 질의 · 다른 task · 스트림 철회(바꾸지 않았다).
 - 화면: `web/src/workbench/__tests__/agent-activity.test.tsx`, `live-url.test.tsx`, `product-runs.test.tsx`.
