@@ -25,6 +25,17 @@
 | `Writes` | 원래 회차 `e3-confirmation.json`의 `writes` |
 | `Accounts` | 원래 회차 계정 라벨 → 자격 판 |
 
+제품에서는 준비 서비스의 `productFollowupSource`가 조치가 가리키는 DB 제품 판정 행(`product-verdict-<verdict_id>`, 제품 발급)에서 시작해 그 회차의 보호 입력만 읽어 `Source`를 만든다(#1067 이동찬 합의). 지금 대상 등록의 선언·계정으로 대신하지 않는다(OD06).
+
+| 칸 | 정본 | 대조(맞지 않으면 `original_request_unavailable`) |
+|---|---|---|
+| 판정 | DB 판정 행의 종류·값·결속(`job_ref`·`run_ref`·`e2_policy_ref`·세대·인스턴스·정책 참조·digest·대상 승인 판) | 행이 진위 실패(`record_integrity_failed`)이거나 봉인 `inclusion_failed`면 거부. 봉인 미확인은 진행 |
+| `Declaration`·`Policy` | `runs/<job_ref>/e3-declaration.json`·`e3-policy.json` | `VerifyFrozen`, 정책 참조·digest·대상 승인 판이 DB 행과 같음 |
+| `Verdict`·`Writes` | `runs/<job_ref>/e3-confirmation.json`(모르는 칸·뒤 바이트·다른 판 거부) | 실행 결속이 DB 행과 같고, 그 종류 판정이 하나이며 값이 DB 행과 같음 |
+| `Accounts` | 그 회차 E② 결속 정책의 `auth.accounts[].{label, credential.sha256}`(결속 디렉터리 찾기는 E② 결속 쪽이 정함) | 읽지 못하거나 비면 거부 |
+
+자격 판은 별도 번호가 아니라 자격 보호 파일 sha256이다(학습 로그인 재사용의 `credential_changed`와 같은 기준). 지금 판(`Current.Accounts`)은 실행 결속과 같은 규칙(`runAccounts`: 보호 파일이 저널 해시와 같은 등록 계정)으로 만든다.
+
 `Current`는 ①이 새 lease를 받기 전에 채운다.
 - `Accounts`: 지금 등록된 계정 라벨 → 자격 판.
 - `Allows(method, pathAndQuery)`: 지금 승인 범위·제외 경로·대상 판으로 그 요청을 보낼 수 있는지. 없으면 막힌 것으로 본다.
