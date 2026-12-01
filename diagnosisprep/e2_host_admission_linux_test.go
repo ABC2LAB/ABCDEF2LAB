@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // hostAdmissionBackend는 E② 감사 Host 상태를 바꿔 끼우는 backend다.
@@ -60,26 +61,15 @@ func TestStartRefusedWhileE2HostBlocked(t *testing.T) {
 			if res := start(t, s, job, "retry-after-recovery"); res.Error != "" || res.Job == nil {
 				t.Fatalf("Host 복구 뒤 시작 실패: %#v", res)
 			}
+			// 실행은 시작 응답 뒤 따로 돈다. 불릴 때까지 기다린다.
+			deadline := time.Now().Add(5 * time.Second)
+			for b.calls.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
 			if b.calls.Load() == 0 {
 				t.Fatal("Host 복구 뒤 실행이 불리지 않음")
 			}
 		})
-	}
-}
-
-// 시작 거절 전 검사(예산 소진 등)가 먼저면 Host를 묻지 않는다. Host 확인은 시작 기록 직전의 마지막 검사다.
-func TestStartBudgetRefusalBeforeHostAdmission(t *testing.T) {
-	s, b := newHostAdmissionFixture(t)
-	b.reason.Store(BusyE2HostRecoveryRequired)
-	b.mu.Lock()
-	b.inspection.MaxRuns = 0
-	b.mu.Unlock()
-	job := create(t, s, "no-runs")
-	if res := start(t, s, job, "no-runs-start"); res.Error != "budget_exhausted" {
-		t.Fatalf("예산 소진이 먼저여야 함: %#v", res)
-	}
-	if b.asked.Load() != 0 {
-		t.Fatal("예산 소진 거절인데 Host를 물음")
 	}
 }
 

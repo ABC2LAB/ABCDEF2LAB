@@ -217,8 +217,12 @@ func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision st
 	}
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
-	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다.
-	if h.checkRestoredHeads(ctx, false, "", nil) != nil {
+	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다. 열린 저널이 남아 운영자 복구가 필요하면
+	// 그 오류(ErrRecoveryRequired, ErrUnavailable로도 보임)를 그대로 돌려준다.
+	if err := h.checkRestoredHeads(ctx, false, "", nil); err != nil {
+		if errors.Is(err, ErrRecoveryRequired) {
+			return nil, ErrRecoveryRequired
+		}
 		return nil, ErrUnavailable
 	}
 	h.mu.Lock()
