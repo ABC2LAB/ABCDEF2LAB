@@ -141,9 +141,11 @@ func (f *fakeEntrance) seen() []string {
 }
 
 // otherListener는 직접 입구가 아닌 호스트 쪽 주소다(브라우저 입구·CDP·엔진 망 역할). 연결 수만 센다.
+// otherListener는 직접 입구가 아닌 주소다. 127.0.0.2에 연다: 격리 namespace 안 프록시는 127.0.0.1의 임의 포트에서 받으므로,
+// 127.0.0.1에 열면 포트 번호가 우연히 겹칠 때 --noproxy 요청이 안쪽 프록시에 닿아 시험이 간헐로 실패했다(#1063 CI).
 func otherListener(t *testing.T) (string, *atomic.Int64) {
 	t.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	l, err := net.Listen("tcp4", "127.0.0.2:0")
 	if err != nil {
 		t.Fatal(err)
 	}
