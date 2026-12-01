@@ -35,7 +35,7 @@
 ## 4. 저장 (대상 단위 저널 `access-policies/`, 준비 서비스)
 
 줄 하나 = 정책 판 하나: `id`, `target_id`, `target_revision`(그때 대상 승인 판), `kind`, `method`, `path_template`, `choice`, `note`,
-`structured`(§5), `stated_by`·`stated_at`, `supersedes`(앞 판 id 또는 빈 값), `source{task, candidate_id, evidence_digest, call_ref}`,
+`read_only`(기능 수준만, 운영자의 조회 전용 진술 — 참일 때만 칸이 있어 기존 판 digest 불변), `structured`(§5), `stated_by`·`stated_at`, `supersedes`(앞 판 id 또는 빈 값), `source{task, candidate_id, evidence_digest, call_ref}`,
 `digest`(이 칸들 정본 바이트 SHA-256). 원본 질문 문구는 `kind`·`method`·`path_template`로 다시 만들 수 있어 따로 두지 않는다.
 
 - **지금 정책**: 같은 대상·판·종류·메서드·경로 틀의 마지막 판. 대상 판이 바뀌거나(재승인·철회) 승인이 만료되면 무효(질문이 다시 뜬다).
@@ -66,9 +66,11 @@
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
 `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`)이고, 정책·대기 사유가
-없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보는 후속 검토가 아직 없어 늘 `followup_review_not_available`·거짓이다.
+없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
+`admin_account_missing`·`function_path_unsupported`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
+`followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다.
 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
-`POST` 같은 경로 `{"evidence_digest","choice","note"?,"supersedes"?}` → 저장 후 같은 모양. 조회·답변은 대상 송신·모델 호출이 없다.
+`POST` 같은 경로 `{"evidence_digest","choice","note"?,"read_only"?,"supersedes"?}` → 저장 후 같은 모양(`read_only`는 기능 수준만, 객체 수준이면 400). 조회·답변은 대상 송신·모델 호출이 없다.
 `policy_unknown`·`policy_needed`는 E③ `SUSPECTED` 판정 행이 아니다(판정 행은 오라클만 만든다).
 
 ## 7. 구현 위치
@@ -107,8 +109,8 @@
   소유자 전용 데이터 근거를 E② 안에서 비교하는 새 프로그램 목적·감사 칸이 필요해 BFLA D1과 같은 종류의 **팀 보안 결정(D6)**이다.
 - **분류(D4)**: 후보·판정의 BOLA 기본·IDOR 세부 표시 저장 칸은 아직 없다(취약점 분류 표준화 결정과 함께).
 - **보고서 연결**: 후보 항목에 확인한 정책(누가·언제·판)·연결된 E③ 판정을 함께 보이는 것은 남은 일(보고서 내보내기 고정 시험 동반, CONTRIBUTING §8).
-- **BFLA(4단계)**: `oracle.EvaluateVertical` 순수 판정기는 있고, 기능 정책 입력은 이 계약의 `function` 정책(`member_access`·`exception`)으로
-  채울 수 있다. 실제 송신·응답 데이터 비교는 D1(새 E② 프로그램 목적 + E② 안 digest + 서명 관찰 칸) 결정 전까지 하지 않는다.
+- **BFLA(4단계)**: D1 결정에 따라 [selected-access-review](selected-access-review.md) §5로 구현했다(`function` 정책 `admin_only` + `read_only` 진술 →
+  `e3_function_read` 목적의 관리자·일반 회원·비로그인 GET 비교 → `oracle.EvaluateVertical`).
 
 ## 10. 열린 결정
 
