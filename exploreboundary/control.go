@@ -18,12 +18,13 @@ import (
 
 // 제어 소켓 연산(계약 §9-4). 줄 하나에 요청 JSON 하나, 응답 JSON 하나다. 소켓은 엔진 서버만 닿는다.
 const (
-	OpOpen        = "open"
-	OpStatus      = "status"
-	OpClose       = "close"
-	OpSequences   = "sequences"
-	OpObservation = "observation"
-	OpRecords     = "records"
+	OpOpen            = "open"
+	OpStatus          = "status"
+	OpClose           = "close"
+	OpSequences       = "sequences"
+	OpObservation     = "observation"
+	OpRecords         = "records"
+	OpCapCloseRecords = "cap_close_records"
 	// OpLoginAttempts는 모델 직접 로그인 회차의 로그인 시도 행(쪽)이다(docs/contracts/model-login-attempts.md §3).
 	OpLoginAttempts = "login_attempts"
 	// OpBrowserContextReset은 엔진이 브라우저 문맥을 새로 열었다는 알림이다(로그인 문맥 초기화).
@@ -323,6 +324,25 @@ func (m *Manager) Handle(ctx context.Context, in ControlRequest) ControlResponse
 			wire.ResponseSHA256 = hex.EncodeToString(o.ResponseSHA256[:])
 		}
 		return ControlResponse{OK: true, Observation: wire}
+	case OpCapCloseRecords:
+		if in.Flow == nil {
+			return fail(ControlErrInvalid)
+		}
+		s := m.session(in.Flow.SessionRef)
+		if s == nil {
+			return fail(ControlErrInvalid)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.flow != *in.Flow {
+			return fail(ControlErrInvalid)
+		}
+		state := s.stateLocked()
+		out := ControlResponse{OK: true, State: &state}
+		if s.reason == exploration.CapExhausted {
+			out.Records, out.Next = recordPage(s.records[:s.capCloseRows], in.Offset, recordsPerPage)
+		}
+		return out
 	case OpRecords:
 		s := m.session(in.SessionRef)
 		if s == nil {

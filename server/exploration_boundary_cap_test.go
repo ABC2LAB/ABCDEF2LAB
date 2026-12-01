@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -17,6 +18,13 @@ import (
 // 경합으로 탐색 boundary_unavailable → planning_exploration_failed였다).
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
 	server, task, o, b, browser, http, _ := pipelineFixture(t)
+	audited, finalized := false, false
+	o.RecordCapClose = func(context.Context) {
+		if audited || finalized {
+			t.Error("종료 기록을 중복 호출했거나 마감 순서가 바뀜")
+		}
+		audited = true
+	}
 	factory := o.OpenHost
 	o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
 		host, err := factory(ctx, binding, w)
@@ -27,14 +35,26 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 		stopped := false
 		host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
 			if http.navigate.Load() > 0 && !stopped {
-				// 상한에 닿은 마지막 요청을 경계가 세고 세션을 닫는다.
+				// 도구가 끝낸 두 관찰을 발견에 싣기 전에 경계가 상한으로 닫힌다.
 				reader.mu.Lock()
-				reader.add("/read/last", diagnosisflow.SourceBrowserXHR, nil)
+				reader.add("/read/last-one", diagnosisflow.SourceBrowserXHR, nil)
+				reader.add("/read/last-two", diagnosisflow.SourceBrowserXHR, nil)
 				reader.mu.Unlock()
 				b.lease.stop(exploration.CapExhausted)
 				stopped = true
 			}
 			return sequences(ctx, fb)
+		}
+		finalize := host.Session.Finalize
+		host.Session.Finalize = func(call context.Context, binding exploration.Binding) error {
+			finalized = true
+			if !audited {
+				t.Error("종료 기록을 비우기 전에 마감함")
+			}
+			if finalize != nil {
+				return finalize(call, binding)
+			}
+			return nil
 		}
 		return host, err
 	}
@@ -42,6 +62,14 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 	snapshot, _ := o.Workflow.Snapshot()
 	if err != nil || result.Status != "PARTIAL" || result.Reason != "cap_exhausted" || snapshot.Stage != "diagnosing" || !snapshot.InitialCompleted {
 		t.Fatal("boundary cap during a worker tool call was treated as an observation failure", err, result.Status, result.Reason, snapshot.Stage)
+	}
+	if !audited || !finalized {
+		t.Fatal("운영자 종료 기록 또는 마감 누락")
+	}
+	for _, ep := range snapshot.Endpoints {
+		if ep.Path == "/read/last-one" || ep.Path == "/read/last-two" {
+			t.Fatalf("마감 후 관찰이 자동 진단 발견에 들어감: %+v", ep)
+		}
 	}
 	if !result.Charge.Known || b.lease.closed() != 1 || browser.closes.Load() != 1 || http.deleted.Load() != 1 {
 		t.Fatal("pipeline lost the confirmed charge or left exploration resources alive", result.Charge)
@@ -86,6 +114,58 @@ func TestExplorationSessionCloseAdoptsBoundaryCap(t *testing.T) {
 	b.lease.stop(exploration.TargetEnded)
 	if err := session.Close(t.Context(), exploration.Completed); err != nil || session.ClosedReason() != exploration.Completed {
 		t.Fatalf("non-cap boundary close was relabeled: %s err=%v", session.ClosedReason(), err)
+	}
+}
+
+// 가상 시계로 잠금 대기와 상한 종료 기록이 받는 몫, 마지막 정리 단계의 공통 마감 시각을 확인한다.
+func TestExplorationSessionCapCloseTimeBudget(t *testing.T) {
+	for _, tc := range []struct {
+		reason exploration.Reason
+		steps  int
+	}{
+		{exploration.Completed, 8},    // 경계 상한 재확인과 종료 기록을 모두 거친다.
+		{exploration.CapExhausted, 7}, // 이미 상한이 확인됐으면 재확인을 건너뛴다.
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			o, boundary, browser, _, _ := explorationSessionFixture(t, nil)
+			boundary.lease.stop(exploration.CapExhausted)
+			synctest.Test(t, func(t *testing.T) {
+				const timeout = 84 * time.Millisecond
+				start := time.Now()
+				end := start.Add(timeout)
+				share := timeout / time.Duration(tc.steps)
+				o.CloseTimeout = timeout
+				audited, finalized := false, false
+				o.RecordCapClose = func(ctx context.Context) {
+					audited = true
+					deadline, ok := ctx.Deadline()
+					if !ok || !time.Now().Equal(start.Add(share)) || !deadline.Equal(time.Now().Add(share)) {
+						t.Errorf("잠금 대기 %v, 종료 기록 몫 %v, 각 단계의 예상 몫 %v", time.Since(start), time.Until(deadline), share)
+					}
+					// 디스크 작업이 늦게 돌아와 전체 마감까지 한 틱만 남은 상황이다.
+					time.Sleep(time.Until(end) - time.Millisecond)
+				}
+				o.Finalize = func(ctx context.Context, _ exploration.Binding) error {
+					finalized = true
+					if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(end) {
+						t.Errorf("마감 시각 %v, 예상 %v", deadline, end)
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				s := &ExplorationSession{options: o, boundary: boundary.lease, browser: browser, finalizeReady: true, cancel: func() {}, done: make(chan struct{})}
+				s.switchMu.RLock()
+				defer s.switchMu.RUnlock()
+				parent, cancel := context.WithCancel(t.Context())
+				cancel()
+				if err := s.Close(parent, tc.reason); !errors.Is(err, ErrExplorationClosure) || !time.Now().Equal(end) {
+					t.Fatalf("종료 소요 시간 %v, 예상 %v, 오류 %v", time.Since(start), timeout, err)
+				}
+				if !audited || !finalized || boundary.lease.closed() != 1 || browser.closes.Load() != 1 {
+					t.Fatal("상한 마감 중 운영자 기록 또는 자원 정리가 빠짐")
+				}
+			})
+		})
 	}
 }
 

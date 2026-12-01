@@ -37,6 +37,8 @@ type ExplorationPipelineOptions struct {
 	MaxTurns      int
 	MaxDuration   time.Duration
 	OpenHost      ExplorationPipelineFactory
+	// RecordCapClose는 경계 상한 마감에서만 쓰는 운영자 기록이다.
+	RecordCapClose func(context.Context)
 	// Credentials는 탐색 에이전트에게 줄 등록 계정 자격이다(모델이 브라우저로 직접 로그인, 사용자 결정 2026-11-26).
 	Credentials []agent.E2HTTPAccountCredential
 }
@@ -167,6 +169,7 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 	host.Session.Boundary = recorder
 	// 아래 세션 마감 defer보다 먼저 등록해 마지막에 돈다. 어떤 반환 경로든 경계가 확정한 몫만 싣는다.
 	defer func() { out.Charge = recorder.charge() }()
+	host.Session.RecordCapClose = o.RecordCapClose
 	host.Session.Worker = worker
 	host.Session.Binding = o.Binding
 	var sessionRef atomic.Pointer[ExplorationSession]

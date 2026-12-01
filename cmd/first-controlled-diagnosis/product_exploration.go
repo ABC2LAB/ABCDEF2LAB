@@ -129,6 +129,12 @@ func (b *urlPreparationRuntime) productExplorationOptions(l *urlLoadedProfile, e
 		if e.Job.Input.ExcludedPaths != "" {
 			excluded = strings.Split(e.Job.Input.ExcludedPaths, "\n")
 		}
+		options.RecordCapClose = func(call context.Context) {
+			stateDir := filepath.Join(b.config.RunsDir, e.Job.ID, "state")
+			if err := host.saveCapCloseObservations(call, stateDir, binding, e.Job.SourceDigest); err != nil {
+				log.Printf("[first-diagnosis] 탐색 종료 관찰 기록을 확인하지 못함 (회차 %s): %v", e.Job.ID, err)
+			}
+		}
 		options.OpenHost = host.factory(*l.productTarget, b.product.targets.current, e.Job.SourceDigest, excluded, limits.MaxResponseBytes, l.productConnection, productExplorationLogin(credentials))
 	}
 
@@ -172,6 +178,30 @@ func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e d
 			return result.Charge, err
 		}
 	}
+}
+
+const capCloseObservationsFile = "exploration-cap-close.json"
+
+type capCloseObservations struct {
+	Binding      diagnosisflow.ExplorationBinding `json:"binding"`
+	Reason       exploration.Reason               `json:"reason"`
+	Observations []exploreboundary.Record         `json:"observations"`
+}
+
+// saveCapCloseObservations는 경계가 상한으로 닫힐 때까지 모은 행을 운영자용 회차 파일에만 쓴다.
+func (h *productExplorationHost) saveCapCloseObservations(ctx context.Context, stateDir string, b exploration.Binding, digest string) error {
+	flow := diagnosisflow.ExplorationBinding{SessionRef: b.SessionRef, RunRef: b.RunRef, JobID: b.JobID, TaskID: b.TaskID,
+		TargetRef: b.TargetRef, TargetRevision: b.TargetRevision, SourceDigest: digest}
+	reader := exploreboundary.ControlReader{Client: h.control, Binding: b, Flow: flow}
+	rows, err := reader.CapCloseObservations(ctx)
+	if err != nil || rows == nil {
+		return err
+	}
+	data, err := json.Marshal(capCloseObservations{Binding: flow, Reason: exploration.CapExhausted, Observations: rows})
+	if err != nil {
+		return err
+	}
+	return writePrivateFileAtomic(filepath.Join(stateDir, capCloseObservationsFile), data)
 }
 
 // productExplorationPaths는 실행에 결속된 대상 승인 경로다(승인 기록 그대로, 순서 유지). 없으면 nil이다.

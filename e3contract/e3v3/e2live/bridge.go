@@ -180,6 +180,9 @@ func (l *Live) Verified(ctx context.Context, binding e3contract.RunBinding, ref 
 		if errors.Is(err, e2host.ErrBindingMismatch) {
 			return e3v3.Event{}, e3contract.ErrJournalBindingMismatch
 		}
+		if pending := journalPending(err); pending != nil {
+			return e3v3.Event{}, pending
+		}
 		return e3v3.Event{}, e3contract.ErrJournalIntegrity
 	}
 	return liveEvent(ev)
@@ -211,6 +214,9 @@ func (l *Live) VerifiedCheckpoint(ctx context.Context, binding e3contract.RunBin
 		if errors.Is(err, e2host.ErrBindingMismatch) {
 			return e3v3.Event{}, e3v3.Checkpoint{}, e3contract.ErrJournalBindingMismatch
 		}
+		if pending := journalPending(err); pending != nil {
+			return e3v3.Event{}, e3v3.Checkpoint{}, pending
+		}
 		return e3v3.Event{}, e3v3.Checkpoint{}, e3contract.ErrJournalIntegrity
 	}
 	out, err := liveEvent(ev)
@@ -218,6 +224,18 @@ func (l *Live) VerifiedCheckpoint(ctx context.Context, binding e3contract.RunBin
 		return e3v3.Event{}, e3v3.Checkpoint{}, err
 	}
 	return out, e3v3.Checkpoint{JournalID: checkpoint.JournalID, Sequence: checkpoint.Sequence, MAC: checkpoint.MAC}, nil
+}
+
+// journalPending은 감사 Host가 시한 안에 답하지 못했거나(ErrNotReady) 근거 상한에 닿은(ErrProofLimit) 경우를 무결성과 따로
+// 옮긴다. 저널이 깨진 것이 아니므로 진위 실패(journal_integrity_failed)로 찍지 않는다(2026-12-01 사용자 결정).
+func journalPending(err error) error {
+	switch {
+	case errors.Is(err, e2host.ErrNotReady):
+		return e3contract.ErrJournalVerificationPending
+	case errors.Is(err, e2host.ErrProofLimit):
+		return e3contract.ErrJournalProofLimit
+	}
+	return nil
 }
 
 // liveEvent는 E②의 확장 영수증을 E③ v3 계약의 평탄한 사건으로 옮긴다.
