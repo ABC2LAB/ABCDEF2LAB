@@ -36,6 +36,11 @@ export type ReleaseView = {
   receiptUpdatedAt: string;
   eligibleAt: string;
   record: ReleaseRecord | null;
+  /**
+   * E② 감사 Host에 이전 회차의 열린 기록이 남아 오프라인 E② 복구가 따로 필요하다(#1046, 서버 `e2_host_recovery_required` —
+   * 참일 때만 칸이 온다). 멈춘 작업 해제와 별개라 해제를 마쳐도 새 시작은 같은 사유로 거절된다. 서버가 Host에 묻지 못했으면 거짓.
+   */
+  e2HostRecoveryRequired: boolean;
 };
 
 export const RELEASE_PATH = "/api/product/preparation/release";
@@ -126,6 +131,9 @@ export function parseReleaseView(res: unknown): ReleaseView {
   const time = (k: string) => timeOf(r[k]) ?? bad();
   const quiet = r.quiet_seconds;
   const revision = r.job_revision ?? 0;
+  // 없으면 거짓(구 서버 · Host에 묻지 못함). 불리언이 아닌 값은 계약 밖이다
+  const e2Recovery = r.e2_host_recovery_required;
+  if (e2Recovery !== undefined && typeof e2Recovery !== "boolean") bad();
   const view: ReleaseView = {
     jobId: str("job_id"),
     jobRevision: typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0 ? revision : bad(),
@@ -138,6 +146,7 @@ export function parseReleaseView(res: unknown): ReleaseView {
     receiptUpdatedAt: time("receipt_updated_at"),
     eligibleAt: time("eligible_at"),
     record: parseRecord(r.record),
+    e2HostRecoveryRequired: e2Recovery === true,
   };
   if (view.eligible === (view.refusal !== "") || (!view.eligible && !REFUSALS.has(view.refusal))) bad();
   if (view.jobId !== "" && (!REF.test(view.jobId) || view.jobRevision === 0)) bad();
@@ -183,6 +192,16 @@ export function mayBeRestarting(e: unknown): boolean {
   if (!(e instanceof ApiError)) return true;
   return e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504;
 }
+
+/**
+ * E② 복구 안내(해제 상태 · 결과의 e2_host_recovery_required, 새 시작 거절 사유 e2_host_recovery_required 와 같은 일).
+ * 화면에서 풀 수 없고 운영자가 서버에서 오프라인으로 한다 — 절차는 deploy/product/README.md 'E② 미완료 intent 수동 복구'.
+ */
+export const E2_RECOVERY_TITLE = "E② 복구 필요";
+export const E2_RECOVERY_TEXT =
+  "이전 점검이 남긴 전송 통제 감사 기록이 열려 있어요. 멈춘 작업 해제와 별개라, 해제를 마쳐도 새 점검은 시작되지 않아요. 운영자가 서버에서 오프라인 E② 복구를 해야 해요.";
+export const E2_RECOVERY_COMMAND = "product-e2-recover";
+export const E2_RECOVERY_DOC = "deploy/product/README.md 'E② 미완료 intent 수동 복구'";
 
 export function stateLabel(state: string): string {
   switch (state) {

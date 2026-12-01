@@ -49,6 +49,7 @@ const D = (c: string) => c.repeat(64);
 const obs = (over: Record<string, unknown> = {}) => ({
   method: "GET",
   path: "/api/orders/{id}",
+  matching_original_entries: ["entry-1"],
   vuln_class: "idor",
   step_id: "step-1",
   binding_digest: D("b"),
@@ -140,8 +141,10 @@ describe("이행점검 파서 · 조회", () => {
               observations: [
                 obs(),
                 obs({ step_id: "s-2", reviewable: false }),
-                obs({ step_id: "s-3", method: "POST" }),
-                obs({ step_id: "s-4", vuln_class: "bola" }),
+                obs({ step_id: "s-3", method: "POST", matching_original_entries: [] }),
+                obs({ step_id: "s-4", vuln_class: "bola", matching_original_entries: [] }),
+                obs({ step_id: "s-5", matching_original_entries: [] }),
+                obs({ step_id: "s-6", matching_original_entries: [] }),
               ],
             },
           ],
