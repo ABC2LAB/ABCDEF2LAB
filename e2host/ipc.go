@@ -33,9 +33,12 @@ type message struct {
 	Observation    *ObservationRef        `json:"observation,omitempty"`
 }
 type reply struct {
-	OK         bool                       `json:"ok"`
-	Missing    bool                       `json:"missing,omitempty"`
-	Mismatch   bool                       `json:"mismatch,omitempty"`
+	OK       bool `json:"ok"`
+	Missing  bool `json:"missing,omitempty"`
+	Mismatch bool `json:"mismatch,omitempty"`
+	// NotReady·Limit은 근거 조회(observed·verified)만 쓴다. 무결성 문제가 아니므로 연결을 끊지 않는다(ErrNotReady·ErrProofLimit).
+	NotReady   bool                       `json:"not_ready,omitempty"`
+	Limit      bool                       `json:"limit,omitempty"`
 	Event      *e2proxy.Event             `json:"event,omitempty"`
 	Checkpoint *e2proxy.JournalCheckpoint `json:"checkpoint,omitempty"`
 	Seal       *SealResult                `json:"seal,omitempty"`
@@ -164,10 +167,14 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 		if request.Operation == "seal" && actionErr == nil {
 			sealed = true
 		}
+		readOnly := request.Operation == "observed" || request.Operation == "verified"
 		response := reply{OK: actionErr == nil, Missing: errors.Is(actionErr, ErrEventMissing),
-			Mismatch: errors.Is(actionErr, ErrBindingMismatch), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal}
+			Mismatch: errors.Is(actionErr, ErrBindingMismatch), NotReady: readOnly && errors.Is(actionErr, ErrNotReady),
+			Limit: readOnly && errors.Is(actionErr, ErrProofLimit), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal}
+		// 근거 조회의 "아직 못 답함"·근거 상한은 기록 연결을 살려 둔다. 끊으면 같은 연결의 송신 중 시도 결과를 기록하지 못해
+		// 감사 잠금이 된다(2026-12-01 crAPI 실제 회차). 저널 짝 깨짐·체크포인트 불일치·범위 다름 같은 무결성 문제만 끊는다.
 		if json.NewEncoder(conn).Encode(response) != nil ||
-			actionErr != nil && !response.Missing && !response.Mismatch || request.Operation == "seal" {
+			actionErr != nil && !response.Missing && !response.Mismatch && !response.NotReady && !response.Limit || request.Operation == "seal" {
 			return
 		}
 	}
@@ -220,23 +227,36 @@ func (c *Client) exchangeReply(ctx context.Context, request message) (reply, err
 		return reply{}, ErrUnavailable
 	}
 	var response reply
-	if decodeLine(c.reader, &response) != nil || ctx.Err() != nil ||
-		request.Operation != "verified" && request.Operation != "observed" && (!response.OK || response.Missing || response.Mismatch || response.Event != nil || response.Checkpoint != nil) ||
-		request.Operation != "seal" && response.Seal != nil ||
-		request.Operation == "seal" && response.Seal != nil && !validSealResult(*response.Seal) ||
-		(request.Operation == "verified" || request.Operation == "observed") && (!response.OK && !response.Missing && !response.Mismatch ||
-			response.OK && (response.Missing || response.Mismatch || response.Event == nil || response.Checkpoint == nil ||
-				!validCheckpoint(*response.Checkpoint) || response.Checkpoint.Sequence == 0) ||
-			response.Missing && (response.Mismatch || response.Event != nil || response.Checkpoint != nil) ||
-			response.Mismatch && (response.Event != nil || response.Checkpoint != nil)) {
+	readOnly := request.Operation == "verified" || request.Operation == "observed"
+	if decodeLine(c.reader, &response) != nil || ctx.Err() != nil {
 		c.failed = true
 		return reply{}, ErrUnavailable
 	}
-	if response.Missing {
-		return reply{}, ErrEventMissing
+	refusals := 0
+	for _, flag := range []bool{response.Missing, response.Mismatch, response.NotReady, response.Limit} {
+		if flag {
+			refusals++
+		}
 	}
-	if response.Mismatch {
+	if !readOnly && (!response.OK || refusals != 0 || response.Event != nil || response.Checkpoint != nil) ||
+		request.Operation != "seal" && response.Seal != nil ||
+		request.Operation == "seal" && response.Seal != nil && !validSealResult(*response.Seal) ||
+		readOnly && (!response.OK && refusals != 1 ||
+			response.OK && (refusals != 0 || response.Event == nil || response.Checkpoint == nil ||
+				!validCheckpoint(*response.Checkpoint) || response.Checkpoint.Sequence == 0) ||
+			!response.OK && (response.Event != nil || response.Checkpoint != nil)) {
+		c.failed = true
+		return reply{}, ErrUnavailable
+	}
+	switch {
+	case response.Missing:
+		return reply{}, ErrEventMissing
+	case response.Mismatch:
 		return reply{}, ErrBindingMismatch
+	case response.NotReady:
+		return reply{}, ErrNotReady
+	case response.Limit:
+		return reply{}, ErrProofLimit
 	}
 	return response, nil
 }
@@ -249,37 +269,82 @@ func (c *Client) Verified(ctx context.Context, binding e3contract.RunBinding, re
 
 // VerifiedAt은 Verified와 같고, Host가 검증에 쓴 현재 head 체크포인트를 함께 받는다.
 func (c *Client) VerifiedAt(ctx context.Context, binding e3contract.RunBinding, ref e3contract.CallRef) (Verification, error) {
-	if c == nil {
-		return Verification{}, ErrUnavailable
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	response, err := c.exchangeReply(ctx, message{Operation: "verified", Binding: &binding, Ref: &ref})
-	if err != nil {
-		return Verification{}, err
-	}
-	if response.Event == nil || response.Checkpoint == nil {
-		c.failed = true
-		return Verification{}, ErrUnavailable
-	}
-	return Verification{Event: *response.Event, Checkpoint: *response.Checkpoint}, nil
+	return c.verification(ctx, message{Operation: "verified", Binding: &binding, Ref: &ref})
 }
 
 func (c *Client) ObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
-	if c == nil {
+	return c.verification(ctx, message{Operation: "observed", Observation: &ref})
+}
+
+// 근거 조회가 ErrNotReady면 다시 묻는 간격·시한이다. 다른 시도의 결과 기록은 보통 수 밀리초 안에 오므로 짧게 시작해 늘린다.
+const (
+	notReadyFirstWait = 20 * time.Millisecond
+	notReadyMaxWait   = 400 * time.Millisecond
+	notReadyDeadline  = 5 * time.Second
+	// notReadyReplyMargin은 다시 묻기 전에 시한까지 남아 있어야 하는 응답 여유다. 다시 묻는 조회가 시한에 끊기면 클라이언트를
+	// 실패로 두므로, Host가 저널을 검증해 답하는 시간(부하 때 포함)보다 넉넉히 둔다.
+	notReadyReplyMargin = time.Second
+)
+
+// verification은 근거 조회 하나다. Host가 아직 못 답하면(ErrNotReady) 시한 안에서 다시 묻는다. 묻는 동안만 연결 잠금을
+// 잡아, 그 사이 송신 중이던 시도의 결과 기록(Record)이 같은 연결로 나갈 수 있게 한다. 시한 안에 못 받으면 ErrNotReady를
+// 돌려주고, 부른 쪽은 그 근거만 없는 것으로 친다. 응답을 모두 읽은 경우에는 연결도 그대로 쓴다.
+//
+// 시한(notReadyDeadline)은 다시 묻는 조회가 진행 중일 때도 지킨다(#1043 이동찬 P2: Host 응답이 늦으면 소켓 시한 20초까지
+// 기다려 6초 넘게 걸렸다). 다시 묻는 조회가 시한에 끊기면 응답을 다 못 읽은 연결이라 클라이언트를 실패로 두고 다시 쓰지
+// 않는다. 다만 근거 판정에는 ErrNotReady로 알려 저널 손상과 구별한다. 첫 조회는 이 PR 전처럼 부른 쪽 시한(소켓 시한
+// 20초 안)으로 묻는다.
+func (c *Client) verification(ctx context.Context, request message) (Verification, error) {
+	if c == nil || ctx == nil {
 		return Verification{}, ErrUnavailable
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	response, err := c.exchangeReply(ctx, message{Operation: "observed", Observation: &ref})
-	if err != nil {
-		return Verification{}, err
+	deadline := time.Now().Add(notReadyDeadline)
+	retryCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	call := ctx
+	wait := notReadyFirstWait
+	for {
+		c.mu.Lock()
+		response, err := c.exchangeReply(call, request)
+		if err == nil && (response.Event == nil || response.Checkpoint == nil) {
+			c.failed = true
+			err = ErrUnavailable
+		}
+		c.mu.Unlock()
+		if err == nil {
+			return Verification{Event: *response.Event, Checkpoint: *response.Checkpoint}, nil
+		}
+		if !errors.Is(err, ErrNotReady) {
+			// 이미 not_ready였던 조회의 재시도가 자체 시한에 걸린 경우다. 응답을 다 읽지 못한
+			// 연결은 exchangeReply가 실패 상태로 두지만, 근거 판정에는 저널 손상이 아닌
+			// 확인 대기 종료로 전한다. 부른 쪽 취소나 시한 전 전송 오류는 그대로 실패다.
+			// 소켓의 SetDeadline이 먼저 만료되고 context의 Done 신호는 아직 전달되지
+			// 않은 경계에서도, 재시도 시한이 지났으면 같은 대기 종료로 분류한다.
+			if call == retryCtx && errors.Is(err, ErrUnavailable) &&
+				!time.Now().Before(deadline) && ctx.Err() == nil {
+				return Verification{}, ErrNotReady
+			}
+			return Verification{}, err
+		}
+		// 다음 조회가 시한(전체 시한과 부른 쪽 시한 중 이른 쪽) 안에 끝날 여유가 없으면 다시 묻지 않는다. 조회 도중에 시한이
+		// 끝나면 응답을 못 읽은 연결이 실패로 굳기 때문이다.
+		end := deadline
+		if callerEnd, ok := ctx.Deadline(); ok && callerEnd.Before(end) {
+			end = callerEnd
+		}
+		if time.Until(end) < wait+notReadyReplyMargin {
+			return Verification{}, ErrNotReady
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Verification{}, ErrNotReady
+		case <-timer.C:
+		}
+		call = retryCtx
+		wait = min(2*wait, notReadyMaxWait)
 	}
-	if response.Event == nil || response.Checkpoint == nil {
-		c.failed = true
-		return Verification{}, ErrUnavailable
-	}
-	return Verification{Event: *response.Event, Checkpoint: *response.Checkpoint}, nil
 }
 
 // validCheckpoint는 v3 체크포인트 모양만 본다(저널 ID·범위 있음, MAC은 소문자 16진 64자). 인증은 Host 몫이다.
