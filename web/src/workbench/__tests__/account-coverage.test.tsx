@@ -1,0 +1,208 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/diagnosis/api", async () => {
+  const real = await vi.importActual<typeof import("@/lib/diagnosis/api")>("@/lib/diagnosis/api");
+  return { ...real, apiFetch: vi.fn() };
+});
+
+import { apiFetch } from "@/lib/diagnosis/api";
+
+import { AccountCoverageShapeError, getAccountCoverage, parseAccountCoverage } from "../live/accountCoverage";
+import { AccountCoverageSection, accessCellText, coverageSummaryText } from "../views/live/accountCoverageSection";
+
+const api = vi.mocked(apiFetch);
+afterEach(() => {
+  api.mockReset();
+  cleanup();
+});
+
+// 서버(url_account_coverage.go)가 만드는 모양 그대로: 세 계정 중 한 계정만 탐색, 관리자는 역할 재확인 대기 · 로그인 실패.
+function sample() {
+  return {
+    format: "jindo.workbench-account-coverage/v1",
+    journal: "verified",
+    accounts: [
+      {
+        label: "svc-admin",
+        role_reconfirm_required: true,
+        exploration: {
+          auth: "login_failed",
+          state: "not_explored",
+          requests: 0,
+          confirmed_requests: 0,
+          paths: 0,
+          denied: 0,
+        },
+        diagnosis: { auth: "login_failed", requests: 1, responses: 1, denied: 0, unknown: 0, paths: 1 },
+        unverified: ["role_reconfirm_required", "login_not_authenticated", "not_explored"],
+      },
+      {
+        label: "tester-a",
+        role: "member",
+        exploration: {
+          auth: "authenticated",
+          state: "explored",
+          requests: 7,
+          confirmed_requests: 7,
+          paths: 5,
+          denied: 0,
+        },
+        diagnosis: { auth: "authenticated", requests: 2, responses: 1, denied: 0, unknown: 1, paths: 1 },
+        unverified: [],
+      },
+      {
+        label: "tester-b",
+        role: "member",
+        exploration: {
+          auth: "not_attempted",
+          state: "not_explored",
+          requests: 0,
+          confirmed_requests: 0,
+          paths: 0,
+          denied: 0,
+        },
+        diagnosis: { auth: "authenticated", requests: 2, responses: 2, denied: 1, unknown: 0, paths: 2 },
+        unverified: ["not_explored"],
+      },
+    ],
+    anonymous: {
+      exploration: { auth: "", state: "", requests: 5, confirmed_requests: 0, paths: 4, denied: 0 },
+      diagnosis: { requests: 1, responses: 1, denied: 1, unknown: 0, paths: 1 },
+    },
+    exploration: { known: true, status: "COMPLETED", coverage_known: true, mixed_sessions: 0 },
+    diagnosis: { unattributed: 1, attribution_unknown: 1 },
+    matrix: {
+      columns: ["(anonymous)", "svc-admin", "tester-a", "tester-b", "(not_sent)"],
+      rows: [
+        {
+          method: "GET",
+          path: "/api/admin/users",
+          cells: { "(anonymous)": { counts: { denied_observed: 1 }, last_status: 401 } },
+        },
+        {
+          method: "GET",
+          path: "/api/orders/1",
+          cells: {
+            "tester-a": { counts: { response_observed: 1, result_unknown: 1 }, last_status: 200 },
+            "tester-b": { counts: { response_observed: 1 }, last_status: 200 },
+          },
+        },
+        { method: "DELETE", path: "/api/orders/1", cells: { "(not_sent)": { counts: { blocked: 1 } } } },
+      ],
+      rows_omitted: 0,
+      path_unavailable: 0,
+    },
+    summary: { entered: 3, authenticated: 2, explored: 1, diagnosed: 3, all_accounts_covered: false },
+  };
+}
+
+describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () => {
+  it("서버 모양을 그대로 읽는다", () => {
+    const c = parseAccountCoverage(sample());
+    expect(c.accounts.map((a) => [a.label, a.role, a.roleReconfirmRequired])).toEqual([
+      ["svc-admin", null, true],
+      ["tester-a", "member", false],
+      ["tester-b", "member", false],
+    ]);
+    expect(c.matrix.rows[1].cells["tester-a"]).toEqual({
+      counts: { response_observed: 1, result_unknown: 1 },
+      lastStatus: 200,
+    });
+    expect(c.summary.allAccountsCovered).toBe(false);
+  });
+
+  it("모양 밖이면 응답 전체를 받지 않는다(판정 어휘 · 열 순서 · 짝)", () => {
+    const bad: Array<(x: ReturnType<typeof sample>) => void> = [
+      (x) => Object.assign(x, { extra: 1 }),
+      (x) => Object.assign(x, { format: "other/v1" }),
+      // 칸 상태에 판정 어휘가 오면 받지 않는다
+      (x) =>
+        Object.assign((x.matrix.rows[1].cells as unknown as Record<string, { counts: object }>)["tester-a"].counts, {
+          confirmed: 1,
+        }),
+      (x) => x.matrix.columns.reverse(),
+      (x) => x.matrix.columns.push("(other)"),
+      (x) => Object.assign(x.accounts[0], { role: "admin" }), // 재확인 필요인데 역할
+      (x) => Object.assign(x.accounts[1], { role: "root" }),
+      (x) => x.accounts[1].unverified.push("vulnerable"),
+      (x) => Object.assign(x.accounts[2], { label: "tester-a" }),
+      (x) => Object.assign(x.matrix.rows[0], { path: "api/admin" }),
+      (x) => Object.assign(x.accounts[1].exploration, { paths_capped: false }),
+      (x) => x.matrix.rows.push({ ...x.matrix.rows[0] }),
+      (x) => Object.assign(x.summary, { entered: -1 }),
+      (x) => Object.assign(x.matrix.rows[2].cells, { "tester-z": { counts: {} } }),
+    ];
+    for (const mutate of bad) {
+      const x = sample();
+      mutate(x);
+      expect(() => parseAccountCoverage(x)).toThrow(AccountCoverageShapeError);
+    }
+  });
+
+  it("작업 번호 형식 밖이면 보내지 않는다", async () => {
+    await expect(getAccountCoverage("01")).rejects.toThrow(AccountCoverageShapeError);
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("칸 글은 관찰만 말하고 요청 없는 칸은 '요청 안 함'이다", () => {
+    expect(accessCellText(undefined)).toBe("요청 안 함");
+    expect(accessCellText({ counts: { response_observed: 1, result_unknown: 1 }, lastStatus: 200 })).toBe(
+      "응답 관찰 1 · 결과 불명 1 (200)",
+    );
+    expect(coverageSummaryText(parseAccountCoverage(sample()))).toContain("다중 계정 진단 완료가 아닙니다");
+  });
+
+  it("구획: 계정별 미검증 사유와 행렬을 그리고 판정처럼 보이는 글을 쓰지 않는다", async () => {
+    api.mockResolvedValueOnce(sample() as never);
+    render(<AccountCoverageSection taskId="9" active />);
+    const section = await screen.findByRole("region", { name: "계정별 진단 현황" });
+    expect(api).toHaveBeenCalledWith("/api/tasks/9/account-coverage", expect.objectContaining({ cache: "no-store" }));
+    const accounts = within(await within(section).findByRole("table", { name: "계정별 로그인 · 탐색 · 진단" }));
+    const admin = accounts.getByText("svc-admin").closest("tr") as HTMLElement;
+    expect(within(admin).getByText("다시 확인 필요")).toBeInTheDocument();
+    expect(
+      within(admin).getByText(/역할 다시 확인 필요 · 로그인 성공 확인 안 됨 · 이 계정으로 탐색 안 함/),
+    ).toBeInTheDocument();
+    const matrix = within(within(section).getByRole("table", { name: "요청 경로 × 계정 접근 관찰" }));
+    const order = matrix.getByText("GET /api/orders/1").closest("tr") as HTMLElement;
+    expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 세션 없음 · 관리자 · 보내지 않음
+    expect(within(order).getByText("응답 관찰 1 (200)")).toBeInTheDocument();
+    expect(within(section).getByText(/다중 계정 진단 완료가 아닙니다/)).toBeInTheDocument();
+    // 표 칸은 관찰만 말한다(안내 문단의 '접근 성공 · 위반은 확정 단계 판정만 정합니다'는 표 밖이다)
+    const tables = section.querySelectorAll("table");
+    for (const t of tables) {
+      for (const word of ["확정", "취약", "접근 성공", "정상 접근통제", "위반"])
+        expect(t.textContent ?? "").not.toContain(word);
+    }
+  });
+
+  it("저널 검증 실패는 진단 0건으로 표시하지 않고 범위를 모름으로 둔다", async () => {
+    const x = sample();
+    x.journal = "invalid";
+    x.matrix.rows = [];
+    x.summary.diagnosed = 0;
+    for (const a of x.accounts) {
+      a.diagnosis.requests = 0;
+      a.unverified.push("diagnosis_record_unavailable");
+    }
+    api.mockResolvedValueOnce(x as never);
+    render(<AccountCoverageSection taskId="9" active />);
+    const section = within(await screen.findByRole("region", { name: "계정별 진단 현황" }));
+    expect(await section.findByText(/진단 기록을 확인할 수 없어/)).toBeInTheDocument();
+    expect(section.getAllByText("기록 확인 불가").length).toBe(3);
+    expect(section.queryByText(/진단 요청 기록이 아직 없습니다/)).toBeNull();
+    expect(section.queryByRole("table", { name: "요청 경로 × 계정 접근 관찰" })).toBeNull();
+  });
+
+  it("같은 작업 재조회가 실패하면 이전 계정 행렬을 현재 현황으로 남기지 않는다", async () => {
+    api.mockResolvedValueOnce(sample() as never).mockRejectedValueOnce(new Error("temporary read failure"));
+    const { rerender } = render(<AccountCoverageSection taskId="9" active />);
+    expect(await screen.findByRole("table", { name: "요청 경로 × 계정 접근 관찰" })).toBeInTheDocument();
+    rerender(<AccountCoverageSection taskId="9" active={false} />);
+    rerender(<AccountCoverageSection taskId="9" active />);
+    expect(await screen.findByText(/계정별 현황을 읽지 못했습니다/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "요청 경로 × 계정 접근 관찰" })).toBeNull();
+  });
+});
