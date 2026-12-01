@@ -27,7 +27,10 @@ type firstDiagnosisTargetDrain struct {
 }
 
 // 입력은 직렬화한 요청 바이트 수에 framing 여유를 더한 값으로 예약한다(P3 결정안 C28 결정 1). 토큰 하나는 1바이트
-// 이상이라 이 값이 입력 토큰의 상한이고, 설치자가 고정한 context보다 크면 거부한다. 출력은 max_tokens로 예약한다.
+// 이상이라 이 값이 입력 토큰의 상한이다. 설치자가 고정한 context보다 크면 context로 예약하고 보낸다(모델이 처리하는 입력은
+// context를 넘지 못한다). 바이트가 context보다 크다는 이유로 거부하지 않는다: 실제 토큰은 바이트의 1/3쯤이라, 대화 압축이
+// 실제 토큰 수로 아직 여유를 보는 요청을 우리 쪽이 보내기 전에 거부했다(2026-12-01 crAPI 탐색, 입력 74,920토큰 다음 호출).
+// transport 예약(llmpolicy openRouterReservedInput)과 같은 규칙이다. 출력은 max_tokens로 예약한다.
 // 예산 검사는 정산한 사용량과 진행 중 예약으로 한다(P3 결정안 C28 결정 2). 정산한 호출의 남은 예약은 다시 쓸 수 있다.
 // Reserved*는 기록용 누적 예약 합계라 줄이지 않는다.
 // firstDiagnosisFramingTokens는 요청 JSON 바이트에 더하는 provider framing 여유다. 대화 템플릿의 특수 토큰은
@@ -401,6 +404,17 @@ func (b *FirstDiagnosisModelBudget) checkConfig(c agent.Config) error {
 	return nil
 }
 
+// firstDiagnosisReservedInput은 호출 하나의 입력 예약이다. 텍스트·도구 JSON의 바이트 수에 provider framing 여유를 더한
+// 값(입력 토큰의 상한)과 모델 context(provider의 context pin, 설치자가 검증한 실제 서버 상한) 중 작은 값이다. 모델이 처리해
+// 청구하는 입력은 context를 넘지 못하므로 이 값도 실제 사용의 상한이다. context를 넘는 요청인지는 제공자가 판정한다(대화 압축이
+// 실제 토큰 수로 그 전에 줄인다).
+func firstDiagnosisReservedInput(wireBytes int, inputPerCall int64) int64 {
+	if n := int64(wireBytes) + firstDiagnosisFramingTokens; n < inputPerCall {
+		return n
+	}
+	return inputPerCall
+}
+
 // reserve는 호출 하나를 예약한다. 예산 검사는 정산 사용량이 아니라 예약 합계(정산된 호출과 진행 중 호출의 예약)로
 // 하므로 진행 중 호출이 있다는 이유만으로는 거부하지 않는다. 거부는 예산 부족·막힘(C05에 남긴 경우)·설정 위반이다.
 func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Config, req *llm.CompletionRequest) (*firstDiagnosisModelCall, error) {
@@ -419,12 +433,10 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 		req.MaxTokens = int(b.outputPerCall)
 	}
 	raw, err := json.Marshal(req)
-	// 텍스트·도구 JSON의 바이트 상한에 provider framing 여유를 포함한다.
-	// provider의 모델 context pin은 설치자가 검증한 실제 로컬 서버 상한이어야 한다.
-	reserveInput := int64(len(raw)) + firstDiagnosisFramingTokens
-	if err != nil || reserveInput > b.inputPerCall {
+	if err != nil {
 		return nil, ErrFirstDiagnosisModelBudget
 	}
+	reserveInput := firstDiagnosisReservedInput(len(raw), b.inputPerCall)
 	// 보내기 전 검사: 보낼 요청(system · messages · tools)에 보호 값이 있으면 예약하지 않고 보내지 않는다. 기록기(llmrec)
 	// 켜짐과 상관없이 돈다.
 	if err := b.screenModelInput(ctx, raw); err != nil {
