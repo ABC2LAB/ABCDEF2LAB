@@ -15,13 +15,14 @@ export const INCONCLUSIVE_REASONS = [
 ] as const;
 export type InconclusiveReason = (typeof INCONCLUSIVE_REASONS)[number];
 
-export type FollowupRequest = { method: string; path: string; path_digest?: string; vuln_class?: string };
+export type FollowupRequest = { method: string; path: string; vuln_class?: string };
 export type FollowupObservation = FollowupRequest & {
   step_id: string;
   binding_digest: string;
   number: number;
   http_status: number;
   reviewable: boolean;
+  matching_original_entries: string[];
 };
 export type FollowupFinding = {
   entry_id: string;
@@ -116,18 +117,11 @@ const list = <T>(v: unknown, f: (x: unknown) => T): T[] => {
 };
 
 function requestOf(v: unknown): FollowupRequest {
-  if (
-    !obj(v) ||
-    !str(v.method, 16) ||
-    !str(v.path, 1024) ||
-    (v.path_digest !== undefined && !(str(v.path_digest, 64) && /^[0-9a-f]{64}$/.test(v.path_digest))) ||
-    (v.vuln_class !== undefined && !str(v.vuln_class, 64))
-  )
+  if (!obj(v) || !str(v.method, 16) || !str(v.path, 1024) || (v.vuln_class !== undefined && !str(v.vuln_class, 64)))
     invalid();
   return {
     method: v.method,
     path: v.path,
-    ...(v.path_digest ? { path_digest: v.path_digest as string } : {}),
     ...(v.vuln_class ? { vuln_class: v.vuln_class as string } : {}),
   };
 }
@@ -143,6 +137,7 @@ function observationOf(v: unknown): FollowupObservation {
     number: o.number,
     http_status: o.http_status,
     reviewable: o.reviewable,
+    matching_original_entries: strings(o.matching_original_entries, 128),
   };
 }
 function findingOf(v: unknown): FollowupFinding {
@@ -266,19 +261,12 @@ export async function saveFollowupReview(source: string, current: string, edit: 
   );
 }
 
-/** 표시 경로는 일반화될 수 있다. 실제 경로의 digest와 메서드 · 유형으로만 비교한다. */
+/** 서버가 실제 경로·메서드·유형을 대조한 연결만 사용한다. 표시 경로는 비교 키가 아니다. */
 export function evidenceFor(
   item: FollowupItem,
   run: FollowupRun,
 ): { finding: FollowupFinding; obs: FollowupObservation }[] {
-  const same = (o: FollowupObservation) =>
-    item.original_requests.some(
-      (r) =>
-        r.method === o.method &&
-        !!r.path_digest &&
-        r.path_digest === o.path_digest &&
-        (r.vuln_class ?? "") === (o.vuln_class ?? ""),
-    );
+  const same = (o: FollowupObservation) => o.matching_original_entries.includes(item.entry_id);
   return run.findings.flatMap((finding) =>
     finding.observations.filter((o) => o.reviewable && same(o)).map((obs) => ({ finding, obs })),
   );

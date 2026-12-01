@@ -105,19 +105,20 @@ type followupItem struct {
 type followupRequest struct {
 	Method     string `json:"method"`
 	Path       string `json:"path"`
-	PathDigest string `json:"path_digest,omitempty"`
+	PathDigest string `json:"-"` // server comparison only; unsalted hashes of common object IDs are reversible
 	VulnClass  string `json:"vuln_class,omitempty"`
 }
 
 type followupEvidence struct {
 	followupRequest
-	ID         string `json:"step_id"`
-	Digest     string `json:"binding_digest"`
-	Number     int    `json:"number"`
-	Status     int    `json:"http_status"`
-	Reviewable bool   `json:"reviewable"`
-	comparable bool
-	exactPath  string
+	ID                      string   `json:"step_id"`
+	Digest                  string   `json:"binding_digest"`
+	Number                  int      `json:"number"`
+	Status                  int      `json:"http_status"`
+	Reviewable              bool     `json:"reviewable"`
+	MatchingOriginalEntries []string `json:"matching_original_entries,omitempty"`
+	comparable              bool
+	exactPath               string
 }
 
 func sameFollowupRequest(a, b followupRequest) bool {
@@ -282,7 +283,7 @@ func followupReport(ctx context.Context, pool *sql.DB, job *diagnosisprep.Job, e
 	bind := diagnosticProductBinding{taskID: job.TaskID, jobID: job.ID, reader: productPolicySourceReader{endpoint: endpoint, principal: owner, jobID: job.ID}}
 	ctx = context.WithValue(ctx, diagnosticProductContextKey{}, bind)
 	return loadDiagnosticSnapshot(ctx, pool, id, func(tx *sql.Tx) (report.DiagnosticReport, error) {
-		return readDiagnosticEntries(ctx, tx, id, time.Now(), false, true)
+		return readDiagnosticEntries(ctx, tx, id, time.Now(), false, true, true)
 	})
 }
 
@@ -518,7 +519,26 @@ func (b *diagnosisManagementBridge) serveRemediationFollowup(w http.ResponseWrit
 		followupError(w, 404)
 		return
 	}
+	page.markFollowupMatches()
 	writeRemediationJSON(w, page)
+}
+
+// The UI receives only a server-verified link to the original entry. A path
+// digest would let readers enumerate common low-entropy object identifiers.
+func (p *followupDraft) markFollowupMatches() {
+	for i := range p.Current.Findings {
+		for j := range p.Current.Findings[i].Steps {
+			step := &p.Current.Findings[i].Steps[j]
+			if !step.Reviewable {
+				continue
+			}
+			for _, item := range p.Items {
+				if slices.ContainsFunc(item.OriginalRequests, func(r followupRequest) bool { return sameFollowupRequest(r, step.followupRequest) }) {
+					step.MatchingOriginalEntries = append(step.MatchingOriginalEntries, item.Entry)
+				}
+			}
+		}
+	}
 }
 
 func (p followupDraft) unreviewedReason() string {

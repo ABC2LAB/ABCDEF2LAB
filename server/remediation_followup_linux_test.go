@@ -276,8 +276,8 @@ func TestRemediationFollowupProduct(t *testing.T) {
 	}
 	step := findStep(t, p, proofEntry)
 	original := p.Items[0]
-	if !step.Reviewable || len(original.OriginalRequests) != 1 ||
-		original.OriginalRequests[0] != (followupRequest{Method: "GET", Path: "/safe", PathDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("/safe"))), VulnClass: "xss"}) {
+	if !step.Reviewable || len(step.MatchingOriginalEntries) != 1 || step.MatchingOriginalEntries[0] != a || step.PathDigest != "" || len(original.OriginalRequests) != 1 ||
+		original.OriginalRequests[0] != (followupRequest{Method: "GET", Path: "/safe", VulnClass: "xss"}) {
 		t.Fatal("원래 조치의 비교 근거 누락", original.OriginalRequests)
 	}
 	rev := int64(0)
@@ -313,6 +313,9 @@ func TestRemediationFollowupProduct(t *testing.T) {
 			candidate := findStep(t, request(t, "GET", get, token, nil, 200), entry)
 			if candidate.Reviewable != tc.reviewable {
 				t.Fatal("현재 회차 안에서의 관찰 적격 상태", candidate)
+			}
+			if len(candidate.MatchingOriginalEntries) != 0 || candidate.PathDigest != "" {
+				t.Fatal("서로 다른 근거가 연결되거나 내부 경로 digest가 공개됨", candidate)
 			}
 			bad := edit
 			bad.EvidenceEntry, bad.StepID, bad.BindingDigest = entry, candidate.ID, candidate.Digest
