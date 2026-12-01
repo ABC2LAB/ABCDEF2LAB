@@ -26,6 +26,9 @@ type OpenRouterCallResult struct {
 	// Rejected는 제공자가 요청 내용을 거부한 실패(400·413·422)다. 같은 요청을 다시 보내도 같은 결과라 다시 보내지 않는다.
 	// 청구는 확인하지 않았으므로 예약량을 쓴 것으로 둔다.
 	Rejected bool
+	// ContextOverflow는 그 거부가 요청이 모델 context를 넘는다는 뜻이라는 표시다(413, 또는 거부 본문의 오류 문구가 context
+	// 초과). 원문은 남기지 않는다. 모델 예산이 이 표시를 보고 하네스에 압축 뒤 다시 보낼 수 있는 오류를 넘긴다.
+	ContextOverflow bool
 	// RetryAfter는 요청 한도(429) 응답의 Retry-After 값이다(HasRetryAfter일 때만). 다시 보낼 때 기다릴 시간의 근거다.
 	RetryAfter                                                    time.Duration
 	HasRetryAfter                                                 bool
@@ -107,6 +110,15 @@ func (c *OpenRouterCall) rejected() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.result.Rejected = true
+}
+
+func (c *OpenRouterCall) contextOverflow() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.result.ContextOverflow = true
 }
 
 func (c *OpenRouterCall) succeeded(input, output, cost int64) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/modelguard"
+	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
 	"iter"
 	"slices"
@@ -14,6 +15,11 @@ import (
 )
 
 var ErrFirstDiagnosisModel = errors.New("first_diagnosis_model_binding_unavailable")
+
+// ErrFirstDiagnosisModelContextOverflow는 제공자가 요청을 모델 context를 넘는다고 거부했다는 뜻이다. 입력 예약은 context로
+// 상한을 두고 보내므로(바이트로 거부하지 않음) context를 넘는지는 제공자가 판정한다. 하네스가 이 오류를 보고 대화를 한 번
+// 압축한 뒤 다시 보내도록 문구에 "context length"를 담는다(norma compaction.IsOverflow). 제공자 원문은 싣지 않는다.
+var ErrFirstDiagnosisModelContextOverflow = errors.New("first_diagnosis_model_context_length_exceeded: context length exceeded")
 
 // 첫 모드만 실제 단일 task/profile을 고정한다. ModelTag를 SDK 모델 이름으로 바꾸지 않는다.
 type firstDiagnosisModelPin struct {
@@ -237,7 +243,15 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), req)
 		settleErr := budget.settle(reserved, usage, callErr)
 		rateLimited = callErr != nil && budget.callRateLimited(reserved)
-		rejected = callErr != nil && budget.callRejected(reserved)
+		// context 초과 거부는 같은 요청을 다시 보내도 같은 결과라 다시 보내지 않는다. 예산 오류에 고정 문구 오류를 함께 실어
+		// 하네스가 압축 뒤 다시 보내게 한다(2026-12-01: 바이트로 보내기 전에 거부하던 것을 고친 뒤 진짜 초과는 여기로 온다).
+		// OpenRouter transport는 거부 본문을 버리고 정책 오류만 돌려주므로 호출 칸의 표시로 본다. 로컬 경로는 제공자 오류
+		// 문구가 그대로 와서 문구로 본다.
+		overflow := callErr != nil && (budget.callContextOverflow(reserved) || compaction.IsOverflow(callErr))
+		rejected = callErr != nil && (budget.callRejected(reserved) || overflow)
+		if overflow && settleErr != nil {
+			settleErr = errors.Join(settleErr, ErrFirstDiagnosisModelContextOverflow)
+		}
 		if rateLimited {
 			retryAfter, hasRetryAfter = reserved.retryAfter()
 		}

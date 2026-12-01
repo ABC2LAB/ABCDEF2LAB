@@ -5,8 +5,10 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/modelguard"
+	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -51,11 +54,16 @@ func (*budgetConcurrentProvider) Stream(context.Context, llm.CompletionRequest) 
 type budgetFlakyProvider struct {
 	calls    atomic.Int64
 	failures int64
-	usage    llm.Usage
+	// failure는 실패 때 돌려줄 오류다(비우면 합성 요청 한도).
+	failure error
+	usage   llm.Usage
 }
 
 func (p *budgetFlakyProvider) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	if p.calls.Add(1) <= p.failures {
+		if p.failure != nil {
+			return llm.Message{}, "", llm.Usage{}, p.failure
+		}
 		return llm.Message{}, "", llm.Usage{}, errors.New("합성 요청 한도")
 	}
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("owned synthetic completion")}}, "stop", p.usage, nil
@@ -366,6 +374,87 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		// 다음 호출은 막히지 않는다.
 		if err := budgetAwaitResult(t, call(ctx, wrap(t, b, &budgetFlakyProvider{usage: knownUsage}))); err != nil {
 			t.Fatal("call after a rejected request blocked", err)
+		}
+	})
+	// 바이트로는 창(65536)을 넘는 요청(JSON 70000바이트 남짓). 실제 토큰 수는 제공자만 안다.
+	overWindowBytes := llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText(strings.Repeat("a", 70000))}}
+	if reservedInputFor(t, overWindowBytes) <= 65536 {
+		t.Fatal("fixture 요청이 바이트로 창을 넘지 않음")
+	}
+	t.Run("request_larger_than_window_in_bytes_sent", func(t *testing.T) {
+		// 바이트로는 창을 넘지만 실제 토큰은 창 안인 요청은 거부하지 않고 보낸다. 예약은 창만큼이고 정산은 실제 사용량이다
+		// (2026-12-01 crAPI 탐색: 입력 74,920토큰 대화의 다음 호출을 바이트 기준으로 보내기 전에 거부해 탐색이 66건에서 끝났다).
+		ctx, cancel := context.WithCancel(f.Context)
+		defer cancel()
+		b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 2, InputTokens: 2 * 65536, OutputTokens: 256}, 65536, 128, noop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider := &budgetFlakyProvider{usage: llm.Usage{InputTokens: 20000, OutputTokens: 1}}
+		if _, _, _, err := wrap(t, b, provider).Complete(ctx, overWindowBytes); err != nil || provider.calls.Load() != 1 {
+			t.Fatalf("바이트로 창을 넘는 요청이 거부됨: calls=%d err=%v", provider.calls.Load(), err)
+		}
+		if u := b.Snapshot(); u.Requests != 1 || !u.UsageKnown || u.InputTokens != 20000 || u.ReservedInputTokens != 65536 {
+			t.Fatalf("창 예약·실제 정산 불일치 %+v", u)
+		}
+	})
+	t.Run("request_over_window_rejected_for_compaction", func(t *testing.T) {
+		// 진짜로 창을 넘는 요청은 제공자가 판정한다(context 초과 거부). 같은 요청은 다시 보내지 않고 예약량(창)으로 정산하며,
+		// 하네스가 대화를 압축한 뒤 다시 보낼 수 있게 context 초과 오류를 함께 돌려준다(제공자 원문은 싣지 않음). 다음 호출은
+		// 막히지 않는다.
+		ctx, cancel := context.WithCancel(f.Context)
+		defer cancel()
+		b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 3, InputTokens: 3 * 65536, OutputTokens: 384}, 65536, 128, noop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+		provider := &budgetFlakyProvider{failures: 1, usage: knownUsage, failure: errors.New(
+			`400 Bad Request: {"error":{"message":"This endpoint's maximum context length is 65536 tokens. However, you requested about 90000 tokens"}}`)}
+		_, _, _, err = wrap(t, b, provider).Complete(ctx, overWindowBytes)
+		if !errors.Is(err, ErrFirstDiagnosisModelBudget) || !errors.Is(err, ErrFirstDiagnosisModelContextOverflow) || !compaction.IsOverflow(err) || provider.calls.Load() != 1 {
+			t.Fatalf("창 초과 거부 처리: calls=%d err=%v", provider.calls.Load(), err)
+		}
+		if strings.Contains(err.Error(), "90000") {
+			t.Fatal("제공자 원문이 오류에 실림")
+		}
+		if u := b.Snapshot(); u.Requests != 1 || !u.UsageKnown || u.UnknownUsageCalls != 1 || u.InputTokens != 65536 {
+			t.Fatalf("창 초과 거부 정산 %+v", u)
+		}
+		if _, _, _, err := wrap(t, b, provider).Complete(ctx, syntheticRequest); err != nil {
+			t.Fatal("창 초과 거부 뒤 다음 호출이 막힘", err)
+		}
+		// 다른 실패(요청 한도)는 context 초과로 보이지 않는다.
+		other := &budgetFlakyProvider{failures: 3, usage: knownUsage}
+		if _, _, _, err := wrap(t, b, other).Complete(ctx, syntheticRequest); err == nil || compaction.IsOverflow(err) || errors.Is(err, ErrFirstDiagnosisModelContextOverflow) {
+			t.Fatal("다른 실패가 context 초과로 보임", err)
+		}
+	})
+	t.Run("openrouter_over_window_marked_on_slot", func(t *testing.T) {
+		// 제품 OpenRouter 경로: transport는 거부 본문을 버리고 정책 오류만 돌려준다. 그래서 오류 문구가 아니라 호출 칸의 context
+		// 초과 표시(transport가 남김, llmpolicy TestOpenRouterContextOverflowRejectionMarksSlot)로 압축 오류를 붙인다. 다른 요청
+		// 내용 거부는 붙이지 않는다. 둘 다 다시 보내지 않는다(#1048 이동찬·윤재상 P2).
+		policyErr := fmt.Errorf("Post %q: %w", llmpolicy.OpenRouterBaseURL+"/chat/completions", llmpolicy.ErrOpenRouterPolicy)
+		if compaction.IsOverflow(policyErr) {
+			t.Fatal("fixture 정책 오류 문구가 이미 context 초과로 보임")
+		}
+		for _, overflow := range []bool{true, false} {
+			ctx, cancel := context.WithCancel(f.Context)
+			b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 2, InputTokens: 2 * 65536, OutputTokens: 256}, 65536, 128, noop)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+			b.rejectedCall = func(*firstDiagnosisModelCall) bool { return true }
+			b.overflowCall = func(*firstDiagnosisModelCall) bool { return overflow }
+			provider := &budgetFlakyProvider{failures: 1, usage: knownUsage, failure: policyErr}
+			_, _, _, err = wrap(t, b, provider).Complete(ctx, overWindowBytes)
+			cancel()
+			if !errors.Is(err, ErrFirstDiagnosisModelBudget) || provider.calls.Load() != 1 ||
+				errors.Is(err, ErrFirstDiagnosisModelContextOverflow) != overflow || compaction.IsOverflow(err) != overflow {
+				t.Fatalf("OpenRouter 거부(context 초과 %v): calls=%d err=%v", overflow, provider.calls.Load(), err)
+			}
 		}
 	})
 	t.Run("request_limit_after_wait", func(t *testing.T) {
