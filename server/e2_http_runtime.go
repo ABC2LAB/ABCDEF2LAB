@@ -219,6 +219,62 @@ type E2HTTPRuntimeOptions struct {
 	PlannerLimits agent.E2HTTPPlannerLimits
 	// WebSearch는 진단 Planner·Worker의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 비어 있으면 검색 도구가 없다.
 	WebSearch agent.E2HTTPWebSearch
+	// Accounts는 실행 정책에 결속한 시험 계정의 라벨·역할 진술·계정 판 참조다(값 없음). Planner 계정 요약에만 쓴다(계약
+	// multi-account-authorization §6). 비어 있으면 Planner 입력이 계정 기능 전과 같다.
+	Accounts []E2HTTPPlannerAccountBinding
+}
+
+// E2HTTPPlannerAccountBinding은 Planner 계정 요약의 결속 쪽 값이다. Ref는 E② 관찰의 계정 귀속(CandidateAccountRevision)과 같은 값이다.
+type E2HTTPPlannerAccountBinding struct {
+	Label                 string
+	Role                  string
+	RoleReconfirmRequired bool
+	Ref                   string
+}
+
+// e2HTTPPlannerAccountBindings는 결속 정책의 계정을 Planner 요약용으로 옮긴다.
+func e2HTTPPlannerAccountBindings(auth *E2HTTPFileAuth) []E2HTTPPlannerAccountBinding {
+	if auth == nil {
+		return nil
+	}
+	out := make([]E2HTTPPlannerAccountBinding, 0, len(auth.Accounts))
+	for _, a := range auth.Accounts {
+		out = append(out, E2HTTPPlannerAccountBinding{Label: a.Label, Role: a.Role, RoleReconfirmRequired: a.RoleReconfirmRequired,
+			Ref: CandidateAccountRevision(a.Label, a.Credential.SHA256)})
+	}
+	return out
+}
+
+// plannerAccountsLocked는 Planner 한 회의 계정 요약이다: 결속 역할 + 지금 인증 상태(auth, 호출자가 잠금 전에 읽음) + 이번 회차
+// 진단 결과에서 E②가 그 계정으로 귀속한 요청 수. 결속 계정이 없으면 nil이다. 자격·세션 값은 없다. 호출자는 t.mu를 보유한다.
+func (r *E2HTTPRuntime) plannerAccountsLocked(t *e2HTTPRuntimeTask, auth map[string]string) []agent.E2HTTPPlannerAccount {
+	if len(r.options.Accounts) == 0 {
+		return nil
+	}
+	byRef := map[string]int{}
+	out := make([]agent.E2HTTPPlannerAccount, 0, len(r.options.Accounts))
+	for i, a := range r.options.Accounts {
+		out = append(out, agent.E2HTTPPlannerAccount{Label: a.Label, Role: a.Role, RoleReconfirmRequired: a.RoleReconfirmRequired, Auth: auth[a.Label]})
+		if a.Ref != "" {
+			byRef[a.Ref] = i
+		}
+	}
+	if t == nil {
+		return out
+	}
+	for _, result := range t.results {
+		for _, obs := range result.Call.Observations {
+			i, ok := byRef[obs.RequestAccountRef]
+			if !ok || obs.RequestAccountRef == "" || !obs.ForwardAttempted {
+				continue
+			}
+			out[i].Requests++
+			if obs.ResponseComplete && (obs.StatusCode == 401 || obs.StatusCode == 403) {
+				out[i].Denied++
+			}
+		}
+	}
+	return out
 }
 
 func (E2HTTPRunOptions) String() string       { return "server.E2HTTPRunOptions[protected]" }
@@ -658,6 +714,11 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 			return ctx, r.planningFailed(ctx, "blocked", "planning_workflow_blocked", err)
 		}
 	}
+	// 계정 인증 상태는 t.mu를 잡기 전에 읽는다(currentAccountAuth가 task.mu를 잠근다).
+	var accountAuth map[string]string
+	if len(r.options.Accounts) > 0 {
+		accountAuth, _ = r.currentAccountAuth(false)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -698,7 +759,8 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	// 다른 계획이 실패로 기록되며 표시를 지워 원래 결함(범위 대기 회차의 failed)으로 돌아가지 않게 하려는 것이다.
 	r.planTimeBudget.Delete(task.ID)
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
-	return agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch), nil
+	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
+	return agent.WithE2HTTPPlannerAccounts(planning, r.plannerAccountsLocked(t, accountAuth)), nil
 }
 
 // 원격 실행에서는 러너가 대상 컨테이너 ID를 eval-e2에 bind한다. 엔진은 그 값을 알 수 없다.

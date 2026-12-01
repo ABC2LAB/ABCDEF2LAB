@@ -10,14 +10,37 @@ import "net/http"
 // 영향을 주지 않는다. 오류를 돌려주지 않으며 짧게 끝나야 한다. 경로 원문을 감사 저널·영수증·trusted에 넣지 않는다.
 type AttemptPathObserver func(r Receipt, escapedPath string)
 
-func (c *Call) observeAttemptPath(req *http.Request, r Receipt) {
-	observer := c.e.cfg.AttemptPathObserver
-	if observer == nil {
+// AttemptObservation은 제품 화면용 시도 기록 한 건이다(AttemptObserver). 계정 귀속 두 칸은 진단 관찰(HTTPObservation)의
+// RequestAuthContext·RequestAccountRef와 같은 시점·같은 계산으로 정한 값이다(값·헤더 이름 없음). 전달을 시도하지 않은
+// 시도는 둘 다 빈 값이다. AccountRef가 빈 값이면 실제로 실은 자격을 한 계정에 묶지 못한 것이다(세션 없음·섞임·미확인).
+type AttemptObservation struct {
+	EscapedPath string
+	AuthContext string
+	AccountRef  string
+}
+
+// AttemptObserver는 제품 실행의 화면용 시도 기록 훅이다(경로 원문 + 계정 귀속, docs/contracts/multi-account-authorization.md
+// §3-1). AttemptPathObserver와 같은 때·같은 규칙으로 불리고, 허용 판단·송신·감사·계수에 영향을 주지 않는다. 계정 귀속은
+// 표시·집계용이고 감사 저널·영수증에 넣지 않는다.
+type AttemptObserver func(r Receipt, o AttemptObservation)
+
+func (c *Call) observeAttemptPath(req *http.Request, r Receipt, account ...string) {
+	pathObserver, observer := c.e.cfg.AttemptPathObserver, c.e.cfg.AttemptObserver
+	if pathObserver == nil && observer == nil {
 		return
 	}
 	path := ""
 	if req != nil && req.URL != nil {
 		path = req.URL.EscapedPath()
 	}
-	observer(r, path)
+	if pathObserver != nil {
+		pathObserver(r, path)
+	}
+	if observer != nil {
+		o := AttemptObservation{EscapedPath: path}
+		if len(account) == 2 {
+			o.AuthContext, o.AccountRef = account[0], account[1]
+		}
+		observer(r, o)
+	}
 }

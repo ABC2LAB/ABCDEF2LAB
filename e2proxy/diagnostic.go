@@ -67,9 +67,12 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
 	return out
 }
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence) {
+
+// observeHTTP는 진단 관찰 한 건을 남기고, 그 관찰의 계정 귀속(RequestAuthContext·RequestAccountRef)을 돌려준다. 화면용
+// 시도 기록(AttemptObserver)이 같은 값을 쓴다. 관찰을 남기지 않으면 둘 다 빈 값이다.
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence) (authContext, accountRef string) {
 	if req == nil || req.URL == nil {
-		return
+		return "", ""
 	}
 	// 승인된 prefix만 위치 의미로 남긴다. 실제 trailing 자원값·query·host는 보존하지 않는다.
 	prefix := ""
@@ -121,10 +124,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			}
 		}
 		obs.RequestAuthContext = requestAuthContext(sentHeaders, c.e.cfg.TargetCredentialHeader)
-		if c.e.cfg.ResolveSentAccount != nil {
+		// 알 수 없는 헤더는 다른 자격일 수 있다. 알려진 세션 하나가 맞더라도 혼합 가능성을 버리지 않는다.
+		if obs.RequestAuthContext != "unknown" && c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
 		}
 	}
+	// 관찰 목록이 상한에 걸려도 화면용 시도 기록은 같은 계정 귀속을 받는다.
+	authContext, accountRef = obs.RequestAuthContext, obs.RequestAccountRef
 	if resp != nil && r.ResponseReceived && r.ResponseComplete {
 		obs.ResponseMediaClass = diagnosticMediaClass(resp.Header.Get("Content-Type"))
 		if (method == http.MethodGet || method == http.MethodHead) && r.StatusCode == http.StatusOK {
@@ -174,6 +180,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		c.e.responseEvidenceBytes += encodedBytes
 		c.responseEvidence = append(c.responseEvidence, *attached)
 	}
+	return authContext, accountRef
 }
 
 // 응답 근거 크기 상한이다. 근거 하나는 저장 관찰 행(4096바이트)에 Host 증빙과 같이 들어가야 하고, 실행 전체 근거는 원격 실행
