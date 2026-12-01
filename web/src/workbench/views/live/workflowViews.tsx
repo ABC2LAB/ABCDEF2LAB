@@ -1274,7 +1274,8 @@ function FoundPaths({
         </div>
         {bar}
         {/* '제외' 거르기에는 새 점검에서 넣은 제외 경로 패턴을 먼저 보인다(사용자 11/17 '제외 경로가 안 나옴'). 서버는 이 경로를
-            탐색부터 방문하지 않아(diagnosisflow allowedPath · 탐색 경계) 아래 목록에는 다른 페이지 링크로 발견된 것만 나온다 */}
+            탐색부터 방문하지 않아(diagnosisflow allowedPath · 탐색 경계) 아래 목록에는 다른 페이지 링크로 발견된 것만 나온다.
+            그 안내 문장은 두지 않는다(사용자 12/01) */}
         {filter === "ex" && excludedInput.length ? (
           <section className={s.exin} aria-label="새 점검에서 뺀 경로">
             <div className={s["exin-h"]}>새 점검에서 뺀 경로</div>
@@ -1285,10 +1286,6 @@ function FoundPaths({
                 </span>
               ))}
             </div>
-            <p className={s.help}>
-              이 경로는 탐색 · 진단에서 아예 보내지 않아 아래 목록에 없을 수 있습니다. 다른 페이지 링크로 발견된 것만
-              아래 '제외'에 나옵니다.
-            </p>
           </section>
         ) : null}
         <div id="sTree">
