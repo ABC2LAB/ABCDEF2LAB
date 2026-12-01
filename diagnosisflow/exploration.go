@@ -35,6 +35,9 @@ var ErrExplorationClosed = errors.New("exploration_session_closed")
 // 보이며, 부른 쪽이 "경계가 상한으로 먼저 닫아 못 읽음"과 순번·결속·관찰·저장 실패를 가르는 데만 쓴다(#1039 리뷰).
 var ErrExplorationReaderClosed = errors.New("exploration_reader_session_unavailable")
 
+// ErrExplorationPaused는 흐름이 일시정지 중이라 마감 단계의 관찰 싣기를 건너뛰었다는 뜻이다(ReportCapCloseObserved).
+var ErrExplorationPaused = errors.New("exploration_paused")
+
 // ExplorationBinding은 모델 입력이 아니라 호스트가 연 세션의 결속이다.
 type ExplorationBinding struct {
 	SessionRef     string `json:"session_ref"`
@@ -263,7 +266,14 @@ func (c *Controller) ReportCapCloseObserved(ctx context.Context, b ExplorationBi
 	if err != nil {
 		return 0, err
 	}
-	return c.reportObservedRecord(ctx, b, seq, o)
+	// 마감의 일부라 일시정지가 풀리기를 기다리지 않는다(#1063 재상 봇 P2): 기다리면 마감 시간 몫을 다 써 탐색 실패로 끝난다.
+	// 멈춰 있으면 싣지 않고(이 PR 전과 같음) 부른 쪽이 남은 순번을 건너뛰고 마감을 이어 간다.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.record.Snapshot.Paused {
+		return 0, ErrExplorationPaused
+	}
+	return c.recordObservedLocked(ctx, b, seq, o)
 }
 func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
 	// 진행 중 응답은 버리지 않고 재개를 기다린다. 일시정지는 결속 실패가 아니다.
@@ -278,6 +288,11 @@ func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBind
 		c.mu.Unlock()
 	}
 	defer c.mu.Unlock()
+	return c.recordObservedLocked(ctx, b, seq, o)
+}
+
+// recordObservedLocked는 검증한 관찰 하나를 발견 목록에 싣는다. c.mu를 잡고 부른다.
+func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
 	if c.poisoned || c.record.Exploration == nil || c.record.Exploration.Binding != b || c.record.Exploration.ClosedReason != "" || c.record.Snapshot.Stage != "crawling" || c.record.Snapshot.Paused || c.binding.Current() != nil {
 		return 0, ErrExplorationBinding
 	}

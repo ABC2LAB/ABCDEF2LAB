@@ -21,7 +21,7 @@ import (
 // 후속, 사용자 결정 2026-12-01: #1038 뒤로 거의 모든 회차가 상한에 닿아 매번 마지막 관찰이 진단에서 빠졌다). 같은 경로면 기존
 // 발견에 합치고, 마감 뒤에 끝난 요청은 싣지 않는다. 흐름 탐색 수는 실은 만큼 늘고(경계 수와 맞춤) 예산에 쓰는 경계 몫은 그대로다.
 func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) {
-	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패).
+	// variant: none(상한 마감 순번 통로 없음, 지금 동작), with(통로 있음), error(통로가 실패), paused(통로 있음 + 상한 직전 일시정지).
 	run := func(t *testing.T, variant string) (diagnosisflow.Snapshot, ExplorationPipelineResult) {
 		server, task, o, b, browser, http, _ := pipelineFixture(t)
 		audited, finalized := false, false
@@ -42,6 +42,16 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 			var capClose []uint64
 			host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
 				if http.navigate.Load() > 0 && !stopped {
+					if variant == "paused" {
+						// 운영자가 탐색 중에 멈춰 둔 채 상한에 닿는 경우(#1063 재상 봇 P2). 마감은 일시정지를 기다리지 않는다.
+						snap, err := o.Workflow.Snapshot()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := o.Workflow.Command(ctx, "ARTEX", "pause", "pause-before-cap", snap.Revision, nil); err != nil {
+							t.Fatal(err)
+						}
+					}
 					// 도구가 끝낸 관찰 셋을 발견에 싣기 전에 경계가 상한으로 닫힌다. 셋째는 이미 발견에 있는 경로다(합침).
 					// 닫힌 뒤에 끝난 요청(after-close)은 상한 마감 행에 없다.
 					reader.mu.Lock()
@@ -67,7 +77,7 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 				host.CapCloseSequences = func(context.Context, diagnosisflow.ExplorationBinding) ([]uint64, error) {
 					return nil, diagnosisflow.ErrUnavailable
 				}
-			case "with":
+			case "with", "paused":
 				host.CapCloseSequences = func(_ context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
 					if fb != reader.binding {
 						return nil, diagnosisflow.ErrExplorationBinding
@@ -113,9 +123,17 @@ func TestExplorationPipelineWorkerBoundaryCapContinuesToDiagnosis(t *testing.T) 
 	without, withoutResult := run(t, "none")
 	with, withResult := run(t, "with")
 	failing, _ := run(t, "error")
+	// 일시정지 중 상한 마감: 이 PR 전처럼 PARTIAL·cap_exhausted로 진단에 넘어가고(run이 확인), 상한 직전 관찰은 싣지 않는다.
+	paused, pausedResult := run(t, "paused")
+	if pausedResult.Charge != withoutResult.Charge {
+		t.Fatalf("일시정지 마감에서 경계 몫이 바뀜: %+v", pausedResult.Charge)
+	}
 	for _, path := range []string{"/read/last-one", "/read/last-two", "/read/after-bad"} {
 		if n, _ := count(failing, path); n != 0 {
 			t.Fatalf("상한 마감 순번을 못 읽었는데 %s가 발견에 들어감", path)
+		}
+		if n, _ := count(paused, path); n != 0 {
+			t.Fatalf("일시정지 중 마감에서 %s를 실음", path)
 		}
 		if n, _ := count(without, path); n != 0 {
 			t.Fatalf("상한 마감 순번 없이 %s가 발견에 들어감", path)
