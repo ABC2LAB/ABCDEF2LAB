@@ -273,8 +273,9 @@ func knownOrdinaryObservationHeader(name string) bool {
 	if reservedAttributionHeader(name) {
 		return true
 	}
+	// 표준 전송·조건·Fetch Metadata 헤더는 계정 신원이 아니다. 임의 X-*·Sec-*는 자격을 실을 수 있으므로 계속 unknown으로 둔다.
 	switch http.CanonicalHeaderKey(name) {
-	case "Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "Content-Type", "X-Requested-With":
+	case "Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "Content-Type", "Content-Length", "Origin", "Referer", "Cache-Control", "Pragma", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "Range", "Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-User", "X-Requested-With":
 		return true
 	}
 	return false

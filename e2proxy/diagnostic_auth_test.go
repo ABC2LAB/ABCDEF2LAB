@@ -131,6 +131,8 @@ func TestRequestAuthContextKeepsOnlyCredentialHeaderPresence(t *testing.T) {
 		{http.Header{"X-Api-Key": {"synthetic-secret"}}, "unknown"},
 		{http.Header{"Authorization": {"Bearer synthetic-secret"}, "X-Api-Key": {"synthetic-secret"}}, "unknown"},
 		{http.Header{"Accept": {"application/json"}}, "none"},
+		{http.Header{"Content-Length": {"2"}, "Origin": {"https://target.example"}, "Referer": {"https://target.example/form"}, "Cache-Control": {"no-cache"}, "Sec-Fetch-Site": {"same-origin"}}, "none"},
+		{http.Header{"Cookie": {"sid=synthetic-secret"}, "X-Csrf-Token": {"synthetic-other"}}, "unknown"},
 	} {
 		got := requestAuthContext(tc.headers)
 		if got != tc.want {
@@ -140,6 +142,43 @@ func TestRequestAuthContextKeepsOnlyCredentialHeaderPresence(t *testing.T) {
 		if err != nil || strings.Contains(string(encoded), "synthetic-secret") || strings.Contains(string(encoded), "sid") {
 			t.Fatalf("credential leaked into observation projection: %s %v", encoded, err)
 		}
+	}
+}
+
+func TestPostWithOrdinaryHeadersKeepsSentAccountAttribution(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 3)
+	cfg.Rules[0].Methods = []string{http.MethodPost}
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.SelectedAccountRef = strings.Repeat("a", 64)
+	cfg.SelectedSessionHeaders = func() (http.Header, bool) { return http.Header{"Cookie": {"sid=synthetic"}}, true }
+	cfg.ResolveSentAccount = func(h http.Header) string {
+		if h.Get("Cookie") == "sid=synthetic" {
+			return cfg.SelectedAccountRef
+		}
+		return ""
+	}
+	var attempts []AttemptObservation
+	cfg.AttemptObserver = func(_ Receipt, o AttemptObservation) { attempts = append(attempts, o) }
+	_, call := coreOpen(t, cfg)
+	request, err := http.NewRequest(http.MethodPost, target.URL+"/allowed", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Length", "2")
+	request.Header.Set("Origin", target.URL)
+	request.Header.Set("Referer", target.URL+"/form")
+	response, receipt, err := call.Do(t.Context(), request)
+	if err != nil || response == nil || !receipt.ForwardAttempted {
+		t.Fatalf("post not sent: %+v %v", receipt, err)
+	}
+	response.Body.Close()
+	got := call.Result().Observations
+	if len(got) != 1 || len(attempts) != 1 || got[0].RequestAuthContext != "cookie" ||
+		got[0].RequestAccountRef != cfg.SelectedAccountRef || attempts[0].AccountRef != cfg.SelectedAccountRef {
+		t.Fatalf("ordinary POST headers hid account: observations=%+v attempts=%+v", got, attempts)
 	}
 }
 
