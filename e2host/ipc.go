@@ -288,11 +288,12 @@ const (
 
 // verification은 근거 조회 하나다. Host가 아직 못 답하면(ErrNotReady) 시한 안에서 다시 묻는다. 묻는 동안만 연결 잠금을
 // 잡아, 그 사이 송신 중이던 시도의 결과 기록(Record)이 같은 연결로 나갈 수 있게 한다. 시한 안에 못 받으면 ErrNotReady를
-// 돌려주고, 부른 쪽은 그 근거만 없는 것으로 친다(연결·클라이언트는 그대로 쓴다).
+// 돌려주고, 부른 쪽은 그 근거만 없는 것으로 친다. 응답을 모두 읽은 경우에는 연결도 그대로 쓴다.
 //
 // 시한(notReadyDeadline)은 다시 묻는 조회가 진행 중일 때도 지킨다(#1043 이동찬 P2: Host 응답이 늦으면 소켓 시한 20초까지
 // 기다려 6초 넘게 걸렸다). 다시 묻는 조회가 시한에 끊기면 응답을 다 못 읽은 연결이라 클라이언트를 실패로 두고 다시 쓰지
-// 않는다(ErrUnavailable). 첫 조회는 이 PR 전처럼 부른 쪽 시한(소켓 시한 20초 안)으로 묻는다.
+// 않는다. 다만 근거 판정에는 ErrNotReady로 알려 저널 손상과 구별한다. 첫 조회는 이 PR 전처럼 부른 쪽 시한(소켓 시한
+// 20초 안)으로 묻는다.
 func (c *Client) verification(ctx context.Context, request message) (Verification, error) {
 	if c == nil || ctx == nil {
 		return Verification{}, ErrUnavailable
@@ -314,6 +315,15 @@ func (c *Client) verification(ctx context.Context, request message) (Verificatio
 			return Verification{Event: *response.Event, Checkpoint: *response.Checkpoint}, nil
 		}
 		if !errors.Is(err, ErrNotReady) {
+			// 이미 not_ready였던 조회의 재시도가 자체 시한에 걸린 경우다. 응답을 다 읽지 못한
+			// 연결은 exchangeReply가 실패 상태로 두지만, 근거 판정에는 저널 손상이 아닌
+			// 확인 대기 종료로 전한다. 부른 쪽 취소나 시한 전 전송 오류는 그대로 실패다.
+			// 소켓의 SetDeadline이 먼저 만료되고 context의 Done 신호는 아직 전달되지
+			// 않은 경계에서도, 재시도 시한이 지났으면 같은 대기 종료로 분류한다.
+			if call == retryCtx && errors.Is(err, ErrUnavailable) &&
+				!time.Now().Before(deadline) && ctx.Err() == nil {
+				return Verification{}, ErrNotReady
+			}
 			return Verification{}, err
 		}
 		// 다음 조회가 시한(전체 시한과 부른 쪽 시한 중 이른 쪽) 안에 끝날 여유가 없으면 다시 묻지 않는다. 조회 도중에 시한이
