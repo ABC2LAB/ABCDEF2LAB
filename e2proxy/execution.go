@@ -1289,7 +1289,8 @@ func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compi
 		var pathOK bool
 		switch {
 		case r.IDQuery != "":
-			pathOK = p == r.PathPrefix && req.URL.Fragment == "" && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
+			// 조각(#)이 있는 요청은 canonicalAuthority가 이미 거부한다.
+			pathOK = p == r.PathPrefix && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
 		case req.URL.RawQuery != "":
 			pathOK = false
 		case purpose == PurposeE3Read:
