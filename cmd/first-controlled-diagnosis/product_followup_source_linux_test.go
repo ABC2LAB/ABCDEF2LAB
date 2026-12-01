@@ -13,14 +13,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/e3contract/e3fake"
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/server"
 )
 
 // followupSourceFixture는 실제 동결 파일·확정 단계 결과 파일을 회차 디렉터리에 두고, 제품 판정 저장(storeVerdicts)과 같은 방식으로
@@ -96,15 +99,15 @@ func followupSourceFixture(t *testing.T) (runs string, v productFollowupVerdict,
 func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 	runs, v, res := followupSourceFixture(t)
 	original := map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"}
-	var asked db.ProductBinding
-	src, reason := productFollowupSource(t.Context(), runs, v, func(_ context.Context, b db.ProductBinding) (map[string]string, error) {
-		asked = b
+	var asked productFollowupVerdict
+	src, reason := productFollowupSource(t.Context(), runs, v, func(_ context.Context, got productFollowupVerdict) (map[string]string, error) {
+		asked = got
 		return original, nil
 	})
 	if reason != "" {
 		t.Fatal(reason)
 	}
-	if asked != v.Binding || src.ResourceType != "note" || src.Verdict != oracle.Confirmed || len(src.Writes) != 1 || src.Accounts["tester-a"] != "sha-a" {
+	if asked != v || src.ResourceType != "note" || src.Verdict != oracle.Confirmed || len(src.Writes) != 1 || src.Accounts["tester-a"] != "sha-a" {
 		t.Fatalf("Source: %+v", src)
 	}
 	plan, reason := followup.Prepare(src, followup.Current{Accounts: map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"},
@@ -125,7 +128,7 @@ func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 
 // 판정 행과 회차 보호 입력이 서로 맞지 않거나 읽을 수 없으면 송신 없이 original_request_unavailable이다.
 func TestProductFollowupSourceRefusals(t *testing.T) {
-	ok := func(context.Context, db.ProductBinding) (map[string]string, error) {
+	ok := func(context.Context, productFollowupVerdict) (map[string]string, error) {
 		return map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"}, nil
 	}
 	write := func(t *testing.T, runs, name string, edit func([]byte) []byte) {
@@ -180,8 +183,10 @@ func TestProductFollowupSourceRefusals(t *testing.T) {
 				t.Fatal("remove")
 			}
 		}},
-		"accounts unreadable": {accounts: func(context.Context, db.ProductBinding) (map[string]string, error) { return nil, errors.New("x") }},
-		"accounts empty":      {accounts: func(context.Context, db.ProductBinding) (map[string]string, error) { return map[string]string{}, nil }},
+		"accounts unreadable": {accounts: func(context.Context, productFollowupVerdict) (map[string]string, error) { return nil, errors.New("x") }},
+		"accounts empty": {accounts: func(context.Context, productFollowupVerdict) (map[string]string, error) {
+			return map[string]string{}, nil
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			runs, v, _ := followupSourceFixture(t)
@@ -200,5 +205,70 @@ func TestProductFollowupSourceRefusals(t *testing.T) {
 	runs, v, _ := followupSourceFixture(t)
 	if _, reason := productFollowupSource(t.Context(), runs, v, nil); reason != followup.ReasonOriginalRequestUnavailable {
 		t.Fatal("계정 읽기 없음")
+	}
+}
+
+// 원래 계정 판은 그 회차 실행 결속(policy.json + 해시가 맞는 authority.json)에서만 읽는다. 결속이 판정 행과 다르거나 지금 발급
+// 규칙(run-<job>·policy-<job>)이 아니면 읽지 않는다.
+func TestProductFollowupRunAccounts(t *testing.T) {
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	issued := func(p *server.E2HTTPFilePolicy) {
+		p.RunRef, p.PolicyRef = "run-"+liveJob, "policy-"+liveJob
+		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{
+			{Label: "tester-a", Credential: server.E2HTTPFilePin{File: "account-a.json", SHA256: sha("e")}},
+			{Label: "tester-b", Credential: server.E2HTTPFilePin{File: "account-b.json", SHA256: sha("f")}}}
+	}
+	verdict := productFollowupVerdict{TaskID: 9, ResourceType: "note", Value: oracle.Confirmed, RecordIntact: true,
+		Binding: db.ProductBinding{JobRef: liveJob, RunRef: "run-" + liveJob, E2PolicyRef: "policy-" + liveJob}}
+	runs, _ := liveRunFixtureWith(t, nil, issued)
+	got, err := productFollowupRunAccounts(runs)(t.Context(), verdict)
+	if err != nil || len(got) != 2 || got["tester-a"] != sha("e") || got["tester-b"] != sha("f") {
+		t.Fatalf("계정 판: %v %v", got, err)
+	}
+	for name, tc := range map[string]struct {
+		change func(*server.E2HTTPFilePolicy)
+		edit   func(t *testing.T, runs string, v *productFollowupVerdict)
+	}{
+		"task differs":      {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.TaskID = 8 }},
+		"run ref differs":   {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.RunRef = "run-other" }},
+		"e2 policy differs": {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.E2PolicyRef = "policy-other" }},
+		"other job":         {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = "job-other" }},
+		"job escapes":       {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = ".." }},
+		"run ref not issued": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.RunRef = "run-live" },
+			edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.RunRef = "run-live" }},
+		"policy ref not issued": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.PolicyRef = "policy-live" },
+			edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.E2PolicyRef = "policy-live" }},
+		// 시험 계정 모드가 아닌 정책은 계정 칸 없이도 실행 정책 검증을 지난다.
+		"no accounts": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.HeaderMode, p.Auth = e2proxy.HeaderPreserve, nil }},
+		// 라벨 중복·해시 모양은 실행 정책 검증이 거른다(여기서도 읽지 않음을 고정).
+		"bad credential hash": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.Auth.Accounts[1].Credential.SHA256 = "x" }},
+		"duplicate label":     {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.Auth.Accounts[1].Label = "tester-a" }},
+		"policy not approved": {edit: func(t *testing.T, runs string, _ *productFollowupVerdict) {
+			path := filepath.Join(runs, liveJob, "policy.json")
+			raw, err := os.ReadFile(path)
+			if err != nil || os.WriteFile(path, bytes.Replace(raw, []byte(sha("f")), []byte(sha("a")), 1), 0o600) != nil {
+				t.Fatal("rewrite")
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			change := tc.change
+			if change == nil {
+				change = issued
+			}
+			runs, _ := liveRunFixtureWith(t, nil, change)
+			v := verdict
+			if tc.edit != nil {
+				tc.edit(t, runs, &v)
+			}
+			if got, err := productFollowupRunAccounts(runs)(t.Context(), v); err == nil {
+				t.Fatalf("읽음: %v", got)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := productFollowupRunAccounts(runs)(ctx, verdict); err == nil {
+		t.Fatal("끝난 문맥에서 읽음")
 	}
 }
