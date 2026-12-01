@@ -272,6 +272,8 @@ type firstDiagnosisPlannerProbeProvider struct {
 	firstDiagnosisE2Provider
 	outboundToolExposed bool
 	textOnly            bool
+	// 진단 Planner 도구 목록에 goal_met이 보였는지·prove_goal이 보였는지(원본 기본값대로 goal_met은 빠지고 목표 증명은 남는다).
+	goalMetExposed, proveGoalExposed bool
 
 	// loopTool이 있으면 매 호출 그 읽기 도구를 다시 불러 Plan이 턴 상한에서만 끝나게 한다. 요청의 메시지 수 범위를 남긴다.
 	// 마무리 턴 요청(이번 라운드 마무리 문장)에는 도구 없이 끝내고 wrapUps로 센다.
@@ -304,6 +306,10 @@ func (p *firstDiagnosisPlannerProbeProvider) Complete(ctx context.Context, reque
 		switch tool.Name {
 		case "Bash", "WebFetch", "WebSearch", "Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep":
 			p.outboundToolExposed = true
+		case "goal_met":
+			p.goalMetExposed = true
+		case "prove_goal":
+			p.proveGoalExposed = true
 		}
 	}
 	if p.killSent && p.killResult == "" {

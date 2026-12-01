@@ -92,6 +92,7 @@
 3. C25와 C24 나머지: 원본 프롬프트·마무리 턴, report_finding(후보)·skills·WebSearch. report_finding(후보)은 후보 저장에 실제 call_ref가 필요해 원본 입력 형식과 바로 맞지 않고, 지금 부르는 쪽(원본 skills)도 C30 전에는 없어서 skills와 같이 한다.
 4. WebFetch E② 판.
 5. C26(Planner 도구·상한 설정)은 **C08(실행 결과 상태, P3) 뒤.** C08이 끝나 1단계로 `prove_goal`·`goal_met`(원본처럼 `goal_met`은 기본 바인딩 없음)과 목표 달성 마감(남은 open intent는 incomplete)을 넣었다. 2단계로 add_task_scope(E② 승인 범위 불변 시험과 같이)를, 3단계로 Plan당 상한 설정(C32 `planner_turns_per_plan`·`planner_seconds_per_plan`)을, 4단계로 마무리 턴·Todo를 넣었다. 다음 단계: report_finding(후보)(실제 call_ref가 필요하고 부르는 쪽인 진단 skills가 없어 보류). goal_met은 열린 intent가 남은 채 작업을 done으로 만드는데, 지금 첫 진단 완료 판정(`generalCompletion`)은 열린 intent가 있으면 끝나지 않고 stopped·exhausted intent는 실패로 센다. Planner 라운드 상한 도달도 지금은 작업 실패다.
+   - **12/1 사용자 결정: 진단 Planner에서 `goal_met`을 뺀다.** 진단 프로필은 원본 목록에서 이름으로 바로 골라 기본 바인딩이 없는데도 `goal_met`이 보였다. 12/1 crAPI 실제 회차에서 Planner가 "탐색 결과를 기다리겠다"며 `goal_met`을 불러 진단 11건·후보 0에서 회차가 끝났다(도구 설명은 그렇게 쓰지 말라고 경고함). 목표 증명은 `prove_goal`로 하고, 모든 목표가 증명되면 엔진이 원본처럼 마감한다. 회차는 의도 소진·요청 예산·시간 상한·목표 증명·중지로 끝난다. intent 결과 이름 `goal_met`(목표 달성으로 중단)은 `prove_goal` 마감에도 쓰므로 그대로다.
 6. C27(Worker 실행 중 Planner 깨우기)·kill_work·steer_work·C19는 **C01(결과 불명 1건 전체 정지 제거, 이동찬) 뒤.** C19는 #491, C27·kill_work·steer_work는 그 뒤 PR로 넣었다. Planner가 Worker 실행 중에 goal_met·kill_work를 부르면 진행 중인 E② 호출이 취소되고, 지금은 그 결과 불명이 실행 전체를 멈춘다.
 7. 파일 도구(C29와 같이). traffic 도구는 넣지 않는다(열린 항목 1 결과).
 
