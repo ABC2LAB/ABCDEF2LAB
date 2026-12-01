@@ -321,6 +321,13 @@ func validProductRequest(r *ProductRequest) bool {
 			r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0 &&
 			r.Account == nil && r.Login == nil && r.Credential == nil && r.Declaration == nil && r.Reset == nil
 	}
+	if r.Operation == "followup_plan" {
+		id, err := strconv.ParseInt(r.JobID, 10, 64)
+		return err == nil && id > 0 && strconv.FormatInt(id, 10) == r.JobID &&
+			r.CommandKey == "" && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil &&
+			r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0 && r.Account == nil && r.Login == nil &&
+			r.Credential == nil && r.Declaration == nil && r.Reset == nil
+	}
 	if strings.HasPrefix(r.Operation, "reset_confirm") {
 		if !reference.MatchString(r.TargetID) || r.ProfileID != "" || r.Registration != nil || r.TargetURL != "" || r.JobID != "" || r.CommandKey != "" || r.ExpectedRevision != 0 || len(r.SelectedIDs) > 0 || r.Account != nil || r.Login != nil || r.Credential != nil || r.Declaration != nil {
 			return false

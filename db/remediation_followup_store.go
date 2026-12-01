@@ -229,6 +229,21 @@ func (d *DB) RemediationFollowupRequest(ctx context.Context, sourceTask int64, r
 	return readFollowupRequest(ctx, d.DB, sourceTask, requester, key)
 }
 
+// RemediationFollowupRequestByID is for the private preparation service. The
+// caller still has to authorize the source task and check its immutable input.
+func (d *DB) RemediationFollowupRequestByID(ctx context.Context, id int64) (FollowupRequest, error) {
+	if d == nil || ctx == nil || id <= 0 {
+		return FollowupRequest{}, ErrRemediationFollowupInput
+	}
+	var task int64
+	var requester, key string
+	if err := d.QueryRowContext(ctx, `SELECT source_task,requester,request_key
+		FROM remediation_followup_execution_requests WHERE id=$1`, id).Scan(&task, &requester, &key); err != nil {
+		return FollowupRequest{}, err
+	}
+	return readFollowupRequest(ctx, d.DB, task, requester, key)
+}
+
 // PlanRemediationFollowup stores the exact approved scope budget, then enters approval wait.
 // It never grants transmission authority; the subsequent decision and fresh E② lease are separate.
 func (d *DB) PlanRemediationFollowup(ctx context.Context, requestID int64, plan FollowupPlan) error {

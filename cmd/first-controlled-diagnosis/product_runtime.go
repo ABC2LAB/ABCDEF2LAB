@@ -656,6 +656,12 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			_, control.Targets, err = p.targets.view(r.Principal, "")
 		case "target":
 			control.Target, _, err = p.targets.view(r.Principal, r.Product.TargetID)
+		case "followup_plan":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.planRemediationFollowup(ctx, r.Product.JobID)
+			}
 		case "candidate_execute":
 			if e.backend == nil {
 				err = errPreparation

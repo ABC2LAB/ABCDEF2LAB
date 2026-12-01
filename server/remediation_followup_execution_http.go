@@ -14,41 +14,54 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/report"
 )
 
 const remediationFollowupExecutionPrefix = "/api/product/tasks/"
 const remediationFollowupExecutionSuffix = "/remediation-followups"
 
-func parseRemediationFollowupExecutionRoute(r *http.Request) (int64, string, bool) {
+func parseRemediationFollowupExecutionRoute(r *http.Request) (int64, string, string, bool) {
 	if r.URL.RawPath != "" || r.URL.ForceQuery || !strings.HasPrefix(r.URL.Path, remediationFollowupExecutionPrefix) {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	path := strings.TrimPrefix(r.URL.Path, remediationFollowupExecutionPrefix)
+	if r.Method == http.MethodPost && r.URL.RawQuery == "" &&
+		strings.Contains(path, remediationFollowupExecutionSuffix+"/") && strings.HasSuffix(path, "/plan") {
+		prefix := strings.TrimSuffix(path, "/plan")
+		parts := strings.SplitN(prefix, remediationFollowupExecutionSuffix+"/", 2)
+		if len(parts) == 2 {
+			task, err := strconv.ParseInt(parts[0], 10, 64)
+			if err == nil && task > 0 && strconv.FormatInt(task, 10) == parts[0] && candidateVerificationKey.MatchString(parts[1]) {
+				return task, parts[1], "plan", true
+			}
+		}
+		return 0, "", "", false
+	}
 	id, ok := strings.CutSuffix(path, remediationFollowupExecutionSuffix)
 	if !ok || id == "" {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	task, err := strconv.ParseInt(id, 10, 64)
 	if err != nil || task <= 0 || strconv.FormatInt(task, 10) != id {
-		return 0, "", false
+		return 0, "", "", false
 	}
 	if r.Method == http.MethodPost {
-		return task, "", r.URL.RawQuery == ""
+		return task, "", "create", r.URL.RawQuery == ""
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.RawQuery, "request_id=") {
 		key := strings.TrimPrefix(r.URL.RawQuery, "request_id=")
-		return task, key, candidateVerificationKey.MatchString(key)
+		return task, key, "read", candidateVerificationKey.MatchString(key)
 	}
-	return 0, "", false
+	return 0, "", "", false
 }
 
 // remediationFollowupExecutionHTTP accepts only an immutable selection. Planning,
 // approval and sending are later transitions; POST cannot transmit a request.
 func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, pool *sql.DB, authenticate diagnosisapi.Authenticate, endpoint diagnosisprep.Endpoint) {
-	taskID, key, ok := parseRemediationFollowupExecutionRoute(r)
+	taskID, key, action, ok := parseRemediationFollowupExecutionRoute(r)
 	if !ok || (r.Method != http.MethodGet && r.Method != http.MethodPost) ||
-		(r.Method == http.MethodGet && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) {
+		(action != "create" && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) {
 		candidateVerificationError(w, 400, "invalid_followup_request")
 		return
 	}
@@ -83,6 +96,42 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 			return
 		}
 		if err != nil {
+			candidateVerificationError(w, 503, "followup_storage_unavailable")
+			return
+		}
+		writeJSON(w, 200, stored)
+		return
+	}
+	if action == "plan" {
+		stored, err := store.RemediationFollowupRequest(ctx, taskID, owner, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			candidateVerificationError(w, 404, "followup_not_found")
+			return
+		}
+		if err != nil {
+			candidateVerificationError(w, 503, "followup_storage_unavailable")
+			return
+		}
+		control := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "remediation-followup-plan",
+			Command: diagnosisprep.ProductControl, Principal: owner,
+			Product: &diagnosisprep.ProductRequest{Operation: "followup_plan", JobID: strconv.FormatInt(stored.ID, 10)}}
+		response, err := endpoint.Call(ctx, control)
+		if err != nil || diagnosisprep.ValidateResponse(control, response) != nil || response.Error != "" || response.Product == nil {
+			candidateVerificationError(w, 503, "followup_plan_unavailable")
+			return
+		}
+		if response.Product.Reason != "planned" {
+			for _, reason := range followup.InconclusiveReasons {
+				if response.Product.Reason == reason {
+					candidateVerificationError(w, 409, reason)
+					return
+				}
+			}
+			candidateVerificationError(w, 503, "followup_plan_unavailable")
+			return
+		}
+		stored, err = store.RemediationFollowupRequest(ctx, taskID, owner, key)
+		if err != nil || stored.Plan == nil || stored.Latest.State != "awaiting_approval" {
 			candidateVerificationError(w, 503, "followup_storage_unavailable")
 			return
 		}

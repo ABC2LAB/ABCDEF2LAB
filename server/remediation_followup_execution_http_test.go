@@ -9,15 +9,32 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/oracle"
 )
 
-type followupRequestTestEndpoint struct{ verificationOwnerEndpoint }
+type followupRequestTestEndpoint struct {
+	verificationOwnerEndpoint
+	store *db.DB
+}
 
 func (e *followupRequestTestEndpoint) Call(ctx context.Context, req diagnosisprep.Request) (diagnosisprep.Response, error) {
+	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "followup_plan" {
+		id, err := strconv.ParseInt(req.Product.JobID, 10, 64)
+		if err != nil {
+			return diagnosisprep.Response{}, err
+		}
+		plan := db.FollowupPlan{Digest: strings.Repeat("a", 64), ScopeDigest: strings.Repeat("b", 64),
+			MaxRequests: 10, RequestTimeoutMS: 10000, ExpiresAt: time.Now().Add(time.Minute)}
+		if err := e.store.PlanRemediationFollowup(ctx, id, plan); err != nil {
+			return diagnosisprep.Response{}, err
+		}
+		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
+			Product: &diagnosisprep.ProductResponse{Reason: "planned"}}, nil
+	}
 	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "policy_source" {
 		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
 			Product: &diagnosisprep.ProductResponse{PolicySource: matchedProductSource(), Confirmation: &diagnosisprep.ProductConfirmationState{}}}, nil
@@ -53,7 +70,7 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := &followupRequestTestEndpoint{verificationOwnerEndpoint: verificationOwnerEndpoint{task: strconv.FormatInt(taskID, 10)}}
+	endpoint := &followupRequestTestEndpoint{verificationOwnerEndpoint: verificationOwnerEndpoint{task: strconv.FormatInt(taskID, 10)}, store: s.m.pg}
 	auth := func(*http.Request) (string, error) { return "ARTEX", nil }
 	path := fmt.Sprintf("/api/product/tasks/%d/remediation-followups", taskID)
 	body, _ := json.Marshal(map[string]any{"request_id": "synthetic-followup-api-001", "items": []db.FollowupSelection{{
@@ -83,6 +100,11 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 	got := call(http.MethodGet, path+"?request_id=synthetic-followup-api-001", nil)
 	if got.Code != 200 || !strings.Contains(got.Body.String(), fmt.Sprintf(`"id":%d`, saved.ID)) {
 		t.Fatalf("history status=%d", got.Code)
+	}
+	planned := call(http.MethodPost, path+"/synthetic-followup-api-001/plan", nil)
+	if planned.Code != 200 || !strings.Contains(planned.Body.String(), `"state":"awaiting_approval"`) ||
+		!strings.Contains(planned.Body.String(), `"max_requests":10`) {
+		t.Fatalf("plan status=%d body=%s", planned.Code, planned.Body.String())
 	}
 	denied := &followupRequestTestEndpoint{verificationOwnerEndpoint: verificationOwnerEndpoint{task: "other-task"}}
 	w := httptest.NewRecorder()

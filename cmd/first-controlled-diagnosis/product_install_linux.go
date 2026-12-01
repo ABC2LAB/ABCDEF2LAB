@@ -803,8 +803,8 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 			return errPreparation
 		}
 	}
-	if exec("GRANT SELECT, INSERT ON remediation_followup_execution_plans TO product_api") != nil ||
-		exec("GRANT SELECT ON remediation_followup_execution_plans TO product_runtime") != nil {
+	if exec("GRANT SELECT ON remediation_followup_execution_plans TO product_api") != nil ||
+		exec("GRANT SELECT, INSERT ON remediation_followup_execution_plans TO product_runtime") != nil {
 		return errPreparation
 	}
 	if exec("GRANT SELECT ON remediation_followup_execution_results TO product_api") != nil ||

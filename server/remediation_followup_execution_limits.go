@@ -39,6 +39,12 @@ func newFollowupExecutionBudget(items int, requestTimeout time.Duration) (follow
 	}, nil
 }
 
+// NewRemediationFollowupBudget is the preparation service's fixed v1 budget.
+// The plan, fresh E② policy and result store must all use this bound.
+func NewRemediationFollowupBudget(items int) (followupExecutionBudget, error) {
+	return newFollowupExecutionBudget(items, 10*time.Second)
+}
+
 // 승인·lease·예약 시간 중 가장 이른 시각까지만 실행한다. 어느 하나라도
 // 이미 만료된 경우에는 새 요청을 시작하지 않는다.
 func (b followupExecutionBudget) deadline(now, approvalExpires, leaseExpires time.Time) (time.Time, error) {
