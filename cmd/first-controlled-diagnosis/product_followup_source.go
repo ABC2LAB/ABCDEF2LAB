@@ -127,11 +127,10 @@ func productFollowupRunAccounts(runsDir string) productFollowupAccountsReader {
 			run.taskID < 1 || run.taskID != v.TaskID || p.Auth == nil {
 			return nil, errPreparation
 		}
+		// 라벨 모양·중복·자격 해시 모양은 실행 정책 검증(openRunBinding → validE2HTTPFileAuth)이 이미 거른다. 시험 계정
+		// 모드가 아닌 정책은 계정 칸이 없을 수 있다(위 p.Auth == nil).
 		out := make(map[string]string, len(p.Auth.Accounts))
 		for _, a := range p.Auth.Accounts {
-			if _, dup := out[a.Label]; dup || a.Label == "" || !urlDigestValid(a.Credential.SHA256) {
-				return nil, errPreparation
-			}
 			out[a.Label] = a.Credential.SHA256
 		}
 		return out, nil

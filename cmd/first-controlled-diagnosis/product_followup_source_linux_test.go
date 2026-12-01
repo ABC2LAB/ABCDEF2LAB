@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/e3contract/e3fake"
 	"github.com/Autumn-27/artex/followup"
@@ -98,15 +99,15 @@ func followupSourceFixture(t *testing.T) (runs string, v productFollowupVerdict,
 func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 	runs, v, res := followupSourceFixture(t)
 	original := map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"}
-	var asked db.ProductBinding
+	var asked productFollowupVerdict
 	src, reason := productFollowupSource(t.Context(), runs, v, func(_ context.Context, got productFollowupVerdict) (map[string]string, error) {
-		asked = got.Binding
+		asked = got
 		return original, nil
 	})
 	if reason != "" {
 		t.Fatal(reason)
 	}
-	if asked != v.Binding || src.ResourceType != "note" || src.Verdict != oracle.Confirmed || len(src.Writes) != 1 || src.Accounts["tester-a"] != "sha-a" {
+	if asked != v || src.ResourceType != "note" || src.Verdict != oracle.Confirmed || len(src.Writes) != 1 || src.Accounts["tester-a"] != "sha-a" {
 		t.Fatalf("Source: %+v", src)
 	}
 	plan, reason := followup.Prepare(src, followup.Current{Accounts: map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"},
@@ -233,11 +234,13 @@ func TestProductFollowupRunAccounts(t *testing.T) {
 		"e2 policy differs": {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.E2PolicyRef = "policy-other" }},
 		"other job":         {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = "job-other" }},
 		"job escapes":       {edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.JobRef = ".." }},
-		"not issuance rule": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.RunRef, p.PolicyRef = "run-live", "policy-live" },
-			edit: func(_ *testing.T, _ string, v *productFollowupVerdict) {
-				v.Binding.RunRef, v.Binding.E2PolicyRef = "run-live", "policy-live"
-			}},
-		"no accounts":         {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.Auth = nil }},
+		"run ref not issued": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.RunRef = "run-live" },
+			edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.RunRef = "run-live" }},
+		"policy ref not issued": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.PolicyRef = "policy-live" },
+			edit: func(_ *testing.T, _ string, v *productFollowupVerdict) { v.Binding.E2PolicyRef = "policy-live" }},
+		// 시험 계정 모드가 아닌 정책은 계정 칸 없이도 실행 정책 검증을 지난다.
+		"no accounts": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.HeaderMode, p.Auth = e2proxy.HeaderPreserve, nil }},
+		// 라벨 중복·해시 모양은 실행 정책 검증이 거른다(여기서도 읽지 않음을 고정).
 		"bad credential hash": {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.Auth.Accounts[1].Credential.SHA256 = "x" }},
 		"duplicate label":     {change: func(p *server.E2HTTPFilePolicy) { issued(p); p.Auth.Accounts[1].Label = "tester-a" }},
 		"policy not approved": {edit: func(t *testing.T, runs string, _ *productFollowupVerdict) {
