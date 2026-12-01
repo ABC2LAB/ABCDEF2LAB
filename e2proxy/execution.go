@@ -35,6 +35,7 @@ import (
 
 var safeRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
 var safeAttempt = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var safeFollowupDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type compiledRule struct {
 	Rule
@@ -149,6 +150,14 @@ func NewExecution(parent context.Context, cfg Config) (*Execution, error) {
 		cfg.AuditVersion = Version
 	}
 	if cfg.AuditVersion != Version && cfg.AuditVersion != JournalVersionV3 {
+		return nil, ErrConfig
+	}
+	if cfg.FollowupOnly && (!strings.HasPrefix(cfg.Scope.CaseRef, "followup-") ||
+		!safeFollowupDigest.MatchString(strings.TrimPrefix(cfg.Scope.CaseRef, "followup-")) ||
+		cfg.AuditVersion != JournalVersionV3 || cfg.E3ConfirmationRequests != 0 || cfg.E3WriteConsent || cfg.E3Resettable ||
+		cfg.ApprovalMode != ApprovalPreauthorizedScope || cfg.HeaderMode != HeaderTestAccountPassthrough ||
+		cfg.RequestApproval != nil || cfg.SelectedSessionHeaders != nil || cfg.SelectedAccountRef != "" ||
+		cfg.CheckAuthority == nil || cfg.ResolveSentAccount == nil || cfg.Limits.MaxAttempts > 80) {
 		return nil, ErrConfig
 	}
 	if (cfg.SelectedSessionHeaders != nil || cfg.SelectedAccountRef != "") && (cfg.SelectedSessionHeaders == nil || cfg.SelectedAccountRef == "" ||
@@ -417,6 +426,9 @@ func (e *Execution) BeginCallForIntent(parent context.Context, id int64, command
 	if e == nil || parent == nil || id <= 0 || !validRef(commandRef) {
 		return nil, ErrConfig
 	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
+	}
 	return e.beginCall(parent, id, "", commandRef, false)
 }
 
@@ -426,14 +438,38 @@ func (e *Execution) BeginProgramCall(parent context.Context, program ProgramCall
 	if e == nil || parent == nil || !validRef(commandRef) {
 		return nil, ErrConfig
 	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
+	}
 	// v2 기록에는 E③의 실제 계정·동결 선언·구조화 관찰을 봉인할 수 없다. 호출 계수나 감사 행도 만들지 않는다.
 	if program.isE3() {
 		return nil, ErrE3JournalUnavailable
 	}
-	if !program.Valid() {
+	if !program.Valid() || program.isFollowup() {
 		return nil, ErrConfig
 	}
 	return e.beginCall(parent, 0, program, commandRef, false)
+}
+
+// BeginFollowupCall is available only under a new, plan-bound, read-only E②
+// authority. Ordinary program calls cannot select these audit attributions.
+func (e *Execution) BeginFollowupCall(parent context.Context, kind ProgramCallKind, commandRef string) (*Call, error) {
+	if e == nil || parent == nil || !kind.isFollowup() || !validRef(commandRef) {
+		return nil, ErrConfig
+	}
+	e.mu.Lock()
+	caseRef := e.cfg.Scope.CaseRef
+	allowed := e.cfg.FollowupOnly && strings.HasPrefix(caseRef, "followup-") && safeFollowupDigest.MatchString(strings.TrimPrefix(caseRef, "followup-")) &&
+		e.cfg.AuditVersion == JournalVersionV3 &&
+		e.cfg.E3ConfirmationRequests == 0 && !e.cfg.E3WriteConsent && !e.cfg.E3Resettable &&
+		e.cfg.ApprovalMode == ApprovalPreauthorizedScope && e.cfg.HeaderMode == HeaderTestAccountPassthrough &&
+		e.cfg.CheckAuthority != nil && e.cfg.ResolveSentAccount != nil && e.cfg.SelectedSessionHeaders == nil &&
+		e.cfg.Limits.MaxAttempts <= 80
+	e.mu.Unlock()
+	if !allowed {
+		return nil, ErrDenied
+	}
+	return e.beginCall(parent, 0, kind, commandRef, false)
 }
 
 // BeginE3ReloginCall은 확정 단계 직전 다시 로그인(사용자 결정 2026-11-20 (가)) 호출을 연다. 경로·감사 행은 Worker의
@@ -442,6 +478,9 @@ func (e *Execution) BeginProgramCall(parent context.Context, program ProgramCall
 func (e *Execution) BeginE3ReloginCall(parent context.Context, commandRef string) (*Call, error) {
 	if e == nil || parent == nil || !validRef(commandRef) {
 		return nil, ErrConfig
+	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
 	}
 	return e.beginCall(parent, 0, ProgramRefreshSession, commandRef, true)
 }
@@ -1411,12 +1450,28 @@ func (c *Call) LearnedLogin(ctx context.Context, req *http.Request, purpose stri
 	return session, r, err
 }
 
+// FollowupRead sends a plan-bound GET. Only a protected program inspector sees
+// the complete response body; it is never returned to a worker or tool.
+func (c *Call) FollowupRead(ctx context.Context, req *http.Request, inspect func(*http.Response, []byte)) (Receipt, error) {
+	if c == nil || c.program != ProgramFollowupRead || inspect == nil {
+		return Receipt{}, ErrConfig
+	}
+	_, _, receipt, err := c.do(ctx, req, "", func(resp *http.Response, body []byte) (http.Header, error) {
+		inspect(resp, body)
+		return nil, nil
+	})
+	return receipt, err
+}
+
 func (c *Call) do(ctx context.Context, req *http.Request, purpose string, extract AuthExtractor) (*http.Response, http.Header, Receipt, error) {
 	return c.doWithE3(ctx, req, purpose, extract, nil)
 }
 
 func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, extract AuthExtractor, e3 *e3ProgramCall) (*http.Response, http.Header, Receipt, error) {
 	if ctx == nil || c == nil {
+		return nil, nil, Receipt{}, ErrConfig
+	}
+	if c.program == ProgramFollowupRead && extract == nil {
 		return nil, nil, Receipt{}, ErrConfig
 	}
 	if c.program.isE3() && (e3 == nil || c.program != e3.kind || purpose != string(c.program)) ||
@@ -1427,7 +1482,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 규칙 하나뿐이다.
 	learned := learnedLoginPurpose(purpose)
 	if learned {
-		if c.program != ProgramRefreshSession || !c.e3Share {
+		if (c.program != ProgramRefreshSession || !c.e3Share) && c.program != ProgramFollowupLogin {
 			return nil, nil, Receipt{}, ErrConfig
 		}
 	} else if c.program == "" && purpose != "" ||
@@ -1537,6 +1592,13 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		r.Decision, r.Reason = "unsupported", Unsupported
 		return finish(nil, ErrDenied)
 	}
+	if c.program == ProgramFollowupRead && (purpose != "" || method != http.MethodGet || rule.PathMatch != "exact" ||
+		len(req.Header.Values("Authorization")) == 0 && len(req.Header.Values("Cookie")) == 0 &&
+			(e.cfg.TargetCredentialHeader == "" || len(req.Header.Values(e.cfg.TargetCredentialHeader)) == 0) ||
+		e.cfg.ResolveSentAccount(requestHeaders) == "") {
+		r.Decision, r.Reason = "denied", PolicyDenied
+		return finish(nil, ErrDenied)
+	}
 	if purpose == "" && e.cfg.SelectedSessionHeaders != nil {
 		protected, bound := e.cfg.SelectedSessionHeaders()
 		if !bound || len(protected) == 0 || e.cfg.ResolveSentAccount(protected) != e.cfg.SelectedAccountRef ||
@@ -1568,6 +1630,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			r.Reason = Unsupported
 			return finish(nil, ErrDenied)
 		}
+	}
+	if c.program == ProgramFollowupRead && len(body) != 0 {
+		r.Decision, r.Reason = "unsupported", Unsupported
+		return finish(nil, ErrDenied)
 	}
 	// 로그인 화면·대조 GET은 본문이 없다.
 	if purpose == PurposeLoginPrep && len(body) > 0 {
@@ -1988,6 +2054,18 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			return finish(nil, ErrAuthSession)
 		}
 		session = inspected
+		return finish(nil, nil)
+	}
+	if c.program == ProgramFollowupRead {
+		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
+			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
+			clear(responseBody)
+			r.Reason, r.ResponseTruncated = Withheld, oversized
+			return finish(nil, ErrWithheld)
+		}
+		_, _ = extract(resp, responseBody)
+		clear(responseBody)
+		r.ResponseComplete, r.Reason = true, Complete
 		return finish(nil, nil)
 	}
 	if e3 != nil {

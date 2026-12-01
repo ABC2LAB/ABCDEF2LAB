@@ -662,6 +662,18 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			} else {
 				control.Reason, err = e.backend.planRemediationFollowup(ctx, r.Product.JobID)
 			}
+		case "followup_execute":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleRemediationFollowup(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
+		case "followup_cancel":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.cancelRemediationFollowup(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_execute":
 			if e.backend == nil {
 				err = errPreparation

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
@@ -27,13 +29,17 @@ func parseRemediationFollowupExecutionRoute(r *http.Request) (int64, string, str
 	}
 	path := strings.TrimPrefix(r.URL.Path, remediationFollowupExecutionPrefix)
 	if r.Method == http.MethodPost && r.URL.RawQuery == "" &&
-		strings.Contains(path, remediationFollowupExecutionSuffix+"/") && strings.HasSuffix(path, "/plan") {
-		prefix := strings.TrimSuffix(path, "/plan")
-		parts := strings.SplitN(prefix, remediationFollowupExecutionSuffix+"/", 2)
-		if len(parts) == 2 {
-			task, err := strconv.ParseInt(parts[0], 10, 64)
-			if err == nil && task > 0 && strconv.FormatInt(task, 10) == parts[0] && candidateVerificationKey.MatchString(parts[1]) {
-				return task, parts[1], "plan", true
+		strings.Contains(path, remediationFollowupExecutionSuffix+"/") {
+		prefix, action, found := strings.Cut(path, remediationFollowupExecutionSuffix+"/")
+		if !found {
+			return 0, "", "", false
+		}
+		key, operation, found := strings.Cut(action, "/")
+		if found && candidateVerificationKey.MatchString(key) &&
+			(operation == "plan" || operation == "approve" || operation == "reject" || operation == "execute" || operation == "cancel") {
+			task, err := strconv.ParseInt(prefix, 10, 64)
+			if err == nil && task > 0 && strconv.FormatInt(task, 10) == prefix {
+				return task, key, operation, true
 			}
 		}
 		return 0, "", "", false
@@ -53,6 +59,9 @@ func parseRemediationFollowupExecutionRoute(r *http.Request) (int64, string, str
 		key := strings.TrimPrefix(r.URL.RawQuery, "request_id=")
 		return task, key, "read", candidateVerificationKey.MatchString(key)
 	}
+	if r.Method == http.MethodGet && r.URL.RawQuery == "" {
+		return task, "", "list", true
+	}
 	return 0, "", "", false
 }
 
@@ -61,7 +70,8 @@ func parseRemediationFollowupExecutionRoute(r *http.Request) (int64, string, str
 func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, pool *sql.DB, authenticate diagnosisapi.Authenticate, endpoint diagnosisprep.Endpoint) {
 	taskID, key, action, ok := parseRemediationFollowupExecutionRoute(r)
 	if !ok || (r.Method != http.MethodGet && r.Method != http.MethodPost) ||
-		(action != "create" && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) {
+		(action == "plan" && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) ||
+		((action == "read" || action == "list") && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) {
 		candidateVerificationError(w, 400, "invalid_followup_request")
 		return
 	}
@@ -90,6 +100,15 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 	}
 	store := &db.DB{DB: pool}
 	if r.Method == http.MethodGet {
+		if action == "list" {
+			stored, err := store.ListRemediationFollowupRequests(ctx, taskID, owner)
+			if err != nil {
+				candidateVerificationError(w, 503, "followup_storage_unavailable")
+				return
+			}
+			writeJSON(w, 200, stored)
+			return
+		}
 		stored, err := store.RemediationFollowupRequest(ctx, taskID, owner, key)
 		if errors.Is(err, sql.ErrNoRows) {
 			candidateVerificationError(w, 404, "followup_not_found")
@@ -132,6 +151,85 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 		}
 		stored, err = store.RemediationFollowupRequest(ctx, taskID, owner, key)
 		if err != nil || stored.Plan == nil || stored.Latest.State != "awaiting_approval" {
+			candidateVerificationError(w, 503, "followup_storage_unavailable")
+			return
+		}
+		writeJSON(w, 200, stored)
+		return
+	}
+	if action == "approve" || action == "reject" || action == "execute" || action == "cancel" {
+		stored, err := store.RemediationFollowupRequest(ctx, taskID, owner, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			candidateVerificationError(w, 404, "followup_not_found")
+			return
+		}
+		if err != nil || stored.Plan == nil {
+			candidateVerificationError(w, 409, "followup_plan_unavailable")
+			return
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		var input struct {
+			PlanDigest string `json:"plan_digest"`
+		}
+		raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+		if err != nil || media != "application/json" || readErr != nil || strictJSON(raw, &input) != nil ||
+			input.PlanDigest != stored.Plan.Digest {
+			candidateVerificationError(w, 409, "followup_plan_changed")
+			return
+		}
+		if action == "approve" || action == "reject" {
+			if stored.Latest.State != "awaiting_approval" {
+				candidateVerificationError(w, 409, "followup_decision_closed")
+				return
+			}
+			state, reason, approvalRef := "rejected", "operator_rejected", ""
+			if action == "approve" {
+				if !time.Now().Before(stored.Plan.ExpiresAt) {
+					candidateVerificationError(w, 409, "followup_plan_expired")
+					return
+				}
+				ref := make([]byte, 16)
+				if _, err := rand.Read(ref); err != nil {
+					candidateVerificationError(w, 503, "followup_approval_unavailable")
+					return
+				}
+				state, reason, approvalRef = "approved", "operator_approved", "approval-"+hex.EncodeToString(ref)
+			}
+			if err := store.AppendRemediationFollowupEvent(ctx, stored.ID, state, reason, approvalRef, 0, ""); err != nil {
+				candidateVerificationError(w, 409, "followup_decision_closed")
+				return
+			}
+		} else if action == "cancel" {
+			if stored.Latest.State != "approved" && stored.Latest.State != "running" {
+				candidateVerificationError(w, 409, "followup_decision_closed")
+				return
+			}
+			if err := store.AppendRemediationFollowupEvent(ctx, stored.ID, "cancelled", "operator_cancelled", "", 0, ""); err != nil {
+				candidateVerificationError(w, 409, "followup_decision_closed")
+				return
+			}
+		}
+		if action == "approve" || action == "execute" || action == "cancel" {
+			operation := "followup_execute"
+			if action == "cancel" {
+				operation = "followup_cancel"
+			}
+			control := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "remediation-followup-" + operation,
+				Command: diagnosisprep.ProductControl, Principal: owner,
+				Product: &diagnosisprep.ProductRequest{Operation: operation, JobID: strconv.FormatInt(stored.ID, 10), CommandKey: stored.Plan.Digest}}
+			response, err := endpoint.Call(ctx, control)
+			if err != nil || diagnosisprep.ValidateResponse(control, response) != nil || response.Error != "" || response.Product == nil {
+				candidateVerificationError(w, 503, "followup_execution_unavailable")
+				return
+			}
+			if operation == "followup_execute" && response.Product.Reason != "scheduled" ||
+				operation == "followup_cancel" && response.Product.Reason != "cancelled" {
+				candidateVerificationError(w, 503, "followup_execution_unavailable")
+				return
+			}
+		}
+		stored, err = store.RemediationFollowupRequest(ctx, taskID, owner, key)
+		if err != nil {
 			candidateVerificationError(w, 503, "followup_storage_unavailable")
 			return
 		}

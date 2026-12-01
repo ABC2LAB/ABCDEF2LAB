@@ -196,10 +196,16 @@ func loadDiagnosticSnapshot(ctx context.Context, pool *sql.DB, taskID int64, rea
 	if err != nil {
 		return out, err
 	}
+	if err := readDiagnosticRemediationFollowups(ctx, tx, taskID, &out); err != nil {
+		return out, err
+	}
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
 	err = product.addToReport(ctx, &out)
+	if err == nil {
+		reconcileRemediationFollowupProductVerdicts(&out)
+	}
 	return out, err
 }
 func readDiagnosticReport(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time) (report.DiagnosticReport, error) {

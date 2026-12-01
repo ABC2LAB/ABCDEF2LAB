@@ -36,6 +36,7 @@ type FollowupRequest struct {
 	RequestedAt time.Time           `json:"requested_at"`
 	Items       []FollowupSelection `json:"items"`
 	Latest      FollowupEvent       `json:"latest"`
+	Events      []FollowupEvent     `json:"events,omitempty"`
 	Plan        *FollowupPlan       `json:"plan,omitempty"`
 	Results     []FollowupResult    `json:"results,omitempty"`
 }
@@ -171,6 +172,33 @@ func readFollowupRequest(ctx context.Context, q interface {
 	if executionTask.Valid {
 		out.Latest.ExecutionTask = executionTask.Int64
 	}
+	eventRows, err := q.QueryContext(ctx, `SELECT step,state,reason,plan_digest,approval_ref,execution_task,run_ref,event_at
+		FROM remediation_followup_execution_events WHERE request_id=$1 ORDER BY step LIMIT 257`, out.ID)
+	if err != nil {
+		return FollowupRequest{}, err
+	}
+	for eventRows.Next() {
+		var event FollowupEvent
+		var digest sql.NullString
+		var task sql.NullInt64
+		if err := eventRows.Scan(&event.Step, &event.State, &event.Reason, &digest, &event.ApprovalRef,
+			&task, &event.RunRef, &event.At); err != nil {
+			eventRows.Close()
+			return FollowupRequest{}, err
+		}
+		if digest.Valid {
+			event.PlanDigest = digest.String
+		}
+		if task.Valid {
+			event.ExecutionTask = task.Int64
+		}
+		out.Events = append(out.Events, event)
+	}
+	err = eventRows.Err()
+	eventRows.Close()
+	if err != nil || len(out.Events) == 0 || len(out.Events) > 256 || out.Events[len(out.Events)-1] != out.Latest {
+		return FollowupRequest{}, ErrRemediationFollowupInput
+	}
 	rows, err := q.QueryContext(ctx, `SELECT record_id,entry_id,original_digest FROM remediation_followup_execution_items
 		WHERE request_id=$1 ORDER BY position`, out.ID)
 	if err != nil {
@@ -227,6 +255,42 @@ func (d *DB) RemediationFollowupRequest(ctx context.Context, sourceTask int64, r
 		return FollowupRequest{}, ErrRemediationFollowupInput
 	}
 	return readFollowupRequest(ctx, d.DB, sourceTask, requester, key)
+}
+
+// ListRemediationFollowupRequests reads durable attempts for one authorized
+// task. It does not plan, admit, or send a target request.
+func (d *DB) ListRemediationFollowupRequests(ctx context.Context, sourceTask int64, requester string) ([]FollowupRequest, error) {
+	if d == nil || ctx == nil || sourceTask <= 0 || requester == "" || len(requester) > 128 {
+		return nil, ErrRemediationFollowupInput
+	}
+	rows, err := d.QueryContext(ctx, `SELECT request_key FROM remediation_followup_execution_requests
+		WHERE source_task=$1 AND requester=$2 ORDER BY id DESC LIMIT 1025`, sourceTask, requester)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || len(keys) > 1024 {
+		return nil, ErrRemediationFollowupInput
+	}
+	out := make([]FollowupRequest, 0, len(keys))
+	for _, key := range keys {
+		request, err := readFollowupRequest(ctx, d.DB, sourceTask, requester, key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, request)
+	}
+	return out, nil
 }
 
 // RemediationFollowupRequestByID is for the private preparation service. The

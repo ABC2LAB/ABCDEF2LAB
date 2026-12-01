@@ -1,0 +1,63 @@
+# E③ 확정 항목 후속 이행점검 실행·API 계약
+
+상태: 백엔드 v1. 원본 재현·판정 규칙은 `remediation-followup-program.md`를 따른다. 웹 UI 구현은 이 계약에 포함하지 않는다.
+
+## 실행 경계
+
+- 정상 완료한 원래 진단의 E③ 제품 확정 항목과 그 항목에 저장한 조치 기록만 선택한다. 원본 후보나 다른 작업의 항목을 입력으로 승격하지 않는다.
+- 계획은 원래 동결 선언·E③ 판정·생성 객체 ID·계정 자격 판과 지금 승인 대상·범위·학습 로그인 방법을 대조한다. 계획 자체에는 송신 권한이 없다.
+- 승인 후 별도 task와 새 E② 권한을 발급한다. 정확한 GET 신원·객체 조회, 검증된 방법의 로그인 POST 및 필요할 때 준비 GET만 허용한다. 모델·Planner·E③ 발급과 쓰기는 없다. 원래 실행의 lease와 리셋 게이트를 재사용하지 않는다.
+- 송신 직전 현재 승인·계정·원본 digest·계획·실행 상태를 다시 검사한다. 회차당 최대 8항목, 항목당 대상 요청 최대 10건, 요청당 10초, 실행 비용 0이다. 기한은 승인·설치·실행 제한 중 이른 값이다.
+- 응답 비밀값은 보호된 E② 검사 안에서만 비교한다. 반환·저장하는 것은 판정, 고정 사유, 실행 키 digest와 감사 호출 참조다. Host 봉인까지 확인한 뒤에만 완료 판정을 저장한다.
+- 실행이 중단되거나 재시작되면 송신 결과를 추정하거나 자동 재송신하지 않고 실패로 기록한다. 사용자는 별도 키로 새 요청을 만들 수 있다.
+
+## 제품 API
+
+관리자 인증과 원래 task 소유권 검사 후에만 동작한다. 모든 경로의 `{task}`는 원래 진단 task ID이고 `{key}`는 요청자가 만든 멱등키(영숫자로 시작, 8~128자, 이후 영숫자·점·밑줄·하이픈)다. 조회는 저장 자료만 읽고 대상에 송신하지 않는다.
+
+| 메서드·경로 | 본문 | 응답 |
+|---|---|---|
+| `GET /api/product/tasks/{task}/remediation-followups` | 없음 | 해당 작업의 요청 목록, 최신순. 빈 목록은 `[]` |
+| `GET /api/product/tasks/{task}/remediation-followups?request_id={key}` | 없음 | 요청 한 건과 전체 이벤트·결과 |
+| `POST /api/product/tasks/{task}/remediation-followups` | `{"request_id":"...","items":[{"record_id":1,"entry_id":"product-verdict-1","original_digest":"<sha256>"}]}` | 접수된 요청. 같은 키·같은 선택은 같은 요청 반환 |
+| `POST /api/product/tasks/{task}/remediation-followups/{key}/plan` | 빈 본문 | 원본·현재 조건 검증 후 계획과 `awaiting_approval` |
+| `POST /api/product/tasks/{task}/remediation-followups/{key}/approve` | `{"plan_digest":"<sha256>"}` | 승인 기록 후 비동기 실행 예약 |
+| `POST /api/product/tasks/{task}/remediation-followups/{key}/reject` | 같은 본문 | `rejected` |
+| `POST /api/product/tasks/{task}/remediation-followups/{key}/execute` | 같은 본문 | 승인된 요청의 비동기 실행 예약. 승인 대신 쓸 수 없음 |
+| `POST /api/product/tasks/{task}/remediation-followups/{key}/cancel` | 같은 본문 | `cancelled`, 실행 중이면 취소 전달 |
+
+POST 본문은 `application/json`이다. 처리 상태는 `requested → planned → awaiting_approval → approved → running → completed`이며, 승인 대기에서는 `rejected` 또는 `expired`, 승인·실행 중에는 `cancelled`·`expired`·`failed`가 가능하다. `latest`는 현재 처리 상태이고 `events`는 변경 불가 이력이다. `results`는 `completed`일 때만 있다. 판정 `fixed`, `reproduced`, `inconclusive`와 처리 상태를 혼합하지 않는다. `approval_ref`는 승인 결속 참조이며 전송 자체의 증거가 아니다. 실제 송신은 `results[].audit_refs`와 새 실행 task·run 참조로 대조한다.
+
+오류는 `{"error":"<고정 사유>"}` 형태다. 인증 401, 다른 작업 403, 없는 요청 404, 바뀐 계획·이미 닫힌 결정·원본 불일치 409, 저장소·준비 서비스 장애 503을 쓴다. 계획 불가에는 `followup.InconclusiveReasons`의 고정 사유를 409로 돌려준다. `followup_plan_changed`가 오면 새 계획을 임의 승인하지 말고 현재 상태를 다시 조회한다.
+
+## 합성 응답 예시
+
+```json
+{
+  "id": 17,
+  "source_task": 41,
+  "requester": "ARTEX",
+  "request_key": "review-book-001",
+  "requested_at": "2026-12-01T00:00:00Z",
+  "items": [{"record_id": 9, "entry_id": "product-verdict-7", "original_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+  "latest": {"step": 6, "state": "completed", "reason": "completed", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "approval_ref": "approval-synthetic", "execution_task": 52, "run_ref": "run-remediation-followup-17-synthetic", "at": "2026-12-01T00:05:00Z"},
+  "events": [
+    {"step": 1, "state": "requested", "reason": "requested", "at": "2026-12-01T00:00:00Z"},
+    {"step": 2, "state": "planned", "reason": "planned", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-01T00:01:00Z"},
+    {"step": 3, "state": "awaiting_approval", "reason": "awaiting_approval", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-01T00:01:00Z"},
+    {"step": 4, "state": "approved", "reason": "operator_approved", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "approval_ref": "approval-synthetic", "at": "2026-12-01T00:02:00Z"},
+    {"step": 5, "state": "running", "reason": "execution_started", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "approval_ref": "approval-synthetic", "execution_task": 52, "run_ref": "run-remediation-followup-17-synthetic", "at": "2026-12-01T00:03:00Z"},
+    {"step": 6, "state": "completed", "reason": "completed", "plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "approval_ref": "approval-synthetic", "execution_task": 52, "run_ref": "run-remediation-followup-17-synthetic", "at": "2026-12-01T00:05:00Z"}
+  ],
+  "plan": {"plan_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "max_requests": 10, "request_timeout_ms": 10000, "expires_at": "2026-12-01T00:10:00Z"},
+  "results": [{"position": 1, "outcome": "fixed", "reason": "cross_read_denied", "rule_version": "remediation-followup-program/v1", "evidence_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "audit_refs": [{"call_ref": "call_synthetic", "attempt_ref": "attempt_synthetic"}], "completed_at": "2026-12-01T00:05:00Z"}]
+}
+```
+
+예시는 형태 설명용 합성 자료다. 실제 단계 수·사유·참조값은 저장된 사건을 따른다.
+
+## 보고서 연동
+
+기존 보고서 JSON의 `remediation_followups`는 원본 E③ 확정 행을 변경하지 않는 현재 투영이다. 각 행은 `entry_id`, `request_id`, `state`, `reason`, `outcome`, `previous_outcome`, `stale`를 제공한다. 최신 시도가 실패·취소되면 `outcome`은 비고 과거 완료 판정은 `previous_outcome`에 남는다. 원본 조치 digest가 바뀌면 `stale=true`, `reason=original_changed`이며 현재 고쳐짐으로 표시하지 않는다. 원본 E③ 제품 확정 근거가 현재 보고서에서 유효하게 투영되지 않으면 `stale=true`, `reason=original_verdict_unverified`로 표시한다. 서버 생성 HTML·DOCX도 같은 투영을 쓴다. 과거 다운로드 파일은 바뀌지 않는다.
+
+UI는 원래 진단 보고서에서 확정 항목의 조치 기록을 선택하고, 계획·승인·상태 조회·중지·이력을 위 API에 연결한다. 화면 문구와 버튼 구현은 UI 담당 범위다.

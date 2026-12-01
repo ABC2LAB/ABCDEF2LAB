@@ -43,6 +43,8 @@ type urlPreparationRuntime struct {
 	hostCapabilities urlRuntimeHostCapabilities
 	candidateWorkers map[int64]context.CancelFunc
 	candidateWG      sync.WaitGroup
+	followupWorkers  map[int64]context.CancelFunc
+	followupWG       sync.WaitGroup
 }
 
 func newURLPreparationRuntime(ctx context.Context, path string) (*urlPreparationRuntime, error) {

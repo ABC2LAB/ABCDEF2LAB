@@ -14,12 +14,15 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/internal/pathscope"
+	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/server"
 )
 
 type productFollowupPrepared struct {
-	plans  []followup.Plan
-	stored db.FollowupPlan
+	plans       []followup.Plan
+	methods     map[string]learnedlogin.Method
+	allowMethod func(string, string) bool
+	stored      db.FollowupPlan
 }
 
 // prepareProductFollowup plans against the original protected E③ inputs and
@@ -28,7 +31,7 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	failed := func(reason string) (productFollowupPrepared, string) { return productFollowupPrepared{}, reason }
 	if b == nil || b.product == nil || b.endpoint == nil || pool == nil || ctx == nil || ctx.Err() != nil ||
 		request.ID <= 0 || request.SourceTask <= 0 || request.Requester != "ARTEX" ||
-		request.Latest.State != "requested" || len(request.Items) == 0 || len(request.Items) > followup.MaxItemsPerRun {
+		(request.Latest.State != "requested" && request.Latest.State != "approved" && request.Latest.State != "running") || len(request.Items) == 0 || len(request.Items) > followup.MaxItemsPerRun {
 		return failed(followup.ReasonOriginalRequestUnavailable)
 	}
 	ownerRequest := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "followup-original-owner",
@@ -62,7 +65,7 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		return failed(followup.ReasonAccountChanged)
 	}
 	allows := func(method, path string) bool {
-		if method != "GET" || !strings.HasPrefix(path, "/") || !pathscope.Allows(path, false, "="+path) ||
+		if (method != "GET" && method != "POST") || !strings.HasPrefix(path, "/") || !pathscope.Allows(path, false, "="+path) ||
 			!containsString(target.Methods, method) || !containsString(l.inspection.Scope.Methods, method) ||
 			(auth.Job.Input.ExcludedPaths != "" && pathscope.ExcludedAny(path, strings.Split(auth.Job.Input.ExcludedPaths, "\n"))) {
 			return false
@@ -105,6 +108,28 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		}
 		plans = append(plans, plan)
 	}
+	methods := make(map[string]learnedlogin.Method)
+	methodDigests := make(map[string]string)
+	for _, plan := range plans {
+		for _, label := range []string{plan.OwnerLabel, plan.CrossLabel} {
+			if _, already := methods[label]; already {
+				continue
+			}
+			learned, reason, err := l.productRegistry.verifiedFollowupLoginMethod(target.ID, label, target.Revision, accounts[label])
+			if err != nil || reason != "" || learned.Method.Validate() != "" {
+				if reason == "" {
+					reason = followup.ReasonLoginMethodUnverified
+				}
+				return failed(reason)
+			}
+			method := learned.Method
+			if !allows("POST", method.Path) || method.NeedsPrep() && !allows("GET", method.PrepPath()) {
+				return failed(followup.ReasonScopeChanged)
+			}
+			methods[label] = method
+			methodDigests[label] = method.Digest()
+		}
+	}
 	now := time.Now().UTC()
 	expires := now.Add(10 * time.Minute)
 	if target.ExpiresAt.Before(expires) {
@@ -126,12 +151,13 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		Source    int64
 		Items     []db.FollowupSelection
 		Plans     []followup.Plan
+		Methods   map[string]string
 		Scope     string
-	}{request.ID, request.SourceTask, request.Items, plans, scopeDigest})
+	}{request.ID, request.SourceTask, request.Items, plans, methodDigests, scopeDigest})
 	if planDigest == "" || scopeDigest == "" {
 		return failed(followup.ReasonOriginalRequestUnavailable)
 	}
-	return productFollowupPrepared{plans: plans, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
+	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
 		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
 }
 

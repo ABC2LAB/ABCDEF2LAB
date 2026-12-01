@@ -72,7 +72,15 @@ func TestCreateRemediationFollowupRequestIdempotenceAndBinding(t *testing.T) {
 		t.Fatalf("terminal verdict overwritten: %v", err)
 	}
 	read, err = d.RemediationFollowupRequest(t.Context(), f.taskID, "ARTEX", "synthetic-followup-001")
-	if err != nil || read.Latest.State != "completed" || read.Plan == nil || len(read.Results) != 1 || read.Results[0].Outcome != followup.Fixed {
+	if err != nil || read.Latest.State != "completed" || read.Plan == nil || len(read.Results) != 1 || read.Results[0].Outcome != followup.Fixed ||
+		len(read.Events) != 6 || read.Events[0].State != "requested" || read.Events[5] != read.Latest {
 		t.Fatalf("completed result unavailable: %+v err=%v", read, err)
+	}
+	listed, err := d.ListRemediationFollowupRequests(t.Context(), f.taskID, "ARTEX")
+	if err != nil || len(listed) != 1 || listed[0].ID != created.ID || len(listed[0].Events) != 6 {
+		t.Fatalf("history list unavailable: %+v err=%v", listed, err)
+	}
+	if foreign, err := d.ListRemediationFollowupRequests(t.Context(), f.taskID, "other"); err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign requester read history: %+v err=%v", foreign, err)
 	}
 }
