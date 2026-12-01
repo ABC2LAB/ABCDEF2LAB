@@ -152,6 +152,25 @@ it("전체 취약점 표의 판정 · 이행점검 딱지도 칸을 채우고 �
   expect(block?.[2]).not.toMatch(/justify-self:\s*start/);
 });
 
+it("취약점 목록 줄의 판정 딱지도 칸을 채우고 글자 가운데 — 판정 칸이 고정 폭이라 확정 · 검토 필요가 같은 자리(사용자 12/01)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim(), body] as const);
+  const of = (want: string) => blocks.filter(([sel]) => sel.split(",").some((one) => one.trim() === want));
+  // 줄 격자(넓은 폭 · 좁은 폭 둘 다): 마지막 칸(판정)이 auto 가 아니라 고정 폭
+  const grids = of(".frow")
+    .map(([, body]) => /grid-template-columns:\s*([^;]+);/.exec(body)?.[1]?.trim())
+    .filter((v): v is string => !!v);
+  expect(grids).toHaveLength(2);
+  for (const g of grids) expect(g).toMatch(/\s\d+px$/);
+  const tag = of(".frow .fs > .vd");
+  expect(tag).toHaveLength(1);
+  expect(tag[0]?.[1]).toMatch(/width:\s*100%/);
+  expect(tag[0]?.[1]).toMatch(/justify-content:\s*center/);
+  // 딱지를 담는 칸이 오른쪽으로 붙으면(end) 딱지가 제 길이로 줄어든다
+  const cell = of(".frow .fs").find(([, body]) => /justify-self/.test(body));
+  expect(cell?.[1]).toMatch(/justify-self:\s*stretch/);
+});
+
 it("전체 취약점 표의 위험도 딱지는 앞 점 없이 글자만(사용자 12/01)", () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>

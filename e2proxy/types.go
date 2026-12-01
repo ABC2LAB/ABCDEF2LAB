@@ -119,6 +119,9 @@ type Rule struct {
 	// Purpose가 비면 모델 요청(Do)의 규칙이다. 값이 있으면 프로그램 전용이며 모델 규칙 찾기에서 제외한다.
 	// E③ 규칙은 송신 권한이 아니다. 선언 동결본·계정 결속·v3 감사가 연결되기 전에는 프로그램 호출을 거부한다.
 	Purpose string `json:"-"`
+	// IDQuery는 E③ 조회 목적 규칙(PurposeE3Read)에만 둘 수 있는 객체 ID 쿼리 키 이름이다(선언 read.id_query). 있으면
+	// PathPrefix는 {id} 없는 고정 경로이고, 목적 요청은 정확히 <PathPrefix>?<IDQuery>=<QueryEscape(id)> 한 모양만 맞는다.
+	IDQuery string `json:"-"`
 }
 
 // PurposeAuthPrep은 인증 준비(로그인) 전용 규칙 표시다.

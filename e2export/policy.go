@@ -116,6 +116,11 @@ func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) (
 			rule["purpose"] = r.Purpose
 			rule["path_match"] = "exact_path_v1"
 		}
+		// 쿼리 ID 조회 규칙(read.id_query)만 키 이름과 쿼리 모양을 지문에 넣는다. 칸이 없는 규칙의 지문은 그대로다.
+		if r.IDQuery != "" {
+			rule["id_query"] = r.IDQuery
+			rule["path_match"] = "exact_path_id_query_v1"
+		}
 		rules = append(rules, rule)
 	}
 	l := cfg.Limits

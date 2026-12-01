@@ -60,11 +60,15 @@ function useFollowupBase(task: string, enabled: boolean): Poll<FollowupPage> {
   return usePoll((signal) => readFollowup(task, undefined, undefined, signal), [task], { enabled });
 }
 
-/** [이행점검] 탭을 둘지: 저장된 조치가 있거나, 없다고 단정할 수 없는 읽기 실패(404 · 409 · 모양 틀림 제외) */
-function showTab(base: Poll<FollowupPage>): boolean {
-  if (base.data?.items.length) return true;
+/**
+ * 이행점검할 조치가 없다고 봐도 되는 읽기 결과: 저장된 조치 0개이거나, 서버가 조치 기록이 없다고 한 404.
+ * 409(원본 결과 미준비 등)와 계약 밖 응답은 조치가 없는 것으로 단정하지 않고 읽기 실패로 보인다.
+ * 탭은 늘 둔다 — 취약점이 없는 보고서에서 탭이 통째로 사라지면 기능이 없는 것처럼 보인다(사용자 12/01).
+ */
+function nothingToFollow(base: Poll<FollowupPage>): boolean {
+  if (base.data) return base.data.items.length === 0;
   const e = base.error;
-  return e instanceof ApiError && ![404, 409].includes(e.status) && e.message !== "invalid_contract";
+  return e instanceof ApiError && e.status === 404;
 }
 
 /** 같은 대상으로 뒤에 돌린 끝난 점검: 회차마다 물어 서버가 받아 준 것만(다른 대상 · 권한 없음 409 · 403 은 뺀다) */
@@ -399,8 +403,8 @@ export function useReportFollowup(
   entries: readonly RemediationEntry[] = [],
 ) {
   const base = useFollowupBase(source, visible);
-  const tab = showTab(base);
-  const later = useLater(source, visible && tab && active);
+  const none = nothingToFollow(base);
+  const later = useLater(source, visible && active && !!base.data && !none);
   const [sel, setSel] = useState<{ source: string; run: string | null; item: string | null }>({
     source,
     run: null,
@@ -426,7 +430,8 @@ export function useReportFollowup(
   };
 
   let body: ReactNode;
-  if (base.error && !base.data)
+  if (none) body = <p className={s.empty}>저장된 조치가 없어 이행점검할 항목이 없어요.</p>;
+  else if (base.error && !base.data)
     body = (
       <p
         className={s.err}
@@ -593,8 +598,8 @@ export function useReportFollowup(
       </>
     );
   return {
-    showTab: tab,
-    count: base.data?.items.length ?? 0,
+    /** 탭 이름 옆 수: 읽은 뒤에만(0 도 보인다 — 취약점 목록 0 과 같게), 못 읽었으면 null */
+    count: base.data ? base.data.items.length : null,
     body,
     panel,
     /** 오른쪽 패널을 맨 위로 올릴 열쇠(고른 회차 · 조치) */
