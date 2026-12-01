@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -113,6 +114,58 @@ func TestExplorationSessionCloseAdoptsBoundaryCap(t *testing.T) {
 	b.lease.stop(exploration.TargetEnded)
 	if err := session.Close(t.Context(), exploration.Completed); err != nil || session.ClosedReason() != exploration.Completed {
 		t.Fatalf("non-cap boundary close was relabeled: %s err=%v", session.ClosedReason(), err)
+	}
+}
+
+// 가상 시계로 잠금 대기와 상한 종료 기록이 받는 몫, 마지막 정리 단계의 공통 마감 시각을 확인한다.
+func TestExplorationSessionCapCloseTimeBudget(t *testing.T) {
+	for _, tc := range []struct {
+		reason exploration.Reason
+		steps  int
+	}{
+		{exploration.Completed, 8},    // 경계 상한 재확인과 종료 기록을 모두 거친다.
+		{exploration.CapExhausted, 7}, // 이미 상한이 확인됐으면 재확인을 건너뛴다.
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			o, boundary, browser, _, _ := explorationSessionFixture(t, nil)
+			boundary.lease.stop(exploration.CapExhausted)
+			synctest.Test(t, func(t *testing.T) {
+				const timeout = 84 * time.Millisecond
+				start := time.Now()
+				end := start.Add(timeout)
+				share := timeout / time.Duration(tc.steps)
+				o.CloseTimeout = timeout
+				audited, finalized := false, false
+				o.RecordCapClose = func(ctx context.Context) {
+					audited = true
+					deadline, ok := ctx.Deadline()
+					if !ok || !time.Now().Equal(start.Add(share)) || !deadline.Equal(time.Now().Add(share)) {
+						t.Errorf("잠금 대기 %v, 종료 기록 몫 %v, 각 단계의 예상 몫 %v", time.Since(start), time.Until(deadline), share)
+					}
+					// 디스크 작업이 늦게 돌아와 전체 마감까지 한 틱만 남은 상황이다.
+					time.Sleep(time.Until(end) - time.Millisecond)
+				}
+				o.Finalize = func(ctx context.Context, _ exploration.Binding) error {
+					finalized = true
+					if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(end) {
+						t.Errorf("마감 시각 %v, 예상 %v", deadline, end)
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				s := &ExplorationSession{options: o, boundary: boundary.lease, browser: browser, finalizeReady: true, cancel: func() {}, done: make(chan struct{})}
+				s.switchMu.RLock()
+				defer s.switchMu.RUnlock()
+				parent, cancel := context.WithCancel(t.Context())
+				cancel()
+				if err := s.Close(parent, tc.reason); !errors.Is(err, ErrExplorationClosure) || !time.Now().Equal(end) {
+					t.Fatalf("종료 소요 시간 %v, 예상 %v, 오류 %v", time.Since(start), timeout, err)
+				}
+				if !audited || !finalized || boundary.lease.closed() != 1 || browser.closes.Load() != 1 {
+					t.Fatal("상한 마감 중 운영자 기록 또는 자원 정리가 빠짐")
+				}
+			})
+		})
 	}
 }
 

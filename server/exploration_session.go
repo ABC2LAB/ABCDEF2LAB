@@ -404,13 +404,23 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		return exploration.ErrBinding
 	}
 	s.once.Do(func() {
+		base, stopClose := context.WithTimeout(context.WithoutCancel(parent), s.options.CloseTimeout)
+		defer stopClose()
 		s.mu.Lock()
 		s.closed = true
 		s.reason = reason
 		s.mu.Unlock()
 		s.cancel()
-		base := context.WithoutCancel(parent)
-		steps := 4
+		checkCap := reason == exploration.Completed || reason == exploration.ModelError || reason == exploration.RuntimeUnavailable
+		// 문맥 잠금 대기, 브라우저 종료, MCP 연결 삭제, 브라우저·경계 lease 반환에 한 몫씩 둔다.
+		steps := 5
+		if checkCap {
+			steps++
+		}
+		if s.options.RecordCapClose != nil && (reason == exploration.CapExhausted || checkCap) {
+			// 마감 중 상한을 채택할 때도 마지막 기록을 쓸 시간이 필요하다.
+			steps++
+		}
 		if s.finalizeReady && s.options.Finalize != nil {
 			steps++
 		}
@@ -429,7 +439,9 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		}
 		// 문맥 바꾸기가 끝난 뒤의 지금 연결을 닫는다. 바꾸기·도구 호출이 끝나기를 마감 몫만큼만 기다린다(멈춘 도구 호출이
 		// 마감을 막지 않게). 기다리지 못하면 그 순간의 연결을 닫는다.
-		locked := s.tryLockSwitch(budget)
+		lockCtx, cancelLock := context.WithTimeout(base, budget)
+		locked := s.tryLockSwitch(lockCtx)
+		cancelLock()
 		s.mu.Lock()
 		client, tools := s.client, s.tools
 		s.mu.Unlock()
@@ -455,7 +467,7 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		}
 		// 모델이 스스로 끝났거나 실패로 닫는데 경계가 이미 상한으로 닫혀 있으면 상한 마감으로 남긴다. 닫힌 세션은 관찰
 		// 싣기가 읽지 못하므로, 그대로 두면 Finalize가 남은 관찰을 싣다 실패한다.
-		if reason == exploration.Completed || reason == exploration.ModelError || reason == exploration.RuntimeUnavailable {
+		if checkCap {
 			ctx, cancel := context.WithTimeout(base, budget)
 			if s.boundaryCapClosed(ctx) {
 				reason = exploration.CapExhausted
