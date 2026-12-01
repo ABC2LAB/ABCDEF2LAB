@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,10 +96,24 @@ func (r readableClosedReader) Session(context.Context) (diagnosisflow.Exploratio
 	return r.binding, nil
 }
 
+// failingReader는 표시가 서면 세션을 못 읽는 reader다(경계는 열려 있는데 사적 자료 채널이 끊긴 경우).
+type failingReader struct {
+	*pipelinePrivateReader
+	fail *atomic.Bool
+}
+
+func (r failingReader) Session(ctx context.Context) (diagnosisflow.ExplorationBinding, error) {
+	if r.fail.Load() {
+		return diagnosisflow.ExplorationBinding{}, diagnosisflow.ErrExplorationClosed
+	}
+	return r.pipelinePrivateReader.Session(ctx)
+}
+
 // 경계가 상한으로 닫히는 같은 경합에서도, 닫힌 세션을 못 읽은 실패가 아니면 관찰 오류로 남는다(#1039 이동찬 리뷰 P2):
-// 순번 0(결속 오류)과, 세션은 읽히는데 관찰 검증이 실패하는 경우를 상한 마감으로 덮지 않는다.
+// 순번 0(결속 오류)과, 세션은 읽히는데 관찰 검증이 실패하는 경우를 상한 마감으로 덮지 않는다. 세션을 못 읽었어도 경계가
+// 상한으로 닫힌 것이 아니면(경계는 열려 있음) 관찰 오류다.
 func TestExplorationPipelineBoundaryCapDoesNotHideObservationErrors(t *testing.T) {
-	for _, mode := range []string{"zero-sequence", "invalid-observation"} {
+	for _, mode := range []string{"zero-sequence", "invalid-observation", "reader-error-boundary-open"} {
 		t.Run(mode, func(t *testing.T) {
 			server, task, o, b, _, http, _ := pipelineFixture(t)
 			factory := o.OpenHost
@@ -106,8 +121,12 @@ func TestExplorationPipelineBoundaryCapDoesNotHideObservationErrors(t *testing.T
 				host, err := factory(ctx, binding, w)
 				host.Session.StatusInterval = time.Second
 				reader := host.Reader.(*pipelinePrivateReader)
-				if mode == "invalid-observation" {
+				var fail atomic.Bool
+				switch mode {
+				case "invalid-observation":
 					host.Reader = readableClosedReader{reader}
+				case "reader-error-boundary-open":
+					host.Reader = failingReader{reader, &fail}
 				}
 				sequences := host.Sequences
 				stopped := false
@@ -124,7 +143,11 @@ func TestExplorationPipelineBoundaryCapDoesNotHideObservationErrors(t *testing.T
 						reader.rows[seq] = row
 					}
 					reader.mu.Unlock()
-					b.lease.stop(exploration.CapExhausted)
+					if mode == "reader-error-boundary-open" {
+						fail.Store(true)
+					} else {
+						b.lease.stop(exploration.CapExhausted)
+					}
 					seqs, err := sequences(ctx, fb)
 					if mode == "zero-sequence" {
 						seqs = append(seqs, 0)
