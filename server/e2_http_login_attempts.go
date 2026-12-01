@@ -103,8 +103,13 @@ func e2HTTPExplorationLearnedLogins(stateDir string, credentials []agent.E2HTTPA
 	if len(credentials) == 0 {
 		return nil
 	}
-	rows, _, err := readLoginAttemptRows(filepath.Join(stateDir, E2HTTPLoginAttemptsFile))
-	if err != nil || len(rows) == 0 {
+	// 인계가 불완전하면(손상된 줄을 건너뛰었거나 인계 불가 표지가 남음) 그 성공이 마지막 판정인지 알 수 없다. 판정기가 이때
+	// 로그인 송신을 막는 것(newE2HTTPLoginAttempts)과 같은 기준으로 아무것도 넘기지 않는다(#1062 이동찬 리뷰 P2).
+	rows, complete, err := readLoginAttemptRows(filepath.Join(stateDir, E2HTTPLoginAttemptsFile))
+	if err != nil || !complete || len(rows) == 0 {
+		return nil
+	}
+	if _, statErr := os.Lstat(filepath.Join(stateDir, E2HTTPLoginHistoryUnavailableFile)); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
 		return nil
 	}
 	registered := map[string]bool{}

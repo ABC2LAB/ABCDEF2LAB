@@ -60,6 +60,21 @@ func TestE2HTTPExplorationLearnedLoginsPickLastSucceededPerAccount(t *testing.T)
 	if got := e2HTTPExplorationLearnedLogins(t.TempDir(), credentials); len(got) != 0 {
 		t.Fatalf("인계 기록 없는 회차: %+v", got)
 	}
+	// 불완전한 인계(#1062 이동찬 리뷰 P2): 성공 행 뒤의 결과 정정 행이 손상되면 그 성공이 마지막 판정인지 모르므로 넘기지 않는다.
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, E2HTTPLoginAttemptsFile), []byte(b.String()+"{\"schema\":\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := e2HTTPExplorationLearnedLogins(broken, credentials); len(got) != 0 {
+		t.Fatalf("손상된 줄이 있는 인계에서 넘김: %+v", got)
+	}
+	// 인계 불가 표지가 있으면 기록이 온전해 보여도 넘기지 않는다(판정기도 로그인 송신을 막는다).
+	if err := os.WriteFile(filepath.Join(dir, E2HTTPLoginHistoryUnavailableFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := e2HTTPExplorationLearnedLogins(dir, credentials); len(got) != 0 {
+		t.Fatalf("인계 불가 표지가 있는데 넘김: %+v", got)
+	}
 }
 
 // 실제 공장 연결: 같은 회차 탐색이 남긴 성공 행이 있으면 획득한 실행에 탐색 로그인 모양이 실리고, Worker에게는 시험 계정
