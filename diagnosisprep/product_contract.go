@@ -163,9 +163,24 @@ func ValidAccountCredential(c AccountCredential) bool {
 }
 
 // AccountRequest는 대상에 붙인 계정 하나를 가리킨다. Label은 화면·감사용 이름이고 사용자명 원문이 아니다.
+// Role은 역할 진술(account_role_set)에서만 쓴다.
 type AccountRequest struct {
 	Label string `json:"label"`
+	Role  string `json:"role,omitempty"`
 }
+
+// 계정 역할은 운영자가 그 계정의 대상 서비스 권한 수준을 진술한 값이다(docs/contracts/multi-account-authorization.md §2).
+// 프로그램은 라벨·아이디·화면 이름으로 역할을 추론하지 않는다. 같은 대상에서 member로 진술한 계정들은 운영자가 같은 권한
+// 수준의 일반 사용자라고 확인한 것이고, admin은 대상 서비스의 관리자(상위 권한)다. JinDo 제품 관리자 계정과는 상관없고,
+// 역할은 승인 범위·메서드·요청 승인 같은 전송 권한을 늘리지 않는다. 진술이 없으면 역할을 모르는 것이고, 그 계정이 낀
+// 권한 비교는 미검증으로 남는다.
+const (
+	AccountRoleMember = "member"
+	AccountRoleAdmin  = "admin"
+)
+
+// ValidAccountRole은 진술할 수 있는 역할 값인지다(빈 값은 진술 없음이라 받지 않는다).
+func ValidAccountRole(role string) bool { return role == AccountRoleMember || role == AccountRoleAdmin }
 
 // ProductAccount는 대상에 등록된 계정 하나다. 프로그램은 계정을 시험·실계정으로 분류하지 않는다(사용자 결정 2026-11-26,
 // CLAUDE.md 절대규칙 2: 시험 계정만 등록하라는 공지는 사용자 책임). 예전 분류 칸(classification·reason·classified_by·
@@ -181,6 +196,11 @@ type ProductAccount struct {
 	LoginMethodMissing bool `json:"login_method_missing,omitempty"`
 	// LoginMethod는 모델이 배운 로그인 방법 상태다(docs/contracts/model-login-attempts.md §6-1-3). 목록·변경 응답에 늘 싣는다.
 	LoginMethod *ProductLoginMethod `json:"login_method,omitempty"`
+	// Role은 운영자가 진술한 대상 서비스 역할(member·admin)이다. 진술이 없으면 칸이 없다. RoleStatedBy·RoleStatedAt은 그
+	// 진술의 주체·시각이다(진술 출처는 늘 운영자다. 모델 추정은 여기에 들어오지 않는다).
+	Role         string     `json:"role,omitempty"`
+	RoleStatedBy string     `json:"role_stated_by,omitempty"`
+	RoleStatedAt *time.Time `json:"role_stated_at,omitempty"`
 }
 
 // ProductLoginMethod는 계정의 배운 로그인 방법 상태다(계약 §6-1-3). 아이디·비밀번호·세션 값은 없다.
@@ -288,6 +308,11 @@ type ProductResponse struct {
 }
 
 func validProductAccount(a ProductAccount) bool {
+	// 역할 진술은 값·주체·시각이 함께 있거나 함께 없다.
+	roleStated := a.Role != "" || a.RoleStatedBy != "" || a.RoleStatedAt != nil
+	if roleStated && (!ValidAccountRole(a.Role) || !reference.MatchString(a.RoleStatedBy) || a.RoleStatedAt == nil || a.RoleStatedAt.IsZero()) {
+		return false
+	}
 	return ValidAccountLabel(a.Label) && reference.MatchString(a.RegisteredBy) && !a.RegisteredAt.IsZero() && (!a.LoginMethodMissing || a.CredentialConfigured)
 }
 
@@ -359,11 +384,15 @@ func validProductRequest(r *ProductRequest) bool {
 		case "accounts":
 			return r.Account == nil && r.Login == nil && r.Credential == nil
 		case "account_register":
-			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Login == nil && r.Credential == nil
+			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential == nil
 		case "account_credential_set":
-			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Login == nil && r.Credential != nil && ValidAccountCredential(*r.Credential)
+			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential != nil && ValidAccountCredential(*r.Credential)
 		case "account_credential_clear":
-			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Login == nil && r.Credential == nil
+			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential == nil
+		case "account_role_set":
+			return r.Account != nil && ValidAccountLabel(r.Account.Label) && ValidAccountRole(r.Account.Role) && r.Login == nil && r.Credential == nil
+		case "account_role_clear":
+			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential == nil
 		}
 		return false
 	}

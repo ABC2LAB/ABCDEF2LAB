@@ -79,6 +79,8 @@ type productAccountEvent struct {
 	// Login은 login_config 줄의 대상 로그인 방식(자격 값 없음), CredentialSHA256은 credential 줄의 보호 파일 해시다.
 	Login            *diagnosisprep.TargetLogin `json:"login,omitempty"`
 	CredentialSHA256 string                     `json:"credential_sha256,omitempty"`
+	// Role은 역할 진술 줄(accountRole)의 값이다(member·admin). 다른 줄에는 없다.
+	Role string `json:"role,omitempty"`
 	// JobRef는 external_consent 줄의 진단 작업이다(그 실행에서 동의를 확인함).
 	JobRef string `json:"job_ref,omitempty"`
 	// login_method_verified 줄의 칸이다(모델 로그인 계약 §6-1-2, 값 없음). 이 줄의 CredentialSHA256은 그 회차에 결속된 자격
@@ -105,6 +107,10 @@ const (
 	accountExternalConsent = "external_consent"
 	// accountLoginMethodVerified는 배운 로그인 방법을 확정 단계 프로그램 로그인으로 검증한 줄이다(product_learned_login.go).
 	accountLoginMethodVerified = "login_method_verified"
+	// accountRole·accountRoleClear는 운영자의 계정 역할 진술과 그 철회다(docs/contracts/multi-account-authorization.md §2).
+	// 진술은 결속 때 실행 정책에 동결되므로, 진행 중인 회차는 그 회차가 결속한 역할을 쓴다.
+	accountRole      = "role"
+	accountRoleClear = "role_clear"
 )
 
 type productAccountState struct {
@@ -121,12 +127,20 @@ type productAccountState struct {
 	loginVerified map[string]*productLoginVerified
 	// loginLearned는 마지막 login_method_learned 줄이다(product_login_method.go).
 	loginLearned *productLoginLearned
+	// role·roleBy·roleAt은 마지막 역할 진술이다. 철회되면 비운다.
+	role   string
+	roleBy string
+	roleAt time.Time
 }
 
 // replayAccount는 저널 한 줄을 상태에 반영한다. 대상 저널을 먼저 다 읽은 뒤에 부른다.
 func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 	rec, ok := r.records[e.TargetID]
 	if !ok || e.Actor != rec.Principal || e.At.IsZero() || e.TargetRevision < 1 || e.TargetRevision > rec.Target.Revision {
+		return errPreparation
+	}
+	// 역할 값은 역할 진술 줄에만 있다. 진술 줄은 진술할 수 있는 값만 담는다.
+	if (e.Role != "") != (e.Action == accountRole) || e.Role != "" && !diagnosisprep.ValidAccountRole(e.Role) {
 		return errPreparation
 	}
 	if e.Action == accountLoginMethodVerified {
@@ -195,6 +209,16 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 			return errPreparation
 		}
 		st.credentialSHA256 = ""
+	case accountRole:
+		if st == nil || e.StatementSHA256 != "" {
+			return errPreparation
+		}
+		st.role, st.roleBy, st.roleAt = e.Role, e.Actor, e.At
+	case accountRoleClear:
+		if st == nil || st.role == "" || e.StatementSHA256 != "" {
+			return errPreparation
+		}
+		st.role, st.roleBy, st.roleAt = "", "", time.Time{}
 	default:
 		return errPreparation
 	}
@@ -246,7 +270,58 @@ func (r *productTargetRegistry) accountResponse(rec productTargetRecord, st *pro
 	view := diagnosisprep.ProductAccount{Label: st.label, RegisteredBy: st.registeredBy, RegisteredAt: st.registeredAt}
 	view.CredentialConfigured = r.credentialConfigured(rec.Target.ID, st)
 	view.LoginMethod = loginMethodView(rec, st)
+	if st.role != "" {
+		at := st.roleAt
+		view.Role, view.RoleStatedBy, view.RoleStatedAt = st.role, st.roleBy, &at
+	}
 	return view
+}
+
+// setAccountRole은 운영자의 계정 역할 진술을 저널에 남긴다(docs/contracts/multi-account-authorization.md §2). 역할은 라벨·
+// 아이디로 추론하지 않고 이 진술로만 정한다. 같은 값을 다시 진술해도 줄을 남긴다(진술 주체·시각이 바뀐다). 철회된 대상에는
+// 남기지 않는다. 진행 중인 회차는 결속 때 동결한 역할을 쓴다.
+func (r *productTargetRegistry) setAccountRole(principal, id, label, role string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label) || !diagnosisprep.ValidAccountRole(role):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_role")
+	case rec.Target.State == "revoked":
+		return diagnosisprep.ProductAccount{}, errors.New("target_not_approved")
+	case byTarget[label] == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountRole, Role: role, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, byTarget[label]), nil
+}
+
+// clearAccountRole은 그 계정의 역할 진술을 철회한다. 진술이 없으면 바꿀 것이 없어 그대로 돌려준다.
+func (r *productTargetRegistry) clearAccountRole(principal, id, label string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	st := byTarget[label]
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_request")
+	case st == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	case st.role == "":
+		return r.accountResponse(rec, st), nil
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountRoleClear, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, st), nil
 }
 
 // registerAccount는 대상에 계정 라벨을 붙인다. 철회된 대상에는 붙이지 않는다.
@@ -492,7 +567,9 @@ func writePrivateFileAtomic(path string, data []byte) error {
 type productRunAccount struct {
 	Label            string `json:"label"`
 	CredentialSHA256 string `json:"credential_sha256"`
-	credentialPath   string
+	// Role은 결속 때 동결한 운영자 역할 진술이다. 진술이 없으면 칸이 없어 결속 요약이 역할을 넣기 전과 같다.
+	Role           string `json:"role,omitempty"`
+	credentialPath string
 }
 
 // productRunAccounts는 실행 시작 때 고른 인증 준비 대상이다(C14 구현 설계 5).
@@ -529,7 +606,7 @@ func (r *productTargetRegistry) runAccounts(rec productTargetRecord) (productRun
 		if !r.credentialConfigured(rec.Target.ID, st) {
 			continue
 		}
-		out.Accounts = append(out.Accounts, productRunAccount{Label: label, CredentialSHA256: st.credentialSHA256, credentialPath: r.credentialPath(rec.Target.ID, label)})
+		out.Accounts = append(out.Accounts, productRunAccount{Label: label, CredentialSHA256: st.credentialSHA256, Role: st.role, credentialPath: r.credentialPath(rec.Target.ID, label)})
 	}
 	if len(out.Accounts) == 0 {
 		return productRunAccounts{}, "", nil

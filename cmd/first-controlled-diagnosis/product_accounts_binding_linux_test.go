@@ -320,11 +320,17 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 	if _, err := r.setAccountCredential("ARTEX", target.ID, "tester-a", diagnosisprep.AccountCredential{Username: "u", Password: "seeded-pass-a"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.setAccountRole("ARTEX", target.ID, "tester-a", diagnosisprep.AccountRoleMember); err != nil {
+		t.Fatal(err)
+	}
 	withAccounts, err := runtime.load("ARTEX", input, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	accountSource := diagnosisprep.SourceDigest(input, withAccounts.inspection.InstallationDigest)
+	if withAccounts.policy.Auth == nil || len(withAccounts.policy.Auth.Accounts) != 1 || withAccounts.policy.Auth.Accounts[0].Role != diagnosisprep.AccountRoleMember {
+		t.Fatal("role statement missing from frozen policy")
+	}
 	withAccounts.clearMaterials()
 	if accountSource == plainSource {
 		t.Fatal("account binding shares the plain binding digest")
@@ -335,6 +341,9 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 			Credential: &diagnosisprep.AccountCredential{Username: "u", Password: "seeded-pass-b"}}}
 	if resp, err := endpoint.Call(t.Context(), replace); err != nil || resp.Product == nil || resp.Product.Reason != "" {
 		t.Fatalf("credential replace: %v %+v", err, resp)
+	}
+	if _, err := r.clearAccountRole("ARTEX", target.ID, "tester-a"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := runtime.revoke("ARTEX", target.ID); err != nil {
 		t.Fatal(err)
@@ -349,6 +358,9 @@ func TestProductReportLoadsBindingAfterRevokeAndCredentialChange(t *testing.T) {
 		}
 		if got := diagnosisprep.SourceDigest(input, report.inspection.InstallationDigest); got != c.source || (report.policy.Auth != nil) != c.auth {
 			t.Errorf("%s report opened another binding (auth=%v)", name, report.policy.Auth != nil)
+		}
+		if c.auth && (report.policy.Auth == nil || len(report.policy.Auth.Accounts) != 1 || report.policy.Auth.Accounts[0].Role != diagnosisprep.AccountRoleMember) {
+			t.Errorf("%s report lost frozen role statement", name)
 		}
 		report.clearMaterials()
 	}

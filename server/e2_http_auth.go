@@ -41,7 +41,10 @@ type E2HTTPFileAuth struct {
 }
 
 type E2HTTPFileAuthAccount struct {
-	Label      string        `json:"label"`
+	Label string `json:"label"`
+	// Role은 결속 때 동결한 운영자 역할 진술(member·admin)이다(docs/contracts/multi-account-authorization.md §2). 없으면 역할을
+	// 모른다. 역할은 전송 권한을 바꾸지 않고, 모델 지침·확정 단계 역할 검사에만 쓴다. 진술이 없는 정책의 JSON은 바뀌지 않는다.
+	Role       string        `json:"role,omitempty"`
 	Credential E2HTTPFilePin `json:"credential"`
 }
 
@@ -119,7 +122,8 @@ func validE2HTTPFileAuth(a *E2HTTPFileAuth, mode e2proxy.HeaderMode, rules []E2H
 	}
 	seen := map[string]bool{}
 	for _, account := range a.Accounts {
-		if !diagnosisprep.ValidAccountLabel(account.Label) || seen[account.Label] || !e2HTTPHostRef.MatchString(account.Credential.File) || !e2HTTPHash(account.Credential.SHA256) {
+		if !diagnosisprep.ValidAccountLabel(account.Label) || seen[account.Label] || !e2HTTPHostRef.MatchString(account.Credential.File) || !e2HTTPHash(account.Credential.SHA256) ||
+			account.Role != "" && !diagnosisprep.ValidAccountRole(account.Role) {
 			return false
 		}
 		seen[account.Label] = true
@@ -556,7 +560,7 @@ func e2HTTPAccountCredentials(ctx context.Context, execution *e2proxy.Execution,
 			logAccountAuthNotSent(ctx, account.Label)
 			continue
 		}
-		out = append(out, agent.E2HTTPAccountCredential{Label: account.Label, Username: cred.Username, Password: cred.Password})
+		out = append(out, agent.E2HTTPAccountCredential{Label: account.Label, Role: account.Role, Username: cred.Username, Password: cred.Password})
 	}
 	return out, unread
 }
