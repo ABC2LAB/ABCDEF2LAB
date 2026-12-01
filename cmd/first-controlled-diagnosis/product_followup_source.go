@@ -39,10 +39,8 @@ func productFollowupSource(ctx context.Context, runsDir string, v productFollowu
 	if ctx == nil || ctx.Err() != nil || runsDir == "" || accounts == nil || !v.RecordIntact || v.SealInclusionFailed || v.ResourceType == "" {
 		return unavailable()
 	}
+	// job 참조 모양(관리 참조·경로 한 조각)은 readFrozenPolicy가 먼저 검사한다. 통과한 참조만 뒤 파일 읽기에 쓴다.
 	job := v.Binding.JobRef
-	if !managementReference.MatchString(job) || filepath.Base(job) != job || job == "." || job == ".." {
-		return unavailable()
-	}
 	frozen, ok, err := readFrozenPolicy(runsDir, job)
 	if err != nil || !ok || !productFollowupPolicyMatches(frozen.Policy, v.Binding.Policy) {
 		return unavailable()
