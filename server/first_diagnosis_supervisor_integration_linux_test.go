@@ -511,6 +511,13 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + "/allowed"
 	}
 	plannerProvider := &firstDiagnosisPlannerProbeProvider{firstDiagnosisE2Provider: firstDiagnosisE2Provider{command: "curl --silent --show-error --max-time 1 " + target.URL + "/denied"}, textOnly: mode != "planner-only"}
+	// 진단 Planner에는 goal_met이 없다(원본 기본값, 12/1 crAPI 회차가 "기다리겠다"며 goal_met으로 끝남). 모든 모드의
+	// 마감(의도 소진·요청 예산·시간·목표 증명·중지)이 goal_met 없이 일어나는지 실제 엔진이 Planner에게 준 도구로 본다.
+	t.Cleanup(func() {
+		if plannerProvider.goalMetExposed || plannerProvider.calls > 0 && !plannerProvider.proveGoalExposed {
+			t.Errorf("진단 Planner 도구: goal_met=%v prove_goal=%v calls=%d", plannerProvider.goalMetExposed, plannerProvider.proveGoalExposed, plannerProvider.calls)
+		}
+	})
 	if mode == "plan-turns" {
 		plannerProvider.loopTool = "list_goals"
 		// SDK가 붙이는 TodoWrite를 한 번 불러 진단 기록에 등록 도구로 남는지 본다(C26).

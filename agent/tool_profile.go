@@ -65,8 +65,11 @@ var diagnosisPlannerProfile = toolProfile{name: "diagnosis_planner", entries: []
 	{name: "expand_digest", source: fromBase}, {name: "get_worker_output", source: fromBase},
 	{name: "get_worker_trace", source: fromBase}, {name: "search_all_worker_traces", source: fromBase},
 	{name: "list_goals", source: fromBase}, {name: "add_intent", source: fromBase},
-	// 목표 도구(C26). goal_met은 원본처럼 기본 바인딩이 없어 운영자가 묶을 때만 보인다.
-	{name: "prove_goal", source: fromBase}, {name: "goal_met", source: fromBase},
+	// 목표 도구(C26). 목표는 prove_goal로 하나씩 증명하고, 모두 증명되면 엔진이 작업을 마감한다(원본 자동 마감).
+	// goal_met(작업 전체를 바로 끝냄)은 넣지 않는다. 원본도 기본 바인딩이 없다(toolcatalog defaultUnbound). 이 프로필은
+	// 원본 목록에서 이름으로 바로 고르므로 바인딩과 상관없이 보였고, 12/1 crAPI 실제 회차에서 Planner가 "탐색 결과를
+	// 기다리겠다"며 goal_met을 불러 진단 11건에서 회차가 끝났다. 회차는 의도 소진·예산·시간·목표 증명으로 끝난다.
+	{name: "prove_goal", source: fromBase},
 	// 작업 제어(C27). Planner가 Worker 실행 중에도 돌므로 원본처럼 실행 중 작업을 멈추거나 방향을 고친다. kill_work로
 	// 진행 중 E② 호출이 끊기면 그 intent만 결과 불명으로 끝난다(C01 뒤, 결과 불명 송신은 다시 보내지 않음).
 	{name: "kill_work", source: fromBase}, {name: "steer_work", source: fromBase},
