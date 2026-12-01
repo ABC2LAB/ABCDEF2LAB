@@ -88,6 +88,7 @@ func (noExternalResolver) LookupNetIP(context.Context, string, string) ([]netip.
 }
 
 type hostFixture struct {
+	manager *exploreboundary.Manager
 	host    *productExplorationHost
 	rec     productTargetRecord
 	binding exploration.Binding
@@ -163,7 +164,7 @@ func newHostFixture(t *testing.T) hostFixture {
 		WriteMode: exploration.ReadOnly, CommMode: exploration.FullLocal, Limits: exploration.Limits{TimeBudgetSeconds: 60, MaxRequests: 5, MaxConcurrency: 2, MaxResponseBytes: 4096}}
 	digest := strings.Repeat("a", 64)
 	flow := diagnosisflow.ExplorationBinding{SessionRef: binding.SessionRef, RunRef: binding.RunRef, JobID: binding.JobID, TaskID: binding.TaskID, TargetRef: binding.TargetRef, TargetRevision: binding.TargetRevision, SourceDigest: digest}
-	return hostFixture{host: h, rec: rec, binding: binding, flow: flow, target: origin, hits: hits, ended: &atomic.Bool{}, digest: digest, policy: policy, caPEM: boundaryCA.pem}
+	return hostFixture{manager: manager, host: h, rec: rec, binding: binding, flow: flow, target: origin, hits: hits, ended: &atomic.Bool{}, digest: digest, policy: policy, caPEM: boundaryCA.pem}
 }
 
 func (f hostFixture) current(productTargetRecord) error {
@@ -234,6 +235,85 @@ func TestProductExplorationHostDrivesRealBoundary(t *testing.T) {
 }
 
 // 대상 승인이 철회·만료되면 경계를 열지 않는다. 다른 대상·판으로는 host를 만들지 않는다.
+// 첫 요청을 진행 중으로 둔 채 그 뒤 두 요청을 완료한다. 경계가 상한으로 닫히면 순번이
+// 더 작은 첫 요청도 뒤늦게 끝날 수 있다. 마감 파일은 경계가 닫힌 시점의 두 행이어야 한다.
+func TestProductCapClosePreservesLastTwoObservations(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := t.Context()
+	f.binding.Limits.MaxRequests = 3
+	connection := &productTargetConnection{IP: f.rec.SelectedIP, SPKI: f.rec.Target.TLSSPKISHA256, jobID: f.binding.JobID}
+	host, err := f.host.factory(f.rec, f.current, f.digest, nil, 4096, connection, productExplorationLogin(nil))(ctx, f.binding, &agent.Worker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := host.Session.Boundary.Open(ctx, f.binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.manager.Current()
+	req := exploreboundary.Request{Ingress: exploreboundary.BrowserIngress, Method: "GET", Scheme: "https", Host: "owned.test", Port: uint16(f.rec.Target.Port)}
+	admit := func(path string) *exploreboundary.Ticket {
+		t.Helper()
+		req.EscapedPath = path
+		decision, ticket := s.Admit(ctx, req)
+		if !decision.Forward || ticket == nil {
+			t.Fatal(decision)
+		}
+		return ticket
+	}
+	late := admit("/read/late")
+	first := admit("/read/first")
+	first.Done(exploreboundary.Result{Status: 200, ResponseReceived: true})
+	second := admit("/read/second")
+	second.Done(exploreboundary.Result{Status: 204, ResponseReceived: true})
+	if decision, _ := s.Admit(ctx, req); decision.Forward || decision.Reason != exploreboundary.ReasonCapExhausted {
+		t.Fatal(decision)
+	}
+	late.Done(exploreboundary.Result{Status: 201, ResponseReceived: true})
+	closed, err := lease.Close(ctx, exploration.Completed)
+	if err != nil || closed.ClosedReason != exploration.CapExhausted {
+		t.Fatal(closed, err)
+	}
+	if _, err := host.Reader.Session(ctx); err == nil {
+		t.Fatal("종료 후 발견을 받는 세션이 열려 있음")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, capCloseObservationsFile)
+	for i := 0; i < 2; i++ {
+		if err := f.host.saveCapCloseObservations(ctx, dir, f.binding, f.digest); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var audit capCloseObservations
+		if err := json.Unmarshal(data, &audit); err != nil {
+			t.Fatal(err)
+		}
+		rows := audit.Observations
+		if audit.Binding != f.flow || audit.Reason != exploration.CapExhausted || len(rows) != 2 ||
+			rows[0].Seq != first.Seq() || rows[0].Status != 200 || rows[0].PathPattern != "/read/first" ||
+			rows[1].Seq != second.Seq() || rows[1].Status != 204 || rows[1].PathPattern != "/read/second" {
+			t.Fatalf("운영자 종료 기록 불일치: %+v", audit)
+		}
+	}
+	if st := s.Status(); st != closed || st.TargetRequests != 3 || f.hits.Load() != 0 {
+		t.Fatal("종료 기록을 읽는 동안 경계 상태나 실제 전송 수가 바뀜", st, f.hits.Load())
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("종료 기록 권한 불일치", err)
+	}
+	other := t.TempDir()
+	if err := f.host.saveCapCloseObservations(ctx, other, f.binding, strings.Repeat("b", 64)); err == nil {
+		t.Fatal("다른 회차 결속으로 종료 기록을 읽음")
+	}
+	if _, err := os.Stat(filepath.Join(other, capCloseObservationsFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("결속 불일치인데 파일이 있음", err)
+	}
+}
+
 func TestProductExplorationHostHonorsTargetApproval(t *testing.T) {
 	f := newHostFixture(t)
 	f.ended.Store(true)
@@ -313,7 +393,7 @@ func TestProductExplorationOptionsUseInstalledHost(t *testing.T) {
 	f.host.maxExternalRequests = 6
 	runtime.product = &productRuntime{exploration: f.host, targets: &productTargetRegistry{}}
 	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
-	if !ok || options.OpenHost == nil || options.Binding.Limits.MaxExternalRequests != 6 || options.Binding.Validate() != nil {
+	if !ok || options.OpenHost == nil || options.RecordCapClose == nil || options.Binding.Limits.MaxExternalRequests != 6 || options.Binding.Validate() != nil {
 		t.Fatalf("installed exploration host not used: %+v", options.Binding.Limits)
 	}
 	loaded.launch.ModelExecutionMode = "local"
