@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
@@ -20,6 +21,10 @@ import (
 
 var ErrExplorationClosure = errors.New("exploration_cleanup_incomplete")
 var ErrExplorationObservation = errors.New("exploration_observation_unavailable")
+
+// errExplorationReaderClosed는 관찰 싣기가 경계 세션을 읽지 못해 실패한 경우다(diagnosisflow.ErrExplorationReaderClosed). 그 밖의
+// 관찰 싣기 실패와 같이 exploration.ErrUnavailable로도 보인다. 경계가 상한으로 닫힌 경합인지 가르는 데만 쓴다.
+var errExplorationReaderClosed = fmt.Errorf("%w: exploration reader session closed", exploration.ErrUnavailable)
 
 type explorationMCPContextKey struct{}
 
@@ -54,6 +59,8 @@ type ExplorationSessionOptions struct {
 	Redact   func([]byte) []byte
 	// RedactRecord는 저장 기록에만 Redact 뒤에 더 거는 가림이다(agent.ExplorationRunOptions.RedactRecord). nil이면 Redact만 쓴다.
 	RedactRecord func([]byte) []byte
+	// RecordCapClose는 같은 결속 경계에서 상한 전에 완료된 행을 운영자 기록에 옮긴다.
+	RecordCapClose func(context.Context)
 	// Finalize는 모델/도구와 브라우저 폐쇄 뒤 보호 저장소의 기존 관찰만 배출한다. 새 송신·모델 호출·원문 로그를 만들지 않으며 문맥 상한을 지킨다.
 	Finalize func(context.Context, exploration.Binding) error
 	// Observe는 각 경계 도구 결과 뒤 private 관찰만 저장하고 다음 모델 호출 전에 돌아온다.
@@ -87,6 +94,9 @@ type ExplorationSession struct {
 	workerResult      agent.ExplorationRunResult
 	workerErr         error
 	observationFailed bool
+	// boundaryClosed는 도구 호출 도중 경계가 상한으로 세션을 먼저 닫은 것을 관찰 싣기가 본 경우의 마감 사유다(cap_exhausted).
+	// 관찰 실패(observationFailed)와 따로 둔다.
+	boundaryClosed exploration.Reason
 }
 
 func OpenExplorationSession(parent context.Context, o ExplorationSessionOptions) (*ExplorationSession, error) {
@@ -251,6 +261,8 @@ func (s *ExplorationSession) watch() {
 			s.mu.Lock()
 			if s.observationFailed {
 				reason = exploration.BoundaryUnavailable
+			} else if s.boundaryClosed != "" {
+				reason = s.boundaryClosed
 			}
 			s.mu.Unlock()
 			s.closeAndReport(reason, "watch_close")
@@ -303,7 +315,17 @@ func (s *ExplorationSession) Run(ctx context.Context, w *agent.Worker, o agent.E
 				return nil
 			}
 			return &explorationObservedTool{CoreTool: tool, observe: func(ctx context.Context) error {
-				if s.options.Observe(ctx, s.options.Binding) != nil {
+				if observeErr := s.options.Observe(ctx, s.options.Binding); observeErr != nil {
+					// 관찰 싣기는 활성 경계 세션에서만 읽는다. 도구 호출 도중 경계가 상한으로 먼저 닫아 관찰을 못 읽었으면 관찰 실패가
+					// 아니라 상한 마감이다(1초 상태 조회보다 도구가 먼저 끝난 경우, 2026-12-01 NodeGoat 2회차 planning_exploration_failed).
+					// 닫힌 세션을 못 읽은 실패만 그렇게 본다. 순번 0·중복, 관찰·저장 검증 실패는 같은 경합이어도 관찰 오류다(#1039 리뷰).
+					if ctx.Err() == nil && errors.Is(observeErr, errExplorationReaderClosed) && s.boundaryCapClosed(ctx) {
+						s.mu.Lock()
+						s.boundaryClosed = exploration.CapExhausted
+						s.mu.Unlock()
+						s.cancelCause(agent.AbortExplorationSessionClosed)
+						return exploration.ErrUnavailable
+					}
 					if ctx.Err() == nil {
 						s.mu.Lock()
 						s.observationFailed = true
@@ -351,6 +373,8 @@ func (s *ExplorationSession) Run(ctx context.Context, w *agent.Worker, o agent.E
 		s.mu.Lock()
 		if s.observationFailed {
 			reason = exploration.BoundaryUnavailable
+		} else if s.boundaryClosed != "" {
+			reason = s.boundaryClosed
 		}
 		s.mu.Unlock()
 		if err != nil {
@@ -380,13 +404,23 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		return exploration.ErrBinding
 	}
 	s.once.Do(func() {
+		base, stopClose := context.WithTimeout(context.WithoutCancel(parent), s.options.CloseTimeout)
+		defer stopClose()
 		s.mu.Lock()
 		s.closed = true
 		s.reason = reason
 		s.mu.Unlock()
 		s.cancel()
-		base := context.WithoutCancel(parent)
-		steps := 4
+		checkCap := reason == exploration.Completed || reason == exploration.ModelError || reason == exploration.RuntimeUnavailable
+		// 문맥 잠금 대기, 브라우저 종료, MCP 연결 삭제, 브라우저·경계 lease 반환에 한 몫씩 둔다.
+		steps := 5
+		if checkCap {
+			steps++
+		}
+		if s.options.RecordCapClose != nil && (reason == exploration.CapExhausted || checkCap) {
+			// 마감 중 상한을 채택할 때도 마지막 기록을 쓸 시간이 필요하다.
+			steps++
+		}
 		if s.finalizeReady && s.options.Finalize != nil {
 			steps++
 		}
@@ -405,7 +439,9 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		}
 		// 문맥 바꾸기가 끝난 뒤의 지금 연결을 닫는다. 바꾸기·도구 호출이 끝나기를 마감 몫만큼만 기다린다(멈춘 도구 호출이
 		// 마감을 막지 않게). 기다리지 못하면 그 순간의 연결을 닫는다.
-		locked := s.tryLockSwitch(budget)
+		lockCtx, cancelLock := context.WithTimeout(base, budget)
+		locked := s.tryLockSwitch(lockCtx)
+		cancelLock()
 		s.mu.Lock()
 		client, tools := s.client, s.tools
 		s.mu.Unlock()
@@ -428,6 +464,24 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 				}
 				return nil
 			})
+		}
+		// 모델이 스스로 끝났거나 실패로 닫는데 경계가 이미 상한으로 닫혀 있으면 상한 마감으로 남긴다. 닫힌 세션은 관찰
+		// 싣기가 읽지 못하므로, 그대로 두면 Finalize가 남은 관찰을 싣다 실패한다.
+		if checkCap {
+			ctx, cancel := context.WithTimeout(base, budget)
+			if s.boundaryCapClosed(ctx) {
+				reason = exploration.CapExhausted
+				s.mu.Lock()
+				s.reason = reason
+				s.mu.Unlock()
+			}
+			cancel()
+		}
+		// 경계가 먼저 닫았으면 발견을 마감하기 전에 완료 행을 별도 운영자 기록에 남긴다.
+		if reason == exploration.CapExhausted && s.options.RecordCapClose != nil {
+			ctx, cancel := context.WithTimeout(base, budget)
+			s.options.RecordCapClose(ctx)
+			cancel()
 		}
 		// 브라우저의 정상 종료가 끝난 뒤 기존 관찰을 읽는다. 이 동안 경계의 private reader는 닫지 않는다.
 		if s.finalizeReady && s.options.Finalize != nil {
@@ -467,6 +521,16 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 	})
 	return s.closeErr
 }
+
+// boundaryCapClosed는 경계가 상한(요청 수·시간)으로 세션을 이미 닫았는지 본다. 상태를 못 읽거나 결속이 다르면 아니다.
+func (s *ExplorationSession) boundaryCapClosed(ctx context.Context) bool {
+	if s.boundary == nil {
+		return false
+	}
+	state, err := s.boundary.Status(ctx)
+	return err == nil && state.Validate(s.options.Binding) == nil && !state.Active && state.ClosedReason == exploration.CapExhausted
+}
+
 func (s *ExplorationSession) ClosedReason() exploration.Reason {
 	s.mu.Lock()
 	defer s.mu.Unlock()

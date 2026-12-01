@@ -122,16 +122,21 @@ func (s *ExplorationSession) switchBrowser(ctx context.Context, account string) 
 // switchLockPoll은 마감이 문맥 바꾸기 잠금을 기다릴 때 다시 보는 간격이다.
 const switchLockPoll = 5 * time.Millisecond
 
-// tryLockSwitch는 문맥 바꾸기 잠금을 d까지만 기다려 잡는다. 잡으면 참이고 호출자가 푼다.
-func (s *ExplorationSession) tryLockSwitch(d time.Duration) bool {
-	deadline := time.Now().Add(d)
+// tryLockSwitch는 마감 문맥이 끝날 때까지만 잠금을 기다린다. 잡으면 호출자가 푼다.
+func (s *ExplorationSession) tryLockSwitch(ctx context.Context) bool {
+	if s.switchMu.TryLock() {
+		return true
+	}
+	poll := time.NewTicker(switchLockPoll)
+	defer poll.Stop()
 	for {
-		if s.switchMu.TryLock() {
-			return true
-		}
-		if !time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
 			return false
+		case <-poll.C:
+			if s.switchMu.TryLock() {
+				return true
+			}
 		}
-		time.Sleep(switchLockPoll)
 	}
 }

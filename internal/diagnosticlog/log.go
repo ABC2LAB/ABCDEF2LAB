@@ -86,6 +86,20 @@ type Event struct {
 	Complete             *bool     `json:"complete,omitempty"`
 	// ProtectedKind는 모델 입력 보내기 전 검사가 걸었거나 시작 전에 거부한 보호 값의 종류다(값 · 값 일부 · 해시는 남기지 않는다).
 	ProtectedKind string `json:"protected_kind,omitempty"`
+	// RequestSplit은 회차 대상 요청 수를 탐색·진단·확정이 나눈 상한과 쓴 수다(cli run_summary).
+	RequestSplit *RequestSplit `json:"request_split,omitempty"`
+}
+
+// RequestSplit은 회차 대상 요청 수 N(run_requests)을 탐색·진단·확정이 나눈 상한과 실제로 쓴 수다. 확정 몫(confirmation_cap)을
+// 먼저 떼고, 탐색 상한(exploration_cap)은 나머지의 설치 비율이다. 진단은 N에서 탐색이 쓴 수를 뺀 나머지를 받고 그 안에서 확정
+// 몫은 쓰지 못한다(2026-12-01 사용자 결정). 모르는 칸은 비운다(0으로 바꾸지 않는다). 진단 수는 모델·로그인 요청이다.
+type RequestSplit struct {
+	RunRequests          uint64  `json:"run_requests"`
+	ConfirmationCap      uint64  `json:"confirmation_cap"`
+	ExplorationCap       *uint64 `json:"exploration_cap,omitempty"`
+	ExplorationRequests  *uint64 `json:"exploration_requests,omitempty"`
+	DiagnosisRequests    *uint64 `json:"diagnosis_requests,omitempty"`
+	ConfirmationRequests *uint64 `json:"confirmation_requests,omitempty"`
 }
 
 type writer interface {

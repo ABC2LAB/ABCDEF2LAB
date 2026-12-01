@@ -812,7 +812,12 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 			if !registered {
 				// 모델 단계가 스스로 끝났다(목표 달성·시간 상한·예산 소진 등). 확정 단계 전에 모델 단계를 마감해 그 뒤로는
 				// 확정 단계 요청만 E②를 지나게 한다(모델 단계 마감 뒤 모델 단계 송신 0). E② 실행 전체는 확정 단계 뒤에 닫는다.
-				server.engine.e2HTTP.CloseModelStage(taskID)
+				// 마감하며 끊은 모델 단계 호출과 로그인 대조 요청(엔진 밖)의 결과 기록까지 기다린 뒤 확정 단계를 시작한다. 시한이
+				// 넘으면 남은 시도는 결과 불명으로 두고(다시 보내지 않음) 확정 단계는 그대로 돈다: 확정 근거 조회가 그 시도를
+				// 아직 못 답함으로 보고 그 근거만 없는 것으로 친다(#1043).
+				if settleErr := server.engine.e2HTTP.SettleModelStage(run, taskID); settleErr != nil {
+					log.Printf(logT("[first-diagnosis] task %s 모델 단계 마감 대기가 시한 안에 끝나지 않음, 남은 요청은 결과 불명으로 둔다"), taskID)
+				}
 				if e3Confirmation.Run != nil {
 					e3Handled = true
 					// E③ 확정 단계(결정 §5)는 모델 활동이 모두 끝난 뒤에만 돈다. 여기서는 진행 중 작업·모델 호출이 0이고

@@ -251,7 +251,8 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		if u.State == diagnosisprep.Completed {
 			code = 0
 		}
-		e := diagnosticlog.Event{Component: "cli", Event: "run_summary", Stage: "shutdown", Status: "succeeded", DurationMS: time.Since(startedAt).Milliseconds(), ExecutionClosed: &u.DrainComplete, ResultStored: &u.ResultReady}
+		e := diagnosticlog.Event{Component: "cli", Event: "run_summary", Stage: "shutdown", Status: "succeeded", DurationMS: time.Since(startedAt).Milliseconds(), ExecutionClosed: &u.DrainComplete, ResultStored: &u.ResultReady,
+			RequestSplit: runRequestSplit(ctx, b.config.RunsDir, execution.Job.ID)}
 		if u.State != diagnosisprep.Completed {
 			e.Status = "incomplete"
 		}
@@ -542,7 +543,14 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		return unknown("installation_changed", true)
 	}
 	diagnostics.next("host_startup", "host_startup_failed")
-	ctx = withURLExplorationStage(ctx, b.productExplorationStage(l, execution, taskID, flow))
+	// 탐색 상한은 발급한 실행 정책의 N과 확정 몫으로 정한다(셋의 합이 N을 넘지 않게). 읽지 못하면 발급을 확인하지 못한 것이다.
+	var runBudget explorationRunBudget
+	if b.product != nil && l.productTarget != nil {
+		if runBudget, err = issuedExplorationRunBudget(b.config.RunsDir, execution.Job.ID); err != nil {
+			return unknown("authority_issuance_unconfirmed", true)
+		}
+	}
+	ctx = withURLExplorationStage(ctx, b.productExplorationStage(l, execution, taskID, flow, runBudget))
 	d, err := startLaunchWithDatabase(ctx, launch, modelBudget, check, func(call context.Context, path string) (*sql.DB, error) {
 		if path != dsnPin.path {
 			return nil, errPreparation

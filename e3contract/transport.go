@@ -20,6 +20,11 @@ var (
 	// ErrJournalIntegrity는 저널을 검증하지 못한 경우다: 신뢰 체크포인트 없음·불일치, MAC·체인·형식 오류, 다른 실행의
 	// 저널(v3 계약 §5). 이벤트 없음과 다른 사유로 남지만 E③ 결과는 둘 다 진위 실패다.
 	ErrJournalIntegrity = errors.New("e3contract: 저널 무결성을 확인하지 못했다")
+	// ErrJournalVerificationPending은 저널 확인이 시한 안에 끝나지 않은 경우다(감사 Host가 같은 저널의 다른 시도가 송신 중이라
+	// 아직 답하지 못함). 저널이 깨진 것이 아니므로 진위 실패가 아니고, 그 관찰만 판정에 쓰지 않는다(2026-12-01 사용자 결정).
+	ErrJournalVerificationPending = errors.New("e3contract: 저널 확인이 시한 안에 끝나지 않았다")
+	// ErrJournalProofLimit은 감사 Host가 이 실행에 내줄 근거 체크포인트 수 상한에 닿은 경우다. 그 관찰만 판정에 쓰지 않는다.
+	ErrJournalProofLimit = errors.New("e3contract: 저널 근거 상한에 닿았다")
 )
 
 // IdentityRequest는 신원 확인 GET이다(#596 §5.1).

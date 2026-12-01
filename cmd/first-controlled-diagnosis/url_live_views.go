@@ -255,7 +255,7 @@ type e2FlowView struct {
 // e2FlowEvents는 결속 디렉터리의 감사 기록을 실행 감사 키로 끝까지 검증하고 사건을 돌려준다. 키가 pin과 다르거나
 // 기록이 틀리면 ok가 거짓이다(사건 없음). 실행이 E②를 잡은 적이 없어 저널이 아직 없으면 errRunNotBound다. E②를 잡은 기록은
 // 있는데 저널이 없으면 ok가 거짓이다(무효).
-func e2FlowEvents(r *http.Request, b *runBinding) ([]e2proxy.Event, bool, error) {
+func e2FlowEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool, error) {
 	p := b.policy
 	if filepath.Clean(p.StateDir) != filepath.Join(b.dir, "state") || filepath.Base(p.AuditKey.File) != p.AuditKey.File {
 		return nil, false, nil
@@ -283,7 +283,7 @@ func e2FlowEvents(r *http.Request, b *runBinding) ([]e2proxy.Event, bool, error)
 	if hex.EncodeToString(sum[:]) != p.AuditKey.SHA256 {
 		return nil, false, nil
 	}
-	events, _, err := e2proxy.VerifyScreenJournalEvents(r.Context(), journal, key)
+	events, _, err := e2proxy.VerifyScreenJournalEvents(ctx, journal, key)
 	if err != nil {
 		return nil, false, nil
 	}
@@ -524,7 +524,7 @@ func serveLiveDataWith(w http.ResponseWriter, r *http.Request, runsDir, jobID, v
 	if view == "control-policy" {
 		out = controlPolicyOf(b)
 	} else {
-		events, ok, err := e2FlowEvents(r, b)
+		events, ok, err := e2FlowEvents(r.Context(), b)
 		switch {
 		case errors.Is(err, errRunNotBound):
 			// 실행은 결속됐지만 E② 저널이 아직 없다(첫 진단 작업이 E②를 잡기 전 — 탐색·계획 중, 또는 E②를 한 번도 잡지

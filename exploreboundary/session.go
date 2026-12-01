@@ -90,6 +90,7 @@ type Session struct {
 	externalSent uint64
 	inflight     int
 	seq          uint64
+	capCloseRows int // 상한으로 닫힌 순간의 완료 순서 경계. 뒤늦게 끝난 요청은 이 뒤에 기록된다.
 	records      []Record
 	deniedRows   int
 	omitted      uint64
@@ -163,6 +164,9 @@ func (s *Session) closeLocked(reason exploration.Reason) { s.closeCauseLocked(re
 func (s *Session) closeCauseLocked(reason exploration.Reason, cause string) {
 	if !s.active {
 		return
+	}
+	if reason == exploration.CapExhausted {
+		s.capCloseRows = len(s.records)
 	}
 	s.active = false
 	s.reason = reason
@@ -600,9 +604,14 @@ func (s *Session) Records() ([]Record, uint64) {
 func (s *Session) RecordsPage(offset uint64, limit int) ([]Record, uint64, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	total := uint64(len(s.records))
+	rows, next := recordPage(s.records, offset, limit)
+	return rows, s.omitted, next
+}
+
+func recordPage(records []Record, offset uint64, limit int) ([]Record, uint64) {
+	total := uint64(len(records))
 	if limit <= 0 || offset >= total {
-		return []Record{}, s.omitted, 0
+		return []Record{}, 0
 	}
 	end := offset + uint64(limit)
 	var next uint64
@@ -611,7 +620,7 @@ func (s *Session) RecordsPage(offset uint64, limit int) ([]Record, uint64, uint6
 	} else {
 		end = total
 	}
-	return append([]Record{}, s.records[offset:end]...), s.omitted, next
+	return append([]Record{}, records[offset:end]...), next
 }
 
 // Reader는 서버만 쓰는 private 관찰 채널이다. diagnosisflow가 observed 발견을 같은 결속으로만 받게 한다.

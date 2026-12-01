@@ -375,3 +375,39 @@ func TestOpenRouterTransientLimitedOnlyWhenTransientAlone(t *testing.T) {
 		})
 	}
 }
+
+// 요청 내용 거부 중 context 초과만 호출 칸에 고정 표시로 남는다(#1048 이동찬·윤재상 P2). 413은 늘 context 초과다. 본문
+// 원문은 오류에도 칸에도 남지 않고, 오류는 지금처럼 정책 오류 하나다. 다른 거부 문구는 표시하지 않는다.
+func TestOpenRouterContextOverflowRejectionMarksSlot(t *testing.T) {
+	overflowBody := `{"error":{"message":"This endpoint's maximum context length is 262144 tokens. However, you requested about 300000 tokens","code":400}}`
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		overflow bool
+	}{
+		{"400 context length", 400, overflowBody, true},
+		{"422 raw context_length_exceeded", 422, `{"error":{"message":"Provider returned error","metadata":{"raw":"{\"error\":{\"code\":\"context_length_exceeded\"}}"}}}`, true},
+		{"413 any body", 413, "synthetic failure body", true},
+		{"400 other rejection", 400, `{"error":{"message":"Invalid tool schema for function x","code":400}}`, false},
+		{"400 not json", 400, "synthetic failure body", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := openRouterV2Fixture(t, 2)
+			client := openRouterClient(p, openRouterRT(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+			}))
+			slot := &OpenRouterCall{}
+			resp, err := client.Do(openRouterRequest().WithContext(WithOpenRouterCall(context.Background(), slot)))
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if !errors.Is(err, ErrOpenRouterPolicy) || strings.Contains(err.Error(), "262144") || strings.Contains(err.Error(), "maximum context") {
+				t.Fatalf("거부 오류: %v", err)
+			}
+			if r := slot.Result(); !r.Rejected || r.ContextOverflow != tc.overflow || r.Succeeded {
+				t.Fatalf("호출 칸 %+v", r)
+			}
+		})
+	}
+}

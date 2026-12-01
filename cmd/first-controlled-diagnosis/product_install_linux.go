@@ -524,7 +524,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 		}
 		p := pin("explore-ca.pem", raw)
 		_, hostErr := newProductExplorationHost(productExplorationPolicy{ControlSocket: x.ControlSocket, DirectProxy: x.DirectProxy, BoundaryCAFile: filepath.Join(config, "explore-ca.pem"),
-			BoundaryCASHA256: p.SHA256, MCPURL: x.MCPURL, MaxExternalRequests: x.MaxExternalRequests, DirectBash: x.DirectBash}, raw)
+			BoundaryCASHA256: p.SHA256, MCPURL: x.MCPURL, MaxExternalRequests: x.MaxExternalRequests, DirectBash: x.DirectBash, RequestSharePercent: x.RequestSharePercent}, raw)
 		clear(raw)
 		if hostErr != nil {
 			return errPreparation

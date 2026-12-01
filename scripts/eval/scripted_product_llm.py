@@ -39,6 +39,10 @@ OpenRouter 호출 기록이 없으므로 이 회차는 '근거 없음'으로 분
 회차로 확인하려는 것이다(2026-11-22). 사실이 없어 목표 달성 선언은 일어나지 않고, 회차는 시간 상한에서 끝난다.
 `planner_error_after`(선택, 0~64, 기본 0)면 진단 Planner 요청 그 수만큼은 정상으로 답하고 그 뒤부터 오류를 돌려준다. 준비 단계
 계획은 통과하고 실행 단계에서 계획이 실패하는 회차를 흉내 내려는 것이다.
+`intents_per_call`(선택, 1~64, 기본 1)이면 진단 Planner가 의도를 한 번의 `add_intent` 호출에 그 수만큼 묶어 낸다(제품 도구처럼
+`intents` 목록을 받는 스키마일 때만, 원본 도구는 하나씩). 기본 1은 계획 라운드마다 의도 하나라 진단 Worker가 차례로 하나씩
+돈다. 여러 의도를 한 라운드에 내면 제품이 Worker 여럿(기본 3)에 같이 나눠 줘서, 같은 대상에 진단 요청이 겹치는 동시 실행
+회차를 무료 합성으로 만들 수 있다(2026-12-01 사용자: crAPI 감사 Host 경합이 유료 실제 회차에서 처음 터졌다, #1041).
 
 실행: python3 -I -B scripts/eval/scripted_product_llm.py --host <주소> --port <포트> --plan <계획 JSON> --origin <대상 origin>
 종료 코드: 2 계획·인자 오류.
@@ -58,7 +62,7 @@ from pathlib import Path
 
 PLAN_FORMAT = "abc2lab.scripted-product-plan/v1"
 PLAN_FIELDS = frozenset({"format", "model", "exploration", "intents", "commands", "timeout_ms"})
-PLAN_OPTIONAL = frozenset({"finish", "planner_error_status", "planner_error_after"})
+PLAN_OPTIONAL = frozenset({"finish", "planner_error_status", "planner_error_after", "intents_per_call"})
 PROVIDER_ERROR_STATUSES = frozenset({429, 500, 502, 503})
 FINISH_PROVE_GOALS = "prove_goals"
 STEP_KINDS = frozenset({"navigate", "bash"})
@@ -120,13 +124,16 @@ def load_plan(path: str | Path, origin: str) -> dict:
             or ("planner_error_status" in plan and (type(plan["planner_error_status"]) is not int
                                                     or plan["planner_error_status"] not in PROVIDER_ERROR_STATUSES))
             or ("planner_error_after" in plan and ("planner_error_status" not in plan or type(plan["planner_error_after"]) is not int
-                                                   or not 0 <= plan["planner_error_after"] <= MAX_ITEMS))):
+                                                   or not 0 <= plan["planner_error_after"] <= MAX_ITEMS))
+            or ("intents_per_call" in plan and (type(plan["intents_per_call"]) is not int
+                                                or not 1 <= plan["intents_per_call"] <= MAX_ITEMS))):
         raise PlanError("plan_invalid")
 
     def fill(value: str) -> str:
         return value.replace(ORIGIN_SLOT, origin)
     return {"model": plan["model"], "timeout_ms": plan["timeout_ms"], "finish": "finish" in plan,
             "planner_error_status": plan.get("planner_error_status"), "planner_error_after": plan.get("planner_error_after", 0),
+            "intents_per_call": plan.get("intents_per_call", 1),
             "intents": [fill(i) for i in intents],
             "commands": [fill(c) for c in commands],
             "exploration": [{kind: fill(value) for kind, value in step.items()} for step in steps]}
@@ -379,11 +386,13 @@ class Script:
     def _planner(self, schema: dict) -> tuple[str, dict] | None:
         if self.intents_sent >= len(self.plan["intents"]):
             return None
-        summary = self.plan["intents"][self.intents_sent]
-        self.intents_sent += 1
-        intent = {"summary": summary, "priority": INTENT_PRIORITY}
         # 제품 Planner는 의도 목록(`intents`)을 받고, 원본 도구는 의도 하나를 받는다. 스키마에 있는 모양으로 낸다.
-        return PLANNER_TOOL, ({"intents": [intent]} if "intents" in _properties(schema) else intent)
+        # 목록을 받는 스키마면 계획 `intents_per_call`만큼 한 호출에 묶는다(동시 실행 회차). 원본 도구는 늘 하나씩.
+        batch = self.plan.get("intents_per_call", 1) if "intents" in _properties(schema) else 1
+        summaries = self.plan["intents"][self.intents_sent:self.intents_sent + batch]
+        self.intents_sent += len(summaries)
+        intents = [{"summary": summary, "priority": INTENT_PRIORITY} for summary in summaries]
+        return PLANNER_TOOL, ({"intents": intents} if "intents" in _properties(schema) else intents[0])
 
     def _worker(self, schema: dict) -> tuple[str, dict] | None:
         if self.commands_sent >= len(self.plan["commands"]):

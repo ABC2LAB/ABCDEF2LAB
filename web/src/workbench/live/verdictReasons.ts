@@ -39,6 +39,8 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   product_data_check_contradiction: "거부 응답인데 표식이 보임(모순)",
   product_session_expired: "교차 계정 세션 만료 가능성 · 판정 안 함",
   product_cross_denial_unverified: "거부 뒤 교차 계정 신원을 다시 확인하지 못함",
+  product_journal_verification_pending: "감사 기록 확인을 기다리다 시간 초과 · 근거 없음(장부 손상 아님)",
+  product_journal_proof_limit: "감사 근거 수 상한에 닿음 · 근거 없음(장부 손상 아님)",
   // 확정 단계 꺼짐 사유
   not_wired: "확정 단계가 연결되지 않음",
   declaration_missing: "정책 선언 없음",

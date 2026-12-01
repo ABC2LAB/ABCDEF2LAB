@@ -41,6 +41,8 @@ E② runtime은 같은 task/run/workflow/budget와 lease·active·runs·results�
 - 탐색은 진단 lease보다 먼저 같은 task gate 안에서 끝난다. `PrepareWork`는 몫을 모르거나 E≥N이면 진단 자원·DB 조회 없이 `budget_limited`로 마감한다. 남으면 `E2HTTPRequest.ExplorationRequests`로 넘기고, 로컬 공급자는 `N-E`만 원장에 등록한다(`e2HTTPDiagnosisRequests`). 공급자도 같은 판정을 다시 해서 runtime 검사와 어긋나도 N-E를 넘기지 않는다. 진단 lease는 task당 한 번만 받으므로 탐색 뒤 새 N이 다시 생기지 않는다.
 - 원격 E²는 몫을 뺀 등록을 아직 받지 않으므로 몫이 0이 아니면 lease를 거부한다.
 - 탐색 단계가 없는 기존 E② 실행과 경계 미공급 NOT_RUN(몫 0)은 기존 예산 N 그대로다.
+- 탐색 상한(2026-12-01 사용자 결정): 탐색 상한이 N 그대로면 탐색이 N을 다 써서 진단이 굶는다(NodeGoat 실제 회차에서 400건 가운데 탐색 396·400건, 진단 4·0건). 그래서 탐색 경계의 `MaxRequests`를 (N − E③ 확정 몫) × 설치 비율(`request_share_percent`, 기본 50%, 내림)로 묶는다(`explorationRequestCap`). N과 확정 몫은 발급한 실행 정책(운영자 승인에 결속)에서 읽는다. 진단 E②는 지금처럼 N−E를 받고 그 안에서 확정 몫을 따로 잡아 두므로, 탐색·진단·확정의 합은 N을 넘지 않는다. 남는 몫이 0이면 탐색을 열지 않는다.
+- 회차 요약: 진단 로그 `cli` `run_summary`의 `request_split`에 N·확정 몫·탐색 상한과 탐색·진단·확정이 실제로 쓴 수를 남긴다(탐색 상한은 상태 디렉터리 `exploration-requests.json`의 `request_cap`).
 
 남은 경계 의무: 운영 경계는 승인 대상으로 넘긴 요청을 실패·결과 불명·재시도를 포함해 admission 때 세고(`TargetRequests`), `MaxRequests`를 넘기지 않고, `Close`가 새 송신이 끝났음을 확정한 뒤에만 비활성 상태를 돌려줘야 한다. 이 몫은 경계가 실제로 센 값이고 프로그램이 대신 셀 수 없다. 재기동 뒤 같은 작업을 이어 실행하는 경로가 생기면 몫을 영속 기록에서 다시 읽어야 한다. 운영 경계·B16 차단이 들어오기 전까지 운영 adapter 기본 nil은 그대로다. 모델 요청·토큰·USD의 기존 공유 예약 원장은 별개로 유지한다.
 

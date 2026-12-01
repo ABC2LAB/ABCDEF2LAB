@@ -31,6 +31,10 @@ var ErrExplorationBinding = errors.New("exploration_binding_invalid")
 var ErrExplorationObservation = errors.New("exploration_observation_invalid")
 var ErrExplorationClosed = errors.New("exploration_session_closed")
 
+// ErrExplorationReaderClosed는 관찰을 읽으려는데 경계 세션을 읽지 못한 경우다(닫힘·철회·장애). 결속 오류(ErrExplorationBinding)로도
+// 보이며, 부른 쪽이 "경계가 상한으로 먼저 닫아 못 읽음"과 순번·결속·관찰·저장 실패를 가르는 데만 쓴다(#1039 리뷰).
+var ErrExplorationReaderClosed = errors.New("exploration_reader_session_unavailable")
+
 // ExplorationBinding은 모델 입력이 아니라 호스트가 연 세션의 결속이다.
 type ExplorationBinding struct {
 	SessionRef     string `json:"session_ref"`
@@ -186,7 +190,10 @@ func (c *Controller) readExploration(ctx context.Context, b ExplorationBinding, 
 		return ExplorationObservation{}, err
 	}
 	active, err := reader.Session(ctx)
-	if err != nil || active != b {
+	if err != nil {
+		return ExplorationObservation{}, errors.Join(ErrExplorationBinding, ErrExplorationReaderClosed)
+	}
+	if active != b {
 		return ExplorationObservation{}, ErrExplorationBinding
 	}
 	if seq == 0 {
