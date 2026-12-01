@@ -44,6 +44,13 @@ const KIND_TONE: Readonly<Record<string, string>> = { tool_use: "lg", result: "i
 /** 화면에 줄로 그리는 활동(토큰 사용량 행은 내용이 없어 뺀다) */
 export const shownActivity = (rows: readonly LiveActivity[]): LiveActivity[] => rows.filter((a) => a.kind !== "usage");
 
+/**
+ * 줄에 보일 도구 이름: 도구 호출 · 도구 결과 줄에만 둔다. 엔진은 작업 지시(e2_prompt) · 전송 통제(e2_execution) 줄에도
+ * 내부 표식 `E2HTTP` 를 도구 칸에 싣는데, 워커가 부른 도구가 아니고 종류 딱지가 이미 같은 말을 한다.
+ */
+export const shownTool = (row: LiveActivity): string =>
+  row.kind === "tool_use" || row.kind === "tool_result" ? row.tool : "";
+
 /** 도구 호출 요약은 '도구이름 인자…' 모양이라, 도구 이름을 따로 보일 때 앞의 같은 이름은 뺀다 */
 export function summaryText(row: LiveActivity): string {
   const text = row.summary;
@@ -164,13 +171,14 @@ function SessionItem({
 
 function LogRow({ row, fresh }: { row: LiveActivity; fresh: boolean }) {
   const text = summaryText(row);
+  const tool = shownTool(row);
   return (
     <li className={cx(s["act-row"], fresh && s.fresh)}>
       <span className={s["act-t"]}>{clockOf(row.ts) || `#${row.seq}`}</span>
       <span className={cx(s.tag, s[KIND_TONE[row.kind] ?? "out"])}>{ACTIVITY_KIND_LABEL[row.kind] ?? "기록"}</span>
       <span className={s["act-sum"]}>
         {row.is_error ? <b className={s["act-err"]}>오류</b> : null}
-        {row.tool ? <code className={s["act-tool"]}>{row.tool}</code> : null}
+        {tool ? <code className={s["act-tool"]}>{tool}</code> : null}
         {text ? <span className={cx(row.summary_withheld && s["act-held"])}>{text}</span> : null}
       </span>
     </li>

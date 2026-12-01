@@ -19,6 +19,7 @@ import {
   SavedAgentActivity,
   sessionsOf,
   shownActivity,
+  shownTool,
   summaryText,
   whoText,
 } from "../views/live/AgentActivity";
@@ -159,6 +160,34 @@ describe("에이전트 활동(계약 public-activity)", () => {
       row({ seq: 6, worker: "", kind: "status", summary_withheld: false }),
     ]);
     expect(page.items.every((a) => !("detail" in a))).toBe(true);
+  });
+});
+
+describe("활동 줄의 도구 이름", () => {
+  // 엔진(agent/e2_http.go)이 작업 지시 · 전송 통제 줄에 싣는 그대로
+  const rows = [
+    row({ seq: 1, intent_id: "3", kind: "e2_prompt", tool: "E2HTTP", summary: "E② 워커 프롬프트 적용" }),
+    row({ seq: 2, intent_id: "3", kind: "tool_use", tool: "Bash", summary: 'Bash {"command":"curl -s /a"}' }),
+    row({ seq: 3, intent_id: "3", kind: "tool_result", tool: "Bash", summary: "HTTP 200" }),
+    row({ seq: 4, intent_id: "3", kind: "e2_execution", tool: "E2HTTP", summary: "E2 execution active" }),
+  ];
+
+  it("도구 호출 · 도구 결과 줄만 도구 이름을 보인다 — 작업 지시 · 전송 통제 줄의 내부 표식(E2HTTP)은 안 보인다", async () => {
+    expect(rows.map(shownTool)).toEqual(["", "Bash", "Bash", ""]);
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: rows, cursor: 4 } as never);
+    render(<SavedAgentActivity taskId="42" enabled />);
+    const log = await screen.findByRole("list", { name: "의도 #3 기록" });
+    expect(
+      within(log)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "#1작업 지시E② 워커 프롬프트 적용",
+      '#2도구 호출Bash{"command":"curl -s /a"}',
+      "#3도구 결과BashHTTP 200",
+      "#4전송 통제E2 execution active",
+    ]);
+    expect(log).not.toHaveTextContent("E2HTTP");
   });
 });
 
