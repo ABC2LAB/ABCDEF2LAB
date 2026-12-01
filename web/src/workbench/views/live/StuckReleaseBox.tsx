@@ -12,6 +12,10 @@ import { ApiError } from "@/lib/diagnosis/api";
 import { cx } from "../../lib/cx";
 import { dateTimeOf } from "../../live/map";
 import {
+  E2_RECOVERY_COMMAND,
+  E2_RECOVERY_DOC,
+  E2_RECOVERY_TEXT,
+  E2_RECOVERY_TITLE,
   getReleaseView,
   MAX_REASON_BYTES,
   mayBeRestarting,
@@ -45,6 +49,16 @@ type Phase = "idle" | "sending" | "restarting" | "waiting_boundary" | "released"
 type Target = { jobId: string; prevRequestId: string; since: number };
 
 const timeText = (v: string) => (v ? dateTimeOf(v) || v : "");
+
+/** E② 복구 안내 줄: 운영자가 서버에서 할 일(복구 도구 이름 · 절차 문서)까지 적는다. 화면에는 복구 버튼이 없다 */
+function E2RecoveryNotice() {
+  return (
+    <p className={s.err} role="alert">
+      <b>{E2_RECOVERY_TITLE}</b> · {E2_RECOVERY_TEXT} 복구 도구 <code>{E2_RECOVERY_COMMAND}</code> · 절차{" "}
+      {E2_RECOVERY_DOC}
+    </p>
+  );
+}
 
 export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
   const generation = useRef(0);
@@ -150,7 +164,8 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
     const prevRequestId = view.record?.jobId === view.jobId ? view.record.requestId : "";
     const waitFor = { jobId: view.jobId, prevRequestId, since: Date.now() };
     try {
-      await requestRelease(view.jobId, view.jobRevision, reason);
+      // 해제 결과에도 E② 복구가 남았는지가 실린다(#1046) — 재시작을 기다리는 동안에도 보이게 받아 둔다
+      setView(await requestRelease(view.jobId, view.jobRevision, reason));
       setTarget(waitFor);
       setPhase("restarting");
     } catch (e) {
@@ -198,6 +213,7 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
             떠 있는지 확인해 주세요. 확인되면 자동으로 해제를 마쳐요.
           </p>
         ) : null}
+        {view?.e2HostRecoveryRequired ? <E2RecoveryNotice /> : null}
         {phase === "gave_up" ? (
           <button
             className={cx(s.btn, s.sm)}
@@ -217,13 +233,18 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
   if (hidden || !view) return null;
   const record = view.record;
   if (!view.jobId) {
-    if (phase !== "released" || !record) return null;
+    const released = phase === "released" && !!record;
+    // 막는 작업이 없어도(해제를 막 마쳤거나 처음부터 없음) E② 복구가 남아 있으면 새 시작이 거절된다 — 그것만 알린다
+    if (!released && !view.e2HostRecoveryRequired) return null;
     return (
-      <section className={s.isec} aria-label="멈춘 작업 해제">
-        <p className={s.help} role="status">
-          다시 연결했어요. 해제를 마쳤어요(새 init 확인 · 탐색 경계 세션 없음 · {timeText(record.completedAt)}). 결과
-          불명 기록은 그대로 남아요.
-        </p>
+      <section className={s.isec} aria-label={released ? "멈춘 작업 해제" : E2_RECOVERY_TITLE}>
+        {released && record ? (
+          <p className={s.help} role="status">
+            다시 연결했어요. 해제를 마쳤어요(새 init 확인 · 탐색 경계 세션 없음 · {timeText(record.completedAt)}). 결과
+            불명 기록은 그대로 남아요.
+          </p>
+        ) : null}
+        {view.e2HostRecoveryRequired ? <E2RecoveryNotice /> : null}
       </section>
     );
   }
@@ -242,6 +263,7 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
         {timeText(view.receiptUpdatedAt) || "—"} · 기준 {Math.round(view.quietSeconds / 60)}분
       </p>
       {refusal ? <p className={s.help}>{refusal}</p> : null}
+      {view.e2HostRecoveryRequired ? <E2RecoveryNotice /> : null}
       {view.eligible ? (
         <>
           <label className={s.help} htmlFor="stuckReleaseReason">

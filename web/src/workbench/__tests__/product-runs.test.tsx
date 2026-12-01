@@ -13,6 +13,7 @@ import { cx } from "../lib/cx";
 import { LiveGate, setLiveAuthState, useLiveAuthBoot } from "../live/auth";
 import { useHiddenRunIDs } from "../live/hiddenRuns";
 import { LiveRailTasks } from "../live/rail";
+import { clearRunInputCache } from "../live/runInput";
 import { useSource } from "../live/source";
 import { resetUrl, runUrlAction, UrlFeeds, urlGates, useUrl } from "../live/urlDiagnosis";
 import { urlHost, urlStateText } from "../live/urlMap";
@@ -222,6 +223,8 @@ beforeEach(async () => {
   sessionStorage.clear();
   localStorage.clear();
   resetUrl();
+  // 점검 주소 · 진단 모드 캐시는 파일 전체에 하나다 — 앞 시험이 같은 id 로 남긴 값이 다음 시험 줄에 나오지 않게 비운다
+  clearRunInputCache();
   // 이 파일의 대시보드 시험은 점검별(점검 하나) 대시보드를 본다 — 기본 보기는 전체(통합 대시보드, 사용자 11/26)
   localStorage.setItem("abc2lab-dash-mode", "run");
   jobs = structuredClone({ [a.id]: a, [b.id]: b, [c.id]: c });

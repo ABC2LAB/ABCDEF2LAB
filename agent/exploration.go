@@ -174,8 +174,21 @@ const explorationShell = `Bash runs in an isolated exploration sandbox whose onl
 const explorationShellLimits = `Do not log in, supply a password, add authentication headers, upload files, change browser routing, or enable additional MCP tools. Authentication and unsafe diagnostic/reproduction work are unavailable here.`
 
 // explorationLogin은 등록 계정이 결속된 회차의 로그인 안내다(사용자 결정 2026-11-26, CLAUDE.md 절대규칙 1: 탐색 로그인은 모델이
-// 브라우저에서 직접 하고, 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다). 로그인 방식은 모델이 대상에서 찾는다.
-const explorationLogin = `Log in only through the browser tools, on the target's own login page, with the registered accounts listed below. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Do not add authentication headers in Bash. Unsafe diagnostic/reproduction work is unavailable here.`
+// 직접 하고, 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다). 로그인 방식은 모델이 대상에서 찾는다. 로그인 화면이 없는
+// 대상의 API 로그인 예외(explorationAPILogin, 사용자 결정 2026-12-01)와 어긋나지 않게 '브라우저로만'이라고 하지 않는다.
+const explorationLogin = `Log in with the registered accounts listed below through the browser tools, on the target's own login page. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Do not add authentication headers in Bash. Unsafe diagnostic/reproduction work is unavailable here.`
+
+// explorationAPILogin은 등록 계정과 직접 Bash가 둘 다 결속된 세션의 안내다. 로그인 화면이 없는 대상(JSON 로그인 API만
+// 있는 대상)은 위 브라우저 로그인 문장만으로는 로그인할 길이 없었다(2026-12-01 실제 회차 VAmPI 두 회차 탐색 로그인 0).
+// 탐색 경계는 직접 입구 요청도 브라우저 입구와 같은 로그인 판정·쓰기 예외(등록 쌍이 정확히 든 로그인 POST)·같은 아이디 연속
+// 실패 상한을 받는다(exploreboundary session.go admitApproved, docs/contracts/model-login-attempts.md §2-2). 그래서 등록
+// 쌍을 그대로 보내라고만 말한다. Bash 인증 헤더 금지(explorationLogin)는 그대로다.
+const explorationAPILogin = `Only if the target has no login page of its own (for example a JSON API without HTML pages), log in through the target's own login API with curl in Bash instead: send one registered username and password exactly as listed above to the login endpoint the target documents. The same limits apply to these logins, so read the API document for the login request shape before sending. Do not try other credentials or register accounts.`
+
+// explorationAccountCoverage는 계정 문맥 바꾸기 도구가 있는 탐색 세션의 계정 순회 안내다. 2026-12-01 실제 회차 다섯 번 모두
+// switch_browser_account를 한 번도 부르지 않아 첫 계정(또는 로그인 없이)만 탐색했다. 문장은 #1052와 같게 둔다(합칠 때
+// 충돌을 줄이려고). 실제로 어느 계정으로 탐색했는지는 모델 주장이 아니라 경계 기록으로 본다.
+const explorationAccountCoverage = `Cover every registered account in this run: explore without login first, then log in as each registered account in turn (switch_browser_account between them) and explore the pages, menus and API calls that appear only after that login. Spread the budget so that every account gets explored; do not spend it all on one account. Report what each account revealed with report_discovery before switching to the next account.`
 
 // explorationAPIRecon은 직접 Bash 작업 공간에 원본 api-recon skill 파일을 둔 세션에만 붙는 안내다
 // (docs/sandbox-data-decision.md §2-2). 브라우저 런타임 수집 스크립트는 넣지 않고 브라우저 도구가 대신한다.
@@ -195,8 +208,11 @@ func explorationSystemPrompt(shell, apiRecon bool, credentials []E2HTTPAccountCr
 	}
 	if len(credentials) > 0 {
 		out += "\n" + explorationLogin + explorationCredentialLines(credentials)
+		if shell {
+			out += explorationAPILogin + "\n"
+		}
 		if switchBrowser {
-			out += explorationBrowserAccounts + "\n"
+			out += explorationBrowserAccounts + "\n" + explorationAccountCoverage + "\n"
 		}
 	} else {
 		out += "\n" + limits
