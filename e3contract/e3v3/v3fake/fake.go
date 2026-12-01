@@ -132,6 +132,10 @@ func (f *E2) AccountBindingRef(_ context.Context, b e3contract.RunBinding, label
 }
 
 func sentAccountRef(b e3contract.RunBinding, label string) string {
+	if label == "" {
+		// 세션 없음 대조(기능 조회)는 계정을 붙이지 않는다.
+		return ""
+	}
 	return "acct-" + b.RunRef + "-" + label
 }
 
@@ -179,6 +183,9 @@ func (f *E2) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 		o, err = f.Target.Read(ctx, e3contract.ReadRequest{Binding: req.Binding, ResourceType: req.ResourceType, Spec: req.Read,
 			MarkerField: req.MarkerField, Role: req.Role, AccountLabel: req.AccountLabel, Create: req.CreateRef, ObjectID: req.ObjectID,
 			Marker: req.Marker, Timeout: req.Timeout})
+	case e3contract.PurposeFunctionRead:
+		o, err = f.Target.FunctionRead(ctx, e3contract.FunctionReadRequest{Binding: req.Binding, Spec: req.Function, Role: req.Role,
+			AccountLabel: req.AccountLabel, Timeout: req.Timeout})
 	default:
 		return e3v3.Event{}, fmt.Errorf("v3fake: 목적 %q", req.Program)
 	}
@@ -191,7 +198,7 @@ func (f *E2) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 		Sequence: o.Ref.Sequence, PolicyRevision: "policy-rev-1", Method: method(req), At: o.At, Role: o.Role,
 		AccountLabel: o.AccountLabel, AccountBindingRef: acct, E3: e3v3.Binding{JobRef: o.Binding.JobRef,
 			GenerationRef: o.Binding.GenerationRef, InstanceRef: o.Binding.InstanceRef, Policy: o.Binding.Policy},
-		ResourceType: o.ResourceType, CreateRef: o.Create, AuditComplete: true}
+		ResourceType: o.ResourceType, CreateRef: o.Create, FunctionRef: o.FunctionRef, AuditComplete: true}
 	var last e3v3.Event
 	if !o.Sent {
 		// 송신 전 거부: intent 없이 result 하나(not_sent).
@@ -208,6 +215,7 @@ func (f *E2) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 		result.StatusCode, result.Normal, result.RequestMarkerFree, result.Marker = o.StatusCode, o.Normal, o.RequestMarkerFree, o.Marker
 		result.BodyDigestSHA256, result.BodyComplete = o.BodyDigestSHA256, o.BodyComplete
 		result.ObjectIDDigest, result.SubjectDigest = o.ObjectIDDigest, o.SubjectDigest
+		result.DataDigest, result.DataPresent = o.DataDigest, o.DataPresent
 		if f.Unrecorded == nil || !f.Unrecorded(intent) {
 			f.append(intent)
 		}

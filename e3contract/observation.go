@@ -16,6 +16,9 @@ const (
 	PurposeCreate   Purpose = "e3_create"
 	PurposeRead     Purpose = "e3_read"
 	PurposeIdentity Purpose = "e3_identity"
+	// PurposeFunctionRead는 사용자 선택형 BFLA 후속 검토(D1)의 기능 조회 GET이다. 선택한 후보의 정확한 경로 하나에 관리자·일반
+	// 사용자·세션 없음 문맥으로 보낸다(계약 docs/contracts/selected-access-review.md §5). 표식·객체를 쓰지 않는다.
+	PurposeFunctionRead Purpose = "e3_function_read"
 )
 
 // Role은 요청에 붙인 시험 계정의 역할이다. A가 owner, B가 cross다.
@@ -24,7 +27,26 @@ type Role string
 const (
 	RoleOwner Role = "owner"
 	RoleCross Role = "cross"
+	// 수직 비교(BFLA D1)의 문맥이다. 관리자(privileged)·일반 사용자(unprivileged)는 운영자 역할 진술(admin·member)로 정하고,
+	// 세션 없음(anonymous)은 계정 세션을 붙이지 않는 대조 요청이다(라벨·결속 참조 없음). 수평 역할과 섞지 않는다.
+	RolePrivileged   Role = "privileged"
+	RoleUnprivileged Role = "unprivileged"
+	RoleAnonymous    Role = "anonymous"
 )
+
+// validRoleFor는 목적마다 받는 역할이다. 신원 확인은 수평(owner·cross)과 수직(privileged·unprivileged) 계정 모두 받고,
+// 기능 조회는 수직 문맥만, 생성·조회는 수평 역할만 받는다.
+func validRoleFor(purpose Purpose, role Role) bool {
+	switch purpose {
+	case PurposeIdentity:
+		return role == RoleOwner || role == RoleCross || role == RolePrivileged || role == RoleUnprivileged
+	case PurposeFunctionRead:
+		return role == RolePrivileged || role == RoleUnprivileged || role == RoleAnonymous
+	case PurposeCreate, PurposeRead:
+		return role == RoleOwner || role == RoleCross
+	}
+	return false
+}
 
 // MarkerStatus는 E² 안 표식 검사의 상태다. 검사하지 못한 것을 "표식 없음"으로 기록하지 않는다.
 type MarkerStatus string
@@ -118,8 +140,14 @@ type Observation struct {
 	// Create는 조회가 읽은 생성 관찰이다(조회만). ID 원문은 E² 안에서만 경로에 넣는다.
 	Create CallRef `json:"create,omitempty"`
 	// SubjectDigest는 신원 응답의 사용자 식별자를 실행별 키로 만든 digest다(신원만).
-	SubjectDigest string    `json:"subject_digest,omitempty"`
-	At            time.Time `json:"at"`
+	SubjectDigest string `json:"subject_digest,omitempty"`
+	// FunctionRef는 기능 조회가 가리키는 선택 기능 참조다(기능 조회만). DataDigest는 응답 JSON의 선언 데이터 위치 값을 실행별
+	// 키로 만든 digest이고, DataPresent는 그 위치에 비지 않은 값이 있었는지다(기능 조회만, 전체 본문을 읽었을 때만). 값 원문은
+	// E² 밖으로 나오지 않는다.
+	FunctionRef string    `json:"function_ref,omitempty"`
+	DataDigest  string    `json:"data_digest,omitempty"`
+	DataPresent bool      `json:"data_present,omitempty"`
+	At          time.Time `json:"at"`
 }
 
 // ErrObservation은 관찰이 계약 모양이 아닌 경우다. 진위 실패로 다룬다. Transport가 이 오류를 돌려줘도(E² v3 이벤트가
@@ -136,11 +164,15 @@ func (o Observation) Validate() error {
 	if err := o.Binding.Validate(); err != nil {
 		return bad("binding")
 	}
-	if o.Role != RoleOwner && o.Role != RoleCross {
+	if !validRoleFor(o.Purpose, o.Role) {
 		return bad("role")
 	}
-	if !refPattern.MatchString(o.AccountLabel) {
+	// 세션 없음 문맥은 계정을 붙이지 않는다. 그 밖의 문맥은 E²가 실제로 붙인 계정 라벨이 있어야 한다.
+	if o.Role == RoleAnonymous && o.AccountLabel != "" || o.Role != RoleAnonymous && !refPattern.MatchString(o.AccountLabel) {
 		return bad("account_label")
+	}
+	if o.Purpose != PurposeFunctionRead && (o.FunctionRef != "" || o.DataDigest != "" || o.DataPresent) {
+		return bad("function_fields")
 	}
 	if !o.Ref.valid() {
 		return bad("ref")
@@ -177,6 +209,15 @@ func (o Observation) Validate() error {
 		if err := o.validateMarker(); err != nil {
 			return err
 		}
+	case PurposeFunctionRead:
+		if o.ResourceType != "" || o.ObjectIDDigest != "" || o.SubjectDigest != "" || o.Create != (CallRef{}) ||
+			o.Marker != (MarkerCheck{}) || !refPattern.MatchString(o.FunctionRef) {
+			return bad("function_read_fields")
+		}
+		// 데이터 digest는 전체 본문을 읽고 위치 값이 있을 때만 있다(부분 본문을 데이터 일치 근거로 쓰지 않는다).
+		if o.DataPresent != (o.DataDigest != "") || o.DataDigest != "" && (!digestPattern.MatchString(o.DataDigest) || !o.BodyComplete) {
+			return bad("data_digest")
+		}
 	default:
 		return bad("purpose")
 	}
@@ -195,7 +236,8 @@ func (o Observation) validateResult() error {
 			return bad("not_sent")
 		}
 		if o.ResponseComplete || o.StatusCode != 0 || o.Normal != "" || o.BodyDigestSHA256 != "" || o.BodyComplete ||
-			o.ObjectIDDigest != "" || o.SubjectDigest != "" || o.Marker != (MarkerCheck{}) || o.RequestMarkerFree {
+			o.ObjectIDDigest != "" || o.SubjectDigest != "" || o.Marker != (MarkerCheck{}) || o.RequestMarkerFree ||
+			o.DataDigest != "" || o.DataPresent {
 			return bad("not_sent_has_result")
 		}
 		return nil
@@ -207,7 +249,7 @@ func (o Observation) validateResult() error {
 		// 결과 불명: 응답 본문에서 나온 칸이 있으면 안 된다. 상태 줄은 받았을 수 있다(헤더 뒤 본문이 끊김) — E② 일반 행은
 		// response_received면 status_code를 남기므로 0 또는 100~599를 받는다(#774 리뷰). 결과 불명이라 판정에 쓰지 않는다.
 		if o.StatusCode != 0 && (o.StatusCode < 100 || o.StatusCode > 599) || o.Normal != "" || o.BodyDigestSHA256 != "" || o.BodyComplete || o.ObjectIDDigest != "" ||
-			o.SubjectDigest != "" || o.Marker != (MarkerCheck{}) {
+			o.SubjectDigest != "" || o.Marker != (MarkerCheck{}) || o.DataDigest != "" || o.DataPresent {
 			return bad("unknown_has_result")
 		}
 		return nil
