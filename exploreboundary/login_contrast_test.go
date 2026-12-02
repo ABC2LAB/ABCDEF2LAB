@@ -1,11 +1,14 @@
 package exploreboundary
 
 import (
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -306,5 +309,90 @@ func TestControlOpenStartsContrastProbes(t *testing.T) {
 	}
 	if hits := target.seen(); len(hits) != 1 || hits[0].cookie {
 		t.Fatalf("대조 요청 %+v", hits)
+	}
+}
+
+// 대조 요청도 모델 요청과 같이 승인 대상 저장소를 다시 읽는다: 실행 중 철회면 target_ended로, 저장소 장애면 보내지 않고
+// 세션을 닫는다. 동시 상한을 기다린 뒤 다시 물을 때도 새로 확인한다(#1099 이동찬 리뷰 P2).
+func TestExplorationContrastProbeRechecksTarget(t *testing.T) {
+	s, source, _ := fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	source.set(ErrTargetEnded)
+	if d, ticket, busy := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item"}); d.Forward || ticket != nil || busy || d.Reason != ReasonTargetEnded {
+		t.Fatalf("철회된 대상에 대조 요청: %+v busy=%v", d, busy)
+	}
+	if st := s.Status(); st.ClosedReason != exploration.TargetEnded {
+		t.Fatalf("철회 뒤 세션 %+v", st)
+	}
+	if rec := lastRecord(t, s); rec.Ingress != ProgramIngress || rec.Decision != "denied" || rec.Reason != ReasonTargetEnded {
+		t.Fatalf("철회 기록 %+v", rec)
+	}
+	s, source, _ = fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	source.set(errors.New("registry unavailable"))
+	if d, ticket, _ := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item"}); d.Forward || ticket != nil {
+		t.Fatalf("저장소 장애에 대조 요청: %+v", d)
+	}
+	if st := s.Status(); st.ClosedReason != exploration.BoundaryUnavailable {
+		t.Fatalf("저장소 장애 뒤 세션 %+v", st)
+	}
+	// 동시 상한으로 기다리는 사이 철회되면 다시 물을 때 막힌다.
+	s, source, _ = fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	var tickets []*Ticket
+	for i := 0; i < fixtureMaxConc; i++ {
+		d, ticket := s.Admit(t.Context(), approved("GET", "/app/item"))
+		if !d.Forward {
+			t.Fatal(d)
+		}
+		tickets = append(tickets, ticket)
+	}
+	if _, _, busy := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item"}); !busy {
+		t.Fatal("동시 상한인데 기다리지 않음")
+	}
+	source.set(ErrTargetEnded)
+	for _, ticket := range tickets {
+		ticket.Done(Result{Status: 200, ResponseReceived: true})
+	}
+	if d, ticket, busy := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item"}); d.Forward || ticket != nil || busy || d.Reason != ReasonTargetEnded {
+		t.Fatalf("기다린 뒤 철회된 대상에 대조 요청: %+v busy=%v", d, busy)
+	}
+}
+
+// 평가 upstream(평문)인 배치에서 https 대상이면 대조 요청도 forward처럼 protocol_unsupported로 막고 보내지 않는다.
+func TestExplorationContrastProbeRefusesHTTPSUnderEvalUpstream(t *testing.T) {
+	s, _, _ := fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	if err := s.AttachLogin(LoginConfig{Accounts: loginAccounts, MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16}); err != nil {
+		t.Fatal(err)
+	}
+	mitm := newTestCA(t, "boundary-ca")
+	proxy, err := NewProxy(ProxyConfig{Ingress: DirectIngress, Current: func() *Session { return s }, CA: mitm.cert, CAKey: mitm.key, Roots: mitm.pool,
+		MaxRequestBytes: proxyMaxBody, MaxResponseBytes: proxyMaxResponse, MaxTunnels: proxyMaxTunnels, Timeout: proxyTimeout, LeafValidity: time.Hour,
+		EvalUpstream: netip.MustParseAddrPort("127.0.0.1:9")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy.sendContrast(s, loginattempt.Probe{Path: "/app/item"})
+	if rec := lastRecord(t, s); rec.Ingress != ProgramIngress || rec.Decision != "denied" || rec.Reason != ReasonProtocolUnsupported {
+		t.Fatalf("평가 upstream https 대조 요청 기록 %+v", rec)
+	}
+	if st := s.Status(); st.TargetRequests != 0 {
+		t.Fatalf("보내지 않은 대조 요청을 셈 %d", st.TargetRequests)
+	}
+}
+
+// 대조 요청 응답 본문은 응답 상한 안에서 끝까지 읽었을 때만 판정 상한까지 판정기로 간다. 넘으면 상태·헤더만 간다.
+func TestContrastResultBodyBounds(t *testing.T) {
+	resp := func(body string) *http.Response {
+		return &http.Response{StatusCode: 401, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(body))}
+	}
+	r := contrastResult(resp("<form>login</form>"), 64)
+	if !r.ResponseReceived || r.Status != 401 || string(r.ResponseBody) != "<form>login</form>" || r.ResponseContentType != "text/html" {
+		t.Fatalf("상한 안 응답 %+v", r)
+	}
+	r = contrastResult(resp(strings.Repeat("x", 65)), 64)
+	if !r.ResponseReceived || r.Status != 401 || r.ResponseBody != nil || r.Bytes != 65 {
+		t.Fatalf("상한 넘는 응답의 본문을 넘김 %+v", r)
+	}
+	long := strings.Repeat("y", loginattempt.MaxObservedBodyBytes+10)
+	if r = contrastResult(resp(long), int64(len(long))); len(r.ResponseBody) != loginattempt.MaxObservedBodyBytes {
+		t.Fatalf("판정 상한으로 자르지 않음 %d", len(r.ResponseBody))
 	}
 }

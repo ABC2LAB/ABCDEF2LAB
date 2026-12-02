@@ -469,13 +469,18 @@ func (p *Proxy) sendContrast(s *Session, probe loginattempt.Probe) {
 		return
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, p.cfg.MaxResponseBytes+1))
-	result.Status, result.ResponseReceived, result.ResponseContentType = resp.StatusCode, true, mediaType(resp.Header.Get("Content-Type"))
-	result.Bytes = int64(len(respBody))
-	result.ResponseHeader = resp.Header
-	if err == nil && int64(len(respBody)) <= p.cfg.MaxResponseBytes {
+	result = contrastResult(resp, p.cfg.MaxResponseBytes)
+}
+
+// contrastResult는 대조 요청 응답을 판정기 입력으로 줄인다. 상태·헤더는 늘 넘기고, 본문은 응답 상한 안에서 끝까지 읽었을
+// 때만 판정 상한(MaxObservedBodyBytes)까지 넘긴다(forward와 같은 규칙).
+func contrastResult(resp *http.Response, maxBytes int64) Result {
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	result := Result{Status: resp.StatusCode, ResponseReceived: true, ResponseContentType: mediaType(resp.Header.Get("Content-Type")), Bytes: int64(len(respBody)), ResponseHeader: resp.Header}
+	if err == nil && int64(len(respBody)) <= maxBytes {
 		result.ResponseBody = respBody[:min(len(respBody), loginattempt.MaxObservedBodyBytes)]
 	}
+	return result
 }
 
 // leaf는 터널마다 그 이름의 leaf 인증서를 경계 CA로 만든다. 이름 수가 묶이지 않으므로 캐시하지 않는다.

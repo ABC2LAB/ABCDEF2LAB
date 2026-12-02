@@ -483,14 +483,27 @@ func (s *Session) approvedScopeLocked(req Request) (DestClass, netip.AddrPort, s
 // admitContrast는 경계가 스스로 보내는 로그인 대조 요청 하나를 판정한다(docs/contracts/model-login-attempts.md §4, 사용자
 // 결정 2026-12-02 (가)). 승인 origin으로만 가는 세션 없는 GET이고, 모델 요청과 같은 승인 경로·제외 경로·위험 경로 판정과
 // 탐색 대상 요청 상한을 받으며 같은 경계 기록(ingress program)에 남는다. 판정기 로그인 판정·쓰기 예외는 거치지 않는다
-// (로그인이 아니다). 동시 연결 상한이면 기록 없이 busy를 돌려주고, 호출자가 잠깐 기다렸다 다시 묻는다.
+// (로그인이 아니다). 동시 연결 상한이면 기록 없이 busy를 돌려주고, 호출자가 잠깐 기다렸다 다시 묻는다(다시 물을 때마다 대상
+// 상태를 새로 확인한다).
 func (s *Session) admitContrast(ctx context.Context, req Request) (Decision, *Ticket, bool) {
 	req = normalizeRequest(req)
 	req.Ingress, req.Method, req.Scheme, req.Host, req.Port = ProgramIngress, http.MethodGet, s.target.scheme(), s.target.Host, s.target.Port
 	req.HasAuth, req.WebSocket, req.FetchDest, req.FetchMode, req.Header, req.Body, req.ContentType = false, false, "", "", http.Header{}, nil, ""
+	if ctx == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.denyLocked(req, DestApproved, ReasonSessionClosed, ""), nil, false
+	}
+	// 모델 요청(Admit)과 같이 승인 대상 저장소를 다시 읽는다. 실행 중 대상 철회(target_ended)·저장소 장애·같은 판의 값
+	// 바뀜이면 세션을 닫고 보내지 않는다(docs/contracts/exploration-boundary.md 실행 중 대상 철회, #1099 이동찬 리뷰 P2).
+	if err := s.Check(ctx); err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.denyLocked(req, DestApproved, s.deniedReasonLocked(ctx), ""), nil, false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx == nil || !s.liveLocked(ctx) {
+	if !s.liveLocked(ctx) {
 		return s.denyLocked(req, DestApproved, s.deniedReasonLocked(ctx), ""), nil, false
 	}
 	dest, dial, canonical, reason := s.approvedScopeLocked(req)
