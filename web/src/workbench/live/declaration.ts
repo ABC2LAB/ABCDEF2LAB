@@ -42,9 +42,10 @@ export type CreateSpec = {
 };
 /**
  * 객체 조회 경로 틀과 응답 모양(e3contract.ReadSpec). statusPath·normalValue 는 둘 다 쓰거나 둘 다 비운다.
+ * idQuery 칸이 있으면(빈 값이어도) 쿼리 칸 조회다 — 화면의 'ID 위치'가 이 칸이 있는지로 정해진다.
  * idQuery(선택, read.id_query)는 객체 ID 를 담는 쿼리 키다 — 있으면 pathTemplate 은 {id} 없는 고정 경로이고 조회는
- * `<pathTemplate>?<idQuery>=<ID>` 한 모양뿐이다(docs/contracts/e3-read-query-id-decision.md). 입력 칸은 아직 없고, 저장본에
- * 있으면 화면 값에 그대로 두고 다시 저장할 때 보낸다(빼면 화면 저장이 그 칸을 지운다).
+ * `<pathTemplate>?<idQuery>=<ID>` 한 모양뿐이다(docs/contracts/e3-read-query-id-decision.md). 선언 화면의 '객체 ID 위치'
+ * (경로 조각 / 쿼리 칸)와 키 칸으로 넣고, 저장본에 있으면 화면 값에 그대로 두고 다시 저장할 때 보낸다.
  */
 export type ReadSpec = {
   pathTemplate: string;
@@ -468,11 +469,13 @@ function validateCreate(t: TypeDraft, bad: (field: string, message: string) => v
 /** 조회 틀 검사(표식 종류 · 읽기 전용 종류 공통). */
 function validateRead(t: TypeDraft, bad: (field: string, message: string) => void) {
   const r = t.read;
-  const idQuery = r.idQuery ?? "";
-  if (idQuery !== "" && !isQueryKey(idQuery))
+  // 쿼리 칸 조회인가: 화면에서 ID 위치를 '쿼리 칸'으로 고르면 키 칸이 생긴다(비어 있어도). 저장본은 빈 키를 내지 않는다(파서가 거부)
+  const queryRead = r.idQuery !== undefined;
+  if (queryRead && r.idQuery === "") bad("read.idQuery", "쿼리 ID 키 이름을 적으세요(예: report_id).");
+  else if (queryRead && !isQueryKey(r.idQuery ?? ""))
     bad("read.idQuery", "쿼리 ID 키는 영문·숫자·_ . - 로 된 64자 이하 이름입니다.");
   // 경로 {id} 하나, 또는 쿼리 ID 키(id_query) + {id} 없는 경로(서버 Validate와 같음)
-  if (idQuery !== "" ? !isPlainPath(r.pathTemplate) : !isReadTemplate(r.pathTemplate))
+  if (queryRead ? !isPlainPath(r.pathTemplate) : !isReadTemplate(r.pathTemplate))
     bad(
       "read.pathTemplate",
       "조회 경로 틀은 {id} 조각이 정확히 하나인 절대 경로이거나, 쿼리 ID 키(id_query)가 있으면 {id} 없는 절대 경로입니다(예: /api/things/{id}).",
@@ -674,6 +677,8 @@ function parseType(v: unknown): TypeDraft {
   const r = exact(o.read, READ_KEYS, READ_OPTIONAL);
   // 서버는 빈 id_query · owner_path를 내보내지 않는다(omitempty) — 칸이 있는데 빈 값이면 계약 밖이다
   if (("id_query" in r && r.id_query === "") || ("owner_path" in r && r.owner_path === "")) fail();
+  // 저장 시 검사한 쿼리 키 모양과 응답 파서도 일치시킨다.
+  if (r.id_query !== undefined && !isQueryKey(str(r.id_query))) fail();
   const read: ReadSpec = {
     pathTemplate: str(r.path_template),
     ...(r.id_query !== undefined ? { idQuery: str(r.id_query) } : {}),

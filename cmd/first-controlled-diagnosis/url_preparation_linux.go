@@ -113,6 +113,8 @@ const (
 	issueFunctionReviewRun
 	// issueObjectReviewRun은 객체 수준 후보의 읽기 기반 수평 확정(R1) 후속 실행이다. 표식 생성·쓰기 규칙 없이 신원·고른 객체 GET만 싣는다.
 	issueObjectReviewRun
+	// issueRemediationFollowupRun은 별도 이행점검 실행이다. E③ 선언 동결·확정 몫은 열지 않는다.
+	issueRemediationFollowupRun
 )
 
 // reviewPurpose는 선언을 동결하는 후속 검토 발급인지다.

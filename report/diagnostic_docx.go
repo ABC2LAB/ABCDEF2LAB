@@ -182,6 +182,19 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			w.paragraph("Normal", line)
 		}
 	}
+	if len(in.RemediationFollowups) > 0 {
+		w.paragraph("Heading2", "별도 프로그램 이행점검")
+		w.paragraph("Normal", "원본 E③ 판정은 유지합니다. 최근 시도가 실패하거나 원본이 변경되면 현재 조치 성공으로 표시하지 않습니다.")
+		rows := [][]string{{"원본 판정", "후속 요청", "처리 상태", "현재 결과", "사유", "이전 완료 결과"}}
+		for _, row := range in.RemediationFollowups {
+			state := row.State
+			if row.Stale {
+				state += " (원본 변경)"
+			}
+			rows = append(rows, []string{row.EntryID, strconv.FormatInt(row.RequestID, 10), state, row.Outcome, row.Reason, row.PreviousOutcome})
+		}
+		w.table(rows)
+	}
 	w.paragraph("Normal", "확정 집계는 유효한 프로그램 검증 또는 저장 E③ 판정만 포함합니다. HTTP 성공·AI 주장·후보·정상 종료는 확정 근거가 아닙니다. 모델 판정은 별도 집계하고 확정 심각도·위험도 합계에 포함하지 않습니다.")
 	keys := []string{}
 	for k := range in.BySeverity {

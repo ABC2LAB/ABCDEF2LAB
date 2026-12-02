@@ -51,7 +51,7 @@ func validE2HTTPLoginAttempts(policy E2HTTPFilePolicy) bool {
 	if policy.LoginAttempts != nil && !policy.LoginAttempts.valid() {
 		return false
 	}
-	return policy.Auth == nil || !policy.Auth.ModelLogin || policy.LoginAttempts != nil
+	return policy.Auth == nil || !policy.Auth.ModelLogin || policy.LoginAttempts != nil || policy.FollowupOnly && policy.LoginAttempts == nil
 }
 
 // newE2HTTPLoginAttempts는 모델 직접 로그인 회차의 진단 단계 판정기를 만든다. 성공한 등록 계정 로그인의 세션은 세션

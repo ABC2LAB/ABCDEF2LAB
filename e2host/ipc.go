@@ -142,13 +142,17 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 			} else {
 				responseSeal, actionErr = session.SealChecked(ctx)
 			}
-		case "observed":
+		case "observed", "followup_observed":
 			if session == nil || request.Event != nil || request.Binding != nil || request.Ref != nil || request.Observation == nil ||
 				request.Scope != (transmit.Scope{}) || request.PolicyRevision != "" {
 				actionErr = ErrUnavailable
 			} else {
 				var observed Verification
-				observed, actionErr = session.ObservedAt(ctx, *request.Observation)
+				if request.Operation == "followup_observed" {
+					observed, actionErr = session.FollowupObservedAt(ctx, *request.Observation)
+				} else {
+					observed, actionErr = session.ObservedAt(ctx, *request.Observation)
+				}
 				if actionErr == nil {
 					responseEvent, responseCheckpoint = &observed.Event, &observed.Checkpoint
 				}
@@ -182,7 +186,7 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 		if request.Operation == "seal" && actionErr == nil {
 			sealed = true
 		}
-		readOnly := request.Operation == "observed" || request.Operation == "verified"
+		readOnly := request.Operation == "observed" || request.Operation == "followup_observed" || request.Operation == "verified"
 		response := reply{OK: actionErr == nil, Missing: errors.Is(actionErr, ErrEventMissing),
 			Mismatch: errors.Is(actionErr, ErrBindingMismatch), NotReady: readOnly && errors.Is(actionErr, ErrNotReady),
 			Limit: readOnly && errors.Is(actionErr, ErrProofLimit), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal,
@@ -245,7 +249,7 @@ func (c *Client) exchangeReply(ctx context.Context, request message) (reply, err
 		return reply{}, ErrUnavailable
 	}
 	var response reply
-	readOnly := request.Operation == "verified" || request.Operation == "observed"
+	readOnly := request.Operation == "verified" || request.Operation == "observed" || request.Operation == "followup_observed"
 	if decodeLine(c.reader, &response) != nil || ctx.Err() != nil {
 		c.failed = true
 		return reply{}, ErrUnavailable
@@ -292,6 +296,13 @@ func (c *Client) VerifiedAt(ctx context.Context, binding e3contract.RunBinding, 
 
 func (c *Client) ObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
 	return c.verification(ctx, message{Operation: "observed", Observation: &ref})
+}
+
+func (c *Client) FollowupObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
+	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead {
+		return Verification{}, ErrBindingMismatch
+	}
+	return c.verification(ctx, message{Operation: "followup_observed", Observation: &ref})
 }
 
 // 근거 조회가 ErrNotReady면 다시 묻는 간격·시한이다. 다른 시도의 결과 기록은 보통 수 밀리초 안에 오므로 짧게 시작해 늘린다.

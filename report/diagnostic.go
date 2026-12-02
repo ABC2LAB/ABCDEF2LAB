@@ -48,6 +48,18 @@ type DiagnosticProductConfirmation struct {
 	EvidenceCalls           int
 	SealUnconfirmedReason   string
 }
+
+// DiagnosticRemediationFollowup is a current, read-only projection of a later
+// program run. It does not change the original E③ verdict or its counts.
+type DiagnosticRemediationFollowup struct {
+	EntryID         string `json:"entry_id"`
+	RequestID       int64  `json:"request_id"`
+	State           string `json:"state"`
+	Outcome         string `json:"outcome"`
+	Reason          string `json:"reason"`
+	PreviousOutcome string `json:"previous_outcome"`
+	Stale           bool   `json:"stale"`
+}
 type DiagnosticReport struct {
 	SourceFailures        int
 	TaskTitle             string
@@ -67,6 +79,7 @@ type DiagnosticReport struct {
 	GeneratedAt                                       time.Time
 	Entries                                           []DiagnosticEntry
 	ProductConfirmed                                  []DiagnosticProductConfirmation
+	RemediationFollowups                              []DiagnosticRemediationFollowup
 	ProductSuspected, ProductUndecidable              int
 	ProductUnverified                                 int
 	ProductSourceUnavailable                          int
@@ -165,6 +178,17 @@ func (r DiagnosticReport) WorkflowApprovalSummary() string {
 func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 	if in.TaskID <= 0 || in.GeneratedAt.IsZero() || len(in.Entries)+len(in.ProductConfirmed) > MaxFindings {
 		return DiagnosticReport{}, ErrExportBlocked
+	}
+	if len(in.RemediationFollowups) > MaxFindings {
+		return DiagnosticReport{}, ErrExportBlocked
+	}
+	for _, row := range in.RemediationFollowups {
+		if row.RequestID <= 0 || !strings.HasPrefix(row.EntryID, "product-verdict-") || len(row.EntryID) > 64 ||
+			(row.Outcome != "" && row.Outcome != "fixed" && row.Outcome != "reproduced" && row.Outcome != "inconclusive") ||
+			(row.PreviousOutcome != "" && row.PreviousOutcome != "fixed" && row.PreviousOutcome != "reproduced" && row.PreviousOutcome != "inconclusive") ||
+			len(row.Reason) > 128 || len(row.State) > 32 {
+			return DiagnosticReport{}, ErrExportBlocked
+		}
 	}
 	if in.Workflow != nil {
 		if in.Workflow.Format != diagnosisflow.Version || in.Workflow.TaskID != strconv.FormatInt(in.TaskID, 10) || len(in.Workflow.Endpoints) > diagnosisflow.MaxWorkflowEndpoints {
@@ -800,6 +824,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 {{if or .ProductConfirmed .ProductSuspected .ProductUndecidable .ProductUnverified .ProductSourceUnavailable .ProductUnreadable}}<h3>제품 E③ 확정 단계</h3>
 <p>독립 확정 {{len .ProductConfirmed}}건{{if .ProductSealUnconfirmed}} · 그중 근거 봉인 미확인 {{.ProductSealUnconfirmed}}건{{end}}{{if or .ProductSuspected .ProductUndecidable}} · 의심 {{.ProductSuspected}}건 · 판정 불가 {{.ProductUndecidable}}건(확정에 세지 않음){{end}}{{if .ProductUnverified}} · 확인 실패 {{.ProductUnverified}}건(확정에 안 셈){{end}}{{if .ProductSourceUnavailable}} · 당시 원본 미확인 {{.ProductSourceUnavailable}}건(확정에 세지 않음){{end}}{{if .ProductUnreadable}} · 제품 확정 단계 판정을 읽지 못함({{.ProductUnreadable}}건, 확정에 세지 않음){{end}}</p>
 <ul>{{range .ProductConfirmed}}<li>제품 판정 {{.VerdictID}} · 자원 종류 {{.ResourceType}} · 근거 호출 {{.EvidenceCalls}}건{{if .SealUnconfirmedReason}} · 근거 봉인 미확인({{.SealUnconfirmedReason}}){{end}}</li>{{end}}</ul>{{end}}
+{{if .RemediationFollowups}}<h3>별도 프로그램 이행점검</h3><p>아래 결과는 원본 E③ 판정을 변경하지 않습니다. 최근 시도가 실패하거나 근거가 오래됐으면 현재 조치 성공으로 표시하지 않습니다.</p><table><thead><tr><th>원본 판정</th><th>후속 요청</th><th>처리 상태</th><th>현재 결과</th><th>사유</th><th>이전 완료 결과</th></tr></thead><tbody>{{range .RemediationFollowups}}<tr><td>{{.EntryID}}</td><td>{{.RequestID}}</td><td>{{.State}}{{if .Stale}} (원본 변경){{end}}</td><td>{{.Outcome}}</td><td>{{.Reason}}</td><td>{{.PreviousOutcome}}</td></tr>{{end}}</tbody></table>{{end}}
 <p>실행 completed는 취약점 확정이 아닙니다. 후보는 실제 관찰을 가진 검토 대상이며 자동 검증 또는 권한 있는 사람의 근거 있는 판단이 더 필요합니다.
 심각도·처리 상태·판정·실행 결과를 따로 표시합니다. 모델 판정은 프로그램 확정·부정과 별도 집계하며 확정 심각도에 포함하지 않습니다. 유사 제목끼리 합치지 않으며 원래 ID를 유지합니다.</p>
 <h3>확정 결과 심각도별 집계</h3><ul>{{range $key, $count := .BySeverity}}<li>{{$key}}: {{$count}}</li>{{end}}</ul>

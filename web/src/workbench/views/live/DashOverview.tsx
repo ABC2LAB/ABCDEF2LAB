@@ -351,8 +351,18 @@ function useOpenRun() {
  * 수는 '전체 취약점' 표 줄 기준: 조치 완료 = 이행점검 수정 확인(담당자 판정), 수정 미확인 = 나머지(마지막 점검에서 다시 보인 것 ·
  * 미점검 · 확인 불가 — 닫혔다고 볼 근거가 없음), 전체 발견 = 둘의 합. 지난 점검 대비 = 대상마다 그 앞 점검(결과가 있는 바로 앞
  * 점검, 없으면 0)의 취약점 수와 견준 합 — 그 앞 점검엔 '조치 완료'가 없으므로 전체 발견 · 수정 미확인만 견준다.
- * 이행점검을 읽는 중이거나 못 읽은 대상이 있으면 조치 완료 · 수정 미확인는 확정하지 않는다(절대 규칙 5)
+ * 이행점검을 읽는 중이거나 못 읽은 대상이 있으면 조치 완료 · 수정 미확인은 확정하지 않는다(절대 규칙 5)
  */
+/**
+ * 대시보드 수에서 뺀 위험도 미평가 안내(#1040 이경준 리뷰 P3): 조치 현황 · 원형 · 전체 취약점 표가 미평가를 뺀 수라는 것을 말한다.
+ * 미평가는 대부분 결론 없는 검토 필요 · 판단 불가라, 뺀 수를 말하지 않으면 남은 일이 실제보다 적게 읽힌다(부분 결과를 온전한
+ * 수로 보이지 않게 — 전송 통제 카드 e2CardSubOf 와 같은 까닭). 뺀 줄이 없으면 null.
+ */
+export function unratedNoteText(n: number): string | null {
+  if (n <= 0) return null;
+  return `마지막 점검의 위험도 미평가 ${n}건은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요. 보고서 취약점 목록에서 볼 수 있어요.`;
+}
+
 export type FixTally = { total: number; fixed: number | null; open: number | null; prevTotal: number; unread: number };
 export function fixTallyOf(
   rows: readonly VulnRow[],
@@ -888,7 +898,7 @@ const byVuln = (a: VulnRow, b: VulnRow) =>
 /**
  * 마지막 점검 줄에 이행점검 결과를 얹는다. 담당자가 판정한 그 전 점검의 조치 중 다시 관찰됨은 근거로 고른 마지막 점검 줄에
  * 표시하고(같은 취약점을 두 줄로 세지 않게), 근거 줄이 없으면 · 수정 확인 · 확인 불가는 그 전 점검의 줄로 더한다.
- * 판정 전 조치도 빼지 않는다(#1030 경준 리뷰 P2 — 마지막 점검에서 안 보였다고 판정 없이 미조치에서 빼면 닫힌 것으로 세는 셈,
+ * 판정 전 조치도 빼지 않는다(#1030 경준 리뷰 P2 — 마지막 점검에서 안 보였다고 판정 없이 수정 미확인에서 빼면 닫힌 것으로 세는 셈,
  * 절대 규칙 5): 판정 전엔 근거 줄(evidence_entry_id)이 없어 같은 취약점인지 서버가 알려 주지 않으므로, 마지막 점검에 제목 ·
  * 메서드 · 경로가 같은 줄이 있으면 그 줄을 '미점검'으로 두고, 없으면 그 전 점검의 줄을 '미점검'으로 더한다. 제목 · 경로가
  * 바뀌어 다시 나온 취약점은 두 줄이 될 수 있다.
@@ -1007,7 +1017,8 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
   const [pages, setPages] = useState(1);
   const top = useRef<HTMLDivElement>(null);
   // 위험도 미평가 줄은 표에 두지 않는다(사용자 12/01 — 대부분 결론 없는 검토 필요 · 판단 불가라 대시보드에선 보지 않음).
-  // 화면에서 덜 보이는 것뿐 기록은 그대로다: 위 조치 현황 · 발견된 취약점 원형은 계속 세고, 보고서 취약점 목록엔 다 남는다
+  // 화면에서 덜 보이는 것뿐 기록은 그대로다: 보고서 취약점 목록 · 점검별 대시보드엔 다 남는다. 위 조치 현황 · 발견된 취약점 원형도
+  // 같이 빼고 세며, 뺀 수는 조치 현황 아래 한 줄로 알린다(unratedNoteText)
   const rated = rows.filter((x) => x.it.sev !== "none");
   const hosts = [...new Set(rated.map((x) => x.host))].sort();
   const hostNow = hosts.includes(host) ? host : "";
@@ -1328,6 +1339,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const latestRows = vulnRowsOf(groups);
   const donutParts = sevParts(latestRows.map((x) => x.it));
   const donutTotal = donutParts.reduce((n, p) => n + p.n, 0);
+  const unratedNote = unratedNoteText(latestRows.filter((x) => !isRated(x.it)).length);
   // 이행점검: 대상마다 그 전 점검의 조치를 마지막 점검으로 판정한 결과(원형 · 합계에는 넣지 않는다 — 표에만)
   const fuPairs = followupPairsOf(groups, runOf);
   const fuReads = useFollowupReads(fuPairs, visible);
@@ -1399,6 +1411,11 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               sub={loading || fixTally.open === null ? "—" : <Delta d={fixTally.open - fixTally.prevTotal} bad />}
             />
           </section>
+          {!loading && unratedNote ? (
+            <p className={s["ov-note"]} role="note">
+              {unratedNote}
+            </p>
+          ) : null}
 
           <div className={s["ov-grid"]}>
             {/* ③-1 대상별 판정 추이: 같은 대상끼리 묶어 시간 순(대상이 섞인 한 줄 시간 축은 추이로 읽히지 않는다) */}
