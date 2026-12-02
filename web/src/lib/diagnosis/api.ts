@@ -60,6 +60,8 @@ async function ensureSession(): Promise<Session | null> {
  * 다시 로그인할 뿐이다.
  */
 let pendingLogout: Promise<void> = Promise.resolve();
+/** 로그아웃 이전에 시작한 로그인 응답이 갱신 쿠키를 다시 심지 못하도록 요청을 추적한다. */
+const pendingLoginRequests = new Set<Promise<Response>>();
 /** 겹쳐 부른 세션 복원은 갱신 요청 하나를 같이 기다린다. */
 let pendingRefresh: Promise<boolean> | null = null;
 
@@ -196,12 +198,18 @@ export async function signIn(username: string, password: string): Promise<void> 
   const generation = ++loginGeneration;
   let res: Response;
   try {
-    res = await fetch("/api/auth/login", {
+    const request = fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
       cache: "no-store",
     });
+    pendingLoginRequests.add(request);
+    void request.then(
+      () => pendingLoginRequests.delete(request),
+      () => pendingLoginRequests.delete(request),
+    );
+    res = await request;
   } catch {
     throw new ApiError(0, "엔진에 연결하지 못했어요.");
   }
@@ -215,7 +223,12 @@ export async function signIn(username: string, password: string): Promise<void> 
 /** 이 탭의 토큰을 버리고 서버 갱신 쿠키도 지운다(다른 탭의 메모리 토큰은 그 탭이 닫히거나 만료될 때까지 남는다). */
 export function signOut(): void {
   requireSignIn();
-  pendingLogout = sendLogout();
+  // 브라우저는 늦게 도착한 로그인 응답의 Set-Cookie를 나중에 적용한다.
+  // 로그아웃 전에 시작된 로그인 응답을 받은 뒤 쿠키를 지워야 새로고침 때 다시 로그인되지 않는다.
+  const earlierLogins = [...pendingLoginRequests];
+  pendingLogout = earlierLogins.length
+    ? Promise.allSettled(earlierLogins).then(() => sendLogout())
+    : sendLogout();
 }
 
 /** 로그인 없이 읽을 수 있는 설치 상태. initialized=false 면 비밀번호가 아직 없다. */

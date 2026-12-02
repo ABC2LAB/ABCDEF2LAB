@@ -721,6 +721,9 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	s.setPassHash(hash)
 	s.limiter().reset(key)
 	tok, err := signJWT(s.signingKey(hash))
+	if err == nil {
+		err = s.setRefreshCookie(w, r, hash)
+	}
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return

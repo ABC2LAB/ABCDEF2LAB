@@ -189,24 +189,40 @@ describe("읽기 전용 HTTP 경계와 세션 경쟁", () => {
     );
     await expect(readURLRunPage(owner)).rejects.toMatchObject({ status });
   });
-  it("로그아웃 이후 늦은 로그인 응답으로 세션을 다시 만들지 않는다", async () => {
+  it("로그아웃 전에 시작한 로그인 응답이 늦어도 갱신 쿠키를 지운다", async () => {
     let finish: (value: Response) => void = () => undefined;
-    // 로그인만 붙잡는다. 로그아웃(갱신 쿠키 지우기) · 갱신(쿠키 없음)은 바로 답한다.
+    let refreshCookie = false;
+    const requests: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) => {
-        if (path === "/api/auth/logout") return Promise.resolve(new Response(null, { status: 204 }));
-        if (path === "/api/auth/refresh") return Promise.resolve(new Response("{}", { status: 401 }));
-        return new Promise<Response>((resolve) => {
-          finish = resolve;
-        });
+        requests.push(path);
+        if (path === "/api/auth/logout") {
+          refreshCookie = false;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (path === "/api/auth/refresh") {
+          return Promise.resolve(new Response("{}", { status: refreshCookie ? 200 : 401 }));
+        }
+        if (path === "/api/auth/login") {
+          return new Promise<Response>((resolve) => {
+            finish = (response) => {
+              refreshCookie = true;
+              resolve(response);
+            };
+          });
+        }
+        throw new Error(`unexpected request: ${path}`);
       }),
     );
     const signing = signIn("operator", "synthetic-password");
     signOut();
+    expect(requests).toEqual(["/api/auth/login"]);
     finish(new Response(JSON.stringify({ token: "synthetic-old-token" })));
     await expect(signing).rejects.toMatchObject({ status: 409 });
     await expect(restoreSession()).resolves.toBe(false);
+    expect(requests).toEqual(["/api/auth/login", "/api/auth/logout", "/api/auth/refresh"]);
+    expect(refreshCookie).toBe(false);
   });
   it("주체 교체 중 받은 늦은 JSON 본문을 전달하지 않는다", async () => {
     let enqueue: ReadableStreamDefaultController<Uint8Array> | undefined;

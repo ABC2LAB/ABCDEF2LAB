@@ -77,7 +77,7 @@ func refreshCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	}
 }
 
-// setRefreshCookie 는 로그인(authLoginWithRefresh)·초기 설정·비밀번호 변경 응답에 갱신 쿠키를 심는다. hash 는 방금 확인하거나 저장한 비밀번호 해시다.
+// setRefreshCookie 는 로그인(authLogin)·초기 설정·비밀번호 변경 응답에 갱신 쿠키를 심는다. hash 는 방금 확인하거나 저장한 비밀번호 해시다.
 func (s *Server) setRefreshCookie(w http.ResponseWriter, r *http.Request, hash string) error {
 	tok, err := signRefreshJWT(s.refreshSigningKey(hash))
 	if err != nil {
@@ -86,49 +86,6 @@ func (s *Server) setRefreshCookie(w http.ResponseWriter, r *http.Request, hash s
 	http.SetCookie(w, refreshCookie(r, tok, int(refreshTTL/time.Second)))
 	return nil
 }
-
-// authLoginWithRefresh 는 로그인 경로에 등록하는 핸들러다. authLogin 본문은 평가 추출기 형식 가드
-// (scripts/eval/tests/test_runner_engine.py DTO_SHAPES)가 baseline 과 같은 로그인 계약으로 고정하므로 고치지 않고,
-// 성공(200) 응답이 나가기 직전에 갱신 쿠키만 덧붙인다.
-func (s *Server) authLoginWithRefresh(w http.ResponseWriter, r *http.Request) {
-	s.authLogin(&loginRefreshWriter{ResponseWriter: w, s: s, r: r}, r)
-}
-
-// loginRefreshWriter 는 로그인 성공 응답 머리에 갱신 쿠키를 심는다. authLogin 은 성공 직전에 확인한 해시를
-// setPassHash 로 캐시에 넣으므로 그 값으로 서명한다.
-type loginRefreshWriter struct {
-	http.ResponseWriter
-	s           *Server
-	r           *http.Request
-	wroteHeader bool
-}
-
-func (lw *loginRefreshWriter) WriteHeader(code int) {
-	if !lw.wroteHeader {
-		lw.wroteHeader = true
-		if code == http.StatusOK {
-			lw.s.authMu.Lock()
-			hash := lw.s.passHash
-			lw.s.authMu.Unlock()
-			// 쿠키를 못 심어도 로그인 자체는 성공이다. 새로고침 때 다시 로그인하게 될 뿐이라 기록만 남긴다.
-			if hash == "" {
-				log.Print(logT("[auth] 로그인 성공 뒤 비밀번호 해시가 비어 갱신 쿠키를 심지 않았습니다"))
-			} else if err := lw.s.setRefreshCookie(lw.ResponseWriter, lw.r, hash); err != nil {
-				log.Printf(logT("[auth] 로그인 갱신 쿠키를 만들지 못했습니다: %v"), err)
-			}
-		}
-	}
-	lw.ResponseWriter.WriteHeader(code)
-}
-
-func (lw *loginRefreshWriter) Write(b []byte) (int, error) {
-	if !lw.wroteHeader {
-		lw.WriteHeader(http.StatusOK)
-	}
-	return lw.ResponseWriter.Write(b)
-}
-
-func (lw *loginRefreshWriter) Unwrap() http.ResponseWriter { return lw.ResponseWriter }
 
 func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, refreshCookie(r, "", -1))
