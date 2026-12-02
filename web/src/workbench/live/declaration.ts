@@ -58,6 +58,12 @@ export type ReadSpec = {
    * 값이 들어 있는 칸이다. 적으면 생성 요청 없이 조회만 하는 종류로도 선언할 수 있다. 소유자 전용 필드와 겹치면 안 된다.
    */
   ownerPath?: string;
+  /**
+   * 배열 응답에서 요청 객체 하나를 고르는 칸(선택, read.item_path · read.item_id_field — R1). 둘 다 쓰거나 둘 다 비운다. 배열 위치와
+   * 각 원소에서 객체 ID 가 있는 칸이며, 요청 ID 와 같은 원소가 정확히 하나일 때만 그 원소로 소유 · 데이터를 비교한다.
+   */
+  itemPath?: string;
+  itemIdField?: string;
 };
 /** 신원 확인 GET(e3contract.IdentitySpec). 대상마다 하나. */
 export type IdentitySpec = { path: string; subjectIdPath: string };
@@ -166,15 +172,12 @@ export function readOnlyType(t: TypeDraft): boolean {
   );
 }
 
-/** 읽기 기반 수평 확정(R1)으로 기존 객체를 비교할 수 있는가(Go ReadComparable): 소유자 칸 + {id} 조회 틀(쿼리 ID 아님). */
+/** 읽기 기반 수평 확정(R1)으로 기존 객체를 비교할 수 있는가(Go ReadComparable): 소유자 칸 + {id} 조회 틀 또는 쿼리 ID 고정 경로. */
 export function readComparable(t: TypeDraft): boolean {
-  return (
-    t.sharing === "owner_only" &&
-    (t.read.ownerPath ?? "") !== "" &&
-    t.ownerOnlyFields.length > 0 &&
-    !t.read.idQuery &&
-    isReadTemplate(t.read.pathTemplate)
-  );
+  if (t.sharing !== "owner_only" || (t.read.ownerPath ?? "") === "" || t.ownerOnlyFields.length === 0) return false;
+  return t.read.idQuery
+    ? isQueryKey(t.read.idQuery) && isPlainPath(t.read.pathTemplate)
+    : isReadTemplate(t.read.pathTemplate);
 }
 
 /** 확정 단계가 이 종류를 시험하는가(TypeDeclaration.Confirmable): 소유자 전용이고 표식 칸이 소유자 전용 필드일 때만. */
@@ -331,6 +334,8 @@ export function credentialFields(d: DeclarationDraft): string[] {
     check(`${at}.read.idQuery`, t.read.idQuery ?? "");
     check(`${at}.read.dataPath`, t.read.dataPath);
     check(`${at}.read.ownerPath`, t.read.ownerPath ?? "");
+    check(`${at}.read.itemPath`, t.read.itemPath ?? "");
+    check(`${at}.read.itemIdField`, t.read.itemIdField ?? "");
     check(`${at}.read.statusPath`, t.read.statusPath);
     check(`${at}.read.normalValue`, t.read.normalValue);
   });
@@ -404,6 +409,17 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
     if (!isFieldPath(ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, ownerPath)))
       bad("read.ownerPath", "소유자 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 · 아래 칸이면 안 됩니다.");
   }
+  // 배열 원소 선택 칸(서버 Validate read.item_path · read.item_id_field와 같음)
+  const itemPath = t.read.itemPath ?? "";
+  const itemId = t.read.itemIdField ?? "";
+  if ((itemPath === "") !== (itemId === "") || (itemPath !== "" && ownerPath === ""))
+    bad("read.itemPath", "배열 위치와 원소 ID 칸은 둘 다 적거나 둘 다 비우고, 소유자 칸이 있을 때만 씁니다.");
+  else if (itemPath !== "" && !isFieldPath(itemPath)) bad("read.itemPath", "배열 위치가 칸 이름 형식 밖입니다.");
+  else if (
+    itemId !== "" &&
+    (!isFieldPath(itemId) || pathsOverlap(itemId, ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, itemId)))
+  )
+    bad("read.itemIdField", "원소 ID 칸은 칸 이름 형식이고 소유자 칸 · 소유자 전용 필드와 겹치면 안 됩니다.");
   if (!readOnlyType(t)) validateCreate(t, bad);
   validateRead(t, bad);
 }
@@ -619,6 +635,7 @@ export function toRequestBody(d: DeclarationDraft, targetRevision: number): Reco
                 data_path: t.read.dataPath,
                 ...(t.read.statusPath ? { status_path: t.read.statusPath, normal_value: t.read.normalValue } : {}),
                 ...(t.read.ownerPath ? { owner_path: t.read.ownerPath } : {}),
+                ...(t.read.itemPath ? { item_path: t.read.itemPath, item_id_field: t.read.itemIdField ?? "" } : {}),
               },
             },
       ),
@@ -646,7 +663,7 @@ const CREATE_KEYS = ["path", "method", "body_kind", "body_template", "marker_fie
 const CREATE_OPTIONAL = ["id_field"] as const;
 const READ_KEYS = ["path_template", "data_path"] as const;
 // id_query는 쿼리 ID 조회일 때만, owner_path는 소유자 칸을 선언했을 때만 있다(서버 omitempty). 공유 종류의 빈 read 에는 없다.
-const READ_OPTIONAL = ["status_path", "normal_value", "id_query", "owner_path"] as const;
+const READ_OPTIONAL = ["status_path", "normal_value", "id_query", "owner_path", "item_path", "item_id_field"] as const;
 
 /** Go 는 공유 종류의 빈 create·read 도 칸째 낸다(omitempty 없음) — 없거나 전부 빈 값만 받는다. */
 function emptyRequestObject(v: unknown, keys: readonly string[], optional: readonly string[] = []): boolean {
@@ -686,6 +703,8 @@ function parseType(v: unknown): TypeDraft {
     statusPath: optStr(r.status_path),
     normalValue: optStr(r.normal_value),
     ...(r.owner_path !== undefined ? { ownerPath: str(r.owner_path) } : {}),
+    ...(r.item_path !== undefined ? { itemPath: str(r.item_path) } : {}),
+    ...(r.item_id_field !== undefined ? { itemIdField: str(r.item_id_field) } : {}),
   };
   // 읽기 전용 종류(R1): 서버는 생성 요청 칸을 빈 값으로 낸다. 소유자 칸이 있을 때만 받는다.
   if (!("id_field" in c) && Object.values(c).every((x) => x === "")) {

@@ -24,6 +24,8 @@ import s from "../../workbench.module.css";
 
 const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   not_access_control: null,
+  // 객체 · 기능 수준이 모호한 후보는 정책을 묻지 않는다(검증 경로 없음)
+  kind_ambiguous: null,
   observation_unavailable: "검토 필요",
   policy_needed: "정책 확인 필요",
   policy_unknown: "정책 미확인 · 취약 의심",
