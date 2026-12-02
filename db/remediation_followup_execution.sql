@@ -99,10 +99,10 @@ DECLARE
     last_position integer;
     selected record;
 BEGIN
-    -- The execution DB role may append runtime events but cannot create an
-    -- operator decision. The schema owner remains available for migrations
-    -- and isolated tests; the installed API role owns normal decisions.
-    IF NEW.state IN ('requested','planned','awaiting_approval','approved','rejected') AND current_user <> 'product_api' AND
+    -- The runtime role creates planned and awaiting_approval with the plan.
+    -- Only the API role may create a request or an operator decision. The
+    -- schema owner remains available for migrations and isolated tests.
+    IF NEW.state IN ('requested','approved','rejected') AND current_user <> 'product_api' AND
        NOT EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname=TG_TABLE_SCHEMA
            AND pg_has_role(current_user,n.nspowner,'MEMBER')) THEN
         RAISE EXCEPTION 'followup operator decision forbidden' USING ERRCODE='42501';
