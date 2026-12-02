@@ -67,6 +67,47 @@ func diagnosticExecution(t *testing.T, l *diagnosticlog.Logger, origin string, r
 	}
 	return e, c
 }
+func TestDiagnosticMalformedRedirectRecordsStatusWithoutForwardingResponse(t *testing.T) {
+	var sent atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
+		w.Header().Set("Location", "/example%zz?label=secret-query")
+		w.WriteHeader(http.StatusFound)
+		_, _ = w.Write([]byte("secret-body"))
+	}))
+	defer target.Close()
+	l, err := diagnosticlog.Create(t.TempDir(), "run", 42, "secret-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, c := diagnosticExecution(t, l, target.URL, &coreRecorder{})
+	resp, receipt, err := c.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, ErrDenied) || resp != nil || receipt.Reason != Unknown || receipt.ResponseComplete || sent.Load() != 1 {
+		t.Fatalf("unexpected redirect handling: response=%t reason=%s sends=%d", resp != nil, receipt.Reason, sent.Load())
+	}
+	if _, err := c.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var received, unknown int
+	for _, event := range readDiagnosticEvents(t, l) {
+		if event.Event == "http_response_received" && event.HTTPStatus == http.StatusFound {
+			received++
+		}
+		if event.Event == "http_finished" && event.Status == "unknown" && event.ReasonCode == string(Unknown) {
+			unknown++
+		}
+	}
+	if received != 1 || unknown != 1 {
+		t.Fatalf("redirect diagnostic events: received=%d unknown=%d", received, unknown)
+	}
+}
+
 func TestDiagnosticHTTPEventsReflectActualTransmission(t *testing.T) {
 	var sent atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
