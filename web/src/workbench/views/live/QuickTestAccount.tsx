@@ -296,7 +296,7 @@ export function QuickTestAccount({
               ) : null}
               {a?.roleReconfirmRequired && a.previousRole && a.previousRole !== x.role ? (
                 <span className={cx(s.tag, s.out)} title={`이전 진술은 ${ACCOUNT_ROLE_TEXT[a.previousRole]}였습니다.`}>
-                  이전 역할이 칸과 다름
+                  이전 역할이 이 자리와 다름
                 </span>
               ) : null}
               {/* 칸과 다른 역할이 이미 진술된 계정(예: 관리자로 진술한 계정이 일반 회원 칸에 있음). 자격을 새로 넣어 저장해야 칸의 역할이 된다 */}
@@ -305,7 +305,7 @@ export function QuickTestAccount({
                   className={cx(s.tag, s.out)}
                   title={`이 계정은 ${ACCOUNT_ROLE_TEXT[a.role]}(으)로 진술돼 있습니다.`}
                 >
-                  역할이 칸과 다름
+                  저장된 역할이 이 자리와 다름
                 </span>
               ) : null}
               {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}

@@ -517,7 +517,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
     expect(
       within(card()).getByText(
-        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류",
+        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
       ),
     ).toBeInTheDocument();
   });

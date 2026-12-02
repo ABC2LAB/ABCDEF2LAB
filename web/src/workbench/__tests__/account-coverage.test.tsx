@@ -144,7 +144,7 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     expect(c.split?.login["tester-a"]).toEqual({ exploration: 1, diagnosis: 1, confirmation: 0, contrastProbes: 2 });
     expect(accountSplitLines(c)).toEqual([
       "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 20/24건 · 진단 5건 · 확정 0/16건",
-      "계정별 요청 · 자격 헤더 없음 탐색 5 · 진단 1 / svc-admin 탐색 0 · 진단 1 · 로그인 3 / tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2 / tester-b 탐색 0 · 진단 2 · 로그인 0",
+      "계정별 요청 · 비로그인 탐색 5 · 진단 1 / svc-admin 탐색 0 · 진단 1 · 로그인 3 / tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2 / tester-b 탐색 0 · 진단 2 · 로그인 0",
       "예산 소진으로 보내지 않은 시도 2건 · 계정에 묶지 못한 로그인 1건 · 모델 호출 41/60회 · 입력 토큰 120000/200000 · 출력 토큰 9000/20000 · 토큰은 1회 호출을 예약 상한으로 정산한 상한값",
     ]);
     // 이 칸이 없는 옛 서버 응답은 측정 글을 내지 않는다.
@@ -202,7 +202,7 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     const line = await within(section).findByText(/^요청 몫\(측정만, 계정별 한도 없음\)/);
     expect(line.tagName).toBe("P");
     expect(line.closest("table")).toBeNull();
-    expect(within(section).getByText(/^계정별 요청 · 자격 헤더 없음/)).toBeInTheDocument();
+    expect(within(section).getByText(/^계정별 요청 · 비로그인/)).toBeInTheDocument();
     expect(section.querySelectorAll("table").length).toBe(2);
   });
 });
@@ -275,9 +275,9 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
       within(admin).getByText(/역할 다시 확인 필요 · 로그인 성공 확인 안 됨 · 이 계정으로 탐색 안 함/),
     ).toBeInTheDocument();
     const matrix = within(within(section).getByRole("table", { name: "요청 경로 × 계정 접근 관찰" }));
-    expect(matrix.getByText("자격 헤더 없음")).toBeInTheDocument();
+    expect(matrix.getByText("비로그인")).toBeInTheDocument();
     const order = matrix.getByText("GET /api/orders/1").closest("tr") as HTMLElement;
-    expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 자격 헤더 없음 · 관리자 · 보내지 않음
+    expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 비로그인 · 관리자 · 보내지 않음
     expect(within(order).getByText("응답 관찰 1 (200)")).toBeInTheDocument();
     expect(within(section).getByText(/다중 계정 진단 완료가 아닙니다/)).toBeInTheDocument();
     // 표 칸은 관찰만 말한다(안내 문단의 '접근 성공 · 위반은 확정 단계 판정만 정합니다'는 표 밖이다)

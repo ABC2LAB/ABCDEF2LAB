@@ -364,7 +364,7 @@ export const EXPLORE_STATE_TEXT: Record<string, string> = {
   coverage_unknown: "범위 모름",
 };
 
-export const ROLE_TEXT = { member: "일반 사용자", admin: "관리자" } as const;
+export const ROLE_TEXT = { member: "일반 회원", admin: "관리자" } as const;
 
 const counted = (n: number | null) => (n === null ? "모름" : `${n}건`);
 const share = (used: number | null, cap: number, capWord: string) =>
@@ -386,7 +386,7 @@ export function accountSplitLines(c: AccountCoverage): string[] {
     `요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 ${r.runRequests}건 중 탐색 ${exploration} · 진단 ${counted(r.diagnosisRequests)} · 확정 ${share(r.confirmationRequests, r.confirmationCap, "몫")}`,
   ];
   const diagnosis = (n: number) => (c.journal === "invalid" ? "모름" : `${n}`);
-  const anon = `자격 헤더 없음 탐색 ${c.anonymous.exploration ? c.anonymous.exploration.requests : "모름"} · 진단 ${diagnosis(c.anonymous.diagnosis.requests)}`;
+  const anon = `비로그인 탐색 ${c.anonymous.exploration ? c.anonymous.exploration.requests : "모름"} · 진단 ${diagnosis(c.anonymous.diagnosis.requests)}`;
   const accounts = c.accounts.map((a) => {
     const login = sp.loginKnown ? sp.login[a.label] : undefined;
     const loginText = login

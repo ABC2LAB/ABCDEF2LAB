@@ -144,7 +144,7 @@ func TestAccessReviewCancelPostgres(t *testing.T) {
 		}
 		if suffix == "&audience=internal" {
 			body := response.Body.String()
-			for _, want := range []string{"취약 의심 · 미재현(운영자가 후속 검토를 취소함)", "운영자가 후속 검토를 취소함", "새 재현 요청 없음"} {
+			for _, want := range []string{"취약 의심 · 미재현(운영자가 재현 검증을 취소함)", "운영자가 재현 검증을 취소함", "새 재현 요청 없음"} {
 				if !strings.Contains(body, want) {
 					t.Fatalf("report missing %q", want)
 				}

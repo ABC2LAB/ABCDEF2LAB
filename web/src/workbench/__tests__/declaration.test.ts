@@ -872,15 +872,15 @@ const storedOrder = {
   read: { path_template: "/api/orders/{id}", data_path: ".", owner_path: "UserId" },
 };
 
-describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-1)", () => {
-  it("소유자 칸이 있으면 생성 칸 없이 통과하고, 표식 시험이 아니라 읽기 비교 대상이다", () => {
+describe("읽기 전용 종류 · 소유자 ID 칸 (R1, selected-access-review §4-1)", () => {
+  it("소유자 ID 칸이 있으면 생성 칸 없이 통과하고, 표식 시험이 아니라 읽기 비교 대상이다", () => {
     const d = edit((x) => x.types.push(readOnly()));
     expect(validateDraft(d)).toEqual([]);
     const t = readOnly();
     expect([readOnlyType(t), readComparable(t), confirmable(t)]).toEqual([true, true, false]);
   });
 
-  it("소유자 칸이 없거나 소유자 전용 필드와 겹치면 받지 않는다", () => {
+  it("소유자 ID 칸이 없거나 소유자 전용 필드와 겹치면 받지 않는다", () => {
     const noOwner = edit((x) => x.types.push({ ...readOnly(), read: { ...readOnly().read, ownerPath: "" } }));
     expect(fields(noOwner)).toContain("types.3.create.markerField");
     const overlap = edit((x) =>
@@ -891,7 +891,7 @@ describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-
     expect(fields(badName)).toContain("types.3.read.ownerPath");
   });
 
-  it("저장 요청은 생성 칸을 빈 값으로, 소유자 칸은 있을 때만 보낸다", () => {
+  it("저장 요청은 생성 칸을 빈 값으로, 소유자 ID 칸은 있을 때만 보낸다", () => {
     const body = toRequestBody(
       edit((x) => x.types.push(readOnly())),
       3,
@@ -957,7 +957,7 @@ describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-
     expect([order?.read.itemPath, order?.read.itemIdField]).toEqual(["items", "id"]);
   });
 
-  it("저장본의 읽기 전용 종류를 읽고, 빈 소유자 칸 · 소유자 칸 없는 빈 생성 칸은 계약 밖이다", () => {
+  it("저장본의 읽기 전용 종류를 읽고, 빈 소유자 ID 칸 · 소유자 ID 칸 없는 빈 생성 칸은 계약 밖이다", () => {
     const withOrder = storedJson();
     // 종류는 이름순이다(note · order · post)
     (withOrder.types as unknown[]).splice(1, 0, storedOrder);

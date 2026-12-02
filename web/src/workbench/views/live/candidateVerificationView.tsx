@@ -368,8 +368,8 @@ function ReviewCurrent({
       {st === "requested" ? (
         <>
           <p className={s.help}>
-            정책 · 확정 선언 · 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는 대상에
-            보내지 않아요.
+            권한 정책 · 정책 선언 · 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
+            대상에 보내지 않아요.
           </p>
           <AccessPolicyBox task={ids[0]} entryId={`candidate-${ids[1]}`} />
           {v.request_key ? (
@@ -571,7 +571,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
     titleText = "선택 검증 · 프로그램 확정";
     requestHint = functionReview
       ? "고른 기능 하나를 관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
-      : "고른 후보만 새 실행으로 확인해요. 소유자 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
+      : "고른 후보만 새 실행으로 확인해요. 소유자 ID 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
   } else if (accessReview === false) {
     titleText = "선택 검증 · 모델";
     requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";

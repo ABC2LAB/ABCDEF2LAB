@@ -32,11 +32,11 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   policy_available: "정책 확인됨",
 };
 
-const ROLE_TEXT = { member: "일반 사용자", admin: "관리자" } as const;
+const ROLE_TEXT = { member: "일반 회원", admin: "관리자" } as const;
 
 /** 관찰을 실은 세션 한 줄: 계정(역할) · 세션 없음 · 귀속 불명(섞임 · 미확인 세션). 모델 주장이 아니라 E② 귀속이다 */
 function sessionText(o: NonNullable<CandidateAccessPolicy["observation"]>): string {
-  if (!o.accountLabel) return o.authContext === "none" ? "세션 없음" : "계정 귀속 불명";
+  if (!o.accountLabel) return o.authContext === "none" ? "비로그인" : "계정 귀속 불명";
   let role = "역할 미지정";
   if (o.roleReconfirmRequired) role = "역할 다시 확인 필요";
   else if (o.accountRole) role = ROLE_TEXT[o.accountRole];
@@ -86,7 +86,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   if (got.failed)
     return (
       <Isec>
-        <p className={s.help}>권한 정책 확인 상태를 읽지 못했습니다.</p>
+        <p className={s.help}>권한 정책 확인 상태를 읽지 못했어요.</p>
       </Isec>
     );
   const v = got.view;
@@ -125,7 +125,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       })
       .catch((e: unknown) => {
         const code = e instanceof Error ? e.message : "";
-        setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "정책을 저장하지 못했습니다. 다시 읽은 뒤 시도하세요.");
+        setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "정책을 저장하지 못했어요. 다시 읽은 뒤 시도해 주세요.");
       })
       .finally(() => setBusy(false));
   }
@@ -149,7 +149,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                   {sessionText(o)}
                 </>
               ) : (
-                "원본 관찰을 찾지 못했습니다(정책 범위를 정할 수 없어 검토 필요로 둡니다)."
+                "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
               )}
             </dd>
           </div>
@@ -227,7 +227,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           ) : null}
           {v.missing.length ? (
             <div>
-              <dt>확정 검토 전 남은 것</dt>
+              <dt>재현 검증 전 남은 것</dt>
               <dd>{v.missing.map((m) => ACCESS_POLICY_MISSING_TEXT[m]).join(" · ")}</dd>
             </div>
           ) : null}
@@ -237,7 +237,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
             정책 바꾸기
           </button>
         ) : null}
-        <p className={s.help}>정책 답은 요청을 보내지 않고 취약점을 확정하지도 않습니다.</p>
+        <p className={s.help}>정책 답은 요청을 보내지 않고 취약점을 확정하지도 않아요.</p>
         {error ? (
           <p className={s.err} role="alert">
             {error}

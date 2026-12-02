@@ -37,7 +37,7 @@ const CELL_ORDER: readonly AccessCellState[] = [
 ];
 
 const columnText = (c: string) => {
-  if (c === ANONYMOUS_COLUMN) return "자격 헤더 없음";
+  if (c === ANONYMOUS_COLUMN) return "비로그인";
   if (c === NOT_SENT_COLUMN) return "보내지 않음";
   return c;
 };
@@ -225,7 +225,7 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
             c.exploration.mixedSessions ? `탐색에서 세션이 섞인 요청 ${c.exploration.mixedSessions}건` : "",
           ]
             .filter(Boolean)
-            .join(" · ") || "모든 요청이 한 계정 또는 자격 헤더 없음으로 귀속됐습니다."}
+            .join(" · ") || "모든 요청이 한 계정 또는 비로그인으로 귀속됐습니다."}
         </p>
       )}
     </>

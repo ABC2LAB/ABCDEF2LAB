@@ -345,7 +345,7 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 	if r := pendingRecovery(); r == nil || r.FollowupTaskID != followup.ID || r.FollowupExplorationID <= 0 || r.ExecutionRef != runRef {
 		t.Fatalf("running follow-up not reported for recovery: %+v", r)
 	}
-	reportOK("running", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류", "검토 중 · 후속 실행 진행",
+	reportOK("running", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류", "검토 중 · 후속 실행 진행",
 		fmt.Sprintf("후속 작업 #%d에서 새 실행으로 다시 확인", followup.ID), "소유자만 볼 수 있음 · 확인 ARTEX 2026-12-01T09:00:00Z")
 	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed) == nil {
 		t.Fatal("completion without a verdict accepted")

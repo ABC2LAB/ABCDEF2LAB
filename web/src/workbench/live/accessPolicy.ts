@@ -78,19 +78,19 @@ export type CandidateAccessPolicy = {
 /** 선택지(계약 §3). 서버가 종류별로 같은 목록을 검사한다 */
 export const ACCESS_POLICY_CHOICES: Record<AccessPolicyKind, ReadonlyArray<readonly [string, string]>> = {
   object: [
-    ["owner_only", "소유자만 볼 수 있습니다"],
-    ["same_org", "같은 조직의 사용자도 볼 수 있습니다"],
-    ["delegated", "지정된 관리자 또는 위임받은 사용자도 볼 수 있습니다"],
-    ["public", "누구나 볼 수 있는 정보입니다"],
-    ["other", "다른 정책이 적용됩니다"],
+    ["owner_only", "소유자만 볼 수 있어요"],
+    ["same_org", "같은 조직의 사용자도 볼 수 있어요"],
+    ["delegated", "지정된 관리자 또는 위임받은 사용자도 볼 수 있어요"],
+    ["public", "누구나 볼 수 있는 정보예요"],
+    ["other", "다른 정책이 적용돼요"],
     ["unknown", "잘 모르겠어요"],
   ],
   function: [
-    ["admin_only", "관리자만 사용할 수 있습니다"],
-    ["role_specific", "특정 역할의 일반 사용자도 사용할 수 있습니다"],
-    ["any_authenticated", "로그인한 모든 사용자가 사용할 수 있습니다"],
-    ["public", "누구나 사용할 수 있습니다"],
-    ["other", "다른 정책이 적용됩니다"],
+    ["admin_only", "관리자만 사용할 수 있어요"],
+    ["role_specific", "특정 역할의 일반 회원도 사용할 수 있어요"],
+    ["any_authenticated", "로그인한 모든 사용자가 사용할 수 있어요"],
+    ["public", "누구나 사용할 수 있어요"],
+    ["other", "다른 정책이 적용돼요"],
     ["unknown", "잘 모르겠어요"],
   ],
 };
@@ -104,11 +104,11 @@ export function accessPolicyQuestion(kind: AccessPolicyKind, o: AccessPolicyObse
 export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   policy_unresolved: "정책이 확인되지 않았거나 범위가 정해지지 않음",
   account_role_unconfirmed: "요청 계정의 역할이 확인되지 않음",
-  followup_review_not_available: "근거 기반 확정 검토가 아직 연결되지 않음",
+  followup_review_not_available: "원본 관찰이 없어 재현 검증을 할 수 없음",
   policy_not_owner_only: "확인한 정책이 '소유자만'이 아니라 수평 확정 대상이 아님",
-  policy_conflict: "확인한 정책과 확정 선언의 공유 규칙이 다름",
-  declaration_missing: "이 대상에 유효한 확정 선언이 없음",
-  declaration_type_unmatched: "후보 경로와 맞는 확정 선언 종류가 하나로 정해지지 않음",
+  policy_conflict: "확인한 정책과 정책 선언의 공유 규칙이 다름",
+  declaration_missing: "이 대상에 유효한 정책 선언이 없음",
+  declaration_type_unmatched: "후보 경로와 맞는 정책 선언 종류가 하나로 정해지지 않음",
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
@@ -118,7 +118,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   policy_not_admin_only: "확인한 정책이 '관리자만'이 아니라 권한 비교 대상이 아님",
   admin_account_missing: "관리자로 등록된 시험 계정이 없음",
   function_path_unsupported:
-    "조회(GET) 기능 하나로 정해지지 않는 요청이라 비교할 수 없음(쿼리 원문 미기록 · 정준 모양 아님 포함)",
+    "조회(GET) 기능 하나로 정해지지 않는 요청이라 비교할 수 없음(쿼리 원문이 기록되지 않았거나 표준 모양이 아닌 경우 포함)",
 };
 
 export class AccessPolicyShapeError extends Error {}
@@ -366,9 +366,9 @@ export async function answerCandidateAccessPolicy(
 }
 
 export const ACCESS_POLICY_FAILURE_TEXT: Record<string, string> = {
-  access_policy_conflict: "다른 사람이 먼저 정책을 바꿨습니다. 다시 읽은 뒤 답하세요.",
-  candidate_evidence_changed: "후보 근거가 바뀌었습니다. 다시 읽은 뒤 답하세요.",
-  access_policy_not_applicable: "이 후보는 정책을 정할 관찰 범위가 없습니다.",
-  target_not_approved: "대상 승인이 바뀌어 정책을 저장할 수 없습니다.",
-  invalid_access_policy: "답 형식이 맞지 않습니다.",
+  access_policy_conflict: "다른 사람이 먼저 정책을 바꿨어요. 다시 읽은 뒤 답해 주세요.",
+  candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 답해 주세요.",
+  access_policy_not_applicable: "이 후보는 정책을 정할 관찰 범위가 없어요.",
+  target_not_approved: "대상 승인이 바뀌어 정책을 저장할 수 없어요.",
+  invalid_access_policy: "답 형식이 맞지 않아요.",
 };
