@@ -137,3 +137,114 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 	}
 	return view, nil
 }
+
+// 현재 판정 근거 시도(팀 결정 2026-12-02, 계약 selected-access-review §6). 대상을 실제로 다시 본 시도(결정 시도)만 현재 판정을
+// 바꾼다. 최근 요청이 관찰 없이 끝났거나 아직 진행 중이면 그 앞의 결정 시도가 현재 판정이고 최근 요청은 따로 보인다. 고르는 규칙은
+// DB 함수 diagnostic_candidate_access_review_decisive 하나다(자동 이행점검 입력·후속 검토 지도·분류 조회와 같음).
+
+// accessReviewAttemptSQL은 e3/v1 요청 하나를 보고서 최근 요청과 같은 열로 읽는다.
+const accessReviewAttemptSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref
+FROM diagnostic_candidate_verification_requests q
+JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
+LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
+LEFT JOIN diagnostic_candidate_verification_decisions d ON d.request_id=q.id
+LEFT JOIN diagnostic_candidate_verification_executions x ON x.request_id=q.id AND x.plan_digest=p.plan_digest
+WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method='e3/v1'`
+
+type accessReviewCurrent struct {
+	row             candidateVerificationAttempt
+	step            int
+	binding         candidateVerificationBinding
+	retry, previous *report.DiagnosticAccessAttempt
+}
+
+// accessReviewDecisive는 그 후보의 결정 시도 요청 ID다(before가 0보다 크면 그 요청보다 앞선 것). 없으면 0이다.
+func accessReviewDecisive(ctx context.Context, q followupRowQueryer, taskID, candidateID, before int64) (int64, error) {
+	bound := sql.NullInt64{Int64: before, Valid: before > 0}
+	var id sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT diagnostic_candidate_access_review_decisive($1,$2,$3)`, taskID, candidateID, bound).Scan(&id); err != nil {
+		return 0, err
+	}
+	if id.Valid && id.Int64 <= 0 {
+		return 0, ErrAccessReview
+	}
+	return id.Int64, nil
+}
+
+// currentAccessReviewAttempt는 e3/v1 최근 요청 latest(이미 검증됨)에서 현재 판정 근거 시도와 그 뒤 최근 시도·앞 결정 시도를 고른다.
+// 결정 시도가 없으면 최근 요청 그대로다(지금까지와 같음).
+func currentAccessReviewAttempt(ctx context.Context, tx *sql.Tx, taskID, candidateID int64, latest candidateVerificationAttempt, step int,
+	binding candidateVerificationBinding, candidate db.DiagnosticCandidate, assessment report.CandidateAssessment) (accessReviewCurrent, error) {
+	out := accessReviewCurrent{row: latest, step: step, binding: binding}
+	latestID, err := strconv.ParseInt(latest.ID, 10, 64)
+	if err != nil || latestID <= 0 {
+		return out, ErrAccessReview
+	}
+	decisive, err := accessReviewDecisive(ctx, tx, taskID, candidateID, 0)
+	if err != nil {
+		return out, err
+	}
+	switch {
+	case decisive > latestID, report.AccessDecisive(latest.Latest.State, latest.Latest.Reason) && decisive != latestID:
+		return out, ErrAccessReview
+	case decisive != 0 && decisive != latestID:
+		if out.retry, err = accessReviewAttemptSummary(ctx, tx, latestID, latest); err != nil {
+			return out, err
+		}
+		if out.row, out.step, out.binding, err = readAccessReviewAttempt(ctx, tx, taskID, candidateID, decisive, candidate, assessment); err != nil {
+			return out, err
+		}
+	}
+	if !report.AccessDecisive(out.row.Latest.State, out.row.Latest.Reason) {
+		return out, nil
+	}
+	currentID, err := strconv.ParseInt(out.row.ID, 10, 64)
+	if err != nil {
+		return out, ErrAccessReview
+	}
+	previous, err := accessReviewDecisive(ctx, tx, taskID, candidateID, currentID)
+	if err != nil || previous == 0 {
+		return out, err
+	}
+	if previous >= currentID {
+		return out, ErrAccessReview
+	}
+	prevRow, _, _, err := readAccessReviewAttempt(ctx, tx, taskID, candidateID, previous, candidate, assessment)
+	if err != nil {
+		return out, err
+	}
+	out.previous, err = accessReviewAttemptSummary(ctx, tx, previous, prevRow)
+	return out, err
+}
+
+func readAccessReviewAttempt(ctx context.Context, tx *sql.Tx, taskID, candidateID, requestID int64, candidate db.DiagnosticCandidate,
+	assessment report.CandidateAssessment) (candidateVerificationAttempt, int, candidateVerificationBinding, error) {
+	row, step, binding, err := scanCandidateVerificationAttempt(tx.QueryRowContext(ctx, accessReviewAttemptSQL, requestID, taskID, candidateID))
+	if err != nil {
+		return row, 0, binding, err
+	}
+	if validateCandidateVerificationAttempt(row, step, binding, candidate, assessment) != nil {
+		return row, 0, binding, ErrAccessReview
+	}
+	return row, step, binding, nil
+}
+
+// accessReviewAttemptSummary는 현재 판정 근거가 아닌 시도 한 건 요약이다. 실행을 열었으면 그 후속 작업 번호를 붙인다.
+func accessReviewAttemptSummary(ctx context.Context, tx *sql.Tx, requestID int64, row candidateVerificationAttempt) (*report.DiagnosticAccessAttempt, error) {
+	summary := &report.DiagnosticAccessAttempt{State: row.Latest.State, Reason: row.Latest.Reason, RequestedAt: row.RequestedAt.UTC()}
+	if row.Latest.Verdict != nil {
+		summary.Verdict = *row.Latest.Verdict
+	}
+	var followup int64
+	err := tx.QueryRowContext(ctx, `SELECT followup_task_id FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, requestID).Scan(&followup)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, err
+	case followup <= 0:
+		return nil, ErrAccessReview
+	default:
+		summary.FollowupTaskID = followup
+	}
+	return summary, nil
+}
