@@ -1732,6 +1732,11 @@ a.ph:hover {
   margin-left: 4px;
   color: var(--ink-3);
 }
+/* 탭 숫자 자리의 '불러오지 못함'(조회 실패 — 0 으로 읽히지 않게) */
+.seg-tabs .c.c-fail {
+  font-family: inherit;
+  color: var(--hi);
+}
 
 /* 상세 패널 */
 .vi-head {
