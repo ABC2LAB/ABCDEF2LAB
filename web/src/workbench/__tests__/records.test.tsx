@@ -3,7 +3,7 @@
 // (진단 상태 · 탐색 단계 · 요청 승인 · 팀 lib 판정)으로만 나눈다.
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../live/api", async (importOriginal) => ({
@@ -19,7 +19,7 @@ import { catalog, handle, running } from "@/lib/diagnosis/diagnosis-url-fixtures
 
 import * as api from "../live/api";
 import { useHiddenRuns } from "../live/hiddenRuns";
-import { LiveRailTasks } from "../live/rail";
+import { LiveRailTasks, railElapsedText } from "../live/rail";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { urlStateText } from "../live/urlMap";
 import { useUrlRuns } from "../live/urlRunList";
@@ -451,6 +451,78 @@ describe("레일 → 진행 중인 점검 · 끝난 점검", () => {
     fireEvent.click(row);
     expect(goTo).toHaveBeenCalledWith(to);
     expect(goTo).not.toHaveBeenCalledWith("finished");
+  });
+});
+
+describe("레일 진행 중 점검의 경과(사용자 12/02 — 얼마나 점검했는지)", () => {
+  const START = "2026-12-02T01:00:00Z";
+  const at = (min: number, sec = 0) => Date.parse(START) + (min * 60 + sec) * 1000;
+  const run = (over: Partial<URLRunSummary> = {}): URLRunSummary => ({
+    ...projection(running),
+    started: true,
+    started_at: START,
+    ...over,
+  });
+
+  it("경과 글: 서버 시작 시각부터 분 단위로, 1분이 안 됐으면 '1분 미만', 한 시간이 넘으면 시간 · 분", () => {
+    expect(railElapsedText(run(), at(0, 20))).toBe("경과 1분 미만");
+    expect(railElapsedText(run(), at(12, 40))).toBe("경과 12분");
+    expect(railElapsedText(run(), at(65))).toBe("경과 1시간 5분");
+    // 시작 시각이 없거나 끝난 점검 · 결과 불명은 세지 않는다(지어내지 않음)
+    expect(railElapsedText(run({ started_at: undefined }), at(12))).toBeNull();
+    expect(railElapsedText(run({ state: "completed", finished_at: "2026-12-02T01:05:00Z" }), at(12))).toBeNull();
+    expect(railElapsedText(run({ state: "unknown" }), at(12))).toBeNull();
+    expect(railElapsedText(null, at(12))).toBeNull();
+  });
+
+  it("목록 줄: 진행 중이면 시작 시각 자리에 경과, 끝난 점검은 시작 시각 그대로", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(at(12, 40)));
+    useUrlRuns.setState({
+      owner: catalog.ownerContext,
+      page: {
+        snapshot: "c".repeat(64),
+        limit: 25,
+        more: false,
+        runs: [
+          run({ id: "job-run" }),
+          {
+            ...projection(completed),
+            id: "job-done",
+            started: true,
+            started_at: START,
+            finished_at: "2026-12-02T01:05:00Z",
+          },
+        ],
+      },
+    });
+    const { container } = render(
+      <ShellContext.Provider value={shell("running")}>
+        <LiveRailTasks />
+      </ShellContext.Provider>,
+    );
+    const rail = (id: string) => container.querySelector(`[data-url-run="${id}"]`) as HTMLElement;
+    expect(rail("job-run")).toHaveTextContent("경과 12분");
+    expect(rail("job-done")).not.toHaveTextContent("경과");
+    // 30초마다 다시 센다
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(rail("job-run")).toHaveTextContent("경과 13분");
+    vi.useRealTimers();
+  });
+
+  it("이어 보는 점검 줄에도 경과를 붙인다", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(at(7)));
+    useUrl.setState({ handle, job: { ...running, started: true, started_at: START }, verified: true });
+    render(
+      <ShellContext.Provider value={shell("running")}>
+        <LiveRailTasks />
+      </ShellContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: /target\.example/ })).toHaveTextContent("경과 7분");
+    vi.useRealTimers();
   });
 });
 

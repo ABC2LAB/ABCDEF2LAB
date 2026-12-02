@@ -239,7 +239,7 @@ export EXPLORE_BOUNDARY_CONFIG_FILE=$D/boundary.json EXPLORE_CA_CERT_FILE=$D/ca.
 
 | 화면 | 연결 |
 |---|---|
-| 로그인 | `/api/auth/status`, `/api/auth/login` |
+| 로그인 | `/api/auth/status`, `/api/auth/login`, `/api/auth/refresh`(새로고침 때 갱신 쿠키로 토큰 재발급), `/api/auth/logout` |
 | 대시보드 | URL v2 catalog·현재 receipt/status. 전체 이력 미제공 안내 |
 | 새 점검 | `/api/diagnoses/v2/catalog`, `.../drafts`, `/api/product/targets`, `/api/product/model-credentials` |
 | 자산 탐색 | 현재 진단의 서버 승인 scope. 별도 인벤토리·자동 크롤링 미지원 안내 |

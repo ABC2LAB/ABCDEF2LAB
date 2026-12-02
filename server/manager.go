@@ -67,6 +67,9 @@ type Task struct {
 	// firstDiagnosisBudgetLimited는 실행 상한에 닿아 새 Planner 라운드·작업을 받지 않는다는 표시다.
 	// 진행 중 작업이 끝나면 실패가 아니라 budget_limited로 마감한다.
 	firstDiagnosisBudgetLimited atomic.Bool
+	// firstDiagnosisBudgetCause는 처음 닿은 실행 상한(E② 요청 예산·Planner 라운드·도구 호출·시간 상한)의 진단 로그 사유와
+	// 시각이다. 마감 기록이 budget_limited의 원인을 가를 때 쓴다(모델 예산은 FirstDiagnosisModelBudget.LimitCause).
+	firstDiagnosisBudgetCause atomic.Pointer[firstDiagnosisLimitCause]
 	// firstDiagnosisFailureReason은 엔진이 작업을 실패로 표시하며 분류한 고정 사유다(계획 준비 실패 등). 감독자가 실행 실패
 	// 사유로 상태 API까지 싣는다(B1). 없으면 일반 엔진 실패 사유를 쓴다.
 	firstDiagnosisFailureReason atomic.Pointer[string]
@@ -1887,4 +1890,16 @@ func (t *Task) drainTriggers() []agent.TriggerEvent {
 	ev := t.pendingTriggers
 	t.pendingTriggers = nil
 	return ev
+}
+
+// firstDiagnosisLimitCause는 실행 상한 하나의 진단 로그 사유와 닿은 시각이다.
+type firstDiagnosisLimitCause struct {
+	reason string
+	at     time.Time
+}
+
+// markFirstDiagnosisBudgetLimited는 실행 상한에 닿았다고 표시하고, 처음 닿은 상한의 사유를 남긴다(뒤에 닿은 것은 덮지 않는다).
+func (t *Task) markFirstDiagnosisBudgetLimited(reason string) {
+	t.firstDiagnosisBudgetCause.CompareAndSwap(nil, &firstDiagnosisLimitCause{reason: reason, at: time.Now()})
+	t.firstDiagnosisBudgetLimited.Store(true)
 }

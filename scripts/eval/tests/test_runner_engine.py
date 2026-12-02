@@ -118,8 +118,15 @@ class TestDTOFormatGuard(unittest.TestCase):
             with self.subTest(block=start):
                 block = go_block(text, start)
                 if (path, start) == ("server/auth.go", "func (s *Server) authLogin("):
-                    # 계정 이름 외의 로그인·비밀번호·토큰 계약은 고정 baseline과 같아야 한다.
+                    # 계정 이름과 갱신 쿠키 발급만 제외하고 baseline 로그인·토큰 계약을 고정한다.
                     block = block.replace('req.Username != "ABC2LAB"', 'req.Username != "ARTEX"')
+                    refresh_cookie = (
+                        "\tif err == nil {\n"
+                        "\t\terr = s.setRefreshCookie(w, r, hash)\n"
+                        "\t}\n"
+                    )
+                    self.assertEqual(block.count(refresh_cookie), 1)
+                    block = block.replace(refresh_cookie, "", 1)
                 self.assertEqual(hashlib.sha256(block.encode()).hexdigest(), expected)
 
     def test_task_creation_contract_matches(self):
