@@ -187,7 +187,8 @@ func declarationScopeField(rec productTargetRecord, d e3contract.Declaration) st
 			return prefix + "create.method"
 		case !within(t.Create.Path):
 			return prefix + "create.path"
-		// 경로 틀의 {id}는 조각 하나를 대신하므로 자리표시 값으로 바꿔 접두·정규 경로를 본다.
+		// 경로 틀의 {id}는 조각 하나를 대신하므로 자리표시 값으로 바꿔 접두·정규 경로를 본다. 쿼리 ID 조회(read.id_query)는
+		// {id}가 없는 고정 경로라 그대로 본다(결정안 §3.2).
 		case !within(strings.Replace(t.Read.PathTemplate, e3contract.IDPlaceholder, "0", 1)):
 			return prefix + "read.path_template"
 		}

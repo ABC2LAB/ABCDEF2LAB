@@ -450,7 +450,7 @@ running:
 	}
 	exec("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA " + ident(schema) + " FROM " + ident(role))
 	exec("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA " + ident(schema) + " FROM " + ident(role))
-	for _, table := range []string{"tasks", "task_archives", "findings", "task_control_modes", "exploration_nodes", "settings", "assets", "task_asset_links", "exploration_anchors", "e3_evidence_manifests", "e3_oracle_verdicts", "e3_verdict_issuances", "e3_verdict_links", "e3_seal_checks", "diagnostic_candidate_verification_requests", "diagnostic_candidate_verification_events", "diagnostic_candidate_verification_plans", "diagnostic_candidate_verification_decisions", "diagnostic_candidate_verification_executions", "diagnostic_candidate_observations_v2"} {
+	for _, table := range []string{"tasks", "task_archives", "findings", "task_control_modes", "exploration_nodes", "settings", "assets", "task_asset_links", "exploration_anchors", "e3_evidence_manifests", "e3_oracle_verdicts", "e3_verdict_issuances", "e3_verdict_links", "e3_seal_checks", "diagnostic_candidate_verification_requests", "diagnostic_candidate_verification_events", "diagnostic_candidate_verification_plans", "diagnostic_candidate_verification_decisions", "diagnostic_candidate_verification_executions", "diagnostic_candidate_observations_v2", "remediation_followup_execution_requests", "remediation_followup_execution_items", "remediation_followup_execution_events", "remediation_followup_execution_plans", "remediation_followup_execution_results"} {
 		exec("GRANT SELECT ON " + ident(table) + " TO " + ident(role))
 	}
 	exec("GRANT INSERT ON exploration_nodes TO " + ident(role))

@@ -35,6 +35,7 @@ import (
 
 var safeRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
 var safeAttempt = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var safeFollowupDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type compiledRule struct {
 	Rule
@@ -151,6 +152,14 @@ func NewExecution(parent context.Context, cfg Config) (*Execution, error) {
 	if cfg.AuditVersion != Version && cfg.AuditVersion != JournalVersionV3 {
 		return nil, ErrConfig
 	}
+	if cfg.FollowupOnly && (!strings.HasPrefix(cfg.Scope.CaseRef, "followup-") ||
+		!safeFollowupDigest.MatchString(strings.TrimPrefix(cfg.Scope.CaseRef, "followup-")) ||
+		cfg.AuditVersion != JournalVersionV3 || cfg.E3ConfirmationRequests != 0 || cfg.E3WriteConsent || cfg.E3Resettable ||
+		cfg.ApprovalMode != ApprovalPreauthorizedScope || cfg.HeaderMode != HeaderTestAccountPassthrough ||
+		cfg.RequestApproval != nil || cfg.SelectedSessionHeaders != nil || cfg.SelectedAccountRef != "" ||
+		cfg.CheckAuthority == nil || cfg.ResolveSentAccount == nil || cfg.Limits.MaxAttempts > 80) {
+		return nil, ErrConfig
+	}
 	if (cfg.SelectedSessionHeaders != nil || cfg.SelectedAccountRef != "") && (cfg.SelectedSessionHeaders == nil || cfg.SelectedAccountRef == "" ||
 		cfg.HeaderMode != HeaderTestAccountPassthrough || cfg.ApprovalMode != ApprovalPreauthorizedScope || cfg.ResolveSentAccount == nil) {
 		return nil, ErrConfig
@@ -228,6 +237,10 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 		if len(m) == 0 {
 			return nil, ErrConfig
 		}
+		// 쿼리 ID 키는 E③ 조회 목적 규칙에만 있다. 모델 규칙·다른 목적에 붙으면 뜻이 없는 칸이라 정책을 거부한다.
+		if r.IDQuery != "" && r.Purpose != PurposeE3Read {
+			return nil, ErrConfig
+		}
 		if r.Purpose != "" {
 			// 프로그램 규칙에는 임의 헤더나 자격 원문을 저장하지 않는다.
 			if len(r.CredentialHeaders) != 0 || len(r.Headers) != 0 || len(m) != 1 {
@@ -239,7 +252,7 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 					return nil, ErrConfig
 				}
 			case PurposeE3Identity, PurposeE3Create, PurposeE3Read:
-				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read) ||
+				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read, r.IDQuery) ||
 					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read) && !m["GET"] ||
 					r.Purpose == PurposeE3Create && !m["POST"] && !m["PUT"] {
 					return nil, ErrConfig
@@ -270,8 +283,12 @@ func validPath(p string) bool {
 	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\\%\r\n") && !strings.Contains(p, "//") && path.Clean(p) == strings.TrimSuffix(p, "/") || p == "/"
 }
 
-// E③ 선언 경로와 같은 모양만 받는다. 조회 틀의 ID는 독립된 조각 하나다.
-func validE3RulePath(p string, read bool) bool {
+// E③ 선언 경로와 같은 모양만 받는다. 조회 틀의 ID는 독립된 조각 하나다. 쿼리 ID 조회(idQuery)면 경로는 {id} 없는 고정
+// 경로이고 키 이름은 선언과 같은 모양이다(e3contract.ValidQueryKey).
+func validE3RulePath(p string, read bool, idQuery string) bool {
+	if idQuery != "" && (!read || !e3contract.ValidQueryKey(idQuery)) {
+		return false
+	}
 	if !validPath(p) || strings.HasSuffix(p, "/") || p == "/{id}" || len(p) > 512 || !utf8.ValidString(p) || strings.ContainsAny(p, "?# \t\r\n\\%") {
 		return false
 	}
@@ -288,11 +305,12 @@ func validE3RulePath(p string, read bool) bool {
 			return false
 		}
 	}
-	return read && ids == 1 || !read && ids == 0
+	return read && idQuery == "" && ids == 1 || (!read || idQuery != "") && ids == 0
 }
 
 // e3InWorkerScope는 같은 승인 규칙 하나가 목적 규칙의 연결·메서드·경로 전체를 덮는지 확인한다.
-// 조회 틀은 ID 앞의 고정 접두 전체가 승인되어야 한다. 정확 일치는 가변 ID를 덮지 못한다.
+// 조회 틀은 ID 앞의 고정 접두 전체가 승인되어야 한다. 정확 일치는 가변 ID를 덮지 못한다. 쿼리 ID 조회는 고정 경로 전체를
+// 쿼리가 붙은 채로 덮는 접두 규칙이어야 한다(정확 규칙은 가변 ID 쿼리를 덮지 못한다).
 func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 	prefix := program.PathPrefix
 	read := program.Purpose == PurposeE3Read
@@ -308,7 +326,7 @@ func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 			continue
 		}
 		scope := pathscope.Scope{Path: worker.PathPrefix, Mode: pathscope.Mode(worker.PathMatch)}
-		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, false) {
+		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "") {
 			return true
 		}
 	}
@@ -417,6 +435,9 @@ func (e *Execution) BeginCallForIntent(parent context.Context, id int64, command
 	if e == nil || parent == nil || id <= 0 || !validRef(commandRef) {
 		return nil, ErrConfig
 	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
+	}
 	return e.beginCall(parent, id, "", commandRef, false)
 }
 
@@ -426,14 +447,38 @@ func (e *Execution) BeginProgramCall(parent context.Context, program ProgramCall
 	if e == nil || parent == nil || !validRef(commandRef) {
 		return nil, ErrConfig
 	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
+	}
 	// v2 기록에는 E③의 실제 계정·동결 선언·구조화 관찰을 봉인할 수 없다. 호출 계수나 감사 행도 만들지 않는다.
 	if program.isE3() {
 		return nil, ErrE3JournalUnavailable
 	}
-	if !program.Valid() {
+	if !program.Valid() || program.isFollowup() {
 		return nil, ErrConfig
 	}
 	return e.beginCall(parent, 0, program, commandRef, false)
+}
+
+// BeginFollowupCall is available only under a new, plan-bound, read-only E②
+// authority. Ordinary program calls cannot select these audit attributions.
+func (e *Execution) BeginFollowupCall(parent context.Context, kind ProgramCallKind, commandRef string) (*Call, error) {
+	if e == nil || parent == nil || !kind.isFollowup() || !validRef(commandRef) {
+		return nil, ErrConfig
+	}
+	e.mu.Lock()
+	caseRef := e.cfg.Scope.CaseRef
+	allowed := e.cfg.FollowupOnly && strings.HasPrefix(caseRef, "followup-") && safeFollowupDigest.MatchString(strings.TrimPrefix(caseRef, "followup-")) &&
+		e.cfg.AuditVersion == JournalVersionV3 &&
+		e.cfg.E3ConfirmationRequests == 0 && !e.cfg.E3WriteConsent && !e.cfg.E3Resettable &&
+		e.cfg.ApprovalMode == ApprovalPreauthorizedScope && e.cfg.HeaderMode == HeaderTestAccountPassthrough &&
+		e.cfg.CheckAuthority != nil && e.cfg.ResolveSentAccount != nil && e.cfg.SelectedSessionHeaders == nil &&
+		e.cfg.Limits.MaxAttempts <= 80
+	e.mu.Unlock()
+	if !allowed {
+		return nil, ErrDenied
+	}
+	return e.beginCall(parent, 0, kind, commandRef, false)
 }
 
 // BeginE3ReloginCall은 확정 단계 직전 다시 로그인(사용자 결정 2026-11-20 (가)) 호출을 연다. 경로·감사 행은 Worker의
@@ -442,6 +487,9 @@ func (e *Execution) BeginProgramCall(parent context.Context, program ProgramCall
 func (e *Execution) BeginE3ReloginCall(parent context.Context, commandRef string) (*Call, error) {
 	if e == nil || parent == nil || !validRef(commandRef) {
 		return nil, ErrConfig
+	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
 	}
 	return e.beginCall(parent, 0, ProgramRefreshSession, commandRef, true)
 }
@@ -1262,23 +1310,32 @@ func (e *Execution) matchLocked(req *http.Request) (compiledRule, bool) {
 	return compiledRule{}, false
 }
 
-// matchPurposeLocked는 목적 규칙만 본다. 조회 틀의 ID 조각을 제외한 경로는 정확히 같아야 한다.
+// matchPurposeLocked는 목적 규칙만 본다. 조회 틀의 ID 조각을 제외한 경로는 정확히 같아야 한다. 쿼리는 쿼리 ID 조회
+// 규칙의 <키>=<값> 한 모양만 받고, 그 밖의 목적 요청에 쿼리가 있으면 맞지 않는다.
 func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compiledRule, bool) {
 	if req == nil || req.URL == nil {
 		return compiledRule{}, false
 	}
 	a, err := canonicalAuthority(req.URL)
 	p, ok := requestPath(req.URL)
-	if err != nil || !ok || purpose == "" || req.URL.RawQuery != "" || req.URL.ForceQuery {
+	if err != nil || !ok || purpose == "" || req.URL.ForceQuery {
 		return compiledRule{}, false
 	}
 	for _, r := range e.rules {
 		if r.Purpose != purpose {
 			continue
 		}
-		pathOK := p == r.PathPrefix
-		if purpose == PurposeE3Read {
+		var pathOK bool
+		switch {
+		case r.IDQuery != "":
+			// 조각(#)이 있는 요청은 canonicalAuthority가 이미 거부한다.
+			pathOK = p == r.PathPrefix && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
+		case req.URL.RawQuery != "":
+			pathOK = false
+		case purpose == PurposeE3Read:
 			pathOK = matchE3ReadPath(r.PathPrefix, p)
+		default:
+			pathOK = p == r.PathPrefix
 		}
 		if req.URL.Scheme == r.origin.Scheme && a == r.authority && r.methods[req.Method] && pathOK {
 			// Restrict로 Worker 승인이 줄어들 수 있다. 조회 ID를 채운 실제 경로도 제외 목록에 대조한다.
@@ -1310,6 +1367,18 @@ func (e *Execution) matchLearnedLoginLocked(req *http.Request, purpose string) (
 		return compiledRule{}, false
 	}
 	return e.matchLocked(req)
+}
+
+// matchE3IDQuery는 쿼리가 정확히 <key>=<값> 하나이고 값이 비어 있지 않으며 정규 인코딩(url.QueryEscape)인지다. 키는
+// 인코딩이 필요 없는 이름이라 글자 그대로 같아야 한다. 같은 값을 다르게 인코딩한 요청('&'·';' 끼우기, %-표기 바꾸기)은
+// 다시 인코딩한 값이 원문과 달라 맞지 않는다(결정안 §3.3).
+func matchE3IDQuery(key, raw string) bool {
+	name, value, ok := strings.Cut(raw, "=")
+	if !ok || name != key || value == "" {
+		return false
+	}
+	id, err := url.QueryUnescape(value)
+	return err == nil && id != "" && url.QueryEscape(id) == value
 }
 
 func matchE3ReadPath(template, actual string) bool {
@@ -1411,12 +1480,28 @@ func (c *Call) LearnedLogin(ctx context.Context, req *http.Request, purpose stri
 	return session, r, err
 }
 
+// FollowupRead sends a plan-bound GET. Only a protected program inspector sees
+// the complete response body; it is never returned to a worker or tool.
+func (c *Call) FollowupRead(ctx context.Context, req *http.Request, inspect func(*http.Response, []byte)) (Receipt, error) {
+	if c == nil || c.program != ProgramFollowupRead || inspect == nil {
+		return Receipt{}, ErrConfig
+	}
+	_, _, receipt, err := c.do(ctx, req, "", func(resp *http.Response, body []byte) (http.Header, error) {
+		inspect(resp, body)
+		return nil, nil
+	})
+	return receipt, err
+}
+
 func (c *Call) do(ctx context.Context, req *http.Request, purpose string, extract AuthExtractor) (*http.Response, http.Header, Receipt, error) {
 	return c.doWithE3(ctx, req, purpose, extract, nil)
 }
 
 func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, extract AuthExtractor, e3 *e3ProgramCall) (*http.Response, http.Header, Receipt, error) {
 	if ctx == nil || c == nil {
+		return nil, nil, Receipt{}, ErrConfig
+	}
+	if c.program == ProgramFollowupRead && extract == nil {
 		return nil, nil, Receipt{}, ErrConfig
 	}
 	if c.program.isE3() && (e3 == nil || c.program != e3.kind || purpose != string(c.program)) ||
@@ -1427,7 +1512,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 규칙 하나뿐이다.
 	learned := learnedLoginPurpose(purpose)
 	if learned {
-		if c.program != ProgramRefreshSession || !c.e3Share {
+		if (c.program != ProgramRefreshSession || !c.e3Share) && c.program != ProgramFollowupLogin {
 			return nil, nil, Receipt{}, ErrConfig
 		}
 	} else if c.program == "" && purpose != "" ||
@@ -1537,6 +1622,13 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		r.Decision, r.Reason = "unsupported", Unsupported
 		return finish(nil, ErrDenied)
 	}
+	if c.program == ProgramFollowupRead && (purpose != "" || method != http.MethodGet || rule.PathMatch != "exact" ||
+		len(req.Header.Values("Authorization")) == 0 && len(req.Header.Values("Cookie")) == 0 &&
+			(e.cfg.TargetCredentialHeader == "" || len(req.Header.Values(e.cfg.TargetCredentialHeader)) == 0) ||
+		e.cfg.ResolveSentAccount(requestHeaders) == "") {
+		r.Decision, r.Reason = "denied", PolicyDenied
+		return finish(nil, ErrDenied)
+	}
 	if purpose == "" && e.cfg.SelectedSessionHeaders != nil {
 		protected, bound := e.cfg.SelectedSessionHeaders()
 		if !bound || len(protected) == 0 || e.cfg.ResolveSentAccount(protected) != e.cfg.SelectedAccountRef ||
@@ -1568,6 +1660,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			r.Reason = Unsupported
 			return finish(nil, ErrDenied)
 		}
+	}
+	if c.program == ProgramFollowupRead && len(body) != 0 {
+		r.Decision, r.Reason = "unsupported", Unsupported
+		return finish(nil, ErrDenied)
 	}
 	// 로그인 화면·대조 GET은 본문이 없다.
 	if purpose == PurposeLoginPrep && len(body) > 0 {
@@ -1990,6 +2086,18 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		session = inspected
 		return finish(nil, nil)
 	}
+	if c.program == ProgramFollowupRead {
+		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
+			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
+			clear(responseBody)
+			r.Reason, r.ResponseTruncated = Withheld, oversized
+			return finish(nil, ErrWithheld)
+		}
+		_, _ = extract(resp, responseBody)
+		clear(responseBody)
+		r.ResponseComplete, r.Reason = true, Complete
+		return finish(nil, nil)
+	}
 	if e3 != nil {
 		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
 			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
@@ -2362,7 +2470,8 @@ func compilePolicyTemplate(cfg Config) ([]compiledRule, HeaderMode, *EvaluationC
 		}
 		p := rule.PathPrefix
 		if rule.Purpose == PurposeE3Read {
-			// '?'는 제외 패턴의 리터럴에 쓸 수 없다. ID 자리를 덮는 '*'나 ID 앞에서 끝나는 패턴만 일치한다.
+			// '?'는 제외 패턴의 리터럴에 쓸 수 없다. ID 자리를 덮는 '*'나 ID 앞에서 끝나는 패턴만 일치한다. 쿼리 ID 조회는
+			// 경로가 고정이라 바꿀 자리가 없고, 제외 패턴은 지금처럼 경로만 대조한다.
 			p = strings.Replace(p, "{id}", "?", 1)
 		}
 		if !e3InWorkerScope(rule, rules) || pathscope.ExcludedAny(p, cfg.ExcludedPaths) {
