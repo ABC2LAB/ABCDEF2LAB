@@ -83,19 +83,30 @@ it("원 조각 hatch 는 같은 색 빗금(패턴)으로 그리고 범례 칸도
 });
 
 it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + 수 줄(사용자 12/01 예시), 점검별은 위험도 딱지 + 수", () => {
-  const v = (sev: Vuln["sev"]): Vuln => ({
+  // entry 가 있는 줄 = 보고서 항목(모델 후보 · 보고서 확정). 미평가 빼기는 결론 없는 보고서 항목에만 걸린다
+  const v = (sev: Vuln["sev"], verdict: Vuln["verdict"] = "c"): Vuln => ({
     key: sev,
     title: sev,
     sev,
-    verdict: "c",
-    entry: null,
+    verdict,
+    entry: `candidate-${sev}`,
     fix: false,
     at: "x",
     where: null,
   });
-  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none")])} />);
+  // 미평가인 확정은 범례 끝에 '위험도 미평가'로 센다(12/02 — 확정 수와 맞게)
+  render(<DonutLegend parts={sevParts([v("crit"), v("none")])} />);
+  expect(screen.getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+    "심각1",
+    "높음0",
+    "중간0",
+    "낮음0",
+    "위험도 미평가1",
+  ]);
+  cleanup();
+  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none", "r")])} />);
   const rows = screen.getAllByRole("listitem");
-  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01)
+  // 결론 없는 위험도 미평가 후보(검토 필요 · 판단 불가)는 통합 대시보드 범례에 없다(사용자 12/01)
   expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1"]);
   // 딱지가 아니라 점 + 이름, 점 색 = 원형 조각 색
   expect(rows[0]?.querySelector(`.${s.sev}`)).toBeNull();

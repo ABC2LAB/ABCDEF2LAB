@@ -67,8 +67,14 @@ const SHORT_LIST = 2;
 
 type SevF = SevKey | "none";
 const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "info", "none"];
-/** 위험도가 매겨진 취약점인지 — 미평가는 대시보드(원형 · 조치 현황 · 전체 취약점 표)에서 뺀다(사용자 12/01) */
-const isRated = (v: { sev: SevF }) => v.sev !== "none";
+/**
+ * 대시보드(원형 · 조치 현황 · 전체 취약점 표)에 두는 취약점 줄인지. 위험도 미평가를 빼는 것은 결론 없는 모델 후보(보고서 항목의
+ * 검토 필요 · 판단 불가)에만 건다(사용자 12/01 · 12/02). 프로그램 판정은 빼지 않는다: E③ 확정 단계 판정(항목 ID 없음)에는
+ * 위험도가 아예 없어 늘 미평가라, 빼면 확정 수(now4.c · 추이)에는 세고 목록에는 없어 수가 어긋난다(12/02 실제 회차: VAmPI
+ * 책 · crAPI 정비 보고서 확정이 목록에서 안 보였다). 보고서 항목의 확정도 미평가여도 둔다.
+ */
+export const isDashVuln = (v: Pick<Vuln, "sev" | "verdict" | "entry">) =>
+  v.sev !== "none" || v.verdict === "c" || v.entry === null;
 const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "none";
 const sevText = (k: SevF) => (k === "none" ? "위험도 미평가" : SEVL[k]);
 
@@ -358,9 +364,12 @@ function useOpenRun() {
  * 미평가는 대부분 결론 없는 검토 필요 · 판단 불가라, 뺀 수를 말하지 않으면 남은 일이 실제보다 적게 읽힌다(부분 결과를 온전한
  * 수로 보이지 않게 — 전송 통제 카드 e2CardSubOf 와 같은 까닭). 뺀 줄이 없으면 null.
  */
-export function unratedNoteText(n: number): string | null {
-  if (n <= 0) return null;
-  return `마지막 점검의 위험도 미평가 ${n}건은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요. 보고서 취약점 목록에서 볼 수 있어요.`;
+export function unratedNoteText(items: readonly Vuln[]): string | null {
+  // 빼는 줄은 보고서 항목(모델 후보)뿐이라 모두 보고서 취약점 목록에 있다. 확정 단계 판정 줄은 빼지 않는다(isDashVuln) —
+  // 그 줄은 취약점 목록이 아니라 보고서의 '제품 확정 단계 판정' 칸에 있어, 뺐다면 이 안내가 틀린 곳을 가리킨다(12/02)
+  const n = items.filter((v) => !isDashVuln(v)).length;
+  if (!n) return null;
+  return `마지막 점검의 위험도 미평가 후보 ${n}건(검토 필요 · 판단 불가)은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요. 보고서 취약점 목록에서 볼 수 있어요.`;
 }
 
 export type FixTally = { total: number; fixed: number | null; open: number | null; prevTotal: number; unread: number };
@@ -377,7 +386,7 @@ export function fixTallyOf(
     for (const r of g.rows.slice(g.rows.indexOf(g.latest) + 1)) {
       const st = usableStat(r, runOf(r));
       if (st) {
-        prevTotal += st.items.filter(isRated).length;
+        prevTotal += st.items.filter(isDashVuln).length;
         break;
       }
     }
@@ -731,10 +740,14 @@ const SEV_PAINT: Readonly<Record<SevF, string>> = {
 const MAIN_SEVS: ReadonlySet<SevF> = new Set<SevF>(["crit", "hi", "mid", "lo"]);
 /** 원형 조각 하나: key = 위험도, paint = 고리 색(위험도 딱지 점과 같은 색) */
 export type DonutPart = { key: SevF; name: string; n: number; paint: string };
-/** 위험도별 조각: 위험도가 매겨진 취약점 줄의 위험도(검토 필요는 추정 등급) — 미평가는 대시보드에서 뺀다(사용자 12/01) */
+/**
+ * 위험도별 조각: 대시보드에 두는 취약점 줄(isDashVuln)의 위험도(검토 필요는 추정 등급). 결론 없는 미평가 후보는 빼고(사용자
+ * 12/01), 위험도가 없는 프로그램 판정(E③ 확정 단계 판정)과 미평가인 확정만 '위험도 미평가' 조각으로 센다 — 있을 때만
+ */
 export function sevParts(items: readonly Vuln[]): DonutPart[] {
-  const n = (k: SevF) => items.filter((it) => it.sev === k).length;
-  return SEV_RANK.filter((k) => k !== "none" && (MAIN_SEVS.has(k) || n(k) > 0)).map((k) => ({
+  const kept = items.filter(isDashVuln);
+  const n = (k: SevF) => kept.filter((it) => it.sev === k).length;
+  return SEV_RANK.filter((k) => MAIN_SEVS.has(k) || n(k) > 0).map((k) => ({
     key: k,
     name: sevText(k),
     n: n(k),
@@ -968,14 +981,17 @@ export function byTime(rows: readonly VulnRow[], sort: TimeSort): VulnRow[] {
   });
 }
 
-/** 대시보드 취약점 줄(조치 현황 · 전체 취약점 표): 이행점검을 미평가 줄까지 넣어 합친 뒤 미평가를 뺀다(사용자 12/01) */
+/**
+ * 대시보드 취약점 줄(조치 현황 · 전체 취약점 표): 이행점검을 미평가 줄까지 넣어 합친 뒤 결론 없는 미평가 줄을 뺀다(사용자
+ * 12/01). 미평가인 확정은 남긴다(isDashVuln)
+ */
 export function ratedVulnRows(
   rows: readonly VulnRow[],
   pairs: readonly FollowupPair[],
   reads: ReadonlyMap<string, SourceRead<FollowupPage>> | null,
   runOf: (r: URLRunSummary) => EndedRun | undefined,
 ): VulnRow[] {
-  return withFollowup(rows, pairs, reads, runOf).filter((x) => isRated(x.it));
+  return withFollowup(rows, pairs, reads, runOf).filter((x) => isDashVuln(x.it));
 }
 const V_ORDER: readonly VKey[] = ["c", "r", "u"];
 const V_NAME = Object.fromEntries(VERDICTS) as Record<VKey, string>;
@@ -1019,7 +1035,8 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
   // 위험도 미평가 줄은 표에 두지 않는다(사용자 12/01 — 대부분 결론 없는 검토 필요 · 판단 불가라 대시보드에선 보지 않음).
   // 화면에서 덜 보이는 것뿐 기록은 그대로다: 보고서 취약점 목록 · 점검별 대시보드엔 다 남는다. 위 조치 현황 · 발견된 취약점 원형도
   // 같이 빼고 세며, 뺀 수는 조치 현황 아래 한 줄로 알린다(unratedNoteText)
-  const rated = rows.filter((x) => x.it.sev !== "none");
+  // 프로그램 판정(E③ 확정 단계 판정)과 미평가인 확정은 남긴다 — '위험도 미평가 · 확정' 같은 줄로 보인다(isDashVuln)
+  const rated = rows.filter((x) => isDashVuln(x.it));
   const hosts = [...new Set(rated.map((x) => x.host))].sort();
   const hostNow = hosts.includes(host) ? host : "";
   const needle = q.trim().toLowerCase();
@@ -1339,7 +1356,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
   const latestRows = vulnRowsOf(groups);
   const donutParts = sevParts(latestRows.map((x) => x.it));
   const donutTotal = donutParts.reduce((n, p) => n + p.n, 0);
-  const unratedNote = unratedNoteText(latestRows.filter((x) => !isRated(x.it)).length);
+  const unratedNote = unratedNoteText(latestRows.map((x) => x.it));
   // 이행점검: 대상마다 그 전 점검의 조치를 마지막 점검으로 판정한 결과(원형 · 합계에는 넣지 않는다 — 표에만)
   const fuPairs = followupPairsOf(groups, runOf);
   const fuReads = useFollowupReads(fuPairs, visible);
