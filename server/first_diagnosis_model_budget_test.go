@@ -903,6 +903,13 @@ func TestFirstDiagnosisModelBudgetLimitDenialRecorded(t *testing.T) {
 	if reason, _ := count.LimitCause(); reason != "request_limit" {
 		t.Fatalf("request limit cause %q", reason)
 	}
+	// 상한에 닿은 뒤 회계가 막히면(사용량 불명) 마감 원인도 LimitReached처럼 상한이 아니다.
+	count.mu.Lock()
+	count.blocked = true
+	count.mu.Unlock()
+	if reason, at := count.LimitCause(); reason != "" || !at.IsZero() || count.LimitReached() {
+		t.Fatalf("blocked budget after a limit still reports cause %q", reason)
+	}
 	blocked, blockedCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
 	blocked.blocked = true
 	if _, err := blocked.reserve(context.Background(), blockedCfg, &small); err == nil || errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
