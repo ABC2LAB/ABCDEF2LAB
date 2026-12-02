@@ -20,6 +20,12 @@ function json(status: number, body: unknown) {
 
 type Seen = { path: string; method: string; auth: string | null };
 
+/**
+ * 브라우저가 들고 있는 HttpOnly 갱신 쿠키 흉내. 모듈을 다시 읽어도(새로고침) 남고, 화면 스크립트는 값을 못 본다.
+ * 로그인 성공이 심고 로그아웃이 지운다.
+ */
+const browser: { refreshCookie: boolean } = { refreshCookie: false };
+
 /** 네트워크 경계만 대체한다. "issued" 토큰만 유효한 엔진처럼 응답한다. */
 function fakeEngine(responses: { other?: () => Response } = {}) {
   const seen: Seen[] = [];
@@ -30,7 +36,15 @@ function fakeEngine(responses: { other?: () => Response } = {}) {
       const body = JSON.parse(String(init.body)) as { password: string };
       if (body.password === "no-token") return json(200, {});
       if (body.password === "expired") return json(200, { token: "expired" });
-      return body.password === "right" ? json(200, { token: "issued" }) : json(401, { error: "bad credential" });
+      if (body.password !== "right") return json(401, { error: "bad credential" });
+      browser.refreshCookie = true;
+      return json(200, { token: "issued" });
+    }
+    if (path === "/api/auth/refresh")
+      return browser.refreshCookie ? json(200, { token: "issued" }) : json(401, { error: "unauthorized" });
+    if (path === "/api/auth/logout") {
+      browser.refreshCookie = false;
+      return new Response(null, { status: 204 });
     }
     if (responses.other) return responses.other();
     return auth === "Bearer issued" ? json(200, { ok: true }) : json(401, { error: "unauthorized" });
@@ -45,6 +59,7 @@ async function freshApi() {
 }
 
 beforeEach(() => {
+  browser.refreshCookie = false;
   localStorage.clear();
   sessionStorage.clear();
   vi.unstubAllGlobals();
@@ -55,11 +70,13 @@ const AUTO_USER = "dev-user";
 
 type Held = { path: string; method: string; auth: string | null; respond: (response: Response) => void };
 
-/** 응답 시점을 시험이 정하는 엔진. 사람이 하는 로그인만 바로 답하고 매번 다른 토큰을 준다. */
+/** 응답 시점을 시험이 정하는 엔진. 사람이 하는 로그인만 바로 답하고 매번 다른 토큰을 준다. 갱신 쿠키는 없다. */
 function slowEngine() {
   const held: Held[] = [];
   let issued = 0;
   vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => {
+    if (path === "/api/auth/refresh") return Promise.resolve(json(401, { error: "unauthorized" }));
+    if (path === "/api/auth/logout") return Promise.resolve(new Response(null, { status: 204 }));
     if (path === "/api/auth/login" && (JSON.parse(String(init.body)) as { username: string }).username !== AUTO_USER) {
       issued += 1;
       return Promise.resolve(json(200, { token: `session-${issued}` }));
@@ -179,7 +196,7 @@ describe("명시적 로그인", () => {
     vi.stubEnv("NEXT_PUBLIC_ARTEX_DEV_PASS", "right");
     const api = await freshApi();
     expect(await api.restoreSession()).toBe(false);
-    expect(seen).toEqual([]);
+    expect(seen.map((item) => item.path)).toEqual(["/api/auth/refresh"]);
   });
 });
 
@@ -250,8 +267,8 @@ describe("로그인 세션", () => {
     await expect(api.restoreSession()).resolves.toBe(true);
   });
 
-  it("로그아웃은 세션을 지우고 구독을 해제한 쪽에는 알리지 않는다", async () => {
-    fakeEngine();
+  it("로그아웃은 세션과 갱신 쿠키를 지우고 구독을 해제한 쪽에는 알리지 않는다", async () => {
+    const seen = fakeEngine();
     const api = await freshApi();
     await api.signIn("ABC2LAB", "right");
     const kept = vi.fn();
@@ -262,10 +279,35 @@ describe("로그인 세션", () => {
     expect(kept).toHaveBeenCalledTimes(1);
     expect(removed).not.toHaveBeenCalled();
     await expect(api.restoreSession()).resolves.toBe(false);
+    // 갱신은 로그아웃(쿠키 지우기)이 끝난 뒤에 보낸다
+    const paths = seen.map((item) => item.path);
+    expect(paths.indexOf("/api/auth/logout")).toBeLessThan(paths.indexOf("/api/auth/refresh"));
+    expect(browser.refreshCookie).toBe(false);
+  });
+
+  it("로그아웃 응답이 오기 전에 다시 로그인해도 지우기가 새 쿠키를 지우지 않는다", async () => {
+    let finishLogout: (response: Response) => void = () => undefined;
+    const order: string[] = [];
+    vi.stubGlobal("fetch", (path: string) => {
+      order.push(path);
+      if (path === "/api/auth/logout")
+        return new Promise<Response>((resolve) => {
+          finishLogout = resolve;
+        });
+      return Promise.resolve(json(200, { token: "issued" }));
+    });
+    const api = await freshApi();
+    api.signOut();
+    const login = api.signIn("ABC2LAB", "right");
+    await Promise.resolve();
+    expect(order).toEqual(["/api/auth/logout"]);
+    finishLogout(new Response(null, { status: 204 }));
+    await login;
+    expect(order).toEqual(["/api/auth/logout", "/api/auth/login"]);
   });
 });
 
-describe("토큰은 이 탭 메모리에만", () => {
+describe("토큰은 이 탭 메모리에만, 새로고침은 갱신 쿠키로", () => {
   it("로그인한 토큰을 브라우저 저장소에 쓰지 않는다", async () => {
     fakeEngine();
     const api = await freshApi();
@@ -274,14 +316,57 @@ describe("토큰은 이 탭 메모리에만", () => {
     expectNoStoredToken("issued");
   });
 
-  it("화면을 새로 읽으면(새로고침) 앞 로그인을 잇지 않고 토큰 없이 보낸다", async () => {
+  it("화면을 새로 읽으면(새로고침) 갱신 쿠키로 토큰을 다시 받아 잇는다", async () => {
     const seen = fakeEngine();
     const before = await freshApi();
     await before.signIn("ABC2LAB", "right");
     const after = await freshApi();
+    await expect(after.restoreSession()).resolves.toBe(true);
+    await expect(after.apiFetch("/api/tasks")).resolves.toEqual({ ok: true });
+    expect(seen.filter((item) => item.path === "/api/tasks").map((item) => item.auth)).toEqual(["Bearer issued"]);
+    expectNoStoredToken("issued");
+  });
+
+  it("갱신 쿠키가 없으면(로그아웃 뒤 · 처음) 새로고침한 화면은 토큰 없이 로그인을 기다린다", async () => {
+    const seen = fakeEngine();
+    const before = await freshApi();
+    await before.signIn("ABC2LAB", "right");
+    before.signOut();
+    await vi.waitFor(() => expect(browser.refreshCookie).toBe(false));
+    const after = await freshApi();
     await expect(after.restoreSession()).resolves.toBe(false);
     await expect(after.apiFetch("/api/tasks")).rejects.toMatchObject({ status: 401 });
     expect(seen.filter((item) => item.path === "/api/tasks").map((item) => item.auth)).toEqual([null, null]);
+  });
+
+  it("겹쳐 부른 세션 복원은 갱신 요청을 하나만 보낸다", async () => {
+    const seen = fakeEngine();
+    browser.refreshCookie = true;
+    const api = await freshApi();
+    await expect(Promise.all([api.restoreSession(), api.restoreSession()])).resolves.toEqual([true, true]);
+    expect(seen.filter((item) => item.path === "/api/auth/refresh")).toHaveLength(1);
+  });
+
+  it("갱신을 기다리는 사이 로그아웃하면 받은 토큰을 쓰지 않는다", async () => {
+    const refresh: { finish?: (response: Response) => void } = {};
+    vi.stubGlobal("fetch", (path: string) => {
+      if (path === "/api/auth/refresh")
+        return new Promise<Response>((resolve) => {
+          refresh.finish = resolve;
+        });
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const api = await freshApi();
+    const signedIn = vi.fn();
+    api.subscribeSessionChanged((on) => {
+      if (on) signedIn();
+    });
+    const restoring = api.restoreSession();
+    await vi.waitFor(() => expect(refresh.finish).toBeDefined());
+    api.signOut();
+    refresh.finish?.(json(200, { token: "late" }));
+    await expect(restoring).resolves.toBe(false);
+    expect(signedIn).not.toHaveBeenCalled();
   });
 
   it("예전 화면이 localStorage 에 남긴 토큰은 쓰지 않고 지운다", async () => {
