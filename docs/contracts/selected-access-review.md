@@ -40,7 +40,8 @@
 | 3 | completed / failed / cancelled / expired | product_runtime | 판정(verdict: confirmed·negative·insufficient) 또는 종료 |
 
   `completed`의 verdict는 E③ 오라클 값의 요약이다(사유 고정): confirmed→confirmed(`e3_confirmed`), allowed(정상 허용)→negative
-  (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). 확정 단계가 끝나지 않았으면(꺼짐·끊김) insufficient(`e3_not_run`),
+  (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). 대상 완결 응답을 저널 대조까지 확인하지 못했으면 결과 값에 관계없이
+  insufficient(`e3_not_run`)이고, 확정 단계가 끝나지 않았을 때도 같다.
   끝났지만 고른 후보가 선언 종류 하나와 이어지지 않았으면 insufficient(`e3_candidate_unlinked`)다. 실행을 연 뒤 실패는 step 3
   failed·cancelled·expired(`execution_failed`), 재시작 복구는 failed(`execution_interrupted`), 실행을 열기 전 실패는 step 2 failed(사유:
   `execution_failed` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
@@ -232,16 +233,28 @@
     쓴다(웹 `diagnosticOutcome`이 후보 항목의 `selected_access_review_e3`·관찰 검증 확정을 확정으로, `selected_model_review_v1`의
     `model_supported`를 검토 필요로 센다 — 서버가 보내지 않는 조합은 지금처럼 결과 불명). 이 처리 전에는 후속 확정이 작업대에서 '결과 불명'과
     '판정 또는 증거 정보를 확인하지 못했어요'로 보였다(작업 16 화면 확인, 2026-12-02).
+  - **현재 판정 근거 시도(팀 결정 2026-12-02)**: 같은 후보를 여러 번 고르면 **대상을 실제로 다시 본 시도(결정 시도)만** 현재 판정을 바꾼다.
+    결정 시도는 `completed`이고 사유가 `e3_confirmed`·`e3_allowed`·`e3_access_denied`·`e3_undecidable`인 것이다. 대기·실행 중, 실행 전
+    실패(리셋 확인 없음·승인 만료 등), `execution_failed`·`execution_interrupted`, 운영자 취소, 만료, 대상 응답을 관찰하지 못한 완료
+    (`e3_not_run`)·후보가 선언과 안 이어진 완료(`e3_candidate_unlinked`)는 관찰이 없으므로 앞선 결정 시도를 그대로 둔다(규칙 5: 미실행을
+    결과처럼 기록하지 않음). 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정 안 바꿈)' 줄로, 현재 근거 앞의 결정 시도를 '이전 재현 검증 판정
+    — 이후 재현 검증으로 현재 집계에서 제외' 줄로 따로 싣는다(HTML·DOCX). 결정 시도가 하나도 없으면 최근 요청 그대로다. 그 후보의 더 최근
+    요청이 다른 방법이면 e3/v1을 투영하지 않는다. 고르는 규칙은 DB 함수 `diagnostic_candidate_access_review_decisive` 하나이고 보고서·작업대
+    분류 조회·자동 이행점검 입력·후속 검토 지도가 같이 쓴다. 저장값·이력은 바꾸지 않는다. 작업대 선택 검증 카드(이력)는 최근 시도를 그대로
+    보인다. 고친 뒤 확인은 이행점검 몫이다 — 선택 검증을 다시 돌려 접근 거부가 나오면 그 시도가 현재 판정이 되고 그 후보의 이행점검 결과는
+    '원래 판정 확인 안 됨'이 된다.
+    E③ 판정 결과의 `target_observed`는 신원 확인 외 대상 요청에서 완결 응답을 받고 저널 대조까지 마친 경우에만 참이다. 이 값이 거짓이면
+    판정 값과 관계없이 `e3_not_run`으로 요약해 앞선 판정을 유지한다. 참인 `undecidable`은 `e3_undecidable` 결정 시도로 앞선 판정을 대체한다.
   - **한 번만 센다**: 같은 발견은 원본 보고서의 이 항목으로만 센다. 후속 task 보고서는 'candidate-M의 후속 검토 — 판정은 원본 보고서에서
     한 번만 집계, 이 수치는 근거 확인용'이라고 원본을 가리킨다. 후속 작업은 제품 준비 서비스만 만들므로 이 안내는 제품 보고서 결속이
     있을 때만 찾는다(최소 보고서 역할의 조회 권한은 그대로).
   - **이행점검**: `remediation_followup`에서 후속 `negative`는 그 후보의 정상 허용 판정이지 원래 조치의 수정 확인 근거가 아니다.
     비교 가능한 새 관찰이 없으면 이행점검 발견 목록에서 빼고 원래 조치는 증거 부족으로 남긴다.
   - **자동 이행점검 입력(작업 16)**: 후속 `confirmed`가 투영된 원본 후보 항목(`candidate-N`)은 별도 프로그램 이행점검(remediation-followup-program)
-    입력이 된다. 그 후보의 최신 요청이 `e3/v1`·`completed`·`confirmed`이고 실행 결속이 `bola`이며, 후속 task에 같은 run으로 제품 발급한 확정
+    입력이 된다. 그 후보의 현재 판정 근거 시도(위 결정 시도)가 `confirmed`이고 실행 결속이 `bola`이며, 후속 task에 같은 run으로 제품 발급한 확정
     판정 중 `candidate_refs`가 이 후보를 가리키는 것이 정확히 하나일 때만이다(DB 함수 `remediation_followup_access_review_verdict`). 재현은 그
     후속 회차의 보호 입력으로 하고, 원래 작업의 승인·범위·제외 경로는 그대로 본다. 선택 재현 검증과 이행점검은 다른 요청·실행이다.
-  - **접근통제 지도**: 원래 작업 지도 아래에 후보마다 마지막으로 끝까지 마친 수평 후속 회차의 지도를 보인다(product-access-map §2.5).
+  - **접근통제 지도**: 원래 작업 지도 아래에 후보마다 현재 판정 근거 시도가 수평(`bola`)이면 그 후속 회차의 지도를 보인다(product-access-map §2.5).
 
 ### 6-1. 분류(D4) — `bola`·`bfla`, IDOR는 세부 표시
 
