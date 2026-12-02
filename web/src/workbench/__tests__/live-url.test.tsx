@@ -1593,7 +1593,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
   });
-  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 최근에 움직인 작업이 위)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
+  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 순서 고정)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const ts = "2026-11-19T01:02:03Z";
@@ -1640,12 +1640,13 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     mount("live");
     const region = await screen.findByRole("region", { name: "에이전트 활동" });
     const side = await within(region).findByRole("navigation", { name: "세션 목록" });
-    // 계획이 먼저, 작업 세션은 최근에 움직인 것이 위(의도 8 → 이름 없는 작업자 → 의도 7)
+    // 순서는 고정(사용자 12/02): 계획 → 계획 항목 없는 세션(이름 없는 작업자) → 작업은 번호 순(의도 7 → 의도 8).
+    // 가장 최근에 움직인 의도 8 이 위로 올라오지 않는다
     expect(
       within(side)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["계획", "#8의도 #8", "작업자", "#7의도 #7"]);
+    ).toEqual(["계획", "작업자", "#7의도 #7", "#8의도 #8"]);
     expect(side).toHaveTextContent("작업 3");
     // 상태: 결과 줄이 있는 의도 8 은 끝남, 의도 7 은 진행 중
     expect(within(within(side).getByRole("button", { name: /의도 #8/ })).getByRole("img")).toHaveAccessibleName("끝남");

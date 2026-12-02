@@ -83,6 +83,8 @@ describe("에이전트 활동(계약 public-activity)", () => {
       row({ seq: 5, worker: "work#1", intent_id: "31", kind: "usage" }),
       row({ seq: 6, worker: "work#1", intent_id: "31", kind: "result" }),
       row({ seq: 7, worker: "work#3", intent_id: "", kind: "text" }),
+      // 자산 탐색 에이전트(엔진 이름 exploration)는 계획 항목이 없는 세션 — 이름은 '자산 탐색'
+      row({ seq: 10, worker: "exploration", intent_id: "", kind: "text" }),
       row({ seq: 8, worker: "work#2", intent_id: "32", kind: "result", is_error: true }),
       // 결과 뒤에 같은 의도가 다시 움직이면 진행 중으로 돌아간다(다른 작업자가 이어받아도 같은 세션)
       row({ seq: 9, worker: "work#4", intent_id: "31", kind: "tool_use" }),
@@ -92,10 +94,21 @@ describe("에이전트 활동(계약 public-activity)", () => {
     expect(got.map((x) => [x.key, x.label, x.intent, x.who, x.state, x.rows.map((r) => r.seq), x.last])).toEqual([
       ["planner", "계획", null, null, "none", [1], 1],
       ["system", "시스템", null, null, "none", [3], 3],
-      // 작업 세션은 최근에 움직인 것이 위. 토큰 사용량 행(seq 5)은 세션 줄에 없다
+      // 순서는 고정(사용자 12/02): 계획 항목이 없는 세션(자산 탐색 · 이름만 있는 작업자) → 작업은 번호 순. 최근에 움직인
+      // 순이 아니다 — 가장 늦게 움직인 자산 탐색(seq 10)도 제 자리에 있다. 토큰 사용량 행(seq 5)은 세션 줄에 없다
+      ["worker:exploration", "자산 탐색", null, "자산 탐색", "run", [10], 10],
+      ["worker:work#3", "작업자 3", null, "작업자 3", "run", [7], 7],
       ["intent:31", "주문 조회 소유자 확인", "31", "작업자 4", "run", [2, 6, 9], 9],
       ["intent:32", "의도 #32", "32", "작업자 2", "error", [4, 8], 8],
-      ["worker:work#3", "작업자 3", null, "작업자 3", "run", [7], 7],
+    ]);
+    // 계획 순서를 알면 그 번호 순, 모르는 작업은 의도 번호 순으로 그 뒤 — 움직임과 상관없이 같은 자리
+    expect(
+      sessionsOf(rows, undefined, (id) => (id === "32" ? 1 : undefined))
+        .filter((x) => x.intent)
+        .map((x) => [x.intent, x.no]),
+    ).toEqual([
+      ["32", 1],
+      ["31", null],
     ]);
     // 제목을 못 받으면 의도 번호로
     expect(sessionsOf(rows).find((x) => x.key === "intent:31")?.label).toBe("의도 #31");
@@ -244,7 +257,7 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
       within(side)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["계획", "#5의도 #5", "#3공개 경로 탐색"]);
+    ).toEqual(["계획", "#3공개 경로 탐색", "#5의도 #5"]);
     expect(within(side).getByRole("img", { name: "결과 없이 끝남" })).toBeInTheDocument();
     expect(within(side).getByRole("img", { name: "끝남" })).toBeInTheDocument();
     expect(within(side).queryByRole("img", { name: "진행 중" })).toBeNull();

@@ -34,6 +34,8 @@ export function whoText(worker: string): string {
   if (worker === "planner") return "계획";
   if (worker === "mainagent") return "주 에이전트";
   if (worker === "system") return "시스템";
+  // 점검 맨 앞에서 경로를 찾는 에이전트(엔진 이름 exploration). 워커가 아니다
+  if (worker === "exploration") return "자산 탐색";
   const n = /^work#([1-9][0-9]{0,3})$/.exec(worker)?.[1];
   return n ? `작업자 ${n}` : "작업자";
 }
@@ -84,7 +86,11 @@ export type ActivitySession = {
 
 const FIXED_ORDER = ["planner", "mainagent", "system"];
 
-/** 활동 줄을 세션으로 묶는다. 계획 · 주 에이전트 · 시스템이 먼저, 작업 세션은 최근에 움직인 것이 위 */
+/**
+ * 활동 줄을 세션으로 묶는다. 순서는 고정이다(사용자 12/02 — 최근에 움직인 것이 위로 오면 줄이 계속 자리를 바꾼다):
+ * 계획 · 주 에이전트 · 시스템 → 계획 항목에 묶이지 않은 세션(자산 탐색 등) → 작업 세션은 번호 순(#1, #2 …, 계획 순서를
+ * 모르면 의도 번호 순으로 그 뒤)
+ */
 export function sessionsOf(
   rows: readonly LiveActivity[],
   titleOf?: (intent: string) => string | undefined,
@@ -122,8 +128,13 @@ export function sessionsOf(
   }
   const all = [...byKey.values()];
   const fixedFirst = FIXED_ORDER.flatMap((k) => all.filter((x) => x.key === k));
-  const work = all.filter((x) => !FIXED_ORDER.includes(x.key)).sort((a, b) => b.last - a.last);
-  return [...fixedFirst, ...work];
+  const rest = all.filter((x) => !FIXED_ORDER.includes(x.key));
+  const loose = rest.filter((x) => x.intent === null).sort((a, b) => a.key.localeCompare(b.key));
+  const rank = (x: ActivitySession) => x.no ?? Number.POSITIVE_INFINITY;
+  const work = rest
+    .filter((x) => x.intent !== null)
+    .sort((a, b) => rank(a) - rank(b) || Number(a.intent) - Number(b.intent));
+  return [...fixedFirst, ...loose, ...work];
 }
 
 const STATE_TEXT: Readonly<Record<ActivitySession["state"], string>> = {
@@ -248,7 +259,8 @@ type ActivityProps = {
 
 /**
  * 세션 목록 + 고른 세션 기록. live = 점검 중(2초마다 이어 받음), 아니면 끝난 점검의 저장 기록(한 번 읽음).
- * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다.
+ * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다. 목록 순서는
+ * 고정이라 '가장 최근'은 목록 맨 위가 아니라 마지막 줄 순번으로 찾는다.
  */
 function ActivityBody({ taskId, enabled, titleOf, noOf, live }: ActivityProps & { live: boolean }) {
   const activity = useActivityTail(
@@ -267,7 +279,8 @@ function ActivityBody({ taskId, enabled, titleOf, noOf, live }: ActivityProps & 
   const sessions = sessionsOf(activity.data?.items ?? [], titleOf, noOf);
   const work = sessions.filter((x) => x.intent !== null || x.key.startsWith("worker:"));
   const fixed = sessions.filter((x) => !work.includes(x));
-  const current = sessions.find((x) => x.key === picked) ?? work[0] ?? sessions[0] ?? null;
+  const latest = work.reduce<ActivitySession | null>((top, x) => (top && top.last >= x.last ? top : x), null);
+  const current = sessions.find((x) => x.key === picked) ?? latest ?? sessions[0] ?? null;
   // 처음 보인 세션을 고른 것으로 붙잡아 둔다. 안 그러면 점검 중 2초 조회마다 가장 최근에 움직인 작업(work[0])을 따라
   // 오른쪽 기록이 세션 사이를 옮겨 다니고 읽던 자리도 잃는다(#1044 이경준 P2). 고른 세션이 최근 기록 창(ACTIVITY_KEEP)에서
   // 밀려나 사라졌을 때도 그때 보이는 세션으로 다시 붙잡는다.
