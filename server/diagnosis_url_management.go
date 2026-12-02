@@ -32,6 +32,8 @@ func newURLDiagnosisManagementHandler(ctx context.Context, pool *sql.DB, keyDir,
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.Handle(diagnosisapi.URLBasePath+"/", management)
 	var runtimeBridge *diagnosisManagementBridge
 	if len(runtimeAPIOrigin) == 1 && runtimeAPIOrigin[0] != "" {
@@ -57,7 +59,7 @@ func newURLDiagnosisManagementHandler(ctx context.Context, pool *sql.DB, keyDir,
 			writeJSON(w, 503, map[string]string{"version": diagnosisapi.URLVersion, "error": "preparation_service_unavailable"})
 			return
 		}
-		if r.URL.Path != "/api/auth/status" && r.URL.Path != "/api/auth/login" && endpoint == nil {
+		if !managementSessionPath(r.URL.Path) && endpoint == nil {
 			writeJSON(w, 503, map[string]string{"version": diagnosisapi.URLVersion, "error": "preparation_service_unavailable"})
 			return
 		}

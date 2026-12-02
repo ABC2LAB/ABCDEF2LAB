@@ -216,6 +216,22 @@ func (m *Manager) session(ref string) *Session {
 	return m.current
 }
 
+// contrastProber는 로그인 대조 요청을 보낼 프록시다. 두 입구 프록시의 upstream 설정은 같으므로 직접 입구를 쓰고, 없으면
+// 첫 프록시를 쓴다. 프록시가 없으면(시험 조립) 대조 요청을 보내지 않는다.
+func (m *Manager) contrastProber() *Proxy {
+	for _, p := range m.Proxies {
+		if p != nil && p.cfg.Ingress == DirectIngress {
+			return p
+		}
+	}
+	for _, p := range m.Proxies {
+		if p != nil {
+			return p
+		}
+	}
+	return nil
+}
+
 func fail(code string) ControlResponse { return ControlResponse{Error: code} }
 
 // Handle은 제어 요청 하나를 처리한다. 신뢰는 소켓 배치·peer 검사로 정하고 요청 내용으로 권한을 늘리지 않는다.
@@ -266,6 +282,9 @@ func (m *Manager) Handle(ctx context.Context, in ControlRequest) ControlResponse
 		m.lastSeen = s.policy.Now()
 		m.mu.Unlock()
 		go m.watch(s)
+		if prober := m.contrastProber(); prober != nil {
+			go prober.RunContrastProbes(s)
+		}
 		st := s.Status()
 		return ControlResponse{OK: true, State: &st}
 	case OpCurrent:

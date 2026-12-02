@@ -69,7 +69,7 @@ func NewFirstDiagnosisPreparationServer(ctx context.Context, m *Manager, skillDi
 func (s *Server) firstDiagnosisRoutes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		allowed := s.firstDiagnosisReportRoute(r)
-		if r.Method == http.MethodPost && r.URL.Path == "/api/auth/login" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/refresh" || r.URL.Path == "/api/auth/logout") {
 			allowed = true
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {

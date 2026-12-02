@@ -119,6 +119,9 @@ type E2HTTPRunOptions struct {
 	// VerifySelected asks the audit Host to authenticate one ordinary result
 	// against the current journal head before it can become candidate evidence.
 	VerifySelected func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
+	// VerifyFollowup authenticates a program-only result against the fresh
+	// follow-up Host journal. It is absent from ordinary diagnosis runs.
+	VerifyFollowup func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
 	Runner         E2HTTPLeaseRunner
 	Release        func(context.Context) error
 	// AccountAuth는 인증 준비의 계정별 결과(라벨 → authenticated·login_failed·session_not_found·result_unknown·not_sent),
@@ -622,7 +625,7 @@ func (r *E2HTTPRuntime) prepareExploration(ctx context.Context, task *Task, t *e
 	stop := context.AfterFunc(t.ctx, cancel)
 	charge, err := r.options.Exploration(bound, task)
 	if errors.Is(err, ErrE2HTTPBudgetLimited) {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 	}
 	if err == nil && bound.Err() != nil {
 		err = ErrE2HTTPHost
@@ -683,7 +686,7 @@ func timeBudgetDrained(ctx context.Context) bool {
 // 회차가 failed가 아니라 정한 마감 상태(completed·budget_limited)로 끝난다(계약 §3.4 시간 상한 마감, 2026-11-26 NodeGoat
 // 회차 2 발견 5: 범위 선택을 기다리다 시간 상한에 닿아 planning_workflow_blocked → engine_task_failed).
 func (r *E2HTTPRuntime) planningTimeBudget(ctx context.Context, task *Task) error {
-	task.firstDiagnosisBudgetLimited.Store(true)
+	task.markFirstDiagnosisBudgetLimited("planning_time_budget")
 	r.planTimeBudget.Store(task.ID, true)
 	r.planningFailure(ctx, "blocked", "planning_time_budget")
 	return ErrE2HTTPBudgetLimited
@@ -747,12 +750,12 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 		return ctx, r.planningFailed(ctx, "cancelled", "planning_task_cancelled", ErrE2HTTPHost)
 	}
 	if t.plannerRounds >= r.options.MaxPlannerRounds {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_round_limit")
 		r.planningFailure(ctx, "blocked", "planning_round_limit")
 		return ctx, ErrE2HTTPBudgetLimited
 	}
 	if t.control.Snapshot().Calls >= r.options.MaxToolCalls {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_tool_limit")
 		r.planningFailure(ctx, "blocked", "planning_tool_limit")
 		return ctx, ErrE2HTTPBudgetLimited
 	}
@@ -804,7 +807,7 @@ func (r *E2HTTPRuntime) leaseAdmission(task *Task, t *e2HTTPRuntimeTask, lease E
 	case e2HTTPLeaseUsable:
 		return nil
 	case e2HTTPLeaseBudgetSpent:
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 		return ErrE2HTTPBudgetLimited
 	}
 	return ErrE2HTTPHost
@@ -866,7 +869,7 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	}
 	if t.control.Snapshot().Calls >= r.options.MaxToolCalls {
 		t.mu.Unlock()
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_tool_limit")
 		return ctx, nil, ErrE2HTTPBudgetLimited
 	}
 	if t.runs[intent.ID] >= r.options.MaxIntentRuns {
@@ -877,7 +880,7 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	if _, _, exhausted := r.diagnosisAllowanceLocked(t); t.lease == nil && exhausted {
 		// 탐색이 회차 요청 예산을 다 썼거나 몫을 확인하지 못했다. 진단 자원·DB 조회 없이 예산 한도로 마감한다(P1-E).
 		t.mu.Unlock()
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 		return ctx, nil, ErrE2HTTPBudgetLimited
 	}
 	t.mu.Unlock()

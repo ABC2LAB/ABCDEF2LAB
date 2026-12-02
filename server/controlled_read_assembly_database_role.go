@@ -105,6 +105,9 @@ func checkFirstDiagnosisDatabase(ctx context.Context, pool *sql.DB, registered, 
 			{"assets", "SELECT"}, {"task_asset_links", "SELECT"}, {"exploration_anchors", "SELECT"},
 			{"e3_evidence_manifests", "SELECT"}, {"e3_oracle_verdicts", "SELECT"},
 			{"e3_verdict_issuances", "SELECT"}, {"e3_verdict_links", "SELECT"},
+			{"remediation_followup_execution_requests", "SELECT"}, {"remediation_followup_execution_items", "SELECT"},
+			{"remediation_followup_execution_events", "SELECT"}, {"remediation_followup_execution_plans", "SELECT"},
+			{"remediation_followup_execution_results", "SELECT"},
 		}
 	}
 	for _, relation := range required {

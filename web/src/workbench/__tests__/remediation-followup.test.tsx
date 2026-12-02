@@ -479,7 +479,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(await screen.findByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
     lone.unmount();
     seedRuns();
-    const EMPTY = "저장된 조치가 없어 이행점검할 항목이 없어요.";
+    const EMPTY = "이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [대상에 넣기]로 넣을 수 있어요.";
     vi.mocked(fu.readFollowup).mockClear();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(undefined, { items: [] }), "42"));
     const second = render(<Harness />);

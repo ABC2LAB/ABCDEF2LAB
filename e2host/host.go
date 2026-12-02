@@ -6,11 +6,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,6 +100,9 @@ type ObservationRef struct {
 	CallRef   string `json:"call_ref"`
 	AttemptID string `json:"attempt_id"`
 	Sequence  uint64 `json:"sequence"`
+	// Program is empty for ordinary candidate observations. Only the separate
+	// followup_observed operation accepts a follow-up program attribution.
+	Program e2proxy.ProgramCallKind `json:"program,omitempty"`
 }
 
 // SealCheck는 내준 근거 체크포인트 하나의 봉인 포함 결과다. 같은 저널의 체크포인트라 저널 ID·범위는 Head와 같다.
@@ -294,10 +299,36 @@ func (s *Session) VerifiedAt(ctx context.Context, binding e3contract.RunBinding,
 }
 
 func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
+	if ref.Program != "" {
+		return Verification{}, ErrBindingMismatch
+	}
+	return s.observedAt(ctx, ref, "")
+}
+
+// FollowupObservedAt authenticates one read-only follow-up program result
+// under its fresh plan-bound journal. It cannot verify an ordinary result or
+// an E③ result and does not grant E③ authority.
+func (s *Session) FollowupObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
+	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead {
+		return Verification{}, ErrBindingMismatch
+	}
+	return s.observedAt(ctx, ref, ref.Program)
+}
+
+func (s *Session) observedAt(ctx context.Context, ref ObservationRef, expected e2proxy.ProgramCallKind) (Verification, error) {
 	if s == nil || s.run == nil || ctx == nil || ref.CallRef == "" || ref.AttemptID == "" || ref.Sequence == 0 {
 		return Verification{}, ErrBindingMismatch
 	}
 	r := s.run
+	if expected != "" {
+		caseRef := r.scope.CaseRef
+		if !strings.HasPrefix(caseRef, "followup-") || len(caseRef) != len("followup-")+64 {
+			return Verification{}, ErrBindingMismatch
+		}
+		if digest, err := hex.DecodeString(strings.TrimPrefix(caseRef, "followup-")); err != nil || len(digest) != 32 || hex.EncodeToString(digest) != strings.TrimPrefix(caseRef, "followup-") {
+			return Verification{}, ErrBindingMismatch
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.owner.mu.Lock()
@@ -334,7 +365,7 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		}
 		return Verification{}, ErrEventMissing
 	}
-	if matched.Scope != r.scope || matched.PolicyRevision != r.revision || matched.Program != "" || matched.E3Audit != nil ||
+	if matched.Scope != r.scope || matched.PolicyRevision != r.revision || matched.Program != expected || matched.E3Audit != nil ||
 		matched.Decision != "allowed" || !matched.ForwardAttempted || !matched.ResponseComplete || !matched.AuditComplete ||
 		matched.NotSent || matched.ResponseTruncated {
 		return Verification{}, ErrBindingMismatch

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/Autumn-27/artex/db"
@@ -12,8 +13,76 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/remediation"
 )
+
+func TestProductVerdictRemediationRequiresVerifiedReportBinding(t *testing.T) {
+	s, recorded, _ := trafficEvidenceServer(t)
+	finding, err := s.m.pg.GetFinding(recorded.FindingID)
+	if err != nil || finding.TaskID == nil {
+		t.Fatal("fixture task missing")
+	}
+	task := *finding.TaskID
+	verdict := storeProductVerdictKind(t, s.m.pg, task, "document", "revision-1", oracle.Confirmed)
+	entryID := "product-verdict-" + strconv.FormatInt(verdict.VerdictID, 10)
+	ctx := context.WithValue(t.Context(), diagnosticProductContextKey{}, diagnosticProductBinding{
+		taskID: strconv.FormatInt(task, 10), jobID: productListJob,
+		reader: fixedProductContext{productListContext(matchedProductSource(), nil)},
+	})
+	path := fmt.Sprintf("/api/report/diagnostic/remediation?task=%d&audience=internal", task)
+	list := func(c context.Context) (int, diagnosticRemediationEntryDTO) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.listDiagnosticRemediation(w, httptest.NewRequest(http.MethodGet, path, nil).WithContext(c))
+		var payload struct {
+			Entries []diagnosticRemediationEntryDTO `json:"entries"`
+		}
+		if w.Code == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &payload) != nil {
+			t.Fatal("invalid remediation list")
+		}
+		for _, item := range payload.Entries {
+			if item.EntryID == entryID {
+				return w.Code, item
+			}
+		}
+		return w.Code, diagnosticRemediationEntryDTO{}
+	}
+	if status, row := list(t.Context()); status != http.StatusOK || row.EntryID != "" {
+		t.Fatalf("unbound product verdict exposed: status=%d entry=%q", status, row.EntryID)
+	}
+	status, row := list(ctx)
+	if status != http.StatusOK || row.EntryID != entryID || !row.Available || row.SourceDigest == "" || row.Outcome != "confirmed" {
+		t.Fatalf("verified product source missing: status=%d entry=%q available=%t", status, row.EntryID, row.Available)
+	}
+	body := fmt.Sprintf(`{"entry_id":%q,"expected_source_digest":%q}`, entryID, row.SourceDigest)
+	create := func(c context.Context) int {
+		w := httptest.NewRecorder()
+		s.createDiagnosticRemediation(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(c))
+		return w.Code
+	}
+	if got := create(t.Context()); got != http.StatusUnprocessableEntity {
+		t.Fatalf("unbound product verdict saved: %d", got)
+	}
+	if got := create(ctx); got != http.StatusOK {
+		t.Fatalf("verified product verdict not saved: %d", got)
+	}
+	if status, row := list(ctx); status != http.StatusOK || row.Record == nil || row.Record.Stale || row.Record.Bundle == nil {
+		t.Fatalf("stored product remediation missing: status=%d record=%+v", status, row.Record)
+	}
+	seal := db.SealCheckRecord{TaskID: task, RunRef: "product-run-list",
+		Head:   db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 20, MAC: strings.Repeat("e", 64)},
+		Checks: []db.SealCheck{{Sequence: 12, MAC: strings.Repeat("c", 64), Included: false}}}
+	if err := s.m.pg.RecordSealCheck(t.Context(), seal); err != nil {
+		t.Fatal(err)
+	}
+	if status, row := list(ctx); status != http.StatusOK || row.EntryID != "" {
+		t.Fatalf("failed seal product remediation exposed: status=%d entry=%q", status, row.EntryID)
+	}
+	if got := create(ctx); got != http.StatusUnprocessableEntity {
+		t.Fatalf("failed seal product remediation saved: %d", got)
+	}
+}
 
 func TestDiagnosticRemediationAPIStoredCopyAndExport(t *testing.T) {
 	s, f, req := trafficEvidenceServer(t)

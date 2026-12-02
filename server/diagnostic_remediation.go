@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -70,6 +71,10 @@ func attachDiagnosticRemediations(ctx context.Context, tx *sql.Tx, taskID int64,
 	for _, record := range records {
 		index, exists := entries[record.EntryID]
 		if !exists {
+			// 제품 E③ 판정은 별도 ProductConfirmed 영역이다. 일반 발견 항목으로 복제하지 않는다.
+			if strings.HasPrefix(record.EntryID, "product-verdict-") {
+				continue
+			}
 			if includeMissing {
 				if len(out.Entries) >= report.MaxFindings {
 					return report.ErrExportBlocked
@@ -153,6 +158,19 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 		remediationError(w, err)
 		return
 	}
+	product, err := loadDiagnosticProductSnapshot(r.Context(), tx, taskID, len(data.Entries))
+	if err != nil {
+		remediationError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		remediationError(w, err)
+		return
+	}
+	if err = product.addToReport(r.Context(), &data); err != nil {
+		remediationError(w, err)
+		return
+	}
 
 	entries := make([]diagnosticRemediationEntryDTO, 0, len(data.Entries))
 	for _, e := range data.Entries {
@@ -189,9 +207,35 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 		}
 		entries = append(entries, dto)
 	}
-	if err = tx.Commit(); err != nil {
-		remediationError(w, err)
-		return
+	for _, product := range data.ProductConfirmed {
+		entryID := "product-verdict-" + product.VerdictID
+		source, sourceErr := db.LoadDiagnosticRemediationSource(r.Context(), s.m.pg.DB, taskID, entryID)
+		if sourceErr != nil {
+			remediationError(w, sourceErr)
+			return
+		}
+		preview, buildErr := remediation.Build(source)
+		dto := diagnosticRemediationEntryDTO{EntryID: entryID, Title: product.ResourceType, VulnClass: source.VulnClass,
+			Outcome: source.Status, Status: source.Status, SourceDigest: source.SourceDigest, ReportVersion: source.ReportVersion,
+			EvidenceDigest: source.EvidenceDigest, Context: &source.Context, Available: buildErr == nil}
+		if buildErr == nil {
+			dto.Technologies = preview.Technologies
+		} else {
+			dto.UnavailableReason = "현재 근거로 조치를 생성할 수 없습니다. 검증된 증거 스냅샷을 확인하세요."
+		}
+		record, readErr := db.GetDiagnosticRemediationRecord(r.Context(), s.m.pg.DB, taskID, entryID)
+		if readErr != nil {
+			remediationError(w, readErr)
+			return
+		}
+		if record != nil {
+			dto.Record = &diagnosticRemediationDTO{ID: record.ID, EntryID: entryID, CreatedAt: record.CreatedAt, Stale: record.Stale}
+			if !record.Stale {
+				bundle := record.Bundle
+				dto.Record.Bundle = &bundle
+			}
+		}
+		entries = append(entries, dto)
 	}
 	writeRemediationJSON(w, struct {
 		SourceFailures int                             `json:"source_failures"`
@@ -238,6 +282,26 @@ func (s *Server) createDiagnosticRemediation(w http.ResponseWriter, r *http.Requ
 		input.Context.Observations = nil
 		input.Context.ObservationsTruncated = false
 		contexts = append(contexts, *input.Context)
+	}
+	if strings.HasPrefix(input.EntryID, "product-verdict-") {
+		// 제품 E③ 원본은 정본 DB 행만으로 확정하지 않는다. 보고서와 같은 동결 정책·봉인
+		// 검증을 통과한 판정만 조치 입력으로 허용한다.
+		data, readErr := loadDiagnosticReportWithCaptures(r.Context(), s.m.pg, taskID, time.Now(), false)
+		if readErr != nil {
+			remediationError(w, readErr)
+			return
+		}
+		verified := false
+		for _, row := range data.ProductConfirmed {
+			if input.EntryID == "product-verdict-"+row.VerdictID {
+				verified = true
+				break
+			}
+		}
+		if !verified {
+			remediationError(w, db.ErrDiagnosticRemediation)
+			return
+		}
 	}
 	record, err := s.m.pg.SaveDiagnosticRemediation(r.Context(), taskID, input.EntryID, input.ExpectedSourceDigest, input.Technologies, contexts...)
 	if err != nil {
