@@ -92,11 +92,10 @@ const (
 	errDetachedWorkerNotReady      = "Worker 가 아직 준비되지 않았습니다"
 )
 
-// retryableWorkerModelError excludes errors already handled by the task router.
-// In particular, a quota error after partial streaming advances the task cursor
-// for the next LLM call but must not replay this whole intent on the backup.
-func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
-	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err)
+// retryableWorkerModelError는 회차의 승인 예산에 닿았거나 모델 라우터가 이미 처리한 실패를 다시 실행하지 않는다.
+// 일부 스트림을 받은 뒤 라우터가 다음 호출의 모델을 바꿔도 같은 intent를 처음부터 다시 돌리지 않는다.
+func (e *Engine) retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
+	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) && !e.firstModelBudget.LimitReached()
 }
 
 // Engine drives the event-driven exploration loop with real LLM agents
@@ -112,6 +111,7 @@ type Engine struct {
 	controlledReads         *controlledReadRuntime // installed by Server before any task starts
 	e2HTTP                  *E2HTTPRuntime         // 일반 HTTP는 등록 GET의 상태·승인과 분리한다.
 	firstDiagnosis          bool
+	firstModelBudget        *FirstDiagnosisModelBudget
 	firstDiagnosisAdmission func(*Task) error
 	controlledIdle          func(*Task) // parks a drained controlled task
 
@@ -945,7 +945,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		// 任务级超时收尾中:丢弃普通唤醒——worker 收尾写回、Resume 的 Notify 都不再
 		// 触发常规规划轮;终局那一轮由协调器(settleTask)直接驱动,不走这里。
-		if e.isSettling(t.ID) {
+		if e.isSettling(t.ID) || e.firstModelBudget.LimitReached() {
 			return
 		}
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
@@ -1102,6 +1102,9 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
 func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker *agent.Worker) bool {
+	if e.firstModelBudget.LimitReached() {
+		return false
+	}
 	ctx = e.withRuntimeHooks(ctx)
 	intent := e.claimNext(t, name)
 	if intent == nil {
@@ -1121,6 +1124,17 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 // cannot observe quiescence between the LLM return and the final DB writes.
 func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
 	hasChatMessage := message != ""
+	// 배정 직후 다른 호출이 승인 예산에 닿았으면 실행하지 않은 intent를 이전 상태로 돌린다.
+	if e.firstModelBudget.LimitReached() {
+		state := "open"
+		if hasChatMessage {
+			state = "paused"
+		}
+		if err := transitionIntentState(t.Store, intent.ID, "running", state); err != nil {
+			log.Printf("[worker %s] task %s 의도 #%d 예산 상한 뒤 할당 되돌리기 실패: %v", name, t.ID, intent.ID, err)
+		}
+		return true
+	}
 	e.stampFirstRun(t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
@@ -1189,12 +1203,13 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
 	for attempt := 1; attempt <= maxRetries &&
-		retryableWorkerModelError(reason, err) &&
+		e.retryableWorkerModelError(reason, err) &&
 		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
 		log.Printf("[worker %s] task %s 의도 #%d model_error 로 종료, %v 뒤 재시도 (%d/%d)",
 			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries)
-		if sleepCtx(workCtx, retryBackoff) {
-			break // 退避期间被取消（终止/暂停）→ 交给下方分支处理
+		// 대기하는 동안 다른 Worker나 Planner가 승인 예산에 닿을 수 있다.
+		if sleepCtx(workCtx, retryBackoff) || e.firstModelBudget.LimitReached() {
+			break
 		}
 		e.BeginLLMCall(t.ID)
 		if hasChatMessage {
@@ -1378,6 +1393,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
 func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64, requestID, message, agentMessage string) error {
+	if e.firstModelBudget.LimitReached() {
+		return ErrFirstDiagnosisModelBudget
+	}
 	ctx = e.withRuntimeHooks(ctx)
 	if !e.beginTaskOperation(t.ID) {
 		return fmt.Errorf("task is being deleted")

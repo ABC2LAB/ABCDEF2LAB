@@ -327,6 +327,7 @@ func newServerConfiguredWithOptions(ctx context.Context, m *Manager, skillDir st
 	s.firstDiagnosis = startup.noAutomaticAdmission
 	s.firstDiagnosisPreparation = startup.preparationOnly
 	s.engine.firstDiagnosis = s.firstDiagnosis
+	s.engine.firstModelBudget = s.firstModelBudget
 	if startup.existingAuthOnly {
 		if err := s.bootstrapFirstDiagnosisAuth(); err != nil {
 			return nil, err
