@@ -115,6 +115,18 @@ function idSourceOf(c: TypeDraft["create"], picked: IdSource): IdSource {
   return picked;
 }
 
+/**
+ * 조회할 객체 ID 위치(e3contract.ReadSpec, docs/contracts/e3-read-query-id-decision.md): 조회 경로 틀의 {id} 조각 또는 쿼리 칸
+ * 하나(read.id_query). 쿼리 칸이면 경로는 {id} 없는 고정 경로이고 조회는 `<경로>?<키>=<ID>` 한 모양으로만 보낸다(#1068).
+ */
+type IdPlace = "path" | "query";
+const ID_PLACE_LABEL: Record<IdPlace, string> = { path: "경로 조각 {id}", query: "쿼리 칸" };
+const ID_PLACE_HELP: Record<IdPlace, string> = {
+  path: "조회 경로 틀에 {id} 조각을 정확히 하나 둡니다(예: /api/things/{id}).",
+  query:
+    "{id} 없는 고정 경로에 쿼리 키 하나로 ID를 보냅니다. 조회는 <경로>?<키>=<ID> 한 모양으로만 보냅니다(예: /api/things · report_id). 키는 영문 · 숫자 · _ . - 64자 이하.",
+};
+
 /** 자원 종류 하나의 입력. */
 function TypeEditor({
   t,
@@ -135,6 +147,19 @@ function TypeEditor({
   const w = (name: string) => at(warnings, `types.${index}.${name}`);
   const setCreate = (patch: Partial<TypeDraft["create"]>) => onChange({ ...t, create: { ...t.create, ...patch } });
   const setRead = (patch: Partial<TypeDraft["read"]>) => onChange({ ...t, read: { ...t.read, ...patch } });
+  // ID 위치는 선언 값에서 바로 읽는다: 쿼리 키 칸이 있으면(비어 있어도) 쿼리 칸이다. 따로 화면 상태를 두지 않아, 화면이 '쿼리 칸'인데
+  // 경로 {id} 선언으로 저장되는 일이 없다(빈 키는 저장 전 검사가 막는다). 경로 조각으로 돌리면 키 칸을 뺀다(경로 틀은 운영자가 고친다)
+  const idPlace: IdPlace = t.read.idQuery !== undefined ? "query" : "path";
+  const pickIdPlace = (next: IdPlace) => {
+    if (next === idPlace) return;
+    if (next === "query") {
+      setRead({ idQuery: "" });
+      return;
+    }
+    const read = { ...t.read };
+    delete read.idQuery;
+    onChange({ ...t, read });
+  };
   const owner = t.sharing === "owner_only";
   // 객체 ID 출처는 채워진 칸이 정한다. 둘 다 비었을 때만 운영자가 고른 쪽을 쓴다(선언에는 출처 칸이 따로 없다)
   const [picked, setPicked] = useState<IdSource>(() => idSourceOf(t.create, "path"));
@@ -292,13 +317,42 @@ function TypeEditor({
             </div>
           </Field>
           <h3>객체 조회</h3>
-          <Field label="조회 경로 틀" issues={f("read.pathTemplate")} warnings={w("read.pathTemplate")}>
+          <Field label="객체 ID 위치" issues={f("read.idQuery")} help={ID_PLACE_HELP[idPlace]}>
+            <div className={s.now}>
+              <select
+                className={cx(s.inp, s["w-sel"])}
+                aria-label={`자원 종류 ${index + 1} 조회 ID 위치`}
+                value={idPlace}
+                onChange={(e) => pickIdPlace(e.target.value as IdPlace)}
+              >
+                {(Object.keys(ID_PLACE_LABEL) as IdPlace[]).map((k) => (
+                  <option key={k} value={k}>
+                    {ID_PLACE_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+              {idPlace === "query" ? (
+                <input
+                  className={cx(s.inp, s.mono, s["w-sel"])}
+                  aria-label={`자원 종류 ${index + 1} 쿼리 ID 키`}
+                  value={t.read.idQuery ?? ""}
+                  onChange={(e) => setRead({ idQuery: e.target.value })}
+                  placeholder="report_id"
+                />
+              ) : null}
+            </div>
+          </Field>
+          <Field
+            label={idPlace === "query" ? "조회 경로(고정)" : "조회 경로 틀"}
+            issues={f("read.pathTemplate")}
+            warnings={w("read.pathTemplate")}
+          >
             <input
               className={cx(s.inp, s.mono, s["w-path"])}
               aria-label={`자원 종류 ${index + 1} 조회 경로 틀`}
               value={t.read.pathTemplate}
               onChange={(e) => setRead({ pathTemplate: e.target.value })}
-              placeholder="/api/things/{id}"
+              placeholder={idPlace === "query" ? "/api/things" : "/api/things/{id}"}
             />
           </Field>
           <Field label="응답 속 데이터 위치" issues={f("read.dataPath")} help="본문 전체면 .">

@@ -804,6 +804,8 @@ describe("조회 쿼리 ID id_query", () => {
     ["id_query 빈 값", { path_template: "/api/notes/{id}", id_query: "" }],
     ["id_query 문자열 아님", { id_query: 1 }],
     ["모르는 칸", { id_query_value: "x" }],
+    // 서버가 저장하지 않는 키 모양(#689)
+    ["id_query 모양 밖", { path_template: "/api/note_report", id_query: "report id" }],
   ])("어긋난 read 응답은 계약 밖이다: %s", (_name, read) => {
     const j = withIDQuery();
     j.types[0] = { ...j.types[0], read: { ...(j.types[0].read as Json), ...read } };
@@ -819,10 +821,12 @@ describe("조회 쿼리 ID id_query", () => {
   it.each<[string, { pathTemplate: string; idQuery?: string }, string[]]>([
     ["경로 {id} 하나", { pathTemplate: "/api/notes/{id}" }, []],
     ["id_query + {id} 없는 경로", { pathTemplate: "/api/note_report", idQuery: "report_id" }, []],
+    // 화면에서 ID 위치를 '쿼리 칸'으로 고르면 빈 키 칸이 생긴다 — 쿼리 칸 조회로 보고 키를 요구한다(경로 {id} 선언으로 새지 않게)
+    ["쿼리 칸인데 키 빈 값", { pathTemplate: "/api/note_report", idQuery: "" }, ["types.0.read.idQuery"]],
     [
-      "id_query 빈 값이면 경로 {id} 규칙",
-      { pathTemplate: "/api/note_report", idQuery: "" },
-      ["types.0.read.pathTemplate"],
+      "쿼리 칸인데 키 빈 값 · {id} 경로",
+      { pathTemplate: "/api/notes/{id}", idQuery: "" },
+      ["types.0.read.idQuery", "types.0.read.pathTemplate"],
     ],
     ["id_query + {id} 경로", { pathTemplate: "/api/notes/{id}", idQuery: "report_id" }, ["types.0.read.pathTemplate"]],
     [
