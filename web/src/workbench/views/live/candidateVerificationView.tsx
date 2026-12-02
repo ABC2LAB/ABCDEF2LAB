@@ -333,23 +333,40 @@ function ReviewCurrent({
   const st = v.latest.process_state;
   const code = v.latest.verdictCode;
   // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음).
-  const cancelButton = (
-    <button
-      className={cx(s.btn, s.sm)}
-      type="button"
-      disabled={busy}
-      onClick={() =>
-        act(
-          () => cancelVerification(ids[0], ids[1], v.id, null),
-          st === "running"
-            ? "취소를 보냈어요. 이미 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요."
-            : "취소했어요. 대상에 보낸 요청은 없어요.",
-        )
-      }
-    >
-      검증 취소
-    </button>
-  );
+  // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다(#1079 이경준 리뷰 참고). 대기 중 취소는 보낸 것이 없어 바로 닫는다
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const sendCancel = () => {
+    setConfirmCancel(false);
+    act(
+      () => cancelVerification(ids[0], ids[1], v.id, null),
+      st === "running"
+        ? "취소를 보냈어요. 이미 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요."
+        : "취소했어요. 대상에 보낸 요청은 없어요.",
+    );
+  };
+  const cancelButton =
+    st === "running" && confirmCancel ? (
+      <>
+        <span className={s.help}>
+          실행 중이에요. 취소하면 보내는 중이던 요청은 끝까지 가고 나머지는 보내지 않아요. 되돌릴 수 없어요.
+        </span>
+        <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={sendCancel}>
+          취소 확정
+        </button>
+        <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => setConfirmCancel(false)}>
+          그만두기
+        </button>
+      </>
+    ) : (
+      <button
+        className={cx(s.btn, s.sm)}
+        type="button"
+        disabled={busy}
+        onClick={() => (st === "running" ? setConfirmCancel(true) : sendCancel())}
+      >
+        검증 취소
+      </button>
+    );
   return (
     <div className={s["cv-cur"]}>
       <p className={s["cv-state"]}>
@@ -503,11 +520,16 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   const [functionReview, setFunctionReview] = useState(false);
   // 객체 · 기능 수준이 모호한 접근통제 후보는 어느 검증 경로도 열지 않는다(서버도 거절)
   const [ambiguous, setAmbiguous] = useState(false);
+  // 종류 조회 실패 · 다시 읽기(#1064 이경준 리뷰 P3): 한 번 실패하면 화면을 다시 열기 전까지 요청 버튼이 막히던 것을 다시 읽게 한다
+  const [kindFailed, setKindFailed] = useState(false);
+  const [kindTry, setKindTry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: kindTry 는 다시 읽기 트리거
   useEffect(() => {
     let live = true;
     setAccessReview(null);
     setFunctionReview(false);
     setAmbiguous(false);
+    setKindFailed(false);
     getCandidateAccessPolicy(taskId, Number(candidate))
       .then((view) => {
         if (!live) return;
@@ -519,12 +541,14 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
         setFunctionReview(view.kind === "function");
       })
       .catch(() => {
-        if (live) setAccessReview(null);
+        if (!live) return;
+        setAccessReview(null);
+        setKindFailed(true);
       });
     return () => {
       live = false;
     };
-  }, [taskId, candidate]);
+  }, [taskId, candidate, kindTry]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const [requestKey, setRequestKey] = useState(newRequestKey);
@@ -564,9 +588,12 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       });
   };
   let titleText = "선택 검증";
-  let requestHint = ambiguous
-    ? "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요."
-    : "후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.";
+  let requestHint = "후보 종류를 읽는 중이에요.";
+  if (ambiguous)
+    requestHint =
+      "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
+  else if (kindFailed)
+    requestHint = "후보 종류를 확인하지 못했어요. [후보 종류 다시 읽기]로 다시 읽은 뒤 선택해 주세요.";
   if (accessReview === true) {
     titleText = "선택 검증 · 프로그램 확정";
     requestHint = functionReview
@@ -632,6 +659,11 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
             {requestLabel(accessReview === true, !!latest)}
           </button>
           <span className={s.help}>{requestHint}</span>
+          {kindFailed ? (
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => setKindTry((n) => n + 1)}>
+              후보 종류 다시 읽기
+            </button>
+          ) : null}
         </div>
       ) : null}
       {msg ? (

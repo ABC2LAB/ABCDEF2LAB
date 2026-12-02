@@ -55,6 +55,9 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   // 관리자 전용 데이터 위치(R4): 원본 응답 구조에서 서버가 고른 후보 중 하나, 빈 값이면 본문 전체 비교
   const [dataPath, setDataPath] = useState("");
   const [changing, setChanging] = useState(false);
+  // 읽기 실패 뒤 다시 읽기(#1064 이경준 리뷰 P3)
+  const [readTry, setReadTry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readTry 는 다시 읽기 트리거
   useEffect(() => {
     if (!candidate) return;
     let live = true;
@@ -81,12 +84,17 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     return () => {
       live = false;
     };
-  }, [task, candidate, key]);
+  }, [task, candidate, key, readTry]);
   if (!candidate || got?.key !== key) return null;
   if (got.failed)
     return (
       <Isec>
-        <p className={s.help}>권한 정책 확인 상태를 읽지 못했어요.</p>
+        <p className={s.help}>
+          권한 정책 확인 상태를 읽지 못했어요.{" "}
+          <button className={cx(s.btn, s.sm)} type="button" onClick={() => setReadTry((n) => n + 1)}>
+            다시 읽기
+          </button>
+        </p>
       </Isec>
     );
   const v = got.view;
@@ -212,6 +220,12 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                       <option key={d} value={d}>{`관리자 전용 데이터 위치: ${d}`}</option>
                     ))}
                   </select>
+                ) : null}
+                {kind === "function" ? (
+                  // 체크 · 위치는 정책 답과 함께 저장된다 — 바꾸기만 하고 기다리지 않게(#1071 · #1083 이경준 리뷰 참고)
+                  <span className={s.help}>
+                    조회 전용 확인 · 데이터 위치를 바꾼 뒤 위 정책 답을 다시 눌러야 저장돼요.
+                  </span>
                 ) : null}
                 <input
                   className={s.inp}
