@@ -95,7 +95,9 @@ import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
+  HeadTimeLeft,
   reasonText,
+  runTimeTicking,
   UrlFacts,
   UrlHead,
   UrlNotices,
@@ -191,6 +193,12 @@ export function UnfollowedActiveRuns() {
       </div>
     </div>
   );
+}
+
+/** 계획 목록에서 그 의도의 순서(1부터). 목록에 없으면 undefined */
+export function planNoOf(plan: readonly { id: number }[] | undefined, id: number): number | undefined {
+  const at = plan ? plan.findIndex((p) => p.id === id) : -1;
+  return at < 0 ? undefined : at + 1;
 }
 
 export function Outcome({ o, short = false }: { o: DiagnosticOutcome; short?: boolean }) {
@@ -765,6 +773,8 @@ export function UrlLiveLive() {
     openInsp();
   };
   const planTitle = (id: number) => flow?.plan?.find((p) => p.id === id)?.title;
+  // 계획 목록에서의 순서(1부터, 서버가 의도 번호 순으로 준다 — 새 계획은 뒤에 붙어 앞 번호가 안 바뀐다)
+  const planNo = (id: number) => planNoOf(flow?.plan, id);
   // 끝난 점검의 발견: 결과 저장이 확인된 task 의 저장 판정 결과 (보고서와 같은 자료)
   const savedTask = g.reportReadable && job?.task_id ? job.task_id : null;
   const saved = usePoll(() => fetchRemediation(savedTask as string), [savedTask], {
@@ -947,6 +957,8 @@ export function UrlLiveLive() {
             <InspOpenButton>진행 요약</InspOpenButton>
           </>
         }
+        // 남은 시간은 [일시정지] [종료] 밑(단계 줄 오른쪽 끝)에 — 셀 수 있는 회차만(사용자 12/02)
+        phaseActs={runTimeTicking(job) ? <HeadTimeLeft job={job} /> : undefined}
       />
       <div className={s.vb}>
         <div className={s.vm}>
@@ -978,7 +990,15 @@ export function UrlLiveLive() {
                 <div className={s["lcard-h"]}>
                   <div className={s["lcard-now"]} aria-live="polite">
                     {nowK}
-                    <span id="lTask">{taskText}</span>
+                    {/* 지금 하는 일은 한 줄만(사용자 12/02): 계획 제목은 모델이 쓴 글이라 문장이 길 수 있다 — 넘치면 줄이고
+                        전체 글은 마우스를 올리면 보인다 */}
+                    <span
+                      id="lTask"
+                      className={s["lcard-task"]}
+                      title={typeof taskText === "string" ? taskText : undefined}
+                    >
+                      {taskText}
+                    </span>
                   </div>
                   {g.reportReadable ? (
                     <button className={cx(s.btn, s.pri)} type="button" onClick={() => goTo("report")}>
@@ -1035,6 +1055,7 @@ export function UrlLiveLive() {
               taskId={job.task_id}
               enabled={visible}
               titleOf={(intent) => planTitle(Number(intent))}
+              noOf={(intent) => planNo(Number(intent))}
             />
           ) : null}
         </div>
@@ -2313,6 +2334,7 @@ export function UrlReportLive() {
                     taskId={taskId}
                     enabled={visible}
                     titleOf={(intent) => flow?.plan?.find((p) => p.id === Number(intent))?.title}
+                    noOf={(intent) => planNoOf(flow?.plan, Number(intent))}
                   />
                 ) : null}
               </div>
