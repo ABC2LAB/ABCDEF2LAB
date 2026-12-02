@@ -154,6 +154,27 @@ export function startConfirmationText(input: URLDiagnosisJob["input"]): string {
     .join(" · ");
 }
 
+/** 남은 시간을 셀 회차인지: 실행 중(running · stopping)이고 서버 시간 상한(#991 time_limit)이 있을 때만 */
+export function runTimeTicking(job: URLDiagnosisJob): boolean {
+  return (job.state === "running" || job.state === "stopping") && !!job.time_limit;
+}
+
+/**
+ * 점검 진행 머리의 남은 시간(사용자 12/02: 오른쪽 점검 정보에서 [일시정지] [종료] 밑으로). 셀 수 없는 회차는 부르는 쪽이
+ * 두지 않는다(runTimeTicking) — 머리 높이는 단계 줄 안이라 그대로다. 값 · 설명은 점검 정보에 있던 것과 같다(TimeLeftValue)
+ */
+export function HeadTimeLeft({ job }: { job: URLDiagnosisJob }) {
+  const now = useNow(TIME_LEFT_TICK_MS);
+  return (
+    <span className={s["vh-left"]}>
+      <span>남은 시간</span>
+      <b>
+        <TimeLeftValue job={job} now={now} />
+      </b>
+    </span>
+  );
+}
+
 /**
  * 점검 정보 (진행 요약 맨 아래, 사용자 11/17 '깔끔하게'): 사람이 보는 값만 줄로 — 대상 · 방식 · 모델 · 제외 경로 ·
  * 시작 전 확인(기록된 운영자 진술).
@@ -163,21 +184,11 @@ export function startConfirmationText(input: URLDiagnosisJob["input"]): string {
 export function UrlFacts({ job }: { job: URLDiagnosisJob }) {
   const cap = useUrl((st) => st.cap);
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
-  // 남은 시간(#991 time_limit · server_time)은 실행 중이고 서버 시간 상한이 있을 때만(없는 회차는 자리도 두지 않는다),
-  // 확정 단계(confirmation)는 서버가 칸을 실었을 때만
-  const now = useNow(TIME_LEFT_TICK_MS);
-  const ticking = (job.state === "running" || job.state === "stopping") && !!job.time_limit;
+  // 확정 단계(confirmation)는 서버가 칸을 실었을 때만. 남은 시간은 여기 두지 않고 점검 진행 머리의 [일시정지] [종료]
+  // 밑에 둔다(사용자 12/02 — HeadTimeLeft)
   const confirmation = useConfirmationValue(job);
   return (
     <dl className={s.frows}>
-      {ticking ? (
-        <div>
-          <dt>남은 시간</dt>
-          <dd>
-            <TimeLeftValue job={job} now={now} />
-          </dd>
-        </div>
-      ) : null}
       {confirmation ? (
         <div>
           <dt>확정 단계</dt>

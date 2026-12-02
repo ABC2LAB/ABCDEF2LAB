@@ -1252,7 +1252,7 @@ func TestProductE3InputPassesObjectCandidates(t *testing.T) {
 	picked := e3contract.Candidate{Ref: "candidate-77", Method: "GET", PathPattern: "/app/notes/{id}"}
 	c.selected = []e3contract.Candidate{picked}
 	gotTask = 0
-	if in, _ := c.input("9"); len(in.Candidates) != 1 || !reflect.DeepEqual(in.Candidates[0], picked) || gotTask != 0 {
+	if in, _ := c.input("9"); !reflect.DeepEqual(in.Candidates, []e3contract.Candidate{picked}) || gotTask != 0 {
 		t.Fatalf("selected candidate: %+v read=%d", in.Candidates, gotTask)
 	}
 	c.selected = nil
