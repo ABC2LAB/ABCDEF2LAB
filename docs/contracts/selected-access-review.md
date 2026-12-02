@@ -237,6 +237,11 @@
     있을 때만 찾는다(최소 보고서 역할의 조회 권한은 그대로).
   - **이행점검**: `remediation_followup`에서 후속 `negative`는 그 후보의 정상 허용 판정이지 원래 조치의 수정 확인 근거가 아니다.
     비교 가능한 새 관찰이 없으면 이행점검 발견 목록에서 빼고 원래 조치는 증거 부족으로 남긴다.
+  - **자동 이행점검 입력(작업 16)**: 후속 `confirmed`가 투영된 원본 후보 항목(`candidate-N`)은 별도 프로그램 이행점검(remediation-followup-program)
+    입력이 된다. 그 후보의 최신 요청이 `e3/v1`·`completed`·`confirmed`이고 실행 결속이 `bola`이며, 후속 task에 같은 run으로 제품 발급한 확정
+    판정 중 `candidate_refs`가 이 후보를 가리키는 것이 정확히 하나일 때만이다(DB 함수 `remediation_followup_access_review_verdict`). 재현은 그
+    후속 회차의 보호 입력으로 하고, 원래 작업의 승인·범위·제외 경로는 그대로 본다. 선택 재현 검증과 이행점검은 다른 요청·실행이다.
+  - **접근통제 지도**: 원래 작업 지도 아래에 후보마다 마지막으로 끝까지 마친 수평 후속 회차의 지도를 보인다(product-access-map §2.5).
 
 ### 6-1. 분류(D4) — `bola`·`bfla`, IDOR는 세부 표시
 

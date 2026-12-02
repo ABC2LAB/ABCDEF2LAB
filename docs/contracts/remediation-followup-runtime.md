@@ -27,6 +27,8 @@
 | `POST /api/product/tasks/{task}/remediation-followups/{key}/execute` | 같은 본문 | 승인된 요청의 비동기 실행 예약. 승인 대신 쓸 수 없음 |
 | `POST /api/product/tasks/{task}/remediation-followups/{key}/cancel` | 같은 본문 | `cancelled`, 실행 중이면 취소 전달 |
 
+`entry_id`는 원래 회차 제품 판정(`product-verdict-<id>`) 또는 사용자가 고른 후속 검토가 확정한 원본 후보 항목(`candidate-<id>`, 작업 16)이다. 둘 다 준비 서비스 `followup_sources`가 돌려준 목록에 있어야 받고(아니면 409 `followup_original_unavailable`), 항목 추가 트리거가 같은 결속을 다시 본다.
+
 POST 본문은 `application/json`이다. 처리 상태는 `requested → planned → awaiting_approval → approved → running → completed`이며, 승인 대기에서는 `rejected` 또는 `expired`, 승인·실행 중에는 `cancelled`·`expired`·`failed`가 가능하다. `latest`는 현재 처리 상태이고 `events`는 변경 불가 이력이다. `results`는 `completed`일 때만 있다. 판정 `fixed`, `reproduced`, `inconclusive`와 처리 상태를 혼합하지 않는다. `approval_ref`는 승인 결속 참조이며 전송 자체의 증거가 아니다. 실제 송신은 `results[].audit_refs`와 새 실행 task·run 참조로 대조한다.
 
 오류는 `{"error":"<고정 사유>"}` 형태다. 인증 401, 다른 작업 403, 없는 요청 404, 바뀐 계획·이미 닫힌 결정·원본 불일치 409, 저장소·준비 서비스 장애 503을 쓴다. 계획 불가에는 `followup.InconclusiveReasons`의 고정 사유를 409로 돌려준다. `followup_plan_changed`가 오면 새 계획을 임의 승인하지 말고 현재 상태를 다시 조회한다.
