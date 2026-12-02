@@ -22,6 +22,9 @@ type Ingress string
 const (
 	BrowserIngress Ingress = "browser"
 	DirectIngress  Ingress = "direct"
+	// ProgramIngress는 경계가 스스로 보내는 로그인 대조 요청(docs/contracts/model-login-attempts.md §4)의 기록 표시다. 리슨
+	// 입구가 아니라서 프록시 요청으로는 만들 수 없다(Admit은 browser·direct만 받는다).
+	ProgramIngress Ingress = "program"
 )
 
 // DestClass는 목적지 분류다(§4 dest_class).
