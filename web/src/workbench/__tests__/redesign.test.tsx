@@ -1041,6 +1041,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     ...over,
   });
   const mount = (events: WorkflowSnapshot["events"]) => {
+    // 탐색 기록은 진단 요청 기록(E② 저널)도 같이 읽는다 — 시험이 따로 정하지 않았으면 빈 기록
+    if (!vi.mocked(e2req.readE2Requests).getMockImplementation())
+      vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [], total: 0, next_cursor: null });
     useUrl.setState({
       handle,
       job,
@@ -1196,9 +1199,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(aside).queryByText("허용")).toBeNull();
   });
 
-  it("진단 요청 전체: 전환하면 전송 기록을 쪽 단위로 읽고 [더 보기]로 다음 쪽을 잇고, 줄을 누르면 그 시도의 상세", async () => {
+  it("탐색 기록 한 목록(사용자 12/02): 흐름 기록과 진단 요청 기록을 같이 싣는다 — 전환 버튼 없음, 쪽을 끝까지 이어 읽고, 흐름 기록에 있는 시도는 한 번만, 최근 것이 위, 줄을 누르면 그 시도의 상세", async () => {
     const r = (index: number, attempt: string): E2RequestRow => ({
-      at: "2026-11-11T01:00:01Z",
+      at: `2026-11-11T01:00:0${index}Z`,
       kind: index === 1 ? "auth_prep" : "request",
       method: index === 1 ? "POST" : "GET",
       path: index === 1 ? "/login" : `/api/items/${index}00`,
@@ -1208,69 +1211,95 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       index,
       path_detail_state: "exact",
     });
+    const A = (n: number) => String(n).repeat(32);
     vi.mocked(e2req.readE2Requests).mockImplementation(async (_t, cursor) =>
       cursor === null
         ? {
             rows: [
-              r(1, A1),
-              { ...r(2, A1), kind: "login_contrast", path: "/{too_long}", path_detail_state: "unavailable" },
-              { ...r(3, A1), path: "/{protected}", path_detail_state: "unavailable" },
-              { ...r(4, A1), path: "/api/items/{id}", path_detail_state: "pattern_only" },
+              r(1, A(1)),
+              { ...r(2, A(2)), kind: "login_contrast", path: "/{too_long}", path_detail_state: "unavailable" },
+              { ...r(3, A(3)), path: "/{protected}", path_detail_state: "unavailable" },
+              { ...r(4, A(4)), path: "/api/items/{id}", path_detail_state: "pattern_only" },
             ],
             total: 5,
             next_cursor: 4,
           }
-        : { rows: [r(5, A2)], total: 5, next_cursor: null },
+        : { rows: [r(5, A(5))], total: 5, next_cursor: null },
     );
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
       ok: true,
       detail: {
-        ...detail(A2),
-        call_ref: "call-5",
-        index: 5,
-        path_pattern: "/api/items/500",
-        path_detail_state: "exact",
+        ...detail(A(4)),
+        call_ref: "call-4",
+        index: 4,
+        path_pattern: "/api/items/{id}",
+        path_detail_state: "pattern_only",
       },
     });
-    mount([]);
-    fireEvent.click(screen.getByRole("radio", { name: /진단 요청 전체/ }));
-    const all = await screen.findByText("4 / 5건");
-    expect(all).toBeInTheDocument();
-    const list = document.getElementById("cReqLog") as HTMLElement;
-    expect(within(list).getByText("프로그램 로그인")).toBeInTheDocument();
-    // 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로, 대조 요청은 프로그램 요청으로(#963 계약)
-    expect(within(list).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
+    // 흐름 기록(최근 줄): 탐색 방문 하나 + 진단 요청 하나(저널의 5번과 같은 시도)
+    const { log, aside } = mount([
+      { at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 },
+      {
+        at: "2026-11-11T01:00:05Z",
+        kind: "request",
+        method: "GET",
+        path: "/api/items/500",
+        status: 200,
+        call_ref: "call-5",
+        attempt_id: A(5),
+      },
+    ]);
+    // 전환 버튼([최근 기록 | 진단 요청 전체])은 없다
+    expect(screen.queryByRole("radiogroup", { name: "기록 보기" })).toBeNull();
+    expect(screen.queryByText(/진단 요청 전체/)).toBeNull();
+    // 저널을 끝까지 이어 읽는다(더 보기 없음)
+    await within(log).findByText("프로그램 로그인");
+    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
+    expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+    // 한 목록에 최근 것이 위: 5번(흐름 기록 줄 — 저널의 같은 시도는 겹쳐 싣지 않음) → 4 → 3 → 2 → 1 → 탐색 방문
+    const rows = within(log).getAllByRole("button");
+    expect(rows).toHaveLength(6);
+    expect(rows.map((b) => /\d\d:\d\d:\d\d/.exec(b.textContent ?? "")?.[0]?.slice(-2))).toEqual([
+      "05",
+      "04",
+      "03",
+      "02",
+      "01",
+      "00",
+    ]);
+    expect(within(log).getAllByText("/api/items/500")).toHaveLength(1);
+    // 진단 요청 줄: 기록 칸은 요청 종류. 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로(#963 계약)
+    expect(within(log).getByText("프로그램 대조 요청")).toBeInTheDocument();
+    expect(within(log).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
       "title",
       "경로가 너무 길어 원문을 남기지 않았어요",
     );
-    expect(within(list).getByText("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
-    expect(within(list).getByText("/login").closest("[title]")).toHaveAttribute("title", "실제 요청 경로 원문");
-    expect(
-      within(list)
-        .getByText(/\/api\/items\//)
-        .closest("[title]"),
-    ).toHaveAttribute("title", expect.stringMatching(/이전 기록이라 값을 가린 경로 틀/));
-    expect(within(list).getByText("프로그램 대조 요청")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
-    expect(await screen.findByText("5 / 5건")).toBeInTheDocument();
-    expect(within(list).getByText("/api/items/500")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
-    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
-    fireEvent.click(within(list).getByRole("button", { name: /#5/ }));
-    const aside = screen.getByRole("complementary", { name: "기록 상세" });
-    expect(within(aside).getByText(/진단 요청 전체 ·/)).toBeInTheDocument();
+    expect(within(log).getByText("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
+    expect(within(log).getByText("/login").closest("[title]")).toHaveAttribute("title", "실제 요청 경로 원문");
+    // 진단 요청 줄을 누르면 그 시도의 상세
+    fireEvent.click(rows[1]);
+    expect(within(aside).getByText(/^진단 요청 ·/)).toBeInTheDocument();
     expect(await within(aside).findByText("허용")).toBeInTheDocument();
-    // 상세도 목록과 같은 원문 경로를 보인다
-    expect(within(aside).getAllByText("/api/items/500").length).toBeGreaterThan(0);
-    expect(within(aside).getByText("실제 요청 경로 원문")).toBeInTheDocument();
-    expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-5", A2]);
+    expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-4", A(4)]);
+    expect(rows[1]).toHaveAttribute("aria-current", "true");
   });
 
-  it("진단 요청 전체: 전송 기록이 아직 없으면(404) 그렇게 적는다", async () => {
+  it("탐색 기록: 전송 기록이 아직 없으면(404) 흐름 기록만 보이고 따로 적지 않는다, 그 밖의 실패는 진단 요청 기록이 빠졌다고 알리고 다시 읽게 한다", async () => {
+    const visit = [{ at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 }];
     vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(404, "HTTP 404"));
-    mount([]);
-    fireEvent.click(screen.getByRole("radio", { name: /진단 요청 전체/ }));
-    expect(await screen.findByText(/아직 전송 기록이 없어요/)).toBeInTheDocument();
+    const first = mount(visit);
+    await waitFor(() => expect(vi.mocked(e2req.readE2Requests)).toHaveBeenCalled());
+    expect(within(first.log).getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByText(/진단 요청 기록은 빠져 있어요/)).toBeNull();
+    cleanup();
+    vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(503, "HTTP 503"));
+    const second = mount(visit);
+    expect(await screen.findByText(/진단 요청 기록은 빠져 있어요 — 전송 기록을 읽지 못했어요/)).toBeInTheDocument();
+    // 흐름 기록은 그대로 보인다
+    expect(within(second.log).getAllByRole("button")).toHaveLength(1);
+    vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [], total: 0, next_cursor: null });
+    fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
+    await waitFor(() => expect(screen.queryByText(/진단 요청 기록은 빠져 있어요/)).toBeNull());
   });
 });
 

@@ -16,7 +16,6 @@ import {
   type E2DetailRead,
   type E2Field,
   type E2RequestRow,
-  type E2RequestsPage,
   FIELD_REASON_TEXT,
   pathDetailText,
   readE2RequestDetail,
@@ -962,11 +961,11 @@ function LogDetail({
   );
 }
 
-/** 진단 요청 전체 기록의 한 줄 상세 */
+/** 진단 요청 기록의 한 줄 상세 */
 function RequestRowDetail({ row, task }: { row: E2RequestRow; task: string }) {
   return (
     <DetailFrame
-      eyebrow={`진단 요청 전체 · ${hms(row.at)}`}
+      eyebrow={`진단 요청 · ${hms(row.at)}`}
       method={row.method}
       path={row.path}
       // 응답 · 요청 종류 · 경로 표시는 아래 전송 결과가 같은 값을 보여 위 칸은 두지 않는다(두 번 보이지 않게)
@@ -988,107 +987,55 @@ function requestsMissText(error: unknown): string {
 
 const reqKeyOf = (r: Pick<E2RequestRow, "call_ref" | "attempt_id">) => `${r.call_ref}/${r.attempt_id}`;
 
+/** 진단 요청 기록(E② 저널)을 이어 읽는 쪽 수 상한(한 쪽 100줄 — 회차의 시도 상한보다 넉넉하다) */
+export const E2_REQUESTS_MAX_PAGES = 10;
+/** 점검 중 진단 요청 기록을 다시 읽는 주기(ms). 흐름 기록(최근 32줄)이 그 사이의 새 줄을 메운다 */
+export const E2_REQUESTS_POLL_MS = 10_000;
+
 /**
- * 진단 요청 전체 기록(E② 저널 기준, 쪽 단위 — 계약 §4.1). 흐름 기록은 최근 32줄뿐이라 끝난 점검의 앞 요청이 빠지는데, 이
- * 목록은 대상에 보낸 진단 · 로그인 · 확정 요청을 처음부터 다 보인다. 탐색 단계 요청은 E② 저널에 없어 여기 없다
+ * 진단 요청 기록(E② 저널 — 대상에 보낸 진단 · 로그인 · 확정 요청, 계약 §4.1)을 처음부터 끝까지 읽는다. 탐색 기록 한 목록에
+ * 흐름 기록(최근 32줄 · 탐색 포함)과 합쳐 보이려고 쪽을 이어 붙인다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰).
+ * 상한까지 읽고도 남으면 cut.
  */
-function E2RequestLog({
-  task,
-  current,
-  onPick,
-}: {
-  task: string;
-  current: string | null;
-  onPick: (row: E2RequestRow) => void;
-}) {
-  const first = usePoll((signal) => readE2Requests(task, null, signal), [task]);
-  const [more, setMore] = useState<{ base: number | null; pages: E2RequestsPage[] }>({ base: null, pages: [] });
-  const [moreError, setMoreError] = useState(false);
-  const [busy, setBusy] = useState(false);
-  // 첫 쪽을 다시 읽으면 뒤에 붙인 쪽은 버린다(같은 판끼리만 잇는다)
-  const pages = first.data && more.base === first.fetchedAt ? more.pages : [];
-  if (first.error && !first.data)
-    return (
-      <div className={s["log-miss"]}>
-        <p className={first.error instanceof ApiError && first.error.status === 409 ? s.err : s.empty}>
-          {requestsMissText(first.error)}
-        </p>
-        <button className={s.btn} type="button" onClick={first.reload}>
-          다시 읽기
-        </button>
-      </div>
-    );
-  if (!first.data) return <p className={s.empty}>전송 기록을 읽는 중</p>;
-  const all = [first.data, ...pages];
-  const rows = all.flatMap((pg) => pg.rows);
-  const next = all[all.length - 1].next_cursor;
-  const loadMore = () => {
-    if (next === null || busy) return;
-    setBusy(true);
-    setMoreError(false);
-    const base = first.fetchedAt;
-    readE2Requests(task, next)
-      .then((pg) => setMore((m) => ({ base, pages: [...(m.base === base ? m.pages : []), pg] })))
-      .catch(() => setMoreError(true))
-      .finally(() => setBusy(false));
+export async function readAllE2Requests(
+  task: string,
+  signal?: AbortSignal,
+): Promise<{ rows: E2RequestRow[]; total: number; cut: boolean }> {
+  const rows: E2RequestRow[] = [];
+  let cursor: number | null = null;
+  let total = 0;
+  for (let page = 0; page < E2_REQUESTS_MAX_PAGES; page++) {
+    const got = await readE2Requests(task, cursor, signal);
+    rows.push(...got.rows);
+    total = got.total;
+    if (got.next_cursor === null) return { rows, total, cut: false };
+    cursor = got.next_cursor;
+  }
+  return { rows, total, cut: true };
+}
+
+/** 탐색 기록 한 줄: 흐름 기록(탐색 · 관찰 · 처음/끝 줄) 또는 진단 요청 기록 */
+export type CrawlLogLine = { t: "event"; at: string; event: FlowEvent } | { t: "req"; at: string; row: E2RequestRow };
+
+/**
+ * 흐름 기록과 진단 요청 기록을 한 목록으로: 최근 것이 위. 흐름 기록에 이미 있는 시도(attempt_id 가 같음)는 흐름 기록 줄을
+ * 쓴다(출처 칸이 있다). 경로 없는 흐름 줄은 처음 · 끝만(LOG_SYSTEM_KINDS).
+ */
+export function crawlLogLines(events: readonly FlowEvent[], reqs: readonly E2RequestRow[]): CrawlLogLine[] {
+  const seen = new Set(events.map((e) => e.attempt_id).filter((v): v is string => !!v));
+  const lines: Array<CrawlLogLine & { order: number }> = [
+    ...events
+      .map((event, i) => ({ t: "event" as const, at: event.at, event, order: reqs.length + i }))
+      .filter((x) => !!x.event.method || LOG_SYSTEM_KINDS.has(x.event.kind)),
+    ...reqs
+      .filter((row) => !seen.has(row.attempt_id))
+      .map((row, i) => ({ t: "req" as const, at: row.at, row, order: i })),
+  ];
+  const time = (at: string) => {
+    const v = Date.parse(at);
+    return Number.isNaN(v) ? Number.NEGATIVE_INFINITY : v;
   };
-  return (
-    <>
-      <div className={s.log} id="cReqLog">
-        <div className={s.lh}>
-          <span>시각</span>
-          <span>메서드</span>
-          <span>경로</span>
-          <span>요청 종류</span>
-          <span>기록 번호</span>
-          <span>결과</span>
-        </div>
-        {rows.length ? (
-          rows.map((row) => {
-            const key = reqKeyOf(row);
-            const on = current === key;
-            return (
-              <button
-                key={key}
-                className={cx(s.lr, on && s.on)}
-                type="button"
-                aria-current={on ? "true" : undefined}
-                onClick={() => onPick(row)}
-              >
-                <span className={s.t}>{hms(row.at)}</span>
-                <span className={cx(s.m, row.method ? s[row.method] : undefined)}>{row.method ?? NONE}</span>
-                <span
-                  className={cx(s.p, row.path_detail_state === "unavailable" && s["sap-nopath"])}
-                  title={pathDetailText(row.path_detail_state, row.path) ?? undefined}
-                >
-                  {row.path && row.path_detail_state !== "unavailable" ? <Pth p={row.path} /> : null}
-                  {!row.path || row.path_detail_state === "unavailable"
-                    ? (e2PathPlaceholderText(row.path) ?? "경로 없음")
-                    : null}
-                </span>
-                <span className={s.lk}>{requestKindText(row.kind)}</span>
-                <span className={cx(s.lk, s.mono)}>{`#${row.index}`}</span>
-                <span>
-                  <Sc status={row.status} />
-                </span>
-              </button>
-            );
-          })
-        ) : (
-          <p className={s.empty}>대상에 보낸 진단 요청이 없어요.</p>
-        )}
-      </div>
-      <div className={s["log-more"]}>
-        <span className={s.help}>{`${rows.length} / ${first.data.total}건`}</span>
-        {next !== null ? (
-          <button className={s.btn} type="button" disabled={busy} onClick={loadMore}>
-            {busy ? "읽는 중" : "더 보기"}
-          </button>
-        ) : null}
-        {moreError ? <span className={s.err}>다음 쪽을 읽지 못했어요.</span> : null}
-      </div>
-    </>
-  );
+  return lines.sort((a, b) => time(b.at) - time(a.at) || b.order - a.order);
 }
 
 /** 범위 확인의 점검 포함 고르기 (가운데 묶음 카드가 쓴다). 실제 상태는 ScopeSelection 이 쥔다. */
@@ -1339,21 +1286,26 @@ export function WorkflowCrawlLive() {
     { goTo, openInsp } = useShell();
   // 오른쪽 패널에 보이는 탐색 기록 줄 (한 번에 하나). 패널은 고르기 전에도 늘 펼쳐 두고 고르라는 안내를 보인다
   // (사용자 11/17 '계속 열려있게'). 접기 · 펼치기는 작업대 공통 PaneToggle 로만
-  // 패널에 보이는 줄: 탐색 기록 줄 또는 진단 요청 전체의 줄(11/26)
+  // 패널에 보이는 줄: 흐름 기록 줄 또는 진단 요청 기록 줄(11/26)
   const [pick, setPick] = useState<{ kind: "event"; key: string } | { kind: "req"; row: E2RequestRow } | null>(null);
   const logKey = pick?.kind === "event" ? pick.key : null;
-  // 기록 보기: 최근 기록(흐름 기록 최근 32줄 · 탐색 포함) · 진단 요청 전체(E② 저널, 쪽 단위 — 탐색 요청은 없음)
-  const [logView, setLogView] = useState<"recent" | "all">("recent");
   const stop = useStopConfirm("점검 취소");
   const found = useLatestFound(flow);
   // 끝난 점검은 한 번만 읽는다(진행 중일 때만 주기 조회, #938 윤재상 P3)
   const task = job?.started && job.task_id ? job.task_id : null;
   const e2 = useE2FlowFor(task, true, !!job && URL_ENDED_STATES.includes(job.state));
-  // 진단 요청 전체 수 = 전송 통제 집계의 모델 · 로그인 · 확정 · 미분류(계약 §4.1 total 과 같음)
-  const tr = e2.data?.target_requests;
-  const reqTotal = tr ? tr.model + tr.login + tr.confirmation + tr.unclassified : null;
+  // 진단 요청 기록(E② 저널)을 탐색 기록에 같이 싣는다(사용자 12/02). 끝난 점검은 한 번만, 점검 중에는 주기로 다시 읽는다
+  const runEnded = !!job && URL_ENDED_STATES.includes(job.state);
+  const reqs = usePoll((signal) => readAllE2Requests(task as string, signal), [task], {
+    enabled: !!task,
+    intervalMs: runEnded ? 0 : E2_REQUESTS_POLL_MS,
+  });
   const endpoints = flow?.endpoints ?? [];
   const events = flow?.events ?? [];
+  const logLines = useMemo(() => crawlLogLines(flow?.events ?? [], reqs.data?.rows ?? []), [flow?.events, reqs.data]);
+  // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다)
+  const reqMissed = !!reqs.error && !reqs.data && !(reqs.error instanceof ApiError && reqs.error.status === 404);
+  const pickedReq = pick?.kind === "req" ? reqKeyOf(pick.row) : null;
   const logAt = logKey ? events.findIndex((ev) => logKeyOf(ev) === logKey) : -1;
   const logEvent = logAt >= 0 ? events[logAt] : undefined;
   const logEndpoint = logEvent
@@ -1472,90 +1424,105 @@ export function WorkflowCrawlLive() {
               <section className={s.sec} aria-labelledby="cLogH">
                 <div className={s.sh}>
                   <h2 id="cLogH">탐색 기록</h2>
-                  {task ? (
-                    <div className={s.seg} role="radiogroup" aria-label="기록 보기">
-                      {(
-                        [
-                          ["recent", "최근 기록"],
-                          ["all", `진단 요청 전체${reqTotal === null ? "" : ` ${reqTotal}`}`],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <label key={id}>
-                          <input
-                            type="radio"
-                            name="cLogView"
-                            checked={logView === id}
-                            onChange={() => setLogView(id)}
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : null}
                 </div>
-                {logView === "all" && task ? (
-                  <E2RequestLog
-                    task={task}
-                    current={pick?.kind === "req" ? reqKeyOf(pick.row) : null}
-                    onPick={pickReq}
-                  />
-                ) : (
-                  <div className={s.log} id="cLog">
-                    {/* 탐색 기록 칸(사용자 11/25): 같은 경로의 서버 출처를 줄마다, 결과는 맨 끝. 데이터 변경(조회 · 변경 가능)은
-                      범위 확인 화면 딱지와 같은 분류라, 본문 칸(body_keys)은 거의 비어 있어 뺐다.
-                      응답 · 요청 원문 칸은 서버가 한 줄('HTTP status 200' ·
-                      'GET /path HTTP/1.1')만 저장해 결과 · 메서드 · 경로와 같아 뺐고, 근거는 서버 값이 없어, 찾은 곳은 실제
-                      데이터에서 모두 시작 페이지('/')라 뺐다(오른쪽 패널엔 남김) */}
-                    <div className={s.lh}>
-                      <span>시각</span>
-                      <span>메서드</span>
-                      <span>경로</span>
-                      <span>기록</span>
-                      <span>출처</span>
-                      <span>결과</span>
-                    </div>
-                    {/* 최근 기록이 맨 위(사용자 12/02): 서버는 오래된 것부터 주는데, 탐색 중에는 방금 찾은 줄이 위에 보여야
-                        스크롤 없이 따라 볼 수 있다. 끝난 점검도 같은 순서(맨 위 = 마지막 기록) */}
-                    {flow.events.length ? (
-                      [...flow.events].reverse().map((event) => {
-                        if (event.method) {
-                          const key = logKeyOf(event);
-                          const endpoint = endpointOf.get(`${event.method} ${event.path ?? ""}`);
-                          const on = logKey === key;
-                          // 누르면 그 기록이 오른쪽 패널에 (줄 아래로 펼치지 않는다)
-                          return (
-                            <button
-                              key={key}
-                              className={cx(s.lr, on && s.on)}
-                              type="button"
-                              aria-current={on ? "true" : undefined}
-                              onClick={() => pickLog(key)}
-                            >
-                              <span className={s.t}>{hms(event.at)}</span>
-                              <span className={cx(s.m, s[event.method])}>{event.method}</span>
-                              <span className={s.p}>{event.path ? <Pth p={event.path} /> : "—"}</span>
-                              <span className={s.lk}>{eventText(event.kind)}</span>
-                              {/* 같은 경로의 서버 출처(오른쪽 패널과 같은 값). 발견한 API 에 없는 경로면 — */}
-                              <span className={cx(s.lk, s.mono)}>{endpoint?.source ?? NONE}</span>
-                              <span>
-                                <EventResult event={event} />
-                              </span>
-                            </button>
-                          );
-                        }
-                        if (!LOG_SYSTEM_KINDS.has(event.kind)) return null;
-                        return (
-                          <div className={cx(s.lr, s.sys)} key={`${event.at}:${event.kind}`}>
-                            <span className={s.t}>{hms(event.at)}</span>
-                            <span>{eventText(event.kind)}</span>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <p className={s.empty}>아직 기록이 없습니다.</p>
-                    )}
+                <div className={s.log} id="cLog">
+                  {/* 한 목록에 다 싣는다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰): 흐름 기록(최근 32줄 · 탐색
+                      포함)과 진단 요청 기록(E② 저널 전체)을 합쳐 최근 것이 위. 탐색 중에는 방금 찾은 줄이 위에 보인다.
+                      칸(사용자 11/25): 같은 경로의 서버 출처를 줄마다, 결과는 맨 끝. 진단 요청 줄의 기록 칸은 요청 종류,
+                      출처 칸은 없다(—). 응답 · 요청 원문 칸은 서버가 저장하지 않아 두지 않는다(오른쪽 패널에 이유) */}
+                  <div className={s.lh}>
+                    <span>시각</span>
+                    <span>메서드</span>
+                    <span>경로</span>
+                    <span>기록</span>
+                    <span>출처</span>
+                    <span>결과</span>
                   </div>
-                )}
+                  {logLines.length ? (
+                    logLines.map((line) => {
+                      if (line.t === "req") {
+                        const row = line.row;
+                        const key = reqKeyOf(row);
+                        const on = pickedReq === key;
+                        return (
+                          <button
+                            key={`req:${key}`}
+                            className={cx(s.lr, on && s.on)}
+                            type="button"
+                            aria-current={on ? "true" : undefined}
+                            onClick={() => pickReq(row)}
+                          >
+                            <span className={s.t}>{hms(row.at)}</span>
+                            <span className={cx(s.m, row.method ? s[row.method] : undefined)}>
+                              {row.method ?? NONE}
+                            </span>
+                            <span
+                              className={cx(s.p, row.path_detail_state === "unavailable" && s["sap-nopath"])}
+                              title={pathDetailText(row.path_detail_state, row.path) ?? undefined}
+                            >
+                              {row.path && row.path_detail_state !== "unavailable" ? <Pth p={row.path} /> : null}
+                              {!row.path || row.path_detail_state === "unavailable"
+                                ? (e2PathPlaceholderText(row.path) ?? "경로 없음")
+                                : null}
+                            </span>
+                            <span className={s.lk}>{requestKindText(row.kind)}</span>
+                            <span className={cx(s.lk, s.mono)}>{NONE}</span>
+                            <span>
+                              <Sc status={row.status} />
+                            </span>
+                          </button>
+                        );
+                      }
+                      const event = line.event;
+                      if (event.method) {
+                        const key = logKeyOf(event);
+                        const endpoint = endpointOf.get(`${event.method} ${event.path ?? ""}`);
+                        const on = logKey === key;
+                        // 누르면 그 기록이 오른쪽 패널에 (줄 아래로 펼치지 않는다)
+                        return (
+                          <button
+                            key={key}
+                            className={cx(s.lr, on && s.on)}
+                            type="button"
+                            aria-current={on ? "true" : undefined}
+                            onClick={() => pickLog(key)}
+                          >
+                            <span className={s.t}>{hms(event.at)}</span>
+                            <span className={cx(s.m, s[event.method])}>{event.method}</span>
+                            <span className={s.p}>{event.path ? <Pth p={event.path} /> : "—"}</span>
+                            <span className={s.lk}>{eventText(event.kind)}</span>
+                            {/* 같은 경로의 서버 출처(오른쪽 패널과 같은 값). 발견한 API 에 없는 경로면 — */}
+                            <span className={cx(s.lk, s.mono)}>{endpoint?.source ?? NONE}</span>
+                            <span>
+                              <EventResult event={event} />
+                            </span>
+                          </button>
+                        );
+                      }
+                      return (
+                        <div className={cx(s.lr, s.sys)} key={`${event.at}:${event.kind}`}>
+                          <span className={s.t}>{hms(event.at)}</span>
+                          <span>{eventText(event.kind)}</span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className={s.empty}>아직 기록이 없습니다.</p>
+                  )}
+                </div>
+                {reqMissed ? (
+                  <div className={s["log-more"]}>
+                    <span className={s.err}>{`진단 요청 기록은 빠져 있어요 — ${requestsMissText(reqs.error)}`}</span>
+                    <button className={s.btn} type="button" onClick={reqs.reload}>
+                      다시 읽기
+                    </button>
+                  </div>
+                ) : null}
+                {reqs.data?.cut ? (
+                  <p
+                    className={s.help}
+                  >{`진단 요청이 많아 앞 ${reqs.data.rows.length}건까지만 실었어요(전체 ${reqs.data.total}건).`}</p>
+                ) : null}
               </section>
             </>
           ) : null}
