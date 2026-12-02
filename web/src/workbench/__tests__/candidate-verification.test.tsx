@@ -399,9 +399,9 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     const post = calls().findIndex((c) => c[1] === "POST");
     expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications");
     expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
-    // 고른 뒤 조건 대기면 같은 칸 안에서 정책을 묻는다. 후속 검토는 취소 · 모델 단계 줄을 두지 않는다
+    // 고른 뒤 조건 대기면 같은 칸 안에서 정책을 묻는다. 후속 검토는 모델 단계 줄을 두지 않고, 취소(R3)는 기존 버튼 모양 그대로다
     expect(await within(card()).findByRole("region", { name: "권한 정책 확인" })).toBeInTheDocument();
-    expect(within(card()).queryByRole("button", { name: "검증 취소" })).toBeNull();
+    expect(within(card()).getByRole("button", { name: "검증 취소" })).toBeInTheDocument();
     expect(within(card()).queryByRole("list", { name: "검증 단계" })).toBeNull();
     // 계정 역할 등을 고친 뒤 같은 요청 키로 다시 보내 조건을 다시 보게 한다(새 이력 없음)
     fireEvent.click(within(card()).getByRole("button", { name: "조건 다시 확인" }));
@@ -430,6 +430,51 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
     const post = calls().findIndex((c) => c[1] === "POST");
     expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
+  });
+
+  it("후속 검토 취소(R3): 조건 대기 · 실행 중이면 같은 취소 버튼으로 cancel 을 보내고, 끝난 검토에는 버튼이 없다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    for (const st of ["requested", "running"]) {
+      const row = review(st, {
+        latest: {
+          process_state: st,
+          reason: st === "running" ? "execution_started" : "selected_by_user",
+          sources: [],
+          at: "2026-12-01T01:00:00Z",
+        },
+      });
+      serve(page([row]), page([row]));
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      fireEvent.click(await within(region).findByRole("button", { name: "검증 취소" }));
+      await waitFor(() => expect(calls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(true));
+      const post = calls().findIndex((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"));
+      expect(calls()[post][0]).toBe(`/api/product/tasks/42/candidates/7/verifications/${row.id}/cancel`);
+      // e3/v1 에는 계획 판본이 없다(빈 본문)
+      expect(bodyOf(post)).toEqual({});
+      view.unmount();
+    }
+    for (const st of ["completed", "cancelled", "failed"]) {
+      const reason = { completed: "e3_undecidable", cancelled: "user_cancelled", failed: "execution_failed" }[
+        st
+      ] as string;
+      const row = review(st, {
+        latest: {
+          process_state: st,
+          reason,
+          ...(st === "completed" ? { verdict: "insufficient" } : {}),
+          sources: [],
+          at: "2026-12-01T01:00:00Z",
+        },
+      });
+      serve(page([row]));
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      // 끝난 검토의 사유가 실제로 그려진 뒤에 버튼이 없는지 본다(카드가 안 그려져서 없는 것과 가른다)
+      expect(await within(region).findByText(REASON_TEXT[reason])).toBeInTheDocument();
+      expect(within(region).queryByRole("button", { name: "검증 취소" })).toBeNull();
+      view.unmount();
+    }
   });
 
   it("완료된 후속 검토는 프로그램(E③) 판정 딱지로 보인다(모델 판정 글이 아님)", async () => {
