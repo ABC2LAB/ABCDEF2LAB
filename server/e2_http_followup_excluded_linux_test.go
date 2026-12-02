@@ -215,3 +215,39 @@ func TestE2HTTPFactoryEnforcesCarriedExcludedPaths(t *testing.T) {
 		t.Fatalf("target received %v", received)
 	}
 }
+
+// 이행점검 후속(followup_only) 정책도 원본 워크플로 회차의 운영자 제외 경로를 최상위 칸으로 이어받는다(작업 16 종단 발견 —
+// 워크플로 칸을 지우면 제외 경로 집행이 빠졌다). 후속 정책 검사는 이어받은 목록을 받고, 워크플로 칸은 여전히 거부한다.
+func TestFollowupOnlyPolicyCarriesExcludedPaths(t *testing.T) {
+	cfg, _, policy := e2HostPolicyFixture(t)
+	policy.FollowupOnly = true
+	policy.CaseRef = "followup-" + strings.Repeat("a", 64)
+	policy.ApprovalMode = e2proxy.ApprovalPreauthorizedScope
+	policy.HeaderMode = e2proxy.HeaderTestAccountPassthrough
+	policy.Auth = &E2HTTPFileAuth{ModelLogin: true, PasswordResponse: e2proxy.PasswordResponseModelVisible,
+		Accounts: []E2HTTPFileAuthAccount{
+			{Label: "acct-a", Credential: authCredentialPin(t, cfg.AuthorityRoot, "acct-a.json", "a", "p-a")},
+			{Label: "acct-b", Credential: authCredentialPin(t, cfg.AuthorityRoot, "acct-b.json", "b", "p-b")},
+		}}
+	origin := "https://example.invalid"
+	policy.Rules = []E2HTTPFileRule{
+		{Ref: "followup-login", Origin: origin, ConnectIP: "127.0.0.1", PathPrefix: "/login", PathMatch: "exact", PathScopeRef: "followup-login", Methods: []string{"POST"}},
+		{Ref: "followup-object", Origin: origin, ConnectIP: "127.0.0.1", PathPrefix: "/read/item", PathMatch: "exact", PathScopeRef: "followup-object", Methods: []string{"GET"}},
+	}
+	policy.MaxRequests, policy.Limits.MaxAttempts, policy.Limits.MaxCalls = 10, 10, 10
+	policy.Limits.MaxConcurrent = 1
+	policy.ExcludedPaths = []string{"/logout", "/read/admin"}
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := ValidateE2HTTPRunPolicyDocument(raw)
+	if err != nil || !validE2HTTPFollowupPolicy(got) || len(got.ExcludedPathList()) != 2 {
+		t.Fatalf("followup policy with carried exclusions rejected: %v", err)
+	}
+	policy.Workflow = &E2HTTPWorkflowPolicy{Format: diagnosisflow.Version, Mode: "ai_auto_v1", InputSHA256: strings.Repeat("a", 64)}
+	policy.ExcludedPaths = nil
+	if validE2HTTPFollowupPolicy(policy) {
+		t.Fatal("followup policy accepted a workflow block")
+	}
+}
