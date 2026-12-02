@@ -83,20 +83,25 @@ it("원 조각 hatch 는 같은 색 빗금(패턴)으로 그리고 범례 칸도
 });
 
 it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + 수 줄(사용자 12/01 예시), 점검별은 위험도 딱지 + 수", () => {
-  const v = (sev: Vuln["sev"]): Vuln => ({
-    key: sev,
+  const v = (sev: Vuln["sev"], verdict: Vuln["verdict"] = "c"): Vuln => ({
+    key: `${sev}-${verdict}`,
     title: sev,
     sev,
-    verdict: "c",
+    verdict,
     entry: null,
     fix: false,
     at: "x",
     where: null,
   });
-  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none")])} />);
+  render(
+    <DonutLegend
+      parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none"), v("none", "r"), v("none", "u")])}
+    />,
+  );
   const rows = screen.getAllByRole("listitem");
-  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01)
-  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1"]);
+  // 확정이 아닌 위험도 미평가는 통합 대시보드 범례에 없고(사용자 12/01), 확정 미평가만 맨 뒤 조각으로 센다(팀 결정 12/02)
+  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1", "위험도 미평가1"]);
+  expect((rows[5]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-gray-2)");
   // 딱지가 아니라 점 + 이름, 점 색 = 원형 조각 색
   expect(rows[0]?.querySelector(`.${s.sev}`)).toBeNull();
   expect((rows[0]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-crit)");

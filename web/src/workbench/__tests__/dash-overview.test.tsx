@@ -603,12 +603,13 @@ it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 �
 it("위험도 미평가를 뺀 수라는 것을 한 줄로 알린다 — 뺀 줄이 없으면 두지 않는다(#1040 이경준 리뷰 P3)", () => {
   expect(unratedNoteText(0)).toBeNull();
   const note = unratedNoteText(3);
-  expect(note).toMatch(/위험도 미평가 3건/);
+  expect(note).toMatch(/확정이 아닌 위험도 미평가 3건/);
   expect(note).toMatch(/조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요/);
+  expect(note).toMatch(/확정은 위험도 미평가여도 넣어요/);
   expect(note).toMatch(/보고서 취약점 목록/);
 });
 
-it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + 정보성은 있을 때만, 위험도 미평가는 넣지 않는다(사용자 12/01)", () => {
+it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + 정보성은 있을 때만, 확정이 아닌 위험도 미평가는 넣지 않는다(사용자 12/01)", () => {
   const items = [
     vuln("a", "c", "hi", "x"),
     vuln("i", "r", "info", "x"),
@@ -624,6 +625,18 @@ it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + �
     ["정보성", 1],
   ]);
   // 가운데 수(조각 합)도 미평가를 빼고 센다
+  expect(parts.reduce((n, p) => n + p.n, 0)).toBe(2);
+});
+
+it("원형: 확정은 위험도 미평가여도 '위험도 미평가' 조각으로 센다 — E③ 확정은 등급이 없어 미평가로 온다(팀 결정 12/02)", () => {
+  const parts = sevParts([vuln("a", "c", "hi", "x"), vuln("e3", "c", "none", "x"), vuln("b", "r", "none", "x")]);
+  expect(parts.map((p) => [p.name, p.n])).toEqual([
+    ["심각", 0],
+    ["높음", 1],
+    ["중간", 0],
+    ["낮음", 0],
+    ["위험도 미평가", 1],
+  ]);
   expect(parts.reduce((n, p) => n + p.n, 0)).toBe(2);
 });
 
@@ -900,6 +913,15 @@ it("대시보드 취약점 줄은 이행점검을 합친 뒤 위험도 미평가
   );
   // L1(미평가)은 빠지고, 그 줄을 근거로 다시 관찰된 P1 은 앞 점검 줄로 또 생기지 않는다
   expect(out.map((x) => x.it.key)).toEqual(["L2"]);
+  // 확정 미평가(E③ 확정)는 남고, 앞 점검 조치의 근거 줄이면 그 이행점검 표시를 그대로 받는다(팀 결정 12/02)
+  const confirmed: VulnRow[] = [{ ...lastRows[0], it: { ...lastRows[0].it, verdict: "c" } } as VulnRow, lastRows[1]];
+  const kept = ratedVulnRows(confirmed, [pair], new Map([["10>20", { state: "ok" as const, value: page }]]), (r) =>
+    runs.get(r.id),
+  );
+  expect(kept.map((x) => [x.it.key, x.it.sev, x.fu])).toEqual([
+    ["L2", "hi", "none"],
+    ["L1", "none", "reproduced"],
+  ]);
 });
 
 it("전체 취약점 표: 이행점검 칸은 점검 · 미점검 두 가지만 보이고(실제 결과는 마우스 글), 이행점검 거르기 버튼은 없다(사용자 12/01)", () => {
@@ -949,23 +971,27 @@ it("전체 취약점 표: 위험도 버튼은 전체 + 있는 위험도만(위�
   expect(titles()).toHaveLength(4);
 });
 
-it("전체 취약점 표: 위험도 미평가 줄은 표 · 거르기 버튼 · 수에 넣지 않는다 — 다 미평가면 그렇다고 적는다(사용자 12/01)", () => {
+it("전체 취약점 표: 확정이 아닌 위험도 미평가 줄은 표 · 거르기 버튼 · 수에 넣지 않는다(사용자 12/01), 확정 미평가는 넣는다(팀 결정 12/02) — 다 빠지면 그렇다고 적는다", () => {
   const rows: VulnRow[] = [
     vrow(vuln("a", "c", "hi", "2026-11-28T01:00:00Z")),
     vrow(vuln("b", "c", "none", "2026-11-28T01:00:00Z")),
     vrow(vuln("c", "r", "none", "2026-11-28T01:00:00Z"), "b.example"),
   ];
   render(<VulnTable rows={rows} onOpen={noop} />);
-  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("취약점 a")]);
+  // 확정(b)은 위험도 미평가여도 '위험도 미평가' 딱지로 남고(팀 결정 12/02), 확정이 아닌 미평가(c)만 빠진다
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    expect.stringContaining("취약점 a"),
+    expect.stringMatching(/위험도 미평가.*취약점 b/),
+  ]);
   expect(
     within(screen.getByRole("group", { name: "위험도로 거르기" }))
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["전체1", "높음1"]);
-  // 미평가 줄만 있는 대상은 대상 고르기에도 없다(대상이 하나뿐이라 고르기 칸이 없음)
+  ).toEqual(["전체2", "높음1", "위험도 미평가1"]);
+  // 확정이 아닌 미평가 줄만 있는 대상은 대상 고르기에도 없다(대상이 하나뿐이라 고르기 칸이 없음)
   expect(screen.queryByRole("combobox", { name: "대상" })).toBeNull();
   cleanup();
-  render(<VulnTable rows={rows.slice(1)} onOpen={noop} />);
+  render(<VulnTable rows={rows.slice(2)} onOpen={noop} />);
   expect(screen.getByText("위험도가 매겨진 취약점이 없어요")).toBeInTheDocument();
 });
 
@@ -984,7 +1010,12 @@ it("조치 현황: 조치 완료 = 수정 확인, 수정 미확인 = 나머지, 
       run(
         stat({
           confirmed: 3,
-          items: [...["p", "q", "r"].map((k) => vuln(k, "c", "hi", "x")), vuln("n", "r", "none", "x")],
+          items: [
+            ...["p", "q"].map((k) => vuln(k, "c", "hi", "x")),
+            // 확정 미평가는 센다(팀 결정 12/02)
+            vuln("r", "c", "none", "x"),
+            vuln("n", "r", "none", "x"),
+          ],
           task: "20",
         }),
       ),
