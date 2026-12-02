@@ -47,8 +47,13 @@ type Behavior struct {
 	NoObjectID bool
 	// SubjectID는 신원 응답의 사용자 식별자다. 빈 값이면 식별자를 못 찾은 경우다.
 	SubjectID string
-	// Data는 기능 조회 응답의 데이터 위치 값이다(같은 값이면 같은 digest). 빈 값이면 위치에 값이 없는 경우다.
+	// Data는 기능 조회 응답의 데이터 위치 값이다(같은 값이면 같은 digest). 빈 값이면 위치에 값이 없는 경우다. 객체 조회(R1)에서는
+	// 소유자 전용 칸 값 전체다.
 	Data string
+	// OwnerID는 객체 조회 응답의 소유자 칸 값이다(신원 SubjectID와 같은 값이면 같은 digest). 빈 값이면 소유자 칸을 못 찾은 경우다.
+	OwnerID string
+	// Reflected는 객체 조회의 소유자 전용 값에 요청 객체 ID가 들어 있었다고 E²가 본 경우다.
+	Reflected bool
 }
 
 // Call은 Transport가 받은 요청 기록이다(표식 값은 남기지 않는다).
@@ -165,6 +170,12 @@ func (t *Transport) FunctionRead(_ context.Context, req e3contract.FunctionReadR
 		Timeout: req.Timeout, FunctionRef: req.Spec.Ref}, req.Binding, e3contract.CallRef{}, "", nil)
 }
 
+// ObjectRead는 읽기 기반 수평 비교(R1)의 객체 조회다. 세션 없음 문맥은 계정 라벨이 비어 있다.
+func (t *Transport) ObjectRead(_ context.Context, req e3contract.ObjectReadRequest) (e3contract.Observation, error) {
+	return t.do(Call{Key: Key{e3contract.PurposeObjectRead, req.Role, req.Spec.ResourceType}, Account: req.AccountLabel, ObjectID: req.Spec.ObjectID,
+		Path: req.Spec.Path, Timeout: req.Timeout, FunctionRef: req.Spec.Ref}, req.Binding, e3contract.CallRef{}, "", nil)
+}
+
 // do는 요청 하나를 처리한다. markerBytes는 생성이면 보낼 본문, 조회면 검사할 표식이다.
 func (t *Transport) do(c Call, b e3contract.RunBinding, create e3contract.CallRef, field string,
 	markerBytes []byte) (e3contract.Observation, error) {
@@ -257,6 +268,15 @@ func (t *Transport) respond(o *e3contract.Observation, be Behavior, b e3contract
 		o.RequestMarkerFree = true
 		if be.Data != "" {
 			o.DataDigest, o.DataPresent = digest(b.RunRef, "data", be.Data), true
+		}
+	case e3contract.PurposeObjectRead:
+		o.RequestMarkerFree = true
+		if be.Data != "" {
+			o.DataDigest, o.DataPresent, o.DataReflected = digest(b.RunRef, "data", be.Data), true, be.Reflected
+		}
+		if be.OwnerID != "" && o.Normal == oracle.StateYes {
+			// 신원 digest와 같은 계산이다(같은 값이면 같은 digest).
+			o.OwnerDigest = digest(b.RunRef, be.OwnerID)
 		}
 	case e3contract.PurposeCreate:
 		if !be.NoObjectID {
