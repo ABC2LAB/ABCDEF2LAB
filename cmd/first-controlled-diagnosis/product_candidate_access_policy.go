@@ -10,13 +10,16 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/responseevidence"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -73,10 +76,12 @@ type candidateAccessObservationView struct {
 	RoleReconfirmRequired bool   `json:"role_reconfirm_required,omitempty"`
 	StatusCode            int    `json:"status_code"`
 	// query·queryKeys는 원래 요청의 쿼리 원문(시도 기록, 기록하지 못했으면 빈 값)과 감사된 진단 관찰의 쿼리 키 목록이다. 읽기 기반
-	// 쿼리 ID 객체 결속(R1)에만 쓰고 화면 응답에는 싣지 않는다.
+	// 쿼리 ID 객체 결속(R1)과 기능 정확 쿼리 결속(R4)에만 쓰고 화면 응답에는 싣지 않는다.
 	query       string
 	queryKeys   []string
 	queryAbsent bool
+	// dataPaths는 원본 응답 구조 근거에서 고른 기능 비교 데이터 위치 후보다(R4, 값 없음, 화면 응답에는 data_paths로만 싣는다).
+	dataPaths []string
 }
 
 type candidateAccessPolicyView struct {
@@ -91,6 +96,8 @@ type candidateAccessPolicyView struct {
 	Supersedes string                 `json:"supersedes,omitempty"`
 	// Reused는 이 후보가 아닌 다른 후보·회차에서 받은 답을 같은 범위로 다시 쓴 것인지다.
 	Reused bool `json:"reused"`
+	// DataPath는 운영자가 확인한 관리자 전용 보호 데이터 위치다(기능 수준, R4). 없으면 본문 전체 비교다.
+	DataPath string `json:"data_path,omitempty"`
 }
 
 type candidateAccessPolicyBody struct {
@@ -105,6 +112,9 @@ type candidateAccessPolicyBody struct {
 	// 실행은 운영자가 후보를 고른 뒤 준비 서비스가 조건을 다시 보고서만 연다.
 	VerificationReady bool     `json:"verification_ready"`
 	Missing           []string `json:"missing"`
+	// DataPaths는 기능 수준 후보의 관리자 전용 데이터 위치 후보다(R4). 원본 응답 구조 근거에서 프로그램이 고른 JSON 객체 칸 경로이며
+	// 값은 없다. 운영자가 그중 하나를 고르면 정책 답(data_path)으로 남는다. 근거가 없으면 비어 있다(본문 전체 비교만).
+	DataPaths []string `json:"data_paths,omitempty"`
 }
 
 func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter, r *http.Request, job *diagnosisprep.Job, candidateID int64) {
@@ -122,6 +132,7 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 		Choice         string `json:"choice"`
 		Note           string `json:"note,omitempty"`
 		ReadOnly       bool   `json:"read_only,omitempty"`
+		DataPath       string `json:"data_path,omitempty"`
 		Supersedes     string `json:"supersedes,omitempty"`
 	}
 	if r.Method == http.MethodPost {
@@ -167,9 +178,13 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 		case scope == nil:
 			writeAccessPolicyError(w, http.StatusConflict, "access_policy_not_applicable")
 			return
+		case input.DataPath != "" && (view.Observation == nil || !containsString(view.Observation.dataPaths, input.DataPath)):
+			// 관리자 전용 데이터 위치는 원본 관찰 응답 구조에 있는 위치만 받는다(R4). 재현 결과를 보고 고르는 위치가 아니다.
+			writeAccessPolicyError(w, http.StatusBadRequest, "function_data_path_unobserved")
+			return
 		}
 		_, err := b.product.targets.putAccessPolicy("ARTEX", job.Scope.TargetRef, accessPolicyInput{Scope: *scope, Choice: input.Choice, Note: input.Note,
-			ReadOnly: input.ReadOnly, Supersedes: input.Supersedes, Source: accessPolicySource{TaskID: job.TaskID, CandidateID: read.Candidate.ID,
+			ReadOnly: input.ReadOnly, DataPath: input.DataPath, Supersedes: input.Supersedes, Source: accessPolicySource{TaskID: job.TaskID, CandidateID: read.Candidate.ID,
 				EvidenceDigest: read.Candidate.EvidenceDigest, CallRef: read.Candidate.CallRef}})
 		var status int
 		switch {
@@ -224,6 +239,9 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		return out, nil
 	}
 	out.Observation = obs
+	if out.Kind == accessPolicyFunction {
+		out.DataPaths = obs.dataPaths
+	}
 	scope := accessPolicyScope{Kind: out.Kind, Method: obs.Method, PathTemplate: obs.Template}
 	policy, ok, err := b.product.targets.currentAccessPolicy("ARTEX", job.Scope.TargetRef, scope)
 	switch {
@@ -235,7 +253,8 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		out.Status = accessStatusAvailable
 	}
 	if err == nil && ok {
-		out.Policy = &candidateAccessPolicyView{ID: policy.ID, Digest: policy.Digest, Choice: policy.Choice, Note: policy.Note, ReadOnly: policy.ReadOnly, Structured: policy.Structured,
+		out.Policy = &candidateAccessPolicyView{ID: policy.ID, Digest: policy.Digest, Choice: policy.Choice, Note: policy.Note, ReadOnly: policy.ReadOnly,
+			DataPath: policy.DataPath, Structured: policy.Structured,
 			StatedBy: policy.StatedBy, StatedAt: policy.StatedAt, Supersedes: policy.Supersedes,
 			Reused: policy.Source.TaskID != job.TaskID || policy.Source.CandidateID != c.ID}
 	}
@@ -320,7 +339,7 @@ func (b *urlPreparationRuntime) candidateAccessObservation(job *diagnosisprep.Jo
 	}
 	o := read.Original.Source.Observation
 	view := &candidateAccessObservationView{Method: o.Method, AuthContext: o.RequestAuthContext, StatusCode: o.StatusCode,
-		queryKeys: append([]string(nil), o.RequestQueryKeys...)}
+		queryKeys: append([]string(nil), o.RequestQueryKeys...), dataPaths: functionDataPathsOf(read.Original.ResponseEvidence)}
 	binding, err := openRunBinding(b.config.RunsDir, job.ID)
 	if err != nil {
 		return view
@@ -343,4 +362,32 @@ func writeAccessPolicyError(w http.ResponseWriter, status int, reason string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
+}
+
+// maxFunctionDataPaths는 화면에 내는 기능 비교 데이터 위치 후보 수 상한이다(응답 구조 근거의 칸 수 상한 안).
+const maxFunctionDataPaths = 64
+
+// functionDataPathsOf는 원본 응답 구조 근거(값 없음)에서 기능 비교 데이터 위치 후보를 고른다(R4). 끝까지 추출한 JSON 근거만 쓰고,
+// 오류 모양·중복 키 응답은 위치가 모호해 쓰지 않는다. 배열 원소 경로·빈 값·bool·null·보호 값 칸은 공통 성공 표시나 빈 데이터와
+// 구별되지 않거나 비교할 수 없어 뺀다. LLM 추정이 아니라 실제 관찰 구조에서 고른다.
+func functionDataPathsOf(ev *candidateverify.SelectedResponseEvidence) []string {
+	if ev == nil || ev.Evidence.State != responseevidence.StateComplete || ev.Evidence.JSON == nil || ev.Evidence.JSON.ErrorShape ||
+		ev.Evidence.JSON.DuplicateKeys {
+		return nil
+	}
+	var out []string
+	for _, f := range ev.Evidence.JSON.Fields {
+		if f.Empty || f.Protected || strings.Contains(f.Path, "[") || !validFunctionDataPath(f.Path) {
+			continue
+		}
+		switch f.Type {
+		case "object", "array", "string", "number":
+			out = append(out, f.Path)
+		}
+	}
+	sort.Strings(out)
+	if len(out) > maxFunctionDataPaths {
+		out = out[:maxFunctionDataPaths]
+	}
+	return out
 }

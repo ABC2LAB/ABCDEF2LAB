@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/responseevidence"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -25,7 +26,7 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{{Label: "tester-b", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "b.json", SHA256: sha}}}
 	})
 	attempt := strings.Repeat("c", 32)
-	row, _ := json.Marshal(server.E2AttemptPatternRow{AttemptID: attempt, ObservedPath: "/api/Orders/5", DisplayVersion: server.E2AttemptObservedDisplayVersion,
+	row, _ := json.Marshal(server.E2AttemptPatternRow{AttemptID: attempt, ObservedPath: "/api/Orders/5", QueryAbsent: true, DisplayVersion: server.E2AttemptObservedDisplayVersion,
 		RequestAuthContext: "cookie", RequestAccountRef: server.CandidateAccountRevision("tester-b", sha)})
 	writeState(t, filepath.Join(runsDir, liveJob, "state"), server.E2AttemptPatternsFile, append(row, '\n'))
 	b := &urlPreparationRuntime{product: &productRuntime{targets: r}, config: urlPreparationInstallation{RunsDir: runsDir}}
@@ -74,12 +75,24 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if containsAll(v.Missing, accessMissingPolicy) || !containsAll(v.Missing, accessWaitDeclarationMissing) || v.VerificationReady {
 		t.Fatalf("missing after owner_only: %+v", v.Missing)
 	}
-	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 수직 비교(D1) 준비 조건을 따로 본다: 가변 조각 경로는 정확한 기능 하나가
-	// 아니고, 관리자 진술 계정이 없으면 준비되지 않는다(객체 수준 정책·선언을 재사용하지 않는다).
+	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 수직 비교(D1) 준비 조건을 따로 본다: 가변 조각 경로는 관찰한 구체 경로 그대로
+	// 비교할 수 있지만(R4) 관리자 진술 계정이 없으면 준비되지 않는다(객체 수준 정책·선언을 재사용하지 않는다). 응답 구조 근거가 없으면
+	// 데이터 위치 후보가 없다(본문 전체 비교만).
 	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(3, "bfla"), Original: original}); v.Status != accessStatusNeeded || v.Kind != accessPolicyFunction ||
-		v.Policy != nil || v.VerificationReady || containsAll(v.Missing, accessMissingFollowup) ||
-		!containsAll(v.Missing, accessMissingPolicy, accessWaitFunctionPath, accessWaitAdminMissing) {
+		v.Policy != nil || v.VerificationReady || containsAll(v.Missing, accessMissingFollowup) || containsAll(v.Missing, accessWaitFunctionPath) ||
+		!containsAll(v.Missing, accessMissingPolicy, accessWaitAdminMissing) || len(v.DataPaths) != 0 {
 		t.Fatalf("function candidate reused object policy: %+v", v)
+	}
+	// 원본 응답 구조 근거가 있으면 기능 수준 후보에만 데이터 위치 후보를 낸다(값 없음, 배열 원소·bool 제외). 객체 수준 후보에는 없다.
+	withEvidence := *original
+	withEvidence.ResponseEvidence = &candidateverify.SelectedResponseEvidence{Evidence: responseevidence.Evidence{State: responseevidence.StateComplete,
+		JSON: &responseevidence.JSONStructure{Fields: []responseevidence.JSONField{{Path: "orders", Type: "array"}, {Path: "orders[].total", Type: "number"},
+			{Path: "success", Type: "bool"}, {Path: "summary", Type: "object"}}}}}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(3, "bfla"), Original: &withEvidence}); strings.Join(v.DataPaths, ",") != "orders,summary" {
+		t.Fatalf("function data paths: %+v", v.DataPaths)
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(2, "bola"), Original: &withEvidence}); len(v.DataPaths) != 0 {
+		t.Fatalf("object candidate got data paths: %+v", v.DataPaths)
 	}
 	// 역할 재확인 필요 계정의 관찰은 역할 사유가 붙는다
 	runsDir2, _ := liveRunFixtureWith(t, nil, func(p *server.E2HTTPFilePolicy) {

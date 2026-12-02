@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"sort"
 	"strconv"
 
@@ -30,7 +31,30 @@ const (
 	accessWaitPolicyNotAdminOnly  = "policy_not_admin_only"
 	accessWaitAdminMissing        = "admin_account_missing"
 	accessWaitFunctionPath        = "function_path_unsupported"
+	// function_data_path_unobserved: 정책 답의 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조 근거에 없다(R4, 다른 후보에서 다시 쓴
+	// 정책이거나 근거가 기록되지 않은 이전 행). 위치를 추측하거나 본문 전체로 바꾸지 않는다.
+	accessWaitFunctionDataPath = "function_data_path_unobserved"
 )
+
+// functionQueryOf는 기능 관찰의 정준 쿼리 원문이다(R4). 원문을 기록했고, url.Values.Encode 정준 모양이며, 그 키 목록이 감사된 진단
+// 관찰의 키 목록과 같을 때만 돌려준다. 그 밖은 빈 값(쿼리 없는 기능이거나 재현 불가)이다.
+func functionQueryOf(obs *candidateAccessObservationView) string {
+	if obs == nil || obs.query == "" || len(obs.queryKeys) == 0 {
+		return ""
+	}
+	values, err := url.ParseQuery(obs.query)
+	if err != nil || values.Encode() != obs.query || len(values) != len(obs.queryKeys) {
+		return ""
+	}
+	seen := make(map[string]bool, len(obs.queryKeys))
+	for _, key := range obs.queryKeys {
+		if seen[key] || len(values[key]) != 1 {
+			return ""
+		}
+		seen[key] = true
+	}
+	return obs.query
+}
 
 // accessPolicyFromDeclarationPrefix는 지금 E③ 선언의 그 종류 owner_only를 재사용한 정책 표시 ID의 머리다(운영자가 선언에서 이미
 // 확인한 규칙). 뒤는 선언 digest 앞 32자리다. 정책 저널 판(ap-…)이 아니므로 그 답을 바꿀 때 supersedes로 쓰지 않는다.
@@ -91,10 +115,21 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 	function := e3contract.FunctionSpec{Ref: accessReviewCandidateRef(candidateID), DataPath: "."}
 	if obs != nil {
 		function.Path = obs.Path
+		// 쿼리가 있던 기능(R4)은 관찰한 정준 쿼리 원문 그대로 한 모양만 다시 읽는다. 감사된 진단 관찰의 키 목록과 원문의 키가 같아야 한다.
+		function.Query = functionQueryOf(obs)
 	}
-	// 정확한 기능 하나만 비교한다: GET이고, 관찰 경로가 가린 조각 없는 경로 틀과 같아야 한다(가변 ID 경로는 객체 수준 비교다).
-	if obs == nil || obs.Method != "GET" || obs.Path == "" || obs.Path != obs.Template || !function.Valid() {
+	// 정확한 기능 하나만 비교한다(R4): GET이고, 관찰한 구체 경로(가변 조각이 있어도 그 값 그대로 — 틀로 일반화하지 않음)와 정준 쿼리
+	// 원문 그대로다. 쿼리 키가 감사됐는데 원문을 기록하지 못했거나 정준 모양이 아니면 같은 요청이라고 증명할 수 없어 대기다.
+	if obs == nil || obs.Method != "GET" || obs.Path == "" || (function.Query == "") != obs.queryAbsent ||
+		function.Query == "" && (obs.query != "" || len(obs.queryKeys) != 0) || !function.Valid() {
 		waiting = append(waiting, accessWaitFunctionPath)
+	}
+	// 관리자 전용 보호 데이터 위치(R4): 정책 답에 위치가 있으면 원본 관찰 응답 구조에 있는 위치여야 한다(정책을 다른 후보에서 다시 쓸 때도).
+	if journal != nil && journal.DataPath != "" {
+		function.DataPath = journal.DataPath
+		if obs == nil || !containsString(obs.dataPaths, journal.DataPath) {
+			waiting = append(waiting, accessWaitFunctionDataPath)
+		}
 	}
 	switch {
 	case journal == nil || journal.Choice == "unknown" || journal.Structured.MemberAccess == "unknown":
@@ -129,7 +164,8 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 		exception = oracle.ResolvedNone
 	}
 	return nil, &accessReviewPlan{kind: accessPolicyFunction, record: rec, declaration: decl, declarationDigest: digest,
-		policyDigest: journal.Digest, candidate: e3contract.Candidate{Ref: function.Ref, Method: obs.Method, PathPattern: obs.Template},
+		// 기능 후보의 결속 경로는 관찰한 구체 정확 경로다(가변 조각을 틀로 일반화하지 않는다, R4).
+		policyDigest: journal.Digest, candidate: e3contract.Candidate{Ref: function.Ref, Method: obs.Method, PathPattern: function.Path},
 		function: function, privileged: admins[0], unprivileged: member,
 		vertical: e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: exception, ReadOnly: true, Registered: true},
 		applied:  appliedOperatorPolicy(report.AccessClassBFLA, false, job, candidateID, journal)}

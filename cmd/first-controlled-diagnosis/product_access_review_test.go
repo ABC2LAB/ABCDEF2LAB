@@ -4,10 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/responseevidence"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -168,7 +170,7 @@ func TestFunctionReviewReadiness(t *testing.T) {
 	}
 	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
 	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
-	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users"}
+	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", queryAbsent: true}
 	waitFor := func(o *candidateAccessObservationView, journal *productAccessPolicy) ([]string, *accessReviewPlan) {
 		t.Helper()
 		return b.reviewReadiness(accessPolicyFunction, job, o, 11, journal)
@@ -230,9 +232,17 @@ func TestFunctionReviewReadiness(t *testing.T) {
 		t.Fatal("unchanged function plan rejected")
 	}
 	for _, o := range []*candidateAccessObservationView{
+		// 이전 시도 행과 값 없는 '?'는 쿼리 부재를 증명하지 못한다.
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users"},
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", queryAbsent: true, queryKeys: []string{"scope"}},
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", queryAbsent: true, query: "scope=all"},
 		{Method: "POST", Path: "/app/admin/users", Template: "/app/admin/users"},
-		{Method: "GET", Path: "/app/admin/users/5", Template: "/app/admin/users/{id}"},
 		{Method: "GET", Path: "/app/admin/%75sers", Template: "/app/admin/%75sers"},
+		// 쿼리 키가 감사됐는데 원문이 없거나(이전 행) 정준 모양이 아니거나 키 목록이 다르면 같은 요청이라고 증명할 수 없다(R4).
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", queryKeys: []string{"scope"}},
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", query: "view=full&scope=all", queryKeys: []string{"scope", "view"}},
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", query: "scope=all&view=full", queryKeys: []string{"scope"}},
+		{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users", query: "scope=a&scope=b", queryKeys: []string{"scope"}},
 		{Method: "GET", Path: "/", Template: "/"},
 		{Method: "GET"},
 	} {
@@ -269,5 +279,133 @@ func TestAccessReviewOutcomeFunctionDenied(t *testing.T) {
 	res.Verdicts[0].ProductReasons, res.Verdicts[0].Value = nil, oracle.Confirmed
 	if v, r := accessReviewOutcome(res, ref); v != "confirmed" || r != server.AccessReviewReasonConfirmed {
 		t.Fatalf("confirmed function: %s %s", v, r)
+	}
+}
+
+// 가변 경로·쿼리 기능과 관리자 전용 데이터 위치(R4): 관찰한 구체 경로·정준 쿼리 그대로, 데이터 위치는 원본 응답 구조에 있는 위치만
+// 실행 계획에 동결된다. 다른 후보에서 다시 쓴 정책의 위치가 이 후보 응답 구조에 없으면 대기다.
+func TestFunctionReviewReadinessExactPathQueryAndDataPath(t *testing.T) {
+	r, root, target, _ := declarationTestTarget(t)
+	for label, role := range map[string]string{"admin-a": diagnosisprep.AccountRoleAdmin, "tester-a": diagnosisprep.AccountRoleMember} {
+		if _, err := r.registerAccount("ARTEX", target.ID, label); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountCredential("ARTEX", target.ID, label, diagnosisprep.AccountCredential{Username: "u-" + label, Password: "p-" + label}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountRole("ARTEX", target.ID, label, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
+	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	src := accessPolicySource{TaskID: "9", CandidateID: 11, EvidenceDigest: strings.Repeat("d", 64), CallRef: "call-1"}
+
+	// 가변 경로 기능: 틀이 아니라 관찰한 구체 경로 하나만 비교한다.
+	varScope := accessPolicyScope{Kind: accessPolicyFunction, Method: "GET", PathTemplate: "/app/admin/reports/{id}"}
+	varPolicy, err := r.putAccessPolicy("ARTEX", target.ID, accessPolicyInput{Scope: varScope, Choice: "admin_only", ReadOnly: true, Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	varObs := &candidateAccessObservationView{Method: "GET", Path: "/app/admin/reports/7", Template: "/app/admin/reports/{id}", queryAbsent: true}
+	w, plan := b.reviewReadiness(accessPolicyFunction, job, varObs, 11, &varPolicy)
+	if len(w) != 0 || plan == nil || plan.function != (e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/reports/7", DataPath: "."}) ||
+		plan.candidate.PathPattern != "/app/admin/reports/7" {
+		t.Fatalf("variable path function plan: %v %+v", w, plan)
+	}
+
+	// 쿼리 기능: 감사된 키 목록과 같은 정준 쿼리 원문 그대로.
+	scope := accessPolicyScope{Kind: accessPolicyFunction, Method: "GET", PathTemplate: "/app/admin/users"}
+	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/admin/users", Template: "/app/admin/users",
+		query: "scope=all&view=full", queryKeys: []string{"scope", "view"}, dataPaths: []string{"summary", "users"}}
+	whole, err := r.putAccessPolicy("ARTEX", target.ID, accessPolicyInput{Scope: scope, Choice: "admin_only", ReadOnly: true, Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, plan = b.reviewReadiness(accessPolicyFunction, job, obs, 11, &whole)
+	if len(w) != 0 || plan == nil || plan.function != (e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/users", Query: "scope=all&view=full", DataPath: "."}) {
+		t.Fatalf("query function plan: %v %+v", w, plan)
+	}
+	wholePlan := plan
+	// 감사 목록에 키 중복이 있으면 쿼리의 다른 키를 감사했다고 간주할 수 없다.
+	duplicateKeys := *obs
+	duplicateKeys.queryKeys = []string{"scope", "scope"}
+	if w, plan := b.reviewReadiness(accessPolicyFunction, job, &duplicateKeys, 11, &whole); plan != nil || !containsAll(w, accessWaitFunctionPath) {
+		t.Fatalf("duplicate audit keys: %v %+v", w, plan)
+	}
+
+	// 데이터 위치: 기능 정책에만, 배열 원소·본문 전체 표기·잘못된 모양은 받지 않는다.
+	for _, in := range []accessPolicyInput{
+		{Scope: accessPolicyScope{Kind: accessPolicyObject, Method: "GET", PathTemplate: "/app/notes/{id}"}, Choice: "owner_only", DataPath: "users", Source: src},
+		{Scope: scope, Choice: "admin_only", ReadOnly: true, DataPath: "users[]", Supersedes: whole.ID, Source: src},
+		{Scope: scope, Choice: "admin_only", ReadOnly: true, DataPath: ".", Supersedes: whole.ID, Source: src},
+		{Scope: scope, Choice: "admin_only", ReadOnly: true, DataPath: "users..email", Supersedes: whole.ID, Source: src},
+		{Scope: scope, Choice: "admin_only", ReadOnly: true, DataPath: "{key}", Supersedes: whole.ID, Source: src},
+	} {
+		if _, err := r.putAccessPolicy("ARTEX", target.ID, in); err == nil {
+			t.Fatalf("invalid data path accepted: %+v", in)
+		}
+	}
+	located, err := r.putAccessPolicy("ARTEX", target.ID, accessPolicyInput{Scope: scope, Choice: "admin_only", ReadOnly: true, DataPath: "users",
+		Supersedes: whole.ID, Source: src})
+	if err != nil || located.ID == whole.ID || located.Digest == whole.Digest {
+		t.Fatalf("data path not stored as a new version: %v", err)
+	}
+	if b.accessReviewPlanCurrent(job, obs, 11, wholePlan) {
+		t.Fatal("data path changed during execution but old plan stayed current")
+	}
+	w, plan = b.reviewReadiness(accessPolicyFunction, job, obs, 11, &located)
+	if len(w) != 0 || plan == nil || plan.function.DataPath != "users" || plan.policyDigest != located.Digest {
+		t.Fatalf("data path plan: %v %+v", w, plan)
+	}
+	// 같은 범위 다른 후보(응답 구조에 그 위치 없음)에서 다시 쓰면 위치를 추측하지 않고 대기다.
+	other := *obs
+	other.dataPaths = []string{"summary"}
+	if w, plan := b.reviewReadiness(accessPolicyFunction, job, &other, 12, &located); plan != nil || !containsAll(w, accessWaitFunctionDataPath) {
+		t.Fatalf("unobserved data path: %v %+v", w, plan)
+	}
+	// 다시 열어도 위치와 digest가 그대로다(재생 검증).
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newProductTargetRegistry(root, r.policy, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok, _ := reopened.currentAccessPolicy("ARTEX", target.ID, scope); !ok || p.DataPath != "users" || p.Digest != located.Digest {
+		t.Fatalf("replayed data path: %+v %v", p, ok)
+	}
+}
+
+// 비교 위치 후보는 끝까지 추출한 JSON 응답 구조에서 배열 원소·빈 값·bool·null·보호 칸을 뺀 객체 칸만이다(R4, 값 없음).
+func TestFunctionDataPathsOf(t *testing.T) {
+	ev := &candidateverify.SelectedResponseEvidence{Evidence: responseevidence.Evidence{State: responseevidence.StateComplete,
+		JSON: &responseevidence.JSONStructure{Fields: []responseevidence.JSONField{
+			{Path: "users", Type: "array"},
+			{Path: "users[]", Type: "object"},
+			{Path: "users[].email", Type: "string"},
+			{Path: "summary", Type: "object"},
+			{Path: "summary.total", Type: "number"},
+			{Path: "success", Type: "bool"},
+			{Path: "note", Type: "null"},
+			{Path: "empty", Type: "string", Empty: true},
+			{Path: "token", Type: "string", Protected: true},
+			{Path: "{key}", Type: "string"},
+		}}}}
+	if got := functionDataPathsOf(ev); strings.Join(got, ",") != "summary,summary.total,users" {
+		t.Fatalf("data paths: %v", got)
+	}
+	for name, bad := range map[string]*candidateverify.SelectedResponseEvidence{
+		"none":      nil,
+		"limited":   {Evidence: responseevidence.Evidence{State: responseevidence.StateLimited, JSON: ev.Evidence.JSON}},
+		"error":     {Evidence: responseevidence.Evidence{State: responseevidence.StateComplete, JSON: &responseevidence.JSONStructure{ErrorShape: true, Fields: ev.Evidence.JSON.Fields}}},
+		"duplicate": {Evidence: responseevidence.Evidence{State: responseevidence.StateComplete, JSON: &responseevidence.JSONStructure{DuplicateKeys: true, Fields: ev.Evidence.JSON.Fields}}},
+	} {
+		if got := functionDataPathsOf(bad); len(got) != 0 {
+			t.Fatalf("%s: %v", name, got)
+		}
 	}
 }

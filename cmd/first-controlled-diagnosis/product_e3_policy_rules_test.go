@@ -207,3 +207,37 @@ func TestProductE3FunctionRulesReadOnly(t *testing.T) {
 		})
 	}
 }
+
+// 쿼리가 있는 기능(R4)은 정준 쿼리 원문 하나를 정확 쿼리로 싣는 목적 규칙이다. 쿼리가 붙은 경로는 접두 Worker 규칙이 덮어야 하고,
+// 정준 모양이 아닌 쿼리는 계획이 유효하지 않아 몫 0이다.
+func TestProductE3FunctionRulesExactQuery(t *testing.T) {
+	registry, _, target, _ := declarationTestTarget(t)
+	stored, err := registry.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := productTargetRecord{Target: target, SelectedIP: "10.200.1.10"}
+	policy := server.E2HTTPFilePolicy{Auth: &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "admin-a"}, {Label: "tester-a"}}},
+		Rules: []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app", Methods: []string{"GET"}}}}
+	plan := &accessReviewPlan{kind: accessPolicyFunction, privileged: "admin-a", unprivileged: "tester-a",
+		function:  e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/report", Query: "scope=all&view=full", DataPath: "report"},
+		candidate: e3contract.Candidate{Ref: "candidate-11", Method: "GET", PathPattern: "/app/admin/report"},
+		vertical:  e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, ReadOnly: true, Registered: true}}
+	got, count := productE3FunctionRules(policy, rec, *stored.Declaration, plan)
+	if count != 1 || len(got.Rules) != 3 || got.Rules[2].Purpose != "e3_function_read" || got.Rules[2].PathPrefix != "/app/admin/report" ||
+		got.Rules[2].ExactQuery != "scope=all&view=full" || got.Rules[2].IDQuery != "" || got.Rules[1].ExactQuery != "" {
+		t.Fatalf("쿼리 기능 규칙: count=%d rules=%+v", count, got.Rules)
+	}
+	exact := policy
+	exact.Rules = []server.E2HTTPFileRule{policy.Rules[0], policy.Rules[0]}
+	exact.Rules[0].PathMatch, exact.Rules[0].PathPrefix = "exact", "/app/admin/report"
+	exact.Rules[1].Ref, exact.Rules[1].PathPrefix, exact.Rules[1].PathMatch = "worker-me", "/app/me", "exact"
+	if _, n := productE3FunctionRules(exact, rec, *stored.Declaration, plan); n != 0 {
+		t.Fatal("쿼리 기능을 정확 경로 Worker 규칙만으로 덮음")
+	}
+	bad := *plan
+	bad.function.Query = "view=full&scope=all"
+	if _, n := productE3FunctionRules(policy, rec, *stored.Declaration, &bad); n != 0 {
+		t.Fatal("정준 모양이 아닌 기능 쿼리 규칙 발급")
+	}
+}
