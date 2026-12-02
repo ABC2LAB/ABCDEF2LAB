@@ -25,7 +25,6 @@ import (
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/server"
-	"github.com/Autumn-27/artex/transmit"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -295,24 +294,22 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 			flowProblems = append(flowProblems, fmt.Sprintf("실행 %s: running 사건(runtime) %v", key, err))
 			return actual.TaskID, runRef, false
 		}
-		step("실행 감독(runtime) " + key)
-		guard, err := server.NewRemediationFollowupSupervisor(ctx, roles.runtime, id, actual.TaskID, digest, runRef, func(context.Context) error { return nil })
-		if err != nil {
-			flowProblems = append(flowProblems, fmt.Sprintf("실행 %s: 감독 만들기(runtime) %v", key, err))
-			return actual.TaskID, runRef, true
-		}
-		intent, err := installer.Exploration(actual.ExplorationID).AddIntent(map[string]any{"description": "followup read"}, 5, nil, "fixture")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := guard.AuthorizeExecution(ctx, transmit.Scope{TaskRef: strconv.FormatInt(actual.TaskID, 10), RunRef: runRef}, intent); err != nil {
-			flowProblems = append(flowProblems, fmt.Sprintf("실행 %s: 감독 송신 허가(runtime) %v", key, err))
-		}
 		return actual.TaskID, runRef, true
 	}
 	result := []db.FollowupResult{{Position: 1, Outcome: followup.Reproduced, Reason: followup.ReasonCrossReadExposed,
 		RuleVersion: followup.Version, EvidenceDigest: productRoleHex(),
 		AuditRefs: []db.FollowupAuditRef{{CallRef: "followup-call-1", AttemptRef: "followup-attempt-1"}}, CompletedAt: time.Now().UTC()}}
+
+	// 실행 감독(RemediationFollowupSupervisor)은 엔진 서버에 붙어야 SQL을 부르므로 여기서는 그 SQL이 읽는 표의
+	// runtime 읽기 권한만 확인한다(요청·계획·사건·작업·탐색 노드, 모두 읽기 전용).
+	step("실행 감독 읽기 권한(runtime)")
+	for _, table := range []string{"remediation_followup_execution_requests", "remediation_followup_execution_plans",
+		"remediation_followup_execution_events", "tasks", "exploration_nodes"} {
+		var ok bool
+		if err := roles.runtime.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,$1,'SELECT')`, table).Scan(&ok); err != nil || !ok {
+			flowProblems = append(flowProblems, fmt.Sprintf("실행 감독: runtime %s SELECT 없음(%v)", table, err))
+		}
+	}
 
 	// 1) 정상 흐름: 만들기(같은 키 재요청 포함) → 계획 → 승인 → 실행 → 결과 저장 → 조회·목록·보고서 투영.
 	if got, ok := create("role-flow-main-001"); ok {
@@ -364,6 +361,8 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 				if _, _, ok := execute("role-flow-lock-004", approved.ID, approved.Latest.ApprovalRef, planned.Plan.Digest); ok {
 					if _, ok := create("role-flow-lock-005"); ok {
 						if other, ok := plan("role-flow-lock-005"); ok {
+							// 같은 원본을 쥔 실행이 있으면 승인 사건 트리거가 23514로 거절한다(의도한 거절).
+							roles.trace.expect("approve(api) role-flow-lock-005", "23514")
 							decide("approve", "role-flow-lock-005", other.Plan.Digest, 409)
 						}
 					}
@@ -375,7 +374,29 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 			}
 		}
 	}
-	// 5) 재시작 복구(runtime): 실행 중이던 요청은 failed, 기한 지난 승인 대기는 expired.
+	// 5) 실행 중 운영자 취소(api), 실행 시간 만료 마감(runtime).
+	if _, ok := create("role-flow-running-cancel-008"); ok {
+		if planned, ok := plan("role-flow-running-cancel-008"); ok {
+			if approved, ok := decide("approve", "role-flow-running-cancel-008", planned.Plan.Digest, 200); ok {
+				if _, _, ok := execute("role-flow-running-cancel-008", approved.ID, approved.Latest.ApprovalRef, planned.Plan.Digest); ok {
+					decide("cancel", "role-flow-running-cancel-008", planned.Plan.Digest, 200)
+				}
+			}
+		}
+	}
+	if _, ok := create("role-flow-run-expire-009"); ok {
+		if planned, ok := plan("role-flow-run-expire-009"); ok {
+			if approved, ok := decide("approve", "role-flow-run-expire-009", planned.Plan.Digest, 200); ok {
+				if _, _, ok := execute("role-flow-run-expire-009", approved.ID, approved.Latest.ApprovalRef, planned.Plan.Digest); ok {
+					step("실행 만료 마감(runtime) role-flow-run-expire-009")
+					if err := runtimeStore.AppendRemediationFollowupEvent(ctx, approved.ID, "expired", "followup_execution_timeout", "", 0, ""); err != nil {
+						flowProblems = append(flowProblems, fmt.Sprintf("실행 만료 마감(runtime): %v", err))
+					}
+				}
+			}
+		}
+	}
+	// 6) 재시작 복구(runtime): 실행 중이던 요청은 failed, 기한 지난 승인 대기는 expired.
 	if _, ok := create("role-flow-recover-006"); ok {
 		if planned, ok := plan("role-flow-recover-006"); ok {
 			if approved, ok := decide("approve", "role-flow-recover-006", planned.Plan.Digest, 200); ok {

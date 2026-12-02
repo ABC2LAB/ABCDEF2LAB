@@ -49,6 +49,18 @@ type productRoleTrace struct {
 	mu       sync.Mutex
 	step     string
 	failures []productRoleFailure
+	// expected는 단계마다 의도한 거절(예: 같은 원본 동시 승인을 막는 트리거)의 SQLSTATE다. 표에서 따로 센다.
+	expected map[string]string
+}
+
+// expect는 이 단계에서 code로 끝나는 SQL 오류가 의도한 거절이라고 적는다.
+func (r *productRoleTrace) expect(step, code string) {
+	r.mu.Lock()
+	if r.expected == nil {
+		r.expected = map[string]string{}
+	}
+	r.expected[step] = code
+	r.mu.Unlock()
 }
 
 func (r *productRoleTrace) setStep(step string) {
@@ -73,10 +85,18 @@ func (r *productRoleTrace) add(role string, err error, statement string) {
 	r.mu.Unlock()
 }
 
-func (r *productRoleTrace) snapshot() []productRoleFailure {
+// snapshot은 의도하지 않은 SQL 오류와 의도한 거절을 나눠 돌려준다.
+func (r *productRoleTrace) snapshot() (unexpected, expected []productRoleFailure) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]productRoleFailure(nil), r.failures...)
+	for _, f := range r.failures {
+		if code, ok := r.expected[f.Step]; ok && code == f.Code {
+			expected = append(expected, f)
+			continue
+		}
+		unexpected = append(unexpected, f)
+	}
+	return unexpected, expected
 }
 
 type productRoleSQLKey struct{}
@@ -213,7 +233,10 @@ func newProductRoleDB(t *testing.T, prefix string) *productRoleDB {
 // requireNoRoleFailures는 모은 SQL 오류를 단계·역할·코드·SQL 표로 남기고, 하나라도 있으면 실패한다.
 func (p *productRoleDB) requireNoRoleFailures(t *testing.T) {
 	t.Helper()
-	failures := p.trace.snapshot()
+	failures, expected := p.trace.snapshot()
+	for _, f := range expected {
+		t.Logf("의도한 거절: %s | %s | %s | %s", f.Step, f.Role, f.Code, f.Message)
+	}
 	if len(failures) == 0 {
 		return
 	}
