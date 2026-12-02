@@ -51,14 +51,13 @@ export const FIND_MAX = 6;
 
 /** 위험도 칸. 서버가 심각도를 안 줬거나 모르는 값이면 none(등급 없음). */
 type SevF = SevKey | "none";
-const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "info", "none"];
+const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "none"];
 const FIND_CHIPS: ReadonlyArray<Chip<SevF>> = [
   ["all", "전체", true, "저장된 발견 모두 (정상 대조 결과 제외)"],
   ["crit", SEVL.crit, false, "심각도 심각"],
   ["hi", SEVL.hi, false, "심각도 높음"],
   ["mid", SEVL.mid, false, "심각도 중간"],
   ["lo", SEVL.lo, false, "심각도 낮음"],
-  ["info", SEVL.info, false, "정보성 심각도"],
   ["none", "위험도 미평가", false, "서버가 심각도를 주지 않은 발견"],
 ];
 const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "none";
@@ -154,13 +153,12 @@ function DashStrip({
   );
 }
 
-/** 원 색(위험도). 정보성 · 미평가는 '없음'에 가까워 회색 */
+/** 원 색(위험도). 미평가는 '없음'에 가까워 회색 */
 const SEV_RING: Readonly<Record<SevF, string>> = {
   crit: "var(--ring-crit)",
   hi: "var(--ring-hi)",
   mid: "var(--ring-mid)",
   lo: "var(--ring-lo)",
-  info: "var(--ring-gray)",
   none: "var(--ring-gray-2)",
 };
 /** 전송 통제 원 밑에 남기는 문제 글(못 읽음 · 검증 실패). 읽는 중 · 시작 전 같은 안내는 적지 않는다 */
@@ -205,7 +203,7 @@ function DashRingRow({
     value: found.filter((e) => diagnosticOutcome(e) === "confirmed" && sevOf(e) === k).length,
     color: SEV_RING[k],
   }));
-  // 범례: 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 둔다(사용자 11/24), 정보성 · 미평가는 있을 때만
+  // 범례: 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 둔다(사용자 11/24), 미평가는 있을 때만
   const always: readonly string[] = ["crit", "hi", "mid", "lo"];
   const sevRows = sevSegs.filter((g) => always.includes(g.key) || g.value > 0);
   const sumOf = (segs: readonly RingSeg[]) => segs.reduce((n, g) => n + g.value, 0);

@@ -51,6 +51,31 @@ type productRoleTrace struct {
 	failures []productRoleFailure
 	// expected는 단계마다 의도한 거절(예: 같은 원본 동시 승인을 막는 트리거)의 SQLSTATE다. 표에서 따로 센다.
 	expected map[string]string
+	// counts는 단계·역할별로 실행한 SQL 수다. 응답 코드만으로는 경로가 SQL까지 닿았는지 알 수 없어서 센다.
+	counts map[string]map[string]int
+}
+
+func (r *productRoleTrace) count(role string) {
+	r.mu.Lock()
+	if r.counts == nil {
+		r.counts = map[string]map[string]int{}
+	}
+	if r.counts[r.step] == nil {
+		r.counts[r.step] = map[string]int{}
+	}
+	r.counts[r.step][role]++
+	r.mu.Unlock()
+}
+
+// statements는 그 단계에서 역할별로 실행한 SQL 수다.
+func (r *productRoleTrace) statements(step string) map[string]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]int{}
+	for role, n := range r.counts[step] {
+		out[role] = n
+	}
+	return out
 }
 
 // expect는 이 단계에서 code로 끝나는 SQL 오류가 의도한 거절이라고 적는다.
@@ -113,6 +138,7 @@ func (t productRoleTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, dat
 }
 
 func (t productRoleTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	t.trace.count(t.role)
 	if data.Err != nil {
 		statement, _ := ctx.Value(productRoleSQLKey{}).(string)
 		t.trace.add(t.role, data.Err, statement)

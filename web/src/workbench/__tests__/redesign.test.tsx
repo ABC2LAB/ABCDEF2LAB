@@ -2006,7 +2006,7 @@ describe("점검 진행", () => {
     const finds = screen.getByRole("region", { name: "발견한 취약점" });
     // 후보 분포는 확정 분포처럼 읽히지 않게 앞에 '검토 필요'(#917 리뷰 P3)
     expect(finds.querySelector("[class*=vbar]")).toHaveTextContent(
-      /^검토 필요심각 0높음 1중간 0낮음 0정보성 1위험도 미평가 1$/,
+      /^검토 필요심각 0높음 1중간 0낮음 0위험도 미평가 2$/,
     );
     expect(within(finds).getByText("3건 · 최근 순")).toBeInTheDocument();
     expect(within(finds).getByText(/검증 전 취약점입니다/)).toBeInTheDocument();
@@ -2014,7 +2014,8 @@ describe("점검 진행", () => {
     expect(rows.map((r) => r.textContent?.replace(/\d{2}:\d{2}:\d{2}/, "HH:MM:SS"))).toEqual([
       "높음취약점 #12관측 HH:MM:SS · 검토 필요",
       "위험도 미평가취약점 #11관측 HH:MM:SS · 검토 필요",
-      "정보성취약점 #9관측 HH:MM:SS · 검토 필요",
+      // 정보성(info)으로 온 후보는 줄은 그대로, 딱지는 위험도 미평가(사용자 12/02)
+      "위험도 미평가취약점 #9관측 HH:MM:SS · 검토 필요",
     ]);
     // 목록 응답엔 제목 · 경로 · 증거가 없어 줄은 그대로 두고, 누르면 오른쪽에 보고서 자료로 상세를 띄운다(사용자 11/23)
     expect(within(finds).queryAllByRole("button")).toHaveLength(3);
