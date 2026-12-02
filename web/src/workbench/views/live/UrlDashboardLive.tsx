@@ -51,18 +51,20 @@ export const FIND_MAX = 6;
 
 /** 위험도 칸. 서버가 심각도를 안 줬거나 모르는 값이면 none(등급 없음). */
 type SevF = SevKey | "none";
-const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "info", "none"];
+const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "none"];
 const FIND_CHIPS: ReadonlyArray<Chip<SevF>> = [
   ["all", "전체", true, "저장된 발견 모두 (정상 대조 결과 제외)"],
   ["crit", SEVL.crit, false, "심각도 심각"],
   ["hi", SEVL.hi, false, "심각도 높음"],
   ["mid", SEVL.mid, false, "심각도 중간"],
   ["lo", SEVL.lo, false, "심각도 낮음"],
-  ["info", SEVL.info, false, "정보성 심각도"],
   ["none", "위험도 미평가", false, "서버가 심각도를 주지 않은 발견"],
 ];
 const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "none";
 /** 위험도 막대 색 (시안 v77 요약 칸). 등급 없음은 옅은 선색. */
+
+/** 저장된 결과 조회가 실패했을 때 수 · 분포 자리에 적는 글(0 이나 '저장 전'으로 읽히지 않게) */
+const READ_FAILED_TEXT = "불러오지 못함";
 
 /**
  * 대시보드 맨 위 요약 4칸 (시안 strip). 서버에 진단 목록 · 30일 집계가 없어 이 브라우저가 이어 보는 점검 하나의
@@ -73,6 +75,7 @@ const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "
 function DashStrip({
   found,
   ready,
+  failed,
   approvals,
   selecting,
   tokens,
@@ -80,6 +83,8 @@ function DashStrip({
   /** 정상 대조를 뺀 발견 (결과 저장 전에는 ready=false) */
   found: readonly RemediationEntry[];
   ready: boolean;
+  /** 저장된 결과를 읽지 못함 — '아직 저장 전'과 갈라 '불러오지 못함'으로 적는다(#1097 리뷰 P2) */
+  failed: boolean;
   /** 승인 대기 수 (모르면 null) */
   approvals: number | null;
   /** 점검할 경로 선택 대기 중인가 */
@@ -105,6 +110,7 @@ function DashStrip({
     .filter(Boolean)
     .join(" · ");
   const check = byOutcome("unknown") + byOutcome("not_executed");
+  const notReady = (waiting: string) => (failed ? READ_FAILED_TEXT : waiting);
   const tokText = (n: number) => {
     const f = fmtTokens(n);
     return `${f.n}${f.unit}`;
@@ -119,7 +125,7 @@ function DashStrip({
         </div>
         <div className={s.sub} id="dSevSub">
           {/* 위험도 계약: 확정 분포와 예상(검토 필요) 분포를 섞지 않고 따로 적는다 */}
-          {ready ? [sevSub, estimates].filter(Boolean).join(" · ") : "결과가 저장되면 셉니다"}
+          {ready ? [sevSub, estimates].filter(Boolean).join(" · ") : notReady("결과가 저장되면 셉니다")}
         </div>
       </div>
       <div className={cx(s.cell, !!decide && s.warn)} id="dDecide">
@@ -137,7 +143,7 @@ function DashStrip({
         <div className={s.sub}>
           {ready
             ? `결과 불명 ${byOutcome("unknown")} · 미실행 ${byOutcome("not_executed")}`
-            : "판단 불가 · 미검사 영역"}
+            : notReady("판단 불가 · 미검사 영역")}
         </div>
       </div>
       <div className={s.cell}>
@@ -154,13 +160,12 @@ function DashStrip({
   );
 }
 
-/** 원 색(위험도). 정보성 · 미평가는 '없음'에 가까워 회색 */
+/** 원 색(위험도). 미평가는 '없음'에 가까워 회색 */
 const SEV_RING: Readonly<Record<SevF, string>> = {
   crit: "var(--ring-crit)",
   hi: "var(--ring-hi)",
   mid: "var(--ring-mid)",
   lo: "var(--ring-lo)",
-  info: "var(--ring-gray)",
   none: "var(--ring-gray-2)",
 };
 /** 전송 통제 원 밑에 남기는 문제 글(못 읽음 · 검증 실패). 읽는 중 · 시작 전 같은 안내는 적지 않는다 */
@@ -180,10 +185,13 @@ function DashRingRow({
   e2Note,
   approvals,
   selecting,
+  failed,
 }: {
   /** 정상 대조를 뺀 발견 (결과 저장 전에는 ready=false) */
   found: readonly RemediationEntry[];
   ready: boolean;
+  /** 저장된 결과를 읽지 못함 — '아직 저장 전'과 갈라 '불러오지 못함'으로 적는다(#1097 리뷰 P2) */
+  failed: boolean;
   /** 탐색 흐름 수(흐름이 없거나 아직 못 읽었으면 null) */
   explore: { found: number; visited: number } | null;
   /** E② 전송 수(못 읽었으면 null) */
@@ -205,7 +213,7 @@ function DashRingRow({
     value: found.filter((e) => diagnosticOutcome(e) === "confirmed" && sevOf(e) === k).length,
     color: SEV_RING[k],
   }));
-  // 범례: 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 둔다(사용자 11/24), 정보성 · 미평가는 있을 때만
+  // 범례: 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 둔다(사용자 11/24), 미평가는 있을 때만
   const always: readonly string[] = ["crit", "hi", "mid", "lo"];
   const sevRows = sevSegs.filter((g) => always.includes(g.key) || g.value > 0);
   const sumOf = (segs: readonly RingSeg[]) => segs.reduce((n, g) => n + g.value, 0);
@@ -240,6 +248,7 @@ function DashRingRow({
       : [];
   const waiting = [approvals ? `승인 대기 ${approvals}` : null, selecting ? "경로 선택 대기" : null].filter(Boolean);
   const dash = "—";
+  const notReadyText = failed ? READ_FAILED_TEXT : "결과 저장 전";
   let e2Text = e2 ? "E② 가 받은 진단 요청(탐색 요청은 제외)" : e2Note;
   if (e2Mismatch) e2Text = "전송 기록의 수가 맞지 않아 나누어 보이지 않습니다";
   /**
@@ -263,7 +272,7 @@ function DashRingRow({
             label={
               ready
                 ? `확정 ${sumOf(sevSegs)}건${sevRows.map((g) => ` · ${g.label} ${g.value}`).join("")}`
-                : "결과 저장 전"
+                : notReadyText
             }
           />
         }
@@ -284,7 +293,7 @@ function DashRingRow({
             total={ready ? total : 0}
             center={ready ? `${confirmed}/${total}` : dash}
             caption="확정"
-            label={ready ? `확정 ${confirmed} · 검토 필요 ${review} · 판단 불가 ${undecided}` : "결과 저장 전"}
+            label={ready ? `확정 ${confirmed} · 검토 필요 ${review} · 판단 불가 ${undecided}` : notReadyText}
           />
         }
         legend={
@@ -466,6 +475,8 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
     enabled: visible && !!reportTask,
   });
   const remFor = !rem.error && reportTask && rem.data && String(rem.data.task_id) === reportTask ? rem.data : null;
+  // 저장된 결과가 있는데 읽지 못함 — 발견 칸이 '아직 저장 전'으로 보이지 않게 가른다
+  const remFailed = !!reportTask && !remFor && !!rem.error;
   const found = remFor ? dashFindings(remFor.entries) : [];
   const result = remFor && job ? jobResult(job, remFor.entries) : null;
   // 전송 통제 원: E② 전송 기록 수(끝난 점검도 읽힌다). 시작한 점검만, 진행 중이면 쉬었다가 다시 읽는다
@@ -645,6 +656,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
           <DashStrip
             found={found}
             ready={!!remFor}
+            failed={remFailed}
             approvals={pending ? pending.length : null}
             selecting={!!job && flow?.stage === "awaiting_selection"}
             tokens={
@@ -656,6 +668,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
           <DashRingRow
             found={found}
             ready={!!remFor}
+            failed={remFailed}
             explore={
               flow && job?.input.workflow_mode ? { found: flow.counts.found, visited: flow.counts.visited } : null
             }

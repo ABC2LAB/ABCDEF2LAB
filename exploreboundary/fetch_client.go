@@ -66,12 +66,16 @@ func (f DirectFetch) Fetch(ctx context.Context, target string) (diagnosisflow.Ex
 		TLSHandshakeTimeout: f.Timeout, ResponseHeaderTimeout: f.Timeout,
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: f.Roots, NextProtos: []string{"http/1.1"}}}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: f.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	// 본문 읽기까지 포함한 시한은 요청 문맥에 건다. 세션 사유(closeReason)는 이 시한과 상관없이 바깥 ctx로 읽는다.
+	reqCtx, cancel := context.WithTimeout(ctx, f.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return diagnosisflow.ExplorationFetchResult{}, ErrFetchRefused
 	}
-	resp, err := client.Do(req)
+	// 리다이렉트는 따르지 않으므로 Client 없이 Transport로 받는다. Client는 3xx면 따를지 묻기 전에 Location을 해석하고, 해석에
+	// 실패하면 경계가 넘긴 대상 응답을 버린다.
+	resp, err := transport.RoundTrip(req)
 	if err != nil {
 		// CONNECT 단계에서 막히면(세션 없음·터널 상한) 응답 헤더를 볼 수 없다. 세션이 닫혔으면 그 사유로 탐색을 마감한다.
 		if reason := f.closeReason(ctx); reason != "" {

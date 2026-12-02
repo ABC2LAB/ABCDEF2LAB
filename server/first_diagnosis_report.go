@@ -49,6 +49,8 @@ func NewFirstDiagnosisReportHandler(ctx context.Context, pool *sql.DB, keyDir, d
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("GET /api/report/diagnostic", s.diagnosticReport)
 	mux.HandleFunc("GET /api/report/diagnostic/image", s.diagnosticCaptureImage)
 	mux.HandleFunc("GET /api/report/diagnostic/remediation", s.listDiagnosticRemediation)
@@ -60,7 +62,7 @@ func NewFirstDiagnosisReportHandler(ctx context.Context, pool *sql.DB, keyDir, d
 			return
 		}
 		switch r.URL.Path {
-		case "/api/health", "/api/auth/status", "/api/auth/login":
+		case "/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout":
 		case savedActivityPath:
 			if requested, ok := savedActivityRequestTask(r); !ok || requested != taskID {
 				writeErr(w, http.StatusForbidden, "선택한 작업의 저장 활동만 사용할 수 있습니다")

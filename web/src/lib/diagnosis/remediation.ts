@@ -131,7 +131,36 @@ export type RemediationEntry = {
   unavailable_reason: string;
   record?: RemediationRecord;
 };
-export type RemediationData = { task_id: number; entries: RemediationEntry[] };
+/**
+ * 제품 E③ 확정 판정의 조치 원본 행(`product-verdict-<판정 ID>`, #1073). 진단 후보 · 발견 행과 모양이 다르다 — 검증 방식 ·
+ * 관찰 시각 · 요약 칸이 없고 판정은 늘 confirmed 다. 그래서 일반 항목 분류(diagnosticOutcome)에 넣지 않고 따로 둔다.
+ * 판정의 내용(자원 · 검사 · 근거)은 제품 판정 목록(/api/tasks/{id}/product-verdicts)이 원본이다.
+ */
+export type ProductRemediationEntry = {
+  entry_id: string;
+  title: string;
+  vuln_class?: string;
+  outcome: string;
+  status: string;
+  source_digest: string;
+  evidence_digest: string;
+  evidence_version: number;
+  report_version: string;
+  available: boolean;
+  unavailable_reason: string;
+  context?: RemediationContext;
+  technologies?: Technology[];
+  record?: RemediationRecord;
+};
+/**
+ * entries = 진단 후보 · 발견 · 정상 대조(취약점 목록의 줄). product_entries = 제품 E③ 확정 판정의 조치 원본 — 취약점 목록
+ * 줄이 아니다(제품 확정은 제품 판정 목록에서 한 번만 센다).
+ */
+export type RemediationData = {
+  task_id: number;
+  entries: RemediationEntry[];
+  product_entries?: ProductRemediationEntry[];
+};
 const base = "/api/report/diagnostic/remediation";
 /** 조치 자료는 내부 상세 하나다(공유용 사본 없음 — 서버는 audience=shared 를 400 으로 거부, DLP 폐기 ⑥-2a). 그래서
  * 공개 범위를 인자로 받지 않고 internal 로 고정한다. */
@@ -371,12 +400,70 @@ const entrySchema = z.object({
   technologies: z.array(technologySchema).optional(),
   record: recordSchema.optional(),
 });
-const dataSchema = z.object({ task_id: natural.positive(), entries: z.array(entrySchema) });
+const PRODUCT_ENTRY_PREFIX = "product-verdict-";
+const hex64 = /^[a-f0-9]{64}$/;
+const productEntrySchema = z.object({
+  entry_id: text.regex(/^product-verdict-[1-9][0-9]*$/),
+  title: text.catch("제목 미확인"),
+  vuln_class: text.optional(),
+  outcome: text.catch("unknown"),
+  status: text.catch(""),
+  source_digest: text.catch(""),
+  evidence_digest: text.catch(""),
+  // 서버는 이 행에 판정 기록 버전을 싣지 않아 0 이 온다(12/02 확인). 0 = 값 없음으로 읽는다
+  evidence_version: natural.catch(0),
+  report_version: text.catch(""),
+  available: z.boolean().catch(false),
+  unavailable_reason: text.catch("근거 미확인"),
+  context: contextSchema.optional(),
+  technologies: z.array(technologySchema).optional(),
+  record: recordSchema.optional(),
+});
+const isProductEntry = (value: unknown) =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { entry_id?: unknown }).entry_id === "string" &&
+  (value as { entry_id: string }).entry_id.startsWith(PRODUCT_ENTRY_PREFIX);
+// 한 응답에 두 가지 행이 같이 온다. 모양이 달라 먼저 가른 뒤 저마다의 규칙으로 읽는다
+const dataSchema = z.object({ task_id: natural.positive(), entries: z.array(z.unknown()) }).transform((raw) => ({
+  task_id: raw.task_id,
+  entries: z.array(entrySchema).parse(raw.entries.filter((e) => !isProductEntry(e))),
+  product_entries: z.array(productEntrySchema).parse(raw.entries.filter(isProductEntry)),
+}));
 
 export function parseRemediationData(value: unknown, task: string): RemediationData {
   const data = dataSchema.parse(value);
   if (String(data.task_id) !== task) throw new Error("보고서 작업 범위 불일치");
   const ids = new Set<string>();
+  for (const entry of data.product_entries) {
+    if (ids.has(entry.entry_id)) throw new Error("보고서 결과 식별자 중복");
+    ids.add(entry.entry_id);
+    // 서버는 확정 판정만 싣는다. 그 밖의 값이나 깨진 근거 요약은 확정으로 올리지 않고 조치를 막는다
+    if (
+      entry.outcome !== "confirmed" ||
+      entry.status !== "confirmed" ||
+      !hex64.test(entry.source_digest) ||
+      !hex64.test(entry.evidence_digest)
+    ) {
+      entry.outcome = "unknown";
+      entry.available = false;
+      entry.unavailable_reason = "판정 또는 증거 정보를 확인하지 못했어요. 다시 조회해 주세요.";
+    }
+    const record = entry.record;
+    const bundle = record?.bundle;
+    if (record && (record.entry_id !== entry.entry_id || (record.stale && bundle)))
+      throw new Error("저장 조치 결속 불일치");
+    // 저장 조치는 판정 ID 와 원본 요약(source_digest — 판정 · 결속 · 목록 원문을 묶은 값)으로 이 행에 묶는다. 버전은 서버가
+    // 행에 실었을 때만 견준다(지금은 0 = 값 없음이라, 견주면 저장한 조치가 있는 보고서가 통째로 안 열린다)
+    // TODO(윤재상): 서버가 제품 행에 evidence_version 을 채우면 '0 이면 건너뜀'을 걷고 늘 견준다(#1097 경준 리뷰)
+    if (
+      bundle &&
+      (bundle.finding_id !== entry.entry_id ||
+        bundle.source_digest !== entry.source_digest ||
+        (entry.evidence_version > 0 && bundle.evidence_version !== String(entry.evidence_version)))
+    )
+      throw new Error("저장 조치 증거 버전 불일치");
+  }
   for (const entry of data.entries) {
     if (ids.has(entry.entry_id)) throw new Error("보고서 결과 식별자 중복");
     ids.add(entry.entry_id);
