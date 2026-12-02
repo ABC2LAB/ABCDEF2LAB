@@ -26,11 +26,11 @@ func TestProductAttemptPatternsWritesObservedRows(t *testing.T) {
 		attempt, escaped string
 		want             E2AttemptPatternRow
 	}{
-		{id("a"), "/api/users/123", E2AttemptPatternRow{ObservedPath: "/api/users/123"}},
-		{id("b"), "/api/users/456", E2AttemptPatternRow{ObservedPath: "/api/users/456"}},
-		{id("d"), "/orders/00000000-0000-4000-8000-000000000001/items/", E2AttemptPatternRow{ObservedPath: "/orders/00000000-0000-4000-8000-000000000001/items/"}},
-		{id("e"), "/files/a%2Fb/%E2%9C%93/%7Bid%7D", E2AttemptPatternRow{ObservedPath: "/files/a%2Fb/%E2%9C%93/%7Bid%7D"}},
-		{id("f"), "/", E2AttemptPatternRow{ObservedPath: "/"}},
+		{id("a"), "/api/users/123", E2AttemptPatternRow{ObservedPath: "/api/users/123", QueryAbsent: true}},
+		{id("b"), "/api/users/456", E2AttemptPatternRow{ObservedPath: "/api/users/456", QueryAbsent: true}},
+		{id("d"), "/orders/00000000-0000-4000-8000-000000000001/items/", E2AttemptPatternRow{ObservedPath: "/orders/00000000-0000-4000-8000-000000000001/items/", QueryAbsent: true}},
+		{id("e"), "/files/a%2Fb/%E2%9C%93/%7Bid%7D", E2AttemptPatternRow{ObservedPath: "/files/a%2Fb/%E2%9C%93/%7Bid%7D", QueryAbsent: true}},
+		{id("f"), "/", E2AttemptPatternRow{ObservedPath: "/", QueryAbsent: true}},
 		{id("1"), long, E2AttemptPatternRow{PathWithheld: E2PathWithheldTooLong}},
 		{id("2"), "/api/" + secret, E2AttemptPatternRow{PathWithheld: E2PathWithheldProtected}},
 		{id("3"), "/api/{id}", E2AttemptPatternRow{PathWithheld: E2PathWithheldInvalid}},

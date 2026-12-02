@@ -16,8 +16,14 @@ type AttemptPathObserver func(r Receipt, escapedPath string)
 // 시도는 둘 다 빈 값이다. AccountRef가 빈 값이면 실제로 실은 자격을 한 계정에 묶지 못한 것이다(세션 없음·섞임·미확인).
 type AttemptObservation struct {
 	EscapedPath string
-	AuthContext string
-	AccountRef  string
+	// RawQuery는 그 시도 요청의 쿼리 원문이다(없으면 빈 값). 화면용 시도 기록에서 쿼리 ID 객체 결속(R1)에만 쓰고, 허용 판단·송신·
+	// 감사·계수에는 영향이 없다.
+	RawQuery string
+	// QueryPresent는 값이 없는 '?'도 원래 요청에 쿼리가 있었음을 보존한다. 경로 ID 객체를 쿼리 없이 다시 읽어도 같은 요청인지
+	// 판단할 때 쓴다.
+	QueryPresent bool
+	AuthContext  string
+	AccountRef   string
 }
 
 // AttemptObserver는 제품 실행의 화면용 시도 기록 훅이다(경로 원문 + 계정 귀속, docs/contracts/multi-account-authorization.md
@@ -39,6 +45,10 @@ func (c *Call) observeAttemptPath(req *http.Request, r Receipt, account ...strin
 	}
 	if observer != nil {
 		o := AttemptObservation{EscapedPath: path}
+		if req != nil && req.URL != nil {
+			o.RawQuery = req.URL.RawQuery
+			o.QueryPresent = req.URL.RawQuery != "" || req.URL.ForceQuery
+		}
 		if len(account) == 2 {
 			o.AuthContext, o.AccountRef = account[0], account[1]
 		}

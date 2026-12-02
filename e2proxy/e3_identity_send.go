@@ -68,6 +68,8 @@ type e3ProgramCall struct {
 	// 객체 조회(R1)만 쓴다: 소유자 칸·소유자 전용 칸(데이터 위치 기준). objectID는 반사 검사에 쓰는 요청 객체 ID다.
 	ownerPath       string
 	ownerOnlyFields []string
+	// 배열 응답 객체 조회(R1)만: 배열 위치와 원소 ID 칸(요청 ID와 같은 원소 하나를 고른다).
+	itemPath, itemIDField string
 }
 
 var e3SubjectPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
