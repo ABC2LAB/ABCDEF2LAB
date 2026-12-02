@@ -136,7 +136,8 @@ describe("발견", () => {
     expect(sevKey("high")).toBe("hi");
     expect(sevKey("MEDIUM")).toBe("mid");
     expect(sevKey("low")).toBe("lo");
-    expect(sevKey("info")).toBe("info");
+    // 정보성(info)은 화면에 등급으로 두지 않는다(사용자 12/02) — 모르는 값처럼 null
+    expect(sevKey("info")).toBeNull();
     expect(sevKey("constructor")).toBeNull();
     expect(sevKey("unknown")).toBeNull();
   });

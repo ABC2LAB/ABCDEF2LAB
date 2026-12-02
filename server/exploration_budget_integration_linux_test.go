@@ -4,7 +4,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/exploration"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 )
 
 // 실제 LOGIN 역할·production constructor·Supervisor.Run과 종료/영속화를 통과한다. 모델은 명시적 fixture다.
@@ -103,9 +107,31 @@ func firstDiagnosisSupervisorExplorationBudget(t *testing.T, manager *Manager, i
 		if err = runtime.Close(closeCtx); err != nil || !runtime.ResourcesClosed() {
 			t.Fatal("actual supervisor drain/authority release failed")
 		}
-		stored, err := supervisor.PersistRunOutcomeStored(closeCtx, nil)
+		// task·run 결속은 마감 저장이 한다(BindTask·BindRun).
+		logger, err := diagnosticlog.Create(t.TempDir(), "run", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = logger.Close() }()
+		stored, err := supervisor.PersistRunOutcomeStored(diagnosticlog.With(closeCtx, logger), nil)
 		if err != nil || !stored {
 			t.Fatal("actual partial budget outcome did not persist")
+		}
+		// budget_limited로 마감한 실행의 run_summary는 먼저 닿은 상한을 사유로 싣는다(12/2 NodeGoat: 모델 비용·E② 요청 예산·
+		// 시간 상한이 같은 budget_limited로만 보였다). 이 회차는 승인 모델 요청 수(2)를 다 쓴 뒤 세 번째 예약이 거절됐다.
+		summaryReasons := []string{}
+		raw, err := os.ReadFile(logger.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var event diagnosticlog.Event
+			if json.Unmarshal([]byte(line), &event) == nil && event.Component == "supervisor" && event.Event == "run_summary" {
+				summaryReasons = append(summaryReasons, event.Status+"/"+event.ReasonCode)
+			}
+		}
+		if strings.Join(summaryReasons, ",") != "succeeded/request_limit" {
+			t.Fatalf("budget_limited run_summary reason %v", summaryReasons)
 		}
 		runState := host.requestApprovals.runState(mustFirstDiagnosisTaskNumber(task.ID))
 		if runState.Phase != "closed" || !runState.DrainComplete || runState.ClosureFailed || runState.Outcome != "completed" {
