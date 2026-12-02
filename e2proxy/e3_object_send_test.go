@@ -204,7 +204,9 @@ func TestE3ObjectReadAnonymousAndScope(t *testing.T) {
 func TestE3ObjectReadEncodedQueryAndItems(t *testing.T) {
 	base := e3contract.ObjectSpec{Ref: "candidate-77", ResourceType: "order", OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."}
 	var sawPath, sawQuery string
+	var sends atomic.Int64
 	server := jsonServer(t, http.StatusOK, `{"UserId":7001,"address":"1 Secret Rd","phone":"010"}`, func(r *http.Request) {
+		sends.Add(1)
 		sawPath, sawQuery = r.URL.EscapedPath(), r.URL.RawQuery
 	})
 	encoded := base
@@ -221,12 +223,33 @@ func TestE3ObjectReadEncodedQueryAndItems(t *testing.T) {
 		Marker: in.Marker, Accounts: in.Accounts, DigestKey: in.DigestKey, Timeout: in.Timeout}); err != ErrConfig {
 		t.Fatalf("겹 인코딩 원문: %v", err)
 	}
+	// E² 직접 입력도 디코드 경로와 RawPath가 같은 문자열로 풀린다는 사실만으로 위험 인코딩을 허용하지 않는다.
+	danger := base
+	danger.Path, danger.RawPath, danger.ObjectID = "/allowed/orders/a/b", "/allowed/orders/a%2fb", "a"
+	if !danger.Valid() {
+		t.Fatal("위험 인코딩 반례의 일반 ObjectSpec 모양이 무효")
+	}
+	eHazard, inHazard := e3ObjectFixtureWith(t, server.URL, &coreRecorder{}, danger.Path, "", danger)
+	before := sends.Load()
+	if _, err := eHazard.SendE3ObjectRead(t.Context(), inHazard); err != ErrConfig || sends.Load() != before {
+		t.Fatalf("인코딩한 조각 경계를 송신함: err=%v sends=%d", err, sends.Load()-before)
+	}
 	query := base
 	query.Path, query.RawPath, query.IDQuery, query.ObjectID = "/allowed/orders", "/allowed/orders", "id", "book one"
 	e2, in2 := e3ObjectFixtureWith(t, server.URL, &coreRecorder{}, "/allowed/orders", "id", query)
 	event, err = e2.SendE3ObjectRead(t.Context(), in2)
 	if err != nil || sawPath != "/allowed/orders" || sawQuery != "id=book+one" || event.E3Audit.DataDigest == "" || !validE3AuditEvent(event) {
 		t.Fatalf("쿼리 ID 송신: err=%v path=%q query=%q", err, sawPath, sawQuery)
+	}
+	// 같은 경로라도 목적 규칙의 쿼리 키가 다르면 E²가 입력을 거부하고 보내지 않는다.
+	otherKey := in2
+	otherKey.Spec.IDQuery = "other"
+	if !otherKey.Spec.Valid() {
+		t.Fatal("다른 쿼리 키 반례의 일반 ObjectSpec 모양이 무효")
+	}
+	before = sends.Load()
+	if _, err := e2.SendE3ObjectRead(t.Context(), otherKey); err != ErrDenied || sends.Load() != before {
+		t.Fatalf("다른 쿼리 키 목적 규칙으로 송신함: err=%v sends=%d", err, sends.Load()-before)
 	}
 	items := base
 	items.Path, items.RawPath, items.ObjectID, items.ItemPath, items.ItemIDField = objectReadPath, objectReadPath, "7", "items", "id"
