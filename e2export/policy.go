@@ -121,6 +121,11 @@ func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) (
 			rule["id_query"] = r.IDQuery
 			rule["path_match"] = "exact_path_id_query_v1"
 		}
+		// 쿼리가 있는 기능 조회 규칙(R4)만 정준 쿼리 원문을 지문에 넣는다. 다른 규칙의 지문은 그대로다.
+		if r.Purpose == e2proxy.PurposeE3FunctionRead && r.ExactQuery != "" {
+			rule["exact_query"] = r.ExactQuery
+			rule["path_match"] = "exact_path_exact_query_v1"
+		}
 		rules = append(rules, rule)
 	}
 	l := cfg.Limits

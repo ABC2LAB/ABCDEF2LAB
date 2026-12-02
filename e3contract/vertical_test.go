@@ -218,6 +218,9 @@ func TestRunVerticalDisabledSendsNothing(t *testing.T) {
 			f.in.Candidate.PathPattern = f.in.Function.Path
 		}, e3contract.DisabledFunctionInvalid},
 		{"root_path", func(f *verticalFixture) { f.in.Function.Path = "/"; f.in.Candidate.PathPattern = "/" }, e3contract.DisabledFunctionInvalid},
+		{"data_path_double_dot", func(f *verticalFixture) { f.in.Function.DataPath = "users..email" }, e3contract.DisabledFunctionInvalid},
+		{"data_path_trailing_dot", func(f *verticalFixture) { f.in.Function.DataPath = "users." }, e3contract.DisabledFunctionInvalid},
+		{"query_noncanonical", func(f *verticalFixture) { f.in.Function.Query = "view=full&scope=all" }, e3contract.DisabledFunctionInvalid},
 		{"candidate_mismatch", func(f *verticalFixture) { f.in.Candidate.Ref = "candidate-7" }, e3contract.DisabledFunctionInvalid},
 		{"candidate_path_mismatch", func(f *verticalFixture) { f.in.Candidate.PathPattern = "/api/admin/orders" }, e3contract.DisabledFunctionInvalid},
 		{"candidate_method_mismatch", func(f *verticalFixture) { f.in.Candidate.Method = "POST" }, e3contract.DisabledFunctionInvalid},

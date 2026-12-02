@@ -190,8 +190,11 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 		if err != nil {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}
+		// 쿼리가 있는 기능 조회 목적 규칙(R4)은 정준 쿼리 원문 하나만 싣는 GET 규칙이다(헤더·엄격 헤더 없음, 목적 규칙이라 접두 매칭 칸 없음).
+		functionQuery := rule.Purpose == e2proxy.PurposeE3FunctionRead && rule.PathMatch == "" && len(rule.RequestHeaders) == 0 && !rule.StrictHeaders &&
+			len(rule.Methods) == 1 && rule.Methods[0] == "GET"
 		if !validSelectedActionInputs(nil, rule.RequestHeaders) || !validSelectedPolicyQuery(rule.ExactQuery) ||
-			(rule.ExactQuery != "" || len(rule.RequestHeaders) > 0 || rule.StrictHeaders) && (rule.PathMatch != "exact" || rule.Purpose != "" || len(rule.Methods) != 1 ||
+			(rule.ExactQuery != "" && !functionQuery || len(rule.RequestHeaders) > 0 || rule.StrictHeaders) && (rule.PathMatch != "exact" || rule.Purpose != "" || len(rule.Methods) != 1 ||
 				rule.Methods[0] != "GET" && rule.Methods[0] != "HEAD") {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}

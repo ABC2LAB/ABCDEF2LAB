@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,11 +40,14 @@ const (
 	ReasonUnprivilegedDenialUnverified ProductReason = "product_unprivileged_denial_unverified"
 )
 
-// FunctionSpec은 비교할 기능 하나다. Path는 질의·가변 조각 없는 정확한 GET 경로이고, DataPath는 응답 JSON에서 관리자 전용
-// 데이터가 있는 위치다("."은 본문 전체). Ref는 사용자가 고른 후보 참조다(저널 function_ref).
+// FunctionSpec은 비교할 기능 하나다. Path는 관찰한 구체 정확 GET 경로이고(가변 조각이 있으면 그 값 그대로, 틀로 일반화하지 않는다),
+// Query는 관찰한 정준 쿼리 원문이다(url.Values.Encode 모양, 없으면 빈 값 — R4). DataPath는 응답 JSON에서 관리자 전용 데이터가 있는
+// 위치다("."은 본문 전체, 그 밖은 운영자가 원본 응답 구조 근거에서 확인한 위치를 실행 전에 동결한 값). Ref는 사용자가 고른 후보
+// 참조다(저널 function_ref).
 type FunctionSpec struct {
 	Ref      string `json:"ref"`
 	Path     string `json:"path"`
+	Query    string `json:"query,omitempty"`
 	DataPath string `json:"data_path"`
 }
 
@@ -51,8 +55,30 @@ type FunctionSpec struct {
 func (s FunctionSpec) Valid() bool {
 	return refPattern.MatchString(s.Ref) && plainPath(s.Path) && s.Path != "/" && !strings.HasSuffix(s.Path, "/") &&
 		!strings.Contains(s.Path, "//") && !strings.Contains(s.Path, "%") && utf8.ValidString(s.Path) &&
-		(s.DataPath == "." || fieldPathPattern.MatchString(s.DataPath))
+		(s.DataPath == "." || fieldPathPattern.MatchString(s.DataPath) && !strings.Contains(s.DataPath, "..") && !strings.HasSuffix(s.DataPath, ".")) &&
+		(s.Query == "" || canonicalFunctionQuery(s.Query))
 }
+
+// canonicalFunctionQuery는 기능 조회에 그대로 실을 수 있는 쿼리 원문이다: 상한 안이고 조각 표시·줄바꿈이 없으며 url.Values.Encode와
+// 바이트가 같은 정준 모양이고 키마다 값이 하나다(같은 요청을 다른 표기로 보내지 않는다).
+func canonicalFunctionQuery(raw string) bool {
+	if len(raw) > maxFunctionQueryBytes || strings.ContainsAny(raw, "#\r\n") {
+		return false
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil || len(values) == 0 || values.Encode() != raw {
+		return false
+	}
+	for _, v := range values {
+		if len(v) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// maxFunctionQueryBytes는 기능 쿼리 원문 상한이다(E² 정확 쿼리 규칙 상한과 같다).
+const maxFunctionQueryBytes = 512
 
 // FunctionReadRequest는 기능 조회 GET 하나다. 세션 없음 문맥(RoleAnonymous)은 계정 라벨이 비어 있고 E²가 세션을 붙이지 않는다.
 type FunctionReadRequest struct {

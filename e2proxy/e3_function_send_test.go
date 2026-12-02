@@ -20,20 +20,21 @@ import (
 
 func e3FunctionFixture(t *testing.T, target string, recorder Recorder) (*Execution, E3FunctionReadInput) {
 	t.Helper()
-	e, identity := e3FunctionExecution(t, target, recorder, "/allowed/admin/users")
+	e, identity := e3FunctionExecution(t, target, recorder, "/allowed/admin/users", "")
 	return e, E3FunctionReadInput{Binding: identity.Binding, Role: e3contract.RoleUnprivileged, AccountLabel: identity.AccountLabel,
 		Spec:   e3contract.FunctionSpec{Ref: "candidate-42", Path: "/allowed/admin/users", DataPath: "users"},
 		Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
 }
 
-func e3FunctionExecution(t *testing.T, target string, recorder Recorder, path string) (*Execution, E3IdentityInput) {
+// query는 쿼리가 있는 기능 조회(R4)의 정준 쿼리 원문이다(빈 값이면 쿼리 없는 기능).
+func e3FunctionExecution(t *testing.T, target string, recorder Recorder, path, query string) (*Execution, E3IdentityInput) {
 	t.Helper()
 	cfg := coreConfig(t, target, recorder, 3)
 	cfg.AuditVersion = JournalVersionV3
 	cfg.E3Verifier = e3IdentityVerifier{}
 	cfg.E3ConfirmationRequests = 3
 	cfg.Rules = append(cfg.Rules, Rule{Ref: "function-rule", Purpose: PurposeE3FunctionRead, Origin: target,
-		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: path, PathScopeRef: "function-path", Methods: []string{"GET"}})
+		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: path, PathScopeRef: "function-path", Methods: []string{"GET"}, ExactQuery: query})
 	e, err := NewExecution(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -161,5 +162,88 @@ func TestE3FunctionReadOnlyExactRuleAndGET(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(ProgramE3FunctionRead), "e3_") || !ProgramE3FunctionRead.IsE3() {
 		t.Fatal("기능 조회가 E③ 프로그램 호출로 분류되지 않음")
+	}
+}
+
+// 쿼리가 있는 기능(R4)은 규칙의 정준 쿼리 원문 그대로 한 모양만 보낸다. 다른 값·순서·추가 키·쿼리 없음은 보내지 않는다.
+func TestE3FunctionReadExactQuery(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/allowed/admin/report" || r.URL.RawQuery != "scope=all&view=full" {
+			t.Errorf("기능 쿼리가 다름: %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"report":{"rows":[{"salary":100}]},"scope":"all"}`)
+	}))
+	defer server.Close()
+	e, identity := e3FunctionExecution(t, server.URL, &coreRecorder{}, "/allowed/admin/report", "scope=all&view=full")
+	in := E3FunctionReadInput{Binding: identity.Binding, Role: e3contract.RoleUnprivileged, AccountLabel: identity.AccountLabel,
+		Spec:   e3contract.FunctionSpec{Ref: "candidate-42", Path: "/allowed/admin/report", Query: "scope=all&view=full", DataPath: "report"},
+		Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
+	event, err := e.SendE3FunctionRead(t.Context(), in)
+	if err != nil || requests.Load() != 1 || !event.E3Audit.DataPresent || !validE3AuditEvent(event) {
+		t.Fatalf("정확 쿼리 기능 조회: err=%v requests=%d audit=%+v", err, requests.Load(), event.E3Audit)
+	}
+	for _, query := range []string{"", "scope=mine&view=full", "view=full&scope=all", "scope=all&view=full&x=1", "scope=all"} {
+		in := in
+		in.Spec.Query = query
+		if _, err := e.SendE3FunctionRead(t.Context(), in); err == nil {
+			t.Fatalf("규칙과 다른 쿼리 %q를 보냄", query)
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("규칙 밖 쿼리 기능 조회가 나감: %d", requests.Load())
+	}
+	// 목적 규칙 밖 일반 규칙의 정확 쿼리는 여전히 exact 경로 규칙만 받는다. 다른 목적 규칙은 정확 쿼리를 받지 않는다.
+	for _, rule := range []Rule{
+		{Ref: "plain-q", Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: "/allowed", PathScopeRef: "p",
+			Methods: []string{"GET"}, ExactQuery: "a=1"},
+		{Ref: "read-q", Purpose: PurposeE3Read, Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"),
+			PathPrefix: "/allowed/items/{id}", PathScopeRef: "p", Methods: []string{"GET"}, ExactQuery: "a=1"},
+		{Ref: "fn-bad-q", Purpose: PurposeE3FunctionRead, Origin: server.URL, ConnectIP: netip.MustParseAddr("127.0.0.1"),
+			PathPrefix: "/allowed/admin/report", PathScopeRef: "p", Methods: []string{"GET"}, ExactQuery: "b=2&a=1"},
+	} {
+		if _, err := compileRules([]Rule{rule}); err == nil {
+			t.Fatalf("정확 쿼리 규칙이 통과함: %+v", rule)
+		}
+	}
+}
+
+// 데이터 위치 값이 요청 쿼리 값을 되돌린 것이거나 bool 하나(공통 성공 표시)면 관리자 전용 데이터 근거로 쓰지 않는다(R4).
+func TestE3FunctionReadReflectionAndBoolAreNotData(t *testing.T) {
+	for name, tc := range map[string]struct{ dataPath, body, query string }{
+		"reflected":          {"scope", `{"scope":"all","rows":[1]}`, ""},
+		"reflected_number":   {"page", `{"page":1.0,"rows":[1]}`, ""},
+		"reflected_overflow": {"page", `{"page":1e400,"rows":[1]}`, "page=10e399&scope=all"},
+		"reflected_object":   {".", `{"scope":"all","success":true}`, ""},
+		"bool":               {"success", `{"success":true}`, ""},
+		"success_object":     {".", `{"success":true,"status":"ok"}`, ""},
+		"status_case":        {".", `{"Success":"yes","Code":200}`, ""},
+		"success_array":      {".", `[{"success":true}]`, ""},
+		"message":            {"message", `{"message":"ok"}`, ""},
+		"result_ok":          {".", `{"result":"OK"}`, ""},
+		"scalar_ok":          {".", `"OK"`, ""},
+		"html_json_string":   {".", `"<html><body>shared shell</body></html>"`, ""},
+		"error_envelope":     {".", `{"error":"access denied"}`, ""},
+		"duplicate_key":      {".", `{"users":[1],"users":[2]}`, ""},
+	} {
+		query := tc.query
+		if query == "" {
+			query = "page=1&scope=all"
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		e, identity := e3FunctionExecution(t, server.URL, &coreRecorder{}, "/allowed/admin/report", query)
+		in := E3FunctionReadInput{Binding: identity.Binding, Role: e3contract.RoleUnprivileged, AccountLabel: identity.AccountLabel,
+			Spec:   e3contract.FunctionSpec{Ref: "candidate-42", Path: "/allowed/admin/report", Query: query, DataPath: tc.dataPath},
+			Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
+		event, err := e.SendE3FunctionRead(t.Context(), in)
+		server.Close()
+		if err != nil || event.E3Audit == nil || event.E3Audit.Normal != oracle.StateYes || event.E3Audit.DataPresent || event.E3Audit.DataDigest != "" {
+			t.Fatalf("%s: 데이터 근거로 남음: err=%v audit=%+v", name, err, event.E3Audit)
+		}
 	}
 }
