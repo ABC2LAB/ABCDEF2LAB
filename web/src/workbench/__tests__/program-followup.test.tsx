@@ -1,0 +1,567 @@
+import "@testing-library/jest-dom/vitest";
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/diagnosis/api", async (original) => ({
+  ...(await original<typeof import("@/lib/diagnosis/api")>()),
+  apiFetch: vi.fn(),
+}));
+vi.mock("../live/remediationFollowup", async (original) => {
+  const real = await original<typeof import("../live/remediationFollowup")>();
+  return { ...real, readFollowup: vi.fn(real.readFollowup) };
+});
+
+import { ApiError, apiFetch } from "@/lib/diagnosis/api";
+import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+
+import {
+  createProgramFollowup,
+  decideProgramFollowup,
+  listProgramFollowups,
+  newProgramKey,
+  parseProgramRequest,
+  parseProgramRequests,
+  planProgramFollowup,
+  programErrorText,
+  programReasonText,
+  programResultFor,
+} from "../live/programFollowup";
+import * as fu from "../live/remediationFollowup";
+import { parseFollowup } from "../live/remediationFollowup";
+import { resetUrlRuns, useUrlRuns } from "../live/urlRunList";
+import { type Shell, ShellContext } from "../shell";
+import { useReportFollowup } from "../views/live/remediationFollowupView";
+
+const noop = () => undefined;
+const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+const shell: Shell = {
+  route: "report",
+  navSeq: 1,
+  narrow: false,
+  phone: false,
+  reduce: false,
+  inspOpen: false,
+  railOpen: false,
+  railNewAtRoute: false,
+  goTo: noop,
+  openInsp: noop,
+  closeInsp: noop,
+  openRail: noop,
+  closeRail: noop,
+  foldRail: noop,
+  dashPick: noop,
+};
+
+const D = (c: string) => c.repeat(64);
+const BASE = "/api/product/tasks/42/remediation-followups";
+// 서버 키 규칙(db/remediation_followup_store.go followupRequestKeyPattern)
+const SERVER_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$/;
+
+// 프로그램 재현 요청(db.FollowupRequest JSON) — 합성 값만
+const PLAN = { plan_digest: D("e"), scope_digest: D("f"), max_requests: 10, request_timeout_ms: 10000 };
+const request = (state: string, over: Record<string, unknown> = {}) => ({
+  id: 3,
+  source_task: 42,
+  requester: "ARTEX",
+  request_key: "prog-key-0001",
+  requested_at: "2026-12-03T01:00:00Z",
+  items: [{ record_id: 21, entry_id: "product-verdict-7", original_digest: D("a") }],
+  latest: { step: 2, state, reason: state, at: "2026-12-03T01:01:00Z" },
+  ...over,
+});
+
+// 이행점검 조치(서버 remediation-followup 응답) — 하나는 E③ 확정(프로그램 재현 입력), 하나는 일반 발견
+const fitem = (over: Record<string, unknown> = {}) => ({
+  entry_id: "product-verdict-7",
+  record_id: "21",
+  title: "다른 계정 주문 조회",
+  original_observation: "계정 B 로 계정 A 의 주문을 읽음",
+  criteria: [],
+  original_digest: D("a"),
+  requested_changes: [],
+  original_requests: [{ method: "GET", path: "/api/orders/{id}", vuln_class: "idor" }],
+  result: "inconclusive",
+  reason: "no_linked_review",
+  ...over,
+});
+const run = (task?: string) => ({
+  ...(task ? { task_id: task } : {}),
+  state: task ? "completed" : "not_linked",
+  started: !!task,
+  result_ready: !!task,
+  results_state: task ? "available" : "not_linked",
+  unresolved_entries: 0,
+});
+const page = (current?: string) => ({
+  source_task: "42",
+  target_id: "target-1",
+  target_url: "https://app.test",
+  current_scope: {
+    state: "review_required",
+    paths: ["/api"],
+    methods: ["GET"],
+    request_budget: 100,
+    expires_at: "2099-01-01T00:00:00Z",
+  },
+  items: [fitem(), fitem({ entry_id: "finding-2", record_id: "22", title: "검색어 반사", original_requests: [] })],
+  current: run(current),
+  general: run(current),
+  additional: [],
+});
+const summary = (task: string): URLRunSummary =>
+  ({
+    id: `job-${task}`,
+    revision: 3,
+    state: "completed",
+    phase: "report",
+    task_id: task,
+    started: true,
+    drain_complete: true,
+    finished_at: "2026-11-20T03:00:00Z",
+    result_ready: true,
+    report_available: true,
+    approval_status: "not_revalidated",
+    action_required: false,
+  }) as unknown as URLRunSummary;
+const ENTRIES = [
+  {
+    entry_id: "product-verdict-7",
+    title: "다른 계정 주문 조회",
+    outcome: "confirmed",
+    verification: "stored_verification",
+    status: "completed",
+    severity: "high",
+  } as unknown as RemediationEntry,
+];
+
+function Harness() {
+  const f = useReportFollowup("42", true, true, noop, ENTRIES);
+  return (
+    <ShellContext.Provider value={shell}>
+      <p>{`탭 수 ${f.count ?? "없음"}`}</p>
+      <div role="tabpanel" aria-label="이행점검">
+        {f.body}
+      </div>
+      <aside aria-label="이행점검 상세">{f.panel}</aside>
+    </ShellContext.Provider>
+  );
+}
+
+/** apiFetch 를 경로 · 메서드로 나눠 돌려준다. list 는 매번 지금 값을 읽는다 */
+function serve(routes: {
+  list: () => unknown;
+  create?: () => unknown;
+  plan?: () => unknown;
+  approve?: () => unknown;
+  reject?: () => unknown;
+  cancel?: () => unknown;
+}) {
+  vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+    const p = String(path);
+    const post = init?.method === "POST";
+    if (p === BASE && !post) return routes.list();
+    if (p === BASE && post && routes.create) return routes.create();
+    for (const action of ["plan", "approve", "reject", "cancel"] as const) {
+      const h = routes[action];
+      if (post && p.endsWith(`/${action}`) && h) return h();
+    }
+    throw new ApiError(500, `unexpected ${init?.method ?? "GET"} ${p}`);
+  });
+}
+const posts = (suffix: string) =>
+  vi.mocked(apiFetch).mock.calls.filter(([p, init]) => init?.method === "POST" && String(p).endsWith(suffix));
+
+afterEach(() => {
+  cleanup();
+  resetUrlRuns();
+});
+beforeEach(() => {
+  vi.mocked(apiFetch).mockReset();
+  vi.mocked(fu.readFollowup).mockReset();
+  vi.mocked(fu.readFollowup).mockImplementation(async (source, current) => parseFollowup(page(current), source));
+});
+
+describe("프로그램 재현 파서 · 조회", () => {
+  it("빈 목록(null)은 빈 목록, 다른 작업 · 모르는 상태 · 모르는 결과 · 겹친 항목은 받지 않는다", () => {
+    expect(parseProgramRequests(null, "42")).toEqual([]);
+    const ok = parseProgramRequest(
+      request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } }),
+      "42",
+    );
+    expect(ok.source_task).toBe("42");
+    expect(ok.plan?.max_requests).toBe(10);
+    for (const bad of [
+      request("requested", { source_task: 41 }),
+      request("paused"),
+      request("requested", { items: [] }),
+      request("requested", { items: [{ record_id: 21, entry_id: "finding-2", original_digest: D("a") }] }),
+      request("requested", {
+        items: [
+          { record_id: 21, entry_id: "product-verdict-7", original_digest: D("a") },
+          { record_id: 21, entry_id: "product-verdict-8", original_digest: D("b") },
+        ],
+      }),
+      request("completed", {
+        results: [{ position: 1, outcome: "maybe", reason: "x", completed_at: "2026-12-03T01:02:00Z" }],
+      }),
+      request("completed", {
+        results: [{ position: 2, outcome: "fixed", reason: "cross_read_denied", completed_at: "2026-12-03T01:02:00Z" }],
+      }),
+    ])
+      expect(() => parseProgramRequest(bad, "42")).toThrow(ApiError);
+  });
+
+  it("결과는 끝난 요청에서만 보인다(서버가 사건 · 결과를 따로 읽어 생기는 실행 중 + 결과 조합은 거부하지 않는다)", () => {
+    const results = [
+      { position: 1, outcome: "fixed", reason: "cross_read_denied", completed_at: "2026-12-03T01:02:00Z" },
+    ];
+    const running = parseProgramRequest(request("running", { results }), "42");
+    expect(programResultFor(running, "product-verdict-7")).toBeNull();
+    const done = parseProgramRequest(request("completed", { results }), "42");
+    expect(programResultFor(done, "product-verdict-7")?.outcome).toBe("fixed");
+    expect(programResultFor(done, "product-verdict-8")).toBeNull();
+  });
+
+  it("서버 FollowupRequest의 사건 이력·계획·결과 JSON을 읽고, 이력의 모르는 상태는 거부한다", () => {
+    const events = [
+      { step: 1, state: "requested", reason: "requested", at: "2026-12-01T00:00:00Z" },
+      {
+        step: 2,
+        state: "awaiting_approval",
+        reason: "awaiting_approval",
+        plan_digest: D("b"),
+        at: "2026-12-01T00:01:00Z",
+      },
+      {
+        step: 3,
+        state: "completed",
+        reason: "completed",
+        plan_digest: D("b"),
+        approval_ref: "approval-synthetic",
+        execution_task: 52,
+        run_ref: "run-remediation-followup-17-synthetic",
+        at: "2026-12-01T00:05:00Z",
+      },
+    ];
+    const body = request("completed", {
+      events,
+      latest: events[2],
+      plan: { ...PLAN, plan_digest: D("b"), expires_at: "2026-12-01T00:10:00Z" },
+      results: [
+        {
+          position: 1,
+          outcome: "fixed",
+          reason: "cross_read_denied",
+          rule_version: "remediation-followup-program/v1",
+          evidence_digest: D("d"),
+          audit_refs: [{ call_ref: "call_synthetic", attempt_ref: "attempt_synthetic" }],
+          completed_at: "2026-12-01T00:05:00Z",
+        },
+      ],
+    });
+    const parsed = parseProgramRequest(body, "42");
+    expect(parsed.events?.map((event) => event.state)).toEqual(["requested", "awaiting_approval", "completed"]);
+    expect(parsed.plan?.plan_digest).toBe(D("b"));
+    expect(programResultFor(parsed, "product-verdict-7")?.outcome).toBe("fixed");
+    expect(() => parseProgramRequest({ ...body, events: [{ ...events[0], state: "paused" }] }, "42")).toThrow(ApiError);
+  });
+
+  it("목록 · 요청 · 계획 · 승인은 계약 경로로, 요청은 키와 선택, 결정은 본 계획 digest 를 보낸다", async () => {
+    vi.mocked(apiFetch).mockResolvedValue(
+      request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } }),
+    );
+    const sel = [{ record_id: 21, entry_id: "product-verdict-7", original_digest: D("a") }];
+    await createProgramFollowup("42", "prog-key-0001", sel);
+    await planProgramFollowup("42", "prog-key-0001");
+    await decideProgramFollowup("42", "prog-key-0001", "approve", D("e"));
+    vi.mocked(apiFetch).mockResolvedValue([]);
+    await listProgramFollowups("42");
+    const calls = vi.mocked(apiFetch).mock.calls;
+    expect(calls[0][0]).toBe(BASE);
+    expect(calls[0][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ request_id: "prog-key-0001", items: sel }),
+    });
+    expect(calls[1][0]).toBe(`${BASE}/prog-key-0001/plan`);
+    expect(calls[1][1]?.body).toBeUndefined();
+    expect(calls[2][0]).toBe(`${BASE}/prog-key-0001/approve`);
+    expect(calls[2][1]).toMatchObject({ method: "POST", body: JSON.stringify({ plan_digest: D("e") }) });
+    expect(calls[3][0]).toBe(BASE);
+    expect(calls[3][1]?.method).toBeUndefined();
+    await expect(planProgramFollowup("42", "../x")).rejects.toThrow(ApiError);
+  });
+
+  it("새 요청 키는 서버 키 규칙에 맞고, 사유 글은 v1 범위 · 승인 만료 재등록을 말한다(팀 결정 6B · 8B)", () => {
+    expect(newProgramKey("product-verdict-7")).toMatch(SERVER_KEY);
+    expect(newProgramKey("candidate-123456789012345678", Number.MAX_SAFE_INTEGER, 0.999999)).toMatch(SERVER_KEY);
+    expect(programReasonText("original_request_unavailable")).toContain("v1은 표식 기반 확정만");
+    expect(programReasonText("scope_changed")).toMatch(/대상 승인 만료.*다시 등록/);
+    expect(programReasonText("brand_new_reason")).toBe("brand_new_reason");
+    expect(programErrorText(new ApiError(409, "followup_plan_changed"))).toContain("계획이 바뀌어");
+    expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toBe(
+      "프로그램 재현 요청이 실패했어요 (HTTP 503 · followup_execution_unavailable)",
+    );
+    expect(programErrorText(new ApiError(422, "invalid_contract"))).toContain("계약과 달라");
+  });
+});
+
+describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당자 판정과 별도)", () => {
+  it("E③ 확정 조치만 줄로 두고, 요청 → 계획 확인 → 승인 → 결과를 오른쪽 패널에서 한다. 담당자 표 · 탭 수는 그대로", async () => {
+    let list: unknown[] = [];
+    const awaiting = request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } });
+    serve({
+      list: () => list,
+      create: () =>
+        request("requested", {
+          latest: { step: 1, state: "requested", reason: "requested", at: "2026-12-03T01:00:00Z" },
+        }),
+      plan: () => {
+        list = [awaiting];
+        return awaiting;
+      },
+      approve: () => {
+        list = [
+          request("completed", {
+            plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" },
+            latest: {
+              step: 5,
+              state: "completed",
+              reason: "completed",
+              execution_task: 77,
+              at: "2026-12-03T01:05:00Z",
+            },
+            results: [
+              {
+                position: 1,
+                outcome: "reproduced",
+                reason: "cross_read_exposed",
+                completed_at: "2026-12-03T01:05:00Z",
+              },
+            ],
+          }),
+        ];
+        return request("approved", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } });
+      },
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
+    const row = within(table).getByRole("button");
+    expect(row).toHaveTextContent(/다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*요청 전/);
+    expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
+    expect(screen.getByText(/v1은 표식 기반 확정만 자동 재현해요/)).toBeInTheDocument();
+    expect(screen.getByText(/대시보드 '조치 완료'에 넣지 않아요/)).toBeInTheDocument();
+    // 담당자 표 쪽(뒤 회차 없음)과 탭 수는 그대로
+    expect(screen.getByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
+    expect(screen.getByText("탭 수 2")).toBeInTheDocument();
+
+    fireEvent.click(row);
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
+    expect(await within(panel).findByRole("status")).toHaveTextContent("계획을 세웠어요");
+    const create = posts(BASE)[0];
+    const sent = JSON.parse(String(create?.[1]?.body));
+    expect(sent.request_id).toMatch(SERVER_KEY);
+    expect(sent.items).toEqual([{ record_id: 21, entry_id: "product-verdict-7", original_digest: D("a") }]);
+    expect(posts("/prog-key-0001/plan")).toHaveLength(1);
+
+    const plan = await within(panel).findByRole("heading", { name: "계획 확인" });
+    const planBox = plan.parentElement as HTMLElement;
+    expect(planBox).toHaveTextContent(/최대 10건 · 다시 보내기 없음/);
+    expect(planBox).toHaveTextContent("10초");
+    expect(within(row.closest("section") as HTMLElement).getByText("승인 대기")).toBeInTheDocument();
+    fireEvent.click(within(planBox).getByRole("button", { name: "승인하고 실행" }));
+    expect(await within(panel).findByText("프로그램: 다시 재현됨")).toBeInTheDocument();
+    expect(within(panel).getByText("끝남")).toBeInTheDocument();
+    expect(JSON.parse(String(posts("/approve")[0]?.[1]?.body))).toEqual({ plan_digest: D("e") });
+    expect(panel).toHaveTextContent("여전히 보여요");
+    expect(panel).toHaveTextContent("#77");
+    expect(panel).toHaveTextContent("담당자 판정을 바꾸지 않아요");
+    // 끝난 요청 뒤에는 새로 요청할 수 있고, 표 줄도 결과로 바뀐다
+    expect(within(panel).getByRole("button", { name: "새로 요청" })).toBeEnabled();
+    expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 다시 재현됨");
+    expect(screen.getByText("탭 수 2")).toBeInTheDocument();
+  });
+
+  it("계획을 못 세우면(409 scope_changed) 다시 등록 안내를 보이고, 남은 요청은 [계획 다시 세우기]로 이어 간다(팀 결정 8B)", async () => {
+    let list: unknown[] = [];
+    const requested = request("requested", {
+      latest: { step: 1, state: "requested", reason: "requested", at: "2026-12-03T01:00:00Z" },
+    });
+    serve({
+      list: () => list,
+      create: () => {
+        list = [requested];
+        return requested;
+      },
+      plan: () => {
+        throw new ApiError(409, "scope_changed");
+      },
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    fireEvent.click(await within(table).findByRole("button"));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(/대상 승인 만료.*다시 등록/);
+    const again = await within(panel).findByRole("button", { name: "계획 다시 세우기" });
+    expect(within(panel).queryByRole("button", { name: "승인하고 실행" })).toBeNull();
+    fireEvent.click(again);
+    await waitFor(() => expect(posts("/prog-key-0001/plan")).toHaveLength(2));
+    // 새 요청은 한 번만 만들었다
+    expect(posts(BASE)).toHaveLength(1);
+  });
+
+  it("승인 기한이 지난 계획은 승인 단추 대신 새로 요청, 실행 중에는 중지만 둔다", async () => {
+    let list: unknown[] = [request("awaiting_approval", { plan: { ...PLAN, expires_at: "2020-01-01T00:00:00Z" } })];
+    serve({
+      list: () => list,
+      cancel: () => {
+        list = [
+          request("cancelled", {
+            plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" },
+            latest: { step: 5, state: "cancelled", reason: "operator_cancelled", at: "2026-12-03T01:03:00Z" },
+          }),
+        ];
+        return list[0];
+      },
+    });
+    const { unmount } = render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(within(table).getByRole("button")).toHaveTextContent("승인 대기"));
+    fireEvent.click(within(table).getByRole("button"));
+    let panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByText(/계획 승인 기한이 지났어요/)).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "승인하고 실행" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "새로 요청" })).toBeEnabled();
+    unmount();
+
+    list = [
+      request("running", {
+        plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" },
+        latest: {
+          step: 4,
+          state: "running",
+          reason: "execution_started",
+          execution_task: 77,
+          at: "2026-12-03T01:02:00Z",
+        },
+      }),
+    ];
+    render(<Harness />);
+    const t2 = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(within(t2).getByRole("button")).toHaveTextContent("실행 중"));
+    fireEvent.click(within(t2).getByRole("button"));
+    panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).queryByRole("button", { name: /새로 요청|프로그램으로 다시 확인/ })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "중지" }));
+    expect(await within(panel).findByRole("status")).toHaveTextContent("중지했어요");
+    expect(JSON.parse(String(posts("/cancel")[0]?.[1]?.body))).toEqual({ plan_digest: D("e") });
+    await waitFor(() => expect(within(t2).getByRole("button")).toHaveTextContent("중지함"));
+  });
+
+  it("담당자 표 조치를 누르면 담당자 판정 패널로 바뀐다 — 두 실행 목적을 한 패널에 섞지 않는다", async () => {
+    useUrlRuns.setState({
+      owner: "o",
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
+    });
+    serve({ list: () => [] });
+    render(<Harness />);
+    const program = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(within(program).getAllByRole("button")).toHaveLength(1));
+    fireEvent.click(within(program).getByRole("button"));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    fireEvent.click(within(review).getAllByRole("button")[0] as HTMLElement);
+    await settle();
+    expect(within(panel).queryByText("프로그램 재현 · 담당자 판정과 별도")).toBeNull();
+    expect(within(panel).getByText("이행점검 · 후속 #50 기준")).toBeInTheDocument();
+    // 다시 프로그램 줄을 누르면 프로그램 패널(담당자 표의 고른 줄은 풀린다)
+    fireEvent.click(within(program).getByRole("button"));
+    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    expect(within(review).getAllByRole("button")[0]).not.toHaveAttribute("aria-current");
+  });
+
+  it("접수 응답을 못 받고 다시 누르면 같은 키로, 그 접수가 목록에 끝난 요청으로 보이면 새 키로 보낸다", async () => {
+    let list: unknown[] = [];
+    let creates = 0;
+    const keys = () => posts(BASE).map(([, init]) => JSON.parse(String(init?.body)).request_id as string);
+    serve({
+      list: () => list,
+      create: () => {
+        creates += 1;
+        const key = keys()[keys().length - 1];
+        // 두 번째 접수는 서버에 들어갔지만 응답을 잃었다 — 그 요청은 뒤에 끝난 요청으로 목록에 보인다
+        if (creates === 2)
+          list = [
+            request("completed", {
+              request_key: key,
+              latest: { step: 5, state: "completed", reason: "completed", at: "2026-12-03T01:05:00Z" },
+              results: [
+                { position: 1, outcome: "fixed", reason: "cross_read_denied", completed_at: "2026-12-03T01:05:00Z" },
+              ],
+            }),
+          ];
+        if (creates <= 2) throw new ApiError(0, "network");
+        return request("requested", { request_key: key });
+      },
+      plan: () => {
+        throw new ApiError(503, "followup_plan_unavailable");
+      },
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    fireEvent.click(await within(table).findByRole("button"));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("HTTP 0");
+    fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
+    await waitFor(() => expect(keys()).toHaveLength(2));
+    expect(keys()[1]).toBe(keys()[0]);
+    fireEvent.click(await within(panel).findByRole("button", { name: "새로 요청" }));
+    await waitFor(() => expect(keys()).toHaveLength(3));
+    expect(keys()[2]).not.toBe(keys()[0]);
+    expect(keys()[2]).toMatch(SERVER_KEY);
+  });
+
+  it("요청 목록을 못 읽으면 까닭을 보이고 새 요청을 막는다(진행 중 요청을 못 보고 겹쳐 만들지 않게)", async () => {
+    serve({
+      list: () => {
+        throw new ApiError(503, "followup_storage_unavailable");
+      },
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    expect(await screen.findByText(/프로그램 재현 기록을 읽지 못했어요/)).toHaveTextContent("HTTP 503");
+    fireEvent.click(within(table).getByRole("button"));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" })).toBeDisabled();
+  });
+
+  it("목록을 한 번 읽은 뒤 재조회가 실패해도 예전 목록으로 새 요청을 열지 않는다", async () => {
+    let reads = 0;
+    serve({
+      list: () => {
+        if (++reads > 1) throw new ApiError(503, "followup_storage_unavailable");
+        return [];
+      },
+      create: () => {
+        throw new ApiError(503, "followup_storage_unavailable");
+      },
+    });
+    render(<Harness />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    fireEvent.click(within(table).getByRole("button"));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    const start = within(panel).getByRole("button", { name: "프로그램으로 다시 확인" });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    await waitFor(() => expect(reads).toBe(2));
+    expect(await screen.findByText(/프로그램 재현 기록을 읽지 못했어요/)).toBeInTheDocument();
+    expect(start).toBeDisabled();
+  });
+});
