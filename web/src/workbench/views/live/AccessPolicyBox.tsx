@@ -52,6 +52,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [readOnly, setReadOnly] = useState(false);
+  // 관리자 전용 데이터 위치(R4): 원본 응답 구조에서 서버가 고른 후보 중 하나, 빈 값이면 본문 전체 비교
+  const [dataPath, setDataPath] = useState("");
   const [changing, setChanging] = useState(false);
   useEffect(() => {
     if (!candidate) return;
@@ -59,11 +61,15 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     setError("");
     setChanging(false);
     setReadOnly(false);
+    setDataPath("");
     getCandidateAccessPolicy(task, candidate)
       .then((view) => {
         if (live) {
           setGot({ key, view, failed: false });
           setReadOnly(view.policy?.readOnly ?? false);
+          setDataPath(
+            view.policy?.dataPath && view.dataPaths.includes(view.policy.dataPath) ? view.policy.dataPath : "",
+          );
         }
       })
       .catch((e: unknown) => {
@@ -93,7 +99,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     (v.status === "policy_needed" ||
       v.status === "policy_unknown" ||
       changing ||
-      v.missing.includes("function_not_read_only")) &&
+      v.missing.includes("function_not_read_only") ||
+      v.missing.includes("function_data_path_unobserved")) &&
     o &&
     o.template;
 
@@ -106,6 +113,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       choice,
       note: note.trim() || undefined,
       readOnly: kind === "function" && readOnly,
+      dataPath: kind === "function" && dataPath ? dataPath : undefined,
       supersedes: v.policy?.id.startsWith("ap-") ? v.policy.id : null,
     })
       .then((next) => {
@@ -113,6 +121,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
         setChanging(false);
         setNote("");
         setReadOnly(next.policy?.readOnly ?? false);
+        setDataPath(next.policy?.dataPath && next.dataPaths.includes(next.policy.dataPath) ? next.policy.dataPath : "");
       })
       .catch((e: unknown) => {
         const code = e instanceof Error ? e.message : "";
@@ -150,6 +159,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
               <dd>
                 {chosen}
                 {v.policy?.readOnly ? " · 조회 전용 기능으로 확인" : ""}
+                {v.policy?.dataPath ? ` · 비교 위치 ${v.policy.dataPath}` : ""}
                 {v.policy?.reused ? " (이전에 확인한 같은 범위의 정책을 다시 씀)" : ""}
                 {v.policy?.note ? ` — ${v.policy.note}` : ""}
               </dd>
@@ -185,6 +195,23 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     />
                     <span>이 기능은 조회만 해요(데이터 · 설정을 바꾸지 않아요)</span>
                   </label>
+                ) : null}
+                {kind === "function" && v.dataPaths.length ? (
+                  // R4: 관리자 전용 보호 데이터 위치는 실제 관찰 응답 구조에서 고르고, 재현 전에 정책과 함께 동결한다
+                  <select
+                    className={s.inp}
+                    aria-label="관리자 전용 데이터 위치"
+                    value={dataPath}
+                    disabled={busy}
+                    onChange={(ev) => setDataPath(ev.target.value)}
+                  >
+                    <option value="">
+                      응답 본문 전체(시각 · 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
+                    </option>
+                    {v.dataPaths.map((d) => (
+                      <option key={d} value={d}>{`관리자 전용 데이터 위치: ${d}`}</option>
+                    ))}
+                  </select>
                 ) : null}
                 <input
                   className={s.inp}

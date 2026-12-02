@@ -109,21 +109,38 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
       // 조회 전용 진술은 기능 수준에만, 참일 때만 온다
       { ...available(), policy: { ...available().policy, read_only: true } },
       { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, read_only: false } },
-      // 기능 수준 준비 완료는 관리자만 · 조회 전용 · 정확한 경로일 때만
+      // 기능 수준 준비 완료는 관리자만 · 조회 전용일 때만
       { ...fnAvailable(false), verification_ready: true, missing: [] },
-      {
-        ...fnAvailable(true),
-        observation: {
-          ...fnAvailable(true).observation,
-          path: "/api/admin/users/5",
-          template: "/api/admin/users/{id}",
-        },
-      },
+      // 관리자 전용 데이터 위치(R4)는 기능 수준에만, 객체 칸 경로 모양만 온다
+      { ...needed(), data_paths: ["users"] },
+      { ...fnNeeded(), data_paths: ["users[]"] },
+      { ...fnNeeded(), data_paths: "users" },
+      { ...available(), policy: { ...available().policy, data_path: "users" } },
+      { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, data_path: "users list" } },
+      { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, data_path: "users..email" } },
+      { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, data_path: "users." } },
+      { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, data_path: 1 } },
+      { ...fnAvailable(true), data_paths: ["users..email"] },
+      { ...fnAvailable(true), policy: { ...fnAvailable(true).policy, data_path: "users" } },
     ];
     for (const b of bad) expect(() => parseCandidateAccessPolicy(b)).toThrow(AccessPolicyShapeError);
     const fn = parseCandidateAccessPolicy(fnAvailable(true));
     expect(fn.verificationReady).toBe(true);
     expect(fn.policy?.readOnly).toBe(true);
+    expect(fn.dataPaths).toEqual([]);
+    // 가변 조각 기능도 관찰한 구체 경로 그대로 비교할 수 있다(R4)
+    const variable = {
+      ...fnAvailable(true),
+      observation: { ...fnAvailable(true).observation, path: "/api/admin/users/5", template: "/api/admin/users/{id}" },
+    };
+    expect(parseCandidateAccessPolicy(variable).verificationReady).toBe(true);
+    const located = parseCandidateAccessPolicy({
+      ...fnAvailable(true),
+      data_paths: ["summary", "users"],
+      policy: { ...fnAvailable(true).policy, data_path: "users" },
+    });
+    expect(located.dataPaths).toEqual(["summary", "users"]);
+    expect(located.policy?.dataPath).toBe("users");
     expect(parseCandidateAccessPolicy(fnAvailable(false)).missing).toEqual(["function_not_read_only"]);
   });
 
@@ -143,6 +160,69 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
       expect.objectContaining({
         body: JSON.stringify({ evidence_digest: DIGEST, choice: "admin_only", read_only: true }),
       }),
+    );
+  });
+
+  it("기능 후보: 관리자 전용 데이터 위치를 고르면 data_path 를 함께 보내고 확인한 정책에 비교 위치를 적는다(R4)", async () => {
+    api.mockResolvedValueOnce({ ...fnNeeded(), data_paths: ["summary", "users"] } as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    const select = within(box).getByLabelText("관리자 전용 데이터 위치") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "summary", "users"]);
+    fireEvent.change(select, { target: { value: "users" } });
+    fireEvent.click(within(box).getByLabelText("조회 전용 기능 확인"));
+    api.mockResolvedValueOnce({
+      ...fnAvailable(true),
+      data_paths: ["summary", "users"],
+      policy: { ...fnAvailable(true).policy, data_path: "users" },
+    } as never);
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    await waitFor(() => expect(within(box).getByText(/비교 위치 users/)).toBeInTheDocument());
+    expect(api).toHaveBeenLastCalledWith(
+      "/api/tasks/9/candidates/7/access-policy",
+      expect.objectContaining({
+        body: JSON.stringify({ evidence_digest: DIGEST, choice: "admin_only", read_only: true, data_path: "users" }),
+      }),
+    );
+  });
+
+  it("기능 후보: 데이터 위치 후보가 없으면 위치 선택 칸을 두지 않는다(본문 전체 비교)", async () => {
+    api.mockResolvedValueOnce(fnNeeded() as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).queryByLabelText("관리자 전용 데이터 위치")).toBeNull();
+  });
+
+  it("재사용 정책의 위치가 이 후보 근거에 없으면 새 위치 선택을 비우고 다시 묻는다", async () => {
+    api.mockResolvedValueOnce({
+      ...fnAvailable(true),
+      verification_ready: false,
+      missing: ["function_data_path_unobserved"],
+      data_paths: ["summary"],
+      policy: { ...fnAvailable(true).policy, data_path: "users" },
+    } as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect((within(box).getByLabelText("관리자 전용 데이터 위치") as HTMLSelectElement).value).toBe("");
+    api.mockResolvedValueOnce(fnAvailable(true) as never);
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenLastCalledWith(
+        "/api/tasks/9/candidates/7/access-policy",
+        expect.objectContaining({
+          body: JSON.stringify({
+            evidence_digest: DIGEST,
+            choice: "admin_only",
+            read_only: true,
+            supersedes: `ap-${"2".repeat(32)}`,
+          }),
+        }),
+      ),
     );
   });
 
