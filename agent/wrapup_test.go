@@ -34,6 +34,7 @@ func TestWrapupPromptsAreEnglish(t *testing.T) {
 	all := map[string]string{
 		"settleWrapUpPrompt":        settleWrapUpPrompt,
 		"plannerWrapUpDefault":      plannerWrapUpDefault,
+		"e2HTTPPlannerRoundWrapUp":  e2HTTPPlannerRoundWrapUpPrompt,
 		"mainAgentWrapUpDefault":    mainAgentWrapUpDefault,
 		"genericWrapUpDefault":      genericWrapUpDefault,
 		"workerTaskTimeoutDefault":  workerTaskTimeoutDefault,

@@ -1131,6 +1131,13 @@ func constrainE2HTTPPlannerOptions(ctx context.Context, opts *agentcore.Options)
 	// 보지만, 진단 Planner는 Plan당 시간 상한이 있다. task 기한이 이번 Plan을 실제로 자를 때만 작업 종료 마무리를
 	// 쓰고, Plan 상한으로 끝나면 "이번 라운드만 끝" 마무리를 쓴다. 마무리 턴의 도구도 위 프로필 도구뿐이다.
 	opts.Settlement = wrapupSettlementForTask(ctx, "planner", nil, deadlineBinds)
+	// Plan 상한 마무리에서는 prove_goal을 권하지 않는다. 원본 문구는 "증명된 목표를 빠짐없이 prove_goal"을 넣는데,
+	// 진단 Planner는 Plan마다 시간 상한이 있어 모델 호출 하나가 늦으면 처음 찾기 의도 하나만 끝난 상태에서 그 지시로
+	// 약한 근거의 목표 증명·작업 마감이 일어났다(12/2 VAmPI 회차). 작업 기한으로 끝나는 마무리(작업 종료 문구)는 그대로다.
+	opts.Settlement.Prompt = e2HTTPPlannerRoundWrapUpPrompt
+	if opts.Settlement.PromptByReason != nil {
+		opts.Settlement.PromptByReason[harness.ReasonMaxTurns] = e2HTTPPlannerRoundWrapUpPrompt
+	}
 	opts.SystemPrompt = append(opts.SystemPrompt, e2HTTPPlannerSystemPrompt)
 	return nil
 }

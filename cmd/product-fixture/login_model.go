@@ -106,7 +106,7 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if names["set_goals"] && !names["add_intent"] && !names["Bash"] && len(toolResults) == 0 {
+		if fixtureGoalRound(names) && len(toolResults) == 0 {
 			turns[target] = &loginFixtureTurns{}
 		}
 		turn := turns[target]
@@ -150,10 +150,10 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 					tool("switch_browser_account", "wl-explore-switch", map[string]any{"account": accounts[1].label})
 				}
 			}
-		case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
+		case fixtureGoalRound(names):
 			goals.Add(1)
 			turn.goals++
-			if turn.goals == 1 {
+			if turn.goals == 1 && names["set_goals"] {
 				tool("set_goals", "wl-goal", map[string]any{"goals": []any{map[string]any{"text": "Log in to the owned target with each registered account and read the identity endpoint through E2.", "vulnclass": "access_control"}}})
 			}
 		case names["add_intent"] && !names["Bash"]:
@@ -174,17 +174,20 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 				turn.intentSent = true
 				tool("add_intent", "wl-login", map[string]any{"intents": []any{map[string]any{"summary": "Log in to " + target + " with every registered account and read " + cfg.identityPath + " with each issued session.", "priority": 5}}})
 			case !turn.factRecorded || turn.proved || !names["list_goals"] || !names["list_facts"] || !names["prove_goal"]:
-				// Worker가 사실을 남기기 전이거나 이미 증명했다: 이번 라운드를 끝낸다.
+				// Worker가 사실을 남기기 전이거나 열린 목표를 다 증명했다: 이번 라운드를 끝낸다.
 			case last == "" || last == "prove_goal":
 				tool("list_goals", "wl-goals", map[string]any{})
 			case last == "list_goals":
+				// 열린 목표를 하나씩 증명하고 다시 목록을 본다. 열린 목표가 없으면 다 증명한 것이다(제품 진단은 유형별 고정
+				// 목표가 여럿일 수 있다).
 				if goal := fixtureNodeID(toolResults[len(toolResults)-1], "goals", "open"); goal > 0 {
 					turn.goalID = goal
 					tool("list_facts", "wl-facts", map[string]any{})
+				} else {
+					turn.proved = true
 				}
 			case last == "list_facts":
 				if fact := fixtureNodeID(toolResults[len(toolResults)-1], "facts", ""); fact > 0 && turn.goalID > 0 {
-					turn.proved = true
 					tool("prove_goal", "wl-prove", map[string]any{"goal_id": turn.goalID, "evidence_id": fact, "reason": "Owned synthetic fixture finished its login sequence; this is not a login success or vulnerability claim."})
 				}
 			}

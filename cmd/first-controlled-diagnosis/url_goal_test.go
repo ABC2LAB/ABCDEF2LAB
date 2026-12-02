@@ -187,3 +187,65 @@ func TestURLDiagnosisCommonGoalIsSharedAndPinned(t *testing.T) {
 		t.Fatalf("shared goal text differs from testdata/goal-common-example.txt (update both the file and the evaluation runner's B task text together): err=%v", err)
 	}
 }
+
+// 제품 진단 고정 목표는 작업 목표 문장(공통 부분)의 '시험했다고 볼 조건'을 바이트 그대로 담는다. IDOR은 계정 둘 이상,
+// 접근통제는 하나 이상일 때만 두고, 그 밖의 유형 목표는 늘 있다(계정 없는 회차가 증명할 수 없는 목표 때문에 시간 상한까지
+// 가지 않게).
+func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
+	common := urlDiagnosisCommonGoal("https://owned.example", []string{"/"}, []string{"tester-a", "tester-b"})
+	for _, piece := range []string{goalIDORTested, goalAccessControlTested, goalPublicReadNotTested, goalTestedOnlyWhen, goalIDORDefinition, goalAccessControlDefinition, goalOtherTypes} {
+		if !strings.Contains(common, piece) {
+			t.Fatalf("task goal does not contain the shared piece %q", piece)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		accounts []string
+		classes  []string
+	}{
+		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", ""}},
+		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", ""}},
+		{"no-accounts", nil, []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			goals := urlDiagnosisGoalSpecs(tc.accounts)
+			var classes []string
+			for _, g := range goals {
+				classes = append(classes, g.VulnClass)
+				// 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다(발견이 없어도 닫힌다).
+				if !strings.Contains(g.Text, goalMetWithoutFinding) {
+					t.Fatalf("goal can only close on a finding: %q", g.Text)
+				}
+				// 인가 목표는 대상에 해당 기능이 없을 때 확인 범위를 적은 사실로 닫을 수 있다(늘 시간 상한까지 가지 않게).
+				// 그 길은 실제 보낸 요청·응답 근거로만, 탐색 전이나 처음 찾기 결과만으로는 안 된다고 적혀 있어야 한다.
+				if g.VulnClass != "" && (!strings.Contains(g.Text, "actually requested with the test account sessions and their responses show that none of them") ||
+					!strings.Contains(g.Text, "Not having explored or tested yet, or the results of the first discovery intent alone, never meet it.")) {
+					t.Fatalf("authorization goal not-applicable closure is not narrowed: %q", g.Text)
+				}
+				switch g.VulnClass {
+				case "IDOR":
+					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalIDORTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalAccessControlTested) {
+						t.Fatalf("IDOR goal lost its tested condition: %q", g.Text)
+					}
+					for _, label := range tc.accounts {
+						if !strings.Contains(g.Text, label) {
+							t.Fatalf("IDOR goal does not name account %q", label)
+						}
+					}
+				case "Broken Access Control":
+					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalAccessControlTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalIDORTested) {
+						t.Fatalf("access control goal lost its tested condition: %q", g.Text)
+					}
+				default:
+					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
+					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
+						t.Fatalf("other-type goal: %q", g.Text)
+					}
+				}
+			}
+			if !slices.Equal(classes, tc.classes) {
+				t.Fatalf("goal classes %v, want %v", classes, tc.classes)
+			}
+		})
+	}
+}
