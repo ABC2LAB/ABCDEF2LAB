@@ -35,7 +35,8 @@
 ## 4. 저장 (대상 단위 저널 `access-policies/`, 준비 서비스)
 
 줄 하나 = 정책 판 하나: `id`, `target_id`, `target_revision`(그때 대상 승인 판), `kind`, `method`, `path_template`, `choice`, `note`,
-`read_only`(기능 수준만, 운영자의 조회 전용 진술 — 참일 때만 칸이 있어 기존 판 digest 불변), `structured`(§5), `stated_by`·`stated_at`, `supersedes`(앞 판 id 또는 빈 값), `source{task, candidate_id, evidence_digest, call_ref}`,
+`read_only`(기능 수준만, 운영자의 조회 전용 진술 — 참일 때만 칸이 있어 기존 판 digest 불변), `data_path`(기능 수준만, 운영자가 원본 응답 구조에서
+고른 관리자 전용 데이터 위치 — 고를 때만 칸이 있어 기존 판 digest 불변, [selected-access-review](selected-access-review.md) §5 R4), `structured`(§5), `stated_by`·`stated_at`, `supersedes`(앞 판 id 또는 빈 값), `source{task, candidate_id, evidence_digest, call_ref}`,
 `digest`(이 칸들 정본 바이트 SHA-256). 원본 질문 문구는 `kind`·`method`·`path_template`로 다시 만들 수 있어 따로 두지 않는다.
 
 - **지금 정책**: 같은 대상·판·종류·메서드·경로 틀의 마지막 판. 대상 판이 바뀌거나(재승인·철회) 승인이 만료되면 무효(질문이 다시 뜬다).
@@ -67,10 +68,12 @@
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
 `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`)이고, 정책·대기 사유가
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
-`admin_account_missing`·`function_path_unsupported`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
+`admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
+기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.
 `followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다.
 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
-`POST` 같은 경로 `{"evidence_digest","choice","note"?,"read_only"?,"supersedes"?}` → 저장 후 같은 모양(`read_only`는 기능 수준만, 객체 수준이면 400). 조회·답변은 대상 송신·모델 호출이 없다.
+`POST` 같은 경로 `{"evidence_digest","choice","note"?,"read_only"?,"data_path"?,"supersedes"?}` → 저장 후 같은 모양(`read_only`·`data_path`는 기능 수준만, 객체 수준이면 400.
+`data_path`가 그 후보의 `data_paths`에 없으면 `400 function_data_path_unobserved`). 조회·답변은 대상 송신·모델 호출이 없다.
 `policy_unknown`·`policy_needed`는 E③ `SUSPECTED` 판정 행이 아니다(판정 행은 오라클만 만든다).
 
 ## 7. 구현 위치

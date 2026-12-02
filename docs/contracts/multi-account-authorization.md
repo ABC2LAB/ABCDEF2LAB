@@ -173,7 +173,8 @@ D1 결정에 따라 [selected-access-review](selected-access-review.md) §5로 �
 GET 하나를 새 E② 프로그램 목적 `e3_function_read`로 관리자·일반 회원·세션 없음 문맥에 보내고 (2) E② 안에서 데이터 위치 값의 실행별 키 digest를
 v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남겨 비교해서 만든다. 처음 제안한 선언 `functions[]` 칸 대신, 기능 정책은 정책 확인
 저널의 `function` 답(`admin_only` → `member_access: deny`, `exception: resolved_none`)과 운영자의 조회 전용 진술(`read_only`)로 받고, 관리자·일반
-회원 계정은 지금 자격 판의 역할 진술 계정에서 고른다(선언 정본 바이트는 바뀌지 않음). 데이터 위치는 이 판에서 본문 전체(`.`)다. 최초 진단에서는
+회원 계정은 지금 자격 판의 역할 진술 계정에서 고른다(선언 정본 바이트는 바뀌지 않음). 데이터 위치는 기본 본문 전체(`.`)이고, R4부터 운영자가
+원본 응답 구조에서 고른 관리자 전용 데이터 위치를 정책 답 `data_path`로 동결할 수 있다(selected-access-review §5). 최초 진단에서는
 여전히 수직 비교를 확정하지 않는다(모델 단계 후보 = 의심).
 
 ## 6. Planner·Worker
