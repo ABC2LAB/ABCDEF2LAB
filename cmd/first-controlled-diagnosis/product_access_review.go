@@ -49,6 +49,9 @@ type accessReviewPlan struct {
 	privileged   string
 	unprivileged string
 	vertical     e3contract.VerticalPolicy
+	// object는 읽기 기반 수평 확정(R1)으로 비교할 기존 객체다. 비어 있지 않으면 표식 생성 없이 그 객체를 A·B·세션 없음으로 읽어
+	// 비교하고(쓰기 동의·리셋 게이트 불필요), 비어 있으면 기존 표식 수평 확정이다.
+	object e3contract.ObjectSpec
 	// applied는 실행 결속 행에 함께 남길 적용 분류·정책 요약이다(보고서 D4). 이 실행이 실제로 비교하는 종류와 그때 쓴 정책 판이다.
 	applied server.AccessReviewApplied
 }
@@ -171,22 +174,26 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	if !approved {
 		return []string{accessWaitTargetNotApproved}, nil
 	}
-	if !rec.ReversibleWrites || rec.WriteConsent == "" {
-		// 표식 생성은 상태 변경이다: 쓰기 동의·리셋 가능 표시가 있는 소유·폐기 가능 환경에서만 돈다(계약 §4).
-		waiting = append(waiting, accessWaitWriteConsent)
-	}
 	decl, active := b.product.targets.activeDeclaration(rec)
 	var matched []e3contract.TypeDeclaration
-	if !active {
-		waiting = append(waiting, accessWaitDeclarationMissing)
-	} else if obs != nil && obs.Method == "GET" && obs.Template != "" {
+	if active && obs != nil && obs.Method == "GET" && obs.Template != "" {
 		for _, t := range decl.Types {
 			if e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
 				matched = append(matched, t)
 			}
 		}
 	}
-	if active && (len(matched) != 1 || !matched[0].Confirmable()) {
+	// 읽기 기반 수평 확정(R1, 계약 §4-1): 맞는 종류가 소유자 칸을 선언했고 관찰이 그 조회 틀의 정확한 객체 경로 GET이면, 표식을
+	// 만들지 않고 그 기존 객체를 읽기만 해서 비교한다. 쓰기가 없으므로 쓰기 동의·리셋 가능 표시를 보지 않는다.
+	object := readComparableObject(matched, obs, candidateID)
+	if object.Ref == "" && (!rec.ReversibleWrites || rec.WriteConsent == "") {
+		// 표식 생성은 상태 변경이다: 쓰기 동의·리셋 가능 표시가 있는 소유·폐기 가능 환경에서만 돈다(계약 §4).
+		waiting = append(waiting, accessWaitWriteConsent)
+	}
+	if !active {
+		waiting = append(waiting, accessWaitDeclarationMissing)
+	}
+	if active && object.Ref == "" && (len(matched) != 1 || !matched[0].Confirmable()) {
 		waiting = append(waiting, accessWaitDeclarationType)
 	}
 	switch {
@@ -220,6 +227,7 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	// 진술을 그대로 쓴다(정책 확인 화면의 decl- 재사용과 같은 판).
 	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
 		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: obs.Template},
+		object:    object,
 		applied: server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: decl.DeclaredBy, PolicyStatedAt: decl.DeclaredAt}}
 	if journal != nil {
@@ -227,6 +235,26 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 		plan.applied = appliedOperatorPolicy(report.AccessClassBOLA, true, job, candidateID, journal)
 	}
 	return nil, plan
+}
+
+// readComparableObject는 맞는 선언 종류가 하나이고 읽기 기반 비교(R1)가 가능하면 관찰한 정확한 경로의 객체를 돌려준다. 관찰 경로가
+// 조회 틀과 다른 모양이거나 경로 이스케이프가 필요한 ID면 빈 값이다(표식 경로 조건으로 돌아간다).
+func readComparableObject(matched []e3contract.TypeDeclaration, obs *candidateAccessObservationView, candidateID int64) e3contract.ObjectSpec {
+	if len(matched) != 1 || !matched[0].ReadComparable() || obs == nil || obs.Method != "GET" {
+		return e3contract.ObjectSpec{}
+	}
+	t := matched[0]
+	id, ok := e3contract.ObjectIDFromPath(t.Read.PathTemplate, obs.Path)
+	if !ok {
+		return e3contract.ObjectSpec{}
+	}
+	object := e3contract.ObjectSpec{Ref: accessReviewCandidateRef(candidateID), ResourceType: t.Type, Path: obs.Path, ObjectID: id,
+		OwnerPath: t.Read.OwnerPath, OwnerOnlyFields: append([]string(nil), t.OwnerOnlyFields...), DataPath: t.Read.DataPath,
+		StatusPath: t.Read.StatusPath, NormalValue: t.Read.NormalValue}
+	if !object.MatchesType(t) {
+		return e3contract.ObjectSpec{}
+	}
+	return object
 }
 
 // accessReviewCandidateRef는 확정 단계 후보 참조다(모델 후보 연결과 같은 모양, 판정 행 candidate_refs).

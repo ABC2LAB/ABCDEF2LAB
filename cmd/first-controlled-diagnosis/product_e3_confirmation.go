@@ -249,6 +249,48 @@ func (c *productE3Confirmation) confirmVertical(ctx context.Context, taskID stri
 	return res, nil
 }
 
+// confirmRead는 객체 수준 후보 하나의 읽기 기반 수평 비교(R1, 계약 selected-access-review §4-1)를 한 번 돌고 결과를 돌려준다.
+// 결속·정책 기간·확정 몫·A·B 계정(동결 선언의 라벨, 결속 역할, 인증·학습 로그인 결과)은 표식 수평 확정과 같은 회차 기록에서 읽는다.
+// 표식 생성·쓰기가 없으므로 쓰기 기록을 남기지 않는다. 결과 파일·판정 저장은 confirm과 같다.
+func (c *productE3Confirmation) confirmRead(ctx context.Context, taskID string, plan *accessReviewPlan) (e3contract.RunResult, error) {
+	if plan == nil || plan.kind != accessPolicyObject || plan.object.Ref == "" {
+		return e3contract.RunResult{}, errors.New("e3_read_plan_invalid")
+	}
+	base, share := c.input(taskID)
+	in := e3contract.ReadInput{Binding: base.Binding, TargetRef: base.TargetRef, Owner: base.Owner, Cross: base.Cross, Object: plan.object,
+		Candidate: plan.candidate, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil, RequestTimeout: base.RequestTimeout}
+	if base.AdmittedTypes < 1 {
+		// 확정 몫을 받지 못했다(confirmation_share_unavailable로 요청 없이 꺼진다).
+		in.RequestTimeout = 0
+	}
+	confirmCtx := ctx
+	if share > 0 {
+		var cancel context.CancelFunc
+		confirmCtx, cancel = context.WithTimeout(ctx, share)
+		defer cancel()
+	}
+	deps, release, checkpoint := c.wiredDeps(taskID)
+	defer release()
+	rdeps := e3contract.ReadDeps{Journal: deps.Journal, Declarations: deps.Declarations, Random: deps.Random, Now: deps.Now,
+		Logger: deps.Logger, Relogin: deps.Relogin}
+	if reader, ok := deps.Transport.(e3contract.ReadTransport); ok {
+		rdeps.Transport = reader
+	}
+	res := e3contract.RunReadHorizontal(confirmCtx, rdeps, in)
+	c.finishLearned(acceptedIdentityEvidence(res))
+	c.storeVerdicts(ctx, taskID, res, checkpoint)
+	raw, err := json.Marshal(res)
+	if err == nil {
+		err = writeRunPrivateFile(c.runsDir, c.jobID, productE3ConfirmationFile, raw)
+	}
+	log.Printf("[e3-confirmation] 회차 %s 읽기 기반 수평 비교 %s %s 요청 %d", c.jobID, res.Status, res.Reason, res.Requests)
+	if err != nil {
+		log.Printf("[e3-confirmation] 회차 %s 기록 실패: e3_result_unrecorded", c.jobID)
+		return res, errors.New("e3_result_unrecorded")
+	}
+	return res, nil
+}
+
 // stopped는 감독자의 중지 기록 훅이다. 확정 단계를 돌리지 못하고 실행이 끝났을 때(중지·취소·실패) 요청 없이 그 회차의 확정
 // 단계 상태를 결과 파일에 남긴다(e3contract.RunStopped). 비활성 근거가 있으면 disabled(사유), 돌 수 있었으면 interrupted다.
 // 결과 파일이 없을 때 비활성으로 추정하지 않게 하려는 것이다(#738 이동찬 리뷰).

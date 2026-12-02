@@ -50,6 +50,9 @@ func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID str
 	if plan.kind == accessPolicyFunction {
 		return b.issueForPurpose(l, jobID, actual, issueFunctionReviewRun, "", plan)
 	}
+	if plan.object.Ref != "" {
+		return b.issueForPurpose(l, jobID, actual, issueObjectReviewRun, "", plan)
+	}
 	return b.issueForPurpose(l, jobID, actual, issueAccessReviewRun, "", nil)
 }
 
@@ -108,11 +111,13 @@ const (
 	issueAccessReviewRun
 	// issueFunctionReviewRun은 기능 수준 후보의 읽기 전용 수직 비교(BFLA D1) 후속 실행이다. 선언은 신원 경로 때문에 동결한다.
 	issueFunctionReviewRun
+	// issueObjectReviewRun은 객체 수준 후보의 읽기 기반 수평 확정(R1) 후속 실행이다. 표식 생성·쓰기 규칙 없이 신원·고른 객체 GET만 싣는다.
+	issueObjectReviewRun
 )
 
 // reviewPurpose는 선언을 동결하는 후속 검토 발급인지다.
 func (p issuePurpose) reviewPurpose() bool {
-	return p == issueAccessReviewRun || p == issueFunctionReviewRun
+	return p == issueAccessReviewRun || p == issueFunctionReviewRun || p == issueObjectReviewRun
 }
 
 func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, purpose issuePurpose, sourceDigest string, function *accessReviewPlan) (launchConfig, error) {
@@ -197,9 +202,12 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 		e3Target := *l.productTarget
 		e3Target.SelectedIP = l.productConnection.IP
 		e3Target.Target.TLSSPKISHA256 = l.productConnection.SPKI
-		if purpose == issueFunctionReviewRun {
+		switch purpose {
+		case issueFunctionReviewRun:
 			policy, e3Types = productE3FunctionRules(policy, e3Target, e3Declaration, function)
-		} else {
+		case issueObjectReviewRun:
+			policy, e3Types = productE3ObjectRules(policy, e3Target, e3Declaration, function)
+		default:
 			policy, e3Types = productE3PolicyRules(policy, e3Target, e3Declaration)
 		}
 	}

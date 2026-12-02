@@ -177,7 +177,8 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	// 대상 묶기와 지난 E③ 쓰기의 리셋 게이트(계약 §4). 거절이면 실행을 열지 않는다. 기능 수준 비교는 쓰기가 없어 표식 잔존과
 	// 상관없으므로 리셋 게이트를 보지 않고 대상만 묶는다(계약 §5).
 	attach := b.product.attachAccessReview
-	if plan.kind == accessPolicyFunction {
+	if plan.kind == accessPolicyFunction || plan.object.Ref != "" {
+		// 읽기 기반 수평 비교(R1)도 쓰기가 없어 리셋 게이트를 보지 않는다(계약 §4-1).
 		attach = b.product.attachFunctionReview
 	}
 	release, refusal := attach(hard, *l.productTarget, jobID, b.config.RunsDir, cancel)
@@ -212,6 +213,8 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	title, goal := "선택 접근통제 후보 프로그램 확정", "운영자가 고른 후보 하나의 E3 수평 확정"
 	if plan.kind == accessPolicyFunction {
 		title, goal = "선택 기능 권한 후보 프로그램 비교", "운영자가 고른 기능 하나의 읽기 전용 관리자·일반 회원·비로그인 비교"
+	} else if plan.object.Ref != "" {
+		title, goal = "선택 객체 권한 후보 읽기 비교", "운영자가 고른 기존 객체 하나의 읽기 전용 소유 회원·다른 회원·비로그인 비교"
 	}
 	prepared, err := server.PrepareFirstDiagnosisTask(hard, runtimePool, title, goal, l.launch.ModelProfileID, runtimeSeconds)
 	if err != nil {
@@ -286,9 +289,12 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		confirmation.store = h.Store
 		confirmation.accounts = h.AccountAuth
 		var runErr error
-		if plan.kind == accessPolicyFunction {
+		switch {
+		case plan.kind == accessPolicyFunction:
 			res, runErr = confirmation.confirmVertical(bound, taskID, plan)
-		} else {
+		case plan.object.Ref != "":
+			res, runErr = confirmation.confirmRead(bound, taskID, plan)
+		default:
 			res, runErr = confirmation.confirm(bound, taskID, nil)
 		}
 		ran = true
@@ -324,9 +330,17 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 	}
 	waiting, current := b.reviewReadiness(expected.kind, job, obs, candidateID, currentPolicy)
 	// 기능 수준은 고른 관리자·일반 사용자 계정과 기능 경로도 그대로여야 한다(계정 교체·역할 철회 뒤 다음 송신을 막는다, D5).
+	// 읽기 기반 수평 비교(R1)는 고른 객체·선언 종류 값이 그대로여야 하고, 표식 경로와 서로 바뀌면 안 된다.
 	return len(waiting) == 0 && current != nil && current.kind == expected.kind && current.declarationDigest == expected.declarationDigest &&
 		current.policyDigest == expected.policyDigest && current.function == expected.function &&
-		current.privileged == expected.privileged && current.unprivileged == expected.unprivileged
+		current.privileged == expected.privileged && current.unprivileged == expected.unprivileged &&
+		sameObjectSpec(current.object, expected.object)
+}
+
+// sameObjectSpec은 두 읽기 비교 객체가 같은지다(소유자 전용 칸 목록 포함).
+func sameObjectSpec(a, b e3contract.ObjectSpec) bool {
+	return a.Ref == b.Ref && a.ResourceType == b.ResourceType && a.Path == b.Path && a.ObjectID == b.ObjectID && a.OwnerPath == b.OwnerPath &&
+		slices.Equal(a.OwnerOnlyFields, b.OwnerOnlyFields) && a.DataPath == b.DataPath && a.StatusPath == b.StatusPath && a.NormalValue == b.NormalValue
 }
 
 // shapeAccessReviewPolicy는 후속 실행의 권한 모양이다: 원본 승인 범위 그대로(E③ 목적 규칙은 원본 Worker 범위 안이어야 한다),
@@ -376,8 +390,9 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 		}
 		for _, v := range res.Verdicts {
 			if v.ResourceType == c.ResourceType {
-				// 기능 수준 비교에서 일반 사용자 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
-				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 && slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) {
+				// 기능 수준·읽기 기반 수평 비교에서 일반 회원(B) 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
+				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 &&
+					(slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) || slices.Contains(v.OracleReasons, oracle.ReasonObjectAccessDenied)) {
 					return "insufficient", server.AccessReviewReasonAccessDenied
 				}
 				return server.AccessReviewVerdict(string(v.Value))
