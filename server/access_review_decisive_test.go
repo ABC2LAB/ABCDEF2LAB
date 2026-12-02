@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -81,14 +82,43 @@ func (c confirmedAccessReview) mapFollowupTask(t *testing.T) int64 {
 	return found
 }
 
-func (c confirmedAccessReview) accessClassSource(t *testing.T) string {
+func (c confirmedAccessReview) history(t *testing.T) candidateVerificationPage {
 	t.Helper()
 	got := c.invoke(c.candidate, "")
 	var page candidateVerificationPage
 	if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &page) != nil || page.AccessClass == nil {
 		t.Fatalf("history: status=%d body=%s", got.Code, got.Body.String())
 	}
-	return page.AccessClass.Source
+	return page
+}
+
+func (c confirmedAccessReview) accessClassSource(t *testing.T) string {
+	t.Helper()
+	return c.history(t).AccessClass.Source
+}
+
+// historyDecisive는 이력 응답이 화면에 주는 현재 판정 근거 시도 ID(전송 이름 access_decisive_id)를 본다.
+func (c confirmedAccessReview) historyDecisive(t *testing.T, stage string, want int64) {
+	t.Helper()
+	got := c.invoke(c.candidate, "")
+	var wire map[string]json.RawMessage
+	if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &wire) != nil {
+		t.Fatalf("%s: history status=%d", stage, got.Code)
+	}
+	if raw := wire["access_decisive_id"]; string(raw) != strconv.Quote(strconv.FormatInt(want, 10)) {
+		t.Fatalf("%s: history access_decisive_id=%s want %d", stage, raw, want)
+	}
+}
+
+func assertAccessDecisiveOmitted(t *testing.T, stage string, got *httptest.ResponseRecorder) {
+	t.Helper()
+	var wire map[string]json.RawMessage
+	if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &wire) != nil {
+		t.Fatalf("%s: history status=%d body=%s", stage, got.Code, got.Body.String())
+	}
+	if raw, present := wire["access_decisive_id"]; present {
+		t.Fatalf("%s: unexpected access_decisive_id=%s", stage, raw)
+	}
 }
 
 func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
@@ -135,6 +165,7 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 		if source := c.accessClassSource(t); source != report.AccessClassFromProgram {
 			t.Fatalf("%s: access class source %s", stage, source)
 		}
+		c.historyDecisive(t, stage, c.requestID)
 	}
 	finish := func(request int64, run, state, verdict, reason string) {
 		t.Helper()
@@ -191,6 +222,7 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 	if task := c.mapFollowupTask(t); task != t6 {
 		t.Fatalf("access map after access denied: %d", task)
 	}
+	c.historyDecisive(t, "access denied", r6)
 	// 7) 정상 허용 → 8) 그 뒤 시작 전 실패: 현재는 정상 허용, 앞 결정은 접근 거부, 최근은 실패.
 	r7 := c.selectReview(t, "decisive-7")
 	t7, _, run7 := c.startExecution(t, r7)
@@ -209,6 +241,7 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 	if task := c.mapFollowupTask(t); task != t7 {
 		t.Fatalf("access map after allowed: %d", task)
 	}
+	c.historyDecisive(t, "allowed then failed", r7)
 }
 
 // 판단 불가(대상을 봤지만 근거 부족)도 결정 시도다. 그 뒤 관찰 없는 재시도는 판단 불가를 '판정 없이 끝남'으로 바꾸지 않는다.
@@ -227,6 +260,7 @@ func TestAccessReviewUndecidableKeptAfterRetryPostgres(t *testing.T) {
 	if task := c.mapFollowupTask(t); task != c.followupTaskID {
 		t.Fatalf("access map: %d", task)
 	}
+	c.historyDecisive(t, "undecidable kept", c.requestID)
 }
 
 // 현재 판정에는 더 최근의 다른 방법 요청이 끼면 이전 e3/v1을 쓰지 않는다. 다만 현재 e3/v1 결정 시도가 다시 생기면
@@ -248,12 +282,13 @@ func TestAccessReviewPreviousDecisionAcrossMethodPostgres(t *testing.T) {
 	}
 	if _, err := pool.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events
 		(request_id,step,process_state,reason,sources,sources_digest,rule_version)
-		VALUES($1,2,'failed','execution_failed','[]'::json,$2,'selected/llm-v1')`, llmID, emptyAccessReviewSourcesDigest); err != nil {
+		VALUES($1,2,'failed','analysis_unavailable','[]'::json,$2,'selected/llm-v1')`, llmID, emptyAccessReviewSourcesDigest); err != nil {
 		t.Fatal(err)
 	}
 	if current, err := accessReviewDecisive(t.Context(), pool, c.taskID, c.candidate, 0); err != nil || current != 0 {
 		t.Fatalf("other method must hide prior e3/v1: id=%d err=%v", current, err)
 	}
+	assertAccessDecisiveOmitted(t, "other method is latest", c.invoke(c.candidate, ""))
 	var next int64
 	if err := pool.QueryRowContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_requests
 		(task_id,candidate_id,original_run_ref,original_evidence_version,original_evidence_digest,requester,request_key,method)
