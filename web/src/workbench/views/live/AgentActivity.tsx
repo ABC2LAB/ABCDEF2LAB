@@ -68,6 +68,12 @@ export type ActivitySession = {
   label: string;
   /** 의도 번호(작업 세션만) */
   intent: string | null;
+  /**
+   * 화면에 보이는 작업 번호(1부터): 계획 목록에서의 순서. 서버의 의도 번호(#83 같은 DB 번호)는 1부터 시작하지 않고 건너뛰며,
+   * 작업자 자리(work#N)는 작업마다 돌려 써서 바뀐다 — 계획 순서는 한 번 정해지면 안 바뀐다(사용자 12/02). 계획 목록에서 못
+   * 찾으면 null(그때는 의도 번호를 그대로 보인다)
+   */
+  no: number | null;
   /** 작업 세션을 맡은 주체 이름(작업자 N) */
   who: string | null;
   state: "run" | "done" | "error" | "none";
@@ -82,6 +88,7 @@ const FIXED_ORDER = ["planner", "mainagent", "system"];
 export function sessionsOf(
   rows: readonly LiveActivity[],
   titleOf?: (intent: string) => string | undefined,
+  noOf?: (intent: string) => number | undefined,
 ): ActivitySession[] {
   const byKey = new Map<string, ActivitySession>();
   for (const row of shownActivity(rows)) {
@@ -96,6 +103,7 @@ export function sessionsOf(
         key,
         label: intent ? titleOf?.(intent)?.trim() || `의도 #${intent}` : whoText(row.worker),
         intent,
+        no: intent ? (noOf?.(intent) ?? null) : null,
         who: fixed ? null : whoText(row.worker),
         state: fixed ? "none" : "run",
         rows: [],
@@ -160,7 +168,11 @@ function SessionItem({
     <li>
       <button type="button" className={s["act-item"]} aria-current={on ? "true" : undefined} onClick={onPick}>
         <StateMark state={sess.state} live={live} />
-        {sess.intent ? <span className={s["act-no"]}>{`#${sess.intent}`}</span> : null}
+        {sess.intent ? (
+          <span className={s["act-no"]} title={sess.no === null ? undefined : `계획 항목 #${sess.intent}`}>
+            {`#${sess.no ?? sess.intent}`}
+          </span>
+        ) : null}
         <span className={s["act-name"]} title={sess.label}>
           {sess.label}
         </span>
@@ -230,13 +242,15 @@ type ActivityProps = {
   enabled: boolean;
   /** 의도 번호 → 계획 제목(탐색 흐름이 있는 점검만 받는다) */
   titleOf?: (intent: string) => string | undefined;
+  /** 작업의 계획 순서(1부터). 줄 앞 번호로 쓴다 — 없으면 서버 의도 번호 */
+  noOf?: (intent: string) => number | undefined;
 };
 
 /**
  * 세션 목록 + 고른 세션 기록. live = 점검 중(2초마다 이어 받음), 아니면 끝난 점검의 저장 기록(한 번 읽음).
  * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다.
  */
-function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live: boolean }) {
+function ActivityBody({ taskId, enabled, titleOf, noOf, live }: ActivityProps & { live: boolean }) {
   const activity = useActivityTail(
     taskId,
     live
@@ -250,7 +264,7 @@ function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live
   if (cursor !== seen.current.cursor) seen.current = { cursor, prev: seen.current.cursor };
   const freshFrom = live ? seen.current.prev : 0;
 
-  const sessions = sessionsOf(activity.data?.items ?? [], titleOf);
+  const sessions = sessionsOf(activity.data?.items ?? [], titleOf, noOf);
   const work = sessions.filter((x) => x.intent !== null || x.key.startsWith("worker:"));
   const fixed = sessions.filter((x) => !work.includes(x));
   const current = sessions.find((x) => x.key === picked) ?? work[0] ?? sessions[0] ?? null;

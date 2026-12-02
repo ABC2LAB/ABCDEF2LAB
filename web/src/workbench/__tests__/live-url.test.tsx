@@ -122,7 +122,14 @@ import { createInitialState, useWb } from "../store";
 import { Markdown } from "../ui/Markdown";
 import { DashboardByMode, LiveByMode, NewScanByMode, ReportByMode, ScopeByMode } from "../views/live/byMode";
 import { UrlFindingLive } from "../views/live/UrlFindingLive";
-import { buildPocMarkdown, entryEp, FindingDetail, flowPauseOf, LIVE_DETAIL_POLL_MS } from "../views/live/UrlLiveLive";
+import {
+  buildPocMarkdown,
+  entryEp,
+  FindingDetail,
+  flowPauseOf,
+  LIVE_DETAIL_POLL_MS,
+  planNoOf,
+} from "../views/live/UrlLiveLive";
 import {
   BACKUP_CONFIRMED_STATEMENT,
   EXCLUDE_EXAMPLE,
@@ -2152,6 +2159,13 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).toContain("- 취약점: 확정 2건 · 검토 필요 1건");
     expect(md).toContain("- 제품 확정 판정: 2건");
     expect(md).not.toContain("제품 E③ 확정 단계");
+  });
+
+  it("에이전트 활동의 작업 번호: 계획 목록에서의 순서(1부터), 목록에 없으면 없음 — 뒤에 계획이 붙어도 앞 번호는 그대로(사용자 12/02)", () => {
+    const plan = [{ id: 71 }, { id: 83 }, { id: 84 }];
+    expect([71, 83, 84, 99].map((id) => planNoOf(plan, id))).toEqual([1, 2, 3, undefined]);
+    expect([71, 83, 84].map((id) => planNoOf([...plan, { id: 85 }], id))).toEqual([1, 2, 3]);
+    expect(planNoOf(undefined, 71)).toBeUndefined();
   });
 
   it("보고서 [에이전트 활동] 탭: 이행점검 뒤 자리, 열 때만 저장된 활동을 읽어 세션 목록으로 보인다(사용자 12/01)", async () => {

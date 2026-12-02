@@ -191,6 +191,39 @@ describe("활동 줄의 도구 이름", () => {
   });
 });
 
+describe("작업 줄 앞 번호는 계획 순서(1부터) — 한 번 매겨지면 안 바뀐다(사용자 12/02)", () => {
+  // 서버 의도 번호는 DB 번호라 1부터가 아니고 건너뛴다(#71 · #83 · #84). 작업자 자리(work#N)는 작업마다 돌려 쓴다
+  const rows = [
+    row({ seq: 1, worker: "work#1", intent_id: "71", kind: "tool_use", tool: "Bash", summary: "Bash a" }),
+    row({ seq: 2, worker: "work#2", intent_id: "83", kind: "tool_use", tool: "Bash", summary: "Bash b" }),
+    // 같은 작업자 자리(work#1)가 다음 작업(#84)을 받는다
+    row({ seq: 3, worker: "work#1", intent_id: "84", kind: "tool_use", tool: "Bash", summary: "Bash c" }),
+  ];
+  const noIn = (plan: number[]) => (intent: string) => {
+    const at = plan.indexOf(Number(intent));
+    return at < 0 ? undefined : at + 1;
+  };
+  const numbers = (plan: number[]) =>
+    Object.fromEntries(sessionsOf(rows, undefined, noIn(plan)).map((x) => [x.intent, x.no]));
+
+  it("계획 목록의 순서를 번호로 쓰고, 뒤에 새 계획이 붙어도 앞 번호는 그대로다", () => {
+    expect(numbers([71, 83, 84])).toEqual({ "71": 1, "83": 2, "84": 3 });
+    expect(numbers([71, 83, 84, 85, 90])).toEqual({ "71": 1, "83": 2, "84": 3 });
+  });
+
+  it("줄에는 계획 순서 번호를 보이고(원래 의도 번호는 마우스 글), 계획 목록에 없는 작업은 의도 번호 그대로", async () => {
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: rows, cursor: 3 } as never);
+    render(<SavedAgentActivity taskId="42" enabled noOf={noIn([71, 83])} />);
+    const side = await screen.findByRole("navigation", { name: "세션 목록" });
+    const text = within(side)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(text.sort()).toEqual(["#1의도 #71", "#2의도 #83", "#84의도 #84"]);
+    expect(within(side).getByText("#1")).toHaveAttribute("title", "계획 항목 #71");
+    expect(within(side).getByText("#84")).not.toHaveAttribute("title");
+  });
+});
+
 describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, 계약 public-activity §끝난 회차)", () => {
   const saved = [
     row({ seq: 1, worker: "planner", kind: "round", summary: "계획 1회차" }),
