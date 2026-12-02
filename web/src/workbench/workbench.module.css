@@ -5373,7 +5373,12 @@ button.smm:hover {
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 8px;
-  overflow: hidden;
+  /* 점검 중 취약점이 늘어도 목록이 아래 칸(에이전트 활동)을 밀어 내리지 않게 네 줄 반까지만 보이고 그 뒤는 목록 안에서
+     스크롤한다(사용자 12/02). 반 줄을 걸쳐 두어 더 있다는 것이 보인다. 최근 순이라 새 줄은 맨 위에 생긴다 */
+  --lfind-row-h: 68px;
+  max-height: calc(var(--lfind-row-h) * 4.5);
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .lfind {
   border-top: 1px solid var(--rule);
