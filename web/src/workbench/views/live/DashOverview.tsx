@@ -66,7 +66,7 @@ const GROUP_PAD = 0.5;
 const SHORT_LIST = 2;
 
 type SevF = SevKey | "none";
-const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "info", "none"];
+const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "none"];
 /** 위험도가 매겨진 취약점인지 — 미평가는 대시보드(원형 · 조치 현황 · 전체 취약점 표)에서 뺀다(사용자 12/01) */
 const isRated = (v: { sev: SevF }) => v.sev !== "none";
 const sevOf = (e: RemediationEntry): SevF => sevKey(entrySeverity(e) ?? "") ?? "none";
@@ -724,10 +724,9 @@ const SEV_PAINT: Readonly<Record<SevF, string>> = {
   hi: "var(--ring-hi)",
   mid: "var(--ring-mid)",
   lo: "var(--ring-lo)",
-  info: "var(--ring-gray)",
   none: "var(--ring-gray-2)",
 };
-/** 위험도별 범례에 0 이어도 늘 보이는 등급(정보성 · 미평가는 있을 때만) */
+/** 위험도별 범례에 0 이어도 늘 보이는 등급(미평가는 있을 때만) */
 const MAIN_SEVS: ReadonlySet<SevF> = new Set<SevF>(["crit", "hi", "mid", "lo"]);
 /** 원형 조각 하나: key = 위험도, paint = 고리 색(위험도 딱지 점과 같은 색) */
 export type DonutPart = { key: SevF; name: string; n: number; paint: string };

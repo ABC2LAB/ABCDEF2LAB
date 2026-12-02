@@ -93,10 +93,10 @@ it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + �
     at: "x",
     where: null,
   });
-  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none")])} />);
+  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("lo"), v("none")])} />);
   const rows = screen.getAllByRole("listitem");
-  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01)
-  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1"]);
+  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01). 정보성 등급은 화면에 없다(사용자 12/02)
+  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음1"]);
   // 딱지가 아니라 점 + 이름, 점 색 = 원형 조각 색
   expect(rows[0]?.querySelector(`.${s.sev}`)).toBeNull();
   expect((rows[0]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-crit)");
