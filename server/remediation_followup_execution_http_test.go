@@ -24,6 +24,19 @@ type followupRequestTestEndpoint struct {
 	executes int
 }
 
+type followupSourceOverrideEndpoint struct {
+	diagnosisprep.Endpoint
+	sources diagnosisprep.ProductFollowupSources
+}
+
+func (e followupSourceOverrideEndpoint) Call(ctx context.Context, req diagnosisprep.Request) (diagnosisprep.Response, error) {
+	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "followup_sources" {
+		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
+			Product: &diagnosisprep.ProductResponse{FollowupSources: &e.sources}}, nil
+	}
+	return e.Endpoint.Call(ctx, req)
+}
+
 func TestRemediationFollowupReportProjectsLatestWithoutRewritingE3(t *testing.T) {
 	s, recorded, _ := trafficEvidenceServer(t)
 	finding, err := s.m.pg.GetFinding(recorded.FindingID)
@@ -159,6 +172,21 @@ func (e *followupRequestTestEndpoint) Call(ctx context.Context, req diagnosispre
 		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
 			Product: &diagnosisprep.ProductResponse{PolicySource: matchedProductSource(), Confirmation: &diagnosisprep.ProductConfirmationState{}}}, nil
 	}
+	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "followup_sources" {
+		if e.store == nil || req.Product.JobID != productListJob {
+			return diagnosisprep.Response{}, diagnosisprep.ErrProtocol
+		}
+		taskID, err := strconv.ParseInt(e.task, 10, 64)
+		if err != nil {
+			return diagnosisprep.Response{}, err
+		}
+		sources, err := ReadRemediationFollowupSources(ctx, e.store.DB, taskID, productListJob, e)
+		if err != nil {
+			return diagnosisprep.Response{}, err
+		}
+		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
+			Product: &diagnosisprep.ProductResponse{FollowupSources: &sources}}, nil
+	}
 	out, err := e.verificationOwnerEndpoint.Call(ctx, req)
 	if out.Job != nil {
 		out.Job.ID = productListJob
@@ -174,6 +202,7 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 	}
 	taskID := *finding.TaskID
 	verdict := storeProductVerdictKind(t, s.m.pg, taskID, "document", "revision-1", oracle.Confirmed)
+	storeProductVerdictKind(t, s.m.pg, taskID, "note", "revision-1", oracle.Undecidable)
 	if err := saveDiagnosisVerificationPolicy(t.Context(), s.m.pg.DB, taskID, "synthetic-report-run"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +234,28 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 		remediationFollowupExecutionHTTP(w, req, s.m.pg.DB, auth, endpoint)
 		return w
 	}
+	for _, tc := range []struct {
+		name    string
+		sources diagnosisprep.ProductFollowupSources
+		status  int
+	}{
+		{"other task", diagnosisprep.ProductFollowupSources{TaskID: strconv.FormatInt(taskID+1, 10), RunCompleted: true, ConfirmedEntries: []string{entry}}, 503},
+		{"unfinished", diagnosisprep.ProductFollowupSources{TaskID: strconv.FormatInt(taskID, 10), ConfirmedEntries: []string{}}, 409},
+		{"not confirmed", diagnosisprep.ProductFollowupSources{TaskID: strconv.FormatInt(taskID, 10), RunCompleted: true, ConfirmedEntries: []string{}}, 409},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			remediationFollowupExecutionHTTP(w, req, s.m.pg.DB, auth,
+				followupSourceOverrideEndpoint{Endpoint: endpoint, sources: tc.sources})
+			if w.Code != tc.status {
+				t.Fatalf("source boundary: status=%d body=%s", w.Code, w.Body.String())
+			}
+		})
+	}
 	first := call(http.MethodPost, path, body)
-	if first.Code != 200 {
+	if first.Code != http.StatusCreated {
 		t.Fatalf("request status=%d body=%s", first.Code, first.Body.String())
 	}
 	var saved db.FollowupRequest
@@ -214,7 +263,7 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 		t.Fatal("stored request missing")
 	}
 	repeat := call(http.MethodPost, path, body)
-	if repeat.Code != 200 || !strings.Contains(repeat.Body.String(), fmt.Sprintf(`"id":%d`, saved.ID)) {
+	if repeat.Code != http.StatusCreated || !strings.Contains(repeat.Body.String(), fmt.Sprintf(`"id":%d`, saved.ID)) {
 		t.Fatalf("idempotent request changed: %d", repeat.Code)
 	}
 	got := call(http.MethodGet, path+"?request_id=synthetic-followup-api-001", nil)

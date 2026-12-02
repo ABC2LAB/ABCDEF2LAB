@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/followup"
-	"github.com/Autumn-27/artex/report"
 )
 
 const remediationFollowupExecutionPrefix = "/api/product/tasks/"
@@ -251,20 +250,27 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 		candidateVerificationError(w, 400, "invalid_followup_request")
 		return
 	}
-	// E③ 판정 권한은 보고서와 동일한 동결 정책·정본·봉인 확인에서만 온다.
-	ctx = WithDiagnosticProductReport(ctx, taskRef, auth.Job.ID, endpoint)
-	data, err := loadDiagnosticReportWithCaptures(ctx, store, taskID, time.Now(), false)
-	if err != nil {
+	// 보고서 전체의 workflow·승인 기록은 product_api 역할에서 읽지 않는다.
+	// 준비 서비스가 product_runtime으로 같은 보고서 정본을 확인한 뒤
+	// 정상 종료 여부와 유효한 E③ 확정 항목 ID만 비공개 IPC에 싣는다.
+	sourcesRequest := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "remediation-followup-sources",
+		Command: diagnosisprep.ProductControl, Principal: owner,
+		Product: &diagnosisprep.ProductRequest{Operation: "followup_sources", JobID: auth.Job.ID}}
+	sourcesResponse, err := endpoint.Call(ctx, sourcesRequest)
+	if err != nil || diagnosisprep.ValidateResponse(sourcesRequest, sourcesResponse) != nil || sourcesResponse.Error != "" ||
+		sourcesResponse.Product == nil || sourcesResponse.Product.Reason != "" || sourcesResponse.Product.FollowupSources == nil ||
+		sourcesResponse.Product.FollowupSources.TaskID != taskRef {
 		candidateVerificationError(w, 503, "followup_source_unavailable")
 		return
 	}
-	if data.Run == nil || data.Run.State != report.DiagnosticRunCompleted {
+	sources := sourcesResponse.Product.FollowupSources
+	if !sources.RunCompleted {
 		candidateVerificationError(w, 409, "diagnosis_not_completed")
 		return
 	}
 	confirmed := map[string]bool{}
-	for _, row := range data.ProductConfirmed {
-		confirmed["product-verdict-"+row.VerdictID] = true
+	for _, entry := range sources.ConfirmedEntries {
+		confirmed[entry] = true
 	}
 	for _, item := range input.Items {
 		if !confirmed[item.EntryID] {
@@ -295,5 +301,5 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 		candidateVerificationError(w, 503, "followup_storage_unavailable")
 		return
 	}
-	writeJSON(w, 200, stored)
+	writeJSON(w, http.StatusCreated, stored)
 }
