@@ -1301,6 +1301,42 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
     await waitFor(() => expect(screen.queryByText(/진단 요청 기록은 빠져 있어요/)).toBeNull());
   });
+
+  it("탐색 기록: 한 번 읽은 뒤의 다시 읽기가 실패하면 앞 줄은 남기고 새 기록을 못 읽었다고 알린다 — 다시 읽으면 복구(#1093 리뷰 P2)", async () => {
+    const visit = [{ at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 }];
+    const reqRow = (index: number): E2RequestRow => ({
+      at: `2026-11-11T01:00:0${index}Z`,
+      kind: "request",
+      method: "GET",
+      path: `/api/items/${index}00`,
+      status: 200,
+      call_ref: `call-${index}`,
+      attempt_id: String(index).repeat(32),
+      index,
+      path_detail_state: "exact",
+    });
+    const row = reqRow(5);
+    vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [row], total: 1, next_cursor: null });
+    const { log } = mount(visit);
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "다시 읽기" })).toBeNull();
+    // 점검 중 주기 조회가 실패(503) — 화면을 다시 볼 때의 즉시 조회로 당긴다
+    vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(503, "HTTP 503"));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(
+      await screen.findByText(/새 진단 요청 기록을 읽지 못했어요.*마지막으로 읽은 것까지.*전송 기록을 읽지 못했어요/),
+    ).toBeInTheDocument();
+    // 앞에서 읽은 줄은 그대로
+    expect(within(log).getAllByRole("button")).toHaveLength(2);
+    const next = reqRow(9);
+    vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [row, next], total: 2, next_cursor: null });
+    fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(3));
+    expect(screen.queryByText(/새 진단 요청 기록을 읽지 못했어요/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "다시 읽기" })).toBeNull();
+  });
 });
 
 describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () => {

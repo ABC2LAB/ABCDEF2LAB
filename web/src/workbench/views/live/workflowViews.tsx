@@ -1303,8 +1303,10 @@ export function WorkflowCrawlLive() {
   const endpoints = flow?.endpoints ?? [];
   const events = flow?.events ?? [];
   const logLines = useMemo(() => crawlLogLines(flow?.events ?? [], reqs.data?.rows ?? []), [flow?.events, reqs.data]);
-  // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다)
-  const reqMissed = !!reqs.error && !reqs.data && !(reqs.error instanceof ApiError && reqs.error.status === 404);
+  // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다). 한 번 읽은 뒤의 다시 읽기가
+  // 실패해도 알린다 — usePoll 은 실패해도 앞 자료를 남기므로, 말하지 않으면 오래된 줄이 지금 기록처럼 보인다(#1093 리뷰 P2)
+  const reqMissed = !!reqs.error && !(reqs.error instanceof ApiError && reqs.error.status === 404);
+  const reqStale = reqMissed && !!reqs.data;
   const pickedReq = pick?.kind === "req" ? reqKeyOf(pick.row) : null;
   const logAt = logKey ? events.findIndex((ev) => logKeyOf(ev) === logKey) : -1;
   const logEvent = logAt >= 0 ? events[logAt] : undefined;
@@ -1512,7 +1514,11 @@ export function WorkflowCrawlLive() {
                 </div>
                 {reqMissed ? (
                   <div className={s["log-more"]}>
-                    <span className={s.err}>{`진단 요청 기록은 빠져 있어요 — ${requestsMissText(reqs.error)}`}</span>
+                    <span className={s.err}>
+                      {reqStale
+                        ? `새 진단 요청 기록을 읽지 못했어요(보이는 진단 요청 줄은 마지막으로 읽은 것까지) — ${requestsMissText(reqs.error)}`
+                        : `진단 요청 기록은 빠져 있어요 — ${requestsMissText(reqs.error)}`}
+                    </span>
                     <button className={s.btn} type="button" onClick={reqs.reload}>
                       다시 읽기
                     </button>
