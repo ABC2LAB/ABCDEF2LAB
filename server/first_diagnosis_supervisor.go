@@ -109,7 +109,9 @@ type FirstDiagnosisSupervisor struct {
 	registered       bool
 	runErr           error
 	runLogErr        error
-	completed        bool
+	// budgetCause는 budget_limited로 마감할 때 먼저 닿은 상한의 진단 로그 사유다(run_summary reason_code, 12/2 NodeGoat).
+	budgetCause string
+	completed   bool
 	// result는 감사가 닫힌 실행의 결과다(실행 결과 상태 값 계약). completed일 때만 밖에 보인다.
 	result *diagnosis.RunResult
 	// stopped는 정상 마감하지 못한 실행의 마감 때 intent 결과 개수다(중지된 실행에 싣는다).
@@ -768,7 +770,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 				// 표시해 진행 중 작업이 끝나면 budget_limited로 마감한다. 엔진 자체 기한의 정리는 이미 켜져 있으면 하지 않는다.
 				timeClosing, drainUntil = true, now.Add(timeDrain)
 				server.engine.markSettling(taskID)
-				task.firstDiagnosisBudgetLimited.Store(true)
+				task.markFirstDiagnosisBudgetLimited("time_budget_reached")
 				_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "stage_started", TaskID: mustFirstDiagnosisTaskNumber(taskID), Stage: "drain", Status: "started", ReasonCode: "time_budget_reached"})
 			}
 			if timeClosing && !timeStopped && !now.Before(drainUntil) && server.engine.inflightCount(taskID) > 0 {
@@ -914,6 +916,12 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 		return fail(reasonClosureIntentReadFailed)
 	}
 	budgetLimited := firstDiagnosisBudgetLimited(task, server.firstModelBudget)
+	if budgetLimited {
+		cause := firstDiagnosisBudgetCause(task, server.firstModelBudget)
+		s.mu.Lock()
+		s.budgetCause = cause
+		s.mu.Unlock()
+	}
 	// 실행 상한(예산·시간)이나 목표 달성일 때만, 실행 중 intent가 끝나는 대로 마감한다. 계획이 비어도 마감하지 않는다(원본과
 	// 같은 끝 규칙). 마감 사유 budget_limited는 실행 상한일 때만 붙는다.
 	outcomes, closing := firstDiagnosisClosingOutcomes(counts, budgetLimited, task)

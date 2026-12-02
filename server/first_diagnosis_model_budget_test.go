@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -763,6 +765,116 @@ func TestFirstDiagnosisOpenRouterBudgetRejectedResponseWithUsageIsPerCall(t *tes
 	}
 	if _, err := b.reserve(context.Background(), cfg, &req); err != nil {
 		t.Fatal("next call refused after a per-call rejection", err)
+	}
+}
+
+// 승인 모델 예산이 예약을 거절하면 처음 닿은 칸을 사유로 남기고(진단 로그 model_request_denied), Worker가 모델 예산 마감으로
+// 남길 수 있게 agent 사유를 감싸 돌려준다. 다른 거절(문맥 끝·막힘)은 상한 사유가 아니다.
+func TestFirstDiagnosisModelBudgetLimitDenialRecorded(t *testing.T) {
+	logger, err := diagnosticlog.Create(t.TempDir(), "run", 1, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	ctx := diagnosticlog.WithRole(diagnosticlog.With(t.Context(), logger), "worker")
+	budget, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 100}
+	budget.limits.CostUSDMicros = urlExternalRequestQuote(t, budget, req) - 1
+	if reason, at := budget.LimitCause(); reason != "" || !at.IsZero() {
+		t.Fatal("limit cause before any refusal")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := budget.reserve(ctx, cfg, &req); !errors.Is(err, ErrFirstDiagnosisModelBudget) || !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+			t.Fatalf("cost limit refusal: %v", err)
+		}
+	}
+	first, firstAt := budget.LimitCause()
+	if first != "cost_limit" || firstAt.IsZero() {
+		t.Fatalf("limit cause %q", first)
+	}
+	// 뒤에 다른 칸이 모자라도 처음 닿은 칸이 원인이다.
+	budget.limits.ModelRequests = 0
+	if _, err := budget.reserve(ctx, cfg, &req); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if reason, at := budget.LimitCause(); reason != "cost_limit" || !at.Equal(firstAt) {
+		t.Fatalf("later limit replaced the first cause: %q", reason)
+	}
+	raw, err := os.ReadFile(logger.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var event diagnosticlog.Event
+		if json.Unmarshal([]byte(line), &event) != nil {
+			t.Fatal("log line")
+		}
+		if event.Event == "model_request_denied" {
+			if event.Component != "server" || event.Stage != "model_call" || event.Status != "denied" || event.Role != "worker" || event.ReservedCostMicros <= 0 {
+				t.Fatalf("denial event %+v", event)
+			}
+			reasons = append(reasons, event.ReasonCode)
+		}
+	}
+	if strings.Join(reasons, ",") != "cost_limit,cost_limit,request_limit" {
+		t.Fatalf("denials %v", reasons)
+	}
+
+	// 요청 수 칸, 그리고 막힌 예산의 거절은 상한이 아니다(사유·agent 사유 없음).
+	count, countCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	small := llm.CompletionRequest{MaxTokens: 128}
+	for i := 0; i < 2; i++ {
+		if count.before(context.Background(), countCfg, &small) != nil || count.after(llm.Usage{InputTokens: 1, OutputTokens: 1}, 128, nil) != nil {
+			t.Fatal("call within budget")
+		}
+	}
+	if _, err := count.reserve(context.Background(), countCfg, &small); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if reason, _ := count.LimitCause(); reason != "request_limit" {
+		t.Fatalf("request limit cause %q", reason)
+	}
+	blocked, blockedCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	blocked.blocked = true
+	if _, err := blocked.reserve(context.Background(), blockedCfg, &small); err == nil || errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatalf("blocked budget refusal reported as a limit: %v", err)
+	}
+	if reason, _ := blocked.LimitCause(); reason != "" {
+		t.Fatal("blocked budget has a limit cause")
+	}
+	var none *FirstDiagnosisModelBudget
+	if reason, _ := none.LimitCause(); reason != "" {
+		t.Fatal("nil budget cause")
+	}
+}
+
+// budget_limited 마감의 원인은 실행 상한(E② 요청 예산·Planner 라운드·도구 호출·시간 상한)과 승인 모델 예산 중 먼저 닿은
+// 것이다. 실행 상한 쪽도 처음 닿은 사유를 덮지 않는다.
+func TestFirstDiagnosisBudgetCauseEarliest(t *testing.T) {
+	budget, cfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	task := &Task{}
+	if firstDiagnosisBudgetCause(task, budget) != "" || firstDiagnosisBudgetCause(nil, nil) != "" {
+		t.Fatal("cause without a limit")
+	}
+	task.markFirstDiagnosisBudgetLimited("planning_request_budget")
+	task.markFirstDiagnosisBudgetLimited("time_budget_reached")
+	if !task.firstDiagnosisBudgetLimited.Load() || firstDiagnosisBudgetCause(task, budget) != "planning_request_budget" {
+		t.Fatalf("run limit cause %q", firstDiagnosisBudgetCause(task, budget))
+	}
+	req := llm.CompletionRequest{MaxTokens: 128}
+	budget.limits.ModelRequests = 0
+	if _, err := budget.reserve(context.Background(), cfg, &req); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if firstDiagnosisBudgetCause(task, budget) != "planning_request_budget" {
+		t.Fatal("later model limit replaced the earlier run limit")
+	}
+	modelFirst := &Task{}
+	modelFirst.markFirstDiagnosisBudgetLimited("planning_request_budget")
+	modelFirst.firstDiagnosisBudgetCause.Store(&firstDiagnosisLimitCause{reason: "planning_request_budget", at: time.Now().Add(time.Hour)})
+	if firstDiagnosisBudgetCause(modelFirst, budget) != "request_limit" || firstDiagnosisBudgetCause(nil, budget) != "request_limit" {
+		t.Fatal("earlier model limit not the cause")
 	}
 }
 

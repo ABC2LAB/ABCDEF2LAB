@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/llm"
@@ -64,6 +66,10 @@ type FirstDiagnosisModelBudget struct {
 	admission                                   func(context.Context) error
 	// limitReached는 승인 예산이 남지 않아 새 호출을 받지 못한 적이 있다는 뜻이다(budget_limited).
 	limitReached bool
+	// limitReason·limitAt은 처음 닿은 승인 예산 칸(진단 로그 사유 request_limit·token_limit·output_limit·cost_limit)과 그
+	// 시각이다. 실행 마감 기록이 budget_limited의 원인을 E② 요청 예산·시간 상한과 가를 때 쓴다(12/2 NodeGoat).
+	limitReason string
+	limitAt     time.Time
 	// retryDelays는 실패한 모델 호출을 다시 보내기 전 기다리는 간격이다(기본 firstDiagnosisModelRetryDelays). 비어 있으면
 	// 다시 보내지 않는다.
 	retryDelays []time.Duration
@@ -392,6 +398,34 @@ func (b *FirstDiagnosisModelBudget) LimitReached() bool {
 	return b.limitReached && !b.blocked
 }
 
+// LimitCause는 처음 닿은 승인 예산 칸의 진단 로그 사유와 그 시각이다. 닿지 않았거나 회계가 막혔으면 빈 값이다.
+func (b *FirstDiagnosisModelBudget) LimitCause() (string, time.Time) {
+	if b == nil {
+		return "", time.Time{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.limitReached || b.blocked {
+		return "", time.Time{}
+	}
+	return b.limitReason, b.limitAt
+}
+
+// modelBudgetLimitReason은 예약을 받지 못한 승인 예산 칸이다. 여러 칸이 함께 모자라면 요청 수 → 입력 → 출력 → 비용 순으로 하나다.
+func modelBudgetLimitReason(requests, input, output, cost bool) string {
+	switch {
+	case requests:
+		return "request_limit"
+	case input:
+		return "token_limit"
+	case output:
+		return "output_limit"
+	case cost:
+		return "cost_limit"
+	}
+	return ""
+}
+
 func (b *FirstDiagnosisModelBudget) Snapshot() diagnosisprep.ModelUsage {
 	if b == nil {
 		return diagnosisprep.ModelUsage{}
@@ -462,6 +496,14 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 			return nil, ErrFirstDiagnosisModelBudget
 		}
 	}
+	// 승인 예산에 닿아 거절한 예약은 보내기 전이라 transport 기록(model_request_started·denied)이 없다. 잠금을 푼 뒤 사유를
+	// 진단 로그에 남긴다(12/2 NodeGoat: 비용 상한 뒤 거절 9번이 기록 없이 model_error로만 보였다). 내용은 남기지 않는다.
+	var denied string
+	defer func() {
+		if denied != "" {
+			_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: denied, Role: diagnosticlog.RoleFrom(ctx), ReservedInputTokens: reserveInput, ReservedOutputTokens: int64(req.MaxTokens), ReservedCostMicros: cost})
+		}
+	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if ctx.Err() != nil || b.targetDrain != nil && b.targetDrain.admit() != nil {
@@ -477,13 +519,18 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 			return nil, ErrFirstDiagnosisModelBudget
 		}
 	}
-	if b.usage.Requests >= b.limits.ModelRequests ||
-		reserveInput > b.limits.InputTokens-b.usage.InputTokens-b.inflightInput ||
-		int64(req.MaxTokens) > b.limits.OutputTokens-b.usage.OutputTokens-b.inflightOutput ||
-		cost > b.limits.CostUSDMicros-b.usage.CostUSDMicros-b.inflightCost {
-		// 승인 예산이 다음 호출을 받을 만큼 남지 않았다. 막힘(불명·정책)과 달리 실행 실패가 아니라 마감 사유다.
+	if reason := modelBudgetLimitReason(b.usage.Requests >= b.limits.ModelRequests,
+		reserveInput > b.limits.InputTokens-b.usage.InputTokens-b.inflightInput,
+		int64(req.MaxTokens) > b.limits.OutputTokens-b.usage.OutputTokens-b.inflightOutput,
+		cost > b.limits.CostUSDMicros-b.usage.CostUSDMicros-b.inflightCost); reason != "" {
+		// 승인 예산이 다음 호출을 받을 만큼 남지 않았다. 막힘(불명·정책)과 달리 실행 실패가 아니라 마감 사유다. Worker가 이
+		// 거절을 일반 실패가 아니라 모델 예산 마감으로 남기게 agent 사유를 함께 싣는다.
+		if !b.limitReached {
+			b.limitReason, b.limitAt = reason, time.Now()
+		}
 		b.limitReached = true
-		return nil, ErrFirstDiagnosisModelBudget
+		denied = reason
+		return nil, fmt.Errorf("%w: %w", ErrFirstDiagnosisModelBudget, agent.ErrE2HTTPModelBudgetLimited)
 	}
 	call := &firstDiagnosisModelCall{input: reserveInput, output: int64(req.MaxTokens), cost: cost}
 	b.usage.Requests++

@@ -78,6 +78,10 @@ var (
 	ErrE2HTTPTransient     = errors.New("e2_http_transient_failure")
 	ErrE2HTTPUnavailable   = errors.New("e2_http_isolation_unavailable")
 	ErrE2HTTPNotExecuted   = errors.New("e2_http_not_executed")
+	// ErrE2HTTPModelBudgetLimited는 회차의 승인 모델 예산이 다음 모델 호출을 받을 만큼 남지 않아 Worker 세션이 끝났다는
+	// 뜻이다. 모델 예산이 예약을 거절할 때 이 오류를 감싸 돌려주고(server FirstDiagnosisModelBudget), Worker 결과는 일반 실패가
+	// 아니라 이 사유로 남는다(12/2 NodeGoat: 비용 상한 뒤 Worker 9개가 e2_http_worker_failed로만 보였다).
+	ErrE2HTTPModelBudgetLimited = errors.New("e2_http_model_budget_limited")
 	// ErrE2HTTPResultUntrusted는 신뢰 결과 관찰자가 이 호출의 신뢰 결과만 E② 실행 기록과 맞지 않는다고 알릴 때 쓴다.
 	// 그 intent의 결과를 확인할 수 없으므로 결과 불명으로 끝내고 더 보내지 않는다. 실행 전체는 멈추지 않는다(C09).
 	ErrE2HTTPResultUntrusted = errors.New("e2_http_result_untrusted")
@@ -857,8 +861,8 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 	return reason, counts, outcome
 }
 
-// e2HTTPSessionOutcome은 Worker 세션 하나의 결과다. 결과 불명 → 마감 미완료 → 실행 막힘 → 문맥 취소 → 실행기 실패 → 마지막
-// 분류 순서다. 송신 허가 전에 끊긴 명령은 실행기가 미송신으로 돌려주므로(e2runner RunForIntent) 마감 미완료가 아니라 문맥
+// e2HTTPSessionOutcome은 Worker 세션 하나의 결과다. 결과 불명 → 마감 미완료 → 실행 막힘 → 문맥 취소 → 모델 예산 마감 →
+// 실행기 실패 → 마지막 분류 순서다. 송신 허가 전에 끊긴 명령은 실행기가 미송신으로 돌려주므로(e2runner RunForIntent) 마감 미완료가 아니라 문맥
 // 취소(cancelled)로 끝난다. 송신 뒤 끊긴 명령은 지금처럼 결과 불명·마감 미완료가 먼저다.
 func e2HTTPSessionOutcome(ctx context.Context, state *e2HTTPToolState, snapshot e2proxy.ExecutionView, runErr error) error {
 	state.mu.Lock()
@@ -878,6 +882,9 @@ func e2HTTPSessionOutcome(ctx context.Context, state *e2HTTPToolState, snapshot 
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(runErr, ErrE2HTTPModelBudgetLimited) && !runnerFailed {
+		return ErrE2HTTPModelBudgetLimited
 	}
 	if runErr != nil || runnerFailed {
 		return ErrE2HTTPWorker
