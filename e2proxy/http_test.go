@@ -442,6 +442,77 @@ func proxyTestCONNECT(t *testing.T, addr, authority string) (net.Conn, *bufio.Re
 	return conn, reader
 }
 
+// Python 3.11 이하 http.client는 https 터널을 HTTP/1.0 CONNECT로 Host 없이 연다. 그 모양은 통과하고, Host 규칙의 다른
+// 예외(HTTP/1.1 Host 없음·Host 둘·authority와 다른 Host·CONNECT 아닌 HTTP/1.0)는 지금처럼 막힌다.
+func TestProxyCONNECTHTTP10WithoutHost(t *testing.T) {
+	for _, name := range []string{"python311", "http11_no_host", "http10_two_hosts", "http10_other_host", "http10_get_no_host"} {
+		t.Run(name, func(t *testing.T) {
+			var received atomic.Int64
+			target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received.Add(1)
+				io.WriteString(w, "ok")
+			}))
+			defer target.Close()
+			targetRoots := x509.NewCertPool()
+			targetRoots.AddCert(target.Certificate())
+			exec, call, _ := proxyTestCall(t, target.URL, targetRoots)
+			_, addr, proxyRoots := proxyTestListener(t, call)
+			targetURL, _ := url.Parse(target.URL)
+			authority := targetURL.Host
+			envelope := map[string]string{
+				"python311":          "CONNECT " + authority + " HTTP/1.0\r\n\r\n",
+				"http11_no_host":     "CONNECT " + authority + " HTTP/1.1\r\n\r\n",
+				"http10_two_hosts":   "CONNECT " + authority + " HTTP/1.0\r\nHost: " + authority + "\r\nHost: " + authority + "\r\n\r\n",
+				"http10_other_host":  "CONNECT " + authority + " HTTP/1.0\r\nHost: other.invalid:443\r\n\r\n",
+				"http10_get_no_host": "GET http://" + authority + "/allowed HTTP/1.0\r\n\r\n",
+			}[name]
+			conn, err := net.DialTimeout("tcp", addr, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err = io.WriteString(conn, envelope); err != nil {
+				t.Fatal(err)
+			}
+			reader := bufio.NewReader(conn)
+			response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+			if err != nil {
+				t.Fatal("proxy response missing")
+			}
+			if name != "python311" {
+				io.Copy(io.Discard, response.Body)
+				response.Body.Close()
+				if response.StatusCode != 400 || received.Load() != 0 || exec.Snapshot().Counts.Unsupported != 1 {
+					t.Fatal("malformed envelope was not rejected as unsupported")
+				}
+				return
+			}
+			if response.StatusCode != 200 {
+				t.Fatal("HTTP/1.0 CONNECT without Host was refused:", response.StatusCode)
+			}
+			secure := tls.Client(&proxyBufferedConn{Conn: conn, reader: reader},
+				&tls.Config{RootCAs: proxyRoots, ServerName: targetURL.Hostname(), MinVersion: tls.VersionTLS12})
+			if err := secure.Handshake(); err != nil {
+				t.Fatal("TLS setup:", err)
+			}
+			// http.client가 터널 안에서 보내는 요청 모양이다(HTTP/1.1, Host 있음).
+			io.WriteString(secure, "POST /allowed HTTP/1.1\r\nHost: "+authority+"\r\nAccept-Encoding: identity\r\n"+
+				"Content-Type: application/json\r\nContent-Length: 2\r\nUser-Agent: Python-urllib/3.11\r\nConnection: close\r\n\r\n{}")
+			inner, err := http.ReadResponse(bufio.NewReader(secure), &http.Request{Method: http.MethodPost})
+			if err != nil {
+				t.Fatal("tunneled response missing")
+			}
+			body, _ := io.ReadAll(inner.Body)
+			inner.Body.Close()
+			view := exec.Snapshot()
+			if inner.StatusCode != 200 || string(body) != "ok" || received.Load() != 1 || view.Counts.Unsupported != 0 || view.Counts.Responses != 1 {
+				t.Fatal("HTTP/1.0 CONNECT tunnel did not carry the request through E2")
+			}
+		})
+	}
+}
+
 func TestProxyCONNECTInspectionFailuresNeverTunnel(t *testing.T) {
 	for _, name := range []string{"inner_host", "sni", "h2_only", "opaque", "nested_connect", "http12"} {
 		t.Run(name, func(t *testing.T) {
