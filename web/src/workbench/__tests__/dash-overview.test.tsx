@@ -40,6 +40,7 @@ import {
   TrendChart,
   type TrendCol,
   targetGroupsOf,
+  unratedNoteText,
   usableStat,
   type Vuln,
   type VulnRow,
@@ -597,6 +598,14 @@ it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 �
     fu: "none",
   });
   expect(useFindingPick.getState()).toEqual({ task: null, entry: null });
+});
+
+it("위험도 미평가를 뺀 수라는 것을 한 줄로 알린다 — 뺀 줄이 없으면 두지 않는다(#1040 이경준 리뷰 P3)", () => {
+  expect(unratedNoteText(0)).toBeNull();
+  const note = unratedNoteText(3);
+  expect(note).toMatch(/위험도 미평가 3건/);
+  expect(note).toMatch(/조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요/);
+  expect(note).toMatch(/보고서 취약점 목록/);
 });
 
 it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + 정보성은 있을 때만, 위험도 미평가는 넣지 않는다(사용자 12/01)", () => {
