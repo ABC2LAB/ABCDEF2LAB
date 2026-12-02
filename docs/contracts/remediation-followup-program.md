@@ -77,7 +77,7 @@
 
 | 칸 | 채우는 쪽 | 뜻 |
 |---|---|---|
-| `BudgetExhausted` | ① | 이 조치 몫이 모자라 (일부를) 보내지 않음 |
+| `BudgetExhausted` | ① | 이 조치 몫이 모자라 (일부를) 보내지 않음. 조회는 E② 영수증 사유 `budget_exhausted`·`attempt_limit`, 로그인은 학습 로그인 사유 `budget_exhausted`일 때 참 |
 | `OwnerLogin`, `CrossLogin` | ③ | `ok`, `method_unverified`(검증된 방법 없음, 보내지 않음), `failed`(실패·결과 불명·연속 실패 상한) |
 | `OwnerIdentity`, `CrossIdentity`, `CrossRecheck` | ③ | 신원 확인 GET의 송신 사실과 `Matches`(응답 신원이 그 계정과 같음). `CrossRecheck`는 B 조회가 거부된 뒤 B 세션으로 다시 한 확인 |
 | `Owner`, `Cross` | ① | 조회 GET의 송신 사실, `Normal`, `FieldPresent`, `FieldDigest` |
