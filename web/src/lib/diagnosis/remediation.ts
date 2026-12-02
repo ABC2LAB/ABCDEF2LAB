@@ -455,6 +455,7 @@ export function parseRemediationData(value: unknown, task: string): RemediationD
       throw new Error("저장 조치 결속 불일치");
     // 저장 조치는 판정 ID 와 원본 요약(source_digest — 판정 · 결속 · 목록 원문을 묶은 값)으로 이 행에 묶는다. 버전은 서버가
     // 행에 실었을 때만 견준다(지금은 0 = 값 없음이라, 견주면 저장한 조치가 있는 보고서가 통째로 안 열린다)
+    // TODO(윤재상): 서버가 제품 행에 evidence_version 을 채우면 '0 이면 건너뜀'을 걷고 늘 견준다(#1097 경준 리뷰)
     if (
       bundle &&
       (bundle.finding_id !== entry.entry_id ||
