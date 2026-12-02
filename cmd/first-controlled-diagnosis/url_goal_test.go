@@ -213,7 +213,7 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 			for _, g := range goals {
 				classes = append(classes, g.VulnClass)
 				// 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다(발견이 없어도 닫힌다).
-				if !strings.Contains(g.Text, goalMetWithoutFinding) {
+				if !strings.Contains(g.Text, "This goal is met once that testing has been done, whether or not a vulnerability is found.") {
 					t.Fatalf("goal can only close on a finding: %q", g.Text)
 				}
 				// 인가 목표는 대상에 해당 기능이 없을 때 확인 범위를 적은 사실로 닫을 수 있다(늘 시간 상한까지 가지 않게).
