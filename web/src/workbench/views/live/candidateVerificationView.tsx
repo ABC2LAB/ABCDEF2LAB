@@ -469,8 +469,34 @@ function Current({
   );
 }
 
-/** 지난 검증(최근 것 빼고) — 접어 둔다 */
-function History({ rows }: { rows: Verification[] }) {
+/**
+ * 최근 시도가 현재 판정 근거가 아닐 때 한 줄(selected-access-review §6). 대상을 다시 보지 못한 재선택 · 대기 · 실행 중에는 앞선 결정
+ * 시도가 보고서 · 분류 · 지도의 현재 판정으로 남는데, 카드 위에는 최근 시도만 보여 판정이 사라진 것처럼 읽혔다(#1103 이경준 리뷰).
+ * 근거는 서버가 준 ID만 쓴다 — 없으면 아무것도 덧붙이지 않는다
+ */
+function DecisiveNote({
+  latest,
+  decisiveId,
+  rows,
+}: {
+  latest: Verification;
+  decisiveId: string | null;
+  rows: readonly Verification[];
+}) {
+  if (!decisiveId || decisiveId === latest.id || latest.method !== ACCESS_REVIEW_METHOD) return null;
+  const basis = rows.find((r) => r.id === decisiveId);
+  const code = basis?.latest.verdictCode;
+  const what = basis
+    ? `이전 재현 검증(${when(basis.latest.at ?? basis.requested_at)} · ${code ? (ACCESS_REVIEW_VERDICT_TEXT[code] ?? `모르는 판정(${code})`) : "—"})`
+    : "이전 재현 검증";
+  const text = isOpen(latest.latest.process_state)
+    ? `이번 검증이 끝나기 전까지 현재 판정은 ${what} 그대로예요.`
+    : `현재 판정은 ${what} 그대로예요 — 이번 시도는 대상을 다시 본 결과가 없어 판정을 바꾸지 않았어요.`;
+  return <p className={s.help}>{text}</p>;
+}
+
+/** 지난 검증(최근 것 빼고) — 접어 둔다. 현재 판정 근거 시도에는 딱지를 붙인다 */
+function History({ rows, decisiveId }: { rows: Verification[]; decisiveId: string | null }) {
   if (!rows.length) return null;
   return (
     <details className={s["cv-hist"]}>
@@ -481,7 +507,16 @@ function History({ rows }: { rows: Verification[] }) {
             <span className={cx(s.tag, s[STATE_TONE[v.latest.process_state] ?? "in"])}>
               {STATE_TEXT[v.latest.process_state]}
             </span>
-            {v.latest.verdict ? <span className={s["cv-mv"]}>{VERDICT_TEXT[v.latest.verdict]}</span> : null}
+            {/* 후속 검토(e3/v1)는 프로그램 판정 글로만 보인다 — 'insufficient'가 모델 판정 이름과 겹쳐 두 번 찍히지 않게 */}
+            {v.method !== ACCESS_REVIEW_METHOD && v.latest.verdict ? (
+              <span className={s["cv-mv"]}>{VERDICT_TEXT[v.latest.verdict]}</span>
+            ) : null}
+            {v.method === ACCESS_REVIEW_METHOD && v.latest.verdictCode ? (
+              <span className={s["cv-mv"]}>
+                {ACCESS_REVIEW_VERDICT_TEXT[v.latest.verdictCode] ?? `모르는 판정(${v.latest.verdictCode})`}
+              </span>
+            ) : null}
+            {v.id === decisiveId ? <span className={cx(s.tag, s.in)}>현재 판정 근거</span> : null}
             <span className={s.help}>{` ${when(v.requested_at)} · ${reasonText(v.latest.reason)}`}</span>
           </li>
         ))}
@@ -632,6 +667,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       {latest ? (
         <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} evidenceDigest={data.evidence_digest} />
       ) : null}
+      {latest ? <DecisiveNote latest={latest} decisiveId={data.access_decisive_id} rows={rows} /> : null}
       {canRequest(data) ? (
         <div className={s.acts}>
           <button
@@ -671,7 +707,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
           {msg.text}
         </p>
       ) : null}
-      <History rows={older} />
+      <History rows={older} decisiveId={data.access_decisive_id} />
     </section>
   );
 }

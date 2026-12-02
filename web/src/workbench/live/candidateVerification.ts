@@ -98,6 +98,12 @@ export type VerificationPage = {
   next_before: string | null;
   /** 접근통제 후보의 분류(보고서 D4) — 보고서 항목과 같은 값. 접근통제 후보가 아니면 null */
   access_class: AccessClass | null;
+  /**
+   * 현재 판정 근거 시도 ID(selected-access-review §6 결정 시도 — 대상을 실제로 다시 본 마지막 e3/v1 요청). 보고서 · 분류 · 지도 ·
+   * 이행점검과 같은 DB 함수로 서버가 골라 준다. 화면은 사유 목록으로 다시 고르지 않는다. 후보 전체 기준이라 이 쪽 이력에 없을 수 있고,
+   * 결정 시도가 없으면 null
+   */
+  access_decisive_id: string | null;
 };
 
 /**
@@ -276,6 +282,7 @@ export function parseVerificationPage(v: unknown, task: string, candidate: strin
   const st = v.stored_evidence;
   if (!obj(a) || !str(a.status, 64) || !str(a.reason, 128)) invalid();
   if (!obj(st) || !str(st.state, 64) || !nat(st.observation_count)) invalid();
+  const verifications = list(v.verifications, (x) => verificationOf(x, candidate), 200);
   return {
     task_id: v.task_id,
     candidate_id: v.candidate_id,
@@ -287,11 +294,24 @@ export function parseVerificationPage(v: unknown, task: string, candidate: strin
       ...(typeof st.verdict === "string" ? { verdict: st.verdict } : {}),
       ...(typeof st.reason === "string" ? { reason: st.reason } : {}),
     },
-    verifications: list(v.verifications, (x) => verificationOf(x, candidate), 200),
+    verifications,
     truncated: v.truncated === true,
     next_before: typeof v.next_before === "string" && ID.test(v.next_before) ? v.next_before : null,
     access_class: accessClassOf(v.access_class),
+    access_decisive_id: decisiveOf(v.access_decisive_id, verifications),
   };
+}
+
+/**
+ * 근거 시도 ID. 서버는 끝난(`completed`) e3/v1 요청만 고르므로, 이 쪽 이력에 있는데 그 모양이 아니면 계약 밖이라 받지 않는다
+ * (근거가 아닌 시도를 근거로 그리지 않게). 이 쪽에 없는 것은 앞 쪽이라 그대로 둔다
+ */
+function decisiveOf(v: unknown, rows: readonly Verification[]): string | null {
+  if (v === undefined) return null;
+  if (typeof v !== "string" || !ID.test(v)) invalid();
+  const row = rows.find((r) => r.id === v);
+  if (row && (row.method !== ACCESS_REVIEW_METHOD || row.latest.process_state !== "completed")) invalid();
+  return v;
 }
 
 function base(task: string, candidate: string): string {
