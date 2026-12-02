@@ -427,7 +427,7 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 	endpoint.mu.Lock()
 	flowProblems = append(flowProblems, endpoint.problems...)
 	endpoint.mu.Unlock()
-	flowProblems = append(flowProblems, productRouteBindingProblems(productRoleRouteTable, "TestProductFollowupFlowInstalledRoles", flowCalls, nil)...)
+	flowProblems = append(flowProblems, productRouteBindingProblems(productRoleRouteTable, "TestProductFollowupFlowInstalledRoles", flowCalls, nil, productRouteTokens(t))...)
 	if len(flowProblems) > 0 {
 		t.Errorf("흐름 이상 %d건:\n%s", len(flowProblems), strings.Join(flowProblems, "\n"))
 	}

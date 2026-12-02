@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,27 +48,11 @@ var productRouteTestedElsewhere = map[string]string{
 // productRouteCall은 역할 시험이 실제로 부른 경로 하나다(표 이름·메서드·쿼리를 뺀 경로).
 type productRouteCall struct{ Name, Method, Path string }
 
-// productRouteTokenPattern은 표 조각을 실제 경로에 맞춰 보는 식이다. {id} 같은 자리는 경로 한 마디로 본다.
-func productRouteTokenPattern(tok string) *regexp.Regexp {
-	var b strings.Builder
-	for {
-		i := strings.IndexByte(tok, '{')
-		j := strings.IndexByte(tok, '}')
-		if i < 0 || j < i {
-			b.WriteString(regexp.QuoteMeta(tok))
-			break
-		}
-		b.WriteString(regexp.QuoteMeta(tok[:i]))
-		b.WriteString(`[^/]+`)
-		tok = tok[j+1:]
-	}
-	return regexp.MustCompile(b.String())
-}
-
-// productRouteBindingProblems는 test가 맡은 표 항목마다 (1) 그 이름으로 실제로 불렀는지 (2) 조각마다 그 이름으로 부른 경로
-// 하나 이상에 들어 있는지 (3) statements가 있으면 Role의 역할마다 그 단계 SQL이 한 문 이상인지 본다. 업무 404·409로 끝나는
-// 경로가 SQL 전에 돌아가도록 바뀌어도 (3)이 잡는다.
-func productRouteBindingProblems(table []productRoleRoute, test string, calls []productRouteCall, statements func(string) map[string]int) []string {
+// productRouteBindingProblems는 test가 맡은 표 항목마다 (1) 그 이름으로 실제로 불렀는지 (2) 조각마다 그 이름으로 부른 요청
+// 하나 이상과 맞는지(productRouteTokenMatches: 조각 종류대로 마디 경계에 고정, 메서드가 붙은 조각은 메서드까지) (3) statements가
+// 있으면 Role의 역할마다 그 단계 SQL이 한 문 이상인지 본다. 업무 404·409로 끝나는 경로가 SQL 전에 돌아가도록 바뀌어도 (3)이
+// 잡는다. kinds는 라우터 AST의 조각 종류다(productRouteTokens). 거기 없는 조각은 정확 경로로 본다.
+func productRouteBindingProblems(table []productRoleRoute, test string, calls []productRouteCall, statements func(string) map[string]int, kinds map[string]productRouteToken) []string {
 	var problems []string
 	for _, route := range table {
 		owner := productRouteTestedElsewhere[route.Name]
@@ -79,19 +62,22 @@ func productRouteBindingProblems(table []productRoleRoute, test string, calls []
 		if owner != test {
 			continue
 		}
-		var paths []string
+		var mine []productRouteCall
 		for _, c := range calls {
 			if c.Name == route.Name {
-				paths = append(paths, c.Path)
+				mine = append(mine, c)
 			}
 		}
-		if len(route.Tokens) > 0 && len(paths) == 0 {
+		if len(route.Tokens) > 0 && len(mine) == 0 {
 			problems = append(problems, fmt.Sprintf("표 항목 %q: 조각이 있는데 시험이 이 이름으로 부르지 않음", route.Name))
 		}
 		for _, tok := range route.Tokens {
-			pattern := productRouteTokenPattern(tok)
-			if !slices.ContainsFunc(paths, pattern.MatchString) && len(paths) > 0 {
-				problems = append(problems, fmt.Sprintf("표 항목 %q: 조각 %q가 실제로 부른 경로 %v에 없음", route.Name, tok, paths))
+			kind := kinds[tok].Kind
+			if kind == "" {
+				kind = productRouteExact
+			}
+			if len(mine) > 0 && !slices.ContainsFunc(mine, func(c productRouteCall) bool { return productRouteTokenMatches(tok, kind, c.Method, c.Path) }) {
+				problems = append(problems, fmt.Sprintf("표 항목 %q: 조각 %q(%s)와 맞는 실제 호출이 없음 %v", route.Name, tok, kind, mine))
 			}
 		}
 		if statements == nil || route.Role == "" {
@@ -110,22 +96,22 @@ func productRouteBindingProblems(table []productRoleRoute, test string, calls []
 // productRoleRouteTable은 TestProductRoutesInstalledRoles가 실제로 부르는 경로다. 새 제품 경로가 생기면 여기에 더하고
 // 시험에서 부르거나, productRouteExclusions에 이유와 함께 넣는다.
 var productRoleRouteTable = []productRoleRoute{
-	{"로그인 상태", "product_api", []string{"/api/auth/status"}},
-	{"로그인", "product_api", []string{"/api/auth/login"}},
+	{"로그인 상태", "product_api", []string{"/api/auth/status", "GET /api/auth/status"}},
+	{"로그인", "product_api", []string{"/api/auth/login", "POST /api/auth/login"}},
 	{"제품 상태", "", []string{"/api/product/health"}}, // 준비 서비스 상태만 묻고 DB는 쓰지 않는다
 	{"모델 자격 등록", "product_model_writer", []string{"/api/product/model-credentials"}},
-	{"조치 목록", "product_runtime", []string{"/api/report/diagnostic/remediation"}},
-	{"조치 저장", "product_runtime", []string{"/api/report/diagnostic/remediation"}},
-	{"조치 프롬프트", "product_runtime", []string{"/api/report/diagnostic/remediation/prompt"}},
-	{"보고서 조회", "product_runtime", []string{"/api/report/diagnostic", "/api/report/"}},
+	{"조치 목록", "product_runtime", []string{"/api/report/diagnostic/remediation", "GET /api/report/diagnostic/remediation"}},
+	{"조치 저장", "product_runtime", []string{"/api/report/diagnostic/remediation", "POST /api/report/diagnostic/remediation"}},
+	{"조치 프롬프트", "product_runtime", []string{"/api/report/diagnostic/remediation/prompt", "GET /api/report/diagnostic/remediation/prompt"}},
+	{"보고서 조회", "product_runtime", []string{"/api/report/diagnostic", "/api/report/", "GET /api/report/diagnostic"}},
 	{"보고서 이행점검 투영", "product_runtime", []string{"/api/report/diagnostic"}},
 	{"보고서 업무 규칙 검토", "product_runtime", []string{"/api/report/diagnostic"}},
-	{"보고서 이미지", "product_runtime", []string{"/api/report/diagnostic/image"}},
-	{"진단 회차 결과", "product_runtime", []string{"/diagnosis-run", "/api/tasks/{id}/diagnosis-run"}},
-	{"저장 승인 목록", "product_runtime", []string{"saved-request-approvals", "/api/tasks/{id}/saved-request-approvals"}},
-	{"저장 승인 한 건", "product_runtime", []string{"saved-request-approvals", "/api/tasks/{id}/saved-request-approvals/{approvalID}"}},
-	{"검사 범위 그래프", "product_api+product_runtime", []string{"coverage-graph", "/coverage-graph", "/api/tasks/{id}/coverage-graph"}},
-	{"접근 지도", "product_api+product_runtime", []string{"access-map", "/access-map", "/api/tasks/{id}/access-map"}},
+	{"보고서 이미지", "product_runtime", []string{"/api/report/diagnostic/image", "GET /api/report/diagnostic/image"}},
+	{"진단 회차 결과", "product_runtime", []string{"/diagnosis-run", "GET /api/tasks/{id}/diagnosis-run"}},
+	{"저장 승인 목록", "product_runtime", []string{"saved-request-approvals", "GET /api/tasks/{id}/saved-request-approvals"}},
+	{"저장 승인 한 건", "product_runtime", []string{"saved-request-approvals", "GET /api/tasks/{id}/saved-request-approvals/{approvalID}"}},
+	{"검사 범위 그래프", "product_api+product_runtime", []string{"coverage-graph", "/coverage-graph", "GET /api/tasks/{id}/coverage-graph"}},
+	{"접근 지도", "product_api+product_runtime", []string{"access-map", "/access-map", "GET /api/tasks/{id}/access-map"}},
 	{"저장 활동", "product_runtime", []string{"/api/exploration/activity"}},
 	{"제품 판정 목록", "product_api", []string{"/product-verdicts"}},
 	{"판정 상세", "product_api", []string{"finding-verdict-detail"}},
@@ -522,7 +508,7 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 		}
 	}
 
-	problems = append(problems, productRouteBindingProblems(productRoleRouteTable, "TestProductRoutesInstalledRoles", calls, roles.trace.statements)...)
+	problems = append(problems, productRouteBindingProblems(productRoleRouteTable, "TestProductRoutesInstalledRoles", calls, roles.trace.statements, productRouteTokens(t))...)
 	if len(problems) > 0 {
 		t.Errorf("경로 이상 %d건:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
