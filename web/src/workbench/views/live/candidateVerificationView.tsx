@@ -540,7 +540,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
     titleText = "선택 검증 · 프로그램 확정";
     requestHint = functionReview
       ? "고른 기능 하나를 관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
-      : "고른 후보만 새 실행으로 확인해요. 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
+      : "고른 후보만 새 실행으로 확인해요. 소유자 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
   } else if (accessReview === false) {
     titleText = "선택 검증 · 모델";
     requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";

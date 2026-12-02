@@ -52,6 +52,11 @@ export type ReadSpec = {
   dataPath: string;
   statusPath: string;
   normalValue: string;
+  /**
+   * 조회 응답 속 객체 소유자 신원 값 위치(선택, read.owner_path — 읽기 기반 수평 확정 R1). 신원 확인 응답 subject_id_path 와 같은
+   * 값이 들어 있는 칸이다. 적으면 생성 요청 없이 조회만 하는 종류로도 선언할 수 있다. 소유자 전용 필드와 겹치면 안 된다.
+   */
+  ownerPath?: string;
 };
 /** 신원 확인 GET(e3contract.IdentitySpec). 대상마다 하나. */
 export type IdentitySpec = { path: string; subjectIdPath: string };
@@ -142,6 +147,34 @@ export function isReadTemplate(p: string): boolean {
 export const isFieldPath = (v: string): boolean => FIELD_PATH_PATTERN.test(v);
 export const isQueryKey = (v: string): boolean => QUERY_KEY_PATTERN.test(v);
 export const isTypeName = (v: string): boolean => TYPE_PATTERN.test(v);
+
+/**
+ * 생성 요청 없이 조회만 선언한 소유자 전용 종류인가(Go readOnlyType, R1 전용): 소유자 칸이 있고 생성 칸을 모두 비웠다.
+ * 화면 초안의 생성 메서드 · 본문 모양 · 빈 본문 틀 기본값(POST · json · {})은 입력이 없는 것으로 본다.
+ */
+export function readOnlyType(t: TypeDraft): boolean {
+  const c = t.create;
+  return (
+    t.sharing === "owner_only" &&
+    (t.read.ownerPath ?? "") !== "" &&
+    c.path === "" &&
+    (c.bodyTemplate === "" || c.bodyTemplate === emptyCreate().bodyTemplate) &&
+    c.markerField === "" &&
+    c.idPath === "" &&
+    c.idField === ""
+  );
+}
+
+/** 읽기 기반 수평 확정(R1)으로 기존 객체를 비교할 수 있는가(Go ReadComparable): 소유자 칸 + {id} 조회 틀(쿼리 ID 아님). */
+export function readComparable(t: TypeDraft): boolean {
+  return (
+    t.sharing === "owner_only" &&
+    (t.read.ownerPath ?? "") !== "" &&
+    t.ownerOnlyFields.length > 0 &&
+    !t.read.idQuery &&
+    isReadTemplate(t.read.pathTemplate)
+  );
+}
 
 /** 확정 단계가 이 종류를 시험하는가(TypeDeclaration.Confirmable): 소유자 전용이고 표식 칸이 소유자 전용 필드일 때만. */
 export function confirmable(t: TypeDraft): boolean {
@@ -296,6 +329,7 @@ export function credentialFields(d: DeclarationDraft): string[] {
     check(`${at}.read.pathTemplate`, t.read.pathTemplate, "path");
     check(`${at}.read.idQuery`, t.read.idQuery ?? "");
     check(`${at}.read.dataPath`, t.read.dataPath);
+    check(`${at}.read.ownerPath`, t.read.ownerPath ?? "");
     check(`${at}.read.statusPath`, t.read.statusPath);
     check(`${at}.read.normalValue`, t.read.normalValue);
   });
@@ -363,6 +397,21 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
     fields.add(f);
   });
   if (t.ownerOnlyFields.length === 0) bad("ownerOnlyFields", "소유자 전용 필드를 하나 이상 적으세요.");
+  const ownerPath = t.read.ownerPath ?? "";
+  if (ownerPath !== "") {
+    // 소유자 칸이 소유자 전용 필드와 겹치면 소유자 일치만으로 데이터 일치가 된다(서버 Validate read.owner_path와 같음).
+    if (!isFieldPath(ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, ownerPath)))
+      bad("read.ownerPath", "소유자 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 · 아래 칸이면 안 됩니다.");
+  }
+  if (!readOnlyType(t)) validateCreate(t, bad);
+  validateRead(t, bad);
+}
+
+/** 두 칸 경로가 같거나 한쪽이 다른 쪽의 위 · 아래 칸인가(Go pathsOverlap). */
+const pathsOverlap = (a: string, b: string) => a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+
+/** 생성 요청 칸 검사(표식 종류만). 읽기 전용 종류는 생성 요청이 없다. */
+function validateCreate(t: TypeDraft, bad: (field: string, message: string) => void) {
   if (!confirmable(t)) bad("create.markerField", "표식 칸은 소유자 전용 필드 중 하나여야 합니다.");
 
   const c = t.create;
@@ -414,7 +463,10 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
       "create.bodyTemplate",
       `본문 틀에 자격으로 보이는 칸이 있어 저장하지 않습니다(${secrets.map(safeName).join(", ")}). 세션은 시험 계정 로그인이 따로 붙입니다.`,
     );
+}
 
+/** 조회 틀 검사(표식 종류 · 읽기 전용 종류 공통). */
+function validateRead(t: TypeDraft, bad: (field: string, message: string) => void) {
   const r = t.read;
   const idQuery = r.idQuery ?? "";
   if (idQuery !== "" && !isQueryKey(idQuery))
@@ -546,20 +598,24 @@ export function toRequestBody(d: DeclarationDraft, targetRevision: number): Reco
               type: t.type,
               sharing: t.sharing,
               owner_only_fields: t.ownerOnlyFields,
-              create: {
-                path: t.create.path,
-                method: t.create.method,
-                body_kind: t.create.bodyKind,
-                body_template: t.create.bodyTemplate,
-                marker_field: t.create.markerField,
-                id_path: t.create.idPath,
-                ...(t.create.idField ? { id_field: t.create.idField } : {}),
-              },
+              // 읽기 전용 종류는 생성 요청이 없다(서버 CreateSpec 영값 — 화면 기본 메서드 · 본문 모양을 보내지 않는다)
+              create: readOnlyType(t)
+                ? { path: "", method: "", body_kind: "", body_template: "", marker_field: "", id_path: "" }
+                : {
+                    path: t.create.path,
+                    method: t.create.method,
+                    body_kind: t.create.bodyKind,
+                    body_template: t.create.bodyTemplate,
+                    marker_field: t.create.markerField,
+                    id_path: t.create.idPath,
+                    ...(t.create.idField ? { id_field: t.create.idField } : {}),
+                  },
               read: {
                 path_template: t.read.pathTemplate,
                 ...(t.read.idQuery ? { id_query: t.read.idQuery } : {}),
                 data_path: t.read.dataPath,
                 ...(t.read.statusPath ? { status_path: t.read.statusPath, normal_value: t.read.normalValue } : {}),
+                ...(t.read.ownerPath ? { owner_path: t.read.ownerPath } : {}),
               },
             },
       ),
@@ -586,8 +642,8 @@ const optStr = (v: unknown): string => (v === undefined ? "" : str(v));
 const CREATE_KEYS = ["path", "method", "body_kind", "body_template", "marker_field", "id_path"] as const;
 const CREATE_OPTIONAL = ["id_field"] as const;
 const READ_KEYS = ["path_template", "data_path"] as const;
-// id_query는 쿼리 ID 조회일 때만 있다(서버 omitempty). 공유 종류의 빈 read 에는 없다.
-const READ_OPTIONAL = ["status_path", "normal_value", "id_query"] as const;
+// id_query는 쿼리 ID 조회일 때만, owner_path는 소유자 칸을 선언했을 때만 있다(서버 omitempty). 공유 종류의 빈 read 에는 없다.
+const READ_OPTIONAL = ["status_path", "normal_value", "id_query", "owner_path"] as const;
 
 /** Go 는 공유 종류의 빈 create·read 도 칸째 낸다(omitempty 없음) — 없거나 전부 빈 값만 받는다. */
 function emptyRequestObject(v: unknown, keys: readonly string[], optional: readonly string[] = []): boolean {
@@ -616,8 +672,21 @@ function parseType(v: unknown): TypeDraft {
   }
   const c = exact(o.create, CREATE_KEYS, CREATE_OPTIONAL);
   const r = exact(o.read, READ_KEYS, READ_OPTIONAL);
-  // 서버는 빈 id_query를 내보내지 않는다(omitempty) — 칸이 있는데 빈 값이면 계약 밖이다
-  if ("id_query" in r && r.id_query === "") fail();
+  // 서버는 빈 id_query · owner_path를 내보내지 않는다(omitempty) — 칸이 있는데 빈 값이면 계약 밖이다
+  if (("id_query" in r && r.id_query === "") || ("owner_path" in r && r.owner_path === "")) fail();
+  const read: ReadSpec = {
+    pathTemplate: str(r.path_template),
+    ...(r.id_query !== undefined ? { idQuery: str(r.id_query) } : {}),
+    dataPath: str(r.data_path),
+    statusPath: optStr(r.status_path),
+    normalValue: optStr(r.normal_value),
+    ...(r.owner_path !== undefined ? { ownerPath: str(r.owner_path) } : {}),
+  };
+  // 읽기 전용 종류(R1): 서버는 생성 요청 칸을 빈 값으로 낸다. 소유자 칸이 있을 때만 받는다.
+  if (!("id_field" in c) && Object.values(c).every((x) => x === "")) {
+    if (!read.ownerPath) fail();
+    return { type: str(o.type), sharing, ownerOnlyFields, create: emptyCreate(), read };
+  }
   // 객체 ID 출처는 둘 중 정확히 하나다(서버 Validate와 같음). 어긋나면 계약 밖 응답이다. 서버는 빈 id_field를 내보내지
   // 않으므로(omitempty) 칸이 있는데 빈 값이어도 계약 밖이다(#766 이경준 리뷰).
   if ("id_field" in c && c.id_field === "") fail();
@@ -637,13 +706,7 @@ function parseType(v: unknown): TypeDraft {
       idPath: str(c.id_path),
       idField: optStr(c.id_field),
     },
-    read: {
-      pathTemplate: str(r.path_template),
-      ...(r.id_query !== undefined ? { idQuery: str(r.id_query) } : {}),
-      dataPath: str(r.data_path),
-      statusPath: optStr(r.status_path),
-      normalValue: optStr(r.normal_value),
-    },
+    read,
   };
 }
 
