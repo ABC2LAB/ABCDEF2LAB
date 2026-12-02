@@ -297,26 +297,7 @@ func (p *Proxy) forward(w http.ResponseWriter, in *http.Request, scheme, host st
 	out.Header.Del(SeqHeader)
 	out.Body = io.NopCloser(bytes.NewReader(body))
 	out.ContentLength = int64(len(body))
-	dial := p.dialAddr(d)
-	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false, TLSHandshakeTimeout: p.cfg.Timeout, ResponseHeaderTimeout: p.cfg.Timeout,
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: p.cfg.Roots, NextProtos: []string{"http/1.1"}},
-		DialContext: func(dctx context.Context, network, _ string) (net.Conn, error) {
-			// 판정이 정한 주소로만 연결한다. 실행기·요청의 이름 풀이를 쓰지 않는다.
-			return (&net.Dialer{Timeout: p.cfg.Timeout}).DialContext(dctx, "tcp", dial.String())
-		}}
-	if d.VerifySPKI != "" {
-		pin := d.VerifySPKI
-		transport.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 {
-				return ErrUnavailable
-			}
-			sum := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
-			if hex.EncodeToString(sum[:]) != pin {
-				return ErrUnavailable
-			}
-			return nil
-		}
-	}
+	transport := p.transport(d, host)
 	defer transport.CloseIdleConnections()
 	// 관찰을 남긴 뒤 응답을 쓴다. 순번 헤더를 받은 쪽이 바로 그 순번을 읽을 수 있어야 한다(지연 Done은 한 번만 효과).
 	finish := func() {
@@ -368,6 +349,133 @@ func (p *Proxy) forward(w http.ResponseWriter, in *http.Request, scheme, host st
 	finish()
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(respBody)
+}
+
+// transport는 판정 하나의 upstream 연결이다. 판정이 정한 주소로만 연결하고(이름 풀이 없음), 승인 대상은 SPKI 고정값으로도
+// 검증한다. 리다이렉트는 RoundTrip이라 따라가지 않는다.
+func (p *Proxy) transport(d Decision, host string) *http.Transport {
+	dial := p.dialAddr(d)
+	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false, TLSHandshakeTimeout: p.cfg.Timeout, ResponseHeaderTimeout: p.cfg.Timeout,
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: p.cfg.Roots, NextProtos: []string{"http/1.1"}},
+		DialContext: func(dctx context.Context, network, _ string) (net.Conn, error) {
+			// 판정이 정한 주소로만 연결한다. 실행기·요청의 이름 풀이를 쓰지 않는다.
+			return (&net.Dialer{Timeout: p.cfg.Timeout}).DialContext(dctx, "tcp", dial.String())
+		}}
+	if d.VerifySPKI != "" {
+		pin := d.VerifySPKI
+		transport.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return ErrUnavailable
+			}
+			sum := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if hex.EncodeToString(sum[:]) != pin {
+				return ErrUnavailable
+			}
+			return nil
+		}
+	}
+	return transport
+}
+
+// contrastBusyWait는 로그인 대조 요청이 동시 연결 상한에 걸렸을 때 다시 묻기 전 기다리는 시간이다. 대조 요청은 모델 요청이
+// 끝나 자리가 날 때까지 기다리고, 그 사이 기록을 남기지 않는다.
+const contrastBusyWait = 50 * time.Millisecond
+
+// RunContrastProbes는 세션 s의 로그인 판정기가 쌓은 대조 요청을 세션이 닫힐 때까지 하나씩 보낸다(docs/contracts/
+// model-login-attempts.md §4, 사용자 결정 2026-12-02 (가)). 판정기가 없는 세션이면 바로 끝난다. 세션이 열린 뒤 한 번만 부른다.
+func (p *Proxy) RunContrastProbes(s *Session) {
+	if s == nil || s.login == nil || s.probes == nil {
+		return
+	}
+	closed := s.Closed()
+	for {
+		select {
+		case <-closed:
+			return
+		case <-s.probes:
+		}
+		for {
+			probe, ok := s.login.NextProbe()
+			if !ok {
+				break
+			}
+			p.sendContrast(s, probe)
+		}
+	}
+}
+
+// sendContrast는 대조 요청 하나를 세션 없이 보낸다: 모델이 로그인 세션으로 연 그 URL(경로·질의 값 그대로)에 GET 하나,
+// Cookie·Authorization 없이. 경계가 막거나 응답을 받지 못하면 판정기에 대조 없음으로 돌려준다.
+func (p *Proxy) sendContrast(s *Session, probe loginattempt.Probe) {
+	ctx, cancel := context.WithTimeout(context.Background(), p.cfg.Timeout)
+	defer cancel()
+	closed := s.Closed()
+	go func() {
+		select {
+		case <-closed:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	req := Request{EscapedPath: probe.Path, RawQuery: probe.RawQuery, HasQuery: probe.RawQuery != ""}
+	if p.cfg.EvalUpstream.IsValid() && s.target.scheme() != "http" {
+		// 평가 upstream은 평문 http라 https 대상 전달을 옮길 수 없다(forward와 같은 거부).
+		req.Ingress, req.Method, req.Scheme, req.Host, req.Port = ProgramIngress, http.MethodGet, s.target.scheme(), s.target.Host, s.target.Port
+		s.Refuse(req, ReasonProtocolUnsupported)
+		s.login.ProbeDone(probe, nil)
+		return
+	}
+	var d Decision
+	var ticket *Ticket
+	for {
+		var busy bool
+		d, ticket, busy = s.admitContrast(ctx, req)
+		if !busy {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			s.login.ProbeDone(probe, nil)
+			return
+		case <-time.After(contrastBusyWait):
+		}
+	}
+	if !d.Forward {
+		s.login.ProbeDone(probe, nil)
+		return
+	}
+	ticket.probe = &probe
+	result := Result{}
+	defer func() { ticket.Done(result) }()
+	host := s.target.Host
+	authority := host
+	if s.target.Port != 0 && !(s.target.scheme() == "https" && s.target.Port == 443 || s.target.scheme() == "http" && s.target.Port == 80) {
+		authority = net.JoinHostPort(host, strconv.Itoa(int(s.target.Port)))
+	} else if strings.Contains(host, ":") {
+		authority = "[" + host + "]"
+	}
+	target := s.target.scheme() + "://" + authority + probe.Path
+	if probe.RawQuery != "" {
+		target += "?" + probe.RawQuery
+	}
+	out, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return
+	}
+	transport := p.transport(d, host)
+	defer transport.CloseIdleConnections()
+	resp, err := transport.RoundTrip(out)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, p.cfg.MaxResponseBytes+1))
+	result.Status, result.ResponseReceived, result.ResponseContentType = resp.StatusCode, true, mediaType(resp.Header.Get("Content-Type"))
+	result.Bytes = int64(len(respBody))
+	result.ResponseHeader = resp.Header
+	if err == nil && int64(len(respBody)) <= p.cfg.MaxResponseBytes {
+		result.ResponseBody = respBody[:min(len(respBody), loginattempt.MaxObservedBodyBytes)]
+	}
 }
 
 // leaf는 터널마다 그 이름의 leaf 인증서를 경계 CA로 만든다. 이름 수가 묶이지 않으므로 캐시하지 않는다.

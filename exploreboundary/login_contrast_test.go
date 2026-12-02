@@ -1,0 +1,252 @@
+package exploreboundary
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/exploration"
+	"github.com/Autumn-27/artex/loginattempt"
+)
+
+// contrastTarget은 로그인 화면 없이 API만 있는 SPA 대상의 흉내다. /app/api/me는 세션 쿠키가 있으면 200, 없으면 401이다.
+// 받은 요청의 경로와 인증 헤더 유무만 남긴다.
+type contrastTarget struct {
+	mu   sync.Mutex
+	hits []contrastHit
+}
+
+type contrastHit struct {
+	path    string
+	query   string
+	cookie  bool
+	authHdr bool
+}
+
+func (c *contrastTarget) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	c.hits = append(c.hits, contrastHit{path: r.URL.EscapedPath(), query: r.URL.RawQuery, cookie: r.Header.Get("Cookie") != "", authHdr: r.Header.Get("Authorization") != ""})
+	c.mu.Unlock()
+	if r.Header.Get("Cookie") == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func (c *contrastTarget) seen() []contrastHit {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]contrastHit(nil), c.hits...)
+}
+
+// contrastSession은 실제 http 대상(httptest)에 닿는 탐색 세션·판정기·대조 송신기를 만든다. 모델 요청은 Admit·Done으로
+// 흉내 내고(대상에 보내지 않음), 대조 요청만 송신기가 실제로 보낸다.
+func contrastSession(t *testing.T, maxRequests uint64) (*Session, *contrastTarget) {
+	t.Helper()
+	target := &contrastTarget{}
+	upstream := httptest.NewServer(target)
+	t.Cleanup(upstream.Close)
+	_, portText, _ := net.SplitHostPort(upstream.Listener.Addr().String())
+	port, _ := strconv.ParseUint(portText, 10, 16)
+	_, source, _ := fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, func(tg *Target, p *Policy) {
+		tg.Scheme, tg.SPKISHA256 = "http", ""
+		tg.Port, tg.ConnectIP = uint16(port), netip.MustParseAddr("127.0.0.1")
+		tg.ExpiresAt = time.Now().Add(time.Hour)
+		p.Now = time.Now
+	})
+	b := fixtureBinding(exploration.ApprovedWrites, exploration.FullLocal)
+	b.Limits.MaxRequests = maxRequests
+	s, err := Open(t.Context(), b, fixtureDigest, source, Policy{Resolver: fakeResolver{}, PathPattern: func(p string) string { return "pattern:" + p }, MaxDeniedRecords: 64, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AttachLogin(LoginConfig{Accounts: loginAccounts, MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16}); err != nil {
+		t.Fatal(err)
+	}
+	mitm := newTestCA(t, "boundary-ca")
+	proxy, err := NewProxy(ProxyConfig{Ingress: DirectIngress, Current: func() *Session { return s }, CA: mitm.cert, CAKey: mitm.key, Roots: mitm.pool,
+		MaxRequestBytes: proxyMaxBody, MaxResponseBytes: proxyMaxResponse, MaxTunnels: proxyMaxTunnels, Timeout: proxyTimeout, LeafValidity: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		proxy.RunContrastProbes(s)
+	}()
+	t.Cleanup(func() {
+		if _, err := s.Close(t.Context(), exploration.Completed); err != nil {
+			t.Error(err)
+		}
+		<-done
+	})
+	return s, target
+}
+
+// SPA처럼 로그인 전 세션 없는 인증 경로 응답이 없는 회차: 모델이 직접 입구로 JSON 로그인 → 세션으로 /app/api/me 200. 관찰
+// 대조가 없으니 경계가 같은 URL을 세션 없이 한 번 보내고(401), 그 대조로 로그인 성공이 선다(contrast_source probe).
+func TestExplorationContrastProbeConfirmsSPALogin(t *testing.T) {
+	s, target := contrastSession(t, 16)
+	login := Request{Ingress: DirectIngress, Method: "POST", Scheme: "http", Host: fixtureHost, Port: s.target.Port, EscapedPath: "/app/api/login",
+		ContentType: "application/json", Body: []byte(`{"username":"user1","password":"alpha-pass-1"}`), Header: http.Header{}}
+	d, ticket := s.Admit(t.Context(), login)
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{"Set-Cookie": {"sid=spa-session-value-0042; Path=/"}}})
+	me := Request{Ingress: DirectIngress, Method: "GET", Scheme: "http", Host: fixtureHost, Port: s.target.Port, EscapedPath: "/app/api/me", RawQuery: "view=full", HasQuery: true,
+		Header: http.Header{"Cookie": {"sid=spa-session-value-0042"}}, HasAuth: true}
+	d, ticket = s.Admit(t.Context(), me)
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
+	deadline := time.Now().Add(proxyTimeout)
+	for s.login.AccountAuth()["tester-a"] != loginattempt.AuthAuthenticated {
+		if time.Now().After(deadline) {
+			t.Fatalf("대조 요청으로 성공이 서지 않음: %v rows=%+v hits=%+v", s.login.AccountAuth(), lastRow(t, s), target.seen())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hits := target.seen()
+	if len(hits) != 1 || hits[0].path != "/app/api/me" || hits[0].query != "view=full" || hits[0].cookie || hits[0].authHdr {
+		t.Fatalf("대조 요청이 같은 URL을 세션 없이 한 번 보내지 않음: %+v", hits)
+	}
+	row := lastRow(t, s)
+	if row.Outcome != loginattempt.OutcomeSucceeded || row.Followup != loginattempt.FollowupContrast || row.ContrastSource != loginattempt.ContrastProbe || row.ContrastProbes != 1 {
+		t.Fatalf("로그인 행: %+v", row)
+	}
+	waitIdle(t, s)
+	rec := lastRecord(t, s)
+	if rec.Decision != "forwarded" || rec.Ingress != ProgramIngress || rec.Dest != DestApproved || rec.Method != "GET" || rec.Status != http.StatusUnauthorized ||
+		rec.HasAuthHeader || rec.PathPattern != "pattern:/app/api/me" {
+		t.Fatalf("경계 기록: %+v", rec)
+	}
+	// 대조 요청은 탐색 대상 요청 수에 들고, 탐색 관찰(진단 입력)에는 들지 않는다.
+	if st := s.Status(); st.TargetRequests != 3 {
+		t.Fatalf("탐색 요청 수 %d", st.TargetRequests)
+	}
+	if seqs, _ := s.Sequences(s.flow); len(seqs) != 2 {
+		t.Fatalf("관찰 %v", seqs)
+	}
+}
+
+// 대조 요청도 탐색 대상 요청 상한 안이다. 상한에 닿았으면 보내지 않고 막은 행만 남기며, 로그인은 확인 안 됨으로 남는다.
+func TestExplorationContrastProbeStaysWithinBudget(t *testing.T) {
+	s, target := contrastSession(t, 2)
+	login := Request{Ingress: DirectIngress, Method: "POST", Scheme: "http", Host: fixtureHost, Port: s.target.Port, EscapedPath: "/app/api/login",
+		ContentType: "application/json", Body: []byte(`{"username":"user1","password":"alpha-pass-1"}`), Header: http.Header{}}
+	d, ticket := s.Admit(t.Context(), login)
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{"Set-Cookie": {"sid=spa-session-value-0042; Path=/"}}})
+	me := Request{Ingress: DirectIngress, Method: "GET", Scheme: "http", Host: fixtureHost, Port: s.target.Port, EscapedPath: "/app/api/me", Header: http.Header{"Cookie": {"sid=spa-session-value-0042"}}, HasAuth: true}
+	d, ticket = s.Admit(t.Context(), me)
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
+	deadline := time.Now().Add(proxyTimeout)
+	for {
+		records, _ := s.Records()
+		if len(records) == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("대조 요청 판정 기록이 없음: %+v", records)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rec := lastRecord(t, s)
+	if rec.Decision != "denied" || rec.Reason != ReasonCapExhausted || rec.Ingress != ProgramIngress {
+		t.Fatalf("상한 뒤 대조 요청 기록: %+v", rec)
+	}
+	if hits := target.seen(); len(hits) != 0 {
+		t.Fatalf("상한을 넘어 대상에 보냄: %+v", hits)
+	}
+	if st := s.Status(); st.TargetRequests != 2 {
+		t.Fatalf("탐색 요청 수 %d", st.TargetRequests)
+	}
+	if got := s.login.AccountAuth()["tester-a"]; got != loginattempt.AuthUnconfirmed {
+		t.Fatalf("대조 없이 확인됨: %s", got)
+	}
+}
+
+// 대조 요청 판정은 모델 요청과 같은 경로 판정을 쓴다: 제외 경로·위험 경로·승인 경로 밖은 보내지 않고 막은 행(ingress
+// program)만 남긴다. 대조 입구 표시는 프록시 요청으로 만들 수 없다.
+func TestExplorationContrastProbeScope(t *testing.T) {
+	s, _, _ := fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	for _, tc := range []struct {
+		path   string
+		reason string
+	}{
+		{"/app/admin/users", ReasonOutOfScopePath},
+		{"/app/logout", ReasonRiskyPath},
+		{"/other/me", ReasonOutOfScopePath},
+	} {
+		d, ticket, busy := s.admitContrast(t.Context(), Request{EscapedPath: tc.path})
+		if d.Forward || ticket != nil || busy || d.Reason != tc.reason {
+			t.Fatalf("%s: %+v busy=%v", tc.path, d, busy)
+		}
+		if rec := lastRecord(t, s); rec.Ingress != ProgramIngress || rec.Decision != "denied" || rec.Reason != tc.reason || rec.Method != "GET" || rec.HasAuthHeader {
+			t.Fatalf("%s 기록: %+v", tc.path, rec)
+		}
+	}
+	d, ticket, busy := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item", RawQuery: "id=3", HasQuery: true, Header: http.Header{"Cookie": {"sid=x"}}, HasAuth: true, Method: "POST"})
+	if !d.Forward || busy || ticket == nil || ticket.req.Method != "GET" || ticket.req.HasAuth || len(ticket.req.Header) != 0 || ticket.req.Ingress != ProgramIngress {
+		t.Fatalf("범위 안 대조 요청: %+v %+v", d, ticket)
+	}
+	ticket.Done(Result{Status: 401, ResponseReceived: true})
+	forged := approved("GET", "/app/item")
+	forged.Ingress = ProgramIngress
+	if d, _ := s.Admit(t.Context(), forged); d.Forward || d.Reason != ReasonProtocolUnsupported {
+		t.Fatalf("프록시 요청이 대조 입구로 들어옴: %+v", d)
+	}
+}
+
+// 대조 요청은 동시 연결 상한에서 기록 없이 기다린다(막은 행을 남기지 않음).
+func TestExplorationContrastProbeWaitsForConcurrency(t *testing.T) {
+	s, _, _ := fixtureSession(t, exploration.ApprovedWrites, exploration.FullLocal, nil)
+	var tickets []*Ticket
+	for i := 0; i < fixtureMaxConc; i++ {
+		d, ticket := s.Admit(t.Context(), approved("GET", "/app/item"))
+		if !d.Forward {
+			t.Fatal(d)
+		}
+		tickets = append(tickets, ticket)
+	}
+	before, _ := s.Records()
+	if d, ticket, busy := s.admitContrast(t.Context(), Request{EscapedPath: "/app/item"}); d.Forward || ticket != nil || !busy {
+		t.Fatalf("동시 상한에서 대조 요청: %+v busy=%v", d, busy)
+	}
+	if after, _ := s.Records(); len(after) != len(before) {
+		t.Fatal("동시 상한 대기를 막은 행으로 남김")
+	}
+	for _, ticket := range tickets {
+		ticket.Done(Result{Status: 200, ResponseReceived: true})
+	}
+}
+
+func waitIdle(t *testing.T, s *Session) {
+	t.Helper()
+	deadline := time.Now().Add(proxyTimeout)
+	for {
+		s.mu.Lock()
+		n := s.inflight
+		s.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("진행 중 요청이 끝나지 않음")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
