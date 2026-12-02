@@ -120,7 +120,8 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	installer := roles.installer
 	ctx := t.Context()
 	step := roles.trace.setStep
-	const runRef = "role-routes-run"
+	// 회차 참조는 준비 서비스 규칙(run-<job>)과 같게 둔다. 이행점검 검토(#918)는 그 규칙이 아닌 후보를 원본 근거 없음으로 뺀다.
+	const runRef = "run-fixture-role-routes"
 
 	// --- 고정 입력(설치 소유자): 완료된 회차·진단 후보(선택형 분석 판)·제품 E③ 확정 판정·동결 선언 ---
 	row, err := installer.CreateTask("synthetic product routes", "stored records only", nil, 0, 0)
@@ -292,10 +293,14 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	if _, body := call("조치 목록", "GET", reportBase+"/remediation?task="+task+"&audience=internal", nil, 200); json.Unmarshal(body, &remediation) != nil {
 		problems = append(problems, "조치 목록: JSON 아님")
 	}
-	var sourceDigest string
+	candidateEntry := "candidate-" + strconv.FormatInt(candidateID, 10)
+	var sourceDigest, candidateSourceDigest string
 	for _, e := range remediation.Entries {
-		if e.EntryID == verdictEntry {
+		switch e.EntryID {
+		case verdictEntry:
 			sourceDigest = e.SourceDigest
+		case candidateEntry:
+			candidateSourceDigest = e.SourceDigest
 		}
 	}
 	var record struct {
@@ -309,6 +314,19 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	} else if _, body := call("조치 저장", "POST", reportBase+"/remediation?task="+task,
 		map[string]any{"entry_id": verdictEntry, "expected_source_digest": sourceDigest, "technologies": []string{}}, 200); json.Unmarshal(body, &record) != nil || record.ID == 0 {
 		problems = append(problems, "조치 저장: 기록 없음")
+	}
+	// 진단 후보 조치도 저장한다. 이행점검 검토(#918)는 검증 기준이 있는 후보 조치에만 쓸 수 있다.
+	var candidateRecord struct {
+		ID     int64 `json:"id"`
+		Bundle struct {
+			InputDigest string `json:"input_digest"`
+		} `json:"bundle"`
+	}
+	if candidateSourceDigest == "" {
+		problems = append(problems, "조치 목록: 진단 후보 항목 없음")
+	} else if _, body := call("조치 저장", "POST", reportBase+"/remediation?task="+task,
+		map[string]any{"entry_id": candidateEntry, "expected_source_digest": candidateSourceDigest, "technologies": []string{}}, 200); json.Unmarshal(body, &candidateRecord) != nil || candidateRecord.ID == 0 {
+		problems = append(problems, "조치 저장(후보): 기록 없음")
 	}
 	if record.ID != 0 {
 		call("조치 프롬프트", "GET", fmt.Sprintf("%s/remediation/prompt?task=%s&audience=internal&entry=%s&record=%d&digest=%s", reportBase, task, verdictEntry, record.ID, record.Bundle.InputDigest), nil, 200)
@@ -340,10 +358,16 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	currentJob := job
 	currentJob.ID, currentJob.TaskID = "fixture-role-routes-current", strconv.FormatInt(current.ID, 10)
 	endpoint.others = map[string]diagnosisprep.Job{currentJob.TaskID: currentJob}
+	// 검토 저장은 INSERT까지 가야 한다(쓰기 경로의 권한 빠짐을 보려고). 근거 단계 없이 '확인 못 함'은 기준이 있는 조치면 받는다.
 	call("이행점검 검토 저장", "PUT", fmt.Sprintf("/api/tasks/%s/remediation-followup?current_task=%d", task, current.ID),
-		map[string]any{"entry_id": verdictEntry, "record_id": strconv.FormatInt(record.ID, 10), "original_digest": record.Bundle.InputDigest,
+		map[string]any{"entry_id": candidateEntry, "record_id": strconv.FormatInt(candidateRecord.ID, 10), "original_digest": candidateRecord.Bundle.InputDigest,
 			"outcome": "inconclusive", "reason": "insufficient_evidence", "expected_revision": 0},
-		200, 403, 409)
+		200)
+	// 200은 다시 보낸 요청 재확인으로도 나온다. 새 DB에 행이 생겼는지로 INSERT까지 닿았음을 본다.
+	var reviews int
+	if err := installer.QueryRowContext(ctx, `SELECT count(*) FROM remediation_followup_reviews WHERE source_task=$1 AND current_task=$2`, row.ID, current.ID).Scan(&reviews); err != nil || reviews != 1 {
+		problems = append(problems, fmt.Sprintf("이행점검 검토 저장: 검토 행 %d개(err %v), 기대 1", reviews, err))
+	}
 
 	// 후보 검증: 관리 API(product_api)가 요청·답·계획·결정·취소를 쓰고, 분석 실행은 준비 서비스(product_runtime)가 쓴다.
 	verifications := fmt.Sprintf("/api/product/tasks/%s/candidates/%d/verifications", task, candidateID)
