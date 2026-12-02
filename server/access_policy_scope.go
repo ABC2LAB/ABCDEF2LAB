@@ -11,10 +11,13 @@ import (
 // 후보별 접근통제 정책 확인·후속 검토의 범위 규칙(계약 access-policy-confirmation §2, selected-access-review §2). 관리 API(후속 검토
 // 선택)와 준비 서비스(정책 확인·후속 실행)가 같은 판단을 쓴다.
 
-// 정책 종류: 객체 수준(BOLA·IDOR)과 기능 수준(BFLA).
+// 정책 종류: 객체 수준(BOLA·IDOR)과 기능 수준(BFLA). AccessPolicyAmbiguous는 객체 수준(IDOR·BOLA·object-level)과 기능 수준
+// 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보다(작업 지시 §3.4). E③ 수평·수직 어느 쪽에도 넣지 않고 LLM 검증으로도
+// 넘기지 않는다 — 확인되지 않은 상태로 남고 사유는 access_kind_ambiguous다.
 const (
-	AccessPolicyObject   = "object"
-	AccessPolicyFunction = "function"
+	AccessPolicyObject    = "object"
+	AccessPolicyFunction  = "function"
+	AccessPolicyAmbiguous = "ambiguous"
 )
 
 // 식별자 모양 경로 조각(계약 §2). 대상 앱 이름·경로를 하드코딩하지 않고 값의 모양만 본다.
@@ -48,15 +51,24 @@ func AccessPolicyTemplate(path string) string {
 // 정책 답을 짓지 않는다.
 func AccessPolicyKindOf(labels ...string) string {
 	text := strings.ToLower(strings.Join(labels, " "))
-	for _, w := range []string{"bfla", "function-level", "function level", "privilege"} {
-		if strings.Contains(text, w) {
-			return AccessPolicyFunction
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(text, w) {
+				return true
+			}
 		}
+		return false
 	}
-	for _, w := range []string{"idor", "bola", "object-level", "object level", "access_control", "access control", "broken_access", "authorization"} {
-		if strings.Contains(text, w) {
-			return AccessPolicyObject
-		}
+	function := has("bfla", "function-level", "function level", "privilege")
+	object := has("idor", "bola", "object-level", "object level")
+	switch {
+	case function && object:
+		// 객체 수준과 기능 수준을 둘 다 적었다. 한쪽 판정기를 임의로 고르지 않는다.
+		return AccessPolicyAmbiguous
+	case function:
+		return AccessPolicyFunction
+	case object || has("access_control", "access control", "broken_access", "authorization"):
+		return AccessPolicyObject
 	}
 	return ""
 }
