@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,44 +68,62 @@ func diagnosticExecution(t *testing.T, l *diagnosticlog.Logger, origin string, r
 	}
 	return e, c
 }
-func TestDiagnosticMalformedRedirectRecordsStatusWithoutForwardingResponse(t *testing.T) {
-	var sent atomic.Int64
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		sent.Add(1)
-		w.Header().Set("Location", "/example%zz?label=secret-query")
-		w.WriteHeader(http.StatusFound)
-		_, _ = w.Write([]byte("secret-body"))
-	}))
-	defer target.Close()
-	l, err := diagnosticlog.Create(t.TempDir(), "run", 42, "secret-run")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, c := diagnosticExecution(t, l, target.URL, &coreRecorder{})
-	resp, receipt, err := c.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
-	if resp != nil {
-		resp.Body.Close()
-	}
-	if !errors.Is(err, ErrDenied) || resp != nil || receipt.Reason != Unknown || receipt.ResponseComplete || sent.Load() != 1 {
-		t.Fatalf("unexpected redirect handling: response=%t reason=%s sends=%d", resp != nil, receipt.Reason, sent.Load())
-	}
-	if _, err := c.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Stop(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var received, unknown int
-	for _, event := range readDiagnosticEvents(t, l) {
-		if event.Event == "http_response_received" && event.HTTPStatus == http.StatusFound {
-			received++
-		}
-		if event.Event == "http_finished" && event.Status == "unknown" && event.ReasonCode == string(Unknown) {
-			unknown++
-		}
-	}
-	if received != 1 || unknown != 1 {
-		t.Fatalf("redirect diagnostic events: received=%d unknown=%d", received, unknown)
+
+// Go Client가 해석하지 못하는 Location이어도 대상은 끝까지 답했다. 리다이렉트는 따르지 않으므로 그 302를 그대로 완결
+// 응답으로 돌려주고 결과 불명으로 세지 않는다(12/2 NodeGoat task 3 intent 96, #1096 리뷰).
+func TestDiagnosticUnparsableRedirectLocationIsCompleteResponse(t *testing.T) {
+	for _, location := range []string{"http://example.com'%20AND%20SLEEP(5)--", "http://[::1"} {
+		t.Run(location, func(t *testing.T) {
+			var sent atomic.Int64
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				sent.Add(1)
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusFound)
+				_, _ = w.Write([]byte("redirect-body"))
+			}))
+			defer target.Close()
+			l, err := diagnosticlog.Create(t.TempDir(), "run", 42, "secret-run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, c := diagnosticExecution(t, l, target.URL, &coreRecorder{})
+			resp, receipt, err := c.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
+			if err != nil || resp == nil {
+				t.Fatalf("redirect response dropped: err=%v reason=%s", err, receipt.Reason)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if readErr != nil || resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != location || string(body) != "redirect-body" {
+				t.Fatalf("redirect not forwarded as received: status=%d location=%q body=%q err=%v", resp.StatusCode, resp.Header.Get("Location"), body, readErr)
+			}
+			if receipt.Reason != Complete || !receipt.ResponseReceived || !receipt.ResponseComplete || receipt.StatusCode != http.StatusFound {
+				t.Fatalf("redirect receipt: %+v", receipt)
+			}
+			if _, err := c.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if sent.Load() != 1 {
+				t.Fatalf("redirect sends=%d", sent.Load())
+			}
+			var received, completed, unknown int
+			for _, event := range readDiagnosticEvents(t, l) {
+				if event.Event == "http_response_received" && event.HTTPStatus == http.StatusFound {
+					received++
+				}
+				if event.Event == "http_finished" && event.Status == "completed" && event.HTTPStatus == http.StatusFound {
+					completed++
+				}
+				if event.Event == "http_finished" && event.Status == "unknown" {
+					unknown++
+				}
+			}
+			if received != 1 || completed != 1 || unknown != 0 {
+				t.Fatalf("redirect diagnostic events: received=%d completed=%d unknown=%d", received, completed, unknown)
+			}
+		})
 	}
 }
 
