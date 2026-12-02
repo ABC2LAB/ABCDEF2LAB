@@ -58,9 +58,12 @@ type e2RemoteRequest struct {
 	// TimeoutMS는 run 요청에만 싣는 명령 시간 예산이다(진단 Bash timeout_ms). Host 쪽 러너가 운영자 승인 대기 동안
 	// 멈춰 쓴다(#898 발견 3). 없으면 러너의 CommandTimeout이다. BudgetStartUnixMS는 예산이 흐르기 시작한 도구 시작
 	// 시각이다. Host는 그 뒤 지난 시간(왕복·등록)을 빼고 쓴다(#910 이동찬 리뷰). 같은 기계의 벽시계다.
-	TimeoutMS         int64  `json:"timeout_ms,omitempty"`
-	BudgetStartUnixMS int64  `json:"budget_start_unix_ms,omitempty"`
-	Data              []byte `json:"data,omitempty"`
+	TimeoutMS         int64 `json:"timeout_ms,omitempty"`
+	BudgetStartUnixMS int64 `json:"budget_start_unix_ms,omitempty"`
+	// Cancelled는 run 요청에만 싣는다. 엔진 쪽 명령 문맥이 송신 허가 전에 이미 끊겼다는 뜻이다. Host는 확인·등록은 그대로
+	// 하고 러너에만 끊긴 문맥을 넘긴다. 러너는 보내지 않고 미송신을 기록한다(로컬 러너와 같은 결과).
+	Cancelled bool   `json:"cancelled,omitempty"`
+	Data      []byte `json:"data,omitempty"`
 }
 
 func (r e2RemoteRequest) identity() E2HTTPRequest {
@@ -197,7 +200,7 @@ func (h *e2RemoteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var request e2RemoteRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, e2RemoteMaxBodyBytes))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || request.Format != E2RemoteFormat || !validE2RemoteTimeout(request) {
+	if decoder.Decode(&request) != nil || request.Format != E2RemoteFormat || !validE2RemoteTimeout(request) || request.Cancelled && request.Op != e2RemoteRunOp {
 		e2RemoteWrite(w, http.StatusBadRequest, e2RemoteResponse{Code: "bad_request"})
 		return
 	}
@@ -248,7 +251,11 @@ func (h *e2RemoteHandler) dispatch(ctx context.Context, request e2RemoteRequest)
 		if request.TimeoutMS > 0 {
 			ctx = e2runner.WithCommandBudgetFrom(ctx, time.Duration(request.TimeoutMS)*time.Millisecond, time.UnixMilli(request.BudgetStartUnixMS))
 		}
-		result, err := b.Execute(ctx, request.identity(), request.Command)
+		execute := b.Execute
+		if request.Cancelled {
+			execute = b.executeCancelled
+		}
+		result, err := execute(ctx, request.identity(), request.Command)
 		return e2RemoteResponse{Result: &result, RunError: e2RemoteRunError(err)}, nil
 	case e2RemoteViewOp:
 		view, err := b.remoteView(ctx, request.IntentID)

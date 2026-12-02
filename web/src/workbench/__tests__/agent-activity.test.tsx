@@ -15,6 +15,7 @@ import { ACTIVITY_KIND_LABEL } from "../live/map";
 import {
   ACTIVITY_POLL_MS,
   AgentActivity,
+  keepPick,
   SAVED_ACTIVITY_PAGES,
   SavedAgentActivity,
   sessionsOf,
@@ -83,6 +84,8 @@ describe("에이전트 활동(계약 public-activity)", () => {
       row({ seq: 5, worker: "work#1", intent_id: "31", kind: "usage" }),
       row({ seq: 6, worker: "work#1", intent_id: "31", kind: "result" }),
       row({ seq: 7, worker: "work#3", intent_id: "", kind: "text" }),
+      // 자산 탐색 에이전트(엔진 이름 exploration)는 계획 항목이 없는 세션 — 이름은 '자산 탐색'
+      row({ seq: 10, worker: "exploration", intent_id: "", kind: "text" }),
       row({ seq: 8, worker: "work#2", intent_id: "32", kind: "result", is_error: true }),
       // 결과 뒤에 같은 의도가 다시 움직이면 진행 중으로 돌아간다(다른 작업자가 이어받아도 같은 세션)
       row({ seq: 9, worker: "work#4", intent_id: "31", kind: "tool_use" }),
@@ -92,10 +95,21 @@ describe("에이전트 활동(계약 public-activity)", () => {
     expect(got.map((x) => [x.key, x.label, x.intent, x.who, x.state, x.rows.map((r) => r.seq), x.last])).toEqual([
       ["planner", "계획", null, null, "none", [1], 1],
       ["system", "시스템", null, null, "none", [3], 3],
-      // 작업 세션은 최근에 움직인 것이 위. 토큰 사용량 행(seq 5)은 세션 줄에 없다
+      // 순서는 고정(사용자 12/02): 계획 항목이 없는 세션(자산 탐색 · 이름만 있는 작업자) → 작업은 번호 순. 최근에 움직인
+      // 순이 아니다 — 가장 늦게 움직인 자산 탐색(seq 10)도 제 자리에 있다. 토큰 사용량 행(seq 5)은 세션 줄에 없다
+      ["worker:exploration", "자산 탐색", null, "자산 탐색", "run", [10], 10],
+      ["worker:work#3", "작업자 3", null, "작업자 3", "run", [7], 7],
       ["intent:31", "주문 조회 소유자 확인", "31", "작업자 4", "run", [2, 6, 9], 9],
       ["intent:32", "의도 #32", "32", "작업자 2", "error", [4, 8], 8],
-      ["worker:work#3", "작업자 3", null, "작업자 3", "run", [7], 7],
+    ]);
+    // 계획 순서를 알면 그 번호 순, 모르는 작업은 의도 번호 순으로 그 뒤 — 움직임과 상관없이 같은 자리
+    expect(
+      sessionsOf(rows, undefined, (id) => (id === "32" ? 1 : undefined))
+        .filter((x) => x.intent)
+        .map((x) => [x.intent, x.no]),
+    ).toEqual([
+      ["32", 1],
+      ["31", null],
     ]);
     // 제목을 못 받으면 의도 번호로
     expect(sessionsOf(rows).find((x) => x.key === "intent:31")?.label).toBe("의도 #31");
@@ -191,6 +205,52 @@ describe("활동 줄의 도구 이름", () => {
   });
 });
 
+describe("작업 줄 앞 번호는 계획 순서(1부터) — 한 번 매겨지면 안 바뀐다(사용자 12/02)", () => {
+  // 서버 의도 번호는 DB 번호라 1부터가 아니고 건너뛴다(#71 · #83 · #84). 작업자 자리(work#N)는 작업마다 돌려 쓴다
+  const rows = [
+    row({ seq: 1, worker: "work#1", intent_id: "71", kind: "tool_use", tool: "Bash", summary: "Bash a" }),
+    row({ seq: 2, worker: "work#2", intent_id: "83", kind: "tool_use", tool: "Bash", summary: "Bash b" }),
+    // 같은 작업자 자리(work#1)가 다음 작업(#84)을 받는다
+    row({ seq: 3, worker: "work#1", intent_id: "84", kind: "tool_use", tool: "Bash", summary: "Bash c" }),
+  ];
+  const noIn = (plan: number[]) => (intent: string) => {
+    const at = plan.indexOf(Number(intent));
+    return at < 0 ? undefined : at + 1;
+  };
+  const numbers = (plan: number[]) =>
+    Object.fromEntries(sessionsOf(rows, undefined, noIn(plan)).map((x) => [x.intent, x.no]));
+
+  it("계획 목록의 순서를 번호로 쓰고, 뒤에 새 계획이 붙어도 앞 번호는 그대로다", () => {
+    expect(numbers([71, 83, 84])).toEqual({ "71": 1, "83": 2, "84": 3 });
+    expect(numbers([71, 83, 84, 85, 90])).toEqual({ "71": 1, "83": 2, "84": 3 });
+  });
+
+  it("줄에는 계획 순서 번호를 보이고(원래 의도 번호는 마우스 글), 계획 목록에 없는 작업은 의도 번호 그대로", async () => {
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({ items: rows, cursor: 3 } as never);
+    render(<SavedAgentActivity taskId="42" enabled noOf={noIn([71, 83])} />);
+    const side = await screen.findByRole("navigation", { name: "세션 목록" });
+    const text = within(side)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(text.sort()).toEqual(["#1의도 #71", "#2의도 #83", "#84의도 #84"]);
+    expect(within(side).getByText("#1")).toHaveAttribute("title", "계획 항목 #71");
+    expect(within(side).getByText("#84")).not.toHaveAttribute("title");
+  });
+});
+
+describe("고른 세션 붙잡기", () => {
+  // 기본 세션을 붙잡는 효과는 그리기 뒤에 따로 돈다. 그 사이에 사용자가 다른 세션을 누르면 누른 것이 남아야 한다 —
+  // 2026-12-02 CI 에서 '공개 경로 탐색'을 눌렀는데 기본 세션(의도 #5) 기록이 보여 시험이 한 번 실패했다
+  const shown = new Set(["planner", "intent:5", "intent:3"]);
+  it("이미 고른 세션이 목록에 있으면 기본 세션으로 덮지 않는다", () => {
+    expect(keepPick("intent:3", shown, "intent:5")).toBe("intent:3");
+  });
+  it("아직 안 골랐거나 고른 세션이 목록에서 사라졌으면 지금 보이는 기본 세션을 붙잡는다", () => {
+    expect(keepPick(null, shown, "intent:5")).toBe("intent:5");
+    expect(keepPick("intent:9", shown, "intent:5")).toBe("intent:5");
+  });
+});
+
 describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, 계약 public-activity §끝난 회차)", () => {
   const saved = [
     row({ seq: 1, worker: "planner", kind: "round", summary: "계획 1회차" }),
@@ -211,7 +271,7 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
       within(side)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["계획", "#5의도 #5", "#3공개 경로 탐색"]);
+    ).toEqual(["계획", "#3공개 경로 탐색", "#5의도 #5"]);
     expect(within(side).getByRole("img", { name: "결과 없이 끝남" })).toBeInTheDocument();
     expect(within(side).getByRole("img", { name: "끝남" })).toBeInTheDocument();
     expect(within(side).queryByRole("img", { name: "진행 중" })).toBeNull();

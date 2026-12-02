@@ -283,17 +283,24 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 func declaredReadTypes(types []e3contract.TypeDeclaration, obs *candidateAccessObservationView) []e3contract.TypeDeclaration {
 	var matched []e3contract.TypeDeclaration
 	// 숫자형 고정 경로도 관찰 틀 추정에서 {id}로 바뀐다. 실제 경로가 고정 조회 선언과 정확히 같으면
-	// 일반 객체 틀보다 그 선언을 먼저 고른다(쿼리 ID 조회의 고정 경로 형제).
+	// 일반 객체 틀보다 그 선언을 먼저 본다(쿼리 ID 조회의 고정 경로 형제). 고정 경로가 있는데 쿼리 ID가
+	// 유효하지 않으면 종류를 고르지 않는다. 고정 조회를 일반 경로 ID 객체로 다시 해석하지 않는다.
+	var fixed []e3contract.TypeDeclaration
 	for _, t := range types {
 		if t.Read.IDQuery != "" && t.Read.PathTemplate == obs.Path {
-			matched = append(matched, t)
+			fixed = append(fixed, t)
 		}
 	}
-	if len(matched) != 0 {
+	if len(fixed) != 0 {
+		for _, t := range fixed {
+			if _, ok := e3contract.ObjectIDFromQuery(t.Read.IDQuery, obs.query); ok && len(obs.queryKeys) == 1 && obs.queryKeys[0] == t.Read.IDQuery {
+				matched = append(matched, t)
+			}
+		}
 		return matched
 	}
 	for _, t := range types {
-		if e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
+		if t.Read.IDQuery == "" && e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
 			matched = append(matched, t)
 		}
 	}

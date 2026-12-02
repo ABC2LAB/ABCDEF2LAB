@@ -71,7 +71,9 @@ type Result struct {
 // Session은 한 탐색 회차의 경계 상태다. 서버만 Open·Close하고 실행기는 이 값을 만들거나 넘기지 못한다.
 type Session struct {
 	// login은 모델 직접 로그인 회차의 로그인 시도 판정기다(AttachLogin). 없으면 판정하지 않는다.
-	login        *loginattempt.Tracker
+	login *loginattempt.Tracker
+	// probes는 판정기가 로그인 대조 요청을 쌓았다는 알림이다(AttachLogin, 판정기가 없으면 nil).
+	probes       chan struct{}
 	loginMu      sync.Mutex
 	loginRows    []loginattempt.Row
 	loginOmitted uint64
@@ -351,10 +353,12 @@ type Ticket struct {
 	loginTracked bool
 	loginPlan    loginattempt.Plan
 	loginReq     loginattempt.Request
-	dest         DestClass
-	path         string
-	external     string
-	once         sync.Once
+	// probe는 경계가 스스로 보낸 로그인 대조 요청이다(admitContrast). 결과는 관찰이 아니라 판정기 ProbeDone으로 간다.
+	probe    *loginattempt.Probe
+	dest     DestClass
+	path     string
+	external string
+	once     sync.Once
 }
 
 func (s *Session) recordLocked(r Record) {
@@ -493,23 +497,10 @@ func (s *Session) admitApproved(ctx context.Context, req Request) (Decision, *Ti
 	if !s.liveLocked(ctx) {
 		return s.denyLocked(req, DestApproved, s.deniedReasonLocked(ctx), ""), nil
 	}
-	dial := netip.AddrPortFrom(s.target.ConnectIP, s.target.Port)
-	if class := s.policy.classify(dial); class == DestControl {
-		return s.denyLocked(req, DestControl, ReasonControlEndpoint, ""), nil
-	}
-	canonical, ok := canonicalPath(req.EscapedPath)
-	inScope := false
-	for _, prefix := range s.target.PathPrefixes {
-		inScope = inScope || pathscope.Allows(canonical, req.HasQuery, prefix)
-	}
-	for _, prefix := range s.target.ExcludedPrefixes {
-		inScope = inScope && !excludedWithin(canonical, prefix)
-	}
+	dest, dial, canonical, reason := s.approvedScopeLocked(req)
 	switch {
-	case !ok || !inScope:
-		return s.denyLocked(req, DestApproved, ReasonOutOfScopePath, ""), nil
-	case risky(canonical, s.target.RiskyWords):
-		return s.denyLocked(req, DestApproved, ReasonRiskyPath, ""), nil
+	case reason != "":
+		return s.denyLocked(req, dest, reason, ""), nil
 	case req.WebSocket && s.binding.WriteMode != exploration.ApprovedWrites:
 		return s.denyLocked(req, DestApproved, ReasonWSReadOnly, ""), nil
 	case req.WebSocket && req.Method != "GET":
@@ -548,6 +539,73 @@ func (s *Session) admitApproved(ctx context.Context, req Request) (Decision, *Ti
 	d, ticket := s.admitLocked(req, DestApproved, dial, s.target.SPKISHA256, canonical, "")
 	ticket.loginTracked, ticket.loginPlan, ticket.loginReq = tracked, plan, loginReq
 	return d, ticket
+}
+
+// approvedScopeLocked는 승인 origin 요청의 연결 주소·경로 범위 판정이다: 제어 통로가 아니고, 승인 경로 안이며 제외 경로
+// 밖이고, 위험 경로가 아니다. 막으면 사유와 기록할 목적지 분류를 준다. 모델 요청(admitApproved)과 경계 대조 요청
+// (admitContrast)이 같은 판정을 쓴다. 호출자는 s.mu를 보유한다.
+func (s *Session) approvedScopeLocked(req Request) (DestClass, netip.AddrPort, string, string) {
+	dial := netip.AddrPortFrom(s.target.ConnectIP, s.target.Port)
+	if class := s.policy.classify(dial); class == DestControl {
+		return DestControl, dial, "", ReasonControlEndpoint
+	}
+	canonical, ok := canonicalPath(req.EscapedPath)
+	inScope := false
+	for _, prefix := range s.target.PathPrefixes {
+		inScope = inScope || pathscope.Allows(canonical, req.HasQuery, prefix)
+	}
+	for _, prefix := range s.target.ExcludedPrefixes {
+		inScope = inScope && !excludedWithin(canonical, prefix)
+	}
+	switch {
+	case !ok || !inScope:
+		return DestApproved, dial, canonical, ReasonOutOfScopePath
+	case risky(canonical, s.target.RiskyWords):
+		return DestApproved, dial, canonical, ReasonRiskyPath
+	}
+	return DestApproved, dial, canonical, ""
+}
+
+// admitContrast는 경계가 스스로 보내는 로그인 대조 요청 하나를 판정한다(docs/contracts/model-login-attempts.md §4, 사용자
+// 결정 2026-12-02 (가)). 승인 origin으로만 가는 세션 없는 GET이고, 모델 요청과 같은 승인 경로·제외 경로·위험 경로 판정과
+// 탐색 대상 요청 상한을 받으며 같은 경계 기록(ingress program)에 남는다. 판정기 로그인 판정·쓰기 예외는 거치지 않는다
+// (로그인이 아니다). 동시 연결 상한이면 기록 없이 busy를 돌려주고, 호출자가 잠깐 기다렸다 다시 묻는다(다시 물을 때마다 대상
+// 상태를 새로 확인한다).
+func (s *Session) admitContrast(ctx context.Context, req Request) (Decision, *Ticket, bool) {
+	req = normalizeRequest(req)
+	req.Ingress, req.Method, req.Scheme, req.Host, req.Port = ProgramIngress, http.MethodGet, s.target.scheme(), s.target.Host, s.target.Port
+	req.HasAuth, req.WebSocket, req.FetchDest, req.FetchMode, req.Header, req.Body, req.ContentType = false, false, "", "", http.Header{}, nil, ""
+	if ctx == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.denyLocked(req, DestApproved, ReasonSessionClosed, ""), nil, false
+	}
+	// 모델 요청(Admit)과 같이 승인 대상 저장소를 다시 읽는다. 실행 중 대상 철회(target_ended)·저장소 장애·같은 판의 값
+	// 바뀜이면 세션을 닫고 보내지 않는다(docs/contracts/exploration-boundary.md 실행 중 대상 철회, #1099 이동찬 리뷰 P2).
+	if err := s.Check(ctx); err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.denyLocked(req, DestApproved, s.deniedReasonLocked(ctx), ""), nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.liveLocked(ctx) {
+		return s.denyLocked(req, DestApproved, s.deniedReasonLocked(ctx), ""), nil, false
+	}
+	dest, dial, canonical, reason := s.approvedScopeLocked(req)
+	switch {
+	case reason != "":
+		return s.denyLocked(req, dest, reason, ""), nil, false
+	case !hasMethod(s.target.Methods, http.MethodGet):
+		return s.denyLocked(req, DestApproved, ReasonMethodNotApproved, ""), nil, false
+	case s.targetCount >= s.binding.Limits.MaxRequests:
+		s.closeLocked(exploration.CapExhausted)
+		return s.denyLocked(req, DestApproved, ReasonCapExhausted, ""), nil, false
+	case s.inflight >= s.binding.Limits.MaxConcurrency:
+		return Decision{}, nil, true
+	}
+	d, ticket := s.admitLocked(req, DestApproved, dial, s.target.SPKISHA256, canonical, "")
+	return d, ticket, false
 }
 
 func (s *Session) admitExternal(ctx context.Context, req Request, host string) (Decision, *Ticket) {
@@ -660,7 +718,10 @@ func (t *Ticket) Done(r Result) {
 		}
 		s.recordLocked(Record{SessionRef: s.binding.SessionRef, Seq: t.seq, At: at, Decision: "forwarded", Ingress: t.req.Ingress, Dest: t.dest, Method: t.req.Method, Status: r.Status, Bytes: r.Bytes,
 			PathPattern: pattern, ExternalHost: t.external, FetchDest: t.req.FetchDest, FetchMode: t.req.FetchMode, HasAuthHeader: t.req.HasAuth})
-		if t.dest == DestApproved {
+		if t.probe != nil {
+			// 경계 대조 요청은 탐색 관찰(진단 입력)이 아니다. 결과는 판정기에만 돌려준다.
+			t.finishProbe(r)
+		} else if t.dest == DestApproved {
 			source, kind := sourceFor(t.req)
 			transport := "http"
 			if t.req.WebSocket {

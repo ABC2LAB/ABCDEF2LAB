@@ -4,7 +4,7 @@
 // 후보는 검증 전 검토 대상이지 확정이 아니다(절대 규칙 5). 빈 목록은 '아직 후보 없음'이지 '취약점 없음'이 아니다.
 
 import { ApiError, apiFetchLimitedJSON } from "@/lib/diagnosis/api";
-import { type SeverityLevel, severityLevel } from "@/lib/diagnosis/severity";
+import { knownSeverity, type SeverityLevel, severityLevel } from "@/lib/diagnosis/severity";
 
 /** 한 응답의 후보 행 상한 = 서버 db.LiveDiagnosticCandidateLimit. */
 export const MAX_LIVE_CANDIDATES = 200;
@@ -106,8 +106,9 @@ function parseItem(v: unknown, i: number): LiveCandidate {
   let suggestedSeverity: SeverityLevel | null = null;
   // 서버는 등급이 없으면 칸을 빼고(omitempty) 빈 문자열 · null 은 보내지 않는다
   if (Object.hasOwn(o, "suggested_severity")) {
+    // 계약 밖 값은 받지 않는다. 화면에 두지 않는 등급(info)은 값으로는 받고 등급 없음으로 둔다
+    if (!knownSeverity(o.suggested_severity)) throw new LiveCandidatesShapeError(`${where}.suggested_severity`);
     suggestedSeverity = severityLevel(o.suggested_severity);
-    if (!suggestedSeverity) throw new LiveCandidatesShapeError(`${where}.suggested_severity`);
   }
   return { candidateId: o.candidate_id, state: STATE, observedAt: o.observed_at, suggestedSeverity };
 }
@@ -161,7 +162,6 @@ const SEVERITY_TEXT: Record<SeverityLevel, string> = {
   high: "높음",
   medium: "중간",
   low: "낮음",
-  info: "정보성",
 };
 
 /** 후보 등급 딱지 글. '예상' 말은 붙이지 않는다(사용자 11/24 — 확정이 아니라는 건 줄의 '검토 필요'가 말한다). 등급 없음은 '위험도 미평가' — 낮음으로 바꾸지 않는다. */
