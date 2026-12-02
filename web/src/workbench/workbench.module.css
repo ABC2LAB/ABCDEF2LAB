@@ -7594,3 +7594,13 @@ select.dash-pick {
 .brr h3 {
   margin: 0;
 }
+/* 노란 확인 칸(권한 정책 확인 · 업무 규칙 검토)의 답 버튼: 좁은 오른쪽 칸에서 긴 답('특정 역할의 일반 회원도 사용할 수 있어요')이
+   상자 밖으로 나가지 않게 버튼 안에서 줄을 바꾼다(.btn 은 한 줄 고정). 칸 배치는 그대로 둔다 */
+.brr .acts .btn {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
+  text-align: left;
+}
