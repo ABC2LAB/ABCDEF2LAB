@@ -381,6 +381,18 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(within(table).queryByRole("button")).toBeNull();
   });
 
+  it("선택 접근 검토 E③라도 확정 결과가 아니면 대상 아님으로 센다", async () => {
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
+      parseFollowup({ ...page(current), items: [fitem({ entry_id: "candidate-8" })] }, source),
+    );
+    serve({ list: () => [] });
+    const candidate = { ...CANDIDATE_ENTRY, verification: "selected_access_review_e3", outcome: "review" };
+    render(<Harness entries={[candidate]} productEntries={[]} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument());
+    expect(within(table).queryByRole("button")).toBeNull();
+  });
+
   it("선택 접근 검토 E③로 확정된 후보만 줄로 둔다", async () => {
     vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
       parseFollowup({ ...page(current), items: [fitem({ entry_id: "candidate-8" })] }, source),
