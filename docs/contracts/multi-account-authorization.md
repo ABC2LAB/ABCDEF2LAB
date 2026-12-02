@@ -196,6 +196,30 @@ v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남겨 비교해
 - 이 판은 계정별 탐색 예산을 프로그램이 나누지 않는다(지침 안내 + 계정별 집계로 쏠림을 보이게만 한다). 강제 분할은 탐색 성능을
   깎을 수 있어 측정 뒤 결정(D3)이다.
 
+### 7-1. 계정별 요청 편중 측정(D3, 측정만)
+
+계정별 현황 조회(§3-1)의 `split` 칸이다(`cmd/first-controlled-diagnosis/url_account_split.go`). 실행 결속 디렉터리 기록과 작업 상태만
+읽고, 계정별 한도·균등 분할·편중 판정은 두지 않는다. 기존 탐색·진단·확정 요청 예산과 모델 예산도 그대로다. 모르는 수는 `null`
+(로그인은 `login_known: false`)이고 0으로 바꾸지 않는다.
+
+| 지시 항목 | 칸 | 출처 |
+|---|---|---|
+| 익명·계정별 탐색 요청 수, 계정별 발견 경로 수, 미탐색·일부 탐색 | `anonymous.exploration`·`accounts[].exploration`(`requests`·`paths`·`state`) | 탐색 요약 v2(기존 칸, 다시 세지 않음) |
+| 계정별 진단 요청 수·경로 수 | `anonymous.diagnosis`·`accounts[].diagnosis` | 검증한 E② 저널 + 시도 기록(기존 칸) |
+| 계정별 로그인 요청 수와 대조 시도 수 | `split.login.{라벨}`(`exploration`·`diagnosis`·`confirmation`·`contrast_probes`), `split.login_unmatched` | 로그인 시도 기록 `login-attempts.jsonl`(시도마다 마지막 행, 본 요청은 `sent`·`result_unknown`만, 대조 시도는 별도 표시) |
+| 전체 예산 대비 사용 | `split.requests`(`run_requests`·`confirmation_cap`·`exploration_cap`·`exploration_requests`·`diagnosis_requests`·`confirmation_requests`) | 진단 로그 `run_summary` `request_split`과 같은 계산(`requestSplitOf`) |
+| 예산 부족으로 확인하지 못한 영역 | `split.budget_blocked`(E②가 `budget_exhausted`로 보내지 않은 시도, 프로그램 호출 포함), 탐색 `exploration.reason=cap_exhausted`, 계정 `state=not_explored_budget` | 검증한 E② 저널, 탐색 요약 |
+| 모델 호출 수·토큰 | `split.model`(`requests`·`input_tokens`·`output_tokens`·`usage_known`·`unknown_usage_calls`·`budget_*`) | 작업 상태 `model_usage`·범위 예산. 한 호출이 여러 계정을 다루므로 계정별로 나누지 않는다 |
+
+- `contrast_probes`는 판정기가 대조 요청을 꺼낸 시도 수다. 경계가 보낸 실제 요청 수와 다를 수 있으므로 화면에서 본 로그인 요청 수와
+  분리해 '대조 시도'로 적는다. 회차 요청 사용량은 검증한 E② 저널·탐색 기록의 실제 요청 수를 따른다.
+- 로그인 수는 로그인 시도 판정기가 아이디로 정한 계정이다. 진단 칸의 계정 귀속(그 계정 세션을 실은 요청)과 기준이 달라, 세션 없이
+  보낸 로그인 요청은 진단 칸에서는 '자격 헤더 없음'에 들어가고 로그인 수에서는 그 계정에 들어간다.
+- 탐색 로그인 기록 인계 실패 표지(`login-attempts.unavailable`)가 남았거나, 읽지 못한 줄·모르는 칸·모르는 단계 행이 있거나, 파일이 상한을
+  넘으면 로그인 수를 모른다.
+- 화면은 '계정별 진단 현황' 구획의 계정 표 아래 안내 문단 세 줄(요청 몫 · 계정별 요청 · 예산·모델)로만 싣는다. 새 표·배치는 없다.
+- 실제 회차의 편중 수치는 실LLM 회차를 돌려야 나온다. 측정하지 않은 계정별 배분 효과를 입증했다고 주장하지 않는다.
+
 ## 8. 남은 일 (이 판에서 안 함)
 
 - 탐색 단계의 경로별 계정 귀속(탐색 경계는 계정별 수만 센다). 접근 행렬은 진단 단계 요청 기준이다(§3-1).
@@ -218,7 +242,7 @@ v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남겨 비교해
 |---|---|---|
 | D1 | 사용자가 고른 BFLA 후보의 승인된 읽기 전용 비교와 감사 기록 허용(모든 관리자 기능·상태 변경의 포괄 승인 아님) | §5-3 송신 연결을 후속 검토로 구현 |
 | D2 | 등록한 역할을 쓴다. 일반 회원 A·B는 같은 권한 등급이며 소속·직급·역할을 반복해 묻지 않는다 | §2 칸 등록 = 진술 |
-| D3 | 실제 계정별 요청 편중을 측정한 뒤 강제 한도를 정한다 | §7 측정만 |
+| D3 | 실제 계정별 요청 편중을 측정한 뒤 강제 한도를 정한다 | §7-1 측정 칸 구현(한도 없음), 강제 한도는 실측 뒤 후속 결정 |
 | D4 | 보고서 단계에서 BOLA·IDOR·BFLA 저장 칸과 분류 코드를 정한다 | selected-access-review §6-1로 구현 |
 | D5 | 계정 교체 때 이전 계정의 신원·소유·권한 확인 결과를 승계하지 않는다. 기존 서비스 정책은 유지 | §2-1(역할 재확인), E③ 선언 라벨·같은 등급 확인도 지금 자격의 역할 진술로만 인정(후속 검토 PR) |
 
