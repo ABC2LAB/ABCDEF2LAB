@@ -83,20 +83,30 @@ it("원 조각 hatch 는 같은 색 빗금(패턴)으로 그리고 범례 칸도
 });
 
 it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + 수 줄(사용자 12/01 예시), 점검별은 위험도 딱지 + 수", () => {
-  const v = (sev: Vuln["sev"]): Vuln => ({
+  const v = (sev: Vuln["sev"], verdict: Vuln["verdict"] = "c"): Vuln => ({
     key: sev,
     title: sev,
     sev,
-    verdict: "c",
+    verdict,
     entry: null,
     fix: false,
     at: "x",
     where: null,
   });
-  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("info"), v("none")])} />);
+  // 미평가인 확정(E③ 확정 단계 판정 — 위험도가 없다)은 범례 끝에 '위험도 미평가'로 센다(12/02 — 확정 수와 맞게)
+  render(<DonutLegend parts={sevParts([v("crit"), v("none")])} />);
+  expect(screen.getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+    "심각1",
+    "높음0",
+    "중간0",
+    "낮음0",
+    "위험도 미평가1",
+  ]);
+  cleanup();
+  render(<DonutLegend parts={sevParts([v("crit"), v("hi"), v("hi"), v("lo"), v("none", "r")])} />);
   const rows = screen.getAllByRole("listitem");
-  // 위험도 미평가는 통합 대시보드 범례에 없다(사용자 12/01)
-  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음0", "정보성1"]);
+  // 결론 없는 위험도 미평가(검토 필요 · 판단 불가)는 통합 대시보드 범례에 없다(사용자 12/01). 정보성 등급은 화면에 없다(사용자 12/02)
+  expect(rows.map((r) => r.textContent)).toEqual(["심각1", "높음2", "중간0", "낮음1"]);
   // 딱지가 아니라 점 + 이름, 점 색 = 원형 조각 색
   expect(rows[0]?.querySelector(`.${s.sev}`)).toBeNull();
   expect((rows[0]?.querySelector(`.${s["ov-dldot"]}`) as HTMLElement).style.background).toBe("var(--ring-crit)");
@@ -152,12 +162,31 @@ it("전체 취약점 표의 판정 · 이행점검 딱지도 칸을 채우고 �
   expect(block?.[2]).not.toMatch(/justify-self:\s*start/);
 });
 
-it("전체 취약점 표의 위험도 딱지는 앞 점 없이 글자만(사용자 12/01)", () => {
+it("취약점 목록 줄의 판정 딱지도 칸을 채우고 글자 가운데 — 판정 칸이 고정 폭이라 확정 · 검토 필요가 같은 자리(사용자 12/01)", () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
-    sel.split(",").some((one) => one.trim() === ".ov-vrow > .sev::before"),
-  );
-  expect(block?.[2]).toMatch(/display:\s*none/);
+  const blocks = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim(), body] as const);
+  const of = (want: string) => blocks.filter(([sel]) => sel.split(",").some((one) => one.trim() === want));
+  // 줄 격자(넓은 폭 · 좁은 폭 둘 다): 마지막 칸(판정)이 auto 가 아니라 고정 폭
+  const grids = of(".frow")
+    .map(([, body]) => /grid-template-columns:\s*([^;]+);/.exec(body)?.[1]?.trim())
+    .filter((v): v is string => !!v);
+  expect(grids).toHaveLength(2);
+  for (const g of grids) expect(g).toMatch(/\s\d+px$/);
+  const tag = of(".frow .fs > .vd");
+  expect(tag).toHaveLength(1);
+  expect(tag[0]?.[1]).toMatch(/width:\s*100%/);
+  expect(tag[0]?.[1]).toMatch(/justify-content:\s*center/);
+  // 딱지를 담는 칸이 오른쪽으로 붙으면(end) 딱지가 제 길이로 줄어든다
+  const cell = of(".frow .fs").find(([, body]) => /justify-self/.test(body));
+  expect(cell?.[1]).toMatch(/justify-self:\s*stretch/);
+});
+
+it("위험도 딱지는 어디서든 앞 점 없이 글자만(사용자 12/01 대시보드 표 → 12/02 모든 화면)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const sels = [...plain.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap(([, sel]) => sel.split(",").map((one) => one.trim()));
+  // 딱지 앞에 점을 그리는 규칙(.sev::before)과 그 점 색 변수가 남아 있지 않다 — 표 · 목록 · 상세 · 점검 중 목록 모두 같다
+  expect(sels.filter((one) => /\.sev(\.[\w-]+)?::before$/.test(one))).toEqual([]);
+  expect(plain).not.toMatch(/--sev-dot\s*:/);
 });
 
 it("전체 취약점 표의 대상 고르기 · 찾기는 오른쪽으로 밀지 않는다(왼쪽 맨 앞, 사용자 12/01)", () => {

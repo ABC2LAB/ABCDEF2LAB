@@ -40,8 +40,20 @@ export type CreateSpec = {
   idPath: string;
   idField: string;
 };
-/** 객체 조회 경로 틀과 응답 모양(e3contract.ReadSpec). statusPath·normalValue 는 둘 다 쓰거나 둘 다 비운다. */
-export type ReadSpec = { pathTemplate: string; dataPath: string; statusPath: string; normalValue: string };
+/**
+ * 객체 조회 경로 틀과 응답 모양(e3contract.ReadSpec). statusPath·normalValue 는 둘 다 쓰거나 둘 다 비운다.
+ * idQuery 칸이 있으면(빈 값이어도) 쿼리 칸 조회다 — 화면의 'ID 위치'가 이 칸이 있는지로 정해진다.
+ * idQuery(선택, read.id_query)는 객체 ID 를 담는 쿼리 키다 — 있으면 pathTemplate 은 {id} 없는 고정 경로이고 조회는
+ * `<pathTemplate>?<idQuery>=<ID>` 한 모양뿐이다(docs/contracts/e3-read-query-id-decision.md). 선언 화면의 '객체 ID 위치'
+ * (경로 조각 / 쿼리 칸)와 키 칸으로 넣고, 저장본에 있으면 화면 값에 그대로 두고 다시 저장할 때 보낸다.
+ */
+export type ReadSpec = {
+  pathTemplate: string;
+  idQuery?: string;
+  dataPath: string;
+  statusPath: string;
+  normalValue: string;
+};
 /** 신원 확인 GET(e3contract.IdentitySpec). 대상마다 하나. */
 export type IdentitySpec = { path: string; subjectIdPath: string };
 /** 자원 종류 하나(e3contract.TypeDeclaration). shared 면 create·read·ownerOnlyFields 를 쓰지 않는다. */
@@ -91,6 +103,8 @@ export const emptyDraft = (): DeclarationDraft => ({ identity: { path: "", subje
 // ── 규칙(e3contract/declaration.go·policy.go 와 같은 정규식) ─────────────────────────────────────────────
 const TYPE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const FIELD_PATH_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+/** e3contract queryKeyPattern: 조회 쿼리 ID 키 이름(인코딩이 필요 없는 이름만). */
+const QUERY_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
 const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/;
 const ACTOR_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
 /** 경로 바이트 상한(validPathShape 의 len(p) — UTF-8 바이트). */
@@ -127,6 +141,7 @@ export function isReadTemplate(p: string): boolean {
   return ids === 1;
 }
 export const isFieldPath = (v: string): boolean => FIELD_PATH_PATTERN.test(v);
+export const isQueryKey = (v: string): boolean => QUERY_KEY_PATTERN.test(v);
 export const isTypeName = (v: string): boolean => TYPE_PATTERN.test(v);
 
 /** 확정 단계가 이 종류를 시험하는가(TypeDeclaration.Confirmable): 소유자 전용이고 표식 칸이 소유자 전용 필드일 때만. */
@@ -280,6 +295,7 @@ export function credentialFields(d: DeclarationDraft): string[] {
     check(`${at}.create.idPath`, t.create.idPath);
     check(`${at}.create.idField`, t.create.idField);
     check(`${at}.read.pathTemplate`, t.read.pathTemplate, "path");
+    check(`${at}.read.idQuery`, t.read.idQuery ?? "");
     check(`${at}.read.dataPath`, t.read.dataPath);
     check(`${at}.read.statusPath`, t.read.statusPath);
     check(`${at}.read.normalValue`, t.read.normalValue);
@@ -401,8 +417,17 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
     );
 
   const r = t.read;
-  if (!isReadTemplate(r.pathTemplate))
-    bad("read.pathTemplate", "조회 경로 틀은 {id} 조각이 정확히 하나인 절대 경로입니다(예: /api/things/{id}).");
+  // 쿼리 칸 조회인가: 화면에서 ID 위치를 '쿼리 칸'으로 고르면 키 칸이 생긴다(비어 있어도). 저장본은 빈 키를 내지 않는다(파서가 거부)
+  const queryRead = r.idQuery !== undefined;
+  if (queryRead && r.idQuery === "") bad("read.idQuery", "쿼리 ID 키 이름을 적으세요(예: report_id).");
+  else if (queryRead && !isQueryKey(r.idQuery ?? ""))
+    bad("read.idQuery", "쿼리 ID 키는 영문·숫자·_ . - 로 된 64자 이하 이름입니다.");
+  // 경로 {id} 하나, 또는 쿼리 ID 키(id_query) + {id} 없는 경로(서버 Validate와 같음)
+  if (queryRead ? !isPlainPath(r.pathTemplate) : !isReadTemplate(r.pathTemplate))
+    bad(
+      "read.pathTemplate",
+      "조회 경로 틀은 {id} 조각이 정확히 하나인 절대 경로이거나, 쿼리 ID 키(id_query)가 있으면 {id} 없는 절대 경로입니다(예: /api/things/{id}).",
+    );
   if (r.dataPath !== "." && !isFieldPath(r.dataPath))
     bad("read.dataPath", "응답 속 객체 데이터 위치를 적으세요(본문 전체면 .).");
   if ((r.statusPath === "") !== (r.normalValue === ""))
@@ -535,6 +560,7 @@ export function toRequestBody(d: DeclarationDraft, targetRevision: number): Reco
               },
               read: {
                 path_template: t.read.pathTemplate,
+                ...(t.read.idQuery ? { id_query: t.read.idQuery } : {}),
                 data_path: t.read.dataPath,
                 ...(t.read.statusPath ? { status_path: t.read.statusPath, normal_value: t.read.normalValue } : {}),
               },
@@ -563,6 +589,8 @@ const optStr = (v: unknown): string => (v === undefined ? "" : str(v));
 const CREATE_KEYS = ["path", "method", "body_kind", "body_template", "marker_field", "id_path"] as const;
 const CREATE_OPTIONAL = ["id_field"] as const;
 const READ_KEYS = ["path_template", "data_path"] as const;
+// id_query는 쿼리 ID 조회일 때만 있다(서버 omitempty). 공유 종류의 빈 read 에는 없다.
+const READ_OPTIONAL = ["status_path", "normal_value", "id_query"] as const;
 
 /** Go 는 공유 종류의 빈 create·read 도 칸째 낸다(omitempty 없음) — 없거나 전부 빈 값만 받는다. */
 function emptyRequestObject(v: unknown, keys: readonly string[], optional: readonly string[] = []): boolean {
@@ -590,7 +618,11 @@ function parseType(v: unknown): TypeDraft {
     return { type: str(o.type), sharing, ownerOnlyFields: [], create: emptyCreate(), read: emptyRead() };
   }
   const c = exact(o.create, CREATE_KEYS, CREATE_OPTIONAL);
-  const r = exact(o.read, READ_KEYS, ["status_path", "normal_value"]);
+  const r = exact(o.read, READ_KEYS, READ_OPTIONAL);
+  // 서버는 빈 id_query를 내보내지 않는다(omitempty) — 칸이 있는데 빈 값이면 계약 밖이다
+  if ("id_query" in r && r.id_query === "") fail();
+  // 서버 Validate 가 키 모양(queryKeyPattern)을 검사해 저장하므로 모양 밖 키는 받지 않는다(#689, #1068 이경준 리뷰 참고)
+  if (r.id_query !== undefined && !isQueryKey(str(r.id_query))) fail();
   // 객체 ID 출처는 둘 중 정확히 하나다(서버 Validate와 같음). 어긋나면 계약 밖 응답이다. 서버는 빈 id_field를 내보내지
   // 않으므로(omitempty) 칸이 있는데 빈 값이어도 계약 밖이다(#766 이경준 리뷰).
   if ("id_field" in c && c.id_field === "") fail();
@@ -612,6 +644,7 @@ function parseType(v: unknown): TypeDraft {
     },
     read: {
       pathTemplate: str(r.path_template),
+      ...(r.id_query !== undefined ? { idQuery: str(r.id_query) } : {}),
       dataPath: str(r.data_path),
       statusPath: optStr(r.status_path),
       normalValue: optStr(r.normal_value),

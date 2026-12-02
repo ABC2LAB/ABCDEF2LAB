@@ -23,10 +23,13 @@ var baseSchemaSQL string
 //go:embed remediation_followup.sql
 var followupSchemaSQL string
 
+//go:embed remediation_followup_execution.sql
+var followupExecutionSchemaSQL string
+
 //go:embed diagnostic_candidate_verification.sql
 var candidateVerificationSchemaSQL string
 
-var schemaSQL = baseSchemaSQL + "\n" + followupSchemaSQL + "\n" + candidateVerificationSchemaSQL
+var schemaSQL = baseSchemaSQL + "\n" + followupSchemaSQL + "\n" + followupExecutionSchemaSQL + "\n" + candidateVerificationSchemaSQL
 
 const schemaMigrationLockKey int64 = 7337741001
 

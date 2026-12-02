@@ -38,10 +38,13 @@ type DiagnosticRemediationRecord struct {
 
 func diagnosticEntryID(entry string) (string, int64, error) {
 	parts := strings.Split(entry, "-")
+	if len(parts) == 3 && parts[0] == "product" && parts[1] == "verdict" {
+		parts = []string{"product-verdict", parts[2]}
+	}
 	if len(parts) != 2 {
 		return "", 0, ErrDiagnosticRemediation
 	}
-	if parts[0] != "candidate" && parts[0] != "finding" && parts[0] != "verdict" {
+	if parts[0] != "candidate" && parts[0] != "finding" && parts[0] != "verdict" && parts[0] != "product-verdict" {
 		return "", 0, ErrDiagnosticRemediation
 	}
 	id, err := strconv.ParseInt(parts[1], 10, 64)
@@ -209,6 +212,10 @@ func loadDiagnosticRemediationSource(ctx context.Context, q DiagnosticRemediatio
 			in.Status = "unknown"
 		}
 		in.SourceDigest = diagnosticSourceHash([]any{taskID, entryID, json.RawMessage(raw), value, digest, payloadDigest})
+	case "product-verdict":
+		if err := loadDiagnosticProductRemediationSource(ctx, q, &in, taskID, id); err != nil {
+			return in, err
+		}
 	}
 	// 자유 Bash 출력·모델 요약에서 위치나 재현 조건을 추측하지 않는다.
 	// 판정과 실행 분류만 프로그램 소유 문구로 요약하고 없는 맥락은 미확인으로 둔다.
@@ -268,6 +275,9 @@ func (d *DB) SaveDiagnosticRemediation(ctx context.Context, taskID int64, entryI
 	case "verdict":
 		var locked int64
 		err = tx.QueryRowContext(ctx, `SELECT id FROM e3_verdict_issuances WHERE id=$1 AND task_id=$2 AND source_kind='eval' FOR UPDATE`, id, taskID).Scan(&locked)
+	case "product-verdict":
+		var locked int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM e3_verdict_issuances WHERE verdict_id=$1 AND task_id=$2 AND source_kind='product' FOR UPDATE`, id, taskID).Scan(&locked)
 	}
 	if err != nil {
 		return out, err
@@ -468,7 +478,7 @@ func GetDiagnosticRemediationRecord(ctx context.Context, q DiagnosticRemediation
 
 // diagnosticObservationSummary는 검증된 저장 상태만 요약하며 취약 동작을 새로 단정하지 않는다.
 func diagnosticObservationSummary(kind, status string) string {
-	if status == "confirmed" && kind == "finding" {
+	if status == "confirmed" && (kind == "finding" || kind == "product-verdict") {
 		return "서버에 저장된 E③ 판정과 근거 버전 결속이 유효하여 취약점 확정 상태이다. 구체적인 요청 위치와 재현 사전 조건은 이 구조화 기록에 없다."
 	}
 	switch status {

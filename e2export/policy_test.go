@@ -202,6 +202,31 @@ func TestPolicyFingerprintIncludesAuthPrepPurpose(t *testing.T) {
 	}
 }
 
+// 쿼리 ID 조회 규칙(read.id_query)은 키 이름이 지문에 들어간다. 키가 없는 E③ 조회 규칙의 지문은 칸을 넣기 전(origin/dev
+// e3f824ee)과 같다.
+func TestPolicyFingerprintE3ReadIDQuery(t *testing.T) {
+	c, b := policyFixture()
+	read := e2proxy.Rule{Ref: "e3-0-read", Purpose: e2proxy.PurposeE3Read, PathScopeRef: "e3-0-read-path", Origin: "https://example.invalid", ConnectIP: netip.MustParseAddr("192.0.2.1"), PathPrefix: "/read/items/{id}", Methods: []string{"GET"}}
+	with := func(r e2proxy.Rule) e2proxy.Config {
+		out := c
+		out.Rules = append(append([]e2proxy.Rule(nil), c.Rules...), r)
+		return out
+	}
+	if got := policyDigest(t, with(read), b); got != "9d437bd3aa1d0391cadb0a5ae7e87b63496bbf79f066ac3569b7aa7cc4ed01a2" {
+		t.Fatalf("키 없는 E③ 조회 규칙 지문이 바뀜: %s", got)
+	}
+	read.PathPrefix = "/read/report"
+	read.IDQuery = "report_id"
+	keyed := policyDigest(t, with(read), b)
+	read.IDQuery = "other_id"
+	other := policyDigest(t, with(read), b)
+	read.PathPrefix, read.IDQuery = "/read/report/{id}", ""
+	plain := policyDigest(t, with(read), b)
+	if keyed == other || keyed == plain || other == plain {
+		t.Fatal("쿼리 ID 키가 지문을 바꾸지 않음")
+	}
+}
+
 // E③ 확정 단계 몫은 칸이 있으면(0 포함) 지문에 들어가 "칸 없음"과 구분된다(사용자 결정 2026-11-18).
 func TestPolicyFingerprintE3ConfirmationShare(t *testing.T) {
 	c, b := policyFixture()

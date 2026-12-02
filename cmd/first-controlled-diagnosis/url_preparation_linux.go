@@ -102,6 +102,7 @@ const (
 	issueInitial issuePurpose = iota
 	issueSelectedCandidate
 	issueAccessReviewRun
+	issueRemediationFollowupRun
 )
 
 func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, purpose issuePurpose, sourceDigest string) (launchConfig, error) {

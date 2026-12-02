@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1244,14 +1245,14 @@ func TestProductE3InputPassesObjectCandidates(t *testing.T) {
 		{Ref: "candidate-11", Method: "GET", PathPattern: "/app/notes/{id}"},
 		{Ref: "candidate-15", Method: "GET", PathPattern: "/app/notes/{id}/attachments"},
 	}
-	if gotTask != 9 || gotRun != in.Binding.RunRef || len(in.Candidates) != len(want) || in.Candidates[0] != want[0] || in.Candidates[1] != want[1] {
+	if gotTask != 9 || gotRun != in.Binding.RunRef || !reflect.DeepEqual(in.Candidates, want) {
 		t.Fatalf("candidates: %+v (task %d run %q)", in.Candidates, gotTask, gotRun)
 	}
 	// 사용자 선택형 후속 검토는 고른 후보 하나만 넘기고 이 실행의 후보를 읽지 않는다(selected-access-review §4)
 	picked := e3contract.Candidate{Ref: "candidate-77", Method: "GET", PathPattern: "/app/notes/{id}"}
 	c.selected = []e3contract.Candidate{picked}
 	gotTask = 0
-	if in, _ := c.input("9"); len(in.Candidates) != 1 || in.Candidates[0] != picked || gotTask != 0 {
+	if in, _ := c.input("9"); !reflect.DeepEqual(in.Candidates, []e3contract.Candidate{picked}) || gotTask != 0 {
 		t.Fatalf("selected candidate: %+v read=%d", in.Candidates, gotTask)
 	}
 	c.selected = nil
