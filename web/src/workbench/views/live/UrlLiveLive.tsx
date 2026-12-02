@@ -990,7 +990,15 @@ export function UrlLiveLive() {
                 <div className={s["lcard-h"]}>
                   <div className={s["lcard-now"]} aria-live="polite">
                     {nowK}
-                    <span id="lTask">{taskText}</span>
+                    {/* 지금 하는 일은 한 줄만(사용자 12/02): 계획 제목은 모델이 쓴 글이라 문장이 길 수 있다 — 넘치면 줄이고
+                        전체 글은 마우스를 올리면 보인다 */}
+                    <span
+                      id="lTask"
+                      className={s["lcard-task"]}
+                      title={typeof taskText === "string" ? taskText : undefined}
+                    >
+                      {taskText}
+                    </span>
                   </div>
                   {g.reportReadable ? (
                     <button className={cx(s.btn, s.pri)} type="button" onClick={() => goTo("report")}>

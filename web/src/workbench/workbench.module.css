@@ -5365,6 +5365,14 @@ button.smm:hover {
   font-weight: 600;
   line-height: 1.35;
 }
+/* 지금 하는 일 글: 한 줄로, 넘치면 … (전체 글은 title). 긴 계획 제목이 두 줄로 꺾이거나 카드 밖으로 나가지 않게(사용자 12/02) */
+.lcard-task {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* 점검 진행 발견 후보 목록: 심각도 · 이름(새로) / 위치 · 유형 · 시각. 누르면 요약 · 증거, 새 줄은 한 번 반짝 */
 .lfinds {
   list-style: none;

@@ -17,3 +17,12 @@ it("점검 중 발견한 취약점 목록(.lfinds)은 높이를 묶고 안에서
   // 줄 높이 어림값이 있어야 네 줄 반이 된다
   expect(list?.[2]).toMatch(/--lfind-row-h:\s*\d+px/);
 });
+
+it("점검 진행 '지금' 카드의 하는 일 글(.lcard-task)은 한 줄로 줄인다 — 긴 계획 제목이 꺾이거나 밖으로 나가지 않는다(사용자 12/02)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".lcard-task");
+  expect(rule?.[2]).toMatch(/white-space:\s*nowrap/);
+  expect(rule?.[2]).toMatch(/text-overflow:\s*ellipsis/);
+  expect(rule?.[2]).toMatch(/overflow:\s*hidden/);
+  // 줄어들 수 있어야 … 이 생긴다(flex 칸 안)
+  expect(rule?.[2]).toMatch(/min-width:\s*0/);
+});
