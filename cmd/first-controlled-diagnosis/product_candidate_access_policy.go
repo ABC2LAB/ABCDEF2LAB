@@ -171,16 +171,7 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 	}
 	view, scope := b.candidateAccessView(job, read)
 	if r.Method == http.MethodPost {
-		switch {
-		case input.EvidenceDigest != read.Candidate.EvidenceDigest:
-			writeAccessPolicyError(w, http.StatusConflict, "candidate_evidence_changed")
-			return
-		case scope == nil:
-			writeAccessPolicyError(w, http.StatusConflict, "access_policy_not_applicable")
-			return
-		case input.DataPath != "" && (view.Observation == nil || !containsString(view.Observation.dataPaths, input.DataPath)):
-			// 관리자 전용 데이터 위치는 원본 관찰 응답 구조에 있는 위치만 받는다(R4). 재현 결과를 보고 고르는 위치가 아니다.
-			writeAccessPolicyError(w, http.StatusBadRequest, "function_data_path_unobserved")
+		if rejectCandidateAccessPolicyPost(w, input.EvidenceDigest, input.DataPath, read, view, scope) {
 			return
 		}
 		_, err := b.product.targets.putAccessPolicy("ARTEX", job.Scope.TargetRef, accessPolicyInput{Scope: *scope, Choice: input.Choice, Note: input.Note,
@@ -216,6 +207,22 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 	if err := json.NewEncoder(w).Encode(view); err != nil {
 		logLiveWriteError(r, "access-policy", err)
 	}
+}
+
+// POST 입력은 저장 전에 이 후보의 원본 응답 구조와 결속한다. 재사용 정책의 위치도 이 후보에서 다시 검증한다.
+func rejectCandidateAccessPolicyPost(w http.ResponseWriter, digest, dataPath string, read server.CandidateAccessObservation, view candidateAccessPolicyBody, scope *accessPolicyScope) bool {
+	switch {
+	case digest != read.Candidate.EvidenceDigest:
+		writeAccessPolicyError(w, http.StatusConflict, "candidate_evidence_changed")
+	case scope == nil:
+		writeAccessPolicyError(w, http.StatusConflict, "access_policy_not_applicable")
+	case dataPath != "" && (view.Observation == nil || !containsString(view.Observation.dataPaths, dataPath)):
+		// 관리자 전용 데이터 위치는 원본 관찰 응답 구조에 있는 위치만 받는다(R4). 재현 결과를 보고 고르는 위치가 아니다.
+		writeAccessPolicyError(w, http.StatusBadRequest, "function_data_path_unobserved")
+	default:
+		return false
+	}
+	return true
 }
 
 // candidateAccessView는 후보의 정책 확인 상태와 (정책을 저장할 수 있으면) 범위를 만든다.

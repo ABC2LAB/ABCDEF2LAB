@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,6 +119,46 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 		if got, _ := candidateAccessPolicyRoute(path); got != want {
 			t.Errorf("route %s → %d", path, got)
 		}
+	}
+}
+
+func TestCandidateAccessPolicyPostRejectsUnobservedDataPath(t *testing.T) {
+	read := server.CandidateAccessObservation{Candidate: db.DiagnosticCandidate{EvidenceDigest: strings.Repeat("a", 64)}}
+	scope := &accessPolicyScope{Kind: accessPolicyFunction, Method: "GET", PathTemplate: "/admin/report"}
+	for _, tc := range []struct {
+		name, dataPath string
+		observation    *candidateAccessObservationView
+		wantStatus     int
+		wantReason     string
+	}{
+		{"observed", "report", &candidateAccessObservationView{dataPaths: []string{"report"}}, http.StatusNoContent, ""},
+		{"unobserved", "secret", &candidateAccessObservationView{dataPaths: []string{"report"}}, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"no_structure", "report", &candidateAccessObservationView{}, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"no_observation", "report", nil, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"whole_body", "", &candidateAccessObservationView{}, http.StatusNoContent, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := candidateAccessPolicyBody{Observation: tc.observation}
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					t.Errorf("unexpected method: %s", r.Method)
+				}
+				if !rejectCandidateAccessPolicyPost(w, read.Candidate.EvidenceDigest, tc.dataPath, read, view, scope) {
+					w.WriteHeader(http.StatusNoContent)
+				}
+			})
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tasks/9/candidates/7/access-policy", nil))
+			if w.Code != tc.wantStatus {
+				t.Fatalf("POST status: got %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantReason != "" {
+				var body map[string]string
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != tc.wantReason {
+					t.Fatalf("POST error: %s (%v)", w.Body.String(), err)
+				}
+			}
+		})
 	}
 }
 

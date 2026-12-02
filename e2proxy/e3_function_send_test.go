@@ -178,6 +178,26 @@ func TestE3FunctionReadExactQuery(t *testing.T) {
 	}))
 	defer server.Close()
 	e, identity := e3FunctionExecution(t, server.URL, &coreRecorder{}, "/allowed/admin/report", "scope=all&view=full")
+	// 목적 규칙 자체도 쿼리 원문을 검사해야 한다. 송신 함수의 사전 규칙 선택만으로는 이 검사가 빠져도 드러나지 않는다.
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{"scope=all&view=full", true},
+		{"scope=mine&view=full", false},
+		{"view=full&scope=all", false},
+		{"scope=all&view=full&x=1", false},
+		{"", false},
+	} {
+		url := server.URL + "/allowed/admin/report"
+		if tc.query != "" {
+			url += "?" + tc.query
+		}
+		_, got := e.matchPurposeLocked(coreRequest(t, "GET", url), PurposeE3FunctionRead)
+		if got != tc.want {
+			t.Errorf("기능 목적 규칙 쿼리 %q: got %v, want %v", tc.query, got, tc.want)
+		}
+	}
 	in := E3FunctionReadInput{Binding: identity.Binding, Role: e3contract.RoleUnprivileged, AccountLabel: identity.AccountLabel,
 		Spec:   e3contract.FunctionSpec{Ref: "candidate-42", Path: "/allowed/admin/report", Query: "scope=all&view=full", DataPath: "report"},
 		Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
