@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { diagnosticOutcome, summarizeDiagnosticEntries } from "./diagnostic-results";
 import { parseRemediationData, type RemediationEntry } from "./remediation";
+import { entrySeverity } from "./severity";
 
 const valid = {
   entry_id: "candidate-1",
@@ -90,6 +91,59 @@ describe("diagnostic result DTO", () => {
 
   it("preserves a legacy finding with evidence version zero as review, not confirmed", () => {
     expect(diagnosticOutcome({ ...valid, entry_id: "finding-1", evidence_version: 0 })).toBe("review");
+  });
+
+  // 작업 16 종단: 사용자가 고른 접근통제 후속 검토가 확정하면 서버가 원본 후보 항목에 현재 판정으로 투영한다(계약
+  // selected-access-review §6). 이 투영을 결과 불명 · '판정 또는 증거 정보를 확인하지 못했어요'로 내리면 안 된다.
+  it("counts server-projected program confirmations on candidate entries as confirmed", () => {
+    const projected = { ...valid, outcome: "confirmed", verification: "selected_access_review_e3" };
+    const data = parseRemediationData(
+      {
+        task_id: 42,
+        entries: [
+          projected,
+          { ...projected, entry_id: "candidate-2", verification: "passive_observation_v1" },
+          { ...projected, entry_id: "candidate-3", verification: "active_observation_v1" },
+          { ...valid, entry_id: "candidate-4", outcome: "model_supported", verification: "selected_model_review_v1" },
+          { ...projected, entry_id: "candidate-5", verification: "passive_observation_v2" },
+        ],
+      },
+      "42",
+    );
+    expect(data.entries.map((e) => [e.outcome, e.available, e.unavailable_reason])).toEqual([
+      ["confirmed", true, ""],
+      ["confirmed", true, ""],
+      ["confirmed", true, ""],
+      // 모델 판정은 확정이 아니다(검토 필요) — 근거 문제가 아니므로 다시 조회하라고 하지 않는다
+      ["review", true, ""],
+      ["confirmed", true, ""],
+    ]);
+    expect(diagnosticOutcome(data.entries[3])).toBe("review");
+    expect(entrySeverity({ ...data.entries[0], severity: "미평가" })).toBeNull();
+    expect(entrySeverity({ ...data.entries[1], severity: "info" })).toBe("info");
+    expect(entrySeverity({ ...data.entries[3], severity: "미평가" })).toBeNull();
+    expect(summarizeDiagnosticEntries(data.entries)).toEqual({
+      confirmed: 4,
+      review: 1,
+      not_executed: 0,
+      unknown: 0,
+      negative: 0,
+    });
+  });
+
+  it.each([
+    // 서버는 이 방법이면 confirmed만 보낸다. 다른 결과 · 후보가 아닌 항목은 버린다
+    { ...valid, outcome: "review", verification: "selected_access_review_e3" },
+    { ...valid, entry_id: "finding-1", outcome: "confirmed", verification: "selected_access_review_e3" },
+    { ...valid, outcome: "confirmed", verification: "selected_model_review_v1" },
+    { ...valid, outcome: "review", verification: "selected_model_review_v1" },
+    { ...valid, outcome: "review", verification: "selected_model_review_v1", source_outcome: "model_supported" },
+    { ...valid, outcome: "model_supported", verification: "manual_review_required" },
+  ])("rejects projections the server never sends", (entry) => {
+    expect(diagnosticOutcome(entry)).toBe("unknown");
+    const data = parseRemediationData({ task_id: 42, entries: [entry] }, "42");
+    expect(data.entries[0].available).toBe(false);
+    expect(summarizeDiagnosticEntries(data.entries).confirmed).toBe(0);
   });
 
   it("distinguishes a valid empty ledger from a failed read", () => {

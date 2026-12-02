@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { apiFetch } from "./api";
-import { diagnosticOutcome } from "./diagnostic-results";
+import { classifyServerDiagnosticOutcome } from "./diagnostic-results";
 
 // docs/contracts/practical-diagnostic-report.md; matches reportcapture and SQL bounds.
 export const DIAGNOSTIC_CAPTURE_LIMITS = { pngBytes: 1048576, dimension: 4096, pixels: 8000000 } as const;
@@ -380,8 +380,10 @@ export function parseRemediationData(value: unknown, task: string): RemediationD
   for (const entry of data.entries) {
     if (ids.has(entry.entry_id)) throw new Error("보고서 결과 식별자 중복");
     ids.add(entry.entry_id);
-    const outcome = diagnosticOutcome(entry);
-    if (outcome !== entry.outcome) {
+    const outcome = classifyServerDiagnosticOutcome(entry);
+    // 서버 값을 검사에서 버렸을 때만(결과 불명으로 내림) 근거를 다시 조회하라고 알린다. 모델 판정(model_supported)처럼 아는
+    // 투영을 화면 분류(검토 필요)로 옮긴 것은 근거 문제가 아니다.
+    if (outcome === "unknown" && entry.outcome !== "unknown") {
       entry.available = false;
       entry.unavailable_reason = "판정 또는 증거 정보를 확인하지 못했어요. 다시 조회해 주세요.";
     }
