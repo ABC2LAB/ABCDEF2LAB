@@ -237,20 +237,35 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	return nil, plan
 }
 
-// readComparableObject는 맞는 선언 종류가 하나이고 읽기 기반 비교(R1)가 가능하면 관찰한 정확한 경로의 객체를 돌려준다. 관찰 경로가
-// 조회 틀과 다른 모양이거나 경로 이스케이프가 필요한 ID면 빈 값이다(표식 경로 조건으로 돌아간다).
+// readComparableObject는 맞는 선언 종류가 하나이고 읽기 기반 비교(R1)가 가능하면 관찰한 그 객체를 돌려준다. 관찰이 조회 틀과 다른
+// 모양이거나, 경로 ID가 정준 인코딩이 아니거나, 쿼리 ID인데 쿼리 원문을 기록하지 못했거나(이전 회차 포함) 정확히 그 키 하나가 아니면
+// 빈 값이다 — 같은 객체를 증명할 수 없으므로 추측하지 않고 표식 경로 조건으로 돌아간다(쓰기 동의가 없으면 대기로 남는다).
 func readComparableObject(matched []e3contract.TypeDeclaration, obs *candidateAccessObservationView, candidateID int64) e3contract.ObjectSpec {
 	if len(matched) != 1 || !matched[0].ReadComparable() || obs == nil || obs.Method != "GET" {
 		return e3contract.ObjectSpec{}
 	}
 	t := matched[0]
-	id, ok := e3contract.ObjectIDFromPath(t.Read.PathTemplate, obs.Path)
-	if !ok {
-		return e3contract.ObjectSpec{}
-	}
-	object := e3contract.ObjectSpec{Ref: accessReviewCandidateRef(candidateID), ResourceType: t.Type, Path: obs.Path, ObjectID: id,
+	object := e3contract.ObjectSpec{Ref: accessReviewCandidateRef(candidateID), ResourceType: t.Type, IDQuery: t.Read.IDQuery,
 		OwnerPath: t.Read.OwnerPath, OwnerOnlyFields: append([]string(nil), t.OwnerOnlyFields...), DataPath: t.Read.DataPath,
-		StatusPath: t.Read.StatusPath, NormalValue: t.Read.NormalValue}
+		StatusPath: t.Read.StatusPath, NormalValue: t.Read.NormalValue, ItemPath: t.Read.ItemPath, ItemIDField: t.Read.ItemIDField}
+	if t.Read.IDQuery != "" {
+		// 쿼리 키는 감사된 진단 관찰의 키 목록(정확히 그 키 하나)과, 값은 시도 기록의 쿼리 원문과 맞아야 한다.
+		id, ok := e3contract.ObjectIDFromQuery(t.Read.IDQuery, obs.query)
+		if !ok || obs.Path != t.Read.PathTemplate || len(obs.queryKeys) != 1 || obs.queryKeys[0] != t.Read.IDQuery {
+			return e3contract.ObjectSpec{}
+		}
+		object.Path, object.RawPath, object.ObjectID = obs.Path, obs.Path, id
+	} else {
+		if !obs.queryAbsent || obs.query != "" || len(obs.queryKeys) != 0 {
+			// 경로 ID 객체인데 원래 요청에 쿼리가 있었다. 쿼리 없이 다시 읽으면 같은 요청이라고 증명할 수 없다.
+			return e3contract.ObjectSpec{}
+		}
+		id, path, ok := e3contract.ObjectIDFromPath(t.Read.PathTemplate, obs.Path)
+		if !ok {
+			return e3contract.ObjectSpec{}
+		}
+		object.Path, object.RawPath, object.ObjectID = path, obs.Path, id
+	}
 	if !object.MatchesType(t) {
 		return e3contract.ObjectSpec{}
 	}

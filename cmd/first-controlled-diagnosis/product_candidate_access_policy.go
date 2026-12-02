@@ -31,10 +31,12 @@ const candidateAccessPolicyFormat = "jindo.candidate-access-policy/v1"
 // 후보 상태(계약 §6).
 const (
 	accessStatusNotAccessControl = "not_access_control"
-	accessStatusObservation      = "observation_unavailable"
-	accessStatusNeeded           = "policy_needed"
-	accessStatusUnknown          = "policy_unknown"
-	accessStatusAvailable        = "policy_available"
+	// accessStatusAmbiguous는 객체·기능 수준 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보다(종류 칸 없음, 검증 경로 없음).
+	accessStatusAmbiguous   = "kind_ambiguous"
+	accessStatusObservation = "observation_unavailable"
+	accessStatusNeeded      = "policy_needed"
+	accessStatusUnknown     = "policy_unknown"
+	accessStatusAvailable   = "policy_available"
 )
 
 // 확정 검토 준비가 안 된 사유(닫힌 목록). 정책 답만으로는 E③ 수평·BFLA 확정 입력이 다 차지 않는다(계약 §5·§6).
@@ -70,6 +72,11 @@ type candidateAccessObservationView struct {
 	AccountRole           string `json:"account_role,omitempty"`
 	RoleReconfirmRequired bool   `json:"role_reconfirm_required,omitempty"`
 	StatusCode            int    `json:"status_code"`
+	// query·queryKeys는 원래 요청의 쿼리 원문(시도 기록, 기록하지 못했으면 빈 값)과 감사된 진단 관찰의 쿼리 키 목록이다. 읽기 기반
+	// 쿼리 ID 객체 결속(R1)에만 쓰고 화면 응답에는 싣지 않는다.
+	query       string
+	queryKeys   []string
+	queryAbsent bool
 }
 
 type candidateAccessPolicyView struct {
@@ -205,6 +212,11 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		out.Status = accessStatusNotAccessControl
 		return out, nil
 	}
+	if out.Kind == server.AccessPolicyAmbiguous {
+		// 객체·기능 수준 표기가 함께 있다. 정책을 묻지 않고 검증 경로도 열지 않는다(확인되지 않음, 사유 access_kind_ambiguous).
+		out.Kind, out.Status = "", accessStatusAmbiguous
+		return out, nil
+	}
 	obs := b.candidateAccessObservation(job, read)
 	if obs == nil || obs.Template == "" {
 		out.Status, out.Observation = accessStatusObservation, obs
@@ -307,14 +319,15 @@ func (b *urlPreparationRuntime) candidateAccessObservation(job *diagnosisprep.Jo
 		return nil
 	}
 	o := read.Original.Source.Observation
-	view := &candidateAccessObservationView{Method: o.Method, AuthContext: o.RequestAuthContext, StatusCode: o.StatusCode}
+	view := &candidateAccessObservationView{Method: o.Method, AuthContext: o.RequestAuthContext, StatusCode: o.StatusCode,
+		queryKeys: append([]string(nil), o.RequestQueryKeys...)}
 	binding, err := openRunBinding(b.config.RunsDir, job.ID)
 	if err != nil {
 		return view
 	}
 	defer binding.Close()
 	if p, ok := attemptPatterns(binding)[o.AttemptRef]; ok && p.State == server.PathDetailExact {
-		view.Path, view.Template = p.Path, accessPolicyTemplate(p.Path)
+		view.Path, view.Template, view.query, view.queryAbsent = p.Path, accessPolicyTemplate(p.Path), p.Query, p.QueryAbsent
 	}
 	if binding.policy.Auth != nil && o.RequestAccountRef != "" {
 		for _, a := range binding.policy.Auth.Accounts {

@@ -118,7 +118,7 @@ func productE3FunctionRules(policy server.E2HTTPFilePolicy, target productTarget
 		return policy, 0
 	}
 	// 확정 몫은 종류 하나 몫이다(다시 로그인·신원 2 + 기능 조회 3 + 신원 재확인 1이 그 안에 든다).
-	return programReadRules(policy, target, declaration, plan.privileged, plan.unprivileged, "e3-function", e2proxy.PurposeE3FunctionRead, plan.function.Path)
+	return programReadRules(policy, target, declaration, plan.privileged, plan.unprivileged, "e3-function", e2proxy.PurposeE3FunctionRead, plan.function.Path, "")
 }
 
 // productE3ObjectRules는 읽기 기반 수평 확정(R1, 계약 selected-access-review §4-1)의 목적 규칙이다: 동결 선언의 신원 GET 하나와
@@ -141,12 +141,13 @@ func productE3ObjectRules(policy server.E2HTTPFilePolicy, target productTargetRe
 	}
 	// 확정 몫은 종류 하나 몫이다(다시 로그인·신원 2 + 객체 조회 3 + 신원 재확인 1이 그 안에 든다).
 	return programReadRules(policy, target, declaration, declaration.OwnerAccountLabel, declaration.CrossAccountLabel, "e3-object",
-		e2proxy.PurposeE3ObjectRead, plan.object.Path)
+		e2proxy.PurposeE3ObjectRead, plan.object.Path, plan.object.IDQuery)
 }
 
 // programReadRules는 두 계정이 실행 정책에 결속돼 있고 신원 경로·조회 경로가 같은 Worker GET 승인 범위 안일 때 신원 GET 규칙과
-// 조회 GET 규칙 하나(정확한 경로)를 더하고 확정 몫 1을 돌려준다. 이미 E③ 규칙이 있거나 참조가 겹치면 몫 0이다.
-func programReadRules(policy server.E2HTTPFilePolicy, target productTargetRecord, declaration e3contract.Declaration, first, second, ref, purpose, path string) (server.E2HTTPFilePolicy, int) {
+// 조회 GET 규칙 하나(정확한 경로, 쿼리 ID 객체 조회면 고정 경로+키)를 더하고 확정 몫 1을 돌려준다. 이미 E③ 규칙이 있거나 참조가
+// 겹치면 몫 0이다. 쿼리 ID 규칙은 E②와 같이 쿼리가 붙은 고정 경로를 덮는 접두 Worker 규칙이 있어야 한다.
+func programReadRules(policy server.E2HTTPFilePolicy, target productTargetRecord, declaration e3contract.Declaration, first, second, ref, purpose, path, idQuery string) (server.E2HTTPFilePolicy, int) {
 	if first == "" || second == "" || first == second {
 		return policy, 0
 	}
@@ -157,21 +158,21 @@ func programReadRules(policy server.E2HTTPFilePolicy, target productTargetRecord
 	if !labels[first] || !labels[second] {
 		return policy, 0
 	}
-	covered := func(path string) bool {
+	covered := func(path string, withQuery bool) bool {
 		for _, rule := range policy.Rules {
 			if rule.Purpose != "" || rule.Origin != target.Target.Origin || rule.ConnectIP != target.SelectedIP ||
-				rule.TLSSPKISHA256 != target.Target.TLSSPKISHA256 {
+				rule.TLSSPKISHA256 != target.Target.TLSSPKISHA256 || withQuery && pathscope.Mode(rule.PathMatch) != pathscope.Prefix {
 				continue
 			}
 			for _, allowed := range rule.Methods {
-				if allowed == "GET" && (pathscope.Scope{Path: rule.PathPrefix, Mode: pathscope.Mode(rule.PathMatch)}).Allows(path, false) {
+				if allowed == "GET" && (pathscope.Scope{Path: rule.PathPrefix, Mode: pathscope.Mode(rule.PathMatch)}).Allows(path, withQuery) {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	if !covered(declaration.Identity.Path) || !covered(path) {
+	if !covered(declaration.Identity.Path, false) || !covered(path, idQuery != "") {
 		return policy, 0
 	}
 	for _, rule := range policy.Rules {
@@ -188,6 +189,9 @@ func programReadRules(policy server.E2HTTPFilePolicy, target productTargetRecord
 			Origin: target.Target.Origin, ConnectIP: target.SelectedIP, TLSSPKISHA256: target.Target.TLSSPKISHA256,
 			PathPrefix: r.path, PathScopeRef: r.ref + "-path", Methods: []string{"GET"},
 			ApprovalDisplay: server.RequestApprovalDisplay{QueryKeys: []string{}, JSONFields: []string{}}})
+	}
+	if idQuery != "" {
+		policy.Rules[len(policy.Rules)-1].IDQuery = idQuery
 	}
 	return policy, 1
 }
