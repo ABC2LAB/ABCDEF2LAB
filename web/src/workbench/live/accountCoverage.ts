@@ -116,14 +116,44 @@ const fail = (where: string): never => {
   throw new AccountCoverageShapeError(where);
 };
 
+/**
+ * 서버가 내는 탐색 상태 · 로그인 결과 값(cmd/first-controlled-diagnosis product_exploration.go explorationAccount* ·
+ * url_account_coverage.go validCoverageLoginSummary). 목록 밖 값은 받지 않는다(#689) — 모르는 코드가 화면에 그대로 보이지 않게.
+ * 비로그인 줄의 탐색 칸처럼 칸이 없으면 빈 값이다.
+ */
+const EXPLORE_STATES: readonly string[] = [
+  "explored",
+  "partially_explored",
+  "explored_unconfirmed_session",
+  "not_explored",
+  "not_explored_budget",
+  "exploration_not_run",
+  "coverage_unknown",
+];
+const AUTH_RESULTS: readonly string[] = [
+  "authenticated",
+  "login_failed",
+  "session_not_found",
+  "result_unknown",
+  "not_sent",
+  "not_attempted",
+  "unconfirmed",
+  "history_unavailable",
+];
+const closedText = (v: unknown, allowed: readonly string[], where: string): string => {
+  // 칸이 없거나 빈 값(비로그인 줄 · 기록 없음)은 빈 값으로 받는다 — 서버 정상값을 막지 않게(#689)
+  if (v === undefined || v === "") return "";
+  return typeof v === "string" && allowed.includes(v) ? v : fail(where);
+};
+
 function explore(v: unknown): ExploreStats | null {
   if (v === null) return null;
   if (!obj(v) || !closed(v, ["requests", "confirmed_requests", "paths", "denied"], ["auth", "state", "paths_capped"]))
     return fail("exploration");
   if (v.paths_capped !== undefined && v.paths_capped !== true) return fail("paths_capped");
   return {
-    auth: v.auth === undefined ? "" : str(v.auth, 64),
-    state: v.state === undefined ? "" : str(v.state, 64),
+    auth: closedText(v.auth, AUTH_RESULTS, "exploration_auth"),
+    state: closedText(v.state, EXPLORE_STATES, "exploration_state"),
     requests: count(v.requests),
     confirmedRequests: count(v.confirmed_requests),
     paths: count(v.paths),
@@ -136,7 +166,7 @@ function diag(v: unknown, auth = false): DiagnosisCounts & { auth: string } {
   const keys = ["requests", "responses", "denied", "unknown", "paths"];
   if (!obj(v) || !closed(v, keys, auth ? ["auth"] : [])) return fail("diagnosis");
   return {
-    auth: auth && v.auth !== undefined ? str(v.auth, 64) : "",
+    auth: auth ? closedText(v.auth, AUTH_RESULTS, "diagnosis_auth") : "",
     requests: count(v.requests),
     responses: count(v.responses),
     denied: count(v.denied),

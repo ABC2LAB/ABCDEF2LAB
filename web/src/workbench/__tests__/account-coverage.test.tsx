@@ -15,7 +15,12 @@ import {
   getAccountCoverage,
   parseAccountCoverage,
 } from "../live/accountCoverage";
-import { AccountCoverageSection, accessCellText, coverageSummaryText } from "../views/live/accountCoverageSection";
+import {
+  AccountCoverageSection,
+  accessCellText,
+  coverageSummaryText,
+  explorationText,
+} from "../views/live/accountCoverageSection";
 
 const api = vi.mocked(apiFetch);
 afterEach(() => {
@@ -170,6 +175,34 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     expect(lines[1]).toContain("tester-a 탐색 7 · 진단 2 · 로그인 모름");
     expect(lines[2]).toBe(
       "탐색이 상한에서 멈춤 · 탐색 상한으로 못 본 계정 tester-b · 예산 소진 차단 수 모름 · 모델 사용량 모름",
+    );
+  });
+
+  // 탐색 상태 · 로그인 결과는 서버가 내는 값만 받는다(#689). 빈 값(비로그인 줄)과 기록 확인 불가는 정상값이다
+  it("탐색 상태 · 로그인 결과가 서버 목록 밖이면 응답 전체를 받지 않고, 빈 값 · history_unavailable 은 받는다", () => {
+    for (const mutate of [
+      (x: ReturnType<typeof sample>) => Object.assign(x.accounts[1].exploration as object, { state: "explored_fully" }),
+      (x: ReturnType<typeof sample>) => Object.assign(x.accounts[1].exploration as object, { auth: "logged_in" }),
+      (x: ReturnType<typeof sample>) => Object.assign(x.accounts[1].diagnosis, { auth: "ok" }),
+    ]) {
+      const x = sample();
+      mutate(x);
+      expect(() => parseAccountCoverage(x)).toThrow(AccountCoverageShapeError);
+    }
+    const ok = sample();
+    Object.assign(ok.accounts[1].exploration as object, { auth: "history_unavailable" });
+    const parsed = parseAccountCoverage(ok);
+    expect(parsed.accounts[1].exploration?.auth).toBe("history_unavailable");
+    expect(parsed.anonymous.exploration?.state).toBe("");
+  });
+
+  // #1052 리뷰 P3-1: 로그인 직후 확인 요청 1건만으로도 '탐색함'이 될 수 있어 확인 요청 수를 같이 보인다
+  it("탐색 칸은 상태 · 요청 수와 함께 그 계정 세션으로 확인된 요청 수를 보인다", () => {
+    const x = sample();
+    Object.assign(x.accounts[1].exploration as object, { requests: 1, confirmed_requests: 1, paths: 1 });
+    const a = parseAccountCoverage(x).accounts[1];
+    expect(explorationText(a.exploration as NonNullable<typeof a.exploration>)).toBe(
+      "탐색함 · 요청 1 · 그 계정 세션 확인 1",
     );
   });
 
