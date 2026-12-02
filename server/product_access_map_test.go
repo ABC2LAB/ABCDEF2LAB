@@ -342,23 +342,30 @@ func TestProductAccessMapRequestShape(t *testing.T) {
 	for _, tc := range []struct {
 		method, target string
 		status         int
+		followups      bool
 	}{
-		{http.MethodGet, "/api/tasks/42/product-access-map", http.StatusOK},
-		{http.MethodGet, "/api/tasks/42/product-access-map?x=1", http.StatusBadRequest},
-		{http.MethodGet, "/api/tasks/42/product-access-map?", http.StatusBadRequest},
-		{http.MethodGet, "/api/tasks/042/product-access-map", http.StatusBadRequest},
-		{http.MethodGet, "/api/tasks/0/product-access-map", http.StatusBadRequest},
-		{http.MethodGet, "/api/tasks/42/product-access-map/1", http.StatusBadRequest},
-		{http.MethodGet, "/api/tasks/42/x/product-access-map", http.StatusBadRequest},
-		{http.MethodPost, "/api/tasks/42/product-access-map", http.StatusMethodNotAllowed},
-		{http.MethodHead, "/api/tasks/42/product-access-map", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/tasks/42/product-access-map", http.StatusOK, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map/followups", http.StatusOK, true},
+		{http.MethodGet, "/api/tasks/42/product-access-map/followups?x=1", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map/followups/1", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map/followup", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/042/product-access-map/followups", http.StatusBadRequest, false},
+		{http.MethodPost, "/api/tasks/42/product-access-map/followups", http.StatusMethodNotAllowed, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map?x=1", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map?", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/042/product-access-map", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/0/product-access-map", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/42/product-access-map/1", http.StatusBadRequest, false},
+		{http.MethodGet, "/api/tasks/42/x/product-access-map", http.StatusBadRequest, false},
+		{http.MethodPost, "/api/tasks/42/product-access-map", http.StatusMethodNotAllowed, false},
+		{http.MethodHead, "/api/tasks/42/product-access-map", http.StatusMethodNotAllowed, false},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
 		if !ProductAccessMapPath(r) {
 			t.Fatalf("%s %s: 지도 경로로 분기하지 않음", tc.method, tc.target)
 		}
-		if _, status := productAccessMapRequest(r); status != tc.status {
-			t.Fatalf("%s %s: %d", tc.method, tc.target, status)
+		if _, followups, status := productAccessMapRequest(r); status != tc.status || followups != tc.followups {
+			t.Fatalf("%s %s: %d followups=%v", tc.method, tc.target, status, followups)
 		}
 	}
 	// 평가 지도 경로는 이 처리기로 오지 않고, 평가 지도 분기도 제품 경로를 받지 않는다.
