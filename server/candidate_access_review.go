@@ -214,6 +214,8 @@ const (
 	// AccessReviewReasonAccessDenied는 확정 단계가 끝났고 일반 사용자 문맥의 기능 접근이 거부로 관찰된 경우다(BFLA D1, 오라클
 	// function_access_denied). 판정은 insufficient다: 접근 거부 관찰은 '취약점 없음'의 증명이 아니다(절대 규칙 5).
 	AccessReviewReasonAccessDenied = "e3_access_denied"
+	// AccessReviewReasonUserCancelled는 운영자가 후속 검토를 취소한 경우다(R3). 선택 대기면 step 2, 실행 중이면 step 3 cancelled에 붙는다.
+	AccessReviewReasonUserCancelled = "user_cancelled"
 )
 
 // AccessReviewVerdict는 E③ 오라클 값(판정 행이 여럿이면 후보와 이은 행)의 요약이다(계약 selected-access-review §2). 판정 근거는 E③ 판정
@@ -546,7 +548,8 @@ func validateAccessReviewAttempt(row candidateVerificationAttempt, step int, bin
 				return db.ErrDiagnosticCandidate
 			}
 		case "failed", "cancelled", "expired":
-			if verdict != "" || row.Latest.Reason != AccessReviewReasonFailed && row.Latest.Reason != AccessReviewReasonInterrupted {
+			if verdict != "" || row.Latest.Reason != AccessReviewReasonFailed && row.Latest.Reason != AccessReviewReasonInterrupted &&
+				!(state == "cancelled" && row.Latest.Reason == AccessReviewReasonUserCancelled) {
 				return db.ErrDiagnosticCandidate
 			}
 		default:
