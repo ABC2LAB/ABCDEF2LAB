@@ -2237,7 +2237,9 @@ export function UrlReportLive() {
                     onKeyDown={onTabKey(i)}
                   >
                     {label}
-                    {k === "list" ? <span className={s.c}>{sorted.length}</span> : null}
+                    {/* 조회 실패는 0 이 아니다 — 숫자 대신 '불러오지 못함', 읽는 중이면 숫자 없이(#1097 리뷰 P2) */}
+                    {k === "list" && rem.error ? <span className={cx(s.c, s["c-fail"])}>불러오지 못함</span> : null}
+                    {k === "list" && !rem.error && rem.data ? <span className={s.c}>{sorted.length}</span> : null}
                     {k === "approvals" && savedAp.data ? (
                       <span className={s.c}>{savedAp.data.approvals.length}</span>
                     ) : null}
