@@ -163,7 +163,7 @@ export function runTimeTicking(job: URLDiagnosisJob): boolean {
  * 점검 진행 머리의 남은 시간(사용자 12/02: 오른쪽 점검 정보에서 [일시정지] [종료] 밑으로). 셀 수 없는 회차는 부르는 쪽이
  * 두지 않는다(runTimeTicking) — 머리 높이는 단계 줄 안이라 그대로다. 값 · 설명은 점검 정보에 있던 것과 같다(TimeLeftValue)
  */
-export function RunTimeLeft({ job }: { job: URLDiagnosisJob }) {
+export function HeadTimeLeft({ job }: { job: URLDiagnosisJob }) {
   const now = useNow(TIME_LEFT_TICK_MS);
   return (
     <span className={s["vh-left"]}>
@@ -185,7 +185,7 @@ export function UrlFacts({ job }: { job: URLDiagnosisJob }) {
   const cap = useUrl((st) => st.cap);
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
   // 확정 단계(confirmation)는 서버가 칸을 실었을 때만. 남은 시간은 여기 두지 않고 점검 진행 머리의 [일시정지] [종료]
-  // 밑에 둔다(사용자 12/02 — RunTimeLeft)
+  // 밑에 둔다(사용자 12/02 — HeadTimeLeft)
   const confirmation = useConfirmationValue(job);
   return (
     <dl className={s.frows}>
