@@ -3875,6 +3875,73 @@ it("대시보드 보고서 재조회 오류도 이전 성공의 발견 목록으
   expect(screen.queryByRole("button", { name: /다른 계정 책 조회 1/ })).toBeNull();
 });
 
+describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'(#1097 리뷰 P2)", () => {
+  it("보고서 [취약점 목록] 탭: 실패면 숫자 대신 '불러오지 못함', 다시 읽어 성공하면 숫자", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    a.fetchRemediation.mockRejectedValue(new ApiError(503, "unavailable"));
+    render(
+      <ShellContext.Provider value={shellValue({ route: "report" })}>
+        <ReportByMode />
+      </ShellContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
+    const tab = screen.getByRole("tab", { name: /취약점 목록/ });
+    expect(tab).toHaveTextContent("취약점 목록불러오지 못함");
+    expect(tab).not.toHaveTextContent(/\d/);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "보고서 다시 조회" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent("취약점 목록2"));
+    expect(screen.getByRole("tab", { name: /취약점 목록/ })).not.toHaveTextContent("불러오지 못함");
+  });
+
+  it("보고서 [취약점 목록] 탭: 읽는 중에는 숫자를 두지 않는다(0 으로 보이지 않게)", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    let done: (v: { task_id: number; entries: ReturnType<typeof candidate>[] }) => void = () => {};
+    a.fetchRemediation.mockReturnValue(
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+    );
+    render(
+      <ShellContext.Provider value={shellValue({ route: "report" })}>
+        <ReportByMode />
+      </ShellContext.Provider>,
+    );
+    const tab = await screen.findByRole("tab", { name: /취약점 목록/ });
+    expect(tab).toHaveTextContent(/^취약점 목록$/);
+    await act(async () => {
+      done({ task_id: 42, entries: [] });
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent("취약점 목록0"));
+  });
+
+  it("점검별 대시보드 발견 칸: 실패면 '결과가 저장되면 셉니다' 대신 '불러오지 못함', 다시 읽어 성공하면 숫자", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    a.fetchRemediation.mockRejectedValue(new ApiError(503, "unavailable"));
+    render(
+      <ShellContext.Provider value={shellValue({ route: "dashboard" })}>
+        <DashboardByMode />
+      </ShellContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
+    const strip = screen.getByRole("region", { name: "요약" });
+    const cell = within(strip).getByText("발견 · 검토 대상").parentElement as HTMLElement;
+    expect(cell).toHaveTextContent("불러오지 못함");
+    expect(cell).not.toHaveTextContent("결과가 저장되면 셉니다");
+    expect(cell).not.toHaveTextContent(/\d/);
+    const check = within(strip).getByText("결과 확인").parentElement as HTMLElement;
+    expect(check).toHaveTextContent("불러오지 못함");
+    // 분포 원도 '결과 저장 전'이 아니라 '불러오지 못함'
+    const rings = screen.getByRole("region", { name: "분포" });
+    expect(within(rings).getAllByLabelText("불러오지 못함").length).toBeGreaterThanOrEqual(2);
+    expect(within(rings).queryByLabelText("결과 저장 전")).toBeNull();
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "보고서 다시 조회" }));
+    await waitFor(() => expect(cell).toHaveTextContent("발견 · 검토 대상2"));
+    expect(cell).not.toHaveTextContent("불러오지 못함");
+  });
+});
+
 it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑에 소유 확인 등록 칸, 승인되면 '인증됨' (사용자 11/24)", async () => {
   const approvedTarget = {
     id: `target-${"b".repeat(32)}`,
