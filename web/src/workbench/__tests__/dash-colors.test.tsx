@@ -181,12 +181,12 @@ it("취약점 목록 줄의 판정 딱지도 칸을 채우고 글자 가운데 �
   expect(cell?.[1]).toMatch(/justify-self:\s*stretch/);
 });
 
-it("전체 취약점 표의 위험도 딱지는 앞 점 없이 글자만(사용자 12/01)", () => {
+it("위험도 딱지는 어디서든 앞 점 없이 글자만(사용자 12/01 대시보드 표 → 12/02 모든 화면)", () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const block = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
-    sel.split(",").some((one) => one.trim() === ".ov-vrow > .sev::before"),
-  );
-  expect(block?.[2]).toMatch(/display:\s*none/);
+  const sels = [...plain.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap(([, sel]) => sel.split(",").map((one) => one.trim()));
+  // 딱지 앞에 점을 그리는 규칙(.sev::before)과 그 점 색 변수가 남아 있지 않다 — 표 · 목록 · 상세 · 점검 중 목록 모두 같다
+  expect(sels.filter((one) => /\.sev(\.[\w-]+)?::before$/.test(one))).toEqual([]);
+  expect(plain).not.toMatch(/--sev-dot\s*:/);
 });
 
 it("전체 취약점 표의 대상 고르기 · 찾기는 오른쪽으로 밀지 않는다(왼쪽 맨 앞, 사용자 12/01)", () => {
