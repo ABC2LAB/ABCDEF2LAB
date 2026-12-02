@@ -17,7 +17,7 @@ vi.mock("../live/remediationFollowup", async (original) => {
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import type { URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 
 import {
   createProgramFollowup,
@@ -138,9 +138,32 @@ const ENTRIES = [
     severity: "high",
   } as unknown as RemediationEntry,
 ];
+const PRODUCT_ENTRIES = [
+  {
+    entry_id: "product-verdict-7",
+    title: "다른 계정 주문 조회",
+    vuln_class: "idor",
+    outcome: "confirmed",
+  } as ProductRemediationEntry,
+];
 
-function Harness() {
-  const f = useReportFollowup("42", true, true, noop, ENTRIES);
+function Harness({
+  entries = ENTRIES,
+  productEntries = PRODUCT_ENTRIES,
+  remediationReady = true,
+}: {
+  entries?: readonly RemediationEntry[];
+  productEntries?: readonly ProductRemediationEntry[];
+  remediationReady?: boolean;
+}) {
+  const f = useReportFollowup(
+    "42",
+    true,
+    true,
+    noop,
+    remediationReady ? entries : undefined,
+    remediationReady ? productEntries : undefined,
+  );
   return (
     <ShellContext.Provider value={shell}>
       <p>{`탭 수 ${f.count ?? "없음"}`}</p>
@@ -345,6 +368,52 @@ describe("프로그램 재현 파서 · 조회", () => {
 });
 
 describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당자 판정과 별도)", () => {
+  it("확정되지 않은 후보는 줄이 없고 대상 아님으로 센다", async () => {
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
+      parseFollowup({ ...page(current), items: [fitem({ entry_id: "candidate-8" })] }, source),
+    );
+    serve({ list: () => [] });
+    const candidate = { ...ENTRIES[0], entry_id: "candidate-8", verification: "manual", outcome: "confirmed" };
+    render(<Harness entries={[candidate]} productEntries={[]} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument());
+    expect(within(table).queryByRole("button")).toBeNull();
+  });
+
+  it("선택 접근 검토 E③로 확정된 후보만 줄로 둔다", async () => {
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
+      parseFollowup({ ...page(current), items: [fitem({ entry_id: "candidate-8" })] }, source),
+    );
+    serve({ list: () => [] });
+    const candidate = {
+      ...ENTRIES[0],
+      entry_id: "candidate-8",
+      verification: "selected_access_review_e3",
+      outcome: "confirmed",
+      source_load_failed: false,
+    };
+    render(<Harness entries={[candidate]} productEntries={[]} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
+    expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
+  });
+
+  it("제품 확정 행이 조치 자료에 없으면 product-verdict 줄을 두지 않는다", async () => {
+    serve({ list: () => [] });
+    render(<Harness productEntries={[]} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 2건/)).toBeInTheDocument());
+    expect(within(table).queryByRole("button")).toBeNull();
+  });
+
+  it("조치 자료를 읽기 전에는 대상 여부를 정하지 않는다", async () => {
+    serve({ list: () => [] });
+    render(<Harness remediationReady={false} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    expect(within(table).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
+  });
+
   it("E③ 확정 조치만 줄로 두고, 요청 → 계획 확인 → 승인 → 결과를 오른쪽 패널에서 한다. 담당자 표 · 탭 수는 그대로", async () => {
     let list: unknown[] = [];
     const awaiting = request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } });

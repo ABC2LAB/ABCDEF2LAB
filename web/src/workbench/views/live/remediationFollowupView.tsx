@@ -9,7 +9,7 @@ import { type ReactNode, useState } from "react";
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
-import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
@@ -402,7 +402,8 @@ export function useReportFollowup(
   active: boolean,
   openInsp: () => void,
   /** 원래 보고서의 취약점(표의 위험도 · 원래 판정). 조치의 entry_id 로 잇는다 */
-  entries: readonly RemediationEntry[] = [],
+  entries: readonly RemediationEntry[] | undefined = undefined,
+  productEntries: readonly ProductRemediationEntry[] | undefined = undefined,
 ) {
   const base = useFollowupBase(source, visible);
   const none = nothingToFollow(base);
@@ -429,7 +430,7 @@ export function useReportFollowup(
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
   const progEntry = prog.source === source ? prog.entry : null;
   const progItem = progEntry ? (base.data?.items.find((i) => i.entry_id === progEntry) ?? null) : null;
-  const entryOf = (id: string) => entries.find((e) => e.entry_id === id);
+  const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
     const e = entryOf(i.entry_id);
     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
@@ -586,6 +587,7 @@ export function useReportFollowup(
         <ProgramSection
           items={base.data.items}
           entries={entries}
+          productEntries={productEntries}
           poll={program}
           picked={progEntry}
           onPick={(id) => {

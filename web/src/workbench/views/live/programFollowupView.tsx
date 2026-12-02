@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
-import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
@@ -45,9 +45,25 @@ const OUTCOME_TONE: Readonly<Record<ProgramOutcome, string>> = { fixed: "in", re
 /** 표 위험도 순서(위 담당자 표와 같다) */
 const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 
-/** 프로그램 재현 입력이 될 수 있는 조치: E③ 확정 항목이고 원래 조치 판본이 있다(최종 판단은 서버가 다시 한다) */
-export function programEligible(i: FollowupItem): boolean {
-  return PROGRAM_ENTRY.test(i.entry_id) && !!i.original_digest;
+// 체인 #1092 server/remediation_followup_sources.go ConfirmedEntries가 쓰는 report.AccessReviewVerification 값.
+// 이 브랜치의 dev에는 아직 그 상수가 없어 화면에 같은 값을 둔다.
+const ACCESS_REVIEW_VERIFICATION = "selected_access_review_e3";
+
+/** 서버 접수 목록과 같은 출처의 E③ 확정 조치만 보여 준다(최종 판단은 서버가 다시 한다). */
+export function programEligible(
+  i: FollowupItem,
+  entries: readonly RemediationEntry[],
+  productEntries: readonly ProductRemediationEntry[],
+): boolean {
+  if (!PROGRAM_ENTRY.test(i.entry_id) || !i.original_digest) return false;
+  if (i.entry_id.startsWith("product-verdict-")) return productEntries.some((e) => e.entry_id === i.entry_id);
+  return entries.some(
+    (e) =>
+      e.entry_id === i.entry_id &&
+      e.verification === ACCESS_REVIEW_VERIFICATION &&
+      e.outcome === "confirmed" &&
+      !e.source_load_failed,
+  );
 }
 
 /** 이 원래 작업의 프로그램 재현 요청 목록. 계획 · 실행 중인 요청이 있을 때만 몇 초마다 다시 읽는다 */
@@ -103,26 +119,29 @@ const REQUESTED_HINT = "계획을 아직 못 세웠어요 — '계획 다시 세
 export function ProgramSection({
   items,
   entries,
+  productEntries,
   poll,
   picked,
   onPick,
 }: {
   items: readonly FollowupItem[];
-  entries: readonly RemediationEntry[];
+  entries: readonly RemediationEntry[] | undefined;
+  productEntries: readonly ProductRemediationEntry[] | undefined;
   poll: Poll<ProgramRequest[]>;
   picked: string | null;
   onPick: (entryId: string) => void;
 }) {
-  const entryOf = (id: string) => entries.find((e) => e.entry_id === id);
+  const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
     const e = entryOf(i.entry_id);
     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
     return k ? SEV_ORDER.indexOf(k) : SEV_ORDER.length;
   };
-  const rows = items
-    .filter(programEligible)
-    .sort((a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"));
-  const others = items.length - rows.length;
+  const hasRemediation = entries !== undefined && productEntries !== undefined;
+  const rows = (entries && productEntries ? items.filter((i) => programEligible(i, entries, productEntries)) : []).sort(
+    (a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"),
+  );
+  const others = hasRemediation ? items.length - rows.length : null;
   const requests = poll.data ?? [];
   return (
     <div>
@@ -145,7 +164,8 @@ export function ProgramSection({
           <span>까닭</span>
           <span>원래 판정</span>
         </div>
-        {rows.length ? (
+        {!hasRemediation ? <p className={cx(s.empty, s["fu-none"])}>—</p> : null}
+        {rows.length > 0 ? (
           <ul className={s["fu-rows"]}>
             {rows.map((i) => {
               const e = entryOf(i.entry_id);
@@ -185,9 +205,10 @@ export function ProgramSection({
               );
             })}
           </ul>
-        ) : (
+        ) : null}
+        {hasRemediation && rows.length === 0 ? (
           <p className={cx(s.empty, s["fu-none"])}>프로그램으로 다시 확인할 수 있는 조치가 없어요</p>
-        )}
+        ) : null}
       </section>
       {others ? (
         <p

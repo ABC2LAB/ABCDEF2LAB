@@ -271,7 +271,8 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   followup_execution_timeout: "후속 실행이 제한 시간 안에 끝나지 않아 멈췄어요. 보낸 요청은 다시 보내지 않아요",
   followup_execution_cancelled: "후속 실행이 중지됐어요. 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요",
   followup_original_unavailable: "이 조치는 프로그램 재현 입력이 아니에요(E③ 확정 항목의 저장한 조치만 돼요)",
-  // 화면이 보내는 요청 모양은 고정이라, 400은 서버가 이 조치 항목(예: 아직 받지 않는 후보 항목)을 받지 않은 경우다
+  // ConfirmedEntries 밖의 항목은 서버가 먼저 409 followup_original_unavailable로 거절한다.
+  // 이 코드는 요청 JSON 자체가 잘못된 경우(400)의 안내다.
   invalid_followup_request: "서버가 이 조치를 프로그램 재현 요청으로 받지 않았어요(E③ 확정 항목만 돼요)",
   followup_original_changed: "원래 보고서 · 조치가 바뀌었어요. 다시 읽은 뒤 요청해 주세요",
   diagnosis_not_completed: "원래 점검이 아직 끝나지 않았어요",
