@@ -645,6 +645,9 @@ func (b *FirstDiagnosisModelBudget) settle(call *firstDiagnosisModelCall, usage 
 		int64(usage.InputTokens) <= call.input && usage.OutputTokens <= outputLimit &&
 		usage.CacheReadTokens >= 0 && usage.CacheWriteTokens >= 0
 	unbilled := false
+	// reportedFailure는 SDK 쪽에서 실패했지만 transport가 정상 응답의 사용량을 확인한 호출이다(reported가 그 값).
+	reportedFailure := false
+	var reported llmpolicy.OpenRouterCallResult
 	if b.external != nil {
 		var r llmpolicy.OpenRouterCallResult
 		if call.result != nil {
@@ -660,11 +663,22 @@ func (b *FirstDiagnosisModelBudget) settle(call *firstDiagnosisModelCall, usage 
 		if known {
 			b.usage.CostUSDMicros += r.CostMicros
 		}
+		// 실패한 호출이라도 transport가 이 호출 칸의 정상 응답 사용량을 확인했고 예약 안이면 실제 사용량을 안다.
+		reportedFailure = callErr != nil && r.Succeeded && r.InputTokens >= 0 && r.InputTokens <= call.input &&
+			r.OutputTokens >= 0 && r.OutputTokens <= call.output && r.CostMicros >= 0 && r.CostMicros <= call.cost
+		reported = r
 	}
 	switch {
 	case known:
 		b.usage.InputTokens += int64(usage.InputTokens)
 		b.usage.OutputTokens += int64(usage.OutputTokens)
+	case reportedFailure && failedCallBounded(callErr, b.externalAccountingBlocked()):
+		// transport가 정상 응답의 사용량·비용을 확인했는데 SDK 쪽에서 실패한 호출(응답 해석·도구 호출 검사 실패 등)은
+		// 실제 사용량이 알려져 있다. 예약량이 아니라 그 값으로 정산한다(12/2 NodeGoat: 200 응답 두 건을 예약량으로 세어
+		// 약 $0.065를 더 셈 → 비용 상한에 그만큼 먼저 닿음). 호출 자체는 실패라 아래에서 예산 오류를 돌려준다.
+		b.usage.InputTokens += reported.InputTokens
+		b.usage.OutputTokens += reported.OutputTokens
+		b.usage.CostUSDMicros += reported.CostMicros
 	case unbilled && !b.externalAccountingBlocked() && usage == (llm.Usage{}):
 		// 사용량 0으로 닫는다. 예약만 풀리고 사용량을 모르는 호출로 세지 않는다.
 	case failedCallBounded(callErr, b.externalAccountingBlocked()) && reportedWithinReservation(usage, call.input, outputLimit):

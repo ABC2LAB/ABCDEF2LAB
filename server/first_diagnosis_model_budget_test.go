@@ -759,12 +759,80 @@ func TestFirstDiagnosisOpenRouterBudgetRejectedResponseWithUsageIsPerCall(t *tes
 	if err := b.settle(call, llm.Usage{}, llmpolicy.ErrOpenRouterPolicy); err == nil {
 		t.Fatal("rejected response reported success")
 	}
+	// transport가 이 호출 칸의 정상 응답 사용량·비용을 확인했으므로 예약량이 아니라 그 값으로 정산한다(12/2 NodeGoat: 200
+	// 응답인데 SDK 쪽에서 실패한 호출 두 건을 예약량으로 세어 비용 상한에 먼저 닿았다). 사용량을 아는 호출이라 불명으로 세지
+	// 않는다. 호출은 실패라 예산 오류는 그대로다.
 	u := b.Snapshot()
-	if b.blocked || !u.UsageKnown || u.UnknownUsageCalls != 1 || u.CostUSDMicros != call.cost || u.OutputTokens != call.output {
-		t.Fatalf("rejected response not closed as one bounded call: %+v blocked=%v", u, b.blocked)
+	if b.blocked || !u.UsageKnown || u.UnknownUsageCalls != 0 || u.CostUSDMicros != 30 || u.InputTokens != 10 || u.OutputTokens != 5 {
+		t.Fatalf("rejected response with transport usage not settled at its actual usage: %+v blocked=%v", u, b.blocked)
 	}
 	if _, err := b.reserve(context.Background(), cfg, &req); err != nil {
 		t.Fatal("next call refused after a per-call rejection", err)
+	}
+}
+
+// transport가 확인한 사용량이 예약을 넘거나 비용이 예약 비용을 넘으면 그 값을 믿지 않는다. 지금처럼 예약량으로 정산하고
+// 사용량 불명으로 센다. 정책 차단으로 끝난 호출은 실제 사용량이 있어도 막는다(통제 경계 사건).
+func TestFirstDiagnosisOpenRouterBudgetFailedCallActualUsageBounds(t *testing.T) {
+	req := llm.CompletionRequest{MaxTokens: 100}
+	for _, tc := range []struct {
+		name    string
+		result  func(call *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult
+		callErr error
+		actual  bool
+		blocked bool
+	}{
+		{"within", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: c.input, OutputTokens: c.output, CostMicros: c.cost}
+		}, errors.New("synthetic SDK response failure"), true, false},
+		{"input_over", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: c.input + 1, OutputTokens: 1, CostMicros: 1}
+		}, errors.New("synthetic SDK response failure"), false, false},
+		{"cost_over", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: 1, OutputTokens: 1, CostMicros: c.cost + 1}
+		}, errors.New("synthetic SDK response failure"), false, false},
+		{"not_succeeded", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, InputTokens: 1, OutputTokens: 1, CostMicros: 1}
+		}, errors.New("synthetic transport failure"), false, false},
+		{"policy_blocked", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: 1, OutputTokens: 1, CostMicros: 1}
+		}, llmpolicy.ErrRequestBlocked, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+			call, err := b.reserve(context.Background(), cfg, &req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := tc.result(call)
+			call.result = func() llmpolicy.OpenRouterCallResult { return r }
+			b.externalUsage = func() llmpolicy.OpenRouterUsage {
+				u := b.externalBase
+				u.Requests++
+				if r.Succeeded {
+					u.InputTokens, u.OutputTokens, u.CostMicros = u.InputTokens+r.InputTokens, u.OutputTokens+r.OutputTokens, u.CostMicros+r.CostMicros
+				}
+				return u
+			}
+			if err := b.settle(call, llm.Usage{}, tc.callErr); err == nil {
+				t.Fatal("failed call reported success")
+			}
+			u := b.Snapshot()
+			switch {
+			case tc.blocked:
+				if !b.blocked {
+					t.Fatalf("policy-blocked call settled: %+v", u)
+				}
+			case tc.actual:
+				if b.blocked || u.UnknownUsageCalls != 0 || u.InputTokens != r.InputTokens || u.OutputTokens != r.OutputTokens || u.CostUSDMicros != r.CostMicros {
+					t.Fatalf("actual usage not used: %+v blocked=%v", u, b.blocked)
+				}
+			default:
+				if b.blocked || u.UnknownUsageCalls != 1 || u.InputTokens != call.input || u.OutputTokens != call.output || u.CostUSDMicros != call.cost {
+					t.Fatalf("untrusted usage not closed at the reservation: %+v blocked=%v", u, b.blocked)
+				}
+			}
+		})
 	}
 }
 
