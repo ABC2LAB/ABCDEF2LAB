@@ -395,6 +395,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     render(<Harness entries={[candidate]} productEntries={[]} />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
+    expect(within(table).getByRole("button")).toHaveTextContent("E③ 확정");
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
   });
 

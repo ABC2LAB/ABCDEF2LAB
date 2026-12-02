@@ -174,7 +174,8 @@ export function ProgramSection({
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
               let originalVerdict = "—";
-              if (product) originalVerdict = "E③ 확정";
+              if (product || (e?.verification === ACCESS_REVIEW_VERIFICATION && e.outcome === "confirmed"))
+                originalVerdict = "E③ 확정";
               else if (e) originalVerdict = diagnosticOutcomeLabels[diagnosticOutcome(e)];
               return (
                 <li key={i.entry_id}>
