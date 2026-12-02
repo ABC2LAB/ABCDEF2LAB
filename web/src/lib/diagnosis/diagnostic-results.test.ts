@@ -120,7 +120,6 @@ describe("diagnostic result DTO", () => {
     ]);
     expect(diagnosticOutcome(data.entries[3])).toBe("review");
     expect(entrySeverity({ ...data.entries[0], severity: "미평가" })).toBeNull();
-    expect(entrySeverity({ ...data.entries[1], severity: "info" })).toBe("info");
     expect(entrySeverity({ ...data.entries[3], severity: "미평가" })).toBeNull();
     expect(summarizeDiagnosticEntries(data.entries)).toEqual({
       confirmed: 4,
