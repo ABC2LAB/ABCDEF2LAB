@@ -250,3 +250,61 @@ func waitIdle(t *testing.T, s *Session) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// 제어 소켓 open으로 판정 설정을 받은 세션은 경계 프록시가 대조 요청 송신기를 띄운다(조립 전체). 브라우저 프록시가 앞에
+// 있어도 직접 입구 프록시가 보낸다.
+func TestControlOpenStartsContrastProbes(t *testing.T) {
+	m, client, source := controlFixture(t, sameUID)
+	target := &contrastTarget{}
+	upstream := httptest.NewServer(target)
+	t.Cleanup(upstream.Close)
+	_, portText, _ := net.SplitHostPort(upstream.Listener.Addr().String())
+	port, _ := strconv.ParseUint(portText, 10, 16)
+	source.mu.Lock()
+	source.target.Scheme, source.target.SPKISHA256 = "http", ""
+	source.target.Port, source.target.ConnectIP = uint16(port), netip.MustParseAddr("127.0.0.1")
+	source.mu.Unlock()
+	mitm := newTestCA(t, "boundary-ca")
+	for _, ingress := range []Ingress{BrowserIngress, DirectIngress} {
+		proxy, err := NewProxy(ProxyConfig{Ingress: ingress, Current: m.Current, CA: mitm.cert, CAKey: mitm.key, Roots: mitm.pool,
+			MaxRequestBytes: proxyMaxBody, MaxResponseBytes: proxyMaxResponse, MaxTunnels: proxyMaxTunnels, Timeout: proxyTimeout, LeafValidity: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Proxies = append(m.Proxies, proxy)
+	}
+	if p := m.contrastProber(); p == nil || p.cfg.Ingress != DirectIngress {
+		t.Fatal("대조 송신 프록시가 직접 입구가 아님")
+	}
+	binding := fixtureBinding(exploration.ApprovedWrites, exploration.FullLocal)
+	binding.Limits.MaxRequests = 16
+	login := &WireLogin{Accounts: []WireLoginAccount{{Label: "tester-a", Username: "user1", Password: "alpha-pass-1"}}, MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16}
+	lease, err := ControlBoundary{Client: client, SourceDigest: fixtureDigest, Target: source.Current, Login: login}.Open(t.Context(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = lease.Close(t.Context(), exploration.Completed) })
+	s := m.Current()
+	d, ticket := s.Admit(t.Context(), Request{Ingress: DirectIngress, Method: "POST", Scheme: "http", Host: fixtureHost, Port: uint16(port), EscapedPath: "/app/api/login",
+		ContentType: "application/json", Body: []byte(`{"username":"user1","password":"alpha-pass-1"}`), Header: http.Header{}})
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{"Set-Cookie": {"sid=spa-session-value-0042; Path=/"}}})
+	d, ticket = s.Admit(t.Context(), Request{Ingress: DirectIngress, Method: "GET", Scheme: "http", Host: fixtureHost, Port: uint16(port), EscapedPath: "/app/api/me",
+		Header: http.Header{"Cookie": {"sid=spa-session-value-0042"}}, HasAuth: true})
+	if !d.Forward {
+		t.Fatal(d)
+	}
+	ticket.Done(Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
+	deadline := time.Now().Add(proxyTimeout)
+	for s.login.AccountAuth()["tester-a"] != loginattempt.AuthAuthenticated {
+		if time.Now().After(deadline) {
+			t.Fatalf("open으로 연 세션의 대조 요청이 안 나감: %+v", target.seen())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if hits := target.seen(); len(hits) != 1 || hits[0].cookie {
+		t.Fatalf("대조 요청 %+v", hits)
+	}
+}
