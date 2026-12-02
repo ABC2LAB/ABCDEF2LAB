@@ -351,8 +351,10 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 
 // sameObjectSpec은 두 읽기 비교 객체가 같은지다(소유자 전용 칸 목록 포함).
 func sameObjectSpec(a, b e3contract.ObjectSpec) bool {
-	return a.Ref == b.Ref && a.ResourceType == b.ResourceType && a.Path == b.Path && a.ObjectID == b.ObjectID && a.OwnerPath == b.OwnerPath &&
-		slices.Equal(a.OwnerOnlyFields, b.OwnerOnlyFields) && a.DataPath == b.DataPath && a.StatusPath == b.StatusPath && a.NormalValue == b.NormalValue
+	return a.Ref == b.Ref && a.ResourceType == b.ResourceType && a.Path == b.Path && a.RawPath == b.RawPath && a.IDQuery == b.IDQuery &&
+		a.ObjectID == b.ObjectID && a.OwnerPath == b.OwnerPath && slices.Equal(a.OwnerOnlyFields, b.OwnerOnlyFields) &&
+		a.DataPath == b.DataPath && a.StatusPath == b.StatusPath && a.NormalValue == b.NormalValue &&
+		a.ItemPath == b.ItemPath && a.ItemIDField == b.ItemIDField
 }
 
 // shapeAccessReviewPolicy는 후속 실행의 권한 모양이다: 원본 승인 범위 그대로(E③ 목적 규칙은 원본 Worker 범위 안이어야 한다),

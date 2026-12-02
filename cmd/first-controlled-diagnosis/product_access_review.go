@@ -213,11 +213,7 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	decl, active := b.product.targets.activeDeclaration(rec)
 	var matched []e3contract.TypeDeclaration
 	if active && obs != nil && obs.Method == "GET" && obs.Template != "" {
-		for _, t := range decl.Types {
-			if e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
-				matched = append(matched, t)
-			}
-		}
+		matched = declaredReadTypes(decl.Types, obs)
 	}
 	// 읽기 기반 수평 확정(R1, 계약 §4-1): 맞는 종류가 소유자 칸을 선언했고 관찰이 그 조회 틀의 정확한 객체 경로 GET이면, 표식을
 	// 만들지 않고 그 기존 객체를 읽기만 해서 비교한다. 쓰기가 없으므로 쓰기 동의·리셋 가능 표시를 보지 않는다.
@@ -261,8 +257,14 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	}
 	// 객체 수평 확정은 그 객체를 {id} 경로로 읽어 비교하므로 BOLA·세부 IDOR(직접 객체 참조)다. 정책 답이 없으면 선언의 소유자 전용
 	// 진술을 그대로 쓴다(정책 확인 화면의 decl- 재사용과 같은 판).
+	// 읽기 기반 비교(R1)의 후보 경로 틀은 맞은 선언 조회 틀이다(관찰 틀 추정이 낱말·인코딩 ID를 {id}로 바꾸지 못해도 같은 종류에
+	// 묶인다). 표식 생성 비교는 지금처럼 관찰 틀이다.
+	pattern := obs.Template
+	if object.Ref != "" {
+		pattern = matched[0].Read.PathTemplate
+	}
 	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
-		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: obs.Template},
+		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: pattern},
 		object:    object,
 		applied: server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: decl.DeclaredBy, PolicyStatedAt: decl.DeclaredAt}}
@@ -271,6 +273,37 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 		plan.applied = appliedOperatorPolicy(report.AccessClassBOLA, true, job, candidateID, journal)
 	}
 	return nil, plan
+}
+
+// declaredReadTypes는 관찰에 맞는 선언 종류다. 먼저 관찰 경로 틀(숫자·UUID·16진·긴 토큰 조각만 {id})로 맞추고, 하나도 맞지 않으면
+// 운영자가 선언한 조회 틀로 관찰한 구체 경로를 직접 맞춘다(R1). 낱말·인코딩 ID(예: `bookTitle77`, `a%20book`)는 틀 추정이 {id}로
+// 바꾸지 못하지만, 선언 틀의 {id} 자리에 정준 인코딩 조각 하나로 들어가면(`ObjectIDFromPath`) 그 종류의 객체 경로다. 이 대체 맞춤은
+// 읽기 기반 비교가 가능한 경로 ID 종류만 본다(쿼리 ID 종류는 고정 경로라 틀 맞춤에서 이미 맞고, 쿼리가 있던 요청은
+// readComparableObject가 경로 ID 객체로 묶지 않는다). 틀 맞춤이 하나라도 있으면 대체 맞춤을 하지 않는다(고정 경로 형제 우선).
+func declaredReadTypes(types []e3contract.TypeDeclaration, obs *candidateAccessObservationView) []e3contract.TypeDeclaration {
+	var matched []e3contract.TypeDeclaration
+	for _, t := range types {
+		if e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
+			matched = append(matched, t)
+		}
+	}
+	if len(matched) != 0 {
+		return matched
+	}
+	// 관찰에 쿼리가 있으면 경로 ID 한 개의 읽기와 같은 요청이라고 증명할 수 없다.
+	// 대체 종류 맞춤이 표식 쓰기 계획까지 넓히지 않도록 여기서 멈춘다.
+	if !obs.queryAbsent || obs.query != "" || len(obs.queryKeys) != 0 {
+		return nil
+	}
+	for _, t := range types {
+		if t.Read.IDQuery != "" || !t.ReadComparable() {
+			continue
+		}
+		if _, _, ok := e3contract.ObjectIDFromPath(t.Read.PathTemplate, obs.Path); ok {
+			matched = append(matched, t)
+		}
+	}
+	return matched
 }
 
 // readComparableObject는 맞는 선언 종류가 하나이고 읽기 기반 비교(R1)가 가능하면 관찰한 그 객체를 돌려준다. 관찰이 조회 틀과 다른

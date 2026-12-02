@@ -255,3 +255,65 @@ func TestProductE3ObjectRulesReadOnly(t *testing.T) {
 		t.Fatalf("범위 밖 읽기 전용 종류를 받음: %v", err)
 	}
 }
+
+// 관찰 틀 추정(숫자·UUID·16진·긴 토큰만 {id})이 낱말·인코딩 ID를 {id}로 바꾸지 못해도, 선언한 조회 틀의 {id} 자리에 정준 인코딩
+// 조각 하나로 들어가면 그 종류의 객체로 묶는다(R1). 고정 경로 형제(쿼리 ID 종류)가 틀로 맞으면 그쪽이 먼저고, 쿼리가 있던
+// 요청·위험 인코딩 조각은 경로 ID 객체로 묶지 않는다. 관찰 틀은 실제 추정 함수로 만든다.
+func TestObjectReadDeclaredTemplateMatchesWordAndEncodedIDs(t *testing.T) {
+	r, _, target, _ := declarationTestTarget(t)
+	for _, label := range []string{"tester-a", "tester-b"} {
+		if _, err := r.registerAccount("ARTEX", target.ID, label); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountCredential("ARTEX", target.ID, label, diagnosisprep.AccountCredential{Username: "u-" + label, Password: "p-" + label}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountRole("ARTEX", target.ID, label, diagnosisprep.AccountRoleMember); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := readTestInput()
+	in.Types = append(in.Types, e3contract.TypeDeclaration{Type: "orderlookup", Sharing: e3contract.SharingOwnerOnly, OwnerOnlyFields: []string{"address"},
+		Read: e3contract.ReadSpec{PathTemplate: "/app/orders/lookup", IDQuery: "ref", DataPath: ".", OwnerPath: "UserId"}})
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, in); err != nil {
+		t.Fatal(declarationField(t, err))
+	}
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
+	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	observed := func(path, query string, keys ...string) *candidateAccessObservationView {
+		return &candidateAccessObservationView{Method: "GET", Path: path, Template: accessPolicyTemplate(path), query: query, queryKeys: keys, queryAbsent: query == ""}
+	}
+	for path, id := range map[string]string{"/app/orders/a%20b": "a b", "/app/orders/orderAlpha": "orderAlpha"} {
+		obs := observed(path, "")
+		if obs.Template != path {
+			t.Fatalf("틀 추정이 바뀜(시험 전제): %s → %s", path, obs.Template)
+		}
+		w, plan := b.accessReviewReadiness(job, obs, 7, nil)
+		if len(w) != 0 || plan == nil || plan.object.ResourceType != "order" || plan.object.ObjectID != id || plan.object.RawPath != path ||
+			plan.candidate.PathPattern != "/app/orders/{id}" {
+			t.Fatalf("%s: %v %+v", path, w, plan)
+		}
+		if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
+			t.Fatalf("%s: 바뀌지 않은 계획을 거부", path)
+		}
+	}
+	// 고정 경로 형제(쿼리 ID 종류)가 틀로 맞으면 그 종류다(경로 ID 종류의 'lookup' 객체로 보지 않는다).
+	w, plan := b.accessReviewReadiness(job, observed("/app/orders/lookup", "ref=a+b", "ref"), 8, nil)
+	if len(w) != 0 || plan == nil || plan.object.ResourceType != "orderlookup" || plan.object.ObjectID != "a b" || plan.candidate.PathPattern != "/app/orders/lookup" {
+		t.Fatalf("쿼리 ID 형제: %v %+v", w, plan)
+	}
+	// 위험 인코딩 조각·쿼리가 붙은 경로 ID 요청은 묶지 않는다.
+	for _, obs := range []*candidateAccessObservationView{observed("/app/orders/a%2fb", ""), observed("/app/orders/orderAlpha", "x=1", "x"), observed("/app/orders/a/b", "")} {
+		if w, plan := b.accessReviewReadiness(job, obs, 9, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
+			t.Fatalf("%s?%s: %v %+v", obs.Path, obs.query, w, plan)
+		}
+	}
+	if got := declaredReadTypes(in.Types, observed("/app/orders/orderAlpha", "x=1", "x")); len(got) != 0 {
+		t.Fatalf("쿼리 붙은 경로를 대체 종류 맞춤으로 받음: %+v", got)
+	}
+	if got := declaredReadTypes([]e3contract.TypeDeclaration{in.Types[2], in.Types[2]}, observed("/app/orders/orderAlpha", "")); len(got) != 2 {
+		t.Fatalf("같은 틀의 두 종류를 단일 종류로 축소: %+v", got)
+	} else if object := readComparableObject(got, observed("/app/orders/orderAlpha", ""), 9); object.Ref != "" {
+		t.Fatalf("같은 틀의 두 종류를 객체로 묶음: %+v", object)
+	}
+}
