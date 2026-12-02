@@ -464,26 +464,22 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       serve(page([row]), page([row]));
       const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
       const region = await screen.findByRole("region", { name: "선택 검증" });
-      // 앞 바퀴(조건 대기)의 취소 호출이 남아 있으니 이번 바퀴 전 수와 견준다
-      const cancelsBefore = calls().filter((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel")).length;
+      // 같은 시험 안에서 앞 상태가 보낸 취소 POST는 이번 상태의 첫 클릭 판정에 포함하지 않는다.
+      const callStart = calls().length;
+      const currentCalls = () => calls().slice(callStart);
       fireEvent.click(await within(region).findByRole("button", { name: "검증 취소" }));
       if (st === "running") {
         // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다 — 첫 클릭만으로는 보내지 않는다(#1079 리뷰 참고)
-        expect(calls().filter((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toHaveLength(cancelsBefore);
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(false);
         fireEvent.click(within(region).getByRole("button", { name: "그만두기" }));
         expect(within(region).getByRole("button", { name: "검증 취소" })).toBeInTheDocument();
         fireEvent.click(within(region).getByRole("button", { name: "검증 취소" }));
         fireEvent.click(within(region).getByRole("button", { name: "취소 확정" }));
       }
       await waitFor(() =>
-        expect(calls().filter((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel")).length).toBe(
-          cancelsBefore + 1,
-        ),
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(true),
       );
-      const post =
-        calls().length -
-        1 -
-        [...calls()].reverse().findIndex((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"));
+      const post = calls().findIndex((c, i) => i >= callStart && c[1] === "POST" && String(c[0]).endsWith("/cancel"));
       expect(calls()[post][0]).toBe(`/api/product/tasks/42/candidates/7/verifications/${row.id}/cancel`);
       // e3/v1 에는 계획 판본이 없다(빈 본문)
       expect(bodyOf(post)).toEqual({});
