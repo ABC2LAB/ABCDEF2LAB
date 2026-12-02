@@ -164,22 +164,24 @@ func TestProductRuntimeE3VerdictInsertOnly(t *testing.T) {
 	if err := runtime.QueryRowContext(t.Context(), "SELECT current_user").Scan(&current); err != nil || current != "product_runtime" {
 		t.Fatalf("실행 역할로 접속하지 못함: %q %v", current, err)
 	}
-	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
-		VALUES(0,1,'approved','operator_approved')`); err == nil {
-		t.Fatal("execution role inserted an operator approval")
-	} else {
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatal("operator decision was not blocked at the DB boundary")
+	for _, state := range []string{"requested", "approved", "rejected"} {
+		if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
+			VALUES(0,1,$1,$1)`, state); err == nil {
+			t.Fatalf("execution role inserted API-only event %s", state)
+		} else {
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Fatalf("API-only event %s was not blocked at the DB boundary: %v", state, err)
+			}
 		}
 	}
 	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
 		VALUES(0,1,'planned','planned')`); err == nil {
-		t.Fatal("execution role inserted an API planning event")
+		t.Fatal("missing followup request accepted for runtime planning")
 	} else {
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-			t.Fatal("API planning event was not blocked at the DB boundary")
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatal("runtime planning was blocked before request binding")
 		}
 	}
 	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
