@@ -3,6 +3,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { knownSeverity, severityLevel } from "@/lib/diagnosis/severity";
+
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
   apiFetchLimitedJSON: vi.fn(),
@@ -77,7 +79,8 @@ describe("parseLiveCandidates", () => {
       ]),
       "41",
     );
-    expect(p.items.map((x) => x.suggestedSeverity)).toEqual([null, "info", null]);
+    // info(정보성)는 서버 값으로는 받지만 화면 등급으로 두지 않는다 — 등급 없음(사용자 12/02)
+    expect(p.items.map((x) => x.suggestedSeverity)).toEqual([null, null, null]);
     for (const sev of ["critical", "high", "medium", "low", "info"])
       expect(bad(page([item("1", { suggested_severity: sev })]))).toBe(false);
   });
@@ -160,11 +163,15 @@ describe("표시 글", () => {
     expect(isCandidateRunNotActive(new ApiError(503, "candidate_run_not_active"))).toBe(false);
   });
 
-  it("등급 없음은 미평가로 두고 낮음 · 정보성으로 바꾸지 않는다", () => {
+  it("등급 없음은 미평가로 두고 낮음으로 바꾸지 않는다 — 정보성(info)도 미평가(사용자 12/02)", () => {
     expect(candidateSeverityText(null)).toBe("위험도 미평가");
     // '예상' 말은 붙이지 않는다(사용자 11/24) — 확정이 아님은 줄의 '검토 필요'가 말한다
     expect(candidateSeverityText("high")).toBe("높음");
-    expect(candidateSeverityText("info")).toBe("정보성");
+    expect(candidateSeverityText(severityLevel("info"))).toBe("위험도 미평가");
+    expect(candidateSeverityText(severityLevel("low"))).toBe("낮음");
+    // 계약에 있는 값이라 응답을 거절하지는 않는다. 계약 밖 값은 지금처럼 거절
+    expect(knownSeverity("info")).toBe(true);
+    expect(knownSeverity("urgent")).toBe(false);
   });
 
   it("오류 글은 상태별 고정 문장이고 서버 원문을 싣지 않는다", () => {

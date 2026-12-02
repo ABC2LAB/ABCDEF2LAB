@@ -362,9 +362,7 @@ function LiveCandidates({
   const failed = !!poll.error && !closed;
   // 결과 불명 · 상태 미확인으로 읽기를 멈췄을 때 남은 목록도 마지막으로 읽은 것이다
   const stale = !!page && (failed || closed || idle !== null);
-  const bySev = SEV_LEVELS.map((v) => [v, list.filter((c) => c.suggestedSeverity === v).length] as const).filter(
-    ([v, n]) => v !== "info" || n > 0,
-  );
+  const bySev = SEV_LEVELS.map((v) => [v, list.filter((c) => c.suggestedSeverity === v).length] as const);
   const noSev = list.filter((c) => !c.suggestedSeverity).length;
   let lead: ReactNode = null;
   if (idle === "prestart") lead = <p className={s.empty}>점검 시작이 확인되면 취약점을 읽습니다.</p>;
@@ -459,8 +457,8 @@ function LiveCandidates({
   );
 }
 
-/** 후보 추정 등급 순서(집계 띠). 정보성은 있을 때만 보인다. */
-const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low", "info"];
+/** 후보 추정 등급 순서(집계 띠). 정보성(info)은 화면에 두지 않는다 — 등급 없음(위험도 미평가)에 센다(사용자 12/02) */
+const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low"];
 
 /**
  * 점검 진행 상태 카드의 모델 사용량 한 줄 (입 · 출 칩, 사용자 11/17 '입출만'). 출처는 이 진단의 전송 통제 예산 기록
@@ -1162,8 +1160,8 @@ export function UrlLiveLive() {
 
 /** 목록 순서: 확정 → 검토 필요 → 미실행 → 결과 불명 → 정상 대조. */
 export const ORDER: readonly DiagnosticOutcome[] = ["confirmed", "review", "not_executed", "unknown", "negative"];
-/** 심각도 순서. 정보성도 집계하며 미평가와 구분한다. */
-const SEV_KEYS: readonly SevKey[] = ["crit", "hi", "mid", "lo", "info"];
+/** 심각도 순서. 정보성(info)은 화면에 두지 않아 미평가에 든다(사용자 12/02) */
+const SEV_KEYS: readonly SevKey[] = ["crit", "hi", "mid", "lo"];
 /** 위험도 딱지. 서버가 심각도를 주지 않았으면 "등급 없음". */
 export function Sev({ e }: { e: RemediationEntry }) {
   const k = sevKey(entrySeverity(e) ?? "");
@@ -1597,7 +1595,6 @@ const SEV_FILTERS: ReadonlyArray<readonly [SevFilter, string]> = [
   ["hi", "높음"],
   ["mid", "중간"],
   ["lo", "낮음"],
-  ["info", "정보성"],
   // 위험도가 매겨지지 않은 줄도 따로 골라 볼 수 있게(사용자 12/01 — 목록에 섞여 있는데 거르기에는 없었다)
   ["none", "위험도 미평가"],
 ];
