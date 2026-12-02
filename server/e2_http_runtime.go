@@ -119,6 +119,9 @@ type E2HTTPRunOptions struct {
 	// VerifySelected asks the audit Host to authenticate one ordinary result
 	// against the current journal head before it can become candidate evidence.
 	VerifySelected func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
+	// VerifyFollowup authenticates a program-only result against the fresh
+	// follow-up Host journal. It is absent from ordinary diagnosis runs.
+	VerifyFollowup func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
 	Runner         E2HTTPLeaseRunner
 	Release        func(context.Context) error
 	// AccountAuth는 인증 준비의 계정별 결과(라벨 → authenticated·login_failed·session_not_found·result_unknown·not_sent),

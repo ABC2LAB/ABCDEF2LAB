@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/e2checkpoint"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2export"
 	"github.com/Autumn-27/artex/e2host"
@@ -43,6 +45,18 @@ type E2HTTPPolicyAuthority interface {
 }
 type E2HTTPExecutionSupervisor interface {
 	AuthorizeExecution(context.Context, transmit.Scope, int64) error
+}
+
+func validRemediationFollowupSeal(result *e2host.SealResult) bool {
+	if result == nil || result.Phase != e2checkpoint.Sealed {
+		return false
+	}
+	for _, check := range result.Checks {
+		if !check.Included {
+			return false
+		}
+	}
+	return true
 }
 
 // 신뢰한 Go 조립에서만 사용하는 실제 자원이다. AuditKey 사본은 callback 반환 직후 지운다.
@@ -240,6 +254,7 @@ func (p E2HTTPFilePolicy) excludedPaths() []string {
 }
 
 type E2HTTPFilePolicy struct {
+	FollowupOnly bool `json:"followup_only,omitempty"`
 	// LoginAttempts는 제품 회차의 로그인 시도 판정 설정이다(계약 docs/contracts/model-login-attempts.md §4·§5). 계정을 등록하지
 	// 않은 회차도 등록 밖 아이디(기본 계정 시험 등)의 연속 실패 상한을 지키도록 인증 칸과 따로 둔다(사용자 결정 2026-11-26).
 	LoginAttempts *E2HTTPLoginAttemptLimits `json:"login_attempts,omitempty"`
@@ -361,7 +376,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 	if strictJSON(raw, &policy) != nil || !validE2HTTPRuleSelectorFields(raw) || !validE2HTTPPasswordResponseField(raw) || policy.Format != E2HTTPFilePolicyFormat || len(policy.Rules) == 0 || len(policy.Rules) > 256 || policy.MaxRequests == 0 || !policy.ValidUntil.After(policy.ValidFrom) || !policy.ValidUntil.After(time.Now()) || policy.ValidFrom.After(time.Now()) || privateinput.CheckDirectory(policy.StateDir, true) != nil {
 		return empty, ErrE2HTTPHost
 	}
-	if !validE2HTTPFileAuth(policy.Auth, policy.HeaderMode, policy.Rules) || !validE2HTTPLoginAttempts(policy) {
+	if !validE2HTTPFileAuth(policy.Auth, policy.HeaderMode, policy.Rules) || !validE2HTTPLoginAttempts(policy) || !validE2HTTPFollowupPolicy(policy) {
 		return empty, ErrE2HTTPHost
 	}
 	if policy.Workflow != nil {
@@ -628,11 +643,22 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 				if err != nil {
 					return err
 				}
+				// A follow-up result becomes durable after Close. For this
+				// program-only run an unverified or divergent Host seal cannot
+				// be treated as a completed fixed/reproduced verdict.
+				if policy.FollowupOnly && !validRemediationFollowupSeal(result) {
+					return ErrE2HTTPHost
+				}
 				// 봉인은 이미 저장소에 게시됐다. 확인 결과를 남기지 못해도 봉인 성공이고, 판정 표시는 봉인 미확인이다.
 				if result != nil && input.SealChecked != nil {
 					if recordErr := recordE2HTTPSealCheck(ctx, input.SealChecked, E2HTTPSealCheck{TaskID: request.TaskIDNumber, RunRef: scope.RunRef, Result: *result}); recordErr != nil {
+						if policy.FollowupOnly {
+							return ErrE2HTTPHost
+						}
 						log.Printf(logT("[e2-host] task %d 봉인 확인 기록 실패(판정은 봉인 미확인)"), request.TaskIDNumber)
 					}
+				} else if policy.FollowupOnly {
+					return ErrE2HTTPHost
 				}
 			}
 			return nil
@@ -734,7 +760,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		if hostRecorder != nil {
 			e3Verifier = e2HostE3Verifier{host: hostRecorder}
 		}
-		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
+		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, FollowupOnly: policy.FollowupOnly, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
 			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer})
 		if createErr != nil {
 			return failed(nil, nil)
@@ -777,6 +803,9 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		var auth E2HTTPAuthResult
 		var credentials []agent.E2HTTPAccountCredential
 		switch {
+		case policy.FollowupOnly:
+			// Program-only follow-up reads pinned credentials only inside its
+			// learned-login call. No credential enters a Worker/model context.
 		case policy.Auth != nil && (!policy.Auth.ModelLogin || policy.SelectedAccountRef != ""):
 			// 인증 준비(C14): 프로그램이 계정마다 로그인 요청을 E② 인증 준비 규칙으로 한 번 보낸다. 모델 로그인을 켜지 않은
 			// 정책(이전 결속)과 선택 후보 검증 회차(#950, 모델이 없는 프로그램 회차)다. 세션 값은 출력 가림 전용 값으로 등록되고
@@ -799,7 +828,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		// 쓸 계정이 없으면(자격을 못 읽었거나 선택 검증 로그인이 안 됨) 이 실행은 계정 없이 진행한다. 첫 요청 전에 E②를
 		// preserve처럼 묶는다(C14 결정 5·6).
-		if policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && len(credentials) == 0 && len(auth.Sessions) == 0 {
+		if policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && !policy.FollowupOnly && len(credentials) == 0 && len(auth.Sessions) == 0 {
 			execution.DisableTestAccountPassthrough()
 		}
 		if input.OnAcquire != nil {
@@ -837,7 +866,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			prober.execution, prober.tracker, prober.calls = execution, loginAttempts, programCalls
 			go prober.run(taskctx)
 		}
-		if policy.Auth != nil && policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && (len(credentials) > 0 || len(auth.Sessions) > 0) {
+		if policy.Auth != nil && policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && (policy.FollowupOnly || len(credentials) > 0 || len(auth.Sessions) > 0) {
 			authPolicy, origin := *policy.Auth, e2HTTPApprovedOrigin(policy)
 			// 모델 회차에는 Worker의 refresh_session이 없다(모델이 직접 다시 로그인한다, 2026-11-26). 선택 후보 검증 회차(#950)는
 			// 프로그램이 같은 계정 세션을 다시 받아야 하므로(두 번째 재검증 등) 그 경로를 남긴다.
@@ -860,6 +889,9 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			// 확정 단계 학습 로그인 재사용(모델 로그인 계약 §6-2)도 같은 실행·같은 계정 줄·같은 실패·간격 상한·확정 몫을 쓴다.
 			// 허용은 Worker 승인 규칙이 정한다(E② PurposeLearnedLogin·PurposeLoginPrep).
 			sessionStore.learned = func(ctx context.Context, req E2HTTPLearnedLoginRequest) (E2HTTPLearnedLoginResult, http.Header) {
+				if strings.HasPrefix(policy.CaseRef, "followup-") {
+					return e2HTTPLearnedLogin(ctx, execution, dir, origin, authPolicy, sessionStore.refreshes, programCalls, req, e2proxy.ProgramFollowupLogin)
+				}
 				return e2HTTPLearnedLogin(ctx, execution, dir, origin, authPolicy, sessionStore.refreshes, programCalls, req)
 			}
 			sessionStore.contrast = func(ctx context.Context, path string) E2HTTPLoginContrastResult {
@@ -867,10 +899,12 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 		}
 		var verifySelected func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
+		var verifyFollowup func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
 		if hostRecorder != nil {
 			verifySelected = hostRecorder.ObservedAt
+			verifyFollowup = hostRecorder.FollowupObservedAt
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))
