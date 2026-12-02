@@ -3220,7 +3220,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
     expect(within(cell("발견 · 검토 대상")).getByText("4")).toBeInTheDocument();
     expect(cell("발견 · 검토 대상")).toHaveTextContent(
-      "확정 심각 1 · 확정 높음 1 · 확정 중간 0 · 확정 낮음 0 · 확정 정보성 0 · 검토 필요 중간 1",
+      "확정 심각 1 · 확정 높음 1 · 확정 중간 0 · 확정 낮음 0 · 검토 필요 중간 1",
     );
     expect(strip.querySelector("#dSevStack")).toBeNull();
     expect(cell("결과 확인")).toHaveTextContent("결과 불명 0 · 미실행 0");
