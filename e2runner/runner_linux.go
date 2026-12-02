@@ -194,11 +194,18 @@ func (r *Runner) Run(ctx context.Context, command string) (Result, error) {
 }
 
 func (r *Runner) RunForIntent(ctx context.Context, intentID int64, command string) (Result, error) {
-	if r == nil || r.runnerState == nil || ctx == nil || ctx.Err() != nil || intentID <= 0 || command == "" || len(command) > maxCommandBytes || strings.ContainsRune(command, 0) {
+	if r == nil || r.runnerState == nil || ctx == nil || intentID <= 0 || command == "" || len(command) > maxCommandBytes || strings.ContainsRune(command, 0) {
 		return Result{}, ErrConfig
 	}
 	if !r.cfg.Execution.HasIntent(intentID) {
 		return Result{}, ErrUnavailable
+	}
+	// 송신 허가 전에 이미 끊긴 문맥으로 온 명령은 보내지 않았다고 기록해 돌려준다(슬롯을 기다리다 끊긴 명령과 같다). 빈 결과를
+	// 돌려주면 Worker가 마감 미완료로 읽어, 시도가 하나도 없었는데 e2_http_execution_closure_incomplete로 끝났다(12/2 NodeGoat:
+	// 시간 상한 drain 시한에 Worker 문맥이 끊긴 순간 시작한 Bash). 미송신 기록은 RecordAdmissionNotSent가 끊기지 않는 문맥으로
+	// 요청 시한 안에 남긴다.
+	if ctx.Err() != nil {
+		return r.admissionNotSent(ctx, intentID)
 	}
 	r.mu.Lock()
 	admissionGeneration := r.intentGenerationLocked(intentID)

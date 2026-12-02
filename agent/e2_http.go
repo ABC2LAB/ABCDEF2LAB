@@ -816,6 +816,9 @@ func emitE2HTTPPromptActivity(emit func(db.Activity), reportStage func(string), 
 func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.Node, emit func(db.Activity), opts agentcore.Options, input string, execution E2HTTPScope, state *e2HTTPToolState, toolset *ToolSet) (harness.TerminalReason, WriteCounts, error) {
 	session := agentcore.NewSession(opts)
 	defer session.Close()
+	// 오류로 끝난 세션의 결과 줄은 Worker 결과가 정해진 뒤에 남긴다. 화면 문구가 진단 로그 worker_finished 사유와 같아야
+	// 한다(12/2 NodeGoat: 결과 줄은 늘 e2_http_worker_failed, 진단 로그는 e2_http_execution_closure_incomplete로 달랐다).
+	var failedResults []db.Activity
 	// 요약은 가린 글에서 자른다(captureRunSessionWith). 아래 emit의 가림은 그 밖의 칸을 위한 두 번째 층이다. 활동은 저장
 	// 기록이라 모델이 받은 비밀번호(model_visible_v1)까지 가린다(RedactRecord).
 	_, reason, runErr := captureRunSessionWith(ctx, session, input, e2HTTPRecordText(execution), func(activity db.Activity) {
@@ -826,13 +829,11 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 		activity.Worker = name
 		if activity.Kind == "result" && activity.IsError {
 			// 화면 경계(ForDisplay)는 metadata가 있으면 Summary·Detail을 그것으로 바꾸므로, 고정 문구가 화면에도 가게 비운다.
-			activity.Summary = ErrE2HTTPWorker.Error()
-			activity.Detail = ErrE2HTTPWorker.Error()
 			activity.Metadata = nil
-		} else {
-			activity = e2HTTPRecordActivity(execution, activity)
+			failedResults = append(failedResults, activity)
+			return
 		}
-		emit(activity)
+		emit(e2HTTPRecordActivity(execution, activity))
 	})
 	// 다시 쓰라고 했지만 다시 내지 않은 후보를 표시를 붙여 저장한다. 쓰기 수에 들어가야 하므로 Writes보다 먼저다.
 	state.flushHeldCandidates(ctx)
@@ -841,10 +842,27 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 		counts = toolset.Writes()
 	}
 	snapshot := execution.SnapshotForIntent(intent.ID)
+	outcome := e2HTTPSessionOutcome(ctx, state, snapshot, runErr)
 	if emit != nil {
+		// 결과 줄은 고정 사유 코드만 싣는다(원문 오류 숨김). 결과가 오류가 아니면 지금처럼 일반 실패 코드다.
+		code := ErrE2HTTPWorker.Error()
+		if outcome != nil {
+			code = diagnosticWorkerReason(outcome)
+		}
+		for _, activity := range failedResults {
+			activity.Summary, activity.Detail = code, code
+			emit(activity)
+		}
 		body, _ := json.Marshal(snapshot)
 		emit(db.Activity{Kind: "e2_execution", Tool: "E2HTTP", NodeID: &intent.ID, Worker: name, Summary: "E2 execution " + snapshot.State, Detail: string(body), IsError: snapshot.State != "active" || !snapshot.AuditComplete})
 	}
+	return reason, counts, outcome
+}
+
+// e2HTTPSessionOutcome은 Worker 세션 하나의 결과다. 결과 불명 → 마감 미완료 → 실행 막힘 → 문맥 취소 → 실행기 실패 → 마지막
+// 분류 순서다. 송신 허가 전에 끊긴 명령은 실행기가 미송신으로 돌려주므로(e2runner RunForIntent) 마감 미완료가 아니라 문맥
+// 취소(cancelled)로 끝난다. 송신 뒤 끊긴 명령은 지금처럼 결과 불명·마감 미완료가 먼저다.
+func e2HTTPSessionOutcome(ctx context.Context, state *e2HTTPToolState, snapshot e2proxy.ExecutionView, runErr error) error {
 	state.mu.Lock()
 	unknown := state.unknown
 	incomplete := state.incomplete
@@ -852,38 +870,38 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 	state.mu.Unlock()
 	last := state.classification() // 자체 잠금을 잡는다. 위 잠금 밖에서 부른다.
 	if unknown || snapshot.IntentCounts.Unknown > 0 {
-		return reason, counts, ErrE2HTTPUnknown
+		return ErrE2HTTPUnknown
 	}
 	if incomplete || !snapshot.AuditComplete {
-		return reason, counts, ErrE2HTTPIncomplete
+		return ErrE2HTTPIncomplete
 	}
 	if snapshot.State != "active" {
-		return reason, counts, ErrE2HTTPBlocked
+		return ErrE2HTTPBlocked
 	}
 	if ctx.Err() != nil {
-		return reason, counts, ctx.Err()
+		return ctx.Err()
 	}
 	if runErr != nil || runnerFailed {
-		return reason, counts, ErrE2HTTPWorker
+		return ErrE2HTTPWorker
 	}
 	switch last {
 	case "completed", "tool_failure":
 	case "policy_not_executed", "partial_policy_denial":
-		return reason, counts, ErrE2HTTPPolicyLimited
+		return ErrE2HTTPPolicyLimited
 	case "unsupported", "partial_unsupported":
-		return reason, counts, ErrE2HTTPUnsupported
+		return ErrE2HTTPUnsupported
 	case "transient_failure", "forward_not_attempted", "not_sent":
-		return reason, counts, ErrE2HTTPTransient
+		return ErrE2HTTPTransient
 	case "isolation_unavailable":
-		return reason, counts, ErrE2HTTPUnavailable
+		return ErrE2HTTPUnavailable
 	case "terminated":
-		return reason, counts, ErrE2HTTPBlocked
+		return ErrE2HTTPBlocked
 	case "":
-		return reason, counts, ErrE2HTTPNotExecuted
+		return ErrE2HTTPNotExecuted
 	default:
-		return reason, counts, ErrE2HTTPWorker
+		return ErrE2HTTPWorker
 	}
-	return reason, counts, nil
+	return nil
 }
 
 // E2HTTPControl is shared by every intent/call of one task. It is a safety
