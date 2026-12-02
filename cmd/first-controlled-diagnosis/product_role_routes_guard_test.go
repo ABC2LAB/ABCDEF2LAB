@@ -57,6 +57,7 @@ var productRouteExclusions = map[string]string{
 	"/api/product/targets/resolve":           "대상 주소 찾기: 준비 서비스 IPC만, DB 없음",
 	"accounts":                               "대상 시험 계정: 준비 서비스 IPC만, DB 없음",
 	"credential":                             "대상 시험 계정 자격: 준비 서비스 IPC만, DB 없음",
+	"role":                                   "대상 시험 계정 역할 진술: 준비 서비스 IPC만, DB 없음",
 	"declaration":                            "대상 정책 선언: 준비 서비스 IPC만, DB 없음",
 	"login":                                  "대상 로그인 방식: 준비 서비스 IPC만, DB 없음",
 	"reset-confirmation":                     "대상 리셋 확인: 준비 서비스 IPC만, DB 없음",
@@ -71,6 +72,8 @@ var productRouteExclusions = map[string]string{
 	// 실행 중 회차만: 관리 API 다리가 실행 중 엔진(newURLLiveHandler)이나 실행 결속 디렉터리 파일로 넘긴다. 실행 중 엔진의
 	// DB 권한은 일반 실행 역할 검사(CheckFirstDiagnosisHTTPRuntimeDatabase)와 실제·합성 회차가 본다.
 	"control":                           "작업 일시정지·재개: 실행 중 엔진 제어",
+	"access-policy":                     "후보 정책 확인: 실행 중 엔진만 응답",
+	"account-coverage":                  "계정별 진단 현황: 실행 중 엔진만 응답",
 	"control-policy":                    "통제 정책: 실행 결속 디렉터리 파일(liveDataView), DB 없음",
 	"e2-flow":                           "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"/e2-flow":                          "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
