@@ -176,14 +176,19 @@ const explorationShellLimits = `Do not log in, supply a password, add authentica
 // explorationLogin은 등록 계정이 결속된 회차의 로그인 안내다(사용자 결정 2026-11-26, CLAUDE.md 절대규칙 1: 탐색 로그인은 모델이
 // 직접 하고, 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다). 로그인 방식은 모델이 대상에서 찾는다. 로그인 화면이 없는
 // 대상의 API 로그인 예외(explorationAPILogin, 사용자 결정 2026-12-01)와 어긋나지 않게 '브라우저로만'이라고 하지 않는다.
-const explorationLogin = `Log in with the registered accounts listed below through the browser tools, on the target's own login page. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Do not add authentication headers in Bash. Unsafe diagnostic/reproduction work is unavailable here.`
+// 'Bash 인증 헤더 금지' 문장은 뺐다(사용자 결정 2026-12-02: 공통 규칙에서 이미 뺐는데 탐색 지침에만 남아, 로그인 화면 없는
+// API 대상은 로그인해도 받은 토큰으로 탐색하지 못했다 — 12/2 실제 회차 VAmPI 탐색 로그인 not_attempted).
+const explorationLogin = `Log in with the registered accounts listed below through the browser tools, on the target's own login page. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Unsafe diagnostic/reproduction work is unavailable here.`
 
 // explorationAPILogin은 등록 계정과 직접 Bash가 둘 다 결속된 세션의 안내다. 로그인 화면이 없는 대상(JSON 로그인 API만
 // 있는 대상)은 위 브라우저 로그인 문장만으로는 로그인할 길이 없었다(2026-12-01 실제 회차 VAmPI 두 회차 탐색 로그인 0).
 // 탐색 경계는 직접 입구 요청도 브라우저 입구와 같은 로그인 판정·쓰기 예외(등록 쌍이 정확히 든 로그인 POST)·같은 아이디 연속
 // 실패 상한을 받는다(exploreboundary session.go admitApproved, docs/contracts/model-login-attempts.md §2-2). 그래서 등록
-// 쌍을 그대로 보내라고만 말한다. Bash 인증 헤더 금지(explorationLogin)는 그대로다.
-const explorationAPILogin = `Only if the target has no login page of its own (for example a JSON API without HTML pages), log in through the target's own login API with curl in Bash instead: send one registered username and password exactly as listed above to the login endpoint the target documents. The same limits apply to these logins, so read the API document for the login request shape before sending. Do not try other credentials or register accounts.`
+// 쌍을 그대로 보내라고만 말한다.
+// 받은 토큰은 그 계정 탐색에만 싣게 한다(사용자 결정 2026-12-02). 경계는 직접 입구 요청의 Authorization 헤더를 막지 않고
+// 대상에 그대로 넘기며(proxy.go forward), 판정기는 헤더에 든 토큰 값으로 그 토큰을 받은 시도의 계정에 요청을 붙인다
+// (loginattempt carrierLocked). 한 토큰을 다른 계정 탐색에 실으면 그 요청이 토큰 주인 계정으로 붙어 계정별 결과가 섞인다.
+const explorationAPILogin = `Only if the target has no login page of its own (for example a JSON API without HTML pages), log in through the target's own login API with curl in Bash instead: send one registered username and password exactly as listed above to the login endpoint the target documents. The same limits apply to these logins, so read the API document for the login request shape before sending. Do not try other credentials or register accounts. Then explore that account's API with the token the login returned, sent the way the target documents (for example an Authorization header in curl). Use a token only for requests made as the account that received it; never send one account's token while exploring as another account.`
 
 // explorationAccountCoverage는 계정 문맥 바꾸기 도구가 있는 탐색 세션의 계정 순회 안내다. 2026-12-01 실제 회차 다섯 번 모두
 // switch_browser_account를 한 번도 부르지 않아 첫 계정(또는 로그인 없이)만 탐색했다. 문장은 #1052와 같게 둔다(합칠 때
