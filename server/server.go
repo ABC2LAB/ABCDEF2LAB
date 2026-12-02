@@ -327,6 +327,7 @@ func newServerConfiguredWithOptions(ctx context.Context, m *Manager, skillDir st
 	s.firstDiagnosis = startup.noAutomaticAdmission
 	s.firstDiagnosisPreparation = startup.preparationOnly
 	s.engine.firstDiagnosis = s.firstDiagnosis
+	s.engine.firstModelBudget = s.firstModelBudget
 	if startup.existingAuthOnly {
 		if err := s.bootstrapFirstDiagnosisAuth(); err != nil {
 			return nil, err
@@ -919,6 +920,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/init", s.authInit)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
 
 	mux.HandleFunc("GET /api/health", s.health)

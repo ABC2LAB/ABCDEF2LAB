@@ -84,12 +84,14 @@ var (
 	// 도구 이름은 등록된 식별자 모양만 싣는다(내장 도구 · mcp__서버__도구).
 	publicActivityTool = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$`)
 	// 작업자 이름은 엔진이 붙인 work#N만 그대로 싣는다(server/engine.go). 그 밖의 이름은 worker로 접는다.
+	// 자산 탐색 에이전트(exploration, server/exploration_pipeline.go)는 고정 이름이라 그대로 싣는다 — worker로 접으면 화면이
+	// 작업자와 가르지 못해 탐색 기록이 이름 없는 '작업자'로 보인다(2026-12-02 사용자).
 	publicActivityWorkName = regexp.MustCompile(`^work#[1-9][0-9]{0,3}$`)
 )
 
 func publicActivityWorker(name string) string {
 	switch name {
-	case "planner", "mainagent", "system":
+	case "planner", "mainagent", "system", "exploration":
 		return name
 	}
 	if publicActivityWorkName.MatchString(name) {
