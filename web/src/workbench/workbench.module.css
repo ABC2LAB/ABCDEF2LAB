@@ -2026,6 +2026,13 @@ a.ph:hover {
   text-align: right;
   overflow-wrap: anywhere;
 }
+/* 상태 카드 '이행점검' 줄: 버튼(또는 저장됨 딱지) 아래로 안내 · 실패 글이 오른쪽에 붙어 쌓인다 */
+.frows dd.fix-save {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
 /* 범위 확인 '제외' 거르기의 새 점검 제외 경로 패턴 */
 .exin {
   border: 1px dashed var(--rule-2);
