@@ -31,7 +31,7 @@ func newURLDiagnosisManagementHandler(ctx context.Context, pool *sql.DB, keyDir,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
-	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/login", s.authLoginWithRefresh)
 	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.Handle(diagnosisapi.URLBasePath+"/", management)

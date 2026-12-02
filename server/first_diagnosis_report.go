@@ -48,7 +48,7 @@ func NewFirstDiagnosisReportHandler(ctx context.Context, pool *sql.DB, keyDir, d
 	mux.HandleFunc("GET "+savedActivityPath, func(w http.ResponseWriter, r *http.Request) { s.serveSavedActivity(w, r, explorationID) })
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
-	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/login", s.authLoginWithRefresh)
 	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("GET /api/report/diagnostic", s.diagnosticReport)
