@@ -275,13 +275,23 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	return nil, plan
 }
 
-// declaredReadTypes는 관찰에 맞는 선언 종류다. 먼저 관찰 경로 틀(숫자·UUID·16진·긴 토큰 조각만 {id})로 맞추고, 하나도 맞지 않으면
-// 운영자가 선언한 조회 틀로 관찰한 구체 경로를 직접 맞춘다(R1). 낱말·인코딩 ID(예: `bookTitle77`, `a%20book`)는 틀 추정이 {id}로
+// declaredReadTypes는 관찰에 맞는 선언 종류다. 고정 조회 경로를 우선하고, 관찰 경로 틀(숫자·UUID·16진·긴 토큰 조각만 {id})로 맞춘다. 하나도 맞지 않으면
+// 운영자가 선언한 조회 틀로 관찰한 구체 경로를 직접 맞춘다(R1). 정확한 고정 조회 경로는 그보다 먼저 고른다. 낱말·인코딩 ID(예: `bookTitle77`, `a%20book`)는 틀 추정이 {id}로
 // 바꾸지 못하지만, 선언 틀의 {id} 자리에 정준 인코딩 조각 하나로 들어가면(`ObjectIDFromPath`) 그 종류의 객체 경로다. 이 대체 맞춤은
 // 읽기 기반 비교가 가능한 경로 ID 종류만 본다(쿼리 ID 종류는 고정 경로라 틀 맞춤에서 이미 맞고, 쿼리가 있던 요청은
 // readComparableObject가 경로 ID 객체로 묶지 않는다). 틀 맞춤이 하나라도 있으면 대체 맞춤을 하지 않는다(고정 경로 형제 우선).
 func declaredReadTypes(types []e3contract.TypeDeclaration, obs *candidateAccessObservationView) []e3contract.TypeDeclaration {
 	var matched []e3contract.TypeDeclaration
+	// 숫자형 고정 경로도 관찰 틀 추정에서 {id}로 바뀐다. 실제 경로가 고정 조회 선언과 정확히 같으면
+	// 일반 객체 틀보다 그 선언을 먼저 고른다(쿼리 ID 조회의 고정 경로 형제).
+	for _, t := range types {
+		if t.Read.IDQuery != "" && t.Read.PathTemplate == obs.Path {
+			matched = append(matched, t)
+		}
+	}
+	if len(matched) != 0 {
+		return matched
+	}
 	for _, t := range types {
 		if e3contract.PathPatternMatches(obs.Template, t.Read.PathTemplate) {
 			matched = append(matched, t)

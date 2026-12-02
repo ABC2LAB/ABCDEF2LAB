@@ -302,6 +302,17 @@ func TestObjectReadDeclaredTemplateMatchesWordAndEncodedIDs(t *testing.T) {
 	if len(w) != 0 || plan == nil || plan.object.ResourceType != "orderlookup" || plan.object.ObjectID != "a b" || plan.candidate.PathPattern != "/app/orders/lookup" {
 		t.Fatalf("쿼리 ID 형제: %v %+v", w, plan)
 	}
+	// 숫자형 고정 경로는 관찰 틀이 일반화되어도 실제 경로와 정확히 같은 선언이 우선이다.
+	numeric := e3contract.TypeDeclaration{Type: "ordernumericlookup", Sharing: e3contract.SharingOwnerOnly, OwnerOnlyFields: []string{"address"},
+		Read: e3contract.ReadSpec{PathTemplate: "/app/orders/123", IDQuery: "ref", DataPath: ".", OwnerPath: "UserId"}}
+	numericObs := observed("/app/orders/123", "ref=a+b", "ref")
+	if numericObs.Template != "/app/orders/{id}" {
+		t.Fatalf("숫자형 고정 경로의 관찰 틀 전제: %s", numericObs.Template)
+	}
+	got := declaredReadTypes(append(in.Types, numeric), numericObs)
+	if len(got) != 1 || got[0].Type != numeric.Type || readComparableObject(got, numericObs, 9).ResourceType != numeric.Type {
+		t.Fatalf("숫자형 고정 경로 형제가 우선하지 않음: %+v", got)
+	}
 	// 위험 인코딩 조각·쿼리가 붙은 경로 ID 요청은 묶지 않는다.
 	for _, obs := range []*candidateAccessObservationView{observed("/app/orders/a%2fb", ""), observed("/app/orders/orderAlpha", "x=1", "x"), observed("/app/orders/a/b", "")} {
 		if w, plan := b.accessReviewReadiness(job, obs, 9, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
