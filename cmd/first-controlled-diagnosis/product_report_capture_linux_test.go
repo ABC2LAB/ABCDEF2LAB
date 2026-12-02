@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -22,10 +23,12 @@ import (
 	"github.com/Autumn-27/artex/auditcheckpoint"
 	"github.com/Autumn-27/artex/auditkeys"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2checkpoint"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/evidencerevision"
+	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/reportcapture"
 	"github.com/Autumn-27/artex/reproduction"
 	"github.com/Autumn-27/artex/server"
@@ -36,6 +39,20 @@ import (
 type productReportFrame struct{ png []byte }
 
 type productReportTestAuthority struct{ job diagnosisprep.Job }
+
+type productFollowupAPIRoleEndpoint struct {
+	productReportTestAuthority
+	sources diagnosisprep.ProductFollowupSources
+}
+
+func (e productFollowupAPIRoleEndpoint) Call(ctx context.Context, r diagnosisprep.Request) (diagnosisprep.Response, error) {
+	if r.Command == diagnosisprep.ProductControl && r.Product != nil && r.Product.Operation == "followup_sources" &&
+		r.Product.JobID == e.job.ID && r.Principal == "ARTEX" {
+		return diagnosisprep.Response{Version: r.Version, RequestID: r.RequestID,
+			Product: &diagnosisprep.ProductResponse{FollowupSources: &e.sources}}, nil
+	}
+	return e.productReportTestAuthority.Call(ctx, r)
+}
 
 func (a productReportTestAuthority) Call(_ context.Context, r diagnosisprep.Request) (diagnosisprep.Response, error) {
 	if r.Command == diagnosisprep.ProductControl && r.Product.Operation == "target" && a.job.Scope != nil && r.Product.TargetID == a.job.Scope.TargetRef && r.Principal == "ARTEX" {
@@ -120,6 +137,9 @@ func TestProductReportCaptureReadsOwnedPostgres(t *testing.T) {
 	if installer.EnsureLLMUsageTable() != nil || installer.EnsureLLMRecordsTable() != nil {
 		t.Fatal("사용량 표 준비 실패")
 	}
+	if diagnosisflow.Migrate(t.Context(), installer.DB) != nil {
+		t.Fatal("제품 워크플로 표 준비 실패")
+	}
 	password := "synthetic-product-report-password"
 	for _, role := range []string{"product_runtime", "product_api", "product_model_writer"} {
 		if _, err := admin.Exec("CREATE ROLE " + ident(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'"); err != nil {
@@ -131,7 +151,7 @@ func TestProductReportCaptureReadsOwnedPostgres(t *testing.T) {
 		t.Fatal("새 head 역할 준비 실패", err)
 	}
 	created = append(created, "product_e2_head_writer")
-	if productGrantRoles(t.Context(), installer.DB, name) != nil {
+	if productGrantRoles(t.Context(), installer.DB, name, true) != nil {
 		t.Fatal("실제 제품 설치 권한 적용 실패")
 	}
 	// CI 소켓 DSN의 query user/password가 새 역할의 userinfo를 덮어쓰지 않게 한다.
@@ -257,6 +277,99 @@ func TestProductReportCaptureReadsOwnedPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal("제품 관리 서버 기동 실패", err)
 	}
+	t.Run("remediation-followup-request-product-api-role", func(t *testing.T) {
+		// The installed API role deliberately cannot read report-wide workflow or
+		// approval tables. The earlier handler returned followup_source_unavailable
+		// before writing a request because it read the full report with this pool.
+		var role string
+		var workflowRead, approvalRead bool
+		if err := apiPool.QueryRowContext(t.Context(), `SELECT current_user,
+			has_table_privilege(current_user,'diagnosis_workflows','SELECT'),
+			has_table_privilege(current_user,'request_approvals','SELECT')`).Scan(&role, &workflowRead, &approvalRead); err != nil ||
+			role != "product_api" || workflowRead || approvalRead {
+			t.Fatalf("API role boundary: role=%q workflow=%t approval=%t err=%v", role, workflowRead, approvalRead, err)
+		}
+		frozen := frozenForPolicySource(t, nil)
+		policyDigest := sha256.Sum256(frozen)
+		v := db.ProductVerdict{TaskID: row.ID,
+			Binding: db.ProductBinding{JobRef: job.ID, RunRef: "role-followup-run", E2PolicyRef: "role-e2-policy",
+				GenerationRef: "role-generation", InstanceRef: "role-instance",
+				Policy: db.ProductPolicySource{Ref: "declaration-" + job.ID, DigestSHA256: policyDigest, TargetApprovalRevision: "1"}},
+			Checkpoint:   &db.ProductCheckpoint{JournalID: "role-journal", Sequence: 2, MAC: strings.Repeat("c", 64)},
+			ResourceType: "note", ResourceRef: "note:" + strings.Repeat("b", 64), ModelTag: "synthetic-model",
+			Value: oracle.Confirmed, PolicyCheck: oracle.StateYes, IdentityCheck: oracle.StateYes, DataCheck: oracle.StateYes,
+			OracleReasons: []oracle.JudgeReason{oracle.ReasonPolicyDenyResolved},
+			Evidence:      []db.ProductEvidence{{CallRef: "role-call", AttemptID: "role-attempt", Sequence: 1}}, ObservedAt: time.Now().UTC()}
+		verdict, err := installer.RecordProductVerdict(t.Context(), v)
+		if err != nil || !verdict.Created {
+			t.Fatal("synthetic E3 source", err)
+		}
+		entry := "product-verdict-" + strconv.FormatInt(verdict.VerdictID, 10)
+		original, err := db.LoadDiagnosticRemediationSource(t.Context(), installer.DB, row.ID, entry)
+		if err != nil {
+			t.Fatal("synthetic remediation source", err)
+		}
+		record, err := installer.SaveDiagnosticRemediation(t.Context(), row.ID, entry, original.SourceDigest, nil)
+		if err != nil {
+			t.Fatal("synthetic remediation record", err)
+		}
+		completed := job
+		completed.State, completed.Phase, completed.Started, completed.DrainComplete, completed.ResultReady =
+			diagnosisprep.Completed, diagnosisprep.Report, true, true, true
+		completed.AuthorityState = diagnosisprep.AuthorityConsumed
+		completed.Scope = &diagnosisprep.Scope{TargetRef: "owned", ScopeRef: "scope-owned", Origin: "https://report.owned.test",
+			PathPrefixes: []string{"/"}, Methods: []string{"GET"}, QueryPolicy: "any", BodyPolicy: "bounded",
+			ApprovalMode: "installed_delegation", AttestationRef: "owned",
+			Budget:    diagnosisprep.Budget{Requests: 4, ModelRequests: 3, InputTokens: 30, OutputTokens: 20, DurationSeconds: 60},
+			ExpiresAt: time.Now().UTC().Add(time.Hour)}
+		runRecord, err := json.Marshal(map[string]any{"version": 1, "task_id": row.ID, "saved_at": time.Now().UTC(),
+			"run": map[string]any{"phase": "closed", "outcome": "completed", "drain_complete": true, "run_ref": "role-followup-run"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := installer.ExecContext(t.Context(), `INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
+			VALUES($1,'fact','confirmed','first_diagnosis_run_v1',$2::jsonb)`, row.ExplorationID, string(runRecord)); err != nil {
+			t.Fatal("synthetic completed run", err)
+		}
+		runs := t.TempDir()
+		if err := os.Chmod(runs, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(runs, job.ID), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runs, job.ID, productFrozenDeclarationFile), frozen, 0600); err != nil {
+			t.Fatal(err)
+		}
+		reader := productPreparationEndpoint{base: &policySourceBase{job: &completed},
+			product: &productRuntime{config: urlPreparationInstallation{RunsDir: runs}}}
+		sourcesRequest := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "role-followup-sources",
+			Command: diagnosisprep.ProductControl, Principal: "ARTEX",
+			Product: &diagnosisprep.ProductRequest{Operation: "followup_sources", JobID: job.ID}}
+		sources, err := reader.followupSourcesWithPool(t.Context(), sourcesRequest, runtimePool)
+		if err != nil || sources == nil || !sources.RunCompleted || len(sources.ConfirmedEntries) != 1 || sources.ConfirmedEntries[0] != entry {
+			t.Fatalf("runtime report source projection: %+v err=%v", sources, err)
+		}
+		endpoint := productFollowupAPIRoleEndpoint{productReportTestAuthority: productReportTestAuthority{job: completed},
+			sources: *sources}
+		h, err := server.NewProductDiagnosisHandler(t.Context(), apiPool, keyDir, dataDir, endpoint, upstream.URL, nil, nil)
+		if err != nil {
+			t.Fatal("product_api handler", err)
+		}
+		body, err := json.Marshal(map[string]any{"request_id": "synthetic-role-followup-001", "items": []map[string]any{{
+			"record_id": record.ID, "entry_id": entry, "original_digest": record.Bundle.InputDigest}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("POST", fmt.Sprintf("/api/product/tasks/%d/remediation-followups", row.ID), bytes.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+session.Token)
+		request.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, request)
+		if out.Code != 201 || !strings.Contains(out.Body.String(), `"state":"requested"`) {
+			t.Fatalf("product_api followup create: status=%d body=%s", out.Code, out.Body.String())
+		}
+	})
 	t.Run("remediation-followup-role", func(t *testing.T) {
 		_, err := installer.SaveDiagnosticRemediation(t.Context(), row.ID, entry, source.SourceDigest, nil)
 		if err != nil {

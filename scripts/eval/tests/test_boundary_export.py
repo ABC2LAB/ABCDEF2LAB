@@ -62,6 +62,24 @@ class BoundaryExportFixture(unittest.TestCase):
 
 
 class VerifiedRound(BoundaryExportFixture):
+    def test_login_contrast_rows_count_under_program(self):
+        # 경계가 스스로 보낸 로그인 대조 요청(계약 model-login-attempts.md §4, 2026-12-02)은 ingress program이다. 승인 대상
+        # 전달이라 계측기 explore 입구에도 닿고 대조(reconciliation)에 든다. 막은 대조 요청은 차단 집계에 program으로 든다.
+        rows = self.rows() + [bf.approved(6, "/d", KEY, status=401, ingress="program"), bf.denied(7, "cap_exhausted", ingress="program")]
+        meter_rows = self.meter_rows + [meter_row(4, "explore")]
+        meter_paths = self.meter_paths + [meter_path(4, "/d", "explore")]
+        block = self.verify(self.write(rows), meter_rows=meter_rows, meter_paths=meter_paths)
+        self.assertEqual(block["status"], "verified")
+        c = block["counters"]
+        self.assertEqual(c["forwarded"], {"approved": {"browser": 1, "direct": 1, "program": 1}, "external": {"browser": 1, "direct": 0, "program": 0}})
+        self.assertEqual(c["denied"]["by_ingress"], {"browser": 1, "direct": 1, "program": 1})
+        self.assertEqual(block["reconciliation"]["meter_explore_forwarded"], 3)
+        be.validate_block(block)
+
+    def test_unknown_ingress_rejected(self):
+        rows = self.rows() + [bf.approved(6, "/d", KEY, ingress="engine")]
+        self.assertCode("boundary_export_invalid", self.verify, self.write(rows))
+
     def test_counts_come_from_rows_and_denials_stay_separate(self):
         block = self.verify(self.write())
         self.assertEqual(block["status"], "verified")
@@ -75,6 +93,9 @@ class VerifiedRound(BoundaryExportFixture):
         self.assertEqual(block["reconciliation"], {"meter_explore_forwarded": 2, "meter_explore_rejected": 0, "boundary_only_forwarded": 0})
         self.assertEqual(block["closed_reason"], "completed")
         be.validate_block(block)
+        # 경계 로그인 대조 요청(program) 행이 없으면 집계 칸 모양은 그 전과 같다(이전 서명 원자료 재계산).
+        self.assertNotIn("program", c["forwarded"]["approved"])
+        self.assertNotIn("program", c["denied"]["by_ingress"])
         # E② 진단 차단·반복 차단 칸은 이 요약에 없다(합치지 않는다).
         self.assertNotIn("repeat", json.dumps(block))
         self.assertNotIn("e2", json.dumps(c))

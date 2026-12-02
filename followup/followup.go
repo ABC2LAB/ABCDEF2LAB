@@ -156,7 +156,9 @@ func Prepare(src Source, cur Current) (Plan, string) {
 		}
 		objectID = w.ObjectID
 	}
-	if objectID == "" || strings.ContainsAny(objectID, "/?#;{}") {
+	// E② exact-path authority deliberately rejects percent escapes. Refuse an
+	// object ID that would need escaping while planning, before approval or send.
+	if objectID == "" || strings.ContainsAny(objectID, "/?#;{}") || url.PathEscape(objectID) != objectID {
 		return Plan{}, ReasonOriginalRequestUnavailable
 	}
 	path := strings.Replace(decl.Read.PathTemplate, e3contract.IDPlaceholder, url.PathEscape(objectID), 1)

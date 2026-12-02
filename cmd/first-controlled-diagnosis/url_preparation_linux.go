@@ -108,6 +108,7 @@ const (
 	issueAccessReviewRun
 	// issueFunctionReviewRun은 기능 수준 후보의 읽기 전용 수직 비교(BFLA D1) 후속 실행이다. 선언은 신원 경로 때문에 동결한다.
 	issueFunctionReviewRun
+	issueRemediationFollowupRun
 )
 
 // reviewPurpose는 선언을 동결하는 후속 검토 발급인지다.

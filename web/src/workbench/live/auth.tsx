@@ -49,7 +49,7 @@ let runId = 0;
 const V2_SERVICE_UNAVAILABLE = 503;
 
 /**
- * 연결·세션 확인: readAuthStatus(설치 상태·연결) → restoreSession(이 탭 메모리의 토큰, 새로고침 뒤엔 없음) → 토큰 확인.
+ * 연결·세션 확인: readAuthStatus(설치 상태·연결) → restoreSession(이 탭 메모리의 토큰, 없으면 갱신 쿠키로 다시 받음) → 토큰 확인.
  * 토큰 확인은 v2 catalog(읽기 전용, 실행 요청 아님)를 먼저 본다. 성공이면 URL 진단 서버라 /api/tasks 를 부르지 않는다
  * (그 서버의 /api/tasks 는 하위 경로 리다이렉트라 개발 프록시와 맞물려 반복된다). 503 은 v2 준비 서비스만 안 되는
  * 상태라 ready 로 두고 화면이 '확인 불가'를 보인다. 그 밖(404·501·403·응답 계약 불일치 등)은 v2 가 아니므로 기존처럼
@@ -237,8 +237,8 @@ function LoginPanel() {
       <div className={s.sec}>
         <h2 className={s["lv-gate-h"]}>엔진 로그인</h2>
         <p className={s.help}>
-          실제 엔진 데이터를 보려면 엔진 관리자 계정으로 로그인하세요. 로그인은 이 탭에서만 유지됩니다. 새로고침하거나
-          새 탭을 열면 다시 로그인해야 합니다.
+          실제 엔진 데이터를 보려면 엔진 관리자 계정으로 로그인하세요. 새로고침하거나 새 탭을 열어도 로그인이
+          이어집니다. 로그아웃하면 다음에 열 때 다시 로그인합니다.
         </p>
       </div>
       <div className={s.field}>

@@ -211,7 +211,8 @@ function Harness({ initial = "dashboard" }: { initial?: View }) {
     </ShellContext.Provider>
   );
 }
-const posts = () => requests.filter((r) => r.method !== "GET" && !r.path.includes("/auth/login"));
+// 로그인 · 갱신 · 로그아웃(관리 화면 인증)은 진단 쓰기가 아니라 뺀다
+const posts = () => requests.filter((r) => r.method !== "GET" && !r.path.startsWith("/api/auth/"));
 const pick = async (name: string) => {
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(name) }));
   await waitFor(() => expect(useUrl.getState().job?.input.display_name).toBe(name));

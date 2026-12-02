@@ -174,6 +174,9 @@ type Limits struct {
 	MaxUnknown   uint64
 }
 type Config struct {
+	// FollowupOnly disables Worker/model and ordinary program transmission.
+	// A fresh plan-bound E② authority may use only BeginFollowupCall.
+	FollowupOnly bool `json:"-"`
 	// ModelInputGuard는 이 실행이 속한 회차의 모델 입력 보호 값 목록이다(modelguard, 보내기 전 검사). 있으면 확정 단계 표식을
 	// 등록할 때 표식을 먼저 이 목록에 넣고, 넣지 못하면 등록하지 않는다(그러면 표식 요청도 나가지 않는다). nil이면 넣지 않는다.
 	ModelInputGuard *modelguard.List `json:"-"`
@@ -247,6 +250,9 @@ const (
 	// ProgramLoginContrast는 모델 직접 로그인의 프로그램 대조 요청이다(docs/contracts/model-login-attempts.md §4). 모델이 이미
 	// 세션으로 GET한 정확한 URL을 세션 없이 한 번 다시 연다. GET만, 본문·인증 헤더 없이 보낸다.
 	ProgramLoginContrast ProgramCallKind = "login_contrast"
+	// 후속 이행점검은 별도 승인 계획에 결속한 새 실행에서만 여는 프로그램 호출이다.
+	ProgramFollowupLogin ProgramCallKind = "followup_login"
+	ProgramFollowupRead  ProgramCallKind = "followup_read"
 	ProgramE3Identity    ProgramCallKind = ProgramCallKind(PurposeE3Identity)
 	ProgramE3Create      ProgramCallKind = ProgramCallKind(PurposeE3Create)
 	ProgramE3Read        ProgramCallKind = ProgramCallKind(PurposeE3Read)
@@ -257,7 +263,12 @@ const (
 
 // Valid는 현재 영수증·저널에서 인정하는 프로그램 호출만 판별한다.
 func (k ProgramCallKind) Valid() bool {
-	return k == ProgramAuthPrep || k == ProgramRefreshSession || k == ProgramLoginContrast
+	return k == ProgramAuthPrep || k == ProgramRefreshSession || k == ProgramLoginContrast ||
+		k == ProgramFollowupLogin || k == ProgramFollowupRead
+}
+
+func (k ProgramCallKind) isFollowup() bool {
+	return k == ProgramFollowupLogin || k == ProgramFollowupRead
 }
 
 func (k ProgramCallKind) isE3() bool {

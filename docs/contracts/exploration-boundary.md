@@ -57,7 +57,7 @@
 | `session_ref`·`seq`·`at` | 세션과 순번, 시각 |
 | `decision` | `forwarded` 또는 `denied` |
 | `reason` | 막은 이유. `out_of_scope_origin`, `out_of_scope_path`, `method_not_approved`, `risky_path`, `internal_address`, `metadata_address`, `control_endpoint`, `external_blocked_local`, `external_direct`, `external_navigation`, `external_method`, `cap_exhausted`, `session_closed`, `target_ended`, `ws_read_only`, `protocol_unsupported`, `login_attempts_exhausted`(같은 아이디 연속 실패 상한), `login_verification_pending`(그 계정의 예외 로그인 판정 대기 중), `browser_account_in_use`(같은 브라우저 문맥에 다른 등록 계정이 로그인해 있음) |
-| `ingress` | `browser`·`direct` |
+| `ingress` | `browser`·`direct`·`program`(경계가 스스로 보낸 로그인 대조 요청, [모델 로그인 계약](model-login-attempts.md) §4. 리슨 입구가 아니라 프록시 요청으로는 만들 수 없다. 평가 원자료 집계는 이 행이 있을 때만 `program` 칸을 둔다) |
 | `dest_class` | `approved`·`external`·`internal`·`metadata`·`control` |
 | `method`·`status`·`bytes` | 메서드, 응답 상태, 응답 바이트 수 |
 | `path_pattern` | 승인 대상 요청만. 계측기와 같은 가림(path-mask/v2). 평가·수용시험 회차에서는 계측기와 같은 키로 가린다. 제품 회차는 키 없는 표시용 패턴(값 조각만 `{id}`)이라 `{id}` 규칙에 걸리지 않는 짧은 토큰·계정명 조각이 원문으로 남을 수 있다(한계). 그래서 제품 회차의 경계 기록은 보호 저장소에만 두고 운영자 화면에서만 보이며, 모델 입력·공유 보고서·export에는 그대로 넣지 않는다(넣을 때는 DLP를 거친다) |
