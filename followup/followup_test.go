@@ -87,6 +87,7 @@ func TestPrepareRefusals(t *testing.T) {
 			s.Writes = append(s.Writes, e3contract.ConfirmationWrite{ResourceType: "book", Outcome: e3contract.WriteCreated, ObjectID: "e3id-other"})
 		}, ReasonOriginalRequestUnavailable},
 		"id with slash":     {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "a/b" }, ReasonOriginalRequestUnavailable},
+		"id needing escape": {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "my book" }, ReasonOriginalRequestUnavailable},
 		"read out of scope": {func(_ *Source, c *Current) { c.Allows = func(m, p string) bool { return p == "/me" } }, ReasonScopeChanged},
 		"identity out of scope": {func(_ *Source, c *Current) {
 			c.Allows = func(m, p string) bool { return strings.HasPrefix(p, "/books/v1/") }

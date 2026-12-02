@@ -14,8 +14,10 @@ import { useShell, type View } from "../shell";
 import { Icon } from "../ui/icons";
 import s from "../workbench.module.css";
 import { useHiddenRunIDs } from "./hiddenRuns";
-import { clockOf } from "./map";
+import { clockOf, fmtDur } from "./map";
+import { useNow } from "./parts";
 import { runModeText, useRunInput } from "./runInput";
+import { runElapsedSec } from "./runTiming";
 import { selectUrlRun, useUrl } from "./urlDiagnosis";
 import { scanViewFor, URL_ENDED_STATES, URL_PRESTART_STATES, urlHost, urlStateText } from "./urlMap";
 import { useUrlRuns } from "./urlRunList";
@@ -44,16 +46,35 @@ export function LiveRailBadge() {
   ) : null;
 }
 
-/** 레일 줄 아래 글: 탐색 단계가 있으면 그 단계, 없으면 서버 상태 · 단계. */
+/** 레일의 경과 글을 다시 세는 주기(ms). 분 단위로 보여 이 간격이면 충분하다 */
+const RAIL_ELAPSED_TICK_MS = 30_000;
+const MINUTE_SEC = 60;
+
+/**
+ * 진행 중인 점검의 경과 글('경과 12분', 사용자 12/02 — 왼쪽 목록에서 얼마나 점검했는지 보이게). 서버가 확인한 시작 시각이
+ * 있고 실행 중일 때만(runElapsedSec — 시작 전 · 끝난 점검 · 결과 불명은 null). 1분이 안 됐으면 초를 세지 않고 '1분 미만'
+ */
+export function railElapsedText(
+  run: Pick<URLRunSummary, "state" | "started" | "started_at" | "finished_at"> | null | undefined,
+  now: number,
+): string | null {
+  const sec = runElapsedSec(run, now);
+  if (sec === null) return null;
+  return sec < MINUTE_SEC ? "경과 1분 미만" : `경과 ${fmtDur(sec)}`;
+}
+
+/** 레일 줄 아래 글: 탐색 단계가 있으면 그 단계, 없으면 서버 상태 · 단계. 진행 중이면 끝에 경과 */
 function useRowSub(): string {
+  const now = useNow(RAIL_ELAPSED_TICK_MS);
   const job = useUrl((st) => st.job);
   const flow = useUrl((st) => st.flow);
   const verified = useUrl((st) => st.verified);
   const busy = useUrl((st) => st.busy);
   if (!job) return busy ? "상태 확인 중" : "상태 미확인";
   if (!verified) return urlStateText(job.state, false);
+  const elapsed = railElapsedText(job, now);
   if (flow && !URL_ENDED_STATES.includes(job.state))
-    return `${flowStageText[flow.stage]}${flow.paused ? " · 일시정지" : ""}`;
+    return [`${flowStageText[flow.stage]}${flow.paused ? " · 일시정지" : ""}`, elapsed].filter(Boolean).join(" · ");
   if (URL_ENDED_STATES.includes(job.state))
     return [
       urlStateText(job.state),
@@ -63,7 +84,7 @@ function useRowSub(): string {
       .filter(Boolean)
       .join(" · ");
   if (URL_PRESTART_STATES.includes(job.state)) return urlStateText(job.state);
-  return `${urlStateText(job.state)} · ${urlPhaseLabels[job.phase]}`;
+  return [`${urlStateText(job.state)} · ${urlPhaseLabels[job.phase]}`, elapsed].filter(Boolean).join(" · ");
 }
 
 /** 레일 묶음 하나: 머리를 누르면 아래 목록을 접고 펼친다(이 브라우저에 기억). 접어도 건수는 보인다. */
@@ -129,15 +150,17 @@ function ServerRunRow({ run, list }: { run: URLRunSummary; list: View }) {
   const owner = useUrlRuns((st) => st.owner);
   const writeBusy = useUrl((st) => st.writeBusy);
   const info = useRunInput(run.id, owner);
+  const now = useNow(RAIL_ELAPSED_TICK_MS);
   const name = run.display_name?.trim();
   let title = run.task_id ? `작업 ${run.task_id}` : "점검";
   if (info) title = info.host;
   else if (name) title = name;
-  // 같은 주소 점검을 구분하게 진단 모드 · 시작 시각을 붙인다(사용자 11/24)
+  // 같은 주소 점검을 구분하게 진단 모드 · 시작 시각을 붙인다(사용자 11/24). 진행 중이면 시작 시각 자리에 경과를 둔다
+  // (사용자 12/02 — 한 줄이 길어지지 않게 둘 중 하나만)
   const sub = [
     urlStateText(run.state),
     info?.mode,
-    run.started_at ? clockOf(run.started_at).slice(0, 5) : null,
+    railElapsedText(run, now) ?? (run.started_at ? clockOf(run.started_at).slice(0, 5) : null),
     // 끝난 점검의 승인 만료엔 '확인 필요'를 붙이지 않는다(승인 만료 뒤 서버가 끝난 점검까지 켠다, 사용자 11/24). 철회 ·
     // 변경 · 불명은 끝난 점검에도 붙인다 — '점검 완료'로만 보이면 정상 성공처럼 읽힌다(product-run-list 계약 화면 3, #917 리뷰 P2)
     run.action_required && !(endedURLRun(run) && run.approval_status === "expired") ? "확인 필요" : null,

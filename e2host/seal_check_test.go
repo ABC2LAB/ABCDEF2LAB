@@ -193,6 +193,41 @@ func TestHostObservedAtRejectsE3Result(t *testing.T) {
 	}
 }
 
+func TestHostFollowupObservedAtOnlyProgramAndPlanBoundRun(t *testing.T) {
+	host, _, scope := fixture(t)
+	scope.CaseRef = "followup-" + strings.Repeat("a", 64)
+	session, err := host.Open(t.Context(), scope, "revision-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, result := hostSentEvents(scope)
+	intent.IntentID, result.IntentID = 0, 0
+	intent.Program, result.Program = e2proxy.ProgramFollowupRead, e2proxy.ProgramFollowupRead
+	if err := session.Record(t.Context(), intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Record(t.Context(), result); err != nil {
+		t.Fatal(err)
+	}
+	ref := ObservationRef{CallRef: result.CallRef, AttemptID: result.AttemptID, Sequence: result.Sequence, Program: e2proxy.ProgramFollowupRead}
+	if _, err := session.ObservedAt(t.Context(), ref); !errors.Is(err, ErrBindingMismatch) {
+		t.Fatalf("ordinary observation accepted a followup program: %v", err)
+	}
+	wrong := ref
+	wrong.Program = e2proxy.ProgramFollowupLogin
+	if _, err := session.FollowupObservedAt(t.Context(), wrong); !errors.Is(err, ErrBindingMismatch) {
+		t.Fatalf("wrong program attested: %v", err)
+	}
+	verified, err := session.FollowupObservedAt(t.Context(), ref)
+	if err != nil || verified.Event.Program != e2proxy.ProgramFollowupRead || verified.Checkpoint.Scope != scope {
+		t.Fatalf("plan-bound followup result unavailable: %v", err)
+	}
+	seal, err := session.SealChecked(t.Context())
+	if err != nil || seal == nil || len(seal.Checks) != 1 || !seal.Checks[0].Included {
+		t.Fatalf("followup proof not sealed: %v %v", err, seal)
+	}
+}
+
 // 내준 근거가 봉인 저널의 앞부분이 아니면(되감기·다른 분기) 포함 실패다. 실제 저널은 Host만 쓰므로 목록에 위조
 // 체크포인트를 넣어 같은 판정 경로를 고정한다.
 func TestHostSealCheckRejectsCheckpointOutsideSealedChain(t *testing.T) {
