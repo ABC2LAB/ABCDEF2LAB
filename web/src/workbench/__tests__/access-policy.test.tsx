@@ -153,7 +153,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     ).toBeInTheDocument();
     fireEvent.click(within(box).getByLabelText("조회 전용 기능 확인"));
     api.mockResolvedValueOnce(fnAvailable(true) as never);
-    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있어요" }));
     await waitFor(() => expect(within(box).getByText(/조회 전용 기능으로 확인/)).toBeInTheDocument());
     expect(api).toHaveBeenLastCalledWith(
       "/api/tasks/9/candidates/7/access-policy",
@@ -181,7 +181,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
       data_paths: ["summary", "users"],
       policy: { ...fnAvailable(true).policy, data_path: "users" },
     } as never);
-    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있어요" }));
     await waitFor(() => expect(within(box).getByText(/비교 위치 users/)).toBeInTheDocument());
     expect(api).toHaveBeenLastCalledWith(
       "/api/tasks/9/candidates/7/access-policy",
@@ -210,7 +210,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     const box = await screen.findByRole("region", { name: "권한 정책 확인" });
     expect((within(box).getByLabelText("관리자 전용 데이터 위치") as HTMLSelectElement).value).toBe("");
     api.mockResolvedValueOnce(fnAvailable(true) as never);
-    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있어요" }));
     await waitFor(() =>
       expect(api).toHaveBeenLastCalledWith(
         "/api/tasks/9/candidates/7/access-policy",
@@ -233,7 +233,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(within(box).getByText(/조회 전용인지 확인되지 않음/)).toBeInTheDocument();
     fireEvent.click(within(box).getByLabelText("조회 전용 기능 확인"));
     api.mockResolvedValueOnce(fnAvailable(true) as never);
-    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있어요" }));
     await waitFor(() =>
       expect(api).toHaveBeenLastCalledWith(
         "/api/tasks/9/candidates/7/access-policy",
@@ -256,7 +256,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     fireEvent.click(within(box).getByRole("button", { name: "정책 바꾸기" }));
     expect(within(box).getByLabelText("조회 전용 기능 확인")).toBeChecked();
     api.mockResolvedValueOnce(fnAvailable(true) as never);
-    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "관리자만 사용할 수 있어요" }));
     await waitFor(() =>
       expect(api).toHaveBeenLastCalledWith(
         "/api/tasks/9/candidates/7/access-policy",
@@ -278,13 +278,13 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     const box = await screen.findByRole("region", { name: "권한 정책 확인" });
     expect(within(box).getByText("정책 확인 필요")).toBeInTheDocument();
     expect(within(box).getByText("GET /api/Orders/5")).toBeInTheDocument();
-    expect(within(box).getByText(/tester-b\(일반 사용자\) 세션/)).toBeInTheDocument();
+    expect(within(box).getByText(/tester-b\(일반 회원\) 세션/)).toBeInTheDocument();
     expect(
       within(box).getByText("이 GET /api/Orders/{id} 객체는 정상적으로 누가 볼 수 있어야 하나요?"),
     ).toBeInTheDocument();
     api.mockResolvedValueOnce(available() as never);
     fireEvent.change(within(box).getByLabelText("정책 메모(선택)"), { target: { value: "주문은 본인만" } });
-    fireEvent.click(within(box).getByRole("button", { name: "소유자만 볼 수 있습니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "소유자만 볼 수 있어요" }));
     await waitFor(() => expect(within(box).getByText("정책 확인됨")).toBeInTheDocument());
     expect(api).toHaveBeenLastCalledWith(
       "/api/tasks/9/candidates/7/access-policy",
@@ -307,7 +307,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
       ...available("public"),
       policy: { ...available("public").policy, supersedes: `ap-${"1".repeat(32)}` },
     } as never);
-    fireEvent.click(within(box).getByRole("button", { name: "누구나 볼 수 있는 정보입니다" }));
+    fireEvent.click(within(box).getByRole("button", { name: "누구나 볼 수 있는 정보예요" }));
     await waitFor(() =>
       expect(api).toHaveBeenLastCalledWith(
         "/api/tasks/9/candidates/7/access-policy",

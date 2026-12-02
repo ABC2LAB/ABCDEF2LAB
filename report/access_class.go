@@ -46,7 +46,7 @@ func (c DiagnosticAccessClass) Label() string {
 // Text는 분류와 그 출처 한 줄이다.
 func (c DiagnosticAccessClass) Text() string {
 	if c.Source == AccessClassFromProgram {
-		return c.Label() + " — 후속 검토가 실제로 비교한 종류"
+		return c.Label() + " — 재현 검증이 실제로 비교한 종류"
 	}
 	return c.Label() + " — 최초 후보 표기(미검증)"
 }
@@ -66,7 +66,7 @@ type DiagnosticAccessReview struct {
 var accessPolicyChoiceText = map[string]string{
 	"owner_only": "소유자만 볼 수 있음", "same_org": "같은 조직의 사용자도 볼 수 있음",
 	"delegated": "지정된 관리자 또는 위임받은 사용자도 볼 수 있음", "public": "누구나 볼 수 있음", "other": "다른 정책이 적용됨",
-	"admin_only": "관리자만 사용할 수 있음", "role_specific": "특정 역할의 일반 사용자도 사용할 수 있음",
+	"admin_only": "관리자만 사용할 수 있음", "role_specific": "특정 역할의 일반 회원도 사용할 수 있음",
 	"any_authenticated": "로그인한 모든 사용자가 사용할 수 있음",
 }
 
@@ -139,16 +139,16 @@ func (e DiagnosticEntry) AccessStateText() string {
 		case "confirmed":
 			return "확정 · 프로그램(E③)"
 		case "negative":
-			return "정상 허용 · 프로그램(E③)"
+			return "정책상 허용 · 프로그램(E③)"
 		}
 		return "판단 불가 · 근거 부족"
 	case "cancelled":
 		if v.Reason == "user_cancelled" {
 			// 운영자 취소(R3)는 판정이 아니다. 후보는 의심 그대로다.
-			return "취약 의심 · 미재현(운영자가 후속 검토를 취소함)"
+			return "취약 의심 · 미재현(운영자가 재현 검증을 취소함)"
 		}
 	}
-	return "판단 불가 · 후속 검토가 판정 없이 끝남(취약 의심 유지)"
+	return "판단 불가 · 재현 검증이 판정 없이 끝남(취약 의심 유지)"
 }
 
 // AccessSendText는 사용자가 고른 뒤 새 재현 요청을 보냈는지다. e3/v1은 저장 근거만으로 판정하지 않는다.
@@ -171,10 +171,10 @@ var accessReasonText = map[string]string{
 	"e3_access_denied":      "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
 	"e3_undecidable":        "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
 	"e3_not_run":            "확정 단계가 돌지 못함(조건·계정·대상 상태)",
-	"e3_candidate_unlinked": "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
+	"e3_candidate_unlinked": "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
 	"execution_failed":      "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
 	"execution_interrupted": "후속 실행이 끊김(자동으로 다시 보내지 않음)",
-	"user_cancelled":        "운영자가 후속 검토를 취소함(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음)",
+	"user_cancelled":        "운영자가 재현 검증을 취소함(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음)",
 }
 
 // AccessReasonText는 접근통제 후속 검토의 최종 사유 한 줄이다(코드와 문구를 함께 남긴다).

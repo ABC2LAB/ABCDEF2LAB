@@ -37,7 +37,7 @@ const CELL_ORDER: readonly AccessCellState[] = [
 ];
 
 const columnText = (c: string) => {
-  if (c === ANONYMOUS_COLUMN) return "자격 헤더 없음";
+  if (c === ANONYMOUS_COLUMN) return "비로그인";
   if (c === NOT_SENT_COLUMN) return "보내지 않음";
   return c;
 };
@@ -47,7 +47,19 @@ const roleText = (a: AccountCoverage["accounts"][number]) => {
   return a.role ? ROLE_TEXT[a.role] : "미지정";
 };
 
-const authText = (v: string) => (v ? ((ACCOUNT_AUTH_LABEL as Record<string, string>)[v] ?? v) : "기록 없음");
+/** 로그인 결과 글. 계정별 현황만 내는 '로그인 기록 확인 불가'(history_unavailable)를 더한다 — 파서가 목록 밖 값은 받지 않는다 */
+const AUTH_TEXT: Readonly<Record<string, string>> = {
+  ...ACCOUNT_AUTH_LABEL,
+  history_unavailable: "로그인 기록 확인 불가",
+};
+const authText = (v: string) => (v ? (AUTH_TEXT[v] ?? v) : "기록 없음");
+
+/**
+ * 탐색 칸: 상태 · 요청 수 · 그중 그 계정 세션으로 확인된 요청 수. 로그인 직후 확인 요청 1건만으로도 서버가 '탐색함'으로 셀 수 있어
+ * (#1052 리뷰 P3-1), 확인 요청 수를 같이 보여 '탐색함'이 넓은 탐색으로 읽히지 않게 한다.
+ */
+export const explorationText = (e: NonNullable<AccountCoverage["accounts"][number]["exploration"]>): string =>
+  `${EXPLORE_STATE_TEXT[e.state] ?? e.state} · 요청 ${e.requests} · 그 계정 세션 확인 ${e.confirmedRequests}`;
 
 const accountLoginText = (a: AccountCoverage["accounts"][number]) => {
   const exploration = a.exploration?.auth ?? "";
@@ -153,11 +165,7 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
                   </th>
                   <td style={tdStyle}>{roleText(a)}</td>
                   <td style={tdStyle}>{accountLoginText(a)}</td>
-                  <td style={tdStyle}>
-                    {a.exploration
-                      ? `${EXPLORE_STATE_TEXT[a.exploration.state] ?? a.exploration.state} · 요청 ${a.exploration.requests}`
-                      : "모름"}
-                  </td>
+                  <td style={tdStyle}>{a.exploration ? explorationText(a.exploration) : "모름"}</td>
                   <td style={tdStyle}>
                     {c.journal === "invalid"
                       ? "기록 확인 불가"
@@ -225,7 +233,7 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
             c.exploration.mixedSessions ? `탐색에서 세션이 섞인 요청 ${c.exploration.mixedSessions}건` : "",
           ]
             .filter(Boolean)
-            .join(" · ") || "모든 요청이 한 계정 또는 자격 헤더 없음으로 귀속됐습니다."}
+            .join(" · ") || "모든 요청이 한 계정 또는 비로그인으로 귀속됐습니다."}
         </p>
       )}
     </>
