@@ -3032,10 +3032,17 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     });
     mount("live");
     const insp = await screen.findByRole("complementary", { name: "진행 요약" });
+    // 남은 시간은 머리의 [일시정지] [종료] 밑(단계 줄 오른쪽 끝)에 있고 오른쪽 점검 정보에는 없다(사용자 12/02)
+    const head = screen.getByRole("banner");
     // 브라우저 시계로 셌다면 10분 30초가 남은 것처럼 보였을 것
     await waitFor(() =>
-      expect(within(insp).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
+      expect(within(head).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
     );
+    expect(
+      within(head).getByRole("button", { name: /종료/ }).compareDocumentPosition(within(head).getByText("남은 시간")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(insp).queryByText("남은 시간")).toBeNull();
     expect(within(insp).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 아직 기록 전");
     expect(within(insp).queryByText(/꺼짐/)).toBeNull();
     // 같은 값이 대시보드 상세(요약 패널)에도
@@ -3081,6 +3088,8 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const insp = await screen.findByRole("complementary", { name: "진행 요약" });
     await within(insp).findByText("점검 정보");
     expect(within(insp).queryByText("남은 시간")).toBeNull();
+    // 시간 상한이 없는 회차는 머리에도 남은 시간 자리를 두지 않는다
+    expect(within(screen.getByRole("banner")).queryByText("남은 시간")).toBeNull();
     expect(within(insp).queryByText("확정 단계")).toBeNull();
   });
 

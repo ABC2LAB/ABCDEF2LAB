@@ -1038,6 +1038,20 @@
   margin-top: 12px;
   padding-bottom: 4px;
 }
+/* 점검 진행 머리의 남은 시간([일시정지] [종료] 밑, 사용자 12/02): 이름은 옅게, 값은 또렷하게 한 줄 */
+.vh-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.vh-left b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .ph {
   display: flex;
   align-items: center;

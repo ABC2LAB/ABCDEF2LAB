@@ -95,7 +95,9 @@ import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
+  RunTimeLeft,
   reasonText,
+  runTimeTicking,
   UrlFacts,
   UrlHead,
   UrlNotices,
@@ -947,6 +949,8 @@ export function UrlLiveLive() {
             <InspOpenButton>진행 요약</InspOpenButton>
           </>
         }
+        // 남은 시간은 [일시정지] [종료] 밑(단계 줄 오른쪽 끝)에 — 셀 수 있는 회차만(사용자 12/02)
+        phaseActs={runTimeTicking(job) ? <RunTimeLeft job={job} /> : undefined}
       />
       <div className={s.vb}>
         <div className={s.vm}>
