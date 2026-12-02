@@ -54,7 +54,11 @@ async function ensureSession(): Promise<Session | null> {
   return session;
 }
 
-/** 로그아웃이 보낸 쿠키 지우기 요청. 다음 로그인은 이것이 끝난 뒤 보내 늦게 온 지우기가 새 쿠키를 지우지 않게 한다. */
+/**
+ * 로그아웃이 보낸 쿠키 지우기 요청. 갱신은 이것이 끝난 뒤 보내 지워질 쿠키로 로그인을 되살리지 않게 한다.
+ * 로그인은 기다리지 않는다(로그아웃 응답이 안 와도 로그인은 되어야 한다). 늦은 지우기가 새 쿠키를 지우면 새로고침 때
+ * 다시 로그인할 뿐이다.
+ */
 let pendingLogout: Promise<void> = Promise.resolve();
 /** 겹쳐 부른 세션 복원은 갱신 요청 하나를 같이 기다린다. */
 let pendingRefresh: Promise<boolean> | null = null;
@@ -74,23 +78,18 @@ function sendLogout(): Promise<void> {
 
 /** 갱신 쿠키로 접근 토큰을 다시 받는다. 쿠키가 없거나 무효 · 갱신 경로가 없는 서버 · 연결 실패는 모두 false(다시 로그인). */
 async function refreshSession(): Promise<boolean> {
-  const generation = loginGeneration;
   await pendingLogout;
-  if (generation !== loginGeneration) return session !== null;
-  let res: Response;
-  try {
-    res = await fetch("/api/auth/refresh", { method: "POST", cache: "no-store" });
-  } catch {
-    return false;
-  }
-  if (!res.ok) return false;
+  // 기다리는 사이 사람이 로그인했으면 그 세션을 따른다(갱신을 보내지 않음).
+  if (session) return true;
+  const generation = loginGeneration;
   let token: unknown;
   try {
-    token = ((await res.json()) as { token?: unknown })?.token;
+    const res = await fetch("/api/auth/refresh", { method: "POST", cache: "no-store" });
+    if (res.ok) token = ((await res.json()) as { token?: unknown })?.token;
   } catch {
-    return false;
+    // 연결 실패 · 비 JSON 은 갱신 실패다(로그인 화면).
   }
-  // 기다리는 사이 로그인 · 로그아웃이 있었으면 그쪽 결과를 따른다.
+  // 응답을 기다리는 사이 로그인 · 로그아웃이 있었으면 받은 토큰은 버리고 지금 세션을 따른다.
   if (generation !== loginGeneration || session) return session !== null;
   if (typeof token !== "string" || !token) return false;
   startSession(token);
@@ -195,8 +194,6 @@ export async function restoreSession(): Promise<boolean> {
 /** 연결 실패는 status 0 인 ApiError 로 알린다. 실패한 시도는 세션을 남기지 않는다. */
 export async function signIn(username: string, password: string): Promise<void> {
   const generation = ++loginGeneration;
-  await pendingLogout;
-  if (generation !== loginGeneration) throw new ApiError(409, "authentication_changed");
   let res: Response;
   try {
     res = await fetch("/api/auth/login", {

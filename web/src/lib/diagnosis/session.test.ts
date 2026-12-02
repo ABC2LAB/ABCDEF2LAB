@@ -285,7 +285,7 @@ describe("로그인 세션", () => {
     expect(browser.refreshCookie).toBe(false);
   });
 
-  it("로그아웃 응답이 오기 전에 다시 로그인해도 지우기가 새 쿠키를 지우지 않는다", async () => {
+  it("로그아웃 응답이 늦어도 다시 로그인은 기다리지 않고, 갱신은 지우기가 끝난 뒤 보낸다", async () => {
     let finishLogout: (response: Response) => void = () => undefined;
     const order: string[] = [];
     vi.stubGlobal("fetch", (path: string) => {
@@ -294,15 +294,17 @@ describe("로그인 세션", () => {
         return new Promise<Response>((resolve) => {
           finishLogout = resolve;
         });
+      if (path === "/api/auth/refresh") return Promise.resolve(json(401, { error: "unauthorized" }));
       return Promise.resolve(json(200, { token: "issued" }));
     });
     const api = await freshApi();
     api.signOut();
-    const login = api.signIn("ABC2LAB", "right");
-    await Promise.resolve();
-    expect(order).toEqual(["/api/auth/logout"]);
+    const restoring = api.restoreSession();
+    await api.signIn("ABC2LAB", "right");
+    expect(order).toEqual(["/api/auth/logout", "/api/auth/login"]);
     finishLogout(new Response(null, { status: 204 }));
-    await login;
+    // 로그인이 먼저 끝났으므로 갱신 결과가 아니라 그 세션을 따른다
+    await expect(restoring).resolves.toBe(true);
     expect(order).toEqual(["/api/auth/logout", "/api/auth/login"]);
   });
 });

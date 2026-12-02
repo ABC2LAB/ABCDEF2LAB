@@ -191,14 +191,16 @@ describe("읽기 전용 HTTP 경계와 세션 경쟁", () => {
   });
   it("로그아웃 이후 늦은 로그인 응답으로 세션을 다시 만들지 않는다", async () => {
     let finish: (value: Response) => void = () => undefined;
+    // 로그인만 붙잡는다. 로그아웃(갱신 쿠키 지우기) · 갱신(쿠키 없음)은 바로 답한다.
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            finish = resolve;
-          }),
-      ),
+      vi.fn((path: string) => {
+        if (path === "/api/auth/logout") return Promise.resolve(new Response(null, { status: 204 }));
+        if (path === "/api/auth/refresh") return Promise.resolve(new Response("{}", { status: 401 }));
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      }),
     );
     const signing = signIn("operator", "synthetic-password");
     signOut();
