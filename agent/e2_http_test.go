@@ -927,7 +927,7 @@ func TestE2HTTPPlannerOptionsRemoveSDKBypassToolsAndBoundTaskTime(t *testing.T) 
 	}
 	// Todos(TodoWrite)와 마무리 턴은 원본처럼 남는다(C26). 둘 다 대상 송신 경로가 없다.
 	if opts.EnableWebFetch || opts.EnableWebSearch || !opts.DisableBackgroundTasks || opts.Todos != todos || len(opts.BashEnv) > 0 || opts.MaxTurns != E2HTTPPlannerDefaultTurns || opts.MaxDuration != E2HTTPPlannerDefaultDuration ||
-		opts.Settlement == nil || opts.Settlement.Prompt != plannerWrapUpDefault || len(opts.Settlement.DisabledTools) != 0 || opts.Settlement.PromptByReason != nil {
+		opts.Settlement == nil || opts.Settlement.Prompt != e2HTTPPlannerRoundWrapUpPrompt || len(opts.Settlement.DisabledTools) != 0 || opts.Settlement.PromptByReason != nil {
 		t.Fatalf("unsafe planner options: maxTurns=%d duration=%v background=%v", opts.MaxTurns, opts.MaxDuration, opts.DisableBackgroundTasks)
 	}
 	session := agentcore.NewSession(opts)
@@ -945,6 +945,7 @@ func TestE2HTTPPlannerOptionsRemoveSDKBypassToolsAndBoundTaskTime(t *testing.T) 
 
 // 마무리 턴의 종류(C26): task 기한이 이번 Plan을 실제로 자를 때만 시간 종료를 "작업 종료" 마무리로 보고, Plan
 // 시간 상한으로 끝나면 "이번 라운드만 끝" 마무리다. 원본 Planner는 자체 시간 상한이 없어 기한만 있으면 늘 작업 종료로 본다.
+// "이번 라운드만 끝" 마무리에는 prove_goal 권유가 없고(12/2 VAmPI 조기 마감), 작업 종료 마무리는 원본 그대로다.
 func TestE2HTTPPlannerWrapUpFollowsBindingLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -961,11 +962,14 @@ func TestE2HTTPPlannerWrapUpFollowsBindingLimit(t *testing.T) {
 				ctx = WithTaskClock(ctx, TaskClock{DeadlineUnix: time.Now().Add(tc.deadlineAfter).Unix()})
 			}
 			opts := agentcore.Options{Provider: &e2WorkerProvider{rawError: true}}
-			if err := constrainE2HTTPPlannerOptions(ctx, &opts); err != nil || opts.Settlement == nil || opts.Settlement.Prompt != plannerWrapUpDefault {
+			if err := constrainE2HTTPPlannerOptions(ctx, &opts); err != nil || opts.Settlement == nil || opts.Settlement.Prompt != e2HTTPPlannerRoundWrapUpPrompt {
 				t.Fatalf("err=%v settlement=%+v", err, opts.Settlement)
 			}
+			if strings.Contains(opts.Settlement.Prompt, "prove_goal") || strings.Contains(opts.Settlement.PromptByReason[harness.ReasonMaxTurns], "prove_goal") {
+				t.Fatal("round wrap-up still recommends prove_goal")
+			}
 			timeoutPrompt, taskEnd := opts.Settlement.PromptByReason[harness.ReasonTimeout]
-			if taskEnd != tc.wantTaskEnd || taskEnd && (timeoutPrompt != plannerTaskTimeoutDefault || opts.Settlement.PromptByReason[harness.ReasonMaxTurns] != plannerWrapUpDefault || opts.MaxDuration > tc.deadlineAfter) {
+			if taskEnd != tc.wantTaskEnd || taskEnd && (timeoutPrompt != plannerTaskTimeoutDefault || !strings.Contains(timeoutPrompt, "prove_goal") || opts.Settlement.PromptByReason[harness.ReasonMaxTurns] != e2HTTPPlannerRoundWrapUpPrompt || opts.MaxDuration > tc.deadlineAfter) {
 				t.Fatalf("wrap-up by reason=%v duration=%v", opts.Settlement.PromptByReason, opts.MaxDuration)
 			}
 		})

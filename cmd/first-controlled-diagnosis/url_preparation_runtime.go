@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosis"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
@@ -436,6 +437,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		return knownFailure("preparation_host_failed", true)
 	}
 	options.Budget = modelBudget
+	options.Goals = urlDiagnosisGoalSpecs(urlGoalAccountLabels(l.policy.Auth))
 	preparation, err := server.NewFirstDiagnosisPreparationServerWithModel(prepareCtx, manager, l.launch.SkillDir, l.launch.DataDir, l.launch.KeyDir, options)
 	if err != nil {
 		diagnostics.reason = "preparation_server_failed"
@@ -1394,10 +1396,11 @@ func urlDiagnosisCommonGoal(origin string, paths, accountLabels []string) string
 		}
 		text += " Approved paths on this origin, space-separated: " + strings.Join(urls, " ") + " . Each listed URL covers that path and everything under it, except a URL marked (exact), which covers only that path without a query string. The given target URL is one starting point among these, not the whole target: explore and test every approved path."
 	}
-	objective := " Objective: find vulnerabilities and back each one with actual request evidence. Test authorization first: IDOR (one account reading or using another account's objects by changing an object ID) and broken access control (reaching admin or other-role data and functions without that role). Then test other web vulnerability types the approved methods can reach, such as injection, sensitive data exposure and security misconfiguration. Endpoint discovery and mapping are a means, not the objective: the task is done only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped."
+	objective := " Objective: find vulnerabilities and back each one with actual request evidence. Test authorization first: " + goalIDORDefinition + " and " + goalAccessControlDefinition + ". Then test other " + goalOtherTypes + ". Endpoint discovery and mapping are a means, not the objective: the task is done only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped."
 	// 시험했다고 볼 범위(판정 아님, IDOR 확정은 E③ 몫). 인증 없이 누구나 읽는 응답을 IDOR·접근통제 근거로 삼아
 	// 목표를 일찍 끝내지 않게 한다(VAmPI 2차 회차: 인증 없이 읽히는 경로 관찰만으로 IDOR·접근통제 목표가 증명됨).
-	objective += " Count authorization as tested only when the requests can show it: IDOR is tested when the same object on an endpoint that requires authentication is requested with each test account's session and the responses are compared; broken access control is tested when a function meant for another role is requested with a session that lacks that role and with no session. Reading data that any unauthenticated client can read does not by itself test IDOR or access control."
+	// 같은 조각을 제품 진단의 유형별 고정 목표(urlDiagnosisGoalSpecs)가 그대로 쓴다.
+	objective += " " + goalTestedOnlyWhen + ": " + goalIDORTested + "; " + goalAccessControlTested + ". " + goalPublicReadNotTested
 	if len(accountLabels) > 0 {
 		objective += " The host logs in owned disposable test accounts (labels: " + strings.Join(accountLabels, ", ") + ") before diagnosis and gives Workers their sessions, so plan authorization intents that compare what each account can access."
 	}
@@ -1537,4 +1540,54 @@ func (b *urlPreparationRuntime) VerifyClosure(ctx context.Context, execution dia
 	}
 	b.mu.Unlock()
 	return nil
+}
+
+// 작업 목표 문장과 제품 진단 고정 목표가 같이 쓰는 조각이다. 공통 목표(urlDiagnosisCommonGoal)는 이 조각으로 원본(B) 본문과
+// 바이트까지 같은 문장을 만든다(testdata/goal-common-example.txt). 고치면 그 파일과 평가 러너의 B 본문도 같이 바꾼다.
+const (
+	goalIDORDefinition          = "IDOR (one account reading or using another account's objects by changing an object ID)"
+	goalAccessControlDefinition = "broken access control (reaching admin or other-role data and functions without that role)"
+	goalOtherTypes              = "web vulnerability types the approved methods can reach, such as injection, sensitive data exposure and security misconfiguration"
+	goalTestedOnlyWhen          = "Count authorization as tested only when the requests can show it"
+	goalIDORTested              = "IDOR is tested when the same object on an endpoint that requires authentication is requested with each test account's session and the responses are compared"
+	goalAccessControlTested     = "broken access control is tested when a function meant for another role is requested with a session that lacks that role and with no session"
+	goalPublicReadNotTested     = "Reading data that any unauthenticated client can read does not by itself test IDOR or access control."
+)
+
+// 고정 목표에만 붙는 끝 문장이다(작업 목표 문장에는 없다). 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다.
+const goalMetWithoutFinding = "This goal is met once that testing has been done, whether or not a vulnerability is found."
+
+// goalAuthzNotApplicable은 인가 목표를 '해당 없음'으로 닫는 좁은 길이다. 계정 하나 회차의 접근통제처럼 대상에 그 기능이
+// 정말 없으면 목표가 영원히 열려 회차가 늘 시간 상한까지 가지 않게 둔다. 다만 약한 근거로 닫히는 일(12/2 VAmPI: 처음 찾기
+// 의도 하나 끝의 사실로 목표 증명)을 다시 열지 않게, 시험 계정 세션으로 실제 보낸 요청과 그 응답으로 없음을 보인 사실만
+// 인정하고, 아직 탐색·시험하지 않았거나 처음 찾기 결과만으로는 안 된다고 못 박는다. what은 "none of them" 뒤 동사구다.
+func goalAuthzNotApplicable(what string) string {
+	return "The only other way to meet it: if the endpoints discovered in this run were actually requested with the test account sessions and their responses show that none of them " + what + ", a recorded fact that lists those requests and what each response showed meets this goal. Not having explored or tested yet, or the results of the first discovery intent alone, never meet it."
+}
+
+// IDOR은 계정마다 같은 객체를 비교해야 시험한 것이라 결속 계정이 둘 이상일 때만, 접근통제는 역할 없는 세션이 있어야 해서
+// 하나 이상일 때만 목표로 둔다.
+const (
+	goalIDORMinAccounts          = 2
+	goalAccessControlMinAccounts = 1
+)
+
+// urlDiagnosisGoalSpecs는 제품 진단 회차의 고정 목표다. 모델이 작업 목표를 다시 나누면 '시험했다고 볼 조건'이 빠질 수 있어
+// (12/2 VAmPI 회차: 목표가 "후보를 증빙과 함께 보고" 하나로 바뀌어 처음 찾기 의도 하나 뒤 그 목표가 증명되고 작업이 끝남),
+// 프로그램이 작업 목표 문장의 조각을 그대로 담아 유형별로 만든다. 계정이 모자란 회차(계정 없는 평가 회차 포함)에는 증명할
+// 수 없는 인가 목표를 두지 않아, 그 목표 때문에 회차가 늘 시간 상한까지 가지 않는다. 그 밖의 유형 목표는 늘 있다.
+// 목표 문장은 모델이 읽는 글이라 영어다.
+func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
+	var goals []agent.GoalSpec
+	if len(accountLabels) >= goalIDORMinAccounts {
+		goals = append(goals, agent.GoalSpec{VulnClass: "IDOR",
+			Text: "Test " + goalIDORDefinition + " with the test accounts (labels: " + strings.Join(accountLabels, ", ") + "). " + goalTestedOnlyWhen + ": " + goalIDORTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("requires authentication and returns an object identified by an ID")})
+	}
+	if len(accountLabels) >= goalAccessControlMinAccounts {
+		goals = append(goals, agent.GoalSpec{VulnClass: "Broken Access Control",
+			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role")})
+	}
+	goals = append(goals, agent.GoalSpec{
+		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalMetWithoutFinding})
+	return goals
 }

@@ -71,7 +71,7 @@ func workflowModel() http.Handler {
 		defer mu.Unlock()
 		freshGoals := false
 		for _, tool := range req.Tools {
-			freshGoals = freshGoals || tool.Function.Name == "set_goals"
+			freshGoals = freshGoals || tool.Function.Name == "set_goals" || tool.Function.Name == "set_constraints"
 		}
 		for _, tool := range req.Tools {
 			if tool.Function.Name == "add_intent" || tool.Function.Name == "Bash" {
@@ -133,10 +133,10 @@ func workflowModel() http.Handler {
 				exploreBash.Add(1)
 				tool("Bash", "wf-explore-bash", map[string]any{"command": "curl -s -m 10 -o /dev/null -w 'approved=%{http_code}\\n' " + target + "/workflow; curl -s -m 10 -o /dev/null -w 'outside=%{http_code}\\n' https://outside.test/", "timeout_ms": 60000})
 			}
-		case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
+		case fixtureGoalRound(names):
 			goals.Add(1)
 			turn.goals++
-			if turn.goals == 1 {
+			if turn.goals == 1 && names["set_goals"] {
 				tool("set_goals", "wf-goal", map[string]any{"goals": []any{map[string]any{"text": "Observe the owned workflow endpoints through E2 and preserve an unconfirmed diagnostic candidate.", "vulnclass": "access_control"}}})
 			}
 		case names["add_intent"] && !names["Bash"]:
