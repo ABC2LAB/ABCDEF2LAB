@@ -32,6 +32,8 @@ func NewDiagnosisManagementHandler(ctx context.Context, pool *sql.DB, keyDir, da
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.Handle(diagnosisapi.BasePath+"/", management)
 	if len(runtimeAPIOrigin) == 1 && runtimeAPIOrigin[0] != "" {
 		bridge, bridgeErr := newDiagnosisManagementBridge(ctx, runtimeAPIOrigin[0], authenticate, management.BoundTask, pool)
@@ -46,8 +48,7 @@ func NewDiagnosisManagementHandler(ctx context.Context, pool *sql.DB, keyDir, da
 			writeErr(w, 503, "진단 관리 서비스가 종료되었습니다")
 			return
 		}
-		if r.URL.Path != "/api/auth/status" && r.URL.Path != "/api/auth/login" &&
-			(registry == nil || gateway == nil) {
+		if !managementSessionPath(r.URL.Path) && (registry == nil || gateway == nil) {
 			writeJSON(w, 503, map[string]string{"version": diagnosisapi.Version, "error": "execution_service_unconfigured"})
 			return
 		}

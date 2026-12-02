@@ -185,6 +185,13 @@ func TestVampiAccessFrontDelayAndStats(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"GET other":1`) {
 		t.Fatalf("그 밖의 경로 값이 건수에 들어감: %s", rec.Body.String())
 	}
+	rec = httptest.NewRecorder()
+	f.ServeHTTP(rec, httptest.NewRequest("SECRET_METHOD", "/unknown", nil))
+	rec = httptest.NewRecorder()
+	f.control().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	if strings.Contains(rec.Body.String(), "SECRET_METHOD") || !strings.Contains(rec.Body.String(), `"OTHER other":1`) {
+		t.Fatalf("임의 메서드 값이 건수에 들어감: %s", rec.Body.String())
+	}
 }
 
 func TestVampiAccessFrontDoesNotFollowUpstreamRedirect(t *testing.T) {
