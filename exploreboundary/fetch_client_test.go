@@ -36,6 +36,27 @@ func TestDirectFetchBindsBodyToBoundaryObservation(t *testing.T) {
 	}
 }
 
+// Go Client가 해석하지 못하는 Location이어도 경계를 지난 302 응답은 그대로 받는다. 리다이렉트는 따르지 않는다.
+func TestDirectFetchKeepsUnparsableRedirectResponse(t *testing.T) {
+	for _, location := range []string{"http://example.com'%20AND%20SLEEP(5)--", "http://[::1"} {
+		t.Run(location, func(t *testing.T) {
+			f := newProxyFixture(t, exploration.ReadOnly, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", location)
+				w.WriteHeader(http.StatusFound)
+				io.WriteString(w, "moved")
+			}, nil)
+			result, err := fixtureFetch(f).Fetch(t.Context(), f.target+"/app")
+			if err != nil || result.Reason != "" || !result.Complete || result.Seq == 0 || string(result.Body) != "moved" || f.hits.Load() != 1 {
+				t.Fatalf("redirect fetch: %+v %v hits=%d", result, err, f.hits.Load())
+			}
+			o, err := f.session.Reader().ReadObservation(t.Context(), f.session.flow, result.Seq)
+			if err != nil || o.Status != http.StatusFound || o.ResponseSHA256 != sha256.Sum256(result.Body) {
+				t.Fatalf("observation for redirect: %+v %v", o, err)
+			}
+		})
+	}
+}
+
 // 범위 밖 요청은 그 요청만 실패한다(세션은 그대로). 상한을 넘는 응답은 순번은 있고 완전 응답이 아니다.
 func TestDirectFetchRefusalAndOversizedResponse(t *testing.T) {
 	f := newProxyFixture(t, exploration.ReadOnly, func(w http.ResponseWriter, r *http.Request) {

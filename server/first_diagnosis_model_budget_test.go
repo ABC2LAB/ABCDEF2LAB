@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -462,6 +463,31 @@ func TestFirstDiagnosisModelBudgetLimitReachedOnlyForBudget(t *testing.T) {
 	task.firstDiagnosisBudgetLimited.Store(true)
 	if !firstDiagnosisBudgetLimited(task, nil) {
 		t.Fatal("runtime budget limit ignored")
+	}
+}
+
+// 승인 비용 거절을 받은 Worker는 같은 intent를 재실행하거나 다음 intent를 배정받지 않는다.
+func TestFirstDiagnosisModelBudgetCostLimitStopsWorker(t *testing.T) {
+	budget, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 100}
+	budget.limits.CostUSDMicros = urlExternalRequestQuote(t, budget, req) - 1
+	engine := &Engine{firstModelBudget: budget}
+	if !engine.retryableWorkerModelError(harness.ReasonModelError, ErrFirstDiagnosisModelBudget) {
+		t.Fatal("a generic budget error before the approved limit should keep the existing retry policy")
+	}
+	if _, err := budget.reserve(t.Context(), cfg, &req); !errors.Is(err, ErrFirstDiagnosisModelBudget) || !budget.LimitReached() {
+		t.Fatalf("approved cost limit not reached: %v", err)
+	}
+	if engine.retryableWorkerModelError(harness.ReasonModelError, ErrFirstDiagnosisModelBudget) {
+		t.Fatal("worker would retry the intent after the approved cost limit")
+	}
+	// 저장소 없는 task로 호출한다. 배정이나 수동 재시작을 시도하면 시험이 실패한다.
+	task := &Task{ID: "1"}
+	if engine.runWorkerStep(t.Context(), task, "worker", nil) {
+		t.Fatal("worker claimed a new intent after the approved cost limit")
+	}
+	if err := engine.runDetachedIntent(t.Context(), task, 1, "request", "continue", "continue"); !errors.Is(err, ErrFirstDiagnosisModelBudget) {
+		t.Fatalf("paused intent restart after the approved cost limit: %v", err)
 	}
 }
 
