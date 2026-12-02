@@ -2,25 +2,9 @@ package e2proxy
 
 import (
 	"context"
-	"net/http"
-	"strconv"
-
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"strconv"
 )
-
-// responseStatusRecorder는 Client가 응답을 버리기 전 수신 상태 코드만 보관한다. 헤더와 본문 처리는 기존 Client가 맡는다.
-type responseStatusRecorder struct {
-	http.RoundTripper
-	status int
-}
-
-func (r *responseStatusRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := r.RoundTripper.RoundTrip(req)
-	if err == nil && resp != nil {
-		r.status = resp.StatusCode
-	}
-	return resp, err
-}
 
 func diagnosticReceipt(ctx context.Context, r Receipt, event, status, reason string) {
 	task, _ := strconv.ParseInt(r.Scope.TaskRef, 10, 64)

@@ -1038,6 +1038,20 @@
   margin-top: 12px;
   padding-bottom: 4px;
 }
+/* 점검 진행 머리의 남은 시간([일시정지] [종료] 밑, 사용자 12/02): 이름은 옅게, 값은 또렷하게 한 줄 */
+.vh-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.vh-left b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .ph {
   display: flex;
   align-items: center;
@@ -1717,6 +1731,11 @@ a.ph:hover {
   font-size: 12px;
   margin-left: 4px;
   color: var(--ink-3);
+}
+/* 탭 숫자 자리의 '불러오지 못함'(조회 실패 — 0 으로 읽히지 않게) */
+.seg-tabs .c.c-fail {
+  font-family: inherit;
+  color: var(--hi);
 }
 
 /* 상세 패널 */
@@ -5358,6 +5377,14 @@ button.smm:hover {
   font-weight: 600;
   line-height: 1.35;
 }
+/* 지금 하는 일 글: 한 줄로, 넘치면 … (전체 글은 title). 긴 계획 제목이 두 줄로 꺾이거나 카드 밖으로 나가지 않게(사용자 12/02) */
+.lcard-task {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* 점검 진행 발견 후보 목록: 심각도 · 이름(새로) / 위치 · 유형 · 시각. 누르면 요약 · 증거, 새 줄은 한 번 반짝 */
 .lfinds {
   list-style: none;
@@ -5365,7 +5392,12 @@ button.smm:hover {
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 8px;
-  overflow: hidden;
+  /* 점검 중 취약점이 늘어도 목록이 아래 칸(에이전트 활동)을 밀어 내리지 않게 네 줄 반까지만 보이고 그 뒤는 목록 안에서
+     스크롤한다(사용자 12/02). 반 줄을 걸쳐 두어 더 있다는 것이 보인다. 최근 순이라 새 줄은 맨 위에 생긴다 */
+  --lfind-row-h: 68px;
+  max-height: calc(var(--lfind-row-h) * 4.5);
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .lfind {
   border-top: 1px solid var(--rule);

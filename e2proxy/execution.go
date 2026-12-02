@@ -1991,12 +1991,13 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		return newDeadlineGuardedConn(conn, c, revision, ob)
 	}
 	defer transport.CloseIdleConnections()
-	statusRecorder := &responseStatusRecorder{RoundTripper: transport}
-	client := &http.Client{Transport: statusRecorder, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// 응답 검사 길이와 보호 값 세대는 보내기 전에 잡는다. 보낸 뒤(응답을 기다리거나 읽는 동안) 더해진 보호 값은 세대 비교로
 	// 잡아 그 응답을 보류한다.
 	longest, generation := e.protectedState()
-	resp, sendErr := client.Do(out)
+	// 리다이렉트는 따르지 않으므로 Client 없이 Transport로 받는다. Client는 3xx면 따를지 묻기 전에 Location을 해석하고, 해석에
+	// 실패하면 대상이 끝까지 답한 응답을 버린다(12/2 NodeGoat의 잘못된 Location 302가 결과 불명이 됨). 요청 Body 닫기와
+	// 연결 추적(GotConn·WroteRequest)은 Transport가 그대로 한다.
+	resp, sendErr := transport.RoundTrip(out)
 	r.ForwardAttempted = ob.forward.Load()
 	if r.ForwardAttempted {
 		diagnosticReceipt(e.ctx, r, "http_forward_attempted", "started", "")
@@ -2004,13 +2005,6 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	r.RequestWritten = ob.written.Load()
 	r.NotSent = !r.ForwardAttempted
 	if sendErr != nil {
-		// 잘못된 Location으로 Client가 응답을 버린 경우, 수신 상태 코드만 진단 로그에 남긴다. 본문은 확인하지 못했으므로
-		// 송신 결과 분류와 Worker에 돌려주는 응답은 그대로다.
-		if statusRecorder.status >= 300 && statusRecorder.status < 400 {
-			received := r
-			received.StatusCode = statusRecorder.status
-			diagnosticReceipt(e.ctx, received, "http_response_received", "succeeded", "")
-		}
 		if e3 != nil && !r.ForwardAttempted {
 			// intent ACK 뒤 연결 전 취소는 E③ 관찰이 아니다.
 			r.Reason = Closed

@@ -98,7 +98,9 @@ func productRouteBindingProblems(table []productRoleRoute, test string, calls []
 var productRoleRouteTable = []productRoleRoute{
 	{"로그인 상태", "product_api", []string{"/api/auth/status", "GET /api/auth/status"}},
 	{"로그인", "product_api", []string{"/api/auth/login", "POST /api/auth/login"}},
-	{"제품 상태", "", []string{"/api/product/health"}}, // 준비 서비스 상태만 묻고 DB는 쓰지 않는다
+	{"로그인 갱신", "product_api", []string{"/api/auth/refresh", "POST /api/auth/refresh"}}, // 갱신 쿠키 확인에 비밀번호 해시를 읽는다
+	{"로그아웃", "", []string{"/api/auth/logout", "POST /api/auth/logout"}},                // 갱신 쿠키만 지우고 DB는 쓰지 않는다
+	{"제품 상태", "", []string{"/api/product/health"}},                                     // 준비 서비스 상태만 묻고 DB는 쓰지 않는다
 	{"모델 자격 등록", "product_model_writer", []string{"/api/product/model-credentials"}},
 	{"조치 목록", "product_runtime", []string{"/api/report/diagnostic/remediation", "GET /api/report/diagnostic/remediation"}},
 	{"조치 저장", "product_runtime", []string{"/api/report/diagnostic/remediation", "POST /api/report/diagnostic/remediation"}},
@@ -293,6 +295,9 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	var token string
 	var problems []string
 	var calls []productRouteCall
+	// 갱신 쿠키(#29 C안): 로그인 응답이 심은 쿠키를 갱신 · 로그아웃 호출에 싣는다.
+	var refreshCookies []*http.Cookie
+	var sendCookies bool
 	call := func(name, method, path string, body any, want ...int) (int, []byte) {
 		step(name)
 		calls = append(calls, productRouteCall{name, method, strings.SplitN(path, "?", 2)[0]})
@@ -312,8 +317,16 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 		if token != "" {
 			q.Header.Set("Authorization", "Bearer "+token)
 		}
+		if sendCookies {
+			for _, c := range refreshCookies {
+				q.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+			}
+		}
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, q)
+		if name == "로그인" {
+			refreshCookies = w.Result().Cookies()
+		}
 		if !slices.Contains(want, w.Code) {
 			out := strings.TrimSpace(w.Body.String())
 			if len(out) > 160 {
@@ -335,6 +348,18 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 		t.Fatal("관리 API 로그인 실패")
 	}
 	call("로그인 상태", "GET", "/api/auth/status", nil, 200)
+	if len(refreshCookies) == 0 {
+		problems = append(problems, "로그인: 갱신 쿠키 없음")
+	}
+	sendCookies = true
+	if code, body := call("로그인 갱신", "POST", "/api/auth/refresh", nil, 200); code == 200 {
+		var refreshed struct{ Token string }
+		if json.Unmarshal(body, &refreshed) != nil || refreshed.Token == "" {
+			problems = append(problems, "로그인 갱신: 접근 토큰 없음")
+		}
+	}
+	call("로그아웃", "POST", "/api/auth/logout", nil, 204)
+	sendCookies = false
 	call("제품 상태", "GET", "/api/product/health", nil, 200)
 	call("모델 자격 등록", "POST", "/api/product/model-credentials",
 		map[string]string{"profile_id": "openrouter", "model": llmpolicy.OpenRouterModel, "api_key": "synthetic-role-routes-key"}, 200)
