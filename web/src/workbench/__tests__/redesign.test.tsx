@@ -1164,11 +1164,12 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
         attempt_id: A2,
       },
     ]);
-    const rows = within(log).getAllByRole("button", { name: /GET/ });
-    fireEvent.click(rows[0]);
+    // 최근 기록이 맨 위(사용자 12/02): 첫 줄 = 나중에 보낸 403, 둘째 줄 = 앞서 보낸 200
+    const [later, earlier] = within(log).getAllByRole("button", { name: /GET/ });
+    fireEvent.click(earlier);
     expect(await within(aside).findByText("허용")).toBeInTheDocument();
     expect(within(aside).queryByText("거부")).toBeNull();
-    fireEvent.click(rows[1]);
+    fireEvent.click(later);
     expect(await within(aside).findByText("거부")).toBeInTheDocument();
     expect(within(aside).getByText(/정책 밖/)).toBeInTheDocument();
     expect(within(aside).queryByText("허용")).toBeNull();
@@ -1351,7 +1352,13 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     // 같은 경로의 서버 값(출처 칸)을 줄마다, 결과는 맨 끝(사용자 11/25). 요청 · 응답 원문 · 근거 · 찾은 곳 ·
     // 데이터 변경 칸은 없다(서버 원문이 한 줄뿐 · 값 없음 · 모두 '/' · 범위 확인 딱지와 같은 분류)
     expect(log.firstElementChild).toHaveTextContent(/^시각메서드경로기록출처결과$/);
-    const [a, b, c, d, e] = within(log).getAllByRole("button");
+    // 최근 기록이 맨 위(사용자 12/02 — 탐색 중 방금 찾은 줄이 위에 보이게): 서버가 준 순서(a → e)의 거꾸로 그린다.
+    // 끝 줄(점검 완료)이 시작 줄(점검 시작)보다 위다
+    expect(
+      within(log).getByText("점검 완료").compareDocumentPosition(within(log).getByText("점검 시작")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const [e, d, c, b, a] = within(log).getAllByRole("button");
     // 출처는 메서드 · 경로가 같은 발견한 API 의 값(없으면 —), 결과는 맨 끝
     expect(a).toHaveTextContent(/^\S+GET\/a방문 시작——$/);
     expect(b).toHaveTextContent(/\/b관찰 실패—실패$/);

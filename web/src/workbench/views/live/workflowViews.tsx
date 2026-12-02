@@ -1514,8 +1514,10 @@ export function WorkflowCrawlLive() {
                       <span>출처</span>
                       <span>결과</span>
                     </div>
+                    {/* 최근 기록이 맨 위(사용자 12/02): 서버는 오래된 것부터 주는데, 탐색 중에는 방금 찾은 줄이 위에 보여야
+                        스크롤 없이 따라 볼 수 있다. 끝난 점검도 같은 순서(맨 위 = 마지막 기록) */}
                     {flow.events.length ? (
-                      flow.events.map((event) => {
+                      [...flow.events].reverse().map((event) => {
                         if (event.method) {
                           const key = logKeyOf(event);
                           const endpoint = endpointOf.get(`${event.method} ${event.path ?? ""}`);
