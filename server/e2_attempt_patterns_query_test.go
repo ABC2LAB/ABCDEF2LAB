@@ -46,6 +46,14 @@ func TestAttemptPatternLineRecordsQuery(t *testing.T) {
 			t.Errorf("query %.20q: %+v want %s", query, r, reason)
 		}
 	}
+	// QueryUnescape를 여러 번 할 때만 공백이 되는 +도 보호 값과 대조한다. PathUnescape만 반복하면 이 표기를 놓친다.
+	spaceProtected := func(v string) bool { return strings.Contains(v, "book one") }
+	line, ok = e2AttemptPatternLine(e2proxy.Receipt{AttemptID: strings.Repeat("c", 32)},
+		e2proxy.AttemptObservation{EscapedPath: "/api/books", RawQuery: "id=book%252Bone"}, spaceProtected)
+	var nested E2AttemptPatternRow
+	if !ok || json.Unmarshal(line, &nested) != nil || nested.ObservedQuery != "" || nested.QueryWithheld != E2PathWithheldProtected {
+		t.Fatalf("nested query decoding exposed protected value: %+v", nested)
+	}
 	// 경로를 싣지 못한 행에는 쿼리도 싣지 않는다.
 	if r := row("/api/"+secret, "id=7"); r.ObservedPath != "" || r.ObservedQuery != "" || r.QueryWithheld != "" {
 		t.Fatalf("withheld path carried a query: %+v", r)

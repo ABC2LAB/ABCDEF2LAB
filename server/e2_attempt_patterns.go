@@ -74,6 +74,29 @@ func ObservedQueryValid(q string) bool {
 	return err == nil
 }
 
+// observedQueryProtected는 쿼리 방식의 반복 디코드(+ → 공백 포함)마다 보호 값이 생기는지 본다. 대상이 값을 다시 풀 때도
+// 우리 제어 비밀을 화면용 파일에 남기지 않는다. 보호 판단이 불가능하거나 깊이 상한을 넘으면 원문을 싣지 않는다.
+func observedQueryProtected(q string, protected func(string) bool) bool {
+	const maxDecodeRounds = 16
+	form := q
+	for round := 0; ; round++ {
+		if protected(form) {
+			return true
+		}
+		decoded, err := url.QueryUnescape(form)
+		if err != nil {
+			return true
+		}
+		if decoded == form {
+			return false
+		}
+		if round == maxDecodeRounds {
+			return true
+		}
+		form = decoded
+	}
+}
+
 // e2AttemptPatternLine은 시도 하나의 v3 행이다. 요청 URL을 만들지 못한 시도(escaped "")는 행을 남기지 않는다(경로를
 // 지어내지 않는다). protected가 참이면 원문 대신 사유만 남긴다. protected가 없으면 보호 값을 확인할 수 없으므로 원문을
 // 싣지 않는다.
@@ -103,7 +126,6 @@ func e2AttemptPatternLine(r e2proxy.Receipt, o e2proxy.AttemptObservation, prote
 		row.QueryAbsent = true
 	}
 	if q := o.RawQuery; (q != "" || o.QueryPresent) && row.ObservedPath != "" {
-		decoded, decodeErr := url.QueryUnescape(q)
 		switch {
 		case q == "":
 			row.QueryWithheld = E2PathWithheldInvalid
@@ -111,8 +133,8 @@ func e2AttemptPatternLine(r e2proxy.Receipt, o e2proxy.AttemptObservation, prote
 			row.QueryWithheld = E2PathWithheldTooLong
 		case !ObservedQueryValid(q):
 			row.QueryWithheld = E2PathWithheldInvalid
-		case decodeErr != nil || protected(q) || protected(decoded):
-			// 보호 값(제어 비밀·E③ 표식)이 원문이나 푼 모양에 있으면 쿼리 전체를 싣지 않는다.
+		case observedQueryProtected(q, protected):
+			// 보호 값(제어 비밀·E③ 표식)이 원문이나 반복해서 푼 모양에 있으면 쿼리 전체를 싣지 않는다.
 			row.QueryWithheld = E2PathWithheldProtected
 		default:
 			row.ObservedQuery = q
