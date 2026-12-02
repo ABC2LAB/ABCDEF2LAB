@@ -547,11 +547,13 @@ describe("후속 검토 지도(§2.5)", () => {
   it("원래 작업 지도가 선언 없음(409)이어도 후속 회차 지도를 같은 격자로, 못 만든 회차는 사유를 보인다", async () => {
     serve(new ApiError(409, "product_access_map_no_declaration"), followups());
     render(<ProductAccessMapSection taskId="9" active />);
-    const first = await screen.findByRole("region", { name: "후속 검토 지도 candidate-30" });
-    expect(within(first).getByRole("heading")).toHaveTextContent("후보 candidate-30 · 후속 작업 #4");
+    const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
+    expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 · 후속 작업 #4");
+    // 본 지도 안내(선언 없음)와 후속 지도를 같은 것으로 읽지 않게 묶음 머리말이 한 번 붙는다
+    expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도입니다.")).toHaveLength(1);
     const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });
     expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
-    const second = screen.getByRole("region", { name: "후속 검토 지도 candidate-31" });
+    const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });
     expect(within(second).queryByRole("table")).toBeNull();
     expect(within(second).getByRole("note")).toHaveTextContent("정책 선언 없이 시작해");
     // 원래 작업 안내는 그대로 안내(경고 아님)
@@ -569,6 +571,7 @@ describe("후속 검토 지도(§2.5)", () => {
     const a = render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
     await screen.findByRole("table", { name: /제품 접근통제 격자/ });
     expect(screen.queryByRole("region", { name: /후속 검토 지도/ })).toBeNull();
+    expect(screen.queryByText(/사용자가 고른 후속 검토 회차의 지도/)).toBeNull();
     a.unmount();
     serve(cases.completed, new ApiError(503, "product_access_map_unavailable"));
     render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);

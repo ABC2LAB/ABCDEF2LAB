@@ -99,6 +99,8 @@ function FollowupMaps({ poll, view }: { poll: ReturnType<typeof useProductAccess
   if (!data || data.followups.length === 0) return null;
   return (
     <>
+      {/* 최초 회차 본 지도는 대개 선언 없음 안내라, 바로 아래 지도와 같은 것으로 읽히지 않게 묶음 머리말을 둔다(#1101 이경준 리뷰 P3) */}
+      <p className={s.help}>아래는 사용자가 고른 후속 검토 회차의 지도입니다.</p>
       {data.followups.map((f) => (
         <FollowupMap key={f.candidateRef} followup={f} view={view} reload={poll.reload} />
       ))}
@@ -106,6 +108,9 @@ function FollowupMaps({ poll, view }: { poll: ReturnType<typeof useProductAccess
     </>
   );
 }
+
+/** 후보 참조(파서가 `candidate-N` 모양만 받음)를 코드 모양 대신 `#N`으로 보인다(#1101 이경준 리뷰 P3) */
+const candidateNo = (ref: string) => ref.replace(/^candidate-/, "#");
 
 function FollowupMap({
   followup,
@@ -121,11 +126,11 @@ function FollowupMap({
       후속 검토 지도 다시 읽기
     </button>
   );
+  const no = candidateNo(followup.candidateRef);
   return (
-    <section className={s.isec} aria-label={`후속 검토 지도 ${followup.candidateRef}`}>
+    <section className={s.isec} aria-label={`후속 검토 지도 후보 ${no}`}>
       <h3>
-        후속 검토 지도 · 후보 {followup.candidateRef} · 후속 작업 #{followup.followupTaskId} ·{" "}
-        {dateTimeOf(followup.requestedAt)} 요청
+        후속 검토 지도 · 후보 {no} · 후속 작업 #{followup.followupTaskId} · {dateTimeOf(followup.requestedAt)} 요청
       </h3>
       {followup.map ? (
         <FollowupMapView map={followup.map} view={view} reload={again} />
