@@ -22,11 +22,13 @@ type workflowLoginConfig struct {
 var (
 	// fixtureTestOrigin은 소유 시험 대상 이름(*.test:9443)이다. 제품 목표 문장에서 대상 origin을 찾는다.
 	fixtureTestOrigin = regexp.MustCompile(`https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.test:9443`)
-	// fixtureCredentialLine은 진단 Worker 지침의 등록 계정 줄이다(agent e2HTTPCredentialLines: `- 라벨: username "…", password "…"`).
-	fixtureCredentialLine = regexp.MustCompile(`- ([a-z0-9][a-z0-9_-]{0,31}): username ("(?:[^"\\]|\\.)*"), password ("(?:[^"\\]|\\.)*")`)
+	// fixtureCredentialLine은 진단 Worker 지침의 등록 계정 줄이다(agent e2HTTPCredentialLines). 역할 진술이 있으면 라벨 뒤에
+	// ` (operator-stated role: member|admin)`가 붙는다(agent accountRoleTag).
+	fixtureCredentialLine = regexp.MustCompile(`- ([a-z0-9][a-z0-9_-]{0,31})(?: \(operator-stated role: (member|admin)\))?: username ("(?:[^"\\]|\\.)*"), password ("(?:[^"\\]|\\.)*")`)
 )
 
-type fixtureAccount struct{ label, username, password string }
+// role은 Worker 지침의 운영자 역할 진술(member·admin, 없으면 빈 값)이다.
+type fixtureAccount struct{ label, username, password, role string }
 
 // loginFixtureMessage는 도구 호출 이름까지 읽는 대화 메시지다(Planner 마무리 순서를 앞 호출로 정한다).
 type loginFixtureMessage struct {
@@ -338,10 +340,10 @@ type loginFixtureTurns struct {
 // 온다(모델 코드·overlay에 자격 값을 두지 않는다). 같은 라벨은 처음 것만 둔다.
 func appendFixtureCredentials(out []fixtureAccount, text string) []fixtureAccount {
 	for _, match := range fixtureCredentialLine.FindAllStringSubmatch(text, -1) {
-		username, e1 := strconv.Unquote(match[2])
-		password, e2 := strconv.Unquote(match[3])
+		username, e1 := strconv.Unquote(match[3])
+		password, e2 := strconv.Unquote(match[4])
 		if e1 == nil && e2 == nil {
-			out = appendFixtureAccount(out, fixtureAccount{label: match[1], username: username, password: password})
+			out = appendFixtureAccount(out, fixtureAccount{label: match[1], username: username, password: password, role: match[2]})
 		}
 	}
 	return out

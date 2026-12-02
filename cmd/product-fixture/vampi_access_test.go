@@ -237,8 +237,12 @@ func TestVampiAccessModelWorkerSequence(t *testing.T) {
 	login := workflowLoginConfig{loginPath: "/users/v1/login", identityPath: "/me", usernameField: "username", passwordField: "password",
 		tokenField: "auth_token", header: "Authorization", prefix: "Bearer "}
 	h := vampiAccessModel(login, vampiAccessTestConfig())
+	// 실제 Worker 지침은 역할 진술이 있으면 라벨 뒤에 역할 꼬리표를 넣는다. 관리자 계정이 라벨 순 회원 둘 사이에 와도
+	// 소유·교차 계정으로 쓰지 않는다.
 	system := "Approved target https://vampi.test:9443 ...\nIntent id: 7\nRegistered accounts for the approved target.\n" +
-		`- vampi-b: username "name-b", password "pw-b"` + "\n" + `- vampi-a: username "name-a", password "pw-a"` + "\n"
+		`- vampi-b (operator-stated role: member): username "name-b", password "pw-b"` + "\n" +
+		`- vampi-admin (operator-stated role: admin): username "root", password "pw-root"` + "\n" +
+		`- vampi-a (operator-stated role: member): username "name-a", password "pw-a"` + "\n"
 	tools := []any{}
 	for _, name := range []string{"Bash", "submit_diagnostic_candidate", "record_fact"} {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": name}})

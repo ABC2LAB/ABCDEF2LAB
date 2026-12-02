@@ -24,7 +24,7 @@ type vampiAccessCandidate struct {
 }
 
 // vampiAccessModel은 사용자 선택형 접근통제 후속 검토(작업 16 R1·R4) 종단 시험의 소유 합성 모델이다(워크플로 자동 모드, 판단하는
-// 모델이 아님). 진단 Worker는 Worker 지침의 등록 계정 줄(라벨 순 첫째 = 소유 계정, 둘째 = 교차 계정)로 대상 로그인 API에 직접
+// 모델이 아님). 진단 Worker는 Worker 지침의 등록 계정 줄에서 관리자를 제외한 회원 둘(라벨 순 첫째 = 소유 계정, 둘째 = 교차 계정)로 대상 로그인 API에 직접
 // 로그인하고, 소유 계정 세션으로 객체 목록을 읽어 소유 계정 객체 하나를 고른 뒤(값은 이 대화의 도구 결과에서만), 그 객체를 소유
 // 계정으로 한 번 읽고 교차 계정 세션으로 경로 ID·쿼리 ID·배열 묶음 경로로 읽는다. 이어 교차 계정으로 합성 관리자 조회를 쿼리
 // 없이·쿼리를 붙여 읽는다. 교차 계정 읽기마다 그 E② 호출로 후보(bola·bfla)를 낸다 — 후보는 검증 대상이지 확정이 아니다. 실패하면
@@ -164,10 +164,17 @@ func vampiAccessModel(login workflowLoginConfig, access vampiAccessConfig) http.
 // 후보 제출이 번갈아 온다.
 func vampiAccessWorker(tool func(string, string, any), results []json.RawMessage, accounts []fixtureAccount, target string,
 	login workflowLoginConfig, access vampiAccessConfig, tokenPattern *regexp.Regexp) bool {
-	if len(accounts) < 2 {
+	// 소유·교차 계정은 관리자로 진술되지 않은 계정 중 라벨 순 첫째·둘째다(관리자 세션을 회원 비교에 섞지 않는다).
+	var members []fixtureAccount
+	for _, a := range accounts {
+		if a.role != "admin" {
+			members = append(members, a)
+		}
+	}
+	if len(members) < 2 {
 		return false
 	}
-	owner, cross := accounts[0], accounts[1]
+	owner, cross := members[0], members[1]
 	bash := func(id, command string) {
 		tool("Bash", id, map[string]any{"command": command, "timeout_ms": vampiAccessCommandMS})
 	}
