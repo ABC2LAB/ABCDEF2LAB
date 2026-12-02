@@ -48,9 +48,18 @@ func (s *Session) AttachLogin(cfg LoginConfig) error {
 	if s.target.Port != 0 {
 		origin.Host = s.target.Host + ":" + strconv.Itoa(int(s.target.Port))
 	}
+	// 판정기가 대조 요청을 쌓으면 알림만 남긴다(판정기 잠금 안에서 불리므로 막지 않음). 경계 프록시의
+	// RunContrastProbes가 꺼내 보낸다(사용자 결정 2026-12-02 (가): 탐색도 대조 요청을 보낸다).
+	probes := make(chan struct{}, 1)
+	notify := func() {
+		select {
+		case probes <- struct{}{}:
+		default:
+		}
+	}
 	tracker, err := loginattempt.New(loginattempt.Config{RunRef: s.binding.RunRef, Stage: loginattempt.StageExploration, Origin: origin, Accounts: cfg.Accounts,
 		MaxConsecutiveFailures: cfg.MaxConsecutiveFailures, MaxContrastProbes: cfg.MaxContrastProbes, TokenMinBytes: cfg.TokenMinBytes, Exception: true,
-		Now: s.policy.Now, Sink: s.appendLoginRow})
+		Now: s.policy.Now, Sink: s.appendLoginRow, OnProbe: notify})
 	if err != nil {
 		return ErrConfig
 	}
@@ -60,7 +69,22 @@ func (s *Session) AttachLogin(cfg LoginConfig) error {
 		return ErrConfig
 	}
 	s.login = tracker
+	s.probes = probes
 	return nil
+}
+
+// finishProbe는 경계 대조 요청의 결과를 판정기에 돌려준다. 응답을 받지 못했으면 대조가 없다(다시 보내지 않음). 호출자는
+// s.mu를 보유한다.
+func (t *Ticket) finishProbe(r Result) {
+	tracker := t.s.login
+	if tracker == nil || t.probe == nil {
+		return
+	}
+	if !r.ResponseReceived {
+		tracker.ProbeDone(*t.probe, nil)
+		return
+	}
+	tracker.ProbeDone(*t.probe, &loginattempt.Response{Status: r.Status, Header: cloneHeader(r.ResponseHeader), Body: r.ResponseBody})
 }
 
 // appendLoginRow는 판정기가 행을 바꿀 때 받는다. 판정기 잠금 안에서 불리므로 세션 잠금(s.mu)을 잡지 않는다.

@@ -147,4 +147,4 @@ missing context and explicit JSON encoding failures.
 These are builder tests, not database/UI/export integration or actual target
 remediation tests.
 
-`asset-*` 근거의 inferred 기술 `observed_at`은 자산 last_seen이며, 누적 기술 항목 각각의 관측 시각·현재성 증거가 아니다. 저장소의 실제 구현과 재대조해야 한다.
+`asset-*` 근거의 inferred 기술에는 개별 관측 시각이 없으므로 `observed_at`을 넣지 않는다. 자산 `last_seen`만 갱신돼도 조치 지문이 바뀌지 않는다. 기술 이름·자산 ID 및 실제 감사 HTTP 관찰의 시각·근거는 계속 결속한다. 이전 지문 형식으로 저장된 조치는 자동 승격하지 않고 현재 원본에서 명시적으로 재생성한다.

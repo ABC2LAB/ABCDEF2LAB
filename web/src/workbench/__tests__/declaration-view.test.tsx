@@ -401,6 +401,53 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     expect(screen.getByLabelText("자원 종류 1 이름")).toHaveValue("note");
   });
 
+  // 조회 쿼리 ID(read.id_query, #1068 후속): ID 위치를 '쿼리 칸'으로 고르면 키 칸이 생기고, 저장 본문에 id_query 를 싣는다
+  it("ID 위치를 쿼리 칸으로 고르면 키 · 고정 경로로 저장하고, 키가 비면 저장하지 않는다 — 경로 조각으로 돌리면 키를 뺀다", async () => {
+    serve({
+      [GET_T]: [TARGETS],
+      [GET_D("t1")]: [NONE, active(stored())],
+      [PUT_D("t1")]: [undefined],
+    });
+    mount();
+    await pick("t1");
+    await screen.findByText(/아직 선언이 없습니다/);
+    fillValid();
+    const place = () => screen.getByLabelText("자원 종류 1 조회 ID 위치");
+    expect(place()).toHaveValue("path");
+    expect(screen.queryByLabelText("자원 종류 1 쿼리 ID 키")).toBeNull();
+    fireEvent.change(place(), { target: { value: "query" } });
+    // 키가 비면 키 오류 · 경로에 {id}가 남아 경로 오류 — 저장 막힘(화면이 쿼리 칸인데 경로 {id} 선언으로 새지 않음)
+    expect(screen.getByText("쿼리 ID 키 이름을 적으세요(예: report_id).")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "선언 저장" })).toBeDisabled();
+    expect(screen.getByText("조회 경로(고정)")).toBeInTheDocument();
+    type("자원 종류 1 쿼리 ID 키", "report_id");
+    type("자원 종류 1 조회 경로 틀", "/api/note_report");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "선언 저장" })));
+    const put = api.mock.calls.find(([, init]) => init?.method === "PUT");
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(body.declaration.types[0].read).toMatchObject({ path_template: "/api/note_report", id_query: "report_id" });
+  });
+
+  it("쿼리 칸 저장본은 쿼리 칸 · 키를 채워 보이고, 경로 조각으로 돌리면 키 칸이 사라진다", async () => {
+    const decl = stored();
+    (decl.types[0] as { read: Record<string, string> }).read = {
+      path_template: "/api/note_report",
+      id_query: "report_id",
+      data_path: ".",
+    };
+    serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [active(decl)] });
+    mount();
+    await pick("t1");
+    await screen.findByText(/선언자/);
+    expect(screen.getByLabelText("자원 종류 1 조회 ID 위치")).toHaveValue("query");
+    expect(screen.getByLabelText("자원 종류 1 쿼리 ID 키")).toHaveValue("report_id");
+    expect(screen.getByLabelText("자원 종류 1 조회 경로 틀")).toHaveValue("/api/note_report");
+    fireEvent.change(screen.getByLabelText("자원 종류 1 조회 ID 위치"), { target: { value: "path" } });
+    expect(screen.queryByLabelText("자원 종류 1 쿼리 ID 키")).toBeNull();
+    // 경로는 운영자가 고친다 — 고정 경로 그대로면 경로 {id} 규칙 오류
+    expect(screen.getByText(/\{id\} 조각이 정확히 하나인/)).toBeInTheDocument();
+  });
+
   it("다른 화면에 갔다 와도 저장 안 한 입력을 서버 값으로 덮지 않는다", async () => {
     serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [active(stored())] });
     const v = mount();

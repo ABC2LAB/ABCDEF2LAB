@@ -91,7 +91,7 @@ it("실제 HTTP 파서가 내부 API의 예상 높음을 표시해도 후보는 
     "GET /api/report/diagnostic/remediation?task=42&audience=internal",
   ]);
 });
-it.each(["critical", "high", "medium", "low", "info"])("예상 %s는 확정 판정을 만들지 않는다", (severity) => {
+it.each(["critical", "high", "medium", "low"])("예상 %s는 확정 판정을 만들지 않는다", (severity) => {
   const value = { ...entry, severity };
   expect(entrySeverity(value)).toBe(severity);
   expect(diagnosticOutcome(value)).toBe("review");
@@ -114,7 +114,14 @@ it.each([
   expect(entrySeverity(value)).toBeNull();
   expect(entrySeverityLabel(value)).toBe("위험도 미평가");
 });
-it("확정 finding의 높음과 정보성은 예상 딱지 없이 표시한다", () => {
+it("정보성(info)은 화면 등급으로 두지 않는다 — 확정이든 후보든 위험도 미평가(사용자 12/02), 낮음으로 올리지 않는다", () => {
+  expect(entrySeverity({ ...entry, severity: "info" })).toBeNull();
+  expect(entrySeverityLabel({ ...entry, severity: "info" })).toBe("위험도 미평가");
+  expect(entrySeverity({ ...finding, entry_id: "finding-3", severity: "info" })).toBeNull();
+  // 판정은 그대로다(등급만 안 보임)
+  expect(diagnosticOutcome({ ...entry, severity: "info" })).toBe("review");
+});
+it("확정 finding의 높음은 예상 딱지 없이, 정보성은 위험도 미평가로 표시한다", () => {
   render(
     <>
       <Sev e={finding} />
@@ -122,7 +129,8 @@ it("확정 finding의 높음과 정보성은 예상 딱지 없이 표시한다",
     </>,
   );
   expect(screen.getByText("높음")).toBeInTheDocument();
-  expect(screen.getByText("정보성")).toBeInTheDocument();
+  expect(screen.queryByText("정보성")).toBeNull();
+  expect(screen.getByText("위험도 미평가")).toBeInTheDocument();
   expect(screen.queryByText(/예상/)).toBeNull();
 });
 it("대시보드는 확정 분포와 후보 예상 분포를 구분하고 예상 등급으로 필터링한다", async () => {
@@ -136,7 +144,7 @@ it("대시보드는 확정 분포와 후보 예상 분포를 구분하고 예상
             entries: [
               entry,
               finding,
-              { ...entry, entry_id: "candidate-3", title: "정보성 관찰 후보", severity: "info" },
+              { ...entry, entry_id: "candidate-3", title: "info 등급으로 온 후보", severity: "info" },
             ],
           }
         : {};
@@ -189,12 +197,13 @@ it("대시보드는 확정 분포와 후보 예상 분포를 구분하고 예상
   const confirmedRow = within(rows).getByText(finding.title).closest("button");
   expect(confirmedRow).toHaveTextContent("높음");
   expect(confirmedRow).not.toHaveTextContent("예상");
-  // 줄 딱지도 '정보성'으로 시작해 거르기 칩 묶음 안에서 고른다
-  fireEvent.click(
-    within(within(rows).getByRole("group", { name: "위험도로 거르기" })).getByRole("button", { name: /^정보성/ }),
-  );
+  // 정보성(info) 후보는 줄은 남고 딱지 · 거르기는 위험도 미평가다(사용자 12/02). '정보성' 버튼은 없다
+  const chips = within(rows).getByRole("group", { name: "위험도로 거르기" });
+  expect(within(chips).queryByRole("button", { name: /^정보성/ })).toBeNull();
+  expect(rows).not.toHaveTextContent("정보성");
+  fireEvent.click(within(chips).getByRole("button", { name: /^위험도 미평가/ }));
   expect(within(rows).queryByText(entry.title)).toBeNull();
-  // 거른 뒤 남은 줄은 정보성 후보 하나(칩 글 '정보성'과 줄 딱지가 같이 있다)
+  // 거른 뒤 남은 줄은 그 후보 하나(딱지 '위험도 미평가')
   expect(rows.querySelectorAll("[data-dsel^='fd-']")).toHaveLength(1);
-  expect(rows.querySelector("[data-dsel^='fd-']")).toHaveTextContent(/^정보성/);
+  expect(rows.querySelector("[data-dsel^='fd-']")).toHaveTextContent(/^위험도 미평가/);
 });

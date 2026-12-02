@@ -22,6 +22,7 @@ export type FollowupObservation = FollowupRequest & {
   number: number;
   http_status: number;
   reviewable: boolean;
+  matching_original_entries: string[];
 };
 export type FollowupFinding = {
   entry_id: string;
@@ -118,7 +119,11 @@ const list = <T>(v: unknown, f: (x: unknown) => T): T[] => {
 function requestOf(v: unknown): FollowupRequest {
   if (!obj(v) || !str(v.method, 16) || !str(v.path, 1024) || (v.vuln_class !== undefined && !str(v.vuln_class, 64)))
     invalid();
-  return { method: v.method, path: v.path, ...(v.vuln_class ? { vuln_class: v.vuln_class as string } : {}) };
+  return {
+    method: v.method,
+    path: v.path,
+    ...(v.vuln_class ? { vuln_class: v.vuln_class as string } : {}),
+  };
 }
 function observationOf(v: unknown): FollowupObservation {
   const r = requestOf(v);
@@ -132,6 +137,7 @@ function observationOf(v: unknown): FollowupObservation {
     number: o.number,
     http_status: o.http_status,
     reviewable: o.reviewable,
+    matching_original_entries: strings(o.matching_original_entries, 128),
   };
 }
 function findingOf(v: unknown): FollowupFinding {
@@ -255,15 +261,12 @@ export async function saveFollowupReview(source: string, current: string, edit: 
   );
 }
 
-/** 판정 근거로 고를 수 있는 관찰: 판정 가능(reviewable)하고 원래 요청과 메서드 · 경로 · 유형이 모두 같은 것(계약) */
+/** 서버가 실제 경로·메서드·유형을 대조한 연결만 사용한다. 표시 경로는 비교 키가 아니다. */
 export function evidenceFor(
   item: FollowupItem,
   run: FollowupRun,
 ): { finding: FollowupFinding; obs: FollowupObservation }[] {
-  const same = (o: FollowupObservation) =>
-    item.original_requests.some(
-      (r) => r.method === o.method && r.path === o.path && (r.vuln_class ?? "") === (o.vuln_class ?? ""),
-    );
+  const same = (o: FollowupObservation) => o.matching_original_entries.includes(item.entry_id);
   return run.findings.flatMap((finding) =>
     finding.observations.filter((o) => o.reviewable && same(o)).map((obs) => ({ finding, obs })),
   );

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/responseevidence"
 )
 
@@ -40,9 +42,19 @@ type HTTPObservation struct {
 	RequestAuthContext string `json:"request_auth_context,omitempty"`
 	// RequestAccountRef is a non-secret revision of a protected test account.
 	// Empty means the actual sent credential could not be bound to one account.
-	RequestAccountRef   string `json:"request_account_ref,omitempty"`
+	RequestAccountRef string `json:"request_account_ref,omitempty"`
+	// RequestPath is the bounded actual EscapedPath for this attempt, only when
+	// neither encoded nor decoded form contains our protected values. It has no
+	// query, host, headers or body. Empty covers older and withheld observations.
+	RequestPath string `json:"request_path,omitempty"`
+	// RequestPathDigest detects inconsistent path projections on later reads.
+	RequestPathDigest   string `json:"request_path_digest,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
 	RequestHeaderDigest string `json:"request_header_digest,omitempty"`
+	// RequestQueryKeys는 실제로 보낸 요청의 쿼리 키 이름이다(값·digest 없음, 오름차순·중복 없음). E③ 쿼리 ID 조회 종류의
+	// 후보 연결 근거다(docs/contracts/e3-read-query-id-decision.md §3.4). 선언 키 모양(e3contract.ValidQueryKey)이 아니거나
+	// 제어 비밀·표식이 든 이름은 싣지 않고, MaxRequestQueryKeys개까지만 싣는다.
+	RequestQueryKeys []string `json:"request_query_keys,omitempty"`
 	// ResponseMediaClass is a bounded content-type category, never a raw
 	// target-controlled header value or response body.
 	ResponseMediaClass string           `json:"response_media_class,omitempty"`
@@ -70,10 +82,30 @@ type HTTPTechnology struct {
 var diagnosticPathPart = regexp.MustCompile(`^[a-zA-Z][a-zA-Z-]{0,30}$`)
 var diagnosticProduct = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9._+-]{0,31})(?:/([0-9]+(?:\.[0-9]+){0,3}))?$`)
 
+// The protected-value guard must also see percent-encoded and nested encoded
+// forms before an exact target path is copied to a diagnostic observation.
+func (c *Call) diagnosticPathUnprotected(path string) bool {
+	for i := 0; i < 8; i++ {
+		if string(c.e.RedactRecord([]byte(path))) != path {
+			return false
+		}
+		decoded, err := url.PathUnescape(path)
+		if err != nil {
+			return false
+		}
+		if decoded == path {
+			return true
+		}
+		path = decoded
+	}
+	return false
+}
+
 func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	out := append([]HTTPObservation(nil), in...)
 	for i := range out {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
+		out[i].RequestQueryKeys = append([]string(nil), out[i].RequestQueryKeys...)
 		if login := out[i].LoginAttempt; login != nil {
 			copied := *login
 			out[i].LoginAttempt = &copied
@@ -89,7 +121,8 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	if req == nil || req.URL == nil {
 		return "", ""
 	}
-	// 승인된 prefix만 위치 의미로 남긴다. 실제 trailing 자원값·query·host는 보존하지 않는다.
+	// Endpoint는 승인된 prefix로 일반화한다. 정확한 요청 경로는 아래의
+	// 별도 보호 검사를 통과한 경우에만 RequestPath에 남긴다.
 	prefix := ""
 	var ruleHeaders http.Header
 	exactQuery := ""
@@ -127,6 +160,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	exactInput := req.URL.RawQuery == "" || exactQuery != "" && req.URL.RawQuery == exactQuery
 	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At, LoginAttempt: login}
 	if r.ForwardAttempted {
+		path := req.URL.EscapedPath()
+		if strings.HasPrefix(path, "/") && len(path) <= 1024 && req.URL.RawQuery == "" &&
+			c.diagnosticPathUnprotected(path) {
+			sum := sha256.Sum256([]byte(path))
+			obs.RequestPath = path
+			obs.RequestPathDigest = hex.EncodeToString(sum[:])
+		}
 		if exactQuery != "" && req.URL.RawQuery == exactQuery {
 			sum := sha256.Sum256([]byte(exactQuery))
 			obs.RequestQueryDigest = hex.EncodeToString(sum[:])
@@ -139,6 +179,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			}
 		}
 		obs.RequestAuthContext = requestAuthContext(sentHeaders, c.e.cfg.TargetCredentialHeader)
+		obs.RequestQueryKeys = requestQueryKeys(req.URL.RawQuery, c.e.RedactRecord)
 		// 알 수 없는 헤더는 다른 자격일 수 있다. 알려진 세션 하나가 맞더라도 혼합 가능성을 버리지 않는다.
 		if obs.RequestAuthContext != "unknown" && c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
@@ -196,6 +237,34 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		c.responseEvidence = append(c.responseEvidence, *attached)
 	}
 	return authContext, accountRef
+}
+
+// MaxRequestQueryKeys는 관찰 하나에 싣는 쿼리 키 이름 수 상한이다(e3contract.MaxCandidateQueryKeys와 같다).
+const MaxRequestQueryKeys = e3contract.MaxCandidateQueryKeys
+
+// requestQueryKeys는 보낸 쿼리의 키 이름만 오름차순·중복 없이 돌려준다. 키는 대상이 읽는 대로 한 번 풀고('&'로 나눔), 선언 키
+// 모양이 아니거나 우리 제어 비밀·E③ 표식이 든 이름은 뺀다. 상한을 넘는 키는 뒤에서 버린다(빠진 키는 연결 근거가 되지 않아
+// link_none 쪽으로만 기운다).
+func requestQueryKeys(raw string, redact func([]byte) []byte) []string {
+	if raw == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, part := range strings.Split(raw, "&") {
+		name, _, _ := strings.Cut(part, "=")
+		key, err := url.QueryUnescape(name)
+		if err != nil || seen[key] || !e3contract.ValidQueryKey(key) || string(redact([]byte(key))) != key {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if len(keys) > MaxRequestQueryKeys {
+		keys = keys[:MaxRequestQueryKeys]
+	}
+	return keys
 }
 
 // 응답 근거 크기 상한이다. 근거 하나는 저장 관찰 행(4096바이트)에 Host 증빙과 같이 들어가야 하고, 실행 전체 근거는 원격 실행

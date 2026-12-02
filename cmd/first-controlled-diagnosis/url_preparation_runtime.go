@@ -43,6 +43,8 @@ type urlPreparationRuntime struct {
 	hostCapabilities urlRuntimeHostCapabilities
 	candidateWorkers map[int64]context.CancelFunc
 	candidateWG      sync.WaitGroup
+	followupWorkers  map[int64]context.CancelFunc
+	followupWG       sync.WaitGroup
 }
 
 func newURLPreparationRuntime(ctx context.Context, path string) (*urlPreparationRuntime, error) {
@@ -1045,7 +1047,7 @@ func (b *urlPreparationRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request
 	if auth.Job.Scope != nil {
 		r = r.WithContext(server.WithDiagnosticReportScope(r.Context(), task, *auth.Job.Scope))
 	}
-	if b.product != nil && r.URL.Path == "/api/report/diagnostic" {
+	if b.product != nil && (r.URL.Path == "/api/report/diagnostic" || r.URL.Path == "/api/report/diagnostic/remediation") {
 		r = r.WithContext(server.WithDiagnosticProductReport(r.Context(), task, auth.Job.ID,
 			productPreparationEndpoint{base: b.endpoint, product: b.product}))
 	}

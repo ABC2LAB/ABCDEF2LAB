@@ -85,7 +85,7 @@ func (item followupItem) acceptsEvidence(outcome string, ref followupBinding, bi
 		return outcome == "inconclusive"
 	}
 	step, exists := bindings[ref]
-	return exists && (outcome == "inconclusive" || step.Reviewable && slices.Contains(item.OriginalRequests, step.followupRequest))
+	return exists && (outcome == "inconclusive" || step.Reviewable && slices.ContainsFunc(item.OriginalRequests, func(r followupRequest) bool { return sameFollowupRequest(r, step.followupRequest) }))
 }
 
 func saveFollowupReview(ctx context.Context, pool *sql.DB, q followupQuery, page followupDraft, owner string, edit followupEdit) int {

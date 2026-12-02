@@ -181,7 +181,7 @@ export function fmtTokensShort(n: number): string {
 // ---------- 발견 ----------
 
 /** 엔진 심각도 순서 (높은 것부터). */
-export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 /** 엔진 심각도 값. */
 export type Severity = (typeof SEVERITIES)[number];
 
@@ -190,7 +190,6 @@ const SEV: Readonly<Record<Severity, SevKey>> = {
   high: "hi",
   medium: "mid",
   low: "lo",
-  info: "info",
 };
 
 /** 엔진 심각도 → 작업대 Sev 키 (`<Sev k=…/>`). 모르는 값은 null → 원문 표시. */

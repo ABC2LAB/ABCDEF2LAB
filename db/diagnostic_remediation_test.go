@@ -384,13 +384,24 @@ func TestDiagnosticRemediationAssetScopeAndLock(t *testing.T) {
 		t.Fatalf("technology count %d", len(source.Technologies))
 	}
 	for _, tech := range source.Technologies {
-		if tech.Name == "ForeignTech" || tech.Source != "inferred" {
+		if tech.Name == "ForeignTech" || tech.Source != "inferred" || tech.ObservedAt != "" {
 			t.Fatal("foreign or falsely observed asset")
 		}
 	}
 	record, err := d.SaveDiagnosticRemediation(context.Background(), task.ID, entry, source.SourceDigest, []remediation.Technology{{Name: "UserTech", Kind: "language", Source: "user_provided"}})
 	if err != nil || len(record.Bundle.Technologies) != 33 {
 		t.Fatalf("manual+observed capacity %v", err)
+	}
+	if _, err := d.Exec("UPDATE assets SET last_seen=last_seen + interval '1 hour' WHERE id=$1", asset); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := LoadDiagnosticRemediationSource(context.Background(), d.DB, task.ID, entry)
+	if err != nil || refreshed.SourceDigest != source.SourceDigest {
+		t.Fatalf("crawl freshness changed remediation source: %v", err)
+	}
+	stable, err := ListDiagnosticRemediationRecords(context.Background(), d.DB, task.ID, 10)
+	if err != nil || len(stable) != 1 || stable[0].Stale {
+		t.Fatalf("crawl freshness invalidated stored bundle: %v %+v", err, stable)
 	}
 	tx, err := d.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -423,6 +434,18 @@ func TestDiagnosticRemediationAssetScopeAndLock(t *testing.T) {
 	records, err := ListDiagnosticRemediationRecords(context.Background(), d.DB, task.ID, 10)
 	if err != nil || len(records) != 1 || !records[0].Stale || records[0].Bundle.AIPrompt != "" {
 		t.Fatalf("changed fingerprint not stale %v", err)
+	}
+	secondAsset, err := d.Assets().UpsertHTTPService(UpsertHTTPServiceReq{URL: fmt.Sprintf("http://new-asset-%d.invalid", task.ID), TaskID: task.ID, Technologies: []string{"NewTech"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Exec("DELETE FROM assets WHERE id=$1", secondAsset)
+	if err := store.Anchor(intent, secondAsset); err != nil {
+		t.Fatal(err)
+	}
+	withNewLink, err := LoadDiagnosticRemediationSource(context.Background(), d.DB, task.ID, entry)
+	if err != nil || withNewLink.SourceDigest == current.SourceDigest {
+		t.Fatalf("linked asset change did not change fingerprint: %v", err)
 	}
 }
 
