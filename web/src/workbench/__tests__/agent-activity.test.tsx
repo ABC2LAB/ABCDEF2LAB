@@ -15,6 +15,7 @@ import { ACTIVITY_KIND_LABEL } from "../live/map";
 import {
   ACTIVITY_POLL_MS,
   AgentActivity,
+  keepPick,
   SAVED_ACTIVITY_PAGES,
   SavedAgentActivity,
   sessionsOf,
@@ -188,6 +189,19 @@ describe("활동 줄의 도구 이름", () => {
       "#4전송 통제E2 execution active",
     ]);
     expect(log).not.toHaveTextContent("E2HTTP");
+  });
+});
+
+describe("고른 세션 붙잡기", () => {
+  // 기본 세션을 붙잡는 효과는 그리기 뒤에 따로 돈다. 그 사이에 사용자가 다른 세션을 누르면 누른 것이 남아야 한다 —
+  // 2026-12-02 CI 에서 '공개 경로 탐색'을 눌렀는데 기본 세션(의도 #5) 기록이 보여 시험이 한 번 실패했다
+  const shown = new Set(["planner", "intent:5", "intent:3"]);
+  it("이미 고른 세션이 목록에 있으면 기본 세션으로 덮지 않는다", () => {
+    expect(keepPick("intent:3", shown, "intent:5")).toBe("intent:3");
+  });
+  it("아직 안 골랐거나 고른 세션이 목록에서 사라졌으면 지금 보이는 기본 세션을 붙잡는다", () => {
+    expect(keepPick(null, shown, "intent:5")).toBe("intent:5");
+    expect(keepPick("intent:9", shown, "intent:5")).toBe("intent:5");
   });
 });
 
