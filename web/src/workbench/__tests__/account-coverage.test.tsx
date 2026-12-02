@@ -9,7 +9,12 @@ vi.mock("@/lib/diagnosis/api", async () => {
 
 import { apiFetch } from "@/lib/diagnosis/api";
 
-import { AccountCoverageShapeError, getAccountCoverage, parseAccountCoverage } from "../live/accountCoverage";
+import {
+  AccountCoverageShapeError,
+  accountSplitLines,
+  getAccountCoverage,
+  parseAccountCoverage,
+} from "../live/accountCoverage";
 import { AccountCoverageSection, accessCellText, coverageSummaryText } from "../views/live/accountCoverageSection";
 
 const api = vi.mocked(apiFetch);
@@ -97,6 +102,110 @@ function sample() {
     summary: { entered: 3, authenticated: 2, explored: 1, diagnosed: 3, all_accounts_covered: false },
   };
 }
+
+// D3 측정 칸(url_account_split.go)까지 실은 모양: 결속 계정마다 로그인 수 한 줄, 모델 사용량 · 예산.
+function withSplit() {
+  return {
+    ...sample(),
+    split: {
+      requests: {
+        run_requests: 64,
+        confirmation_cap: 16,
+        exploration_cap: 24,
+        exploration_requests: 20,
+        diagnosis_requests: 5,
+        confirmation_requests: 0,
+      } as Record<string, number | null>,
+      budget_blocked: 2 as number | null | string,
+      login_known: true,
+      login: {
+        "svc-admin": { exploration: 0, diagnosis: 3, confirmation: 0, contrast_probes: 0 },
+        "tester-a": { exploration: 1, diagnosis: 1, confirmation: 0, contrast_probes: 2 },
+        "tester-b": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
+      } as Record<string, Record<string, number>>,
+      login_unmatched: 1,
+      model: {
+        requests: 41,
+        input_tokens: 120000,
+        output_tokens: 9000,
+        usage_known: false,
+        unknown_usage_calls: 1,
+        budget_requests: 60,
+        budget_input_tokens: 200000,
+        budget_output_tokens: 20000,
+      } as Record<string, unknown> | null,
+    },
+  };
+}
+
+describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측정만)", () => {
+  it("측정 칸을 읽어 회차 몫 · 계정별 요청 · 예산 · 모델 사용을 수로만 적는다", () => {
+    const c = parseAccountCoverage(withSplit());
+    expect(c.split?.login["tester-a"]).toEqual({ exploration: 1, diagnosis: 1, confirmation: 0, contrastProbes: 2 });
+    expect(accountSplitLines(c)).toEqual([
+      "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 20/24건 · 진단 5건 · 확정 0/16건",
+      "계정별 요청 · 자격 헤더 없음 탐색 5 · 진단 1 / svc-admin 탐색 0 · 진단 1 · 로그인 3 / tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2 / tester-b 탐색 0 · 진단 2 · 로그인 0",
+      "예산 소진으로 보내지 않은 시도 2건 · 계정에 묶지 못한 로그인 1건 · 모델 호출 41/60회 · 입력 토큰 120000/200000 · 출력 토큰 9000/20000 · 토큰은 1회 호출을 예약 상한으로 정산한 상한값",
+    ]);
+    // 이 칸이 없는 옛 서버 응답은 측정 글을 내지 않는다.
+    expect(accountSplitLines(parseAccountCoverage(sample()))).toEqual([]);
+  });
+
+  it("모르는 수는 0으로 바꾸지 않고 '모름'으로 적는다", () => {
+    const x = withSplit();
+    Object.assign(x.split.requests, {
+      exploration_requests: null,
+      diagnosis_requests: null,
+      confirmation_requests: null,
+    });
+    Object.assign(x.split, { budget_blocked: null, login_known: false, login: {}, login_unmatched: 0, model: null });
+    Object.assign(x, {
+      exploration: { known: true, status: "STOPPED", reason: "cap_exhausted", coverage_known: true, mixed_sessions: 0 },
+    });
+    Object.assign(x.accounts[2].exploration, { state: "not_explored_budget" });
+    const lines = accountSplitLines(parseAccountCoverage(x));
+    expect(lines[0]).toBe(
+      "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 모름(상한 24건) · 진단 모름 · 확정 모름(몫 16건)",
+    );
+    expect(lines[1]).toContain("tester-a 탐색 7 · 진단 2 · 로그인 모름");
+    expect(lines[2]).toBe(
+      "탐색이 상한에서 멈춤 · 탐색 상한으로 못 본 계정 tester-b · 예산 소진 차단 수 모름 · 모델 사용량 모름",
+    );
+  });
+
+  it("측정 칸 모양이 어긋나면 응답 전체를 받지 않는다", () => {
+    const bad: Array<(x: ReturnType<typeof withSplit>) => void> = [
+      (x) => Object.assign(x.split, { per_account_limit: 10 }), // 한도 칸은 없다
+      (x) => Object.assign(x.split.requests, { run_requests: -1 }),
+      (x) => Object.assign(x.split, { budget_blocked: "2" }),
+      (x) =>
+        Object.assign(x.split.login, {
+          "tester-z": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
+        }),
+      (x) => delete x.split.login["tester-b"], // 알 때는 결속 계정마다 한 줄
+      (x) => Object.assign(x.split, { login_known: false }), // 모를 때는 비어 있어야 함
+      (x) => Object.assign(x.split.login["tester-a"], { biased: 1 }),
+      (x) => ((x.split.model as Record<string, unknown>).usage_known = "no"),
+      (x) => delete (x.split.model as Record<string, unknown>).budget_requests,
+    ];
+    for (const mutate of bad) {
+      const x = withSplit();
+      mutate(x);
+      expect(() => parseAccountCoverage(x)).toThrow(AccountCoverageShapeError);
+    }
+  });
+
+  it("구획: 기존 계정 표 아래 안내 문단으로만 싣는다(새 표 · 배치 없음)", async () => {
+    api.mockResolvedValueOnce(withSplit() as never);
+    render(<AccountCoverageSection taskId="9" active />);
+    const section = await screen.findByRole("region", { name: "계정별 진단 현황" });
+    const line = await within(section).findByText(/^요청 몫\(측정만, 계정별 한도 없음\)/);
+    expect(line.tagName).toBe("P");
+    expect(line.closest("table")).toBeNull();
+    expect(within(section).getByText(/^계정별 요청 · 자격 헤더 없음/)).toBeInTheDocument();
+    expect(section.querySelectorAll("table").length).toBe(2);
+  });
+});
 
 describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () => {
   it("서버 모양을 그대로 읽는다", () => {
