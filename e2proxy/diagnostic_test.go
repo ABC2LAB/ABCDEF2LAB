@@ -2,7 +2,9 @@ package e2proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +73,12 @@ func TestHTTPObservationExactFunctionExcludesQueryAndResource(t *testing.T) {
 	if !result.Observations[0].ExactFunction || result.Observations[1].ExactFunction || result.Observations[2].ExactFunction {
 		t.Fatalf("exact-function projection: %+v", result.Observations)
 	}
+	if got, want := result.Observations[0].RequestPathDigest, fmt.Sprintf("%x", sha256.Sum256([]byte("/allowed"))); got != want || result.Observations[0].RequestPath != "/allowed" || result.Observations[1].RequestPath != "" || result.Observations[1].RequestPathDigest != "" {
+		t.Fatalf("actual attempt path or query guard: %+v", result.Observations)
+	}
+	if got, want := result.Observations[2].RequestPathDigest, fmt.Sprintf("%x", sha256.Sum256([]byte("/allowed/other"))); got != want || result.Observations[2].RequestPath != "/allowed/other" {
+		t.Fatalf("dynamic request path lost: %+v", result.Observations[2])
+	}
 }
 
 func TestHTTPObservationHTMLSecurityHeaderProjection(t *testing.T) {
@@ -135,8 +143,8 @@ func TestHTTPObservationDoesNotChooseOneOfMultipleServerBanners(t *testing.T) {
 	}
 }
 
-// 관찰 투영은 구조로 줄인 값(경로 틀 · 제품 이름 · 판)만 남긴다. 자격 모양 글자 가림(DLP)은 걷었고(절대규칙 2, 2026-11-26 DLP
-// 폐기), 제품 이름 모양에 맞는 배너는 그대로 남는다. 우리 제어 비밀(설정한 보호 값)이 든 경로 틀은 계속 '/{protected}'다.
+// 관찰 투영은 일반화한 경로 틀과 보호 검사된 정확 경로를 구분한다. 자격 모양 글자 가림(DLP)은 걷었고(절대규칙 2,
+// 2026-11-26 DLP 폐기), 제품 이름 모양에 맞는 배너는 그대로 남는다. 우리 제어 비밀(설정한 보호 값)이 든 정확 경로는 남기지 않는다.
 func TestHTTPObservationKeepsBannerAndMasksControlSecret(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "eyJhbGci.eyJzdWIi.c2ln")
@@ -167,7 +175,15 @@ func TestHTTPObservationKeepsBannerAndMasksControlSecret(t *testing.T) {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	result, err = call.Close(context.Background())
-	if err != nil || len(result.Observations) != 1 || result.Observations[0].Endpoint != "/{protected}" {
+	if err != nil || len(result.Observations) != 1 || result.Observations[0].Endpoint != "/{protected}" || result.Observations[0].RequestPath != "" || result.Observations[0].RequestPathDigest != "" {
 		t.Fatalf("제어 비밀이 든 경로 틀이 남음: %+v %v", result.Observations, err)
 	}
+	e, call = coreOpen(t, coreConfig(t, target.URL, &coreRecorder{}, 2))
+	if err := e.AddProtectedValues([]byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	if call.diagnosticPathUnprotected("/allowed/%2573ecret") {
+		t.Fatal("중첩 인코딩 보호 경로가 진단 투영에 허용됨")
+	}
+	_, _ = call.Close(context.Background())
 }

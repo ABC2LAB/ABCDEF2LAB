@@ -27,8 +27,9 @@ func productE3PolicyRules(policy server.E2HTTPFilePolicy, target productTargetRe
 		return policy, 0
 	}
 	// 현재 E② 계약은 각 목적 규칙의 메서드도 Worker 승인 범위에 있어야 한다.
-	// 이 조건이 없으면 실행 정책 자체가 거부되므로, 확정 단계만 0몫으로 둔다.
-	covered := func(path, method string, read bool) bool {
+	// 이 조건이 없으면 실행 정책 자체가 거부되므로, 확정 단계만 0몫으로 둔다. 쿼리 ID 조회(withQuery)는 고정 경로 전체를
+	// 쿼리가 붙은 채로 덮는 접두 규칙이어야 한다(e2proxy e3InWorkerScope와 같은 규칙, 결정안 §3.2).
+	covered := func(path, method string, read, withQuery bool) bool {
 		matchPath := path
 		if read {
 			matchPath, _, _ = strings.Cut(path, "/{id}")
@@ -42,25 +43,25 @@ func productE3PolicyRules(policy server.E2HTTPFilePolicy, target productTargetRe
 			for _, allowed := range rule.Methods {
 				methodAllowed = methodAllowed || allowed == method
 			}
-			if methodAllowed && (pathscope.Scope{Path: rule.PathPrefix, Mode: pathscope.Mode(rule.PathMatch)}).Allows(matchPath, false) {
+			if methodAllowed && (pathscope.Scope{Path: rule.PathPrefix, Mode: pathscope.Mode(rule.PathMatch)}).Allows(matchPath, withQuery) {
 				return true
 			}
 		}
 		return false
 	}
-	if !covered(declaration.Identity.Path, "GET", false) {
+	if !covered(declaration.Identity.Path, "GET", false, false) {
 		return policy, 0
 	}
 	for _, kind := range declaration.Types {
-		if kind.Confirmable() && (!covered(kind.Create.Path, kind.Create.Method, false) ||
-			!covered(kind.Read.PathTemplate, "GET", true)) {
+		if kind.Confirmable() && (!covered(kind.Create.Path, kind.Create.Method, false, false) ||
+			!covered(kind.Read.PathTemplate, "GET", true, kind.Read.IDQuery != "")) {
 			return policy, 0
 		}
 	}
-	add := func(ref, purpose, path, method string) {
+	add := func(ref, purpose, path, method, idQuery string) {
 		policy.Rules = append(policy.Rules, server.E2HTTPFileRule{Ref: ref, Purpose: purpose,
 			Origin: target.Target.Origin, ConnectIP: target.SelectedIP, TLSSPKISHA256: target.Target.TLSSPKISHA256,
-			PathPrefix: path, PathScopeRef: ref + "-path", Methods: []string{method},
+			PathPrefix: path, PathScopeRef: ref + "-path", Methods: []string{method}, IDQuery: idQuery,
 			ApprovalDisplay: server.RequestApprovalDisplay{QueryKeys: []string{}, JSONFields: []string{}}})
 	}
 	count := 0
@@ -89,14 +90,15 @@ func productE3PolicyRules(policy server.E2HTTPFilePolicy, target productTargetRe
 			return policy, 0
 		}
 	}
-	add("e3-identity", e2proxy.PurposeE3Identity, declaration.Identity.Path, "GET")
+	add("e3-identity", e2proxy.PurposeE3Identity, declaration.Identity.Path, "GET", "")
 	for i, kind := range declaration.Types {
 		if !kind.Confirmable() {
 			continue
 		}
 		ref := "e3-" + strconv.Itoa(i)
-		add(ref+"-create", e2proxy.PurposeE3Create, kind.Create.Path, kind.Create.Method)
-		add(ref+"-read", e2proxy.PurposeE3Read, kind.Read.PathTemplate, "GET")
+		add(ref+"-create", e2proxy.PurposeE3Create, kind.Create.Path, kind.Create.Method, "")
+		// 쿼리 ID 조회는 조회 규칙에 키를 싣는다. E②가 그 규칙으로 <경로>?<키>=<ID> 한 모양만 보낸다.
+		add(ref+"-read", e2proxy.PurposeE3Read, kind.Read.PathTemplate, "GET", kind.Read.IDQuery)
 	}
 	policy.E3WriteConsent, policy.E3Resettable = true, true
 	return policy, count

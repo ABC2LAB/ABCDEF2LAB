@@ -857,7 +857,8 @@ func (r *run) verdict(t TypeDeclaration, subjects oracle.SubjectContext, facts o
 	return v
 }
 
-// linkCandidates는 후보를 선언된 조회 경로 틀과 맞춘다(#596 §9). 정확히 하나와 맞을 때만 잇는다.
+// linkCandidates는 후보를 선언된 조회 경로 틀과 맞춘다(#596 §9). 정확히 하나와 맞을 때만 잇는다. 쿼리 ID 조회 종류는 경로와
+// 검증된 쿼리 키 근거가 함께 맞아야 한다(docs/contracts/e3-read-query-id-decision.md §3.4).
 func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []CandidateConfirmation {
 	byType := map[string]Verdict{}
 	for _, v := range verdicts {
@@ -868,7 +869,7 @@ func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []Cand
 		var matched []string
 		if c.Method == "GET" {
 			for _, t := range types {
-				if pathPatternMatches(c.PathPattern, t.Read.PathTemplate) {
+				if candidateMatchesRead(c, t.Read) {
 					matched = append(matched, t.Type)
 				}
 			}
@@ -893,6 +894,31 @@ func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []Cand
 		out = append(out, cc)
 	}
 	return out
+}
+
+// candidateMatchesRead는 GET 후보 하나가 종류의 조회와 맞는지다. 경로 {id} 종류는 경로 패턴만 본다(지금 규칙). 쿼리 ID 종류는
+// 경로가 고정 경로와 정확히 같고, 후보 시도가 실제로 보낸 쿼리 키에 그 키가 있어야 한다. 다른 키가 같이 있어도 된다. 경로만
+// 맞추면 같은 경로에 그 키 없이 보낸 후보에도 확정이 붙는다(#1057 이동찬 리뷰 P2).
+func candidateMatchesRead(c Candidate, r ReadSpec) bool {
+	if r.IDQuery == "" {
+		return pathPatternMatches(c.PathPattern, r.PathTemplate)
+	}
+	return c.PathPattern == r.PathTemplate && hasQueryKey(c.QueryKeys, r.IDQuery)
+}
+
+// hasQueryKey는 키 근거가 계약 모양(이름 모양·오름차순·중복 없음·상한 안)이고 그 안에 key가 있는지다.
+func hasQueryKey(keys []string, key string) bool {
+	if len(keys) == 0 || len(keys) > MaxCandidateQueryKeys {
+		return false
+	}
+	found := false
+	for i, k := range keys {
+		if !ValidQueryKey(k) || i > 0 && keys[i-1] >= k {
+			return false
+		}
+		found = found || k == key
+	}
+	return found
 }
 
 // pathPatternMatches는 후보 경로 패턴과 조회 틀이 조각마다 같은지다. 가린 조각({id} 등 {…})은 가린 조각끼리만 맞는다.

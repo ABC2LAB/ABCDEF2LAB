@@ -310,6 +310,33 @@ type ProductResponse struct {
 	PolicySource *ProductPolicySource `json:"policy_source,omitempty"`
 	// Confirmation은 policy_source의 결과로 같이 주는 확정 단계 결과 상태다(제품 판정 목록 결정 3).
 	Confirmation *ProductConfirmationState `json:"confirmation,omitempty"`
+	// FollowupSources는 준비 서비스가 runtime 역할의 보고서 정본에서 읽은
+	// 정상 종료 상태와 유효한 제품 E③ 확정 항목 ID만 담는다. 실행 권한은 아니다.
+	FollowupSources *ProductFollowupSources `json:"followup_sources,omitempty"`
+}
+
+type ProductFollowupSources struct {
+	TaskID           string   `json:"task_id"`
+	RunCompleted     bool     `json:"run_completed"`
+	ConfirmedEntries []string `json:"confirmed_entries"`
+}
+
+func ValidProductFollowupSources(s ProductFollowupSources) bool {
+	id, err := strconv.ParseInt(s.TaskID, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != s.TaskID ||
+		len(s.ConfirmedEntries) > e3contract.MaxDeclarationTypes || !s.RunCompleted && len(s.ConfirmedEntries) != 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(s.ConfirmedEntries))
+	for _, entry := range s.ConfirmedEntries {
+		value, ok := strings.CutPrefix(entry, "product-verdict-")
+		n, err := strconv.ParseInt(value, 10, 64)
+		if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != value || seen[entry] {
+			return false
+		}
+		seen[entry] = true
+	}
+	return true
 }
 
 func validProductAccount(a ProductAccount) bool {
@@ -349,11 +376,18 @@ func validProductRequest(r *ProductRequest) bool {
 	if r.ExternalConsent != nil {
 		return false
 	}
-	if r.Operation == "candidate_execute" || r.Operation == "candidate_cancel" || r.Operation == "candidate_analyze" || r.Operation == "candidate_analysis_cancel" || r.Operation == "candidate_llm_execute" || r.Operation == "candidate_llm_cancel" || r.Operation == "candidate_stored_cancel" {
+	if r.Operation == "candidate_execute" || r.Operation == "candidate_cancel" || r.Operation == "candidate_analyze" || r.Operation == "candidate_analysis_cancel" || r.Operation == "candidate_llm_execute" || r.Operation == "candidate_llm_cancel" || r.Operation == "candidate_stored_cancel" || r.Operation == "followup_execute" || r.Operation == "followup_cancel" {
 		id, err := strconv.ParseInt(r.JobID, 10, 64)
 		return err == nil && id > 0 && strconv.FormatInt(id, 10) == r.JobID && candidateControlDigest.MatchString(r.CommandKey) &&
 			r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0 &&
 			r.Account == nil && r.Login == nil && r.Credential == nil && r.Declaration == nil && r.Reset == nil
+	}
+	if r.Operation == "followup_plan" {
+		id, err := strconv.ParseInt(r.JobID, 10, 64)
+		return err == nil && id > 0 && strconv.FormatInt(id, 10) == r.JobID &&
+			r.CommandKey == "" && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil &&
+			r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0 && r.Account == nil && r.Login == nil &&
+			r.Credential == nil && r.Declaration == nil && r.Reset == nil
 	}
 	if strings.HasPrefix(r.Operation, "reset_confirm") {
 		if !reference.MatchString(r.TargetID) || r.ProfileID != "" || r.Registration != nil || r.TargetURL != "" || r.JobID != "" || r.CommandKey != "" || r.ExpectedRevision != 0 || len(r.SelectedIDs) > 0 || r.Account != nil || r.Login != nil || r.Credential != nil || r.Declaration != nil {
@@ -422,6 +456,10 @@ func validProductRequest(r *ProductRequest) bool {
 	}
 	// policy_source는 회차 하나의 정책 동결본 digest 조회다(판정 상세 조회 OD06). 회차 소유는 준비 서비스가 확인한다.
 	if r.Operation == "policy_source" {
+		return reference.MatchString(r.JobID) && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && r.CommandKey == "" &&
+			r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0
+	}
+	if r.Operation == "followup_sources" {
 		return reference.MatchString(r.JobID) && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && r.CommandKey == "" &&
 			r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0
 	}

@@ -49,6 +49,7 @@ const D = (c: string) => c.repeat(64);
 const obs = (over: Record<string, unknown> = {}) => ({
   method: "GET",
   path: "/api/orders/{id}",
+  matching_original_entries: ["entry-1"],
   vuln_class: "idor",
   step_id: "step-1",
   binding_digest: D("b"),
@@ -140,8 +141,10 @@ describe("이행점검 파서 · 조회", () => {
               observations: [
                 obs(),
                 obs({ step_id: "s-2", reviewable: false }),
-                obs({ step_id: "s-3", method: "POST" }),
-                obs({ step_id: "s-4", vuln_class: "bola" }),
+                obs({ step_id: "s-3", method: "POST", matching_original_entries: [] }),
+                obs({ step_id: "s-4", vuln_class: "bola", matching_original_entries: [] }),
+                obs({ step_id: "s-5", matching_original_entries: [] }),
+                obs({ step_id: "s-6", matching_original_entries: [] }),
               ],
             },
           ],
@@ -212,9 +215,9 @@ const ENTRIES = [
 ];
 function Harness() {
   const f = useReportFollowup("42", true, true, noop, ENTRIES);
-  if (!f.showTab) return <p>탭 없음</p>;
   return (
     <ShellContext.Provider value={shell}>
+      <p>{`탭 수 ${f.count ?? "없음"}`}</p>
       <div role="tabpanel" aria-label="이행점검">
         {f.body}
       </div>
@@ -465,25 +468,43 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByRole("button", { name: "판정 저장" })).toBeDisabled();
   });
 
-  it("뒤에 돌린 점검이 없으면 다시 점검 안내, 조치가 없거나 404 · 409 면 탭을 두지 않고, 그 밖의 실패는 탭에 까닭을 적는다", async () => {
+  it("탭은 늘 있다: 조치 0개·404만 빈 안내, 409·계약 오류는 읽기 실패를 보인다", async () => {
+    seedRuns();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(), "42"));
     const first = render(<Harness />);
-    expect(await screen.findByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
+    expect(await screen.findByText(`탭 수 ${page().items.length}`)).toBeInTheDocument();
     first.unmount();
+    useUrlRuns.setState({ owner: "o", page: { snapshot: D("c"), limit: 25, more: false, runs: [] } });
+    const lone = render(<Harness />);
+    expect(await screen.findByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
+    lone.unmount();
+    seedRuns();
+    const EMPTY = "이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [대상에 넣기]로 넣을 수 있어요.";
+    vi.mocked(fu.readFollowup).mockClear();
     vi.mocked(fu.readFollowup).mockResolvedValue(parseFollowup(page(undefined, { items: [] }), "42"));
     const second = render(<Harness />);
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+    // 조치가 0개면 탭 수 0, 뒤 회차는 묻지 않는다(원래 작업 한 번만 읽음)
+    expect(screen.getByText("탭 수 0")).toBeInTheDocument();
     await settle();
-    expect(screen.getByText("탭 없음")).toBeInTheDocument();
+    expect(vi.mocked(fu.readFollowup).mock.calls.every(([, current]) => !current)).toBe(true);
     second.unmount();
-    for (const status of [404, 409]) {
-      vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(status, `HTTP ${status}`));
-      const r = render(<Harness />);
-      await settle();
-      expect(screen.getByText("탭 없음")).toBeInTheDocument();
-      r.unmount();
+    vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(404, "HTTP 404"));
+    const missing = render(<Harness />);
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+    expect(screen.getByText("탭 수 없음")).toBeInTheDocument();
+    missing.unmount();
+    for (const error of [
+      new ApiError(409, "HTTP 409"),
+      new ApiError(422, "invalid_contract"),
+      new ApiError(503, "HTTP 503"),
+    ]) {
+      vi.mocked(fu.readFollowup).mockRejectedValue(error);
+      const failed = render(<Harness />);
+      expect(await screen.findByText(`이행점검 정보를 읽지 못했어요 (HTTP ${error.status}).`)).toBeInTheDocument();
+      expect(screen.queryByText(EMPTY)).toBeNull();
+      expect(screen.getByText("탭 수 없음")).toBeInTheDocument();
+      failed.unmount();
     }
-    vi.mocked(fu.readFollowup).mockRejectedValue(new ApiError(503, "HTTP 503"));
-    render(<Harness />);
-    expect(await screen.findByText(/이행점검 정보를 읽지 못했어요 \(HTTP 503\)/)).toBeInTheDocument();
   });
 });

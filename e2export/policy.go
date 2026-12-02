@@ -116,6 +116,11 @@ func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) (
 			rule["purpose"] = r.Purpose
 			rule["path_match"] = "exact_path_v1"
 		}
+		// 쿼리 ID 조회 규칙(read.id_query)만 키 이름과 쿼리 모양을 지문에 넣는다. 칸이 없는 규칙의 지문은 그대로다.
+		if r.IDQuery != "" {
+			rule["id_query"] = r.IDQuery
+			rule["path_match"] = "exact_path_id_query_v1"
+		}
 		rules = append(rules, rule)
 	}
 	l := cfg.Limits
@@ -140,6 +145,9 @@ func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) (
 		"limits":    limits,
 		"runtime":   map[string]any{"max_worker_turns": b.MaxWorkerTurns, "max_tool_calls": b.MaxToolCalls, "worker_timeout_ns": int64(b.WorkerTimeout), "max_planner_rounds": b.MaxPlannerRounds, "max_intent_runs": b.MaxIntentRuns, "drain_timeout_ns": int64(b.DrainTimeout), "output_limit": b.OutputLimit, "proxy_header_timeout_ns": int64(b.ProxyHeaderTimeout), "proxy_request_timeout_ns": int64(b.ProxyRequestTimeout), "proxy_max_header_bytes": b.ProxyMaxHeaderBytes, "proxy_max_connections": b.ProxyMaxConnections},
 		"tools":     map[string]any{"network_tools": []string{"bash"}, "planner_tools": []string{"graph_overview", "list_findings", "list_facts", "node_detail", "expand_digest", "get_worker_output", "get_worker_trace", "search_all_worker_traces", "list_goals", "add_intent", "list_companies", "list_assets", "list_untested_assets"}, "worker_graph_tools": []string{"graph_overview", "list_facts", "node_detail", "get_worker_output", "list_goals", "record_fact"}, "external_augmentation": "disabled_v1", "other_tools": "disabled_v1", "planner_bash": "disabled_before_real_intent_v1", "egress": "native_network_namespace_no_direct_route_v1", "scope": "http_https_only_v1"},
+	}
+	if cfg.FollowupOnly {
+		content["followup_only"] = "program_only_plan_bound_v1"
 	}
 	if cfg.PasswordResponse != "" {
 		content["password_response"] = cfg.PasswordResponse

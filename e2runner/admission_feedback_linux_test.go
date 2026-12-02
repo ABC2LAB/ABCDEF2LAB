@@ -113,3 +113,40 @@ func TestRunnerParallelCommandDeadlineIncludesQueue(t *testing.T) {
 		t.Fatal("호출자 기한 대신 명령 기한으로 대기 만료를 확정하지 못함")
 	}
 }
+
+// 송신 허가 전에 이미 끊긴 문맥으로 온 명령은 실행하지 않고 미송신을 기록해 돌려준다(12/2 NodeGoat: 시간 상한 drain 시한에
+// Worker 문맥이 끊긴 순간 시작한 Bash가 빈 결과를 받아 Worker가 e2_http_execution_closure_incomplete로 끝났다). 기록은
+// 끊기지 않는 문맥으로 남고, 호출·송신·결과 불명 수는 늘지 않으며, 같은 intent의 다음 명령은 그대로 돈다.
+func TestRunnerCancelledBeforeAdmissionRecordsNotSent(t *testing.T) {
+	var hits sync.Mutex
+	reached := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Lock()
+		reached++
+		hits.Unlock()
+		io.WriteString(w, "ok")
+	}))
+	defer target.Close()
+	f := parallelRunnerFixture(t, target.URL, 1, 3, nil, true)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	out := awaitBash(t, startBash(f.runner, cancelled, 2, "curl -fsS --max-time 3 '"+target.URL+"/allowed/cancelled'"))
+	if !errors.Is(out.err, ErrUnavailable) || errors.Is(out.err, ErrConfig) || !AdmissionNotSent(out.result) || !f.execution.HasAdmissionNotSent(*out.result.Trusted.AdmissionNotSent) {
+		t.Fatalf("끊긴 문맥의 명령이 미송신 영수증 없이 끝남: %v %+v", out.err, out.result.Trusted)
+	}
+	hits.Lock()
+	sent := reached
+	hits.Unlock()
+	if calls := f.execution.Calls(); len(calls) != 0 || sent != 0 || f.execution.SnapshotForIntent(2).IntentCounts != (e2proxy.Counts{}) {
+		t.Fatal("끊긴 문맥의 명령이 호출·송신·결과 불명 수에 들어감")
+	}
+	ctx, done := context.WithTimeout(t.Context(), 3*time.Second)
+	defer done()
+	if again := awaitBash(t, startBash(f.runner, ctx, 2, "printf again")); again.err != nil || again.result.ToolOutput != "again" {
+		t.Fatal("미송신 뒤 같은 intent의 다음 명령이 돌지 않음", again.err)
+	}
+	// 등록하지 않은 intent는 끊긴 문맥이어도 미송신 기록 대상이 아니다(지금처럼 실행 불가).
+	if other := awaitBash(t, startBash(f.runner, cancelled, 99, "printf x")); !errors.Is(other.err, ErrUnavailable) || other.result.Trusted.AdmissionNotSent != nil {
+		t.Fatal("등록 안 된 intent에 미송신 영수증을 만듦")
+	}
+}
