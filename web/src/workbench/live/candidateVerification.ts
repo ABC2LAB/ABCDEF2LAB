@@ -52,11 +52,25 @@ export type PlanAction = {
   query: [string, string][];
   headers: [string, string][];
 };
+/**
+ * 계획의 로그인 준비(계약 selected-candidate-learned-login.md §1). configured = 대상 로그인 설정(9칸), learned_login/v1 = 학습한
+ * 방법의 로그인 POST 하나, learned_login/v2 = 준비 GET 하나 뒤 로그인 POST 하나. 학습한 방법은 검증된(verified) 것만 쓴다(§3).
+ * 값(아이디 · 비밀번호 · 세션 · CSRF)은 계획에 없다.
+ */
+export type AuthPreparation = {
+  method: string;
+  exact_path: string;
+  kind: "configured" | "learned_login/v1" | "learned_login/v2";
+  /** v2 의 준비 요청(GET) */
+  prep?: { method: string; path: string };
+  /** 로그인에 쓰는 대상 요청 수(v1 1 · v2 2). 설정 로그인은 칸이 없다 */
+  requests?: number;
+};
 export type LLMPlan = {
   actions: PlanAction[];
   max_requests: number;
   duration_seconds: number;
-  auth_preparation?: { method: string; exact_path: string };
+  auth_preparation?: AuthPreparation;
   /** 시험 계정이 붙은 계획인지(값은 보이지 않는다) */
   account: boolean;
   excluded_paths: string[];
@@ -165,12 +179,34 @@ function analysisOf(v: unknown): Analysis | null {
     limitations: text(p.limitations),
   };
 }
+const VERIFIED_REF = /^[0-9a-f]{64}$/;
+/** 로그인 준비 칸: 서버가 만들 수 있는 세 모양만 받는다(#689). 학습한 방법은 verified 만 · 종류마다 요청 수 · 준비 칸이 맞아야 한다 */
+function authPreparationOf(v: unknown): AuthPreparation | null {
+  if (v === undefined || v === null) return null;
+  if (!obj(v) || !str(v.method, 16) || !str(v.exact_path, 2048)) invalid();
+  const learnedKeys = ["kind", "requests", "trust", "verified_ref", "prep_method", "prep_path"];
+  const base = { method: v.method as string, exact_path: v.exact_path as string };
+  if (v.kind === undefined) {
+    if (learnedKeys.some((k) => k in v)) invalid();
+    return { ...base, kind: "configured" };
+  }
+  if (v.trust !== "verified" || typeof v.verified_ref !== "string" || !VERIFIED_REF.test(v.verified_ref)) invalid();
+  if (v.kind === "learned_login/v1") {
+    if (v.requests !== 1 || "prep_method" in v || "prep_path" in v) invalid();
+    return { ...base, kind: "learned_login/v1", requests: 1 };
+  }
+  if (v.kind === "learned_login/v2") {
+    if (v.requests !== 2 || v.prep_method !== "GET" || !str(v.prep_path, 2048) || !String(v.prep_path).startsWith("/"))
+      invalid();
+    return { ...base, kind: "learned_login/v2", requests: 2, prep: { method: "GET", path: v.prep_path as string } };
+  }
+  return invalid();
+}
+
 function planOf(v: unknown): LLMPlan | null {
   if (v === undefined || v === null) return null;
   if (!obj(v) || !nat(v.max_requests) || !nat(v.duration_seconds)) invalid();
-  const auth = v.auth_preparation;
-  if (auth !== undefined && auth !== null && (!obj(auth) || !str(auth.method, 16) || !str(auth.exact_path, 2048)))
-    invalid();
+  const auth = authPreparationOf(v.auth_preparation);
   return {
     actions: list(v.actions, (a) => {
       if (!obj(a) || !str(a.method, 16) || !str(a.exact_path, 2048)) invalid();
@@ -185,9 +221,7 @@ function planOf(v: unknown): LLMPlan | null {
     }),
     max_requests: v.max_requests,
     duration_seconds: v.duration_seconds,
-    ...(obj(auth)
-      ? { auth_preparation: { method: auth.method as string, exact_path: auth.exact_path as string } }
-      : {}),
+    ...(auth ? { auth_preparation: auth } : {}),
     account: typeof v.account_ref === "string" && v.account_ref !== "",
     excluded_paths: list(v.excluded_paths, (x) => text(x, 1024), 256),
     expires_at: instant(v.expires_at),
@@ -409,6 +443,17 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_execution_unavailable: "검증 실행을 시작하지 못함",
   candidate_execution_cancelled: "검증 실행이 취소됨",
   candidate_execution_timeout: "검증 실행 시간이 지남",
+  // 시험 계정 붙은 후보의 실행 단계(6) 실패 사유(서버 candidateLLMExecutionFailureReason · 계약 selected-candidate-learned-login.md §7).
+  // 로그인 결과 불명 · 미해결은 자동으로 다시 보내지 않는다(규칙: 결과 불명 쓰기 재송신 금지)
+  candidate_auth_preparation_changed: "승인 뒤 로그인 준비(방법 · 자격 판)가 바뀌어 보내지 않음",
+  candidate_auth_failed: "시험 계정 로그인이 실패함",
+  candidate_auth_result_unknown: "시험 계정 로그인 결과를 알 수 없음(자동으로 다시 보내지 않음)",
+  candidate_auth_not_sent: "시험 계정 로그인 요청을 보내지 못함",
+  candidate_login_in_progress: "같은 계정의 다른 검증 로그인이 진행 중이라 보내지 않음",
+  candidate_login_unresolved: "앞선 검증 로그인의 결과를 남기지 못해 이 계정으로 보내지 않음",
+  candidate_first_read_denied: "로그인 뒤 첫 읽기가 막혀(401 · 403) 남은 요청을 보내지 않음",
+  candidate_first_read_login_page: "로그인 뒤 첫 읽기가 로그인 화면으로 돌아가 남은 요청을 보내지 않음",
+  candidate_auth_unconfirmed: "로그인 뒤 첫 읽기에서 그 계정 세션을 확인하지 못해 남은 요청을 보내지 않음",
   // 9칸-2a(#1027): 이 이름이 단계 사유로 남는 곳은 9칸-2a 전에 승인한 계정 붙은 계획의 실행 단계(6) 종료뿐이다. 그때는
   // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
@@ -443,12 +488,46 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
     "모델 분석의 제안을 지금 대상 승인 범위 안의 실행 계획으로 만들 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
   candidate_original_observation_unavailable:
     "원래 점검의 봉인된 관찰을 읽지 못해 실행 계획을 만들지 않았어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+  // 학습한 로그인 방법을 이번 검증에 쓸 수 없음(§2 · §7). 세부 사유는 오류 본문 reason → LEARNED_LOGIN_REASON_TEXT(errorText)
+  candidate_learned_login_unusable:
+    "학습한 로그인 방법을 이번 검증에 쓸 수 없어 실행 계획을 만들지 않았어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
   candidate_auth_preparation_unavailable:
     "시험 계정의 대상 로그인 방식을 읽지 못해 실행 계획을 만들지 않았어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
   // 후보 선택: 같은 요청 키에 다른 방식의 검증 요청이 이미 기록됨(화면은 요청마다 새 키를 만든다)
   verification_request_conflict: "같은 요청 키로 다른 검증 요청이 이미 기록돼 있어요. 다시 읽은 뒤 요청해 주세요.",
 };
+/**
+ * candidate_learned_login_unusable 의 세부 사유(서버 learnedlogin.Reason · 선택 로그인 예약 사유, 계약 §2 · §7). 값은 없다.
+ * 모르는 사유는 코드를 붙이지 않고 일반 문구만 보인다.
+ */
+export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
+  learned_login_none: "학습한 로그인 방법이 없음",
+  learned_login_record_invalid: "로그인 방법 기록을 확인하지 못함",
+  learned_login_target_changed: "대상 승인이 바뀜",
+  learned_login_credential_changed: "시험 계정 자격이 바뀜",
+  learned_login_format_unsupported: "지원하지 않는 로그인 요청 모양",
+  learned_login_input_unavailable: "로그인 입력 칸을 확인하지 못함",
+  learned_login_prep_unavailable: "로그인 준비 요청을 쓸 수 없음",
+  learned_login_prep_field_missing: "로그인 준비 응답에 필요한 칸이 없음",
+  learned_login_scope_denied: "로그인 경로가 대상 승인 범위 밖",
+  login_attempts_exhausted:
+    "같은 계정 로그인이 연달아 3번 실패하거나 결과 불명으로 끝나 이번 회차에는 더 시도하지 않음",
+  learned_login_result_unknown: "앞선 학습 로그인 결과를 알 수 없음",
+  learned_login_rejected: "앞선 학습 로그인이 거절됨",
+  learned_login_session_not_found: "앞선 학습 로그인에서 세션을 찾지 못함",
+  learned_login_auth_unconfirmed: "앞선 학습 로그인의 인증을 확인하지 못함",
+  learned_login_budget_exhausted: "로그인에 쓸 요청 몫이 없음",
+  learned_login_not_sent: "앞선 학습 로그인 요청을 보내지 못함",
+  learned_login_credential_unavailable: "시험 계정 자격을 읽지 못함",
+  learned_login_transport_unverified: "학습한 방법의 전송 방식을 검증하지 못함",
+  learned_login_unverified: "학습한 방법이 아직 검증되지 않음 · 검증된 방법만 씀",
+  learned_login_verification_unavailable: "방법이 검증된 시점을 확인하지 못함",
+  candidate_login_in_progress: "같은 계정의 다른 검증 로그인이 진행 중",
+  candidate_login_unresolved: "앞선 검증 로그인의 결과를 남기지 못함",
+};
 export const errorText = (e: unknown): string => {
   if (!(e instanceof ApiError)) return "요청을 보내지 못했어요(연결 실패).";
+  if (e.message === "candidate_learned_login_unusable" && e.reason && LEARNED_LOGIN_REASON_TEXT[e.reason])
+    return `학습한 로그인 방법을 이번 검증에 쓸 수 없어 실행 계획을 만들지 않았어요(사유: ${LEARNED_LOGIN_REASON_TEXT[e.reason]}). 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.`;
   return ERROR_TEXT[e.message] ?? `요청이 거절됐어요 (HTTP ${e.status} · ${e.message})`;
 };

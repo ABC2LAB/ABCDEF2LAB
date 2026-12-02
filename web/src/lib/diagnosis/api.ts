@@ -62,6 +62,8 @@ export class ApiError extends Error {
   retryable?: boolean;
   /** 새 시작 거절(`busy`)의 고정 사유 코드(docs/url-diagnosis-preparation.md '새 시작 거절 사유'). 모양만 검사한다. */
   busyReason?: string;
+  /** 오류 본문의 고정 세부 사유(`{error, reason}`, 예: 선택 검증 409 candidate_learned_login_unusable). 모양만 검사한다. */
+  reason?: string;
   constructor(status: number, message: string, field?: string) {
     super(message);
     this.name = "ApiError";
@@ -109,8 +111,9 @@ async function responseError(res: Response): Promise<ApiError> {
   let code: string | undefined;
   let retryable: boolean | undefined;
   let busyReason: string | undefined;
+  let reason: string | undefined;
   try {
-    const body = (await res.json()) as { error?: unknown; field?: unknown; busy_reason?: unknown };
+    const body = (await res.json()) as { error?: unknown; field?: unknown; busy_reason?: unknown; reason?: unknown };
     if (typeof body?.error === "string" && body.error) message = body.error;
     if (body?.error === "busy" && typeof body.busy_reason === "string" && ERROR_CODE.test(body.busy_reason))
       busyReason = body.busy_reason;
@@ -124,11 +127,13 @@ async function responseError(res: Response): Promise<ApiError> {
       }
     }
     if (typeof body?.field === "string" && ERROR_FIELD.test(body.field)) field = body.field;
+    if (typeof body?.reason === "string" && ERROR_CODE.test(body.reason)) reason = body.reason;
   } catch {
     /* 본문 없음/비 JSON */
   }
   const err = new ApiError(res.status, message, field);
   if (busyReason !== undefined) err.busyReason = busyReason;
+  if (reason !== undefined) err.reason = reason;
   if (code !== undefined) {
     err.code = code;
     err.retryable = retryable;

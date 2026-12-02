@@ -16,6 +16,7 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import {
   ERROR_TEXT,
   errorText,
+  LEARNED_LOGIN_REASON_TEXT,
   parseVerificationPage,
   REASON_TEXT,
   readVerifications,
@@ -30,6 +31,16 @@ const example = (name: string) => {
   const { case: _c, ...rest } = fixture.history_examples.find((x) => x.case === name) as Record<string, unknown>;
   return rest;
 };
+// 학습 로그인 계약 fixture(docs/contracts/fixtures/selected-candidate-learned-login.json)
+const learned = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../docs/contracts/fixtures/selected-candidate-learned-login.json"), "utf8"),
+) as {
+  auth_preparation_examples: Record<string, Record<string, unknown>>;
+  execution_failure_reasons: string[];
+  plan_errors: { error: string; reason?: string }[];
+  plan_v2: Record<string, unknown>;
+};
+const goText = (path: string) => readFileSync(resolve(process.cwd(), "..", path), "utf8");
 const D = (c: string) => c.repeat(64);
 const verification = (name: string, over: Record<string, unknown> = {}) => ({
   id: "101",
@@ -139,6 +150,85 @@ describe("선택 검증 파서(계약 fixture)", () => {
     expect(REASON_TEXT.candidate_account_verification_unavailable).toBe(
       "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
     );
+  });
+
+  it("학습 로그인 계획(v2): 세 모양의 로그인 준비를 읽고, 어긋난 조합은 받지 않는다", () => {
+    const withAuth = (auth: unknown) =>
+      parseVerificationPage(
+        page([
+          verification("awaiting_approval_authenticated", {
+            llm_plan: { ...(example("awaiting_approval_authenticated").llm_plan as object), auth_preparation: auth },
+          }),
+        ]),
+        "42",
+        "7",
+      ).verifications[0].plan?.auth_preparation;
+    const ex = learned.auth_preparation_examples;
+    expect(withAuth(ex.configured_login_v1)).toEqual({ method: "POST", exact_path: "/login", kind: "configured" });
+    expect(withAuth(ex.learned_login_v1_token)).toMatchObject({ kind: "learned_login/v1", requests: 1 });
+    expect(withAuth(ex.learned_login_v1_token)).not.toHaveProperty("prep");
+    expect(withAuth(ex.learned_login_v2_separate_csrf)).toMatchObject({
+      kind: "learned_login/v2",
+      requests: 2,
+      prep: { method: "GET", path: "/api/csrf" },
+    });
+    expect(withAuth(learned.plan_v2.auth_preparation)).toMatchObject({
+      kind: "learned_login/v2",
+      exact_path: "/api/login",
+    });
+    const v2 = ex.learned_login_v2_separate_csrf;
+    for (const bad of [
+      { ...v2, trust: "unverified" },
+      { ...v2, verified_ref: "x" },
+      { ...v2, requests: 1 },
+      { ...v2, prep_method: "POST" },
+      { ...v2, prep_path: "api/csrf" },
+      { ...ex.learned_login_v1_token, requests: 2 },
+      { ...ex.learned_login_v1_token, prep_path: "/api/csrf" },
+      { ...v2, kind: "learned_login/v3" },
+      { ...ex.configured_login_v1, requests: 1 },
+    ])
+      expect(() => withAuth(bad)).toThrow();
+  });
+
+  it("학습 로그인 실행 실패 사유 · 서버 실행 실패 표 · 거절 세부 사유는 모두 화면 문구가 있다", () => {
+    const exec = new Set(learned.execution_failure_reasons);
+    const http = goText("server/candidate_verification_http.go");
+    const body = /func candidateLLMExecutionFailureReason[\s\S]*?\n}/.exec(http)?.[0] ?? "";
+    for (const m of body.matchAll(/"([a-z][a-z0-9_]*)"/g)) exec.add(m[1]);
+    for (const m of goText("server/candidate_verification_e2.go").matchAll(/CandidateFirstRead\w+ *= "([a-z_]+)"/g))
+      exec.add(m[1]);
+    expect([...exec]).toEqual(expect.arrayContaining(["candidate_auth_failed", "candidate_first_read_denied"]));
+    expect([...exec].filter((c) => !REASON_TEXT[c])).toEqual([]);
+
+    const reasons = new Set<string>();
+    for (const m of goText("learnedlogin/method.go").matchAll(/Reason\w* Reason = "([a-z_]+)"/g)) reasons.add(m[1]);
+    for (const m of goText("cmd/first-controlled-diagnosis/candidate_login_reservation.go").matchAll(
+      /candidateReason\w+ *= "([a-z_]+)"/g,
+    ))
+      reasons.add(m[1]);
+    for (const e of learned.plan_errors) if (e.reason) reasons.add(e.reason);
+    expect([...reasons]).toEqual(
+      expect.arrayContaining(["learned_login_transport_unverified", "learned_login_unverified"]),
+    );
+    expect([...reasons].filter((r) => !LEARNED_LOGIN_REASON_TEXT[r])).toEqual([]);
+  });
+
+  it("계획 거절(fixture plan_errors)은 코드 없이 글로, 학습 로그인 거절은 세부 사유를 붙인다", () => {
+    for (const e of learned.plan_errors) {
+      const err = new ApiError(409, e.error);
+      if (e.reason) err.reason = e.reason;
+      const text = errorText(err);
+      expect(text).not.toMatch(/[a-z]+_[a-z_]+/);
+      if (e.reason) {
+        expect(text).toContain(`(사유: ${LEARNED_LOGIN_REASON_TEXT[e.reason]})`);
+        expect(text).toMatch(/이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\.$/);
+      }
+    }
+    // 모르는 세부 사유면 코드를 붙이지 않고 일반 문구만
+    const odd = new ApiError(409, "candidate_learned_login_unusable");
+    odd.reason = "learned_login_future_reason";
+    expect(errorText(odd)).toBe(ERROR_TEXT.candidate_learned_login_unusable);
   });
 
   it("진행 중 상태에 판정이 붙어 오면 버린다(확정처럼 보이지 않게), 다른 후보 · 작업 응답은 받지 않는다", () => {
@@ -296,6 +386,7 @@ describe("취약점 상세 선택 검증 칸", () => {
         .some((el) => /tag/.test(el.className)),
     ).toBe(true);
     expect(within(card()).getByText("POST /login")).toBeInTheDocument();
+    expect(within(card()).getByText(/설정한 로그인/)).toBeInTheDocument();
     expect(within(card()).getByText("요청 3개 · 90초")).toBeInTheDocument();
     expect(within(card()).getByText("등록된 시험 계정으로")).toBeInTheDocument();
     fireEvent.click(within(card()).getByRole("button", { name: "승인하고 보내기" }));
@@ -303,6 +394,22 @@ describe("취약점 상세 선택 검증 칸", () => {
     const post = calls().findIndex((c) => c[1] === "POST");
     expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications/101/decision");
     expect(bodyOf(post)).toEqual({ plan_digest: "ab".repeat(32), decision: "approved" });
+  });
+
+  it("학습 로그인 계획: 검증된 방법 · 준비 GET → 로그인 POST · 상한에 든 로그인 요청 수를 보인다(값 없음)", async () => {
+    const base = example("awaiting_approval_authenticated").llm_plan as Record<string, unknown>;
+    serve(
+      page([
+        verification("awaiting_approval_authenticated", {
+          llm_plan: { ...base, auth_preparation: learned.auth_preparation_examples.learned_login_v2_separate_csrf },
+        }),
+      ]),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await within(card()).findByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
+    expect(within(card()).getByText(/학습해 검증된 방법/)).toBeInTheDocument();
+    expect(within(card()).getByText(/로그인 요청 2개\(상한에 포함\)/)).toBeInTheDocument();
+    expect(within(card()).queryByText(/설정한 로그인/)).toBeNull();
   });
 
   it("취소는 계획이 있으면 그 판본을 같이, 없으면 빈 본문으로", async () => {
