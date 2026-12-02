@@ -53,9 +53,17 @@ func TestExplorationPromptAccountGuidance(t *testing.T) {
 		if strings.Contains(got, explorationAccountCoverage) != tc.coverage {
 			t.Fatalf("switch=%v: 계정 순회 안내 포함=%v, 기대 %v", tc.switchBrowser, !tc.coverage, tc.coverage)
 		}
-		// 브라우저 로그인 안내·연속 실패 상한·Bash 인증 헤더 금지는 그대로다.
+		// 브라우저 로그인 안내·연속 실패 상한·자격 줄은 그대로다.
 		if !strings.Contains(got, explorationLogin) || !strings.Contains(got, "- acct-a: username \"synthetic-user-a\", password \"synthetic-pass-a\"\n") {
 			t.Fatal("기존 로그인 안내나 자격 줄이 바뀜")
+		}
+		// 계정이 있는 회차에는 Bash 인증 헤더 금지가 없다(사용자 결정 2026-12-02). API 로그인 토큰 안내는 직접 Bash가 있을 때만
+		// 붙고, 토큰을 받은 계정 탐색에만 쓰라고 한다.
+		if strings.Contains(got, "Do not add authentication headers") || strings.Contains(got, "add authentication headers") {
+			t.Fatal("계정 회차 지침에 Bash 인증 헤더 금지가 남음")
+		}
+		if strings.Contains(got, "Use a token only for requests made as the account that received it") != tc.apiLogin {
+			t.Fatalf("shell=%v: 토큰 계정 한정 안내 포함이 로그인 API 안내와 다름", tc.shell)
 		}
 		// 같은 지침 안에 서로 어긋나는 로그인 명령이 없다(#1059 이동찬 리뷰 P2): 브라우저 로그인 문장은 '브라우저로만'이라고
 		// 하지 않고, Bash 로그인은 로그인 화면이 없을 때만의 예외다.
@@ -81,7 +89,8 @@ func TestExplorationPromptAccountGuidance(t *testing.T) {
 		}
 	}
 	// 로그인 API 안내는 등록 쌍을 그대로 보내라고만 한다(경계의 쓰기 예외는 등록 쌍이 정확히 든 로그인 POST만 받는다).
-	for _, phrase := range []string{"exactly as listed", "Do not try other credentials or register accounts", "no login page"} {
+	for _, phrase := range []string{"exactly as listed", "Do not try other credentials or register accounts", "no login page",
+		"with the token the login returned", "never send one account's token while exploring as another account"} {
 		if !strings.Contains(explorationAPILogin, phrase) {
 			t.Fatalf("로그인 API 안내에 %q가 없음", phrase)
 		}
