@@ -37,12 +37,17 @@ type E3Audit struct {
 	SubjectDigest     string                   `json:"subject_digest,omitempty"`
 	// 기능 조회(BFLA D1)만의 칸이다. FunctionRef는 선택 기능 참조, DataDigest는 응답 데이터 위치 값의 실행별 키 digest,
 	// DataPresent는 그 위치에 비지 않은 값이 있었는지다. 다른 목적은 비운다(기존 저널 행의 정본 바이트는 그대로다).
+	// 객체 조회(R1)도 같은 세 칸을 쓴다(선택 후보 참조, 소유자 전용 칸 전체 값 digest, 그 칸이 모두 비지 않았는지).
 	FunctionRef string `json:"function_ref,omitempty"`
 	DataDigest  string `json:"data_digest,omitempty"`
 	DataPresent bool   `json:"data_present,omitempty"`
+	// 객체 조회(R1)만의 칸이다. OwnerDigest는 소유자 칸 값의 신원 digest(같은 실행 신원 확인의 subject_digest와 비교), DataReflected는
+	// 소유자 전용 값이 요청 객체 ID를 되돌렸는지다. 다른 목적은 비운다.
+	OwnerDigest   string `json:"owner_digest,omitempty"`
+	DataReflected bool   `json:"data_reflected,omitempty"`
 }
 
-// validE3AuditAccount는 목적·역할과 계정 칸이 맞는지다. 세션 없음 문맥(기능 조회만)은 계정 라벨·결속 참조가 비어 있고,
+// validE3AuditAccount는 목적·역할과 계정 칸이 맞는지다. 세션 없음 문맥(기능·객체 조회만)은 계정 라벨·결속 참조가 비어 있고,
 // 그 밖에는 둘 다 있어야 한다.
 func validE3AuditAccount(program ProgramCallKind, a *E3Audit) bool {
 	switch a.Role {
@@ -55,7 +60,7 @@ func validE3AuditAccount(program ProgramCallKind, a *E3Audit) bool {
 			return false
 		}
 	case e3contract.RoleAnonymous:
-		return program == ProgramE3FunctionRead && a.AccountLabel == "" && a.AccountBindingRef == ""
+		return (program == ProgramE3FunctionRead || program == ProgramE3ObjectRead) && a.AccountLabel == "" && a.AccountBindingRef == ""
 	default:
 		return false
 	}
@@ -78,7 +83,10 @@ func validE3AuditEvent(event Event) bool {
 	if binding.Validate() != nil {
 		return false
 	}
-	if event.Program != ProgramE3FunctionRead && (a.FunctionRef != "" || a.DataDigest != "" || a.DataPresent) {
+	if event.Program != ProgramE3FunctionRead && event.Program != ProgramE3ObjectRead && (a.FunctionRef != "" || a.DataDigest != "" || a.DataPresent) {
+		return false
+	}
+	if event.Program != ProgramE3ObjectRead && (a.OwnerDigest != "" || a.DataReflected) {
 		return false
 	}
 	switch event.Program {
@@ -88,6 +96,11 @@ func validE3AuditEvent(event Event) bool {
 		}
 	case ProgramE3FunctionRead:
 		if event.Method != "GET" || a.ResourceType != "" || a.CreateRef != (e3contract.CallRef{}) || !validJournalRef(a.FunctionRef) {
+			return false
+		}
+	case ProgramE3ObjectRead:
+		if event.Method != "GET" || !e3ResourceTypePattern.MatchString(a.ResourceType) || a.CreateRef != (e3contract.CallRef{}) ||
+			!validJournalRef(a.FunctionRef) {
 			return false
 		}
 	case ProgramE3Create:
@@ -110,7 +123,8 @@ func validE3AuditEvent(event Event) bool {
 			!event.ResponseComplete && event.StatusCode == 0 && a.NotSentReason == "" &&
 			!a.TimedOut && a.Normal == "" && a.RequestMarkerFree == nil &&
 			a.Marker == (e3contract.MarkerCheck{}) && a.BodyDigestSHA256 == "" &&
-			a.BodyComplete == nil && a.ObjectIDDigest == "" && a.SubjectDigest == "" && a.DataDigest == "" && !a.DataPresent
+			a.BodyComplete == nil && a.ObjectIDDigest == "" && a.SubjectDigest == "" && a.DataDigest == "" && !a.DataPresent &&
+			a.OwnerDigest == "" && !a.DataReflected
 	}
 	// 허용한 intent 뒤 실행 문맥이 끝난 경우다. 완료 관찰로 사용하지 않는다.
 	if event.Decision == "allowed" && event.NotSent && !event.ForwardAttempted {
@@ -119,7 +133,8 @@ func validE3AuditEvent(event Event) bool {
 			event.StatusCode == 0 && !a.TimedOut && a.Normal == "" &&
 			a.RequestMarkerFree == nil && a.Marker == (e3contract.MarkerCheck{}) &&
 			a.BodyDigestSHA256 == "" && a.BodyComplete == nil &&
-			a.ObjectIDDigest == "" && a.SubjectDigest == "" && a.DataDigest == "" && !a.DataPresent
+			a.ObjectIDDigest == "" && a.SubjectDigest == "" && a.DataDigest == "" && !a.DataPresent &&
+			a.OwnerDigest == "" && !a.DataReflected
 	}
 	if event.Decision == "allowed" && (!event.ForwardAttempted || event.NotSent || a.NotSentReason != "") {
 		return false
@@ -149,7 +164,7 @@ func validE3AuditEvent(event Event) bool {
 		StatusCode: event.StatusCode, Normal: a.Normal, RequestMarkerFree: boolValue(a.RequestMarkerFree),
 		Marker: a.Marker, BodyDigestSHA256: a.BodyDigestSHA256, BodyComplete: boolValue(a.BodyComplete),
 		ObjectIDDigest: a.ObjectIDDigest, SubjectDigest: a.SubjectDigest, FunctionRef: a.FunctionRef,
-		DataDigest: a.DataDigest, DataPresent: a.DataPresent}
+		DataDigest: a.DataDigest, DataPresent: a.DataPresent, OwnerDigest: a.OwnerDigest, DataReflected: a.DataReflected}
 	return observation.Validate() == nil
 }
 

@@ -63,8 +63,11 @@ type e3ProgramCall struct {
 	statusPath           string
 	normalValue          string
 	markerField          string
-	// 기능 조회(BFLA D1)만 쓴다. anonymous면 세션을 붙이지 않은 대조 요청이다.
+	// 기능 조회(BFLA D1)·객체 조회(R1)만 쓴다. anonymous면 세션을 붙이지 않은 대조 요청이다.
 	anonymous bool
+	// 객체 조회(R1)만 쓴다: 소유자 칸·소유자 전용 칸(데이터 위치 기준). objectID는 반사 검사에 쓰는 요청 객체 ID다.
+	ownerPath       string
+	ownerOnlyFields []string
 }
 
 var e3SubjectPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
@@ -247,6 +250,10 @@ func (c *e3ProgramCall) inspect(response *http.Response, body []byte, r *Receipt
 	}
 	if c.kind == ProgramE3FunctionRead {
 		c.inspectFunctionRead(response, body)
+		return
+	}
+	if c.kind == ProgramE3ObjectRead {
+		c.inspectObjectRead(response, body)
 		return
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

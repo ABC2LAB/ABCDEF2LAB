@@ -28,7 +28,9 @@ type Request struct {
 	ObjectID string
 	// Function은 수직 비교(BFLA D1)의 기능 조회 대상이다(기능 조회만).
 	Function e3contract.FunctionSpec
-	Timeout  time.Duration
+	// Object는 읽기 기반 수평 비교(R1)의 객체 조회 대상이다(객체 조회만).
+	Object  e3contract.ObjectSpec
+	Timeout time.Duration
 }
 
 // E2는 어댑터가 E²(영수증·저널 v3, 이동찬)에 기대는 것이다(계약 §5·§9).
@@ -102,6 +104,12 @@ func (a *Adapter) Read(ctx context.Context, req e3contract.ReadRequest) (e3contr
 func (a *Adapter) FunctionRead(ctx context.Context, req e3contract.FunctionReadRequest) (e3contract.Observation, error) {
 	return a.send(ctx, Request{Program: e3contract.PurposeFunctionRead, Binding: req.Binding, Role: req.Role,
 		AccountLabel: req.AccountLabel, Function: req.Spec, Timeout: req.Timeout})
+}
+
+// ObjectRead는 읽기 기반 수평 비교(R1)의 객체 조회 GET이다(A·B·세션 없음 문맥).
+func (a *Adapter) ObjectRead(ctx context.Context, req e3contract.ObjectReadRequest) (e3contract.Observation, error) {
+	return a.send(ctx, Request{Program: e3contract.PurposeObjectRead, Binding: req.Binding, Role: req.Role,
+		AccountLabel: req.AccountLabel, ResourceType: req.Spec.ResourceType, Object: req.Spec, Timeout: req.Timeout})
 }
 
 func (a *Adapter) send(ctx context.Context, req Request) (e3contract.Observation, error) {
