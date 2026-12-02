@@ -592,6 +592,9 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	s.clearSetupToken()
 	s.limiter().reset(key)
 	tok, err := signJWT(s.signingKey(string(hash)))
+	if err == nil {
+		err = s.setRefreshCookie(w, r, string(hash))
+	}
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return
@@ -666,6 +669,10 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.setPassHash(string(newHash))
 	s.limiter().reset(key)
 	tok, err := signJWT(s.signingKey(string(newHash)))
+	if err == nil {
+		// 앞 갱신 쿠키는 해시가 바뀌어 무효다. 이 화면의 새로고침이 이어지도록 새 해시로 다시 심는다.
+		err = s.setRefreshCookie(w, r, string(newHash))
+	}
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return
@@ -714,6 +721,9 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	s.setPassHash(hash)
 	s.limiter().reset(key)
 	tok, err := signJWT(s.signingKey(hash))
+	if err == nil {
+		err = s.setRefreshCookie(w, r, hash)
+	}
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return

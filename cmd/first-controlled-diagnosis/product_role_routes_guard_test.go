@@ -72,13 +72,13 @@ var productRouteExclusions = map[string]string{
 	// 실행 중 회차만: 관리 API 다리가 실행 중 엔진(newURLLiveHandler)이나 실행 결속 디렉터리 파일로 넘긴다. 실행 중 엔진의
 	// DB 권한은 일반 실행 역할 검사(CheckFirstDiagnosisHTTPRuntimeDatabase)와 실제·합성 회차가 본다.
 	"control":                           "작업 일시정지·재개: 실행 중 엔진 제어",
-	"access-policy":                     "후보 정책 확인: 실행 중 엔진만 응답",
-	"account-coverage":                  "계정별 진단 현황: 실행 중 엔진만 응답",
 	"control-policy":                    "통제 정책: 실행 결속 디렉터리 파일(liveDataView), DB 없음",
+	"account-coverage":                  "계정별 현황: 실행 중 엔진이 결속 디렉터리 기록만 읽음, DB 없음",
 	"e2-flow":                           "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"/e2-flow":                          "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"requests":                          "전송 통제 흐름 요청 목록·상세: 실행 결속 디렉터리 파일, DB 없음",
 	"request-approvals":                 "실행 중 승인 대기: 실행 중 엔진만 응답(저장 승인은 saved-request-approvals가 덮음)",
+	"access-policy":                     "후보 정책 확인: 실행 중 준비 서비스만 응답(저장 역할 시험은 해당 회차를 부를 수 없음)",
 	"decision":                          "실행 중 승인 결정: 실행 중 엔진만 응답(후보 결정은 /decision이 덮음)",
 	"stop":                              "실행 중 승인 멈춤: 실행 중 엔진만 응답",
 	"/api/exploration/activity/stream":  "실행 중 활동 스트림: 실행 중 엔진만 응답(저장 활동은 /api/exploration/activity가 덮음)",

@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * 로그인: LoginScreen 이 signIn 으로 토큰을 받는다. 인증이 끊기면 subscribeAuthRequired 로 알려
  * 화면이 로그인으로 돌아간다.
- * 토큰은 이 탭의 메모리에만 둔다(브라우저 저장소에 쓰지 않음) — 새로고침 · 새 탭은 다시 로그인한다.
+ * 토큰은 이 탭의 메모리에만 둔다(브라우저 저장소에 쓰지 않음). 새로고침 · 새 탭은 서버가 심은 HttpOnly 갱신 쿠키로
+ * restoreSession 이 토큰을 다시 받는다.
  *
  */
 
@@ -27,9 +28,9 @@ export function subscribeSessionChanged(listener: (signedIn: boolean) => void): 
 }
 
 /**
- * 관리 API 토큰은 이 탭의 메모리에만 둔다(#29 B안, 2026-11-30 팀 결정). 브라우저 저장소에 두면 화면에 스크립트 주입이
- * 생겼을 때 토큰이 그대로 읽혀 나가고 브라우저를 닫아도 남는다. 대신 새로고침 · 새 탭은 다시 로그인한다.
- * 화면 전환은 주소 해시만 바꿔 페이지를 다시 읽지 않으므로 메뉴 이동에는 영향이 없다.
+ * 관리 API 토큰은 이 탭의 메모리에만 둔다(#29). 브라우저 저장소에 두면 화면에 스크립트 주입이 생겼을 때 토큰이 그대로
+ * 읽혀 나가고 브라우저를 닫아도 남는다. 새로고침 · 새 탭은 /api/auth/refresh 가 HttpOnly 갱신 쿠키(스크립트가 못 읽음,
+ * 갱신 경로에만 실림)로 토큰을 다시 준다(#29 C안, 2026-12-02). API 는 지금처럼 Bearer 만 받으므로 CSRF 구조는 그대로다.
  */
 const LEGACY_TOKEN_KEY = "abc2lab.devToken";
 let legacyTokenDropped = false;
@@ -51,6 +52,50 @@ if (typeof window !== "undefined") dropLegacyToken();
 
 async function ensureSession(): Promise<Session | null> {
   return session;
+}
+
+/**
+ * 로그아웃이 보낸 쿠키 지우기 요청. 갱신은 이것이 끝난 뒤 보내 지워질 쿠키로 로그인을 되살리지 않게 한다.
+ * 로그인은 기다리지 않는다(로그아웃 응답이 안 와도 로그인은 되어야 한다). 늦은 지우기가 새 쿠키를 지우면 새로고침 때
+ * 다시 로그인할 뿐이다.
+ */
+let pendingLogout: Promise<void> = Promise.resolve();
+/** 로그아웃 이전에 시작한 로그인 응답이 갱신 쿠키를 다시 심지 못하도록 요청을 추적한다. */
+const pendingLoginRequests = new Set<Promise<Response>>();
+/** 겹쳐 부른 세션 복원은 갱신 요청 하나를 같이 기다린다. */
+let pendingRefresh: Promise<boolean> | null = null;
+
+/** 서버 갱신 쿠키를 지운다. 실패하면 쿠키가 남아 새로고침 때 로그인이 이어질 수 있어 콘솔에 남긴다. */
+function sendLogout(): Promise<void> {
+  const warn = (detail: unknown) => console.warn("로그아웃 쿠키 지우기 실패", detail);
+  try {
+    return fetch("/api/auth/logout", { method: "POST", cache: "no-store" }).then((res) => {
+      if (!res.ok) warn(res.status);
+    }, warn);
+  } catch (err) {
+    warn(err);
+    return Promise.resolve();
+  }
+}
+
+/** 갱신 쿠키로 접근 토큰을 다시 받는다. 쿠키가 없거나 무효 · 갱신 경로가 없는 서버 · 연결 실패는 모두 false(다시 로그인). */
+async function refreshSession(): Promise<boolean> {
+  await pendingLogout;
+  // 기다리는 사이 사람이 로그인했으면 그 세션을 따른다(갱신을 보내지 않음).
+  if (session) return true;
+  const generation = loginGeneration;
+  let token: unknown;
+  try {
+    const res = await fetch("/api/auth/refresh", { method: "POST", cache: "no-store" });
+    if (res.ok) token = ((await res.json()) as { token?: unknown })?.token;
+  } catch {
+    // 연결 실패 · 비 JSON 은 갱신 실패다(로그인 화면).
+  }
+  // 응답을 기다리는 사이 로그인 · 로그아웃이 있었으면 받은 토큰은 버리고 지금 세션을 따른다.
+  if (generation !== loginGeneration || session) return session !== null;
+  if (typeof token !== "string" || !token) return false;
+  startSession(token);
+  return true;
 }
 
 export class ApiError extends Error {
@@ -136,9 +181,16 @@ async function responseError(res: Response): Promise<ApiError> {
   return err;
 }
 
-/** 이 탭에서 로그인한 세션이 메모리에 남아 있는지 본다. 새로고침 뒤에는 늘 false 다. 토큰의 유효성은 첫 API 응답이 판단한다. */
+/**
+ * 이 탭의 세션을 확인한다. 메모리에 토큰이 없으면(새로고침 · 새 탭) 갱신 쿠키로 한 번 다시 받는다.
+ * 토큰의 유효성은 첫 API 응답이 판단한다.
+ */
 export async function restoreSession(): Promise<boolean> {
-  return (await ensureSession()) !== null;
+  if ((await ensureSession()) !== null) return true;
+  pendingRefresh ??= refreshSession().finally(() => {
+    pendingRefresh = null;
+  });
+  return pendingRefresh;
 }
 
 /** 연결 실패는 status 0 인 ApiError 로 알린다. 실패한 시도는 세션을 남기지 않는다. */
@@ -146,12 +198,18 @@ export async function signIn(username: string, password: string): Promise<void> 
   const generation = ++loginGeneration;
   let res: Response;
   try {
-    res = await fetch("/api/auth/login", {
+    const request = fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
       cache: "no-store",
     });
+    pendingLoginRequests.add(request);
+    void request.then(
+      () => pendingLoginRequests.delete(request),
+      () => pendingLoginRequests.delete(request),
+    );
+    res = await request;
   } catch {
     throw new ApiError(0, "엔진에 연결하지 못했어요.");
   }
@@ -162,8 +220,15 @@ export async function signIn(username: string, password: string): Promise<void> 
   startSession(data.token);
 }
 
+/** 이 탭의 토큰을 버리고 서버 갱신 쿠키도 지운다(다른 탭의 메모리 토큰은 그 탭이 닫히거나 만료될 때까지 남는다). */
 export function signOut(): void {
   requireSignIn();
+  // 브라우저는 늦게 도착한 로그인 응답의 Set-Cookie를 나중에 적용한다.
+  // 로그아웃 전에 시작된 로그인 응답을 받은 뒤 쿠키를 지워야 새로고침 때 다시 로그인되지 않는다.
+  const earlierLogins = [...pendingLoginRequests];
+  pendingLogout = earlierLogins.length
+    ? Promise.allSettled(earlierLogins).then(() => sendLogout())
+    : sendLogout();
 }
 
 /** 로그인 없이 읽을 수 있는 설치 상태. initialized=false 면 비밀번호가 아직 없다. */

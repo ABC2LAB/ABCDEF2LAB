@@ -123,7 +123,14 @@ import { createInitialState, useWb } from "../store";
 import { Markdown } from "../ui/Markdown";
 import { DashboardByMode, LiveByMode, NewScanByMode, ReportByMode, ScopeByMode } from "../views/live/byMode";
 import { UrlFindingLive } from "../views/live/UrlFindingLive";
-import { buildPocMarkdown, entryEp, FindingDetail, flowPauseOf, LIVE_DETAIL_POLL_MS } from "../views/live/UrlLiveLive";
+import {
+  buildPocMarkdown,
+  entryEp,
+  FindingDetail,
+  flowPauseOf,
+  LIVE_DETAIL_POLL_MS,
+  planNoOf,
+} from "../views/live/UrlLiveLive";
 import {
   BACKUP_CONFIRMED_STATEMENT,
   EXCLUDE_EXAMPLE,
@@ -1587,7 +1594,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
   });
-  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 최근에 움직인 작업이 위)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
+  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 순서 고정)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const ts = "2026-11-19T01:02:03Z";
@@ -1634,12 +1641,13 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     mount("live");
     const region = await screen.findByRole("region", { name: "에이전트 활동" });
     const side = await within(region).findByRole("navigation", { name: "세션 목록" });
-    // 계획이 먼저, 작업 세션은 최근에 움직인 것이 위(의도 8 → 이름 없는 작업자 → 의도 7)
+    // 순서는 고정(사용자 12/02): 계획 → 계획 항목 없는 세션(이름 없는 작업자) → 작업은 번호 순(의도 7 → 의도 8).
+    // 가장 최근에 움직인 의도 8 이 위로 올라오지 않는다
     expect(
       within(side)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["계획", "#8의도 #8", "작업자", "#7의도 #7"]);
+    ).toEqual(["계획", "작업자", "#7의도 #7", "#8의도 #8"]);
     expect(side).toHaveTextContent("작업 3");
     // 상태: 결과 줄이 있는 의도 8 은 끝남, 의도 7 은 진행 중
     expect(within(within(side).getByRole("button", { name: /의도 #8/ })).getByRole("img")).toHaveAccessibleName("끝남");
@@ -2153,6 +2161,13 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).toContain("- 취약점: 확정 2건 · 검토 필요 1건");
     expect(md).toContain("- 제품 확정 판정: 2건");
     expect(md).not.toContain("제품 E③ 확정 단계");
+  });
+
+  it("에이전트 활동의 작업 번호: 계획 목록에서의 순서(1부터), 목록에 없으면 없음 — 뒤에 계획이 붙어도 앞 번호는 그대로(사용자 12/02)", () => {
+    const plan = [{ id: 71 }, { id: 83 }, { id: 84 }];
+    expect([71, 83, 84, 99].map((id) => planNoOf(plan, id))).toEqual([1, 2, 3, undefined]);
+    expect([71, 83, 84].map((id) => planNoOf([...plan, { id: 85 }], id))).toEqual([1, 2, 3]);
+    expect(planNoOf(undefined, 71)).toBeUndefined();
   });
 
   it("보고서 [에이전트 활동] 탭: 이행점검 뒤 자리, 열 때만 저장된 활동을 읽어 세션 목록으로 보인다(사용자 12/01)", async () => {
@@ -3114,10 +3129,17 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     });
     mount("live");
     const insp = await screen.findByRole("complementary", { name: "진행 요약" });
+    // 남은 시간은 머리의 [일시정지] [종료] 밑(단계 줄 오른쪽 끝)에 있고 오른쪽 점검 정보에는 없다(사용자 12/02)
+    const head = screen.getByRole("banner");
     // 브라우저 시계로 셌다면 10분 30초가 남은 것처럼 보였을 것
     await waitFor(() =>
-      expect(within(insp).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
+      expect(within(head).getByText("남은 시간").nextElementSibling).toHaveTextContent("7분 · 모델 호출 3분 남음"),
     );
+    expect(
+      within(head).getByRole("button", { name: /종료/ }).compareDocumentPosition(within(head).getByText("남은 시간")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(insp).queryByText("남은 시간")).toBeNull();
     expect(within(insp).getByText("확정 단계").nextElementSibling).toHaveTextContent("확정 단계 아직 기록 전");
     expect(within(insp).queryByText(/꺼짐/)).toBeNull();
     // 같은 값이 대시보드 상세(요약 패널)에도
@@ -3163,6 +3185,8 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const insp = await screen.findByRole("complementary", { name: "진행 요약" });
     await within(insp).findByText("점검 정보");
     expect(within(insp).queryByText("남은 시간")).toBeNull();
+    // 시간 상한이 없는 회차는 머리에도 남은 시간 자리를 두지 않는다
+    expect(within(screen.getByRole("banner")).queryByText("남은 시간")).toBeNull();
     expect(within(insp).queryByText("확정 단계")).toBeNull();
   });
 
@@ -3849,6 +3873,73 @@ it("대시보드 보고서 재조회 오류도 이전 성공의 발견 목록으
   view.rerender(frame("dashboard"));
   expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
   expect(screen.queryByRole("button", { name: /다른 계정 책 조회 1/ })).toBeNull();
+});
+
+describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'(#1097 리뷰 P2)", () => {
+  it("보고서 [취약점 목록] 탭: 실패면 숫자 대신 '불러오지 못함', 다시 읽어 성공하면 숫자", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    a.fetchRemediation.mockRejectedValue(new ApiError(503, "unavailable"));
+    render(
+      <ShellContext.Provider value={shellValue({ route: "report" })}>
+        <ReportByMode />
+      </ShellContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
+    const tab = screen.getByRole("tab", { name: /취약점 목록/ });
+    expect(tab).toHaveTextContent("취약점 목록불러오지 못함");
+    expect(tab).not.toHaveTextContent(/\d/);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "보고서 다시 조회" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent("취약점 목록2"));
+    expect(screen.getByRole("tab", { name: /취약점 목록/ })).not.toHaveTextContent("불러오지 못함");
+  });
+
+  it("보고서 [취약점 목록] 탭: 읽는 중에는 숫자를 두지 않는다(0 으로 보이지 않게)", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    let done: (v: { task_id: number; entries: ReturnType<typeof candidate>[] }) => void = () => {};
+    a.fetchRemediation.mockReturnValue(
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+    );
+    render(
+      <ShellContext.Provider value={shellValue({ route: "report" })}>
+        <ReportByMode />
+      </ShellContext.Provider>,
+    );
+    const tab = await screen.findByRole("tab", { name: /취약점 목록/ });
+    expect(tab).toHaveTextContent(/^취약점 목록$/);
+    await act(async () => {
+      done({ task_id: 42, entries: [] });
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent("취약점 목록0"));
+  });
+
+  it("점검별 대시보드 발견 칸: 실패면 '결과가 저장되면 셉니다' 대신 '불러오지 못함', 다시 읽어 성공하면 숫자", async () => {
+    useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
+    a.fetchRemediation.mockRejectedValue(new ApiError(503, "unavailable"));
+    render(
+      <ShellContext.Provider value={shellValue({ route: "dashboard" })}>
+        <DashboardByMode />
+      </ShellContext.Provider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("보고서 조회 실패 (HTTP 503)");
+    const strip = screen.getByRole("region", { name: "요약" });
+    const cell = within(strip).getByText("발견 · 검토 대상").parentElement as HTMLElement;
+    expect(cell).toHaveTextContent("불러오지 못함");
+    expect(cell).not.toHaveTextContent("결과가 저장되면 셉니다");
+    expect(cell).not.toHaveTextContent(/\d/);
+    const check = within(strip).getByText("결과 확인").parentElement as HTMLElement;
+    expect(check).toHaveTextContent("불러오지 못함");
+    // 분포 원도 '결과 저장 전'이 아니라 '불러오지 못함'
+    const rings = screen.getByRole("region", { name: "분포" });
+    expect(within(rings).getAllByLabelText("불러오지 못함").length).toBeGreaterThanOrEqual(2);
+    expect(within(rings).queryByLabelText("결과 저장 전")).toBeNull();
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
+    fireEvent.click(screen.getByRole("button", { name: "보고서 다시 조회" }));
+    await waitFor(() => expect(cell).toHaveTextContent("발견 · 검토 대상2"));
+    expect(cell).not.toHaveTextContent("불러오지 못함");
+  });
 });
 
 it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑에 소유 확인 등록 칸, 승인되면 '인증됨' (사용자 11/24)", async () => {
