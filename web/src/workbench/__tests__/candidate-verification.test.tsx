@@ -406,7 +406,9 @@ describe("취약점 상세 선택 검증 칸", () => {
       ]),
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await within(card()).findByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
+    // 카드는 이력을 읽은 뒤에 그려진다 — 글이 뜰 때까지 기다린 뒤 카드 안을 본다
+    expect(await screen.findByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
+    expect(within(card()).getByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
     expect(within(card()).getByText(/학습해 검증된 방법/)).toBeInTheDocument();
     expect(within(card()).getByText(/로그인 요청 2개\(상한에 포함\)/)).toBeInTheDocument();
     expect(within(card()).queryByText(/설정한 로그인/)).toBeNull();
