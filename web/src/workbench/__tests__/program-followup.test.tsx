@@ -581,7 +581,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     });
     render(<Harness />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
-    expect(await screen.findByText(/프로그램 재현 기록을 읽지 못했어요/)).toHaveTextContent("HTTP 503");
+    expect(await screen.findByText(/프로그램 재현 기록을 읽지 못했어요/)).toHaveTextContent(
+      "이행점검 기록을 지금 읽거나 쓸 수 없어요",
+    );
     fireEvent.click(within(table).getByRole("button"));
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" })).toBeDisabled();
