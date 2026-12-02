@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,11 +31,80 @@ import (
 )
 
 // productRoleRoute는 설치 역할로 부르는 제품 경로 하나다. Tokens는 경로 목록 대조(TestProductRouteTokensCovered)가
-// 이 경로로 덮였다고 보는 소스 경로 조각이다.
+// 이 경로로 덮였다고 보는 소스 경로 조각이다. 조각은 역할 시험이 이 이름으로 실제로 부른 경로에 들어 있어야 하고
+// (productRouteBindingProblems), Role의 역할마다 그 이름 단계에서 SQL이 한 문 이상 돌아야 한다. 표에 조각만 적고 부르지
+// 않으면 실패한다(#1081 이동찬 P2).
 type productRoleRoute struct {
 	Name   string
-	Role   string // 이 경로의 SQL을 실제로 실행하는 설치 역할
+	Role   string // 이 경로의 SQL을 실제로 실행하는 설치 역할("+"로 여럿). 비면 DB를 쓰지 않는 경로다
 	Tokens []string
+}
+
+// productRouteTestedElsewhere는 TestProductRoutesInstalledRoles가 아닌 시험이 부르는 표 항목이다. 그 시험이 같은 이름으로
+// 부른 경로에 조각을 결속한다. SQL은 그 시험이 단계별로 따로 본다.
+var productRouteTestedElsewhere = map[string]string{
+	"프로그램 이행점검 흐름": "TestProductFollowupFlowInstalledRoles",
+}
+
+// productRouteCall은 역할 시험이 실제로 부른 경로 하나다(표 이름·메서드·쿼리를 뺀 경로).
+type productRouteCall struct{ Name, Method, Path string }
+
+// productRouteTokenPattern은 표 조각을 실제 경로에 맞춰 보는 식이다. {id} 같은 자리는 경로 한 마디로 본다.
+func productRouteTokenPattern(tok string) *regexp.Regexp {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(tok, '{')
+		j := strings.IndexByte(tok, '}')
+		if i < 0 || j < i {
+			b.WriteString(regexp.QuoteMeta(tok))
+			break
+		}
+		b.WriteString(regexp.QuoteMeta(tok[:i]))
+		b.WriteString(`[^/]+`)
+		tok = tok[j+1:]
+	}
+	return regexp.MustCompile(b.String())
+}
+
+// productRouteBindingProblems는 test가 맡은 표 항목마다 (1) 그 이름으로 실제로 불렀는지 (2) 조각마다 그 이름으로 부른 경로
+// 하나 이상에 들어 있는지 (3) statements가 있으면 Role의 역할마다 그 단계 SQL이 한 문 이상인지 본다. 업무 404·409로 끝나는
+// 경로가 SQL 전에 돌아가도록 바뀌어도 (3)이 잡는다.
+func productRouteBindingProblems(table []productRoleRoute, test string, calls []productRouteCall, statements func(string) map[string]int) []string {
+	var problems []string
+	for _, route := range table {
+		owner := productRouteTestedElsewhere[route.Name]
+		if owner == "" {
+			owner = "TestProductRoutesInstalledRoles"
+		}
+		if owner != test {
+			continue
+		}
+		var paths []string
+		for _, c := range calls {
+			if c.Name == route.Name {
+				paths = append(paths, c.Path)
+			}
+		}
+		if len(route.Tokens) > 0 && len(paths) == 0 {
+			problems = append(problems, fmt.Sprintf("표 항목 %q: 조각이 있는데 시험이 이 이름으로 부르지 않음", route.Name))
+		}
+		for _, tok := range route.Tokens {
+			pattern := productRouteTokenPattern(tok)
+			if !slices.ContainsFunc(paths, pattern.MatchString) && len(paths) > 0 {
+				problems = append(problems, fmt.Sprintf("표 항목 %q: 조각 %q가 실제로 부른 경로 %v에 없음", route.Name, tok, paths))
+			}
+		}
+		if statements == nil || route.Role == "" {
+			continue
+		}
+		counts := statements(route.Name)
+		for _, role := range strings.Split(route.Role, "+") {
+			if counts[role] == 0 {
+				problems = append(problems, fmt.Sprintf("표 항목 %q: %s 역할 SQL 0문(SQL %v)", route.Name, role, counts))
+			}
+		}
+	}
+	return problems
 }
 
 // productRoleRouteTable은 TestProductRoutesInstalledRoles가 실제로 부르는 경로다. 새 제품 경로가 생기면 여기에 더하고
@@ -42,7 +112,7 @@ type productRoleRoute struct {
 var productRoleRouteTable = []productRoleRoute{
 	{"로그인 상태", "product_api", []string{"/api/auth/status"}},
 	{"로그인", "product_api", []string{"/api/auth/login"}},
-	{"제품 상태", "product_api", []string{"/api/product/health"}},
+	{"제품 상태", "", []string{"/api/product/health"}}, // 준비 서비스 상태만 묻고 DB는 쓰지 않는다
 	{"모델 자격 등록", "product_model_writer", []string{"/api/product/model-credentials"}},
 	{"조치 목록", "product_runtime", []string{"/api/report/diagnostic/remediation"}},
 	{"조치 저장", "product_runtime", []string{"/api/report/diagnostic/remediation"}},
@@ -236,8 +306,10 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	}
 	var token string
 	var problems []string
+	var calls []productRouteCall
 	call := func(name, method, path string, body any, want ...int) (int, []byte) {
 		step(name)
+		calls = append(calls, productRouteCall{name, method, strings.SplitN(path, "?", 2)[0]})
 		var reader *bytes.Reader
 		if body != nil {
 			raw, _ := json.Marshal(body)
@@ -450,6 +522,7 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 		}
 	}
 
+	problems = append(problems, productRouteBindingProblems(productRoleRouteTable, "TestProductRoutesInstalledRoles", calls, roles.trace.statements)...)
 	if len(problems) > 0 {
 		t.Errorf("경로 이상 %d건:\n%s", len(problems), strings.Join(problems, "\n"))
 	}

@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,5 +256,53 @@ func TestProductRouterFilesListed(t *testing.T) {
 	}
 	if len(unlisted) > 0 {
 		t.Errorf("제품 경로를 다루지만 라우터 파일 목록에 없는 파일: %v", unlisted)
+	}
+}
+
+// 표 조각은 실제 호출과 결속돼야 한다(#1081 이동찬 P2). 라우터에 새 경로가 생겼는데 표 아무 항목에 조각만 적고 부르지
+// 않으면, 또는 업무 거절 경로가 SQL 전에 돌아가면 역할 시험이 실패해야 한다. PG 없이 결속 판정만 본다.
+func TestProductRouteBindingRejectsUncalledTokens(t *testing.T) {
+	const test = "TestProductRoutesInstalledRoles"
+	table := []productRoleRoute{
+		{"작업 조회", "product_api", []string{"/api/tasks/{id}/diagnosis-run", "/diagnosis-run"}},
+		{"후보 결정", "product_api", []string{"/decision"}},
+	}
+	calls := []productRouteCall{
+		{"작업 조회", "GET", "/api/tasks/12/diagnosis-run"},
+		{"후보 결정", "POST", "/api/product/tasks/12/candidates/3/verifications/4/decision"},
+	}
+	sql := func(name string) map[string]int { return map[string]int{"product_api": 1} }
+	if got := productRouteBindingProblems(table, test, calls, sql); len(got) != 0 {
+		t.Fatalf("결속된 표가 실패: %v", got)
+	}
+	for _, c := range []struct {
+		name  string
+		table []productRoleRoute
+		calls []productRouteCall
+		sql   func(string) map[string]int
+	}{
+		{"부르지 않은 새 조각", append(slices.Clone(table), productRoleRoute{"작업 조회", "product_api", []string{"/api/product/new-thing"}}), calls, sql},
+		{"기존 항목에 덧붙인 조각", []productRoleRoute{{"작업 조회", "product_api", []string{"/diagnosis-run", "/api/product/new-thing"}}, table[1]}, calls, sql},
+		{"부르지 않은 항목", append(slices.Clone(table), productRoleRoute{"새 경로", "product_api", []string{"/api/product/new-thing"}}), calls, sql},
+		{"자리 밖 마디", []productRoleRoute{{"작업 조회", "product_api", []string{"/api/tasks/{id}/other"}}, table[1]}, calls, sql},
+		{"SQL 전에 돌아감", table, calls, func(name string) map[string]int {
+			if name == "후보 결정" {
+				return map[string]int{}
+			}
+			return map[string]int{"product_api": 1}
+		}},
+		{"다른 역할만 SQL", []productRoleRoute{{"작업 조회", "product_api+product_runtime", table[0].Tokens}, table[1]}, calls, sql},
+	} {
+		if got := productRouteBindingProblems(c.table, test, c.calls, c.sql); len(got) == 0 {
+			t.Errorf("%s: 결속 검사가 통과함", c.name)
+		}
+	}
+	// 다른 시험이 맡은 항목은 그 시험 이름으로만 본다.
+	elsewhere := []productRoleRoute{{"프로그램 이행점검 흐름", "product_api+product_runtime", []string{"/remediation-followups"}}}
+	if got := productRouteBindingProblems(elsewhere, test, nil, sql); len(got) != 0 {
+		t.Errorf("다른 시험 항목을 이 시험에서 봄: %v", got)
+	}
+	if got := productRouteBindingProblems(elsewhere, "TestProductFollowupFlowInstalledRoles", nil, nil); len(got) == 0 {
+		t.Error("이행점검 흐름 항목을 부르지 않았는데 통과함")
 	}
 }

@@ -225,7 +225,10 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 		t.Fatalf("관리 API 로그인 %d", login.Code)
 	}
 	base := fmt.Sprintf("/api/product/tasks/%d/remediation-followups", row.ID)
+	// 경로 목록 대조 표의 "프로그램 이행점검 흐름" 조각을 이 시험이 실제로 부른 경로에 결속한다(productRouteBindingProblems).
+	var flowCalls []productRouteCall
 	call := func(method, path string, body any) (int, db.FollowupRequest, string) {
+		flowCalls = append(flowCalls, productRouteCall{"프로그램 이행점검 흐름", method, strings.SplitN(path, "?", 2)[0]})
 		var reader *bytes.Reader
 		if body != nil {
 			raw, _ := json.Marshal(body)
@@ -424,6 +427,7 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 	endpoint.mu.Lock()
 	flowProblems = append(flowProblems, endpoint.problems...)
 	endpoint.mu.Unlock()
+	flowProblems = append(flowProblems, productRouteBindingProblems(productRoleRouteTable, "TestProductFollowupFlowInstalledRoles", flowCalls, nil)...)
 	if len(flowProblems) > 0 {
 		t.Errorf("흐름 이상 %d건:\n%s", len(flowProblems), strings.Join(flowProblems, "\n"))
 	}
