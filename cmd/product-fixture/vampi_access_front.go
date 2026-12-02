@@ -139,8 +139,14 @@ func (f *vampiAccessFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.wait(r.Context())
 		f.proxy.ServeHTTP(w, r)
 	default:
-		// 그 밖의 경로에는 객체 ID 등 값이 들어갈 수 있다. 건수에는 원문 경로를 넣지 않는다.
-		f.count(r.Method + " other")
+		// 그 밖의 경로와 임의 메서드에는 값이 들어갈 수 있다. 건수에는 허용한 메서드 이름만 넣는다.
+		method := r.Method
+		switch method {
+		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:
+		default:
+			method = "OTHER"
+		}
+		f.count(method + " other")
 		f.proxy.ServeHTTP(w, r)
 	}
 }

@@ -180,7 +180,8 @@ func diagnosisLogContext(ctx, parent context.Context) context.Context {
 	return ctx
 }
 
-func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64, state requestApprovalRunState, stored bool) {
+// budgetCause는 budget_limited로 마감한 실행에서 먼저 닿은 상한의 사유다. 정상 마감(succeeded)의 reason_code로만 싣는다.
+func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64, state requestApprovalRunState, stored bool, budgetCause string) {
 	if diagnosticlog.From(ctx) == nil {
 		return
 	}
@@ -229,6 +230,9 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 	if err := s.m.pg.QueryRowContext(call, `SELECT count(*) FROM exploration_nodes n JOIN tasks t ON t.exploration_id=n.exploration_id WHERE t.id=$1 AND n.origin='e2_diagnostic_candidate_v1' AND n.payload->'diagnostic_candidate_v1'->>'run_ref'=$2`, task, state.RunRef).Scan(&event.Candidates); err != nil {
 		observationComplete = false
 		event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
+	}
+	if event.Status == "succeeded" && event.ReasonCode == "" {
+		event.ReasonCode = budgetCause
 	}
 	event.ObservationComplete = &observationComplete
 	_ = diagnosticlog.Emit(ctx, event)

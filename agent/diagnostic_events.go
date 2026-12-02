@@ -134,7 +134,7 @@ func diagnosticWorkerReason(err error) string {
 	for _, c := range []struct {
 		err  error
 		code string
-	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}, {ErrE2HTTPBinding, "e2_http_worker_binding_invalid"}, {ErrE2HTTPUnknown, "e2_http_execution_result_unknown"}, {ErrE2HTTPIncomplete, "e2_http_execution_closure_incomplete"}, {ErrE2HTTPBlocked, "e2_http_execution_blocked"}, {ErrE2HTTPPolicyLimited, "e2_http_policy_limited"}, {ErrE2HTTPUnsupported, "e2_http_unsupported"}, {ErrE2HTTPTransient, "e2_http_transient_failure"}, {ErrE2HTTPUnavailable, "e2_http_isolation_unavailable"}, {ErrE2HTTPNotExecuted, "e2_http_not_executed"}} {
+	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}, {ErrE2HTTPBinding, "e2_http_worker_binding_invalid"}, {ErrE2HTTPUnknown, "e2_http_execution_result_unknown"}, {ErrE2HTTPIncomplete, "e2_http_execution_closure_incomplete"}, {ErrE2HTTPBlocked, "e2_http_execution_blocked"}, {ErrE2HTTPPolicyLimited, "e2_http_policy_limited"}, {ErrE2HTTPUnsupported, "e2_http_unsupported"}, {ErrE2HTTPTransient, "e2_http_transient_failure"}, {ErrE2HTTPUnavailable, "e2_http_isolation_unavailable"}, {ErrE2HTTPNotExecuted, "e2_http_not_executed"}, {ErrE2HTTPModelBudgetLimited, "e2_http_model_budget_limited"}} {
 		if errors.Is(err, c.err) {
 			return c.code
 		}

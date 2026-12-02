@@ -76,7 +76,9 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 | `model_profile_invalid` | 승인 프로필/manifest 결속 실패 |
 | `http_unauthorized`, `http_rate_limited`, `http_server_error`, `http_client_error` | 모델 endpoint HTTP 상태 범주. 외부 오류 본문은 없음(`http_rate_limited`만 위 `retry_after_ms`·`provider_name`·`provider_error`) |
 | `timeout`, `transport_failure`, `response_invalid` | 시한, DNS/TLS/연결 등 전송 실패, 응답 형식 실패. 세부 raw 오류는 없음. 모델 호출 시간 상한(`timeout_seconds`)에 끊긴 요청도 `timeout`이다(2026-11-27 전에는 `transport_failure`로 남기도 했다). 응답 머리를 받은 뒤 본문을 기다리다 끊겼으면 `http_status`가 같이 남고, 받은 본문이 없어 `provider_name`·`provider_error`는 없다 |
-| `token_limit`, `cost_limit`, `request_limit`, `expired`, `approval_consumed` | 기존 모델 예산/승인 정책의 사전 차단. 추가 요청이나 자동 재시도 없음 |
+| `token_limit`, `cost_limit`, `request_limit`, `expired`, `approval_consumed` | 기존 모델 예산/승인 정책의 사전 차단. 추가 요청이나 자동 재시도 없음. 회차의 승인 모델 예산이 예약을 거절하면 `server` `model_request_denied`(`model_call`, `denied`)에 모자란 칸 하나(`request_limit` 요청 수 · `token_limit` 입력 · `output_limit` 출력 · `cost_limit` 비용, 여럿이면 이 순서로 앞의 것)와 그 호출의 예약 칸을 남긴다. 보내기 전이라 `model_request_started`는 없다 |
+| `e2_http_model_budget_limited` | 승인 모델 예산이 다음 모델 호출을 받지 못해 Worker 세션이 끝남(`worker_finished`, 화면 결과 줄도 같은 사유). 결과 불명·마감 미완료·실행 막힘·취소·실행기 실패가 있으면 그 사유가 먼저다. 회차는 실패가 아니라 `budget_limited` 마감이다 |
+| `budget_limited` 마감의 원인 | 감독자 `run_summary`(`succeeded`)의 `reason_code`에 먼저 닿은 상한 하나: 실행 상한(`planning_request_budget` E② 요청 예산 · `planning_round_limit` · `planning_tool_limit` · `planning_time_budget` · `time_budget_reached` 시간 상한)이나 승인 모델 예산(`request_limit` · `token_limit` · `output_limit` · `cost_limit`). 각 상한의 당시 사건(`stage_finished` blocked, `stage_started` drain, `model_request_denied`)도 따로 남는다 |
 | `no_intents`, `planner_failed`, `max_turns` | 계획 부재 또는 Planner 종료. 생성 intent 수와 모델 이벤트 대조 |
 | `unregistered_tool`, `schema_invalid` | 미등록 도구 또는 모델 입력 schema 불일치. SDK가 붙이는 Planner `TodoWrite`는 등록 도구로 보고, SDK가 직접 실행하므로 `tool_selected`·`tool_schema_checked`만 남고 `tool_started`·`tool_finished`는 없음 |
 | `scope_denied`, `policy_denied`, `approval_denied`, `approval_expired` | E② 정책/사용자 결정/유효기간. 실제 송신과 구분 |

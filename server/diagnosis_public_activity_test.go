@@ -87,10 +87,10 @@ func TestPublicActivityWithholdsProtectedSummary(t *testing.T) {
 	}
 }
 
-// 주체 이름은 planner · mainagent · system · work#N만 그대로, 그 밖은 worker. 이어받은 기록 · 잘못된 순번은 버린다.
+// 주체 이름은 planner · mainagent · system · exploration · work#N만 그대로, 그 밖은 worker. 이어받은 기록 · 잘못된 순번은 버린다.
 func TestPublicActivityWorkerNamesAndDrops(t *testing.T) {
-	for name, want := range map[string]string{"planner": "planner", "mainagent": "mainagent", "system": "system", "work#1": "work#1",
-		"work#12": "work#12", "work#0": "worker", "work#12345": "worker", "work#1 ": "worker", "idor-agent": "worker", "": "worker", "user": "worker"} {
+	for name, want := range map[string]string{"planner": "planner", "mainagent": "mainagent", "system": "system", "exploration": "exploration", "work#1": "work#1",
+		"work#12": "work#12", "work#0": "worker", "work#12345": "worker", "work#1 ": "worker", "idor-agent": "worker", "": "worker", "user": "worker", "exploration ": "worker", "Exploration": "worker", "explorer": "worker"} {
 		raw, _ := json.Marshal(map[string]any{"seq": 1, "worker": name, "kind": "text", "summary": "x"})
 		if got := publicActivityOf(t, string(raw))["worker"]; got != want {
 			t.Fatalf("주체 %q → %v, 기대 %q", name, got, want)
