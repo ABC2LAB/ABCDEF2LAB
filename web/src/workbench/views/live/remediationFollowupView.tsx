@@ -626,6 +626,7 @@ export function useReportFollowup(
       key={progItem.entry_id}
       task={source}
       item={progItem}
+      productEntry={productEntries?.find((e) => e.entry_id === progItem.entry_id)}
       request={program.data ? latestProgramFor(program.data, progItem.entry_id) : null}
       loaded={!!program.data && !program.error}
       reload={program.reload}

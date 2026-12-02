@@ -128,21 +128,19 @@ const summary = (task: string): URLRunSummary =>
     approval_status: "not_revalidated",
     action_required: false,
   }) as unknown as URLRunSummary;
-const ENTRIES = [
-  {
-    entry_id: "product-verdict-7",
-    title: "다른 계정 주문 조회",
-    outcome: "confirmed",
-    verification: "stored_verification",
-    status: "completed",
-    severity: "high",
-  } as unknown as RemediationEntry,
-];
+const ENTRIES: RemediationEntry[] = [];
+const CANDIDATE_ENTRY = {
+  entry_id: "candidate-8",
+  title: "후보 조회",
+  outcome: "confirmed",
+  verification: "manual",
+  status: "completed",
+} as RemediationEntry;
 const PRODUCT_ENTRIES = [
   {
     entry_id: "product-verdict-7",
-    title: "다른 계정 주문 조회",
-    vuln_class: "idor",
+    title: "제품 확정 원본 제목",
+    vuln_class: "bola",
     outcome: "confirmed",
   } as ProductRemediationEntry,
 ];
@@ -373,7 +371,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
       parseFollowup({ ...page(current), items: [fitem({ entry_id: "candidate-8" })] }, source),
     );
     serve({ list: () => [] });
-    const candidate = { ...ENTRIES[0], entry_id: "candidate-8", verification: "manual", outcome: "confirmed" };
+    const candidate = CANDIDATE_ENTRY;
     render(<Harness entries={[candidate]} productEntries={[]} />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument());
@@ -386,8 +384,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     );
     serve({ list: () => [] });
     const candidate = {
-      ...ENTRIES[0],
-      entry_id: "candidate-8",
+      ...CANDIDATE_ENTRY,
       verification: "selected_access_review_e3",
       outcome: "confirmed",
       source_load_failed: false,
@@ -455,7 +452,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
     const row = within(table).getByRole("button");
-    expect(row).toHaveTextContent(/다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*요청 전/);
+    expect(row).toHaveTextContent(/제품 확정 원본 제목.*bola.*GET \/api\/orders\/\{id\}.*요청 전/);
+    expect(row).toHaveTextContent("E③ 확정");
+    expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
     expect(screen.getByText(/v1은 표식 기반 확정만 자동 재현해요/)).toBeInTheDocument();
     expect(screen.getByText(/대시보드 '조치 완료'에 넣지 않아요/)).toBeInTheDocument();
@@ -466,6 +465,8 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     fireEvent.click(row);
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: "제품 확정 원본 제목" })).toBeInTheDocument();
+    expect(within(panel).getByText("bola")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
     expect(await within(panel).findByRole("status")).toHaveTextContent("계획을 세웠어요");
     const create = posts(BASE)[0];

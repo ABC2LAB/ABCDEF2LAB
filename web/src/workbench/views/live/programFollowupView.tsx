@@ -133,7 +133,7 @@ export function ProgramSection({
 }) {
   const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
-    const e = entryOf(i.entry_id);
+    const e = i.entry_id.startsWith("product-verdict-") ? undefined : entryOf(i.entry_id);
     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
     return k ? SEV_ORDER.indexOf(k) : SEV_ORDER.length;
   };
@@ -168,7 +168,8 @@ export function ProgramSection({
         {rows.length > 0 ? (
           <ul className={s["fu-rows"]}>
             {rows.map((i) => {
-              const e = entryOf(i.entry_id);
+              const product = productEntries?.find((row) => row.entry_id === i.entry_id);
+              const e = product ? undefined : entryOf(i.entry_id);
               const k = e ? sevKey(entrySeverity(e) ?? "") : null;
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
@@ -188,7 +189,8 @@ export function ProgramSection({
                       )}
                     </span>
                     <span className={s["fu-name"]}>
-                      <b>{i.title}</b>
+                      <b>{product?.title ?? i.title}</b>
+                      {product?.vuln_class ? <span className={s["fu-mono"]}>{product.vuln_class}</span> : null}
                       {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
                     </span>
                     <span>
@@ -199,7 +201,9 @@ export function ProgramSection({
                       )}
                     </span>
                     <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
-                    <span className={s.help}>{e ? diagnosticOutcomeLabels[diagnosticOutcome(e)] : "—"}</span>
+                    <span className={s.help}>
+                      {product ? "E③ 확정" : e ? diagnosticOutcomeLabels[diagnosticOutcome(e)] : "—"}
+                    </span>
                   </button>
                 </li>
               );
@@ -223,12 +227,14 @@ export function ProgramSection({
 export function ProgramPanel({
   task,
   item,
+  productEntry,
   request,
   loaded,
   reload,
 }: {
   task: string;
   item: FollowupItem;
+  productEntry?: ProductRemediationEntry;
   request: ProgramRequest | null;
   /** 요청 목록을 한 번이라도 읽었나(못 읽었으면 새 요청을 막는다 — 진행 중 요청을 못 보고 겹쳐 만들지 않게) */
   loaded: boolean;
@@ -315,11 +321,11 @@ export function ProgramPanel({
   const recordOk =
     /^[1-9][0-9]*$/.test(item.record_id) && Number.isSafeInteger(Number(item.record_id)) && !!item.original_digest;
   return (
-    <section aria-label={`프로그램 재현 ${item.title}`}>
+    <section aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
       <div className={s["vi-head"]}>
         <div>
           <div className={s.eyebrow}>프로그램 재현 · 담당자 판정과 별도</div>
-          <h2>{item.title}</h2>
+          <h2>{productEntry?.title ?? item.title}</h2>
         </div>
         <CloseInspButton label="프로그램 재현 상세" />
       </div>
@@ -434,6 +440,7 @@ export function ProgramPanel({
       <Isec t="원래 조치">
         <Kv
           rows={[
+            ...(productEntry?.vuln_class ? ([["취약점 유형", productEntry.vuln_class]] as const) : []),
             ["원래 관찰", item.original_observation || "—"],
             [
               "원래 요청",
