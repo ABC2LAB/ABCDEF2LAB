@@ -521,7 +521,8 @@ func (v *vertical) verdict(s verticalSubjects, bound oracle.CheckState, facts or
 	}
 	out := oracle.EvaluateVertical(c, observedAt)
 	verdict := Verdict{ResourceType: FunctionResourceType, Value: out.Value, PolicyCheck: out.PolicyCheck,
-		IdentityCheck: out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
+		TargetObserved: v.targetObserved,
+		IdentityCheck:  out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
 		ProductReasons: []ProductReason{}, CandidateRefs: []string{v.vin.Candidate.Ref}, Evidence: evidence,
 		ObservedAt: observedAt.UTC()}
 	if verdict.Evidence == nil {

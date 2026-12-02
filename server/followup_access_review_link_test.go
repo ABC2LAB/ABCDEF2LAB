@@ -76,26 +76,7 @@ func seedAccessReview(t *testing.T, verdict string) confirmedAccessReview {
 	}
 	out := confirmedAccessReview{server: s, taskID: taskID, candidate: access, invoke: invoke, digest: rows[0].EvidenceDigest}
 	out.requestID = out.selectReview(t, "access-review-link-1")
-	created, err := s.m.CreateTask("synthetic access review followup", "synthetic", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.followupTaskID, err = strconv.ParseInt(created.ID, 10, 64); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE tasks SET paused=true WHERE id=$1`, out.followupTaskID); err != nil {
-		t.Fatal(err)
-	}
-	out.jobID = fmt.Sprintf("e3-review-%d-%s", out.requestID, out.digest[:16])
-	out.runRef = "run-" + out.jobID
-	scope := transmit.Scope{TaskRef: created.ID, RunRef: out.runRef, CaseRef: out.digest, PolicyRef: "policy-" + out.jobID}
-	scopeRaw, _ := json.Marshal(scope)
-	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
-		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
-	if err := StartAccessReviewExecution(t.Context(), s.m.pg.DB, out.requestID, out.followupTaskID, out.runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
-		strings.Repeat("b", 64), strings.Repeat("c", 64), applied); err != nil {
-		t.Fatal("bound follow-up execution rejected:", err)
-	}
+	out.followupTaskID, out.jobID, out.runRef = out.startExecution(t, out.requestID)
 	reason := AccessReviewReasonConfirmed
 	if verdict != "confirmed" {
 		reason = AccessReviewReasonUndecidable
@@ -104,6 +85,32 @@ func seedAccessReview(t *testing.T, verdict string) confirmedAccessReview {
 		t.Fatal("bound verdict rejected:", err)
 	}
 	return out
+}
+
+// startExecution은 그 선택 요청에 새 후속 task와 실행 결속(객체 수준·owner_only)을 남긴다(준비 서비스가 실행을 열 때의 모양).
+func (c confirmedAccessReview) startExecution(t *testing.T, requestID int64) (followupTask int64, jobID, runRef string) {
+	t.Helper()
+	created, err := c.server.m.CreateTask("synthetic access review followup", "synthetic", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if followupTask, err = strconv.ParseInt(created.ID, 10, 64); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.server.m.pg.ExecContext(t.Context(), `UPDATE tasks SET paused=true WHERE id=$1`, followupTask); err != nil {
+		t.Fatal(err)
+	}
+	jobID = fmt.Sprintf("e3-review-%d-%s", requestID, c.digest[:16])
+	runRef = "run-" + jobID
+	scope := transmit.Scope{TaskRef: created.ID, RunRef: runRef, CaseRef: c.digest, PolicyRef: "policy-" + jobID}
+	scopeRaw, _ := json.Marshal(scope)
+	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
+	if err := StartAccessReviewExecution(t.Context(), c.server.m.pg.DB, requestID, followupTask, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
+		strings.Repeat("b", 64), strings.Repeat("c", 64), applied); err != nil {
+		t.Fatal("bound follow-up execution rejected:", err)
+	}
+	return followupTask, jobID, runRef
 }
 
 func (c confirmedAccessReview) selectReview(t *testing.T, key string) int64 {
@@ -197,12 +204,23 @@ func TestFollowupAccessReviewVerdictResolvesConfirmedCandidatePostgres(t *testin
 	if err := addItem("followup-candidate-1"); err != nil {
 		t.Fatal("follow-up confirmed candidate entry rejected by the item trigger:", err)
 	}
-	// 그 후보의 새 선택(최신 요청)이 열리면 보고서 현재 판정 투영과 같이 더는 확정 원본이 아니다.
-	c.selectReview(t, "access-review-link-2")
+	// 그 후보를 다시 골라도 대상을 다시 보기 전(대기)에는 현재 판정 근거가 그대로다(팀 결정 2026-12-02, 보고서 투영과 같음).
+	retry := c.selectReview(t, "access-review-link-2")
+	if review, err := resolve(); err != nil || review.VerdictID != got.VerdictID {
+		t.Fatalf("pending re-selection dropped the confirmed source: %+v err=%v", review, err)
+	}
+	if err := addItem("followup-candidate-2"); err != nil {
+		t.Fatal("confirmed candidate entry rejected while a re-selection is pending:", err)
+	}
+	// 재시도가 대상을 실제로 다시 보고(접근 거부) 끝나면 그 시도가 현재 판정이라 더는 확정 원본이 아니다.
+	_, _, retryRun := c.startExecution(t, retry)
+	if err := FinishAccessReview(t.Context(), pool, retry, retryRun, "completed", "insufficient", AccessReviewReasonAccessDenied); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := resolve(); !errors.Is(err, ErrFollowupProductVerdictUnavailable) {
 		t.Fatalf("superseded follow-up still resolved: %v", err)
 	}
-	if err := addItem("followup-candidate-2"); err == nil {
+	if err := addItem("followup-candidate-3"); err == nil {
 		t.Fatal("superseded candidate entry accepted by the item trigger")
 	}
 }

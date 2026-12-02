@@ -96,7 +96,7 @@ func TestReadHorizontalConfirmsWithoutWrites(t *testing.T) {
 	f := newReadFixture(t)
 	res := f.run(t)
 	v := readVerdict(t, res)
-	if v.Value != oracle.Confirmed || v.ResourceType != "order" || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) ||
+	if v.Value != oracle.Confirmed || !v.TargetObserved || v.ResourceType != "order" || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) ||
 		len(res.Candidates) != 1 || res.Candidates[0].Level != oracle.Confirmed || res.Candidates[0].CandidateRef != readRef {
 		t.Fatalf("확정 아님: %+v / %+v", v, res.Candidates)
 	}

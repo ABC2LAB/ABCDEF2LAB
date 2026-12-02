@@ -217,6 +217,15 @@ has_column_privilege('product_api','diagnostic_candidate_verification_requests',
 		t.Fatal(err)
 	}
 	defer apiPool.Close()
+	// 설치 역할은 기본 PUBLIC EXECUTE와 public 스키마 USAGE를 통해 현재 판정 근거 함수를 호출한다.
+	// 역할별 실제 연결로 확인해 보고서·지도(product_api)와 이행점검(product_runtime)이 함께 쓸 수 있게 한다.
+	for role, pool := range map[string]*sql.DB{"product_api": apiPool, "product_runtime": runtimePool} {
+		var decisive, remediation sql.NullInt64
+		if err := pool.QueryRowContext(t.Context(), `SELECT diagnostic_candidate_access_review_decisive(0,0,NULL),
+			remediation_followup_access_review_verdict(0,0)`).Scan(&decisive, &remediation); err != nil || decisive.Valid || remediation.Valid {
+			t.Fatalf("%s cannot call decisive functions: decisive=%v remediation=%v err=%v", role, decisive, remediation, err)
+		}
+	}
 	if _, err := apiPool.ExecContext(t.Context(), `INSERT INTO remediation_followup_execution_events(request_id,step,state,reason)
 		VALUES(0,1,'approved','operator_approved')`); err == nil {
 		t.Fatal("missing followup request accepted by API role")

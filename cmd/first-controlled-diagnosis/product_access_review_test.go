@@ -134,7 +134,7 @@ func TestAccessReviewReadiness(t *testing.T) {
 func TestAccessReviewOutcome(t *testing.T) {
 	ref := "candidate-7"
 	linked := func(status e3contract.ConfirmationStatus, value oracle.VerdictValue, cc e3contract.CandidateConfirmation) e3contract.RunResult {
-		return e3contract.RunResult{Status: status, Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: value}}, Candidates: []e3contract.CandidateConfirmation{cc}}
+		return e3contract.RunResult{Status: status, Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: value, TargetObserved: status == e3contract.StatusCompleted}}, Candidates: []e3contract.CandidateConfirmation{cc}}
 	}
 	ok := e3contract.CandidateConfirmation{CandidateRef: ref, ResourceType: "note", Level: oracle.Confirmed}
 	for name, c := range map[string]struct {
@@ -144,7 +144,15 @@ func TestAccessReviewOutcome(t *testing.T) {
 		"confirmed":   {linked(e3contract.StatusCompleted, oracle.Confirmed, ok), "confirmed", server.AccessReviewReasonConfirmed},
 		"allowed":     {linked(e3contract.StatusCompleted, oracle.Allowed, ok), "negative", server.AccessReviewReasonAllowed},
 		"undecidable": {linked(e3contract.StatusCompleted, oracle.Undecidable, ok), "insufficient", server.AccessReviewReasonUndecidable},
-		"not run":     {linked(e3contract.StatusDisabled, oracle.Confirmed, ok), "insufficient", server.AccessReviewReasonNotRun},
+		"completed without target response": {e3contract.RunResult{Status: e3contract.StatusCompleted,
+			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable,
+				ProductReasons: []e3contract.ProductReason{e3contract.ReasonWriteRecordUnavailable}}},
+			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonNotRun},
+		"same product reason after target response": {e3contract.RunResult{Status: e3contract.StatusCompleted,
+			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable, TargetObserved: true,
+				ProductReasons: []e3contract.ProductReason{e3contract.ReasonRequestTimeout}}},
+			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonUndecidable},
+		"not run": {linked(e3contract.StatusDisabled, oracle.Confirmed, ok), "insufficient", server.AccessReviewReasonNotRun},
 		"other candidate": {linked(e3contract.StatusCompleted, oracle.Confirmed,
 			e3contract.CandidateConfirmation{CandidateRef: "candidate-8", ResourceType: "note"}), "insufficient", server.AccessReviewReasonUnlinked},
 		"ambiguous link": {linked(e3contract.StatusCompleted, oracle.Confirmed,
@@ -266,7 +274,8 @@ func TestAccessReviewOutcomeFunctionDenied(t *testing.T) {
 	ref := "candidate-11"
 	res := e3contract.RunResult{Status: e3contract.StatusCompleted,
 		Verdicts: []e3contract.Verdict{{ResourceType: e3contract.FunctionResourceType, Value: oracle.Undecidable,
-			OracleReasons: []oracle.JudgeReason{oracle.ReasonFunctionMemberDenied, oracle.ReasonRolesStatedVerified, oracle.ReasonFunctionAccessDenied}}},
+			TargetObserved: true,
+			OracleReasons:  []oracle.JudgeReason{oracle.ReasonFunctionMemberDenied, oracle.ReasonRolesStatedVerified, oracle.ReasonFunctionAccessDenied}}},
 		Candidates: []e3contract.CandidateConfirmation{{CandidateRef: ref, ResourceType: e3contract.FunctionResourceType, Level: oracle.Suspected}}}
 	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonAccessDenied {
 		t.Fatalf("denied function: %s %s", v, r)
@@ -276,6 +285,11 @@ func TestAccessReviewOutcomeFunctionDenied(t *testing.T) {
 	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonUndecidable {
 		t.Fatalf("unverified denial: %s %s", v, r)
 	}
+	res.Verdicts[0].TargetObserved = false
+	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonNotRun {
+		t.Fatalf("no target response cannot replace prior verdict: %s %s", v, r)
+	}
+	res.Verdicts[0].TargetObserved = true
 	res.Verdicts[0].ProductReasons, res.Verdicts[0].Value = nil, oracle.Confirmed
 	if v, r := accessReviewOutcome(res, ref); v != "confirmed" || r != server.AccessReviewReasonConfirmed {
 		t.Fatalf("confirmed function: %s %s", v, r)

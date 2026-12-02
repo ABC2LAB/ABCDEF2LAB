@@ -90,8 +90,9 @@ type candidateAccessClassView struct {
 	Source                string `json:"source"`
 }
 
-// candidateAccessClass는 보고서와 같은 규칙으로 후보의 분류를 정한다: 가장 최근 선택 이력이 e3/v1이고 그 후속 실행이 적용 분류를
-// 남겼으면 그 분류(프로그램이 실제로 비교한 종류), 아니면 최초 후보 표기다. 접근통제 후보가 아니면 nil이다.
+// candidateAccessClass는 보고서와 같은 규칙으로 후보의 분류를 정한다: 현재 판정 근거 시도(결정 시도, 없으면 가장 최근 선택 이력)가
+// e3/v1이고 그 후속 실행이 적용 분류를 남겼으면 그 분류(프로그램이 실제로 비교한 종류), 아니면 최초 후보 표기다. 접근통제 후보가
+// 아니면 nil이다.
 func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.DiagnosticCandidate) (*candidateAccessClassView, error) {
 	derived := accessClassOfCandidate(c)
 	if derived == nil {
@@ -105,7 +106,9 @@ func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.Di
 	var statedAt sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT q.method,x.followup_task_id,x.access_class,x.direct_object_reference,x.policy_choice,
 x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at FROM diagnostic_candidate_verification_requests q
-LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id WHERE q.task_id=$1 AND q.candidate_id=$2 ORDER BY q.id DESC LIMIT 1`,
+LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id WHERE q.task_id=$1 AND q.candidate_id=$2
+AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
+	(SELECT max(r.id) FROM diagnostic_candidate_verification_requests r WHERE r.task_id=$1 AND r.candidate_id=$2))`,
 		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil

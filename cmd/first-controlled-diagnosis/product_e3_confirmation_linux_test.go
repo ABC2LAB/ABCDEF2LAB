@@ -171,7 +171,7 @@ func TestProductE3ConfirmationCompletedRecordsResultAndWrites(t *testing.T) {
 	}
 	res, raw := readE3Result(t, f.runs)
 	if res.Version != e3contract.RunResultVersion || res.Status != e3contract.StatusCompleted || res.Reason != "" || len(res.Verdicts) != 1 ||
-		res.Verdicts[0].ResourceType != "note" || res.Verdicts[0].Value != "confirmed" || res.Requests != 5 || len(res.Skipped) != 1 {
+		res.Verdicts[0].ResourceType != "note" || res.Verdicts[0].Value != "confirmed" || !res.Verdicts[0].TargetObserved || res.Requests != 5 || len(res.Skipped) != 1 {
 		t.Fatalf("확정 단계 결과: %s", raw)
 	}
 	want := e3contract.RunBinding{JobRef: liveJob, RunRef: "run-live", TaskRef: "9", E2PolicyRef: "policy-live",
@@ -857,7 +857,7 @@ func TestProductE3ConfirmationWriteRecordFailures(t *testing.T) {
 		}
 		res, raw := readE3Result(t, f.runs)
 		if res.Status != e3contract.StatusCompleted || len(res.Verdicts) != 1 || res.Verdicts[0].Value != "undecidable" ||
-			len(res.Verdicts[0].ProductReasons) != 1 || res.Verdicts[0].ProductReasons[0] != e3contract.ReasonWriteRecordUnavailable || len(res.Writes) != 0 {
+			len(res.Verdicts[0].ProductReasons) != 1 || res.Verdicts[0].ProductReasons[0] != e3contract.ReasonWriteRecordUnavailable || res.Verdicts[0].TargetObserved || len(res.Writes) != 0 {
 			t.Fatalf("기록 없이 생성: %s", raw)
 		}
 		for _, call := range fake.Calls() {
