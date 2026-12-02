@@ -80,9 +80,21 @@ function reasonOf(request: ProgramRequest | null, entryId: string): string {
   if (!request) return "—";
   const result = programResultFor(request, entryId);
   if (result) return programReasonText(result.reason);
-  const { state, reason } = request.latest;
-  return reason === state ? "—" : programReasonText(reason);
+  return eventReasonOf(request) ?? "—";
 }
+
+/** 마지막 사건 까닭(처리 상태와 같은 말이면 없음). '요청함'은 고정 안내 */
+function eventReasonOf(request: ProgramRequest): string | null {
+  const { state, reason } = request.latest;
+  if (state === "requested") return REQUESTED_HINT;
+  return reason === state ? null : programReasonText(reason);
+}
+
+/**
+ * '요청함'에 머문 요청은 계획을 아직 못 세운 것이다. 계획 실패 까닭(409 고정 사유)은 서버가 사건으로 남기지 않아 누른 직후
+ * 메시지에만 있고 다시 읽으면 사라지므로, 다시 세우면 까닭이 보인다는 것만 고정으로 말한다(#1107 이경준 리뷰 P3)
+ */
+const REQUESTED_HINT = "계획을 아직 못 세웠어요 — '계획 다시 세우기'로 까닭을 볼 수 있어요";
 
 /**
  * 탭 본문의 '프로그램 재현' 칸. 저장한 조치 중 프로그램 재현 입력이 될 수 있는 것만 줄로 두고, 줄을 누르면 오른쪽 패널에서
@@ -203,12 +215,15 @@ export function ProgramPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
+  // 실행 중 중지는 되돌릴 수 없어 한 번 더 묻는다(선택 검증 카드 #1079와 같은 모양). 승인 직후(아직 실행 전)는 바로 보낸다
+  const [confirmCancel, setConfirmCancel] = useState(false);
   // 새 요청 키는 누름 하나에 하나. 접수 응답을 못 받고 다시 누르면 같은 키로 보내 서버가 같은 요청을 돌려주게 한다
   const pendingKey = useRef<string | null>(null);
   const st = request?.latest.state ?? null;
   const plan = request?.plan;
   const planExpired = !!plan && Date.parse(plan.expires_at) <= Date.now();
   const result = request ? programResultFor(request, item.entry_id) : null;
+  const panelReason = request ? eventReasonOf(request) : null;
 
   const run = (work: () => Promise<string>) => {
     if (busy) return;
@@ -248,6 +263,33 @@ export function ProgramPanel({
       return done;
     });
 
+  const cancel = () => {
+    setConfirmCancel(false);
+    decide("cancel", "중지했어요. 이미 보낸 요청은 다시 보내지 않아요.");
+  };
+  const cancelControl =
+    st === "running" && confirmCancel ? (
+      <>
+        <span className={s.help}>
+          실행 중이에요. 중지하면 보내는 중이던 요청은 끝까지 가고 나머지는 보내지 않아요. 되돌릴 수 없어요.
+        </span>
+        <button className={s.btn} type="button" disabled={busy} onClick={cancel}>
+          중지 확정
+        </button>
+        <button className={s.btn} type="button" disabled={busy} onClick={() => setConfirmCancel(false)}>
+          그만두기
+        </button>
+      </>
+    ) : (
+      <button
+        className={s.btn}
+        type="button"
+        disabled={busy}
+        onClick={() => (st === "running" ? setConfirmCancel(true) : cancel())}
+      >
+        중지
+      </button>
+    );
   const ended = !st || PROGRAM_ENDED.has(st) || (st === "awaiting_approval" && planExpired);
   const recordOk =
     /^[1-9][0-9]*$/.test(item.record_id) && Number.isSafeInteger(Number(item.record_id)) && !!item.original_digest;
@@ -273,9 +315,7 @@ export function ProgramPanel({
                 "요청 전"
               ),
             ],
-            ...(request && request.latest.reason !== request.latest.state
-              ? ([["까닭", programReasonText(request.latest.reason)]] as const)
-              : []),
+            ...(panelReason ? ([["까닭", panelReason]] as const) : []),
             ...(request ? ([["마지막 변경", dateTimeOf(request.latest.at)]] as const) : []),
             ...(request?.latest.execution_task
               ? ([["후속 실행 작업", `#${request.latest.execution_task}`]] as const)
@@ -361,16 +401,7 @@ export function ProgramPanel({
               계획 다시 세우기
             </button>
           ) : null}
-          {(st === "approved" || st === "running") && plan ? (
-            <button
-              className={s.btn}
-              type="button"
-              disabled={busy}
-              onClick={() => decide("cancel", "중지했어요. 이미 보낸 요청은 다시 보내지 않아요.")}
-            >
-              중지
-            </button>
-          ) : null}
+          {(st === "approved" || st === "running") && plan ? cancelControl : null}
         </div>
         {!recordOk ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 요청할 수 없어요.</p> : null}
         {msg ? (

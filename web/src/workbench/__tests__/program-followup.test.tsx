@@ -3,6 +3,9 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
   apiFetch: vi.fn(),
@@ -300,10 +303,44 @@ describe("프로그램 재현 파서 · 조회", () => {
     expect(programReasonText("scope_changed")).toMatch(/대상 승인 만료.*다시 등록/);
     expect(programReasonText("brand_new_reason")).toBe("brand_new_reason");
     expect(programErrorText(new ApiError(409, "followup_plan_changed"))).toContain("계획이 바뀌어");
-    expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toBe(
-      "프로그램 재현 요청이 실패했어요 (HTTP 503 · followup_execution_unavailable)",
+    expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toContain("다시 읽어 확인");
+    expect(programErrorText(new ApiError(503, "brand_new_code"))).toBe(
+      "프로그램 재현 요청이 실패했어요 (HTTP 503 · brand_new_code)",
     );
     expect(programErrorText(new ApiError(422, "invalid_contract"))).toContain("계약과 달라");
+  });
+
+  it("서버가 남기는 사유 · 오류 코드는 모두 사람이 읽는 글이 있다(코드가 화면에 그대로 찍히지 않게, #1107 이경준 리뷰)", () => {
+    const read = (f: string) => readFileSync(resolve(process.cwd(), "..", f), "utf8");
+    const all = (src: string, re: RegExp) => [...src.matchAll(re)].map((m) => m[1] as string);
+    // API 고정 오류 코드
+    const http = all(
+      read("server/remediation_followup_execution_http.go"),
+      /candidateVerificationError\(w, \d+, "([a-z][a-z0-9_]*)"\)/g,
+    );
+    // 사건 사유: API가 붙이는 운영자 결정 · 만료 · 실행 시작 · 끊김, 후속 실행기가 끝에 남기는 사유
+    const events = [
+      ...all(
+        read("server/remediation_followup_execution_http.go"),
+        /"(operator_[a-z_]+|approval_expired|execution_[a-z_]+)"/g,
+      ),
+      ...all(
+        read("cmd/first-controlled-diagnosis/product_remediation_followup_execute_linux.go"),
+        /"(followup_execution_[a-z_]+)"/g,
+      ),
+    ];
+    // 결과 사유: DB 결과 표 CHECK 의 닫힌 목록
+    const sql = read("db/remediation_followup_execution.sql");
+    const check = sql.slice(sql.indexOf("outcome='fixed'"), sql.indexOf("audit_incomplete')))") + 30);
+    const results = all(check, /'([a-z][a-z0-9_]+)'/g).filter(
+      (c) => !["fixed", "reproduced", "inconclusive"].includes(c),
+    );
+    expect(http).toContain("followup_storage_unavailable");
+    expect(events).toEqual(expect.arrayContaining(["followup_execution_timeout", "operator_cancelled"]));
+    expect(results).toEqual(expect.arrayContaining(["cross_read_denied", "audit_incomplete"]));
+    const missing = [...new Set([...http, ...events, ...results])].filter((c) => programReasonText(c) === c);
+    // 화면이 계약 오류로 따로 읽는 코드만 뺀다
+    expect(missing.filter((c) => c !== "invalid_contract")).toEqual([]);
   });
 });
 
@@ -407,6 +444,8 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent(/대상 승인 만료.*다시 등록/);
+    // 서버는 계획 실패 까닭을 사건으로 남기지 않아, 다시 읽은 '요청함' 줄에는 까닭 대신 다시 세우라는 안내가 남는다
+    await waitFor(() => expect(within(table).getByRole("button")).toHaveTextContent("계획을 아직 못 세웠어요"));
     const again = await within(panel).findByRole("button", { name: "계획 다시 세우기" });
     expect(within(panel).queryByRole("button", { name: "승인하고 실행" })).toBeNull();
     fireEvent.click(again);
@@ -458,6 +497,12 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).queryByRole("button", { name: /새로 요청|프로그램으로 다시 확인/ })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "중지" }));
+    // 실행 중 중지는 되돌릴 수 없어 한 번 더 묻는다 — 묻는 동안은 보내지 않는다
+    expect(within(panel).getByText(/되돌릴 수 없어요/)).toBeInTheDocument();
+    expect(posts("/cancel")).toHaveLength(0);
+    fireEvent.click(within(panel).getByRole("button", { name: "그만두기" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "중지" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "중지 확정" }));
     expect(await within(panel).findByRole("status")).toHaveTextContent("중지했어요");
     expect(JSON.parse(String(posts("/cancel")[0]?.[1]?.body))).toEqual({ plan_digest: D("e") });
     await waitFor(() => expect(within(t2).getByRole("button")).toHaveTextContent("중지함"));

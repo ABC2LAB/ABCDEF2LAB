@@ -266,6 +266,10 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   approval_expired: "승인 기한이 지남",
   execution_started: "실행 시작",
   execution_interrupted: "실행이 끊겨 결과를 추정하지 않고 실패로 남겼어요(자동으로 다시 보내지 않아요)",
+  // 후속 실행기가 끝난 요청의 마지막 사건에 남기는 사유(product_remediation_followup_execute_linux.go)
+  followup_execution_failed: "후속 실행이 실패했어요. 결과를 추정하지 않고, 보낸 요청은 다시 보내지 않아요",
+  followup_execution_timeout: "후속 실행이 제한 시간 안에 끝나지 않아 멈췄어요. 보낸 요청은 다시 보내지 않아요",
+  followup_execution_cancelled: "후속 실행이 중지됐어요. 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요",
   followup_original_unavailable: "이 조치는 프로그램 재현 입력이 아니에요(E③ 확정 항목의 저장한 조치만 돼요)",
   // 화면이 보내는 요청 모양은 고정이라, 400은 서버가 이 조치 항목(예: 아직 받지 않는 후보 항목)을 받지 않은 경우다
   invalid_followup_request: "서버가 이 조치를 프로그램 재현 요청으로 받지 않았어요(E③ 확정 항목만 돼요)",
@@ -276,6 +280,16 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   followup_plan_expired: "계획 승인 기한이 지났어요. 새로 요청해 주세요",
   followup_decision_closed: "이미 결정이 끝난 요청이에요",
   followup_scope_denied: "이 점검의 이행점검을 할 권한이 없어요",
+  followup_not_found: "이 프로그램 재현 요청을 찾지 못했어요. 다시 읽어 주세요",
+  authentication_required: "로그인이 바뀌었거나 풀렸어요. 다시 로그인한 뒤 해 주세요",
+  // 503: 서버 쪽 일시 장애다. 판정이 아니라 다시 시도할 일이고, 대상에 보냈다는 뜻도 아니다
+  followup_storage_unavailable: "이행점검 기록을 지금 읽거나 쓸 수 없어요. 잠시 뒤 다시 해 주세요",
+  followup_owner_unavailable: "점검 권한을 지금 확인할 수 없어요. 잠시 뒤 다시 해 주세요",
+  followup_source_unavailable: "원래 점검 자료를 지금 읽을 수 없어요. 잠시 뒤 다시 해 주세요",
+  followup_plan_unavailable:
+    "계획을 지금 세울 수 없어요. 대상에 보낸 요청은 없어요. 잠시 뒤 '계획 다시 세우기'를 눌러 주세요",
+  followup_approval_unavailable: "승인을 지금 기록할 수 없어요. 대상에 보낸 요청은 없어요. 잠시 뒤 다시 해 주세요",
+  followup_execution_unavailable: "후속 실행기에 지금 닿지 못했어요. 처리 상태를 다시 읽어 확인해 주세요",
 };
 
 export function programReasonText(code: string): string {
