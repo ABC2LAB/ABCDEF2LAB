@@ -118,6 +118,23 @@ func firstDiagnosisBudgetLimited(task *Task, budget *FirstDiagnosisModelBudget) 
 	return task != nil && task.firstDiagnosisBudgetLimited.Load() || budget.LimitReached()
 }
 
+// firstDiagnosisBudgetCause는 budget_limited 마감의 원인이다: 실행 상한(E② 요청 예산·Planner 라운드·도구 호출·시간 상한)과
+// 승인 모델 예산(요청 수·입력·출력·비용) 중 먼저 닿은 것의 진단 로그 사유다. 둘 다 모르면 빈 값이다.
+func firstDiagnosisBudgetCause(task *Task, budget *FirstDiagnosisModelBudget) string {
+	var run *firstDiagnosisLimitCause
+	if task != nil {
+		run = task.firstDiagnosisBudgetCause.Load()
+	}
+	model, at := budget.LimitCause()
+	switch {
+	case run == nil:
+		return model
+	case model == "" || !at.Before(run.at):
+		return run.reason
+	}
+	return model
+}
+
 // firstDiagnosisGoalMet은 Planner가 목표 달성으로 작업을 끝냈는지 본다(prove_goal로 모든 목표 달성·goal_met, C26).
 // 그때 남은 open intent는 시작하지 않고 마감하므로 incomplete로 센다(계약 §2).
 func firstDiagnosisGoalMet(task *Task) bool {
