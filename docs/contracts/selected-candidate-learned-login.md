@@ -1,8 +1,10 @@
 # 선택 후보 검증의 학습 로그인 인증 준비 (`candidate-llm-plan/v2`)
 
-상태: **구현, 측정 뒤 반영**. 정책은 2026-11-27 팀 결정(개발 계획 "#950 학습 방법 로그인과 9칸-1 후속")을 따른다: #950은 verified 방법만 쓰고, 로그인 실패·결과 불명이면 verified를 해제하며, 같은 계정의 #950 로그인은 한 번에 하나다. 개발 계획상 계정 붙은 #950은 9칸-2에서 검증 불가로 두고 이 경로는 공식 측정 뒤에 켠다. 이 문서의 2단계(A: 준비 GET + POST, `login_prep` 목적 규칙)는 E② 실행 허용 변경이라 지정 보안 리뷰 대상이다(§4). E② 실행 경계(D·A 공통 `BeginSelectedLoginCall`)는 **결정 제안 / 팀 보안 리뷰 대기**다(§10). 승인 전에는 확정 정책이 아니고 제품에서 켜지 않는다.
+상태: **구현 검토 중 · 제품 비활성**. G13 팀 합의와 별도 활성화 결정 전까지 9칸-2a 가드를 유지한다. 계정이 연결된 후보의 새 계획과 기존 계획의 승인·재시작은 `409 candidate_account_verification_unavailable`로 거부한다. 승인된 계획이 실행기에 도달해도 송신 전에 중단하며, 저장 관찰로 새 판정을 만들지 않는다. 기존 판정 조회와 계획 거절은 가능하다.
 
-[선택 LLM 검증 계약](selected-candidate-llm-verification.md)의 인증된 원본 재현은 지금까지 로그인 설정 9칸(`diagnosisprep.TargetLogin`) digest에만 묶였다. 9칸이 없어지면 인증 원본은 계획을 만들 수 없다. 이 계약은 [모델 로그인 계약](model-login-attempts.md) §6의 학습 방법(`learnedlogin.Method`)으로 같은 계정에 새로 로그인해 재현하는 준비를 정한다. 9칸 폐지 자체, learned 저장(⑤-B, #996), E③ verified 조건은 바꾸지 않는다.
+아래는 활성화 검토를 위한 설계와 내부 구현 계약이다. 현재 제품의 계획 API는 계정 연결 후보를 로그인 방법 조회 전에 거부하므로, §2의 인증 준비 조회·연속 실패 상한·세부 사유는 실제 계획 응답에 적용되지 않는다. D·A의 E② 실행 경계는 §10 G13의 보안 검토 대상이다.
+
+이 설계는 [선택 LLM 검증 계약](selected-candidate-llm-verification.md)의 기존 9칸 계획과 별도로, [모델 로그인 계약](model-login-attempts.md) §6에서 학습하고 검증한 방법을 계획에 결속하는 방식을 정의한다. 9칸 폐지, learned 저장(⑤-B, #996), E③ verified 조건은 이 설계의 범위 밖이다.
 
 ## 1. 인증 준비 유형과 계획 판본
 
@@ -19,7 +21,7 @@
 
 ## 2. 방법 선택과 우선순위
 
-계획을 만들 때 관리 API는 보호 준비 서비스에 `target_login_candidate`(대상 ID, 원본 관찰 `request_account_ref`)를 묻는다. 서비스는 다음 순서로 하나를 돌려준다(`diagnosisprep.ProductCandidateLogin`, 값 없음).
+활성화 검토 중인 계획 흐름에서 관리 API는 보호 준비 서비스에 `target_login_candidate`(대상 ID, 원본 관찰 `request_account_ref`)를 묻는다. 서비스는 다음 순서로 하나를 돌려준다(`diagnosisprep.ProductCandidateLogin`, 값 없음).
 
 1. 계정 참조를 지금 대상 계정으로 되돌린다. 계정이 지워졌거나 자격이 바뀌면 `none/learned_login_credential_changed`, 자격 파일이 저널 해시와 다르면 `none/learned_login_credential_unavailable`.
 2. 저장된 학습 방법과 그 방법이 지금 것이 된 시각(`since`)을 #996 저장 상태(계정 저널 `login_method_learned`)에서 레지스트리 잠금 한 번으로 읽는다(`learnedLoginMethodState`, 지금 대상 판·자격 판에 묶인 것만).
@@ -29,7 +31,7 @@
 4. verified인지 본다(§3). 아니면 `none/learned_login_unverified`. 같은 계정의 다른 #950 로그인이 진행 중이면 `none/candidate_login_in_progress`, 앞선 로그인의 결과·해제를 남기지 못했으면 `none/candidate_login_unresolved`(§5-1).
 5. verified 방법의 원본 시도가 지금도 원본 회차 보호 기록과 맞는지 다시 본다(§3 표의 출처 재대조). 맞지 않으면 그 사유로 `none`. 통과하면 `learned`, `trust: verified`, `verified_ref`.
 
-관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함).
+활성화 검토 중인 관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함).
 
 ## 3. verified 정책과 출처 재대조
 
@@ -112,6 +114,8 @@
 
 ## 7. 고정 사유
 
+아래 표는 활성화 검토 중인 인증 준비·실행의 사유다. 현재 제품은 계정 연결 후보를 공통 사유 `candidate_account_verification_unavailable`로 차단한다.
+
 | 사유 | 뜻 |
 |---|---|
 | `candidate_auth_preparation_unavailable` | 학습 방법·9칸 모두 없음 |
@@ -136,7 +140,7 @@
 
 ## 10. G13 결정 제안 — D·A 공통 선택 로그인 실행 경계
 
-상태: **결정 제안 / 팀 보안 리뷰 대기**(검토: 최민준 `mminjun`, 윤재상 `jsang01`). 아래는 현재까지의 기술 검토 결과이며 팀 승인이 아니다. 승인 전에는 개발 계획 "#950 학습 방법 로그인과 9칸-1 후속"(#1003에 기록, 미병합)의 D단계 정의가 유효하며, 이 경로는 공식 측정 뒤에만 켠다.
+상태: **결정 제안 / 팀 보안 리뷰 대기**(검토: 최민준 `mminjun`, 윤재상 `jsang01`). 합의 전에는 9칸-2a 가드로 계정 연결 후보의 계획·승인·실행·저장 관찰 판정을 차단한다. G13 합의 뒤에도 제품 활성화에는 이 절 마지막의 조건과 별도 결정이 필요하다.
 
 ### 10-1. 기존 계획과 다른 점(숨기지 않음)
 
