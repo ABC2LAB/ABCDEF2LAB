@@ -646,6 +646,8 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 	var err error
 	if r.Product.Operation == "policy_source" {
 		control.PolicySource, control.Confirmation, err = e.policySource(ctx, r)
+	} else if r.Product.Operation == "followup_sources" {
+		control.FollowupSources, err = e.followupSources(ctx, r)
 	} else if strings.HasPrefix(r.Product.Operation, "workflow_") {
 		control.Workflow, err = e.workflowControl(ctx, r)
 	} else {
@@ -656,6 +658,24 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			_, control.Targets, err = p.targets.view(r.Principal, "")
 		case "target":
 			control.Target, _, err = p.targets.view(r.Principal, r.Product.TargetID)
+		case "followup_plan":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.planRemediationFollowup(ctx, r.Product.JobID)
+			}
+		case "followup_execute":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleRemediationFollowup(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
+		case "followup_cancel":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.cancelRemediationFollowup(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_execute":
 			if e.backend == nil {
 				err = errPreparation

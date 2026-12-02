@@ -136,7 +136,7 @@ func TestReportCommandOwnedPostgres(t *testing.T) {
 		}
 	})
 	exec(ownedAdmin, "GRANT USAGE ON SCHEMA "+ident(schema)+" TO "+ident(role))
-	for _, table := range []string{"tasks", "task_archives", "findings", "task_control_modes", "exploration_nodes", "settings", "assets", "task_asset_links", "exploration_anchors", "e3_evidence_manifests", "e3_oracle_verdicts", "e3_verdict_issuances", "e3_verdict_links"} {
+	for _, table := range []string{"tasks", "task_archives", "findings", "task_control_modes", "exploration_nodes", "settings", "assets", "task_asset_links", "exploration_anchors", "e3_evidence_manifests", "e3_oracle_verdicts", "e3_verdict_issuances", "e3_verdict_links", "remediation_followup_execution_requests", "remediation_followup_execution_items", "remediation_followup_execution_events", "remediation_followup_execution_plans", "remediation_followup_execution_results"} {
 		exec(installer.DB, "GRANT SELECT ON "+ident(table)+" TO "+ident(role))
 	}
 	exec(installer.DB, "GRANT INSERT ON exploration_nodes TO "+ident(role))

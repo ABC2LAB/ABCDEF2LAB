@@ -51,7 +51,7 @@ const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");
 const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) => followupState(i) === st).length;
 /** 표 위험도 순서(높은 것부터, 위험도 없는 조치는 맨 뒤) */
-const SEV_ORDER = ["crit", "hi", "mid", "lo", "info"];
+const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
 

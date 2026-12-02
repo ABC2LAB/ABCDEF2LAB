@@ -182,7 +182,16 @@ func (r *e2RemoteRun) RunForIntent(ctx context.Context, id int64, command string
 	if budget, start, ok := e2runner.CommandBudget(ctx); ok && budget.Milliseconds() > 0 {
 		request.TimeoutMS, request.BudgetStartUnixMS = budget.Milliseconds(), start.UnixMilli()
 	}
-	response, err := r.client.call(ctx, request)
+	callCtx := ctx
+	if ctx.Err() != nil {
+		// 송신 허가 전에 이미 끊긴 명령: 끊긴 문맥으로는 Host에 닿지 못해 빈 결과(마감 미완료)가 된다. 끊겼다고 표시해 끊기지
+		// 않는 짧은 시한으로 묻고, Host 러너가 보내지 않고 미송신을 기록한다(로컬 러너와 같은 모양).
+		request.Cancelled = true
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), r.client.timeout)
+		defer cancel()
+	}
+	response, err := r.client.call(callCtx, request)
 	if err != nil || response.Result == nil {
 		return e2runner.Result{}, ErrE2Control
 	}

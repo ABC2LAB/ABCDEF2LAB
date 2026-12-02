@@ -236,6 +236,14 @@ type ActivityProps = {
  * 세션 목록 + 고른 세션 기록. live = 점검 중(2초마다 이어 받음), 아니면 끝난 점검의 저장 기록(한 번 읽음).
  * 처음엔 가장 최근에 움직인 작업 세션(없으면 첫 세션)을 고르고, 그 뒤로는 사용자가 고른 세션에 머문다.
  */
+/**
+ * 붙잡아 둘 세션 고르기: 이미 고른 세션이 지금 목록에 있으면 그대로 두고(사용자가 방금 누른 것을 덮지 않는다), 없으면(아직 안
+ * 골랐거나 고른 세션이 최근 기록 창에서 밀려남) 지금 보이는 기본 세션으로.
+ */
+export function keepPick(now: string | null, shown: ReadonlySet<string>, fallback: string): string {
+  return now !== null && shown.has(now) ? now : fallback;
+}
+
 function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live: boolean }) {
   const activity = useActivityTail(
     taskId,
@@ -259,8 +267,14 @@ function ActivityBody({ taskId, enabled, titleOf, live }: ActivityProps & { live
   // 밀려나 사라졌을 때도 그때 보이는 세션으로 다시 붙잡는다.
   const currentKey = current?.key ?? null;
   const pickedShown = picked !== null && sessions.some((x) => x.key === picked);
+  // 지금 보이는 세션 키(아래 효과의 갱신 함수가 그리기 뒤에 읽는다)
+  const shownKeys = useRef<ReadonlySet<string>>(new Set());
+  shownKeys.current = new Set(sessions.map((x) => x.key));
   useEffect(() => {
-    if (!pickedShown && currentKey !== null) setPicked(currentKey);
+    if (pickedShown || currentKey === null) return;
+    // 이 효과가 돌기 전에 사용자가 이미 세션을 골랐으면(목록이 뜨자마자 누름) 그 선택을 덮지 않는다 — 효과는 그리기 뒤에
+    // 따로 돌아, 그 사이의 누름이 먼저 반영될 수 있다(2026-12-02 CI 에서 시험이 한 번 실패: 누른 세션 대신 기본 세션이 보임)
+    setPicked((now) => keepPick(now, shownKeys.current, currentKey));
   }, [pickedShown, currentKey]);
 
   if (activity.error) {

@@ -19,7 +19,7 @@ const GeneratorVersion = "remediation-v6"
 const maxTechnologies = 64
 
 var ErrInvalid = errors.New("invalid remediation input")
-var idPattern = regexp.MustCompile(`^(finding|candidate|verdict)-[1-9][0-9]{0,18}$`)
+var idPattern = regexp.MustCompile(`^(finding|candidate|verdict|product-verdict)-[1-9][0-9]{0,18}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var versionPattern = regexp.MustCompile(`^[vV]?[0-9]{1,4}(\.[0-9A-Za-z]{1,12}){0,3}([+~-][A-Za-z0-9.-]{1,32})?$`)
 
@@ -100,7 +100,7 @@ func normalize(in Input) (Input, error) {
 	if !member(in.Status, "confirmed", "review", "not_executed", "unknown", "negative") {
 		return Input{}, ErrInvalid
 	}
-	if in.Status == "confirmed" && (!strings.HasPrefix(in.FindingID, "finding-") || in.EvidenceCount == 0 || in.EvidenceVersion == "0") {
+	if in.Status == "confirmed" && (!strings.HasPrefix(in.FindingID, "finding-") && !strings.HasPrefix(in.FindingID, "product-verdict-") || in.EvidenceCount == 0 || in.EvidenceVersion == "0") {
 		return Input{}, ErrInvalid
 	}
 	// 미지원 유형도 비신뢰 메타데이터로 보존하며 해결책 선택만 기본 분기를 사용한다.

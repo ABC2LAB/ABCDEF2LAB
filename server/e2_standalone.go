@@ -262,6 +262,18 @@ func (b *E2StandaloneBackend) acquireLocked(ctx context.Context, q E2HTTPRequest
 // 통과한다. task는 첫 값에 고정된다. 그 intent가 실제로 그 task의 것인지는 엔진 런타임이 보장한다.
 // 다른 원격 경로를 붙일 때 이 전제를 새로 만족시키지 않으면 안 된다.
 func (b *E2StandaloneBackend) Execute(ctx context.Context, q E2HTTPRequest, command string) (e2runner.Result, error) {
+	return b.execute(ctx, ctx, q, command)
+}
+
+// executeCancelled는 엔진 쪽 명령 문맥이 송신 허가 전에 끊긴 run 요청이다(e2RemoteRequest.Cancelled). 권한·등록 확인은
+// 살아 있는 요청 문맥으로 하고, 러너에만 끊긴 문맥을 넘겨 보내지 않고 미송신을 기록하게 한다.
+func (b *E2StandaloneBackend) executeCancelled(ctx context.Context, q E2HTTPRequest, command string) (e2runner.Result, error) {
+	runCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	return b.execute(ctx, runCtx, q, command)
+}
+
+func (b *E2StandaloneBackend) execute(ctx, runCtx context.Context, q E2HTTPRequest, command string) (e2runner.Result, error) {
 	if b == nil {
 		return e2runner.Result{}, ErrE2Control
 	}
@@ -299,7 +311,7 @@ func (b *E2StandaloneBackend) Execute(ctx context.Context, q E2HTTPRequest, comm
 		}
 		b.mu.Unlock()
 	}()
-	result, err := lease.Runner.RunForIntent(ctx, q.IntentID, command)
+	result, err := lease.Runner.RunForIntent(runCtx, q.IntentID, command)
 	observeErr := b.observeResult(context.WithoutCancel(ctx), result)
 	if observeErr != nil {
 		b.mu.Lock()
