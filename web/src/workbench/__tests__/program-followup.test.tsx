@@ -322,6 +322,9 @@ describe("프로그램 재현 파서 · 조회", () => {
     expect(newProgramKey("candidate-123456789012345678", Number.MAX_SAFE_INTEGER, 0.999999)).toMatch(SERVER_KEY);
     expect(programReasonText("original_request_unavailable")).toContain("v1은 표식 기반 확정만");
     expect(programReasonText("scope_changed")).toMatch(/대상 승인 만료.*다시 등록/);
+    expect(programReasonText("followup_execution_cancelled")).toBe(
+      "후속 실행이 중지됐어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요",
+    );
     expect(programReasonText("brand_new_reason")).toBe("brand_new_reason");
     expect(programErrorText(new ApiError(409, "followup_plan_changed"))).toContain("계획이 바뀌어");
     expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toContain("다시 읽어 확인");
@@ -568,7 +571,11 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(within(panel).queryByRole("button", { name: /새로 요청|프로그램으로 다시 확인/ })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "중지" }));
     // 실행 중 중지는 되돌릴 수 없어 한 번 더 묻는다 — 묻는 동안은 보내지 않는다
-    expect(within(panel).getByText(/되돌릴 수 없어요/)).toBeInTheDocument();
+    expect(
+      within(panel).getByText(
+        "실행 중이에요. 중지하면 보내는 중이던 요청은 끊겨 결과를 알 수 없게 되고 나머지는 보내지 않아요. 되돌릴 수 없어요.",
+      ),
+    ).toBeInTheDocument();
     expect(posts("/cancel")).toHaveLength(0);
     fireEvent.click(within(panel).getByRole("button", { name: "그만두기" }));
     fireEvent.click(within(panel).getByRole("button", { name: "중지" }));

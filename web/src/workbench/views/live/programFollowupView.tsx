@@ -173,6 +173,9 @@ export function ProgramSection({
               const k = e ? sevKey(entrySeverity(e) ?? "") : null;
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
+              let originalVerdict = "—";
+              if (product) originalVerdict = "E③ 확정";
+              else if (e) originalVerdict = diagnosticOutcomeLabels[diagnosticOutcome(e)];
               return (
                 <li key={i.entry_id}>
                   <button
@@ -201,9 +204,7 @@ export function ProgramSection({
                       )}
                     </span>
                     <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
-                    <span className={s.help}>
-                      {product ? "E③ 확정" : e ? diagnosticOutcomeLabels[diagnosticOutcome(e)] : "—"}
-                    </span>
+                    <span className={s.help}>{originalVerdict}</span>
                   </button>
                 </li>
               );
@@ -298,7 +299,8 @@ export function ProgramPanel({
     st === "running" && confirmCancel ? (
       <>
         <span className={s.help}>
-          실행 중이에요. 중지하면 보내는 중이던 요청은 끝까지 가고 나머지는 보내지 않아요. 되돌릴 수 없어요.
+          실행 중이에요. 중지하면 보내는 중이던 요청은 끊겨 결과를 알 수 없게 되고 나머지는 보내지 않아요. 되돌릴 수
+          없어요.
         </span>
         <button className={s.btn} type="button" disabled={busy} onClick={cancel}>
           중지 확정

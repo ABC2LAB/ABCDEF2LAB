@@ -269,7 +269,8 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   // 후속 실행기가 끝난 요청의 마지막 사건에 남기는 사유(product_remediation_followup_execute_linux.go)
   followup_execution_failed: "후속 실행이 실패했어요. 결과를 추정하지 않고, 보낸 요청은 다시 보내지 않아요",
   followup_execution_timeout: "후속 실행이 제한 시간 안에 끝나지 않아 멈췄어요. 보낸 요청은 다시 보내지 않아요",
-  followup_execution_cancelled: "후속 실행이 중지됐어요. 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요",
+  followup_execution_cancelled:
+    "후속 실행이 중지됐어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요",
   followup_original_unavailable: "이 조치는 프로그램 재현 입력이 아니에요(E③ 확정 항목의 저장한 조치만 돼요)",
   // ConfirmedEntries 밖의 항목은 서버가 먼저 409 followup_original_unavailable로 거절한다.
   // 이 코드는 요청 JSON 자체가 잘못된 경우(400)의 안내다.
