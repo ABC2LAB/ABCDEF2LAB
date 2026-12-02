@@ -22,13 +22,15 @@ const PROGRAM_CONFIRMED_VERIFICATIONS: readonly string[] = [
 ];
 /** 모델 선택 검증(llm/v1)의 모델 판정 투영. 서버는 outcome model_supported만 허용한다. 확정이 아니므로 '검토 필요'로 센다 */
 const MODEL_REVIEW_VERIFICATION = "selected_model_review_v1";
-const normalizedModelReviews = new WeakSet<RemediationEntry>();
+// JSON에는 없는 내부 표식이다. 열거 가능해 항목을 얕게 복사해도 정규화 근거가 남는다.
+const normalizedModelReview: unique symbol = Symbol("normalizedModelReview");
+type NormalizedModelEntry = RemediationEntry & { [normalizedModelReview]?: true };
 
 /** 원본 model_supported를 파서가 review로 옮긴 항목만 재분류 대상으로 표시한다. */
 export function classifyServerDiagnosticOutcome(entry: RemediationEntry): DiagnosticOutcome {
   const outcome = diagnosticOutcome(entry);
   if (entry.verification === MODEL_REVIEW_VERIFICATION && entry.outcome === "model_supported" && outcome === "review")
-    normalizedModelReviews.add(entry);
+    (entry as NormalizedModelEntry)[normalizedModelReview] = true;
   return outcome;
 }
 
@@ -51,7 +53,8 @@ export function diagnosticOutcome(entry: RemediationEntry): DiagnosticOutcome {
   // 파싱이 model_supported에서 정규화한 review만 다시 받는다. 서버 원본 review는 이 검증 방법으로 허용되지 않는다.
   if (entry.verification === MODEL_REVIEW_VERIFICATION)
     return entry.entry_id.startsWith("candidate-") &&
-      (entry.outcome === "model_supported" || (entry.outcome === "review" && normalizedModelReviews.has(entry)))
+      (entry.outcome === "model_supported" ||
+        (entry.outcome === "review" && (entry as NormalizedModelEntry)[normalizedModelReview] === true))
       ? "review"
       : "unknown";
   if (!manual && !verified) return "unknown";
