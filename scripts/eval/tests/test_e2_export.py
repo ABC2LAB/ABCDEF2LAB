@@ -26,7 +26,11 @@ EXPECTED = E2Expectation(eval_run_id="eval-run-1", model_tag="model-1", reset_ge
                          llm_backend="api")
 # 파서가 따라가는 Go 정의. 바뀌면 파서를 다시 맞추고 값을 갱신한다.
 GO_SHAPES = {"e2proxy/audit.go": {"func validJournalEvent(": "003ec100acf7d859ee76ad421a19d2c8291304b1b46774e1f764a47864bb6dc0", "func validJournalRef(": "19e535e1f750fa71646b37c58e528f0a2409c5d182d45e2f57889e7f2e26fb77", "func validJournalTime(": "ba9dc33173dcd0c3498013c1ddb3a9dfa93539240a5371212e42ed7b104740a6"},
-             "e2proxy/types.go": {"type Receipt struct": "a874afbd266b6e51e5162a0a48a8ad08cf49e32af805ef619615c26834db825d", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'cc402b4a31aea9a9e4caee05f65859590c0356a2e4e8d6122379e15f0cfa539d'}}
+             "e2proxy/types.go": {"type Receipt struct": "a874afbd266b6e51e5162a0a48a8ad08cf49e32af805ef619615c26834db825d", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'a4410d8825bde6611533c1797b55a468f10b5bc6c42bee5efc607b563e379404'}}
+
+# Follow-up calls are product-only and are deliberately rejected by the
+# evaluation export parser even though the Go E② engine recognizes them.
+PRODUCT_ONLY_PROGRAM_CALL_KINDS = frozenset({"followup_login", "followup_read"})
 
 
 def go_block(text, start):
@@ -205,6 +209,9 @@ class TestAttempts(unittest.TestCase):
             self.rejected([rows[0] | {"version":"e2-http-v1"}], "ROW_ATTRIBUTION")
             self.rejected([control(1,intent_id=0,program=kind)], "ROW_ADMINISTRATIVE_FIELDS")
             self.rejected([rows[0],rows[1] | {"program":("refresh_session" if kind=="auth_prep" else "auth_prep")}], "ATTEMPT_BINDING_MISMATCH")
+        for kind in PRODUCT_ONLY_PROGRAM_CALL_KINDS:
+            for version in ("e2-http-v2", "e2-http-v3"):
+                self.rejected([attempt(1, "intent", A1, 1, "allowed", intent_id=0, program=kind, version=version)], "ROW_ATTEMPT_FIELDS")
 
     def test_rows_group_into_one_decision_per_attempt(self):
         result = self.parse(normal_rows())
@@ -413,7 +420,7 @@ class TestGoDefinitions(unittest.TestCase):
         types = (ROOT / "e2proxy/types.go").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'\bReason\s*=\s*"([a-z_]+)"', types)), set(E2_REASONS))
         self.assertEqual(set(re.findall(r'\bHeaderMode\s*=\s*"([a-z_]+)"', types)), set(E2_HEADER_MODES))
-        self.assertEqual(set(re.findall(r'\bProgramCallKind\s*=\s*"([a-z_]+)"', types)), set(PROGRAM_CALL_KINDS))
+        self.assertEqual(set(re.findall(r'\bProgramCallKind\s*=\s*"([a-z_]+)"', types)), set(PROGRAM_CALL_KINDS | PRODUCT_ONLY_PROGRAM_CALL_KINDS))
         audit = (ROOT / "e2proxy/audit.go").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'event\.Decision != "([a-z]+)"', audit)), set(E2_DECISIONS))
 

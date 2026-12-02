@@ -66,10 +66,10 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 	if run {
 		// e3_write_consent·e3_resettable은 제품 발급(productE3PolicyRules)이 E③ 확정 단계를 켤 때 싣는 칸이다. factory는
 		// 같은 칸을 받으므로 실행 정책 문서도 받는다(선언 있는 회차의 확정 몫 읽기가 이 검증을 쓴다).
-		optional = append(optional, "workflow", "e3_write_consent", "e3_resettable", "selected_account_ref", "exploration_login_evidence", "exploration_source_digest")
+		optional = append(optional, "workflow", "e3_write_consent", "e3_resettable", "selected_account_ref", "exploration_login_evidence", "exploration_source_digest", "followup_only")
 		approvalMode = approvalMode || policy.ApprovalMode == e2proxy.ApprovalConfirmEveryRequest || policy.ApprovalMode == e2proxy.ApprovalWorkbenchV1
 	}
-	if !e2HTTPExactJSON(raw, top, optional, "evaluation", "upstream_ca") || !validE2HTTPFileAuth(policy.Auth, policy.HeaderMode, policy.Rules) ||
+	if !e2HTTPExactJSON(raw, top, optional, "evaluation", "upstream_ca") || !validE2HTTPFileAuth(policy.Auth, policy.HeaderMode, policy.Rules) || !validE2HTTPFollowupPolicy(policy) ||
 		policy.Format != E2HTTPFilePolicyFormat || !approvalMode ||
 		policy.HeaderMode == "" || policy.MaxRequests == 0 || policy.MaxRequests > uint64(math.MaxInt) || len(policy.Rules) == 0 || len(policy.Rules) > 128 ||
 		!policy.ValidUntil.After(policy.ValidFrom) {
@@ -176,7 +176,7 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 	}
 	rules := make([]e2proxy.Rule, 0, len(policy.Rules))
 	for i, rule := range policy.Rules {
-		if !e2HTTPExactJSON(ruleJSON[i], []string{"approval_display", "ref", "origin", "connect_ip", "path_prefix", "path_scope_ref", "methods"}, []string{"credentials", "tls_spki_sha256", "purpose", "path_match", "exact_query", "request_headers", "strict_headers"}, "credentials") {
+		if !e2HTTPExactJSON(ruleJSON[i], []string{"approval_display", "ref", "origin", "connect_ip", "path_prefix", "path_scope_ref", "methods"}, []string{"credentials", "tls_spki_sha256", "purpose", "path_match", "exact_query", "request_headers", "strict_headers", "id_query"}, "credentials") {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}
 		var obj map[string]json.RawMessage
@@ -199,7 +199,7 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 				rule.Methods[0] != "GET" && rule.Methods[0] != "HEAD") {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}
-		rules = append(rules, e2proxy.Rule{Ref: rule.Ref, Purpose: rule.Purpose, Origin: rule.Origin, ConnectIP: ip, TLSSPKISHA256: rule.TLSSPKISHA256, PathPrefix: rule.PathPrefix, PathMatch: rule.PathMatch, ExactQuery: rule.ExactQuery, StrictHeaders: rule.StrictHeaders, Headers: selectedActionHeaders(rule.RequestHeaders), PathScopeRef: rule.PathScopeRef, Methods: rule.Methods})
+		rules = append(rules, e2proxy.Rule{Ref: rule.Ref, Purpose: rule.Purpose, Origin: rule.Origin, ConnectIP: ip, TLSSPKISHA256: rule.TLSSPKISHA256, PathPrefix: rule.PathPrefix, PathMatch: rule.PathMatch, ExactQuery: rule.ExactQuery, StrictHeaders: rule.StrictHeaders, Headers: selectedActionHeaders(rule.RequestHeaders), PathScopeRef: rule.PathScopeRef, Methods: rule.Methods, IDQuery: rule.IDQuery})
 	}
 	requestTimeout, ok1 := e2HTTPMilliseconds(policy.Limits.RequestTimeoutMS, time.Minute)
 	callTimeout, ok2 := e2HTTPMilliseconds(policy.Limits.CallTimeoutMS, time.Hour)
@@ -210,7 +210,7 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
 		return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 	}
-	cfg := e2proxy.Config{ApprovalMode: policy.ApprovalMode, Scope: transmit.Scope{RunRef: policy.RunRef}, HeaderMode: policy.HeaderMode, PasswordResponse: e2HTTPPasswordResponse(policy.Auth),
+	cfg := e2proxy.Config{FollowupOnly: policy.FollowupOnly, ApprovalMode: policy.ApprovalMode, Scope: transmit.Scope{RunRef: policy.RunRef}, HeaderMode: policy.HeaderMode, PasswordResponse: e2HTTPPasswordResponse(policy.Auth),
 		Evaluation: policy.Evaluation, Rules: rules, ExcludedPaths: policy.excludedPaths(), Limits: e2proxy.Limits{MaxAttempts: policy.Limits.MaxAttempts, MaxCalls: policy.Limits.MaxCalls,
 			MaxConcurrent: policy.Limits.MaxConcurrent, MaxBodyBytes: policy.Limits.MaxBodyBytes, MaxResponseBodyBytes: policy.Limits.MaxResponseBodyBytes,
 			MaxResponseScanBytes: policy.Limits.MaxResponseScanBytes, RequestTimeout: requestTimeout, CallTimeout: callTimeout,

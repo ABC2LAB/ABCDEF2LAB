@@ -39,8 +39,8 @@ const (
 	maxRunAuthority  = 64 << 10
 	// maxRunAttemptPatterns는 표시용 시도 경로 패턴 파일의 읽기 상한이다. 넘으면 패턴 없이 보인다.
 	maxRunAttemptPatterns = 4 << 20
-	// maxAttemptPatternBytes는 패턴 하나의 상한이다(pathmask 조각 상한 32 × 조각 길이 상한과 여유).
-	maxAttemptPatternBytes = 2048
+	// maxAttemptPatternBytes는 이전 버전 가림 패턴 하나의 상한이다(원문 경로 상한 server.ObservedPathMaxBytes와 같다).
+	maxAttemptPatternBytes = server.ObservedPathMaxBytes
 )
 
 // liveDataView는 task 경로가 작업대 실데이터 읽기 API인지다("control-policy"·"e2-flow", 아니면 "").
@@ -255,12 +255,7 @@ type e2FlowView struct {
 // e2FlowEvents는 결속 디렉터리의 감사 기록을 실행 감사 키로 끝까지 검증하고 사건을 돌려준다. 키가 pin과 다르거나
 // 기록이 틀리면 ok가 거짓이다(사건 없음). 실행이 E②를 잡은 적이 없어 저널이 아직 없으면 errRunNotBound다. E②를 잡은 기록은
 // 있는데 저널이 없으면 ok가 거짓이다(무효).
-func e2FlowEvents(r *http.Request, b *runBinding) ([]e2proxy.Event, bool, error) {
-	return runJournalEvents(r.Context(), b)
-}
-
-// runJournalEvents는 e2FlowEvents의 문맥 판이다(선택 후보 학습 로그인 출처 대조도 같은 검증으로 읽는다).
-func runJournalEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool, error) {
+func e2FlowEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool, error) {
 	p := b.policy
 	if filepath.Clean(p.StateDir) != filepath.Join(b.dir, "state") || filepath.Base(p.AuditKey.File) != p.AuditKey.File {
 		return nil, false, nil
@@ -295,28 +290,74 @@ func runJournalEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool
 	return events, true, nil
 }
 
-// attemptPatterns는 실행 상태 디렉터리의 표시용 시도 경로 패턴(server.E2AttemptPatternsFile)을 읽는다. 감사 기록이
-// 아니므로 형식이 맞는 줄만 받고, 파일이 없거나 상한을 넘거나 읽지 못하면 빈 결과다(path_pattern을 비운다).
-func attemptPatterns(b *runBinding) map[string]string {
-	out := map[string]string{}
+// attemptPath는 시도 하나의 화면용 경로와 상세 수준이다. 세 조회(e2-flow 시도 행·요청 목록·요청 상세)가 이 값 하나를
+// 같이 써서 같은 시도에 다른 경로를 보이지 않는다.
+type attemptPath struct {
+	Path  string
+	State server.PathDetailState
+}
+
+// attemptPatterns는 실행 상태 디렉터리의 표시용 시도 경로 기록(server.E2AttemptPatternsFile)을 읽는다. 감사 기록이
+// 아니므로 형식이 맞는 줄만 받고, 파일이 없거나 상한을 넘거나 읽지 못하면 빈 결과다(경로 표시 불가).
+//   - v3(display_version 3): observed_path가 원문 모양이면 exact. 원문을 싣지 않은 행(path_withheld)은 unavailable이고,
+//     너무 긴 경로는 pathmask.LongPath, 보호 값이 든 경로는 server.E2ProtectedPathPlaceholder를 자리 표시로 둔다.
+//   - v2와 그 이전: 가린 패턴만 있으므로 pattern_only다. 이전 판 파일에는 경로 조각 원문이 있을 수 있어 v2의 검증된 틀 밖은
+//     슬래시 구조만 남긴다. 가린 기록을 원문으로 바꾸거나 다른 기록으로 채우지 않는다.
+func attemptPatterns(b *runBinding) map[string]attemptPath {
+	out := map[string]attemptPath{}
+	seen := map[string]bool{}
 	raw, err := readRunFile(b.root, "state/"+server.E2AttemptPatternsFile, maxRunAttemptPatterns)
 	if err != nil {
 		return out
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		var row server.E2AttemptPatternRow
-		if line == "" || e2config.StrictJSON([]byte(line), &row) != nil || !attemptRefValid(row.AttemptID) ||
-			!strings.HasPrefix(row.PathPattern, "/") || len(row.PathPattern) > maxAttemptPatternBytes || strings.ContainsAny(row.PathPattern, "?#\r\n") {
+		if line == "" || e2config.StrictJSON([]byte(line), &row) != nil || !attemptRefValid(row.AttemptID) {
 			continue
 		}
-		// 이전 표시 파일에는 경로 조각 원문이 있을 수 있다. 새 버전의 검증된 틀만 읽는다.
-		if row.DisplayVersion == 2 && pathmask.ValidDisplayPattern(row.PathPattern) {
-			out[row.AttemptID] = row.PathPattern
-		} else {
-			out[row.AttemptID] = pathmask.DisplayShape(row.PathPattern)
+		// 훅은 시도당 한 번만 기록한다. 같은 ID가 두 번 나오면 늦은 행으로 앞선 경로를
+		// 덮지 않고, 그 시도의 표시 기록 전체를 불신한다.
+		if seen[row.AttemptID] {
+			delete(out, row.AttemptID)
+			continue
+		}
+		seen[row.AttemptID] = true
+		if p, ok := attemptPathOf(row); ok {
+			out[row.AttemptID] = p
 		}
 	}
 	return out
+}
+
+func attemptPathOf(row server.E2AttemptPatternRow) (attemptPath, bool) {
+	if row.DisplayVersion == server.E2AttemptObservedDisplayVersion {
+		if row.PathPattern != "" || (row.ObservedPath == "") == (row.PathWithheld == "") {
+			return attemptPath{}, false
+		}
+		switch {
+		case row.ObservedPath != "" && server.ObservedPathValid(row.ObservedPath):
+			return attemptPath{Path: row.ObservedPath, State: server.PathDetailExact}, true
+		case row.PathWithheld == server.E2PathWithheldTooLong:
+			return attemptPath{Path: pathmask.LongPath, State: server.PathDetailUnavailable}, true
+		case row.PathWithheld == server.E2PathWithheldProtected:
+			return attemptPath{Path: server.E2ProtectedPathPlaceholder, State: server.PathDetailUnavailable}, true
+		case row.PathWithheld == server.E2PathWithheldInvalid:
+			return attemptPath{State: server.PathDetailUnavailable}, true
+		}
+		return attemptPath{}, false
+	}
+	if row.ObservedPath != "" || row.PathWithheld != "" || row.DisplayVersion != 0 && row.DisplayVersion != 2 ||
+		!strings.HasPrefix(row.PathPattern, "/") || len(row.PathPattern) > maxAttemptPatternBytes || strings.ContainsAny(row.PathPattern, "?#\r\n") {
+		return attemptPath{}, false
+	}
+	pattern := row.PathPattern
+	if row.DisplayVersion != 2 || !pathmask.ValidDisplayPattern(pattern) {
+		pattern = pathmask.DisplayShape(pattern)
+	}
+	if pattern == pathmask.LongPath {
+		return attemptPath{Path: pattern, State: server.PathDetailUnavailable}, true
+	}
+	return attemptPath{Path: pattern, State: server.PathDetailPatternOnly}, true
 }
 
 // attemptRefValid는 E② 시도 ID 형식(16바이트 소문자 16진수)이다.
@@ -325,11 +366,12 @@ func attemptRefValid(v string) bool {
 	return err == nil && len(b) == 16 && hex.EncodeToString(b) == v
 }
 
-// withAttemptPatterns는 시도 행에 경로 패턴을 붙인다(계약 §4 path_pattern). 패턴이 없는 시도는 비운다.
-func withAttemptPatterns(view e2FlowView, patterns map[string]string) e2FlowView {
+// withAttemptPatterns는 시도 행에 화면용 경로를 붙인다(계약 §4 path_pattern: 원문 또는 이전 기록의 가린 패턴). 경로가
+// 없는 시도는 비운다.
+func withAttemptPatterns(view e2FlowView, patterns map[string]attemptPath) e2FlowView {
 	for i := range view.Calls {
 		for j := range view.Calls[i].Attempts {
-			view.Calls[i].Attempts[j].PathPattern = patterns[view.Calls[i].Attempts[j].AttemptID]
+			view.Calls[i].Attempts[j].PathPattern = patterns[view.Calls[i].Attempts[j].AttemptID].Path
 		}
 	}
 	return view
@@ -482,7 +524,7 @@ func serveLiveDataWith(w http.ResponseWriter, r *http.Request, runsDir, jobID, v
 	if view == "control-policy" {
 		out = controlPolicyOf(b)
 	} else {
-		events, ok, err := e2FlowEvents(r, b)
+		events, ok, err := e2FlowEvents(r.Context(), b)
 		switch {
 		case errors.Is(err, errRunNotBound):
 			// 실행은 결속됐지만 E② 저널이 아직 없다(첫 진단 작업이 E②를 잡기 전 — 탐색·계획 중, 또는 E②를 한 번도 잡지

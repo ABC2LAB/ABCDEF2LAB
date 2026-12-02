@@ -377,7 +377,9 @@ export function fetchCoverageGraph(taskId: string): Promise<CoverageGraph | null
 
 /**
  * server/dto.go ActivityDTO (화면에 필요한 칸만; metadata 는 버린다).
- * kind: text | tool_use | result | round | llm_switch | usage | user (thinking 은 서버가 빼고 준다).
+ * kind: text | tool_use | tool_result | result | round | e2_prompt | e2_execution | llm_switch | usage | status.
+ * 제품 공개 활동(계약 docs/contracts/public-activity.md)은 보여도 되는 종류만 도구 이름 · 한 줄 요약을 싣고, 그 밖(내부 추론 ·
+ * 사용자 글 · 모르는 종류)은 status + 고정 요약, usage 는 내용 없이 종류만 준다. 상세 원문은 없다.
  */
 export interface LiveActivity {
   seq: number;
@@ -391,6 +393,8 @@ export interface LiveActivity {
   is_error: boolean;
   /** 사람이 읽는 요약(서버 원문) */
   summary: string;
+  /** 보호 값이 걸려 서버가 요약 대신 고정 글을 실은 줄 */
+  summary_withheld: boolean;
 }
 
 /** 활동 한 쪽: items 는 seq **오름차순**(오래된 것부터), cursor = 받은 것 중 가장 큰 seq(없으면 since). */
@@ -402,7 +406,7 @@ export interface ActivityPage {
 /**
  * GET /api/exploration/activity?task=&since=&limit= — seq > since 인 활동을 **오래된 순으로** limit 건.
  * 최신 활동을 보려면 cursor 로 이어 받아야 한다 → 보통은 `useActivityTail` 을 쓸 것.
- * 제품 관리 중계는 결속된 task 의 점검 중 활동만 고정 요약(kind=status, 원문 없음)으로 주고, 끝나면 403.
+ * 제품 관리 중계는 결속된 task 의 점검 중 활동만 공개 모양(종류 · 도구 이름 · 한 줄 요약)으로 주고, 끝나면 403.
  */
 export function fetchActivity(taskId: string, limit = 300, since = 0): Promise<ActivityPage> {
   return call(async () => {
@@ -420,6 +424,7 @@ export function fetchActivity(taskId: string, limit = 300, since = 0): Promise<A
       tool: str(a.tool),
       is_error: !!a.is_error,
       summary: str(a.summary),
+      summary_withheld: a.summary_withheld === true,
     }));
     return { items, cursor: Math.max(since, num(r?.cursor), ...items.map((a) => a.seq)) };
   });

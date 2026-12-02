@@ -39,7 +39,7 @@ func TestProductExplorationBindsDistinctTargetsRevisionsAndSafeHostPolicy(t *tes
 		revision     uint64
 	}{{"target-one", "7", 2}, {"target-two", "8", 5}} {
 		runtime, loaded, execution, flow := productExplorationFixture(t, item.target, item.task, item.revision)
-		options, ok := runtime.productExplorationOptions(loaded, execution, item.task, flow)
+		options, ok := runtime.productExplorationOptions(loaded, execution, item.task, flow, fixtureRunBudget)
 		if !ok || options.Binding.Validate() != nil || options.Binding.TargetRef != item.target || options.Binding.TargetRevision != item.revision || options.Binding.TaskID != item.task || options.Binding.JobID != execution.Job.ID || options.SourceDigest != execution.Job.SourceDigest || options.TargetURL != execution.Job.Input.TargetURL || options.OpenHost != nil || options.Binding.WriteMode != exploration.ReadOnly || options.Binding.CommMode != exploration.ExternalAllowed {
 			t.Fatal("URL run target or host-only capability binding changed")
 		}
@@ -55,7 +55,7 @@ func TestProductExplorationBindsDistinctTargetsRevisionsAndSafeHostPolicy(t *tes
 }
 func TestProductExplorationDefaultAdapterRecordsNotRunWithoutDockerOrModel(t *testing.T) {
 	runtime, loaded, execution, flow := productExplorationFixture(t, "target-owned", "7", 1)
-	stage := runtime.productExplorationStage(loaded, execution, "7", flow)
+	stage := runtime.productExplorationStage(loaded, execution, "7", flow, fixtureRunBudget)
 	if stage == nil {
 		t.Fatal("product stage not connected")
 	}
@@ -83,12 +83,12 @@ func TestProductExplorationHostCanNarrowBudgetsButCannotEnableLocalExternalTraff
 		return server.ExplorationPipelineHost{}, nil
 	}
 	runtime.hostCapabilities.ExplorationLimits = &exploration.Limits{TimeBudgetSeconds: 10, MaxRequests: 4, MaxExternalRequests: 3, MaxConcurrency: 1, MaxResponseBytes: 4096}
-	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow)
+	options, ok := runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
 	if !ok || options.OpenHost == nil || options.Binding.Limits.MaxRequests != 4 || options.Binding.Limits.TimeBudgetSeconds != 10 || options.MaxDuration != 10*time.Second || options.Binding.Limits.MaxExternalRequests != 3 {
 		t.Fatal("host policy was widened or dropped")
 	}
 	loaded.launch.ModelExecutionMode = "local"
-	options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow)
+	options, _ = runtime.productExplorationOptions(loaded, execution, "7", flow, fixtureRunBudget)
 	if options.Binding.Validate() == nil {
 		t.Fatal("full local mode accepted external request budget")
 	}

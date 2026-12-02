@@ -524,7 +524,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 		}
 		p := pin("explore-ca.pem", raw)
 		_, hostErr := newProductExplorationHost(productExplorationPolicy{ControlSocket: x.ControlSocket, DirectProxy: x.DirectProxy, BoundaryCAFile: filepath.Join(config, "explore-ca.pem"),
-			BoundaryCASHA256: p.SHA256, MCPURL: x.MCPURL, MaxExternalRequests: x.MaxExternalRequests, DirectBash: x.DirectBash}, raw)
+			BoundaryCASHA256: p.SHA256, MCPURL: x.MCPURL, MaxExternalRequests: x.MaxExternalRequests, DirectBash: x.DirectBash, RequestSharePercent: x.RequestSharePercent}, raw)
 		clear(raw)
 		if hostErr != nil {
 			return errPreparation
@@ -793,6 +793,26 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 		return errPreparation
 	}
 	if exec("GRANT SELECT, INSERT, UPDATE(original_digest, evidence_entry, step_id, binding_digest, outcome, reason, reviewer, revision, reviewed_at) ON remediation_followup_reviews TO product_api") != nil {
+		return errPreparation
+	}
+	// 프로그램 이행점검은 원본·수동 판정과 별도 이력이다. API는 요청과 결정을,
+	// 새 실행 역할은 사건과 결과만 추가한다. 어느 역할도 과거 행을 고치거나 지우지 않는다.
+	for _, table := range []string{"remediation_followup_execution_requests", "remediation_followup_execution_items", "remediation_followup_execution_events"} {
+		if exec("GRANT SELECT, INSERT ON "+table+" TO product_api") != nil ||
+			exec("GRANT SELECT ON "+table+" TO product_runtime") != nil {
+			return errPreparation
+		}
+	}
+	if exec("GRANT SELECT ON remediation_followup_execution_plans TO product_api") != nil ||
+		exec("GRANT SELECT, INSERT ON remediation_followup_execution_plans TO product_runtime") != nil {
+		return errPreparation
+	}
+	if exec("GRANT SELECT ON remediation_followup_execution_results TO product_api") != nil ||
+		exec("GRANT SELECT, INSERT ON remediation_followup_execution_events TO product_runtime") != nil ||
+		exec("GRANT SELECT, INSERT ON remediation_followup_execution_results TO product_runtime") != nil ||
+		exec("GRANT UPDATE(id) ON remediation_followup_execution_requests TO product_api, product_runtime") != nil ||
+		exec("GRANT USAGE ON SEQUENCE remediation_followup_execution_requests_id_seq TO product_api") != nil ||
+		exec("GRANT USAGE ON SEQUENCE remediation_followup_execution_events_id_seq TO product_api, product_runtime") != nil {
 		return errPreparation
 	}
 	// 선택 후보 검증의 요청·사건은 관리 API만 append한다. 실행 역할과 보고서

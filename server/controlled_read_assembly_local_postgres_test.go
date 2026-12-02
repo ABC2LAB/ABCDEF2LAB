@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/transmit"
 	"github.com/Autumn-27/artex/transmit/auditlog"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -305,7 +306,11 @@ func newControlledLocalDatabaseFixture(t *testing.T) *controlledLocalDatabaseFix
 	}
 	installer, err := pgdb.Open(installDSN)
 	if err != nil {
-		t.Fatal("격리 설치 schema migration 실패")
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			t.Fatalf("격리 설치 schema migration 실패: SQLSTATE %s: %s", pgErr.Code, pgErr.Message)
+		}
+		t.Fatalf("격리 설치 schema migration 실패: %T", err)
 	}
 	t.Cleanup(func() { _ = installer.Close() })
 	for _, migrate := range []func(context.Context, *sql.DB) error{auditcheckpoint.Migrate, auditkeys.Migrate, evidencerevision.Migrate} {
@@ -340,6 +345,9 @@ func newControlledLocalDatabaseFixture(t *testing.T) *controlledLocalDatabaseFix
 		exec(installer.DB, "GRANT SELECT,INSERT ON TABLE "+ident(name)+" TO "+ident(role))
 	}
 	for _, name := range []string{"llm_profiles", "settings", "agents", "agent_prompts", "task_categories", "task_relations", "task_archives", "intercept_rules", "assets", "companies", "company_scope", "task_asset_links", "asset_intercept_rules", "task_intercept_rules", "audit_checkpoint_history", "audit_checkpoint_heads", "audit_checkpoint_operations", "audit_checkpoint_epochs", "audit_key_registry_keys", "audit_key_registry_history", "audit_key_registry_operations"} {
+		exec(installer.DB, "GRANT SELECT ON TABLE "+ident(name)+" TO "+ident(role))
+	}
+	for _, name := range []string{"remediation_followup_execution_requests", "remediation_followup_execution_items", "remediation_followup_execution_events", "remediation_followup_execution_plans", "remediation_followup_execution_results"} {
 		exec(installer.DB, "GRANT SELECT ON TABLE "+ident(name)+" TO "+ident(role))
 	}
 	// Finalization writes the durable passive/v2 projection with the runtime role.

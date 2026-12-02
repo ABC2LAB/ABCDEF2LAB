@@ -46,7 +46,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 
 | `state` | `reason_code` | 뜻 |
 |---|---|---|
-| `failed` | 진단 로그 `run_finished`와 같은 값 | 계획 준비 실패로 엔진이 작업을 실패로 표시했으면 그 분기 사유(`planning_exploration_failed` 탐색 단계 실패, `planning_workflow_blocked` 진단 흐름 막힘, `planning_authority_rejected`·`planning_lease_invalid`·`planning_task_*`·`planning_context_closed`), 그 밖의 엔진 실패는 `engine_task_failed`, 감독자 마감 검사는 `closure_*`, 실행 시한은 `timeout`, 단계 일반 사유(`task_binding_failed`·`e2_policy_failed`·`drain_failed`·`audit_failed`·`execution_failed` 등). 진단 로그 사유 표(`docs/first-diagnosis-diagnostic-logs.md`)와 같은 어휘다 |
+| `failed` | 진단 로그 `run_finished`와 같은 값 | 계획 준비 실패로 엔진이 작업을 실패로 표시했으면 그 분기 사유(`planning_exploration_failed` 탐색 단계 실패, `planning_workflow_blocked` 진단 흐름 막힘, `planning_e2_acquire_failed` 앞 의도가 E② 실행을 열지 못함(Host 막힘 등), `planning_authority_rejected`·`planning_lease_invalid`·`planning_task_*`·`planning_context_closed`), 그 밖의 엔진 실패는 `engine_task_failed`, 감독자 마감 검사는 `closure_*`, 실행 시한은 `timeout`, 단계 일반 사유(`task_binding_failed`·`e2_policy_failed`·`drain_failed`·`audit_failed`·`execution_failed` 등). 진단 로그 사유 표(`docs/first-diagnosis-diagnostic-logs.md`)와 같은 어휘다 |
 | `unknown` | `execution_closure_unconfirmed`, `execution_result_unconfirmed`, `status_read_failed`, `model_usage_unknown` | 마감(감사·결과 저장) 미확인, 마감은 확인했지만 실행 결과가 없거나 계약에 맞지 않음, 상태 조회 포기, 모델 사용량 미확인 |
 | `cancelled` | `stop_requested`, `target_ended`, `account_binding_changed`, `authority_recheck_failed`, `progress_save_failed`, `model_input_protected_value`, `run_time_limit_reached`, 없음 | 운영자 중지 요청(진단 준비 서비스가 중지 요청 때 붙이고 끝 상태에 남김), 대상 승인 철회·만료, 결속 계정 변경(3.4), 실행 중 설치·위임 재확인 실패(승인 기간 밖·보호 파일 변경·대상 기록 확인 실패, 0.25초마다 확인), 실행 중 진행 상태(실행 시작·계정별 인증 상태) 저장 실패, 보낼 모델 요청에 보호 값이 있어 보내기 전 검사가 그 요청을 막고 회차를 멈춤([계약](model-input-presend-check.md), 준비 계획 중에 걸려도 이 사유), 회차 실행 시간 한도(실행 문맥 기한)에 닿아 끊김. 원인을 모르는 중지는 사유가 없다 |
 | `completed` | 없음(옛 기록은 `diagnostic_logging_incomplete`일 수 있음) | 완료의 내용은 `outcome`·`closing_reason`이 말한다. 시간 상한 마감은 `closing_reason: budget_limited`다(3.5) |
@@ -58,6 +58,10 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 설치·위임 재확인 실패·진행 저장 실패·보내기 전 검사 중지·실행 시간 한도는 운영자 중지가 아닌데도 지금은 `cancelled`다. 사유로 운영자 중지와 구분하고, 상태 값을 바꿀지는 측정 뒤에 정한다(2026-11-26 사용자 결정).
 
 실행 시간 한도(`run_time_limit_reached`)는 시간 상한 마감(3.5, `completed` + `budget_limited`, #830·#964)과 다른 경로다. 감독자는 실행 끝 시각에서 확정 단계 몫·진행 중 작업 유예·결과 저장 여유를 뺀 때 마감을 시작해 보통 `budget_limited`로 끝낸다(범위 선택 대기 중이어도 #964). 그 마감이 남긴 여유 안에 끝나지 않으면 실행 문맥 기한(설치 승인 실행 시간)이 실행을 끊고, 그때 `cancelled` + `run_time_limit_reached`(마감을 확인하지 못하면 `unknown`)다.
+
+저장 보고서 조회 준비는 마감 확인에 들지 않는다(B2, 2026-11-30). 결과 저장과 자원 종료를 확인한 회차는 보고서 조회를 열지 못해도 `state`·`reason_code`가 그대로다(전에는 `unknown` + `execution_closure_unconfirmed`로 덮였다). 조회 가능 여부는 따로 보인다.
+- 보고서 경로: 다음 조회 때 다시 열고, 계속 못 열면 503이다.
+- 진단 로그: `cli` `stage_finished`, `report_service` 단계, `failed` + `report_service_failed`다.
 
 바뀌는 것: intent 결과, Planner 라운드·도구 호출·intent 재실행 상한, 모델 예산 소진(사용량은 확인됨), E② 승인 요청 예산 소진은 더 이상 `failed`가 아니다. 감사가 닫히면 `completed`이고, 아래 칸이 내용을 말한다.
 
@@ -99,7 +103,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 - `result_unknown`: 로그인 요청이 대상에 닿았는지 모른다(연결 뒤 끊김). 다시 보내지 않았다.
 - `not_sent`: 보내지 않았다(자격 파일 대조 실패, 보호할 수 없는 비밀번호, E② 거부·예산 소진 등).
 - `authenticated`가 아닌 계정은 그 실행에서 비인증으로 진행한 것이다. 그 계정 기준의 인가 결과를 "접근 차단 확인"으로 읽지 않는다(절대 규칙 5). 실행 중 결속 계정이 해제·만료·자격 교체되어 새 송신이 멈춘 것은 이 칸이 아니라 실행 `state`·`reason_code`가 말한다: `cancelled` + `reason_code: account_binding_changed`(대상 철회처럼 운영자 쪽 중지로 저장되고, 마감·결과 불명 확인이 우선하면 그 사유로 바뀐다).
-- 실행 중 갱신(2026-11-25 사용자 지시, 11/24 B 계정 `session_not_found`를 끝날 때까지 몰랐던 일): 인증 준비가 끝난 직후부터 `running`·`stopping` 상태 응답에도 싣는다. 값은 확정 단계(#906)와 같은 기준이다: 인증 준비 결과에, 지금 회차에 결속된 세션이 있으면 `authenticated`, 처음에 `authenticated`였는데 지금 세션이 없으면 `session_not_found`를 덮는다(세션 다시 받기로 살아나거나 잃은 계정이 바뀐다). 인증 준비 전, 지금 세션을 볼 수 없는 순간(실행 lease를 아직·이미 쓸 수 없음)에는 값을 새로 정하지 않고 앞에 실은 값을 둔다. 결과 불명(`unknown`)에는 싣지 않는다. 값이 바뀐 때만 준비 작업을 갱신하고, 준비 서비스가 그때 계정별 `account_auth_updated_at`을 찍는다(값이 같은 계정은 앞 시각 유지). 마감 갱신은 실행 중 마지막으로 실은 값을 이어, 끝나는 순간 인증 준비 결과로 되돌아가 화면 값이 뒤집히지 않는다(실행 중에 싣지 못했으면 실행 서비스 마감의 인증 준비 결과). 라벨과 고정 상태 코드만 싣고 자격·세션 값은 없다.
+- 실행 중 갱신(2026-11-25 사용자 지시, 11/24 B 계정 `session_not_found`를 끝날 때까지 몰랐던 일): 인증 준비가 끝난 직후부터 `running`·`stopping` 상태 응답에도 싣는다. 값은 확정 단계(#906)와 같은 기준이다: 인증 준비 결과에, 지금 회차에 결속된 세션이 있으면 `authenticated`, 처음에 `authenticated`였는데 지금 세션이 없으면 `session_not_found`를 덮는다(세션 다시 받기로 살아나거나 잃은 계정이 바뀐다). 이 덮기는 프로그램 인증 준비 결과가 있는 계정에만 한다. 모델 로그인 판정기 값은 [모델 로그인 계약](model-login-attempts.md) §4 표 그대로다: 탐색에서 모델이 로그인에 성공한 계정은 세션이 진단으로 넘어오지 않아도(기록 행만 인계) `authenticated`다(2026-12-01 NodeGoat 실제 회차). 확정 단계가 계정을 고를 때는 지금처럼 결속된 세션이 있어야 한다. 인증 준비 전, 지금 세션을 볼 수 없는 순간(실행 lease를 아직·이미 쓸 수 없음)에는 값을 새로 정하지 않고 앞에 실은 값을 둔다. 결과 불명(`unknown`)에는 싣지 않는다. 값이 바뀐 때만 준비 작업을 갱신하고, 준비 서비스가 그때 계정별 `account_auth_updated_at`을 찍는다(값이 같은 계정은 앞 시각 유지). 마감 갱신은 실행 중 마지막으로 실은 값을 이어, 끝나는 순간 인증 준비 결과로 되돌아가 화면 값이 뒤집히지 않는다(실행 중에 싣지 못했으면 실행 서비스 마감의 인증 준비 결과). 라벨과 고정 상태 코드만 싣고 자격·세션 값은 없다.
 - 보내는 순서: 웹 파서가 이 칸을 받는 변경(이경준)이 먼저 들어가고, 그 뒤 서버가 싣는다. 웹 파서는 칸을 정확히 검사하므로 서버가 먼저 실으면 상태 화면이 응답을 거부한다. 웹 파서는 #530으로 들어갔고, 서버는 실행이 잡을 때 받은 결과를 실행 서비스 마감(`diagnosis.Closure`·`Snapshot.account_auth`)과 준비 작업(`diagnosisprep.Job.account_auth`)으로 넘긴다. 실행 중 갱신과 `account_auth_updated_at`도 같은 순서다: 웹 파서가 `running`·`stopping`의 `account_auth`와 새 칸 `account_auth_updated_at`을 받는 변경(이경준)이 먼저 또는 함께 들어가야 한다(지금 파서는 끝난 상태 밖의 `account_auth`와 모르는 칸을 거부한다). 실행을 잡지 못하고 실패해도 인증 준비가 돌았으면 싣는다. 결과 불명 상태에는 싣지 않는다.
 
 ### 3.5 시간 상한 마감 (열린 항목 1 결정, 2026-11-14)

@@ -1557,18 +1557,18 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(finds).getByText("0건 · 최근 순")).toBeInTheDocument();
   });
 
-  it("탐색 흐름 없는 점검은 점검 중에만 서버 진단 활동을 두고(활동 기록 대신), 끝나면 두지 않는다", async () => {
+  it("에이전트 활동은 작업이 생긴 점검의 점검 중에만 두고, 끝나면 두지 않는다(사용자 12/01)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const { unmount } = mount("live");
-    expect(await screen.findByRole("region", { name: "서버 진단 활동" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "활동 기록" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "에이전트 활동" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "서버 진단 활동" })).toBeNull();
     unmount();
     resetUrl();
     u.readURLStatus.mockResolvedValue(completed);
     mount("live");
     expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "서버 진단 활동" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "에이전트 활동" })).toBeNull();
   });
 
   it("점검 진행 화면은 '종료' 하나만 두고 확인 전에는 보내지 않는다", async () => {
@@ -1586,39 +1586,89 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
   });
-  it("서버 진단 활동 줄은 순번 · 시각 · 주체 · 의도 · 오류만 보이고 원문은 없다고 말한다", async () => {
+  it("에이전트 활동: 왼쪽 세션 목록(계획 · 작업마다 하나, 최근에 움직인 작업이 위)에서 고른 세션의 기록만 오른쪽에 — 오래된 줄이 위, 토큰 사용량 행은 그리지 않는다(사용자 12/01)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     const ts = "2026-11-19T01:02:03Z";
+    const items = [
+      { seq: 3, ts, worker: "planner", intent_id: "", kind: "round", tool: "", is_error: false, summary: "계획 2회차" },
+      {
+        seq: 4,
+        ts,
+        worker: "work#2",
+        intent_id: "7",
+        kind: "tool_use",
+        tool: "E2HTTP",
+        is_error: false,
+        summary: 'E2HTTP {"method":"GET","path":"/api/orders/1012"}',
+      },
+      { seq: 5, ts, worker: "work#2", intent_id: "7", kind: "usage", tool: "", is_error: false, summary: "" },
+      {
+        seq: 6,
+        ts,
+        worker: "work#2",
+        intent_id: "7",
+        kind: "tool_result",
+        tool: "E2HTTP",
+        is_error: true,
+        summary: "HTTP 403 forbidden",
+      },
+      {
+        seq: 7,
+        ts,
+        worker: "work#1",
+        intent_id: "8",
+        kind: "text",
+        tool: "",
+        is_error: false,
+        summary: "보호 값이 들어 있어 요약을 싣지 않습니다",
+        summary_withheld: true,
+      },
+      { seq: 8, ts: "", worker: "worker", intent_id: "", kind: "status", is_error: false, summary: "진단 활동 기록" },
+      { seq: 9, ts, worker: "work#1", intent_id: "8", kind: "result", tool: "", is_error: false, summary: "확인 끝" },
+    ];
     vi.mocked(teamApi.apiFetch).mockImplementation(async (path) =>
-      String(path).startsWith("/api/exploration/activity?")
-        ? ({
-            items: [
-              {
-                seq: 3,
-                ts,
-                worker: "planner",
-                intent_id: "7",
-                kind: "status",
-                is_error: true,
-                summary: "진단 활동 기록",
-              },
-              { seq: 4, ts: "", worker: "unknown-role", intent_id: "", kind: "status", is_error: false, summary: "" },
-            ],
-            cursor: 4,
-          } as never)
-        : (undefined as never),
+      String(path).startsWith("/api/exploration/activity?") ? ({ items, cursor: 9 } as never) : (undefined as never),
     );
     mount("live");
-    const region = await screen.findByRole("region", { name: "서버 진단 활동" });
-    await waitFor(() => expect(within(region).getAllByRole("listitem")).toHaveLength(2));
-    const [newest, older] = within(region).getAllByRole("listitem");
-    expect(older).toHaveTextContent(`#3 ${clockOf(ts)} · 계획 · 의도 #7 · 진단 활동 기록 · 오류`);
-    // 시각 · 주체 · 의도가 없으면 그 칸을 두지 않는다
-    expect(newest).toHaveTextContent(/^#4 · 진단 활동 기록$/);
-    expect(region).toHaveTextContent(
-      "원문 명령 · 모델 글 · 요청 내용은 비밀이 섞일 수 있어 공개 활동에 싣지 않습니다.",
+    const region = await screen.findByRole("region", { name: "에이전트 활동" });
+    const side = await within(region).findByRole("navigation", { name: "세션 목록" });
+    // 계획이 먼저, 작업 세션은 최근에 움직인 것이 위(의도 8 → 이름 없는 작업자 → 의도 7)
+    expect(
+      within(side)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["계획", "#8의도 #8", "작업자", "#7의도 #7"]);
+    expect(side).toHaveTextContent("작업 3");
+    // 상태: 결과 줄이 있는 의도 8 은 끝남, 의도 7 은 진행 중
+    expect(within(within(side).getByRole("button", { name: /의도 #8/ })).getByRole("img")).toHaveAccessibleName("끝남");
+    expect(within(within(side).getByRole("button", { name: /의도 #7/ })).getByRole("img")).toHaveAccessibleName(
+      "진행 중",
     );
+    // 처음엔 가장 최근에 움직인 작업 세션(의도 8)의 기록만 — 다른 세션 줄은 섞이지 않는다
+    const log = () => within(region).getAllByRole("list").at(-1) as HTMLElement;
+    const lines = () =>
+      within(log())
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(within(side).getByRole("button", { name: /의도 #8/ })).toHaveAttribute("aria-current", "true");
+    expect(lines()).toEqual([
+      `${clockOf(ts)}모델 글보호 값이 들어 있어 요약을 싣지 않습니다`,
+      `${clockOf(ts)}결과확인 끝`,
+    ]);
+    // 의도 7 을 고르면 그 기록만: 오래된 줄이 위, 토큰 사용량 행(seq 5)은 없고 도구 이름은 한 번만
+    fireEvent.click(within(side).getByRole("button", { name: /의도 #7/ }));
+    expect(lines()).toEqual([
+      `${clockOf(ts)}도구 호출E2HTTP{"method":"GET","path":"/api/orders/1012"}`,
+      `${clockOf(ts)}도구 결과오류E2HTTPHTTP 403 forbidden`,
+    ]);
+    expect(region).toHaveTextContent("의도 #7 · 작업자 2 · 진행 중");
+    fireEvent.click(within(side).getByRole("button", { name: "계획" }));
+    expect(lines()).toEqual([`${clockOf(ts)}계획 회차계획 2회차`]);
+    // 시각이 없는 줄은 순번으로
+    fireEvent.click(within(side).getByRole("button", { name: /진행 중\s*작업자$/ }));
+    expect(lines()).toEqual(["#8기록진단 활동 기록"]);
+    expect(region).not.toHaveTextContent("공개 활동에 싣지 않습니다");
   });
 
   it("점검 진행 발견 후보가 없으면 '없음'을 안전으로 읽히지 않게 말한다", async () => {
@@ -2104,6 +2154,52 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toContain("제품 E③ 확정 단계");
   });
 
+  it("보고서 [에이전트 활동] 탭: 이행점검 뒤 자리, 열 때만 저장된 활동을 읽어 세션 목록으로 보인다(사용자 12/01)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
+    const activityCalls = () =>
+      vi.mocked(teamApi.apiFetch).mock.calls.filter(([path]) => String(path).startsWith("/api/exploration/activity"));
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path) =>
+      String(path).startsWith("/api/exploration/activity?")
+        ? ({
+            items: [
+              { seq: 1, ts: "", worker: "planner", intent_id: "", kind: "round", summary: "계획 1회차" },
+              {
+                seq: 2,
+                ts: "",
+                worker: "work#1",
+                intent_id: "8",
+                kind: "tool_use",
+                tool: "E2HTTP",
+                summary: "E2HTTP GET /a",
+              },
+            ],
+            cursor: 2,
+          } as never)
+        : (undefined as never),
+    );
+    mount("report");
+    const tab = await screen.findByRole("tab", { name: "에이전트 활동" });
+    // 탭 줄의 맨 끝(이행점검 · 승인 기록이 있으면 그 뒤)
+    expect(screen.getAllByRole("tab").at(-1)).toBe(tab);
+    // 열기 전엔 읽지 않는다
+    expect(activityCalls()).toHaveLength(0);
+    fireEvent.click(tab);
+    const panel = screen.getByRole("tabpanel", { name: "에이전트 활동" });
+    const side = await within(panel).findByRole("navigation", { name: "세션 목록" });
+    expect(activityCalls().map(([path]) => path)).toEqual(["/api/exploration/activity?task=42&limit=500"]);
+    expect(
+      within(side)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["계획", "#8의도 #8"]);
+    // 끝난 점검이라 '실시간' 표시 · 진행 중 표시는 없다
+    expect(within(panel).queryByText("실시간")).toBeNull();
+    expect(within(side).getByRole("img", { name: "결과 없이 끝남" })).toBeInTheDocument();
+    expect(within(panel).getByRole("list", { name: "의도 #8 기록" })).toHaveTextContent("GET /a");
+  });
+
   it("보고서는 결과 저장이 확인된 뒤에만 실제 task 의 조치 자료를 부른다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
@@ -2217,6 +2313,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // '증거 · 요청 기록' 탭은 없고 머리 줄은 토큰(입 · 출)에서 끝난다(사용자 11/19 — 요청 수는 두지 않음).
     // 실행 종료 기록(단계 · 결과 · 실행 ID · 감사)은 어디에도 없다
     expect(screen.queryByRole("tab", { name: "증거 · 요청 기록" })).toBeNull();
+    // 이행점검 탭은 저장된 조치가 없어도(이 시험은 이행점검 자료를 주지 않는다) 늘 있다(사용자 12/01)
+    expect(screen.getByRole("tab", { name: /^이행점검/ })).toBeInTheDocument();
     expect(within(header).queryByText(/^요청/)).toBeNull();
     // ('정상 종료'는 오른쪽 취약점 상세의 안내 글에도 있어 실행 종료 기록 칸 자체로 확인한다. 실행 ID 는 기술 정보를 뺀 뒤로
     // 화면 어디에도 없다)
@@ -2388,13 +2486,23 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
         (b) => /다른 계정 책 조회 \d/.exec(b.textContent ?? "")?.[0],
       );
     const sevs = within(list).getByRole("group", { name: "위험도로 거르기" });
-    // 줄이 있는 등급만 수와 함께 (심각 · 중간은 없음, '등급 없음'은 거르기로 두지 않고 전체에서 본다).
+    // 줄이 있는 등급만 수와 함께 (심각 · 중간은 없음). 위험도 미평가도 줄이 있으면 맨 끝에 둔다(사용자 12/01).
     // '전체 n개' 칸은 오른쪽 'n / n건'과 겹쳐 두지 않는다(사용자 11/18)
     expect(
       within(sevs)
         .getAllByRole("button")
         .map((r) => r.textContent),
-    ).toEqual(["높음 1개", "낮음 1개"]);
+    ).toEqual(["높음 1개", "낮음 1개", "위험도 미평가 2개"]);
+    expect(within(list).getByText("4 / 4건")).toBeInTheDocument();
+    // 위험도 미평가만 골라 보고, 다시 누르면 전체
+    fireEvent.click(within(sevs).getByRole("button", { name: "위험도 미평가 2개", pressed: false }));
+    expect(within(list).getByText("2 / 4건")).toBeInTheDocument();
+    expect(
+      [...(document.getElementById("rList") as HTMLElement).querySelectorAll("button")].every((b) =>
+        (b.textContent ?? "").startsWith("위험도 미평가"),
+      ),
+    ).toBe(true);
+    fireEvent.click(within(sevs).getByRole("button", { name: "위험도 미평가 2개", pressed: true }));
     expect(within(list).getByText("4 / 4건")).toBeInTheDocument();
     fireEvent.click(within(sevs).getByRole("button", { name: "높음 1개", pressed: false }));
     expect(within(sevs).getByRole("button", { name: "높음 1개", pressed: true })).toBeInTheDocument();
@@ -3112,7 +3220,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
     expect(within(cell("발견 · 검토 대상")).getByText("4")).toBeInTheDocument();
     expect(cell("발견 · 검토 대상")).toHaveTextContent(
-      "확정 심각 1 · 확정 높음 1 · 확정 중간 0 · 확정 낮음 0 · 확정 정보성 0 · 검토 필요 중간 1",
+      "확정 심각 1 · 확정 높음 1 · 확정 중간 0 · 확정 낮음 0 · 검토 필요 중간 1",
     );
     expect(strip.querySelector("#dSevStack")).toBeNull();
     expect(cell("결과 확인")).toHaveTextContent("결과 불명 0 · 미실행 0");
@@ -4176,6 +4284,14 @@ describe("흐름 일시정지 → 점검 진행 '일시정지됨'(11/24 화면 V
     flow.revision = 128;
     expect(await screen.findByText("진행 중", { selector: "h1 + span" }, { timeout: 5000 })).toBeInTheDocument();
   }, 15000);
+
+  it("탐색 흐름이 있는 점검(AI 자동)도 작업이 생긴 뒤 점검 중이면 에이전트 활동 칸이 나온다(사용자 12/01 — 11/17 엔 흐름 없는 점검에만 뒀다)", async () => {
+    saveHandle({ ...handle, input: autoJob.input });
+    u.readURLStatus.mockResolvedValue(autoJob);
+    serveFlow({ paused: false, revision: 125 });
+    mount("live");
+    expect(await screen.findByRole("region", { name: "에이전트 활동" })).toBeInTheDocument();
+  });
 
   it("탐색 중(점검 상태 preparing)에 일시정지해도 '일시정지됨'이 뜬다 — 일시정지 버튼이 있는 단계와 같게", async () => {
     const prepJob = { ...autoJob, state: "preparing" as const };

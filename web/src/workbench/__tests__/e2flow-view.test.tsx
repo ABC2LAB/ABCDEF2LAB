@@ -47,7 +47,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
-it("실제 task·16사유·10누계·시도와 가린 경로를 표시한다", async () => {
+it("실제 task·16사유·10누계·시도와 (이전 기록의) 가린 경로를 표시한다", async () => {
   vi.mocked(apiFetch).mockResolvedValue(
     e2Flow({ omitted_calls: 7, model_writes: { responded_2xx: 2, unverified: 1 } }),
   );
@@ -60,6 +60,41 @@ it("실제 task·16사유·10누계·시도와 가린 경로를 표시한다", a
   expect(screen.queryByText(/예시 데이터/)).toBeNull();
   expect(screen.getByText(/완전 수신 확인/)).toBeInTheDocument();
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/42/e2-flow");
+});
+it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로를 가른다 — 원문이 없으면 까닭만", async () => {
+  const f = e2Flow({ last_index: 5 });
+  f.counts = { ...f.counts, attempts: 5, allowed: 4, denied: 1, forward_attempted: 4, responses: 4 };
+  f.calls[0].attempts = [
+    e2Attempt({ attempt_id: "1".repeat(32), index: 1, path_pattern: "/users/123" }),
+    e2Attempt({ attempt_id: "2".repeat(32), index: 2, path_pattern: "/users/456" }),
+    e2Attempt({
+      attempt_id: "3".repeat(32),
+      index: 3,
+      decision: "denied",
+      reason: "policy_denied",
+      forward_attempted: false,
+      request_written: false,
+      response_received: false,
+      response_complete: false,
+      status_code: 0,
+      path_pattern: "/api/orders/789/items",
+    }),
+    e2Attempt({ attempt_id: "4".repeat(32), index: 4, path_pattern: "/{protected}" }),
+    e2Attempt({ attempt_id: "5".repeat(32), index: 5, path_pattern: "/{too_long}" }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  const { container } = render(at());
+  expect(await screen.findByText("GET /users/123")).toBeInTheDocument();
+  expect(screen.getByText("GET /users/456")).toBeInTheDocument();
+  expect(screen.getByText("GET /api/orders/789/items")).toBeInTheDocument();
+  expect(screen.getByText("GET 경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
+  expect(screen.getByText("GET 경로가 너무 김(원문 미기록)")).toBeInTheDocument();
+  expect(screen.queryByText(/\{protected\}/)).toBeNull();
+  // 차단된 시도는 경로가 보여도 보낸 요청으로 분류하지 않는다
+  expect(screen.getByText("GET /api/orders/789/items").closest("[data-class]")?.getAttribute("data-class")).toBe(
+    "deny",
+  );
+  expect(container.textContent).toMatch(/이전 회차\s*기록은 값을 가린 경로 틀\(\{id\}\)로 보일 수 있습니다/);
 });
 it("more=true는 즉시 다음 index를 읽고 같은 시도를 교체한다", async () => {
   const first = e2Flow({ last_index: 10, more: true });

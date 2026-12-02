@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -50,7 +51,7 @@ func validE2HTTPLoginAttempts(policy E2HTTPFilePolicy) bool {
 	if policy.LoginAttempts != nil && !policy.LoginAttempts.valid() {
 		return false
 	}
-	return policy.Auth == nil || !policy.Auth.ModelLogin || policy.LoginAttempts != nil
+	return policy.Auth == nil || !policy.Auth.ModelLogin || policy.LoginAttempts != nil || policy.FollowupOnly && policy.LoginAttempts == nil
 }
 
 // newE2HTTPLoginAttempts는 모델 직접 로그인 회차의 진단 단계 판정기를 만든다. 성공한 등록 계정 로그인의 세션은 세션
@@ -92,6 +93,56 @@ func newE2HTTPLoginAttempts(ctx context.Context, policy E2HTTPFilePolicy, creden
 	}
 	tracker.Seed(seed)
 	return tracker, nil
+}
+
+// e2HTTPExplorationLearnedLogins는 같은 회차 탐색 단계에서 판정기가 성공으로 본 등록 계정 로그인의 모양을 계정마다 하나(마지막
+// 성공) 고른다(경로·메서드·형식·칸 이름, 값 없음). 진단 Worker 지침에 넣는다(계약 §6-4, 사용자 결정 2026-12-01: 12/1 NodeGoat
+// 4회차는 탐색에서 user1로 로그인했는데 진단은 아이디 칸 이름을 짐작해 모두 틀렸다). 행은 결과가 바뀔 때마다 다시 남으므로
+// 시도(attempt_ref)마다 마지막 행을 본다. 읽지 못하거나 성공이 없으면 빈 목록이다.
+func e2HTTPExplorationLearnedLogins(stateDir string, credentials []agent.E2HTTPAccountCredential) []agent.E2HTTPLearnedLogin {
+	if len(credentials) == 0 {
+		return nil
+	}
+	// 인계가 불완전하면(손상된 줄을 건너뛰었거나 인계 불가 표지가 남음) 그 성공이 마지막 판정인지 알 수 없다. 판정기가 이때
+	// 로그인 송신을 막는 것(newE2HTTPLoginAttempts)과 같은 기준으로 아무것도 넘기지 않는다(#1062 이동찬 리뷰 P2).
+	rows, complete, err := readLoginAttemptRows(filepath.Join(stateDir, E2HTTPLoginAttemptsFile))
+	if err != nil || !complete || len(rows) == 0 {
+		return nil
+	}
+	if _, statErr := os.Lstat(filepath.Join(stateDir, E2HTTPLoginHistoryUnavailableFile)); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+		return nil
+	}
+	registered := map[string]bool{}
+	for _, c := range credentials {
+		registered[c.Label] = true
+	}
+	latest := map[string]loginattempt.Row{}
+	var order []string
+	for _, row := range rows {
+		if row.Stage != loginattempt.StageExploration || row.AttemptRef == "" {
+			continue
+		}
+		if _, seen := latest[row.AttemptRef]; !seen {
+			order = append(order, row.AttemptRef)
+		}
+		latest[row.AttemptRef] = row
+	}
+	byAccount := map[string]agent.E2HTTPLearnedLogin{}
+	for _, ref := range order {
+		row := latest[ref]
+		if row.Outcome != loginattempt.OutcomeSucceeded || !registered[row.AccountLabel] || row.IdentifierField == "" || row.PasswordField == "" {
+			continue
+		}
+		byAccount[row.AccountLabel] = agent.E2HTTPLearnedLogin{Account: row.AccountLabel, Method: row.Method, Path: row.Path, Format: row.Format,
+			IdentifierField: row.IdentifierField, PasswordField: row.PasswordField,
+			OtherFields: append([]string(nil), row.OtherFields...), FieldsFromResponse: append([]string(nil), row.FieldsFromResponse...)}
+	}
+	out := make([]agent.E2HTTPLearnedLogin, 0, len(byAccount))
+	for _, l := range byAccount {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
+	return out
 }
 
 // readLoginAttemptRows는 앞 단계가 남긴 행을 읽는다. 파일이 없으면 빈 목록이다. 형식이 틀린 줄이 있으면 그 줄은 건너뛰고

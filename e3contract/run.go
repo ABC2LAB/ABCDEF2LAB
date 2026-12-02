@@ -107,9 +107,11 @@ type run struct {
 	in          Input
 	marker      Marker
 	// random은 이 회차의 난수원이다(Deps.Random, 없으면 crypto/rand). 표식과 요청 본문 칸 ID가 같은 출처에서 새 바이트를 읽는다.
-	random    io.Reader
-	decl      Declaration
-	requests  int
+	random   io.Reader
+	decl     Declaration
+	requests int
+	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
+	pending   ProductReason
 	seen      map[string]bool
 	integrity IntegrityReason
 	budget    bool // 확정 단계 전용 몫이 다 됐다. 더 보내지 않는다.
@@ -350,6 +352,7 @@ func unknownSubjects() oracle.SubjectContext {
 // call은 요청 하나를 부르고 관찰을 검증한다. ok=false면 그 요청의 결과를 쓸 수 없다(결과 불명이거나 진위 실패).
 // 진위 실패는 r.integrity에 남는다.
 func (r *run) call(ctx context.Context, want Observation, send func() (Observation, error)) (Observation, bool) {
+	r.pending = ""
 	if err := ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			r.budget = true // 확정 단계 시간 몫이 끝났다.
@@ -413,6 +416,16 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 			} else {
 				r.stopped = true
 			}
+			return Observation{}, false
+		}
+		// 감사 Host가 시한 안에 답하지 못했거나(다른 시도 송신 중) 근거 상한에 닿은 것은 저널이 깨진 것이 아니다. 그 관찰만
+		// 판정에 쓰지 않고 그 종류를 따로 사유로 남긴다(무결성 실패로 찍으면 보고서에서 장부 손상처럼 보인다, 2026-12-01).
+		if errors.Is(err, ErrJournalVerificationPending) {
+			r.pending = ReasonJournalVerificationPending
+			return Observation{}, false
+		}
+		if errors.Is(err, ErrJournalProofLimit) {
+			r.pending = ReasonJournalProofLimit
 			return Observation{}, false
 		}
 		// 검증된 스냅샷에 이벤트가 없는 것과 저널을 검증하지 못한 것을 나눠 남긴다(v3 계약 §5·§7). 그 밖의 오류도 검증을
@@ -487,6 +500,12 @@ func (r *run) identity(ctx context.Context) (oracle.SubjectContext, ProductReaso
 		// 집계에 들어가게 한다(#727 이동찬 리뷰). 다른 계정이 다른 이유로 실패해도 시간 초과를 우선한다.
 		if ok && obs.Sent && obs.TimedOut {
 			reason = ReasonRequestTimeout
+			continue
+		}
+		if !ok && r.pending != "" {
+			if reason == "" {
+				reason = r.pending
+			}
 			continue
 		}
 		if !ok || !obs.Sent || !obs.ResponseComplete || obs.Normal != oracle.StateYes || obs.SubjectDigest == "" {
@@ -743,6 +762,9 @@ func (r *run) unusableReason(obs Observation, received, create bool) ProductReas
 	if r.budget {
 		return ReasonConfirmationBudgetExhaust
 	}
+	if !received && r.pending != "" {
+		return r.pending
+	}
 	if received && obs.Sent && obs.TimedOut {
 		return ReasonRequestTimeout
 	}
@@ -802,7 +824,8 @@ func (r *run) verdict(t TypeDeclaration, subjects oracle.SubjectContext, facts o
 	return v
 }
 
-// linkCandidates는 후보를 선언된 조회 경로 틀과 맞춘다(#596 §9). 정확히 하나와 맞을 때만 잇는다.
+// linkCandidates는 후보를 선언된 조회 경로 틀과 맞춘다(#596 §9). 정확히 하나와 맞을 때만 잇는다. 쿼리 ID 조회 종류는 경로와
+// 검증된 쿼리 키 근거가 함께 맞아야 한다(docs/contracts/e3-read-query-id-decision.md §3.4).
 func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []CandidateConfirmation {
 	byType := map[string]Verdict{}
 	for _, v := range verdicts {
@@ -813,7 +836,7 @@ func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []Cand
 		var matched []string
 		if c.Method == "GET" {
 			for _, t := range types {
-				if pathPatternMatches(c.PathPattern, t.Read.PathTemplate) {
+				if candidateMatchesRead(c, t.Read) {
 					matched = append(matched, t.Type)
 				}
 			}
@@ -838,6 +861,31 @@ func (r *run) linkCandidates(types []TypeDeclaration, verdicts []Verdict) []Cand
 		out = append(out, cc)
 	}
 	return out
+}
+
+// candidateMatchesRead는 GET 후보 하나가 종류의 조회와 맞는지다. 경로 {id} 종류는 경로 패턴만 본다(지금 규칙). 쿼리 ID 종류는
+// 경로가 고정 경로와 정확히 같고, 후보 시도가 실제로 보낸 쿼리 키에 그 키가 있어야 한다. 다른 키가 같이 있어도 된다. 경로만
+// 맞추면 같은 경로에 그 키 없이 보낸 후보에도 확정이 붙는다(#1057 이동찬 리뷰 P2).
+func candidateMatchesRead(c Candidate, r ReadSpec) bool {
+	if r.IDQuery == "" {
+		return pathPatternMatches(c.PathPattern, r.PathTemplate)
+	}
+	return c.PathPattern == r.PathTemplate && hasQueryKey(c.QueryKeys, r.IDQuery)
+}
+
+// hasQueryKey는 키 근거가 계약 모양(이름 모양·오름차순·중복 없음·상한 안)이고 그 안에 key가 있는지다.
+func hasQueryKey(keys []string, key string) bool {
+	if len(keys) == 0 || len(keys) > MaxCandidateQueryKeys {
+		return false
+	}
+	found := false
+	for i, k := range keys {
+		if !ValidQueryKey(k) || i > 0 && keys[i-1] >= k {
+			return false
+		}
+		found = found || k == key
+	}
+	return found
 }
 
 // pathPatternMatches는 후보 경로 패턴과 조회 틀이 조각마다 같은지다. 가린 조각({id} 등 {…})은 가린 조각끼리만 맞는다.

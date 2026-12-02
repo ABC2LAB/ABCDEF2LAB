@@ -99,7 +99,7 @@ func (b *urlPreparationRuntime) waitCandidateWorkers(ctx context.Context) error 
 		return errPreparation
 	}
 	done := make(chan struct{})
-	go func() { b.candidateWG.Wait(); close(done) }()
+	go func() { b.candidateWG.Wait(); b.followupWG.Wait(); close(done) }()
 	select {
 	case <-done:
 		return nil
@@ -175,7 +175,10 @@ WHERE q.method='active/v1' AND e.process_state IN ('approved','running') ORDER B
 	if err := b.recoverCandidateLLMExecutions(ctx, pool); err != nil {
 		return err
 	}
-	return b.recoverCandidateStoredAssessments(ctx, pool)
+	if err := b.recoverCandidateStoredAssessments(ctx, pool); err != nil {
+		return err
+	}
+	return b.recoverRemediationFollowups(ctx, pool)
 }
 
 func candidateTerminalEvent(ctx context.Context, pool *sql.DB, requestID int64, state, reason string) error {

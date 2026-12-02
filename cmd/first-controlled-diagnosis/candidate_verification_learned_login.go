@@ -124,7 +124,7 @@ func verifySelectedLearnedSource(ctx context.Context, runsDir string, learned le
 	}
 	switch sel.Row.Stage {
 	case learnedlogin.StageDiagnosis:
-		events, verified, err := runJournalEvents(ctx, binding)
+		events, verified, err := e2FlowEvents(ctx, binding)
 		if err != nil || !verified {
 			return "", learnedlogin.ReasonTransportUnverified
 		}

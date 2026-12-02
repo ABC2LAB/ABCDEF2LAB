@@ -39,7 +39,7 @@ func (e *Execution) SendE3Create(ctx context.Context, in E3CreateInput) (Event, 
 	if e == nil || ctx == nil || ctx.Err() != nil || in.Binding.Validate() != nil ||
 		in.Binding.Policy.ValidateProduct() != nil || !e3ResourceTypePattern.MatchString(in.ResourceType) ||
 		!validJournalRef(in.AccountLabel) || in.Accounts == nil || !in.Marker.Valid() || !in.Body.Valid() ||
-		!validE3RulePath(in.Spec.Path, false) || (in.Spec.Method != http.MethodPost && in.Spec.Method != http.MethodPut) ||
+		!validE3RulePath(in.Spec.Path, false, "") || (in.Spec.Method != http.MethodPost && in.Spec.Method != http.MethodPut) ||
 		in.Body.Kind() != in.Spec.Kind || (in.Spec.IDPath == "") == (in.Spec.IDField == "") ||
 		in.Spec.IDPath != "" && !e3SubjectPathPattern.MatchString(in.Spec.IDPath) ||
 		in.Spec.IDField != "" && (!e3SubjectPathPattern.MatchString(in.Spec.IDField) || !e3IssuedObjectID.MatchString(in.ObjectID)) ||

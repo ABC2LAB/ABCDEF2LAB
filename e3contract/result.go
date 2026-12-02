@@ -90,6 +90,11 @@ const (
 	// ReasonRequestTimeout은 확정 요청이 전용 시간 상한을 넘겨 결과 불명인 경우다(사용자 결정 2026-11-18). 결과 불명의
 	// 한 갈래이지만, 상한 값(VAmPI 파일럿에서 확정)을 정할 근거가 되도록 따로 센다.
 	ReasonRequestTimeout ProductReason = "product_request_timeout"
+	// ReasonJournalVerificationPending은 확정 요청의 저널 확인이 시한 안에 끝나지 않아(감사 Host가 다른 시도 송신 중) 그 관찰을
+	// 판정에 쓰지 못한 경우다. 저널이 깨진 진위 실패(journal_integrity_failed)와 다르다(2026-12-01 사용자 결정). 다시 보내지 않는다.
+	ReasonJournalVerificationPending ProductReason = "product_journal_verification_pending"
+	// ReasonJournalProofLimit은 감사 Host의 근거 체크포인트 상한에 닿아 그 관찰을 판정에 쓰지 못한 경우다. 다시 보내지 않는다.
+	ReasonJournalProofLimit ProductReason = "product_journal_proof_limit"
 	// ReasonWriteRecordUnavailable은 생성 요청 전에 쓰기 기록을 남기지 못해 보내지 않은 경우다(기록하고 나서 보내기).
 	ReasonWriteRecordUnavailable ProductReason = "product_write_record_unavailable"
 	// ReasonCreateRequestUnavailable은 생성 요청을 만들 수 없어(객체 ID 난수 실패·표식과 겹침, 본문 틀에 표식·ID를 넣을 수
@@ -182,7 +187,14 @@ type Candidate struct {
 	Ref         string
 	Method      string
 	PathPattern string
+	// QueryKeys는 그 후보 시도의 E② 관찰이 실제로 보낸 요청의 쿼리 키 이름이다(e2proxy.HTTPObservation.RequestQueryKeys:
+	// 이름만·값 없음·오름차순·중복 없음, MaxCandidateQueryKeys개까지). 모델이 적은 글은 출처가 아니다. 쿼리 ID 조회 종류
+	// (read.id_query)는 이 근거에 그 키가 있을 때만 잇는다. 모양이 어긋나면 근거가 없는 것으로 본다.
+	QueryKeys []string
 }
+
+// MaxCandidateQueryKeys는 후보 하나의 쿼리 키 근거 수 상한이다(E② 관찰 칸 상한과 같다).
+const MaxCandidateQueryKeys = 16
 
 // RunResult는 확정 단계 한 회의 결과다. 서버는 회차 상태와 결과 화면에 Status·Reason을 그대로 싣고, 공식 회차 러너는
 // run-record에 옮겨 결과 보고에 보인다.

@@ -5,8 +5,9 @@
 ## 조회와 회차 선택
 
 - `GET /api/tasks/{source_task}/remediation-followup`은 원래 조치 전체를 돌려준다. `entry`를 반복해 표시할 조치를 고를 수 있다. `current_task`는 이행점검 근거를 고를 회차이고 `general_task`는 추가 발견을 읽을 일반 점검 회차다. 각 ID는 원래 작업보다 크고, 같은 대상 ID와 origin에 결속돼야 한다. 원래 작업과 선택한 각 작업에 대해 조회 권한을 확인한다.
-- `items[].original_requests`는 원래 보고서의 감사 완료 관찰에서 확인한 `method`, `path`, `vuln_class`의 목록이다. 원래 조치의 현재 저장 판본과 관찰이 결속된 경우에만 값을 제공한다. 경로의 가린 조각이나 넓은 접두를 대신하는 표시값만 남은 경우에는 비교에 쓰지 않는다.
-- `current.findings[].observations[]`의 `reviewable`은 현재 회차의 관찰이 완료·감사·범위 조건을 충족한다는 뜻이다. 화면에서는 `reviewable=true`이며 선택한 조치의 `original_requests`에 경로·메서드·유형이 모두 같은 관찰을 판정 근거로 제공한다. 이 대조는 기록된 경로 기준이며, 담당자는 계정·입력 등 나머지 확인 조건과 검증 기준을 별도로 대조한다.
+- `items[].original_requests`는 원래 보고서의 감사 완료 관찰에서 확인한 `method`, 비민감 표시용 `path`, 비교용 `vuln_class`의 목록이다. 원래 조치의 현재 저장 판본과 관찰이 결속된 경우에만 값을 제공한다. `HTTPObservation.Endpoint`와 보고서 단계 경로는 일반화된 표시값일 수 있으므로 정확 경로 근거가 아니다. 같은 `call_ref`와 시도 순번에 결속된 실제 요청 `EscapedPath`와 그 digest를 서버 내부에서 대조한다. 보고서 HTML·DOCX 및 조치 상세의 후보 원문 근거 투영에서는 새 정확 경로 필드와 digest를 제거한다. 이행점검 API에는 정확 경로나 역추정 가능한 무염 SHA-256을 제공하지 않는다. 자체 보호값이 있어 원문을 보류한 경로, query가 있는 요청, 정확 경로가 없는 과거 관찰은 비교에 쓰지 않는다.
+- `current.findings[].observations[]`의 `reviewable`은 현재 회차의 관찰이 완료·감사·범위 조건 및 시도별 실제 경로 결속을 충족한다는 뜻이다. 서버가 원본 조치와 정확 경로·메서드·유형을 대조한 결과를 `matching_original_entries`에 원본 `entry_id` 목록으로 제공한다. 화면은 `reviewable=true`이고 이 목록에 선택한 조치가 있는 관찰만 판정 근거로 제공한다. PUT은 서버 내부의 동일 비교 키로 다시 확인한다. `path`는 표시 전용이다. 담당자는 계정·입력 등 나머지 확인 조건과 검증 기준을 별도로 대조한다.
+- 유형 비교는 SQLi/SQL Injection, XSS/Cross-Site Scripting, SSRF/Server-Side Request Forgery 등 좁게 열거한 별칭만 정규화한다. 후보의 원문 `vuln_class`는 바꾸지 않는다. IDOR와 BOLA, 인증과 인가, SQLi와 명령 주입은 서로 다른 유형이다.
 - `items[].result`는 `fixed`(수정 확인), `reproduced`(다시 관찰됨), `inconclusive`(확인 불가) 중 하나다. 현재 회차에 후보가 없거나 비교할 원래 관찰이 없으면 `inconclusive`로 남는다. 일반 점검에서 **추가 발견 0건**은 `results_state=available`이고 해당 회차의 추가 항목이 비었을 때 표시한다.
 
 ## 판정 저장과 근거 변경

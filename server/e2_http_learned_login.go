@@ -123,8 +123,17 @@ func learnedResponse(resp *http.Response, body []byte) learnedlogin.Response {
 // 값 등록 → (필요하면) 로그인 화면 GET으로 CSRF 같은 칸·로그인 전 쿠키 받기 → 로그인 POST → 실패 신호·배운 세션 자리 판정 →
 // 세션 출력 가림 등록. 어느 단계든 값을 지어내지 않고, 결과 불명 로그인은 다시 보내지 않는다. 쿠키는 이 계정 이번 로그인
 // 전용 문맥에만 담는다.
-func e2HTTPLearnedLogin(ctx context.Context, execution *e2proxy.Execution, dir, origin string, auth E2HTTPFileAuth, counter *e2HTTPRefreshCounter, program *e2HTTPProgramCalls, req E2HTTPLearnedLoginRequest) (out E2HTTPLearnedLoginResult, session http.Header) {
-	return e2HTTPLearnedLoginVia(ctx, execution, dir, origin, auth, counter, program, req, e2HTTPLearnedLoginConfirmation)
+func e2HTTPLearnedLogin(ctx context.Context, execution *e2proxy.Execution, dir, origin string, auth E2HTTPFileAuth, counter *e2HTTPRefreshCounter, program *e2HTTPProgramCalls, req E2HTTPLearnedLoginRequest, followup ...e2proxy.ProgramCallKind) (out E2HTTPLearnedLoginResult, session http.Header) {
+	route := e2HTTPLearnedLoginConfirmation
+	switch {
+	case len(followup) == 0:
+	case len(followup) == 1 && followup[0] == e2proxy.ProgramFollowupLogin:
+		route = e2HTTPLearnedLoginFollowup
+	default:
+		// 알 수 없는 호출 종류는 어느 E② 호출도 열지 않는다(begin 없음 → 범위 밖으로 보내지 않음)
+		route = e2HTTPLearnedLoginRoute{stage: "e3_confirmation"}
+	}
+	return e2HTTPLearnedLoginVia(ctx, execution, dir, origin, auth, counter, program, req, route)
 }
 
 // e2HTTPLearnedLoginRoute는 학습 로그인을 어느 E② 호출로 보내는지다. 확정 단계는 확정 몫 다시 로그인 호출(Worker 승인
@@ -137,6 +146,10 @@ type e2HTTPLearnedLoginRoute struct {
 var (
 	e2HTTPLearnedLoginConfirmation = e2HTTPLearnedLoginRoute{stage: "e3_confirmation", begin: func(ctx context.Context, e *e2proxy.Execution) (*e2proxy.Call, error) {
 		return e.BeginE3ReloginCall(ctx, "e3-learned-login")
+	}}
+	// 후속 검토 실행은 계획에 결속한 읽기 전용 E② 권한의 후속 로그인 호출만 쓴다(감사 단계 기록은 확정 단계와 같게 둔다)
+	e2HTTPLearnedLoginFollowup = e2HTTPLearnedLoginRoute{stage: "e3_confirmation", begin: func(ctx context.Context, e *e2proxy.Execution) (*e2proxy.Call, error) {
+		return e.BeginFollowupCall(ctx, e2proxy.ProgramFollowupLogin, "followup-learned-login")
 	}}
 	e2HTTPLearnedLoginSelected = e2HTTPLearnedLoginRoute{stage: "execution", begin: func(ctx context.Context, e *e2proxy.Execution) (*e2proxy.Call, error) {
 		return e.BeginSelectedLoginCall(ctx, "selected-learned-login")
@@ -205,6 +218,7 @@ func e2HTTPLearnedLoginVia(ctx context.Context, execution *e2proxy.Execution, di
 		return out, nil
 	}
 	if route.begin == nil {
+		out.Reason = learnedlogin.ReasonScopeDenied
 		return out, nil
 	}
 	call, err := route.begin(ctx, execution)

@@ -39,6 +39,7 @@ symlink, hardlink, 상대·탈출 경로, 저장소 `.git` 아래 및 일반 `we
 - `model/provider`: 고정 허용 식별자만 원문. 임의 로컬 모델이나 승인된 provider 식별자는 별도 해시 참조다.
 - `duration_ms`, 토큰·비용·건수: 실제 관측값. 원문 에러를 분석해 숫자를 만들지 않는다.
 - 모델 제공자 요청 한도(429, `http_rate_limited`)의 `model_request_finished`에만 `retry_after_ms`(응답 `Retry-After`, 초·HTTP 날짜, 한 시간 상한), `provider_name`(응답 본문 `error.metadata.provider_name`, 영문·숫자·공백·`._/-`만 64바이트), `provider_error`(본문 `error.metadata.raw`, 없으면 `error.message`, 제어 문자는 공백·512바이트)가 있을 수 있다(사용자 결정 2026-11-26, 429 원인 분석). 진단 기록에서 원문을 싣는 유일한 칸이다. 전송이 이 호출의 API 키를 `[REDACTED]`로 가린 뒤에만 싣고, 제어 비밀은 남지 않는다(절대규칙 2). `provider_name`은 해시하지 않는다(`provider_ref`는 응답한 제공자의 해시 그대로).
+- `request_split`(`cli` `run_summary`만): 회차 대상 요청 수를 나눈 상한과 쓴 수다. `run_requests`(N, 발급 실행 정책), `confirmation_cap`(E③ 확정 몫), `exploration_cap`(탐색에 준 상한 = (N − 확정 몫) × 설치 비율), `exploration_requests`(경계가 확정한 탐색 요청 수), `diagnosis_requests`(검증한 E② 저널의 모델·로그인 요청 수), `confirmation_requests`(확정 단계 요청 수). 모르는 칸은 비운다. 실행 정책 발급 전에 끝난 회차는 칸이 없다.
 - `protected_kind`: 모델 입력 보내기 전 검사([계약](contracts/model-input-presend-check.md))가 막은 모델 요청(`model_request_denied` + `model_input_protected_value`)이나 시작 전에 거부한 보호 값(`stage_finished` + `protected_value_too_short` · `protected_value_invalid`)의 종류다(`llm_api_key` · `rule_credential` · `e3_marker` · `admin_api_token` · `e2_ca_private_key` · `e2_journal_key` · `e2_authority_token` · `admin_password`). 값 · 값 일부 · 해시는 남기지 않는다.
 - `count_known`이 있는 집계는 0과 조회 불가를 구분한다. 조회 불가를 0으로 확정하지 않는다.
 - `account_auth_checked`의 `account_label`은 설정에서 검증된 32자 이하 시험 계정 라벨이다. 다른 이벤트에는 이 칸을 허용하지 않는다. 설정에 따라 계정 라벨이 실제 사용자명과 같을 수 있으므로 보호 로그를 공유할 때는 라벨도 가린다. 자격 파일의 사용자명·비밀번호·토큰·쿠키와 대상 응답 본문은 기록하지 않는다. 재로그인 간격·횟수 제한이나 호출 시작 실패로 보내지 못했을 때는 `not_sent`·`auth_not_sent`를 남긴다.
@@ -81,6 +82,7 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 | `scope_denied`, `policy_denied`, `approval_denied`, `approval_expired` | E② 정책/사용자 결정/유효기간. 실제 송신과 구분 |
 | `result_unknown`, `e2_http_execution_result_unknown` | 송신 결과를 확인 못함. 성공/미전송으로 추정하지 않음 |
 | `candidate_store_failed`, `result_storage_failed` | 후보 DB 저장 또는 최종 결과 저장 실패 |
+| `report_service_failed` | 저장 보고서 조회 서비스를 열지 못함. URL 실행기는 결과를 저장한 회차를 마감하면서 보고서 조회를 미리 여는데, 거기서 실패하면 `cli` `stage_finished`(`report_service`)로 남긴다. 회차 상태는 바꾸지 않고, 보고서 경로는 다음 조회 때 다시 연다(B2, [실행 결과 상태 값 계약](contracts/run-outcome-states.md) §3.1) |
 | `audit_failed`, `drain_failed` | 감사·실행 마감 실패. 로깅 장애와 다름 |
 | `closure_*`, `engine_task_failed` | 일반 HTTP 마감 판정에서 막은 검사(예: `closure_tool_outcome_invalid` 호출 분류, `closure_policy_limited_unmatched` 정책 제한 근거 없음, `closure_call_mismatch` 신뢰 결과와 E② 기록 불일치), 엔진이 작업을 실패로 표시함. 감독자 `stage_finished`·`run_finished`·`run_summary`에 `execution_failed` 대신 남음. 엔진이 계획 준비 실패로 작업을 실패로 표시했으면 `engine_task_failed` 대신 그 분기 사유(`planning_exploration_failed` 등)가 남는다(B1). 실패 실행의 `run_finished` 사유는 진단 상태·진단 준비 Job의 `reason_code`로도 간다([실행 결과 상태 값 계약](contracts/run-outcome-states.md) §3.1) |
 | `user_cancelled`, `cancelled` | 사용자/문맥 취소. 일부 요청이 이미 나갔는지는 E② 감사 확인 |
@@ -157,7 +159,8 @@ E② 감사 저널, 체크포인트, 증거, 결과 DB, 원래 보호 설정은 
 | `planning_task_cancelled` | task context 종료 |
 | `planning_round_limit` | Planner 라운드 상한 |
 | `planning_tool_limit` | 도구 호출 상한 |
-| `planning_lease_invalid` | lease 결속·조회 검증 실패 |
+| `planning_lease_invalid` | 이미 연 실행(lease)의 결속·조회 재검증 실패 |
+| `planning_e2_acquire_failed` | 앞 의도가 E② 실행을 열지 못함(실행 획득 오류 또는 받은 실행의 결속 검사 실패). 탐색 단계가 있어도 탐색 실패로 감싸지 않는다(2026-12-01). 서버 로그에 `[E2] task N E② 실행을 열지 못함(acquire_error\|lease_invalid)` |
 | `planning_request_budget` | 검증된 lease의 승인 요청 예산 소진 |
 
 context 취소/기한 종료의 status는 cancelled/timeout이고, 권한 거부는 failed다. 라운드·도구·요청 예산은 blocked로 관측해도 반환은 기존 `ErrE2HTTPBudgetLimited`다. 검증된 복구나 재시작을 새로 허용하지 않는다. 실제 24b 마감 실패 원인의 확정이나 목표 달성 수정의 성능 근거로 계산하지 않는다.

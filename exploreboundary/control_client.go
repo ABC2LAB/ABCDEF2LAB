@@ -149,6 +149,58 @@ func (r ControlReader) Records(ctx context.Context) ([]Record, uint64, error) {
 	return nil, 0, ErrUnavailable
 }
 
+// CapCloseObservations는 운영자 종료 기록에 쓸 완료 행만 읽는다. 열린 세션이나 다른 사유로 닫힌 세션이면 nil,
+// 상한으로 닫혔지만 끝난 관찰이 없으면 빈 목록이다. 매 쪽에서 같은 세션 결속을 확인한다.
+func (r ControlReader) CapCloseObservations(ctx context.Context) ([]Record, error) {
+	rows := []Record{}
+	var offset uint64
+	for page := 0; page < maxRecordPages; page++ {
+		resp, err := r.Client.call(ctx, ControlRequest{Op: OpCapCloseRecords, Flow: &r.Flow, Offset: offset})
+		if err != nil {
+			return nil, err
+		}
+		if resp.State == nil || resp.State.Binding != r.Binding {
+			return nil, ErrUnavailable
+		}
+		if resp.State.Active || resp.State.ClosedReason != exploration.CapExhausted {
+			return nil, nil
+		}
+		for _, row := range resp.Records {
+			if row.SessionRef != r.Flow.SessionRef || row.Seq == 0 {
+				return nil, ErrUnavailable
+			}
+			if row.Dest == DestApproved && row.Decision == "forwarded" {
+				rows = append(rows, row)
+			}
+		}
+		if resp.Next == 0 {
+			return rows, nil
+		}
+		if resp.Next != offset+uint64(len(resp.Records)) || resp.Next <= offset {
+			return nil, ErrUnavailable
+		}
+		offset = resp.Next
+	}
+	return nil, ErrUnavailable
+}
+
+// CapCloseSequences는 상한으로 닫힌 세션에서 마감 전에 끝난 승인 대상 전달 행의 순번이다(발견 목록에 싣는 쪽, #1049 후속).
+// 상한으로 닫히지 않았거나 열린 세션이면 빈 목록이다.
+func (r ControlReader) CapCloseSequences(ctx context.Context, b diagnosisflow.ExplorationBinding) ([]uint64, error) {
+	if b != r.Flow {
+		return nil, ErrConfig
+	}
+	rows, err := r.CapCloseObservations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seqs := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		seqs = append(seqs, row.Seq)
+	}
+	return seqs, nil
+}
+
 // LoginAttempts는 이 결속 세션의 로그인 시도 행 전체와 상한으로 생략한 행 수다. 쪽으로 나눠 읽는다. 세션을 닫은 뒤에도
 // 다음 세션을 열기 전까지 읽을 수 있다.
 func (r ControlReader) LoginAttempts(ctx context.Context) ([]loginattempt.Row, uint64, error) {

@@ -6,10 +6,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +25,31 @@ import (
 var ErrUnavailable = errors.New("e2host: product audit host unavailable")
 var ErrEventMissing = errors.New("e2host: verified event missing")
 var ErrBindingMismatch = errors.New("e2host: verified event binding mismatch")
+
+// ErrNotReady는 근거 조회에 아직 답할 수 없다는 뜻이다(같은 저널의 다른 시도가 송신 중이거나, 찾는 시도의 결과가 아직
+// 기록되지 않음). 무결성 문제가 아니므로 Host는 기록 연결을 끊지 않고, 부른 쪽은 시한 안에서 다시 묻는다(2026-12-01 사용자
+// 결정: 조회 하나의 거부가 기록 연결을 통째로 끊어 감사 잠금으로 회차 마감을 확인하지 못한 crAPI 실제 회차).
+var ErrNotReady = errors.New("e2host: verification not ready")
+
+// ErrProofLimit은 이 실행이 내줄 수 있는 근거 체크포인트 수(maxSealChecks)를 다 썼다는 뜻이다. 다시 물어도 같으므로 부른
+// 쪽은 그 근거만 없는 것으로 친다. 기록 연결은 끊지 않는다.
+var ErrProofLimit = errors.New("e2host: evidence checkpoint limit reached")
+
+// ErrRecoveryRequired는 이전 실행의 열린 저널(복구 기록 없음)이 남아 새 실행을 열 수 없다는 뜻이다. 오프라인 운영자 복구
+// (product-e2-recover)가 필요하다. 결과 불명 시도를 숨기지 않으려고 자동으로 풀지 않는다(2026-12-01 사용자 결정).
+// ErrUnavailable로도 보인다.
+var ErrRecoveryRequired = fmt.Errorf("%w: open run needs operator recovery", ErrUnavailable)
+
+// AdmissionStatus는 Host가 지금 새 실행을 열 수 있는지다(읽기 전용, 실행 참조·MAC·시도 ID 같은 값은 싣지 않는다).
+// 회차 시작 전에 막혀 있으면 탐색 비용을 쓰기 전에 시작을 거절하려고 쓴다(2026-12-01 사용자 결정, VAmPI 4·5회차).
+type AdmissionStatus struct {
+	// ActiveRuns는 지금 이 Host에 열린 실행 수다(0이 아니면 새 실행을 열 수 없다).
+	ActiveRuns int `json:"active_runs"`
+	// OpenAllowed는 지금 새 실행을 열 수 있는지다(활성 실행 없음, 남은 저널 검사 통과).
+	OpenAllowed bool `json:"open_allowed"`
+	// RecoveryRequired는 이전 실행의 열린 저널이 남아 운영자 복구가 필요하다는 뜻이다.
+	RecoveryRequired bool `json:"recovery_required"`
+}
 
 // Host는 보관소 접속과 감사 키를 실행 프로세스에 넘기지 않는다.
 type Host struct {
@@ -72,6 +100,9 @@ type ObservationRef struct {
 	CallRef   string `json:"call_ref"`
 	AttemptID string `json:"attempt_id"`
 	Sequence  uint64 `json:"sequence"`
+	// Program is empty for ordinary candidate observations. Only the separate
+	// followup_observed operation accepts a follow-up program attribution.
+	Program e2proxy.ProgramCallKind `json:"program,omitempty"`
 }
 
 // SealCheck는 내준 근거 체크포인트 하나의 봉인 포함 결과다. 같은 저널의 체크포인트라 저널 ID·범위는 Head와 같다.
@@ -170,14 +201,42 @@ func (h *Host) CheckEpoch(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// Admission은 새 실행을 열 수 있는지 본다(Open과 같은 검사, 실행은 만들지 않음). 이전 실행의 열린 저널이 남아 있으면
+// RecoveryRequired, 그 밖에 검사를 통과하지 못하면 오류다.
+func (h *Host) Admission(ctx context.Context) (AdmissionStatus, error) {
+	if h == nil || ctx == nil || ctx.Err() != nil {
+		return AdmissionStatus{}, ErrUnavailable
+	}
+	h.mu.Lock()
+	active := len(h.active)
+	h.mu.Unlock()
+	if active != 0 {
+		return AdmissionStatus{ActiveRuns: active}, nil
+	}
+	h.scanMu.Lock()
+	defer h.scanMu.Unlock()
+	switch err := h.checkRestoredHeads(ctx, false, "", nil); {
+	case err == nil:
+		return AdmissionStatus{OpenAllowed: true}, nil
+	case errors.Is(err, ErrRecoveryRequired):
+		return AdmissionStatus{RecoveryRequired: true}, nil
+	default:
+		return AdmissionStatus{}, err
+	}
+}
+
 func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision string) (*Session, error) {
 	if h == nil || ctx == nil || ctx.Err() != nil || scope.RunRef == "" || policyRevision == "" {
 		return nil, ErrUnavailable
 	}
 	h.scanMu.Lock()
 	defer h.scanMu.Unlock()
-	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다.
-	if h.checkRestoredHeads(ctx, false, "", nil) != nil {
+	// 검증과 새 실행 등록을 직렬화하여 종료 복구와 새 송신이 경합하지 않게 한다. 열린 저널이 남아 운영자 복구가 필요하면
+	// 그 오류(ErrRecoveryRequired, ErrUnavailable로도 보임)를 그대로 돌려준다.
+	if err := h.checkRestoredHeads(ctx, false, "", nil); err != nil {
+		if errors.Is(err, ErrRecoveryRequired) {
+			return nil, ErrRecoveryRequired
+		}
 		return nil, ErrUnavailable
 	}
 	h.mu.Lock()
@@ -240,10 +299,36 @@ func (s *Session) VerifiedAt(ctx context.Context, binding e3contract.RunBinding,
 }
 
 func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
+	if ref.Program != "" {
+		return Verification{}, ErrBindingMismatch
+	}
+	return s.observedAt(ctx, ref, "")
+}
+
+// FollowupObservedAt authenticates one read-only follow-up program result
+// under its fresh plan-bound journal. It cannot verify an ordinary result or
+// an E③ result and does not grant E③ authority.
+func (s *Session) FollowupObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
+	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead {
+		return Verification{}, ErrBindingMismatch
+	}
+	return s.observedAt(ctx, ref, ref.Program)
+}
+
+func (s *Session) observedAt(ctx context.Context, ref ObservationRef, expected e2proxy.ProgramCallKind) (Verification, error) {
 	if s == nil || s.run == nil || ctx == nil || ref.CallRef == "" || ref.AttemptID == "" || ref.Sequence == 0 {
 		return Verification{}, ErrBindingMismatch
 	}
 	r := s.run
+	if expected != "" {
+		caseRef := r.scope.CaseRef
+		if !strings.HasPrefix(caseRef, "followup-") || len(caseRef) != len("followup-")+64 {
+			return Verification{}, ErrBindingMismatch
+		}
+		if digest, err := hex.DecodeString(strings.TrimPrefix(caseRef, "followup-")); err != nil || len(digest) != 32 || hex.EncodeToString(digest) != strings.TrimPrefix(caseRef, "followup-") {
+			return Verification{}, ErrBindingMismatch
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.owner.mu.Lock()
@@ -253,7 +338,12 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		return Verification{}, ErrUnavailable
 	}
 	events, head, err := r.verifiedEvents(ctx)
-	if err != nil || head.Phase != e2checkpoint.Open || !allAttemptsFinished(events) ||
+	// 다른 호출의 시도가 아직 송신 중이어도(intent만 있음) 근거를 낸다. 찾는 결과 행이 그 시도가 끝났다는 근거이고, 내준
+	// 체크포인트는 봉인 때 최종 저널의 앞부분인지 따로 확인한다. 저널 전체가 끝나기를 요구하면 동시 Worker가 있는 회차에서
+	// 근거 조회가 거부되고, 그 거부가 기록 연결을 끊어 송신 중이던 시도의 결과 기록이 실패한다(감사 잠금 → 마감 미확인,
+	// 2026-12-01 crAPI 실제 회차). 짝이 깨진 저널은 지금처럼 거부한다.
+	pending, paired := unfinishedAttempts(events)
+	if err != nil || head.Phase != e2checkpoint.Open || !paired ||
 		head.Checkpoint.Version != e2proxy.JournalVersionV3 || head.Checkpoint.Scope != r.scope {
 		return Verification{}, ErrUnavailable
 	}
@@ -267,15 +357,21 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 		}
 	}
 	if matched.Stage == "" {
+		// 찾는 시도가 송신 중이면(intent만 있음) 결과가 곧 기록된다. 없는 이벤트가 아니라 아직 못 답하는 것이다.
+		for _, attempt := range pending {
+			if attempt == ref.AttemptID {
+				return Verification{}, ErrNotReady
+			}
+		}
 		return Verification{}, ErrEventMissing
 	}
-	if matched.Scope != r.scope || matched.PolicyRevision != r.revision || matched.Program != "" || matched.E3Audit != nil ||
+	if matched.Scope != r.scope || matched.PolicyRevision != r.revision || matched.Program != expected || matched.E3Audit != nil ||
 		matched.Decision != "allowed" || !matched.ForwardAttempted || !matched.ResponseComplete || !matched.AuditComplete ||
 		matched.NotSent || matched.ResponseTruncated {
 		return Verification{}, ErrBindingMismatch
 	}
-	if !r.issue(head.Checkpoint) {
-		return Verification{}, ErrUnavailable
+	if err := r.issue(head.Checkpoint); err != nil {
+		return Verification{}, err
 	}
 	return Verification{Event: matched, Checkpoint: head.Checkpoint}, nil
 }
@@ -302,9 +398,16 @@ func (s *Session) verified(ctx context.Context, binding e3contract.RunBinding, r
 		return e2proxy.Event{}, none, ErrBindingMismatch
 	}
 	events, head, err := r.verifiedEvents(ctx)
-	if err != nil || head.Phase != e2checkpoint.Open || !allAttemptsFinished(events) ||
+	if err != nil || head.Phase != e2checkpoint.Open ||
 		head.Checkpoint.Version != e2proxy.JournalVersionV3 || head.Checkpoint.Scope != r.scope {
 		return e2proxy.Event{}, none, ErrUnavailable
+	}
+	// 확정 결과는 "지금 head의 마지막 E③ 결과"라 송신 중 시도가 있으면 답하지 않는다(더 새 결과가 생길 수 있음). 다만
+	// 그것은 상태이지 무결성 문제가 아니므로 연결을 끊지 않고 ErrNotReady다. 짝이 깨진 저널만 무결성 실패다.
+	if pending, paired := unfinishedAttempts(events); !paired {
+		return e2proxy.Event{}, none, ErrUnavailable
+	} else if len(pending) != 0 {
+		return e2proxy.Event{}, none, ErrNotReady
 	}
 	var latest e2proxy.Event
 	for _, event := range events {
@@ -323,31 +426,32 @@ func (s *Session) verified(ctx context.Context, binding e3contract.RunBinding, r
 		latest.E3Audit.E3.Policy != binding.Policy {
 		return e2proxy.Event{}, none, ErrBindingMismatch
 	}
-	if !r.issue(head.Checkpoint) {
-		return e2proxy.Event{}, none, ErrUnavailable
+	if err := r.issue(head.Checkpoint); err != nil {
+		return e2proxy.Event{}, none, err
 	}
 	return latest, head.Checkpoint, nil
 }
 
 // issue는 내줄 체크포인트를 봉인 확인 목록에 넣는다. 같은 head면 한 번만 넣고, 상한을 넘는 새 체크포인트는 내주지
 // 않는다(봉인 때 확인하지 못할 근거를 주지 않는다). 목록은 내주기 전에 Host 볼륨에 남겨, 연결이 끊겨 Host가
-// interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다.
-func (r *run) issue(checkpoint e2proxy.JournalCheckpoint) bool {
+// interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다. 상한에 닿으면
+// ErrProofLimit(연결 유지), 목록을 남기지 못하면 ErrUnavailable(Host 저장 장애)이다.
+func (r *run) issue(checkpoint e2proxy.JournalCheckpoint) error {
 	for _, issued := range r.issued {
 		if issued == checkpoint {
-			return true
+			return nil
 		}
 	}
 	if len(r.issued) >= maxSealChecks {
-		return false
+		return ErrProofLimit
 	}
 	next := append(append([]e2proxy.JournalCheckpoint(nil), r.issued...), checkpoint)
 	data, err := json.Marshal(issuedRecord{Version: issuedVersion, Checkpoints: next})
 	if err != nil || writePrivateFile(r.directory, issuedFile, data) != nil {
-		return false
+		return ErrUnavailable
 	}
 	r.issued = next
-	return true
+	return nil
 }
 
 type issuedRecord struct {

@@ -72,6 +72,7 @@ import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
 import { SelectedVerificationCard } from "./candidateVerificationView";
 import { AssetGraphTab } from "./coverageGraphView";
@@ -91,7 +92,6 @@ import {
   useSavedApprovals,
 } from "./savedApprovals";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
-import { TaskActivity } from "./TaskActivity";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
@@ -362,9 +362,7 @@ function LiveCandidates({
   const failed = !!poll.error && !closed;
   // 결과 불명 · 상태 미확인으로 읽기를 멈췄을 때 남은 목록도 마지막으로 읽은 것이다
   const stale = !!page && (failed || closed || idle !== null);
-  const bySev = SEV_LEVELS.map((v) => [v, list.filter((c) => c.suggestedSeverity === v).length] as const).filter(
-    ([v, n]) => v !== "info" || n > 0,
-  );
+  const bySev = SEV_LEVELS.map((v) => [v, list.filter((c) => c.suggestedSeverity === v).length] as const);
   const noSev = list.filter((c) => !c.suggestedSeverity).length;
   let lead: ReactNode = null;
   if (idle === "prestart") lead = <p className={s.empty}>점검 시작이 확인되면 취약점을 읽습니다.</p>;
@@ -459,8 +457,8 @@ function LiveCandidates({
   );
 }
 
-/** 후보 추정 등급 순서(집계 띠). 정보성은 있을 때만 보인다. */
-const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low", "info"];
+/** 후보 추정 등급 순서(집계 띠). 정보성(info)은 화면에 두지 않는다 — 등급 없음(위험도 미평가)에 센다(사용자 12/02) */
+const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low"];
 
 /**
  * 점검 진행 상태 카드의 모델 사용량 한 줄 (입 · 출 칩, 사용자 11/17 '입출만'). 출처는 이 진단의 전송 통제 예산 기록
@@ -1028,12 +1026,16 @@ export function UrlLiveLive() {
           {ended && !savedTask ? <p className={s.empty}>결과 저장이 확인되면 발견 목록이 여기에 나옵니다.</p> : null}
           {a.message ? <p role="status">{a.message}</p> : null}
           {a.unresolved ? <p role="alert">결정 결과 불명 · 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
-          {/* 활동 기록(탐색 흐름 활동 · 워커 콘솔)은 두지 않는다(사용자 11/17): 서버가 도구 입출력 · 모델 글이 비밀을 품을 수
-              있어 원문 대신 고정 문장만 준다(diagnosisflow postgres.go publicActivity) — 보여 줄 내용이 없다.
-              흐름이 없는 점검만 점검 중에 서버 진단 활동(#642 TaskActivity, product-run-list.md 인계 5, #661 이경준 리뷰)을
-              둔다 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
-          {!job.input.workflow_mode && !ended && job.task_id && verified ? (
-            <TaskActivity key={job.task_id} taskId={job.task_id} enabled={visible} />
+          {/* 에이전트 활동(사용자 12/01, 이동찬 승인): 점검 중에 계획 · 작업자가 하는 일을 줄로 따라 본다. 서버 공개 활동이
+              종류 · 도구 이름 · 한 줄 요약을 준다(계약 public-activity — 11/17 엔 고정 문장뿐이라 뺐던 칸). 작업(task)이
+              생긴 뒤 점검 중에만 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
+          {!ended && job.task_id && verified ? (
+            <AgentActivity
+              key={job.task_id}
+              taskId={job.task_id}
+              enabled={visible}
+              titleOf={(intent) => planTitle(Number(intent))}
+            />
           ) : null}
         </div>
         {/* 오른쪽 진행 요약: 서버가 점검 중에 주는 값만(전송 통제 · 탐색 현황 · 커버리지 · 점검 정보).
@@ -1158,8 +1160,8 @@ export function UrlLiveLive() {
 
 /** 목록 순서: 확정 → 검토 필요 → 미실행 → 결과 불명 → 정상 대조. */
 export const ORDER: readonly DiagnosticOutcome[] = ["confirmed", "review", "not_executed", "unknown", "negative"];
-/** 심각도 순서. 정보성도 집계하며 미평가와 구분한다. */
-const SEV_KEYS: readonly SevKey[] = ["crit", "hi", "mid", "lo", "info"];
+/** 심각도 순서. 정보성(info)은 화면에 두지 않아 미평가에 든다(사용자 12/02) */
+const SEV_KEYS: readonly SevKey[] = ["crit", "hi", "mid", "lo"];
 /** 위험도 딱지. 서버가 심각도를 주지 않았으면 "등급 없음". */
 export function Sev({ e }: { e: RemediationEntry }) {
   const k = sevKey(entrySeverity(e) ?? "");
@@ -1553,7 +1555,7 @@ export function FindingPage({
  * 보고서 발견 목록 위험도 거르기 값: 전체 · 심각 · 높음 · 중간 · 낮음. '등급 없음'(서버가 심각도를 안 줌)은 거르기로 두지 않는다
  * (사용자 11/17) — 그런 줄은 전체(거르기 안 함)에서 본다. 화면에 '전체' 칸은 두지 않고 고른 등급을 다시 누르면 전체(11/18).
  */
-export type SevFilter = "all" | SevKey;
+export type SevFilter = "all" | SevKey | "none";
 /** 보고서 발견 목록 정렬: 판정 순(기본) · 위험도 순 · 발견 시각 최신 순 · 오래된 순. */
 export type EntryOrder = "verdict" | "sev" | "new" | "old";
 // 위험도는 #666 entrySeverity 기준(확정 등급 · 근거 있는 후보 예상 등급만, 나머지는 미평가)
@@ -1593,7 +1595,8 @@ const SEV_FILTERS: ReadonlyArray<readonly [SevFilter, string]> = [
   ["hi", "높음"],
   ["mid", "중간"],
   ["lo", "낮음"],
-  ["info", "정보성"],
+  // 위험도가 매겨지지 않은 줄도 따로 골라 볼 수 있게(사용자 12/01 — 목록에 섞여 있는데 거르기에는 없었다)
+  ["none", "위험도 미평가"],
 ];
 
 /** 목록 줄 안에 넣는 글: 줄바꿈을 띄어쓰기로(목록이 깨지지 않게). 서버 글은 가리지 않는다(DLP 폐기). */
@@ -1797,8 +1800,11 @@ const R_TABS = [
   ["doc", "보고서"],
   // 끝난 점검의 승인 · 거부 기록(사용자 11/26) — 기록이 있을 때만(showApprovalTab)
   ["approvals", "승인 기록"],
-  // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 저장된 조치가 있을 때만
+  // 이행점검(사용자 11/26, 이동찬 구상): 이 점검 뒤에 같은 대상으로 돌린 점검들의 조치별 판정 — 탭은 늘 두고, 저장된 조치가 없으면
+  // 탭 안에 빈 안내(사용자 12/01: 취약점 없는 보고서에서 탭이 통째로 없으면 헷갈림)
   ["followup", "이행점검"],
+  // 끝난 점검의 에이전트 활동 기록(사용자 12/01): 점검 중에 보던 계획 · 작업 기록을 저장본으로 다시 본다
+  ["activity", "에이전트 활동"],
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
 
@@ -1842,9 +1848,7 @@ export function UrlReportLive() {
     openInsp,
     rem.error ? undefined : rem.data?.entries,
   );
-  const rTabs = R_TABS.filter(
-    ([k]) => (k !== "approvals" || showApprovalTab(savedAp)) && (k !== "followup" || fu.showTab),
-  );
+  const rTabs = R_TABS.filter(([k]) => k !== "approvals" || showApprovalTab(savedAp));
   const { confirmed: productConfirmed, notice: productConfirmationNotice } = productConfirmationSummary(verdicts);
   // 저장된 실행 기록(diagnosis-run)은 보고서에서 더 쓰지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
   // 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청)를 보고서에도(사용자 11/25). 보고서는 끝난 점검이라 전송 기록을
@@ -2145,7 +2149,7 @@ export function UrlReportLive() {
                     {k === "approvals" && savedAp.data ? (
                       <span className={s.c}>{savedAp.data.approvals.length}</span>
                     ) : null}
-                    {k === "followup" && fu.count ? <span className={s.c}>{fu.count}</span> : null}
+                    {k === "followup" && fu.count !== null ? <span className={s.c}>{fu.count}</span> : null}
                   </button>
                 ))}
               </div>
@@ -2208,6 +2212,17 @@ export function UrlReportLive() {
               </div>
               <div role="tabpanel" id="rp-followup" aria-label="이행점검" hidden={tab !== "followup"}>
                 {fuMode ? fu.body : null}
+              </div>
+              <div role="tabpanel" id="rp-activity" aria-label="에이전트 활동" hidden={tab !== "activity"}>
+                {/* 탭을 열 때만 읽는다(기록이 길 수 있다) */}
+                {tab === "activity" ? (
+                  <SavedAgentActivity
+                    key={taskId}
+                    taskId={taskId}
+                    enabled={visible}
+                    titleOf={(intent) => flow?.plan?.find((p) => p.id === Number(intent))?.title}
+                  />
+                ) : null}
               </div>
             </section>
           </div>

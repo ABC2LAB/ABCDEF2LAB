@@ -235,7 +235,11 @@ API 응답 mock이나 사전 task/intent 준비를 성공 근거로 삼지 않�
 - 설치된 전용 Chrome CDP·Node·script/output 경로를 ARTEX_FIRST_DIAGNOSIS_BROWSER_*에 명시하고
   go test -p 1 ./server -run '^TestFirstDiagnosisURLBrowserIndependentProcessesOwnedPostgres$' -count=1 -v
 - 구체 fixture 설정과 프로세스 수명은 [native 시험](../server/first_diagnosis_url_process_linux_test.go),
-  UI PR의 server/first_diagnosis_url_browser_process_linux_test.go와 scripts/url-diagnosis-browser.cjs를 따른다.
+  server/first_diagnosis_url_browser_process_linux_test.go와 브라우저 대본(작업대 scripts/workbench-url-diagnosis-browser.cjs ·
+  제품 scripts/product-diagnosis-browser.cjs)을 따른다. 옛 팀 화면 대본 scripts/url-diagnosis-browser.cjs는 지금 화면에 없는
+  로그인 칸을 기다려 지웠다.
+  다만 두 대본도 화면 개편 뒤 단계 전체를 다시 맞추지 않아, 지금 화면에 없는 글(예: '서버가 확인한 승인 범위' · '진단 시작' ·
+  '확인된 비용')을 기다린다(2026-11-30 정적 대조, 실제 브라우저 수용은 돌리지 않음). 수용 시험 전에 현재 화면에 맞춰야 한다.
 
 ### 동시 Worker와 추가 안전 경계 회귀
 
@@ -415,8 +419,9 @@ E② 실행 자원(러너·샌드박스·E² 송신)뿐이다. 다른 컨테이�
 
 URL v2 공개 관리 API는 영속 준비 영수증에 결속한 같은 운영자의 task에만
 `POST /api/tasks/{id}/control`의 `pause`·`resume`을 전달한다. chat·steer·rerun·설정 API는 열지 않는다.
-활동 조회·history·stream·seq 상세는 task를 명시해야 한다. 상속된 다른 task 의도 세션은 열지 않으며,
-원문 명령·도구 인자·모델 문장·자격·metadata는 공개 활동 응답에 포함하지 않는다. 스트림은 즉시
+활동 조회·history·stream·seq 상세는 task를 명시해야 한다. 상속된 다른 task 의도 세션은 열지 않는다.
+공개 활동 응답은 종류·도구 이름·한 줄 요약만 싣고(2026-12-01, `docs/contracts/public-activity.md`), 상세 원문
+(도구 인자 전체·출력 전체·프롬프트)·metadata·토큰 수와 보호 값이 걸린 줄의 요약은 포함하지 않는다. 스트림은 즉시
 flush하며 매 이벤트에서 인증·결속을 재검사한다. 현재 스트림은 준비 HTTP 요청마다 **최대 5초**이며
 API·backend WriteTimeout은 10초다. 요청 종료 뒤 클라이언트가 커서로 다시 연결한다.
 preparation-only 내부 서버 차단은 유지한다.
@@ -456,10 +461,29 @@ preparation-only 내부 서버 차단은 유지한다.
 | `release_pending_restart` | 운영자 해제를 기록했고 준비 서비스 재기동·경계 확인 대기 | 재기동 뒤 다시 조회 |
 | `recovery_unsupported` | 이 설치·회차에서 재기동형 해제를 쓸 수 없음(재기동 증거·활동 조회 없음) | 운영자 수동 복구(위 전체 재기동 절차) |
 | `multiple_blockers` | 둘 이상의 작업이 새 시작을 막음 | 운영자 확인 |
+| `e2_host_recovery_required` | E② 감사 Host에 이전 회차의 열린 기록(결과 불명 시도)이 남아 새 회차의 전송 통제 실행을 열 수 없음(2026-12-01) | "E② 복구 필요" 안내. 운영자 오프라인 E② 복구(`product-e2-recover`) 뒤 다시 시작. 멈춘 작업 해제로는 풀리지 않음 |
+| `e2_host_unavailable` | E② 감사 Host에 새 실행을 열 수 있는지 묻지 못했거나 다른 실행이 Host를 쥐고 있음(2026-12-01) | 잠시 뒤 다시 시작, 계속되면 운영자에게 알림(Host 컨테이너 상태 확인) |
 
 대응: 해제 판단 `job_running` → 준비·실행 중이면 `run_active`, 끝 상태 게시 뒤 반환 전이면 `run_stopping`.
 `stopping`은 해제 가능 전까지 `run_stopping`(활동이 최근이거나 증거가 없어도 정상 중지일 수 있음). `unknown`은
 `not_quiet` → `closure_unconfirmed`, `unsupported` → `recovery_unsupported`. 해제 가능(`eligible`) → `release_available`,
 `pending_restart` → `release_pending_restart`, `other_active` → `multiple_blockers`. E② Host의 미완료 intent 복구와는
-다른 장치다(준비 서비스의 재기동형 해제만 다룬다). 보호 IPC 응답 검사는 `busy_reason`을 Start의 `busy`에만, 닫힌 목록 값으로만
+다른 장치다(준비 서비스의 재기동형 해제만 다룬다).
+
+E② 사유 둘은 해제 판단이 아니라 E② 감사 Host 상태에서 고른다(2026-12-01 사용자 결정). 시작 검사(예산·실행 횟수)를 다 통과한
+뒤, 시작 기록을 남기기 직전에 그 실행이 쓸 Host 소켓에 `status` 연산(읽기 전용, 실행을 열지 않음)으로 묻는다. Host를 쓰지
+않는 실행(소켓 없음)은 묻지 않는다. 막혀 있으면 시작 기록을 남기지 않으므로 초안은 그대로 시작할 수 있고 실행 횟수도 쓰지
+않는다. 이전 회차가 Host를 막은 채 끝나면 다음 회차가 탐색 비용만 쓰고 진단 첫 의도에서 실패하던 것(VAmPI 4·5회차)을
+시작 전에 막는다. 열린 기록을 자동으로 풀지는 않는다(결과 불명 시도를 숨기지 않으려고 오프라인 복구 유지).
+
+운영자 해제 상태·결과(`GET`·`POST /api/product/preparation/release`의 `release`)에는 `e2_host_recovery_required`(불리언,
+참일 때만 칸이 있음)가 실린다. 뜻은 "E② 감사 Host에 이전 회차의 열린 기록이 남아 오프라인 E② 복구가 따로 필요함"이다. 멈춘
+작업 해제는 준비 서비스만 다시 띄우고 Host 기록은 풀지 않으므로, 해제가 끝나도 이 칸이 참이면 새 시작은
+`e2_host_recovery_required`로 거절된다. 제품 설치이고 Host 소켓이 있을 때만 묻고, 묻지 못하면 칸이 없다(거짓). 보호 IPC 응답 검사는 `busy_reason`을 Start의 `busy`에만, 닫힌 목록 값으로만
 받는다. 웹은 `ApiError.busyReason`과 `urlBusyReason()`으로 읽는다(목록 밖이면 없음으로 본다).
+
+화면(2026-12-01): 두 Host 사유는 새 점검 시작 안내에 사유별 문구로 나온다(`urlBusyReasonLabels`) — `e2_host_recovery_required`는
+"E② 복구 필요"로 시작해 운영자의 오프라인 E② 복구가 필요하고 멈춘 작업 해제로는 풀리지 않는다고 말한다. 화면의 사유 목록은
+서버 목록(`diagnosisprep/start_refusal.go`)과 같아야 하며 시험이 견준다. 해제 칸(`e2_host_recovery_required`)이 참이면 새 점검
+화면의 [멈춘 작업 해제] 상자가 "E② 복구 필요"와 복구 도구 이름 · 절차 문서를 같이 보인다 — 막는 작업이 없어도, 해제 재시작을
+기다리는 동안에도, 해제를 마친 뒤에도 보인다(해제 결과의 칸을 받아 둔다). 화면에 복구 버튼은 없다.

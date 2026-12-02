@@ -113,13 +113,15 @@ func TestToolProfileMatchesOriginalToolLists(t *testing.T) {
 	if got := profileToolNames(worker); got != want || len(graph) != 6 || worker[0] != e2Bash || worker[len(worker)-1] != candidate {
 		t.Fatalf("worker tools=%s want=%s", got, want)
 	}
-	// 프로필 도입 전 Planner 필터의 13개 이름에 C26 목표 도구(prove_goal·goal_met)·add_task_scope와 C27 작업 제어
+	// 프로필 도입 전 Planner 필터의 13개 이름에 C26 목표 도구(prove_goal)·add_task_scope와 C27 작업 제어
 	// (kill_work·steer_work)를 더한 목록이다. 순서는 PlannerTools 순서다. report_finding·add_company_scope는 아직 없다.
+	// goal_met은 원본 기본값처럼 빠진다(12/1 crAPI: 기다림을 goal_met으로 내 회차가 끝남). 원본 목록에는 남아 있어야
+	// 이 시험이 "프로필이 뺐다"를 본다.
 	previous := map[string]bool{
 		"graph_overview": true, "list_findings": true, "list_facts": true, "node_detail": true,
 		"expand_digest": true, "get_worker_output": true, "get_worker_trace": true,
 		"search_all_worker_traces": true, "list_goals": true, "add_intent": true,
-		"prove_goal": true, "goal_met": true, "kill_work": true, "steer_work": true,
+		"prove_goal": true, "kill_work": true, "steer_work": true,
 		"list_companies": true, "list_assets": true, "add_task_scope": true, "list_untested_assets": true,
 	}
 	for _, coverage := range []bool{true, false} {
@@ -134,6 +136,13 @@ func TestToolProfileMatchesOriginalToolLists(t *testing.T) {
 		planner, err := diagnosisPlannerProfile.selectTools(plannerBase, nil, nil)
 		if err != nil || profileToolNames(planner) != profileToolNames(want) || len(want) < 12 {
 			t.Fatalf("coverage=%v planner=%s want=%s err=%v", coverage, profileToolNames(planner), profileToolNames(want), err)
+		}
+		baseHasGoalMet := false
+		for _, tool := range plannerBase {
+			baseHasGoalMet = baseHasGoalMet || tool.Name() == "goal_met"
+		}
+		if !baseHasGoalMet || strings.Contains(","+profileToolNames(planner)+",", ",goal_met,") {
+			t.Fatalf("coverage=%v goal_met: 원본에 있음=%v 진단 Planner=%s", coverage, baseHasGoalMet, profileToolNames(planner))
 		}
 	}
 }

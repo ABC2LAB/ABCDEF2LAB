@@ -108,7 +108,9 @@ func firstDiagnosisHTTPModelConfig(options FirstDiagnosisHTTPStartOptions) (Firs
 // 판정이다(CLAUDE.md 규칙 2, C14). 인증 칸이 없는 정책(익명 실행)은 외부 모델이어도 받는다. 호스트 생성(NewFirstDiagnosisHTTPHost)과
 // FirstDiagnosisHTTPHostAdmits가 같이 쓴다.
 func firstDiagnosisHTTPPolicyAllowed(policy E2HTTPFilePolicy, cfg FirstDiagnosisHTTPHostConfig) bool {
-	return policy.Auth == nil || !cfg.ExternalModel || cfg.ExternalTestAccounts
+	// The program-only remediation follow-up has no Planner, Worker, or model
+	// request budget. Its learned login never becomes model input.
+	return policy.FollowupOnly && validE2HTTPFollowupPolicy(policy) || policy.Auth == nil || !cfg.ExternalModel || cfg.ExternalTestAccounts
 }
 
 // FirstDiagnosisHTTPHostAdmits는 이 시작 옵션으로 만들 호스트가 정책을 받는지 미리 본다. 외부 API 여부는 StartFirstDiagnosisHTTP와

@@ -546,7 +546,8 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
         .getAllByText(/^\/(api\/admin\/\*|logout)$/)
         .map((x) => x.textContent),
     ).toEqual(["/api/admin/*", "/logout"]);
-    expect(box).toHaveTextContent("탐색 · 진단에서 아예 보내지 않아 아래 목록에 없을 수 있습니다");
+    // 안내 문장은 두지 않는다(사용자 12/01) — 뺀 경로만 보인다
+    expect(within(box).queryByText(/아래 목록에 없을 수 있습니다/)).toBeNull();
   });
 
   it("발견한 API: 아직 안 나온 묶음 · 거르기별 빈 글 · 로그인 범례 자리 · 경로 상세의 요청 횟수 · 기능 자리 (시안 v24 · v32)", () => {
@@ -1098,7 +1099,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getByText("/api/products/{id}")).toBeInTheDocument();
     expect(within(box).getByText(/값을 가린 경로 틀/)).toBeInTheDocument();
     expect(within(box).getAllByText(/헤더 · 본문 저장 안 함/)).toHaveLength(2);
-    expect(within(box).getAllByText(/헤더 · 본문 · 크기 · 경로 원문을 저장하지 않아요/)).toHaveLength(2);
+    expect(within(box).getAllByText(/헤더 · 본문 · 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
@@ -1199,12 +1200,12 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       at: "2026-11-11T01:00:01Z",
       kind: index === 1 ? "auth_prep" : "request",
       method: index === 1 ? "POST" : "GET",
-      path: index === 1 ? "/login" : `/api/items/{id}`,
+      path: index === 1 ? "/login" : `/api/items/${index}00`,
       status: 200,
       call_ref: `call-${index}`,
       attempt_id: attempt,
       index,
-      path_detail_state: "pattern_only",
+      path_detail_state: "exact",
     });
     vi.mocked(e2req.readE2Requests).mockImplementation(async (_t, cursor) =>
       cursor === null
@@ -1212,33 +1213,55 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
             rows: [
               r(1, A1),
               { ...r(2, A1), kind: "login_contrast", path: "/{too_long}", path_detail_state: "unavailable" },
+              { ...r(3, A1), path: "/{protected}", path_detail_state: "unavailable" },
+              { ...r(4, A1), path: "/api/items/{id}", path_detail_state: "pattern_only" },
             ],
-            total: 3,
-            next_cursor: 2,
+            total: 5,
+            next_cursor: 4,
           }
-        : { rows: [r(5, A2)], total: 3, next_cursor: null },
+        : { rows: [r(5, A2)], total: 5, next_cursor: null },
     );
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
       ok: true,
-      detail: { ...detail(A2), call_ref: "call-5", index: 5 },
+      detail: {
+        ...detail(A2),
+        call_ref: "call-5",
+        index: 5,
+        path_pattern: "/api/items/500",
+        path_detail_state: "exact",
+      },
     });
     mount([]);
     fireEvent.click(screen.getByRole("radio", { name: /진단 요청 전체/ }));
-    const all = await screen.findByText("2 / 3건");
+    const all = await screen.findByText("4 / 5건");
     expect(all).toBeInTheDocument();
     const list = document.getElementById("cReqLog") as HTMLElement;
     expect(within(list).getByText("프로그램 로그인")).toBeInTheDocument();
-    // 틀이 없는 경로는 지어내지 않고 '경로 틀 없음', 대조 요청은 프로그램 요청으로(#963 계약)
-    expect(within(list).getByText("경로 틀 없음")).toHaveAttribute("title", "경로가 너무 길어 틀로 남기지 않았어요");
+    // 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로, 대조 요청은 프로그램 요청으로(#963 계약)
+    expect(within(list).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
+      "title",
+      "경로가 너무 길어 원문을 남기지 않았어요",
+    );
+    expect(within(list).getByText("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
+    expect(within(list).getByText("/login").closest("[title]")).toHaveAttribute("title", "실제 요청 경로 원문");
+    expect(
+      within(list)
+        .getByText(/\/api\/items\//)
+        .closest("[title]"),
+    ).toHaveAttribute("title", expect.stringMatching(/이전 기록이라 값을 가린 경로 틀/));
     expect(within(list).getByText("프로그램 대조 요청")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
-    expect(await screen.findByText("3 / 3건")).toBeInTheDocument();
+    expect(await screen.findByText("5 / 5건")).toBeInTheDocument();
+    expect(within(list).getByText("/api/items/500")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
-    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 2]);
+    expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
     fireEvent.click(within(list).getByRole("button", { name: /#5/ }));
     const aside = screen.getByRole("complementary", { name: "기록 상세" });
     expect(within(aside).getByText(/진단 요청 전체 ·/)).toBeInTheDocument();
     expect(await within(aside).findByText("허용")).toBeInTheDocument();
+    // 상세도 목록과 같은 원문 경로를 보인다
+    expect(within(aside).getAllByText("/api/items/500").length).toBeGreaterThan(0);
+    expect(within(aside).getByText("실제 요청 경로 원문")).toBeInTheDocument();
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-5", A2]);
   });
 
@@ -1953,10 +1976,9 @@ describe("점검 진행", () => {
     await waitFor(() => expect(stat("발견한 취약점")).toHaveTextContent(/^발견한 취약점3심각 · 높음 1$/));
     await waitFor(() => expect(stat("확인 필요")).toHaveTextContent(/^확인 필요2승인 대기$/));
     expect(stat("확인 필요").className).toMatch(/warn/);
-    // 계획 단계 목록 · '계획 보기/접기'는 없다(완료 수만 숫자 칸에), 서버 진단 활동 칸도 없다 (사용자 11/17)
+    // 계획 단계 목록 · '계획 보기/접기'는 없다(완료 수만 숫자 칸에, 사용자 11/17)
     expect(document.getElementById("lPlan")).toBeNull();
     expect(within(card).queryByRole("button", { name: /계획 (보기|접기)/ })).toBeNull();
-    expect(screen.queryByRole("region", { name: "서버 진단 활동" })).toBeNull();
     // 승인 요청 줄 = 메서드 · 경로 · 계획 제목 · 상태 · 받은 시각(사용자 11/24). 대기 요청은 처음부터 펼쳐 미리보기 · 승인/거부가
     // 바로 보이고, 여러 개여도 먼저 온 하나만 그 자리에(사용자 11/25) — 남은 수는 머리 '대기 n'. 줄을 누르면 접힌다
     const decide = await screen.findByRole("region", { name: "승인 요청" });
@@ -1984,7 +2006,7 @@ describe("점검 진행", () => {
     const finds = screen.getByRole("region", { name: "발견한 취약점" });
     // 후보 분포는 확정 분포처럼 읽히지 않게 앞에 '검토 필요'(#917 리뷰 P3)
     expect(finds.querySelector("[class*=vbar]")).toHaveTextContent(
-      /^검토 필요심각 0높음 1중간 0낮음 0정보성 1위험도 미평가 1$/,
+      /^검토 필요심각 0높음 1중간 0낮음 0위험도 미평가 2$/,
     );
     expect(within(finds).getByText("3건 · 최근 순")).toBeInTheDocument();
     expect(within(finds).getByText(/검증 전 취약점입니다/)).toBeInTheDocument();
@@ -1992,7 +2014,8 @@ describe("점검 진행", () => {
     expect(rows.map((r) => r.textContent?.replace(/\d{2}:\d{2}:\d{2}/, "HH:MM:SS"))).toEqual([
       "높음취약점 #12관측 HH:MM:SS · 검토 필요",
       "위험도 미평가취약점 #11관측 HH:MM:SS · 검토 필요",
-      "정보성취약점 #9관측 HH:MM:SS · 검토 필요",
+      // 정보성(info)으로 온 후보는 줄은 그대로, 딱지는 위험도 미평가(사용자 12/02)
+      "위험도 미평가취약점 #9관측 HH:MM:SS · 검토 필요",
     ]);
     // 목록 응답엔 제목 · 경로 · 증거가 없어 줄은 그대로 두고, 누르면 오른쪽에 보고서 자료로 상세를 띄운다(사용자 11/23)
     expect(within(finds).queryAllByRole("button")).toHaveLength(3);

@@ -150,11 +150,63 @@ it("상세 조회: 모양이 틀린 응답은 오류로(값을 보이지 않음)
   await expect(readE2RequestDetail("42", "bad/ref", A1)).rejects.toThrow();
 });
 
-it("경로 표시: 값을 가린 틀 · 정확한 경로 · 틀 없음(기록 안 됨 / 너무 김)을 가른다", () => {
-  expect(pathDetailText("pattern_only", "/users/{id}")).toMatch(/값을 가린 경로 틀/);
-  expect(pathDetailText("exact", "/users/1")).toBe("정확한 경로");
-  expect(pathDetailText("unavailable", "/{too_long}")).toBe("경로가 너무 길어 틀로 남기지 않았어요");
-  expect(pathDetailText("unavailable")).toBe("이 시도의 경로 틀이 기록되지 않았어요");
+it("경로 표시: 원문 · 이전 기록의 가린 틀 · 원문 없음(기록 안 됨 / 너무 김 / 보호 값)을 가른다", () => {
+  expect(pathDetailText("exact", "/users/123")).toBe("실제 요청 경로 원문");
+  expect(pathDetailText("pattern_only", "/users/{id}")).toMatch(/이전 기록이라 값을 가린 경로 틀/);
+  expect(pathDetailText("unavailable", "/{too_long}")).toBe("경로가 너무 길어 원문을 남기지 않았어요");
+  expect(pathDetailText("unavailable", "/{protected}")).toMatch(/보호 값\(제어 비밀 · E③ 표식\)/);
+  expect(pathDetailText("unavailable")).toBe("이 시도의 경로가 기록되지 않았어요");
+});
+
+it("원문 경로: 서로 다른 실제 경로를 그대로 읽고, 목록과 상세가 같은 값을 준다", () => {
+  const p = parseE2Requests(
+    page({
+      rows: [
+        row(3, { path: "/users/123", path_detail_state: "exact" }),
+        row(7, { path: "/users/456", path_detail_state: "exact", attempt_id: A2 }),
+      ],
+    }),
+  );
+  expect(p.rows.map((r) => [r.path, r.path_detail_state])).toEqual([
+    ["/users/123", "exact"],
+    ["/users/456", "exact"],
+  ]);
+  const long = `/${"x".repeat(2047)}`;
+  expect(parseE2Requests(page({ rows: [row(3, { path: long, path_detail_state: "exact" })] })).rows[0].path).toBe(long);
+  const d = parseE2RequestDetail(
+    detail({ path_pattern: "/files/a%2Fb/%E2%9C%93", path_detail_state: "exact" }),
+    "call-3",
+    A1,
+  );
+  expect(d.path_pattern).toBe("/files/a%2Fb/%E2%9C%93");
+});
+
+it.each([
+  ["query", "/users/1?x=1"],
+  ["fragment", "/users/1#x"],
+  ["공백", "/users/1 x"],
+  ["제어 문자", "/users/1\u0000"],
+  ["역슬래시", "/users\\1"],
+  ["슬래시로 시작 안 함", "users/1"],
+  ["상한 넘음", `/${"x".repeat(2048)}`],
+  ["원문에 가림 표식", "/users/{id}"],
+  ["잘못된 percent 인코딩", "/users/%broken"],
+])("경로 칸: %s 이면 받지 않는다", (_name, bad) => {
+  expect(() => parseE2Requests(page({ rows: [row(3, { path: bad, path_detail_state: "exact" })] }))).toThrow();
+  expect(() => parseE2RequestDetail(detail({ path_pattern: bad, path_detail_state: "exact" }), "call-3", A1)).toThrow();
+});
+
+it("상태와 경로의 짝이 어긋난 응답은 세부 수준을 잘못 붙이지 않는다", () => {
+  for (const bad of [
+    { path: "/users/123", path_detail_state: "unavailable" },
+    { path: "/{id}", path_detail_state: "exact" },
+    { path: undefined, path_detail_state: "exact" },
+  ]) {
+    expect(() => parseE2Requests(page({ rows: [row(3, bad)] }))).toThrow();
+    expect(() =>
+      parseE2RequestDetail(detail({ path_pattern: bad.path, path_detail_state: bad.path_detail_state }), "call-3", A1),
+    ).toThrow();
+  }
 });
 
 // 계약 §4.1: "화면은 상태 필드가 없는 이전 서버 응답도 받는다"(1bb6f386 이전 서버)

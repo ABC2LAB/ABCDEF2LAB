@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 작업대(/workbench) URL v2 실브라우저 수용 드라이버. 실제 Chrome CDP·Next·Go v2 API만 쓰고 응답 본문을 위조하거나
-// UI 내부 상태를 바꾸지 않는다. 단계 · 출력 계약은 scripts/url-diagnosis-browser.cjs(팀 화면)와 같아서
+// UI 내부 상태를 바꾸지 않는다. 단계 · 출력 계약은 제품 대본 scripts/product-diagnosis-browser.cjs와 같아서
 // 같은 Go 하네스(TestFirstDiagnosisURLBrowserIndependentProcessesOwnedPostgres)에
 // ARTEX_FIRST_DIAGNOSIS_BROWSER_SCRIPT 로 이 파일을 넘기면 작업대 화면으로 같은 실제 흐름을 검증한다.
 const fs = require("node:fs");
