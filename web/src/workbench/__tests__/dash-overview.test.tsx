@@ -601,34 +601,34 @@ it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 �
   expect(useFindingPick.getState()).toEqual({ task: null, entry: null });
 });
 
-it("위험도 미평가 후보를 뺀 수라는 것을 한 줄로 알린다 — 빼는 것은 보고서 항목(모델 후보)뿐이라 취약점 목록을 가리키고, 뺀 줄이 없으면 두지 않는다(#1040 이경준 리뷰 P3 · 12/02)", () => {
+it("위험도 미평가를 뺀 수라는 것을 한 줄로 알린다 — 뺀 줄이 실제로 있는 곳을 말하고, 뺀 줄이 없으면 두지 않는다(#1040 이경준 리뷰 P3 · 12/02)", () => {
   const candidate = (k: string) => vuln(k, "r", "none", "x");
-  // 확정 단계 판정 줄(항목 ID 없음)은 보고서 취약점 목록에 없다 — 빼지 않으니 안내가 틀린 곳을 가리킬 일도 없다
+  // 확정 단계 판정 줄(항목 ID 없음)은 보고서 취약점 목록에 없다 — '제품 확정 단계 판정' 칸에 있다
   const program = (k: string, verdict: Vuln["verdict"]) => vuln(k, verdict, "none", "x", { entry: null });
   expect(unratedNoteText([])).toBeNull();
-  expect(
-    unratedNoteText([
-      vuln("a", "c", "hi", "x"),
-      vuln("f", "c", "none", "x"),
-      program("p", "c"),
-      program("s", "r"),
-      program("d", "u"),
-    ]),
-  ).toBeNull();
-  const note = unratedNoteText([
+  // 위험도가 있는 줄 · 미평가인 확정(프로그램 확정)은 빼지 않으니 안내도 없다
+  expect(unratedNoteText([vuln("a", "c", "hi", "x"), program("p", "c"), vuln("f", "c", "none", "x")])).toBeNull();
+  const listed = unratedNoteText([
     candidate("a"),
     candidate("b"),
     vuln("u", "u", "none", "x"),
     vuln("h", "c", "hi", "x"),
-    program("s", "r"),
   ]);
-  expect(note).toMatch(
-    /위험도 미평가 후보 3건\(검토 필요 · 판단 불가\)은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요/,
+  expect(listed).toMatch(
+    /위험도 미평가 3건\(검토 필요 · 판단 불가\)은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요/,
   );
-  expect(note).toMatch(/뺐어요\. 보고서 취약점 목록에서 볼 수 있어요\.$/);
+  expect(listed).toMatch(/뺐어요\. 보고서 취약점 목록에서 볼 수 있어요\.$/);
+  expect(listed).not.toMatch(/제품 확정 단계 판정/);
+  const programOnly = unratedNoteText([program("s", "r"), program("d", "u")]);
+  expect(programOnly).toMatch(/위험도 미평가 2건/);
+  expect(programOnly).toMatch(/뺐어요\. 보고서의 '제품 확정 단계 판정' 칸에서 볼 수 있어요\.$/);
+  expect(programOnly).not.toMatch(/취약점 목록/);
+  const both = unratedNoteText([candidate("a"), candidate("b"), program("s", "r"), program("c", "c")]);
+  expect(both).toMatch(/위험도 미평가 3건/);
+  expect(both).toMatch(/2건은 보고서 취약점 목록, 1건은 보고서의 '제품 확정 단계 판정' 칸에서 볼 수 있어요\.$/);
 });
 
-it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 판정은 위험도가 없어도(미평가) 원형 · 표 · 조치 현황에서 빼지 않고, 미평가 빼기는 모델 후보에만 건다(12/02 실제 회차)", () => {
+it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 확정은 위험도가 없어도(미평가) 원형 · 표 · 조치 현황에서 빼지 않는다(12/02 실제 회차)", () => {
   const rem = {
     task_id: 7,
     entries: [
@@ -662,36 +662,33 @@ it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 판�
     ["p1", "none"],
     ["p2", "none"],
   ]);
-  // 미평가 빼기는 모델 후보에만: 확정 단계의 의심 · 판단 불가(p3 · p4)는 남고, 위험도 없는 후보(candidate-1)만 빠진다
-  expect(shown.map((x) => x.it.key).sort()).toEqual(["candidate-2", "finding-1", "p1", "p2", "p3", "p4"]);
-  // 검토 필요 · 판단 불가 수도 목록과 맞는다(뺀 모델 후보 1건만 차이)
-  expect(shown.filter((x) => x.it.verdict === "r")).toHaveLength(st.aiReview + st.suspected - 1);
-  expect(shown.filter((x) => x.it.verdict === "u")).toHaveLength(st.undecided);
+  // 결론 없는 미평가(모델 후보 · 확정 단계의 의심 · 판단 불가)는 지금처럼 뺀다. 위험도가 매겨진 후보는 남는다
+  expect(shown.map((x) => x.it.key).sort()).toEqual(["candidate-2", "finding-1", "p1", "p2"]);
   expect(
     latest
       .filter((x) => !isDashVuln(x.it))
       .map((x) => x.it.key)
       .sort(),
-  ).toEqual(["candidate-1"]);
+  ).toEqual(["candidate-1", "p3", "p4"]);
   // 원형 합 = 표 줄 수 = 조치 현황 전체, 미평가인 확정은 '위험도 미평가' 조각으로
   const parts = sevParts(latest.map((x) => x.it));
   expect(parts.reduce((n, p) => n + p.n, 0)).toBe(shown.length);
-  expect(parts.find((p) => p.key === "none")?.n).toBe(4);
+  expect(parts.find((p) => p.key === "none")?.n).toBe(2);
   expect(fixTallyOf(shown, groups, runOf).total).toBe(shown.length);
-  // 뺀 줄 안내: 모델 후보 1건 — 보고서 취약점 목록
+  // 뺀 줄 안내: 모델 후보 1건은 취약점 목록, 확정 단계 2건은 '제품 확정 단계 판정' 칸
   expect(unratedNoteText(latest.map((x) => x.it))).toMatch(
-    /위험도 미평가 후보 1건.*보고서 취약점 목록에서 볼 수 있어요/,
+    /위험도 미평가 3건.*1건은 보고서 취약점 목록, 2건은 보고서의 '제품 확정 단계 판정' 칸/,
   );
   // 표: 확정 단계 확정 줄이 '위험도 미평가 · 확정'으로 보이고, 위험도 거르기에도 그 수가 있다
   render(<VulnTable rows={shown} onOpen={noop} />);
   const lines = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
-  expect(lines).toHaveLength(6);
+  expect(lines).toHaveLength(4);
   expect(lines.filter((l) => /^위험도 미평가orders · 교차 계정 조회.*확정/.test(l))).toHaveLength(2);
   expect(
     within(screen.getByRole("group", { name: "위험도로 거르기" }))
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["전체6", "높음1", "낮음1", "위험도 미평가4"]);
+  ).toEqual(["전체4", "높음1", "낮음1", "위험도 미평가2"]);
 });
 
 it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 늘 + 정보성은 있을 때만, 결론 없는 위험도 미평가는 넣지 않는다(사용자 12/01) — 미평가인 확정만 조각으로(12/02)", () => {
