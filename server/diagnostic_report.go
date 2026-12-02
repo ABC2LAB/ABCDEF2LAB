@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -83,7 +84,9 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 	}
 	format := r.URL.Query().Get("format")
 	reviewJSON := format == "review-json"
-	if (format != "" && format != "html" && format != "docx" && !reviewJSON) || (reviewJSON && audience != "internal") ||
+	followupJSON := format == "followup-json"
+	if (format != "" && format != "html" && format != "docx" && !reviewJSON && !followupJSON) ||
+		(reviewJSON || followupJSON) && audience != "internal" ||
 		err != nil || taskID <= 0 || r.URL.Query().Get("run") != "" || diagnosticAudience(audience) != nil {
 		writeErr(w, 400, "작업 ID와 보고서 공개 범위를 확인하세요. 회차 필터는 지원하지 않습니다.")
 		return
@@ -92,7 +95,7 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "보고서 저장소를 사용할 수 없습니다.")
 		return
 	}
-	data, err := loadDiagnosticReportWithCaptures(r.Context(), s.m.pg, taskID, time.Now(), !reviewJSON)
+	data, err := loadDiagnosticReportWithCaptures(r.Context(), s.m.pg, taskID, time.Now(), !reviewJSON && !followupJSON)
 	if err != nil {
 		code := diagnosticReadFailureCode(err)
 		writeErr(w, code, "보고서 범위 또는 저장 증거를 확인할 수 없습니다.")
@@ -100,6 +103,26 @@ func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 	}
 	if reviewJSON {
 		writeDiagnosticBusinessRuleReviews(w, data)
+		return
+	}
+	if followupJSON {
+		rows := data.RemediationFollowups
+		if rows == nil {
+			rows = []report.DiagnosticRemediationFollowup{}
+		}
+		body, err := json.Marshal(struct {
+			Version              string                                 `json:"version"`
+			TaskID               int64                                  `json:"task_id"`
+			RemediationFollowups []report.DiagnosticRemediationFollowup `json:"remediation_followups"`
+		}{"remediation-followup-report/v1", taskID, rows})
+		if err != nil {
+			writeErr(w, 422, "후속 이행점검 상태를 안전하게 출력할 수 없습니다.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(body)
 		return
 	}
 	// v2의 정상 완료 보고서는 원본 후보와 검증 결과를 함께 싣는다. 조회 전에
@@ -196,17 +219,23 @@ func loadDiagnosticSnapshot(ctx context.Context, pool *sql.DB, taskID int64, rea
 	if err != nil {
 		return out, err
 	}
+	if err := readDiagnosticRemediationFollowups(ctx, tx, taskID, &out); err != nil {
+		return out, err
+	}
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
 	err = product.addToReport(ctx, &out)
+	if err == nil {
+		reconcileRemediationFollowupProductVerdicts(&out)
+	}
 	return out, err
 }
 func readDiagnosticReport(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time) (report.DiagnosticReport, error) {
 	return readDiagnosticReportWithCaptures(ctx, tx, taskID, at, true)
 }
 func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images bool) (report.DiagnosticReport, error) {
-	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false)
+	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false, false)
 	if err == nil {
 		err = readDiagnosticOverview(ctx, tx, taskID, &out)
 	}
@@ -216,7 +245,7 @@ func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID in
 	return out, err
 }
 
-func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions bool) (report.DiagnosticReport, error) {
+func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions, privateEvidence bool) (report.DiagnosticReport, error) {
 	out := report.DiagnosticReport{TaskID: taskID, GeneratedAt: at}
 	if taskID <= 0 {
 		return out, errDiagnosticReportScope
@@ -501,8 +530,74 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			return out, err
 		}
 	}
+	if !privateEvidence {
+		for i := range out.Entries {
+			if out.Entries[i].Kind == "candidate" {
+				out.Entries[i].Evidence = withoutExactObservationPaths(out.Entries[i].Evidence)
+			}
+		}
+	}
 	return out, nil
 }
+
+// Exact attempt paths are internal comparison material. Candidate evidence is
+// also rendered verbatim in HTML, DOCX and remediation detail, so remove this
+// newly added projection only from those public report views. The stored
+// candidate and the private followup reader retain their original digest.
+func withoutExactObservationPaths(raw string) string {
+	var root map[string]any
+	if json.Unmarshal([]byte(raw), &root) != nil {
+		return raw
+	}
+	changed := false
+	strip := func(envelope any) {
+		outer, ok := envelope.(map[string]any)
+		if !ok {
+			return
+		}
+		trusted, ok := outer["trusted"].(map[string]any)
+		if !ok {
+			return
+		}
+		call, ok := trusted["call"].(map[string]any)
+		if !ok {
+			return
+		}
+		observations, ok := call["observations"].([]any)
+		if !ok {
+			return
+		}
+		for _, value := range observations {
+			observation, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, ok := observation["request_path"]; ok {
+				delete(observation, "request_path")
+				changed = true
+			}
+			if _, ok := observation["request_path_digest"]; ok {
+				delete(observation, "request_path_digest")
+				changed = true
+			}
+		}
+	}
+	strip(root)
+	if related, ok := root["related_calls"].([]any); ok {
+		for _, value := range related {
+			strip(value)
+		}
+	}
+	if !changed {
+		return raw
+	}
+	projection, err := json.Marshal(root)
+	if err != nil {
+		return "관찰 표시를 생성할 수 없습니다. 원본은 보호된 저장소에서 확인하세요."
+	}
+	return string(projection)
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

@@ -145,12 +145,16 @@ func (t *Transport) Create(_ context.Context, req e3contract.CreateRequest) (e3c
 }
 
 func (t *Transport) Read(_ context.Context, req e3contract.ReadRequest) (e3contract.Observation, error) {
-	// 경로 틀의 {id}에 ID를 넣는다(id_field면 요청의 ID, 아니면 생성 관찰의 참조로 가짜 ID).
+	// 경로 틀의 {id}(또는 쿼리 ID 키)에 ID를 넣는다(id_field면 요청의 ID, 아니면 생성 관찰의 참조로 가짜 ID).
 	id := req.ObjectID
 	if id == "" {
 		id = "obj-" + req.Create.CallRef
 	}
 	path := strings.Replace(req.Spec.PathTemplate, e3contract.IDPlaceholder, url.PathEscape(id), 1)
+	// 쿼리 ID 조회는 고정 경로에 키 하나만 붙인다(실제 E²와 같은 모양).
+	if req.Spec.IDQuery != "" {
+		path = req.Spec.PathTemplate + "?" + req.Spec.IDQuery + "=" + url.QueryEscape(id)
+	}
 	return t.do(Call{Key: Key{e3contract.PurposeRead, req.Role, req.ResourceType}, Account: req.AccountLabel, ObjectID: req.ObjectID,
 		Path: path, Timeout: req.Timeout}, req.Binding, req.Create, req.MarkerField, req.Marker.Reveal())
 }

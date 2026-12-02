@@ -119,7 +119,7 @@ func learnedResponse(resp *http.Response, body []byte) learnedlogin.Response {
 // 값 등록 → (필요하면) 로그인 화면 GET으로 CSRF 같은 칸·로그인 전 쿠키 받기 → 로그인 POST → 실패 신호·배운 세션 자리 판정 →
 // 세션 출력 가림 등록. 어느 단계든 값을 지어내지 않고, 결과 불명 로그인은 다시 보내지 않는다. 쿠키는 이 계정 이번 로그인
 // 전용 문맥에만 담는다.
-func e2HTTPLearnedLogin(ctx context.Context, execution *e2proxy.Execution, dir, origin string, auth E2HTTPFileAuth, counter *e2HTTPRefreshCounter, program *e2HTTPProgramCalls, req E2HTTPLearnedLoginRequest) (out E2HTTPLearnedLoginResult, session http.Header) {
+func e2HTTPLearnedLogin(ctx context.Context, execution *e2proxy.Execution, dir, origin string, auth E2HTTPFileAuth, counter *e2HTTPRefreshCounter, program *e2HTTPProgramCalls, req E2HTTPLearnedLoginRequest, followup ...e2proxy.ProgramCallKind) (out E2HTTPLearnedLoginResult, session http.Header) {
 	out = E2HTTPLearnedLoginResult{Result: E2HTTPAuthNotSent, Reason: learnedlogin.ReasonNotSent, Transport: learnedlogin.TransportNotSent}
 	m := req.Method.Clone()
 	out.LoginPaths = []string{m.Path}
@@ -180,7 +180,15 @@ func e2HTTPLearnedLogin(ctx context.Context, execution *e2proxy.Execution, dir, 
 		out.Reason = learnedlogin.ReasonCredentialUnavailable
 		return out, nil
 	}
-	call, err := execution.BeginE3ReloginCall(ctx, "e3-learned-login")
+	var call *e2proxy.Call
+	if len(followup) == 0 {
+		call, err = execution.BeginE3ReloginCall(ctx, "e3-learned-login")
+	} else if len(followup) == 1 && followup[0] == e2proxy.ProgramFollowupLogin {
+		call, err = execution.BeginFollowupCall(ctx, e2proxy.ProgramFollowupLogin, "followup-learned-login")
+	} else {
+		out.Reason = learnedlogin.ReasonScopeDenied
+		return out, nil
+	}
 	if err != nil {
 		return out, nil
 	}

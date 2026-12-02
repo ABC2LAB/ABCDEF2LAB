@@ -45,7 +45,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 		}
 	}
 	w, plan := waitFor(obs, nil)
-	if len(w) != 0 || plan == nil || plan.candidate != (e3contract.Candidate{Ref: "candidate-7", Method: "GET", PathPattern: "/app/notes/{id}"}) ||
+	if len(w) != 0 || plan == nil || plan.candidate.Ref != "candidate-7" || plan.candidate.Method != "GET" ||
+		plan.candidate.PathPattern != "/app/notes/{id}" || len(plan.candidate.QueryKeys) != 0 ||
 		plan.declarationDigest == "" || plan.policyDigest != plan.declarationDigest || plan.record.Target.ID != target.ID {
 		t.Fatalf("ready with declaration policy reuse: %v %+v", w, plan)
 	}

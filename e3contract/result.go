@@ -187,7 +187,14 @@ type Candidate struct {
 	Ref         string
 	Method      string
 	PathPattern string
+	// QueryKeys는 그 후보 시도의 E② 관찰이 실제로 보낸 요청의 쿼리 키 이름이다(e2proxy.HTTPObservation.RequestQueryKeys:
+	// 이름만·값 없음·오름차순·중복 없음, MaxCandidateQueryKeys개까지). 모델이 적은 글은 출처가 아니다. 쿼리 ID 조회 종류
+	// (read.id_query)는 이 근거에 그 키가 있을 때만 잇는다. 모양이 어긋나면 근거가 없는 것으로 본다.
+	QueryKeys []string
 }
+
+// MaxCandidateQueryKeys는 후보 하나의 쿼리 키 근거 수 상한이다(E② 관찰 칸 상한과 같다).
+const MaxCandidateQueryKeys = 16
 
 // RunResult는 확정 단계 한 회의 결과다. 서버는 회차 상태와 결과 화면에 Status·Reason을 그대로 싣고, 공식 회차 러너는
 // run-record에 옮겨 결과 보고에 보인다.

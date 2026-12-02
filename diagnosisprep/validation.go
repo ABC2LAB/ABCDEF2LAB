@@ -444,6 +444,13 @@ func ValidateResponse(r Request, response Response) error {
 		if response.Product.Confirmation != nil && (!policySourceOp || response.Product.Reason != "" || !validProductConfirmationState(*response.Product.Confirmation)) {
 			return ErrProtocol
 		}
+		followupSourcesOp := r.Product.Operation == "followup_sources"
+		if response.Product.FollowupSources != nil && (!followupSourcesOp || response.Product.Reason != "" || !ValidProductFollowupSources(*response.Product.FollowupSources)) {
+			return ErrProtocol
+		}
+		if followupSourcesOp && response.Error == "" && response.Product.Reason == "" && response.Product.FollowupSources == nil {
+			return ErrProtocol
+		}
 		accounts := response.Product.Accounts
 		if response.Product.Account != nil {
 			accounts = append(append([]ProductAccount(nil), accounts...), *response.Product.Account)

@@ -271,6 +271,63 @@ describe("StuckReleaseBox — 재접속 판정", () => {
   });
 });
 
+describe("E② 복구 필요(#1046 — 해제 상태 · 결과의 e2_host_recovery_required)", () => {
+  const E2 = { e2_host_recovery_required: true };
+
+  it("파서: 참일 때만 참, 칸이 없으면(구 서버 · Host에 묻지 못함) 거짓, 불리언이 아니면 받지 않는다", () => {
+    expect(parseReleaseView(notStuck).e2HostRecoveryRequired).toBe(false);
+    expect(parseReleaseView(blocked({})).e2HostRecoveryRequired).toBe(false);
+    expect(parseReleaseView(blocked(E2)).e2HostRecoveryRequired).toBe(true);
+    expect(parseReleaseView(blocked({ e2_host_recovery_required: false })).e2HostRecoveryRequired).toBe(false);
+    for (const wrong of ["true", 1, null, {}])
+      expect(() => parseReleaseView(blocked({ e2_host_recovery_required: wrong }))).toThrow();
+  });
+
+  it("막는 작업이 있으면 해제 근거와 함께 알린다 — 해제로는 안 풀리고 운영자가 서버에서 오프라인 복구를 해야 한다", async () => {
+    fetchMock.mockResolvedValueOnce(blocked(E2));
+    render(<StuckReleaseBox />);
+    await act(() => Promise.resolve());
+    expect(screen.getByText(/새 점검 시작을 막고 있어요/)).toBeInTheDocument();
+    const note = screen.getByRole("alert");
+    expect(note).toHaveTextContent(/^E② 복구 필요/);
+    expect(note).toHaveTextContent("멈춘 작업 해제와 별개라, 해제를 마쳐도 새 점검은 시작되지 않아요");
+    expect(note).toHaveTextContent("운영자가 서버에서 오프라인 E② 복구를 해야 해요");
+    expect(note).toHaveTextContent("product-e2-recover");
+    expect(note).toHaveTextContent("deploy/product/README.md");
+    cleanup();
+    // 칸이 없으면 안내도 없다
+    fetchMock.mockResolvedValueOnce(blocked({}));
+    render(<StuckReleaseBox />);
+    await act(() => Promise.resolve());
+    expect(screen.getByText(/새 점검 시작을 막고 있어요/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("막는 작업이 없어도 복구가 남아 있으면 그것만 알린다(해제 칸 · 버튼은 없다)", async () => {
+    fetchMock.mockResolvedValueOnce({ release: { ...notStuck.release, ...E2 } });
+    render(<StuckReleaseBox />);
+    await act(() => Promise.resolve());
+    const box = screen.getByRole("region", { name: "E② 복구 필요" });
+    expect(box).toHaveTextContent("오프라인 E② 복구");
+    expect(screen.queryByRole("heading", { name: "멈춘 작업 해제" })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("해제 결과에 복구가 남았다고 오면 재시작을 기다리는 동안에도, 해제를 마친 뒤에도 보인다", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(healthReady));
+    // 해제 전 상태에는 칸이 없었다(Host에 묻지 못함) — 해제 결과가 처음 알려 준다
+    await sendRelease(() => Promise.resolve(blocked({ refusal: "pending_restart", record: record(false), ...E2 })));
+    expect(screen.getByRole("status")).toHaveTextContent("재시작 중이에요");
+    expect(screen.getByRole("alert")).toHaveTextContent(/^E② 복구 필요/);
+    fetchMock.mockResolvedValueOnce({ release: { ...releasedView.release, ...E2 } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("해제를 마쳤어요");
+    expect(screen.getByRole("alert")).toHaveTextContent("해제를 마쳐도 새 점검은 시작되지 않아요");
+  });
+});
+
 describe("StuckReleaseBox — 이전 기록과 이번 기록 가르기", () => {
   it("같은 작업의 이전 기록만 다시 오면 '해제가 기록되지 않았어요'로 돌아간다", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(healthReady));
