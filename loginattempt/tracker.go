@@ -65,6 +65,10 @@ const (
 	// RefusalHistoryUnavailable은 앞 단계(탐색)의 로그인 기록을 넘겨받지 못해 회차 공통 연속 실패 수를 알 수 없어 막은
 	// 로그인이다. 상한을 지킬 수 없으면 로그인만 보내지 않고 일반 요청은 계속한다(#969 동찬 리뷰 P2).
 	RefusalHistoryUnavailable = "login_history_unavailable"
+	// RefusalPasswordUnregistered는 등록 계정 아이디에 등록된 비밀번호가 아닌 값을 실은 로그인이다. 보내지 않고 연속 실패 수에도
+	// 세지 않는다. 모델이 틀린 비밀번호로 등록 아이디를 상한까지 막아 확정 단계 프로그램 재로그인(등록 비밀번호)까지 막는
+	// 일을 없앤다(12/3 최종 체인 VAmPI, 사용자 결정 2026-12-03). 등록 안 된 아이디의 로그인은 그대로 보낸다.
+	RefusalPasswordUnregistered = "login_password_unregistered"
 )
 
 // 화면 계정 상태(§4 account_auth). not_attempted·unconfirmed는 모델 로그인에서 새로 생긴 값이다.
@@ -185,6 +189,8 @@ type observation struct {
 	loc    string
 	seq    int
 	probe  bool
+	// loginForm은 응답이 로그인 화면(HTML에 비밀번호 입력 칸)이라는 뜻이다. 세션을 실은 응답이 로그인 화면이면 열림이 아니다.
+	loginForm bool
 }
 
 type attempt struct {
@@ -203,7 +209,11 @@ type attempt struct {
 	opened      []observation
 	contrastKey string
 	successSeq  int
+	// probed는 이 시도가 대조 요청을 보낸 URL(질의 값까지)이고 probedPaths는 그 경로다. waiting은 대조 요청을 넣었지만
+	// 아직 결과(ProbeDone)를 받지 못한 수다.
 	probed      map[string]bool
+	probedPaths map[string]bool
+	waiting     int
 	last        []byte
 }
 
@@ -320,7 +330,7 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 		return Plan{}
 	}
 	t.n++
-	a := &attempt{order: t.n, cand: cand, probed: map[string]bool{}, context: req.Context}
+	a := &attempt{order: t.n, cand: cand, probed: map[string]bool{}, probedPaths: map[string]bool{}, context: req.Context}
 	a.row = Row{Schema: Schema, AttemptRef: t.cfg.Stage + "-" + itoa(t.n), RunRef: t.cfg.RunRef, Stage: t.cfg.Stage, Actor: t.cfg.Actor, TransportRef: req.TransportRef,
 		At: t.cfg.Now().UTC().Format(time.RFC3339Nano), AccountLabel: cand.AccountLabel, Identifier: cand.Identifier,
 		PasswordRegistered: cand.PasswordRegistered, Method: req.Method, Path: cleanPath(req.Path), QueryKeys: queryKeys(req.RawQuery),
@@ -357,6 +367,10 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 	if t.cfg.HistoryUnavailable {
 		t.refuseLocked(a, RefusalHistoryUnavailable)
 		return Plan{Login: true, Refusal: RefusalHistoryUnavailable, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
+	}
+	if cand.passwordUnregistered {
+		t.refuseLocked(a, RefusalPasswordUnregistered)
+		return Plan{Login: true, Refusal: RefusalPasswordUnregistered, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	if t.failures[cand.Identifier] >= t.cfg.MaxConsecutiveFailures {
 		t.refuseLocked(a, RefusalExhausted)
@@ -772,7 +786,8 @@ func (t *Tracker) observeLocked(req Request, resp Response, probe bool) {
 	t.rememberLocked(req.Path, resp.Body)
 	t.obsSeq++
 	p := cleanPath(req.Path)
-	o := observation{key: urlKey(p, req.RawQuery), path: p, status: resp.Status, loc: redirectPath(t.cfg.Origin, p, resp), seq: t.obsSeq, probe: probe}
+	o := observation{key: urlKey(p, req.RawQuery), path: p, status: resp.Status, loc: redirectPath(t.cfg.Origin, p, resp), seq: t.obsSeq, probe: probe,
+		loginForm: hasPasswordInput(resp)}
 	// 실린 세션 후보를 먼저 본다. 사용자 지정 헤더(X-Auth-Token 등)로 실은 세션은 그 헤더 이름을 아직 모르는 첫 요청에서도
 	// 무인증으로 분류되면 안 된다(#969 동찬 리뷰 P2).
 	a, sentAs, tk := t.carrierLocked(req.Header)
@@ -820,7 +835,14 @@ func (t *Tracker) blocked(o observation) bool {
 }
 
 func (t *Tracker) open(o observation) bool {
-	return o.status > 0 && o.status < 400 && !(o.loc != "" && t.loginPaths[o.loc])
+	return o.status > 0 && o.status < 400 && !(o.loc != "" && t.loginPaths[o.loc]) && !o.loginForm
+}
+
+// contrasts는 같은 URL의 세션 응답(session, 열림 — 로그인 화면이 아님은 open이 본다)과 세션 없는 응답(anon)이 로그인 대조가
+// 되는지 본다(§4). 세션 없는 응답이 막힘이거나, 세션 응답이 200인데 세션 없는 응답이 404다. 인증 없는 요청에 자원을 숨기는 API(crAPI
+// /identity/api/v2/user/dashboard: 세션 200·세션 없음 404, 12/3 최종 체인)도 세션이 유효하다는 근거다(사용자 결정 2026-12-03).
+func (t *Tracker) contrasts(session, anon observation) bool {
+	return t.blocked(anon) || anon.status == http.StatusNotFound && session.status == http.StatusOK
 }
 
 // reevaluateLocked는 지금까지의 관찰로 아직 대조 전인 시도의 뒤 요청 신호와 성공 시도의 세션 끊김을 다시 본다.
@@ -855,6 +877,7 @@ func (t *Tracker) followupLocked(a *attempt) {
 	opened := append([]observation(nil), a.opened...)
 	sort.Slice(opened, func(i, j int) bool { return opened[i].seq < opened[j].seq })
 	followup := FollowupNone
+	var candidates []observation
 	for _, o := range opened {
 		if o.loc != "" && t.loginPaths[o.loc] {
 			a.row.Followup = FollowupLoginForm
@@ -865,32 +888,28 @@ func (t *Tracker) followupLocked(a *attempt) {
 		if !t.open(o) {
 			continue
 		}
-		if src, ok := t.contrastLocked(o.key); ok {
+		if src, ok := t.contrastLocked(o); ok {
 			a.row.Followup, a.row.ContrastSource, a.contrastKey, a.successSeq = FollowupContrast, src, o.key, t.obsSeq
 			t.setOutcomeLocked(a, OutcomeSucceeded)
 			t.emitLocked(a)
 			return
 		}
 		followup = FollowupNoLoginForm
-		if len(t.anon[o.key]) == 0 && !a.probed[o.key] && len(a.probed) < t.cfg.MaxContrastProbes {
-			a.probed[o.key] = true
-			path, rawQuery, _ := strings.Cut(o.key, "?")
-			t.pending = append(t.pending, Probe{Path: path, RawQuery: rawQuery, attempt: a})
-			if t.cfg.OnProbe != nil {
-				t.cfg.OnProbe()
-			}
+		if len(t.anon[o.key]) == 0 && !a.probed[o.key] {
+			candidates = append(candidates, o)
 		}
 	}
+	t.queueProbesLocked(a, candidates)
 	if a.row.Followup != followup {
 		a.row.Followup = followup
 		t.emitLocked(a)
 	}
 }
 
-func (t *Tracker) contrastLocked(key string) (string, bool) {
+func (t *Tracker) contrastLocked(session observation) (string, bool) {
 	src, ok := "", false
-	for _, o := range t.anon[key] {
-		if !t.blocked(o) {
+	for _, o := range t.anon[session.key] {
+		if !t.contrasts(session, o) {
 			continue
 		}
 		ok = true
@@ -902,6 +921,42 @@ func (t *Tracker) contrastLocked(key string) (string, bool) {
 	return src, ok
 }
 
+// queueProbesLocked는 대조 요청을 넣는다(시도마다 정확한 URL MaxContrastProbes개까지). 이 세션이 연 경로 가운데 아직 대조
+// 요청을 보내지 않은 경로를 먼저 하나씩 넣는다. 질의 값만 다른 같은 경로(dashboard?id=…·?email=…)로 대조 몫을 다 쓰지 않으려는
+// 것이다(12/3 최종 체인 crAPI: 대조 3번이 모두 같은 경로). 새 경로가 없고 기다리는 대조 요청도 없을 때만, 이미 보낸 경로의
+// 다른 정확한 URL을 하나 넣는다 — 같은 경로라도 질의 값이 고르는 자원이 공개·보호로 다를 수 있다(#1109 동찬 리뷰 P2).
+func (t *Tracker) queueProbesLocked(a *attempt, candidates []observation) {
+	queued := false
+	for _, o := range candidates {
+		if len(a.probed) >= t.cfg.MaxContrastProbes {
+			return
+		}
+		if !a.probedPaths[o.path] {
+			t.queueProbeLocked(a, o)
+			queued = true
+		}
+	}
+	if queued || a.waiting > 0 {
+		return
+	}
+	for _, o := range candidates {
+		if len(a.probed) < t.cfg.MaxContrastProbes && !a.probed[o.key] {
+			t.queueProbeLocked(a, o)
+			return
+		}
+	}
+}
+
+func (t *Tracker) queueProbeLocked(a *attempt, o observation) {
+	path, rawQuery, _ := strings.Cut(o.key, "?")
+	a.probed[o.key], a.probedPaths[o.path] = true, true
+	a.waiting++
+	t.pending = append(t.pending, Probe{Path: path, RawQuery: rawQuery, attempt: a})
+	if t.cfg.OnProbe != nil {
+		t.cfg.OnProbe()
+	}
+}
+
 // NextProbe는 보낼 프로그램 대조 요청 하나를 꺼낸다. 이미 세션 없는 응답이 생긴 URL은 건너뛴다.
 func (t *Tracker) NextProbe() (Probe, bool) {
 	t.mu.Lock()
@@ -910,6 +965,10 @@ func (t *Tracker) NextProbe() (Probe, bool) {
 		p := t.pending[0]
 		t.pending = t.pending[1:]
 		if len(t.anon[p.URLKey()]) > 0 || p.attempt.row.Outcome != OutcomeUnconfirmed {
+			// 보내기 전에 그 URL의 세션 없는 응답이 생겼으면 보내지 않는다. 기다림을 풀고 다시 판정해, 기다리느라 미뤘던
+			// 같은 경로의 다른 URL을 넣는다(#1109 동찬 리뷰: 예약 뒤 익명 응답이 먼저 오면 보호 URL을 끝내 대조하지 않음).
+			p.attempt.probeSettled()
+			t.reevaluateLocked()
 			continue
 		}
 		p.attempt.row.ContrastProbes++
@@ -921,12 +980,23 @@ func (t *Tracker) NextProbe() (Probe, bool) {
 
 // ProbeDone은 대조 요청의 응답을 받으면 부른다. 경계가 막아 보내지 못했으면 resp를 nil로 준다.
 func (t *Tracker) ProbeDone(p Probe, resp *Response) {
-	if resp == nil {
-		return
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if p.attempt != nil {
+		p.attempt.probeSettled()
+	}
+	if resp == nil {
+		// 보내지 못한 대조 요청 뒤에도 남은 몫으로 다음 URL을 넣을 수 있게 다시 본다.
+		t.reevaluateLocked()
+		return
+	}
 	t.observeLocked(Request{Method: "GET", Path: p.Path, RawQuery: p.RawQuery, Header: http.Header{}}, *resp, true)
+}
+
+func (a *attempt) probeSettled() {
+	if a.waiting > 0 {
+		a.waiting--
+	}
 }
 
 func (t *Tracker) emitLocked(a *attempt) {
