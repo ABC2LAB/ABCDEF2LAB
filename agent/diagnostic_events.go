@@ -125,7 +125,12 @@ func observeDiagnosticTerminal(ctx context.Context, t *harness.Terminal) {
 	if errors.Is(t.Err, context.Canceled) {
 		status = "cancelled"
 	}
-	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: event, Stage: stage, Status: status, ReasonCode: diagnosticTerminal(t.Reason), Role: d.role, Count: t.Turns})
+	reason := diagnosticTerminal(t.Reason)
+	// 진단 Planner 라운드를 마무리 시간으로 끊었으면(모델 호출·도구 중단) 실패가 아니라 시간 상한이다.
+	if t.Err != nil && errors.Is(context.Cause(ctx), errE2HTTPPlannerRoundClosed) {
+		status, reason = "timeout", errE2HTTPPlannerRoundClosed.Error()
+	}
+	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: event, Stage: stage, Status: status, ReasonCode: reason, Role: d.role, Count: t.Turns})
 }
 func diagnosticWorkerReason(err error) string {
 	if err == nil {

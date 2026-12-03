@@ -52,7 +52,7 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 ## 이벤트와 읽는 순서
 
 1. `stage_started/stage_finished`: 설정, 보호 파일, 모델 프로필, DB 연결/권한, task 생성/결속, 호스트/정책, 출력/마감.
-2. `planner_started/planner_finished`, `planner_session_finished`: 실제 계획과 생성 intent 수, 모델·턴·시간 한도, 실행 계획 부재.
+2. `planner_started/planner_finished`, `planner_session_finished`: 실제 계획과 생성 intent 수, 모델·턴·시간 한도, 실행 계획 부재. 진단 Planner 라운드는 Plan 상한(턴·시간)에 닿은 뒤 마무리 시간 60초(`E2HTTPPlannerWrapUpWindow`)가 지나면 진행 중인 모델 호출·재시도·도구까지 끊는다. 이때 `planner_session_finished`는 `timeout`·`planner_round_wrapup_deadline`이고, 계획 실패가 아니라 `planner_finished`는 `succeeded`다(사용자 2026-12-03, 12/3 VAmPI 회차 Plan 상한 170초 라운드가 1116초). 라운드만 끝나는 마무리 턴의 도구 목록에는 `prove_goal`이 없다(작업 기한으로 끝나는 마무리는 그대로).
 3. `model_call_started/finished`: llmrec의 실제 호출·역할·보고된 토큰. 수집기를 소비하지 않으면 호출 이벤트도 만들지 않는다.
 4. `model_request_started/finished/denied`: OpenRouter 실제 요청, 예약 입력/출력 토큰·비용, 보고 비용·불확실성, 사전 정책 차단.
 5. `worker_started/finished`, `worker_session_finished`, `tool_selected`, `tool_schema_checked`, `tool_started/finished`, `tool_result_observed`: 등록 도구·schema·실행 결과. 미등록 도구 이름은 기록하지 않는다.
