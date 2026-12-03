@@ -90,6 +90,10 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 			t.Fatal("거절한 증명의 연결이 남음")
 		}
 	}
+	// goal_met으로 작업 전체를 끝내는 길도 막는다(#1111 이동찬 P1): IDOR 목표가 열린 채 작업이 끝나지 않는다.
+	if result, err := tools.goalMet().Call(context.Background(), json.RawMessage(`{"reason":"all goals met"}`), nil); err != nil || !result.IsError || tools.GoalMet || state(ids[GoalClassIDOR]) != "open" {
+		t.Fatalf("goal_met bypassed the IDOR evidence check: %v %+v goal_met=%v", err, result, tools.GoalMet)
+	}
 	if isErr, _ := prove(ids[""]); isErr || state(ids[""]) != "met" || tools.GoalMet {
 		t.Fatal("다른 유형 목표 증명이 막히거나 IDOR이 열린 채 작업이 끝남")
 	}
@@ -105,6 +109,9 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 	input, _ := json.Marshal(map[string]any{"goal_id": ids[GoalClassIDOR], "evidence_id": fact})
 	if result, err := plain.proveGoal().Call(context.Background(), input, nil); err != nil || result.IsError {
 		t.Fatal("원본 prove_goal이 바뀜")
+	}
+	if result, err := plain.goalMet().Call(context.Background(), json.RawMessage(`{"reason":"done"}`), nil); err != nil || result.IsError || !plain.GoalMet {
+		t.Fatal("원본 goal_met이 바뀜")
 	}
 }
 

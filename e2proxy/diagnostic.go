@@ -191,6 +191,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.accountRef = obs.RequestAccountRef
 		traffic.anonymous = obs.RequestAuthContext == "none"
 		traffic.urlComponents = urlObjectComponents(req.URL)
+		traffic.origin = requestOrigin(req.URL)
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
 		c.e.objectValues.observe(&obs, traffic)
 	}

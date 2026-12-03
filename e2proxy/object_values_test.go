@@ -2,15 +2,81 @@ package e2proxy
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// #1111 이동찬 P2: 승인 origin이 둘이면 origin A의 객체 URL과 origin B의 같은 경로는 다른 객체다. digest가 다르고, origin A
+// 트래픽에 나온 값은 origin B 요청의 근거가 되지 않는다. 같은 origin은 대소문자·기본 포트 표기가 달라도 같은 digest다.
+func TestURLValueAccountRefsStayWithinOrigin(t *testing.T) {
+	const marker = "Alpha Ledger 17"
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"book_title":"`+marker+`"}`)
+	})
+	first, second := httptest.NewServer(handler), httptest.NewServer(handler)
+	defer first.Close()
+	defer second.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, first.URL, &coreRecorder{}, 40)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.Rules[0].Methods = []string{"GET", "POST"}
+	other := cfg.Rules[0]
+	other.Ref, other.Origin = "rule-second", second.URL
+	cfg.Rules = append(cfg.Rules, other)
+	cfg.ResolveSentAccount = func(header http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[header.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(method, origin, path, account, body string) HTTPObservation {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, origin+path, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+account)
+		resp, r, err := call.Do(context.Background(), req)
+		if err != nil || r.Reason != Complete {
+			t.Fatalf("%s %s%s: %v %+v", method, origin, path, err, r)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return observations[len(observations)-1]
+	}
+	bookPath := "/allowed/books/Alpha%20Ledger%2017"
+	send("POST", first.URL, "/allowed/books", "synthetic-a", `{"book_title":"`+marker+`"}`)
+	a := send("GET", first.URL, bookPath, "synthetic-a", "")
+	b := send("GET", second.URL, bookPath, "synthetic-b", "")
+	if len(b.URLValueAccountRefs) != 0 || b.RequestURLDigest == "" || b.RequestURLDigest == a.RequestURLDigest {
+		t.Fatalf("other origin paired: a=%+v b=%+v", a, b)
+	}
+	if o := send("GET", first.URL, bookPath, "synthetic-b", ""); strings.Join(o.URLValueAccountRefs, ",") != refA || o.RequestURLDigest != a.RequestURLDigest {
+		t.Fatalf("same origin not paired: %+v", o)
+	}
+	for _, same := range []string{"HTTP://127.0.0.1:80/x", "http://127.0.0.1/x"} {
+		u, _ := url.Parse(same)
+		if requestOrigin(u) != "http://127.0.0.1:80" {
+			t.Fatalf("origin %s = %s", same, requestOrigin(u))
+		}
+	}
+	if u, _ := url.Parse("https://[::1]/x"); requestOrigin(u) != "https://[::1]:443" {
+		t.Fatalf("ipv6 origin %s", requestOrigin(u))
+	}
+}
 
 // 사용자 결정 2026-12-03: B 계정 요청 URL의 경로 조각·질의 값에 A 계정 트래픽(A의 요청 본문, A가 받은 응답 본문)에서 먼저 나온
 // 값이 있을 때만 관찰에 A의 계정 판을 싣는다. 세션 없는 트래픽이나 B 자기 트래픽에 먼저 나온 값은 세지 않는다. 실제 E② 실행으로
@@ -187,31 +253,30 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 	for i := 0; i < MaxObjectValues+5; i++ {
 		values = append(values, "v"+strings.Repeat("x", i%7)+string(rune('a'+i%26))+itoa(i))
 	}
-	m.remember(values, "acct-a", false, false)
+	m.remember("http://owned.test:80", values, "acct-a", false, false)
 	if len(m.seen) != MaxObjectValues {
 		t.Fatalf("memory cap %d", len(m.seen))
 	}
-	if refs := m.crossAccountRefs([]string{values[len(values)-1]}, "acct-b"); len(refs) != 0 {
+	if refs := m.crossAccountRefs("http://owned.test:80", []string{values[len(values)-1]}, "acct-b"); len(refs) != 0 {
 		t.Fatal("value past the cap remembered")
 	}
-	if refs := m.crossAccountRefs([]string{values[0]}, "acct-b"); strings.Join(refs, ",") != "acct-a" {
+	if refs := m.crossAccountRefs("http://owned.test:80", []string{values[0]}, "acct-b"); strings.Join(refs, ",") != "acct-a" {
 		t.Fatalf("remembered value lost %v", refs)
 	}
 	var n objectValues
 	for i := 0; i < MaxObjectValueAccounts+3; i++ {
-		n.remember([]string{"shared"}, "acct-"+itoa(i), false, false)
+		n.remember("", []string{"shared"}, "acct-"+itoa(i), false, false)
 	}
-	if refs := n.crossAccountRefs([]string{"shared"}, "other"); len(refs) != MaxURLValueAccountRefs {
+	if refs := n.crossAccountRefs("", []string{"shared"}, "other"); len(refs) != MaxURLValueAccountRefs {
 		t.Fatalf("refs cap %d", len(refs))
 	}
-	if src := n.seen[sha(t, "shared")]; len(src.accounts) != MaxObjectValueAccounts {
+	if src := n.seen[objectValueKey("", "shared")]; len(src.accounts) != MaxObjectValueAccounts {
 		t.Fatalf("accounts cap %d", len(src.accounts))
 	}
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-func sha(t *testing.T, v string) [sha256.Size]byte { t.Helper(); return sha256.Sum256([]byte(v)) }
 
 // 모델 로그인 시도는 값 기억에 넣지 않는다: 세션 없이 나가는 로그인 본문의 아이디가 '세션 없는 값'이 되면 그 아이디로 객체를
 // 고르는 URL을 셀 수 없다.

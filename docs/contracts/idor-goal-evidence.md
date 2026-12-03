@@ -34,6 +34,7 @@
   - 요청 URL은 경로 조각(한 번 푼 값)과 질의 값. 요청 URL 값은 그 계정 자신의 요청에서 빼는 데만 쓰고, 다른 계정의 근거는 되지 않는다.
 - 모델 로그인 시도(`login_attempt`가 있는 요청)는 기억하지 않는다. 로그인 본문의 아이디가 '세션 없는 값'이 되어 아이디로 객체를 고르는 URL을 못 세게 되기 때문이다.
 - 프로그램 요청(인증 준비·대조 요청·E③·후속 실행)은 기억하지 않는다.
+- 값은 요청 origin(소문자 scheme·host, 포트는 늘 적음 — 생략이면 scheme 기본 포트)에 묶어 기억한다. 한 origin 트래픽에 나온 값은 다른 origin 요청의 근거가 되지 않는다.
 - 상한(코드 상수):
   - 값 하나 128바이트(넘으면 객체 ID로 보지 않음).
   - 본문 하나 4096개.
@@ -43,7 +44,7 @@
 
 ## 3. E② 관찰 칸 (`e2proxy.HTTPObservation`)
 
-- `request_url_digest`: 실제로 보낸 `EscapedPath` + `?` + `RawQuery`의 SHA-256. 우리 제어 비밀·E③ 표식이 든 URL이면 비운다.
+- `request_url_digest`: 실제로 보낸 origin(§1 정규화) + `EscapedPath` + `?` + `RawQuery`의 SHA-256. 승인 origin이 여럿이면 경로가 같아도 origin이 다르면 다른 값이다. 우리 제어 비밀·E③ 표식이 든 URL이면 비운다.
 - `url_value_account_refs`: 이 요청 URL 값이 §1의 '먼저 나온 값'일 때 그 출처 계정 판(오름차순). 값은 싣지 않는다.
 
 ## 4. 판정 (`server/e2_http_goal_evidence.go`)
@@ -51,4 +52,5 @@
 - 이 task Worker 진단 요청의 신뢰 결과(`E2HTTPRuntime.Results`)에서, `url_value_account_refs`에 A가 있는 B의 관찰과, 같은 메서드·같은 `request_url_digest`의 A 관찰을 찾는다.
 - 기록을 읽지 못했으면(다른 task·결과 기록 실패) 거절한다.
 - 진단 Planner 문맥인데 확인 함수가 없으면(준비 단계 첫 계획) 거절한다.
-- 진단 Planner가 아닌 원본 경로는 그대로다.
+- 진단 Planner 문맥에서는 `goal_met`(작업 전체를 목표별 근거 확인 없이 끝냄)을 받지 않는다. 진단 프로필은 이 도구를 싣지 않고(#1061), 불려도 도구 오류를 돌려준다. 진단 작업은 목표를 `prove_goal`로 하나씩 증명해 모두 met이면 끝난다.
+- 진단 Planner가 아닌 원본 경로는 그대로다(`prove_goal`·`goal_met` 모두).

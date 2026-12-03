@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,6 +23,9 @@ import (
 // B 자기 트래픽에서 먼저 나온 값은 세지 않는다.
 //
 // 값 원문은 어디에도 남기지 않는다: 회차 메모리에는 값의 SHA-256만 두고, 관찰에는 계정 판만 싣는다.
+//
+// 값과 URL digest는 요청 origin(scheme·host·port)에 묶는다(#1111 이동찬 P2). 승인 origin이 여럿이면 origin A의 /books/1과
+// origin B의 /books/1은 다른 객체라 짝이 되지 않고, 한 origin 트래픽에 나온 값이 다른 origin 요청의 근거가 되지도 않는다.
 const (
 	// MaxObjectValueBytes는 기억하는 값 하나의 길이 상한(바이트)이다. 넘는 값은 객체 ID로 보지 않는다.
 	MaxObjectValueBytes = 128
@@ -64,12 +68,14 @@ type objectTraffic struct {
 	modelRequest   bool
 	anonymous      bool
 	accountRef     string
-	urlComponents  []string
+	// origin은 요청 URL의 정규화한 origin이다(requestOrigin). 값 기억과 판정을 이 origin 안으로 묶는다.
+	origin        string
+	urlComponents []string
 }
 
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽에서 먼저 나온 값의 계정 판을 고른다. 세션 없는 트래픽이나 이 요청을 보낸
 // 계정 자신의 트래픽에도 이미 나온 값은 뺀다.
-func (m *objectValues) crossAccountRefs(components []string, account string) []string {
+func (m *objectValues) crossAccountRefs(origin string, components []string, account string) []string {
 	if account == "" || len(components) == 0 {
 		return nil
 	}
@@ -77,7 +83,7 @@ func (m *objectValues) crossAccountRefs(components []string, account string) []s
 	defer m.mu.Unlock()
 	refs := map[string]bool{}
 	for _, c := range components {
-		src := m.seen[sha256.Sum256([]byte(c))]
+		src := m.seen[objectValueKey(origin, c)]
 		if src == nil || src.anonymous || containsString(src.accounts, account) || containsString(src.requestedBy, account) {
 			continue
 		}
@@ -97,7 +103,7 @@ func (m *objectValues) crossAccountRefs(components []string, account string) []s
 }
 
 // remember는 본문 값의 출처(세션 없음 또는 계정 판)를 더한다. url이면 요청 URL 값이라 계정은 requestedBy에만 더한다.
-func (m *objectValues) remember(values []string, account string, anonymous, url bool) {
+func (m *objectValues) remember(origin string, values []string, account string, anonymous, url bool) {
 	if len(values) == 0 || account == "" && !anonymous {
 		return
 	}
@@ -107,7 +113,7 @@ func (m *objectValues) remember(values []string, account string, anonymous, url 
 		m.seen = map[[sha256.Size]byte]*objectValueSources{}
 	}
 	for _, v := range values {
-		key := sha256.Sum256([]byte(v))
+		key := objectValueKey(origin, v)
 		src := m.seen[key]
 		if src == nil {
 			if len(m.seen) >= MaxObjectValues {
@@ -139,15 +145,29 @@ func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 		return
 	}
 	if obs.RequestURLDigest != "" {
-		obs.URLValueAccountRefs = m.crossAccountRefs(t.urlComponents, t.accountRef)
+		obs.URLValueAccountRefs = m.crossAccountRefs(t.origin, t.urlComponents, t.accountRef)
 	}
-	m.remember(t.urlComponents, t.accountRef, t.anonymous, true)
+	m.remember(t.origin, t.urlComponents, t.accountRef, t.anonymous, true)
 	if t.requestUsable {
-		m.remember(objectValuesFrom(t.request, t.requestType), t.accountRef, t.anonymous, false)
+		m.remember(t.origin, objectValuesFrom(t.request, t.requestType), t.accountRef, t.anonymous, false)
 	}
 	if t.responseUsable {
-		m.remember(objectValuesFrom(t.response, t.responseType), t.accountRef, t.anonymous, false)
+		m.remember(t.origin, objectValuesFrom(t.response, t.responseType), t.accountRef, t.anonymous, false)
 	}
+}
+
+// objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.
+func objectValueKey(origin, value string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(origin + "\x00" + value))
+}
+
+// requestOrigin은 요청 URL의 정규화한 origin이다: 소문자 scheme·host, 포트는 늘 적는다(생략이면 scheme 기본 포트).
+func requestOrigin(u *url.URL) string {
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 // urlObjectComponents는 URL 경로 조각(한 번 푼 값)과 질의 값이다. 질의 키는 객체가 아니라 뺀다.
@@ -271,7 +291,8 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-// requestURLDigest는 실제로 보낸 경로·질의의 SHA-256이다(값 원문은 남기지 않는다). 우리 제어 비밀·E③ 표식이 든 URL은 비운다.
+// requestURLDigest는 실제로 보낸 origin·경로·질의의 SHA-256이다(값 원문은 남기지 않는다). origin이 다르면 경로가 같아도 digest가
+// 다르다. 우리 제어 비밀·E③ 표식이 든 URL은 비운다.
 func (c *Call) requestURLDigest(u *url.URL) string {
 	target := u.EscapedPath()
 	if u.RawQuery != "" {
@@ -280,7 +301,7 @@ func (c *Call) requestURLDigest(u *url.URL) string {
 	if !strings.HasPrefix(target, "/") || !c.diagnosticPathUnprotected(u.EscapedPath()) || string(c.e.RedactRecord([]byte(u.RawQuery))) != u.RawQuery {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(target))
+	sum := sha256.Sum256([]byte(requestOrigin(u) + target))
 	return hex.EncodeToString(sum[:])
 }
 
