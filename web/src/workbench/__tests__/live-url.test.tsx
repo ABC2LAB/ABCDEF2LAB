@@ -1909,10 +1909,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     u.readURLStatus.mockResolvedValue(completed);
     const { goTo } = mount("live");
     expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
-    // 완료 카드를 따로 두지 않고 상태 카드 한 장에: 완료 딱지 · 점검을 마쳤습니다 · 결과 저장 확인 · 보고서 보기
+    // 완료 카드를 따로 두지 않고 상태 카드 한 장에: 완료 딱지 · 점검을 마쳤습니다 · 보고서 보기. 카드 밑의 실행 결과 한 줄
+    // ('점검 완료 · 결과 저장 확인 · …')은 두지 않는다(사용자 12/03)
     const card = screen.getByRole("region", { name: "지금 상태" });
     expect(document.getElementById("lTask")).toHaveTextContent(/^점검을 마쳤습니다$/);
-    expect(card).toHaveTextContent(/완료점검을 마쳤습니다보고서 보기.*결과 저장 확인/);
+    expect(card).toHaveTextContent(/완료점검을 마쳤습니다보고서 보기/);
+    expect(card).not.toHaveTextContent("결과 저장 확인");
     expect(screen.getAllByText(/점검을 마쳤습니다/)).toHaveLength(1);
     expect(screen.queryByText("실행을 마감했습니다")).toBeNull();
     expect(screen.getByText(/점검이 끝나 전송 상태를 더 조회하지 않습니다/)).toBeInTheDocument();
@@ -1934,13 +1936,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       "검사하지 않고 마감했습니다",
       "시도한 계획 없음(검사 안 함)",
     ],
-  ] as const)("completed + %s 는 '점검을 마쳤습니다'·완료 톤 대신 실행 결과를 같이 보인다", async (outcome, counts, task, line) => {
+  ] as const)("completed + %s 는 '점검을 마쳤습니다'·완료 톤으로 보이지 않는다(카드 밑 실행 결과 줄은 없음 — 사용자 12/03)", async (outcome, counts, task, line) => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, outcome, intent_outcomes: counts });
     mount("live");
     expect(await screen.findByText(task)).toBeInTheDocument();
     const card = screen.getByRole("region", { name: "지금 상태" });
-    expect(card).toHaveTextContent(line);
+    // 일부 완료 · 검사 안 함은 카드의 큰 글과 '마감' 딱지로 읽힌다. 밑의 한 줄(남은 작업 수 등)은 뺐다
+    expect(card).not.toHaveTextContent(line);
     expect(card).toHaveTextContent("마감");
     expect(card).not.toHaveTextContent("완료점검");
     expect(card).not.toHaveClass(s.ok);

@@ -63,7 +63,7 @@ import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
 import { runDurationMissingWhy, runDurationSec, runStartMissingWhy } from "../../live/runTiming";
 import type { SavedApproval } from "../../live/savedApprovals";
 import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
-import { factText, URL_ENDED_STATES, type UrlState, urlOutcomeText, urlStateText } from "../../live/urlMap";
+import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
@@ -829,10 +829,9 @@ export function UrlLiveLive() {
   // 결과 저장이 확인되면 따로 두던 완료 카드('점검을 마쳤습니다 [보고서 보기]')를 이 카드에 합친다(같은 말이 두 번 나와서)
   let nowK: ReactNode;
   let taskText: ReactNode = nowText;
-  let doneSub: string | null = null;
   // completed 는 마감 · 저장 확인이지 전부 검사했다는 뜻이 아니다(run-outcome-states.md §4). 일부 완료 · 검사 안 함은
-  // '마쳤습니다' · 완료 톤으로 보이지 않게 하고, 실행 결과 한 줄(urlOutcomeText)을 카드에 같이 둔다
-  const outcomeText = urlOutcomeText(job);
+  // '마쳤습니다' · 완료 톤으로 보이지 않게 한다. 카드 밑의 실행 결과 한 줄('점검 완료 · 결과 저장 확인 · 일부 완료 · 남은
+  // 작업 n …')은 뺐다(사용자 12/03) — 같은 내용은 대시보드 상세(jobSummary)에 있다
   const shortfall = job.state === "completed" && (job.outcome === "partial" || job.outcome === "no_intents");
   let completedText = "점검을 마쳤습니다";
   if (shortfall)
@@ -868,9 +867,7 @@ export function UrlLiveLive() {
   }
   if (g.reportReadable) {
     taskText = job.state === "completed" ? completedText : "점검을 종료했습니다";
-    doneSub = `${urlStateText(job.state)} · 결과 저장 확인`;
   }
-  if (outcomeText) doneSub = doneSub ? `${doneSub} · ${outcomeText}` : outcomeText;
 
   // 카드 밑 상태 안내: 끝났는데 결과 저장을 확인하지 못함 · 결과 불명 · 시작 전
   let stateNote: ReactNode = null;
@@ -1008,7 +1005,6 @@ export function UrlLiveLive() {
                   ) : null}
                 </div>
               ) : null}
-              {doneSub ? <div className={s["lcard-sub"]}>{doneSub}</div> : null}
               {stats.length ? (
                 <div className={cx(s.meters, stats.length === 3 && s.m3)} id="lMeta">
                   {stats.map((x) => (
