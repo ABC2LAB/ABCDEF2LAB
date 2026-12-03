@@ -3,12 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // 진단 Planner의 prove_goal은 IDOR 목표에 실행 기록 근거를 묻는다(사용자 결정 2026-12-03). 근거가 없으면 목표를 met으로 바꾸지
@@ -101,5 +105,83 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 	input, _ := json.Marshal(map[string]any{"goal_id": ids[GoalClassIDOR], "evidence_id": fact})
 	if result, err := plain.proveGoal().Call(context.Background(), input, nil); err != nil || result.IsError {
 		t.Fatal("원본 prove_goal이 바뀜")
+	}
+}
+
+// goalProofOnce는 첫 요청에 prove_goal 하나를 부르고 그 뒤에는 글만 돌려준다.
+type goalProofOnce struct {
+	mu    sync.Mutex
+	input json.RawMessage
+	calls int
+}
+
+func (p *goalProofOnce) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if p.calls == 1 {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "prove-1", Name: "prove_goal", Input: p.input}}}, "tool_use", llm.Usage{InputTokens: 10, OutputTokens: 10}, nil
+	}
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("Round finished.")}}, "end_turn", llm.Usage{InputTokens: 10, OutputTokens: 10}, nil
+}
+func (*goalProofOnce) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		yield(llm.StreamEvent{}, errors.New("non-streaming fixture"))
+	}
+}
+
+// 실제 진단 Planner(Plan)가 문맥의 근거 확인을 prove_goal에 쓴다. 확인 함수가 없는 진단 Planner 문맥도 IDOR 목표를 받지 않는다.
+func TestPlannerProveGoalUsesContextEvidence(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	for _, withCheck := range []bool{true, false} {
+		task, err := pg.CreateTask("idor goal evidence planner", "synthetic only", nil, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = pg.Exec("DELETE FROM tasks WHERE id=$1", task.ID)
+			_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+		})
+		store := pg.Exploration(task.ExplorationID)
+		DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic task goal", "", nil, store, task.ID, false, 0, nil, []GoalSpec{{VulnClass: GoalClassIDOR, Text: "Test IDOR with the test accounts."}})
+		nodes, _ := store.ListByKind(db.KindGoal, 10)
+		if len(nodes) != 1 {
+			t.Fatal("goal not stored")
+		}
+		fact, err := store.AddNode(db.KindFact, map[string]any{"summary": "Book list returned for one account"}, 5, "confirmed", "worker", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _ := json.Marshal(map[string]any{"goal_id": nodes[0].ID, "evidence_id": fact, "reason": "IDOR tested"})
+		provider := &goalProofOnce{input: input}
+		planner := NewPlanner(provider, "owned-probe", t.TempDir(), nil, 8192, 4)
+		planner.SetNonStreaming(func() bool { return true })
+		ctx := WithE2HTTPPlanning(t.Context())
+		var asked []string
+		if withCheck {
+			ctx = WithE2HTTPGoalEvidence(ctx, func(class string) string {
+				asked = append(asked, class)
+				return "prove_goal refused for the IDOR goal: synthetic"
+			})
+		}
+		met, _, err := planner.Plan(ctx, task.ID, nil, store, "synthetic task goal", nil, nil)
+		if err != nil || provider.calls < 2 {
+			t.Fatalf("planner round not run: %v calls=%d", err, provider.calls)
+		}
+		goal, _ := store.GetNode(nodes[0].ID)
+		if met || goal.State != "open" {
+			t.Fatalf("withCheck=%v: IDOR goal met without recorded evidence", withCheck)
+		}
+		if withCheck && strings.Join(asked, ",") != GoalClassIDOR {
+			t.Fatalf("context check not asked: %v", asked)
+		}
 	}
 }
