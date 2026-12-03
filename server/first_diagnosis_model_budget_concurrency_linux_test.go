@@ -375,15 +375,19 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 			// sent는 실제로 나간 안내 요청 수, failed는 안내 실패 사건 수다(있으면 Count = sent).
 			sent, failed int
 			fast         bool
+			// requests는 예산의 모델 요청 상한이다(0이면 4).
+			requests int64
 		}{
-			{"corrected", []error{schema, nil}, 2, true, []string{"", schema.Correction()}, 1, 0, false},
-			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}, 1, 1, false},
-			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}, 2, 1, false},
-			{"transient_after_correction_keeps_note", []error{schema, transient, nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}, 1, 0, true},
+			{"corrected", []error{schema, nil}, 2, true, []string{"", schema.Correction()}, 1, 0, false, 0},
+			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}, 1, 1, false, 0},
+			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}, 2, 1, false, 0},
+			{"transient_after_correction_keeps_note", []error{schema, transient, nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}, 1, 0, true, 0},
 			// 안내 요청이 일시 오류로 다시 보내기 횟수를 다 쓰고 끝나도 안내 실패로 남긴다(#1114 동찬 리뷰 반례).
-			{"transient_exhausts_after_correction", []error{schema, transient, transient}, 3, false, []string{"", schema.Correction(), schema.Correction()}, 1, 1, true},
+			{"transient_exhausts_after_correction", []error{schema, transient, transient}, 3, false, []string{"", schema.Correction(), schema.Correction()}, 1, 1, true, 0},
 			// 다시 물을 예산(모델 요청 1건)이 없으면 안내는 나가지 않았고, 실패는 예산 거부라 안내 실패로 남기지 않는다.
-			{"budget_denied_before_correction", []error{schema, nil}, 1, false, []string{""}, 0, 0, false},
+			{"budget_denied_before_correction", []error{schema, nil}, 1, false, []string{""}, 0, 0, false, 1},
+			// 안내 하나를 보낸 뒤 둘째 안내는 예산에 막혀 못 나갔다: 실패 사건의 안내 수는 실제로 나간 1이다.
+			{"budget_denied_after_correction", []error{schema, todo, nil}, 2, false, []string{"", schema.Correction()}, 1, 1, false, 2},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
@@ -392,9 +396,9 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 				}
 				ctx, cancel := context.WithCancel(diagnosticlog.WithRole(diagnosticlog.With(f.Context, log), "worker"))
 				defer cancel()
-				requests := int64(4)
-				if tc.name == "budget_denied_before_correction" {
-					requests = 1
+				requests := tc.requests
+				if requests == 0 {
+					requests = 4
 				}
 				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: requests, InputTokens: requests * 65536, OutputTokens: requests * 128}, 65536, 128, noop)
 				if err != nil {

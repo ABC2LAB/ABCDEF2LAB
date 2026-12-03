@@ -246,7 +246,6 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 			return llm.Message{}, "", llm.Usage{}, nil, err
 		}
 		defer releaseProbe()
-		rejection = nil
 		reserved, err := budget.reserve(ctx, p.config, &sendReq)
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, nil, err
@@ -260,7 +259,10 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		call, done := budget.modelCallContext(ctx)
 		defer done()
 		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), sendReq)
-		if callErr != nil && !errors.As(callErr, &rejection) {
+		var discarded *agent.OpenRouterResponseRejected
+		if callErr != nil && errors.As(callErr, &discarded) {
+			rejection = discarded
+		} else {
 			rejection = nil
 		}
 		if rejection != nil {
