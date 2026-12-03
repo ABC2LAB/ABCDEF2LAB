@@ -333,6 +333,9 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	if err != nil || resp == nil {
 		callerStopped = openRouterCallerStopped(r.Context())
 		diagnostic.ReasonCode = openRouterDiagnosticTransportReason(err, r.Context())
+		if diagnostic.ReasonCode == "timeout" {
+			slot.timedOut()
+		}
 		transient = openRouterTransientError(err)
 		providerFault = transient
 		return nil, ErrOpenRouterPolicy
@@ -414,6 +417,9 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 			}
 		case readErr != nil:
 			diagnostic.ReasonCode = openRouterDiagnosticTransportReason(readErr, r.Context())
+			if diagnostic.ReasonCode == "timeout" {
+				slot.timedOut()
+			}
 		default:
 			diagnostic.ReasonCode = "response_invalid"
 		}
