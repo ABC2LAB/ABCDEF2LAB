@@ -127,8 +127,11 @@ func observeDiagnosticTerminal(ctx context.Context, t *harness.Terminal) {
 		status = "cancelled"
 	}
 	reason := diagnosticTerminal(t.Reason)
-	// 모델 호출이 시간 상한에 끊겨 끝난 세션은 다른 모델 오류와 가른다(사용자 2026-12-03).
-	if t.Reason == harness.ReasonModelError && errors.Is(t.Err, llmpolicy.ErrOpenRouterModelTimeout) {
+	// 진단 Planner 라운드를 마무리 시간으로 끊었으면(모델 호출·도구 중단) 실패가 아니라 시간 상한이다.
+	if t.Err != nil && errors.Is(context.Cause(ctx), errE2HTTPPlannerRoundClosed) {
+		status, reason = "timeout", errE2HTTPPlannerRoundClosed.Error()
+	} else if t.Reason == harness.ReasonModelError && errors.Is(t.Err, llmpolicy.ErrOpenRouterModelTimeout) {
+		// 모델 호출이 시간 상한에 끊겨 끝난 세션은 다른 모델 오류와 가른다(사용자 2026-12-03).
 		status, reason = "timeout", "model_timeout"
 	}
 	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: event, Stage: stage, Status: status, ReasonCode: reason, Role: d.role, Count: t.Turns})
