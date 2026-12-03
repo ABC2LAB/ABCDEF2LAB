@@ -277,7 +277,6 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-
 // 모델 로그인 시도는 값 기억에 넣지 않는다: 세션 없이 나가는 로그인 본문의 아이디가 '세션 없는 값'이 되면 그 아이디로 객체를
 // 고르는 URL을 셀 수 없다.
 func TestObjectValuesSkipLoginAttempts(t *testing.T) {
