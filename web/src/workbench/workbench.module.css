@@ -7609,3 +7609,20 @@ select.dash-pick {
 .brr h3 {
   margin: 0;
 }
+/* 업무 규칙 검토의 관찰 · 질문: 긴 문장이라 이름 위 · 글 아래로 쌓는다(좁은 오른쪽 패널에서도 글이 칸 폭을 다 쓴다) */
+.brr-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+}
+.brr-kv dt {
+  color: var(--ink-3);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.brr-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
