@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var calls, goals, planner, worker, allowed, denied, authLogins, authenticatedReads, structuredReads, exploreTurns, exploreBash atomic.Int64
+var calls, goals, planner, worker, allowed, denied, authLogins, authenticatedReads, objectReads, structuredReads, exploreTurns, exploreBash atomic.Int64
 
 // anonymousReads는 인증 후보 대상이 세션 없이 받은 상품 읽기 수(401), loginPages는 공개 로그인 화면 GET 수다.
 var anonymousReads, loginPages atomic.Int64
@@ -49,6 +49,8 @@ func main() {
 	flag.StringVar(&login.tokenField, "token-field", "auth_token", "login response token field")
 	flag.StringVar(&login.header, "session-header", "Authorization", "session header")
 	flag.StringVar(&login.prefix, "session-prefix", "Bearer ", "session header value prefix")
+	flag.StringVar(&login.objectPath, "object-path", "", "owned target object path with {value} for the cross-account read (empty: none)")
+	flag.StringVar(&login.objectField, "object-field", "", "identity response field whose value fills {value} in -object-path")
 	flag.Parse()
 	if *mode == "protected-echo-key" {
 		must(writeFakeOpenRouterKey(*protectedValueFile))
@@ -100,7 +102,7 @@ func main() {
 				c.Close()
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
+		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "object_reads": objectReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
 	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
 		mux := http.NewServeMux()

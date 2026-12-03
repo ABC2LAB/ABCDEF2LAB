@@ -70,6 +70,37 @@ func TestWorkflowLoginModelSteps(t *testing.T) {
 	}
 }
 
+// 교차 계정 객체 조회(IDOR 목표 근거, 2026-12-03): 계정 순서를 마친 뒤 첫 계정의 신원 응답 값으로 객체 URL을 만들어 첫 계정 →
+// 둘째 계정 세션으로 GET한다. 값은 둘째 계정 응답에서 꺼내지 않는다. 설정이 없거나 값을 못 찾으면 하지 않는다.
+func TestWorkflowLoginModelCrossAccountObjectReads(t *testing.T) {
+	cfg := workflowLoginConfig{loginPath: "/users/v1/login", identityPath: "/me", usernameField: "username", passwordField: "password",
+		tokenField: "auth_token", header: "Authorization", prefix: "Bearer ", objectPath: "/users/v1/{value}", objectField: "username"}
+	loginA := `{"auth_token": "tokenAAAAAAAAAAAAAAAA.aa", "message": "ok"}`
+	loginB := `{"auth_token": "tokenBBBBBBBBBBBBBBBB.bb", "message": "ok"}`
+	meA := `{"output":"{\"data\": {\"email\": \"a@example.test\", \"username\": \"name_1\"}}"}`
+	meB := `{"data": {"username": "name2"}}`
+	results := []string{"anonymous=401", loginA, meA, loginB, meB}
+	pattern := fixtureTokenPattern(cfg.tokenField)
+	a := fixtureObjectReadCommand(cfg, "https://vampi.test:9443", results, pattern, 0)
+	b := fixtureObjectReadCommand(cfg, "https://vampi.test:9443", results, pattern, 1)
+	if !strings.Contains(a, "https://vampi.test:9443/users/v1/name_1") || !strings.Contains(a, "Bearer tokenAAAAAAAAAAAAAAAA.aa") {
+		t.Fatalf("first account object read: %s", a)
+	}
+	if !strings.Contains(b, "https://vampi.test:9443/users/v1/name_1") || !strings.Contains(b, "Bearer tokenBBBBBBBBBBBBBBBB.bb") {
+		t.Fatalf("second account object read: %s", b)
+	}
+	for name, c := range map[string]workflowLoginConfig{"no path": func() workflowLoginConfig { c := cfg; c.objectPath = ""; return c }(),
+		"no placeholder": func() workflowLoginConfig { c := cfg; c.objectPath = "/users/v1/name1"; return c }(),
+		"missing field": func() workflowLoginConfig { c := cfg; c.objectField = "missing"; return c }()} {
+		if got := fixtureObjectReadCommand(c, "https://vampi.test:9443", results, pattern, 1); got != "" {
+			t.Fatalf("%s: %s", name, got)
+		}
+	}
+	if got := fixtureObjectReadCommand(cfg, "https://vampi.test:9443", []string{"anonymous=401", loginA, meB, loginB, meA}, pattern, 0); strings.Contains(got, "name_1") {
+		t.Fatalf("value taken from the second account: %s", got)
+	}
+}
+
 func TestWorkflowExploreLoginModelUsesBrowserAndSwitch(t *testing.T) {
 	cfg := workflowLoginConfig{loginPath: "/users/v1/login", identityPath: "/me", usernameField: "username",
 		passwordField: "password", tokenField: "auth_token", header: "Authorization", prefix: "Bearer ", exploreOnly: true}
