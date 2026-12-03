@@ -231,6 +231,8 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	sendReq := req
 	var rejection *agent.OpenRouterResponseRejected
 	var sentCorrections []string
+	// correctionReason는 고칠 점을 붙인 요청이 예약을 받아 실제로 나갈 때 남길 사유다(예약이 막히면 보낸 게 아니다).
+	correctionReason := ""
 	once := func() (llm.Message, string, llm.Usage, error, error) {
 		rateLimited, rejected = false, false
 		retryAfter, hasRetryAfter = 0, false
@@ -245,6 +247,11 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		reserved, err := budget.reserve(ctx, p.config, &sendReq)
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, nil, err
+		}
+		if correctionReason != "" {
+			_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_sent", Stage: "model_call", Status: "started",
+				ReasonCode: correctionReason, Role: diagnosticlog.RoleFrom(ctx), Count: len(sentCorrections)})
+			correctionReason = ""
 		}
 		call, done := budget.modelCallContext(ctx)
 		defer done()
@@ -281,15 +288,15 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		}
 		sentCorrections = append(sentCorrections, note)
 		sendReq = agent.WithOpenRouterCorrection(req, note)
-		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_sent", Stage: "model_call", Status: "started",
-			ReasonCode: rejection.Reason, Role: diagnosticlog.RoleFrom(ctx), Count: len(sentCorrections)})
+		correctionReason = rejection.Reason
 		return true
 	}
 	message, reason, usage, err := firstDiagnosisRetryModelCallImmediate(ctx, budget.retryDelays, budget.rateLimitDelays, func() bool { return rateLimited },
 		func() (time.Duration, bool) { return retryAfter, hasRetryAfter }, func() bool { return rejection != nil }, once, retryable)
 	if err != nil && rejection != nil {
 		// 고칠 점을 붙여 다시 물어도 쓸 수 있는 응답이 안 왔다(같은 안내를 또 보내야 하거나 다시 보내기 횟수를 다 씀). 마지막
-		// 버린 사유와 보낸 안내 수를 남긴다. 응답 모양은 시도마다 model_response_rejected에 있다.
+		// 버린 사유와 보낸 안내 수를 남긴다. 응답 모양은 시도마다 model_response_rejected에 있다. 다시 보내기 전에 예산 예약이
+		// 막혀 끝났으면 마지막 시도는 버린 응답이 아니라 예산 거부라(rejection은 시도마다 비움) 이 사건을 남기지 않는다.
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_failed", Stage: "model_call", Status: "failed",
 			ReasonCode: rejection.Reason, Role: diagnosticlog.RoleFrom(ctx), Count: len(sentCorrections)})
 	}

@@ -376,6 +376,8 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}},
 			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}},
 			{"transient_after_correction_keeps_note", []error{schema, errors.New("synthetic transport failure"), nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}},
+			// 다시 물을 예산(모델 요청 1건)이 없으면 안내는 나가지 않았고, 실패는 예산 거부라 안내 실패로 남기지 않는다.
+			{"budget_denied_before_correction", []error{schema, nil}, 1, false, []string{""}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
@@ -384,7 +386,11 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 				}
 				ctx, cancel := context.WithCancel(diagnosticlog.WithRole(diagnosticlog.With(f.Context, log), "worker"))
 				defer cancel()
-				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 4, InputTokens: 4 * 65536, OutputTokens: 512}, 65536, 128, noop)
+				requests := int64(4)
+				if tc.name == "budget_denied_before_correction" {
+					requests = 1
+				}
+				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: requests, InputTokens: requests * 65536, OutputTokens: requests * 128}, 65536, 128, noop)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -445,7 +451,7 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 					}
 				}
 				wantFailed := 0
-				if !tc.success {
+				if !tc.success && tc.name != "budget_denied_before_correction" {
 					wantFailed = 1
 				}
 				if sent != len(tc.notes)-1-boolInt(tc.name == "transient_after_correction_keeps_note") || failed != wantFailed {
