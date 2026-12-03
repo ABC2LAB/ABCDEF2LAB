@@ -195,7 +195,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.page = requestPageKey(method, req.URL)
 		traffic.shape = requestPageShapeKey(method, req.URL)
 		// 끊긴 요청은 URL도 출처 순서에 끼우지 않는다. 판정에 쓰는 것은 완결 요청뿐이다.
-		traffic.modelRequest = traffic.modelRequest && r.ResponseComplete && r.StatusCode != 0
+		traffic.modelRequest = traffic.modelRequest && traffic.order != 0 && r.ResponseComplete && r.StatusCode != 0
 		traffic.requestUsable = traffic.requestUsable && r.ResponseComplete
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
 		c.e.objectValues.observe(&obs, traffic)

@@ -1564,6 +1564,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	traffic := objectTraffic{modelRequest: purpose == "" && e3 == nil && c.program == ""}
 	var wroteOrder atomic.Uint64
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
+		if traffic.modelRequest && r.ForwardAttempted && r.ResponseComplete {
+			traffic.responseOrder = c.e.valueOrder.Add(1)
+		}
 		if e3 != nil {
 			e3.finish(&r, ctx)
 		}

@@ -159,3 +159,16 @@ func TestURLValueAccountRefsUseSendOrderAfterLateResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestURLValueAccountRefsDoNotBackdateResponseValues(t *testing.T) {
+	var m objectValues
+	b := HTTPObservation{AttemptRef: "b", ForwardAttempted: true, RequestURLDigest: "target"}
+	m.observe(&b, objectTraffic{modelRequest: true, accountRef: "B", origin: "http://owned.test:80",
+		order: 2, urlComponents: []string{"late-id"}})
+	a := HTTPObservation{AttemptRef: "a", ForwardAttempted: true, RequestURLDigest: "source"}
+	m.observe(&a, objectTraffic{modelRequest: true, accountRef: "A", origin: "http://owned.test:80",
+		order: 1, responseOrder: 3, responseUsable: true, responseType: "application/json", response: []byte(`{"id":"late-id"}`)})
+	if refs, ok := m.refsForAttempt("b"); !ok || len(refs) != 0 {
+		t.Fatalf("A's response received after B's request was backdated: %v, present=%v", refs, ok)
+	}
+}

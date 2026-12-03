@@ -96,6 +96,7 @@ type objectTraffic struct {
 	page          [sha256.Size]byte
 	shape         [sha256.Size]byte
 	order         uint64
+	responseOrder uint64
 	urlComponents []string
 }
 
@@ -266,10 +267,13 @@ func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 	if t.requestUsable {
 		event.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
 	}
-	if t.responseUsable {
-		event.responseKeys = objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))
-	}
 	obs.URLValueAccountRefs = m.appendEvent(event)
+	if t.responseUsable {
+		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
+		m.appendEvent(objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
+			account: t.accountRef, anonymous: t.anonymous,
+			responseKeys: objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))})
+	}
 }
 
 // objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.
