@@ -89,8 +89,13 @@ type Event struct {
 	ProtectedKind string `json:"protected_kind,omitempty"`
 	// RequestSplit은 회차 대상 요청 수를 탐색·진단·확정이 나눈 상한과 쓴 수다(cli run_summary).
 	RequestSplit *RequestSplit `json:"request_split,omitempty"`
-	// ResponseShape는 받았지만 버린 모델 응답의 모양이다(openrouter model_response_rejected). 응답 원문은 남기지 않는다.
+	// ResponseShape는 받았지만 버린 모델 응답의 모양이다(openrouter model_response_rejected, transport가 response_invalid로
+	// 버린 model_request_finished). 응답 원문은 남기지 않는다.
 	ResponseShape *ResponseShape `json:"response_shape,omitempty"`
+	// ResponseCheck는 transport가 HTTP 200 응답을 버린 검사 이름이다(reason_code response_invalid·accounting_unknown의 세부).
+	ResponseCheck string `json:"response_check,omitempty"`
+	// FinishReason은 제공자가 돌려준 finish_reason을 고정 어휘로 줄인 값이다(없으면 none, 어휘 밖이면 other).
+	FinishReason string `json:"finish_reason,omitempty"`
 }
 
 // ResponseShape는 받았지만 버린 모델 응답의 모양이다. 글·추론은 있는지만, 도구 호출은 이름(요청에 등록된 이름만, 아니면
@@ -345,7 +350,7 @@ func (l *Logger) Close() error {
 	return l.err
 }
 func valid(e Event) bool {
-	return allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape)
+	return allowed(responseChecks, e.ResponseCheck, true) && allowed(finishReasons, e.FinishReason, true) && allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape)
 }
 func validAccountLabel(label string) bool                    { return label == "" || accountLabel.MatchString(label) }
 func finite(n float64) bool                                  { return n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0) }

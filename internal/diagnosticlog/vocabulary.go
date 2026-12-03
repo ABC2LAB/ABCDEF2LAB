@@ -45,4 +45,24 @@ var providers = vocabulary("openrouter local")
 // argsErrors는 버린 모델 응답의 도구 인수 오류 종류다(response_shape.tools[].args_error).
 var argsErrors = vocabulary("not_json not_object missing_required wrong_type")
 
+// responseChecks는 transport가 HTTP 200 응답을 버린 검사다(response_check). 앞 넷은 회계 검사(accounting_unknown), 나머지는
+// 도구 호출 계약 검사(response_invalid)다.
+var responseChecks = vocabulary(`provider_not_allowed model_mismatch usage_invalid cost_over_reservation
+ json_invalid choices_invalid response_error choice_error finish_reason_invalid tool_id_invalid tool_type_invalid tool_unknown tool_args_invalid finish_tool_mismatch`)
+
+// finishReasons는 기록하는 finish_reason 값이다. 제공자 값이 어휘 밖이면 other, 없거나 null이면 none으로 남긴다.
+var finishReasons = vocabulary("stop tool_calls length content_filter error none other")
+
+// FinishReasonText는 제공자 finish_reason을 기록 어휘로 줄인다.
+func FinishReasonText(v string) string {
+	switch {
+	case v == "":
+		return "none"
+	case finishReasons[v] && v != "none" && v != "other":
+		return v
+	default:
+		return "other"
+	}
+}
+
 var protectedKinds = vocabulary("llm_api_key rule_credential e3_marker admin_api_token e2_ca_private_key e2_journal_key e2_authority_token admin_password")
