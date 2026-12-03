@@ -205,9 +205,12 @@ type attempt struct {
 	opened      []observation
 	contrastKey string
 	successSeq  int
-	// probed는 이 시도가 대조 요청을 보낸 경로(질의 값 빼고)다.
-	probed map[string]bool
-	last   []byte
+	// probed는 이 시도가 대조 요청을 보낸 URL(질의 값까지)이고 probedPaths는 그 경로다. waiting은 대조 요청을 넣었지만
+	// 아직 결과(ProbeDone)를 받지 못한 수다.
+	probed      map[string]bool
+	probedPaths map[string]bool
+	waiting     int
+	last        []byte
 }
 
 // Probe는 프로그램 대조 요청 하나다(§4). 모델이 이 세션으로 이미 GET한 정확한 URL을 세션 없이 다시 연다.
@@ -323,7 +326,7 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 		return Plan{}
 	}
 	t.n++
-	a := &attempt{order: t.n, cand: cand, probed: map[string]bool{}, context: req.Context}
+	a := &attempt{order: t.n, cand: cand, probed: map[string]bool{}, probedPaths: map[string]bool{}, context: req.Context}
 	a.row = Row{Schema: Schema, AttemptRef: t.cfg.Stage + "-" + itoa(t.n), RunRef: t.cfg.RunRef, Stage: t.cfg.Stage, Actor: t.cfg.Actor, TransportRef: req.TransportRef,
 		At: t.cfg.Now().UTC().Format(time.RFC3339Nano), AccountLabel: cand.AccountLabel, Identifier: cand.Identifier,
 		PasswordRegistered: cand.PasswordRegistered, Method: req.Method, Path: cleanPath(req.Path), QueryKeys: queryKeys(req.RawQuery),
@@ -866,6 +869,7 @@ func (t *Tracker) followupLocked(a *attempt) {
 	opened := append([]observation(nil), a.opened...)
 	sort.Slice(opened, func(i, j int) bool { return opened[i].seq < opened[j].seq })
 	followup := FollowupNone
+	var candidates []observation
 	for _, o := range opened {
 		if o.loc != "" && t.loginPaths[o.loc] {
 			a.row.Followup = FollowupLoginForm
@@ -883,17 +887,11 @@ func (t *Tracker) followupLocked(a *attempt) {
 			return
 		}
 		followup = FollowupNoLoginForm
-		// 대조 요청은 시도마다 경로 하나에 한 번이다. 질의 값만 다른 같은 경로(dashboard?id=…·?email=…)로 대조 몫을 다 쓰지 않고,
-		// 판정이 안 난 경로 다음에는 이 세션이 연 다른 경로로 넘어간다(12/3 최종 체인 crAPI: 대조 3번이 모두 같은 경로).
-		path, rawQuery, _ := strings.Cut(o.key, "?")
-		if len(t.anon[o.key]) == 0 && !a.probed[path] && len(a.probed) < t.cfg.MaxContrastProbes {
-			a.probed[path] = true
-			t.pending = append(t.pending, Probe{Path: path, RawQuery: rawQuery, attempt: a})
-			if t.cfg.OnProbe != nil {
-				t.cfg.OnProbe()
-			}
+		if len(t.anon[o.key]) == 0 && !a.probed[o.key] {
+			candidates = append(candidates, o)
 		}
 	}
+	t.queueProbesLocked(a, candidates)
 	if a.row.Followup != followup {
 		a.row.Followup = followup
 		t.emitLocked(a)
@@ -915,6 +913,42 @@ func (t *Tracker) contrastLocked(session observation) (string, bool) {
 	return src, ok
 }
 
+// queueProbesLocked는 대조 요청을 넣는다(시도마다 정확한 URL MaxContrastProbes개까지). 이 세션이 연 경로 가운데 아직 대조
+// 요청을 보내지 않은 경로를 먼저 하나씩 넣는다. 질의 값만 다른 같은 경로(dashboard?id=…·?email=…)로 대조 몫을 다 쓰지 않으려는
+// 것이다(12/3 최종 체인 crAPI: 대조 3번이 모두 같은 경로). 새 경로가 없고 기다리는 대조 요청도 없을 때만, 이미 보낸 경로의
+// 다른 정확한 URL을 하나 넣는다 — 같은 경로라도 질의 값이 고르는 자원이 공개·보호로 다를 수 있다(#1109 동찬 리뷰 P2).
+func (t *Tracker) queueProbesLocked(a *attempt, candidates []observation) {
+	queued := false
+	for _, o := range candidates {
+		if len(a.probed) >= t.cfg.MaxContrastProbes {
+			return
+		}
+		if !a.probedPaths[o.path] {
+			t.queueProbeLocked(a, o)
+			queued = true
+		}
+	}
+	if queued || a.waiting > 0 {
+		return
+	}
+	for _, o := range candidates {
+		if len(a.probed) < t.cfg.MaxContrastProbes && !a.probed[o.key] {
+			t.queueProbeLocked(a, o)
+			return
+		}
+	}
+}
+
+func (t *Tracker) queueProbeLocked(a *attempt, o observation) {
+	path, rawQuery, _ := strings.Cut(o.key, "?")
+	a.probed[o.key], a.probedPaths[o.path] = true, true
+	a.waiting++
+	t.pending = append(t.pending, Probe{Path: path, RawQuery: rawQuery, attempt: a})
+	if t.cfg.OnProbe != nil {
+		t.cfg.OnProbe()
+	}
+}
+
 // NextProbe는 보낼 프로그램 대조 요청 하나를 꺼낸다. 이미 세션 없는 응답이 생긴 URL은 건너뛴다.
 func (t *Tracker) NextProbe() (Probe, bool) {
 	t.mu.Lock()
@@ -923,6 +957,7 @@ func (t *Tracker) NextProbe() (Probe, bool) {
 		p := t.pending[0]
 		t.pending = t.pending[1:]
 		if len(t.anon[p.URLKey()]) > 0 || p.attempt.row.Outcome != OutcomeUnconfirmed {
+			p.attempt.probeSettled()
 			continue
 		}
 		p.attempt.row.ContrastProbes++
@@ -934,12 +969,23 @@ func (t *Tracker) NextProbe() (Probe, bool) {
 
 // ProbeDone은 대조 요청의 응답을 받으면 부른다. 경계가 막아 보내지 못했으면 resp를 nil로 준다.
 func (t *Tracker) ProbeDone(p Probe, resp *Response) {
-	if resp == nil {
-		return
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if p.attempt != nil {
+		p.attempt.probeSettled()
+	}
+	if resp == nil {
+		// 보내지 못한 대조 요청 뒤에도 남은 몫으로 다음 URL을 넣을 수 있게 다시 본다.
+		t.reevaluateLocked()
+		return
+	}
 	t.observeLocked(Request{Method: "GET", Path: p.Path, RawQuery: p.RawQuery, Header: http.Header{}}, *resp, true)
+}
+
+func (a *attempt) probeSettled() {
+	if a.waiting > 0 {
+		a.waiting--
+	}
 }
 
 func (t *Tracker) emitLocked(a *attempt) {

@@ -99,3 +99,42 @@ func TestContrastProbeMovesToOtherPath(t *testing.T) {
 		t.Fatalf("다른 경로 대조: %+v", r)
 	}
 }
+
+// 같은 경로라도 질의 값이 고르는 자원이 공개·보호로 다를 수 있다(#1109 동찬 리뷰 P2). 새 경로가 없으면 남은 몫으로 같은 경로의
+// 다른 정확한 URL에 대조 요청을 보낸다. 경계가 막아 보내지 못한 대조 요청 뒤에도 다음 URL로 이어 간다.
+func TestContrastProbeTriesOtherQueryOnSamePath(t *testing.T) {
+	run := func(t *testing.T, blockFirst bool) ([]string, Row) {
+		tr, rec := newTracker(t, false)
+		login := formLogin("user2", "bravo-pass-2")
+		p := tr.Prepare(login, true)
+		tr.Complete(p, "1", login, redirect("/home", "Set-Cookie", "sid=user-session-0004"))
+		for _, u := range []string{"/orders?id=public", "/orders?id=private"} {
+			tr.Observe(get(u, "Cookie", "sid=user-session-0004"), html(200, "<p>order</p>"))
+		}
+		var sent []string
+		for {
+			probe, ok := tr.NextProbe()
+			if !ok {
+				break
+			}
+			sent = append(sent, probe.URLKey())
+			switch {
+			case blockFirst && len(sent) == 1:
+				tr.ProbeDone(probe, nil)
+			case probe.RawQuery == "id=private":
+				tr.ProbeDone(probe, &Response{Status: 401, Header: http.Header{}})
+			default:
+				tr.ProbeDone(probe, &Response{Status: 200, Header: http.Header{}})
+			}
+		}
+		return sent, rec.last("exploration-1")
+	}
+	sent, r := run(t, false)
+	if strings.Join(sent, ",") != "/orders?id=public,/orders?id=private" || r.Outcome != OutcomeSucceeded || r.ContrastProbes != 2 {
+		t.Fatalf("같은 경로 보호 URL 대조: %v %+v", sent, r)
+	}
+	sent, r = run(t, true)
+	if strings.Join(sent, ",") != "/orders?id=public,/orders?id=private" || r.Outcome != OutcomeSucceeded {
+		t.Fatalf("막힌 대조 요청 뒤 다음 URL: %v %+v", sent, r)
+	}
+}
