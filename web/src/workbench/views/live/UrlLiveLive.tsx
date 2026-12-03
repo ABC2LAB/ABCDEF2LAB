@@ -79,7 +79,7 @@ import { AssetGraphTab } from "./coverageGraphView";
 import { DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
-import { PriceCapsNotice } from "./PriceCapsNotice";
+import { PriceCapsLine } from "./PriceCapsNotice";
 import { ProductVerdictReport, productConfirmationSummary, useProductVerdicts } from "./productVerdictViews";
 import { useReportFollowup } from "./remediationFollowupView";
 import { ReportReadError } from "./runRows";
@@ -973,8 +973,6 @@ export function UrlLiveLive() {
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}
-          {/* 끝난 점검의 단가 상한 안내(v4 제품 점검): '결과 불명'이 단가 상한 때문이면 어느 제공자가 왜 빠졌는지 */}
-          {ended && job.task_id ? <PriceCapsNotice taskId={String(job.task_id)} ready={g.reportReadable} /> : null}
           {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 심화 점검 · 발견 후보 · 확인 필요),
               작업 합계 토큰. 계획 단계 목록은 두지 않는다(사용자 11/17 '계획 접기 빼기' — 완료 수만 숫자 칸에).
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
@@ -2158,17 +2156,21 @@ export function UrlReportLive() {
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
   const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다
+  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다. 그 밑에 단가 상한 한 줄
+  // (사용자 12/03 — 점검 진행 화면 위쪽 안내에서 옮김, 기록이 있는 외부 API 점검만)
   const meta = (
-    <span className={s["vh-meta-ln"]}>
-      {profile ? (
-        <span>
-          모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
-        </span>
-      ) : null}
-      {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
-      <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
-    </span>
+    <>
+      <span className={s["vh-meta-ln"]}>
+        {profile ? (
+          <span>
+            모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
+          </span>
+        ) : null}
+        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+        <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
+      </span>
+      {taskId ? <PriceCapsLine taskId={String(taskId)} ready={g.reportReadable} /> : null}
+    </>
   );
 
   return (

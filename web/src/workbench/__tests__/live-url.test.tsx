@@ -78,6 +78,16 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchCoverage: vi.fn(),
   fetchTasks: vi.fn(),
 }));
+// 단가 상한 한 줄은 제 시험(price-caps-notice.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
+vi.mock("../views/live/PriceCapsNotice", async () => {
+  const { createElement } = await import("react");
+  return {
+    PriceCapsLine: ({ taskId, ready }: { taskId: string; ready: boolean }) =>
+      ready
+        ? createElement("span", { "data-testid": "price-caps", "data-task": taskId }, "단가 상한 입 $0.2 출 $1.5")
+        : null,
+  };
+});
 vi.mock("../live/diagnosticCandidates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/diagnosticCandidates")>()),
   fetchLiveCandidates: vi.fn(),
@@ -2987,6 +2997,28 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(use).toHaveTextContent(/^토큰 입 1.2k 출 300 \(최대\)$/);
     expect(use).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     expect(header).not.toHaveTextContent("자산 커버리지");
+  });
+
+  it("단가 상한은 보고서 머리의 토큰 줄 바로 밑에 한 줄 — 점검 진행 화면에는 두지 않는다(사용자 12/03)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
+    const view = mount("report");
+    const header = (await screen.findByRole("heading", { level: 1, name: "target.example 보고서" })).closest(
+      "header",
+    ) as HTMLElement;
+    const caps = await within(header).findByTestId("price-caps");
+    expect(caps).toHaveAttribute("data-task", "42");
+    // 토큰이 든 줄 다음 줄(같은 메타 묶음)
+    const tokenLine = (await within(header).findByText(/^토큰/)).parentElement as HTMLElement;
+    expect(tokenLine.nextElementSibling).toBe(caps);
+    view.unmount();
+    cleanup();
+    saveHandle();
+    mount("live");
+    expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
+    expect(screen.queryByTestId("price-caps")).toBeNull();
+    expect(screen.queryByText(/단가 상한/)).toBeNull();
   });
 
   it("다른 진단 만들기: 조회 연결만 끊고 폼을 비운다", async () => {
