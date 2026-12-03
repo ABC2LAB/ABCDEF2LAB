@@ -44,9 +44,11 @@ func TestURLValueAccountRefsThroughExecution(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = io.WriteString(w, "<html>allocation</html>")
 		case r.URL.Path == "/allowed/contact":
-			json(`{"report_link":"/allowed/report?report_id=4417"}`)
+			json(`{"report_id":4417}`)
 		case r.URL.Path == "/allowed/report":
 			json(`{"report":"ok"}`)
+		case r.URL.Path == "/allowed/notice":
+			json(`{"ticket":"tk-5150"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -123,14 +125,21 @@ func TestURLValueAccountRefsThroughExecution(t *testing.T) {
 	if refs(b) != refA || b.RequestURLDigest == "" || b.RequestURLDigest != a.RequestURLDigest {
 		t.Fatalf("query id: %+v %+v", b, a)
 	}
-	// 세션 없는 트래픽에 먼저 나온 값은 세지 않는다.
-	send("GET", "/allowed/report?report_id=9001", "", "")
-	if o := send("GET", "/allowed/report?report_id=9001", "synthetic-b", ""); refs(o) != "" {
-		t.Fatalf("anonymous value counted: %+v", o)
+	// 세션 없는 트래픽에 먼저 나온 값은 A 응답에 나중에 나와도 세지 않는다.
+	send("GET", "/allowed/notice", "", "")
+	send("GET", "/allowed/notice", "synthetic-a", "")
+	if o := send("GET", "/allowed/report?report_id=tk-5150", "synthetic-b", ""); refs(o) != "" || o.RequestURLDigest == b.RequestURLDigest {
+		t.Fatalf("anonymous value counted or digests collide: %+v", o)
+	}
+	// B 자기 요청 URL에 먼저 나온 값도 세지 않는다(B가 먼저 /allocations/7을 열고 나서 A 응답에 7이 나옴).
+	send("GET", "/allowed/allocations/7", "synthetic-b", "")
+	send("POST", "/allowed/books", "synthetic-a", `{"book_title":"7"}`)
+	if o := send("GET", "/allowed/allocations/7", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("value from B's own earlier URL counted: %+v", o)
 	}
 	encoded, _ := json.Marshal(call.Result().Observations)
 	// 경로는 기존 RequestPath 칸에 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 관찰에 들어가지 않는다.
-	for _, value := range []string{"4417", "9001", "shelf-9", "engine", "synthetic-a", "synthetic-b"} {
+	for _, value := range []string{"4417", "tk-5150", "shelf-9", "engine", "synthetic-a", "synthetic-b"} {
 		if strings.Contains(string(encoded), value) {
 			t.Fatalf("value %q entered observations", value)
 		}
