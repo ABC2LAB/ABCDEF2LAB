@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -91,7 +92,8 @@ func TestOpenRouterSDKRejectsToolResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, _, err = provider.Complete(context.Background(), llm.CompletionRequest{MaxTokens: 10, Tools: []llm.ToolSchema{{Name: "fixture"}}, Messages: []llm.Message{llm.UserText("synthetic")}})
-		if err != ErrOpenRouterProvider || calls != 1 {
+		var rejected *OpenRouterResponseRejected
+		if !errors.Is(err, ErrOpenRouterProvider) || !errors.As(err, &rejected) || calls != 1 {
 			t.Fatalf("bad tool allowed or retried: err=%v calls=%d", err, calls)
 		}
 	}

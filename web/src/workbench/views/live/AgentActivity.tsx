@@ -6,7 +6,7 @@
 // 둔다. 점검 중에는 2초마다 이어 받아 새 줄이 아래로 이어지고(AgentActivity), 끝난 점검은 보고서 [에이전트 활동] 탭에서
 // 저장된 기록을 한 번 읽어 같은 모양으로 본다(SavedAgentActivity, 사용자 12/01).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 
@@ -192,18 +192,54 @@ function SessionItem({
   );
 }
 
-function LogRow({ row, fresh }: { row: LiveActivity; fresh: boolean }) {
+/** 한 줄로 접어 두는 종류: 도구 호출 · 도구 결과(명령 · 출력이 길어 기록을 밀어낸다, 사용자 12/03) */
+const FOLD_KINDS: readonly string[] = ["tool_use", "tool_result"];
+/** 글이 칸보다 긴지 볼 때의 여유(px) — 소수점 폭 차이로 '넘침'이 되지 않게 */
+const CLIP_SLACK_PX = 1;
+
+/**
+ * 기록 한 줄. 도구 호출 · 도구 결과는 앞부분 한 줄만 보이고, 누르면 그 자리에서 아래로 전체가 펼쳐진다(다시 누르면 접힘).
+ * 글이 칸보다 길 때만 펼침 표시(∨)를 둔다 — 짧은 줄은 눌러도 달라지는 게 없어서. 다른 종류의 줄은 지금처럼 다 보인다.
+ */
+export function ActivityLogRow({ row, fresh }: { row: LiveActivity; fresh: boolean }) {
   const text = summaryText(row);
   const tool = shownTool(row);
+  const foldable = FOLD_KINDS.includes(row.kind) && !!text;
+  const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const line = useRef<HTMLSpanElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 글이 바뀌거나 접을 때 다시 잰다
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (el && !open) setClipped(el.scrollWidth > el.clientWidth + CLIP_SLACK_PX);
+  }, [text, open]);
+  const body = (
+    <>
+      {row.is_error ? <b className={s["act-err"]}>오류</b> : null}
+      {tool ? <code className={s["act-tool"]}>{tool}</code> : null}
+      {text ? <span className={cx(row.summary_withheld && s["act-held"])}>{text}</span> : null}
+    </>
+  );
   return (
     <li className={cx(s["act-row"], fresh && s.fresh)}>
       <span className={s["act-t"]}>{clockOf(row.ts) || `#${row.seq}`}</span>
       <span className={cx(s.tag, s[KIND_TONE[row.kind] ?? "out"])}>{ACTIVITY_KIND_LABEL[row.kind] ?? "기록"}</span>
-      <span className={s["act-sum"]}>
-        {row.is_error ? <b className={s["act-err"]}>오류</b> : null}
-        {tool ? <code className={s["act-tool"]}>{tool}</code> : null}
-        {text ? <span className={cx(row.summary_withheld && s["act-held"])}>{text}</span> : null}
-      </span>
+      {foldable ? (
+        <button
+          type="button"
+          className={cx(s["act-sum"], s["act-fold"], open && s.open)}
+          aria-expanded={open}
+          title={open ? "눌러서 접기" : "눌러서 전체 보기"}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className={s["act-fold-t"]} ref={line}>
+            {body}
+          </span>
+          {clipped || open ? <Icon name="chev" className={s["act-fold-c"]} /> : null}
+        </button>
+      ) : (
+        <span className={s["act-sum"]}>{body}</span>
+      )}
     </li>
   );
 }
@@ -241,7 +277,7 @@ function SessionLog({ sess, freshFrom, live }: { sess: ActivitySession; freshFro
         }}
       >
         {sess.rows.map((row) => (
-          <LogRow key={row.seq} row={row} fresh={freshFrom > 0 && row.seq > freshFrom} />
+          <ActivityLogRow key={row.seq} row={row} fresh={freshFrom > 0 && row.seq > freshFrom} />
         ))}
       </ul>
     </div>

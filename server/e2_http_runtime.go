@@ -717,7 +717,8 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	// 다른 계획이 실패로 기록되며 표시를 지워 원래 결함(범위 대기 회차의 failed)으로 돌아가지 않게 하려는 것이다.
 	r.planTimeBudget.Delete(task.ID)
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
-	return agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch), nil
+	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
+	return agent.WithE2HTTPGoalEvidence(planning, r.goalEvidence(task.ID)), nil
 }
 
 // 원격 실행에서는 러너가 대상 컨테이너 ID를 eval-e2에 bind한다. 엔진은 그 값을 알 수 없다.

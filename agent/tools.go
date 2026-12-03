@@ -80,6 +80,8 @@ type ToolSet struct {
 	// intent id (engine callback, wired by the planner): the worker injects it before
 	// its next tool call and re-plans, without being killed. nil = tool unavailable.
 	steerWork func(intentID int64, msg string) error
+	// goalEvidence, if set, is asked before prove_goal marks a goal met (E2 diagnosis planner only).
+	goalEvidence E2HTTPGoalEvidence
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -1183,6 +1185,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact or vulnerability node of this task or a directly linked task"), nil
 			}
+			if t.goalEvidence != nil {
+				if refusal := t.goalEvidence(goalVulnClass(goalNode.Payload)); refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
@@ -1209,6 +1216,12 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 	return writeTool("goal_met", "[End the whole task immediately]: call only when you have confirmed that [all of the task's goals are genuinely met and the whole task is wrapped up] (note this means the task is complete [as a whole]; meeting just one goal, one flag or one vulnerability [doesn't count]; in that case just mark that goal with prove_goal). Warning: this is not for \"ending this planning round\": if there is no new intent to dispatch this round or you are waiting on worker output, [just end this round; don't call this tool] (zero intents is perfectly normal). For normal judgment, prefer proving goals one by one with prove_goal; goal_met is only a means of bypassing per-goal proof and wrapping up from the global view.",
 		obj(map[string]any{"reason": str("Reason the goal is met (must be evidence that the goals are genuinely met, not a reason for ending the round such as \"no new direction this round\")")}, "reason"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			// 진단 Planner(근거 확인이 있는 문맥)에서는 받지 않는다(#1111 이동찬 P1). goal_met은 목표별 근거 확인 없이 작업 전체를
+			// 끝내므로, IDOR 목표 근거 검사를 건너뛰는 길이 된다. 진단 프로필은 이 도구를 싣지 않지만(#1061), 도구 목록 밖에서
+			// 불려도 이 자리에서 막는다. 진단 작업은 목표를 prove_goal로 하나씩 증명해 모두 met이면 끝난다.
+			if t.goalEvidence != nil {
+				return actool.Errorf("goal_met is not available in this diagnosis run: prove each goal with prove_goal; the task ends automatically once every goal is met"), nil
+			}
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
 			t.GoalMet = true

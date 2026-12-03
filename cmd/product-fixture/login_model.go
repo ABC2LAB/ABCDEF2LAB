@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,7 +17,10 @@ import (
 // 플래그로 받는다(소유 수용 전용, 제품 경로 아님).
 type workflowLoginConfig struct {
 	loginPath, identityPath, usernameField, passwordField, tokenField, header, prefix string
-	exploreOnly, csrfMode                                                             bool
+	// objectPath·objectField는 교차 계정 객체 조회다(IDOR 목표 근거, 2026-12-03). 첫 계정의 신원 응답에서 objectField 값을
+	// 꺼내 objectPath의 {value} 자리에 넣고, 그 URL을 첫 계정·둘째 계정 세션으로 차례로 GET한다. 비면 하지 않는다.
+	objectPath, objectField string
+	exploreOnly, csrfMode   bool
 }
 
 var (
@@ -244,6 +248,14 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 			index, read := (step-1)/2, (step-1)%2 == 1
 			// 로그인이 토큰을 주지 않았으면 다음 계정으로 넘어가지 않는다(판단하지 않는 fixture).
 			loginFailed := read && index < len(accounts) && tokenPattern.FindStringSubmatch(toolResults[len(toolResults)-1]) == nil
+			// 계정 순서를 마친 뒤 교차 계정 객체 조회 두 건(첫 계정 → 둘째 계정). 값·토큰을 못 찾으면 하지 않는다.
+			if objStep := step - (1 + 2*len(accounts)); !loginFailed && objStep >= 0 && objStep < 2 {
+				if command := fixtureObjectReadCommand(cfg, target, toolResults, tokenPattern, objStep); command != "" {
+					objectReads.Add(1)
+					bash("wl-object-"+accounts[objStep].label, command)
+					break
+				}
+			}
 			if index >= len(accounts) || loginFailed {
 				// 계정 순서를 마쳤다(실패로 멈춘 경우 포함). 이 의도로 고정 관찰 사실 하나를 남기고(대화마다 한 번) 끝내
 				// 회차가 시간 상한까지 기다리지 않게 한다. 사실은 "fixture가 순서를 마침"이지 로그인 성공 주장이 아니다.
@@ -362,6 +374,26 @@ func fixtureLoginCommand(target string, cfg workflowLoginConfig, account fixture
 	body, _ := json.Marshal(map[string]string{cfg.usernameField: account.username, cfg.passwordField: account.password})
 	return "curl --silent --show-error --max-time 10 --request POST --header 'Content-Type: application/json' --data " +
 		shellQuote(string(body)) + " " + target + cfg.loginPath
+}
+
+// fixtureObjectReadCommand는 교차 계정 객체 조회 명령 하나다(objStep 0 첫 계정, 1 둘째 계정). 도구 결과 순서는 세션 없는 신원
+// GET, 계정마다 로그인·신원 GET이라 첫 계정의 로그인·신원 결과는 1·2번, 둘째 계정의 로그인은 3번이다. 객체 값은 첫 계정의
+// 신원 응답에서만 꺼낸다(둘째 계정 트래픽에 먼저 나온 값이 아니게).
+func fixtureObjectReadCommand(cfg workflowLoginConfig, target string, results []string, tokenPattern *regexp.Regexp, objStep int) string {
+	if cfg.objectPath == "" || cfg.objectField == "" || !strings.Contains(cfg.objectPath, "{value}") || len(results) < 5 {
+		return ""
+	}
+	value := fixtureFieldPattern(cfg.objectField).FindStringSubmatch(results[2])
+	token := tokenPattern.FindStringSubmatch(results[1+2*objStep])
+	if value == nil || token == nil {
+		return ""
+	}
+	return fixtureSessionReadCommand(target+strings.ReplaceAll(cfg.objectPath, "{value}", url.PathEscape(value[1])), cfg, token[1])
+}
+
+// fixtureFieldPattern은 응답에서 칸 하나의 문자열 값을 꺼내는 식이다(따옴표가 escape돼 있을 수 있음).
+func fixtureFieldPattern(field string) *regexp.Regexp {
+	return regexp.MustCompile(`"` + regexp.QuoteMeta(field) + `\\*"\s*:\s*\\*"([A-Za-z0-9._@-]{1,64})`)
 }
 
 // fixtureSessionReadCommand는 대상이 준 토큰을 세션 헤더에 실어 주소 하나를 GET하는 Bash 명령이다.
