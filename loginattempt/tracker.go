@@ -191,6 +191,8 @@ type observation struct {
 	probe  bool
 	// loginForm은 응답이 로그인 화면(HTML에 비밀번호 입력 칸)이라는 뜻이다. 세션을 실은 응답이 로그인 화면이면 열림이 아니다.
 	loginForm bool
+	// cookies는 이 요청이 세션 시도의 값 그대로 실은 그 시도의 쿠키 이름이다(대조를 세운 요청이 실제로 쓴 이름).
+	cookies []string
 }
 
 type attempt struct {
@@ -209,6 +211,9 @@ type attempt struct {
 	opened      []observation
 	contrastKey string
 	successSeq  int
+	// confirmedCookies는 성공 대조를 세운 요청이 실제로 실은 쿠키 이름이다. 같은 모양 다시 로그인 세션 귀속은 이 이름만
+	// 물려준다(#1120 동찬 리뷰 P2: 로그인 응답에 같이 온 비인증 쿠키 theme 하나만 실린 요청이 계정에 귀속됐다).
+	confirmedCookies []string
 	// probed는 이 시도가 대조 요청을 보낸 URL(질의 값까지)이고 probedPaths는 그 경로다. waiting은 대조 요청을 넣었지만
 	// 아직 결과(ProbeDone)를 받지 못한 수다.
 	probed      map[string]bool
@@ -678,7 +683,11 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 			s.row.Format != a.row.Format || s.row.SessionSource != a.row.SessionSource || s.row.SessionSentAs == "" {
 			continue
 		}
-		if carriesSessionAs(a, s.row.SessionSentAs, s.row.SessionNames, h) {
+		names := s.row.SessionNames
+		if s.row.SessionSentAs == "cookie" {
+			names = s.confirmedCookies
+		}
+		if carriesSessionAs(a, s.row.SessionSentAs, names, h) {
 			return true
 		}
 	}
@@ -686,16 +695,20 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 }
 
 // carriesSessionAs는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히 실렸는지
-// 본다. carriesSession과 같은 기준이되 방식은 다른 시도에서 가져온다.
+// 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names)이 모두 a의 값 그대로 실려야 한다. 이름을 모르면(빈 목록) 귀속하지
+// 않는다. 토큰은 확인한 헤더 이름·접두와 정확한 값이다.
 func carriesSessionAs(a *attempt, sentAs string, names []string, h http.Header) bool {
 	if sentAs == "cookie" {
+		if len(names) == 0 {
+			return false
+		}
 		sent := requestCookies(h)
 		for _, name := range names {
-			if value, ok := a.cookies[name]; ok && sent[name] == value {
-				return true
+			if value, ok := a.cookies[name]; !ok || sent[name] != value {
+				return false
 			}
 		}
-		return false
+		return true
 	}
 	header, prefix, ok := strings.Cut(sentAs, ":")
 	if !ok || header == "" || len(names) == 0 {
@@ -884,6 +897,14 @@ func (t *Tracker) observeLocked(req Request, resp Response, probe bool) {
 		}
 	}
 	if req.Method == "GET" && len(a.opened) < maxOpenedPerAttempt {
+		if sentAs == "cookie" {
+			sent := requestCookies(req.Header)
+			for _, name := range sortedKeys(a.cookies) {
+				if sent[name] == a.cookies[name] {
+					o.cookies = append(o.cookies, name)
+				}
+			}
+		}
 		a.opened = append(a.opened, o)
 	}
 	t.reevaluateLocked()
@@ -950,6 +971,7 @@ func (t *Tracker) followupLocked(a *attempt) {
 		}
 		if src, ok := t.contrastLocked(o); ok {
 			a.row.Followup, a.row.ContrastSource, a.contrastKey, a.successSeq = FollowupContrast, src, o.key, t.obsSeq
+			a.confirmedCookies = o.cookies
 			t.setOutcomeLocked(a, OutcomeSucceeded)
 			t.emitLocked(a)
 			return

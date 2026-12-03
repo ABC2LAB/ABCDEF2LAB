@@ -866,9 +866,10 @@ func TestAccountOfInheritsConfirmedCookieForRelogin(t *testing.T) {
 	tr.Observe(get("/dashboard"), redirect("/login"))
 	first := formLogin("user2", "bravo-pass-2")
 	p := tr.Prepare(first, true)
-	tr.Complete(p, "1", first, redirect("/dashboard", "Set-Cookie", "sid=session-first-0001; Path=/"))
+	// 첫 로그인 응답은 세션 쿠키와 비인증 쿠키(theme)를 같이 주고, 성공 대조 요청은 sid만 싣는다(#1120 동찬 리뷰 P2 재현).
+	tr.Complete(p, "1", first, redirect("/dashboard", "Set-Cookie", "sid=session-first-0001; Path=/", "Set-Cookie", "theme=light; Path=/"))
 	tr.Observe(get("/dashboard", "Cookie", "sid=session-first-0001"), html(200, "<html>home</html>"))
-	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "cookie" {
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "cookie" || strings.Join(r.SessionNames, ",") != "sid,theme" {
 		t.Fatalf("첫 로그인 대조: %+v", r)
 	}
 	again := formLogin("user2", "bravo-pass-2")
@@ -877,8 +878,13 @@ func TestAccountOfInheritsConfirmedCookieForRelogin(t *testing.T) {
 	if got := tr.AccountOf(hdr("Cookie", "sid=session-again-0002")); got != "tester-b" {
 		t.Fatalf("확인된 쿠키로 실린 다시 로그인 세션: %q", got)
 	}
-	if got := tr.AccountOf(hdr("Cookie", "theme=dark")); got != "" {
-		t.Fatalf("확인 안 한 쿠키를 귀속함 %q", got)
+	for _, cookie := range []string{"theme=dark", "theme=dark; other=1"} {
+		if got := tr.AccountOf(hdr("Cookie", cookie)); got != "" {
+			t.Fatalf("대조에 안 쓴 쿠키(%s)를 귀속함 %q", cookie, got)
+		}
+	}
+	if got := tr.AccountOf(hdr("Cookie", "theme=dark; sid=session-again-0002")); got != "tester-b" {
+		t.Fatalf("세션 쿠키와 다른 쿠키를 같이 실은 다시 로그인 세션: %q", got)
 	}
 	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed {
 		t.Fatalf("다시 로그인 판정이 바뀜: %+v", r)
@@ -893,5 +899,30 @@ func TestAccountOfInheritsConfirmedCookieForRelogin(t *testing.T) {
 	}
 	if got := tr.AccountOf(hdr("Cookie", "sid=session-anon-0003")); got != "" {
 		t.Fatalf("실패한 로그인의 쿠키를 귀속함 %q", got)
+	}
+}
+
+// 성공 대조 요청이 쿠키 둘을 함께 실었으면 어느 쪽이 세션인지 모른다. 다시 로그인 세션은 그 둘이 모두 실렸을 때만 귀속하고,
+// 하나만 실린 요청은 귀속하지 않는다(구별할 수 없으면 미귀속, #1120 동찬 리뷰 P2).
+func TestAccountOfReloginNeedsAllContrastCookies(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	tr.Observe(get("/dashboard"), redirect("/login"))
+	first := formLogin("user2", "bravo-pass-2")
+	p := tr.Prepare(first, true)
+	tr.Complete(p, "1", first, redirect("/dashboard", "Set-Cookie", "sid=session-first-0001; Path=/", "Set-Cookie", "theme=light; Path=/"))
+	tr.Observe(get("/dashboard", "Cookie", "sid=session-first-0001; theme=light"), html(200, "<html>home</html>"))
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded {
+		t.Fatalf("첫 로그인 대조: %+v", r)
+	}
+	again := formLogin("user2", "bravo-pass-2")
+	p = tr.Prepare(again, true)
+	tr.Complete(p, "2", again, redirect("/dashboard", "Set-Cookie", "sid=session-again-0002; Path=/", "Set-Cookie", "theme=dark; Path=/"))
+	for _, cookie := range []string{"theme=dark", "sid=session-again-0002"} {
+		if got := tr.AccountOf(hdr("Cookie", cookie)); got != "" {
+			t.Fatalf("대조 쿠키 하나만(%s) 실린 요청을 귀속함 %q", cookie, got)
+		}
+	}
+	if got := tr.AccountOf(hdr("Cookie", "sid=session-again-0002; theme=dark")); got != "tester-b" {
+		t.Fatalf("대조 쿠키 둘 다 실린 다시 로그인 세션: %q", got)
 	}
 }
