@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // #1111 이동찬 P2: 승인 origin이 둘이면 origin A의 객체 URL과 origin B의 같은 경로는 다른 객체다. digest가 다르고, origin A
@@ -342,7 +343,14 @@ func TestURLValueAccountRefsThroughExecution(t *testing.T) {
 	if o := send("GET", "/allowed/allocations/7", "synthetic-b", ""); refs(o) != "" {
 		t.Fatalf("value from B's own earlier URL counted: %+v", o)
 	}
-	encoded, _ := json.Marshal(call.Result().Observations)
+	// 해시·시각 칸은 비우고 본다: 16진 digest나 나노초 시각에 숫자 값(4417)이 우연히 들어가 시험이 가끔 깨졌다.
+	observations := call.Result().Observations
+	for i := range observations {
+		o := &observations[i]
+		o.AttemptRef, o.RequestURLDigest, o.RequestPathDigest, o.RequestQueryDigest, o.RequestHeaderDigest, o.RequestAccountRef = "", "", "", "", "", ""
+		o.URLValueAccountRefs, o.ObservedAt = nil, time.Time{}
+	}
+	encoded, _ := json.Marshal(observations)
 	// 경로는 기존 RequestPath 칸에 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 관찰에 들어가지 않는다.
 	for _, value := range []string{"4417", "tk-5150", "shelf-9", "engine", "synthetic-a", "synthetic-b"} {
 		if strings.Contains(string(encoded), value) {
@@ -482,13 +490,17 @@ func TestObjectValuesFromLargeRepetitiveBodyAllocation(t *testing.T) {
 		{"form", "application/x-www-form-urlencoded", append(repeat("k=a&"), ("k=" + tail)...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// 할당은 프로세스 전체 값이라 다른 시험 고루틴이 끼어들 수 있다. 세 번 재서 가장 작은 값을 본다.
 			var got []string
-			var before, after runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&before)
-			got = objectValuesFrom(tc.body, tc.contentType)
-			runtime.ReadMemStats(&after)
-			allocated := after.TotalAlloc - before.TotalAlloc
+			allocated := uint64(1 << 62)
+			for range 3 {
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				got = objectValuesFrom(tc.body, tc.contentType)
+				runtime.ReadMemStats(&after)
+				allocated = min(allocated, after.TotalAlloc-before.TotalAlloc)
+			}
 			t.Logf("allocated %d bytes, values %d", allocated, len(got))
 			// 반복 낱말은 새로 만들지 않으므로 본문 크기와 상관없이 작다(고치기 전 html 2 MiB 한 번에 약 145 MB).
 			if allocated > 64<<10 {
