@@ -49,16 +49,34 @@ type objectValueSources struct {
 	first string
 	// firstPage는 first 계정이 값을 처음 본 요청(메서드·origin·경로·질의)의 키다.
 	firstPage [sha256.Size]byte
-	// samePage는 first가 아닌 계정 가운데 그 값을 firstPage와 같은 요청에서 본 계정이다. 모든 페이지에 붙는 메뉴 링크처럼
-	// 계정마다 같은 페이지에 나오는 장식 낱말을 거른다(사용자 2026-12-03, NodeGoat /contributions 모양).
+	// firstShape는 숫자 ID가 다른 같은 경로 틀에서 반복되는 메뉴 값을 거르는 키다.
+	firstShape [sha256.Size]byte
+	// samePage는 first가 아닌 계정 가운데 그 값을 firstPage와 같은 요청이나 숫자 ID만 다른 같은 경로 틀에서 본 계정이다.
+	// 모든 페이지에 붙는 메뉴 링크처럼 계정마다 같은 모양의 페이지에 나오는 장식 낱말을 거른다.
 	samePage []string
 	// requestedBy는 그 값을 요청 URL에 실은 계정이다. 그 계정이 앞서 보낸 URL의 값은 그 계정 요청의 근거에서 뺀다(정적 경로 단어 거르기).
 	requestedBy []string
 }
 
 type objectValues struct {
-	mu   sync.Mutex
-	seen map[[sha256.Size]byte]*objectValueSources
+	mu        sync.Mutex
+	seen      map[[sha256.Size]byte]*objectValueSources
+	events    []objectValueEvent
+	refs      map[uint64][]string
+	attempts  map[string]uint64
+	nextID    uint64
+	nextOrder uint64
+	lastOrder uint64
+}
+
+// 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
+type objectValueEvent struct {
+	id, order                          uint64
+	attempt                            string
+	page, shape                        [sha256.Size]byte
+	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
+	account                            string
+	anonymous, includeRefs             bool
 }
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
@@ -76,6 +94,8 @@ type objectTraffic struct {
 	origin string
 	// page는 이 요청의 메서드·origin·경로·질의 키다(requestPageKey). 같은 페이지 장식을 거르는 데 쓴다.
 	page          [sha256.Size]byte
+	shape         [sha256.Size]byte
+	order         uint64
 	urlComponents []string
 }
 
@@ -90,9 +110,16 @@ func (m *objectValues) crossAccountRefs(origin string, components []string, acco
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.crossAccountRefsLocked(objectValueKeys(origin, components), account)
+}
+
+func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account string) []string {
+	if account == "" {
+		return nil
+	}
 	refs := map[string]bool{}
-	for _, c := range components {
-		src := m.seen[objectValueKey(origin, c)]
+	for _, key := range keys {
+		src := m.seen[key]
 		if src == nil || src.first == "" || src.first == account || containsString(src.requestedBy, account) || containsString(src.samePage, account) {
 			continue
 		}
@@ -116,34 +143,111 @@ func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []
 	if len(values) == 0 || account == "" && !anonymous {
 		return
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	event := objectValueEvent{page: page, shape: page, account: account, anonymous: anonymous}
+	if url {
+		event.urlKeys = objectValueKeys(origin, values)
+	} else {
+		event.requestKeys = objectValueKeys(origin, values)
+	}
+	m.appendEvent(event)
+}
+
+func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, url bool) {
+	if event.account == "" && !event.anonymous {
+		return
+	}
 	if m.seen == nil {
 		m.seen = map[[sha256.Size]byte]*objectValueSources{}
 	}
-	for _, v := range values {
-		key := objectValueKey(origin, v)
+	for _, key := range keys {
 		src := m.seen[key]
 		if src == nil {
 			if len(m.seen) >= MaxObjectValues {
 				continue
 			}
 			src = &objectValueSources{}
-			if !anonymous && !url {
-				src.first, src.firstPage = account, page
+			if !event.anonymous && !url {
+				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
 			}
 			m.seen[key] = src
 		}
 		switch {
-		case anonymous:
+		case event.anonymous:
 		case url:
-			if !containsString(src.requestedBy, account) && len(src.requestedBy) < MaxObjectValueAccounts {
-				src.requestedBy = append(src.requestedBy, account)
+			if !containsString(src.requestedBy, event.account) && len(src.requestedBy) < MaxObjectValueAccounts {
+				src.requestedBy = append(src.requestedBy, event.account)
 			}
-		case src.first != "" && account != src.first && page == src.firstPage && !containsString(src.samePage, account) && len(src.samePage) < MaxObjectValueAccounts:
-			src.samePage = append(src.samePage, account)
+		case src.first != "" && event.account != src.first &&
+			(event.page == src.firstPage || event.shape != ([sha256.Size]byte{}) && event.shape == src.firstShape) &&
+			!containsString(src.samePage, event.account) && len(src.samePage) < MaxObjectValueAccounts:
+			src.samePage = append(src.samePage, event.account)
 		}
 	}
+}
+
+func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
+	keys := make([][sha256.Size]byte, 0, len(values))
+	for _, value := range values {
+		keys = append(keys, objectValueKey(origin, value))
+	}
+	return keys
+}
+
+func (m *objectValues) processEventLocked(event *objectValueEvent) {
+	if event.includeRefs {
+		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account)
+	}
+	m.rememberKeysLocked(event.urlKeys, event, true)
+	m.rememberKeysLocked(event.requestKeys, event, false)
+	m.rememberKeysLocked(event.responseKeys, event, false)
+}
+
+func (m *objectValues) appendEvent(event objectValueEvent) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	event.id = m.nextID
+	if event.order == 0 {
+		m.nextOrder++
+		event.order = m.nextOrder
+	} else if event.order > m.nextOrder {
+		m.nextOrder = event.order
+	}
+	if m.refs == nil {
+		m.refs = map[uint64][]string{}
+	}
+	if event.attempt != "" {
+		if m.attempts == nil {
+			m.attempts = map[string]uint64{}
+		}
+		m.attempts[event.attempt] = event.id
+	}
+	m.events = append(m.events, event)
+	if event.order > m.lastOrder {
+		m.processEventLocked(&m.events[len(m.events)-1])
+		m.lastOrder = event.order
+	} else {
+		// 응답 완료 순서가 전송 순서와 다르면 앞선 완결 요청만 포함해 근거를 재구성한다.
+		sort.Slice(m.events, func(i, j int) bool {
+			if m.events[i].order != m.events[j].order {
+				return m.events[i].order < m.events[j].order
+			}
+			return m.events[i].id < m.events[j].id
+		})
+		m.seen = nil
+		clear(m.refs)
+		for i := range m.events {
+			m.processEventLocked(&m.events[i])
+		}
+	}
+	return append([]string(nil), m.refs[event.id]...)
+}
+
+func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.attempts[attempt]
+	return append([]string(nil), m.refs[id]...), ok
 }
 
 // observe는 관찰 하나에 URL 값의 다른 계정 판을 싣고, 이 요청이 주고받은 값을 기억한다. URL 값은 이 요청의 값을 기억하기
@@ -153,19 +257,19 @@ func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []
 // 모델 로그인 시도(LoginAttempt)는 세지 않는다. 로그인 요청은 세션 없이 나가 세션 없는 트래픽으로 잡히는데, 그 본문에는 그 계정
 // 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
 func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
-	if !t.modelRequest || !obs.ForwardAttempted || obs.LoginAttempt != nil {
+	if !t.modelRequest || !obs.ForwardAttempted || obs.LoginAttempt != nil || t.accountRef == "" && !t.anonymous {
 		return
 	}
-	if obs.RequestURLDigest != "" {
-		obs.URLValueAccountRefs = m.crossAccountRefs(t.origin, t.urlComponents, t.accountRef)
-	}
-	m.remember(t.origin, t.page, t.urlComponents, t.accountRef, t.anonymous, true)
+	event := objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
+		account: t.accountRef, anonymous: t.anonymous, includeRefs: obs.RequestURLDigest != "" && t.accountRef != "",
+		urlKeys: objectValueKeys(t.origin, t.urlComponents)}
 	if t.requestUsable {
-		m.remember(t.origin, t.page, objectValuesFrom(t.request, t.requestType), t.accountRef, t.anonymous, false)
+		event.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
 	}
 	if t.responseUsable {
-		m.remember(t.origin, t.page, objectValuesFrom(t.response, t.responseType), t.accountRef, t.anonymous, false)
+		event.responseKeys = objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))
 	}
+	obs.URLValueAccountRefs = m.appendEvent(event)
 }
 
 // objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.
@@ -180,6 +284,28 @@ func requestPageKey(method string, u *url.URL) [sha256.Size]byte {
 		target += "?" + u.RawQuery
 	}
 	return sha256.Sum256([]byte(method + " " + requestOrigin(u) + target))
+}
+
+// requestPageShapeKey는 숫자 객체 ID가 다른 같은 요청 경로 틀을 묶는다. 정적 경로(/home, /feed)는 합치지 않는다.
+func requestPageShapeKey(method string, u *url.URL) [sha256.Size]byte {
+	parts := strings.Split(u.EscapedPath(), "/")
+	for i, part := range parts {
+		decoded, err := url.PathUnescape(part)
+		if err != nil {
+			continue
+		}
+		hasDigit := false
+		for j := 0; j < len(decoded); j++ {
+			if decoded[j] >= '0' && decoded[j] <= '9' {
+				hasDigit = true
+				break
+			}
+		}
+		if hasDigit {
+			parts[i] = "{id}"
+		}
+	}
+	return sha256.Sum256([]byte(method + " " + requestOrigin(u) + strings.Join(parts, "/") + "?" + u.RawQuery))
 }
 
 // requestOrigin은 요청 URL의 정규화한 origin이다: 소문자 scheme·host, 포트는 늘 적는다(생략이면 scheme 기본 포트).
@@ -253,13 +379,18 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		return out
 	}
 	scan := body
+	truncated := len(scan) > MaxObjectValueScanBytes
 	if len(scan) > MaxObjectValueScanBytes {
 		scan = scan[:MaxObjectValueScanBytes]
 	}
 	if strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
 		for rest := scan; len(rest) > 0; {
 			var pair []byte
-			pair, rest, _ = bytes.Cut(rest, []byte("&"))
+			var complete bool
+			pair, rest, complete = bytes.Cut(rest, []byte("&"))
+			if truncated && !complete {
+				break // 경계에 걸친 폼 값은 원문의 끝을 모르므로 버린다.
+			}
 			_, value, _ := bytes.Cut(pair, []byte("="))
 			// 인코딩이 없는 값은 그대로 본다(반복 값이 많은 큰 폼도 값마다 새로 만들지 않는다).
 			if bytes.ContainsAny(value, "%+") {
@@ -274,6 +405,14 @@ func objectValuesFrom(body []byte, contentType string) []string {
 			}
 		}
 		return out
+	}
+	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
+		// 일반 본문도 경계에서 끊긴 낱말의 접두어를 값으로 만들지 않는다.
+		i := len(scan) - 1
+		for i >= 0 && objectValueByte(scan[i]) {
+			i--
+		}
+		scan = scan[:i+1]
 	}
 	eachObjectValueRun(scan, add)
 	return out
@@ -340,7 +479,23 @@ func jsonObjectValues(body []byte, add func([]byte) bool) {
 				continue
 			}
 			valueDone()
-			value := body[i+1 : min(end, limit)]
+			// The full JSON string is incomplete. Its complete words can still be used,
+			// but a word cut by the boundary cannot become an object ID.
+			if end >= limit {
+				if !escaped {
+					prefix := body[i+1 : limit]
+					if len(prefix) > 0 && limit < len(body) && objectValueByte(prefix[len(prefix)-1]) && objectValueByte(body[limit]) {
+						j := len(prefix) - 1
+						for j >= 0 && objectValueByte(prefix[j]) {
+							j--
+						}
+						prefix = prefix[:j+1]
+					}
+					eachObjectValueRun(prefix, add)
+				}
+				return
+			}
+			value := body[i+1 : end]
 			if escaped && end < limit {
 				var text string
 				if json.Unmarshal(body[i:end+1], &text) == nil {
@@ -355,6 +510,9 @@ func jsonObjectValues(body []byte, add func([]byte) bool) {
 			end := i
 			for end < limit && strings.IndexByte("+-.0123456789eE", body[end]) >= 0 {
 				end++
+			}
+			if end == limit && len(body) > limit {
+				return // 경계에서 끊긴 수는 전체 표기인지 알 수 없다.
 			}
 			valueDone()
 			if !add(body[i:end]) {

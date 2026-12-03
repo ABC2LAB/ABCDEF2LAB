@@ -48,6 +48,8 @@ type Execution struct {
 	loginAttempts atomic.Pointer[loginattempt.Tracker]
 	// objectValues는 이 실행의 모델 요청이 계정별로 주고받은 값의 SHA-256 기억이다(IDOR 목표 근거, object_values.go).
 	objectValues objectValues
+	// valueOrder는 모델 요청의 실제 쓰기 순서다. 응답 완료 순서와 분리한다.
+	valueOrder atomic.Uint64
 	// passwords는 호스트가 등록한 비밀번호다. 일반 제어 비밀과 응답 처리 의미를 분리한다.
 	passwords  [][]byte
 	issued     map[string]bool
@@ -900,6 +902,13 @@ func (c *Call) Close(ctx context.Context) (CallResult, error) {
 			return c.Result(), err
 		}
 		c.e.mu.Lock()
+		// Freeze evidence when this call closes. A later call must not mutate a result
+		// already handed to the trusted runner and compared with Calls().
+		for i := range c.diagnostics {
+			if refs, ok := c.e.objectValues.refsForAttempt(c.diagnostics[i].AttemptRef); ok {
+				c.diagnostics[i].URLValueAccountRefs = refs
+			}
+		}
 		c.finalized = true
 		clear(c.ingressToken[:])
 		c.e.mu.Unlock()
@@ -915,7 +924,15 @@ func (c *Call) resultLocked() CallResult {
 	if c.finalized {
 		state = "closed"
 	}
-	return CallResult{Observations: cloneHTTPObservations(c.diagnostics), ObservationsTruncated: c.diagnosticsTruncated, ResponseEvidence: cloneResponseEvidence(c.responseEvidence), IntentID: c.intentID, Program: c.program, CallRef: c.ref, CommandRef: c.commandRef, State: state, Counts: c.counts, AuditComplete: c.auditComplete && !c.e.auditFailed, Final: c.finalized, Reason: c.reason}
+	observations := cloneHTTPObservations(c.diagnostics)
+	if !c.finalized {
+		for i := range observations {
+			if refs, ok := c.e.objectValues.refsForAttempt(observations[i].AttemptRef); ok {
+				observations[i].URLValueAccountRefs = refs
+			}
+		}
+	}
+	return CallResult{Observations: observations, ObservationsTruncated: c.diagnosticsTruncated, ResponseEvidence: cloneResponseEvidence(c.responseEvidence), IntentID: c.intentID, Program: c.program, CallRef: c.ref, CommandRef: c.commandRef, State: state, Counts: c.counts, AuditComplete: c.auditComplete && !c.e.auditFailed, Final: c.finalized, Reason: c.reason}
 }
 
 // Snapshot uses the original approval anchor. Counts remain execution-wide;
@@ -1545,6 +1562,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var bodyEvidence *responseevidence.Evidence
 	// 모델 요청이 주고받은 본문이다. 관찰 기록 때 값만 SHA-256으로 기억하고 버린다(object_values.go).
 	traffic := objectTraffic{modelRequest: purpose == "" && e3 == nil && c.program == ""}
+	var wroteOrder atomic.Uint64
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if e3 != nil {
 			e3.finish(&r, ctx)
@@ -1961,6 +1979,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				ob.written.Store(true)
+				if traffic.modelRequest {
+					wroteOrder.Store(e.valueOrder.Add(1))
+				}
 			}
 		}}))
 	protocols := new(http.Protocols)
@@ -2005,6 +2026,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 실패하면 대상이 끝까지 답한 응답을 버린다(12/2 NodeGoat의 잘못된 Location 302가 결과 불명이 됨). 요청 Body 닫기와
 	// 연결 추적(GotConn·WroteRequest)은 Transport가 그대로 한다.
 	resp, sendErr := transport.RoundTrip(out)
+	traffic.order = wroteOrder.Load()
 	r.ForwardAttempted = ob.forward.Load()
 	if r.ForwardAttempted {
 		diagnosticReceipt(e.ctx, r, "http_forward_attempted", "started", "")
