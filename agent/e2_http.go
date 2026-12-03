@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/permission"
@@ -42,6 +44,12 @@ const (
 	// 짧게 둔다. 준비 단계의 계획은 준비 단계 전체 상한(400초, server FirstDiagnosisPreparationTimeout) 안에서도 잘린다.
 	E2HTTPPlannerDefaultTurns    = 16
 	E2HTTPPlannerDefaultDuration = 170 * time.Second
+	// E2HTTPPlannerWrapUpWindow는 Plan 상한(턴·시간)에 닿은 뒤 마무리 턴에 주는 시간이다. 이 시간이 지나면 라운드를
+	// 끝낸다: 진행 중인 모델 호출·재시도·도구까지 끊고, 그 라운드는 실패가 아니라 시간 상한으로 끝난 것으로 본다.
+	// harness는 모델 호출을 시간 상한으로 끊지 않고 마무리 단계에도 시간 기한이 없어, 12/3 VAmPI 회차에서 Plan 상한
+	// 170초인 라운드가 1116초 갔다(상한을 넘는 턴의 120초 시간 초과 재시도 + 마무리 10턴, 호출마다 12~122초).
+	// 보통 날 모델 호출 중앙값(12/2 체인 3.4초)이면 마무리 턴 여러 번이 들어가고, 느린 날은 여기서 자른다.
+	E2HTTPPlannerWrapUpWindow = 60 * time.Second
 )
 
 // E2HTTPPlannerLimits는 진단 Planner 한 번(Plan)의 턴·시간 상한이다(C26·C32, docs/install-limits-decision.md).
@@ -65,6 +73,26 @@ func (l E2HTTPPlannerLimits) resolved() (int, time.Duration) {
 		duration = E2HTTPPlannerDefaultDuration
 	}
 	return turns, duration
+}
+
+// e2HTTPPlannerProveGoalTool은 Plan 상한 마무리에서 숨기는 목표 증명 도구 이름이다(진단 Planner 프로필의 이름과 같다).
+const e2HTTPPlannerProveGoalTool = "prove_goal"
+
+// errE2HTTPPlannerRoundClosed는 마무리 시간(E2HTTPPlannerWrapUpWindow)까지 지나 라운드를 끊은 원인이다.
+var errE2HTTPPlannerRoundClosed = errors.New("planner_round_wrapup_deadline")
+
+// e2HTTPPlannerRoundContext는 진단 Planner 라운드 하나의 문맥이다. Plan 상한 시간에 마무리 시간을 더한 시각에 끊긴다.
+// 원래 문맥(일시정지·kill·종료)은 그대로 따른다.
+func e2HTTPPlannerRoundContext(ctx context.Context, maxDuration time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithDeadlineCause(ctx, time.Now().Add(maxDuration+e2HTTPPlannerWrapUpWindow), errE2HTTPPlannerRoundClosed)
+}
+
+// e2HTTPPlannerWrapUpWindow는 라운드 문맥이 쓰는 마무리 시간이다. 시험만 짧게 바꾼다.
+var e2HTTPPlannerWrapUpWindow = E2HTTPPlannerWrapUpWindow
+
+// e2HTTPPlannerRoundClosed는 라운드가 마무리 시간으로 끊겼는지 본다. 원래 문맥이 먼저 끝났으면 아니다.
+func e2HTTPPlannerRoundClosed(parent, round context.Context) bool {
+	return parent.Err() == nil && errors.Is(context.Cause(round), errE2HTTPPlannerRoundClosed)
 }
 
 var (
@@ -886,6 +914,11 @@ func e2HTTPSessionOutcome(ctx context.Context, state *e2HTTPToolState, snapshot 
 	if errors.Is(runErr, ErrE2HTTPModelBudgetLimited) && !runnerFailed {
 		return ErrE2HTTPModelBudgetLimited
 	}
+	// 모델 호출이 다시 보내기를 다 쓰고 시간 상한에 끊겨 끝난 세션은 실패 그대로 두되, 끝 사유를 다른 모델 오류와 가를 수
+	// 있게 시간 초과 표시를 남긴다(사용자 2026-12-03).
+	if errors.Is(runErr, llmpolicy.ErrOpenRouterModelTimeout) && !runnerFailed {
+		return fmt.Errorf("%w: %w", ErrE2HTTPWorker, llmpolicy.ErrOpenRouterModelTimeout)
+	}
 	if runErr != nil || runnerFailed {
 		return ErrE2HTTPWorker
 	}
@@ -1137,6 +1170,13 @@ func constrainE2HTTPPlannerOptions(ctx context.Context, opts *agentcore.Options)
 	opts.Settlement.Prompt = e2HTTPPlannerRoundWrapUpPrompt
 	if opts.Settlement.PromptByReason != nil {
 		opts.Settlement.PromptByReason[harness.ReasonMaxTurns] = e2HTTPPlannerRoundWrapUpPrompt
+	}
+	// 문구에서 권유만 빼서는 모델이 그래도 prove_goal을 불렀다(12/3 체인 crAPI: 마무리 턴에서 목표 셋을 한 응답에
+	// 증명). 라운드만 끝나는 마무리에서는 도구 목록에서도 뺀다(사용자 2026-12-03). 목표 증명은 일반 턴에서만 한다.
+	// task 기한이 이번 Plan을 자르는 작업 종료 마무리는 원본처럼 prove_goal 판정을 맡으므로 남긴다(그때 턴 상한으로
+	// 끝나는 드문 경우도 같은 목록이다 — 마무리 도구 목록은 끝난 이유별로 나눌 수 없다).
+	if !deadlineBinds {
+		opts.Settlement.DisabledTools = []string{e2HTTPPlannerProveGoalTool}
 	}
 	opts.SystemPrompt = append(opts.SystemPrompt, e2HTTPPlannerSystemPrompt)
 	return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -512,12 +513,24 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	}
 	// MaxDuration 现在会在墙钟到点打断在跑工具并就地进收尾(在活 ctx 上),单轮卡死不再
 	// 绕过收尾,无需外部硬 ctx 兜底。ctx 只承载 pause / kill / shutdown。
-	_, _, err = captureRun(ctx, opts, input,
+	runCtx := ctx
+	if isE2HTTPPlanning(ctx) {
+		// 진단 Planner 라운드는 Plan 상한 + 마무리 시간에 끊는다(E2HTTPPlannerWrapUpWindow). 끊긴 라운드는 계획 실패가
+		// 아니다: 다음 라운드(의도 끝·주기 깨움)가 이어서 계획한다.
+		var stop context.CancelFunc
+		runCtx, stop = e2HTTPPlannerRoundContext(ctx, opts.MaxDuration)
+		defer stop()
+	}
+	_, _, err = captureRun(runCtx, opts, input,
 		func(r db.Activity) {
 			if emit != nil {
 				r.Worker = "planner" // planner activity has no intent_id (it generates them)
 				emit(r)
 			}
 		})
+	if err != nil && e2HTTPPlannerRoundClosed(ctx, runCtx) {
+		log.Printf("[planner] 진단 Planner 라운드가 상한 뒤 마무리 시간(%s)까지 넘어 끊음", e2HTTPPlannerWrapUpWindow)
+		err = nil
+	}
 	return tsx.GoalMet, tsx.Reason, err
 }

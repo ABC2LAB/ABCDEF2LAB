@@ -927,7 +927,7 @@ func TestE2HTTPPlannerOptionsRemoveSDKBypassToolsAndBoundTaskTime(t *testing.T) 
 	}
 	// Todos(TodoWrite)와 마무리 턴은 원본처럼 남는다(C26). 둘 다 대상 송신 경로가 없다.
 	if opts.EnableWebFetch || opts.EnableWebSearch || !opts.DisableBackgroundTasks || opts.Todos != todos || len(opts.BashEnv) > 0 || opts.MaxTurns != E2HTTPPlannerDefaultTurns || opts.MaxDuration != E2HTTPPlannerDefaultDuration ||
-		opts.Settlement == nil || opts.Settlement.Prompt != e2HTTPPlannerRoundWrapUpPrompt || len(opts.Settlement.DisabledTools) != 0 || opts.Settlement.PromptByReason != nil {
+		opts.Settlement == nil || opts.Settlement.Prompt != e2HTTPPlannerRoundWrapUpPrompt || strings.Join(opts.Settlement.DisabledTools, ",") != "prove_goal" || opts.Settlement.PromptByReason != nil {
 		t.Fatalf("unsafe planner options: maxTurns=%d duration=%v background=%v", opts.MaxTurns, opts.MaxDuration, opts.DisableBackgroundTasks)
 	}
 	session := agentcore.NewSession(opts)
@@ -967,6 +967,10 @@ func TestE2HTTPPlannerWrapUpFollowsBindingLimit(t *testing.T) {
 			}
 			if strings.Contains(opts.Settlement.Prompt, "prove_goal") || strings.Contains(opts.Settlement.PromptByReason[harness.ReasonMaxTurns], "prove_goal") {
 				t.Fatal("round wrap-up still recommends prove_goal")
+			}
+			// 라운드만 끝나는 마무리는 도구 목록에서도 prove_goal을 숨기고, 작업 종료 마무리는 판정을 맡으므로 남긴다.
+			if hidden := strings.Join(opts.Settlement.DisabledTools, ","); hidden != map[bool]string{false: "prove_goal", true: ""}[tc.wantTaskEnd] {
+				t.Fatalf("wrap-up hidden tools %q", hidden)
 			}
 			timeoutPrompt, taskEnd := opts.Settlement.PromptByReason[harness.ReasonTimeout]
 			if taskEnd != tc.wantTaskEnd || taskEnd && (timeoutPrompt != plannerTaskTimeoutDefault || !strings.Contains(timeoutPrompt, "prove_goal") || opts.Settlement.PromptByReason[harness.ReasonMaxTurns] != e2HTTPPlannerRoundWrapUpPrompt || opts.MaxDuration > tc.deadlineAfter) {
