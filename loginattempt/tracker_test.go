@@ -883,4 +883,15 @@ func TestAccountOfInheritsConfirmedCookieForRelogin(t *testing.T) {
 	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed {
 		t.Fatalf("다시 로그인 판정이 바뀜: %+v", r)
 	}
+	// 실패한 로그인에도 같은 이름 쿠키를 주는 대상(NodeGoat connect.sid 모양): 등록 비밀번호로 보냈어도 로그인 화면이 다시 오면
+	// failed라 그 쿠키(익명 세션)는 계정에 귀속하지 않는다(감독 P3).
+	stale := formLogin("user2", "bravo-pass-2")
+	p = tr.Prepare(stale, true)
+	tr.Complete(p, "3", stale, html(200, loginPage, "Set-Cookie", "sid=session-anon-0003; Path=/"))
+	if r := rec.last("exploration-3"); r.Outcome != OutcomeFailed {
+		t.Fatalf("로그인 화면 응답: %+v", r)
+	}
+	if got := tr.AccountOf(hdr("Cookie", "sid=session-anon-0003")); got != "" {
+		t.Fatalf("실패한 로그인의 쿠키를 귀속함 %q", got)
+	}
 }
