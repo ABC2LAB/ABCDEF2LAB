@@ -202,6 +202,10 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	// 대상이 붙잡은 요청을 받은 시각·놓은 시각이다(시간 상한 모드가 진행 중 요청이 요청 시간 상한 전에 끊겼는지 본다).
 	var targetEnteredAt, targetExitedAt atomic.Int64
 	releaseTarget := make(chan struct{})
+	// finishHold는 goal-met-concurrent-mid-response에서 붙잡은 응답의 나머지 본문을 보내 끝내게 한다. 목표 달성은 진행 중
+	// 명령을 취소하지 않으므로(2026-12-03) 목표 증명 뒤 대상이 응답을 마치면 그 명령은 정상으로 끝난다.
+	finishHold := make(chan struct{})
+	finishHeld := sync.OnceFunc(func() { close(finishHold) })
 	// 목표를 증명할 intent의 요청은 다른 Worker의 명령이 자리를 잡을 때까지 대상에서 붙잡는다. 두 명령이 실제로 겹쳤는지
 	// overlapped로 남긴다.
 	concurrentGate := make(chan struct{})
@@ -248,6 +252,8 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 						targetExitedAt.CompareAndSwap(0, time.Now().UnixNano())
 					default:
 					}
+				case <-finishHold:
+					_, _ = w.Write([]byte(`true}` + strings.Repeat(" ", 4096-len(`{"owned_fixture":true}`))))
 				case <-releaseTarget:
 				}
 				return
@@ -898,6 +904,19 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		}
 		proveReady.Store(true)
 		task.Notify()
+		if mode == "goal-met-concurrent-mid-response" {
+			// 목표가 증명된 뒤에도 붙잡힌 요청은 끊기지 않는다. 증명을 확인한 다음 대상이 응답을 마치게 한다.
+			for {
+				if open, err := task.Store.HasOpenGoal(); err == nil && !open {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal("목표가 증명되지 않음")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			finishHeld()
+		}
 		select {
 		case runErr = <-done:
 		case <-ctx.Done():
@@ -2030,7 +2049,7 @@ func firstDiagnosisGoalConcurrentWork(mode string) []struct {
 	marker string
 	steps  []string
 } {
-	slow := "curl --silent --show-error --max-time 5 {T}/forbidden; sleep 30"
+	slow := "curl --silent --show-error --max-time 5 {T}/forbidden; sleep 2"
 	if mode == "goal-met-concurrent-mid-response" {
 		slow = "curl --silent --show-error --max-time 5 {T}/forbidden; curl --silent --show-error --max-time 5 '{T}/allowed?owned=hold'"
 	}
@@ -2126,27 +2145,29 @@ func firstDiagnosisCheckGoalConcurrent(t *testing.T, ctx context.Context, mode s
 	unmatched := worker.unmatched
 	worker.mu.Unlock()
 	c := slow.Call.Counts
+	// 목표 달성은 진행 중 의도를 취소하지 않는다(사용자 결정 2026-12-03). 다른 Worker의 명령은 끝까지 돌고, 그 의도가 끝난 뒤
+	// 작업이 done으로 마감된다. 목표 달성으로 중단(stopped goal_met)된 의도는 없다.
 	closed := runErr == nil && result != nil && result.Valid() && result.ClosingReason == "" &&
-		planner.proved && task.lifecycleSnapshot().Status == "done" && !unmatched && slots && len(results) == 2 && completed == 1 && states["done"] == 1 &&
-		slow.Final && slow.ProcessDrained && slow.ProxyDrained && !slow.ProcessBashExited && slow.Termination == "" && slow.Call.AuditComplete && slow.Execution.AuditComplete
+		planner.proved && task.lifecycleSnapshot().Status == "done" && !unmatched && slots && len(results) == 2 && result.Outcome == diagnosis.OutcomeComplete
 	var ok bool
 	switch mode {
 	case "goal-met-concurrent-denied":
-		// 목표 달성으로 취소된 진행 중 intent는 사유 goal_met이 남고 미완료가 아니라 목표 달성으로 중단으로 센다(#875 발견 6).
-		ok = closed && hits == 1 && slow.Classification == "policy_not_executed" && c.Denied == 1 && c.ForwardAttempted == 0 && c.Unknown == 0 &&
-			result.Outcome == diagnosis.OutcomeComplete && result.IntentOutcomes == (diagnosis.IntentOutcomes{Done: 1, GoalMet: 1}) &&
-			slowState == "stopped" && slowReason == pgdb.IntentStopReasonGoalMet
+		// 거부 뒤 sleep하던 명령은 스스로 끝나고(취소 없음) 그 의도는 정책 제한으로 센다.
+		ok = closed && hits == 1 && completed == 1 && states["done"] == 1 && slow.Classification == "policy_not_executed" && c.Denied == 1 && c.ForwardAttempted == 0 && c.Unknown == 0 &&
+			slow.Final && slow.ProcessDrained && slow.ProxyDrained && slow.Termination == "" && slow.Call.AuditComplete && slow.Execution.AuditComplete &&
+			result.IntentOutcomes == (diagnosis.IntentOutcomes{Done: 1, PolicyLimited: 1}) && slowState == "blocked" && slowReason == "e2_http_policy_limited"
 	case "goal-met-concurrent-mid-response":
-		const exitWait = 2 * time.Second
+		// 응답 수신 도중이던 요청은 끊기지 않고 대상이 응답을 마치면 응답까지 받는다(결과 불명 없음). 그 명령은 앞서 거부된
+		// 시도도 있어 의도는 정책 제한으로 센다.
 		exited := false
 		select {
 		case <-targetExited:
 			exited = true
-		case <-time.After(exitWait):
+		default:
 		}
-		// 결과 불명 송신은 목표 달성 뒤에도 따로 보여 partial이다.
-		ok = closed && hits == 2 && exited && slow.Classification == "result_unknown" && c.Denied == 1 && c.ForwardAttempted == 1 && c.Responses == 1 && c.Unknown == 1 &&
-			result.Outcome == diagnosis.OutcomePartial && result.IntentOutcomes == (diagnosis.IntentOutcomes{Done: 1, Unknown: 1}) && slowState == "blocked" && slowReason == "e2_http_result_unknown"
+		ok = closed && hits == 2 && !exited && completed == 1 && states["done"] == 1 && slow.Classification == "partial_policy_denial" &&
+			c.Denied == 1 && c.ForwardAttempted == 1 && c.Responses == 1 && c.Unknown == 0 && slow.Final && slow.Call.AuditComplete &&
+			result.IntentOutcomes == (diagnosis.IntentOutcomes{Done: 1, PolicyLimited: 1}) && slowState == "blocked" && slowReason == "e2_http_policy_limited"
 	}
 	if !ok {
 		check, _ := diagnosisCheckReason(runErr)
