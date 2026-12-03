@@ -638,12 +638,23 @@ func sessionHeader(a *attempt) http.Header {
 
 // AccountOf는 요청 헤더가 실은 세션이 성공한 등록 계정 로그인의 것이면 그 라벨을 준다. 둘 이상의 계정 세션이 맞거나
 // 성공하지 않은 세션이면 빈 값이다(모르면 귀속하지 않는다).
+//
+// 같은 계정이 같은 로그인 모양으로 다시 로그인해 받은 미확인 세션도, 앞선 성공 로그인이 확인한 실리는 방식 그대로 실렸으면
+// 그 계정으로 귀속한다(inheritsConfirmedLocked, 사용자 결정 2026-12-04). 12/3 체인에서 모델이 스크립트마다 다시 로그인해
+// 진단 로그인이 대부분 미확인(VAmPI 53/75·crAPI 50/56)이었고, 그 세션으로 보낸 요청이 계정에 붙지 않아 IDOR 근거(#1111)를
+// 놓쳤다. 귀속에만 쓰고 그 시도의 outcome·계정 상태 표·대조 요청·실패 수는 바꾸지 않는다.
 func (t *Tracker) AccountOf(h http.Header) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	label := ""
 	for _, a := range t.attempts {
-		if a.seeded || a.row.Outcome != OutcomeSucceeded || a.cand.AccountLabel == "" || !carriesSession(a, h) {
+		if a.seeded || a.cand.AccountLabel == "" {
+			continue
+		}
+		switch {
+		case a.row.Outcome == OutcomeSucceeded && carriesSession(a, h):
+		case a.row.Outcome == OutcomeUnconfirmed && t.inheritsConfirmedLocked(a, h):
+		default:
 			continue
 		}
 		if label != "" && label != a.cand.AccountLabel {
@@ -652,6 +663,55 @@ func (t *Tracker) AccountOf(h http.Header) string {
 		label = a.cand.AccountLabel
 	}
 	return label
+}
+
+// inheritsConfirmedLocked는 미확인 시도 a의 세션이 요청에 실렸고, 같은 계정이 a보다 먼저 같은 로그인 모양(메서드·경로·본문
+// 형식·세션 자리)으로 성공한 로그인이 있으며, a의 세션이 그 성공이 확인한 방식(session_sent_as)으로 실렸는지 본다. 등록
+// 비밀번호로 보낸 로그인만 받는다.
+func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
+	if !a.done || a.row.Transport != TransportSent || !a.row.PasswordRegistered {
+		return false
+	}
+	for _, s := range t.attempts {
+		if s == a || s.seeded || s.order >= a.order || s.row.Outcome != OutcomeSucceeded || !s.row.PasswordRegistered ||
+			s.cand.AccountLabel != a.cand.AccountLabel || s.row.Method != a.row.Method || s.row.Path != a.row.Path ||
+			s.row.Format != a.row.Format || s.row.SessionSource != a.row.SessionSource || s.row.SessionSentAs == "" {
+			continue
+		}
+		if carriesSessionAs(a, s.row.SessionSentAs, s.row.SessionNames, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// carriesSessionAs는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히 실렸는지
+// 본다. carriesSession과 같은 기준이되 방식은 다른 시도에서 가져온다.
+func carriesSessionAs(a *attempt, sentAs string, names []string, h http.Header) bool {
+	if sentAs == "cookie" {
+		sent := requestCookies(h)
+		for _, name := range names {
+			if value, ok := a.cookies[name]; ok && sent[name] == value {
+				return true
+			}
+		}
+		return false
+	}
+	header, prefix, ok := strings.Cut(sentAs, ":")
+	if !ok || header == "" || len(names) == 0 {
+		return false
+	}
+	for _, tk := range a.tokens {
+		if tk.source != a.row.SessionSource || tk.name != names[0] {
+			continue
+		}
+		for _, v := range h.Values(header) {
+			if v == prefix+tk.value {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // carriesConfirmedLocked는 요청이 그 계정의 성공한 로그인 세션(확인한 방식 그대로)을 실었는지 본다. 닫힌 브라우저 문맥의

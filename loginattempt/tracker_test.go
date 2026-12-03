@@ -751,3 +751,107 @@ func TestSharedIdentifierAcrossRegisteredAccounts(t *testing.T) {
 		}
 	}
 }
+
+// 같은 계정의 다시 로그인(사용자 결정 2026-12-04): 앞선 성공 로그인과 같은 로그인 모양이면, 새 로그인에서 받은 미확인 세션도
+// 그 성공이 확인한 실리는 방식으로 실렸을 때만 그 계정으로 귀속한다. 새 시도의 outcome·계정 상태는 바꾸지 않는다.
+func TestAccountOfInheritsConfirmedWayForRelogin(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	login := func(user, pass string) Request {
+		return Request{Method: "POST", Path: "/users/v1/login", ContentType: "application/json", Body: []byte(`{"username":"` + user + `","password":"` + pass + `"}`), Header: http.Header{}}
+	}
+	jsonResp := func(s string) Response {
+		return Response{Status: 200, Header: hdr("Content-Type", "application/json"), Body: []byte(s)}
+	}
+	tok := func(n string) string { return "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9." + n + "c2lnbmF0dXJl" }
+	tr.Observe(get("/users/v1/me"), Response{Status: 401, Header: http.Header{}})
+	first := login("user2", "bravo-pass-2")
+	p := tr.Prepare(first, true)
+	tr.Complete(p, "1", first, jsonResp(`{"auth_token":"`+tok("one")+`"}`))
+	tr.Observe(get("/users/v1/me", "Authorization", "Bearer "+tok("one")), jsonResp(`{"data":{}}`))
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "Authorization:Bearer " {
+		t.Fatalf("첫 로그인 대조: %+v", r)
+	}
+	// 같은 모양으로 다시 로그인: 새 토큰은 대조 전(미확인)이다.
+	again := login("user2", "bravo-pass-2")
+	p = tr.Prepare(again, true)
+	tr.Complete(p, "2", again, jsonResp(`{"auth_token":"`+tok("two")+`"}`))
+	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed {
+		t.Fatalf("다시 로그인 판정이 바뀜: %+v", r)
+	}
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("two"))); got != "tester-b" {
+		t.Fatalf("확인된 방식으로 실린 다시 로그인 세션: %q", got)
+	}
+	for name, h := range map[string]http.Header{
+		"other prefix":    hdr("Authorization", "Token "+tok("two")),
+		"other header":    hdr("X-Auth-Token", tok("two")),
+		"metadata header": hdr("X-Trace-Context", "Bearer "+tok("two")),
+		"extra suffix":    hdr("Authorization", "Bearer "+tok("two")+"x"),
+	} {
+		if got := tr.AccountOf(h); got != "" {
+			t.Fatalf("%s: 확인 안 한 방식을 귀속함 %q", name, got)
+		}
+	}
+	// 귀속은 outcome·계정 상태·실패 수를 바꾸지 않는다.
+	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed || r.ConsecutiveFailures != 0 {
+		t.Fatalf("귀속 뒤 행이 바뀜: %+v", r)
+	}
+	if got := tr.AccountAuth()["tester-b"]; got != AuthAuthenticated {
+		t.Fatalf("계정 상태 %s", got)
+	}
+	// 등록 비밀번호가 아닌 로그인 세션은 귀속하지 않는다(보내기 전 거부라 보통 세션이 없지만, 판정 칸이 막는지 본다).
+	tr.mu.Lock()
+	tr.attempts[1].row.PasswordRegistered = false
+	tr.mu.Unlock()
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("two"))); got != "" {
+		t.Fatalf("등록 비밀번호 아닌 세션을 귀속함 %q", got)
+	}
+	tr.mu.Lock()
+	tr.attempts[1].row.PasswordRegistered = true
+	tr.mu.Unlock()
+	// 등록 안 된 아이디(모델이 만든 계정)의 세션은 같은 모양·같은 방식이어도 귀속하지 않는다.
+	own := login("attacker9", "made-up-pass")
+	p = tr.Prepare(own, true)
+	tr.Complete(p, "3", own, jsonResp(`{"auth_token":"`+tok("own")+`"}`))
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("own"))); got != "" {
+		t.Fatalf("등록 안 된 아이디 세션을 귀속함 %q", got)
+	}
+	// 다른 로그인 모양(경로가 다름)으로 받은 미확인 세션은 귀속하지 않는다.
+	other := Request{Method: "POST", Path: "/api/v2/login", ContentType: "application/json", Body: []byte(`{"username":"user2","password":"bravo-pass-2"}`), Header: http.Header{}}
+	p = tr.Prepare(other, true)
+	tr.Complete(p, "4", other, jsonResp(`{"auth_token":"`+tok("path")+`"}`))
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("path"))); got != "" {
+		t.Fatalf("다른 로그인 모양 세션을 귀속함 %q", got)
+	}
+	// 앞선 성공이 없으면(다른 계정 처음 로그인) 미확인 세션은 귀속하지 않는다.
+	firstA := login("user1@owned.test", "alpha-pass-1")
+	p = tr.Prepare(firstA, true)
+	tr.Complete(p, "5", firstA, jsonResp(`{"auth_token":"`+tok("alpha")+`"}`))
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("alpha"))); got != "" {
+		t.Fatalf("성공 없는 계정의 미확인 세션을 귀속함 %q", got)
+	}
+}
+
+// 쿠키 세션도 같은 규칙: 앞선 성공이 확인한 쿠키 이름으로 새 로그인 쿠키가 실렸을 때만 귀속한다.
+func TestAccountOfInheritsConfirmedCookieForRelogin(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	tr.Observe(get("/dashboard"), redirect("/login"))
+	first := formLogin("user2", "bravo-pass-2")
+	p := tr.Prepare(first, true)
+	tr.Complete(p, "1", first, redirect("/dashboard", "Set-Cookie", "sid=session-first-0001; Path=/"))
+	tr.Observe(get("/dashboard", "Cookie", "sid=session-first-0001"), html(200, "<html>home</html>"))
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "cookie" {
+		t.Fatalf("첫 로그인 대조: %+v", r)
+	}
+	again := formLogin("user2", "bravo-pass-2")
+	p = tr.Prepare(again, true)
+	tr.Complete(p, "2", again, redirect("/dashboard", "Set-Cookie", "sid=session-again-0002; Path=/", "Set-Cookie", "theme=dark; Path=/"))
+	if got := tr.AccountOf(hdr("Cookie", "sid=session-again-0002")); got != "tester-b" {
+		t.Fatalf("확인된 쿠키로 실린 다시 로그인 세션: %q", got)
+	}
+	if got := tr.AccountOf(hdr("Cookie", "theme=dark")); got != "" {
+		t.Fatalf("확인 안 한 쿠키를 귀속함 %q", got)
+	}
+	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed {
+		t.Fatalf("다시 로그인 판정이 바뀜: %+v", r)
+	}
+}
