@@ -67,9 +67,9 @@ func TestURLValueAccountRefsStayWithinOrigin(t *testing.T) {
 	if o := send("GET", first.URL, bookPath, "synthetic-b", ""); strings.Join(o.URLValueAccountRefs, ",") != refA || o.RequestURLDigest != a.RequestURLDigest {
 		t.Fatalf("same origin not paired: %+v", o)
 	}
-	for _, same := range []string{"HTTP://127.0.0.1:80/x", "http://127.0.0.1/x"} {
+	for _, same := range []string{"HTTP://Owned.Test:80/x", "http://owned.test/x"} {
 		u, _ := url.Parse(same)
-		if requestOrigin(u) != "http://127.0.0.1:80" {
+		if requestOrigin(u) != "http://owned.test:80" {
 			t.Fatalf("origin %s = %s", same, requestOrigin(u))
 		}
 	}
