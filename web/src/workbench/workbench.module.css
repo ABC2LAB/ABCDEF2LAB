@@ -411,6 +411,11 @@
   justify-content: flex-end;
   gap: 0 14px;
 }
+/* 메타 줄 안의 눈에 띄게 둘 글(단가 상한: 설치 때 상한 사용 · 빠진 제공자) */
+.vh-meta-warn {
+  color: var(--warn);
+  font-weight: 500;
+}
 .vb {
   flex: 1;
   min-height: 0;
@@ -5353,10 +5358,6 @@ button.smm:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-}
-.lcard-sub {
-  font-size: 12.5px;
-  color: var(--ink-2);
 }
 /* 작업 합계 토큰 줄 */
 .lcard-m {
