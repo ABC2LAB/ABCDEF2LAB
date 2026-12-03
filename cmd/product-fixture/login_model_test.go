@@ -91,7 +91,7 @@ func TestWorkflowLoginModelCrossAccountObjectReads(t *testing.T) {
 	}
 	for name, c := range map[string]workflowLoginConfig{"no path": func() workflowLoginConfig { c := cfg; c.objectPath = ""; return c }(),
 		"no placeholder": func() workflowLoginConfig { c := cfg; c.objectPath = "/users/v1/name1"; return c }(),
-		"missing field": func() workflowLoginConfig { c := cfg; c.objectField = "missing"; return c }()} {
+		"missing field":  func() workflowLoginConfig { c := cfg; c.objectField = "missing"; return c }()} {
 		if got := fixtureObjectReadCommand(c, "https://vampi.test:9443", results, pattern, 1); got != "" {
 			t.Fatalf("%s: %s", name, got)
 		}
