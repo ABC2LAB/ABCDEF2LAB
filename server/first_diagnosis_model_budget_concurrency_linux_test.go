@@ -81,9 +81,14 @@ type budgetFlakyProvider struct {
 	// failure는 실패 때 돌려줄 오류다(비우면 합성 요청 한도).
 	failure error
 	usage   llm.Usage
+	// onCall은 호출마다 응답 전에 부른다(시험이 호출 도중 일어나는 일을 끼운다). nil이면 없다.
+	onCall func(context.Context)
 }
 
-func (p *budgetFlakyProvider) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+func (p *budgetFlakyProvider) Complete(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	if p.onCall != nil {
+		p.onCall(ctx)
+	}
 	if p.calls.Add(1) <= p.failures {
 		if p.failure != nil {
 			return llm.Message{}, "", llm.Usage{}, p.failure
@@ -486,12 +491,13 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 	t.Run("timeout_marked_only_when_last_attempt_timed_out", func(t *testing.T) {
 		// 다시 보내기를 다 쓴 호출의 마지막 시도가 시간 상한에 끊겼으면 오류에 시간 초과 표시를 붙여 끝 사유가 model_error와
 		// 가를 수 있게 한다(사용자 2026-12-03). 마지막 시도가 다른 실패였거나 호출자가 문맥을 끝냈으면 붙이지 않는다.
+		// drain_cut: 회차 마감(대상 송신 hard 문맥)이 호출을 끊었으면 호출자 문맥이 살아 있어도 시간 초과가 아니다.
 		for _, tc := range []struct {
-			name          string
-			timedOutFirst int
-			cancelled     bool
-			want          bool
-		}{{"all_timed_out", 3, false, true}, {"last_other_failure", 2, false, false}, {"caller_cancelled", 3, true, false}} {
+			name             string
+			timedOutFirst    int
+			cancelled, drain bool
+			want             bool
+		}{{"all_timed_out", 3, false, false, true}, {"last_other_failure", 2, false, false, false}, {"caller_cancelled", 3, true, false, false}, {"drain_cut", 3, false, true, false}} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(f.Context)
 				defer cancel()
@@ -500,6 +506,21 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 					t.Fatal(err)
 				}
 				b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+				hard, stopHard := context.WithTimeout(context.Background(), time.Minute)
+				defer stopHard()
+				flaky := &budgetFlakyProvider{failures: 3, usage: knownUsage}
+				if tc.drain {
+					// 마감이 끊은 호출은 다시 보내지 않으므로 한 번만 보낸다(그 시도가 마지막 시도다).
+					b.retryDelays = nil
+					if err := b.ConfigureTargetDrain(hard, time.Second, func() error { return nil }); err != nil {
+						t.Fatal(err)
+					}
+					// 마감 문맥을 끊고, 그 끊김이 이 호출 문맥에 닿을 때까지 기다린다(실제 전송도 그때 끊긴다).
+					flaky.onCall = func(call context.Context) {
+						stopHard()
+						<-call.Done()
+					}
+				}
 				seen := 0
 				b.timedOutCall = func(*firstDiagnosisModelCall) bool {
 					seen++
@@ -508,7 +529,6 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 					}
 					return seen <= tc.timedOutFirst
 				}
-				flaky := &budgetFlakyProvider{failures: 3, usage: knownUsage}
 				err = budgetAwaitResult(t, call(ctx, wrap(t, b, flaky)))
 				if err == nil || errors.Is(err, llmpolicy.ErrOpenRouterModelTimeout) != tc.want {
 					t.Fatalf("calls=%d err=%v", flaky.calls.Load(), err)
