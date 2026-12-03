@@ -256,6 +256,12 @@ func TestOpenRouterWireToolValidation(t *testing.T) {
 			t.Fatal("invalid raw tool accepted")
 		}
 	}
+	// 기록 칸(추론·글)의 타입은 받는 범위를 바꾸지 않는다(#1117 윤재상 P2): 추론이 글·객체·배열·null이어도 같은 도구 응답은 받는다.
+	for _, extra := range []string{`"reasoning":"x",`, `"reasoning":{"text":"x"},`, `"reasoning_content":[{"type":"text"}],`, `"reasoning":null,"content":null,`, `"content":[{"type":"text","text":"x"}],`} {
+		if !validOpenRouterWireTools([]byte(strings.Replace(good, `"message":{`, `"message":{`+extra, 1)), defs) {
+			t.Fatalf("response with %s refused", extra)
+		}
+	}
 	if validOpenRouterJSON([]byte(`{"usage":{"cost":1,"cost":0}}`)) {
 		t.Fatal("duplicate response key accepted")
 	}
