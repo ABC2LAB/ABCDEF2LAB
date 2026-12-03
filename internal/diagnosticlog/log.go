@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,50 @@ type Event struct {
 	ProtectedKind string `json:"protected_kind,omitempty"`
 	// RequestSplit은 회차 대상 요청 수를 탐색·진단·확정이 나눈 상한과 쓴 수다(cli run_summary).
 	RequestSplit *RequestSplit `json:"request_split,omitempty"`
+	// ResponseShape는 받았지만 버린 모델 응답의 모양이다(openrouter model_response_rejected). 응답 원문은 남기지 않는다.
+	ResponseShape *ResponseShape `json:"response_shape,omitempty"`
+}
+
+// ResponseShape는 받았지만 버린 모델 응답의 모양이다. 글·추론은 있는지만, 도구 호출은 이름(요청에 등록된 이름만, 아니면
+// unregistered)과 인수 오류의 종류·스키마 칸 이름(스키마에서 온 이름만)만 남긴다. 글·추론·인수 값은 남기지 않는다.
+type ResponseShape struct {
+	Text      bool            `json:"text"`
+	Thinking  bool            `json:"thinking"`
+	ToolCalls int             `json:"tool_calls"`
+	Tools     []ToolCallShape `json:"tools,omitempty"`
+}
+
+// ToolCallShape는 버린 응답의 도구 호출 하나다. ArgsError는 not_json·not_object·missing_required·wrong_type, ArgsField는
+// 그 오류가 난 스키마 칸(최상위면 input)이다.
+type ToolCallShape struct {
+	Name      string `json:"name"`
+	IDInvalid bool   `json:"id_invalid,omitempty"`
+	ArgsError string `json:"args_error,omitempty"`
+	ArgsField string `json:"args_field,omitempty"`
+}
+
+// MaxResponseShapeTools는 응답 모양에 남기는 도구 호출 수 상한이다(넘는 호출은 tool_calls로만 센다).
+const MaxResponseShapeTools = 16
+
+// UnregisteredToolName은 요청에 등록되지 않은 도구 이름 대신 남기는 값이다(모델이 고른 이름은 남기지 않는다).
+const UnregisteredToolName = "unregistered"
+
+var shapeName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+var shapeField = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,128}$`)
+
+func validResponseShape(s *ResponseShape) bool {
+	if s == nil {
+		return true
+	}
+	if s.ToolCalls < 0 || len(s.Tools) > MaxResponseShapeTools || len(s.Tools) > s.ToolCalls {
+		return false
+	}
+	for _, t := range s.Tools {
+		if !shapeName.MatchString(t.Name) || !allowed(argsErrors, t.ArgsError, true) || t.ArgsField != "" && (t.ArgsError == "" || !shapeField.MatchString(t.ArgsField)) {
+			return false
+		}
+	}
+	return true
 }
 
 // RequestSplit은 회차 대상 요청 수 N(run_requests)을 탐색·진단·확정이 나눈 상한과 실제로 쓴 수다. 확정 몫(confirmation_cap)을
@@ -300,7 +345,7 @@ func (l *Logger) Close() error {
 	return l.err
 }
 func valid(e Event) bool {
-	return allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes
+	return allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape)
 }
 func validAccountLabel(label string) bool                    { return label == "" || accountLabel.MatchString(label) }
 func finite(n float64) bool                                  { return n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0) }
