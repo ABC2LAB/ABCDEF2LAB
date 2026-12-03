@@ -10,8 +10,9 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 )
 
-func goalEvidenceObs(method, path, account string) e2proxy.HTTPObservation {
-	return e2proxy.HTTPObservation{Method: method, RequestPath: path, RequestAccountRef: account, ForwardAttempted: true, ResponseComplete: true, StatusCode: http.StatusOK}
+// goalEvidenceObs는 E② 관찰 하나다. url은 실제 URL 대신 쓰는 digest 자리, owners는 E②가 실은 URL 값의 다른 계정 판이다.
+func goalEvidenceObs(method, url, account string, owners ...string) e2proxy.HTTPObservation {
+	return e2proxy.HTTPObservation{Method: method, RequestURLDigest: url, RequestAccountRef: account, URLValueAccountRefs: owners, ForwardAttempted: true, ResponseComplete: true, StatusCode: http.StatusOK}
 }
 
 func goalEvidenceResults(calls ...[]e2proxy.HTTPObservation) []e2runner.TrustedResult {
@@ -22,39 +23,38 @@ func goalEvidenceResults(calls ...[]e2proxy.HTTPObservation) []e2runner.TrustedR
 	return out
 }
 
-// IDOR 목표 근거(사용자 결정 2026-12-03): 같은 메서드·같은 객체 URL(질의 없는 요청 경로)을 서로 다른 시험 계정 세션으로 보내
-// 응답을 끝까지 받은 짝이 있어야 한다. 한 계정만, 다른 경로, 질의로 고른 객체, 로그인 요청, 보내지 못했거나 응답이 끊긴
-// 요청은 근거가 아니다.
+// IDOR 목표 근거(사용자 결정 2026-12-03): B의 요청 URL에 A 트래픽에서 먼저 나온 값이 있고(E②가 URLValueAccountRefs에 A를
+// 실음) A도 같은 메서드·같은 URL을 요청했어야 한다. 객체 값 없이 두 계정이 같은 URL(dashboard·목록)을 요청한 것만으로는
+// 근거가 아니다. 로그인 요청, 보내지 못했거나 응답이 끊긴 요청도 근거가 아니다.
 func TestIDORCrossAccountRequests(t *testing.T) {
-	login := goalEvidenceObs("POST", "/users/v1/login", "acct-b")
+	book := "url-book-a"
+	login := goalEvidenceObs("POST", "url-login", "acct-b", "acct-a")
 	login.LoginAttempt = &e2proxy.LoginAttemptObservation{Account: "tester-b", Outcome: "succeeded"}
-	notSent := goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")
-	notSent.ForwardAttempted = false
-	cut := goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")
-	cut.ResponseComplete = false
-	noStatus := goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")
-	noStatus.StatusCode = 0
+	with := func(o e2proxy.HTTPObservation, f func(*e2proxy.HTTPObservation)) e2proxy.HTTPObservation {
+		f(&o)
+		return o
+	}
 	for _, tc := range []struct {
 		name string
 		obs  [][]e2proxy.HTTPObservation
 		want bool
 	}{
-		{"two accounts same object across calls", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a")}, {goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")}}, true},
-		{"two accounts same object in one call", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/users/v1/name1", "acct-a"), goalEvidenceObs("GET", "/users/v1/name1", "acct-b")}}, true},
-		{"denied response still counts as a request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), func() e2proxy.HTTPObservation {
-			o := goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")
-			o.StatusCode = http.StatusForbidden
-			return o
-		}()}}, true},
-		{"one account twice", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), goalEvidenceObs("GET", "/books/v1/title-a", "acct-a")}}, false},
-		{"different objects", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), goalEvidenceObs("GET", "/books/v1/title-b", "acct-b")}}, false},
-		{"different methods", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), goalEvidenceObs("DELETE", "/books/v1/title-a", "acct-b")}}, false},
-		{"unknown account", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), goalEvidenceObs("GET", "/books/v1/title-a", "")}}, false},
-		{"query-selected object has no path", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "", "acct-a"), goalEvidenceObs("GET", "", "acct-b")}}, false},
-		{"login request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("POST", "/users/v1/login", "acct-a"), login}}, false},
-		{"not sent", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), notSent}}, false},
-		{"response cut", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), cut}}, false},
-		{"no status", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), noStatus}}, false},
+		{"VAmPI shape: B on A's book, A too, across calls", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a")}, {goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, true},
+		{"A requests after B", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-b", "acct-a"), goalEvidenceObs("GET", book, "acct-a")}}, true},
+		{"denied response still counts as a request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), with(goalEvidenceObs("GET", book, "acct-b", "acct-a"), func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden })}}, true},
+		{"crAPI shape: dashboard by both, no object value", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "url-dashboard", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-b")}}, false},
+		{"list path by both", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "url-books", "acct-a"), goalEvidenceObs("GET", "url-books", "acct-b")}}, false},
+		{"A never requested the URL", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},
+		{"A requested a different URL", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "url-book-b", "acct-a"), goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},
+		{"A requested with another method", [][]e2proxy.HTTPObservation{{goalEvidenceObs("DELETE", book, "acct-a"), goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},
+		{"value owner is a third account that did not request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), goalEvidenceObs("GET", book, "acct-b", "acct-c")}}, false},
+		{"owner is the requester", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a", "acct-a"), goalEvidenceObs("GET", book, "acct-a")}}, false},
+		{"unknown requester", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), goalEvidenceObs("GET", book, "", "acct-a")}}, false},
+		{"no URL digest", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "", "acct-a"), goalEvidenceObs("GET", "", "acct-b", "acct-a")}}, false},
+		{"login request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("POST", "url-login", "acct-a"), login}}, false},
+		{"B not sent", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), with(goalEvidenceObs("GET", book, "acct-b", "acct-a"), func(o *e2proxy.HTTPObservation) { o.ForwardAttempted = false })}}, false},
+		{"A response cut", [][]e2proxy.HTTPObservation{{with(goalEvidenceObs("GET", book, "acct-a"), func(o *e2proxy.HTTPObservation) { o.ResponseComplete = false }), goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},
+		{"no status", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), with(goalEvidenceObs("GET", book, "acct-b", "acct-a"), func(o *e2proxy.HTTPObservation) { o.StatusCode = 0 })}}, false},
 		{"no records", nil, false},
 	} {
 		if got := idorCrossAccountRequests(goalEvidenceResults(tc.obs...)); got != tc.want {
@@ -78,13 +78,13 @@ func TestE2HTTPRuntimeGoalEvidence(t *testing.T) {
 		t.Fatal("기록 없이 IDOR 목표를 받음")
 	}
 	runtime.task.mu.Lock()
-	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a")})
+	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-b")})
 	runtime.task.mu.Unlock()
-	if got := check(agent.GoalClassIDOR); got == "" {
-		t.Fatal("한 계정 기록으로 IDOR 목표를 받음")
+	if got := check(agent.GoalClassIDOR); got != e2HTTPIDORGoalNoCrossAccount {
+		t.Fatalf("객체 값 없는 두 계정 기록으로 IDOR 목표를 받음: %q", got)
 	}
 	runtime.task.mu.Lock()
-	runtime.task.results = append(runtime.task.results, goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")})...)
+	runtime.task.results = append(runtime.task.results, goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a")})...)
 	runtime.task.mu.Unlock()
 	if got := check(agent.GoalClassIDOR); got != "" {
 		t.Fatalf("교차 계정 기록이 있는데 거절함: %s", got)
@@ -108,7 +108,7 @@ func TestE2HTTPPreparePlanningCarriesGoalEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.task.mu.Lock()
-	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "/books/v1/title-a", "acct-a"), goalEvidenceObs("GET", "/books/v1/title-a", "acct-b")})
+	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a")})
 	runtime.task.mu.Unlock()
 	planning, err := runtime.PreparePlanning(context.Background(), task)
 	if err != nil {

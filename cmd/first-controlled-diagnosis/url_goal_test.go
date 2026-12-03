@@ -220,7 +220,7 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 				// 접근통제 목표는 대상에 해당 기능이 없을 때 확인 범위를 적은 사실로 닫을 수 있다(늘 시간 상한까지 가지 않게).
 				// 그 길은 실제 보낸 요청·응답 근거로만, 탐색 전이나 처음 찾기 결과만으로는 안 된다고 적혀 있어야 한다. IDOR 목표는
 				// 프로그램이 교차 계정 요청 기록으로만 받으므로(2026-12-03) 그 길이 없고, 받는 조건을 적는다.
-				if g.VulnClass == agent.GoalClassIDOR && (strings.Contains(g.Text, "none of them") || !strings.Contains(g.Text, "request records show the same object URL requested with two different test accounts' sessions")) {
+				if g.VulnClass == agent.GoalClassIDOR && (strings.Contains(g.Text, "none of them") || !strings.Contains(g.Text, "request records show a cross-account object request")) {
 					t.Fatalf("IDOR goal does not state the recorded-proof condition: %q", g.Text)
 				}
 				if g.VulnClass == "Broken Access Control" && (!strings.Contains(g.Text, "actually requested with the test account sessions and their responses show that none of them") ||
