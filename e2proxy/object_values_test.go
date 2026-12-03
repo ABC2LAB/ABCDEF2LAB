@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -369,6 +370,11 @@ func TestObjectValuesFrom(t *testing.T) {
 	if got := objectValuesFrom([]byte(`<a href="/allocations/2">x</a>`), "text/html"); strings.Join(got, ",") != "a,href,allocations,2,x" {
 		t.Fatalf("html runs %v", got)
 	}
+	// JSON 훑기: 키(이스케이프 따옴표 포함)는 빼고, 이스케이프는 풀고, 참·거짓·null 뒤에도 키·값 순서를 잃지 않는다.
+	got = objectValuesFrom([]byte(`{"a\"key":{"inner":"v1"},"flag":true,"none":null,"arr":["v\u0032",-3.5e2,[false]],"x":"v3"}`), "application/json")
+	if strings.Join(got, ",") != "v1,v2,-3.5e2,v3" {
+		t.Fatalf("json scan %q", got)
+	}
 	if got := objectValuesFrom([]byte(`{"v":"`+strings.Repeat("x", MaxObjectValueBytes+1)+`"}`), "application/json"); len(got) != 0 {
 		t.Fatalf("long value kept %d", len(got))
 	}
@@ -455,5 +461,71 @@ func TestObjectValuesSkipLoginAttempts(t *testing.T) {
 		if len(obs.URLValueAccountRefs) != 0 {
 			t.Fatalf("refs on %+v", tc)
 		}
+	}
+}
+
+// 큰 응답의 값 뽑기 할당(#1111 이동찬 P2): 같은 낱말이 반복되는 2 MiB 응답도 매치를 한꺼번에 모으지 않는다. 고른 값은
+// 앞 MaxObjectValueScanBytes 안에서만 나온다.
+func TestObjectValuesFromLargeRepetitiveBodyAllocation(t *testing.T) {
+	const size = 2 << 20
+	tail := "tailmarker"
+	repeat := func(unit string) []byte {
+		return []byte(strings.Repeat(unit, size/len(unit)))
+	}
+	for _, tc := range []struct {
+		name, contentType string
+		body              []byte
+	}{
+		{"html words", "text/html", append(repeat("a "), tail...)},
+		{"json array", "application/json", []byte(`[` + strings.Repeat(`"a",`, size/4) + `"` + tail + `"]`)},
+		{"json long string", "application/json", []byte(`{"v":"` + strings.Repeat("a ", size/2) + tail + `"}`)},
+		{"form", "application/x-www-form-urlencoded", append(repeat("k=a&"), ("k=" + tail)...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			got = objectValuesFrom(tc.body, tc.contentType)
+			runtime.ReadMemStats(&after)
+			allocated := after.TotalAlloc - before.TotalAlloc
+			t.Logf("allocated %d bytes, values %d", allocated, len(got))
+			// 반복 낱말은 새로 만들지 않으므로 본문 크기와 상관없이 작다(고치기 전 html 2 MiB 한 번에 약 145 MB).
+			if allocated > 64<<10 {
+				t.Fatalf("allocated %d bytes for a %d byte body", allocated, len(tc.body))
+			}
+			if containsString(got, tail) {
+				t.Fatal("value past the scan cap remembered")
+			}
+			if !containsString(got, "a") {
+				t.Fatalf("leading value lost: %v", got)
+			}
+		})
+	}
+}
+
+// 질의에 URL 인코딩된 보호 값이 있으면 digest를 비운다(#1111 이동찬 P2). digest가 비면 관찰에 계정 판도 싣지 않는다.
+func TestRequestURLDigestSkipsEncodedProtectedQuery(t *testing.T) {
+	c := &Call{e: &Execution{cfg: Config{HeaderMode: HeaderTestAccountPassthrough, PasswordResponse: PasswordResponseModelVisible}, secrets: [][]byte{[]byte("secret123"), []byte("rep 7")}}}
+	for _, raw := range []string{"/x?q=secret123", "/x?q=%73ecret123", "/x?q=%2573ecret123", "/x?q=rep+7", "/x?q=rep%207", "/s%65cret123/x"} {
+		u, err := url.Parse("http://owned.test" + raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := c.requestURLDigest(u); d != "" {
+			t.Fatalf("%s: protected value digested", raw)
+		}
+	}
+	u, _ := url.Parse("http://owned.test/x?q=%73afe1")
+	if c.requestURLDigest(u) == "" {
+		t.Fatal("ordinary encoded query dropped")
+	}
+	var m objectValues
+	var page [32]byte
+	m.remember("http://owned.test:80", page, []string{"secret123"}, "acct-a", false, false)
+	obs := HTTPObservation{ForwardAttempted: true}
+	m.observe(&obs, objectTraffic{modelRequest: true, accountRef: "acct-b", origin: "http://owned.test:80", urlComponents: []string{"secret123"}})
+	if len(obs.URLValueAccountRefs) != 0 {
+		t.Fatalf("refs kept without digest: %v", obs.URLValueAccountRefs)
 	}
 }

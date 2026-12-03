@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -36,12 +35,12 @@ const (
 	MaxObjectValuesPerMessage = 4096
 	// MaxObjectValueAccounts는 값 하나에 기억하는 계정 수 상한이다.
 	MaxObjectValueAccounts = 8
+	// MaxObjectValueScanBytes는 본문 하나에서 값을 찾는 앞부분 길이 상한(바이트)이다. 뒷부분 값은 기억하지 않는다(근거를 놓치는
+	// 쪽은 목표가 안 닫히는 쪽이다).
+	MaxObjectValueScanBytes = 1 << 20
 	// MaxURLValueAccountRefs는 관찰 하나에 싣는 다른 계정 판 수 상한이다.
 	MaxURLValueAccountRefs = 4
 )
-
-// objectValueRun은 본문에서 뽑는 낱말 모양이다(경로 조각·ID·이메일·UUID가 끊기지 않게 . _ @ - 를 넣는다).
-var objectValueRun = regexp.MustCompile(`[A-Za-z0-9_.@-]+`)
 
 type objectValueSources struct {
 	// first는 값이 처음 나온 출처 계정 판이다. 비어 있으면 근거가 되지 않는 출처다: 세션 없는 트래픽(요청 본문·받은 응답·URL)
@@ -223,85 +222,154 @@ func appendObjectValue(out []string, v string) []string {
 
 // objectValuesFrom은 본문에서 값을 뽑는다. JSON은 키를 빼고 값만(문자열은 통째와 낱말, 수는 그 표기), 폼은 값만(통째와 낱말),
 // 그 밖(HTML·글)은 낱말만 뽑는다. 겹치는 값은 한 번만 낸다.
+//
+// 메모리(#1111 이동찬 P2): 본문 앞 MaxObjectValueScanBytes만 보고, 매치를 한꺼번에 모으지 않고 차례로 훑으며 상한을 건다.
+// 같은 낱말이 많이 반복되는 큰 응답도 고른 값 수만큼만 할당한다. JSON은 트리로 풀지 않고 토큰으로 읽는다.
 func objectValuesFrom(body []byte, contentType string) []string {
 	if len(body) == 0 {
 		return nil
 	}
 	seen := map[string]bool{}
 	var out []string
-	add := func(v string) bool {
+	add := func(v []byte) bool {
 		if len(out) >= MaxObjectValuesPerMessage {
 			return false
 		}
-		if v == "" || len(v) > MaxObjectValueBytes || !utf8.ValidString(v) || seen[v] {
+		if len(v) == 0 || len(v) > MaxObjectValueBytes || seen[string(v)] || !utf8.Valid(v) {
 			return true
 		}
-		seen[v] = true
-		out = append(out, v)
+		value := string(v)
+		seen[value] = true
+		out = append(out, value)
 		return true
 	}
-	addText := func(s string) bool {
-		if !add(s) {
-			return false
-		}
-		for _, run := range objectValueRun.FindAllString(s, -1) {
-			if !add(run) {
-				return false
-			}
-		}
-		return true
+	addText := func(s []byte) bool {
+		return add(s) && eachObjectValueRun(s, add)
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	trimmed := bytes.TrimSpace(body)
-	if json.Valid(trimmed) && len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.UseNumber()
-		var v any
-		if dec.Decode(&v) == nil {
-			walkJSONValues(v, addText)
-			return out
-		}
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+		jsonObjectValues(trimmed, addText)
+		return out
+	}
+	scan := body
+	if len(scan) > MaxObjectValueScanBytes {
+		scan = scan[:MaxObjectValueScanBytes]
 	}
 	if strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
-		if q, err := url.ParseQuery(string(body)); err == nil {
-			for _, values := range q {
-				for _, v := range values {
-					if !addText(v) {
-						return out
-					}
+		for rest := scan; len(rest) > 0; {
+			var pair []byte
+			pair, rest, _ = bytes.Cut(rest, []byte("&"))
+			_, value, _ := bytes.Cut(pair, []byte("="))
+			// 인코딩이 없는 값은 그대로 본다(반복 값이 많은 큰 폼도 값마다 새로 만들지 않는다).
+			if bytes.ContainsAny(value, "%+") {
+				decoded, err := url.QueryUnescape(string(value))
+				if err != nil {
+					continue
 				}
+				value = []byte(decoded)
 			}
-			return out
+			if !addText(value) {
+				break
+			}
 		}
+		return out
 	}
-	for _, run := range objectValueRun.FindAll(body, -1) {
-		if !add(string(run)) {
-			break
-		}
-	}
+	eachObjectValueRun(scan, add)
 	return out
 }
 
-func walkJSONValues(v any, add func(string) bool) bool {
-	switch x := v.(type) {
-	case map[string]any:
-		for _, child := range x {
-			if !walkJSONValues(child, add) {
+// eachObjectValueRun은 낱말(영숫자와 . _ @ -, 경로 조각·ID·이메일·UUID가 끊기지 않게)을 차례로 넘긴다. 매치를 모아 두지 않는다.
+// yield가 false면 멈추고 false를 돌려준다.
+func eachObjectValueRun(s []byte, yield func([]byte) bool) bool {
+	start := -1
+	for i := 0; i <= len(s); i++ {
+		word := i < len(s) && objectValueByte(s[i])
+		if word && start < 0 {
+			start = i
+		}
+		if !word && start >= 0 {
+			if !yield(s[start:i]) {
 				return false
 			}
+			start = -1
 		}
-	case []any:
-		for _, child := range x {
-			if !walkJSONValues(child, add) {
-				return false
-			}
-		}
-	case string:
-		return add(x)
-	case json.Number:
-		return add(x.String())
 	}
 	return true
+}
+
+func objectValueByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '@' || c == '-'
+}
+
+// jsonObjectValues는 JSON 값(키 아님)을 차례로 넘긴다. 문자열은 그 글(이스케이프가 있으면 푼 글), 수는 그 표기다. body는
+// json.Valid를 통과한 JSON이다. 토큰 값을 따로 만들지 않고 바이트를 훑으며, 앞 MaxObjectValueScanBytes만 본다(그 경계에
+// 걸친 문자열은 경계까지). add가 false면 멈춘다.
+func jsonObjectValues(body []byte, add func([]byte) bool) {
+	type frame struct{ object, expectKey bool }
+	var stack []frame
+	valueDone := func() {
+		if n := len(stack); n > 0 && stack[n-1].object {
+			stack[n-1].expectKey = true
+		}
+	}
+	limit := min(len(body), MaxObjectValueScanBytes)
+	for i := 0; i < limit; {
+		switch c := body[i]; {
+		case c == '{' || c == '[':
+			valueDone()
+			stack = append(stack, frame{object: c == '{', expectKey: c == '{'})
+			i++
+		case c == '}' || c == ']':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			i++
+		case c == '"':
+			end, escaped := i+1, false
+			for end < len(body) && body[end] != '"' {
+				if body[end] == '\\' {
+					escaped = true
+					end++
+				}
+				end++
+			}
+			if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].expectKey {
+				stack[n-1].expectKey = false
+				i = end + 1
+				continue
+			}
+			valueDone()
+			value := body[i+1 : min(end, limit)]
+			if escaped && end < limit {
+				var text string
+				if json.Unmarshal(body[i:end+1], &text) == nil {
+					value = []byte(text)
+				}
+			}
+			if !add(value) {
+				return
+			}
+			i = end + 1
+		case c == '-' || c >= '0' && c <= '9':
+			end := i
+			for end < limit && strings.IndexByte("+-.0123456789eE", body[end]) >= 0 {
+				end++
+			}
+			valueDone()
+			if !add(body[i:end]) {
+				return
+			}
+			i = end
+		case c == 't' || c == 'f' || c == 'n':
+			for i < limit && body[i] >= 'a' && body[i] <= 'z' {
+				i++
+			}
+			valueDone()
+		default:
+			i++
+		}
+	}
 }
 
 func containsString(list []string, s string) bool {
@@ -320,7 +388,9 @@ func (c *Call) requestURLDigest(u *url.URL) string {
 	if u.RawQuery != "" {
 		target += "?" + u.RawQuery
 	}
-	if !strings.HasPrefix(target, "/") || !c.diagnosticPathUnprotected(u.EscapedPath()) || string(c.e.RedactRecord([]byte(u.RawQuery))) != u.RawQuery {
+	// 질의도 경로처럼 URL 인코딩을 풀어 가며 보호 값을 찾는다(#1111 이동찬 P2: `?q=%73ecret…`). 폼 표기의 + 는 공백으로도 본다.
+	if !strings.HasPrefix(target, "/") || !c.diagnosticPathUnprotected(u.EscapedPath()) || !c.diagnosticPathUnprotected(u.RawQuery) ||
+		!c.diagnosticPathUnprotected(strings.ReplaceAll(u.RawQuery, "+", " ")) {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(requestOrigin(u) + target))
