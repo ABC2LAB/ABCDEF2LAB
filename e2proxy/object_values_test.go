@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -75,6 +76,125 @@ func TestURLValueAccountRefsStayWithinOrigin(t *testing.T) {
 	}
 	if u, _ := url.Parse("https://[::1]/x"); requestOrigin(u) != "https://[::1]:443" {
 		t.Fatalf("ipv6 origin %s", requestOrigin(u))
+	}
+}
+
+// 처음 나온 출처 기준(사용자 2026-12-03, #1111 판정): A가 만든 객체는 나중에 B의 목록이나 세션 없는 목록에 나와도 A의 값이다.
+// 세션 없는 트래픽에 처음 나온 값, 두 계정이 같은 페이지에서 본 장식 낱말(NodeGoat 메뉴 링크), 요청 URL에 처음 나온 자기
+// 링크는 근거가 아니다. 실제 E② 실행으로 본다.
+func TestURLValueAccountRefsFirstSource(t *testing.T) {
+	var mu sync.Mutex
+	var titles []string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		html := func(body string) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html>"+body+"</html>")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/allowed/v1/books" && r.Method == http.MethodPost:
+			var in struct {
+				Title string `json:"title"`
+			}
+			_ = json.Unmarshal(body, &in)
+			titles = append(titles, in.Title)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"created"}`)
+		case r.URL.Path == "/allowed/v1/books":
+			out, _ := json.Marshal(map[string]any{"books": titles})
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(out)
+		case strings.HasPrefix(r.URL.Path, "/allowed/v1/books/"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"secret":"shelf"}`)
+		case r.URL.Path == "/allowed/home":
+			id := map[string]string{"synthetic-a": "41", "synthetic-b": "42"}[user]
+			html(`<a href="/allowed/home">Home</a> <a href="/allowed/contributions">Contributions</a> <a href="/allowed/memos/` + id + `">Memos</a>`)
+		case r.URL.Path == "/allowed/contributions" || strings.HasPrefix(r.URL.Path, "/allowed/memos/"):
+			html("ok")
+		case r.URL.Path == "/allowed/notice":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ticket":"tk-7001"}`)
+		case r.URL.Path == "/allowed/report":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"report":"ok"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 60)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.Rules[0].Methods = []string{"GET", "POST"}
+	cfg.ResolveSentAccount = func(header http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[header.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(method, path, account, body string) HTTPObservation {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, target.URL+path, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if account != "" {
+			req.Header.Set("Authorization", "Bearer "+account)
+		}
+		resp, r, err := call.Do(context.Background(), req)
+		if err != nil || r.Reason != Complete {
+			t.Fatalf("%s %s: %v %+v", method, path, err, r)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return observations[len(observations)-1]
+	}
+	refs := func(o HTTPObservation) string { return strings.Join(o.URLValueAccountRefs, ",") }
+
+	// A 생성 → B 목록(B 응답에 X) → B /books/v1/X: A.
+	send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"Quartz Atlas"}`)
+	send("GET", "/allowed/v1/books", "synthetic-b", "")
+	if o := send("GET", "/allowed/v1/books/Quartz%20Atlas", "synthetic-b", ""); refs(o) != refA {
+		t.Fatalf("A-created object seen in B's list not counted: %+v", o)
+	}
+	// A 생성 → 세션 없는 목록 → B 요청: A.
+	send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"Cobalt Index"}`)
+	send("GET", "/allowed/v1/books", "", "")
+	if o := send("GET", "/allowed/v1/books/Cobalt%20Index", "synthetic-b", ""); refs(o) != refA {
+		t.Fatalf("A-created object seen in anonymous list not counted: %+v", o)
+	}
+	// 세션 없는 트래픽이 처음인 값: A에게 나중에 나와도 거절.
+	send("GET", "/allowed/notice", "", "")
+	send("GET", "/allowed/notice", "synthetic-a", "")
+	if o := send("GET", "/allowed/report?ticket=tk-7001", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("anonymous-first value counted: %+v", o)
+	}
+	// NodeGoat 메뉴 모양: 두 계정 모두 /home HTML에서 /contributions 링크를 본 뒤 둘 다 /contributions → 거절.
+	// /home 자기 링크는 요청 URL이 처음 출처라 B의 첫 /home도 거절. A의 객체 id(memos/41)는 인정, B 자기 id는 거절.
+	send("GET", "/allowed/home", "synthetic-a", "")
+	if o := send("GET", "/allowed/home", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("self link counted: %+v", o)
+	}
+	if o := send("GET", "/allowed/contributions", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("menu word counted for B: %+v", o)
+	}
+	if o := send("GET", "/allowed/contributions", "synthetic-a", ""); refs(o) != "" {
+		t.Fatalf("menu word counted for A: %+v", o)
+	}
+	if o := send("GET", "/allowed/memos/41", "synthetic-b", ""); refs(o) != refA {
+		t.Fatalf("A's id from the shared page not counted: %+v", o)
+	}
+	if o := send("GET", "/allowed/memos/42", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("own id counted: %+v", o)
 	}
 }
 
@@ -253,7 +373,8 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 	for i := 0; i < MaxObjectValues+5; i++ {
 		values = append(values, "v"+strings.Repeat("x", i%7)+string(rune('a'+i%26))+itoa(i))
 	}
-	m.remember("http://owned.test:80", values, "acct-a", false, false)
+	var page [32]byte
+	m.remember("http://owned.test:80", page, values, "acct-a", false, false)
 	if len(m.seen) != MaxObjectValues {
 		t.Fatalf("memory cap %d", len(m.seen))
 	}
@@ -263,15 +384,24 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 	if refs := m.crossAccountRefs("http://owned.test:80", []string{values[0]}, "acct-b"); strings.Join(refs, ",") != "acct-a" {
 		t.Fatalf("remembered value lost %v", refs)
 	}
+	// 관찰 하나에 싣는 계정 판 상한: 조각마다 처음 출처 계정이 다르면 상한까지만.
 	var n objectValues
-	for i := 0; i < MaxObjectValueAccounts+3; i++ {
-		n.remember("", []string{"shared"}, "acct-"+itoa(i), false, false)
+	var components []string
+	for i := 0; i < MaxURLValueAccountRefs+3; i++ {
+		v := "value-" + itoa(i)
+		n.remember("", page, []string{v}, "acct-"+itoa(i), false, false)
+		components = append(components, v)
 	}
-	if refs := n.crossAccountRefs("", []string{"shared"}, "other"); len(refs) != MaxURLValueAccountRefs {
+	if refs := n.crossAccountRefs("", components, "other"); len(refs) != MaxURLValueAccountRefs {
 		t.Fatalf("refs cap %d", len(refs))
 	}
-	if src := n.seen[objectValueKey("", "shared")]; len(src.accounts) != MaxObjectValueAccounts {
-		t.Fatalf("accounts cap %d", len(src.accounts))
+	// 같은 페이지 계정·요청 URL 계정 수 상한.
+	for i := 0; i < MaxObjectValueAccounts+3; i++ {
+		n.remember("", page, []string{"value-0"}, "seen-"+itoa(i), false, false)
+		n.remember("", page, []string{"value-0"}, "asked-"+itoa(i), false, true)
+	}
+	if src := n.seen[objectValueKey("", "value-0")]; src.first != "acct-0" || len(src.samePage) != MaxObjectValueAccounts || len(src.requestedBy) != MaxObjectValueAccounts {
+		t.Fatalf("accounts cap first=%s same=%d asked=%d", src.first, len(src.samePage), len(src.requestedBy))
 	}
 }
 
