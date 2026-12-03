@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisflow"
@@ -289,6 +290,16 @@ func TestExplorationPipelineModelFailurePreservesStaticPartialWithoutSynthesis(t
 	snapshot, _ := o.Workflow.Snapshot()
 	if err != nil || result.Status != "PARTIAL" || result.Reason != "model_error" || snapshot.Counts.ExplorationRequests != 2 || http.navigate.Load() != 0 || p.calls.Load() != 1 {
 		t.Fatal("model failure was fabricated as completion or discarded partial", err, result.Status, result.Reason)
+	}
+}
+// 모델 호출 시간 초과로 끝난 탐색도 모델 오류와 같이 정적 partial을 남기고 지어내지 않는다. 끝 사유만 model_timeout이다.
+func TestExplorationPipelineModelTimeoutPreservesStaticPartial(t *testing.T) {
+	server, task, o, _, _, http, p := pipelineFixture(t)
+	p.failure = errors.Join(errors.New("fixture model failure"), llmpolicy.ErrOpenRouterModelTimeout)
+	result, err := server.RunExplorationPipeline(t.Context(), task, o)
+	snapshot, _ := o.Workflow.Snapshot()
+	if err != nil || result.Status != "PARTIAL" || result.Reason != "model_timeout" || snapshot.Counts.ExplorationRequests != 2 || http.navigate.Load() != 0 || p.calls.Load() != 1 {
+		t.Fatal("model timeout was fabricated as completion or discarded partial", err, result.Status, result.Reason)
 	}
 }
 func TestE2HTTPExplorationStageRunsOnceAndExcludesConcurrentDiagnosis(t *testing.T) {
