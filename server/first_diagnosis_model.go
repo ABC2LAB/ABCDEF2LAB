@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
@@ -236,8 +237,11 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	// 비우지 않는다: 안내를 보낸 뒤 일시 오류로 끝나도 '안내를 붙여도 쓸 응답이 안 옴'으로 남긴다(#1114 동찬 리뷰).
 	correctionReason, lastRejected := "", ""
 	correctionsSent := 0
+	// timedOut은 이 시도가 모델 호출 시간 상한에 끊겼는지다(호출 문맥은 살아 있음). 마지막 시도가 그랬으면 오류에 시간 초과
+	// 표시를 붙인다(사용자 2026-12-03, 끝 사유에서 model_error와 가름).
+	timedOut := false
 	once := func() (llm.Message, string, llm.Usage, error, error) {
-		rateLimited, rejected = false, false
+		rateLimited, rejected, timedOut = false, false, false
 		retryAfter, hasRetryAfter = 0, false
 		// 제공자가 연속 일시 오류로 쉬는 중이면 쉬는 시간이 끝날 때까지 여기서 기다린다(예약 전이라 회계는 그대로다).
 		// 기다리다 호출 문맥이 끝나면 그 호출만 실패하고, 쉬는 시간이 끝날 때 Planner를 한 번 깨운다.
@@ -259,6 +263,7 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		call, done := budget.modelCallContext(ctx)
 		defer done()
 		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), sendReq)
+		timedOut = callErr != nil && call.Err() == nil && budget.callTimedOut(reserved)
 		var discarded *agent.OpenRouterResponseRejected
 		if callErr != nil && errors.As(callErr, &discarded) {
 			rejection = discarded
@@ -302,6 +307,9 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	}
 	message, reason, usage, err := firstDiagnosisRetryModelCallImmediate(ctx, budget.retryDelays, budget.rateLimitDelays, func() bool { return rateLimited },
 		func() (time.Duration, bool) { return retryAfter, hasRetryAfter }, func() bool { return rejection != nil }, once, retryable)
+	if err != nil && timedOut && ctx.Err() == nil {
+		err = errors.Join(err, llmpolicy.ErrOpenRouterModelTimeout)
+	}
 	if err != nil && correctionsSent > 0 {
 		// 고칠 점을 붙인 요청을 한 번 이상 실제로 보냈는데 쓸 수 있는 응답 없이 끝났다(같은 안내를 또 보내야 함, 다시 보내기
 		// 횟수를 다 씀, 안내 요청이 일시 오류로 끝남, 그 뒤 예산·취소로 멈춤 모두). 마지막 버린 사유와 실제로 보낸 안내 수를

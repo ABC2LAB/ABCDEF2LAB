@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/harness"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -125,7 +126,12 @@ func observeDiagnosticTerminal(ctx context.Context, t *harness.Terminal) {
 	if errors.Is(t.Err, context.Canceled) {
 		status = "cancelled"
 	}
-	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: event, Stage: stage, Status: status, ReasonCode: diagnosticTerminal(t.Reason), Role: d.role, Count: t.Turns})
+	reason := diagnosticTerminal(t.Reason)
+	// 모델 호출이 시간 상한에 끊겨 끝난 세션은 다른 모델 오류와 가른다(사용자 2026-12-03).
+	if t.Reason == harness.ReasonModelError && errors.Is(t.Err, llmpolicy.ErrOpenRouterModelTimeout) {
+		status, reason = "timeout", "model_timeout"
+	}
+	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: event, Stage: stage, Status: status, ReasonCode: reason, Role: d.role, Count: t.Turns})
 }
 func diagnosticWorkerReason(err error) string {
 	if err == nil {
@@ -134,7 +140,7 @@ func diagnosticWorkerReason(err error) string {
 	for _, c := range []struct {
 		err  error
 		code string
-	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}, {ErrE2HTTPBinding, "e2_http_worker_binding_invalid"}, {ErrE2HTTPUnknown, "e2_http_execution_result_unknown"}, {ErrE2HTTPIncomplete, "e2_http_execution_closure_incomplete"}, {ErrE2HTTPBlocked, "e2_http_execution_blocked"}, {ErrE2HTTPPolicyLimited, "e2_http_policy_limited"}, {ErrE2HTTPUnsupported, "e2_http_unsupported"}, {ErrE2HTTPTransient, "e2_http_transient_failure"}, {ErrE2HTTPUnavailable, "e2_http_isolation_unavailable"}, {ErrE2HTTPNotExecuted, "e2_http_not_executed"}, {ErrE2HTTPModelBudgetLimited, "e2_http_model_budget_limited"}} {
+	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}, {llmpolicy.ErrOpenRouterModelTimeout, "model_timeout"}, {ErrE2HTTPBinding, "e2_http_worker_binding_invalid"}, {ErrE2HTTPUnknown, "e2_http_execution_result_unknown"}, {ErrE2HTTPIncomplete, "e2_http_execution_closure_incomplete"}, {ErrE2HTTPBlocked, "e2_http_execution_blocked"}, {ErrE2HTTPPolicyLimited, "e2_http_policy_limited"}, {ErrE2HTTPUnsupported, "e2_http_unsupported"}, {ErrE2HTTPTransient, "e2_http_transient_failure"}, {ErrE2HTTPUnavailable, "e2_http_isolation_unavailable"}, {ErrE2HTTPNotExecuted, "e2_http_not_executed"}, {ErrE2HTTPModelBudgetLimited, "e2_http_model_budget_limited"}} {
 		if errors.Is(err, c.err) {
 			return c.code
 		}

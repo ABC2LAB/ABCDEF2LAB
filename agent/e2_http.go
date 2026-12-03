@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/permission"
@@ -885,6 +887,11 @@ func e2HTTPSessionOutcome(ctx context.Context, state *e2HTTPToolState, snapshot 
 	}
 	if errors.Is(runErr, ErrE2HTTPModelBudgetLimited) && !runnerFailed {
 		return ErrE2HTTPModelBudgetLimited
+	}
+	// 모델 호출이 다시 보내기를 다 쓰고 시간 상한에 끊겨 끝난 세션은 실패 그대로 두되, 끝 사유를 다른 모델 오류와 가를 수
+	// 있게 시간 초과 표시를 남긴다(사용자 2026-12-03).
+	if errors.Is(runErr, llmpolicy.ErrOpenRouterModelTimeout) && !runnerFailed {
+		return fmt.Errorf("%w: %w", ErrE2HTTPWorker, llmpolicy.ErrOpenRouterModelTimeout)
 	}
 	if runErr != nil || runnerFailed {
 		return ErrE2HTTPWorker

@@ -18,6 +18,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/exploration"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -703,14 +704,19 @@ func TestExplorationSessionHTTPRedactsModelRequestsAndActivity(t *testing.T) {
 	assertExplorationClosed(t, session, b, browser, f, exploration.Completed)
 }
 func TestExplorationSessionRunFailureDoesNotCloseAsCompleted(t *testing.T) {
-	for _, mode := range []string{"model-failure", "rejected-options"} {
+	for _, mode := range []string{"model-failure", "model-timeout", "rejected-options"} {
 		t.Run(mode, func(t *testing.T) {
 			o, b, browser, f, p := explorationSessionFixture(t, exploration.BrowserToolNames())
 			target := "https://owned.test/"
 			want := exploration.ModelError
-			if mode == "model-failure" {
+			switch mode {
+			case "model-failure":
 				p.failure = errors.New("fixture-private-marker")
-			} else {
+			case "model-timeout":
+				// 다시 보내기를 다 쓰고 시간 상한에 끊긴 모델 호출은 다른 모델 오류와 가른다(사용자 2026-12-03).
+				p.failure = errors.Join(errors.New("fixture-private-marker"), llmpolicy.ErrOpenRouterModelTimeout)
+				want = exploration.ModelTimeout
+			default:
 				target = "ftp://owned.test/"
 				want = exploration.RuntimeUnavailable
 			}

@@ -29,6 +29,9 @@ type OpenRouterCallResult struct {
 	// ContextOverflow는 그 거부가 요청이 모델 context를 넘는다는 뜻이라는 표시다(413, 또는 거부 본문의 오류 문구가 context
 	// 초과). 원문은 남기지 않는다. 모델 예산이 이 표시를 보고 하네스에 압축 뒤 다시 보낼 수 있는 오류를 넘긴다.
 	ContextOverflow bool
+	// TimedOut은 송신 뒤 응답을 다 받기 전에 시간 상한(호출 시간 상한 또는 요청 문맥 기한)으로 끊겼다는 표시다. 누가 끊었는지는
+	// 호출자가 자기 문맥으로 가른다(호출자가 먼저 끝냈으면 시간 초과가 아니라 취소다).
+	TimedOut bool
 	// RetryAfter는 요청 한도(429) 응답의 Retry-After 값이다(HasRetryAfter일 때만). 다시 보낼 때 기다릴 시간의 근거다.
 	RetryAfter                                                    time.Duration
 	HasRetryAfter                                                 bool
@@ -119,6 +122,15 @@ func (c *OpenRouterCall) contextOverflow() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.result.ContextOverflow = true
+}
+
+func (c *OpenRouterCall) timedOut() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.result.TimedOut = true
 }
 
 func (c *OpenRouterCall) succeeded(input, output, cost int64) {

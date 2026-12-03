@@ -483,6 +483,39 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 			t.Fatalf("rate-limited call not retried with the longer schedule: calls=%d err=%v", flaky.calls.Load(), err)
 		}
 	})
+	t.Run("timeout_marked_only_when_last_attempt_timed_out", func(t *testing.T) {
+		// 다시 보내기를 다 쓴 호출의 마지막 시도가 시간 상한에 끊겼으면 오류에 시간 초과 표시를 붙여 끝 사유가 model_error와
+		// 가를 수 있게 한다(사용자 2026-12-03). 마지막 시도가 다른 실패였거나 호출자가 문맥을 끝냈으면 붙이지 않는다.
+		for _, tc := range []struct {
+			name          string
+			timedOutFirst int
+			cancelled     bool
+			want          bool
+		}{{"all_timed_out", 3, false, true}, {"last_other_failure", 2, false, false}, {"caller_cancelled", 3, true, false}} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(f.Context)
+				defer cancel()
+				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 3, InputTokens: 3 * 65536, OutputTokens: 384}, 65536, 128, noop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+				seen := 0
+				b.timedOutCall = func(*firstDiagnosisModelCall) bool {
+					seen++
+					if tc.cancelled && seen == 1 {
+						cancel()
+					}
+					return seen <= tc.timedOutFirst
+				}
+				flaky := &budgetFlakyProvider{failures: 3, usage: knownUsage}
+				err = budgetAwaitResult(t, call(ctx, wrap(t, b, flaky)))
+				if err == nil || errors.Is(err, llmpolicy.ErrOpenRouterModelTimeout) != tc.want {
+					t.Fatalf("calls=%d err=%v", flaky.calls.Load(), err)
+				}
+			})
+		}
+	})
 	t.Run("request_rejected_not_retried", func(t *testing.T) {
 		// 제공자가 요청 내용을 거부한 호출(400 등)은 같은 요청을 다시 보내도 같은 결과라 다시 보내지 않는다. 실패 호출은
 		// 예약량으로 정산하고 다음 호출을 막지 않는다(P3 결정안 C06 보완).
