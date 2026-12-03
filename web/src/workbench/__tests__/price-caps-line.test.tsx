@@ -11,7 +11,7 @@ vi.mock("@/lib/diagnosis/request-approvals", async (importOriginal) => {
 
 import * as approvals from "@/lib/diagnosis/request-approvals";
 
-import { PriceCapsLine } from "../views/live/PriceCapsNotice";
+import { PriceCapsLine } from "../views/live/PriceCapsLine";
 
 const readDiagnosisRun = vi.mocked(approvals.readDiagnosisRun);
 

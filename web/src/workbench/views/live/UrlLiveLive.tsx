@@ -79,7 +79,7 @@ import { AssetGraphTab } from "./coverageGraphView";
 import { DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
-import { PriceCapsLine } from "./PriceCapsNotice";
+import { PriceCapsLine } from "./PriceCapsLine";
 import { ProductVerdictReport, productConfirmationSummary, useProductVerdicts } from "./productVerdictViews";
 import { useReportFollowup } from "./remediationFollowupView";
 import { ReportReadError } from "./runRows";

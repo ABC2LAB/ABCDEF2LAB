@@ -78,8 +78,8 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchCoverage: vi.fn(),
   fetchTasks: vi.fn(),
 }));
-// 단가 상한 한 줄은 제 시험(price-caps-notice.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
-vi.mock("../views/live/PriceCapsNotice", async () => {
+// 단가 상한 한 줄은 제 시험(price-caps-line.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
+vi.mock("../views/live/PriceCapsLine", async () => {
   const { createElement } = await import("react");
   return {
     PriceCapsLine: ({ taskId, ready }: { taskId: string; ready: boolean }) =>
