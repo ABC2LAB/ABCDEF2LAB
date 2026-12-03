@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/exploration"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -292,6 +292,7 @@ func TestExplorationPipelineModelFailurePreservesStaticPartialWithoutSynthesis(t
 		t.Fatal("model failure was fabricated as completion or discarded partial", err, result.Status, result.Reason)
 	}
 }
+
 // 모델 호출 시간 초과로 끝난 탐색도 모델 오류와 같이 정적 partial을 남기고 지어내지 않는다. 끝 사유만 model_timeout이다.
 func TestExplorationPipelineModelTimeoutPreservesStaticPartial(t *testing.T) {
 	server, task, o, _, _, http, p := pipelineFixture(t)
