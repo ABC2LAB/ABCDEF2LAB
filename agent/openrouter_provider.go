@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -76,10 +77,111 @@ func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequ
 		// 응답 글·추론·인수 값은 남기지 않는다.
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_response_rejected", Stage: "model_call", Status: "failed", ReasonCode: reason,
 			Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx), OutputTokens: int64(max(usage.OutputTokens, 0)), ResponseShape: &shape})
-		return llm.Message{}, "", llm.Usage{}, ErrOpenRouterProvider
+		return llm.Message{}, "", llm.Usage{}, newOpenRouterResponseRejected(reason, shape)
 	}
 	return msg, stop, usage, nil
 }
+
+// OpenRouterResponseRejected는 transport가 받은 응답을 이 층이 버렸다는 오류다(ErrOpenRouterProvider로도 걸린다). 같은 요청을
+// 다시 보내면 같은 답이 오므로(12/3 오전 crAPI 탐색: 1066토큰 응답 셋), 다시 보내는 쪽은 Correction으로 고칠 점을 붙여 다시
+// 묻는다. 칸은 모두 프로그램이 아는 값이다: 사유는 고정 어휘, 도구 이름은 이 요청에 등록된 도구, 칸 이름은 그 도구 스키마에서
+// 찾은 칸, 인수 오류는 고정 어휘. 모델이 쓴 글·인수 값은 싣지 않는다.
+type OpenRouterResponseRejected struct {
+	Reason    string
+	Tool      string
+	Field     string
+	ArgsError string
+}
+
+func newOpenRouterResponseRejected(reason string, shape diagnosticlog.ResponseShape) *OpenRouterResponseRejected {
+	out := &OpenRouterResponseRejected{Reason: reason}
+	for _, call := range shape.Tools {
+		if call.ArgsError == "" && !call.IDInvalid {
+			continue
+		}
+		if call.Name != diagnosticlog.UnregisteredToolName {
+			out.Tool = call.Name
+		}
+		out.Field, out.ArgsError = call.ArgsField, call.ArgsError
+		break
+	}
+	return out
+}
+
+func (e *OpenRouterResponseRejected) Error() string { return ErrOpenRouterProvider.Error() }
+func (e *OpenRouterResponseRejected) Unwrap() error { return ErrOpenRouterProvider }
+
+// Correction은 다음 요청에 붙일 영어 안내 한 줄이다(모델이 읽는 글). 같은 사유·도구·칸이면 같은 글이라, 다시 보내는 쪽은 이
+// 글이 앞에 보낸 안내와 같으면 같은 요청이 되므로 보내지 않는다.
+func (e *OpenRouterResponseRejected) Correction() string {
+	const head = "Your previous response was discarded and not added to the conversation: "
+	const tail = " Respond again: call one of the available tools with arguments that match its input schema exactly, or reply in text."
+	call := "a tool call"
+	if e.Tool != "" {
+		call = "the " + e.Tool + " tool call"
+	}
+	field := ""
+	if e.Field != "" {
+		field = " field \"" + e.Field + "\""
+	}
+	var why string
+	switch e.Reason {
+	case "response_empty":
+		why = "it contained neither text nor a tool call."
+	case "tool_id_invalid":
+		why = "it contained tool calls with a missing or repeated call id; make each tool call once."
+	case "tool_unknown":
+		why = "it called a tool that is not available in this request; use only the tools listed in this request."
+	case "tool_args_invalid":
+		switch e.ArgsError {
+		case "not_json":
+			why = "the arguments of " + call + " were not valid JSON."
+		default:
+			why = "the arguments of " + call + " were not a JSON object."
+		}
+	case "tool_schema_invalid":
+		switch e.ArgsError {
+		case "missing_required":
+			if field == "" {
+				why = "the arguments of " + call + " were missing a required field."
+			} else {
+				why = "the arguments of " + call + " were missing the required" + field + "."
+			}
+		case "wrong_type":
+			if field == "" {
+				why = "the arguments of " + call + " had a field of the wrong type."
+			} else {
+				why = "the arguments of " + call + " had the wrong type for" + field + "."
+			}
+		default:
+			why = "the arguments of " + call + " did not match its input schema."
+		}
+	default:
+		why = "it could not be used."
+	}
+	return head + why + tail
+}
+
+// WithOpenRouterCorrection은 req에 안내 한 줄을 붙인 사본이다(req는 바꾸지 않는다). 마지막 메시지가 사용자 메시지면 그
+// 메시지 끝에 글 조각으로 붙이고(도구 결과 뒤 사용자 글이 된다), 아니면 사용자 메시지를 하나 더한다. 버린 응답은 기록에
+// 넣지 않는다(validOpenRouterHistory 규칙 그대로).
+func WithOpenRouterCorrection(req llm.CompletionRequest, note string) llm.CompletionRequest {
+	out := req
+	out.Messages = slices.Clone(req.Messages)
+	if n := len(out.Messages); n > 0 && out.Messages[n-1].Role == llm.RoleUser {
+		last := out.Messages[n-1]
+		text := note
+		if slices.ContainsFunc(last.Content, func(b llm.ContentBlock) bool { return b.Type == llm.BlockText }) {
+			text = "\n\n" + note
+		}
+		last.Content = append(slices.Clone(last.Content), llm.TextBlock(text))
+		out.Messages[n-1] = last
+		return out
+	}
+	out.Messages = append(out.Messages, llm.Message{Role: llm.RoleUser, Content: []llm.ContentBlock{llm.TextBlock(note)}})
+	return out
+}
+
 func validOpenRouterObject(raw json.RawMessage) bool {
 	return llmpolicy.ValidOpenRouterToolArguments(raw)
 }

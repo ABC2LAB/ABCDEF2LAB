@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -28,25 +29,34 @@ func TestOpenRouterResponseRejectionDiagnosticEvent(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": args}})
 		return string(b)
 	}
+	const head = "Your previous response was discarded and not added to the conversation: "
 	for _, tc := range []struct {
 		name, message, reason string
 		shape                 diagnosticlog.ResponseShape
+		// correction은 다음 요청에 붙일 안내의 가운데 문장이다(모델 글·인수 값·모델이 고른 이름 없음).
+		correction string
 	}{
 		{"reasoning only", `{"reasoning":"` + secret + `","content":""}`, "response_empty",
-			diagnosticlog.ResponseShape{Thinking: true}},
-		{"nothing", `{"content":"  "}`, "response_empty", diagnosticlog.ResponseShape{}},
+			diagnosticlog.ResponseShape{Thinking: true}, "it contained neither text nor a tool call."},
+		{"nothing", `{"content":"  "}`, "response_empty", diagnosticlog.ResponseShape{}, "it contained neither text nor a tool call."},
 		{"unknown tool", `{"content":"` + secret + `","tool_calls":[` + call("c1", "Bash_"+secret, `{}`) + `]}`, "tool_unknown",
-			diagnosticlog.ResponseShape{Text: true, ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "unregistered"}}}},
+			diagnosticlog.ResponseShape{Text: true, ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "unregistered"}}},
+			"it called a tool that is not available in this request; use only the tools listed in this request."},
 		{"args not json", `{"tool_calls":[` + call("c1", "Bash", `{"command":"`+secret) + `]}`, "tool_args_invalid",
-			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_json"}}}},
+			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_json"}}},
+			"the arguments of the Bash tool call were not valid JSON."},
 		{"args not object", `{"tool_calls":[` + call("c1", "Bash", `["`+secret+`"]`) + `]}`, "tool_args_invalid",
-			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_object"}}}},
+			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_object"}}},
+			"the arguments of the Bash tool call were not a JSON object."},
 		{"missing required", `{"reasoning":"x","tool_calls":[` + call("c1", "report_discovery", `{}`) + `,` + call("c2", "Bash", `{"`+secret+`":1}`) + `]}`, "tool_schema_invalid",
-			diagnosticlog.ResponseShape{Thinking: true, ToolCalls: 2, Tools: []diagnosticlog.ToolCallShape{{Name: "report_discovery"}, {Name: "Bash", ArgsError: "missing_required", ArgsField: "command"}}}},
+			diagnosticlog.ResponseShape{Thinking: true, ToolCalls: 2, Tools: []diagnosticlog.ToolCallShape{{Name: "report_discovery"}, {Name: "Bash", ArgsError: "missing_required", ArgsField: "command"}}},
+			`the arguments of the Bash tool call were missing the required field "command".`},
 		{"wrong type", `{"tool_calls":[` + call("c1", "Bash", `{"command":"`+secret+`","timeout_ms":"`+secret+`"}`) + `]}`, "tool_schema_invalid",
-			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "wrong_type", ArgsField: "timeout_ms"}}}},
+			diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "wrong_type", ArgsField: "timeout_ms"}}},
+			`the arguments of the Bash tool call had the wrong type for field "timeout_ms".`},
 		{"duplicate id", `{"tool_calls":[` + call("c1", "report_discovery", `{}`) + `,` + call("c1", "report_discovery", `{}`) + `]}`, "tool_id_invalid",
-			diagnosticlog.ResponseShape{ToolCalls: 2, Tools: []diagnosticlog.ToolCallShape{{Name: "report_discovery"}, {Name: "report_discovery", IDInvalid: true}}}},
+			diagnosticlog.ResponseShape{ToolCalls: 2, Tools: []diagnosticlog.ToolCallShape{{Name: "report_discovery"}, {Name: "report_discovery", IDInvalid: true}}},
+			"it contained tool calls with a missing or repeated call id; make each tool call once."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
@@ -63,8 +73,14 @@ func TestOpenRouterResponseRejectionDiagnosticEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, _, err := provider.Complete(ctx, llm.CompletionRequest{MaxTokens: 10, Tools: tools, Messages: []llm.Message{llm.UserText("synthetic")}}); err != ErrOpenRouterProvider {
-				t.Fatalf("rejected response accepted: %v", err)
+			_, _, _, err = provider.Complete(ctx, llm.CompletionRequest{MaxTokens: 10, Tools: tools, Messages: []llm.Message{llm.UserText("synthetic")}})
+			var rejected *OpenRouterResponseRejected
+			if !errors.Is(err, ErrOpenRouterProvider) || !errors.As(err, &rejected) || rejected.Reason != tc.reason {
+				t.Fatalf("rejected response accepted or reason lost: %v", err)
+			}
+			note := rejected.Correction()
+			if !strings.HasPrefix(note, head+tc.correction+" ") || strings.Contains(note, secret) {
+				t.Fatalf("correction note = %q", note)
 			}
 			if err := log.Close(); err != nil || log.Incomplete() {
 				t.Fatal("response rejection broke the diagnostic logger", err)
