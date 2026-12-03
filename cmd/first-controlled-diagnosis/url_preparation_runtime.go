@@ -1565,6 +1565,11 @@ func goalAuthzNotApplicable(what string) string {
 	return "The only other way to meet it: if the endpoints discovered in this run were actually requested with the test account sessions and their responses show that none of them " + what + ", a recorded fact that lists those requests and what each response showed meets this goal. Not having explored or tested yet, or the results of the first discovery intent alone, never meet it."
 }
 
+// goalIDORRecordedProof는 IDOR 목표의 닫는 조건을 프로그램 검사와 맞춘다. 진단 Planner의 prove_goal은 IDOR 목표를 이 회차 E②
+// 요청 기록에 같은 객체 URL을 서로 다른 시험 계정 세션으로 보낸 짝이 있을 때만 받는다(server goalEvidence, 사용자 결정
+// 2026-12-03). 그래서 IDOR 목표에는 '해당 없음' 길(goalAuthzNotApplicable)을 두지 않는다 — 프로그램이 늘 거절할 길을 안내하지 않는다.
+const goalIDORRecordedProof = "Proof of this goal is accepted only when this run's request records show the same object URL requested with two different test accounts' sessions."
+
 // IDOR은 계정마다 같은 객체를 비교해야 시험한 것이라 결속 계정이 둘 이상일 때만, 접근통제는 역할 없는 세션이 있어야 해서
 // 하나 이상일 때만 목표로 둔다.
 const (
@@ -1580,8 +1585,8 @@ const (
 func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	var goals []agent.GoalSpec
 	if len(accountLabels) >= goalIDORMinAccounts {
-		goals = append(goals, agent.GoalSpec{VulnClass: "IDOR",
-			Text: "Test " + goalIDORDefinition + " with the test accounts (labels: " + strings.Join(accountLabels, ", ") + "). " + goalTestedOnlyWhen + ": " + goalIDORTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("requires authentication and returns an object identified by an ID")})
+		goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassIDOR,
+			Text: "Test " + goalIDORDefinition + " with the test accounts (labels: " + strings.Join(accountLabels, ", ") + "). " + goalTestedOnlyWhen + ": " + goalIDORTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalIDORRecordedProof})
 	}
 	if len(accountLabels) >= goalAccessControlMinAccounts {
 		goals = append(goals, agent.GoalSpec{VulnClass: "Broken Access Control",

@@ -80,6 +80,8 @@ type ToolSet struct {
 	// intent id (engine callback, wired by the planner): the worker injects it before
 	// its next tool call and re-plans, without being killed. nil = tool unavailable.
 	steerWork func(intentID int64, msg string) error
+	// goalEvidence, if set, is asked before prove_goal marks a goal met (E2 diagnosis planner only).
+	goalEvidence E2HTTPGoalEvidence
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -1182,6 +1184,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			evidenceNode, err := t.ts.GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact or vulnerability node of this task or a directly linked task"), nil
+			}
+			if t.goalEvidence != nil {
+				if refusal := t.goalEvidence(goalVulnClass(goalNode.Payload)); refusal != "" {
+					return actool.Errorf(refusal), nil
+				}
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
