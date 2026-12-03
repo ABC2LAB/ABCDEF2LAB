@@ -365,19 +365,25 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		// 버린 응답은 기록에 넣지 않는다(사용자 2026-12-03, 12/3 오전 crAPI 탐색: 같은 요청 셋에 같은 1066토큰 답).
 		schema := &agent.OpenRouterResponseRejected{Reason: "tool_schema_invalid", Tool: "insert_assets", Field: "assets", ArgsError: "wrong_type"}
 		todo := &agent.OpenRouterResponseRejected{Reason: "tool_schema_invalid", Tool: "TodoWrite", Field: "todos", ArgsError: "missing_required"}
+		transient := errors.New("synthetic transport failure")
 		for _, tc := range []struct {
 			name    string
 			script  []error
 			calls   int
 			success bool
 			notes   []string
+			// sent는 실제로 나간 안내 요청 수, failed는 안내 실패 사건 수다(있으면 Count = sent).
+			sent, failed int
+			fast         bool
 		}{
-			{"corrected", []error{schema, nil}, 2, true, []string{"", schema.Correction()}},
-			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}},
-			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}},
-			{"transient_after_correction_keeps_note", []error{schema, errors.New("synthetic transport failure"), nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}},
+			{"corrected", []error{schema, nil}, 2, true, []string{"", schema.Correction()}, 1, 0, false},
+			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}, 1, 1, false},
+			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}, 2, 1, false},
+			{"transient_after_correction_keeps_note", []error{schema, transient, nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}, 1, 0, true},
+			// 안내 요청이 일시 오류로 다시 보내기 횟수를 다 쓰고 끝나도 안내 실패로 남긴다(#1114 동찬 리뷰 반례).
+			{"transient_exhausts_after_correction", []error{schema, transient, transient}, 3, false, []string{"", schema.Correction(), schema.Correction()}, 1, 1, true},
 			// 다시 물을 예산(모델 요청 1건)이 없으면 안내는 나가지 않았고, 실패는 예산 거부라 안내 실패로 남기지 않는다.
-			{"budget_denied_before_correction", []error{schema, nil}, 1, false, []string{""}},
+			{"budget_denied_before_correction", []error{schema, nil}, 1, false, []string{""}, 0, 0, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
@@ -396,7 +402,7 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 				}
 				// 일시 오류 간격은 길게 둔다: 버린 응답 뒤에는 기다리지 않아야 시험이 3초 안에 끝난다.
 				b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
-				if tc.name != "transient_after_correction_keeps_note" {
+				if !tc.fast {
 					b.retryDelays = []time.Duration{time.Hour, time.Hour}
 				}
 				scripted := &budgetScriptedProvider{script: tc.script, usage: knownUsage}
@@ -419,7 +425,7 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 						t.Fatalf("request %d last message = %q", i, last)
 					}
 					raw, _ := json.Marshal(req)
-					if seen[string(raw)] && tc.name != "transient_after_correction_keeps_note" {
+					if seen[string(raw)] && !tc.fast {
 						t.Fatalf("request %d repeats an earlier request", i)
 					}
 					seen[string(raw)] = true
@@ -445,16 +451,12 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 						}
 					case "model_response_correction_failed":
 						failed++
-						if e.ReasonCode != "tool_schema_invalid" || e.Count != len(tc.notes)-1 {
+						if e.ReasonCode != "tool_schema_invalid" || e.Count != tc.sent {
 							t.Fatalf("correction failure event %+v", e)
 						}
 					}
 				}
-				wantFailed := 0
-				if !tc.success && tc.name != "budget_denied_before_correction" {
-					wantFailed = 1
-				}
-				if sent != len(tc.notes)-1-boolInt(tc.name == "transient_after_correction_keeps_note") || failed != wantFailed {
+				if sent != tc.sent || failed != tc.failed {
 					t.Fatalf("correction events sent=%d failed=%d", sent, failed)
 				}
 			})

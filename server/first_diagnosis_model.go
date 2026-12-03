@@ -232,7 +232,10 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	var rejection *agent.OpenRouterResponseRejected
 	var sentCorrections []string
 	// correctionReason는 고칠 점을 붙인 요청이 예약을 받아 실제로 나갈 때 남길 사유다(예약이 막히면 보낸 게 아니다).
-	correctionReason := ""
+	// correctionsSent는 실제로 나간 안내 요청 수, lastRejected는 이 호출에서 마지막으로 버린 응답의 사유다. 둘은 시도마다
+	// 비우지 않는다: 안내를 보낸 뒤 일시 오류로 끝나도 '안내를 붙여도 쓸 응답이 안 옴'으로 남긴다(#1114 동찬 리뷰).
+	correctionReason, lastRejected := "", ""
+	correctionsSent := 0
 	once := func() (llm.Message, string, llm.Usage, error, error) {
 		rateLimited, rejected = false, false
 		retryAfter, hasRetryAfter = 0, false
@@ -249,8 +252,9 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 			return llm.Message{}, "", llm.Usage{}, nil, err
 		}
 		if correctionReason != "" {
+			correctionsSent++
 			_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_sent", Stage: "model_call", Status: "started",
-				ReasonCode: correctionReason, Role: diagnosticlog.RoleFrom(ctx), Count: len(sentCorrections)})
+				ReasonCode: correctionReason, Role: diagnosticlog.RoleFrom(ctx), Count: correctionsSent})
 			correctionReason = ""
 		}
 		call, done := budget.modelCallContext(ctx)
@@ -258,6 +262,9 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), sendReq)
 		if callErr != nil && !errors.As(callErr, &rejection) {
 			rejection = nil
+		}
+		if rejection != nil {
+			lastRejected = rejection.Reason
 		}
 		settleErr := budget.settle(reserved, usage, callErr)
 		rateLimited = callErr != nil && budget.callRateLimited(reserved)
@@ -293,12 +300,13 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	}
 	message, reason, usage, err := firstDiagnosisRetryModelCallImmediate(ctx, budget.retryDelays, budget.rateLimitDelays, func() bool { return rateLimited },
 		func() (time.Duration, bool) { return retryAfter, hasRetryAfter }, func() bool { return rejection != nil }, once, retryable)
-	if err != nil && rejection != nil {
-		// 고칠 점을 붙여 다시 물어도 쓸 수 있는 응답이 안 왔다(같은 안내를 또 보내야 하거나 다시 보내기 횟수를 다 씀). 마지막
-		// 버린 사유와 보낸 안내 수를 남긴다. 응답 모양은 시도마다 model_response_rejected에 있다. 다시 보내기 전에 예산 예약이
-		// 막혀 끝났으면 마지막 시도는 버린 응답이 아니라 예산 거부라(rejection은 시도마다 비움) 이 사건을 남기지 않는다.
+	if err != nil && correctionsSent > 0 {
+		// 고칠 점을 붙인 요청을 한 번 이상 실제로 보냈는데 쓸 수 있는 응답 없이 끝났다(같은 안내를 또 보내야 함, 다시 보내기
+		// 횟수를 다 씀, 안내 요청이 일시 오류로 끝남, 그 뒤 예산·취소로 멈춤 모두). 마지막 버린 사유와 실제로 보낸 안내 수를
+		// 남긴다. 응답 모양은 시도마다 model_response_rejected에 있다. 안내를 하나도 못 보냈으면(첫 버림 뒤 예산 예약이 막힘·
+		// 취소) 안내가 실패한 게 아니라 이 사건을 남기지 않는다. 그 끝은 예산 거부·취소 기록이 맡는다.
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_failed", Stage: "model_call", Status: "failed",
-			ReasonCode: rejection.Reason, Role: diagnosticlog.RoleFrom(ctx), Count: len(sentCorrections)})
+			ReasonCode: lastRejected, Role: diagnosticlog.RoleFrom(ctx), Count: correctionsSent})
 	}
 	return message, reason, usage, err
 }
