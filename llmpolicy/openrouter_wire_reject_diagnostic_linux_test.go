@@ -3,6 +3,7 @@
 package llmpolicy
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"reflect"
@@ -61,6 +62,8 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, log := routerDiagnosticFixture(t)
+			slot := &OpenRouterCall{}
+			ctx = WithOpenRouterCall(ctx, slot)
 			p := samplingPolicy(t, routingManifest(t, 4, pinnedRoutingJSON))
 			c := openRouterClient(p, openRouterRT(func(*http.Request) (*http.Response, error) { return openRouterResponse(tc.body), nil }))
 			resp, err := c.Do(request().WithContext(ctx))
@@ -89,6 +92,16 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 			}
 			if e.ReasonCode != tc.reason || e.ResponseCheck != tc.check || e.FinishReason != tc.finish || e.ProviderName != wantProvider || !reflect.DeepEqual(e.ResponseShape, tc.shape) {
 				t.Fatalf("event reason=%q check=%q finish=%q provider=%q shape=%+v", e.ReasonCode, e.ResponseCheck, e.FinishReason, e.ProviderName, e.ResponseShape)
+			}
+			// 모델 출력 계약 위반만 호출 칸에 검사 이름·모양을 남긴다(모델 예산이 고칠 점을 붙여 다시 묻는 근거). 제공자 쪽
+			// 실패(응답·선택지 error, finish_reason 이상, 선택지 수)와 회계 검사는 칸을 비워 지금처럼 다시 보낸다.
+			wantSlot := map[string]bool{"tool_id_invalid": true, "tool_type_invalid": true, "tool_unknown": true, "tool_args_invalid": true, "finish_tool_mismatch": true}[tc.check]
+			got := slot.Result()
+			if wantSlot != (got.ResponseCheck != "") || wantSlot && (got.ResponseCheck != tc.check || !reflect.DeepEqual(got.ResponseShape, tc.shape)) {
+				t.Fatalf("call slot check=%q shape=%+v", got.ResponseCheck, got.ResponseShape)
+			}
+			if encoded := fmt.Sprintf("%+v", got); strings.Contains(encoded, secret) {
+				t.Fatal("call slot carries response text, argument value or model-chosen name")
 			}
 		})
 	}
