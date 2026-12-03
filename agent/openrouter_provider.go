@@ -93,6 +93,12 @@ type OpenRouterResponseRejected struct {
 	ArgsError string
 }
 
+// NewOpenRouterResponseRejected는 transport가 호출 칸에 남긴 검사 이름·응답 모양으로 같은 오류를 만든다(모델 예산이 같은
+// 안내 경로로 다시 묻게).
+func NewOpenRouterResponseRejected(reason string, shape diagnosticlog.ResponseShape) *OpenRouterResponseRejected {
+	return newOpenRouterResponseRejected(reason, shape)
+}
+
 func newOpenRouterResponseRejected(reason string, shape diagnosticlog.ResponseShape) *OpenRouterResponseRejected {
 	out := &OpenRouterResponseRejected{Reason: reason}
 	for _, call := range shape.Tools {
@@ -132,6 +138,10 @@ func (e *OpenRouterResponseRejected) Correction() string {
 		why = "it contained tool calls with a missing or repeated call id; make each tool call once."
 	case "tool_unknown":
 		why = "it called a tool that is not available in this request; use only the tools listed in this request."
+	case "tool_type_invalid":
+		why = "it contained a tool call whose type was not \"function\"."
+	case "finish_tool_mismatch":
+		why = "its finish reason did not match whether it contained tool calls."
 	case "tool_args_invalid":
 		switch e.ArgsError {
 		case "not_json":

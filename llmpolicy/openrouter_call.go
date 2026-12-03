@@ -2,8 +2,11 @@ package llmpolicy
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 )
 
 // OpenRouterCall은 호출 하나의 transport 결과 칸이다(P3 결정안 C28 결정 2). 모델 예산이 호출마다 만들어 요청
@@ -33,6 +36,12 @@ type OpenRouterCallResult struct {
 	// 호출자가 자기 문맥으로 가른다(호출자가 먼저 끝냈으면 시간 초과가 아니라 취소다).
 	TimedOut bool
 	// RetryAfter는 요청 한도(429) 응답의 Retry-After 값이다(HasRetryAfter일 때만). 다시 보낼 때 기다릴 시간의 근거다.
+	// ResponseCheck는 transport가 받은 200 응답을 모델 출력의 도구 호출 계약 위반으로 버렸을 때 그 검사 이름이고,
+	// ResponseShape는 그 응답 모양이다(이름·모양만, 응답 글·인수 값·모델이 고른 이름은 싣지 않음). 모델 예산이 이 칸을 보고
+	// 같은 요청을 다시 보내지 않고 고칠 점을 붙여 다시 묻는다(#1114가 agent 층 거부만 덮어 12/3 NodeGoat에서 transport가 버린
+	// tool_unknown 응답 뒤 같은 요청이 그대로 다시 나갔다). 제공자 쪽 오류(응답·선택지 error, finish_reason 이상)는 싣지 않는다.
+	ResponseCheck                                                 string
+	ResponseShape                                                 *diagnosticlog.ResponseShape
 	RetryAfter                                                    time.Duration
 	HasRetryAfter                                                 bool
 	ReservedInputTokens, ReservedOutputTokens, ReservedCostMicros int64
@@ -122,6 +131,16 @@ func (c *OpenRouterCall) contextOverflow() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.result.ContextOverflow = true
+}
+
+func (c *OpenRouterCall) responseRejected(check string, shape diagnosticlog.ResponseShape) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	shape.Tools = slices.Clone(shape.Tools)
+	c.result.ResponseCheck, c.result.ResponseShape = check, &shape
 }
 
 func (c *OpenRouterCall) timedOut() {
