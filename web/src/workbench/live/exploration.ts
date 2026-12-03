@@ -37,7 +37,8 @@ export type BoundaryReason =
   // 모델 직접 로그인(계약 model-login-attempts §2-2·§5)
   | "login_attempts_exhausted"
   | "login_verification_pending"
-  | "browser_account_in_use";
+  | "browser_account_in_use"
+  | "login_password_unregistered";
 
 export const BOUNDARY_REASON_LABEL: Record<BoundaryReason, string> = {
   out_of_scope_origin: "승인 밖 origin",
@@ -59,6 +60,7 @@ export const BOUNDARY_REASON_LABEL: Record<BoundaryReason, string> = {
   login_attempts_exhausted: "로그인 연속 실패 상한",
   login_verification_pending: "로그인 확인 중(같은 계정)",
   browser_account_in_use: "브라우저에 다른 계정 로그인 중",
+  login_password_unregistered: "등록 계정에 등록 안 된 비밀번호",
 };
 
 const KNOWN_REASONS = new Set<string>(Object.keys(BOUNDARY_REASON_LABEL));

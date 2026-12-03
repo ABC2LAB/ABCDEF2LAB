@@ -66,8 +66,11 @@ type Candidate struct {
 	PasswordRegistered bool
 	otherValues        map[string]string
 	// Pair는 아이디 칸과 비밀번호 칸 값이 같은 등록 계정 하나의 아이디·비밀번호와 정확히 같다는 뜻이다(§2-2 예외 조건).
-	Pair     bool
-	password string
+	Pair bool
+	// passwordUnregistered는 아이디 칸이 등록 계정의 아이디와 같은데 비밀번호 칸 값이 그 계정의 등록 비밀번호가 아니라는
+	// 뜻이다(AccountLabel 있음·PasswordRegistered false, 보내기 전 거부 tracker RefusalPasswordUnregistered).
+	passwordUnregistered bool
+	password             string
 }
 
 func (Candidate) String() string { return "loginattempt.Candidate[protected]" }
@@ -114,6 +117,7 @@ func Classify(method, contentType string, body []byte, accounts []Account, fromR
 				c.AccountLabel = a.Label
 				c.PasswordRegistered = a.Password != "" && a.Password == fields[password].value
 				c.Pair = c.PasswordRegistered
+				c.passwordUnregistered = !c.PasswordRegistered
 				break
 			}
 		}
