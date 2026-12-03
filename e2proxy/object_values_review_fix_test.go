@@ -285,3 +285,38 @@ func TestObjectValuesPendingTailCap(t *testing.T) {
 		t.Fatalf("not compacted after the held request ended: %d %d", len(m.events), m.pendingKeys)
 	}
 }
+
+// 상한이 찬 뒤 늦게 들어온 앞선 요청(#1111 이동찬 P2): 상한은 순번 순으로 걸어 앞선 요청의 값을 먼저 둔다. 뒤 계정 B가
+// 응답으로 받은 값 object-X의 처음 출처는 먼저 보낸 A다.
+func TestObjectValuesPendingCapKeepsEarlierOrder(t *testing.T) {
+	var m objectValues
+	early := m.reserveOrder() // A의 앞선 요청(아직 진행 중)
+	x := objectValueKey("o", "object-X")
+	keys := make([][32]byte, MaxObjectValuesPerMessage)
+	for i := 0; i < MaxObjectValues/MaxObjectValuesPerMessage; i++ {
+		for j := range keys {
+			keys[j] = objectValueKey("o", fmt.Sprint(i, "-", j))
+		}
+		keys[0] = x
+		o := m.reserveOrder()
+		m.appendEvent(objectValueEvent{order: o, account: "B", page: [32]byte{2}, responseKeys: append([][32]byte(nil), keys...)})
+		m.releaseOrder(o)
+	}
+	if m.pendingKeys != MaxObjectValues {
+		t.Fatalf("tail not full: %d", m.pendingKeys)
+	}
+	m.appendEvent(objectValueEvent{order: early, account: "A", page: [32]byte{1}, requestKeys: [][32]byte{x}})
+	if src := m.seen[x]; src == nil || src.first != "A" {
+		t.Fatalf("earlier request's value lost its first source: %+v", src)
+	}
+	if m.pendingKeys != MaxObjectValues || len(m.events[0].requestKeys) != 1 {
+		t.Fatalf("cap not applied in order: pending=%d first=%d", m.pendingKeys, len(m.events[0].requestKeys))
+	}
+	if last := m.events[len(m.events)-1]; len(last.responseKeys) != MaxObjectValuesPerMessage-1 {
+		t.Fatalf("latest event not trimmed: %d", len(last.responseKeys))
+	}
+	m.releaseOrder(early)
+	if len(m.events) != 0 || m.pendingKeys != 0 || m.seen[x].first != "A" {
+		t.Fatalf("after settle: events=%d pending=%d first=%q", len(m.events), m.pendingKeys, m.seen[x].first)
+	}
+}

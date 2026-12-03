@@ -269,12 +269,6 @@ func (m *objectValues) appendEvent(event objectValueEvent) []string {
 		}
 		m.attempts[event.attempt] = event.id
 	}
-	// 기록 상한: 남은 칸을 넘는 본문 값은 기억하지 않는다. URL 값(경로 조각 몇 개)은 판정과 정적 낱말 거르기에 써서 둔다.
-	room := max(MaxObjectValues-m.pendingKeys, 0)
-	event.requestKeys = event.requestKeys[:min(len(event.requestKeys), room)]
-	room -= len(event.requestKeys)
-	event.responseKeys = event.responseKeys[:min(len(event.responseKeys), room)]
-	m.pendingKeys += len(event.requestKeys) + len(event.responseKeys)
 	// 끼어들 자리: order 순으로 둔다. 뒤에 있는 기록은 되돌렸다가 끼어든 기록 다음에 다시 적용한다.
 	at := sort.Search(len(m.events), func(i int) bool {
 		if m.events[i].order != event.order {
@@ -288,6 +282,21 @@ func (m *objectValues) appendEvent(event objectValueEvent) []string {
 	m.events = append(m.events, objectValueEvent{})
 	copy(m.events[at+1:], m.events[at:])
 	m.events[at] = event
+	// 기록 상한은 순번 자리를 정한 뒤 순번 순으로 건다(#1111 이동찬 P2: 상한이 찬 뒤 늦게 들어온 앞선 요청의 값을 먼저 자르면
+	// 처음 출처가 뒤 계정으로 넘어감). 앞선 기록 값을 먼저 두고, 남은 칸을 넘는 뒤 기록의 본문 값은 기억하지 않는다. URL
+	// 값(경로 조각 몇 개)은 판정과 정적 낱말 거르기에 써서 늘 둔다.
+	room := MaxObjectValues
+	for i := range m.events[:at] {
+		room -= len(m.events[i].requestKeys) + len(m.events[i].responseKeys)
+	}
+	for i := at; i < len(m.events); i++ {
+		e := &m.events[i]
+		e.requestKeys = e.requestKeys[:min(len(e.requestKeys), max(room, 0))]
+		room -= len(e.requestKeys)
+		e.responseKeys = e.responseKeys[:min(len(e.responseKeys), max(room, 0))]
+		room -= len(e.responseKeys)
+	}
+	m.pendingKeys = MaxObjectValues - max(room, 0)
 	for i := at; i < len(m.events); i++ {
 		m.processEventLocked(&m.events[i])
 	}
