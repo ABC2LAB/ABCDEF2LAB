@@ -56,7 +56,10 @@ export function programEligible(
   productEntries: readonly ProductRemediationEntry[],
 ): boolean {
   if (!PROGRAM_ENTRY.test(i.entry_id) || !i.original_digest) return false;
-  if (i.entry_id.startsWith("product-verdict-")) return productEntries.some((e) => e.entry_id === i.entry_id);
+  // 조치 자료 파서는 확정 · 근거 요약이 깨진 제품 행을 지우지 않고 outcome 'unknown'으로 내려 둔다. 그 행을 'E③ 확정' 줄로 올리지
+  // 않는다(규칙 5, #1107 이경준 리뷰)
+  if (i.entry_id.startsWith("product-verdict-"))
+    return productEntries.some((e) => e.entry_id === i.entry_id && e.outcome === "confirmed");
   return entries.some(
     (e) =>
       e.entry_id === i.entry_id &&

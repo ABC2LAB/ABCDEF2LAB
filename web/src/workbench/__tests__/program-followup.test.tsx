@@ -419,6 +419,15 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(within(table).queryByRole("button")).toBeNull();
   });
 
+  it("조치 자료 파서가 확정을 확인하지 못해 내린 제품 행(outcome unknown)은 'E③ 확정' 줄로 올리지 않는다", async () => {
+    serve({ list: () => [] });
+    render(<Harness productEntries={[{ ...PRODUCT_ENTRIES[0], outcome: "unknown" } as ProductRemediationEntry]} />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 2건/)).toBeInTheDocument());
+    expect(within(table).queryByRole("button")).toBeNull();
+    expect(within(table).queryByText("E③ 확정")).toBeNull();
+  });
+
   it("조치 자료를 읽기 전에는 대상 여부를 정하지 않는다", async () => {
     serve({ list: () => [] });
     render(<Harness remediationReady={false} />);
