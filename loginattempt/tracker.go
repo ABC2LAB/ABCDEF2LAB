@@ -185,6 +185,8 @@ type observation struct {
 	loc    string
 	seq    int
 	probe  bool
+	// loginForm은 응답이 로그인 화면(HTML에 비밀번호 입력 칸)이라는 뜻이다. 세션을 실은 응답이 로그인 화면이면 열림이 아니다.
+	loginForm bool
 }
 
 type attempt struct {
@@ -203,8 +205,9 @@ type attempt struct {
 	opened      []observation
 	contrastKey string
 	successSeq  int
-	probed      map[string]bool
-	last        []byte
+	// probed는 이 시도가 대조 요청을 보낸 경로(질의 값 빼고)다.
+	probed map[string]bool
+	last   []byte
 }
 
 // Probe는 프로그램 대조 요청 하나다(§4). 모델이 이 세션으로 이미 GET한 정확한 URL을 세션 없이 다시 연다.
@@ -772,7 +775,8 @@ func (t *Tracker) observeLocked(req Request, resp Response, probe bool) {
 	t.rememberLocked(req.Path, resp.Body)
 	t.obsSeq++
 	p := cleanPath(req.Path)
-	o := observation{key: urlKey(p, req.RawQuery), path: p, status: resp.Status, loc: redirectPath(t.cfg.Origin, p, resp), seq: t.obsSeq, probe: probe}
+	o := observation{key: urlKey(p, req.RawQuery), path: p, status: resp.Status, loc: redirectPath(t.cfg.Origin, p, resp), seq: t.obsSeq, probe: probe,
+		loginForm: hasPasswordInput(resp)}
 	// 실린 세션 후보를 먼저 본다. 사용자 지정 헤더(X-Auth-Token 등)로 실은 세션은 그 헤더 이름을 아직 모르는 첫 요청에서도
 	// 무인증으로 분류되면 안 된다(#969 동찬 리뷰 P2).
 	a, sentAs, tk := t.carrierLocked(req.Header)
@@ -820,7 +824,14 @@ func (t *Tracker) blocked(o observation) bool {
 }
 
 func (t *Tracker) open(o observation) bool {
-	return o.status > 0 && o.status < 400 && !(o.loc != "" && t.loginPaths[o.loc])
+	return o.status > 0 && o.status < 400 && !(o.loc != "" && t.loginPaths[o.loc]) && !o.loginForm
+}
+
+// contrasts는 같은 URL의 세션 응답(session, 열림 — 로그인 화면이 아님은 open이 본다)과 세션 없는 응답(anon)이 로그인 대조가
+// 되는지 본다(§4). 세션 없는 응답이 막힘이거나, 세션 응답이 200인데 세션 없는 응답이 404다. 인증 없는 요청에 자원을 숨기는 API(crAPI
+// /identity/api/v2/user/dashboard: 세션 200·세션 없음 404, 12/3 최종 체인)도 세션이 유효하다는 근거다(사용자 결정 2026-12-03).
+func (t *Tracker) contrasts(session, anon observation) bool {
+	return t.blocked(anon) || anon.status == http.StatusNotFound && session.status == http.StatusOK
 }
 
 // reevaluateLocked는 지금까지의 관찰로 아직 대조 전인 시도의 뒤 요청 신호와 성공 시도의 세션 끊김을 다시 본다.
@@ -865,16 +876,18 @@ func (t *Tracker) followupLocked(a *attempt) {
 		if !t.open(o) {
 			continue
 		}
-		if src, ok := t.contrastLocked(o.key); ok {
+		if src, ok := t.contrastLocked(o); ok {
 			a.row.Followup, a.row.ContrastSource, a.contrastKey, a.successSeq = FollowupContrast, src, o.key, t.obsSeq
 			t.setOutcomeLocked(a, OutcomeSucceeded)
 			t.emitLocked(a)
 			return
 		}
 		followup = FollowupNoLoginForm
-		if len(t.anon[o.key]) == 0 && !a.probed[o.key] && len(a.probed) < t.cfg.MaxContrastProbes {
-			a.probed[o.key] = true
-			path, rawQuery, _ := strings.Cut(o.key, "?")
+		// 대조 요청은 시도마다 경로 하나에 한 번이다. 질의 값만 다른 같은 경로(dashboard?id=…·?email=…)로 대조 몫을 다 쓰지 않고,
+		// 판정이 안 난 경로 다음에는 이 세션이 연 다른 경로로 넘어간다(12/3 최종 체인 crAPI: 대조 3번이 모두 같은 경로).
+		path, rawQuery, _ := strings.Cut(o.key, "?")
+		if len(t.anon[o.key]) == 0 && !a.probed[path] && len(a.probed) < t.cfg.MaxContrastProbes {
+			a.probed[path] = true
 			t.pending = append(t.pending, Probe{Path: path, RawQuery: rawQuery, attempt: a})
 			if t.cfg.OnProbe != nil {
 				t.cfg.OnProbe()
@@ -887,10 +900,10 @@ func (t *Tracker) followupLocked(a *attempt) {
 	}
 }
 
-func (t *Tracker) contrastLocked(key string) (string, bool) {
+func (t *Tracker) contrastLocked(session observation) (string, bool) {
 	src, ok := "", false
-	for _, o := range t.anon[key] {
-		if !t.blocked(o) {
+	for _, o := range t.anon[session.key] {
+		if !t.contrasts(session, o) {
 			continue
 		}
 		ok = true
