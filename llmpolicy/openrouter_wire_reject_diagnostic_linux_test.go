@@ -39,6 +39,8 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 			&diagnosticlog.ResponseShape{Text: true, Thinking: true}},
 		{"finish length", reply(`{"tool_calls":[`+call("c1", "Bash", `{\"command\":\"`+secret)+`]}`, `"length"`), "response_invalid", "finish_reason_invalid", "length",
 			&diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{bash("not_json")}}},
+		{"reasoning object", reply(`{"content":"","reasoning":{"text":"`+secret+`"},"reasoning_content":[]}`, `null`), "response_invalid", "finish_reason_invalid", "none",
+			&diagnosticlog.ResponseShape{Thinking: true}},
 		{"finish unknown", reply(`{"content":"x"}`, `"`+secret+`"`), "response_invalid", "finish_reason_invalid", "other", &diagnosticlog.ResponseShape{Text: true}},
 		{"tool id missing", reply(`{"tool_calls":[`+call("", "Bash", `{}`)+`]}`, `"tool_calls"`), "response_invalid", "tool_id_invalid", "tool_calls",
 			&diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", IDInvalid: true}}}},

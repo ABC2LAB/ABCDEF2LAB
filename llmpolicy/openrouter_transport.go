@@ -523,9 +523,11 @@ func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string,
 			Error   json.RawMessage `json:"error"`
 			Finish  *string         `json:"finish_reason"`
 			Message struct {
+				// 모양 칸은 원문 JSON으로 읽는다. 타입을 좁히면 dev가 받던 응답(추론이 객체·배열)이 JSON 오류로 바뀐다
+				// (#1117 윤재상 P2). 받는지·버리는지는 아래 도구 호출 검사만 정한다.
 				Content          json.RawMessage `json:"content"`
-				Reasoning        *string         `json:"reasoning"`
-				ReasoningContent *string         `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ReasoningContent json.RawMessage `json:"reasoning_content"`
 				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
@@ -550,10 +552,8 @@ func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string,
 	}
 	finish = diagnosticlog.FinishReasonText(finishValue)
 	msg := choice.Message
-	var text string
-	shape.Text = json.Unmarshal(msg.Content, &text) == nil && strings.TrimSpace(text) != "" ||
-		len(msg.Content) > 0 && string(msg.Content) != "null" && msg.Content[0] != '"'
-	shape.Thinking = msg.Reasoning != nil && strings.TrimSpace(*msg.Reasoning) != "" || msg.ReasoningContent != nil && strings.TrimSpace(*msg.ReasoningContent) != ""
+	shape.Text = openRouterWireHasContent(msg.Content)
+	shape.Thinking = openRouterWireHasContent(msg.Reasoning) || openRouterWireHasContent(msg.ReasoningContent)
 	shape.ToolCalls = len(msg.ToolCalls)
 	fail := func(c string) {
 		if check == "" {
@@ -599,6 +599,19 @@ func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string,
 		fail("finish_tool_mismatch")
 	}
 	return check, finish, shape
+}
+
+// openRouterWireHasContent는 응답 칸에 내용이 있는지다: 글이면 공백 아닌 글, 그 밖이면 null·빈 배열·빈 객체가 아닌 값이다.
+func openRouterWireHasContent(raw json.RawMessage) bool {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text) != ""
+	}
+	switch strings.Join(strings.Fields(string(raw)), "") {
+	case "", "null", "[]", "{}":
+		return false
+	}
+	return true
 }
 
 // openRouterWireShapeName은 진단 로그 응답 모양이 받는 도구 이름 형식이다(diagnosticlog 검사와 같다).
