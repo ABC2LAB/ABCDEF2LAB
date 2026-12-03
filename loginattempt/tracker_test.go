@@ -722,3 +722,32 @@ func TestUnregisteredPasswordForRegisteredIdentifierNotSent(t *testing.T) {
 		t.Fatalf("등록 안 된 아이디 상한: %+v", p)
 	}
 }
+
+// 등록 계정 둘이 같은 아이디를 쓰면 각 계정의 등록 쌍은 그대로 보내고, 두 계정 어느 비밀번호와도 맞지 않을 때만 보내지 않는다
+// (#1108 동찬 리뷰 P2). 라벨은 비밀번호가 맞은 계정이다.
+func TestSharedIdentifierAcrossRegisteredAccounts(t *testing.T) {
+	origin, _ := url.Parse("http://target.test:4000")
+	rec := &recorder{}
+	tr, err := New(Config{RunRef: "run-1", Stage: StageExploration, Origin: origin, Accounts: []Account{
+		{Label: "tester-a", Username: "shared", Password: "pass-a-1"},
+		{Label: "tester-b", Username: "shared", Password: "pass-b-2"},
+	}, MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16, Now: func() time.Time { return time.Unix(1700000000, 0) }, Sink: rec.sink})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ password, label, refusal string }{
+		{"pass-a-1", "tester-a", ""},
+		{"pass-b-2", "tester-b", ""},
+		{"pass-c-3", "tester-a", RefusalPasswordUnregistered},
+	} {
+		req := formLogin("shared", tc.password)
+		plan := tr.Prepare(req, true)
+		if plan.Refusal == "" {
+			tr.Complete(plan, "1", req, html(200, loginPage))
+		}
+		row := rec.rows[len(rec.rows)-1]
+		if plan.Refusal != tc.refusal || row.Refusal != tc.refusal || row.AccountLabel != tc.label || row.PasswordRegistered != (tc.refusal == "") {
+			t.Fatalf("%s: plan refusal=%q row=%+v, want %q %q", tc.password, plan.Refusal, row, tc.refusal, tc.label)
+		}
+	}
+}
