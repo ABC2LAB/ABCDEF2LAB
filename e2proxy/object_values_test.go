@@ -112,10 +112,11 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 			_, _ = io.WriteString(w, `{"secret":"shelf"}`)
 		case r.URL.Path == "/allowed/home":
 			id := map[string]string{"synthetic-a": "41", "synthetic-b": "42"}[user]
-			html(`<a href="/allowed/home">Home</a> <a href="/allowed/contributions">Contributions</a> <a href="/allowed/memos/` + id + `">Memos</a>`)
+			note := map[string]string{"synthetic-a": "51", "synthetic-b": "52"}[user]
+			html(`<a href="/allowed/home">Home</a> <a href="/allowed/contributions">Contributions</a> <a href="/allowed/memos/` + id + `">Memos</a> <a href="/allowed/notes/` + note + `">Notes</a>`)
 		case r.URL.Path == "/allowed/feed":
-			html(`<a href="/allowed/memos/41">Shared memo</a>`)
-		case r.URL.Path == "/allowed/contributions" || strings.HasPrefix(r.URL.Path, "/allowed/memos/") || strings.HasPrefix(r.URL.Path, "/allowed/catalog"):
+			html(`<a href="/allowed/notes/51">Shared note</a>`)
+		case r.URL.Path == "/allowed/contributions" || strings.HasPrefix(r.URL.Path, "/allowed/memos/") || strings.HasPrefix(r.URL.Path, "/allowed/notes/") || strings.HasPrefix(r.URL.Path, "/allowed/catalog"):
 			html("ok")
 		case r.URL.Path == "/allowed/next":
 			w.Header().Set("Content-Type", "application/json")
@@ -202,9 +203,8 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 		t.Fatalf("own id counted: %+v", o)
 	}
 	// 다른 페이지(/feed)에서 B가 A의 id를 본 것은 장식이 아니다: A가 처음 본 /home과 다른 요청이라 인정.
-	send("GET", "/allowed/home", "synthetic-a", "")
 	send("GET", "/allowed/feed", "synthetic-b", "")
-	if o := send("GET", "/allowed/memos/41?from=feed", "synthetic-b", ""); refs(o) != refA {
+	if o := send("GET", "/allowed/notes/51", "synthetic-b", ""); refs(o) != refA {
 		t.Fatalf("A's id seen by B on another page not counted: %+v", o)
 	}
 	// B가 앞서 보낸 요청 URL 단어는 B의 다음 요청 근거가 아니다(정적 경로 단어 거르기): A 응답에 처음 나온 "catalog"를
