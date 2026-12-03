@@ -6,6 +6,7 @@ import (
 	"errors"
 	"iter"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -66,7 +67,15 @@ func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequ
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
-	if err != nil || !validOpenRouterTools(msg, req.Tools) {
+	if err != nil {
+		return llm.Message{}, "", llm.Usage{}, ErrOpenRouterProvider
+	}
+	if reason, shape := inspectOpenRouterResponse(msg, req.Tools); reason != "" {
+		// transport는 이 응답을 성공(200·출력 토큰)으로 남겼다. 여기서 버리면 다른 기록이 없어, 사유와 응답 모양을 진단 로그에
+		// 남긴다(12/3 최종 체인 crAPI·NodeGoat 탐색: 200 응답 셋을 버리고 같은 요청을 다시 보냈는데 왜 버렸는지 남지 않음).
+		// 응답 글·추론·인수 값은 남기지 않는다.
+		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_response_rejected", Stage: "model_call", Status: "failed", ReasonCode: reason,
+			Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx), OutputTokens: int64(max(usage.OutputTokens, 0)), ResponseShape: &shape})
 		return llm.Message{}, "", llm.Usage{}, ErrOpenRouterProvider
 	}
 	return msg, stop, usage, nil
@@ -76,6 +85,14 @@ func validOpenRouterObject(raw json.RawMessage) bool {
 }
 
 func validOpenRouterTools(msg llm.Message, tools []llm.ToolSchema) bool {
+	reason, _ := inspectOpenRouterResponse(msg, tools)
+	return reason == ""
+}
+
+// inspectOpenRouterResponse는 받은 응답을 받을지 본다. 버리면 사유(첫 문제 하나)와 응답 모양을 돌려준다. 글도 도구 호출도
+// 없으면 response_empty, 도구 호출은 ID 빠짐·겹침 tool_id_invalid → 등록 안 된 이름 tool_unknown → 인수가 JSON 객체가
+// 아님 tool_args_invalid → 등록 스키마와 안 맞음 tool_schema_invalid 순서로 본다. 모양에는 모든 도구 호출을 남긴다.
+func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema) (string, diagnosticlog.ResponseShape) {
 	names := map[string]map[string]any{}
 	for _, t := range tools {
 		names[t.Name] = t.InputSchema
@@ -83,22 +100,122 @@ func validOpenRouterTools(msg llm.Message, tools []llm.ToolSchema) bool {
 			names[t.Name] = map[string]any{}
 		}
 	}
+	var shape diagnosticlog.ResponseShape
+	reason := ""
+	fail := func(r string) {
+		if reason == "" {
+			reason = r
+		}
+	}
 	ids := map[string]bool{}
-	meaningful := false
 	for _, b := range msg.Content {
-		if b.Type == llm.BlockText && strings.TrimSpace(b.Text) != "" {
-			meaningful = true
+		switch b.Type {
+		case llm.BlockText:
+			shape.Text = shape.Text || strings.TrimSpace(b.Text) != ""
+		case llm.BlockThinking:
+			shape.Thinking = shape.Thinking || strings.TrimSpace(b.Thinking) != ""
+		case llm.BlockToolUse:
+			shape.ToolCalls++
+			call := diagnosticlog.ToolCallShape{Name: diagnosticlog.UnregisteredToolName}
+			schema, registered := names[b.Name]
+			if registered && openRouterShapeName.MatchString(b.Name) {
+				call.Name = b.Name
+			}
+			if b.ID == "" || ids[b.ID] {
+				call.IDInvalid = true
+				fail("tool_id_invalid")
+			}
+			ids[b.ID] = true
+			switch {
+			case !registered:
+				fail("tool_unknown")
+			case !validOpenRouterObject(b.Input):
+				call.ArgsError = openRouterArgsShapeError(b.Input)
+				fail("tool_args_invalid")
+			case !validOpenRouterSchemaInput(schema, b.Input):
+				call.ArgsError, call.ArgsField = openRouterSchemaShapeError(schema, b.Input)
+				fail("tool_schema_invalid")
+			}
+			if len(shape.Tools) < diagnosticlog.MaxResponseShapeTools {
+				shape.Tools = append(shape.Tools, call)
+			}
 		}
-		if b.Type != llm.BlockToolUse {
-			continue
+	}
+	if !shape.Text && shape.ToolCalls == 0 {
+		fail("response_empty")
+	}
+	return reason, shape
+}
+
+// 진단 로그 모양 칸이 받는 이름·스키마 칸 형식이다(diagnosticlog 검사와 같다). 맞지 않으면 남기지 않는다.
+var (
+	openRouterShapeName  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	openRouterShapeField = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,128}$`)
+	// 스키마 검사기(norma tool.ValidateInput)의 오류 문장이다. 칸 이름은 스키마의 properties·required에서 온다.
+	openRouterMissingRequired = regexp.MustCompile(`^(.+): missing required property "(.+)"$`)
+	openRouterWrongType       = regexp.MustCompile(`^(.+): expected [a-z]+$`)
+)
+
+func openRouterArgsShapeError(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return "not_json"
+	}
+	return "not_object"
+}
+
+// openRouterSchemaShapeError는 스키마 불일치의 종류와 칸을 고른다. 칸 이름은 스키마에 있는 이름일 때만 남긴다.
+func openRouterSchemaShapeError(schema map[string]any, raw json.RawMessage) (string, string) {
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return "", ""
+	}
+	var canonical map[string]any
+	if json.Unmarshal(encoded, &canonical) != nil {
+		return "", ""
+	}
+	verr := actool.ValidateInput(canonical, raw)
+	if verr == nil {
+		return "", ""
+	}
+	kind, field := "", ""
+	if m := openRouterMissingRequired.FindStringSubmatch(verr.Error()); m != nil {
+		kind, field = "missing_required", m[2]
+		if m[1] != "input" {
+			field = m[1] + "." + m[2]
 		}
-		if b.ID == "" || ids[b.ID] || names[b.Name] == nil || !validOpenRouterObject(b.Input) || !validOpenRouterSchemaInput(names[b.Name], b.Input) {
+	} else if m := openRouterWrongType.FindStringSubmatch(verr.Error()); m != nil {
+		kind, field = "wrong_type", m[1]
+	}
+	if kind == "" || !openRouterShapeField.MatchString(field) || !openRouterSchemaHasField(canonical, field) {
+		return kind, ""
+	}
+	return kind, field
+}
+
+// openRouterSchemaHasField는 칸 이름(점·[i]로 이은 경로)이 스키마 properties로 닿는 이름인지 본다. 모델이 쓴 키는 남기지 않는다.
+func openRouterSchemaHasField(schema map[string]any, field string) bool {
+	if field == "input" {
+		return true
+	}
+	cur := schema
+	for _, part := range strings.Split(field, ".") {
+		name, rest, _ := strings.Cut(part, "[")
+		props, _ := cur["properties"].(map[string]any)
+		next, ok := props[name].(map[string]any)
+		if !ok {
 			return false
 		}
-		ids[b.ID] = true
-		meaningful = true
+		cur = next
+		for ; rest != ""; _, rest, _ = strings.Cut(rest, "[") {
+			items, ok := cur["items"].(map[string]any)
+			if !ok {
+				return false
+			}
+			cur = items
+		}
 	}
-	return meaningful
+	return true
 }
 func validOpenRouterHistory(req llm.CompletionRequest) bool {
 	names := map[string]map[string]any{}
