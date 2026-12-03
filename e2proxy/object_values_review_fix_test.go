@@ -3,9 +3,12 @@ package e2proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -170,5 +173,115 @@ func TestURLValueAccountRefsDoNotBackdateResponseValues(t *testing.T) {
 		order: 1, responseOrder: 3, responseUsable: true, responseType: "application/json", response: []byte(`{"id":"late-id"}`)})
 	if refs, ok := m.refsForAttempt("b"); !ok || len(refs) != 0 {
 		t.Fatalf("A's response received after B's request was backdated: %v, present=%v", refs, ok)
+	}
+}
+
+// 꼬리 다시 계산(#1111 사용자 결정 2026-12-03): 늦게 들어온 기록 뒤 꼬리만 되돌렸다 다시 적용한 결과가, 모든 기록을 순번
+// 순으로 처음부터 적용한 결과(동찬 0caa18bc의 전체 다시 계산)와 같아야 한다. 동시 진행 중 순번을 받고 놓으며 굳은 기록은 뺀다.
+func TestObjectValuesTailReplayMatchesFullReplay(t *testing.T) {
+	accounts := []string{"A", "B", "C", ""}
+	pages := [][32]byte{{1}, {2}, {3}}
+	for seed := int64(1); seed <= 200; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		var m objectValues
+		type pending struct {
+			order uint64
+			event objectValueEvent
+		}
+		var queue []pending
+		var all []objectValueEvent
+		key := func() [][32]byte {
+			out := make([][32]byte, rng.Intn(4))
+			for i := range out {
+				out[i] = objectValueKey("o", fmt.Sprint("v", rng.Intn(12)))
+			}
+			return out
+		}
+		for step := 0; step < 120; step++ {
+			if len(queue) < 4 && rng.Intn(3) != 0 {
+				o := m.reserveOrder()
+				acct := accounts[rng.Intn(len(accounts))]
+				ev := objectValueEvent{order: o, attempt: fmt.Sprint(o), page: pages[rng.Intn(3)], shape: pages[rng.Intn(3)],
+					account: acct, anonymous: acct == "", includeRefs: acct != "", urlKeys: key(), requestKeys: key(), responseKeys: key()}
+				queue = append(queue, pending{o, ev})
+				continue
+			}
+			if len(queue) == 0 {
+				continue
+			}
+			i := rng.Intn(len(queue))
+			p := queue[i]
+			queue = append(queue[:i], queue[i+1:]...)
+			m.appendEvent(p.event)
+			all = append(all, p.event)
+			m.releaseOrder(p.order)
+			// 굳지 않은 기록만 남는다: 남은 기록은 모두 진행 중인 가장 이른 순번보다 뒤다.
+			earliest := uint64(1<<64 - 1)
+			for _, q := range queue {
+				earliest = min(earliest, q.order)
+			}
+			for _, e := range m.events {
+				if e.order < earliest {
+					t.Fatalf("seed %d: settled event %d kept (earliest in flight %d)", seed, e.order, earliest)
+				}
+			}
+		}
+		for _, p := range queue {
+			m.appendEvent(p.event)
+			all = append(all, p.event)
+			m.releaseOrder(p.order)
+		}
+		if len(m.events) != 0 || m.pendingKeys != 0 || len(m.inflight) != 0 {
+			t.Fatalf("seed %d: not compacted: events=%d pending=%d inflight=%d", seed, len(m.events), m.pendingKeys, len(m.inflight))
+		}
+		// 기준: 순번 순으로 처음부터 한 번에.
+		sort.Slice(all, func(i, j int) bool { return all[i].order < all[j].order })
+		var ref objectValues
+		ref.refs = map[uint64][]string{}
+		for i := range all {
+			e := all[i]
+			e.id = uint64(i + 1)
+			ref.processEventLocked(&e)
+			want := ref.refs[e.id]
+			got, ok := m.refsForAttempt(e.attempt)
+			if !ok || strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Fatalf("seed %d attempt %s: refs %v, full replay %v", seed, e.attempt, got, want)
+			}
+		}
+		if len(ref.seen) != len(m.seen) {
+			t.Fatalf("seed %d: seen %d vs %d", seed, len(m.seen), len(ref.seen))
+		}
+		for k, w := range ref.seen {
+			g := m.seen[k]
+			if g == nil || g.first != w.first || g.firstPage != w.firstPage || g.firstShape != w.firstShape ||
+				strings.Join(g.samePage, ",") != strings.Join(w.samePage, ",") || strings.Join(g.requestedBy, ",") != strings.Join(w.requestedBy, ",") {
+				t.Fatalf("seed %d: source differs: %+v vs %+v", seed, g, w)
+			}
+		}
+	}
+}
+
+// 꼬리 기록 상한: 앞선 순번이 오래 진행 중이어도 굳지 않은 기록의 본문 값은 실행당 MaxObjectValues를 넘지 않는다.
+func TestObjectValuesPendingTailCap(t *testing.T) {
+	var m objectValues
+	held := m.reserveOrder() // 끝나지 않는 앞선 요청
+	keys := make([][32]byte, MaxObjectValuesPerMessage)
+	for i := 0; i < 20; i++ {
+		for j := range keys {
+			keys[j] = objectValueKey("o", fmt.Sprint(i, "-", j))
+		}
+		o := m.reserveOrder()
+		m.appendEvent(objectValueEvent{order: o, account: "A", responseKeys: append([][32]byte(nil), keys...)})
+		m.releaseOrder(o)
+	}
+	if len(m.events) != 20 || m.pendingKeys != MaxObjectValues {
+		t.Fatalf("tail not capped: events=%d pending=%d", len(m.events), m.pendingKeys)
+	}
+	if got := len(m.events[19].responseKeys); got != 0 {
+		t.Fatalf("event past the cap kept %d body values", got)
+	}
+	m.releaseOrder(held)
+	if len(m.events) != 0 || m.pendingKeys != 0 {
+		t.Fatalf("not compacted after the held request ended: %d %d", len(m.events), m.pendingKeys)
 	}
 }

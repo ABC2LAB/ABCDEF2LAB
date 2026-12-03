@@ -48,8 +48,6 @@ type Execution struct {
 	loginAttempts atomic.Pointer[loginattempt.Tracker]
 	// objectValues는 이 실행의 모델 요청이 계정별로 주고받은 값의 SHA-256 기억이다(IDOR 목표 근거, object_values.go).
 	objectValues objectValues
-	// valueOrder는 모델 요청의 실제 쓰기 순서다. 응답 완료 순서와 분리한다.
-	valueOrder atomic.Uint64
 	// passwords는 호스트가 등록한 비밀번호다. 일반 제어 비밀과 응답 처리 의미를 분리한다.
 	passwords  [][]byte
 	issued     map[string]bool
@@ -1562,10 +1560,24 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var bodyEvidence *responseevidence.Evidence
 	// 모델 요청이 주고받은 본문이다. 관찰 기록 때 값만 SHA-256으로 기억하고 버린다(object_values.go).
 	traffic := objectTraffic{modelRequest: purpose == "" && e3 == nil && c.program == ""}
-	var wroteOrder atomic.Uint64
+	// 값 기억 순번(object_values.go): 요청을 다 쓴 순간과 응답을 다 받은 순간에 받는다. 받은 순번은 기록이 들어오거나 이
+	// 함수가 끝날 때 놓는다(놓기 전까지 그보다 뒤 기록은 다시 계산할 수 있게 남는다).
+	var wrote struct {
+		sync.Mutex
+		order uint64
+		done  bool
+	}
+	defer func() {
+		wrote.Lock()
+		wrote.done = true
+		order := wrote.order
+		wrote.Unlock()
+		c.e.objectValues.releaseOrder(order)
+	}()
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if traffic.modelRequest && r.ForwardAttempted && r.ResponseComplete {
-			traffic.responseOrder = c.e.valueOrder.Add(1)
+			traffic.responseOrder = c.e.objectValues.reserveOrder()
+			defer c.e.objectValues.releaseOrder(traffic.responseOrder)
 		}
 		if e3 != nil {
 			e3.finish(&r, ctx)
@@ -1983,7 +1995,12 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			if info.Err == nil {
 				ob.written.Store(true)
 				if traffic.modelRequest {
-					wroteOrder.Store(e.valueOrder.Add(1))
+					wrote.Lock()
+					// RoundTrip이 돌아온 뒤 늦게 오는 쓰기 알림은 순번을 받지 않는다(놓을 곳이 없다).
+					if !wrote.done && wrote.order == 0 {
+						wrote.order = e.objectValues.reserveOrder()
+					}
+					wrote.Unlock()
 				}
 			}
 		}}))
@@ -2029,7 +2046,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 실패하면 대상이 끝까지 답한 응답을 버린다(12/2 NodeGoat의 잘못된 Location 302가 결과 불명이 됨). 요청 Body 닫기와
 	// 연결 추적(GotConn·WroteRequest)은 Transport가 그대로 한다.
 	resp, sendErr := transport.RoundTrip(out)
-	traffic.order = wroteOrder.Load()
+	wrote.Lock()
+	traffic.order = wrote.order
+	wrote.Unlock()
 	r.ForwardAttempted = ob.forward.Load()
 	if r.ForwardAttempted {
 		diagnosticReceipt(e.ctx, r, "http_forward_attempted", "started", "")

@@ -59,14 +59,22 @@ type objectValueSources struct {
 }
 
 type objectValues struct {
-	mu        sync.Mutex
-	seen      map[[sha256.Size]byte]*objectValueSources
-	events    []objectValueEvent
-	refs      map[uint64][]string
-	attempts  map[string]uint64
-	nextID    uint64
-	nextOrder uint64
-	lastOrder uint64
+	mu   sync.Mutex
+	seen map[[sha256.Size]byte]*objectValueSources
+	// events는 아직 순서가 굳지 않은 기록이다(order 순). 앞선 순번이 아직 진행 중(inflight)이면 그보다 뒤 기록은 나중에 앞
+	// 기록이 끼어들 수 있어 되돌리기 기록(undo)과 같이 둔다. 앞선 순번이 다 끝나면 굳은 기록은 seen에만 남기고 뺀다(compact).
+	// 그래서 다시 계산은 끼어든 자리 뒤 꼬리만 하고, 기록은 동시에 진행 중인 요청 수만큼만 남는다(#1111 사용자 결정 2026-12-03:
+	// 800요청 동시 모양에서 기록 전체 다시 계산이 누적 42초·140MiB·락 174ms).
+	events []objectValueEvent
+	// pendingKeys는 events가 든 본문 값 수다. MaxObjectValues를 넘기면 새 기록의 본문 값은 기억하지 않는다(계약 §2 실행당 상한).
+	pendingKeys int
+	refs        map[uint64][]string
+	attempts    map[string]uint64
+	nextID      uint64
+	nextOrder   uint64
+	lastOrder   uint64
+	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번이다(reserveOrder·releaseOrder).
+	inflight map[uint64]struct{}
 }
 
 // 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
@@ -77,7 +85,20 @@ type objectValueEvent struct {
 	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
 	account                            string
 	anonymous, includeRefs             bool
+	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
+	undo []objectValueUndo
 }
+
+type objectValueUndo struct {
+	key  [sha256.Size]byte
+	kind uint8
+}
+
+const (
+	undoCreated uint8 = iota
+	undoRequestedBy
+	undoSamePage
+)
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
 type objectTraffic struct {
@@ -154,6 +175,7 @@ func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []
 }
 
 func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, url bool) {
+	// event.undo가 nil이 아니어도 늘 적는다. 굳으면 compact가 버린다.
 	if event.account == "" && !event.anonymous {
 		return
 	}
@@ -171,19 +193,43 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
 			}
 			m.seen[key] = src
+			event.undo = append(event.undo, objectValueUndo{key, undoCreated})
 		}
 		switch {
 		case event.anonymous:
 		case url:
 			if !containsString(src.requestedBy, event.account) && len(src.requestedBy) < MaxObjectValueAccounts {
 				src.requestedBy = append(src.requestedBy, event.account)
+				event.undo = append(event.undo, objectValueUndo{key, undoRequestedBy})
 			}
 		case src.first != "" && event.account != src.first &&
 			(event.page == src.firstPage || event.shape != ([sha256.Size]byte{}) && event.shape == src.firstShape) &&
 			!containsString(src.samePage, event.account) && len(src.samePage) < MaxObjectValueAccounts:
 			src.samePage = append(src.samePage, event.account)
+			event.undo = append(event.undo, objectValueUndo{key, undoSamePage})
 		}
 	}
+}
+
+// undoEventLocked는 processEventLocked가 seen에 한 변경을 거꾸로 되돌린다(뒤 기록부터 부른다).
+func (m *objectValues) undoEventLocked(event *objectValueEvent) {
+	for i := len(event.undo) - 1; i >= 0; i-- {
+		u := event.undo[i]
+		src := m.seen[u.key]
+		if src == nil {
+			continue
+		}
+		switch u.kind {
+		case undoCreated:
+			delete(m.seen, u.key)
+		case undoRequestedBy:
+			src.requestedBy = src.requestedBy[:len(src.requestedBy)-1]
+		case undoSamePage:
+			src.samePage = src.samePage[:len(src.samePage)-1]
+		}
+	}
+	event.undo = event.undo[:0]
+	delete(m.refs, event.id)
 }
 
 func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
@@ -223,25 +269,73 @@ func (m *objectValues) appendEvent(event objectValueEvent) []string {
 		}
 		m.attempts[event.attempt] = event.id
 	}
-	m.events = append(m.events, event)
-	if event.order > m.lastOrder {
-		m.processEventLocked(&m.events[len(m.events)-1])
-		m.lastOrder = event.order
-	} else {
-		// 응답 완료 순서가 전송 순서와 다르면 앞선 완결 요청만 포함해 근거를 재구성한다.
-		sort.Slice(m.events, func(i, j int) bool {
-			if m.events[i].order != m.events[j].order {
-				return m.events[i].order < m.events[j].order
-			}
-			return m.events[i].id < m.events[j].id
-		})
-		m.seen = nil
-		clear(m.refs)
-		for i := range m.events {
-			m.processEventLocked(&m.events[i])
+	// 기록 상한: 남은 칸을 넘는 본문 값은 기억하지 않는다. URL 값(경로 조각 몇 개)은 판정과 정적 낱말 거르기에 써서 둔다.
+	room := max(MaxObjectValues-m.pendingKeys, 0)
+	event.requestKeys = event.requestKeys[:min(len(event.requestKeys), room)]
+	room -= len(event.requestKeys)
+	event.responseKeys = event.responseKeys[:min(len(event.responseKeys), room)]
+	m.pendingKeys += len(event.requestKeys) + len(event.responseKeys)
+	// 끼어들 자리: order 순으로 둔다. 뒤에 있는 기록은 되돌렸다가 끼어든 기록 다음에 다시 적용한다.
+	at := sort.Search(len(m.events), func(i int) bool {
+		if m.events[i].order != event.order {
+			return m.events[i].order > event.order
 		}
+		return m.events[i].id > event.id
+	})
+	for i := len(m.events) - 1; i >= at; i-- {
+		m.undoEventLocked(&m.events[i])
+	}
+	m.events = append(m.events, objectValueEvent{})
+	copy(m.events[at+1:], m.events[at:])
+	m.events[at] = event
+	for i := at; i < len(m.events); i++ {
+		m.processEventLocked(&m.events[i])
+	}
+	if event.order > m.lastOrder {
+		m.lastOrder = event.order
 	}
 	return append([]string(nil), m.refs[event.id]...)
+}
+
+// reserveOrder는 다음 순번을 받고 기록이 들어올 때까지 진행 중으로 둔다. 진행 중 순번보다 뒤 기록만 다시 계산 대상이다.
+func (m *objectValues) reserveOrder() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextOrder++
+	if m.inflight == nil {
+		m.inflight = map[uint64]struct{}{}
+	}
+	m.inflight[m.nextOrder] = struct{}{}
+	return m.nextOrder
+}
+
+// releaseOrder는 그 순번의 기록이 들어왔거나(observe 뒤) 들어오지 않게 된 순번을 놓고, 굳은 기록을 events에서 뺀다.
+func (m *objectValues) releaseOrder(order uint64) {
+	if order == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.inflight, order)
+	m.compactLocked()
+}
+
+// compactLocked는 진행 중인 가장 이른 순번보다 앞선 기록을 굳힌다. 그 앞에는 더 끼어들 기록이 없다(순번은 받을 때 늘 커진다).
+func (m *objectValues) compactLocked() {
+	boundary := uint64(1<<64 - 1)
+	for o := range m.inflight {
+		boundary = min(boundary, o)
+	}
+	n := 0
+	for n < len(m.events) && m.events[n].order < boundary {
+		m.pendingKeys -= len(m.events[n].requestKeys) + len(m.events[n].responseKeys)
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	clear(m.events[:n])
+	m.events = append(m.events[:0], m.events[n:]...)
 }
 
 func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
