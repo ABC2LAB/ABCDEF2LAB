@@ -69,10 +69,11 @@ func TestNodeGoatShapeObservedContrast(t *testing.T) {
 	tr, rec := newTracker(t, false)
 	tr.Observe(get("/"), redirect("/login", "Set-Cookie", "connect.sid=anon-cookie-0001; Path=/"))
 	tr.Observe(get("/login"), html(200, loginPage, "Set-Cookie", "connect.sid=anon-cookie-0002; Path=/"))
-	wrong := formLogin("user2", "nope", "Cookie", "connect.sid=anon-cookie-0002")
+	// 등록 안 된 아이디의 틀린 로그인은 보낸다. 대상이 로그인 화면을 다시 주면 실패다.
+	wrong := formLogin("user9", "nope", "Cookie", "connect.sid=anon-cookie-0002")
 	p := tr.Prepare(wrong, true)
 	tr.Complete(p, "seq-3", wrong, html(200, loginPage, "Set-Cookie", "connect.sid=anon-cookie-0003; Path=/"))
-	if r := rec.last("exploration-1"); r.Outcome != OutcomeFailed || !r.LoginFormReturned || r.ConsecutiveFailures != 1 || r.AccountLabel != "tester-b" || r.PasswordRegistered {
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeFailed || !r.LoginFormReturned || r.ConsecutiveFailures != 1 || r.AccountLabel != "" || r.PasswordRegistered {
 		t.Fatalf("틀린 비밀번호: %+v", r)
 	}
 	right := formLogin("user2", "bravo-pass-2", "Cookie", "connect.sid=anon-cookie-0003")
@@ -157,7 +158,7 @@ func TestJSONTokenLoginAndFailureMessage(t *testing.T) {
 	jsonResp := func(s string) Response {
 		return Response{Status: 200, Header: hdr("Content-Type", "application/json"), Body: []byte(s)}
 	}
-	bad := body("user2", "nope")
+	bad := body("ghost", "nope")
 	p := tr.Prepare(bad, true)
 	tr.Complete(p, "1", bad, jsonResp(`{"status":"fail","message":"Password is not correct for the given username."}`))
 	if r := rec.last("exploration-1"); r.Outcome != OutcomeFailed || r.SessionSource != SourceNone {
@@ -216,13 +217,13 @@ func TestContrastNeedsAnonymousSameURL(t *testing.T) {
 // 200이고 쿠키·토큰·리다이렉트가 하나도 없으면 실패다. 400 이상도 실패다. 로그인 화면으로 돌아가는 뒤 요청도 실패로 센다.
 func TestFailureSignalsAndLoginFormFollowup(t *testing.T) {
 	tr, rec := newTracker(t, false)
-	login := formLogin("user2", "x1")
+	login := formLogin("user2", "bravo-pass-2")
 	p := tr.Prepare(login, true)
 	tr.Complete(p, "1", login, html(200, "<p>welcome</p>"))
 	if r := rec.last("exploration-1"); r.Outcome != OutcomeFailed || r.SessionSource != SourceNone || r.ConsecutiveFailures != 1 {
 		t.Fatalf("세션 없음: %+v", r)
 	}
-	login = formLogin("user2", "x2")
+	login = formLogin("user2", "bravo-pass-2")
 	p = tr.Prepare(login, true)
 	tr.Complete(p, "2", login, Response{Status: 401, Header: hdr("Set-Cookie", "sid=whatever-session-1")})
 	if r := rec.last("exploration-2"); r.Outcome != OutcomeFailed || r.ConsecutiveFailures != 2 {
@@ -241,7 +242,7 @@ func TestFailureSignalsAndLoginFormFollowup(t *testing.T) {
 func TestConsecutiveFailureLimit(t *testing.T) {
 	tr, rec := newTracker(t, false)
 	for i := 0; i < 3; i++ {
-		login := formLogin("user2", "nope")
+		login := formLogin("user2", "bravo-pass-2")
 		p := tr.Prepare(login, true)
 		if p.Refusal != "" {
 			t.Fatalf("%d번째에 거부", i+1)
@@ -370,7 +371,7 @@ func TestAuthenticatedNotOverwrittenByLaterFailure(t *testing.T) {
 	p := tr.Prepare(ok, true)
 	tr.Complete(p, "1", ok, redirect("/home", "Set-Cookie", "sid=user-session-0004"))
 	tr.Observe(get("/home", "Cookie", "sid=user-session-0004"), html(200, "<p>home</p>"))
-	bad := formLogin("user2", "nope")
+	bad := formLogin("user2", "bravo-pass-2")
 	p = tr.Prepare(bad, true)
 	tr.Complete(p, "2", bad, Response{Status: 401, Header: http.Header{}})
 	if got := tr.AccountAuth()["tester-b"]; got != AuthAuthenticated {
@@ -382,7 +383,7 @@ func TestAuthenticatedNotOverwrittenByLaterFailure(t *testing.T) {
 func TestSeedCarriesFailuresAcrossStages(t *testing.T) {
 	explore, rec := newTracker(t, false)
 	for i := 0; i < 2; i++ {
-		login := formLogin("user2", "nope")
+		login := formLogin("user2", "bravo-pass-2")
 		p := explore.Prepare(login, true)
 		explore.Complete(p, "x", login, Response{Status: 401, Header: http.Header{}})
 	}
@@ -392,7 +393,7 @@ func TestSeedCarriesFailuresAcrossStages(t *testing.T) {
 		t.Fatal(err)
 	}
 	diag.Seed(rec.rows)
-	login := formLogin("user2", "nope")
+	login := formLogin("user2", "bravo-pass-2")
 	p := diag.Prepare(login, true)
 	diag.Complete(p, "y", login, Response{Status: 401, Header: http.Header{}})
 	if p := diag.Prepare(formLogin("user2", "bravo-pass-2"), true); p.Refusal != RefusalExhausted {
@@ -434,14 +435,14 @@ func TestConfigValidation(t *testing.T) {
 // 로그인 응답이 로그인 시도 경로로 리다이렉트하면 로그인 화면을 다시 준 것이라 실패다(새 쿠키가 있어도).
 func TestLoginRedirectBackToLoginPathFails(t *testing.T) {
 	tr, rec := newTracker(t, false)
-	login := formLogin("user2", "nope")
+	login := formLogin("user2", "bravo-pass-2")
 	p := tr.Prepare(login, true)
 	tr.Complete(p, "1", login, redirect("http://target.test:4000/login?error=1", "Set-Cookie", "sid=flash-session-0001"))
 	r := rec.last("exploration-1")
 	if r.Outcome != OutcomeFailed || !r.LoginFormReturned || r.RedirectPath != "/login" || r.ConsecutiveFailures != 1 {
 		t.Fatalf("로그인 경로로 되돌림: %+v", r)
 	}
-	other := formLogin("user2", "nope2")
+	other := formLogin("user2", "bravo-pass-2")
 	p = tr.Prepare(other, true)
 	tr.Complete(p, "2", other, redirect("https://elsewhere.test/login", "Set-Cookie", "sid=flash-session-0002"))
 	if r := rec.last("exploration-2"); r.RedirectPath != "" || r.LoginFormReturned {
@@ -516,11 +517,11 @@ func TestCustomHeaderSessionIsNotAnonymous(t *testing.T) {
 func TestNotSentRowsKeepTransportRef(t *testing.T) {
 	tr, rec := newTracker(t, false)
 	for i := 0; i < 3; i++ {
-		login := formLogin("user2", "nope")
+		login := formLogin("user2", "bravo-pass-2")
 		p := tr.Prepare(login, true)
 		tr.Complete(p, "x", login, Response{Status: 401, Header: http.Header{}})
 	}
-	refused := formLogin("user2", "nope")
+	refused := formLogin("user2", "bravo-pass-2")
 	refused.TransportRef = "call_a/attempt_4"
 	if p := tr.Prepare(refused, true); p.Refusal != RefusalExhausted {
 		t.Fatal("상한 거부 아님")
@@ -638,7 +639,7 @@ func TestSeedFollowsTransitionOrder(t *testing.T) {
 	first := formLogin("user2", "bravo-pass-2")
 	p1 := explore.Prepare(first, true)
 	explore.Complete(p1, "1", first, redirect("/home", "Set-Cookie", "sid=user-session-01"))
-	second := formLogin("user2", "nope")
+	second := formLogin("user2", "bravo-pass-2")
 	p2 := explore.Prepare(second, true)
 	explore.Complete(p2, "2", second, Response{Status: 401, Header: http.Header{}})
 	explore.Observe(get("/home", "Cookie", "sid=user-session-01"), html(200, "<p>home</p>"))
@@ -681,5 +682,72 @@ func TestLoginAfterIdentifierSeenInResponseKeepsAccount(t *testing.T) {
 	}
 	if got := tr.AccountAuth()["tester-a"]; got != "authenticated" {
 		t.Fatalf("account_auth=%q", got)
+	}
+}
+
+// 등록 아이디에 등록된 비밀번호가 아닌 값을 실은 로그인은 보내지 않고(login_password_unregistered) 연속 실패 수에 세지 않는다.
+// 몇 번을 보내도 그 아이디의 등록 쌍 로그인은 상한에 걸리지 않는다(12/3 최종 체인 VAmPI: 모델의 틀린 비밀번호 실패 3번이
+// 확정 단계 재로그인까지 막음). 등록 안 된 아이디의 로그인은 지금처럼 보내고 실패를 센다.
+func TestUnregisteredPasswordForRegisteredIdentifierNotSent(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	for i := 0; i < 5; i++ {
+		wrong := formLogin("user2", "guess-"+itoa(i))
+		wrong.TransportRef = "call_w/attempt_" + itoa(i)
+		p := tr.Prepare(wrong, true)
+		if !p.Login || p.Refusal != RefusalPasswordUnregistered {
+			t.Fatalf("%d번째 틀린 비밀번호 판정 %+v", i+1, p)
+		}
+		tr.Complete(p, "x", wrong, Response{Status: 401, Header: http.Header{}})
+		r := rec.last("exploration-" + itoa(i+1))
+		if r.Transport != TransportNotSent || r.Outcome != OutcomeNotSent || r.Refusal != RefusalPasswordUnregistered ||
+			r.ConsecutiveFailures != 0 || r.AccountLabel != "tester-b" || r.PasswordRegistered || r.TransportRef != wrong.TransportRef {
+			t.Fatalf("거부 행 %+v", r)
+		}
+	}
+	if got := tr.AccountAuth()["tester-b"]; got != AuthNotSent {
+		t.Fatalf("보낸 로그인 없는 계정 상태 %s", got)
+	}
+	if p := tr.Prepare(formLogin("user2", "bravo-pass-2"), true); p.Refusal != "" {
+		t.Fatalf("틀린 비밀번호 거부 뒤 등록 쌍 로그인을 막음: %+v", p)
+	}
+	for i := 0; i < 3; i++ {
+		unknown := formLogin("user9", "nope")
+		p := tr.Prepare(unknown, true)
+		if p.Refusal != "" {
+			t.Fatalf("등록 안 된 아이디 %d번째를 막음: %s", i+1, p.Refusal)
+		}
+		tr.Complete(p, "y", unknown, Response{Status: 401, Header: http.Header{}})
+	}
+	if p := tr.Prepare(formLogin("user9", "nope"), true); p.Refusal != RefusalExhausted {
+		t.Fatalf("등록 안 된 아이디 상한: %+v", p)
+	}
+}
+
+// 등록 계정 둘이 같은 아이디를 쓰면 각 계정의 등록 쌍은 그대로 보내고, 두 계정 어느 비밀번호와도 맞지 않을 때만 보내지 않는다
+// (#1108 동찬 리뷰 P2). 라벨은 비밀번호가 맞은 계정이다.
+func TestSharedIdentifierAcrossRegisteredAccounts(t *testing.T) {
+	origin, _ := url.Parse("http://target.test:4000")
+	rec := &recorder{}
+	tr, err := New(Config{RunRef: "run-1", Stage: StageExploration, Origin: origin, Accounts: []Account{
+		{Label: "tester-a", Username: "shared", Password: "pass-a-1"},
+		{Label: "tester-b", Username: "shared", Password: "pass-b-2"},
+	}, MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16, Now: func() time.Time { return time.Unix(1700000000, 0) }, Sink: rec.sink})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ password, label, refusal string }{
+		{"pass-a-1", "tester-a", ""},
+		{"pass-b-2", "tester-b", ""},
+		{"pass-c-3", "tester-a", RefusalPasswordUnregistered},
+	} {
+		req := formLogin("shared", tc.password)
+		plan := tr.Prepare(req, true)
+		if plan.Refusal == "" {
+			tr.Complete(plan, "1", req, html(200, loginPage))
+		}
+		row := rec.rows[len(rec.rows)-1]
+		if plan.Refusal != tc.refusal || row.Refusal != tc.refusal || row.AccountLabel != tc.label || row.PasswordRegistered != (tc.refusal == "") {
+			t.Fatalf("%s: plan refusal=%q row=%+v, want %q %q", tc.password, plan.Refusal, row, tc.refusal, tc.label)
+		}
 	}
 }

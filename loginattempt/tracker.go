@@ -65,6 +65,10 @@ const (
 	// RefusalHistoryUnavailable은 앞 단계(탐색)의 로그인 기록을 넘겨받지 못해 회차 공통 연속 실패 수를 알 수 없어 막은
 	// 로그인이다. 상한을 지킬 수 없으면 로그인만 보내지 않고 일반 요청은 계속한다(#969 동찬 리뷰 P2).
 	RefusalHistoryUnavailable = "login_history_unavailable"
+	// RefusalPasswordUnregistered는 등록 계정 아이디에 등록된 비밀번호가 아닌 값을 실은 로그인이다. 보내지 않고 연속 실패 수에도
+	// 세지 않는다. 모델이 틀린 비밀번호로 등록 아이디를 상한까지 막아 확정 단계 프로그램 재로그인(등록 비밀번호)까지 막는
+	// 일을 없앤다(12/3 최종 체인 VAmPI, 사용자 결정 2026-12-03). 등록 안 된 아이디의 로그인은 그대로 보낸다.
+	RefusalPasswordUnregistered = "login_password_unregistered"
 )
 
 // 화면 계정 상태(§4 account_auth). not_attempted·unconfirmed는 모델 로그인에서 새로 생긴 값이다.
@@ -363,6 +367,10 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 	if t.cfg.HistoryUnavailable {
 		t.refuseLocked(a, RefusalHistoryUnavailable)
 		return Plan{Login: true, Refusal: RefusalHistoryUnavailable, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
+	}
+	if cand.passwordUnregistered {
+		t.refuseLocked(a, RefusalPasswordUnregistered)
+		return Plan{Login: true, Refusal: RefusalPasswordUnregistered, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	if t.failures[cand.Identifier] >= t.cfg.MaxConsecutiveFailures {
 		t.refuseLocked(a, RefusalExhausted)
