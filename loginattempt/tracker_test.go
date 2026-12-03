@@ -926,3 +926,37 @@ func TestAccountOfReloginNeedsAllContrastCookies(t *testing.T) {
 		t.Fatalf("대조 쿠키 둘 다 실린 다시 로그인 세션: %q", got)
 	}
 }
+
+// 로그인 응답이 쿠키와 토큰을 같이 주고, 첫 요청은 쿠키로(session_sent_as=cookie) 실었는데 성공 대조는 토큰만 실은 요청으로
+// 섰다. 그러면 대조가 확인한 쿠키 이름이 없다. 이름을 모르면 다시 로그인 세션은 귀속하지 않는다(세션 없는 요청도 마찬가지).
+func TestAccountOfReloginWithoutConfirmedCookieNames(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	jsonLogin := func() Request {
+		return Request{Method: "POST", Path: "/api/login", ContentType: "application/json", Body: []byte(`{"username":"user2","password":"bravo-pass-2"}`), Header: http.Header{}}
+	}
+	resp := func(cookie, tok string) Response {
+		return Response{Status: 200, Header: hdr("Content-Type", "application/json", "Set-Cookie", cookie+"; Path=/"), Body: []byte(`{"token":"` + tok + `"}`)}
+	}
+	tok1, tok2 := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.Zmlyc3Q", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.c2Vjb25k"
+	tr.Observe(get("/api/me"), Response{Status: 401, Header: http.Header{}})
+	first := jsonLogin()
+	p := tr.Prepare(first, true)
+	tr.Complete(p, "1", first, resp("sid=cookie-first-0001", tok1))
+	tr.Observe(get("/api/home", "Cookie", "sid=cookie-first-0001"), Response{Status: 200, Header: http.Header{}})
+	tr.Observe(get("/api/me", "Authorization", "Bearer "+tok1), Response{Status: 200, Header: http.Header{}})
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "cookie" {
+		t.Fatalf("첫 로그인: %+v", r)
+	}
+	again := jsonLogin()
+	p = tr.Prepare(again, true)
+	tr.Complete(p, "2", again, resp("sid=cookie-again-0002", tok2))
+	tr.Observe(get("/api/home", "Authorization", "Bearer "+tok2), Response{Status: 200, Header: http.Header{}})
+	for name, h := range map[string]http.Header{
+		"no session": hdr("Accept", "application/json"),
+		"cookie":     hdr("Cookie", "sid=cookie-again-0002"),
+	} {
+		if got := tr.AccountOf(h); got != "" {
+			t.Fatalf("%s: 대조 쿠키 이름을 모르는데 귀속함 %q", name, got)
+		}
+	}
+}
