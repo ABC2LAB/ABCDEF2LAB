@@ -46,6 +46,8 @@ type compiledRule struct {
 type Execution struct {
 	// loginAttempts는 모델 직접 로그인 회차의 로그인 시도 판정기다(AttachLoginAttempts). 없으면 판정하지 않는다.
 	loginAttempts atomic.Pointer[loginattempt.Tracker]
+	// objectValues는 이 실행의 모델 요청이 계정별로 주고받은 값의 SHA-256 기억이다(IDOR 목표 근거, object_values.go).
+	objectValues objectValues
 	// passwords는 호스트가 등록한 비밀번호다. 일반 제어 비밀과 응답 처리 의미를 분리한다.
 	passwords  [][]byte
 	issued     map[string]bool
@@ -1541,6 +1543,8 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var loginResp *loginattempt.Response
 	// 완결 응답의 구조 근거다. 본문을 도구에 돌려주기 전에 뽑고, 관찰 기록과 같은 시점에 붙인다.
 	var bodyEvidence *responseevidence.Evidence
+	// 모델 요청이 주고받은 본문이다. 관찰 기록 때 값만 SHA-256으로 기억하고 버린다(object_values.go).
+	traffic := objectTraffic{modelRequest: purpose == "" && e3 == nil && c.program == ""}
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if e3 != nil {
 			e3.finish(&r, ctx)
@@ -1550,7 +1554,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			// 로그인 판정을 관찰 기록보다 먼저 한다. 로그인 성공을 세운 요청도 그 계정으로 귀속된다(ResolveSentAccount).
 			finishLoginAttempt(loginTracker, loginPlan, loginReq, loginResp, rr)
 			// 판정 결과를 이 요청의 관찰에 실어 Worker 도구 결과로 돌려준다(계약 §6-4, 사용자 결정 2026-12-01).
-			c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan))
+			c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
 			attempt := rr
 			attempt.Reason = r.Reason
 			c.observeAttemptPath(req, attempt)
@@ -1660,6 +1664,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			r.Reason = Unsupported
 			return finish(nil, ErrDenied)
 		}
+	}
+	if traffic.modelRequest {
+		traffic.request, traffic.requestType, traffic.requestUsable = body, requestHeaders.Get("Content-Type"), true
 	}
 	if c.program == ProgramFollowupRead && len(body) != 0 {
 		r.Decision, r.Reason = "unsupported", Unsupported
@@ -2153,6 +2160,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		return finish(resp, nil)
 	}
 	r.ResponseComplete = true
+	if traffic.modelRequest && !oversized {
+		traffic.response, traffic.responseType, traffic.responseUsable = responseBody, responseContentType(resp), true
+	}
 	// Preserve the original representation and metadata. Only a minimal,
 	// nonsecret method context survives so HEAD retains its length semantics.
 	resp.Body = io.NopCloser(bytes.NewReader(responseBody))
