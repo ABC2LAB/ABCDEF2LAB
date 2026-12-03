@@ -138,3 +138,24 @@ func TestContrastProbeTriesOtherQueryOnSamePath(t *testing.T) {
 		t.Fatalf("막힌 대조 요청 뒤 다음 URL: %v %+v", sent, r)
 	}
 }
+
+// 예약한 대조 요청을 보내기 전에 그 URL의 세션 없는 응답이 먼저 관찰되면(대조가 안 섬) 그 예약은 건너뛰고, 기다리느라 미뤘던
+// 같은 경로의 다른 URL을 대조한다(#1109 동찬 리뷰 반례).
+func TestContrastProbeAfterSkippedReservation(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	login := formLogin("user2", "bravo-pass-2")
+	p := tr.Prepare(login, true)
+	tr.Complete(p, "1", login, redirect("/home", "Set-Cookie", "sid=user-session-0004"))
+	for _, u := range []string{"/orders?id=public", "/orders?id=private"} {
+		tr.Observe(get(u, "Cookie", "sid=user-session-0004"), html(200, "<p>order</p>"))
+	}
+	tr.Observe(get("/orders?id=public"), html(200, "<p>order</p>"))
+	probe, ok := tr.NextProbe()
+	if !ok || probe.URLKey() != "/orders?id=private" {
+		t.Fatalf("private URL never probed after public observation: %v ok=%v", probe.URLKey(), ok)
+	}
+	tr.ProbeDone(probe, &Response{Status: 401, Header: http.Header{}})
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded {
+		t.Fatalf("contrast not established: %+v", r)
+	}
+}

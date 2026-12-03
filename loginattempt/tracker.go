@@ -957,7 +957,10 @@ func (t *Tracker) NextProbe() (Probe, bool) {
 		p := t.pending[0]
 		t.pending = t.pending[1:]
 		if len(t.anon[p.URLKey()]) > 0 || p.attempt.row.Outcome != OutcomeUnconfirmed {
+			// 보내기 전에 그 URL의 세션 없는 응답이 생겼으면 보내지 않는다. 기다림을 풀고 다시 판정해, 기다리느라 미뤘던
+			// 같은 경로의 다른 URL을 넣는다(#1109 동찬 리뷰: 예약 뒤 익명 응답이 먼저 오면 보호 URL을 끝내 대조하지 않음).
 			p.attempt.probeSettled()
+			t.reevaluateLocked()
 			continue
 		}
 		p.attempt.row.ContrastProbes++
