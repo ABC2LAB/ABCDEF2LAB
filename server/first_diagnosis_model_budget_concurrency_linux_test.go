@@ -4,18 +4,22 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/compaction"
@@ -45,6 +49,26 @@ func (p *budgetConcurrentProvider) Complete(ctx context.Context, _ llm.Completio
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("owned synthetic completion")}}, "stop", p.usage, p.err
 }
 func (*budgetConcurrentProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		yield(llm.StreamEvent{}, errors.New("합성 nonstreaming fixture"))
+	}
+}
+
+// budgetScriptedProvider는 호출마다 script의 다음 오류를 돌려주고(nil이면 성공) 받은 요청을 남긴다.
+type budgetScriptedProvider struct {
+	script   []error
+	requests []llm.CompletionRequest
+	usage    llm.Usage
+}
+
+func (p *budgetScriptedProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.requests = append(p.requests, req)
+	if err := p.script[len(p.requests)-1]; err != nil {
+		return llm.Message{}, "", p.usage, err
+	}
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("owned synthetic completion")}}, "stop", p.usage, nil
+}
+func (*budgetScriptedProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
 		yield(llm.StreamEvent{}, errors.New("합성 nonstreaming fixture"))
 	}
@@ -333,6 +357,101 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		u := b.Snapshot()
 		if flaky.calls.Load() != 2 || u.Requests != 2 || !u.UsageKnown || u.UnknownUsageCalls != 1 || u.InputTokens != reserve+int64(knownUsage.InputTokens) || u.ReservedInputTokens != 2*reserve {
 			t.Fatalf("다시 보내기 정산 불일치: calls=%d %+v", flaky.calls.Load(), u)
+		}
+	})
+	t.Run("rejected_response_corrected_not_repeated", func(t *testing.T) {
+		// OpenRouter 층이 응답을 버리면(스키마 안 맞는 도구 호출 등) 같은 요청을 다시 보내지 않고, 원래 요청에 고칠 점 한 줄을
+		// 붙여 바로(간격 없이) 다시 묻는다. 같은 안내를 또 보내야 하면 멈추고, 다시 보내기 횟수는 간격표 길이 그대로다.
+		// 버린 응답은 기록에 넣지 않는다(사용자 2026-12-03, 12/3 오전 crAPI 탐색: 같은 요청 셋에 같은 1066토큰 답).
+		schema := &agent.OpenRouterResponseRejected{Reason: "tool_schema_invalid", Tool: "insert_assets", Field: "assets", ArgsError: "wrong_type"}
+		todo := &agent.OpenRouterResponseRejected{Reason: "tool_schema_invalid", Tool: "TodoWrite", Field: "todos", ArgsError: "missing_required"}
+		for _, tc := range []struct {
+			name    string
+			script  []error
+			calls   int
+			success bool
+			notes   []string
+		}{
+			{"corrected", []error{schema, nil}, 2, true, []string{"", schema.Correction()}},
+			{"same_problem_stops", []error{schema, schema, nil}, 2, false, []string{"", schema.Correction()}},
+			{"new_problem_until_limit", []error{schema, todo, schema, nil}, 3, false, []string{"", schema.Correction(), todo.Correction()}},
+			{"transient_after_correction_keeps_note", []error{schema, errors.New("synthetic transport failure"), nil}, 3, true, []string{"", schema.Correction(), schema.Correction()}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(diagnosticlog.WithRole(diagnosticlog.With(f.Context, log), "worker"))
+				defer cancel()
+				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 4, InputTokens: 4 * 65536, OutputTokens: 512}, 65536, 128, noop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// 일시 오류 간격은 길게 둔다: 버린 응답 뒤에는 기다리지 않아야 시험이 3초 안에 끝난다.
+				b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+				if tc.name != "transient_after_correction_keeps_note" {
+					b.retryDelays = []time.Duration{time.Hour, time.Hour}
+				}
+				scripted := &budgetScriptedProvider{script: tc.script, usage: knownUsage}
+				before, _ := json.Marshal(syntheticRequest)
+				err = budgetAwaitResult(t, call(ctx, wrap(t, b, scripted)))
+				if (err == nil) != tc.success || len(scripted.requests) != tc.calls {
+					t.Fatalf("err=%v calls=%d", err, len(scripted.requests))
+				}
+				if after, _ := json.Marshal(syntheticRequest); string(after) != string(before) {
+					t.Fatal("caller request changed")
+				}
+				seen := map[string]bool{}
+				for i, req := range scripted.requests {
+					last := req.Messages[len(req.Messages)-1].Text()
+					want := "owned synthetic request"
+					if tc.notes[i] != "" {
+						want += "\n\n" + tc.notes[i]
+					}
+					if len(req.Messages) != len(syntheticRequest.Messages) || last != want {
+						t.Fatalf("request %d last message = %q", i, last)
+					}
+					raw, _ := json.Marshal(req)
+					if seen[string(raw)] && tc.name != "transient_after_correction_keeps_note" {
+						t.Fatalf("request %d repeats an earlier request", i)
+					}
+					seen[string(raw)] = true
+				}
+				if err := log.Close(); err != nil || log.Incomplete() {
+					t.Fatal("diagnostic log", err)
+				}
+				raw, err := os.ReadFile(log.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				sent, failed := 0, 0
+				for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					var e diagnosticlog.Event
+					if json.Unmarshal([]byte(line), &e) != nil {
+						t.Fatal("bad log line")
+					}
+					switch e.Event {
+					case "model_response_correction_sent":
+						sent++
+						if e.ReasonCode != "tool_schema_invalid" || e.Count != sent || e.Role != "worker" {
+							t.Fatalf("correction event %+v", e)
+						}
+					case "model_response_correction_failed":
+						failed++
+						if e.ReasonCode != "tool_schema_invalid" || e.Count != len(tc.notes)-1 {
+							t.Fatalf("correction failure event %+v", e)
+						}
+					}
+				}
+				wantFailed := 0
+				if !tc.success {
+					wantFailed = 1
+				}
+				if sent != len(tc.notes)-1-boolInt(tc.name == "transient_after_correction_keeps_note") || failed != wantFailed {
+					t.Fatalf("correction events sent=%d failed=%d", sent, failed)
+				}
+			})
 		}
 	})
 	t.Run("rate_limited_retried_longer", func(t *testing.T) {
