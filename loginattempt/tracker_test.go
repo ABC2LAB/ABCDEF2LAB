@@ -826,8 +826,37 @@ func TestAccountOfInheritsConfirmedWayForRelogin(t *testing.T) {
 	firstA := login("user1@owned.test", "alpha-pass-1")
 	p = tr.Prepare(firstA, true)
 	tr.Complete(p, "5", firstA, jsonResp(`{"auth_token":"`+tok("alpha")+`"}`))
+	// 실어 보낸 방식이 이미 잡혀(session_sent_as) 있어도 앞선 성공이 없으면 귀속하지 않는다.
+	tr.Observe(get("/users/v1/books/a1", "Authorization", "Bearer "+tok("alpha")), jsonResp(`{"book":"a1"}`))
+	if r := rec.last("exploration-5"); r.Outcome != OutcomeUnconfirmed || r.SessionSentAs != "Authorization:Bearer " {
+		t.Fatalf("성공 없는 계정 첫 로그인: %+v", r)
+	}
 	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("alpha"))); got != "" {
 		t.Fatalf("성공 없는 계정의 미확인 세션을 귀속함 %q", got)
+	}
+	// 미확인끼리는 서로 물려주지 않는다.
+	againA := login("user1@owned.test", "alpha-pass-1")
+	p = tr.Prepare(againA, true)
+	tr.Complete(p, "6", againA, jsonResp(`{"auth_token":"`+tok("alpha2")+`"}`))
+	tr.Observe(get("/users/v1/books/a2", "Authorization", "Bearer "+tok("alpha2")), jsonResp(`{"book":"a2"}`))
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("alpha2"))); got != "" {
+		t.Fatalf("미확인 로그인에서 방식을 물려받음 %q", got)
+	}
+	// 뒤에 성공한 로그인은 그보다 앞선 미확인 세션에 방식을 물려주지 않는다("그 뒤 새 로그인"만).
+	thirdA := login("user1@owned.test", "alpha-pass-1")
+	p = tr.Prepare(thirdA, true)
+	tr.Complete(p, "7", thirdA, jsonResp(`{"auth_token":"`+tok("alpha3")+`"}`))
+	tr.Observe(get("/users/v1/me", "Authorization", "Bearer "+tok("alpha3")), jsonResp(`{"data":{}}`))
+	if r := rec.last("exploration-7"); r.Outcome != OutcomeSucceeded {
+		t.Fatalf("A 세 번째 로그인 대조: %+v", r)
+	}
+	if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok("alpha3"))); got != "tester-a" {
+		t.Fatalf("A 성공 세션 귀속: %q", got)
+	}
+	for _, old := range []string{"alpha", "alpha2"} {
+		if got := tr.AccountOf(hdr("Authorization", "Bearer "+tok(old))); got != "" {
+			t.Fatalf("뒤 성공이 앞선 미확인 세션 %s에 물려줌 %q", old, got)
+		}
 	}
 }
 
