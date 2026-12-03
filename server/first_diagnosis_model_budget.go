@@ -81,6 +81,9 @@ type FirstDiagnosisModelBudget struct {
 	rejectedCall func(*firstDiagnosisModelCall) bool
 	// overflowCall은 호출이 context 초과 거부로 끝났는지 본다(시험이 바꿔 끼운다). nil이면 호출 칸의 표시다.
 	overflowCall func(*firstDiagnosisModelCall) bool
+	// responseRejectedCall은 transport가 이 호출의 응답을 모델 출력 계약 위반으로 버렸는지 본다(시험이 바꿔 끼운다). nil이면
+	// 호출 칸의 검사 이름·응답 모양이다.
+	responseRejectedCall func(*firstDiagnosisModelCall) *agent.OpenRouterResponseRejected
 	// timedOutCall은 호출이 시간 상한에 끊겼는지 본다(시험이 바꿔 끼운다). nil이면 호출 칸의 표시다.
 	timedOutCall func(*firstDiagnosisModelCall) bool
 	// guard는 이 회차 모델 입력의 보호 값 목록이다(보내기 전 검사, model_input_guard.go). 늘 있다.
@@ -139,6 +142,22 @@ func (b *FirstDiagnosisModelBudget) callContextOverflow(call *firstDiagnosisMode
 		return b.overflowCall(call)
 	}
 	return call != nil && call.result != nil && call.result().ContextOverflow
+}
+
+// callResponseRejected는 transport가 이 호출의 응답을 모델 출력 계약 위반으로 버렸으면 그 사유로 만든 오류다(호출 칸의
+// 검사 이름·응답 모양). 아니면 nil이다.
+func (b *FirstDiagnosisModelBudget) callResponseRejected(call *firstDiagnosisModelCall) *agent.OpenRouterResponseRejected {
+	if b != nil && b.responseRejectedCall != nil {
+		return b.responseRejectedCall(call)
+	}
+	if call == nil || call.result == nil {
+		return nil
+	}
+	r := call.result()
+	if r.ResponseCheck == "" || r.ResponseShape == nil {
+		return nil
+	}
+	return agent.NewOpenRouterResponseRejected(r.ResponseCheck, *r.ResponseShape)
 }
 
 // callTimedOut은 이 호출이 시간 상한에 끊겼는지다(OpenRouter transport가 호출 칸에 남긴 고정 표시).

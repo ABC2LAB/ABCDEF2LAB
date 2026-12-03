@@ -490,6 +490,10 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		// (P3 결정안 C06 보완). JSON 깨짐·모델/제공자 불일치·사용량 없음·예약 초과는 위에서 그대로 막는다.
 		failureReason = "response_invalid"
 		diagnostic.ReasonCode, diagnostic.ResponseCheck, diagnostic.ResponseShape, diagnostic.ProviderName = "response_invalid", check, &shape, rejectedBy
+		if openRouterModelOutputCheck(check) {
+			// 모델 출력 계약 위반은 호출 칸에 검사 이름·모양을 남긴다. 모델 예산이 같은 요청 대신 고칠 점을 붙여 다시 묻는다.
+			slot.responseRejected(check, shape)
+		}
 		transient = true
 		return nil, ErrOpenRouterPolicy
 	}
@@ -501,6 +505,16 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 // SDK의 빈 인수 자동 보정을 거치기 전에 도구 호출의 원문 계약을 검증한다.
+// openRouterModelOutputCheck는 검사 이름이 모델 출력의 도구 호출 계약 위반(고칠 점을 알려 다시 물을 수 있는 것)인지다.
+// 응답·선택지 error와 finish_reason 이상은 제공자 쪽 실패일 수 있어 넣지 않는다(지금처럼 다시 보낸다).
+func openRouterModelOutputCheck(check string) bool {
+	switch check {
+	case "tool_id_invalid", "tool_type_invalid", "tool_unknown", "tool_args_invalid", "finish_tool_mismatch":
+		return true
+	}
+	return false
+}
+
 func validOpenRouterWireTools(data, rawTools []byte) bool {
 	check, _, _ := inspectOpenRouterWireResponse(data, rawTools)
 	return check == ""

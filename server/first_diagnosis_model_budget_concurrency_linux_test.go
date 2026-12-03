@@ -471,6 +471,96 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 			})
 		}
 	})
+	t.Run("transport_rejected_response_corrected_not_repeated", func(t *testing.T) {
+		// transport 층이 버린 응답(도구 호출 계약 위반, 호출 칸의 검사 이름·모양)도 agent 층이 버린 응답처럼 같은 요청을 다시
+		// 보내지 않고 고칠 점을 붙여 바로 다시 묻는다(12/3 NodeGoat 19:14:50Z: tool_unknown 뒤 2초 쉬고 같은 요청이 그대로
+		// 나감). 칸이 빈 일시 오류(429·5xx·연결 실패)는 지금처럼 같은 요청을 다시 보낸다.
+		rejectedByTransport := errors.New("synthetic transport-rejected response")
+		transient := errors.New("synthetic transport failure")
+		unknown := agent.NewOpenRouterResponseRejected("tool_unknown", diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: diagnosticlog.UnregisteredToolName}}})
+		for _, tc := range []struct {
+			name    string
+			script  []error
+			notes   []string
+			sent    int
+			fast    bool
+			success bool
+		}{
+			{"corrected", []error{rejectedByTransport, nil}, []string{"", unknown.Correction()}, 1, false, true},
+			{"same_problem_stops", []error{rejectedByTransport, rejectedByTransport, nil}, []string{"", unknown.Correction()}, 1, false, false},
+			{"transient_resends_same", []error{transient, nil}, []string{"", ""}, 0, true, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				log, err := diagnosticlog.Create(t.TempDir(), "run", 42, "synthetic-run")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(diagnosticlog.WithRole(diagnosticlog.With(f.Context, log), "worker"))
+				defer cancel()
+				b, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 4, InputTokens: 4 * 65536, OutputTokens: 4 * 128}, 65536, 128, noop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// 버린 응답 뒤에는 기다리지 않아야 한다: 일시 오류 간격을 한 시간으로 두면 기다린 순간 시험이 시간 초과로 걸린다.
+				b.retryDelays = []time.Duration{time.Hour, time.Hour}
+				if tc.fast {
+					b.retryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+				}
+				scripted := &budgetScriptedProvider{script: tc.script, usage: knownUsage}
+				b.responseRejectedCall = func(*firstDiagnosisModelCall) *agent.OpenRouterResponseRejected {
+					if errors.Is(scripted.script[len(scripted.requests)-1], rejectedByTransport) {
+						return unknown
+					}
+					return nil
+				}
+				err = budgetAwaitResult(t, call(ctx, wrap(t, b, scripted)))
+				if (err == nil) != tc.success || len(scripted.requests) != len(tc.notes) {
+					t.Fatalf("err=%v calls=%d", err, len(scripted.requests))
+				}
+				seen := map[string]bool{}
+				for i, req := range scripted.requests {
+					want := "owned synthetic request"
+					if tc.notes[i] != "" {
+						want += "\n\n" + tc.notes[i]
+					}
+					if last := req.Messages[len(req.Messages)-1].Text(); len(req.Messages) != len(syntheticRequest.Messages) || last != want {
+						t.Fatalf("request %d last message = %q", i, last)
+					}
+					raw, _ := json.Marshal(req)
+					if seen[string(raw)] && !tc.fast {
+						t.Fatalf("request %d repeats an earlier request after a transport rejection", i)
+					}
+					seen[string(raw)] = true
+				}
+				if err := log.Close(); err != nil || log.Incomplete() {
+					t.Fatal("diagnostic log", err)
+				}
+				raw, err := os.ReadFile(log.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				sent := 0
+				for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					var e diagnosticlog.Event
+					if line == "" {
+						continue
+					}
+					if json.Unmarshal([]byte(line), &e) != nil {
+						t.Fatal("bad log line")
+					}
+					if e.Event == "model_response_correction_sent" {
+						sent++
+						if e.ReasonCode != "tool_unknown" || e.Role != "worker" {
+							t.Fatalf("correction event %+v", e)
+						}
+					}
+				}
+				if sent != tc.sent {
+					t.Fatalf("correction events sent=%d", sent)
+				}
+			})
+		}
+	})
 	t.Run("rate_limited_retried_longer", func(t *testing.T) {
 		// 요청 한도(429)로 처리되지 않은 호출은 더 긴 간격표로 더 여러 번 다시 보낸다. 실패 셋 뒤 넷째 시도가 성공한다
 		// (짧은 간격표면 둘까지만 다시 보내 실패로 끝난다).

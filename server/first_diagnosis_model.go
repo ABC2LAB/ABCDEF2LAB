@@ -265,9 +265,14 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), sendReq)
 		timedOut = callErr != nil && call.Err() == nil && budget.callTimedOut(reserved)
 		var discarded *agent.OpenRouterResponseRejected
-		if callErr != nil && errors.As(callErr, &discarded) {
+		switch {
+		case callErr != nil && errors.As(callErr, &discarded):
 			rejection = discarded
-		} else {
+		case callErr != nil:
+			// transport 층이 버린 응답(도구 호출 계약 위반)도 같은 안내 경로로 다시 묻는다(12/3 NodeGoat: tool_unknown 뒤 같은
+			// 요청이 그대로 다시 나감). 제공자 일시 오류(429·5xx·연결 실패)는 칸이 비어 지금처럼 다시 보낸다.
+			rejection = budget.callResponseRejected(reserved)
+		default:
 			rejection = nil
 		}
 		if rejection != nil {
