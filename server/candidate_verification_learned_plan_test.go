@@ -48,6 +48,36 @@ func TestSelectedCandidateHistoryAcceptsAuthFailureReasons(t *testing.T) {
 			}
 		}
 	}
+	// 대조 전 로그인 경로 리다이렉트는 단계 6·7 실패 사유다. 대조 미성립은 실행 결속이 있는 단계 7에서만 받는다.
+	for _, step := range []int{6, 7} {
+		row.Latest.Reason = CandidateFirstReadLoginRedirect
+		if err := validateCandidateVerificationAttempt(row, step, binding, candidate, report.CandidateAssessment{}); err != nil {
+			t.Errorf("step %d login redirect rejected: %v", step, err)
+		}
+	}
+	row.Latest.Reason = CandidateAuthContrastMissing
+	if validateCandidateVerificationAttempt(row, 7, binding, candidate, report.CandidateAssessment{}) == nil {
+		t.Error("contrast missing without execution binding accepted")
+	}
+	bound := binding
+	bound.FollowupTask, bound.RunRef = sql.NullInt64{Int64: 99, Valid: true}, sql.NullString{String: "followup-run", Valid: true}
+	unconfirmed := row
+	unconfirmed.Latest.ExecutionRef = "followup-run"
+	unconfirmed.Latest.Sources = json.RawMessage(`[{"call_ref":"c","attempt_ref":"a","observation_digest":"d"}]`)
+	sum := sha256.Sum256(unconfirmed.Latest.Sources)
+	unconfirmed.Latest.SourcesDigest = hex.EncodeToString(sum[:])
+	if err := validateCandidateVerificationAttempt(unconfirmed, 7, bound, candidate, report.CandidateAssessment{}); err != nil {
+		t.Errorf("contrast missing with sources rejected: %v", err)
+	}
+	for _, step := range []int{6, 8} {
+		if validateCandidateVerificationAttempt(unconfirmed, step, bound, candidate, report.CandidateAssessment{}) == nil {
+			t.Errorf("contrast missing accepted at step %d", step)
+		}
+	}
+	unconfirmed.Latest.Reason = "candidate_auth_failed"
+	if validateCandidateVerificationAttempt(unconfirmed, 7, bound, candidate, report.CandidateAssessment{}) == nil {
+		t.Error("other failure with sources accepted")
+	}
 	row.Latest.Reason = "arbitrary_failure"
 	if validateCandidateVerificationAttempt(row, 6, binding, candidate, report.CandidateAssessment{}) == nil {
 		t.Fatal("unknown failure reason accepted")
@@ -58,6 +88,10 @@ func TestSelectedCandidateHistoryAcceptsAuthFailureReasons(t *testing.T) {
 var testVerifiedRef = strings.Repeat("7", 64)
 
 func learnedPlanFixture(now time.Time, a *CandidateLLMAuthPreparation) (CandidateLLMPlan, diagnosisprep.Input, diagnosisprep.Scope, diagnosisprep.ProductTarget) {
+	if a != nil {
+		copied := *a
+		a = &copied
+	}
 	approved := now.Add(-time.Minute)
 	origin := "https://synthetic.test:9443"
 	target := diagnosisprep.ProductTarget{ID: "owned-target", Origin: origin, State: "approved", Revision: 3,
@@ -72,6 +106,11 @@ func learnedPlanFixture(now time.Time, a *CandidateLLMAuthPreparation) (Candidat
 		ApprovedAt: approved, ExpiresAt: now.Add(10 * time.Minute), DurationSeconds: 90, MaxRequests: 1 + CandidateLLMAuthRequests(a),
 		AuthPreparation: a,
 		Actions:         []CandidateLLMPlanAction{{Purpose: "Repeat authenticated read", Method: "GET", ExactPath: "/rest/items"}}}
+	if a != nil && a.Kind != "" {
+		// 학습 로그인 계획은 인증 대조 요청 상한(서로 다른 GET URL 수)을 싣고 총상한에 더한다(§1, 2026-12-04).
+		a.ContrastRequests = CandidateContrastRequests(plan.Actions)
+		plan.MaxRequests += a.ContrastRequests
+	}
 	return plan, diagnosisprep.Input{TargetURL: origin + "/rest/items"}, scope, target
 }
 
@@ -116,7 +155,7 @@ func TestSelectedLLMPlanV1DigestUnchanged(t *testing.T) {
 	var anonymous = plan
 	anonymous.AccountRef, anonymous.AuthPreparation, anonymous.MaxRequests = "", nil, 1
 	encoded, _ := json.Marshal(anonymous)
-	for _, key := range []string{"kind", "prep_method", "prep_path", "requests", "trust", "auth_preparation"} {
+	for _, key := range []string{"kind", "prep_method", "prep_path", "requests", "trust", "auth_preparation", "contrast_requests"} {
 		if strings.Contains(string(encoded), `"`+key+`"`) {
 			t.Fatalf("익명 v1 계획에 새 칸 %s가 생김", key)
 		}
@@ -190,6 +229,14 @@ func TestSelectedLearnedPlanStillApprovedRechecksPreparation(t *testing.T) {
 			p.AuthPreparation.ExactPath = "/api/account/delete"
 		},
 		"budget mismatch": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) { p.MaxRequests-- },
+		"budget without contrast": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) {
+			p.MaxRequests -= p.AuthPreparation.ContrastRequests
+			p.AuthPreparation.ContrastRequests = 0
+		},
+		"contrast above distinct get urls": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) {
+			p.AuthPreparation.ContrastRequests++
+			p.MaxRequests++
+		},
 		"unplanned prep": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) {
 			p.AuthPreparation.Requests, p.AuthPreparation.PrepMethod, p.AuthPreparation.PrepPath = 1, "", ""
 			p.MaxRequests--
@@ -212,6 +259,11 @@ func TestSelectedLearnedPlanStillApprovedRechecksPreparation(t *testing.T) {
 		"v2 version with configured": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) {
 			p.AuthPreparation = &CandidateLLMAuthPreparation{Method: "POST", ExactPath: "/api/login", LoginDigest: strings.Repeat("d", 64)}
 			p.MaxRequests = 2
+		},
+		"configured with contrast": func(p *CandidateLLMPlan, _ *diagnosisprep.Input, _ *diagnosisprep.ProductTarget) {
+			p.Version = candidateLLMPlanV1
+			p.AuthPreparation = &CandidateLLMAuthPreparation{Method: "POST", ExactPath: "/api/login", LoginDigest: strings.Repeat("d", 64), ContrastRequests: 1}
+			p.MaxRequests = 3
 		},
 		"target reapproved": func(_ *CandidateLLMPlan, _ *diagnosisprep.Input, t *diagnosisprep.ProductTarget) { t.Revision++ },
 	} {
@@ -323,7 +375,8 @@ func TestSelectedCandidateLearnedLoginFixture(t *testing.T) {
 			{"error": "candidate_learned_login_unusable", "reason": "login_attempts_exhausted"},
 			{"error": "verification_plan_changed"},
 		},
-		"execution_failure_reasons": []string{"candidate_auth_preparation_changed", "candidate_auth_failed", "candidate_auth_result_unknown", "candidate_auth_not_sent"},
+		"execution_failure_reasons": []string{"candidate_auth_preparation_changed", "candidate_auth_failed", "candidate_auth_result_unknown", "candidate_auth_not_sent",
+			CandidateFirstReadLoginRedirect, CandidateAuthContrastMissing},
 	}
 	raw, err := json.MarshalIndent(fixture, "", "  ")
 	if err != nil {

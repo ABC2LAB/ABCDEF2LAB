@@ -91,6 +91,10 @@ type CandidateLLMAuthPreparation struct {
 	Requests    int    `json:"requests,omitempty"`
 	Trust       string `json:"trust,omitempty"`
 	VerifiedRef string `json:"verified_ref,omitempty"`
+	// ContrastRequests는 학습 로그인 실행의 인증 대조 요청 상한이다(docs/contracts/selected-candidate-learned-login.md §4-1).
+	// 세션을 실어 '열림'인 계획 GET과 같은 URL로 세션 없는 GET을 URL마다 하나, 서로 다른 GET URL 수만큼(최대 3) 보낸다.
+	// 로그인 설정(9칸) 계획에는 없다.
+	ContrastRequests int `json:"contrast_requests,omitempty"`
 }
 
 const (
@@ -138,6 +142,31 @@ func CandidateLLMAuthRequests(a *CandidateLLMAuthPreparation) int {
 		return 1
 	}
 	return a.Requests
+}
+
+// candidateLLMMaxContrastRequests는 학습 로그인 실행의 인증 대조 요청 상한이다(모델 로그인 계약 §4의 시도당 대조 URL 기본
+// 3과 같음, 2026-12-04 사용자 결정).
+const candidateLLMMaxContrastRequests = 3
+
+// CandidateContrastRequests는 계획 행동에서 대조 요청 상한을 센다: 서로 다른 GET URL(경로·질의 값) 수, 최대 3이다. HEAD는
+// 본문·대조 규칙이 없어 세지 않는다.
+func CandidateContrastRequests(actions []CandidateLLMPlanAction) int {
+	seen := map[string]bool{}
+	for _, action := range actions {
+		if action.Method == http.MethodGet {
+			seen[action.ExactPath+"?"+selectedActionQuery(action.Query)] = true
+		}
+	}
+	return min(len(seen), candidateLLMMaxContrastRequests)
+}
+
+// CandidateLLMPlanRequests는 승인 계획의 실행당 총 요청 상한이다: 행동 + 인증 준비 요청 + 인증 대조 요청.
+func CandidateLLMPlanRequests(p CandidateLLMPlan) int {
+	total := len(p.Actions) + CandidateLLMAuthRequests(p.AuthPreparation)
+	if p.AuthPreparation != nil {
+		total += p.AuthPreparation.ContrastRequests
+	}
+	return total
 }
 
 // CandidateLearnedAuthPreparation은 학습 방법에서 v2 계획의 인증 준비 구조를 만든다. 방법을 재현할 수 없거나 출처 수준이
@@ -253,17 +282,18 @@ func candidateLLMPlanStillApproved(now time.Time, p CandidateLLMPlan, original d
 		p.TargetID != target.ID || p.TargetRevision != target.Revision || p.Origin != target.Origin || p.ApprovedAt != target.ApprovedAt ||
 		target.State != "approved" || !now.Before(p.ExpiresAt) || !now.Before(target.ExpiresAt) || !now.Before(scope.ExpiresAt) ||
 		scope.TargetRef != target.ID || scope.Origin != target.Origin || !slices.Equal(p.ExcludedPaths, expectedExcluded) ||
-		len(p.Actions) < 1 || len(p.Actions) > 3 || p.MaxRequests != len(p.Actions)+CandidateLLMAuthRequests(p.AuthPreparation) || p.DurationSeconds != 90 ||
+		len(p.Actions) < 1 || len(p.Actions) > 3 || p.MaxRequests != CandidateLLMPlanRequests(p) || p.DurationSeconds != 90 ||
 		(p.AccountRef == "") != (p.AuthPreparation == nil) {
 		return false
 	}
 	// v1은 로그인 설정(9칸) 인증 준비만, v2는 학습 로그인 인증 준비만 담는다. 저장된 v1 계획의 의미·digest는 그대로다.
 	learned := p.AuthPreparation != nil && p.AuthPreparation.Kind != ""
-	if p.Version == candidateLLMPlanV2 != learned || learned && !candidateLearnedPreparationApproved(*p.AuthPreparation, p.ExcludedPaths, target) {
+	if p.Version == candidateLLMPlanV2 != learned || learned && !candidateLearnedPreparationApproved(*p.AuthPreparation, p.ExcludedPaths, target) ||
+		learned && p.AuthPreparation.ContrastRequests != CandidateContrastRequests(p.Actions) {
 		return false
 	}
 	if p.AuthPreparation != nil && !learned && (p.AuthPreparation.PrepMethod != "" || p.AuthPreparation.PrepPath != "" || p.AuthPreparation.Requests != 0 ||
-		p.AuthPreparation.Trust != "" || p.AuthPreparation.VerifiedRef != "") {
+		p.AuthPreparation.Trust != "" || p.AuthPreparation.VerifiedRef != "" || p.AuthPreparation.ContrastRequests != 0) {
 		return false
 	}
 	if p.AuthPreparation != nil && (p.AuthPreparation.Method != "POST" || !validSelectedExactPath(p.AuthPreparation.ExactPath) ||
@@ -399,6 +429,10 @@ func makeCandidateLLMPlan(now time.Time, candidate db.DiagnosticCandidate, origi
 	for _, proposal := range analysis.Proposal.Actions {
 		p.Actions = append(p.Actions, CandidateLLMPlanAction{Purpose: proposal.Purpose, Method: proposal.Method, ExactPath: proposal.PathHint,
 			Kind: proposal.Kind, Query: proposal.Query, Headers: proposal.Headers})
+	}
+	if p.AuthPreparation != nil && p.AuthPreparation.Kind != "" {
+		p.AuthPreparation.ContrastRequests = CandidateContrastRequests(p.Actions)
+		p.MaxRequests += p.AuthPreparation.ContrastRequests
 	}
 	comparableReproduction := false
 	for _, action := range p.Actions {
