@@ -92,6 +92,9 @@ const (
 	maxSessionNames     = 16
 	maxOpenedPerAttempt = 64
 	maxAnonURLs         = 4096
+	// maxAnonCookieValues는 세션 없는 응답이 준 쿠키 이름·값을 세는 표의 상한이다. 다 차면 새 값은 세지 않는다(이미 센 값은
+	// 계속 센다). 세션 없는 요청마다 새 세션 쿠키를 주는 대상(saveUninitialized)은 값마다 한 번씩이라 공통 쿠키가 아니다.
+	maxAnonCookieValues = 4096
 	maxRecentBodies     = 32
 	// MaxObservedBodyBytes는 경계가 판정기에 넘기는 응답 본문 앞부분 상한이다(로그인 화면·토큰 칸 판정용).
 	MaxObservedBodyBytes = 64 << 10
@@ -275,20 +278,22 @@ func (t *Tracker) Result(p Plan) (Result, bool) {
 
 // Tracker는 회차·단계 하나의 로그인 시도 판정기다. 세션 값과 질의 값은 이 메모리에만 있고 회차가 끝나면 버린다.
 type Tracker struct {
-	mu             sync.Mutex
-	cfg            Config
-	attempts       []*attempt
-	failures       map[string]int
-	state          map[string]string
-	loginPaths     map[string]bool
-	anon           map[string][]observation
-	anonCookies    map[string]bool
-	sessionHeaders map[string]bool
-	recent         []recentBody
-	recentSources  []sourceResponse
-	pending        []Probe
-	obsSeq         int
-	n              int
+	mu          sync.Mutex
+	cfg         Config
+	attempts    []*attempt
+	failures    map[string]int
+	state       map[string]string
+	loginPaths  map[string]bool
+	anon        map[string][]observation
+	anonCookies map[string]bool
+	// anonCookieValues는 세션 없는 응답이 준 쿠키 이름·값별 횟수다(쿠키 세션 귀속에서 공통 쿠키를 거르려고). 값은 메모리에만 둔다.
+	anonCookieValues map[cookieValue]int
+	sessionHeaders   map[string]bool
+	recent           []recentBody
+	recentSources    []sourceResponse
+	pending          []Probe
+	obsSeq           int
+	n                int
 }
 
 func New(cfg Config) (*Tracker, error) {
@@ -302,7 +307,8 @@ func New(cfg Config) (*Tracker, error) {
 		cfg.Now = time.Now
 	}
 	return &Tracker{cfg: cfg, failures: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
-		anon: map[string][]observation{}, anonCookies: map[string]bool{}, sessionHeaders: map[string]bool{}}, nil
+		anon: map[string][]observation{}, anonCookies: map[string]bool{}, anonCookieValues: map[cookieValue]int{},
+		sessionHeaders: map[string]bool{}}, nil
 }
 
 func urlKey(p, rawQuery string) string {
@@ -657,7 +663,7 @@ func (t *Tracker) AccountOf(h http.Header) string {
 			continue
 		}
 		switch {
-		case a.row.Outcome == OutcomeSucceeded && carriesSession(a, h):
+		case a.row.Outcome == OutcomeSucceeded && t.carriesSessionLocked(a, h):
 		case a.row.Outcome == OutcomeUnconfirmed && t.inheritsConfirmedLocked(a, h):
 		default:
 			continue
@@ -687,28 +693,31 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 		if s.row.SessionSentAs == "cookie" {
 			names = s.confirmedCookies
 		}
-		if carriesSessionAs(a, s.row.SessionSentAs, names, h) {
+		if t.carriesSessionAsLocked(a, s.row.SessionSentAs, names, h) {
 			return true
 		}
 	}
 	return false
 }
 
-// carriesSessionAs는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히 실렸는지
-// 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names)이 모두 a의 값 그대로 실려야 한다. 이름을 모르면(빈 목록) 귀속하지
-// 않는다. 토큰은 확인한 헤더 이름·접두와 정확한 값이다.
-func carriesSessionAs(a *attempt, sentAs string, names []string, h http.Header) bool {
+// carriesSessionAsLocked는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히
+// 실렸는지 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names) 가운데 공통 쿠키(sharedCookieLocked)를 뺀 이름이 모두 a의 값
+// 그대로 실려야 한다. 남는 이름이 없으면(빈 목록·모두 공통) 귀속하지 않는다. 토큰은 확인한 헤더 이름·접두와 정확한 값이다.
+func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h http.Header) bool {
 	if sentAs == "cookie" {
-		if len(names) == 0 {
-			return false
-		}
 		sent := requestCookies(h)
+		own := 0
 		for _, name := range names {
-			if value, ok := a.cookies[name]; !ok || sent[name] != value {
+			value, ok := a.cookies[name]
+			if ok && t.sharedCookieLocked(a, name, value) {
+				continue
+			}
+			if !ok || sent[name] != value {
 				return false
 			}
+			own++
 		}
-		return true
+		return own > 0
 	}
 	header, prefix, ok := strings.Cut(sentAs, ":")
 	if !ok || header == "" || len(names) == 0 {
@@ -731,7 +740,7 @@ func carriesSessionAs(a *attempt, sentAs string, names []string, h http.Header) 
 // 세션도 센다(서버 세션은 살아 있을 수 있다).
 func (t *Tracker) carriesConfirmedLocked(h http.Header, label string) bool {
 	for _, a := range t.attempts {
-		if !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && carriesSession(a, h) {
+		if !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && t.carriesSessionLocked(a, h) {
 			return true
 		}
 	}
@@ -739,13 +748,15 @@ func (t *Tracker) carriesConfirmedLocked(h http.Header, label string) bool {
 }
 
 // carriesSession은 요청 헤더가 성공 대조에서 확인한 방식(session_sent_as)으로 그 시도의 세션을 실었는지 본다.
-func carriesSession(a *attempt, h http.Header) bool {
+func (t *Tracker) carriesSessionLocked(a *attempt, h http.Header) bool {
 	sent := requestCookies(h)
 	// 귀속은 성공 대조에서 확인한 방식으로만 한다(#969 동찬 리뷰 P2). 처음 세션 자리를 찾을 때(carrierLocked)처럼 아무
 	// 헤더에서나 토큰을 찾으면 관계없는 메타데이터 헤더에 토큰 문자열이 든 요청도 그 계정으로 귀속된다.
 	if a.row.SessionSentAs == "cookie" {
+		// 공통 쿠키는 빼고, 남은 쿠키 가운데 하나만 맞아도 귀속한다. 전부 맞기를 요구하면 요청마다 바뀌는 쿠키(CSRF 등)가
+		// 있는 대상에서 귀속이 끊긴다.
 		for name, value := range a.cookies {
-			if sent[name] == value {
+			if sent[name] == value && !t.sharedCookieLocked(a, name, value) {
 				return true
 			}
 		}
@@ -760,6 +771,39 @@ func carriesSession(a *attempt, h http.Header) bool {
 			if v == values[0] {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// cookieValue는 쿠키 이름·값 한 쌍이다.
+type cookieValue struct{ name, value string }
+
+// sharedCookieLocked는 시도 a의 쿠키 name=value가 그 계정만의 것이 아닌지 본다(2026-12-04). 다른 등록 계정의 로그인 시도가
+// 같은 이름·값을 받았거나 실었으면, 또는 세션 없는 응답 둘 이상이 같은 이름·값을 줬으면(대상이 누구에게나 주는 쿠키) 공통
+// 쿠키다. 공통 쿠키만 실은 요청은 그 계정으로 귀속하지 않는다.
+//
+// 다른 계정의 실패한 로그인이 실어 보내기만 한 쿠키(session_source continued)는 공통 근거가 아니다(#1125 윤재상 봇·이동찬
+// P2). 응답이 Set-Cookie 없이 실패하면 그 시도의 쿠키는 모델 쿠키 통에 있던 값(예: A의 세션)일 뿐이고, 실패한 로그인은 서버
+// 세션을 그 계정으로 바꾸지 않는다. 실패 시도라도 대상이 준 쿠키(set_cookie)는 넣는다. 성공·미확인 continued(세션 고정 대상에서
+// 다른 계정이 같은 세션으로 로그인)는 공통으로 본다.
+//
+// 세션 없는 응답이 한 번 준 값은 공통으로 보지 않는다. 세션 고정 대상(로그인 뒤 세션 ID를 바꾸지 않음, 예 NodeGoat)은
+// 세션 없는 응답이 준 세션 쿠키를 로그인 요청이 그대로 실어(session_source continued) 그 값이 로그인 뒤 그 계정의 세션이
+// 되기 때문이다. 같은 대상이 세션 없는 요청마다 새 세션 쿠키를 주면 값마다 한 번이라 공통이 아니다.
+func (t *Tracker) sharedCookieLocked(a *attempt, name, value string) bool {
+	if t.anonCookieValues[cookieValue{name: name, value: value}] >= 2 {
+		return true
+	}
+	for _, b := range t.attempts {
+		if b == a || b.seeded || b.cand.AccountLabel == "" || b.cand.AccountLabel == a.cand.AccountLabel {
+			continue
+		}
+		if b.row.Outcome == OutcomeFailed && b.row.SessionSource == SourceContinued {
+			continue
+		}
+		if v, ok := b.cookies[name]; ok && v == value {
+			return true
 		}
 	}
 	return false
@@ -865,8 +909,12 @@ func (t *Tracker) observeLocked(req Request, resp Response, probe bool) {
 	// 무인증으로 분류되면 안 된다(#969 동찬 리뷰 P2).
 	a, sentAs, tk := t.carrierLocked(req.Header)
 	if a == nil && t.anonymousLocked(req.Header) {
-		for name := range newCookies(resp, t.cfg.Now()) {
+		for name, value := range newCookies(resp, t.cfg.Now()) {
 			t.anonCookies[name] = true
+			key := cookieValue{name: name, value: value}
+			if _, ok := t.anonCookieValues[key]; ok || len(t.anonCookieValues) < maxAnonCookieValues {
+				t.anonCookieValues[key]++
+			}
 		}
 		if hasPasswordInput(resp) {
 			t.loginPaths[p] = true
