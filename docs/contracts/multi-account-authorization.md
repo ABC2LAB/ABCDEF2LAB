@@ -75,7 +75,8 @@
   바꾸는 관리자 기능은 쓰지 말라는 안내가 붙는다.
 - **실제로 그 계정으로 탐색했는지는 모델 주장이 아니라 경계 관찰로 정한다.** 탐색 경계는 승인 대상으로 전달한 요청마다
   `loginattempt.Tracker.SessionOf`로 실은 계정 세션을 정해 계정별 `requests`·`confirmed_requests`(`AccountOf`가 그 계정으로
-  귀속하는 요청: 성공 판정 세션을 확인한 방식으로 실었거나, 같은 모양 다시 로그인 세션을 그 방식으로 실음)·`paths`(서로 다른 정규
+  귀속하는 요청: 성공 판정 세션을 확인한 방식으로 실었거나, 같은 모양 다시 로그인 세션을 그 방식으로 실음. 로그인 성공을 세운
+  그 요청은 집계를 판정보다 먼저 해 확인 요청으로 세지 않는다 — 로그인 직후 한 건만으로 `explored`가 되지 않는다)·`paths`(서로 다른 정규
   경로 수, 상한 1024)·`denied`(401·403)를 센다. 두 계정 세션을 함께 실은 요청은 어느 계정에도 세지 않고 `mixed_sessions`로만
   센다. 여러 계정의 응답에 공통으로 나타난 쿠키·토큰과 세션 없는 응답이 여러 번 준 쿠키는 계정 귀속 근거로 쓰지 않는다. 값·경로
   원문은 없다.
@@ -105,6 +106,11 @@
   고정 값: none·authorization·cookie·authorization_and_cookie·custom·unknown)와 `request_account_ref`(보호 계정 판 참조
   `CandidateAccountRevision(label, credential_sha256)`)를 더한다. 값은 진단 관찰(`HTTPObservation`)을 만들 때 같은 계산으로 정한 것이고
   (`e2proxy.AttemptObserver`), 전달을 시도하지 않은 시도에는 없다. 알 수 없는 자격 헤더·섞인 세션은 한 계정으로 귀속하지 않는다.
+  표준 전송·조건·Fetch Metadata 헤더(`Content-Length`·`Origin`·`Referer`·`If-*`·`Sec-Fetch-*`·`X-Requested-With` 등)는 known이다.
+  그 밖의 `X-*`(예: `X-CSRF-Token`·`X-XSRF-TOKEN`)를 함께 보낸 요청은 `unknown`이 되어 귀속하지 않는다. 그런 헤더를 쓰는 대상에서는
+  계정에 귀속된 관찰이 줄어, 선택 후보 검증이 계정 결속 원본으로 쓸 수 있는 후보도 줄 수 있다(귀속 오류보다 미귀속을 고른 결과).
+  모델 로그인 회차의 귀속은 판정기(`SessionOf`)가 정한다. 섞인 세션이나 미확인 세션만 실은 요청은 보호 세션 저장소 대조로도
+  넘기지 않는다(`resolveSentAccountRef`).
   평가 회차의 경로 투영 훅(`AttemptPathObserver`)과 행 모양은 그대로다.
 - **조회** `GET /api/tasks/{id}/account-coverage`(관리 중계 허용 경로, 조회 조건 없음, 형식 `jindo.workbench-account-coverage/v1`).
   실행 결속 디렉터리의 기록만 읽는다(결속 계정·역할·재확인, 탐색 요약 v2, 검증된 E② 저널, 시도 기록). 새 송신·모델 호출·판정이 없다.
