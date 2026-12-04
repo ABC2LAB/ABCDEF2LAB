@@ -224,3 +224,79 @@ func NormalizeContext(c Context) Context {
 	}
 	return c
 }
+
+// normalizeObservedTargets는 맥락의 실행 관측 행(source=observed)에 이어진 원문만 그 행 순서대로 한 번씩 남긴다. 모양이 어긋나거나
+// 지시문 모양이면 뺀다. 총량이 MaxObservedTargetsBytes를 넘으면 뒤부터 빼고 truncated를 세운다. 다시 돌려도 같은 결과다.
+func normalizeObservedTargets(c Context, targets []ObservedTarget, truncated bool) ([]ObservedTarget, bool) {
+	if len(targets) == 0 {
+		return nil, truncated
+	}
+	byRef := map[string]ObservedTarget{}
+	for _, t := range targets {
+		if _, seen := byRef[t.EvidenceRef]; !seen && t.EvidenceRef != "" && validObservedTarget(t.Target) {
+			if !member(t.Method, "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS") {
+				t.Method = ""
+			}
+			byRef[t.EvidenceRef] = t
+		}
+	}
+	var out []ObservedTarget
+	total := 0
+	for _, o := range c.Observations {
+		t, ok := byRef[o.EvidenceRef]
+		if o.Source != "observed" || !ok {
+			continue
+		}
+		delete(byRef, o.EvidenceRef)
+		if total+len(t.Target) > MaxObservedTargetsBytes {
+			truncated = true
+			continue
+		}
+		total += len(t.Target)
+		out = append(out, t)
+	}
+	return out, truncated
+}
+
+// NormalizeObservedTargets는 저장할 입력도 Build와 같은 순서·상한으로 정리한다.
+func NormalizeObservedTargets(c Context, targets []ObservedTarget, truncated bool) ([]ObservedTarget, bool) {
+	return normalizeObservedTargets(c, targets, truncated)
+}
+
+// validObservedTarget은 E② 요청 대상 원문 모양(e2proxy.ValidRequestTarget과 같은 규칙)에 프롬프트 데이터 규칙(지시문 모양·
+// 역따옴표·역슬래시 없음)을 더한다.
+func validObservedTarget(target string) bool {
+	if target == "" || len(target) > MaxObservedTargetBytes || !utf8.ValidString(target) ||
+		!strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") ||
+		strings.ContainsAny(target, "#`\\") {
+		return false
+	}
+	for _, r := range target {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	// URL 인코딩과 폼의 '+'를 풀어 읽는 모델에도 지시문이 데이터로만 남도록 각 단계의 문장을 검사한다.
+	// E②의 보호 값 검사는 별도로 실행된다. 여기서는 프롬프트 주입 모양만 보수적으로 제외한다.
+	decoded := target
+	for i := 0; i < 8; i++ {
+		form := strings.ReplaceAll(decoded, "+", " ")
+		if instructionLike.MatchString(form) || strings.ContainsAny(form, "`\\") {
+			return false
+		}
+		for _, r := range form {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+				return false
+			}
+		}
+		next, err := url.PathUnescape(decoded)
+		if err != nil {
+			return false
+		}
+		if next == decoded {
+			return true
+		}
+		decoded = next
+	}
+	return false
+}

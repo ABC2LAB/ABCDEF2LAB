@@ -332,12 +332,12 @@ func TestDiagnosticActualHTTPContextPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/orders/{resource}", "Phoenix", "Caddy", "business_logic", "HTTP 상태=200"} {
+	for _, want := range []string{"/orders/{resource}", "Phoenix", "Caddy", "business_logic", "HTTP 상태=200", `"target":"/orders/private-customer?token=synthetic-private","sent":true`} {
 		if !strings.Contains(record.Bundle.AIPrompt, want) {
 			t.Fatalf("missing %s", want)
 		}
 	}
-	for _, secret := range []string{"synthetic-private", "private-customer", "Set-Cookie", "untrusted summary"} {
+	for _, secret := range []string{"Set-Cookie", "untrusted summary"} {
 		if strings.Contains(record.Bundle.AIPrompt, secret) {
 			t.Fatalf("raw material propagated %s", secret)
 		}

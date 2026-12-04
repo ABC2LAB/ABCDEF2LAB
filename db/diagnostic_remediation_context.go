@@ -61,11 +61,17 @@ func diagnosticObservedContext(in *remediation.Input, c DiagnosticCandidate) err
 		ref := "candidate-call-" + c.CallRef + "-" + step
 		component := "route-" + o.RuleRef
 		in.Context.Observations = append(in.Context.Observations, remediation.ContextObservation{Method: o.Method, Component: component, ComponentRole: "unknown", Endpoint: o.Method + " " + o.Endpoint, Observation: o.Summary(), Source: "observed", EvidenceRef: ref, ObservedAt: o.ObservedAt.Format(time.RFC3339Nano), RunID: c.RunRef, CallID: c.CallRef, StepID: step, Truncated: c.OutputTruncated})
-		if path, ok := diagnosticObservedPath(o); ok {
+		if target, sent, ok := diagnosticObservedTarget(o); ok {
+			path := target
+			if !sent {
+				path += diagnosticNotSentLabel
+			}
 			if in.ObservedPaths == nil {
 				in.ObservedPaths = map[string]remediation.ObservedDisplay{}
 			}
 			in.ObservedPaths[ref] = remediation.ObservedDisplay{Path: path, Observation: o.SummaryWithPath(path), Replaces: o.Summary()}
+			// AI 수정 작업용 프롬프트에 싣는 원문(라벨 없이 보낸 여부를 따로 둔다). 정리·상한은 remediation.Build가 한다.
+			in.ObservedTargets = append(in.ObservedTargets, remediation.ObservedTarget{EvidenceRef: ref, Method: o.Method, Target: target, Sent: sent})
 		}
 		for _, tech := range o.Technologies {
 			kind, role := "server", "unknown"
@@ -99,25 +105,31 @@ const diagnosticNotSentLabel = " (보내지 않음)"
 // 통과할 때만 둘을 남긴다. 모양이 어긋나거나 RequestPath와 맞지 않으면 쓰지 않는다(표시는 일반화 경로로 남는다). 대상 값은
 // 가리지 않는다(절대규칙 2, 2026-11-26 DLP 폐기).
 func diagnosticObservedPath(o e2proxy.HTTPObservation) (string, bool) {
+	target, sent, ok := diagnosticObservedTarget(o)
+	if ok && !sent {
+		target += diagnosticNotSentLabel
+	}
+	return target, ok
+}
+
+// diagnosticObservedTarget은 diagnosticObservedPath의 원문과 보낸 여부다(라벨 없음). 옛 RequestPath는 보낸 시도에만 있다.
+func diagnosticObservedTarget(o e2proxy.HTTPObservation) (string, bool, bool) {
 	if target := o.RequestTarget; target != "" {
 		if !e2proxy.ValidRequestTarget(target) || o.ForwardAttempted && !strings.HasPrefix(target, "/") ||
 			o.RequestPath != "" && target != o.RequestPath && !strings.HasPrefix(target, o.RequestPath+"?") {
-			return "", false
+			return "", false, false
 		}
-		if !o.ForwardAttempted {
-			return target + diagnosticNotSentLabel, true
-		}
-		return target, true
+		return target, o.ForwardAttempted, true
 	}
 	path := o.RequestPath
 	if path == "" || !strings.HasPrefix(path, "/") || len(path) > diagnosticObservedPathMaxBytes || strings.ContainsAny(path, "?#\r\n") || !utf8.ValidString(path) {
-		return "", false
+		return "", false, false
 	}
 	sum := sha256.Sum256([]byte(path))
 	if o.RequestPathDigest != hex.EncodeToString(sum[:]) {
-		return "", false
+		return "", false, false
 	}
-	return path, true
+	return path, true, true
 }
 
 // anchor와 finding의 명시 자산 ID만 사용한다. 시간·URL 유사성이나 다른 task의 자산은 합치지 않는다.

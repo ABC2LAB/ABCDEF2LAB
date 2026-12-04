@@ -96,6 +96,11 @@ func TestDiagnosticObservedContextDisplay(t *testing.T) {
 	if _, ok := in.ObservedPaths[in.Context.Observations[2].EvidenceRef]; ok {
 		t.Fatal("원문 없는 관찰에 표시 원문을 만듦")
 	}
+	// 프롬프트용 원문은 라벨 없이 보낸 여부를 따로 둔다.
+	if len(in.ObservedTargets) != 2 || in.ObservedTargets[0] != (remediation.ObservedTarget{EvidenceRef: in.Context.Observations[0].EvidenceRef, Method: "GET", Target: "/api/search?q=a", Sent: true}) ||
+		in.ObservedTargets[1] != (remediation.ObservedTarget{EvidenceRef: in.Context.Observations[1].EvidenceRef, Method: "GET", Target: "/admin?id=1", Sent: false}) {
+		t.Fatalf("프롬프트용 원문: %+v", in.ObservedTargets)
+	}
 	shown := in.Context.WithObservedPaths(in.ObservedPaths)
 	if shown.Observations[0].Observation != obs[0].SummaryWithPath("/api/search?q=a") || shown.Observations[2].Observation != obs[2].Summary() {
 		t.Fatalf("표시 사본: %+v", shown.Observations)
