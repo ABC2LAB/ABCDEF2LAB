@@ -49,7 +49,7 @@ type Input struct {
 	// ObservedPaths는 실행 관측 행(EvidenceRef)마다 E②가 보호 검사를 통과시켜 남긴 실제 요청 경로 원문이다. 화면·보고서
 	// 표시 전용이라 JSON에서 빼서 입력 해시·저장본·모델 입력·재현 단계 결속에 들어가지 않게 한다. 맥락의 Endpoint는
 	// 같은 기능 묶음용 일반화 값 그대로 둔다(그 값으로 묶는 검증·결속이 바뀌지 않게).
-	ObservedPaths map[string]string `json:"-"`
+	ObservedPaths map[string]ObservedDisplay `json:"-"`
 }
 type Bundle struct {
 	Context              Context      `json:"context"`

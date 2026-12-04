@@ -928,13 +928,37 @@ func (c *Call) requestURLDigest(u *url.URL) string {
 	if u.RawQuery != "" {
 		target += "?" + u.RawQuery
 	}
-	// 질의도 경로처럼 URL 인코딩을 풀어 가며 보호 값을 찾는다(#1111 이동찬 P2: `?q=%73ecret…`). 폼 표기의 + 는 공백으로도 본다.
-	if !strings.HasPrefix(target, "/") || !c.diagnosticPathUnprotected(u.EscapedPath()) || !c.diagnosticPathUnprotected(u.RawQuery) ||
-		!c.diagnosticPathUnprotected(strings.ReplaceAll(u.RawQuery, "+", " ")) {
+	if !strings.HasPrefix(target, "/") || !c.requestURLUnprotected(u) {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(requestOrigin(u) + target))
 	return hex.EncodeToString(sum[:])
+}
+
+// requestURLUnprotected는 요청 URL의 경로·질의에 우리 제어 비밀·E③ 표식이 없는지 본다. 질의도 경로처럼 URL 인코딩을 풀어
+// 가며 보호 값을 찾는다(#1111 이동찬 P2: `?q=%73ecret…`). 폼 표기의 + 는 공백으로도 본다.
+func (c *Call) requestURLUnprotected(u *url.URL) bool {
+	if !c.diagnosticPathUnprotected(u.EscapedPath()) || !c.diagnosticPathUnprotected(u.RawQuery) {
+		return false
+	}
+	// 폼의 '+' 표기도 URL 인코딩을 여러 번 푼 매 단계에서 확인한다. 먼저 '+'를 바꾼 뒤 디코딩만 하면
+	// %2B 또는 %252B가 뒤늦게 '+'가 되는 경우의 보호 값을 놓친다.
+	query := u.RawQuery
+	for i := 0; i < 8; i++ {
+		form := strings.ReplaceAll(query, "+", " ")
+		if string(c.e.RedactRecord([]byte(form))) != form {
+			return false
+		}
+		decoded, err := url.PathUnescape(query)
+		if err != nil {
+			return false
+		}
+		if decoded == query {
+			return true
+		}
+		query = decoded
+	}
+	return false
 }
 
 func responseContentType(resp *http.Response) string {

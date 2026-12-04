@@ -51,10 +51,28 @@ type ContextObservation struct {
 
 const UnknownContext = "미확인: 저장소와 승인된 비민감 근거에서 확인 필요"
 
-// WithObservedPaths는 화면·보고서에 내보낼 맥락 사본이다. 실행 관측 행 가운데 paths(EvidenceRef → 실제 요청 경로)에 있는
-// 행에 ObservedEndpoint("<메서드> <경로 원문>")를 붙인다. Endpoint(같은 기능 묶음용 일반화 값)와 원본 c는 바꾸지 않는다.
+// ObservedDisplay는 실행 관측 행 하나의 표시 전용 원문이다(Input.ObservedPaths). 저장 맥락·입력 해시·AI 프롬프트에는 없다.
+type ObservedDisplay struct {
+	// Path는 E②가 남긴 실제 요청 대상 원문이다(보내지 않은 시도는 뒤에 "(보내지 않음)").
+	Path string
+	// Observation은 같은 E② 관찰의 요약 글을 Path로 다시 쓴 것이고, Replaces는 저장 맥락에 들어간 일반화 경로 요약 글이다.
+	Observation, Replaces string
+}
+
+// ShownObservation은 저장된 관찰 글 stored의 표시 글이다. stored가 E②가 이 관찰로 만든 일반화 요약(Replaces)과 정확히
+// 같을 때만 원문 경로로 쓴 같은 요약을 돌려준다. 사람이 고친 글·다른 글은 그대로 둔다.
+func (d ObservedDisplay) ShownObservation(stored string) string {
+	if d.Observation != "" && d.Replaces != "" && stored == d.Replaces {
+		return d.Observation
+	}
+	return stored
+}
+
+// WithObservedPaths는 화면·보고서에 내보낼 맥락 사본이다. 실행 관측 행 가운데 paths(EvidenceRef → 표시 원문)에 있는
+// 행에 ObservedEndpoint("<메서드> <경로 원문>")를 붙이고, 관찰 글은 ShownObservation으로 보인다.
+// Endpoint(같은 기능 묶음용 일반화 값)와 원본 c는 바꾸지 않는다.
 // 해시·저장·결속·모델 입력·상충 검사에는 원본을 쓰고 이 사본은 표시에만 쓴다(Input.ObservedPaths).
-func (c Context) WithObservedPaths(paths map[string]string) Context {
+func (c Context) WithObservedPaths(paths map[string]ObservedDisplay) Context {
 	if len(paths) == 0 || len(c.Observations) == 0 {
 		return c
 	}
@@ -62,14 +80,16 @@ func (c Context) WithObservedPaths(paths map[string]string) Context {
 	for i, o := range c.Observations {
 		observations[i] = o
 		observations[i].DependsOn = append([]string(nil), o.DependsOn...)
-		path := paths[o.EvidenceRef]
-		if o.Source != "observed" || path == "" {
+		shown := paths[o.EvidenceRef]
+		if o.Source != "observed" || shown.Path == "" {
 			continue
 		}
+		path := shown.Path
 		if o.Method != "" {
 			path = o.Method + " " + path
 		}
 		observations[i].ObservedEndpoint = path
+		observations[i].Observation = shown.ShownObservation(o.Observation)
 	}
 	c.Observations = observations
 	return c

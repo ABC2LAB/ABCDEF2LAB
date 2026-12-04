@@ -213,6 +213,34 @@ func TestE2DiagnosticCandidateLargeObservation(t *testing.T) {
 	}
 }
 
+func TestE2DiagnosticCandidateBoundedRequestTargets(t *testing.T) {
+	execution, _, binding := e2WorkerFixture(t)
+	const callRef = "many-display-targets"
+	target := "/allowed?x=" + strings.Repeat("&", e2proxy.MaxRequestTargetBytes-len("/allowed?x="))
+	observations := make([]e2proxy.HTTPObservation, 32)
+	for i := range observations {
+		observations[i] = e2proxy.HTTPObservation{Sequence: uint64(i + 1), RequestTarget: target}
+	}
+	state := &e2HTTPToolState{}
+	state.observeDiagnostic(execution, 22, "synthetic", e2runner.Result{Trusted: e2runner.TrustedResult{
+		Execution: execution.SnapshotForIntent(22), Call: e2proxy.CallResult{IntentID: 22, CallRef: callRef, Observations: observations},
+		Classification: "completed",
+	}})
+	observed, ok := state.observations[callRef]
+	if !ok || !observed.Truncated || len(observed.Evidence) > 256<<10 {
+		t.Fatalf("display targets displaced candidate evidence: present=%t truncated=%t bytes=%d", ok, observed.Truncated, len(observed.Evidence))
+	}
+	if observations[31].RequestTarget != target {
+		t.Fatal("candidate capture mutated the original E② result")
+	}
+	store := &candidateMemoryStore{}
+	tool := newE2DiagnosticCandidateTool(store, binding, state)
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"call_ref":"many-display-targets","vulnclass":"XSS","name":"큰 대상 관찰","summary":"합성 자료"}`), nil)
+	if err != nil || result.IsError || len(store.candidates) != 1 {
+		t.Fatalf("candidate lost after bounded capture: %v %s", err, result.Flatten())
+	}
+}
+
 // 실제 통제 HTTP → trusted call → 후보 → 현재 source → 저장 prompt까지의 합성 통합이다.
 // 모델 및 Bash namespace 기동은 이 시험에서 수행하지 않는다.
 func TestDiagnosticActualHTTPContextPipeline(t *testing.T) {
@@ -288,6 +316,17 @@ func TestDiagnosticActualHTTPContextPipeline(t *testing.T) {
 	}
 	if len(source.Context.Observations) != 4 || len(source.Technologies) != 2 || source.Context.Observations[0].Endpoint != "GET /orders/{resource}" || source.VulnClass != "business_logic" {
 		t.Fatalf("context lost: %+v", source)
+	}
+	shown := source.Context.WithObservedPaths(source.ObservedPaths)
+	foundTarget := false
+	for _, row := range shown.Observations {
+		if row.ObservedEndpoint == "GET /orders/private-customer?token=synthetic-private" &&
+			strings.Contains(row.Observation, "/orders/private-customer?token=synthetic-private") {
+			foundTarget = true
+		}
+	}
+	if !foundTarget {
+		t.Fatal("actual E② query target missing from displayed context")
 	}
 	record, err := pg.SaveDiagnosticRemediation(context.Background(), task.ID, entry, source.SourceDigest, nil)
 	if err != nil {
