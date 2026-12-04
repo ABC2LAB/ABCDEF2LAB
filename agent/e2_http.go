@@ -844,7 +844,7 @@ func emitE2HTTPPromptActivity(emit func(db.Activity), reportStage func(string), 
 }
 
 func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.Node, emit func(db.Activity), opts agentcore.Options, input string, execution E2HTTPScope, state *e2HTTPToolState, toolset *ToolSet) (harness.TerminalReason, WriteCounts, error) {
-	session := agentcore.NewSession(opts)
+	session := newAgentSession(opts, sessionStageWorker)
 	defer session.Close()
 	// 오류로 끝난 세션의 결과 줄은 Worker 결과가 정해진 뒤에 남긴다. 화면 문구가 진단 로그 worker_finished 사유와 같아야
 	// 한다(12/2 NodeGoat: 결과 줄은 늘 e2_http_worker_failed, 진단 로그는 e2_http_execution_closure_incomplete로 달랐다).
