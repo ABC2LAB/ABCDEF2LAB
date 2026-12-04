@@ -35,7 +35,9 @@ const (
 	MaxObjectValues = 65536
 	// MaxObjectValuesPerMessage는 본문 하나에서 뽑는 값 개수 상한이다.
 	MaxObjectValuesPerMessage = 4096
-	// MaxObjectValueAccounts는 값 하나에 기억하는 계정 수 상한이다.
+	// MaxObjectValueAccounts는 값 하나에 계정 목록(seenBy·requestedBy·samePage)마다 기억하는 계정 수 상한이다. 넘치면 그 값은
+	// 근거에서 뺀다(saturated): 목록에 못 넣은 계정이 자기 화면에서 본 값을 다른 계정 근거로 싣지 않게(제품은 시험 계정을
+	// diagnosisprep.MaxTargetAccounts까지 허용한다).
 	MaxObjectValueAccounts = 8
 	// MaxObjectValueScanBytes는 본문 하나에서 값을 찾는 앞부분 길이 상한(바이트)이다. 뒷부분 값은 기억하지 않는다(근거를 놓치는
 	// 쪽은 목표가 안 닫히는 쪽이다).
@@ -69,6 +71,9 @@ type objectValueSources struct {
 	samePage []string
 	// requestedBy는 그 값을 요청 URL에 실은 계정이다. 그 계정이 앞서 보낸 URL의 값은 그 계정 요청의 근거에서 뺀다(정적 경로 단어 거르기).
 	requestedBy []string
+	// saturated는 위 계정 목록 하나라도 상한에 닿아 계정을 더 못 넣은 값이다. 어느 계정이 걸러졌어야 하는지 모르므로 이 값은
+	// 누구의 근거도 되지 않는다(놓치는 쪽).
+	saturated bool
 }
 
 type objectValues struct {
@@ -116,6 +121,8 @@ const (
 	// undoDecided는 이미 있던 값의 출처를 이 기록이 정한 것이다(되돌리면 안 정한 상태로).
 	undoDecided
 	undoSeenBy
+	// undoSaturated는 이 기록이 값을 saturated로 바꾼 것이다(되돌리면 false).
+	undoSaturated
 )
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
@@ -161,7 +168,7 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 	refs := map[string]bool{}
 	for _, key := range keys {
 		src := m.seen[key]
-		if src == nil || src.first == "" || src.first == account || containsString(src.requestedBy, account) || containsString(src.samePage, account) ||
+		if src == nil || src.first == "" || src.first == account || src.saturated || containsString(src.requestedBy, account) || containsString(src.samePage, account) ||
 			src.deferred && containsString(src.seenBy, account) {
 			continue
 		}
@@ -222,23 +229,33 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 			}
 			event.undo = append(event.undo, objectValueUndo{key, undoDecided})
 		} else if !url && !event.anonymous && src.decided && src.first != "" && event.account != src.first &&
-			!containsString(src.seenBy, event.account) && len(src.seenBy) < MaxObjectValueAccounts {
-			src.seenBy = append(src.seenBy, event.account)
-			event.undo = append(event.undo, objectValueUndo{key, undoSeenBy})
+			!containsString(src.seenBy, event.account) {
+			m.addAccountLocked(src, key, &src.seenBy, event, undoSeenBy)
 		}
 		switch {
 		case event.anonymous:
 		case url:
-			if !containsString(src.requestedBy, event.account) && len(src.requestedBy) < MaxObjectValueAccounts {
-				src.requestedBy = append(src.requestedBy, event.account)
-				event.undo = append(event.undo, objectValueUndo{key, undoRequestedBy})
+			if !containsString(src.requestedBy, event.account) {
+				m.addAccountLocked(src, key, &src.requestedBy, event, undoRequestedBy)
 			}
 		case src.first != "" && event.account != src.first &&
 			(event.page == src.firstPage || event.shape != ([sha256.Size]byte{}) && event.shape == src.firstShape) &&
-			!containsString(src.samePage, event.account) && len(src.samePage) < MaxObjectValueAccounts:
-			src.samePage = append(src.samePage, event.account)
-			event.undo = append(event.undo, objectValueUndo{key, undoSamePage})
+			!containsString(src.samePage, event.account):
+			m.addAccountLocked(src, key, &src.samePage, event, undoSamePage)
 		}
+	}
+}
+
+// addAccountLocked는 계정 목록에 계정을 더한다. 상한에 닿아 못 더하면 값을 saturated로 바꾼다.
+func (m *objectValues) addAccountLocked(src *objectValueSources, key [sha256.Size]byte, list *[]string, event *objectValueEvent, kind uint8) {
+	if len(*list) < MaxObjectValueAccounts {
+		*list = append(*list, event.account)
+		event.undo = append(event.undo, objectValueUndo{key, kind})
+		return
+	}
+	if !src.saturated {
+		src.saturated = true
+		event.undo = append(event.undo, objectValueUndo{key, undoSaturated})
 	}
 }
 
@@ -261,6 +278,8 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 			src.decided, src.first, src.firstPage, src.firstShape, src.deferred = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}, false
 		case undoSeenBy:
 			src.seenBy = src.seenBy[:len(src.seenBy)-1]
+		case undoSaturated:
+			src.saturated = false
 		}
 	}
 	event.undo = event.undo[:0]
