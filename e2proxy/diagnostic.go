@@ -193,7 +193,9 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		}
 		obs.RequestURLDigest = c.requestURLDigest(req.URL)
 		traffic.accountRef = obs.RequestAccountRef
-		traffic.anonymous = obs.RequestAuthContext == "none"
+		// 귀속할 수 없는 요청도 값의 첫 출처는 비워 둔 채 기억한다. 완전히 건너뛰면 그 값이 나중에
+		// 다른 계정에서 다시 나왔을 때 그 계정을 첫 출처로 잘못 기록한다. 관찰의 unknown 분류는 유지한다.
+		traffic.anonymous = obs.RequestAccountRef == ""
 		traffic.urlComponents = urlObjectComponents(req.URL)
 		traffic.origin = requestOrigin(req.URL)
 		traffic.page = requestPageKey(method, req.URL)
