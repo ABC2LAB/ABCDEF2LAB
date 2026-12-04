@@ -270,8 +270,10 @@ func TestGuardSessionToolsWrapsOnlyHiddenTools(t *testing.T) {
 	if st.isOffered("Bash") {
 		t.Fatal("hidden tool offered")
 	}
-	st.record(nil) // 도구 없는 요청(압축 요약)은 턴 목록을 바꾸지 않는다.
-	if st.isOffered("Bash") {
+	// 도구 없는 요청(대화 압축 요약)은 턴 목록을 바꾸지 않는다. 일반 턴 중 압축이 끼어도 그 턴에 실린 도구는 막지 않는다.
+	st.record([]llm.ToolSchema{{Name: "Bash"}, {Name: "other"}})
+	st.record(nil)
+	if !st.isOffered("Bash") || !st.isOffered("other") {
 		t.Fatal("tool-less request reset the turn list")
 	}
 }
