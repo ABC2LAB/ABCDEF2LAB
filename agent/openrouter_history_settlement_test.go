@@ -21,7 +21,7 @@ func TestOpenRouterHistoryAcceptsCallsToToolsHiddenForSettlement(t *testing.T) {
 		}
 	}
 	settle := llm.CompletionRequest{Tools: []llm.ToolSchema{report}, Messages: history(`{"command":"curl -s http://owned.test/"}`)}
-	if !validOpenRouterHistory(settle) {
+	if !validOpenRouterHistory(t.Context(), settle) {
 		t.Fatal("settlement request with an earlier call to a hidden tool rejected")
 	}
 	for name, req := range map[string]llm.CompletionRequest{
@@ -36,7 +36,7 @@ func TestOpenRouterHistoryAcceptsCallsToToolsHiddenForSettlement(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.BlockToolResult, ToolUseID: "call-1", Content: []llm.ContentBlock{llm.TextBlock("x")}}}},
 		}},
 	} {
-		if validOpenRouterHistory(req) {
+		if validOpenRouterHistory(t.Context(), req) {
 			t.Fatalf("%s accepted", name)
 		}
 	}

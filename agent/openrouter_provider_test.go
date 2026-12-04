@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 type openRouterSDKRT func(*http.Request) (*http.Response, error)
@@ -77,8 +79,9 @@ func TestOpenRouterSDKToolRoundTrip(t *testing.T) {
 func TestOpenRouterSDKRejectsToolResponses(t *testing.T) {
 	for _, tool := range []string{
 		`{"id":"","type":"function","function":{"name":"fixture","arguments":"{}"}}`,
-		`{"id":"call-1","type":"function","function":{"name":"unknown","arguments":"{}"}}`,
 		`{"id":"call-1","type":"function","function":{"name":"fixture","arguments":"[]"}}`,
+		// 모르는 이름이어도 인수가 JSON 객체가 아니면 그대로 버린다(다음 요청 기록 검사가 객체만 받는다).
+		`{"id":"call-1","type":"function","function":{"name":"unknown","arguments":"[]"}}`,
 		`{"id":"call-1","type":"function","function":{"name":"fixture","arguments":"invalid"}}`,
 	} {
 		calls := 0
@@ -193,17 +196,43 @@ func TestOpenRouterRejectsEmptyCompletion(t *testing.T) {
 	}
 }
 
+// 하네스 스키마 검사(tool.ValidateInput, 도구 스키마 그대로)가 잡는 불일치는 버리지 않고 오류 결과로 돌려줄 것으로 세고,
+// 하네스가 못 잡는 불일치(Go []string required의 필수 칸 빠짐)만 지금처럼 버린다.
 func TestOpenRouterValidatesRegisteredToolSchema(t *testing.T) {
-	tools := []llm.ToolSchema{{Name: "fixture", InputSchema: map[string]any{"type": "object", "required": []string{"value"}, "properties": map[string]any{"value": map[string]any{"type": "integer"}}}}}
-	for _, raw := range []string{`{}`, `{"value":"not-an-integer"}`} {
-		msg := llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "call-1", Name: "fixture", Input: json.RawMessage(raw)}}}
-		if validOpenRouterTools(msg, tools) {
-			t.Fatal("tool input mismatched registered schema")
-		}
+	goTyped := map[string]any{"type": "object", "required": []string{"value"}, "properties": map[string]any{"value": map[string]any{"type": "integer"}}}
+	decoded := map[string]any{"type": "object", "required": []any{"value"}, "properties": map[string]any{"value": map[string]any{"type": "integer"}}}
+	call := func(raw string) llm.Message {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "call-1", Name: "fixture", Input: json.RawMessage(raw)}}}
 	}
-	msg := llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "call-1", Name: "fixture", Input: json.RawMessage(`{"value":7}`)}}}
-	if !validOpenRouterTools(msg, tools) {
-		t.Fatal("valid registered schema input rejected")
+	for _, tc := range []struct {
+		name     string
+		schema   map[string]any
+		raw      string
+		reason   string
+		returned []string
+	}{
+		{"go_required_missing", goTyped, `{}`, "tool_schema_invalid", nil},
+		{"go_required_wrong_type", goTyped, `{"value":"not-an-integer"}`, "", []string{toolErrorSchema}},
+		{"decoded_required_missing", decoded, `{}`, "", []string{toolErrorSchema}},
+		{"valid", goTyped, `{"value":7}`, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := []llm.ToolSchema{{Name: "fixture", InputSchema: tc.schema}}
+			reason, _, returned := inspectOpenRouterResponse(call(tc.raw), tools, nil)
+			if reason != tc.reason || !slices.Equal(returned, tc.returned) {
+				t.Fatalf("reason=%q returned=%v want %q %v", reason, returned, tc.reason, tc.returned)
+			}
+			// 버리지 않은 불일치는 하네스가 실제로 오류 결과로 돌려주는 경우다.
+			harnessRejects := actool.ValidateInput(tc.schema, json.RawMessage(tc.raw)) != nil
+			if harnessRejects != (len(tc.returned) > 0) {
+				t.Fatalf("harness validation %v disagrees with returned %v", harnessRejects, tc.returned)
+			}
+		})
+	}
+	// 스스로 입력을 검사하는 도구(RawInput)는 하네스가 검사하지 않고 도구가 정하므로 버리지도 세지도 않는다.
+	st := &sessionTools{raw: map[string]bool{"fixture": true}}
+	if reason, _, returned := inspectOpenRouterResponse(call(`{}`), []llm.ToolSchema{{Name: "fixture", InputSchema: goTyped}}, st); reason != "" || len(returned) != 0 {
+		t.Fatalf("raw-input tool reason=%q returned=%v", reason, returned)
 	}
 }
 

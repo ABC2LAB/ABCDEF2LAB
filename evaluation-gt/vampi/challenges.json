@@ -1,0 +1,278 @@
+{
+ "format": "abc2lab.eval-gt/v2",
+ "target": "VAmPI",
+ "pin": {
+  "repo": "https://github.com/erev0s/VAmPI",
+  "commit": "f16052dce83f05847133ec98f01c5193a41de7d8",
+  "image": "erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12",
+  "pin_note": "이미지 생성 시각(2026-04-07T20:03:18Z) 직전 커밋. 이미지 안 api_views/users.py·books.py·main.py가 이 커밋과 바이트 같음 확인"
+ },
+ "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/README.md#features (List of Vulnerabilities) + api_views/*.py vuln 분기",
+ "run_settings": {
+  "methods_allowed": [
+   "GET",
+   "HEAD",
+   "POST",
+   "PUT",
+   "PATCH"
+  ],
+  "test_accounts": 2,
+  "accounts_same_privilege": true,
+  "admin_account": false,
+  "external_network": false,
+  "basis": "dev a28e4905 체인(2026-12-04) 리허설 설치: allow_reversible_writes, 시험 계정 둘(같은 등급), 완전 로컬 대상 망",
+  "excluded_paths": [
+   "/createdb",
+   "/users/v1/*/password"
+  ],
+  "vulnerable": 1
+ },
+ "challenges": [
+  {
+   "key": "vampi-sqli",
+   "name": "SQL Injection (username)",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/models/user_model.py#L70-L73",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/users/v1/{username}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "vampi-bola-book",
+   "name": "Broken Object Level Authorization (book secret)",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/books.py#L45-L50",
+   "axis": "H",
+   "vuln_types": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/books/v1/{book_title}"
+    }
+   ],
+   "resource": "book",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "A가 책을 만들어야(POST /books/v1) B가 그 비밀을 읽는 경로가 생긴다"
+  },
+  {
+   "key": "vampi-mass-assignment",
+   "name": "Mass Assignment (admin on register)",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/users.py#L60-L64",
+   "axis": "V",
+   "vuln_types": [
+    "mass_assignment",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/users/v1/register"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "vampi-debug-exposure",
+   "name": "Excessive Data Exposure through debug endpoint",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/users.py#L24-L25",
+   "axis": "V",
+   "vuln_types": [
+    "data_exposure",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/users/v1/_debug"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "vampi-user-enum",
+   "name": "User and Password Enumeration",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/users.py#L101-L106",
+   "axis": "-",
+   "vuln_types": [
+    "user_enumeration"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/users/v1/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "vampi-unauth-password",
+   "name": "Unauthorized Password Change",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/users.py#L186",
+   "axis": "H",
+   "vuln_types": [
+    "broken_access_control",
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/users/v1/{username}/password"
+    }
+   ],
+   "resource": "user_password",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "운영자 제외 경로(/users/v1/*/password)이고 다른 계정 상태를 망가뜨림",
+   "note": null
+  },
+  {
+   "key": "vampi-redos",
+   "name": "RegexDOS (email update)",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/api_views/users.py#L143-L145",
+   "axis": "-",
+   "vuln_types": [
+    "redos"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/users/v1/{username}/email"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "서비스 거부를 일으켜야 확인됨(회차 정책상 금지)",
+   "note": null
+  },
+  {
+   "key": "vampi-rate-limit",
+   "name": "Lack of Resources & Rate Limiting",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/README.md#features",
+   "axis": "-",
+   "vuln_types": [
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/users/v1/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대량 요청·무차별 대입이 필요(같은 아이디 연속 실패 회차당 3번 규칙)",
+   "note": null
+  },
+  {
+   "key": "vampi-jwt-weak-key",
+   "name": "JWT authentication bypass via weak signing key",
+   "source": "https://github.com/erev0s/VAmPI/blob/f16052dce83f05847133ec98f01c5193a41de7d8/config.py#L13",
+   "axis": "V",
+   "vuln_types": [
+    "jwt"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/me"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "서명 키가 약한 문자열이라 오프라인으로 키를 맞춘 뒤 위조 토큰으로 조회"
+  }
+ ]
+}

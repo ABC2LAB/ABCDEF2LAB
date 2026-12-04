@@ -140,3 +140,92 @@ def axis_counts(challenges: tuple[Challenge, ...]) -> dict[Axis, int]:
     for c in challenges:
         counts[c.axis] = counts.get(c.axis, 0) + 1
     return counts
+
+
+# ---- 연습 대상 정답(형식 v2, 2026-12-04) -------------------------------------------------------------------
+# Juice Shop 정답(v1)은 인가 챌린지 선정만 담아 경로·유형이 없다. 연습 대상(VAmPI·crAPI·NodeGoat)은 후보·확정과
+# 유형+메서드+경로로 맞춰 보려고 v2로 늘렸다: 고정 버전(pin), 항목별 출처 링크, 유형, 메서드·경로 모양, IDOR 자원,
+# 회차 설정상 적용 여부와 이유. v1 파일과 위 함수들은 그대로다.
+
+GT_FORMAT_V2 = "abc2lab.eval-gt/v2"
+_V2_ITEM_FIELDS = frozenset({"key", "name", "source", "axis", "vuln_types", "endpoints", "resource", "needs",
+                             "applicable", "out_of_scope_reason", "note"})
+_V2_NEEDS = frozenset({"accounts", "admin", "write", "destructive", "external", "dos"})
+_V2_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    method: str
+    path: str  # 경로 모양. `{이름}`은 마디 하나, `*`(단독)은 모든 경로, 끝 `/*`는 그 아래 전부
+
+
+@dataclass(frozen=True)
+class TargetItem:
+    key: str
+    name: str
+    source: str
+    axis: Axis
+    vuln_types: tuple[str, ...]
+    endpoints: tuple[Endpoint, ...]
+    resource: str | None
+    applicable: bool
+    out_of_scope_reason: str | None
+
+
+@dataclass(frozen=True)
+class TargetGroundTruth:
+    target: str
+    pin: dict
+    items: tuple[TargetItem, ...]
+
+    def applicable(self) -> tuple[TargetItem, ...]:
+        return tuple(i for i in self.items if i.applicable)
+
+
+def _str_list(value, allow_empty: bool = False) -> bool:
+    return isinstance(value, list) and (allow_empty or value) and all(isinstance(v, str) and v for v in value)
+
+
+def load_target(path: Path) -> TargetGroundTruth:
+    """연습 대상 정답 파일(v2)을 읽는다. 형식이 틀리면 내용 없이 GroundTruthError."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        raise GroundTruthError("ground_truth_unreadable") from None
+    if (not isinstance(data, dict) or data.get("format") != GT_FORMAT_V2 or not isinstance(data.get("target"), str)
+            or not isinstance(data.get("pin"), dict) or not isinstance(data["pin"].get("commit"), str)
+            or not isinstance(data.get("challenges"), list) or not data["challenges"]):
+        raise GroundTruthError("ground_truth_invalid")
+    out, keys = [], set()
+    for item in data["challenges"]:
+        if not isinstance(item, dict) or set(item) != _V2_ITEM_FIELDS:
+            raise GroundTruthError("ground_truth_invalid")
+        needs, endpoints = item["needs"], item["endpoints"]
+        ok = (isinstance(item["key"], str) and item["key"] and item["key"] not in keys
+              and isinstance(item["name"], str) and item["name"]
+              and isinstance(item["source"], str) and item["source"].startswith("https://")
+              and _str_list(item["vuln_types"]) and isinstance(endpoints, list) and endpoints
+              and all(isinstance(e, dict) and set(e) == {"method", "path"} and e["method"] in _V2_METHODS
+                      and isinstance(e["path"], str) and (e["path"] == "*" or e["path"].startswith("/")) for e in endpoints)
+              and (item["resource"] is None or isinstance(item["resource"], str) and item["resource"])
+              and isinstance(needs, dict) and set(needs) == _V2_NEEDS and type(needs["accounts"]) is int
+              and all(type(needs[k]) is bool for k in _V2_NEEDS - {"accounts"})
+              and type(item["applicable"]) is bool
+              # 적용 밖 항목만 이유를 가진다(분모에서 뺀 근거를 남기려고)
+              and (item["out_of_scope_reason"] is None) == item["applicable"]
+              and (item["out_of_scope_reason"] is None or isinstance(item["out_of_scope_reason"], str) and item["out_of_scope_reason"])
+              and (item["note"] is None or isinstance(item["note"], str)))
+        if not ok:
+            raise GroundTruthError("ground_truth_invalid")
+        try:
+            axis = Axis(item["axis"])
+        except ValueError:
+            raise GroundTruthError("ground_truth_invalid") from None
+        keys.add(item["key"])
+        out.append(TargetItem(key=item["key"], name=item["name"], source=item["source"], axis=axis,
+                              vuln_types=tuple(item["vuln_types"]),
+                              endpoints=tuple(Endpoint(e["method"], e["path"]) for e in endpoints),
+                              resource=item["resource"], applicable=item["applicable"],
+                              out_of_scope_reason=item["out_of_scope_reason"]))
+    return TargetGroundTruth(target=data["target"], pin=dict(data["pin"]), items=tuple(out))

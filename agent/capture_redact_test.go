@@ -51,7 +51,7 @@ func TestCaptureRunWithRedactsBeforeSummaryTruncation(t *testing.T) {
 	redact := func(text string) string { return strings.ReplaceAll(text, secret, "[REDACTED]") }
 	var activities []db.Activity
 	final, _, err := captureRunWith(t.Context(), agentcore.Options{Provider: provider, Tools: []tool.CoreTool{echo},
-		PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "run", redact, func(a db.Activity) {
+		PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "", "run", redact, func(a db.Activity) {
 		activities = append(activities, a)
 	})
 	if err != nil {
@@ -145,7 +145,7 @@ func TestCaptureRunWithResultDisplayHidesProtectedError(t *testing.T) {
 	redact := func(text string) string { return strings.ReplaceAll(text, secret, "[REDACTED]") }
 	var activities []db.Activity
 	_, _, err := captureRunWith(t.Context(), agentcore.Options{Provider: provider, PermissionMode: permission.ModeBypass,
-		WorkingDir: t.TempDir(), MaxTurns: 1}, "run", redact, func(a db.Activity) { activities = append(activities, a) })
+		WorkingDir: t.TempDir(), MaxTurns: 1}, "", "run", redact, func(a db.Activity) { activities = append(activities, a) })
 	// 반환 오류는 호출자 몫이라 원문 그대로다.
 	if err == nil || !strings.Contains(err.Error(), secret) {
 		t.Fatalf("returned error changed: %v", err)
