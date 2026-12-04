@@ -321,7 +321,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			}
 		}
 		w.paragraph("Heading3", "저장된 실제 증거")
-		w.paragraph("Code", e.PublicEvidence())
+		w.paragraph("Code", e.Evidence)
 		w.paragraph("Heading2", "③ 보안 조치")
 		w.paragraph("Normal", e.Remediation)
 		if b := e.RemediationBundle; b != nil {
@@ -432,7 +432,7 @@ func (w *diagnosticWord) remediationContext(b *remediation.Bundle) {
 	for _, o := range c.Observations {
 		w.paragraph("Heading3", "보존된 원본 맥락 · "+remediationSourceLabel(o.Source))
 		w.paragraph("Caption", "근거 "+o.EvidenceRef+" · 관측 시각 "+o.ObservedAt+" · 실행 "+o.RunID+" · 호출 "+o.CallID+" · 단계 "+o.StepID+" · 선행 단계 "+strings.Join(o.DependsOn, ", "))
-		w.table([][]string{{"컴포넌트 / 역할", o.Component + " / " + o.ComponentRole}, {"기능·엔드포인트", o.Endpoint}, {"재현 전제", o.Prerequisites}, {"관측·추정 내용", o.Observation}, {"유지할 정상 동작", o.ExpectedBehavior}, {"차단할 취약 동작", o.ProhibitedBehavior}})
+		w.table([][]string{{"컴포넌트 / 역할", o.Component + " / " + o.ComponentRole}, {"기능·엔드포인트", o.ShownEndpoint()}, {"재현 전제", o.Prerequisites}, {"관측·추정 내용", o.Observation}, {"유지할 정상 동작", o.ExpectedBehavior}, {"차단할 취약 동작", o.ProhibitedBehavior}})
 		if o.Truncated {
 			w.paragraph("Normal", "이 관측 출력 또는 단계가 잘렸습니다. 완전한 재현으로 해석하지 마세요.")
 		}
