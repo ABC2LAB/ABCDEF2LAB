@@ -714,28 +714,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 				accountRefs[account.Label] = CandidateAccountRevision(account.Label, account.Credential.SHA256)
 			}
 			resolveSentAccount = func(sent http.Header) string {
-				// 모델 직접 로그인 회차: 모델 요청의 계정은 성공한 로그인 세션을 실었는지로 정한다(값이 정확히 같은 헤더가 아니어도,
-				// 브라우저·curl이 다른 쿠키를 같이 실어도). 성공하지 않은 세션이나 두 계정 세션은 귀속하지 않는다.
-				if tracker := accountLoginAttempts.Load(); tracker != nil {
-					// 성공한 세션 A와 미확인 세션 B가 함께 실린 경우 AccountOf는 A만 보지만 SessionOf는 혼합을
-					// 보고한다. 한 계정으로 귀속하거나 저장소 대조로 다시 시도하지 않는다.
-					use := tracker.SessionOf(sent)
-					if use.Mixed || use.Label != "" && !use.Confirmed {
-						return ""
-					}
-					if use.Label != "" {
-						return accountRefs[use.Label]
-					}
-				}
-				store := accountSessionStore.Load()
-				if store == nil {
-					return ""
-				}
-				label, ok := store.matchSentAccount(sent, credentialHeader)
-				if !ok {
-					return ""
-				}
-				return accountRefs[label]
+				return resolveSentAccountRef(accountLoginAttempts.Load(), accountSessionStore.Load(), credentialHeader, accountRefs, sent)
 			}
 			if policy.SelectedAccountRef != "" && len(policy.Auth.Accounts) == 1 &&
 				accountRefs[policy.Auth.Accounts[0].Label] == policy.SelectedAccountRef {
@@ -1047,4 +1026,29 @@ func e2HTTPDiagnosisRequests(runRequests uint64, request E2HTTPRequest) (uint64,
 		return 0, ErrE2HTTPBudgetLimited
 	}
 	return runRequests - request.ExplorationRequests, nil
+}
+
+// resolveSentAccountRef는 진단 요청이 실은 세션의 계정 결속 참조를 정한다(빈 값 = 귀속 안 함). 모델 직접 로그인 회차에서는
+// 성공한 로그인 세션을 실었는지로 정한다(값이 정확히 같은 헤더가 아니어도, 브라우저·curl이 다른 쿠키를 같이 실어도). 성공하지
+// 않은 세션이나 두 계정 세션은 귀속하지 않는다. 판정기가 계정 세션을 찾지 못한 요청만 보호 세션 저장소와 정확히 대조한다.
+func resolveSentAccountRef(tracker *loginattempt.Tracker, store *e2HTTPSessionStore, credentialHeader string, accountRefs map[string]string, sent http.Header) string {
+	if tracker != nil {
+		// 성공한 세션 A와 미확인 세션 B가 함께 실린 경우 AccountOf는 A만 보지만 SessionOf는 혼합을 보고한다. 미확인 세션만 실은
+		// 요청도 귀속하지 않는다. 두 경우 모두 한 계정으로 귀속하거나 저장소 대조로 다시 시도하지 않는다.
+		use := tracker.SessionOf(sent)
+		if use.Mixed || use.Label != "" && !use.Confirmed {
+			return ""
+		}
+		if use.Label != "" {
+			return accountRefs[use.Label]
+		}
+	}
+	if store == nil {
+		return ""
+	}
+	label, ok := store.matchSentAccount(sent, credentialHeader)
+	if !ok {
+		return ""
+	}
+	return accountRefs[label]
 }

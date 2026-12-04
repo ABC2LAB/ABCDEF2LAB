@@ -306,6 +306,18 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
     expect(section.queryByRole("table", { name: "요청 경로 × 계정 접근 관찰" })).toBeNull();
   });
 
+  it("읽은 뒤에도 다시 읽기 버튼으로 점검 중 수치를 갱신한다", async () => {
+    const next = sample();
+    next.accounts[2].exploration.requests = 3;
+    next.accounts[2].exploration.confirmed_requests = 2;
+    api.mockResolvedValueOnce(sample() as never).mockResolvedValueOnce(next as never);
+    render(<AccountCoverageSection taskId="9" active />);
+    const section = within(await screen.findByRole("region", { name: "계정별 진단 현황" }));
+    await section.findByRole("table", { name: "계정별 로그인 · 탐색 · 진단" });
+    section.getByRole("button", { name: "계정별 현황 다시 읽기" }).click();
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  });
+
   it("같은 작업 재조회가 실패하면 이전 계정 행렬을 현재 현황으로 남기지 않는다", async () => {
     api.mockResolvedValueOnce(sample() as never).mockRejectedValueOnce(new Error("temporary read failure"));
     const { rerender } = render(<AccountCoverageSection taskId="9" active />);
