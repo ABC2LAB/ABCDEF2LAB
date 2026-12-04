@@ -283,7 +283,7 @@ func followupReport(ctx context.Context, pool *sql.DB, job *diagnosisprep.Job, e
 	bind := diagnosticProductBinding{taskID: job.TaskID, jobID: job.ID, reader: productPolicySourceReader{endpoint: endpoint, principal: owner, jobID: job.ID}}
 	ctx = context.WithValue(ctx, diagnosticProductContextKey{}, bind)
 	return loadDiagnosticSnapshot(ctx, pool, id, func(tx *sql.Tx) (report.DiagnosticReport, error) {
-		return readDiagnosticEntries(ctx, tx, id, time.Now(), false, true, true)
+		return readDiagnosticEntries(ctx, tx, id, time.Now(), false, true)
 	})
 }
 
