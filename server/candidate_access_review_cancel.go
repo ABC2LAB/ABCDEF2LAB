@@ -17,7 +17,7 @@ const AccessReviewCancelOperation = "access_review_cancel"
 //   - 선택 대기(step 1 requested): 관리 API가 step 2 cancelled·user_cancelled로 바로 닫는다. 송신이 없고, 조건을 기다리거나 시작 직전인
 //     예약 작업이 있으면 그 문맥도 끊는다(이미 step 2가 있어 실행 시작이 거절된다). 다시 고르려면 새 선택이 필요하다.
 //   - 실행 중(step 2 running): 저장은 바꾸지 않고 준비 서비스에 그 요청의 실행 문맥을 끊으라고 보낸다. 실행 역할이 step 3
-//     cancelled·user_cancelled로 마감한다. 이미 보내는 중이던 요청은 끝까지 가고, 결과 불명 요청을 다시 보내지 않는다.
+//     cancelled·user_cancelled로 마감한다. 보내는 중이던 요청도 끊겨 결과 불명으로 남고, 다시 보내지 않는다.
 //   - 이미 취소로 끝났으면 같은 응답(멱등), 그 밖의 종료(완료·실패·만료)는 취소할 수 없다.
 //
 // 취소는 판정이 아니다: 후보는 취약 의심으로 남고 보고서는 '판정 없이 끝남'으로 보인다.

@@ -100,7 +100,7 @@ function FollowupMaps({ poll, view }: { poll: ReturnType<typeof useProductAccess
   return (
     <>
       {/* 최초 회차 본 지도는 대개 선언 없음 안내라, 바로 아래 지도와 같은 것으로 읽히지 않게 묶음 머리말을 둔다(#1101 이경준 리뷰 P3) */}
-      <p className={s.help}>아래는 사용자가 고른 후속 검토 회차의 지도입니다.</p>
+      <p className={s.help}>아래는 사용자가 고른 후속 검토 회차의 지도예요.</p>
       {data.followups.map((f) => (
         <FollowupMap key={f.candidateRef} followup={f} view={view} reload={poll.reload} />
       ))}
