@@ -545,7 +545,10 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 		url bool
 		raw []byte
 	}
-	var picks []pick
+	// 고른 속성은 태그를 닫는 '>'를 볼 때까지 이 고정 버퍼에만 둔다(#1123 이동찬 P2: 속성 수만큼 늘던 임시 목록이 긴 태그 하나에
+	// 할당 8.7 MB). 태그 하나에서 htmlMaxTagPicks개 뒤의 고른 속성은 버린다(놓치는 쪽).
+	var pickBuf [htmlMaxTagPicks]pick
+	picks := pickBuf[:0]
 	// 같은 속성 값(메뉴 링크 등 페이지마다 반복)은 한 번만 푼다. 서로 다른 값도 본문 하나의 값 상한만큼만 본다.
 	seenURL, seenValue := map[string]bool{}, map[string]bool{}
 	for i := 0; i < len(scan); {
@@ -617,6 +620,8 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 				}
 			}
 			switch {
+			case len(picks) == cap(picks):
+				// 상한을 넘은 속성은 읽고 지나가기만 한다. 태그가 닫히는지는 끝까지 본다.
 			case bytes.EqualFold(name, []byte("href")) || bytes.EqualFold(name, []byte("src")) || bytes.EqualFold(name, []byte("action")):
 				picks = append(picks, pick{url: true, raw: value})
 			case bytes.EqualFold(name, []byte("value")) && (bytes.EqualFold(tag, []byte("input")) || bytes.EqualFold(tag, []byte("option"))):
@@ -654,9 +659,9 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			}
 		}
 		// 스크립트·스타일 안 글자는 태그처럼 보여도 태그가 아니다. 닫는 태그까지 건너뛴다.
-		for _, raw := range []string{"script", "style", "textarea", "title"} {
-			if bytes.EqualFold(tag, []byte(raw)) {
-				end := htmlIndexFold(scan[i:], "</"+raw)
+		for _, raw := range htmlRawTextTags {
+			if bytes.EqualFold(tag, []byte(raw.name)) {
+				end := htmlRawTextEnd(scan[i:], raw.closer)
 				if end < 0 {
 					return
 				}
@@ -664,6 +669,33 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 				break
 			}
 		}
+	}
+}
+
+// htmlMaxTagPicks는 태그 하나에서 고르는 속성 수 상한이다. 보통 태그의 링크·폼 속성은 하나다.
+const htmlMaxTagPicks = 16
+
+// htmlRawTextTags는 안쪽 글자를 태그로 읽지 않는 요소(raw text·escapable raw text)와 그 닫는 태그 접두어다.
+var htmlRawTextTags = []struct{ name, closer string }{
+	{"script", "</script"}, {"style", "</style"}, {"textarea", "</textarea"}, {"title", "</title"},
+}
+
+// htmlRawTextEnd는 raw-text 구간 s에서 진짜 닫는 태그(closer 뒤에 '>'·공백·'/'가 옴, 대소문자 무시)가 시작하는 자리다(없으면 -1).
+// '</scripture>'처럼 이름이 이어지는 것은 글자다(#1123 이동찬 P2). closer가 본문 끝에 닿아 뒤를 볼 수 없으면 잘린 것으로 본다.
+func htmlRawTextEnd(s []byte, closer string) int {
+	for off := 0; ; {
+		idx := htmlIndexFold(s[off:], closer)
+		if idx < 0 {
+			return -1
+		}
+		k := off + idx + len(closer)
+		if k >= len(s) {
+			return -1
+		}
+		if c := s[k]; c == '>' || c == '/' || htmlSpace(c) {
+			return off + idx
+		}
+		off += idx + 1
 	}
 }
 

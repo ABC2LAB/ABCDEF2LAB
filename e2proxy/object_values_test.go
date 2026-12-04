@@ -632,3 +632,73 @@ func TestRequestURLDigestSkipsEncodedProtectedQuery(t *testing.T) {
 		t.Fatalf("refs kept without digest: %v", obs.URLValueAccountRefs)
 	}
 }
+
+// raw-text 요소는 진짜 닫는 태그(이름 뒤 '>'·공백·'/', 대소문자 무시)에서만 끝난다(#1123 이동찬 P2). '</scripture>'처럼 이름이
+// 이어지는 것은 스크립트 글자라 그 안의 링크 모양 글자는 값이 아니다.
+func TestObjectValuesFromHTMLRawTextEndNeedsBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want, not  []string
+	}{
+		{"review repro", `<script>const x="</scripture><a href=\"/allocations/77\">";</script><a href="/ok/2">`, []string{"ok", "2"}, []string{"77", "allocations"}},
+		{"style prefix", `<style>p{}</styles><a href="/x/71"></style><a href="/ok/3">`, []string{"3"}, []string{"71"}},
+		{"textarea prefix", `<textarea></textarea2><a href="/x/72"></textarea><a href="/ok/4">`, []string{"4"}, []string{"72"}},
+		{"title prefix", `<title></titlex><a href="/x/73"></title><a href="/ok/5">`, []string{"5"}, []string{"73"}},
+		{"upper-case closer with space", `<SCRIPT>x</SCRIPT ><a href="/ok/6">`, []string{"6"}, nil},
+		{"closer with slash", `<script>x</script/><a href="/ok/7">`, []string{"7"}, nil},
+		{"closer with tab", "<style>x</STYLE\t><a href=\"/ok/8\">", []string{"8"}, nil},
+		{"truncated closer", `<script>x</script`, nil, []string{"script"}},
+	} {
+		got := objectValuesFrom([]byte(tc.body), "text/html")
+		for _, w := range tc.want {
+			if !containsString(got, w) {
+				t.Fatalf("%s: %q 빠짐: %v", tc.name, w, got)
+			}
+		}
+		for _, n := range tc.not {
+			if containsString(got, n) {
+				t.Fatalf("%s: %q 들어감: %v", tc.name, n, got)
+			}
+		}
+	}
+}
+
+// 태그 하나에 고른 속성이 아주 많아도 임시 보관이 늘지 않는다(#1123 이동찬 P2 재현: `<a` 뒤 ` href="/a"` 50,000개, 고치기 전 할당
+// 8,770,336바이트). 닫는 '>'가 없으면 지금처럼 그 태그를 버린다.
+func TestObjectValuesFromHTMLLongTagAllocation(t *testing.T) {
+	attrs := strings.Repeat(` href="/a"`, 50_000)
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want []string
+	}{
+		{"closed", []byte(`<a` + attrs + `>`), []string{"a"}},
+		{"unclosed", []byte(`<a` + attrs), nil},
+	} {
+		var got []string
+		allocated := uint64(1 << 62)
+		for range 3 {
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			got = objectValuesFrom(tc.body, "text/html")
+			runtime.ReadMemStats(&after)
+			allocated = min(allocated, after.TotalAlloc-before.TotalAlloc)
+		}
+		t.Logf("%s: allocated %d bytes, values %v", tc.name, allocated, got)
+		if allocated > 64<<10 {
+			t.Fatalf("%s: allocated %d bytes for a %d byte tag", tc.name, allocated, len(tc.body))
+		}
+		if len(got) != len(tc.want) || (len(tc.want) > 0 && got[0] != tc.want[0]) {
+			t.Fatalf("%s: values %v", tc.name, got)
+		}
+	}
+	// 상한 안의 속성은 그대로 고르고, 상한 뒤 속성은 버린다(놓치는 쪽).
+	head := strings.Repeat(` href="/a"`, htmlMaxTagPicks-1)
+	if got := objectValuesFrom([]byte(`<a`+head+` href="/k/91">`), "text/html"); !containsString(got, "91") {
+		t.Fatalf("상한 안 속성 빠짐: %v", got)
+	}
+	if got := objectValuesFrom([]byte(`<a`+head+` href="/a" href="/k/92">`), "text/html"); containsString(got, "92") {
+		t.Fatalf("상한 뒤 속성 고름: %v", got)
+	}
+}
