@@ -141,3 +141,45 @@ func TestWrappersForwardRawInput(t *testing.T) {
 		t.Fatal("세션 경계가 감싼 RawInput 도구를 못 알아봄")
 	}
 }
+
+// foreignWrapper는 다른 패키지(server 등)의 감싸개처럼 풀 수 없는 감싸개다.
+type foreignWrapper struct{ actool.CoreTool }
+
+// 풀 수 없는 감싸개 안의 별칭도 이름 대응표로 숨긴 도구의 별칭으로 본다. 별칭이 아닌 진짜 등록 도구 bash(Bash가 숨어도
+// 자기 이름이 요청 목록에 실림)는 마무리 턴에도 그대로 실행된다.
+func TestSettlementHiddenAliasNameTable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lower   func(bash actool.CoreTool, own actool.CoreTool) actool.CoreTool
+		ownRuns int
+	}{
+		"foreign-wrapped alias": {func(bash, _ actool.CoreTool) actool.CoreTool {
+			return &foreignWrapper{CoreTool: &aliasTool{CoreTool: bash, name: "bash"}}
+		}, 0},
+		"real lowercase tool": {func(_, own actool.CoreTool) actool.CoreTool { return guardPanic(own) }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bash, own := &countingTool{}, &countingTool{}
+			bashTool := bash.build("Bash", settlementBashSchema)
+			fake := &scriptedOpenRouter{responses: []string{
+				toolCallsReply([3]string{"call-1", "report", `{}`}),
+				toolCallsReply([3]string{"call-2", "bash", `{"command":"true"}`}),
+			}}
+			opts := agentcore.Options{Provider: fake.provider(t), PermissionMode: permission.ModeBypass, NonStreaming: true, MaxTurns: 1, DisableBackgroundTasks: true,
+				Tools:      []actool.CoreTool{guardPanic(bashTool), tc.lower(bashTool, own.build("bash", settlementBashSchema)), (&countingTool{}).build("report", map[string]any{"type": "object"})},
+				Settlement: &harness.Settlement{Prompt: "Wrap up.", MaxTurns: 2, DisabledTools: []string{"Bash"}}}
+			if tc.ownRuns == 0 {
+				opts.DeferredTools = []string{"bash"}
+			}
+			if _, _, err := captureRun(t.Context(), opts, sessionStageWorker, "synthetic", nil); err != nil {
+				t.Fatal(err)
+			}
+			if bash.count() != 0 || own.count() != tc.ownRuns {
+				t.Fatalf("Bash ran %d, own bash ran %d", bash.count(), own.count())
+			}
+			got, _ := fake.requests[2].toolResult("call-2")
+			if hidden := strings.Contains(got, "is not available in this turn"); hidden != (tc.ownRuns == 0) {
+				t.Fatalf("마무리 턴 bash 결과 = %q", got)
+			}
+		})
+	}
+}

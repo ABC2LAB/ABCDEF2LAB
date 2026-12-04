@@ -7,31 +7,16 @@ import actool "github.com/Autumn-27/norma/tool"
 // 덧씌운다. 그래서 바깥 값의 타입만 보면(t.(*aliasTool)·t.(interface{ AcceptsRawInput() bool })) 안쪽 성질을 놓친다.
 // 감싸개는 모두 toolWrapper를 구현하고, 성질은 아래 도우미로 맨 안쪽까지 풀어서 본다.
 
-// toolWrapper는 이 패키지의 도구 감싸개다. 감싼 도구를 돌려준다.
+// toolWrapper는 이 패키지의 도구 감싸개다. 감싼 도구를 돌려준다(별칭 찾기용).
 type toolWrapper interface{ unwrapTool() actool.CoreTool }
 
 // rawInputTool은 하네스 스키마 검사를 건너뛰고 스스로 입력을 검사하는 도구다(norma tool.Spec.RawInput).
 type rawInputTool interface{ AcceptsRawInput() bool }
 
-// innermostTool은 감싸개를 모두 벗긴 도구다.
-func innermostTool(t actool.CoreTool) actool.CoreTool {
-	for t != nil {
-		w, ok := t.(toolWrapper)
-		if !ok {
-			return t
-		}
-		inner := w.unwrapTool()
-		if inner == nil {
-			return t
-		}
-		t = inner
-	}
-	return t
-}
-
-// toolAcceptsRawInput은 감싸개와 상관없이 맨 안쪽 도구가 입력을 스스로 검사하는지 본다.
+// toolAcceptsRawInput은 감싸개와 상관없이 맨 안쪽 도구가 입력을 스스로 검사하는지 본다. 이 패키지의 감싸개는 모두
+// AcceptsRawInput을 안쪽 도구로 넘기므로(아래) 바깥 값만 물으면 된다.
 func toolAcceptsRawInput(t actool.CoreTool) bool {
-	raw, ok := innermostTool(t).(rawInputTool)
+	raw, ok := t.(rawInputTool)
 	return ok && raw.AcceptsRawInput()
 }
 
