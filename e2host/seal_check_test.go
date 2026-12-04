@@ -85,7 +85,7 @@ func readSealRecord(t *testing.T, directory string) (string, SealResult) {
 
 func TestHostVerifiedAtCheckpointIsIncludedAfterSeal(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +130,8 @@ func TestHostVerifiedAtCheckpointIsIncludedAfterSeal(t *testing.T) {
 		len(recorded.Checks) != 2 || recorded.Checks[0] != want[0] || recorded.Checks[1] != want[1] {
 		t.Fatalf("Host 볼륨 기록 내용: %+v", recorded)
 	}
-	issued, err := readIssued(session.run.directory)
-	if err != nil || len(issued) != 2 || issued[0] != v1.Checkpoint || issued[1] != v2.Checkpoint {
+	issued, limit, err := readIssued(session.run.directory)
+	if err != nil || limit != testProofLimit || recorded.Limit != testProofLimit || len(issued) != 2 || issued[0] != v1.Checkpoint || issued[1] != v2.Checkpoint {
 		t.Fatal("근거 목록 기록", err, issued)
 	}
 	// 봉인 결과 파일이 있어도 다음 기동 검사는 그대로 통과한다.
@@ -142,7 +142,7 @@ func TestHostVerifiedAtCheckpointIsIncludedAfterSeal(t *testing.T) {
 
 func TestHostObservedAtOrdinaryResultIsIncludedAfterSeal(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestHostObservedAtOrdinaryResultIsIncludedAfterSeal(t *testing.T) {
 
 func TestHostObservedAtRejectsE3Result(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestHostObservedAtRejectsE3Result(t *testing.T) {
 func TestHostFollowupObservedAtOnlyProgramAndPlanBoundRun(t *testing.T) {
 	host, _, scope := fixture(t)
 	scope.CaseRef = "followup-" + strings.Repeat("a", 64)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestHostFollowupObservedAtOnlyProgramAndPlanBoundRun(t *testing.T) {
 // 체크포인트를 넣어 같은 판정 경로를 고정한다.
 func TestHostSealCheckRejectsCheckpointOutsideSealedChain(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestHostSealCheckRejectsCheckpointOutsideSealedChain(t *testing.T) {
 // 아니라 별도 거절(ErrProofLimit)이라 연결을 끊지 않는다(사용자 12/1, ErrUnavailable로 보이지 않음).
 func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for len(session.run.issued) < maxSealChecks {
+	for len(session.run.issued) < testProofLimit {
 		filler := v.Checkpoint
 		filler.Sequence = uint64(1000 + len(session.run.issued))
 		session.run.issued = append(session.run.issued, filler)
@@ -286,7 +286,7 @@ func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 	if _, err := session.VerifiedAt(t.Context(), binding, second); !errors.Is(err, ErrProofLimit) || errors.Is(err, ErrUnavailable) {
 		t.Fatal("상한을 넘는 새 근거를 내주거나 무결성 실패로 거절함", err)
 	}
-	if len(session.run.issued) != maxSealChecks {
+	if len(session.run.issued) != testProofLimit {
 		t.Fatal("상한을 넘어 목록이 늘어남", len(session.run.issued))
 	}
 }
@@ -295,7 +295,7 @@ func TestHostVerifiedAtStopsAtSealCheckLimit(t *testing.T) {
 // 않는다.
 func TestHostSealSucceedsWhenCheckRecordFails(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestHostSealSucceedsWhenCheckRecordFails(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-host-next"
-	if s, err := host.Open(t.Context(), next, "revision-host"); err != nil {
+	if s, err := host.Open(t.Context(), next, "revision-host", testProofLimit); err != nil {
 		t.Fatal("다음 회차가 막힘", err)
 	} else {
 		_ = s.Abort()
@@ -343,7 +343,7 @@ func TestClientVerifiedAtAndSealCheckedOverSocket(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,18 +395,19 @@ func TestClientRejectsMalformedCheckpointReplies(t *testing.T) {
 		"missing_with_checkpoint":  {"verified", reply{Missing: true, Checkpoint: &good}},
 		"mismatch_with_checkpoint": {"verified", reply{Mismatch: true, Checkpoint: &good}},
 		"record_with_checkpoint":   {"record", reply{OK: true, Checkpoint: &good}},
-		"record_with_seal":         {"record", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{}}}},
+		"record_with_seal":         {"record", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: good, Limit: testProofLimit}}},
+		"record_with_seal_checks":  {"record", reply{OK: true, SealChecks: []SealCheck{{Sequence: 1, MAC: good.MAC, Included: true}}}},
 		// status 응답 칸은 세션 없는 status 연산(QueryAdmission)만 쓴다. 실행 연결의 응답에 오면 계약 밖이다(#1046 재상 봇 P3).
 		"record_with_status": {"record", reply{OK: true, Status: &AdmissionStatus{OpenAllowed: true}}},
-		"seal_bad_head":      {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Checks: []SealCheck{}}}},
+		"seal_bad_head":      {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: e2proxy.JournalCheckpoint{}, Limit: testProofLimit}}},
 		// 봉인 응답은 정상 봉인만 말한다. interrupted는 Host 볼륨 기록에만 남는다.
-		"seal_interrupted_phase":   {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Interrupted, Head: good, Checks: []SealCheck{}}}},
-		"seal_no_phase":            {"seal", reply{OK: true, Seal: &SealResult{Head: good, Checks: []SealCheck{}}}},
-		"seal_nil_checks":          {"seal", reply{OK: true, Seal: &SealResult{Head: good}}},
-		"seal_zero_sequence":       {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{{MAC: good.MAC, Included: true}}}}},
-		"seal_included_after_head": {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{{Sequence: 3, MAC: good.MAC, Included: true}}}}},
-		"seal_bad_mac":             {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: []SealCheck{{Sequence: 1, MAC: "x", Included: true}}}}},
-		"seal_too_many":            {"seal", reply{OK: true, Seal: &SealResult{Phase: e2checkpoint.Sealed, Head: good, Checks: tooManyChecks(good.MAC)}}},
+		"seal_interrupted_phase": {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Interrupted, Head: good, Limit: testProofLimit}}},
+		"seal_no_phase":          {"seal", reply{OK: true, Seal: &SealSummary{Head: good, Limit: testProofLimit}}},
+		// 실행을 열 때 넘긴 상한과 다른 상한, 상한을 넘는 결과 수는 계약 밖이다.
+		"seal_other_limit":     {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: good, Limit: testProofLimit + 1}}},
+		"seal_count_over":      {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: good, Limit: testProofLimit, Count: testProofLimit + 1}}},
+		"seal_negative_count":  {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: good, Limit: testProofLimit, Count: -1}}},
+		"seal_with_checks_now": {"seal", reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: good, Limit: testProofLimit}, SealChecks: []SealCheck{{Sequence: 1, MAC: good.MAC}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "audit.sock")
@@ -434,7 +435,7 @@ func TestClientRejectsMalformedCheckpointReplies(t *testing.T) {
 			}()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			client, err := OpenClient(ctx, path, scope, "revision-test")
+			client, err := OpenClient(ctx, path, scope, "revision-test", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -488,7 +489,7 @@ func TestClientSealWithoutChecksIsSealedUnconfirmed(t *testing.T) {
 	scope := transmit.Scope{TaskRef: "task-test", RunRef: "run-test", CaseRef: "case-test", ResetRef: "reset-test", PolicyRef: "policy-test"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	client, err := OpenClient(ctx, path, scope, "revision-test")
+	client, err := OpenClient(ctx, path, scope, "revision-test", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,18 +498,10 @@ func TestClientSealWithoutChecksIsSealedUnconfirmed(t *testing.T) {
 	}
 }
 
-func tooManyChecks(mac string) []SealCheck {
-	out := make([]SealCheck, maxSealChecks+1)
-	for i := range out {
-		out[i] = SealCheck{Sequence: 1, MAC: mac, Included: true}
-	}
-	return out
-}
-
 // 조건 1: epoch가 바뀌면 근거를 내주지 않는다.
 func TestHostVerifiedAtRequiresCurrentEpoch(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,13 +521,14 @@ func TestHostVerifiedAtRequiresCurrentEpoch(t *testing.T) {
 // 근거 목록을 Host 볼륨에 남기지 못하면 근거를 내주지 않는다(끊김 마감 때 대조할 수 없는 근거를 주지 않음).
 func TestHostVerifiedAtRequiresPersistedEvidenceList(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	binding, _, _ := hostE3Events(scope)
 	ref := recordE3Call(t, session, scope, "call-first", 1)
-	if err := os.Mkdir(filepath.Join(session.run.directory, issuedFile+".json"), 0700); err != nil {
+	log := filepath.Join(session.run.directory, issuedLogFile)
+	if err := os.Remove(log); err != nil || os.Mkdir(log, 0700) != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.VerifiedAt(t.Context(), binding, ref); !errors.Is(err, ErrUnavailable) {
@@ -567,7 +561,7 @@ func TestHostInterruptedRunRecordsChecksSeparately(t *testing.T) {
 				host.serveConn(ctx, conn, uint32(os.Geteuid()))
 			}
 		}()
-		client, err := OpenClient(ctx, path, scope, "revision-host")
+		client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -596,7 +590,7 @@ func TestHostInterruptedRunRecordsChecksSeparately(t *testing.T) {
 	})
 	t.Run("restarted_host", func(t *testing.T) {
 		host, pool, scope := fixture(t)
-		session, err := host.Open(t.Context(), scope, "revision-host")
+		session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -610,8 +604,8 @@ func TestHostInterruptedRunRecordsChecksSeparately(t *testing.T) {
 		// 같은 저널에 없는 근거도 목록에 있으면 포함 실패로 남는다.
 		forged := v.Checkpoint
 		forged.MAC = strings.Repeat("f", 64)
-		data, err := json.Marshal(issuedRecord{Version: issuedVersion, Checkpoints: []e2proxy.JournalCheckpoint{v.Checkpoint, forged}})
-		if err != nil || writePrivateFile(directory, issuedFile, data) != nil {
+		line, err := json.Marshal(forged)
+		if err != nil || appendIssued(directory, append(line, '\n')) != nil {
 			t.Fatal("목록 위조")
 		}
 		_ = session.Abort()
@@ -633,3 +627,6 @@ func TestHostInterruptedRunRecordsChecksSeparately(t *testing.T) {
 		}
 	})
 }
+
+// testProofLimit은 시험 실행의 근거 상한이다(예전 고정 상한과 같은 값).
+const testProofLimit = 128

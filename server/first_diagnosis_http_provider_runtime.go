@@ -371,7 +371,7 @@ func (r *FirstDiagnosisHTTPRuntime) E3HandleReason(taskID string) (*e2proxy.Exec
 func e2HTTPSealCheckRecord(s E2HTTPSealCheck) db.SealCheckRecord {
 	h := s.Result.Head
 	out := db.SealCheckRecord{TaskID: s.TaskID, RunRef: s.RunRef, Head: db.ProductCheckpoint{JournalID: h.JournalID, Sequence: h.Sequence, MAC: h.MAC},
-		Checks: make([]db.SealCheck, 0, len(s.Result.Checks))}
+		Limit: s.Result.Limit, Checks: make([]db.SealCheck, 0, len(s.Result.Checks))}
 	for _, c := range s.Result.Checks {
 		out.Checks = append(out.Checks, db.SealCheck{Sequence: c.Sequence, MAC: c.MAC, Included: c.Included})
 	}

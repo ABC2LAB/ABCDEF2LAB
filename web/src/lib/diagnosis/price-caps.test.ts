@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type PriceCaps, parsePriceCaps, priceCapsNotes, usdPerMillion } from "./price-caps";
+import { type PriceCaps, parsePriceCaps, priceCapsBrief, priceCapsNotes, usdPerMillion } from "./price-caps";
 
 function parsed(model: unknown): PriceCaps {
   const c = parsePriceCaps(model);
@@ -157,5 +157,58 @@ describe("단가 상한 안내", () => {
     expect(usdPerMillion(255000)).toBe("$0.255");
     expect(usdPerMillion(1)).toBe("$0.000001");
     expect(usdPerMillion(0)).toBe("$0");
+  });
+});
+
+describe("단가 상한 한 줄(보고서 머리, 사용자 12/03)", () => {
+  const provider = (slug: string, status: string, input: number | null, output: number | null) => ({
+    provider_slug: slug,
+    provider_name: slug.toUpperCase(),
+    status,
+    input_usd_micros_per_million: input,
+    output_usd_micros_per_million: output,
+  });
+
+  it("문제가 없으면 상한 값만 — 눈에 띄게 둘 것은 없고, 자세한 글은 마우스 글", () => {
+    const b = priceCapsBrief(parsed(caps()));
+    expect(b).toMatchObject({ input: "$0.255", output: "$2.28", warn: null });
+    expect(b.detail).toContain("점검 시작 때 다시 읽은 단가 × 1.5");
+  });
+
+  it("설치 때 상한을 썼으면 그것을, 빠진 제공자가 있으면 그 수를 붙인다(상한 안 · 불명은 세지 않음)", () => {
+    const b = priceCapsBrief(
+      parsed(
+        caps({
+          source: "install_fallback",
+          failure_reason: "requote_unavailable",
+          providers: [
+            provider("a", "over_cap", 900000, 9000000),
+            provider("b", "not_offered", null, null),
+            provider("c", "within_cap", 100000, 1000000),
+            provider("d", "unknown", null, null),
+          ],
+        }),
+      ),
+    );
+    expect(b.warn).toBe("설치 때 상한 사용 · 제공자 2곳 빠짐");
+    // 어느 제공자가 왜 빠졌는지는 마우스 글에 줄마다
+    expect(b.detail.split("\n")).toEqual(
+      priceCapsNotes(
+        parsed(
+          caps({
+            source: "install_fallback",
+            failure_reason: "requote_unavailable",
+            providers: [
+              provider("a", "over_cap", 900000, 9000000),
+              provider("b", "not_offered", null, null),
+              provider("c", "within_cap", 100000, 1000000),
+              provider("d", "unknown", null, null),
+            ],
+          }),
+        ),
+      ).map((n) => n.text),
+    );
+    expect(b.detail).toContain("A: 단가가 상한보다 높아 빠졌어요");
+    expect(b.detail).toContain("B: 지금 이 모델을 제공하지 않아 빠졌어요.");
   });
 });

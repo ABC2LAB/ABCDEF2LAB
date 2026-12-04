@@ -63,7 +63,7 @@ import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
 import { runDurationMissingWhy, runDurationSec, runStartMissingWhy } from "../../live/runTiming";
 import type { SavedApproval } from "../../live/savedApprovals";
 import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
-import { factText, URL_ENDED_STATES, type UrlState, urlOutcomeText, urlStateText } from "../../live/urlMap";
+import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
@@ -79,7 +79,7 @@ import { AssetGraphTab } from "./coverageGraphView";
 import { DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
-import { PriceCapsNotice } from "./PriceCapsNotice";
+import { PriceCapsLine } from "./PriceCapsLine";
 import { ProductVerdictReport, productConfirmationSummary, useProductVerdicts } from "./productVerdictViews";
 import { useReportFollowup } from "./remediationFollowupView";
 import { ReportReadError } from "./runRows";
@@ -829,10 +829,9 @@ export function UrlLiveLive() {
   // 결과 저장이 확인되면 따로 두던 완료 카드('점검을 마쳤습니다 [보고서 보기]')를 이 카드에 합친다(같은 말이 두 번 나와서)
   let nowK: ReactNode;
   let taskText: ReactNode = nowText;
-  let doneSub: string | null = null;
   // completed 는 마감 · 저장 확인이지 전부 검사했다는 뜻이 아니다(run-outcome-states.md §4). 일부 완료 · 검사 안 함은
-  // '마쳤습니다' · 완료 톤으로 보이지 않게 하고, 실행 결과 한 줄(urlOutcomeText)을 카드에 같이 둔다
-  const outcomeText = urlOutcomeText(job);
+  // '마쳤습니다' · 완료 톤으로 보이지 않게 한다. 카드 밑의 실행 결과 한 줄('점검 완료 · 결과 저장 확인 · 일부 완료 · 남은
+  // 작업 n …')은 뺐다(사용자 12/03) — 같은 내용은 대시보드 상세(jobSummary)에 있다
   const shortfall = job.state === "completed" && (job.outcome === "partial" || job.outcome === "no_intents");
   let completedText = "점검을 마쳤습니다";
   if (shortfall)
@@ -868,9 +867,7 @@ export function UrlLiveLive() {
   }
   if (g.reportReadable) {
     taskText = job.state === "completed" ? completedText : "점검을 종료했습니다";
-    doneSub = `${urlStateText(job.state)} · 결과 저장 확인`;
   }
-  if (outcomeText) doneSub = doneSub ? `${doneSub} · ${outcomeText}` : outcomeText;
 
   // 카드 밑 상태 안내: 끝났는데 결과 저장을 확인하지 못함 · 결과 불명 · 시작 전
   let stateNote: ReactNode = null;
@@ -976,8 +973,6 @@ export function UrlLiveLive() {
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}
-          {/* 끝난 점검의 단가 상한 안내(v4 제품 점검): '결과 불명'이 단가 상한 때문이면 어느 제공자가 왜 빠졌는지 */}
-          {ended && job.task_id ? <PriceCapsNotice taskId={String(job.task_id)} ready={g.reportReadable} /> : null}
           {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 심화 점검 · 발견 후보 · 확인 필요),
               작업 합계 토큰. 계획 단계 목록은 두지 않는다(사용자 11/17 '계획 접기 빼기' — 완료 수만 숫자 칸에).
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
@@ -1008,7 +1003,6 @@ export function UrlLiveLive() {
                   ) : null}
                 </div>
               ) : null}
-              {doneSub ? <div className={s["lcard-sub"]}>{doneSub}</div> : null}
               {stats.length ? (
                 <div className={cx(s.meters, stats.length === 3 && s.m3)} id="lMeta">
                   {stats.map((x) => (
@@ -2162,17 +2156,21 @@ export function UrlReportLive() {
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
   const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다
+  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다. 그 밑에 단가 상한 한 줄
+  // (사용자 12/03 — 점검 진행 화면 위쪽 안내에서 옮김, 기록이 있는 외부 API 점검만)
   const meta = (
-    <span className={s["vh-meta-ln"]}>
-      {profile ? (
-        <span>
-          모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
-        </span>
-      ) : null}
-      {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
-      <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
-    </span>
+    <>
+      <span className={s["vh-meta-ln"]}>
+        {profile ? (
+          <span>
+            모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
+          </span>
+        ) : null}
+        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+        <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
+      </span>
+      {taskId ? <PriceCapsLine taskId={String(taskId)} ready={g.reportReadable} /> : null}
+    </>
   );
 
   return (

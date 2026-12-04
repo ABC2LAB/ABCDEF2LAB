@@ -338,6 +338,61 @@ func VerifyJournalV3Extension(ctx context.Context, source io.Reader, key []byte,
 	return verifyJournal(ctx, source, key, nil, &prior, expected)
 }
 
+// VerifyJournalV3Inclusions는 근거 체크포인트마다 VerifyJournalV3Extension(근거 → expected)을 따로 돌린 것과 같은 결과를
+// 입력을 한 번만 읽어 낸다. included[i]는 priors[i]가 expected까지 이어지는 같은 인증 체인의 앞부분이면 참이다
+// (VerifyJournalV3Extension이 nil). VerifyJournalV3Extension이 ErrJournalIntegrity였을 근거는 거짓이다. 그 밖의 오류(한도·
+// 문맥 취소 등)를 하나라도 냈을 근거가 있으면 결과 없이 그 오류다. 근거가 없으면 입력을 읽지 않는다.
+//
+// 근거 수 K, 저널 행 수 L일 때 따로 돌리면 K×L 행을 읽고 MAC을 계산한다(2026-12-04: 실행당 근거 상한이 실행 요청 수를
+// 따르게 바뀌어 K가 수백이 된다). 같은 판정을 L 행 한 번으로 낸다.
+func VerifyJournalV3Inclusions(ctx context.Context, source io.Reader, key []byte, priors []JournalCheckpoint, expected JournalCheckpoint) ([]bool, error) {
+	included := make([]bool, len(priors))
+	if len(priors) == 0 {
+		return included, nil
+	}
+	// VerifyJournalV3Extension의 입력 검사를 그대로 둔다. 통과한 근거만 체인에서 본다.
+	candidates := map[uint64][]int{}
+	eligible := make([]bool, len(priors))
+	for i, prior := range priors {
+		if prior.Version != JournalVersionV3 || expected.Version != JournalVersionV3 ||
+			prior.JournalID != expected.JournalID || prior.Scope != expected.Scope || prior.Sequence > expected.Sequence {
+			continue
+		}
+		candidates[prior.Sequence] = append(candidates[prior.Sequence], i)
+		eligible[i] = true
+	}
+	if len(candidates) == 0 {
+		return included, nil
+	}
+	// matched: 체인이 그 순번에 닿았을 때 근거와 같았다(그 근거의 단독 검증은 그 뒤 오류에 따라 갈린다).
+	// mismatched: 그 순번의 head와 달랐다(단독 검증은 그 자리에서 ErrJournalIntegrity).
+	matched, mismatched := make([]bool, len(priors)), make([]bool, len(priors))
+	onHead := func(head JournalCheckpoint) {
+		for _, i := range candidates[head.Sequence] {
+			if head == priors[i] {
+				matched[i] = true
+			} else {
+				mismatched[i] = true
+			}
+		}
+	}
+	_, err := verifyJournalMode(ctx, source, key, nil, onHead, nil, false, expected)
+	for i := range priors {
+		if !eligible[i] || mismatched[i] {
+			continue
+		}
+		switch {
+		case err == nil:
+			included[i] = matched[i]
+		case errors.Is(err, ErrJournalIntegrity):
+		default:
+			// 단독 검증이 이 근거 자리에서 갈리기 전에(또는 일치한 뒤에) 같은 오류에 닿았다.
+			return nil, err
+		}
+	}
+	return included, nil
+}
+
 // VerifyJournalEvents는 VerifyJournal과 같은 검증을 하고 기록 전체가 검증됐을 때만 사건을 돌려준다.
 // 마지막 행 삭제나 과거 기록으로의 교체를 감지하려면 저널과 별도로 보관한 신뢰할 수 있는 체크포인트를 넘긴다.
 // v1/v2는 체크포인트를 생략하면 정상적으로 인증된 이전 접두부도 읽을 수 있다. v3는 체크포인트가 필수다.
@@ -354,7 +409,7 @@ func VerifyJournalEvents(ctx context.Context, source io.Reader, key []byte, expe
 // 작업대 e2-flow·요청 목록만 쓴다.
 func VerifyScreenJournalEvents(ctx context.Context, source io.Reader, key []byte, expected ...JournalCheckpoint) ([]Event, JournalSummary, error) {
 	var events []Event
-	summary, err := verifyJournalMode(ctx, source, key, func(e Event) { events = append(events, e) }, nil, true, expected...)
+	summary, err := verifyJournalMode(ctx, source, key, func(e Event) { events = append(events, e) }, nil, nil, true, expected...)
 	if err != nil {
 		return nil, JournalSummary{}, err
 	}
@@ -362,10 +417,11 @@ func VerifyScreenJournalEvents(ctx context.Context, source io.Reader, key []byte
 }
 
 func verifyJournal(ctx context.Context, source io.Reader, key []byte, visit func(Event), prior *JournalCheckpoint, expected ...JournalCheckpoint) (JournalSummary, error) {
-	return verifyJournalMode(ctx, source, key, visit, prior, false, expected...)
+	return verifyJournalMode(ctx, source, key, visit, nil, prior, false, expected...)
 }
 
-func verifyJournalMode(ctx context.Context, source io.Reader, key []byte, visit func(Event), prior *JournalCheckpoint, screen bool, expected ...JournalCheckpoint) (JournalSummary, error) {
+// onHead는 헤더와 사건 행 하나를 인증할 때마다 그 시점의 체크포인트(사건 순번까지 포함한 head)를 받는다.
+func verifyJournalMode(ctx context.Context, source io.Reader, key []byte, visit func(Event), onHead func(JournalCheckpoint), prior *JournalCheckpoint, screen bool, expected ...JournalCheckpoint) (JournalSummary, error) {
 	if ctx == nil || source == nil || len(key) < journalMinKeyBytes || len(key) > journalMaxKeyBytes || len(expected) > 1 {
 		return JournalSummary{}, ErrJournalConfig
 	}
@@ -430,6 +486,9 @@ func verifyJournalMode(ctx context.Context, source io.Reader, key []byte, visit 
 	if err != nil || !hmac.Equal([]byte(want), []byte(line.MAC)) {
 		return JournalSummary{}, ErrJournalIntegrity
 	}
+	if onHead != nil {
+		onHead(head)
+	}
 	if prior != nil && prior.Sequence == 0 && head != *prior {
 		return JournalSummary{}, ErrJournalIntegrity
 	}
@@ -455,6 +514,9 @@ func verifyJournalMode(ctx context.Context, source io.Reader, key []byte, visit 
 			return JournalSummary{}, ErrJournalIntegrity
 		}
 		head.Sequence, head.MAC, head.Scope = line.Record.Index, line.MAC, line.Record.Event.Scope
+		if onHead != nil {
+			onHead(head)
+		}
 		if prior != nil && head.Sequence == prior.Sequence && head != *prior {
 			return JournalSummary{}, ErrJournalIntegrity
 		}

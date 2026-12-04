@@ -157,7 +157,7 @@ func TestProductE2HeadWriterRoleIsSeparated(t *testing.T) {
 		t.Fatal("최소 역할로 Host epoch 조회 실패", err)
 	}
 	scope := transmit.Scope{TaskRef: "task-role", RunRef: "run-role", CaseRef: "case-role", ResetRef: "reset-role", PolicyRef: "policy-role"}
-	session, err := actualHost.Open(t.Context(), scope, "revision-role")
+	session, err := actualHost.Open(t.Context(), scope, "revision-role", e2host.MaxProofLimit)
 	if err != nil {
 		t.Fatal("최소 역할로 v3 헤더 게시 실패", err)
 	}
