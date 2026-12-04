@@ -265,7 +265,7 @@ func TestFirstDiagnosisE2ProviderToolBoundary(t *testing.T) {
 	}
 }
 
-// firstDiagnosisPlanWrapUpMarker는 Planner 라운드 마무리 문장(원본 plannerWrapUpDefault)의 앞부분이다.
+// firstDiagnosisPlanWrapUpMarker는 진단 Planner 라운드 마무리 문장(e2HTTPPlannerRoundWrapUpPrompt, 원본 plannerWrapUpDefault와 앞부분이 같다)의 앞부분이다.
 const firstDiagnosisPlanWrapUpMarker = "The step budget of this planning round is about to run out"
 
 type firstDiagnosisPlannerProbeProvider struct {

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -82,6 +85,21 @@ describe("취약점 상세의 업무 규칙 검토 칸", () => {
     expect(box).toHaveTextContent(review.question);
     // 후보의 판정 · 검토 상태는 바꾸지 않는다(확정처럼 읽히는 말 없음)
     expect(box).not.toHaveTextContent(/확정|취약점 없음/);
+  });
+
+  it("관찰 · 질문은 이름 위 · 글 아래로 쌓는다 — 두 칸 표(.kv)에 묶음을 넣어 관찰이 좁은 칸에 끼던 것(사용자 12/03)", async () => {
+    vi.mocked(brr.fetchBusinessRuleReviews).mockResolvedValue(new Map([["candidate-7", { ...review }]]));
+    show("candidate-7");
+    const box = await screen.findByRole("region", { name: "업무 규칙 검토" });
+    const list = box.querySelector("dl") as HTMLElement;
+    // 묶음(div)마다 이름 + 글 한 쌍이고, 목록은 두 칸 표 클래스를 쓰지 않는다
+    expect([...list.children].map((c) => [...c.children].map((x) => x.tagName).join("+"))).toEqual(["DT+DD", "DT+DD"]);
+    expect(list.className).toMatch(/brr-kv/);
+    expect(list.className).not.toMatch(/(^|[\s_])kv(_|$|\s)/);
+    const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".brr-kv");
+    expect(rule?.[2]).toMatch(/flex-direction:\s*column/);
+    expect(rule?.[2]).not.toMatch(/grid-template-columns/);
   });
 
   it("검토가 없는 후보 · 옛 서버(형식 없음)는 칸을 두지 않는다", async () => {

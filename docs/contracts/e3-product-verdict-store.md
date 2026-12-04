@@ -51,11 +51,23 @@
 |---|---|
 | `task_id`·`run_ref` | 회차(UNIQUE) |
 | `journal_id`·`head_sequence`·`head_mac` | 신뢰 저장소가 인증한 sealed head(Host `SealResult.Head`) |
-| `checks` | Host가 내준 근거 체크포인트별 `{sequence, mac, included}` |
+| `check_limit` | 그 회차 근거 상한(Host가 실행을 열 때 받은 값, 1~4096). 칸이 생기기 전 행은 `NULL`이고 상한 128로 읽는다 |
+| `checks` | Host가 내준 근거 체크포인트별 `{sequence, mac, included}`, 상한 이하 |
 | `recorded_at` | 기록 시각 |
 
-- E② 봉인 응답(`SealChecked`)이 결과를 주면 서버가 INSERT한다. 한 번만 쓰고 바꾸지 않는다.
+- E② 봉인 응답(`SealChecked`)이 결과를 주면 서버가 INSERT한다. 한 번만 쓰고 바꾸지 않는다(상한까지 같아야 같은 기록).
 - 봉인 실패·ACK 불명·결과 없음·interrupted는 행을 만들지 않는다. interrupted 결과는 Host 볼륨 기록(`seal-checks.json`, `phase: interrupted`)에만 있다.
+- 기록 기한 10초는 그대로다. 상한 최대치(4096개, 약 450 KB JSON)도 한 행 INSERT다.
+
+### 6.1 근거 상한과 전달 (2026-12-04)
+
+- **상한 = 실행 요청 수 N + E③ 확정 단계 최대치 72.** 72 = 다시 로그인 5 + 신원 2 + 종류 16 × 4(생성·소유 조회·교차 조회·신원 재확인) + 첫 송신 전 head 1. 서버가 실행을 열 때(`open`의 `proof_limit`) Host에 넘기고, Host는 1~4096만 받는다.
+  - 일반 근거(모델 단계 호출 마감·후보 검증·이행점검)는 보낸 시도마다 많아야 한 번이라 N 안이다. E③ 근거는 확정 단계의 서로 다른 head라 72 안이다. 그래서 정상 회차는 상한에 닿지 않는다.
+  - 예전 상한 128은 #810(b16fec81)에서 E③ 확정 단계만 근거를 쓸 때 잡은 값이다. #950(af9ca122, 동찬님)이 모델 단계 호출마다 같은 목록에서 근거를 받게 한 뒤 크기를 다시 잡지 않아, 12/4 VAmPI 회차에서 일반 근거 125 + 로그인 대조 3이 다 써 E③ 몫이 0이 됐다(`product_journal_proof_limit`).
+  - 상한에 닿아 근거를 못 받으면 서버가 진단 로그 `proof_limit_reached`(단계 `worker`·`candidate_verification`·`remediation_followup`, `count` = 상한)를 남긴다. 예전에는 일반 근거 쪽이 아무 기록 없이 버렸다.
+- **발급 목록**: Host 볼륨 `evidence-checkpoints.jsonl`(머리 줄 `{"version":"jindo.e2host-evidence-checkpoints/v2","limit":L}` + 근거 한 줄씩 덧붙임·fsync). 덧붙이다 끊긴 끝 줄은 내주지 않은 근거라 버린다. 쓰기 실패면 그 줄을 잘라 되돌리고, 되돌리지도 못하면 그 실행은 근거를 더 내주지 않는다. 예전 실행의 v1 `evidence-checkpoints.json`(128 이하)은 상한 128로 그대로 읽는다. interrupted 복구도 이 목록과 상한으로 대조한다.
+- **봉인 대조**: 저널을 한 번 훑으며 근거마다 포함 여부를 정한다(`e2proxy.VerifyJournalV3Inclusions`). 근거마다 저널을 다시 읽던 예전 방식과 `included`·오류 결과가 같다(무작위 대조 시험).
+- **나눠 받기**: 봉인 응답은 머리(`phase`·`head`·`limit`·`count`)만 싣고, 클라이언트가 `seal_checks`(`offset`)로 128개씩 받는다(IPC 한 줄 32 KiB 상한). 쪽 모양이 틀리거나 도중에 끊기면 봉인은 성공·결과 없음(봉인 미확인)이다.
 
 ## 7. 표시 (`evidence_seal`, 목록·상세 행마다)
 

@@ -109,3 +109,65 @@ func TestSessionOfConfirmedCookieRejectsTokenOnly(t *testing.T) {
 		t.Fatalf("확인된 쿠키 전송 방식을 잃음: %+v", got)
 	}
 }
+
+// 탐색 집계의 확인 여부는 AccountOf와 같은 기준이다(#1120·#1125 반영). 같은 모양 다시 로그인 세션을 확인된 방식으로 실으면
+// 확인으로 세고, 다른 방식으로 실으면 계정에는 세되 확인으로 세지 않는다. 고치기 전에는 다시 로그인 세션을 늘 미확인으로 셌다.
+func TestSessionOfConfirmedFollowsReloginInheritance(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	login := Request{Method: "POST", Path: "/users/v1/login", ContentType: "application/json",
+		Body: []byte(`{"username":"user2","password":"bravo-pass-2"}`), Header: http.Header{}}
+	jsonResp := func(s string) Response {
+		return Response{Status: 200, Header: hdr("Content-Type", "application/json"), Body: []byte(s)}
+	}
+	tok := func(n string) string { return "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9." + n + "c2lnbmF0dXJl" }
+	tr.Observe(get("/users/v1/me"), Response{Status: 401, Header: http.Header{}})
+	p := tr.Prepare(login, true)
+	tr.Complete(p, "1", login, jsonResp(`{"auth_token":"`+tok("one")+`"}`))
+	tr.Observe(get("/users/v1/me", "Authorization", "Bearer "+tok("one")), jsonResp(`{"data":{}}`))
+	p = tr.Prepare(login, true)
+	tr.Complete(p, "2", login, jsonResp(`{"auth_token":"`+tok("two")+`"}`))
+	if r := rec.last("exploration-2"); r.Outcome != OutcomeUnconfirmed {
+		t.Fatalf("다시 로그인 판정: %+v", r)
+	}
+	for name, tc := range map[string]struct {
+		h    http.Header
+		want SessionUse
+	}{
+		"confirmed way": {hdr("Authorization", "Bearer "+tok("two")), SessionUse{Label: "tester-b", Confirmed: true}},
+		"other header":  {hdr("X-Auth-Token", tok("two")), SessionUse{Label: "tester-b"}},
+	} {
+		if got := tr.SessionOf(tc.h); got != tc.want {
+			t.Fatalf("%s: %+v want %+v", name, got, tc.want)
+		}
+		if confirmed := tr.AccountOf(tc.h) == "tester-b"; confirmed != tc.want.Confirmed {
+			t.Fatalf("%s: AccountOf와 확인 기준이 다름", name)
+		}
+	}
+}
+
+// 세션 없는 응답이 여러 번 준 공통 쿠키는 계정 표지가 아니다. 그 쿠키만 실은 요청은 어느 계정에도 세지 않는다. 고치기 전에는
+// 성공 로그인 응답에도 그 쿠키가 있으면 확인된 계정 요청으로 셌다(AccountOf는 귀속하지 않음).
+func TestSessionOfIgnoresAnonymousCommonCookie(t *testing.T) {
+	tr, _ := newTracker(t, false)
+	tr.Observe(get("/dashboard"), redirect("/login", "Set-Cookie", "lang=common-value-01; Path=/"))
+	tr.Observe(get("/"), redirect("/login", "Set-Cookie", "lang=common-value-01; Path=/"))
+	a := formLogin("user1@owned.test", "alpha-pass-1")
+	p := tr.Prepare(a, true)
+	tr.Complete(p, "1", a, redirect("/dashboard", "Set-Cookie", "sid=session-a-0001; Path=/", "Set-Cookie", "lang=common-value-01; Path=/"))
+	tr.Observe(get("/dashboard", "Cookie", "sid=session-a-0001; lang=common-value-01"), html(200, "<html>a</html>"))
+	for name, tc := range map[string]struct {
+		cookie string
+		want   SessionUse
+	}{
+		"common only":          {"lang=common-value-01", SessionUse{}},
+		"session a and common": {"lang=common-value-01; sid=session-a-0001", SessionUse{Label: "tester-a", Confirmed: true}},
+	} {
+		h := hdr("Cookie", tc.cookie)
+		if got := tr.SessionOf(h); got != tc.want {
+			t.Fatalf("%s: %+v want %+v", name, got, tc.want)
+		}
+		if confirmed := tr.AccountOf(h) == "tester-a"; confirmed != tc.want.Confirmed {
+			t.Fatalf("%s: AccountOf와 확인 기준이 다름", name)
+		}
+	}
+}

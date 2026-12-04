@@ -35,7 +35,7 @@ func TestSelectedObservationRequiresExactHostSealCheck(t *testing.T) {
 			ScopeDigest: db.DiagnosticEvidenceDigest(string(rawScope)), PolicyRevision: event.PolicyRevision,
 			Observation: observation, Digest: db.DiagnosticEvidenceDigest(string(rawObs))},
 		SelectedProof: &e2runner.SelectedAuditProof{Event: event, Checkpoint: cp}}
-	seal := db.SealCheckRecord{TaskID: 42, RunRef: scope.RunRef, Head: db.ProductCheckpoint{JournalID: cp.JournalID, Sequence: cp.Sequence, MAC: cp.MAC},
+	seal := db.SealCheckRecord{Limit: 128, TaskID: 42, RunRef: scope.RunRef, Head: db.ProductCheckpoint{JournalID: cp.JournalID, Sequence: cp.Sequence, MAC: cp.MAC},
 		Checks: []db.SealCheck{{Sequence: cp.Sequence, MAC: cp.MAC, Included: true}}}
 	if !candidateverify.ValidSelectedStoredObservation(42, scope.RunRef, row) || !selectedObservationSealed(row, seal) {
 		t.Fatal("matching ordinary result was rejected")
@@ -130,7 +130,7 @@ func TestSelectedStoredComparisonsRequirePostSaveIndependentSealedCalls(t *testi
 				Digest: db.DiagnosticEvidenceDigest(string(rawObs))}, SelectedProof: &e2runner.SelectedAuditProof{Event: event, Checkpoint: cp}}
 	}
 	first, second := makeRow(1, "call-first", "attempt-first"), makeRow(2, "call-second", "attempt-second")
-	seal := db.SealCheckRecord{TaskID: 42, RunRef: scope.RunRef,
+	seal := db.SealCheckRecord{Limit: 128, TaskID: 42, RunRef: scope.RunRef,
 		Head: db.ProductCheckpoint{JournalID: "journal-stored", Sequence: 4, MAC: strings.Repeat("a", 64)},
 		Checks: []db.SealCheck{{Sequence: 2, MAC: strings.Repeat("a", 64), Included: true},
 			{Sequence: 4, MAC: strings.Repeat("a", 64), Included: true}}}

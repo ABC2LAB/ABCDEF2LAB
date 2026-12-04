@@ -22,7 +22,7 @@ func TestHostAdmissionReportsRecoveryRequired(t *testing.T) {
 	if got, err := host.Admission(t.Context()); err != nil || got != (AdmissionStatus{OpenAllowed: true}) {
 		t.Fatalf("fresh Host admission = %+v, %v", got, err)
 	}
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestHostAdmissionReportsRecoveryRequired(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-blocked-by-open-journal"
-	if _, err := host.Open(t.Context(), next, "revision-host"); !errors.Is(err, ErrRecoveryRequired) || !errors.Is(err, ErrUnavailable) {
+	if _, err := host.Open(t.Context(), next, "revision-host", testProofLimit); !errors.Is(err, ErrRecoveryRequired) || !errors.Is(err, ErrUnavailable) {
 		t.Fatal("open with an unrecovered journal did not report recovery required", err)
 	}
 	before, err := host.InspectUnfinished(t.Context(), scope.RunRef)
@@ -60,7 +60,7 @@ func TestHostAdmissionReportsRecoveryRequired(t *testing.T) {
 // 다른 무결성 문제(head와 저널이 어긋남)는 복구 필요가 아니라 오류다. 화면이 'E② 복구 필요'로 잘못 안내하지 않게 한다.
 func TestHostAdmissionIntegrityFailureIsNotRecoveryRequired(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestQueryAdmissionOverSocket(t *testing.T) {
 	if got, err := QueryAdmission(ctx, path); err != nil || got != (AdmissionStatus{OpenAllowed: true}) {
 		t.Fatalf("socket admission = %+v, %v", got, err)
 	}
-	session, err := host.Open(ctx, scope, "revision-host")
+	session, err := host.Open(ctx, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestHostAdmissionOpenJournalNotRecoverableIsNotRecoveryRequired(t *testing.
 	for _, mode := range []string{"damaged", "no-pending"} {
 		t.Run(mode, func(t *testing.T) {
 			host, _, scope := fixture(t)
-			session, err := host.Open(t.Context(), scope, "revision-host")
+			session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +188,7 @@ func TestHostAdmissionOpenJournalNotRecoverableIsNotRecoveryRequired(t *testing.
 			}
 			next := scope
 			next.RunRef = "run-after-unrecoverable-journal"
-			if _, err := host.Open(t.Context(), next, "revision-host"); err == nil || errors.Is(err, ErrRecoveryRequired) {
+			if _, err := host.Open(t.Context(), next, "revision-host", testProofLimit); err == nil || errors.Is(err, ErrRecoveryRequired) {
 				t.Fatal("풀 수 없는 열린 저널인데 Open이 복구 필요로 안내함", err)
 			}
 		})
