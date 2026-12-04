@@ -120,7 +120,7 @@
 | 지금 상태 | 취소 처리 | 기록 |
 |---|---|---|
 | step 1 requested(조건 대기) | 관리 API가 요청 행을 잠근 채 바로 닫는다. 송신 없음. 조건을 기다리던 예약 작업도 준비 서비스에 끊으라고 보낸다(실패해도 저장이 먼저 닫혀 송신은 열리지 않는다) | step 2 `cancelled`·`user_cancelled`(관리 API 역할) |
-| step 2 running(실행 중) | 저장은 바꾸지 않고 준비 서비스에 `access_review_cancel`을 보낸다. 런타임은 운영자 취소로 표시하고 그 요청의 작업 문맥을 끊는다. 이미 보내는 중이던 요청은 끝까지 가고 결과 불명 요청을 다시 보내지 않는다 | 실행 역할이 step 3 `cancelled`·`user_cancelled`(응답 상태 `cancelling`) |
+| step 2 running(실행 중) | 저장은 바꾸지 않고 준비 서비스에 `access_review_cancel`을 보낸다. 런타임은 운영자 취소로 표시하고 그 요청의 작업 문맥을 끊는다. 보내는 중이던 요청도 끊겨 결과 불명(`unknown`)으로 남고(E② 감사는 마감), 다시 보내지 않는다 | 실행 역할이 step 3 `cancelled`·`user_cancelled`(응답 상태 `cancelling`) |
 | 이미 취소로 끝남 | 같은 응답(멱등) | 새 사건 없음 |
 | 완료·실패·만료(취소 요청과 완료 기록이 엇갈린 경우 포함) | `409 verification_cancel_unavailable` | — |
 

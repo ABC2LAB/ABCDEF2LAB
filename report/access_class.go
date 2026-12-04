@@ -176,7 +176,7 @@ var accessReasonText = map[string]string{
 	"e3_candidate_unlinked": "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
 	"execution_failed":      "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
 	"execution_interrupted": "후속 실행이 끊김(자동으로 다시 보내지 않음)",
-	"user_cancelled":        "운영자가 후속 검토를 취소함(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음)",
+	"user_cancelled":        "운영자가 후속 검토를 취소함(보내는 중이던 요청은 끊겨 결과를 알 수 없고 다시 보내지 않음)",
 }
 
 // AccessReasonText는 접근통제 후속 검토의 최종 사유 한 줄이다(코드와 문구를 함께 남긴다).

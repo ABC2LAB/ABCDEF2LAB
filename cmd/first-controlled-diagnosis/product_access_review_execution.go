@@ -431,7 +431,7 @@ func accessReviewFailure(ctx context.Context) (string, string) {
 // 그 요청의 예약·실행 작업 문맥을 끊는다. 실행 중이면 운영자 취소로 표시해 executeAccessReview가 step 3 cancelled·user_cancelled로
 // 마감하고, 선택 대기를 관리 API가 이미 닫았으면(step 2 cancelled) 조건을 기다리던 예약 작업만 멈춘다. 실행 중인데 작업이 없으면
 // 취소 성공으로 답하지 않는다.
-// 이미 보내는 중이던 요청은 끝까지 가고, 결과 불명 요청은 다시 보내지 않는다.
+// 보내는 중이던 요청도 실행 문맥과 함께 끊겨 결과 불명으로 남고(E② 감사는 마감한다), 다시 보내지 않는다.
 func (b *urlPreparationRuntime) cancelAccessReview(ctx context.Context, idText, digest string) (string, error) {
 	id, err := strconv.ParseInt(idText, 10, 64)
 	if b == nil || err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText || !urlDigestValid(digest) {

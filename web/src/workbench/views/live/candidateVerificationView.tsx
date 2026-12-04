@@ -332,7 +332,7 @@ function ReviewCurrent({
 }) {
   const st = v.latest.process_state;
   const code = v.latest.verdictCode;
-  // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음).
+  // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청도 끊겨 결과를 알 수 없고 다시 보내지 않음).
   const cancelButton = (
     <button
       className={cx(s.btn, s.sm)}
@@ -342,7 +342,7 @@ function ReviewCurrent({
         act(
           () => cancelVerification(ids[0], ids[1], v.id, null),
           st === "running"
-            ? "취소를 보냈어요. 이미 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요."
+            ? "취소를 보냈어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요."
             : "취소했어요. 대상에 보낸 요청은 없어요.",
         )
       }
