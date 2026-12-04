@@ -175,7 +175,8 @@ export function readOnlyType(t: TypeDraft): boolean {
 /** 읽기 기반 수평 확정(R1)으로 기존 객체를 비교할 수 있는가(Go ReadComparable): 소유자 칸 + {id} 조회 틀 또는 쿼리 ID 고정 경로. */
 export function readComparable(t: TypeDraft): boolean {
   if (t.sharing !== "owner_only" || (t.read.ownerPath ?? "") === "" || t.ownerOnlyFields.length === 0) return false;
-  return t.read.idQuery
+  // 키 칸이 있으면(빈 값이어도) 쿼리 칸 조회다. 빈 키는 저장도 막힌다
+  return t.read.idQuery !== undefined
     ? isQueryKey(t.read.idQuery) && isPlainPath(t.read.pathTemplate)
     : isReadTemplate(t.read.pathTemplate);
 }

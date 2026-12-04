@@ -924,6 +924,8 @@ describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-
       },
     };
     expect(readComparable(query)).toBe(true);
+    // 쿼리 칸을 골랐는데 키가 비었으면 경로 조각 조회로 보지 않는다(#1080 경준 리뷰, #1076 뜻: 키 칸 유무로 위치를 정함)
+    expect(readComparable({ ...query, read: { ...query.read, pathTemplate: "/api/orders/{id}", idQuery: "" } })).toBe(false);
     expect(validateDraft(edit((x) => x.types.push(query)))).toEqual([]);
     const body = toRequestBody(
       edit((x) => x.types.push(query)),
