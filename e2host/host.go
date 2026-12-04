@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ var ErrBindingMismatch = errors.New("e2host: verified event binding mismatch")
 // 결정: 조회 하나의 거부가 기록 연결을 통째로 끊어 감사 잠금으로 회차 마감을 확인하지 못한 crAPI 실제 회차).
 var ErrNotReady = errors.New("e2host: verification not ready")
 
-// ErrProofLimit은 이 실행이 내줄 수 있는 근거 체크포인트 수(maxSealChecks)를 다 썼다는 뜻이다. 다시 물어도 같으므로 부른
+// ErrProofLimit은 이 실행이 내줄 수 있는 근거 체크포인트 수(실행을 열 때 받은 상한)를 다 썼다는 뜻이다. 다시 물어도 같으므로 부른
 // 쪽은 그 근거만 없는 것으로 친다. 기록 연결은 끊지 않는다.
 var ErrProofLimit = errors.New("e2host: evidence checkpoint limit reached")
 
@@ -76,15 +77,29 @@ type run struct {
 	sealOK      bool
 	interruptOK bool
 	fenced      bool
-	// issued는 이 세션이 Verified로 내준 근거 체크포인트다. 봉인 때 봉인 head에 포함되는지 확인한다.
-	issued []e2proxy.JournalCheckpoint
-	ctx    context.Context
-	cancel context.CancelFunc
+	// issued는 이 세션이 Verified로 내준 근거 체크포인트다(내준 순서). 봉인 때 봉인 head에 포함되는지 확인한다.
+	issued     []e2proxy.JournalCheckpoint
+	issuedSet  map[e2proxy.JournalCheckpoint]bool
+	proofLimit int
+	// issueBroken은 발급 목록 덧붙이기가 실패하고 되돌리지도 못한 상태다. 그 뒤로는 근거를 내주지 않는다.
+	issueBroken bool
+	ctx         context.Context
+	cancel      context.CancelFunc
 }
 
-// maxSealChecks는 한 실행에서 근거로 내줄 수 있는 서로 다른 체크포인트 수의 상한이다. E③ 확정 단계와
-// 후보별 일반 E② 관찰 모두 이 목록을 사용한다. 상한은 봉인 응답이 IPC 한 줄 상한 안에 들도록 둔 것이다.
-const maxSealChecks = 128
+// 근거 체크포인트 상한(2026-12-04). 실행 하나가 내줄 수 있는 서로 다른 체크포인트 수는 실행을 열 때 받은 상한(실행 요청 수
+// N + E③ 확정 단계 최대치, 서버 e2HTTPProofLimit)이다. 근거는 송신을 마친 시도마다 많아야 하나라 N을 넘지 않고, E③ 확정
+// 단계의 검증은 서로 다른 head마다 하나라 확정 몫 요청(다시 로그인 5 + 신원 2 + 종류(최대 16)×4) + 첫 head 1을 넘지 않는다. 처음 상한 128(#810)은 E③만 근거를 쓸 때 잡은 값이었는데 #950부터
+// 모델 단계 호출 마감마다 같은 목록에서 근거를 받아, 긴 회차에서 E③ 몫이 남지 않았다(12/4 VAmPI product_journal_proof_limit).
+const (
+	// MaxProofLimit은 실행을 열 때 받을 수 있는 상한의 최대치다. 제품 대상 요청 상한(diagnosisprep.MaxTargetRequests 1000)에
+	// E③ 최대치를 더한 값보다 넉넉히 둔다. 봉인 확인 시간·메모리가 이 수에 비례한다.
+	MaxProofLimit = 4096
+	// legacyProofLimit은 상한을 남기지 않던 v1 발급 목록(실행마다 128)의 상한이다. 예전 기록을 읽을 때만 쓴다.
+	legacyProofLimit = 128
+	// sealCheckPage는 봉인 확인 결과를 IPC로 한 번에 넘기는 수다. 한 줄(maxMessage 32 KiB) 안에 든다(근거 하나 JSON 약 110바이트).
+	sealCheckPage = 128
+)
 
 // Verification은 검증한 결과 사건과 그 사건을 검증한 현재 head 체크포인트다. 판정은 이 체크포인트를 근거로
 // 저장하고, 봉인 뒤 그 체크포인트가 봉인 저널 앞부분에 있는지 따로 확인한다(E1, 2026-11-20 결정).
@@ -116,16 +131,21 @@ type SealCheck struct {
 // 갖지 않는다는 뜻이다(되감기·다른 분기). Phase는 마감 종류다. 봉인 응답은 늘 sealed이고, 연결이 끊겨 Host가
 // interrupted로 마감한 저널은 Host 볼륨 기록에만 interrupted로 남는다 — 포함돼도 정상 봉인으로 보지 않는다.
 type SealResult struct {
-	Phase  e2checkpoint.Phase        `json:"phase"`
-	Head   e2proxy.JournalCheckpoint `json:"head"`
-	Checks []SealCheck               `json:"checks"`
+	Phase e2checkpoint.Phase        `json:"phase"`
+	Head  e2proxy.JournalCheckpoint `json:"head"`
+	// Limit은 이 실행의 근거 상한이다(실행을 열 때 받은 값, 예전 v1 기록은 128). len(Checks) <= Limit.
+	Limit  int         `json:"limit"`
+	Checks []SealCheck `json:"checks"`
 }
 
 const (
 	sealChecksVersion = "jindo.e2host-seal-checks/v1"
 	issuedVersion     = "jindo.e2host-evidence-checkpoints/v1"
+	issuedLogVersion  = "jindo.e2host-evidence-checkpoints/v2"
 	sealChecksFile    = "seal-checks"
 	issuedFile        = "evidence-checkpoints"
+	// issuedLogFile은 v2 발급 목록이다. 첫 줄은 판·상한, 그 뒤 근거 하나에 한 줄을 덧붙인다.
+	issuedLogFile = "evidence-checkpoints.jsonl"
 )
 
 type lease struct{ run *run }
@@ -225,8 +245,10 @@ func (h *Host) Admission(ctx context.Context) (AdmissionStatus, error) {
 	}
 }
 
-func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision string) (*Session, error) {
-	if h == nil || ctx == nil || ctx.Err() != nil || scope.RunRef == "" || policyRevision == "" {
+// Open은 실행 하나를 연다. proofLimit은 이 실행이 내줄 근거 체크포인트 수의 상한이다(1..MaxProofLimit). 상한은 발급 목록
+// 첫 줄에 남겨, 연결이 끊긴 실행을 다른 run 객체·재기동 뒤 interrupted로 마감할 때도 같은 상한으로 목록을 읽는다.
+func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision string, proofLimit int) (*Session, error) {
+	if h == nil || ctx == nil || ctx.Err() != nil || scope.RunRef == "" || policyRevision == "" || proofLimit < 1 || proofLimit > MaxProofLimit {
 		return nil, ErrUnavailable
 	}
 	h.scanMu.Lock()
@@ -245,7 +267,8 @@ func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision st
 		return nil, ErrUnavailable
 	}
 	rctx, cancel := context.WithCancel(context.Background())
-	r := &run{owner: h, scope: scope, revision: policyRevision, ctx: rctx, cancel: cancel}
+	r := &run{owner: h, scope: scope, revision: policyRevision, ctx: rctx, cancel: cancel,
+		issuedSet: map[e2proxy.JournalCheckpoint]bool{}, proofLimit: proofLimit}
 	h.active[scope.RunRef] = r
 	h.mu.Unlock()
 	directory, err := createRunDirectory(h.root, scope.RunRef)
@@ -254,6 +277,10 @@ func (h *Host) Open(ctx context.Context, scope transmit.Scope, policyRevision st
 		return nil, ErrUnavailable
 	}
 	r.directory = directory
+	if createIssuedLog(directory, proofLimit) != nil {
+		h.remove(r)
+		return nil, ErrUnavailable
+	}
 	recorder, err := e2checkpoint.OpenRecorder(ctx, e2checkpoint.RecorderConfig{
 		Store: h.store, Epoch: h.epoch, PublisherRef: "product-e2-host", Directory: directory,
 		Filename: "events.jsonl", Scope: scope, KeyRef: h.keyRef, Key: h.key,
@@ -433,24 +460,95 @@ func (s *Session) verified(ctx context.Context, binding e3contract.RunBinding, r
 }
 
 // issue는 내줄 체크포인트를 봉인 확인 목록에 넣는다. 같은 head면 한 번만 넣고, 상한을 넘는 새 체크포인트는 내주지
-// 않는다(봉인 때 확인하지 못할 근거를 주지 않는다). 목록은 내주기 전에 Host 볼륨에 남겨, 연결이 끊겨 Host가
-// interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다. 상한에 닿으면
-// ErrProofLimit(연결 유지), 목록을 남기지 못하면 ErrUnavailable(Host 저장 장애)이다.
+// 않는다(봉인 때 확인하지 못할 근거를 주지 않는다). 목록은 내주기 전에 Host 볼륨의 발급 목록에 한 줄 덧붙여(Sync), 연결이
+// 끊겨 Host가 interrupted로 마감할 때(다른 run 객체·재기동 뒤)도 같은 목록으로 대조한다. 호출자는 run 잠금을 보유한다.
+// 상한에 닿으면 ErrProofLimit(연결 유지), 목록을 남기지 못하면 ErrUnavailable(Host 저장 장애)이다.
 func (r *run) issue(checkpoint e2proxy.JournalCheckpoint) error {
-	for _, issued := range r.issued {
-		if issued == checkpoint {
-			return nil
-		}
+	if r.issuedSet[checkpoint] {
+		return nil
 	}
-	if len(r.issued) >= maxSealChecks {
-		return ErrProofLimit
-	}
-	next := append(append([]e2proxy.JournalCheckpoint(nil), r.issued...), checkpoint)
-	data, err := json.Marshal(issuedRecord{Version: issuedVersion, Checkpoints: next})
-	if err != nil || writePrivateFile(r.directory, issuedFile, data) != nil {
+	if r.issueBroken {
 		return ErrUnavailable
 	}
-	r.issued = next
+	if len(r.issued) >= r.proofLimit {
+		return ErrProofLimit
+	}
+	line, err := json.Marshal(checkpoint)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if err := appendIssued(r.directory, append(line, '\n')); err != nil {
+		if errors.Is(err, errIssuedTorn) {
+			r.issueBroken = true
+		}
+		return ErrUnavailable
+	}
+	r.issued = append(r.issued, checkpoint)
+	r.issuedSet[checkpoint] = true
+	return nil
+}
+
+// errIssuedTorn은 덧붙이기가 실패한 뒤 파일을 원래 길이로 되돌리지 못한 것이다.
+var errIssuedTorn = errors.New("e2host: evidence checkpoint log not restored")
+
+type issuedLogHeader struct {
+	Version string `json:"version"`
+	Limit   int    `json:"limit"`
+}
+
+// createIssuedLog는 새 실행의 발급 목록을 판·상한 한 줄로 만든다(Sync, 디렉터리 Sync).
+func createIssuedLog(directory string, limit int) error {
+	header, err := json.Marshal(issuedLogHeader{Version: issuedLogVersion, Limit: limit})
+	if err != nil {
+		return ErrUnavailable
+	}
+	path := filepath.Join(directory, issuedLogFile)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return ErrUnavailable
+	}
+	_, writeErr := file.Write(append(header, '\n'))
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		return ErrUnavailable
+	}
+	return syncDirectory(directory)
+}
+
+// appendIssued는 발급 목록 끝에 근거 한 줄을 덧붙이고 Sync한다. 쓰기·Sync가 실패하면 원래 길이로 되돌린다(되돌리지 못하면
+// errIssuedTorn). 되돌린 뒤의 목록은 내준 근거만 담는다. 프로세스가 덧붙이는 도중 죽어 끝 줄이 끊기면 그 근거는 내주지
+// 않은 것이고, 읽는 쪽(readIssued)이 끊긴 끝 줄을 버린다.
+func appendIssued(directory string, line []byte) error {
+	file, err := os.OpenFile(filepath.Join(directory, issuedLogFile), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return ErrUnavailable
+	}
+	_, writeErr := file.Write(line)
+	if syncErr := file.Sync(); writeErr != nil || syncErr != nil {
+		if file.Truncate(info.Size()) != nil || file.Sync() != nil {
+			return errIssuedTorn
+		}
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func syncDirectory(directory string) error {
+	dir, err := os.Open(directory)
+	if err != nil {
+		return ErrUnavailable
+	}
+	err = dir.Sync()
+	_ = dir.Close()
+	if err != nil {
+		return ErrUnavailable
+	}
 	return nil
 }
 
@@ -459,23 +557,64 @@ type issuedRecord struct {
 	Checkpoints []e2proxy.JournalCheckpoint `json:"checkpoints"`
 }
 
-// readIssued는 Host 볼륨의 근거 목록을 읽는다. 파일이 없으면 내준 근거가 없다.
-func readIssued(directory string) ([]e2proxy.JournalCheckpoint, error) {
-	path := filepath.Join(directory, issuedFile+".json")
+// readIssued는 Host 볼륨의 근거 목록과 그 실행의 상한을 읽는다. v2(한 줄씩 덧붙인 목록)가 있으면 그것을, 없으면 예전 v1
+// 파일(전체를 다시 쓴 목록, 상한 128)을 읽는다. 둘 다 없으면 내준 근거가 없다(예전 실행, 상한 128). v2 끝 줄이 줄바꿈 없이 끊겼으면
+// 덧붙이다 죽은 것이라(그 근거는 내주지 않음) 버린다. 그 밖의 손상·상한 초과는 ErrUnavailable이다.
+func readIssued(directory string) ([]e2proxy.JournalCheckpoint, int, error) {
+	path := filepath.Join(directory, issuedLogFile)
+	if _, err := os.Lstat(path); err == nil {
+		return readIssuedLog(path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, 0, ErrUnavailable
+	}
+	path = filepath.Join(directory, issuedFile+".json")
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, legacyProofLimit, nil
 	}
 	raw, err := readSnapshot(path)
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	var record issuedRecord
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&record) != nil || record.Version != issuedVersion || len(record.Checkpoints) > maxSealChecks {
-		return nil, ErrUnavailable
+	if decoder.Decode(&record) != nil || record.Version != issuedVersion || len(record.Checkpoints) > legacyProofLimit {
+		return nil, 0, ErrUnavailable
 	}
-	return record.Checkpoints, nil
+	return record.Checkpoints, legacyProofLimit, nil
+}
+
+func readIssuedLog(path string) ([]e2proxy.JournalCheckpoint, int, error) {
+	raw, err := readSnapshot(path)
+	if err != nil {
+		return nil, 0, ErrUnavailable
+	}
+	defer clear(raw)
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	if last := lines[len(lines)-1]; len(last) == 0 || last[len(last)-1] != '\n' {
+		lines = lines[:len(lines)-1] // 빈 꼬리이거나 끊긴 끝 줄
+	}
+	strict := func(line []byte, target any) bool {
+		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder.DisallowUnknownFields()
+		return decoder.Decode(target) == nil && decoder.Decode(new(any)) == io.EOF
+	}
+	var header issuedLogHeader
+	if len(lines) == 0 || !strict(lines[0], &header) || header.Version != issuedLogVersion ||
+		header.Limit < 1 || header.Limit > MaxProofLimit || len(lines)-1 > header.Limit {
+		return nil, 0, ErrUnavailable
+	}
+	out := make([]e2proxy.JournalCheckpoint, 0, len(lines)-1)
+	seen := map[e2proxy.JournalCheckpoint]bool{}
+	for _, line := range lines[1:] {
+		var checkpoint e2proxy.JournalCheckpoint
+		if !strict(line, &checkpoint) || seen[checkpoint] {
+			return nil, 0, ErrUnavailable
+		}
+		seen[checkpoint] = true
+		out = append(out, checkpoint)
+	}
+	return out, header.Limit, nil
 }
 
 func (s *Session) Record(ctx context.Context, event e2proxy.Event) error {
@@ -551,7 +690,7 @@ func (s *Session) SealChecked(ctx context.Context) (*SealResult, error) {
 	}
 	// 확인을 못 해도(읽기·기록 실패) 봉인은 이미 저장소에 게시됐다. 결과 없음으로 돌려줘 호출자가 "봉인 미확인"으로
 	// 남기게 한다(봉인 실패·ACK 불명과는 오류 여부로 갈린다).
-	result, err := r.phaseChecks(ctx, e2checkpoint.Sealed, r.issued)
+	result, err := r.phaseChecks(ctx, e2checkpoint.Sealed, r.issued, r.proofLimit)
 	if err != nil {
 		result = nil
 	}
@@ -561,10 +700,10 @@ func (s *Session) SealChecked(ctx context.Context) (*SealResult, error) {
 }
 
 // phaseChecks는 신뢰 저장소가 인증한 현재 마감 head(VerifyCurrent)와 같은 스냅샷에서 근거 체크포인트마다
-// VerifyJournalV3Extension(근거 → 마감 head)을 돌리고 Host 볼륨에 남긴다. 인증 체인이 맞지 않으면
+// VerifyJournalV3Extension(근거 → 마감 head)과 같은 판정을 한 번 훑기(VerifyJournalV3Inclusions)로 내고 Host 볼륨에 남긴다. 인증 체인이 맞지 않으면
 // (ErrJournalIntegrity) 포함 실패이고, 그 밖의 오류는 확인 불가다. 호출자는 run 잠금을 보유한다(복구 중의 새
 // run은 다른 호출자가 볼 수 없다).
-func (r *run) phaseChecks(ctx context.Context, phase e2checkpoint.Phase, issued []e2proxy.JournalCheckpoint) (*SealResult, error) {
+func (r *run) phaseChecks(ctx context.Context, phase e2checkpoint.Phase, issued []e2proxy.JournalCheckpoint, limit int) (*SealResult, error) {
 	snapshot, current, err := r.verifiedSnapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -573,13 +712,18 @@ func (r *run) phaseChecks(ctx context.Context, phase e2checkpoint.Phase, issued 
 	if current.Phase != phase || current.Checkpoint.Version != e2proxy.JournalVersionV3 || current.Checkpoint.Scope != r.scope {
 		return nil, ErrUnavailable
 	}
-	out := &SealResult{Phase: phase, Head: current.Checkpoint, Checks: make([]SealCheck, 0, len(issued))}
-	for _, checkpoint := range issued {
-		_, err := e2proxy.VerifyJournalV3Extension(ctx, bytes.NewReader(snapshot), r.owner.key, checkpoint, current.Checkpoint)
-		if err != nil && !errors.Is(err, e2proxy.ErrJournalIntegrity) {
-			return nil, ErrUnavailable
-		}
-		out.Checks = append(out.Checks, SealCheck{Sequence: checkpoint.Sequence, MAC: checkpoint.MAC, Included: err == nil})
+	if len(issued) > limit {
+		return nil, ErrUnavailable
+	}
+	// 근거마다 저널을 처음부터 다시 검증하지 않고 한 번 훑으며 모두 대조한다(결과·오류 의미는 근거별
+	// VerifyJournalV3Extension과 같다).
+	included, err := e2proxy.VerifyJournalV3Inclusions(ctx, bytes.NewReader(snapshot), r.owner.key, issued, current.Checkpoint)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	out := &SealResult{Phase: phase, Head: current.Checkpoint, Limit: limit, Checks: make([]SealCheck, 0, len(issued))}
+	for i, checkpoint := range issued {
+		out.Checks = append(out.Checks, SealCheck{Sequence: checkpoint.Sequence, MAC: checkpoint.MAC, Included: included[i]})
 	}
 	data, err := json.Marshal(struct {
 		Version string `json:"version"`

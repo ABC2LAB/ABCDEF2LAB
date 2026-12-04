@@ -190,7 +190,9 @@ function BusinessRuleReviewBox({ task, entryId }: { task: string; entryId: strin
           <h3>업무 규칙 검토</h3>
           <span className={cx(s.tag, s.ap)}>업무 규칙 미확인</span>
         </div>
-        <dl className={s.kv}>
+        {/* 이름 위 · 글 아래로 쌓는다. 전엔 두 칸 표(.kv — dt · dd 가 바로 아래 자식이어야 함)에 묶음 div 를 넣어, 관찰이
+            92px 칸에 끼고 질문이 그 옆 칸으로 가 깨져 보였다(사용자 12/03) */}
+        <dl className={s["brr-kv"]}>
           <div>
             <dt>관찰</dt>
             <dd>{got.review.observation}</dd>

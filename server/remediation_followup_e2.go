@@ -164,6 +164,7 @@ func followupVerifiedReceipt(ctx context.Context, lease *E2HTTPRunOptions, recei
 	}
 	verified, err := lease.VerifyFollowup(ctx, e2host.ObservationRef{CallRef: receipt.CallRef, AttemptID: receipt.AttemptID,
 		Sequence: receipt.Sequence, Program: kind})
+	e2HTTPProofLimitReached(ctx, lease, err, e2HTTPProofStageFollowup)
 	if err != nil || !followupAuditMatches(receipt, verified, kind) {
 		return false
 	}
@@ -198,6 +199,7 @@ func followupVerifiedLogin(ctx context.Context, lease *E2HTTPRunOptions, result 
 			}
 			verified, err := lease.VerifyFollowup(ctx, e2host.ObservationRef{CallRef: callRef, AttemptID: observation.AttemptRef,
 				Sequence: observation.Sequence, Program: e2proxy.ProgramFollowupLogin})
+			e2HTTPProofLimitReached(ctx, lease, err, e2HTTPProofStageFollowup)
 			e, c := verified.Event, verified.Checkpoint
 			if err != nil || e.Stage != "result" || e.Version != e2proxy.JournalVersionV3 ||
 				c.Version != e2proxy.JournalVersionV3 || e.Scope != scope || c.Scope != scope ||

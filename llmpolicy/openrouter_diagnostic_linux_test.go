@@ -394,7 +394,9 @@ func TestOpenRouterCallTimeLimitRecordedAsTimeout(t *testing.T) {
 				DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
 				}}
-			req := openRouterRequest().WithContext(ctx)
+			// 호출 칸에도 시간 초과 표시가 남아 모델 예산이 끝 사유를 model_error와 가른다(사용자 2026-12-03).
+			slot := &OpenRouterCall{}
+			req := openRouterRequest().WithContext(WithOpenRouterCall(ctx, slot))
 			req.Header.Set("Authorization", "Bearer synthetic")
 			resp, err := openRouterClient(p, base).Do(req)
 			if resp != nil {
@@ -402,6 +404,9 @@ func TestOpenRouterCallTimeLimitRecordedAsTimeout(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("상한에 끊긴 요청이 성공으로 보임")
+			}
+			if r := slot.Result(); !r.TimedOut || r.Succeeded {
+				t.Fatalf("호출 칸 %+v", r)
 			}
 			events := routerDiagnosticEvents(t, log)
 			end := events[len(events)-1]
