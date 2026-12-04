@@ -94,6 +94,25 @@ it("accepts failed calls counted at their reservation and rejects invalid or dec
   const next = { ...current, revision: current.revision + 1, model_usage: { ...usage, unknown_usage_calls: 0 } };
   expect(() => matchURLJob(next, current)).toThrow();
 });
+it("accepts cache-read input within input tokens and rejects invalid values", () => {
+  const usage = {
+    requests: 2,
+    input_tokens: 10,
+    output_tokens: 10,
+    reserved_input_tokens: 20,
+    reserved_output_tokens: 20,
+    cost_usd_micros: 1,
+    usage_known: true,
+    cache_read_input_tokens: 9,
+  };
+  const current = parseURLJob(envelope({ ...running, scope, model_usage: usage }), owner);
+  expect(current.model_usage?.cache_read_input_tokens).toBe(9);
+  for (const bad of [11, -1, 1.5, "1"]) {
+    expect(() =>
+      parseURLJob(envelope({ ...running, scope, model_usage: { ...usage, cache_read_input_tokens: bad } }), owner),
+    ).toThrow();
+  }
+});
 
 it.each([
   undefined,

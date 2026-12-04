@@ -222,6 +222,9 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 	if model := s.ModelUsage(); model != nil {
 		event.Count, event.CountKnown = int(model.Requests), true
 		event.InputTokens, event.OutputTokens = model.InputTokens, model.OutputTokens
+		if model.InputTokens > 0 {
+			event.CacheReadInputTokens, event.UncachedInputTokens = model.CacheReadInputTokens, model.InputTokens-model.CacheReadInputTokens
+		}
 		event.ReservedInputTokens, event.ReservedOutputTokens, event.ReservedCostMicros, event.CostMicros = model.ReservedInputTokens, model.ReservedOutputTokens, model.ReservedCostMicros, model.CostMicros
 		event.CostUncertain = model.Errors > 0
 	}
