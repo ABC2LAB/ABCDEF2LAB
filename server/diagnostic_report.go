@@ -235,7 +235,7 @@ func readDiagnosticReport(ctx context.Context, tx *sql.Tx, taskID int64, at time
 	return readDiagnosticReportWithCaptures(ctx, tx, taskID, at, true)
 }
 func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images bool) (report.DiagnosticReport, error) {
-	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false, false)
+	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false)
 	if err == nil {
 		err = readDiagnosticOverview(ctx, tx, taskID, &out)
 	}
@@ -245,7 +245,7 @@ func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID in
 	return out, err
 }
 
-func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions, privateEvidence bool) (report.DiagnosticReport, error) {
+func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions bool) (report.DiagnosticReport, error) {
 	out := report.DiagnosticReport{TaskID: taskID, GeneratedAt: at}
 	if taskID <= 0 {
 		return out, errDiagnosticReportScope
@@ -522,6 +522,12 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			out.SourceFailures++
 			continue
 		}
+		// 단계 경로는 표시 전용이다(결속 해시는 위에서 일반화 맥락으로 이미 정해졌다). 실제 요청 경로 원문이 있으면 그것을 보인다.
+		for j := range entry.Steps {
+			if path := source.ObservedPaths[entry.Steps[j].EvidenceRef]; path != "" {
+				entry.Steps[j].Path = path
+			}
+		}
 		entry.StepsTruncated = source.Context.ObservationsTruncated
 		if entry.Kind == "candidate" && entry.Outcome == "review" {
 			entry.BusinessRuleReview = diagnosticBusinessRuleReview(entry)
@@ -530,77 +536,7 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			return out, err
 		}
 	}
-	if !privateEvidence {
-		for i := range out.Entries {
-			if out.Entries[i].Kind == "candidate" {
-				out.Entries[i].Evidence = withoutExactObservationPaths(out.Entries[i].Evidence)
-			}
-		}
-	}
 	return out, nil
-}
-
-// Exact attempt paths are internal comparison material. Candidate evidence is
-// also rendered verbatim in HTML, DOCX and remediation detail, so remove this
-// newly added projection only from those public report views. The stored
-// candidate and the private followup reader retain their original digest.
-func withoutExactObservationPaths(raw string) string {
-	var root map[string]any
-	if json.Unmarshal([]byte(raw), &root) != nil {
-		return raw
-	}
-	changed := false
-	strip := func(envelope any) {
-		outer, ok := envelope.(map[string]any)
-		if !ok {
-			return
-		}
-		trusted, ok := outer["trusted"].(map[string]any)
-		if !ok {
-			return
-		}
-		call, ok := trusted["call"].(map[string]any)
-		if !ok {
-			return
-		}
-		observations, ok := call["observations"].([]any)
-		if !ok {
-			return
-		}
-		for _, value := range observations {
-			observation, ok := value.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, ok := observation["request_path"]; ok {
-				delete(observation, "request_path")
-				changed = true
-			}
-			if _, ok := observation["request_path_digest"]; ok {
-				delete(observation, "request_path_digest")
-				changed = true
-			}
-			// 3xx 목적지 경로도 정확한 경로라 공개 보고서에서는 같이 뺀다.
-			if _, ok := observation["response_redirect_path"]; ok {
-				delete(observation, "response_redirect_path")
-				changed = true
-			}
-		}
-	}
-	strip(root)
-	if related, ok := root["related_calls"].([]any); ok {
-		for _, value := range related {
-			strip(value)
-		}
-	}
-	if !changed {
-		return raw
-	}
-	projection, err := json.Marshal(root)
-	if err != nil {
-		return "관찰 표시를 생성할 수 없습니다. 원본은 보호된 저장소에서 확인하세요."
-	}
-	return string(projection)
 }
 
 func equalStringSlices(a, b []string) bool {

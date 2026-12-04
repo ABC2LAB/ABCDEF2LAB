@@ -504,26 +504,30 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	return resp, nil
 }
 
-// SDK의 빈 인수 자동 보정을 거치기 전에 도구 호출의 원문 계약을 검증한다.
 // openRouterModelOutputCheck는 검사 이름이 모델 출력의 도구 호출 계약 위반(고칠 점을 알려 다시 물을 수 있는 것)인지다.
 // 응답·선택지 error와 finish_reason 이상은 제공자 쪽 실패일 수 있어 넣지 않는다(지금처럼 다시 보낸다).
 func openRouterModelOutputCheck(check string) bool {
 	switch check {
-	case "tool_id_invalid", "tool_type_invalid", "tool_unknown", "tool_args_invalid", "finish_tool_mismatch":
+	case "tool_id_invalid", "tool_type_invalid", "tool_args_invalid", "finish_tool_mismatch":
 		return true
 	}
 	return false
 }
 
+// validOpenRouterWireTools는 SDK의 빈 인수 자동 보정을 거치기 전에 도구 호출의 원문 계약을 검증한다.
 func validOpenRouterWireTools(data, rawTools []byte) bool {
 	check, _, _ := inspectOpenRouterWireResponse(data, rawTools)
 	return check == ""
 }
 
 // inspectOpenRouterWireResponse는 받은 응답의 도구 호출 원문 계약을 본다. 어긋나면 첫 검사 이름(check)을 돌려준다. 순서는
-// 선택지 수 → 응답 error → 선택지 error → finish_reason → 도구 호출(id 빠짐·겹침 → type → 등록 이름 → 인수 객체) →
+// 선택지 수 → 응답 error → 선택지 error → finish_reason → 도구 호출(id 빠짐·겹침 → type → 인수 객체) →
 // finish_reason과 도구 호출 유무 일치다. finish는 고정 어휘로 줄인 finish_reason, shape는 글·추론 유무와 도구 호출 모양이다
 // (이름은 요청에 등록된 것만, 아니면 unregistered). 글·추론·인수 값은 담지 않는다.
+//
+// 이번 요청 목록에 없는 도구 이름은 버리지 않는다. 원본 norma 하네스처럼 그 호출을 실행하지 않고 `Error: unknown tool` 오류
+// 결과로 돌려주고 루프가 계속 돌게 한다(harness/tools.go). 마무리 턴에 숨긴 도구는 agent 층이 실행하지 않고 오류 결과로
+// 돌려준다. 예전에는 여기서 응답을 버렸고(#323, 11/08), 같은 사유 안내 두 번이면 호출이 실패해 탐색이 끝났다(12/3 crAPI).
 func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string, shape diagnosticlog.ResponseShape) {
 	var defs []struct {
 		Function struct {
@@ -531,7 +535,8 @@ func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string,
 		} `json:"function"`
 	}
 	if len(rawTools) > 0 && json.Unmarshal(rawTools, &defs) != nil {
-		return "tool_unknown", "none", shape
+		// 보낸 요청의 도구 목록을 못 읽으면 응답 이름 모양을 가를 수 없다(우리가 만든 요청이라 생기지 않는다).
+		return "json_invalid", "none", shape
 	}
 	names := map[string]bool{}
 	for _, d := range defs {
@@ -601,8 +606,6 @@ func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string,
 			fail("tool_id_invalid")
 		case tc.Type != "function":
 			fail("tool_type_invalid")
-		case !names[tc.Function.Name]:
-			fail("tool_unknown")
 		case !ValidOpenRouterToolArguments([]byte(tc.Function.Arguments)):
 			call.ArgsError = "not_object"
 			if !json.Valid([]byte(tc.Function.Arguments)) {
