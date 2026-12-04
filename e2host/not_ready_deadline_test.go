@@ -67,7 +67,7 @@ func TestClientVerificationSlowRetryStopsAtDeadline(t *testing.T) {
 	path, observed := slowNotReadyHost(t, notReadyDeadline+3*time.Second, false)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := OpenClient(ctx, path, transmit.Scope{RunRef: "run-slow-host"}, "revision-host")
+	client, err := OpenClient(ctx, path, transmit.Scope{RunRef: "run-slow-host"}, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestClientVerificationRetryDisconnectIsUnavailable(t *testing.T) {
 	path, observed := slowNotReadyHost(t, 0, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := OpenClient(ctx, path, transmit.Scope{RunRef: "run-disconnect-host"}, "revision-host")
+	client, err := OpenClient(ctx, path, transmit.Scope{RunRef: "run-disconnect-host"}, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
