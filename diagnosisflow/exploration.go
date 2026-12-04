@@ -436,7 +436,7 @@ func (c *Controller) DiscoveryInventory() []DiscoveryEvidence {
 	return clone(c.record).DiscoveryInventory
 }
 func explorationCloseReason(reason string) bool {
-	return reason == "completed" || reason == "cap_exhausted" || reason == "boundary_unavailable" || reason == "cancelled" || reason == "target_ended" || reason == "time_budget" || reason == "page_limit" || reason == "model_error" || reason == "runtime_unavailable"
+	return reason == "completed" || reason == "cap_exhausted" || reason == "boundary_unavailable" || reason == "cancelled" || reason == "target_ended" || reason == "time_budget" || reason == "page_limit" || reason == "model_error" || reason == "model_timeout" || reason == "runtime_unavailable"
 }
 
 // FinishExploration은 부분 발견을 보존하고 E② 진단 결과를 만들지 않은 채 선택 단계로 간다.

@@ -4,6 +4,8 @@
 # 회차(확정 단계가 배운 방법으로 다시 로그인) 순서로 돌린다. 로그인은 Worker Bash → E② 경로로만 나가고, 자격은 제품에 등록한
 # 계정의 Worker 지침 줄에서만 읽는다. 여기에는 대상 로그인 모양만 둔다(VAmPI 경로 · 칸 이름은
 # docs/evaluation/e3-vampi-acceptance.md §4, 신원 경로는 scripts/eval/e3_vampi/declaration.json).
+# 계정 순서 뒤 교차 계정 객체 조회 두 건: 첫 계정의 /me 응답 username으로 /users/v1/{value}를 두 계정 세션으로 GET한다.
+# 진단 Planner의 IDOR 목표는 이런 교차 계정 객체 요청 기록이 있어야 증명된다(2026-12-03).
 services:
   synthetic-model:
-    command: [-mode, workflow-login-model, -login-path, /users/v1/login, -identity-path, /me, -username-field, username, -password-field, password, -token-field, auth_token, -session-header, Authorization, -session-prefix, 'Bearer ']
+    command: [-mode, workflow-login-model, -login-path, /users/v1/login, -identity-path, /me, -username-field, username, -password-field, password, -token-field, auth_token, -session-header, Authorization, -session-prefix, 'Bearer ', -object-path, '/users/v1/{value}', -object-field, username]

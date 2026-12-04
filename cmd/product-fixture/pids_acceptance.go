@@ -95,9 +95,9 @@ func pidsModel(target string, forks int) http.Handler {
 			finish = "tool_calls"
 		}
 		switch {
-		case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
+		case fixtureGoalRound(names):
 			goals++
-			if goals == 1 {
+			if goals == 1 && names["set_goals"] {
 				tool("set_goals", "pids-goal", map[string]any{"goals": []any{map[string]any{"text": "Inspect the owned PID isolation fixture at " + target, "vulnclass": "business_logic"}}})
 			}
 		case names["add_intent"] && !names["Bash"]:

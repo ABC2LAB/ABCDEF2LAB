@@ -94,7 +94,7 @@ func TestSelectedFixtureCompletesOnlyObservedFreshGoal(t *testing.T) {
 	graph["recent_facts"] = []any{}
 	graphJSON, _ = json.Marshal(graph)
 	messageJSON, _ := json.Marshal(fixtureGraphOverviewMarker + string(graphJSON))
-	if _, _, ok := selectedGoalProof([]fixtureMessage{{Role: "system", Content: messageJSON}}, "https://juice.test:9443"); ok {
+	if _, _, ok := selectedGoalProof([]fixtureMessage{{Role: "system", Content: messageJSON}}, "https://juice.test:9443", nil); ok {
 		t.Fatal("missing observed fact became a goal proof")
 	}
 }
@@ -182,5 +182,38 @@ func TestSelectedControlOnlyFixtureCitesOriginalAndNormalControl(t *testing.T) {
 	content, _ = json.Marshal(string(raw))
 	if result := selectedControlOnlyVerdict(map[string]any{"verdict": "insufficient"}, []fixtureMessage{{Role: "user", Content: content}}); result["verdict"] != "insufficient" {
 		t.Fatal("control-only mode needs a normal control observation")
+	}
+}
+
+// 제품 진단의 고정 목표가 여럿이면 열린 목표를 하나씩 증명한다. 같은 라운드에서 다시 실리는 그래프 요약에 아직 열린
+// 것으로 보이는, 이미 증명한 목표는 다시 고르지 않는다.
+func TestSelectedGoalProofProvesEachOpenGoalOnce(t *testing.T) {
+	graph := map[string]any{
+		"goals": []any{
+			map[string]any{"id": 21, "state": "open", "text": "Test IDOR with the test accounts."},
+			map[string]any{"id": 22, "state": "met", "text": "Already met goal."},
+			map[string]any{"id": 23, "state": "open", "text": "Test other web vulnerability types."},
+		},
+		"recent_done_intents": []any{map[string]any{"id": 13, "state": "done", "summary": "Observe https://juice.test:9443/rest/products/search through the enforced Bash boundary, preserve a manual-review candidate.", "yields": []int{14}}},
+		"recent_facts":        []any{map[string]any{"id": 14, "from_intent": 13, "summary": "Unconfirmed diagnostic candidate; manual review required"}},
+	}
+	graphJSON, _ := json.Marshal(graph)
+	content, _ := json.Marshal(fixtureGraphOverviewMarker + string(graphJSON))
+	messages := []fixtureMessage{{Role: "system", Content: content}}
+	turn := &fixtureTurns{}
+	var proved []int64
+	for range 3 {
+		goal, evidence, ok := selectedGoalProof(messages, "https://juice.test:9443", turn.proved)
+		if !ok {
+			break
+		}
+		if evidence != 14 {
+			t.Fatalf("goal %d proved with evidence %d", goal, evidence)
+		}
+		turn.markProved(goal)
+		proved = append(proved, goal)
+	}
+	if len(proved) != 2 || proved[0] != 21 || proved[1] != 23 {
+		t.Fatalf("proved goals %v, want [21 23]", proved)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/exploration"
 	"github.com/Autumn-27/artex/exploresandbox"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/harness"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -360,6 +361,8 @@ func (s *ExplorationSession) Run(ctx context.Context, w *agent.Worker, o agent.E
 		}
 		if runCtx.Err() == nil {
 			switch {
+			case result.Reason == harness.ReasonModelError && errors.Is(err, llmpolicy.ErrOpenRouterModelTimeout):
+				reason = exploration.ModelTimeout
 			case result.Reason == harness.ReasonModelError:
 				reason = exploration.ModelError
 			case err != nil:
@@ -411,7 +414,7 @@ func (s *ExplorationSession) Close(parent context.Context, reason exploration.Re
 		s.reason = reason
 		s.mu.Unlock()
 		s.cancel()
-		checkCap := reason == exploration.Completed || reason == exploration.ModelError || reason == exploration.RuntimeUnavailable
+		checkCap := reason == exploration.Completed || reason == exploration.ModelError || reason == exploration.ModelTimeout || reason == exploration.RuntimeUnavailable
 		// 문맥 잠금 대기, 브라우저 종료, MCP 연결 삭제, 브라우저·경계 lease 반환에 한 몫씩 둔다.
 		steps := 5
 		if checkCap {

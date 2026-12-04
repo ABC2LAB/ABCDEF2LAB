@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -998,5 +999,36 @@ func TestFirstDiagnosisModelCallContextOverflowReadsSlot(t *testing.T) {
 	}
 	if !b.callContextOverflow(call) || b.callContextOverflow(nil) {
 		t.Fatal("호출 칸의 context 초과 표시를 읽지 않음")
+	}
+}
+
+// transport가 호출 칸에 남긴 검사 이름·응답 모양은 agent 층이 버린 응답과 같은 오류로 바뀐다(같은 안내 문장). 칸이 비면
+// (제공자 일시 오류·정상 응답) nil이다.
+func TestFirstDiagnosisModelBudgetCallResponseRejected(t *testing.T) {
+	shape := diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_object"}}}
+	for _, tc := range []struct {
+		name   string
+		result llmpolicy.OpenRouterCallResult
+		want   *agent.OpenRouterResponseRejected
+	}{
+		{"args", llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, ResponseCheck: "tool_args_invalid", ResponseShape: &shape},
+			&agent.OpenRouterResponseRejected{Reason: "tool_args_invalid", Tool: "Bash", ArgsError: "not_object"}},
+		{"transient", llmpolicy.OpenRouterCallResult{Reserved: true}, nil},
+		{"check_without_shape", llmpolicy.OpenRouterCallResult{Reserved: true, ResponseCheck: "tool_unknown"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.result
+			call := &firstDiagnosisModelCall{result: func() llmpolicy.OpenRouterCallResult { return r }}
+			got := (*FirstDiagnosisModelBudget)(nil).callResponseRejected(call)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %+v want %+v", got, tc.want)
+			}
+			if got != nil && got.Correction() != tc.want.Correction() {
+				t.Fatal("correction text differs from the agent-layer rejection")
+			}
+		})
+	}
+	if (*FirstDiagnosisModelBudget)(nil).callResponseRejected(nil) != nil {
+		t.Fatal("nil call")
 	}
 }

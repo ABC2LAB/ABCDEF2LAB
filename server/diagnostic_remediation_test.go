@@ -70,7 +70,7 @@ func TestProductVerdictRemediationRequiresVerifiedReportBinding(t *testing.T) {
 	if status, row := list(ctx); status != http.StatusOK || row.Record == nil || row.Record.Stale || row.Record.Bundle == nil {
 		t.Fatalf("stored product remediation missing: status=%d record=%+v", status, row.Record)
 	}
-	seal := db.SealCheckRecord{TaskID: task, RunRef: "product-run-list",
+	seal := db.SealCheckRecord{Limit: 128, TaskID: task, RunRef: "product-run-list",
 		Head:   db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 20, MAC: strings.Repeat("e", 64)},
 		Checks: []db.SealCheck{{Sequence: 12, MAC: strings.Repeat("c", 64), Included: false}}}
 	if err := s.m.pg.RecordSealCheck(t.Context(), seal); err != nil {

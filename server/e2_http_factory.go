@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"github.com/Autumn-27/artex/e3contract"
 	"log"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"github.com/Autumn-27/artex/e2host"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/internal/privateinput"
 	"github.com/Autumn-27/artex/loginattempt"
 	"github.com/Autumn-27/artex/modelguard"
@@ -113,7 +115,8 @@ type E2HTTPSealCheck struct {
 
 // e2HTTPSealCheckRecordTimeout은 봉인 확인 결과 기록 한 번에 쓰는 시간 상한이다. 봉인은 이미 신뢰 저장소에 게시됐으므로
 // 기록이 늦거나 멈춰도 회차 마감(Release → CloseTask → audit-close)을 붙잡지 않는다(#816 리뷰). 기록하지 못한 판정은
-// 봉인 미확인으로 보인다. 행 하나를 넣는 DB 쓰기라 짧게 둔다. 시험이 줄인다.
+// 봉인 미확인으로 보인다. 행 하나를 넣는 DB 쓰기라 짧게 둔다(근거 수가 실행 상한(N+72, 제품 많아야 1072)까지 늘어도 결과 JSON은
+// 약 110 KB라 같은 행 하나다). 시험이 줄인다.
 var e2HTTPSealCheckRecordTimeout = 10 * time.Second
 
 // recordE2HTTPSealCheck는 봉인 확인 기록 훅을 부르되 e2HTTPSealCheckRecordTimeout 안에 끝나지 않으면 기다리지 않는다. 호출자의
@@ -341,7 +344,7 @@ func LoadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions) (E2H
 }
 
 // 평가 backend만 동결 원문과 단일 reset 결속을 제공한다. 일반 M01은 파일의 고정 reset을 유지한다.
-func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, frozen []byte, resetBinding func() (string, error), hostConnector ...func(context.Context, string, transmit.Scope, string) (*e2host.Client, error)) (E2HTTPRuntimeOptions, error) {
+func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, frozen []byte, resetBinding func() (string, error), hostConnector ...func(context.Context, string, transmit.Scope, string, int) (*e2host.Client, error)) (E2HTTPRuntimeOptions, error) {
 	var empty E2HTTPRuntimeOptions
 	connectHost := e2host.OpenClient
 	if len(hostConnector) == 1 && hostConnector[0] != nil {
@@ -590,11 +593,17 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		scope := transmit.Scope{TaskRef: request.TaskID, RunRef: policy.RunRef, CaseRef: policy.CaseRef, ResetRef: resetRef, PolicyRef: policy.PolicyRef}
 		var hostRecorder *e2host.Client
+		proofLimit := 0
 		if input.HostSocket != "" {
 			if input.HostSocket != e2host.ProductSocketPath || policy.Evaluation != nil {
 				return E2HTTPRunOptions{}, ErrE2HTTPHost
 			}
-			hostRecorder, createErr = connectHost(taskctx, input.HostSocket, scope, policy.PolicyRevision)
+			var limitErr error
+			if proofLimit, limitErr = e2HTTPProofLimit(policy.MaxRequests); limitErr != nil {
+				log.Printf(logT("[e2-host] task %d 근거 상한을 정할 수 없는 실행 요청 수"), request.TaskIDNumber)
+				return E2HTTPRunOptions{}, ErrE2HTTPHost
+			}
+			hostRecorder, createErr = connectHost(taskctx, input.HostSocket, scope, policy.PolicyRevision, proofLimit)
 			if createErr != nil {
 				return E2HTTPRunOptions{}, ErrE2HTTPHost
 			}
@@ -911,7 +920,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			verifySelected = hostRecorder.ObservedAt
 			verifyFollowup = hostRecorder.FollowupObservedAt
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, ProofLimit: proofLimit, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))
@@ -994,6 +1003,45 @@ func workflowBoundary(c *diagnosisflow.Controller) e2proxy.RequestBoundary {
 
 // e2HTTPDiagnosisRequests는 회차 승인 수 N에서 같은 회차 탐색 몫을 뺀 진단 E② 예산이다. 몫을 모르거나 남지 않으면
 // 진단 실행을 만들지 않는다. 탐색과 진단이 각각 N을 받아 합계 2N이 되는 조립을 막는다(P1-E).
+// e2HTTPProofReserve는 E③ 확정 단계가 Host에서 받을 수 있는 근거 체크포인트 수의 최대치다. 확정 단계의 검증은 그 단계
+// 송신 하나 뒤 head마다 많아야 하나(같은 head는 한 번만 셈)라 확정 몫 요청 최대치(다시 로그인 5 + 신원 2 + 종류 16 × 4)에
+// 확정 단계 첫 송신 전 head 하나를 더한다.
+const e2HTTPProofReserve = E3ConfirmationFixedRequests + E3ConfirmationRequestsPerType*e3contract.MaxDeclarationTypes + 1
+
+// e2HTTPProofLimit은 실행 하나의 Host 근거 체크포인트 상한 = 실행 요청 수 N + E③ 확정 단계 최대치다(2026-12-04). 일반
+// 관찰 근거(모델 단계 호출 마감·후보 검증·후속 실행)는 송신을 마친 시도마다 많아야 하나라 N을 넘지 않는다. 상한이 Host
+// 최대치를 넘으면 오류다(제품 대상 요청 상한 1000에서는 닿지 않는다).
+func e2HTTPProofLimit(runRequests uint64) (int, error) {
+	if runRequests == 0 || runRequests > uint64(e2host.MaxProofLimit-e2HTTPProofReserve) {
+		return 0, ErrE2HTTPHost
+	}
+	return int(runRequests) + e2HTTPProofReserve, nil
+}
+
+// 근거 상한에 닿아 근거를 받지 못한 단계(진단 로그 stage)다.
+const (
+	e2HTTPProofStageWorker       = "worker"
+	e2HTTPProofStageCandidate    = "candidate_verification"
+	e2HTTPProofStageFollowup     = "remediation_followup"
+	e2HTTPProofLimitReasonCode   = "proof_limit"
+	e2HTTPProofLimitReachedEvent = "proof_limit_reached"
+)
+
+// e2HTTPProofLimitReached는 Host 근거 조회가 실행 상한(ErrProofLimit)으로 거절됐으면 진단 로그에 남긴다(단계·그때까지 내준
+// 근거 수 = 상한). 그 밖의 오류는 부른 쪽이 다룬다. 상한은 실행 요청 수를 따르므로 닿으면 계산이 틀린 것이다(경보).
+func e2HTTPProofLimitReached(ctx context.Context, lease *E2HTTPRunOptions, err error, stage string) {
+	if !errors.Is(err, e2host.ErrProofLimit) {
+		return
+	}
+	count := 0
+	if lease != nil {
+		count = lease.ProofLimit
+	}
+	log.Printf(logT("[e2-host] 근거 상한 도달: 단계 %s, 내준 근거 %d"), stage, count)
+	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: e2HTTPProofLimitReachedEvent, Stage: stage,
+		Status: "denied", ReasonCode: e2HTTPProofLimitReasonCode, Count: count})
+}
+
 func e2HTTPDiagnosisRequests(runRequests uint64, request E2HTTPRequest) (uint64, error) {
 	if runRequests == 0 || request.ExplorationUnknown || request.ExplorationRequests >= runRequests {
 		return 0, ErrE2HTTPBudgetLimited

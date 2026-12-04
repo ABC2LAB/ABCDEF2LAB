@@ -22,7 +22,7 @@ API Recon(C30, [샌드박스 데이터 결정안](../sandbox-data-decision.md) �
 
 ## 종료와 오류
 
-모델 오류는 `model_error`, 실행 옵션 거부·기타 실행 불가는 `runtime_unavailable`, 턴/시간 상한은 `cap_exhausted`로 마감한다. 실패나 실행 전 거부를 completed로 기록하지 않는다. 취소·철회는 별도 사유를 유지한다.
+모델 오류는 `model_error`(다시 보내기를 다 쓰고 마지막 시도가 모델 호출 시간 상한에 끊겼으면 `model_timeout`, 사용자 2026-12-03), 실행 옵션 거부·기타 실행 불가는 `runtime_unavailable`, 턴/시간 상한은 `cap_exhausted`로 마감한다. 실패나 실행 전 거부를 completed로 기록하지 않는다. 취소·철회는 별도 사유를 유지한다.
 
 정리는 모델·도구 차단 뒤 browser_close, private Finalize, MCP DELETE, browser lease, Boundary Close 순서다. 각 host callback은 cleanup context의 deadline을 지키고 자식 프로세스·프로필·연결의 실제 소유 자원을 정리해야 한다. 단계 하나가 실패해도 뒤 정리를 시도한다. 오류는 원문 대신 고정 `Failure.Stage/Kind`와 안전한 서버 로그로 남긴다. 에러 문자열·명령·URL·세션 참조·헤더·본문·자격 값은 이 진단에 포함하지 않는다. 이 정보는 문제 단계 식별용이며 E② receipt·감사·E③ 증거를 만들지 않는다.
 

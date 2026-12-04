@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 func sealRecordFor(taskID int64) SealCheckRecord {
 	return SealCheckRecord{TaskID: taskID, RunRef: "product-run-seal",
 		Head:   ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 20, MAC: strings.Repeat("e", 64)},
+		Limit:  sealTestLimit,
 		Checks: []SealCheck{{Sequence: 12, MAC: strings.Repeat("c", 64), Included: true}, {Sequence: 15, MAC: strings.Repeat("d", 64), Included: false}}}
 }
 
@@ -68,8 +70,11 @@ func TestRecordSealCheckRejectsInvalid(t *testing.T) {
 		"bad check mac":      func(r *SealCheckRecord) { r.Checks[0].MAC = "x" },
 		"included past head": func(r *SealCheckRecord) { r.Checks[0].Sequence = 21 },
 		"duplicate check":    func(r *SealCheckRecord) { r.Checks[1].Sequence = r.Checks[0].Sequence },
+		"no limit":           func(r *SealCheckRecord) { r.Limit = 0 },
+		"negative limit":     func(r *SealCheckRecord) { r.Limit = -1 },
+		"limit over max":     func(r *SealCheckRecord) { r.Limit = MaxSealCheckLimit + 1 },
 		"too many": func(r *SealCheckRecord) {
-			r.Checks = make([]SealCheck, maxSealChecks+1)
+			r.Checks = make([]SealCheck, sealTestLimit+1)
 			for i := range r.Checks {
 				r.Checks[i] = SealCheck{Sequence: uint64(i + 1), MAC: strings.Repeat("c", 64)}
 			}
@@ -106,6 +111,64 @@ func TestRecordSealCheckRejectsInvalid(t *testing.T) {
 	}
 }
 
+// 상한 칸(check_limit)이 생기기 전 기록(NULL, 128개 이하)은 그대로 읽는다(상한 128). 새 기록은 회차 상한까지 받는다.
+func TestSealCheckLimitPerRunAndLegacyRows(t *testing.T) {
+	d := e3TestDB(t)
+	f := e3FixtureFor(t, d, oracle.Allowed, true)
+	checks := func(n int) string {
+		out := make([]SealCheck, n)
+		for i := range out {
+			out[i] = SealCheck{Sequence: uint64(i + 1), MAC: strings.Repeat("c", 64), Included: true}
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	insert := func(run string, limit any, n int) {
+		t.Helper()
+		if _, err := d.ExecContext(t.Context(), `INSERT INTO e3_seal_checks(task_id,run_ref,journal_id,head_sequence,head_mac,check_limit,checks)
+VALUES($1,$2,'journal-synthetic',2000,$3,$4,$5::jsonb)`, f.taskID, run, strings.Repeat("e", 64), limit, checks(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("legacy-128", nil, legacySealCheckLimit)
+	insert("legacy-129", nil, legacySealCheckLimit+1)
+	insert("limited-850", 872, 850)
+	insert("limited-over", 10, 11)
+	if got, ok, err := d.SealCheck(t.Context(), f.taskID, "legacy-128"); err != nil || !ok || got.Limit != 0 || len(got.Checks) != legacySealCheckLimit {
+		t.Fatal("예전 기록 읽기", got.Limit, len(got.Checks), err)
+	}
+	if got, ok, err := d.SealCheck(t.Context(), f.taskID, "limited-850"); err != nil || !ok || got.Limit != 872 || len(got.Checks) != 850 {
+		t.Fatal("상한 있는 기록 읽기", got.Limit, len(got.Checks), err)
+	}
+	for _, run := range []string{"legacy-129", "limited-over"} {
+		if _, ok, err := d.SealCheck(t.Context(), f.taskID, run); ok || !errors.Is(err, ErrSealCheckStored) {
+			t.Fatal("상한을 넘는 저장 기록을 읽음", run, err)
+		}
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO e3_seal_checks(task_id,run_ref,journal_id,head_sequence,head_mac,check_limit,checks)
+VALUES($1,'limit-over-max','journal-synthetic',1,$2,4097,'[]'::jsonb)`, f.taskID, strings.Repeat("e", 64)); err == nil {
+		t.Fatal("DB가 최대치를 넘는 상한을 받음")
+	}
+	rec := sealRecordFor(f.taskID)
+	rec.RunRef, rec.Limit = "record-850", 872
+	rec.Head.Sequence = 2000
+	rec.Checks = nil
+	for i := range 850 {
+		rec.Checks = append(rec.Checks, SealCheck{Sequence: uint64(i + 1), MAC: strings.Repeat("d", 64), Included: i%2 == 0})
+	}
+	if err := d.RecordSealCheck(t.Context(), rec); err != nil {
+		t.Fatal("850개 기록", err)
+	}
+	other := rec
+	other.Limit = 900
+	if err := d.RecordSealCheck(t.Context(), other); !errors.Is(err, ErrSealCheckInput) {
+		t.Fatal("상한만 다른 기록으로 바꿈", err)
+	}
+}
+
 // 근거 체크포인트가 없는 판정도 저장한다(manifest의 evidence_checkpoint는 null).
 func TestRecordProductVerdictWithoutCheckpoint(t *testing.T) {
 	d := e3TestDB(t)
@@ -124,3 +187,6 @@ func TestRecordProductVerdictWithoutCheckpoint(t *testing.T) {
 		t.Fatal("manifest", manifest)
 	}
 }
+
+// sealTestLimit은 시험 회차의 근거 상한이다.
+const sealTestLimit = 128
