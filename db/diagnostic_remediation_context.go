@@ -2,12 +2,15 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/remediation"
@@ -58,6 +61,12 @@ func diagnosticObservedContext(in *remediation.Input, c DiagnosticCandidate) err
 		ref := "candidate-call-" + c.CallRef + "-" + step
 		component := "route-" + o.RuleRef
 		in.Context.Observations = append(in.Context.Observations, remediation.ContextObservation{Method: o.Method, Component: component, ComponentRole: "unknown", Endpoint: o.Method + " " + o.Endpoint, Observation: o.Summary(), Source: "observed", EvidenceRef: ref, ObservedAt: o.ObservedAt.Format(time.RFC3339Nano), RunID: c.RunRef, CallID: c.CallRef, StepID: step, Truncated: c.OutputTruncated})
+		if path, ok := diagnosticObservedPath(o); ok {
+			if in.ObservedPaths == nil {
+				in.ObservedPaths = map[string]string{}
+			}
+			in.ObservedPaths[ref] = path
+		}
 		for _, tech := range o.Technologies {
 			kind, role := "server", "unknown"
 			if tech.Header == "X-Powered-By" {
@@ -77,6 +86,24 @@ func diagnosticObservedContext(in *remediation.Input, c DiagnosticCandidate) err
 		in.Context.ObservationsTruncated = true
 	}
 	return nil
+}
+
+// diagnosticObservedPathMaxBytes는 표시할 실제 요청 경로의 상한이다(E②가 RequestPath를 남기는 상한과 같다).
+const diagnosticObservedPathMaxBytes = 1024
+
+// diagnosticObservedPath는 관측이 남긴 실제 요청 경로 원문(RequestPath)을 표시용으로 돌려준다. E②는 보호 값(제어 비밀·E③
+// 표식) 검사를 통과하고 query가 없을 때만 원문을 남긴다. 함께 남긴 digest와 맞지 않거나 모양이 어긋나면 쓰지 않는다
+// (표시는 일반화 경로로 남는다). 대상 경로는 가리지 않는다(절대규칙 2, 2026-11-26 DLP 폐기).
+func diagnosticObservedPath(o e2proxy.HTTPObservation) (string, bool) {
+	path := o.RequestPath
+	if path == "" || !strings.HasPrefix(path, "/") || len(path) > diagnosticObservedPathMaxBytes || strings.ContainsAny(path, "?#\r\n") || !utf8.ValidString(path) {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(path))
+	if o.RequestPathDigest != hex.EncodeToString(sum[:]) {
+		return "", false
+	}
+	return path, true
 }
 
 // anchor와 finding의 명시 자산 ID만 사용한다. 시간·URL 유사성이나 다른 task의 자산은 합치지 않는다.
