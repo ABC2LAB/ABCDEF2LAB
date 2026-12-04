@@ -657,6 +657,10 @@ func sessionHeader(a *attempt) http.Header {
 func (t *Tracker) AccountOf(h http.Header) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.accountOfLocked(h)
+}
+
+func (t *Tracker) accountOfLocked(h http.Header) string {
 	label := ""
 	for _, a := range t.attempts {
 		if a.seeded || a.cand.AccountLabel == "" {
@@ -681,7 +685,8 @@ func (t *Tracker) AccountOf(h http.Header) string {
 type SessionUse struct {
 	// Label은 요청이 실은 세션의 등록 계정 라벨이다. 계정 세션이 없거나 등록 밖 아이디의 세션이면 빈 값이다.
 	Label string
-	// Confirmed는 그 세션이 성공(authenticated_contrast)한 로그인의 것이고 확인한 방식 그대로 실렸다는 뜻이다(AccountOf와 같은 기준).
+	// Confirmed는 AccountOf가 이 요청을 Label 계정으로 귀속한다는 뜻이다(AccountOf와 같은 기준): 성공(authenticated_contrast)한
+	// 로그인 세션을 확인한 방식 그대로 실었거나, 같은 계정의 같은 모양 다시 로그인 세션을 그 방식으로 실었다.
 	Confirmed bool
 	// Mixed는 한 요청이 서로 다른 등록 계정의 세션을 함께 실었다는 뜻이다. 이때 Label은 비어 있다(어느 계정에도 귀속하지 않음).
 	Mixed bool
@@ -689,6 +694,7 @@ type SessionUse struct {
 
 // SessionOf는 요청 헤더가 실은 등록 계정 세션을 찾는다. 실패하지 않고 보낸 로그인(성공·미확인)의 쿠키 값이나 토큰 값이
 // 그대로 실렸으면 그 계정이다. 두 계정 이상이 맞으면 Mixed다. 실패·결과 불명·미전송 시도의 세션은 보지 않는다.
+// Label은 집계용이라 AccountOf보다 넓게 잡고(미확인 세션도 셈), Confirmed는 AccountOf 판정을 그대로 쓴다.
 func (t *Tracker) SessionOf(h http.Header) SessionUse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -701,13 +707,13 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 			a.row.Outcome != OutcomeSucceeded && a.row.Outcome != OutcomeUnconfirmed {
 			continue
 		}
-		for _, marker := range sessionMarkers(a, h, sent) {
+		for _, marker := range t.sessionMarkersLocked(a, h, sent) {
 			labels := markers[marker]
 			if labels == nil {
 				labels = map[string]bool{}
 				markers[marker] = labels
 			}
-			labels[a.cand.AccountLabel] = labels[a.cand.AccountLabel] || a.row.Outcome == OutcomeSucceeded
+			labels[a.cand.AccountLabel] = true
 		}
 	}
 	labels := map[string]bool{}
@@ -715,24 +721,25 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 		if len(owners) != 1 {
 			continue
 		}
-		for label, confirmed := range owners {
-			labels[label] = labels[label] || confirmed
+		for label := range owners {
+			labels[label] = true
 		}
 	}
 	switch len(labels) {
 	case 0:
 		return SessionUse{}
 	case 1:
-		for label, confirmed := range labels {
-			return SessionUse{Label: label, Confirmed: confirmed}
+		for label := range labels {
+			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h) == label}
 		}
 	}
 	return SessionUse{Mixed: true}
 }
 
-// sessionMarkers는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인
-// 로그인은 정확한 쿠키 값·토큰 값(또는 Authorization의 알려진 접두사)만 받는다. 부분 문자열은 받지 않는다.
-func sessionMarkers(a *attempt, h http.Header, sent map[string]string) []string {
+// sessionMarkersLocked는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인
+// 로그인은 정확한 쿠키 값·토큰 값(또는 Authorization의 알려진 접두사)만 받는다. 부분 문자열은 받지 않는다. 공통 쿠키
+// (sharedCookieLocked: 다른 계정 로그인도 받았거나 세션 없는 응답이 여러 번 준 값)는 계정 표지가 아니라 뺀다.
+func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[string]string) []string {
 	var out []string
 	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
 		for name, values := range sessionHeader(a) {
@@ -745,7 +752,7 @@ func sessionMarkers(a *attempt, h http.Header, sent map[string]string) []string 
 		return nil
 	}
 	for name, value := range a.cookies {
-		if sent[name] == value {
+		if sent[name] == value && !t.sharedCookieLocked(a, name, value) {
 			out = append(out, "cookie:"+name+"\x00"+value)
 		}
 	}

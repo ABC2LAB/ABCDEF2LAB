@@ -68,9 +68,11 @@
   탐색하고, 예산을 한 계정에 다 쓰지 말라"는 안내를 받는다. 역할 진술이 있으면 관리자 계정으로 관리자 전용 화면을 찾되 상태를
   바꾸는 관리자 기능은 쓰지 말라는 안내가 붙는다.
 - **실제로 그 계정으로 탐색했는지는 모델 주장이 아니라 경계 관찰로 정한다.** 탐색 경계는 승인 대상으로 전달한 요청마다
-  `loginattempt.Tracker.SessionOf`로 실은 계정 세션을 정해 계정별 `requests`·`confirmed_requests`(성공 판정 세션을 확인한 방식으로
-  실음)·`paths`(서로 다른 정규 경로 수, 상한 1024)·`denied`(401·403)를 센다. 두 계정 세션을 함께 실은 요청은 어느 계정에도 세지
-  않고 `mixed_sessions`로만 센다. 여러 계정의 응답에 공통으로 나타난 쿠키·토큰은 계정 귀속 근거로 쓰지 않는다. 값·경로 원문은 없다.
+  `loginattempt.Tracker.SessionOf`로 실은 계정 세션을 정해 계정별 `requests`·`confirmed_requests`(`AccountOf`가 그 계정으로
+  귀속하는 요청: 성공 판정 세션을 확인한 방식으로 실었거나, 같은 모양 다시 로그인 세션을 그 방식으로 실음)·`paths`(서로 다른 정규
+  경로 수, 상한 1024)·`denied`(401·403)를 센다. 두 계정 세션을 함께 실은 요청은 어느 계정에도 세지 않고 `mixed_sessions`로만
+  센다. 여러 계정의 응답에 공통으로 나타난 쿠키·토큰과 세션 없는 응답이 여러 번 준 쿠키는 계정 귀속 근거로 쓰지 않는다. 값·경로
+  원문은 없다.
 - `login-summary.json` v2(회차 상태 디렉터리, 0600, 화면 API 아님): v1의 `exploration`(계정별 로그인 결과) 그대로 +
   `exploration_status`·`exploration_reason`·`coverage_known`·`anonymous`·`mixed_sessions`·`accounts{label:{role,auth,state,...}}`.
 - 계정별 탐색 상태(`state`) — 로그인 결과(`auth`)와 따로 적는다:
