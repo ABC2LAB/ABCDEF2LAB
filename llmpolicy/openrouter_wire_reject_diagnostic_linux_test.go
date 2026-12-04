@@ -47,8 +47,8 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 		{"finish unknown", reply(`{"content":"x"}`, `"`+secret+`"`), "response_invalid", "finish_reason_invalid", "other", &diagnosticlog.ResponseShape{Text: true}},
 		{"tool id missing", reply(`{"tool_calls":[`+call("", "Bash", `{}`)+`]}`, `"tool_calls"`), "response_invalid", "tool_id_invalid", "tool_calls",
 			&diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", IDInvalid: true}}}},
-		{"tool unknown", reply(`{"tool_calls":[`+call("c1", "Bash_"+secret, `{}`)+`]}`, `"tool_calls"`), "response_invalid", "tool_unknown", "tool_calls",
-			&diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "unregistered"}}}},
+		// 이번 요청 목록에 없는 이름은 버리지 않는다(원본 norma 하네스가 `Error: unknown tool` 오류 결과로 돌려준다).
+		{"tool unknown accepted", reply(`{"tool_calls":[`+call("c1", "Bash_"+secret, `{}`)+`]}`, `"tool_calls"`), "", "", "tool_calls", nil},
 		{"tool type", reply(`{"tool_calls":[{"id":"c1","type":"`+secret+`","function":{"name":"Bash","arguments":"{}"}}]}`, `"tool_calls"`), "response_invalid", "tool_type_invalid", "tool_calls",
 			&diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash"}}}},
 		{"args not object", reply(`{"tool_calls":[`+call("c1", "Bash", `[\"`+secret+`\"]`)+`]}`, `"tool_calls"`), "response_invalid", "tool_args_invalid", "tool_calls",
@@ -95,7 +95,7 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 			}
 			// 모델 출력 계약 위반만 호출 칸에 검사 이름·모양을 남긴다(모델 예산이 고칠 점을 붙여 다시 묻는 근거). 제공자 쪽
 			// 실패(응답·선택지 error, finish_reason 이상, 선택지 수)와 회계 검사는 칸을 비워 지금처럼 다시 보낸다.
-			wantSlot := map[string]bool{"tool_id_invalid": true, "tool_type_invalid": true, "tool_unknown": true, "tool_args_invalid": true, "finish_tool_mismatch": true}[tc.check]
+			wantSlot := map[string]bool{"tool_id_invalid": true, "tool_type_invalid": true, "tool_args_invalid": true, "finish_tool_mismatch": true}[tc.check]
 			got := slot.Result()
 			if wantSlot != (got.ResponseCheck != "") || wantSlot && (got.ResponseCheck != tc.check || !reflect.DeepEqual(got.ResponseShape, tc.shape)) {
 				t.Fatalf("call slot check=%q shape=%+v", got.ResponseCheck, got.ResponseShape)
