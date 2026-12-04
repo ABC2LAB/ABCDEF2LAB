@@ -34,7 +34,7 @@ func TestReadFollowupProductVerdictUsesVerifiedProductIssuance(t *testing.T) {
 			}
 		})
 	}
-	seal := db.SealCheckRecord{TaskID: task, RunRef: "product-run-list",
+	seal := db.SealCheckRecord{Limit: 128, TaskID: task, RunRef: "product-run-list",
 		Head: db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 12,
 			MAC: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
 		Checks: []db.SealCheck{{Sequence: 12,

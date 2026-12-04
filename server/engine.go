@@ -904,6 +904,17 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
+// activeIntentsBlockCompletion은 이 작업에 open·running 의도가 남아 있는지 본다. 읽지 못하면 끝내지 않는 쪽으로 본다(진행 중
+// 의도를 취소해 근거 없이 complete로 마감하는 것보다, 목표 없음 분기·시간 상한이 마감하는 편이 안전하다).
+func (e *Engine) activeIntentsBlockCompletion(t *Task) bool {
+	active, err := t.Store.HasActiveIntent()
+	if err != nil {
+		log.Printf("[planner] task %s 진행 중 의도 확인 실패, 완료 판정 보류: %v", t.ID, err)
+		return true
+	}
+	return active
+}
+
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -1020,6 +1031,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s 계획 오류: %v", t.ID, err)
+		case met && e.activeIntentsBlockCompletion(t):
+			// 목표가 다 met이어도 엔진이 아는 진행 중·열린 의도가 남아 있으면 작업을 끝내지 않는다(사용자 결정 2026-12-03:
+			// 12/3 최종 체인에서 세 대상 모두 약한 근거 prove_goal로 열린 의도를 남긴 채 complete). 그 의도를 취소하지 않고
+			// 그대로 돌린다. 목표가 모두 met이면 다음 라운드부터 목표 없음 분기가 의도가 다 끝날 때 done으로 마감한다.
+			// TodoWrite 대기(Planner 메모)는 엔진이 모르는 것이라 보지 않는다.
+			log.Printf("[planner] task %s 목표 달성 판정이지만 진행 중·열린 의도가 남아 계속: %s", t.ID, reason)
 		case met:
 			log.Printf("[planner] task %s 목표 달성 판정: %s", t.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。

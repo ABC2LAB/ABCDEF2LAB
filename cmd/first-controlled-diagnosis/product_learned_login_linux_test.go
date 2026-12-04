@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/learnedlogin"
+	"github.com/Autumn-27/artex/loginattempt"
 	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/server"
 )
@@ -428,6 +430,61 @@ func TestLearnedLoginPassesPriorFailures(t *testing.T) {
 	rows := readLearnedRows(t, runs)
 	if last := rows[len(rows)-1]; last.Outcome != learnedlogin.OutcomeNotSent || last.Refusal != string(learnedlogin.ReasonAttemptsExhausted) {
 		t.Fatalf("미전송 행 %+v", last)
+	}
+}
+
+// 12/3 최종 체인 VAmPI 모양: 진단 단계 모델이 등록 아이디로 등록되지 않은 비밀번호 로그인을 다섯 번 보낸다. 판정기가 다섯 번
+// 모두 보내기 전에 거부하므로(login_password_unregistered) 연속 실패 수가 늘지 않고, 확정 단계 프로그램 재로그인(등록 비밀번호)은
+// 상한(§5 3번) 밖에서 그대로 나간다. 상한·재로그인 규칙은 바뀌지 않는다.
+func TestLearnedLoginAfterModelUnregisteredPasswords(t *testing.T) {
+	r, _, rec := learnedAccountTarget(t)
+	const label = "tester-a"
+	creds := map[string]string{label: credentialOf(r, rec.Target.ID, label)}
+	prior := modelSucceededRow("diagnosis-1", label, "/login")
+	rows := []learnedlogin.Row{prior}
+	origin, _ := url.Parse("http://target.test")
+	tracker, err := loginattempt.New(loginattempt.Config{RunRef: "run-job1", Stage: loginattempt.StageDiagnosis, Actor: loginattempt.ActorModel,
+		Origin: origin, Accounts: []loginattempt.Account{{Label: label, Username: prior.Identifier, Password: "registered-pass-a"}},
+		MaxConsecutiveFailures: productLearnedLoginMaxFailures, MaxContrastProbes: 3, TokenMinBytes: 16,
+		Sink: func(row loginattempt.Row) {
+			raw, _ := json.Marshal(row)
+			var out learnedlogin.Row
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Errorf("행 모양: %v", err)
+			}
+			rows = append(rows, out)
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 진단 판정기는 앞 기록을 이어받는다(시도 번호·연속 실패 수, §5).
+	raw, _ := json.Marshal(prior)
+	var seeded loginattempt.Row
+	if err := json.Unmarshal(raw, &seeded); err != nil {
+		t.Fatal(err)
+	}
+	tracker.Seed([]loginattempt.Row{seeded})
+	for i := range 5 {
+		wrong := loginattempt.Request{Method: "POST", Path: "/login", ContentType: "application/x-www-form-urlencoded",
+			Body: []byte("userName=" + prior.Identifier + "&password=guess-" + strconv.Itoa(i)), Header: http.Header{},
+			TransportRef: "call_w/attempt_" + strconv.Itoa(i)}
+		if p := tracker.Prepare(wrong, true); p.Refusal != loginattempt.RefusalPasswordUnregistered {
+			t.Fatalf("%d번째 틀린 비밀번호를 보냄: %+v", i+1, p)
+		}
+	}
+	runs, job := learnedRunDir(t, rows)
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "")
+	fake := &fakeLearnedAccounts{result: authenticatedResult()}
+	if n := ll.relogin(t.Context(), label, fake, nil); n == 0 || len(fake.requests) != 1 {
+		t.Fatalf("확정 단계 재로그인이 나가지 않음: 요청 %d건, 로그인 요청 %d건", n, len(fake.requests))
+	}
+	req := fake.requests[0]
+	if got := req.PriorFailures[prior.Identifier]; got != 0 || req.MaxFailures != productLearnedLoginMaxFailures {
+		t.Fatalf("이전 연속 실패 %d, 상한 %d", got, req.MaxFailures)
+	}
+	stored := readLearnedRows(t, runs)
+	if last := stored[len(stored)-1]; last.Actor != learnedlogin.ActorProgram || last.Transport != learnedlogin.TransportSent || last.Refusal != "" {
+		t.Fatalf("확정 단계 재로그인 행 %+v", last)
 	}
 }
 
