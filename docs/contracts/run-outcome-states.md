@@ -124,7 +124,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 
 실행이 끝나는 길은 원본 ARTEX와 같다.
 
-- **목표 달성 선언**(Planner `prove_goal`로 모든 목표 달성·`goal_met`, C26): `closing_reason` 없음.
+- **목표 달성 선언**(Planner `prove_goal`로 모든 목표 달성·`goal_met`, C26): `closing_reason` 없음. 엔진이 아는 `open`·`running` intent가 남아 있으면 목표가 다 met이어도 작업을 끝내지 않고 그 intent를 취소하지 않는다. 다 끝나면 목표 없음 분기가 작업을 `done`으로 마감한다(사용자 결정 2026-12-03, 12/3 최종 체인에서 세 대상 모두 약한 근거로 열린 intent를 남긴 채 complete). Planner 할 일 메모(TodoWrite)는 보지 않는다.
 - **실행 상한**: Planner 라운드·도구 호출 상한, 승인 모델 예산, E② 승인 요청 예산, 회차 실행 시간(3.5). `closing_reason: budget_limited`.
 
 Planner가 새 작업 없이 계획을 끝내도(빈 계획) 실행을 마감하지 않는다. Planner는 원본처럼 다음 알림(Worker 완료·발견)이나 심장박동(원본 최소 600초) 때 다시 계획한다. 운영자 중지·실패는 지금과 같다.
@@ -167,7 +167,7 @@ Planner가 새 작업 없이 계획을 끝내도(빈 계획) 실행을 마감하
    - 그대로 실패인 것: 감사 저장 실패, 실행 권한 철회·만료, 송신 실패 수도 명령 시간 상한 원인도 없는 `transient_failure`(E② 프록시 장애 `termination: proxy_unavailable` 포함), 비최종·미드레인 호출. 명령 시간 상한(`termination: timeout`)은 결과 불명 송신이 없으면 그 intent의 `incomplete`다(열린 항목 2 결정).
    - 멈춘 명령(2026-11-16 사용자 결정): Planner `kill_work`·목표 달성 취소·시간 상한 정리·호출 시간 상한으로 bash가 끝나기 전에 멈춘 명령(그리고 마지막 요청 사유가 `closed`·호출 안 상한인 명령)도, 감사가 끝났고 실행 사유가 정상이며(감사 실패·권한 철회·만료·무효·`proxy_unavailable`·`isolation_unavailable`은 그대로 실패) **시도 하나하나가 대상에 전달되지 않았거나(보내지 않음, 또는 연결 전 송신 실패 `transport_failed`) 응답을 끝까지 받았으면(complete·withheld)** 그 intent의 결과로 받는다. 연결 전 송신 실패는 연결을 시도해 전달 표시(`forward_attempted`)가 켜졌어도 E②가 전달하지 않은 송신 실패로 기록하는 것과 같은 기준이다(C02, E②는 연결(TLS 포함)이 맺어진 뒤의 송신 오류만 `unknown`). 그래서 연결 전 송신 실패만 있는 멈춘 명령은 그 intent의 `incomplete`다. 연결 뒤 응답을 끝까지 받지 못한 시도(`unknown`, 전달된 뒤 `closed`·호출 안 상한 사유 등)가 하나라도 있으면 그 intent는 `unknown`이다(E② 런타임이 그 intent를 `blocked` + `e2_http_result_unknown`으로 고정). **끊긴 intent는 거부·미지원이 있어도 `incomplete`로 센다**(2026-11-16 사용자 결정). 엔진은 kill·목표 달성 취소로 끊긴 intent를 `stopped`(시간 상한 정리는 `exhausted`)로 두는데, 이 상태 전이는 공식 비교 대상인 원본 루프라 바꾸지 않는다. 마감 기록에서만 정책 제한으로 다시 세는 것도 하지 않는다. intent 결과는 그래프 상태의 투영(2절)이라, 그러면 그래프(화면의 intent 상태)와 회차 결과 개수가 어긋난다. 거부·미지원 수는 E② 근거로 그대로 남는다. 시도 단위로 확인하므로 종료 원인과 무관하게 안전하다. 판정 기준은 `firstDiagnosisAttemptUnknown`이고 감독자 마감(`firstDiagnosisStoppedToolOutcome`)과 E② 런타임의 intent 마감이 같이 쓴다(`server/first_diagnosis_attempts.go`). 원격 실행은 시도 기록이 없어 지금처럼 마감하지 않는다.
 4. C09(intent 결과를 모든 호출 분류로, #428)와 C26(Worker 마무리 보고)은 이 투영을 그대로 쓴다.
-5. C26 1단계(Planner `prove_goal`·`goal_met`): Planner가 목표 달성으로 작업을 끝내면(작업 `done`) 실행 상한과 같이 Planner를 기다리지 않고 실행 중 intent가 끝나는 대로 마감하고, 남은 `open` intent는 `incomplete`로 센다(그래서 `partial`). `closing_reason`은 붙이지 않는다(`budget_limited`는 실행 상한일 때만).
+5. C26 1단계(Planner `prove_goal`·`goal_met`): Planner가 목표 달성으로 작업을 끝내면(작업 `done`) 실행 상한과 같이 Planner를 기다리지 않고 실행 중 intent가 끝나는 대로 마감하고, 남은 `open` intent는 `incomplete`로 센다(그래서 `partial`). 2026-12-03부터 목표 달성 판정은 `open`·`running` intent가 없을 때만 작업을 끝내므로(위 목표 달성 선언) 목표 달성으로 취소되는 intent(`goal_met`)와 남은 `open`은 생기지 않는다. 칸과 셈법은 이전 기록을 읽으려고 그대로 둔다. `closing_reason`은 붙이지 않는다(`budget_limited`는 실행 상한일 때만).
 
 ## 7. 열린 항목
 

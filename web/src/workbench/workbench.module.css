@@ -411,6 +411,11 @@
   justify-content: flex-end;
   gap: 0 14px;
 }
+/* 메타 줄 안의 눈에 띄게 둘 글(단가 상한: 설치 때 상한 사용 · 빠진 제공자) */
+.vh-meta-warn {
+  color: var(--warn);
+  font-weight: 500;
+}
 .vb {
   flex: 1;
   min-height: 0;
@@ -5354,10 +5359,6 @@ button.smm:hover {
   align-items: center;
   gap: 8px 16px;
 }
-.lcard-sub {
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
 /* 작업 합계 토큰 줄 */
 .lcard-m {
   display: flex;
@@ -5643,6 +5644,45 @@ button.smm:hover {
   min-width: 0;
   color: var(--ink-2);
   overflow-wrap: anywhere;
+}
+/* 도구 호출 · 도구 결과 줄: 앞부분 한 줄만(넘치면 …), 누르면 그 자리에서 아래로 전체가 펼쳐진다(사용자 12/03) */
+.act-fold {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.act-fold-t {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.act-fold.open .act-fold-t {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.act-fold:hover .act-fold-t {
+  color: var(--ink);
+}
+.act-fold-c {
+  flex: none;
+  align-self: center;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
+  transform: rotate(90deg);
+}
+.act-fold.open .act-fold-c {
+  transform: rotate(-90deg);
 }
 .act-tool {
   margin-right: 8px;
@@ -7617,4 +7657,21 @@ select.dash-pick {
   padding-block: 4px;
   white-space: normal;
   text-align: left;
+}
+/* 업무 규칙 검토의 관찰 · 질문: 긴 문장이라 이름 위 · 글 아래로 쌓는다(좁은 오른쪽 패널에서도 글이 칸 폭을 다 쓴다) */
+.brr-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+}
+.brr-kv dt {
+  color: var(--ink-3);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.brr-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

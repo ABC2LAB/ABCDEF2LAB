@@ -78,6 +78,16 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchCoverage: vi.fn(),
   fetchTasks: vi.fn(),
 }));
+// 단가 상한 한 줄은 제 시험(price-caps-line.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
+vi.mock("../views/live/PriceCapsLine", async () => {
+  const { createElement } = await import("react");
+  return {
+    PriceCapsLine: ({ taskId, ready }: { taskId: string; ready: boolean }) =>
+      ready
+        ? createElement("span", { "data-testid": "price-caps", "data-task": taskId }, "단가 상한 입 $0.2 출 $1.5")
+        : null,
+  };
+});
 vi.mock("../live/diagnosticCandidates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/diagnosticCandidates")>()),
   fetchLiveCandidates: vi.fn(),
@@ -1909,10 +1919,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     u.readURLStatus.mockResolvedValue(completed);
     const { goTo } = mount("live");
     expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
-    // 완료 카드를 따로 두지 않고 상태 카드 한 장에: 완료 딱지 · 점검을 마쳤습니다 · 결과 저장 확인 · 보고서 보기
+    // 완료 카드를 따로 두지 않고 상태 카드 한 장에: 완료 딱지 · 점검을 마쳤습니다 · 보고서 보기. 카드 밑의 실행 결과 한 줄
+    // ('점검 완료 · 결과 저장 확인 · …')은 두지 않는다(사용자 12/03)
     const card = screen.getByRole("region", { name: "지금 상태" });
     expect(document.getElementById("lTask")).toHaveTextContent(/^점검을 마쳤습니다$/);
-    expect(card).toHaveTextContent(/완료점검을 마쳤습니다보고서 보기.*결과 저장 확인/);
+    expect(card).toHaveTextContent(/완료점검을 마쳤습니다보고서 보기/);
+    expect(card).not.toHaveTextContent("결과 저장 확인");
     expect(screen.getAllByText(/점검을 마쳤습니다/)).toHaveLength(1);
     expect(screen.queryByText("실행을 마감했습니다")).toBeNull();
     expect(screen.getByText(/점검이 끝나 전송 상태를 더 조회하지 않습니다/)).toBeInTheDocument();
@@ -1934,13 +1946,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       "검사하지 않고 마감했습니다",
       "시도한 계획 없음(검사 안 함)",
     ],
-  ] as const)("completed + %s 는 '점검을 마쳤습니다'·완료 톤 대신 실행 결과를 같이 보인다", async (outcome, counts, task, line) => {
+  ] as const)("completed + %s 는 '점검을 마쳤습니다'·완료 톤으로 보이지 않는다(카드 밑 실행 결과 줄은 없음 — 사용자 12/03)", async (outcome, counts, task, line) => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, outcome, intent_outcomes: counts });
     mount("live");
     expect(await screen.findByText(task)).toBeInTheDocument();
     const card = screen.getByRole("region", { name: "지금 상태" });
-    expect(card).toHaveTextContent(line);
+    // 일부 완료 · 검사 안 함은 카드의 큰 글과 '마감' 딱지로 읽힌다. 밑의 한 줄(남은 작업 수 등)은 뺐다
+    expect(card).not.toHaveTextContent(line);
     expect(card).toHaveTextContent("마감");
     expect(card).not.toHaveTextContent("완료점검");
     expect(card).not.toHaveClass(s.ok);
@@ -2984,6 +2997,28 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(use).toHaveTextContent(/^토큰 입 1.2k 출 300 \(최대\)$/);
     expect(use).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     expect(header).not.toHaveTextContent("자산 커버리지");
+  });
+
+  it("단가 상한은 보고서 머리의 토큰 줄 바로 밑에 한 줄 — 점검 진행 화면에는 두지 않는다(사용자 12/03)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
+    const view = mount("report");
+    const header = (await screen.findByRole("heading", { level: 1, name: "target.example 보고서" })).closest(
+      "header",
+    ) as HTMLElement;
+    const caps = await within(header).findByTestId("price-caps");
+    expect(caps).toHaveAttribute("data-task", "42");
+    // 토큰이 든 줄 다음 줄(같은 메타 묶음)
+    const tokenLine = (await within(header).findByText(/^토큰/)).parentElement as HTMLElement;
+    expect(tokenLine.nextElementSibling).toBe(caps);
+    view.unmount();
+    cleanup();
+    saveHandle();
+    mount("live");
+    expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
+    expect(screen.queryByTestId("price-caps")).toBeNull();
+    expect(screen.queryByText(/단가 상한/)).toBeNull();
   });
 
   it("다른 진단 만들기: 조회 연결만 끊고 폼을 비운다", async () => {

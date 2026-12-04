@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/llmpolicy"
 )
@@ -17,6 +20,9 @@ type FirstDiagnosisModelOptions struct {
 	// WebSearch는 준비 Planner의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 외부 API(openrouter) 모드에서만 켤 수 있다.
 	// 실행 서버는 host 설정의 값을 쓴다.
 	WebSearch agent.E2HTTPWebSearch
+	// Goals는 준비 서버가 첫 목표 분해 때 그대로 남길 목표다(작업 목표 문장의 '시험했다고 볼 조건'을 담은 유형별 목표).
+	// 비우면 원본처럼 모델이 목표를 나눈다. 모델은 이 회차에서 제약·범위 등록만 한다.
+	Goals []agent.GoalSpec
 	// KeyDir는 관리 API 토큰 서명 원본(keys/jwt.key)이 있는 디렉터리다. 회차 밖 후보 모델(NewSelectedCandidateModel)이 그 값을
 	// 모델 입력 보내기 전 검사 목록에 넣는다(서버는 생성 때 스스로 넣는다). 비우면 넣지 않는다.
 	KeyDir string
@@ -112,14 +118,14 @@ func NewFirstDiagnosisPreparationServerWithModel(ctx context.Context, m *Manager
 	if ctx == nil || ctx.Err() != nil || m == nil || m.pg == nil || CheckFirstDiagnosisHTTPRuntimeDatabase(ctx, m.pg.DB) != nil {
 		return nil, ErrControlledReadHostConfiguration
 	}
-	if !o.PlannerLimits.Valid() {
+	if !o.PlannerLimits.Valid() || !validFirstDiagnosisGoals(o.Goals) {
 		return nil, ErrControlledReadHostConfiguration
 	}
 	local, external, err := o.load()
 	if err != nil {
 		return nil, err
 	}
-	return newServerConfiguredWithOptions(ctx, m, skillDir, dataDir, keyDir, local, serverStartupOptions{existingAuthOnly: true, noAutomaticAdmission: true, preparationOnly: true, openRouterPolicy: external, firstModelBudget: o.Budget, firstPlannerLimits: o.PlannerLimits, firstWebSearch: o.WebSearch}, nil)
+	return newServerConfiguredWithOptions(ctx, m, skillDir, dataDir, keyDir, local, serverStartupOptions{existingAuthOnly: true, noAutomaticAdmission: true, preparationOnly: true, openRouterPolicy: external, firstModelBudget: o.Budget, firstPlannerLimits: o.PlannerLimits, firstWebSearch: o.WebSearch, firstGoals: o.Goals}, nil)
 }
 
 // 집계 정보만 반환한다. 키·프롬프트·대상 응답 원문은 포함하지 않는다.
@@ -161,4 +167,24 @@ func (s *FirstDiagnosisSupervisor) ModelUsage() *llmpolicy.OpenRouterUsage {
 	server := s.server
 	s.mu.Unlock()
 	return server.FirstDiagnosisModelUsage()
+}
+
+// 고정 목표의 상한이다. 지금 준비 단계가 만드는 목표는 유형별 셋 이하이고, 한 목표는 조건 문장을 담은 몇 문장이다.
+const (
+	maxFirstDiagnosisGoals         = 8
+	maxFirstDiagnosisGoalTextBytes = 2048
+)
+
+// validFirstDiagnosisGoals는 호출자가 준 고정 목표를 다시 검사한다(빈 목록은 원본 분해라 허용).
+func validFirstDiagnosisGoals(goals []agent.GoalSpec) bool {
+	if len(goals) > maxFirstDiagnosisGoals {
+		return false
+	}
+	for _, g := range goals {
+		text := strings.TrimSpace(g.Text)
+		if text == "" || len(text) > maxFirstDiagnosisGoalTextBytes || !utf8.ValidString(g.Text) || !utf8.ValidString(g.VulnClass) {
+			return false
+		}
+	}
+	return true
 }

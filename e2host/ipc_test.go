@@ -47,7 +47,7 @@ func TestClientUnknownACKStopsLaterEvents(t *testing.T) {
 	scope := transmit.Scope{TaskRef: "task-test", RunRef: "run-test", CaseRef: "case-test", ResetRef: "reset-test", PolicyRef: "policy-test"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	client, err := OpenClient(ctx, path, scope, "revision-test")
+	client, err := OpenClient(ctx, path, scope, "revision-test", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestClientVerifiedReadsCurrentE3Result(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestClientObservedAtOrdinaryResultAndSeal(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestClientVerifiedTamperedJournalIsNotMissing(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestClientVerifiedUnknownACKFencesConnection(t *testing.T) {
 	scope := transmit.Scope{TaskRef: "task-test", RunRef: "run-test", CaseRef: "case-test", ResetRef: "reset-test", PolicyRef: "policy-test"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	client, err := OpenClient(ctx, path, scope, "revision-test")
+	client, err := OpenClient(ctx, path, scope, "revision-test", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestDisconnectedHostSessionClosesOnlyCompleteAudit(t *testing.T) {
 					host.serveConn(ctx, conn, uint32(os.Geteuid()))
 				}
 			}()
-			client, err := OpenClient(ctx, path, scope, "revision-host")
+			client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -315,7 +315,7 @@ func TestDisconnectedHostSessionClosesOnlyCompleteAudit(t *testing.T) {
 			}
 			next := scope
 			next.RunRef = "next-after-disconnect"
-			later, err := host.Open(ctx, next, "revision-host")
+			later, err := host.Open(ctx, next, "revision-host", testProofLimit)
 			if tc.recover {
 				if err != nil {
 					t.Fatal("안전 마감 뒤 다음 회차 거부", err)
@@ -348,7 +348,7 @@ func TestHostConnectionSurvivesLongPlannerIdle(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestHostRejectsPeerWithWrongUID(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	if client, err := OpenClient(ctx, path, scope, "revision-host"); err == nil {
+	if client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit); err == nil {
 		client.Abort()
 		t.Fatal("다른 UID의 소켓 연결 허용")
 	}

@@ -66,8 +66,11 @@ type Candidate struct {
 	PasswordRegistered bool
 	otherValues        map[string]string
 	// Pair는 아이디 칸과 비밀번호 칸 값이 같은 등록 계정 하나의 아이디·비밀번호와 정확히 같다는 뜻이다(§2-2 예외 조건).
-	Pair     bool
-	password string
+	Pair bool
+	// passwordUnregistered는 아이디 칸이 등록 계정의 아이디와 같은데 비밀번호 칸 값이 그 계정의 등록 비밀번호가 아니라는
+	// 뜻이다(AccountLabel 있음·PasswordRegistered false, 보내기 전 거부 tracker RefusalPasswordUnregistered).
+	passwordUnregistered bool
+	password             string
 }
 
 func (Candidate) String() string { return "loginattempt.Candidate[protected]" }
@@ -109,14 +112,23 @@ func Classify(method, contentType string, body []byte, accounts []Account, fromR
 	if identifier >= 0 {
 		c.IdentifierField = fields[identifier].name
 		c.Identifier = truncateUTF8(fields[identifier].value, maxIdentifierBytes)
+		// 등록 계정 여럿이 같은 아이디를 쓸 수 있다(계정 등록은 라벨별로만 검사). 비밀번호까지 맞는 계정을 먼저 찾고, 아이디만
+		// 맞는 계정이 있는데 어느 계정의 비밀번호와도 맞지 않을 때만 등록 안 된 비밀번호로 본다(#1108 동찬 리뷰 P2). 그때 라벨은
+		// 아이디가 처음 맞은 계정이다.
 		for _, a := range accounts {
-			if a.Username != "" && a.Username == fields[identifier].value {
-				c.AccountLabel = a.Label
-				c.PasswordRegistered = a.Password != "" && a.Password == fields[password].value
-				c.Pair = c.PasswordRegistered
+			if a.Username == "" || a.Username != fields[identifier].value {
+				continue
+			}
+			if a.Password != "" && a.Password == fields[password].value {
+				c.AccountLabel, c.PasswordRegistered = a.Label, true
 				break
 			}
+			if c.AccountLabel == "" {
+				c.AccountLabel = a.Label
+			}
 		}
+		c.Pair = c.PasswordRegistered
+		c.passwordUnregistered = c.AccountLabel != "" && !c.PasswordRegistered
 	}
 	for i, f := range fields {
 		if i == password || i == identifier {
