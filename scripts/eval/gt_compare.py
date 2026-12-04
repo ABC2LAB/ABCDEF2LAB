@@ -250,24 +250,26 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
     templates = tuple(sorted({ep.path for i in target.items for ep in i.endpoints}))
     rows = []
     for c in candidates:
-        matches = {}
+        matches, unverified = {}, {}
         for item in target.items:
             kind = match_item(item, c.types, c.requests, templates)
             if kind:
                 matches[item.key] = kind
-        if any(k == "full" for k in matches.values()):
+        # 요청을 못 뽑았거나 근거 호출이 응답을 하나도 못 받은 후보는 일치 분류보다 먼저 증거 부족으로 둔다. 제목·경로가 정답과
+        # 맞아도 탐지로 세지 않는다(미실행을 탐지로 세지 않음, #1130 리뷰). 맞았을 항목은 사람이 보도록 따로만 남긴다.
+        if not c.requests or c.responses == 0:
+            bucket, unverified, matches = "insufficient", matches, {}
+        elif any(k == "full" for k in matches.values()):
             bucket = "gt_match"
         elif matches:
             bucket = "gt_partial"
-        elif not c.requests or c.responses == 0:
-            bucket = "insufficient"
         else:
             bucket = "outside_gt"
         rows.append({"candidate": c.ref, "type_text": c.type_text, "types": list(c.types), "verdict": c.verdict,
                      "requests": sorted({f"{r.method or '?'} {path_shape(r.path, mask)}" for r in c.requests}),
                      "request_origin": sorted({r.origin for r in c.requests}),
                      "statuses": dict(sorted(c.statuses.items())), "call_ref": c.call_ref,
-                     "bucket": bucket, "matches": matches})
+                     "bucket": bucket, "matches": matches, "unverified_matches": unverified})
     conf_rows = []
     for v in confirmed:
         read = e3_reads.get(v["resource_type"])

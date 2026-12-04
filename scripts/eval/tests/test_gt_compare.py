@@ -171,6 +171,22 @@ class TestCompare(unittest.TestCase):
         self.assertEqual([r["resource_type"] for r in out["confirmed"]["gt_mismatch"]], ["other"])
         self.assertIsNone(out["candidates"]["precision"]["outside_gt_true"])
 
+    def test_no_response_candidate_is_not_detected(self):
+        # 동찬님 #1130 재현: 제목·경로는 정답과 맞는데 근거 호출 응답이 0건이면 증거 부족이고 탐지로 세지 않는다.
+        report = """<article><h3>candidate-9 · IDOR GET /things/5</h3><table><tr><th>유형</th><td>IDOR</td></tr></table>
+<pre>{"command": "curl http://t.invalid/things/5", "trusted": {"call": {"call_ref": "call_z", "observations": []}}}</pre></article>"""
+        cands = cmp.candidates_from_report(report)
+        self.assertEqual((cands[0].responses, len(cands[0].requests) > 0), (0, True))
+        out = cmp.compare(self.target, cands, [], {}, frozenset())
+        row = out["candidates"]["rows"][0]
+        self.assertEqual((row["bucket"], row["matches"], row["unverified_matches"]), ("insufficient", {}, {"t-idor": "full"}))
+        self.assertEqual(out["candidates"]["all"]["detected"], 0)
+        self.assertEqual(out["candidates"]["partial_only"], [])
+        self.assertEqual(out["candidates"]["precision"]["gt_match"], 0)
+        # 상태 코드 0(응답 못 받음)만 있는 관찰도 응답으로 세지 않는다.
+        zero = report.replace('"observations": []', '"observations": [{"status_code": 0}]')
+        self.assertEqual(cmp.compare(self.target, cmp.candidates_from_report(zero), [], {}, frozenset())["candidates"]["rows"][0]["bucket"], "insufficient")
+
 
 if __name__ == "__main__":
     unittest.main()
