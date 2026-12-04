@@ -122,8 +122,11 @@ type E2HTTPRunOptions struct {
 	// VerifyFollowup authenticates a program-only result against the fresh
 	// follow-up Host journal. It is absent from ordinary diagnosis runs.
 	VerifyFollowup func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
-	Runner         E2HTTPLeaseRunner
-	Release        func(context.Context) error
+	// ProofLimit은 이 실행의 Host 근거 체크포인트 상한이다(e2HTTPProofLimit, Host 모드에서만 0이 아님). 상한에 닿아 근거를
+	// 받지 못한 곳은 진단 로그에 이 수를 남긴다(e2HTTPProofLimitReached).
+	ProofLimit int
+	Runner     E2HTTPLeaseRunner
+	Release    func(context.Context) error
 	// AccountAuth는 인증 준비의 계정별 결과(라벨 → authenticated·login_failed·session_not_found·result_unknown·not_sent),
 	// Sessions는 인증된 시험 계정의 보낼 세션 헤더다(실행 메모리에만, C14). 인증 준비가 없으면 둘 다 비어 있다.
 	AccountAuth map[string]string
@@ -601,6 +604,14 @@ func (r *E2HTTPRuntime) diagnosisAllowanceLocked(t *e2HTTPRuntimeTask) (requests
 		return 0, true, true
 	}
 	return charge.Requests, false, charge.Requests >= r.options.RunRequests
+}
+
+// logContext는 진단 로그가 결속된 문맥이다. 호출 문맥에 없으면 런타임 문맥을 쓴다.
+func (r *E2HTTPRuntime) logContext(ctx context.Context) context.Context {
+	if diagnosticlog.From(ctx) == nil && r != nil && r.ctx != nil {
+		return r.ctx
+	}
+	return ctx
 }
 
 // planningFailure는 검사 분기만 고정 어휘로 기록한다. 호출자가 준 task ID·오류 원문은 쓰지 않고 로거의 기존 결속을 쓴다.
@@ -1356,6 +1367,8 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 				if err == nil && selectedVerifiedResult(trusted, verified) {
 					trusted.SelectedProof = &e2runner.SelectedAuditProof{Event: verified.Event, Checkpoint: verified.Checkpoint}
 				}
+				// 근거를 못 받아도 호출 결과는 그대로 저장한다(그 관찰은 봉인 근거 없이 남는다). 상한에 닿은 것은 남긴다.
+				e2HTTPProofLimitReached(r.logContext(ctx), lease, err, e2HTTPProofStageWorker)
 			}
 			t.mu.Lock()
 			// 같은 호출을 두 번 최종 관찰하면 내용과 관계없이 기록 실패다. 저장한 결과와 대조 실패로 표시한 호출을 함께 본다.

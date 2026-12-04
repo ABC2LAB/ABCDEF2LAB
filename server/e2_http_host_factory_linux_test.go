@@ -39,6 +39,8 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 	var opens, seals, records int
 	// sealReply는 다음 봉인 응답에 실을 봉인 확인 결과다(없으면 결과 없는 ACK).
 	var sealReply *e2host.SealResult
+	// openLimits는 실행을 열 때 받은 근거 상한이다.
+	var openLimits []int
 	var workers sync.WaitGroup
 	acceptDone := make(chan struct{})
 	go func() {
@@ -56,7 +58,9 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 				reader := bufio.NewScanner(conn)
 				for reader.Scan() {
 					var request struct {
-						Operation string `json:"operation"`
+						Operation  string `json:"operation"`
+						ProofLimit int    `json:"proof_limit"`
+						Offset     int    `json:"offset"`
 					}
 					if json.Unmarshal(reader.Bytes(), &request) != nil {
 						return
@@ -69,6 +73,7 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 						if ok {
 							busy = true
 							opens++
+							openLimits = append(openLimits, request.ProofLimit)
 						}
 					case "record":
 						ok = busy
@@ -81,18 +86,27 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 							busy = false
 							seals++
 						}
+					case "seal_checks":
+						ok = sealReply != nil && request.Offset >= 0 && request.Offset < len(sealReply.Checks)
 					default:
 						ok = false
 					}
-					var seal *e2host.SealResult
-					if request.Operation == "seal" {
-						seal = sealReply
+					// 봉인 응답은 머리(head·상한·수)만 싣고, 결과는 seal_checks로 나눠 준다(e2host IPC).
+					var seal *e2host.SealSummary
+					var page []e2host.SealCheck
+					switch {
+					case request.Operation == "seal" && sealReply != nil:
+						seal = &e2host.SealSummary{Phase: sealReply.Phase, Head: sealReply.Head, Limit: sealReply.Limit, Count: len(sealReply.Checks)}
+					case request.Operation == "seal_checks" && ok:
+						page = sealReply.Checks[request.Offset:] // 결과 2개 = 한 쪽
 					}
+					last := request.Operation == "seal" && (sealReply == nil || len(sealReply.Checks) == 0)
 					mu.Unlock()
 					if json.NewEncoder(conn).Encode(struct {
-						OK   bool               `json:"ok"`
-						Seal *e2host.SealResult `json:"seal,omitempty"`
-					}{ok, seal}) != nil || !ok || request.Operation == "seal" {
+						OK         bool                `json:"ok"`
+						Seal       *e2host.SealSummary `json:"seal,omitempty"`
+						SealChecks []e2host.SealCheck  `json:"seal_checks,omitempty"`
+					}{ok, seal, page}) != nil || !ok || last {
 						return
 					}
 				}
@@ -130,11 +144,14 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 	stuckHook := func(context.Context, E2HTTPSealCheck) error { <-stuck; return nil }
 	input := E2HTTPFileOptions{PolicyFile: cfg.PolicyFile, HostSocket: e2host.ProductSocketPath,
 		Authority: &e2HTTPPolicyAuthorityFixture{ctx: t.Context()}, Supervisor: &e2HTTPSupervisorFixture{}}
-	connect := func(ctx context.Context, socket string, scope transmit.Scope, revision string) (*e2host.Client, error) {
+	connect := func(ctx context.Context, socket string, scope transmit.Scope, revision string, proofLimit int) (*e2host.Client, error) {
 		if socket != e2host.ProductSocketPath {
 			t.Error("제품 Host 소켓 정책 우회")
 		}
-		return e2host.OpenClient(ctx, path, scope, revision)
+		if want, err := e2HTTPProofLimit(policy.MaxRequests); err != nil || proofLimit != want {
+			t.Error("근거 상한이 실행 요청 수 + E③ 최대치가 아님", proofLimit, want, err)
+		}
+		return e2host.OpenClient(ctx, path, scope, revision, proofLimit)
 	}
 	var screenCopies []bool
 	for _, tc := range []struct {
@@ -165,6 +182,7 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 			// 봉인 응답에 Host 봉인 확인 결과가 실리면 그 회차·작업으로 기록 훅에 넘긴다(E1 계약 §6).
 			sealReply = &e2host.SealResult{Phase: "sealed", Head: e2proxy.JournalCheckpoint{Version: e2proxy.JournalVersionV3, JournalID: "journal-fixture",
 				Sequence: 7, MAC: strings.Repeat("e", 64), Scope: transmit.Scope{RunRef: policy.RunRef, TaskRef: "17"}},
+				Limit:  int(policy.MaxRequests) + e2HTTPProofReserve,
 				Checks: []e2host.SealCheck{{Sequence: 5, MAC: strings.Repeat("c", 64), Included: true}, {Sequence: 6, MAC: strings.Repeat("d", 64), Included: false}}}
 		}
 		mu.Unlock()
@@ -220,6 +238,10 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	wantLimit := int(policy.MaxRequests) + e2HTTPProofReserve
+	if len(openLimits) != 4 || openLimits[0] != wantLimit || openLimits[3] != wantLimit {
+		t.Fatalf("Host 실행을 연 근거 상한: %v want %d", openLimits, wantLimit)
+	}
 	if busy || opens != 4 || seals != 4 || records == 0 || posts.Load() != 3 {
 		t.Fatalf("준비 실패 뒤 다음 회차 재개 실패: open=%d seal=%d record=%d post=%d busy=%v", opens, seals, records, posts.Load(), busy)
 	}
@@ -229,7 +251,7 @@ func TestE2HTTPFactoryPreparationFailuresCloseHostBeforeNextRun(t *testing.T) {
 		t.Fatalf("봉인 확인 기록 훅: %+v", sealChecks)
 	}
 	rec := e2HTTPSealCheckRecord(sealChecks[0])
-	if rec.TaskID != 17 || rec.RunRef != "fixture-host-next-run" || rec.Head != (db.ProductCheckpoint{JournalID: "journal-fixture", Sequence: 7, MAC: strings.Repeat("e", 64)}) ||
+	if rec.TaskID != 17 || rec.RunRef != "fixture-host-next-run" || rec.Limit != wantLimit || rec.Head != (db.ProductCheckpoint{JournalID: "journal-fixture", Sequence: 7, MAC: strings.Repeat("e", 64)}) ||
 		len(rec.Checks) != 2 || rec.Checks[0] != (db.SealCheck{Sequence: 5, MAC: strings.Repeat("c", 64), Included: true}) ||
 		rec.Checks[1] != (db.SealCheck{Sequence: 6, MAC: strings.Repeat("d", 64), Included: false}) {
 		t.Fatalf("봉인 확인 저장 기록: %+v", rec)
@@ -270,7 +292,7 @@ func TestE2HostE3VerifierPassesCheckpoint(t *testing.T) {
 			}
 		}
 	}()
-	client, err := e2host.OpenClient(t.Context(), path, scope, "revision")
+	client, err := e2host.OpenClient(t.Context(), path, scope, "revision", e2host.MaxProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

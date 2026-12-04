@@ -200,7 +200,7 @@ class TestE3TraceSources(PortsCase):
         from runner_split_ports import MAX_PRODUCT_FILE_BYTES
         self.docker.copies.update({"e3trace-host": {"events.jsonl": b"h"}, "e3trace-product": {"events.jsonl": b"p"},
                                    "e3trace-declarations": {"preparation.journal": b"d"}, "e3trace-seal": {"seal-checks.json": b"s"},
-                                   "e3trace-issued": {"evidence-checkpoints.json": b"i"}})
+                                   "e3trace-issued": {"evidence-checkpoints.jsonl": b"i"}})
         self.assertEqual(self.ports.e3_trace_sources("prep-0a1b"),
                          {"e2_host_journal": b"h", "e2_product_journal": b"p", "declarations": b"d", "host_seal_checks": b"s",
                           "host_evidence_checkpoints": b"i"})
@@ -215,8 +215,23 @@ class TestE3TraceSources(PortsCase):
             # Host 실행 디렉터리의 봉인 포함 확인·근거 체크포인트 기록(Host 저널 옆)
             (product, "eval-r1_e2-host-state", "journals", ("seal-checks.json",), "e3trace-seal", 1002, MAX_PRODUCT_FILE_BYTES,
              (run_directory,)),
-            (product, "eval-r1_e2-host-state", "journals", ("evidence-checkpoints.json",), "e3trace-issued", 1002,
+            (product, "eval-r1_e2-host-state", "journals", ("evidence-checkpoints.jsonl",), "e3trace-issued", 1002,
              MAX_PRODUCT_FILE_BYTES, (run_directory,))])
+
+    def test_issued_log_falls_back_to_the_old_v1_file(self):
+        # 2026-12-04 전 실행은 v1 `evidence-checkpoints.json`만 있다. v2가 없을 때(파일 없음)만 v1을 읽는다.
+        from runner_docker import HELPER_FILE_MISSING, DockerError
+        real = FakeDocker.copy_volume_files.__get__(self.docker)
+        self.docker.copies["e3trace-issued"] = {"evidence-checkpoints.json": b"old"}
+        for role in ("e3trace-host", "e3trace-product", "e3trace-declarations", "e3trace-seal"):
+            self.docker.copies[role] = {}
+
+        def copy(*a, **k):
+            if a[4] != "e3trace-issued" or a[3][0] == "evidence-checkpoints.jsonl":
+                raise DockerError(HELPER_FILE_MISSING)
+            return real(*a, **k)
+        self.docker.copy_volume_files = mock.Mock(side_effect=copy)
+        self.assertEqual(self.ports.e3_trace_sources("prep-0a1b")["host_evidence_checkpoints"], b"old")
 
     def test_only_a_missing_file_is_none_and_other_failures_are_raised(self):
         from runner_docker import HELPER_FILE_MISSING, DockerError, HelperCleanupError
