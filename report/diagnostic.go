@@ -575,6 +575,10 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			if err != nil {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
+			// 출력 사본의 관측 행에만 실제 요청 경로 원문을 넣는다. 결속 확인은 위에서 저장본 그대로 끝났다.
+			if e.CurrentSource != nil {
+				e.RemediationBundle.Context = e.RemediationBundle.Context.WithObservedPaths(e.CurrentSource.ObservedPaths)
+			}
 		}
 		if len(e.Steps) > 32 {
 			return DiagnosticReport{}, ErrExportBlocked
@@ -846,7 +850,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 <h4>② 재현 절차 및 스크린샷</h4>{{if .SourceLoadFailed}}<p>근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>{{end}}
 {{if .StepsTruncated}}<p>실행 관측 목록이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p>{{end}}
 {{range .Steps}}<section><h5>Step {{.Number}}. {{.Title}}</h5><p>{{.Method}} {{if .Path}}{{.Path}}{{else}}비민감 경로 미기록{{end}}</p><p>사전 조건: {{.Prerequisites}}</p><pre>{{.Observation}}</pre>{{if .Truncated}}<p>이 단계의 관측이 잘렸습니다.</p>{{end}}<p>시각 {{.ObservedAt}} · 원본 단계 {{.SourceStepID}} · 실행 {{.RunRef}} · 호출 {{.CallRef}} · 근거 {{.EvidenceRef}} · 증거 {{.EvidenceVersion}} / {{.EvidenceDigest}}</p>{{if eq .Capture.Status "captured"}}<figure><img src="{{captureURI .}}" alt="실행 당시 수집한 비민감 영역 캡처" style="max-width:100%;height:auto"><figcaption>캡처 {{.Capture.CapturedAt}} · SHA256 {{.Capture.Digest}}</figcaption></figure>{{else}}<p>스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요 · 상태 {{captureStatus .Capture.Status}}</p>{{end}}</section>{{else}}<p>구조화된 실제 재현 단계 미확보. 아래 저장 근거를 확인하세요. 실행하지 않은 절차를 생성하지 않습니다.</p>{{end}}
-<h4>실제 관찰 증거</h4><pre>{{if .Evidence}}{{.PublicEvidence}}{{else}}추가 증거 본문 미기록{{end}}</pre>
+<h4>실제 관찰 증거</h4><pre>{{if .Evidence}}{{.Evidence}}{{else}}추가 증거 본문 미기록{{end}}</pre>
 <p>위 자료는 저장된 도구 출력 또는 증거 설명입니다. 실제 웹페이지 캡처가 아니며, 요청·응답 전문이나 실행 단계가 없으면 재현 완료로 해석하지 마세요.
 스크린샷 부재는 결과 누락 사유가 아닙니다. 임의 HTML과 외부 링크는 실행되지 않습니다.</p>
 <h4>③ 보안 조치</h4><h5>저장된 수정 제안 · 후속 검증</h5><pre>{{if .Remediation}}{{.Remediation}}{{else}}유형·관찰·대상 기술에 맞는 수정 방안 검토가 필요합니다.{{end}}</pre>
@@ -859,7 +863,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 {{if .Context.ObservationsTruncated}}<p>관측 또는 기술 목록이 잘렸습니다. 전체 단계 연결은 미확인입니다.</p>{{end}}
 {{range .Context.Observations}}<h5>보존된 원본 맥락 · {{sourceLabel .Source}}</h5>
 <p>근거 {{.EvidenceRef}} · 관측 시각 {{.ObservedAt}} · 실행 {{.RunID}} · 호출 {{.CallID}} · 단계 {{.StepID}} · 선행 단계 {{join .DependsOn ", "}}</p>
-<dl><dt>컴포넌트 / 역할</dt><dd>{{.Component}} / {{.ComponentRole}}</dd><dt>기능·엔드포인트</dt><dd>{{.Endpoint}}</dd>
+<dl><dt>컴포넌트 / 역할</dt><dd>{{.Component}} / {{.ComponentRole}}</dd><dt>기능·엔드포인트</dt><dd>{{.ShownEndpoint}}</dd>
 <dt>재현 전제</dt><dd>{{.Prerequisites}}</dd><dt>관측·추정 내용</dt><dd>{{.Observation}}</dd>
 <dt>유지할 정상 동작</dt><dd>{{.ExpectedBehavior}}</dd><dt>차단할 취약 동작</dt><dd>{{.ProhibitedBehavior}}</dd></dl>
 {{if .Truncated}}<p>이 관측 출력 또는 단계가 잘렸습니다. 완전한 재현으로 해석하지 마세요.</p>{{end}}{{end}}

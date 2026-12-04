@@ -536,6 +536,12 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			out.SourceFailures++
 			continue
 		}
+		// 단계 경로는 표시 전용이다(결속 해시는 위에서 일반화 맥락으로 이미 정해졌다). 실제 요청 경로 원문이 있으면 그것을 보인다.
+		for j := range entry.Steps {
+			if path := source.ObservedPaths[entry.Steps[j].EvidenceRef]; path != "" {
+				entry.Steps[j].Path = path
+			}
+		}
 		entry.StepsTruncated = source.Context.ObservationsTruncated
 		if entry.Kind == "candidate" && entry.Outcome == "review" {
 			entry.BusinessRuleReview = diagnosticBusinessRuleReview(entry)
@@ -545,12 +551,6 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 		}
 	}
 	return out, nil
-}
-
-// Keep the report display helper for the exact-path projection test. The report
-// package applies it only after validating the unchanged evidence digest.
-func withoutExactObservationPaths(raw string) string {
-	return (report.DiagnosticEntry{Kind: "candidate", Evidence: raw}).PublicEvidence()
 }
 
 func equalStringSlices(a, b []string) bool {

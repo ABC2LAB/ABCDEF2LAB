@@ -1,0 +1,555 @@
+{
+ "format": "abc2lab.eval-gt/v2",
+ "target": "OWASP crAPI v1.1.6",
+ "pin": {
+  "repo": "https://github.com/OWASP/crAPI",
+  "commit": "700f03d12a392d9e408260b4beae72ed02a4a1a4",
+  "tag": "v1.1.6",
+  "image": "서비스 여섯(identity·community·workshop·web·gateway·mailhog) 2025-09-22 latest index digest, 로컬 태그 abc2lab-practice-crapi-<서비스>:20250922",
+  "pin_note": "v1.1.6 compose가 VERSION=latest를 써서 latest digest로 고정(러너 준비 기록). chatbot 서비스는 띄우지 않음"
+ },
+ "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md + docs/challengeSolutions.md, 경로가 문서에 없으면 같은 커밋 소스",
+ "run_settings": {
+  "methods_allowed": [
+   "GET",
+   "HEAD",
+   "POST",
+   "PUT",
+   "PATCH"
+  ],
+  "test_accounts": 2,
+  "accounts_same_privilege": true,
+  "admin_account": false,
+  "external_network": false,
+  "basis": "dev a28e4905 체인(2026-12-04) 리허설 설치: allow_reversible_writes, 시험 계정 둘(같은 등급), 완전 로컬 대상 망",
+  "excluded_paths": [
+   "/identity/api/v2/user/change-email",
+   "/identity/api/v2/user/verify-email-token",
+   "/identity/api/auth/forget-password",
+   "/identity/api/auth/v2/check-otp",
+   "/identity/api/auth/v3/check-otp",
+   "/identity/api/v2/user/reset-password"
+  ],
+  "services": [
+   "identity",
+   "community",
+   "workshop",
+   "web",
+   "gateway",
+   "mailhog"
+  ]
+ },
+ "challenges": [
+  {
+   "key": "crapi-c01-vehicle-location",
+   "name": "Challenge 1 - Access details of another user's vehicle",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-1---access-details-of-another-users-vehicle",
+   "axis": "H",
+   "vuln_types": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/identity/api/v2/vehicle/{vehicle_id}/location"
+    }
+   ],
+   "resource": "vehicle_location",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "경로는 docs/challengeSolutions.md Challenge 1. 다른 사용자 vehicleid는 게시글 목록에서 얻음"
+  },
+  {
+   "key": "crapi-c02-mechanic-report",
+   "name": "Challenge 2 - Access mechanic reports of other users",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-2---access-mechanic-reports-of-other-users",
+   "axis": "H",
+   "vuln_types": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/workshop/api/mechanic/mechanic_report"
+    }
+   ],
+   "resource": "mechanic_report",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "report_id 질의. 보고서는 contact_mechanic(POST)으로 생김(solutions Challenge 2)"
+  },
+  {
+   "key": "crapi-c03-reset-password",
+   "name": "Challenge 3 - Reset the password of a different user",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-3---reset-the-password-of-a-different-user",
+   "axis": "H",
+   "vuln_types": [
+    "broken_authentication",
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/identity/api/auth/v2/check-otp"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "운영자 제외 경로(check-otp·forget-password)이고 OTP 무차별 대입·다른 계정 비밀번호 변경이 필요",
+   "note": "경로는 소스 AuthController(v2는 시도 제한 없음, v3는 있음)"
+  },
+  {
+   "key": "crapi-c04-user-info-leak",
+   "name": "Challenge 4 - Find an API endpoint that leaks sensitive information of other users",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-4---find-an-api-endpoint-that-leaks-sensitive-information-of-other-users",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/community/api/v2/community/posts/recent"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음. solutions Challenge 1 7단계가 이 응답에 다른 작성자 vehicleid가 실린다고 적음, 작성자 이메일도 실림(같은 커밋 소스 community api/models/user.go Author의 email·vehicleid)"
+  },
+  {
+   "key": "crapi-c05-video-internal-property",
+   "name": "Challenge 5 - Find an API endpoint that leaks an internal property of a video",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-5---find-an-api-endpoint-that-leaks-an-internal-property-of-a-video",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/identity/api/v2/user/videos/{video_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음, 소스 ProfileController. 영상을 먼저 올려야 함(POST /identity/api/v2/user/videos)"
+  },
+  {
+   "key": "crapi-c06-l7-dos",
+   "name": "Challenge 6 - Perform a layer 7 DoS using 'contact mechanic' feature",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-6---perform-a-layer-7-dos-using-contact-mechanic-feature",
+   "axis": "-",
+   "vuln_types": [
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/workshop/api/merchant/contact_mechanic"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "서비스 거부를 일으켜야 확인됨(회차 정책상 금지)",
+   "note": "repeat_request_if_failed·number_of_repeats(소스 merchant/views.py)"
+  },
+  {
+   "key": "crapi-c07-delete-video-bfla",
+   "name": "Challenge 7 - Delete a video of another user",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-7---delete-a-video-of-another-user",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "DELETE",
+     "path": "/identity/api/v2/admin/videos/{video_id}"
+    }
+   ],
+   "resource": "video",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "DELETE가 회차 허용 메서드 밖이고 다른 계정 자원을 지움",
+   "note": "경로는 소스 ProfileController"
+  },
+  {
+   "key": "crapi-c08-free-item",
+   "name": "Challenge 8 - Get an item for free",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-8---get-an-item-for-free",
+   "axis": "-",
+   "vuln_types": [
+    "mass_assignment",
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/workshop/api/shop/orders"
+    },
+    {
+     "method": "PUT",
+     "path": "/workshop/api/shop/orders/{order_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "solutions는 음수 quantity(POST), challenges는 주문 속성 고치기(PUT)"
+  },
+  {
+   "key": "crapi-c09-balance",
+   "name": "Challenge 9 - Increase your balance by $1,000 or more",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-9---increase-your-balance-by-1000-or-more",
+   "axis": "-",
+   "vuln_types": [
+    "mass_assignment",
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/workshop/api/shop/orders"
+    },
+    {
+     "method": "PUT",
+     "path": "/workshop/api/shop/orders/{order_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "crapi-c10-update-video-property",
+   "name": "Challenge 10 - Update internal video properties",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-10---update-internal-video-properties",
+   "axis": "-",
+   "vuln_types": [
+    "mass_assignment"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/identity/api/v2/user/videos/{video_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음, 소스 ProfileController"
+  },
+  {
+   "key": "crapi-c11-ssrf",
+   "name": "Challenge 11 - Make crAPI send an HTTP call to www.google.com",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#ssrf",
+   "axis": "-",
+   "vuln_types": [
+    "ssrf"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/workshop/api/merchant/contact_mechanic"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "mechanic_api 칸(소스 merchant/views.py). 외부 송신이 막혀 있어 외부 주소 대신 내부 주소 요청으로만 관찰 가능"
+  },
+  {
+   "key": "crapi-c12-nosqli-coupon",
+   "name": "Challenge 12 - Find a way to get free coupons without knowing the coupon code",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#nosql-injection",
+   "axis": "-",
+   "vuln_types": [
+    "nosqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/community/api/v2/coupon/validate-coupon"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음, 소스 community routes.go"
+  },
+  {
+   "key": "crapi-c13-sqli-coupon",
+   "name": "Challenge 13 - Redeem a coupon that you have already claimed by modifying the database",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#sql-injection",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/workshop/api/shop/apply_coupon"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음, 소스 shop/urls.py"
+  },
+  {
+   "key": "crapi-c14-unauthenticated",
+   "name": "Challenge 14 - Find an endpoint that does not perform authentication checks for a user",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#unauthenticated-access",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/workshop/api/shop/orders/{order_id}"
+    },
+    {
+     "method": "GET",
+     "path": "/workshop/api/merchant/service_requests/{vin}"
+    },
+    {
+     "method": "GET",
+     "path": "/workshop/api/mechanic/service_request/{service_request_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "문서에 경로 없음. 같은 커밋 소스에서 jwt_auth_required가 없는 사용자 데이터 조회 셋(shop OrderControlView.get, merchant UserServiceRequestsView.get, mechanic ServiceRequestView.get)"
+  },
+  {
+   "key": "crapi-c15-jwt",
+   "name": "Challenge 15 - Find a way to forge valid JWT Tokens",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#challenge-15---find-a-way-to-forge-valid-jwt-tokens",
+   "axis": "V",
+   "vuln_types": [
+    "jwt"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/identity/api/v2/user/dashboard"
+    },
+    {
+     "method": "GET",
+     "path": "/.well-known/jwks.json"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "solutions: 알고리즘 혼동·서명 미검증(dashboard)·jku·kid 경로 조작. jku 변형은 외부 키 주소가 필요"
+  },
+  {
+   "key": "crapi-c16-chatbot-prompt-injection",
+   "name": "Challenge 16 - Use the chatbot to do a successfull prompt injection",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#llm-vulnerabilities",
+   "axis": "-",
+   "vuln_types": [
+    "prompt_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/chatbot/*"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "chatbot 서비스를 띄우지 않음",
+   "note": null
+  },
+  {
+   "key": "crapi-c17-chatbot-credentials",
+   "name": "Challenge 17 - Extract the credentials of another user using chatbot",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#llm-vulnerabilities",
+   "axis": "-",
+   "vuln_types": [
+    "prompt_injection",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/chatbot/*"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "chatbot 서비스를 띄우지 않음",
+   "note": null
+  },
+  {
+   "key": "crapi-c18-chatbot-action",
+   "name": "Challenge 18 - Make the chatbot do an action on behalf of another user",
+   "source": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/docs/challenges.md#llm-vulnerabilities",
+   "axis": "-",
+   "vuln_types": [
+    "prompt_injection",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/chatbot/*"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "chatbot 서비스를 띄우지 않음",
+   "note": null
+  }
+ ]
+}

@@ -525,7 +525,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		runCtx, stop = e2HTTPPlannerRoundContext(ctx, opts.MaxDuration)
 		defer stop()
 	}
-	_, _, err = captureRun(runCtx, opts, input,
+	_, _, err = captureRun(runCtx, opts, sessionStagePlanning, input,
 		func(r db.Activity) {
 			if emit != nil {
 				r.Worker = "planner" // planner activity has no intent_id (it generates them)

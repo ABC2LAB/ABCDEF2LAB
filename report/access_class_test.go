@@ -120,7 +120,8 @@ func TestAccessReviewNegativeRemainsOneCandidate(t *testing.T) {
 	}
 }
 
-func TestAccessReviewExactPathHiddenAfterDigestValidation(t *testing.T) {
+// 원본 근거는 digest 검증 뒤 그대로 보인다. 정확 요청 경로도 가리지 않는다(2026-12-04 팀 지시: 보고서 경로 가림 해제, #1132).
+func TestAccessReviewEvidenceShownAfterDigestValidation(t *testing.T) {
 	in := accessReportFixture()
 	e := &in.Entries[0]
 	e.Evidence = `{"tool_output":"saved observation","trusted":{"call":{"observations":[{"endpoint":"/orders/{id}","request_path":"/orders/12","request_path_digest":"synthetic-digest"}]}}}`
@@ -139,8 +140,8 @@ func TestAccessReviewExactPathHiddenAfterDigestValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, output := range []string{string(html), string(readWord(t, doc)["word/document.xml"])} {
-		if strings.Contains(output, "/orders/12") || strings.Contains(output, "synthetic-digest") || !strings.Contains(output, "saved observation") {
-			t.Fatal("검증된 원본의 정확 경로가 출력에 남거나 다른 근거가 사라짐")
+		if !strings.Contains(output, "/orders/12") || !strings.Contains(output, "saved observation") {
+			t.Fatal("검증된 원본 근거의 정확 경로나 다른 근거가 출력에서 빠짐")
 		}
 	}
 }
