@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -332,6 +333,9 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	if err != nil || resp == nil {
 		callerStopped = openRouterCallerStopped(r.Context())
 		diagnostic.ReasonCode = openRouterDiagnosticTransportReason(err, r.Context())
+		if diagnostic.ReasonCode == "timeout" {
+			slot.timedOut()
+		}
 		transient = openRouterTransientError(err)
 		providerFault = transient
 		return nil, ErrOpenRouterPolicy
@@ -413,6 +417,9 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 			}
 		case readErr != nil:
 			diagnostic.ReasonCode = openRouterDiagnosticTransportReason(readErr, r.Context())
+			if diagnostic.ReasonCode == "timeout" {
+				slot.timedOut()
+			}
 		default:
 			diagnostic.ReasonCode = "response_invalid"
 		}
@@ -421,9 +428,13 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	failureReason = "accounting_unknown"
 	diagnostic.ReasonCode = "accounting_unknown"
 	if !validOpenRouterJSON(data) {
-		diagnostic.ReasonCode = "response_invalid"
+		diagnostic.ReasonCode, diagnostic.ResponseCheck = "response_invalid", "json_invalid"
 		return nil, ErrOpenRouterPolicy
 	}
+	// 받은 200 응답을 왜 버렸는지 가를 수 있게 finish_reason(고정 어휘)·응답 모양·응답한 제공자를 남긴다(사용자 2026-12-03:
+	// 12/3 밤 NodeGoat response_invalid 2건이 어느 검사에 걸렸는지 기록이 없었다). 응답 글·인수 값은 남기지 않는다.
+	check, finish, shape := inspectOpenRouterWireResponse(data, body["tools"])
+	diagnostic.FinishReason = finish
 	var result struct {
 		Model    string `json:"model"`
 		Provider string `json:"provider"`
@@ -438,13 +449,24 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	if json.Unmarshal(data, &result) == nil {
 		returnedSlug, providerAllowed = m.providerSlug(result.Provider)
 	}
-	if !providerAllowed || result.Model != OpenRouterModel ||
-		result.Usage == nil || result.Usage.Cost == nil || result.Usage.Input < 1 || result.Usage.Input > input ||
-		result.Usage.Output < 0 || result.Usage.Output > output || math.IsNaN(*result.Usage.Cost) || math.IsInf(*result.Usage.Cost, 0) || *result.Usage.Cost < 0 {
+	// 버린 응답에만 응답이 밝힌 제공자 이름을 남긴다(성공 호출은 provider_ref가 맡는다).
+	rejectedBy := diagnosticlog.ProviderNameText(result.Provider)
+	switch {
+	case !providerAllowed:
+		diagnostic.ResponseCheck = "provider_not_allowed"
+	case result.Model != OpenRouterModel:
+		diagnostic.ResponseCheck = "model_mismatch"
+	case result.Usage == nil || result.Usage.Cost == nil || result.Usage.Input < 1 || result.Usage.Input > input ||
+		result.Usage.Output < 0 || result.Usage.Output > output || math.IsNaN(*result.Usage.Cost) || math.IsInf(*result.Usage.Cost, 0) || *result.Usage.Cost < 0:
+		diagnostic.ResponseCheck = "usage_invalid"
+	}
+	if diagnostic.ResponseCheck != "" {
+		diagnostic.ProviderName = rejectedBy
 		return nil, ErrOpenRouterPolicy
 	}
 	cost := math.Ceil(*result.Usage.Cost * 1000000)
 	if cost > float64(reserved) {
+		diagnostic.ResponseCheck, diagnostic.ProviderName = "cost_over_reservation", rejectedBy
 		return nil, ErrOpenRouterPolicy
 	}
 	p.mu.Lock()
@@ -462,12 +484,16 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	diagnostic.ProviderRef = returnedSlug
 	diagnostic.InputTokens, diagnostic.OutputTokens = result.Usage.Input, result.Usage.Output
 	diagnostic.CostMicros, diagnostic.CostUncertain = int64(cost), false
-	if !validOpenRouterWireTools(data, body["tools"]) {
+	if check != "" {
 		// 모델 출력이 도구 호출 계약(finish_reason·등록 도구 이름·인수 객체)에 어긋난 응답이다. 제공자가 청구한 사용량은
 		// 위에서 확인·정산했으므로 회계는 깨지지 않았다. 이 호출만 실패로 두고, 연속되면 일시 오류 상한으로 막는다
 		// (P3 결정안 C06 보완). JSON 깨짐·모델/제공자 불일치·사용량 없음·예약 초과는 위에서 그대로 막는다.
 		failureReason = "response_invalid"
-		diagnostic.ReasonCode = "response_invalid"
+		diagnostic.ReasonCode, diagnostic.ResponseCheck, diagnostic.ResponseShape, diagnostic.ProviderName = "response_invalid", check, &shape, rejectedBy
+		if openRouterModelOutputCheck(check) {
+			// 모델 출력 계약 위반은 호출 칸에 검사 이름·모양을 남긴다. 모델 예산이 같은 요청 대신 고칠 점을 붙여 다시 묻는다.
+			slot.responseRejected(check, shape)
+		}
 		transient = true
 		return nil, ErrOpenRouterPolicy
 	}
@@ -479,14 +505,33 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 // SDK의 빈 인수 자동 보정을 거치기 전에 도구 호출의 원문 계약을 검증한다.
+// openRouterModelOutputCheck는 검사 이름이 모델 출력의 도구 호출 계약 위반(고칠 점을 알려 다시 물을 수 있는 것)인지다.
+// 응답·선택지 error와 finish_reason 이상은 제공자 쪽 실패일 수 있어 넣지 않는다(지금처럼 다시 보낸다).
+func openRouterModelOutputCheck(check string) bool {
+	switch check {
+	case "tool_id_invalid", "tool_type_invalid", "tool_unknown", "tool_args_invalid", "finish_tool_mismatch":
+		return true
+	}
+	return false
+}
+
 func validOpenRouterWireTools(data, rawTools []byte) bool {
+	check, _, _ := inspectOpenRouterWireResponse(data, rawTools)
+	return check == ""
+}
+
+// inspectOpenRouterWireResponse는 받은 응답의 도구 호출 원문 계약을 본다. 어긋나면 첫 검사 이름(check)을 돌려준다. 순서는
+// 선택지 수 → 응답 error → 선택지 error → finish_reason → 도구 호출(id 빠짐·겹침 → type → 등록 이름 → 인수 객체) →
+// finish_reason과 도구 호출 유무 일치다. finish는 고정 어휘로 줄인 finish_reason, shape는 글·추론 유무와 도구 호출 모양이다
+// (이름은 요청에 등록된 것만, 아니면 unregistered). 글·추론·인수 값은 담지 않는다.
+func inspectOpenRouterWireResponse(data, rawTools []byte) (check, finish string, shape diagnosticlog.ResponseShape) {
 	var defs []struct {
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
 	if len(rawTools) > 0 && json.Unmarshal(rawTools, &defs) != nil {
-		return false
+		return "tool_unknown", "none", shape
 	}
 	names := map[string]bool{}
 	for _, d := range defs {
@@ -496,9 +541,14 @@ func validOpenRouterWireTools(data, rawTools []byte) bool {
 		Error   json.RawMessage `json:"error"`
 		Choices []struct {
 			Error   json.RawMessage `json:"error"`
-			Finish  string          `json:"finish_reason"`
+			Finish  *string         `json:"finish_reason"`
 			Message struct {
-				ToolCalls []struct {
+				// 모양 칸은 원문 JSON으로 읽는다. 타입을 좁히면 dev가 받던 응답(추론이 객체·배열)이 JSON 오류로 바뀐다
+				// (#1117 윤재상 P2). 받는지·버리는지는 아래 도구 호출 검사만 정한다.
+				Content          json.RawMessage `json:"content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ReasoningContent json.RawMessage `json:"reasoning_content"`
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
 					Function struct {
@@ -509,22 +559,83 @@ func validOpenRouterWireTools(data, rawTools []byte) bool {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if json.Unmarshal(data, &response) != nil || len(response.Choices) != 1 || (len(response.Error) > 0 && string(response.Error) != "null") {
-		return false
+	if json.Unmarshal(data, &response) != nil {
+		return "json_invalid", "none", shape
+	}
+	if len(response.Choices) != 1 {
+		return "choices_invalid", "none", shape
 	}
 	choice := response.Choices[0]
-	if (len(choice.Error) > 0 && string(choice.Error) != "null") || (choice.Finish != "stop" && choice.Finish != "tool_calls") {
-		return false
+	finishValue := ""
+	if choice.Finish != nil {
+		finishValue = *choice.Finish
+	}
+	finish = diagnosticlog.FinishReasonText(finishValue)
+	msg := choice.Message
+	shape.Text = openRouterWireHasContent(msg.Content)
+	shape.Thinking = openRouterWireHasContent(msg.Reasoning) || openRouterWireHasContent(msg.ReasoningContent)
+	shape.ToolCalls = len(msg.ToolCalls)
+	fail := func(c string) {
+		if check == "" {
+			check = c
+		}
+	}
+	if len(response.Error) > 0 && string(response.Error) != "null" {
+		fail("response_error")
+	}
+	if len(choice.Error) > 0 && string(choice.Error) != "null" {
+		fail("choice_error")
+	}
+	if finishValue != "stop" && finishValue != "tool_calls" {
+		fail("finish_reason_invalid")
 	}
 	ids := map[string]bool{}
-	for _, tc := range choice.Message.ToolCalls {
-		if tc.ID == "" || ids[tc.ID] || tc.Type != "function" || !names[tc.Function.Name] || !ValidOpenRouterToolArguments([]byte(tc.Function.Arguments)) {
-			return false
+	for _, tc := range msg.ToolCalls {
+		call := diagnosticlog.ToolCallShape{Name: diagnosticlog.UnregisteredToolName}
+		if names[tc.Function.Name] && openRouterWireShapeName.MatchString(tc.Function.Name) {
+			call.Name = tc.Function.Name
+		}
+		switch {
+		case tc.ID == "" || ids[tc.ID]:
+			call.IDInvalid = true
+			fail("tool_id_invalid")
+		case tc.Type != "function":
+			fail("tool_type_invalid")
+		case !names[tc.Function.Name]:
+			fail("tool_unknown")
+		case !ValidOpenRouterToolArguments([]byte(tc.Function.Arguments)):
+			call.ArgsError = "not_object"
+			if !json.Valid([]byte(tc.Function.Arguments)) {
+				call.ArgsError = "not_json"
+			}
+			fail("tool_args_invalid")
 		}
 		ids[tc.ID] = true
+		if len(shape.Tools) < diagnosticlog.MaxResponseShapeTools {
+			shape.Tools = append(shape.Tools, call)
+		}
 	}
-	return (choice.Finish == "tool_calls") == (len(choice.Message.ToolCalls) > 0)
+	if (finishValue == "tool_calls") != (len(msg.ToolCalls) > 0) {
+		fail("finish_tool_mismatch")
+	}
+	return check, finish, shape
 }
+
+// openRouterWireHasContent는 응답 칸에 내용이 있는지다: 글이면 공백 아닌 글, 그 밖이면 null·빈 배열·빈 객체가 아닌 값이다.
+func openRouterWireHasContent(raw json.RawMessage) bool {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text) != ""
+	}
+	switch strings.Join(strings.Fields(string(raw)), "") {
+	case "", "null", "[]", "{}":
+		return false
+	}
+	return true
+}
+
+// openRouterWireShapeName은 진단 로그 응답 모양이 받는 도구 이름 형식이다(diagnosticlog 검사와 같다).
+var openRouterWireShapeName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // JSON 키 중복은 해석기별 의미 차이를 만들기 때문에 깊이 제한과 함께 거부한다.
 func validOpenRouterJSON(data []byte) bool {

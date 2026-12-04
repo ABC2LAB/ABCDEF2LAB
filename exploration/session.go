@@ -62,8 +62,10 @@ func (b Binding) Validate() error {
 type Reason string
 
 const (
-	Completed           Reason = "completed"
-	ModelError          Reason = "model_error"
+	Completed  Reason = "completed"
+	ModelError Reason = "model_error"
+	// ModelTimeout은 모델 호출이 다시 보내기를 다 쓰고 시간 상한에 끊겨 끝난 경우다(그 밖의 모델 호출 실패는 ModelError).
+	ModelTimeout        Reason = "model_timeout"
 	RuntimeUnavailable  Reason = "runtime_unavailable"
 	Cancelled           Reason = "cancelled"
 	TargetEnded         Reason = "target_ended"
@@ -72,7 +74,7 @@ const (
 )
 
 func (r Reason) Valid() bool {
-	return r == Completed || r == Cancelled || r == TargetEnded || r == CapExhausted || r == BoundaryUnavailable || r == ModelError || r == RuntimeUnavailable
+	return r == Completed || r == Cancelled || r == TargetEnded || r == CapExhausted || r == BoundaryUnavailable || r == ModelError || r == ModelTimeout || r == RuntimeUnavailable
 }
 
 type State struct {

@@ -17,10 +17,11 @@ const maxRunLoginAttempts = maxRunAttemptPatterns
 // 화면에 상세 사유로 주는 로그인 거절(docs/contracts/workbench-live-data.md §4.2). 로그인 시도 판정기(loginattempt)가 보내기
 // 전에 막은 고정 사유만이다. 다른 경계(범위·메서드·예산 등)가 막아 판정기가 not_sent로 남긴 행은 여기 없다.
 var workbenchLoginRefusals = map[string]bool{
-	loginattempt.RefusalExhausted:          true,
-	loginattempt.RefusalHistoryUnavailable: true,
-	loginattempt.RefusalPending:            true,
-	loginattempt.RefusalContextInUse:       true,
+	loginattempt.RefusalExhausted:            true,
+	loginattempt.RefusalHistoryUnavailable:   true,
+	loginattempt.RefusalPending:              true,
+	loginattempt.RefusalContextInUse:         true,
+	loginattempt.RefusalPasswordUnregistered: true,
 }
 
 // loginRefusals는 이 회차 진단 단계 로그인 시도 기록에서 판정기가 막은 행을 E② 시도 참조(call_ref/attempt_id)별로 모은다.
