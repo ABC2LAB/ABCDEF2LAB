@@ -75,18 +75,9 @@ func (e productPreparationEndpoint) workflowControl(ctx context.Context, r diagn
 		if request.Operation != "workflow_status" {
 			return nil, errors.New("workflow_closed")
 		}
-		_, cfg, _, _, loadErr := e.product.model(job.Input.ProfileID)
+		pool, loadErr := e.closedRunDatabase(ctx, job)
 		if loadErr != nil {
-			return nil, errPreparation
-		}
-		raw, pin, loadErr := urlReadPin(cfg.RuntimeDSNFile, 16<<10, false)
-		clear(raw)
-		if loadErr != nil {
-			return nil, errPreparation
-		}
-		pool, loadErr := urlOpenDatabase(ctx, e.product.config, pin)
-		if loadErr != nil {
-			return nil, errPreparation
+			return nil, loadErr
 		}
 		defer pool.Close()
 		record, readErr := (diagnosisflow.Postgres{DB: pool}).Read(ctx, r.Principal, job.ID)
@@ -112,4 +103,68 @@ func (e productPreparationEndpoint) workflowControl(ctx context.Context, r diagn
 	}
 	snapshot = diagnosisflow.Project(snapshot)
 	return &snapshot, nil
+}
+
+// workflowEvents는 흐름 사건 이력 한 쪽을 준다(#1126 근본 해결). 회차 소유·결속은 workflowControl과 같은 Status 조회로
+// 확인하고, 실행 중이면 그 회차 저장소 연결로, 끝난 회차면 실행 역할 연결을 새로 열어 원장만 읽는다. 읽기 전용이라 실행
+// 권한을 되살리지 않고 대상 송신·모델 호출이 없다.
+func (e productPreparationEndpoint) workflowEvents(ctx context.Context, r diagnosisprep.Request) (*diagnosisflow.EventPage, error) {
+	bound, err := e.base.Call(ctx, diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: r.RequestID, Principal: r.Principal, Command: diagnosisprep.Status, JobID: r.Product.JobID})
+	if err != nil || bound.Error != "" || bound.Job == nil || bound.Job.Input.WorkflowMode == "" || bound.Job.TaskID == "" {
+		return nil, errors.New("workflow_not_started")
+	}
+	job := bound.Job
+	query := diagnosisflow.EventQuery{}
+	if r.Product.Events != nil {
+		query = *r.Product.Events
+	}
+	e.product.flowMu.RLock()
+	flow := e.product.flows[job.ID]
+	e.product.flowMu.RUnlock()
+	var page diagnosisflow.EventPage
+	if flow != nil {
+		page, err = flow.Events(ctx, r.Principal, query)
+	} else {
+		pool, loadErr := e.closedRunDatabase(ctx, job)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		defer pool.Close()
+		page, err = (diagnosisflow.Postgres{DB: pool}).ReadEvents(ctx, r.Principal, job.ID, query)
+	}
+	if err != nil {
+		// 커서 오류는 그대로 알린다(화면이 처음부터 다시 읽는다). 저장소 오류 원문은 싣지 않는다.
+		if errors.Is(err, diagnosisflow.ErrEventCursor) || errors.Is(err, diagnosisflow.ErrEventCursorBinding) {
+			return nil, err
+		}
+		return nil, diagnosisflow.ErrUnavailable
+	}
+	// 저장된 기록의 결속을 회차와 다시 맞춘다(다른 회차 기록이 섞이지 않게).
+	if page.JobID != job.ID || page.TaskID != job.TaskID || page.RunRef != "run-"+job.ID {
+		return nil, errPreparation
+	}
+	// 흐름 기록 저장 실패로 끝난 회차는 마지막 사건이 저장되지 않았다(상태도 같이 저장되지 않아 원장과 기록은 어긋나지 않는다).
+	if job.ReasonCode == "workflow_projection_failed" && page.HistoryState == diagnosisflow.HistoryComplete {
+		page.HistoryState, page.HistoryReason = diagnosisflow.HistoryIncomplete, diagnosisflow.HistoryProjectionFailed
+	}
+	return &page, nil
+}
+
+// closedRunDatabase는 실행 중 Controller가 없는(끝났거나 서버가 다시 뜬) 회차의 저장 흐름을 읽으려고 그 회차 모델 설정의 실행
+// 역할 연결을 연다. 읽기에만 쓴다(실행 권한을 되살리지 않는다).
+func (e productPreparationEndpoint) closedRunDatabase(ctx context.Context, job *diagnosisprep.Job) (*sql.DB, error) {
+	_, cfg, _, _, err := e.product.model(job.Input.ProfileID)
+	if err != nil {
+		return nil, errPreparation
+	}
+	raw, pin, err := urlReadPin(cfg.RuntimeDSNFile, 16<<10, false)
+	clear(raw)
+	if err != nil {
+		return nil, errPreparation
+	}
+	pool, err := urlOpenDatabase(ctx, e.product.config, pin)
+	if err != nil {
+		return nil, errPreparation
+	}
+	return pool, nil
 }
