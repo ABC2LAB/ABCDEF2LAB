@@ -91,6 +91,8 @@ type E2HTTPAuthResult struct {
 	AccountAuth map[string]string
 	Sessions    E2HTTPSessions
 	CallRefs    []string
+	// LoginPaths는 선택 후보 학습 로그인이 쓴 로그인 화면 경로다(모델 로그인 계약 §4 막힘 기준). 그 밖의 인증 준비는 비어 있다.
+	LoginPaths []string
 }
 
 func validE2HTTPFileAuth(a *E2HTTPFileAuth, mode e2proxy.HeaderMode, rules []E2HTTPFileRule) bool {

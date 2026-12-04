@@ -89,6 +89,8 @@ type FirstDiagnosisHTTPHooks struct {
 	SealChecked func(context.Context, E2HTTPSealCheck) error
 	// SelectedLogin은 선택 후보 학습 로그인 결과(값 없음)를 실행기에 준다(E2HTTPFileOptions.SelectedLogin).
 	SelectedLogin func(E2HTTPSelectedLoginOutcome)
+	// SelectedAuthCheck는 선택 후보 학습 로그인 실행의 인증 대조 결과(값 없음)를 실행기에 준다(E2HTTPFileOptions.SelectedAuthCheck).
+	SelectedAuthCheck func(CandidateAuthCheck)
 }
 
 func (FirstDiagnosisHTTPHooks) String() string   { return "server.FirstDiagnosisHTTPHooks[protected]" }
@@ -148,7 +150,7 @@ func NewFirstDiagnosisHTTPHost(ctx context.Context, cfg FirstDiagnosisHTTPHostCo
 		hook = hooks[0]
 	}
 	options, err := LoadE2HTTPRuntimeOptions(ctx, E2HTTPFileOptions{HostSocket: hook.HostSocket, CaptureSelectedProof: cfg.CaptureSelectedProof, Workflow: hook.Workflow, RequestApprovals: hook.RequestApprovals, CheckAuthority: hook.CheckAuthority, PolicyFile: cfg.PolicyFile, Authority: authority, Supervisor: h, ObserveEvent: hook.ObserveEvent, ObserveResult: hook.ObserveResult, OnAcquire: hook.OnAcquire, PlannerLimits: cfg.PlannerLimits, WebSearch: cfg.WebSearch, SealChecked: hook.SealChecked,
-		ModelGuard: cfg.ModelGuard, SelectedLogin: hook.SelectedLogin})
+		ModelGuard: cfg.ModelGuard, SelectedLogin: hook.SelectedLogin, SelectedAuthCheck: hook.SelectedAuthCheck})
 	if err != nil {
 		authority.revoke()
 		_ = authority.close()

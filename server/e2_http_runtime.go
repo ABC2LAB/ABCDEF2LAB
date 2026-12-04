@@ -145,6 +145,11 @@ type E2HTTPRunOptions struct {
 	// SelectedLogin은 선택 후보 검증 실행의 학습 로그인 방법이다(값 없음). 첫 인증 읽기가 그 방법의 로그인 화면으로 돌아왔는지
 	// 판정할 때만 쓴다(runSelectedCandidateActions). 학습 로그인 실행이 아니면 nil이다.
 	SelectedLogin *learnedlogin.Method
+	// SelectedLoginPaths는 그 학습 로그인의 로그인 화면 경로다(리다이렉트 막힘 판정, 모델 로그인 계약 §4). 학습 로그인 실행이
+	// 아니면 비어 있다.
+	SelectedLoginPaths []string
+	// SelectedAuthCheck는 그 실행의 인증 대조 결과를 받는다(E2HTTPFileOptions.SelectedAuthCheck). nil이면 부르지 않는다.
+	SelectedAuthCheck func(CandidateAuthCheck)
 	// loginContrast는 모델 로그인 회차의 프로그램 대조 요청 송신기다. 확정 단계 전에 진행 중 요청을 기다린다(SettleModelStage).
 	loginContrast *loginContrastProber
 }

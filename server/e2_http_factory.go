@@ -93,6 +93,9 @@ type E2HTTPFileOptions struct {
 	// SelectedLogin은 선택 후보 학습 로그인 결과를 받는다(값 없음). 실행 시작의 학습 로그인 뒤 한 번, 권한 재확인보다 먼저
 	// 부른다(권한 철회로 실행이 실패해도 송신 여부를 알게). nil이면 부르지 않는다.
 	SelectedLogin func(E2HTTPSelectedLoginOutcome)
+	// SelectedAuthCheck는 선택 후보 학습 로그인 실행의 인증 대조 결과를 받는다(값 없음, 계약 selected-candidate-learned-login.md
+	// §4-1). 실행기가 행동을 끝내거나 멈출 때 한 번 부른다. nil이면 부르지 않는다.
+	SelectedAuthCheck func(CandidateAuthCheck)
 	// AttemptPathObserver는 수용시험 회차(eval-e2 설정 v2)의 별도 경로 투영에 쓴다. 제품 화면용 관찰 훅은
 	// 옵션이 nil이고 평가 설정이 없을 때 factory가 건다.
 	AttemptPathObserver e2proxy.AttemptPathObserver
@@ -913,11 +916,13 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			verifyFollowup = hostRecorder.FollowupObservedAt
 		}
 		var selectedLogin *learnedlogin.Method
+		var selectedLoginPaths []string
 		if policy.Auth != nil && policy.Auth.LearnedMethod != nil && policy.SelectedAccountRef != "" {
 			m := policy.Auth.LearnedMethod.Clone()
 			selectedLogin = &m
+			selectedLoginPaths = append([]string(nil), auth.LoginPaths...)
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober, SelectedLogin: selectedLogin}, nil
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober, SelectedLogin: selectedLogin, SelectedLoginPaths: selectedLoginPaths, SelectedAuthCheck: input.SelectedAuthCheck}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))

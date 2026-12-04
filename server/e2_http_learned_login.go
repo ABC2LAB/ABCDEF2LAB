@@ -478,9 +478,10 @@ func e2HTTPSelectedLearnedLogin(ctx context.Context, execution *e2proxy.Executio
 	} else if result.Result == E2HTTPAuthAuthenticated {
 		out.AccountAuth[label] = E2HTTPAuthSessionNotFound
 	}
+	out.LoginPaths = append([]string(nil), result.LoginPaths...)
 	if report != nil {
 		report(E2HTTPSelectedLoginOutcome{Label: label, Result: out.AccountAuth[label], Transport: result.Transport,
-			LoginForwardAttempted: result.LoginForwardAttempted})
+			LoginForwardAttempted: result.LoginForwardAttempted, Status: result.Status, LoginFormReturned: result.LoginFormReturned})
 	}
 	for ref := range program.snapshot() {
 		out.CallRefs = append(out.CallRefs, ref)
@@ -497,6 +498,10 @@ type E2HTTPSelectedLoginOutcome struct {
 	Result                string
 	Transport             string
 	LoginForwardAttempted bool
+	// Status는 로그인 POST 응답 상태(받지 못했으면 0), LoginFormReturned는 그 응답의 로그인 화면 재등장(비밀번호 칸 또는
+	// 로그인 화면 경로 리다이렉트, 모델 로그인 계약 §4 실패 신호)이다. verified 해제·보류·유지를 가르는 데 쓴다(§5-1).
+	Status            int
+	LoginFormReturned bool
 }
 
 // LoginPossiblySent는 로그인 POST가 대상에 닿았을 수 있는지다. 기록이 not_sent이고 전달을 시작하지 않았을 때만 아니다.
