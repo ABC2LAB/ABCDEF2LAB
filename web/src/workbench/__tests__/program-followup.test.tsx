@@ -149,10 +149,12 @@ function Harness({
   entries = ENTRIES,
   productEntries = PRODUCT_ENTRIES,
   remediationReady = true,
+  remediationFailed = false,
 }: {
   entries?: readonly RemediationEntry[];
   productEntries?: readonly ProductRemediationEntry[];
   remediationReady?: boolean;
+  remediationFailed?: boolean;
 }) {
   const f = useReportFollowup(
     "42",
@@ -161,6 +163,7 @@ function Harness({
     noop,
     remediationReady ? entries : undefined,
     remediationReady ? productEntries : undefined,
+    remediationFailed,
   );
   return (
     <ShellContext.Provider value={shell}>
@@ -433,6 +436,15 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     render(<Harness remediationReady={false} />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     expect(within(table).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
+  });
+
+  it("조치 자료를 읽지 못했으면 '—'만 두지 않고 까닭을 말한다(#1107 리뷰)", async () => {
+    serve({ list: () => [] });
+    render(<Harness remediationReady={false} remediationFailed />);
+    const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    expect(within(table).getByText(/조치 자료를 읽지 못해 재현할 조치를 고를 수 없어요/)).toBeInTheDocument();
+    expect(within(table).queryByText("—")).toBeNull();
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
   });
 

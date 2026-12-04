@@ -1955,6 +1955,7 @@ export function UrlReportLive() {
     openInsp,
     rem.error ? undefined : rem.data?.entries,
     rem.error ? undefined : rem.data?.product_entries,
+    !!rem.error,
   );
   // 조치를 저장하면(또는 근거가 바뀌어 거절되면) 조치 자료와 이행점검 탭(항목 수)을 다시 읽는다
   const afterFixSave = () => {

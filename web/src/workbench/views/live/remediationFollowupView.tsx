@@ -404,6 +404,8 @@ export function useReportFollowup(
   /** 원래 보고서의 취약점(표의 위험도 · 원래 판정). 조치의 entry_id 로 잇는다 */
   entries: readonly RemediationEntry[] | undefined = undefined,
   productEntries: readonly ProductRemediationEntry[] | undefined = undefined,
+  /** 조치 자료(원래 보고서) 읽기가 실패했는가 — 프로그램 재현 칸이 '—'만 남기지 않고 까닭을 보인다 */
+  remediationFailed = false,
 ) {
   const base = useFollowupBase(source, visible);
   const none = nothingToFollow(base);
@@ -588,6 +590,7 @@ export function useReportFollowup(
           items={base.data.items}
           entries={entries}
           productEntries={productEntries}
+          remediationFailed={remediationFailed}
           poll={program}
           picked={progEntry}
           onPick={(id) => {

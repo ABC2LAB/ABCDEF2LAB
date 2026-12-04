@@ -123,6 +123,7 @@ export function ProgramSection({
   items,
   entries,
   productEntries,
+  remediationFailed = false,
   poll,
   picked,
   onPick,
@@ -130,6 +131,7 @@ export function ProgramSection({
   items: readonly FollowupItem[];
   entries: readonly RemediationEntry[] | undefined;
   productEntries: readonly ProductRemediationEntry[] | undefined;
+  remediationFailed?: boolean;
   poll: Poll<ProgramRequest[]>;
   picked: string | null;
   onPick: (entryId: string) => void;
@@ -167,7 +169,14 @@ export function ProgramSection({
           <span>까닭</span>
           <span>원래 판정</span>
         </div>
-        {!hasRemediation ? <p className={cx(s.empty, s["fu-none"])}>—</p> : null}
+        {!hasRemediation ? (
+          // 읽는 중은 '—', 읽지 못했으면 까닭을 말한다(#1107 경준 리뷰). 대상 여부는 조치 자료를 읽은 뒤에만 정한다
+          <p className={cx(s.empty, s["fu-none"])}>
+            {remediationFailed
+              ? "조치 자료를 읽지 못해 재현할 조치를 고를 수 없어요 — '취약점 목록' 탭에서 다시 읽어 주세요."
+              : "—"}
+          </p>
+        ) : null}
         {rows.length > 0 ? (
           <ul className={s["fu-rows"]}>
             {rows.map((i) => {
