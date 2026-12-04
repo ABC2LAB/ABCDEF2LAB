@@ -147,6 +147,36 @@ func TestSelectedLoginRefusesOutsidePlan(t *testing.T) {
 	}
 }
 
+// 계획에 결속한 로그인 POST·준비 GET 경로가 운영자 제외 경로에 들면 그 요청을 보내지 않는다. 설정 시점 검사는 E③ 목적
+// 규칙만 보므로 이 경로를 막는 곳은 송신 직전 제외 경로 검사 하나다(#1002 재상 리뷰).
+func TestSelectedLoginRefusesExcludedPlanPaths(t *testing.T) {
+	for _, excluded := range []string{"/csrf", "/login"} {
+		e, server, seen := selectedLoginFixture(t, 20, excluded)
+		c := selectedLoginCall(t, e)
+		prep, _ := http.NewRequest(http.MethodGet, server.URL+"/csrf", nil)
+		login, _ := http.NewRequest(http.MethodPost, server.URL+"/login", strings.NewReader("u=a"))
+		login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, tc := range []struct {
+			req     *http.Request
+			purpose string
+			path    string
+		}{{prep, PurposeLoginPrep, "/csrf"}, {login, PurposeLearnedLogin, "/login"}} {
+			_, r, err := c.LearnedLogin(t.Context(), tc.req, tc.purpose, passHeader(http.Header{}))
+			if tc.path != excluded {
+				continue
+			}
+			if err == nil || r.ForwardAttempted || r.Reason != PolicyDenied && r.Reason != Unsupported {
+				t.Errorf("제외 경로 %s의 %s를 보냄: %v %+v", excluded, tc.purpose, err, r)
+			}
+		}
+		for _, got := range seen() {
+			if strings.Contains(got, " "+excluded+" ") {
+				t.Fatalf("제외 경로 %s가 대상에 닿음: %v", excluded, seen())
+			}
+		}
+	}
+}
+
 // 전용 호출·준비 GET 규칙은 선택 실행에서만 있다. 다른 호출(Worker·인증 준비·Worker refresh_session·확정 단계 다시 로그인)은
 // 전용 규칙으로 학습 로그인을 보내지 못한다.
 func TestSelectedLoginOnlyForSelectedRun(t *testing.T) {
