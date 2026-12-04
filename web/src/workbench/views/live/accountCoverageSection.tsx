@@ -102,6 +102,14 @@ export function AccountCoverageSection({ taskId, active }: { taskId: string | nu
         </p>
       ) : null}
       {c ? <AccountCoverageBody c={c} /> : null}
+      {c ? (
+        // 탭을 열 때 한 번 읽는다(위 지도와 같은 규칙). 점검 중 수치는 이 버튼으로 다시 읽는다.
+        <p className={s.help}>
+          <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
+            계정별 현황 다시 읽기
+          </button>
+        </p>
+      ) : null}
     </section>
   );
 }
