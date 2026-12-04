@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -124,6 +125,37 @@ func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, d
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
 func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+	return decomposeGoals(ctx, prov, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit, nil)
+}
+
+// goalsFixedTail은 목표를 프로그램이 정한 회차에서 분해기 프롬프트 끝에 붙는다. 분해기는 제약·범위 등록만 하고 목표는
+// 다시 쓰지 않는다(set_goals 도구도 주지 않는다).
+const goalsFixedTail = `
+
+**The goals of this run are fixed**
+The host has already registered this run's goals from the task goal, word for word. Don't split, rewrite or add goals, and don't call set_goals: only register the operational constraints and the test asset scope as described above, then end.`
+
+// DecomposeWithFixedGoals는 제품 진단 회차용이다. 목표는 호출자가 준 fixed를 그대로 목표 노드로 남기고, 분해 모델은 제약
+// (set_constraints)·범위(add_task_scope) 등록에만 쓴다. 모델이 목표를 다시 쓰면 작업 목표 문장의 '시험했다고 볼 조건'이
+// 빠질 수 있다(12/2 VAmPI 회차: 목표가 "후보를 증빙과 함께 보고"로 바뀌어 처음 찾기 의도 하나 뒤 그 목표가 증명되고
+// 작업이 끝남). 제공자가 없거나 모델 호출이 실패해도 fixed 목표는 남는다.
+func DecomposeWithFixedGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity), fixed []GoalSpec) []GoalSpec {
+	if len(fixed) == 0 || ts == nil {
+		return nil
+	}
+	host := &ToolSet{ts: ts, taskID: taskID, worker: "system"}
+	for _, g := range fixed {
+		if _, err := host.addOneGoal(goalItem{Text: g.Text, VulnClass: g.VulnClass}); err != nil {
+			log.Printf("[goals] 고정 목표 저장 실패: %v", err)
+		}
+	}
+	if prov != nil {
+		decomposeGoals(ctx, prov, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit, fixed)
+	}
+	return readGoals(ts)
+}
+
+func decomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity), fixed []GoalSpec) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -150,6 +182,12 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// set_constraints 始终可用(不依赖 asset store):正文已含「先抽操作约束再拆目标」这步
 	// (可在 agent 编辑页改措辞),这里只需接上工具。
 	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}
+	if len(fixed) > 0 {
+		// 고정 목표 회차: 목표 도구를 빼고, 언어 꼬리 뒤 맨 끝에 고정 안내를 붙인다(편집 가능한 본문이 "set_goals로
+		// 제출"이라 해도 이 안내가 마지막 지시다).
+		sys += goalsFixedTail
+		tools = []actool.CoreTool{tsx.setConstraints()}
+	}
 	if withScope {
 		tools = append(tools, tsx.addTaskScope())
 	}
@@ -178,6 +216,10 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	}, userMsg, captureEmit)
 	// set_goals persisted the goals directly; read them back so the caller sees what
 	// was written (empty slice ⇒ the LLM produced nothing ⇒ caller falls back).
+	return readGoals(ts)
+}
+
+func readGoals(ts *db.ExplorationStore) []GoalSpec {
 	if ts == nil {
 		return nil
 	}

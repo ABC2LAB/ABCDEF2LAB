@@ -19,6 +19,12 @@ const openRouterContext = 262144
 
 var ErrOpenRouterPolicy = errors.New("llmpolicy: OpenRouter 정책 또는 예산이 유효하지 않습니다")
 
+// ErrOpenRouterModelTimeout은 모델 호출이 다시 보내기를 다 쓰고 시간 상한(manifest timeout_seconds)에 끊겨 끝났다는 표시다.
+// 모델 예산 감싸기가 마지막 시도가 시간 초과였을 때 호출 오류에 붙인다. 탐색·Worker·Planner 끝 사유는 이 표시로 시간 초과를
+// 응답 오류·요청 한도 같은 다른 모델 오류(model_error)와 가른다(사용자 2026-12-03: 12/3 crAPI 탐색이 120초 시간 초과 4번으로
+// 끝났는데 끝 사유가 model_error 하나였다).
+var ErrOpenRouterModelTimeout = errors.New("model_call_timeout")
+
 type openRouterManifest struct {
 	Version              int       `json:"version"`
 	ProfileID            int64     `json:"profile_id"`

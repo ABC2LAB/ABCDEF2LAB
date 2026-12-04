@@ -405,7 +405,7 @@ func TestOpenRouterContextOverflowRejectionMarksSlot(t *testing.T) {
 			if !errors.Is(err, ErrOpenRouterPolicy) || strings.Contains(err.Error(), "262144") || strings.Contains(err.Error(), "maximum context") {
 				t.Fatalf("거부 오류: %v", err)
 			}
-			if r := slot.Result(); !r.Rejected || r.ContextOverflow != tc.overflow || r.Succeeded {
+			if r := slot.Result(); !r.Rejected || r.ContextOverflow != tc.overflow || r.Succeeded || r.TimedOut {
 				t.Fatalf("호출 칸 %+v", r)
 			}
 		})

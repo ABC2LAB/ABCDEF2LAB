@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/modelguard"
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
@@ -224,8 +226,22 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 	// retryAfter는 마지막 요청 한도 응답의 Retry-After다(있을 때만). 다시 보낼 때 그 값을 따른다.
 	var retryAfter time.Duration
 	hasRetryAfter := false
+	// sendReq는 이번에 보낼 요청이다. 앞 응답을 OpenRouter 층이 버렸으면(rejection) 같은 요청을 다시 보내지 않고, 원래 요청에
+	// 고칠 점 한 줄을 붙여 다시 묻는다(사용자 2026-12-03: 같은 요청엔 같은 답이 와 재시도가 의미 없음). 버린 응답은 기록에
+	// 넣지 않는다. 같은 안내를 두 번 보내면 같은 요청이라 보내지 않고, 보낼 수 있는 횟수는 다시 보내기 간격표 길이 그대로다.
+	sendReq := req
+	var rejection *agent.OpenRouterResponseRejected
+	var sentCorrections []string
+	// correctionReason는 고칠 점을 붙인 요청이 예약을 받아 실제로 나갈 때 남길 사유다(예약이 막히면 보낸 게 아니다).
+	// correctionsSent는 실제로 나간 안내 요청 수, lastRejected는 이 호출에서 마지막으로 버린 응답의 사유다. 둘은 시도마다
+	// 비우지 않는다: 안내를 보낸 뒤 일시 오류로 끝나도 '안내를 붙여도 쓸 응답이 안 옴'으로 남긴다(#1114 동찬 리뷰).
+	correctionReason, lastRejected := "", ""
+	correctionsSent := 0
+	// timedOut은 이 시도가 모델 호출 시간 상한에 끊겼는지다(호출 문맥은 살아 있음). 마지막 시도가 그랬으면 오류에 시간 초과
+	// 표시를 붙인다(사용자 2026-12-03, 끝 사유에서 model_error와 가름).
+	timedOut := false
 	once := func() (llm.Message, string, llm.Usage, error, error) {
-		rateLimited, rejected = false, false
+		rateLimited, rejected, timedOut = false, false, false
 		retryAfter, hasRetryAfter = 0, false
 		// 제공자가 연속 일시 오류로 쉬는 중이면 쉬는 시간이 끝날 때까지 여기서 기다린다(예약 전이라 회계는 그대로다).
 		// 기다리다 호출 문맥이 끝나면 그 호출만 실패하고, 쉬는 시간이 끝날 때 Planner를 한 번 깨운다.
@@ -234,13 +250,34 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 			return llm.Message{}, "", llm.Usage{}, nil, err
 		}
 		defer releaseProbe()
-		reserved, err := budget.reserve(ctx, p.config, &req)
+		reserved, err := budget.reserve(ctx, p.config, &sendReq)
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, nil, err
 		}
+		if correctionReason != "" {
+			correctionsSent++
+			_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_sent", Stage: "model_call", Status: "started",
+				ReasonCode: correctionReason, Role: diagnosticlog.RoleFrom(ctx), Count: correctionsSent})
+			correctionReason = ""
+		}
 		call, done := budget.modelCallContext(ctx)
 		defer done()
-		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), req)
+		message, reason, usage, callErr := p.inner.Complete(reserved.requestContext(call), sendReq)
+		timedOut = callErr != nil && call.Err() == nil && budget.callTimedOut(reserved)
+		var discarded *agent.OpenRouterResponseRejected
+		switch {
+		case callErr != nil && errors.As(callErr, &discarded):
+			rejection = discarded
+		case callErr != nil:
+			// transport 층이 버린 응답(도구 호출 계약 위반)도 같은 안내 경로로 다시 묻는다(12/3 NodeGoat: tool_unknown 뒤 같은
+			// 요청이 그대로 다시 나감). 제공자 일시 오류(429·5xx·연결 실패)는 칸이 비어 지금처럼 다시 보낸다.
+			rejection = budget.callResponseRejected(reserved)
+		default:
+			rejection = nil
+		}
+		if rejection != nil {
+			lastRejected = rejection.Reason
+		}
 		settleErr := budget.settle(reserved, usage, callErr)
 		rateLimited = callErr != nil && budget.callRateLimited(reserved)
 		// context 초과 거부는 같은 요청을 다시 보내도 같은 결과라 다시 보내지 않는다. 예산 오류에 고정 문구 오류를 함께 실어
@@ -257,9 +294,36 @@ func (p *firstDiagnosisModelProvider) Complete(ctx context.Context, req llm.Comp
 		}
 		return message, reason, usage, callErr, settleErr
 	}
-	retryable := func() bool { return !rejected && budget.retryable() }
-	return firstDiagnosisRetryModelCallAfter(ctx, budget.retryDelays, budget.rateLimitDelays, func() bool { return rateLimited },
-		func() (time.Duration, bool) { return retryAfter, hasRetryAfter }, once, retryable)
+	retryable := func() bool {
+		if rejected || !budget.retryable() {
+			return false
+		}
+		if rejection == nil {
+			return true
+		}
+		note := rejection.Correction()
+		if slices.Contains(sentCorrections, note) {
+			return false
+		}
+		sentCorrections = append(sentCorrections, note)
+		sendReq = agent.WithOpenRouterCorrection(req, note)
+		correctionReason = rejection.Reason
+		return true
+	}
+	message, reason, usage, err := firstDiagnosisRetryModelCallImmediate(ctx, budget.retryDelays, budget.rateLimitDelays, func() bool { return rateLimited },
+		func() (time.Duration, bool) { return retryAfter, hasRetryAfter }, func() bool { return rejection != nil }, once, retryable)
+	if err != nil && timedOut && ctx.Err() == nil {
+		err = errors.Join(err, llmpolicy.ErrOpenRouterModelTimeout)
+	}
+	if err != nil && correctionsSent > 0 {
+		// 고칠 점을 붙인 요청을 한 번 이상 실제로 보냈는데 쓸 수 있는 응답 없이 끝났다(같은 안내를 또 보내야 함, 다시 보내기
+		// 횟수를 다 씀, 안내 요청이 일시 오류로 끝남, 그 뒤 예산·취소로 멈춤 모두). 마지막 버린 사유와 실제로 보낸 안내 수를
+		// 남긴다. 응답 모양은 시도마다 model_response_rejected에 있다. 안내를 하나도 못 보냈으면(첫 버림 뒤 예산 예약이 막힘·
+		// 취소) 안내가 실패한 게 아니라 이 사건을 남기지 않는다. 그 끝은 예산 거부·취소 기록이 맡는다.
+		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "model_response_correction_failed", Stage: "model_call", Status: "failed",
+			ReasonCode: lastRejected, Role: diagnosticlog.RoleFrom(ctx), Count: correctionsSent})
+	}
+	return message, reason, usage, err
 }
 
 // firstDiagnosisModelRetryDelays는 실패한 모델 호출을 다시 보내기 전 기다리는 시간이다(429·5xx·연결 실패 등). 원본 SDK가
@@ -292,6 +356,12 @@ func firstDiagnosisRetryModelCallWith(ctx context.Context, delays, rateLimitDela
 // firstDiagnosisRetryModelCallAfter는 위와 같되, 마지막 실패가 요청 한도이고 응답에 Retry-After가 있으면(retryAfter) 간격표의
 // 그 칸과 Retry-After 중 큰 쪽을 기다린다. 기다리는 시간은 요청 한도 간격표의 가장 긴 간격을 넘지 않는다.
 func firstDiagnosisRetryModelCallAfter(ctx context.Context, delays, rateLimitDelays []time.Duration, rateLimited func() bool, retryAfter func() (time.Duration, bool), once func() (llm.Message, string, llm.Usage, error, error), retryable func() bool) (llm.Message, string, llm.Usage, error) {
+	return firstDiagnosisRetryModelCallImmediate(ctx, delays, rateLimitDelays, rateLimited, retryAfter, nil, once, retryable)
+}
+
+// firstDiagnosisRetryModelCallImmediate는 위와 같되, immediate가 참이면(마지막 실패가 버린 응답이고 고칠 점을 붙여 다시 묻는
+// 경우) 기다리지 않고 바로 다시 보낸다. 제공자 일시 오류가 아니라 기다려도 달라질 게 없다. 시도 횟수는 같은 간격표로 센다.
+func firstDiagnosisRetryModelCallImmediate(ctx context.Context, delays, rateLimitDelays []time.Duration, rateLimited func() bool, retryAfter func() (time.Duration, bool), immediate func() bool, once func() (llm.Message, string, llm.Usage, error, error), retryable func() bool) (llm.Message, string, llm.Usage, error) {
 	for attempt := 0; ; attempt++ {
 		message, reason, usage, callErr, budgetErr := once()
 		if budgetErr == nil {
@@ -306,6 +376,12 @@ func firstDiagnosisRetryModelCallAfter(ctx context.Context, delays, rateLimitDel
 			return llm.Message{}, "", usage, budgetErr
 		}
 		wait := schedule[attempt]
+		if immediate != nil && immediate() {
+			if ctx.Err() != nil {
+				return llm.Message{}, "", usage, budgetErr
+			}
+			continue
+		}
 		if limited && retryAfter != nil {
 			// Retry-After는 기다림을 늘릴 때만 쓴다: 간격표의 이 칸과 Retry-After 중 큰 쪽, 위는 간격표의 가장 긴 간격이다
 			// (2026-11-27 사용자 결정 (나), #980 윤재상 리뷰: 0·짧은 값을 그대로 따르면 예전보다 빨리 포기한다).
