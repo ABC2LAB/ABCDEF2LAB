@@ -1233,8 +1233,10 @@ export function entryEp(e: RemediationEntry): { m: string | null; p: string; mor
   }
   const seen = new Map<string, { m: string | null; p: string }>();
   for (const o of obs) {
-    if (!knownText(o.endpoint)) continue;
-    const ep = splitEndpoint(o.endpoint, o.method);
+    // 실제 요청 경로 원문이 붙었으면 그것을, 없으면(보호 값 · query · 이전 기록) 일반화 경로를 보인다
+    const shown = knownText(o.observed_endpoint) ? o.observed_endpoint : o.endpoint;
+    if (!knownText(shown)) continue;
+    const ep = splitEndpoint(shown, o.method);
     if (ep && !seen.has(`${ep.m ?? ""} ${ep.p}`)) seen.set(`${ep.m ?? ""} ${ep.p}`, ep);
   }
   const [first, ...rest] = [...seen.values()];
