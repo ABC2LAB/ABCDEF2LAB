@@ -28,8 +28,9 @@ func e3ObjectFixture(t *testing.T, target string, recorder Recorder) (*Execution
 		Path: objectReadPath, RawPath: objectReadPath, ObjectID: "7", OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."})
 }
 
-// e3ObjectFixtureWith는 객체 조회 목적 규칙(경로·쿼리 키)과 객체를 바꿔 쓰는 실행이다.
-func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePath, ruleQuery string, spec e3contract.ObjectSpec) (*Execution, E3ObjectReadInput) {
+// e3ObjectFixtureWith는 객체 조회 목적 규칙(경로·쿼리 키)과 객체를 바꿔 쓰는 실행이다. configure는 실행 설정(시간 상한 등)을
+// 바꾸는 시험에만 준다.
+func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePath, ruleQuery string, spec e3contract.ObjectSpec, configure ...func(*Config)) (*Execution, E3ObjectReadInput) {
 	t.Helper()
 	cfg := coreConfig(t, target, recorder, 3)
 	cfg.AuditVersion = JournalVersionV3
@@ -37,6 +38,9 @@ func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePat
 	cfg.E3ConfirmationRequests = 3
 	cfg.Rules = append(cfg.Rules, Rule{Ref: "object-rule", Purpose: PurposeE3ObjectRead, Origin: target,
 		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: rulePath, IDQuery: ruleQuery, PathScopeRef: "object-path", Methods: []string{"GET"}})
+	for _, f := range configure {
+		f(&cfg)
+	}
 	e, err := NewExecution(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +200,14 @@ func TestE3ObjectReadAnonymousAndScope(t *testing.T) {
 	other.Spec.ObjectID, other.Spec.Path, other.Spec.RawPath = "8", "/allowed/orders/8", "/allowed/orders/8"
 	if _, err := e.SendE3ObjectRead(t.Context(), other); err != ErrDenied {
 		t.Fatalf("목적 규칙 밖 객체 경로: %v", err)
+	}
+	// 규칙 경로로 시작하는 하위 경로·더 긴 ID도 규칙 밖이다(정확한 경로만, #1077 재상 리뷰).
+	for _, tc := range []struct{ path, id string }{{objectReadPath + "/7", "7"}, {objectReadPath + "7", "77"}} {
+		sub := other
+		sub.Spec.Path, sub.Spec.RawPath, sub.Spec.ObjectID = tc.path, tc.path, tc.id
+		if _, err := e.SendE3ObjectRead(t.Context(), sub); err != ErrDenied {
+			t.Fatalf("규칙 경로의 하위 경로 %s: %v", tc.path, err)
+		}
 	}
 }
 

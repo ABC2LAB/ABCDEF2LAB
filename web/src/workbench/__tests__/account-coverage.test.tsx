@@ -216,6 +216,13 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
           "tester-z": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
         }),
       (x) => delete x.split.login["tester-b"], // 알 때는 결속 계정마다 한 줄
+      // 줄 수는 같아도 결속 계정 하나가 빠지고 모르는 라벨이 들어오면 받지 않는다(#1075 재상 리뷰)
+      (x) => {
+        delete x.split.login["tester-b"];
+        Object.assign(x.split.login, {
+          "tester-z": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
+        });
+      },
       (x) => Object.assign(x.split, { login_known: false }), // 모를 때는 비어 있어야 함
       (x) => Object.assign(x.split.login["tester-a"], { biased: 1 }),
       (x) => ((x.split.model as Record<string, unknown>).usage_known = "no"),
@@ -337,6 +344,18 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
     expect(section.getAllByText("기록 확인 불가").length).toBe(3);
     expect(section.queryByText(/진단 요청 기록이 아직 없습니다/)).toBeNull();
     expect(section.queryByRole("table", { name: "요청 경로 × 계정 접근 관찰" })).toBeNull();
+  });
+
+  it("읽은 뒤에도 다시 읽기 버튼으로 점검 중 수치를 갱신한다", async () => {
+    const next = sample();
+    next.accounts[2].exploration.requests = 3;
+    next.accounts[2].exploration.confirmed_requests = 2;
+    api.mockResolvedValueOnce(sample() as never).mockResolvedValueOnce(next as never);
+    render(<AccountCoverageSection taskId="9" active />);
+    const section = within(await screen.findByRole("region", { name: "계정별 진단 현황" }));
+    await section.findByRole("table", { name: "계정별 로그인 · 탐색 · 진단" });
+    section.getByRole("button", { name: "계정별 현황 다시 읽기" }).click();
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   });
 
   it("같은 작업 재조회가 실패하면 이전 계정 행렬을 현재 현황으로 남기지 않는다", async () => {
