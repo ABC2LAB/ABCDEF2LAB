@@ -45,10 +45,15 @@ const (
 )
 
 type objectValueSources struct {
-	// first는 값이 처음 나온 출처 계정 판이다. 비어 있으면 근거가 되지 않는 출처다: 세션 없는 트래픽(요청 본문·받은 응답·URL)
-	// 이거나, 어느 계정이든 요청 URL에 처음 나온 값(경로 단어·이미 아는 ID). 출처는 처음 한 번만 정하고 바꾸지 않는다
-	// (사용자 2026-12-03: A가 만든 객체가 나중에 B의 목록·세션 없는 목록에 나와도 A의 값이다).
+	// first는 값이 처음 나온 출처 계정 판이다. 비어 있으면 근거가 되지 않는다(아직 안 정했거나 근거 아님으로 정함).
+	// 출처는 요청 본문·받은 응답(본문·링크·폼)에 처음 나온 곳으로 정하고, 정한 뒤에는 바꾸지 않는다(사용자 2026-12-03: A가 만든
+	// 객체가 나중에 B의 목록·세션 없는 목록에 나와도 A의 값이다). 요청 URL에서만 본 값은 출처를 정하지 않는다(사용자 2026-12-04:
+	// NodeGoat에서 모델이 로그인 전 세션 없이 /allocations/2를 넣어 본 뒤 A 메뉴 링크에 2가 나와도 A 값이 못 됐다). 근거 아님으로
+	// 정하는 경우: 세션 없는 트래픽의 본문·응답, 2xx를 받은 세션 없는 요청의 URL(공개 자원), 그 계정이 앞서 요청 URL에 실은 값이
+	// 그 계정 응답에 처음 나옴(자기 링크·정적 경로 낱말 — 이걸 A 값으로 치면 두 계정이 같이 여는 /dashboard 같은 메뉴가 짝이 된다).
 	first string
+	// decided는 출처를 정했는지다(first가 비어도 '근거 아님'으로 정했을 수 있다).
+	decided bool
 	// firstPage는 first 계정이 값을 처음 본 요청(메서드·origin·경로·질의)의 키다.
 	firstPage [sha256.Size]byte
 	// firstShape는 숫자 ID가 다른 같은 경로 틀에서 반복되는 메뉴 값을 거르는 키다.
@@ -87,6 +92,8 @@ type objectValueEvent struct {
 	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
 	account                            string
 	anonymous, includeRefs             bool
+	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
+	publicURL bool
 	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
 	undo []objectValueUndo
 }
@@ -100,6 +107,8 @@ const (
 	undoCreated uint8 = iota
 	undoRequestedBy
 	undoSamePage
+	// undoDecided는 이미 있던 값의 출처를 이 기록이 정한 것이다(되돌리면 안 정한 상태로).
+	undoDecided
 )
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
@@ -124,7 +133,7 @@ type objectTraffic struct {
 }
 
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
-//   - 처음 나온 곳이 세션 없는 트래픽이거나 요청 URL인 값.
+//   - 처음 출처를 아직 안 정했거나(요청 URL에서만 봄) 근거 아님으로 정한 값(세션 없는 트래픽, 2xx 세션 없는 요청 URL, 자기 링크).
 //   - 이 요청을 보낸 계정 자신이 처음 출처인 값.
 //   - 이 계정이 앞서 보낸 요청 URL에 실린 값.
 //   - 이 계정이 처음 출처 계정과 같은 요청(firstPage)에서 이미 본 값(페이지 장식).
@@ -160,9 +169,9 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 	return out
 }
 
-// remember는 값이 나온 출처를 더한다. 처음 보는 값이면 출처를 정한다: 계정 요청의 본문·받은 응답이면 그 계정, 세션 없는
-// 트래픽이거나 요청 URL이면 근거 아님. 이미 본 값이면 URL은 requestedBy에, 다른 계정이 처음 출처와 같은 요청에서 본 것은
-// samePage에 더한다.
+// remember는 값이 나온 출처를 더한다. 출처를 아직 안 정한 값이면 정한다: 계정 요청의 본문·받은 응답이면 그 계정(그 계정이 앞서
+// URL에 실은 값이면 근거 아님), 세션 없는 트래픽의 본문·응답이면 근거 아님, 요청 URL이면 정하지 않음. URL은 requestedBy에,
+// 다른 계정이 처음 출처와 같은 요청에서 본 것은 samePage에 더한다.
 func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []string, account string, anonymous, url bool) {
 	if len(values) == 0 || account == "" && !anonymous {
 		return
@@ -191,11 +200,16 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 				continue
 			}
 			src = &objectValueSources{}
-			if !event.anonymous && !url {
-				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
-			}
 			m.seen[key] = src
 			event.undo = append(event.undo, objectValueUndo{key, undoCreated})
+		}
+		if !src.decided && (!url || event.publicURL) {
+			// 처음 출처 정하기. 계정 요청 본문·받은 응답이고, 그 계정이 앞서 요청 URL에 실은 값이 아닐 때만 그 계정 값이다.
+			src.decided = true
+			if !event.anonymous && !url && !containsString(src.requestedBy, event.account) {
+				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
+			}
+			event.undo = append(event.undo, objectValueUndo{key, undoDecided})
 		}
 		switch {
 		case event.anonymous:
@@ -228,6 +242,8 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 			src.requestedBy = src.requestedBy[:len(src.requestedBy)-1]
 		case undoSamePage:
 			src.samePage = src.samePage[:len(src.samePage)-1]
+		case undoDecided:
+			src.decided, src.first, src.firstPage, src.firstShape = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}
 		}
 	}
 	event.undo = event.undo[:0]
@@ -358,7 +374,7 @@ func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 
 // observe는 관찰 하나에 URL 값의 다른 계정 판을 싣고, 이 요청이 주고받은 값을 기억한다. URL 값은 이 요청의 값을 기억하기
 // 전에 본다(같은 요청 안의 값은 '먼저 나온' 값이 아니다). URL을 본문보다 먼저 기억하므로, 요청 URL과 받은 응답에 같이 처음
-// 나온 값(자기 링크)은 URL이 처음 출처다.
+// 나온 값(자기 링크)은 그 계정이 URL에 먼저 실은 값이라 근거 아님으로 정한다.
 //
 // 모델 로그인 시도(LoginAttempt)는 세지 않는다. 로그인 요청은 세션 없이 나가 세션 없는 트래픽으로 잡히는데, 그 본문에는 그 계정
 // 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
@@ -368,7 +384,8 @@ func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 	}
 	event := objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
 		account: t.accountRef, anonymous: t.anonymous, includeRefs: obs.RequestURLDigest != "" && t.accountRef != "",
-		urlKeys: objectValueKeys(t.origin, t.urlComponents)}
+		publicURL: t.anonymous && obs.StatusCode >= 200 && obs.StatusCode < 300,
+		urlKeys:   objectValueKeys(t.origin, t.urlComponents)}
 	if t.requestUsable {
 		event.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
 	}
