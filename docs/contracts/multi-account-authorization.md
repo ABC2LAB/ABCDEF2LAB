@@ -106,6 +106,11 @@
   고정 값: none·authorization·cookie·authorization_and_cookie·custom·unknown)와 `request_account_ref`(보호 계정 판 참조
   `CandidateAccountRevision(label, credential_sha256)`)를 더한다. 값은 진단 관찰(`HTTPObservation`)을 만들 때 같은 계산으로 정한 것이고
   (`e2proxy.AttemptObserver`), 전달을 시도하지 않은 시도에는 없다. 알 수 없는 자격 헤더·섞인 세션은 한 계정으로 귀속하지 않는다.
+  표준 전송·조건·Fetch Metadata 헤더(`Content-Length`·`Origin`·`Referer`·`If-*`·`Sec-Fetch-*`·`X-Requested-With` 등)는 known이다.
+  그 밖의 `X-*`(예: `X-CSRF-Token`·`X-XSRF-TOKEN`)를 함께 보낸 요청은 `unknown`이 되어 귀속하지 않는다. 그런 헤더를 쓰는 대상에서는
+  계정에 귀속된 관찰이 줄어, 선택 후보 검증이 계정 결속 원본으로 쓸 수 있는 후보도 줄 수 있다(귀속 오류보다 미귀속을 고른 결과).
+  모델 로그인 회차의 귀속은 판정기(`SessionOf`)가 정한다. 섞인 세션이나 미확인 세션만 실은 요청은 보호 세션 저장소 대조로도
+  넘기지 않는다(`resolveSentAccountRef`).
   평가 회차의 경로 투영 훅(`AttemptPathObserver`)과 행 모양은 그대로다.
 - **조회** `GET /api/tasks/{id}/account-coverage`(관리 중계 허용 경로, 조회 조건 없음, 형식 `jindo.workbench-account-coverage/v1`).
   실행 결속 디렉터리의 기록만 읽는다(결속 계정·역할·재확인, 탐색 요약 v2, 검증된 E② 저널, 시도 기록). 새 송신·모델 호출·판정이 없다.
