@@ -53,7 +53,7 @@ func TestCaptureRunResultLanguagePerReader(t *testing.T) {
 	run := func(t *testing.T, ctx context.Context, provider captureUsageProvider) db.Activity {
 		t.Helper()
 		var activities []db.Activity
-		_, _, _ = captureRun(ctx, agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
+		_, _, _ = captureRun(ctx, agentcore.Options{Provider: provider, MaxTurns: 1}, "", "test", func(a db.Activity) {
 			activities = append(activities, a)
 		})
 		return lastResult(t, activities)
