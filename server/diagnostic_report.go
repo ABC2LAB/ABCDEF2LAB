@@ -580,6 +580,11 @@ func withoutExactObservationPaths(raw string) string {
 				delete(observation, "request_path_digest")
 				changed = true
 			}
+			// 3xx 목적지 경로도 정확한 경로라 공개 보고서에서는 같이 뺀다.
+			if _, ok := observation["response_redirect_path"]; ok {
+				delete(observation, "response_redirect_path")
+				changed = true
+			}
 		}
 	}
 	strip(root)

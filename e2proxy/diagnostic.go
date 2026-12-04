@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	pathpkg "path"
 	"regexp"
 	"sort"
 	"strings"
@@ -47,6 +48,10 @@ type HTTPObservation struct {
 	// neither encoded nor decoded form contains our protected values. It has no
 	// query, host, headers or body. Empty covers older and withheld observations.
 	RequestPath string `json:"request_path,omitempty"`
+	// ResponseRedirectPath는 3xx 응답의 Location이 같은 origin의 절대 경로를 가리킬 때 그 경로만 담는다(질의·조각·호스트 없음,
+	// path.Clean). 다른 origin·상대 경로·우리 보호 값이 든 경로·상한 초과면 비운다. 선택 후보 검증이 로그인 화면 경로로의
+	// 리다이렉트를 가리는 데 쓴다(docs/contracts/selected-candidate-learned-login.md §9, 모델 로그인 계약 §4 막힘·열림).
+	ResponseRedirectPath string `json:"response_redirect_path,omitempty"`
 	// RequestPathDigest detects inconsistent path projections on later reads.
 	RequestPathDigest   string `json:"request_path_digest,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
@@ -84,6 +89,35 @@ var diagnosticProduct = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9._+-]{0,31})(?:/
 
 // The protected-value guard must also see percent-encoded and nested encoded
 // forms before an exact target path is copied to a diagnostic observation.
+// maxRedirectPathBytes는 관찰에 남기는 리다이렉트 경로 상한이다(RequestPath와 같음).
+const maxRedirectPathBytes = 1024
+
+// sameOriginRedirectPath는 Location이 요청과 같은 origin의 절대 경로이면 정리한 경로를 돌려준다. 모델 로그인 판정의
+// learnedlogin.RedirectPath와 같은 기준이다(상대 경로는 로그인 화면과 비교하지 않음). 보호 값이 든 경로는 남기지 않는다.
+func (c *Call) sameOriginRedirectPath(base *url.URL, location string) string {
+	if base == nil || location == "" || len(location) > 2*maxRedirectPathBytes {
+		return ""
+	}
+	u, err := url.Parse(location)
+	if err != nil {
+		return ""
+	}
+	if u.Host != "" || u.Scheme != "" {
+		if !strings.EqualFold(u.Host, base.Host) || u.Scheme != "" && !strings.EqualFold(u.Scheme, base.Scheme) {
+			return ""
+		}
+	}
+	p := u.EscapedPath()
+	if !strings.HasPrefix(p, "/") {
+		return ""
+	}
+	p = pathpkg.Clean(p)
+	if len(p) > maxRedirectPathBytes || !c.diagnosticPathUnprotected(p) {
+		return ""
+	}
+	return p
+}
+
 func (c *Call) diagnosticPathUnprotected(path string) bool {
 	for i := 0; i < 8; i++ {
 		if string(c.e.RedactRecord([]byte(path))) != path {
@@ -180,6 +214,9 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		if c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
 		}
+	}
+	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
+		obs.ResponseRedirectPath = c.sameOriginRedirectPath(req.URL, resp.Header.Get("Location"))
 	}
 	if resp != nil && r.ResponseReceived && r.ResponseComplete {
 		obs.ResponseMediaClass = diagnosticMediaClass(resp.Header.Get("Content-Type"))

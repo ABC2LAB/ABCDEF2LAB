@@ -1739,7 +1739,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		r.Decision, r.Reason = "denied", PolicyDenied
 		return finish(nil, ErrDenied)
 	}
-	if purpose == "" && e.cfg.SelectedSessionHeaders != nil {
+	// 선택 후보 검증 실행의 대조 요청(ProgramLoginContrast)은 세션 없는 응답을 얻으려는 요청이라 보호 세션을 붙이지 않는다
+	// (docs/contracts/selected-candidate-learned-login.md §4-1). 인증 헤더가 실려 있으면 아래 대조 검사가 거부한다.
+	if purpose == "" && c.program != ProgramLoginContrast && e.cfg.SelectedSessionHeaders != nil {
 		protected, bound := e.cfg.SelectedSessionHeaders()
 		if !bound || len(protected) == 0 || e.cfg.ResolveSentAccount(protected) != e.cfg.SelectedAccountRef ||
 			headerPresent(requestHeaders, "Authorization") || headerPresent(requestHeaders, "Cookie") ||
