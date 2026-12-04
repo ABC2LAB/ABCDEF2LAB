@@ -48,9 +48,11 @@ import {
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiveLive";
 import {
+  CRAWL_LOG_KEEP,
   crawlBar,
   eventText,
   group,
+  mergeSeenEvents,
   Pth,
   WorkflowCrawlLive,
   WorkflowReport,
@@ -1284,6 +1286,44 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(rows[1]).toHaveAttribute("aria-current", "true");
   });
 
+  it("탐색 기록: 서버가 줄을 덜어 내도(최근 32줄 · 응답 크기 상한) 이 화면이 받은 줄은 남는다 — 사라진 줄을 받아 둔 기록이라고 알린다(사용자 12/04)", async () => {
+    const visit = (n: number) => ({
+      at: `2026-11-11T01:00:0${n}Z`,
+      kind: "exploration_observed",
+      method: "GET",
+      path: `/p${n}`,
+      status: 200,
+    });
+    const { log } = mount([visit(1), visit(2)]);
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(2));
+    expect(screen.queryByText(/이 화면이 받아 둔 기록/)).toBeNull();
+    // 창이 밀려 앞 줄이 빠지고 새 줄이 왔다: 받은 줄 셋이 다 보인다(최근 것이 위)
+    const st = useUrl.getState();
+    act(() => useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [visit(2), visit(3)] } }));
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(3));
+    expect(within(log).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      expect.stringContaining("/p3"),
+      expect.stringContaining("/p2"),
+      expect.stringContaining("/p1"),
+    ]);
+    expect(screen.getByText(/오래된 탐색 줄은 이 화면이 받아 둔 기록/)).toBeInTheDocument();
+    // 발견한 경로가 늘어 서버가 줄을 전부 덜어 냈다(detail_truncated): 보던 줄은 그대로다
+    act(() =>
+      useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [], detail_truncated: true } }),
+    );
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(3));
+    expect(screen.queryByText("아직 기록이 없습니다.")).toBeNull();
+  });
+
+  it("탐색 기록: 받은 줄이 없는데 서버가 크기 상한으로 줄을 덜어 냈으면 '기록 없음'이 아니라 그렇게 적는다", async () => {
+    mount([]);
+    expect(await screen.findByText("아직 기록이 없습니다.")).toBeInTheDocument();
+    const st = useUrl.getState();
+    act(() => useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [], detail_truncated: true } }));
+    expect(await screen.findByText(/서버가 탐색 기록 줄을 보내지 않았어요\(응답 크기 상한\)/)).toBeInTheDocument();
+    expect(screen.queryByText("아직 기록이 없습니다.")).toBeNull();
+  });
+
   it("탐색 기록: 전송 기록이 아직 없으면(404) 흐름 기록만 보이고 따로 적지 않는다, 그 밖의 실패는 진단 요청 기록이 빠졌다고 알리고 다시 읽게 한다", async () => {
     const visit = [{ at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 }];
     vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(404, "HTTP 404"));
@@ -1340,6 +1380,27 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
 });
 
 describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () => {
+  it("받아 둔 흐름 기록 합치기: 새 줄만 뒤에 붙이고, 새 줄이 없으면 같은 배열, 상한을 넘으면 오래된 줄부터 버린다", () => {
+    const ev = (n: number, attempt?: string) => ({
+      at: `2026-11-11T01:00:00.${String(n).padStart(6, "0")}Z`,
+      kind: "request",
+      method: "GET",
+      path: "/a",
+      ...(attempt ? { attempt_id: attempt } : {}),
+    });
+    const seen = [ev(1), ev(2)];
+    expect(mergeSeenEvents(seen, [ev(2), ev(3)])).toEqual([ev(1), ev(2), ev(3)]);
+    expect(mergeSeenEvents(seen, [ev(1), ev(2)])).toBe(seen);
+    expect(mergeSeenEvents(seen, [])).toBe(seen);
+    // 시각 · 경로가 같아도 시도가 다르면 다른 줄이다
+    expect(mergeSeenEvents([ev(1, "a".repeat(32))], [ev(1, "b".repeat(32))])).toHaveLength(2);
+    const many = Array.from({ length: CRAWL_LOG_KEEP }, (_, i) => ev(i));
+    const next = mergeSeenEvents(many, [ev(CRAWL_LOG_KEEP), ev(CRAWL_LOG_KEEP + 1)]);
+    expect(next).toHaveLength(CRAWL_LOG_KEEP);
+    expect(next[0]).toEqual(ev(2));
+    expect(next.at(-1)).toEqual(ev(CRAWL_LOG_KEEP + 1));
+  });
+
   it("탐색 기록 종류는 글로 바꾸고 모르는 종류는 코드 그대로", () => {
     expect(eventText("crawl_started")).toBe("탐색 시작");
     expect(eventText("page_failed")).toBe("관찰 실패");
