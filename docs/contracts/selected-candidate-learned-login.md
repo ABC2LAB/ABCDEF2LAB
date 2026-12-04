@@ -2,7 +2,7 @@
 
 상태: **구현 검토 중 · 제품 비활성**. G13 팀 합의와 별도 활성화 결정 전까지 9칸-2a 가드를 유지한다. 계정이 연결된 후보의 새 계획과 기존 계획의 승인·재시작은 `409 candidate_account_verification_unavailable`로 거부한다. 승인된 계획이 실행기에 도달해도 송신 전에 중단하며, 저장 관찰로 새 판정을 만들지 않는다. 기존 판정 조회와 계획 거절은 가능하다.
 
-아래는 활성화 검토를 위한 설계와 내부 구현 계약이다. 현재 제품의 계획 API는 계정 연결 후보를 로그인 방법 조회 전에 거부하므로, §2의 인증 준비 조회·연속 실패 상한·세부 사유는 실제 계획 응답에 적용되지 않는다. D·A의 E② 실행 경계는 §10 G13의 보안 검토 대상이다.
+아래는 활성화 검토를 위한 설계와 내부 구현 계약이다. 인증 대조·첫 읽기·로그인 시도 결과(G13 3·4)는 2026-12-04 팀 합의안([#1002 댓글](https://github.com/ABC2LAB/ABCDEF2LAB/pull/1002#issuecomment-7399541674))대로다. 현재 제품의 계획 API는 계정 연결 후보를 로그인 방법 조회 전에 거부하므로, §2의 인증 준비 조회·연속 실패 상한·세부 사유는 실제 계획 응답에 적용되지 않는다. D·A의 E② 실행 경계는 §10 G13의 보안 검토 대상이다.
 
 이 설계는 [선택 LLM 검증 계약](selected-candidate-llm-verification.md)의 기존 9칸 계획과 별도로, [모델 로그인 계약](model-login-attempts.md) §6에서 학습하고 검증한 방법을 계획에 결속하는 방식을 정의한다. 9칸 폐지, learned 저장(⑤-B, #996), E③ verified 조건은 이 설계의 범위 밖이다.
 
@@ -15,9 +15,10 @@
 | `candidate-llm-plan/v2` | `learned_login/v2` | 학습 방법, 별도 경로 CSRF(#987 `field_sources`) | 방법 객체 `method_sha256` | GET 1 + POST 1 |
 
 - v1 계획의 JSON 칸·digest는 그대로다(새 칸은 v2에서만 나오고 v1 JSON에는 없음). 저장·승인·완료된 v1 계획은 재조회만으로 뜻이 바뀌지 않는다(`TestSelectedLLMPlanV1DigestUnchanged`).
-- v2 `auth_preparation` 칸: `method`(POST), `exact_path`(로그인 POST 경로), `login_digest`, `kind`, `prep_method`·`prep_path`(준비 GET이 있을 때만), `requests`(1|2), `trust`(늘 `verified`), `verified_ref`(그 방법을 검증한 E③ `login_method_verified` 줄의 비밀 없는 참조, §3). 검증이 해제되거나 다른 검증 사건으로 바뀌면 승인 계획과 달라져 실행하지 않는다.
-- 계획은 그 밖에 `account_ref`(라벨·자격 판 digest), `target_id`·`target_revision`·`target_approved_at`, `max_requests`(= 행동 수 + `requests`), `duration_seconds`(90), `expires_at`과 계획 digest로 결속된다. 비밀번호·세션·CSRF 값은 계획·승인·이력·모델 입력에 없다.
-- 재현 행동 상한(GET·HEAD 3)과 정상 대조 규칙은 그대로다. 무인증 대조·신원 확인 요청은 이 판본에 없다(추가하려면 별도 승인 항목·상한부터 정한다).
+- v2 `auth_preparation` 칸: `method`(POST), `exact_path`(로그인 POST 경로), `login_digest`, `kind`, `prep_method`·`prep_path`(준비 GET이 있을 때만), `requests`(1|2), `trust`(늘 `verified`), `verified_ref`(그 방법을 검증한 E③ `login_method_verified` 줄의 비밀 없는 참조, §3), `contrast_requests`(인증 대조 요청 상한 1~3, §4-1). 검증이 해제되거나 다른 검증 사건으로 바뀌면 승인 계획과 달라져 실행하지 않는다.
+- 계획은 그 밖에 `account_ref`(라벨·자격 판 digest), `target_id`·`target_revision`·`target_approved_at`, `max_requests`(= 행동 수 + `requests` + `contrast_requests`), `duration_seconds`(90), `expires_at`과 계획 digest로 결속된다. 비밀번호·세션·CSRF 값은 계획·승인·이력·모델 입력에 없다.
+- `contrast_requests`는 계획 행동 중 서로 다른 GET URL(경로·질의 값까지) 수이고 최대 3이다(HEAD는 세지 않음). 계획 생성·승인 재검사·실행 직전에 행동에서 다시 세어 같을 때만 받는다. 9칸 계획(v1·`configured`)에는 이 칸이 없다(있으면 받지 않음). 이 칸이 생기기 전에 저장된 v2 계획은 승인 재검사를 통과하지 못하므로 새로 계획한다.
+- 재현 행동 상한(GET·HEAD 3)과 정상 대조 규칙은 그대로다. 인증 대조 요청은 행동이 아니라 상한이 정해진 프로그램 요청이다(§4-1). 신원 확인 요청은 없다.
 
 ## 2. 방법 선택과 우선순위
 
@@ -31,7 +32,7 @@
 4. verified인지 본다(§3). 아니면 `none/learned_login_unverified`. 같은 계정의 다른 #950 로그인이 진행 중이면 `none/candidate_login_in_progress`, 앞선 로그인의 결과·해제를 남기지 못했으면 `none/candidate_login_unresolved`(§5-1).
 5. verified 방법의 원본 시도가 지금도 원본 회차 보호 기록과 맞는지 다시 본다(§3 표의 출처 재대조). 맞지 않으면 그 사유로 `none`. 통과하면 `learned`, `trust: verified`, `verified_ref`.
 
-활성화 검토 중인 관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함).
+활성화 검토 중인 관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함). 대조 성립 전 첫 읽기의 로그인 화면 경로 리다이렉트(`candidate_first_read_login_redirect`, 모델 로그인 §4 `login_form`)도 인증 실패로 센다. 인증 미확인(`candidate_auth_contrast_missing`, `candidate_first_read_login_page`)은 세지도 되돌리지도 않는다. 대조 요청은 로그인 시도가 아니므로 세지 않는다.
 
 ## 3. verified 정책과 출처 재대조
 
@@ -58,10 +59,25 @@
 - 실행 정책 `auth`: `learned_method`(방법 객체), `rule_ref`(로그인 POST 전용 규칙, `purpose: auth_prep`, 방법의 정확한 경로·POST), `prep_rule_ref`(준비가 있을 때만, `purpose: login_prep`, 정확한 준비 경로·GET), 계정 하나, `login` 9칸은 비움, `model_login` 거짓, `selected_account_ref` 필수. 정책 검증이 이 모양만 받는다(`TestSelectedCandidateLearnedPolicyValidation`).
 - `login_prep` 규칙은 선택 실행(`SelectedAccountRef`)에만 실린다(E② `NewExecution`이 거부).
 - 송신 호출은 `BeginSelectedLoginCall` 하나다: 귀속은 인증 준비(`program: auth_prep`, 영수증·저널 어휘 그대로), `learned_login`(POST)·`login_prep`(GET) 목적만, **계획 전용 규칙만** 맞춘다. 선택 실행의 `auth_prep`·`login_prep` 규칙은 목적별로 각각 최대 하나다(학습 로그인 정책은 `auth_prep` 하나를 요구). Worker 규칙(계획 행동), 확정 몫(E③), 모델·Worker·`refresh_session`·처음 인증 준비 호출은 이 규칙으로 보내지 못한다. E③ 다시 로그인(`BeginE3ReloginCall`)은 지금처럼 Worker 승인 규칙만 쓴다.
-- 질의·조각·제외 경로·위험 동작 단어 경로는 보내지 않는다. 실행 예산(`max_requests` = 행동 + 준비 요청)을 쓰며 넘으면 `budget_exhausted`로 보내지 않는다.
+- 질의·조각·제외 경로·위험 동작 단어 경로는 보내지 않는다. 실행 예산(`max_requests` = 행동 + 준비 요청 + 대조 요청)을 쓰며 넘으면 `budget_exhausted`로 보내지 않는다. 실행 정책의 요청·시도·호출 상한도 이 값이다(대조 요청은 행동 규칙으로 나가 정책 규칙 수는 늘지 않음).
 - 단계 구분(개발 계획 "#950 학습 방법 로그인과 9칸-1 후속"): D단계는 준비 없는 방법(로그인 POST 하나, `auth_prep` 규칙 하나), A단계는 준비 GET + POST(`login_prep` 목적 규칙 추가)다. 이 구현은 두 단계 모두 `BeginSelectedLoginCall` 하나로 보낸다. 그래서 D단계도 "E② 허용 변경 없음"은 아니다: 새 호출 종류(선택 실행 전용, `auth_prep` 귀속)와 그 전용 규칙 대조(`matchSelectedLoginLocked`)가 E② 경계에 더해진다. A단계는 여기에 `login_prep` 목적(GET, 정확 경로, 선택 실행에서만, 목적별 하나)을 더한다. 둘 다 지정 보안 리뷰 대상이다. 기존 처음 인증 준비(`BeginProgramCall auth_prep`)·E③ 다시 로그인·Worker 경로의 허용 범위는 바뀌지 않는다(시험 `e2proxy/selected_login_test.go`).
 - 기존 처음 인증 준비 호출을 D단계에 그대로 쓰지 않는 까닭: 그 호출은 로그인 설정(9칸)으로 계정마다 보내고, 계획에 결속한 verified 방법 digest·송신 직전 재검사(`CheckAuthority`)·예약 종료 판정 훅(`SelectedLogin`)과 묶이지 않는다. 선택 실행 전용 호출은 계획 전용 규칙만 맞추고 그 결과 영수증을 예약 종료 판정에 넘긴다. 보안 리뷰 요청 목록(활성화 전): ① `BeginSelectedLoginCall`과 `matchSelectedLoginLocked`(D·A 공통), ② `login_prep` 목적과 그 규칙 모양 검사(A), ③ 선택 실행 정책의 `auth.learned_method`·`prep_rule_ref` 검증, ④ 실행기의 첫 인증 읽기 판정·남은 행동 미송신(§5-1 표). 정식 승인 전에는 공식 제품 실행 권한으로 활성화하지 않는다(측정 뒤 반영).
 - 요청 재구성·CSRF·쿠키 경로·응답 판정·세션 추출은 `learnedlogin`(#974·#987)과 E③ 재사용 코드(`e2HTTPLearnedLoginVia`)를 그대로 쓴다. 로그인은 한 번, 자동 재시도 없음, 결과 불명은 다시 보내지 않는다.
+
+### 4-1. 인증 대조 요청
+
+이번 실행에서 로그인이 됐다는 근거는 [모델 로그인 계약](model-login-attempts.md) §4의 `authenticated_contrast` 하나다. 학습 로그인 계획(v2)에만 있고 9칸 계획(v1)은 그대로다.
+
+- **대조 성립**: 경로·질의 값까지 같은 GET URL에서 세션을 실은 응답이 열림이고 세션 없는 응답이 막힘(401·403, 로그인 화면 경로로 가는 3xx)이거나, 세션 없는 응답이 404이고 세션을 실은 응답이 200(로그인 화면 아님)이다.
+- **세션을 실은 응답의 분류**: 이 계정 세션을 실은 사실(`request_account_ref`)과 응답 완료가 확인된 계획 GET만 쓴다.
+  - 막힘: 401·403, 로그인 화면 경로로 가는 3xx. 로그인 화면 경로는 학습 방법의 로그인 경로, 그리고 준비 GET이 세션 없이 받은 화면에 비밀번호 칸이 있었다면 그 준비 경로다(`learnedlogin.LoginPaths`).
+  - 열림: 그 밖의 같은 origin 3xx(§9 Location 경로), 구조 근거가 끝까지 있는 2xx 중 HTML이 아닌 응답, 폼·입력 생략이 없고 비밀번호 칸이 없는 HTML.
+  - 어느 쪽도 아님: Location 경로가 없는 3xx, 그 밖의 4xx·5xx, 근거 없음·제한·불완전, 비밀번호 칸이 있는 화면, HEAD. 이런 URL에는 대조 요청을 보내지 않는다.
+- **보내는 것**: 세션을 실은 응답이 열림인 GET URL마다 세션 없는 GET 하나. 실행당 계획 `contrast_requests`까지이고, 대조가 서면 더 보내지 않는다. 대조 요청이 실패하거나 결과를 모르면 그 요청만 실패이고 같은 URL에 다시 보내지 않는다. 행동 순서는 바꾸지 않으며, 각 행동을 보낸 직후 그 응답으로 대조 여부를 정한다.
+- **E② 경계**: 프로그램 호출 `login_contrast`(모델 로그인 계약 §4와 같은 호출 종류)다. 선택 실행이어도 보호 세션을 붙이지 않고(`SelectedSessionHeaders` 미적용), GET·본문 없음만 받으며 Cookie·Authorization·대상 자격 헤더가 실리면 거부한다. 계획 행동과 같은 승인 규칙(정확한 경로·엄격 헤더)으로만 맞고, 그 행동의 승인 헤더를 그대로 싣는다. 제외 경로·예산·감사·송신 직전 권한 재검사(`CheckAuthority`)는 그대로 받고, 진단 흐름 경계·요청별 승인은 거치지 않는다(이미 승인된 URL을 세션 없이 다시 여는 요청). 응답 본문은 상한(`loginattempt.MaxObservedBodyBytes`)까지 읽고 버린다. 대조 요청 관찰은 실행 결과·판정 근거·모델 입력에 넣지 않고 E② 감사에만 남는다.
+- **로그인 시도가 아님**: 연속 실패(§2, 모델 로그인 §5)에 세지 않는다.
+- **대조 성립 뒤**: 같은 대조 URL을 세션으로 다시 열어 막힘이면 `session_ended`다(실패 아님, 실행기 결과 `CandidateAuthCheck.SessionEnded`, 예약 종료는 `authenticated`). 다른 URL의 막힘은 그 요청의 결과다.
+- 대조가 서도 이 계정의 결과로 표시하는 관찰은 세션을 실제로 실어 보낸 사실이 확인된 것(`request_account_ref`, §6)까지다. 대조는 대상 내부 주체 ID의 증명이 아니므로 그 구별이 필요한 주장은 계속 `insufficient`다.
 
 ## 5. 재검증 시점
 
@@ -71,7 +87,7 @@
 | 승인 대기 중 재요청 | 같은 판본·같은 `auth_preparation`이 아니면 `409 verification_plan_changed` |
 | 실행 권한 발급 전 | 승인 계획 재검사, §2·§3 다시 골라 계획의 `auth_preparation`(`verified_ref` 포함)과 같을 때만 그 계정 하나 결속 → 다르면 송신 0, `failed/candidate_auth_preparation_changed`(진행 중·미해결 예약이면 `candidate_login_in_progress`·`candidate_login_unresolved`) |
 | E② 실행 시작 직전 | 그 계정 선택 로그인 예약(§5-1). 예약을 남기지 못하면 송신 0 |
-| 매 송신 직전(준비 GET·로그인 POST·행동) | E② 권한 검사 훅(`CheckAuthority`)이 원본 작업 인가·대상 승인·계획 재검사와 §2·§3 재선택 대조를 다시 본다. 이 실행이 잡은 예약이 그대로이고 그 verified가 해제·교체되지 않았을 때만 통과 |
+| 매 송신 직전(준비 GET·로그인 POST·행동·대조) | E② 권한 검사 훅(`CheckAuthority`)이 원본 작업 인가·대상 승인·계획 재검사와 §2·§3 재선택 대조를 다시 본다. 이 실행이 잡은 예약이 그대로이고 그 verified가 해제·교체되지 않았을 때만 통과 |
 
 바뀐 방법·새 방법을 자동으로 골라 보내지 않는다. 재승인이 필요하면 새 선택 요청부터 다시 한다.
 
@@ -84,21 +100,29 @@
 | `action` | 언제 | 칸 |
 |---|---|---|
 | `candidate_login_reserved` | E② 실행 시작 직전. 그 계정에 열린 예약이 없고 계획의 `verified_ref`가 지금 verified 줄과 같을 때만 | `method_sha256`, `credential_sha256`, 검증 줄의 `run_ref`·`attempt_ref`, `stage: confirmation`, `reservation_ref` |
-| `candidate_login_finished` | 로그인 미전송(`not_sent`), 로그인과 첫 인증 읽기까지 막힘 없음(`authenticated`), 예약 뒤 더 새 검증이 생김(`superseded`) | `evidence`, `reservation_ref` |
+| `candidate_login_finished` | 로그인 미전송(`not_sent`), 대조 성립(`authenticated`), 인증 미확인(`unconfirmed`), 로그인 POST 5xx·408·429(`request_failed`), 예약 뒤 더 새 검증이 생김(`superseded`) | `evidence`, `reservation_ref` |
 | `login_method_verified_cleared` | 아래 해제 조건. 예약의 검증 줄이 지금도 그 방법의 마지막 검증일 때만(늦게 온 실패가 더 새 검증을 지우지 않음, 아니면 `superseded` 종료) | 예약과 같은 칸 + `evidence`(해제 사유) |
 
-해제 조건과 사유(확신이 없으면 해제):
+로그인 시도 결과와 verified(G13 4, 2026-12-04 합의). 해제와 재사용 보류는 둘 다 해제 줄을 남겨 verified를 끄고 E③ 재검증으로 회복한다. 차이는 기록하는 사유다(보류는 저장된 방법의 유효성을 모른다는 뜻이고, 해제 기록에도 비밀번호가 거부됐다고 쓰지 않는다).
 
-| 상황 | 처리 |
-|---|---|
-| 로그인 POST를 보낸 뒤 400 이상·로그인 화면 재등장(비밀번호 칸·로그인 경로 리다이렉트)·세션 없음 | 해제 `candidate_login_failed` |
-| 로그인 POST를 보낸 뒤 결과 불명(전달 시작했지만 기록이 not_sent인 경우 포함) | 해제 `candidate_login_result_unknown` |
-| 로그인 결과 훅이 오지 않아 POST 송신 여부를 확인할 수 없음 | 해제 `candidate_login_result_unknown` |
-| 로그인 직후 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403 | 해제 `candidate_first_read_denied`, 남은 행동 미송신 |
-| 첫 인증 읽기가 학습 방법의 로그인 화면으로 돌아옴(HTML 근거에 학습 로그인 경로로 가는 POST 폼, 또는 학습 방법의 아이디 칸과 비밀번호 칸이 함께 있는 폼) | 해제 `candidate_first_read_login_page`, 남은 행동 미송신 |
-| 로그인은 됐지만 첫 인증 읽기로 인증을 확인할 수 없음(응답 미완료·상태 없음, 이 계정 세션이 실리지 않음, 3xx, 401·403 밖의 4xx·5xx인데 계획의 `first_read_status`(원본 인증 관찰 상태)와 다름, 학습 로그인 실행의 첫 행동 HEAD, 응답 구조 근거 없음·제한·불완전·폼/입력 생략) | 해제 `candidate_auth_unconfirmed`, 남은 행동 미송신 |
-| 예약을 잡은 프로세스가 결과를 남기기 전에 사라짐(재시작 뒤 남은 예약) | 해제 `candidate_login_interrupted` |
-| 승인 거절·예산 부족·송신 전 권한 철회·송신 전 취소·준비 GET만 보냄 | 유지(`not_sent`) |
+| 상황 | 이번 시도(모델 로그인 §4) | verified | 계정 저널 |
+|---|---|---|---|
+| 로그인 POST 응답이 로그인 화면 재등장(비밀번호 칸·로그인 화면 경로 리다이렉트)·401 | failed | 해제 | 해제 `candidate_login_failed` |
+| 대조 성립 전 첫 세션 읽기가 로그인 화면 경로로 3xx(§4 `login_form`) | failed | 해제 | 해제 `candidate_login_failed`, 남은 행동 미송신 |
+| 로그인 POST의 그 밖 4xx(408·429 제외), 2xx·3xx인데 세션 없음 | failed | 재사용 보류 | 해제 `candidate_login_validity_unknown` |
+| 로그인 POST의 5xx·408·429 | failed | 유지 | 종료 `request_failed` |
+| 로그인 POST 송신 결과 불명(전달 시작했지만 기록이 not_sent인 경우, 결과 훅 누락 포함) | `result_unknown` | 재사용 보류 | 해제 `candidate_login_result_unknown` |
+| 예약을 잡은 프로세스가 결과를 남기기 전에 사라짐(재시작 뒤 남은 예약) | `result_unknown` | 재사용 보류 | 해제 `candidate_login_interrupted` |
+| 대조 성립(§4-1) | succeeded | 유지 | 종료 `authenticated` |
+| 대조 성립 뒤 같은 대조 URL을 세션으로 다시 열어 막힘 | succeeded, `session_ended` | 유지 | 종료 `authenticated` |
+| 별도 중단·해제 사유 없이 승인 행동을 모두 보냈으나 대조 미성립 | unconfirmed | 유지 | 종료 `unconfirmed`(§6 인증 미확인 끝) |
+| 첫 세션 읽기 200 화면이 학습 방법의 로그인 폼(학습 로그인 경로로 가는 POST 폼, 또는 학습 방법의 아이디·비밀번호 칸이 함께 있는 폼) | 로그인 시도 결과 아님 | 유지 | 종료 `unconfirmed`, 남은 행동 미송신 |
+| 후보 페이지의 401·403(응답 완료·세션 귀속 확인), 대조 성립 뒤 다른 URL의 막힘 | 로그인 시도 결과 아님 | 유지 | (그 요청의 결과, 남은 행동 계속) |
+| 첫 세션 읽기 확인 불가: 응답 미완료·상태 없음, 이 계정 세션 귀속 불확인, Location 경로가 없거나 읽을 수 없는 3xx, 401·403 밖의 4xx·5xx인데 계획의 `first_read_status`(원본 인증 관찰 상태)와 다름, 첫 행동 HEAD, 응답 구조 근거 없음·제한·불완전·폼/입력 생략 | — | 해제 | 해제 `candidate_auth_unconfirmed`, 남은 행동 미송신(현행 유지, 정리는 후속) |
+| 로그인은 됐지만 대조 판단 전에 실행이 다른 사유(감사·E② 장애, 권한 철회, 예산 소진, 취소)로 끝남 | — | 해제 | 해제 `candidate_auth_unconfirmed` |
+| 승인 거절·예산 부족·송신 전 권한 철회·송신 전 취소·준비 GET만 보냄 | — | 유지 | 종료 `not_sent` |
+
+첫 세션 읽기(학습 로그인 계획의 가장 앞선 행동)는 세션 귀속·응답 완료를 먼저 보고, 그다음 401·403 → 3xx → 그 밖의 확인 불가 → 로그인 폼 순서로 본다. 첫 읽기 확인 불가 사유가 있으면 대조 미성립보다 우선한다. 승인 철회·예산 소진·감사 실패는 기존대로 새 송신을 멈춘다. 이전 판의 `candidate_first_read_denied`·`candidate_first_read_login_page` 해제 줄은 저장 재생에서 그대로 읽는다(새로 쓰지 않음).
 
 송신 여부는 E② 학습 로그인 결과(로그인 POST 영수증의 전달 시작·기록 칸)로 정한다. 서버가 실행 시작의 학습 로그인 바로 뒤, 권한 재확인보다 먼저 실행기에 결과를 넘긴다(`SelectedLogin` 훅). 훅이 없으면 미전송 근거가 없으므로 결과 불명으로 해제한다. 과거 verified 줄은 지우거나 고치지 않고 현재 유효성만 바꾼다. 해제 줄이 있으면 계정 목록 API의 상태는 `verified`에서 `learned`로 돌아간다(새 `cleared_reason` 값은 없음).
 
@@ -108,8 +132,9 @@
 
 - 실행은 계획 `account_ref`의 계정 하나만 싣는다. 9칸이 없는 대상(일반 결속이 계정을 싣지 않음)도 그 계정의 보호 자격 파일 하나만 따로 읽어 결속하고, 다른 계정 자격 사본은 메모리에서 지운다.
 - 새 세션은 실행 메모리의 보호 세션 저장소에만 있고, 재현 요청에는 E②가 그 세션을 붙인다(`SelectedSessionHeaders`). 실제 송신 헤더가 그 세션과 정확히 하나 맞을 때만 관찰 `request_account_ref`를 남긴다. 학습 방법의 세션 전달 헤더(Cookie·Authorization·지원 사용자 지정 헤더)를 귀속 대조에 쓴다(9칸 `header` 칸 의존 제거).
-- 인증 준비가 그 계정을 인증하지 못하면(실패·세션 없음·결과 불명·미전송) 재현 행동을 하나도 보내지 않고 `failed/candidate_auth_failed`·`candidate_auth_result_unknown`·`candidate_auth_not_sent`로 끝난다. 로그인 성공(세션 받음)은 인증 성공 확정이 아니며 E③ `login_method_verified`를 쓰지 않는다. 실패·결과 불명이면 §5-1대로 verified를 해제한다.
-- 로그인 응답 판정: 400 이상, HTML 비밀번호 칸, 같은 origin 로그인 경로 리다이렉트는 세션 쿠키가 와도 실패다(학습 방법 `learnedlogin.CheckLogin`, 9칸 인증 준비 `authExtractor` 같은 신호). 학습 방법은 배운 세션 이름을 이 응답이 새로 줘야 하고(`set_cookie`), 토큰 자리는 토큰 모양이어야 한다. 이름이 같은 익명 방문자 쿠키는 응답만으로 가르지 못하므로 첫 인증 읽기(401·403)로 한 번 더 본다. 신원 확인 요청은 계획에 없어 더하지 않는다.
+- 인증 준비가 그 계정을 인증하지 못하면(실패·세션 없음·결과 불명·미전송) 재현 행동을 하나도 보내지 않고 `failed/candidate_auth_failed`·`candidate_auth_result_unknown`·`candidate_auth_not_sent`로 끝난다. 로그인 응답에서 세션을 받은 것은 인증 성공 확정이 아니다. 이번 실행의 인증 확인은 §4-1 대조뿐이며, 이 경로는 E③ `login_method_verified`를 쓰지 않는다. verified 해제·보류·유지는 §5-1 표를 따른다.
+- **인증 미확인 끝**: 별도 중단 사유 없이 승인 행동을 모두 보냈는데 대조가 서지 않으면 최종 모델을 부르지 않는다(추가 호출 0). 단계 7을 `failed/candidate_auth_contrast_missing`으로 끝내고 받은 관찰을 근거(sources, 후속 작업 결속)로 남긴다. 최종 판정은 만들지 않으므로 후보의 기존 판정이 그대로다. 운영자는 검증을 시도했다는 사실과 이번 실행에서 인증을 확인하지 못한 이유를 함께 본다. 연속 실패(§2)에 세지도 되돌리지도 않는다. 이 끝을 저장하지 못하면 일반 실패 `candidate_execution_unavailable`로 끝난다(근거 없이 미확인으로 남기지 않음).
+- 로그인 응답 판정: 400 이상, HTML 비밀번호 칸, 같은 origin 로그인 경로 리다이렉트는 세션 쿠키가 와도 실패다(학습 방법 `learnedlogin.CheckLogin`, 9칸 인증 준비 `authExtractor` 같은 신호). 학습 방법은 배운 세션 이름을 이 응답이 새로 줘야 하고(`set_cookie`), 토큰 자리는 토큰 모양이어야 한다. 이름이 같은 익명 방문자 쿠키는 응답만으로 가르지 못하므로 §4-1 대조로 본다. 신원 확인 요청은 없다.
 - 계정 참조는 시험 계정 자격·세션 연속성까지다. 대상 내부 주체 ID의 독립 증명이 필요한 주장은 근거가 없으면 `insufficient`다(#999·#1001 판정 게이트 그대로).
 
 ## 7. 고정 사유
@@ -125,6 +150,13 @@
 | `candidate_login_in_progress` · `candidate_login_unresolved` | 같은 계정의 다른 선택 로그인이 진행 중 · 앞선 선택 로그인의 결과·해제를 남기지 못함(송신 0) |
 | `learned_login_unverified` · `learned_login_verification_unavailable` (`candidate_learned_login_unusable`의 `reason`) | 학습 방법은 있지만 verified가 아님(learned뿐·해제됨) · `since` 읽기 경계가 없거나 읽지 못함 |
 | `candidate_auth_failed` · `candidate_auth_result_unknown` · `candidate_auth_not_sent` | 로그인 실패·결과 불명·미전송(재현 송신 0, 재시도 없음) |
+| `candidate_first_read_login_redirect` | 대조 성립 전 첫 세션 읽기가 로그인 화면 경로로 3xx(§4 `login_form`): 남은 행동 미송신, verified 해제, 연속 실패에 셈 |
+| `candidate_first_read_login_page` | 첫 세션 읽기 200이 학습 방법의 로그인 폼: 남은 행동 미송신, verified 유지, 연속 실패에 세지도 되돌리지도 않음 |
+| `candidate_auth_unconfirmed` | 첫 세션 읽기 확인 불가(§5-1): 남은 행동 미송신, verified 해제 |
+| `candidate_first_read_denied` | 9칸(v1) 계획의 첫 읽기 401·403: 남은 행동 미송신. 학습 로그인 계획은 401·403이어도 남은 행동을 보낸다 |
+| `candidate_auth_contrast_missing` | 승인 행동을 모두 보냈으나 대조 미성립: 최종 모델 호출 0, 받은 관찰 저장, 판정 없음(§6) |
+
+첫 읽기 사유(`candidate_first_read_*`·`candidate_auth_unconfirmed`)로 끝난 실행은 받은 첫 읽기 관찰을 실행 결과로 돌려주지만 판정·근거 저장은 하지 않는다.
 
 ## 8. 기존 기록 호환
 
@@ -134,13 +166,19 @@
 ## 9. 알려진 한계
 
 - 원본 회차 디렉터리(`runs/<작업>`)를 보관 정책으로 지우면 verified 방법이라도 출처 재대조를 못 해 쓰지 않는다(안전 측).
-- 첫 인증 읽기는 E② 실행기가 다음 행동을 보내기 전에 본다(검증된 영수증 + 그 시도의 #999 응답 구조 근거, 새 요청 없음). 막힘·로그인 화면·확인 불가면 남은 행동을 보내지 않고, 이미 받은 첫 읽기 관찰은 실행 결과로 돌려준 뒤 실행을 실패(사유는 위 표의 해제 사유와 같음)로 끝낸다. 판정·근거 저장은 하지 않는다. 응답 구조 근거에 Location 값이 없어 3xx는 목적지를 보지 않고 확인 불가로 둔다. 첫 행동 HEAD는 본문이 없어 200 로그인 화면 복귀를 배제할 수 없으므로 학습 로그인 실행에서는 확인 불가이고, 그래서 학습 로그인 계획은 첫 행동이 HEAD인 분석 제안을 계획하지 않는다(실행하면 verified만 해제됨, 순서는 바꾸지 않음). 2xx가 아닌 응답(404·500·400 등, 401·403 제외)은 완전히 받았고 세션을 실었어도 인증의 근거가 아니므로, 첫 행동이 원본 인증 관찰과 같은 재현(`normal_control` 제외)이고 그 원본 상태(계획 `first_read_status`)와 같을 때만 같은 인증 문맥으로 본다(오류 노출·검증 오류 후보의 재현 보존). 다르면 확인 불가다. 상태 일치는 대상 내부 주체 ID의 증명이 아니며, 원본 오류가 익명 응답과 같았다면 세션 유효성을 오인할 수 있다(최종 판정은 §6의 E③ 근거 게이트에 남김). 비밀번호 칸만 있는 폼(비밀번호 변경 등)은 로그인 화면으로 보지 않는다. 계획한 재현 행동이 정당하게 403을 받거나 응답 구조 근거가 제한(`limited`)되는 경우도 해제된다(확신이 없으면 해제, E③ 다시 검증으로 회복). 로그인 설정(9칸) 계획은 학습 방법이 없어 로그인 화면 판정 없이 상태·세션·근거 검사만 하고, 첫 행동 HEAD도 지금처럼 받는다.
+- 첫 인증 읽기는 E② 실행기가 다음 행동을 보내기 전에 본다(검증된 영수증 + 그 시도의 #999 응답 구조 근거 + 아래 Location 경로, 새 요청 없음). 중단 사유면 남은 행동을 보내지 않고, 이미 받은 첫 읽기 관찰은 실행 결과로 돌려준 뒤 실행을 실패(§7 사유)로 끝낸다. 판정·근거 저장은 하지 않는다.
+- E② 관찰은 3xx 응답의 Location이 요청과 같은 origin의 절대 경로일 때만 정리한 경로(`response_redirect_path`, 질의·조각 제외, `path.Clean`, 1024바이트 이하)를 남긴다. 다른 origin·상대 경로·상한 초과·우리 보호 값이 든 경로는 비우고, Location에 보호 값이 들어 있으면 E②가 그 응답을 돌려주지 않는다. 진단 보고서 내보내기는 이 칸을 정확한 경로 칸처럼 뺀다. 학습 로그인 계획에서 로그인 화면 경로로 가는 3xx는 막힘, 그 밖의 3xx는 열림(대조 대상), Location 경로가 없는 3xx는 확인 불가다. 상대 경로 Location은 로그인 화면과 비교하지 않으므로(모델 로그인 판정 `learnedlogin.RedirectPath`와 같은 기준) 확인 불가로 남는다.
+- 첫 행동 HEAD는 본문이 없어 200 로그인 화면 복귀를 배제할 수 없으므로 학습 로그인 실행에서는 확인 불가이고, 그래서 학습 로그인 계획은 첫 행동이 HEAD인 분석 제안을 계획하지 않는다(실행하면 verified만 해제됨, 순서는 바꾸지 않음). HEAD는 대조 대상도 아니다.
+- 2xx가 아닌 응답(404·500·400 등, 401·403 제외)은 완전히 받았고 세션을 실었어도 인증의 근거가 아니므로, 첫 행동이 원본 인증 관찰과 같은 재현(`normal_control` 제외)이고 그 원본 상태(계획 `first_read_status`)와 같을 때만 같은 인증 문맥으로 보고 계속 보낸다(오류 노출·검증 오류 후보의 재현 보존). 다르면 확인 불가다. 이런 URL은 대조 대상이 아니므로 다른 행동으로 대조가 서지 않으면 인증 미확인으로 끝난다.
+- 비밀번호 칸만 있는 폼(비밀번호 변경 등)은 로그인 화면으로 보지 않는다. 다만 비밀번호 칸이 있는 화면은 열림으로도 보지 않아 대조에 쓰지 않는다. 응답 구조 근거가 제한(`limited`)되는 첫 읽기는 해제된다(확신이 없으면 해제, E③ 다시 검증으로 회복).
+- 공개 페이지만 계획한 경우(세션 없이도 200)는 대조가 서지 않아 매번 인증 미확인으로 끝난다. 로그인이 조용히 실패해도 verified가 남은 채 실행마다 인증 미확인으로 끝날 수 있다(각 실행은 운영자 승인이 있어야 시작). 재사용 보류를 계정 목록 화면에서 따로 보이는 일은 화면 담당과 협의가 필요하다(지금은 해제와 같이 `learned`로 보임).
+- 로그인 설정(9칸) 계획(v1)은 학습 방법이 없어 대조·로그인 화면 판정 없이 상태·세션·근거 검사만 하고, 첫 읽기 401·403은 지금처럼 남은 행동을 멈추며(`candidate_first_read_denied`), 첫 행동 HEAD·3xx 처리도 이전과 같다.
 - 여러 준비 GET이 필요한 로그인, MFA·OTP·캡차, Basic 로그인은 범위 밖이다.
 - 화면 표시(계획의 인증 준비 유형·준비 요청 수·출처 수준, 실패 사유)는 경준님 인계: [합성 fixture](fixtures/selected-candidate-learned-login.json).
 
 ## 10. G13 결정 제안 — D·A 공통 선택 로그인 실행 경계
 
-상태: **결정 제안 / 팀 보안 리뷰 대기**(검토: 최민준 `mminjun`, 윤재상 `jsang01`). 합의 전에는 9칸-2a 가드로 계정 연결 후보의 계획·승인·실행·저장 관찰 판정을 차단한다. G13 합의 뒤에도 제품 활성화에는 이 절 마지막의 조건과 별도 결정이 필요하다.
+상태: **결정 제안 / 팀 보안 리뷰 대기**(검토: 최민준 `mminjun`, 윤재상 `jsang01`). 3·4(인증 판단·중단 규칙)와 1·2의 허용 범위·실행당 총상한은 2026-12-04 합의([#1002 댓글](https://github.com/ABC2LAB/ABCDEF2LAB/pull/1002#issuecomment-7399541674))대로 고쳤다. 합의 전에는 9칸-2a 가드로 계정 연결 후보의 계획·승인·실행·저장 관찰 판정을 차단한다. G13 합의 뒤에도 제품 활성화에는 이 절 마지막의 조건과 별도 결정이 필요하다.
 
 ### 10-1. 기존 계획과 다른 점(숨기지 않음)
 
@@ -151,13 +189,14 @@
 | E② 호출 | `BeginSelectedLoginCall`(실행당 1개) | 같음 |
 | 목적·규칙 | 로그인 POST `auth_prep` 규칙 1개(방법의 정확한 경로) | + 준비 GET `login_prep` 규칙 1개(정확한 준비 경로, 선택 실행에서만) |
 | 호출 안 요청 | POST 최대 1 | GET 최대 1 → POST 최대 1(순서 고정) |
-| 실행 요청 상한 | 행동 ≤3 + 1 = **4** | 행동 ≤3 + 2 = **5** (익명 선택 검증은 행동 ≤3 = **3**) |
+| 인증 대조 요청 | 세션 없는 GET, 열림인 계획 GET URL마다 1·실행당 ≤3(`contrast_requests`), 대조 성립 뒤 0 | 같음 |
+| 실행 요청 상한 | 행동 ≤3 + 1 + 대조 ≤3 = **7** | 행동 ≤3 + 2 + 대조 ≤3 = **8** (익명 선택 검증은 행동 ≤3 = **3**) |
 | 실행 시간 상한 | 90초(계획 `duration_seconds`) | 같음 |
 | E③ 확정 몫 | 쓰지 않음(선택 실행은 확정 몫 0) | 같음 |
 | 인증 준비 LLM 호출 | 0 | 0 |
 | 자동 재시도·재전송 | 0(결과 불명이어도) | 0 |
 
-추가되는 E② 권한은 선택 후보 검증 실행(`SelectedAccountRef`가 있는 실행)에 한정된 프로그램 호출 하나와 `login_prep` 목적 하나다. 기존 처음 인증 준비(`BeginProgramCall auth_prep`), 확정 단계 다시 로그인(`BeginE3ReloginCall`), Worker 일반 진단, `refresh_session`, E③ 신원·데이터 요청의 허용 범위는 바뀌지 않는다.
+추가되는 E② 권한은 선택 후보 검증 실행(`SelectedAccountRef`가 있는 실행)에 한정된 프로그램 호출 하나와 `login_prep` 목적 하나, 그리고 선택 실행의 대조 호출(`login_contrast`)에 보호 세션을 붙이지 않는 변경(계획 행동 규칙 안의 세션 없는 GET, §4-1)이다. 기존 처음 인증 준비(`BeginProgramCall auth_prep`), 확정 단계 다시 로그인(`BeginE3ReloginCall`), Worker 일반 진단, `refresh_session`, E③ 신원·데이터 요청의 허용 범위는 바뀌지 않는다.
 
 ### 10-2. 공통 경계를 제안하는 기술적 이유
 
@@ -176,29 +215,36 @@
 | 전용 호출은 계획 전용 규칙만 | `matchSelectedLoginLocked`: POST는 `auth_prep` 규칙, GET은 `login_prep` 규칙과 정확한 경로, 질의·조각·제외 경로 거부. Worker 규칙(계획 행동)으로 보내지 못함 |
 | 다른 호출은 학습 로그인 목적을 못 씀 | 학습 로그인 목적은 확정 단계 다시 로그인(`refresh_session`+확정 몫, Worker 승인 규칙)과 선택 호출만 받는다. 처음 인증 준비·Worker `refresh_session`은 `auth_prep`만 |
 | 확정 몫을 쓰지 않음 | 선택 호출은 `e3Share=false`, 선택 실행 정책은 `e3_confirmation_requests=0` |
-| 요청 횟수·순서 | 실행당 선택 호출 1개(두 번째 `ErrConfig`), 호출당 준비 GET 1·로그인 POST 1, `login_prep` 규칙이 있으면 준비 GET의 응답 해석·감사 성공 뒤에만 POST, POST 뒤 준비 GET 거부. 받아들인 요청 수는 송신·파싱 결과와 상관없이 남는다(실패·결과 불명 뒤 재전송 불가). 실행 전체는 `max_requests`(행동 + 준비 요청) 예산 |
+| 대조 요청은 세션 없이 계획 URL만 | `login_contrast` 호출은 GET·본문 없음만, Cookie·Authorization·대상 자격 헤더 거부, 선택 실행에서도 `SelectedSessionHeaders` 미적용, 계획 행동 규칙(정확한 경로·엄격 헤더)으로만 맞음. 진단 흐름 경계·요청별 승인 생략, 제외 경로·예산·감사·권한 재검사 그대로. 실행기는 열림 GET URL마다 1·`contrast_requests`까지만 연다 |
+| 요청 횟수·순서 | 실행당 선택 호출 1개(두 번째 `ErrConfig`), 호출당 준비 GET 1·로그인 POST 1, `login_prep` 규칙이 있으면 준비 GET의 응답 해석·감사 성공 뒤에만 POST, POST 뒤 준비 GET 거부. 받아들인 요청 수는 송신·파싱 결과와 상관없이 남는다(실패·결과 불명 뒤 재전송 불가). 실행 전체는 `max_requests`(행동 + 준비 요청 + 대조 요청) 예산 |
 | 선택 계정 하나 | 실행 정책 `auth.accounts` 1개, 다른 계정 자격 사본 삭제, 재현 요청에는 그 계정 보호 세션만 붙고(`SelectedSessionHeaders`) 실제 송신 헤더가 그 세션과 맞을 때만 계정 참조를 남김 |
 | TLS·네트워크·제외 경로 | 기존 E② 경로 그대로(규칙의 연결 IP·SPKI·origin, 운영자 제외 경로) |
 
 ### 10-4. 운영자 승인 한 번
 
-운영자는 로그인 준비를 포함한 계획 하나를 승인한다. 계획에는 대상·승인 판본, 선택 계정 참조, 원본 후보·근거 digest, 학습 방법 digest(`login_digest`), `verified_ref`, 로그인 POST 경로, 준비 GET 경로, 재현·정상 대조 행동, 요청 예산(`max_requests`), 실행 시간, 만료, 첫 인증 읽기 기준 상태(`first_read_status`)가 들어가고 계획 digest로 묶인다. 승인된 프로그램 인증 준비에 요청별 승인을 다시 묻지 않는다(승인 방식 `preauthorized_scope`). 승인 뒤 계획 내용·verified 사건·방법·자격·대상 판본이 바뀌면 실행하지 않는다(§5).
+운영자는 로그인 준비를 포함한 계획 하나를 승인한다. 계획에는 대상·승인 판본, 선택 계정 참조, 원본 후보·근거 digest, 학습 방법 digest(`login_digest`), `verified_ref`, 로그인 POST 경로, 준비 GET 경로, 재현·정상 대조 행동, 인증 대조 요청 상한(`contrast_requests`), 요청 예산(`max_requests`), 실행 시간, 만료, 첫 인증 읽기 기준 상태(`first_read_status`)가 들어가고 계획 digest로 묶인다. 승인된 프로그램 인증 준비에 요청별 승인을 다시 묻지 않는다(승인 방식 `preauthorized_scope`). 승인 뒤 계획 내용·verified 사건·방법·자격·대상 판본이 바뀌면 실행하지 않는다(§5).
 
-### 10-5. 추가 인증 확인 요청·LLM 호출 없음, 첫 인증 읽기
+### 10-5. 인증 대조와 첫 인증 읽기(2026-12-04 합의)
 
-로그인 뒤 별도 신원·로그인 확인 GET과 인증 준비용 모델 호출은 없다. 이전 회차 세션은 쓰지 않고 이번 실행에서 새로 로그인한다. 인증 근거는 첫 재현 읽기의 검증된 E② 영수증과 #999 응답 구조 근거뿐이다(§5-1 표, §9).
+로그인 뒤 별도 신원·로그인 확인 GET과 인증 준비용 모델 호출은 없다. 이전 회차 세션은 쓰지 않고 이번 실행에서 새로 로그인한다. 인증 근거는 §4-1 대조(계획 GET의 검증된 E② 영수증·#999 구조 근거·Location 경로 + 같은 URL의 세션 없는 GET 결과)뿐이다.
 
-- 인증 실패 확인: 401·403, 학습 방법 로그인 화면 복귀.
-- 인증 확인: 2xx 완전 응답 + 선택 계정 세션 송신 + 로그인 화면 아님(비밀번호 변경 폼만 있는 화면은 정상). 2xx가 아니면 첫 행동이 원본 인증 관찰과 같은 재현이고 그 원본 상태(`first_read_status`)와 같을 때(오류 노출·검증 오류 후보 보존).
-- 응답은 유효하지만 인증 불확실: 3xx, 원본과 다른 4xx·5xx, 근거 없음·제한·불완전, 학습 로그인 실행의 첫 HEAD → 남은 행동 미송신, verified 해제, 받은 첫 읽기 관찰은 실행 결과로 돌려주고 판정·근거 저장은 하지 않는다.
+- 첫 세션 읽기: 세션 귀속·응답 완료 확인 → 401·403은 계속 보내고 verified 유지 → 로그인 화면 경로 3xx는 중단·해제 → 그 밖의 같은 origin 3xx는 열림 → Location 경로 없는 3xx는 확인 불가(중단·해제) → 원본과 다른 4xx·5xx·HEAD·근거 부족은 확인 불가(중단·해제) → 200 학습 로그인 폼은 중단·verified 유지(§5-1 표).
+- 대조 성립: succeeded, verified 유지, 최종 모델이 받은 관찰로 판정한다.
+- 대조 미성립(중단 사유 없이 승인 행동을 모두 보냄): 최종 모델 호출 0, 받은 관찰을 근거로 남기고 판정 없음(§6).
+- 첫 읽기가 401·403이어도 남은 승인 행동을 보내므로 실제 송신 건수는 이전(첫 읽기 401·403이면 1)보다 늘 수 있다. 실행당 총량은 `max_requests`가 막는다.
 - 학습 로그인 계획은 첫 행동이 HEAD인 분석 제안을 계획하지 않는다(행동 추가·순서 변경 없음). HEAD만 있는 인증 검증은 학습 로그인 경로에서 지원하지 않는다.
 
 ### 10-6. 시험 근거
 
 - E② 단위(`e2proxy/selected_login_test.go`): 계획 규칙·예산, 계획 밖 거부, 선택 실행 한정, 목적 규칙 모호성, 호출 2개·준비 없이 POST·준비 파싱 실패 뒤 POST와 재시도 거부·준비/POST 중복·POST 뒤 준비·예산 소진(`TestSelectedLoginCountAndOrderGuard`).
-- 실제 러너·E²·PG(`TestSelectedCandidateFirstReadStopsRemainingActionsRealE2Postgres`): 첫 읽기 401·403 뒤 대상 수신 1(수정 전 3).
-- 첫 읽기·계획 단위: `TestSelectedFirstReadRefusal`(로그인 화면·비밀번호 변경·404/500/400 원본 대비·HEAD·근거 생략), `TestSelectedAuthenticatedPlanFirstReadBinding`.
+- 실제 러너·E²·PG, 학습 로그인(`TestSelectedLearnedContrastRealE2Postgres`, 2026-12-04): 로그인 1회 · 대조 요청은 계획 GET URL로만 · 계획 관찰에 대조 요청 없음. 세션 없는 401 → 대조 성립·대조 1; 세션 없는 404 + 세션 200 → 성립; 첫 읽기 403 → 남은 행동 송신(읽기 3) 뒤 성립; 공개 페이지(세션 없이도 200) → 대조 3·`candidate_auth_contrast_missing`·관찰 3; 첫 읽기 302 `/login` → 읽기 1·대조 0·`candidate_first_read_login_redirect`.
+- 실제 러너·E²·PG, 9칸(`TestSelectedCandidateFirstReadStopsRemainingActionsRealE2Postgres`): 첫 읽기 401·403 뒤 대상 수신 1(이전과 같음).
+- 대조 단위: `TestSelectedContrastStep`(열림·막힘·404 규칙, 3xx Location 유무, 비밀번호 화면·근거 제한·HEAD·다른 계정 제외, URL마다 1·실패 재전송 없음, 성립 뒤 미송신, 같은 URL 막힘만 `session_ended`), `TestCandidateContrastRequests`(서로 다른 GET URL 수·상한 3·총상한).
+- E② 단위: `TestSelectedContrastCallCarriesNoSession`(대조 호출에 보호 세션이 붙지 않음, 세션 헤더를 실으면 거부. 세션 미부착 분기를 지운 변이에서 실패 확인), `TestObservationRedirectPathSameOriginOnly`(같은 origin 절대 경로만·보호 값 미기록).
+- 예약 종료 판정: `TestCandidateSelectedLoginClassify`(§5-1 표의 해제·보류·유지·`request_failed`·`unconfirmed`·`authenticated`). 정책 상한: `TestShapeCandidateLLMPolicyWithLearnedLogin`(대조 상한이 요청·호출 상한에만 더해지고 규칙 수는 그대로, 대조 상한이 빠진 계획 거부).
+- 첫 읽기·계획 단위: `TestSelectedFirstReadRefusal`(귀속 확인 선행, 401·403 계속, 3xx 로그인 경로·준비 로그인 화면·그 밖 경로·Location 없음, 로그인 화면·비밀번호 변경·404/500/400 원본 대비·HEAD·근거 생략, 9칸 판정 불변), `TestSelectedAuthenticatedPlanFirstReadBinding`.
 - 생명주기: verified 전용 선택·since·세대 재대조·같은 시각 재학습, 예약 1개·재시작 고아 예약 해제·해제 저장 실패 fail-closed·늦은 실패가 새 verified를 해제하지 않음·결과 훅 누락은 결과 불명(cmd 시험).
+- 아래 제품 확인은 G13 3·4 반영 **전** HEAD 기준이다(대조 요청·새 첫 읽기 규칙은 제품 재확인 필요).
 - 제품(2026-11-29, 통합 시험 이미지 `7dc6eac2` = 이 브랜치 + #1003·#1005·#1001, 소유 VAmPI·합성 모델, 유료·외부 0, 9칸 없는 계정):
   - D(준비 없음): 실제 E③ verified → 선택 실행 2회 연속 각 로그인 POST 1·인증 재현 1·승인 전 0, `model_supported`, verified 유지, 승인~종료 1.1초.
   - A(JSON CSRF `/api/csrf`, HTML hidden `/csrf-form`): 각 준비 GET 1 → POST 1 → 재현 1, `model_supported`, 계획 `max_requests` 3, 승인~종료 1.6초.
@@ -227,9 +273,9 @@
 | # | 결정 | 현재 구현 | 보안 영향 | 성능 영향 | 남은 위험 |
 |---|---|---|---|---|---|
 | 1 | D·A 모두 선택 실행 전용 `BeginSelectedLoginCall` 사용 | 구현됨(§10-1·10-3) | 선택 실행 한정 새 프로그램 호출 + 전용 규칙 대조. 기존 경로 불변 | 요청 수 분리안과 동일, 시간 미비교 | 개발 계획 D단계 문구와 다름(승인 시 문구 변경 필요) |
-| 2 | D: POST 1, A: 준비 GET 1 → POST 1 실행 계약 | E② 호출 단위로 횟수·순서와 준비 응답 해석 성공 집행, 실행 예산 4/5 | 실패·결과 불명 재전송 불가 | 정상 요청 수 증가 없음 | 여러 준비 요청·MFA·캡차 미지원 |
-| 3 | 별도 신원 확인 요청 없이 첫 재현 읽기의 영수증·구조 근거로 인증 판단 | 구현됨(§10-5) | 근거 부족은 확인 불가로 처리 | 요청 0·모델 0 추가 | 로그인 화면 판정은 학습 방법 폼 모양에 의존, Location 값 없음 |
-| 4 | 인증 근거 부족 시 남은 송신 중단·verified 해제·받은 관찰 보존 | 구현됨 | 거짓 인증 재현 차단 | 실패 시 남은 요청 절약, 다음 실행은 E③ 재검증 필요 | 정당한 403·큰 HTML(`limited`)도 해제(보수) |
+| 2 | D: POST 1, A: 준비 GET 1 → POST 1 실행 계약 + 대조 요청 ≤3 | E② 호출 단위로 횟수·순서와 준비 응답 해석 성공 집행, 실행 예산 7/8(12/04 합의, 이전 4/5) | 실패·결과 불명 재전송 불가, 대조 요청도 URL마다 1 | 정상 경로에 대조 요청 1~3 추가 | 여러 준비 요청·MFA·캡차 미지원 |
+| 3 | 별도 신원 확인 요청 없이 모델 로그인 §4 `authenticated_contrast`로 인증 판단(12/04 합의) | 구현됨(§4-1·§10-5) | 세션 없는 GET만 추가, 대조는 내부 주체 ID 증명 아님 | 대조 요청 ≤3·모델 0 추가 | 공개 페이지만 계획하면 매번 인증 미확인, 로그인 화면 판정은 학습 방법 폼 모양·같은 origin Location 경로에 의존 |
+| 4 | 로그인 시도 결과 표(해제·보류·유지)와 인증 미확인 끝(12/04 합의) | 구현됨(§5-1·§6) | 401·403은 그 요청의 결과(verified 유지), 로그인 실패 신호만 해제 | 첫 읽기 401·403 뒤에도 남은 행동 송신, 미확인 끝은 모델 0 | 로그인이 조용히 실패해도 verified가 남을 수 있음(실행마다 운영자 승인), 첫 읽기 확인 불가 정리는 후속 |
 | 5 | 현재 권한·보호 기록 검증을 유지하는 범위에서만 내부 최적화 | 최적화 미적용(§10-7) | 재검사 유지 | 단일 판독 실측 0.52~143ms(기록 크기별) | 수천 행 회차는 선형 증가 |
 
 승인 시 함께 바꿀 문서(제안, 담당자 승인 뒤 반영): 개발 계획(#1003) D단계 문구를 "D: 준비 없는 학습 방법, 선택 실행 전용 호출(`BeginSelectedLoginCall`)로 로그인 POST 한 번(E② 선택 실행 한정 호출 추가)"으로, A단계를 "같은 호출로 준비 GET 한 번(`login_prep`) 뒤 POST 한 번"으로.

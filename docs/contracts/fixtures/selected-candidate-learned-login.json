@@ -30,10 +30,12 @@
     "candidate_auth_preparation_changed",
     "candidate_auth_failed",
     "candidate_auth_result_unknown",
-    "candidate_auth_not_sent"
+    "candidate_auth_not_sent",
+    "candidate_first_read_login_redirect",
+    "candidate_auth_contrast_missing"
   ],
   "note": "합성 예시다. 값(아이디·비밀번호·세션·CSRF)은 계획·이력·모델 입력에 없다.",
-  "plan_digest": "09084aa3c7b22d7e0818575d1882e3e65c283b900de84c845813775b7cd26b08",
+  "plan_digest": "3cf6479268534cc7dfe21db750b011ba73c250d86192462d1f8653fceac4624f",
   "plan_errors": [
     {
       "error": "candidate_auth_preparation_unavailable"
@@ -67,7 +69,8 @@
       "prep_path": "/api/csrf",
       "requests": 2,
       "trust": "verified",
-      "verified_ref": "7777777777777777777777777777777777777777777777777777777777777777"
+      "verified_ref": "7777777777777777777777777777777777777777777777777777777777777777",
+      "contrast_requests": 1
     },
     "target_id": "owned-target",
     "target_revision": 3,
@@ -79,7 +82,7 @@
         "exact_path": "/rest/items"
       }
     ],
-    "max_requests": 3,
+    "max_requests": 4,
     "duration_seconds": 90,
     "target_approved_at": "2026-11-27T08:59:00Z",
     "expires_at": "2026-11-27T09:10:00Z"
