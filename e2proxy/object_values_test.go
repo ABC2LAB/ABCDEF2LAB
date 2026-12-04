@@ -450,6 +450,7 @@ func TestObjectValuesFrom(t *testing.T) {
 		{`<input type=hidden name=k value="4"><option value='5'>6</option><button value="7">8</button><li value="9">`, "4,5"},
 		{`<!-- <a href="/c/1"> --><script>"<a href='/s/2'>"</script><style>a{background:url(/x/3)}</style><a href="/ok/4">`, "ok,4"},
 		{`<a href="/a/1">x</a><a href="/a/2`, "a,1"},
+		{`<a href="/a/1">x</a><a href="/a/2"`, "a,1"},
 		{`<a href="/a/1"><a href="/a/1"><input value="1">`, "a,1"},
 	} {
 		if got := objectValuesFrom([]byte(tc.body), "text/html"); strings.Join(got, ",") != tc.want {
