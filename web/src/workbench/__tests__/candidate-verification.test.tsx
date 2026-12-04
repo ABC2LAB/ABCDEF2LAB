@@ -436,7 +436,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(screen.getByText(/관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
     // 분류(D4)는 보고서와 같은 문구로 보인다(최초 후보 표기, 미검증)
     expect(
-      within(card()).getByText("접근통제 분류 · BFLA(기능 수준 권한 위반) — 최초 후보 표기(미검증)"),
+      within(card()).getByText("접근통제 분류 · BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)"),
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));

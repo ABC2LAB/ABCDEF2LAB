@@ -141,6 +141,16 @@ func TestAccountSplitWithoutRecords(t *testing.T) {
 	}
 }
 
+// 로그인 시도 기록이 크기 상한을 넘으면 읽지 않고 로그인 수를 모름으로 둔다(시도 없음 0으로 바꾸지 않음, #1075 재상 리뷰).
+func TestAccountSplitOversizedLoginRecordIsUnknown(t *testing.T) {
+	runsDir, _ := liveRunFixture(t, nil)
+	writeState(t, filepath.Join(runsDir, liveJob, "state"), server.E2HTTPLoginAttemptsFile, []byte(strings.Repeat("x", maxRunLoginAttempts+1)))
+	split := accountSplitGet(t, runsDir, nil)
+	if split.LoginKnown || len(split.Login) != 0 || split.LoginUnmatched != 0 {
+		t.Fatalf("oversized login record counted: %+v", split)
+	}
+}
+
 func accountCoverageRecorder(t *testing.T, runsDir string, job *diagnosisprep.Job) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()

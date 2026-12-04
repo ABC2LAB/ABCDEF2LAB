@@ -113,7 +113,9 @@ export function accessClassText(c: AccessClass): string {
     label = c.directObjectReference
       ? "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"
       : "BOLA(객체 수준 권한 위반)";
-  return `${label} — ${c.source === "program" ? "후속 검토가 실제로 비교한 종류" : "최초 후보 표기(미검증)"}`;
+  if (c.source === "program") return `${label} — 후속 검토가 실제로 비교한 종류`;
+  // 최초 후보 표기(미검증)는 '위반'을 단정하지 않는다(#1074 리뷰)
+  return `${label.replace("권한 위반)", "권한 위반 의심)")} — 최초 후보 표기(미검증)`;
 }
 
 function accessClassOf(v: unknown): AccessClass | null {
