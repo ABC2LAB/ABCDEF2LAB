@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,7 +17,10 @@ import (
 // 플래그로 받는다(소유 수용 전용, 제품 경로 아님).
 type workflowLoginConfig struct {
 	loginPath, identityPath, usernameField, passwordField, tokenField, header, prefix string
-	exploreOnly, csrfMode                                                             bool
+	// objectPath·objectField는 교차 계정 객체 조회다(IDOR 목표 근거, 2026-12-03). 첫 계정의 신원 응답에서 objectField 값을
+	// 꺼내 objectPath의 {value} 자리에 넣고, 그 URL을 첫 계정·둘째 계정 세션으로 차례로 GET한다. 비면 하지 않는다.
+	objectPath, objectField string
+	exploreOnly, csrfMode   bool
 }
 
 var (
@@ -108,7 +112,7 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if names["set_goals"] && !names["add_intent"] && !names["Bash"] && len(toolResults) == 0 {
+		if fixtureGoalRound(names) && len(toolResults) == 0 {
 			turns[target] = &loginFixtureTurns{}
 		}
 		turn := turns[target]
@@ -152,10 +156,10 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 					tool("switch_browser_account", "wl-explore-switch", map[string]any{"account": accounts[1].label})
 				}
 			}
-		case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
+		case fixtureGoalRound(names):
 			goals.Add(1)
 			turn.goals++
-			if turn.goals == 1 {
+			if turn.goals == 1 && names["set_goals"] {
 				tool("set_goals", "wl-goal", map[string]any{"goals": []any{map[string]any{"text": "Log in to the owned target with each registered account and read the identity endpoint through E2.", "vulnclass": "access_control"}}})
 			}
 		case names["add_intent"] && !names["Bash"]:
@@ -176,17 +180,20 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 				turn.intentSent = true
 				tool("add_intent", "wl-login", map[string]any{"intents": []any{map[string]any{"summary": "Log in to " + target + " with every registered account and read " + cfg.identityPath + " with each issued session.", "priority": 5}}})
 			case !turn.factRecorded || turn.proved || !names["list_goals"] || !names["list_facts"] || !names["prove_goal"]:
-				// Worker가 사실을 남기기 전이거나 이미 증명했다: 이번 라운드를 끝낸다.
+				// Worker가 사실을 남기기 전이거나 열린 목표를 다 증명했다: 이번 라운드를 끝낸다.
 			case last == "" || last == "prove_goal":
 				tool("list_goals", "wl-goals", map[string]any{})
 			case last == "list_goals":
+				// 열린 목표를 하나씩 증명하고 다시 목록을 본다. 열린 목표가 없으면 다 증명한 것이다(제품 진단은 유형별 고정
+				// 목표가 여럿일 수 있다).
 				if goal := fixtureNodeID(toolResults[len(toolResults)-1], "goals", "open"); goal > 0 {
 					turn.goalID = goal
 					tool("list_facts", "wl-facts", map[string]any{})
+				} else {
+					turn.proved = true
 				}
 			case last == "list_facts":
 				if fact := fixtureNodeID(toolResults[len(toolResults)-1], "facts", ""); fact > 0 && turn.goalID > 0 {
-					turn.proved = true
 					tool("prove_goal", "wl-prove", map[string]any{"goal_id": turn.goalID, "evidence_id": fact, "reason": "Owned synthetic fixture finished its login sequence; this is not a login success or vulnerability claim."})
 				}
 			}
@@ -243,6 +250,14 @@ func workflowLoginModel(cfg workflowLoginConfig) http.Handler {
 			index, read := (step-1)/2, (step-1)%2 == 1
 			// 로그인이 토큰을 주지 않았으면 다음 계정으로 넘어가지 않는다(판단하지 않는 fixture).
 			loginFailed := read && index < len(accounts) && tokenPattern.FindStringSubmatch(toolResults[len(toolResults)-1]) == nil
+			// 계정 순서를 마친 뒤 교차 계정 객체 조회 두 건(첫 계정 → 둘째 계정). 값·토큰을 못 찾으면 하지 않는다.
+			if objStep := step - (1 + 2*len(accounts)); !loginFailed && objStep >= 0 && objStep < 2 {
+				if command := fixtureObjectReadCommand(cfg, target, toolResults, tokenPattern, objStep); command != "" {
+					objectReads.Add(1)
+					bash("wl-object-"+accounts[objStep].label, command)
+					break
+				}
+			}
 			if index >= len(accounts) || loginFailed {
 				// 계정 순서를 마쳤다(실패로 멈춘 경우 포함). 이 의도로 고정 관찰 사실 하나를 남기고(대화마다 한 번) 끝내
 				// 회차가 시간 상한까지 기다리지 않게 한다. 사실은 "fixture가 순서를 마침"이지 로그인 성공 주장이 아니다.
@@ -361,6 +376,26 @@ func fixtureLoginCommand(target string, cfg workflowLoginConfig, account fixture
 	body, _ := json.Marshal(map[string]string{cfg.usernameField: account.username, cfg.passwordField: account.password})
 	return "curl --silent --show-error --max-time 10 --request POST --header 'Content-Type: application/json' --data " +
 		shellQuote(string(body)) + " " + target + cfg.loginPath
+}
+
+// fixtureObjectReadCommand는 교차 계정 객체 조회 명령 하나다(objStep 0 첫 계정, 1 둘째 계정). 도구 결과 순서는 세션 없는 신원
+// GET, 계정마다 로그인·신원 GET이라 첫 계정의 로그인·신원 결과는 1·2번, 둘째 계정의 로그인은 3번이다. 객체 값은 첫 계정의
+// 신원 응답에서만 꺼낸다(둘째 계정 트래픽에 먼저 나온 값이 아니게).
+func fixtureObjectReadCommand(cfg workflowLoginConfig, target string, results []string, tokenPattern *regexp.Regexp, objStep int) string {
+	if cfg.objectPath == "" || cfg.objectField == "" || !strings.Contains(cfg.objectPath, "{value}") || len(results) < 5 {
+		return ""
+	}
+	value := fixtureFieldPattern(cfg.objectField).FindStringSubmatch(results[2])
+	token := tokenPattern.FindStringSubmatch(results[1+2*objStep])
+	if value == nil || token == nil {
+		return ""
+	}
+	return fixtureSessionReadCommand(target+strings.ReplaceAll(cfg.objectPath, "{value}", url.PathEscape(value[1])), cfg, token[1])
+}
+
+// fixtureFieldPattern은 응답에서 칸 하나의 문자열 값을 꺼내는 식이다(따옴표가 escape돼 있을 수 있음).
+func fixtureFieldPattern(field string) *regexp.Regexp {
+	return regexp.MustCompile(`"` + regexp.QuoteMeta(field) + `\\*"\s*:\s*\\*"([A-Za-z0-9._@-]{1,64})`)
 }
 
 // fixtureSessionReadCommand는 대상이 준 토큰을 세션 헤더에 실어 주소 하나를 GET하는 Bash 명령이다.

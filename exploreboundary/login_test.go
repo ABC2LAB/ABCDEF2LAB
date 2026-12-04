@@ -63,10 +63,17 @@ func lastRecord(t *testing.T, s *Session) Record {
 // 지금처럼 막는다. 보내지 않은 시도도 경계 기록 순번으로 이어진다(계약 §2-2, 팀 합의 2026-11-26).
 func TestReadOnlyExplorationLoginException(t *testing.T) {
 	s := loginSession(t, exploration.ReadOnly)
-	if d, _ := s.Admit(t.Context(), loginPost("user1", "wrong-pass")); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s.Admit(t.Context(), loginPost("ghost", "wrong-pass")); d.Forward || d.Reason != ReasonMethodNotApproved {
 		t.Fatalf("등록 쌍이 아닌 POST를 보냄: %+v", d)
 	}
 	if r, rec := lastRow(t, s), lastRecord(t, s); r.Transport != loginattempt.TransportNotSent || r.Refusal != ReasonMethodNotApproved || r.TransportRef != strconv.FormatUint(rec.Seq, 10) {
+		t.Fatalf("미전송 행: %+v / 경계 기록 %d", r, rec.Seq)
+	}
+	// 등록 아이디에 등록 안 된 비밀번호는 메서드 검사 전에 판정기가 막는다(연속 실패에 안 셈, 2026-12-03).
+	if d, _ := s.Admit(t.Context(), loginPost("user1", "wrong-pass")); d.Forward || d.Reason != ReasonLoginPasswordUnregistered {
+		t.Fatalf("등록 아이디의 틀린 비밀번호: %+v", d)
+	}
+	if r, rec := lastRow(t, s), lastRecord(t, s); r.Refusal != loginattempt.RefusalPasswordUnregistered || r.ConsecutiveFailures != 0 || r.TransportRef != strconv.FormatUint(rec.Seq, 10) {
 		t.Fatalf("미전송 행: %+v / 경계 기록 %d", r, rec.Seq)
 	}
 	d, ticket := s.Admit(t.Context(), loginPost("user1", "alpha-pass-1"))
@@ -320,7 +327,7 @@ func TestDirectIngressJSONLoginForAPIOnlyTarget(t *testing.T) {
 		return r
 	}
 	s := loginSession(t, exploration.ReadOnly)
-	if d, _ := s.Admit(t.Context(), jsonLogin("user1", "wrong-pass-9")); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s.Admit(t.Context(), jsonLogin("ghost", "wrong-pass-9")); d.Forward || d.Reason != ReasonMethodNotApproved {
 		t.Fatalf("등록 쌍이 아닌 JSON 로그인을 예외로 보냄: %+v", d)
 	}
 	for i := 0; i < 3; i++ {
