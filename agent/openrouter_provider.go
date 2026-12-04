@@ -55,7 +55,7 @@ func (p openRouterProvider) Stream(context.Context, llm.CompletionRequest) iter.
 	return func(yield func(llm.StreamEvent, error) bool) { yield(llm.StreamEvent{}, ErrOpenRouterProvider) }
 }
 func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	if !validOpenRouterHistory(req) {
+	if !validOpenRouterHistory(ctx, req) {
 		// 보내기 전 거부는 transport에 닿지 않아 다른 기록이 없다. 모델 예산은 이 실패를 예산 오류로 돌려주므로,
 		// 진단 로그에 사유를 남겨 원인을 찾을 수 있게 한다(내용은 남기지 않는다).
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: "history_invalid", Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx)})
@@ -71,13 +71,20 @@ func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequ
 	if err != nil {
 		return llm.Message{}, "", llm.Usage{}, ErrOpenRouterProvider
 	}
-	if reason, shape := inspectOpenRouterResponse(msg, req.Tools); reason != "" {
+	st := sessionToolsFrom(ctx)
+	reason, shape, returned := inspectOpenRouterResponse(msg, req.Tools, st)
+	if reason != "" {
 		// transport는 이 응답을 성공(200·출력 토큰)으로 남겼다. 여기서 버리면 다른 기록이 없어, 사유와 응답 모양을 진단 로그에
 		// 남긴다(12/3 최종 체인 crAPI·NodeGoat 탐색: 200 응답 셋을 버리고 같은 요청을 다시 보냈는데 왜 버렸는지 남지 않음).
 		// 응답 글·추론·인수 값은 남기지 않는다.
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_response_rejected", Stage: "model_call", Status: "failed", ReasonCode: reason,
 			Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx), OutputTokens: int64(max(usage.OutputTokens, 0)), ResponseShape: &shape})
 		return llm.Message{}, "", llm.Usage{}, newOpenRouterResponseRejected(reason, shape)
+	}
+	// 받은 응답의 도구 호출 중 하네스가 실행하지 않고 오류 결과로 돌려줄 것을 남긴다(원본 norma harness/tools.go 동작).
+	// 숨긴 도구는 그 도구가 불릴 때 따로 남긴다(settlementHiddenTool).
+	for _, r := range returned {
+		emitToolErrorReturned(ctx, st, r)
 	}
 	return msg, stop, usage, nil
 }
@@ -136,8 +143,6 @@ func (e *OpenRouterResponseRejected) Correction() string {
 		why = "it contained neither text nor a tool call."
 	case "tool_id_invalid":
 		why = "it contained tool calls with a missing or repeated call id; make each tool call once."
-	case "tool_unknown":
-		why = "it called a tool that is not available in this request; use only the tools listed in this request."
 	case "tool_type_invalid":
 		why = "it contained a tool call whose type was not \"function\"."
 	case "finish_tool_mismatch":
@@ -197,14 +202,24 @@ func validOpenRouterObject(raw json.RawMessage) bool {
 }
 
 func validOpenRouterTools(msg llm.Message, tools []llm.ToolSchema) bool {
-	reason, _ := inspectOpenRouterResponse(msg, tools)
+	reason, _, _ := inspectOpenRouterResponse(msg, tools, nil)
 	return reason == ""
 }
 
 // inspectOpenRouterResponse는 받은 응답을 받을지 본다. 버리면 사유(첫 문제 하나)와 응답 모양을 돌려준다. 글도 도구 호출도
-// 없으면 response_empty, 도구 호출은 ID 빠짐·겹침 tool_id_invalid → 등록 안 된 이름 tool_unknown → 인수가 JSON 객체가
-// 아님 tool_args_invalid → 등록 스키마와 안 맞음 tool_schema_invalid 순서로 본다. 모양에는 모든 도구 호출을 남긴다.
-func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema) (string, diagnosticlog.ResponseShape) {
+// 없으면 response_empty, 도구 호출은 ID 빠짐·겹침 tool_id_invalid → 인수가 JSON 객체가 아님 tool_args_invalid → 하네스가
+// 못 잡는 스키마 불일치 tool_schema_invalid 순서로 본다. 모양에는 모든 도구 호출을 남긴다.
+//
+// 버리지 않는 도구 호출 문제는 원본 norma 하네스가 실행하지 않고 오류 결과로 돌려준다(harness/tools.go). 받은 응답에서 그렇게
+// 될 호출의 사유를 returned로 돌려준다: 이번 요청 목록에 없는 이름(tool_unknown, 하네스 `Error: unknown tool`) · 하네스
+// 스키마 검사에 걸리는 인수(tool_schema_invalid, `Error: invalid tool input`). 예전에는 둘 다 응답을 버렸다(#323, 11/08).
+// 마무리 턴에 숨긴 도구·지연 도구는 등록부에 있어 하네스가 찾으므로 여기서 모르는 이름으로 세지 않는다(숨긴 도구는
+// settlementHiddenTool이 오류 결과로 돌려준다).
+//
+// 하네스 스키마 검사(tool.ValidateInput)는 도구가 내놓은 스키마를 그대로 읽어서, Go 타입으로 적은 required([]string)는
+// 읽지 못한다. 그래서 정규화한 스키마로만 걸리는 불일치(필수 칸 빠짐)는 도구까지 가므로 지금처럼 버린다. 스스로 입력을
+// 검사하는 도구(RawInput)는 하네스 검사를 건너뛰고 도구가 오류 결과를 돌려주므로 버리지 않는다.
+func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema, st *sessionTools) (string, diagnosticlog.ResponseShape, []string) {
 	names := map[string]map[string]any{}
 	for _, t := range tools {
 		names[t.Name] = t.InputSchema
@@ -220,6 +235,7 @@ func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema) (string,
 		}
 	}
 	ids := map[string]bool{}
+	var returned []string
 	for _, b := range msg.Content {
 		switch b.Type {
 		case llm.BlockText:
@@ -239,12 +255,19 @@ func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema) (string,
 			}
 			ids[b.ID] = true
 			switch {
-			case !registered:
-				fail("tool_unknown")
 			case !validOpenRouterObject(b.Input):
 				call.ArgsError = openRouterArgsShapeError(b.Input)
 				fail("tool_args_invalid")
+			case !registered:
+				if !st.isHidden(b.Name) && !st.isDeferred(b.Name) {
+					returned = append(returned, toolErrorUnknown)
+				}
+			case st.isRaw(b.Name):
 			case !validOpenRouterSchemaInput(schema, b.Input):
+				if actool.ValidateInput(schema, b.Input) != nil {
+					returned = append(returned, toolErrorSchema)
+					break
+				}
 				call.ArgsError, call.ArgsField = openRouterSchemaShapeError(schema, b.Input)
 				fail("tool_schema_invalid")
 			}
@@ -256,7 +279,7 @@ func inspectOpenRouterResponse(msg llm.Message, tools []llm.ToolSchema) (string,
 	if !shape.Text && shape.ToolCalls == 0 {
 		fail("response_empty")
 	}
-	return reason, shape
+	return reason, shape, returned
 }
 
 // 진단 로그 모양 칸이 받는 이름·스키마 칸 형식이다(diagnosticlog 검사와 같다). 맞지 않으면 남기지 않는다.
@@ -329,7 +352,11 @@ func openRouterSchemaHasField(schema map[string]any, field string) bool {
 	}
 	return true
 }
-func validOpenRouterHistory(req llm.CompletionRequest) bool {
+
+// validOpenRouterHistory는 보낼 요청의 대화 기록이 도구 호출·결과 계약을 지키는지 본다. ctx의 세션 도구 경계(있으면)로 스스로
+// 입력을 검사하는 도구를 가린다.
+func validOpenRouterHistory(ctx context.Context, req llm.CompletionRequest) bool {
+	st := sessionToolsFrom(ctx)
 	names := map[string]map[string]any{}
 	for _, t := range req.Tools {
 		if t.Name == "" || names[t.Name] != nil {
@@ -341,6 +368,8 @@ func validOpenRouterHistory(req llm.CompletionRequest) bool {
 		}
 	}
 	pending := map[string]bool{}
+	// mustFail은 스키마와 안 맞는 지난 호출이다. 하네스가 실행하지 않고 오류 결과를 돌려줬어야 한다.
+	mustFail := map[string]bool{}
 	seen := map[string]bool{}
 	for _, msg := range req.Messages {
 		for _, b := range msg.Content {
@@ -352,14 +381,16 @@ func validOpenRouterHistory(req llm.CompletionRequest) bool {
 				// 마무리 턴(settlement)은 일부 도구를 요청에서 숨기지만(예: Worker의 Bash, 탐색의 Bash·브라우저), 앞 턴의
 				// 호출은 기록에 남는다. 지금 요청에 있는 도구만 스키마로 검사하고, 숨긴 도구의 지난 호출은 객체인지까지만 본다.
 				// 이걸 거부하면 턴 상한에 닿은 모든 세션이 마무리 요청을 보내기도 전에 실패한다(2026-11-14 실제 회차). 모델 응답이
-				// 숨긴 도구를 부르면 transport의 등록 도구 이름 검사가 막는다.
-				if schema := names[b.Name]; schema != nil && !validOpenRouterSchemaInput(schema, b.Input) {
-					return false
+				// 숨긴 도구를 부르면 settlementHiddenTool이 실행하지 않고 오류 결과를 돌려준다. 이번 요청 목록에 없는 이름의 호출도
+				// 같다(하네스 `Error: unknown tool` 오류 결과).
+				// 스키마와 안 맞는 호출은 하네스가 오류 결과로 돌려준 것만 받는다(스스로 입력을 검사하는 도구는 그 도구가 정한다).
+				if schema := names[b.Name]; schema != nil && !st.isRaw(b.Name) && !validOpenRouterSchemaInput(schema, b.Input) {
+					mustFail[b.ID] = true
 				}
 				seen[b.ID] = true
 				pending[b.ID] = true
 			case llm.BlockToolResult:
-				if msg.Role != llm.RoleUser || !pending[b.ToolUseID] {
+				if msg.Role != llm.RoleUser || !pending[b.ToolUseID] || (mustFail[b.ToolUseID] && !b.IsError) {
 					return false
 				}
 				delete(pending, b.ToolUseID)

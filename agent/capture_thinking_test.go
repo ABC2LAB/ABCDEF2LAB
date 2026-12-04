@@ -30,7 +30,7 @@ func TestCaptureRunDoesNotRecordThinking(t *testing.T) {
 	}}
 
 	var activities []db.Activity
-	_, _, err := captureRun(context.Background(), agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
+	_, _, err := captureRun(context.Background(), agentcore.Options{Provider: provider, MaxTurns: 1}, "", "test", func(a db.Activity) {
 		activities = append(activities, a)
 	})
 	if err != nil {

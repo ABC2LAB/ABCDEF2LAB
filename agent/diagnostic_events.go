@@ -73,7 +73,7 @@ func observeDiagnosticToolUse(ctx context.Context, name string, input json.RawMe
 		return
 	}
 	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "tool_selected", Stage: "tool_execution", Status: "succeeded", Tool: t.Name(), Role: d.role})
-	if raw, ok := t.(interface{ AcceptsRawInput() bool }); ok && raw.AcceptsRawInput() {
+	if toolAcceptsRawInput(t) {
 		return
 	}
 	status, reason := "succeeded", ""
@@ -85,10 +85,6 @@ func observeDiagnosticToolUse(ctx context.Context, name string, input json.RawMe
 
 type diagnosticTool struct{ actool.CoreTool }
 
-func (t *diagnosticTool) AcceptsRawInput() bool {
-	raw, ok := t.CoreTool.(interface{ AcceptsRawInput() bool })
-	return ok && raw.AcceptsRawInput()
-}
 func (t *diagnosticTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	start := time.Now()
 	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "tool_started", Stage: "tool_execution", Status: "started", Tool: t.Name()})

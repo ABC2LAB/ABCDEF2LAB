@@ -1014,7 +1014,7 @@ func TestFirstDiagnosisModelBudgetCallResponseRejected(t *testing.T) {
 		{"args", llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, ResponseCheck: "tool_args_invalid", ResponseShape: &shape},
 			&agent.OpenRouterResponseRejected{Reason: "tool_args_invalid", Tool: "Bash", ArgsError: "not_object"}},
 		{"transient", llmpolicy.OpenRouterCallResult{Reserved: true}, nil},
-		{"check_without_shape", llmpolicy.OpenRouterCallResult{Reserved: true, ResponseCheck: "tool_unknown"}, nil},
+		{"check_without_shape", llmpolicy.OpenRouterCallResult{Reserved: true, ResponseCheck: "tool_id_invalid"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.result

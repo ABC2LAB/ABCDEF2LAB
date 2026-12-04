@@ -175,14 +175,19 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 	entries := make([]diagnosticRemediationEntryDTO, 0, len(data.Entries))
 	for _, e := range data.Entries {
 		dto := diagnosticRemediationEntryDTO{EntryID: e.ID, VulnClass: e.VulnClass, Severity: e.Severity, Title: e.Title, Outcome: e.Outcome, Status: e.Status,
-			Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: e.Summary, Evidence: e.PublicEvidence(), Report: e.Report,
+			Verification: e.Verification, EvidenceVersion: e.EvidenceVersion, Summary: e.Summary, Evidence: e.Evidence, Report: e.Report,
 			Remediation: e.Remediation, Run: e.Run, IntentID: e.IntentID, ObservedAt: e.ObservedAt,
 			SourceLoadFailed: e.SourceLoadFailed, Truncated: e.Truncated, Steps: e.Steps, StepsTruncated: e.StepsTruncated,
 			SeveritySource: e.SeveritySource, SeverityRationale: e.SeverityRationale}
 		if e.RemediationArtifactID > 0 {
 			dto.Record = &diagnosticRemediationDTO{ID: e.RemediationArtifactID, EntryID: e.ID, CreatedAt: e.RemediationCreatedAt, Stale: e.RemediationStale}
-			if !e.RemediationStale {
-				dto.Record.Bundle = e.RemediationBundle
+			if !e.RemediationStale && e.RemediationBundle != nil {
+				// 화면용 사본의 관측 행에만 실제 요청 경로 원문을 넣는다(저장본·입력 해시는 그대로).
+				bundle := *e.RemediationBundle
+				if e.CurrentSource != nil {
+					bundle.Context = bundle.Context.WithObservedPaths(e.CurrentSource.ObservedPaths)
+				}
+				dto.Record.Bundle = &bundle
 			}
 		}
 		if e.CurrentSource == nil {
@@ -201,6 +206,9 @@ func (s *Server) listDiagnosticRemediation(w http.ResponseWriter, r *http.Reques
 			dto.Technologies = preview.Technologies
 			dto.Context = &preview.Context
 		}
+		// 표시용 맥락에만 실제 요청 경로 원문을 넣는다. 조치 생성은 source_digest로 서버가 다시 읽어 쓰므로 영향이 없다.
+		shown := dto.Context.WithObservedPaths(source.ObservedPaths)
+		dto.Context = &shown
 		dto.Available = buildErr == nil
 		if !dto.Available {
 			dto.UnavailableReason = "현재 근거로 조치를 생성할 수 없습니다. 검증된 증거 스냅샷을 확인하세요."

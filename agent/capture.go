@@ -25,13 +25,14 @@ import (
 // KindText/KindThinking arrive as streaming deltas (one event per fragment); a
 // contiguous run is coalesced into a single record so the trace shows whole
 // messages, not dozens of fragments.
-func captureRun(ctx context.Context, opts agentcore.Options, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
-	return captureRunWith(ctx, opts, input, nil, emit)
+func captureRun(ctx context.Context, opts agentcore.Options, stage, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
+	return captureRunWith(ctx, opts, stage, input, nil, emit)
 }
 
 // captureRunWith는 captureRun과 같되, 활동 기록의 글을 redact로 먼저 가린 뒤 요약을 만든다(redact가 nil이면 captureRun).
-func captureRunWith(ctx context.Context, opts agentcore.Options, input string, redact func(string) string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
-	s := agentcore.NewSession(opts)
+// stage는 세션 도구 경계의 진단 로그 단계 이름이다(newAgentSession).
+func captureRunWith(ctx context.Context, opts agentcore.Options, stage, input string, redact func(string) string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
+	s := newAgentSession(opts, stage)
 	defer s.Close() // release the session's background-task manager (temp dir + processes)
 	return captureRunSessionWith(ctx, s, input, redact, emit)
 }
