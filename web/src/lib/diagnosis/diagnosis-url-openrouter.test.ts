@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { apiFetch } from "./api";
-import { MAX_TARGET_REQUESTS, commandURLDiagnosis, matchURLJob, parseURLCatalog, parseURLJob } from "./diagnosis-url";
+import { commandURLDiagnosis, MAX_TARGET_REQUESTS, matchURLJob, parseURLCatalog, parseURLJob } from "./diagnosis-url";
 import {
   catalog,
   envelope,
@@ -34,7 +34,9 @@ it("catalog and scope preserve installed provider and USD cap without credential
 // 지금 보내는 모델은 3.6이지만 2026-11-14 전에 만든 작업 기록(3.5)도 그 모델 그대로 읽는다.
 it("reads a job recorded with the previous model as recorded", () => {
   const recorded = { ...model, model: "qwen/qwen3.5-35b-a3b" };
-  expect(parseURLJob(envelope({ ...ready, scope: { ...scope, model: recorded } }), owner).scope?.model).toEqual(recorded);
+  expect(parseURLJob(envelope({ ...ready, scope: { ...scope, model: recorded } }), owner).scope?.model).toEqual(
+    recorded,
+  );
 });
 it.each([
   { ...model, model: "qwen/qwen3.7-35b-a3b" },
@@ -112,6 +114,15 @@ it("accepts cache-read input within input tokens and rejects invalid values", ()
       parseURLJob(envelope({ ...running, scope, model_usage: { ...usage, cache_read_input_tokens: bad } }), owner),
     ).toThrow();
   }
+  // 누계라 줄어들면 받지 않는다(다른 누계와 같다).
+  const next = { ...current, revision: current.revision + 1, model_usage: { ...usage, cache_read_input_tokens: 8 } };
+  expect(() => matchURLJob(next, current)).toThrow();
+  const grown = {
+    ...current,
+    revision: current.revision + 1,
+    model_usage: { ...usage, input_tokens: 12, cache_read_input_tokens: 10 },
+  };
+  expect(matchURLJob(grown, current).model_usage?.cache_read_input_tokens).toBe(10);
 });
 
 it.each([

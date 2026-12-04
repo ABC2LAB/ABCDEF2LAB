@@ -932,6 +932,8 @@ export function matchURLJob(
       return invalid();
     if ((result.model_usage.unknown_usage_calls ?? 0) < (current.model_usage.unknown_usage_calls ?? 0))
       return invalid();
+    if ((result.model_usage.cache_read_input_tokens ?? 0) < (current.model_usage.cache_read_input_tokens ?? 0))
+      return invalid();
   }
   return result;
 }
