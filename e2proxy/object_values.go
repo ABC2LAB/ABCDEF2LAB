@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"golang.org/x/net/html"
 )
 
 // 계정별 값 기억(IDOR 근거, 사용자 결정 2026-12-03). 진단 Planner의 IDOR 목표 증명은 "같은 메서드·같은 경로를 두 계정이
@@ -454,7 +456,8 @@ func appendObjectValue(out []string, v string) []string {
 }
 
 // objectValuesFrom은 본문에서 값을 뽑는다. JSON은 키를 빼고 값만(문자열은 통째와 낱말, 수는 그 표기), 폼은 값만(통째와 낱말),
-// 그 밖(HTML·글)은 낱말만 뽑는다. 겹치는 값은 한 번만 낸다.
+// HTML은 링크 속성 URL(href·src·action)과 폼 값(input·option의 value)에서만(htmlObjectValues), 그 밖(글)은 낱말만 뽑는다. 겹치는
+// 값은 한 번만 낸다.
 //
 // 메모리(#1111 이동찬 P2): 본문 앞 MaxObjectValueScanBytes만 보고, 매치를 한꺼번에 모으지 않고 차례로 훑으며 상한을 건다.
 // 같은 낱말이 많이 반복되는 큰 응답도 고른 값 수만큼만 할당한다. JSON은 트리로 풀지 않고 토큰으로 읽는다.
@@ -513,6 +516,10 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		}
 		return out
 	}
+	if strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml") {
+		htmlObjectValues(scan, add, addText)
+		return out
+	}
 	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
 		// 일반 본문도 경계에서 끊긴 낱말의 접두어를 값으로 만들지 않는다.
 		i := len(scan) - 1
@@ -523,6 +530,189 @@ func objectValuesFrom(body []byte, contentType string) []string {
 	}
 	eachObjectValueRun(scan, add)
 	return out
+}
+
+// htmlObjectValues는 HTML에서 객체를 가리키는 자리만 본다: 링크 속성 URL(모든 요소의 href·src·action)의 경로 낱말과 질의 값(통째와
+// 낱말), 폼 값(input의 value — hidden 포함, option의 value, 통째와 낱말). 본문 글자(텍스트 노드)·그 밖의 속성·주석·스크립트·스타일은
+// 보지 않는다(12/4 마지막 체인 NodeGoat: 시드 ID 2·3이 세션 없는 /tutorial 안내문 글자에 먼저 나와 처음 출처가 세션 없는 트래픽이
+// 되어 계정 페이지 링크의 ID가 근거가 못 됨). 닫는 '>'가 없는 태그(본문 앞 MaxObjectValueScanBytes 경계에서 잘린 것 포함)는 속성
+// 값이 잘렸을 수 있어 버린다.
+//
+// 메모리(#1111 이동찬 P2와 같은 기준): 글자는 건너뛰기만 하고 토큰을 만들지 않는다(html.Tokenizer는 긴 텍스트 노드를 통째로 버퍼에
+// 모은다). 고른 속성 값만 할당한다.
+func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
+	type pick struct {
+		url bool
+		raw []byte
+	}
+	var picks []pick
+	// 같은 속성 값(메뉴 링크 등 페이지마다 반복)은 한 번만 푼다. 서로 다른 값도 본문 하나의 값 상한만큼만 본다.
+	seenURL, seenValue := map[string]bool{}, map[string]bool{}
+	for i := 0; i < len(scan); {
+		lt := bytes.IndexByte(scan[i:], '<')
+		if lt < 0 {
+			return
+		}
+		i += lt
+		rest := scan[i:]
+		switch {
+		case bytes.HasPrefix(rest, []byte("<!--")):
+			end := bytes.Index(rest[4:], []byte("-->"))
+			if end < 0 {
+				return
+			}
+			i += 4 + end + 3
+			continue
+		case len(rest) < 2 || !htmlNameStart(rest[1]):
+			// 닫는 태그·선언·처리 지시·태그 아닌 '<'는 속성을 보지 않는다.
+			i++
+			continue
+		}
+		j := 1
+		for j < len(rest) && htmlNameByte(rest[j]) {
+			j++
+		}
+		tag := rest[1:j]
+		picks = picks[:0]
+		closed := false
+		for j < len(rest) && !closed {
+			c := rest[j]
+			switch {
+			case c == '>':
+				closed = true
+				j++
+				continue
+			case c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
+				j++
+				continue
+			}
+			nameStart := j
+			for j < len(rest) && !htmlAttrNameEnd(rest[j]) {
+				j++
+			}
+			name := rest[nameStart:j]
+			for j < len(rest) && htmlSpace(rest[j]) {
+				j++
+			}
+			var value []byte
+			if j < len(rest) && rest[j] == '=' {
+				j++
+				for j < len(rest) && htmlSpace(rest[j]) {
+					j++
+				}
+				if j < len(rest) && (rest[j] == '"' || rest[j] == '\'') {
+					q := rest[j]
+					end := bytes.IndexByte(rest[j+1:], q)
+					if end < 0 {
+						return // 값이 닫히지 않았다(경계에서 잘림).
+					}
+					value = rest[j+1 : j+1+end]
+					j += end + 2
+				} else {
+					start := j
+					for j < len(rest) && !htmlSpace(rest[j]) && rest[j] != '>' {
+						j++
+					}
+					value = rest[start:j]
+				}
+			}
+			switch {
+			case bytes.EqualFold(name, []byte("href")) || bytes.EqualFold(name, []byte("src")) || bytes.EqualFold(name, []byte("action")):
+				picks = append(picks, pick{url: true, raw: value})
+			case bytes.EqualFold(name, []byte("value")) && (bytes.EqualFold(tag, []byte("input")) || bytes.EqualFold(tag, []byte("option"))):
+				picks = append(picks, pick{raw: value})
+			}
+		}
+		if !closed {
+			return // 닫는 '>' 없이 끝났다(경계에서 잘린 태그).
+		}
+		i += j
+		for _, p := range picks {
+			v := p.raw
+			seen := seenValue
+			if p.url {
+				seen = seenURL
+			}
+			if seen[string(v)] { // 맵 조회의 변환은 할당하지 않는다.
+				continue
+			}
+			if len(seenURL)+len(seenValue) >= MaxObjectValuesPerMessage {
+				return
+			}
+			seen[string(v)] = true
+			if bytes.IndexByte(v, '&') >= 0 {
+				v = []byte(html.UnescapeString(string(v)))
+			}
+			ok := false
+			if p.url {
+				ok = htmlURLObjectValues(string(v), words, values)
+			} else {
+				ok = values(v)
+			}
+			if !ok {
+				return
+			}
+		}
+		// 스크립트·스타일 안 글자는 태그처럼 보여도 태그가 아니다. 닫는 태그까지 건너뛴다.
+		for _, raw := range []string{"script", "style", "textarea", "title"} {
+			if bytes.EqualFold(tag, []byte(raw)) {
+				end := htmlIndexFold(scan[i:], "</"+raw)
+				if end < 0 {
+					return
+				}
+				i += end
+				break
+			}
+		}
+	}
+}
+
+func htmlNameStart(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+func htmlNameByte(c byte) bool {
+	return htmlNameStart(c) || c >= '0' && c <= '9' || c == '-' || c == ':' || c == '_'
+}
+func htmlSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+func htmlAttrNameEnd(c byte) bool {
+	return htmlSpace(c) || c == '=' || c == '>' || c == '/'
+}
+
+// htmlIndexFold는 s에서 ASCII 대소문자를 가리지 않고 needle이 처음 나오는 자리다(없으면 -1). 할당하지 않는다.
+func htmlIndexFold(s []byte, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if bytes.EqualFold(s[i:i+len(needle)], []byte(needle)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// htmlURLObjectValues는 링크 속성 URL의 경로 낱말과 질의 값(통째와 낱말)을 넘긴다. 경로·질의는 퍼센트 인코딩을 푼 값이다(요청
+// URL 쪽 urlObjectComponents와 같은 값). 못 읽는 URL은 낱말만 본다.
+func htmlURLObjectValues(raw string, words, values func([]byte) bool) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return eachObjectValueRun([]byte(raw), words)
+	}
+	if !eachObjectValueRun([]byte(u.Path), words) {
+		return false
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return eachObjectValueRun([]byte(u.RawQuery), words)
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // 값 수 상한에 닿을 때 어느 값을 남길지 응답마다 같게 한다.
+	for _, k := range keys {
+		for _, v := range q[k] {
+			if !values([]byte(v)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // eachObjectValueRun은 낱말(영숫자와 . _ @ -, 경로 조각·ID·이메일·UUID가 끊기지 않게)을 차례로 넘긴다. 매치를 모아 두지 않는다.
