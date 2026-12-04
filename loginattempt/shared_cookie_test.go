@@ -151,3 +151,37 @@ func TestAccountOfSharedCookieIgnoresSameAccountAndUnregisteredLogins(t *testing
 		t.Fatalf("같은 계정·등록 안 된 아이디가 받은 세션을 공통으로 봄: %q", got)
 	}
 }
+
+// 모델이 A의 쿠키 통을 그대로 실은 채 B로 로그인했는데 실패(401·403·200 로그인 화면, Set-Cookie 없음)하면, B 시도의 쿠키는
+// A의 세션 값(continued)일 뿐이라 공통 쿠키가 아니다(#1125 윤재상 봇·이동찬 P2 재현). A의 세션 요청은 그대로 A다. 같은 쿠키 통으로
+// B가 성공하면(세션 고정) 그 값은 두 계정의 것이라 귀속하지 않는다.
+func TestAccountOfIgnoresFailedLoginCarryingOtherSession(t *testing.T) {
+	jar := "sid=session-a-0001"
+	for name, tc := range map[string]struct {
+		resp Response
+		want string
+	}{
+		"401":             {Response{Status: 401, Header: hdr("Content-Type", "application/json"), Body: []byte(`{"error":"denied"}`)}, "tester-a"},
+		"403":             {Response{Status: 403, Header: hdr("Content-Type", "application/json"), Body: []byte(`{"error":"denied"}`)}, "tester-a"},
+		"200 login page":  {html(200, loginPage), "tester-a"},
+		"continued login": {redirect("/dashboard"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, _ := newTracker(t, false)
+			tr.Observe(get("/dashboard"), redirect("/login"))
+			a := formLogin("user1@owned.test", "alpha-pass-1")
+			p := tr.Prepare(a, true)
+			tr.Complete(p, "1", a, redirect("/dashboard", "Set-Cookie", jar+"; Path=/"))
+			tr.Observe(get("/dashboard", "Cookie", jar), html(200, "<html>a</html>"))
+			if got := tr.AccountOf(hdr("Cookie", jar)); got != "tester-a" {
+				t.Fatalf("B 로그인 전 A 세션: %q", got)
+			}
+			b := formLogin("user2", "bravo-pass-2", "Cookie", jar)
+			p = tr.Prepare(b, true)
+			tr.Complete(p, "2", b, tc.resp)
+			if got := tr.AccountOf(hdr("Cookie", jar)); got != tc.want {
+				t.Fatalf("B 로그인 뒤 A 세션: %q want %q", got, tc.want)
+			}
+		})
+	}
+}

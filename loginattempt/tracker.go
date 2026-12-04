@@ -783,6 +783,11 @@ type cookieValue struct{ name, value string }
 // 같은 이름·값을 받았거나 실었으면, 또는 세션 없는 응답 둘 이상이 같은 이름·값을 줬으면(대상이 누구에게나 주는 쿠키) 공통
 // 쿠키다. 공통 쿠키만 실은 요청은 그 계정으로 귀속하지 않는다.
 //
+// 다른 계정의 실패한 로그인이 실어 보내기만 한 쿠키(session_source continued)는 공통 근거가 아니다(#1125 윤재상 봇·이동찬
+// P2). 응답이 Set-Cookie 없이 실패하면 그 시도의 쿠키는 모델 쿠키 통에 있던 값(예: A의 세션)일 뿐이고, 실패한 로그인은 서버
+// 세션을 그 계정으로 바꾸지 않는다. 실패 시도라도 대상이 준 쿠키(set_cookie)는 넣는다. 성공·미확인 continued(세션 고정 대상에서
+// 다른 계정이 같은 세션으로 로그인)는 공통으로 본다.
+//
 // 세션 없는 응답이 한 번 준 값은 공통으로 보지 않는다. 세션 고정 대상(로그인 뒤 세션 ID를 바꾸지 않음, 예 NodeGoat)은
 // 세션 없는 응답이 준 세션 쿠키를 로그인 요청이 그대로 실어(session_source continued) 그 값이 로그인 뒤 그 계정의 세션이
 // 되기 때문이다. 같은 대상이 세션 없는 요청마다 새 세션 쿠키를 주면 값마다 한 번이라 공통이 아니다.
@@ -792,6 +797,9 @@ func (t *Tracker) sharedCookieLocked(a *attempt, name, value string) bool {
 	}
 	for _, b := range t.attempts {
 		if b == a || b.seeded || b.cand.AccountLabel == "" || b.cand.AccountLabel == a.cand.AccountLabel {
+			continue
+		}
+		if b.row.Outcome == OutcomeFailed && b.row.SessionSource == SourceContinued {
 			continue
 		}
 		if v, ok := b.cookies[name]; ok && v == value {
