@@ -79,7 +79,7 @@ func TestSlowHostRetryMapsToJournalVerificationPending(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := e2host.OpenClient(ctx, path, transmit.Scope{RunRef: "run-slow-pending"}, "revision-host")
+	client, err := e2host.OpenClient(ctx, path, transmit.Scope{RunRef: "run-slow-pending"}, "revision-host", e2host.MaxProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

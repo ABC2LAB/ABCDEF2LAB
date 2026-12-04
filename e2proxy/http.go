@@ -408,19 +408,42 @@ func readProxyRequest(reader *bufio.Reader, maxBytes int) (*http.Request, error)
 	// Retain the bounded header value so the caller can compare both authorities
 	// and preserve the validated original value when converting to origin-form.
 	headers := textproto.NewReader(bufio.NewReader(bytes.NewReader(header.Bytes())))
-	if _, err := headers.ReadLine(); err != nil {
+	requestLine, err := headers.ReadLine()
+	if err != nil {
 		return nil, ErrProxy
 	}
 	fields, err := headers.ReadMIMEHeader()
-	if err != nil || len(fields.Values("Host")) != 1 || fields.Get("Host") == "" {
+	if err != nil {
+		return nil, ErrProxy
+	}
+	host, ok := proxyRequestHost(requestLine, fields.Values("Host"))
+	if !ok {
 		return nil, ErrProxy
 	}
 	req, err := http.ReadRequest(bufio.NewReader(io.MultiReader(bytes.NewReader(header.Bytes()), reader)))
 	if err != nil {
 		return nil, err
 	}
-	req.Host = fields.Get("Host")
+	req.Host = host
 	return req, nil
+}
+
+// proxyRequestHost는 요청의 Host 값을 고른다. Host 헤더는 비지 않은 값 하나여야 한다. 예외는 HTTP/1.0 CONNECT 하나다:
+// HTTP/1.0은 Host를 요구하지 않고, Python 3.11 이하 http.client(urllib·requests)는 https 터널을 "CONNECT host:port
+// HTTP/1.0"으로 Host 없이 연다(3.12부터 HTTP/1.1 + Host). 그때만 요청 대상(authority-form)을 Host로 쓴다. 이 값도
+// serveCONNECT의 authority 모양·범위 검사를 그대로 거치고, 터널 안 요청은 지금처럼 Host가 있어야 한다(12/2 crAPI 회차에서
+// Worker의 urllib 요청 11건이 400·unsupported로 막힘).
+func proxyRequestHost(requestLine string, hosts []string) (string, bool) {
+	switch len(hosts) {
+	case 1:
+		return hosts[0], hosts[0] != ""
+	case 0:
+		parts := strings.Split(requestLine, " ")
+		if len(parts) == 3 && parts[0] == http.MethodConnect && parts[1] != "" && parts[2] == "HTTP/1.0" {
+			return parts[1], true
+		}
+	}
+	return "", false
 }
 
 func proxyAuthority(value, defaultPort string) (string, string, error) {

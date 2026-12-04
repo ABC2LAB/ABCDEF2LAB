@@ -177,6 +177,18 @@ class TestHostSealFiles(unittest.TestCase):
             with self.subTest(broken=broken):
                 self.assertEqual(evidence_checkpoints_summary(broken), {"error": "unparsable"})
 
+    def test_evidence_checkpoints_v2_log(self):
+        # v2 덧붙임 기록(2026-12-04): 머리 줄 + 한 줄씩. 끊긴 끝 줄은 세지 않고, 머리 줄만이면 0개다.
+        header = json.dumps({"version": "jindo.e2host-evidence-checkpoints/v2", "limit": 872}).encode() + b"\n"
+        line = json.dumps({"MAC": "m"}).encode() + b"\n"
+        self.assertEqual(evidence_checkpoints_summary(header), {"version": "jindo.e2host-evidence-checkpoints/v2", "checkpoints": 0})
+        self.assertEqual(evidence_checkpoints_summary(header + line * 3)["checkpoints"], 3)
+        self.assertEqual(evidence_checkpoints_summary(header + line * 2 + line[:5])["checkpoints"], 2)
+        for broken in (header + b"x\n", b"x\n", json.dumps({"version": "v2"}).encode() + b"\n",
+                       json.dumps({"checkpoints": [], "limit": 1}).encode() + b"\n", header + b"[]\n"):
+            with self.subTest(broken=broken):
+                self.assertEqual(evidence_checkpoints_summary(broken), {"error": "unparsable"})
+
     def test_summary_for_a_run_without_declaration(self):
         # 선언 없는 회차(#810 확인 항목): 근거 기록 없음, 봉인 확인 sealed·0개
         record = traces({"e2_host_journal": b"", "e2_product_journal": b"", "declarations": b"", "e3_result": None,
