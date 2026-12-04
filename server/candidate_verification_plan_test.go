@@ -231,7 +231,7 @@ VALUES($1,3,'running','execution_started',$2,'candidate-active/v1','run-syntheti
 	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE tasks SET status='done',completed_at=clock_timestamp() WHERE id=$1 AND paused`, followup.ID); err != nil {
 		t.Fatal(err)
 	}
-	seal := db.SealCheckRecord{TaskID: followup.ID, RunRef: "run-synthetic-followup", Head: db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 2, MAC: strings.Repeat("a", 64)}, Checks: []db.SealCheck{{Sequence: 1, MAC: strings.Repeat("b", 64), Included: true}, {Sequence: 2, MAC: strings.Repeat("c", 64), Included: true}}}
+	seal := db.SealCheckRecord{Limit: 128, TaskID: followup.ID, RunRef: "run-synthetic-followup", Head: db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 2, MAC: strings.Repeat("a", 64)}, Checks: []db.SealCheck{{Sequence: 1, MAC: strings.Repeat("b", 64), Included: true}, {Sequence: 2, MAC: strings.Repeat("c", 64), Included: true}}}
 	if err := s.m.pg.RecordSealCheck(t.Context(), seal); err != nil {
 		t.Fatal(err)
 	}

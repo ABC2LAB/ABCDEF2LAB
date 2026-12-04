@@ -18,7 +18,7 @@ import (
 // 같은 조회가 된다(2026-12-01 사용자 결정, crAPI 실제 회차 후속).
 func TestHostVerificationNotReadyUntilResultRecorded(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestHostVerificationNotReadyUntilResultRecorded(t *testing.T) {
 
 func TestHostVerifiedNotReadyWhileOtherAttemptInFlight(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func serveTestHost(t *testing.T, host *Host) (string, context.Context, chan stru
 func TestClientVerificationRetriesNotReadyWhileResultIsRecorded(t *testing.T) {
 	host, _, scope := fixture(t)
 	path, ctx, done := serveTestHost(t, host)
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestClientVerificationRetriesNotReadyWhileResultIsRecorded(t *testing.T) {
 func TestClientVerificationNotReadyTimesOutWithoutFailingClient(t *testing.T) {
 	host, _, scope := fixture(t)
 	path, ctx, done := serveTestHost(t, host)
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestClientVerificationNotReadyTimesOutWithoutFailingClient(t *testing.T) {
 func TestClientVerificationIntegrityFailureStillDisconnects(t *testing.T) {
 	host, _, scope := fixture(t)
 	path, ctx, done := serveTestHost(t, host)
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,12 +205,12 @@ func TestClientVerificationIntegrityFailureStillDisconnects(t *testing.T) {
 	}
 }
 
-// 근거 상한(maxSealChecks)에 닿으면 그 근거만 거절하고(ErrProofLimit, 다시 묻지 않음) 연결은 살려 둔다. 같은 연결의 기록은
+// 근거 상한(실행 상한)에 닿으면 그 근거만 거절하고(ErrProofLimit, 다시 묻지 않음) 연결은 살려 둔다. 같은 연결의 기록은
 // 계속 된다. 긴 회차에서 상한에 닿아 연결이 끊기면 crAPI 회차와 같은 마감 실패가 난다.
 func TestClientVerificationProofLimitKeepsRecording(t *testing.T) {
 	host, _, scope := fixture(t)
 	path, ctx, done := serveTestHost(t, host)
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestClientVerificationProofLimitKeepsRecording(t *testing.T) {
 		t.Fatal("no active run")
 	}
 	r.mu.Lock()
-	r.issued = make([]e2proxy.JournalCheckpoint, maxSealChecks)
+	r.issued = make([]e2proxy.JournalCheckpoint, testProofLimit)
 	for i := range r.issued {
 		r.issued[i].Sequence = uint64(1000 + i)
 	}
@@ -254,7 +254,7 @@ func TestClientVerificationProofLimitKeepsRecording(t *testing.T) {
 func TestClientVerificationFinishedRunStillDisconnects(t *testing.T) {
 	host, _, scope := fixture(t)
 	path, ctx, done := serveTestHost(t, host)
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
