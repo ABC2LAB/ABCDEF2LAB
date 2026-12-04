@@ -183,9 +183,23 @@ func TestVerifyJournalV3InclusionsMatchesSeparateExtensionChecks(t *testing.T) {
 	if got, err := VerifyJournalV3Inclusions(t.Context(), iotestErrReader{}, journalTestKey, nil, head); err != nil || len(got) != 0 {
 		t.Fatal("no priors read the journal", err)
 	}
+	// 대조할 수 있는 근거가 하나도 없으면(다른 저널·다른 회차) 저널을 읽지 않고 모두 포함 아님이다(단독 검증도 읽기 전에 거절).
+	other := head
+	other.JournalID = strings.Repeat("e", len(head.JournalID))
+	scoped := head
+	scoped.Scope.RunRef = "other-run"
+	reads := &countingReader{}
+	if got, err := VerifyJournalV3Inclusions(t.Context(), reads, journalTestKey, []JournalCheckpoint{other, scoped}, head); err != nil || len(got) != 2 || got[0] || got[1] || reads.calls != 0 {
+		t.Fatal("ineligible priors read the journal", got, err, reads.calls)
+	}
 }
 
 type iotestErrReader struct{}
+
+// countingReader는 읽기 횟수만 센다(내용 없음).
+type countingReader struct{ calls int }
+
+func (r *countingReader) Read([]byte) (int, error) { r.calls++; return 0, io.EOF }
 
 func (iotestErrReader) Read([]byte) (int, error) { return 0, errors.New("must not read") }
 

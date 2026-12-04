@@ -114,6 +114,12 @@ func TestClientSealLargeRunPagedChecks(t *testing.T) {
 func TestHostProofLimitIsPerRun(t *testing.T) {
 	host, _, scope := fixture(t)
 	const limit = 3
+	// 상한 밖 값으로는 실행을 열지 않고(볼륨에 실행 디렉터리도 만들지 않음) 같은 실행을 바른 상한으로 다시 열 수 있다.
+	for _, bad := range []int{0, -1, MaxProofLimit + 1} {
+		if _, err := host.Open(t.Context(), scope, "revision-host", bad); !errors.Is(err, ErrUnavailable) {
+			t.Fatal("상한 밖으로 실행을 엶", bad, err)
+		}
+	}
 	session, err := host.Open(t.Context(), scope, "revision-host", limit)
 	if err != nil {
 		t.Fatal(err)
@@ -131,13 +137,6 @@ func TestHostProofLimitIsPerRun(t *testing.T) {
 	issued, got, err := readIssued(session.run.directory)
 	if err != nil || got != limit || len(issued) != limit {
 		t.Fatal("발급 목록", got, len(issued), err)
-	}
-	for _, bad := range []int{0, -1, MaxProofLimit + 1} {
-		other := scope
-		other.RunRef = fmt.Sprintf("run-bad-%d", bad+2)
-		if _, err := host.Open(t.Context(), other, "revision-host", bad); !errors.Is(err, ErrUnavailable) {
-			t.Fatal("상한 밖으로 실행을 엶", bad, err)
-		}
 	}
 }
 
@@ -301,6 +300,8 @@ func TestClientSealChecksPaging(t *testing.T) {
 		"closed midway": {func(offset int) ([]SealCheck, bool) {
 			return checks[offset:min(offset+sealCheckPage, count)], offset < 4*sealCheckPage
 		}, false},
+		// 봉인 머리의 상한이 이 실행을 연 상한과 다르면 봉인 응답 자체가 틀렸다(아래 summaryLimit).
+		"other limit": {nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "audit.sock")
@@ -310,6 +311,10 @@ func TestClientSealChecksPaging(t *testing.T) {
 			}
 			defer listener.Close()
 			var offsets []int
+			summaryLimit := largeRunProofLimit
+			if tc.page == nil {
+				summaryLimit = largeRunProofLimit + 1
+			}
 			served := make(chan struct{})
 			go func() {
 				defer close(served)
@@ -324,11 +329,14 @@ func TestClientSealChecksPaging(t *testing.T) {
 					return
 				}
 				if decodeLine(reader, &request) != nil || request.Operation != "seal" ||
-					json.NewEncoder(conn).Encode(reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: head, Limit: largeRunProofLimit, Count: count}}) != nil {
+					json.NewEncoder(conn).Encode(reply{OK: true, Seal: &SealSummary{Phase: e2checkpoint.Sealed, Head: head, Limit: summaryLimit, Count: count}}) != nil {
 					return
 				}
 				for decodeLine(reader, &request) == nil && request.Operation == "seal_checks" {
 					offsets = append(offsets, request.Offset)
+					if tc.page == nil {
+						return
+					}
 					page, keep := tc.page(request.Offset)
 					if !keep || json.NewEncoder(conn).Encode(reply{OK: true, SealChecks: page}) != nil {
 						return
@@ -343,6 +351,13 @@ func TestClientSealChecksPaging(t *testing.T) {
 			}
 			result, err := client.SealChecked(ctx)
 			<-served
+			if tc.page == nil {
+				// 상한이 다른 봉인 머리는 계약 밖 응답이라 봉인 ACK가 아니다(결과 불명). 쪽은 받지 않는다.
+				if err == nil || result != nil || len(offsets) != 0 {
+					t.Fatal("상한이 다른 봉인 머리를 받음", err, offsets)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal("봉인 ACK를 받았는데 봉인 실패", err)
 			}
