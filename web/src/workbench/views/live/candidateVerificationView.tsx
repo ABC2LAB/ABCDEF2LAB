@@ -332,7 +332,7 @@ function ReviewCurrent({
 }) {
   const st = v.latest.process_state;
   const code = v.latest.verdictCode;
-  // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청은 끝까지 가고 다시 보내지 않음).
+  // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청도 끊겨 결과를 알 수 없고 다시 보내지 않음).
   // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다(#1079 이경준 리뷰 참고). 대기 중 취소는 보낸 것이 없어 바로 닫는다
   const [confirmCancel, setConfirmCancel] = useState(false);
   const sendCancel = () => {
@@ -340,7 +340,7 @@ function ReviewCurrent({
     act(
       () => cancelVerification(ids[0], ids[1], v.id, null),
       st === "running"
-        ? "취소를 보냈어요. 이미 보내는 중이던 요청은 끝까지 가고, 다시 보내지 않아요."
+        ? "취소를 보냈어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요."
         : "취소했어요. 대상에 보낸 요청은 없어요.",
     );
   };
@@ -348,7 +348,8 @@ function ReviewCurrent({
     st === "running" && confirmCancel ? (
       <>
         <span className={s.help}>
-          실행 중이에요. 취소하면 보내는 중이던 요청은 끝까지 가고 나머지는 보내지 않아요. 되돌릴 수 없어요.
+          실행 중이에요. 취소하면 보내는 중이던 요청은 끊겨 결과를 알 수 없게 되고 나머지는 보내지 않아요. 되돌릴 수
+          없어요.
         </span>
         <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={sendCancel}>
           취소 확정
