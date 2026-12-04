@@ -130,3 +130,24 @@ func TestAccountOfReloginIgnoresSharedContrastCookie(t *testing.T) {
 		}
 	}
 }
+
+// 같은 계정의 다른 로그인 시도와 등록 안 된 아이디의 로그인 시도는 공통 쿠키 판단에 넣지 않는다. 같은 계정이 같은 세션
+// 쿠키로 다시 로그인하거나, 등록 안 된 아이디 로그인이 받은 세션을 등록 계정 로그인이 그대로 실어(세션 고정) 성공하면 그
+// 세션은 그 계정 것이다.
+func TestAccountOfSharedCookieIgnoresSameAccountAndUnregisteredLogins(t *testing.T) {
+	tr, _ := newTracker(t, false)
+	tr.Observe(get("/dashboard"), redirect("/login"))
+	stranger := formLogin("nobody-registered", "guess-pass-0")
+	p := tr.Prepare(stranger, true)
+	tr.Complete(p, "1", stranger, html(200, loginPage, "Set-Cookie", "sid=fixed-session-0001; Path=/"))
+	a := formLogin("user1@owned.test", "alpha-pass-1", "Cookie", "sid=fixed-session-0001")
+	p = tr.Prepare(a, true)
+	tr.Complete(p, "2", a, redirect("/dashboard"))
+	tr.Observe(get("/dashboard", "Cookie", "sid=fixed-session-0001"), html(200, "<html>a</html>"))
+	again := formLogin("user1@owned.test", "alpha-pass-1", "Cookie", "sid=fixed-session-0001")
+	p = tr.Prepare(again, true)
+	tr.Complete(p, "3", again, redirect("/dashboard"))
+	if got := tr.AccountOf(hdr("Cookie", "sid=fixed-session-0001")); got != "tester-a" {
+		t.Fatalf("같은 계정·등록 안 된 아이디가 받은 세션을 공통으로 봄: %q", got)
+	}
+}
