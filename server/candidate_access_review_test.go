@@ -182,8 +182,8 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 			}
 		}
 	}
-	reportOK("selected", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 최초 후보 표기(미검증)",
-		"BFLA(기능 수준 권한 위반) — 최초 후보 표기(미검증)", "검토 중 · 정책·조건 확인 대기", "접근통제 분류별 집계",
+	reportOK("selected", "BOLA(객체 수준 권한 위반 의심) · 세부 IDOR(직접 객체 참조) — 최초 후보 표기(미검증)",
+		"BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)", "검토 중 · 정책·조건 확인 대기", "접근통제 분류별 집계",
 		"새 재현 요청 없음(후속 실행을 열지 않음)")
 	requestID, err := strconv.ParseInt(page.Verifications[0].ID, 10, 64)
 	if err != nil {

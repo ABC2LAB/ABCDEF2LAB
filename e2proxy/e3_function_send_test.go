@@ -163,3 +163,24 @@ func TestE3FunctionReadOnlyExactRuleAndGET(t *testing.T) {
 		t.Fatal("기능 조회가 E③ 프로그램 호출로 분류되지 않음")
 	}
 }
+
+// 결속 계정의 현재 세션(헤더 이름·값)에 표식이 섞이면 기능 조회를 보내지 않는다(다른 E③ 송신과 같은 방어 줄, #1071 재상 리뷰).
+func TestE3FunctionReadMarkerInSessionNeverSends(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer server.Close()
+	for name, change := range map[string]func(*E3FunctionReadInput){
+		"세션 값": func(in *E3FunctionReadInput) {
+			in.Accounts.(*e3IdentityAccounts).header.Set("Authorization", "Bearer "+string(in.Marker.Reveal()))
+		},
+		"세션 헤더 이름": func(in *E3FunctionReadInput) {
+			in.Accounts.(*e3IdentityAccounts).header.Set(string(in.Marker.Reveal()), "fixture")
+		},
+	} {
+		e, in := e3FunctionFixture(t, server.URL, &coreRecorder{})
+		change(&in)
+		if _, err := e.SendE3FunctionRead(t.Context(), in); err != ErrDenied || requests.Load() != 0 {
+			t.Fatalf("%s에 표식이 섞인 세션으로 송신함: %v requests=%d", name, err, requests.Load())
+		}
+	}
+}

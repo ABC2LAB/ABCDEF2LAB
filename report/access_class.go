@@ -2,6 +2,7 @@ package report
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,12 +44,13 @@ func (c DiagnosticAccessClass) Label() string {
 	return "BOLA(객체 수준 권한 위반)"
 }
 
-// Text는 분류와 그 출처 한 줄이다.
+// Text는 분류와 그 출처 한 줄이다. 최초 후보 표기(미검증)는 '위반'을 단정하지 않게 '권한 위반 의심'으로 적는다(#1074 경준·재상
+// 리뷰). 집계 열쇠(Label)는 유형 이름이라 그대로 둔다.
 func (c DiagnosticAccessClass) Text() string {
 	if c.Source == AccessClassFromProgram {
 		return c.Label() + " — 후속 검토가 실제로 비교한 종류"
 	}
-	return c.Label() + " — 최초 후보 표기(미검증)"
+	return strings.ReplaceAll(c.Label(), "권한 위반)", "권한 위반 의심)") + " — 최초 후보 표기(미검증)"
 }
 
 // DiagnosticAccessReview는 사용자 선택형 후속 검토(e3/v1)가 실제 실행을 열 때 남긴 결속과 적용 정책 요약이다. 실행을 열지 않았으면

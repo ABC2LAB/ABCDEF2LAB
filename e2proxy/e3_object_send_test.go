@@ -192,4 +192,12 @@ func TestE3ObjectReadAnonymousAndScope(t *testing.T) {
 	if _, err := e.SendE3ObjectRead(t.Context(), other); err != ErrDenied {
 		t.Fatalf("목적 규칙 밖 객체 경로: %v", err)
 	}
+	// 규칙 경로로 시작하는 하위 경로·더 긴 ID도 규칙 밖이다(정확한 경로만, #1077 재상 리뷰).
+	for _, tc := range []struct{ path, id string }{{objectReadPath + "/7", "7"}, {objectReadPath + "7", "77"}} {
+		sub := other
+		sub.Spec.Path, sub.Spec.ObjectID = tc.path, tc.id
+		if _, err := e.SendE3ObjectRead(t.Context(), sub); err != ErrDenied {
+			t.Fatalf("규칙 경로의 하위 경로 %s: %v", tc.path, err)
+		}
+	}
 }

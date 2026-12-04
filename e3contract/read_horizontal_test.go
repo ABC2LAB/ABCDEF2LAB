@@ -172,6 +172,22 @@ func TestReadHorizontalCounterexamples(t *testing.T) {
 	}
 }
 
+// B 조회가 거부된 뒤 B 신원 재확인이 실패하면(세션 만료 401 등) 거부가 세션 만료 때문일 수 있어 '접근 거부'로 적지 않는다
+// (#1077 재상 리뷰). 판정은 확정이 아니고, 사유는 접근 거부 관찰이 아니다.
+func TestReadHorizontalDeniedThenRecheckFailedIsNotAccessDenied(t *testing.T) {
+	f := newReadFixture(t)
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order")] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo}
+	f.fake.Later = map[e3fake.Key]e3fake.Behavior{key(e3contract.PurposeIdentity, e3contract.RoleCross, ""): {Status: 401, Normal: oracle.StateNo}}
+	v := readVerdict(t, f.run(t))
+	if v.Value == oracle.Confirmed || hasOracleReason(v, oracle.ReasonObjectAccessDenied) {
+		t.Fatalf("재확인 실패 뒤 접근 거부로 적음: %s %v", v.Value, v.OracleReasons)
+	}
+	calls := verticalCalls(f.fake.Calls())
+	if calls[len(calls)-1] != "e3_identity/cross" {
+		t.Fatalf("B 신원 재확인을 보내지 않음: %v", calls)
+	}
+}
+
 // 역할 진술·객체 모양·선언 결속이 어긋나면 요청을 하나도 보내지 않는다.
 func TestReadHorizontalDisabledWithoutRequests(t *testing.T) {
 	cases := map[string]struct {
