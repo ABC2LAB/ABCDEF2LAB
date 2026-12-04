@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"slices"
 	"sync"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -127,12 +128,8 @@ func guardSessionTools(opts agentcore.Options, stage string) agentcore.Options {
 				tools = append(tools, t)
 				continue
 			}
-			name, canonical := t.Name(), t.Name()
-			// 별칭(bash 등)은 원래 도구가 숨으면 같이 막는다. 별칭은 요청 목록에 실리지 않으므로 원래 이름으로 본다.
-			if alias, ok := t.(*aliasTool); ok && alias.CoreTool != nil {
-				canonical = alias.CoreTool.Name()
-			}
-			if raw, ok := t.(interface{ AcceptsRawInput() bool }); ok && raw.AcceptsRawInput() {
+			name, canonical := t.Name(), hiddenAliasTarget(t, st.hidden)
+			if toolAcceptsRawInput(t) {
 				st.raw[name] = true
 			}
 			if st.hidden[canonical] {
@@ -145,6 +142,29 @@ func guardSessionTools(opts agentcore.Options, stage string) agentcore.Options {
 	}
 	opts.Provider = sessionToolsProvider{inner: opts.Provider, st: st}
 	return opts
+}
+
+// hiddenAliasTarget은 도구 t가 숨길 수 있는 도구의 별칭(bash 등)이면 그 원래 이름을, 아니면 t의 이름을 돌려준다. 별칭은 원래
+// 도구가 숨으면 같이 막는다. 별칭은 요청 목록에 실리지 않으므로 원래 이름으로 본다.
+//
+// 실제 조립에서 별칭은 guardPanic·diagnosticTool 등으로 감싸여 바깥 타입이 aliasTool이 아니다(#1122 동찬 리뷰 P1: 숨긴
+// Bash의 별칭 bash가 마무리 턴에 실행됨). 그래서 감싸개를 풀어 보고(toolAliasTarget), 다른 패키지 감싸개처럼 풀 수 없는
+// 경우를 위해 이름 대응표(toolAliasNames: 소문자·snake_case·대문자)로도 본다. 이름 대응표로 잡은 도구가 실제로 그 이름의
+// 등록 도구라면 요청 목록에 자기 이름이 실려 그대로 실행된다(settlementHiddenTool.Call).
+func hiddenAliasTarget(t actool.CoreTool, hidden map[string]bool) string {
+	name := t.Name()
+	if hidden[name] {
+		return name
+	}
+	if target, ok := toolAliasTarget(t); ok && hidden[target] {
+		return target
+	}
+	for target := range hidden {
+		if slices.Contains(toolAliasNames(target), name) {
+			return target
+		}
+	}
+	return name
 }
 
 // sessionToolsProvider는 요청마다 도구 목록을 기록하고, 안쪽 제공자가 이 세션의 도구 경계를 보게 문맥에 싣는다.
@@ -172,18 +192,12 @@ type settlementHiddenTool struct {
 }
 
 func (t *settlementHiddenTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
-	if !t.st.isOffered(t.canonical) {
+	if !t.st.isOffered(t.canonical) && !t.st.isOffered(t.CoreTool.Name()) {
 		emitToolErrorReturned(ctx, t.st, toolErrorHidden)
 		// 모델이 읽는 글이다. 이름은 등록된 도구 이름이다.
 		return actool.Errorf(fmt.Sprintf("Error: tool %q is not available in this turn. Use only the tools listed in this request.", t.CoreTool.Name())), nil
 	}
 	return t.CoreTool.Call(ctx, in, tc)
-}
-
-// AcceptsRawInput은 감싼 도구의 하네스 스키마 검사 여부를 그대로 둔다.
-func (t *settlementHiddenTool) AcceptsRawInput() bool {
-	raw, ok := t.CoreTool.(interface{ AcceptsRawInput() bool })
-	return ok && raw.AcceptsRawInput()
 }
 
 // emitToolErrorReturned는 모델의 도구 호출을 실행하지 않고 오류 결과로 돌려줬다는 진단 사건이다. 모델이 고른 이름·인수는
