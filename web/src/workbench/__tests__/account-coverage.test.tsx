@@ -183,6 +183,13 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
           "tester-z": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
         }),
       (x) => delete x.split.login["tester-b"], // 알 때는 결속 계정마다 한 줄
+      // 줄 수는 같아도 결속 계정 하나가 빠지고 모르는 라벨이 들어오면 받지 않는다(#1075 재상 리뷰)
+      (x) => {
+        delete x.split.login["tester-b"];
+        Object.assign(x.split.login, {
+          "tester-z": { exploration: 0, diagnosis: 0, confirmation: 0, contrast_probes: 0 },
+        });
+      },
       (x) => Object.assign(x.split, { login_known: false }), // 모를 때는 비어 있어야 함
       (x) => Object.assign(x.split.login["tester-a"], { biased: 1 }),
       (x) => ((x.split.model as Record<string, unknown>).usage_known = "no"),
