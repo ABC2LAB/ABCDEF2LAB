@@ -28,8 +28,9 @@ func e3ObjectFixture(t *testing.T, target string, recorder Recorder) (*Execution
 		Path: objectReadPath, RawPath: objectReadPath, ObjectID: "7", OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."})
 }
 
-// e3ObjectFixtureWith는 객체 조회 목적 규칙(경로·쿼리 키)과 객체를 바꿔 쓰는 실행이다.
-func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePath, ruleQuery string, spec e3contract.ObjectSpec) (*Execution, E3ObjectReadInput) {
+// e3ObjectFixtureWith는 객체 조회 목적 규칙(경로·쿼리 키)과 객체를 바꿔 쓰는 실행이다. configure는 실행 설정(시간 상한 등)을
+// 바꾸는 시험에만 준다.
+func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePath, ruleQuery string, spec e3contract.ObjectSpec, configure ...func(*Config)) (*Execution, E3ObjectReadInput) {
 	t.Helper()
 	cfg := coreConfig(t, target, recorder, 3)
 	cfg.AuditVersion = JournalVersionV3
@@ -37,6 +38,9 @@ func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePat
 	cfg.E3ConfirmationRequests = 3
 	cfg.Rules = append(cfg.Rules, Rule{Ref: "object-rule", Purpose: PurposeE3ObjectRead, Origin: target,
 		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: rulePath, IDQuery: ruleQuery, PathScopeRef: "object-path", Methods: []string{"GET"}})
+	for _, f := range configure {
+		f(&cfg)
+	}
 	e, err := NewExecution(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
