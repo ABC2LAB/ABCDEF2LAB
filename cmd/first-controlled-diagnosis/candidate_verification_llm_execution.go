@@ -83,7 +83,10 @@ func (b *urlPreparationRuntime) scheduleCandidateLLMExecution(ctx context.Contex
 		defer b.candidateWG.Done()
 		defer func() { b.mu.Lock(); delete(b.candidateWorkers, id); b.mu.Unlock() }()
 		defer cancel()
-		if err := b.executeCandidateLLMVerification(bounded, id, digest); err != nil {
+		if err := b.executeCandidateLLMVerification(bounded, id, digest); errors.Is(err, errCandidateAuthUnconfirmed) {
+			log.Printf("[candidate-llm-execution] request %d ended without authentication contrast", id)
+			return
+		} else if err != nil {
 			log.Printf("[candidate-llm-execution] request %d ended without sealed evidence", id)
 			return
 		}
@@ -106,7 +109,7 @@ func (b *urlPreparationRuntime) executeCandidateLLMVerification(ctx context.Cont
 	}
 	defer pool.Close()
 	defer func() {
-		if resultErr == nil {
+		if resultErr == nil || errors.Is(resultErr, errCandidateAuthUnconfirmed) {
 			return
 		}
 		log.Printf("[candidate-llm-execution] request %d failed at %s", requestID, phase)
@@ -341,7 +344,7 @@ VALUES($1,6,'running','execution_started','[]'::json,$2,'selected/llm-v1',$3)`, 
 		}
 		learnedRef = ref
 		defer func() {
-			finished, cleared := selectedLogin.classify(plan.AccountRef)
+			finished, cleared := selectedLogin.classify()
 			if err := b.product.targets.finishCandidateLogin(plan.TargetID, account.label, ref, finished, cleared); err != nil {
 				// 결과를 남기지 못하면 예약이 열린 채로 남아 이 계정의 다음 선택 검증을 막는다(fail-closed).
 				log.Printf("[candidate-llm-execution] request %d login reservation close failed", requestID)
@@ -358,17 +361,26 @@ VALUES($1,6,'running','execution_started','[]'::json,$2,'selected/llm-v1',$3)`, 
 	options := candidateLLMStartOptions(launch)
 	options.Supervisor = guard
 	options.Hooks = server.FirstDiagnosisHTTPHooks{HostSocket: launch.E2HostSocket, CheckAuthority: func() error { return checkCurrent(hard, plan) },
-		SelectedLogin: selectedLogin.record}
+		SelectedLogin: selectedLogin.record, SelectedAuthCheck: selectedLogin.checked}
 	phase = "e2_execution"
 	observations, err := server.ExecuteSelectedCandidateActions(hard, manager, options, prepared.TaskID, runRef, plan)
-	selectedLogin.done(observations)
 	selectedLogin.refused(server.CandidateFirstReadReason(err))
+	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer stop()
+	if learnedPlan && server.CandidateFirstReadReason(err) == server.CandidateAuthContrastMissing {
+		// 승인한 관찰은 다 받았지만 인증 대조가 서지 않았다. 받은 관찰을 이력에 남기고 실행을 끝낸다. 마지막 모델은 부르지 않고
+		// 판정을 만들지 않는다(후보는 기존 판정 그대로, 계약 §6). 남기지 못하면 관찰 참조 없이 다른 실패처럼
+		// (candidate_execution_unavailable) 끝난다. 예약 종료(verified 유지)는 저장과 별개다.
+		phase = "unconfirmed_commit"
+		if err := server.CompleteCandidateLLMAuthUnconfirmed(finish, pool, requestID, prepared.TaskID, digest, runRef, observations); err != nil {
+			return errPreparation
+		}
+		return errCandidateAuthUnconfirmed
+	}
 	if err != nil {
 		failReason = server.CandidateAuthFailureReason(err)
 		return errPreparation
 	}
-	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer stop()
 	phase = "evidence_commit"
 	if err := server.CompleteCandidateLLMEvidence(finish, pool, requestID, prepared.TaskID, digest, runRef, observations); err != nil {
 		return errPreparation
@@ -680,7 +692,8 @@ func bindCandidateLLMAccount(l *urlLoadedProfile, plan server.CandidateLLMPlan) 
 }
 
 // shapeCandidateLLMPolicy는 승인 계획대로 #950 실행의 E② 정책 · 예산을 좁힌다: 승인한 읽기 행동 규칙(계정 계획이면 인증 준비
-// 규칙 하나, 학습 방법에 준비가 필요하면 GET 규칙도 하나 더), 요청 · 호출 상한 = 행동 수와 인증 요청 수, 모델 예산 0,
+// 규칙 하나, 학습 방법에 준비가 필요하면 GET 규칙도 하나 더), 요청 · 호출 상한 = 행동 수와 인증 요청 수(학습 로그인 계획은
+// 인증 대조 요청 상한도 더함, 대조 요청은 행동 규칙으로 나가 규칙은 늘지 않음), 모델 예산 0,
 // 실행 시간 · 유효 기한은 계획 안으로. 계획과 설치 상한이 맞지 않으면
 // errPreparation이다. 돌려주는 값은 실행 시간(초)과 규칙 수(발급 정책 대조용)다. 시험이 좁힌 정책을 발급 · Host 로딩까지
 // 태우려고 뺐다(동작 그대로).
@@ -727,6 +740,10 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 			count++
 		}
 	}
+	rules := count
+	if l.policy.Auth != nil && l.policy.Auth.LearnedMethod != nil {
+		count += plan.AuthPreparation.ContrastRequests
+	}
 	if count != plan.MaxRequests {
 		return 0, 0, errPreparation
 	}
@@ -751,8 +768,12 @@ func shapeCandidateLLMPolicy(l *urlLoadedProfile, plan server.CandidateLLMPlan, 
 	if l.profile.ValidUntil.After(plan.ExpiresAt) {
 		l.profile.ValidUntil = plan.ExpiresAt
 	}
-	return runtimeSeconds, count, nil
+	return runtimeSeconds, rules, nil
 }
+
+// errCandidateAuthUnconfirmed는 학습 로그인 실행이 받은 관찰을 인증 미확인 종료(candidate_auth_contrast_missing)로 이미
+// 기록했다는 뜻이다. 실패 사건을 다시 쓰지 않고 마지막 모델도 부르지 않는다.
+var errCandidateAuthUnconfirmed = errors.New(server.CandidateAuthContrastMissing)
 
 // errCandidateAccountUnavailable은 계정 붙은 #950 실행이 9칸(대상 로그인 방식) 없는 인증 칸을 만난 경우다(9칸-1 가드 두 곳).
 // 실행 종료 이벤트 사유가 계획 · 승인 API 409 와 같은 server.CandidateAccountVerificationUnavailable 이 된다(9칸-2a).

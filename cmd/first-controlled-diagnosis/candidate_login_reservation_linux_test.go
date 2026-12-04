@@ -3,13 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/server"
 )
@@ -340,23 +337,21 @@ func TestCandidateLoginJournalRejectsUnpairedEvents(t *testing.T) {
 	}
 }
 
-func selectedObservation(seq uint64, account string, status int, complete bool) candidateverify.StoredObservationV2 {
-	var o candidateverify.StoredObservationV2
-	o.Source.Observation = e2proxy.HTTPObservation{Sequence: seq, RequestAccountRef: account, StatusCode: status, ResponseComplete: complete}
-	return o
-}
-
-// ST04~ST08·G11: 예약을 닫을 결과. 훅이 POST 미전송을 확인했을 때만 유지, 훅 누락·보낸 뒤 실패·결과 불명·첫
-// 인증 읽기 막힘(401·403)·첫 인증 읽기 미완료면 해제한다. 기록 칸이 not_sent여도 전달을 시작했으면 보낸 것으로 본다.
+// ST04~ST08·G11, G13 3·4(2026-12-04): 예약을 닫을 결과(계약 §5-1 표). 훅이 POST 미전송을 확인했을 때만 미전송 유지, 훅
+// 누락은 보류. 로그인 POST 실패 신호(로그인 화면·401)는 해제, 5xx·408·429는 유지, 다른 4xx·세션 없음은 보류, 결과 불명은
+// 보류. 세션을 받은 로그인은 대조가 서면 유지, 대조 전 로그인 경로 리다이렉트는 해제, 로그인 화면·대조 미성립은 유지,
+// 첫 읽기 확인 불가·실행 중단은 해제다. 기록 칸이 not_sent여도 전달을 시작했으면 보낸 것으로 본다.
 func TestCandidateSelectedLoginClassify(t *testing.T) {
-	account := strings.Repeat("a", 64)
-	sent := server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthAuthenticated, Transport: learnedlogin.TransportSent, LoginForwardAttempted: true}
-	ok := []candidateverify.StoredObservationV2{selectedObservation(3, account, 200, true), selectedObservation(4, account, 403, true)}
+	sent := server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthAuthenticated, Transport: learnedlogin.TransportSent, LoginForwardAttempted: true, Status: 200}
+	failed := func(result string, status int, form bool) server.E2HTTPSelectedLoginOutcome {
+		return server.E2HTTPSelectedLoginOutcome{Result: result, Transport: learnedlogin.TransportSent, LoginForwardAttempted: true, Status: status, LoginFormReturned: form}
+	}
+	contrast := server.CandidateAuthCheck{Contrast: true, ContrastRequests: 1}
 	for _, tc := range []struct {
 		name              string
 		reported          bool
 		outcome           server.E2HTTPSelectedLoginOutcome
-		observations      []candidateverify.StoredObservationV2
+		check             server.CandidateAuthCheck
 		firstRead         string
 		finished, cleared string
 	}{
@@ -365,49 +360,53 @@ func TestCandidateSelectedLoginClassify(t *testing.T) {
 			Transport: learnedlogin.TransportNotSent}, finished: candidateLoginFinishedNotSent},
 		{name: "not_sent record but forwarded", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthNotSent,
 			Transport: learnedlogin.TransportNotSent, LoginForwardAttempted: true}, cleared: candidateLoginClearedUnknown},
-		{name: "rejected 4xx or login form", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthLoginFailed,
-			Transport: learnedlogin.TransportSent, LoginForwardAttempted: true}, cleared: candidateLoginClearedFailed},
-		{name: "session not found", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthSessionNotFound,
-			Transport: learnedlogin.TransportSent, LoginForwardAttempted: true}, cleared: candidateLoginClearedFailed},
+		{name: "login form returned", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 200, true), cleared: candidateLoginClearedFailed},
+		{name: "redirect to login path", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 302, true), cleared: candidateLoginClearedFailed},
+		{name: "login 401", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 401, false), cleared: candidateLoginClearedFailed},
+		{name: "login 503 form wins", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 503, true), cleared: candidateLoginClearedFailed},
+		{name: "login 400 validity unknown", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 400, false), cleared: candidateLoginClearedValidityUnknown},
+		{name: "login 403 validity unknown", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 403, false), cleared: candidateLoginClearedValidityUnknown},
+		{name: "2xx without session", reported: true, outcome: failed(server.E2HTTPAuthSessionNotFound, 200, false), cleared: candidateLoginClearedValidityUnknown},
+		{name: "login 500 keeps", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 500, false), finished: candidateLoginFinishedRequestFailed},
+		{name: "login 408 keeps", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 408, false), finished: candidateLoginFinishedRequestFailed},
+		{name: "login 429 keeps", reported: true, outcome: failed(server.E2HTTPAuthLoginFailed, 429, false), finished: candidateLoginFinishedRequestFailed},
 		{name: "result unknown", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthResultUnknown,
 			Transport: learnedlogin.TransportUnknown, LoginForwardAttempted: true}, cleared: candidateLoginClearedUnknown},
-		{name: "first read 401", reported: true, outcome: sent, observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 401, true)},
-			cleared: candidateLoginClearedReadDenied},
-		{name: "first read 403", reported: true, outcome: sent, observations: []candidateverify.StoredObservationV2{selectedObservation(5, account, 200, true),
-			selectedObservation(2, account, 403, true)}, cleared: candidateLoginClearedReadDenied},
-		{name: "first read incomplete", reported: true, outcome: sent, observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 200, false)},
-			cleared: candidateLoginClearedUnconfirmed},
-		{name: "no authenticated read", reported: true, outcome: sent, observations: []candidateverify.StoredObservationV2{selectedObservation(2, "", 200, true)},
-			cleared: candidateLoginClearedUnconfirmed},
-		{name: "authenticated and first read ok", reported: true, outcome: sent, observations: ok, finished: candidateLoginFinishedAuthenticated},
-		// 실행기가 첫 인증 읽기에서 멈춘 사유(관찰이 200이어도 로그인 화면이면 해제)
-		{name: "first read login page", reported: true, outcome: sent, firstRead: server.CandidateFirstReadLoginPage,
-			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 200, true)}, cleared: candidateLoginClearedLoginPage},
-		{name: "first read refused denied", reported: true, outcome: sent, firstRead: server.CandidateFirstReadDenied,
-			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 403, true)}, cleared: candidateLoginClearedReadDenied},
-		{name: "first read refused unconfirmed", reported: true, outcome: sent, firstRead: server.CandidateFirstReadUnconfirmed,
-			observations: []candidateverify.StoredObservationV2{selectedObservation(2, account, 302, true)}, cleared: candidateLoginClearedUnconfirmed},
+		{name: "contrast established", reported: true, outcome: sent, check: contrast, finished: candidateLoginFinishedAuthenticated},
+		{name: "contrast established then session ended", reported: true, outcome: sent,
+			check: server.CandidateAuthCheck{Contrast: true, ContrastRequests: 1, SessionEnded: true}, finished: candidateLoginFinishedAuthenticated},
+		{name: "contrast established then run stopped", reported: true, outcome: sent, check: contrast, finished: candidateLoginFinishedAuthenticated},
+		{name: "contrast missing keeps", reported: true, outcome: sent, check: server.CandidateAuthCheck{ContrastRequests: 3},
+			firstRead: server.CandidateAuthContrastMissing, finished: candidateLoginFinishedUnconfirmed},
+		{name: "first read login page keeps", reported: true, outcome: sent, firstRead: server.CandidateFirstReadLoginPage, finished: candidateLoginFinishedUnconfirmed},
+		{name: "first read login redirect clears", reported: true, outcome: sent, firstRead: server.CandidateFirstReadLoginRedirect, cleared: candidateLoginClearedFailed},
+		{name: "first read unconfirmed clears", reported: true, outcome: sent, firstRead: server.CandidateFirstReadUnconfirmed, cleared: candidateLoginClearedUnconfirmed},
+		{name: "run stopped before contrast clears", reported: true, outcome: sent, cleared: candidateLoginClearedUnconfirmed},
 		{name: "first read refused but login not sent", reported: true, outcome: server.E2HTTPSelectedLoginOutcome{Result: server.E2HTTPAuthNotSent,
-			Transport: learnedlogin.TransportNotSent}, firstRead: server.CandidateFirstReadDenied, finished: candidateLoginFinishedNotSent},
+			Transport: learnedlogin.TransportNotSent}, firstRead: server.CandidateFirstReadUnconfirmed, finished: candidateLoginFinishedNotSent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var c candidateSelectedLoginCapture
 			if tc.reported {
 				c.record(tc.outcome)
 			}
-			c.done(tc.observations)
+			c.checked(tc.check)
 			c.refused(tc.firstRead)
-			finished, cleared := c.classify(account)
+			finished, cleared := c.classify()
 			if finished != tc.finished || cleared != tc.cleared {
 				t.Fatalf("got %q/%q, want %q/%q", finished, cleared, tc.finished, tc.cleared)
+			}
+			if finished != "" && !validCandidateLoginEvidence(accountCandidateLoginFinished, finished) ||
+				cleared != "" && !validCandidateLoginEvidence(accountLoginVerifiedCleared, cleared) {
+				t.Fatalf("저널이 받지 않는 종료 값 %q/%q", finished, cleared)
 			}
 		})
 	}
 	var twice candidateSelectedLoginCapture
 	twice.record(sent)
 	twice.record(sent)
-	twice.done(ok)
-	if _, cleared := twice.classify(account); cleared != candidateLoginClearedUnknown {
+	twice.checked(contrast)
+	if _, cleared := twice.classify(); cleared != candidateLoginClearedUnknown {
 		t.Fatalf("학습 로그인 두 번 보고를 확신함: %q", cleared)
 	}
 }

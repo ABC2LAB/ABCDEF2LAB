@@ -9,16 +9,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/candidateverify"
-	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/server"
 )
 
 // 선택 후보 학습 로그인의 verified 생명주기(docs/contracts/selected-candidate-learned-login.md §5, 2026-11-27 팀 결정).
 //   - 선택 검증은 verified 방법만 쓴다. 성공해도 verified를 새로 쓰지 않는다(E③ 다시 로그인과 신원 대조만 verified를 만든다).
-//   - 실제 로그인 POST를 보낸 뒤 분명한 실패·결과 불명·첫 인증 읽기 막힘이면 그 verified의 현재 유효성을 해제한다
-//     (login_method_verified_cleared). 과거 verified 줄은 지우거나 고치지 않는다. 보내지 않았으면(not_sent) 해제하지 않는다.
+//   - 실제 로그인 POST를 보낸 뒤 로그인 실패 신호·유효성 불명·결과 불명·첫 인증 읽기 확인 불가면 그 verified의 현재
+//     유효성을 해제(보류 포함)한다(login_method_verified_cleared). 과거 verified 줄은 지우거나 고치지 않는다. 보내지
+//     않았거나(not_sent) 이번 요청만 실패했거나(5xx·408·429) 인증을 확인하지 못했을 뿐이면(unconfirmed) 유지한다
+//     (2026-12-04 G13 3·4 팀 결정, 계약 §5-1 표).
 //   - 같은 대상·계정의 선택 로그인은 한 번에 하나다. 로그인을 보낼 수 있는 구간(E② 실행 시작~결과 판정)을 송신 전에 계정 저널에
 //     예약(candidate_login_reserved)으로 남기고, 결과를 남긴 뒤에만 닫는다(candidate_login_finished 또는 해제 줄).
 //     예약을 남기지 못하면 보내지 않는다. 결과를 남기지 못하면 예약이 열린 채로 남아 그 계정의 다음 계획·실행을 막는다.
@@ -34,23 +34,35 @@ const (
 	accountLoginVerifiedCleared   = "login_method_verified_cleared"
 )
 
-// 예약 종료 결과(candidate_login_finished의 evidence). authenticated: 로그인과 첫 인증 읽기까지 막힘 없음. not_sent: 로그인
-// POST를 보내지 않음. superseded: 예약 뒤 같은 방법의 더 새 E③ verified가 생겨 옛 검증을 해제할 대상이 없음.
+// 예약 종료 결과(candidate_login_finished의 evidence, verified 유지). authenticated: 인증 대조가 섬(모델 로그인 계약 §4
+// authenticated_contrast, 이전 기록은 첫 인증 읽기까지 막힘 없음). not_sent: 로그인 POST를 보내지 않음. superseded: 예약 뒤
+// 같은 방법의 더 새 E③ verified가 생겨 옛 검증을 해제할 대상이 없음. unconfirmed: 로그인은 세션을 받았지만 이번 실행에서
+// 인증을 확인하지 못함(대조 미성립·첫 읽기 로그인 화면). request_failed: 로그인 POST가 5xx·408·429로 이번 요청만 실패함.
 const (
 	candidateLoginFinishedAuthenticated = "authenticated"
 	candidateLoginFinishedNotSent       = "not_sent"
 	candidateLoginFinishedSuperseded    = "superseded"
+	candidateLoginFinishedUnconfirmed   = "unconfirmed"
+	candidateLoginFinishedRequestFailed = "request_failed"
 )
 
-// verified 해제 사유(login_method_verified_cleared의 evidence, 값 없음).
+// verified 해제 사유(login_method_verified_cleared의 evidence, 값 없음). 해제와 보류는 둘 다 E③ 다시 검증으로만 회복하고
+// 기록만 다르다(계약 §5-1).
+//   - 해제: candidate_login_failed(이번 시도에서 로그인 실패 신호 관찰: 로그인 화면 재등장·로그인 경로 리다이렉트·401, 대조 전
+//     첫 읽기의 로그인 화면 경로 리다이렉트), candidate_auth_unconfirmed(첫 인증 읽기 확인 불가·실행이 승인 관찰 전에 끊김),
+//     candidate_login_interrupted(재시작 뒤 남은 예약).
+//   - 보류: candidate_login_validity_unknown(로그인 POST의 다른 4xx·세션 없는 응답, 유효성 불명), candidate_login_result_unknown
+//     (송신 결과 불명·결과 훅 없음).
+//   - candidate_first_read_denied·candidate_first_read_login_page는 2026-12-04 전 기록의 재생용이다(지금은 만들지 않음).
 const (
-	candidateLoginClearedFailed       = "candidate_login_failed"
-	candidateLoginClearedUnknown      = "candidate_login_result_unknown"
-	candidateLoginClearedReadDenied   = "candidate_first_read_denied"
-	candidateLoginClearedUnconfirmed  = "candidate_auth_unconfirmed"
-	candidateLoginClearedLoginPage    = "candidate_first_read_login_page"
-	candidateLoginClearedInterrupted  = "candidate_login_interrupted"
-	candidateLoginReservationRefLimit = 64
+	candidateLoginClearedFailed          = "candidate_login_failed"
+	candidateLoginClearedUnknown         = "candidate_login_result_unknown"
+	candidateLoginClearedValidityUnknown = "candidate_login_validity_unknown"
+	candidateLoginClearedReadDenied      = "candidate_first_read_denied"
+	candidateLoginClearedUnconfirmed     = "candidate_auth_unconfirmed"
+	candidateLoginClearedLoginPage       = "candidate_first_read_login_page"
+	candidateLoginClearedInterrupted     = "candidate_login_interrupted"
+	candidateLoginReservationRefLimit    = 64
 )
 
 // 선택 후보 학습 로그인 선택·예약의 고정 거절 사유(값 없음, API reason).
@@ -70,11 +82,15 @@ var candidateLoginReservationRef = regexp.MustCompile(`^candidate-[1-9][0-9]{0,1
 func validCandidateLoginEvidence(action, evidence string) bool {
 	switch action {
 	case accountCandidateLoginFinished:
-		return evidence == candidateLoginFinishedAuthenticated || evidence == candidateLoginFinishedNotSent || evidence == candidateLoginFinishedSuperseded
+		switch evidence {
+		case candidateLoginFinishedAuthenticated, candidateLoginFinishedNotSent, candidateLoginFinishedSuperseded,
+			candidateLoginFinishedUnconfirmed, candidateLoginFinishedRequestFailed:
+			return true
+		}
 	case accountLoginVerifiedCleared:
 		switch evidence {
-		case candidateLoginClearedFailed, candidateLoginClearedUnknown, candidateLoginClearedReadDenied, candidateLoginClearedUnconfirmed,
-			candidateLoginClearedLoginPage, candidateLoginClearedInterrupted:
+		case candidateLoginClearedFailed, candidateLoginClearedUnknown, candidateLoginClearedValidityUnknown, candidateLoginClearedReadDenied,
+			candidateLoginClearedUnconfirmed, candidateLoginClearedLoginPage, candidateLoginClearedInterrupted:
 			return true
 		}
 	}
@@ -297,15 +313,24 @@ func (r *productTargetRegistry) finishCandidateLogin(targetID, label, ref, finis
 	return r.closeCandidateLoginLocked(targetID, label, ref, finished, cleared)
 }
 
-// candidateSelectedLoginCapture는 선택 실행 하나의 학습 로그인 결과(E② 영수증 근거, 서버 훅)와 재현 관찰을 모아 예약을 어떻게
-// 닫을지 정한다. 훅은 실행 시작의 학습 로그인 바로 뒤 한 번 불린다(권한 재확인 실패로 실행이 멈춰도 송신 여부가 남음).
+// candidateSelectedLoginCapture는 선택 실행 하나의 학습 로그인 결과(E② 영수증 근거, 서버 훅)와 실행기의 멈춤 사유·인증 대조
+// 결과를 모아 예약을 어떻게 닫을지 정한다. 훅은 실행 시작의 학습 로그인 바로 뒤 한 번 불린다(권한 재확인 실패로 실행이 멈춰도 송신 여부가 남음).
 type candidateSelectedLoginCapture struct {
-	mu           sync.Mutex
-	reported     bool
-	outcome      server.E2HTTPSelectedLoginOutcome
-	observations []candidateverify.StoredObservationV2
-	// firstRead는 실행기가 첫 인증 읽기 뒤 남은 행동을 멈춘 사유다(server.CandidateFirstRead*). 비면 멈추지 않았다.
+	mu       sync.Mutex
+	reported bool
+	outcome  server.E2HTTPSelectedLoginOutcome
+	// firstRead는 실행기가 첫 인증 읽기 뒤 멈춘 사유이거나 대조 미성립 종료 사유다(server.CandidateFirstRead*·
+	// server.CandidateAuthContrastMissing). 비면 그런 종료가 아니다.
 	firstRead string
+	// authCheck는 실행기의 인증 대조 결과다(학습 로그인 실행, 실행기가 끝날 때 한 번).
+	authCheck server.CandidateAuthCheck
+}
+
+// checked는 실행기의 인증 대조 결과를 남긴다(server.FirstDiagnosisHTTPHooks.SelectedAuthCheck).
+func (c *candidateSelectedLoginCapture) checked(check server.CandidateAuthCheck) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.authCheck = check
 }
 
 // refused는 실행기가 첫 인증 읽기에서 멈춘 사유를 남긴다(실행 오류에서 꺼냄).
@@ -326,19 +351,15 @@ func (c *candidateSelectedLoginCapture) record(o server.E2HTTPSelectedLoginOutco
 	c.reported, c.outcome = true, o
 }
 
-func (c *candidateSelectedLoginCapture) done(observations []candidateverify.StoredObservationV2) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.observations = append([]candidateverify.StoredObservationV2(nil), observations...)
-}
-
-// classify는 예약을 닫을 결과다: finished(verified 유지) 또는 cleared(verified 해제 사유) 하나다(팀 결정 2026-11-27).
-//   - 로그인 POST 미전송이 결과 훅으로 확인됐을 때만(not_sent) 유지한다. 훅 자체가 없으면 송신 여부 불명이므로 해제한다.
-//   - 보낸 뒤 분명한 실패(400 이상·로그인 화면·세션 없음)면 candidate_login_failed, 결과 불명이면 candidate_login_result_unknown.
-//   - 로그인 뒤 이 계정의 첫 인증 읽기(가장 앞선 재현·대조 관찰)가 401·403이면 candidate_first_read_denied, 그 읽기가 학습 방법의
-//     로그인 화면으로 돌아왔으면 candidate_first_read_login_page, 그 읽기를 끝까지 받지 못했거나 인증을 확인할 수 없으면
-//     candidate_auth_unconfirmed다(확신이 없으면 해제). 실행기가 첫 읽기에서 멈췄으면 그 사유를 그대로 쓴다.
-func (c *candidateSelectedLoginCapture) classify(accountRef string) (string, string) {
+// classify는 예약을 닫을 결과다: finished(verified 유지) 또는 cleared(verified 해제·보류 사유) 하나다(계약 §5-1 표, 2026-12-04
+// G13 3·4 팀 결정).
+//   - 로그인 POST 미전송이 결과 훅으로 확인됐을 때만(not_sent) 유지한다. 훅 자체가 없으면 송신 여부 불명이므로 보류한다.
+//   - 로그인 POST가 실패 신호(로그인 화면 재등장·로그인 경로 리다이렉트·401)면 해제, 5xx·408·429면 이번 요청 실패로 유지,
+//     다른 4xx·세션 없음이면 유효성 불명으로 보류, 송신 결과 불명이면 보류한다.
+//   - 세션을 받은 로그인은 대조가 섰으면(authenticated_contrast) 유지한다. 대조 전 첫 읽기가 로그인 화면 경로로
+//     리다이렉트됐으면(§4 login_form) 해제, 첫 읽기가 로그인 화면(200)이거나 승인 관찰을 다 받고도 대조가 서지 않았으면 인증
+//     미확인으로 유지한다. 그 밖(첫 읽기 확인 불가, 실행이 승인 관찰을 다 받기 전에 끊김)은 지금처럼 해제한다.
+func (c *candidateSelectedLoginCapture) classify() (string, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.reported {
@@ -350,34 +371,29 @@ func (c *candidateSelectedLoginCapture) classify(accountRef string) (string, str
 	switch c.outcome.Result {
 	case server.E2HTTPAuthAuthenticated:
 	case server.E2HTTPAuthLoginFailed, server.E2HTTPAuthSessionNotFound:
-		return "", candidateLoginClearedFailed
+		return candidateLoginFailureClose(c.outcome)
 	default:
 		return "", candidateLoginClearedUnknown
 	}
+	if c.authCheck.Contrast {
+		return candidateLoginFinishedAuthenticated, ""
+	}
 	switch c.firstRead {
-	case server.CandidateFirstReadDenied:
-		return "", candidateLoginClearedReadDenied
-	case server.CandidateFirstReadLoginPage:
-		return "", candidateLoginClearedLoginPage
-	case "":
-	default:
-		return "", candidateLoginClearedUnconfirmed
+	case server.CandidateFirstReadLoginRedirect:
+		return "", candidateLoginClearedFailed
+	case server.CandidateFirstReadLoginPage, server.CandidateAuthContrastMissing:
+		return candidateLoginFinishedUnconfirmed, ""
 	}
-	var first *e2proxy.HTTPObservation
-	for i := range c.observations {
-		o := &c.observations[i].Source.Observation
-		if o.RequestAccountRef != accountRef {
-			continue
-		}
-		if first == nil || o.Sequence < first.Sequence {
-			first = o
-		}
-	}
+	return "", candidateLoginClearedUnconfirmed
+}
+
+// candidateLoginFailureClose는 세션을 받지 못한 로그인 POST의 예약 종료다(계약 §5-1 표의 해제·유지·보류).
+func candidateLoginFailureClose(o server.E2HTTPSelectedLoginOutcome) (string, string) {
 	switch {
-	case first == nil || !first.ResponseComplete || first.StatusCode == 0:
-		return "", candidateLoginClearedUnconfirmed
-	case first.StatusCode == http.StatusUnauthorized || first.StatusCode == http.StatusForbidden:
-		return "", candidateLoginClearedReadDenied
+	case o.LoginFormReturned || o.Status == http.StatusUnauthorized:
+		return "", candidateLoginClearedFailed
+	case o.Status >= http.StatusInternalServerError || o.Status == http.StatusRequestTimeout || o.Status == http.StatusTooManyRequests:
+		return candidateLoginFinishedRequestFailed, ""
 	}
-	return candidateLoginFinishedAuthenticated, ""
+	return "", candidateLoginClearedValidityUnknown
 }
