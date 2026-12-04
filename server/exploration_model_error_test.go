@@ -1,10 +1,12 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/llmpolicy"
 )
 
 // 제품의 모델 호출은 첫 진단 모델 예산을 거치므로, 예산 한도가 아닌 실패(429·5xx·보내기 전 거부)도 오류에
@@ -21,6 +23,22 @@ func TestExplorationPipelineModelCallFailureThroughBudgetIsPartialNotFailure(t *
 	result, err := server.RunExplorationPipeline(t.Context(), task, o)
 	if err != nil || result.Status != "PARTIAL" || result.Reason != "model_error" || !result.Charge.Known {
 		t.Fatalf("model call failure ended exploration as a failure: err=%v status=%s reason=%s charge=%+v", err, result.Status, result.Reason, result.Charge)
+	}
+}
+
+// 다시 보내기를 다 쓰고 시간 상한에 끊긴 모델 호출로 끝난 탐색은 model_timeout이다(사용자 2026-12-03: 12/3 crAPI 탐색이
+// 120초 시간 초과 4번으로 끝났는데 끝 사유가 model_error 하나라 응답 오류와 갈리지 않았다). 진단은 그대로 이어진다.
+func TestExplorationPipelineModelTimeoutIsSeparateFromModelError(t *testing.T) {
+	server, task, o, _, _, _, p := pipelineFixture(t)
+	budget, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 4, InputTokens: 4 * 65536, OutputTokens: 512}, 65536, 128, func(diagnosisprep.ModelUsage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.firstModelBudget = budget
+	p.failure = errors.Join(fmt.Errorf("owned synthetic provider failure: %w", ErrFirstDiagnosisModelBudget), llmpolicy.ErrOpenRouterModelTimeout)
+	result, err := server.RunExplorationPipeline(t.Context(), task, o)
+	if err != nil || result.Status != "PARTIAL" || result.Reason != "model_timeout" || !result.Charge.Known {
+		t.Fatalf("model timeout: err=%v status=%s reason=%s charge=%+v", err, result.Status, result.Reason, result.Charge)
 	}
 }
 

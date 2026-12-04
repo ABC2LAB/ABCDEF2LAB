@@ -950,18 +950,20 @@ func shortPasswordAccountCase(t *testing.T, mode string, sent bool) {
 }
 
 // 모델 직접 로그인 회차의 진단 단계: E②가 모델 요청마다 로그인 시도를 판정한다(계약 docs/contracts/model-login-attempts.md).
-// 틀린 로그인은 실패로 세고, 맞는 로그인은 세션 없는 막힘과 세션 열림이 같은 URL에서 대조될 때만 성공이다. 성공한 세션은
-// 세션 저장소에 묶여(확정 단계 계정 결속) 계정 귀속에 쓰이고, 같은 아이디로 세 번 연달아 실패하면 네 번째는 대상에 나가지
-// 않는다. 기록 파일에는 비밀번호·세션 값이 없다.
+// 등록 아이디에 등록 안 된 비밀번호를 실은 로그인은 대상에 나가지 않고 실패로도 세지 않는다(2026-12-03). 맞는 로그인은
+// 세션 없는 막힘과 세션 열림이 같은 URL에서 대조될 때만 성공이다. 성공한 세션은 세션 저장소에 묶여(확정 단계 계정 결속) 계정
+// 귀속에 쓰이고, 대상이 등록 쌍을 세 번 연달아 거부하면 네 번째는 대상에 나가지 않는다. 기록 파일에는 비밀번호·세션 값이 없다.
 func TestE2HTTPModelLoginAttemptsThroughE2(t *testing.T) {
 	const token = "model-login-session-77aa"
 	var posts atomic.Int64
+	// reject는 대상이 등록 쌍도 거부하게 한다(대상 쪽 비밀번호가 바뀐 경우처럼). 연속 실패 상한은 이 실패로 본다.
+	var reject atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "POST" && r.URL.Path == "/read/login":
 			posts.Add(1)
 			_ = r.ParseForm()
-			if r.PostForm.Get("email") != "tester@owned.test" || r.PostForm.Get("password") != "seeded-pass-88ff" {
+			if reject.Load() || r.PostForm.Get("email") != "tester@owned.test" || r.PostForm.Get("password") != "seeded-pass-88ff" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -1042,8 +1044,9 @@ func TestE2HTTPModelLoginAttemptsThroughE2(t *testing.T) {
 		t.Fatalf("세션 없는 GET: %d %v", status, err)
 	}
 	for i := 0; i < 2; i++ {
-		if status, receipt, err := send("POST", "/read/login", wrong, ""); err != nil || status != http.StatusUnauthorized {
-			t.Fatalf("틀린 로그인 %d: %d %v %+v", i, status, err, receipt)
+		before := posts.Load()
+		if _, receipt, err := send("POST", "/read/login", wrong, ""); err == nil || receipt.Reason != e2proxy.PolicyDenied || posts.Load() != before {
+			t.Fatalf("등록 안 된 비밀번호 로그인 %d을 보냄: %v %+v", i, err, receipt)
 		}
 	}
 	if status, _, err := send("POST", "/read/login", right, ""); err != nil || status != http.StatusFound {
@@ -1072,8 +1075,11 @@ func TestE2HTTPModelLoginAttemptsThroughE2(t *testing.T) {
 	if h, err := store.BoundSession(lease.Execution.Snapshot().Scope.RunRef, "tester-a", ref); err != nil || h.Get("Cookie") != "session="+token {
 		t.Fatalf("결속 세션: %v %v", h, err)
 	}
+	reject.Store(true)
 	for i := 0; i < 3; i++ {
-		send("POST", "/read/login", wrong, "")
+		if status, _, err := send("POST", "/read/login", right, ""); err != nil || status != http.StatusUnauthorized {
+			t.Fatalf("대상이 거부한 등록 쌍 %d: %d %v", i, status, err)
+		}
 	}
 	before := posts.Load()
 	_, refusedReceipt, err := send("POST", "/read/login", right, "")
@@ -1090,7 +1096,7 @@ func TestE2HTTPModelLoginAttemptsThroughE2(t *testing.T) {
 		}
 		judged = append(judged, fmt.Sprintf("%s %s %s %s %d", o.Method, o.LoginAttempt.Account, o.LoginAttempt.Outcome, o.LoginAttempt.Refusal, o.LoginAttempt.ConsecutiveFailures))
 	}
-	wantJudged := []string{"GET -", "POST tester-a failed  1", "POST tester-a failed  2", "POST tester-a unconfirmed  2", "GET -",
+	wantJudged := []string{"GET -", "POST tester-a not_sent login_password_unregistered 0", "POST tester-a not_sent login_password_unregistered 0", "POST tester-a unconfirmed  0", "GET -",
 		"POST tester-a failed  1", "POST tester-a failed  2", "POST tester-a failed  3", "POST tester-a not_sent login_attempts_exhausted 3"}
 	if strings.Join(judged, "|") != strings.Join(wantJudged, "|") {
 		t.Fatalf("관찰의 로그인 판정:\n got %q\nwant %q", judged, wantJudged)

@@ -130,7 +130,7 @@ func hostE3Events(scope transmit.Scope) (e3contract.RunBinding, e2proxy.Event, e
 
 func TestHostVerifiedE3ResultUsesCurrentHead(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestHostVerifiedE3RejectsTamperAndChangedIntentBinding(t *testing.T) {
 	for _, name := range []string{"truncated_tail", "changed_account"} {
 		t.Run(name, func(t *testing.T) {
 			host, _, scope := fixture(t)
-			session, err := host.Open(t.Context(), scope, "revision-host")
+			session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,7 +220,7 @@ func TestHostVerifiedE3RejectsTamperAndChangedIntentBinding(t *testing.T) {
 
 func TestHostUnfinishedSendCannotSealOrRecover(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestHostUnfinishedSendCannotSealOrRecover(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-after-unfinished"
-	if _, err := host.Open(t.Context(), next, "revision-host"); err == nil {
+	if _, err := host.Open(t.Context(), next, "revision-host", testProofLimit); err == nil {
 		t.Fatal("미완료 송신 뒤 새 실행 허용")
 	}
 }
@@ -253,7 +253,7 @@ func TestHostRejectsUnmatchedOrForgedResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, _, scope := fixture(t)
-			session, err := host.Open(t.Context(), scope, "revision-host")
+			session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -284,7 +284,7 @@ func TestHostInterruptedRecoveryRejectsEpochAndMirrorRollback(t *testing.T) {
 	for _, change := range []string{"epoch", "head", "mirror", "journal"} {
 		t.Run(change, func(t *testing.T) {
 			host, pool, scope := fixture(t)
-			session, err := host.Open(t.Context(), scope, "revision-host")
+			session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +328,7 @@ func TestHostInterruptedRecoveryRejectsEpochAndMirrorRollback(t *testing.T) {
 
 func TestHostRecoverySkipsActiveRunBeforeStoreScan(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestHostRecoverySkipsActiveRunBeforeStoreScan(t *testing.T) {
 
 func TestHostRestartRecoversVerifiedInterruptedRun(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestHostRestartRecoversVerifiedInterruptedRun(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-after-host-restart"
-	later, err := restarted.Open(t.Context(), next, "revision-host")
+	later, err := restarted.Open(t.Context(), next, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal("재기동 뒤 다음 회차 거부", err)
 	}
@@ -408,7 +408,7 @@ func TestHostRestartRecoversVerifiedInterruptedRun(t *testing.T) {
 
 func TestHostSealRacesNewSendIntent(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestHostSealRacesNewSendIntent(t *testing.T) {
 
 func TestHostPublishesCurrentAndRejectsRollback(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,14 +451,14 @@ func TestHostPublishesCurrentAndRejectsRollback(t *testing.T) {
 	if host.CheckRestoredHeads(t.Context()) == nil {
 		t.Fatal("DB head rollback 허용")
 	}
-	if _, err := host.Open(t.Context(), transmit.Scope{RunRef: "run-later", TaskRef: scope.TaskRef, CaseRef: scope.CaseRef, ResetRef: scope.ResetRef, PolicyRef: scope.PolicyRef}, "revision-host"); err == nil {
+	if _, err := host.Open(t.Context(), transmit.Scope{RunRef: "run-later", TaskRef: scope.TaskRef, CaseRef: scope.CaseRef, ResetRef: scope.ResetRef, PolicyRef: scope.PolicyRef}, "revision-host", testProofLimit); err == nil {
 		t.Fatal("rollback 뒤 새 실행 허용")
 	}
 }
 
 func TestHostRejectsMissingJournalForStoredHead(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,14 +475,14 @@ func TestHostRejectsMissingJournalForStoredHead(t *testing.T) {
 	if host.CheckRestoredHeads(t.Context()) == nil {
 		t.Fatal("DB head가 남았는데 저널이 없는 상태를 수용")
 	}
-	if _, err := host.Open(t.Context(), transmit.Scope{RunRef: "run-later", TaskRef: scope.TaskRef, CaseRef: scope.CaseRef, ResetRef: scope.ResetRef, PolicyRef: scope.PolicyRef}, "revision-host"); err == nil {
+	if _, err := host.Open(t.Context(), transmit.Scope{RunRef: "run-later", TaskRef: scope.TaskRef, CaseRef: scope.CaseRef, ResetRef: scope.ResetRef, PolicyRef: scope.PolicyRef}, "revision-host", testProofLimit); err == nil {
 		t.Fatal("저널 누락 뒤 새 실행 허용")
 	}
 }
 
 func TestHostBindingAndAbortFailClosed(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,14 +504,14 @@ func TestHostBindingAndAbortFailClosed(t *testing.T) {
 	if host.CheckRestoredHeads(t.Context()) == nil || host.CheckEpoch(context.Background(), pool) != nil {
 		t.Fatal("미봉인 head를 새 실행 권위로 수용")
 	}
-	if _, err := host.Open(t.Context(), scope, "revision-host"); err == nil {
+	if _, err := host.Open(t.Context(), scope, "revision-host", testProofLimit); err == nil {
 		t.Fatal("중단한 run 재사용 허용")
 	}
 }
 
 func TestHostConfirmedPreparationFailureSealsBeforeNextRun(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func TestHostConfirmedPreparationFailureSealsBeforeNextRun(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-after-preparation-failure"
-	if _, err := host.Open(t.Context(), next, "revision-host"); err == nil {
+	if _, err := host.Open(t.Context(), next, "revision-host", testProofLimit); err == nil {
 		t.Fatal("준비 실행 마감 전에 다음 회차가 열림")
 	}
 	// 실행 소유자가 Stop·drain을 확인한 뒤에만 Seal ACK를 보낸다.
@@ -532,7 +532,7 @@ func TestHostConfirmedPreparationFailureSealsBeforeNextRun(t *testing.T) {
 	if err := host.CheckRestoredHeads(t.Context()); err != nil {
 		t.Fatal("준비 실패의 봉인된 저널을 검증하지 못함", err)
 	}
-	later, err := host.Open(t.Context(), next, "revision-host")
+	later, err := host.Open(t.Context(), next, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal("마감이 확인된 준비 실패 뒤 다음 회차가 막힘", err)
 	}
@@ -543,7 +543,7 @@ func TestHostConfirmedPreparationFailureSealsBeforeNextRun(t *testing.T) {
 
 func TestHostEpochChangePoisonsCurrentSession(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,7 @@ func TestHostRecorderWithActualE2SyntheticHTTP(t *testing.T) {
 		_, _ = w.Write([]byte("synthetic response"))
 	}))
 	defer target.Close()
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

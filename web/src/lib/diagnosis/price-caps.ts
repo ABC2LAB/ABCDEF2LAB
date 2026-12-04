@@ -145,3 +145,30 @@ export function priceCapsNotes(c: PriceCaps): PriceCapsNote[] {
   }
   return notes;
 }
+
+/** 보고서 머리의 단가 상한 한 줄(사용자 12/03 — 토큰 밑에 간단히). 자세한 글(priceCapsNotes)은 마우스 글로 둔다. */
+export type PriceCapsBrief = {
+  /** 상한 값 — 입력 · 출력(100만 토큰당 USD) */
+  input: string;
+  output: string;
+  /** 눈에 띄게 둘 것(설치 상한을 씀 · 빠진 제공자 수). 없으면 null */
+  warn: string | null;
+  /** 마우스 글: 안내 글 전체를 줄마다 */
+  detail: string;
+};
+
+export function priceCapsBrief(c: PriceCaps): PriceCapsBrief {
+  const excluded = c.providers.filter((p) => p.status === "over_cap" || p.status === "not_offered").length;
+  const warn = [
+    c.source === "install_fallback" ? "설치 때 상한 사용" : null,
+    excluded ? `제공자 ${excluded}곳 빠짐` : null,
+  ].filter(Boolean);
+  return {
+    input: usdPerMillion(c.input),
+    output: usdPerMillion(c.output),
+    warn: warn.length ? warn.join(" · ") : null,
+    detail: priceCapsNotes(c)
+      .map((n) => n.text)
+      .join("\n"),
+  };
+}

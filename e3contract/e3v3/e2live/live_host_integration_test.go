@@ -79,7 +79,7 @@ func liveHostFixture(t *testing.T) (*e2host.Session, transmit.Scope) {
 	}
 	scope := transmit.Scope{RunRef: "run-live", TaskRef: "task-live", CaseRef: "case-live",
 		ResetRef: "reset-live", PolicyRef: "policy-live"}
-	session, err := host.Open(t.Context(), scope, "revision-live")
+	session, err := host.Open(t.Context(), scope, "revision-live", e2host.MaxProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

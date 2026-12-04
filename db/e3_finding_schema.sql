@@ -150,6 +150,8 @@ CREATE TABLE IF NOT EXISTS e3_seal_checks (
  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  UNIQUE(task_id, run_ref)
 );
+-- check_limit은 그 회차 E② Host 근거 상한(실행 요청 수 N + E③ 확정 단계 최대치, 2026-12-04)이다. 그 전 기록은 NULL(상한 128).
+ALTER TABLE e3_seal_checks ADD COLUMN IF NOT EXISTS check_limit INTEGER CHECK (check_limit IS NULL OR check_limit BETWEEN 1 AND 4096);
 DROP TRIGGER IF EXISTS trg_e3_seal_check_immutable ON e3_seal_checks;
 CREATE TRIGGER trg_e3_seal_check_immutable BEFORE UPDATE OR DELETE ON e3_seal_checks
  FOR EACH ROW EXECUTE FUNCTION guard_e3_immutable();

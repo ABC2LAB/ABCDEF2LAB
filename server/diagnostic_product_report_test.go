@@ -154,7 +154,7 @@ func TestDiagnosticReportShowsUnconfirmedAndFailedEvidenceSeals(t *testing.T) {
 			task := productListTask(t, pg)
 			storeProductVerdictKind(t, pg, task, "document", "revision-1", oracle.Confirmed)
 			if tc.failedSeal {
-				record := db.SealCheckRecord{TaskID: task, RunRef: "product-run-list",
+				record := db.SealCheckRecord{Limit: 128, TaskID: task, RunRef: "product-run-list",
 					Head:   db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 20, MAC: strings.Repeat("e", 64)},
 					Checks: []db.SealCheck{{Sequence: 12, MAC: strings.Repeat("c", 64), Included: false}}}
 				if err := pg.RecordSealCheck(t.Context(), record); err != nil {
