@@ -148,6 +148,7 @@ func executionModelUsage(usage, baseline llmpolicy.OpenRouterUsage) llmpolicy.Op
 	usage.ReservedOutputTokens -= baseline.ReservedOutputTokens
 	usage.ReservedCostMicros -= baseline.ReservedCostMicros
 	usage.InputTokens -= baseline.InputTokens
+	usage.CacheReadInputTokens -= baseline.CacheReadInputTokens // 캐시 읽기는 입력의 일부다: 같이 빼야 입력보다 커지지 않는다(#1128 리뷰)
 	usage.OutputTokens -= baseline.OutputTokens
 	usage.CostMicros -= baseline.CostMicros
 	usage.LatencyMillis -= baseline.LatencyMillis
