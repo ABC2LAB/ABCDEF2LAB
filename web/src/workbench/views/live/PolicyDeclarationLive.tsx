@@ -226,7 +226,8 @@ function TypeEditor({
               onChange={(e) => onChange({ ...t, ownerOnlyFields: splitFields(e.target.value) })}
             />
           </Field>
-          <h3>시험 객체 생성</h3>
+          {/* 소유자 칸을 적으면 생성 칸을 비워 읽기 비교만 할 수 있다(#1077 경준 리뷰: 생성 칸이 그대로 보여 헷갈림) */}
+          <h3>시험 객체 생성{t.read.ownerPath ? " (읽기 비교만이면 비워 두세요)" : ""}</h3>
           <Field label="생성 경로" issues={f("create.path")} warnings={w("create.path")}>
             <input
               className={cx(s.inp, s.mono, s["w-path"])}
