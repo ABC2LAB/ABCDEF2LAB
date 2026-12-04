@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/server"
 )
@@ -42,5 +43,41 @@ func TestAccessReviewCancelRuntimeGuards(t *testing.T) {
 	}
 	if state, _ := accessReviewFailure(t.Context()); state != "failed" {
 		t.Fatalf("other error: %s", state)
+	}
+}
+
+// 확정 실행이 끝난 뒤 완료 기록 전에 운영자 취소가 들어오면 완료 판정을 쓰지 않는다. 마감은 운영자 취소 표시로 step 3
+// cancelled·user_cancelled가 되고 판정이 없다(#1079 재상 리뷰, 계약 selected-access-review §4-2 경합 줄).
+func TestAccessReviewCancelBeforeCompletionRecordsNoVerdict(t *testing.T) {
+	b := &urlPreparationRuntime{}
+	writes := 0
+	write := func() error { writes++; return nil }
+	operator, cancelOperator := context.WithCancelCause(t.Context())
+	cancelOperator(errAccessReviewUserCancelled)
+	if err := b.recordAccessReviewCompletion(operator, write); err == nil || writes != 0 {
+		t.Fatalf("취소 뒤 완료 판정을 씀: err=%v writes=%d", err, writes)
+	}
+	if state, reason := accessReviewFailure(operator); state != "cancelled" || reason != server.AccessReviewReasonUserCancelled {
+		t.Fatalf("취소 뒤 마감: %s %s", state, reason)
+	}
+	// 취소가 없으면 한 번 쓴다. 쓰기 실패는 완료로 답하지 않는다.
+	if err := b.recordAccessReviewCompletion(t.Context(), write); err != nil || writes != 1 {
+		t.Fatalf("완료 기록: err=%v writes=%d", err, writes)
+	}
+	if err := b.recordAccessReviewCompletion(t.Context(), func() error { return errPreparation }); err == nil {
+		t.Fatal("완료 기록 실패를 성공으로 답함")
+	}
+	// 취소가 잠금을 쥔 동안에는 완료 기록이 기다린다(같은 잠금으로 순서를 정함).
+	b.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- b.recordAccessReviewCompletion(t.Context(), write) }()
+	select {
+	case <-done:
+		t.Fatal("취소가 잠금을 쥔 동안 완료 기록이 진행됨")
+	case <-time.After(50 * time.Millisecond):
+	}
+	b.mu.Unlock()
+	if err := <-done; err != nil || writes != 2 {
+		t.Fatalf("잠금 뒤 완료 기록: err=%v writes=%d", err, writes)
 	}
 }
