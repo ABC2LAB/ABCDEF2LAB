@@ -30,7 +30,7 @@ import {
   diagnosticOutcomeLabels,
   summarizeDiagnosticEntries,
 } from "@/lib/diagnosis/diagnostic-results";
-import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import { generateRemediation, type RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel, type SeverityLevel } from "@/lib/diagnosis/severity";
 
 import type { SevKey } from "../../data/findings";
@@ -63,7 +63,7 @@ import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
 import { runDurationMissingWhy, runDurationSec, runStartMissingWhy } from "../../live/runTiming";
 import type { SavedApproval } from "../../live/savedApprovals";
 import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
-import { factText, URL_ENDED_STATES, type UrlState, urlOutcomeText, urlStateText } from "../../live/urlMap";
+import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
@@ -79,7 +79,7 @@ import { AssetGraphTab } from "./coverageGraphView";
 import { DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
-import { PriceCapsNotice } from "./PriceCapsNotice";
+import { PriceCapsLine } from "./PriceCapsLine";
 import { ProductVerdictReport, productConfirmationSummary, useProductVerdicts } from "./productVerdictViews";
 import { useReportFollowup } from "./remediationFollowupView";
 import { ReportReadError } from "./runRows";
@@ -95,7 +95,9 @@ import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
+  HeadTimeLeft,
   reasonText,
+  runTimeTicking,
   UrlFacts,
   UrlHead,
   UrlNotices,
@@ -191,6 +193,12 @@ export function UnfollowedActiveRuns() {
       </div>
     </div>
   );
+}
+
+/** 계획 목록에서 그 의도의 순서(1부터). 목록에 없으면 undefined */
+export function planNoOf(plan: readonly { id: number }[] | undefined, id: number): number | undefined {
+  const at = plan ? plan.findIndex((p) => p.id === id) : -1;
+  return at < 0 ? undefined : at + 1;
 }
 
 export function Outcome({ o, short = false }: { o: DiagnosticOutcome; short?: boolean }) {
@@ -765,6 +773,8 @@ export function UrlLiveLive() {
     openInsp();
   };
   const planTitle = (id: number) => flow?.plan?.find((p) => p.id === id)?.title;
+  // 계획 목록에서의 순서(1부터, 서버가 의도 번호 순으로 준다 — 새 계획은 뒤에 붙어 앞 번호가 안 바뀐다)
+  const planNo = (id: number) => planNoOf(flow?.plan, id);
   // 끝난 점검의 발견: 결과 저장이 확인된 task 의 저장 판정 결과 (보고서와 같은 자료)
   const savedTask = g.reportReadable && job?.task_id ? job.task_id : null;
   const saved = usePoll(() => fetchRemediation(savedTask as string), [savedTask], {
@@ -819,10 +829,9 @@ export function UrlLiveLive() {
   // 결과 저장이 확인되면 따로 두던 완료 카드('점검을 마쳤습니다 [보고서 보기]')를 이 카드에 합친다(같은 말이 두 번 나와서)
   let nowK: ReactNode;
   let taskText: ReactNode = nowText;
-  let doneSub: string | null = null;
   // completed 는 마감 · 저장 확인이지 전부 검사했다는 뜻이 아니다(run-outcome-states.md §4). 일부 완료 · 검사 안 함은
-  // '마쳤습니다' · 완료 톤으로 보이지 않게 하고, 실행 결과 한 줄(urlOutcomeText)을 카드에 같이 둔다
-  const outcomeText = urlOutcomeText(job);
+  // '마쳤습니다' · 완료 톤으로 보이지 않게 한다. 카드 밑의 실행 결과 한 줄('점검 완료 · 결과 저장 확인 · 일부 완료 · 남은
+  // 작업 n …')은 뺐다(사용자 12/03) — 같은 내용은 대시보드 상세(jobSummary)에 있다
   const shortfall = job.state === "completed" && (job.outcome === "partial" || job.outcome === "no_intents");
   let completedText = "점검을 마쳤습니다";
   if (shortfall)
@@ -858,9 +867,7 @@ export function UrlLiveLive() {
   }
   if (g.reportReadable) {
     taskText = job.state === "completed" ? completedText : "점검을 종료했습니다";
-    doneSub = `${urlStateText(job.state)} · 결과 저장 확인`;
   }
-  if (outcomeText) doneSub = doneSub ? `${doneSub} · ${outcomeText}` : outcomeText;
 
   // 카드 밑 상태 안내: 끝났는데 결과 저장을 확인하지 못함 · 결과 불명 · 시작 전
   let stateNote: ReactNode = null;
@@ -947,6 +954,8 @@ export function UrlLiveLive() {
             <InspOpenButton>진행 요약</InspOpenButton>
           </>
         }
+        // 남은 시간은 [일시정지] [종료] 밑(단계 줄 오른쪽 끝)에 — 셀 수 있는 회차만(사용자 12/02)
+        phaseActs={runTimeTicking(job) ? <HeadTimeLeft job={job} /> : undefined}
       />
       <div className={s.vb}>
         <div className={s.vm}>
@@ -964,8 +973,6 @@ export function UrlLiveLive() {
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}
-          {/* 끝난 점검의 단가 상한 안내(v4 제품 점검): '결과 불명'이 단가 상한 때문이면 어느 제공자가 왜 빠졌는지 */}
-          {ended && job.task_id ? <PriceCapsNotice taskId={String(job.task_id)} ready={g.reportReadable} /> : null}
           {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 심화 점검 · 발견 후보 · 확인 필요),
               작업 합계 토큰. 계획 단계 목록은 두지 않는다(사용자 11/17 '계획 접기 빼기' — 완료 수만 숫자 칸에).
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
@@ -978,7 +985,15 @@ export function UrlLiveLive() {
                 <div className={s["lcard-h"]}>
                   <div className={s["lcard-now"]} aria-live="polite">
                     {nowK}
-                    <span id="lTask">{taskText}</span>
+                    {/* 지금 하는 일은 한 줄만(사용자 12/02): 계획 제목은 모델이 쓴 글이라 문장이 길 수 있다 — 넘치면 줄이고
+                        전체 글은 마우스를 올리면 보인다 */}
+                    <span
+                      id="lTask"
+                      className={s["lcard-task"]}
+                      title={typeof taskText === "string" ? taskText : undefined}
+                    >
+                      {taskText}
+                    </span>
                   </div>
                   {g.reportReadable ? (
                     <button className={cx(s.btn, s.pri)} type="button" onClick={() => goTo("report")}>
@@ -988,7 +1003,6 @@ export function UrlLiveLive() {
                   ) : null}
                 </div>
               ) : null}
-              {doneSub ? <div className={s["lcard-sub"]}>{doneSub}</div> : null}
               {stats.length ? (
                 <div className={cx(s.meters, stats.length === 3 && s.m3)} id="lMeta">
                   {stats.map((x) => (
@@ -1035,6 +1049,7 @@ export function UrlLiveLive() {
               taskId={job.task_id}
               enabled={visible}
               titleOf={(intent) => planTitle(Number(intent))}
+              noOf={(intent) => planNo(Number(intent))}
             />
           ) : null}
         </div>
@@ -1345,11 +1360,14 @@ export function FindingDetail({
   onReload,
   onOpen,
   verify = false,
+  onFixSaved,
 }: {
   e: RemediationEntry | undefined;
   host: string | null;
   taskId: string;
   onReload: () => void;
+  /** 있으면 상태 카드에 '이행점검 · 조치 저장' 줄을 둔다(보고서만 — 끝난 점검의 취약점). 저장 뒤 조치 자료 · 이행점검을 다시 읽는다 */
+  onFixSaved?: () => void;
   /** 있으면 머리 딱지 줄 오른쪽 끝(패널 열고 닫기 버튼 밑)에 '상세 보기' — 이 발견의 상세 페이지를 연다 (보고서) */
   onOpen?: (e: RemediationEntry) => void;
   /** 선택 검증 칸을 둘지(보고서만 — 검증은 정상 종료된 점검에서만 된다) */
@@ -1392,7 +1410,7 @@ export function FindingDetail({
           줄마다 구분선 · 값은 오른쪽), 그 아래 AI 분석 · 재현 절차 · 보안 조치 · AI 프롬프트 · 기술 정보 카드.
           ARTEX 와 달리 위험도 · 처리 상태를 여기서 바꾸지 않는다 — 판정은 저장된 E③ 근거만 따른다(절대규칙 3 · 5) */}
       <div className={s.fdet}>
-        <StatusCard e={e} />
+        <StatusCard e={e} save={onFixSaved ? { taskId, onSaved: onFixSaved } : undefined} />
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
@@ -1419,11 +1437,90 @@ export function FindingDetail({
   );
 }
 
+/** 조치 저장에 필요한 것: 어느 점검인지와, 저장한 뒤(또는 근거가 바뀌어 거절된 뒤) 조치 자료 · 이행점검을 다시 읽는 일 */
+type FixSave = { taskId: string; onSaved: () => void };
+
+/** 조치 저장 실패 글. 409 는 그사이 근거가 바뀐 것(서버가 저장하지 않음) — 부르는 쪽이 다시 읽는다 */
+export function fixSaveErrorText(cause: unknown): string {
+  if (cause instanceof ApiError) {
+    if (cause.status === 409) return "근거가 바뀌어 넣지 못했어요. 다시 읽었으니 한 번 더 눌러 주세요.";
+    if (cause.status === 401 || cause.status === 403) return "이행점검 대상에 넣을 권한이 없어요.";
+    if (cause.status) return `이행점검 대상에 넣지 못했어요 (HTTP ${cause.status}).`;
+  }
+  return "이행점검 대상에 넣지 못했어요.";
+}
+
+/**
+ * 상태 카드의 '이행점검' 줄: 이 취약점의 조치를 저장한다(POST /api/report/diagnostic/remediation — 지금 근거로 서버가 조치
+ * 자료를 만들어 남긴다). 저장된 조치가 있어야 [이행점검] 탭에 항목이 생기고, 같은 대상을 다시 점검했을 때 고쳐졌는지 견줄 수
+ * 있다(사용자 12/02: 화면에 저장하는 길이 없어 이행점검을 시작할 수 없었다). 화면 글은 '조치 저장'이 아니라 '이행점검 대상에
+ * 넣기'다 — '이행점검 · 조치 저장'은 무엇을 하는지 읽히지 않았다(사용자 12/02). 조치 내용 · 수정 프롬프트 칸은 두지 않는다
+ * (사용자 11/19) — 저장만 한다. 기술 스택 보완 입력 없이 저장 근거 그대로 보낸다.
+ */
+function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const record = e.record;
+  const saved = !!record && !record.stale;
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await generateRemediation(save.taskId, e, [], new AbortController().signal);
+      save.onSaved();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) save.onSaved();
+      if (alive.current) setError(fixSaveErrorText(cause));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+  let body: ReactNode;
+  if (saved) body = <span className={cx(s.tag, s.in)}>대상에 넣음</span>;
+  else if (!e.available) body = <span title={e.unavailable_reason}>넣을 수 없음</span>;
+  else {
+    let label = record ? "다시 넣기" : "대상에 넣기";
+    if (busy) label = "넣는 중…";
+    body = (
+      <button
+        className={cx(s.btn, s.sm)}
+        type="button"
+        disabled={busy}
+        title="이 취약점을 이행점검 대상에 넣어요. 같은 대상을 다시 점검하면 [이행점검] 탭에서 고쳐졌는지 견줄 수 있어요."
+        onClick={() => void run()}
+      >
+        {label}
+      </button>
+    );
+  }
+  return (
+    <div>
+      <dt>이행점검</dt>
+      <dd className={s["fix-save"]}>
+        {record?.stale ? <span className={s.help}>넣은 뒤 점검 근거가 바뀜</span> : null}
+        {body}
+        {error ? (
+          <span className={s.err} role="alert">
+            {error}
+          </span>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
 /**
  * 발견 상태 카드 (ARTEX 발견 상세의 상태 카드): ID · 위험도 · 판정 · 유형 · 관련 경로 · 발견 시각. 오른쪽 패널과 상세 페이지가
  * 같이 쓴다. ARTEX 와 달리 위험도 · 처리 상태를 여기서 바꾸지 않는다 — 판정은 저장된 E③ 근거만 따른다(절대규칙 3 · 5).
  */
-function StatusCard({ e, host }: { e: RemediationEntry; host?: string | null }) {
+function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | null; save?: FixSave }) {
   const o = diagnosticOutcome(e);
   return (
     <Isec t="상태">
@@ -1476,6 +1573,7 @@ function StatusCard({ e, host }: { e: RemediationEntry; host?: string | null }) 
           <dt>발견 시각</dt>
           <dd>{dateTimeOf(e.observed_at) || "—"}</dd>
         </div>
+        {save ? <FixSaveRow key={e.entry_id} e={e} save={save} /> : null}
       </dl>
     </Isec>
   );
@@ -1492,12 +1590,15 @@ export function FindingPage({
   taskId,
   onReload,
   onBack,
+  onFixSaved,
 }: {
   e: RemediationEntry;
   host: string | null;
   taskId: string;
   onReload: () => void;
   onBack: () => void;
+  /** 있으면 상태 카드에 '이행점검 · 조치 저장' 줄을 둔다 */
+  onFixSaved?: () => void;
 }) {
   const o = diagnosticOutcome(e);
   const head = useRef<HTMLHeadingElement>(null);
@@ -1535,7 +1636,7 @@ export function FindingPage({
           />
         </div>
         <aside className={s.fdet} aria-label="취약점 상태">
-          <StatusCard e={e} host={host} />
+          <StatusCard e={e} host={host} save={onFixSaved ? { taskId, onSaved: onFixSaved } : undefined} />
           {/* E③ 확정 단계 판정: 이 후보를 참조하는 제품 판정이 있을 때만(목록과 같은 표시 규칙) */}
           <VerdictDetailCard taskId={taskId} entryId={e.entry_id} />
           <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} />
@@ -1848,6 +1949,11 @@ export function UrlReportLive() {
     openInsp,
     rem.error ? undefined : rem.data?.entries,
   );
+  // 조치를 저장하면(또는 근거가 바뀌어 거절되면) 조치 자료와 이행점검 탭(항목 수)을 다시 읽는다
+  const afterFixSave = () => {
+    rem.reload();
+    fu.reload();
+  };
   const rTabs = R_TABS.filter(([k]) => k !== "approvals" || showApprovalTab(savedAp));
   const { confirmed: productConfirmed, notice: productConfirmationNotice } = productConfirmationSummary(verdicts);
   // 저장된 실행 기록(diagnosis-run)은 보고서에서 더 쓰지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
@@ -2050,17 +2156,21 @@ export function UrlReportLive() {
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
   const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다
+  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다. 그 밑에 단가 상한 한 줄
+  // (사용자 12/03 — 점검 진행 화면 위쪽 안내에서 옮김, 기록이 있는 외부 API 점검만)
   const meta = (
-    <span className={s["vh-meta-ln"]}>
-      {profile ? (
-        <span>
-          모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
-        </span>
-      ) : null}
-      {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
-      <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
-    </span>
+    <>
+      <span className={s["vh-meta-ln"]}>
+        {profile ? (
+          <span>
+            모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
+          </span>
+        ) : null}
+        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+        <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
+      </span>
+      {taskId ? <PriceCapsLine taskId={String(taskId)} ready={g.reportReadable} /> : null}
+    </>
   );
 
   return (
@@ -2092,6 +2202,7 @@ export function UrlReportLive() {
               taskId={taskId}
               onReload={rem.reload}
               onBack={() => setDetail(null)}
+              onFixSaved={afterFixSave}
             />
           </div>
         </div>
@@ -2145,7 +2256,9 @@ export function UrlReportLive() {
                     onKeyDown={onTabKey(i)}
                   >
                     {label}
-                    {k === "list" ? <span className={s.c}>{sorted.length}</span> : null}
+                    {/* 조회 실패는 0 이 아니다 — 숫자 대신 '불러오지 못함', 읽는 중이면 숫자 없이(#1097 리뷰 P2) */}
+                    {k === "list" && rem.error ? <span className={cx(s.c, s["c-fail"])}>불러오지 못함</span> : null}
+                    {k === "list" && !rem.error && rem.data ? <span className={s.c}>{sorted.length}</span> : null}
                     {k === "approvals" && savedAp.data ? (
                       <span className={s.c}>{savedAp.data.approvals.length}</span>
                     ) : null}
@@ -2221,6 +2334,7 @@ export function UrlReportLive() {
                     taskId={taskId}
                     enabled={visible}
                     titleOf={(intent) => flow?.plan?.find((p) => p.id === Number(intent))?.title}
+                    noOf={(intent) => planNoOf(flow?.plan, Number(intent))}
                   />
                 ) : null}
               </div>
@@ -2236,6 +2350,7 @@ export function UrlReportLive() {
                 taskId={taskId}
                 onReload={rem.reload}
                 verify
+                onFixSaved={afterFixSave}
                 onOpen={(e) => {
                   setDetail(e.entry_id);
                   // 좁은 화면은 상세가 서랍이라 닫아야 가운데 페이지가 보인다(넓은 화면은 페이지가 패널 자리를 쓴다)

@@ -22,6 +22,9 @@ type Ingress string
 const (
 	BrowserIngress Ingress = "browser"
 	DirectIngress  Ingress = "direct"
+	// ProgramIngress는 경계가 스스로 보내는 로그인 대조 요청(docs/contracts/model-login-attempts.md §4)의 기록 표시다. 리슨
+	// 입구가 아니라서 프록시 요청으로는 만들 수 없다(Admit은 browser·direct만 받는다).
+	ProgramIngress Ingress = "program"
 )
 
 // DestClass는 목적지 분류다(§4 dest_class).
@@ -57,6 +60,8 @@ const (
 	// 판정 대기 중(한 번에 하나).
 	ReasonLoginAttemptsExhausted   = "login_attempts_exhausted"
 	ReasonLoginVerificationPending = "login_verification_pending"
+	// ReasonLoginPasswordUnregistered는 등록 아이디에 등록 비밀번호가 아닌 값을 실은 로그인이다(판정기 loginattempt).
+	ReasonLoginPasswordUnregistered = "login_password_unregistered"
 	// 같은 브라우저 문맥에 다른 등록 계정이 로그인해 있음(계정을 바꾸려면 새 문맥, 팀 합의 2026-11-26 (나)).
 	ReasonBrowserAccountInUse = "browser_account_in_use"
 )

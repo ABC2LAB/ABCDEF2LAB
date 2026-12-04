@@ -167,6 +167,7 @@ func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *T
 				CallRef: result.Trusted.Call.CallRef, AttemptID: observation.AttemptRef, Sequence: observation.Sequence,
 			})
 			matched := err == nil && selectedVerifiedResult(result.Trusted, verified)
+			e2HTTPProofLimitReached(r.logContext(bound), lease, err, e2HTTPProofStageCandidate)
 			if !matched {
 				log.Printf("[candidate-e2] host verification unavailable: proof=%t matched=%t", err == nil, matched)
 				if err == nil {

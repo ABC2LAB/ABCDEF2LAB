@@ -69,6 +69,12 @@ type HTTPObservation struct {
 	// LoginAttempt는 이 요청을 모델 로그인 시도로 판정했을 때 그 판정이다(docs/contracts/model-login-attempts.md §6-4).
 	// 계정 라벨·결과·거부 사유·연속 실패 수만 싣고 아이디·비밀번호·세션 값은 싣지 않는다.
 	LoginAttempt *LoginAttemptObservation `json:"login_attempt,omitempty"`
+	// RequestURLDigest는 실제로 보낸 경로·질의(EscapedPath + "?" + RawQuery)의 SHA-256이다. 두 계정이 같은 객체 URL을 요청했는지
+	// 맞춰 보는 데 쓴다(IDOR 목표 근거, 사용자 결정 2026-12-03). 우리 제어 비밀·E③ 표식이 든 URL이면 비운다.
+	RequestURLDigest string `json:"request_url_digest,omitempty"`
+	// URLValueAccountRefs는 이 요청 URL의 경로 조각·질의 값에 다른 시험 계정의 트래픽(그 계정의 요청 본문, 그 계정이 받은 응답
+	// 본문)에서 먼저 나온 값이 들어 있을 때 그 계정 판이다(object_values.go). 값은 싣지 않는다.
+	URLValueAccountRefs []string `json:"url_value_account_refs,omitempty"`
 }
 
 // LoginAttemptObservation은 Worker에게 돌려주는 로그인 시도 판정이다(사용자 결정 2026-12-01).
@@ -140,6 +146,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	for i := range out {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
 		out[i].RequestQueryKeys = append([]string(nil), out[i].RequestQueryKeys...)
+		out[i].URLValueAccountRefs = append([]string(nil), out[i].URLValueAccountRefs...)
 		if login := out[i].LoginAttempt; login != nil {
 			copied := *login
 			out[i].LoginAttempt = &copied
@@ -148,7 +155,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
 	return out
 }
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation) {
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic) {
 	if req == nil || req.URL == nil {
 		return
 	}
@@ -214,6 +221,18 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		if c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
 		}
+		obs.RequestURLDigest = c.requestURLDigest(req.URL)
+		traffic.accountRef = obs.RequestAccountRef
+		traffic.anonymous = obs.RequestAuthContext == "none"
+		traffic.urlComponents = urlObjectComponents(req.URL)
+		traffic.origin = requestOrigin(req.URL)
+		traffic.page = requestPageKey(method, req.URL)
+		traffic.shape = requestPageShapeKey(method, req.URL)
+		// 끊긴 요청은 URL도 출처 순서에 끼우지 않는다. 판정에 쓰는 것은 완결 요청뿐이다.
+		traffic.modelRequest = traffic.modelRequest && traffic.order != 0 && r.ResponseComplete && r.StatusCode != 0
+		traffic.requestUsable = traffic.requestUsable && r.ResponseComplete
+		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
+		c.e.objectValues.observe(&obs, traffic)
 	}
 	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
 		obs.ResponseRedirectPath = c.sameOriginRedirectPath(req.URL, resp.Header.Get("Location"))

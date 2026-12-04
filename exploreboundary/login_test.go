@@ -63,10 +63,17 @@ func lastRecord(t *testing.T, s *Session) Record {
 // 지금처럼 막는다. 보내지 않은 시도도 경계 기록 순번으로 이어진다(계약 §2-2, 팀 합의 2026-11-26).
 func TestReadOnlyExplorationLoginException(t *testing.T) {
 	s := loginSession(t, exploration.ReadOnly)
-	if d, _ := s.Admit(t.Context(), loginPost("user1", "wrong-pass")); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s.Admit(t.Context(), loginPost("ghost", "wrong-pass")); d.Forward || d.Reason != ReasonMethodNotApproved {
 		t.Fatalf("등록 쌍이 아닌 POST를 보냄: %+v", d)
 	}
 	if r, rec := lastRow(t, s), lastRecord(t, s); r.Transport != loginattempt.TransportNotSent || r.Refusal != ReasonMethodNotApproved || r.TransportRef != strconv.FormatUint(rec.Seq, 10) {
+		t.Fatalf("미전송 행: %+v / 경계 기록 %d", r, rec.Seq)
+	}
+	// 등록 아이디에 등록 안 된 비밀번호는 메서드 검사 전에 판정기가 막는다(연속 실패에 안 셈, 2026-12-03).
+	if d, _ := s.Admit(t.Context(), loginPost("user1", "wrong-pass")); d.Forward || d.Reason != ReasonLoginPasswordUnregistered {
+		t.Fatalf("등록 아이디의 틀린 비밀번호: %+v", d)
+	}
+	if r, rec := lastRow(t, s), lastRecord(t, s); r.Refusal != loginattempt.RefusalPasswordUnregistered || r.ConsecutiveFailures != 0 || r.TransportRef != strconv.FormatUint(rec.Seq, 10) {
 		t.Fatalf("미전송 행: %+v / 경계 기록 %d", r, rec.Seq)
 	}
 	d, ticket := s.Admit(t.Context(), loginPost("user1", "alpha-pass-1"))
@@ -320,7 +327,7 @@ func TestDirectIngressJSONLoginForAPIOnlyTarget(t *testing.T) {
 		return r
 	}
 	s := loginSession(t, exploration.ReadOnly)
-	if d, _ := s.Admit(t.Context(), jsonLogin("user1", "wrong-pass-9")); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s.Admit(t.Context(), jsonLogin("ghost", "wrong-pass-9")); d.Forward || d.Reason != ReasonMethodNotApproved {
 		t.Fatalf("등록 쌍이 아닌 JSON 로그인을 예외로 보냄: %+v", d)
 	}
 	for i := 0; i < 3; i++ {
@@ -337,5 +344,52 @@ func TestDirectIngressJSONLoginForAPIOnlyTarget(t *testing.T) {
 	}
 	if d, _ := s.Admit(t.Context(), jsonLogin("user1", "alpha-pass-1")); d.Forward || d.Reason != ReasonLoginAttemptsExhausted {
 		t.Fatalf("API 로그인이 연속 실패 상한을 피함: %+v", d)
+	}
+}
+
+// 로그인 화면 없는 API 대상에서 Bash(직접 입구)로 로그인해 받은 토큰을 Authorization 헤더로 실은 탐색 요청(사용자 결정
+// 2026-12-02, 탐색 지침의 'Bash 인증 헤더 금지'를 뺀 근거): 경계는 헤더가 있다고 막지 않고 보내며, 판정기는 헤더 속 토큰 값으로
+// 그 토큰을 받은 계정의 시도에 요청을 붙인다. 같은 URL의 세션 없는 막힘(관찰)과 대조되면 그 계정 로그인이 확인된다.
+func TestDirectIngressBearerTokenCountsForLoginAccount(t *testing.T) {
+	direct := func(method, path string, header http.Header) Request {
+		r := approved(method, path)
+		r.Ingress, r.FetchMode, r.Header = DirectIngress, "", header
+		r.HasAuth = header.Get("Authorization") != ""
+		return r
+	}
+	jsonResult := func(status int, body string) Result {
+		return Result{Status: status, ResponseReceived: true, ResponseHeader: http.Header{"Content-Type": {"application/json"}}, ResponseBody: []byte(body)}
+	}
+	s := loginSession(t, exploration.ApprovedWrites)
+	d, ticket := s.Admit(t.Context(), direct("GET", "/app/api/me", http.Header{}))
+	if !d.Forward {
+		t.Fatalf("세션 없는 GET을 막음: %+v", d)
+	}
+	ticket.Done(jsonResult(401, `{"detail":"No authorization token provided"}`))
+
+	login := direct("POST", "/app/api/login", http.Header{})
+	login.ContentType, login.Body = "application/json", []byte(`{"username":"user1","password":"alpha-pass-1"}`)
+	d, ticket = s.Admit(t.Context(), login)
+	if !d.Forward {
+		t.Fatalf("API 로그인을 막음: %+v", d)
+	}
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.c2lnbmF0dXJlLXZhbHVl"
+	ticket.Done(jsonResult(200, `{"auth_token":"`+tok+`","status":"success"}`))
+	if r := lastRow(t, s); r.AccountLabel != "tester-a" || r.SessionSource != loginattempt.SourceJSONField || r.Outcome != loginattempt.OutcomeUnconfirmed {
+		t.Fatalf("API 로그인 행: %+v", r)
+	}
+
+	d, ticket = s.Admit(t.Context(), direct("GET", "/app/api/me", http.Header{"Authorization": {"Bearer " + tok}}))
+	if !d.Forward {
+		t.Fatalf("토큰을 실은 Bash 탐색 요청을 막음: %+v", d)
+	}
+	ticket.Done(jsonResult(200, `{"data":{"username":"user1"}}`))
+	r := lastRow(t, s)
+	if r.AccountLabel != "tester-a" || r.Outcome != loginattempt.OutcomeSucceeded || r.SessionSentAs != "Authorization:Bearer " ||
+		r.Followup != loginattempt.FollowupContrast || r.ContrastSource != loginattempt.ContrastObserved {
+		t.Fatalf("토큰 요청이 그 계정 로그인 확인으로 이어지지 않음: %+v", r)
+	}
+	if rec := lastRecord(t, s); rec.Decision != "forwarded" || rec.Ingress != DirectIngress || !rec.HasAuthHeader || rec.Status != 200 {
+		t.Fatalf("경계 기록: %+v", rec)
 	}
 }

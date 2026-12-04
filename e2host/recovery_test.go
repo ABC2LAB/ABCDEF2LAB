@@ -68,7 +68,7 @@ func TestDockerTerminationRejectsLiveSender(t *testing.T) {
 
 func TestOperatorRecoveryPreservesOpenJournalAndNewRun(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestOperatorRecoveryPreservesOpenJournalAndNewRun(t *testing.T) {
 	}
 	next := scope
 	next.RunRef = "run-after-operator-recovery"
-	later, err := restarted.Open(t.Context(), next, "revision-host")
+	later, err := restarted.Open(t.Context(), next, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal("new run blocked", err)
 	}
@@ -124,7 +124,7 @@ func TestOperatorRecoveryPreservesOpenJournalAndNewRun(t *testing.T) {
 
 func TestOperatorRecoveryHandlesTwoUnfinishedHeadsIndividually(t *testing.T) {
 	host, _, first := fixture(t)
-	session, err := host.Open(t.Context(), first, "revision-host")
+	session, err := host.Open(t.Context(), first, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestRecoveryRecordDamageFailsClosed(t *testing.T) {
 	for _, mutation := range []string{"record_deleted", "record_tampered", "head_changed", "journal_changed", "epoch_changed"} {
 		t.Run(mutation, func(t *testing.T) {
 			host, pool, scope := fixture(t)
-			session, err := host.Open(t.Context(), scope, "revision-host")
+			session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +241,7 @@ func TestRecoveryRecordDamageFailsClosed(t *testing.T) {
 			}
 			next := scope
 			next.RunRef = "run-after-damage"
-			if _, err := restarted.Open(t.Context(), next, "revision-host"); err == nil {
+			if _, err := restarted.Open(t.Context(), next, "revision-host", testProofLimit); err == nil {
 				t.Fatal("new send permitted after damage")
 			}
 		})
@@ -250,7 +250,7 @@ func TestRecoveryRecordDamageFailsClosed(t *testing.T) {
 
 func TestConcurrentOperatorRecoveryDoesNotDuplicate(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestConcurrentOperatorRecoveryDoesNotDuplicate(t *testing.T) {
 
 func TestOperatorRecoveryRefusesUnknownWrite(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestOperatorRecoveryRefusesUnknownWrite(t *testing.T) {
 
 func TestRecoveryCrashBeforeLinkAndLostReply(t *testing.T) {
 	host, pool, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

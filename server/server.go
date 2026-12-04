@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,6 +130,7 @@ type Server struct {
 	firstModelBudget               *FirstDiagnosisModelBudget
 	firstPlannerLimits             agent.E2HTTPPlannerLimits // 준비 서버의 Plan당 상한(C26·C32). 실행 서버는 E② Runtime 값
 	firstWebSearch                 agent.E2HTTPWebSearch     // 준비 Planner의 검색 도구 설정(루프 복원 결정안 §2-1). 실행 서버는 E② Runtime 값
+	firstGoals                     []agent.GoalSpec          // 제품 진단 회차의 고정 목표(작업 목표 문장의 조건 그대로). 비면 원본 목표 분해
 	firstDiagnosisPreparation      bool
 	firstModelMu                   sync.RWMutex
 	firstModel                     *firstDiagnosisModelPin
@@ -268,6 +270,7 @@ type serverStartupOptions struct {
 	firstModelBudget     *FirstDiagnosisModelBudget
 	firstPlannerLimits   agent.E2HTTPPlannerLimits
 	firstWebSearch       agent.E2HTTPWebSearch
+	firstGoals           []agent.GoalSpec
 	existingAuthOnly     bool
 	assemblyStore        *controlledReadStore
 	noAutomaticAdmission bool
@@ -310,7 +313,7 @@ func newServerConfiguredWithOptions(ctx context.Context, m *Manager, skillDir st
 	if err := protectModelInput(ctx, guard, "configuration", modelguard.SourceAdminPasswordEnv, true, []byte(os.Getenv(adminPasswordEnv))); err != nil {
 		return nil, err
 	}
-	s := &Server{modelGuard: guard, m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, localResolver: localResolver, openRouterPolicy: startup.openRouterPolicy, firstModelBudget: startup.firstModelBudget, firstPlannerLimits: startup.firstPlannerLimits, firstWebSearch: startup.firstWebSearch, chatBusy: map[string]bool{},
+	s := &Server{modelGuard: guard, m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, localResolver: localResolver, openRouterPolicy: startup.openRouterPolicy, firstModelBudget: startup.firstModelBudget, firstPlannerLimits: startup.firstPlannerLimits, firstWebSearch: startup.firstWebSearch, firstGoals: slices.Clone(startup.firstGoals), chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -327,6 +330,7 @@ func newServerConfiguredWithOptions(ctx context.Context, m *Manager, skillDir st
 	s.firstDiagnosis = startup.noAutomaticAdmission
 	s.firstDiagnosisPreparation = startup.preparationOnly
 	s.engine.firstDiagnosis = s.firstDiagnosis
+	s.engine.firstModelBudget = s.firstModelBudget
 	if startup.existingAuthOnly {
 		if err := s.bootstrapFirstDiagnosisAuth(); err != nil {
 			return nil, err
@@ -919,6 +923,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/init", s.authInit)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
 
 	mux.HandleFunc("GET /api/health", s.health)

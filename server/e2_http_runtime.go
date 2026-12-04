@@ -123,8 +123,11 @@ type E2HTTPRunOptions struct {
 	// VerifyFollowup authenticates a program-only result against the fresh
 	// follow-up Host journal. It is absent from ordinary diagnosis runs.
 	VerifyFollowup func(context.Context, e2host.ObservationRef) (e2host.Verification, error)
-	Runner         E2HTTPLeaseRunner
-	Release        func(context.Context) error
+	// ProofLimit은 이 실행의 Host 근거 체크포인트 상한이다(e2HTTPProofLimit, Host 모드에서만 0이 아님). 상한에 닿아 근거를
+	// 받지 못한 곳은 진단 로그에 이 수를 남긴다(e2HTTPProofLimitReached).
+	ProofLimit int
+	Runner     E2HTTPLeaseRunner
+	Release    func(context.Context) error
 	// AccountAuth는 인증 준비의 계정별 결과(라벨 → authenticated·login_failed·session_not_found·result_unknown·not_sent),
 	// Sessions는 인증된 시험 계정의 보낼 세션 헤더다(실행 메모리에만, C14). 인증 준비가 없으면 둘 다 비어 있다.
 	AccountAuth map[string]string
@@ -578,7 +581,7 @@ func (r *E2HTTPRuntime) prepareExploration(ctx context.Context, task *Task, t *e
 	stop := context.AfterFunc(t.ctx, cancel)
 	charge, err := r.options.Exploration(bound, task)
 	if errors.Is(err, ErrE2HTTPBudgetLimited) {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 	}
 	if err == nil && bound.Err() != nil {
 		err = ErrE2HTTPHost
@@ -612,6 +615,14 @@ func (r *E2HTTPRuntime) diagnosisAllowanceLocked(t *e2HTTPRuntimeTask) (requests
 	return charge.Requests, false, charge.Requests >= r.options.RunRequests
 }
 
+// logContext는 진단 로그가 결속된 문맥이다. 호출 문맥에 없으면 런타임 문맥을 쓴다.
+func (r *E2HTTPRuntime) logContext(ctx context.Context) context.Context {
+	if diagnosticlog.From(ctx) == nil && r != nil && r.ctx != nil {
+		return r.ctx
+	}
+	return ctx
+}
+
 // planningFailure는 검사 분기만 고정 어휘로 기록한다. 호출자가 준 task ID·오류 원문은 쓰지 않고 로거의 기존 결속을 쓴다.
 // 진단 로그가 없거나 기록에 실패해도 기존 오류·예산·마감 의미는 바꾸지 않는다(C10).
 func (r *E2HTTPRuntime) planningFailure(ctx context.Context, status, reason string) {
@@ -639,7 +650,7 @@ func timeBudgetDrained(ctx context.Context) bool {
 // 회차가 failed가 아니라 정한 마감 상태(completed·budget_limited)로 끝난다(계약 §3.4 시간 상한 마감, 2026-11-26 NodeGoat
 // 회차 2 발견 5: 범위 선택을 기다리다 시간 상한에 닿아 planning_workflow_blocked → engine_task_failed).
 func (r *E2HTTPRuntime) planningTimeBudget(ctx context.Context, task *Task) error {
-	task.firstDiagnosisBudgetLimited.Store(true)
+	task.markFirstDiagnosisBudgetLimited("planning_time_budget")
 	r.planTimeBudget.Store(task.ID, true)
 	r.planningFailure(ctx, "blocked", "planning_time_budget")
 	return ErrE2HTTPBudgetLimited
@@ -698,12 +709,12 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 		return ctx, r.planningFailed(ctx, "cancelled", "planning_task_cancelled", ErrE2HTTPHost)
 	}
 	if t.plannerRounds >= r.options.MaxPlannerRounds {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_round_limit")
 		r.planningFailure(ctx, "blocked", "planning_round_limit")
 		return ctx, ErrE2HTTPBudgetLimited
 	}
 	if t.control.Snapshot().Calls >= r.options.MaxToolCalls {
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_tool_limit")
 		r.planningFailure(ctx, "blocked", "planning_tool_limit")
 		return ctx, ErrE2HTTPBudgetLimited
 	}
@@ -726,7 +737,8 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	// 다른 계획이 실패로 기록되며 표시를 지워 원래 결함(범위 대기 회차의 failed)으로 돌아가지 않게 하려는 것이다.
 	r.planTimeBudget.Delete(task.ID)
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
-	return agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch), nil
+	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
+	return agent.WithE2HTTPGoalEvidence(planning, r.goalEvidence(task.ID)), nil
 }
 
 // 원격 실행에서는 러너가 대상 컨테이너 ID를 eval-e2에 bind한다. 엔진은 그 값을 알 수 없다.
@@ -754,7 +766,7 @@ func (r *E2HTTPRuntime) leaseAdmission(task *Task, t *e2HTTPRuntimeTask, lease E
 	case e2HTTPLeaseUsable:
 		return nil
 	case e2HTTPLeaseBudgetSpent:
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 		return ErrE2HTTPBudgetLimited
 	}
 	return ErrE2HTTPHost
@@ -816,7 +828,7 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	}
 	if t.control.Snapshot().Calls >= r.options.MaxToolCalls {
 		t.mu.Unlock()
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_tool_limit")
 		return ctx, nil, ErrE2HTTPBudgetLimited
 	}
 	if t.runs[intent.ID] >= r.options.MaxIntentRuns {
@@ -827,7 +839,7 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	if _, _, exhausted := r.diagnosisAllowanceLocked(t); t.lease == nil && exhausted {
 		// 탐색이 회차 요청 예산을 다 썼거나 몫을 확인하지 못했다. 진단 자원·DB 조회 없이 예산 한도로 마감한다(P1-E).
 		t.mu.Unlock()
-		task.firstDiagnosisBudgetLimited.Store(true)
+		task.markFirstDiagnosisBudgetLimited("planning_request_budget")
 		return ctx, nil, ErrE2HTTPBudgetLimited
 	}
 	t.mu.Unlock()
@@ -1364,6 +1376,8 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 				if err == nil && selectedVerifiedResult(trusted, verified) {
 					trusted.SelectedProof = &e2runner.SelectedAuditProof{Event: verified.Event, Checkpoint: verified.Checkpoint}
 				}
+				// 근거를 못 받아도 호출 결과는 그대로 저장한다(그 관찰은 봉인 근거 없이 남는다). 상한에 닿은 것은 남긴다.
+				e2HTTPProofLimitReached(r.logContext(ctx), lease, err, e2HTTPProofStageWorker)
 			}
 			t.mu.Lock()
 			// 같은 호출을 두 번 최종 관찰하면 내용과 관계없이 기록 실패다. 저장한 결과와 대조 실패로 표시한 호출을 함께 본다.

@@ -28,11 +28,14 @@ REASONS = frozenset({
     "out_of_scope_origin", "out_of_scope_path", "method_not_approved", "risky_path", "internal_address", "metadata_address",
     "control_endpoint", "external_blocked_local", "external_direct", "external_navigation", "external_method", "cap_exhausted",
     "session_closed", "target_ended", "ws_read_only", "protocol_unsupported", "unresolved_host", "request_cancelled",
-    "login_attempts_exhausted", "login_verification_pending", "browser_account_in_use"})
+    "login_attempts_exhausted", "login_verification_pending", "browser_account_in_use", "login_password_unregistered"})
 # 세션 마감 사유(exploration/session.go Reason). 봉인은 열린 세션을 cancelled로 닫으므로 봉인 표식의 세션은 늘 닫혀 있다.
-CLOSE_REASONS = frozenset({"completed", "model_error", "runtime_unavailable", "cancelled", "target_ended", "cap_exhausted",
+CLOSE_REASONS = frozenset({"completed", "model_error", "model_timeout", "runtime_unavailable", "cancelled", "target_ended", "cap_exhausted",
                            "boundary_unavailable"})
-INGRESSES = ("browser", "direct")
+INGRESSES = ("browser", "direct", "program")
+# 집계 칸은 늘 browser·direct다. program(경계가 스스로 보낸 로그인 대조 요청, 계약 model-login-attempts.md §4, 2026-12-02)은
+# 그 행이 있을 때만 칸을 둔다 — 그 전에 서명한 원자료를 다시 계산해도 집계 모양이 같게.
+_BASE_INGRESSES = ("browser", "direct")
 DESTS = frozenset({"approved", "external", "internal", "metadata", "control"})
 SEALED_BY = frozenset({"shutdown", "failure"})
 # 세션이 닫힌 세부 원인(exploreboundary/session.go CloseCause*, 2026-11-24 세션 수명). 보통 마감은 칸이 없다.
@@ -162,9 +165,10 @@ def _rows(raw: bytes, session_ref: str | None) -> list[dict]:
 
 
 def _counters(rows: list[dict], rows_at_close: int) -> dict:
-    forwarded = {dest: {ingress: 0 for ingress in INGRESSES} for dest in ("approved", "external")}
+    ingresses = _BASE_INGRESSES + tuple(i for i in INGRESSES if i not in _BASE_INGRESSES and any(r["ingress"] == i for r in rows))
+    forwarded = {dest: {ingress: 0 for ingress in ingresses} for dest in ("approved", "external")}
     by_reason = {reason: 0 for reason in sorted(REASONS)}
-    denied_by_ingress = {ingress: 0 for ingress in INGRESSES}
+    denied_by_ingress = {ingress: 0 for ingress in ingresses}
     for row in rows:
         if row["decision"] == "forwarded":
             forwarded[row["dest_class"]][row["ingress"]] += 1

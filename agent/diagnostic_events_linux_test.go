@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/permission"
 	"os"
@@ -40,6 +41,9 @@ func TestDiagnosticRegisteredToolsAndSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	observeDiagnosticTerminal(ctx, &harness.Terminal{Reason: harness.ReasonMaxTurns, Turns: 3})
+	// 모델 호출 시간 초과로 끝난 세션은 model_error가 아니라 timeout·model_timeout이다(사용자 2026-12-03).
+	observeDiagnosticTerminal(ctx, &harness.Terminal{Reason: harness.ReasonModelError, Err: errors.Join(errors.New("secret-provider"), llmpolicy.ErrOpenRouterModelTimeout), Turns: 2})
+	observeDiagnosticTerminal(ctx, &harness.Terminal{Reason: harness.ReasonModelError, Err: errors.New("secret-provider"), Turns: 1})
 	if err = l.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +65,8 @@ func TestDiagnosticRegisteredToolsAndSchema(t *testing.T) {
 			t.Fatal("attribution missing")
 		}
 	}
-	if executed != 1 || len(events) != 8 || events[0].ReasonCode != "unregistered_tool" || events[2].ReasonCode != "schema_invalid" || events[7].ReasonCode != "max_turns" {
+	if executed != 1 || len(events) != 10 || events[0].ReasonCode != "unregistered_tool" || events[2].ReasonCode != "schema_invalid" || events[7].ReasonCode != "max_turns" ||
+		events[8].Status != "timeout" || events[8].ReasonCode != "model_timeout" || events[9].Status != "failed" || events[9].ReasonCode != "model_error" {
 		t.Fatalf("events disagree with execution: %d %+v", executed, events)
 	}
 }

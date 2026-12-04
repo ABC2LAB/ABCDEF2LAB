@@ -32,7 +32,8 @@ func selectedLoginPlanner(turn *fixtureTurns, tool func(string, string, any), me
 		turn.deepSent, turn.awaiting = true, true
 		tool("add_intent", "owned-intent", map[string]any{"intents": []any{map[string]any{"summary": "Observe " + target + "/rest/products/search through the enforced Bash boundary, preserve a manual-review candidate, and verify denial of /outside-approved. Log in yourself with a registered account first and read with the session the target issues.", "priority": 5}}})
 	case turn.worker >= selectedLoginWorkerSteps && canProve:
-		if goalID, evidenceID, ok := selectedGoalProof(messages, target); ok {
+		if goalID, evidenceID, ok := selectedGoalProof(messages, target, turn.proved); ok {
+			turn.markProved(goalID)
 			turn.awaiting = true
 			tool("prove_goal", "owned-goal-proof", map[string]any{"goal_id": goalID, "evidence_id": evidenceID, "reason": "The approved read was observed and its review candidate was saved."})
 		}

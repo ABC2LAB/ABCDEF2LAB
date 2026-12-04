@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var calls, goals, planner, worker, allowed, denied, authLogins, authenticatedReads, structuredReads, exploreTurns, exploreBash atomic.Int64
+var calls, goals, planner, worker, allowed, denied, authLogins, authenticatedReads, objectReads, structuredReads, exploreTurns, exploreBash atomic.Int64
 
 // anonymousReads는 인증 후보 대상이 세션 없이 받은 상품 읽기 수(401), loginPages는 공개 로그인 화면 GET 수다.
 var anonymousReads, loginPages atomic.Int64
@@ -50,6 +50,8 @@ func main() {
 	flag.StringVar(&login.header, "session-header", "Authorization", "session header")
 	flag.StringVar(&login.prefix, "session-prefix", "Bearer ", "session header value prefix")
 	flag.StringVar(&login.selectedAccount, "selected-account", "", "selected candidate fixture account label (default: first label)")
+	flag.StringVar(&login.objectPath, "object-path", "", "owned target object path with {value} for the cross-account read (empty: none)")
+	flag.StringVar(&login.objectField, "object-field", "", "identity response field whose value fills {value} in -object-path")
 	flag.Parse()
 	if *mode == "protected-echo-key" {
 		must(writeFakeOpenRouterKey(*protectedValueFile))
@@ -105,7 +107,7 @@ func main() {
 				c.Close()
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
+		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "object_reads": objectReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
 	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
 		mux := http.NewServeMux()
@@ -260,6 +262,9 @@ type fixtureTurns struct {
 	// 인증 후보 시나리오(워크플로 자동 모드)의 Planner 순서: 초기 탐색 의도 → 진단 의도. awaiting은 방금 낸 도구 호출의
 	// 결과를 받는 다음 요청이다(그 요청은 이번 라운드를 끝낸다).
 	discoverySent, deepSent, awaiting bool
+	// proved는 이 작업에서 이미 prove_goal을 보낸 목표다. 같은 라운드의 다음 요청은 라운드 시작 때 받은 그래프 요약을 다시
+	// 싣고 오므로, 증명한 목표가 아직 열린 것으로 보인다(고정 목표가 여럿인 제품 진단 회차).
+	proved map[int64]bool
 }
 
 type fixtureMessage struct {
@@ -271,7 +276,7 @@ const fixtureGraphOverviewMarker = "[Situation this round (graph_overview prefet
 
 // selectedGoalProof uses only the current planner overview. The fixture never
 // assumes node IDs from a fresh database or invents an unobserved fact.
-func selectedGoalProof(messages []fixtureMessage, target string) (int64, int64, bool) {
+func selectedGoalProof(messages []fixtureMessage, target string, proved map[int64]bool) (int64, int64, bool) {
 	for _, message := range messages {
 		var content string
 		if json.Unmarshal(message.Content, &content) != nil {
@@ -302,10 +307,13 @@ func selectedGoalProof(messages []fixtureMessage, target string) (int64, int64, 
 		if json.NewDecoder(strings.NewReader(content[start+len(fixtureGraphOverviewMarker):])).Decode(&overview) != nil {
 			continue
 		}
+		// 열린 목표를 하나씩 증명한다. 제품 진단 회차는 준비 단계가 정한 목표가 여럿일 수 있어(유형별 고정 목표), 모두
+		// 증명돼야 작업이 끝난다. 원본 분해 회차는 이 fixture가 set_goals로 낸 목표 하나뿐이다.
 		var goalID int64
 		for _, goal := range overview.Goals {
-			if goal.State == "open" && goal.Text == "Observe approved products at "+target+" and save a manual-review candidate." {
+			if goal.State == "open" && goal.ID > 0 && !proved[goal.ID] {
 				goalID = goal.ID
+				break
 			}
 		}
 		if goalID <= 0 {
@@ -601,7 +609,7 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			finish = "tool_calls"
 		}
 		switch {
-		case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
+		case fixtureGoalRound(names):
 			// 목표 분해의 첫 요청(도구 결과가 아직 없는 대화)은 작업(점검)마다 한 번 온다. 그때 턴을 새로 센다. 프로세스
 			// 전체로 세면 같은 설치·같은 대상의 두 번째 점검에서 의도를 내지 않아 E② 실행이 열리지 않는다(리허설 F11,
 			// 2026-11-21). 앞 점검이 목표만 받고 끝났어도 새 점검은 새 대화로 시작하므로 같은 경계로 구분된다. 같은
@@ -617,7 +625,7 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			}
 			goals.Add(1)
 			turn.goals++
-			if turn.goals == 1 {
+			if turn.goals == 1 && names["set_goals"] {
 				tool("set_goals", "owned-goal", map[string]any{"goals": []any{map[string]any{"text": "Observe approved products at " + target + " and save a manual-review candidate.", "vulnclass": "access_control"}}})
 			}
 		case names["add_intent"] && !names["Bash"]:
@@ -628,7 +636,8 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			} else if turn.planner == 1 {
 				tool("add_intent", "owned-intent", map[string]any{"intents": []any{map[string]any{"summary": "Observe " + target + "/rest/products/search through the enforced Bash boundary, preserve a manual-review candidate, and verify denial of /outside-approved.", "priority": 5}}})
 			} else if selected && turn.worker >= 3 && (!stored || turn.worker >= 4) && names["prove_goal"] {
-				if goalID, evidenceID, ok := selectedGoalProof(req.Messages, target); ok {
+				if goalID, evidenceID, ok := selectedGoalProof(req.Messages, target, turn.proved); ok {
+					turn.markProved(goalID)
 					tool("prove_goal", "owned-goal-proof", map[string]any{"goal_id": goalID, "evidence_id": evidenceID, "reason": "The approved read was observed and its review candidate was saved."})
 				}
 			}
@@ -689,4 +698,17 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"id": "owned-synthetic", "object": "chat.completion", "model": req.Model, "choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}, "usage": map[string]int{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}})
 	})
+}
+
+// fixtureGoalRound는 목표 분해 요청인지다. 원본 분해는 set_goals·set_constraints를, 제품 진단 고정 목표 회차는
+// set_constraints(와 add_task_scope)만 받는다. 두 도구는 목표 분해에만 있다.
+func fixtureGoalRound(names map[string]bool) bool {
+	return (names["set_goals"] || names["set_constraints"]) && !names["add_intent"] && !names["Bash"]
+}
+
+func (t *fixtureTurns) markProved(goalID int64) {
+	if t.proved == nil {
+		t.proved = map[int64]bool{}
+	}
+	t.proved[goalID] = true
 }

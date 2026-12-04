@@ -69,7 +69,7 @@ func NewFirstDiagnosisPreparationServer(ctx context.Context, m *Manager, skillDi
 func (s *Server) firstDiagnosisRoutes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		allowed := s.firstDiagnosisReportRoute(r)
-		if r.Method == http.MethodPost && r.URL.Path == "/api/auth/login" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/refresh" || r.URL.Path == "/api/auth/logout") {
 			allowed = true
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -139,12 +139,29 @@ func (s *Server) createFirstDiagnosisGoals(ctx context.Context, t *Task, emit fu
 	// 세어 승인을 막지 않고, 예산은 예약량을 쓴 것으로 정산한다(C05·C06).
 	goalCtx, stopGoals := context.WithTimeout(ctx, firstDiagnosisGoalCreationTimeout)
 	s.engine.BeginLLMCall(t.ID)
-	goals := agent.DecomposeGoalsWithProvider(agent.WithE2HTTPPlanning(goalCtx), runtime, s.m.dir, t.Goal, t.Description, s.m.assets, t.Store, taskID, runtime.nonStreaming(), runtime.maxTokens(), capture)
+	var goals []agent.GoalSpec
+	if len(s.firstGoals) > 0 {
+		// 제품 진단 회차: 목표는 준비 단계가 작업 목표 문장의 조건 그대로 만든 것을 먼저 저장하고, 모델은 제약·범위 등록만
+		// 한다. 모델 호출이 실패·상한에 걸려도 그 목표로 계획하므로 원래 목표 폴백은 없다.
+		goals = agent.DecomposeWithFixedGoals(agent.WithE2HTTPPlanning(goalCtx), runtime, s.m.dir, t.Goal, t.Description, s.m.assets, t.Store, taskID, runtime.nonStreaming(), runtime.maxTokens(), capture, s.firstGoals)
+	} else {
+		goals = agent.DecomposeGoalsWithProvider(agent.WithE2HTTPPlanning(goalCtx), runtime, s.m.dir, t.Goal, t.Description, s.m.assets, t.Store, taskID, runtime.nonStreaming(), runtime.maxTokens(), capture)
+	}
 	s.engine.EndLLMCall(t.ID)
 	goalExpired := errors.Is(goalCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	stopGoals()
 	if ctx.Err() != nil {
 		return ErrLocalLLMPolicy
+	}
+	if len(s.firstGoals) > 0 {
+		if len(goals) < len(s.firstGoals) {
+			// 고정 목표를 다 저장하지 못했으면 이 회차의 목표 기준이 깨진 것이다. 원래 목표로 계속하지 않고 준비를 멈춘다.
+			return ErrControlledReadHostConfiguration
+		}
+		if goalExpired || failed.Load() || !terminal.Load() {
+			log.Printf("[first-diagnosis] task %s 제약·범위 등록 모델 호출이 끝나지 못함, 고정 목표 %d개로 계획 계속", t.ID, len(goals))
+		}
+		return nil
 	}
 	if goalExpired {
 		// 목표 분해가 상한에 걸렸다. set_goals는 목표를 바로 저장하므로, 저장된 목표가 있으면 첫 계획은 그 목표로 돈다

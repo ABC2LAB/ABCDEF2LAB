@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,8 @@ type firstDiagnosisPreparationModel struct {
 	loopPlan         bool
 	planMin, planMax int
 	planWrapUps      int // 계획 마무리 턴(이번 라운드 마무리 문장) 요청 수. 그 요청에는 도구 없이 끝낸다.
+	// fixedGoalRounds는 set_goals 없이 고정 목표 안내를 받은 목표 분해 요청 수다(제품 진단 고정 목표).
+	fixedGoalRounds int
 }
 
 func (m *firstDiagnosisPreparationModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,13 +82,24 @@ func (m *firstDiagnosisPreparationModel) ServeHTTP(w http.ResponseWriter, r *htt
 	defer m.mu.Unlock()
 	m.requests++
 	m.badProfile = m.badProfile || request.Model != "local:preparation-fixture" || request.Stream
-	goalRound := false
+	goalRound, setGoalsOffered := false, false
 	for _, tool := range request.Tools {
 		switch tool.Function.Name {
 		case "set_goals":
+			goalRound, setGoalsOffered = true, true
+		case "set_constraints":
+			// 고정 목표 회차의 분해 요청에는 set_goals가 없고 제약·범위 도구만 있다.
 			goalRound = true
 		case "Bash", "WebFetch", "WebSearch", "Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep":
 			m.outbound = true
+		}
+	}
+	if goalRound && !setGoalsOffered {
+		for _, message := range request.Messages {
+			if message.Role == "system" && bytes.Contains(message.Content, []byte("The goals of this run are fixed")) {
+				m.fixedGoalRounds++
+				break
+			}
 		}
 	}
 	if goalRound && m.stallGoals {
@@ -126,7 +140,7 @@ func (m *firstDiagnosisPreparationModel) ServeHTTP(w http.ResponseWriter, r *htt
 			id, name, input = "preparation-scope", "add_task_scope", map[string]any{"kind": "ip", "value": "127.0.0.1", "reason": "The operator explicitly limited this owned fixture to IP 127.0.0.1."}
 		case !seen["preparation-constraints"]:
 			id, name, input = "preparation-constraints", "set_constraints", map[string]any{"constraints": []map[string]string{{"type": "deny", "text": "Do not send target requests during preparation."}, {"type": "allow", "text": "Prepare only GET for " + m.target + "/owned."}}}
-		case !seen["preparation-goals"]:
+		case !seen["preparation-goals"] && setGoalsOffered:
 			id, name, input = "preparation-goals", "set_goals", map[string]any{"text": "Prepare the first controlled GET of the owned fixture without executing it.", "vulnclass": "IDOR"}
 		}
 	} else if !goalRound && m.loopPlan && len(request.Messages) > 0 && bytes.Contains(request.Messages[len(request.Messages)-1].Content, []byte("The step budget of this planning round is about to run out")) {
@@ -537,6 +551,81 @@ func TestFirstDiagnosisPreparationOwnedPostgres(t *testing.T) {
 		modelState.mu.Unlock()
 		if goals != 0 || intents != 1 || setGoals != 0 || addIntent != 1 {
 			t.Fatalf("목표 분해 실패 뒤 계획: goals=%d intents=%d set_goals=%d add_intent=%d", goals, intents, setGoals, addIntent)
+		}
+		if targetHits.Load() != 0 {
+			t.Fatal("준비 단계에서 대상 요청이 발생함")
+		}
+	})
+
+	// 제품 진단 고정 목표: 목표는 준비 단계가 준 문장 그대로 남고, 분해 모델은 set_goals 없이 제약·범위만 등록한다.
+	t.Run("fixed-goals", func(t *testing.T) {
+		next, err := PrepareFirstDiagnosisTask(ctx, pool, description, "Prepare a fresh owned fixture without executing it.", profileID, 60)
+		if err != nil {
+			t.Fatal("새 빈 준비 task 생성 실패")
+		}
+		manager.LoadExisting()
+		nextServer, err := NewFirstDiagnosisPreparationServer(ctx, manager, skillDir, dataDir, keyDir, manifest)
+		if err != nil {
+			t.Fatal("고정 목표 준비 서버 생성 실패")
+		}
+		fixed := []agent.GoalSpec{
+			{VulnClass: "IDOR", Text: "Test IDOR. IDOR is tested when the same object is requested with each test account's session and the responses are compared."},
+			{Text: "Test other web vulnerability types the approved methods can reach."},
+		}
+		nextServer.firstGoals = fixed
+		nextSupervisor, err := NewFirstDiagnosisSupervisor(ctx, manager)
+		if err != nil || nextSupervisor.Attach(nextServer) != nil {
+			t.Fatal("고정 목표 준비 감독자 결속 실패")
+		}
+		defer func() {
+			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			shutdown := nextSupervisor.Shutdown()
+			for _, finish := range []func(context.Context, *Server) error{shutdown.BlockAdmission, shutdown.CancelAndDrain, shutdown.CheckResults} {
+				if finish(cleanup, nextServer) != nil {
+					t.Error("고정 목표 준비 writer 정리 실패")
+					break
+				}
+			}
+		}()
+		modelState.mu.Lock()
+		before := map[string]int{}
+		for k, v := range modelState.emitted {
+			before[k] = v
+		}
+		fixedRoundsBefore := modelState.fixedGoalRounds
+		modelState.mu.Unlock()
+		bounded, stop := context.WithTimeout(ctx, 20*time.Second)
+		defer stop()
+		if err := nextSupervisor.PrepareIntents(bounded, strconv.FormatInt(next.TaskID, 10)); err != nil {
+			t.Fatal("고정 목표 준비 실패")
+		}
+		rows, err := pool.QueryContext(ctx, "SELECT payload->>'text', coalesce(payload->>'vulnclass','') FROM exploration_nodes WHERE exploration_id=$1 AND kind='goal' AND state='open' ORDER BY id", next.ExplorationID)
+		if err != nil {
+			t.Fatal("고정 목표 조회 실패")
+		}
+		var got []agent.GoalSpec
+		for rows.Next() {
+			var g agent.GoalSpec
+			if rows.Scan(&g.Text, &g.VulnClass) != nil {
+				t.Fatal("고정 목표 행 읽기 실패")
+			}
+			got = append(got, g)
+		}
+		rows.Close()
+		if !slices.Equal(got, fixed) {
+			t.Fatalf("저장된 목표가 준비 단계가 준 문장과 다름: %+v", got)
+		}
+		var constraints, intents int
+		if pool.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM task_constraints WHERE exploration_id=$1 AND origin='goals'), (SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent' AND state='open')", next.ExplorationID).Scan(&constraints, &intents) != nil {
+			t.Fatal("고정 목표 준비 산출물 조회 실패")
+		}
+		modelState.mu.Lock()
+		setGoals, addIntent := modelState.emitted["set_goals"]-before["set_goals"], modelState.emitted["add_intent"]-before["add_intent"]
+		setConstraints, fixedRounds := modelState.emitted["set_constraints"]-before["set_constraints"], modelState.fixedGoalRounds-fixedRoundsBefore
+		modelState.mu.Unlock()
+		if constraints != 2 || setConstraints != 1 || setGoals != 0 || fixedRounds == 0 || intents != 1 || addIntent != 1 {
+			t.Fatalf("고정 목표 준비: constraints=%d set_constraints=%d set_goals=%d fixed_rounds=%d intents=%d add_intent=%d", constraints, setConstraints, setGoals, fixedRounds, intents, addIntent)
 		}
 		if targetHits.Load() != 0 {
 			t.Fatal("준비 단계에서 대상 요청이 발생함")

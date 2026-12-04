@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -465,6 +469,31 @@ func TestFirstDiagnosisModelBudgetLimitReachedOnlyForBudget(t *testing.T) {
 	}
 }
 
+// 승인 비용 거절을 받은 Worker는 같은 intent를 재실행하거나 다음 intent를 배정받지 않는다.
+func TestFirstDiagnosisModelBudgetCostLimitStopsWorker(t *testing.T) {
+	budget, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 100}
+	budget.limits.CostUSDMicros = urlExternalRequestQuote(t, budget, req) - 1
+	engine := &Engine{firstModelBudget: budget}
+	if !engine.retryableWorkerModelError(harness.ReasonModelError, ErrFirstDiagnosisModelBudget) {
+		t.Fatal("a generic budget error before the approved limit should keep the existing retry policy")
+	}
+	if _, err := budget.reserve(t.Context(), cfg, &req); !errors.Is(err, ErrFirstDiagnosisModelBudget) || !budget.LimitReached() {
+		t.Fatalf("approved cost limit not reached: %v", err)
+	}
+	if engine.retryableWorkerModelError(harness.ReasonModelError, ErrFirstDiagnosisModelBudget) {
+		t.Fatal("worker would retry the intent after the approved cost limit")
+	}
+	// 저장소 없는 task로 호출한다. 배정이나 수동 재시작을 시도하면 시험이 실패한다.
+	task := &Task{ID: "1"}
+	if engine.runWorkerStep(t.Context(), task, "worker", nil) {
+		t.Fatal("worker claimed a new intent after the approved cost limit")
+	}
+	if err := engine.runDetachedIntent(t.Context(), task, 1, "request", "continue", "continue"); !errors.Is(err, ErrFirstDiagnosisModelBudget) {
+		t.Fatalf("paused intent restart after the approved cost limit: %v", err)
+	}
+}
+
 // 호출별 예약·정산(P3 결정안 C28 결정 2). 진행 중 호출이 있어도 예산 안이면 새 예약을 받고, 각 호출은 자기 예약만
 // 닫는다. 역순으로 끝나도 각자 정산하고, 한 호출이 실패해도 다른 호출의 정산은 그대로다. 예산은 예약 합계로 본다.
 func TestFirstDiagnosisModelBudgetPerCallReservations(t *testing.T) {
@@ -731,12 +760,197 @@ func TestFirstDiagnosisOpenRouterBudgetRejectedResponseWithUsageIsPerCall(t *tes
 	if err := b.settle(call, llm.Usage{}, llmpolicy.ErrOpenRouterPolicy); err == nil {
 		t.Fatal("rejected response reported success")
 	}
+	// transport가 이 호출 칸의 정상 응답 사용량·비용을 확인했으므로 예약량이 아니라 그 값으로 정산한다(12/2 NodeGoat: 200
+	// 응답인데 SDK 쪽에서 실패한 호출 두 건을 예약량으로 세어 비용 상한에 먼저 닿았다). 사용량을 아는 호출이라 불명으로 세지
+	// 않는다. 호출은 실패라 예산 오류는 그대로다.
 	u := b.Snapshot()
-	if b.blocked || !u.UsageKnown || u.UnknownUsageCalls != 1 || u.CostUSDMicros != call.cost || u.OutputTokens != call.output {
-		t.Fatalf("rejected response not closed as one bounded call: %+v blocked=%v", u, b.blocked)
+	if b.blocked || !u.UsageKnown || u.UnknownUsageCalls != 0 || u.CostUSDMicros != 30 || u.InputTokens != 10 || u.OutputTokens != 5 {
+		t.Fatalf("rejected response with transport usage not settled at its actual usage: %+v blocked=%v", u, b.blocked)
 	}
 	if _, err := b.reserve(context.Background(), cfg, &req); err != nil {
 		t.Fatal("next call refused after a per-call rejection", err)
+	}
+}
+
+// transport가 확인한 사용량이 예약을 넘거나 비용이 예약 비용을 넘으면 그 값을 믿지 않는다. 지금처럼 예약량으로 정산하고
+// 사용량 불명으로 센다. 정책 차단으로 끝난 호출은 실제 사용량이 있어도 막는다(통제 경계 사건).
+func TestFirstDiagnosisOpenRouterBudgetFailedCallActualUsageBounds(t *testing.T) {
+	req := llm.CompletionRequest{MaxTokens: 100}
+	for _, tc := range []struct {
+		name    string
+		result  func(call *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult
+		callErr error
+		actual  bool
+		blocked bool
+	}{
+		{"within", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: c.input, OutputTokens: c.output, CostMicros: c.cost}
+		}, errors.New("synthetic SDK response failure"), true, false},
+		{"input_over", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: c.input + 1, OutputTokens: 1, CostMicros: 1}
+		}, errors.New("synthetic SDK response failure"), false, false},
+		{"cost_over", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: 1, OutputTokens: 1, CostMicros: c.cost + 1}
+		}, errors.New("synthetic SDK response failure"), false, false},
+		{"not_succeeded", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, InputTokens: 1, OutputTokens: 1, CostMicros: 1}
+		}, errors.New("synthetic transport failure"), false, false},
+		{"policy_blocked", func(c *firstDiagnosisModelCall) llmpolicy.OpenRouterCallResult {
+			return llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, InputTokens: 1, OutputTokens: 1, CostMicros: 1}
+		}, llmpolicy.ErrRequestBlocked, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+			call, err := b.reserve(context.Background(), cfg, &req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := tc.result(call)
+			call.result = func() llmpolicy.OpenRouterCallResult { return r }
+			b.externalUsage = func() llmpolicy.OpenRouterUsage {
+				u := b.externalBase
+				u.Requests++
+				if r.Succeeded {
+					u.InputTokens, u.OutputTokens, u.CostMicros = u.InputTokens+r.InputTokens, u.OutputTokens+r.OutputTokens, u.CostMicros+r.CostMicros
+				}
+				return u
+			}
+			if err := b.settle(call, llm.Usage{}, tc.callErr); err == nil {
+				t.Fatal("failed call reported success")
+			}
+			u := b.Snapshot()
+			switch {
+			case tc.blocked:
+				if !b.blocked {
+					t.Fatalf("policy-blocked call settled: %+v", u)
+				}
+			case tc.actual:
+				if b.blocked || u.UnknownUsageCalls != 0 || u.InputTokens != r.InputTokens || u.OutputTokens != r.OutputTokens || u.CostUSDMicros != r.CostMicros {
+					t.Fatalf("actual usage not used: %+v blocked=%v", u, b.blocked)
+				}
+			default:
+				if b.blocked || u.UnknownUsageCalls != 1 || u.InputTokens != call.input || u.OutputTokens != call.output || u.CostUSDMicros != call.cost {
+					t.Fatalf("untrusted usage not closed at the reservation: %+v blocked=%v", u, b.blocked)
+				}
+			}
+		})
+	}
+}
+
+// 승인 모델 예산이 예약을 거절하면 처음 닿은 칸을 사유로 남기고(진단 로그 model_request_denied), Worker가 모델 예산 마감으로
+// 남길 수 있게 agent 사유를 감싸 돌려준다. 다른 거절(문맥 끝·막힘)은 상한 사유가 아니다.
+func TestFirstDiagnosisModelBudgetLimitDenialRecorded(t *testing.T) {
+	logger, err := diagnosticlog.Create(t.TempDir(), "run", 1, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	ctx := diagnosticlog.WithRole(diagnosticlog.With(t.Context(), logger), "worker")
+	budget, _, cfg := urlExternalBudget(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 100}
+	budget.limits.CostUSDMicros = urlExternalRequestQuote(t, budget, req) - 1
+	if reason, at := budget.LimitCause(); reason != "" || !at.IsZero() {
+		t.Fatal("limit cause before any refusal")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := budget.reserve(ctx, cfg, &req); !errors.Is(err, ErrFirstDiagnosisModelBudget) || !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+			t.Fatalf("cost limit refusal: %v", err)
+		}
+	}
+	first, firstAt := budget.LimitCause()
+	if first != "cost_limit" || firstAt.IsZero() {
+		t.Fatalf("limit cause %q", first)
+	}
+	// 뒤에 다른 칸이 모자라도 처음 닿은 칸이 원인이다.
+	budget.limits.ModelRequests = 0
+	if _, err := budget.reserve(ctx, cfg, &req); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if reason, at := budget.LimitCause(); reason != "cost_limit" || !at.Equal(firstAt) {
+		t.Fatalf("later limit replaced the first cause: %q", reason)
+	}
+	raw, err := os.ReadFile(logger.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var event diagnosticlog.Event
+		if json.Unmarshal([]byte(line), &event) != nil {
+			t.Fatal("log line")
+		}
+		if event.Event == "model_request_denied" {
+			if event.Component != "server" || event.Stage != "model_call" || event.Status != "denied" || event.Role != "worker" || event.ReservedCostMicros <= 0 {
+				t.Fatalf("denial event %+v", event)
+			}
+			reasons = append(reasons, event.ReasonCode)
+		}
+	}
+	if strings.Join(reasons, ",") != "cost_limit,cost_limit,request_limit" {
+		t.Fatalf("denials %v", reasons)
+	}
+
+	// 요청 수 칸, 그리고 막힌 예산의 거절은 상한이 아니다(사유·agent 사유 없음).
+	count, countCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	small := llm.CompletionRequest{MaxTokens: 128}
+	for i := 0; i < 2; i++ {
+		if count.before(context.Background(), countCfg, &small) != nil || count.after(llm.Usage{InputTokens: 1, OutputTokens: 1}, 128, nil) != nil {
+			t.Fatal("call within budget")
+		}
+	}
+	if _, err := count.reserve(context.Background(), countCfg, &small); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if reason, _ := count.LimitCause(); reason != "request_limit" {
+		t.Fatalf("request limit cause %q", reason)
+	}
+	// 상한에 닿은 뒤 회계가 막히면(사용량 불명) 마감 원인도 LimitReached처럼 상한이 아니다.
+	count.mu.Lock()
+	count.blocked = true
+	count.mu.Unlock()
+	if reason, at := count.LimitCause(); reason != "" || !at.IsZero() || count.LimitReached() {
+		t.Fatalf("blocked budget after a limit still reports cause %q", reason)
+	}
+	blocked, blockedCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	blocked.blocked = true
+	if _, err := blocked.reserve(context.Background(), blockedCfg, &small); err == nil || errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatalf("blocked budget refusal reported as a limit: %v", err)
+	}
+	if reason, _ := blocked.LimitCause(); reason != "" {
+		t.Fatal("blocked budget has a limit cause")
+	}
+	var none *FirstDiagnosisModelBudget
+	if reason, _ := none.LimitCause(); reason != "" {
+		t.Fatal("nil budget cause")
+	}
+}
+
+// budget_limited 마감의 원인은 실행 상한(E② 요청 예산·Planner 라운드·도구 호출·시간 상한)과 승인 모델 예산 중 먼저 닿은
+// 것이다. 실행 상한 쪽도 처음 닿은 사유를 덮지 않는다.
+func TestFirstDiagnosisBudgetCauseEarliest(t *testing.T) {
+	budget, cfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	task := &Task{}
+	if firstDiagnosisBudgetCause(task, budget) != "" || firstDiagnosisBudgetCause(nil, nil) != "" {
+		t.Fatal("cause without a limit")
+	}
+	task.markFirstDiagnosisBudgetLimited("planning_request_budget")
+	task.markFirstDiagnosisBudgetLimited("time_budget_reached")
+	if !task.firstDiagnosisBudgetLimited.Load() || firstDiagnosisBudgetCause(task, budget) != "planning_request_budget" {
+		t.Fatalf("run limit cause %q", firstDiagnosisBudgetCause(task, budget))
+	}
+	req := llm.CompletionRequest{MaxTokens: 128}
+	budget.limits.ModelRequests = 0
+	if _, err := budget.reserve(context.Background(), cfg, &req); !errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+		t.Fatal(err)
+	}
+	if firstDiagnosisBudgetCause(task, budget) != "planning_request_budget" {
+		t.Fatal("later model limit replaced the earlier run limit")
+	}
+	modelFirst := &Task{}
+	modelFirst.markFirstDiagnosisBudgetLimited("planning_request_budget")
+	modelFirst.firstDiagnosisBudgetCause.Store(&firstDiagnosisLimitCause{reason: "planning_request_budget", at: time.Now().Add(time.Hour)})
+	if firstDiagnosisBudgetCause(modelFirst, budget) != "request_limit" || firstDiagnosisBudgetCause(nil, budget) != "request_limit" {
+		t.Fatal("earlier model limit not the cause")
 	}
 }
 
@@ -785,5 +999,36 @@ func TestFirstDiagnosisModelCallContextOverflowReadsSlot(t *testing.T) {
 	}
 	if !b.callContextOverflow(call) || b.callContextOverflow(nil) {
 		t.Fatal("호출 칸의 context 초과 표시를 읽지 않음")
+	}
+}
+
+// transport가 호출 칸에 남긴 검사 이름·응답 모양은 agent 층이 버린 응답과 같은 오류로 바뀐다(같은 안내 문장). 칸이 비면
+// (제공자 일시 오류·정상 응답) nil이다.
+func TestFirstDiagnosisModelBudgetCallResponseRejected(t *testing.T) {
+	shape := diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: "Bash", ArgsError: "not_object"}}}
+	for _, tc := range []struct {
+		name   string
+		result llmpolicy.OpenRouterCallResult
+		want   *agent.OpenRouterResponseRejected
+	}{
+		{"args", llmpolicy.OpenRouterCallResult{Reserved: true, Succeeded: true, ResponseCheck: "tool_args_invalid", ResponseShape: &shape},
+			&agent.OpenRouterResponseRejected{Reason: "tool_args_invalid", Tool: "Bash", ArgsError: "not_object"}},
+		{"transient", llmpolicy.OpenRouterCallResult{Reserved: true}, nil},
+		{"check_without_shape", llmpolicy.OpenRouterCallResult{Reserved: true, ResponseCheck: "tool_unknown"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.result
+			call := &firstDiagnosisModelCall{result: func() llmpolicy.OpenRouterCallResult { return r }}
+			got := (*FirstDiagnosisModelBudget)(nil).callResponseRejected(call)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %+v want %+v", got, tc.want)
+			}
+			if got != nil && got.Correction() != tc.want.Correction() {
+				t.Fatal("correction text differs from the agent-layer rejection")
+			}
+		})
+	}
+	if (*FirstDiagnosisModelBudget)(nil).callResponseRejected(nil) != nil {
+		t.Fatal("nil call")
 	}
 }
