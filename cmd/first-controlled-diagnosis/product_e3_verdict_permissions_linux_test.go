@@ -254,7 +254,7 @@ has_column_privilege('product_api','diagnostic_candidate_verification_requests',
 	if err != nil || !stored.Created {
 		t.Fatal("실행 역할 판정 저장", err)
 	}
-	seal := db.SealCheckRecord{TaskID: taskID, RunRef: "run-store", Head: db.ProductCheckpoint{JournalID: "journal-store", Sequence: 9, MAC: strings.Repeat("e", 64)},
+	seal := db.SealCheckRecord{Limit: 128, TaskID: taskID, RunRef: "run-store", Head: db.ProductCheckpoint{JournalID: "journal-store", Sequence: 9, MAC: strings.Repeat("e", 64)},
 		Checks: []db.SealCheck{{Sequence: 4, MAC: strings.Repeat("c", 64), Included: true}}}
 	if err := runtime.RecordSealCheck(t.Context(), seal); err != nil {
 		t.Fatal("실행 역할 봉인 확인 저장", err)

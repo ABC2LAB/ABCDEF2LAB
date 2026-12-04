@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -14,6 +17,7 @@ import { fetchActivity, type LiveActivity } from "../live/api";
 import { ACTIVITY_KIND_LABEL } from "../live/map";
 import {
   ACTIVITY_POLL_MS,
+  ActivityLogRow,
   AgentActivity,
   keepPick,
   SAVED_ACTIVITY_PAGES,
@@ -384,4 +388,74 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
       SAVED_ACTIVITY_PAGES * 500 + 3,
     );
   }, 20000);
+});
+
+describe("도구 호출 · 도구 결과 줄은 한 줄로 접고 누르면 펼친다(사용자 12/03)", () => {
+  const LONG =
+    "curl -s -X GET https://shop.example/api/v1/reports/101 -H 'Authorization: Bearer …' | jq '.items[] | select(.owner != 2)'";
+  const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const ruleOf = (sel: string) =>
+    [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
+  // jsdom 은 폭을 재지 않는다 — 글이 칸보다 긴 경우를 흉내 낸다
+  const widths = (scroll: number, client: number) => {
+    const sw = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(scroll);
+    const cw = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(client);
+    return () => {
+      sw.mockRestore();
+      cw.mockRestore();
+    };
+  };
+
+  it.each(["tool_use", "tool_result"])("%s 줄: 처음엔 접혀 있고 누르면 펼쳐지고 다시 누르면 접힌다", (kind) => {
+    const restore = widths(900, 300);
+    const { container } = render(
+      <ul>
+        <ActivityLogRow row={row({ kind, tool: "Bash", summary: `Bash ${LONG}` })} fresh={false} />
+      </ul>,
+    );
+    const fold = screen.getByRole("button", { name: /Bash/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold.className).not.toMatch(/\bopen\b|_open_/);
+    // 글 전체는 접혀 있어도 줄 안에 있다(잘라서 버리지 않는다 — 모양만 한 줄)
+    expect(fold).toHaveTextContent(LONG);
+    // 넘칠 때는 펼침 표시가 있다
+    expect(container.querySelector("svg")).not.toBeNull();
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(fold.className).toMatch(/open/);
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    restore();
+  });
+
+  it("칸에 다 들어가는 짧은 줄에는 펼침 표시를 두지 않는다", () => {
+    const restore = widths(120, 300);
+    const { container } = render(
+      <ul>
+        <ActivityLogRow row={row({ kind: "tool_use", tool: "Bash", summary: "Bash ls" })} fresh={false} />
+      </ul>,
+    );
+    expect(screen.getByRole("button", { name: /Bash/ })).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector("svg")).toBeNull();
+    restore();
+  });
+
+  it("다른 종류의 줄(모델 글 · 작업 지시 등)과 글이 없는 도구 줄은 접지 않는다", () => {
+    render(
+      <ul>
+        <ActivityLogRow row={row({ seq: 1, kind: "text", summary: LONG })} fresh={false} />
+        <ActivityLogRow row={row({ seq: 2, kind: "e2_prompt", tool: "E2HTTP", summary: LONG })} fresh={false} />
+        <ActivityLogRow row={row({ seq: 3, kind: "tool_use", tool: "Bash", summary: "Bash" })} fresh={false} />
+      </ul>,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByText(LONG)).toHaveLength(2);
+  });
+
+  it("모양: 접힌 줄은 한 줄(넘치면 …), 펼치면 줄바꿈", () => {
+    expect(ruleOf(".act-fold-t")).toMatch(/white-space:\s*nowrap/);
+    expect(ruleOf(".act-fold-t")).toMatch(/text-overflow:\s*ellipsis/);
+    expect(ruleOf(".act-fold-t")).toMatch(/min-width:\s*0/);
+    expect(ruleOf(".act-fold.open .act-fold-t")).toMatch(/white-space:\s*normal/);
+  });
 });
