@@ -134,3 +134,29 @@ func TestObjectValuesDeferredFirstSourceReplay(t *testing.T) {
 		})
 	}
 }
+
+// 계정 목록이 넘쳐 근거에서 뺀 값(saturated)도 늦게 끝난 앞선 요청이 끼어들면 되돌린 뒤 순서대로 다시 계산한다: 넘치게 한 기록이
+// 순번상 근거 요청 뒤라면 그 요청의 근거는 남는다(되돌리기 기록 undoSaturated).
+func TestObjectValuesSaturationReplay(t *testing.T) {
+	key := objectValueKeys("http://t:80", []string{"v"})
+	other := objectValueKeys("http://t:80", []string{"w"})
+	var m objectValues
+	m.appendEvent(objectValueEvent{order: 1, account: "a", responseKeys: key, page: [32]byte{1}})
+	for i := 0; i < MaxObjectValueAccounts; i++ {
+		m.appendEvent(objectValueEvent{order: uint64(2 + i), account: "c" + itoa(i), responseKeys: key, page: [32]byte{byte(10 + i)}})
+	}
+	xOrder := uint64(2 + MaxObjectValueAccounts + 1)
+	m.appendEvent(objectValueEvent{order: xOrder, account: "x", includeRefs: true, urlKeys: key, page: [32]byte{2}})
+	xID := uint64(MaxObjectValueAccounts + 2)                                                              // 기록 번호(id)는 들어온 순서
+	m.appendEvent(objectValueEvent{order: xOrder + 1, account: "s", responseKeys: key, page: [32]byte{3}}) // 넘침
+	if got := strings.Join(m.refs[xID], ","); got != "a" {
+		t.Fatalf("refs before replay %q", got)
+	}
+	m.appendEvent(objectValueEvent{order: xOrder - 1, account: "z", urlKeys: other, page: [32]byte{4}}) // 늦게 온 앞선 기록
+	if got := strings.Join(m.refs[xID], ","); got != "a" {
+		t.Fatalf("refs after replay %q, saturation from a later record leaked into an earlier request", got)
+	}
+	if src := m.seen[key[0]]; src == nil || !src.saturated {
+		t.Fatal("value should end saturated")
+	}
+}
