@@ -1186,8 +1186,9 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				return actool.Errorf("evidence_id must be a fact or vulnerability node of this task or a directly linked task"), nil
 			}
 			if t.goalEvidence != nil {
-				// 근거를 만든 이 task의 의도들이다. 읽지 못하면 비운 채 묻고(근거 확인이 의도 없는 근거로 거절), 이유를 남긴다.
-				intents, err := t.ts.IntentsYielding(ev)
+				// 근거를 만든 이 task의 의도와 그 의도가 이어받은 부모의 의도(한 단계)다. 읽지 못하면 비운 채 묻고(근거 확인이
+				// 의도 없는 근거로 거절), 이유를 남긴다.
+				intents, err := t.ts.EvidenceIntents(ev)
 				if err != nil {
 					log.Printf("[prove-goal] 근거 노드를 만든 의도 읽기 실패 근거=%d 오류 유형=%T", ev, err)
 					intents = nil

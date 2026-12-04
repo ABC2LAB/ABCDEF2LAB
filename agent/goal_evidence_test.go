@@ -52,18 +52,34 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 근거를 만든 의도(intent --yields--> fact)가 근거 확인에 넘어간다. 다른 관계의 노드는 넘기지 않는다.
-	intent, err := store.AddNode(db.KindIntent, map[string]any{"title": "Compare book access across accounts"}, 5, "done", "planner", nil)
-	if err != nil {
-		t.Fatal(err)
+	// 근거 확인에는 근거를 만든 의도(I --yields--> fact)와, I가 이어받은 부모를 만든 의도(한 단계)가 넘어간다: 부모 사실 P를
+	// 만든 J, 부모 의도 Q. P의 부모를 만든 H(두 단계)와 근거에서 이어진 자식 의도 K는 넘기지 않는다.
+	node := func(kind string) int64 {
+		state := "done"
+		if kind == db.KindFact {
+			state = "confirmed"
+		}
+		id, err := store.AddNode(kind, map[string]any{"summary": "synthetic " + kind}, 5, state, "planner", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	unrelated, err := store.AddNode(db.KindIntent, map[string]any{"title": "Unrelated intent"}, 5, "done", "planner", nil)
-	if err != nil {
-		t.Fatal(err)
+	intentI, intentJ, intentQ, intentH, intentK := node(db.KindIntent), node(db.KindIntent), node(db.KindIntent), node(db.KindIntent), node(db.KindIntent)
+	parentP, grandG := node(db.KindFact), node(db.KindFact)
+	for _, e := range []struct {
+		from int64
+		rel  string
+		to   int64
+	}{
+		{intentI, db.RelYields, fact}, {parentP, db.RelDerivedFrom, intentI}, {intentJ, db.RelYields, parentP}, {intentQ, db.RelDerivedFrom, intentI},
+		{grandG, db.RelDerivedFrom, intentJ}, {intentH, db.RelYields, grandG}, {fact, db.RelDerivedFrom, intentK},
+	} {
+		if store.Link(e.from, e.rel, e.to) != nil {
+			t.Fatal("link")
+		}
 	}
-	if store.Link(intent, db.RelYields, fact) != nil || store.Link(fact, db.RelDerivedFrom, unrelated) != nil || store.Link(unrelated, db.RelDerivedFrom, fact) != nil {
-		t.Fatal("link")
-	}
+	wantIntents := []int64{intentI, intentJ, intentQ}
 	const refusal = "prove_goal refused for the IDOR goal: synthetic"
 	var asked []string
 	evidence := ""
@@ -119,8 +135,8 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 		t.Fatalf("근거 확인에 넘긴 유형: %v", asked)
 	}
 	for _, got := range askedIntents {
-		if fmt.Sprint(got) != fmt.Sprint([]int64{intent}) {
-			t.Fatalf("근거 확인에 넘긴 의도: %v, 근거를 만든 의도 %d", askedIntents, intent)
+		if fmt.Sprint(got) != fmt.Sprint(wantIntents) {
+			t.Fatalf("근거 확인에 넘긴 의도: %v, 기대 %v (H %d, K %d 빼야 함)", askedIntents, wantIntents, intentH, intentK)
 		}
 	}
 	// 근거 확인이 없는 Planner(원본 경로)는 그대로 받는다.

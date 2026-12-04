@@ -10,8 +10,8 @@ import (
 
 // 진단 Planner의 IDOR 목표 prove_goal 거절 문장이다. 모델이 읽는 글이라 영어다.
 const (
-	e2HTTPIDORGoalNoCrossAccount = "prove_goal refused for the IDOR goal: the requests made by the intent that recorded the cited evidence show no cross-account object request. " +
-		"It counts only when, in that intent's E2 requests, one test account's request URL (a path segment or a query value) carries a value that first appeared in another test account's traffic " +
+	e2HTTPIDORGoalNoCrossAccount = "prove_goal refused for the IDOR goal: the requests made by the intent that recorded the cited evidence (and the intents whose facts that intent was derived from) show no cross-account object request. " +
+		"It counts only when, in those intents' E2 requests, one test account's request URL (a path segment or a query value) carries a value that first appeared in another test account's traffic " +
 		"(that account's request body or a response it received), that other account also requested the same URL, and both responses were 2xx. " +
 		"Values first seen without a session or in the requesting account's own traffic do not count, and pages without an object ID (dashboard, profile, lists) never count. " +
 		"Use an object ID or name that one test account created or received, request that exact URL with both test accounts' sessions (Bash through the approved route) in one intent, compare the responses, " +
@@ -21,7 +21,7 @@ const (
 )
 
 // goalEvidence는 진단 Planner prove_goal의 목표 근거 확인이다(사용자 결정 2026-12-03·12-04). IDOR 목표만 본다: prove_goal이 댄
-// 근거(evidence_id)를 만든 의도의 Worker 진단 요청 신뢰 결과에, 같은 메서드·같은 객체 URL을 서로 다른 시험 계정 세션으로 보내
+// 근거(evidence_id)를 만든 의도(와 그 의도가 이어받은 부모를 만든 의도, 한 단계)의 Worker 진단 요청 신뢰 결과에, 같은 메서드·같은 객체 URL을 서로 다른 시험 계정 세션으로 보내
 // 둘 다 2xx를 받은 짝이 있어야 한다. 접근통제 근거 확인은 역할 정보(묶음) 뒤에 한다.
 func (r *E2HTTPRuntime) goalEvidence(taskID string) agent.E2HTTPGoalEvidence {
 	return func(vulnClass string, evidenceIntents []int64) string {

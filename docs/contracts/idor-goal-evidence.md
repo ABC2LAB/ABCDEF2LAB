@@ -76,7 +76,8 @@
 ## 4. 판정 (`server/e2_http_goal_evidence.go`)
 
 - 이 task Worker 진단 요청의 신뢰 결과(`E2HTTPRuntime.Results`)에서, `url_value_account_refs`에 A가 있는 B의 관찰과, 같은 메서드·같은 `request_url_digest`의 A 관찰을 찾는다.
-- **짝은 `prove_goal`의 `evidence_id`에 묶인다(2026-12-04).** 근거 노드(사실·발견)를 만든 이 task의 의도(`intent --yields--> 근거`)를 찾고, B의 관찰은 그 의도의 E② 호출(`CallResult.intent_id`)에 있어야 한다. A의 같은 URL 관찰은 이 회차 어느 의도든 된다(A가 앞 의도에서 만든·본 객체를 B가 이 의도에서 요청하는 모양). 다른 의도의 짝은 이 근거의 짝이 아니라, 회차 어디엔가 있는 다른 목표의 짝으로 이 목표를 닫지 않는다.
+- **짝은 `prove_goal`의 `evidence_id`에 묶인다(2026-12-04).** 근거 노드(사실·발견)를 만든 이 task의 의도(`intent --yields--> 근거`)와, 그 의도가 이어받은 부모(`부모 --derived_from--> 의도`)를 만든 의도(부모가 의도면 그 의도)를 한 단계까지 찾는다(`db.EvidenceIntents`). B의 관찰은 그 의도들의 E② 호출(`CallResult.intent_id`)에 있어야 한다.
+  - 한 단계까지 보는 이유: 진단 Planner는 앞 의도의 사실들을 모아 새 의도를 내고, 그 의도가 남긴 정리 사실로 목표를 증명한다(12/4 crAPI: 근거 의도 113이 의도 92의 사실들을 이어받았고 교차 계정 요청은 92에 있음). 두 단계 이상·자식 쪽은 따라가지 않는다. A의 같은 URL 관찰은 이 회차 어느 의도든 된다(A가 앞 의도에서 만든·본 객체를 B가 이 의도에서 요청하는 모양). 다른 의도의 짝은 이 근거의 짝이 아니라, 회차 어디엔가 있는 다른 목표의 짝으로 이 목표를 닫지 않는다.
   - 근거를 만든 의도가 없으면(의도 없이 만든 노드, 연결된 다른 task의 노드) 거절한다(`the cited evidence was not recorded by an intent of this task`).
 - **A·B 응답이 둘 다 2xx여야 한다(2026-12-04).** 401·403·404·405·3xx는 객체를 읽은 근거가 아니다(12/4 crAPI에서 405·405 짝이 회차 전체 참으로 잡힘).
 - 기록을 읽지 못했으면(다른 task·결과 기록 실패) 거절한다.
