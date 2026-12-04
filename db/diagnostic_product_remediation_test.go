@@ -36,7 +36,7 @@ func TestProductVerdictRemediationSourceAndSave(t *testing.T) {
 	if _, err := LoadDiagnosticRemediationSource(t.Context(), d.DB, f.taskID, "product-verdict-"+strconv.FormatInt(undecidable.VerdictID, 10)); !errors.Is(err, ErrDiagnosticRemediation) {
 		t.Fatalf("undecidable product verdict accepted: %v", err)
 	}
-	seal := SealCheckRecord{TaskID: f.taskID, RunRef: "product-remediation-run",
+	seal := SealCheckRecord{Limit: 128, TaskID: f.taskID, RunRef: "product-remediation-run",
 		Head:   ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 20, MAC: strings.Repeat("e", 64)},
 		Checks: []SealCheck{{Sequence: 12, MAC: strings.Repeat("c", 64), Included: false}}}
 	if err := d.RecordSealCheck(t.Context(), seal); err != nil {

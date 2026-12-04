@@ -567,19 +567,19 @@ func TestProductVerdictListEvidenceSeal(t *testing.T) {
 		reason     string
 		hidden     bool
 	}{
-		"confirmed": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Head: head, Checks: []db.SealCheck{{Sequence: 5, MAC: strings.Repeat("a", 64), Included: true}, {Sequence: 12, MAC: cp.MAC, Included: true}}},
+		"confirmed": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Limit: 128, Head: head, Checks: []db.SealCheck{{Sequence: 5, MAC: strings.Repeat("a", 64), Included: true}, {Sequence: 12, MAC: cp.MAC, Included: true}}},
 			status: productEvidenceSealConfirmed},
 		"seal_not_recorded":   {checkpoint: cp, evidence: true, status: productEvidenceSealUnconfirmed, reason: productEvidenceSealNotRecorded},
 		"checkpoint_missing":  {evidence: true, status: productEvidenceSealUnconfirmed, reason: productEvidenceSealCheckpointMissing},
 		"no_evidence":         {checkpoint: cp},
 		"no_evidence_no_seal": {},
-		"not_included": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: cp.MAC, Included: false}}},
+		"not_included": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Limit: 128, Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: cp.MAC, Included: false}}},
 			status: productEvidenceSealInclusionFailed, hidden: true},
-		"not_listed": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: strings.Repeat("d", 64), Included: true}}},
+		"not_listed": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Limit: 128, Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: strings.Repeat("d", 64), Included: true}}},
 			status: productEvidenceSealInclusionFailed, hidden: true},
-		"other_journal": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Head: db.ProductCheckpoint{JournalID: "journal-other", Sequence: 20, MAC: head.MAC},
+		"other_journal": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Limit: 128, Head: db.ProductCheckpoint{JournalID: "journal-other", Sequence: 20, MAC: head.MAC},
 			Checks: []db.SealCheck{{Sequence: 12, MAC: cp.MAC, Included: true}}}, status: productEvidenceSealInclusionFailed, hidden: true},
-		"stored_invalid": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: cp.MAC, Included: true}}},
+		"stored_invalid": {checkpoint: cp, evidence: true, seal: &db.SealCheckRecord{Limit: 128, Head: head, Checks: []db.SealCheck{{Sequence: 12, MAC: cp.MAC, Included: true}}},
 			forge: `UPDATE e3_seal_checks SET checks='[{"sequence":0,"mac":"x","included":true}]'::jsonb WHERE task_id=$1`, status: productEvidenceSealInclusionFailed, hidden: true},
 	} {
 		t.Run(name, func(t *testing.T) {

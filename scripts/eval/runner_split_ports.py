@@ -67,7 +67,9 @@ E2_HOST_VOLUME, E2_HOST_JOURNALS, E2_HOST_UID = "e2-host-state", "journals", 100
 E2_JOURNAL_NAME = "events.jsonl"
 DECLARATIONS_SUBPATH, DECLARATIONS_JOURNAL = ("targets", "declarations"), "preparation.journal"
 # Host 실행 디렉터리의 봉인 포함 확인·내준 근거 체크포인트 기록(#810 뒤 제품). 없으면 None이다.
-HOST_SEAL_CHECKS, HOST_EVIDENCE_CHECKPOINTS = "seal-checks.json", "evidence-checkpoints.json"
+HOST_SEAL_CHECKS = "seal-checks.json"
+# Host 발급 목록: v2 덧붙임 기록(2026-12-04 뒤 실행)을 먼저, 없으면 예전 v1 기록을 읽는다.
+HOST_EVIDENCE_CHECKPOINTS = ("evidence-checkpoints.jsonl", "evidence-checkpoints.json")
 MAX_PRODUCT_FILE_BYTES = 1 << 20
 
 
@@ -411,13 +413,15 @@ class DockerSplitPorts:
                    ("host_evidence_checkpoints", E2_HOST_VOLUME, E2_HOST_JOURNALS, HOST_EVIDENCE_CHECKPOINTS, "e3trace-issued",
                     E2_HOST_UID, MAX_PRODUCT_FILE_BYTES, (run_directory,)))
         out = {}
-        for key, volume, directory, name, role, uid, limit, subpath in sources:
-            try:
-                out[key] = self._copy(volume, directory, (name,), role, uid, limit, subpath)[name]
-            except DockerError as exc:
-                if str(exc) != HELPER_FILE_MISSING:  # 정리 실패(HelperCleanupError)도 여기서 올라간다
-                    raise
-                out[key] = None
+        for key, volume, directory, names, role, uid, limit, subpath in sources:
+            out[key] = None
+            for name in (names,) if isinstance(names, str) else names:
+                try:
+                    out[key] = self._copy(volume, directory, (name,), role, uid, limit, subpath)[name]
+                    break
+                except DockerError as exc:
+                    if str(exc) != HELPER_FILE_MISSING:  # 정리 실패(HelperCleanupError)도 여기서 올라간다
+                        raise
         return out
 
     def e2_v3_collect(self, journal: bytes | None, head: bytes | None) -> dict:
