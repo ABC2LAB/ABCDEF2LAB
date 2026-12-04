@@ -52,12 +52,26 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 근거를 만든 의도(intent --yields--> fact)가 근거 확인에 넘어간다. 다른 관계의 노드는 넘기지 않는다.
+	intent, err := store.AddNode(db.KindIntent, map[string]any{"title": "Compare book access across accounts"}, 5, "done", "planner", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := store.AddNode(db.KindIntent, map[string]any{"title": "Unrelated intent"}, 5, "done", "planner", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Link(intent, db.RelYields, fact) != nil || store.Link(fact, db.RelDerivedFrom, unrelated) != nil || store.Link(unrelated, db.RelDerivedFrom, fact) != nil {
+		t.Fatal("link")
+	}
 	const refusal = "prove_goal refused for the IDOR goal: synthetic"
 	var asked []string
 	evidence := ""
 	tools := NewToolSet(store, "planner")
-	tools.goalEvidence = func(class string) string {
+	var askedIntents [][]int64
+	tools.goalEvidence = func(class string, intents []int64) string {
 		asked = append(asked, class)
+		askedIntents = append(askedIntents, intents)
 		if class == GoalClassIDOR && evidence == "" {
 			return refusal
 		}
@@ -103,6 +117,11 @@ func TestProveGoalAsksRecordedEvidenceForIDOR(t *testing.T) {
 	}
 	if strings.Join(asked, ",") != "IDOR,,IDOR" {
 		t.Fatalf("근거 확인에 넘긴 유형: %v", asked)
+	}
+	for _, got := range askedIntents {
+		if fmt.Sprint(got) != fmt.Sprint([]int64{intent}) {
+			t.Fatalf("근거 확인에 넘긴 의도: %v, 근거를 만든 의도 %d", askedIntents, intent)
+		}
 	}
 	// 근거 확인이 없는 Planner(원본 경로)는 그대로 받는다.
 	plain := NewToolSet(store, "planner")
@@ -174,7 +193,7 @@ func TestPlannerProveGoalUsesContextEvidence(t *testing.T) {
 		ctx := WithE2HTTPPlanning(t.Context())
 		var asked []string
 		if withCheck {
-			ctx = WithE2HTTPGoalEvidence(ctx, func(class string) string {
+			ctx = WithE2HTTPGoalEvidence(ctx, func(class string, _ []int64) string {
 				asked = append(asked, class)
 				return "prove_goal refused for the IDOR goal: synthetic"
 			})
