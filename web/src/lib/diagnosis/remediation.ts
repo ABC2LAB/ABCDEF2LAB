@@ -49,6 +49,8 @@ export type ContextObservation = Omit<RemediationContext, "observations" | "obse
   step_id?: string;
   depends_on?: string[];
   truncated?: boolean;
+  /** 표시 전용: "<메서드> <실제 요청 경로 원문>". 있으면 endpoint(같은 기능 묶음용 일반화 경로) 대신 보인다. 서버 저장본에는 없다 */
+  observed_endpoint?: string;
 };
 export type RemediationBundle = {
   missing_context_fields?: string[];
@@ -292,6 +294,7 @@ const contextSchema = z.object({
         step_id: text.optional(),
         depends_on: strings.optional(),
         truncated: z.boolean().optional(),
+        observed_endpoint: text.optional(),
       }),
     )
     .optional(),

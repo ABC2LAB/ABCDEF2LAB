@@ -99,7 +99,7 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 				},
 			})
 			_, _, err := captureRun(ctx, agentcore.Options{Provider: provider, Tools: []tool.CoreTool{probe}, Hooks: g.Hooks(),
-				PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "record this review", nil)
+				PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "", "record this review", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

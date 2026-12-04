@@ -477,7 +477,7 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 		// 나감). 칸이 빈 일시 오류(429·5xx·연결 실패)는 지금처럼 같은 요청을 다시 보낸다.
 		rejectedByTransport := errors.New("synthetic transport-rejected response")
 		transient := errors.New("synthetic transport failure")
-		unknown := agent.NewOpenRouterResponseRejected("tool_unknown", diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: diagnosticlog.UnregisteredToolName}}})
+		unknown := agent.NewOpenRouterResponseRejected("tool_id_invalid", diagnosticlog.ResponseShape{ToolCalls: 1, Tools: []diagnosticlog.ToolCallShape{{Name: diagnosticlog.UnregisteredToolName, IDInvalid: true}}})
 		for _, tc := range []struct {
 			name    string
 			script  []error
@@ -550,7 +550,7 @@ func TestFirstDiagnosisModelBudgetConcurrentWrappersOwnedPostgres(t *testing.T) 
 					}
 					if e.Event == "model_response_correction_sent" {
 						sent++
-						if e.ReasonCode != "tool_unknown" || e.Role != "worker" {
+						if e.ReasonCode != "tool_id_invalid" || e.Role != "worker" {
 							t.Fatalf("correction event %+v", e)
 						}
 					}
