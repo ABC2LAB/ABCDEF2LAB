@@ -1322,17 +1322,18 @@ export function WorkflowCrawlLive() {
     intervalMs: runEnded ? 0 : E2_REQUESTS_POLL_MS,
   });
   const endpoints = flow?.endpoints ?? [];
-  // 흐름 기록은 이 화면이 받은 줄을 쌓아 둔다(mergeSeenEvents). 점검이 바뀌면 화면이 새로 그려져 비지만, 같은 화면에서 점검만
-  // 바뀌는 경우에도 섞이지 않게 점검 ID 를 같이 쥔다
+  // 흐름 기록은 이 화면이 받은 줄을 쌓아 둔다(mergeSeenEvents). 새 점검의 job만 먼저 바뀌면 앞 점검의 flow가
+  // 잠시 남을 수 있으므로, 현재 job의 flow에서 받은 줄만 합친다
   const jobID = job?.id ?? "";
+  const flowEvents = flow?.job_id === jobID ? flow.events : NO_EVENTS;
   const [kept, setKept] = useState<{ job: string; events: readonly FlowEvent[] }>({ job: jobID, events: [] });
   const keptEvents = kept.job === jobID ? kept.events : NO_EVENTS;
-  const events = useMemo(() => mergeSeenEvents(keptEvents, flow?.events ?? []), [keptEvents, flow?.events]);
+  const events = useMemo(() => mergeSeenEvents(keptEvents, flowEvents), [keptEvents, flowEvents]);
   useEffect(() => {
     setKept((cur) => (cur.job === jobID && cur.events === events ? cur : { job: jobID, events }));
   }, [jobID, events]);
   // 서버가 지금 주는 줄보다 받아 둔 줄이 많다 = 아래쪽 오래된 줄은 서버에서 다시 읽을 수 없는 줄이다
-  const keptMore = events.length > (flow?.events.length ?? 0);
+  const keptMore = events.length > flowEvents.length;
   const logLines = useMemo(() => crawlLogLines(events, reqs.data?.rows ?? []), [events, reqs.data]);
   // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다). 한 번 읽은 뒤의 다시 읽기가
   // 실패해도 알린다 — usePoll 은 실패해도 앞 자료를 남기므로, 말하지 않으면 오래된 줄이 지금 기록처럼 보인다(#1093 리뷰 P2)

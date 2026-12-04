@@ -1315,6 +1315,27 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(screen.queryByText("아직 기록이 없습니다.")).toBeNull();
   });
 
+  it("새 점검의 job이 먼저 바뀌어도 앞 점검의 탐색 줄을 새 flow에 붙이지 않는다", async () => {
+    const previous = {
+      at: "2026-11-11T01:00:01Z",
+      kind: "exploration_observed",
+      method: "GET",
+      path: "/previous",
+      status: 200,
+    };
+    const current = { ...previous, at: "2026-11-11T01:00:02Z", path: "/current" };
+    const { log } = mount([previous]);
+    await waitFor(() => expect(within(log).getByText("/previous")).toBeInTheDocument());
+    const staleFlow = useUrl.getState().flow as WorkflowSnapshot;
+    const nextID = "next-job";
+    // 새 회차를 수락하면 job만 먼저 바뀌고 앞 회차 flow는 첫 재조회까지 남는다.
+    act(() => useUrl.setState({ job: { ...job, id: nextID } }));
+    expect(within(log).queryByText("/previous")).toBeNull();
+    act(() => useUrl.setState({ flow: { ...staleFlow, job_id: nextID, events: [current] } }));
+    await waitFor(() => expect(within(log).getByText("/current")).toBeInTheDocument());
+    expect(within(log).queryByText("/previous")).toBeNull();
+  });
+
   it("탐색 기록: 받은 줄이 없는데 서버가 크기 상한으로 줄을 덜어 냈으면 '기록 없음'이 아니라 그렇게 적는다", async () => {
     mount([]);
     expect(await screen.findByText("아직 기록이 없습니다.")).toBeInTheDocument();
