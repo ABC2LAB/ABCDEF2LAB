@@ -479,4 +479,8 @@ func TestPostgresLedgerRolePrivileges(t *testing.T) {
 	if s, _ := other.Snapshot(); s.LogSeq != 0 {
 		t.Fatal("원장 권한 없는 역할이 원장에 쓰려 함")
 	}
+	if page, err := readerStore.ReadEvents(t.Context(), "ARTEX", nb.JobID, EventQuery{}); err != nil ||
+		page.HistoryState != HistoryPartial || page.HistoryReason != HistoryLedgerNotInstalled {
+		t.Fatalf("표는 있지만 권한 없는 설치를 구분하지 못함: %+v %v", page, err)
+	}
 }

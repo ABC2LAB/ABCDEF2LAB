@@ -153,13 +153,15 @@ func readRecord(ctx context.Context, q rowQueryer, owner, id string) (Record, er
 
 // LogAvailable은 이 연결 역할이 원장 표에 쓰고 읽을 수 있는지 본다. 표가 없으면 권한 함수를 부르지 않는다(없는 표 이름은
 // 오류다).
+const logAvailabilitySQL = `SELECT CASE WHEN to_regclass('public.diagnosis_workflow_log_entries') IS NULL THEN false
+ ELSE has_table_privilege('public.diagnosis_workflow_log_entries','INSERT') AND has_table_privilege('public.diagnosis_workflow_log_entries','SELECT') END`
+
 func (p Postgres) LogAvailable(ctx context.Context) (bool, error) {
 	if p.DB == nil {
 		return false, ErrUnavailable
 	}
 	var ok bool
-	err := p.DB.QueryRowContext(ctx, `SELECT CASE WHEN to_regclass('public.diagnosis_workflow_log_entries') IS NULL THEN false
- ELSE has_table_privilege('public.diagnosis_workflow_log_entries','INSERT') AND has_table_privilege('public.diagnosis_workflow_log_entries','SELECT') END`).Scan(&ok)
+	err := p.DB.QueryRowContext(ctx, logAvailabilitySQL).Scan(&ok)
 	if err != nil {
 		return false, ErrUnavailable
 	}
@@ -268,12 +270,12 @@ ordered AS (SELECT value, revision, ord, row_number() OVER (ORDER BY revision, o
 // readRecoveredEvents는 원장 없는 회차에서 판마다 저장한 기록에 실제로 남은 사건만 읽는다. 복원 가능한 줄이
 // 많아도 가장 최근 쪽부터 DB 커서로 읽어, 앞쪽 임의 개수 제한 때문에 최근 줄이 사라지지 않게 한다.
 func readRecoveredEvents(ctx context.Context, tx *sql.Tx, owner, id string, base EventPage, binding string, q EventQuery) (EventPage, error) {
-	var installed bool
-	if tx.QueryRowContext(ctx, `SELECT to_regclass('public.diagnosis_workflow_log_entries') IS NOT NULL`).Scan(&installed) != nil {
+	var available bool
+	if tx.QueryRowContext(ctx, logAvailabilitySQL).Scan(&available) != nil {
 		return EventPage{}, ErrUnavailable
 	}
 	base.HistoryState, base.HistoryReason = HistoryPartial, HistoryLegacyRun
-	if !installed {
+	if !available {
 		base.HistoryReason = HistoryLedgerNotInstalled
 	}
 	var total int64
