@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/llmpolicy"
 )
 
 // 회차의 승인 모델 예산이 다음 모델 호출을 거절해 끝난 Worker 세션은 일반 실패(e2_http_worker_failed)가 아니라 모델 예산
@@ -28,6 +29,9 @@ func TestE2HTTPSessionOutcomeModelBudgetLimited(t *testing.T) {
 	}{
 		{"model_budget", context.Background(), &e2HTTPToolState{lastCall: "completed"}, active, budgetErr, ErrE2HTTPModelBudgetLimited, "e2_http_model_budget_limited"},
 		{"other_model_error", context.Background(), &e2HTTPToolState{lastCall: "completed"}, active, errors.New("provider failed"), ErrE2HTTPWorker, "e2_http_worker_failed"},
+		// 모델 호출 시간 초과로 끝난 세션은 실패 그대로, 끝 사유만 model_timeout으로 가른다(사용자 2026-12-03).
+		{"model_timeout", context.Background(), &e2HTTPToolState{lastCall: "completed"}, active, errors.Join(errors.New("provider failed"), llmpolicy.ErrOpenRouterModelTimeout), ErrE2HTTPWorker, "model_timeout"},
+		{"runner_failed_before_timeout", context.Background(), &e2HTTPToolState{lastCall: "completed", runnerFailed: true}, active, llmpolicy.ErrOpenRouterModelTimeout, ErrE2HTTPWorker, "e2_http_worker_failed"},
 		{"runner_failed_first", context.Background(), &e2HTTPToolState{lastCall: "completed", runnerFailed: true}, active, budgetErr, ErrE2HTTPWorker, "e2_http_worker_failed"},
 		{"unknown_first", context.Background(), &e2HTTPToolState{unknown: true}, active, budgetErr, ErrE2HTTPUnknown, "e2_http_execution_result_unknown"},
 		{"incomplete_first", context.Background(), &e2HTTPToolState{incomplete: true}, active, budgetErr, ErrE2HTTPIncomplete, "e2_http_execution_closure_incomplete"},

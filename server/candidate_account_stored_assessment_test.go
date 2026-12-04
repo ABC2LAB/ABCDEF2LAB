@@ -99,7 +99,7 @@ func TestCandidateAccountBoundSkipsStoredAssessmentPostgres(t *testing.T) {
 			if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, []e2runner.TrustedResult{primary, followup}); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.m.pg.RecordSealCheck(t.Context(), db.SealCheckRecord{TaskID: taskID, RunRef: passiveRunRef,
+			if err := s.m.pg.RecordSealCheck(t.Context(), db.SealCheckRecord{Limit: 128, TaskID: taskID, RunRef: passiveRunRef,
 				Head:   db.ProductCheckpoint{JournalID: journal, Sequence: 4, MAC: mac},
 				Checks: []db.SealCheck{{Sequence: 2, MAC: mac, Included: true}, {Sequence: 4, MAC: mac, Included: true}}}); err != nil {
 				t.Fatal(err)

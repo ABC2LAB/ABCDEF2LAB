@@ -6,7 +6,7 @@
   - 대상 선언 저널(`product-state` 볼륨 `state/targets/declarations/preparation.journal`): 선언·쓰기 기록(confirmation_writes)·
     리셋 확인 줄.
   - Host 실행 디렉터리(Host v3 저널 옆)의 봉인 포함 확인(`seal-checks.json`: 마감 단계·확인 수·포함 수)과 내준 근거 체크포인트
-    기록(`evidence-checkpoints.json`: 체크포인트 수). 제품 #810 뒤에 생긴다. 선언 없는 회차는 근거를 묻지 않으므로 근거 기록이
+    기록(`evidence-checkpoints.jsonl`, 예전 실행은 `evidence-checkpoints.json`: 체크포인트 수). 제품 #810 뒤에 생긴다. 선언 없는 회차는 근거를 묻지 않으므로 근거 기록이
     없고 봉인 확인이 0개여야 한다.
 E② 저널 한 줄은 e2proxy 저널 줄(`{"Kind": "header"|"event", "Header"|"Record": …, "MAC": …}`)이고 사건은 `Record.Event`다.
 원문은 메모리에서만 보고, 사건마다 (단계, 프로그램, 결정, 사유)의 어휘 값별 개수와 E③ 사건 수만 남긴다. 어휘 모양이 아닌
@@ -136,9 +136,30 @@ def seal_checks_summary(raw: bytes | None) -> dict:
 
 
 def evidence_checkpoints_summary(raw: bytes | None) -> dict:
-    """Host가 내준 근거 체크포인트 기록({version, checkpoints: [...]})의 판·체크포인트 수. 값은 옮기지 않는다."""
+    """Host가 내준 근거 체크포인트 기록의 판·체크포인트 수. 값은 옮기지 않는다.
+
+    v2(`evidence-checkpoints.jsonl`, 2026-12-04): 머리 줄 {version, limit} + 체크포인트 한 줄씩. 덧붙이다 끊긴 끝 줄(줄바꿈 없음)은
+    Host가 내주지 않은 근거라 세지 않는다(e2host readIssuedLog). 머리 줄만 있으면 0개다.
+    v1(`evidence-checkpoints.json`, 예전 실행): {version, checkpoints: [...]}."""
     if raw is None:
         return {"error": "not_found"}
+    first, newline, rest = raw.partition(b"\n")
+    if newline:
+        try:
+            header = json.loads(first)
+        except (ValueError, RecursionError):
+            return {"error": "unparsable"}
+        if not isinstance(header, dict) or "checkpoints" in header or not isinstance(header.get("limit"), int):
+            return {"error": "unparsable"}
+        lines = rest.split(b"\n")
+        complete = lines[:-1]  # 마지막 조각은 빈 값(줄바꿈으로 끝남)이거나 끊긴 끝 줄이다
+        for line in complete:
+            try:
+                if not isinstance(json.loads(line), dict):
+                    return {"error": "unparsable"}
+            except (ValueError, RecursionError):
+                return {"error": "unparsable"}
+        return {"version": _version(header.get("version")), "checkpoints": len(complete)}
     try:
         value = json.loads(raw)
     except (ValueError, RecursionError):

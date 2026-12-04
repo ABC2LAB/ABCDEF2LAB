@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/exploration"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/harness"
 )
 
@@ -287,7 +288,7 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 			reason := string(session.ClosedReason())
 			result, workerErr := session.WorkerResult()
 			switch reason {
-			case string(exploration.Completed), string(exploration.ModelError), string(exploration.RuntimeUnavailable):
+			case string(exploration.Completed), string(exploration.ModelError), string(exploration.ModelTimeout), string(exploration.RuntimeUnavailable):
 				if e = drain(call); e != nil {
 					failures = append(failures, exploration.ErrUnavailable)
 					reason = string(exploration.RuntimeUnavailable)
@@ -303,6 +304,8 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 					switch {
 					case settledLimit:
 						reason = string(exploration.CapExhausted)
+					case !s.firstModelBudget.closesExploration() && errors.Is(workerErr, llmpolicy.ErrOpenRouterModelTimeout):
+						reason = string(exploration.ModelTimeout)
 					case !s.firstModelBudget.closesExploration():
 						// 예산 한도도 회계 막힘도 아닌 모델 호출 실패(429·5xx·보내기 전 거부)는 모델 오류다.
 						reason = string(exploration.ModelError)
@@ -311,6 +314,8 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 					}
 				} else if result.Reason == harness.ReasonMaxTurns || result.Reason == harness.ReasonTimeout {
 					reason = string(exploration.CapExhausted)
+				} else if result.Reason == harness.ReasonModelError && errors.Is(workerErr, llmpolicy.ErrOpenRouterModelTimeout) {
+					reason = string(exploration.ModelTimeout)
 				} else if result.Reason == harness.ReasonModelError {
 					reason = string(exploration.ModelError)
 				} else if workerErr != nil || result.Reason != harness.ReasonCompleted {
