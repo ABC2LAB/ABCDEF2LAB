@@ -270,10 +270,17 @@ WHERE p.target_id=$1 AND p.plan->>'account_ref'=$2 ORDER BY p.request_id DESC LI
 }
 
 // consecutiveCandidateAuthFailures는 최근 실행부터 연달아 인증 실패·결과 불명으로 끝난 수다(진행 중·성공·다른 실패에서 멈춤).
+// 대조 전 첫 읽기의 로그인 화면 리다이렉트는 모델 로그인 계약 §4 login_form(이번 시도 실패)이라 같이 센다. 인증 미확인(대조
+// 미성립)은 세지도 되돌리지도 않고 건너뛰며, 첫 읽기 확인 불가는 지금처럼 멈춘다(§5 unconfirmed, 2026-12-04 팀 결정).
 func consecutiveCandidateAuthFailures(latestFirst []string) int {
 	count := 0
 	for _, reason := range latestFirst {
-		if reason != "candidate_auth_failed" && reason != "candidate_auth_result_unknown" {
+		if reason == CandidateAuthContrastMissing || reason == CandidateFirstReadLoginPage {
+			// 인증 미확인(대조 미성립, 첫 읽기 200 학습 로그인 폼에서 멈춤)은 세지도 되돌리지도 않는다(모델 로그인 계약 §5,
+			// 예약 종료 unconfirmed와 같은 묶음).
+			continue
+		}
+		if reason != "candidate_auth_failed" && reason != "candidate_auth_result_unknown" && reason != CandidateFirstReadLoginRedirect {
 			break
 		}
 		count++
