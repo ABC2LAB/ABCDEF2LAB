@@ -44,9 +44,44 @@ type ContextObservation struct {
 	StepID             string   `json:"step_id"`
 	DependsOn          []string `json:"depends_on,omitempty"`
 	Truncated          bool     `json:"truncated,omitempty"`
+	// ObservedEndpoint는 표시용 사본(WithObservedPaths)에만 붙는 "<메서드> <실제 요청 경로 원문>"이다. 저장본·입력 해시·
+	// 모델 입력에는 없다(비어 있으면 JSON에서 빠져 기존 직렬화와 같다).
+	ObservedEndpoint string `json:"observed_endpoint,omitempty"`
 }
 
 const UnknownContext = "미확인: 저장소와 승인된 비민감 근거에서 확인 필요"
+
+// WithObservedPaths는 화면·보고서에 내보낼 맥락 사본이다. 실행 관측 행 가운데 paths(EvidenceRef → 실제 요청 경로)에 있는
+// 행에 ObservedEndpoint("<메서드> <경로 원문>")를 붙인다. Endpoint(같은 기능 묶음용 일반화 값)와 원본 c는 바꾸지 않는다.
+// 해시·저장·결속·모델 입력·상충 검사에는 원본을 쓰고 이 사본은 표시에만 쓴다(Input.ObservedPaths).
+func (c Context) WithObservedPaths(paths map[string]string) Context {
+	if len(paths) == 0 || len(c.Observations) == 0 {
+		return c
+	}
+	observations := make([]ContextObservation, len(c.Observations))
+	for i, o := range c.Observations {
+		observations[i] = o
+		observations[i].DependsOn = append([]string(nil), o.DependsOn...)
+		path := paths[o.EvidenceRef]
+		if o.Source != "observed" || path == "" {
+			continue
+		}
+		if o.Method != "" {
+			path = o.Method + " " + path
+		}
+		observations[i].ObservedEndpoint = path
+	}
+	c.Observations = observations
+	return c
+}
+
+// ShownEndpoint는 관측 행의 표시 경로다: 실제 요청 경로 원문이 붙었으면 그것, 아니면 일반화 Endpoint.
+func (o ContextObservation) ShownEndpoint() string {
+	if o.ObservedEndpoint != "" {
+		return o.ObservedEndpoint
+	}
+	return o.Endpoint
+}
 
 // 용어 자체가 아니라 지시 전환·실행 명령을 거른다. 보안 동작 설명은 보존한다. 규칙 · 지침 · 정책 무시는 문장 첫머리
 // 명령형일 때만 거른다(문장 중간은 'users can override the discount rules' 같은 정상 설명이라 막지 않는다).

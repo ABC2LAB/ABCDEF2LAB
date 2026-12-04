@@ -2843,6 +2843,27 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(writeText.mock.calls[0][0]).not.toMatch(/synthetic-poc-token|synthetic-poc-entity|&#/);
   });
 
+  it("관찰 경로는 실제 요청 경로 원문(observed_endpoint)이 있으면 그것을, 없으면 일반화 경로를 보인다", () => {
+    const withCtx = (context: Record<string, unknown>) =>
+      ({ ...candidate(1), context }) as unknown as Parameters<typeof entryEp>[0];
+    expect(
+      entryEp(
+        withCtx({
+          observations: [
+            { endpoint: "GET /api/users/{resource}", method: "GET", observed_endpoint: "GET /api/users/42" },
+            { endpoint: "GET /api/users/{resource}", method: "GET", observed_endpoint: "GET /api/users/43" },
+          ],
+        }),
+      ),
+    ).toEqual({ m: "GET", p: "/api/users/42", more: 1 });
+    // 원문이 없는 관찰(보호 값 · query · 이전 기록)은 일반화 경로 그대로
+    expect(entryEp(withCtx({ observations: [{ endpoint: "GET /api/{segment}/{resource}", method: "GET" }] }))).toEqual({
+      m: "GET",
+      p: "/api/{segment}/{resource}",
+      more: 0,
+    });
+  });
+
   it("대표 경로와 E② 요청 시도의 관찰 경로를 구분하고 취약한 경로로 단정하지 않는다", () => {
     const obs = (endpoint: string, method?: string) => ({ endpoint, method });
     const withCtx = (context: Record<string, unknown>) =>

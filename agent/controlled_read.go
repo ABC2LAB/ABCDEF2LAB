@@ -118,7 +118,7 @@ func (w *Worker) executeControlledRead(ctx context.Context, name string, taskID 
 	if hooks != nil {
 		opts.Hooks = hooks
 	}
-	s := agentcore.NewSession(opts)
+	s := newAgentSession(opts, "")
 	defer s.Close()
 
 	// RunRef is an opaque safe session identity only; no ordinary transcript is
