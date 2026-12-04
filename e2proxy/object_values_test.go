@@ -2,6 +2,7 @@ package e2proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -519,6 +520,33 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 	}
 	if src := n.seen[objectValueKey("", "value-0")]; src.first != "acct-0" || len(src.samePage) != MaxObjectValueAccounts || len(src.requestedBy) != MaxObjectValueAccounts {
 		t.Fatalf("accounts cap first=%s same=%d asked=%d", src.first, len(src.samePage), len(src.requestedBy))
+	}
+	// 목록이 넘친 값은 누구의 근거도 아니다(걸렀어야 할 계정을 모름).
+	if refs := n.crossAccountRefs("", []string{"value-0"}, "other"); len(refs) != 0 {
+		t.Fatalf("saturated value refs %v", refs)
+	}
+	if refs := n.crossAccountRefs("", []string{"value-1"}, "other"); len(refs) != 1 {
+		t.Fatalf("unsaturated value refs %v", refs)
+	}
+}
+
+// 동찬님 #1127 P2: 미룬 출처 메뉴 낱말을 A 뒤 B0~B8 아홉 계정이 서로 다른 자기 페이지에서 보면, seenBy에 못 들어간 B8도
+// 그 값을 A의 근거로 싣지 않는다(제품은 시험 계정 16개까지).
+func TestObjectValuesDeferredSeenByOverflowNinthAccount(t *testing.T) {
+	var n objectValues
+	pageOf := func(name string) [sha256.Size]byte { return sha256.Sum256([]byte(name)) }
+	n.remember("", pageOf("anon /contributions"), []string{"contributions"}, "", true, true) // 세션 없는 요청 URL, 302
+	n.remember("", pageOf("A /dashboard"), []string{"contributions"}, "A", false, false)     // A 응답이 출처를 정함(미룸)
+	for i := 0; i <= MaxObjectValueAccounts; i++ {
+		b := "B" + itoa(i)
+		n.remember("", pageOf(b+" /page-"+itoa(i)), []string{"contributions"}, b, false, false)
+		if refs := n.crossAccountRefs("", []string{"contributions"}, b); len(refs) != 0 {
+			t.Fatalf("account %s saw its own menu, but cross-account refs = %v", b, refs)
+		}
+	}
+	// 넘치기 전 계정도 그대로 빠지고, 값을 보지 않은 다른 계정에도 근거가 되지 않는다.
+	if refs := n.crossAccountRefs("", []string{"contributions"}, "C"); len(refs) != 0 {
+		t.Fatalf("saturated value refs for unseen account %v", refs)
 	}
 }
 

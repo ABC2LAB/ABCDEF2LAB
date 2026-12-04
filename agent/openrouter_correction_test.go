@@ -26,7 +26,7 @@ func TestOpenRouterCorrectionRequestOnWire(t *testing.T) {
 	if after, _ := json.Marshal(original); string(after) != string(before) {
 		t.Fatal("correction changed the original request")
 	}
-	if !validOpenRouterHistory(corrected) || len(corrected.Messages) != len(original.Messages) {
+	if !validOpenRouterHistory(t.Context(), corrected) || len(corrected.Messages) != len(original.Messages) {
 		t.Fatal("corrected request is not a valid history with the same turns")
 	}
 	type wireMessage struct {

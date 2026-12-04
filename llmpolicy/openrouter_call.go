@@ -39,7 +39,7 @@ type OpenRouterCallResult struct {
 	// ResponseCheck는 transport가 받은 200 응답을 모델 출력의 도구 호출 계약 위반으로 버렸을 때 그 검사 이름이고,
 	// ResponseShape는 그 응답 모양이다(이름·모양만, 응답 글·인수 값·모델이 고른 이름은 싣지 않음). 모델 예산이 이 칸을 보고
 	// 같은 요청을 다시 보내지 않고 고칠 점을 붙여 다시 묻는다(#1114가 agent 층 거부만 덮어 12/3 NodeGoat에서 transport가 버린
-	// tool_unknown 응답 뒤 같은 요청이 그대로 다시 나갔다). 제공자 쪽 오류(응답·선택지 error, finish_reason 이상)는 싣지 않는다.
+	// 응답 뒤 같은 요청이 그대로 다시 나갔다). 제공자 쪽 오류(응답·선택지 error, finish_reason 이상)는 싣지 않는다.
 	ResponseCheck                                                 string
 	ResponseShape                                                 *diagnosticlog.ResponseShape
 	RetryAfter                                                    time.Duration
