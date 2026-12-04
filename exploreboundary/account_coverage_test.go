@@ -28,8 +28,12 @@ func TestAccountCoverageCountsForwardedRequestsPerAccount(t *testing.T) {
 		r.Header = http.Header{"Cookie": {"sid=user-session-77"}}
 		return r
 	}
-	// 대조 전 첫 세션 요청이 /app/home 열림이라 이 응답으로 성공이 선다(확인으로 센다).
+	// 대조 전 첫 세션 요청이 /app/home 열림이라 이 응답으로 성공이 선다. 성공을 세운 이 요청은 미확인으로 센다(로그인 직후
+	// 한 건만으로 explored가 되지 않게, #1052 민준 리뷰 P3-1).
 	send(withSession("/app/home"), Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
+	if got := s.AccountCoverage().Accounts; len(got) != 2 || got[1].Label != "tester-a" || got[1].Requests != 1 || got[1].ConfirmedRequests != 0 {
+		t.Fatalf("login contrast request counted as confirmed: %+v", got)
+	}
 	send(withSession("/app/orders"), Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
 	send(withSession("/app/settings"), Result{Status: 403, ResponseReceived: true, ResponseHeader: http.Header{}})
 	send(withSession("/app/orders"), Result{Status: 200, ResponseReceived: true, ResponseHeader: http.Header{}})
@@ -44,7 +48,7 @@ func TestAccountCoverageCountsForwardedRequestsPerAccount(t *testing.T) {
 	for _, a := range report.Accounts {
 		byLabel[a.Label] = a
 	}
-	if got := byLabel["tester-a"]; got.Requests != 4 || got.ConfirmedRequests != 4 || got.Paths != 3 || got.Denied != 1 {
+	if got := byLabel["tester-a"]; got.Requests != 4 || got.ConfirmedRequests != 3 || got.Paths != 3 || got.Denied != 1 {
 		t.Fatalf("tester-a coverage: %+v", got)
 	}
 	// 익명 GET과 (세션 없이 보낸) 로그인 POST는 등록 계정 세션이 없다.
