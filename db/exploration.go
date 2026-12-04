@@ -1122,43 +1122,6 @@ func (s *ExplorationStore) Edges(limit int) ([]Edge, error) {
 	return out, rows.Err()
 }
 
-// EvidenceIntents는 근거 노드 id(사실·발견)를 만든 이 탐색의 의도와, 그 의도가 이어받은 부모(parent --derived_from-->
-// 의도)를 만든 의도를 한 단계까지 돌려준다(부모가 의도면 그 의도). 오래된 순. 진단 Planner가 앞 의도의 사실들을 모아 새
-// 의도를 내고 그 의도의 정리 사실로 목표를 증명하는 모양(12/4 crAPI: 근거 의도 113이 의도 92의 사실들을 이어받음, 교차 계정
-// 요청은 92에 있음)을 근거의 짝으로 인정하려는 것이다. 두 단계 이상·자식 쪽은 따라가지 않는다. 연결된 다른 task의 노드도
-// 따라가지 않는다: 그 의도는 이 task의 E② 실행에서 돌지 않았다.
-func (s *ExplorationStore) EvidenceIntents(id int64) ([]int64, error) {
-	rows, err := s.db.Query(`
-WITH direct AS (
-	SELECT e.src_id AS id FROM exploration_edges e
-	JOIN exploration_nodes n ON n.id=e.src_id AND n.exploration_id=e.exploration_id
-	WHERE e.exploration_id=$1 AND e.dst_id=$2 AND e.rel=$3 AND n.kind=$4),
-parent AS (
-	SELECT e.src_id AS id FROM exploration_edges e
-	WHERE e.exploration_id=$1 AND e.rel=$5 AND e.dst_id IN (SELECT id FROM direct))
-SELECT id FROM direct
-UNION
-SELECT n.id FROM exploration_nodes n WHERE n.exploration_id=$1 AND n.kind=$4 AND n.id IN (SELECT id FROM parent)
-UNION
-SELECT e.src_id FROM exploration_edges e
-JOIN exploration_nodes n ON n.id=e.src_id AND n.exploration_id=e.exploration_id
-WHERE e.exploration_id=$1 AND e.rel=$3 AND n.kind=$4 AND e.dst_id IN (SELECT id FROM parent)
-ORDER BY 1`, s.expID, id, RelYields, KindIntent, RelDerivedFrom)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var intent int64
-		if err := rows.Scan(&intent); err != nil {
-			return nil, err
-		}
-		ids = append(ids, intent)
-	}
-	return ids, rows.Err()
-}
-
 // FactsYielded returns the ids of fact nodes an intent produced (intent --yields-->
 // fact), oldest first. Used to spell out the round's incremental facts to the planner
 // alongside the finished worker's output. Best-effort: returns nil for an intent with

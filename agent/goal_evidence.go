@@ -14,10 +14,8 @@ const E2HTTPIDORGoalRecordsUnavailable = "prove_goal refused for the IDOR goal: 
 
 // E2HTTPGoalEvidence는 진단 Planner의 prove_goal이 목표 유형별 실행 기록 근거를 묻는 함수다. 근거가 있으면 빈 값, 없으면 모델에
 // 돌려줄 거절 문장(영어)을 돌려준다. 모델이 고른 사실 노드의 글은 근거로 보지 않는다(사용자 결정 2026-12-03: 12/3 최종 체인에서
-// IDOR 목표가 교차 계정 요청 없이 약한 사실로 met이 됨). evidenceIntents는 prove_goal이 댄 근거(evidence_id)를 만든
-// 이 task의 의도와 그 의도가 이어받은 부모를 만든 의도(한 단계, db EvidenceIntents)다. 근거는 그 의도들의 E② 요청 기록에
-// 있어야 한다(사용자 결정 2026-12-04: 회차 어디엔가 있는 다른 목표의 짝으로 이 목표를 닫지 않게).
-type E2HTTPGoalEvidence func(vulnClass string, evidenceIntents []int64) (refusal string)
+// IDOR 목표가 교차 계정 요청 없이 약한 사실로 met이 됨).
+type E2HTTPGoalEvidence func(vulnClass string) (refusal string)
 
 type e2HTTPGoalEvidenceKey struct{}
 
@@ -35,7 +33,7 @@ func E2HTTPGoalEvidenceFrom(ctx context.Context) E2HTTPGoalEvidence {
 	if check, _ := ctx.Value(e2HTTPGoalEvidenceKey{}).(E2HTTPGoalEvidence); check != nil {
 		return check
 	}
-	return func(vulnClass string, _ []int64) string {
+	return func(vulnClass string) string {
 		if vulnClass == GoalClassIDOR {
 			return E2HTTPIDORGoalRecordsUnavailable
 		}
