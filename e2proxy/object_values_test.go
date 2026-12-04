@@ -218,6 +218,70 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	}
 }
 
+// NodeGoat 모양(12/4 마지막 체인): 세션 없는 /tutorial 안내문 글자에 시드 ID(한 자리 숫자)가 먼저 나와, 계정 페이지 링크·폼의
+// ID가 처음 출처 규칙(세션 없는 트래픽이 처음이면 근거 아님)에 걸려 IDOR 짝이 0이었다. HTML은 링크 속성 URL·폼 값만 보므로 안내문
+// 글자는 출처가 아니고, 계정 페이지 링크(href)·폼(input hidden·option value)의 ID는 A의 것으로 기억된다. 세션 없는 페이지의
+// 링크에 먼저 나온 값은 지금처럼 근거가 아니다.
+func TestURLValueAccountRefsHTMLLinksAndFormsOnly(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch {
+		case r.URL.Path == "/allowed/tutorial/a1":
+			// 세션 없는 안내문: 글자에 2·3·9·17·88이 나오고, 링크에는 5가 나온다.
+			_, _ = io.WriteString(w, `<html><body><h1>Step 2 of 3</h1><p>Users 2 and 3 see 9 memos and 17 items, 88 total.</p><a href="/allowed/allocations/5">sample</a><script>var x = "<a href='/allowed/allocations/2'>";</script></body></html>`)
+		case r.URL.Path == "/allowed/dashboard":
+			id := map[string]string{"synthetic-a": "2", "synthetic-b": "3"}[user]
+			memo := map[string]string{"synthetic-a": "9", "synthetic-b": "10"}[user]
+			item := map[string]string{"synthetic-a": "17", "synthetic-b": "18"}[user]
+			_, _ = io.WriteString(w, `<html><body><p>Account 88</p><a href="/allowed/allocations/`+id+`">Allocations</a><a href="/allowed/allocations/5">Sample</a>`+
+				`<form action="/allowed/memos"><input type="hidden" name="memoId" value="`+memo+`"><select name="item"><option value="`+item+`">Item</option></select></form></body></html>`)
+		default:
+			_, _ = io.WriteString(w, "<html>ok</html>")
+		}
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 60)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.ResolveSentAccount = func(header http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[header.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(path, account string) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, target.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if account != "" {
+			req.Header.Set("Authorization", "Bearer "+account)
+		}
+		resp, r, err := call.Do(context.Background(), req)
+		if err != nil || r.Reason != Complete {
+			t.Fatalf("GET %s: %v %+v", path, err, r)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return strings.Join(observations[len(observations)-1].URLValueAccountRefs, ",")
+	}
+	send("/allowed/tutorial/a1", "")
+	send("/allowed/dashboard", "synthetic-a")
+	send("/allowed/dashboard", "synthetic-b")
+	for _, tc := range []struct{ path, want, why string }{
+		{"/allowed/allocations/2", refA, "A's link id also in anonymous text and script"},
+		{"/allowed/memos/9", refA, "A's hidden form value"},
+		{"/allowed/items/17", refA, "A's option value"},
+		{"/allowed/allocations/3", "", "B's own link id"},
+		{"/allowed/allocations/88", "", "A's page text is not a source"},
+		{"/allowed/allocations/5", "", "value first seen in an anonymous page link"},
+	} {
+		if got := send(tc.path, "synthetic-b"); got != tc.want {
+			t.Fatalf("%s (%s): refs %q want %q", tc.path, tc.why, got, tc.want)
+		}
+	}
+}
+
 // 사용자 결정 2026-12-03: B 계정 요청 URL의 경로 조각·질의 값에 A 계정 트래픽(A의 요청 본문, A가 받은 응답 본문)에서 먼저 나온
 // 값이 있을 때만 관찰에 A의 계정 판을 싣는다. 세션 없는 트래픽이나 B 자기 트래픽에 먼저 나온 값은 세지 않는다. 실제 E② 실행으로
 // 대상 모양 넷(VAmPI·crAPI·목록·NodeGoat)과 질의 ID를 본다.
@@ -375,8 +439,29 @@ func TestObjectValuesFrom(t *testing.T) {
 	if got := objectValuesFrom([]byte("title=Alpha+Ledger&id=9"), "application/x-www-form-urlencoded"); strings.Join(got, ",") != "Alpha Ledger,Alpha,Ledger,9" && strings.Join(got, ",") != "9,Alpha Ledger,Alpha,Ledger" {
 		t.Fatalf("form values %v", got)
 	}
-	if got := objectValuesFrom([]byte(`<a href="/allocations/2">x</a>`), "text/html"); strings.Join(got, ",") != "a,href,allocations,2,x" {
+	// HTML은 링크 속성 URL·폼 값만 본다(태그·속성 이름·본문 글자는 값이 아니다).
+	if got := objectValuesFrom([]byte(`<a href="/allocations/2">x</a>`), "text/html"); strings.Join(got, ",") != "allocations,2" {
 		t.Fatalf("html runs %v", got)
+	}
+	// HTML 자리: 링크 속성 URL(경로 낱말·질의 값 통째와 낱말, 퍼센트·엔티티 풂), input·option value. 글자·다른 속성·주석·
+	// 스크립트·스타일·다른 요소의 value는 보지 않는다. 닫는 '>' 없는 태그(경계에서 잘림)는 버린다.
+	for _, tc := range []struct{ body, want string }{
+		{`<p>id 7</p><img SRC='/img/u-9.png' alt="x 8"><form ACTION=/save?id=12&amp;tag=Red%20Fox></form>`, "img,u-9.png,save,12,Red Fox,Red,Fox"},
+		{`<input type=hidden name=k value="4"><option value='5'>6</option><button value="7">8</button><li value="9">`, "4,5"},
+		{`<!-- <a href="/c/1"> --><script>"<a href='/s/2'>"</script><style>a{background:url(/x/3)}</style><a href="/ok/4">`, "ok,4"},
+		{`<a href="/a/1">x</a><a href="/a/2`, "a,1"},
+		{`<a href="/a/1">x</a><a href="/a/2"`, "a,1"},
+		{`<a href="/a/1"><a href="/a/1"><input value="1">`, "a,1"},
+	} {
+		if got := objectValuesFrom([]byte(tc.body), "text/html"); strings.Join(got, ",") != tc.want {
+			t.Fatalf("html %q: %v want %s", tc.body, got, tc.want)
+		}
+	}
+	if got := objectValuesFrom([]byte(`<input value="3"> 4`), "application/xhtml+xml"); strings.Join(got, ",") != "3" {
+		t.Fatalf("xhtml %v", got)
+	}
+	if got := objectValuesFrom([]byte(`<input value="3"> 4`), "text/plain"); strings.Join(got, ",") != "input,value,3,4" {
+		t.Fatalf("plain text keeps word runs: %v", got)
 	}
 	// JSON 훑기: 키(이스케이프 따옴표 포함)는 빼고, 이스케이프는 풀고, 참·거짓·null 뒤에도 키·값 순서를 잃지 않는다.
 	got = objectValuesFrom([]byte(`{"a\"key":{"inner":"v1"},"flag":true,"none":null,"arr":["v\u0032",-3.5e2,[false]],"x":"v3"}`), "application/json")
@@ -484,7 +569,8 @@ func TestObjectValuesFromLargeRepetitiveBodyAllocation(t *testing.T) {
 		name, contentType string
 		body              []byte
 	}{
-		{"html words", "text/html", append(repeat("a "), tail...)},
+		{"html links", "text/html", append(repeat(`<a href="/a">b</a> `), (`<a href="/` + tail + `">`)...)},
+		{"html text", "text/html", append(repeat("a "), tail...)},
 		{"json array", "application/json", []byte(`[` + strings.Repeat(`"a",`, size/4) + `"` + tail + `"]`)},
 		{"json long string", "application/json", []byte(`{"v":"` + strings.Repeat("a ", size/2) + tail + `"}`)},
 		{"form", "application/x-www-form-urlencoded", append(repeat("k=a&"), ("k=" + tail)...)},
@@ -509,7 +595,12 @@ func TestObjectValuesFromLargeRepetitiveBodyAllocation(t *testing.T) {
 			if containsString(got, tail) {
 				t.Fatal("value past the scan cap remembered")
 			}
-			if !containsString(got, "a") {
+			if tc.name == "html text" {
+				// HTML 본문 글자는 값이 아니다.
+				if len(got) != 0 {
+					t.Fatalf("html text values %v", got)
+				}
+			} else if !containsString(got, "a") {
 				t.Fatalf("leading value lost: %v", got)
 			}
 		})
@@ -539,5 +630,75 @@ func TestRequestURLDigestSkipsEncodedProtectedQuery(t *testing.T) {
 	m.observe(&obs, objectTraffic{modelRequest: true, accountRef: "acct-b", origin: "http://owned.test:80", urlComponents: []string{"secret123"}})
 	if len(obs.URLValueAccountRefs) != 0 {
 		t.Fatalf("refs kept without digest: %v", obs.URLValueAccountRefs)
+	}
+}
+
+// raw-text 요소는 진짜 닫는 태그(이름 뒤 '>'·공백·'/', 대소문자 무시)에서만 끝난다(#1123 이동찬 P2). '</scripture>'처럼 이름이
+// 이어지는 것은 스크립트 글자라 그 안의 링크 모양 글자는 값이 아니다.
+func TestObjectValuesFromHTMLRawTextEndNeedsBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want, not  []string
+	}{
+		{"review repro", `<script>const x="</scripture><a href=\"/allocations/77\">";</script><a href="/ok/2">`, []string{"ok", "2"}, []string{"77", "allocations"}},
+		{"style prefix", `<style>p{}</styles><a href="/x/71"></style><a href="/ok/3">`, []string{"3"}, []string{"71"}},
+		{"textarea prefix", `<textarea></textarea2><a href="/x/72"></textarea><a href="/ok/4">`, []string{"4"}, []string{"72"}},
+		{"title prefix", `<title></titlex><a href="/x/73"></title><a href="/ok/5">`, []string{"5"}, []string{"73"}},
+		{"upper-case closer with space", `<SCRIPT>x</SCRIPT ><a href="/ok/6">`, []string{"6"}, nil},
+		{"closer with slash", `<script>x</script/><a href="/ok/7">`, []string{"7"}, nil},
+		{"closer with tab", "<style>x</STYLE\t><a href=\"/ok/8\">", []string{"8"}, nil},
+		{"truncated closer", `<script>x</script`, nil, []string{"script"}},
+	} {
+		got := objectValuesFrom([]byte(tc.body), "text/html")
+		for _, w := range tc.want {
+			if !containsString(got, w) {
+				t.Fatalf("%s: %q 빠짐: %v", tc.name, w, got)
+			}
+		}
+		for _, n := range tc.not {
+			if containsString(got, n) {
+				t.Fatalf("%s: %q 들어감: %v", tc.name, n, got)
+			}
+		}
+	}
+}
+
+// 태그 하나에 고른 속성이 아주 많아도 임시 보관이 늘지 않는다(#1123 이동찬 P2 재현: `<a` 뒤 ` href="/a"` 50,000개, 고치기 전 할당
+// 8,770,336바이트). 닫는 '>'가 없으면 지금처럼 그 태그를 버린다.
+func TestObjectValuesFromHTMLLongTagAllocation(t *testing.T) {
+	attrs := strings.Repeat(` href="/a"`, 50_000)
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want []string
+	}{
+		{"closed", []byte(`<a` + attrs + `>`), []string{"a"}},
+		{"unclosed", []byte(`<a` + attrs), nil},
+	} {
+		var got []string
+		allocated := uint64(1 << 62)
+		for range 3 {
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			got = objectValuesFrom(tc.body, "text/html")
+			runtime.ReadMemStats(&after)
+			allocated = min(allocated, after.TotalAlloc-before.TotalAlloc)
+		}
+		t.Logf("%s: allocated %d bytes, values %v", tc.name, allocated, got)
+		if allocated > 64<<10 {
+			t.Fatalf("%s: allocated %d bytes for a %d byte tag", tc.name, allocated, len(tc.body))
+		}
+		if len(got) != len(tc.want) || (len(tc.want) > 0 && got[0] != tc.want[0]) {
+			t.Fatalf("%s: values %v", tc.name, got)
+		}
+	}
+	// 상한 안의 속성은 그대로 고르고, 상한 뒤 속성은 버린다(놓치는 쪽).
+	head := strings.Repeat(` href="/a"`, htmlMaxTagPicks-1)
+	if got := objectValuesFrom([]byte(`<a`+head+` href="/k/91">`), "text/html"); !containsString(got, "91") {
+		t.Fatalf("상한 안 속성 빠짐: %v", got)
+	}
+	if got := objectValuesFrom([]byte(`<a`+head+` href="/a" href="/k/92">`), "text/html"); containsString(got, "92") {
+		t.Fatalf("상한 뒤 속성 고름: %v", got)
 	}
 }
