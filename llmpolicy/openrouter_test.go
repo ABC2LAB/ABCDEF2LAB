@@ -245,7 +245,6 @@ func TestOpenRouterWireToolValidation(t *testing.T) {
 	}
 	for _, bad := range []string{
 		strings.Replace(good, `"call-1"`, `""`, 1),
-		strings.Replace(good, `"fixture"`, `"unknown"`, 1),
 		strings.Replace(good, `{\"ok\":true}`, `{\"ok\":true,\"ok\":false}`, 1),
 		strings.Replace(good, `{\"ok\":true}`, `[]`, 1),
 		strings.Replace(good, `{\"ok\":true}`, ``, 1),
@@ -255,6 +254,13 @@ func TestOpenRouterWireToolValidation(t *testing.T) {
 		if validOpenRouterWireTools([]byte(bad), defs) {
 			t.Fatal("invalid raw tool accepted")
 		}
+	}
+	// 이번 요청 목록에 없는 이름은 받는다(하네스가 오류 결과로 돌려준다). 인수가 JSON 객체가 아니면 이름과 상관없이 버린다.
+	if !validOpenRouterWireTools([]byte(strings.Replace(good, `"fixture"`, `"unknown"`, 1)), defs) {
+		t.Fatal("unlisted tool name refused")
+	}
+	if validOpenRouterWireTools([]byte(strings.Replace(strings.Replace(good, `"fixture"`, `"unknown"`, 1), `{\"ok\":true}`, `[]`, 1)), defs) {
+		t.Fatal("unlisted tool name with non-object arguments accepted")
 	}
 	// 기록 칸(추론·글)의 타입은 받는 범위를 바꾸지 않는다(#1117 윤재상 P2): 추론이 글·객체·배열·null이어도 같은 도구 응답은 받는다.
 	for _, extra := range []string{`"reasoning":"x",`, `"reasoning":{"text":"x"},`, `"reasoning_content":[{"type":"text"}],`, `"reasoning":null,"content":null,`, `"content":[{"type":"text","text":"x"}],`} {

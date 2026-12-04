@@ -725,6 +725,7 @@ export function CrawlMeters({
 
 /** 탐색 기록 줄을 가리키는 키. 서버 기록에 id 가 없어 시각 · 종류 · 메서드 · 경로로 가리킨다. */
 const logKeyOf = (ev: FlowEvent) => `${ev.at}:${ev.kind}:${ev.method}:${ev.path}`;
+const NO_EVENTS: readonly FlowEvent[] = [];
 
 /** 헤더 · 본문 칸 글: 지금 서버는 저장하지 않는다(not_stored). 모르는 모양은 지어내지 않고 모른다고 적는다 */
 const fieldText = (f: E2Field) => (f.state === "not_stored" ? "저장 안 함" : "이 화면이 모르는 상태");
@@ -1014,6 +1015,26 @@ export async function readAllE2Requests(
   return { rows, total, cut: true };
 }
 
+/** 이 화면이 받아 둘 흐름 기록 줄 상한. 넘으면 오래된 줄부터 버린다(탭을 오래 켜 두어도 끝없이 늘지 않게) */
+export const CRAWL_LOG_KEEP = 2000;
+/** 흐름 기록 줄을 가리는 키. 서버 기록에 id 가 없어 시각 · 종류 · 메서드 · 경로에 시도 식별자를 더한다 */
+const seenKeyOf = (ev: FlowEvent) => `${logKeyOf(ev)}:${ev.attempt_id ?? ""}`;
+
+/**
+ * 받아 둔 흐름 기록에 이번에 읽은 줄 중 새 것만 붙인다(오래된 것 → 최근 순 그대로). 서버는 흐름 기록을 최근 32줄만 주고
+ * (diagnosisflow writeLocked), 발견한 경로가 늘어 응답이 크기 상한(48KiB)을 넘으면 그 줄도 덜어 내 0줄까지 간다
+ * (compactProjection) — 탐색 단계 줄은 E② 저널에도 없어 다시 읽을 곳이 없다. 그래서 보던 탐색 기록이 한꺼번에 사라졌다
+ * (사용자 12/04). 화면이 본 줄은 화면이 쥐고 있는다. 새 줄이 없으면 받은 배열을 그대로 돌려준다(다시 그리지 않게).
+ */
+export function mergeSeenEvents(seen: readonly FlowEvent[], next: readonly FlowEvent[]): readonly FlowEvent[] {
+  if (!next.length) return seen;
+  const keys = new Set(seen.map(seenKeyOf));
+  const added = next.filter((ev) => !keys.has(seenKeyOf(ev)));
+  if (!added.length) return seen;
+  const all = [...seen, ...added];
+  return all.length > CRAWL_LOG_KEEP ? all.slice(all.length - CRAWL_LOG_KEEP) : all;
+}
+
 /** 탐색 기록 한 줄: 흐름 기록(탐색 · 관찰 · 처음/끝 줄) 또는 진단 요청 기록 */
 export type CrawlLogLine = { t: "event"; at: string; event: FlowEvent } | { t: "req"; at: string; row: E2RequestRow };
 
@@ -1301,8 +1322,19 @@ export function WorkflowCrawlLive() {
     intervalMs: runEnded ? 0 : E2_REQUESTS_POLL_MS,
   });
   const endpoints = flow?.endpoints ?? [];
-  const events = flow?.events ?? [];
-  const logLines = useMemo(() => crawlLogLines(flow?.events ?? [], reqs.data?.rows ?? []), [flow?.events, reqs.data]);
+  // 흐름 기록은 이 화면이 받은 줄을 쌓아 둔다(mergeSeenEvents). 새 점검의 job만 먼저 바뀌면 앞 점검의 flow가
+  // 잠시 남을 수 있으므로, 현재 job의 flow에서 받은 줄만 합친다
+  const jobID = job?.id ?? "";
+  const flowEvents = flow?.job_id === jobID ? flow.events : NO_EVENTS;
+  const [kept, setKept] = useState<{ job: string; events: readonly FlowEvent[] }>({ job: jobID, events: [] });
+  const keptEvents = kept.job === jobID ? kept.events : NO_EVENTS;
+  const events = useMemo(() => mergeSeenEvents(keptEvents, flowEvents), [keptEvents, flowEvents]);
+  useEffect(() => {
+    setKept((cur) => (cur.job === jobID && cur.events === events ? cur : { job: jobID, events }));
+  }, [jobID, events]);
+  // 서버가 지금 주는 줄보다 받아 둔 줄이 많다 = 아래쪽 오래된 줄은 서버에서 다시 읽을 수 없는 줄이다
+  const keptMore = events.length > flowEvents.length;
+  const logLines = useMemo(() => crawlLogLines(events, reqs.data?.rows ?? []), [events, reqs.data]);
   // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다). 한 번 읽은 뒤의 다시 읽기가
   // 실패해도 알린다 — usePoll 은 실패해도 앞 자료를 남기므로, 말하지 않으면 오래된 줄이 지금 기록처럼 보인다(#1093 리뷰 P2)
   const reqMissed = !!reqs.error && !(reqs.error instanceof ApiError && reqs.error.status === 404);
@@ -1509,9 +1541,19 @@ export function WorkflowCrawlLive() {
                       );
                     })
                   ) : (
-                    <p className={s.empty}>아직 기록이 없습니다.</p>
+                    // 서버가 크기 상한으로 줄을 덜어 낸 것을 '기록 없음'으로 읽히지 않게 가른다(이 화면이 받은 줄도 없을 때)
+                    <p className={s.empty}>
+                      {flow?.detail_truncated
+                        ? "발견한 경로가 많아 서버가 탐색 기록 줄을 보내지 않았어요(응답 크기 상한)."
+                        : "아직 기록이 없습니다."}
+                    </p>
                   )}
                 </div>
+                {keptMore ? (
+                  <p className={s.help}>
+                    서버는 최근 줄만 줘요. 그보다 오래된 탐색 줄은 이 화면이 받아 둔 기록이라 새로고침하면 사라져요.
+                  </p>
+                ) : null}
                 {reqMissed ? (
                   <div className={s["log-more"]}>
                     <span className={s.err}>
