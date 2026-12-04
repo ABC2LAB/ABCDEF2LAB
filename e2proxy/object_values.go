@@ -54,6 +54,12 @@ type objectValueSources struct {
 	first string
 	// decided는 출처를 정했는지다(first가 비어도 '근거 아님'으로 정했을 수 있다).
 	decided bool
+	// deferred는 요청 URL에 먼저 나와 출처를 미뤘다가 응답에서 정한 값이다. 이런 값은 그 계정이 자기 응답·요청 본문에서 이미
+	// 본 값이면 그 계정 요청의 근거에서 뺀다(seenBy). 세션 없이 넣어 본 메뉴 경로 낱말(/memos)이 A 메뉴에서 A 값이 된 뒤, B가
+	// 자기 메뉴에서 같은 낱말을 보고 요청하면 짝이 되는 것을 막는다(A의 객체 id는 B 화면에 나오지 않아 남는다).
+	deferred bool
+	// seenBy는 출처를 정한 뒤 자기 요청 본문·받은 응답에서 그 값을 본 계정이다(처음 출처 계정 빼고).
+	seenBy []string
 	// firstPage는 first 계정이 값을 처음 본 요청(메서드·origin·경로·질의)의 키다.
 	firstPage [sha256.Size]byte
 	// firstShape는 숫자 ID가 다른 같은 경로 틀에서 반복되는 메뉴 값을 거르는 키다.
@@ -109,6 +115,7 @@ const (
 	undoSamePage
 	// undoDecided는 이미 있던 값의 출처를 이 기록이 정한 것이다(되돌리면 안 정한 상태로).
 	undoDecided
+	undoSeenBy
 )
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
@@ -137,6 +144,7 @@ type objectTraffic struct {
 //   - 이 요청을 보낸 계정 자신이 처음 출처인 값.
 //   - 이 계정이 앞서 보낸 요청 URL에 실린 값.
 //   - 이 계정이 처음 출처 계정과 같은 요청(firstPage)에서 이미 본 값(페이지 장식).
+//   - 출처를 미뤘던 값(요청 URL에 먼저 나옴)인데 이 계정이 자기 요청 본문·받은 응답에서 이미 본 값(메뉴 경로 낱말).
 func (m *objectValues) crossAccountRefs(origin string, components []string, account string) []string {
 	if account == "" || len(components) == 0 {
 		return nil
@@ -153,7 +161,8 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 	refs := map[string]bool{}
 	for _, key := range keys {
 		src := m.seen[key]
-		if src == nil || src.first == "" || src.first == account || containsString(src.requestedBy, account) || containsString(src.samePage, account) {
+		if src == nil || src.first == "" || src.first == account || containsString(src.requestedBy, account) || containsString(src.samePage, account) ||
+			src.deferred && containsString(src.seenBy, account) {
 			continue
 		}
 		refs[src.first] = true
@@ -195,21 +204,27 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 	}
 	for _, key := range keys {
 		src := m.seen[key]
+		created := false
 		if src == nil {
 			if len(m.seen) >= MaxObjectValues {
 				continue
 			}
 			src = &objectValueSources{}
 			m.seen[key] = src
+			created = true
 			event.undo = append(event.undo, objectValueUndo{key, undoCreated})
 		}
 		if !src.decided && (!url || event.publicURL) {
 			// 처음 출처 정하기. 계정 요청 본문·받은 응답이고, 그 계정이 앞서 요청 URL에 실은 값이 아닐 때만 그 계정 값이다.
 			src.decided = true
 			if !event.anonymous && !url && !containsString(src.requestedBy, event.account) {
-				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
+				src.first, src.firstPage, src.firstShape, src.deferred = event.account, event.page, event.shape, !created
 			}
 			event.undo = append(event.undo, objectValueUndo{key, undoDecided})
+		} else if !url && !event.anonymous && src.decided && src.first != "" && event.account != src.first &&
+			!containsString(src.seenBy, event.account) && len(src.seenBy) < MaxObjectValueAccounts {
+			src.seenBy = append(src.seenBy, event.account)
+			event.undo = append(event.undo, objectValueUndo{key, undoSeenBy})
 		}
 		switch {
 		case event.anonymous:
@@ -243,7 +258,9 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 		case undoSamePage:
 			src.samePage = src.samePage[:len(src.samePage)-1]
 		case undoDecided:
-			src.decided, src.first, src.firstPage, src.firstShape = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}
+			src.decided, src.first, src.firstPage, src.firstShape, src.deferred = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}, false
+		case undoSeenBy:
+			src.seenBy = src.seenBy[:len(src.seenBy)-1]
 		}
 	}
 	event.undo = event.undo[:0]

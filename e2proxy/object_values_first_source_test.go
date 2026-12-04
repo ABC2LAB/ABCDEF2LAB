@@ -24,11 +24,15 @@ func TestURLValueAccountRefsDeferFirstSourceUntilResponse(t *testing.T) {
 			// NodeGoat 모양: 세션 없는 요청은 로그인 화면으로 보냄
 			w.Header().Set("Location", "/allowed/login")
 			w.WriteHeader(http.StatusFound)
+		case r.URL.Path == "/allowed/inbox":
+			// 계정마다 같은 메뉴가 붙는 다른 페이지(메뉴 낱말 contributions)
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, `<html><a href="/allowed/contributions">Contributions</a></html>`)
 		case r.URL.Path == "/allowed/dashboard":
 			id := map[string]string{"synthetic-a": "2", "synthetic-b": "3"}[user]
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = io.WriteString(w, `<html><a href="/allowed/dashboard">Home</a><a href="/allowed/allocations/`+id+`">Allocations</a>`+
-				`<a href="/allowed/public/7">Public</a><a href="/allowed/memos/`+map[string]string{"synthetic-a": "4", "synthetic-b": "5"}[user]+`">Memos</a></html>`)
+				`<a href="/allowed/public/7">Public</a><a href="/allowed/contributions">Contributions</a><a href="/allowed/memos/`+map[string]string{"synthetic-a": "4", "synthetic-b": "5"}[user]+`">Memos</a></html>`)
 		default:
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = io.WriteString(w, "<html>ok</html>")
@@ -60,13 +64,19 @@ func TestURLValueAccountRefsDeferFirstSourceUntilResponse(t *testing.T) {
 		return strings.Join(observations[len(observations)-1].URLValueAccountRefs, ",")
 	}
 	// 로그인 전 세션 없는 탐색: 302(근거를 정하지 않음), 공개 페이지 200(근거 아님으로 정함).
-	for _, path := range []string{"/allowed/allocations/1", "/allowed/allocations/2", "/allowed/allocations/3", "/allowed/allocations/4", "/allowed/dashboard"} {
+	for _, path := range []string{"/allowed/allocations/1", "/allowed/allocations/2", "/allowed/allocations/3", "/allowed/allocations/4", "/allowed/dashboard", "/allowed/contributions"} {
 		send(path, "")
 	}
 	send("/allowed/public/7", "")
 	// B가 A보다 먼저 4를 요청 URL에 실음 → B에게는 4가 근거가 아님.
 	send("/allowed/memos/4", "synthetic-b")
 	send("/allowed/dashboard", "synthetic-a")
+	// B는 A가 처음 본 페이지(/dashboard)가 아닌 다른 페이지에서 같은 메뉴 낱말을 먼저 본다(같은 페이지 거르기에 안 걸림).
+	send("/allowed/inbox", "synthetic-b")
+	send("/allowed/contributions", "synthetic-a")
+	if got := send("/allowed/contributions", "synthetic-b"); got != "" {
+		t.Fatalf("menu word probed anonymously, A's menu first, B saw it on its own page: refs %q", got)
+	}
 	send("/allowed/dashboard", "synthetic-b")
 	for _, tc := range []struct{ path, account, want, why string }{
 		{"/allowed/allocations/2", "synthetic-b", refA, "anonymous 302 probe then A's menu link"},
