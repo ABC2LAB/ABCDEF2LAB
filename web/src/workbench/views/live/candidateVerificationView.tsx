@@ -68,6 +68,8 @@ const STATE_TONE: Partial<Record<ProcessState, string>> = {
   expired: "out",
 };
 const reasonText = (code: string) => REASON_TEXT[code] ?? code;
+/** 인증 미확인 끝 사유(서버 CandidateAuthContrastMissing) */
+const AUTH_CONTRAST_MISSING = "candidate_auth_contrast_missing";
 const when = (iso: string | null | undefined) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "—");
 
 function Steps({ v }: { v: Verification }) {
@@ -320,12 +322,28 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
   );
 }
 
+/**
+ * 인증 미확인 끝(단계 7 failed/candidate_auth_contrast_missing): 승인한 요청은 다 보냈으나 인증 대조가 서지 않아 최종 모델을
+ * 부르지 않았다. 실패 가운데 이것만 받은 관찰 참조를 남기므로 운영자가 '시도했다는 사실'을 볼 수 있게 보인다. 판정은 없고 후보의
+ * 기존 판정이 그대로다(계약 selected-candidate-learned-login.md §6)
+ */
+function UnconfirmedEnd({ v }: { v: Verification }) {
+  return (
+    <>
+      <Kv rows={[["받은 관찰", <Sources key="src" refs={v.latest.sources} />]]} />
+      <p className={s.help}>이 관찰로는 판정하지 않았어요 — 후보의 기존 판정이 그대로예요.</p>
+    </>
+  );
+}
+
 function Current({ v, act, busy, ids }: { v: Verification; act: Act; busy: boolean; ids: [string, string] }) {
   const st = v.latest.process_state;
   let body: ReactNode = null;
   if (st === "analysis_ready") body = <AnalysisStep v={v} act={act} busy={busy} ids={ids} />;
   else if (st === "awaiting_approval") body = <PlanStep v={v} act={act} busy={busy} ids={ids} />;
   else if (st === "completed") body = <Result v={v} />;
+  else if (st === "failed" && v.latest.reason === AUTH_CONTRAST_MISSING && v.latest.sources.length)
+    body = <UnconfirmedEnd v={v} />;
   return (
     <div className={s["cv-cur"]}>
       <Steps v={v} />

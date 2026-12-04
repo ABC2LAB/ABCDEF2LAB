@@ -438,6 +438,26 @@ describe("취약점 상세 선택 검증 칸", () => {
     expect(bodyOf(post)).toEqual({});
   });
 
+  it("인증 미확인 끝: 받은 관찰 참조를 보이고 판정이 없다고 말한다", async () => {
+    const src = { call_ref: "call-followup", attempt_ref: "attempt-followup", observation_digest: D("d") };
+    const unconfirmed = verification("failed", {
+      latest: { process_state: "failed", verdict: null, reason: "candidate_auth_contrast_missing", sources: [src] },
+    });
+    serve(page([unconfirmed]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText("call-followup · attempt-followup")).toBeInTheDocument();
+    expect(within(card()).getByText(/이번 실행에서는 인증을 확인하지 못함/)).toBeInTheDocument();
+    expect(within(card()).getByText(/이 관찰로는 판정하지 않았어요/)).toBeInTheDocument();
+    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+  });
+
+  it("인증 미확인이 아닌 실패는 관찰 칸을 두지 않는다", async () => {
+    serve(page([verification("failed")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText(REASON_TEXT.candidate_execution_unavailable)).toBeInTheDocument();
+    expect(within(card()).queryByText("받은 관찰")).toBeNull();
+  });
+
   it("완료: 모델 판정 딱지는 프로그램 확정과 다른 글로, 판정 근거와 함께 · 실패 코드는 사람 글로", async () => {
     serve(page([verification("model_supported"), verification("cancelled", { id: "100" })]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
