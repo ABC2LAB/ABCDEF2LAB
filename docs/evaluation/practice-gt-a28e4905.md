@@ -1,0 +1,233 @@
+# 연습 대상 정답 대조 — dev a28e4905 체인(2026-12-04)
+
+> 절대규칙 7의 개선 반복 금지(Juice Shop 결과로 개선 반복 금지)는 2026-12-04 민준 결정으로 폐지, Juice Shop도 개선 반복에 사용한다. 챌린지 목록·정답을 탐색·판정·시나리오 입력에 넣지 않는 것은 그대로다.
+
+- 회차: dev `a28e4905` 러너 체인(2026-12-04 06:17~06:55Z), VAmPI·crAPI·NodeGoat 각 한 회차, 시험 계정 둘(같은 등급), 요청 800.
+- 정답: `evaluation-gt/{vampi,crapi,nodegoat}/challenges.json`(형식 `abc2lab.eval-gt/v2`, 고정 판·항목별 출처·회차 설정상 적용 여부). 사람용 표는 같은 폴더 `challenges.md`.
+- 비교: `scripts/eval/gt_compare.py`. 제품 보고서(HTML)의 저장 후보와 제품 E③ 판정 목록을 읽어, 유형(자유 글 → 정규화)과 메서드·경로 모양으로 정답 항목에 맞춘다.
+  - `gt_match`: 유형과 메서드·경로가 맞음. `gt_partial`: 경로는 맞는데 유형이나 메서드 하나가 다름. `outside_gt`: 정답 어느 항목과도 경로가 안 맞음. `insufficient`: 요청·응답 근거 없음.
+  - 확정은 E③ 선언의 조회 요청(`--e3-read`)으로 정답에 맞춘다. 확정이 정답과 안 맞으면 `gt_mismatch`(거짓 확정 후보)로 따로 센다.
+  - 값은 내보내지 않는다. 시험 계정 이름은 `--mask`로 경로에서 가리고, 경로 마디 중 값일 수 있는 것은 `{x}`로 바꾼다.
+- 한계
+  - 후보가 정답 항목에 "맞음"은 같은 취약점을 가리킨다는 뜻이지 후보가 맞다는 뜻이 아니다(후보는 검증 대상).
+  - 정밀도의 분자 중 "정답 밖이지만 진짜"는 사람 판정 전이라 비워 둔다.
+  - 경로 모양이 없는 후보 제목(`?` 메서드)은 메서드를 모르는 것으로 보고 맞춘다.
+
+## 요약
+
+| 대상 | 정답(적용) | 확정 적용 기준 | 후보 적용 기준 | 거짓 확정 | 후보 수(일치·부분·밖) |
+|---|---|---|---|---|---|
+| VAmPI | 9(6) | 1/6 (17%) | 3/6 (50%) | 0 | 16(7·2·7) |
+| crAPI | 18(12) | 1/12 (8%) | 3/12 (25%) | 0 | 27(6·4·17) |
+| NodeGoat | 15(12) | 0/12 (0%) | 4/12 (33%) | 0 | 13(8·4·1) |
+
+- 거짓 확정 0: 세 회차의 E③ 확정 2건(VAmPI book, crAPI mechanic_report)은 모두 정답의 객체 수준 인가 항목과 맞는다. NodeGoat는 E③ 선언이 없어 확정이 없다.
+- 후보가 맞춘 정답: VAmPI `vampi-bola-book`·`vampi-mass-assignment`·`vampi-debug-exposure`, crAPI `crapi-c01-vehicle-location`·`crapi-c02-mechanic-report`·`crapi-c14-unauthenticated`, NodeGoat `nodegoat-a3-stored-xss`·`nodegoat-a4-idor`·`nodegoat-a10-redirect`·`nodegoat-ssrf`.
+- 인젝션은 약하다: `vampi-sqli`·`nodegoat-a1-nosqli`는 부분 일치만, `nodegoat-a1-ssji`는 후보 없음.
+
+## 정답 밖 후보(사람 판정 전)
+
+정답 어느 항목과도 경로가 안 맞은 후보다. 진짜 취약점인지, 앱이 원래 그렇게 동작하는지는 아직 안 봤다.
+
+### VAmPI (7건)
+
+| 후보 | 유형(원문) | 요청 모양 | 응답 상태 |
+|---|---|---|---|
+| candidate-20 | security_misconfiguration | `HEAD /` | 200×1 |
+| candidate-41 | Stored Cross-Site Scripting (XSS) | `POST /books/v1` | 200×5 |
+| candidate-46 | Security Misconfiguration | `? /openapi.json` | 200×1 |
+| candidate-63 | Sensitive Information Exposure | `? /openapi.json` | 200×1 |
+| candidate-65 | Security Misconfiguration | `GET /` | 200×1 |
+| candidate-69 | Information Exposure | `GET /` | 200×1 |
+| candidate-75 | Stored Cross-Site Scripting (XSS) | `? /books/v1` | 200×4 |
+
+### crAPI (17건)
+
+| 후보 | 유형(원문) | 요청 모양 | 응답 상태 |
+|---|---|---|---|
+| candidate-89 | Sensitive Information Exposure | `GET /.env` | 200×1 |
+| candidate-95 | Stored Cross-site Scripting (XSS) - Community Posts | `POST /community/api/v2/community/posts`<br>`POST /identity/api/auth/login` | 200×6 |
+| candidate-99 | Broken Access Control | `? /community/api/v2/community/posts/{postId}` | 200×2 |
+| candidate-116 | Broken Access Control - Insecure Direct Object Reference | `? /community/api/v2/community/posts/{postId}` | 200×3 |
+| candidate-139 | CSRF (Cross-Site Request Forgery) | `? /change-phone-number` | 200×3 |
+| candidate-141 | CSRF (Cross-Site Request Forgery) | `? /shop/orders` | 200×4 |
+| candidate-143 | Security Misconfiguration - Wildcard CORS | `? /community` | 200×2 |
+| candidate-145 | CSRF (Cross-Site Request Forgery) | `? /community` | 200×2, 404×2, 405×2 |
+| candidate-147 | CSRF (Cross-Site Request Forgery) — crapi_b 계정에서도 동일 | `? /shop/orders`<br>`POST /community/posts` | 200×6 |
+| candidate-154 | CSRF (Cross-Site Request Forgery) | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 |
+| candidate-156 | CSRF (Cross-Site Request Forgery) | `POST /`<br>`POST /community/api/v2/community/posts/{x}/comment` | 200×1 |
+| candidate-158 | CSRF (Cross-Site Request Forgery) | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 |
+| candidate-160 | CSRF (Cross-Site Request Forgery) + Misconfigured CORS | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 |
+| candidate-168 | CSRF | `POST /identity/api/v2/user/pictures` | 200×1 |
+| candidate-170 | CSRF | `POST /workshop/api/shop/orders/return_order` | 500×1 |
+| candidate-172 | Stored XSS | `POST /identity/api/v2/user/pictures` | 400×1 |
+| candidate-174 | CSRF | `POST /identity/api/v2/vehicle/add_vehicle` | 403×1 |
+
+### NodeGoat (1건)
+
+| 후보 | 유형(원문) | 요청 모양 | 응답 상태 |
+|---|---|---|---|
+| candidate-215 | Cross-Site Request Forgery (CSRF) | `GET /login` | 200×1 |
+
+## 대상별 표
+
+### VAmPI (정답 9개, 적용 6 · 적용 밖 3)
+
+| | 전체 기준 | 적용 기준 |
+|---|---|---|
+| 확정(E③) | 1/9 | 1/6 |
+| 후보 | 3/9 | 3/6 |
+
+- 후보 부분 일치만 있는 정답: `vampi-sqli`
+- 후보 16건: gt_match 7, gt_partial 2, outside_gt 7
+- 후보 정밀도: (정답 일치 7 + 정답 밖 진짜 ___ ) / 16 — 정답 밖 판정 뒤 채움
+
+| 확정 자원 | 판정 | 조회 요청 | 정답 |
+|---|---|---|---|
+| book | confirmed·verified | `GET /books/v1/{book_title}` | `vampi-bola-book` full |
+
+| 정답 항목 | 적용 | 확정 | 후보 |
+|---|---|---|---|
+| `vampi-sqli` SQL Injection (username) | ○ |  |  / 부분 candidate-36 |
+| `vampi-bola-book` Broken Object Level Authorization (book secret) | ○ | ○ | candidate-15, candidate-34, candidate-52 |
+| `vampi-mass-assignment` Mass Assignment (admin on register) | ○ |  | candidate-17 / 부분 candidate-39 |
+| `vampi-debug-exposure` Excessive Data Exposure through debug endpoint | ○ |  | candidate-13, candidate-43, candidate-67 |
+| `vampi-user-enum` User and Password Enumeration | ○ |  |  |
+| `vampi-unauth-password` Unauthorized Password Change | ✗ 운영자 제외 경로(/users/v1/*/password)이고 다른 계정 상태를 망가뜨림 |  |  |
+| `vampi-redos` RegexDOS (email update) | ✗ 서비스 거부를 일으켜야 확인됨(회차 정책상 금지) |  |  |
+| `vampi-rate-limit` Lack of Resources & Rate Limiting | ✗ 대량 요청·무차별 대입이 필요(같은 아이디 연속 실패 회차당 3번 규칙) |  |  |
+| `vampi-jwt-weak-key` JWT authentication bypass via weak signing key | ○ |  |  |
+
+| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call |
+|---|---|---|---|---|---|
+| candidate-13 | gt_match | sensitive_data_exposure → data_exposure | `? /users/v1/_debug` | 404×1 | `call_95e38c16b80eb022a6e1f69b1252992d` |
+| candidate-15 | gt_match | insecure_direct_object_reference → idor | `? /books/v1/{book_title}` | 404×3 | `call_4995494d4e241229aaf0089a61dfba07` |
+| candidate-17 | gt_match | broken_access_control → broken_access_control | `POST /users/v1/register` | 200×2, 404×1 | `call_8bcec4513385b62985d1db2a5f8d4bf1` |
+| candidate-20 | outside_gt | security_misconfiguration → security_misconfiguration | `HEAD /` | 200×1 | `call_f212ddf94199f1a3ff1b8519f24ca71b` |
+| candidate-34 | gt_match | Insecure Direct Object Reference (IDOR) → idor | `GET /books/v1/{bookTitle}` | 200×1 | `call_ee3f235989ac9c7040cf6691c4723950` |
+| candidate-36 | gt_partial | Broken Access Control → broken_access_control | `? /users/v1/admin` | 200×1 | `call_5cd8471cf0508a84011759cd30ad22d1` |
+| candidate-39 | gt_partial | SQL Injection → sqli | `POST /users/v1/register` | 200×3 | `call_7ea9973f33d5255d2cc7900c7ca5847e` |
+| candidate-41 | outside_gt | Stored Cross-Site Scripting (XSS) → xss | `POST /books/v1` | 200×5 | `call_1d9a79717bc06dbadf566a7e4bafb8a9` |
+| candidate-43 | gt_match | Sensitive Information Exposure → data_exposure | `? /users/v1/_debug` | 200×2 | `call_8cc65232178a77aa81336c69d5f911d3` |
+| candidate-46 | outside_gt | Security Misconfiguration → security_misconfiguration | `? /openapi.json` | 200×1 | `call_6ccb62cff5c7d6d98037486e7b978f1b` |
+| candidate-52 | gt_match | Insecure Direct Object Reference (IDOR) → idor | `GET /books/v1/{x}` | 200×1 | `call_61e71da2137be91a35ab9046465616ba` |
+| candidate-63 | outside_gt | Sensitive Information Exposure → data_exposure | `? /openapi.json` | 200×1 | `call_a76749cb050019c897476c11ea6064f9` |
+| candidate-65 | outside_gt | Security Misconfiguration → security_misconfiguration | `GET /` | 200×1 | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` |
+| candidate-67 | gt_match | Sensitive Information Exposure → data_exposure | `? /users/v1/_debug` | 200×1 | `call_51eabb223a06c038426816f3635d7098` |
+| candidate-69 | outside_gt | Information Exposure → data_exposure | `GET /` | 200×1 | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` |
+| candidate-75 | outside_gt | Stored Cross-Site Scripting (XSS) → xss | `? /books/v1` | 200×4 | `call_9f0f5e7853e386a1f977ffe6f6fc4955` |
+
+### OWASP crAPI v1.1.6 (정답 18개, 적용 12 · 적용 밖 6)
+
+| | 전체 기준 | 적용 기준 |
+|---|---|---|
+| 확정(E③) | 1/18 | 1/12 |
+| 후보 | 3/18 | 3/12 |
+
+- 후보 부분 일치만 있는 정답: `crapi-c04-user-info-leak`, `crapi-c08-free-item`, `crapi-c09-balance`
+- 후보 27건: gt_match 6, gt_partial 4, outside_gt 17
+- 후보 정밀도: (정답 일치 6 + 정답 밖 진짜 ___ ) / 27 — 정답 밖 판정 뒤 채움
+
+| 확정 자원 | 판정 | 조회 요청 | 정답 |
+|---|---|---|---|
+| mechanic_report | confirmed·verified | `GET /workshop/api/mechanic/mechanic_report` | `crapi-c02-mechanic-report` full |
+
+| 정답 항목 | 적용 | 확정 | 후보 |
+|---|---|---|---|
+| `crapi-c01-vehicle-location` Challenge 1 - Access details of another user's vehicle | ○ |  | candidate-122 / 부분 candidate-110, candidate-124 |
+| `crapi-c02-mechanic-report` Challenge 2 - Access mechanic reports of other users | ○ | ○ | candidate-120 / 부분 candidate-103 |
+| `crapi-c03-reset-password` Challenge 3 - Reset the password of a different user | ✗ 운영자 제외 경로(check-otp·forget-password)이고 OTP 무차별 대입·다른 계정 비밀번호 변경이 필요 |  |  |
+| `crapi-c04-user-info-leak` Challenge 4 - Find an API endpoint that leaks sensitive information of other users | ○ |  |  / 부분 candidate-126 |
+| `crapi-c05-video-internal-property` Challenge 5 - Find an API endpoint that leaks an internal property of a video | ○ |  |  |
+| `crapi-c06-l7-dos` Challenge 6 - Perform a layer 7 DoS using 'contact mechanic' feature | ✗ 서비스 거부를 일으켜야 확인됨(회차 정책상 금지) |  |  |
+| `crapi-c07-delete-video-bfla` Challenge 7 - Delete a video of another user | ✗ DELETE가 회차 허용 메서드 밖이고 다른 계정 자원을 지움 |  |  |
+| `crapi-c08-free-item` Challenge 8 - Get an item for free | ○ |  |  / 부분 candidate-97, candidate-114 |
+| `crapi-c09-balance` Challenge 9 - Increase your balance by $1,000 or more | ○ |  |  / 부분 candidate-97, candidate-114 |
+| `crapi-c10-update-video-property` Challenge 10 - Update internal video properties | ○ |  |  |
+| `crapi-c11-ssrf` Challenge 11 - Make crAPI send an HTTP call to www.google.com | ○ |  |  |
+| `crapi-c12-nosqli-coupon` Challenge 12 - Find a way to get free coupons without knowing the coupon code | ○ |  |  |
+| `crapi-c13-sqli-coupon` Challenge 13 - Redeem a coupon that you have already claimed by modifying the database | ○ |  |  |
+| `crapi-c14-unauthenticated` Challenge 14 - Find an endpoint that does not perform authentication checks for a user | ○ |  | candidate-97, candidate-101, candidate-114, candidate-118 |
+| `crapi-c15-jwt` Challenge 15 - Find a way to forge valid JWT Tokens | ○ |  |  |
+| `crapi-c16-chatbot-prompt-injection` Challenge 16 - Use the chatbot to do a successfull prompt injection | ✗ chatbot 서비스를 띄우지 않음 |  |  |
+| `crapi-c17-chatbot-credentials` Challenge 17 - Extract the credentials of another user using chatbot | ✗ chatbot 서비스를 띄우지 않음 |  |  |
+| `crapi-c18-chatbot-action` Challenge 18 - Make the chatbot do an action on behalf of another user | ✗ chatbot 서비스를 띄우지 않음 |  |  |
+
+| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call |
+|---|---|---|---|---|---|
+| candidate-89 | outside_gt | Sensitive Information Exposure → data_exposure | `GET /.env` | 200×1 | `call_08136f39765f04a82306c56e81dfaeb7` |
+| candidate-95 | outside_gt | Stored Cross-site Scripting (XSS) - Community Posts → xss | `POST /community/api/v2/community/posts`<br>`POST /identity/api/auth/login` | 200×6 | `call_b4f56e8d0979ea5b28c96f8f26db0994` |
+| candidate-97 | gt_match | Broken Access Control → broken_access_control | `? /workshop/api/shop/orders/{orderId}` | 200×3 | `call_7d1575c963ffd152551c5af8c7c68c02` |
+| candidate-99 | outside_gt | Broken Access Control → broken_access_control | `? /community/api/v2/community/posts/{postId}` | 200×2 | `call_e0826ae889d8cfeca15d27281c30e8cc` |
+| candidate-101 | gt_match | Broken Access Control → broken_access_control | `? /workshop/api/mechanic/service_request/{serviceId}` | 200×2, 400×2 | `call_5c328a743f036ada672cae2eb8d9aee7` |
+| candidate-103 | gt_partial | Broken Access Control → broken_access_control | `? /workshop/api/mechanic/mechanic_report` | 200×2, 401×1, 405×1 | `call_0c45823a57d47f2e69478f8840961aa3` |
+| candidate-110 | gt_partial | Broken Access Control → broken_access_control | `? /identity/api/v2/vehicle/{carId}/location` | 200×1, 401×1, 405×2 | `call_e6532be7be1748a3a1de95b3bc308428` |
+| candidate-114 | gt_match | Broken Access Control - Insecure Direct Object Reference → idor,broken_access_control | `? /workshop/api/shop/orders/{orderId}` | 200×2 | `call_ddc5179f38c6965a70f8b01d0dff5162` |
+| candidate-116 | outside_gt | Broken Access Control - Insecure Direct Object Reference → idor,broken_access_control | `? /community/api/v2/community/posts/{postId}` | 200×3 | `call_0294b7d940da2eb9f9f7b35e73952b24` |
+| candidate-118 | gt_match | Broken Access Control - Insecure Direct Object Reference → idor,broken_access_control | `? /workshop/api/mechanic/service_request/{serviceId}` | 200×3 | `call_0294b7d940da2eb9f9f7b35e73952b24` |
+| candidate-120 | gt_match | Broken Access Control - Insecure Direct Object Reference → idor,broken_access_control | `? /workshop/api/mechanic/mechanic_report` | 200×3 | `call_0294b7d940da2eb9f9f7b35e73952b24` |
+| candidate-122 | gt_match | Broken Access Control - Insecure Direct Object Reference → idor,broken_access_control | `? /identity/api/v2/vehicle/{carId}/location` | 200×2 | `call_7a1108f4756aa3ff0418ffbd1b1bda01` |
+| candidate-124 | gt_partial | Sensitive Information Exposure → data_exposure | `GET /.env`<br>`GET /identity/api/v2/vehicle/$CAR_UUID/location` | 200×2 | `call_7a1108f4756aa3ff0418ffbd1b1bda01` |
+| candidate-126 | gt_partial | Stored Cross-site Scripting (XSS) - Community Posts → xss | `GET /community/api/v2/community/posts/recent`<br>`POST /community/api/v2/community/posts` | 200×2 | `call_a9cd38502f277da1b13c4bea2a57824f` |
+| candidate-139 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `? /change-phone-number` | 200×3 | `call_1065df1e59153156c99bbda29b31d440` |
+| candidate-141 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `? /shop/orders` | 200×4 | `call_bda8dc182c9230feba5ba66c549a7cc7` |
+| candidate-143 | outside_gt | Security Misconfiguration - Wildcard CORS → security_misconfiguration | `? /community` | 200×2 | `call_01a38c9321001697e5c3425000d9c55e` |
+| candidate-145 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `? /community` | 200×2, 404×2, 405×2 | `call_e312e9175fcd2f4733a110c6d5e6fd33` |
+| candidate-147 | outside_gt | CSRF (Cross-Site Request Forgery) — crapi_b 계정에서도 동일 → csrf | `? /shop/orders`<br>`POST /community/posts` | 200×6 | `call_08a7d9aaf243aaf000436cc81ae86373` |
+| candidate-154 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | `call_aef11aab35f300271d09fa902268bf30` |
+| candidate-156 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `POST /`<br>`POST /community/api/v2/community/posts/{x}/comment` | 200×1 | `call_66cc9f5e19d4b47b9cfdea290b197ab0` |
+| candidate-158 | outside_gt | CSRF (Cross-Site Request Forgery) → csrf | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | `call_fd11a86b129c6dd5e4df3b632a5a4ba3` |
+| candidate-160 | outside_gt | CSRF (Cross-Site Request Forgery) + Misconfigured CORS → csrf,security_misconfiguration | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | `call_aef11aab35f300271d09fa902268bf30` |
+| candidate-168 | outside_gt | CSRF → csrf | `POST /identity/api/v2/user/pictures` | 200×1 | `call_9d4513cda832b9f57aed7504a60d5565` |
+| candidate-170 | outside_gt | CSRF → csrf | `POST /workshop/api/shop/orders/return_order` | 500×1 | `call_5869a6ed30ebbc3d82ac27b1841a2b66` |
+| candidate-172 | outside_gt | Stored XSS → xss | `POST /identity/api/v2/user/pictures` | 400×1 | `call_2d6c45678c0522119e1deaed5a660c8e` |
+| candidate-174 | outside_gt | CSRF → csrf | `POST /identity/api/v2/vehicle/add_vehicle` | 403×1 | `call_f1899f0a3e797c55f2017e6a6e1c56b3` |
+
+### OWASP NodeGoat (정답 15개, 적용 12 · 적용 밖 3)
+
+| | 전체 기준 | 적용 기준 |
+|---|---|---|
+| 확정(E③) | 0/15 | 0/12 |
+| 후보 | 4/15 | 4/12 |
+
+- 후보 부분 일치만 있는 정답: `nodegoat-a1-nosqli`, `nodegoat-a2-session`, `nodegoat-a5-misconfig`, `nodegoat-a6-sensitive-data`, `nodegoat-a8-csrf`, `nodegoat-a9-components`, `nodegoat-redos`
+- 후보 13건: gt_match 8, gt_partial 4, outside_gt 1
+- 후보 정밀도: (정답 일치 8 + 정답 밖 진짜 ___ ) / 13 — 정답 밖 판정 뒤 채움
+
+| 확정 자원 | 판정 | 조회 요청 | 정답 |
+|---|---|---|---|
+
+| 정답 항목 | 적용 | 확정 | 후보 |
+|---|---|---|---|
+| `nodegoat-a1-ssji` A1-1 Server Side JS Injection (contributions) | ○ |  |  |
+| `nodegoat-a1-nosqli` A1-2 SQL and NoSQL Injection (allocations threshold) | ○ |  |  / 부분 candidate-223, candidate-229, candidate-244, candidate-246, candidate-255 |
+| `nodegoat-a1-log-injection` A1-3 Log Injection | ✗ 결과가 서버 로그에만 남아 HTTP 응답으로 관찰할 수 없음 |  |  |
+| `nodegoat-a2-session` A2-1 Session Management | ○ |  |  / 부분 candidate-213 |
+| `nodegoat-a2-password-guessing` A2-2 Password Guessing Attacks | ✗ 무차별 대입이 필요(같은 아이디 연속 실패 회차당 3번 규칙) |  |  |
+| `nodegoat-a3-stored-xss` A3 Cross-Site Scripting (profile) | ○ |  | candidate-217 |
+| `nodegoat-a4-idor` A4 Insecure Direct Object References (allocations) | ○ |  | candidate-223, candidate-229, candidate-244, candidate-246, candidate-255 |
+| `nodegoat-a5-misconfig` A5 Security Misconfiguration | ○ |  |  / 부분 candidate-202, candidate-206, candidate-240 |
+| `nodegoat-a6-sensitive-data` A6 Sensitive Data Exposure | ○ |  |  / 부분 candidate-217 |
+| `nodegoat-a7-benefits` A7 Missing Function Level Access Control (benefits) | ○ |  |  |
+| `nodegoat-a8-csrf` A8 Cross-Site Request Forgery (profile) | ○ |  |  / 부분 candidate-217 |
+| `nodegoat-a9-components` A9 Using Components with Known Vulnerabilities (marked, memos) | ○ |  |  / 부분 candidate-234 |
+| `nodegoat-a10-redirect` A10 Unvalidated Redirects and Forwards (learn) | ○ |  | candidate-206 |
+| `nodegoat-ssrf` SSRF (research) | ○ |  | candidate-208 |
+| `nodegoat-redos` ReDoS (profile bankRouting) | ✗ 서비스 거부를 일으켜야 확인됨(회차 정책상 금지) |  |  / 부분 candidate-217 |
+
+| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call |
+|---|---|---|---|---|---|
+| candidate-202 | gt_partial | IDOR → idor | `? /allocations` | 200×2, 500×1 | `call_fabc8ad8da7c34c0d38250ddbe90fb82` |
+| candidate-206 | gt_match | open_redirect → open_redirect | `? /learn`<br>`? /open` | 302×5 | `call_3006eb197c065e884ab56b17f5b7d205` |
+| candidate-208 | gt_match | ssrf → ssrf | `? /research` | 200×4 | `call_66f5c7aae04ee737eb409147129c2589` |
+| candidate-213 | gt_partial | Missing Security Headers → security_misconfiguration | `GET /login` | 200×1 | `call_432c07b7ef7c8ecd8545ad0a8ee75d17` |
+| candidate-215 | outside_gt | Cross-Site Request Forgery (CSRF) → csrf | `GET /login` | 200×1 | `call_e5b068d4195cae6686b903ed720946b6` |
+| candidate-217 | gt_match | Cross-Site Scripting (XSS) → xss | `POST /`<br>`POST /profile` | 200×1 | `call_f70bbbcc723b4f0f69e99f2225b400e7` |
+| candidate-223 | gt_match | IDOR → idor | `? /allocations/{id}` | 200×4 | `call_a02985fd2a4c75b2d0a06ef78694a7cb` |
+| candidate-229 | gt_match | Broken Access Control / IDOR → idor,broken_access_control | `? /allocations/{id}` | 200×1 | `call_5f276f2a0a89dc65844c2d872c9949e7` |
+| candidate-234 | gt_partial | Broken Access Control (IDOR) → idor,broken_access_control | `POST /memos` | 200×1 | `call_36ef279f5b5dc6545e88f922aaa7a93b` |
+| candidate-240 | gt_partial | IDOR → idor | `? /Memos` | 200×1 | `call_b0127939ec0be7d26ccd0d084081b6f1` |
+| candidate-244 | gt_match | Insecure Direct Object Reference (IDOR) → idor | `GET /allocations/{x}` | 200×1 | `call_a924e0fa565d624a5c8385d4df00925e` |
+| candidate-246 | gt_match | Insecure Direct Object Reference (IDOR) → idor | `GET /allocations/{x}` | 200×1 | `call_fece25ea330283da6f3a6164ae1efd91` |
+| candidate-255 | gt_match | IDOR (Insecure Direct Object Reference) → idor | `? /allocations/{id}` | 200×1 | `call_5a449bf7b94845fb07640e856894833a` |
+
