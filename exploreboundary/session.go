@@ -137,8 +137,8 @@ type AccountCoverageReport struct {
 	MixedSessions uint64 `json:"mixed_sessions"`
 }
 
-// countCoverageLocked는 전달을 마친 승인 대상 요청 하나를 계정별 집계에 넣는다. 로그인 판정(finishLogin) 뒤에 불러
-// 이 응답으로 성공이 선 로그인의 세션도 확인된 것으로 센다. 호출자는 s.mu를 보유한다.
+// countCoverageLocked는 전달을 마친 승인 대상 요청 하나를 계정별 집계에 넣는다. 로그인 판정(finishLogin) 전에 부른다:
+// 이 응답으로 성공이 서는 로그인의 세션은 아직 미확인으로 센다. 호출자는 s.mu를 보유한다.
 func (s *Session) countCoverageLocked(t *Ticket, r Result) {
 	use := loginattempt.SessionUse{}
 	if s.login != nil {
@@ -730,8 +730,10 @@ func (t *Ticket) Done(r Result) {
 			s.observations[t.seq] = diagnosisflow.ExplorationObservation{Binding: s.flow, Seq: t.seq, At: at, Method: t.req.Method, Path: t.path, Source: source, Kind: kind, Transport: transport,
 				Status: r.Status, Forwarded: true, ResponseReceived: r.ResponseReceived, QueryKeys: boundedKeys(r.QueryKeys), BodyKeys: boundedKeys(r.BodyKeys), ContentType: r.ContentType,
 				ResponseContentType: r.ResponseContentType, ResponseSHA256: r.ResponseSHA256}
-			t.finishLogin(r)
+			// 집계를 로그인 판정보다 먼저 한다. 그래서 로그인 성공을 세운 요청은 그 계정의 확인 요청으로 세지 않는다. 로그인
+			// 직후 그 한 건만으로 계정이 explored가 되지 않는다(#1052 민준 리뷰 P3-1).
 			s.countCoverageLocked(t, r)
+			t.finishLogin(r)
 		}
 		s.inflight--
 		if s.inflight == 0 {

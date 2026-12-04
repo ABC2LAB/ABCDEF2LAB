@@ -17,7 +17,16 @@ func TestCandidateAccountBoundPlanRefused(t *testing.T) {
 	if !refuseAccountBoundCandidatePlan(w, &original) || w.Code != 409 || candidateErrorCode(t, w) != CandidateAccountVerificationUnavailable {
 		t.Fatalf("계정 붙은 원본의 계획이 고정 사유로 거부되지 않음: %d %s", w.Code, w.Body.String())
 	}
-	for name, o := range map[string]*candidateverify.StoredObservationV2{"익명 원본": {}, "원본 없음": nil} {
+	// 알 수 없는 헤더를 함께 실은 원본은 계정 참조가 비어도 계정 후보와 같은 사유로 거부한다(#1055 민준 리뷰 P3-5).
+	var unknown candidateverify.StoredObservationV2
+	unknown.Source.Observation.RequestAuthContext = "unknown"
+	w = httptest.NewRecorder()
+	if !refuseAccountBoundCandidatePlan(w, &unknown) || w.Code != 409 || candidateErrorCode(t, w) != CandidateAccountVerificationUnavailable {
+		t.Fatalf("unknown 문맥 원본의 계획이 계정 후보 사유로 거부되지 않음: %d %s", w.Code, w.Body.String())
+	}
+	var anonymous candidateverify.StoredObservationV2
+	anonymous.Source.Observation.RequestAuthContext = "none"
+	for name, o := range map[string]*candidateverify.StoredObservationV2{"익명 원본": &anonymous, "문맥 없는 원본": {}, "원본 없음": nil} {
 		w := httptest.NewRecorder()
 		if refuseAccountBoundCandidatePlan(w, o) || w.Body.Len() != 0 {
 			t.Fatalf("%s의 계획을 막음: %s", name, w.Body.String())
