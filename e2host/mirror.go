@@ -325,8 +325,8 @@ func (h *Host) checkRestoredHeads(ctx context.Context, recoverDisconnected bool,
 					expected = actual
 					// 끊긴 실행이 내준 근거도 interrupted head와 대조해 따로 남긴다. 정상 봉인이 아니므로 화면은
 					// 포함돼도 "봉인 미확인"이다. 남기지 못해도 마감은 그대로 진행한다(기록 없음 = 미확인).
-					if issued, readErr := readIssued(directory); readErr == nil {
-						_, _ = r.phaseChecks(ctx, e2checkpoint.Interrupted, issued)
+					if issued, limit, readErr := readIssued(directory); readErr == nil {
+						_, _ = r.phaseChecks(ctx, e2checkpoint.Interrupted, issued, limit)
 					}
 				}
 			} else if recoveryTarget == r.scope.RunRef {

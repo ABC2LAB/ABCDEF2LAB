@@ -422,8 +422,9 @@ func (f *urlProcessFixture) model(w http.ResponseWriter, r *http.Request) {
 		finish = "tool_calls"
 	}
 	switch {
-	case names["set_goals"] && !names["add_intent"] && !names["Bash"]:
-		if f.goalCalls.Add(1) == 1 {
+	case (names["set_goals"] || names["set_constraints"]) && !names["add_intent"] && !names["Bash"]:
+		// 목표 분해 요청이다. 제품 진단은 고정 목표라 set_goals 없이 제약·범위 도구만 온다(그때는 도구 없이 끝낸다).
+		if f.goalCalls.Add(1) == 1 && names["set_goals"] {
 			tool("set_goals", "url-goal", map[string]any{"goals": []any{map[string]any{"text": "소유 HTTPS 응답을 관찰하고 수동 검토 후보를 저장합니다.", "vulnclass": "access_control"}}})
 		}
 	case names["add_intent"] && !names["Bash"] && f.noIntents:
