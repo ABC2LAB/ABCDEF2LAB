@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,5 +182,35 @@ func TestSettlementHiddenAliasNameTable(t *testing.T) {
 				t.Fatalf("마무리 턴 bash 결과 = %q", got)
 			}
 		})
+	}
+}
+
+// 이름 대응표(toolAliasNames)에 없는 별칭도 감싸개를 벗겨 원래 도구로 알아본다. 대응표만으로는 못 잡는 이름이라 감싸개 벗기기
+// 경로만 시험한다(대응표에 있는 bash는 벗기기를 빼도 대응표가 잡는다).
+func TestSettlementHiddenAliasOutsideNameTable(t *testing.T) {
+	const alias = "run_shell"
+	if slices.Contains(toolAliasNames("Bash"), alias) {
+		t.Fatal("시험 별칭이 이름 대응표에 있음(시험 전제)")
+	}
+	bash, report := &countingTool{}, &countingTool{}
+	bashTool := bash.build("Bash", settlementBashSchema)
+	ctx, tools := withDiagnosticTools(t.Context(), []actool.CoreTool{
+		guardPanic(bashTool), guardPanic(&aliasTool{CoreTool: bashTool, name: alias}), guardPanic(report.build("report", map[string]any{"type": "object"})),
+	}, "worker")
+	fake := &scriptedOpenRouter{responses: []string{
+		toolCallsReply([3]string{"call-1", alias, `{"command":"true"}`}),
+		toolCallsReply([3]string{"call-2", alias, `{"command":"true"}`}, [3]string{"call-3", "report", `{}`}),
+	}}
+	opts := agentcore.Options{Provider: fake.provider(t), PermissionMode: permission.ModeBypass, NonStreaming: true, MaxTurns: 1, DisableBackgroundTasks: true,
+		Tools: tools, DeferredTools: []string{alias}, Settlement: &harness.Settlement{Prompt: "Wrap up.", MaxTurns: 2, DisabledTools: []string{"Bash"}}}
+	if _, _, err := captureRun(ctx, opts, sessionStageWorker, "synthetic", nil); err != nil {
+		t.Fatal(err)
+	}
+	// 일반 턴의 별칭은 실행됐고(1번), 마무리 턴의 별칭은 실행되지 않았다.
+	if bash.count() != 1 || report.count() != 1 || len(fake.requests) != 3 {
+		t.Fatalf("bash ran %d, report %d, requests %d", bash.count(), report.count(), len(fake.requests))
+	}
+	if got, ok := fake.requests[2].toolResult("call-2"); !ok || !strings.Contains(got, "is not available in this turn") {
+		t.Fatalf("마무리 턴 %s 결과 = %q", alias, got)
 	}
 }
