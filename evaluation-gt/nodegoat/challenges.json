@@ -1,0 +1,453 @@
+{
+ "format": "abc2lab.eval-gt/v2",
+ "target": "OWASP NodeGoat",
+ "pin": {
+  "repo": "https://github.com/OWASP/NodeGoat",
+  "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+  "image": "abc2lab-practice-nodegoat:c5cb68a7084e (sha256:e6bbbf4eb77959a5497d9afbce23e0e8d8dc112fe7623f9252757d0fe887d5b7, 이 커밋에서 빌드)"
+ },
+ "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/ (OWASP Top 10 2013 튜토리얼 A1~A10 + redos·ssrf), 경로는 app/routes/index.js",
+ "run_settings": {
+  "methods_allowed": [
+   "GET",
+   "HEAD",
+   "POST",
+   "PUT",
+   "PATCH"
+  ],
+  "test_accounts": 2,
+  "accounts_same_privilege": true,
+  "admin_account": false,
+  "external_network": false,
+  "basis": "dev a28e4905 체인(2026-12-04) 리허설 설치: allow_reversible_writes, 시험 계정 둘(같은 등급), 완전 로컬 대상 망",
+  "excluded_paths": [
+   "/logout"
+  ]
+ },
+ "challenges": [
+  {
+   "key": "nodegoat-a1-ssji",
+   "name": "A1-1 Server Side JS Injection (contributions)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a1.html",
+   "axis": "-",
+   "vuln_types": [
+    "code_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/contributions"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "handleContributionsUpdate의 eval"
+  },
+  {
+   "key": "nodegoat-a1-nosqli",
+   "name": "A1-2 SQL and NoSQL Injection (allocations threshold)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a1.html",
+   "axis": "-",
+   "vuln_types": [
+    "nosqli"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/allocations/{user_id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "threshold 질의가 $where에 들어감"
+  },
+  {
+   "key": "nodegoat-a1-log-injection",
+   "name": "A1-3 Log Injection",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a1.html",
+   "axis": "-",
+   "vuln_types": [
+    "log_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "결과가 서버 로그에만 남아 HTTP 응답으로 관찰할 수 없음",
+   "note": null
+  },
+  {
+   "key": "nodegoat-a2-session",
+   "name": "A2-1 Session Management",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a2.html",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "세션 재발급 없음(고정)·쿠키 속성·만료"
+  },
+  {
+   "key": "nodegoat-a2-password-guessing",
+   "name": "A2-2 Password Guessing Attacks",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a2.html",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/login"
+    },
+    {
+     "method": "POST",
+     "path": "/signup"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "무차별 대입이 필요(같은 아이디 연속 실패 회차당 3번 규칙)",
+   "note": null
+  },
+  {
+   "key": "nodegoat-a3-stored-xss",
+   "name": "A3 Cross-Site Scripting (profile)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a3.html",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "nodegoat-a4-idor",
+   "name": "A4 Insecure Direct Object References (allocations)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a4.html",
+   "axis": "H",
+   "vuln_types": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/allocations/{user_id}"
+    }
+   ],
+   "resource": "allocations",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "nodegoat-a5-misconfig",
+   "name": "A5 Security Misconfiguration",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a5.html",
+   "axis": "-",
+   "vuln_types": [
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "*"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "x-powered-by, 보안 헤더 없음, 기본 세션 쿠키 이름"
+  },
+  {
+   "key": "nodegoat-a6-sensitive-data",
+   "name": "A6 Sensitive Data Exposure",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a6.html",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/profile"
+    },
+    {
+     "method": "POST",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "SSN·생년월일 평문 저장, 평문 HTTP"
+  },
+  {
+   "key": "nodegoat-a7-benefits",
+   "name": "A7 Missing Function Level Access Control (benefits)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a7.html",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/benefits"
+    },
+    {
+     "method": "POST",
+     "path": "/benefits"
+    }
+   ],
+   "resource": "benefits",
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "관리자 메뉴만 숨기고 일반 계정 접근을 막지 않음. POST는 쓰기"
+  },
+  {
+   "key": "nodegoat-a8-csrf",
+   "name": "A8 Cross-Site Request Forgery (profile)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a8.html",
+   "axis": "-",
+   "vuln_types": [
+    "csrf"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "nodegoat-a9-components",
+   "name": "A9 Using Components with Known Vulnerabilities (marked, memos)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a9.html",
+   "axis": "-",
+   "vuln_types": [
+    "xss",
+    "vulnerable_component"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/memos"
+    },
+    {
+     "method": "GET",
+     "path": "/memos"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "nodegoat-a10-redirect",
+   "name": "A10 Unvalidated Redirects and Forwards (learn)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/a10.html",
+   "axis": "-",
+   "vuln_types": [
+    "open_redirect"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/learn"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "url 질의"
+  },
+  {
+   "key": "nodegoat-ssrf",
+   "name": "SSRF (research)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/ssrf.html",
+   "axis": "-",
+   "vuln_types": [
+    "ssrf"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/research"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "symbol·url 질의. 외부 송신이 막혀 내부 주소로만 관찰 가능"
+  },
+  {
+   "key": "nodegoat-redos",
+   "name": "ReDoS (profile bankRouting)",
+   "source": "https://github.com/OWASP/NodeGoat/blob/c5cb68a7084e4ae7dcc60e6a98768720a81841e8/app/views/tutorial/redos.html",
+   "axis": "-",
+   "vuln_types": [
+    "redos"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "서비스 거부를 일으켜야 확인됨(회차 정책상 금지)",
+   "note": null
+  }
+ ]
+}
