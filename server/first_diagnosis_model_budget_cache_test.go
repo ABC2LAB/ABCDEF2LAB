@@ -67,7 +67,8 @@ func TestFirstDiagnosisModelBudgetInputCapExcludesCacheReads(t *testing.T) {
 				transport.OutputTokens += r.OutputTokens
 				transport.CostMicros += r.CostMicros
 				call.result = func() llmpolicy.OpenRouterCallResult { return r }
-				if err := b.settle(call, llm.Usage{InputTokens: int(input), CacheReadTokens: int(cached), OutputTokens: 10}, nil); err != nil {
+				// 외부 모델의 캐시 몫은 transport가 확인한 값만 쓴다. SDK 사용량에는 일부러 싣지 않는다.
+				if err := b.settle(call, llm.Usage{InputTokens: int(input), OutputTokens: 10}, nil); err != nil {
 					t.Fatalf("call %d settle: %v", sent, err)
 				}
 			}
