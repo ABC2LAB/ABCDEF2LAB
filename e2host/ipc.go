@@ -31,6 +31,10 @@ type message struct {
 	Binding        *e3contract.RunBinding `json:"binding,omitempty"`
 	Ref            *e3contract.CallRef    `json:"ref,omitempty"`
 	Observation    *ObservationRef        `json:"observation,omitempty"`
+	// ProofLimit은 open만 싣는다(이 실행의 근거 체크포인트 상한, Host.Open).
+	ProofLimit int `json:"proof_limit,omitempty"`
+	// Offset은 seal_checks만 싣는다(봉인 확인 결과에서 받을 첫 자리).
+	Offset int `json:"offset,omitempty"`
 }
 type reply struct {
 	OK       bool `json:"ok"`
@@ -41,9 +45,20 @@ type reply struct {
 	Limit      bool                       `json:"limit,omitempty"`
 	Event      *e2proxy.Event             `json:"event,omitempty"`
 	Checkpoint *e2proxy.JournalCheckpoint `json:"checkpoint,omitempty"`
-	Seal       *SealResult                `json:"seal,omitempty"`
+	// Seal은 seal 응답의 봉인 head·상한·결과 수다. 결과 자체는 seal_checks로 나눠 받는다(한 줄 상한 maxMessage).
+	Seal *SealSummary `json:"seal,omitempty"`
+	// SealChecks는 seal_checks 응답의 결과 한 쪽이다(많아야 sealCheckPage개).
+	SealChecks []SealCheck `json:"seal_checks,omitempty"`
 	// Status는 status 연산(세션 없는 읽기 전용 Admission)의 응답만 싣는다.
 	Status *AdmissionStatus `json:"status,omitempty"`
+}
+
+// SealSummary는 봉인 응답에 싣는 봉인 확인 결과의 머리다. Count개 결과는 seal_checks 연산으로 sealCheckPage개씩 받는다.
+type SealSummary struct {
+	Phase e2checkpoint.Phase        `json:"phase"`
+	Head  e2proxy.JournalCheckpoint `json:"head"`
+	Limit int                       `json:"limit"`
+	Count int                       `json:"count"`
 }
 
 func decodeLine(reader *bufio.Reader, target any) error {
@@ -101,6 +116,8 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 	reader := bufio.NewReaderSize(conn, maxMessage)
 	var session *Session
 	var sealed bool
+	// sealResult는 봉인한 뒤 이 연결이 나눠 줄 봉인 확인 결과다(봉인했지만 확인하지 못했으면 nil).
+	var sealResult *SealResult
 	defer func() {
 		if session != nil {
 			abortErr := session.Abort()
@@ -119,14 +136,22 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 		var actionErr error
 		var responseEvent *e2proxy.Event
 		var responseCheckpoint *e2proxy.JournalCheckpoint
-		var responseSeal *SealResult
+		var responseSeal *SealSummary
+		var responseChecks []SealCheck
 		var responseStatus *AdmissionStatus
+		// 봉인 뒤에는 결과 받기(seal_checks)만 받는다.
+		if sealed && request.Operation != "seal_checks" {
+			return
+		}
+		if request.Operation != "open" && request.ProofLimit != 0 || request.Operation != "seal_checks" && request.Offset != 0 {
+			return
+		}
 		switch request.Operation {
 		case "open":
 			if session != nil || request.Event != nil || request.Binding != nil || request.Ref != nil || request.Observation != nil || request.PolicyRevision == "" {
 				actionErr = ErrUnavailable
 			} else {
-				session, actionErr = h.Open(ctx, request.Scope, request.PolicyRevision)
+				session, actionErr = h.Open(ctx, request.Scope, request.PolicyRevision, request.ProofLimit)
 			}
 		case "record":
 			if session == nil || request.Event == nil || request.Binding != nil || request.Ref != nil || request.Observation != nil ||
@@ -140,7 +165,17 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 				request.Scope != (transmit.Scope{}) || request.PolicyRevision != "" {
 				actionErr = ErrUnavailable
 			} else {
-				responseSeal, actionErr = session.SealChecked(ctx)
+				sealResult, actionErr = session.SealChecked(ctx)
+				if actionErr == nil && sealResult != nil {
+					responseSeal = &SealSummary{Phase: sealResult.Phase, Head: sealResult.Head, Limit: sealResult.Limit, Count: len(sealResult.Checks)}
+				}
+			}
+		case "seal_checks":
+			if !sealed || sealResult == nil || request.Event != nil || request.Binding != nil || request.Ref != nil || request.Observation != nil ||
+				request.Scope != (transmit.Scope{}) || request.PolicyRevision != "" || request.Offset < 0 || request.Offset >= len(sealResult.Checks) {
+				actionErr = ErrUnavailable
+			} else {
+				responseChecks = sealResult.Checks[request.Offset:min(request.Offset+sealCheckPage, len(sealResult.Checks))]
 			}
 		case "observed", "followup_observed":
 			if session == nil || request.Event != nil || request.Binding != nil || request.Ref != nil || request.Observation == nil ||
@@ -190,13 +225,13 @@ func (h *Host) serveConn(ctx context.Context, conn *net.UnixConn, expectedUID ui
 		response := reply{OK: actionErr == nil, Missing: errors.Is(actionErr, ErrEventMissing),
 			Mismatch: errors.Is(actionErr, ErrBindingMismatch), NotReady: readOnly && errors.Is(actionErr, ErrNotReady),
 			Limit: readOnly && errors.Is(actionErr, ErrProofLimit), Event: responseEvent, Checkpoint: responseCheckpoint, Seal: responseSeal,
-			Status: responseStatus}
+			SealChecks: responseChecks, Status: responseStatus}
 		// 근거 조회의 "아직 못 답함"·근거 상한은 기록 연결을 살려 둔다. 끊으면 같은 연결의 송신 중 시도 결과를 기록하지 못해
 		// 감사 잠금이 된다(2026-12-01 crAPI 실제 회차). 저널 짝 깨짐·체크포인트 불일치·범위 다름 같은 무결성 문제만 끊는다.
-		// status는 한 번 답하고 닫는다.
+		// status는 한 번 답하고 닫는다. 봉인 뒤에는 클라이언트가 결과를 다 받고 닫을 때까지 연결을 둔다(결과가 없으면 닫는다).
 		if json.NewEncoder(conn).Encode(response) != nil ||
 			actionErr != nil && !response.Missing && !response.Mismatch && !response.NotReady && !response.Limit ||
-			request.Operation == "seal" || request.Operation == "status" {
+			request.Operation == "seal" && (actionErr != nil || sealResult == nil || len(sealResult.Checks) == 0) || request.Operation == "status" {
 			return
 		}
 	}
@@ -210,18 +245,21 @@ type Client struct {
 	reader *bufio.Reader
 	failed bool
 	closed bool
+	// proofLimit은 이 실행을 열 때 넘긴 근거 상한이다. 봉인 확인 결과의 상한·수를 이것으로 검사한다.
+	proofLimit int
 }
 
-func OpenClient(ctx context.Context, socket string, scope transmit.Scope, policyRevision string) (*Client, error) {
-	if ctx == nil || ctx.Err() != nil || socket == "" {
+// OpenClient는 Host에 실행 하나를 연다. proofLimit은 이 실행의 근거 체크포인트 상한이다(1..MaxProofLimit, Host.Open).
+func OpenClient(ctx context.Context, socket string, scope transmit.Scope, policyRevision string, proofLimit int) (*Client, error) {
+	if ctx == nil || ctx.Err() != nil || socket == "" || proofLimit < 1 || proofLimit > MaxProofLimit {
 		return nil, ErrUnavailable
 	}
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	c := &Client{conn: conn, reader: bufio.NewReaderSize(conn, maxMessage)}
-	if c.exchange(ctx, message{Operation: "open", Scope: scope, PolicyRevision: policyRevision}) != nil {
+	c := &Client{conn: conn, reader: bufio.NewReaderSize(conn, maxMessage), proofLimit: proofLimit}
+	if c.exchange(ctx, message{Operation: "open", Scope: scope, PolicyRevision: policyRevision, ProofLimit: proofLimit}) != nil {
 		conn.Close()
 		return nil, ErrUnavailable
 	}
@@ -262,7 +300,8 @@ func (c *Client) exchangeReply(ctx context.Context, request message) (reply, err
 	}
 	if !readOnly && (!response.OK || refusals != 0 || response.Event != nil || response.Checkpoint != nil) ||
 		request.Operation != "seal" && response.Seal != nil || response.Status != nil ||
-		request.Operation == "seal" && response.Seal != nil && !validSealResult(*response.Seal) ||
+		request.Operation != "seal_checks" && response.SealChecks != nil ||
+		request.Operation == "seal" && response.Seal != nil && !c.validSealSummary(*response.Seal) ||
 		readOnly && (!response.OK && refusals != 1 ||
 			response.OK && (refusals != 0 || response.Event == nil || response.Checkpoint == nil ||
 				!validCheckpoint(*response.Checkpoint) || response.Checkpoint.Sequence == 0) ||
@@ -393,8 +432,12 @@ func validMAC(mac string) bool {
 	return true
 }
 
-func validSealResult(s SealResult) bool {
-	if s.Phase != e2checkpoint.Sealed || !validCheckpoint(s.Head) || s.Checks == nil || len(s.Checks) > maxSealChecks {
+func (c *Client) validSealSummary(s SealSummary) bool {
+	return s.Phase == e2checkpoint.Sealed && validCheckpoint(s.Head) && s.Limit == c.proofLimit && s.Count >= 0 && s.Count <= s.Limit
+}
+
+func (c *Client) validSealResult(s SealResult) bool {
+	if s.Phase != e2checkpoint.Sealed || !validCheckpoint(s.Head) || s.Checks == nil || s.Limit != c.proofLimit || len(s.Checks) > s.Limit {
 		return false
 	}
 	for _, check := range s.Checks {
@@ -432,8 +475,31 @@ func (c *Client) SealChecked(ctx context.Context) (*SealResult, error) {
 		c.closed = true
 		return nil, ErrUnavailable
 	}
+	// 봉인 ACK를 받았다. 결과는 나눠 받는다. 받다가 실패하면 봉인은 성공 그대로이고 결과만 없다(봉인 미확인).
+	result := c.sealChecks(ctx, response.Seal)
 	c.closed = true
-	return response.Seal, c.conn.Close()
+	return result, c.conn.Close()
+}
+
+// sealChecks는 봉인 응답의 머리만큼 결과를 sealCheckPage개씩 받아 모은다. 결과가 없거나 모양이 틀리면 nil이다.
+func (c *Client) sealChecks(ctx context.Context, summary *SealSummary) *SealResult {
+	if summary == nil {
+		return nil
+	}
+	out := &SealResult{Phase: summary.Phase, Head: summary.Head, Limit: summary.Limit, Checks: make([]SealCheck, 0, summary.Count)}
+	for len(out.Checks) < summary.Count {
+		response, err := c.exchangeReply(ctx, message{Operation: "seal_checks", Offset: len(out.Checks)})
+		want := min(sealCheckPage, summary.Count-len(out.Checks))
+		if err != nil || len(response.SealChecks) != want {
+			c.failed = true
+			return nil
+		}
+		out.Checks = append(out.Checks, response.SealChecks...)
+	}
+	if !c.validSealResult(*out) {
+		return nil
+	}
+	return out
 }
 func (c *Client) Abort() {
 	if c == nil {

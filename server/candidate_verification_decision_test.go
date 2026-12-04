@@ -201,7 +201,7 @@ SELECT request_id,$2,id,$3,$4 FROM diagnostic_candidate_verification_events WHER
 SELECT request_id,3,'running','execution_started',sources,sources_digest,rule_version,$2 FROM diagnostic_candidate_verification_events WHERE request_id=$1 AND step=2`, request, run)
 	exec(`UPDATE tasks SET status='done',completed_at=clock_timestamp() WHERE id=$1`, followup)
 	mac := strings.Repeat("a", 64)
-	err = s.m.pg.RecordSealCheck(ctx, db.SealCheckRecord{TaskID: followup, RunRef: run,
+	err = s.m.pg.RecordSealCheck(ctx, db.SealCheckRecord{Limit: 128, TaskID: followup, RunRef: run,
 		Head:   db.ProductCheckpoint{JournalID: "synthetic-journal", Sequence: 2, MAC: mac},
 		Checks: []db.SealCheck{{Sequence: 1, MAC: strings.Repeat("b", 64), Included: true}, {Sequence: 2, MAC: mac, Included: true}}})
 	if err != nil {

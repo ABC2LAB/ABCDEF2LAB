@@ -28,7 +28,7 @@ func inFlightEvents(scope transmit.Scope) (aIntent, aResult, bIntent, bResult e2
 // 못했다(다음 회차 시작도 막힘).
 func TestHostObservedAtWhileOtherAttemptInFlight(t *testing.T) {
 	host, _, scope := fixture(t)
-	session, err := host.Open(t.Context(), scope, "revision-host")
+	session, err := host.Open(t.Context(), scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestClientObservedAtWhileOtherAttemptInFlightKeepsRecording(t *testing.T) {
 			host.serveConn(ctx, conn, uint32(os.Geteuid()))
 		}
 	}()
-	client, err := OpenClient(ctx, path, scope, "revision-host")
+	client, err := OpenClient(ctx, path, scope, "revision-host", testProofLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,6 +30,10 @@ Write back as you find (only what is in the graph counts; write each result righ
 When this intent is complete, end with a concise Korean summary of what you actually observed, which facts you wrote back, and what remains unverified.`
 
 // 예산이 끝나갈 때의 마무리 턴 지시. 일반 worker 마무리 지시는 진단 단계에 없는 도구를 부르므로 쓰지 않는다.
+// e2HTTPPlannerRoundWrapUpPrompt는 진단 Planner의 Plan 상한 마무리 문구다. 원본 Planner 문구(plannerWrapUpDefault)에서
+// 목표 증명(prove_goal) 권유만 뺐다. 목표 판단은 마무리가 아닌 평소 라운드에서 한다.
+const e2HTTPPlannerRoundWrapUpPrompt = "The step budget of this planning round is about to run out. Only [this round] ends, though: the system will wake you again as the situation changes so you can keep planning. The task itself isn't ending, so there is no need to wrap up the whole plan here. Act on the conclusions you have clearly reached this round so the round isn't wasted, but [don't make up intents just to wrap up] (zero intents in a round is a perfectly normal result). (1) If you have already judged exploration directions that [should be dispatched right now], submit them together in one add_intent call (don't sit on what you have decided; send it now). (2) If you have identified a serial exploit chain that must be split into steps, record it with TodoWrite so you can keep dispatching it when you wake next time. When you are done, end this round right away, and don't output summary text."
+
 const e2HTTPWrapUpPrompt = "This run is about to end because its budget is running out. Do not run any more commands or probes. Do the following in order. (1) Record, one by one, what you observed above but have not recorded yet: observations and conclusions with record_fact, and potential vulnerabilities backed by an actual call_ref from this intent with submit_diagnostic_candidate. (2) At the very end, in one sentence of plain text only, summarize in Korean what you actually observed and what remains unverified. This sentence is shown to the user as the result of this run, so you must output it."
 
 // DB 지침과 코드 통제는 분리한다. 일반 worker의 finding·파일 도구 지시는 재사용하지 않는다.

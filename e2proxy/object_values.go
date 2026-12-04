@@ -1,0 +1,892 @@
+package e2proxy
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"golang.org/x/net/html"
+)
+
+// 계정별 값 기억(IDOR 근거, 사용자 결정 2026-12-03). 진단 Planner의 IDOR 목표 증명은 "같은 메서드·같은 경로를 두 계정이
+// 요청"만으로는 받지 않는다 — 객체 ID 없는 경로(/dashboard·/me·목록)도 짝이 되기 때문이다(12/3 최종 체인 crAPI). 그래서 E②가
+// 이 회차에 모델 요청이 주고받은 값마다 처음 나온 출처를 기억하고, B 계정 요청의 URL 경로 조각·질의 값에 A 계정 트래픽(A의
+// 요청 본문, A가 받은 응답 본문)에서 처음 나온 값이 들어 있으면 그 관찰에 A의 계정 판을 싣는다(URLValueAccountRefs). 처음
+// 출처만 보므로 A가 만든 객체가 나중에 B의 목록이나 세션 없는 목록에 나와도 A의 값이다. 세션 없는 트래픽·요청 URL에 처음 나온
+// 값, B가 앞서 보낸 URL의 값, B가 A와 같은 요청에서 본 값(페이지 장식)은 세지 않는다.
+//
+// 값 원문은 어디에도 남기지 않는다: 회차 메모리에는 값의 SHA-256만 두고, 관찰에는 계정 판만 싣는다.
+//
+// 값과 URL digest는 요청 origin(scheme·host·port)에 묶는다(#1111 이동찬 P2). 승인 origin이 여럿이면 origin A의 /books/1과
+// origin B의 /books/1은 다른 객체라 짝이 되지 않고, 한 origin 트래픽에 나온 값이 다른 origin 요청의 근거가 되지도 않는다.
+const (
+	// MaxObjectValueBytes는 기억하는 값 하나의 길이 상한(바이트)이다. 넘는 값은 객체 ID로 보지 않는다.
+	MaxObjectValueBytes = 128
+	// MaxObjectValues는 실행 하나가 기억하는 값 개수 상한이다. 다 차면 새 값은 기억하지 않는다(이미 기억한 값의 출처는 계속 더한다).
+	MaxObjectValues = 65536
+	// MaxObjectValuesPerMessage는 본문 하나에서 뽑는 값 개수 상한이다.
+	MaxObjectValuesPerMessage = 4096
+	// MaxObjectValueAccounts는 값 하나에 기억하는 계정 수 상한이다.
+	MaxObjectValueAccounts = 8
+	// MaxObjectValueScanBytes는 본문 하나에서 값을 찾는 앞부분 길이 상한(바이트)이다. 뒷부분 값은 기억하지 않는다(근거를 놓치는
+	// 쪽은 목표가 안 닫히는 쪽이다).
+	MaxObjectValueScanBytes = 1 << 20
+	// MaxURLValueAccountRefs는 관찰 하나에 싣는 다른 계정 판 수 상한이다.
+	MaxURLValueAccountRefs = 4
+)
+
+type objectValueSources struct {
+	// first는 값이 처음 나온 출처 계정 판이다. 비어 있으면 근거가 되지 않는 출처다: 세션 없는 트래픽(요청 본문·받은 응답·URL)
+	// 이거나, 어느 계정이든 요청 URL에 처음 나온 값(경로 단어·이미 아는 ID). 출처는 처음 한 번만 정하고 바꾸지 않는다
+	// (사용자 2026-12-03: A가 만든 객체가 나중에 B의 목록·세션 없는 목록에 나와도 A의 값이다).
+	first string
+	// firstPage는 first 계정이 값을 처음 본 요청(메서드·origin·경로·질의)의 키다.
+	firstPage [sha256.Size]byte
+	// firstShape는 숫자 ID가 다른 같은 경로 틀에서 반복되는 메뉴 값을 거르는 키다.
+	firstShape [sha256.Size]byte
+	// samePage는 first가 아닌 계정 가운데 그 값을 firstPage와 같은 요청이나 숫자 ID만 다른 같은 경로 틀에서 본 계정이다.
+	// 모든 페이지에 붙는 메뉴 링크처럼 계정마다 같은 모양의 페이지에 나오는 장식 낱말을 거른다.
+	samePage []string
+	// requestedBy는 그 값을 요청 URL에 실은 계정이다. 그 계정이 앞서 보낸 URL의 값은 그 계정 요청의 근거에서 뺀다(정적 경로 단어 거르기).
+	requestedBy []string
+}
+
+type objectValues struct {
+	mu   sync.Mutex
+	seen map[[sha256.Size]byte]*objectValueSources
+	// events는 아직 순서가 굳지 않은 기록이다(order 순). 앞선 순번이 아직 진행 중(inflight)이면 그보다 뒤 기록은 나중에 앞
+	// 기록이 끼어들 수 있어 되돌리기 기록(undo)과 같이 둔다. 앞선 순번이 다 끝나면 굳은 기록은 seen에만 남기고 뺀다(compact).
+	// 그래서 다시 계산은 끼어든 자리 뒤 꼬리만 하고, 기록은 동시에 진행 중인 요청 수만큼만 남는다(#1111 사용자 결정 2026-12-03:
+	// 800요청 동시 모양에서 기록 전체 다시 계산이 누적 42초·140MiB·락 174ms).
+	events []objectValueEvent
+	// pendingKeys는 events가 든 본문 값 수다. MaxObjectValues를 넘기면 새 기록의 본문 값은 기억하지 않는다(계약 §2 실행당 상한).
+	pendingKeys int
+	refs        map[uint64][]string
+	attempts    map[string]uint64
+	nextID      uint64
+	nextOrder   uint64
+	lastOrder   uint64
+	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번이다(reserveOrder·releaseOrder).
+	inflight map[uint64]struct{}
+}
+
+// 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
+type objectValueEvent struct {
+	id, order                          uint64
+	attempt                            string
+	page, shape                        [sha256.Size]byte
+	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
+	account                            string
+	anonymous, includeRefs             bool
+	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
+	undo []objectValueUndo
+}
+
+type objectValueUndo struct {
+	key  [sha256.Size]byte
+	kind uint8
+}
+
+const (
+	undoCreated uint8 = iota
+	undoRequestedBy
+	undoSamePage
+)
+
+// objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
+type objectTraffic struct {
+	request        []byte
+	requestType    string
+	response       []byte
+	responseType   string
+	responseUsable bool
+	requestUsable  bool
+	modelRequest   bool
+	anonymous      bool
+	accountRef     string
+	// origin은 요청 URL의 정규화한 origin이다(requestOrigin). 값 기억과 판정을 이 origin 안으로 묶는다.
+	origin string
+	// page는 이 요청의 메서드·origin·경로·질의 키다(requestPageKey). 같은 페이지 장식을 거르는 데 쓴다.
+	page          [sha256.Size]byte
+	shape         [sha256.Size]byte
+	order         uint64
+	responseOrder uint64
+	urlComponents []string
+}
+
+// crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
+//   - 처음 나온 곳이 세션 없는 트래픽이거나 요청 URL인 값.
+//   - 이 요청을 보낸 계정 자신이 처음 출처인 값.
+//   - 이 계정이 앞서 보낸 요청 URL에 실린 값.
+//   - 이 계정이 처음 출처 계정과 같은 요청(firstPage)에서 이미 본 값(페이지 장식).
+func (m *objectValues) crossAccountRefs(origin string, components []string, account string) []string {
+	if account == "" || len(components) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.crossAccountRefsLocked(objectValueKeys(origin, components), account)
+}
+
+func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account string) []string {
+	if account == "" {
+		return nil
+	}
+	refs := map[string]bool{}
+	for _, key := range keys {
+		src := m.seen[key]
+		if src == nil || src.first == "" || src.first == account || containsString(src.requestedBy, account) || containsString(src.samePage, account) {
+			continue
+		}
+		refs[src.first] = true
+	}
+	out := make([]string, 0, len(refs))
+	for a := range refs {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	if len(out) > MaxURLValueAccountRefs {
+		out = out[:MaxURLValueAccountRefs]
+	}
+	return out
+}
+
+// remember는 값이 나온 출처를 더한다. 처음 보는 값이면 출처를 정한다: 계정 요청의 본문·받은 응답이면 그 계정, 세션 없는
+// 트래픽이거나 요청 URL이면 근거 아님. 이미 본 값이면 URL은 requestedBy에, 다른 계정이 처음 출처와 같은 요청에서 본 것은
+// samePage에 더한다.
+func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []string, account string, anonymous, url bool) {
+	if len(values) == 0 || account == "" && !anonymous {
+		return
+	}
+	event := objectValueEvent{page: page, shape: page, account: account, anonymous: anonymous}
+	if url {
+		event.urlKeys = objectValueKeys(origin, values)
+	} else {
+		event.requestKeys = objectValueKeys(origin, values)
+	}
+	m.appendEvent(event)
+}
+
+func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, url bool) {
+	// event.undo가 nil이 아니어도 늘 적는다. 굳으면 compact가 버린다.
+	if event.account == "" && !event.anonymous {
+		return
+	}
+	if m.seen == nil {
+		m.seen = map[[sha256.Size]byte]*objectValueSources{}
+	}
+	for _, key := range keys {
+		src := m.seen[key]
+		if src == nil {
+			if len(m.seen) >= MaxObjectValues {
+				continue
+			}
+			src = &objectValueSources{}
+			if !event.anonymous && !url {
+				src.first, src.firstPage, src.firstShape = event.account, event.page, event.shape
+			}
+			m.seen[key] = src
+			event.undo = append(event.undo, objectValueUndo{key, undoCreated})
+		}
+		switch {
+		case event.anonymous:
+		case url:
+			if !containsString(src.requestedBy, event.account) && len(src.requestedBy) < MaxObjectValueAccounts {
+				src.requestedBy = append(src.requestedBy, event.account)
+				event.undo = append(event.undo, objectValueUndo{key, undoRequestedBy})
+			}
+		case src.first != "" && event.account != src.first &&
+			(event.page == src.firstPage || event.shape != ([sha256.Size]byte{}) && event.shape == src.firstShape) &&
+			!containsString(src.samePage, event.account) && len(src.samePage) < MaxObjectValueAccounts:
+			src.samePage = append(src.samePage, event.account)
+			event.undo = append(event.undo, objectValueUndo{key, undoSamePage})
+		}
+	}
+}
+
+// undoEventLocked는 processEventLocked가 seen에 한 변경을 거꾸로 되돌린다(뒤 기록부터 부른다).
+func (m *objectValues) undoEventLocked(event *objectValueEvent) {
+	for i := len(event.undo) - 1; i >= 0; i-- {
+		u := event.undo[i]
+		src := m.seen[u.key]
+		if src == nil {
+			continue
+		}
+		switch u.kind {
+		case undoCreated:
+			delete(m.seen, u.key)
+		case undoRequestedBy:
+			src.requestedBy = src.requestedBy[:len(src.requestedBy)-1]
+		case undoSamePage:
+			src.samePage = src.samePage[:len(src.samePage)-1]
+		}
+	}
+	event.undo = event.undo[:0]
+	delete(m.refs, event.id)
+}
+
+func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
+	keys := make([][sha256.Size]byte, 0, len(values))
+	for _, value := range values {
+		keys = append(keys, objectValueKey(origin, value))
+	}
+	return keys
+}
+
+func (m *objectValues) processEventLocked(event *objectValueEvent) {
+	if event.includeRefs {
+		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account)
+	}
+	m.rememberKeysLocked(event.urlKeys, event, true)
+	m.rememberKeysLocked(event.requestKeys, event, false)
+	m.rememberKeysLocked(event.responseKeys, event, false)
+}
+
+func (m *objectValues) appendEvent(event objectValueEvent) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	event.id = m.nextID
+	if event.order == 0 {
+		m.nextOrder++
+		event.order = m.nextOrder
+	} else if event.order > m.nextOrder {
+		m.nextOrder = event.order
+	}
+	if m.refs == nil {
+		m.refs = map[uint64][]string{}
+	}
+	if event.attempt != "" {
+		if m.attempts == nil {
+			m.attempts = map[string]uint64{}
+		}
+		m.attempts[event.attempt] = event.id
+	}
+	// 끼어들 자리: order 순으로 둔다. 뒤에 있는 기록은 되돌렸다가 끼어든 기록 다음에 다시 적용한다.
+	at := sort.Search(len(m.events), func(i int) bool {
+		if m.events[i].order != event.order {
+			return m.events[i].order > event.order
+		}
+		return m.events[i].id > event.id
+	})
+	for i := len(m.events) - 1; i >= at; i-- {
+		m.undoEventLocked(&m.events[i])
+	}
+	m.events = append(m.events, objectValueEvent{})
+	copy(m.events[at+1:], m.events[at:])
+	m.events[at] = event
+	// 기록 상한은 순번 자리를 정한 뒤 순번 순으로 건다(#1111 이동찬 P2: 상한이 찬 뒤 늦게 들어온 앞선 요청의 값을 먼저 자르면
+	// 처음 출처가 뒤 계정으로 넘어감). 앞선 기록 값을 먼저 두고, 남은 칸을 넘는 뒤 기록의 본문 값은 기억하지 않는다. URL
+	// 값(경로 조각 몇 개)은 판정과 정적 낱말 거르기에 써서 늘 둔다.
+	room := MaxObjectValues
+	for i := range m.events[:at] {
+		room -= len(m.events[i].requestKeys) + len(m.events[i].responseKeys)
+	}
+	for i := at; i < len(m.events); i++ {
+		e := &m.events[i]
+		e.requestKeys = e.requestKeys[:min(len(e.requestKeys), max(room, 0))]
+		room -= len(e.requestKeys)
+		e.responseKeys = e.responseKeys[:min(len(e.responseKeys), max(room, 0))]
+		room -= len(e.responseKeys)
+	}
+	m.pendingKeys = MaxObjectValues - max(room, 0)
+	for i := at; i < len(m.events); i++ {
+		m.processEventLocked(&m.events[i])
+	}
+	if event.order > m.lastOrder {
+		m.lastOrder = event.order
+	}
+	return append([]string(nil), m.refs[event.id]...)
+}
+
+// reserveOrder는 다음 순번을 받고 기록이 들어올 때까지 진행 중으로 둔다. 진행 중 순번보다 뒤 기록만 다시 계산 대상이다.
+func (m *objectValues) reserveOrder() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextOrder++
+	if m.inflight == nil {
+		m.inflight = map[uint64]struct{}{}
+	}
+	m.inflight[m.nextOrder] = struct{}{}
+	return m.nextOrder
+}
+
+// releaseOrder는 그 순번의 기록이 들어왔거나(observe 뒤) 들어오지 않게 된 순번을 놓고, 굳은 기록을 events에서 뺀다.
+func (m *objectValues) releaseOrder(order uint64) {
+	if order == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.inflight, order)
+	m.compactLocked()
+}
+
+// compactLocked는 진행 중인 가장 이른 순번보다 앞선 기록을 굳힌다. 그 앞에는 더 끼어들 기록이 없다(순번은 받을 때 늘 커진다).
+func (m *objectValues) compactLocked() {
+	boundary := uint64(1<<64 - 1)
+	for o := range m.inflight {
+		boundary = min(boundary, o)
+	}
+	n := 0
+	for n < len(m.events) && m.events[n].order < boundary {
+		m.pendingKeys -= len(m.events[n].requestKeys) + len(m.events[n].responseKeys)
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	clear(m.events[:n])
+	m.events = append(m.events[:0], m.events[n:]...)
+}
+
+func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.attempts[attempt]
+	return append([]string(nil), m.refs[id]...), ok
+}
+
+// observe는 관찰 하나에 URL 값의 다른 계정 판을 싣고, 이 요청이 주고받은 값을 기억한다. URL 값은 이 요청의 값을 기억하기
+// 전에 본다(같은 요청 안의 값은 '먼저 나온' 값이 아니다). URL을 본문보다 먼저 기억하므로, 요청 URL과 받은 응답에 같이 처음
+// 나온 값(자기 링크)은 URL이 처음 출처다.
+//
+// 모델 로그인 시도(LoginAttempt)는 세지 않는다. 로그인 요청은 세션 없이 나가 세션 없는 트래픽으로 잡히는데, 그 본문에는 그 계정
+// 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
+func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
+	if !t.modelRequest || !obs.ForwardAttempted || obs.LoginAttempt != nil || t.accountRef == "" && !t.anonymous {
+		return
+	}
+	event := objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
+		account: t.accountRef, anonymous: t.anonymous, includeRefs: obs.RequestURLDigest != "" && t.accountRef != "",
+		urlKeys: objectValueKeys(t.origin, t.urlComponents)}
+	if t.requestUsable {
+		event.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
+	}
+	obs.URLValueAccountRefs = m.appendEvent(event)
+	if t.responseUsable {
+		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
+		m.appendEvent(objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
+			account: t.accountRef, anonymous: t.anonymous,
+			responseKeys: objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))})
+	}
+}
+
+// objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.
+func objectValueKey(origin, value string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(origin + "\x00" + value))
+}
+
+// requestPageKey는 요청 하나의 메서드·origin·경로·질의 키다(계정과 상관없다). 값 원문은 두지 않는다.
+func requestPageKey(method string, u *url.URL) [sha256.Size]byte {
+	target := u.EscapedPath()
+	if u.RawQuery != "" {
+		target += "?" + u.RawQuery
+	}
+	return sha256.Sum256([]byte(method + " " + requestOrigin(u) + target))
+}
+
+// requestPageShapeKey는 숫자 객체 ID가 다른 같은 요청 경로 틀을 묶는다. 정적 경로(/home, /feed)는 합치지 않는다.
+func requestPageShapeKey(method string, u *url.URL) [sha256.Size]byte {
+	parts := strings.Split(u.EscapedPath(), "/")
+	for i, part := range parts {
+		decoded, err := url.PathUnescape(part)
+		if err != nil {
+			continue
+		}
+		hasDigit := false
+		for j := 0; j < len(decoded); j++ {
+			if decoded[j] >= '0' && decoded[j] <= '9' {
+				hasDigit = true
+				break
+			}
+		}
+		if hasDigit {
+			parts[i] = "{id}"
+		}
+	}
+	return sha256.Sum256([]byte(method + " " + requestOrigin(u) + strings.Join(parts, "/") + "?" + u.RawQuery))
+}
+
+// requestOrigin은 요청 URL의 정규화한 origin이다: 소문자 scheme·host, 포트는 늘 적는다(생략이면 scheme 기본 포트).
+func requestOrigin(u *url.URL) string {
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
+}
+
+// urlObjectComponents는 URL 경로 조각(한 번 푼 값)과 질의 값이다. 질의 키는 객체가 아니라 뺀다.
+func urlObjectComponents(u *url.URL) []string {
+	var out []string
+	for _, part := range strings.Split(u.EscapedPath(), "/") {
+		if part == "" {
+			continue
+		}
+		if decoded, err := url.PathUnescape(part); err == nil {
+			part = decoded
+		}
+		out = appendObjectValue(out, part)
+	}
+	if q, err := url.ParseQuery(u.RawQuery); err == nil {
+		for _, values := range q {
+			for _, v := range values {
+				out = appendObjectValue(out, v)
+			}
+		}
+	}
+	return out
+}
+
+func appendObjectValue(out []string, v string) []string {
+	if v == "" || len(v) > MaxObjectValueBytes || !utf8.ValidString(v) {
+		return out
+	}
+	return append(out, v)
+}
+
+// objectValuesFrom은 본문에서 값을 뽑는다. JSON은 키를 빼고 값만(문자열은 통째와 낱말, 수는 그 표기), 폼은 값만(통째와 낱말),
+// HTML은 링크 속성 URL(href·src·action)과 폼 값(input·option의 value)에서만(htmlObjectValues), 그 밖(글)은 낱말만 뽑는다. 겹치는
+// 값은 한 번만 낸다.
+//
+// 메모리(#1111 이동찬 P2): 본문 앞 MaxObjectValueScanBytes만 보고, 매치를 한꺼번에 모으지 않고 차례로 훑으며 상한을 건다.
+// 같은 낱말이 많이 반복되는 큰 응답도 고른 값 수만큼만 할당한다. JSON은 트리로 풀지 않고 토큰으로 읽는다.
+func objectValuesFrom(body []byte, contentType string) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(v []byte) bool {
+		if len(out) >= MaxObjectValuesPerMessage {
+			return false
+		}
+		if len(v) == 0 || len(v) > MaxObjectValueBytes || seen[string(v)] || !utf8.Valid(v) {
+			return true
+		}
+		value := string(v)
+		seen[value] = true
+		out = append(out, value)
+		return true
+	}
+	addText := func(s []byte) bool {
+		return add(s) && eachObjectValueRun(s, add)
+	}
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+		jsonObjectValues(trimmed, addText)
+		return out
+	}
+	scan := body
+	truncated := len(scan) > MaxObjectValueScanBytes
+	if len(scan) > MaxObjectValueScanBytes {
+		scan = scan[:MaxObjectValueScanBytes]
+	}
+	if strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
+		for rest := scan; len(rest) > 0; {
+			var pair []byte
+			var complete bool
+			pair, rest, complete = bytes.Cut(rest, []byte("&"))
+			if truncated && !complete {
+				break // 경계에 걸친 폼 값은 원문의 끝을 모르므로 버린다.
+			}
+			_, value, _ := bytes.Cut(pair, []byte("="))
+			// 인코딩이 없는 값은 그대로 본다(반복 값이 많은 큰 폼도 값마다 새로 만들지 않는다).
+			if bytes.ContainsAny(value, "%+") {
+				decoded, err := url.QueryUnescape(string(value))
+				if err != nil {
+					continue
+				}
+				value = []byte(decoded)
+			}
+			if !addText(value) {
+				break
+			}
+		}
+		return out
+	}
+	if strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml") {
+		htmlObjectValues(scan, add, addText)
+		return out
+	}
+	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
+		// 일반 본문도 경계에서 끊긴 낱말의 접두어를 값으로 만들지 않는다.
+		i := len(scan) - 1
+		for i >= 0 && objectValueByte(scan[i]) {
+			i--
+		}
+		scan = scan[:i+1]
+	}
+	eachObjectValueRun(scan, add)
+	return out
+}
+
+// htmlObjectValues는 HTML에서 객체를 가리키는 자리만 본다: 링크 속성 URL(모든 요소의 href·src·action)의 경로 낱말과 질의 값(통째와
+// 낱말), 폼 값(input의 value — hidden 포함, option의 value, 통째와 낱말). 본문 글자(텍스트 노드)·그 밖의 속성·주석·스크립트·스타일은
+// 보지 않는다(12/4 마지막 체인 NodeGoat: 시드 ID 2·3이 세션 없는 /tutorial 안내문 글자에 먼저 나와 처음 출처가 세션 없는 트래픽이
+// 되어 계정 페이지 링크의 ID가 근거가 못 됨). 닫는 '>'가 없는 태그(본문 앞 MaxObjectValueScanBytes 경계에서 잘린 것 포함)는 속성
+// 값이 잘렸을 수 있어 버린다.
+//
+// 메모리(#1111 이동찬 P2와 같은 기준): 글자는 건너뛰기만 하고 토큰을 만들지 않는다(html.Tokenizer는 긴 텍스트 노드를 통째로 버퍼에
+// 모은다). 고른 속성 값만 할당한다.
+func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
+	type pick struct {
+		url bool
+		raw []byte
+	}
+	// 고른 속성은 태그를 닫는 '>'를 볼 때까지 이 고정 버퍼에만 둔다(#1123 이동찬 P2: 속성 수만큼 늘던 임시 목록이 긴 태그 하나에
+	// 할당 8.7 MB). 태그 하나에서 htmlMaxTagPicks개 뒤의 고른 속성은 버린다(놓치는 쪽).
+	var pickBuf [htmlMaxTagPicks]pick
+	picks := pickBuf[:0]
+	// 같은 속성 값(메뉴 링크 등 페이지마다 반복)은 한 번만 푼다. 서로 다른 값도 본문 하나의 값 상한만큼만 본다.
+	seenURL, seenValue := map[string]bool{}, map[string]bool{}
+	for i := 0; i < len(scan); {
+		lt := bytes.IndexByte(scan[i:], '<')
+		if lt < 0 {
+			return
+		}
+		i += lt
+		rest := scan[i:]
+		switch {
+		case bytes.HasPrefix(rest, []byte("<!--")):
+			end := bytes.Index(rest[4:], []byte("-->"))
+			if end < 0 {
+				return
+			}
+			i += 4 + end + 3
+			continue
+		case len(rest) < 2 || !htmlNameStart(rest[1]):
+			// 닫는 태그·선언·처리 지시·태그 아닌 '<'는 속성을 보지 않는다.
+			i++
+			continue
+		}
+		j := 1
+		for j < len(rest) && htmlNameByte(rest[j]) {
+			j++
+		}
+		tag := rest[1:j]
+		picks = picks[:0]
+		closed := false
+		for j < len(rest) && !closed {
+			c := rest[j]
+			switch {
+			case c == '>':
+				closed = true
+				j++
+				continue
+			case c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
+				j++
+				continue
+			}
+			nameStart := j
+			for j < len(rest) && !htmlAttrNameEnd(rest[j]) {
+				j++
+			}
+			name := rest[nameStart:j]
+			for j < len(rest) && htmlSpace(rest[j]) {
+				j++
+			}
+			var value []byte
+			if j < len(rest) && rest[j] == '=' {
+				j++
+				for j < len(rest) && htmlSpace(rest[j]) {
+					j++
+				}
+				if j < len(rest) && (rest[j] == '"' || rest[j] == '\'') {
+					q := rest[j]
+					end := bytes.IndexByte(rest[j+1:], q)
+					if end < 0 {
+						return // 값이 닫히지 않았다(경계에서 잘림).
+					}
+					value = rest[j+1 : j+1+end]
+					j += end + 2
+				} else {
+					start := j
+					for j < len(rest) && !htmlSpace(rest[j]) && rest[j] != '>' {
+						j++
+					}
+					value = rest[start:j]
+				}
+			}
+			switch {
+			case len(picks) == cap(picks):
+				// 상한을 넘은 속성은 읽고 지나가기만 한다. 태그가 닫히는지는 끝까지 본다.
+			case bytes.EqualFold(name, []byte("href")) || bytes.EqualFold(name, []byte("src")) || bytes.EqualFold(name, []byte("action")):
+				picks = append(picks, pick{url: true, raw: value})
+			case bytes.EqualFold(name, []byte("value")) && (bytes.EqualFold(tag, []byte("input")) || bytes.EqualFold(tag, []byte("option"))):
+				picks = append(picks, pick{raw: value})
+			}
+		}
+		if !closed {
+			return // 닫는 '>' 없이 끝났다(경계에서 잘린 태그).
+		}
+		i += j
+		for _, p := range picks {
+			v := p.raw
+			seen := seenValue
+			if p.url {
+				seen = seenURL
+			}
+			if seen[string(v)] { // 맵 조회의 변환은 할당하지 않는다.
+				continue
+			}
+			if len(seenURL)+len(seenValue) >= MaxObjectValuesPerMessage {
+				return
+			}
+			seen[string(v)] = true
+			if bytes.IndexByte(v, '&') >= 0 {
+				v = []byte(html.UnescapeString(string(v)))
+			}
+			ok := false
+			if p.url {
+				ok = htmlURLObjectValues(string(v), words, values)
+			} else {
+				ok = values(v)
+			}
+			if !ok {
+				return
+			}
+		}
+		// 스크립트·스타일 안 글자는 태그처럼 보여도 태그가 아니다. 닫는 태그까지 건너뛴다.
+		for _, raw := range htmlRawTextTags {
+			if bytes.EqualFold(tag, []byte(raw.name)) {
+				end := htmlRawTextEnd(scan[i:], raw.closer)
+				if end < 0 {
+					return
+				}
+				i += end
+				break
+			}
+		}
+	}
+}
+
+// htmlMaxTagPicks는 태그 하나에서 고르는 속성 수 상한이다. 보통 태그의 링크·폼 속성은 하나다.
+const htmlMaxTagPicks = 16
+
+// htmlRawTextTags는 안쪽 글자를 태그로 읽지 않는 요소(raw text·escapable raw text)와 그 닫는 태그 접두어다.
+var htmlRawTextTags = []struct{ name, closer string }{
+	{"script", "</script"}, {"style", "</style"}, {"textarea", "</textarea"}, {"title", "</title"},
+}
+
+// htmlRawTextEnd는 raw-text 구간 s에서 진짜 닫는 태그(closer 뒤에 '>'·공백·'/'가 옴, 대소문자 무시)가 시작하는 자리다(없으면 -1).
+// '</scripture>'처럼 이름이 이어지는 것은 글자다(#1123 이동찬 P2). closer가 본문 끝에 닿아 뒤를 볼 수 없으면 잘린 것으로 본다.
+func htmlRawTextEnd(s []byte, closer string) int {
+	for off := 0; ; {
+		idx := htmlIndexFold(s[off:], closer)
+		if idx < 0 {
+			return -1
+		}
+		k := off + idx + len(closer)
+		if k >= len(s) {
+			return -1
+		}
+		if c := s[k]; c == '>' || c == '/' || htmlSpace(c) {
+			return off + idx
+		}
+		off += idx + 1
+	}
+}
+
+func htmlNameStart(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+func htmlNameByte(c byte) bool {
+	return htmlNameStart(c) || c >= '0' && c <= '9' || c == '-' || c == ':' || c == '_'
+}
+func htmlSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+func htmlAttrNameEnd(c byte) bool {
+	return htmlSpace(c) || c == '=' || c == '>' || c == '/'
+}
+
+// htmlIndexFold는 s에서 ASCII 대소문자를 가리지 않고 needle이 처음 나오는 자리다(없으면 -1). 할당하지 않는다.
+func htmlIndexFold(s []byte, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if bytes.EqualFold(s[i:i+len(needle)], []byte(needle)) {
+			return i
+		}
+	}
+	return -1
+}
+
+// htmlURLObjectValues는 링크 속성 URL의 경로 낱말과 질의 값(통째와 낱말)을 넘긴다. 경로·질의는 퍼센트 인코딩을 푼 값이다(요청
+// URL 쪽 urlObjectComponents와 같은 값). 못 읽는 URL은 낱말만 본다.
+func htmlURLObjectValues(raw string, words, values func([]byte) bool) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return eachObjectValueRun([]byte(raw), words)
+	}
+	if !eachObjectValueRun([]byte(u.Path), words) {
+		return false
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return eachObjectValueRun([]byte(u.RawQuery), words)
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // 값 수 상한에 닿을 때 어느 값을 남길지 응답마다 같게 한다.
+	for _, k := range keys {
+		for _, v := range q[k] {
+			if !values([]byte(v)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// eachObjectValueRun은 낱말(영숫자와 . _ @ -, 경로 조각·ID·이메일·UUID가 끊기지 않게)을 차례로 넘긴다. 매치를 모아 두지 않는다.
+// yield가 false면 멈추고 false를 돌려준다.
+func eachObjectValueRun(s []byte, yield func([]byte) bool) bool {
+	start := -1
+	for i := 0; i <= len(s); i++ {
+		word := i < len(s) && objectValueByte(s[i])
+		if word && start < 0 {
+			start = i
+		}
+		if !word && start >= 0 {
+			if !yield(s[start:i]) {
+				return false
+			}
+			start = -1
+		}
+	}
+	return true
+}
+
+func objectValueByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '@' || c == '-'
+}
+
+// jsonObjectValues는 JSON 값(키 아님)을 차례로 넘긴다. 문자열은 그 글(이스케이프가 있으면 푼 글), 수는 그 표기다. body는
+// json.Valid를 통과한 JSON이다. 토큰 값을 따로 만들지 않고 바이트를 훑으며, 앞 MaxObjectValueScanBytes만 본다(그 경계에
+// 걸친 문자열은 경계까지). add가 false면 멈춘다.
+func jsonObjectValues(body []byte, add func([]byte) bool) {
+	type frame struct{ object, expectKey bool }
+	var stack []frame
+	valueDone := func() {
+		if n := len(stack); n > 0 && stack[n-1].object {
+			stack[n-1].expectKey = true
+		}
+	}
+	limit := min(len(body), MaxObjectValueScanBytes)
+	for i := 0; i < limit; {
+		switch c := body[i]; {
+		case c == '{' || c == '[':
+			valueDone()
+			stack = append(stack, frame{object: c == '{', expectKey: c == '{'})
+			i++
+		case c == '}' || c == ']':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			i++
+		case c == '"':
+			end, escaped := i+1, false
+			for end < len(body) && body[end] != '"' {
+				if body[end] == '\\' {
+					escaped = true
+					end++
+				}
+				end++
+			}
+			if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].expectKey {
+				stack[n-1].expectKey = false
+				i = end + 1
+				continue
+			}
+			valueDone()
+			// The full JSON string is incomplete. Its complete words can still be used,
+			// but a word cut by the boundary cannot become an object ID.
+			if end >= limit {
+				if !escaped {
+					prefix := body[i+1 : limit]
+					if len(prefix) > 0 && limit < len(body) && objectValueByte(prefix[len(prefix)-1]) && objectValueByte(body[limit]) {
+						j := len(prefix) - 1
+						for j >= 0 && objectValueByte(prefix[j]) {
+							j--
+						}
+						prefix = prefix[:j+1]
+					}
+					eachObjectValueRun(prefix, add)
+				}
+				return
+			}
+			value := body[i+1 : end]
+			if escaped && end < limit {
+				var text string
+				if json.Unmarshal(body[i:end+1], &text) == nil {
+					value = []byte(text)
+				}
+			}
+			if !add(value) {
+				return
+			}
+			i = end + 1
+		case c == '-' || c >= '0' && c <= '9':
+			end := i
+			for end < limit && strings.IndexByte("+-.0123456789eE", body[end]) >= 0 {
+				end++
+			}
+			if end == limit && len(body) > limit {
+				return // 경계에서 끊긴 수는 전체 표기인지 알 수 없다.
+			}
+			valueDone()
+			if !add(body[i:end]) {
+				return
+			}
+			i = end
+		case c == 't' || c == 'f' || c == 'n':
+			for i < limit && body[i] >= 'a' && body[i] <= 'z' {
+				i++
+			}
+			valueDone()
+		default:
+			i++
+		}
+	}
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// requestURLDigest는 실제로 보낸 origin·경로·질의의 SHA-256이다(값 원문은 남기지 않는다). origin이 다르면 경로가 같아도 digest가
+// 다르다. 우리 제어 비밀·E③ 표식이 든 URL은 비운다.
+func (c *Call) requestURLDigest(u *url.URL) string {
+	target := u.EscapedPath()
+	if u.RawQuery != "" {
+		target += "?" + u.RawQuery
+	}
+	// 질의도 경로처럼 URL 인코딩을 풀어 가며 보호 값을 찾는다(#1111 이동찬 P2: `?q=%73ecret…`). 폼 표기의 + 는 공백으로도 본다.
+	if !strings.HasPrefix(target, "/") || !c.diagnosticPathUnprotected(u.EscapedPath()) || !c.diagnosticPathUnprotected(u.RawQuery) ||
+		!c.diagnosticPathUnprotected(strings.ReplaceAll(u.RawQuery, "+", " ")) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(requestOrigin(u) + target))
+	return hex.EncodeToString(sum[:])
+}
+
+func responseContentType(resp *http.Response) string {
+	if resp == nil {
+		return ""
+	}
+	return resp.Header.Get("Content-Type")
+}
