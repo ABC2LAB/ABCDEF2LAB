@@ -550,7 +550,7 @@ describe("후속 검토 지도(§2.5)", () => {
     const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
     expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 · 후속 작업 #4");
     // 본 지도 안내(선언 없음)와 후속 지도를 같은 것으로 읽지 않게 묶음 머리말이 한 번 붙는다
-    expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도입니다.")).toHaveLength(1);
+    expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도예요.")).toHaveLength(1);
     const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });
     expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
     const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });
