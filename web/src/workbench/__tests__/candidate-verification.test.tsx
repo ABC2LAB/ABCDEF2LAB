@@ -175,6 +175,7 @@ describe("선택 검증 파서(계약 fixture)", () => {
     expect(withAuth(learned.plan_v2.auth_preparation)).toMatchObject({
       kind: "learned_login/v2",
       exact_path: "/api/login",
+      contrast_requests: 1,
     });
     const v2 = ex.learned_login_v2_separate_csrf;
     for (const bad of [
@@ -187,6 +188,10 @@ describe("선택 검증 파서(계약 fixture)", () => {
       { ...ex.learned_login_v1_token, prep_path: "/api/csrf" },
       { ...v2, kind: "learned_login/v3" },
       { ...ex.configured_login_v1, requests: 1 },
+      { ...v2, contrast_requests: 0 },
+      { ...v2, contrast_requests: 4 },
+      { ...v2, contrast_requests: "1" },
+      { ...ex.configured_login_v1, contrast_requests: 1 },
     ])
       expect(() => withAuth(bad)).toThrow();
   });
@@ -396,12 +401,12 @@ describe("취약점 상세 선택 검증 칸", () => {
     expect(bodyOf(post)).toEqual({ plan_digest: "ab".repeat(32), decision: "approved" });
   });
 
-  it("학습 로그인 계획: 검증된 방법 · 준비 GET → 로그인 POST · 상한에 든 로그인 요청 수를 보인다(값 없음)", async () => {
+  it("학습 로그인 계획: 검증된 방법 · 준비 GET → 로그인 POST · 상한에 든 로그인·인증 대조 요청 수를 보인다(값 없음)", async () => {
     const base = example("awaiting_approval_authenticated").llm_plan as Record<string, unknown>;
     serve(
       page([
         verification("awaiting_approval_authenticated", {
-          llm_plan: { ...base, auth_preparation: learned.auth_preparation_examples.learned_login_v2_separate_csrf },
+          llm_plan: { ...base, auth_preparation: learned.plan_v2.auth_preparation },
         }),
       ]),
     );
@@ -411,6 +416,7 @@ describe("취약점 상세 선택 검증 칸", () => {
     expect(within(card()).getByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
     expect(within(card()).getByText(/학습해 검증된 방법/)).toBeInTheDocument();
     expect(within(card()).getByText(/로그인 요청 2개\(상한에 포함\)/)).toBeInTheDocument();
+    expect(within(card()).getByText(/인증 대조 요청 최대 1개/)).toBeInTheDocument();
     expect(within(card()).queryByText(/설정한 로그인/)).toBeNull();
   });
 

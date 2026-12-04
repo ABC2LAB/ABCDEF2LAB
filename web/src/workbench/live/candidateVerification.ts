@@ -65,6 +65,8 @@ export type AuthPreparation = {
   prep?: { method: string; path: string };
   /** 로그인에 쓰는 대상 요청 수(v1 1 · v2 2). 설정 로그인은 칸이 없다 */
   requests?: number;
+  /** 학습한 방법의 인증 대조 요청 상한(세션 없는 GET, 1~3, 상한에 포함). 2026-12-04 전 계획에는 없다 */
+  contrast_requests?: number;
 };
 export type LLMPlan = {
   actions: PlanAction[];
@@ -184,21 +186,30 @@ const VERIFIED_REF = /^[0-9a-f]{64}$/;
 function authPreparationOf(v: unknown): AuthPreparation | null {
   if (v === undefined || v === null) return null;
   if (!obj(v) || !str(v.method, 16) || !str(v.exact_path, 2048)) invalid();
-  const learnedKeys = ["kind", "requests", "trust", "verified_ref", "prep_method", "prep_path"];
+  const learnedKeys = ["kind", "requests", "trust", "verified_ref", "prep_method", "prep_path", "contrast_requests"];
   const base = { method: v.method as string, exact_path: v.exact_path as string };
   if (v.kind === undefined) {
     if (learnedKeys.some((k) => k in v)) invalid();
     return { ...base, kind: "configured" };
   }
   if (v.trust !== "verified" || typeof v.verified_ref !== "string" || !VERIFIED_REF.test(v.verified_ref)) invalid();
+  const contrast = v.contrast_requests;
+  if (contrast !== undefined && contrast !== 1 && contrast !== 2 && contrast !== 3) invalid();
+  const contrastPart = contrast === undefined ? {} : { contrast_requests: contrast as number };
   if (v.kind === "learned_login/v1") {
     if (v.requests !== 1 || "prep_method" in v || "prep_path" in v) invalid();
-    return { ...base, kind: "learned_login/v1", requests: 1 };
+    return { ...base, kind: "learned_login/v1", requests: 1, ...contrastPart };
   }
   if (v.kind === "learned_login/v2") {
     if (v.requests !== 2 || v.prep_method !== "GET" || !str(v.prep_path, 2048) || !String(v.prep_path).startsWith("/"))
       invalid();
-    return { ...base, kind: "learned_login/v2", requests: 2, prep: { method: "GET", path: v.prep_path as string } };
+    return {
+      ...base,
+      kind: "learned_login/v2",
+      requests: 2,
+      prep: { method: "GET", path: v.prep_path as string },
+      ...contrastPart,
+    };
   }
   return invalid();
 }
@@ -453,7 +464,11 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_login_unresolved: "앞선 검증 로그인의 결과를 남기지 못해 이 계정으로 보내지 않음",
   candidate_first_read_denied: "로그인 뒤 첫 읽기가 막혀(401 · 403) 남은 요청을 보내지 않음",
   candidate_first_read_login_page: "로그인 뒤 첫 읽기가 로그인 화면으로 돌아가 남은 요청을 보내지 않음",
+  candidate_first_read_login_redirect:
+    "로그인 뒤 첫 읽기가 로그인 화면 경로로 리다이렉트돼 남은 요청을 보내지 않음(이번 시도에서 로그인 실패 신호 관찰)",
   candidate_auth_unconfirmed: "로그인 뒤 첫 읽기에서 그 계정 세션을 확인하지 못해 남은 요청을 보내지 않음",
+  // 승인한 요청은 다 보냈지만 인증 대조가 서지 않음(계약 selected-candidate-learned-login.md §6). 받은 응답 참조만 남고 판정은 없다
+  candidate_auth_contrast_missing: "이번 실행에서는 인증을 확인하지 못함(받은 응답만 기록, 모델 판정 없음)",
   // 9칸-2a(#1027): 이 이름이 단계 사유로 남는 곳은 9칸-2a 전에 승인한 계정 붙은 계획의 실행 단계(6) 종료뿐이다. 그때는
   // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",

@@ -237,7 +237,8 @@ function AnalysisStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: 
 
 /**
  * 로그인 준비 한 줄: 설정한 로그인 / 학습해 검증된 방법(준비 GET → 로그인 POST, 대상 요청 수). 값(아이디 · 비밀번호 · 세션 ·
- * CSRF)은 계획에 없다. 학습한 방법의 로그인 요청은 상한(max_requests = 행동 + 준비 요청)에 들어간다(계약 selected-candidate-learned-login.md §1)
+ * CSRF)은 계획에 없다. 학습한 방법의 로그인 요청과 인증 대조 요청은 상한(max_requests = 행동 + 준비 요청 + 대조 요청)에
+ * 들어간다(계약 selected-candidate-learned-login.md §1)
  */
 function AuthPreparationText({ a }: { a: AuthPreparation }) {
   const login = `${a.method} ${a.exact_path}`;
@@ -253,6 +254,7 @@ function AuthPreparationText({ a }: { a: AuthPreparation }) {
       {"학습해 검증된 방법 · "}
       <span className={s["cv-mono"]}>{a.prep ? `${a.prep.method} ${a.prep.path} → ${login}` : login}</span>
       {` · 로그인 요청 ${a.requests ?? 1}개(상한에 포함)`}
+      {a.contrast_requests ? ` · 인증 대조 요청 최대 ${a.contrast_requests}개(세션 없는 GET, 상한에 포함)` : null}
     </>
   );
 }
