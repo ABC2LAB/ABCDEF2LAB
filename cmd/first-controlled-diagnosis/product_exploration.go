@@ -173,7 +173,8 @@ func (b *urlPreparationRuntime) productExplorationStage(l *urlLoadedProfile, e d
 			recordExplorationStage(stateDir, capped(explorationResultRecord(notRun, result.Charge.Known, result.Charge.Requests)))
 			// 탐색 단계 로그인 시도 행을 회차 기록에 옮긴다. 진단 단계(E②)가 이 행으로 아이디별 연속 실패를 이어 센다(계약 §5).
 			if tracked {
-				b.recordExplorationLoginAttempts(ctx, stateDir, options.Binding, options.SourceDigest, options.Credentials, notRun)
+				b.recordExplorationLoginAttempts(ctx, stateDir, options.Binding, options.SourceDigest, options.Credentials, notRun,
+					explorationOutcome{Status: result.Status, Reason: result.Reason})
 			}
 			return result.Charge, err
 		}
@@ -234,8 +235,29 @@ func (b *urlPreparationRuntime) explorationLoginTracked() bool {
 
 // recordExplorationLoginAttempts는 탐색 경계의 로그인 시도 행을 회차 상태 디렉터리 기록에 덧붙인다. 탐색이 경계를 열기 전에
 // 끝났으면(NOT_RUN) 탐색 로그인이 없으므로 읽지 않고 인계를 확인한다.
-func (b *urlPreparationRuntime) recordExplorationLoginAttempts(ctx context.Context, stateDir string, binding exploration.Binding, sourceDigest string, credentials []agent.E2HTTPAccountCredential, notRun bool) {
+func (b *urlPreparationRuntime) recordExplorationLoginAttempts(ctx context.Context, stateDir string, binding exploration.Binding, sourceDigest string, credentials []agent.E2HTTPAccountCredential, notRun bool, outcome explorationOutcome) {
 	host := b.product.exploration
+	var auth map[string]string
+	// 계정별 탐색 범위(계약 multi-account-authorization §3)는 로그인 기록 인계와 따로 읽는다. 읽지 못하면 범위를 모르는 것으로
+	// 남기고 인계·진단에는 영향을 주지 않는다. 경계를 열지 않은 탐색은 보낸 요청이 없다.
+	defer func() {
+		var coverage *exploreboundary.AccountCoverageReport
+		if notRun {
+			coverage = &exploreboundary.AccountCoverageReport{Accounts: []exploreboundary.AccountCoverage{}}
+		} else {
+			readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), explorationCloseTimeout)
+			report, err := host.accountCoverage(readCtx, binding)
+			cancel()
+			if err != nil {
+				log.Print("[first-diagnosis] 탐색 계정별 범위를 읽지 못함(범위 모름으로 남김)")
+			} else {
+				coverage = &report
+			}
+		}
+		if err := writeLoginSummary(stateDir, buildLoginSummary(auth, credentials, coverage, outcome)); err != nil {
+			log.Print("[first-diagnosis] 탐색 로그인 요약을 쓰지 못함")
+		}
+	}()
 	read := func() ([]loginattempt.Row, uint64, error) {
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), explorationCloseTimeout)
 		defer cancel()
@@ -249,7 +271,7 @@ func (b *urlPreparationRuntime) recordExplorationLoginAttempts(ctx context.Conte
 		labels = append(labels, c.Label)
 	}
 	if notRun {
-		handOverExplorationLogins(stateDir, read, labels, func([]loginattempt.Row) error {
+		_, auth = handOverExplorationLogins(stateDir, read, labels, func([]loginattempt.Row) error {
 			return learnedlogin.WriteExplorationEvidence(stateDir, learnedlogin.ExplorationEvidence{
 				Schema: learnedlogin.ExplorationEvidenceSchema, RunRef: binding.RunRef, SessionRef: binding.SessionRef,
 				JobID: binding.JobID, TaskID: binding.TaskID, TargetRef: binding.TargetRef,
@@ -258,7 +280,7 @@ func (b *urlPreparationRuntime) recordExplorationLoginAttempts(ctx context.Conte
 		})
 		return
 	}
-	handOverExplorationLogins(stateDir, read, labels, func(rows []loginattempt.Row) error {
+	_, auth = handOverExplorationLogins(stateDir, read, labels, func(rows []loginattempt.Row) error {
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), explorationCloseTimeout)
 		defer cancel()
 		evidence, err := host.explorationLoginEvidence(readCtx, binding, sourceDigest, rows)
@@ -272,14 +294,14 @@ func (b *urlPreparationRuntime) recordExplorationLoginAttempts(ctx context.Conte
 // handOverExplorationLogins는 탐색 로그인 시도 행을 회차 기록에 덧붙이고, 모두 넘겼을 때만 인계 표지를 지운다. 읽기 실패·
 // 상한으로 빠진 행·기록 쓰기 실패·표지 지우기 실패면 표지가 남아 진단 단계는 로그인 시도를 보내지 않는다(회차 공통 연속 실패
 // 상한을 지킬 수 없으므로, #969 동찬 리뷰 P2). 일반 조회·감사 기록은 그대로다. 인계를 확인했으면 true다.
-func handOverExplorationLogins(stateDir string, read func() ([]loginattempt.Row, uint64, error), labels []string, prepare ...func([]loginattempt.Row) error) bool {
-	unavailable := func(why string) bool {
+func handOverExplorationLogins(stateDir string, read func() ([]loginattempt.Row, uint64, error), labels []string, prepare ...func([]loginattempt.Row) error) (bool, map[string]string) {
+	unavailable := func(why string) (bool, map[string]string) {
 		log.Print("[first-diagnosis] 탐색 로그인 시도 기록을 넘겨받지 못함: " + why + "(진단 단계는 로그인 시도를 보내지 않음)")
 		// 표지는 탐색 시작 때 썼다. 다시 써 두되 못 써도 시작 때 표지가 남아 있다.
 		if server.MarkLoginHistoryUnavailable(stateDir) != nil {
 			log.Print("[first-diagnosis] 탐색 로그인 기록 인계 실패 표지를 다시 쓰지 못함")
 		}
-		return false
+		return false, nil
 	}
 	rows, omitted, err := read()
 	if err != nil {
@@ -295,33 +317,137 @@ func handOverExplorationLogins(stateDir string, read func() ([]loginattempt.Row,
 	if err := server.AppendLoginAttemptRows(stateDir, rows); err != nil {
 		return unavailable("기록 쓰기 실패")
 	}
-	if err := writeLoginSummary(stateDir, loginattempt.AccountAuthOfRows(rows, labels)); err != nil {
-		log.Print("[first-diagnosis] 탐색 로그인 요약을 쓰지 못함")
-	}
 	if server.ClearLoginHistoryUnavailable(stateDir) != nil {
 		log.Print("[first-diagnosis] 탐색 로그인 기록 인계 표지를 지우지 못함(진단 단계는 로그인 시도를 보내지 않음)")
-		return false
+		return false, nil
 	}
-	return true
+	// 표지 해제가 확인된 뒤에만 로그인 결과를 최종 요약으로 넘긴다. 실패 때 남은 파일이나 이전 요약은 신뢰하지 않는다.
+	return true, loginattempt.AccountAuthOfRows(rows, labels)
 }
 
 // loginSummaryFile은 회차 상태 디렉터리의 탐색 로그인 요약(0600)이다(계약 model-login-attempts §6). 탐색 단계 행만으로 정한
 // 계정별 결과를 남겨, 탐색이 대조를 못 세운 비율을 회차마다 본다(사용자 결정 2026-11-26). 화면 API에는 싣지 않는다.
+// v2(docs/contracts/multi-account-authorization.md §3)는 v1의 exploration 칸을 그대로 두고, 계정별 역할·탐색 범위·탐색 상태를
+// 더한다. 로그인 성공과 그 계정으로 실제 탐색했는지를 따로 적는다.
 const (
 	loginSummaryFile   = "login-summary.json"
-	loginSummaryFormat = "abc2lab.login-summary/v1"
+	loginSummaryFormat = "abc2lab.login-summary/v2"
 )
 
-func writeLoginSummary(stateDir string, exploration map[string]string) error {
+// 계정별 탐색 상태(계약 multi-account-authorization §3). 로그인 결과(exploration 칸·accounts[].auth)와 따로 본다.
+const (
+	// explorationAccountExplored는 확인된 로그인 세션으로 승인 대상에 요청을 보냈고 탐색이 정상으로 끝났다는 뜻이다.
+	explorationAccountExplored = "explored"
+	// explorationAccountPartial은 확인된 세션으로 탐색했지만 탐색이 상한·중지·장애로 일찍 끝났다는 뜻이다.
+	explorationAccountPartial = "partially_explored"
+	// explorationAccountUnconfirmed는 그 계정 세션으로 요청을 보냈지만 로그인 성공이 확인되지 않은 세션뿐이었다는 뜻이다.
+	explorationAccountUnconfirmed = "explored_unconfirmed_session"
+	// explorationAccountNotExplored는 그 계정 세션으로 보낸 요청이 없다는 뜻이다.
+	explorationAccountNotExplored = "not_explored"
+	// explorationAccountBudget은 탐색 상한에 닿아 그 계정 세션으로 보낸 요청 없이 끝났다는 뜻이다.
+	explorationAccountBudget = "not_explored_budget"
+	// explorationAccountNotRun은 탐색 경계가 열리지 않아 탐색이 실행되지 않았다는 뜻이다.
+	explorationAccountNotRun = "exploration_not_run"
+	// explorationAccountUnknown은 계정별 범위를 경계에서 읽지 못했다는 뜻이다(탐색했다고도 안 했다고도 하지 않는다).
+	explorationAccountUnknown = "coverage_unknown"
+	// loginSummaryAuthUnavailable은 탐색 로그인 기록 인계가 확인되지 않아 로그인 결과를 모른다는 뜻이다.
+	loginSummaryAuthUnavailable = "history_unavailable"
+)
+
+type explorationOutcome struct {
+	Status string
+	Reason string
+}
+
+type loginSummary struct {
+	Format      string            `json:"format"`
+	Exploration map[string]string `json:"exploration"`
+	// 아래는 v2 칸이다.
+	ExplorationStatus string                         `json:"exploration_status,omitempty"`
+	ExplorationReason string                         `json:"exploration_reason,omitempty"`
+	CoverageKnown     bool                           `json:"coverage_known"`
+	Accounts          map[string]loginSummaryAccount `json:"accounts,omitempty"`
+	// Anonymous는 등록 계정 세션 없이 보낸 요청의 범위다(공개 영역).
+	Anonymous *loginSummaryCoverage `json:"anonymous,omitempty"`
+	// MixedSessions는 두 계정 이상의 세션을 함께 실은 요청 수다(어느 계정의 탐색으로도 세지 않음).
+	MixedSessions uint64 `json:"mixed_sessions"`
+}
+
+type loginSummaryCoverage struct {
+	Requests          uint64 `json:"requests"`
+	ConfirmedRequests uint64 `json:"confirmed_requests"`
+	Paths             uint64 `json:"paths"`
+	PathsCapped       bool   `json:"paths_capped,omitempty"`
+	Denied            uint64 `json:"denied"`
+}
+
+type loginSummaryAccount struct {
+	// Role은 결속 때 동결한 운영자 역할 진술이다(없으면 칸 없음, 역할 모름).
+	Role string `json:"role,omitempty"`
+	// Auth는 탐색 로그인 결과(§4 account_auth 값, 인계 실패면 history_unavailable)다.
+	Auth  string `json:"auth"`
+	State string `json:"state"`
+	loginSummaryCoverage
+}
+
+func writeLoginSummary(stateDir string, summary loginSummary) error {
 	if stateDir == "" {
 		return errPreparation
 	}
-	raw, err := json.Marshal(struct {
-		Format      string            `json:"format"`
-		Exploration map[string]string `json:"exploration"`
-	}{loginSummaryFormat, exploration})
+	raw, err := json.Marshal(summary)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(stateDir, loginSummaryFile), append(raw, '\n'), 0o600)
+}
+
+// buildLoginSummary는 계정별 로그인 결과·역할·탐색 범위로 v2 요약을 만든다. auth가 nil이면 로그인 기록 인계가 확인되지 않은
+// 것이고, coverage가 nil이면 경계에서 범위를 읽지 못한 것이다. 어느 쪽이든 모르는 것을 탐색 완료나 실패로 바꾸지 않는다.
+func buildLoginSummary(auth map[string]string, credentials []agent.E2HTTPAccountCredential, coverage *exploreboundary.AccountCoverageReport, outcome explorationOutcome) loginSummary {
+	out := loginSummary{Format: loginSummaryFormat, Exploration: map[string]string{}, ExplorationStatus: outcome.Status, ExplorationReason: outcome.Reason,
+		CoverageKnown: coverage != nil, Accounts: map[string]loginSummaryAccount{}}
+	byLabel := map[string]exploreboundary.AccountCoverage{}
+	if coverage != nil {
+		out.MixedSessions = coverage.MixedSessions
+		for _, c := range coverage.Accounts {
+			byLabel[c.Label] = c
+		}
+		if anon, ok := byLabel[""]; ok {
+			out.Anonymous = &loginSummaryCoverage{Requests: anon.Requests, ConfirmedRequests: anon.ConfirmedRequests, Paths: anon.Paths, PathsCapped: anon.PathsCapped, Denied: anon.Denied}
+		}
+	}
+	for label, v := range auth {
+		out.Exploration[label] = v
+	}
+	for _, c := range credentials {
+		a := loginSummaryAccount{Role: c.Role, Auth: loginSummaryAuthUnavailable}
+		if v, ok := auth[c.Label]; ok {
+			a.Auth = v
+		}
+		cov, seen := byLabel[c.Label]
+		a.loginSummaryCoverage = loginSummaryCoverage{Requests: cov.Requests, ConfirmedRequests: cov.ConfirmedRequests, Paths: cov.Paths, PathsCapped: cov.PathsCapped, Denied: cov.Denied}
+		a.State = explorationAccountState(coverage != nil, seen, cov, outcome)
+		out.Accounts[c.Label] = a
+	}
+	return out
+}
+
+// explorationAccountState는 계정 하나의 탐색 상태다. 확인된 세션으로 보낸 요청이 있어야 탐색한 것으로 본다(로그인 성공만으로,
+// 모델 주장만으로 탐색했다고 하지 않는다).
+func explorationAccountState(known, seen bool, c exploreboundary.AccountCoverage, outcome explorationOutcome) string {
+	switch {
+	case outcome.Status == "NOT_RUN":
+		return explorationAccountNotRun
+	case !known:
+		return explorationAccountUnknown
+	case seen && c.ConfirmedRequests > 0 && outcome.Status == "COMPLETED":
+		return explorationAccountExplored
+	case seen && c.ConfirmedRequests > 0:
+		return explorationAccountPartial
+	case seen && c.Requests > 0:
+		return explorationAccountUnconfirmed
+	case outcome.Reason == string(exploration.CapExhausted):
+		return explorationAccountBudget
+	}
+	return explorationAccountNotExplored
 }

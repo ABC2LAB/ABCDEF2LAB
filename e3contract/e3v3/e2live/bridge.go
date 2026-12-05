@@ -128,6 +128,14 @@ func (l *Live) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 			Role: req.Role, AccountLabel: req.AccountLabel, Spec: req.Read, MarkerField: req.MarkerField,
 			CreateRef: req.CreateRef, ObjectID: req.ObjectID, Marker: marker, Accounts: l.accounts,
 			DigestKey: key, Timeout: req.Timeout})
+	case e3contract.PurposeFunctionRead:
+		ev, err = l.exec.SendE3FunctionRead(ctx, e2proxy.E3FunctionReadInput{Binding: req.Binding, Role: req.Role,
+			AccountLabel: req.AccountLabel, Spec: req.Function, Marker: marker, Accounts: l.accounts,
+			DigestKey: key, Timeout: req.Timeout})
+	case e3contract.PurposeObjectRead:
+		ev, err = l.exec.SendE3ObjectRead(ctx, e2proxy.E3ObjectReadInput{Binding: req.Binding, Role: req.Role,
+			AccountLabel: req.AccountLabel, Spec: req.Object, Marker: marker, Accounts: l.accounts,
+			DigestKey: key, Timeout: req.Timeout})
 	default:
 		return e3v3.Event{}, e2proxy.ErrConfig
 	}
@@ -258,7 +266,8 @@ func liveEvent(ev e2proxy.Event) (e3v3.Event, error) {
 			InstanceRef: a.E3.InstanceRef, Policy: a.E3.Policy}, ResourceType: a.ResourceType,
 		CreateRef: a.CreateRef, TimedOut: a.TimedOut, Normal: a.Normal,
 		Marker: a.Marker, BodyDigestSHA256: a.BodyDigestSHA256,
-		ObjectIDDigest: a.ObjectIDDigest, SubjectDigest: a.SubjectDigest}
+		ObjectIDDigest: a.ObjectIDDigest, SubjectDigest: a.SubjectDigest, FunctionRef: a.FunctionRef,
+		DataDigest: a.DataDigest, DataPresent: a.DataPresent, OwnerDigest: a.OwnerDigest, DataReflected: a.DataReflected}
 	if a.RequestMarkerFree != nil {
 		out.RequestMarkerFree = *a.RequestMarkerFree
 	}

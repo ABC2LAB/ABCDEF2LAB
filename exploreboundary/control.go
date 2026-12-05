@@ -29,6 +29,8 @@ const (
 	OpLoginAttempts = "login_attempts"
 	// OpBrowserContextReset은 엔진이 브라우저 문맥을 새로 열었다는 알림이다(로그인 문맥 초기화).
 	OpBrowserContextReset = "browser_context_reset"
+	// OpAccountCoverage는 계정별 탐색 범위 집계다(docs/contracts/multi-account-authorization.md §3).
+	OpAccountCoverage = "account_coverage"
 )
 
 // 제어 오류 어휘다. 원문 오류·경로·대상 값은 소켓으로 내보내지 않는다.
@@ -108,6 +110,8 @@ type ControlResponse struct {
 	Omitted       uint64             `json:"omitted,omitempty"`
 	// Next는 남은 기록 행이 있을 때 다음 쪽의 Offset이다. 0이면 끝이다.
 	Next uint64 `json:"next,omitempty"`
+	// AccountCoverage는 account_coverage의 응답이다.
+	AccountCoverage *AccountCoverageReport `json:"account_coverage,omitempty"`
 }
 
 // WireTarget은 Target의 소켓 표현이다.
@@ -384,6 +388,13 @@ func (m *Manager) Handle(ctx context.Context, in ControlRequest) ControlResponse
 		}
 		rows, omitted, next := s.LoginAttemptsPage(in.Offset, loginRowsPerPage)
 		return ControlResponse{OK: true, LoginAttempts: rows, Omitted: omitted, Next: next}
+	case OpAccountCoverage:
+		s := m.session(in.SessionRef)
+		if s == nil {
+			return fail(ControlErrInvalid)
+		}
+		report := s.AccountCoverage()
+		return ControlResponse{OK: true, AccountCoverage: &report}
 	}
 	return fail(ControlErrInvalid)
 }

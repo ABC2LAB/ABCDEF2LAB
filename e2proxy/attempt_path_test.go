@@ -113,3 +113,52 @@ func TestAttemptPathObserverDoesNotChangeOutcomes(t *testing.T) {
 		t.Fatalf("observer changed outcomes: %+v %v vs %+v %v", plainCounts, plainReceived, observedCounts, observedReceived)
 	}
 }
+
+func TestAttemptObserverUsesSentObservationAndKeepsUnknownHeaderUnattributed(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 10)
+	const ref = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.SelectedAccountRef = ref
+	cfg.SelectedSessionHeaders = func() (http.Header, bool) { return http.Header{"Cookie": {"sid=synthetic"}}, true }
+	cfg.ResolveSentAccount = func(h http.Header) string {
+		if h.Get("Cookie") == "sid=synthetic" {
+			return ref
+		}
+		return ""
+	}
+	var seen []AttemptObservation
+	cfg.AttemptObserver = func(_ Receipt, o AttemptObservation) { seen = append(seen, o) }
+	_, call := coreOpen(t, cfg)
+	for _, tc := range []struct {
+		path, extra string
+	}{
+		{"/allowed/one", ""},
+		{"/allowed/two", "synthetic-other"},
+		{"/outside", ""},
+	} {
+		req := coreRequest(t, http.MethodGet, target.URL+tc.path)
+		if tc.extra != "" {
+			req.Header.Set("X-Api-Key", tc.extra)
+		}
+		resp, _, _ := call.Do(t.Context(), req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+	}
+	got := call.Result().Observations
+	if len(got) != 3 || len(seen) != len(got) {
+		t.Fatalf("observation counts: %d %d", len(got), len(seen))
+	}
+	for i := range got {
+		if seen[i].AuthContext != got[i].RequestAuthContext || seen[i].AccountRef != got[i].RequestAccountRef {
+			t.Fatalf("attempt %d attribution differs from diagnostic observation: %+v %+v", i, seen[i], got[i])
+		}
+	}
+	if seen[0].AuthContext != "cookie" || seen[0].AccountRef != ref ||
+		seen[1].AuthContext != "unknown" || seen[1].AccountRef != "" ||
+		seen[2].AuthContext != "" || seen[2].AccountRef != "" {
+		t.Fatalf("sent or blocked attribution: %+v", seen)
+	}
+}

@@ -134,18 +134,29 @@ func managementBridgeTask(r *http.Request) (string, bool) {
 const E2ModelWritesHeader = "X-Jindo-E2-Model-Writes"
 
 func managementLiveViewTask(r *http.Request) (string, bool) {
-	if r.Method != http.MethodGet {
-		return "", false
-	}
 	tail, ok := strings.CutPrefix(r.URL.Path, "/api/tasks/")
 	if !ok {
 		return "", false
 	}
 	parts := strings.Split(tail, "/")
+	// 후보별 접근통제 정책 확인(계약 access-policy-confirmation §6): 조회(GET)와 운영자 답(POST, JSON 본문)만, 조회 조건 없음.
+	if len(parts) == 4 && parts[1] == "candidates" && parts[3] == "access-policy" && managementCandidateID.MatchString(parts[2]) &&
+		(r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		n, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != parts[0] || r.URL.RawQuery != "" {
+			return "", false
+		}
+		return parts[0], true
+	}
+	if r.Method != http.MethodGet {
+		return "", false
+	}
 	// 받는 경로: 통제 정책·전송 통제 흐름(after), 요청 전체 기록(cursor·limit), 요청 상세(호출·시도 식별자, 조회 조건 없음).
 	keys := map[string]bool{}
 	switch {
 	case len(parts) == 2 && parts[1] == "control-policy":
+	// 계정별 진단 현황·접근 행렬(계약 multi-account-authorization §3-1). 조회 조건 없음.
+	case len(parts) == 2 && parts[1] == "account-coverage":
 	case len(parts) == 2 && parts[1] == "e2-flow":
 		keys["after"] = true
 	case len(parts) == 3 && parts[1] == "e2-flow" && parts[2] == "requests":
@@ -172,6 +183,8 @@ func managementLiveViewTask(r *http.Request) (string, bool) {
 
 // 요청 상세 경로의 호출 식별자(E② call_ref)와 시도 식별자(16바이트 소문자 16진수) 형식이다. 값 검사는 실행 쪽도 한다.
 var (
+	// managementCandidateID는 후보 번호(양의 10진수, 앞자리 0 없음)다.
+	managementCandidateID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 	managementLiveRef     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	managementLiveAttempt = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )

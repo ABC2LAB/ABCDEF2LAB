@@ -833,6 +833,11 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 			return errPreparation
 		}
 	}
+	// 사용자 선택형 접근통제 후속 검토 실행 결속(계약 selected-access-review §4): 실행 역할만 쓰고 관리 API는 읽기만.
+	if exec("GRANT SELECT ON diagnostic_candidate_access_review_executions TO product_api") != nil ||
+		exec("GRANT SELECT, INSERT ON diagnostic_candidate_access_review_executions TO product_runtime") != nil {
+		return errPreparation
+	}
 	if exec("GRANT SELECT ON diagnostic_candidate_verification_executions TO product_api") != nil ||
 		exec("GRANT SELECT, INSERT ON diagnostic_candidate_verification_executions TO product_runtime") != nil ||
 		exec("GRANT SELECT, INSERT ON diagnostic_candidate_budget_reservations TO product_runtime") != nil ||

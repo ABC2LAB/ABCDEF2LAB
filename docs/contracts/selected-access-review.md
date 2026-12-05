@@ -1,0 +1,219 @@
+# 사용자 선택형 접근통제 후속 검토 계약 (e3/v1, 초안)
+
+상태: **초안(이동찬 작성, 최민준 리뷰 요청)**. 사용자 확정 UX(지시서 "JinDo 최종 UX 기반 다중 계정 진단 및 사용자 선택형 취약점 재현·판정", 2026-12-01)의
+"최초 진단은 자율, 후속 재현은 사용자가 고른 후보만"을 E③ 수평 확정(BOLA·IDOR)과 읽기 전용 수직 비교(BFLA, §5)에 적용한다.
+연결: [E③ 제품 확정 인터페이스](e3-product-confirmation-interface.md), [선택 후보 검증](selected-candidate-llm-verification.md),
+[후보별 접근통제 정책 확인](access-policy-confirmation.md), [다중 계정](multi-account-authorization.md).
+
+## 1. 최초 진단과 후속 검토의 분리
+
+- **최초 진단**(일반 제품 회차): 탐색·로그인·Planner·Worker의 실제 진단 요청과 계정별 권한 비교를 기존 승인·E② 통제 그대로 한다. 발견은 취약 의심
+  후보로 저장한다. **최초 회차는 E③ 확정 단계를 돌리지 않는다**: 회차 발급 때 정책 선언을 동결하지 않고 E③ 목적 규칙·E③ 몫(요청·시간)을 예약하지
+  않으며, 시작 때 E③ 리셋 게이트도 보지 않는다(E③ 쓰기가 없으므로). 확정 단계 훅은 선언이 동결되지 않은 회차와 같이 요청 0으로 꺼진다
+  (`disabled`, 기존 사유 그대로). 최초 회차 마감·감사 봉인·drain·결과 저장은 그대로다.
+- **후속 검토**(이 계약): 최초 회차가 정상 완료된 뒤 운영자가 후보 하나를 고르면(`POST …/verifications` `method: "e3/v1"`) 그 후보만 새 실행
+  (새 task/run, 새 E② 권한·예산·감사)으로 E③ 수평 확정을 돈다. 고르지 않은 후보는 어떤 진입점(API·복구·감독자)으로도 후속 송신이 없다.
+- 평가 전용 경로(등록 GET `transmit`·`evidencebind`)와 과거 저장 판정은 바꾸지 않는다.
+
+## 2. 선택 요청 (기존 선택 검증 표 재사용)
+
+- `diagnostic_candidate_verification_requests.method`에 `e3/v1`을 더한다. 요청 키 멱등, 원본 후보 task·run·evidence digest 결속,
+  불변 이력은 기존 표 규칙 그대로다.
+- 받을 수 있는 후보: 최초 회차가 정상 완료(`completed`)한 selected 회차이고 후보 판정이 `selected_verification_required`이며, 객체 수준
+  접근통제 후보(`access-policy-confirmation` §2 종류 `object`, `server.AccessReviewCandidate`)인 것. selected 회차가 아니면
+  `409 selected_verification_method_required`, 객체 접근통제 후보가 아니면 `409 access_review_not_applicable`, 근거 판본이 다르면
+  `409 candidate_evidence_changed`, 같은 후보에 끝나지 않은 요청이 있으면 `409 verification_already_pending`이다. 같은 IDOR 후보의 모델
+  선택 검증(`llm/v1`)은 지금처럼 `409 idor_requires_e3`로 닫혀 있다.
+- 저장은 선택 기록뿐이다(대상·모델 송신 권한 없음). 저장 뒤 관리 API가 준비 서비스에 `access_review_schedule`(요청 번호·근거 digest)을
+  보낸다. 연결이 실패해도 선택은 남고, 정책 답변·재시작 복구가 다시 예약한다.
+- 사건 단계(`e3/v1`, 트리거가 강제):
+
+| step | process_state | 작성자 | 뜻 |
+|---|---|---|---|
+| 1 | requested | product_api | 운영자 선택(선택 기록) |
+| 2 | running / failed / cancelled | product_runtime (cancelled는 api도) | 후속 실행 시작(`execution_ref` = 후속 run_ref, 실행 행 필수) 또는 시작 전 실패·취소 |
+| 3 | completed / failed / cancelled / expired | product_runtime | 판정(verdict: confirmed·negative·insufficient) 또는 종료 |
+
+  `completed`의 verdict는 E③ 오라클 값의 요약이다(사유 고정): confirmed→confirmed(`e3_confirmed`), allowed(정상 허용)→negative
+  (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). 확정 단계가 끝나지 않았으면(꺼짐·끊김) insufficient(`e3_not_run`),
+  끝났지만 고른 후보가 선언 종류 하나와 이어지지 않았으면 insufficient(`e3_candidate_unlinked`)다. 실행을 연 뒤 실패는 step 3
+  failed·cancelled·expired(`execution_failed`), 재시작 복구는 failed(`execution_interrupted`), 실행을 열기 전 실패는 step 2 failed(사유:
+  `execution_failed` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
+  task, `model_tag` = `program-e3`)에 있고 `candidate_refs`가 원본 후보(`candidate-<id>`)를 가리킨다.
+- 실행 결속 표 `diagnostic_candidate_access_review_executions`(요청당 하나: 후속 task·run_ref·scope digest·선언 digest·정책 digest). 계획·결정이
+  없는 방법이라 기존 실행 표와 따로 둔다. 실행 역할만 INSERT, 관리 API는 SELECT. 트리거가 e3/v1·step 1·원본과 다른 아직 시작 전 task를 강제한다.
+- 시작 전 조건(서버가 매번 다시 본다, 송신 없음): 대상 승인 유효, 원본 작업 소유·결속 유효, **현재 정책**(아래 §3)이 `owner_only`로 확인됨,
+  지금 대상 판에 유효한 E③ 선언이 있고 그 종류의 조회 틀과 후보 경로 틀이 정확히 하나 맞음, 선언의 소유·교차 계정이 지금 자격 판에 `member`로
+  진술됨(D2·D5), 대상 등록에 쓰기 동의·리셋 가능 표시가 있음(표식 생성은 상태 변경). 하나라도 없으면 step 1에 머물고 정책 확인 GET
+  (`…/access-policy`)의 `missing`이 대기 사유를 준다(`policy_unresolved`(정책 필요·모름)·`policy_not_owner_only`·`policy_conflict`·
+  `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`), 모두 갖춰지면
+  `verification_ready: true`다(송신 승인 아님 — 실행은 선택이 있을 때만, 준비 서비스가 다시 본다). 대기는 판정이 아니다.
+
+## 3. 정책 (확인 뒤 재사용, 답변은 송신 승인이 아님)
+
+- 정책 질문은 **후보를 고른 뒤** 필요할 때만 보인다(`access-policy-confirmation` §6 API 그대로, 화면은 선택 카드 안).
+- 현재 정책은 대상 단위 정책 저널(`access-policies`)의 지금 판, 또는 지금 E③ 선언의 그 종류 `sharing: owner_only`(운영자가 선언에서 이미 확인한
+  규칙 — 재사용, 다시 묻지 않음, 정책 표시 ID `decl-<선언 digest 앞 32자리>`, 저널 판이 아니어서 그 답을 바꿀 때 `supersedes`로 쓰지 않는다).
+  둘이 충돌하면(정책 저널은 public·공유인데 선언은 owner_only 등) 시작하지 않는다(`policy_conflict`). 저널 답이 '잘 모르겠어요'면 선언이 있어도
+  재사용하지 않고 정책 질문을 그대로 둔다.
+- 정책 답변은 후속 검토에 결속되고 과거 회차의 동결 정책을 바꾸지 않는다. 저장 관찰만으로 과거 회차를 소급 확정하지 않는다(정책 유효 시점이
+  관찰 뒤이므로 오라클 정책 검사가 통과하지 않는다) — 그래서 이 방법은 늘 새 후속 실행에서 판정한다.
+
+## 4. 후속 실행
+
+- 준비 서비스가 step 1 요청 하나를 받아 조건(§2)을 다시 보고, 설치 예산을 선택 요청 하나 몫으로 예약한 뒤(기존 선택 검증과 같은 예약·환불 없음)
+  새 task(`PrepareFirstDiagnosisTask`)와 새 회차(`job e3-review-<request>-<digest16>`)를 발급한다: 원본과 같은 대상 승인 범위의 일반 규칙 +
+  지금 선언을 동결한 E③ 목적 규칙 + E③ 몫 + 결속 계정(지금 자격·역할) + 세대·인스턴스 참조. 대상 리셋 게이트(E③ 쓰기 기록)를 이 실행 시작 때 본다.
+- 실행 결속과 step 2 running을 한 트랜잭션에 남긴 뒤에만 권한을 발급하고 송신을 연다. 실행 시간은 설치 회차 상한과 600초 중 짧은 쪽, 모델 예산은 0이다.
+  감독자(`server.AccessReviewSupervisor`)는 송신마다 요청이 e3/v1·step 2 running이고 실행 행의 후속 task·run_ref·scope digest가 지금 E② 범위와
+  같으며 원본 작업 소유·대상 승인이 유효한지 다시 본다.
+- 실행은 모델 없이 프로그램 intent 하나로 E② 임대를 잡고(`PrepareWork`), 임대를 잡자마자 모델 단계를 닫아(`CloseModelStage`) 확정 단계(E③ 목적)
+  요청만 나가게 한 뒤, 그 임대의 실행·계정 결속으로 E③ 확정 단계를 한 번 돈다. 계정 세션은
+  저장된 배운 방법으로 다시 로그인한다(기존 확정 단계 학습 로그인 재사용 — 모델 로그인 계약 §6-1). 배운 방법이 없거나 실패하면 그 계정은
+  `test_accounts_unavailable`로 꺼진다(새 로그인 방법을 지어내지 않음).
+- `Input.Candidates`에는 고른 후보 하나만 넣는다. 판정은 기존 오라클·E² 감사 근거 그대로, 판정 행은 후속 task로 저장되고 `candidate_refs`가
+  원본 후보를 가리킨다. 사용자 승인 모드면 E③ 생성 요청의 요청별 승인이 그대로 필요하다.
+- 결과 불명 요청은 다시 보내지 않는다. 재시작 때 step 2 `running`은 `failed/execution_interrupted`로 닫고 다시 보내지 않는다. step 1 요청은
+  복구가 조건을 다시 보고서만 시작한다(선택되지 않은 후보는 행이 없어 시작될 수 없다).
+- 표식 생성은 상태 변경이다: 대상 등록의 쓰기 동의·리셋 가능 표시가 있고 선언이 생성 경로를 정한 소유·폐기 가능 환경에서만 돈다(기존 E③ 조건 1).
+  실제 운영 대상의 기존 객체를 읽기만으로 확정하는 경로는 §4-1(R1)이다. 준비 조건이 맞으면 표식 경로보다 먼저 쓴다.
+
+### 4-1. 읽기 기반 수평 확정(R1) — 기존 객체를 조회만 해서 비교
+
+표식 기반 확정(§4)과 따로 둔다. 시험 객체를 만들지 않고, 운영 대상에 이미 있는 객체를 그 정확한 경로로 읽기만 해서 BOLA·세부 IDOR를
+판정한다(지시서 §21: 실제 주문을 바꾸거나 새로 만들어 읽기 검증을 우회하지 않는다).
+
+- **선언**: 종류의 `read.owner_path`(조회 응답에서 소유자 신원 값이 있는 칸, [제품 확정 인터페이스](e3-product-confirmation-interface.md))를
+  운영자가 적는다. '소유자만 볼 수 있다'는 정책 답만으로 소유자·조회 기능·소유자 전용 데이터를 추측하지 않는다(지시서 §18) — 소유자 칸·
+  소유자 전용 칸·조회 틀·신원 경로는 선언이 정한다. 소유자 칸이 있는 owner_only 종류는 생성 요청 없이(`create` 비움) 선언할 수 있다.
+- **준비 조건**(`accessReviewReadiness`, 정책 GET `missing`과 같은 판단): 맞는 선언 종류가 하나이고 `ReadComparable`(owner_only·소유자 칸·
+  소유자 전용 칸·`{id}` 조회 틀, 쿼리 ID 조회는 이 판에서 받지 않음), 후보 관찰이 GET이고 정확한 경로가 그 조회 틀에 ID 하나를 넣은 모양
+  (경로 이스케이프가 필요한 ID는 받지 않음), 정책 owner_only(저널 답 또는 선언 재사용, 충돌이면 `policy_conflict`), 선언의 A·B가 지금 자격
+  판에 일반 회원으로 진술(D2·D5). **쓰기 동의·리셋 가능 표시는 보지 않는다**(쓰기 없음). 이 조건이 안 맞으면 표식 경로 조건(§2)으로 돌아간다.
+- **권한**(`issueObjectReviewRun`, `productE3ObjectRules`): 새 E③ 목적 규칙은 동결 선언의 신원 GET과 고른 객체의 정확한 GET(`e3_object_read`)
+  둘뿐이다. 두 경로가 Worker GET 승인 범위 안·운영자 제외 경로 밖이어야 하고 쓰기 규칙·쓰기 동의 표시는 없다. 확정 몫은 종류 하나 몫, 모델
+  예산 0. 실행 중 감독자는 고른 객체·선언 종류 값이 그대로인지도 본다(`accessReviewPlanCurrent`).
+- **E② 송신**(`SendE3ObjectRead`): A(owner)·B(cross)는 그 계정의 현재 C14 세션 하나만, 세션 없음은 세션 없이 보낸다(본문·질의 없음).
+  2xx·JSON(상태 칸이 선언됐으면 그 값)만 정상이고, `error`·`errors`가 비지 않은 JSON 오류 봉투는 제외한다. 정상 응답에서만 (1) 소유자 칸의 문자열 또는 숫자 값을 신원 digest와 같은 계산(`e3-subject` 영역 실행별 키
+  HMAC)으로 `owner_digest`에, (2) 소유자 전용 칸이 모두 비지 않았으면 칸→값 정본 JSON의 digest를 `data_digest`에, (3) 소유자 전용 값이 요청
+  객체 ID와 같으면(숫자·중첩 값 포함) `data_reflected`를 남긴다. 값 원문은 E² 밖으로 나오지 않는다(v3 감사 칸, 다른 목적의 정본 바이트는 그대로).
+- **순서**(`e3contract.RunReadHorizontal`): 동결 선언 대조(A·B 계정 라벨·같은 등급 확인, 종류·소유자 칸·소유자 전용 칸·조회 틀·데이터 위치·상태 칸) → 표식 등록(E² 결속
+  확인용, 요청에 넣지 않음) → 다시 로그인 → A·B 신원 → A 객체 조회 → (A 정상·소유자=A일 때만) B 객체 조회 → (B가 A 소유 객체의 같은
+  소유자 전용 데이터를 정상으로 받았을 때만) 세션 없음 대조 → B 신원 재확인(같은 주체면 세션 결속, A 주체면 섞임). 앞 단계가 판정에 쓸 수
+  없으면 뒤 요청을 보내지 않는다. 결과 불명은 다시 보내지 않는다.
+- **판정**: 순수 판정기 `oracle.EvaluateRead`(`bola-read-oracle/v1`). 정책·신원 검사는 표식 판정과 같은 함수이고, 데이터 검사는 A 정상·
+  소유 근거(A 응답 소유자=A)·B 열림·B 응답 소유자=A·소유자 전용 데이터 일치·세션 없음 거부·반사 아님·틀/오류 아님·감사 완료가 모두 있을
+  때만 확정이다. 사유: `object_access_denied`(B 거부 관찰, 취약점 없음 아님) · `object_ownership_unverified`(A 소유를 대상 응답으로 확인
+  못함) · `object_ownership_contradicted` · `object_data_no_match` · `object_reflection_present` · `object_public_response` ·
+  `object_error_response` · `object_template_response` · `read_session_mixed` 등. HTTP 200만으로 확정하지 않는다. 판정 행은 선언 종류
+  `resource_type`, 모델 태그 `program-e3`로 저장하고 결과 요약은 §5와 같다(B 거부는 `insufficient/e3_access_denied`).
+- **분류(D4)**: `bola` + `direct_object_reference`(경로 `{id}` 조회), 출처는 '후속 검토가 실제로 비교한 종류'.
+- **화면**: 선택 카드 안내가 '소유자 칸을 선언한 종류면 기존 객체를 조회만 해서 비교'를 알린다. 선언 화면의 조회 칸에 '응답 속 소유자 칸
+  (선택)' 입력 하나와 종류 배지 '읽기 비교 대상(생성 요청 없음)'을 기존 입력 모양 그대로 더했다.
+
+### 4-2. 후속 검토 취소(R3)
+
+운영자는 고른 후보의 후속 검토를 기존 선택 검증 취소 API(`POST …/verifications/{id}/cancel`, 본문 `{}` — e3/v1에는 계획 판본이 없다.
+`plan_digest`를 보내면 원본 근거 digest와 같아야 한다)로 멈출 수 있다. 취소는 판정이 아니다: 후보는 취약 의심으로 남고, 다시 확인하려면 새로
+고른다.
+
+| 지금 상태 | 취소 처리 | 기록 |
+|---|---|---|
+| step 1 requested(조건 대기) | 관리 API가 요청 행을 잠근 채 바로 닫는다. 송신 없음. 조건을 기다리던 예약 작업도 준비 서비스에 끊으라고 보낸다(실패해도 저장이 먼저 닫혀 송신은 열리지 않는다) | step 2 `cancelled`·`user_cancelled`(관리 API 역할) |
+| step 2 running(실행 중) | 저장은 바꾸지 않고 준비 서비스에 `access_review_cancel`을 보낸다. 런타임은 운영자 취소로 표시하고 그 요청의 작업 문맥을 끊는다. 보내는 중이던 요청도 끊겨 결과 불명(`unknown`)으로 남고(E② 감사는 마감), 다시 보내지 않는다 | 실행 역할이 step 3 `cancelled`·`user_cancelled`(응답 상태 `cancelling`) |
+| 이미 취소로 끝남 | 같은 응답(멱등) | 새 사건 없음 |
+| 완료·실패·만료(취소 요청과 완료 기록이 엇갈린 경우 포함) | `409 verification_cancel_unavailable` | — |
+
+- 실행 시작(`StartAccessReviewExecution`)과 선택 대기 취소는 같은 요청 행 잠금으로 순서가 정해진다. 취소가 먼저면 step 2가 이미 있어 실행
+  결속을 남기지 못하고, 실행이 먼저면 실행 중 취소 경로를 탄다.
+- 서비스 종료·시간 상한 등 운영자 취소가 아닌 문맥 취소는 지금처럼 `execution_failed`(시간 상한은 `expired`)다. 재시작 복구는 취소된 선택을
+  다시 예약하지 않는다(최근 상태가 requested가 아님).
+- 저장이 running인데 현재 준비 서비스에 해당 작업이 없으면 취소 성공으로 응답하지 않는다. 재시작 복구가 이를 판정 없이 닫고 재송신하지 않는다.
+- 화면: e3/v1 카드의 조건 대기·실행 중 상태에 기존 '검증 취소' 버튼(같은 클래스·자리)을 둔다. 보고서는 '취약 의심 · 미재현(운영자가 후속
+  검토를 취소함)'과 사유 `user_cancelled`를 보인다.
+
+## 5. 기능 수준(BFLA) 후속 검토 — D1 읽기 전용 수직 비교
+
+사용자 결정 D1: 사용자가 고른 BFLA 후보 하나에 대해, 승인된 **읽기 전용** 기능의 관리자·일반 회원·비로그인 비교와 감사 기록만 허용한다.
+관리자 기능·상태 변경의 포괄 승인이 아니다. 같은 선택 표(`e3/v1`)·실행 결속·감독자·복구를 그대로 쓰고 다른 점만 적는다.
+
+- **선택**: 관리 API는 객체·기능 수준 접근통제 후보 모두 `e3/v1`을 받는다(`AccessReviewCandidate`). 그 밖은 `409 access_review_not_applicable`.
+- **준비 조건**(`functionReviewReadiness`, 정책 GET `missing`과 같은 판단): 승인된 대상, 유효 선언(신원 확인 경로), 관찰 요청이 GET이고 경로가 가린
+  조각 없는 틀과 같음(정확한 기능 하나, 아니면 `function_path_unsupported`), 정책 저널 답이 `admin_only`(`member_access=deny`)이고 운영자가
+  **조회 전용**이라고 진술(`read_only: true`, 없으면 `function_not_read_only`), 일반 회원 허용 답이면 `policy_not_admin_only`(비교 불필요), 지금 자격 판에
+  관리자로 진술된 계정(`admin_account_missing`)과 일반 회원으로 진술된 계정(`accounts_unconfirmed`)이 있음(D2, 자격 교체 시 진술 승계 없음 D5).
+  관리자는 이름순 첫 관리자, 일반 회원은 선언의 소유 계정이 회원이면 그것, 아니면 이름순 첫 회원이다. 쓰기 동의·리셋 게이트는 보지 않는다(쓰기 없음).
+  읽기 전용 여부를 HTTP 메서드 이름으로 추정하지 않는다: GET이어도 운영자 진술이 없으면 보내지 않는다.
+- **권한**(`issueFunctionReviewRun`, `productE3FunctionRules`): 새 E③ 목적 규칙은 동결 선언의 신원 GET과 고른 기능의 정확한 GET(`e3_function_read`) 둘뿐이다.
+  두 경로가 기존 Worker 승인 범위 안·운영자 제외 경로 밖이어야 하고(E②가 송신마다 다시 본다), 새 E③ 쓰기 규칙·쓰기 동의 표시는 없다.
+  실행의 모델 요청 예산은 0이며 확정 몫은 종류 하나 몫이다. 목적 규칙 발급 때 조회 전용·관리자 전용 정책과 선택 후보의 경로·메서드를 다시 검사한다.
+- **E② 송신**(`SendE3FunctionRead`): 관리자·일반 회원 문맥은 그 계정의 현재 C14 세션 하나만, 비로그인 문맥은 세션 없이 보낸다(본문·질의 없음).
+  응답은 2xx만 정상, JSON이 아니면 정상 판정 모름(공통 HTML 틀을 데이터로 보지 않음). 데이터 위치(`data_path`, 이 판은 본문 전체 `.`) 값이 비지 않으면
+  정본 JSON의 실행별 키 HMAC digest를 v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남기고 값 원문은 E² 밖으로 내보내지 않는다.
+  비로그인 사건은 계정 라벨·결속 참조가 비어 있다. 기존 목적의 저널 행 정본 바이트는 바뀌지 않는다(새 칸은 비면 빠짐).
+- **순서**(`e3contract.RunVertical`): 표식 등록(E② 결속 확인용, 요청에 넣지 않음) → 다시 로그인 → 관리자·일반 회원 신원 → 관리자 기능 조회 →
+  (관리자 정상·데이터 있음일 때만) 일반 회원 기능 조회 → (일반 회원이 정상으로 관리자와 같은 데이터를 받았을 때만) 비로그인 대조 → 일반 회원
+  신원 재확인(같은 주체면 세션 결속, 관리자 주체면 세션 섞임). 앞 단계가 판정에 쓸 수 없으면 뒤 요청을 보내지 않는다. 모든 관찰은 저널 봉인본과 대조한다.
+- **판정**: `oracle.EvaluateVertical`(bfla-oracle/v1). 확정은 정책 금지·읽기 전용·역할 진술·신원·세션 결속·관리자 데이터 digest 일치·비로그인 거부·
+  오류/틀 아님·감사 완료가 모두 있을 때만이다. HTTP 200만으로, 관리자 메뉴 노출만으로 확정하지 않는다. 판정 행은 `resource_type=function`,
+  `resource_ref=function:candidate-<id>`, 모델 태그 `program-e3`로 저장한다.
+- **결과 요약**: 확정 → `confirmed/e3_confirmed`, 정상 허용 → `negative/e3_allowed`, 일반 회원 접근 거부 관찰(제품 사유 없음) → `insufficient/e3_access_denied`
+  (취약점 없음 확정이 아님), 그 밖 → `insufficient/e3_undecidable`. 거부 뒤 일반 회원 신원을 다시 확인하지 못하면(세션 만료 등) 접근 거부로 적지 않는다.
+- **화면**: 같은 선택 카드에서 기능 후보도 '선택 검증 · 프로그램 확정'이고 안내 문구만 "관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교"다.
+  정책 상자의 기능 질문에 '이 기능은 조회만 해요' 확인 칸을 두고(기존 `ckline` 모양), 관리자만인데 조회 전용 진술만 빠졌으면 바로 다시 묻는다.
+
+## 6. 화면·보고서
+
+- 후보 상세의 기존 '선택 검증' 카드를 그대로 쓰고(클래스·배치 유지), 정책 확인 API가 객체·기능 접근통제 후보라고 하면 제목을
+  '선택 검증 · 프로그램 확정'으로, 버튼을 '이 후보 재현 검증'(`e3/v1`)으로 바꾼다. 상세 화면은 더 이상 정책 질문 상자를 먼저 띄우지 않는다:
+  선택 뒤 조건 대기(step 1) 동안에만 같은 카드 안에 '권한 정책 확인' 상자(관찰·질문·남은 것)와 '조건 다시 확인' 버튼을 보인다(같은 요청 키로
+  다시 보내면 새 이력 없이 관리 API가 다시 예약하고 준비 서비스가 조건을 다시 본다 — 계정 역할·선언을 고친 뒤 쓰는 길). 완료 판정은 '확정 · 프로그램(E③)'·
+  '정상 허용 · 프로그램(E③)'·'판단 불가 · 근거 부족' 딱지로, 모델 판정과 따로 센다. 조건 대기·실행 중에는 기존 '검증 취소' 버튼(§4-2)이 같은 자리에 보인다.
+- 보고서(D4 구현): 원본 보고서의 후보 항목 하나가 발견 하나다. 그 항목에 아래를 투영한다(작업대 선택 검증 칸·HTML·DOCX가 같은 문구).
+  - **분류**: 접근통제 후보마다 분류 하나(§6-1). 후속 실행을 열었으면 그 실행이 실제로 비교한 분류(출처 '후속 검토가 실제로 비교한 종류'),
+    아니면 후보 표기에서 유도한 분류(출처 '최초 후보 표기(미검증)'). 미검증 분류 이름은 '위반'을 단정하지 않게 '… 권한 위반 의심'으로
+    적는다(예: 'BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)'). 집계 열쇠는 유형 이름 그대로다.
+  - **상태**(지시 §27 표): 고르지 않음 → '취약 의심 · 미재현', 선택 뒤 대기·실행 → '검토 중', 완료 판정 → '확정 · 프로그램(E③)'·
+    '정상 허용 · 프로그램(E③)'·'판단 불가 · 근거 부족'(작업대 딱지와 같은 말), 운영자 취소(`user_cancelled`, §4-2) → '취약 의심 · 미재현(운영자가 후속 검토를 취소함)', 그 밖에 판정 없이 끝남(실패·취소·만료) → '판단 불가 · 후속 검토가 판정 없이
+    끝남(취약 의심 유지)'.
+  - **적용 정책**: 후속 실행을 열 때 실행 결속 행에 남긴 판(선택지·조회 전용·재사용·출처·확인자·시각). 진술일 뿐 송신 승인·확정이 아니다.
+  - **재현 송신**: 실행을 열었으면 '후속 작업 #N에서 새 실행으로 다시 확인'(저장 근거만으로 판정하지 않음, 요청·감사 근거는 그 작업의 E② 기록),
+    아니면 '새 재현 요청 없음'. **사유**는 고정 어휘 문구와 코드를 함께.
+  - **현재 판정**: 완료 판정을 그 항목의 현재 판정으로 투영한다(`confirmed` → 확정·검증 방법 `selected_access_review_e3`·위험도 미평가,
+    `negative` → 프로그램 부정, `insufficient` → 판단 불가). 최초 판정(`insufficient / selected_verification_required`)은 '최초 자동 검증'
+    칸에 따로 남고 저장값은 바꾸지 않는다. 모델 판정(`llm/v1`)과 따로 센다.
+  - **한 번만 센다**: 같은 발견은 원본 보고서의 이 항목으로만 센다. 후속 task 보고서는 'candidate-M의 후속 검토 — 판정은 원본 보고서에서
+    한 번만 집계, 이 수치는 근거 확인용'이라고 원본을 가리킨다. 후속 작업은 제품 준비 서비스만 만들므로 이 안내는 제품 보고서 결속이
+    있을 때만 찾는다(최소 보고서 역할의 조회 권한은 그대로).
+  - **이행점검**: `remediation_followup`에서 후속 `negative`는 그 후보의 정상 허용 판정이지 원래 조치의 수정 확인 근거가 아니다.
+    비교 가능한 새 관찰이 없으면 이행점검 발견 목록에서 빼고 원래 조치는 증거 부족으로 남긴다.
+
+### 6-1. 분류(D4) — `bola`·`bfla`, IDOR는 세부 표시
+
+| 코드 | 뜻 | 정하는 곳 |
+|---|---|---|
+| `bola` | 객체 수준 권한 위반(기본 유형) | 객체 수평 확정(후속 실행), 또는 후보 표기가 객체 수준 접근통제 |
+| `bola` + `direct_object_reference=true` | 그중 직접 객체 참조(IDOR) — **세부 표시, 따로 세지 않음** | 객체 수평 확정은 `{id}` 경로로 읽으므로 항상, 후보 표기는 'IDOR·직접 객체'라고 적었을 때 |
+| `bfla` | 기능 수준 권한 위반(IDOR 세부 표시 없음) | 기능 수직 비교(§5), 또는 후보 표기가 기능 수준 |
+
+- 저장: 후보 `vulnclass`·E③ 판정 저장은 그대로다. 후속 실행 결속 행(`diagnostic_candidate_access_review_executions`)에 `access_class`·
+  `direct_object_reference`와 적용 정책 요약(`policy_choice`·`policy_read_only`·`policy_reused`·`policy_origin`(`operator`|`declaration`)·
+  `policy_stated_by`·`policy_stated_at`)을 실행을 열 때 한 번 남긴다(트리거가 새 행에 `access_class`를 요구하고, 저장소 CHECK가
+  나머지 적용 칸의 누락·어긋난 조합을 거부 —
+  BFLA+IDOR, 객체 수준의 조회 전용 진술, 조회 전용 진술이 없는 BFLA, 분류와 다른 정책 선택지, 선언 출처인데 소유자 전용 아님,
+  `unknown` 정책). 이 칸이 생기기 전 시험 판의 행은 비어 있고,
+  보고서는 후보 표기 분류와 '적용 정책 기록 없음'으로 보인다.
+- 집계: 분류별 '후보 n건 · 프로그램 확정 m건'(원본 후보 하나 한 번). 제품 E③ 판정 행의 유형 집계도 자원 종류로 나눈다(`function` → BFLA,
+  그 밖 → BOLA·세부 IDOR).
+- 표준 대응(참고, 코드에 두지 않음): `bola` ↔ OWASP API Security Top 10 2023 API1(Broken Object Level Authorization), 세부 IDOR ↔
+  CWE-639(Authorization Bypass Through User-Controlled Key); `bfla` ↔ API5(Broken Function Level Authorization), CWE-285(Improper
+  Authorization). 범용 CWE·OWASP·CVSS 체계는 별도 작업이다.
+
+## 7. 열린 결정
+
+- R1: §4-1로 구현(선언 `read.owner_path` + `e3_object_read` + `bola-read-oracle/v1`). 남은 것: 쿼리 ID 조회(`read.id_query`) 종류,
+  경로 이스케이프가 필요한 객체 ID, 소유자 칸이 배열·중첩 목록인 응답.
+- R4: 기능 비교의 데이터 위치를 운영자가 좁힐지(지금은 본문 전체 digest — 시각·토큰처럼 매번 바뀌는 칸이 있으면 `function_data_no_match`로 판단 불가),
+  가변 조각·질의가 있는 기능 경로를 받을지.
+- R2: 후속 실행 시간·요청 상한(지금은 설치 회차 상한과 600초 중 짧은 쪽 + 원본 승인 범위 그대로의 E③ 몫 공식).
+- R3: §4-2로 구현(선택 대기·실행 중 취소). 남은 것: 취소 뒤 같은 요청 키로 다시 고르는 길(지금은 새 선택).
