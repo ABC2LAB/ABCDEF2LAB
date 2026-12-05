@@ -123,16 +123,6 @@ type formInput struct {
 	hasValue bool
 }
 
-// hasInput은 이름이 name인 입력 칸 가운데 종류가 kind를 만족하는 것이 있는지다.
-func (s Screen) hasInput(name string, kind func(string) bool) bool {
-	for _, in := range s.inputs[name] {
-		if kind(in.kind) {
-			return true
-		}
-	}
-	return false
-}
-
 // ParseScreen은 로그인 화면 응답을 읽는다. 2xx가 아니거나 HTML·JSON이 아니면 화면이 아니다(ReasonPrepUnavailable).
 func ParseScreen(resp Response) (Screen, Reason) {
 	if resp.Status < 200 || resp.Status > 299 {
