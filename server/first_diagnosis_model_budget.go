@@ -554,7 +554,7 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 		}
 	}
 	if reason := modelBudgetLimitReason(b.usage.Requests >= b.limits.ModelRequests,
-		reserveInput > b.limits.InputTokens-b.usage.InputTokens-b.inflightInput,
+		reserveInput > b.limits.InputTokens-uncachedInput(b.usage)-b.inflightInput,
 		int64(req.MaxTokens) > b.limits.OutputTokens-b.usage.OutputTokens-b.inflightOutput,
 		cost > b.limits.CostUSDMicros-b.usage.CostUSDMicros-b.inflightCost); reason != "" {
 		// 승인 예산이 다음 호출을 받을 만큼 남지 않았다. 막힘(불명·정책)과 달리 실행 실패가 아니라 마감 사유다. Worker가 이
@@ -616,6 +616,15 @@ func failedCallBounded(callErr error, externalBlocked bool) bool {
 	return true
 }
 
+// uncachedInput은 회차 입력 토큰 상한이 세는 입력이다: 정산한 입력에서 캐시 읽기 몫을 뺀 값.
+// 왜 캐시 읽기를 빼는가(2026-12-04 사용자 결정 뒤 민준 판단): 이 상한은 #323(d978293a, 11/08)이 OpenRouter 승인
+// manifest의 요청 수·출력·비용 상한과 함께 둔 사용량 예산이다. 캐시 읽기는 제공자가 앞 요청의 같은 앞부분을 다시 계산하지
+// 않은 입력이고, 그 청구는 비용 상한(max_cost_usd_micros)이 제공자가 보고한 실제 비용으로 이미 센다. 가중치(캐시 몫 × 비율)로
+// 남기면 제공자·날마다 다른 캐시 단가 비율을 상수로 박아 비용 상한을 한 번 더 근사하게 된다. 그래서 캐시 읽기는 빼고 비캐시
+// 입력만 센다(12/4 crAPI: 입력 1,986만 중 캐시 읽기가 93%라 비용 상한보다 먼저 20M 상한에 닿아 끝남).
+// 예약(진행 중 호출)은 캐시 몫을 미리 알 수 없어 지금처럼 요청 전체 크기로 잡는다.
+func uncachedInput(u diagnosisprep.ModelUsage) int64 { return u.InputTokens - u.CacheReadInputTokens }
+
 // reportedWithinReservation은 실패한 호출이 함께 보고한 사용량이 예약 안인지 본다. 보고 값이 예약보다 크면
 // 예약을 상한으로 쓴 근거(요청 크기·max_tokens)가 깨진 것이므로 예약량으로 정산하지 않고 막는다.
 // 보고 값이 없으면(0) 예약량으로 정산한다.
@@ -635,6 +644,7 @@ func (b *FirstDiagnosisModelBudget) addExternal(r llmpolicy.OpenRouterCallResult
 	}
 	if r.Succeeded {
 		s.InputTokens += r.InputTokens
+		s.CacheReadInputTokens += r.CacheReadInputTokens
 		s.OutputTokens += r.OutputTokens
 		s.CostMicros += r.CostMicros
 	}
@@ -652,6 +662,7 @@ func (b *FirstDiagnosisModelBudget) externalReconciled() bool {
 		now.ReservedOutputTokens-base.ReservedOutputTokens == sum.ReservedOutputTokens &&
 		now.ReservedCostMicros-base.ReservedCostMicros == sum.ReservedCostMicros &&
 		now.InputTokens-base.InputTokens == sum.InputTokens &&
+		now.CacheReadInputTokens-base.CacheReadInputTokens == sum.CacheReadInputTokens &&
 		now.OutputTokens-base.OutputTokens == sum.OutputTokens &&
 		now.CostMicros-base.CostMicros == sum.CostMicros
 }
@@ -677,7 +688,9 @@ func (b *FirstDiagnosisModelBudget) settle(call *firstDiagnosisModelCall, usage 
 	outputLimit := int(call.output)
 	known := callErr == nil && usage.InputTokens > 0 && usage.OutputTokens >= 0 &&
 		int64(usage.InputTokens) <= call.input && usage.OutputTokens <= outputLimit &&
-		usage.CacheReadTokens >= 0 && usage.CacheWriteTokens >= 0
+		usage.CacheReadTokens >= 0 && usage.CacheReadTokens <= usage.InputTokens && usage.CacheWriteTokens >= 0
+	// cached는 정산할 입력 가운데 캐시 읽기 몫이다. 외부 모델은 transport가 확인한 값, 로컬 모델은 SDK가 받은 값이다.
+	cached := int64(usage.CacheReadTokens)
 	unbilled := false
 	// reportedFailure는 SDK 쪽에서 실패했지만 transport가 정상 응답의 사용량을 확인한 호출이다(reported가 그 값).
 	reportedFailure := false
@@ -693,24 +706,28 @@ func (b *FirstDiagnosisModelBudget) settle(call *firstDiagnosisModelCall, usage 
 		unbilled = callErr != nil && !r.Succeeded && (!r.Reserved || r.NotBilled)
 		// 이 SDK 응답은 이 호출 칸에 남은 transport 결과(정상 응답 하나)와 정확히 같아야 한다. 다른 호출의 누적 값은
 		// 보지 않는다.
-		known = known && r.Succeeded && r.InputTokens == int64(usage.InputTokens) && r.OutputTokens == int64(usage.OutputTokens) && r.CostMicros >= 0 && r.CostMicros <= call.cost
+		known = known && r.Succeeded && r.InputTokens == int64(usage.InputTokens) && r.OutputTokens == int64(usage.OutputTokens) && r.CostMicros >= 0 && r.CostMicros <= call.cost &&
+			r.CacheReadInputTokens >= 0 && r.CacheReadInputTokens <= r.InputTokens
+		cached = r.CacheReadInputTokens
 		if known {
 			b.usage.CostUSDMicros += r.CostMicros
 		}
 		// 실패한 호출이라도 transport가 이 호출 칸의 정상 응답 사용량을 확인했고 예약 안이면 실제 사용량을 안다.
 		reportedFailure = callErr != nil && r.Succeeded && r.InputTokens >= 0 && r.InputTokens <= call.input &&
-			r.OutputTokens >= 0 && r.OutputTokens <= call.output && r.CostMicros >= 0 && r.CostMicros <= call.cost
+			r.CacheReadInputTokens >= 0 && r.CacheReadInputTokens <= r.InputTokens && r.OutputTokens >= 0 && r.OutputTokens <= call.output && r.CostMicros >= 0 && r.CostMicros <= call.cost
 		reported = r
 	}
 	switch {
 	case known:
 		b.usage.InputTokens += int64(usage.InputTokens)
+		b.usage.CacheReadInputTokens += cached
 		b.usage.OutputTokens += int64(usage.OutputTokens)
 	case reportedFailure && failedCallBounded(callErr, b.externalAccountingBlocked()):
 		// transport가 정상 응답의 사용량·비용을 확인했는데 SDK 쪽에서 실패한 호출(응답 해석·도구 호출 검사 실패 등)은
 		// 실제 사용량이 알려져 있다. 예약량이 아니라 그 값으로 정산한다(12/2 NodeGoat: 200 응답 두 건을 예약량으로 세어
 		// 약 $0.065를 더 셈 → 비용 상한에 그만큼 먼저 닿음). 호출 자체는 실패라 아래에서 예산 오류를 돌려준다.
 		b.usage.InputTokens += reported.InputTokens
+		b.usage.CacheReadInputTokens += reported.CacheReadInputTokens
 		b.usage.OutputTokens += reported.OutputTokens
 		b.usage.CostUSDMicros += reported.CostMicros
 	case unbilled && !b.externalAccountingBlocked() && usage == (llm.Usage{}):

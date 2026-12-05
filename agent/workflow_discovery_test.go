@@ -18,8 +18,12 @@ import (
 
 type discoveryCommandStore struct{}
 
-func (discoveryCommandStore) Create(context.Context, diagnosisflow.Record) error       { return nil }
-func (discoveryCommandStore) Save(context.Context, uint64, diagnosisflow.Record) error { return nil }
+func (discoveryCommandStore) Create(context.Context, diagnosisflow.Record, []diagnosisflow.LogEntry) error {
+	return nil
+}
+func (discoveryCommandStore) Save(context.Context, uint64, diagnosisflow.Record, []diagnosisflow.LogEntry) error {
+	return nil
+}
 func (discoveryCommandStore) Read(context.Context, string, string) (diagnosisflow.Record, error) {
 	return diagnosisflow.Record{}, diagnosisflow.ErrUnavailable
 }
