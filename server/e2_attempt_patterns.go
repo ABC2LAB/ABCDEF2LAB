@@ -43,16 +43,28 @@ type E2AttemptPatternRow struct {
 	ObservedPath   string `json:"observed_path,omitempty"`
 	PathWithheld   string `json:"path_withheld,omitempty"`
 	DisplayVersion int    `json:"display_version,omitempty"`
+	// RequestAuthContext·RequestAccountRef는 그 시도가 실은 자격의 종류(헤더 이름만 본 고정 값)와 계정 귀속(보호 계정의
+	// 비밀 아닌 판 참조, CandidateAccountRevision)이다. 진단 관찰과 같은 값이고(e2proxy.AttemptObservation), 전달을 시도하지
+	// 않았으면 없다. 계정 귀속이 없는 인증 문맥은 한 계정에 묶지 못한 것이다(계약 multi-account-authorization §3-1).
+	RequestAuthContext string `json:"request_auth_context,omitempty"`
+	RequestAccountRef  string `json:"request_account_ref,omitempty"`
 }
 
 // e2AttemptPatternLine은 시도 하나의 v3 행이다. 요청 URL을 만들지 못한 시도(escaped "")는 행을 남기지 않는다(경로를
 // 지어내지 않는다). protected가 참이면 원문 대신 사유만 남긴다. protected가 없으면 보호 값을 확인할 수 없으므로 원문을
 // 싣지 않는다.
-func e2AttemptPatternLine(r e2proxy.Receipt, escaped string, protected func(string) bool) ([]byte, bool) {
+func e2AttemptPatternLine(r e2proxy.Receipt, o e2proxy.AttemptObservation, protected func(string) bool) ([]byte, bool) {
+	escaped := o.EscapedPath
 	if escaped == "" || r.AttemptID == "" {
 		return nil, false
 	}
 	row := E2AttemptPatternRow{AttemptID: r.AttemptID, DisplayVersion: E2AttemptObservedDisplayVersion}
+	if r.ForwardAttempted && e2AttemptAuthContextValid(o.AuthContext) {
+		row.RequestAuthContext = o.AuthContext
+		if candidateAccountRevision.MatchString(o.AccountRef) {
+			row.RequestAccountRef = o.AccountRef
+		}
+	}
 	switch {
 	case len(escaped) > ObservedPathMaxBytes:
 		row.PathWithheld = E2PathWithheldTooLong
@@ -73,3 +85,12 @@ func e2AttemptPatternLine(r e2proxy.Receipt, escaped string, protected func(stri
 // E2ProtectedPathPlaceholder는 보호 값이 들어 있어 원문을 싣지 않은 시도의 화면 자리 표시다(pathmask.LongPath처럼
 // unavailable과 함께 간다). EscapedPath는 `{`를 %7B로 내므로 실제 경로와 겹치지 않는다.
 const E2ProtectedPathPlaceholder = "/{protected}"
+
+// e2AttemptAuthContextValid는 진단 관찰의 인증 문맥 값(e2proxy requestAuthContext)인지다. 다른 값은 싣지 않는다.
+func e2AttemptAuthContextValid(v string) bool {
+	switch v {
+	case "none", "authorization", "cookie", "authorization_and_cookie", "custom", "unknown":
+		return true
+	}
+	return false
+}

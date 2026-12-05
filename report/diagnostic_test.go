@@ -181,8 +181,14 @@ func TestPrepareDiagnosticValidatesProductConfirmation(t *testing.T) {
 	}
 	in := diagnosticFixture()
 	in.ProductConfirmed = []DiagnosticProductConfirmation{valid}
+	// 기능 수준 비교 판정 행(자원 종류 function)은 BFLA, 객체 수평 확정은 BOLA·세부 IDOR로 센다(D4, 한 행 한 분류).
+	function := valid
+	function.VerdictID, function.ResourceType = "8", ProductFunctionResourceType
+	in.ProductConfirmed = append(in.ProductConfirmed, function)
 	prepared, err := PrepareDiagnostic(in)
-	if err != nil || prepared.Confirmed != 4 || prepared.ByType["IDOR"] != 1 || prepared.ByType["제품 접근통제(IDOR)"] != 1 {
+	if err != nil || prepared.Confirmed != 5 || prepared.ByType["IDOR"] != 1 ||
+		prepared.ByType["제품 접근통제 BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"] != 1 ||
+		prepared.ByType["제품 접근통제 BFLA(기능 수준 권한 위반)"] != 1 {
 		t.Fatalf("일반·제품 판정의 집계가 다름: %+v, %v", prepared.ByType, err)
 	}
 }
