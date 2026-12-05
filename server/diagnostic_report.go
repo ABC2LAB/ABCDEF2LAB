@@ -536,10 +536,12 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			out.SourceFailures++
 			continue
 		}
-		// 단계 경로는 표시 전용이다(결속 해시는 위에서 일반화 맥락으로 이미 정해졌다). 실제 요청 경로 원문이 있으면 그것을 보인다.
+		// 단계 경로·관찰 글은 표시 전용이다(결속 해시는 위에서 일반화 맥락으로 이미 정해졌다). 실제 요청 대상 원문이 있으면
+		// 그것을 보이고, 관찰 글은 표시용 맥락 사본과 같은 규칙(ShownObservation)으로 보인다.
 		for j := range entry.Steps {
-			if path := source.ObservedPaths[entry.Steps[j].EvidenceRef]; path != "" {
-				entry.Steps[j].Path = path
+			if shown := source.ObservedPaths[entry.Steps[j].EvidenceRef]; shown.Path != "" {
+				entry.Steps[j].Path = shown.Path
+				entry.Steps[j].Observation = shown.ShownObservation(entry.Steps[j].Observation)
 			}
 		}
 		entry.StepsTruncated = source.Context.ObservationsTruncated

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/db"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -12,10 +11,59 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/remediation"
 )
+
+func TestDiagnosticObservedTargetPromptPreviewAndDownloads(t *testing.T) {
+	s, f, req := trafficEvidenceServer(t)
+	finding, err := s.m.pg.GetFinding(f.FindingID)
+	if err != nil || finding.TaskID == nil {
+		t.Fatal("fixture task missing", err)
+	}
+	task := *finding.TaskID
+	at := time.Now().UTC()
+	id := diagnosticServerCandidate(t, s, task, "completed",
+		e2proxy.HTTPObservation{Sequence: 1, AttemptRef: "sent", Method: "GET", Endpoint: "/api/{resource}", RequestTarget: "/api/orders/42?q=one&tag=<x>", ForwardAttempted: true, Decision: "allowed", ObservedAt: at},
+		e2proxy.HTTPObservation{Sequence: 2, AttemptRef: "denied", Method: "GET", Endpoint: "/api/{resource}", RequestTarget: "https://other.test/admin/42", Decision: "denied", ObservedAt: at})
+	entry := fmt.Sprintf("candidate-%d", id)
+	source, err := db.LoadDiagnosticRemediationSource(t.Context(), s.m.pg.DB, task, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.m.pg.SaveDiagnosticRemediation(t.Context(), task, entry, source.SourceDigest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/api/orders/42", "https://other.test/admin/42", `"sent":false`, "Actual request targets"} {
+		if !strings.Contains(record.Bundle.AIPrompt, want) {
+			t.Fatalf("프롬프트 원문 누락: %q", want)
+		}
+	}
+	base := fmt.Sprintf("/api/report/diagnostic?task=%d&audience=internal", task)
+	htmlReport := req("GET", base, "")
+	docxReport := req("GET", base+"&format=docx", "")
+	if htmlReport.Code != 200 || docxReport.Code != 200 ||
+		!strings.Contains(html.UnescapeString(htmlReport.Body.String()), record.Bundle.AIPrompt) ||
+		!strings.Contains(diagnosticWordText(t, wordParts(t, docxReport.Body.Bytes())["word/document.xml"]), record.Bundle.AIPrompt) {
+		t.Fatalf("보고서 프롬프트가 저장본과 다름: HTML=%d DOCX=%d", htmlReport.Code, docxReport.Code)
+	}
+	preview := req("GET", fmt.Sprintf("/api/report/diagnostic/remediation?task=%d&audience=internal", task), "")
+	if preview.Code != 200 || !strings.Contains(preview.Body.String(), record.Bundle.InputDigest) {
+		t.Fatal("미리보기에서 저장 조치 자료가 빠짐")
+	}
+	copy := req("GET", fmt.Sprintf("/api/report/diagnostic/remediation/prompt?task=%d&audience=internal&entry=%s&record=%d&digest=%s", task, entry, record.ID, record.Bundle.InputDigest), "")
+	var copied struct {
+		Prompt string `json:"ai_prompt"`
+	}
+	if copy.Code != 200 || json.Unmarshal(copy.Body.Bytes(), &copied) != nil || copied.Prompt != record.Bundle.AIPrompt {
+		t.Fatal("프롬프트 복사본이 저장본과 다름")
+	}
+}
 
 func TestProductVerdictRemediationRequiresVerifiedReportBinding(t *testing.T) {
 	s, recorded, _ := trafficEvidenceServer(t)

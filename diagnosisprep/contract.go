@@ -134,8 +134,11 @@ type Scope struct {
 }
 
 type ModelUsage struct {
-	Requests              int64 `json:"requests"`
-	InputTokens           int64 `json:"input_tokens"`
+	Requests    int64 `json:"requests"`
+	InputTokens int64 `json:"input_tokens"`
+	// CacheReadInputTokens는 InputTokens 가운데 제공자가 캐시에서 읽었다고 보고한 입력이다. 입력 토큰 상한(Budget.InputTokens)은
+	// InputTokens에서 이것을 뺀 입력만 센다(2026-12-04). 0이면 칸을 싣지 않는다.
+	CacheReadInputTokens  int64 `json:"cache_read_input_tokens,omitempty"`
 	OutputTokens          int64 `json:"output_tokens"`
 	ReservedInputTokens   int64 `json:"reserved_input_tokens"`
 	ReservedOutputTokens  int64 `json:"reserved_output_tokens"`
