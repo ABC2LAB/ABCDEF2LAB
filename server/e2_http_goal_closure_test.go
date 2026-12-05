@@ -315,3 +315,90 @@ func TestAbandonOpenGoalGuardsPostgres(t *testing.T) {
 		t.Fatalf("목표 요약 %+v", summary)
 	}
 }
+
+// 실행을 잡을 때 판정기에 잠김 알림을 건다: 실행 중 계정이 잠기면 계획 라운드를 기다리지 않고 바로 닫는다. 판정기가 런타임에
+// 들어오기 전에 잠긴 계정(앞 단계 기록 Seed)은 판정기를 받은 직후 한 번 더 보고 닫는다.
+func TestAcquireWiresGoalClosurePostgres(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal("configured PostgreSQL unavailable")
+	}
+	defer d.Close()
+	for _, lockBeforeStore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "lock after acquire", true: "locked before store"}[lockBeforeStore], func(t *testing.T) {
+			row, err := d.CreateTask("synthetic goal wiring", "synthetic", nil, 0, 300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = d.Exec("DELETE FROM tasks WHERE id=$1", row.ID)
+				_, _ = d.Exec("DELETE FROM explorations WHERE id=$1", row.ExplorationID)
+			})
+			store := d.Exploration(row.ExplorationID)
+			if got := agent.DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic", "", nil, store, row.ID, false, 0, nil, []agent.GoalSpec{
+				{VulnClass: agent.GoalClassIDOR, Text: "Test IDOR."}, {Text: "Test other types."}}); len(got) != 2 {
+				t.Fatalf("fixed goals %d", len(got))
+			}
+			intentID, err := store.AddIntent(map[string]any{"summary": "synthetic intent"}, 1, nil, "system")
+			if err != nil {
+				t.Fatal(err)
+			}
+			intent, err := store.GetNode(intentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tr *loginattempt.Tracker
+			runtime, _ := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) {
+				o.RunRequests = budgetFixtureRunRequests
+				o.Exploration = func(context.Context, *Task) (ExplorationCharge, error) { return ExplorationCharge{Known: true}, nil }
+				o.Acquire = func(_ context.Context, req E2HTTPRequest) (E2HTTPRunOptions, error) {
+					if lockBeforeStore {
+						// 판정기를 만들며 이어받은 기록으로 이미 잠겼다: 그 알림은 런타임에 판정기가 없을 때 나갔다.
+						tr = goalClosureTracker(t, nil)
+						lockAccount(t, tr, "alice", "alpha-pass-1")
+						lockAccount(t, tr, "bob", "bravo-pass-2")
+					} else {
+						tr = goalClosureTracker(t, req.OnAccountLocked)
+					}
+					return E2HTTPRunOptions{LoginAttempts: tr}, ErrE2HTTPHost
+				}
+			})
+			task := &Task{ID: strconv.FormatInt(row.ID, 10), ExpID: row.ExplorationID, Store: store, notify: make(chan struct{}, 1)}
+			if err := runtime.AdmitTask(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := runtime.PrepareWork(t.Context(), task, intent); !errors.Is(err, ErrE2HTTPHost) {
+				t.Fatalf("실행 획득 %v", err)
+			}
+			if !lockBeforeStore {
+				lockAccount(t, tr, "alice", "alpha-pass-1")
+				lockAccount(t, tr, "bob", "bravo-pass-2")
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				goals, err := store.ListByKind(db.KindGoal, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				states := map[string]string{}
+				for _, g := range goals {
+					states[goalVulnClassForTest(g.Payload)] = g.State
+				}
+				if states[agent.GoalClassIDOR] == db.GoalStateAbandoned {
+					if states[""] != "open" {
+						t.Fatalf("그 밖의 유형 목표 %s", states[""])
+					}
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("잠긴 계정의 IDOR 목표를 닫지 않음: %v", states)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+}
