@@ -1185,6 +1185,10 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id must be a fact or vulnerability node of this task or a directly linked task"), nil
 			}
+			// 프로그램이 이룰 수 없다고 닫은 목표(abandoned)는 다시 열지 않는다. 원본에는 abandoned를 만드는 곳이 없다.
+			if goalNode.State == db.GoalStateAbandoned {
+				return actool.Errorf(fmt.Sprintf("goal %d was closed as unresolved by the host (it cannot be tested in this run); it can't be proved", goal)), nil
+			}
 			if t.goalEvidence != nil {
 				if refusal := t.goalEvidence(goalVulnClass(goalNode.Payload)); refusal != "" {
 					return actool.Errorf(refusal), nil
@@ -1192,20 +1196,28 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
-			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
-			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
+			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
+			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
+			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
 			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
-				allMet := true
+				settled, abandoned := true, 0
 				for _, g := range goals {
-					if g.State != "met" {
-						allMet = false
+					if g.State == db.GoalStateAbandoned {
+						abandoned++
+					} else if g.State != "met" {
+						settled = false
 						break
 					}
 				}
-				if allMet {
+				if settled && abandoned == 0 {
 					t.GoalMet = true
 					t.Reason = fmt.Sprintf("목표 %d개가 모두 met 상태다(마지막 트리거: goal %d)", len(goals), goal)
 					return actool.Text(fmt.Sprintf("goal %d marked met; all goals of this task are met, and the task is automatically judged complete", goal)), nil
+				}
+				if settled {
+					t.GoalMet = true
+					t.Reason = fmt.Sprintf("목표 %d개가 모두 결론이 났다(달성 %d, 미결 %d, 마지막 트리거: goal %d)", len(goals), len(goals)-abandoned, abandoned, goal)
+					return actool.Text(fmt.Sprintf("goal %d marked met; every other goal of this task is met or was closed as unresolved by the host, and the task is automatically judged complete", goal)), nil
 				}
 			}
 			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil

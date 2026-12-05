@@ -1,0 +1,260 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/loginattempt"
+)
+
+// 인증 가능 계정 수로 이룰 수 없는 목표 유형을 고른다(계약 model-login-attempts §5-1): 2 미만이면 IDOR, 0이면서 승인 범위에
+// 쓰기 메서드가 없으면 접근통제. 세션을 얻었던 계정은 잠겨도 센다.
+func TestUnresolvableGoalClasses(t *testing.T) {
+	ever := loginattempt.AccountAvailability{Label: "a", EverAuthenticated: true, Locked: true}
+	open := loginattempt.AccountAvailability{Label: "b"}
+	locked := loginattempt.AccountAvailability{Label: "c", Locked: true}
+	for _, tc := range []struct {
+		name     string
+		accounts []loginattempt.AccountAvailability
+		write    bool
+		want     []string
+		count    int
+	}{
+		{"two not locked", []loginattempt.AccountAvailability{open, {Label: "d"}}, false, nil, 2},
+		{"one ever authenticated then locked, one open", []loginattempt.AccountAvailability{ever, open}, false, nil, 2},
+		{"one open, one locked", []loginattempt.AccountAvailability{open, locked}, false, []string{agent.GoalClassIDOR}, 1},
+		{"one ever authenticated, one locked", []loginattempt.AccountAvailability{ever, locked}, false, []string{agent.GoalClassIDOR}, 1},
+		{"both locked", []loginattempt.AccountAvailability{locked, {Label: "d", Locked: true}}, false, []string{agent.GoalClassIDOR, agent.GoalClassAccessControl}, 0},
+		{"both locked, writes approved", []loginattempt.AccountAvailability{locked, {Label: "d", Locked: true}}, true, []string{agent.GoalClassIDOR}, 0},
+		{"no accounts", nil, false, []string{agent.GoalClassIDOR, agent.GoalClassAccessControl}, 0},
+	} {
+		got, count := unresolvableGoalClasses(tc.accounts, tc.write)
+		if count != tc.count || len(got) != len(tc.want) {
+			t.Errorf("%s: got %v (%d) want %v (%d)", tc.name, got, count, tc.want, tc.count)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestE2HTTPWriteMethods(t *testing.T) {
+	for _, tc := range []struct {
+		methods []string
+		want    bool
+	}{{nil, false}, {[]string{"GET", "HEAD", "OPTIONS"}, false}, {[]string{"get"}, false}, {[]string{"GET", "POST"}, true}, {[]string{"put"}, true}, {[]string{"DELETE"}, true}, {[]string{"PATCH"}, true}} {
+		if got := e2HTTPWriteMethods(tc.methods); got != tc.want {
+			t.Errorf("%v: got %v", tc.methods, got)
+		}
+	}
+}
+
+// lockAccount는 판정기에서 등록 계정 하나를 연속 실패 상한까지 실패시킨다(세션 없이 잠김).
+func lockAccount(t *testing.T, tr *loginattempt.Tracker, username, password string) {
+	t.Helper()
+	for i := 0; i < 3; i++ {
+		req := loginattempt.Request{Method: "POST", Path: "/users/v1/login", ContentType: "application/json",
+			Body: []byte(`{"username":"` + username + `","password":"` + password + `"}`), Header: http.Header{}}
+		tr.Complete(tr.Prepare(req, true), "lock-"+username+strconv.Itoa(i), req, loginattempt.Response{Status: 401, Header: http.Header{}})
+	}
+}
+
+func goalClosureTracker(t *testing.T, onLocked func()) *loginattempt.Tracker {
+	t.Helper()
+	origin, _ := url.Parse("http://target.test:5000")
+	tr, err := loginattempt.New(loginattempt.Config{RunRef: "fixture-run", Stage: loginattempt.StageDiagnosis, Origin: origin,
+		Accounts:               []loginattempt.Account{{Label: "tester-a", Username: "alice", Password: "alpha-pass-1"}, {Label: "tester-b", Username: "bob", Password: "bravo-pass-2"}},
+		MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16, Now: time.Now, Sink: func(loginattempt.Row) {}, OnAccountLocked: onLocked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+// 실제 목표 저장소에서: 모델 직접 로그인 회차의 등록 계정이 잠기면 이룰 수 없는 목표만 abandoned + test_accounts_unavailable로
+// 닫고 엔진을 깨운다. 그 밖의 유형 목표·이미 달성한 목표는 그대로다. 같은 목표를 두 번 닫지 않는다. 목표 결론 요약(진단 로그
+// run_summary·보고서)은 달성·미결·열린 수와 미결 사유를 센다.
+func TestCloseUnresolvableGoalsPostgres(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal("configured PostgreSQL unavailable")
+	}
+	defer d.Close()
+	for _, tc := range []struct {
+		name       string
+		write      bool
+		wantClosed []string
+	}{
+		{"both locked, no writes", false, []string{agent.GoalClassIDOR, agent.GoalClassAccessControl}},
+		{"both locked, writes approved", true, []string{agent.GoalClassIDOR}},
+		{"one locked", false, nil}, // 아래에서 tester-b만 잠근다
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row, err := d.CreateTask("synthetic goal closure", "synthetic", nil, 0, 300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = d.Exec("DELETE FROM tasks WHERE id=$1", row.ID)
+				_, _ = d.Exec("DELETE FROM explorations WHERE id=$1", row.ExplorationID)
+			})
+			store := d.Exploration(row.ExplorationID)
+			if got := agent.DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic", "", nil, store, row.ID, false, 0, nil, []agent.GoalSpec{
+				{VulnClass: agent.GoalClassIDOR, Text: "Test IDOR."}, {VulnClass: agent.GoalClassAccessControl, Text: "Test access control."}, {Text: "Test other types."}}); len(got) != 3 {
+				t.Fatalf("fixed goals %d", len(got))
+			}
+			runtime, _ := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) { o.ModelWriteApproved = tc.write })
+			task := &Task{ID: strconv.FormatInt(row.ID, 10), ExpID: row.ExplorationID, Store: store, notify: make(chan struct{}, 1)}
+			if err := runtime.AdmitTask(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
+			rt := runtime.task
+			// 판정기가 없으면(host 로그인·실행 전) 아무것도 닫지 않는다.
+			if runtime.closeUnresolvableGoals(context.Background(), rt) {
+				t.Fatal("판정기 없이 목표를 닫음")
+			}
+			tr := goalClosureTracker(t, nil)
+			runtime.loginAttempts = tr
+			if runtime.closeUnresolvableGoals(context.Background(), rt) {
+				t.Fatal("잠긴 계정 없이 목표를 닫음")
+			}
+			lockAccount(t, tr, "bob", "bravo-pass-2")
+			if tc.name != "one locked" {
+				lockAccount(t, tr, "alice", "alpha-pass-1")
+			}
+			closedAny := runtime.closeUnresolvableGoals(context.Background(), rt)
+			want := map[string]bool{}
+			for _, c := range tc.wantClosed {
+				want[c] = true
+			}
+			if tc.name == "one locked" {
+				want[agent.GoalClassIDOR] = true // 인증 가능 1 < 2
+			}
+			if closedAny != (len(want) > 0) {
+				t.Fatalf("닫음 %v, 기대 %v", closedAny, want)
+			}
+			select {
+			case <-task.notify:
+			default:
+				t.Fatal("목표를 닫고 엔진을 깨우지 않음")
+			}
+			goals, err := store.ListByKind(db.KindGoal, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range goals {
+				class := goalVulnClassForTest(g.Payload)
+				wantState := "open"
+				if want[class] {
+					wantState = db.GoalStateAbandoned
+				}
+				if g.State != wantState {
+					t.Fatalf("%q 목표 %s, 기대 %s", class, g.State, wantState)
+				}
+				if wantState == db.GoalStateAbandoned && g.BlockedReason != "test_accounts_unavailable" {
+					t.Fatalf("%q 미결 사유 %q", class, g.BlockedReason)
+				}
+			}
+			if runtime.closeUnresolvableGoals(context.Background(), rt) {
+				t.Fatal("같은 목표를 두 번 닫음")
+			}
+			conclusions, err := readTaskGoalConclusions(context.Background(), d.DB, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			summary := goalLogSummary(conclusions)
+			if summary.Total != 3 || summary.Met != 0 || summary.Unresolved != len(want) || summary.Open != 3-len(want) || len(summary.UnresolvedGoals) != len(want) {
+				t.Fatalf("목표 요약 %+v", summary)
+			}
+			for _, u := range summary.UnresolvedGoals {
+				if u.Reason != "test_accounts_unavailable" || (u.Class != "idor" && u.Class != "access_control") {
+					t.Fatalf("미결 목표 %+v", u)
+				}
+			}
+			if r := reportGoals(conclusions); r == nil || r.Unresolved != len(want) || len(r.UnresolvedGoals) != len(want) {
+				t.Fatalf("보고서 목표 %+v", r)
+			}
+		})
+	}
+}
+
+// 이미 달성한 목표는 닫지 않고, 닫은 뒤 open 목표가 없으면 계획 준비가 이번 라운드를 계획하지 않는다(엔진의 목표 없음 분기가
+// 도는 의도를 기다렸다 작업을 끝낸다). 세션을 얻었던 계정은 잠겨도 센다.
+func TestPreparePlanningClosesUnresolvableGoalsPostgres(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal("configured PostgreSQL unavailable")
+	}
+	defer d.Close()
+	row, err := d.CreateTask("synthetic goal closure planning", "synthetic", nil, 0, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec("DELETE FROM tasks WHERE id=$1", row.ID)
+		_, _ = d.Exec("DELETE FROM explorations WHERE id=$1", row.ExplorationID)
+	})
+	store := d.Exploration(row.ExplorationID)
+	agent.DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic", "", nil, store, row.ID, false, 0, nil, []agent.GoalSpec{
+		{VulnClass: agent.GoalClassIDOR, Text: "Test IDOR."}, {VulnClass: agent.GoalClassAccessControl, Text: "Test access control."}, {Text: "Test other types."}})
+	goals, _ := store.ListByKind(db.KindGoal, 10)
+	var other int64
+	for _, g := range goals {
+		if goalVulnClassForTest(g.Payload) == "" {
+			other = g.ID
+		}
+	}
+	if err := store.SetNodeState(other, "met"); err != nil {
+		t.Fatal(err)
+	}
+	runtime, _ := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) { o.MaxPlannerRounds = 5 })
+	task := &Task{ID: strconv.FormatInt(row.ID, 10), ExpID: row.ExplorationID, Store: store, notify: make(chan struct{}, 1)}
+	if err := runtime.AdmitTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	tr := goalClosureTracker(t, nil)
+	runtime.loginAttempts = tr
+	lockAccount(t, tr, "bob", "bravo-pass-2")
+	// 인증 가능 1(alice는 안 잠김): IDOR만 닫히고 접근통제가 열려 있어 라운드는 계획한다.
+	if _, err := runtime.PreparePlanning(context.Background(), task); err != nil {
+		t.Fatalf("열린 목표가 남았는데 계획 라운드를 막음: %v", err)
+	}
+	lockAccount(t, tr, "alice", "alpha-pass-1")
+	if _, err := runtime.PreparePlanning(context.Background(), task); !errors.Is(err, ErrE2HTTPBusy) {
+		t.Fatalf("남은 목표를 다 닫은 뒤에도 계획함: %v", err)
+	}
+	if open, err := store.HasOpenGoal(); err != nil || open {
+		t.Fatalf("열린 목표 남음 %v %v", open, err)
+	}
+	if n, _ := store.GetNode(other); n.State != "met" {
+		t.Fatalf("달성한 목표가 바뀜: %s", n.State)
+	}
+}
+
+func goalVulnClassForTest(payload json.RawMessage) string {
+	var p struct {
+		VulnClass string `json:"vulnclass"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	return p.VulnClass
+}

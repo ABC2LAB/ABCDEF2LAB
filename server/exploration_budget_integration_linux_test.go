@@ -128,6 +128,10 @@ func firstDiagnosisSupervisorExplorationBudget(t *testing.T, manager *Manager, i
 			var event diagnosticlog.Event
 			if json.Unmarshal([]byte(line), &event) == nil && event.Component == "supervisor" && event.Event == "run_summary" {
 				summaryReasons = append(summaryReasons, event.Status+"/"+event.ReasonCode)
+				// 회차 요약은 목표를 읽어 결론 칸을 늘 싣는다(계약 model-login-attempts §5-1). 이 회차는 미결로 닫은 목표가 없다.
+				if g := event.Goals; g == nil || g.Unresolved != 0 || g.Met+g.Open != g.Total {
+					t.Fatalf("run_summary goals %+v", g)
+				}
 			}
 		}
 		if strings.Join(summaryReasons, ",") != "succeeded/request_limit" {
