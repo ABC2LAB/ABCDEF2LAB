@@ -41,6 +41,10 @@ type Controller struct {
 	nativePath string
 	// 문서별 <base href> 해석 결과. 초기 탐색 안에서만 쓰므로 저장하지 않는다.
 	documentBases map[string]documentBase
+	// ledger는 이 회차가 사건 원장에 남기는지다(New에서 한 번 정한다). pendingLog는 순번을 매겼지만 아직 저장하지 못한 원장
+	// 줄이다. 관찰 저장이 미뤄지면 다음 저장에 같이 들어가고(빠지지 않음), 저장에 성공해야 비운다(두 번 들어가지 않음).
+	ledger     bool
+	pendingLog []LogEntry
 }
 
 type documentBase struct {
@@ -63,6 +67,18 @@ func New(ctx context.Context, b Binding, store Store) (*Controller, error) {
 	path, ok := canonicalPath(u)
 	if !ok {
 		return nil, ErrDenied
+	}
+	c.ledger = true
+	if a, ok := store.(LogAvailability); ok {
+		available, err := a.LogAvailable(ctx)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		c.ledger = available
+	}
+	if !c.ledger {
+		// 기존 설치는 update.sh로 원장 표가 생기지 않는다. 원장 없이 지금처럼 돌고, 이력 조회는 부분 이력으로 답한다.
+		log.Print("[diagnosisflow] 사건 원장 표가 없어 최근 사건만 남깁니다(설치 이관 필요)")
 	}
 	c.addLocked("GET", path, "page", "start", path)
 	if err = c.saveLocked(ctx, true, "created", "", u.Path, 0); err != nil {
@@ -501,10 +517,15 @@ const maxObservationProjectionFailures = 3
 // saveLocked는 선택·모드·단계처럼 허용 판단에 쓰는 상태를 저장한다. 실패하면 메모리 상태와 저장 상태가
 // 어긋났을 수 있으므로 이후 허용을 모두 막는다.
 func (c *Controller) saveLocked(ctx context.Context, create bool, kind, method, path string, status int) error {
+	return c.saveRefLocked(ctx, create, kind, method, path, status, eventRef{})
+}
+
+// saveRefLocked는 saveLocked와 같고, 사건에 원래 관찰 참조(탐색 경계 기록)를 붙인다.
+func (c *Controller) saveRefLocked(ctx context.Context, create bool, kind, method, path string, status int, ref eventRef) error {
 	if c.poisoned {
 		return ErrProjection
 	}
-	if _, err := c.writeLocked(ctx, create, kind, method, path, status, eventRef{}); err != nil {
+	if _, err := c.writeLocked(ctx, create, kind, method, path, status, ref); err != nil {
 		c.poisonLocked()
 		return ErrProjection
 	}
@@ -544,9 +565,16 @@ func (c *Controller) writeLocked(ctx context.Context, create bool, kind, method,
 	c.record.Snapshot.Revision++
 	c.record.Snapshot.UpdatedAt = time.Now().UTC()
 	if kind != "" {
-		c.record.Snapshot.Events = append(c.record.Snapshot.Events, Event{At: c.record.Snapshot.UpdatedAt, Kind: kind, Method: method, Path: safePath(path), Status: status, CallRef: ref.call, AttemptID: ref.attempt})
-		if len(c.record.Snapshot.Events) > 32 {
-			c.record.Snapshot.Events = c.record.Snapshot.Events[len(c.record.Snapshot.Events)-32:]
+		event := Event{At: c.record.Snapshot.UpdatedAt, Kind: kind, Method: method, Path: safePath(path), Status: status, CallRef: ref.call, AttemptID: ref.attempt}
+		if c.ledger {
+			// 원장 줄은 아래 미리보기 자르기(32줄)·compactProjection(48KiB)보다 먼저 확보한다.
+			c.record.Snapshot.LogSeq++
+			event.Seq = c.record.Snapshot.LogSeq
+			c.pendingLog = append(c.pendingLog, LogEntry{Event: event, Stage: c.record.Snapshot.Stage, ExplorationSessionRef: ref.session, ExplorationSeq: ref.seq})
+		}
+		c.record.Snapshot.Events = append(c.record.Snapshot.Events, event)
+		if len(c.record.Snapshot.Events) > maxPreviewEvents {
+			c.record.Snapshot.Events = c.record.Snapshot.Events[len(c.record.Snapshot.Events)-maxPreviewEvents:]
 		}
 	}
 	counts := &c.record.Snapshot.Counts
@@ -563,10 +591,21 @@ func (c *Controller) writeLocked(ctx context.Context, create bool, kind, method,
 	}
 
 	c.record.Snapshot = compactProjection(c.record.Snapshot)
-	if create {
-		return old, c.store.Create(ctx, clone(c.record))
+	entries := make([]LogEntry, len(c.pendingLog))
+	for i, e := range c.pendingLog {
+		e.Revision = c.record.Snapshot.Revision
+		entries[i] = e
 	}
-	return old, c.store.Save(ctx, old, clone(c.record))
+	var err error
+	if create {
+		err = c.store.Create(ctx, clone(c.record), entries)
+	} else {
+		err = c.store.Save(ctx, old, clone(c.record), entries)
+	}
+	if err == nil {
+		c.pendingLog = nil
+	}
+	return old, err
 }
 
 func (c *Controller) poisonLocked() {
@@ -984,8 +1023,16 @@ func (c *Controller) After(ctx context.Context, v e2proxy.RequestView, r e2proxy
 	return c.saveObservationLocked(ctx, normalizedMethod(v.Method), path, boundedStatus(r.StatusCode), ref)
 }
 
-// eventRef는 흐름 Event에 붙이는 E② 호출·시도 식별자다(요청을 보낸 관찰에만).
-type eventRef struct{ call, attempt string }
+// eventRef는 흐름 Event에 붙이는 E② 호출·시도 식별자(요청을 보낸 관찰에만)와, 원장 줄에만 남기는 탐색 경계 관찰
+// 참조(세션·순번, 탐색 관찰에만)다.
+type eventRef struct {
+	call, attempt string
+	session       string
+	seq           uint64
+}
+
+// maxPreviewEvents는 공개 스냅숏의 최근 사건 미리보기 줄 수다. 전체 기록은 원장이다.
+const maxPreviewEvents = 32
 
 func statusText(n int) string { raw, _ := json.Marshal(n); return string(raw) }
 func (c *Controller) Close(ctx context.Context, stage string) error {

@@ -24,8 +24,12 @@ import (
 
 type workflowLoopStore struct{}
 
-func (workflowLoopStore) Create(context.Context, diagnosisflow.Record) error       { return nil }
-func (workflowLoopStore) Save(context.Context, uint64, diagnosisflow.Record) error { return nil }
+func (workflowLoopStore) Create(context.Context, diagnosisflow.Record, []diagnosisflow.LogEntry) error {
+	return nil
+}
+func (workflowLoopStore) Save(context.Context, uint64, diagnosisflow.Record, []diagnosisflow.LogEntry) error {
+	return nil
+}
 func (workflowLoopStore) Read(context.Context, string, string) (diagnosisflow.Record, error) {
 	return diagnosisflow.Record{}, diagnosisflow.ErrUnavailable
 }
