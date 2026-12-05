@@ -226,7 +226,8 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 		}
 		if !validPath(r.PathPrefix) || r.PathMatch != "" && r.PathMatch != "exact" || r.Purpose != "" && r.PathMatch != "" ||
 			r.StrictHeaders && (r.PathMatch != "exact" || r.Purpose != "" || len(r.Methods) != 1 || r.Methods[0] != "GET" && r.Methods[0] != "HEAD") ||
-			r.ExactQuery != "" && (r.PathMatch != "exact" || len(r.ExactQuery) > 512 || !validExactQuery(r.ExactQuery)) {
+			r.ExactQuery != "" && (r.PathMatch != "exact" && r.Purpose != PurposeE3FunctionRead || r.Purpose != "" && r.Purpose != PurposeE3FunctionRead ||
+				len(r.ExactQuery) > 512 || !validExactQuery(r.ExactQuery)) {
 			return nil, ErrConfig
 		}
 		m := map[string]bool{}
@@ -240,7 +241,7 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 			return nil, ErrConfig
 		}
 		// 쿼리 ID 키는 E③ 조회 목적 규칙에만 있다. 모델 규칙·다른 목적에 붙으면 뜻이 없는 칸이라 정책을 거부한다.
-		if r.IDQuery != "" && r.Purpose != PurposeE3Read {
+		if r.IDQuery != "" && r.Purpose != PurposeE3Read && r.Purpose != PurposeE3ObjectRead {
 			return nil, ErrConfig
 		}
 		if r.Purpose != "" {
@@ -253,9 +254,14 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 				if !m["POST"] || r.PathPrefix == "/" || strings.HasSuffix(r.PathPrefix, "/") {
 					return nil, ErrConfig
 				}
-			case PurposeE3Identity, PurposeE3Create, PurposeE3Read:
-				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read, r.IDQuery) ||
-					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read) && !m["GET"] ||
+			case PurposeE3Identity, PurposeE3Create, PurposeE3Read, PurposeE3FunctionRead, PurposeE3ObjectRead:
+				// 객체 조회(R1)는 쿼리 ID면 고정 경로+키, 경로 ID면 디코드한 정확 경로(공백 허용) 규칙이다.
+				pathOK := validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read, r.IDQuery)
+				if r.Purpose == PurposeE3ObjectRead {
+					pathOK = r.IDQuery != "" && validE3RulePath(r.PathPrefix, true, r.IDQuery) || r.IDQuery == "" && validE3ObjectPath(r.PathPrefix)
+				}
+				if !pathOK ||
+					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read || r.Purpose == PurposeE3FunctionRead || r.Purpose == PurposeE3ObjectRead) && !m["GET"] ||
 					r.Purpose == PurposeE3Create && !m["POST"] && !m["PUT"] {
 					return nil, ErrConfig
 				}
@@ -283,6 +289,23 @@ func supportedMethod(m string) bool {
 }
 func validPath(p string) bool {
 	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\\%\r\n") && !strings.Contains(p, "//") && path.Clean(p) == strings.TrimSuffix(p, "/") || p == "/"
+}
+
+// validE3ObjectPath는 경로 ID 객체 조회(R1)의 정확 규칙 경로다(디코드 모양). 조각 안 공백(U+0020)만 더 받고, 그 밖은 정확 목적
+// 규칙(validE3RulePath)과 같다: 쿼리·조각·%·\·제어 문자·{}·점 조각·빈 조각이 없다. 실제 송신은 정준 인코딩(%20) 경로다.
+func validE3ObjectPath(p string) bool {
+	if p == "" || strings.Contains(p, "  ") || strings.Contains(p, "/ ") || strings.Contains(p, " /") || strings.HasSuffix(p, " ") {
+		return false
+	}
+	if !validE3RulePath(strings.ReplaceAll(p, " ", "_"), false, "") {
+		return false
+	}
+	for _, segment := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // E③ 선언 경로와 같은 모양만 받는다. 조회 틀의 ID는 독립된 조각 하나다. 쿼리 ID 조회(idQuery)면 경로는 {id} 없는 고정
@@ -315,7 +338,10 @@ func validE3RulePath(p string, read bool, idQuery string) bool {
 // 쿼리가 붙은 채로 덮는 접두 규칙이어야 한다(정확 규칙은 가변 ID 쿼리를 덮지 못한다).
 func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 	prefix := program.PathPrefix
-	read := program.Purpose == PurposeE3Read
+	// 쿼리 ID 객체 조회(R1)도 표식 조회의 쿼리 ID 규칙처럼 쿼리가 붙은 고정 경로를 접두 규칙이 덮어야 한다.
+	// 쿼리가 있는 기능 조회(R4)도 쿼리가 붙은 고정 경로를 접두 규칙이 덮어야 한다.
+	read := program.Purpose == PurposeE3Read || program.Purpose == PurposeE3ObjectRead && program.IDQuery != "" ||
+		program.Purpose == PurposeE3FunctionRead && program.ExactQuery != ""
 	if read {
 		prefix, _, _ = strings.Cut(prefix, "/{id}")
 		if prefix == "" {
@@ -328,7 +354,7 @@ func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 			continue
 		}
 		scope := pathscope.Scope{Path: worker.PathPrefix, Mode: pathscope.Mode(worker.PathMatch)}
-		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "") {
+		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "" || program.ExactQuery != "") {
 			return true
 		}
 	}
@@ -1347,6 +1373,9 @@ func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compi
 		case r.IDQuery != "":
 			// 조각(#)이 있는 요청은 canonicalAuthority가 이미 거부한다.
 			pathOK = p == r.PathPrefix && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
+		case r.ExactQuery != "":
+			// 쿼리가 있는 기능 조회(R4)는 규칙의 정준 쿼리 원문 하나와 바이트가 같아야 한다.
+			pathOK = p == r.PathPrefix && req.URL.RawQuery == r.ExactQuery
 		case req.URL.RawQuery != "":
 			pathOK = false
 		case purpose == PurposeE3Read:
@@ -1587,10 +1616,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			// 로그인 판정을 관찰 기록보다 먼저 한다. 로그인 성공을 세운 요청도 그 계정으로 귀속된다(ResolveSentAccount).
 			finishLoginAttempt(loginTracker, loginPlan, loginReq, loginResp, rr)
 			// 판정 결과를 이 요청의 관찰에 실어 Worker 도구 결과로 돌려준다(계약 §6-4, 사용자 결정 2026-12-01).
-			c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
+			authContext, accountRef := c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
 			attempt := rr
 			attempt.Reason = r.Reason
-			c.observeAttemptPath(req, attempt)
+			c.observeAttemptPath(req, attempt, authContext, accountRef)
 			// 인증 준비는 진단 요청이 아니라 워크플로 요청 경계에 알리지 않는다(진단 쓰기 수와 따로 셈).
 			if purpose == "" && c.program != ProgramLoginContrast && c.e.cfg.RequestBoundary != nil && req != nil && req.URL != nil {
 				boundaryErr = c.e.cfg.RequestBoundary.After(context.WithoutCancel(ctx), RequestView{Method: req.Method, URL: req.URL.String(), BodyPresent: req.ContentLength != 0}, rr)

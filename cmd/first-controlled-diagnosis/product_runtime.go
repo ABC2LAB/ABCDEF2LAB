@@ -303,7 +303,7 @@ func accountsFromBinding(dir, suffix string) (productRunAccounts, string, error)
 		out.Login = &login
 	}
 	for _, a := range stored.Auth.Accounts {
-		out.Accounts = append(out.Accounts, productRunAccount{Label: a.Label, CredentialSHA256: a.Credential.SHA256})
+		out.Accounts = append(out.Accounts, productRunAccount{Label: a.Label, CredentialSHA256: a.Credential.SHA256, Role: a.Role, RoleRevision: a.RoleRevision, RoleReconfirmRequired: a.RoleReconfirmRequired})
 	}
 	digest, err := runAccountsDigest(out)
 	if err != nil || digest[:16] != suffix {
@@ -454,7 +454,8 @@ func (p *productRuntime) loadBinding(principal string, input diagnosisprep.Input
 			auth.RuleRef, auth.Login = "auth-login", &login
 		}
 		for _, a := range accounts.Accounts {
-			auth.Accounts = append(auth.Accounts, server.E2HTTPFileAuthAccount{Label: a.Label, Credential: server.E2HTTPFilePin{File: bindingCredentialName(rec.Target.ID, a.Label, a.CredentialSHA256), SHA256: a.CredentialSHA256}})
+			auth.Accounts = append(auth.Accounts, server.E2HTTPFileAuthAccount{Label: a.Label, Role: a.Role, RoleRevision: a.RoleRevision, RoleReconfirmRequired: a.RoleReconfirmRequired,
+				Credential: server.E2HTTPFilePin{File: bindingCredentialName(rec.Target.ID, a.Label, a.CredentialSHA256), SHA256: a.CredentialSHA256}})
 		}
 		policy.Auth = auth
 		// 결속한 시험 계정이 있으면 모델이 쓴 Authorization·Cookie를 승인 origin에 그대로 보낸다(C14 결정 4).
@@ -690,6 +691,20 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			} else {
 				control.Reason, err = e.backend.scheduleCandidateLLMExecution(ctx, r.Product.JobID, r.Product.CommandKey)
 			}
+		case "access_review_schedule":
+			// 사용자 선택형 접근통제 후속 검토(계약 selected-access-review §4). 준비 조건이 안 맞으면 송신 없이 대기로 남는다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleAccessReview(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
+		case server.AccessReviewCancelOperation:
+			// 후속 검토 취소(R3, 계약 selected-access-review §4-2). 관리 API가 저장을 먼저 닫거나(선택 대기) 실행 중임을 확인한 뒤 보낸다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.cancelAccessReview(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_llm_cancel":
 			if e.backend == nil {
 				err = errPreparation
@@ -797,6 +812,18 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 		case "account_register":
 			var a diagnosisprep.ProductAccount
 			a, err = p.targets.registerAccount(r.Principal, r.Product.TargetID, r.Product.Account.Label)
+			if err == nil {
+				control.Account = &a
+			}
+		case "account_role_set", "account_role_clear":
+			// 역할 진술은 자격·결속 사본을 바꾸지 않는다. 진행 중인 회차는 결속 때 동결한 역할을 쓰고, 확정 단계가 결속 뒤 바뀐
+			// 역할을 보면 그 비교를 끈다(계약 §2-1).
+			var a diagnosisprep.ProductAccount
+			if r.Product.Operation == "account_role_set" {
+				a, err = p.targets.setAccountRole(r.Principal, r.Product.TargetID, r.Product.Account.Label, r.Product.Account.Role)
+			} else {
+				a, err = p.targets.clearAccountRole(r.Principal, r.Product.TargetID, r.Product.Account.Label)
+			}
 			if err == nil {
 				control.Account = &a
 			}

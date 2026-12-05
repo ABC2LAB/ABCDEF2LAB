@@ -1,0 +1,40 @@
+# 소유 일회용 사용자 선택형 접근통제 후속 검토 종단 시험(작업 16 R1·R3·R4) 전용이다. compose.acceptance.yaml ·
+# compose.practice-vampi.yaml 뒤에 둔다. VAmPI 앞에 접근통제 앞단(vampi-access-front)을 두고 target-front가 그 앞단으로 넘긴다.
+# 앞단은 VAmPI 경로를 그대로 넘기고 쿼리 ID 별칭 · 배열 묶음 · 합성 관리자 조회 · 지연 제어만 더한다(제어 포트 5001, 값 없는 건수).
+# 합성 모델(vampi-bola-model)은 Worker 지침의 등록 계정 두 줄로 직접 로그인해 교차 계정 읽기마다 후보(bola · bfla)를 남긴다.
+# 자격은 제품에 등록한 계정에서만 오고 여기에는 앱 모양만 둔다(VAmPI 도서 · 신원 경로는 docs/evaluation/e3-vampi-acceptance.md §4).
+services:
+  access-front:
+    image: abc2lab-product-fixture:${PRODUCT_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/product/Dockerfile
+      target: acceptance-fixture
+      args:
+        VCS_REF: ${PRODUCT_SOURCE_SHA:?}
+    command: [-mode, vampi-access-front, -upstream, 'http://vampi:5000', -identity-path, /me,
+      -object-list-path, /books/v1, -object-list-items, Books, -object-list-id, book_title, -object-list-owner, user,
+      -object-path-template, '/books/v1/{id}', -object-id-field, book_title, -object-owner-field, owner,
+      -lookup-path, /books/v1/lookup, -lookup-key, title, -bundle-path-template, '/books/v1/bundle/{id}', -bundle-items, items,
+      -admin-path, /admin/v1/report, -admin-query, scope=all]
+    depends_on:
+      vampi: {condition: service_started}
+    networks:
+      target: {ipv4_address: 172.31.253.24}
+      fixture-control: {}
+    ports: ['127.0.0.1:${PRODUCT_ACCESS_FRONT_PORT:-49786}:5001']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  target-front:
+    command: [-mode, target, -upstream, 'http://access-front:5000']
+    depends_on: !override
+      fixture-init: {condition: service_completed_successfully}
+      access-front: {condition: service_started}
+  synthetic-model:
+    command: [-mode, vampi-bola-model, -target, 'https://vampi.test:9443', -login-path, /users/v1/login, -identity-path, /me,
+      -username-field, username, -password-field, password, -token-field, auth_token, -session-header, Authorization, -session-prefix, 'Bearer ',
+      -object-list-path, /books/v1, -object-list-items, Books, -object-list-id, book_title, -object-list-owner, user,
+      -object-path-template, '/books/v1/{id}', -object-id-field, book_title, -object-owner-field, owner,
+      -lookup-path, /books/v1/lookup, -lookup-key, title, -bundle-path-template, '/books/v1/bundle/{id}', -bundle-items, items,
+      -admin-path, /admin/v1/report, -admin-query, scope=all]

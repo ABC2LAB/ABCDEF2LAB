@@ -494,6 +494,9 @@ func TestProductDeclarationDirectorySyncsParent(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(path, "declarations")); err != nil {
 			t.Errorf("선언 디렉터리 전에 부모를 동기화함: %v", err)
 		}
+		if _, err := os.Stat(filepath.Join(path, "access-policies")); err != nil {
+			t.Errorf("정책 확인 디렉터리 전에 부모를 동기화함: %v", err)
+		}
 		synced = append(synced, path)
 		return original(path)
 	}
