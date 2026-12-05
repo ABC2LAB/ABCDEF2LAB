@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
+
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async () => {
   const real = await vi.importActual<typeof import("@/lib/diagnosis/api")>("@/lib/diagnosis/api");
@@ -11,6 +15,9 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { AccessPolicyShapeError, parseCandidateAccessPolicy } from "../live/accessPolicy";
 import { AccessPolicyBox } from "../views/live/AccessPolicyBox";
+import s from "../workbench.module.css";
+
+const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8");
 
 const api = vi.mocked(apiFetch);
 afterEach(() => {
@@ -295,6 +302,20 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     );
     expect(api).toHaveBeenCalledTimes(2);
     expect(box.textContent).not.toMatch(/확정됨|취약점 있음/);
+  });
+
+  it("답 버튼은 노란 칸 안의 버튼 줄에 있고, 좁은 칸에서 긴 답이 상자 밖으로 나가지 않게 줄을 바꾼다(작업 16 화면 확인)", async () => {
+    api.mockResolvedValueOnce(needed() as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    const answer = within(box).getByRole("button", { name: "소유자만 볼 수 있어요" });
+    expect(answer.closest(`.${s.acts}`)?.closest(`.${s.brr}`)).toBe(box);
+    // jsdom 은 배치를 재지 않아 규칙으로 본다: 한 줄 고정(.btn)을 이 칸에서만 풀고 버튼 폭을 칸 안으로 묶는다
+    const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".brr .acts .btn");
+    expect(rule?.[2]).toMatch(/white-space:\s*normal/);
+    expect(rule?.[2]).toMatch(/max-width:\s*100%/);
+    expect(rule?.[2]).toMatch(/height:\s*auto/);
   });
 
   it("정책 바꾸기는 지금 정책 id 를 supersedes 로 싣는다", async () => {
