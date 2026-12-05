@@ -134,6 +134,10 @@ func productTargetsHTTP(w http.ResponseWriter, r *http.Request, owner string, en
 //	POST /api/product/targets/{id}/accounts                   {"label": "..."} 등록
 //	PUT  /api/product/targets/{id}/accounts/{label}/credential {"username","password"} 자격 등록(값은 응답·목록에 없음)
 //	DELETE /api/product/targets/{id}/accounts/{label}/credential (본문 없음 또는 {}) 그 계정만 자격 철회(결속 사본도 지움)
+//	PUT  /api/product/targets/{id}/accounts/{label}/role       {"role":"member"|"admin"} 운영자 역할 진술
+//	DELETE /api/product/targets/{id}/accounts/{label}/role     (본문 없음 또는 {}) 역할 진술 철회
+//
+// 역할은 운영자 진술이다(docs/contracts/multi-account-authorization.md §2). 라벨·아이디로 추론하지 않고, 전송 권한을 늘리지 않는다.
 //
 // 계정 분류 폐지(사용자 결정 2026-11-26, docs/contracts/model-login-attempts.md §0): 시험 계정 표시(mark-test)·해제(unmark)
 // 경로는 없앴다(404). 프로그램은 계정을 분류하지 않고, 자격이 저장된 등록 계정을 회차에 결속한다.
@@ -177,6 +181,26 @@ func productAccountRequest(w http.ResponseWriter, r *http.Request, parts []strin
 			return false
 		}
 		request.Operation = "account_credential_clear"
+		request.Account = &diagnosisprep.AccountRequest{Label: parts[2]}
+		return true
+	case len(parts) == 4 && r.Method == "PUT" && parts[3] == "role":
+		var body struct {
+			Role string `json:"role"`
+		}
+		if !diagnosisprep.ValidAccountLabel(parts[2]) || !productAccountBody(w, r, &body) || !diagnosisprep.ValidAccountRole(body.Role) {
+			writeJSON(w, 400, map[string]string{"error": "invalid_account_role"})
+			return false
+		}
+		request.Operation = "account_role_set"
+		request.Account = &diagnosisprep.AccountRequest{Label: parts[2], Role: body.Role}
+		return true
+	case len(parts) == 4 && r.Method == "DELETE" && parts[3] == "role":
+		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 128))
+		if !diagnosisprep.ValidAccountLabel(parts[2]) || e != nil || len(raw) > 0 && string(raw) != "{}" {
+			writeJSON(w, 400, map[string]string{"error": "invalid_account_request"})
+			return false
+		}
+		request.Operation = "account_role_clear"
 		request.Account = &diagnosisprep.AccountRequest{Label: parts[2]}
 		return true
 	}

@@ -29,7 +29,24 @@ export type TargetAccount = {
    * 화면은 '아직 없음'. 닫힌 칸 · 값 목록 밖이면 "invalid"(받지 않음, 화면은 '확인 못 함'). 값(아이디 · 비밀번호 · 세션)은 없다.
    */
   loginMethod: TargetLoginMethod | "invalid" | null;
+  /**
+   * 운영자가 진술한 대상 서비스 역할(서버 role, 계약 multi-account-authorization §2). 진술이 없거나 형식 밖이면 null.
+   * JinDo 제품 관리자와 상관없고, 역할은 전송 권한을 늘리지 않는다.
+   */
+  role: AccountRole | null;
+  /**
+   * 역할을 진술한 뒤 자격이 바뀌어 다시 확인해야 하는가(서버 role_reconfirm_required, §2-1). 참이면 role 은 null 이고
+   * previousRole 이 무효가 된 진술 값이다(다시 물을 때 보여 주는 용도).
+   */
+  roleReconfirmRequired: boolean;
+  previousRole: AccountRole | null;
 };
+
+/** 계정 역할 진술 값(서버 diagnosisprep.AccountRoleMember · AccountRoleAdmin) */
+export type AccountRole = "member" | "admin";
+const ACCOUNT_ROLES: readonly string[] = ["member", "admin"];
+const accountRole = (v: unknown): AccountRole | null =>
+  typeof v === "string" && ACCOUNT_ROLES.includes(v) ? (v as AccountRole) : null;
 
 /** 배운 로그인 방법 상태(§6-1-1): 쓸 수 있는 방법 없음 · 배움 · 검증됨 */
 export type TargetLoginMethodState = "none" | "learned" | "verified";
@@ -307,9 +324,23 @@ export async function getAccounts(target: ProductTargetRef | null): Promise<Targ
       credentialConfigured: a.credential_configured === true,
       registeredAt: Number.isFinite(registeredAt) ? registeredAt : null,
       loginMethod: parseLoginMethod(a.login_method),
+      // 재확인 필요는 진술이 없을 때만 받는다(서버 응답 검증과 같은 짝). 어긋나면 둘 다 모름으로 둔다.
+      ...accountRoleState(a),
     });
   }
   return { accounts };
+}
+
+/** 응답 한 행의 역할 칸들. 짝이 어긋나면(진술 + 재확인, 재확인인데 이전 값 없음) 역할을 모르는 것으로 둔다. */
+function accountRoleState(
+  a: Record<string, unknown>,
+): Pick<TargetAccount, "role" | "roleReconfirmRequired" | "previousRole"> {
+  const role = accountRole(a.role);
+  const reconfirm = a.role_reconfirm_required === true;
+  const previous = accountRole(a.previous_role);
+  if (reconfirm && (role !== null || previous === null))
+    return { role: null, roleReconfirmRequired: false, previousRole: null };
+  return { role, roleReconfirmRequired: reconfirm, previousRole: reconfirm ? previous : null };
 }
 
 // ---------- 실 API (쓰기) ----------
@@ -567,6 +598,27 @@ export async function clearAccountCredential(targetId: string, label: string): P
 }
 
 /**
+ * 계정 역할 진술(PUT …/accounts/{label}/role, 계약 multi-account-authorization §2). role 이 null 이면 진술 철회(DELETE).
+ * 역할은 지금 저장된 자격의 신원에 대한 진술이라 자격이 없으면 서버가 409 account_credential_required 로 거절한다.
+ * 응답의 역할이 보낸 값과 같을 때만 반영됨으로 본다.
+ */
+export async function setAccountRole(targetId: string, label: string, role: AccountRole | null): Promise<boolean> {
+  if (!ACCOUNT_LABEL.test(label)) throw new Error("invalid_account_label");
+  if (role !== null && !ACCOUNT_ROLES.includes(role)) throw new Error("invalid_account_role");
+  const res = await apiFetch<unknown>(`${accountsBase(targetId)}/${encodeURIComponent(label)}/role`, {
+    method: role === null ? "DELETE" : "PUT",
+    ...(role === null ? {} : { body: JSON.stringify({ role }) }),
+    redirect: "error",
+  });
+  if (!isObj(res) || !isObj(res.account)) return false;
+  const got = accountRoleState(res.account);
+  return role === null ? got.role === null && !got.roleReconfirmRequired : got.role === role;
+}
+
+/** 역할 표시 글(화면) */
+export const ACCOUNT_ROLE_TEXT: Record<AccountRole, string> = { member: "일반 사용자", admin: "관리자" };
+
+/**
  * 계정·로그인 쓰기 실패 → 한국어 문구. 서버 사유 코드(오류 본문 error)는 값 없는 고정 코드다(product_targets_http.go).
  * 모르는 코드는 일반 문구에 코드만 붙인다(코드 모양이 아니면 붙이지 않는다).
  */
@@ -587,6 +639,9 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   authentication_changed: "로그인 세션이 바뀌었습니다. 다시 로그인한 뒤 시도하세요.",
   invalid_login_response: "서버 응답 형식이 맞지 않아 결과를 확인하지 못했습니다. 목록을 다시 읽으세요.",
   credential_not_cleared: "서버가 자격 철회를 확인하지 못했습니다. 목록을 다시 읽어 '자격 없음'인지 확인하세요.",
+  invalid_account_role: "역할은 일반 사용자 · 관리자 중 하나만 고를 수 있습니다.",
+  account_credential_required: "역할은 자격(아이디 · 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
+  role_not_confirmed: "서버가 역할 저장을 확인하지 못했습니다. 목록을 다시 읽어 역할 표시를 확인하세요.",
   credential_not_confirmed:
     "서버가 자격 등록을 확인하지 못했습니다. 목록의 '자격 등록됨' 표시를 확인하고 다시 입력하세요.",
 };

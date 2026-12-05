@@ -24,6 +24,8 @@ import {
   looksLikeSecretName,
   normalizeDraft,
   parseDeclarationResponse,
+  readComparable,
+  readOnlyType,
   rejectedFieldOf,
   roleReadiness,
   saveDeclaration,
@@ -851,5 +853,81 @@ describe("조회 쿼리 ID id_query", () => {
 
   it("서버 칸 이름 read.id_query를 화면 칸으로 옮긴다", () => {
     expect(draftFieldOf("types[0].read.id_query")).toBe("types.0.read.idQuery");
+  });
+});
+
+// 읽기 기반 수평 확정(R1): 소유자 칸(read.owner_path)을 선언하면 생성 요청 없이 조회만 하는 종류로도 둘 수 있다.
+const readOnly = (): TypeDraft => ({
+  type: "order",
+  sharing: "owner_only",
+  ownerOnlyFields: ["address", "phone"],
+  create: emptyCreate(),
+  read: { ...emptyRead(), pathTemplate: "/api/orders/{id}", ownerPath: "UserId" },
+});
+const storedOrder = {
+  type: "order",
+  sharing: "owner_only",
+  owner_only_fields: ["address", "phone"],
+  create: { path: "", method: "", body_kind: "", body_template: "", marker_field: "", id_path: "" },
+  read: { path_template: "/api/orders/{id}", data_path: ".", owner_path: "UserId" },
+};
+
+describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-1)", () => {
+  it("소유자 칸이 있으면 생성 칸 없이 통과하고, 표식 시험이 아니라 읽기 비교 대상이다", () => {
+    const d = edit((x) => x.types.push(readOnly()));
+    expect(validateDraft(d)).toEqual([]);
+    const t = readOnly();
+    expect([readOnlyType(t), readComparable(t), confirmable(t)]).toEqual([true, true, false]);
+  });
+
+  it("소유자 칸이 없거나 소유자 전용 필드와 겹치면 받지 않는다", () => {
+    const noOwner = edit((x) => x.types.push({ ...readOnly(), read: { ...readOnly().read, ownerPath: "" } }));
+    expect(fields(noOwner)).toContain("types.3.create.markerField");
+    const overlap = edit((x) =>
+      x.types.push({ ...readOnly(), read: { ...readOnly().read, ownerPath: "address.city" } }),
+    );
+    expect(fields(overlap)).toContain("types.3.read.ownerPath");
+    const badName = edit((x) => x.types.push({ ...readOnly(), read: { ...readOnly().read, ownerPath: "user id" } }));
+    expect(fields(badName)).toContain("types.3.read.ownerPath");
+  });
+
+  it("저장 요청은 생성 칸을 빈 값으로, 소유자 칸은 있을 때만 보낸다", () => {
+    const body = toRequestBody(
+      edit((x) => x.types.push(readOnly())),
+      3,
+    ) as {
+      declaration: { types: Array<{ type: string; create?: Record<string, string>; read?: Record<string, string> }> };
+    };
+    const order = body.declaration.types.find((t) => t.type === "order");
+    expect(order?.create).toEqual({
+      path: "",
+      method: "",
+      body_kind: "",
+      body_template: "",
+      marker_field: "",
+      id_path: "",
+    });
+    expect(order?.read).toEqual({ path_template: "/api/orders/{id}", data_path: ".", owner_path: "UserId" });
+    const note = body.declaration.types.find((t) => t.type === "note");
+    expect(note?.read && "owner_path" in note.read).toBe(false);
+  });
+
+  it("저장본의 읽기 전용 종류를 읽고, 빈 소유자 칸 · 소유자 칸 없는 빈 생성 칸은 계약 밖이다", () => {
+    const withOrder = storedJson();
+    // 종류는 이름순이다(note · order · post)
+    (withOrder.types as unknown[]).splice(1, 0, storedOrder);
+    const load = parseDeclarationResponse(activeRes(withOrder), "target-1");
+    expect(load.state).toBe("current");
+    const order = load.state === "current" ? load.declaration.types.find((t) => t.type === "order") : undefined;
+    expect(order && readOnlyType(order)).toBe(true);
+    expect(order?.read.ownerPath).toBe("UserId");
+    for (const read of [
+      { ...storedOrder.read, owner_path: "" },
+      { path_template: "/api/orders/{id}", data_path: "." },
+    ]) {
+      const bad = storedJson();
+      (bad.types as unknown[]).splice(1, 0, { ...storedOrder, read });
+      expect(parseDeclarationResponse(activeRes(bad), "target-1").state).toBe("invalid");
+    }
   });
 });

@@ -32,8 +32,9 @@
 | `target_ref`·`target_approval_revision` | 선언이 붙은 대상과 승인 판. 다시 승인하면 무효 |
 | `declared_by`·`declared_at` | 누가·언제(감사) |
 | `identity{path, subject_id_path}` | 신원 확인 GET. 대상마다 하나(결정 §5.1이 대상 단위로 확인하므로) |
-| `types[]` | 자원 종류마다 `type`·`sharing`·`owner_only_fields`·`create{path, method(POST·PUT), body_kind(json·form), body_template, marker_field, id_path 또는 id_field}`·`read{path_template, id_query?, data_path, status_path?, normal_value?}` |
+| `types[]` | 자원 종류마다 `type`·`sharing`·`owner_only_fields`·`create{path, method(POST·PUT), body_kind(json·form), body_template, marker_field, id_path 또는 id_field}`·`read{path_template, id_query?, data_path, status_path?, normal_value?, owner_path?}` |
 | `owner_account_label`·`cross_account_label`·`accounts_same_privilege` | 확정 단계 계정 역할(선택, 2026-11-19 사용자 결정). 소유·생성 시험 계정(A), 교차 조회 시험 계정(B), 두 계정이 같은 권한 등급이라는 운영자 확인. §4 |
+| `read.owner_path` | 읽기 기반 수평 확정(R1)의 선택 칸. 조회 응답(데이터 위치 기준)에서 그 객체 소유자의 신원 값(신원 확인 응답 `subject_id_path`와 같은 값)이 있는 칸이다. 운영자가 선언하고 프로그램이 추측하지 않는다. 소유자 전용 칸과 같거나 위·아래 칸이면 거부한다. 이 칸이 있는 owner_only 종류는 `create`를 모두 비운 **읽기 전용 종류**로도 선언할 수 있다(표식 확정 대상 아님, 조회 틀만 승인 범위 검사). 없으면 정본 바이트가 칸을 넣기 전과 같다. [selected-access-review](selected-access-review.md) §4-1 |
 | `read.id_query` | 조회 ID를 쿼리 칸으로 넣는 선택 칸(키 이름 `[A-Za-z0-9_.-]{1,64}`). 있으면 `read.path_template`은 `{id}` 없는 고정 경로이고 조회는 `<path_template>?<id_query>=<QueryEscape(id)>` 한 모양뿐이다. 없으면 정본 바이트가 칸을 넣기 전과 같다. [결정안](e3-read-query-id-decision.md) §3 |
 
 - `owner_only`이고 `marker_field`가 `owner_only_fields`에 있는 종류만 시험한다. `shared` 종류는 요청 칸을 두지 않고, 확정 단계는 요청도 판정 행도 만들지 않고 `skipped`로 보인다. 판정 값은 오라클만 만들기 때문에, 사유만으로 UNDECIDABLE 행을 꾸미지 않는다.

@@ -500,6 +500,8 @@ func TestEventCheck(t *testing.T) {
 		"scope":                   {read, func(e *e3v3.Event) { e.Scope.PolicyRef = "" }, "scope"},
 		"e3_binding_policy":       {read, func(e *e3v3.Event) { e.E3.Policy.DigestSHA256 = "short" }, "e3_binding"},
 		"read_create_ref":         {read, func(e *e3v3.Event) { e.CreateRef.Sequence = 0 }, "read_fields"},
+		"read_function_ref":       {read, func(e *e3v3.Event) { e.FunctionRef = "candidate-42" }, "function_fields"},
+		"denied_function_digest":  {denied, func(e *e3v3.Event) { e.DataDigest = strings.Repeat("a", 64) }, "function_fields"},
 		"identity_resource_type":  {read, func(e *e3v3.Event) { e.Program = e3contract.PurposeIdentity }, "identity_fields"},
 		"create_with_create_ref":  {read, func(e *e3v3.Event) { e.Program = e3contract.PurposeCreate }, "create_fields"},
 		"intent_as_last":          {read, func(e *e3v3.Event) { e.Stage = e3v3.StageIntent }, "intent_without_result"},
@@ -708,4 +710,97 @@ func (d *willDeadline) expire() {
 		d.expired.Store(true)
 		close(d.done)
 	})
+}
+
+// 수직 비교(BFLA D1)도 v3 어댑터·저널 대조를 그대로 거친다: 기능 조회 이벤트의 기능 참조·데이터 digest가 관찰로 옮겨지고, 세션
+// 없음 문맥은 계정 결속 참조 없이 받는다. 저널과 다른 관찰·결속 참조가 붙은 세션 없음 이벤트는 진위 실패다.
+func TestAdapterVerticalThroughJournal(t *testing.T) {
+	decl := declaration()
+	src, err := e3contract.Freeze(decl, frozenRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRun := func(t *testing.T, edit func(*v3fake.E2)) (e3contract.RunResult, *v3fake.E2) {
+		t.Helper()
+		target := e3fake.New()
+		target.Behaviors[key(e3contract.PurposeIdentity, e3contract.RolePrivileged, "")] = e3fake.Behavior{SubjectID: "user-admin"}
+		target.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{SubjectID: "user-a"}
+		target.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RolePrivileged, "")] = e3fake.Behavior{Data: "all-users"}
+		target.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Data: "all-users"}
+		target.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleAnonymous, "")] = e3fake.Behavior{Status: 401, Normal: oracle.StateNo}
+		e2 := v3fake.New(target, []byte("run-audit-key-for-tests-only-32b"))
+		if edit != nil {
+			edit(e2)
+		}
+		a, err := e3v3.New(e2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := e3contract.VerticalInput{
+			Binding: e3contract.RunBinding{JobRef: "job-1", RunRef: "run-1", TaskRef: "task-1", E2PolicyRef: "e2-policy-1",
+				GenerationRef: "gen-1", InstanceRef: "inst-1", Policy: src},
+			TargetRef:    "target-1",
+			Privileged:   e3contract.Account{Label: "admin-a", Authenticated: true, Role: e3contract.AccountRoleAdmin},
+			Unprivileged: e3contract.Account{Label: "tester-a", Authenticated: true, Role: e3contract.AccountRoleMember},
+			Function:     e3contract.FunctionSpec{Ref: "candidate-42", Path: "/api/admin/users", DataPath: "."},
+			Policy: e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, Exception: oracle.ResolvedNone, ReadOnly: true,
+				Registered: true},
+			PolicyValidFrom: t0.Add(-time.Hour), PolicyValidUntil: t0.Add(24 * time.Hour),
+			Candidate:      e3contract.Candidate{Ref: "candidate-42", Method: "GET", PathPattern: "/api/admin/users"},
+			RequestTimeout: 10 * time.Second,
+		}
+		res := e3contract.RunVertical(context.Background(), e3contract.VerticalDeps{Transport: a, Journal: a,
+			Declarations: e3fake.Declarations{Stored: map[string]e3contract.Declaration{frozenRef: decl}},
+			Random:       bytes.NewReader(seed()), Now: func() time.Time { return t0 }}, in)
+		return res, e2
+	}
+	res, e2 := newRun(t, nil)
+	if res.Status != e3contract.StatusCompleted || len(res.Verdicts) != 1 || res.Verdicts[0].Value != oracle.Confirmed {
+		t.Fatalf("v3 경유 수직 비교: %+v", res)
+	}
+	var anonymous int
+	for _, rec := range e2.Records() {
+		var e e3v3.Event
+		if err := json.Unmarshal(rec.Raw, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Program == e3contract.PurposeFunctionRead && e.Stage == e3v3.StageResult {
+			if e.FunctionRef != "candidate-42" || e.Check() != nil {
+				t.Fatalf("기능 조회 이벤트: %+v", e)
+			}
+			if e.Role == e3contract.RoleAnonymous {
+				anonymous++
+				if e.AccountLabel != "" || e.AccountBindingRef != "" || e.DataPresent {
+					t.Fatalf("세션 없음 이벤트에 계정·데이터: %+v", e)
+				}
+			} else if !e.DataPresent || len(e.DataDigest) != 64 {
+				t.Fatalf("기능 조회 데이터 digest 없음: %+v", e)
+			}
+		}
+	}
+	if anonymous != 1 {
+		t.Fatalf("세션 없음 대조 %d건", anonymous)
+	}
+	// 세션 없음 이벤트에 결속 참조가 붙으면 계약 위반이다.
+	res, _ = newRun(t, func(e2 *v3fake.E2) {
+		e2.Returned = func(e *e3v3.Event) {
+			if e.Role == e3contract.RoleAnonymous {
+				e.AccountBindingRef = "acct-forged"
+			}
+		}
+	})
+	if res.Status != e3contract.StatusIntegrityFailed || len(res.Verdicts) != 0 {
+		t.Fatalf("결속 참조 붙은 세션 없음 이벤트가 통과: %+v", res)
+	}
+	// 반환 관찰의 데이터 digest가 저널과 다르면 진위 실패다.
+	res, _ = newRun(t, func(e2 *v3fake.E2) {
+		e2.Returned = func(e *e3v3.Event) {
+			if e.Program == e3contract.PurposeFunctionRead && e.Role == e3contract.RoleUnprivileged {
+				e.DataDigest = strings.Repeat("f", 64)
+			}
+		}
+	})
+	if res.Status != e3contract.StatusIntegrityFailed || res.Reason != string(e3contract.IntegrityJournalEventMismatch) {
+		t.Fatalf("저널과 다른 데이터 digest가 통과: %+v", res)
+	}
 }

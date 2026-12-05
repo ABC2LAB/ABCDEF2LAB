@@ -1,0 +1,154 @@
+package main
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/server"
+)
+
+// readTestInput은 기본 시험 선언에 생성 요청 없는 읽기 전용 종류(order, 소유자 칸 UserId)를 더한 것이다.
+func readTestInput() diagnosisprep.DeclarationInput {
+	in := declarationTestInput()
+	in.Types = append(in.Types, e3contract.TypeDeclaration{Type: "order", Sharing: e3contract.SharingOwnerOnly,
+		OwnerOnlyFields: []string{"address", "phone"},
+		Read:            e3contract.ReadSpec{PathTemplate: "/app/orders/{id}", DataPath: ".", OwnerPath: "UserId"}})
+	return in
+}
+
+// 읽기 기반 수평 확정(R1, 계약 selected-access-review §4-1) 준비 조건: 맞는 종류가 소유자 칸을 선언했고 관찰이 그 조회 틀의 정확한
+// 객체 경로 GET이면, 쓰기 동의·표식 칸 없이 그 기존 객체로 실행 입력을 만든다. 표식 종류 후보는 쓰기 동의를 그대로 요구한다.
+func TestObjectReadReviewReadiness(t *testing.T) {
+	r, _, target, _ := declarationTestTarget(t)
+	for _, label := range []string{"tester-a", "tester-b"} {
+		if _, err := r.registerAccount("ARTEX", target.ID, label); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountCredential("ARTEX", target.ID, label, diagnosisprep.AccountCredential{Username: "u-" + label, Password: "p-" + label}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountRole("ARTEX", target.ID, label, diagnosisprep.AccountRoleMember); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 이 판에서 실행하지 않는 쿼리 ID 조회라도, 읽기 전용 종류의 조회 틀은 승인 범위 밖에 저장하지 않는다.
+	outOfScope := readTestInput()
+	read := &outOfScope.Types[len(outOfScope.Types)-1].Read
+	read.PathTemplate, read.IDQuery = "/outside/orders", "id"
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, outOfScope); err == nil || declarationField(t, err) != "types[1].read.path_template" {
+		t.Fatalf("범위 밖 읽기 전용 선언을 받음: %v", err)
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, readTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
+	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}"}
+	w, plan := b.accessReviewReadiness(job, obs, 7, nil)
+	want := e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
+		OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."}
+	if len(w) != 0 || plan == nil || !reflect.DeepEqual(plan.object, want) || plan.kind != accessPolicyObject ||
+		plan.candidate.PathPattern != "/app/orders/{id}" || plan.applied.Class != report.AccessClassBOLA || !plan.applied.DirectObjectReference {
+		t.Fatalf("읽기 기반 준비: %v %+v", w, plan)
+	}
+	if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
+		t.Fatal("바뀌지 않은 읽기 계획을 거부")
+	}
+	// 다른 객체 경로로 바뀌면 실행 중이던 계획이 멈춘다.
+	if b.accessReviewPlanCurrent(job, &candidateAccessObservationView{Method: "GET", Path: "/app/orders/42", Template: "/app/orders/{id}"}, 7, plan) {
+		t.Fatal("다른 객체로 바뀐 계획이 지금 계획으로 남음")
+	}
+	// 쓰기 동의가 없는 대상: 읽기 기반 후보는 준비되고, 표식 종류 후보는 쓰기 동의를 기다린다.
+	rec, ok := r.approvedRecord("ARTEX", target.ID)
+	if !ok {
+		t.Fatal("승인 기록 없음")
+	}
+	r.mu.Lock()
+	stored := r.records[target.ID]
+	stored.WriteConsent = ""
+	r.records[target.ID] = stored
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.records[target.ID] = rec
+		r.mu.Unlock()
+	}()
+	if w, plan := b.accessReviewReadiness(job, obs, 7, nil); len(w) != 0 || plan == nil || plan.object.Ref == "" {
+		t.Fatalf("쓰기 동의 없는 읽기 기반 후보: %v %+v", w, plan)
+	}
+	note := &candidateAccessObservationView{Method: "GET", Path: "/app/notes/5", Template: "/app/notes/{id}"}
+	if w, plan := b.accessReviewReadiness(job, note, 7, nil); plan != nil || !containsAll(w, accessWaitWriteConsent) {
+		t.Fatalf("쓰기 동의 없는 표식 후보: %v %+v", w, plan)
+	}
+	// 관찰 경로가 조회 틀 모양이 아니거나 이스케이프가 필요한 ID면 읽기 기반으로 묶지 않는다(표식 종류도 아니므로 종류 불일치 대기).
+	for _, path := range []string{"/app/orders/a%20b", "/app/orders/41/items"} {
+		o := &candidateAccessObservationView{Method: "GET", Path: path, Template: "/app/orders/{id}"}
+		if w, plan := b.accessReviewReadiness(job, o, 7, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
+			t.Fatalf("%s: %v %+v", path, w, plan)
+		}
+	}
+}
+
+// R1 목적 규칙은 신원 GET과 고른 객체의 정확한 GET 둘뿐이고 쓰기 동의 표시가 없다. 객체가 선언과 다르거나 범위 밖이면 몫 0이다.
+func TestProductE3ObjectRulesReadOnly(t *testing.T) {
+	registry, _, target, _ := declarationTestTarget(t)
+	stored, err := registry.putDeclaration("ARTEX", target.ID, target.Revision, readTestInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := productTargetRecord{Target: target, SelectedIP: "10.200.1.10"}
+	policy := server.E2HTTPFilePolicy{Auth: &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "tester-a"}, {Label: "tester-b"}}},
+		Rules: []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app", Methods: []string{"GET"}}}}
+	plan := &accessReviewPlan{kind: accessPolicyObject,
+		object: e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
+			OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."},
+		candidate: e3contract.Candidate{Ref: "candidate-7", Method: "GET", PathPattern: "/app/orders/{id}"}}
+	got, count := productE3ObjectRules(policy, rec, *stored.Declaration, plan)
+	if count != 1 || len(got.Rules) != 3 || got.E3WriteConsent || got.E3Resettable ||
+		got.Rules[1].Purpose != "e3_identity" || got.Rules[1].PathPrefix != "/app/me" ||
+		got.Rules[2].Purpose != "e3_object_read" || got.Rules[2].PathPrefix != "/app/orders/41" || got.Rules[2].IDQuery != "" ||
+		!reflect.DeepEqual(got.Rules[2].Methods, []string{"GET"}) {
+		t.Fatalf("읽기 비교 규칙: count=%d rules=%+v", count, got.Rules)
+	}
+	for _, rule := range got.Rules {
+		if rule.Purpose == "e3_create" || rule.Purpose == "e3_read" {
+			t.Fatalf("표식 경로 규칙 발급: %+v", rule)
+		}
+	}
+	for name, change := range map[string]func(*server.E2HTTPFilePolicy, *accessReviewPlan){
+		"object outside worker scope": func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Rules[0].PathPrefix = "/app/me" },
+		"cross not bound":             func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Auth.Accounts = p.Auth.Accounts[:1] },
+		"function plan":               func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.kind = accessPolicyFunction },
+		"marker type":                 func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.object.ResourceType = "note" },
+		"other object path":           func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.object.Path = "/app/orders/42" },
+		"owner path changed":          func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.object.OwnerPath = "owner" },
+		"candidate ref changed":       func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.candidate.Ref = "candidate-8" },
+		"candidate template changed":  func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.candidate.PathPattern = "/app/notes/{id}" },
+		"rule ref collision":          func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Rules[0].Ref = "e3-object" },
+		"write consent present":       func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.E3WriteConsent = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := policy
+			p.Rules = append([]server.E2HTTPFileRule(nil), policy.Rules...)
+			auth := *policy.Auth
+			auth.Accounts = append([]server.E2HTTPFileAuthAccount(nil), policy.Auth.Accounts...)
+			p.Auth = &auth
+			pl := *plan
+			pl.object.OwnerOnlyFields = append([]string(nil), plan.object.OwnerOnlyFields...)
+			change(&p, &pl)
+			result, n := productE3ObjectRules(p, rec, *stored.Declaration, &pl)
+			if n != 0 || len(result.Rules) != len(p.Rules) {
+				t.Fatalf("범위 밖 읽기 비교 규칙 발급: count=%d rules=%d", n, len(result.Rules))
+			}
+		})
+	}
+	// 읽기 전용 종류의 조회 틀이 대상 승인 범위 밖이면 선언 자체를 받지 않는다.
+	outside := readTestInput()
+	outside.Types[len(outside.Types)-1].Read.PathTemplate = "/elsewhere/orders/{id}"
+	if _, err := registry.putDeclaration("ARTEX", target.ID, target.Revision, outside); err == nil || declarationField(t, err) == "" {
+		t.Fatalf("범위 밖 읽기 전용 종류를 받음: %v", err)
+	}
+}
