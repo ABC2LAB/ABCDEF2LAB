@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/responseevidence"
@@ -48,7 +50,13 @@ type HTTPObservation struct {
 	// query, host, headers or body. Empty covers older and withheld observations.
 	RequestPath string `json:"request_path,omitempty"`
 	// RequestPathDigest detects inconsistent path projections on later reads.
-	RequestPathDigest   string `json:"request_path_digest,omitempty"`
+	RequestPathDigest string `json:"request_path_digest,omitempty"`
+	// RequestTarget은 화면·보고서 표시 전용 요청 대상 원문이다: 실제 요청의 EscapedPath + ("?" + RawQuery). 승인 origin 밖으로
+	// 가려다 막힌 시도는 scheme://host를 앞에 붙인다. 보낸 시도와 보내지 않은(거부·미지원) 시도 모두 남긴다. 경로·질의·호스트에
+	// (인코딩을 푼 모양까지) 우리 제어 비밀·E③ 표식이 들었거나, MaxRequestTargetBytes를 넘거나, 표시할 수 없는 문자가 있으면
+	// 비운다(ValidRequestTarget). 허용 판정·비교·결속·IDOR 대조에는 쓰지 않는다(그 키는 RequestPath와 digest들이다).
+	// 관찰의 한 칸이라 워커 도구 결과·후보 근거에도 그대로 실린다. 대상 값은 가리지 않는다(절대규칙 2, 2026-11-26 DLP 폐기).
+	RequestTarget       string `json:"request_target,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
 	RequestHeaderDigest string `json:"request_header_digest,omitempty"`
 	// RequestQueryKeys는 실제로 보낸 요청의 쿼리 키 이름이다(값·digest 없음, 오름차순·중복 없음). E③ 쿼리 ID 조회 종류의
@@ -83,6 +91,47 @@ type HTTPTechnology struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Header  string `json:"header"`
+}
+
+// MaxRequestTargetBytes는 RequestTarget의 상한이다. 작업대 요청 목록이 경로 원문을 싣는 상한(server.ObservedPathMaxBytes)과
+// 같은 2048바이트로 맞춘다. 넘는 시도는 표시가 일반화 경로로 남는다.
+const MaxRequestTargetBytes = 2048
+
+// ValidRequestTarget은 RequestTarget의 모양 검사다. 기록할 때와 읽을 때 같은 규칙을 쓴다. "/"로 시작하는 origin-form이나
+// http(s) 절대 형식만 받고, 제어·형식 문자, 공백, '#', 잘못된 UTF-8은 받지 않는다(보고서·화면에 그대로 찍히는 값이다).
+func ValidRequestTarget(target string) bool {
+	if target == "" || len(target) > MaxRequestTargetBytes || !utf8.ValidString(target) ||
+		!strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		return false
+	}
+	for _, r := range target {
+		if r == '#' || unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// requestTarget은 RequestTarget 값을 만든다(표시 전용). 승인 origin이면 origin-form, 아니면 scheme://host를 앞에 붙인다.
+// 보호 검사는 requestURLDigest와 같은 requestURLUnprotected에 호스트 검사를 더한다. 만들 수 없으면 ""다.
+func (c *Call) requestTarget(u *url.URL, approvedOrigin bool) string {
+	target := u.EscapedPath()
+	if !strings.HasPrefix(target, "/") || !c.requestURLUnprotected(u) {
+		return ""
+	}
+	if u.RawQuery != "" {
+		target += "?" + u.RawQuery
+	}
+	if !approvedOrigin {
+		if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || !c.diagnosticPathUnprotected(u.Host) {
+			return ""
+		}
+		target = u.Scheme + "://" + u.Host + target
+	}
+	if !ValidRequestTarget(target) {
+		return ""
+	}
+	return target
 }
 
 var diagnosticPathPart = regexp.MustCompile(`^[a-zA-Z][a-zA-Z-]{0,30}$`)
@@ -129,17 +178,23 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		return "", ""
 	}
 	// Endpoint는 승인된 prefix로 일반화한다. 정확한 요청 경로는 아래의
-	// 별도 보호 검사를 통과한 경우에만 RequestPath에 남긴다.
+	// 별도 보호 검사를 통과한 경우에만 RequestPath(비교 키)와 RequestTarget(표시 전용)에 남긴다.
 	prefix := ""
 	var ruleHeaders http.Header
 	exactQuery := ""
+	// 승인 origin 판단은 표시 전용 RequestTarget의 모양(origin-form/절대 형식)에만 쓴다.
+	authority, authorityErr := canonicalAuthority(req.URL)
+	approvedOrigin, ruleFound := false, false
 	c.e.mu.Lock()
 	for _, rule := range c.e.rules {
-		if rule.Ref == r.RuleRef {
+		if authorityErr == nil && rule.origin != nil && req.URL.Scheme == rule.origin.Scheme && authority == rule.authority {
+			approvedOrigin = true
+		}
+		if rule.Ref == r.RuleRef && !ruleFound {
+			ruleFound = true
 			prefix = rule.PathPrefix
 			exactQuery = rule.ExactQuery
 			ruleHeaders = rule.Headers
-			break
 		}
 	}
 	c.e.mu.Unlock()
@@ -166,6 +221,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	}
 	exactInput := req.URL.RawQuery == "" || exactQuery != "" && req.URL.RawQuery == exactQuery
 	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At, LoginAttempt: login}
+	obs.RequestTarget = c.requestTarget(req.URL, approvedOrigin)
 	if r.ForwardAttempted {
 		path := req.URL.EscapedPath()
 		if strings.HasPrefix(path, "/") && len(path) <= 1024 && req.URL.RawQuery == "" &&
@@ -386,5 +442,11 @@ func knownOrdinaryObservationHeader(name string) bool {
 	return false
 }
 func (o HTTPObservation) Summary() string {
-	return fmt.Sprintf("실제 통제 요청 %s %s: 전송 시도=%t, HTTP 상태=%d, 응답 완료=%t, 승인 판단=%s, 결과=%s. 이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다.", o.Method, o.Endpoint, o.ForwardAttempted, o.StatusCode, o.ResponseComplete, o.Decision, o.Reason)
+	return o.SummaryWithPath(o.Endpoint)
+}
+
+// SummaryWithPath는 Summary와 같은 관찰 요약을 주어진 경로로 쓴다. 표시용 사본이 일반화 경로 대신 요청 대상 원문으로 같은
+// 글을 만들 때 쓴다(저장 맥락·입력 해시·AI 프롬프트는 Summary 그대로).
+func (o HTTPObservation) SummaryWithPath(path string) string {
+	return fmt.Sprintf("실제 통제 요청 %s %s: 전송 시도=%t, HTTP 상태=%d, 응답 완료=%t, 승인 판단=%s, 결과=%s. 이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다.", o.Method, path, o.ForwardAttempted, o.StatusCode, o.ResponseComplete, o.Decision, o.Reason)
 }

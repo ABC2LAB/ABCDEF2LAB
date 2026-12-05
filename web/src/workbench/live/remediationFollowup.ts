@@ -116,8 +116,16 @@ const list = <T>(v: unknown, f: (x: unknown) => T): T[] => {
   return v.map(f);
 };
 
+/** 표시 경로 상한: 서버가 보내는 E② 요청 대상 원문(질의 포함) 상한(e2proxy.MaxRequestTargetBytes)과 같다 */
+const FOLLOWUP_PATH_MAX = 2048;
+
 function requestOf(v: unknown): FollowupRequest {
-  if (!obj(v) || !str(v.method, 16) || !str(v.path, 1024) || (v.vuln_class !== undefined && !str(v.vuln_class, 64)))
+  if (
+    !obj(v) ||
+    !str(v.method, 16) ||
+    !str(v.path, FOLLOWUP_PATH_MAX) ||
+    (v.vuln_class !== undefined && !str(v.vuln_class, 64))
+  )
     invalid();
   return {
     method: v.method,
