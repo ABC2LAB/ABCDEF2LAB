@@ -23,6 +23,10 @@ vi.mock("../live/diagnosticCandidates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/diagnosticCandidates")>()),
   fetchLiveCandidates: vi.fn(),
 }));
+vi.mock("../live/workflowEvents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../live/workflowEvents")>()),
+  readWorkflowEvents: vi.fn(),
+}));
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { catalog, handle, running, scope } from "@/lib/diagnosis/diagnosis-url-fixtures";
@@ -37,6 +41,7 @@ import * as saved from "../live/savedApprovals";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { useUrlRuns } from "../live/urlRunList";
 import { FLOW_VERSION, type WorkflowSnapshot } from "../live/workflow";
+import * as wfEvents from "../live/workflowEvents";
 import { type Shell, ShellContext, type View } from "../shell";
 import { Phases } from "../ui/parts";
 import {
@@ -48,18 +53,26 @@ import {
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiveLive";
 import {
-  CRAWL_LOG_KEEP,
   crawlBar,
   eventText,
   group,
-  mergeSeenEvents,
   Pth,
   WorkflowCrawlLive,
   WorkflowReport,
   WorkflowScopeLive,
 } from "../views/live/workflowViews";
+import { type FakeLedger, ledgerEntries, serveLedger } from "./workflow-events-fake";
 
 const noop = () => undefined;
+/**
+ * 탐색 기록은 서버 사건 원장(사건 이력 API)을 읽는다. 시험이 따로 정하지 않았으면 지금 흐름 상태의 events 를 원장으로 삼는다
+ * (흐름이 다른 점검이면 흐름 없음). 원장 쪽 규칙 · 계약 모양은 workflow-events-fake 가 서버와 같이 맞춘다
+ */
+const ledgerFromFlow = async (j: { id: string; task_id?: string }, q: wfEvents.WorkflowEventQuery) => {
+  const f = useUrl.getState().flow;
+  if (!f || f.job_id !== j.id) return null;
+  return serveLedger(j, { entries: ledgerEntries(f.events) }, q);
+};
 const shell = (route: View, over: Partial<Shell> = {}): Shell => ({
   route,
   navSeq: 1,
@@ -131,6 +144,7 @@ const flow: WorkflowSnapshot = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(wfEvents.readWorkflowEvents).mockImplementation(ledgerFromFlow);
   resetUrl({ kind: "v2", catalog });
   // 이 파일의 대시보드 시험은 점검별(점검 하나) 대시보드를 본다 — 기본 보기는 전체(통합 대시보드, 사용자 11/26)
   localStorage.setItem("abc2lab-dash-mode", "run");
@@ -616,7 +630,7 @@ describe("자산 탐색", () => {
     expect(openInsp).not.toHaveBeenCalled();
   });
 
-  it("기록 줄을 누르면 패널이 펼쳐지고 그 기록이 오른쪽 패널에 나온다 (줄 아래로 펼치지 않는다)", () => {
+  it("기록 줄을 누르면 패널이 펼쳐지고 그 기록이 오른쪽 패널에 나온다 (줄 아래로 펼치지 않는다)", async () => {
     const openInsp = vi.fn();
     useUrl.setState({ handle, job, verified: true, flow: withRow, flowVerified: true });
     render(
@@ -625,7 +639,7 @@ describe("자산 탐색", () => {
       </ShellContext.Provider>,
     );
     const log = document.getElementById("cLog") as HTMLElement;
-    fireEvent.click(within(log).getByRole("button", { name: /GET\s*\/api\/products\/1/ }));
+    fireEvent.click(await within(log).findByRole("button", { name: /GET\s*\/api\/products\/1/ }));
     expect(openInsp).toHaveBeenCalledTimes(1);
     const aside = screen.getByRole("complementary", { name: "기록 상세" });
     expect(aside.parentElement?.className).not.toMatch(/vb-fold/);
@@ -1042,7 +1056,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     },
     ...over,
   });
-  const mount = (events: WorkflowSnapshot["events"]) => {
+  const mount = async (events: WorkflowSnapshot["events"]) => {
     // 탐색 기록은 진단 요청 기록(E② 저널)도 같이 읽는다 — 시험이 따로 정하지 않았으면 빈 기록
     if (!vi.mocked(e2req.readE2Requests).getMockImplementation())
       vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [], total: 0, next_cursor: null });
@@ -1071,6 +1085,11 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
         <WorkflowCrawlLive />
       </ShellContext.Provider>,
     );
+    // 흐름 기록(사건 이력) 첫 쪽을 받을 때까지
+    await waitFor(() => expect(wfEvents.readWorkflowEvents).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.allSettled(vi.mocked(wfEvents.readWorkflowEvents).mock.results.map((r) => r.value));
+    });
     return {
       log: document.getElementById("cLog") as HTMLElement,
       aside: screen.getByRole("complementary", { name: "기록 상세" }),
@@ -1079,7 +1098,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
 
   it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 · 사유 · 응답)와 헤더 · 본문 '저장 안 함'이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
-    const { log, aside } = mount([
+    const { log, aside } = await mount([
       {
         at: "2026-11-11T01:00:01Z",
         kind: "request",
@@ -1125,7 +1144,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       ok: true,
       detail: { ...detail(A1), path_detail_state: null },
     });
-    const { log, aside } = mount([
+    const { log, aside } = await mount([
       {
         at: "2026-11-11T01:00:01Z",
         kind: "request",
@@ -1149,7 +1168,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
           ? detail(A1)
           : detail(A2, { decision: "denied", reason: "policy_denied", reasonCode: "policy_denied", status_code: 403 }),
     }));
-    const { log, aside } = mount([
+    const { log, aside } = await mount([
       {
         at: "2026-11-11T01:00:01Z",
         kind: "request",
@@ -1185,7 +1204,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     ["not_found", /이 회차 전송 기록에 이 요청이 없어요/],
   ] as const)("전송 기록을 못 열면(%s) 내용을 지어내지 않고 까닭만 적는다", async (why, text) => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: false, why });
-    const { log, aside } = mount([
+    const { log, aside } = await mount([
       {
         at: "2026-11-11T01:00:01Z",
         kind: "request",
@@ -1239,7 +1258,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       },
     });
     // 흐름 기록(최근 줄): 탐색 방문 하나 + 진단 요청 하나(저널의 5번과 같은 시도)
-    const { log, aside } = mount([
+    const { log, aside } = await mount([
       { at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 },
       {
         at: "2026-11-11T01:00:05Z",
@@ -1286,75 +1305,122 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(rows[1]).toHaveAttribute("aria-current", "true");
   });
 
-  it("탐색 기록: 서버가 줄을 덜어 내도(최근 32줄 · 응답 크기 상한) 이 화면이 받은 줄은 남는다 — 사라진 줄을 받아 둔 기록이라고 알린다(사용자 12/04)", async () => {
-    const visit = (n: number) => ({
-      at: `2026-11-11T01:00:0${n}Z`,
-      kind: "exploration_observed",
-      method: "GET",
-      path: `/p${n}`,
-      status: 200,
-    });
-    const { log } = mount([visit(1), visit(2)]);
+  // #1126(사용자 12/04): 보던 탐색 기록이 한꺼번에 사라졌다 — 흐름 상태의 events 는 최근 32줄 미리보기이고 응답 크기
+  // 상한(48KiB) 때 0줄까지 줄어든다. 탐색 기록은 그 미리보기가 아니라 서버 사건 원장(사건 이력 API)을 읽는다.
+  const at = (n: number) => new Date(Date.UTC(2026, 10, 11, 1, 0, 0) + n * 1000).toISOString();
+  const visitN = (n: number) => ({
+    at: at(n),
+    kind: "exploration_observed",
+    method: "GET",
+    path: `/p${n}`,
+    status: 200,
+  });
+  const serveFixed = (ledger: FakeLedger) =>
+    vi.mocked(wfEvents.readWorkflowEvents).mockImplementation(async (j, q) => serveLedger(j, ledger, q));
+
+  it("탐색 기록: 미리보기가 줄거나(최근 32줄) 크기 상한으로 다 덜어져도 서버 원장 줄은 다 보이고, 다시 열어도 같다(#1126)", async () => {
+    const ledger: FakeLedger = { entries: ledgerEntries([visitN(1), visitN(2)]) };
+    serveFixed(ledger);
+    const { log } = await mount([visitN(1), visitN(2)]);
     await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(2));
-    expect(screen.queryByText(/이 화면이 받아 둔 기록/)).toBeNull();
-    // 창이 밀려 앞 줄이 빠지고 새 줄이 왔다: 받은 줄 셋이 다 보인다(최근 것이 위)
-    const st = useUrl.getState();
-    act(() => useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [visit(2), visit(3)] } }));
-    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(3));
-    expect(within(log).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      expect.stringContaining("/p3"),
-      expect.stringContaining("/p2"),
-      expect.stringContaining("/p1"),
-    ]);
-    expect(screen.getByText(/오래된 탐색 줄은 이 화면이 받아 둔 기록/)).toBeInTheDocument();
-    // 발견한 경로가 늘어 서버가 줄을 전부 덜어 냈다(detail_truncated): 보던 줄은 그대로다
+    // 서버 원장에 새 사건이 쌓였고, 흐름 상태의 미리보기는 크기 상한으로 다 덜어졌다(detail_truncated)
+    ledger.entries = ledgerEntries([visitN(1), visitN(2), visitN(3)]);
+    const st = useUrl.getState().flow as WorkflowSnapshot;
     act(() =>
-      useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [], detail_truncated: true } }),
+      useUrl.setState({ flow: { ...st, revision: st.revision + 1, log_seq: 3, events: [], detail_truncated: true } }),
     );
     await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(3));
+    expect(
+      within(log)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual([expect.stringContaining("/p3"), expect.stringContaining("/p2"), expect.stringContaining("/p1")]);
     expect(screen.queryByText("아직 기록이 없습니다.")).toBeNull();
+    expect(screen.queryByText(/이 화면이 받아 둔 기록/)).toBeNull();
+    // 다시 열어도(새로고침 · 다른 브라우저) 같은 줄을 서버에서 읽는다 — 화면이 쥐고 있던 줄이 아니다
+    cleanup();
+    const again = await mount([]);
+    await waitFor(() => expect(within(again.log).getAllByRole("button")).toHaveLength(3));
   });
 
-  it("새 점검의 job이 먼저 바뀌어도 앞 점검의 탐색 줄을 새 flow에 붙이지 않는다", async () => {
-    const previous = {
-      at: "2026-11-11T01:00:01Z",
-      kind: "exploration_observed",
-      method: "GET",
-      path: "/previous",
-      status: 200,
+  it("같은 시각 · 경로의 두 사건은 두 줄이고, 고른 줄만 고른 줄로 보인다(원장 순번으로 가린다)", async () => {
+    const same = { at: at(1), kind: "exploration_observed", method: "GET", path: "/same", status: 200 };
+    const { log } = await mount([same, same]);
+    const rows = await within(log).findAllByRole("button", { name: /\/same/ });
+    expect(rows).toHaveLength(2);
+    fireEvent.click(rows[1]);
+    expect(rows[1]).toHaveAttribute("aria-current", "true");
+    expect(rows[0]).not.toHaveAttribute("aria-current");
+  });
+
+  it("새 점검의 job이 먼저 바뀌어도 앞 점검의 탐색 줄을 새 점검 기록에 붙이지 않는다", async () => {
+    const previous = { ...visitN(1), path: "/previous" };
+    const current = { ...visitN(2), path: "/current" };
+    const nextID = "next-job";
+    const ledgers: Record<string, FakeLedger> = {
+      [job.id]: { entries: ledgerEntries([previous]) },
+      [nextID]: { entries: ledgerEntries([current]) },
     };
-    const current = { ...previous, at: "2026-11-11T01:00:02Z", path: "/current" };
-    const { log } = mount([previous]);
+    vi.mocked(wfEvents.readWorkflowEvents).mockImplementation(async (j, q) =>
+      ledgers[j.id] ? serveLedger(j, ledgers[j.id], q) : null,
+    );
+    const { log } = await mount([previous]);
     await waitFor(() => expect(within(log).getByText("/previous")).toBeInTheDocument());
     const staleFlow = useUrl.getState().flow as WorkflowSnapshot;
-    const nextID = "next-job";
     // 새 회차를 수락하면 job만 먼저 바뀌고 앞 회차 flow는 첫 재조회까지 남는다.
     act(() => useUrl.setState({ job: { ...job, id: nextID } }));
+    expect(within(log).queryByText("/previous")).toBeNull();
+    // 새 점검의 원장은 새 점검 것만 읽는다(남아 있는 앞 flow로 읽지 않음)
+    await waitFor(() => expect(within(log).getByText("/current")).toBeInTheDocument());
     expect(within(log).queryByText("/previous")).toBeNull();
     act(() => useUrl.setState({ flow: { ...staleFlow, job_id: nextID, events: [current] } }));
     await waitFor(() => expect(within(log).getByText("/current")).toBeInTheDocument());
     expect(within(log).queryByText("/previous")).toBeNull();
   });
 
-  it("탐색 기록: 받은 줄이 없는데 서버가 크기 상한으로 줄을 덜어 냈으면 '기록 없음'이 아니라 그렇게 적는다", async () => {
-    mount([]);
-    expect(await screen.findByText("아직 기록이 없습니다.")).toBeInTheDocument();
-    const st = useUrl.getState();
-    act(() => useUrl.setState({ flow: { ...(st.flow as WorkflowSnapshot), events: [], detail_truncated: true } }));
-    expect(await screen.findByText(/서버가 탐색 기록 줄을 보내지 않았어요\(응답 크기 상한\)/)).toBeInTheDocument();
+  it("탐색 기록: 읽기 실패는 '기록 없음'으로 보이지 않고 다시 읽을 수 있다", async () => {
+    serveFixed({ entries: [] });
+    vi.mocked(wfEvents.readWorkflowEvents).mockRejectedValueOnce(new ApiError(503, "workflow_unavailable"));
+    await mount([]);
+    expect(await screen.findByText("탐색 기록을 읽지 못했습니다.")).toBeInTheDocument();
     expect(screen.queryByText("아직 기록이 없습니다.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
+    expect(await screen.findByText("아직 기록이 없습니다.")).toBeInTheDocument();
+    expect(screen.queryByText("탐색 기록을 읽지 못했습니다.")).toBeNull();
+  });
+
+  it("탐색 기록: 오래된 줄은 '이전 기록 더 보기'로 서버에서 이어 읽는다(몇 줄 중 몇 줄인지 보인다)", async () => {
+    serveFixed({ entries: ledgerEntries(Array.from({ length: 130 }, (_, i) => visitN(i + 1))) });
+    const { log } = await mount([]);
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(100));
+    expect(screen.getByText("탐색 기록 100 / 전체 130줄")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "이전 기록 더 보기" }));
+    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(130));
+    expect(within(log).getAllByRole("button").at(-1)).toHaveTextContent("/p1");
+    expect(screen.queryByRole("button", { name: "이전 기록 더 보기" })).toBeNull();
+  });
+
+  it("탐색 기록: 원장 전 점검(부분 이력) · 빈 순번(불완전 이력)은 서버에 없는 줄이라고 따로 알린다", async () => {
+    serveFixed({ entries: ledgerEntries([visitN(1)], { stage: null }), state: "partial", reason: "legacy_run" });
+    await mount([]);
+    expect(await screen.findByText(/탐색 기록을 따로 남기기 전에 시작해서/)).toBeInTheDocument();
+    cleanup();
+    serveFixed({ entries: ledgerEntries([visitN(1), visitN(3)]), state: "incomplete", reason: "ledger_gap" });
+    await mount([]);
+    expect(await screen.findByText(/빠진 순번이 있어요/)).toBeInTheDocument();
+    expect(screen.queryByText("탐색 기록을 읽지 못했습니다.")).toBeNull();
   });
 
   it("탐색 기록: 전송 기록이 아직 없으면(404) 흐름 기록만 보이고 따로 적지 않는다, 그 밖의 실패는 진단 요청 기록이 빠졌다고 알리고 다시 읽게 한다", async () => {
     const visit = [{ at: "2026-11-11T01:00:00Z", kind: "page_visited", method: "GET", path: "/a", status: 200 }];
     vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(404, "HTTP 404"));
-    const first = mount(visit);
+    const first = await mount(visit);
     await waitFor(() => expect(vi.mocked(e2req.readE2Requests)).toHaveBeenCalled());
     expect(within(first.log).getAllByRole("button")).toHaveLength(1);
     expect(screen.queryByText(/진단 요청 기록은 빠져 있어요/)).toBeNull();
     cleanup();
     vi.mocked(e2req.readE2Requests).mockRejectedValue(new ApiError(503, "HTTP 503"));
-    const second = mount(visit);
+    const second = await mount(visit);
     expect(await screen.findByText(/진단 요청 기록은 빠져 있어요 — 전송 기록을 읽지 못했어요/)).toBeInTheDocument();
     // 흐름 기록은 그대로 보인다
     expect(within(second.log).getAllByRole("button")).toHaveLength(1);
@@ -1378,7 +1444,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     });
     const row = reqRow(5);
     vi.mocked(e2req.readE2Requests).mockResolvedValue({ rows: [row], total: 1, next_cursor: null });
-    const { log } = mount(visit);
+    const { log } = await mount(visit);
     await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(2));
     expect(screen.queryByRole("button", { name: "다시 읽기" })).toBeNull();
     // 점검 중 주기 조회가 실패(503) — 화면을 다시 볼 때의 즉시 조회로 당긴다
@@ -1401,27 +1467,6 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
 });
 
 describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () => {
-  it("받아 둔 흐름 기록 합치기: 새 줄만 뒤에 붙이고, 새 줄이 없으면 같은 배열, 상한을 넘으면 오래된 줄부터 버린다", () => {
-    const ev = (n: number, attempt?: string) => ({
-      at: `2026-11-11T01:00:00.${String(n).padStart(6, "0")}Z`,
-      kind: "request",
-      method: "GET",
-      path: "/a",
-      ...(attempt ? { attempt_id: attempt } : {}),
-    });
-    const seen = [ev(1), ev(2)];
-    expect(mergeSeenEvents(seen, [ev(2), ev(3)])).toEqual([ev(1), ev(2), ev(3)]);
-    expect(mergeSeenEvents(seen, [ev(1), ev(2)])).toBe(seen);
-    expect(mergeSeenEvents(seen, [])).toBe(seen);
-    // 시각 · 경로가 같아도 시도가 다르면 다른 줄이다
-    expect(mergeSeenEvents([ev(1, "a".repeat(32))], [ev(1, "b".repeat(32))])).toHaveLength(2);
-    const many = Array.from({ length: CRAWL_LOG_KEEP }, (_, i) => ev(i));
-    const next = mergeSeenEvents(many, [ev(CRAWL_LOG_KEEP), ev(CRAWL_LOG_KEEP + 1)]);
-    expect(next).toHaveLength(CRAWL_LOG_KEEP);
-    expect(next[0]).toEqual(ev(2));
-    expect(next.at(-1)).toEqual(ev(CRAWL_LOG_KEEP + 1));
-  });
-
   it("탐색 기록 종류는 글로 바꾸고 모르는 종류는 코드 그대로", () => {
     expect(eventText("crawl_started")).toBe("탐색 시작");
     expect(eventText("page_failed")).toBe("관찰 실패");
@@ -1438,7 +1483,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(screen.getByText("{id}").tagName).toBe("I");
   });
 
-  it("자산 탐색: 기록 · 출처 칸, 맨 끝 결과 칸, 경로 없는 줄은 처음 · 끝만(사용자 11/25), 범례 · 숫자 칸은 시안 글", () => {
+  it("자산 탐색: 기록 · 출처 칸, 맨 끝 결과 칸, 경로 없는 줄은 처음 · 끝만(사용자 11/25), 범례 · 숫자 칸은 시안 글", async () => {
     useUrl.setState({
       handle,
       job,
@@ -1492,7 +1537,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     );
     const log = document.getElementById("cLog") as HTMLElement;
     // 경로 없는 줄은 처음(점검 시작)과 끝(점검 완료)만 — 탐색 시작 · 심화 점검 시작/끝은 숨긴다
-    expect(within(log).getByText("점검 시작")).toBeInTheDocument();
+    expect(await within(log).findByText("점검 시작")).toBeInTheDocument();
     expect(within(log).getByText("점검 완료")).toBeInTheDocument();
     expect(within(log).queryByText("탐색 시작")).toBeNull();
     expect(within(log).queryByText(/심화 점검/)).toBeNull();

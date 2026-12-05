@@ -64,6 +64,7 @@ export type WorkflowSnapshot = {
   };
   endpoints: WorkflowEndpoint[];
   /**
+   * 최근 사건 미리보기(최근 32줄, 응답 크기 상한 때 가장 먼저 줄어든다). 탐색 기록 화면은 이것을 쓰지 않고 사건 이력 API 를 읽는다.
    * 대상에 요청을 보낸 줄(E② request_written)에만 call_ref · attempt_id 가 붙는다(계약 workbench-engine-workflow, 11/25).
    * 이 둘로 요청 상세를 연다. 탐색 단계 줄 · 보내지 않은 시도에는 없다
    */
@@ -75,7 +76,11 @@ export type WorkflowSnapshot = {
     status?: number;
     call_ref?: string;
     attempt_id?: string;
+    /** 사건 원장의 회차 안 순번(원장 없이 도는 회차에는 없다). 전체 기록은 사건 이력 API(workflowEvents.ts) */
+    seq?: number;
   }[];
+  /** 마지막으로 매긴 원장 순번. 압축과 상관없이 남아 화면이 새 사건이 있는지 안다. 0 · 없음이면 원장 없이 도는 회차 */
+  log_seq?: number;
   commands: { key: string; operation: string; revision: number }[];
   plan?: { id: number; state: string; title: string }[];
   activity?: { id: number; at: string; worker: string; kind: string; summary: string }[];
@@ -116,7 +121,8 @@ export function parseWorkflow(value: unknown, job: URLDiagnosisJob): WorkflowSna
     return invalid();
   if (
     (s.failure !== undefined && !text(s.failure, 64)) ||
-    (s.detail_truncated !== undefined && typeof s.detail_truncated !== "boolean")
+    (s.detail_truncated !== undefined && typeof s.detail_truncated !== "boolean") ||
+    (s.log_seq !== undefined && !num(s.log_seq))
   )
     return invalid();
   parseWorkflowLimits(s.limits);
@@ -166,6 +172,7 @@ export function parseWorkflow(value: unknown, job: URLDiagnosisJob): WorkflowSna
       !text(event.at, 64) ||
       Number.isNaN(Date.parse(event.at)) ||
       (event.path !== undefined && !text(event.path, 512)) ||
+      (event.seq !== undefined && (!num(event.seq) || event.seq < 1)) ||
       // 요청 상세 식별자는 둘이 같이, 서버 형식대로만(하나만 오거나 모양이 틀리면 다른 요청을 열 수 있어 받지 않는다)
       ((event.call_ref !== undefined || event.attempt_id !== undefined) &&
         !(validCallRef(event.call_ref) && validAttemptId(event.attempt_id)))
