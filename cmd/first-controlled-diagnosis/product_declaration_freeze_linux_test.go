@@ -24,8 +24,15 @@ import (
 	"github.com/Autumn-27/artex/server"
 )
 
-// issueWithDeclaration은 승인된 대상(GET·HEAD, /read)에 선언을 둔 채 회차 하나를 발급한다. declare가 거짓이면 선언 없이 발급한다.
+// issueWithDeclaration은 승인된 대상(GET·HEAD, /read)에 선언을 둔 채 후속 E③ 검토 실행 하나를 발급한다(계약 selected-access-review
+// §4). declare가 거짓이면 선언 없이 최초 회차를 발급한다(후속 검토는 선언 없이 발급되지 않는다).
 func issueWithDeclaration(t *testing.T, declare bool) (string, string, diagnosisprep.ProductTarget, e3contract.Declaration) {
+	t.Helper()
+	return issueWithDeclarationFor(t, declare, declare)
+}
+
+// issueWithDeclarationFor는 선언 유무와 발급 목적(후속 검토 / 최초 회차)을 따로 정한다.
+func issueWithDeclarationFor(t *testing.T, declare, review bool) (string, string, diagnosisprep.ProductTarget, e3contract.Declaration) {
 	t.Helper()
 	r, _, target := accountTestTarget(t, true)
 	var stored e3contract.Declaration
@@ -60,10 +67,31 @@ func issueWithDeclaration(t *testing.T, declare bool) (string, string, diagnosis
 		t.Fatal("fixture permissions")
 	}
 	b := &urlPreparationRuntime{config: urlPreparationInstallation{RunsDir: runs}}
-	if _, err := b.issue(l, "job-e3", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {
+	issue := b.issue
+	if review {
+		issue = func(l *urlLoadedProfile, job string, actual server.FirstDiagnosisPreparedTask, _ ...string) (launchConfig, error) {
+			return b.issueAccessReview(l, job, actual, &accessReviewPlan{kind: accessPolicyObject})
+		}
+	}
+	if _, err := issue(l, "job-e3", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {
 		t.Fatal("발급 실패", err)
 	}
 	return runs, "job-e3", target, stored
+}
+
+// 최초 회차는 유효 선언이 있어도 동결하지 않고 세대·인스턴스 참조·E③ 몫도 남기지 않는다 — 확정 단계는 요청 0으로 꺼지고, 운영자가 고른
+// 후보의 후속 검토만 E③를 돈다(계약 selected-access-review §1).
+func TestInitialIssueSkipsE3EvenWithDeclaration(t *testing.T) {
+	runs, job, _, _ := issueWithDeclarationFor(t, true, false)
+	for _, name := range []string{productFrozenDeclarationFile, productFrozenPolicyFile, productTargetRefsFile} {
+		if _, err := os.Stat(filepath.Join(runs, job, name)); !os.IsNotExist(err) {
+			t.Fatalf("최초 회차에 %s를 씀: %v", name, err)
+		}
+	}
+	if _, ok, err := readFrozenPolicy(runs, job); ok || err != nil {
+		t.Fatalf("최초 회차 동결 정책: %v %v", ok, err)
+	}
+	issuedShareIsZero(t, runs, job)
 }
 
 func TestIssueFreezesActiveDeclaration(t *testing.T) {
@@ -313,16 +341,15 @@ func TestFrozenReadersStayInsideTheRun(t *testing.T) {
 
 // 제품 대상 회차는 선언 유무와 관계없이 실행 시작 때 세대·인스턴스 참조를 0600으로 동결한다(v3 계약 §6). 승인된 대상이면
 // 둘 다 아는 값이다.
+// 세대·인스턴스 참조는 E③를 도는 후속 검토 실행만 발급한다(최초 회차는 TestInitialIssueSkipsE3EvenWithDeclaration).
 func TestIssueWritesTargetRefs(t *testing.T) {
-	for _, declare := range []bool{true, false} {
-		runs, job, _, _ := issueWithDeclaration(t, declare)
-		info, err := os.Stat(filepath.Join(runs, job, productTargetRefsFile))
-		if err != nil || info.Mode().Perm() != 0600 {
-			t.Fatalf("선언 %v: 참조 파일 %v", declare, err)
-		}
-		refs, ok := readTargetRefs(runs, job)
-		if !ok || !refs.GenerationKnown || !refs.InstanceKnown {
-			t.Fatalf("선언 %v: %+v %v", declare, refs, ok)
-		}
+	runs, job, _, _ := issueWithDeclaration(t, true)
+	info, err := os.Stat(filepath.Join(runs, job, productTargetRefsFile))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("참조 파일 %v", err)
+	}
+	refs, ok := readTargetRefs(runs, job)
+	if !ok || !refs.GenerationKnown || !refs.InstanceKnown {
+		t.Fatalf("%+v %v", refs, ok)
 	}
 }

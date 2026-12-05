@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -198,7 +199,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 400, "invalid_verification_request")
 			return
 		}
-		if input.Method != "" && input.Method != "stored/v1" && input.Method != "active/v1" && input.Method != "llm/v1" {
+		if input.Method != "" && input.Method != "stored/v1" && input.Method != "active/v1" && input.Method != "llm/v1" && input.Method != AccessReviewMethod {
 			candidateVerificationError(w, 400, "invalid_verification_method")
 			return
 		}
@@ -305,12 +306,35 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 				input.Method = "stored/v1"
 			}
 		}
-		if run.VerificationVersion == diagnosisVerificationSelected && input.Method != "llm/v1" ||
+		// 접근통제 후속 검토(e3/v1)는 selected 회차의 객체·기능 수준 접근통제 후보만 받는다(계약 selected-access-review §2·§5). 선택 기록만
+		// 남기고 대상·모델 송신 권한을 주지 않는다. 실행은 준비 서비스가 정책·선언·계정 조건을 다시 본 뒤에만 연다.
+		accessReview := input.Method == AccessReviewMethod
+		if run.VerificationVersion == diagnosisVerificationSelected && input.Method != "llm/v1" && !accessReview ||
+			run.VerificationVersion != diagnosisVerificationSelected && accessReview ||
 			run.VerificationVersion == diagnosisVerificationV2 && input.Method == "llm/v1" {
 			candidateVerificationError(w, 409, "selected_verification_method_required")
 			return
 		}
-		if run.VerificationVersion == diagnosisVerificationSelected {
+		if accessReview {
+			if !AccessReviewCandidate(candidate) {
+				candidateVerificationError(w, 409, "access_review_not_applicable")
+				return
+			}
+			if input.EvidenceDigest != candidate.EvidenceDigest {
+				candidateVerificationError(w, 409, "candidate_evidence_changed")
+				return
+			}
+			if err := createCandidateAccessReview(ctx, tx, route, candidate, owner, input.RequestID); err != nil {
+				if errors.Is(err, errCandidateVerificationPending) {
+					candidateVerificationError(w, 409, "verification_already_pending")
+				} else if errors.Is(err, errCandidateVerificationConflict) {
+					candidateVerificationError(w, 409, "verification_request_conflict")
+				} else {
+					candidateVerificationError(w, 503, "verification_storage_unavailable")
+				}
+				return
+			}
+		} else if run.VerificationVersion == diagnosisVerificationSelected {
 			linkedE3, linkErr := candidateClaimedByE3(ctx, tx, route.task, candidate.ID)
 			if linkErr != nil {
 				candidateVerificationError(w, 503, "verification_scope_unavailable")
@@ -401,7 +425,24 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 		candidateVerificationError(w, 503, "verification_storage_unavailable")
 		return
 	}
-	if r.Method == http.MethodPost && run.VerificationVersion == diagnosisVerificationSelected {
+	if r.Method == http.MethodPost && input.Method == AccessReviewMethod {
+		var selectedID string
+		for _, attempt := range page.Verifications {
+			if attempt.RequestKey == input.RequestID && attempt.Method == AccessReviewMethod {
+				selectedID = attempt.ID
+				break
+			}
+		}
+		// 선택은 저장됐다. 예약은 준비 서비스가 정책·선언·계정 조건을 본 뒤 실행을 열거나 대기로 둔다(대기는 판정이 아님). 예약
+		// 연결이 실패해도 선택은 남고, 정책 답변·재시작 복구가 다시 예약한다.
+		if selectedID != "" {
+			command := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "access-review-schedule", Command: diagnosisprep.ProductControl,
+				Principal: owner, Product: &diagnosisprep.ProductRequest{Operation: "access_review_schedule", JobID: selectedID, CommandKey: candidate.EvidenceDigest}}
+			if result, callErr := endpoint.Call(ctx, command); callErr != nil || diagnosisprep.ValidateResponse(command, result) != nil || result.Error != "" {
+				log.Print("[access-review] 후속 검토 예약 연결 실패(선택은 저장됨)")
+			}
+		}
+	} else if r.Method == http.MethodPost && run.VerificationVersion == diagnosisVerificationSelected {
 		var selectedID string
 		for _, attempt := range page.Verifications {
 			if attempt.RequestKey == input.RequestID && attempt.Method == "llm/v1" {
@@ -740,6 +781,9 @@ func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step
 			return db.ErrDiagnosticCandidate
 		}
 		return nil
+	}
+	if row.Method == AccessReviewMethod {
+		return validateAccessReviewAttempt(row, step, binding, candidate)
 	}
 	if row.Method != "stored/v1" || step != 1 || row.Plan != nil || row.PlanDigest != "" || binding.Decision.Valid || binding.FollowupTask.Valid ||
 		row.Latest.RuleVersion != "passive/v2" || row.Latest.ExecutionRef != "" || row.Latest.ApprovalRef != "" {

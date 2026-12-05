@@ -63,11 +63,17 @@ type e3ProgramCall struct {
 	statusPath           string
 	normalValue          string
 	markerField          string
+	// 기능 조회(BFLA D1)만 쓴다. anonymous면 세션을 붙이지 않은 대조 요청이다.
+	anonymous bool
 }
 
 var e3SubjectPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 func (c *e3ProgramCall) current() bool {
+	if c.anonymous {
+		// 세션 없음 대조는 붙일 계정 세션이 없다. 실행 결속·권한 철회는 호출 경계가 따로 본다.
+		return true
+	}
 	ref, ok := c.accounts.AccountBindingRef(c.runRef, c.label)
 	if !ok || ref != c.accountRef {
 		return false
@@ -85,7 +91,8 @@ func (c *e3ProgramCall) current() bool {
 func (e *Execution) SendE3Identity(ctx context.Context, in E3IdentityInput) (Event, error) {
 	if e == nil || ctx == nil || ctx.Err() != nil || in.Binding.Validate() != nil ||
 		in.Binding.Policy.ValidateProduct() != nil || in.Accounts == nil || !in.Marker.Valid() ||
-		(in.Role != e3contract.RoleOwner && in.Role != e3contract.RoleCross) ||
+		(in.Role != e3contract.RoleOwner && in.Role != e3contract.RoleCross &&
+			in.Role != e3contract.RolePrivileged && in.Role != e3contract.RoleUnprivileged) ||
 		!validJournalRef(in.AccountLabel) || !validE3RulePath(in.Spec.Path, false, "") ||
 		!e3SubjectPathPattern.MatchString(in.Spec.SubjectIDPath) || len(in.DigestKey) != sha256.Size || in.Timeout <= 0 {
 		return Event{}, ErrConfig
@@ -236,6 +243,10 @@ func (c *e3ProgramCall) inspect(response *http.Response, body []byte, r *Receipt
 	}
 	if c.kind == ProgramE3Read {
 		c.inspectRead(response, body)
+		return
+	}
+	if c.kind == ProgramE3FunctionRead {
+		c.inspectFunctionRead(response, body)
 		return
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

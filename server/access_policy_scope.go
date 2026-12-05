@@ -1,0 +1,59 @@
+package server
+
+import (
+	"regexp"
+	"strings"
+)
+
+// 후보별 접근통제 정책 확인·후속 검토의 범위 규칙(계약 access-policy-confirmation §2, selected-access-review §2). 관리 API(후속 검토
+// 선택)와 준비 서비스(정책 확인·후속 실행)가 같은 판단을 쓴다.
+
+// 정책 종류: 객체 수준(BOLA·IDOR)과 기능 수준(BFLA).
+const (
+	AccessPolicyObject   = "object"
+	AccessPolicyFunction = "function"
+)
+
+// 식별자 모양 경로 조각(계약 §2). 대상 앱 이름·경로를 하드코딩하지 않고 값의 모양만 본다.
+var (
+	accessPathDecimal = regexp.MustCompile(`^[0-9]+$`)
+	accessPathUUID    = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	accessPathHex     = regexp.MustCompile(`^[0-9a-fA-F]{8,}$`)
+	accessPathToken   = regexp.MustCompile(`^[A-Za-z0-9_-]{24,}$`)
+)
+
+// AccessPolicyTemplate은 실제 경로 원문을 정책 경로 틀로 바꾼다. 식별자 모양 조각만 {id}로 바꾸고 나머지는 원문 그대로 둔다.
+// 원문이 정책 범위로 쓸 수 없는 모양이면 빈 값이다.
+func AccessPolicyTemplate(path string) string {
+	if !strings.HasPrefix(path, "/") || len(path) > ObservedPathMaxBytes || strings.ContainsAny(path, "?#{} \t\r\n") {
+		return ""
+	}
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		if p == "" {
+			continue
+		}
+		if accessPathDecimal.MatchString(p) || accessPathUUID.MatchString(p) || accessPathHex.MatchString(p) && strings.ContainsAny(p, "0123456789") ||
+			accessPathToken.MatchString(p) && strings.ContainsAny(p, "0123456789") {
+			parts[i] = "{id}"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// AccessPolicyKindOf는 후보 분류 낱말로 종류를 고른다(계약 §2). 접근통제 후보가 아니면 빈 값이다. 모델 문구는 종류만 고르고
+// 정책 답을 짓지 않는다.
+func AccessPolicyKindOf(labels ...string) string {
+	text := strings.ToLower(strings.Join(labels, " "))
+	for _, w := range []string{"bfla", "function-level", "function level", "privilege"} {
+		if strings.Contains(text, w) {
+			return AccessPolicyFunction
+		}
+	}
+	for _, w := range []string{"idor", "bola", "object-level", "object level", "access_control", "access control", "broken_access", "authorization"} {
+		if strings.Contains(text, w) {
+			return AccessPolicyObject
+		}
+	}
+	return ""
+}
