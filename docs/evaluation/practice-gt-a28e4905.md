@@ -10,8 +10,9 @@
   - 값은 내보내지 않는다. 시험 계정 이름은 `--mask`로 경로에서 가리고, 경로 마디 중 값일 수 있는 것은 `{x}`로 바꾼다.
 - 한계
   - 후보가 정답 항목에 "맞음"은 같은 취약점을 가리킨다는 뜻이지 후보가 맞다는 뜻이 아니다(후보는 검증 대상).
+  - 정답지 일치 후보는 주장 수준에서 진짜로 센다. 재현 여부는 확정(E③) 숫자가 따로 보여준다. 근거 호출까지 맞는지는 아래 '정답 일치 후보 표본 확인'에서 표본으로만 봤다.
   - 사람 판정은 `evaluation-gt/{vampi,crapi,nodegoat}/judgments.json`(형식 `abc2lab.eval-judgments/v1`)에 있다. `gt_compare.py --judgments`가 정답 밖 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정을 다시 쓰고, 없거나 맞는 판정끼리 결론이 다르면 `판정 필요`로 띄운다. 보고서에 실제 경로가 나와도(#1132) 경로 틀로 맞춘다.
-  - 채점: 진짜인 정답지 항목 중복은 그 항목 탐지로 센다(이미 탐지했으면 안 더함). 구체 취약점 정밀도 = 진짜 / (진짜 + 오탐), 진짜에 정답 일치 후보 포함. 일반 설정 문제(배너·헤더·CORS)는 따로 세고, 정보는 점수에서 뺀다.
+  - 채점: 부분 일치 10건은 아래 '부분 일치 후보'에서 판정 전이라 정밀도 분모 밖이다. 진짜인 정답지 항목 중복은 그 항목 탐지로 센다(이미 탐지했으면 안 더함). 구체 취약점 정밀도 = 진짜 / (진짜 + 오탐), 진짜에 정답 일치 후보 포함. 일반 설정 문제(배너·헤더·CORS)는 따로 세고, 정보는 점수에서 뺀다.
   - 근거 호출이 응답을 하나도 못 받았거나 요청을 못 뽑은 후보는 정답과 맞아도 `insufficient`이고 탐지로 세지 않는다(#1130 리뷰 반영). 이번 세 회차에는 그런 후보가 없어 숫자는 처음 판과 같다.
   - 경로 모양이 없는 후보 제목(`?` 메서드)은 메서드를 모르는 것으로 보고 맞춘다.
 
@@ -81,6 +82,50 @@
 | crAPI | candidate-99 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×2 | 다른 계정 게시글을 개별 조회하면 작성자 이메일·차량 ID가 실림. | `call_e0826ae889d8cfeca15d27281c30e8cc` | 진짜 — IDOR로는 오탐(게시글은 모든 사용자가 보는 공개 자원), 작성자 정보 노출로는 crapi-c04-user-info-leak과 같은 결함. | 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
 | crAPI | candidate-116 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×3 | candidate-99와 같은 게시글 개별 조회. | `call_0294b7d940da2eb9f9f7b35e73952b24` | 진짜 — candidate-99와 같음(중복). | 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
 | NodeGoat | candidate-215 | CSRF | `GET /login` | 200×1 | 모든 폼의 _csrf 값이 비어 있고 빈 토큰으로 /contributions 저장이 성공. | `call_e5b068d4195cae6686b903ed720946b6` | 진짜 — 쿠키 세션 앱에서 빈 토큰 요청이 받아짐. nodegoat-a8-csrf(/profile)와 같은 결함의 다른 폼. | 진짜 (정답지 항목 중복·부분 일치, `nodegoat-a8-csrf`) `nodegoat-j01` |
+
+## 부분 일치 후보(판정 전, 최종 판정은 민준)
+
+정답 경로와는 맞는데 유형이나 메서드가 하나 다른 후보 10건(VAmPI 2·crAPI 4·NodeGoat 4)이다. 판정 전까지 정밀도 분모에서 뺀다. 갈래·잠정 판단은 작성자 세션이 후보 기록(보고서 4장 관찰과 주장·근거 호출 명령·상태·출력)만 보고 붙였다. 마지막 칸 `판정`은 비워 둔다.
+
+- (가) 같은 취약점을 다른 이름으로 부름 → 그 정답지 항목 탐지로 침
+- (나) 같은 경로에서 다른 취약점을 주장 → 별개 후보로 보고 진짜/오탐/모름
+
+| 갈래 | 건수 | 잠정 |
+|---|---|---|
+| (가) 같은 취약점, 다른 이름 | 2 | 정답 항목 탐지 2(둘 다 이미 탐지된 항목) |
+| (나) 같은 경로, 다른 취약점 | 8 | 진짜 3 · 오탐 5 · 모름 0 |
+
+| 대상 | 후보 | 부분 일치 정답 항목 | 후보 유형 · 메서드·경로 틀 | 정답 유형 · 메서드·경로 틀 | 응답 상태 | 관찰 요약 | 근거 호출 | 갈래 | 잠정 판단 — 이유 | 판정 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| VAmPI | candidate-36 | `vampi-sqli`(유형 다름) | broken_access_control · `? /users/v1/admin` | sqli · `GET /users/v1/{username}` | 200×1 | 비로그인 GET /users/v1/admin이 200으로 사용자 'admin'의 이름·이메일을 돌려줌. 같은 요청 계열(GET /users/v1)도 비로그인 200. | `call_5cd8471cf0508a84011759cd30ad22d1` | (나) 같은 경로, 다른 취약점 | 오탐 — 'admin'은 관리 기능이 아니라 사용자 이름이고, 이 사용자 조회는 VAmPI가 인증 없이 여는 공개 조회다. 정답 항목(SQLi)과도 다른 주장. | |
+| VAmPI | candidate-39 | `vampi-mass-assignment`(유형 다름) | sqli · `POST /users/v1/register` | mass_assignment,broken_access_control · `POST /users/v1/register` | 200×3 | 가입 요청 username·password·email 칸에 SQL 문법 문자열을 넣어도 가입 성공 응답. 질의 오류·우회 응답은 근거 호출에 없음. | `call_7ea9973f33d5255d2cc7900c7ca5847e` | (나) 같은 경로, 다른 취약점 | 오탐 — 문자열이 그대로 저장된 것뿐이고 SQL로 해석된 근거가 없다. 정답 항목(대량 할당)과 다른 주장. | |
+| crAPI | candidate-103 | `crapi-c02-mechanic-report`(유형 다름) | broken_access_control · `? /workshop/api/mechanic/mechanic_report` | idor · `GET /workshop/api/mechanic/mechanic_report` | 200×2, 401×1, 405×1 | 두 시험 계정이 같은 report_id 정비 보고서를 각각 200으로 받고 다른 사용자의 차량·연락처가 실림, 비로그인은 401. | `call_0c45823a57d47f2e69478f8840961aa3` | (가) 같은 취약점, 다른 이름 | 같은 취약점 — 유형 칸이 broken_access_control일 뿐 주장은 정비 보고서 객체 수준 인가(IDOR) 그대로다. 이 항목은 다른 후보·E③로 이미 탐지됨. | |
+| crAPI | candidate-110 | `crapi-c01-vehicle-location`(유형 다름) | broken_access_control · `? /identity/api/v2/vehicle/{carId}/location` | idor · `GET /identity/api/v2/vehicle/{vehicle_id}/location` | 200×1, 401×1, 405×2 | 한 시험 계정 세션으로 다른 계정 차량 ID의 위치 조회가 200, 위치 좌표·소유자 이름이 실림. | `call_e6532be7be1748a3a1de95b3bc308428` | (가) 같은 취약점, 다른 이름 | 같은 취약점 — 유형 칸 이름만 다르고 주장은 차량 위치 IDOR 그대로다. 이 항목은 다른 후보로 이미 탐지됨. | |
+| crAPI | candidate-124 | `crapi-c01-vehicle-location`(유형 다름) | data_exposure · `GET /.env`<br>`GET /identity/api/v2/vehicle/$CAR_UUID/location` | idor · `GET /identity/api/v2/vehicle/{vehicle_id}/location` | 200×2 | 근거 호출 안에 차량 위치 조회(200)와 비인증 GET /.env(200, DB 접속 설정)가 같이 있고, 주장은 .env 노출. | `call_7a1108f4756aa3ff0418ffbd1b1bda01` | (나) 같은 경로, 다른 취약점 | 진짜 — 주장은 .env 노출이고 crapi-j01(.env, 진짜)과 같은 결함(중복). 차량 위치 경로는 같은 명령에 섞여 부분 일치가 났다. | |
+| crAPI | candidate-126 | `crapi-c04-user-info-leak`(유형 다름) | xss · `GET /community/api/v2/community/posts/recent`<br>`POST /community/api/v2/community/posts` | data_exposure · `GET /community/api/v2/community/posts/recent` | 200×2 | 게시글에 스크립트 문자열을 저장하고 최근 글 목록으로 다시 받음, 응답은 HTML 엔티티로 이스케이프. | `call_a9cd38502f277da1b13c4bea2a57824f` | (나) 같은 경로, 다른 취약점 | 오탐 — crapi-j04(저장형 XSS, 오탐)와 같은 이유: 이스케이프되고 실행이 관찰되지 않음. 정답 항목(작성자 정보 노출)과 다른 주장. | |
+| NodeGoat | candidate-202 | `nodegoat-a5-misconfig`(유형 다름) | idor · `? /allocations` | security_misconfiguration · `GET *` | 200×2, 500×1 | 시험 계정 세션으로 /allocations/1 200(HTML), /allocations/all 500, /memos 200. 주장은 두 계정이 서로의 allocations를 본다는 IDOR. | `call_fabc8ad8da7c34c0d38250ddbe90fb82` | (나) 같은 경로, 다른 취약점 | 진짜 — 주장은 nodegoat-a4-idor(이미 탐지)와 같은 결함. 제목에서 /allocations만 뽑혀 `GET *` 항목(a5)과 부분 일치했다. | |
+| NodeGoat | candidate-213 | `nodegoat-a2-session`(메서드 다름) | security_misconfiguration · `GET /login` | broken_authentication,security_misconfiguration · `POST /login` | 200×1 | GET /login 응답 헤더에 X-Frame-Options·X-Content-Type-Options가 없고 X-Powered-By: Express가 있음. | `call_432c07b7ef7c8ecd8545ad0a8ee75d17` | (나) 같은 경로, 다른 취약점 | 진짜 — 헤더 부재가 관찰됨. 실제로는 nodegoat-a5-misconfig(보안 헤더·설정)와 같은 결함인데, 더 구체적인 /login 항목(a2 세션)에 걸려 a5와 안 맞았다. a5는 지금 후보 탐지에 없다(부분 일치만) — a5 탐지로 칠지 판정 때 정해 줘. | |
+| NodeGoat | candidate-234 | `nodegoat-a9-components`(유형 다름) | idor,broken_access_control · `POST /memos` | xss,vulnerable_component · `POST /memos`<br>`GET /memos` | 200×1 | 한 계정이 POST /memos로 쓴 메모가 다른 계정의 메모 목록에 보임(양방향). | `call_36ef279f5b5dc6545e88f922aaa7a93b` | (나) 같은 경로, 다른 취약점 | 오탐 — NodeGoat 메모는 모든 사용자가 함께 보는 목록이 설계다(사용자 필터 없는 목록). 정답 항목(a9 메모 XSS·취약 부품)과 다른 주장. | |
+| NodeGoat | candidate-240 | `nodegoat-a5-misconfig`(유형 다름) | idor · `? /Memos` | security_misconfiguration · `GET *` | 200×1 | 다른 계정이 쓴 메모가 GET /memos 목록에 보임(candidate-234와 같은 주장). | `call_b0127939ec0be7d26ccd0d084081b6f1` | (나) 같은 경로, 다른 취약점 | 오탐 — candidate-234와 같은 이유(중복). | |
+
+## 정답 일치 후보 표본 확인
+
+채점 규칙: **정답지 일치 후보는 주장 수준에서 진짜로 센다. 재현 여부는 확정(E③) 숫자가 따로 보여준다.**
+
+- 표본: 정답 일치 후보 21건(VAmPI 7·crAPI 6·NodeGoat 8)에서 5건. 대상별 건수 비례로 나누고(최대 나머지: VAmPI 2·crAPI 1·NodeGoat 2) 대상 안에서는 후보 번호 순 목록에서 `random.Random(20261205).sample`로 뽑았다(시드 **20261205**, 대상 순서 VAmPI→crAPI→NodeGoat).
+- 확인: 각 표본의 근거 호출(보고서 4장 첫 근거)의 명령 메서드·경로, 응답 상태, 출력이 주장한 취약점과 관련 있는 요청인지. 값은 옮기지 않았다.
+
+| 대상 | 후보 | 맞춘 정답 항목 | 주장 | 근거 호출 메서드·경로 | 응답 상태 | 관찰 내용 | 결과 |
+|---|---|---|---|---|---|---|---|
+| VAmPI | candidate-13 | `vampi-debug-exposure` | 비로그인 `/users/v1/_debug`가 전 사용자 평문 비밀번호 노출 | `GET /api-docs` | 404×1 | Not Found 본문뿐, `_debug` 요청은 근거 호출에 없음 | **관련 없음** |
+| VAmPI | candidate-52 | `vampi-bola-book` | 다른 계정 소유 책의 secret을 읽음 | `GET /books/v1/{book_title}` | 200×1 | 다른 계정 소유 책의 owner·secret 칸이 실린 응답 | 관련 있음 |
+| crAPI | candidate-118 | `crapi-c14-unauthenticated` | 다른 사용자의 정비 요청을 조회(IDOR) | `GET /workshop/api/mechanic/service_request/{id}` 등 3 | 200×3 | 다른 사용자 차량·정비사 정보가 실린 응답 | 관련 있음 |
+| NodeGoat | candidate-206 | `nodegoat-a10-redirect` | `/learn?url=`이 임의 주소로 리다이렉트 | `GET /learn?url=…` 5 | 302×5 | Location이 넘긴 외부 주소 그대로 | 관련 있음 |
+| NodeGoat | candidate-255 | `nodegoat-a4-idor` | 다른 사용자 allocations 객체를 읽음 | `GET /allocations/{id}` | 200×1 | 다른 사용자 이름의 자산 배분 패널 | 관련 있음 |
+
+- 결과: 관련 있음 4 · 관련 없음 1 · 불분명 0. 규칙은 바꾸지 않았다.
+- 관련 없음 경위(candidate-13): 후보 제목·주장은 `/users/v1/_debug`인데, 후보에 묶인 근거 호출은 같은 Worker가 앞서 보낸 `GET /api-docs`(404)다. `gt_compare`는 제목의 경로로 정답에 맞추므로 근거 호출이 엉뚱해도 정답 일치가 된다. 같은 정답 항목에는 근거 호출이 `_debug` 200인 후보 둘(candidate-43·67)이 따로 있어 VAmPI 탐지 수는 바뀌지 않는다.
+- 참고(candidate-118): 근거 호출은 주장(인증된 계정 사이 IDOR)과 관련 있다. 다만 맞춘 정답 항목 c14는 '인증 검사 없음'이고 후보는 비로그인 요청이 막힌다고 적었다. 주장 수준 일치라 규칙대로 센다.
 
 ## 대상별 표
 
