@@ -22,6 +22,7 @@ var workbenchLoginRefusals = map[string]bool{
 	loginattempt.RefusalPending:              true,
 	loginattempt.RefusalContextInUse:         true,
 	loginattempt.RefusalPasswordUnregistered: true,
+	loginattempt.RefusalEndpointRejections:   true,
 }
 
 // loginRefusals는 이 회차 진단 단계 로그인 시도 기록에서 판정기가 막은 행을 E② 시도 참조(call_ref/attempt_id)별로 모은다.

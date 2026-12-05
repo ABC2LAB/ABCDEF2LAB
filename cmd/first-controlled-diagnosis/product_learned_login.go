@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -407,7 +408,7 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 	attempt.row = ll.programRow(label, attempt)
 	ll.mu.Lock()
 	ll.attempts[label] = attempt
-	if attempt.row.Outcome == learnedlogin.OutcomeFailed && res.Identifier != "" {
+	if attempt.row.Outcome == learnedlogin.OutcomeFailed && !attempt.row.EndpointRejected && res.Identifier != "" {
 		ll.failures[res.Identifier]++
 		ll.failureGuard[res.Identifier]++
 	}
@@ -487,6 +488,9 @@ func (ll *productLearnedLogin) programRow(label string, a *productProgramLogin) 
 	case res.Reason == learnedlogin.ReasonAuthUnconfirmed:
 		// 응답을 끝까지 판정하지 못했다(보류). 실패 신호를 본 것이 아니므로 연속 실패에 세지 않는다.
 		row.Outcome = learnedlogin.OutcomeUnconfirmed
+	case res.Status == http.StatusNotFound || res.Status == http.StatusMethodNotAllowed:
+		// 경로·메서드 거절은 자격을 확인하기 전 응답이라 연속 실패에 세지 않는다(모델 로그인 계약 §4).
+		row.Outcome, row.EndpointRejected = learnedlogin.OutcomeFailed, true
 	default:
 		row.Outcome = learnedlogin.OutcomeFailed
 		row.ConsecutiveFailures = prior + 1

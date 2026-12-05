@@ -216,6 +216,7 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 | `login_verification_pending` | 쓰기 승인 없이 받는 로그인 예외에서, 같은 계정의 앞선 로그인 성공 여부를 아직 확인 중 |
 | `browser_account_in_use` | 같은 브라우저 문맥에 다른 등록 계정이 이미 로그인해 있음 |
 | `login_password_unregistered` | 등록 계정 아이디에 등록된 비밀번호가 아닌 값으로 로그인하려 함(보내지 않음, 연속 실패에 안 셈) |
+| `login_endpoint_rejections_exhausted` | 같은 계정(등록 비밀번호)·같은 아이디(등록 안 된 아이디)의 로그인이 404·405를 회차 상한(10번)만큼 받음(보내지 않음, 연속 실패에 안 셈) |
 
 - 결속: 회차 상태 디렉터리의 `login-attempts.jsonl` 행 중 `stage: diagnosis`·`actor: model`·`method: POST`·이 회차 `run_ref`·`transport: not_sent`·`outcome: not_sent`이고 `transport_ref`가 그 시도의 `call_ref/attempt_id`와 **정확히 같은** 행이 하나일 때만 붙인다. 경로·시각으로 잇지 않는다. 같은 참조의 행이 둘 이상이면 붙이지 않는다.
 - E② 쪽도 다시 본다: 그 시도의 결과 행이 모델 호출(`program` 없음)의 `POST`이고 `decision: denied`·`reason: policy_denied`·`forward_attempted: false`일 때만이다. 서버는 검증된 E② 사건의 호출 종류까지 확인하고, 웹 파서는 응답에 있는 메서드·결정·사유·송신 여부를 다시 확인한다.
