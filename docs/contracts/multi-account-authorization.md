@@ -10,7 +10,7 @@
 |---|---|---|
 | 없음 | 공개 화면·기능 | 그대로(지침 바이트 불변) |
 | 일반 A·B(member) | + 회원 전용 + 수평(BOLA·IDOR) | 역할 진술·계정별 탐색 범위 기록, Worker 역할 안내, E③ 수평 확정(기존)과 역할 가드 |
-| 관리자 + A·B | + 관리자 전용 + 수직(BFLA) | 관리자 역할 진술·탐색 안내, BFLA 순수 판정기(§5). **확정 단계 송신 연결은 사용자 선택형 후속 검토에서 구현(§5-3)** |
+| 관리자 + A·B | + 관리자 전용 + 수직(BFLA) | 관리자 역할 진술·탐색 안내, BFLA 순수 판정기(§5). **확정 단계 송신 연결은 사용자 선택형 후속 검토로 구현(§5-3)** |
 
 구현 위치(요약): 역할 진술 `diagnosisprep.ValidAccountRole`·`productTargetRegistry.setAccountRole`, 결속
 `server.E2HTTPFileAuthAccount.Role`, 지침 `agent.e2HTTPAccountRoles`·`agent.explorationAccountCoverage`, 탐색 경계 집계
@@ -175,17 +175,14 @@
 
 HTTP 상태만으로 확정하지 않는다. 일반 사용자가 관리자 화면과 같은 HTML 틀을 받은 것도 확정 근거가 아니다.
 
-### 5-3. 확정 단계 연결 — 사용자 선택형 후속 검토에서 구현
+### 5-3. 확정 단계 연결 — 사용자 선택형 후속 검토(구현)
 
-판정기에 넣을 (c)의 사실을 만들려면 확정 단계가 (1) 운영자 선언의 기능(메서드·정확한 경로·데이터 위치)으로 관리자·일반 사용자·세션
-없는 GET을 프로그램 요청으로 보내고 (2) E② 안에서 데이터 위치 값의 digest를 만들어 비교해야 한다. (1)은 **새 E② 프로그램 목적**
-(일반 사용자 세션으로 관리자 기능에 보내는 프로그램 요청)이고 (2)는 서명 저널 E③ 관찰 칸 추가다. 둘 다 전송 권한·감사 형식을
-바꾸므로 이 판에 넣지 않는다. 사용자 결정 D1은 사용자가 고른 BFLA 후보의 승인된 읽기 전용 비교만 허용하며, 연결 구현 전까지 수직
-비교는 모델 단계 후보(의심)와 미검증으로 남는다.
-
-후속 검토에서 확정할 선언 모양 제안: 선언에 `privileged_account_label`, `unprivileged_account_labels`, `functions[]{name, method: GET,
-path(정확), data_path, read_only: true, member_access: deny|allow|unknown, exception: resolved_none|resolved_allow|unknown}`.
-비어 있으면 정본 바이트가 지금과 같다(수평 역할 칸을 넣을 때와 같은 방식).
+D1 결정에 따라 [selected-access-review](selected-access-review.md) §5로 구현했다. 판정기에 넣을 (c)의 사실은 후속 검토가 (1) 고른 기능의 정확한
+GET 하나를 새 E② 프로그램 목적 `e3_function_read`로 관리자·일반 회원·세션 없음 문맥에 보내고 (2) E② 안에서 데이터 위치 값의 실행별 키 digest를
+v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남겨 비교해서 만든다. 처음 제안한 선언 `functions[]` 칸 대신, 기능 정책은 정책 확인
+저널의 `function` 답(`admin_only` → `member_access: deny`, `exception: resolved_none`)과 운영자의 조회 전용 진술(`read_only`)로 받고, 관리자·일반
+회원 계정은 지금 자격 판의 역할 진술 계정에서 고른다(선언 정본 바이트는 바뀌지 않음). 데이터 위치는 이 판에서 본문 전체(`.`)다. 최초 진단에서는
+여전히 수직 비교를 확정하지 않는다(모델 단계 후보 = 의심).
 
 ## 6. Planner·Worker
 
@@ -211,7 +208,7 @@ path(정확), data_path, read_only: true, member_access: deny|allow|unknown, exc
 
 - 탐색 단계의 경로별 계정 귀속(탐색 경계는 계정별 수만 센다). 접근 행렬은 진단 단계 요청 기준이다(§3-1).
 - 보고서의 계정별 진단 현황 연결(화면 구획은 §3-1).
-- BFLA 확정 단계 연결(§5-3, D1 결정에 따른 후속 구현).
+- BFLA 확정 단계 연결(§5-3) — 사용자 선택형 후속 검토로 구현. 데이터 위치 좁히기·가변 경로는 남은 일.
 - 후보별 정책 확인·모델 후보 → E③ 입력 연결은 [후보별 접근통제 정책 확인 계약](access-policy-confirmation.md)(§6·§8), 사용자 선택형 후속
   확정 검토(e3/v1)는 [선택형 접근통제 후속 검토 계약](selected-access-review.md)으로 옮겼다. 읽기 기반 수평 확정(R1)·보고서 통합(D4)은 그 계약 §5·§6.
 
@@ -227,7 +224,7 @@ path(정확), data_path, read_only: true, member_access: deny|allow|unknown, exc
 
 | 결정 | 내용 | 이 계약에서 |
 |---|---|---|
-| D1 | 사용자가 고른 BFLA 후보의 승인된 읽기 전용 비교와 감사 기록 허용(모든 관리자 기능·상태 변경의 포괄 승인 아님) | §5-3 송신 연결을 후속 검토에서 구현 |
+| D1 | 사용자가 고른 BFLA 후보의 승인된 읽기 전용 비교와 감사 기록 허용(모든 관리자 기능·상태 변경의 포괄 승인 아님) | §5-3 송신 연결을 후속 검토로 구현 |
 | D2 | 등록한 역할을 쓴다. 일반 회원 A·B는 같은 권한 등급이며 소속·직급·역할을 반복해 묻지 않는다 | §2 칸 등록 = 진술 |
 | D3 | 실제 계정별 요청 편중을 측정한 뒤 강제 한도를 정한다 | §7 측정만 |
 | D4 | 보고서 단계에서 BOLA·IDOR·BFLA 저장 칸과 분류 코드를 정한다 | 보고서 단계 |

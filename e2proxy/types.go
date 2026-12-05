@@ -147,6 +147,9 @@ const (
 	PurposeE3Identity = "e3_identity"
 	PurposeE3Create   = "e3_create"
 	PurposeE3Read     = "e3_read"
+	// PurposeE3FunctionRead는 사용자 선택형 BFLA 후속 검토(D1)의 기능 조회 GET 규칙이다. 질의·가변 조각 없는 정확한 경로
+	// 하나이고, 같은 실행의 Worker 승인 범위 안·운영자 제외 경로 밖이어야 한다(다른 E③ 규칙과 같다). 쓰기 메서드는 받지 않는다.
+	PurposeE3FunctionRead = "e3_function_read"
 )
 
 type Limits struct {
@@ -253,6 +256,9 @@ const (
 	ProgramE3Identity    ProgramCallKind = ProgramCallKind(PurposeE3Identity)
 	ProgramE3Create      ProgramCallKind = ProgramCallKind(PurposeE3Create)
 	ProgramE3Read        ProgramCallKind = ProgramCallKind(PurposeE3Read)
+	// ProgramE3FunctionRead는 수직 비교(BFLA D1)의 기능 조회다. 관리자·일반 사용자 문맥은 그 계정 세션 하나만, 세션 없음
+	// 문맥은 세션 없이 보낸다.
+	ProgramE3FunctionRead ProgramCallKind = ProgramCallKind(PurposeE3FunctionRead)
 )
 
 // Valid는 현재 영수증·저널에서 인정하는 프로그램 호출만 판별한다.
@@ -266,8 +272,11 @@ func (k ProgramCallKind) isFollowup() bool {
 }
 
 func (k ProgramCallKind) isE3() bool {
-	return k == ProgramE3Identity || k == ProgramE3Create || k == ProgramE3Read
+	return k == ProgramE3Identity || k == ProgramE3Create || k == ProgramE3Read || k == ProgramE3FunctionRead
 }
+
+// IsE3는 E③ 확정 단계(후속 검토 포함)의 프로그램 호출인지다. 서버·화면 집계가 종류 목록을 따로 들지 않게 한다.
+func (k ProgramCallKind) IsE3() bool { return k.isE3() }
 
 // ValidCallAttribution은 실재 Worker intent 또는 명시적인 프로그램 호출 중 하나만 허용한다.
 func ValidCallAttribution(intentID int64, program ProgramCallKind) bool {

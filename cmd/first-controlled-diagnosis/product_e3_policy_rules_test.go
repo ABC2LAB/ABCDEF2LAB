@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -130,7 +131,7 @@ func TestIssueE3RulesUseCurrentConnectionPin(t *testing.T) {
 	}
 	runtime := &urlPreparationRuntime{config: urlPreparationInstallation{RunsDir: runs}}
 	// E③ 목적 규칙은 운영자가 고른 후보의 후속 검토 실행에만 있다(계약 selected-access-review §1).
-	if _, err := runtime.issueAccessReview(loaded, "job-e3-live", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {
+	if _, err := runtime.issueAccessReview(loaded, "job-e3-live", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}, &accessReviewPlan{kind: accessPolicyObject}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(runs, "job-e3-live", "policy.json"))
@@ -149,5 +150,60 @@ func TestIssueE3RulesUseCurrentConnectionPin(t *testing.T) {
 		if rule.ConnectIP != "10.200.1.20" || rule.TLSSPKISHA256 != strings.Repeat("b", 64) {
 			t.Fatal("회차 연결 pin과 다른 목적 규칙")
 		}
+	}
+}
+
+// 기능 수준 후속 비교(BFLA D1)의 목적 규칙은 신원 GET과 고른 기능의 정확한 GET 둘뿐이고 쓰기 표시가 없다. 쓰기 동의가 없어도
+// 발급하지만, Worker 승인 범위 밖·계정 미결속·참조 충돌이면 확정 몫 0이다.
+func TestProductE3FunctionRulesReadOnly(t *testing.T) {
+	registry, _, target, _ := declarationTestTarget(t)
+	stored, err := registry.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := productTargetRecord{Target: target, SelectedIP: "10.200.1.10"}
+	policy := server.E2HTTPFilePolicy{Auth: &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "admin-a"}, {Label: "tester-a"}}},
+		Rules: []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app", Methods: []string{"GET"}}}}
+	plan := &accessReviewPlan{kind: accessPolicyFunction, privileged: "admin-a", unprivileged: "tester-a",
+		function:  e3contract.FunctionSpec{Ref: "candidate-11", Path: "/app/admin/users", DataPath: "."},
+		candidate: e3contract.Candidate{Ref: "candidate-11", Method: "GET", PathPattern: "/app/admin/users"},
+		vertical:  e3contract.VerticalPolicy{MemberAccess: oracle.AccessDeny, ReadOnly: true, Registered: true}}
+	got, count := productE3FunctionRules(policy, rec, *stored.Declaration, plan)
+	if count != 1 || len(got.Rules) != 3 || got.E3WriteConsent || got.E3Resettable ||
+		got.Rules[1].Purpose != "e3_identity" || got.Rules[1].PathPrefix != "/app/me" ||
+		got.Rules[2].Purpose != "e3_function_read" || got.Rules[2].PathPrefix != "/app/admin/users" ||
+		!reflect.DeepEqual(got.Rules[2].Methods, []string{"GET"}) {
+		t.Fatalf("기능 비교 규칙: count=%d rules=%+v", count, got.Rules)
+	}
+	for name, change := range map[string]func(*server.E2HTTPFilePolicy, *accessReviewPlan){
+		"function outside worker scope": func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.function.Path = "/outside/users" },
+		"worker without GET":            func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Rules[0].Methods = []string{"POST"} },
+		"admin not bound":               func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Auth.Accounts = p.Auth.Accounts[1:] },
+		"same account":                  func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.unprivileged = "admin-a" },
+		"object plan":                   func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.kind = accessPolicyObject },
+		"variable path":                 func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.function.Path = "/app/admin/{id}" },
+		"read only missing":             func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.vertical.ReadOnly = false },
+		"policy missing":                func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.vertical.Registered = false },
+		"member allowed":                func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.vertical.MemberAccess = oracle.AccessAllow },
+		"candidate path changed":        func(_ *server.E2HTTPFilePolicy, p *accessReviewPlan) { p.candidate.PathPattern = "/app/other" },
+		"rule ref collision":            func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.Rules[0].Ref = "e3-function" },
+		"write consent present":         func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) { p.E3WriteConsent = true },
+		"prior create purpose": func(p *server.E2HTTPFilePolicy, _ *accessReviewPlan) {
+			p.Rules[0].Purpose = "e3_create"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := policy
+			p.Rules = append([]server.E2HTTPFileRule(nil), policy.Rules...)
+			auth := *policy.Auth
+			auth.Accounts = append([]server.E2HTTPFileAuthAccount(nil), policy.Auth.Accounts...)
+			p.Auth = &auth
+			pl := *plan
+			change(&p, &pl)
+			result, n := productE3FunctionRules(p, rec, *stored.Declaration, &pl)
+			if n != 0 || len(result.Rules) != len(p.Rules) {
+				t.Fatalf("범위 밖 기능 비교 규칙 발급: count=%d rules=%d", n, len(result.Rules))
+			}
+		})
 	}
 }

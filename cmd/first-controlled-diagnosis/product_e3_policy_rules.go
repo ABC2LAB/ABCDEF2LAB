@@ -7,6 +7,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/internal/pathscope"
+	"github.com/Autumn-27/artex/oracle"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -102,4 +103,60 @@ func productE3PolicyRules(policy server.E2HTTPFilePolicy, target productTargetRe
 	}
 	policy.E3WriteConsent, policy.E3Resettable = true, true
 	return policy, count
+}
+
+// productE3FunctionRules는 사용자 선택형 BFLA 후속 검토(D1)의 목적 규칙이다: 동결 선언의 신원 GET 하나와 고른 기능의 정확한
+// GET 하나뿐이다. 쓰기 규칙·쓰기 동의 표시는 싣지 않는다(읽기 전용 비교). 관리자·일반 사용자 계정이 실행 정책에 결속돼 있고 두
+// 경로가 같은 Worker 승인 범위 안일 때만 발급하고, 아니면 확정 몫 0이다(E②가 규칙 밖·제외 경로 요청을 다시 막는다).
+func productE3FunctionRules(policy server.E2HTTPFilePolicy, target productTargetRecord, declaration e3contract.Declaration, plan *accessReviewPlan) (server.E2HTTPFilePolicy, int) {
+	if plan == nil || plan.kind != accessPolicyFunction || !plan.function.Valid() || policy.Auth == nil ||
+		policy.E3WriteConsent || policy.E3Resettable ||
+		!plan.vertical.Registered || !plan.vertical.ReadOnly || plan.vertical.MemberAccess != oracle.AccessDeny ||
+		plan.candidate.Ref != plan.function.Ref || plan.candidate.Method != "GET" || plan.candidate.PathPattern != plan.function.Path ||
+		declaration.Validate() != nil || declarationScopeField(target, declaration) != "" ||
+		plan.privileged == "" || plan.unprivileged == "" || plan.privileged == plan.unprivileged {
+		return policy, 0
+	}
+	labels := map[string]bool{}
+	for _, account := range policy.Auth.Accounts {
+		labels[account.Label] = true
+	}
+	if !labels[plan.privileged] || !labels[plan.unprivileged] {
+		return policy, 0
+	}
+	covered := func(path string) bool {
+		for _, rule := range policy.Rules {
+			if rule.Purpose != "" || rule.Origin != target.Target.Origin || rule.ConnectIP != target.SelectedIP ||
+				rule.TLSSPKISHA256 != target.Target.TLSSPKISHA256 {
+				continue
+			}
+			for _, allowed := range rule.Methods {
+				if allowed == "GET" && (pathscope.Scope{Path: rule.PathPrefix, Mode: pathscope.Mode(rule.PathMatch)}).Allows(path, false) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !covered(declaration.Identity.Path) || !covered(plan.function.Path) {
+		return policy, 0
+	}
+	for _, rule := range policy.Rules {
+		if rule.Ref == "e3-identity" || rule.Ref == "e3-function" ||
+			rule.Purpose == e2proxy.PurposeE3Identity || rule.Purpose == e2proxy.PurposeE3Create ||
+			rule.Purpose == e2proxy.PurposeE3Read || rule.Purpose == e2proxy.PurposeE3FunctionRead {
+			return policy, 0
+		}
+	}
+	for _, r := range []struct{ ref, purpose, path string }{
+		{"e3-identity", e2proxy.PurposeE3Identity, declaration.Identity.Path},
+		{"e3-function", e2proxy.PurposeE3FunctionRead, plan.function.Path},
+	} {
+		policy.Rules = append(policy.Rules, server.E2HTTPFileRule{Ref: r.ref, Purpose: r.purpose,
+			Origin: target.Target.Origin, ConnectIP: target.SelectedIP, TLSSPKISHA256: target.Target.TLSSPKISHA256,
+			PathPrefix: r.path, PathScopeRef: r.ref + "-path", Methods: []string{"GET"},
+			ApprovalDisplay: server.RequestApprovalDisplay{QueryKeys: []string{}, JSONFields: []string{}}})
+	}
+	// 확정 몫은 종류 하나 몫이다(다시 로그인·신원 2 + 기능 조회 3 + 신원 재확인 1이 그 안에 든다).
+	return policy, 1
 }

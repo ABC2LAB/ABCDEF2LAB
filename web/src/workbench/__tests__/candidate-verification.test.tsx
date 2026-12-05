@@ -410,6 +410,23 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(bodyOf(again)).toEqual({ request_id: "ui-request-0001", evidence_digest: D("9"), method: "e3/v1" });
   });
 
+  it("기능 수준(BFLA) 후보도 프로그램 확정(e3/v1)이고, 조회만 하는 권한 비교라고 안내한다(D1)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(
+      objectPolicy({
+        kind: "function",
+        observation: { ...objectPolicy().observation, path: "/api/admin/users", template: "/api/admin/users" },
+      }),
+    );
+    serve(page(), page([review("requested")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
+    expect(screen.getByText(/관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
+    await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
+    const post = calls().findIndex((c) => c[1] === "POST");
+    expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
+  });
+
   it("완료된 후속 검토는 프로그램(E③) 판정 딱지로 보인다(모델 판정 글이 아님)", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
     serve(

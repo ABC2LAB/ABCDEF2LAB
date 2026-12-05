@@ -50,7 +50,7 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if o := v.Observation; o == nil || o.Path != "/api/Orders/5" || o.AccountLabel != "tester-b" || o.AccountRole != "member" || o.StatusCode != 200 {
 		t.Fatalf("observation: %+v", v.Observation)
 	}
-	// 객체 수준 후보의 남은 것은 후속 검토 대기 사유다(선언 없음). 정책 질문은 고른 뒤에만 화면에 보인다(selected-access-review §5).
+	// 객체 수준 후보의 남은 것은 후속 검토 대기 사유다(선언 없음). 정책 질문은 고른 뒤에만 화면에 보인다(selected-access-review §6).
 	if v.VerificationReady || !containsAll(v.Missing, accessMissingPolicy, accessWaitDeclarationMissing) || containsAll(v.Missing, accessMissingFollowup) {
 		t.Fatalf("readiness: %+v", v)
 	}
@@ -74,9 +74,11 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if containsAll(v.Missing, accessMissingPolicy) || !containsAll(v.Missing, accessWaitDeclarationMissing) || v.VerificationReady {
 		t.Fatalf("missing after owner_only: %+v", v.Missing)
 	}
-	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 후속 검토가 아직 없다(D1 별도 방법)
+	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 수직 비교(D1) 준비 조건을 따로 본다: 가변 조각 경로는 정확한 기능 하나가
+	// 아니고, 관리자 진술 계정이 없으면 준비되지 않는다(객체 수준 정책·선언을 재사용하지 않는다).
 	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(3, "bfla"), Original: original}); v.Status != accessStatusNeeded || v.Kind != accessPolicyFunction ||
-		!containsAll(v.Missing, accessMissingFollowup) {
+		v.Policy != nil || v.VerificationReady || containsAll(v.Missing, accessMissingFollowup) ||
+		!containsAll(v.Missing, accessMissingPolicy, accessWaitFunctionPath, accessWaitAdminMissing) {
 		t.Fatalf("function candidate reused object policy: %+v", v)
 	}
 	// 역할 재확인 필요 계정의 관찰은 역할 사유가 붙는다

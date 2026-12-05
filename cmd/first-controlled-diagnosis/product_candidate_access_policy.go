@@ -25,7 +25,7 @@ import (
 // 호출이 없고, 답변은 송신 승인도 확정도 아니다.
 //
 //	GET  /api/tasks/{task}/candidates/{candidate}/access-policy
-//	POST 같은 경로 {"evidence_digest","choice","note"?,"supersedes"?}
+//	POST 같은 경로 {"evidence_digest","choice","note"?,"read_only"?,"supersedes"?}
 const candidateAccessPolicyFormat = "jindo.candidate-access-policy/v1"
 
 // 후보 상태(계약 §6).
@@ -77,6 +77,7 @@ type candidateAccessPolicyView struct {
 	Digest     string                 `json:"digest"`
 	Choice     string                 `json:"choice"`
 	Note       string                 `json:"note,omitempty"`
+	ReadOnly   bool                   `json:"read_only,omitempty"`
 	Structured accessPolicyStructured `json:"structured"`
 	StatedBy   string                 `json:"stated_by"`
 	StatedAt   time.Time              `json:"stated_at"`
@@ -113,6 +114,7 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 		EvidenceDigest string `json:"evidence_digest"`
 		Choice         string `json:"choice"`
 		Note           string `json:"note,omitempty"`
+		ReadOnly       bool   `json:"read_only,omitempty"`
 		Supersedes     string `json:"supersedes,omitempty"`
 	}
 	if r.Method == http.MethodPost {
@@ -160,7 +162,7 @@ func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter
 			return
 		}
 		_, err := b.product.targets.putAccessPolicy("ARTEX", job.Scope.TargetRef, accessPolicyInput{Scope: *scope, Choice: input.Choice, Note: input.Note,
-			Supersedes: input.Supersedes, Source: accessPolicySource{TaskID: job.TaskID, CandidateID: read.Candidate.ID,
+			ReadOnly: input.ReadOnly, Supersedes: input.Supersedes, Source: accessPolicySource{TaskID: job.TaskID, CandidateID: read.Candidate.ID,
 				EvidenceDigest: read.Candidate.EvidenceDigest, CallRef: read.Candidate.CallRef}})
 		var status int
 		switch {
@@ -221,16 +223,18 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		out.Status = accessStatusAvailable
 	}
 	if err == nil && ok {
-		out.Policy = &candidateAccessPolicyView{ID: policy.ID, Digest: policy.Digest, Choice: policy.Choice, Note: policy.Note, Structured: policy.Structured,
+		out.Policy = &candidateAccessPolicyView{ID: policy.ID, Digest: policy.Digest, Choice: policy.Choice, Note: policy.Note, ReadOnly: policy.ReadOnly, Structured: policy.Structured,
 			StatedBy: policy.StatedBy, StatedAt: policy.StatedAt, Supersedes: policy.Supersedes,
 			Reused: policy.Source.TaskID != job.TaskID || policy.Source.CandidateID != c.ID}
 	}
 	var waiting []string
-	if out.Kind == accessPolicyObject {
-		var journal *productAccessPolicy
-		if err == nil && ok {
-			journal = &policy
-		}
+	var journal *productAccessPolicy
+	if err == nil && ok {
+		journal = &policy
+	}
+	if out.Kind == accessPolicyFunction {
+		waiting, _ = b.functionReviewReadiness(job, obs, c.ID, journal)
+	} else {
 		waiting, _ = b.accessReviewReadiness(job, obs, c.ID, journal)
 		if journal == nil && err == nil && !containsString(waiting, accessWaitDeclarationMissing) && !containsString(waiting, accessWaitDeclarationType) {
 			// 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 owner_only면 그 확인을 재사용하고 다시 묻지 않는다(계약 selected-access-review §3).
@@ -248,14 +252,10 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 	if obs.AccountLabel != "" && (obs.AccountRole == "" || obs.RoleReconfirmRequired) {
 		out.Missing = append(out.Missing, accessMissingRole)
 	}
-	if out.Kind == accessPolicyObject {
-		out.Missing = append(out.Missing, waiting...)
-		// 요청 계정 역할 재확인은 수평 비교 입력이 아니다(후속 검토는 선언의 소유·교차 계정으로 돈다). 표시만 하고 막지 않는다.
-		out.VerificationReady = !containsString(out.Missing, accessMissingPolicy) && len(waiting) == 0
-	} else {
-		// 기능 수준(BFLA) 후속 검토는 이 판에 없다(D1, 별도 방법).
-		out.Missing = append(out.Missing, accessMissingFollowup)
-	}
+	out.Missing = append(out.Missing, waiting...)
+	// 요청 계정 역할 재확인은 후속 비교 입력이 아니다(수평은 선언의 소유·교차 계정, 수직은 관리자·일반 사용자 진술 계정으로 돈다).
+	// 표시만 하고 막지 않는다.
+	out.VerificationReady = !containsString(out.Missing, accessMissingPolicy) && len(waiting) == 0
 	return out, &scope
 }
 

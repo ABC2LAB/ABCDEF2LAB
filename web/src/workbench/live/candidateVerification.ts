@@ -430,8 +430,10 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
   selected_verification_required: "처음 진단: 검토 필요",
-  e3_confirmed: "프로그램 확정 단계가 소유자 전용 값을 다른 계정에서 확인함",
-  e3_allowed: "프로그램 확정 단계에서 다른 계정 접근이 정상 거부·허용 범위로 확인됨",
+  // 객체 수준(수평)과 기능 수준(관리자 · 일반 회원 비교, D1) 판정 모두에 쓰는 문구다
+  e3_confirmed: "프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 데이터 접근을 확인함",
+  e3_allowed: "프로그램 확정 단계에서 그 접근이 정책상 허용된 범위로 확인됨",
+  e3_access_denied: "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
   e3_undecidable: "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
   e3_not_run: "확정 단계가 돌지 못함(조건 · 계정 · 대상 상태)",
   e3_candidate_unlinked: "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
@@ -447,7 +449,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_already_pending: "이 후보에 끝나지 않은 검증 요청이 이미 있어요.",
   candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 요청해 주세요.",
   idor_requires_e3: "IDOR 후보는 확정 단계(E③)에서 판정해요.",
-  access_review_not_applicable: "이 후보는 객체 접근통제 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
+  access_review_not_applicable:
+    "이 후보는 접근통제(객체 · 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
   selected_verification_method_required: "이 점검은 선택 검증 대상 회차가 아니에요.",
   diagnosis_not_completed: "점검이 정상 종료된 뒤에 검증할 수 있어요.",
   analysis_changed: "모델 분석 판본이 바뀌었어요. 다시 읽어 주세요.",

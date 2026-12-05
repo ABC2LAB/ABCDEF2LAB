@@ -1,7 +1,7 @@
 // 후보별 접근통제 정책 확인 seam (계약 docs/contracts/access-policy-confirmation.md §6, 서버
 // cmd/first-controlled-diagnosis/product_candidate_access_policy.go).
 //   GET  /api/tasks/{task}/candidates/{id}/access-policy
-//   POST 같은 경로 {"evidence_digest","choice","note"?,"supersedes"?}
+//   POST 같은 경로 {"evidence_digest","choice","note"?,"read_only"?,"supersedes"?}
 // 서버가 만들 수 있는 모양만 받는다(하나라도 어긋나면 응답 전체를 받지 않음). 정책 답변은 송신 승인도 취약점 확정도 아니다 —
 // '정책 확인 필요'·'정책 미확인'은 판정이 아니라 검토 상태다.
 
@@ -27,7 +27,12 @@ export type AccessPolicyMissing =
   | "declaration_type_unmatched"
   | "accounts_unconfirmed"
   | "write_consent_missing"
-  | "target_not_approved";
+  | "target_not_approved"
+  // 기능 수준(BFLA) 읽기 전용 수직 비교(사용자 결정 D1, 계약 selected-access-review §5) 대기 사유
+  | "function_not_read_only"
+  | "policy_not_admin_only"
+  | "admin_account_missing"
+  | "function_path_unsupported";
 
 export type AccessPolicyObservation = {
   method: string;
@@ -44,6 +49,8 @@ export type AccessPolicy = {
   digest: string;
   choice: string;
   note: string;
+  /** 운영자가 이 기능을 조회 전용(데이터 · 설정을 바꾸지 않음)이라고 진술했는지(기능 수준만) */
+  readOnly: boolean;
   statedBy: string;
   statedAt: string;
   supersedes: string | null;
@@ -97,6 +104,10 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
+  function_not_read_only: "이 기능이 조회 전용인지 확인되지 않음(조회 전용 기능만 비교함)",
+  policy_not_admin_only: "확인한 정책이 '관리자만'이 아니라 권한 비교 대상이 아님",
+  admin_account_missing: "관리자로 등록된 시험 계정이 없음",
+  function_path_unsupported: "조회(GET) 기능 하나로 정해지지 않는 경로라 비교할 수 없음",
 };
 
 export class AccessPolicyShapeError extends Error {}
@@ -122,6 +133,10 @@ const MISSING: readonly AccessPolicyMissing[] = [
   "accounts_unconfirmed",
   "write_consent_missing",
   "target_not_approved",
+  "function_not_read_only",
+  "policy_not_admin_only",
+  "admin_account_missing",
+  "function_path_unsupported",
 ];
 const DIGEST = /^[0-9a-f]{64}$/;
 // ap-…: 정책 저널 판, decl-…: 지금 확정 선언의 owner_only 재사용(저널 판이 아니어서 바꿀 때 supersedes로 보내지 않음)
@@ -207,13 +222,26 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
   let policy: AccessPolicy | null = null;
   if (raw.policy !== null) {
     const p = raw.policy;
-    const pk = ["id", "digest", "choice", "note", "structured", "stated_by", "stated_at", "supersedes", "reused"];
+    const pk = [
+      "id",
+      "digest",
+      "choice",
+      "note",
+      "read_only",
+      "structured",
+      "stated_by",
+      "stated_at",
+      "supersedes",
+      "reused",
+    ];
     if (!obj(p) || !keysWithin(p, pk) || kind === null) return fail("policy");
     const choice = text(p.choice, 32);
     if (!kindChoices[kind].some(([v]) => v === choice)) return fail("choice");
     if (typeof p.id !== "string" || !POLICY_ID.test(p.id) || typeof p.digest !== "string" || !DIGEST.test(p.digest))
       return fail("policy_id");
     if (typeof p.reused !== "boolean") return fail("reused");
+    // 조회 전용 진술은 기능 수준 정책에만 있다(서버는 거짓이면 칸을 뺀다)
+    if (p.read_only !== undefined && (p.read_only !== true || kind !== "function")) return fail("read_only");
     const expected = STRUCTURED[kind][choice];
     if (!obj(p.structured)) return fail("structured");
     const structured = p.structured;
@@ -229,6 +257,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
       digest: p.digest,
       choice,
       note: p.note === undefined ? "" : text(p.note, 2000),
+      readOnly: p.read_only === true,
       statedBy: text(p.stated_by, 64),
       statedAt: text(p.stated_at, 64),
       supersedes: p.supersedes === undefined ? null : text(p.supersedes, 64),
@@ -238,11 +267,15 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
   if ((status === "policy_available" || status === "policy_unknown") !== (policy !== null))
     return fail("policy_presence");
   const observed = observation(raw.observation);
+  // 준비 완료는 수평(소유자만 객체) 또는 수직(관리자만 · 조회 전용 기능, 가변 조각 없는 정확한 경로)일 때만이다
+  const readyPolicy =
+    kind === "object"
+      ? policy?.choice === "owner_only"
+      : policy?.choice === "admin_only" && policy.readOnly && observed?.path === observed?.template;
   if (
     raw.verification_ready &&
-    (kind !== "object" ||
-      status !== "policy_available" ||
-      policy?.choice !== "owner_only" ||
+    (status !== "policy_available" ||
+      !readyPolicy ||
       observed?.method !== "GET" ||
       !observed.template ||
       raw.missing.some((m) => m !== "account_role_unconfirmed"))
@@ -277,10 +310,11 @@ export async function getCandidateAccessPolicy(task: string, candidate: number):
 export async function answerCandidateAccessPolicy(
   task: string,
   candidate: number,
-  answer: { evidenceDigest: string; choice: string; note?: string; supersedes?: string | null },
+  answer: { evidenceDigest: string; choice: string; note?: string; readOnly?: boolean; supersedes?: string | null },
 ): Promise<CandidateAccessPolicy> {
-  const body: Record<string, string> = { evidence_digest: answer.evidenceDigest, choice: answer.choice };
+  const body: Record<string, string | boolean> = { evidence_digest: answer.evidenceDigest, choice: answer.choice };
   if (answer.note) body.note = answer.note;
+  if (answer.readOnly) body.read_only = true;
   if (answer.supersedes) body.supersedes = answer.supersedes;
   return parseCandidateAccessPolicy(
     await apiFetch<unknown>(path(task, candidate), { method: "POST", body: JSON.stringify(body), redirect: "error" }),

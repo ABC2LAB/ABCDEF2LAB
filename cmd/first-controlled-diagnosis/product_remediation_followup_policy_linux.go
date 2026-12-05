@@ -138,5 +138,5 @@ func (b *urlPreparationRuntime) issueRemediationFollowup(l *urlLoadedProfile, jo
 		l.policy.CaseRef == "" || len(l.policy.Rules) < 2 {
 		return launchConfig{}, errPreparation
 	}
-	return b.issueForPurpose(l, jobID, actual, issueRemediationFollowupRun, "")
+	return b.issueForPurpose(l, jobID, actual, issueRemediationFollowupRun, "", nil)
 }

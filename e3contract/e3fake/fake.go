@@ -47,6 +47,8 @@ type Behavior struct {
 	NoObjectID bool
 	// SubjectID는 신원 응답의 사용자 식별자다. 빈 값이면 식별자를 못 찾은 경우다.
 	SubjectID string
+	// Data는 기능 조회 응답의 데이터 위치 값이다(같은 값이면 같은 digest). 빈 값이면 위치에 값이 없는 경우다.
+	Data string
 }
 
 // Call은 Transport가 받은 요청 기록이다(표식 값은 남기지 않는다).
@@ -58,6 +60,8 @@ type Call struct {
 	Path     string
 	// Timeout은 요청이 가져온 확정 요청 시간 상한이다.
 	Timeout time.Duration
+	// FunctionRef는 기능 조회가 가리킨 선택 기능 참조다(기능 조회만).
+	FunctionRef string
 }
 
 // Transport는 e3contract.Transport와 e3contract.Journal의 가짜 구현이다. 받은 요청마다 관찰을 만들고, 같은 값을
@@ -155,6 +159,12 @@ func (t *Transport) Read(_ context.Context, req e3contract.ReadRequest) (e3contr
 		Path: path, Timeout: req.Timeout}, req.Binding, req.Create, req.MarkerField, req.Marker.Reveal())
 }
 
+// FunctionRead는 수직 비교의 기능 조회다. 세션 없음 문맥은 계정 라벨이 비어 있다.
+func (t *Transport) FunctionRead(_ context.Context, req e3contract.FunctionReadRequest) (e3contract.Observation, error) {
+	return t.do(Call{Key: Key{e3contract.PurposeFunctionRead, req.Role, ""}, Account: req.AccountLabel, Path: req.Spec.Path,
+		Timeout: req.Timeout, FunctionRef: req.Spec.Ref}, req.Binding, e3contract.CallRef{}, "", nil)
+}
+
 // do는 요청 하나를 처리한다. markerBytes는 생성이면 보낼 본문, 조회면 검사할 표식이다.
 func (t *Transport) do(c Call, b e3contract.RunBinding, create e3contract.CallRef, field string,
 	markerBytes []byte) (e3contract.Observation, error) {
@@ -187,7 +197,7 @@ func (t *Transport) do(c Call, b e3contract.RunBinding, create e3contract.CallRe
 	ref := e3contract.CallRef{CallRef: fmt.Sprintf("fake-call-%d", t.seq), AttemptID: fmt.Sprintf("fake-attempt-%d", t.seq),
 		Sequence: t.seq}
 	o := e3contract.Observation{Binding: b, Purpose: c.Key.Purpose, Role: c.Key.Role, AccountLabel: c.Account,
-		ResourceType: c.Key.Type, Ref: ref, Create: create, At: t.now()}
+		ResourceType: c.Key.Type, Ref: ref, Create: create, FunctionRef: c.FunctionRef, At: t.now()}
 	if c.Key.Purpose == e3contract.PurposeCreate {
 		// 승인 미리보기에는 보내려던 본문이 들어간다. 실제 E²처럼 등록한 표식을 가린 뒤 쓴다.
 		t.write("approval_preview", markerBytes)
@@ -243,6 +253,11 @@ func (t *Transport) respond(o *e3contract.Observation, be Behavior, b e3contract
 			o.SubjectDigest = digest(b.RunRef, be.SubjectID)
 		}
 		o.RequestMarkerFree = true
+	case e3contract.PurposeFunctionRead:
+		o.RequestMarkerFree = true
+		if be.Data != "" {
+			o.DataDigest, o.DataPresent = digest(b.RunRef, "data", be.Data), true
+		}
 	case e3contract.PurposeCreate:
 		if !be.NoObjectID {
 			// 요청 본문 칸 ID면 그 ID로, 아니면 응답에서 꺼낸 ID(가짜는 호출 참조)로 digest를 만든다.

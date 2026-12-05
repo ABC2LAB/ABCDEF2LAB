@@ -89,8 +89,11 @@ type productAccessPolicy struct {
 	TargetID       string `json:"target_id"`
 	TargetRevision uint64 `json:"target_revision"`
 	accessPolicyScope
-	Choice     string                 `json:"choice"`
-	Note       string                 `json:"note,omitempty"`
+	Choice string `json:"choice"`
+	Note   string `json:"note,omitempty"`
+	// ReadOnly는 운영자가 이 기능이 데이터·설정을 바꾸지 않는 조회라고 진술했는지다(기능 수준만, 사용자 결정 D1). 메서드 이름으로
+	// 추정하지 않는다. 거짓이면 칸이 빠져 기존 판의 정본 바이트·digest가 그대로다.
+	ReadOnly   bool                   `json:"read_only,omitempty"`
 	Structured accessPolicyStructured `json:"structured"`
 	StatedBy   string                 `json:"stated_by"`
 	StatedAt   time.Time              `json:"stated_at"`
@@ -154,7 +157,7 @@ func (r *productTargetRegistry) replayAccessPolicy(p productAccessPolicy) error 
 	if !ok || p.Version != accessPolicyVersion || !accessPolicyID.MatchString(p.ID) || p.StatedBy != rec.Principal || p.StatedAt.IsZero() ||
 		p.TargetRevision < 1 || p.TargetRevision > rec.Target.Revision || !validAccessPolicyScope(p.accessPolicyScope) ||
 		!accessPolicyChoices[p.Kind][p.Choice] || !validAccessPolicyNote(p.Note) || p.Structured != accessPolicyStructuredOf(p.Kind, p.Choice) ||
-		!accessPolicyTask.MatchString(p.Source.TaskID) || p.Source.CandidateID <= 0 || !urlDigestValid(p.Source.EvidenceDigest) ||
+		p.ReadOnly && p.Kind != accessPolicyFunction || !accessPolicyTask.MatchString(p.Source.TaskID) || p.Source.CandidateID <= 0 || !urlDigestValid(p.Source.EvidenceDigest) ||
 		!accessPolicyCall.MatchString(p.Source.CallRef) {
 		return errPreparation
 	}
@@ -204,6 +207,7 @@ type accessPolicyInput struct {
 	Scope      accessPolicyScope
 	Choice     string
 	Note       string
+	ReadOnly   bool
 	Supersedes string
 	Source     accessPolicySource
 }
@@ -236,12 +240,13 @@ func (r *productTargetRegistry) putAccessPolicy(principal, targetID string, in a
 	if rec.Target.State != "approved" || !now.Before(rec.Target.ExpiresAt) {
 		return productAccessPolicy{}, errors.New("target_not_approved")
 	}
-	if !validAccessPolicyScope(in.Scope) || !accessPolicyChoices[in.Scope.Kind][in.Choice] || !validAccessPolicyNote(in.Note) {
+	if !validAccessPolicyScope(in.Scope) || !accessPolicyChoices[in.Scope.Kind][in.Choice] || !validAccessPolicyNote(in.Note) ||
+		in.ReadOnly && in.Scope.Kind != accessPolicyFunction {
 		return productAccessPolicy{}, errors.New("invalid_access_policy")
 	}
 	current, has := r.accessPolicies[targetID].current(rec.Target.Revision, in.Scope)
 	switch {
-	case has && current.Choice == in.Choice && current.Note == in.Note:
+	case has && current.Choice == in.Choice && current.Note == in.Note && current.ReadOnly == in.ReadOnly:
 		return current, nil
 	case has && in.Supersedes != current.ID:
 		return productAccessPolicy{}, errAccessPolicyConflict
@@ -249,7 +254,7 @@ func (r *productTargetRegistry) putAccessPolicy(principal, targetID string, in a
 		return productAccessPolicy{}, errAccessPolicyConflict
 	}
 	p := productAccessPolicy{Version: accessPolicyVersion, ID: "ap-" + productRandom(16), TargetID: targetID, TargetRevision: rec.Target.Revision,
-		accessPolicyScope: in.Scope, Choice: in.Choice, Note: in.Note, Structured: accessPolicyStructuredOf(in.Scope.Kind, in.Choice),
+		accessPolicyScope: in.Scope, Choice: in.Choice, Note: in.Note, ReadOnly: in.ReadOnly, Structured: accessPolicyStructuredOf(in.Scope.Kind, in.Choice),
 		StatedBy: principal, StatedAt: now, Supersedes: in.Supersedes, Source: in.Source}
 	if p.Digest, err = p.digest(); err != nil {
 		return productAccessPolicy{}, errPreparation

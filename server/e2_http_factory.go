@@ -970,7 +970,7 @@ func (r e2HTTPJournalObserver) Record(ctx context.Context, event e2proxy.Event) 
 }
 
 func e3ProgramEvent(event e2proxy.Event) bool {
-	return event.Program == e2proxy.ProgramE3Identity || event.Program == e2proxy.ProgramE3Create || event.Program == e2proxy.ProgramE3Read
+	return event.Program.IsE3()
 }
 
 func workflowBoundary(c *diagnosisflow.Controller) e2proxy.RequestBoundary {

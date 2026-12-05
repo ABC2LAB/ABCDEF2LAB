@@ -647,6 +647,15 @@ type productIdentityTap struct {
 	observe func(label string, obs e3contract.Observation)
 }
 
+// FunctionRead는 수직 비교(BFLA D1)의 기능 조회를 그대로 넘긴다. 감싼 Transport가 기능 조회를 못 하면 보내지 않는다.
+func (t productIdentityTap) FunctionRead(ctx context.Context, req e3contract.FunctionReadRequest) (e3contract.Observation, error) {
+	vertical, ok := t.Transport.(e3contract.VerticalTransport)
+	if !ok {
+		return e3contract.Observation{}, e3contract.ErrNotImplemented
+	}
+	return vertical.FunctionRead(ctx, req)
+}
+
 func (t productIdentityTap) Identity(ctx context.Context, req e3contract.IdentityRequest) (e3contract.Observation, error) {
 	obs, err := t.Transport.Identity(ctx, req)
 	if err == nil && t.observe != nil {

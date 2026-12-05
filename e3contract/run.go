@@ -421,7 +421,7 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 		return Observation{}, false
 	}
 	if obs.Purpose != want.Purpose || obs.Role != want.Role || obs.AccountLabel != want.AccountLabel ||
-		obs.ResourceType != want.ResourceType || obs.Create != want.Create {
+		obs.ResourceType != want.ResourceType || obs.Create != want.Create || obs.FunctionRef != want.FunctionRef {
 		r.integrity = IntegrityObservationMismatch
 		return Observation{}, false
 	}

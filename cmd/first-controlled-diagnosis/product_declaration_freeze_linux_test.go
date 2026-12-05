@@ -70,7 +70,7 @@ func issueWithDeclarationFor(t *testing.T, declare, review bool) (string, string
 	issue := b.issue
 	if review {
 		issue = func(l *urlLoadedProfile, job string, actual server.FirstDiagnosisPreparedTask, _ ...string) (launchConfig, error) {
-			return b.issueAccessReview(l, job, actual)
+			return b.issueAccessReview(l, job, actual, &accessReviewPlan{kind: accessPolicyObject})
 		}
 	}
 	if _, err := issue(l, "job-e3", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {

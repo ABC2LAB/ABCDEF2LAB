@@ -38,10 +38,11 @@ var emptyAccessReviewSourcesDigest = func() string {
 	return hex.EncodeToString(sum[:])
 }()
 
-// AccessReviewCandidate는 후속 검토를 받을 수 있는 후보인지다: 객체 수준 접근통제 후보(계약 access-policy-confirmation §2).
-// 기능 수준(BFLA)은 별도 방법이고, 그 밖은 모델 선택 검증(llm/v1)이다.
+// AccessReviewCandidate는 후속 검토를 받을 수 있는 후보인지다: 객체 수준(E③ 수평 확정)과 기능 수준(BFLA, 사용자 결정 D1의 읽기
+// 전용 수직 비교) 접근통제 후보다(계약 access-policy-confirmation §2, selected-access-review §5). 그 밖은 모델 선택 검증(llm/v1)이다.
 func AccessReviewCandidate(c db.DiagnosticCandidate) bool {
-	return AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name) == AccessPolicyObject
+	kind := AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name)
+	return kind == AccessPolicyObject || kind == AccessPolicyFunction
 }
 
 // createCandidateAccessReview는 운영자 선택(step 1 requested)을 남긴다. 같은 요청 키는 같은 방법이면 그대로 받고(멱등), 다른 방법이면
@@ -189,6 +190,9 @@ const (
 	AccessReviewReasonFailed      = "execution_failed"
 	// AccessReviewReasonUnlinked는 확정 단계가 끝났지만 고른 후보가 선언 종류 하나와 이어지지 않아 그 후보 판정이 없는 경우다.
 	AccessReviewReasonUnlinked = "e3_candidate_unlinked"
+	// AccessReviewReasonAccessDenied는 확정 단계가 끝났고 일반 사용자 문맥의 기능 접근이 거부로 관찰된 경우다(BFLA D1, 오라클
+	// function_access_denied). 판정은 insufficient다: 접근 거부 관찰은 '취약점 없음'의 증명이 아니다(절대 규칙 5).
+	AccessReviewReasonAccessDenied = "e3_access_denied"
 )
 
 // AccessReviewVerdict는 E③ 오라클 값(판정 행이 여럿이면 후보와 이은 행)의 요약이다(계약 selected-access-review §2). 판정 근거는 E③ 판정
@@ -541,7 +545,8 @@ func accessReviewCompletedReason(verdict, reason string) bool {
 	case "negative":
 		return reason == AccessReviewReasonAllowed
 	case "insufficient":
-		return reason == AccessReviewReasonUndecidable || reason == AccessReviewReasonNotRun || reason == AccessReviewReasonUnlinked
+		return reason == AccessReviewReasonUndecidable || reason == AccessReviewReasonNotRun || reason == AccessReviewReasonUnlinked ||
+			reason == AccessReviewReasonAccessDenied
 	}
 	return false
 }

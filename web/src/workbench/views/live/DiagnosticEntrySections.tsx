@@ -348,7 +348,7 @@ export function DiagnosticEntrySections({
           같은 기록 값('기술 정보')은 보는 사람에게 필요 없어 뺐다(사용자 11/19) — HTML · Word 보고서(내려받기)에는 남는다 */}
       {/* 업무 규칙 검토(#914): 사람이 확인할 일이라 맨 위에 둔다. 서버가 준 후보에만 */}
       <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
-      {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §5) */}
+      {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
         <h3>① AI 분석</h3>
