@@ -265,7 +265,8 @@ func followupSteps(e report.DiagnosticEntry) []followupEvidence {
 		if shownPath == "" {
 			shownPath = o.Endpoint
 		}
-		if shownPath == "" || len(shownPath) > 1024 {
+		// 표시 경로는 E② 요청 대상 원문(질의 포함)일 수 있다. 상한은 그 원문 상한과 같다(비교 키는 위 actualPath).
+		if shownPath == "" || len(shownPath) > e2proxy.MaxRequestTargetBytes {
 			continue
 		}
 		pathDigest := ""

@@ -70,13 +70,13 @@ func clonePipelineRecord(row diagnosisflow.Record) diagnosisflow.Record {
 	_ = json.Unmarshal(raw, &out)
 	return out
 }
-func (s *pipelineMemoryStore) Create(_ context.Context, row diagnosisflow.Record) error {
+func (s *pipelineMemoryStore) Create(_ context.Context, row diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.row = clonePipelineRecord(row)
 	return nil
 }
-func (s *pipelineMemoryStore) Save(_ context.Context, revision uint64, row diagnosisflow.Record) error {
+func (s *pipelineMemoryStore) Save(_ context.Context, revision uint64, row diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.row.Snapshot.Revision != revision {
