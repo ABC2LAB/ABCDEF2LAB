@@ -97,7 +97,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	defer pool.Close()
 	req, found, err := server.ReadAccessReviewRequest(ctx, pool, requestID)
 	if err != nil || !found {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "request_read")
 	}
 	if req.Step != 1 || req.State != "requested" {
 		return nil, nil
@@ -126,15 +126,15 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	ownerResp, err := b.endpoint.Call(ctx, ownerReq)
 	if err != nil || diagnosisprep.ValidateResponse(ownerReq, ownerResp) != nil || ownerResp.Authorized == nil || !*ownerResp.Authorized ||
 		ownerResp.Job == nil || ownerResp.Job.Scope == nil || ownerResp.Job.TaskID != ownerReq.TaskID {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "owner_authorize")
 	}
 	job := ownerResp.Job
 	if _, err := server.ReadAccessReviewCandidate(ctx, pool, req); err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "candidate_read")
 	}
 	read, found, err := server.ReadCandidateAccessObservation(ctx, pool, req.TaskID, req.CandidateID)
 	if err != nil || !found || read.Candidate.EvidenceDigest != req.EvidenceDigest {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "observation_read")
 	}
 	body, _ := b.candidateAccessView(job, read)
 	obs := b.candidateAccessObservation(job, read)
@@ -146,7 +146,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	policy, ok, err := b.product.targets.currentAccessPolicy("ARTEX", job.Scope.TargetRef,
 		accessPolicyScope{Kind: body.Kind, Method: obs.Method, PathTemplate: obs.Template})
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "policy_read")
 	}
 	if ok {
 		journal = &policy
@@ -157,23 +157,26 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	l, err := b.load("ARTEX", job.Input)
 	if err != nil || l == nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "load")
 	}
 	defer l.clearMaterials()
-	if l.productTarget == nil || l.productRegistry == nil || l.productTarget.Target.ID != plan.record.Target.ID || l.policy.Workflow != nil {
-		return nil, errPreparation
+	if l.productTarget == nil || l.productRegistry == nil || l.productTarget.Target.ID != plan.record.Target.ID {
+		return nil, accessReviewStepFailed(requestID, "target_mismatch")
 	}
+	// 원본 회차가 워크플로 모드(AI 자동 · 사용자 승인)면 워크플로 칸을 떼고 운영자 제외 경로만 이어받는다(작업 16 종단에서 발견:
+	// 워크플로 원본 회차의 후속 검토가 시작 전에 모두 실패했다).
+	excluded := detachAccessReviewWorkflow(&l.policy)
 	ledger, ok := b.endpoint.(interface {
 		ReserveCandidateBudget(context.Context, string, int64, string) error
 		FinishCandidateBudget(int64)
 	})
 	if !ok || ledger.ReserveCandidateBudget(ctx, ownerReq.TaskID, requestID, req.EvidenceDigest) != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "budget_reserve")
 	}
 	defer ledger.FinishCandidateBudget(requestID)
 	runtimeSeconds := shapeAccessReviewPolicy(l, req.EvidenceDigest)
 	if runtimeSeconds < 1 {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "runtime_seconds")
 	}
 	jobID := fmt.Sprintf("e3-review-%d-%s", requestID, req.EvidenceDigest[:16])
 	hard, cancel := context.WithTimeout(ctx, time.Duration(runtimeSeconds)*time.Second)
@@ -196,22 +199,22 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	defer release()
 	if l.hold() != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "inputs_hold")
 	}
 	defer l.releaseInputs()
 	if l.prepareTargetConnection(hard, b.resolver, jobID) != nil || l.current() != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "target_connection")
 	}
 	dsnPin, err := l.databasePin()
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "database_pin")
 	}
 	runtimePool, err := urlOpenDatabase(hard, b.config, dsnPin)
 	if err != nil || checkLaunchDatabaseRole(hard, runtimePool, l.launch) != nil {
 		if runtimePool != nil {
 			runtimePool.Close()
 		}
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "runtime_database")
 	}
 	defer runtimePool.Close()
 	title, goal := "선택 접근통제 후보 프로그램 확정", "운영자가 고른 후보 하나의 E3 수평 확정"
@@ -222,32 +225,32 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	prepared, err := server.PrepareFirstDiagnosisTask(hard, runtimePool, title, goal, l.launch.ModelProfileID, runtimeSeconds)
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "task_prepare")
 	}
 	runRef = "run-" + jobID
 	issuedScope := transmit.Scope{TaskRef: strconv.FormatInt(prepared.TaskID, 10), RunRef: runRef,
 		CaseRef: req.EvidenceDigest, ResetRef: l.policy.ResetRef, PolicyRef: "policy-" + jobID}
 	scopeRaw, err := json.Marshal(issuedScope)
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "scope_encode")
 	}
 	// 실행 결속과 step 2 running을 먼저 남긴 뒤에만 권한을 발급하고 송신을 연다.
 	if err := server.StartAccessReviewExecution(hard, pool, requestID, prepared.TaskID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
 		plan.declarationDigest, plan.policyDigest, plan.applied); err != nil {
 		_, _ = runtimePool.ExecContext(context.WithoutCancel(ctx), `UPDATE tasks SET status='failed' WHERE id=$1 AND paused AND first_run_at IS NULL`, prepared.TaskID)
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "execution_start")
 	}
 	started = true
 	launch, err := b.issueAccessReview(l, jobID, prepared, plan)
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "authority_issue")
 	}
-	if err := checkAccessReviewAuthority(launch, issuedScope, plan.declarationDigest); err != nil {
-		return nil, err
+	if err := checkAccessReviewAuthority(launch, issuedScope, plan.declarationDigest, excluded); err != nil {
+		return nil, accessReviewStepFailed(requestID, "authority_check")
 	}
 	manager, err := server.NewFirstDiagnosisManager(hard, launch.DataDir, runtimePool)
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "manager")
 	}
 	defer manager.Close()
 	checkCurrent := func(call context.Context) error {
@@ -268,7 +271,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	guard, err := server.NewAccessReviewSupervisor(hard, runtimePool, requestID, prepared.TaskID, req.EvidenceDigest, checkCurrent)
 	if err != nil {
-		return nil, errPreparation
+		return nil, accessReviewStepFailed(requestID, "supervisor")
 	}
 	options := candidateLLMStartOptions(launch)
 	// 후속 검토는 두 시험 계정 세션으로만 돈다. 모델 호출이 없으므로 외부 모델 설치에서도 시험 계정 세션이 제공자로 가지 않지만, 호스트는
@@ -364,9 +367,29 @@ func shapeAccessReviewPolicy(l *urlLoadedProfile, evidenceDigest string) int {
 	return int(seconds)
 }
 
+// accessReviewStepFailed는 후속 검토가 판정 없이 끝난 단계를 서버 로그에 남긴다(값 없이 고정 단계 이름만). 단계마다 같은
+// errPreparation이라 로그 없이는 어디서 멈췄는지 알 수 없었다(작업 16 종단, 2026-12-02).
+func accessReviewStepFailed(requestID int64, step string) error {
+	log.Printf("[access-review] 요청 %d 후속 검토 준비 실패: %s", requestID, step)
+	return errPreparation
+}
+
+// detachAccessReviewWorkflow는 원본 회차가 워크플로 모드였을 때 후속 검토 정책에서 워크플로 칸을 뗀다. 후속 검토는 탐색 ·
+// 범위 확인 없이 프로그램 송신만 하므로 워크플로가 없어야 한다(다른 후속 경로와 같다). 운영자 제외 경로는 워크플로 칸 안에만
+// 있으므로 최상위 칸으로 옮겨 E②가 계속 송신마다 거부하게 한다(계약 selected-access-review §2). 이어받은 제외 경로를 돌려준다.
+func detachAccessReviewWorkflow(policy *server.E2HTTPFilePolicy) []string {
+	excluded := policy.ExcludedPathList()
+	policy.Workflow = nil
+	policy.ExcludedPaths = nil
+	if len(excluded) > 0 {
+		policy.ExcludedPaths = append([]string(nil), excluded...)
+	}
+	return excluded
+}
+
 // checkAccessReviewAuthority는 발급된 실행 정책이 후속 검토 모양인지 다시 읽어 본다: 실행 범위 참조가 같고, E③ 몫이 있고, 동결
-// 선언이 있다(없으면 확정 단계가 요청 0으로 꺼질 실행을 열지 않는다).
-func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, declarationDigest string) error {
+// 선언이 있다(없으면 확정 단계가 요청 0으로 꺼질 실행을 열지 않는다). 원본 회차의 운영자 제외 경로가 그대로 실렸는지도 본다.
+func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, declarationDigest string, excluded []string) error {
 	if launch.HTTP == nil {
 		return errPreparation
 	}
@@ -375,6 +398,7 @@ func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, decla
 	var issued server.E2HTTPFilePolicy
 	if err != nil || e2config.StrictJSON(raw, &issued) != nil || issued.CaseRef != scope.CaseRef || issued.RunRef != scope.RunRef ||
 		issued.ResetRef != scope.ResetRef || issued.PolicyRef != scope.PolicyRef || issued.Workflow != nil ||
+		!slices.Equal(issued.ExcludedPathList(), excluded) ||
 		issued.Limits.E3ConfirmationRequests == nil || *issued.Limits.E3ConfirmationRequests < 1 {
 		return errPreparation
 	}

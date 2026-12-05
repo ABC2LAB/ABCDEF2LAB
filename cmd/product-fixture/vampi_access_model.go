@@ -165,9 +165,11 @@ func vampiAccessModel(login workflowLoginConfig, access vampiAccessConfig) http.
 func vampiAccessWorker(tool func(string, string, any), results []json.RawMessage, accounts []fixtureAccount, target string,
 	login workflowLoginConfig, access vampiAccessConfig, tokenPattern *regexp.Regexp) bool {
 	// 소유·교차 계정은 관리자로 진술되지 않은 계정 중 라벨 순 첫째·둘째다(관리자 세션을 회원 비교에 섞지 않는다).
-	var members []fixtureAccount
+	var members, admins []fixtureAccount
 	for _, a := range accounts {
-		if a.role != "admin" {
+		if a.role == "admin" {
+			admins = append(admins, a)
+		} else {
 			members = append(members, a)
 		}
 	}
@@ -231,6 +233,27 @@ func vampiAccessWorker(tool func(string, string, any), results []json.RawMessage
 	}
 	index, submit := (step-4)/2, (step-4)%2 == 1
 	if index >= len(reads) {
+		// 회원 비교를 마친 뒤 관리자로 진술된 계정(라벨 순 첫째)으로 직접 로그인해 관리자 조회를 한 번 읽는다(기준 관찰). 실제 모델도
+		// 관리자 계정으로 관리자 전용 기능을 먼저 찾는다(진단 지침). 이렇게 배운 로그인 방법이 있어야 후속 수직 비교(R4)가 관리자
+		// 계정으로 다시 로그인한다. 관리자 세션은 회원 비교 요청에 쓰지 않는다.
+		if len(admins) == 0 {
+			return false
+		}
+		admin := admins[0]
+		switch step - 4 - 2*len(reads) {
+		case 0:
+			authLogins.Add(1)
+			bash("va-login-"+admin.label, fixtureLoginCommand(target, login, admin))
+			return true
+		case 1:
+			adminToken := tokenPattern.FindStringSubmatch(string(results[step-1]))
+			if adminToken == nil {
+				return false
+			}
+			authenticatedReads.Add(1)
+			bash("va-admin-read", fixtureSessionReadCommand(target+access.adminPath, login, adminToken[1]))
+			return true
+		}
 		return false
 	}
 	read := reads[index]

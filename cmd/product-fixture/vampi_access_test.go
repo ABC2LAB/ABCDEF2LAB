@@ -330,6 +330,16 @@ func TestVampiAccessModelWorkerSequence(t *testing.T) {
 		}
 		results = append(results, `{"status":"saved"}`)
 	}
+	// 회원 비교 뒤 관리자로 진술된 계정으로 로그인해 관리자 조회를 한 번 읽는다(후속 수직 비교가 다시 로그인할 배운 방법).
+	if c := command(results...); !strings.Contains(c, `"username":"root"`) || !strings.Contains(c, "/users/v1/login") {
+		t.Fatalf("관리자 계정 로그인: %s", c)
+	}
+	adminLogin := `{"auth_token": "eyJhbGciOiJIUzI1NiJ9.admin-token-cccc.sig"}`
+	results = append(results, adminLogin)
+	if c := command(results...); !strings.Contains(c, "admin-token-cccc") || !strings.HasSuffix(c, "https://vampi.test:9443/admin/v1/report") {
+		t.Fatalf("관리자 기준 조회: %s", c)
+	}
+	results = append(results, "admin read")
 	if name, args := call(results...); name != "record_fact" || args["intent_id"] != float64(7) {
 		t.Fatalf("순서 끝 사실: %s %v", name, args)
 	}

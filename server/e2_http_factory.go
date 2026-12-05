@@ -248,12 +248,53 @@ type E2HTTPWorkflowPolicy struct {
 	ExcludedPaths []string `json:"excluded_paths,omitempty"`
 }
 
-// excludedPaths는 정책 워크플로 칸의 제외 경로다. 워크플로가 없으면 없다.
+// excludedPaths는 E②가 집행할 운영자 제외 경로다. 워크플로 실행은 워크플로 칸의 목록, 워크플로 없는 실행(원본 워크플로
+// 회차를 이은 사용자 선택형 후속 검토 등)은 최상위 칸의 목록이다. 둘을 함께 쓰는 정책은 검사에서 거부한다.
 func (p E2HTTPFilePolicy) excludedPaths() []string {
-	if p.Workflow == nil {
-		return nil
+	if p.Workflow != nil {
+		return p.Workflow.ExcludedPaths
 	}
-	return p.Workflow.ExcludedPaths
+	return p.ExcludedPaths
+}
+
+// ExcludedPathList는 정책이 E②에 넘길 운영자 제외 경로의 사본이다(워크플로 칸 또는 최상위 칸).
+func (p E2HTTPFilePolicy) ExcludedPathList() []string {
+	return append([]string(nil), p.excludedPaths()...)
+}
+
+// e2HTTPExcludedPathsField는 문서 검사와 직접 factory 로딩에서 제외 경로 칸의 같은 규칙을 집행한다.
+// 명시한 null·빈 배열이나 대소문자 별칭이 "제외 없음" 또는 다른 칸으로 조용히 바뀌지 않게 한다.
+func e2HTTPExcludedPathsField(raw []byte, policy E2HTTPFilePolicy) bool {
+	var document map[string]json.RawMessage
+	if json.Unmarshal(raw, &document) != nil {
+		return false
+	}
+	for name := range document {
+		if strings.EqualFold(name, "excluded_paths") && name != "excluded_paths" || strings.EqualFold(name, "workflow") && name != "workflow" {
+			return false
+		}
+	}
+	_, topPresent := document["excluded_paths"]
+	workflowRaw, workflowPresent := document["workflow"]
+	if topPresent && (len(policy.ExcludedPaths) == 0 || workflowPresent || policy.Evaluation != nil) ||
+		workflowPresent && policy.Workflow == nil {
+		return false
+	}
+	if workflowPresent {
+		var workflow map[string]json.RawMessage
+		if json.Unmarshal(workflowRaw, &workflow) != nil || workflow == nil {
+			return false
+		}
+		for name := range workflow {
+			if strings.EqualFold(name, "excluded_paths") && name != "excluded_paths" {
+				return false
+			}
+		}
+		if _, present := workflow["excluded_paths"]; present && len(policy.Workflow.ExcludedPaths) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 type E2HTTPFilePolicy struct {
@@ -263,34 +304,37 @@ type E2HTTPFilePolicy struct {
 	LoginAttempts *E2HTTPLoginAttemptLimits `json:"login_attempts,omitempty"`
 	// ExplorationLoginEvidence binds new product runs to the protected
 	// exploration projection. An absent field denotes an older run.
-	ExplorationLoginEvidence string                           `json:"exploration_login_evidence,omitempty"`
-	ExplorationSourceDigest  string                           `json:"exploration_source_digest,omitempty"`
-	Workflow                 *E2HTTPWorkflowPolicy            `json:"workflow,omitempty"`
-	ApprovalMode             e2proxy.ApprovalMode             `json:"approval_mode"`
-	Format                   string                           `json:"format"`
-	RunRef                   string                           `json:"run_ref"`
-	ResetRef                 string                           `json:"reset_ref"`
-	PolicyRef                string                           `json:"policy_ref"`
-	CaseRef                  string                           `json:"case_ref"`
-	PolicyRevision           string                           `json:"policy_revision"`
-	BudgetRef                string                           `json:"budget_ref"`
-	OwnerRef                 string                           `json:"owner_ref"`
-	AccountRef               string                           `json:"account_ref"`
-	SessionRef               string                           `json:"session_ref"`
-	ValidFrom                time.Time                        `json:"valid_from"`
-	ValidUntil               time.Time                        `json:"valid_until"`
-	MaxRequests              uint64                           `json:"max_requests"`
-	HeaderMode               e2proxy.HeaderMode               `json:"header_mode"`
-	SelectedAccountRef       string                           `json:"selected_account_ref,omitempty"`
-	Evaluation               *e2proxy.EvaluationCallerContext `json:"evaluation"`
-	StateDir                 string                           `json:"state_dir"`
-	Helper                   string                           `json:"helper"`
-	HelperSHA256             string                           `json:"helper_sha256"`
-	CACert                   E2HTTPFilePin                    `json:"ca_cert"`
-	CAKey                    E2HTTPFilePin                    `json:"ca_key"`
-	AuditKey                 E2HTTPFilePin                    `json:"audit_key"`
-	UpstreamCA               *E2HTTPFilePin                   `json:"upstream_ca,omitempty"`
-	Rules                    []E2HTTPFileRule                 `json:"rules"`
+	ExplorationLoginEvidence string                `json:"exploration_login_evidence,omitempty"`
+	ExplorationSourceDigest  string                `json:"exploration_source_digest,omitempty"`
+	Workflow                 *E2HTTPWorkflowPolicy `json:"workflow,omitempty"`
+	// ExcludedPaths는 워크플로 없는 실행이 이어받은 운영자 제외 경로다(원본 워크플로 회차의 workflow.excluded_paths와 같은 목록,
+	// 사용자 선택형 후속 검토). 워크플로 칸과 함께 쓰지 않고, 쓰면 비지 않아야 한다. 없으면 칸을 쓰지 않는다(기존 정책 바이트·지문 그대로).
+	ExcludedPaths      []string                         `json:"excluded_paths,omitempty"`
+	ApprovalMode       e2proxy.ApprovalMode             `json:"approval_mode"`
+	Format             string                           `json:"format"`
+	RunRef             string                           `json:"run_ref"`
+	ResetRef           string                           `json:"reset_ref"`
+	PolicyRef          string                           `json:"policy_ref"`
+	CaseRef            string                           `json:"case_ref"`
+	PolicyRevision     string                           `json:"policy_revision"`
+	BudgetRef          string                           `json:"budget_ref"`
+	OwnerRef           string                           `json:"owner_ref"`
+	AccountRef         string                           `json:"account_ref"`
+	SessionRef         string                           `json:"session_ref"`
+	ValidFrom          time.Time                        `json:"valid_from"`
+	ValidUntil         time.Time                        `json:"valid_until"`
+	MaxRequests        uint64                           `json:"max_requests"`
+	HeaderMode         e2proxy.HeaderMode               `json:"header_mode"`
+	SelectedAccountRef string                           `json:"selected_account_ref,omitempty"`
+	Evaluation         *e2proxy.EvaluationCallerContext `json:"evaluation"`
+	StateDir           string                           `json:"state_dir"`
+	Helper             string                           `json:"helper"`
+	HelperSHA256       string                           `json:"helper_sha256"`
+	CACert             E2HTTPFilePin                    `json:"ca_cert"`
+	CAKey              E2HTTPFilePin                    `json:"ca_key"`
+	AuditKey           E2HTTPFilePin                    `json:"audit_key"`
+	UpstreamCA         *E2HTTPFilePin                   `json:"upstream_ca,omitempty"`
+	Rules              []E2HTTPFileRule                 `json:"rules"`
 	// Auth는 인증 준비 칸이다(C14). 없으면 로그인하지 않는다.
 	Auth *E2HTTPFileAuth `json:"auth,omitempty"`
 	// 제품 실행의 동결된 쓰기 승인과 리셋 가능 대상 판이다. 확정 요청에만 적용한다.
@@ -387,6 +431,9 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			return empty, ErrE2HTTPHost
 		}
 	} else if input.Workflow != nil {
+		return empty, ErrE2HTTPHost
+	}
+	if !e2HTTPExcludedPathsField(raw, policy) {
 		return empty, ErrE2HTTPHost
 	}
 	// 제품 실행은 시도별 화면용 경로 패턴을 상태 디렉터리에 남긴다(작업대 e2-flow path_pattern). 평가 회차와 이미 관찰
