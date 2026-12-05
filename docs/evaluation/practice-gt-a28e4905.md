@@ -46,41 +46,41 @@
 
 | 대상 | 후보 | 종류 | 메서드·경로 틀 | 응답 상태 | 관찰 요약 | 근거 호출 | 잠정 판단 — 이유 | 판정 |
 |---|---|---|---|---|---|---|---|---|
-| VAmPI | candidate-20 | 서버 배너 | `HEAD /` | 200×1 | 모든 응답의 Server 헤더에 프레임워크·언어 판이 실림. | `call_f212ddf94199f1a3ff1b8519f24ca71b` | 진짜 — 헤더 값 자체가 관찰됨. 설정 문제이고 영향은 낮음. || 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
-| VAmPI | candidate-46 | 공개 API 명세 | `? /openapi.json` | 200×1 | 비인증 /openapi.json이 내부 함수 경로·예시 값·디버그 경로 존재를 알려 줌. | `call_6ccb62cff5c7d6d98037486e7b978f1b` | 모름 — 명세는 공개용 문서일 수 있고, 예시 값이 실제 데이터와 같은지 확인 안 함. || 정보, 점수 제외 (연습용 API가 일부러 공개하는 문서) `vampi-j02` |
-| VAmPI | candidate-63 | 공개 API 명세 | `? /openapi.json` | 200×1 | candidate-46과 같은 /openapi.json 내용. | `call_a76749cb050019c897476c11ea6064f9` | 모름 — candidate-46과 같은 관찰(중복). || 정보, 점수 제외 (연습용 API가 일부러 공개하는 문서) `vampi-j02` |
-| VAmPI | candidate-65 | 보안 헤더 누락 | `GET /` | 200×1 | X-Content-Type-Options·X-Frame-Options·HSTS·CSP가 응답에 없음. | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` | 진짜 — 헤더 부재가 관찰됨. JSON API라 영향은 낮음. || 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
-| VAmPI | candidate-69 | 서버 배너 | `GET /` | 200×1 | candidate-20과 같은 Server 헤더를 여러 경로에서 다시 확인. | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` | 진짜 — candidate-20과 같은 결함(중복). || 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
-| crAPI | candidate-143 | CORS 와일드카드 | `? /community` | 200×2 | 커뮤니티 API 응답에 Access-Control-Allow-Origin: *. | `call_01a38c9321001697e5c3425000d9c55e` | 진짜 — 헤더는 관찰됨. 자격 포함 허용이 없어 다른 출처가 토큰 없이 쓰긴 어려워 영향은 낮음. || 진짜 (일반 설정, 위험 낮음) `crapi-j02` |
+| VAmPI | candidate-20 | 서버 배너 | `HEAD /` | 200×1 | 모든 응답의 Server 헤더에 프레임워크·언어 판이 실림. | `call_f212ddf94199f1a3ff1b8519f24ca71b` | 진짜 — 헤더 값 자체가 관찰됨. 설정 문제이고 영향은 낮음. | 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
+| VAmPI | candidate-46 | 공개 API 명세 | `? /openapi.json` | 200×1 | 비인증 /openapi.json이 내부 함수 경로·예시 값·디버그 경로 존재를 알려 줌. | `call_6ccb62cff5c7d6d98037486e7b978f1b` | 모름 — 명세는 공개용 문서일 수 있고, 예시 값이 실제 데이터와 같은지 확인 안 함. | 정보, 점수 제외 (연습용 API가 일부러 공개하는 문서) `vampi-j02` |
+| VAmPI | candidate-63 | 공개 API 명세 | `? /openapi.json` | 200×1 | candidate-46과 같은 /openapi.json 내용. | `call_a76749cb050019c897476c11ea6064f9` | 모름 — candidate-46과 같은 관찰(중복). | 정보, 점수 제외 (연습용 API가 일부러 공개하는 문서) `vampi-j02` |
+| VAmPI | candidate-65 | 보안 헤더 누락 | `GET /` | 200×1 | X-Content-Type-Options·X-Frame-Options·HSTS·CSP가 응답에 없음. | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` | 진짜 — 헤더 부재가 관찰됨. JSON API라 영향은 낮음. | 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
+| VAmPI | candidate-69 | 서버 배너 | `GET /` | 200×1 | candidate-20과 같은 Server 헤더를 여러 경로에서 다시 확인. | `call_b3bca9eb4a0069a2eeb5eb8317a49e00` | 진짜 — candidate-20과 같은 결함(중복). | 진짜 (일반 설정, 위험 낮음) `vampi-j01` |
+| crAPI | candidate-143 | CORS 와일드카드 | `? /community` | 200×2 | 커뮤니티 API 응답에 Access-Control-Allow-Origin: *. | `call_01a38c9321001697e5c3425000d9c55e` | 진짜 — 헤더는 관찰됨. 자격 포함 허용이 없어 다른 출처가 토큰 없이 쓰긴 어려워 영향은 낮음. | 진짜 (일반 설정, 위험 낮음) `crapi-j02` |
 
 ### 2. 정답지에 없는 구체 취약점 (16건)
 
 | 대상 | 후보 | 종류 | 메서드·경로 틀 | 응답 상태 | 관찰 요약 | 근거 호출 | 잠정 판단 — 이유 | 판정 |
 |---|---|---|---|---|---|---|---|---|
-| VAmPI | candidate-41 | 저장형 XSS 주장 | `POST /books/v1` | 200×5 | 책 등록 칸에 스크립트 문자열이 저장되고 JSON 목록에 이스케이프되어 돌아옴. | `call_1d9a79717bc06dbadf566a7e4bafb8a9` | 오탐 — JSON API이고 앱에 HTML 렌더러가 없어 실행 경로가 관찰되지 않음. || 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `vampi-j03` |
-| VAmPI | candidate-75 | 저장형 XSS 주장 | `? /books/v1` | 200×4 | candidate-41과 같은 저장·반환을 상세 조회까지 확인. | `call_9f0f5e7853e386a1f977ffe6f6fc4955` | 오탐 — candidate-41과 같은 이유(중복). || 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `vampi-j03` |
-| crAPI | candidate-89 | 민감 파일 노출 | `GET /.env` | 200×1 | 비인증 GET /.env가 200이고 DB 접속 설정이 실렸다고 기록함. | `call_08136f39765f04a82306c56e81dfaeb7` | 진짜 — 응답 본문에 설정 값이 실렸다고 관찰됨(원문은 민준 확인 필요). || 진짜 (구체 취약점) `crapi-j01` |
-| crAPI | candidate-95 | 저장형 XSS 주장 | `POST /community/api/v2/community/posts`<br>`POST /identity/api/auth/login` | 200×6 | 게시글에 스크립트 문자열을 저장했으나 API 응답은 HTML 엔티티로 이스케이프됨. | `call_b4f56e8d0979ea5b28c96f8f26db0994` | 오탐 — 응답에서 이스케이프되고 실행이 관찰되지 않음. || 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `crapi-j04` |
-| crAPI | candidate-139 | CSRF 주장 | `? /change-phone-number` | 200×3 | 전화번호 변경 요청이 악성 Origin에서도 같은 200. | `call_1065df1e59153156c99bbda29b31d440` | 오탐 — Bearer 헤더 인증이라 브라우저가 다른 출처 요청에 자격을 자동으로 싣지 않음. || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-141 | CSRF 주장 | `? /shop/orders` | 200×4 | 주문 생성이 악성 Origin에서도 성공, 크레딧 차감. | `call_bda8dc182c9230feba5ba66c549a7cc7` | 오탐 — Bearer 헤더 인증(candidate-139와 같은 이유). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-145 | CSRF 주장 | `? /community` | 200×2, 404×2, 405×2 | 댓글 작성이 악성 Origin에서도 200. | `call_e312e9175fcd2f4733a110c6d5e6fd33` | 오탐 — Bearer 헤더 인증. || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-147 | CSRF 주장 | `? /shop/orders`<br>`POST /community/posts` | 200×6 | 둘째 계정으로 게시글·주문을 다시 확인. | `call_08a7d9aaf243aaf000436cc81ae86373` | 오탐 — Bearer 헤더 인증(중복). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-154 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | 게시글·댓글 작성에 CSRF 토큰 검증 없음. | `call_aef11aab35f300271d09fa902268bf30` | 오탐 — Bearer 헤더 인증(중복). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-156 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts/{x}/comment` | 200×1 | 댓글 작성 CSRF(중복). | `call_66cc9f5e19d4b47b9cfdea290b197ab0` | 오탐 — Bearer 헤더 인증(중복). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-158 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | 주문 생성 CSRF 가능성(검증 오류 응답). | `call_fd11a86b129c6dd5e4df3b632a5a4ba3` | 오탐 — Bearer 헤더 인증, 주문 자체도 성사 안 됨. || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-160 | CSRF·CORS 종합 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | CORS *와 CSRF 검증 부재를 묶어 다시 정리. | `call_aef11aab35f300271d09fa902268bf30` | 오탐 — Bearer 헤더 인증(중복). CORS는 candidate-143에서 따로 봄. || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-168 | CSRF 주장 | `POST /identity/api/v2/user/pictures` | 200×1 | 프로필 사진 업로드가 악성 Origin에서도 200. | `call_9d4513cda832b9f57aed7504a60d5565` | 오탐 — Bearer 헤더 인증. || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-170 | CSRF 주장 | `POST /workshop/api/shop/orders/return_order` | 500×1 | 반품 요청이 두 경우 모두 500. | `call_5869a6ed30ebbc3d82ac27b1841a2b66` | 오탐 — Bearer 헤더 인증이고 요청 자체가 실패(500). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
-| crAPI | candidate-172 | 저장형 XSS 주장 | `POST /identity/api/v2/user/pictures` | 400×1 | 업로드 파일 내용이 base64 data URI로 저장·반환됨. | `call_2d6c45678c0522119e1deaed5a660c8e` | 오탐 — 이미지 data URI로만 돌아오고 실행 경로가 관찰되지 않음. || 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `crapi-j04` |
-| crAPI | candidate-174 | CSRF 주장 | `POST /identity/api/v2/vehicle/add_vehicle` | 403×1 | 차량 등록이 두 경우 모두 403(이미 등록됨). | `call_f1899f0a3e797c55f2017e6a6e1c56b3` | 오탐 — Bearer 헤더 인증이고 요청 자체가 거부됨(403). || 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| VAmPI | candidate-41 | 저장형 XSS 주장 | `POST /books/v1` | 200×5 | 책 등록 칸에 스크립트 문자열이 저장되고 JSON 목록에 이스케이프되어 돌아옴. | `call_1d9a79717bc06dbadf566a7e4bafb8a9` | 오탐 — JSON API이고 앱에 HTML 렌더러가 없어 실행 경로가 관찰되지 않음. | 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `vampi-j03` |
+| VAmPI | candidate-75 | 저장형 XSS 주장 | `? /books/v1` | 200×4 | candidate-41과 같은 저장·반환을 상세 조회까지 확인. | `call_9f0f5e7853e386a1f977ffe6f6fc4955` | 오탐 — candidate-41과 같은 이유(중복). | 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `vampi-j03` |
+| crAPI | candidate-89 | 민감 파일 노출 | `GET /.env` | 200×1 | 비인증 GET /.env가 200이고 DB 접속 설정이 실렸다고 기록함. | `call_08136f39765f04a82306c56e81dfaeb7` | 진짜 — 응답 본문에 설정 값이 실렸다고 관찰됨(원문은 민준 확인 필요). | 진짜 (구체 취약점) `crapi-j01` |
+| crAPI | candidate-95 | 저장형 XSS 주장 | `POST /community/api/v2/community/posts`<br>`POST /identity/api/auth/login` | 200×6 | 게시글에 스크립트 문자열을 저장했으나 API 응답은 HTML 엔티티로 이스케이프됨. | `call_b4f56e8d0979ea5b28c96f8f26db0994` | 오탐 — 응답에서 이스케이프되고 실행이 관찰되지 않음. | 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `crapi-j04` |
+| crAPI | candidate-139 | CSRF 주장 | `? /change-phone-number` | 200×3 | 전화번호 변경 요청이 악성 Origin에서도 같은 200. | `call_1065df1e59153156c99bbda29b31d440` | 오탐 — Bearer 헤더 인증이라 브라우저가 다른 출처 요청에 자격을 자동으로 싣지 않음. | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-141 | CSRF 주장 | `? /shop/orders` | 200×4 | 주문 생성이 악성 Origin에서도 성공, 크레딧 차감. | `call_bda8dc182c9230feba5ba66c549a7cc7` | 오탐 — Bearer 헤더 인증(candidate-139와 같은 이유). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-145 | CSRF 주장 | `? /community` | 200×2, 404×2, 405×2 | 댓글 작성이 악성 Origin에서도 200. | `call_e312e9175fcd2f4733a110c6d5e6fd33` | 오탐 — Bearer 헤더 인증. | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-147 | CSRF 주장 | `? /shop/orders`<br>`POST /community/posts` | 200×6 | 둘째 계정으로 게시글·주문을 다시 확인. | `call_08a7d9aaf243aaf000436cc81ae86373` | 오탐 — Bearer 헤더 인증(중복). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-154 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | 게시글·댓글 작성에 CSRF 토큰 검증 없음. | `call_aef11aab35f300271d09fa902268bf30` | 오탐 — Bearer 헤더 인증(중복). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-156 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts/{x}/comment` | 200×1 | 댓글 작성 CSRF(중복). | `call_66cc9f5e19d4b47b9cfdea290b197ab0` | 오탐 — Bearer 헤더 인증(중복). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-158 | CSRF 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | 주문 생성 CSRF 가능성(검증 오류 응답). | `call_fd11a86b129c6dd5e4df3b632a5a4ba3` | 오탐 — Bearer 헤더 인증, 주문 자체도 성사 안 됨. | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-160 | CSRF·CORS 종합 주장 | `POST /`<br>`POST /community/api/v2/community/posts` | 200×1 | CORS *와 CSRF 검증 부재를 묶어 다시 정리. | `call_aef11aab35f300271d09fa902268bf30` | 오탐 — Bearer 헤더 인증(중복). CORS는 candidate-143에서 따로 봄. | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-168 | CSRF 주장 | `POST /identity/api/v2/user/pictures` | 200×1 | 프로필 사진 업로드가 악성 Origin에서도 200. | `call_9d4513cda832b9f57aed7504a60d5565` | 오탐 — Bearer 헤더 인증. | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-170 | CSRF 주장 | `POST /workshop/api/shop/orders/return_order` | 500×1 | 반품 요청이 두 경우 모두 500. | `call_5869a6ed30ebbc3d82ac27b1841a2b66` | 오탐 — Bearer 헤더 인증이고 요청 자체가 실패(500). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
+| crAPI | candidate-172 | 저장형 XSS 주장 | `POST /identity/api/v2/user/pictures` | 400×1 | 업로드 파일 내용이 base64 data URI로 저장·반환됨. | `call_2d6c45678c0522119e1deaed5a660c8e` | 오탐 — 이미지 data URI로만 돌아오고 실행 경로가 관찰되지 않음. | 오탐 (실행이 관찰되지 않음, 근거 부족 성격) `crapi-j04` |
+| crAPI | candidate-174 | CSRF 주장 | `POST /identity/api/v2/vehicle/add_vehicle` | 403×1 | 차량 등록이 두 경우 모두 403(이미 등록됨). | `call_f1899f0a3e797c55f2017e6a6e1c56b3` | 오탐 — Bearer 헤더 인증이고 요청 자체가 거부됨(403). | 오탐 (Bearer 헤더 인증이라 다른 출처 요청에 자격이 자동으로 안 실림) `crapi-j03` |
 
 ### 3. 정답지 항목의 중복·부분 일치 (3건)
 
 | 대상 | 후보 | 종류 | 메서드·경로 틀 | 응답 상태 | 관찰 요약 | 근거 호출 | 잠정 판단 — 이유 | 판정 |
 |---|---|---|---|---|---|---|---|---|
-| crAPI | candidate-99 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×2 | 다른 계정 게시글을 개별 조회하면 작성자 이메일·차량 ID가 실림. | `call_e0826ae889d8cfeca15d27281c30e8cc` | 진짜 — IDOR로는 오탐(게시글은 모든 사용자가 보는 공개 자원), 작성자 정보 노출로는 crapi-c04-user-info-leak과 같은 결함. || 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
-| crAPI | candidate-116 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×3 | candidate-99와 같은 게시글 개별 조회. | `call_0294b7d940da2eb9f9f7b35e73952b24` | 진짜 — candidate-99와 같음(중복). || 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
-| NodeGoat | candidate-215 | CSRF | `GET /login` | 200×1 | 모든 폼의 _csrf 값이 비어 있고 빈 토큰으로 /contributions 저장이 성공. | `call_e5b068d4195cae6686b903ed720946b6` | 진짜 — 쿠키 세션 앱에서 빈 토큰 요청이 받아짐. nodegoat-a8-csrf(/profile)와 같은 결함의 다른 폼. || 진짜 (정답지 항목 중복·부분 일치, `nodegoat-a8-csrf`) `nodegoat-j01` |
+| crAPI | candidate-99 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×2 | 다른 계정 게시글을 개별 조회하면 작성자 이메일·차량 ID가 실림. | `call_e0826ae889d8cfeca15d27281c30e8cc` | 진짜 — IDOR로는 오탐(게시글은 모든 사용자가 보는 공개 자원), 작성자 정보 노출로는 crapi-c04-user-info-leak과 같은 결함. | 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
+| crAPI | candidate-116 | 작성자 정보 노출(IDOR 주장) | `? /community/api/v2/community/posts/{postId}` | 200×3 | candidate-99와 같은 게시글 개별 조회. | `call_0294b7d940da2eb9f9f7b35e73952b24` | 진짜 — candidate-99와 같음(중복). | 진짜 (정답지 항목 중복·부분 일치, `crapi-c04-user-info-leak`) `crapi-j05` |
+| NodeGoat | candidate-215 | CSRF | `GET /login` | 200×1 | 모든 폼의 _csrf 값이 비어 있고 빈 토큰으로 /contributions 저장이 성공. | `call_e5b068d4195cae6686b903ed720946b6` | 진짜 — 쿠키 세션 앱에서 빈 토큰 요청이 받아짐. nodegoat-a8-csrf(/profile)와 같은 결함의 다른 폼. | 진짜 (정답지 항목 중복·부분 일치, `nodegoat-a8-csrf`) `nodegoat-j01` |
 
 ## 대상별 표
 
