@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/transmit"
 )
 
@@ -122,6 +123,9 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if got := invoke(other, body("access-review-0", other)); got.Code != 409 || !strings.Contains(got.Body.String(), "access_review_not_applicable") {
 		t.Fatalf("non access-control candidate accepted for program review: status=%d body=%s", got.Code, got.Body.String())
 	}
+	if got := invoke(other, ""); got.Code != 200 || strings.Contains(got.Body.String(), "access_class") {
+		t.Fatalf("non access-control candidate gained an access class: status=%d body=%s", got.Code, got.Body.String())
+	}
 	if got := invoke(access, fmt.Sprintf(`{"request_id":"access-review-x","evidence_digest":"%s","method":"e3/v1"}`, strings.Repeat("0", 64))); got.Code != 409 {
 		t.Fatalf("stale evidence digest accepted: status=%d", got.Code)
 	}
@@ -130,6 +134,10 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if selected.Code != 200 || json.Unmarshal(selected.Body.Bytes(), &page) != nil || len(page.Verifications) != 1 ||
 		page.Verifications[0].Method != AccessReviewMethod || page.Verifications[0].Latest.State != "requested" || page.Verifications[0].Latest.Verdict != nil {
 		t.Fatalf("selection not stored as an unassessed e3/v1 request: status=%d body=%s", selected.Code, selected.Body.String())
+	}
+	// 작업대 분류(D4)는 보고서와 같은 규칙: 실행 전에는 후보 표기(idor → BOLA·세부 IDOR)다.
+	if c := page.AccessClass; c == nil || *c != (candidateAccessClassView{Class: report.AccessClassBOLA, DirectObjectReference: true, Source: report.AccessClassFromCandidate}) {
+		t.Fatalf("selection page access class: %+v", c)
 	}
 	if retry := invoke(access, body("access-review-1", access)); retry.Code != 200 {
 		t.Fatalf("idempotent selection retry status=%d", retry.Code)
@@ -152,18 +160,31 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	var functionPage candidateVerificationPage
 	if got := invoke(function, body("function-review-1", function)); got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &functionPage) != nil ||
 		len(functionPage.Verifications) != 1 || functionPage.Verifications[0].Method != AccessReviewMethod ||
-		functionPage.Verifications[0].Latest.State != "requested" || functionPage.Verifications[0].Latest.Verdict != nil {
+		functionPage.Verifications[0].Latest.State != "requested" || functionPage.Verifications[0].Latest.Verdict != nil ||
+		functionPage.AccessClass == nil || *functionPage.AccessClass != (candidateAccessClassView{Class: report.AccessClassBFLA, Source: report.AccessClassFromCandidate}) {
 		t.Fatalf("function candidate selection not stored as e3/v1 request: status=%d body=%s", got.Code, got.Body.String())
 	}
-	reportOK := func(stage string) {
+	// reportOK는 세 형식이 모두 나오는지 보고, 내부 HTML 본문과 접근통제 분류(D4) 문구 포함을 대조한다.
+	reportOK := func(stage string, want ...string) {
 		t.Helper()
 		for _, suffix := range []string{"&audience=internal", "", "&audience=internal&format=docx"} {
-			if response := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), ""); response.Code != 200 {
+			response := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d%s", taskID, suffix), "")
+			if response.Code != 200 {
 				t.Fatalf("%s: e3/v1 history blocked report %s: status=%d body=%s", stage, suffix, response.Code, response.Body.String())
+			}
+			if suffix != "&audience=internal" {
+				continue
+			}
+			for _, text := range want {
+				if !strings.Contains(response.Body.String(), text) {
+					t.Fatalf("%s: report lacks %q", stage, text)
+				}
 			}
 		}
 	}
-	reportOK("selected")
+	reportOK("selected", "BOLA(객체 수준 권한 위반 의심) · 세부 IDOR(직접 객체 참조) — 최초 후보 표기(미검증)",
+		"BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)", "검토 중 · 정책·조건 확인 대기", "접근통제 분류별 집계",
+		"새 재현 요청 없음(후속 실행을 열지 않음)")
 	requestID, err := strconv.ParseInt(page.Verifications[0].ID, 10, 64)
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +204,10 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-unbound", "completed", "confirmed", AccessReviewReasonConfirmed) == nil {
 		t.Fatal("verdict without a started execution accepted")
 	}
-	if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, taskID, "run-e3-review-original", strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)) == nil {
+	statedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: statedAt}
+	if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, taskID, "run-e3-review-original", strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), applied) == nil {
 		t.Fatal("original task reused as the follow-up execution")
 	}
 	created, err := s.m.CreateTask("synthetic access review followup", "synthetic", nil, 0, 0)
@@ -201,7 +225,56 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	runRef := "run-e3-review-synthetic"
 	scope := transmit.Scope{TaskRef: strconv.FormatInt(followup.ID, 10), RunRef: runRef, CaseRef: digest[access], PolicyRef: "policy-e3-review-synthetic"}
 	scopeRaw, _ := json.Marshal(scope)
-	if err := StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)), strings.Repeat("b", 64), strings.Repeat("c", 64)); err != nil {
+	// 적용 분류·정책 요약이 어긋나면 실행 결속을 남기지 않는다(BFLA에 IDOR 세부 표시, 선언 출처인데 소유자 전용이 아님, 확인자 없음,
+	// 객체 수준에 조회 전용 진술, 모름 정책).
+	for name, bad := range map[string]func(*AccessReviewApplied){
+		"bfla idor": func(a *AccessReviewApplied) { a.Class = report.AccessClassBFLA },
+		"declaration other": func(a *AccessReviewApplied) {
+			a.PolicyOrigin, a.PolicyChoice = report.AccessPolicyOriginDeclaration, "public"
+		},
+		"no stater":        func(a *AccessReviewApplied) { a.PolicyStatedBy = "" },
+		"object read only": func(a *AccessReviewApplied) { a.PolicyReadOnly = true },
+		"function not read only": func(a *AccessReviewApplied) {
+			a.Class, a.DirectObjectReference, a.PolicyChoice = report.AccessClassBFLA, false, "admin_only"
+			a.PolicyReadOnly = false
+		},
+		"unknown policy": func(a *AccessReviewApplied) { a.PolicyChoice = "unknown" },
+		"no class":       func(a *AccessReviewApplied) { a.Class = "" },
+	} {
+		b := applied
+		bad(&b)
+		if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)), strings.Repeat("b", 64), strings.Repeat("c", 64), b) == nil {
+			t.Fatalf("%s: inconsistent applied classification accepted", name)
+		}
+	}
+	// 저장소도 분류·정책 칸이 빠진 실행 결속 행을 받지 않는다.
+	if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_access_review_executions(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest) VALUES($1,$2,$3,$4,$4,$4)`,
+		requestID, followup.ID, runRef, strings.Repeat("a", 64)); err == nil {
+		t.Fatal("execution binding without applied classification accepted")
+	}
+	// CHECK는 UNKNOWN도 통과시키므로, 적용 칸 일부가 NULL인 직접 INSERT를 각각 막아야 한다.
+	for name, fields := range map[string]struct{ choice, origin, statedBy any }{
+		"missing choice":     {nil, "operator", "ARTEX"},
+		"missing origin":     {"owner_only", nil, "ARTEX"},
+		"missing stated by":  {"owner_only", "operator", nil},
+		"wrong class choice": {"admin_only", "operator", "ARTEX"},
+	} {
+		if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_access_review_executions
+(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest,access_class,direct_object_reference,
+policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at)
+VALUES($1,$2,$3,$4,$4,$4,'bola',true,$5,false,false,$6,$7,$8)`, requestID, followup.ID, runRef,
+			strings.Repeat("a", 64), fields.choice, fields.origin, fields.statedBy, statedAt); err == nil {
+			t.Fatalf("%s: incomplete or mismatched applied policy accepted", name)
+		}
+	}
+	if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_access_review_executions
+(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest,access_class,direct_object_reference,
+policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at)
+VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX',$5)`, requestID, followup.ID, runRef,
+		strings.Repeat("a", 64), statedAt); err == nil {
+		t.Fatal("function review without read-only policy accepted by storage")
+	}
+	if err := StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)), strings.Repeat("b", 64), strings.Repeat("c", 64), applied); err != nil {
 		t.Fatal("bound follow-up execution rejected:", err)
 	}
 	// 송신마다 감독자가 선택·실행 결속을 다시 본다: 붙기 전·멈춘 task·다른 run·다른 후보 digest·현재 확인 실패는 거부.
@@ -248,7 +321,7 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if err := guard.CheckTaskQuiescent(t.Context(), followup.ID); err != nil {
 		t.Fatal("paused follow-up not quiescent:", err)
 	}
-	if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)) == nil {
+	if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), applied) == nil {
 		t.Fatal("second execution for one selection accepted")
 	}
 	pendingRecovery := func() *AccessReviewRequest {
@@ -267,7 +340,8 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if r := pendingRecovery(); r == nil || r.FollowupTaskID != followup.ID || r.FollowupExplorationID <= 0 || r.ExecutionRef != runRef {
 		t.Fatalf("running follow-up not reported for recovery: %+v", r)
 	}
-	reportOK("running")
+	reportOK("running", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류", "검토 중 · 후속 실행 진행",
+		fmt.Sprintf("후속 작업 #%d에서 새 실행으로 다시 확인", followup.ID), "소유자만 볼 수 있음 · 확인 ARTEX 2026-12-01T09:00:00Z")
 	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed) == nil {
 		t.Fatal("completion without a verdict accepted")
 	}
@@ -290,10 +364,80 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	history := invoke(access, "")
 	page = candidateVerificationPage{}
 	if history.Code != 200 || json.Unmarshal(history.Body.Bytes(), &page) != nil || len(page.Verifications) != 1 ||
-		page.Verifications[0].Latest.State != "completed" || page.Verifications[0].Latest.Verdict == nil || *page.Verifications[0].Latest.Verdict != "confirmed" {
+		page.Verifications[0].Latest.State != "completed" || page.Verifications[0].Latest.Verdict == nil || *page.Verifications[0].Latest.Verdict != "confirmed" ||
+		page.AccessClass == nil || *page.AccessClass != (candidateAccessClassView{Class: report.AccessClassBOLA, DirectObjectReference: true, Source: report.AccessClassFromProgram}) {
 		t.Fatalf("completed review not shown: status=%d body=%s", history.Code, history.Body.String())
 	}
-	reportOK("completed")
+	reportOK("completed", "확정 · 프로그램(E③)", "프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함 (e3_confirmed)",
+		"후보 1건 · 프로그램 확정 1건")
+	// 같은 발견은 원본 후보 항목 하나로만 센다: 프로그램 확정 1건, 최초 판정은 따로 남고, BOLA·IDOR를 두 번 세지 않는다.
+	data, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := report.PrepareDiagnostic(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projected *report.DiagnosticEntry
+	for i := range prepared.Entries {
+		if prepared.Entries[i].ID == fmt.Sprintf("candidate-%d", access) {
+			projected = &prepared.Entries[i]
+		}
+	}
+	bola := report.DiagnosticAccessClass{Class: report.AccessClassBOLA, DirectObjectReference: true}.Label()
+	bfla := report.DiagnosticAccessClass{Class: report.AccessClassBFLA}.Label()
+	if projected == nil || projected.Outcome != "confirmed" || projected.Verification != report.AccessReviewVerification || projected.Severity != "미평가" ||
+		projected.LatestVerification.InitialVerdict != "insufficient" || projected.LatestVerification.InitialReason != "selected_verification_required" ||
+		projected.Access == nil || projected.Access.Source != report.AccessClassFromProgram || prepared.Confirmed != 1 ||
+		len(prepared.AccessClassCounts) != 2 ||
+		prepared.AccessClassCounts[0] != (report.DiagnosticAccessClassCount{Label: bfla, Total: 1}) ||
+		prepared.AccessClassCounts[1] != (report.DiagnosticAccessClassCount{Label: bola, Total: 1, Confirmed: 1}) {
+		t.Fatalf("follow-up verdict not projected once onto the original candidate: entry=%+v confirmed=%d counts=%+v", projected, prepared.Confirmed, prepared.AccessClassCounts)
+	}
+	// 후속 작업의 보고서는 원본 후보를 가리킨다(판정은 원본에서 센다).
+	// 후속 작업은 제품 준비 서비스만 만들므로 원본 안내는 제품 보고서 결속이 있을 때만 찾는다.
+	if plain, err := loadDiagnosticReport(t.Context(), s.m.pg, followup.ID, time.Now()); err != nil || plain.FollowupOf != nil {
+		t.Fatalf("follow-up origin read outside the product report binding: %+v err=%v", plain.FollowupOf, err)
+	}
+	productCtx := context.WithValue(t.Context(), diagnosticProductContextKey{}, diagnosticProductBinding{taskID: strconv.FormatInt(followup.ID, 10), jobID: "job-followup"})
+	followupData, err := loadDiagnosticReport(productCtx, s.m.pg, followup.ID, time.Now())
+	if err != nil || followupData.FollowupOf == nil || followupData.FollowupOf.TaskID != taskID || followupData.FollowupOf.CandidateID != access {
+		t.Fatalf("follow-up report does not point at its original candidate: %+v err=%v", followupData.FollowupOf, err)
+	}
+	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET access_class=NULL WHERE request_id=$1`, requestID); err == nil {
+		t.Fatal("partial legacy execution row accepted by CHECK")
+	}
+	// 적용 칸 도입 전의 실행 행은 NULL 그대로 읽는다. 완료 판정은 유지하고 분류 출처만 후보 표기로 되돌린다.
+	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET
+access_class=NULL,direct_object_reference=NULL,policy_choice=NULL,policy_read_only=NULL,policy_reused=NULL,
+policy_origin=NULL,policy_stated_by=NULL,policy_stated_at=NULL WHERE request_id=$1`, requestID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := invoke(access, "")
+	page = candidateVerificationPage{}
+	if legacy.Code != 200 || json.Unmarshal(legacy.Body.Bytes(), &page) != nil || page.AccessClass == nil ||
+		*page.AccessClass != (candidateAccessClassView{Class: report.AccessClassBOLA, DirectObjectReference: true, Source: report.AccessClassFromCandidate}) {
+		t.Fatalf("legacy execution class: status=%d body=%s", legacy.Code, legacy.Body.String())
+	}
+	legacyReport, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPrepared, err := report.PrepareDiagnostic(legacyReport)
+	if err != nil || legacyPrepared.Confirmed != 1 {
+		t.Fatalf("legacy completed verdict lost: confirmed=%d err=%v", legacyPrepared.Confirmed, err)
+	}
+	var legacyEntry *report.DiagnosticEntry
+	for i := range legacyPrepared.Entries {
+		if legacyPrepared.Entries[i].ID == fmt.Sprintf("candidate-%d", access) {
+			legacyEntry = &legacyPrepared.Entries[i]
+		}
+	}
+	if legacyEntry == nil || legacyEntry.AccessReview == nil || legacyEntry.AccessReview.Recorded || legacyEntry.Outcome != "confirmed" {
+		t.Fatalf("legacy execution classification or verdict: %+v", legacyEntry)
+	}
+	reportOK("legacy execution", "최초 후보 표기(미검증)", "적용 정책 기록 없음(이 칸이 생기기 전 실행)", "확정 · 프로그램(E③)")
 	if r := pendingRecovery(); r != nil {
 		t.Fatalf("finished review still reported as interrupted: %+v", r)
 	}

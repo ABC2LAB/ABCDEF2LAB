@@ -1,0 +1,136 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/report"
+)
+
+// 보고서 D4(계약 selected-access-review §6): 사용자가 고른 접근통제 후속 검토(e3/v1)를 원본 후보 항목 하나에 투영한다. 후속 실행이
+// 실제로 비교한 분류·적용 정책은 실행 결속 행에서 읽고, 완료 판정은 그 항목의 현재 판정이 된다(최초 판정은 InitialVerdict로 따로
+// 남긴다). 같은 발견은 원본 보고서의 이 항목 하나로만 세고, 후속 task의 보고서는 원본을 가리키는 안내만 더한다.
+
+// projectAccessReview는 e3/v1 선택 이력 하나를 원본 후보 항목에 투영한다. 실행 결속이 없으면(대기·시작 전 종료) 분류는 후보 표기
+// 그대로이고 판정도 바꾸지 않는다.
+func projectAccessReview(ctx context.Context, tx *sql.Tx, requestRef, state, verdict, reason string, assessment report.CandidateAssessment,
+	entry *report.DiagnosticEntry, latest *report.DiagnosticLatestVerification) error {
+	requestID, err := strconv.ParseInt(requestRef, 10, 64)
+	if err != nil || requestID <= 0 || entry.Access == nil {
+		return ErrAccessReview
+	}
+	var followup int64
+	var class, choice, origin, statedBy sql.NullString
+	var direct, readOnly, reused sql.NullBool
+	var statedAt sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT followup_task_id,access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at
+FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, requestID).Scan(&followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if state == "running" || state == "completed" {
+			return ErrAccessReview
+		}
+		return nil
+	case err != nil:
+		return err
+	}
+	if !class.Valid && (direct.Valid || choice.Valid || readOnly.Valid || reused.Valid || origin.Valid || statedBy.Valid || statedAt.Valid) ||
+		class.Valid && (!direct.Valid || !choice.Valid || !readOnly.Valid || !reused.Valid || !origin.Valid || !statedBy.Valid || !statedAt.Valid) {
+		return ErrAccessReview
+	}
+	review := &report.DiagnosticAccessReview{FollowupTaskID: followup}
+	if class.Valid {
+		review.Recorded = true
+		review.PolicyChoice, review.PolicyOrigin, review.PolicyStatedBy = choice.String, origin.String, statedBy.String
+		review.PolicyReadOnly, review.PolicyReused, review.PolicyStatedAt = readOnly.Bool, reused.Bool, statedAt.Time.UTC()
+		entry.Access = &report.DiagnosticAccessClass{Class: class.String, DirectObjectReference: direct.Bool, Source: report.AccessClassFromProgram}
+	}
+	entry.AccessReview = review
+	if state != "completed" || verdict == "" {
+		return nil
+	}
+	latest.InitialVerdict, latest.InitialReason = assessment.Status, assessment.Reason
+	entry.AssessmentStatus, entry.AssessmentReason = verdict, reason
+	switch verdict {
+	case "confirmed":
+		// E③ 판정 행은 finding 등급이 없어 위험도는 미평가로 둔다(계약 diagnostic-candidate-severity). 모델 예상 등급을 확정 등급으로 쓰지 않는다.
+		entry.Outcome, entry.Verification = "confirmed", report.AccessReviewVerification
+		entry.Severity, entry.SeveritySource, entry.SeverityRationale = "미평가", "", ""
+	case "negative":
+		entry.Outcome = "negative"
+	case "insufficient":
+		entry.Outcome = "review"
+	default:
+		return ErrAccessReview
+	}
+	return nil
+}
+
+// loadAccessReviewFollowupOrigin은 이 작업이 어느 원본 후보의 후속 검토 작업인지다(아니면 nil).
+func loadAccessReviewFollowupOrigin(ctx context.Context, tx *sql.Tx, taskID int64) (*report.DiagnosticFollowupOrigin, error) {
+	var origin report.DiagnosticFollowupOrigin
+	err := tx.QueryRowContext(ctx, `SELECT q.task_id,q.candidate_id FROM diagnostic_candidate_access_review_executions x
+JOIN diagnostic_candidate_verification_requests q ON q.id=x.request_id WHERE x.followup_task_id=$1`, taskID).Scan(&origin.TaskID, &origin.CandidateID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &origin, nil
+}
+
+// candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목과 같은 값).
+type candidateAccessClassView struct {
+	Class                 string `json:"class"`
+	DirectObjectReference bool   `json:"direct_object_reference"`
+	Source                string `json:"source"`
+}
+
+// candidateAccessClass는 보고서와 같은 규칙으로 후보의 분류를 정한다: 가장 최근 선택 이력이 e3/v1이고 그 후속 실행이 적용 분류를
+// 남겼으면 그 분류(프로그램이 실제로 비교한 종류), 아니면 최초 후보 표기다. 접근통제 후보가 아니면 nil이다.
+func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.DiagnosticCandidate) (*candidateAccessClassView, error) {
+	derived := accessClassOfCandidate(c)
+	if derived == nil {
+		return nil, nil
+	}
+	view := &candidateAccessClassView{Class: derived.Class, DirectObjectReference: derived.DirectObjectReference, Source: derived.Source}
+	var method string
+	var followup sql.NullInt64
+	var class, choice, origin, statedBy sql.NullString
+	var direct, readOnly, reused sql.NullBool
+	var statedAt sql.NullTime
+	err := tx.QueryRowContext(ctx, `SELECT q.method,x.followup_task_id,x.access_class,x.direct_object_reference,x.policy_choice,
+x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at FROM diagnostic_candidate_verification_requests q
+LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id WHERE q.task_id=$1 AND q.candidate_id=$2 ORDER BY q.id DESC LIMIT 1`,
+		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return view, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if method == AccessReviewMethod && followup.Valid {
+		if !class.Valid && (direct.Valid || choice.Valid || readOnly.Valid || reused.Valid || origin.Valid || statedBy.Valid || statedAt.Valid) {
+			return nil, ErrAccessReview
+		}
+		if class.Valid && (!direct.Valid || !choice.Valid || !readOnly.Valid || !reused.Valid || !origin.Valid || !statedBy.Valid || !statedAt.Valid) {
+			return nil, ErrAccessReview
+		}
+		selected := *derived
+		if class.Valid {
+			selected = report.DiagnosticAccessClass{Class: class.String, DirectObjectReference: direct.Bool, Source: report.AccessClassFromProgram}
+		}
+		review := report.DiagnosticAccessReview{FollowupTaskID: followup.Int64, Recorded: class.Valid,
+			PolicyChoice: choice.String, PolicyReadOnly: readOnly.Bool, PolicyReused: reused.Bool, PolicyOrigin: origin.String,
+			PolicyStatedBy: statedBy.String, PolicyStatedAt: statedAt.Time.UTC()}
+		if !selected.Valid() || !review.Valid(selected) {
+			return nil, ErrAccessReview
+		}
+		view.Class, view.DirectObjectReference, view.Source = selected.Class, selected.DirectObjectReference, selected.Source
+	}
+	return view, nil
+}
