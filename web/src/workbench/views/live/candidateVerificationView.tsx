@@ -501,13 +501,20 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   const [accessReview, setAccessReview] = useState<boolean | null>(null);
   // 기능 수준(BFLA) 후보는 프로그램 확정이 읽기 전용 권한 비교다(D1). 안내 문구만 다르다
   const [functionReview, setFunctionReview] = useState(false);
+  // 객체 · 기능 수준이 모호한 접근통제 후보는 어느 검증 경로도 열지 않는다(서버도 거절)
+  const [ambiguous, setAmbiguous] = useState(false);
   useEffect(() => {
     let live = true;
     setAccessReview(null);
     setFunctionReview(false);
+    setAmbiguous(false);
     getCandidateAccessPolicy(taskId, Number(candidate))
       .then((view) => {
         if (!live) return;
+        if (view.status === "kind_ambiguous") {
+          setAmbiguous(true);
+          return;
+        }
         setAccessReview(view.kind === "object" || view.kind === "function");
         setFunctionReview(view.kind === "function");
       })
@@ -557,7 +564,9 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       });
   };
   let titleText = "선택 검증";
-  let requestHint = "후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.";
+  let requestHint = ambiguous
+    ? "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요."
+    : "후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.";
   if (accessReview === true) {
     titleText = "선택 검증 · 프로그램 확정";
     requestHint = functionReview

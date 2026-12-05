@@ -24,12 +24,23 @@ const objectReadPath = "/allowed/orders/7"
 
 func e3ObjectFixture(t *testing.T, target string, recorder Recorder) (*Execution, E3ObjectReadInput) {
 	t.Helper()
+	return e3ObjectFixtureWith(t, target, recorder, objectReadPath, "", e3contract.ObjectSpec{Ref: "candidate-77", ResourceType: "order",
+		Path: objectReadPath, RawPath: objectReadPath, ObjectID: "7", OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."})
+}
+
+// e3ObjectFixtureWith는 객체 조회 목적 규칙(경로·쿼리 키)과 객체를 바꿔 쓰는 실행이다. configure는 실행 설정(시간 상한 등)을
+// 바꾸는 시험에만 준다.
+func e3ObjectFixtureWith(t *testing.T, target string, recorder Recorder, rulePath, ruleQuery string, spec e3contract.ObjectSpec, configure ...func(*Config)) (*Execution, E3ObjectReadInput) {
+	t.Helper()
 	cfg := coreConfig(t, target, recorder, 3)
 	cfg.AuditVersion = JournalVersionV3
 	cfg.E3Verifier = e3IdentityVerifier{}
 	cfg.E3ConfirmationRequests = 3
 	cfg.Rules = append(cfg.Rules, Rule{Ref: "object-rule", Purpose: PurposeE3ObjectRead, Origin: target,
-		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: objectReadPath, PathScopeRef: "object-path", Methods: []string{"GET"}})
+		ConnectIP: netip.MustParseAddr("127.0.0.1"), PathPrefix: rulePath, IDQuery: ruleQuery, PathScopeRef: "object-path", Methods: []string{"GET"}})
+	for _, f := range configure {
+		f(&cfg)
+	}
 	e, err := NewExecution(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -41,9 +52,7 @@ func e3ObjectFixture(t *testing.T, target string, recorder Recorder) (*Execution
 		t.Fatal(err)
 	}
 	return e, E3ObjectReadInput{Binding: identity.Binding, Role: e3contract.RoleOwner, AccountLabel: identity.AccountLabel,
-		Spec: e3contract.ObjectSpec{Ref: "candidate-77", ResourceType: "order", Path: objectReadPath, ObjectID: "7", OwnerPath: "UserId",
-			OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."},
-		Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
+		Spec: spec, Marker: identity.Marker, Accounts: identity.Accounts, DigestKey: identity.DigestKey, Timeout: identity.Timeout}
 }
 
 func jsonServer(t *testing.T, status int, body string, seen func(*http.Request)) *httptest.Server {
@@ -188,16 +197,106 @@ func TestE3ObjectReadAnonymousAndScope(t *testing.T) {
 	}
 	other := in
 	other.Role, other.AccountLabel = e3contract.RoleOwner, "owner-a"
-	other.Spec.ObjectID, other.Spec.Path = "8", "/allowed/orders/8"
+	other.Spec.ObjectID, other.Spec.Path, other.Spec.RawPath = "8", "/allowed/orders/8", "/allowed/orders/8"
 	if _, err := e.SendE3ObjectRead(t.Context(), other); err != ErrDenied {
 		t.Fatalf("목적 규칙 밖 객체 경로: %v", err)
 	}
 	// 규칙 경로로 시작하는 하위 경로·더 긴 ID도 규칙 밖이다(정확한 경로만, #1077 재상 리뷰).
 	for _, tc := range []struct{ path, id string }{{objectReadPath + "/7", "7"}, {objectReadPath + "7", "77"}} {
 		sub := other
-		sub.Spec.Path, sub.Spec.ObjectID = tc.path, tc.id
+		sub.Spec.Path, sub.Spec.RawPath, sub.Spec.ObjectID = tc.path, tc.path, tc.id
 		if _, err := e.SendE3ObjectRead(t.Context(), sub); err != ErrDenied {
 			t.Fatalf("규칙 경로의 하위 경로 %s: %v", tc.path, err)
+		}
+	}
+}
+
+// 인코딩 ID는 디코드 모양 규칙으로 맞추고 관찰 원문 이스케이프 경로 그대로 보낸다. 쿼리 ID는 <키>=<QueryEscape(ID)> 한 모양뿐이다.
+// 배열 응답은 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 소유 · 데이터 근거를 남긴다.
+func TestE3ObjectReadEncodedQueryAndItems(t *testing.T) {
+	base := e3contract.ObjectSpec{Ref: "candidate-77", ResourceType: "order", OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."}
+	var sawPath, sawQuery string
+	var sends atomic.Int64
+	server := jsonServer(t, http.StatusOK, `{"UserId":7001,"address":"1 Secret Rd","phone":"010"}`, func(r *http.Request) {
+		sends.Add(1)
+		sawPath, sawQuery = r.URL.EscapedPath(), r.URL.RawQuery
+	})
+	encoded := base
+	encoded.Path, encoded.RawPath, encoded.ObjectID = "/allowed/orders/book one", "/allowed/orders/book%20one", "book one"
+	e, in := e3ObjectFixtureWith(t, server.URL, &coreRecorder{}, "/allowed/orders/book one", "", encoded)
+	event, err := e.SendE3ObjectRead(t.Context(), in)
+	if err != nil || sawPath != "/allowed/orders/book%20one" || sawQuery != "" || event.E3Audit.OwnerDigest == "" || !validE3AuditEvent(event) {
+		t.Fatalf("인코딩 ID 송신: err=%v path=%q query=%q audit=%+v", err, sawPath, sawQuery, event.E3Audit)
+	}
+	// 같은 객체의 다른 표기(비정준 원문)는 보내지 않는다.
+	odd := encoded
+	odd.RawPath = "/allowed/orders/book%2520one"
+	if _, err := e.SendE3ObjectRead(t.Context(), E3ObjectReadInput{Binding: in.Binding, Role: in.Role, AccountLabel: in.AccountLabel, Spec: odd,
+		Marker: in.Marker, Accounts: in.Accounts, DigestKey: in.DigestKey, Timeout: in.Timeout}); err != ErrConfig {
+		t.Fatalf("겹 인코딩 원문: %v", err)
+	}
+	// E² 직접 입력도 디코드 경로와 RawPath가 같은 문자열로 풀린다는 사실만으로 위험 인코딩을 허용하지 않는다.
+	danger := base
+	danger.Path, danger.RawPath, danger.ObjectID = "/allowed/orders/a/b", "/allowed/orders/a%2fb", "a"
+	if !danger.Valid() {
+		t.Fatal("위험 인코딩 반례의 일반 ObjectSpec 모양이 무효")
+	}
+	eHazard, inHazard := e3ObjectFixtureWith(t, server.URL, &coreRecorder{}, danger.Path, "", danger)
+	before := sends.Load()
+	if _, err := eHazard.SendE3ObjectRead(t.Context(), inHazard); err != ErrConfig || sends.Load() != before {
+		t.Fatalf("인코딩한 조각 경계를 송신함: err=%v sends=%d", err, sends.Load()-before)
+	}
+	query := base
+	query.Path, query.RawPath, query.IDQuery, query.ObjectID = "/allowed/orders", "/allowed/orders", "id", "book one"
+	e2, in2 := e3ObjectFixtureWith(t, server.URL, &coreRecorder{}, "/allowed/orders", "id", query)
+	event, err = e2.SendE3ObjectRead(t.Context(), in2)
+	if err != nil || sawPath != "/allowed/orders" || sawQuery != "id=book+one" || event.E3Audit.DataDigest == "" || !validE3AuditEvent(event) {
+		t.Fatalf("쿼리 ID 송신: err=%v path=%q query=%q", err, sawPath, sawQuery)
+	}
+	// 같은 경로라도 목적 규칙의 쿼리 키가 다르면 E²가 입력을 거부하고 보내지 않는다.
+	otherKey := in2
+	otherKey.Spec.IDQuery = "other"
+	if !otherKey.Spec.Valid() {
+		t.Fatal("다른 쿼리 키 반례의 일반 ObjectSpec 모양이 무효")
+	}
+	before = sends.Load()
+	if _, err := e2.SendE3ObjectRead(t.Context(), otherKey); err != ErrDenied || sends.Load() != before {
+		t.Fatalf("다른 쿼리 키 목적 규칙으로 송신함: err=%v sends=%d", err, sends.Load()-before)
+	}
+	items := base
+	items.Path, items.RawPath, items.ObjectID, items.ItemPath, items.ItemIDField = objectReadPath, objectReadPath, "7", "items", "id"
+	for body, want := range map[string]bool{
+		`{"items":[{"id":"8","UserId":9,"address":"b","phone":"2"},{"id":7,"UserId":7001,"address":"a","phone":"1"}]}`:   true,
+		`{"items":[{"id":7,"UserId":7001,"address":"a","phone":"1"},{"id":"7","UserId":9,"address":"b","phone":"2"}]}`:   false, // 숫자·문자열 같은 ID 두 개
+		`{"items":[{"id":"7","UserId":7001,"address":"a","phone":"1"},{"id":"7","UserId":9,"address":"b","phone":"2"}]}`: false, // 같은 ID 두 개
+		`{"items":[{"id":"8","UserId":7001,"address":"a","phone":"1"}]}`:                                                 false, // 요청 객체 없음
+		`{"items":{"id":"7","UserId":7001,"address":"a","phone":"1"}}`:                                                   false, // 배열 아님
+		`{"items":[{"id":"7","UserId":[7001,9],"address":"a","phone":"1"}]}`:                                             false, // 소유자 여럿
+		`{"items":[{"id":"7","error":"denied","UserId":7001,"address":"a","phone":"1"}]}`:                                false, // 고른 원소의 오류 봉투
+	} {
+		srv := jsonServer(t, http.StatusOK, body, nil)
+		e3, in3 := e3ObjectFixtureWith(t, srv.URL, &coreRecorder{}, objectReadPath, "", items)
+		ev, err := e3.SendE3ObjectRead(t.Context(), in3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ev.E3Audit.OwnerDigest != "" && ev.E3Audit.DataPresent
+		if got != want || !validE3AuditEvent(ev) {
+			t.Errorf("배열 응답 %s: owner+data=%v want %v", body, got, want)
+		}
+		if want && ev.E3Audit.OwnerDigest != subjectDigest(in3.DigestKey, "7001") {
+			t.Errorf("배열 응답 소유자 digest가 고른 원소 기준이 아님: %s", body)
+		}
+	}
+}
+
+// 객체 조회 규칙 모양: 경로 ID는 디코드한 정확 경로(공백 허용, % · 쿼리 · 점 조각 금지), 쿼리 ID는 고정 경로 + 키.
+func TestE3ObjectRulePaths(t *testing.T) {
+	for path, want := range map[string]bool{"/allowed/orders/7": true, "/allowed/orders/book one": true, "/allowed/orders/책": true,
+		"/allowed/orders/a%20b": false, "/allowed/orders/ x": false, "/allowed/orders/x ": false, "/allowed/../x": false, "/allowed/orders/{id}": false,
+		"/allowed/orders/a?b": false, "/allowed/orders/a\\b": false} {
+		if got := validE3ObjectPath(path); got != want {
+			t.Errorf("validE3ObjectPath(%q)=%v want %v", path, got, want)
 		}
 	}
 }

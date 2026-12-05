@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/diagnosisprep"
@@ -46,9 +47,9 @@ func TestObjectReadReviewReadiness(t *testing.T) {
 	}
 	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
 	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
-	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}"}
+	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}", queryAbsent: true}
 	w, plan := b.accessReviewReadiness(job, obs, 7, nil)
-	want := e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
+	want := e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", RawPath: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
 		OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."}
 	if len(w) != 0 || plan == nil || !reflect.DeepEqual(plan.object, want) || plan.kind != accessPolicyObject ||
 		plan.candidate.PathPattern != "/app/orders/{id}" || plan.applied.Class != report.AccessClassBOLA || !plan.applied.DirectObjectReference {
@@ -83,11 +84,113 @@ func TestObjectReadReviewReadiness(t *testing.T) {
 	if w, plan := b.accessReviewReadiness(job, note, 7, nil); plan != nil || !containsAll(w, accessWaitWriteConsent) {
 		t.Fatalf("쓰기 동의 없는 표식 후보: %v %+v", w, plan)
 	}
-	// 관찰 경로가 조회 틀 모양이 아니거나 이스케이프가 필요한 ID면 읽기 기반으로 묶지 않는다(표식 종류도 아니므로 종류 불일치 대기).
-	for _, path := range []string{"/app/orders/a%20b", "/app/orders/41/items"} {
-		o := &candidateAccessObservationView{Method: "GET", Path: path, Template: "/app/orders/{id}"}
+	// 정준 인코딩 ID는 디코드한 ID·경로와 관찰 원문(보낼 바이트)으로 묶는다(R1 인코딩 ID).
+	enc := &candidateAccessObservationView{Method: "GET", Path: "/app/orders/a%20b", Template: "/app/orders/{id}", queryAbsent: true}
+	if w, plan := b.accessReviewReadiness(job, enc, 7, nil); len(w) != 0 || plan == nil || plan.object.ObjectID != "a b" ||
+		plan.object.Path != "/app/orders/a b" || plan.object.RawPath != "/app/orders/a%20b" {
+		t.Fatalf("인코딩 ID: %v %+v", w, plan)
+	}
+	// 관찰이 조회 틀 모양이 아니거나, 비정준 · 위험 인코딩이거나, 경로 ID인데 원래 요청에 쿼리가 있었으면 읽기 기반으로 묶지 않는다
+	// (같은 객체를 증명할 수 없음 — 표식 종류도 아니므로 종류 불일치 대기).
+	for _, o := range []*candidateAccessObservationView{
+		{Method: "GET", Path: "/app/orders/%61", Template: "/app/orders/{id}"},
+		{Method: "GET", Path: "/app/orders/a%2Fb", Template: "/app/orders/{id}"},
+		{Method: "GET", Path: "/app/orders/41/items", Template: "/app/orders/{id}"},
+		{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}", query: "fields=all", queryKeys: []string{"fields"}},
+		{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}", queryKeys: []string{"fields"}},
+		{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}"}, // 이전 v3: 쿼리 부재를 증명하지 못함
+		{Method: "GET", Path: "/app/orders/41", Template: "/app/orders/{id}", query: "", queryAbsent: false},
+	} {
 		if w, plan := b.accessReviewReadiness(job, o, 7, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
-			t.Fatalf("%s: %v %+v", path, w, plan)
+			t.Fatalf("%+v: %v %+v", o, w, plan)
+		}
+	}
+}
+
+// 쿼리 ID 종류(R1): 고정 경로 관찰 + 감사된 쿼리 키가 정확히 그 키 하나 + 시도 기록 쿼리 원문이 <키>=<정준 값>일 때만 객체로 묶는다.
+// 쿼리 원문을 기록하지 못한 이전 회차 후보는 키만으로 값을 추측하지 않는다.
+func TestObjectReadQueryIDReadiness(t *testing.T) {
+	r, _, target, _ := declarationTestTarget(t)
+	for _, label := range []string{"tester-a", "tester-b"} {
+		if _, err := r.registerAccount("ARTEX", target.ID, label); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountCredential("ARTEX", target.ID, label, diagnosisprep.AccountCredential{Username: "u-" + label, Password: "p-" + label}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.setAccountRole("ARTEX", target.ID, label, diagnosisprep.AccountRoleMember); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := declarationTestInput()
+	in.Types = append(in.Types, e3contract.TypeDeclaration{Type: "receipt", Sharing: e3contract.SharingOwnerOnly, OwnerOnlyFields: []string{"total"},
+		Read: e3contract.ReadSpec{PathTemplate: "/app/receipts", IDQuery: "id", DataPath: ".", OwnerPath: "owner", ItemPath: "items", ItemIDField: "rid"}})
+	stored, err := r.putDeclaration("ARTEX", target.ID, target.Revision, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}}
+	job := &diagnosisprep.Job{ID: "job-x", TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	obs := &candidateAccessObservationView{Method: "GET", Path: "/app/receipts", Template: "/app/receipts", query: "id=r+1", queryKeys: []string{"id"}}
+	w, plan := b.accessReviewReadiness(job, obs, 9, nil)
+	if len(w) != 0 || plan == nil || plan.object.IDQuery != "id" || plan.object.ObjectID != "r 1" || plan.object.Path != "/app/receipts" ||
+		plan.object.ItemPath != "items" || plan.object.ItemIDField != "rid" {
+		t.Fatalf("쿼리 ID 준비: %v %+v", w, plan)
+	}
+	rec := productTargetRecord{Target: target, SelectedIP: "10.200.1.10"}
+	policy := server.E2HTTPFilePolicy{Auth: &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "tester-a"}, {Label: "tester-b"}}},
+		Rules: []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app", Methods: []string{"GET"}}}}
+	got, count := productE3ObjectRules(policy, rec, *stored.Declaration, plan)
+	if count != 1 || len(got.Rules) != 3 || got.Rules[2].Purpose != "e3_object_read" || got.Rules[2].PathPrefix != "/app/receipts" || got.Rules[2].IDQuery != "id" {
+		t.Fatalf("쿼리 ID 규칙: count=%d rules=%+v", count, got.Rules)
+	}
+	// 쿼리 ID 규칙은 쿼리가 붙은 고정 경로를 덮는 접두 Worker 규칙만 인정한다(정확 규칙은 가변 쿼리를 덮지 못한다).
+	exact := policy
+	exact.Rules = []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256,
+		PathPrefix: "/app/receipts", PathMatch: "exact", Methods: []string{"GET"}},
+		{Ref: "worker-me", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app/me", PathMatch: "exact", Methods: []string{"GET"}}}
+	if _, n := productE3ObjectRules(exact, rec, *stored.Declaration, plan); n != 0 {
+		t.Fatal("정확 Worker 규칙이 쿼리 ID 객체 조회를 덮음")
+	}
+	for name, o := range map[string]*candidateAccessObservationView{
+		"query not recorded": {Method: "GET", Path: "/app/receipts", Template: "/app/receipts", queryKeys: []string{"id"}},
+		"extra key":          {Method: "GET", Path: "/app/receipts", Template: "/app/receipts", query: "id=r1&x=1", queryKeys: []string{"id", "x"}},
+		"keys disagree":      {Method: "GET", Path: "/app/receipts", Template: "/app/receipts", query: "id=r1", queryKeys: []string{"x"}},
+		"non-canonical":      {Method: "GET", Path: "/app/receipts", Template: "/app/receipts", query: "id=r%201", queryKeys: []string{"id"}},
+		"other path":         {Method: "GET", Path: "/app/receipts/1", Template: "/app/receipts/{id}", query: "id=r1", queryKeys: []string{"id"}},
+	} {
+		if _, plan := b.accessReviewReadiness(job, o, 9, nil); plan != nil && plan.object.Ref != "" {
+			t.Errorf("%s: 쿼리 ID 객체로 묶음 %+v", name, plan.object)
+		}
+	}
+}
+
+// 시도 기록 v3의 쿼리 원문: 경로를 실은 행에만, 사유와 같이 오지 않고, 모양이 맞을 때만 받는다.
+func TestAttemptPathCarriesQuery(t *testing.T) {
+	ok := server.E2AttemptPatternRow{AttemptID: strings.Repeat("a", 32), ObservedPath: "/app/receipts", ObservedQuery: "id=r+1", DisplayVersion: server.E2AttemptObservedDisplayVersion}
+	if p, valid := attemptPathOf(ok); !valid || p.Query != "id=r+1" || p.Path != "/app/receipts" {
+		t.Fatalf("query row: %+v %v", p, valid)
+	}
+	absent := server.E2AttemptPatternRow{AttemptID: strings.Repeat("a", 32), ObservedPath: "/app/orders/7", QueryAbsent: true,
+		DisplayVersion: server.E2AttemptObservedDisplayVersion}
+	if p, valid := attemptPathOf(absent); !valid || !p.QueryAbsent || p.Query != "" {
+		t.Fatalf("query absent row: %+v %v", p, valid)
+	}
+	absent.QueryAbsent = false
+	if p, valid := attemptPathOf(absent); !valid || p.QueryAbsent {
+		t.Fatalf("legacy v3 row falsely proved absent query: %+v %v", p, valid)
+	}
+	for name, row := range map[string]server.E2AttemptPatternRow{
+		"query and withheld":  {ObservedPath: "/x", ObservedQuery: "a=1", QueryWithheld: server.E2PathWithheldProtected},
+		"query without path":  {PathWithheld: server.E2PathWithheldProtected, ObservedQuery: "a=1"},
+		"invalid query":       {ObservedPath: "/x", ObservedQuery: "a=%zz"},
+		"absent and query":    {ObservedPath: "/x", ObservedQuery: "a=1", QueryAbsent: true},
+		"absent and withheld": {ObservedPath: "/x", QueryWithheld: server.E2PathWithheldProtected, QueryAbsent: true},
+		"unknown withheld":    {ObservedPath: "/x", QueryWithheld: "unknown"},
+	} {
+		row.AttemptID, row.DisplayVersion = strings.Repeat("b", 32), server.E2AttemptObservedDisplayVersion
+		if _, valid := attemptPathOf(row); valid {
+			t.Errorf("%s: 받으면 안 되는 행을 받음", name)
 		}
 	}
 }
@@ -103,7 +206,7 @@ func TestProductE3ObjectRulesReadOnly(t *testing.T) {
 	policy := server.E2HTTPFilePolicy{Auth: &server.E2HTTPFileAuth{Accounts: []server.E2HTTPFileAuthAccount{{Label: "tester-a"}, {Label: "tester-b"}}},
 		Rules: []server.E2HTTPFileRule{{Ref: "worker", Origin: target.Origin, ConnectIP: rec.SelectedIP, TLSSPKISHA256: target.TLSSPKISHA256, PathPrefix: "/app", Methods: []string{"GET"}}}}
 	plan := &accessReviewPlan{kind: accessPolicyObject,
-		object: e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
+		object: e3contract.ObjectSpec{Ref: "candidate-7", ResourceType: "order", Path: "/app/orders/41", RawPath: "/app/orders/41", ObjectID: "41", OwnerPath: "UserId",
 			OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."},
 		candidate: e3contract.Candidate{Ref: "candidate-7", Method: "GET", PathPattern: "/app/orders/{id}"}}
 	got, count := productE3ObjectRules(policy, rec, *stored.Declaration, plan)

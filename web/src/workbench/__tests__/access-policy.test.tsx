@@ -84,6 +84,10 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
   it("서버 모양을 읽고 어긋나면 받지 않는다", () => {
     expect(parseCandidateAccessPolicy(needed()).observation?.template).toBe("/api/Orders/{id}");
     expect(parseCandidateAccessPolicy(available()).policy?.choice).toBe("owner_only");
+    // 모호한 접근통제 후보(작업 지시 §3.4)는 종류 없이만 받는다
+    const ambiguous = { ...needed(), status: "kind_ambiguous", kind: undefined, observation: null, missing: [] };
+    expect(parseCandidateAccessPolicy(ambiguous).status).toBe("kind_ambiguous");
+    expect(() => parseCandidateAccessPolicy({ ...ambiguous, kind: "object" })).toThrow(AccessPolicyShapeError);
     const bad: Array<Record<string, unknown>> = [
       { ...needed(), extra: true },
       { ...needed(), status: "confirmed" },

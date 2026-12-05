@@ -325,6 +325,12 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 409, "selected_verification_method_required")
 			return
 		}
+		kind := AccessPolicyKindOf(candidate.VulnClass, candidate.VerificationClaim, candidate.Name)
+		if kind == AccessPolicyAmbiguous {
+			// 객체·기능 수준 표기가 함께 있어 판정기를 고를 수 없다. E③·LLM 어느 쪽으로도 보내지 않는다(확인되지 않음).
+			candidateVerificationError(w, 409, "access_kind_ambiguous")
+			return
+		}
 		if accessReview {
 			if !AccessReviewCandidate(candidate) {
 				candidateVerificationError(w, 409, "access_review_not_applicable")
@@ -352,6 +358,12 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			}
 			if ownershipIDORCandidate(candidate) || linkedE3 {
 				candidateVerificationError(w, 409, "idor_requires_e3")
+				return
+			}
+			// 접근통제 후보(객체·기능 수준)는 E③ 판정기만 판정한다. E③ 조건이 모자라다고 LLM 검증으로 넘겨 판정 기준을 우회하지
+			// 않는다(작업 지시 §3.4).
+			if kind != "" {
+				candidateVerificationError(w, 409, "access_control_requires_e3")
 				return
 			}
 			// A request records selection only. It grants no target or model

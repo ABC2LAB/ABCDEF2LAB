@@ -912,6 +912,53 @@ describe("읽기 전용 종류 · 소유자 칸 (R1, selected-access-review §4-
     expect(note?.read && "owner_path" in note.read).toBe(false);
   });
 
+  it("쿼리 ID 고정 경로도 읽기 비교 대상이고, 배열 원소 칸은 둘 다 · 겹치지 않을 때만 받아 그대로 보낸다", () => {
+    const query: TypeDraft = {
+      ...readOnly(),
+      read: {
+        ...readOnly().read,
+        pathTemplate: "/api/orders",
+        idQuery: "order_id",
+        itemPath: "items",
+        itemIdField: "id",
+      },
+    };
+    expect(readComparable(query)).toBe(true);
+    // 쿼리 칸을 골랐는데 키가 비었으면 경로 조각 조회로 보지 않는다(#1080 경준 리뷰, #1076 뜻: 키 칸 유무로 위치를 정함)
+    expect(readComparable({ ...query, read: { ...query.read, pathTemplate: "/api/orders/{id}", idQuery: "" } })).toBe(false);
+    expect(validateDraft(edit((x) => x.types.push(query)))).toEqual([]);
+    const body = toRequestBody(
+      edit((x) => x.types.push(query)),
+      3,
+    ) as {
+      declaration: { types: Array<{ type: string; read?: Record<string, string> }> };
+    };
+    expect(body.declaration.types.find((t) => t.type === "order")?.read).toEqual({
+      path_template: "/api/orders",
+      id_query: "order_id",
+      data_path: ".",
+      owner_path: "UserId",
+      item_path: "items",
+      item_id_field: "id",
+    });
+    for (const [read, field] of [
+      [{ itemPath: "items", itemIdField: "" }, "types.3.read.itemPath"],
+      [{ itemPath: "items", itemIdField: "address" }, "types.3.read.itemIdField"],
+      [{ itemPath: "items", itemIdField: "UserId" }, "types.3.read.itemIdField"],
+    ] as const) {
+      const bad = edit((x) => x.types.push({ ...readOnly(), read: { ...readOnly().read, ...read } }));
+      expect(fields(bad)).toContain(field);
+    }
+    const stored = storedJson();
+    (stored.types as unknown[]).splice(1, 0, {
+      ...storedOrder,
+      read: { ...storedOrder.read, item_path: "items", item_id_field: "id" },
+    });
+    const load = parseDeclarationResponse(activeRes(stored), "target-1");
+    const order = load.state === "current" ? load.declaration.types.find((t) => t.type === "order") : undefined;
+    expect([order?.read.itemPath, order?.read.itemIdField]).toEqual(["items", "id"]);
+  });
+
   it("저장본의 읽기 전용 종류를 읽고, 빈 소유자 칸 · 소유자 칸 없는 빈 생성 칸은 계약 밖이다", () => {
     const withOrder = storedJson();
     // 종류는 이름순이다(note · order · post)

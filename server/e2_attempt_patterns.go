@@ -2,13 +2,17 @@ package server
 
 import (
 	"encoding/json"
+	"net/url"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/e2proxy"
 )
 
 // E2AttemptPatternsFile은 제품 실행의 시도별 화면용 경로 기록이다(작업대 e2-flow의 path_pattern·요청 목록의 path, 계약
 // docs/contracts/workbench-live-data.md §4). 실행 상태 디렉터리에 감사 저널과 따로 쓴다. 감사 기록이 아니라 표시용이며,
-// 행마다 시도 ID와 그 시도의 실제 요청 경로 원문(EscapedPath)만 남긴다(query·헤더·본문 없음). 쓰지 못한 행은 빠지고
+// 행마다 시도 ID와 그 시도의 실제 요청 경로 원문(EscapedPath)과 쿼리 원문(R1 쿼리 ID 결속용, 보호 값이면 사유만)을 남긴다(헤더·본문 없음). 쓰지 못한 행은 빠지고
 // 화면은 그 시도의 경로를 비운다. 평가 회차(Evaluation)에는 만들지 않는다(평가 경로 투영은 E2AttemptPathsFile).
 const E2AttemptPatternsFile = "attempt-patterns.jsonl"
 
@@ -48,6 +52,49 @@ type E2AttemptPatternRow struct {
 	// 않았으면 없다. 계정 귀속이 없는 인증 문맥은 한 계정에 묶지 못한 것이다(계약 multi-account-authorization §3-1).
 	RequestAuthContext string `json:"request_auth_context,omitempty"`
 	RequestAccountRef  string `json:"request_account_ref,omitempty"`
+	// ObservedQuery는 그 시도의 쿼리 원문이다(읽기 기반 쿼리 ID 객체 결속, R1). 쿼리가 없으면 QueryAbsent를 세우고, 원문을 싣지 못하면
+	// QueryWithheld가 사유(경로와 같은 어휘)다. 경로를 싣지 못한 행에는 쿼리도 싣지 않는다. 이 칸 전 행은 쿼리 기록이 없다(모름).
+	ObservedQuery string `json:"observed_query,omitempty"`
+	QueryWithheld string `json:"query_withheld,omitempty"`
+	// QueryAbsent는 원래 요청에 쿼리가 없었음을 새 기록에서 명시한다. 이전 v3 행은 이 근거가 없으므로 경로 ID 객체 결속에 쓰지 않는다.
+	QueryAbsent bool `json:"query_absent,omitempty"`
+}
+
+// ObservedQueryValid는 시도 기록에 싣는 쿼리 원문 모양이다: 상한 안 UTF-8이고 제어 문자·공백·조각 표시가 없으며 쿼리로 풀 수 있다.
+func ObservedQueryValid(q string) bool {
+	if q == "" || len(q) > ObservedPathMaxBytes || !utf8.ValidString(q) || strings.ContainsAny(q, "# ") {
+		return false
+	}
+	for _, r := range q {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	_, err := url.ParseQuery(q)
+	return err == nil
+}
+
+// observedQueryProtected는 쿼리 방식의 반복 디코드(+ → 공백 포함)마다 보호 값이 생기는지 본다. 대상이 값을 다시 풀 때도
+// 우리 제어 비밀을 화면용 파일에 남기지 않는다. 보호 판단이 불가능하거나 깊이 상한을 넘으면 원문을 싣지 않는다.
+func observedQueryProtected(q string, protected func(string) bool) bool {
+	const maxDecodeRounds = 16
+	form := q
+	for round := 0; ; round++ {
+		if protected(form) {
+			return true
+		}
+		decoded, err := url.QueryUnescape(form)
+		if err != nil {
+			return true
+		}
+		if decoded == form {
+			return false
+		}
+		if round == maxDecodeRounds {
+			return true
+		}
+		form = decoded
+	}
 }
 
 // e2AttemptPatternLine은 시도 하나의 v3 행이다. 요청 URL을 만들지 못한 시도(escaped "")는 행을 남기지 않는다(경로를
@@ -74,6 +121,24 @@ func e2AttemptPatternLine(r e2proxy.Receipt, o e2proxy.AttemptObservation, prote
 		row.PathWithheld = E2PathWithheldProtected
 	default:
 		row.ObservedPath = escaped
+	}
+	if row.ObservedPath != "" && o.RawQuery == "" && !o.QueryPresent {
+		row.QueryAbsent = true
+	}
+	if q := o.RawQuery; (q != "" || o.QueryPresent) && row.ObservedPath != "" {
+		switch {
+		case q == "":
+			row.QueryWithheld = E2PathWithheldInvalid
+		case len(q) > ObservedPathMaxBytes:
+			row.QueryWithheld = E2PathWithheldTooLong
+		case !ObservedQueryValid(q):
+			row.QueryWithheld = E2PathWithheldInvalid
+		case observedQueryProtected(q, protected):
+			// 보호 값(제어 비밀·E③ 표식)이 원문이나 반복해서 푼 모양에 있으면 쿼리 전체를 싣지 않는다.
+			row.QueryWithheld = E2PathWithheldProtected
+		default:
+			row.ObservedQuery = q
+		}
 	}
 	line, err := json.Marshal(row)
 	if err != nil {

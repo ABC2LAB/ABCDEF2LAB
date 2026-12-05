@@ -92,6 +92,12 @@ type ReadSpec struct {
 	// 확인한다. 운영자가 선언하고 프로그램이 추측하지 않는다. 소유자 전용 칸과 겹치면 안 된다(소유자 칸 일치만으로 데이터 일치가
 	// 되지 않게). 없으면 정본 바이트가 이 칸을 넣기 전과 같다.
 	OwnerPath string `json:"owner_path,omitempty"`
+	// ItemPath·ItemIDField는 조회 응답 데이터 위치의 배열에서 요청한 객체 하나를 고르는 선택 칸이다(둘 다 주거나 둘 다 비운다, R1
+	// 배열 응답). ItemPath는 배열 위치, ItemIDField는 각 원소에서 객체 ID가 있는 칸이다. 요청 ID와 같은 원소가 정확히 하나일 때만
+	// 그 원소 기준으로 소유자 칸·소유자 전용 칸을 본다(배열 순서·다른 원소의 소유자를 근거로 쓰지 않는다). 없으면 정본 바이트가 칸을
+	// 넣기 전과 같다.
+	ItemPath    string `json:"item_path,omitempty"`
+	ItemIDField string `json:"item_id_field,omitempty"`
 }
 
 // IdentitySpec은 신원 확인 요청이다(GET, #596 §5.1). 대상마다 하나다.
@@ -110,10 +116,15 @@ type TypeDeclaration struct {
 }
 
 // ReadComparable은 읽기 기반 수평 확정(R1)으로 이 종류의 기존 객체를 비교할 수 있는지다. owner_only이고, 소유자 칸·소유자 전용
-// 칸이 있고, 조회가 {id} 조각 경로 틀일 때만이다(쿼리 ID 조회는 이 판에서 받지 않는다). 표식·생성 요청은 쓰지 않는다.
+// 칸이 있고, 조회가 {id} 조각 경로 틀이거나 쿼리 ID(read.id_query) 고정 경로일 때다. 표식·생성 요청은 쓰지 않는다.
 func (t TypeDeclaration) ReadComparable() bool {
-	return t.Sharing == SharingOwnerOnly && t.Read.OwnerPath != "" && len(t.OwnerOnlyFields) > 0 && t.Read.IDQuery == "" &&
-		readTemplate(t.Read.PathTemplate)
+	if t.Sharing != SharingOwnerOnly || t.Read.OwnerPath == "" || len(t.OwnerOnlyFields) == 0 {
+		return false
+	}
+	if t.Read.IDQuery != "" {
+		return ValidQueryKey(t.Read.IDQuery) && plainPath(t.Read.PathTemplate)
+	}
+	return readTemplate(t.Read.PathTemplate)
 }
 
 // readOnlyType은 생성 요청 없이 조회만 선언한 owner_only 종류다(R1 전용). 표식 확정(Confirmable)에는 쓰이지 않는다.
@@ -260,6 +271,24 @@ func (t TypeDeclaration) validate(i int) error {
 			}
 		}
 	}
+	// 배열 원소 선택 칸은 소유자 칸이 있을 때만(R1 전용) 둘 다 주고, 원소 ID 칸은 소유자 칸·소유자 전용 칸과 겹치지 않는다(ID 일치가
+	// 소유·데이터 일치로 읽히지 않게).
+	if (t.Read.ItemPath == "") != (t.Read.ItemIDField == "") || t.Read.ItemPath != "" && t.Read.OwnerPath == "" {
+		return bad("read.item_path")
+	}
+	if t.Read.ItemPath != "" {
+		if !fieldPathPattern.MatchString(t.Read.ItemPath) {
+			return bad("read.item_path")
+		}
+		if !fieldPathPattern.MatchString(t.Read.ItemIDField) || pathsOverlap(t.Read.ItemIDField, t.Read.OwnerPath) {
+			return bad("read.item_id_field")
+		}
+		for _, f := range t.OwnerOnlyFields {
+			if pathsOverlap(t.Read.ItemIDField, f) {
+				return bad("read.item_id_field")
+			}
+		}
+	}
 	if t.readOnlyType() {
 		// 읽기 전용 종류(R1): 생성 요청이 없으므로 조회 틀만 본다.
 		return t.validateRead(bad)
@@ -385,7 +414,8 @@ func CredentialField(d Declaration) string {
 			field{p + "create.id_path", t.Create.IDPath}, field{p + "create.id_field", t.Create.IDField},
 			field{p + "read.path_template", t.Read.PathTemplate}, field{p + "read.id_query", t.Read.IDQuery},
 			field{p + "read.data_path", t.Read.DataPath}, field{p + "read.status_path", t.Read.StatusPath},
-			field{p + "read.normal_value", t.Read.NormalValue}, field{p + "read.owner_path", t.Read.OwnerPath})
+			field{p + "read.normal_value", t.Read.NormalValue}, field{p + "read.owner_path", t.Read.OwnerPath},
+			field{p + "read.item_path", t.Read.ItemPath}, field{p + "read.item_id_field", t.Read.ItemIDField})
 		for j, f := range t.OwnerOnlyFields {
 			fields = append(fields, field{fmt.Sprintf("%sowner_only_fields[%d]", p, j), f})
 		}

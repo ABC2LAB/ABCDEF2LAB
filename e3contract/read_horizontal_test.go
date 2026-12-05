@@ -69,7 +69,7 @@ func newReadFixture(t *testing.T) *readFixture {
 			TargetRef: "target-1",
 			Owner:     e3contract.Account{Label: "tester-a", Authenticated: true, Role: e3contract.AccountRoleMember},
 			Cross:     e3contract.Account{Label: "tester-b", Authenticated: true, Role: e3contract.AccountRoleMember},
-			Object: e3contract.ObjectSpec{Ref: readRef, ResourceType: "order", Path: "/api/orders/7", ObjectID: "7", OwnerPath: "UserId",
+			Object: e3contract.ObjectSpec{Ref: readRef, ResourceType: "order", Path: "/api/orders/7", RawPath: "/api/orders/7", ObjectID: "7", OwnerPath: "UserId",
 				OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."},
 			Candidate:       e3contract.Candidate{Ref: readRef, Method: "GET", PathPattern: "/api/orders/{id}"},
 			PolicyValidFrom: t0.Add(-time.Hour), PolicyValidUntil: t0.Add(24 * time.Hour),
@@ -203,7 +203,9 @@ func TestReadHorizontalDisabledWithoutRequests(t *testing.T) {
 		"owner only differs":     {func(f *readFixture) { f.in.Object.OwnerOnlyFields = []string{"address"} }, e3contract.DisabledObjectInvalid},
 		"marker type":            {func(f *readFixture) { f.in.Object.ResourceType = "note" }, e3contract.DisabledObjectInvalid},
 		"data path differs":      {func(f *readFixture) { f.in.Object.DataPath = "data" }, e3contract.DisabledObjectInvalid},
-		"escaped id":             {func(f *readFixture) { f.in.Object.ObjectID, f.in.Object.Path = "a b", "/api/orders/a%20b" }, e3contract.DisabledObjectInvalid},
+		"non-canonical id": {func(f *readFixture) {
+			f.in.Object.ObjectID, f.in.Object.Path, f.in.Object.RawPath = "a", "/api/orders/a", "/api/orders/%61"
+		}, e3contract.DisabledObjectInvalid},
 	}
 	for name, tc := range cases {
 		f := newReadFixture(t)
@@ -271,15 +273,102 @@ func TestReadOnlyTypeDeclaration(t *testing.T) {
 	if !t1.ReadComparable() || t1.Confirmable() {
 		t.Fatalf("읽기 전용 종류 판단: comparable=%v confirmable=%v", t1.ReadComparable(), t1.Confirmable())
 	}
-	if id, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", "/api/orders/7"); !ok || id != "7" {
-		t.Fatalf("경로에서 ID: %q %v", id, ok)
+	if id, path, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", "/api/orders/7"); !ok || id != "7" || path != "/api/orders/7" {
+		t.Fatalf("경로에서 ID: %q %q %v", id, path, ok)
 	}
-	for _, p := range []string{"/api/orders/7/items", "/api/orders/", "/api/order/7", "/api/orders/a%20b", "/api/orders/.."} {
-		if _, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", p); ok {
-			t.Errorf("틀과 다른 경로에서 ID를 꺼냄: %s", p)
+	// 정준 인코딩 ID(공백·비ASCII)는 디코드한 ID와 경로로 받는다(R1 인코딩 ID).
+	for escaped, want := range map[string]string{"/api/orders/book%20one": "book one", "/api/orders/%EC%B1%85": "책", "/api/orders/a+b": "a+b"} {
+		if id, path, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", escaped); !ok || id != want || path != "/api/orders/"+want {
+			t.Errorf("인코딩 ID %s: %q %q %v", escaped, id, path, ok)
 		}
 	}
-	if e3contract.ObjectPath("/api/orders/{id}", "7") != "/api/orders/7" || e3contract.ObjectPath("/api/orders/{id}", "a/b") != "" {
-		t.Fatal("ObjectPath")
+	// 틀과 다른 모양, 비정준 인코딩, 겹 인코딩, 인코딩한 / · \ · 점 조각은 같은 객체라고 증명할 수 없어 받지 않는다.
+	for _, p := range []string{"/api/orders/7/items", "/api/orders/", "/api/order/7", "/api/orders/%61", "/api/orders/a%2520b",
+		"/api/orders/a%2Fb", "/api/orders/a%5Cb", "/api/orders/%2E%2E", "/api/orders/..", "/api/orders/a%09b", "/api%2Forders/7"} {
+		if _, _, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", p); ok {
+			t.Errorf("받으면 안 되는 경로에서 ID를 꺼냄: %s", p)
+		}
+	}
+	if path, raw := e3contract.ObjectPath("/api/orders/{id}", "book one"); path != "/api/orders/book one" || raw != "/api/orders/book%20one" {
+		t.Fatalf("ObjectPath: %q %q", path, raw)
+	}
+	if path, _ := e3contract.ObjectPath("/api/orders/{id}", "a/b"); path != "" {
+		t.Fatal("ObjectPath slash")
+	}
+	// 쿼리 ID는 정확히 키 하나 · 정준 인코딩만 받는다.
+	if id, ok := e3contract.ObjectIDFromQuery("id", "id=book+one"); !ok || id != "book one" {
+		t.Fatalf("쿼리 ID: %q %v", id, ok)
+	}
+	for _, q := range []string{"id=7&x=1", "x=1&id=7", "id=7&id=8", "id=", "id=book%20one", "id=%37", "ID=7", "id=7;x=1", ""} {
+		if _, ok := e3contract.ObjectIDFromQuery("id", q); ok {
+			t.Errorf("받으면 안 되는 쿼리에서 ID를 꺼냄: %q", q)
+		}
+	}
+}
+
+// 쿼리 ID 종류와 배열 원소 칸 선언: 쿼리 ID 고정 경로도 읽기 비교 대상이고, 배열 원소 칸은 둘 다 있고 소유자 · 소유자 전용 칸과
+// 겹치지 않아야 한다.
+func TestReadQueryAndItemDeclaration(t *testing.T) {
+	d := readDeclaration()
+	o := readOrderType(d)
+	o.Read.PathTemplate, o.Read.IDQuery = "/api/orders", "id"
+	o.Read.ItemPath, o.Read.ItemIDField = "items", "id"
+	if err := d.Validate(); err != nil || !o.ReadComparable() {
+		t.Fatalf("쿼리 ID · 배열 원소 종류: %v comparable=%v", err, o.ReadComparable())
+	}
+	spec := e3contract.ObjectSpec{Ref: readRef, ResourceType: "order", Path: "/api/orders", RawPath: "/api/orders", IDQuery: "id", ObjectID: "book one",
+		OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: ".", ItemPath: "items", ItemIDField: "id"}
+	if !spec.MatchesType(*o) {
+		t.Fatal("쿼리 ID 객체가 선언 종류와 맞지 않음")
+	}
+	for name, edit := range map[string]func(*e3contract.TypeDeclaration){
+		"item path only":     func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "" },
+		"item id overlaps":   func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "address" },
+		"item id is owner":   func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "UserId" },
+		"item without owner": func(t *e3contract.TypeDeclaration) { t.Read.OwnerPath = "" },
+	} {
+		bad := readDeclaration()
+		b := readOrderType(bad)
+		b.Read.ItemPath, b.Read.ItemIDField = "items", "id"
+		edit(b)
+		if bad.Validate() == nil {
+			t.Errorf("%s: 받으면 안 되는 배열 원소 선언을 받음", name)
+		}
+	}
+}
+
+// 쿼리 ID · 인코딩 ID 객체도 같은 순서 · 같은 판정 기준으로 확정된다(생성 · 쓰기 요청 없음).
+func TestReadHorizontalQueryAndEncodedObjects(t *testing.T) {
+	for name, setup := range map[string]func(*readFixture){
+		"query id": func(f *readFixture) {
+			d := readDeclaration()
+			o := readOrderType(d)
+			o.Read.PathTemplate, o.Read.IDQuery = "/api/orders", "id"
+			src, err := e3contract.Freeze(d, frozenRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.decls.Stored[frozenRef], f.in.Binding.Policy = d, src
+			f.in.Object.Path, f.in.Object.RawPath, f.in.Object.IDQuery, f.in.Object.ObjectID = "/api/orders", "/api/orders", "id", "book one"
+			f.in.Candidate.PathPattern = "/api/orders"
+		},
+		"encoded id": func(f *readFixture) {
+			f.in.Object.Path, f.in.Object.RawPath, f.in.Object.ObjectID = "/api/orders/book one", "/api/orders/book%20one", "book one"
+		},
+	} {
+		f := newReadFixture(t)
+		setup(f)
+		res := f.run(t)
+		if v := readVerdict(t, res); v.Value != oracle.Confirmed {
+			t.Errorf("%s: %s %v", name, v.Value, v.OracleReasons)
+		}
+		for _, c := range f.fake.Calls() {
+			if c.Key.Purpose == e3contract.PurposeCreate || c.Key.Purpose == e3contract.PurposeRead {
+				t.Errorf("%s: 표식 경로 요청을 보냄", name)
+			}
+			if c.Key.Purpose == e3contract.PurposeObjectRead && (c.ObjectID != f.in.Object.ObjectID || c.Path != f.in.Object.Path) {
+				t.Errorf("%s: 객체 조회 결속이 다름 %+v", name, c)
+			}
+		}
 	}
 }

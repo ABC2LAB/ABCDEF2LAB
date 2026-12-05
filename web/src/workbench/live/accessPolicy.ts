@@ -12,6 +12,8 @@ export const ACCESS_POLICY_FORMAT = "jindo.candidate-access-policy/v1";
 export type AccessPolicyKind = "object" | "function";
 export type AccessPolicyStatus =
   | "not_access_control"
+  // 객체 · 기능 수준 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보(종류 없음, 검증 경로 없음 — 확인되지 않음)
+  | "kind_ambiguous"
   | "observation_unavailable"
   | "policy_needed"
   | "policy_unknown"
@@ -117,6 +119,7 @@ const keysWithin = (v: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(v).every((k) => keys.includes(k));
 const STATUSES: readonly AccessPolicyStatus[] = [
   "not_access_control",
+  "kind_ambiguous",
   "observation_unavailable",
   "policy_needed",
   "policy_unknown",
@@ -215,7 +218,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
   if (!STATUSES.includes(status)) return fail("status");
   const kind = raw.kind ?? null;
   if (kind !== null && kind !== "object" && kind !== "function") return fail("kind");
-  if ((status === "not_access_control") !== (kind === null)) return fail("kind_status");
+  if ((status === "not_access_control" || status === "kind_ambiguous") !== (kind === null)) return fail("kind_status");
   if (!Array.isArray(raw.missing) || !raw.missing.every((m) => MISSING.includes(m as AccessPolicyMissing)))
     return fail("missing");
   if (typeof raw.verification_ready !== "boolean") return fail("ready");

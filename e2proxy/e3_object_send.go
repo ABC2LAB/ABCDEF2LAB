@@ -10,6 +10,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/e3contract"
@@ -18,7 +20,7 @@ import (
 
 // E3ObjectReadInput은 읽기 기반 수평 확정(R1)의 객체 조회 GET 하나다(계약 docs/contracts/selected-access-review.md §4-1). A(owner)·
 // B(cross) 문맥은 그 계정의 현재 C14 세션 하나만 붙이고, 세션 없음(anonymous) 문맥은 아무 세션도 붙이지 않는다. 경로는 목적 규칙의
-// 정확한 객체 경로 하나이고 질의·본문이 없다.
+// 정확한 객체 경로 하나다. 쿼리 ID 종류는 정준 <키>=<ID> 하나만 붙이고 본문은 없다.
 type E3ObjectReadInput struct {
 	Binding      e3contract.RunBinding
 	Role         e3contract.Role
@@ -44,7 +46,7 @@ func (e *Execution) SendE3ObjectRead(ctx context.Context, in E3ObjectReadInput) 
 		in.Binding.Policy.ValidateProduct() != nil || in.Accounts == nil || !in.Marker.Valid() ||
 		(in.Role != e3contract.RoleOwner && in.Role != e3contract.RoleCross && !anonymous) ||
 		anonymous && in.AccountLabel != "" || !anonymous && !validJournalRef(in.AccountLabel) ||
-		!in.Spec.Valid() || !validE3RulePath(in.Spec.Path, false, "") ||
+		!in.Spec.Valid() || !validObjectRequestPath(in.Spec) ||
 		len(in.DigestKey) != sha256.Size || in.Timeout <= 0 {
 		return Event{}, ErrConfig
 	}
@@ -56,7 +58,7 @@ func (e *Execution) SendE3ObjectRead(ctx context.Context, in E3ObjectReadInput) 
 		e.cfg.Scope.PolicyRef == in.Binding.E2PolicyRef && bytes.Equal(e.marker, marker) && !e.stopped && !e.auditFailed
 	var origin string
 	for _, rule := range e.rules {
-		if rule.Purpose == PurposeE3ObjectRead && rule.PathPrefix == in.Spec.Path && rule.methods["GET"] {
+		if rule.Purpose == PurposeE3ObjectRead && rule.PathPrefix == in.Spec.Path && rule.IDQuery == in.Spec.IDQuery && rule.methods["GET"] {
 			origin = rule.origin.Scheme + "://" + rule.authority
 			break
 		}
@@ -95,7 +97,17 @@ func (e *Execution) SendE3ObjectRead(ctx context.Context, in E3ObjectReadInput) 
 			}
 		}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+in.Spec.Path, nil)
+	// 보낼 바이트는 후보 관찰의 이스케이프 경로 그대로다(디코드 모양 Path와 같은 객체를 가리키는지는 validObjectRequestPath가 봤다).
+	// 쿼리 ID는 <키>=<url.QueryEscape(ID)> 한 모양뿐이다.
+	target := origin + in.Spec.RawPath
+	if in.Spec.IDQuery != "" {
+		target += "?" + in.Spec.IDQuery + "=" + url.QueryEscape(in.Spec.ObjectID)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err == nil && (request.URL.EscapedPath() != in.Spec.RawPath || request.URL.Path != in.Spec.Path) {
+		// 표준 라이브러리가 경로를 다르게 해석하면(겹 인코딩 등) 보내지 않는다.
+		return Event{}, ErrConfig
+	}
 	if err != nil || e3contract.ContainsMarker([]byte(request.URL.String()), in.Marker) {
 		return Event{}, ErrConfig
 	}
@@ -109,7 +121,8 @@ func (e *Execution) SendE3ObjectRead(ctx context.Context, in E3ObjectReadInput) 
 		session: session, marker: bytes.Clone(marker), digestKey: bytes.Clone(in.DigestKey), timeout: in.Timeout,
 		accounts: in.Accounts, runRef: in.Binding.RunRef, label: in.AccountLabel, accountRef: ref,
 		dataPath: in.Spec.DataPath, statusPath: in.Spec.StatusPath, normalValue: in.Spec.NormalValue, objectID: in.Spec.ObjectID,
-		ownerPath: in.Spec.OwnerPath, ownerOnlyFields: append([]string(nil), in.Spec.OwnerOnlyFields...), anonymous: anonymous}
+		ownerPath: in.Spec.OwnerPath, ownerOnlyFields: append([]string(nil), in.Spec.OwnerOnlyFields...), anonymous: anonymous,
+		itemPath: in.Spec.ItemPath, itemIDField: in.Spec.ItemIDField}
 	defer clear(metadata.marker)
 	defer clear(metadata.digestKey)
 	requestCtx, cancel := context.WithTimeout(ctx, in.Timeout)
@@ -168,6 +181,19 @@ func (c *e3ProgramCall) inspectObjectRead(response *http.Response, body []byte) 
 	if objectErrorEnvelope(root) || objectErrorEnvelope(data) {
 		c.audit.Normal = oracle.StateNo
 		return
+	}
+	if c.itemPath != "" {
+		// 배열 응답(R1): 요청 ID와 원소 ID 칸이 같은 원소가 정확히 하나일 때만 그 원소를 객체로 본다. 0개·2개 이상이면 소유·데이터
+		// 근거를 남기지 않는다(배열 순서나 다른 원소의 소유자를 근거로 쓰지 않는다).
+		item, ok := selectObjectItem(data, c.itemPath, c.itemIDField, c.objectID)
+		if !ok {
+			return
+		}
+		data = item
+		if objectErrorEnvelope(data) {
+			c.audit.Normal = oracle.StateNo
+			return
+		}
 	}
 	if owner, ok := e3JSONPath(data, c.ownerPath); ok {
 		// 신원 확인은 문자열과 JSON 숫자를 같은 텍스트로 digest한다. 소유자 칸도 정확히 같은 규칙을 쓴다.
@@ -243,4 +269,57 @@ func objectIDReflected(value any, id string) bool {
 		}
 	}
 	return false
+}
+
+// validObjectRequestPath는 객체 조회 경로 모양이다. 쿼리 ID면 고정 경로(=RawPath)와 쿼리 키 규칙, 경로 ID면 디코드한 정확 경로(Path)가
+// 객체 규칙 경로이고 RawPath를 한 번 풀면 Path와 같으며 위험 인코딩(%2f·%5c·%2e·%25·%00)이 없어야 한다.
+func validObjectRequestPath(s e3contract.ObjectSpec) bool {
+	if s.IDQuery != "" {
+		return s.RawPath == s.Path && validE3RulePath(s.Path, true, s.IDQuery)
+	}
+	if !validE3ObjectPath(s.Path) || len(s.RawPath) > 2048 {
+		return false
+	}
+	lower := strings.ToLower(s.RawPath)
+	for _, hazard := range encodedPathHazards {
+		if strings.Contains(lower, hazard) {
+			return false
+		}
+	}
+	decoded, err := url.PathUnescape(s.RawPath)
+	return err == nil && decoded == s.Path
+}
+
+// selectObjectItem은 데이터 위치의 배열에서 ID 칸이 요청 ID와 같은 원소를 정확히 하나 고른다. 원소 ID는 문자열·JSON 숫자만 본다.
+func selectObjectItem(data any, itemPath, idField, id string) (any, bool) {
+	list, ok := e3JSONPath(data, itemPath)
+	if !ok {
+		return nil, false
+	}
+	items, ok := list.([]any)
+	if !ok {
+		return nil, false
+	}
+	var found any
+	count := 0
+	for _, item := range items {
+		value, ok := e3JSONPath(item, idField)
+		if !ok {
+			continue
+		}
+		var text string
+		switch v := value.(type) {
+		case string:
+			text = v
+		case json.Number:
+			text = string(v)
+		default:
+			continue
+		}
+		if text == id {
+			found = item
+			count++
+		}
+	}
+	return found, count == 1
 }

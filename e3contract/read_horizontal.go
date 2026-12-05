@@ -35,67 +35,115 @@ const (
 	ReasonOwnerObjectUnusable ProductReason = "product_owner_object_unusable"
 )
 
-// maxObjectIDBytes는 후보 경로에서 꺼낸 객체 ID 길이 상한이다(경로 조각 하나).
+// maxObjectIDBytes는 후보 경로·쿼리에서 꺼낸 객체 ID(디코드한 값) 길이 상한이다.
 const maxObjectIDBytes = 256
 
-// ObjectSpec은 비교할 기존 객체 하나다. Path는 선언 조회 틀의 {id}에 ObjectID를 경로 이스케이프해 넣은 정확한 GET 경로이고
-// (질의 없음), OwnerPath·OwnerOnlyFields·DataPath·StatusPath·NormalValue는 지금 선언의 그 종류 값이다(소유자 칸·소유자 전용 칸은
-// 데이터 위치 기준이고, 상태 칸이 있으면 정상 판정은 표식 조회와 같이 그 값을 따른다). Ref는 사용자가 고른 후보 참조다(저널 function_ref).
-// ObjectID는 비밀이 아니다(후보 관찰 경로에 이미 있다). E²는 소유자 전용 값이 이 ID를 되돌린 것인지(반사) 보는 데만 쓴다.
+// ObjectSpec은 비교할 기존 객체 하나다(R1, 계약 §4-1). 조회 방식은 둘 중 하나다.
+//   - 경로 ID(IDQuery 빈 값): Path는 선언 조회 틀의 {id}에 디코드한 ObjectID를 넣은 정확한 경로(E² 규칙 비교에 쓰는 디코드 모양)이고,
+//     RawPath는 실제로 보낼 이스케이프 경로다(후보 관찰의 원문 그대로, {id} 조각만 url.PathEscape 정준 인코딩일 수 있다).
+//   - 쿼리 ID(IDQuery 키): Path는 선언 조회 틀의 고정 경로(=RawPath)이고, 실제 요청은 <Path>?<IDQuery>=<url.QueryEscape(ObjectID)> 한
+//     모양뿐이다.
+//
+// OwnerPath·OwnerOnlyFields·DataPath·StatusPath·NormalValue·ItemPath·ItemIDField는 지금 선언의 그 종류 값이다(소유자 칸·소유자 전용
+// 칸은 데이터 위치 기준이고, 배열 원소 선택 칸이 있으면 그 배열에서 ID가 같은 원소 하나 기준이다). Ref는 사용자가 고른 후보 참조다
+// (저널 function_ref). ObjectID는 비밀이 아니다(후보 관찰 경로·쿼리에 이미 있다). E²는 반사 검사·원소 선택에 쓴다.
 type ObjectSpec struct {
 	Ref             string   `json:"ref"`
 	ResourceType    string   `json:"resource_type"`
 	Path            string   `json:"path"`
+	RawPath         string   `json:"raw_path"`
+	IDQuery         string   `json:"id_query,omitempty"`
 	ObjectID        string   `json:"object_id"`
 	OwnerPath       string   `json:"owner_path"`
 	OwnerOnlyFields []string `json:"owner_only_fields"`
 	DataPath        string   `json:"data_path"`
 	StatusPath      string   `json:"status_path,omitempty"`
 	NormalValue     string   `json:"normal_value,omitempty"`
+	ItemPath        string   `json:"item_path,omitempty"`
+	ItemIDField     string   `json:"item_id_field,omitempty"`
 }
 
-// ObjectPath는 조회 틀의 {id}에 객체 ID를 넣은 정확한 경로다. 틀이 {id} 조각 하나가 아니거나 ID가 받을 수 없는 값이면 빈 값이다.
-func ObjectPath(template, id string) string {
+// ObjectPath는 경로 ID 조회 틀의 {id}에 객체 ID를 넣은 정확한 경로(디코드 모양)와 보낼 이스케이프 경로다. 틀이 {id} 조각 하나가
+// 아니거나 ID가 받을 수 없는 값이면 빈 값이다.
+func ObjectPath(template, id string) (path, raw string) {
 	if !readTemplate(template) || !validObjectID(id) {
-		return ""
+		return "", ""
 	}
-	return strings.Replace(template, IDPlaceholder, id, 1)
+	return strings.Replace(template, IDPlaceholder, id, 1), strings.Replace(template, IDPlaceholder, url.PathEscape(id), 1)
 }
 
-// ObjectIDFromPath는 정확한 경로가 조회 틀과 같은 모양일 때 {id} 자리의 객체 ID(경로 이스케이프를 푼 값)를 꺼낸다.
-func ObjectIDFromPath(template, path string) (string, bool) {
-	if !readTemplate(template) || !validPathShape(path) {
-		return "", false
+// ObjectIDFromPath는 관찰한 이스케이프 경로가 조회 틀과 같은 모양일 때 {id} 자리의 객체 ID(디코드한 값)와 정확한 경로(디코드 모양)를
+// 꺼낸다. 고정 조각은 글자 그대로 같아야 하고, ID 조각은 url.PathEscape 정준 인코딩만 받는다(겹 인코딩·다른 표기·인코딩한 /·\·%·.
+// 은 받지 않는다 — 같은 객체를 가리킨다고 증명할 수 없다).
+func ObjectIDFromPath(template, escaped string) (id, path string, ok bool) {
+	if !readTemplate(template) || !strings.HasPrefix(escaped, "/") || len(escaped) > maxObjectPathBytes {
+		return "", "", false
 	}
-	want, got := strings.Split(template[1:], "/"), strings.Split(path[1:], "/")
+	want, got := strings.Split(template[1:], "/"), strings.Split(escaped[1:], "/")
 	if len(want) != len(got) {
-		return "", false
+		return "", "", false
 	}
-	id := ""
 	for i, seg := range want {
 		if seg != IDPlaceholder {
-			if got[i] != seg {
-				return "", false
+			if got[i] != seg || strings.Contains(seg, "%") {
+				return "", "", false
 			}
 			continue
 		}
-		if !validObjectID(got[i]) {
-			return "", false
+		decoded, err := url.PathUnescape(got[i])
+		if err != nil || !validObjectID(decoded) || url.PathEscape(decoded) != got[i] {
+			return "", "", false
 		}
-		id = got[i]
+		id = decoded
 	}
-	return id, id != ""
+	if id == "" {
+		return "", "", false
+	}
+	path, _ = ObjectPath(template, id)
+	return id, path, path != ""
 }
 
-// validObjectID는 경로 조각 하나로 그대로 넣을 수 있는 객체 ID다(비지 않고, 상한 안, 경로 이스케이프가 필요 없는 값). 이스케이프가
-// 필요한 ID는 이 판에서 받지 않는다(경로 표시·E② 정확 경로 규칙이 바이트 그대로 같아야 한다).
+// ObjectIDFromQuery는 관찰한 쿼리 원문이 정확히 <key>=<값> 하나이고 값이 url.QueryEscape 정준 인코딩일 때 디코드한 객체 ID를
+// 꺼낸다. 다른 키·같은 키 반복·빈 값·다른 표기(%20 대 +, ';' 구분 등)는 받지 않는다(E² matchE3IDQuery와 같은 기준).
+func ObjectIDFromQuery(key, raw string) (string, bool) {
+	if !ValidQueryKey(key) {
+		return "", false
+	}
+	value, found := strings.CutPrefix(raw, key+"=")
+	if !found || value == "" || strings.ContainsAny(value, "&;=#") {
+		return "", false
+	}
+	decoded, err := url.QueryUnescape(value)
+	if err != nil || !validQueryObjectID(decoded) || url.QueryEscape(decoded) != value {
+		return "", false
+	}
+	return decoded, true
+}
+
+// maxObjectPathBytes는 객체 경로(이스케이프 모양) 길이 상한이다(관찰 경로 상한과 같은 크기).
+const maxObjectPathBytes = 2048
+
+// validObjectID는 경로 조각 하나로 넣을 수 있는 디코드한 객체 ID다. 비지 않고 상한 안이며, 조각 경계·쿼리·조각 표시·겹 인코딩을
+// 숨길 수 있는 글자(/ \ ? # % { })·제어 문자·공백 외 공백류가 없고 점 조각이 아니다. 공백(U+0020)은 정준 인코딩(%20)으로만 보낸다.
 func validObjectID(id string) bool {
-	if id == "" || len(id) > maxObjectIDBytes || !utf8.ValidString(id) || url.PathEscape(id) != id || strings.ContainsAny(id, "/?#{}%") ||
-		id == "." || id == ".." {
+	if id == "" || len(id) > maxObjectIDBytes || !utf8.ValidString(id) || strings.ContainsAny(id, "/\\?#{}%") || id == "." || id == ".." {
 		return false
 	}
 	for _, r := range id {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) && r != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+// validQueryObjectID는 쿼리 값으로 넣을 수 있는 디코드한 객체 ID다(비지 않고 상한 안, 제어 문자 없음).
+func validQueryObjectID(id string) bool {
+	if id == "" || len(id) > maxObjectIDBytes || !utf8.ValidString(id) {
+		return false
+	}
+	for _, r := range id {
+		if unicode.IsControl(r) {
 			return false
 		}
 	}
@@ -105,24 +153,41 @@ func validObjectID(id string) bool {
 // Valid는 객체 모양 검사다.
 func (s ObjectSpec) Valid() bool {
 	if !refPattern.MatchString(s.Ref) || !typePattern.MatchString(s.ResourceType) || !fieldPathPattern.MatchString(s.OwnerPath) ||
-		len(s.OwnerOnlyFields) == 0 || len(s.OwnerOnlyFields) > MaxOwnerOnlyFields || !validObjectID(s.ObjectID) ||
-		!plainPath(s.Path) || strings.Contains(s.Path, "%") || s.DataPath != "." && !fieldPathPattern.MatchString(s.DataPath) ||
-		(s.StatusPath == "") != (s.NormalValue == "") || s.StatusPath != "" && (!fieldPathPattern.MatchString(s.StatusPath) || !normalValue(s.NormalValue)) {
+		len(s.OwnerOnlyFields) == 0 || len(s.OwnerOnlyFields) > MaxOwnerOnlyFields || s.DataPath != "." && !fieldPathPattern.MatchString(s.DataPath) ||
+		(s.StatusPath == "") != (s.NormalValue == "") || s.StatusPath != "" && (!fieldPathPattern.MatchString(s.StatusPath) || !normalValue(s.NormalValue)) ||
+		(s.ItemPath == "") != (s.ItemIDField == "") || s.ItemPath != "" && (!fieldPathPattern.MatchString(s.ItemPath) || !fieldPathPattern.MatchString(s.ItemIDField) ||
+		pathsOverlap(s.ItemIDField, s.OwnerPath)) {
+		return false
+	}
+	if s.IDQuery != "" {
+		if !ValidQueryKey(s.IDQuery) || !plainPath(s.Path) || s.RawPath != s.Path || strings.Contains(s.Path, "%") || !validQueryObjectID(s.ObjectID) {
+			return false
+		}
+	} else if !validObjectID(s.ObjectID) || s.Path == "" || s.RawPath == "" {
 		return false
 	}
 	for i, f := range s.OwnerOnlyFields {
-		if !fieldPathPattern.MatchString(f) || i > 0 && s.OwnerOnlyFields[i-1] >= f || pathsOverlap(f, s.OwnerPath) {
+		if !fieldPathPattern.MatchString(f) || i > 0 && s.OwnerOnlyFields[i-1] >= f || pathsOverlap(f, s.OwnerPath) ||
+			s.ItemIDField != "" && pathsOverlap(f, s.ItemIDField) {
 			return false
 		}
 	}
 	return true
 }
 
-// MatchesType은 이 객체가 선언 종류 t의 읽기 기반 비교 대상인지다(같은 종류·소유자 칸·소유자 전용 칸, 경로가 조회 틀에 ID를 넣은 값).
+// MatchesType은 이 객체가 선언 종류 t의 읽기 기반 비교 대상인지다(같은 종류·조회 방식·소유자 칸·소유자 전용 칸·배열 원소 칸, 경로가
+// 조회 틀에 ID를 넣은 값).
 func (s ObjectSpec) MatchesType(t TypeDeclaration) bool {
-	return s.Valid() && t.Type == s.ResourceType && t.ReadComparable() && t.Read.OwnerPath == s.OwnerPath &&
-		slices.Equal(t.OwnerOnlyFields, s.OwnerOnlyFields) && ObjectPath(t.Read.PathTemplate, s.ObjectID) == s.Path &&
-		t.Read.DataPath == s.DataPath && t.Read.StatusPath == s.StatusPath && t.Read.NormalValue == s.NormalValue
+	if !s.Valid() || t.Type != s.ResourceType || !t.ReadComparable() || t.Read.IDQuery != s.IDQuery || t.Read.OwnerPath != s.OwnerPath ||
+		!slices.Equal(t.OwnerOnlyFields, s.OwnerOnlyFields) || t.Read.DataPath != s.DataPath || t.Read.StatusPath != s.StatusPath ||
+		t.Read.NormalValue != s.NormalValue || t.Read.ItemPath != s.ItemPath || t.Read.ItemIDField != s.ItemIDField {
+		return false
+	}
+	if s.IDQuery != "" {
+		return t.Read.PathTemplate == s.Path
+	}
+	path, raw := ObjectPath(t.Read.PathTemplate, s.ObjectID)
+	return path == s.Path && raw == s.RawPath
 }
 
 // ObjectReadRequest는 객체 조회 GET 하나다. 세션 없음 문맥(RoleAnonymous)은 계정 라벨이 비어 있고 E²가 세션을 붙이지 않는다.

@@ -149,6 +149,11 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if llm := invoke(access, fmt.Sprintf(`{"request_id":"access-review-3","evidence_digest":"%s"}`, digest[access])); llm.Code != 409 {
 		t.Fatalf("model verification opened for an IDOR candidate: status=%d", llm.Code)
 	}
+	// 기능 수준(BFLA) 후보도 모델 검증으로 넘기지 않는다: 접근통제 후보는 E③ 판정기만 판정한다(작업 지시 §3.4).
+	if llm := invoke(function, fmt.Sprintf(`{"request_id":"function-review-llm","evidence_digest":"%s"}`, digest[function])); llm.Code != 409 ||
+		!strings.Contains(llm.Body.String(), "access_control_requires_e3") {
+		t.Fatalf("model verification opened for a BFLA candidate: status=%d body=%s", llm.Code, llm.Body.String())
+	}
 	var unselected int
 	if err := s.m.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_requests WHERE candidate_id=$1`, other).Scan(&unselected); err != nil || unselected != 0 {
 		t.Fatalf("unselected candidate gained a request row: count=%d err=%v", unselected, err)

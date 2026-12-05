@@ -383,6 +383,28 @@ function TypeEditor({
             />
           </Field>
           <Field
+            label="배열 위치 · 원소 ID 칸 (선택)"
+            issues={[...f("read.itemPath"), ...f("read.itemIdField")]}
+            help="응답이 목록이면 그 배열 위치와 각 원소의 ID 칸을 적어요. 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 비교해요."
+          >
+            <div className={s.now}>
+              <input
+                className={cx(s.inp, s.mono, s["w-sel"])}
+                aria-label={`자원 종류 ${index + 1} 배열 위치`}
+                value={t.read.itemPath ?? ""}
+                onChange={(e) => setRead({ itemPath: e.target.value })}
+                placeholder="items"
+              />
+              <input
+                className={cx(s.inp, s.mono, s["w-sel"])}
+                aria-label={`자원 종류 ${index + 1} 원소 ID 칸`}
+                value={t.read.itemIdField ?? ""}
+                onChange={(e) => setRead({ itemIdField: e.target.value })}
+                placeholder="id"
+              />
+            </div>
+          </Field>
+          <Field
             label="상태 칸 · 정상 값 (선택)"
             issues={f("read.statusPath")}
             help="둘 다 비우면 정상 응답은 전송 통제의 HTTP 상태 판정을 따릅니다. 확정은 어느 쪽이든 표식 일치가 필요합니다."

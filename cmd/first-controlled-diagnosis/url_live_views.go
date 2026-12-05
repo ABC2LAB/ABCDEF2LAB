@@ -296,6 +296,10 @@ func e2FlowEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool, er
 type attemptPath struct {
 	Path  string
 	State server.PathDetailState
+	// Query는 그 시도 쿼리 원문이다(v3 observed_query, 기록이 없거나 싣지 못했으면 빈 값). 화면 경로 표시에는 쓰지 않는다.
+	Query string
+	// QueryAbsent는 새 시도 기록이 원래 요청에 쿼리가 없었다고 명시한 경우에만 참이다. 이전 v3의 빈 쿼리 칸은 모름이다.
+	QueryAbsent bool
 }
 
 // attemptPatterns는 실행 상태 디렉터리의 표시용 시도 경로 기록(server.E2AttemptPatternsFile)을 읽는다. 감사 기록이
@@ -332,12 +336,16 @@ func attemptPatterns(b *runBinding) map[string]attemptPath {
 
 func attemptPathOf(row server.E2AttemptPatternRow) (attemptPath, bool) {
 	if row.DisplayVersion == server.E2AttemptObservedDisplayVersion {
-		if row.PathPattern != "" || (row.ObservedPath == "") == (row.PathWithheld == "") {
+		if row.PathPattern != "" || (row.ObservedPath == "") == (row.PathWithheld == "") ||
+			row.QueryAbsent && (row.ObservedQuery != "" || row.QueryWithheld != "" || row.ObservedPath == "") ||
+			row.ObservedQuery != "" && (row.QueryWithheld != "" || row.ObservedPath == "" || !server.ObservedQueryValid(row.ObservedQuery)) ||
+			row.QueryWithheld != "" && (row.ObservedPath == "" || row.QueryWithheld != server.E2PathWithheldInvalid &&
+				row.QueryWithheld != server.E2PathWithheldProtected && row.QueryWithheld != server.E2PathWithheldTooLong) {
 			return attemptPath{}, false
 		}
 		switch {
 		case row.ObservedPath != "" && server.ObservedPathValid(row.ObservedPath):
-			return attemptPath{Path: row.ObservedPath, State: server.PathDetailExact}, true
+			return attemptPath{Path: row.ObservedPath, State: server.PathDetailExact, Query: row.ObservedQuery, QueryAbsent: row.QueryAbsent}, true
 		case row.PathWithheld == server.E2PathWithheldTooLong:
 			return attemptPath{Path: pathmask.LongPath, State: server.PathDetailUnavailable}, true
 		case row.PathWithheld == server.E2PathWithheldProtected:
@@ -347,7 +355,8 @@ func attemptPathOf(row server.E2AttemptPatternRow) (attemptPath, bool) {
 		}
 		return attemptPath{}, false
 	}
-	if row.ObservedPath != "" || row.PathWithheld != "" || row.DisplayVersion != 0 && row.DisplayVersion != 2 ||
+	if row.ObservedPath != "" || row.PathWithheld != "" || row.ObservedQuery != "" || row.QueryWithheld != "" || row.QueryAbsent ||
+		row.DisplayVersion != 0 && row.DisplayVersion != 2 ||
 		!strings.HasPrefix(row.PathPattern, "/") || len(row.PathPattern) > maxAttemptPatternBytes || strings.ContainsAny(row.PathPattern, "?#\r\n") {
 		return attemptPath{}, false
 	}

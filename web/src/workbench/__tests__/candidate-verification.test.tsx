@@ -410,6 +410,18 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(bodyOf(again)).toEqual({ request_id: "ui-request-0001", evidence_digest: D("9"), method: "e3/v1" });
   });
 
+  it("객체 · 기능 수준이 모호한 후보는 어느 검증 경로도 열지 않고 확인되지 않음 사유를 보인다(작업 지시 §3.4)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(
+      objectPolicy({ status: "kind_ambiguous", kind: null, observation: null, missing: [] }) as never,
+    );
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText(/검증 경로를 정할 수 없어요/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "선택 검증" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+  });
+
   it("기능 수준(BFLA) 후보도 프로그램 확정(e3/v1)이고, 조회만 하는 권한 비교라고 안내한다(D1)", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(
       objectPolicy({
