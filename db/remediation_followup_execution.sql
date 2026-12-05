@@ -24,32 +24,31 @@ ALTER TABLE remediation_followup_execution_items DROP CONSTRAINT IF EXISTS remed
 ALTER TABLE remediation_followup_execution_items ADD CONSTRAINT remediation_followup_execution_items_entry_id_check
     CHECK (entry_id ~ '^(product-verdict|candidate)-[1-9][0-9]{0,18}$');
 
--- 후보 항목을 그 후속 검토 task의 제품 확정 판정 하나로 잇는다. 보고서 현재 판정 투영과 같은 요청(그 후보의 최신 검증 요청)이
--- e3/v1·completed·confirmed이고 실행 결속이 객체 수준(bola)이며, 후속 task에 같은 실행에서 제품으로 발급한 확정 판정 중
+-- 후보 항목을 그 후속 검토 task의 제품 확정 판정 하나로 잇는다. 보고서 현재 판정 투영과 같은 요청(그 후보의 현재 판정 근거 시도,
+-- diagnostic_candidate_access_review_decisive — 관찰 없이 끝난 뒤 재시도는 앞선 확정을 지우지 않는다)이 completed·confirmed이고
+-- 실행 결속이 객체 수준(bola)이며, 후속 task에 같은 실행에서 제품으로 발급한 확정 판정 중
 -- candidate_refs가 이 후보를 가리키는 것이 정확히 하나일 때만 그 판정 ID다. 아니면 NULL이고 추측하지 않는다. 관리 API(항목 추가
 -- 트리거)와 준비 서비스(원본 목록·계획)가 같은 함수를 써서 같은 판정을 고른다.
 CREATE OR REPLACE FUNCTION remediation_followup_access_review_verdict(p_source_task bigint, p_candidate bigint) RETURNS bigint
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
-    latest_id bigint;
-    latest_method text;
+    decisive_id bigint;
     review_task bigint;
     review_run text;
     matched integer;
     found_verdict bigint;
 BEGIN
-    SELECT r.id, r.method INTO latest_id, latest_method FROM diagnostic_candidate_verification_requests r
-    WHERE r.task_id=p_source_task AND r.candidate_id=p_candidate ORDER BY r.id DESC LIMIT 1;
-    IF latest_id IS NULL OR latest_method<>'e3/v1' THEN
+    decisive_id := diagnostic_candidate_access_review_decisive(p_source_task, p_candidate, NULL);
+    IF decisive_id IS NULL THEN
         RETURN NULL;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM (SELECT ev.process_state, ev.verdict FROM diagnostic_candidate_verification_events ev
-        WHERE ev.request_id=latest_id ORDER BY ev.step DESC LIMIT 1) last_event
+        WHERE ev.request_id=decisive_id ORDER BY ev.step DESC LIMIT 1) last_event
         WHERE last_event.process_state='completed' AND last_event.verdict='confirmed') THEN
         RETURN NULL;
     END IF;
     SELECT x.followup_task_id, x.run_ref INTO review_task, review_run FROM diagnostic_candidate_access_review_executions x
-    WHERE x.request_id=latest_id AND x.access_class='bola';
+    WHERE x.request_id=decisive_id AND x.access_class='bola';
     IF review_task IS NULL THEN
         RETURN NULL;
     END IF;

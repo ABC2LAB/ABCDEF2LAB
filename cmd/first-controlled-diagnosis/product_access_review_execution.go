@@ -423,6 +423,9 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 		}
 		for _, v := range res.Verdicts {
 			if v.ResourceType == c.ResourceType {
+				if !v.TargetObserved {
+					return "insufficient", server.AccessReviewReasonNotRun
+				}
 				// 기능 수준·읽기 기반 수평 비교에서 일반 회원(B) 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
 				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 &&
 					(slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) || slices.Contains(v.OracleReasons, oracle.ReasonObjectAccessDenied)) {

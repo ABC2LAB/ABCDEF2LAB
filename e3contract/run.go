@@ -138,6 +138,8 @@ type run struct {
 	random   io.Reader
 	decl     Declaration
 	requests int
+	// targetObserved는 현재 종류에서 신원 확인 외 대상 응답을 봉인 대조까지 마쳤는지다.
+	targetObserved bool
 	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
 	pending   ProductReason
 	seen      map[string]bool
@@ -478,6 +480,9 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 	if obs.At.After(r.lastAt) {
 		r.lastAt = obs.At
 	}
+	if want.Purpose != PurposeIdentity && obs.Sent && obs.ResponseComplete {
+		r.targetObserved = true
+	}
 	if obs.NotSent == NotSentBudgetExhausted {
 		r.budget = true
 	}
@@ -562,6 +567,7 @@ func (r *run) identity(ctx context.Context) (oracle.SubjectContext, ProductReaso
 
 // confirmType은 종류 하나를 생성 → A 조회 → B 교차로 시험한다. 앞 단계가 판정에 쓸 수 없는 결과면 뒤 요청을 보내지 않는다.
 func (r *run) confirmType(ctx context.Context, t TypeDeclaration, subjects oracle.SubjectContext, identityEvidence []CallRef) Verdict {
+	r.targetObserved = false
 	// 이 종류의 판정에만 생성 객체 digest를 싣는다. 다른 종류·종류 밖 판정에 남지 않게 끝나면 지운다.
 	r.objectDigest = ""
 	defer func() { r.objectDigest = "" }()
@@ -846,7 +852,8 @@ func (r *run) verdict(t TypeDeclaration, subjects oracle.SubjectContext, facts o
 	}
 	out := oracle.Evaluate(c, observedAt)
 	v := Verdict{ResourceType: t.Type, Value: out.Value, PolicyCheck: out.PolicyCheck, IdentityCheck: out.IdentityCheck,
-		DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes, ProductReasons: []ProductReason{},
+		TargetObserved: r.targetObserved,
+		DataCheck:      out.DataCheck, OracleReasons: out.ReasonCodes, ProductReasons: []ProductReason{},
 		CandidateRefs: []string{}, Evidence: evidence, ObjectIDDigest: r.objectDigest, ObservedAt: observedAt.UTC(), Case: c}
 	if v.Evidence == nil {
 		v.Evidence = []CallRef{}

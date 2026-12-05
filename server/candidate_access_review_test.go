@@ -126,6 +126,7 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if got := invoke(other, ""); got.Code != 200 || strings.Contains(got.Body.String(), "access_class") {
 		t.Fatalf("non access-control candidate gained an access class: status=%d body=%s", got.Code, got.Body.String())
 	}
+	assertAccessDecisiveOmitted(t, "no access review request", invoke(access, ""))
 	if got := invoke(access, fmt.Sprintf(`{"request_id":"access-review-x","evidence_digest":"%s","method":"e3/v1"}`, strings.Repeat("0", 64))); got.Code != 409 {
 		t.Fatalf("stale evidence digest accepted: status=%d", got.Code)
 	}
@@ -139,6 +140,7 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	if c := page.AccessClass; c == nil || *c != (candidateAccessClassView{Class: report.AccessClassBOLA, DirectObjectReference: true, Source: report.AccessClassFromCandidate}) {
 		t.Fatalf("selection page access class: %+v", c)
 	}
+	assertAccessDecisiveOmitted(t, "access review requested but not observed", selected)
 	if retry := invoke(access, body("access-review-1", access)); retry.Code != 200 {
 		t.Fatalf("idempotent selection retry status=%d", retry.Code)
 	}

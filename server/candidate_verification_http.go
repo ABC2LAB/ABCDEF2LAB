@@ -140,6 +140,11 @@ type candidateVerificationPage struct {
 	NextBefore     string                         `json:"next_before,omitempty"`
 	// AccessClass는 접근통제 후보의 분류(보고서 D4)다. 보고서 항목과 같은 규칙으로 정한다(접근통제 후보가 아니면 없음).
 	AccessClass *candidateAccessClassView `json:"access_class,omitempty"`
+	// AccessDecisiveID는 이 후보의 현재 판정 근거인 접근통제 후속 검토 시도(대상을 실제로 다시 본 마지막 e3/v1 요청) ID다. 보고서·분류
+	// 조회·자동 이행점검 입력·후속 검토 지도와 같은 DB 함수(diagnostic_candidate_access_review_decisive)로 골라, 화면이 사유 목록으로
+	// 규칙을 다시 만들지 않게 한다. 이력 쪽(before)과 상관없이 후보 전체 기준이라 이 쪽 verifications에 없을 수 있다. 결정 시도가
+	// 없으면 빠진다.
+	AccessDecisiveID string `json:"access_decisive_id,omitempty"`
 }
 
 type candidateVerificationStored struct {
@@ -279,6 +284,14 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			return
 		}
 		page.AccessClass = class
+		decisive, decisiveErr := accessReviewDecisive(ctx, tx, route.task, candidate.ID, 0)
+		if decisiveErr != nil {
+			candidateVerificationError(w, 503, "verification_evidence_invalid")
+			return
+		}
+		if decisive != 0 {
+			page.AccessDecisiveID = strconv.FormatInt(decisive, 10)
+		}
 	}
 	if run.VerificationObservationsStored {
 		observations, readErr := readCandidateObservations(ctx, tx, route.task, run.RunRef)

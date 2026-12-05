@@ -94,7 +94,7 @@ func TestRunVerticalConfirmsAdminDataExposure(t *testing.T) {
 	f := newVerticalFixture(t)
 	res := f.run(t)
 	v := onlyVerdict(t, res)
-	if v.Value != oracle.Confirmed || len(v.ProductReasons) != 0 || len(v.Evidence) != 6 {
+	if v.Value != oracle.Confirmed || !v.TargetObserved || len(v.ProductReasons) != 0 || len(v.Evidence) != 6 {
 		t.Fatalf("확정이어야 함: %+v", v)
 	}
 	if len(res.Candidates) != 1 || res.Candidates[0].Level != oracle.Confirmed || res.Candidates[0].CandidateRef != verticalRef {

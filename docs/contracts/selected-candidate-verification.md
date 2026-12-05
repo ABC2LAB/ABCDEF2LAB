@@ -37,6 +37,7 @@
 | `latest.execution_ref`, `approval_ref` | `active/v1`의 승인/새 실행이 생겼을 때만 제공. `stored/v1`에서는 생략 |
 | `verifications[].plan`, `plan_digest` | `active/v1` 계획의 고정 대상·정확한 경로·GET 2건·60초·모델 비용 0과 승인 결속 digest. 계획 자체는 송신 권한이 아님 |
 | `truncated`, `next_before` | 뒤 페이지가 있으면 true와 다음 커서. 마지막 페이지에는 `next_before` 생략 |
+| `access_decisive_id` | 접근통제 후속 검토(`e3/v1`) 후보의 현재 판정 근거 시도 ID — 대상을 실제로 다시 본 마지막 `e3/v1` 요청(`selected-access-review.md` §6, 보고서·지도·이행점검과 같은 DB 함수). 후보 전체 기준이라 이 쪽 `verifications[]`에 없을 수 있다. 결정 시도가 없거나 더 최근 요청이 다른 방법이면 생략 |
 
 오류는 `{"error":"<고정 코드>"}`다. `400 invalid_verification_request`는 경로·메서드·본문·커서 오류, `401 authentication_required`는 인증 부재/변경, `403 verification_scope_denied`는 Job 소유권/권한 거부, `404 task_not_found`와 `candidate_not_found`·`verification_not_found`는 해당 범위의 자료 부재, `409 diagnosis_not_completed`와 `candidate_evidence_changed`는 실행/증거 상태 불일치, `409 verification_already_pending`은 승인·실행 중 요청과 충돌할 때 사용한다. `409 verification_plan_changed`, `verification_plan_expired`, `verification_already_decided`, `candidate_active_plan_unavailable`은 계획·승인 상태가 달라진 경우다. `503 verification_owner_unavailable`, `verification_target_unavailable`, `verification_storage_unavailable`, `verification_run_invalid`, `verification_evidence_invalid`, `candidate_integrity_failed`는 안전한 재시도 또는 운영 조사가 필요하며 정상 판정으로 해석하지 않는다. 저장 이력의 결속·digest가 훼손되면 조회와 보고서 출력을 503으로 막는다.
 
