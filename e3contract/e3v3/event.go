@@ -89,6 +89,12 @@ type Event struct {
 	BodyComplete      bool                   `json:"body_complete"`
 	ObjectIDDigest    string                 `json:"object_id_digest,omitempty"`
 	SubjectDigest     string                 `json:"subject_digest,omitempty"`
+	FunctionRef       string                 `json:"function_ref,omitempty"`
+	DataDigest        string                 `json:"data_digest,omitempty"`
+	DataPresent       bool                   `json:"data_present,omitempty"`
+	// 객체 조회(R1)만의 칸이다(e2proxy.E3Audit과 같은 뜻).
+	OwnerDigest   string `json:"owner_digest,omitempty"`
+	DataReflected bool   `json:"data_reflected,omitempty"`
 }
 
 // ReasonClosed는 v2·v3에서 intent를 기록한 뒤 실행 문맥이 끝나 연결을 시도하지 않고 마감한 result의 사유다.
@@ -100,7 +106,8 @@ func (e Event) StoppedAfterIntent() bool {
 	return e.Stage == StageResult && e.Decision == DecisionAllowed && e.NotSent && e.NotSentReason == "" &&
 		!e.ForwardAttempted && !e.RequestWritten && !e.ResponseReceived && !e.ResponseComplete && e.Reason == ReasonClosed &&
 		e.StatusCode == 0 && e.Normal == "" && !e.RequestMarkerFree && e.Marker == (e3contract.MarkerCheck{}) &&
-		e.BodyDigestSHA256 == "" && !e.BodyComplete && e.ObjectIDDigest == "" && e.SubjectDigest == "" && !e.TimedOut
+		e.BodyDigestSHA256 == "" && !e.BodyComplete && e.ObjectIDDigest == "" && e.SubjectDigest == "" && !e.TimedOut &&
+		e.OwnerDigest == "" && !e.DataReflected
 }
 
 // Ref는 이벤트가 가리키는 호출이다.
@@ -123,7 +130,8 @@ func (e Event) Check() error {
 		return bad("version")
 	}
 	switch e.Program {
-	case e3contract.PurposeIdentity, e3contract.PurposeCreate, e3contract.PurposeRead:
+	case e3contract.PurposeIdentity, e3contract.PurposeCreate, e3contract.PurposeRead, e3contract.PurposeFunctionRead,
+		e3contract.PurposeObjectRead:
 	default:
 		return bad("program")
 	}
@@ -152,11 +160,22 @@ func (e Event) Check() error {
 	default:
 		return bad("decision")
 	}
-	if e.Role == "" || e.AccountLabel == "" || e.AccountBindingRef == "" {
+	// 세션 없음 대조(기능·객체 조회만)는 계정 라벨·결속 참조가 비어 있다. 그 밖에는 둘 다 있어야 한다.
+	if e.Role == e3contract.RoleAnonymous {
+		if e.Program != e3contract.PurposeFunctionRead && e.Program != e3contract.PurposeObjectRead || e.AccountLabel != "" || e.AccountBindingRef != "" {
+			return bad("account")
+		}
+	} else if e.Role == "" || e.AccountLabel == "" || e.AccountBindingRef == "" {
 		return bad("account")
 	}
 	if e.E3.JobRef == "" || e.E3.GenerationRef == "" || e.E3.InstanceRef == "" || e.E3.Policy.Validate() != nil {
 		return bad("e3_binding")
+	}
+	if e.Program != e3contract.PurposeFunctionRead && e.Program != e3contract.PurposeObjectRead && (e.FunctionRef != "" || e.DataDigest != "" || e.DataPresent) {
+		return bad("function_fields")
+	}
+	if e.Program != e3contract.PurposeObjectRead && (e.OwnerDigest != "" || e.DataReflected) {
+		return bad("object_fields")
 	}
 	switch e.Program {
 	case e3contract.PurposeIdentity:
@@ -170,6 +189,14 @@ func (e Event) Check() error {
 	case e3contract.PurposeRead:
 		if e.ResourceType == "" || e.CreateRef.CallRef == "" || e.CreateRef.AttemptID == "" || e.CreateRef.Sequence == 0 {
 			return bad("read_fields")
+		}
+	case e3contract.PurposeFunctionRead:
+		if e.ResourceType != "" || e.CreateRef != (e3contract.CallRef{}) || e.FunctionRef == "" {
+			return bad("function_read_fields")
+		}
+	case e3contract.PurposeObjectRead:
+		if e.ResourceType == "" || e.CreateRef != (e3contract.CallRef{}) || e.FunctionRef == "" {
+			return bad("object_read_fields")
 		}
 	}
 	switch e.Stage {
@@ -194,7 +221,8 @@ func (e Event) Check() error {
 		}
 		if e.ForwardAttempted || e.RequestWritten || e.ResponseReceived || e.ResponseComplete || e.TimedOut ||
 			e.StatusCode != 0 || e.Normal != "" || e.RequestMarkerFree || e.Marker != (e3contract.MarkerCheck{}) ||
-			e.BodyDigestSHA256 != "" || e.BodyComplete || e.ObjectIDDigest != "" || e.SubjectDigest != "" {
+			e.BodyDigestSHA256 != "" || e.BodyComplete || e.ObjectIDDigest != "" || e.SubjectDigest != "" ||
+			e.DataDigest != "" || e.DataPresent || e.OwnerDigest != "" || e.DataReflected {
 			return bad("not_sent_has_response")
 		}
 		return nil
@@ -216,13 +244,14 @@ func (e Event) Observation() (e3contract.Observation, error) {
 		return e3contract.Observation{}, err
 	}
 	o := e3contract.Observation{Binding: e.RunBinding(), Purpose: e.Program, Role: e.Role, AccountLabel: e.AccountLabel,
-		ResourceType: e.ResourceType, Ref: e.Ref(), Create: e.CreateRef, At: e.At}
+		ResourceType: e.ResourceType, Ref: e.Ref(), Create: e.CreateRef, FunctionRef: e.FunctionRef, At: e.At}
 	if e.NotSent {
 		o.NotSent = e.NotSentReason
 	} else {
 		o.Sent, o.ResponseComplete, o.TimedOut = true, e.ResponseComplete, e.TimedOut
 		o.StatusCode, o.Normal, o.RequestMarkerFree, o.Marker = e.StatusCode, e.Normal, e.RequestMarkerFree, e.Marker
 		o.BodyDigestSHA256, o.BodyComplete, o.ObjectIDDigest, o.SubjectDigest = e.BodyDigestSHA256, e.BodyComplete, e.ObjectIDDigest, e.SubjectDigest
+		o.DataDigest, o.DataPresent, o.OwnerDigest, o.DataReflected = e.DataDigest, e.DataPresent, e.OwnerDigest, e.DataReflected
 	}
 	if err := o.Validate(); err != nil {
 		return e3contract.Observation{}, err

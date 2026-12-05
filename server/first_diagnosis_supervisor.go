@@ -887,9 +887,9 @@ func firstDiagnosisProgramCall(call e2proxy.CallResult, program map[string]bool,
 	return known && call.IntentID == 0 && call.Final && call.AuditComplete && observed[call.CallRef].CallRef == "", true
 }
 
-// firstDiagnosisE3ProgramCall은 E③ 확정 단계의 프로그램 호출 종류다(신원·생성·조회).
+// firstDiagnosisE3ProgramCall은 E③ 확정 단계의 프로그램 호출 종류다(신원·생성·조회·후속 검토 기능 조회).
 func firstDiagnosisE3ProgramCall(kind e2proxy.ProgramCallKind) bool {
-	return kind == e2proxy.ProgramE3Identity || kind == e2proxy.ProgramE3Create || kind == e2proxy.ProgramE3Read
+	return kind.IsE3()
 }
 
 // 일반 HTTP의 마감 판정이다. ready는 감사가 닫힌 실행 마감을 할 수 있다는 뜻이며 목표 충족이나 E③ 판정이 아니다.

@@ -150,6 +150,9 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	if in.SourceFailures > 0 {
 		w.paragraph("Normal", fmt.Sprintf("근거 불러오기 실패: %d건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.", in.SourceFailures))
 	}
+	if f := in.FollowupOf; f != nil {
+		w.paragraph("Normal", fmt.Sprintf("이 작업은 원본 작업 #%d candidate-%d의 사용자가 고른 재현 검증입니다. 판정은 원본 보고서의 그 후보 항목에 한 번만 집계됩니다. 이 보고서의 수치는 근거 확인용이며 원본 보고서와 더하지 않습니다.", f.TaskID, f.CandidateID))
+	}
 	w.paragraph("Normal", fmt.Sprintf("원본 발견 항목 %d건 · 별도 E③ 확정 %d건. 발견 0건은 검사 범위 전체의 안전을 뜻하지 않습니다.", len(in.Entries), len(in.ProductConfirmed)))
 	w.table([][]string{{"의심", "프로그램 확정", "관찰 확인됨(모델 판정)", "판단 불가", "검증 미지원(의심에 포함)", "미실행", "확인 실패·결과 불명", "프로그램 부정", "아님(모델 판정)"}, {strconv.Itoa(in.Suspected), strconv.Itoa(in.Confirmed), strconv.Itoa(in.ModelSupported), strconv.Itoa(in.Inconclusive), strconv.Itoa(in.Unsupported), strconv.Itoa(in.NotExecuted), strconv.Itoa(in.Unknown), strconv.Itoa(in.Negative), strconv.Itoa(in.ModelRefuted)}})
 	if len(in.ProductConfirmed) > 0 || in.ProductSuspected > 0 || in.ProductUndecidable > 0 || in.ProductUnverified > 0 || in.ProductSourceUnavailable > 0 || in.ProductUnreadable > 0 {
@@ -203,6 +206,15 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 		severity = append(severity, []string{k, strconv.Itoa(in.BySeverity[k])})
 	}
 	w.table(severity)
+	if len(in.AccessClassCounts) > 0 {
+		w.paragraph("Heading2", "접근통제 분류별 집계")
+		w.paragraph("Normal", "원본 후보 하나를 한 번만 셉니다(BOLA와 세부 IDOR를 따로 세지 않음). 확정은 사용자가 고른 재현 검증의 프로그램 판정만 셉니다.")
+		classes := [][]string{{"접근통제 분류", "후보", "프로그램 확정"}}
+		for _, c := range in.AccessClassCounts {
+			classes = append(classes, []string{c.Label, strconv.Itoa(c.Total), strconv.Itoa(c.Confirmed)})
+		}
+		w.table(classes)
+	}
 	w.chapter("4장. 취약점별 상세 결과")
 	for i, e := range in.Entries {
 		style := "Heading2"
@@ -215,7 +227,18 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 		if e.AssessmentStatus != "" {
 			assessment = e.AssessmentStatus + " / " + e.AssessmentReason
 		}
-		w.table([][]string{{"항목", "값"}, {"고유 ID / 유형", e.ID + " / " + e.VulnClass}, {"현재 판정", e.VerdictText()}, {"원본 결과 / 검증", e.Outcome + " / " + e.Verification}, {"검증 결과·사유", assessment}, {"위험도 / 원본 상태", e.SeverityText() + " / " + e.Status}, {"실행 / intent", e.Run + " / " + strconv.FormatInt(e.IntentID, 10)}, {"증거 버전 / digest", strconv.FormatInt(e.EvidenceVersion, 10) + " / " + e.Digest}})
+		rows := [][]string{{"항목", "값"}, {"고유 ID / 유형", e.ID + " / " + e.VulnClass}}
+		if e.Access != nil {
+			rows = append(rows, []string{"접근통제 분류", e.Access.Text()}, []string{"접근통제 검토 상태", e.AccessStateText()},
+				[]string{"재현 요청", e.AccessSendText()})
+			if e.AccessReview != nil {
+				rows = append(rows, []string{"적용한 서비스 권한 규칙 (송신 승인·확정 아님)", e.AccessReview.PolicyText()})
+			}
+			if reason := e.AccessReasonText(); reason != "" {
+				rows = append(rows, []string{"재현 검증 사유", reason})
+			}
+		}
+		w.table(append(rows, [][]string{{"현재 판정", e.VerdictText()}, {"원본 결과 / 검증", e.Outcome + " / " + e.Verification}, {"검증 결과·사유", assessment}, {"위험도 / 원본 상태", e.SeverityText() + " / " + e.Status}, {"실행 / intent", e.Run + " / " + strconv.FormatInt(e.IntentID, 10)}, {"증거 버전 / digest", strconv.FormatInt(e.EvidenceVersion, 10) + " / " + e.Digest}}...))
 		if v := e.LatestVerification; v != nil {
 			verdict := v.Verdict
 			if verdict == "" {

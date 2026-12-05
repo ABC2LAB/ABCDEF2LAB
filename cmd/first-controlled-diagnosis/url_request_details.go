@@ -118,7 +118,7 @@ func requestKind(e e2proxy.Event) string {
 		return e2RequestKindModel
 	case e2proxy.ProgramAuthPrep, e2proxy.ProgramRefreshSession, e2proxy.ProgramLoginContrast:
 		return string(e.Program)
-	case e2proxy.ProgramE3Identity, e2proxy.ProgramE3Create, e2proxy.ProgramE3Read:
+	case e2proxy.ProgramE3Identity, e2proxy.ProgramE3Create, e2proxy.ProgramE3Read, e2proxy.ProgramE3FunctionRead, e2proxy.ProgramE3ObjectRead:
 		return e2RequestKindConfirmation
 	}
 	// 이 판이 모르는 프로그램 호출 종류는 다른 종류로 바꾸지 않는다(e2-flow target_requests의 unclassified).

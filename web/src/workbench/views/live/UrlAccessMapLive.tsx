@@ -31,6 +31,7 @@ import { useUrl, useUrlSelectionKey } from "../../live/urlDiagnosis";
 import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
+import { AccountCoverageSection } from "./accountCoverageSection";
 import { ProductAccessMapSection } from "./productAccessMapSection";
 import { BackButton, UrlHead } from "./urlParts";
 
@@ -409,6 +410,8 @@ export function AccessMapPanel({ active }: { active: boolean }) {
       ) : null}
       {/* 제품 접근통제 지도는 평가 KG 격자와 축 출처가 달라 따로 둔다(product-access-map §3). 평가 지도가 409(KG 미등록)여도 읽는다 */}
       <ProductAccessMapSection taskId={taskId} active={active} />
+      {/* 계정별 진단 현황 · 접근 행렬(관찰, multi-account-authorization §3-1). 판정 지도와 출처가 달라 따로 둔다 */}
+      <AccountCoverageSection taskId={taskId} active={active} />
     </>
   );
 }

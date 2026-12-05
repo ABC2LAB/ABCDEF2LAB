@@ -129,6 +129,9 @@ var productRoleRouteTable = []productRoleRoute{
 	{"후보 결정", "product_api", []string{"/decision"}},
 	{"후보 취소", "product_api", []string{"/cancel"}},
 	{"후보 분석 실패 마감(준비 서비스)", "product_runtime", nil},
+	// 후보 정책 확인(access-policy)은 준비 서비스 handler가 설치 DSN 파일로 연 product_runtime 연결로 읽는다. 경로째는 못 불러
+	// handler가 부르는 SQL을 같은 역할로 부른다(productRouteExclusions의 access-policy 사유).
+	{"후보 정책 확인 판독(준비 서비스)", "product_runtime", nil},
 	// 프로그램 이행점검(#1073)은 TestProductFollowupFlowInstalledRoles가 흐름 전체를 부른다.
 	{"프로그램 이행점검 흐름", "product_api+product_runtime", []string{"/remediation-followups"}},
 }
@@ -532,6 +535,17 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 			}
 		}
 	}
+
+	// 후보 정책 확인(access-policy, 계약 access-policy-confirmation §6): handler(serveCandidateAccessPolicy)의 DB 연결은 설치 DSN
+	// 파일로만 열려(candidateDatabase) 이 시험이 handler째 부르지 못한다. handler가 부르는 SQL을 같은 product_runtime 연결로
+	// 부른다: 후보·원래 관찰·회차 판독(GET·POST 공통)과 정책 답 뒤 선택 대기(e3/v1 step 1) 요청 조회(POST). 이 후보에는 e3/v1
+	// 요청이 없어 예약은 일어나지 않는다. 정책 답 자체는 대상 정책 파일에 쓰여 DB 쓰기가 없다.
+	step("후보 정책 확인 판독(준비 서비스)")
+	if read, found, err := server.ReadCandidateAccessObservation(ctx, roles.runtime, row.ID, candidateID); err != nil || !found || read.Candidate.ID != candidateID {
+		problems = append(problems, fmt.Sprintf("후보 정책 확인: 후보·원래 관찰 판독(runtime) found=%v %v", found, err))
+	}
+	(&urlPreparationRuntime{}).scheduleAccessReviewForCandidate(ctx, roles.runtime, row.ID, candidateID)
+	t.Logf("후보 정책 확인 판독: SQL %v", roles.trace.statements("후보 정책 확인 판독(준비 서비스)"))
 
 	problems = append(problems, productRouteBindingProblems(productRoleRouteTable, "TestProductRoutesInstalledRoles", calls, roles.trace.statements, productRouteTokens(t))...)
 	if len(problems) > 0 {
