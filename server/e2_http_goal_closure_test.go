@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/loginattempt"
 )
 
@@ -257,4 +258,60 @@ func goalVulnClassForTest(payload json.RawMessage) string {
 	}
 	_ = json.Unmarshal(payload, &p)
 	return p.VulnClass
+}
+
+// AbandonOpenGoal은 열린 목표만 닫는다(같은 순간 prove_goal이 met으로 닫은 목표를 덮지 않는다). 다른 사유로 닫힌 미결 목표는
+// 진단 로그·보고서에 unknown으로 센다.
+func TestAbandonOpenGoalGuardsPostgres(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal("configured PostgreSQL unavailable")
+	}
+	defer d.Close()
+	row, err := d.CreateTask("synthetic goal guard", "synthetic", nil, 0, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec("DELETE FROM tasks WHERE id=$1", row.ID)
+		_, _ = d.Exec("DELETE FROM explorations WHERE id=$1", row.ExplorationID)
+	})
+	store := d.Exploration(row.ExplorationID)
+	if got := agent.DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic", "", nil, store, row.ID, false, 0, nil, []agent.GoalSpec{
+		{VulnClass: agent.GoalClassIDOR, Text: "Test IDOR."}, {Text: "Test other types."}}); len(got) != 2 {
+		t.Fatalf("fixed goals %d", len(got))
+	}
+	nodes, err := store.ListByKind(db.KindGoal, 10)
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("goal nodes %d %v", len(nodes), err)
+	}
+	goals := []int64{nodes[0].ID, nodes[1].ID}
+	if goalVulnClassForTest(nodes[0].Payload) != agent.GoalClassIDOR {
+		goals[0], goals[1] = goals[1], goals[0]
+	}
+	if err := store.SetNodeState(goals[0], "met"); err != nil {
+		t.Fatal(err)
+	}
+	if won, err := store.AbandonOpenGoal(goals[0], unresolvedReasonTestAccounts); err != nil || won {
+		t.Fatalf("met 목표를 닫음 %v %v", won, err)
+	}
+	if won, err := store.AbandonOpenGoal(goals[1], "other_reason"); err != nil || !won {
+		t.Fatalf("열린 목표를 못 닫음 %v %v", won, err)
+	}
+	if won, err := store.AbandonOpenGoal(goals[1], unresolvedReasonTestAccounts); err != nil || won {
+		t.Fatalf("닫힌 목표를 다시 닫음 %v %v", won, err)
+	}
+	conclusions, err := readTaskGoalConclusions(context.Background(), d.DB, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := goalLogSummary(conclusions)
+	if summary.Total != 2 || summary.Met != 1 || summary.Unresolved != 1 || summary.Open != 0 || len(summary.UnresolvedGoals) != 1 ||
+		summary.UnresolvedGoals[0] != (diagnosticlog.UnresolvedGoal{Class: "other", Reason: "unknown"}) {
+		t.Fatalf("목표 요약 %+v", summary)
+	}
 }
