@@ -375,6 +375,9 @@ func TestAcquireWiresGoalClosurePostgres(t *testing.T) {
 				t.Fatalf("실행 획득 %v", err)
 			}
 			if !lockBeforeStore {
+				// 판정기를 받은 직후의 한 번 더 보기(고루틴)가 잠기기 전에 끝나게 잠깐 둔다. 그래야 아래 닫힘이 잠김 알림 덕인지 본다
+				// (늦게 돌면 알림이 없어도 닫혀 시험이 알림 연결을 못 가린다 — 시험이 틀리게 실패하지는 않는다).
+				time.Sleep(300 * time.Millisecond)
 				lockAccount(t, tr, "alice", "alpha-pass-1")
 				lockAccount(t, tr, "bob", "bravo-pass-2")
 			}
