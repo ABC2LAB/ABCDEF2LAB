@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -221,6 +222,17 @@ func TestURLDiagnosisCommonGoalAccountSentenceFollowsLoginMode(t *testing.T) {
 	auth := &server.E2HTTPFileAuth{ModelLogin: true}
 	if !urlGoalModelLogin(auth) || urlGoalModelLogin(&server.E2HTTPFileAuth{}) || urlGoalModelLogin(nil) {
 		t.Fatal("model login flag not read from the bound auth")
+	}
+	// 실행 준비가 쓰는 함수: 결속 인증 하나에서 라벨과 로그인 방식을 같이 읽는다.
+	var job diagnosisprep.Job
+	job.Input.TargetURL, job.Input.WorkflowMode = "https://owned.example:8443/api/v1", diagnosisflow.Auto
+	job.Scope = &diagnosisprep.Scope{Methods: []string{"GET"}, PathPrefixes: paths}
+	accounts := []server.E2HTTPFileAuthAccount{{Label: "tester-b"}, {Label: "tester-a"}}
+	if _, common, _ := urlDiagnosisGoalForRun(job, &server.E2HTTPFileAuth{ModelLogin: true, Accounts: accounts}); common != model {
+		t.Fatal("run goal ignores the model-login binding")
+	}
+	if _, common, _ := urlDiagnosisGoalForRun(job, &server.E2HTTPFileAuth{RuleRef: "auth-prep", Accounts: accounts}); common != host {
+		t.Fatal("run goal of a program-login binding changed")
 	}
 }
 

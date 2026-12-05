@@ -346,7 +346,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	if execution.Job.Input.DisplayName != "" {
 		description = execution.Job.Input.DisplayName
 	}
-	goal, goalCommon, goalProduct := urlDiagnosisGoalParts(execution.Job.Input.TargetURL, execution.Job.Input.WorkflowMode, execution.Job.Scope.Methods, execution.Job.Scope.PathPrefixes, urlGoalAccountLabels(l.policy.Auth), urlGoalModelLogin(l.policy.Auth))
+	goal, goalCommon, goalProduct := urlDiagnosisGoalForRun(execution.Job, l.policy.Auth)
 	if check() != nil {
 		_ = pool.Close()
 		return knownFailure("installation_changed", true)
@@ -1440,6 +1440,12 @@ func urlGoalAccountLabels(auth *server.E2HTTPFileAuth) []string {
 	}
 	slices.Sort(labels)
 	return labels
+}
+
+// urlDiagnosisGoalForRun은 실행 작업과 결속 인증으로 목표 세 부분을 만든다. 계정 라벨과 로그인 방식(모델 직접 로그인 여부)을
+// 같은 결속 인증에서 읽는다.
+func urlDiagnosisGoalForRun(job diagnosisprep.Job, auth *server.E2HTTPFileAuth) (full, common, product string) {
+	return urlDiagnosisGoalParts(job.Input.TargetURL, job.Input.WorkflowMode, job.Scope.Methods, job.Scope.PathPrefixes, urlGoalAccountLabels(auth), urlGoalModelLogin(auth))
 }
 
 // urlGoalModelLogin은 실행에 결속된 인증이 모델 직접 로그인 회차인지 본다(server.E2HTTPFileAuth.ModelLogin).
