@@ -593,7 +593,10 @@ export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
   learned_login_scope_denied: "로그인 경로가 대상 승인 범위 밖",
   login_attempts_exhausted:
     "같은 계정 로그인이 연달아 3번 실패하거나 결과 불명으로 끝나 이번 회차에는 더 시도하지 않음",
-  login_endpoint_rejections_exhausted: "같은 로그인 경로가 10번 없거나 그 메서드를 받지 않아 이번 회차에는 더 시도하지 않음",
+  // #1135 탐색 · 진단 규칙과 같이 계정마다 센다. 선택 실행은 실행마다 회차가 새로 서므로 실행을 넘어 쌓고, 고정된 학습 로그인
+  // 경로가 바뀌면 새로 센다(계약 selected-candidate-learned-login §2)
+  login_endpoint_rejections_exhausted:
+    "같은 계정 로그인이 이 로그인 경로에서 404 · 405(경로 없음 · 메서드 거절)를 10번 받아 새 계획을 만들지 않음(로그인 경로가 바뀌면 다시 셈)",
   learned_login_result_unknown: "앞선 학습 로그인 결과를 알 수 없음",
   learned_login_rejected: "앞선 학습 로그인이 거절됨",
   learned_login_session_not_found: "앞선 학습 로그인에서 세션을 찾지 못함",
