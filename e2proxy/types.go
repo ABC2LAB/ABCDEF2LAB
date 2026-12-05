@@ -192,8 +192,10 @@ type Config struct {
 	CheckAuthority func() error `json:"-"`
 	// AttemptPathObserver는 평가 회차 전용 관찰 훅이다. nil이면 동작은 그대로다(제품·공식 회차).
 	AttemptPathObserver AttemptPathObserver `json:"-"`
-	RequestBoundary     RequestBoundary     `json:"-"`
-	ApprovalMode        ApprovalMode
+	// AttemptObserver는 제품 실행의 화면용 시도 기록 훅이다(경로 + 계정 귀속). nil이면 동작은 그대로다.
+	AttemptObserver AttemptObserver `json:"-"`
+	RequestBoundary RequestBoundary `json:"-"`
+	ApprovalMode    ApprovalMode
 	// RequestApproval은 호스트가 명시적으로 연결하는 요청별 확인 경계다.
 	RequestApproval RequestApprovalGate `json:"-"`
 	Evaluation      *EvaluationCallerContext

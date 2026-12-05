@@ -24,7 +24,7 @@ func (l *urlLoadedProfile) explorationCredentials() ([]agent.E2HTTPAccountCreden
 		if !ok || json.Unmarshal(raw, &cred) != nil || cred.Username == "" || cred.Password == "" {
 			return nil, errPreparation
 		}
-		out = append(out, agent.E2HTTPAccountCredential{Label: account.Label, Username: cred.Username, Password: cred.Password})
+		out = append(out, agent.E2HTTPAccountCredential{Label: account.Label, Role: account.Role, Username: cred.Username, Password: cred.Password})
 	}
 	return out, nil
 }

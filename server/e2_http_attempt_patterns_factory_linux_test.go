@@ -74,7 +74,8 @@ func TestE2HTTPFactoryRecordsProductAttemptPatterns(t *testing.T) {
 		t.Fatal("product attempt pattern file not written", err)
 	}
 	var row E2AttemptPatternRow
-	if json.Unmarshal([]byte(strings.TrimSpace(string(data))), &row) != nil || row != (E2AttemptPatternRow{AttemptID: receipt.AttemptID, ObservedPath: "/allowed/48151623", DisplayVersion: E2AttemptObservedDisplayVersion}) {
+	if json.Unmarshal([]byte(strings.TrimSpace(string(data))), &row) != nil || row != (E2AttemptPatternRow{AttemptID: receipt.AttemptID, ObservedPath: "/allowed/48151623", DisplayVersion: E2AttemptObservedDisplayVersion,
+		RequestAuthContext: "none"}) {
 		t.Fatalf("pattern row: %q", data)
 	}
 }

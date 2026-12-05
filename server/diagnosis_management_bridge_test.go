@@ -68,6 +68,11 @@ func TestManagementBridgeRouteClosure(t *testing.T) {
 		{"GET", "/api/tasks/42/e2-flow/requests/call%2F1/0123456789abcdef0123456789abcdef", false},
 		{"GET", "/api/tasks/42/e2-flow/requests/call-1", false},
 		{"GET", "/api/tasks/42/control-policy/requests", false},
+		// 계정별 진단 현황·접근 행렬(계약 multi-account-authorization §3-1): 읽기만, 조회 조건 없음.
+		{"GET", "/api/tasks/42/account-coverage", true},
+		{"GET", "/api/tasks/42/account-coverage?after=7", false},
+		{"POST", "/api/tasks/42/account-coverage", false},
+		{"GET", "/api/tasks/42/account-coverage/rows", false},
 		{"GET", "/api/tasks/42/accounts", false},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&download=1", true},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&format=docx", true},

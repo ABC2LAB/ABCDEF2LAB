@@ -146,6 +146,8 @@ func managementLiveViewTask(r *http.Request) (string, bool) {
 	keys := map[string]bool{}
 	switch {
 	case len(parts) == 2 && parts[1] == "control-policy":
+	// 계정별 진단 현황·접근 행렬(계약 multi-account-authorization §3-1). 조회 조건 없음.
+	case len(parts) == 2 && parts[1] == "account-coverage":
 	case len(parts) == 2 && parts[1] == "e2-flow":
 		keys["after"] = true
 	case len(parts) == 3 && parts[1] == "e2-flow" && parts[2] == "requests":
