@@ -26,6 +26,7 @@ import {
   parseVerificationPage,
   REASON_TEXT,
   readVerifications,
+  VERDICT_TEXT,
 } from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
@@ -142,6 +143,15 @@ describe("선택 검증 파서(계약 fixture)", () => {
       expect(text).toMatch(/이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\.$/);
       expect(text).not.toMatch(/아무것도 보내지 않았/);
     }
+  });
+
+  it("후속 검토(e3/v1) 종료 사유 상수는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const go = readFileSync(resolve(process.cwd(), "../server/candidate_access_review.go"), "utf8");
+    const codes = [...go.matchAll(/\bAccessReviewReason[A-Za-z]+\s*=\s*"([a-z][a-z0-9_]*)"/g)].map((m) => m[1]);
+    expect(codes).toEqual(
+      expect.arrayContaining(["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified", "user_cancelled"]),
+    );
+    expect(codes.filter((c) => !REASON_TEXT[c])).toEqual([]);
   });
 
   it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {
@@ -558,5 +568,99 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       "bola",
     ])
       expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
+  });
+
+  // 현재 판정 근거 시도(selected-access-review §6, 서버 access_decisive_id) — #1103 이경준 리뷰
+  const decided = (id: string, verdict: string, reason: string) =>
+    review("completed", {
+      id,
+      latest: { process_state: "completed", verdict, reason, sources: [], at: "2026-12-01T01:05:00Z" },
+    });
+
+  it("최근 재선택이 대상을 다시 보지 못하고 끝나면, 현재 판정은 이전 확정 그대로라고 말하고 이력에 근거 딱지를 붙인다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    // B 거부 뒤 신원 재확인 실패도 대상을 다시 본 것이 아니다. 그 이유가 최근 시도 사유로 보인다(#1103 리뷰 2026-12-05)
+    for (const reason of ["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified"]) {
+      serve(
+        page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", reason)], {
+          access_decisive_id: "101",
+        }),
+      );
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      expect(
+        await within(region).findByText(
+          /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(within(region).getByText(REASON_TEXT[reason])).toBeInTheDocument();
+      // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
+      const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
+      expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
+      expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
+      expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("새 선택이 진행 중이면 끝나기 전까지 이전 판정 그대로, 근거가 최근 시도거나 칸이 없으면 덧붙이지 않는다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page([decided("101", "negative", "e3_allowed"), review("running", { id: "102" })], { access_decisive_id: "101" }),
+    );
+    let view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText(
+        /^이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증\(.* · 정책상 허용 · 프로그램\(E③\)\) 그대로예요\.$/,
+      ),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    // 근거 시도가 이 쪽 이력에 없으면(앞 쪽) 시각 · 판정 없이
+    serve(page([review("requested", { id: "102" })], { access_decisive_id: "90" }));
+    view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText("이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증 그대로예요."),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    for (const p of [
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_access_denied")], {
+        access_decisive_id: "102",
+      }),
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_not_run")]),
+    ]) {
+      serve(p);
+      view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("이전 검증 1건");
+      expect(screen.queryByText(/그대로예요/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("근거 시도 ID는 양의 정수 문자열만, 이 쪽에 있으면 끝난 후속 검토만 받는다", () => {
+    expect(parseVerificationPage(page(), "42", "7").access_decisive_id).toBeNull();
+    expect(
+      parseVerificationPage(
+        page([decided("101", "confirmed", "e3_confirmed")], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ).access_decisive_id,
+    ).toBe("101");
+    // 앞 쪽(이 쪽에 없음)은 그대로
+    expect(parseVerificationPage(page([], { access_decisive_id: "9" }), "42", "7").access_decisive_id).toBe("9");
+    for (const bad of [101, "0", "01", "abc", null, ""])
+      expect(() => parseVerificationPage(page([], { access_decisive_id: bad }), "42", "7")).toThrow();
+    // 진행 중 후속 검토 · 모델 검증을 근거로 가리키면 계약 밖
+    expect(() =>
+      parseVerificationPage(page([review("running", { id: "101" })], { access_decisive_id: "101" }), "42", "7"),
+    ).toThrow();
+    expect(() =>
+      parseVerificationPage(
+        page([verification("model_supported", { id: "101" })], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ),
+    ).toThrow();
   });
 });

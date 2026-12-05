@@ -423,6 +423,9 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 		}
 		for _, v := range res.Verdicts {
 			if v.ResourceType == c.ResourceType {
+				if !v.TargetObserved {
+					return "insufficient", accessReviewNotObservedReason(v.ProductReasons)
+				}
 				// 기능 수준·읽기 기반 수평 비교에서 일반 회원(B) 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
 				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 &&
 					(slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) || slices.Contains(v.OracleReasons, oracle.ReasonObjectAccessDenied)) {
@@ -433,6 +436,20 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 		}
 	}
 	return "insufficient", server.AccessReviewReasonUnlinked
+}
+
+// accessReviewNotObservedReason은 대상을 다시 보지 못한 완료(TargetObserved 거짓)의 사유다. B 비교가 거부로 관찰됐지만 그 뒤
+// 신원 재확인이 실패한 시도는 e3contract가 거짓으로 두고 재확인 사유를 싣는다. 그 이유가 보고서·작업대에 보이게 따로 남긴다
+// (#1103 리뷰 2026-12-05). 둘 다 비결정 완료라 앞선 판정을 덮지 않는다.
+func accessReviewNotObservedReason(reasons []e3contract.ProductReason) string {
+	switch {
+	case slices.Contains(reasons, e3contract.ReasonSessionExpired):
+		return server.AccessReviewReasonRecheckSessionExpired
+	case slices.Contains(reasons, e3contract.ReasonCrossDenialUnverified),
+		slices.Contains(reasons, e3contract.ReasonUnprivilegedDenialUnverified):
+		return server.AccessReviewReasonRecheckUnverified
+	}
+	return server.AccessReviewReasonNotRun
 }
 
 // recordAccessReviewCompletion은 완료 판정 기록(write)을 운영자 취소(cancelAccessReview)와 같은 런타임 잠금 아래에서 한다. 취소가
