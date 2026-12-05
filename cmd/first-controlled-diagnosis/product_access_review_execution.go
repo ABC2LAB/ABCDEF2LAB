@@ -165,7 +165,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	// 원본 회차가 워크플로 모드(AI 자동 · 사용자 승인)면 워크플로 칸을 떼고 운영자 제외 경로만 이어받는다(작업 16 종단에서 발견:
 	// 워크플로 원본 회차의 후속 검토가 시작 전에 모두 실패했다).
-	excluded := detachAccessReviewWorkflow(&l.policy)
+	excluded := detachFollowupWorkflow(&l.policy)
 	ledger, ok := b.endpoint.(interface {
 		ReserveCandidateBudget(context.Context, string, int64, string) error
 		FinishCandidateBudget(int64)
@@ -374,10 +374,11 @@ func accessReviewStepFailed(requestID int64, step string) error {
 	return errPreparation
 }
 
-// detachAccessReviewWorkflow는 원본 회차가 워크플로 모드였을 때 후속 검토 정책에서 워크플로 칸을 뗀다. 후속 검토는 탐색 ·
-// 범위 확인 없이 프로그램 송신만 하므로 워크플로가 없어야 한다(다른 후속 경로와 같다). 운영자 제외 경로는 워크플로 칸 안에만
-// 있으므로 최상위 칸으로 옮겨 E②가 계속 송신마다 거부하게 한다(계약 selected-access-review §2). 이어받은 제외 경로를 돌려준다.
-func detachAccessReviewWorkflow(policy *server.E2HTTPFilePolicy) []string {
+// detachFollowupWorkflow는 원본 회차가 워크플로 모드였을 때 후속 실행(사용자 선택형 후속 검토 · 이행점검 후속) 정책에서
+// 워크플로 칸을 뗀다. 후속 실행은 탐색 · 범위 확인 없이 프로그램 송신만 하므로 워크플로가 없어야 한다. 운영자 제외 경로는
+// 워크플로 칸 안에만 있으므로 최상위 칸으로 옮겨 E②가 계속 송신마다 거부하게 한다(계약 selected-access-review §4).
+// 이어받은 제외 경로를 돌려준다.
+func detachFollowupWorkflow(policy *server.E2HTTPFilePolicy) []string {
 	excluded := policy.ExcludedPathList()
 	policy.Workflow = nil
 	policy.ExcludedPaths = nil

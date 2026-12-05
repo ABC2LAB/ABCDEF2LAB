@@ -63,7 +63,9 @@ func shapeProductFollowupPolicy(l *urlLoadedProfile, prepared productFollowupPre
 	l.policy.Auth.PasswordResponse = e2proxy.PasswordResponseModelVisible
 	l.policy.LoginAttempts = nil
 	l.policy.FollowupOnly = true
-	l.policy.Workflow = nil
+	// 이행점검 후속은 워크플로가 없는 프로그램 실행이다. 원본 회차가 워크플로 모드면 운영자 제외 경로만 최상위 칸으로 이어받아
+	// E②가 송신마다 거부하게 한다(그냥 지우면 제외 경로 집행이 빠졌다 — 작업 16 종단에서 발견).
+	detachFollowupWorkflow(&l.policy)
 	l.policy.Evaluation = nil
 	l.policy.ExplorationLoginEvidence, l.policy.ExplorationSourceDigest = "", ""
 	l.policy.E3WriteConsent, l.policy.E3Resettable = false, false
