@@ -64,6 +64,8 @@ type Row struct {
 	SessionEnded         bool             `json:"session_ended"`
 	Outcome              string           `json:"outcome"`
 	ConsecutiveFailures  int              `json:"consecutive_failures"`
+	// EndpointRejected는 로그인 응답이 404·405였다는 뜻이다(판정기 loginattempt). failed여도 연속 실패에 세지 않는다.
+	EndpointRejected bool `json:"endpoint_rejected"`
 }
 
 type RowFieldSource struct {
@@ -342,7 +344,8 @@ func eligible(r Row) bool {
 }
 
 // FailureCounts는 회차 기록으로 아이디별 연속 실패 수를 다시 센다(§5: 탐색·진단·확정 단계를 합쳐 회차당). failed면 1을
-// 더하고 succeeded면 0으로 돌린다. 다른 결과는 세지도 되돌리지도 않는다. 판정기의 Seed와 같은 규칙이다.
+// 더하고 succeeded면 0으로 돌린다. 404·405 실패(endpoint_rejected)와 다른 결과는 세지도 되돌리지도 않는다. 판정기의 Seed와 같은
+// 규칙이다.
 func FailureCounts(rows []Row, runRef string) map[string]int {
 	out := map[string]int{}
 	for _, a := range attempts(rows) {
@@ -350,10 +353,10 @@ func FailureCounts(rows []Row, runRef string) map[string]int {
 		if r.RunRef != runRef || len(r.Identifier) > maxIdentifier {
 			continue
 		}
-		switch r.Outcome {
-		case OutcomeFailed:
+		switch {
+		case r.Outcome == OutcomeFailed && !r.EndpointRejected:
 			out[r.Identifier]++
-		case OutcomeSucceeded:
+		case r.Outcome == OutcomeSucceeded:
 			out[r.Identifier] = 0
 		}
 	}

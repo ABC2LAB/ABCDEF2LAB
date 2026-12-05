@@ -20,13 +20,13 @@ func ReplayFailureCounts(rows []Row, runRef string, limit int) (counts, guarded 
 			continue
 		}
 		last[row.AttemptRef] = row.Outcome
-		switch row.Outcome {
-		case OutcomeFailed:
+		switch {
+		case row.Outcome == OutcomeFailed && !row.EndpointRejected:
 			counts[id]++
 			if limit > 0 && counts[id] >= limit {
 				guarded[id] = max(guarded[id], limit)
 			}
-		case OutcomeSucceeded:
+		case row.Outcome == OutcomeSucceeded:
 			counts[id] = 0
 		}
 	}
