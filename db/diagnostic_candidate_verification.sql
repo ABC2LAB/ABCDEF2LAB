@@ -9,14 +9,14 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_requests (
     original_evidence_digest text NOT NULL CHECK (original_evidence_digest ~ '^[0-9a-f]{64}$'),
     requester text NOT NULL CHECK (length(requester) BETWEEN 1 AND 128),
     request_key text NOT NULL CHECK (request_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$'),
-    method text NOT NULL CHECK (method IN ('stored/v1','active/v1','llm/v1')),
+    method text NOT NULL CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1')),
     requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (task_id, candidate_id, requester, request_key)
 );
 CREATE INDEX IF NOT EXISTS diagnostic_candidate_verification_candidate_idx
     ON diagnostic_candidate_verification_requests(task_id, candidate_id, id DESC);
 ALTER TABLE diagnostic_candidate_verification_requests DROP CONSTRAINT IF EXISTS diagnostic_candidate_verification_requests_method_check;
-ALTER TABLE diagnostic_candidate_verification_requests ADD CONSTRAINT diagnostic_candidate_verification_requests_method_check CHECK (method IN ('stored/v1','active/v1','llm/v1'));
+ALTER TABLE diagnostic_candidate_verification_requests ADD CONSTRAINT diagnostic_candidate_verification_requests_method_check CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1'));
 
 -- product_api can insert requests but cannot supply a candidate from another task,
 -- a non-candidate node, or a different immutable evidence version. Keep this
@@ -211,7 +211,7 @@ BEGIN
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
             WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
-        WHERE q.id=NEW.request_id AND q.task_id=NEW.task_id AND q.method='llm/v1'
+        WHERE q.id=NEW.request_id AND q.task_id=NEW.task_id AND q.method IN ('llm/v1','e3/v1')
           AND q.original_evidence_digest=NEW.evidence_digest AND e.step=1 AND e.process_state='requested'
     ) THEN
         RAISE EXCEPTION 'candidate budget binding invalid' USING ERRCODE='23514';
@@ -328,6 +328,39 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_executions (
 ALTER TABLE diagnostic_candidate_verification_executions
     ADD COLUMN IF NOT EXISTS scope_digest text NOT NULL DEFAULT '';
 
+-- 사용자 선택형 접근통제 후속 검토의 실행 결속(계약 selected-access-review §4). 계획·결정이 없는 방법이라 기존 실행 표와 따로 둔다.
+-- 후속 task는 원본 task와 다르고 아직 시작 전이어야 하며, 요청은 선택(step 1) 상태여야 한다. 한 요청에 실행 하나.
+CREATE TABLE IF NOT EXISTS diagnostic_candidate_access_review_executions (
+    request_id bigint PRIMARY KEY REFERENCES diagnostic_candidate_verification_requests(id) ON DELETE RESTRICT,
+    followup_task_id bigint NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE RESTRICT,
+    run_ref text NOT NULL CHECK (length(run_ref) BETWEEN 1 AND 256),
+    scope_digest text NOT NULL CHECK (scope_digest ~ '^[0-9a-f]{64}$'),
+    declaration_digest text NOT NULL CHECK (declaration_digest ~ '^[0-9a-f]{64}$'),
+    policy_digest text NOT NULL CHECK (policy_digest ~ '^[0-9a-f]{64}$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_execution_bind() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM diagnostic_candidate_verification_requests q
+        JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
+            WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
+        JOIN tasks t ON t.id=NEW.followup_task_id AND t.deleted_at IS NULL
+        WHERE q.id=NEW.request_id AND q.method='e3/v1' AND q.task_id<>NEW.followup_task_id
+          AND e.step=1 AND e.process_state='requested'
+          AND t.paused AND NOT t.queued AND t.first_run_at IS NULL AND t.completed_at IS NULL
+    ) THEN
+        RAISE EXCEPTION 'access review execution binding invalid' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS diagnostic_candidate_access_review_execution_bind_insert ON diagnostic_candidate_access_review_executions;
+CREATE TRIGGER diagnostic_candidate_access_review_execution_bind_insert
+BEFORE INSERT ON diagnostic_candidate_access_review_executions
+FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_access_review_execution_bind();
+
 CREATE OR REPLACE FUNCTION diagnostic_candidate_verification_event_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -405,6 +438,28 @@ BEGIN
                NEW.step=4 AND NEW.process_state NOT IN ('assessing','failed','expired') OR
                NEW.step=5 AND NEW.process_state NOT IN ('completed','failed','cancelled','expired'))) THEN
             RAISE EXCEPTION 'selected verification request invalid' USING ERRCODE='23514';
+        END IF;
+    ELSIF method_name='e3/v1' THEN
+        -- 사용자 선택형 접근통제 후속 검토(계약 selected-access-review §2): 1 선택(관리 API) → 2 후속 실행 시작 또는 시작 전 종료 →
+        -- 3 판정·종료(실행 역할). 판정 값은 완료에만 있고, 실행 시작·판정은 그 요청의 후속 실행 행과 같은 run_ref여야 한다.
+        IF (NEW.process_state='completed') <> (NEW.verdict IS NOT NULL) OR NEW.verdict='unsupported' OR
+           NEW.rule_version<>'selected/e3-v1' OR NEW.approval_ref<>'' OR
+           NEW.step NOT IN (1,2,3) OR
+           (NEW.step=1 AND (NEW.process_state<>'requested' OR NEW.execution_ref<>'')) OR
+           (NEW.step=2 AND (NEW.process_state NOT IN ('running','failed','cancelled') OR NOT EXISTS (
+               SELECT 1 FROM diagnostic_candidate_verification_events prev
+               WHERE prev.request_id=NEW.request_id AND prev.step=1 AND prev.process_state='requested') OR
+               NEW.process_state='running' AND NOT EXISTS (
+                   SELECT 1 FROM diagnostic_candidate_access_review_executions x
+                   WHERE x.request_id=NEW.request_id AND x.run_ref=NEW.execution_ref) OR
+               NEW.process_state<>'running' AND NEW.execution_ref<>'')) OR
+           (NEW.step=3 AND (NEW.process_state NOT IN ('completed','failed','cancelled','expired') OR NOT EXISTS (
+               SELECT 1 FROM diagnostic_candidate_verification_events prev
+               WHERE prev.request_id=NEW.request_id AND prev.step=2 AND prev.process_state='running'
+                 AND prev.execution_ref=NEW.execution_ref))) OR
+           (current_user='product_api' AND (NEW.step=2 AND NEW.process_state<>'cancelled' OR NEW.step=3)) OR
+           (current_user='product_runtime' AND NEW.step=1) THEN
+            RAISE EXCEPTION 'access review event invalid' USING ERRCODE='23514';
         END IF;
     ELSIF method_name='stored/v1' THEN
         IF NEW.step<>1 OR NEW.process_state<>'completed' OR NEW.execution_ref<>'' OR NEW.approval_ref<>'' THEN

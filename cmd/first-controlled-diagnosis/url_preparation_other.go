@@ -16,6 +16,9 @@ func (b *urlPreparationRuntime) issue(l *urlLoadedProfile, jobID string, actual 
 func (b *urlPreparationRuntime) issueSelectedCandidate(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask) (launchConfig, error) {
 	return launchConfig{}, errPreparation
 }
+func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask) (launchConfig, error) {
+	return launchConfig{}, errPreparation
+}
 func runURLPreparationService(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "URL 진단 준비는 Linux 보호 실행 환경이 필요합니다")
 	return 1

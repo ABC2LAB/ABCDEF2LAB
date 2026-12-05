@@ -129,7 +129,8 @@ func TestIssueE3RulesUseCurrentConnectionPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := &urlPreparationRuntime{config: urlPreparationInstallation{RunsDir: runs}}
-	if _, err := runtime.issue(loaded, "job-e3-live", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {
+	// E③ 목적 규칙은 운영자가 고른 후보의 후속 검토 실행에만 있다(계약 selected-access-review §1).
+	if _, err := runtime.issueAccessReview(loaded, "job-e3-live", server.FirstDiagnosisPreparedTask{TaskID: 42, ExplorationID: 43}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(runs, "job-e3-live", "policy.json"))

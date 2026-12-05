@@ -362,6 +362,18 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 						}
 					}
 				}
+			case "e3/v1":
+				// 사용자 선택형 접근통제 후속 검토(계약 selected-access-review §2·§5). 이 판의 원본 보고서는 선택 이력(상태·판정 요약)만
+				// 싣고 후보 결과 칸은 최초 회차 그대로 둔다. 프로그램 판정 근거는 후속 task의 E③ 판정 행이다(분류·통합은 보고서 단계 D4).
+				if in.Run.VerificationVersion != "selected/llm-v1" ||
+					(latest.State != "requested" && latest.State != "running" && latest.State != "completed" && latest.State != "failed" && latest.State != "cancelled" && latest.State != "expired") ||
+					latest.InitialVerdict != "" || latest.InitialReason != "" || latest.Final != nil || len(latest.Sources) != 0 || len(latest.BusinessQuestions) != 0 ||
+					(latest.State == "completed") != (latest.Verdict != "") ||
+					latest.Verdict != "" && latest.Verdict != "confirmed" && latest.Verdict != "negative" && latest.Verdict != "insufficient" ||
+					e.AssessmentStatus != "insufficient" || (e.AssessmentReason != "selected_verification_required" && e.AssessmentReason != "source_unavailable") ||
+					(e.Outcome != "review" && e.Outcome != "unknown") {
+					return DiagnosticReport{}, ErrExportBlocked
+				}
 			case "stored/v1":
 				if in.Run.VerificationVersion != "passive/v2" {
 					return DiagnosticReport{}, ErrExportBlocked

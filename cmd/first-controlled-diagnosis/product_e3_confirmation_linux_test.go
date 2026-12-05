@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -484,9 +485,21 @@ func TestProductRunStartResetGate(t *testing.T) {
 	}
 	p := &productRuntime{targets: r}
 	runs := t.TempDir()
-	attach := func(job string) string {
+	// 리셋 게이트는 후속 E③ 검토 실행 시작 때 본다. 최초 회차는 E③ 쓰기가 없어 게이트 없이 묶인다(계약 selected-access-review §1).
+	initial := func(job string) {
 		t.Helper()
 		release, reason := p.attachRun(t.Context(), rec, job, runs, func() {})
+		if reason != "" || release == nil {
+			t.Fatalf("최초 회차가 리셋 게이트에 걸림: %q", reason)
+		}
+		release()
+	}
+	attach := func(job string) string {
+		t.Helper()
+		if r.records[rec.Target.ID].Target.State == "approved" {
+			initial("initial-" + job)
+		}
+		release, reason := p.attachAccessReview(t.Context(), rec, job, runs, func() {})
 		p.activeMu.Lock()
 		_, attached := p.active[rec.Target.ID][job]
 		p.activeMu.Unlock()
@@ -1186,5 +1199,126 @@ func TestRecordRunStartRefusal(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(runs, "prep-other")); !os.IsNotExist(err) {
 		t.Fatal("거절한 입력으로 디렉터리를 만듦")
+	}
+}
+
+// 모델 후보 → 확정 단계 후보 입력(개발 계획 '모델 후보를 확정 단계에 넘기기'): 객체 수준 접근통제 후보만, 같은 회차 시도 기록의 실제
+// 경로를 식별자 조각만 {id}로 바꾼 틀로 넘긴다. 기능 수준(BFLA)·접근통제 아닌 후보·경로 원문이 없는 후보는 넘기지 않는다. 선언이
+// 동결되지 않은 회차는 후보를 넘기지 않는다(꺼진 확정 결과가 그대로). 연결 자체는 확정이 아니다(오라클 linkCandidates가 정함).
+func TestProductE3InputPassesObjectCandidates(t *testing.T) {
+	write := func(f e3HookFixture, rows ...server.E2AttemptPatternRow) {
+		var raw []byte
+		for _, r := range rows {
+			line, _ := json.Marshal(r)
+			raw = append(append(raw, line...), '\n')
+		}
+		if err := os.WriteFile(filepath.Join(f.runs, liveJob, "state", server.E2AttemptPatternsFile), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(c string) string { return strings.Repeat(c, 32) }
+	sources := []server.E3CandidateSource{
+		{ID: 11, VulnClass: "idor", Name: "다른 사용자 메모 조회", Method: "GET", AttemptRef: id("a")},
+		{ID: 12, VulnClass: "bfla", Name: "관리자 기능", Method: "GET", AttemptRef: id("a")},
+		{ID: 13, VulnClass: "sql_injection", Method: "GET", AttemptRef: id("a")},
+		{ID: 14, VulnClass: "bola", Method: "GET", AttemptRef: id("b")}, // 경로 원문 없음
+		{ID: 15, VulnClass: "access_control", Method: "GET", AttemptRef: id("c")},
+	}
+	fixture := func(declare bool) e3HookFixture {
+		f := newE3HookFixture(t, declare, nil)
+		write(f,
+			server.E2AttemptPatternRow{AttemptID: id("a"), ObservedPath: "/app/notes/42", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+			server.E2AttemptPatternRow{AttemptID: id("b"), PathWithheld: server.E2PathWithheldProtected, DisplayVersion: server.E2AttemptObservedDisplayVersion},
+			server.E2AttemptPatternRow{AttemptID: id("c"), ObservedPath: "/app/notes/7/attachments", DisplayVersion: server.E2AttemptObservedDisplayVersion})
+		return f
+	}
+	f := fixture(true)
+	c := f.confirmation(nil, e3HookAccounts(), nil)
+	var gotTask int64
+	var gotRun string
+	c.candidates = func(_ context.Context, task int64, run string) ([]server.E3CandidateSource, error) {
+		gotTask, gotRun = task, run
+		return sources, nil
+	}
+	in, _ := c.input("9")
+	want := []e3contract.Candidate{
+		{Ref: "candidate-11", Method: "GET", PathPattern: "/app/notes/{id}"},
+		{Ref: "candidate-15", Method: "GET", PathPattern: "/app/notes/{id}/attachments"},
+	}
+	if gotTask != 9 || gotRun != in.Binding.RunRef || !reflect.DeepEqual(in.Candidates, want) {
+		t.Fatalf("candidates: %+v (task %d run %q)", in.Candidates, gotTask, gotRun)
+	}
+	// 사용자 선택형 후속 검토는 고른 후보 하나만 넘기고 이 실행의 후보를 읽지 않는다(selected-access-review §4)
+	picked := e3contract.Candidate{Ref: "candidate-77", Method: "GET", PathPattern: "/app/notes/{id}"}
+	c.selected = []e3contract.Candidate{picked}
+	gotTask = 0
+	if in, _ := c.input("9"); !reflect.DeepEqual(in.Candidates, []e3contract.Candidate{picked}) || gotTask != 0 {
+		t.Fatalf("selected candidate: %+v read=%d", in.Candidates, gotTask)
+	}
+	c.selected = nil
+	// 후보를 읽지 못하면 연결 없이 진행한다
+	c.candidates = func(context.Context, int64, string) ([]server.E3CandidateSource, error) {
+		return nil, server.ErrE3CandidateSources
+	}
+	if in, _ := c.input("9"); len(in.Candidates) != 0 {
+		t.Fatalf("candidates despite read failure: %+v", in.Candidates)
+	}
+	// 선언 없는 회차는 후보를 넘기지 않는다
+	nf := fixture(false)
+	nc := nf.confirmation(nil, e3HookAccounts(), nil)
+	nc.candidates = func(context.Context, int64, string) ([]server.E3CandidateSource, error) { return sources, nil }
+	if in, _ := nc.input("9"); len(in.Candidates) != 0 {
+		t.Fatalf("candidates on a run without declaration: %+v", in.Candidates)
+	}
+}
+
+// 확정 단계가 모델 후보를 선언 조회 틀과 잇는다: 정확히 맞는 객체 수준 후보는 판정 행 candidate_refs와 결과 후보(확정 수준)에 실리고,
+// 맞지 않는 후보는 연결 없음(의심)으로 남는다. 후보 연결이 판정 값을 바꾸지 않는다(판정은 오라클 근거로만).
+func TestProductE3ConfirmationLinksModelCandidates(t *testing.T) {
+	f := newE3HookFixture(t, true, nil)
+	id := func(c string) string { return strings.Repeat(c, 32) }
+	var raw []byte
+	for _, r := range []server.E2AttemptPatternRow{
+		{AttemptID: id("a"), ObservedPath: "/app/notes/42", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+		{AttemptID: id("b"), ObservedPath: "/app/profile/42", DisplayVersion: server.E2AttemptObservedDisplayVersion},
+	} {
+		line, _ := json.Marshal(r)
+		raw = append(append(raw, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(f.runs, liveJob, "state", server.E2AttemptPatternsFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := e3HookFake()
+	c := f.confirmation(fake, e3HookAccounts(), e3Seed())
+	spy := &storeSpy{}
+	c.store = spy.store
+	c.candidates = func(context.Context, int64, string) ([]server.E3CandidateSource, error) {
+		return []server.E3CandidateSource{
+			{ID: 11, VulnClass: "idor", Method: "GET", AttemptRef: id("a")},
+			{ID: 12, VulnClass: "bola", Method: "GET", AttemptRef: id("b")},
+		}, nil
+	}
+	if err := c.run(t.Context(), "9", nil); err != nil {
+		t.Fatal(err)
+	}
+	res, body := readE3Result(t, f.runs)
+	if res.Status != e3contract.StatusCompleted || len(res.Verdicts) != 1 || res.Verdicts[0].Value != "confirmed" {
+		t.Fatalf("확정 결과: %s", body)
+	}
+	if refs := res.Verdicts[0].CandidateRefs; len(refs) != 1 || refs[0] != "candidate-11" {
+		t.Fatalf("판정 행 후보 참조: %+v", refs)
+	}
+	links := map[string]e3contract.CandidateConfirmation{}
+	for _, cc := range res.Candidates {
+		links[cc.CandidateRef] = cc
+	}
+	if l := links["candidate-11"]; l.ResourceType != "note" || l.Level != "confirmed" {
+		t.Fatalf("맞는 후보 연결: %+v", l)
+	}
+	if l := links["candidate-12"]; l.ResourceType != "" || l.Level != "suspected" || l.Reason != "link_none" {
+		t.Fatalf("맞지 않는 후보는 의심 그대로: %+v", l)
+	}
+	if len(spy.stored) != 1 || len(spy.stored[0].CandidateRefs) != 1 || spy.stored[0].CandidateRefs[0] != "candidate-11" {
+		t.Fatalf("저장 판정 후보 참조: %+v", spy.stored)
 	}
 }

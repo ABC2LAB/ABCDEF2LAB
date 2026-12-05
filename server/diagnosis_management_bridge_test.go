@@ -73,6 +73,13 @@ func TestManagementBridgeRouteClosure(t *testing.T) {
 		{"GET", "/api/tasks/42/account-coverage?after=7", false},
 		{"POST", "/api/tasks/42/account-coverage", false},
 		{"GET", "/api/tasks/42/account-coverage/rows", false},
+		// 후보별 접근통제 정책 확인(계약 access-policy-confirmation §6): GET · POST 만, 조회 조건 없음, 후보 번호 형식.
+		{"GET", "/api/tasks/42/candidates/7/access-policy", true},
+		{"POST", "/api/tasks/42/candidates/7/access-policy", true},
+		{"GET", "/api/tasks/42/candidates/07/access-policy", false},
+		{"GET", "/api/tasks/42/candidates/7/access-policy?x=1", false},
+		{"GET", "/api/tasks/42/candidates/x/access-policy", false},
+		{"POST", "/api/tasks/42/candidates/7/access-policy/extra", false},
 		{"GET", "/api/tasks/42/accounts", false},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&download=1", true},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&format=docx", true},

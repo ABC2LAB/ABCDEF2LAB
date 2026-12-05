@@ -79,6 +79,7 @@ var productRouteExclusions = map[string]string{
 	"/e2-flow":                          "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"requests":                          "전송 통제 흐름 요청 목록·상세: 실행 결속 디렉터리 파일, DB 없음",
 	"request-approvals":                 "실행 중 승인 대기: 실행 중 엔진만 응답(저장 승인은 saved-request-approvals가 덮음)",
+	"access-policy":                     "후보 정책 확인: 실행 중 준비 서비스만 응답(저장 역할 시험은 해당 회차를 부를 수 없음)",
 	"decision":                          "실행 중 승인 결정: 실행 중 엔진만 응답(후보 결정은 /decision이 덮음)",
 	"stop":                              "실행 중 승인 멈춤: 실행 중 엔진만 응답",
 	"/api/exploration/activity/stream":  "실행 중 활동 스트림: 실행 중 엔진만 응답(저장 활동은 /api/exploration/activity가 덮음)",

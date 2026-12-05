@@ -936,3 +936,7 @@ func pathPatternMatches(pattern, template string) bool {
 	}
 	return true
 }
+
+// PathPatternMatches는 linkCandidates와 같은 규칙으로 후보 경로 틀이 조회 틀과 맞는지다. 사용자 선택형 후속 검토가 실행 전에 그
+// 후보가 선언 종류 하나와 맞는지 미리 보는 데 쓴다(맞지 않으면 후속 실행을 열지 않는다).
+func PathPatternMatches(pattern, template string) bool { return pathPatternMatches(pattern, template) }

@@ -170,15 +170,6 @@ func digestProductFollowupInput(v any) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
 // planRemediationFollowup is invoked only over the private ProductControl IPC.
 // A repeated call returns the stored plan; it never changes the approval scope
 // and never sends HTTP to the target.
