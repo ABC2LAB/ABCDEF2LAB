@@ -342,6 +342,10 @@ Don't duplicate and don't pad; but while the goal is unmet and there are uncover
 
 func plannerSystem(ctx context.Context, goal, dataDir, workDir string) string {
 	body := renderSystem(ctx, "planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+	if isE2HTTPPlanning(ctx) {
+		// 진단 Planner만: 본문(기본 또는 DB에 고친 본문)의 Hard floor에 승인·정책·예산 막힘 예외를 덧붙인다(planner_round_input.go).
+		body += e2HTTPPlannerSystemZeroIntentRule
+	}
 	return body + artifactSpec(workDir) + langDirective(resolveOutputLang(ctx))
 }
 

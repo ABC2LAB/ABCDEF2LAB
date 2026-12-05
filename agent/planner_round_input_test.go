@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -71,5 +73,45 @@ func TestE2HTTPPlannerRoundRuleNarrowsZeroIntents(t *testing.T) {
 				t.Fatal("planner input contains Korean text")
 			}
 		}
+	}
+}
+
+// 진단 Planner의 system 입력은 원본 본문(기본 또는 운영자가 고친 본문)의 Hard floor 뒤에 막힘 예외 꼬리말을 코드로 붙인다.
+// 고친 본문을 써도 꼬리말이 남고, 비진단 Planner의 system 입력은 바뀌지 않는다(#1138 이동찬 P2).
+func TestPlannerSystemCarriesZeroIntentExceptionOnlyForDiagnosis(t *testing.T) {
+	plain := plannerSystem(context.Background(), "owned goal", "/data", "/work")
+	if strings.Contains(plain, e2HTTPPlannerSystemZeroIntentRule) || !strings.Contains(plain, "**Hard floor (highest priority)**") {
+		t.Fatal("non-diagnosis planner system changed")
+	}
+	diag := plannerSystem(WithE2HTTPPlanning(context.Background()), "owned goal", "/data", "/work")
+	floor, tail := strings.Index(diag, "**Hard floor (highest priority)**"), strings.Index(diag, e2HTTPPlannerSystemZeroIntentRule)
+	if floor < 0 || tail < floor {
+		t.Fatalf("diagnosis planner system lacks the exception after the hard floor (floor=%d tail=%d)", floor, tail)
+	}
+	// 본문에 렌더 시각(초 단위)이 들어가므로 두 번 렌더한 시각은 지우고 비교한다.
+	stamp := regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \S+`)
+	if stamp.ReplaceAllString(strings.Replace(diag, e2HTTPPlannerSystemZeroIntentRule, "", 1), "") != stamp.ReplaceAllString(plain, "") {
+		t.Fatal("diagnosis planner system differs from the original beyond the attached exception")
+	}
+	edited := WithRuntimeHooks(WithE2HTTPPlanning(context.Background()), RuntimeHooks{PromptOverride: func(key string) (string, bool) {
+		if key == "planner" {
+			return "Operator-edited planner body. Hard floor: never stop with zero intents.", true
+		}
+		return "", false
+	}})
+	if got := plannerSystem(edited, "owned goal", "/data", "/work"); !strings.HasPrefix(got, "Operator-edited planner body.") || !strings.Contains(got, e2HTTPPlannerSystemZeroIntentRule) {
+		t.Fatal("edited planner prompt lost the diagnosis zero-intent exception")
+	}
+}
+
+// 진단 라운드 user 입력의 굵은 Hard floor 문장 자체가 막힘 (c)를 예외로 둔다. 멈춘 심장박동 머리말도 같은 예외만 연다.
+func TestE2HTTPPlannerRoundHardFloorNamesBlockException(t *testing.T) {
+	start := strings.Index(e2HTTPPlannerRoundRule, "**Hard floor:")
+	end := strings.Index(e2HTTPPlannerRoundRule[start+2:], "**")
+	if start < 0 || end < 0 {
+		t.Fatal("bold hard floor not found")
+	}
+	if bold := e2HTTPPlannerRoundRule[start : start+2+end]; !strings.Contains(bold, "the approval, policy, or budget block (c) below does not apply") {
+		t.Fatalf("bold hard floor has no block exception: %q", bold)
 	}
 }
