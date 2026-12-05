@@ -16,13 +16,13 @@ type crawlMemoryStore struct {
 	records map[string]diagnosisflow.Record
 }
 
-func (m *crawlMemoryStore) Create(_ context.Context, r diagnosisflow.Record) error {
+func (m *crawlMemoryStore) Create(_ context.Context, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.records[r.Snapshot.JobID] = r
 	return nil
 }
-func (m *crawlMemoryStore) Save(_ context.Context, _ uint64, r diagnosisflow.Record) error {
+func (m *crawlMemoryStore) Save(_ context.Context, _ uint64, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.records[r.Snapshot.JobID] = r

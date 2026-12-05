@@ -46,6 +46,8 @@ type OpenRouterCallResult struct {
 	HasRetryAfter                                                 bool
 	ReservedInputTokens, ReservedOutputTokens, ReservedCostMicros int64
 	InputTokens, OutputTokens, CostMicros                         int64
+	// CacheReadInputTokens는 InputTokens 가운데 제공자가 캐시에서 읽었다고 보고한 입력이다(usage.prompt_tokens_details.cached_tokens).
+	CacheReadInputTokens int64
 }
 
 type openRouterCallKey struct{}
@@ -152,12 +154,12 @@ func (c *OpenRouterCall) timedOut() {
 	c.result.TimedOut = true
 }
 
-func (c *OpenRouterCall) succeeded(input, output, cost int64) {
+func (c *OpenRouterCall) succeeded(input, cached, output, cost int64) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.result.Succeeded = true
-	c.result.InputTokens, c.result.OutputTokens, c.result.CostMicros = input, output, cost
+	c.result.InputTokens, c.result.OutputTokens, c.result.CostMicros, c.result.CacheReadInputTokens = input, output, cost, cached
 }
