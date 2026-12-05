@@ -7,18 +7,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/responseevidence"
 )
 
 // E3FunctionReadInput은 사용자 선택형 BFLA 후속 검토(D1)의 기능 조회 GET 하나다(계약 docs/contracts/selected-access-review.md §5).
 // 관리자(privileged)·일반 사용자(unprivileged) 문맥은 그 계정의 현재 C14 세션 하나만 붙이고, 세션 없음(anonymous) 문맥은 아무
-// 세션도 붙이지 않는다. 경로는 목적 규칙의 정확한 경로 하나이고 질의·본문이 없다.
+// 세션도 붙이지 않는다. 경로와 쿼리는 목적 규칙의 정확한 요청 하나이고 본문은 없다.
 type E3FunctionReadInput struct {
 	Binding      e3contract.RunBinding
 	Role         e3contract.Role
@@ -53,7 +58,7 @@ func (e *Execution) SendE3FunctionRead(ctx context.Context, in E3FunctionReadInp
 		e.cfg.Scope.PolicyRef == in.Binding.E2PolicyRef && bytes.Equal(e.marker, marker) && !e.stopped && !e.auditFailed
 	var origin string
 	for _, rule := range e.rules {
-		if rule.Purpose == PurposeE3FunctionRead && rule.PathPrefix == in.Spec.Path && rule.methods["GET"] {
+		if rule.Purpose == PurposeE3FunctionRead && rule.PathPrefix == in.Spec.Path && rule.ExactQuery == in.Spec.Query && rule.methods["GET"] {
 			origin = rule.origin.Scheme + "://" + rule.authority
 			break
 		}
@@ -92,9 +97,20 @@ func (e *Execution) SendE3FunctionRead(ctx context.Context, in E3FunctionReadInp
 			}
 		}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+in.Spec.Path, nil)
-	if err != nil || e3contract.ContainsMarker([]byte(request.URL.String()), in.Marker) {
+	target := origin + in.Spec.Path
+	if in.Spec.Query != "" {
+		target += "?" + in.Spec.Query
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil || e3contract.ContainsMarker([]byte(request.URL.String()), in.Marker) || request.URL.RawQuery != in.Spec.Query {
 		return Event{}, ErrConfig
+	}
+	// 쿼리가 있는 기능(R4)은 응답 데이터가 요청 쿼리 값을 되돌린 것인지 본다(반사면 데이터 근거로 쓰지 않는다).
+	var queryValues []string
+	if values, err := url.ParseQuery(in.Spec.Query); err == nil {
+		for _, v := range values {
+			queryValues = append(queryValues, v...)
+		}
 	}
 	call, err := e.beginCall(ctx, 0, ProgramE3FunctionRead, "", false)
 	if err != nil {
@@ -105,7 +121,7 @@ func (e *Execution) SendE3FunctionRead(ctx context.Context, in E3FunctionReadInp
 			GenerationRef: in.Binding.GenerationRef, InstanceRef: in.Binding.InstanceRef, Policy: in.Binding.Policy}},
 		session: session, marker: bytes.Clone(marker), digestKey: bytes.Clone(in.DigestKey), timeout: in.Timeout,
 		accounts: in.Accounts, runRef: in.Binding.RunRef, label: in.AccountLabel, accountRef: ref,
-		dataPath: in.Spec.DataPath, anonymous: anonymous}
+		dataPath: in.Spec.DataPath, anonymous: anonymous, queryValues: queryValues}
 	defer clear(metadata.marker)
 	defer clear(metadata.digestKey)
 	requestCtx, cancel := context.WithTimeout(ctx, in.Timeout)
@@ -130,6 +146,14 @@ func (c *e3ProgramCall) inspectFunctionRead(response *http.Response, body []byte
 		}
 		return
 	}
+	// 원본 후보와 같이 완전한 JSON 구조만 비교한다. 실행 응답이 중복 키나 2xx 오류 봉투로 바뀌면 JSON 디코더가 고른
+	// 마지막 값 하나를 관리자 데이터로 간주하지 않는다.
+	shape := responseevidence.Extract(responseevidence.Response{Received: true, Complete: true, StatusCode: response.StatusCode,
+		Method: http.MethodGet, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"),
+		Header: response.Header, Body: body}, responseevidence.DefaultLimits(), nil)
+	if shape.State != responseevidence.StateComplete || shape.JSON == nil || shape.JSON.ErrorShape || shape.JSON.DuplicateKeys {
+		return
+	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var root any
@@ -146,7 +170,8 @@ func (c *e3ProgramCall) inspectFunctionRead(response *http.Response, body []byte
 			return
 		}
 	}
-	if !nonEmptyJSON(data) {
+	// 공통 성공 표시만 있는 객체·배열, bool, 요청 쿼리의 반사 값은 데이터 근거가 아니다.
+	if !functionDataEvidence(data, c.queryValues, c.dataPath) {
 		return
 	}
 	canonical, err := json.Marshal(data)
@@ -173,4 +198,85 @@ func nonEmptyJSON(v any) bool {
 		return len(x) > 0
 	}
 	return true
+}
+
+// functionDataEvidence는 위치의 실제 값 안에 비교할 데이터가 있는지 본다. 성공 여부만 담은 JSON 객체도 nonEmptyJSON은
+// 참이므로, 공통 상태 칸과 반사 값만 남은 경우에는 digest를 만들지 않는다.
+func functionDataEvidence(v any, queryValues []string, path string) bool {
+	if !nonEmptyJSON(v) {
+		return false
+	}
+	if path != "." {
+		path = path[strings.LastIndex(path, ".")+1:]
+	}
+	switch value := v.(type) {
+	case bool:
+		return false
+	case string:
+		return !functionCommonStatusField(path) && !functionCommonSuccessValue(value) && !functionDataReflected(value, queryValues)
+	case json.Number:
+		return !functionCommonStatusField(path) && !functionDataReflected(value, queryValues)
+	case []any:
+		for _, item := range value {
+			if functionDataEvidence(item, queryValues, "") {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range value {
+			if !functionCommonStatusField(key) && functionDataEvidence(item, queryValues, key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func functionCommonStatusField(field string) bool {
+	switch strings.ToLower(field) {
+	case "success", "ok", "status", "message", "code":
+		return true
+	}
+	return false
+}
+
+func functionCommonSuccessValue(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(value, "<html") || strings.HasPrefix(value, "<!doctype html") {
+		return true
+	}
+	switch value {
+	case "ok", "success", "true":
+		return true
+	}
+	return false
+}
+
+// functionDataReflected는 데이터 위치의 스칼라 값(문자열·숫자)이 요청 쿼리 값과 같은지다. 같으면 서버가 요청 값을 되돌린 것일 수
+// 있어 관리자 전용 데이터 근거로 쓰지 않는다. 숫자는 표기가 달라도(1 · 1.0 · 1e0) 같은 값이면 같다고 본다(e3JSONPath는 숫자를
+// 표기 그대로 문자열로 돌려준다).
+func functionDataReflected(data any, queryValues []string) bool {
+	var text string
+	switch v := data.(type) {
+	case string:
+		text = v
+	case json.Number:
+		text = string(v)
+	default:
+		return false
+	}
+	number, numberErr := strconv.ParseFloat(text, 64)
+	for _, q := range queryValues {
+		if q == "" {
+			continue
+		}
+		if q == text {
+			return true
+		}
+		if other, err := strconv.ParseFloat(q, 64); (numberErr == nil && err == nil ||
+			errors.Is(numberErr, strconv.ErrRange) && errors.Is(err, strconv.ErrRange)) && other == number {
+			return true
+		}
+	}
+	return false
 }

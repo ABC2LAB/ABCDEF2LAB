@@ -294,7 +294,9 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     );
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
     await waitFor(() =>
-      expect(within(box.getByRole("group", { name: "계정 A" })).getByText("역할이 칸과 다름")).toBeInTheDocument(),
+      expect(
+        within(box.getByRole("group", { name: "계정 A" })).getByText("저장된 역할이 이 자리와 다름"),
+      ).toBeInTheDocument(),
     );
     fireEvent.click(box.getByRole("button", { name: "저장" }));
     expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
@@ -458,7 +460,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       />,
     );
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
-    expect(await box.findByText("이전 역할이 칸과 다름")).toBeInTheDocument();
+    expect(await box.findByText("이전 역할이 이 자리와 다름")).toBeInTheDocument();
     fireEvent.click(box.getByRole("button", { name: "저장" }));
     expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
     expect(calls.every((c) => c.startsWith("GET"))).toBe(true);

@@ -113,7 +113,7 @@ export function accessClassText(c: AccessClass): string {
     label = c.directObjectReference
       ? "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"
       : "BOLA(객체 수준 권한 위반)";
-  if (c.source === "program") return `${label} — 후속 검토가 실제로 비교한 종류`;
+  if (c.source === "program") return `${label} — 재현 검증이 실제로 비교한 종류`;
   // 최초 후보 표기(미검증)는 '위반'을 단정하지 않는다(#1074 리뷰)
   return `${label.replace("권한 위반)", "권한 위반 의심)")} — 최초 후보 표기(미검증)`;
 }
@@ -347,7 +347,7 @@ export async function requestVerification(
 /** 후속 검토 판정 요약(프로그램 E③) — 모델 판정 딱지와 다른 글 */
 export const ACCESS_REVIEW_VERDICT_TEXT: Readonly<Record<string, string>> = {
   confirmed: "확정 · 프로그램(E③)",
-  negative: "정상 허용 · 프로그램(E③)",
+  negative: "정책상 허용 · 프로그램(E③)",
   insufficient: "판단 불가 · 근거 부족",
 };
 /** 업무 질문 답(질문 번호는 1부터) */
@@ -468,7 +468,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   e3_access_denied: "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
   e3_undecidable: "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
   e3_not_run: "확정 단계가 돌지 못함(조건 · 계정 · 대상 상태)",
-  e3_candidate_unlinked: "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
+  e3_candidate_unlinked: "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
   execution_failed: "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
   execution_interrupted: "후속 실행이 끊김(자동으로 다시 보내지 않음)",
   reset_confirmation_missing: "지난 확정 단계 쓰기의 초기화 확인이 필요해 시작하지 않음",

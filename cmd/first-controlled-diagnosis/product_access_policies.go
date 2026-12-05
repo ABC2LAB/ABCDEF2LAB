@@ -93,7 +93,11 @@ type productAccessPolicy struct {
 	Note   string `json:"note,omitempty"`
 	// ReadOnly는 운영자가 이 기능이 데이터·설정을 바꾸지 않는 조회라고 진술했는지다(기능 수준만, 사용자 결정 D1). 메서드 이름으로
 	// 추정하지 않는다. 거짓이면 칸이 빠져 기존 판의 정본 바이트·digest가 그대로다.
-	ReadOnly   bool                   `json:"read_only,omitempty"`
+	ReadOnly bool `json:"read_only,omitempty"`
+	// DataPath는 운영자가 이 기능의 관리자 전용 보호 데이터라고 확인한 응답 JSON 위치다(기능 수준만, R4). 원본 후보의 응답 구조
+	// 근거에 있는 위치만 받고(정책 저장 때 대조), 후속 비교 전에 이 판 digest로 동결된다. 비우면 본문 전체(.)를 비교한다(기존
+	// 동작). 비우면 칸이 빠져 기존 판의 정본 바이트·digest가 그대로다.
+	DataPath   string                 `json:"data_path,omitempty"`
 	Structured accessPolicyStructured `json:"structured"`
 	StatedBy   string                 `json:"stated_by"`
 	StatedAt   time.Time              `json:"stated_at"`
@@ -157,7 +161,7 @@ func (r *productTargetRegistry) replayAccessPolicy(p productAccessPolicy) error 
 	if !ok || p.Version != accessPolicyVersion || !accessPolicyID.MatchString(p.ID) || p.StatedBy != rec.Principal || p.StatedAt.IsZero() ||
 		p.TargetRevision < 1 || p.TargetRevision > rec.Target.Revision || !validAccessPolicyScope(p.accessPolicyScope) ||
 		!accessPolicyChoices[p.Kind][p.Choice] || !validAccessPolicyNote(p.Note) || p.Structured != accessPolicyStructuredOf(p.Kind, p.Choice) ||
-		p.ReadOnly && p.Kind != accessPolicyFunction || !accessPolicyTask.MatchString(p.Source.TaskID) || p.Source.CandidateID <= 0 || !urlDigestValid(p.Source.EvidenceDigest) ||
+		p.ReadOnly && p.Kind != accessPolicyFunction || p.DataPath != "" && (p.Kind != accessPolicyFunction || !validFunctionDataPath(p.DataPath)) || !accessPolicyTask.MatchString(p.Source.TaskID) || p.Source.CandidateID <= 0 || !urlDigestValid(p.Source.EvidenceDigest) ||
 		!accessPolicyCall.MatchString(p.Source.CallRef) {
 		return errPreparation
 	}
@@ -208,6 +212,7 @@ type accessPolicyInput struct {
 	Choice     string
 	Note       string
 	ReadOnly   bool
+	DataPath   string
 	Supersedes string
 	Source     accessPolicySource
 }
@@ -241,12 +246,13 @@ func (r *productTargetRegistry) putAccessPolicy(principal, targetID string, in a
 		return productAccessPolicy{}, errors.New("target_not_approved")
 	}
 	if !validAccessPolicyScope(in.Scope) || !accessPolicyChoices[in.Scope.Kind][in.Choice] || !validAccessPolicyNote(in.Note) ||
-		in.ReadOnly && in.Scope.Kind != accessPolicyFunction {
+		in.ReadOnly && in.Scope.Kind != accessPolicyFunction ||
+		in.DataPath != "" && (in.Scope.Kind != accessPolicyFunction || !validFunctionDataPath(in.DataPath)) {
 		return productAccessPolicy{}, errors.New("invalid_access_policy")
 	}
 	current, has := r.accessPolicies[targetID].current(rec.Target.Revision, in.Scope)
 	switch {
-	case has && current.Choice == in.Choice && current.Note == in.Note && current.ReadOnly == in.ReadOnly:
+	case has && current.Choice == in.Choice && current.Note == in.Note && current.ReadOnly == in.ReadOnly && current.DataPath == in.DataPath:
 		return current, nil
 	case has && in.Supersedes != current.ID:
 		return productAccessPolicy{}, errAccessPolicyConflict
@@ -254,7 +260,7 @@ func (r *productTargetRegistry) putAccessPolicy(principal, targetID string, in a
 		return productAccessPolicy{}, errAccessPolicyConflict
 	}
 	p := productAccessPolicy{Version: accessPolicyVersion, ID: "ap-" + productRandom(16), TargetID: targetID, TargetRevision: rec.Target.Revision,
-		accessPolicyScope: in.Scope, Choice: in.Choice, Note: in.Note, ReadOnly: in.ReadOnly, Structured: accessPolicyStructuredOf(in.Scope.Kind, in.Choice),
+		accessPolicyScope: in.Scope, Choice: in.Choice, Note: in.Note, ReadOnly: in.ReadOnly, DataPath: in.DataPath, Structured: accessPolicyStructuredOf(in.Scope.Kind, in.Choice),
 		StatedBy: principal, StatedAt: now, Supersedes: in.Supersedes, Source: in.Source}
 	if p.Digest, err = p.digest(); err != nil {
 		return productAccessPolicy{}, errPreparation
@@ -270,4 +276,13 @@ func (r *productTargetRegistry) putAccessPolicy(principal, targetID string, in a
 		return productAccessPolicy{}, errPreparation
 	}
 	return p, nil
+}
+
+// functionDataPathPattern은 기능 비교 데이터 위치(점으로 이은 JSON 객체 칸 경로)다. 배열 원소 경로([])는 받지 않는다(E² 위치 읽기는
+// 객체 칸만 따라간다).
+var functionDataPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+// validFunctionDataPath는 정책 저널에 남길 수 있는 기능 데이터 위치다. 본문 전체(.)는 기본값이라 저장하지 않는다(빈 값).
+func validFunctionDataPath(p string) bool {
+	return p != "." && functionDataPathPattern.MatchString(p) && !strings.Contains(p, "..") && !strings.HasSuffix(p, ".")
 }

@@ -370,6 +370,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     policy: null,
     verificationReady: false,
     missing: ["policy_unresolved" as const],
+    dataPaths: [] as string[],
     ...over,
   });
   const review = (state: string, over: Record<string, unknown> = {}) =>
@@ -379,12 +380,17 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       ...over,
     });
 
-  it("후보 종류 조회가 실패하면 검증 방법을 임의로 골라 보내지 않는다", async () => {
-    vi.mocked(getCandidateAccessPolicy).mockRejectedValue(new ApiError(503, "unavailable"));
+  it("후보 종류 조회가 실패하면 검증 방법을 임의로 골라 보내지 않고, [후보 종류 다시 읽기]로 다시 읽어 열린다(#1064 리뷰 P3)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockRejectedValueOnce(new ApiError(503, "unavailable"));
     serve(page());
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByText("후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.")).toBeInTheDocument();
+    expect(await screen.findByText(/^후보 종류를 확인하지 못했어요/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    fireEvent.click(screen.getByRole("button", { name: "후보 종류 다시 읽기" }));
+    expect(await screen.findByRole("button", { name: "이 후보 재현 검증" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "후보 종류 다시 읽기" })).toBeNull();
     expect(calls().some((c) => c[1] === "POST")).toBe(false);
   });
 
@@ -458,9 +464,22 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       serve(page([row]), page([row]));
       const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
       const region = await screen.findByRole("region", { name: "선택 검증" });
+      // 같은 시험 안에서 앞 상태가 보낸 취소 POST는 이번 상태의 첫 클릭 판정에 포함하지 않는다.
+      const callStart = calls().length;
+      const currentCalls = () => calls().slice(callStart);
       fireEvent.click(await within(region).findByRole("button", { name: "검증 취소" }));
-      await waitFor(() => expect(calls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(true));
-      const post = calls().findIndex((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"));
+      if (st === "running") {
+        // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다 — 첫 클릭만으로는 보내지 않는다(#1079 리뷰 참고)
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(false);
+        fireEvent.click(within(region).getByRole("button", { name: "그만두기" }));
+        expect(within(region).getByRole("button", { name: "검증 취소" })).toBeInTheDocument();
+        fireEvent.click(within(region).getByRole("button", { name: "검증 취소" }));
+        fireEvent.click(within(region).getByRole("button", { name: "취소 확정" }));
+      }
+      await waitFor(() =>
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(true),
+      );
+      const post = calls().findIndex((c, i) => i >= callStart && c[1] === "POST" && String(c[0]).endsWith("/cancel"));
       expect(calls()[post][0]).toBe(`/api/product/tasks/42/candidates/7/verifications/${row.id}/cancel`);
       // e3/v1 에는 계획 판본이 없다(빈 본문)
       expect(bodyOf(post)).toEqual({});
@@ -516,7 +535,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
     expect(
       within(card()).getByText(
-        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류",
+        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
       ),
     ).toBeInTheDocument();
   });

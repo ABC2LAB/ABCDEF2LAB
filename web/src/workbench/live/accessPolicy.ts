@@ -32,6 +32,8 @@ export type AccessPolicyMissing =
   | "target_not_approved"
   // 기능 수준(BFLA) 읽기 전용 수직 비교(사용자 결정 D1, 계약 selected-access-review §5) 대기 사유
   | "function_not_read_only"
+  // 정책 답의 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조에 없음(R4)
+  | "function_data_path_unobserved"
   | "policy_not_admin_only"
   | "admin_account_missing"
   | "function_path_unsupported";
@@ -57,6 +59,8 @@ export type AccessPolicy = {
   statedAt: string;
   supersedes: string | null;
   reused: boolean;
+  /** 운영자가 확인한 관리자 전용 데이터 위치(기능 수준, R4). 빈 값이면 응답 본문 전체를 비교 */
+  dataPath: string;
 };
 export type CandidateAccessPolicy = {
   candidateId: number;
@@ -67,24 +71,26 @@ export type CandidateAccessPolicy = {
   policy: AccessPolicy | null;
   verificationReady: boolean;
   missing: AccessPolicyMissing[];
+  /** 기능 수준 후보의 관리자 전용 데이터 위치 후보(R4, 원본 응답 구조에서 서버가 고름, 값 없음) */
+  dataPaths: string[];
 };
 
 /** 선택지(계약 §3). 서버가 종류별로 같은 목록을 검사한다 */
 export const ACCESS_POLICY_CHOICES: Record<AccessPolicyKind, ReadonlyArray<readonly [string, string]>> = {
   object: [
-    ["owner_only", "소유자만 볼 수 있습니다"],
-    ["same_org", "같은 조직의 사용자도 볼 수 있습니다"],
-    ["delegated", "지정된 관리자 또는 위임받은 사용자도 볼 수 있습니다"],
-    ["public", "누구나 볼 수 있는 정보입니다"],
-    ["other", "다른 정책이 적용됩니다"],
+    ["owner_only", "소유자만 볼 수 있어요"],
+    ["same_org", "같은 조직의 사용자도 볼 수 있어요"],
+    ["delegated", "지정된 관리자 또는 위임받은 사용자도 볼 수 있어요"],
+    ["public", "누구나 볼 수 있는 정보예요"],
+    ["other", "다른 정책이 적용돼요"],
     ["unknown", "잘 모르겠어요"],
   ],
   function: [
-    ["admin_only", "관리자만 사용할 수 있습니다"],
-    ["role_specific", "특정 역할의 일반 사용자도 사용할 수 있습니다"],
-    ["any_authenticated", "로그인한 모든 사용자가 사용할 수 있습니다"],
-    ["public", "누구나 사용할 수 있습니다"],
-    ["other", "다른 정책이 적용됩니다"],
+    ["admin_only", "관리자만 사용할 수 있어요"],
+    ["role_specific", "특정 역할의 일반 회원도 사용할 수 있어요"],
+    ["any_authenticated", "로그인한 모든 사용자가 사용할 수 있어요"],
+    ["public", "누구나 사용할 수 있어요"],
+    ["other", "다른 정책이 적용돼요"],
     ["unknown", "잘 모르겠어요"],
   ],
 };
@@ -98,18 +104,21 @@ export function accessPolicyQuestion(kind: AccessPolicyKind, o: AccessPolicyObse
 export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   policy_unresolved: "정책이 확인되지 않았거나 범위가 정해지지 않음",
   account_role_unconfirmed: "요청 계정의 역할이 확인되지 않음",
-  followup_review_not_available: "근거 기반 확정 검토가 아직 연결되지 않음",
+  followup_review_not_available: "원본 관찰이 없어 재현 검증을 할 수 없음",
   policy_not_owner_only: "확인한 정책이 '소유자만'이 아니라 수평 확정 대상이 아님",
-  policy_conflict: "확인한 정책과 확정 선언의 공유 규칙이 다름",
-  declaration_missing: "이 대상에 유효한 확정 선언이 없음",
-  declaration_type_unmatched: "후보 경로와 맞는 확정 선언 종류가 하나로 정해지지 않음",
+  policy_conflict: "확인한 정책과 정책 선언의 공유 규칙이 다름",
+  declaration_missing: "이 대상에 유효한 정책 선언이 없음",
+  declaration_type_unmatched: "후보 경로와 맞는 정책 선언 종류가 하나로 정해지지 않음",
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
   function_not_read_only: "이 기능이 조회 전용인지 확인되지 않음(조회 전용 기능만 비교함)",
+  function_data_path_unobserved:
+    "확인한 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조에 없음(위치를 다시 골라 주세요)",
   policy_not_admin_only: "확인한 정책이 '관리자만'이 아니라 권한 비교 대상이 아님",
   admin_account_missing: "관리자로 등록된 시험 계정이 없음",
-  function_path_unsupported: "조회(GET) 기능 하나로 정해지지 않는 경로라 비교할 수 없음",
+  function_path_unsupported:
+    "조회(GET) 기능 하나로 정해지지 않는 요청이라 비교할 수 없음(쿼리 원문이 기록되지 않았거나 표준 모양이 아닌 경우 포함)",
 };
 
 export class AccessPolicyShapeError extends Error {}
@@ -137,6 +146,7 @@ const MISSING: readonly AccessPolicyMissing[] = [
   "write_consent_missing",
   "target_not_approved",
   "function_not_read_only",
+  "function_data_path_unobserved",
   "policy_not_admin_only",
   "admin_account_missing",
   "function_path_unsupported",
@@ -209,6 +219,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     "policy",
     "verification_ready",
     "missing",
+    "data_paths",
   ];
   if (!obj(raw) || !keysWithin(raw, keys) || raw.format !== ACCESS_POLICY_FORMAT) return fail("envelope");
   if (typeof raw.candidate_id !== "number" || !Number.isSafeInteger(raw.candidate_id) || raw.candidate_id <= 0)
@@ -236,6 +247,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
       "stated_at",
       "supersedes",
       "reused",
+      "data_path",
     ];
     if (!obj(p) || !keysWithin(p, pk) || kind === null) return fail("policy");
     const choice = text(p.choice, 32);
@@ -245,6 +257,12 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     if (typeof p.reused !== "boolean") return fail("reused");
     // 조회 전용 진술은 기능 수준 정책에만 있다(서버는 거짓이면 칸을 뺀다)
     if (p.read_only !== undefined && (p.read_only !== true || kind !== "function")) return fail("read_only");
+    // 관리자 전용 데이터 위치(R4)도 기능 수준 정책에만 있다
+    if (
+      p.data_path !== undefined &&
+      (kind !== "function" || typeof p.data_path !== "string" || !validDataPath(p.data_path))
+    )
+      return fail("data_path");
     const expected = STRUCTURED[kind][choice];
     if (!obj(p.structured)) return fail("structured");
     const structured = p.structured;
@@ -265,20 +283,29 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
       statedAt: text(p.stated_at, 64),
       supersedes: p.supersedes === undefined ? null : text(p.supersedes, 64),
       reused: p.reused === true,
+      dataPath: typeof p.data_path === "string" ? p.data_path : "",
     };
   }
   if ((status === "policy_available" || status === "policy_unknown") !== (policy !== null))
     return fail("policy_presence");
   const observed = observation(raw.observation);
-  // 준비 완료는 수평(소유자만 객체) 또는 수직(관리자만 · 조회 전용 기능, 가변 조각 없는 정확한 경로)일 때만이다
+  // 준비 완료는 수평(소유자만 객체) 또는 수직(관리자만 · 조회 전용 기능)일 때만이다. 기능은 관찰한 구체 경로 그대로 비교한다(R4)
   const readyPolicy =
-    kind === "object"
-      ? policy?.choice === "owner_only"
-      : policy?.choice === "admin_only" && policy.readOnly && observed?.path === observed?.template;
+    kind === "object" ? policy?.choice === "owner_only" : policy?.choice === "admin_only" && policy.readOnly;
+  // 관리자 전용 데이터 위치 후보(R4): 기능 수준 후보에만, 원본 응답 구조에서 서버가 고른 JSON 객체 칸 경로
+  const dataPaths = raw.data_paths ?? [];
+  if (
+    !Array.isArray(dataPaths) ||
+    dataPaths.length > 64 ||
+    (dataPaths.length > 0 && kind !== "function") ||
+    !dataPaths.every((d) => typeof d === "string" && validDataPath(d))
+  )
+    return fail("data_paths");
   if (
     raw.verification_ready &&
     (status !== "policy_available" ||
       !readyPolicy ||
+      (kind === "function" && !!policy?.dataPath && !dataPaths.includes(policy.dataPath)) ||
       observed?.method !== "GET" ||
       !observed.template ||
       raw.missing.some((m) => m !== "account_role_unconfirmed"))
@@ -293,8 +320,14 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     policy,
     verificationReady: raw.verification_ready,
     missing: [...(raw.missing as AccessPolicyMissing[])],
+    dataPaths: [...(dataPaths as string[])],
   };
 }
+
+/** 관리자 전용 데이터 위치 모양(서버 validFunctionDataPath 와 같음: 점으로 이은 객체 칸, 배열 · 자리표시 없음) */
+const DATA_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const validDataPath = (value: string): boolean =>
+  value !== "." && DATA_PATH.test(value) && !value.includes("..") && !value.endsWith(".");
 
 const DECIMAL = /^[1-9][0-9]*$/;
 const path = (task: string, candidate: number) => {
@@ -313,11 +346,19 @@ export async function getCandidateAccessPolicy(task: string, candidate: number):
 export async function answerCandidateAccessPolicy(
   task: string,
   candidate: number,
-  answer: { evidenceDigest: string; choice: string; note?: string; readOnly?: boolean; supersedes?: string | null },
+  answer: {
+    evidenceDigest: string;
+    choice: string;
+    note?: string;
+    readOnly?: boolean;
+    dataPath?: string;
+    supersedes?: string | null;
+  },
 ): Promise<CandidateAccessPolicy> {
   const body: Record<string, string | boolean> = { evidence_digest: answer.evidenceDigest, choice: answer.choice };
   if (answer.note) body.note = answer.note;
   if (answer.readOnly) body.read_only = true;
+  if (answer.dataPath) body.data_path = answer.dataPath;
   if (answer.supersedes) body.supersedes = answer.supersedes;
   return parseCandidateAccessPolicy(
     await apiFetch<unknown>(path(task, candidate), { method: "POST", body: JSON.stringify(body), redirect: "error" }),
@@ -325,9 +366,9 @@ export async function answerCandidateAccessPolicy(
 }
 
 export const ACCESS_POLICY_FAILURE_TEXT: Record<string, string> = {
-  access_policy_conflict: "다른 사람이 먼저 정책을 바꿨습니다. 다시 읽은 뒤 답하세요.",
-  candidate_evidence_changed: "후보 근거가 바뀌었습니다. 다시 읽은 뒤 답하세요.",
-  access_policy_not_applicable: "이 후보는 정책을 정할 관찰 범위가 없습니다.",
-  target_not_approved: "대상 승인이 바뀌어 정책을 저장할 수 없습니다.",
-  invalid_access_policy: "답 형식이 맞지 않습니다.",
+  access_policy_conflict: "다른 사람이 먼저 정책을 바꿨어요. 다시 읽은 뒤 답해 주세요.",
+  candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 답해 주세요.",
+  access_policy_not_applicable: "이 후보는 정책을 정할 관찰 범위가 없어요.",
+  target_not_approved: "대상 승인이 바뀌어 정책을 저장할 수 없어요.",
+  invalid_access_policy: "답 형식이 맞지 않아요.",
 };

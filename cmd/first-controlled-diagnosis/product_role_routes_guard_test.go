@@ -57,7 +57,7 @@ var productRouteExclusions = map[string]string{
 	"/api/product/targets/resolve":           "대상 주소 찾기: 준비 서비스 IPC만, DB 없음",
 	"accounts":                               "대상 시험 계정: 준비 서비스 IPC만, DB 없음",
 	"credential":                             "대상 시험 계정 자격: 준비 서비스 IPC만, DB 없음",
-	"role":                                   "대상 시험 계정 역할: 준비 서비스 IPC만, DB 없음",
+	"role":                                   "대상 시험 계정 역할 진술: 준비 서비스 IPC만, DB 없음",
 	"declaration":                            "대상 정책 선언: 준비 서비스 IPC만, DB 없음",
 	"login":                                  "대상 로그인 방식: 준비 서비스 IPC만, DB 없음",
 	"reset-confirmation":                     "대상 리셋 확인: 준비 서비스 IPC만, DB 없음",

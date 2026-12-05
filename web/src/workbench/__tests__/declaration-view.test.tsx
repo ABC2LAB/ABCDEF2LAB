@@ -480,7 +480,7 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     await pick("t1");
     await screen.findByText(/아직 선언이 없습니다/);
     expect(screen.getByRole("heading", { name: "시험 객체 생성" })).toBeInTheDocument();
-    type("자원 종류 1 소유자 칸", "owner.id");
+    type("자원 종류 1 소유자 ID 칸", "owner.id");
     expect(screen.getByRole("heading", { name: "시험 객체 생성 (읽기 비교만이면 비워 두세요)" })).toBeInTheDocument();
   });
 

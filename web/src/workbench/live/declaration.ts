@@ -408,19 +408,19 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
   if (ownerPath !== "") {
     // 소유자 칸이 소유자 전용 필드와 겹치면 소유자 일치만으로 데이터 일치가 된다(서버 Validate read.owner_path와 같음).
     if (!isFieldPath(ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, ownerPath)))
-      bad("read.ownerPath", "소유자 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 · 아래 칸이면 안 됩니다.");
+      bad("read.ownerPath", "소유자 ID 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 · 아래 칸이면 안 됩니다.");
   }
   // 배열 원소 선택 칸(서버 Validate read.item_path · read.item_id_field와 같음)
   const itemPath = t.read.itemPath ?? "";
   const itemId = t.read.itemIdField ?? "";
   if ((itemPath === "") !== (itemId === "") || (itemPath !== "" && ownerPath === ""))
-    bad("read.itemPath", "배열 위치와 원소 ID 칸은 둘 다 적거나 둘 다 비우고, 소유자 칸이 있을 때만 씁니다.");
+    bad("read.itemPath", "배열 위치와 원소 ID 칸은 둘 다 적거나 둘 다 비우고, 소유자 ID 칸이 있을 때만 씁니다.");
   else if (itemPath !== "" && !isFieldPath(itemPath)) bad("read.itemPath", "배열 위치가 칸 이름 형식 밖입니다.");
   else if (
     itemId !== "" &&
     (!isFieldPath(itemId) || pathsOverlap(itemId, ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, itemId)))
   )
-    bad("read.itemIdField", "원소 ID 칸은 칸 이름 형식이고 소유자 칸 · 소유자 전용 필드와 겹치면 안 됩니다.");
+    bad("read.itemIdField", "원소 ID 칸은 칸 이름 형식이고 소유자 ID 칸 · 소유자 전용 필드와 겹치면 안 됩니다.");
   if (!readOnlyType(t)) validateCreate(t, bad);
   validateRead(t, bad);
 }

@@ -226,7 +226,8 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 		}
 		if !validPath(r.PathPrefix) || r.PathMatch != "" && r.PathMatch != "exact" || r.Purpose != "" && r.PathMatch != "" ||
 			r.StrictHeaders && (r.PathMatch != "exact" || r.Purpose != "" || len(r.Methods) != 1 || r.Methods[0] != "GET" && r.Methods[0] != "HEAD") ||
-			r.ExactQuery != "" && (r.PathMatch != "exact" || len(r.ExactQuery) > 512 || !validExactQuery(r.ExactQuery)) {
+			r.ExactQuery != "" && (r.PathMatch != "exact" && r.Purpose != PurposeE3FunctionRead || r.Purpose != "" && r.Purpose != PurposeE3FunctionRead ||
+				len(r.ExactQuery) > 512 || !validExactQuery(r.ExactQuery)) {
 			return nil, ErrConfig
 		}
 		m := map[string]bool{}
@@ -338,7 +339,9 @@ func validE3RulePath(p string, read bool, idQuery string) bool {
 func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 	prefix := program.PathPrefix
 	// 쿼리 ID 객체 조회(R1)도 표식 조회의 쿼리 ID 규칙처럼 쿼리가 붙은 고정 경로를 접두 규칙이 덮어야 한다.
-	read := program.Purpose == PurposeE3Read || program.Purpose == PurposeE3ObjectRead && program.IDQuery != ""
+	// 쿼리가 있는 기능 조회(R4)도 쿼리가 붙은 고정 경로를 접두 규칙이 덮어야 한다.
+	read := program.Purpose == PurposeE3Read || program.Purpose == PurposeE3ObjectRead && program.IDQuery != "" ||
+		program.Purpose == PurposeE3FunctionRead && program.ExactQuery != ""
 	if read {
 		prefix, _, _ = strings.Cut(prefix, "/{id}")
 		if prefix == "" {
@@ -351,7 +354,7 @@ func e3InWorkerScope(program compiledRule, rules []compiledRule) bool {
 			continue
 		}
 		scope := pathscope.Scope{Path: worker.PathPrefix, Mode: pathscope.Mode(worker.PathMatch)}
-		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "") {
+		if (!read || scope.Mode == pathscope.Prefix) && scope.Allows(prefix, program.IDQuery != "" || program.ExactQuery != "") {
 			return true
 		}
 	}
@@ -1370,6 +1373,9 @@ func (e *Execution) matchPurposeLocked(req *http.Request, purpose string) (compi
 		case r.IDQuery != "":
 			// 조각(#)이 있는 요청은 canonicalAuthority가 이미 거부한다.
 			pathOK = p == r.PathPrefix && matchE3IDQuery(r.IDQuery, req.URL.RawQuery)
+		case r.ExactQuery != "":
+			// 쿼리가 있는 기능 조회(R4)는 규칙의 정준 쿼리 원문 하나와 바이트가 같아야 한다.
+			pathOK = p == r.PathPrefix && req.URL.RawQuery == r.ExactQuery
 		case req.URL.RawQuery != "":
 			pathOK = false
 		case purpose == PurposeE3Read:

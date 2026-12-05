@@ -65,7 +65,7 @@ func TestAccessReviewProjectedOnceAndRendered(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 후속 검토가 실제로 비교한 종류",
+		"BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
 		"확정 · 프로그램(E③)",
 		"소유자만 볼 수 있음 · 확인 ARTEX 2026-12-01T09:00:00Z",
 		"후속 작업 #43에서 새 실행으로 다시 확인",
@@ -114,7 +114,7 @@ func TestAccessReviewNegativeRemainsOneCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, output := range []string{string(html), string(readWord(t, doc)["word/document.xml"])} {
-		if !strings.Contains(output, "정상 허용 · 프로그램(E③)") || !strings.Contains(output, "최초 자동 검증") {
+		if !strings.Contains(output, "정책상 허용 · 프로그램(E③)") || !strings.Contains(output, "최초 자동 검증") {
 			t.Fatal("현재·최초 판정 문구 누락")
 		}
 	}
@@ -200,7 +200,7 @@ func TestAccessReviewFollowupReportPointsAtOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := "이 작업은 원본 작업 #42 candidate-1의 사용자 선택형 후속 검토입니다."
+	text := "이 작업은 원본 작업 #42 candidate-1의 사용자가 고른 재현 검증입니다."
 	if !strings.Contains(string(html), text) || !strings.Contains(string(readWord(t, doc)["word/document.xml"]), text) {
 		t.Fatal("후속 작업 보고서가 원본 후보를 가리키지 않음")
 	}

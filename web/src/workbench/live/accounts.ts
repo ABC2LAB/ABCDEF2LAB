@@ -616,7 +616,7 @@ export async function setAccountRole(targetId: string, label: string, role: Acco
 }
 
 /** 역할 표시 글(화면) */
-export const ACCOUNT_ROLE_TEXT: Record<AccountRole, string> = { member: "일반 사용자", admin: "관리자" };
+export const ACCOUNT_ROLE_TEXT: Record<AccountRole, string> = { member: "일반 회원", admin: "관리자" };
 
 /**
  * 계정·로그인 쓰기 실패 → 한국어 문구. 서버 사유 코드(오류 본문 error)는 값 없는 고정 코드다(product_targets_http.go).
@@ -639,7 +639,7 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   authentication_changed: "로그인 세션이 바뀌었습니다. 다시 로그인한 뒤 시도하세요.",
   invalid_login_response: "서버 응답 형식이 맞지 않아 결과를 확인하지 못했습니다. 목록을 다시 읽으세요.",
   credential_not_cleared: "서버가 자격 철회를 확인하지 못했습니다. 목록을 다시 읽어 '자격 없음'인지 확인하세요.",
-  invalid_account_role: "역할은 일반 사용자 · 관리자 중 하나만 고를 수 있습니다.",
+  invalid_account_role: "역할은 일반 회원 · 관리자 중 하나만 고를 수 있습니다.",
   account_credential_required: "역할은 자격(아이디 · 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
   role_not_confirmed: "서버가 역할 저장을 확인하지 못했습니다. 목록을 다시 읽어 역할 표시를 확인하세요.",
   credential_not_confirmed:

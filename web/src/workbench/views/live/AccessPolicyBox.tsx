@@ -32,11 +32,11 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   policy_available: "정책 확인됨",
 };
 
-const ROLE_TEXT = { member: "일반 사용자", admin: "관리자" } as const;
+const ROLE_TEXT = { member: "일반 회원", admin: "관리자" } as const;
 
 /** 관찰을 실은 세션 한 줄: 계정(역할) · 세션 없음 · 귀속 불명(섞임 · 미확인 세션). 모델 주장이 아니라 E② 귀속이다 */
 function sessionText(o: NonNullable<CandidateAccessPolicy["observation"]>): string {
-  if (!o.accountLabel) return o.authContext === "none" ? "세션 없음" : "계정 귀속 불명";
+  if (!o.accountLabel) return o.authContext === "none" ? "비로그인" : "계정 귀속 불명";
   let role = "역할 미지정";
   if (o.roleReconfirmRequired) role = "역할 다시 확인 필요";
   else if (o.accountRole) role = ROLE_TEXT[o.accountRole];
@@ -52,18 +52,27 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [readOnly, setReadOnly] = useState(false);
+  // 관리자 전용 데이터 위치(R4): 원본 응답 구조에서 서버가 고른 후보 중 하나, 빈 값이면 본문 전체 비교
+  const [dataPath, setDataPath] = useState("");
   const [changing, setChanging] = useState(false);
+  // 읽기 실패 뒤 다시 읽기(#1064 이경준 리뷰 P3)
+  const [readTry, setReadTry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readTry 는 다시 읽기 트리거
   useEffect(() => {
     if (!candidate) return;
     let live = true;
     setError("");
     setChanging(false);
     setReadOnly(false);
+    setDataPath("");
     getCandidateAccessPolicy(task, candidate)
       .then((view) => {
         if (live) {
           setGot({ key, view, failed: false });
           setReadOnly(view.policy?.readOnly ?? false);
+          setDataPath(
+            view.policy?.dataPath && view.dataPaths.includes(view.policy.dataPath) ? view.policy.dataPath : "",
+          );
         }
       })
       .catch((e: unknown) => {
@@ -75,12 +84,17 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     return () => {
       live = false;
     };
-  }, [task, candidate, key]);
+  }, [task, candidate, key, readTry]);
   if (!candidate || got?.key !== key) return null;
   if (got.failed)
     return (
       <Isec>
-        <p className={s.help}>권한 정책 확인 상태를 읽지 못했습니다.</p>
+        <p className={s.help}>
+          권한 정책 확인 상태를 읽지 못했어요.{" "}
+          <button className={cx(s.btn, s.sm)} type="button" onClick={() => setReadTry((n) => n + 1)}>
+            다시 읽기
+          </button>
+        </p>
       </Isec>
     );
   const v = got.view;
@@ -93,7 +107,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     (v.status === "policy_needed" ||
       v.status === "policy_unknown" ||
       changing ||
-      v.missing.includes("function_not_read_only")) &&
+      v.missing.includes("function_not_read_only") ||
+      v.missing.includes("function_data_path_unobserved")) &&
     o &&
     o.template;
 
@@ -106,6 +121,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       choice,
       note: note.trim() || undefined,
       readOnly: kind === "function" && readOnly,
+      dataPath: kind === "function" && dataPath ? dataPath : undefined,
       supersedes: v.policy?.id.startsWith("ap-") ? v.policy.id : null,
     })
       .then((next) => {
@@ -113,10 +129,11 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
         setChanging(false);
         setNote("");
         setReadOnly(next.policy?.readOnly ?? false);
+        setDataPath(next.policy?.dataPath && next.dataPaths.includes(next.policy.dataPath) ? next.policy.dataPath : "");
       })
       .catch((e: unknown) => {
         const code = e instanceof Error ? e.message : "";
-        setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "정책을 저장하지 못했습니다. 다시 읽은 뒤 시도하세요.");
+        setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "정책을 저장하지 못했어요. 다시 읽은 뒤 시도해 주세요.");
       })
       .finally(() => setBusy(false));
   }
@@ -140,7 +157,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                   {sessionText(o)}
                 </>
               ) : (
-                "원본 관찰을 찾지 못했습니다(정책 범위를 정할 수 없어 검토 필요로 둡니다)."
+                "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
               )}
             </dd>
           </div>
@@ -150,6 +167,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
               <dd>
                 {chosen}
                 {v.policy?.readOnly ? " · 조회 전용 기능으로 확인" : ""}
+                {v.policy?.dataPath ? ` · 비교 위치 ${v.policy.dataPath}` : ""}
                 {v.policy?.reused ? " (이전에 확인한 같은 범위의 정책을 다시 씀)" : ""}
                 {v.policy?.note ? ` — ${v.policy.note}` : ""}
               </dd>
@@ -186,6 +204,29 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     <span>이 기능은 조회만 해요(데이터 · 설정을 바꾸지 않아요)</span>
                   </label>
                 ) : null}
+                {kind === "function" && v.dataPaths.length ? (
+                  // R4: 관리자 전용 보호 데이터 위치는 실제 관찰 응답 구조에서 고르고, 재현 전에 정책과 함께 동결한다
+                  <select
+                    className={s.inp}
+                    aria-label="관리자 전용 데이터 위치"
+                    value={dataPath}
+                    disabled={busy}
+                    onChange={(ev) => setDataPath(ev.target.value)}
+                  >
+                    <option value="">
+                      응답 본문 전체(시각 · 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
+                    </option>
+                    {v.dataPaths.map((d) => (
+                      <option key={d} value={d}>{`관리자 전용 데이터 위치: ${d}`}</option>
+                    ))}
+                  </select>
+                ) : null}
+                {kind === "function" ? (
+                  // 체크 · 위치는 정책 답과 함께 저장된다 — 바꾸기만 하고 기다리지 않게(#1071 · #1083 이경준 리뷰 참고)
+                  <span className={s.help}>
+                    조회 전용 확인 · 데이터 위치를 바꾼 뒤 위 정책 답을 다시 눌러야 저장돼요.
+                  </span>
+                ) : null}
                 <input
                   className={s.inp}
                   type="text"
@@ -200,7 +241,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           ) : null}
           {v.missing.length ? (
             <div>
-              <dt>확정 검토 전 남은 것</dt>
+              <dt>재현 검증 전 남은 것</dt>
               <dd>{v.missing.map((m) => ACCESS_POLICY_MISSING_TEXT[m]).join(" · ")}</dd>
             </div>
           ) : null}
@@ -210,7 +251,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
             정책 바꾸기
           </button>
         ) : null}
-        <p className={s.help}>정책 답은 요청을 보내지 않고 취약점을 확정하지도 않습니다.</p>
+        <p className={s.help}>정책 답은 요청을 보내지 않고 취약점을 확정하지도 않아요.</p>
         {error ? (
           <p className={s.err} role="alert">
             {error}

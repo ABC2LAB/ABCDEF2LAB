@@ -370,13 +370,13 @@ function TypeEditor({
             />
           </Field>
           <Field
-            label="응답 속 소유자 칸 (선택)"
+            label="응답 속 소유자 ID 칸 (선택)"
             issues={f("read.ownerPath")}
             help="조회 응답에서 그 객체 소유자의 사용자 식별자가 있는 칸(신원 확인 응답과 같은 값). 적으면 생성 칸을 비우고 기존 객체를 조회만 해서 비교할 수 있어요."
           >
             <input
               className={cx(s.inp, s.mono, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 소유자 칸`}
+              aria-label={`자원 종류 ${index + 1} 소유자 ID 칸`}
               value={t.read.ownerPath ?? ""}
               onChange={(e) => setRead({ ownerPath: e.target.value })}
               placeholder="UserId"
@@ -520,7 +520,7 @@ function RolesEditor({
             checked={r.accountsSamePrivilege}
             onChange={(e) => onChange({ ...r, accountsSamePrivilege: e.target.checked })}
           />
-          <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 사용자, 관리자 아님)</span>
+          <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 회원, 관리자 아님)</span>
         </label>
       </Field>
       <p className={s.help} data-role-readiness={roleReadiness(roles)}>

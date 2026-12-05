@@ -70,6 +70,8 @@ type e3ProgramCall struct {
 	ownerOnlyFields []string
 	// 배열 응답 객체 조회(R1)만: 배열 위치와 원소 ID 칸(요청 ID와 같은 원소 하나를 고른다).
 	itemPath, itemIDField string
+	// 쿼리가 있는 기능 조회(R4)만: 요청 쿼리 값(데이터 반사 배제용).
+	queryValues []string
 }
 
 var e3SubjectPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
