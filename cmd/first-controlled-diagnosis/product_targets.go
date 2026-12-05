@@ -88,6 +88,9 @@ type productTargetRegistry struct {
 	// declarationJournal은 대상 정책 선언 저널이다(product_declarations.go). declarations는 대상별 마지막 선언이다.
 	declarationJournal productContactJournal
 	declarations       map[string]*productDeclarationState
+	// accessPolicyJournal은 후보별 접근통제 정책 확인 저널이다(product_access_policies.go). accessPolicies는 대상별 정책 판들이다.
+	accessPolicyJournal productContactJournal
+	accessPolicies      map[string]*accessPolicyState
 	// resets는 대상별 마지막 확정 단계 쓰기와 리셋 확인이다(선언 저널의 confirmation_writes·reset_confirmed 줄).
 	resets map[string]*productResetState
 	// resetJobs는 대상마다 쓰기 기록을 남긴 회차다(한 회차는 쓰기 기록 줄 하나만).
@@ -199,6 +202,12 @@ func newProductTargetRegistry(dir string, p productTargetPolicy, check func() er
 		_ = errors.Join(journal.Close(), contacts.Close(), accountJournal.Close())
 		return nil, err
 	}
+	// 접근통제 정책 확인 저널(계약 access-policy-confirmation §4). 아래 부모 동기화 한 번에 선언 디렉터리와 함께 엔트리가 저장된다.
+	accessPolicyDir := filepath.Join(dir, "access-policies")
+	if err := os.Mkdir(accessPolicyDir, 0700); err != nil && !os.IsExist(err) {
+		_ = errors.Join(journal.Close(), contacts.Close(), accountJournal.Close())
+		return nil, err
+	}
 	// 첫 선언 전에 선언 디렉터리의 부모 엔트리도 동기 저장한다. 저널 Append는 파일과 declarations/만 동기화하므로, 기존
 	// 설치에서 디렉터리를 새로 만든 직후 전원이 끊기면 성공으로 응답한 선언과 감사 기록이 함께 사라질 수 있다.
 	if err := productSyncDirectory(dir); err != nil {
@@ -210,8 +219,14 @@ func newProductTargetRegistry(dir string, p productTargetPolicy, check func() er
 		_ = errors.Join(journal.Close(), contacts.Close(), accountJournal.Close())
 		return nil, err
 	}
+	accessPolicyJournal, accessPolicyEvents, err := diagnosisprep.OpenProtectedJournal(accessPolicyDir)
+	if err != nil {
+		_ = errors.Join(journal.Close(), contacts.Close(), accountJournal.Close(), declarationJournal.Close())
+		return nil, err
+	}
 	r := &productTargetRegistry{policy: p, policyCheck: check, journal: journal, contacts: contacts, accountJournal: accountJournal, accountDir: accountDir, accounts: map[string]map[string]*productAccountState{}, logins: map[string]diagnosisprep.TargetLogin{},
 		declarationJournal: declarationJournal, declarations: map[string]*productDeclarationState{}, resets: map[string]*productResetState{},
+		accessPolicyJournal: accessPolicyJournal, accessPolicies: map[string]*accessPolicyState{},
 		resetJobs: map[string]map[string]bool{},
 		records:   map[string]productTargetRecord{}, approvals: map[string]productTargetRecord{}, resolver: resolver, roots: roots, now: func() time.Time { return time.Now().UTC() }}
 	r.lookupTXT = resolver.LookupTXT
@@ -239,6 +254,14 @@ func newProductTargetRegistry(dir string, p productTargetPolicy, check func() er
 	for _, event := range declarationEvents {
 		var e productDeclarationEvent
 		if decodeLaunchJSON(event, &e) != nil || r.replayDeclaration(e) != nil {
+			_ = r.Close()
+			return nil, errPreparation
+		}
+	}
+	// 정책 확인 저널도 대상 저널 뒤에 읽는다(정책 줄은 있는 대상·판만 가리킬 수 있다).
+	for _, event := range accessPolicyEvents {
+		var p productAccessPolicy
+		if decodeLaunchJSON(event, &p) != nil || r.replayAccessPolicy(p) != nil {
 			_ = r.Close()
 			return nil, errPreparation
 		}
@@ -286,7 +309,8 @@ func (r *productTargetRegistry) replay(next productTargetRecord) error {
 	return nil
 }
 func (r *productTargetRegistry) check() error {
-	if r.policyCheck() != nil || r.journal.Check() != nil || r.contacts.Check() != nil || r.accountJournal.Check() != nil {
+	if r.policyCheck() != nil || r.journal.Check() != nil || r.contacts.Check() != nil || r.accountJournal.Check() != nil ||
+		r.accessPolicyJournal.Check() != nil {
 		return errPreparation
 	}
 	return nil
@@ -302,7 +326,7 @@ func (r *productTargetRegistry) append(next productTargetRecord) error {
 	return r.replay(next)
 }
 func (r *productTargetRegistry) Close() error {
-	return errors.Join(r.journal.Close(), r.contacts.Close(), r.accountJournal.Close(), r.declarationJournal.Close())
+	return errors.Join(r.journal.Close(), r.contacts.Close(), r.accountJournal.Close(), r.declarationJournal.Close(), r.accessPolicyJournal.Close())
 }
 func (r *productTargetRegistry) register(principal string, s diagnosisprep.TargetRegistration) (diagnosisprep.ProductTarget, error) {
 	if principal != "ARTEX" {
@@ -733,4 +757,18 @@ func (r *productTargetRegistry) checkDestinations(origin string, addresses []str
 		}
 	}
 	return nil
+}
+
+// approvedRecord는 지금 승인·유효한 대상 기록의 사본이다(후속 검토 준비 조건). 철회·만료·없음이면 거짓이다.
+func (r *productTargetRegistry) approvedRecord(principal, id string) (productTargetRecord, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.check() != nil {
+		return productTargetRecord{}, false
+	}
+	rec, ok := r.records[id]
+	if !ok || rec.Principal != principal || rec.Target.State != "approved" || !r.now().Before(rec.Target.ExpiresAt) {
+		return productTargetRecord{}, false
+	}
+	return productTargetCopy(rec), true
 }

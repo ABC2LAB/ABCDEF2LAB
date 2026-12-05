@@ -25,7 +25,7 @@ import { confirmationPlanOf } from "../../live/confirmationPlan";
 import { getDeclaration } from "../../live/declaration";
 import s from "../../workbench.module.css";
 import { LoginMethodTag } from "./LoginMethodTag";
-import { pairLabels, QuickTestAccount } from "./QuickTestAccount";
+import { pairLabels, QuickTestAccount, thirdLabel } from "./QuickTestAccount";
 
 /**
  * 한 대상의 계정 관리. target 이 바뀌면 다시 읽고 입력 상태를 비운다. 쓰기(등록 · 자격)가
@@ -165,9 +165,10 @@ export function AccountManager({
       .finally(() => setBusy(false));
   }
 
-  // A · B 두 계정(자격은 위 로그인 상자에서 넣는다). 목록 줄의 자격 입력은 그 밖의 계정에만 둔다
+  // A · B · C 세 줄(자격 · 역할은 위 로그인 상자에서 넣는다). 목록 줄의 자격 입력은 그 밖의 계정에만 둔다
   const [labelA, labelB] = pairLabels(accounts, ownerLabel, crossLabel);
-  const others = accounts ? accounts.filter((a) => a.ref !== labelA && a.ref !== labelB) : null;
+  const labelC = thirdLabel(accounts, labelA, labelB);
+  const others = accounts ? accounts.filter((a) => a.ref !== labelA && a.ref !== labelB && a.ref !== labelC) : null;
   return (
     <>
       {pair ? (

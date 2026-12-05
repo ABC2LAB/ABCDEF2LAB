@@ -36,10 +36,10 @@ func TestProductAttemptPatternsWritesObservedRows(t *testing.T) {
 		{id("3"), "/api/{id}", E2AttemptPatternRow{PathWithheld: E2PathWithheldInvalid}},
 	}
 	for _, c := range cases {
-		observe(e2proxy.Receipt{AttemptID: c.attempt}, c.escaped)
+		observe(e2proxy.Receipt{AttemptID: c.attempt}, e2proxy.AttemptObservation{EscapedPath: c.escaped})
 	}
-	observe(e2proxy.Receipt{AttemptID: id("c")}, "")
-	observe(e2proxy.Receipt{}, "/api/orders/43")
+	observe(e2proxy.Receipt{AttemptID: id("c")}, e2proxy.AttemptObservation{EscapedPath: ""})
+	observe(e2proxy.Receipt{}, e2proxy.AttemptObservation{EscapedPath: "/api/orders/43"})
 	path := filepath.Join(dir, E2AttemptPatternsFile)
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestProductAttemptPatternsWritesObservedRows(t *testing.T) {
 	}
 	// 보호 값 판단이 없으면 원문을 싣지 않는다.
 	none := t.TempDir()
-	productAttemptPatterns(none, nil)(e2proxy.Receipt{AttemptID: id("a")}, "/api/users/123")
+	productAttemptPatterns(none, nil)(e2proxy.Receipt{AttemptID: id("a")}, e2proxy.AttemptObservation{EscapedPath: "/api/users/123"})
 	if data, _ := os.ReadFile(filepath.Join(none, E2AttemptPatternsFile)); strings.Contains(string(data), "/api/users/123") || !strings.Contains(string(data), `"path_withheld":"protected"`) {
 		t.Fatalf("row without protected check: %q", data)
 	}
@@ -71,7 +71,7 @@ func TestProductAttemptPatternsWritesObservedRows(t *testing.T) {
 	if err := os.WriteFile(target, nil, 0o600); err != nil || os.Symlink(target, filepath.Join(linked, E2AttemptPatternsFile)) != nil {
 		t.Fatal("fixture")
 	}
-	productAttemptPatterns(linked, func(string) bool { return false })(e2proxy.Receipt{AttemptID: id("a")}, "/x")
+	productAttemptPatterns(linked, func(string) bool { return false })(e2proxy.Receipt{AttemptID: id("a")}, e2proxy.AttemptObservation{EscapedPath: "/x"})
 	if data, _ := os.ReadFile(target); len(data) != 0 {
 		t.Fatal("pattern written through a symlink")
 	}
@@ -94,7 +94,7 @@ func TestProductAttemptPatternsWritesObservedRows(t *testing.T) {
 			if err := setup.make(unsafePath); err != nil {
 				t.Fatal(err)
 			}
-			productAttemptPatterns(unsafeDir, func(string) bool { return false })(e2proxy.Receipt{AttemptID: id("a")}, "/x")
+			productAttemptPatterns(unsafeDir, func(string) bool { return false })(e2proxy.Receipt{AttemptID: id("a")}, e2proxy.AttemptObservation{EscapedPath: "/x"})
 			if data, err := os.ReadFile(unsafePath); err != nil || len(data) != 0 {
 				t.Fatal("unsafe preexisting file was appended")
 			}
