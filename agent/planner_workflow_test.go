@@ -57,4 +57,14 @@ func TestPlannerWorkflowPathsRemainUserData(t *testing.T) {
 	if !userFound {
 		t.Fatal("target data absent from user input")
 	}
+	// 실제 Plan 경로가 진단 라운드 입력을 쓴다: 변화 없는 깨움 + 의도 없는 새 작업이라 멈춘 심장박동 머리말과 진단 바닥 규칙이다
+	// (docs/loop-restore-decision.md §4 의도 0개 규칙).
+	stalledRound := false
+	for _, m := range probe.request.Messages {
+		text := m.Text()
+		stalledRound = stalledRound || m.Role == llm.RoleUser && strings.HasPrefix(text, e2HTTPPlannerStalledLead) && strings.Contains(text, e2HTTPPlannerRoundRule)
+	}
+	if !stalledRound {
+		t.Fatal("diagnosis planner round input lacks the stalled lead and the narrowed zero-intent rule")
+	}
 }
