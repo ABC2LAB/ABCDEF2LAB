@@ -321,7 +321,7 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 		state.LastSequence, state.LastDigest = seq, digest
 		c.record.Snapshot.Counts.ExplorationRequests++
 		c.record.Snapshot.Counts.InvalidPaths++
-		return 0, c.saveLocked(ctx, false, EventExplorationObservedSkipped, o.Method, "", o.Status)
+		return 0, c.saveRefLocked(ctx, false, EventExplorationObservedSkipped, o.Method, "", o.Status, eventRef{session: b.SessionRef, seq: seq})
 	}
 	if !c.allowedPath(o.Method, path) {
 		return 0, ErrExplorationObservation
@@ -353,7 +353,7 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 		accepted = 1
 	}
 	c.record.Snapshot.Counts.ExplorationRequests++
-	return accepted, c.saveLocked(ctx, false, "exploration_observed", o.Method, path, o.Status)
+	return accepted, c.saveRefLocked(ctx, false, "exploration_observed", o.Method, path, o.Status, eventRef{session: b.SessionRef, seq: seq})
 }
 
 // unrepresentableObservedPath는 경계가 보낸 경로가 흐름 표기(canonicalPath)로 담기지 않는 까닭이 표기 차이(Go 표준 경로

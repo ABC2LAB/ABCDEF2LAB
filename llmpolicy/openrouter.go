@@ -103,12 +103,15 @@ type OpenRouterPolicy struct {
 	priceFetch OpenRouterEndpointsFetcher
 }
 type OpenRouterUsage struct {
-	Requests             int64  `json:"requests"`
-	Errors               int64  `json:"errors"`
-	ReservedInputTokens  int64  `json:"reserved_input_tokens"`
-	ReservedOutputTokens int64  `json:"reserved_output_tokens"`
-	ReservedCostMicros   int64  `json:"reserved_cost_usd_micros"`
-	InputTokens          int64  `json:"input_tokens"`
+	Requests             int64 `json:"requests"`
+	Errors               int64 `json:"errors"`
+	ReservedInputTokens  int64 `json:"reserved_input_tokens"`
+	ReservedOutputTokens int64 `json:"reserved_output_tokens"`
+	ReservedCostMicros   int64 `json:"reserved_cost_usd_micros"`
+	InputTokens          int64 `json:"input_tokens"`
+	// CacheReadInputTokens는 InputTokens 가운데 제공자가 캐시에서 읽었다고 보고한 입력이다. 승인 장부와 입력 토큰 상한은
+	// 이것을 뺀 입력만 센다(2026-12-04, 캐시 읽기는 비용 상한이 실제 청구액으로 따로 막는다). 0이면 칸을 싣지 않는다.
+	CacheReadInputTokens int64  `json:"cache_read_input_tokens,omitempty"`
 	OutputTokens         int64  `json:"output_tokens"`
 	CostMicros           int64  `json:"cost_usd_micros"`
 	LatencyMillis        int64  `json:"latency_ms"`

@@ -454,9 +454,11 @@ func TestURLValueAccountRefsThroughExecution(t *testing.T) {
 		o := &observations[i]
 		o.AttemptRef, o.RequestURLDigest, o.RequestPathDigest, o.RequestQueryDigest, o.RequestHeaderDigest, o.RequestAccountRef = "", "", "", "", "", ""
 		o.URLValueAccountRefs, o.ObservedAt = nil, time.Time{}
+		// 요청 대상 원문(경로·질의)은 표시 전용 RequestTarget에 남는다(대상 값 가림 폐기). 그 칸을 빼고 본다.
+		o.RequestTarget = ""
 	}
 	encoded, _ := json.Marshal(observations)
-	// 경로는 기존 RequestPath 칸에 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 관찰에 들어가지 않는다.
+	// 경로는 기존 RequestPath 칸에도 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 다른 관찰 칸에 들어가지 않는다.
 	for _, value := range []string{"4417", "tk-5150", "shelf-9", "engine", "synthetic-a", "synthetic-b"} {
 		if strings.Contains(string(encoded), value) {
 			t.Fatalf("value %q entered observations", value)

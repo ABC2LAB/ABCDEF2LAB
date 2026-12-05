@@ -8,7 +8,8 @@ import "net/http"
 // 요청 URL을 만들 수 없던 거부(형식 오류·CONNECT 단계)는 ""다.
 // 평가 전용 경로 투영(진단 요청 반복 차단 수, browser-acceptance.md §6)을 위한 것이고 허용 판단·송신·감사·계수에
 // 영향을 주지 않는다. 오류를 돌려주지 않으며 짧게 끝나야 한다. 이 훅의 경로 원문은 감사 저널·영수증에 넣지 않는다.
-// 진단 HTTPObservation의 별도 RequestPath는 보호값·query·길이 검사를 통과한 송신 시도에만 남긴다.
+// 진단 HTTPObservation의 별도 RequestPath는 보호값·query·길이 검사를 통과한 송신 시도에만 남긴다. 표시 전용 RequestTarget은
+// 질의를 포함해 보내지 않은 시도에도 남기되 같은 보호 검사를 거친다(diagnostic.go).
 type AttemptPathObserver func(r Receipt, escapedPath string)
 
 // AttemptObservation은 제품 화면용 시도 기록 한 건이다(AttemptObserver). 계정 귀속 두 칸은 진단 관찰(HTTPObservation)의

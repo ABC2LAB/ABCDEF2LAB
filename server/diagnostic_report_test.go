@@ -550,7 +550,7 @@ func TestDiagnosticWorkflowReportManyStoredEndpoints(t *testing.T) {
 	for i := 1; i <= endpoints; i++ {
 		snapshot.Endpoints = append(snapshot.Endpoints, diagnosisflow.Endpoint{Method: "GET", Path: fmt.Sprintf("/stored-endpoint-%03d", i)})
 	}
-	if err := (diagnosisflow.Postgres{DB: s.m.pg.DB}).Create(ctx, diagnosisflow.Record{Owner: "ARTEX", Snapshot: snapshot}); err != nil {
+	if err := (diagnosisflow.Postgres{DB: s.m.pg.DB}).Create(ctx, diagnosisflow.Record{Owner: "ARTEX", Snapshot: snapshot}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// 검토 목록에는 업무 규칙 미확인으로 보류된 IDOR 후보 하나만 실린다(TestDiagnosticReportBusinessRuleReview와 같은 조건).

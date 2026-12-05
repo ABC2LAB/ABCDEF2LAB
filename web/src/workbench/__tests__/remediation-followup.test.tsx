@@ -129,6 +129,30 @@ describe("이행점검 파서 · 조회", () => {
     expect(() => parseFollowup(page(undefined, { items: [item({ result: "safe" })] }), "42")).toThrow();
   });
 
+  it("관찰 경로는 E② 요청 대상 원문(질의 포함) 상한 2048자까지 받는다", () => {
+    const target = `/api/search?q=${"a".repeat(2048 - "/api/search?q=".length)}`;
+    const p = parseFollowup(
+      page("77", {
+        current: run("77", {
+          findings: [{ entry_id: "f-1", title: "검색", outcome: "suspected", observations: [obs({ path: target })] }],
+        }),
+      }),
+      "42",
+    );
+    expect(p.current.findings[0].observations[0].path).toBe(target);
+    const over = `${target}a`;
+    expect(() =>
+      parseFollowup(
+        page("77", {
+          current: run("77", {
+            findings: [{ entry_id: "f-1", title: "검색", outcome: "suspected", observations: [obs({ path: over })] }],
+          }),
+        }),
+        "42",
+      ),
+    ).toThrow();
+  });
+
   it("판정 근거: 판정 가능하고 원래 요청과 메서드 · 경로 · 유형이 모두 같은 관찰만(계약)", () => {
     const p = parseFollowup(
       page("50", {

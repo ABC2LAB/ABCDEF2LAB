@@ -162,7 +162,7 @@ type dockerExploreStore struct {
 	record diagnosisflow.Record
 }
 
-func (s *dockerExploreStore) Create(_ context.Context, r diagnosisflow.Record) error {
+func (s *dockerExploreStore) Create(_ context.Context, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.record.Snapshot.Revision != 0 {
@@ -171,7 +171,7 @@ func (s *dockerExploreStore) Create(_ context.Context, r diagnosisflow.Record) e
 	s.record = r
 	return nil
 }
-func (s *dockerExploreStore) Save(_ context.Context, v uint64, r diagnosisflow.Record) error {
+func (s *dockerExploreStore) Save(_ context.Context, v uint64, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.record.Snapshot.Revision != v {
