@@ -34,7 +34,26 @@ func (b *urlPreparationRuntime) issue(l *urlLoadedProfile, jobID string, actual 
 	if len(sourceDigest) == 1 {
 		digest = sourceDigest[0]
 	}
-	return b.issueForPurpose(l, jobID, actual, false, digest)
+	return b.issueForPurpose(l, jobID, actual, issueInitial, digest, nil)
+}
+
+// issueAccessReview는 운영자가 고른 접근통제 후보 하나의 후속 E③ 검토 실행 권위를 발급한다(계약 selected-access-review §4·§5).
+// 최초 회차와 달리 지금 대상 판의 유효 선언을 동결하고 E③ 목적 규칙·몫을 싣는다. 선언이 없으면 발급하지 않는다. 기능 수준 후보
+// (BFLA D1)는 수평 생성·조회 규칙 대신 신원·고른 기능 GET 규칙만 싣는다.
+func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, plan *accessReviewPlan) (launchConfig, error) {
+	if l == nil || l.productTarget == nil || l.productRegistry == nil || l.productConnection == nil || l.policy.Workflow != nil || plan == nil {
+		return launchConfig{}, errPreparation
+	}
+	if _, active := l.productRegistry.activeDeclaration(*l.productTarget); !active {
+		return launchConfig{}, errPreparation
+	}
+	if plan.kind == accessPolicyFunction {
+		return b.issueForPurpose(l, jobID, actual, issueFunctionReviewRun, "", plan)
+	}
+	if plan.object.Ref != "" {
+		return b.issueForPurpose(l, jobID, actual, issueObjectReviewRun, "", plan)
+	}
+	return b.issueForPurpose(l, jobID, actual, issueAccessReviewRun, "", nil)
 }
 
 // issueSelectedCandidate mints a fresh E② authority for an approved non-IDOR
@@ -79,10 +98,31 @@ func (b *urlPreparationRuntime) issueSelectedCandidate(l *urlLoadedProfile, jobI
 	if ordinary < 1 || ordinary > 3 || (l.policy.Auth == nil && loginRules != 0) || (l.policy.Auth != nil && loginRules != 1) {
 		return launchConfig{}, errPreparation
 	}
-	return b.issueForPurpose(l, jobID, actual, true, "")
+	return b.issueForPurpose(l, jobID, actual, issueSelectedCandidate, "", nil)
 }
 
-func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, selectedCandidate bool, sourceDigest string) (launchConfig, error) {
+// issuePurpose는 실행 권위 발급의 목적이다(계약 selected-access-review §1). 최초 회차는 E③ 확정을 하지 않고, 운영자가 고른 후보의
+// 후속 검토만 E③ 선언을 동결한다.
+type issuePurpose int
+
+const (
+	issueInitial issuePurpose = iota
+	issueSelectedCandidate
+	issueAccessReviewRun
+	// issueFunctionReviewRun은 기능 수준 후보의 읽기 전용 수직 비교(BFLA D1) 후속 실행이다. 선언은 신원 경로 때문에 동결한다.
+	issueFunctionReviewRun
+	// issueObjectReviewRun은 객체 수준 후보의 읽기 기반 수평 확정(R1) 후속 실행이다. 표식 생성·쓰기 규칙 없이 신원·고른 객체 GET만 싣는다.
+	issueObjectReviewRun
+	// issueRemediationFollowupRun은 별도 이행점검 실행이다. E③ 선언 동결·확정 몫은 열지 않는다.
+	issueRemediationFollowupRun
+)
+
+// reviewPurpose는 선언을 동결하는 후속 검토 발급인지다.
+func (p issuePurpose) reviewPurpose() bool {
+	return p == issueAccessReviewRun || p == issueFunctionReviewRun || p == issueObjectReviewRun
+}
+
+func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, purpose issuePurpose, sourceDigest string, function *accessReviewPlan) (launchConfig, error) {
 	c := l.launch
 	if l.productTarget != nil && (l.productConnection == nil || l.productConnection.jobID != jobID) {
 		return c, errPreparation
@@ -120,7 +160,7 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 	policy.BudgetRef = "budget-" + jobID
 	policy.PolicyRef = "policy-" + jobID
 	policy.StateDir = filepath.Join(runRoot, "state")
-	if !selectedCandidate && b.explorationLoginTracked() {
+	if purpose == issueInitial && b.explorationLoginTracked() {
 		if !urlDigestValid(sourceDigest) {
 			return c, errPreparation
 		}
@@ -132,11 +172,11 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 	if policy.ValidUntil, ok = urlAuthorityUntil(now, l.profile.Budget.DurationSeconds, int64(c.ShutdownTimeoutSeconds), l.profile.ValidUntil); !ok {
 		return c, errPreparation
 	}
-	// E③ 정책 선언 동결(결정 §4.2): 지금 대상 판에 유효한 선언이 있으면 그 정본 바이트와 정책 출처를 회차 디렉터리에
-	// 쓴다. 선언이 없으면 쓰지 않고, 그 회차의 확정 단계는 꺼진다.
+	// E③ 정책 선언 동결(결정 §4.2): 운영자가 고른 후보의 후속 검토 실행만 지금 대상 판의 유효 선언을 동결한다(계약
+	// selected-access-review §1). 최초 회차는 선언이 있어도 동결하지 않아 확정 단계가 요청 0으로 꺼지고, E③ 목적 규칙·몫도 없다.
 	var e3Declaration e3contract.Declaration
 	var e3Declared bool
-	if !selectedCandidate && l.productTarget != nil && l.productRegistry != nil {
+	if purpose.reviewPurpose() && l.productTarget != nil && l.productRegistry != nil {
 		if declaration, active := l.productRegistry.activeDeclaration(*l.productTarget); active {
 			e3Declaration, e3Declared = declaration, true
 			frozen, frozenPolicy, err := freezeDeclaration(declaration, jobID, policy.ValidFrom, policy.ValidUntil,
@@ -159,12 +199,19 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 	}
 	// 목적 규칙은 동결한 선언과 승인 대상에서만 파생한다. 몫은 실행 정책과 권위 digest에 함께 결속한다.
 	e3Types := 0
-	if !selectedCandidate && e3Declared && c.E2HostSocket != "" {
+	if purpose.reviewPurpose() && e3Declared && c.E2HostSocket != "" {
 		// 회차 시작 때 재확인한 pin을 써서 모델 규칙과 E③ 규칙의 연결 주소가 정확히 같다.
 		e3Target := *l.productTarget
 		e3Target.SelectedIP = l.productConnection.IP
 		e3Target.Target.TLSSPKISHA256 = l.productConnection.SPKI
-		policy, e3Types = productE3PolicyRules(policy, e3Target, e3Declaration)
+		switch purpose {
+		case issueFunctionReviewRun:
+			policy, e3Types = productE3FunctionRules(policy, e3Target, e3Declaration, function)
+		case issueObjectReviewRun:
+			policy, e3Types = productE3ObjectRules(policy, e3Target, e3Declaration, function)
+		default:
+			policy, e3Types = productE3PolicyRules(policy, e3Target, e3Declaration)
+		}
 	}
 	policy = withE3ConfirmationShare(policy, l.profile.Budget.DurationSeconds, e3Types)
 	raw, err := json.Marshal(policy)

@@ -474,6 +474,16 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     expect(screen.queryByLabelText("자원 종류 2 이름")).toBeNull();
   });
 
+  it("소유자 칸을 적으면 생성 칸 제목이 읽기 비교만이면 비워 두라고 알린다(#1077 리뷰)", async () => {
+    serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [NONE] });
+    mount();
+    await pick("t1");
+    await screen.findByText(/아직 선언이 없습니다/);
+    expect(screen.getByRole("heading", { name: "시험 객체 생성" })).toBeInTheDocument();
+    type("자원 종류 1 소유자 칸", "owner.id");
+    expect(screen.getByRole("heading", { name: "시험 객체 생성 (읽기 비교만이면 비워 두세요)" })).toBeInTheDocument();
+  });
+
   it("내보내기 · 공유 · 모델로 보내기 버튼은 없다", async () => {
     serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [active(stored())] });
     mount();

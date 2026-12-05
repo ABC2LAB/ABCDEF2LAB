@@ -14,11 +14,11 @@ import (
 // productAttemptPatterns는 E2AttemptPatternsFile에 시도마다 한 줄을 더한다. 관찰 훅은 동시에 불릴 수 있어 자체 잠금을
 // 쓰고, 파일은 링크를 따라가지 않고 0600으로 연다. 실패는 표시만 빠지므로 실행을 막지 않고 서버 로그에 사유만 남긴다.
 // protected는 경로에 보호 값이 있는지 본다(없으면 원문을 싣지 않는다).
-func productAttemptPatterns(stateDir string, protected func(string) bool) e2proxy.AttemptPathObserver {
+func productAttemptPatterns(stateDir string, protected func(string) bool) e2proxy.AttemptObserver {
 	var mu sync.Mutex
 	path := filepath.Join(stateDir, E2AttemptPatternsFile)
-	return func(r e2proxy.Receipt, escaped string) {
-		line, ok := e2AttemptPatternLine(r, escaped, protected)
+	return func(r e2proxy.Receipt, o e2proxy.AttemptObservation) {
+		line, ok := e2AttemptPatternLine(r, o, protected)
 		if !ok {
 			return
 		}
