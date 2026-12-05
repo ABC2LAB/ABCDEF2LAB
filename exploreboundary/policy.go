@@ -62,6 +62,8 @@ const (
 	ReasonLoginVerificationPending = "login_verification_pending"
 	// ReasonLoginPasswordUnregistered는 등록 아이디에 등록 비밀번호가 아닌 값을 실은 로그인이다(판정기 loginattempt).
 	ReasonLoginPasswordUnregistered = "login_password_unregistered"
+	// ReasonLoginEndpointRejections는 같은 계정·아이디의 로그인이 404·405를 상한만큼 받아 막은 로그인이다(판정기 loginattempt).
+	ReasonLoginEndpointRejections = "login_endpoint_rejections_exhausted"
 	// 같은 브라우저 문맥에 다른 등록 계정이 로그인해 있음(계정을 바꾸려면 새 문맥, 팀 합의 2026-11-26 (나)).
 	ReasonBrowserAccountInUse = "browser_account_in_use"
 )
