@@ -77,6 +77,8 @@ export type BusinessAnswer = { question_index: number; question: string; answer:
 export type Verification = {
   id: string;
   method: string;
+  /** 선택 요청 키(같은 키로 다시 보내면 새 이력 없이 서버가 조건을 다시 본다 — 후속 검토 대기 다시 확인) */
+  request_key: string | null;
   requested_at: string | null;
   latest: VerificationEvent;
   analysis: Analysis | null;
@@ -101,6 +103,8 @@ const str = (v: unknown, max = 8192): v is string => typeof v === "string" && v.
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const ID = /^[1-9][0-9]{0,18}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+/** 서버 요청 키 형식(newRequestKey 와 같음) */
+const REQUEST_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$/;
 function invalid(): never {
   throw new ApiError(422, "invalid_contract");
 }
@@ -224,6 +228,7 @@ function verificationOf(v: unknown, candidate: string): Verification {
   return {
     id: v.id,
     method: v.method,
+    request_key: typeof v.request_id === "string" && REQUEST_KEY.test(v.request_id) ? v.request_id : null,
     requested_at: instant(v.requested_at),
     latest: eventOf(v.latest),
     analysis: analysisOf(v.analysis),
@@ -292,15 +297,27 @@ export function newRequestKey(): string {
   return `ui-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** 사용자 선택형 접근통제 후속 검토(프로그램 E③ 확정, 계약 selected-access-review) */
+export const ACCESS_REVIEW_METHOD = "e3/v1";
+export type SelectedMethod = "llm/v1" | typeof ACCESS_REVIEW_METHOD;
+
 /** 후보 선택(검증 요청). 원본 근거 판본(evidence_digest)이 바뀌었으면 서버가 409 candidate_evidence_changed */
 export async function requestVerification(
   task: string,
   candidate: string,
   evidenceDigest: string,
   requestKey: string,
+  method: SelectedMethod = "llm/v1",
 ): Promise<void> {
-  await post(base(task, candidate), { request_id: requestKey, evidence_digest: evidenceDigest, method: "llm/v1" });
+  await post(base(task, candidate), { request_id: requestKey, evidence_digest: evidenceDigest, method });
 }
+
+/** 후속 검토 판정 요약(프로그램 E③) — 모델 판정 딱지와 다른 글 */
+export const ACCESS_REVIEW_VERDICT_TEXT: Readonly<Record<string, string>> = {
+  confirmed: "확정 · 프로그램(E③)",
+  negative: "정상 허용 · 프로그램(E③)",
+  insufficient: "판단 불가 · 근거 부족",
+};
 /** 업무 질문 답(질문 번호는 1부터) */
 export async function answerQuestion(
   task: string,
@@ -413,6 +430,16 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   // 분석 · 계획 · 승인이 이미 있었으므로 '검증하지 않음'이 아니라 승인한 요청을 보내지 않았다는 범위로 쓴다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable: "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
   selected_verification_required: "처음 진단: 검토 필요",
+  e3_confirmed: "프로그램 확정 단계가 소유자 전용 값을 다른 계정에서 확인함",
+  e3_allowed: "프로그램 확정 단계에서 다른 계정 접근이 정상 거부·허용 범위로 확인됨",
+  e3_undecidable: "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
+  e3_not_run: "확정 단계가 돌지 못함(조건 · 계정 · 대상 상태)",
+  e3_candidate_unlinked: "후보가 확정 선언 종류와 이어지지 않아 이 후보 판정이 없음",
+  execution_failed: "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
+  execution_interrupted: "후속 실행이 끊김(자동으로 다시 보내지 않음)",
+  reset_confirmation_missing: "지난 확정 단계 쓰기의 초기화 확인이 필요해 시작하지 않음",
+  previous_markers_present: "지난 확정 단계 시험 객체가 남아 있어 시작하지 않음",
+  reset_state_unavailable: "대상 초기화 상태를 읽지 못해 시작하지 않음",
   independent_observation_missing: "독립된 관찰이 없음",
 };
 /** 동작 실패 코드(오류 본문 {"error": code}) → 사람이 읽는 글 */
@@ -420,6 +447,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_already_pending: "이 후보에 끝나지 않은 검증 요청이 이미 있어요.",
   candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 요청해 주세요.",
   idor_requires_e3: "IDOR 후보는 확정 단계(E③)에서 판정해요.",
+  access_review_not_applicable: "이 후보는 객체 접근통제 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
   selected_verification_method_required: "이 점검은 선택 검증 대상 회차가 아니에요.",
   diagnosis_not_completed: "점검이 정상 종료된 뒤에 검증할 수 있어요.",
   analysis_changed: "모델 분석 판본이 바뀌었어요. 다시 읽어 주세요.",

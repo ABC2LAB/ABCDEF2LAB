@@ -12,10 +12,38 @@ import (
 	"github.com/Autumn-27/artex/oracle"
 )
 
-// Account는 C14 인증 준비가 끝난 시험 계정이다. 서버가 실행 결속에서 채운다.
+// Account는 C14 인증 준비가 끝난 시험 계정이다. 서버가 실행 결속에서 채운다. Role은 결속 때 동결한 운영자 역할
+// 진술(member·admin, 없으면 빈 값)이다(docs/contracts/multi-account-authorization.md §2). 수평 확정은 같은 권한 등급끼리만
+// 하므로, 진술이 관리자이거나 두 진술이 다르면 요청 없이 끈다.
 type Account struct {
 	Label         string
 	Authenticated bool
+	Role          string
+}
+
+// 역할 진술 값이다(diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같은 값). AccountRoleReconfirm은 진술 값이 아니라,
+// 진술한 뒤 자격이 바뀌었거나 결속 뒤 진술이 바뀌어 이 실행의 계정 역할을 믿을 수 없다는 서버 표시다(계약
+// multi-account-authorization §2-1).
+const (
+	AccountRoleMember    = "member"
+	AccountRoleAdmin     = "admin"
+	AccountRoleReconfirm = "reconfirm_required"
+)
+
+// horizontalRolesConflict는 수평 확정(A·B 같은 권한 등급)과 운영자 역할 진술이 어긋나는지다. 관리자 계정을 교차 조회자(B)나
+// 소유자(A)로 쓰면 정상 권한으로 읽은 것을 거짓 CONFIRMED로 낼 수 있다. 진술이 없는 계정은 선언의 같은 등급 확인을 따른다.
+// 재확인 필요(AccountRoleReconfirm)는 진술이 없는 것과 다르다: 예전 진술이 다른 신원에 대한 것이었을 수 있어(예: 일반 사용자로
+// 진술한 라벨의 자격을 관리자로 바꿈) 선언의 같은 등급 확인으로 되돌아가지 않고 끈다.
+func horizontalRolesConflict(owner, cross Account) bool {
+	for _, role := range []string{owner.Role, cross.Role} {
+		if role == AccountRoleReconfirm || role != "" && role != AccountRoleMember && role != AccountRoleAdmin {
+			return true
+		}
+	}
+	if owner.Role == AccountRoleAdmin || cross.Role == AccountRoleAdmin {
+		return true
+	}
+	return owner.Role != "" && cross.Role != "" && owner.Role != cross.Role
 }
 
 // Input은 확정 단계 한 회의 입력이다. 모두 서버가 실행 결속에서 채우고 모델이 쓴 값은 없다.
@@ -185,6 +213,11 @@ func (r *run) run(ctx context.Context) RunResult {
 		return r.result(StatusDisabled, string(DisabledAccountsUnverified))
 	}
 	if !decl.AccountsSamePrivilege {
+		return r.result(StatusDisabled, string(DisabledPrivilegeUnconfirmed))
+	}
+	// 선언의 같은 등급 확인이 있어도 계정 역할 진술이 어긋나면 같은 등급이 확인된 것이 아니다. 사유 어휘는 늘리지 않는다
+	// (화면 사유 목록이 닫혀 있다): accounts_privilege_unconfirmed로 끈다.
+	if horizontalRolesConflict(r.in.Owner, r.in.Cross) {
 		return r.result(StatusDisabled, string(DisabledPrivilegeUnconfirmed))
 	}
 	r.decl = decl
@@ -903,3 +936,7 @@ func pathPatternMatches(pattern, template string) bool {
 	}
 	return true
 }
+
+// PathPatternMatches는 linkCandidates와 같은 규칙으로 후보 경로 틀이 조회 틀과 맞는지다. 사용자 선택형 후속 검토가 실행 전에 그
+// 후보가 선언 종류 하나와 맞는지 미리 보는 데 쓴다(맞지 않으면 후속 실행을 열지 않는다).
+func PathPatternMatches(pattern, template string) bool { return pathPatternMatches(pattern, template) }

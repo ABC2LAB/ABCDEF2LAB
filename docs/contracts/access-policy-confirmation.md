@@ -1,0 +1,118 @@
+# 후보별 접근통제 정책 확인 계약 (access-policy/v1, 초안)
+
+상태: **초안(이동찬 작성, 최민준·이경준 리뷰 요청)**. 접근통제 후보(BOLA·IDOR·BFLA)를 판단하는 데 필요한 **정상 권한 정책만** 운영자에게 묻고,
+답을 대상 단위 정책으로 저장·재사용하는 경계를 정한다. E②(전송 통제)·E③(판정) 규칙, 선택 후보 검증(`selected/llm-v1`)의 업무 답변,
+정책 선언(`e3-product-declaration/v1`)은 바꾸지 않는다. **정책 답변은 송신 승인이 아니고 취약점 확정도 아니다.**
+
+## 1. 왜 따로 두나
+
+- 선택 후보 검증의 `business_answers`는 그 후보의 모델 분석 판본(`analysis_digest`)에 묶인 업무 진술이다. 분석은 운영자가 후보를 고르고
+  모델을 한 번 불러야 생긴다. 지시서 §7은 "후보가 생기면 서버가 필요한 정책이 있는지 보고, 없을 때만 자동으로 '정책 확인 필요'를 보이며,
+  모델 호출·확정 검토 버튼 없이" 묻고, 같은 정책을 다른 후보·다음 회차가 재사용하기를 요구한다. 그래서 분석에 묶이지 않는 대상 단위 정책
+  저장소를 둔다. 기존 `business_answers`는 그대로 두고 정책으로 승격하지 않는다(§8.1 "일반 업무 답변을 검증 없이 E③ 정책 정본으로 승격하지 않음").
+- E③ 정책 선언은 수평 확정의 기술 정보(신원 경로·생성 경로·표식 칸·조회 틀)까지 담은 실행 계약이다. 운영자의 "소유자만 볼 수 있다"는
+  답은 그중 **정책 부분**만 채운다. 이 계약은 정책 부분만 저장하고, E③ 실행 준비 여부는 따로 표시한다(§6).
+
+## 2. 대상 후보와 질문 종류 (결정적)
+
+- 접근통제 후보: `vulnclass`·`verification_claim`·이름(소문자)에 `idor`·`bola`·`object-level`/`object level`·`bfla`·`function-level`/`function level`·
+  `access_control`·`broken_access`·`privilege`·`authorization` 중 하나가 있음. 아니면 `not_access_control`(질문 없음).
+- 종류: `bfla`·`function-level`·`privilege` → **function**(기능 수준), 그 밖 → **object**(객체 수준). 모델 출력 문구로 종류만 고를 뿐
+  정책 답을 짓지 않는다.
+- 범위(scope)는 후보의 **원본 관찰**에서 프로그램이 만든다: 후보 `call_ref` → 같은 회차 저장 관찰(`selected/llm-v1`) → 시도 ID →
+  화면용 시도 기록의 실제 경로 원문(`exact`일 때만). 경로 틀: 경로 조각 가운데 식별자 모양(10진 수, UUID, 16진 8자 이상, 24자 이상 토큰)만
+  `{id}`로 바꾼다. 메서드는 관찰 그대로. 원본 관찰·정확한 경로가 없으면 `observation_unavailable`(질문 대신 '검토 필요'만, 정책 저장 불가).
+- 관찰 문맥: 그 요청을 실은 계정 라벨·결속 역할(재확인 필요 포함)·응답 코드. 화면이 "실제 관찰"로 질문보다 먼저 보인다.
+
+## 3. 질문과 선택지 (프로그램 고정 문구)
+
+- object: "이 `{METHOD} {template}` 객체는 정상적으로 누가 볼 수 있어야 하나요?"
+  `owner_only`(주문 소유자만) · `same_org`(같은 조직 사용자도) · `delegated`(지정 관리자·위임받은 사용자도) · `public`(누구나) · `other`(다른 정책) · `unknown`(잘 모르겠어요)
+- function: "이 `{METHOD} {template}` 기능을 정상적으로 쓸 수 있는 사용자는 누구인가요?"
+  `admin_only` · `role_specific`(특정 역할의 일반 사용자도) · `any_authenticated`(로그인한 모든 사용자) · `public` · `other` · `unknown`
+- 선택 사항 `note`(500자 이하, 운영자 원문, 가리지 않음). 운영자에게 취약점인지 묻지 않는다. LLM은 질문·답을 만들지 않는다(이 판).
+
+## 4. 저장 (대상 단위 저널 `access-policies/`, 준비 서비스)
+
+줄 하나 = 정책 판 하나: `id`, `target_id`, `target_revision`(그때 대상 승인 판), `kind`, `method`, `path_template`, `choice`, `note`,
+`structured`(§5), `stated_by`·`stated_at`, `supersedes`(앞 판 id 또는 빈 값), `source{task, candidate_id, evidence_digest, call_ref}`,
+`digest`(이 칸들 정본 바이트 SHA-256). 원본 질문 문구는 `kind`·`method`·`path_template`로 다시 만들 수 있어 따로 두지 않는다.
+
+- **지금 정책**: 같은 대상·판·종류·메서드·경로 틀의 마지막 판. 대상 판이 바뀌거나(재승인·철회) 승인이 만료되면 무효(질문이 다시 뜬다).
+- **충돌**: 지금 정책과 다른 답을 넣으려면 요청에 `supersedes`(지금 판 id)를 실어야 한다. 없으면 `409 access_policy_conflict`(조용히 덮지 않음).
+  같은 답 재전송은 그대로 200(멱등). 판 이력은 저널에 남는다.
+- **소급 금지**: 정책을 바꿔도 끝난 회차의 동결 정책·판정·보고서는 바꾸지 않는다(이 저장소는 E③ 동결본과 다른 파일이다).
+- `unknown`도 한 판으로 남긴다(누가·언제 모른다고 했는지). 이 판은 정책이 아니므로 재사용해도 질문을 닫지 않는다 — 화면은 '정책 미확인(취약 의심 유지)'.
+
+## 5. 구조화 정책과 판정 연결
+
+| kind·choice | structured | 판정에 쓰는 뜻 |
+|---|---|---|
+| object·owner_only | `expected_access=owner_only, sharing=resolved_none` | 다른 같은 등급 사용자의 조회는 정책 위반 후보(수평 E③ 정책 부분 충족) |
+| object·same_org / delegated | `expected_access=shared_scope, sharing=unresolved` | 조직·위임 범위가 정해지지 않아 확정 불가(§7.3 "범위 확인") — 이 판은 범위를 더 묻지 않고 `unresolved`로 둔다 |
+| object·public | `expected_access=public` | 교차 조회는 정상 — BOLA로 확정하지 않음 |
+| function·admin_only | `member_access=deny, exception=resolved_none` | BFLA 판정기 정책 (a) 입력 |
+| function·any_authenticated / public | `member_access=allow` | 정상 허용 — BFLA 아님 |
+| function·role_specific | `member_access=unknown` | 역할 범위 미정 — 확정 불가 |
+| 모든·other / unknown | `expected_access=unknown` / `member_access=unknown` | 정책 미확인 |
+
+## 6. 후보 상태 (API·화면)
+
+`GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
+`jindo.candidate-access-policy/v1`) → `status`:
+`not_access_control` · `observation_unavailable` · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
+함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
+`verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
+사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
+`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`)이고, 정책·대기 사유가
+없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보는 후속 검토가 아직 없어 늘 `followup_review_not_available`·거짓이다.
+정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
+`POST` 같은 경로 `{"evidence_digest","choice","note"?,"supersedes"?}` → 저장 후 같은 모양. 조회·답변은 대상 송신·모델 호출이 없다.
+`policy_unknown`·`policy_needed`는 E③ `SUSPECTED` 판정 행이 아니다(판정 행은 오라클만 만든다).
+
+## 7. 구현 위치
+
+- 정책 저널·판·충돌·재사용: `cmd/first-controlled-diagnosis/product_access_policies.go`(`putAccessPolicy`·`currentAccessPolicy`·`replayAccessPolicy`,
+  경로 틀 `accessPolicyTemplate`, 종류 `accessPolicyKindOf`).
+- 후보·원본 관찰 읽기: `server.ReadCandidateAccessObservation`(한 읽기 전용 snapshot, 끝난 selected 회차 저장 관찰만).
+- API: `cmd/first-controlled-diagnosis/product_candidate_access_policy.go`, 관리 중계 `server/diagnosis_management_bridge.go`.
+- 화면: `web/src/workbench/live/accessPolicy.ts`(방어 파서), `AccessPolicyBox`(업무 규칙 검토 상자와 같은 모양). 2026-12-01 사용자 확정 UX에 따라
+  상세 화면에 먼저 띄우지 않고, 운영자가 '선택 검증' 칸에서 재현 검증(`e3/v1`)을 고른 뒤 조건 대기 동안에만 그 칸 안에 보인다.
+- 정책 → E③ 후속 확정 검토 연결은 [selected-access-review](selected-access-review.md)(사용자 선택형 e3/v1). 정책 답 뒤 그 후보의 선택 대기 요청이
+  있으면 준비 서비스가 다시 예약한다(선택이 없으면 아무것도 시작하지 않음).
+- 이 판에서 안 한 것: 보고서의 정책 표시, same_org·delegated 범위 칸(P2), 후보 목록의 상태 꼬리표.
+
+## 8. 모델 후보 → E③ 후보 연결 (3단계 첫 조각, 구현)
+
+개발 계획의 미완료 항목 '모델 후보를 확정 단계에 넘기기'를 기존 E③ 계약 안에서 잇는다(새 송신·새 E② 목적 없음).
+
+- 제품 확정 단계(`productE3Confirmation.input`)는 **선언이 동결된 회차에서만** 이 회차 모델 후보 가운데 객체 수준 접근통제 후보(§2 종류
+  `object`)를 `e3contract.Input.Candidates`로 넘긴다. 후보 근거의 E② 관찰 하나(`server.E3CandidateSources`: 메서드·시도 ID)로 같은 회차
+  화면용 시도 기록의 실제 경로 원문을 찾고, §2와 같은 틀 규칙으로 `PathPattern`을 만든다(`{id}`). 경로 원문이 없거나 기능 수준(BFLA)·
+  접근통제 아닌 후보는 넘기지 않는다. 후보를 읽지 못하면 연결 없이 진행한다.
+- 연결은 기존 `linkCandidates`가 정한다: GET이고 선언 조회 틀과 정확히 하나 맞을 때만 그 종류의 판정에 잇고(판정 행 `candidate_refs`·결과
+  후보 수준), 아니면 `link_none`·`link_ambiguous`의 의심으로 남는다. **연결은 확정이 아니다** — 판정 값은 오라클 근거(정책·신원·데이터)로만
+  정해지고, 후보와 판정은 다른 원장(후보 사실·제품 판정 행)에 그대로 있다. 같은 사건을 후보 1건·판정 1건으로 따로 세지 않도록 화면·보고서는
+  `candidate_refs`로 묶어 보인다(보고서 연결은 남은 일).
+- 선언 없는 회차의 확정 결과(꺼짐)는 후보를 싣기 전과 같다.
+
+## 9. 남은 일과 결정 (3·4단계)
+
+- **후속 확정 검토 실행(3단계 핵심)** — 2026-12-01 사용자 확정 UX로 [selected-access-review](selected-access-review.md)(e3/v1)에 구현했다(아래는 그 전 분석). 정책 답(`owner_only`)이 있는 후보 하나를 원래 회차가 끝난 뒤 새 검토 ID·새 실행(새 task/run,
+  새 E② 권한·예산·감사, 현재 승인·계정 재확인)으로 E③ 수평 확정에 넘기는 경로. 기존 E③은 선언된 생성 경로로 **표식 객체를 새로 만들어**
+  A·B로 읽는다(상태 변경 — 쓰기 승인·리셋 가능 시험 환경에서만). 지시서 §9.4의 세 방안 중 이 판이 쓸 수 있는 것은 "기존 E③ 표식 기반 검증
+  재사용"뿐이며, 그러려면 (1) 정책 답 + 관찰 틀로 E③ 선언 초안을 채우는 화면(선언 정본·화면 = 최민준·이경준), (2) 모델 단계 없이 확정
+  단계만 도는 후속 실행 종류(새 실행 형태 — 준비 서비스·감독자 변경)가 필요하다. "이미 발견된 기존 주문 객체를 읽기만으로 검증"하는 방식은
+  소유자 전용 데이터 근거를 E② 안에서 비교하는 새 프로그램 목적·감사 칸이 필요해 BFLA D1과 같은 종류의 **팀 보안 결정(D6)**이다.
+- **분류(D4)**: 후보·판정의 BOLA 기본·IDOR 세부 표시 저장 칸은 아직 없다(취약점 분류 표준화 결정과 함께).
+- **보고서 연결**: 후보 항목에 확인한 정책(누가·언제·판)·연결된 E③ 판정을 함께 보이는 것은 남은 일(보고서 내보내기 고정 시험 동반, CONTRIBUTING §8).
+- **BFLA(4단계)**: `oracle.EvaluateVertical` 순수 판정기는 있고, 기능 정책 입력은 이 계약의 `function` 정책(`member_access`·`exception`)으로
+  채울 수 있다. 실제 송신·응답 데이터 비교는 D1(새 E② 프로그램 목적 + E② 안 digest + 서명 관찰 칸) 결정 전까지 하지 않는다.
+
+## 10. 열린 결정
+
+- P1: 경로 틀 휴리스틱(식별자 모양) 대신 운영자가 틀을 고치게 할지.
+- P2: same_org·delegated의 범위(조직 속성·위임 목록)를 어떤 칸으로 받을지(지금은 unresolved로만).
+- P3: LLM이 질문 문구를 다듬는 단계를 둘지(지금은 고정 문구, 모델 호출 0).
+- D6: 기존 객체 읽기 기반 수평 확정(소유자 전용 데이터 근거를 E② 안에서 비교)을 새 E② 프로그램 목적으로 열지(§9). D1(BFLA)과 함께 결정.

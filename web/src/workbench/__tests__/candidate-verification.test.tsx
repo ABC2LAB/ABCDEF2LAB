@@ -11,8 +11,15 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
   apiFetch: vi.fn(),
 }));
 
+// 정책 확인 API(후보 종류)는 따로 둔다: 기본은 접근통제 후보가 아니라 모델 선택 검증이다
+vi.mock("../live/accessPolicy", async (original) => ({
+  ...(await original<typeof import("../live/accessPolicy")>()),
+  getCandidateAccessPolicy: vi.fn(),
+}));
+
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
+import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
   ERROR_TEXT,
   errorText,
@@ -73,6 +80,8 @@ afterEach(cleanup);
 // 중괄호로 감싼다: mockReset() 은 mock 자신(함수)을 돌려주고, beforeEach 가 돌려준 함수는 시험 뒤 정리 함수로 불린다
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
+  vi.mocked(getCandidateAccessPolicy).mockReset();
+  vi.mocked(getCandidateAccessPolicy).mockResolvedValue({ kind: null } as never);
 });
 
 describe("선택 검증 파서(계약 fixture)", () => {
@@ -338,5 +347,90 @@ describe("취약점 상세 선택 검증 칸", () => {
     });
     fireEvent.click(within(card()).getByRole("button", { name: "다시 검증 요청" }));
     expect(await within(card()).findByRole("alert")).toHaveTextContent("후보 근거가 바뀌었어요");
+  });
+});
+
+describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () => {
+  const card = () => screen.getByRole("region", { name: "선택 검증" });
+  const objectPolicy = (over: Record<string, unknown> = {}) => ({
+    candidateId: 7,
+    evidenceDigest: D("9"),
+    status: "policy_needed" as const,
+    kind: "object" as const,
+    observation: {
+      method: "GET",
+      path: "/api/orders/12",
+      template: "/api/orders/{id}",
+      authContext: "account",
+      accountLabel: "A",
+      accountRole: "member" as const,
+      roleReconfirmRequired: false,
+      statusCode: 200,
+    },
+    policy: null,
+    verificationReady: false,
+    missing: ["policy_unresolved" as const],
+    ...over,
+  });
+  const review = (state: string, over: Record<string, unknown> = {}) =>
+    verification("requested", {
+      method: "e3/v1",
+      latest: { process_state: state, reason: "selected_by_user", sources: [], at: "2026-12-01T01:00:00Z" },
+      ...over,
+    });
+
+  it("후보 종류 조회가 실패하면 검증 방법을 임의로 골라 보내지 않는다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockRejectedValue(new ApiError(503, "unavailable"));
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText("후보 종류를 확인하지 못했어요. 다시 읽은 뒤 선택해 주세요.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+  });
+
+  it("객체 접근통제 후보면 제목 · 버튼이 프로그램 확정이고 e3/v1 로 요청한다(정책 질문은 고르기 전엔 없음)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    serve(page(), page([review("requested")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "권한 정책 확인" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
+    await waitFor(() => expect(within(card()).getByText("조건 확인 · 대기")).toBeInTheDocument());
+    const post = calls().findIndex((c) => c[1] === "POST");
+    expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications");
+    expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
+    // 고른 뒤 조건 대기면 같은 칸 안에서 정책을 묻는다. 후속 검토는 취소 · 모델 단계 줄을 두지 않는다
+    expect(await within(card()).findByRole("region", { name: "권한 정책 확인" })).toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: "검증 취소" })).toBeNull();
+    expect(within(card()).queryByRole("list", { name: "검증 단계" })).toBeNull();
+    // 계정 역할 등을 고친 뒤 같은 요청 키로 다시 보내 조건을 다시 보게 한다(새 이력 없음)
+    fireEvent.click(within(card()).getByRole("button", { name: "조건 다시 확인" }));
+    await waitFor(() => expect(calls().filter((c) => c[1] === "POST")).toHaveLength(2));
+    const again = calls().length - 1 - [...calls()].reverse().findIndex((c) => c[1] === "POST");
+    expect(bodyOf(again)).toEqual({ request_id: "ui-request-0001", evidence_digest: D("9"), method: "e3/v1" });
+  });
+
+  it("완료된 후속 검토는 프로그램(E③) 판정 딱지로 보인다(모델 판정 글이 아님)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page([
+        review("completed", {
+          latest: {
+            process_state: "completed",
+            verdict: "confirmed",
+            reason: "e3_confirmed",
+            sources: [],
+            execution_ref: "run-e3-review-101-9999999999999999",
+            at: "2026-12-01T01:05:00Z",
+          },
+        }),
+      ]),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+    ).toBeInTheDocument();
+    expect(within(card()).getByText("프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.")).toBeInTheDocument();
+    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
   });
 });

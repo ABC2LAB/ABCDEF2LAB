@@ -1587,10 +1587,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			// 로그인 판정을 관찰 기록보다 먼저 한다. 로그인 성공을 세운 요청도 그 계정으로 귀속된다(ResolveSentAccount).
 			finishLoginAttempt(loginTracker, loginPlan, loginReq, loginResp, rr)
 			// 판정 결과를 이 요청의 관찰에 실어 Worker 도구 결과로 돌려준다(계약 §6-4, 사용자 결정 2026-12-01).
-			c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
+			authContext, accountRef := c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
 			attempt := rr
 			attempt.Reason = r.Reason
-			c.observeAttemptPath(req, attempt)
+			c.observeAttemptPath(req, attempt, authContext, accountRef)
 			// 인증 준비는 진단 요청이 아니라 워크플로 요청 경계에 알리지 않는다(진단 쓰기 수와 따로 셈).
 			if purpose == "" && c.program != ProgramLoginContrast && c.e.cfg.RequestBoundary != nil && req != nil && req.URL != nil {
 				boundaryErr = c.e.cfg.RequestBoundary.After(context.WithoutCancel(ctx), RequestView{Method: req.Method, URL: req.URL.String(), BodyPresent: req.ContentLength != 0}, rr)

@@ -72,4 +72,10 @@ func TestE2HTTPAccountLinesNeedCredentials(t *testing.T) {
 	if strings.Index(got, "Registered accounts") > strings.Index(got, "Login requests the target accepted") {
 		t.Fatal("탐색 로그인 모양 줄이 자격 줄 앞에 옴")
 	}
+	withRole := e2HTTPAccountLines(E2HTTPExecution{Credentials: []E2HTTPAccountCredential{{Label: "user1", Role: "member", Username: "u1", Password: "p1-secret"}}, LearnedLogins: learned})
+	for _, want := range []string{e2HTTPAccountRoles, "- user1 (operator-stated role: member): username", `username field "userName"`} {
+		if !strings.Contains(withRole, want) {
+			t.Fatalf("역할과 학습 로그인 모양을 함께 넣지 못함: %q", want)
+		}
+	}
 }

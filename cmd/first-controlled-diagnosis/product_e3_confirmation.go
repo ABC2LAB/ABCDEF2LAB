@@ -56,6 +56,11 @@ type productE3Confirmation struct {
 	// learned는 이 회차 학습 로그인 재사용 상태다(product_learned_login.go). learnedBindings는 확정 단계가 쓴 계정 결속이다.
 	learned         *productLearnedLogin
 	learnedBindings server.E2HTTPAccountBindings
+	// candidates는 이 회차 모델 후보의 E② 관찰 근거(메서드·시도 ID)를 읽는다(server.FirstDiagnosisHTTPRuntime.E3CandidateSources).
+	// 없으면 후보를 넘기지 않는다(확정 단계는 후보 연결 없이 진행).
+	candidates func(ctx context.Context, taskID int64, runRef string) ([]server.E3CandidateSource, error)
+	// selected는 사용자 선택형 후속 검토가 고른 후보 하나다(계약 selected-access-review §4). 있으면 회차 후보를 읽지 않고 이것만 넘긴다.
+	selected []e3contract.Candidate
 }
 
 // productE3Bridge는 확정 단계가 쓰는 E² 브리지(e2live.Live)다.
@@ -122,6 +127,12 @@ func (w productWriteRecorder) Settle(_ context.Context, b e3contract.RunBinding,
 // run은 감독자 훅이다. 오류는 감독자가 단계·상태만 남기고 모델 단계 결과로 마감을 이어 간다. begin은 확정 단계가 실제로
 // 대상 요청을 시작할 때만 불린다(e3contract.Deps.Started). 꺼진 회차는 부르지 않는다.
 func (c *productE3Confirmation) run(ctx context.Context, taskID string, begin func()) error {
+	_, err := c.confirm(ctx, taskID, begin)
+	return err
+}
+
+// confirm은 확정 단계를 한 번 돌고 결과를 돌려준다(결과 파일·판정 저장은 run과 같다). 후속 검토 실행은 결과에서 고른 후보 판정을 읽는다.
+func (c *productE3Confirmation) confirm(ctx context.Context, taskID string, begin func()) (e3contract.RunResult, error) {
 	in, share := c.input(taskID)
 	if c.handle != nil && c.newBridge != nil {
 		if execution, _, reason := c.handle(taskID); execution == nil && reason == server.E3HandleLeaseMissing {
@@ -139,9 +150,9 @@ func (c *productE3Confirmation) run(ctx context.Context, taskID string, begin fu
 			log.Printf("[e3-confirmation] 회차 %s 확정 단계 실행 없음 기록 %s %s", c.jobID, res.Status, res.Reason)
 			if err != nil {
 				log.Printf("[e3-confirmation] 회차 %s 기록 실패: e3_result_unrecorded", c.jobID)
-				return errors.New("e3_result_unrecorded")
+				return res, errors.New("e3_result_unrecorded")
 			}
-			return nil
+			return res, nil
 		}
 	}
 	confirmCtx := ctx
@@ -168,9 +179,9 @@ func (c *productE3Confirmation) run(ctx context.Context, taskID string, begin fu
 	log.Printf("[e3-confirmation] 회차 %s 확정 단계 %s %s 요청 %d 쓰기 %d", c.jobID, res.Status, res.Reason, res.Requests, len(res.Writes))
 	if err != nil {
 		log.Printf("[e3-confirmation] 회차 %s 기록 실패: e3_result_unrecorded", c.jobID)
-		return errors.New("e3_result_unrecorded")
+		return res, errors.New("e3_result_unrecorded")
 	}
-	return nil
+	return res, nil
 }
 
 // stopped는 감독자의 중지 기록 훅이다. 확정 단계를 돌리지 못하고 실행이 끝났을 때(중지·취소·실패) 요청 없이 그 회차의 확정
@@ -434,17 +445,33 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		log.Printf("[e3-confirmation] 회차 %s 세대·인스턴스 참조를 읽지 못함", c.jobID)
 	}
 	var share time.Duration
+	// 결속 계정의 운영자 역할 진술(계약 multi-account-authorization §2). 실행 정책에 동결된 값만 쓴다.
+	roles := map[string]string{}
+	var candidates []e3contract.Candidate
+	frozen, ok, err := readFrozenPolicy(c.runsDir, c.jobID)
 	// 실행 범위 참조와 확정 몫은 운영자 승인(authority.json)에 결속된 실행 정책에서 읽는다(E② 실행 범위와 같은 값).
 	if binding, err := openRunBinding(c.runsDir, c.jobID); err != nil {
 		log.Printf("[e3-confirmation] 회차 %s 실행 정책을 읽지 못함", c.jobID)
 	} else {
 		in.Binding.RunRef, in.Binding.E2PolicyRef = binding.policy.RunRef, binding.policy.PolicyRef
 		in.AdmittedTypes, share = productE3Admitted(binding.policy.Limits)
+		if binding.policy.Auth != nil {
+			for _, a := range binding.policy.Auth.Accounts {
+				roles[a.Label] = c.currentBoundRole(a)
+			}
+		}
+		if ok && err == nil {
+			// 선언이 동결된 실행(후속 검토)만 후보를 넘긴다. 사용자가 고른 후보가 있으면 그것만 넘긴다.
+			if c.selected != nil {
+				candidates = append([]e3contract.Candidate{}, c.selected...)
+			} else {
+				candidates = c.inputCandidates(taskID, binding)
+			}
+		}
 		if binding.Close() != nil {
 			log.Printf("[e3-confirmation] 회차 %s 실행 정책 닫기 실패", c.jobID)
 		}
 	}
-	frozen, ok, err := readFrozenPolicy(c.runsDir, c.jobID)
 	switch {
 	case err != nil:
 		// 동결 파일이 있는데 모양이 깨졌다. "선언 없음"으로 보이지 않게 출처 참조만 두어 결속이 계약 모양이 아니게 한다.
@@ -453,6 +480,8 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 	case ok:
 		in.Binding.Policy = frozen.Policy
 		in.PolicyValidFrom, in.PolicyValidUntil = frozen.ValidFrom, frozen.ValidUntil
+		// 후보는 선언이 동결된 회차에만 넘긴다. 선언 없는 회차의 확정 결과(꺼짐)는 후보를 싣기 전과 같다.
+		in.Candidates = candidates
 	}
 	// 계정 역할(A·B)은 동결한 선언이 정한다(계약 §4). 여기서는 그 라벨을 읽어 인증 결과를 붙이기만 하고, 동결본 대조와 역할·
 	// 등급 확인은 e3contract.Run이 한다. 선언을 못 읽으면 역할을 비워 둔다(확정 단계는 정책 출처·계정 사유로 꺼진다).
@@ -466,6 +495,8 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 	}
 	c.identityPath = decl.Identity.Path
 	in.Owner, in.Cross = productE3Roles(decl, c.accounts)
+	// 역할 진술이 수평 비교와 어긋나면(관리자가 끼거나 두 진술이 다르면) e3contract.Run이 요청 없이 끈다.
+	in.Owner.Role, in.Cross.Role = roles[in.Owner.Label], roles[in.Cross.Label]
 	// 이 회차 인증 결과가 없어도 배운 방법(이 회차 성공·저장된 방법)이 있는 계정은 확정 단계에 쓴다(모델 로그인 계약 §6-1).
 	if ll := c.learnedLoginState(); ll != nil {
 		// 이 회차 성공 행의 출처는 그 실행의 E② 감사 근거와 대조한다. 실행을 받지 못하면(끝남·연결 없음) 진단 행은 쓰지 않는다.
@@ -477,6 +508,68 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		in.Owner, in.Cross = usableLearnedAccounts(in.Owner, in.Cross, ll.usable)
 	}
 	return in, share
+}
+
+// currentBoundRole은 결속한 계정 역할을 확정 단계 입력 값으로 바꾼다(계약 multi-account-authorization §2-1). 결속 때 이미 재확인
+// 필요였거나, 결속 뒤 운영자가 그 계정의 역할을 진술·변경·철회했으면 이 실행의 역할을 믿을 수 없어 재확인 필요로 낸다(수평
+// 확정이 요청 없이 꺼진다). 역할을 결속한 계정의 지금 상태를 읽지 못해도 같다. 결속 역할보다 더 허용하는 쪽으로는 바꾸지 않는다.
+// 자격 교체·철회는 계정 결속 확인(accountsCurrent)이 실행을 먼저 멈춘다.
+func (c *productE3Confirmation) currentBoundRole(a server.E2HTTPFileAuthAccount) string {
+	if a.RoleReconfirmRequired {
+		return e3contract.AccountRoleReconfirm
+	}
+	if c.registry == nil {
+		if a.Role != "" {
+			return e3contract.AccountRoleReconfirm
+		}
+		return ""
+	}
+	role, revision, reconfirm, ok := c.registry.accountRoleState(c.target.Target.ID, a.Label)
+	switch {
+	case !ok && a.Role == "":
+		// 역할을 결속하지 않은 계정은 역할 진술 전과 같다(선언의 같은 등급 확인을 따른다).
+		return ""
+	case !ok || reconfirm || role != a.Role || a.Role != "" && revision != a.RoleRevision:
+		log.Printf("[e3-confirmation] 회차 %s 계정 %s 역할이 결속 뒤 바뀌어 재확인 필요로 봄", c.jobID, a.Label)
+		return e3contract.AccountRoleReconfirm
+	}
+	return a.Role
+}
+
+// inputCandidates는 이 회차 모델 후보 가운데 객체 수준 접근통제 후보(BOLA·IDOR)를 확정 단계 후보 입력으로 만든다(개발 계획 '모델
+// 후보를 확정 단계에 넘기기'). 후보의 E② 관찰 시도 ID로 같은 회차 화면용 시도 기록의 실제 경로 원문을 찾고, 식별자 모양 조각만
+// {id}로 바꾼 틀을 PathPattern으로 준다(접근통제 정책 확인과 같은 틀 규칙). 확정 단계는 선언한 조회 틀과 정확히 하나 맞을 때만
+// 잇는다(linkCandidates). 경로가 원문이 아니거나 기능 수준 후보(BFLA)는 넘기지 않는다 — 수평 판정에 잇지 않는다. 후보 연결은
+// 확정이 아니고 판정 행의 candidate_refs로만 보인다.
+func (c *productE3Confirmation) inputCandidates(taskID string, binding *runBinding) []e3contract.Candidate {
+	task, err := strconv.ParseInt(taskID, 10, 64)
+	if c.candidates == nil || err != nil || binding == nil || binding.policy.RunRef == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sources, err := c.candidates(ctx, task, binding.policy.RunRef)
+	if err != nil {
+		log.Printf("[e3-confirmation] 회차 %s 모델 후보를 읽지 못해 후보 연결 없이 진행", c.jobID)
+		return nil
+	}
+	paths := attemptPatterns(binding)
+	var out []e3contract.Candidate
+	for _, src := range sources {
+		if accessPolicyKindOf(src.VulnClass, src.VerificationClaim, src.Name) != accessPolicyObject {
+			continue
+		}
+		p, ok := paths[src.AttemptRef]
+		if !ok || p.State != server.PathDetailExact {
+			continue
+		}
+		template := accessPolicyTemplate(p.Path)
+		if template == "" {
+			continue
+		}
+		out = append(out, e3contract.Candidate{Ref: "candidate-" + strconv.FormatInt(src.ID, 10), Method: src.Method, PathPattern: template})
+	}
+	return out
 }
 
 // learnedLoginState는 이 회차 학습 로그인 재사용 상태를 한 번 만든다. 실행 정책에 결속 계정이 없으면 nil이다(배울 계정 없음).
@@ -594,6 +687,17 @@ func (r *productTargetRegistry) e3RunStartRefusal(ctx context.Context, rec produ
 // 거절하면 묶음을 풀고 그 사유(e3contract.StartRefusal)를 확정 단계 결과 파일에 남긴 뒤(runsDir/<job>, 남기지 못해도 로그만)
 // 돌려준다. 호출자는 이 사유로 회차를 실패로 마감한다.
 func (p *productRuntime) attachRun(ctx context.Context, rec productTargetRecord, jobID, runsDir string, cancel context.CancelFunc) (func(), string) {
+	release, err := p.attach(rec, jobID, cancel)
+	if err != nil {
+		return nil, "target_approval_changed"
+	}
+	// 최초 회차는 E③ 확정을 하지 않아(계약 selected-access-review §1) E③ 쓰기가 없으므로 리셋 게이트를 보지 않는다. 게이트는
+	// 후속 검토 실행이 시작 때 본다(attachAccessReview).
+	return release, ""
+}
+
+// attachAccessReview는 후속 E③ 검토 실행을 대상에 묶고, 지난 E③ 쓰기가 리셋 확인되지 않았으면 시작하지 않는다(결정 §6.1, 계약 §8).
+func (p *productRuntime) attachAccessReview(ctx context.Context, rec productTargetRecord, jobID, runsDir string, cancel context.CancelFunc) (func(), string) {
 	release, err := p.attach(rec, jobID, cancel)
 	if err != nil {
 		return nil, "target_approval_changed"
