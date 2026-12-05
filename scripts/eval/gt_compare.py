@@ -13,8 +13,9 @@
 - 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나 근거 호출이 응답을 하나도 받지 못함
 
 사람 판정(`evaluation-gt/<대상>/judgments.json`, 형식 `abc2lab.eval-judgments/v1`, 2026-12-05):
-- 정답 밖 후보에 같은 종류(정규화 유형이 하나라도 겹침)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정이 있으면 그 판정을
-  다시 쓴다. 없거나 맞는 판정끼리 결론이 다르면 `판정 필요`로 남긴다. 실제 경로가 보고서에 나와도 경로 틀로 맞춘다.
+- 정답 밖·부분 일치 후보에 같은 종류(정규화 유형이 하나라도 겹침)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정이 있으면
+  그 판정을 다시 쓴다. 없거나 맞는 판정끼리 결론이 다르면 정답 밖은 `판정 필요`, 부분 일치는 `부분 일치(판정 전)`으로 남긴다.
+  실제 경로가 보고서에 나와도 경로 틀로 맞춘다.
 - 판정: 진짜(true)·오탐(false_positive)·정보(info, 점수 제외). 갈래: 구체 취약점(concrete)·일반 설정 문제(general_config)·
   정답지 항목의 중복·부분 일치(gt_duplicate, `gt_item`). 진짜인 gt_duplicate는 그 정답 항목을 후보가 탐지한 것으로 센다(이미
   탐지했으면 더하지 않음).
@@ -349,11 +350,13 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
             bucket = "gt_partial"
         else:
             bucket = "outside_gt"
-        # 사람 판정은 정답 밖 후보에만 다시 쓴다. 정답 일치는 판정이 필요 없고, 부분 일치는 사람 판정 전으로 따로 둔다.
-        status, judgment = {"gt_match": ("not_needed", None), "gt_partial": ("partial_unjudged", None),
-                            "insufficient": ("insufficient", None)}.get(bucket, (None, None))
+        # 사람 판정은 정답 밖·부분 일치 후보에 다시 쓴다. 정답 일치는 판정이 필요 없다. 판정이 없는 부분 일치는 정답 밖의
+        # '판정 필요'와 갈라 '부분 일치(판정 전)'으로 둔다.
+        status, judgment = {"gt_match": ("not_needed", None), "insufficient": ("insufficient", None)}.get(bucket, (None, None))
         if status is None:
             status, judgment = find_judgment(judgments, c.types, c.requests)
+            if bucket == "gt_partial" and judgment is None:
+                status = "partial_unjudged"
         rows.append({"candidate": c.ref, "type_text": c.type_text, "types": list(c.types), "verdict": c.verdict,
                      "requests": sorted({f"{r.method or '?'} {path_shape(r.path, mask)}" for r in c.requests}),
                      "request_origin": sorted({r.origin for r in c.requests}),

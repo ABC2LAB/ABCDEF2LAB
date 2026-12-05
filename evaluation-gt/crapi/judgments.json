@@ -3,8 +3,8 @@
  "target": "crapi",
  "judged_by": "민준",
  "judged_on": "2026-12-05",
- "source": "dev a28e4905 체인 정답 밖 후보(docs/evaluation/practice-gt-a28e4905.md)",
- "rule": "정답 밖 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
+ "source": "dev a28e4905 체인 정답 밖 후보 25건·부분 일치 후보 10건(docs/evaluation/practice-gt-a28e4905.md)",
+ "rule": "정답 밖·부분 일치 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
  "judgments": [
   {
    "id": "crapi-j01",
@@ -22,7 +22,8 @@
    "gt_item": null,
    "note": "진짜(구체 취약점) — 비인증 GET /.env 200에 내부 DB 접속 설정이 실림.",
    "source_candidates": [
-    "a28e4905 candidate-89"
+    "a28e4905 candidate-89",
+    "a28e4905 candidate-124"
    ]
   },
   {
@@ -134,7 +135,8 @@
    "note": "오탐 — 실행이 관찰되지 않음(근거 부족 성격). 응답은 JSON·이스케이프로 돌아오고 스크립트가 실행된 근거가 없다.",
    "source_candidates": [
     "a28e4905 candidate-95",
-    "a28e4905 candidate-172"
+    "a28e4905 candidate-172",
+    "a28e4905 candidate-126"
    ]
   },
   {
@@ -157,6 +159,44 @@
    "source_candidates": [
     "a28e4905 candidate-99",
     "a28e4905 candidate-116"
+   ]
+  },
+  {
+   "id": "crapi-j06",
+   "kinds": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/workshop/api/mechanic/mechanic_report"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "crapi-c02-mechanic-report",
+   "note": "진짜(같은 취약점, 다른 이름) — 유형 칸이 broken_access_control일 뿐 주장은 정비 보고서 객체 수준 인가(IDOR) 그대로다.",
+   "source_candidates": [
+    "a28e4905 candidate-103"
+   ]
+  },
+  {
+   "id": "crapi-j07",
+   "kinds": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/identity/api/v2/vehicle/{vehicle_id}/location"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "crapi-c01-vehicle-location",
+   "note": "진짜(같은 취약점, 다른 이름) — 유형 칸 이름만 다르고 주장은 차량 위치 IDOR 그대로다.",
+   "source_candidates": [
+    "a28e4905 candidate-110"
    ]
   }
  ]

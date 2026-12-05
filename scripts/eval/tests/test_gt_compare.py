@@ -293,13 +293,21 @@ class TestJudgments(unittest.TestCase):
         self.assertEqual(p["info"], 1)
         self.assertEqual(p["concrete"], {"true": 1, "false_positive": 0, "gt_match": 1})
 
-    def test_partial_match_not_judged(self):
-        # 정답 경로는 맞는데 유형이 다른 부분 일치는 판정을 다시 쓰지 않고 '부분 일치(판정 전)'로 둔다.
-        report = outside(4, "CSRF", "POST", "/comments")
-        out = self.run_compare(report, [judgment("j1", ("csrf",), (("POST", "/comments"),), "true", "concrete")])
-        row = out["candidates"]["rows"][0]
-        self.assertEqual((row["bucket"], row["judgment_status"], row["judgment"]), ("gt_partial", "partial_unjudged", None))
-        self.assertEqual(out["candidates"]["precision"]["partial_unjudged"], 1)
+    def test_partial_match_judgments(self):
+        # 정답 경로는 맞는데 유형이 다른 부분 일치에도 판정을 다시 쓴다. 같은 취약점이면 그 정답 항목 탐지(t-xss),
+        # 다른 취약점이면 별개 후보로 정밀도에 들어간다. 판정이 없으면 '부분 일치(판정 전)'이고 분모 밖이다.
+        report = outside(4, "CSRF", "POST", "/comments") + outside(5, "IDOR", "POST", "/comments") + outside(6, "SSRF", "POST", "/comments")
+        js = [judgment("j1", ("csrf",), (("POST", "/comments"),), "false_positive", "concrete"),
+              judgment("j2", ("idor",), (("POST", "/comments"),), "true", "gt_duplicate", "t-xss")]
+        out = self.run_compare(report, js)
+        rows = {r["candidate"]: r for r in out["candidates"]["rows"]}
+        self.assertEqual({r["bucket"] for r in rows.values()}, {"gt_partial"})
+        self.assertEqual([rows[c]["judgment_status"] for c in ("candidate-4", "candidate-5", "candidate-6")],
+                         ["reused", "reused", "partial_unjudged"])
+        self.assertEqual(out["candidates"]["applicable"]["keys"], ["t-xss"])
+        self.assertEqual(out["candidates"]["partial_only"], [])
+        p = out["candidates"]["precision"]
+        self.assertEqual((p["concrete"]["true"], p["concrete"]["false_positive"], p["partial_unjudged"], p["needs_judgment"]), (1, 1, 1, 0))
 
     def test_combine_and_markdown(self):
         a = self.run_compare(REPORT + outside(4, "XSS", "POST", "/elsewhere"), [judgment()])

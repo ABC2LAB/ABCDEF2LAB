@@ -3,8 +3,8 @@
  "target": "vampi",
  "judged_by": "민준",
  "judged_on": "2026-12-05",
- "source": "dev a28e4905 체인 정답 밖 후보(docs/evaluation/practice-gt-a28e4905.md)",
- "rule": "정답 밖 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
+ "source": "dev a28e4905 체인 정답 밖 후보 25건·부분 일치 후보 10건(docs/evaluation/practice-gt-a28e4905.md)",
+ "rule": "정답 밖·부분 일치 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
  "judgments": [
   {
    "id": "vampi-j01",
@@ -71,6 +71,44 @@
    "source_candidates": [
     "a28e4905 candidate-41",
     "a28e4905 candidate-75"
+   ]
+  },
+  {
+   "id": "vampi-j04",
+   "kinds": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": null,
+     "path": "/users/v1/admin"
+    }
+   ],
+   "verdict": "false_positive",
+   "category": "concrete",
+   "gt_item": null,
+   "note": "오탐 — 'admin'은 관리 기능이 아니라 사용자 이름이고, 이 사용자 조회는 VAmPI가 인증 없이 여는 공개 조회다. 정답 항목(SQLi)과도 다른 주장.",
+   "source_candidates": [
+    "a28e4905 candidate-36"
+   ]
+  },
+  {
+   "id": "vampi-j05",
+   "kinds": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/users/v1/register"
+    }
+   ],
+   "verdict": "false_positive",
+   "category": "concrete",
+   "gt_item": null,
+   "note": "오탐 — 문자열이 그대로 저장된 것뿐이고 SQL로 해석된 근거가 없다. 정답 항목(대량 할당)과 다른 주장.",
+   "source_candidates": [
+    "a28e4905 candidate-39"
    ]
   }
  ]
