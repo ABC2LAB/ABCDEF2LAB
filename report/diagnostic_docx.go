@@ -185,6 +185,8 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	if len(in.RemediationFollowups) > 0 {
 		w.paragraph("Heading2", "별도 프로그램 이행점검")
 		w.paragraph("Normal", "원본 E③ 판정은 유지합니다. 최근 시도가 실패하거나 원본이 변경되면 현재 조치 성공으로 표시하지 않습니다.")
+		// 팀 결정 6B(2026-12-02): v2(읽기 기반·기능 비교 확정 재현)는 발표 뒤라 v1 범위를 보고서에도 적는다
+		w.paragraph("Normal", "v1은 표식 기반 확정만 자동 재현합니다. 읽기 기반·기능 비교로 확정한 항목은 아직 자동 재현하지 않습니다.")
 		rows := [][]string{{"원본 판정", "후속 요청", "처리 상태", "현재 결과", "사유", "이전 완료 결과"}}
 		for _, row := range in.RemediationFollowups {
 			state := row.State
