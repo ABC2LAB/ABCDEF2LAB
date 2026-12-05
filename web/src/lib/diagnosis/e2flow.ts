@@ -57,6 +57,7 @@ export const E2_LOGIN_REFUSALS = [
   "login_verification_pending",
   "browser_account_in_use",
   "login_password_unregistered",
+  "login_endpoint_rejections_exhausted",
 ] as const;
 export type E2LoginRefusal = (typeof E2_LOGIN_REFUSALS)[number];
 /** 서버가 준 로그인 거절 사유를 읽는다. 없거나 목록 밖(새 서버의 새 사유)이면 undefined — 기존 policy_denied 표시를 쓴다. */
