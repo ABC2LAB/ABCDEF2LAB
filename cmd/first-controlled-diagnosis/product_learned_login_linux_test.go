@@ -409,6 +409,23 @@ func TestLearnedLoginReloginPriority(t *testing.T) {
 		last.AttemptRef != "confirmation-2" || last.ConsecutiveFailures != 1 || last.TransportRef != "call_a/attempt_b" {
 		t.Fatalf("프로그램 로그인 행 %+v", last)
 	}
+
+	// 배운 경로가 404·405를 받으면 실패로 남기되 연속 실패에 세지 않는다(모델 로그인 계약 §4, 사용자 결정 2026-12-05).
+	runs4, job4 := learnedRunDir(t, []learnedlogin.Row{modelSucceededRow("diagnosis-1", "tester-a", "/current")})
+	ll4 := auditedLearnedLogin(r2, runs4, job4, rec2, "run-job1", creds2, "/api/me")
+	fake4 := &fakeLearnedAccounts{result: server.E2HTTPLearnedLoginResult{Result: server.E2HTTPAuthLoginFailed, Reason: learnedlogin.ReasonRejected,
+		Requests: 1, Transport: learnedlogin.TransportSent, TransportRef: "call_a/attempt_c", Status: 404}}
+	ll4.relogin(t.Context(), "tester-a", fake4, fake4)
+	rows4 := readLearnedRows(t, runs4)
+	if last := rows4[len(rows4)-1]; last.Outcome != learnedlogin.OutcomeFailed || !last.EndpointRejected || last.ConsecutiveFailures != 0 {
+		t.Fatalf("404 프로그램 로그인 행 %+v", last)
+	}
+	if got := learnedlogin.FailureCounts(rows4, "run-job1"); len(got) != 0 && got[rows4[len(rows4)-1].Identifier] != 0 {
+		t.Fatalf("404를 연속 실패로 셈: %v", got)
+	}
+	if ll4.failures[rows4[len(rows4)-1].Identifier] != 0 || ll4.failureGuard[rows4[len(rows4)-1].Identifier] != 0 {
+		t.Fatalf("404를 회차 실패 수에 더함: %v %v", ll4.failures, ll4.failureGuard)
+	}
 }
 
 // 연속 실패 수(§5)는 회차 기록에서 세어 서버에 넘긴다. 프로그램 시도 실패도 다음 시도에 더한다.
