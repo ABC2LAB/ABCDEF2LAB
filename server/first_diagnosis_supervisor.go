@@ -100,6 +100,9 @@ type FirstDiagnosisSupervisor struct {
 	running    bool
 	preparing  bool
 	runStarted bool
+	// e2Closed는 회차 실행이 E② 실행 닫기(audit_close 단계 또는 작업대 중지 마감)를 이미 기록했는지다. 아니면 게이트웨이 마감
+	// (cancelAndDrain)이 E②를 닫으며 audit_close 단계를 남긴다(제품 화면 중지·대상 승인 만료·실패로 끝난 회차, D2).
+	e2Closed bool
 	// e3Recorded는 이 감독자의 E③ 훅(확정 단계 또는 중지 기록)을 이미 불렀는지다. 결과 파일은 회차마다 하나다.
 	e3Recorded       bool
 	admissionGranted bool
@@ -619,6 +622,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 		if observedRunErr != nil {
 			loggedErr = protectedStop(observedRunErr)
 		}
+		loggedErr = targetEndedStopError(ctx, s.ctx, loggedErr)
 		fallback := diagnosisFailureReason(stage, loggedErr)
 		diagnosisStage(ctx, mustFirstDiagnosisTaskNumber(taskID), diagnosisLogStage(stage), loggedErr, fallback, stageStartedAt)
 		status, reason := diagnosisLogOutcome(ctx, loggedErr, fallback)
@@ -684,6 +688,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 		defer finish()
 		drainErr := s.drainTask(cleanup, server, task)
 		closeErr := server.engine.e2HTTP.CloseTask(cleanup, taskID)
+		s.markE2Closed()
 		server.requestApprovals.finishStop(number, errors.Join(drainErr, closeErr))
 		err = firstDiagnosisFailure(errors.Join(err, context.Canceled, drainErr, closeErr))
 	}()
@@ -861,6 +866,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 					return firstDiagnosisCheckFailed(reason, ErrFirstDiagnosisSupervisor)
 				}
 				setStage("audit-close")
+				s.markE2Closed()
 				if err = server.engine.e2HTTP.CloseTask(run, taskID); err != nil {
 					return firstDiagnosisFailure(err)
 				}
@@ -1351,12 +1357,39 @@ func (s *FirstDiagnosisSupervisor) cancelAndDrain(ctx context.Context, server *S
 			return err
 		}
 		if server.engine.e2HTTP != nil {
-			if err := server.engine.e2HTTP.CloseTask(ctx, task.ID); err != nil {
+			if err := s.closeE2AfterRun(ctx, server, task.ID); err != nil {
 				return firstDiagnosisFailure(err)
 			}
 		}
 	}
 	return nil
+}
+
+func (s *FirstDiagnosisSupervisor) markE2Closed() {
+	s.mu.Lock()
+	s.e2Closed = true
+	s.mu.Unlock()
+}
+
+// closeE2AfterRun은 게이트웨이 마감이 E② 실행을 닫는다. 회차 실행이 이미 닫으며 기록했으면 다시 기록하지 않는다(CloseTask는
+// 그대로 부른다). 아니면 audit_close 단계를 남긴다: 제품 화면 중지·대상 승인 만료는 실행 문맥이 끊겨 회차가 E②를 닫지 않고
+// 끝나므로, 전에는 E② 감사 마감이 여기서 기록 없이 일어났다(12/4 NodeGoat 대상 승인 만료 회차, D2). 회차를 시작하지 않은
+// 감독자는 남기지 않는다.
+func (s *FirstDiagnosisSupervisor) closeE2AfterRun(ctx context.Context, server *Server, taskID string) error {
+	s.mu.Lock()
+	record := s.runStarted && !s.e2Closed
+	s.e2Closed = true
+	s.mu.Unlock()
+	if !record {
+		return server.engine.e2HTTP.CloseTask(ctx, taskID)
+	}
+	logCtx := diagnosisLogContext(ctx, s.ctx)
+	number := mustFirstDiagnosisTaskNumber(taskID)
+	started := time.Now()
+	_ = diagnosticlog.Emit(logCtx, diagnosticlog.Event{Component: "supervisor", Event: "stage_started", TaskID: number, Stage: "audit_close", Status: "started"})
+	err := server.engine.e2HTTP.CloseTask(ctx, taskID)
+	diagnosisStage(logCtx, number, "audit_close", err, diagnosisLogStageReason("audit-close"), started)
+	return err
 }
 
 func (s *FirstDiagnosisSupervisor) checkResults(ctx context.Context, server *Server) error {
