@@ -265,6 +265,11 @@ func TestFailureCountsFollowAttemptOrder(t *testing.T) {
 	if got := FailureCounts(rows, run)["user-acct-a"]; got != 2 {
 		t.Fatalf("연속 실패 %d", got)
 	}
+	rejected := f("d-7", OutcomeFailed)
+	rejected.EndpointRejected = true
+	if got := FailureCounts(append(rows, rejected), run)["user-acct-a"]; got != 2 {
+		t.Fatalf("404·405 실패를 셈: %d", got)
+	}
 	if got := NextAttemptNumber(append(rows, f("d-3", OutcomeFailed))); got != 7 {
 		t.Fatalf("다음 시도 번호 %d", got)
 	}
