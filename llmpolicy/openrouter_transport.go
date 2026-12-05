@@ -439,9 +439,12 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		Model    string `json:"model"`
 		Provider string `json:"provider"`
 		Usage    *struct {
-			Input  int64    `json:"prompt_tokens"`
-			Output int64    `json:"completion_tokens"`
-			Cost   *float64 `json:"cost"`
+			Input   int64    `json:"prompt_tokens"`
+			Output  int64    `json:"completion_tokens"`
+			Cost    *float64 `json:"cost"`
+			Details *struct {
+				Cached int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	// 응답을 준 제공자는 승인 목록 안이어야 한다(고정 모드는 하나). 목록 밖이면 넘김 설정과 상관없이 받지 않는다.
@@ -460,6 +463,14 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		result.Usage.Output < 0 || result.Usage.Output > output || math.IsNaN(*result.Usage.Cost) || math.IsInf(*result.Usage.Cost, 0) || *result.Usage.Cost < 0:
 		diagnostic.ResponseCheck = "usage_invalid"
 	}
+	// 캐시 읽기 입력은 prompt_tokens 안의 몫이다. 칸이 없으면 0으로 본다.
+	var cached int64
+	if diagnostic.ResponseCheck == "" && result.Usage.Details != nil {
+		cached = result.Usage.Details.Cached
+		if cached < 0 || cached > result.Usage.Input {
+			diagnostic.ResponseCheck = "usage_invalid"
+		}
+	}
 	if diagnostic.ResponseCheck != "" {
 		diagnostic.ProviderName = rejectedBy
 		return nil, ErrOpenRouterPolicy
@@ -475,14 +486,18 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		p.usage.ReturnedProviders.add(returnedSlug)
 	}
 	p.usage.InputTokens += result.Usage.Input
+	p.usage.CacheReadInputTokens += cached
 	p.usage.OutputTokens += result.Usage.Output
 	p.usage.CostMicros += int64(cost)
-	p.settleLocked([3]int64{input, output, reserved}, [3]int64{result.Usage.Input, result.Usage.Output, int64(cost)})
+	// 승인 장부의 입력 실제값은 캐시 읽기를 뺀 입력이다(입력 토큰 상한이 캐시 아닌 입력만 세게, 2026-12-04). 캐시 읽기 몫은
+	// 비용 상한이 실제 청구액으로 센다.
+	p.settleLocked([3]int64{input, output, reserved}, [3]int64{result.Usage.Input - cached, result.Usage.Output, int64(cost)})
 	p.mu.Unlock()
-	slot.succeeded(result.Usage.Input, result.Usage.Output, int64(cost))
+	slot.succeeded(result.Usage.Input, cached, result.Usage.Output, int64(cost))
 	// 호출마다 실제로 응답한 제공자를 진단 기록에 남긴다(고정 모드는 승인 tag 그대로).
 	diagnostic.ProviderRef = returnedSlug
 	diagnostic.InputTokens, diagnostic.OutputTokens = result.Usage.Input, result.Usage.Output
+	diagnostic.CacheReadInputTokens, diagnostic.UncachedInputTokens = cached, result.Usage.Input-cached
 	diagnostic.CostMicros, diagnostic.CostUncertain = int64(cost), false
 	if check != "" {
 		// 모델 출력이 도구 호출 계약(finish_reason·등록 도구 이름·인수 객체)에 어긋난 응답이다. 제공자가 청구한 사용량은

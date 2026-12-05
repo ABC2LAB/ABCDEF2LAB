@@ -22,6 +22,27 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// 이행점검 단계 표시 경로는 E② 요청 대상 원문(질의 포함, 1024B 넘을 수 있음)일 수 있다. 원문 상한 안이면 단계가 빠지지 않고,
+// 비교 키가 없는(질의 붙은) 시도는 비교에 쓰이지 않는다.
+func TestFollowupKeepsLongDisplayTarget(t *testing.T) {
+	target := "/search?q=" + strings.Repeat("a", 1500)
+	observation := e2proxy.HTTPObservation{Sequence: 1, AttemptRef: "attempt-1", Method: "GET", Endpoint: "/search", RequestTarget: target,
+		Decision: "allowed", ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, StatusCode: 200}
+	evidence, err := json.Marshal(map[string]any{"trusted": map[string]any{"call": map[string]any{"call_ref": "call-1", "observations": []e2proxy.HTTPObservation{observation}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := report.DiagnosticEntry{Kind: "candidate", VulnClass: "SQL Injection", Evidence: string(evidence), Steps: []reproduction.Step{{ID: "step", CallRef: "call-1", SourceStepID: "attempt-1", Method: "GET", Path: target}}}
+	steps := followupSteps(entry)
+	if len(steps) != 1 || steps[0].Path != target || steps[0].comparable || steps[0].PathDigest != "" {
+		t.Fatalf("long display target: %+v", steps)
+	}
+	entry.Steps[0].Path = "/search?q=" + strings.Repeat("a", e2proxy.MaxRequestTargetBytes)
+	if steps := followupSteps(entry); len(steps) != 0 {
+		t.Fatalf("over-cap display path kept: %d", len(steps))
+	}
+}
+
 func TestFollowupActualAttemptPathAndClass(t *testing.T) {
 	path := "/documents/42"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))

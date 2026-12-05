@@ -48,7 +48,7 @@ func TestSavedRequestApprovalsReadOnlyPostgres(t *testing.T) {
 	flow := diagnosisflow.Record{Owner: "ARTEX", Snapshot: diagnosisflow.Snapshot{
 		Format: diagnosisflow.Version, JobID: "synthetic-job", TaskID: fmt.Sprint(task.ID), RunRef: run, Revision: 1,
 	}}
-	if err := (diagnosisflow.Postgres{DB: f.Installer}).Create(t.Context(), flow); err != nil {
+	if err := (diagnosisflow.Postgres{DB: f.Installer}).Create(t.Context(), flow, nil); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

@@ -49,6 +49,8 @@ type ProductRequest struct {
 	Reset *ResetRequest `json:"reset,omitempty"`
 	// ExternalConsent는 외부 전송 동의 기록(external_consent_record)의 입력이다. 동의는 설치 단위로 한 번이다.
 	ExternalConsent *ExternalConsentRequest `json:"external_consent,omitempty"`
+	// Events는 흐름 사건 이력 조회(workflow_events)의 쪽 조건이다. 비면 가장 최근 쪽이다.
+	Events *diagnosisflow.EventQuery `json:"events,omitempty"`
 }
 
 // ExternalConsentRequest는 관리자가 화면의 외부 전송 동의 문장에 동의했다는 진술이다(설치 입력으로 동의하지 않은 기존
@@ -290,13 +292,15 @@ type ProductCredential struct {
 	Configured bool   `json:"configured"`
 }
 type ProductResponse struct {
-	Workflow   *diagnosisflow.Snapshot `json:"workflow,omitempty"`
-	Targets    []ProductTarget         `json:"targets,omitempty"`
-	Target     *ProductTarget          `json:"target,omitempty"`
-	Credential *ProductCredential      `json:"credential,omitempty"`
-	Accounts   []ProductAccount        `json:"accounts,omitempty"`
-	Account    *ProductAccount         `json:"account,omitempty"`
-	Login      *TargetLogin            `json:"login,omitempty"`
+	Workflow *diagnosisflow.Snapshot `json:"workflow,omitempty"`
+	// WorkflowEvents는 workflow_events의 결과(흐름 사건 이력 한 쪽)다.
+	WorkflowEvents *diagnosisflow.EventPage `json:"workflow_events,omitempty"`
+	Targets        []ProductTarget          `json:"targets,omitempty"`
+	Target         *ProductTarget           `json:"target,omitempty"`
+	Credential     *ProductCredential       `json:"credential,omitempty"`
+	Accounts       []ProductAccount         `json:"accounts,omitempty"`
+	Account        *ProductAccount          `json:"account,omitempty"`
+	Login          *TargetLogin             `json:"login,omitempty"`
 	// ExternalConsent는 external_consent·external_consent_record의 결과다(설치 단위 외부 전송 동의).
 	ExternalConsent *ProductExternalConsent `json:"external_consent,omitempty"`
 	Reason          string                  `json:"reason,omitempty"`
@@ -373,6 +377,9 @@ func validProductRequest(r *ProductRequest) bool {
 		return false
 	}
 	if r.Operation != "resolve" && r.TargetURL != "" {
+		return false
+	}
+	if r.Operation != "workflow_events" && r.Events != nil {
 		return false
 	}
 	// 외부 전송 동의는 설치 단위라 대상·작업·모델 칸이 없다.
@@ -481,7 +488,8 @@ func validProductRequest(r *ProductRequest) bool {
 			r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0
 	}
 	if strings.HasPrefix(r.Operation, "workflow_") {
-		return reference.MatchString(r.JobID) && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && ((r.Operation == "workflow_status" && r.CommandKey == "" && r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0) || ((r.Operation == "workflow_selection" || r.Operation == "workflow_pause" || r.Operation == "workflow_resume") && reference.MatchString(r.CommandKey) && r.ExpectedRevision > 0 && len(r.SelectedIDs) <= 64))
+		return reference.MatchString(r.JobID) && r.TargetID == "" && r.ProfileID == "" && r.Registration == nil && ((r.Operation == "workflow_status" && r.CommandKey == "" && r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0) ||
+			(r.Operation == "workflow_events" && r.CommandKey == "" && r.ExpectedRevision == 0 && len(r.SelectedIDs) == 0 && (r.Events == nil || diagnosisflow.ValidEventQuery(*r.Events))) || ((r.Operation == "workflow_selection" || r.Operation == "workflow_pause" || r.Operation == "workflow_resume") && reference.MatchString(r.CommandKey) && r.ExpectedRevision > 0 && len(r.SelectedIDs) <= 64))
 	}
 	if r.JobID != "" || r.CommandKey != "" || r.ExpectedRevision != 0 || len(r.SelectedIDs) > 0 {
 		return false

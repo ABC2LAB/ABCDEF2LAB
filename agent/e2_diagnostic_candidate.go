@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ func (s *e2HTTPToolState) observeDiagnostic(execution E2HTTPScope, intentID int6
 	// JSON escaping 팽창까지 계산한다. 원문 전체를 보존했다고 주장하지 않고
 	// 일부 관찰을 남겨 큰 출력만으로 후보가 사라지지 않게 한다.
 	captureTruncated := false
+	clonedObservations := false
 	var raw []byte
 	for {
 		var err error
@@ -64,7 +66,23 @@ func (s *e2HTTPToolState) observeDiagnostic(execution E2HTTPScope, intentID int6
 		} else if len(safeCommand) > 1024 {
 			safeCommand = diagnosticUTF8Prefix(safeCommand, len(safeCommand)/2)
 		} else {
-			return
+			// 32개의 표시 전용 request_target은 JSON 이스케이프 뒤 256KiB를 넘길 수 있다.
+			// 후보 근거를 통째로 잃기 전에 뒤 관찰부터 표시값만 버린다. 원본 결과는 건드리지 않는다.
+			if !clonedObservations {
+				result.Trusted.Call.Observations = slices.Clone(result.Trusted.Call.Observations)
+				clonedObservations = true
+			}
+			removed := false
+			for i := len(result.Trusted.Call.Observations) - 1; i >= 0; i-- {
+				if result.Trusted.Call.Observations[i].RequestTarget != "" {
+					result.Trusted.Call.Observations[i].RequestTarget = ""
+					removed = true
+					break
+				}
+			}
+			if !removed {
+				return
+			}
 		}
 	}
 	s.mu.Lock()
