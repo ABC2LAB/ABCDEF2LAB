@@ -677,7 +677,7 @@ function parseType(v: unknown): TypeDraft {
   const r = exact(o.read, READ_KEYS, READ_OPTIONAL);
   // 서버는 빈 id_query · owner_path를 내보내지 않는다(omitempty) — 칸이 있는데 빈 값이면 계약 밖이다
   if (("id_query" in r && r.id_query === "") || ("owner_path" in r && r.owner_path === "")) fail();
-  // 서버 Validate 가 키 모양(queryKeyPattern)을 검사해 저장하므로 모양 밖 키는 받지 않는다(#689, #1068 이경준 리뷰 참고)
+  // 저장 시 검사한 쿼리 키 모양과 응답 파서도 일치시킨다.
   if (r.id_query !== undefined && !isQueryKey(str(r.id_query))) fail();
   const read: ReadSpec = {
     pathTemplate: str(r.path_template),

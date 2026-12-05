@@ -698,6 +698,13 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			} else {
 				control.Reason, err = e.backend.scheduleAccessReview(ctx, r.Product.JobID, r.Product.CommandKey)
 			}
+		case server.AccessReviewCancelOperation:
+			// 후속 검토 취소(R3, 계약 selected-access-review §4-2). 관리 API가 저장을 먼저 닫거나(선택 대기) 실행 중임을 확인한 뒤 보낸다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.cancelAccessReview(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_llm_cancel":
 			if e.backend == nil {
 				err = errPreparation

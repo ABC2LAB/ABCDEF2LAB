@@ -35,6 +35,8 @@ const (
 	accessReviewFinishTimeout = 10 * time.Second
 )
 
+var errAccessReviewUserCancelled = errors.New("access review cancelled by operator")
+
 // scheduleAccessReview는 e3/v1 요청 하나를 예약한다(관리 API가 선택을 저장한 뒤, 정책 답변 뒤, 재시작 복구 때). 요청이 선택(step 1)
 // 상태이고 evidence digest가 같을 때만 실행 고루틴을 띄운다. 조건이 안 맞으면(대기) 송신 없이 끝난다.
 func (b *urlPreparationRuntime) scheduleAccessReview(ctx context.Context, idText, digest string) (string, error) {
@@ -65,13 +67,15 @@ func (b *urlPreparationRuntime) scheduleAccessReview(ctx context.Context, idText
 	if _, running := b.candidateWorkers[id]; running {
 		return "scheduled", nil
 	}
-	bounded, cancel := context.WithTimeout(b.ctx, (accessReviewMaxSeconds+60)*time.Second)
-	b.candidateWorkers[id] = cancel
+	operatorCtx, cancelOperator := context.WithCancelCause(b.ctx)
+	bounded, cancelTimeout := context.WithTimeout(operatorCtx, (accessReviewMaxSeconds+60)*time.Second)
+	b.candidateWorkers[id] = func() { cancelOperator(errAccessReviewUserCancelled) }
 	b.candidateWG.Add(1)
 	go func() {
 		defer b.candidateWG.Done()
 		defer func() { b.mu.Lock(); delete(b.candidateWorkers, id); b.mu.Unlock() }()
-		defer cancel()
+		defer cancelOperator(context.Canceled)
+		defer cancelTimeout()
 		waiting, err := b.executeAccessReview(bounded, id)
 		switch {
 		case err != nil:
@@ -106,7 +110,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		}
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 		defer cancel()
-		state, reason := accessReviewFailure(ctx.Err())
+		state, reason := accessReviewFailure(ctx)
 		var err error
 		if started {
 			err = server.FinishAccessReview(finish, pool, requestID, runRef, state, "", reason)
@@ -306,8 +310,10 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	verdict, reason := accessReviewOutcome(res, plan.candidate.Ref)
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 	defer stop()
-	if err := server.FinishAccessReview(finish, pool, requestID, runRef, "completed", verdict, reason); err != nil {
-		return nil, errPreparation
+	if err := b.recordAccessReviewCompletion(ctx, func() error {
+		return server.FinishAccessReview(finish, pool, requestID, runRef, "completed", verdict, reason)
+	}); err != nil {
+		return nil, err
 	}
 	log.Printf("[access-review] 요청 %d 후속 검토 %s(%s) 요청 %d", requestID, verdict, reason, res.Requests)
 	return nil, nil
@@ -402,15 +408,87 @@ func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict
 	return "insufficient", server.AccessReviewReasonUnlinked
 }
 
+// recordAccessReviewCompletion은 완료 판정 기록(write)을 운영자 취소(cancelAccessReview)와 같은 런타임 잠금 아래에서 한다. 취소가
+// 먼저 들어와 실행 문맥이 끝났으면 기록하지 않고 errPreparation을 돌려준다. 그러면 executeAccessReview의 마감이 accessReviewFailure로
+// step 3 cancelled·user_cancelled(판정 없음)를 남긴다.
+func (b *urlPreparationRuntime) recordAccessReviewCompletion(ctx context.Context, write func() error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ctx.Err() != nil {
+		return errPreparation
+	}
+	if write() != nil {
+		return errPreparation
+	}
+	return nil
+}
+
 // accessReviewFailure는 실행을 연 뒤 실패의 종료 상태·사유다.
-func accessReviewFailure(ctxErr error) (string, string) {
+func accessReviewFailure(ctx context.Context) (string, string) {
 	switch {
-	case errors.Is(ctxErr, context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return "expired", server.AccessReviewReasonFailed
-	case errors.Is(ctxErr, context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled) && errors.Is(context.Cause(ctx), errAccessReviewUserCancelled):
+		return "cancelled", server.AccessReviewReasonUserCancelled
+	case errors.Is(ctx.Err(), context.Canceled):
 		return "cancelled", server.AccessReviewReasonFailed
 	}
 	return "failed", server.AccessReviewReasonFailed
+}
+
+// cancelAccessReview는 관리 API가 보낸 후속 검토 취소다(R3, 계약 selected-access-review §4-2). 요청과 근거 digest가 저장과 맞을 때만,
+// 그 요청의 예약·실행 작업 문맥을 끊는다. 실행 중이면 운영자 취소로 표시해 executeAccessReview가 step 3 cancelled·user_cancelled로
+// 마감하고, 선택 대기를 관리 API가 이미 닫았으면(step 2 cancelled) 조건을 기다리던 예약 작업만 멈춘다. 실행 중인데 작업이 없으면
+// 취소 성공으로 답하지 않는다.
+// 보내는 중이던 요청도 실행 문맥과 함께 끊겨 결과 불명으로 남고(E② 감사는 마감한다), 다시 보내지 않는다.
+func (b *urlPreparationRuntime) cancelAccessReview(ctx context.Context, idText, digest string) (string, error) {
+	id, err := strconv.ParseInt(idText, 10, 64)
+	if b == nil || err != nil || id <= 0 || strconv.FormatInt(id, 10) != idText || !urlDigestValid(digest) {
+		return "", errPreparation
+	}
+	pool, err := b.candidateDatabase(ctx)
+	if err != nil {
+		return "", errPreparation
+	}
+	defer pool.Close()
+	req, found, err := server.ReadAccessReviewRequest(ctx, pool, id)
+	if err != nil || !found || req.EvidenceDigest != digest {
+		return "", errPreparation
+	}
+	var reason string
+	switch {
+	case req.Step == 2 && req.State == "running":
+		reason = "cancelling"
+	case req.Step == 2 && req.State == "cancelled":
+		reason = "cancelled"
+	default:
+		// 이미 끝났거나(완료·실패·만료) 취소 기록 없이 선택 대기다. 관리 API가 먼저 저장을 닫아야 하므로 여기서는 끊지 않는다.
+		return "not_cancellable", nil
+	}
+	b.mu.Lock()
+	// 최초 읽기 뒤 완료 기록이 들어왔을 수 있다. 완료 쓰기와 같은 잠금 아래 다시 확인한다.
+	if reason == "cancelling" {
+		current, found, readErr := server.ReadAccessReviewRequest(ctx, pool, id)
+		if readErr != nil || !found {
+			b.mu.Unlock()
+			return "", errPreparation
+		}
+		if current.Step != 2 || current.State != "running" {
+			b.mu.Unlock()
+			return "not_cancellable", nil
+		}
+	}
+	cancel := b.candidateWorkers[id]
+	if cancel == nil && reason == "cancelling" {
+		b.mu.Unlock()
+		// 저장은 running인데 이 프로세스에 작업이 없다. 성공으로 답하지 않고 재시작 복구가 판정 없이 닫게 둔다.
+		return "", errPreparation
+	}
+	if cancel != nil {
+		cancel()
+	}
+	b.mu.Unlock()
+	return reason, nil
 }
 
 // recoverAccessReviews는 재시작 복구다. 끝나지 않은 후속 실행(step 2 running)은 결과를 모르므로 다시 보내지 않고 failed로 닫는다.
