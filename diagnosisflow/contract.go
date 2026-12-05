@@ -81,6 +81,8 @@ type Event struct {
 	// (e2-flow/requests/{call_ref}/{attempt_id})를 연다. 다시 보낸 요청은 시도마다 다른 attempt_id를 갖는다.
 	CallRef   string `json:"call_ref,omitempty"`
 	AttemptID string `json:"attempt_id,omitempty"`
+	// Seq는 사건 원장의 회차 안 순번이다(log.go). 원장 없이 도는 회차(기존 설치·원장 전 회차)에는 없다.
+	Seq uint64 `json:"seq,omitempty"`
 }
 type Counts struct {
 	InventoryStored     int    `json:"inventory_stored,omitempty"`
@@ -145,8 +147,12 @@ type Snapshot struct {
 	Limits             Limits     `json:"limits"`
 	Counts             Counts     `json:"counts"`
 	Endpoints          []Endpoint `json:"endpoints"`
-	Events             []Event    `json:"events"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	// Events는 최근 사건 미리보기다(최근 32개, 48KiB 압축 때 가장 먼저 줄어든다). 전체 흐름 기록은 사건 원장이다(log.go).
+	Events []Event `json:"events"`
+	// LogSeq는 이 회차에서 마지막으로 매긴 원장 순번이다. 압축과 상관없이 남아 화면이 새 사건이 있는지 안다. 0이면 원장 없이
+	// 도는 회차다.
+	LogSeq    uint64    `json:"log_seq,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 type commandReceipt struct {
 	Fingerprint string `json:"fingerprint"`
@@ -159,10 +165,24 @@ type Record struct {
 	Owner              string                    `json:"owner"`
 	Commands           map[string]commandReceipt `json:"commands"`
 }
+
+// Store는 흐름 기록을 저장한다. Create·Save의 사건 목록은 이 저장에서 새로 남길 원장 줄이고, 기록과 같은 원자 단위로 남긴다
+// (둘 중 하나만 남지 않는다). 실패하면 아무 줄도 남기지 않는다.
 type Store interface {
-	Create(context.Context, Record) error
-	Save(context.Context, uint64, Record) error
+	Create(context.Context, Record, []LogEntry) error
+	Save(context.Context, uint64, Record, []LogEntry) error
 	Read(context.Context, string, string) (Record, error)
+}
+
+// LogAvailability는 저장소가 사건 원장을 받을 수 있는지 알려 준다. 받을 수 없으면(기존 설치 DB에 원장 표·권한이 없음)
+// 회차는 원장 없이 지금처럼 돈다. 이 인터페이스가 없는 저장소는 원장을 받는다고 본다.
+type LogAvailability interface {
+	LogAvailable(context.Context) (bool, error)
+}
+
+// EventReader는 저장된 원장(원장이 없으면 revision 이력)을 쪽 단위로 읽는다. 읽기 전용이다.
+type EventReader interface {
+	ReadEvents(ctx context.Context, owner, jobID string, q EventQuery) (EventPage, error)
 }
 type Binding struct {
 	TargetRef                                                                string
