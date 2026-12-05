@@ -112,6 +112,22 @@ func TestAccountAvailabilitySeededRows(t *testing.T) {
 		bad := jsonLoginAt("/users/v1/login", "user1@owned.test", "alpha-pass-1")
 		explore.Complete(explore.Prepare(bad, true), "a"+itoa(i), bad, status(401))
 	}
+	// tester-b는 탐색에서 로그인에 성공한 뒤 세 번 실패해 잠겼다. 이어받아도 세션을 얻은 적이 있어 인증 가능이다.
+	jsonResp := func(s string) Response {
+		return Response{Status: 200, Header: hdr("Content-Type", "application/json"), Body: []byte(s)}
+	}
+	good := jsonLoginAt("/users/v1/login", "user2", "bravo-pass-2")
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.c2lnbmF0dXJlLXZhbHVl"
+	explore.Complete(explore.Prepare(good, true), "b0", good, jsonResp(`{"auth_token":"`+tok+`","status":"success"}`))
+	explore.Observe(get("/users/v1/me", "Authorization", "Bearer "+tok), jsonResp(`{"data":{}}`))
+	explore.Observe(get("/users/v1/me"), Response{Status: 401, Header: http.Header{}})
+	for i := 1; i <= 3; i++ {
+		bad := jsonLoginAt("/users/v1/login", "user2", "bravo-pass-2")
+		explore.Complete(explore.Prepare(bad, true), "b"+itoa(i), bad, status(401))
+	}
+	if got := availability(explore)["tester-b"]; !got.EverAuthenticated || !got.Locked {
+		t.Fatalf("탐색 tester-b %+v", got)
+	}
 	locks := 0
 	diag, err := New(Config{RunRef: "run-1", Stage: StageDiagnosis, Origin: origin, Accounts: testAccounts, MaxConsecutiveFailures: 3,
 		MaxContrastProbes: 3, TokenMinBytes: 16, Now: func() time.Time { return time.Unix(1700000001, 0) }, Sink: func(Row) {},
@@ -122,5 +138,8 @@ func TestAccountAvailabilitySeededRows(t *testing.T) {
 	diag.Seed(rows)
 	if got := availability(diag)["tester-a"]; !got.Locked || got.Authenticatable() || locks != 1 {
 		t.Fatalf("이어받은 잠김 %+v (알림 %d)", got, locks)
+	}
+	if got := availability(diag)["tester-b"]; !got.EverAuthenticated || !got.Locked || !got.Authenticatable() {
+		t.Fatalf("이어받은 성공 뒤 잠김 %+v", got)
 	}
 }

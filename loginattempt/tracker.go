@@ -594,7 +594,6 @@ func (t *Tracker) Complete(p Plan, transportRef string, req Request, resp Respon
 	a.row.EndpointRejected = endpointRejected(resp.Status)
 	if a.row.EndpointRejected {
 		t.rejections[rejectionKey(a.cand.Pair, a.cand.AccountLabel, a.cand.Identifier)]++
-		t.noteLocksLocked()
 	}
 	failed := resp.Status >= 400 || a.row.SessionSource == SourceNone || a.row.LoginFormReturned
 	if failed {
