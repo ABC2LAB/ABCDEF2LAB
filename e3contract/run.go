@@ -138,7 +138,7 @@ type run struct {
 	random   io.Reader
 	decl     Declaration
 	requests int
-	// targetObserved는 현재 종류에서 신원 확인 외 대상 응답을 봉인 대조까지 마쳤는지다.
+	// targetObserved는 현재 종류에서 B 쪽 비교 조회(comparisonRead)의 완결 응답을 봉인 대조까지 마쳤는지다.
 	targetObserved bool
 	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
 	pending   ProductReason
@@ -480,13 +480,27 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 	if obs.At.After(r.lastAt) {
 		r.lastAt = obs.At
 	}
-	if want.Purpose != PurposeIdentity && obs.Sent && obs.ResponseComplete {
+	if comparisonRead(want) && obs.Sent && obs.ResponseComplete {
 		r.targetObserved = true
 	}
 	if obs.NotSent == NotSentBudgetExhausted {
 		r.budget = true
 	}
 	return obs, true
+}
+
+// comparisonRead는 판정을 가르는 B 쪽 비교 조회인지다: 수평 교차 조회(B), 읽기 기반 객체 조회의 B, 기능 조회의 일반 회원.
+// 생성·A 조회·관리자 조회·신원 확인·세션 없음 대조는 아니다(세션 없음 대조는 B 비교가 관찰된 뒤에만 보낸다). B 비교가 안 나간
+// 반쪽 재검토의 판단 불가가 앞선 결정 시도를 덮지 않게, 후속 검토의 "대상을 다시 봤다"(Verdict.TargetObserved)는 이것만 센다
+// (#1103 리뷰, 계약 selected-access-review §6).
+func comparisonRead(want Observation) bool {
+	switch want.Purpose {
+	case PurposeRead, PurposeObjectRead:
+		return want.Role == RoleCross
+	case PurposeFunctionRead:
+		return want.Role == RoleUnprivileged
+	}
+	return false
 }
 
 // relogin은 신원 확인 직전에 A·B를 다시 로그인시킨다(사용자 결정 2026-11-20 (가)). 모델 단계가 길어 대상이 준 세션이

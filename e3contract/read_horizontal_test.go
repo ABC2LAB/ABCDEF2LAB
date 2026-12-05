@@ -166,6 +166,10 @@ func TestReadHorizontalCounterexamples(t *testing.T) {
 		if tc.noCross && slices.Contains(calls, "e3_object_read/cross") {
 			t.Errorf("%s: 소유 근거 없이 B 조회를 보냄 %v", name, calls)
 		}
+		// A 조회에서 멈춘 판단 불가는 대상을 다시 본 것이 아니다. B 조회가 관찰됐으면(거부 포함) 다시 본 것이다(#1103 리뷰).
+		if v.TargetObserved == tc.noCross {
+			t.Errorf("%s: TargetObserved=%v, B 조회 없음=%v", name, v.TargetObserved, tc.noCross)
+		}
 		if tc.noAnon && slices.Contains(calls, "e3_object_read/anonymous") {
 			t.Errorf("%s: 필요 없는 세션 없음 대조를 보냄 %v", name, calls)
 		}

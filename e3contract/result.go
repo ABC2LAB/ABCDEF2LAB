@@ -152,7 +152,8 @@ type ConfirmationWrite struct {
 type Verdict struct {
 	ResourceType string              `json:"resource_type"`
 	Value        oracle.VerdictValue `json:"oracle_value"`
-	// TargetObserved는 이 종류의 신원 확인 외 대상 요청에서 완결 응답을 받고 저널 대조까지 마쳤는지다.
+	// TargetObserved는 이 종류의 B 쪽 비교 조회(교차 조회·B 객체 조회·일반 회원 기능 조회)가 완결 응답을 받고 저널 대조까지
+	// 마쳤는지다. 생성·A 조회·관리자 조회만 관찰되고 B 비교가 안 나간 반쪽 재검토는 거짓이다(#1103 리뷰).
 	// 호출 수에는 미송신 요청도 들어가므로 후속 검토의 현재 판정 근거를 가를 때 호출 수만 쓰지 않는다.
 	TargetObserved bool                 `json:"target_observed,omitempty"`
 	PolicyCheck    oracle.CheckState    `json:"policy_check"`

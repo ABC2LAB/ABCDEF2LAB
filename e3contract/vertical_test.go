@@ -130,34 +130,36 @@ func TestRunVerticalDecisionTable(t *testing.T) {
 		product  e3contract.ProductReason
 		calls    int
 		noAnonym bool
+		// observed는 일반 회원 기능 조회(B 비교)의 완결 응답이 관찰됐는지다. 관리자 조회에서 멈춘 판단 불가는 거짓이다(#1103 리뷰).
+		observed bool
 	}{
 		{name: "member_denied", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo}
-		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionAccessDenied, calls: 5, noAnonym: true},
+		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionAccessDenied, calls: 5, observed: true, noAnonym: true},
 		{name: "public_function", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleAnonymous, "")] = e3fake.Behavior{Data: "all-users"}
-		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionPublicResponse, calls: 6},
+		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionPublicResponse, calls: 6, observed: true},
 		{name: "data_differs", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Data: "own-profile"}
-		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionDataNoMatch, calls: 5, noAnonym: true},
+		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionDataNoMatch, calls: 5, observed: true, noAnonym: true},
 		{name: "member_error", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Status: 500, Normal: oracle.StateNo}
-		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionErrorResponse, calls: 5, noAnonym: true},
+		}, value: oracle.Undecidable, oracle: oracle.ReasonFunctionErrorResponse, calls: 5, observed: true, noAnonym: true},
 		{name: "policy_allows_member", mutate: func(f *verticalFixture) {
 			f.in.Policy.MemberAccess = oracle.AccessAllow
-		}, value: oracle.Allowed, oracle: oracle.ReasonFunctionMemberAllowed, calls: 6},
+		}, value: oracle.Allowed, oracle: oracle.ReasonFunctionMemberAllowed, calls: 6, observed: true},
 		{name: "policy_unknown", mutate: func(f *verticalFixture) {
 			f.in.Policy.MemberAccess, f.in.Policy.Exception = oracle.AccessUnknown, oracle.ResolutionUnknown
-		}, value: oracle.Suspected, oracle: oracle.ReasonFunctionExceptionUnknown, calls: 6},
+		}, value: oracle.Suspected, oracle: oracle.ReasonFunctionExceptionUnknown, calls: 6, observed: true},
 		{name: "session_mixed", mutate: func(f *verticalFixture) {
 			f.fake.Later = map[e3fake.Key]e3fake.Behavior{
 				key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, ""): {SubjectID: "user-admin"}}
-		}, value: oracle.Undecidable, oracle: oracle.ReasonSessionMixed, calls: 6},
+		}, value: oracle.Undecidable, oracle: oracle.ReasonSessionMixed, calls: 6, observed: true},
 		{name: "denial_session_expired", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Status: 401, Normal: oracle.StateNo}
 			f.fake.Later = map[e3fake.Key]e3fake.Behavior{
 				key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, ""): {Status: 401, Normal: oracle.StateNo}}
-		}, value: oracle.Undecidable, product: e3contract.ReasonSessionExpired, calls: 5, noAnonym: true},
+		}, value: oracle.Undecidable, product: e3contract.ReasonSessionExpired, calls: 5, observed: true, noAnonym: true},
 		{name: "subjects_identical", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{SubjectID: "user-admin"}
 		}, value: oracle.Undecidable, product: e3contract.ReasonSubjectsIdentical, calls: 2, noAnonym: true},
@@ -188,6 +190,9 @@ func TestRunVerticalDecisionTable(t *testing.T) {
 			}
 			if got := len(f.fake.Calls()); got != tc.calls {
 				t.Fatalf("요청 %d건, 원함 %d: %v", got, tc.calls, verticalCalls(f.fake.Calls()))
+			}
+			if v.TargetObserved != tc.observed {
+				t.Fatalf("TargetObserved=%v, 원함 %v: %v", v.TargetObserved, tc.observed, verticalCalls(f.fake.Calls()))
 			}
 			if tc.noAnonym && countCalls(f.fake.Calls(), func(k e3fake.Key) bool { return k.Role == e3contract.RoleAnonymous }) != 0 {
 				t.Fatalf("판정을 바꾸지 않는 세션 없음 대조를 보냄: %v", verticalCalls(f.fake.Calls()))
