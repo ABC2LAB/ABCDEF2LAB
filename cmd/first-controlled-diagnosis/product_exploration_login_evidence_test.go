@@ -116,7 +116,7 @@ func TestExplorationLoginEvidenceHandoverFailureKeepsMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func() ([]loginattempt.Row, uint64, error) { return nil, 0, nil }
-	if handOverExplorationLogins(dir, read, nil, func([]loginattempt.Row) error { return errExplorationLoginEvidence }) {
+	if ok, auth := handOverExplorationLogins(dir, read, nil, func([]loginattempt.Row) error { return errExplorationLoginEvidence }); ok || auth != nil {
 		t.Fatal("근거 인계 실패를 성공으로 처리함")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, server.E2HTTPLoginHistoryUnavailableFile)); err != nil {
