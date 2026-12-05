@@ -74,6 +74,7 @@ var productRouteExclusions = map[string]string{
 	// DB 권한은 일반 실행 역할 검사(CheckFirstDiagnosisHTTPRuntimeDatabase)와 실제·합성 회차가 본다.
 	"control":                           "작업 일시정지·재개: 실행 중 엔진 제어",
 	"control-policy":                    "통제 정책: 실행 결속 디렉터리 파일(liveDataView), DB 없음",
+	"account-coverage":                  "계정별 현황: 실행 중 엔진이 결속 디렉터리 기록만 읽음, DB 없음",
 	"e2-flow":                           "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"/e2-flow":                          "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"requests":                          "전송 통제 흐름 요청 목록·상세: 실행 결속 디렉터리 파일, DB 없음",
