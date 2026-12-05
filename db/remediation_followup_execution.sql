@@ -13,11 +13,56 @@ CREATE TABLE IF NOT EXISTS remediation_followup_execution_items (
     request_id bigint NOT NULL REFERENCES remediation_followup_execution_requests(id) ON DELETE CASCADE,
     position integer NOT NULL CHECK (position BETWEEN 1 AND 8),
     record_id bigint NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
-    entry_id text NOT NULL CHECK (entry_id ~ '^product-verdict-[1-9][0-9]{0,18}$'),
+    entry_id text NOT NULL CHECK (entry_id ~ '^(product-verdict|candidate)-[1-9][0-9]{0,18}$'),
     original_digest text NOT NULL CHECK (original_digest ~ '^[0-9a-f]{64}$'),
     PRIMARY KEY (request_id, position),
     UNIQUE (request_id, record_id)
 );
+-- 최초 회차는 E③를 돌리지 않으므로(계약 selected-access-review §1) 표식 확정은 사용자가 고른 후속 검토에서만 나온다. 그 확정은 원본
+-- 보고서의 후보 항목(candidate-N)에 투영되므로 이행점검도 그 항목을 입력으로 받는다(작업 16). 이미 설치된 표의 검사도 바꾼다.
+ALTER TABLE remediation_followup_execution_items DROP CONSTRAINT IF EXISTS remediation_followup_execution_items_entry_id_check;
+ALTER TABLE remediation_followup_execution_items ADD CONSTRAINT remediation_followup_execution_items_entry_id_check
+    CHECK (entry_id ~ '^(product-verdict|candidate)-[1-9][0-9]{0,18}$');
+
+-- 후보 항목을 그 후속 검토 task의 제품 확정 판정 하나로 잇는다. 보고서 현재 판정 투영과 같은 요청(그 후보의 최신 검증 요청)이
+-- e3/v1·completed·confirmed이고 실행 결속이 객체 수준(bola)이며, 후속 task에 같은 실행에서 제품으로 발급한 확정 판정 중
+-- candidate_refs가 이 후보를 가리키는 것이 정확히 하나일 때만 그 판정 ID다. 아니면 NULL이고 추측하지 않는다. 관리 API(항목 추가
+-- 트리거)와 준비 서비스(원본 목록·계획)가 같은 함수를 써서 같은 판정을 고른다.
+CREATE OR REPLACE FUNCTION remediation_followup_access_review_verdict(p_source_task bigint, p_candidate bigint) RETURNS bigint
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    latest_id bigint;
+    latest_method text;
+    review_task bigint;
+    review_run text;
+    matched integer;
+    found_verdict bigint;
+BEGIN
+    SELECT r.id, r.method INTO latest_id, latest_method FROM diagnostic_candidate_verification_requests r
+    WHERE r.task_id=p_source_task AND r.candidate_id=p_candidate ORDER BY r.id DESC LIMIT 1;
+    IF latest_id IS NULL OR latest_method<>'e3/v1' THEN
+        RETURN NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM (SELECT ev.process_state, ev.verdict FROM diagnostic_candidate_verification_events ev
+        WHERE ev.request_id=latest_id ORDER BY ev.step DESC LIMIT 1) last_event
+        WHERE last_event.process_state='completed' AND last_event.verdict='confirmed') THEN
+        RETURN NULL;
+    END IF;
+    SELECT x.followup_task_id, x.run_ref INTO review_task, review_run FROM diagnostic_candidate_access_review_executions x
+    WHERE x.request_id=latest_id AND x.access_class='bola';
+    IF review_task IS NULL THEN
+        RETURN NULL;
+    END IF;
+    SELECT count(*), min(i.verdict_id) INTO matched, found_verdict FROM e3_verdict_issuances i
+    JOIN e3_oracle_verdicts v ON v.id=i.verdict_id
+    WHERE i.task_id=review_task AND i.source_kind='product' AND i.execution_ref=review_run AND v.oracle_value='confirmed'
+      AND i.candidate_refs @> jsonb_build_array('candidate-' || p_candidate::text);
+    IF matched<>1 THEN
+        RETURN NULL;
+    END IF;
+    RETURN found_verdict;
+END;
+$$;
 
 -- 원본 조치가 다른 작업·다른 판본이면 관리 API의 검사와 독립적으로 거부한다.
 CREATE OR REPLACE FUNCTION remediation_followup_execution_item_bind() RETURNS trigger
@@ -38,12 +83,14 @@ BEGIN
           AND n.payload->'diagnostic_remediation_v1'->>'task_id'=q.source_task::text
           AND n.payload->'diagnostic_remediation_v1'->>'entry_id'=NEW.entry_id
           AND n.payload->'diagnostic_remediation_v1'->'bundle'->>'input_digest'=NEW.original_digest
-          AND EXISTS (
+          AND (EXISTS (
               SELECT 1 FROM e3_verdict_issuances i
               JOIN e3_oracle_verdicts v ON v.id=i.verdict_id
               WHERE i.task_id=q.source_task AND i.source_kind='product'
                 AND i.verdict_id=(substring(NEW.entry_id from '^product-verdict-([1-9][0-9]{0,18})$'))::bigint
                 AND v.oracle_value='confirmed')
+            OR remediation_followup_access_review_verdict(q.source_task,
+                (substring(NEW.entry_id from '^candidate-([1-9][0-9]{0,18})$'))::bigint) IS NOT NULL)
     ) THEN
         RAISE EXCEPTION 'followup original binding invalid' USING ERRCODE='23514';
     END IF;

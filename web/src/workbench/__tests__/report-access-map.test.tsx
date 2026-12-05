@@ -29,7 +29,13 @@ vi.mock("../live/productAccessMap", async (original) => {
   const notInstalled = async (): Promise<never> => {
     throw new NotInstalled(404, "not found");
   };
-  return { ...real, fetchProductAccessMap: notInstalled, getProductAccessMap: notInstalled };
+  return {
+    ...real,
+    fetchProductAccessMap: notInstalled,
+    getProductAccessMap: notInstalled,
+    fetchProductAccessMapFollowups: notInstalled,
+    getProductAccessMapFollowups: notInstalled,
+  };
 });
 // 계정별 진단 현황(account-coverage)도 이 시험 범위가 아니다 — 경로가 없는 서버처럼(404) 구획을 두지 않는다
 vi.mock("../live/accountCoverage", async (original) => {

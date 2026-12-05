@@ -304,3 +304,35 @@ func TestReadConfirmationState(t *testing.T) {
 		t.Fatalf("링크 결과 파일: %+v", got)
 	}
 }
+
+// 후속 검토 job(기본 작업 목록에 없음)은 실행 결속으로 원래 작업에 이을 수 있을 때만 읽는다. 결속을 볼 수 없으면 원래 작업
+// 승인을 묻지 않고 not_found이고, 후속 검토 모양이 아닌 job은 그대로 not_found다(작업 16).
+func TestProductPolicySourceAccessReviewJobNeedsBinding(t *testing.T) {
+	runs := policySourceRuns(t)
+	for name, tc := range map[string]struct {
+		job    string
+		reason string
+	}{
+		"review_job_unbound": {job: "e3-review-7-0123456789abcdef", reason: "not_found"},
+		"not_review_job":     {job: "job-other", reason: "not_found"},
+		"uppercase_digest":   {job: "e3-review-7-0123456789ABCDEF", reason: "not_found"},
+		"zero_request":       {job: "e3-review-0-0123456789abcdef", reason: "not_found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := &policySourceBase{error: "not_found"}
+			endpoint := productPreparationEndpoint{base: base, product: &productRuntime{config: urlPreparationInstallation{RunsDir: runs}}}
+			request := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "verdict-policy-source", Principal: "ARTEX",
+				Command: diagnosisprep.ProductControl, Product: &diagnosisprep.ProductRequest{Operation: "policy_source", JobID: tc.job}}
+			out, err := endpoint.Call(t.Context(), request)
+			if err != nil || diagnosisprep.ValidateResponse(request, out) != nil || out.Product == nil || out.Product.Reason != tc.reason ||
+				out.Product.PolicySource != nil {
+				t.Fatalf("IPC 응답: %+v %v", out, err)
+			}
+			for _, call := range base.calls {
+				if call.Command == diagnosisprep.AuthorizeTask {
+					t.Fatalf("결속 없이 원래 작업 승인을 물음: %+v", call)
+				}
+			}
+		})
+	}
+}
