@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/pathmask"
@@ -51,7 +52,7 @@ func liveDataView(path string) string {
 	}
 	parts := strings.Split(tail, "/")
 	switch {
-	case len(parts) == 2 && (parts[1] == "control-policy" || parts[1] == "e2-flow"):
+	case len(parts) == 2 && (parts[1] == "control-policy" || parts[1] == "e2-flow" || parts[1] == accountCoverageView):
 		return parts[1]
 	case len(parts) == 3 && parts[1] == "e2-flow" && parts[2] == "requests":
 		return e2RequestsView
@@ -295,6 +296,10 @@ func e2FlowEvents(ctx context.Context, b *runBinding) ([]e2proxy.Event, bool, er
 type attemptPath struct {
 	Path  string
 	State server.PathDetailState
+	// Query는 그 시도 쿼리 원문이다(v3 observed_query, 기록이 없거나 싣지 못했으면 빈 값). 화면 경로 표시에는 쓰지 않는다.
+	Query string
+	// QueryAbsent는 새 시도 기록이 원래 요청에 쿼리가 없었다고 명시한 경우에만 참이다. 이전 v3의 빈 쿼리 칸은 모름이다.
+	QueryAbsent bool
 }
 
 // attemptPatterns는 실행 상태 디렉터리의 표시용 시도 경로 기록(server.E2AttemptPatternsFile)을 읽는다. 감사 기록이
@@ -331,12 +336,16 @@ func attemptPatterns(b *runBinding) map[string]attemptPath {
 
 func attemptPathOf(row server.E2AttemptPatternRow) (attemptPath, bool) {
 	if row.DisplayVersion == server.E2AttemptObservedDisplayVersion {
-		if row.PathPattern != "" || (row.ObservedPath == "") == (row.PathWithheld == "") {
+		if row.PathPattern != "" || (row.ObservedPath == "") == (row.PathWithheld == "") ||
+			row.QueryAbsent && (row.ObservedQuery != "" || row.QueryWithheld != "" || row.ObservedPath == "") ||
+			row.ObservedQuery != "" && (row.QueryWithheld != "" || row.ObservedPath == "" || !server.ObservedQueryValid(row.ObservedQuery)) ||
+			row.QueryWithheld != "" && (row.ObservedPath == "" || row.QueryWithheld != server.E2PathWithheldInvalid &&
+				row.QueryWithheld != server.E2PathWithheldProtected && row.QueryWithheld != server.E2PathWithheldTooLong) {
 			return attemptPath{}, false
 		}
 		switch {
 		case row.ObservedPath != "" && server.ObservedPathValid(row.ObservedPath):
-			return attemptPath{Path: row.ObservedPath, State: server.PathDetailExact}, true
+			return attemptPath{Path: row.ObservedPath, State: server.PathDetailExact, Query: row.ObservedQuery, QueryAbsent: row.QueryAbsent}, true
 		case row.PathWithheld == server.E2PathWithheldTooLong:
 			return attemptPath{Path: pathmask.LongPath, State: server.PathDetailUnavailable}, true
 		case row.PathWithheld == server.E2PathWithheldProtected:
@@ -346,7 +355,8 @@ func attemptPathOf(row server.E2AttemptPatternRow) (attemptPath, bool) {
 		}
 		return attemptPath{}, false
 	}
-	if row.ObservedPath != "" || row.PathWithheld != "" || row.DisplayVersion != 0 && row.DisplayVersion != 2 ||
+	if row.ObservedPath != "" || row.PathWithheld != "" || row.ObservedQuery != "" || row.QueryWithheld != "" || row.QueryAbsent ||
+		row.DisplayVersion != 0 && row.DisplayVersion != 2 ||
 		!strings.HasPrefix(row.PathPattern, "/") || len(row.PathPattern) > maxAttemptPatternBytes || strings.ContainsAny(row.PathPattern, "?#\r\n") {
 		return attemptPath{}, false
 	}
@@ -520,6 +530,10 @@ func serveLiveDataWith(w http.ResponseWriter, r *http.Request, runsDir, jobID, v
 		serveE2Requests(w, r, b, view)
 		return
 	}
+	if view == accountCoverageView {
+		writeLiveJSON(w, r, view, accountCoverageOf(r.Context(), b, jobAccountAuth(r.Context())))
+		return
+	}
 	var out any
 	if view == "control-policy" {
 		out = controlPolicyOf(b)
@@ -553,11 +567,54 @@ func serveLiveDataWith(w http.ResponseWriter, r *http.Request, runsDir, jobID, v
 			out = flow
 		}
 	}
+	writeLiveJSON(w, r, view, out)
+}
+
+func writeLiveJSON(w http.ResponseWriter, r *http.Request, view string, out any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		logLiveWriteError(r, view, err)
 	}
+}
+
+// jobAccountAuthKey는 작업 결속 확인 때 받은 점검 상태의 account_auth를 조회 문맥에 싣는 키다(계정별 현황의 진단 인증 칸).
+type jobAccountAuthKey struct{}
+
+func withJobAccountAuth(ctx context.Context, auth map[string]string) context.Context {
+	return context.WithValue(ctx, jobAccountAuthKey{}, auth)
+}
+
+func jobAccountAuth(ctx context.Context) map[string]string {
+	auth, _ := ctx.Value(jobAccountAuthKey{}).(map[string]string)
+	return auth
+}
+
+// jobModelUseKey는 작업 결속 확인 때 받은 점검 상태의 모델 사용량·예산을 조회 문맥에 싣는 키다(계정별 현황의 D3 측정 칸).
+type jobModelUseKey struct{}
+
+type jobModelUse struct {
+	usage  *diagnosisprep.ModelUsage
+	budget *diagnosisprep.Budget
+}
+
+// withJobModelUse는 점검 상태의 모델 사용량(정산 값)과 범위 예산을 복사해 싣는다. 없으면 싣지 않는다(측정 칸은 모름).
+func withJobModelUse(ctx context.Context, job *diagnosisprep.Job) context.Context {
+	if job == nil || job.ModelUsage == nil {
+		return ctx
+	}
+	usage := *job.ModelUsage
+	use := jobModelUse{usage: &usage}
+	if job.Scope != nil {
+		budget := job.Scope.Budget
+		use.budget = &budget
+	}
+	return context.WithValue(ctx, jobModelUseKey{}, use)
+}
+
+func jobModelUseOf(ctx context.Context) (jobModelUse, bool) {
+	use, ok := ctx.Value(jobModelUseKey{}).(jobModelUse)
+	return use, ok
 }
 
 // logLiveWriteError는 작업대 실데이터 응답을 쓰지 못한 까닭을 둘로 나눠 남긴다. 요청자가 응답 전에 연결을 끊은 경우(화면

@@ -27,12 +27,23 @@ type verificationOwnerEndpoint struct {
 	calls  atomic.Int64
 	scope  *diagnosisprep.Scope
 	target *diagnosisprep.ProductTarget
+	// accessCancels는 후속 검토 취소(R3) 명령을 받은 수다.
+	accessCancels      atomic.Int64
+	accessCancelReason string
 }
 
 func (e *verificationOwnerEndpoint) Call(_ context.Context, req diagnosisprep.Request) (diagnosisprep.Response, error) {
 	e.calls.Add(1)
 	if req.Command == diagnosisprep.ProductControl && req.Principal == "ARTEX" && req.Product != nil && (req.Product.Operation == "candidate_analyze" || req.Product.Operation == "candidate_llm_execute") {
 		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID, Product: &diagnosisprep.ProductResponse{Reason: "scheduled"}}, nil
+	}
+	if req.Command == diagnosisprep.ProductControl && req.Principal == "ARTEX" && req.Product != nil && req.Product.Operation == AccessReviewCancelOperation {
+		e.accessCancels.Add(1)
+		reason := e.accessCancelReason
+		if reason == "" {
+			reason = "cancelling"
+		}
+		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID, Product: &diagnosisprep.ProductResponse{Reason: reason}}, nil
 	}
 	if req.Command == diagnosisprep.ProductControl && req.Principal == "ARTEX" && req.Product != nil && req.Product.Operation == "target" && e.target != nil && req.Product.TargetID == e.target.ID {
 		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID, Product: &diagnosisprep.ProductResponse{Target: e.target}}, nil
