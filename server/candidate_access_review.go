@@ -216,6 +216,9 @@ const (
 	AccessReviewReasonAccessDenied = "e3_access_denied"
 	// AccessReviewReasonUserCancelled는 운영자가 후속 검토를 취소한 경우다(R3). 선택 대기면 step 2, 실행 중이면 step 3 cancelled에 붙는다.
 	AccessReviewReasonUserCancelled = "user_cancelled"
+	// AccessReviewReasonApprovalModeUnsupported는 원본 회차의 승인 방식이 후속 검토에서 지원되지 않아 시작하지 않은 step 2 실패다
+	// (예산 예약 전, 계약 selected-access-review §4).
+	AccessReviewReasonApprovalModeUnsupported = "approval_mode_unsupported"
 )
 
 // AccessReviewVerdict는 E③ 오라클 값(판정 행이 여럿이면 후보와 이은 행)의 요약이다(계약 selected-access-review §2). 판정 근거는 E③ 판정

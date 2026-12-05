@@ -471,6 +471,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   e3_candidate_unlinked: "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
   execution_failed: "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
   execution_interrupted: "후속 실행이 끊김(자동으로 다시 보내지 않음)",
+  approval_mode_unsupported: "원본 회차의 승인 방식은 후속 검토를 지원하지 않아 시작하지 않음",
   reset_confirmation_missing: "지난 확정 단계 쓰기의 초기화 확인이 필요해 시작하지 않음",
   previous_markers_present: "지난 확정 단계 시험 객체가 남아 있어 시작하지 않음",
   reset_state_unavailable: "대상 초기화 상태를 읽지 못해 시작하지 않음",

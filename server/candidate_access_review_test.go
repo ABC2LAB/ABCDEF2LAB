@@ -190,6 +190,23 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 	reportOK("selected", "BOLA(객체 수준 권한 위반 의심) · 세부 IDOR(직접 객체 참조) — 최초 후보 표기(미검증)",
 		"BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)", "검토 중 · 정책·조건 확인 대기", "접근통제 분류별 집계",
 		"새 재현 요청 없음(후속 실행을 열지 않음)")
+	functionRequestID, err := strconv.ParseInt(functionPage.Verifications[0].ID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := FailAccessReviewBeforeStart(t.Context(), s.m.pg.DB, functionRequestID, AccessReviewReasonApprovalModeUnsupported); err != nil {
+		t.Fatal("approval-mode refusal was not stored:", err)
+	}
+	refusalRequest, found, err := ReadAccessReviewRequest(t.Context(), s.m.pg.DB, functionRequestID)
+	if err != nil || !found || refusalRequest.Step != 2 || refusalRequest.State != "failed" {
+		t.Fatalf("approval-mode refusal did not close step 2: %+v found=%v err=%v", refusalRequest, found, err)
+	}
+	var refused candidateVerificationPage
+	if got := invoke(function, ""); got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &refused) != nil || len(refused.Verifications) != 1 ||
+		refused.Verifications[0].Latest.State != "failed" ||
+		refused.Verifications[0].Latest.Reason != AccessReviewReasonApprovalModeUnsupported || refused.Verifications[0].Latest.Verdict != nil {
+		t.Fatalf("approval-mode refusal was not readable as step 2 failed: status=%d body=%s", got.Code, got.Body.String())
+	}
 	requestID, err := strconv.ParseInt(page.Verifications[0].ID, 10, 64)
 	if err != nil {
 		t.Fatal(err)

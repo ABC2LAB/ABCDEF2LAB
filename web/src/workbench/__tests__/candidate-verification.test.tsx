@@ -150,6 +150,12 @@ describe("선택 검증 파서(계약 fixture)", () => {
     );
   });
 
+  it("후속 검토의 지원되지 않는 승인 방식 사유를 사람에게 읽히는 문구로 표시한다", () => {
+    expect(REASON_TEXT.approval_mode_unsupported).toBe(
+      "원본 회차의 승인 방식은 후속 검토를 지원하지 않아 시작하지 않음",
+    );
+  });
+
   it("진행 중 상태에 판정이 붙어 오면 버린다(확정처럼 보이지 않게), 다른 후보 · 작업 응답은 받지 않는다", () => {
     const odd = verification("running", {
       latest: { process_state: "running", verdict: "model_supported", reason: "x" },
@@ -485,10 +491,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       expect(bodyOf(post)).toEqual({});
       view.unmount();
     }
-    for (const st of ["completed", "cancelled", "failed"]) {
-      const reason = { completed: "e3_undecidable", cancelled: "user_cancelled", failed: "execution_failed" }[
-        st
-      ] as string;
+    for (const [st, reason] of [
+      ["completed", "e3_undecidable"],
+      ["cancelled", "user_cancelled"],
+      ["failed", "execution_failed"],
+      ["failed", "approval_mode_unsupported"],
+    ] as const) {
       const row = review(st, {
         latest: {
           process_state: st,

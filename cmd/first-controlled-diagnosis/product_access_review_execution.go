@@ -163,8 +163,17 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	if l.productTarget == nil || l.productRegistry == nil || l.productTarget.Target.ID != plan.record.Target.ID {
 		return nil, accessReviewStepFailed(requestID, "target_mismatch")
 	}
-	// 원본 회차가 워크플로 모드(AI 자동 · 사용자 승인)면 워크플로 칸을 떼고 운영자 제외 경로만 이어받는다(작업 16 종단에서 발견:
-	// 워크플로 원본 회차의 후속 검토가 시작 전에 모두 실패했다).
+	// 사용자 승인 모드 원본 회차는 후속 검토를 지원하지 않는다. 예산을 잡기 전에 고정 사유로 닫는다(계약 §4).
+	if reason := accessReviewApprovalRefusal(l.policy.ApprovalMode); reason != "" {
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
+		defer stop()
+		if server.FailAccessReviewBeforeStart(finish, pool, requestID, reason) != nil {
+			log.Printf("[access-review] 요청 %d 시작 거부 기록 실패", requestID)
+		}
+		return nil, nil
+	}
+	// 지원되는 AI 자동 워크플로 원본은 워크플로 칸을 떼고 운영자 제외 경로만 이어받는다(작업 16 종단에서 발견:
+	// 이 처리가 없으면 워크플로 원본 회차의 후속 검토가 시작 전에 실패했다).
 	excluded := detachFollowupWorkflow(&l.policy)
 	ledger, ok := b.endpoint.(interface {
 		ReserveCandidateBudget(context.Context, string, int64, string) error
@@ -372,6 +381,18 @@ func shapeAccessReviewPolicy(l *urlLoadedProfile, evidenceDigest string) int {
 func accessReviewStepFailed(requestID int64, step string) error {
 	log.Printf("[access-review] 요청 %d 후속 검토 준비 실패: %s", requestID, step)
 	return errPreparation
+}
+
+// accessReviewApprovalRefusal은 원본 회차의 승인 방식으로 후속 검토를 열 수 없으면 그 고정 사유다(열 수 있으면 빈 값). 후속 검토는
+// 사전 승인 범위(preauthorized_scope) 원본만 연다. 사용자 승인 모드(workbench_selective_v1)는 워크플로의 요청 경계가 있어야 E② 실행이
+// 서는데 후속 검토는 워크플로를 떼므로(detachFollowupWorkflow) 실행이 늘 시작 전에 실패했다(#1089 리뷰 2026-12-05). 승인 방식을
+// 사전 승인으로 바꾸면 운영자가 고른 요청별 승인을 건너뛰게 되므로 바꾸지 않고 명시적으로 거부한다. 요청마다 확인하는 방식도 후속
+// task에 승인 화면이 없어 같이 거부한다(제품 설치는 사전 승인, 사용자 승인 워크플로만 바꿈).
+func accessReviewApprovalRefusal(mode e2proxy.ApprovalMode) string {
+	if mode != e2proxy.ApprovalPreauthorizedScope {
+		return server.AccessReviewReasonApprovalModeUnsupported
+	}
+	return ""
 }
 
 // detachFollowupWorkflow는 원본 회차가 워크플로 모드였을 때 후속 실행(사용자 선택형 후속 검토 · 이행점검 후속) 정책에서
