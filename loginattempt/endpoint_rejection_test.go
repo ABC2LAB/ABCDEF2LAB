@@ -182,7 +182,25 @@ func TestSeedCarriesEndpointRejections(t *testing.T) {
 		p := explore.Prepare(login, true)
 		explore.Complete(p, "x", login, status(404))
 	}
-	diag.Seed(rec.rows)
+	// 한 시도의 행이 기록에 여러 번 있어도(결과가 바뀔 때마다 덧붙임) 거절 수는 시도마다 한 번이다. 같은 행을 두 번 넘겨도
+	// 절반(5번)을 이어받은 아이디는 5번 더 보낸다.
+	for i := 0; i < MaxEndpointRejections/2; i++ {
+		login := jsonLoginAt("/guess/"+itoa(i), "guest", "guest")
+		p := explore.Prepare(login, true)
+		explore.Complete(p, "x", login, status(404))
+	}
+	diag.Seed(append(append([]Row{}, rec.rows...), rec.rows...))
+	for i := 0; i < MaxEndpointRejections-MaxEndpointRejections/2; i++ {
+		login := jsonLoginAt("/more/"+itoa(i), "guest", "guest")
+		p := diag.Prepare(login, true)
+		if p.Refusal != "" {
+			t.Fatalf("이어받은 거절 수를 시도보다 많이 셈: %d번째 %s", i+1, p.Refusal)
+		}
+		diag.Complete(p, "z", login, status(404))
+	}
+	if p := diag.Prepare(jsonLoginAt("/users/v1/login", "guest", "guest"), true); p.Refusal != RefusalEndpointRejections {
+		t.Fatalf("이어받은 거절 수와 합쳐 상한: %q", p.Refusal)
+	}
 	if p := diag.Prepare(jsonLoginAt("/users/v1/login", "admin", "admin"), true); p.Refusal != RefusalEndpointRejections {
 		t.Fatalf("등록 안 된 아이디의 탐색 거절 수를 잇지 않음: %q", p.Refusal)
 	}
