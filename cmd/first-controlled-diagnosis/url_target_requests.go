@@ -229,16 +229,22 @@ func runRequestSplit(ctx context.Context, runsDir, jobID string) *diagnosticlog.
 		return nil
 	}
 	defer b.Close()
+	events, ok, err := e2FlowEvents(ctx, b)
+	return requestSplitOf(b, events, ok, err)
+}
+
+// requestSplitOf는 열린 실행 결속과 이미 읽은 E② 저널 결과로 회차 요청 분할을 만든다(run_summary와 계정별 현황 D3 측정이 같은
+// 계산을 쓴다). events·ok·err는 e2FlowEvents의 결과 그대로다.
+func requestSplitOf(b *runBinding, events []e2proxy.Event, ok bool, err error) *diagnosticlog.RequestSplit {
 	split := &diagnosticlog.RequestSplit{RunRequests: b.policy.MaxRequests}
 	if c := b.policy.Limits.E3ConfirmationRequests; c != nil {
 		split.ConfirmationCap = *c
 	}
-	exploration, err := readExplorationRequests(b)
-	if err != nil {
+	exploration, readErr := readExplorationRequests(b)
+	if readErr != nil {
 		exploration = explorationRequestsRecord{Format: explorationRequestsFormat, State: explorationUnknown}
 	}
 	split.ExplorationCap, split.ExplorationRequests = cloneUint64(exploration.RequestCap), cloneUint64(exploration.TargetRequests)
-	events, ok, err := e2FlowEvents(ctx, b)
 	switch {
 	case errors.Is(err, errRunNotBound):
 		// E②를 한 번도 잡지 않은 회차다(저널·취득 기록 없음). 진단·확정 요청은 0건이다.

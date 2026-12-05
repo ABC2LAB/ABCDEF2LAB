@@ -67,6 +67,34 @@ export type AccountCoverage = {
   diagnosis: { unattributed: number; attributionUnknown: number };
   matrix: { columns: string[]; rows: AccessRow[]; rowsOmitted: number; pathUnavailable: number };
   summary: { entered: number; authenticated: number; explored: number; diagnosed: number; allAccountsCovered: boolean };
+  /** D3 계정별 요청 편중 측정(측정만, 계정별 한도 없음). 이 칸이 없는 옛 서버면 null */
+  split: RequestSplit | null;
+};
+
+export type LoginRequests = { exploration: number; diagnosis: number; confirmation: number; contrastProbes: number };
+export type RequestSplit = {
+  requests: {
+    runRequests: number;
+    confirmationCap: number;
+    explorationCap: number | null;
+    explorationRequests: number | null;
+    diagnosisRequests: number | null;
+    confirmationRequests: number | null;
+  };
+  budgetBlocked: number | null;
+  loginKnown: boolean;
+  login: Record<string, LoginRequests>;
+  loginUnmatched: number;
+  model: {
+    requests: number;
+    inputTokens: number;
+    outputTokens: number;
+    usageKnown: boolean;
+    unknownUsageCalls: number;
+    budgetRequests: number | null;
+    budgetInputTokens: number | null;
+    budgetOutputTokens: number | null;
+  } | null;
 };
 
 export class AccountCoverageShapeError extends Error {}
@@ -117,10 +145,83 @@ function diag(v: unknown, auth = false): DiagnosisCounts & { auth: string } {
   };
 }
 
+const maybeCount = (v: unknown): number | null => (v === null ? null : count(v));
+
+function split(v: unknown, labels: Set<string>): RequestSplit {
+  if (!obj(v) || !closed(v, ["requests", "budget_blocked", "login_known", "login", "login_unmatched", "model"]))
+    return fail("split");
+  const rq = v.requests;
+  const rqKeys = [
+    "run_requests",
+    "confirmation_cap",
+    "exploration_cap",
+    "exploration_requests",
+    "diagnosis_requests",
+    "confirmation_requests",
+  ];
+  if (!obj(rq) || !closed(rq, rqKeys)) return fail("split_requests");
+  if (typeof v.login_known !== "boolean" || !obj(v.login)) return fail("split_login");
+  const login: Record<string, LoginRequests> = {};
+  for (const [label, n] of Object.entries(v.login)) {
+    if (!labels.has(label) || !obj(n) || !closed(n, ["exploration", "diagnosis", "confirmation", "contrast_probes"]))
+      return fail("split_login_row");
+    login[label] = {
+      exploration: count(n.exploration),
+      diagnosis: count(n.diagnosis),
+      confirmation: count(n.confirmation),
+      contrastProbes: count(n.contrast_probes),
+    };
+  }
+  const unmatched = count(v.login_unmatched);
+  // 서버는 수를 알 때 결속 계정마다 한 줄(0 포함)을 싣고, 모를 때는 비운다.
+  if (v.login_known ? Object.keys(login).length !== labels.size : Object.keys(login).length !== 0 || unmatched !== 0)
+    return fail("split_login_known");
+  let model: RequestSplit["model"] = null;
+  if (v.model !== null) {
+    const m = v.model;
+    const mKeys = [
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "usage_known",
+      "unknown_usage_calls",
+      "budget_requests",
+      "budget_input_tokens",
+      "budget_output_tokens",
+    ];
+    if (!obj(m) || !closed(m, mKeys) || typeof m.usage_known !== "boolean") return fail("split_model");
+    model = {
+      requests: count(m.requests),
+      inputTokens: count(m.input_tokens),
+      outputTokens: count(m.output_tokens),
+      usageKnown: m.usage_known,
+      unknownUsageCalls: count(m.unknown_usage_calls),
+      budgetRequests: maybeCount(m.budget_requests),
+      budgetInputTokens: maybeCount(m.budget_input_tokens),
+      budgetOutputTokens: maybeCount(m.budget_output_tokens),
+    };
+  }
+  return {
+    requests: {
+      runRequests: count(rq.run_requests),
+      confirmationCap: count(rq.confirmation_cap),
+      explorationCap: maybeCount(rq.exploration_cap),
+      explorationRequests: maybeCount(rq.exploration_requests),
+      diagnosisRequests: maybeCount(rq.diagnosis_requests),
+      confirmationRequests: maybeCount(rq.confirmation_requests),
+    },
+    budgetBlocked: maybeCount(v.budget_blocked),
+    loginKnown: v.login_known,
+    login,
+    loginUnmatched: unmatched,
+    model,
+  };
+}
+
 /** 응답 → 화면 값. 서버 모양 밖이면 AccountCoverageShapeError */
 export function parseAccountCoverage(raw: unknown): AccountCoverage {
   const top = ["format", "journal", "accounts", "anonymous", "exploration", "diagnosis", "matrix", "summary"];
-  if (!obj(raw) || !closed(raw, top) || raw.format !== ACCOUNT_COVERAGE_FORMAT) return fail("envelope");
+  if (!obj(raw) || !closed(raw, top, ["split"]) || raw.format !== ACCOUNT_COVERAGE_FORMAT) return fail("envelope");
   const journal = raw.journal;
   if (journal !== "verified" && journal !== "none" && journal !== "invalid") return fail("journal");
   if (!Array.isArray(raw.accounts) || raw.accounts.length > MAX_ACCOUNTS) return fail("accounts");
@@ -220,6 +321,7 @@ export function parseAccountCoverage(raw: unknown): AccountCoverage {
       diagnosed: count(sm.diagnosed),
       allAccountsCovered: sm.all_accounts_covered,
     },
+    split: raw.split === undefined ? null : split(raw.split, labels),
   };
 }
 
@@ -263,3 +365,53 @@ export const EXPLORE_STATE_TEXT: Record<string, string> = {
 };
 
 export const ROLE_TEXT = { member: "일반 사용자", admin: "관리자" } as const;
+
+const counted = (n: number | null) => (n === null ? "모름" : `${n}건`);
+const share = (used: number | null, cap: number, capWord: string) =>
+  used === null ? `모름(${capWord} ${cap}건)` : `${used}/${cap}건`;
+
+const loginTotal = (n: LoginRequests) => n.exploration + n.diagnosis + n.confirmation;
+
+/**
+ * D3 요청 편중 측정 글(측정만 — 계정별 한도 · 균등 분할 없음). 회차 몫 · 계정별 요청 · 예산 부족 · 모델 사용 순으로 낸다.
+ * 계정별 탐색 · 진단 수는 같은 응답의 계정 행과 같은 값이다(다시 세지 않음). 모르는 수는 '모름'이다.
+ */
+export function accountSplitLines(c: AccountCoverage): string[] {
+  const sp = c.split;
+  if (!sp) return [];
+  const r = sp.requests;
+  const exploration =
+    r.explorationCap === null ? counted(r.explorationRequests) : share(r.explorationRequests, r.explorationCap, "상한");
+  const lines = [
+    `요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 ${r.runRequests}건 중 탐색 ${exploration} · 진단 ${counted(r.diagnosisRequests)} · 확정 ${share(r.confirmationRequests, r.confirmationCap, "몫")}`,
+  ];
+  const diagnosis = (n: number) => (c.journal === "invalid" ? "모름" : `${n}`);
+  const anon = `자격 헤더 없음 탐색 ${c.anonymous.exploration ? c.anonymous.exploration.requests : "모름"} · 진단 ${diagnosis(c.anonymous.diagnosis.requests)}`;
+  const accounts = c.accounts.map((a) => {
+    const login = sp.loginKnown ? sp.login[a.label] : undefined;
+    const loginText = login
+      ? `로그인 ${loginTotal(login)}${login.contrastProbes ? ` · 대조 시도 ${login.contrastProbes}` : ""}`
+      : "로그인 모름";
+    return `${a.label} 탐색 ${a.exploration ? a.exploration.requests : "모름"} · 진단 ${diagnosis(a.diagnosis.requests)} · ${loginText}`;
+  });
+  lines.push(`계정별 요청 · ${[anon, ...accounts].join(" / ")}`);
+  const budget: string[] = [];
+  if (c.exploration.reason === "cap_exhausted") budget.push("탐색이 상한에서 멈춤");
+  const capped = c.accounts.filter((a) => a.exploration?.state === "not_explored_budget").map((a) => a.label);
+  if (capped.length) budget.push(`탐색 상한으로 못 본 계정 ${capped.join(", ")}`);
+  budget.push(
+    sp.budgetBlocked === null ? "예산 소진 차단 수 모름" : `예산 소진으로 보내지 않은 시도 ${sp.budgetBlocked}건`,
+  );
+  if (sp.loginUnmatched) budget.push(`계정에 묶지 못한 로그인 ${sp.loginUnmatched}건`);
+  const m = sp.model;
+  if (m) {
+    const of = (n: number | null) => (n === null ? "" : `/${n}`);
+    budget.push(
+      `모델 호출 ${m.requests}${of(m.budgetRequests)}회 · 입력 토큰 ${m.inputTokens}${of(m.budgetInputTokens)} · 출력 토큰 ${m.outputTokens}${of(m.budgetOutputTokens)}`,
+    );
+    if (!m.usageKnown && m.unknownUsageCalls)
+      budget.push(`토큰은 ${m.unknownUsageCalls}회 호출을 예약 상한으로 정산한 상한값`);
+  } else budget.push("모델 사용량 모름");
+  lines.push(budget.join(" · "));
+  return lines;
+}

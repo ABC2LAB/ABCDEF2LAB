@@ -14,6 +14,7 @@ import {
   type AccessCellState,
   type AccountCoverage,
   ANONYMOUS_COLUMN,
+  accountSplitLines,
   CELL_TEXT,
   EXPLORE_STATE_TEXT,
   getAccountCoverage,
@@ -180,6 +181,11 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
           </table>
         </div>
       ) : null}
+      {accountSplitLines(c).map((line) => (
+        <p className={s.help} key={line}>
+          {line}
+        </p>
+      ))}
       {c.journal !== "invalid" &&
         (c.matrix.rows.length ? (
           <div style={wrapStyle}>

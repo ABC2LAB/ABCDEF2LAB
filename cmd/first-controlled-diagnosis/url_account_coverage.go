@@ -59,6 +59,8 @@ type accountCoverageViewBody struct {
 	Diagnosis   accountCoverageDiagnosis `json:"diagnosis"`
 	Matrix      accountAccessMatrix      `json:"matrix"`
 	Summary     accountCoverageSummary   `json:"summary"`
+	// Split은 계정별 요청 편중 측정(D3)이다. 측정만 하고 계정별 한도를 두지 않는다(url_account_split.go).
+	Split accountSplitView `json:"split"`
 }
 
 type accountCoverageAccount struct {
@@ -179,7 +181,9 @@ func accountCoverageOf(ctx context.Context, b *runBinding, jobAuth map[string]st
 		}
 	}
 
-	diag, journal := accountDiagnosisOf(ctx, b, refLabel)
+	// 저널은 한 번만 읽어 진단 칸과 D3 측정이 같은 시점을 본다.
+	events, eventsOK, eventsErr := e2FlowEvents(ctx, b)
+	diag, journal := accountDiagnosisFrom(b, events, eventsOK, eventsErr, refLabel)
 	out.Journal = journal
 	out.Anonymous.Diagnosis = diag.perColumn[anonymousColumn].counts()
 	out.Diagnosis = diag.totals
@@ -202,6 +206,7 @@ func accountCoverageOf(ctx context.Context, b *runBinding, jobAuth map[string]st
 		out.Accounts = append(out.Accounts, row)
 	}
 	out.Summary = accountCoverageSummaryOf(out.Accounts)
+	out.Split = accountSplitOf(ctx, b, bound, requestSplitOf(b, events, eventsOK, eventsErr), diag.budgetBlocked, journal)
 	return out
 }
 
@@ -323,6 +328,8 @@ type accountDiagnosis struct {
 	totals    accountCoverageDiagnosis
 	unavail   uint64
 	notSent   bool
+	// budgetBlocked는 E②가 예산 소진(budget_exhausted)으로 보내지 않은 시도 수다(D3 측정, 프로그램 호출 포함).
+	budgetBlocked uint64
 }
 
 type accountRowKey struct{ method, path string }
@@ -341,11 +348,10 @@ func (s *accountColumnStats) counts() accountCoverageCounts {
 	return out
 }
 
-// accountDiagnosisOf는 검증된 E② 저널의 Worker 시도(프로그램 호출 제외)를 화면용 시도 기록의 경로·계정 귀속과 잇는다.
-// 저널이 없으면 journal none(진단 요청 없음), 검증에 실패하면 invalid(진단 칸 모름)다.
-func accountDiagnosisOf(ctx context.Context, b *runBinding, refLabel map[string]string) (accountDiagnosis, string) {
+// accountDiagnosisFrom은 검증된 E② 저널의 Worker 시도(프로그램 호출 제외)를 화면용 시도 기록의 경로·계정 귀속과 잇는다.
+// events·ok·err는 e2FlowEvents 결과다. 저널이 없으면 journal none(진단 요청 없음), 검증에 실패하면 invalid(진단 칸 모름)다.
+func accountDiagnosisFrom(b *runBinding, events []e2proxy.Event, ok bool, err error, refLabel map[string]string) (accountDiagnosis, string) {
 	d := accountDiagnosis{perColumn: map[string]*accountColumnStats{}, cells: map[accountRowKey]map[string]*accountAccessCell{}}
-	events, ok, err := e2FlowEvents(ctx, b)
 	switch {
 	case err != nil && err == errRunNotBound:
 		return d, "none"
@@ -355,10 +361,17 @@ func accountDiagnosisOf(ctx context.Context, b *runBinding, refLabel map[string]
 	rows := attemptRows(b)
 	seen := map[string]bool{}
 	for _, e := range events {
-		if e.Stage != "result" || e.AttemptID == "" || seen[e.AttemptID] || e.Program != "" || e.IntentID <= 0 {
+		if e.Stage != "result" || e.AttemptID == "" || seen[e.AttemptID] {
 			continue
 		}
 		seen[e.AttemptID] = true
+		// D3: 예산 소진으로 보내지 않은 시도는 모델·프로그램 호출을 가리지 않고 센다(예산 부족으로 확인하지 못한 몫).
+		if !e.ForwardAttempted && e.Reason == e2proxy.BudgetExhausted {
+			d.budgetBlocked++
+		}
+		if e.Program != "" || e.IntentID <= 0 {
+			continue
+		}
 		d.add(e.Receipt, rows[e.AttemptID], refLabel)
 	}
 	return d, "verified"

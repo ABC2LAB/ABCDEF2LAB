@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/pathmask"
@@ -578,6 +579,33 @@ func withJobAccountAuth(ctx context.Context, auth map[string]string) context.Con
 func jobAccountAuth(ctx context.Context) map[string]string {
 	auth, _ := ctx.Value(jobAccountAuthKey{}).(map[string]string)
 	return auth
+}
+
+// jobModelUseKey는 작업 결속 확인 때 받은 점검 상태의 모델 사용량·예산을 조회 문맥에 싣는 키다(계정별 현황의 D3 측정 칸).
+type jobModelUseKey struct{}
+
+type jobModelUse struct {
+	usage  *diagnosisprep.ModelUsage
+	budget *diagnosisprep.Budget
+}
+
+// withJobModelUse는 점검 상태의 모델 사용량(정산 값)과 범위 예산을 복사해 싣는다. 없으면 싣지 않는다(측정 칸은 모름).
+func withJobModelUse(ctx context.Context, job *diagnosisprep.Job) context.Context {
+	if job == nil || job.ModelUsage == nil {
+		return ctx
+	}
+	usage := *job.ModelUsage
+	use := jobModelUse{usage: &usage}
+	if job.Scope != nil {
+		budget := job.Scope.Budget
+		use.budget = &budget
+	}
+	return context.WithValue(ctx, jobModelUseKey{}, use)
+}
+
+func jobModelUseOf(ctx context.Context) (jobModelUse, bool) {
+	use, ok := ctx.Value(jobModelUseKey{}).(jobModelUse)
+	return use, ok
 }
 
 // logLiveWriteError는 작업대 실데이터 응답을 쓰지 못한 까닭을 둘로 나눠 남긴다. 요청자가 응답 전에 연결을 끊은 경우(화면
