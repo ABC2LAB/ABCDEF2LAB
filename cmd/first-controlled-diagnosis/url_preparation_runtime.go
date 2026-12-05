@@ -346,7 +346,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	if execution.Job.Input.DisplayName != "" {
 		description = execution.Job.Input.DisplayName
 	}
-	goal, goalCommon, goalProduct := urlDiagnosisGoalParts(execution.Job.Input.TargetURL, execution.Job.Input.WorkflowMode, execution.Job.Scope.Methods, execution.Job.Scope.PathPrefixes, urlGoalAccountLabels(l.policy.Auth))
+	goal, goalCommon, goalProduct := urlDiagnosisGoalParts(execution.Job.Input.TargetURL, execution.Job.Input.WorkflowMode, execution.Job.Scope.Methods, execution.Job.Scope.PathPrefixes, urlGoalAccountLabels(l.policy.Auth), urlGoalModelLogin(l.policy.Auth))
 	if check() != nil {
 		_ = pool.Close()
 		return knownFailure("installation_changed", true)
@@ -1337,14 +1337,15 @@ func settleProductWorkflow(ctx context.Context, flow *diagnosisflow.Controller, 
 // 후보 제출 0). 인가(IDOR·접근통제)를 먼저 적는 것은 개발 계획의 초기 집중 순서다. 계정 라벨은 이름만이고 세션 값은
 // Worker 실행에서만 준다(CLAUDE.md 규칙 2).
 // urlDiagnosisGoal은 작업 목표 전체 문장이다. 공통 부분·제품 전용 부분은 urlDiagnosisGoalParts가 나눠 준다.
+// 시험용 줄임 함수라 계정 문장은 프로그램 로그인 판이다(모델 직접 로그인 판은 urlDiagnosisGoalParts로 본다).
 func urlDiagnosisGoal(target, workflowMode string, methods, paths, accountLabels []string) string {
-	full, _, _ := urlDiagnosisGoalParts(target, workflowMode, methods, paths, accountLabels)
+	full, _, _ := urlDiagnosisGoalParts(target, workflowMode, methods, paths, accountLabels, false)
 	return full
 }
 
 // urlDiagnosisGoalParts는 목표 전체 문장과, 원본(B) 본문에도 같게 들어가는 공통 부분, 제품(O)에만 있는 부분(E② 경계·
 // 워크플로·끝 문장을 순서대로 이은 글)을 돌려준다. 실행 기록에는 두 부분의 SHA를 따로 남긴다(평가 결정안 §6).
-func urlDiagnosisGoalParts(target, workflowMode string, methods, paths, accountLabels []string) (full, common, product string) {
+func urlDiagnosisGoalParts(target, workflowMode string, methods, paths, accountLabels []string, modelLogin bool) (full, common, product string) {
 	var writes []string
 	for _, m := range methods {
 		if m != "GET" && m != "HEAD" {
@@ -1360,7 +1361,7 @@ func urlDiagnosisGoalParts(target, workflowMode string, methods, paths, accountL
 			scope += " Write methods (" + strings.Join(writes, ", ") + ") are approved only per request: E2 holds each such request until the operator confirms it. Never invent that confirmation and never resend a request whose result is unknown."
 		}
 	}
-	common = urlDiagnosisCommonGoal(urlGoalOrigin(target), paths, accountLabels)
+	common = urlDiagnosisCommonGoal(urlGoalOrigin(target), paths, accountLabels, modelLogin)
 	if workflowMode == "" {
 		tail := " Do not request other origins."
 		if len(writes) == 0 {
@@ -1389,7 +1390,7 @@ func urlGoalOrigin(target string) string {
 // 목적(인가 먼저·시험했다고 볼 범위), 보고 문장. E② 경계·워크플로 문장은 제품(O)에만 있는 선언 차이라 여기 넣지
 // 않는다(평가 결정안 exploration-split-decision §6, 2026-11-16 사용자 결정). 대상 특정 경로나 평가 대상 지식은
 // 넣지 않는다(CLAUDE.md 규칙 7). 바꾸면 testdata/goal-common-example.txt와 평가 러너의 B 본문을 같이 바꾼다.
-func urlDiagnosisCommonGoal(origin string, paths, accountLabels []string) string {
+func urlDiagnosisCommonGoal(origin string, paths, accountLabels []string, modelLogin bool) string {
 	text := ""
 	if len(paths) > 0 && origin != "" {
 		// 점검 주소 하나만 주면 모델이 그 경로를 대상 전체로 여긴다(VAmPI 2차 회차: 진단 요청 67건이 모두 점검 주소
@@ -1412,8 +1413,17 @@ func urlDiagnosisCommonGoal(origin string, paths, accountLabels []string) string
 	// 목표를 일찍 끝내지 않게 한다(VAmPI 2차 회차: 인증 없이 읽히는 경로 관찰만으로 IDOR·접근통제 목표가 증명됨).
 	// 같은 조각을 제품 진단의 유형별 고정 목표(urlDiagnosisGoalSpecs)가 그대로 쓴다.
 	objective += " " + goalTestedOnlyWhen + ": " + goalIDORTested + "; " + goalAccessControlTested + ". " + goalPublicReadNotTested
+	// 계정 문장은 로그인 방식에 맞춘다. 프로그램 로그인 회차(host가 세션을 줌)는 원본(B) 본문과 바이트까지 같은 문장 그대로다
+	// (평가 러너 scripts/eval/runner_goal.py). 모델 직접 로그인 회차(Auth.ModelLogin)는 host가 로그인하지 않으므로 "host가
+	// 세션을 준다"는 말이 틀린다(12/5 VAmPI 회차: 모델이 세션을 기다리며 로그인 경로를 추측함). 그 회차만 Worker가 등록 계정으로
+	// 직접 로그인한다는 문장과 Planner 계정 요약 제목을 가리킨다. 원본에는 모델 직접 로그인 준비가 없어 이 회차는 원래도 B와
+	// 공통 SHA가 달라 짝으로 묶이지 않는다(평가 결정안 exploration-split-decision §6).
 	if len(accountLabels) > 0 {
-		objective += " The host logs in owned disposable test accounts (labels: " + strings.Join(accountLabels, ", ") + ") before diagnosis and gives Workers their sessions, so plan authorization intents that compare what each account can access."
+		if modelLogin {
+			objective += " Workers log in themselves with the registered test accounts (labels: " + strings.Join(accountLabels, ", ") + "), using each account's bound credentials; the host does not log them in. See [Registered test accounts for this run] for each account's current login state, and plan authorization intents that compare what each account can access."
+		} else {
+			objective += " The host logs in owned disposable test accounts (labels: " + strings.Join(accountLabels, ", ") + ") before diagnosis and gives Workers their sessions, so plan authorization intents that compare what each account can access."
+		}
 	}
 	report := " Report each potential vulnerability as an unconfirmed review candidate with its evidence; confirmation is decided separately from trusted evidence."
 	return text + objective + report
@@ -1430,6 +1440,11 @@ func urlGoalAccountLabels(auth *server.E2HTTPFileAuth) []string {
 	}
 	slices.Sort(labels)
 	return labels
+}
+
+// urlGoalModelLogin은 실행에 결속된 인증이 모델 직접 로그인 회차인지 본다(server.E2HTTPFileAuth.ModelLogin).
+func urlGoalModelLogin(auth *server.E2HTTPFileAuth) bool {
+	return auth != nil && auth.ModelLogin
 }
 
 // 준비 자원은 gateway가 만들어지기 전에도 별도로 검증·마감할 수 있다.
