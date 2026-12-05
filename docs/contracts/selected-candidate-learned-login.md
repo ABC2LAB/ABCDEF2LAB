@@ -32,7 +32,7 @@
 4. verified인지 본다(§3). 아니면 `none/learned_login_unverified`. 같은 계정의 다른 #950 로그인이 진행 중이면 `none/candidate_login_in_progress`, 앞선 로그인의 결과·해제를 남기지 못했으면 `none/candidate_login_unresolved`(§5-1).
 5. verified 방법의 원본 시도가 지금도 원본 회차 보호 기록과 맞는지 다시 본다(§3 표의 출처 재대조). 맞지 않으면 그 사유로 `none`. 통과하면 `learned`, `trust: verified`, `verified_ref`.
 
-활성화 검토 중인 관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함). 대조 성립 전 첫 읽기의 로그인 화면 경로 리다이렉트(`candidate_first_read_login_redirect`, 모델 로그인 §4 `login_form`)도 인증 실패로 센다. 인증 미확인(`candidate_auth_contrast_missing`, `candidate_first_read_login_page`)은 세지도 되돌리지도 않는다. 대조 요청은 로그인 시도가 아니므로 세지 않는다.
+활성화 검토 중인 관리 API 응답: 쓸 방법이 아예 없으면 `409 candidate_auth_preparation_unavailable`, 학습 방법이 있지만 쓸 수 없으면 `409 {"error":"candidate_learned_login_unusable","reason":"<고정 사유>"}`(값 없음). 같은 계정의 최근 선택 실행이 인증 실패·결과 불명으로 연달아 3번(모델 로그인 계약 §5 기본값) 끝났으면 `reason: login_attempts_exhausted`로 새 계획을 만들지 않는다(9칸 계획 포함). 대조 성립 전 첫 읽기의 로그인 화면 경로 리다이렉트(`candidate_first_read_login_redirect`, 모델 로그인 §4 `login_form`)도 인증 실패로 센다. 인증 미확인(`candidate_auth_contrast_missing`, `candidate_first_read_login_page`)은 세지도 되돌리지도 않는다. 대조 요청은 로그인 시도가 아니므로 세지 않는다. 로그인 POST가 404·405를 받아 끝난 실행(`candidate_auth_endpoint_rejected`)은 자격을 확인하기 전의 경로·메서드 거절이라 연속 실패에 세지도 되돌리지도 않고(모델 로그인 §4·§5 `endpoint_rejected`, #1135), 같은 대상·계정·로그인 경로(계획 `auth_preparation`의 `method`·`exact_path`)로 10번(`loginattempt.MaxEndpointRejections`) 쌓이면 `reason: login_endpoint_rejections_exhausted`로 새 계획을 만들지 않는다. 이 수는 성공해도 0으로 돌리지 않고, 로그인 경로가 바뀌면 새 경로로 다시 센다. 두 상한은 9칸-2a 가드가 계정 붙은 후보의 계획을 거부하는 동안 부르는 곳이 없고(`candidateLoginRefusal`), 가드를 걷을 때 계획을 만들기 전에 부른다.
 
 ## 3. verified 정책과 출처 재대조
 
@@ -110,7 +110,7 @@
 |---|---|---|---|
 | 로그인 POST 응답이 로그인 화면 재등장(비밀번호 칸·로그인 화면 경로 리다이렉트)·401 | failed | 해제 | 해제 `candidate_login_failed` |
 | 대조 성립 전 첫 세션 읽기가 로그인 화면 경로로 3xx(§4 `login_form`) | failed | 해제 | 해제 `candidate_login_failed`, 남은 행동 미송신 |
-| 로그인 POST의 그 밖 4xx(408·429 제외), 2xx·3xx인데 세션 없음 | failed | 재사용 보류 | 해제 `candidate_login_validity_unknown` |
+| 로그인 POST의 그 밖 4xx(408·429 제외), 2xx·3xx인데 세션 없음 | failed | 재사용 보류 | 해제 `candidate_login_validity_unknown`(404·405면 실행 끝 사유는 `candidate_auth_endpoint_rejected`, 연속 실패에 세지 않음) |
 | 로그인 POST의 5xx·408·429 | failed | 유지 | 종료 `request_failed` |
 | 로그인 POST 송신 결과 불명(전달 시작했지만 기록이 not_sent인 경우, 결과 훅 누락 포함) | `result_unknown` | 재사용 보류 | 해제 `candidate_login_result_unknown` |
 | 예약을 잡은 프로세스가 결과를 남기기 전에 사라짐(재시작 뒤 남은 예약) | `result_unknown` | 재사용 보류 | 해제 `candidate_login_interrupted` |
@@ -125,6 +125,8 @@
 
 첫 세션 읽기(학습 로그인 계획의 가장 앞선 행동)는 세션 귀속·응답 완료를 먼저 보고, 그다음 401·403 → 3xx → 그 밖의 확인 불가 → 로그인 폼 순서로 본다. 첫 읽기 확인 불가 사유가 있으면 대조 미성립보다 우선한다. 승인 철회·예산 소진·감사 실패는 기존대로 새 송신을 멈춘다. 이전 판의 `candidate_first_read_denied`·`candidate_first_read_login_page` 해제 줄은 저장 재생에서 그대로 읽는다(새로 쓰지 않음).
 
+해제·재사용 보류는 선택 후보 실행만 막지 않는다. 해제 줄이 있는 동안 그 계정의 학습 방법은 verified가 아니므로, E③ 확정 항목 후속 이행점검 실행의 로그인(`verifiedFollowupLoginMethod`, [후속 실행 계약](remediation-followup-runtime.md) 실행 경계)도 `login_method_unverified`로 그 계정을 쓰지 않는다. E③가 다시 검증해 새 verified 줄이 생겨야 두 경로가 다시 그 방법을 쓴다.
+
 송신 여부는 E② 학습 로그인 결과(로그인 POST 영수증의 전달 시작·기록 칸)로 정한다. 서버가 실행 시작의 학습 로그인 바로 뒤, 권한 재확인보다 먼저 실행기에 결과를 넘긴다(`SelectedLogin` 훅). 훅이 없으면 미전송 근거가 없으므로 결과 불명으로 해제한다. 과거 verified 줄은 지우거나 고치지 않고 현재 유효성만 바꾼다. 해제 줄이 있으면 계정 목록 API의 상태는 `verified`에서 `learned`로 돌아간다(새 `cleared_reason` 값은 없음).
 
 같은 대상·계정(안정 식별자: 대상 ID + 라벨. 자격 판·방법 digest는 따로 대조)의 선택 로그인은 한 번에 하나다. 열린 예약이 있으면 두 번째 계획·실행은 `candidate_login_in_progress`로 멈춘다. 결과(종료·해제 줄)를 남기지 못하면 예약은 열린 채 남아 그 계정에 `candidate_login_unresolved`를 돌려준다. 쓰기 전에만 실패하고 보호 저널은 계속 정상이라면 다른 계정은 계속 쓸 수 있다. 보호 저널의 실제 append가 실패하면 저널 전체가 poisoned 상태가 되고 레지스트리의 `check()`가 실패하므로 다른 계정도 `candidate_login_unresolved`로 막힌다. 재시작 뒤 이 프로세스가 잡지 않은 열린 예약은 결과 불명으로 보고 해제 줄(`candidate_login_interrupted`)을 남긴 뒤에만 닫는다. 그 기록도 못 남기면 계속 막는다. 계정 저널은 디렉터리 배타 잠금으로 한 프로세스만 쓰므로 "이 프로세스가 잡은 예약" 판단이 다른 프로세스의 예약을 착각하지 않는다.
@@ -133,9 +135,9 @@
 
 - 실행은 계획 `account_ref`의 계정 하나만 싣는다. 9칸이 없는 대상(일반 결속이 계정을 싣지 않음)도 그 계정의 보호 자격 파일 하나만 따로 읽어 결속하고, 다른 계정 자격 사본은 메모리에서 지운다.
 - 새 세션은 실행 메모리의 보호 세션 저장소에만 있고, 재현 요청에는 E②가 그 세션을 붙인다(`SelectedSessionHeaders`). 실제 송신 헤더가 그 세션과 정확히 하나 맞을 때만 관찰 `request_account_ref`를 남긴다. 학습 방법의 세션 전달 헤더(Cookie·Authorization·지원 사용자 지정 헤더)를 귀속 대조에 쓴다(9칸 `header` 칸 의존 제거).
-- 인증 준비가 그 계정을 인증하지 못하면(실패·세션 없음·결과 불명·미전송) 재현 행동을 하나도 보내지 않고 `failed/candidate_auth_failed`·`candidate_auth_result_unknown`·`candidate_auth_not_sent`로 끝난다. 로그인 응답에서 세션을 받은 것은 인증 성공 확정이 아니다. 이번 실행의 인증 확인은 §4-1 대조뿐이며, 이 경로는 E③ `login_method_verified`를 쓰지 않는다. verified 해제·보류·유지는 §5-1 표를 따른다.
+- 인증 준비가 그 계정을 인증하지 못하면(실패·세션 없음·결과 불명·미전송) 재현 행동을 하나도 보내지 않고 `failed/candidate_auth_failed`·`candidate_auth_result_unknown`·`candidate_auth_not_sent`로 끝난다(로그인 POST가 404·405면 `candidate_auth_endpoint_rejected`). 로그인 응답에서 세션을 받은 것은 인증 성공 확정이 아니다. 이번 실행의 인증 확인은 §4-1 대조뿐이며, 이 경로는 E③ `login_method_verified`를 쓰지 않는다. verified 해제·보류·유지는 §5-1 표를 따른다.
 - **인증 미확인 끝**: 별도 중단 사유 없이 승인 행동을 모두 보냈는데 대조가 서지 않으면 최종 모델을 부르지 않는다(추가 호출 0). 단계 7을 `failed/candidate_auth_contrast_missing`으로 끝내고 받은 관찰을 근거(sources, 후속 작업 결속)로 남긴다. 최종 판정은 만들지 않으므로 후보의 기존 판정이 그대로다. 운영자는 검증을 시도했다는 사실과 이번 실행에서 인증을 확인하지 못한 이유를 함께 본다. 연속 실패(§2)에 세지도 되돌리지도 않는다. 이 끝을 저장하지 못하면 일반 실패 `candidate_execution_unavailable`로 끝난다(근거 없이 미확인으로 남기지 않음).
-- 로그인 응답 판정: 400 이상, HTML 비밀번호 칸, 같은 origin 로그인 경로 리다이렉트는 세션 쿠키가 와도 실패다(학습 방법 `learnedlogin.CheckLogin`, 9칸 인증 준비 `authExtractor` 같은 신호). 학습 방법은 배운 세션 이름을 이 응답이 새로 줘야 하고(`set_cookie`), 토큰 자리는 토큰 모양이어야 한다. 이름이 같은 익명 방문자 쿠키는 응답만으로 가르지 못하므로 §4-1 대조로 본다. 신원 확인 요청은 없다.
+- 로그인 응답 판정: 400 이상과 같은 origin 로그인 경로 리다이렉트는 세션 쿠키가 와도 실패다. HTML은 학습 방법 `learnedlogin.CheckLogin`이 비밀번호 칸을, 9칸 인증 준비 `authExtractor`가 설정된 아이디·비밀번호 칸이 같은 form(또는 form 밖)에 함께 있는지를 실패 신호로 본다. 학습 방법은 배운 세션 이름을 이 응답이 새로 줘야 하고(`set_cookie`), 토큰 자리는 토큰 모양이어야 한다. 이름이 같은 익명 방문자 쿠키는 응답만으로 가르지 못하므로 §4-1 대조로 본다. 신원 확인 요청은 없다.
 - 계정 참조는 시험 계정 자격·세션 연속성까지다. 대상 내부 주체 ID의 독립 증명이 필요한 주장은 근거가 없으면 `insufficient`다(#999·#1001 판정 게이트 그대로).
 
 ## 7. 고정 사유
@@ -151,6 +153,7 @@
 | `candidate_login_in_progress` · `candidate_login_unresolved` | 같은 계정의 다른 선택 로그인이 진행 중 · 앞선 선택 로그인의 결과·해제를 남기지 못함(송신 0) |
 | `learned_login_unverified` · `learned_login_verification_unavailable` (`candidate_learned_login_unusable`의 `reason`) | 학습 방법은 있지만 verified가 아님(learned뿐·해제됨) · `since` 읽기 경계가 없거나 읽지 못함 |
 | `candidate_auth_failed` · `candidate_auth_result_unknown` · `candidate_auth_not_sent` | 로그인 실패·결과 불명·미전송(재현 송신 0, 재시도 없음) |
+| `candidate_auth_endpoint_rejected` | 로그인 POST가 404·405(재현 송신 0, 재시도 없음). 연속 실패에 세지 않고 같은 로그인 경로 거절 수로 따로 셈(§2) |
 | `candidate_first_read_login_redirect` | 대조 성립 전 첫 세션 읽기가 로그인 화면 경로로 3xx(§4 `login_form`): 남은 행동 미송신, verified 해제, 연속 실패에 셈 |
 | `candidate_first_read_login_page` | 첫 세션 읽기 200이 학습 방법의 로그인 폼: 남은 행동 미송신, verified 유지, 연속 실패에 세지도 되돌리지도 않음 |
 | `candidate_auth_unconfirmed` | 첫 세션 읽기 확인 불가(§5-1): 남은 행동 미송신, verified 해제 |
@@ -242,6 +245,7 @@
 - 실제 러너·E²·PG, 9칸(`TestSelectedCandidateFirstReadStopsRemainingActionsRealE2Postgres`): 첫 읽기 401·403 뒤 대상 수신 1(이전과 같음).
 - 대조 단위: `TestSelectedContrastStep`(열림·막힘·404 규칙, 3xx Location 유무, 비밀번호 화면·근거 제한·HEAD·다른 계정 제외, URL마다 1·실패 재전송 없음, 성립 뒤 미송신, 같은 URL 막힘만 `session_ended`), `TestCandidateContrastRequests`(서로 다른 GET URL 수·상한 3·총상한).
 - E② 단위: `TestSelectedContrastCallCarriesNoSession`(대조 호출에 보호 세션이 붙지 않음, 세션 헤더를 실으면 거부. 세션 미부착 분기를 지운 변이에서 실패 확인), `TestObservationRedirectPathSameOriginOnly`(같은 origin 절대 경로만·보호 값 미기록).
+- 로그인 상한: `TestSelectedCandidateConsecutiveAuthFailures`(404·405 실행은 세지도 되돌리지도 않음), `TestCandidateAuthFailureReasonSeparatesEndpointRejection`(404·405만 따로, 결과 불명·미전송은 그대로), `TestSelectedCandidateRecentAuthFailuresQueryPostgres`(빈 조회 스키마), `TestSelectedCandidateLoginRefusalWithStoredExecutionsPostgres`(실제 결속 실행 10회 이상, 경로별 거절 누적과 건너뜀 뒤 연속 실패 3회).
 - 예약 종료 판정: `TestCandidateSelectedLoginClassify`(§5-1 표의 해제·보류·유지·`request_failed`·`unconfirmed`·`authenticated`). 정책 상한: `TestShapeCandidateLLMPolicyWithLearnedLogin`(대조 상한이 요청·호출 상한에만 더해지고 규칙 수는 그대로, 대조 상한이 빠진 계획 거부).
 - 첫 읽기·계획 단위: `TestSelectedFirstReadRefusal`(귀속 확인 선행, 401·403 계속, 3xx 로그인 경로·준비 로그인 화면·그 밖 경로·Location 없음, 로그인 화면·비밀번호 변경·404/500/400 원본 대비·HEAD·근거 생략, 9칸 판정 불변), `TestSelectedAuthenticatedPlanFirstReadBinding`.
 - 생명주기: verified 전용 선택·since·세대 재대조·같은 시각 재학습, 예약 1개·재시작 고아 예약 해제·해제 저장 실패 fail-closed·늦은 실패가 새 verified를 해제하지 않음·결과 훅 누락은 결과 불명(cmd 시험).
