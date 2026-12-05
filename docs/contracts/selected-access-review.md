@@ -41,7 +41,9 @@
 
   `completed`의 verdict는 E③ 오라클 값의 요약이다(사유 고정): confirmed→confirmed(`e3_confirmed`), allowed(정상 허용)→negative
   (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). 대상 완결 응답을 저널 대조까지 확인하지 못했으면 결과 값에 관계없이
-  insufficient(`e3_not_run`)이고, 확정 단계가 끝나지 않았을 때도 같다.
+  insufficient(`e3_not_run`)이고, 확정 단계가 끝나지 않았을 때도 같다. B 쪽 비교 조회가 거부로 관찰됐지만 그 뒤 B 신원 재확인이
+  세션 만료(401·403)로 실패했으면 insufficient(`e3_recheck_session_expired`), 재확인을 못 했으면(보내지 못함·결과 불명·다른 주체 등)
+  insufficient(`e3_recheck_unverified`)다(§6, #1103 리뷰 2026-12-05).
   끝났지만 고른 후보가 선언 종류 하나와 이어지지 않았으면 insufficient(`e3_candidate_unlinked`)다. 실행을 연 뒤 실패는 step 3
   failed·cancelled·expired(`execution_failed`), 재시작 복구는 failed(`execution_interrupted`), 실행을 열기 전 실패는 step 2 failed(사유:
   `execution_failed` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
@@ -237,7 +239,8 @@
   - **현재 판정 근거 시도(팀 결정 2026-12-02)**: 같은 후보를 여러 번 고르면 **대상을 실제로 다시 본 시도(결정 시도)만** 현재 판정을 바꾼다.
     결정 시도는 `completed`이고 사유가 `e3_confirmed`·`e3_allowed`·`e3_access_denied`·`e3_undecidable`인 것이다. 대기·실행 중, 실행 전
     실패(리셋 확인 없음·승인 만료 등), `execution_failed`·`execution_interrupted`, 운영자 취소, 만료, 대상 응답을 관찰하지 못한 완료
-    (`e3_not_run`)·후보가 선언과 안 이어진 완료(`e3_candidate_unlinked`)는 관찰이 없으므로 앞선 결정 시도를 그대로 둔다(규칙 5: 미실행을
+    (`e3_not_run`)·후보가 선언과 안 이어진 완료(`e3_candidate_unlinked`)·B 거부 뒤 신원 재확인 실패
+    (`e3_recheck_session_expired`·`e3_recheck_unverified`)는 관찰이 없으므로 앞선 결정 시도를 그대로 둔다(규칙 5: 미실행을
     결과처럼 기록하지 않음). 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정 안 바꿈)' 줄로, 현재 근거 앞의 결정 시도를 '이전 재현 검증 판정
     — 이후 재현 검증으로 현재 집계에서 제외' 줄로 따로 싣는다(HTML·DOCX). 결정 시도가 하나도 없으면 최근 요청 그대로다. 그 후보의 더 최근
     요청이 다른 방법이면 e3/v1을 투영하지 않는다. 고르는 규칙은 DB 함수 `diagnostic_candidate_access_review_decisive` 하나이고 보고서·작업대
@@ -249,7 +252,12 @@
     E③ 판정 결과의 `target_observed`는 **B 쪽 비교 조회**(수평 교차 조회의 B, 읽기 기반 객체 조회의 B, 기능 조회의 일반 회원)가
     완결 응답을 받고 저널 대조까지 마친 경우에만 참이다(거부 응답 관찰도 참). 생성·A 조회·관리자 조회·신원 확인만 관찰되고 B 비교가
     나가지 않았거나 끝나지 않은 반쪽 재검토(A 표식 미관찰·A 비정상·소유 근거 없음·관리자 비정상·B 미송신·B 결과 불명)는 거짓이다
-    (#1103 리뷰 2026-12-05). 이 값이 거짓이면 판정 값과 관계없이 `e3_not_run`으로 요약해 앞선 판정을 유지한다. 참인 `undecidable`은
+    (#1103 리뷰 2026-12-05). B 비교가 거부(401·403·404)로 관찰됐어도 그 뒤 B 신원 재확인이 실패하면(제품 사유
+    `product_session_expired`·`product_cross_denial_unverified`·`product_unprivileged_denial_unverified`) 거짓이다. 재확인은 거부가 대상이
+    고쳐져서인지 우리 세션이 만료돼서인지 가리려는 것이라, 실패하면 대상이 달라졌다는 근거가 없다. B가 열린 뒤의 재확인 실패는 대상
+    동작을 본 것이라 참이다(판단 불가 결정 시도). 이 값이 거짓이면 판정 값과 관계없이 `e3_not_run`으로, 재확인 실패면
+    `e3_recheck_session_expired`·`e3_recheck_unverified`로 요약해 앞선 판정을 유지한다. 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정
+    안 바꿈)' 줄에 사유 문구와 함께 싣고, 작업대 카드는 최근 시도 사유와 '현재 판정은 이전 재현 검증 … 그대로예요' 줄을 보인다. 참인 `undecidable`은
     `e3_undecidable` 결정 시도로 앞선 판정을 대체한다.
   - **한 번만 센다**: 같은 발견은 원본 보고서의 이 항목으로만 센다. 후속 task 보고서는 'candidate-M의 후속 검토 — 판정은 원본 보고서에서
     한 번만 집계, 이 수치는 근거 확인용'이라고 원본을 가리킨다. 후속 작업은 제품 준비 서비스만 만들므로 이 안내는 제품 보고서 결속이

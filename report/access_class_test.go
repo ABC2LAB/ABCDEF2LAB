@@ -252,6 +252,37 @@ func TestAccessReviewAttemptsRendered(t *testing.T) {
 	}
 }
 
+// B 거부 뒤 신원 재확인 실패로 끝난 시도는 관찰 없는 완료로 '그 뒤 재현 검증' 줄에 이유와 함께 실리고 현재 판정을 바꾸지 않는다
+// (#1103 리뷰 2026-12-05).
+func TestAccessReviewRecheckFailureKeepsVerdict(t *testing.T) {
+	for reason, text := range map[string]string{
+		"e3_recheck_session_expired": "비교 계정 접근이 거부된 뒤 신원 재확인이 세션 만료로 실패해 거부 원인을 가리지 못함",
+		"e3_recheck_unverified":      "비교 계정 접근이 거부된 뒤 신원을 다시 확인하지 못해 거부 원인을 가리지 못함",
+	} {
+		in := accessAttemptFixture()
+		v := in.Entries[0].LatestVerification
+		*v.AccessRetry = DiagnosticAccessAttempt{State: "completed", Verdict: "insufficient", Reason: reason,
+			RequestedAt: v.RequestedAt.Add(time.Hour), FollowupTaskID: 46}
+		prepared, err := PrepareDiagnostic(in)
+		if err != nil || prepared.Confirmed != 1 {
+			t.Fatalf("%s: confirmed=%d err=%v", reason, prepared.Confirmed, err)
+		}
+		html, err := DiagnosticHTML(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "끝났지만 대상을 다시 보지 못함 · " + text + " (" + reason + ") · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #46 — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음"
+		if !strings.Contains(string(html), want) {
+			t.Errorf("%s: HTML에 %q 없음", reason, want)
+		}
+		// 결정 시도로 이전 칸에 오면 받지 않는다.
+		in.Entries[2].LatestVerification.AccessPrevious.Verdict, in.Entries[2].LatestVerification.AccessPrevious.Reason = "insufficient", reason
+		if _, err := PrepareDiagnostic(in); !errors.Is(err, ErrExportBlocked) {
+			t.Errorf("%s: 비결정 완료를 이전 결정 시도로 받음: %v", reason, err)
+		}
+	}
+}
+
 func TestAccessReviewAttemptsRejectMismatch(t *testing.T) {
 	for name, change := range map[string]func(*DiagnosticReport){
 		"최근 시도가 결정 시도": func(r *DiagnosticReport) {

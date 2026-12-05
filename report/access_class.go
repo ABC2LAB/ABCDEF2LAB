@@ -175,9 +175,12 @@ var accessReasonText = map[string]string{
 	"e3_undecidable":        "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
 	"e3_not_run":            "확정 단계에서 대상 응답을 관찰하지 못함(조건·계정·대상 상태)",
 	"e3_candidate_unlinked": "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
-	"execution_failed":      "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
-	"execution_interrupted": "후속 실행이 끊김(자동으로 다시 보내지 않음)",
-	"user_cancelled":        "운영자가 재현 검증을 취소함(보내는 중이던 요청은 끊겨 결과를 알 수 없고 다시 보내지 않음)",
+	// B 거부 뒤 신원 재확인 실패는 거부가 대상 때문인지 몰라 판정을 바꾸지 않는다(#1103 리뷰 2026-12-05).
+	"e3_recheck_session_expired": "비교 계정 접근이 거부된 뒤 신원 재확인이 세션 만료로 실패해 거부 원인을 가리지 못함",
+	"e3_recheck_unverified":      "비교 계정 접근이 거부된 뒤 신원을 다시 확인하지 못해 거부 원인을 가리지 못함",
+	"execution_failed":           "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
+	"execution_interrupted":      "후속 실행이 끊김(자동으로 다시 보내지 않음)",
+	"user_cancelled":             "운영자가 재현 검증을 취소함(보내는 중이던 요청은 끊겨 결과를 알 수 없고 다시 보내지 않음)",
 }
 
 // AccessReasonText는 접근통제 후속 검토의 최종 사유 한 줄이다(코드와 문구를 함께 남긴다).

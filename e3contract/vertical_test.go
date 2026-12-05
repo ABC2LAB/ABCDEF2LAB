@@ -159,7 +159,18 @@ func TestRunVerticalDecisionTable(t *testing.T) {
 			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Status: 401, Normal: oracle.StateNo}
 			f.fake.Later = map[e3fake.Key]e3fake.Behavior{
 				key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, ""): {Status: 401, Normal: oracle.StateNo}}
-		}, value: oracle.Undecidable, product: e3contract.ReasonSessionExpired, calls: 5, observed: true, noAnonym: true},
+		}, value: oracle.Undecidable, product: e3contract.ReasonSessionExpired, calls: 5, noAnonym: true},
+		// 거부 뒤 재확인을 못 하면(세션 만료·그 밖) 대상을 다시 본 것이 아니다. 일반 회원이 열린 뒤의 재확인 실패는 대상 동작을
+		// 본 것이라 다시 본 것이다(#1103 리뷰 2026-12-05).
+		{name: "denial_recheck_unverified", mutate: func(f *verticalFixture) {
+			f.fake.Behaviors[key(e3contract.PurposeFunctionRead, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo}
+			f.fake.Later = map[e3fake.Key]e3fake.Behavior{
+				key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, ""): {Status: 500, Normal: oracle.StateNo}}
+		}, value: oracle.Undecidable, product: e3contract.ReasonUnprivilegedDenialUnverified, calls: 5, noAnonym: true},
+		{name: "opened_recheck_expired", mutate: func(f *verticalFixture) {
+			f.fake.Later = map[e3fake.Key]e3fake.Behavior{
+				key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, ""): {Status: 401, Normal: oracle.StateNo}}
+		}, value: oracle.Undecidable, product: e3contract.ReasonSessionExpired, calls: 6, observed: true},
 		{name: "subjects_identical", mutate: func(f *verticalFixture) {
 			f.fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, "")] = e3fake.Behavior{SubjectID: "user-admin"}
 		}, value: oracle.Undecidable, product: e3contract.ReasonSubjectsIdentical, calls: 2, noAnonym: true},

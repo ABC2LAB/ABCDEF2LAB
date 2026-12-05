@@ -469,6 +469,13 @@ func TestAccessReviewVerdictSummary(t *testing.T) {
 	if !accessReviewCompletedReason("insufficient", AccessReviewReasonAccessDenied) || accessReviewCompletedReason("negative", AccessReviewReasonAccessDenied) {
 		t.Fatal("access-denied reason must stay insufficient")
 	}
+	// B 거부 뒤 신원 재확인 실패는 판단 불가 안의 비결정 완료다(#1103 리뷰 2026-12-05).
+	for _, reason := range []string{AccessReviewReasonRecheckSessionExpired, AccessReviewReasonRecheckUnverified} {
+		if !accessReviewCompletedReason("insufficient", reason) || accessReviewCompletedReason("confirmed", reason) ||
+			accessReviewCompletedReason("negative", reason) {
+			t.Fatalf("%s must stay insufficient", reason)
+		}
+	}
 	for _, c := range []struct {
 		labels []string
 		want   bool

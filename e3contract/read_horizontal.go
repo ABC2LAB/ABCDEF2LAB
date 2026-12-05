@@ -454,8 +454,10 @@ func (h *readHorizontal) compare(ctx context.Context) Verdict {
 		evidence = append(evidence, recheck.Ref)
 	}
 	if reason != "" && facts.CrossOpened == oracle.StateNo {
-		// 거부 뒤 신원을 다시 확인하지 못했으면 접근 거부로 적지 않는다(세션 만료일 수 있다).
+		// 거부 뒤 신원을 다시 확인하지 못했으면 접근 거부로 적지 않는다(세션 만료일 수 있다). 대상을 다시 본 것으로도 치지
+		// 않는다(#1103 리뷰 2026-12-05). B가 열린 뒤의 재확인 실패는 대상 동작을 본 것이라 그대로 둔다.
 		facts.CrossOpened = oracle.StateUnknown
+		h.targetObserved = false
 	}
 	facts.AuditComplete = oracle.StateYes
 	return h.verdict(subjects, bound, facts, evidence, reason)

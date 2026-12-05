@@ -187,8 +187,9 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	keepsConfirmed("retry failed before start", "failed", "reset_confirmation_missing", 0)
-	// 4) 끝났지만 확정 단계가 못 돎·후보가 선언과 안 이어짐.
-	for i, reason := range []string{AccessReviewReasonNotRun, AccessReviewReasonUnlinked} {
+	// 4) 끝났지만 확정 단계가 못 돎·후보가 선언과 안 이어짐·B 거부 뒤 신원 재확인 실패(#1103 리뷰 2026-12-05).
+	for i, reason := range []string{AccessReviewReasonNotRun, AccessReviewReasonUnlinked, AccessReviewReasonRecheckSessionExpired,
+		AccessReviewReasonRecheckUnverified} {
 		r := c.selectReview(t, fmt.Sprintf("decisive-4-%d", i))
 		task, _, run := c.startExecution(t, r)
 		finish(r, run, "completed", "insufficient", reason)
@@ -324,7 +325,8 @@ func TestAccessReviewDecisiveReasonsMatchSQL(t *testing.T) {
 	if strings.Join(report.AccessDecisiveReasons, ",") != strings.Join(want, ",") {
 		t.Fatalf("report decisive reasons %v", report.AccessDecisiveReasons)
 	}
-	for _, reason := range []string{AccessReviewReasonNotRun, AccessReviewReasonUnlinked, AccessReviewReasonFailed, AccessReviewReasonInterrupted, AccessReviewReasonUserCancelled} {
+	for _, reason := range []string{AccessReviewReasonNotRun, AccessReviewReasonUnlinked, AccessReviewReasonFailed, AccessReviewReasonInterrupted,
+		AccessReviewReasonUserCancelled, AccessReviewReasonRecheckSessionExpired, AccessReviewReasonRecheckUnverified} {
 		if report.AccessDecisive("completed", reason) {
 			t.Fatalf("%s counted as decisive", reason)
 		}

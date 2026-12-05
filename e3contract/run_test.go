@@ -1221,6 +1221,10 @@ func TestRunCrossDenialRechecksIdentity(t *testing.T) {
 				if v.Value != oracle.Undecidable {
 					t.Fatalf("note: %+v", v)
 				}
+				// 재확인이 실패한 거부는 대상을 다시 본 것으로 치지 않는다(#1103 리뷰 2026-12-05). 살아 있는 세션의 거부는 다시 본 것이다.
+				if v.TargetObserved != (c.reason == "") {
+					t.Fatalf("TargetObserved=%v, 재확인 사유 %q", v.TargetObserved, c.reason)
+				}
 				if c.reason == "" {
 					if len(v.ProductReasons) != 0 || !slices.Contains(v.OracleReasons, oracle.ReasonDataNoMatch) ||
 						v.Case.Facts.CrossNormalData != oracle.StateNo || v.IdentityCheck != oracle.StateYes {

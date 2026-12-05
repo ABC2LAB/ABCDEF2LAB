@@ -145,6 +145,15 @@ describe("선택 검증 파서(계약 fixture)", () => {
     }
   });
 
+  it("후속 검토(e3/v1) 종료 사유 상수는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const go = readFileSync(resolve(process.cwd(), "../server/candidate_access_review.go"), "utf8");
+    const codes = [...go.matchAll(/\bAccessReviewReason[A-Za-z]+\s*=\s*"([a-z][a-z0-9_]*)"/g)].map((m) => m[1]);
+    expect(codes).toEqual(
+      expect.arrayContaining(["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified", "user_cancelled"]),
+    );
+    expect(codes.filter((c) => !REASON_TEXT[c])).toEqual([]);
+  });
+
   it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {
     expect(REASON_TEXT.candidate_account_verification_unavailable).toBe(
       "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
@@ -570,23 +579,28 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
 
   it("최근 재선택이 대상을 다시 보지 못하고 끝나면, 현재 판정은 이전 확정 그대로라고 말하고 이력에 근거 딱지를 붙인다", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
-    serve(
-      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_not_run")], {
-        access_decisive_id: "101",
-      }),
-    );
-    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    const region = await screen.findByRole("region", { name: "선택 검증" });
-    expect(
-      await within(region).findByText(
-        /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
-      ),
-    ).toBeInTheDocument();
-    // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
-    const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
-    expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
-    expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
-    expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
+    // B 거부 뒤 신원 재확인 실패도 대상을 다시 본 것이 아니다. 그 이유가 최근 시도 사유로 보인다(#1103 리뷰 2026-12-05)
+    for (const reason of ["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified"]) {
+      serve(
+        page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", reason)], {
+          access_decisive_id: "101",
+        }),
+      );
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      expect(
+        await within(region).findByText(
+          /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(within(region).getByText(REASON_TEXT[reason])).toBeInTheDocument();
+      // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
+      const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
+      expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
+      expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
+      expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
+      view.unmount();
+    }
   });
 
   it("새 선택이 진행 중이면 끝나기 전까지 이전 판정 그대로, 근거가 최근 시도거나 칸이 없으면 덧붙이지 않는다", async () => {

@@ -1001,7 +1001,7 @@ func validAccessAttempts(latest DiagnosticLatestVerification) bool {
 				return false
 			}
 		case "completed":
-			if r.Verdict != "insufficient" || r.Reason != "e3_not_run" && r.Reason != "e3_candidate_unlinked" || r.FollowupTaskID == 0 {
+			if r.Verdict != "insufficient" || !accessUnobservedCompletion(r.Reason) || r.FollowupTaskID == 0 {
 				return false
 			}
 		default:
@@ -1021,8 +1021,17 @@ func validAccessAttempts(latest DiagnosticLatestVerification) bool {
 }
 
 func accessCompletedVerdictMatchesReason(verdict, reason string) bool {
-	return accessVerdictMatchesReason(verdict, reason) ||
-		verdict == "insufficient" && (reason == "e3_not_run" || reason == "e3_candidate_unlinked")
+	return accessVerdictMatchesReason(verdict, reason) || verdict == "insufficient" && accessUnobservedCompletion(reason)
+}
+
+// accessUnobservedCompletion은 완료했지만 대상을 다시 보지 못한 사유(비결정 완료)인지다: 확정 단계가 대상 응답을 관찰하지 못함,
+// 후보가 선언과 안 이어짐, B 거부 뒤 신원 재확인 실패(#1103 리뷰 2026-12-05). 이 완료는 현재 판정을 바꾸지 않는다.
+func accessUnobservedCompletion(reason string) bool {
+	switch reason {
+	case "e3_not_run", "e3_candidate_unlinked", "e3_recheck_session_expired", "e3_recheck_unverified":
+		return true
+	}
+	return false
 }
 
 func accessVerdictMatchesReason(verdict, reason string) bool {

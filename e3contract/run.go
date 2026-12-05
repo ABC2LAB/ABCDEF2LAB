@@ -138,7 +138,8 @@ type run struct {
 	random   io.Reader
 	decl     Declaration
 	requests int
-	// targetObserved는 현재 종류에서 B 쪽 비교 조회(comparisonRead)의 완결 응답을 봉인 대조까지 마쳤는지다.
+	// targetObserved는 현재 종류에서 B 쪽 비교 조회(comparisonRead)의 완결 응답을 봉인 대조까지 마쳤는지다. 거부 뒤 신원
+	// 재확인이 실패하면 다시 거짓으로 둔다.
 	targetObserved bool
 	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
 	pending   ProductReason
@@ -674,6 +675,9 @@ func (r *run) confirmType(ctx context.Context, t TypeDeclaration, subjects oracl
 			evidence = append(evidence, recheck.Ref)
 		}
 		if reason != "" {
+			// 재확인이 실패하면 거부가 대상 때문인지 세션 때문인지 모른다. 대상을 다시 본 것으로 치지 않아 후속 검토가 앞선
+			// 판정을 덮지 않는다(#1103 리뷰 2026-12-05, 계약 selected-access-review §6).
+			r.targetObserved = false
 			unverified := subjects
 			unverified.EvaluatedStatus = oracle.SubjectUnknown
 			facts.CrossNormalData = oracle.StateUnknown
