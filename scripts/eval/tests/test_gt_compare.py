@@ -169,7 +169,9 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(out["confirmed"]["all"]["detected"], 1)
         # 조회 경로를 모르는 확정은 정답과 못 맞춰 따로 드러낸다(거짓 양성 후보).
         self.assertEqual([r["resource_type"] for r in out["confirmed"]["gt_mismatch"]], ["other"])
-        self.assertIsNone(out["candidates"]["precision"]["outside_gt_true"])
+        # 판정 파일이 없으면 정답 밖 후보는 판정 필요, 정밀도 분모에는 정답 일치만 들어간다.
+        self.assertEqual(out["candidates"]["precision"]["concrete"], {"true": 1, "false_positive": 0, "gt_match": 1})
+        self.assertEqual(out["candidates"]["precision"]["needs_judgment"], 1)
 
     def test_no_response_candidate_is_not_detected(self):
         # 동찬님 #1130 재현: 제목·경로는 정답과 맞는데 근거 호출 응답이 0건이면 증거 부족이고 탐지로 세지 않는다.
@@ -182,10 +184,135 @@ class TestCompare(unittest.TestCase):
         self.assertEqual((row["bucket"], row["matches"], row["unverified_matches"]), ("insufficient", {}, {"t-idor": "full"}))
         self.assertEqual(out["candidates"]["all"]["detected"], 0)
         self.assertEqual(out["candidates"]["partial_only"], [])
-        self.assertEqual(out["candidates"]["precision"]["gt_match"], 0)
+        self.assertEqual(out["candidates"]["precision"]["concrete"]["true"], 0)
+        self.assertEqual(out["candidates"]["precision"]["insufficient"], 1)
         # 상태 코드 0(응답 못 받음)만 있는 관찰도 응답으로 세지 않는다.
         zero = report.replace('"observations": []', '"observations": [{"status_code": 0}]')
         self.assertEqual(cmp.compare(self.target, cmp.candidates_from_report(zero), [], {}, frozenset())["candidates"]["rows"][0]["bucket"], "insufficient")
+
+
+def judgment(jid="j1", kinds=("xss",), endpoints=(("POST", "/elsewhere"),), verdict="false_positive", category="concrete", gt_item=None):
+    return {"id": jid, "kinds": list(kinds), "endpoints": [{"method": m, "path": p} for m, p in endpoints],
+            "verdict": verdict, "category": category, "gt_item": gt_item, "note": "n"}
+
+
+OUTSIDE = """
+<article><h3>candidate-{n} · {title}</h3><table><tr><th>유형</th><td>{kind}</td></tr></table>
+<pre>{{"command": "curl -X {method} http://t.invalid{path}", "trusted": {{"call": {{"observations": [{{"status_code": 200}}]}}}}}}</pre></article>"""
+
+
+def outside(n, kind, method, path, title="t"):
+    return OUTSIDE.format(n=n, kind=kind, method=method, path=path, title=title)
+
+
+class TestJudgments(unittest.TestCase):
+    setUp = TestCompare.setUp
+
+    def load(self, judgments, fmt=cmp.JUDGMENTS_FORMAT):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "judgments.json"
+            path.write_text(json.dumps({"format": fmt, "target": "synthetic", "judgments": judgments}), encoding="utf-8")
+            return cmp.load_judgments(path, self.target)
+
+    def run_compare(self, report, judgments):
+        return cmp.compare(self.target, cmp.candidates_from_report(report), [], {}, frozenset(), self.load(judgments))
+
+    def test_load_valid_and_invalid(self):
+        loaded = self.load([judgment(), judgment("j2", ("xss",), ((None, "/x"),), "true", "gt_duplicate", "t-xss")])
+        self.assertEqual([j.id for j in loaded], ["j1", "j2"])
+        self.assertIsNone(loaded[1].endpoints[0].method)
+        for bad in (
+            [judgment(kinds=("weird",))],
+            [judgment(kinds=())],
+            [judgment(endpoints=())],
+            [judgment(endpoints=(("TRACE", "/x"),))],
+            [judgment(endpoints=(("GET", "x"),))],
+            [judgment(verdict="maybe")],
+            [judgment(category="other")],
+            [judgment(category="gt_duplicate")],  # 정답 항목 없음
+            [judgment(gt_item="t-xss")],  # 중복이 아닌데 정답 항목
+            [judgment(category="gt_duplicate", gt_item="t-none")],
+            [judgment(), judgment()],  # 같은 id
+        ):
+            with self.assertRaises(cmp.JudgmentError, msg=json.dumps(bad)[:120]):
+                self.load(bad)
+        with self.assertRaises(cmp.JudgmentError):
+            self.load([judgment()], fmt="abc2lab.eval-judgments/v0")
+
+    def test_reuse_same_kind_and_endpoint_template(self):
+        # 실제 경로(/elsewhere/abc)가 나와도 경로 틀(/elsewhere/{id})로 맞춘다. 메서드를 모르는 판정 끝점은 메서드 무관.
+        report = REPORT + outside(4, "XSS", "POST", "/elsewhere/abc") + outside(5, "XSS", "PUT", "/elsewhere/abc")
+        out = self.run_compare(report, [judgment(), judgment("j2", endpoints=(("POST", "/elsewhere/{id}"),))])
+        rows = {r["candidate"]: r for r in out["candidates"]["rows"]}
+        self.assertEqual((rows["candidate-2"]["judgment_status"], rows["candidate-2"]["judgment"]["id"]), ("reused", "j1"))
+        self.assertEqual((rows["candidate-4"]["judgment_status"], rows["candidate-4"]["judgment"]["id"]), ("reused", "j2"))
+        self.assertEqual((rows["candidate-5"]["judgment_status"], rows["candidate-5"]["judgment"]), ("needs_judgment", None))
+        self.assertEqual(rows["candidate-1"]["judgment_status"], "not_needed")
+        self.assertEqual(rows["candidate-3"]["judgment_status"], "insufficient")
+        p = out["candidates"]["precision"]
+        self.assertEqual(p["concrete"], {"true": 1, "false_positive": 2, "gt_match": 1})
+        self.assertEqual((p["needs_judgment"], p["insufficient"]), (1, 1))
+
+    def test_other_kind_or_path_needs_judgment(self):
+        report = outside(4, "CSRF", "POST", "/elsewhere") + outside(5, "XSS", "POST", "/elsewhere/deeper")
+        out = self.run_compare(report, [judgment()])
+        self.assertEqual([r["judgment_status"] for r in out["candidates"]["rows"]], ["needs_judgment", "needs_judgment"])
+
+    def test_conflicting_judgments_need_judgment(self):
+        report = outside(4, "XSS", "POST", "/elsewhere")
+        out = self.run_compare(report, [judgment(), judgment("j2", endpoints=((None, "/elsewhere"),), verdict="true")])
+        self.assertEqual(out["candidates"]["rows"][0]["judgment_status"], "conflict")
+        self.assertEqual(out["candidates"]["precision"]["needs_judgment"], 1)
+        # 결론이 같은 판정 둘이면 충돌이 아니다.
+        same = self.run_compare(report, [judgment(), judgment("j2", endpoints=((None, "/elsewhere"),))])
+        self.assertEqual(same["candidates"]["rows"][0]["judgment_status"], "reused")
+
+    def test_true_duplicate_counts_gt_item_once(self):
+        # t-xss는 정답 밖 후보의 진짜 판정으로 탐지가 된다. t-idor는 이미 맞춘 항목이라 더해지지 않는다.
+        report = REPORT + outside(4, "XSS", "GET", "/feed") + outside(5, "IDOR", "GET", "/other/1")
+        js = [judgment("j1", ("xss",), (("GET", "/feed"),), "true", "gt_duplicate", "t-xss"),
+              judgment("j2", ("idor",), (("GET", "/other/{id}"),), "true", "gt_duplicate", "t-idor")]
+        out = self.run_compare(report, js)
+        self.assertEqual(out["candidates"]["applicable"], {"detected": 2, "total": 2, "keys": ["t-idor", "t-xss"]})
+        self.assertEqual(out["candidates"]["all"]["detected"], 2)
+        self.assertEqual(out["candidates"]["judged_gt_items"], ["t-idor", "t-xss"])
+        self.assertEqual(out["candidates"]["precision"]["concrete"]["true"], 3)
+        # 오탐인 중복은 탐지로 세지 않는다.
+        js[0]["verdict"] = "false_positive"
+        fp = self.run_compare(report, js)
+        self.assertEqual(fp["candidates"]["applicable"]["keys"], ["t-idor"])
+        self.assertEqual(fp["candidates"]["precision"]["concrete"]["false_positive"], 1)
+
+    def test_general_config_and_info_counted_apart(self):
+        report = (REPORT + outside(4, "Security Misconfiguration", "GET", "/") + outside(5, "Missing security header", "GET", "/")
+                  + outside(6, "Sensitive data", "GET", "/spec.json"))
+        js = [judgment("j1", ("security_misconfiguration",), (("GET", "/"),), "true", "general_config"),
+              judgment("j2", ("data_exposure",), ((None, "/spec.json"),), "info", "general_config")]
+        p = self.run_compare(report, js)["candidates"]["precision"]
+        self.assertEqual(p["general_config"], {"true": 2, "false_positive": 0})
+        self.assertEqual(p["info"], 1)
+        self.assertEqual(p["concrete"], {"true": 1, "false_positive": 0, "gt_match": 1})
+
+    def test_partial_match_not_judged(self):
+        # 정답 경로는 맞는데 유형이 다른 부분 일치는 판정을 다시 쓰지 않고 '부분 일치(판정 전)'로 둔다.
+        report = outside(4, "CSRF", "POST", "/comments")
+        out = self.run_compare(report, [judgment("j1", ("csrf",), (("POST", "/comments"),), "true", "concrete")])
+        row = out["candidates"]["rows"][0]
+        self.assertEqual((row["bucket"], row["judgment_status"], row["judgment"]), ("gt_partial", "partial_unjudged", None))
+        self.assertEqual(out["candidates"]["precision"]["partial_unjudged"], 1)
+
+    def test_combine_and_markdown(self):
+        a = self.run_compare(REPORT + outside(4, "XSS", "POST", "/elsewhere"), [judgment()])
+        b = self.run_compare(outside(5, "Misconfiguration", "GET", "/"),
+                             [judgment("g", ("security_misconfiguration",), (("GET", "/"),), "true", "general_config")])
+        total = cmp.combine([a, b])
+        self.assertEqual(total["concrete"], {"true": 1, "false_positive": 2, "gt_match": 1})
+        self.assertEqual(total["general_config"], {"true": 1, "false_positive": 0})
+        self.assertEqual(cmp.ratio(1, 2), "1/3 (33%)")
+        self.assertEqual(cmp.ratio(0, 0), "-")
+        md = cmp.markdown(a, self.target.items)
+        self.assertIn("구체 취약점 1/3 (33%)", md)
+        self.assertIn("오탐(`j1`)", md)
 
 
 if __name__ == "__main__":

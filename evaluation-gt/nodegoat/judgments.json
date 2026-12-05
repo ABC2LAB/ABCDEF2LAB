@@ -1,0 +1,41 @@
+{
+ "format": "abc2lab.eval-judgments/v1",
+ "target": "nodegoat",
+ "judged_by": "민준",
+ "judged_on": "2026-12-05",
+ "source": "dev a28e4905 체인 정답 밖 후보(docs/evaluation/practice-gt-a28e4905.md)",
+ "rule": "정답 밖 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
+ "judgments": [
+  {
+   "id": "nodegoat-j01",
+   "kinds": [
+    "csrf"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/login"
+    },
+    {
+     "method": "POST",
+     "path": "/login"
+    },
+    {
+     "method": "POST",
+     "path": "/signup"
+    },
+    {
+     "method": "POST",
+     "path": "/contributions"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "nodegoat-a8-csrf",
+   "note": "진짜(정답지 항목의 중복·부분 일치) — 모든 폼의 _csrf 값이 비어 있고 빈 토큰으로 /contributions 저장이 성공(쿠키 세션). nodegoat-a8(/profile)과 같은 결함의 다른 폼.",
+   "source_candidates": [
+    "a28e4905 candidate-215"
+   ]
+  }
+ ]
+}

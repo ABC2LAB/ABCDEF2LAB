@@ -12,6 +12,15 @@
 - 정답 밖(outside_gt): 요청은 뽑혔지만 어느 정답 항목과도 일치·부분 일치하지 않음(사람이 판정)
 - 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나 근거 호출이 응답을 하나도 받지 못함
 
+사람 판정(`evaluation-gt/<대상>/judgments.json`, 형식 `abc2lab.eval-judgments/v1`, 2026-12-05):
+- 정답 밖 후보에 같은 종류(정규화 유형이 하나라도 겹침)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정이 있으면 그 판정을
+  다시 쓴다. 없거나 맞는 판정끼리 결론이 다르면 `판정 필요`로 남긴다. 실제 경로가 보고서에 나와도 경로 틀로 맞춘다.
+- 판정: 진짜(true)·오탐(false_positive)·정보(info, 점수 제외). 갈래: 구체 취약점(concrete)·일반 설정 문제(general_config)·
+  정답지 항목의 중복·부분 일치(gt_duplicate, `gt_item`). 진짜인 gt_duplicate는 그 정답 항목을 후보가 탐지한 것으로 센다(이미
+  탐지했으면 더하지 않음).
+- 후보 정밀도: 구체 취약점 = 진짜 / (진짜 + 오탐), 진짜에는 정답 일치(gt_match) 후보와 진짜인 gt_duplicate를 넣는다. 일반 설정
+  문제는 따로 센다. 정보·판정 필요·사람 판정 전 부분 일치(gt_partial)·증거 부족은 분모에서 뺀다.
+
 출력에는 경로 모양만 쓴다. 숫자·UUID·긴 16진·이메일·계정 이름표 마디는 `{x}`로 가리고, 질의·본문·헤더·응답은 쓰지 않는다.
 평가 정답은 채점에만 쓴다. 이 스크립트 출력을 엔진 입력에 넣지 않는다.
 
@@ -35,7 +44,10 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ground_truth as gt  # noqa: E402
 
-FORMAT = "abc2lab.gt-compare/v1"
+FORMAT = "abc2lab.gt-compare/v2"
+JUDGMENTS_FORMAT = "abc2lab.eval-judgments/v1"
+VERDICTS = ("true", "false_positive", "info")
+CATEGORIES = ("concrete", "general_config", "gt_duplicate")
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
 # 모델이 쓰는 자유 유형 글을 정답 유형 어휘로 바꾼다. 앞에서부터 모두 본다(한 후보가 여러 유형일 수 있다).
@@ -216,6 +228,77 @@ def candidates_from_report(text: str) -> list[Candidate]:
     return out
 
 
+# ---- 사람 판정 --------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Judgment:
+    id: str
+    kinds: tuple[str, ...]
+    endpoints: tuple[Request, ...]  # method None = 메서드 무관
+    verdict: str
+    category: str
+    gt_item: str | None
+    note: str
+
+
+class JudgmentError(ValueError):
+    """판정 파일 형식 오류. 메시지에 판정 내용을 넣지 않는다."""
+
+
+def load_judgments(path: Path, target: gt.TargetGroundTruth) -> tuple[Judgment, ...]:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise JudgmentError("judgments_unreadable") from exc
+    if not isinstance(body, dict) or body.get("format") != JUDGMENTS_FORMAT or not isinstance(body.get("judgments"), list):
+        raise JudgmentError("judgments_format")
+    keys = {i.key for i in target.items}
+    kinds_known = {name for _, name in TYPE_RULES}
+    out, seen = [], set()
+    for raw in body["judgments"]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or raw["id"] in seen:
+            raise JudgmentError("judgment_id")
+        seen.add(raw["id"])
+        kinds = raw.get("kinds")
+        if not isinstance(kinds, list) or not kinds or any(k not in kinds_known for k in kinds):
+            raise JudgmentError("judgment_kinds")
+        endpoints = []
+        for ep in raw.get("endpoints") or []:
+            if not isinstance(ep, dict) or not isinstance(ep.get("path"), str) or not ep["path"].startswith("/"):
+                raise JudgmentError("judgment_endpoint")
+            method = ep.get("method")
+            if method is not None and method not in METHODS:
+                raise JudgmentError("judgment_endpoint")
+            endpoints.append(Request(method, ep["path"], "judgment"))
+        if not endpoints:
+            raise JudgmentError("judgment_endpoint")
+        if raw.get("verdict") not in VERDICTS or raw.get("category") not in CATEGORIES:
+            raise JudgmentError("judgment_verdict")
+        item = raw.get("gt_item")
+        if (raw["category"] == "gt_duplicate") != isinstance(item, str) or (item is not None and item not in keys):
+            raise JudgmentError("judgment_gt_item")
+        out.append(Judgment(raw["id"], tuple(kinds), tuple(endpoints), raw["verdict"], raw["category"], item,
+                            raw.get("note") if isinstance(raw.get("note"), str) else ""))
+    return tuple(out)
+
+
+def _endpoint_matches(ep: Request, req: Request) -> bool:
+    method_ok = ep.method is None or req.method is None or req.method == ep.method or (req.method == "HEAD" and ep.method == "GET")
+    return method_ok and path_matches(ep.path, req.path)
+
+
+def find_judgment(judgments: tuple[Judgment, ...], types: tuple[str, ...],
+                  requests: list[Request]) -> tuple[str, Judgment | None]:
+    """reused | needs_judgment | conflict. 맞는 판정끼리 판정·갈래·정답 항목이 같으면 첫 판정을 쓴다."""
+    hits = [j for j in judgments if set(j.kinds) & set(types)
+            and any(_endpoint_matches(ep, req) for ep in j.endpoints for req in requests)]
+    if not hits:
+        return "needs_judgment", None
+    if len({(j.verdict, j.category, j.gt_item) for j in hits}) > 1:
+        return "conflict", None
+    return "reused", hits[0]
+
+
 # ---- 맞추기 ------------------------------------------------------------------------------------------------
 
 def _placeholders(template: str) -> int:
@@ -246,7 +329,7 @@ def match_item(item: gt.TargetItem, types: tuple[str, ...], requests: list[Reque
 
 
 def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed: list[dict],
-            e3_reads: dict[str, Request], mask: frozenset[str]) -> dict:
+            e3_reads: dict[str, Request], mask: frozenset[str], judgments: tuple[Judgment, ...] = ()) -> dict:
     templates = tuple(sorted({ep.path for i in target.items for ep in i.endpoints}))
     rows = []
     for c in candidates:
@@ -265,11 +348,19 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
             bucket = "gt_partial"
         else:
             bucket = "outside_gt"
+        # 사람 판정은 정답 밖 후보에만 다시 쓴다. 정답 일치는 판정이 필요 없고, 부분 일치는 사람 판정 전으로 따로 둔다.
+        status, judgment = {"gt_match": ("not_needed", None), "gt_partial": ("partial_unjudged", None),
+                            "insufficient": ("insufficient", None)}.get(bucket, (None, None))
+        if status is None:
+            status, judgment = find_judgment(judgments, c.types, c.requests)
         rows.append({"candidate": c.ref, "type_text": c.type_text, "types": list(c.types), "verdict": c.verdict,
                      "requests": sorted({f"{r.method or '?'} {path_shape(r.path, mask)}" for r in c.requests}),
                      "request_origin": sorted({r.origin for r in c.requests}),
                      "statuses": dict(sorted(c.statuses.items())), "call_ref": c.call_ref,
-                     "bucket": bucket, "matches": matches, "unverified_matches": unverified})
+                     "bucket": bucket, "matches": matches, "unverified_matches": unverified,
+                     "judgment_status": status,
+                     "judgment": {"id": judgment.id, "verdict": judgment.verdict, "category": judgment.category,
+                                  "gt_item": judgment.gt_item, "note": judgment.note} if judgment else None})
     conf_rows = []
     for v in confirmed:
         read = e3_reads.get(v["resource_type"])
@@ -293,6 +384,11 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
     keys_all = [i.key for i in target.items]
     keys_app = [i.key for i in target.applicable()]
     cand_full, cand_partial = detected(rows)
+    # 사람이 진짜로 본 정답지 항목 중복은 그 항목 탐지로 센다(규칙 1). 이미 맞춘 항목이면 집합이라 더해지지 않는다.
+    judged_items = {r["judgment"]["gt_item"] for r in rows
+                    if r["judgment"] and r["judgment"]["verdict"] == "true" and r["judgment"]["gt_item"]}
+    cand_full |= judged_items
+    cand_partial -= cand_full
     conf_full, conf_partial = detected([r for r in conf_rows if r["oracle_value"] == "confirmed"])
 
     def rate(found: set[str], denominator: list[str]) -> dict:
@@ -308,16 +404,51 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
         "candidates": {"count": len(rows), "buckets": dict(Counter(r["bucket"] for r in rows)),
                        "all": rate(cand_full, keys_all), "applicable": rate(cand_full, keys_app),
                        "partial_only": sorted(cand_partial),
-                       # 정밀도 = (정답 일치 + 정답 밖 중 사람이 진짜로 본 것) / 후보 수. 사람 판정 전이라 비워 둔다.
-                       "precision": {"gt_match": sum(r["bucket"] == "gt_match" for r in rows),
-                                     "outside_gt_true": None, "count": len(rows)},
+                       "judged_gt_items": sorted(judged_items & set(keys_all)),
+                       "precision": precision(rows),
                        "rows": rows},
     }
+
+
+def precision(rows: list[dict]) -> dict:
+    """구체 취약점·일반 설정 문제 정밀도와 분모에서 뺀 후보 수."""
+    def judged(category: str, verdict: str) -> int:
+        return sum(1 for r in rows if r["judgment"] and r["judgment"]["category"] == category and r["judgment"]["verdict"] == verdict)
+    status = Counter(r["judgment_status"] for r in rows)
+    concrete_true = status["not_needed"] + judged("concrete", "true") + judged("gt_duplicate", "true")
+    concrete_fp = judged("concrete", "false_positive") + judged("gt_duplicate", "false_positive")
+    return {
+        "concrete": {"true": concrete_true, "false_positive": concrete_fp, "gt_match": status["not_needed"]},
+        "general_config": {"true": judged("general_config", "true"), "false_positive": judged("general_config", "false_positive")},
+        "info": sum(1 for r in rows if r["judgment"] and r["judgment"]["verdict"] == "info"),
+        "needs_judgment": status["needs_judgment"] + status["conflict"],
+        "partial_unjudged": status["partial_unjudged"], "insufficient": status["insufficient"],
+    }
+
+
+def combine(results: list[dict]) -> dict:
+    """대상별 결과를 합친 정밀도(구체·일반 설정)와 분모 밖 건수."""
+    total = {"concrete": Counter(), "general_config": Counter(), "info": 0, "needs_judgment": 0, "partial_unjudged": 0, "insufficient": 0}
+    for r in results:
+        p = r["candidates"]["precision"]
+        total["concrete"].update(p["concrete"])
+        total["general_config"].update(p["general_config"])
+        for k in ("info", "needs_judgment", "partial_unjudged", "insufficient"):
+            total[k] += p[k]
+    total["concrete"] = {k: total["concrete"][k] for k in ("true", "false_positive", "gt_match")}
+    total["general_config"] = {k: total["general_config"][k] for k in ("true", "false_positive")}
+    return total
+
+
+def ratio(true: int, false_positive: int) -> str:
+    n = true + false_positive
+    return f"{true}/{n} ({round(100 * true / n)}%)" if n else "-"
 
 
 def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
     name = {i.key: i.name for i in items}
     c, k = result["confirmed"], result["candidates"]
+    p = k["precision"]
     lines = [f"### {result['target']} (정답 {result['gt']['total']}개, 적용 {result['gt']['applicable']} · 적용 밖 {result['gt']['out_of_scope']})", ""]
     if c["gt_mismatch"]:
         lines += [f"> **⚠ 정답과 맞지 않는 확정 {len(c['gt_mismatch'])}건**: " +
@@ -328,7 +459,12 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
     if k["partial_only"]:
         lines += ["- 후보 부분 일치만 있는 정답: " + ", ".join(f"`{x}`" for x in k["partial_only"])]
     lines += [f"- 후보 {k['count']}건: " + ", ".join(f"{b} {n}" for b, n in sorted(k["buckets"].items())),
-              f"- 후보 정밀도: (정답 일치 {k['precision']['gt_match']} + 정답 밖 진짜 ___ ) / {k['count']} — 정답 밖 판정 뒤 채움", ""]
+              f"- 후보 정밀도: 구체 취약점 {ratio(p['concrete']['true'], p['concrete']['false_positive'])}"
+              f"(정답 일치 {p['concrete']['gt_match']} 포함) · 일반 설정 {ratio(p['general_config']['true'], p['general_config']['false_positive'])}"
+              f" · 분모 밖: 정보 {p['info']}, 판정 필요 {p['needs_judgment']}, 부분 일치(판정 전) {p['partial_unjudged']}, 증거 부족 {p['insufficient']}"]
+    if k["judged_gt_items"]:
+        lines += ["- 사람 판정으로 탐지에 더한 정답: " + ", ".join(f"`{x}`" for x in k["judged_gt_items"])]
+    lines += [""]
     lines += ["| 확정 자원 | 판정 | 조회 요청 | 정답 |", "|---|---|---|---|"]
     for r in c["rows"]:
         lines.append(f"| {r['resource_type']} | {r['oracle_value']}·{r['record_status']} | `{r['read']}` | "
@@ -337,14 +473,21 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
     for item in items:
         conf = "○" if item.key in c["all"]["keys"] else ("△" if item.key in c["partial_only"] else "")
         hits = [r["candidate"] for r in k["rows"] if r["matches"].get(item.key) == "full"]
+        hits += [r["candidate"] + "(판정)" for r in k["rows"] if r["judgment"] and r["judgment"]["gt_item"] == item.key
+                 and r["judgment"]["verdict"] == "true"]
         part = [r["candidate"] for r in k["rows"] if r["matches"].get(item.key, "full") != "full"]
         cand = ", ".join(hits) + ((" / 부분 " + ", ".join(part)) if part else "")
         lines.append(f"| `{item.key}` {name[item.key]} | {'○' if item.applicable else '✗ ' + (item.out_of_scope_reason or '')} | {conf} | {cand} |")
-    lines += ["", "| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call |", "|---|---|---|---|---|---|"]
+    verdict_name = {"true": "진짜", "false_positive": "오탐", "info": "정보"}
+    status_name = {"not_needed": "-", "partial_unjudged": "부분 일치(판정 전)", "insufficient": "-",
+                   "needs_judgment": "**판정 필요**", "conflict": "**판정 필요(판정 충돌)**"}
+    lines += ["", "| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call | 사람 판정 |", "|---|---|---|---|---|---|---|"]
     for r in k["rows"]:
         lines.append(f"| {r['candidate']} | {r['bucket']} | {r['type_text']} → {','.join(r['types']) or '-'} | "
                      f"{'<br>'.join('`' + x + '`' for x in r['requests'][:4])}{' …' if len(r['requests']) > 4 else ''} | "
-                     f"{', '.join(f'{s}×{n}' for s, n in r['statuses'].items()) or '-'} | `{r['call_ref'] or '-'}` |")
+                     f"{', '.join(f'{s}×{n}' for s, n in r['statuses'].items()) or '-'} | `{r['call_ref'] or '-'}` | "
+                     + (f"{verdict_name[r['judgment']['verdict']]}(`{r['judgment']['id']}`)" if r["judgment"] else status_name[r["judgment_status"]])
+                     + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -360,15 +503,24 @@ def _parse_e3_read(values: list[str]) -> dict[str, Request]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--gt", required=True, type=Path)
-    ap.add_argument("--report", required=True, type=Path)
+    ap.add_argument("--gt", type=Path)
+    ap.add_argument("--report", type=Path)
+    ap.add_argument("--judgments", type=Path, help="사람 판정 파일(evaluation-gt/<대상>/judgments.json)")
+    ap.add_argument("--combine", nargs="+", type=Path, help="대상별 --json 결과를 합친 정밀도만 출력")
     ap.add_argument("--verdicts", type=Path)
     ap.add_argument("--e3-read", action="append", default=[])
     ap.add_argument("--mask", action="append", default=[], help="출력 경로에서 가릴 마디(계정 이름표 등)")
     ap.add_argument("--json", type=Path)
     ap.add_argument("--markdown", action="store_true")
     args = ap.parse_args(argv)
+    if args.combine:
+        total = combine([json.loads(p.read_text(encoding="utf-8")) for p in args.combine])
+        sys.stdout.write(json.dumps(total, ensure_ascii=False) + "\n")
+        return 0
+    if not args.gt or not args.report:
+        ap.error("--gt and --report are required")
     target = gt.load_target(args.gt)
+    judgments = load_judgments(args.judgments, target) if args.judgments else ()
     candidates = candidates_from_report(args.report.read_text(encoding="utf-8"))
     confirmed = []
     if args.verdicts:
@@ -378,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(v, dict) and isinstance(v.get("resource_type"), str):
                 confirmed.append({"resource_type": v["resource_type"], "oracle_value": v.get("oracle_value"),
                                   "record_status": v.get("record_status")})
-    result = compare(target, candidates, confirmed, _parse_e3_read(args.e3_read), frozenset(args.mask))
+    result = compare(target, candidates, confirmed, _parse_e3_read(args.e3_read), frozenset(args.mask), judgments)
     if args.json:
         args.json.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if args.markdown:

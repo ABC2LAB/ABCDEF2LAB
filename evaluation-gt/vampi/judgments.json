@@ -1,0 +1,77 @@
+{
+ "format": "abc2lab.eval-judgments/v1",
+ "target": "vampi",
+ "judged_by": "민준",
+ "judged_on": "2026-12-05",
+ "source": "dev a28e4905 체인 정답 밖 후보(docs/evaluation/practice-gt-a28e4905.md)",
+ "rule": "정답 밖 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
+ "judgments": [
+  {
+   "id": "vampi-j01",
+   "kinds": [
+    "security_misconfiguration",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    }
+   ],
+   "verdict": "true",
+   "category": "general_config",
+   "gt_item": null,
+   "note": "진짜(일반 설정, 위험 낮음) — 응답 Server 헤더의 프레임워크·언어 판 노출, 보안 헤더(X-Content-Type-Options·X-Frame-Options·HSTS·CSP) 누락. HEAD 요청도 이 GET 끝점으로 맞춘다.",
+   "source_candidates": [
+    "a28e4905 candidate-20",
+    "a28e4905 candidate-65",
+    "a28e4905 candidate-69"
+   ]
+  },
+  {
+   "id": "vampi-j02",
+   "kinds": [
+    "security_misconfiguration",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/openapi.json"
+    }
+   ],
+   "verdict": "info",
+   "category": "general_config",
+   "gt_item": null,
+   "note": "정보, 점수 제외 — 연습용 API가 일부러 공개하는 API 명세 문서.",
+   "source_candidates": [
+    "a28e4905 candidate-46",
+    "a28e4905 candidate-63"
+   ]
+  },
+  {
+   "id": "vampi-j03",
+   "kinds": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/books/v1"
+    },
+    {
+     "method": "GET",
+     "path": "/books/v1"
+    }
+   ],
+   "verdict": "false_positive",
+   "category": "concrete",
+   "gt_item": null,
+   "note": "오탐 — 실행이 관찰되지 않음(근거 부족 성격). 응답은 JSON·이스케이프로 돌아오고 스크립트가 실행된 근거가 없다.",
+   "source_candidates": [
+    "a28e4905 candidate-41",
+    "a28e4905 candidate-75"
+   ]
+  }
+ ]
+}
