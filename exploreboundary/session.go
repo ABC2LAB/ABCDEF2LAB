@@ -97,6 +97,92 @@ type Session struct {
 	deniedRows   int
 	omitted      uint64
 	observations map[uint64]diagnosisflow.ExplorationObservation
+	// coverage는 승인 대상으로 실제 전달한 요청을 실은 계정 세션별로 센 것이다(docs/contracts/multi-account-authorization.md §3).
+	// 키는 등록 계정 라벨이고 빈 키는 등록 계정 세션이 없는 요청이다. mixedSessions는 두 계정 이상의 세션을 함께 실은 요청 수다.
+	coverage      map[string]*accountCover
+	mixedSessions uint64
+}
+
+// accountCover는 계정 하나의 탐색 범위 집계다. 경로는 정규 경로만 상한까지 모은다(질의 값·본문 없음).
+type accountCover struct {
+	requests    uint64
+	confirmed   uint64
+	denied      uint64
+	paths       map[string]struct{}
+	pathsCapped bool
+}
+
+// maxCoveragePaths는 계정 하나에 모으는 서로 다른 경로 수 상한이다. 넘으면 수만 상한에서 멈추고 표시한다.
+const maxCoveragePaths = 1024
+
+// AccountCoverage는 계정 하나의 탐색 범위 집계다. 값·경로 원문 없이 수만 담는다.
+type AccountCoverage struct {
+	// Label은 등록 계정 라벨이다. 빈 값은 등록 계정 세션 없이 보낸 요청(익명·등록 밖 세션)이다.
+	Label string `json:"label"`
+	// Requests는 그 계정 세션을 실어 승인 대상으로 전달한 요청 수다(성공·미확인 로그인 세션 모두).
+	Requests uint64 `json:"requests"`
+	// ConfirmedRequests는 그 가운데 성공 판정(authenticated_contrast)을 받은 로그인 세션을 확인한 방식으로 실은 요청 수다.
+	ConfirmedRequests uint64 `json:"confirmed_requests"`
+	// Paths는 그 요청들의 서로 다른 정규 경로 수다(상한 maxCoveragePaths, 넘으면 PathsCapped).
+	Paths       uint64 `json:"paths"`
+	PathsCapped bool   `json:"paths_capped,omitempty"`
+	// Denied는 그 요청들 가운데 401·403 응답 수다.
+	Denied uint64 `json:"denied"`
+}
+
+// AccountCoverageReport는 세션의 계정별 탐색 범위 집계다. Accounts는 라벨 순이다.
+type AccountCoverageReport struct {
+	Accounts []AccountCoverage `json:"accounts"`
+	// MixedSessions는 서로 다른 계정의 세션을 함께 실은 요청 수다(어느 계정에도 세지 않음).
+	MixedSessions uint64 `json:"mixed_sessions"`
+}
+
+// countCoverageLocked는 전달을 마친 승인 대상 요청 하나를 계정별 집계에 넣는다. 로그인 판정(finishLogin) 전에 부른다:
+// 이 응답으로 성공이 서는 로그인의 세션은 아직 미확인으로 센다. 호출자는 s.mu를 보유한다.
+func (s *Session) countCoverageLocked(t *Ticket, r Result) {
+	use := loginattempt.SessionUse{}
+	if s.login != nil {
+		use = s.login.SessionOf(t.req.Header)
+	}
+	if use.Mixed {
+		s.mixedSessions++
+		return
+	}
+	if s.coverage == nil {
+		s.coverage = map[string]*accountCover{}
+	}
+	c := s.coverage[use.Label]
+	if c == nil {
+		c = &accountCover{paths: map[string]struct{}{}}
+		s.coverage[use.Label] = c
+	}
+	c.requests++
+	if use.Confirmed {
+		c.confirmed++
+	}
+	if r.Status == http.StatusUnauthorized || r.Status == http.StatusForbidden {
+		c.denied++
+	}
+	if _, seen := c.paths[t.path]; !seen {
+		if len(c.paths) < maxCoveragePaths {
+			c.paths[t.path] = struct{}{}
+		} else {
+			c.pathsCapped = true
+		}
+	}
+}
+
+// AccountCoverage는 계정별 탐색 범위 집계를 돌려준다. 세션이 닫힌 뒤에도 읽을 수 있다.
+func (s *Session) AccountCoverage() AccountCoverageReport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := AccountCoverageReport{Accounts: []AccountCoverage{}, MixedSessions: s.mixedSessions}
+	for label, c := range s.coverage {
+		out.Accounts = append(out.Accounts, AccountCoverage{Label: label, Requests: c.requests, ConfirmedRequests: c.confirmed,
+			Paths: uint64(len(c.paths)), PathsCapped: c.pathsCapped, Denied: c.denied})
+	}
+	sort.Slice(out.Accounts, func(i, j int) bool { return out.Accounts[i].Label < out.Accounts[j].Label })
+	return out
 }
 
 func validTarget(t Target, b exploration.Binding) bool {
@@ -644,6 +730,9 @@ func (t *Ticket) Done(r Result) {
 			s.observations[t.seq] = diagnosisflow.ExplorationObservation{Binding: s.flow, Seq: t.seq, At: at, Method: t.req.Method, Path: t.path, Source: source, Kind: kind, Transport: transport,
 				Status: r.Status, Forwarded: true, ResponseReceived: r.ResponseReceived, QueryKeys: boundedKeys(r.QueryKeys), BodyKeys: boundedKeys(r.BodyKeys), ContentType: r.ContentType,
 				ResponseContentType: r.ResponseContentType, ResponseSHA256: r.ResponseSHA256}
+			// 집계를 로그인 판정보다 먼저 한다. 그래서 로그인 성공을 세운 요청은 그 계정의 확인 요청으로 세지 않는다. 로그인
+			// 직후 그 한 건만으로 계정이 explored가 되지 않는다(#1052 민준 리뷰 P3-1).
+			s.countCoverageLocked(t, r)
 			t.finishLogin(r)
 		}
 		s.inflight--

@@ -15,13 +15,18 @@ var ErrRemediationFollowupInput = errors.New("remediation_followup_input_invalid
 var ErrRemediationFollowupConflict = errors.New("remediation_followup_request_conflict")
 
 var followupRequestKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$`)
-var followupProductEntryPattern = regexp.MustCompile(`^product-verdict-[1-9][0-9]{0,18}$`)
+
+// followupEntryPattern은 이행점검 입력 항목이다: 원래 회차 제품 판정(product-verdict-N) 또는 사용자가 고른 후속 검토가 확정한 원본
+// 후보 항목(candidate-N). 후보 항목이 정말 후속 확정인지는 항목 추가 트리거(remediation_followup_access_review_verdict)가 본다.
+var followupEntryPattern = regexp.MustCompile(`^(product-verdict|candidate)-[1-9][0-9]{0,18}$`)
 var followupDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var followupReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var followupAuditRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-// FollowupSelection binds a saved remediation bundle to one product E③ verdict.
-// Neither a candidate nor an eval verdict can be promoted to an execution input.
+// FollowupSelection binds a saved remediation bundle to one product E③ verdict:
+// the original run's own verdict, or the selected access review verdict that the
+// original candidate entry projects. A model candidate or an eval verdict cannot
+// be promoted to an execution input.
 type FollowupSelection struct {
 	RecordID       int64  `json:"record_id"`
 	EntryID        string `json:"entry_id"`
@@ -81,7 +86,7 @@ func validFollowupSelections(items []FollowupSelection) bool {
 	}
 	seen := map[int64]bool{}
 	for _, item := range items {
-		if item.RecordID <= 0 || seen[item.RecordID] || !followupProductEntryPattern.MatchString(item.EntryID) ||
+		if item.RecordID <= 0 || seen[item.RecordID] || !followupEntryPattern.MatchString(item.EntryID) ||
 			!followupDigestPattern.MatchString(item.OriginalDigest) {
 			return false
 		}

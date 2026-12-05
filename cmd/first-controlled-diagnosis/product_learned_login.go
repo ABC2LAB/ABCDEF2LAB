@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -401,7 +402,7 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 	attempt.row = ll.programRow(label, attempt)
 	ll.mu.Lock()
 	ll.attempts[label] = attempt
-	if attempt.row.Outcome == learnedlogin.OutcomeFailed && res.Identifier != "" {
+	if attempt.row.Outcome == learnedlogin.OutcomeFailed && !attempt.row.EndpointRejected && res.Identifier != "" {
 		ll.failures[res.Identifier]++
 		ll.failureGuard[res.Identifier]++
 	}
@@ -481,6 +482,9 @@ func (ll *productLearnedLogin) programRow(label string, a *productProgramLogin) 
 	case res.Reason == learnedlogin.ReasonAuthUnconfirmed:
 		// 응답을 끝까지 판정하지 못했다(보류). 실패 신호를 본 것이 아니므로 연속 실패에 세지 않는다.
 		row.Outcome = learnedlogin.OutcomeUnconfirmed
+	case res.Status == http.StatusNotFound || res.Status == http.StatusMethodNotAllowed:
+		// 경로·메서드 거절은 자격을 확인하기 전 응답이라 연속 실패에 세지 않는다(모델 로그인 계약 §4).
+		row.Outcome, row.EndpointRejected = learnedlogin.OutcomeFailed, true
 	default:
 		row.Outcome = learnedlogin.OutcomeFailed
 		row.ConsecutiveFailures = prior + 1
@@ -641,6 +645,24 @@ func acceptedIdentityEvidence(res e3contract.RunResult) map[productEvidenceKey]b
 type productIdentityTap struct {
 	e3contract.Transport
 	observe func(label string, obs e3contract.Observation)
+}
+
+// FunctionRead는 수직 비교(BFLA D1)의 기능 조회를 그대로 넘긴다. 감싼 Transport가 기능 조회를 못 하면 보내지 않는다.
+func (t productIdentityTap) FunctionRead(ctx context.Context, req e3contract.FunctionReadRequest) (e3contract.Observation, error) {
+	vertical, ok := t.Transport.(e3contract.VerticalTransport)
+	if !ok {
+		return e3contract.Observation{}, e3contract.ErrNotImplemented
+	}
+	return vertical.FunctionRead(ctx, req)
+}
+
+// ObjectRead는 읽기 기반 수평 비교(R1)의 객체 조회를 그대로 넘긴다. 감싼 Transport가 객체 조회를 못 하면 보내지 않는다.
+func (t productIdentityTap) ObjectRead(ctx context.Context, req e3contract.ObjectReadRequest) (e3contract.Observation, error) {
+	reader, ok := t.Transport.(e3contract.ReadTransport)
+	if !ok {
+		return e3contract.Observation{}, e3contract.ErrNotImplemented
+	}
+	return reader.ObjectRead(ctx, req)
 }
 
 func (t productIdentityTap) Identity(ctx context.Context, req e3contract.IdentityRequest) (e3contract.Observation, error) {

@@ -9,11 +9,12 @@ import { type ReactNode, useState } from "react";
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
-import type { RemediationEntry } from "@/lib/diagnosis/remediation";
+import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
 import { dateTimeOf, sevKey } from "../../live/map";
+import { latestProgramFor } from "../../live/programFollowup";
 import {
   canReview,
   evidenceFor,
@@ -38,6 +39,7 @@ import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { ProgramPanel, ProgramSection, useProgramFollowups } from "./programFollowupView";
 
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
@@ -400,7 +402,10 @@ export function useReportFollowup(
   active: boolean,
   openInsp: () => void,
   /** 원래 보고서의 취약점(표의 위험도 · 원래 판정). 조치의 entry_id 로 잇는다 */
-  entries: readonly RemediationEntry[] = [],
+  entries: readonly RemediationEntry[] | undefined = undefined,
+  productEntries: readonly ProductRemediationEntry[] | undefined = undefined,
+  /** 조치 자료(원래 보고서) 읽기가 실패했는가 — 프로그램 재현 칸이 '—'만 남기지 않고 까닭을 보인다 */
+  remediationFailed = false,
 ) {
   const base = useFollowupBase(source, visible);
   const none = nothingToFollow(base);
@@ -411,6 +416,9 @@ export function useReportFollowup(
     item: null,
   });
   const [saved, setSaved] = useState<Record<string, FollowupPage>>({});
+  // 프로그램 재현 칸에서 고른 조치(위 담당자 표의 고른 조치와 하나만 연다 — 두 실행 목적을 한 패널에 섞지 않는다)
+  const [prog, setProg] = useState<{ source: string; entry: string | null }>({ source, entry: null });
+  const program = useProgramFollowups(source, visible && active && !!base.data && !none);
   // 표 거르기(결과 칩) · 찾기(취약점 이름 · 경로)
   const [only, setOnly] = useState<FollowupState | null>(null);
   const [query, setQuery] = useState("");
@@ -422,7 +430,9 @@ export function useReportFollowup(
   const chosen = usable.find((x) => x.row.task_id === mine.run) ?? usable[0] ?? null;
   const page = chosen?.page ?? null;
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
-  const entryOf = (id: string) => entries.find((e) => e.entry_id === id);
+  const progEntry = prog.source === source ? prog.entry : null;
+  const progItem = progEntry ? (base.data?.items.find((i) => i.entry_id === progEntry) ?? null) : null;
+  const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
     const e = entryOf(i.entry_id);
     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
@@ -544,6 +554,7 @@ export function useReportFollowup(
                           aria-current={item?.entry_id === i.entry_id ? "true" : undefined}
                           onClick={() => {
                             setSel({ source, run: chosen.row.task_id ?? null, item: i.entry_id });
+                            setProg({ source, entry: null });
                             openInsp();
                           }}
                         >
@@ -575,11 +586,24 @@ export function useReportFollowup(
             {page.general.results_state === "available" ? <AdditionalFindings page={page} /> : null}
           </>
         ) : null}
+        <ProgramSection
+          items={base.data.items}
+          entries={entries}
+          productEntries={productEntries}
+          remediationFailed={remediationFailed}
+          poll={program}
+          picked={progEntry}
+          onPick={(id) => {
+            setProg({ source, entry: id });
+            setSel({ ...mine, item: null });
+            openInsp();
+          }}
+        />
       </div>
     );
   }
 
-  const panel: ReactNode =
+  const reviewPanel: ReactNode =
     page && item && chosen?.row.task_id ? (
       <FollowupPanel
         key={`${chosen.row.task_id}:${item.entry_id}:${item.review?.revision ?? 0}`}
@@ -600,6 +624,19 @@ export function useReportFollowup(
         <p className={s.empty}>가운데 조치를 누르면 여기서 원래 조치를 보고 판정해요.</p>
       </>
     );
+  const panel: ReactNode = progItem ? (
+    <ProgramPanel
+      key={progItem.entry_id}
+      task={source}
+      item={progItem}
+      productEntry={productEntries?.find((e) => e.entry_id === progItem.entry_id)}
+      request={program.data ? latestProgramFor(program.data, progItem.entry_id) : null}
+      loaded={!!program.data && !program.error}
+      reload={program.reload}
+    />
+  ) : (
+    reviewPanel
+  );
   return {
     /** 탭 이름 옆 수: 읽은 뒤에만(0 도 보인다 — 취약점 목록 0 과 같게), 못 읽었으면 null */
     count: base.data ? base.data.items.length : null,
@@ -608,6 +645,6 @@ export function useReportFollowup(
     /** 원래 작업의 조치 목록을 다시 읽는다(보고서에서 조치를 저장한 뒤 탭 수 · 항목이 바로 맞게) */
     reload: base.reload,
     /** 오른쪽 패널을 맨 위로 올릴 열쇠(고른 회차 · 조치) */
-    pickKey: `${chosen?.row.task_id ?? ""}:${item?.entry_id ?? ""}`,
+    pickKey: progItem ? `prog:${progItem.entry_id}` : `${chosen?.row.task_id ?? ""}:${item?.entry_id ?? ""}`,
   };
 }

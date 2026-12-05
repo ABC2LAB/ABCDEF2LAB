@@ -79,6 +79,9 @@ type productAccountEvent struct {
 	// Login은 login_config 줄의 대상 로그인 방식(자격 값 없음), CredentialSHA256은 credential 줄의 보호 파일 해시다.
 	Login            *diagnosisprep.TargetLogin `json:"login,omitempty"`
 	CredentialSHA256 string                     `json:"credential_sha256,omitempty"`
+	// Role은 역할 진술 줄(accountRole)의 값이다(member·admin). 다른 줄에는 없다. 역할 진술 줄의 CredentialSHA256은 그 진술이
+	// 가리키는 자격 판(진술 때 저장 자격의 보호 파일 해시)이다.
+	Role string `json:"role,omitempty"`
 	// JobRef는 external_consent 줄의 진단 작업이다(그 실행에서 동의를 확인함).
 	JobRef string `json:"job_ref,omitempty"`
 	// login_method_verified 줄의 칸이다(모델 로그인 계약 §6-1-2, 값 없음). 이 줄의 CredentialSHA256은 그 회차에 결속된 자격
@@ -105,6 +108,11 @@ const (
 	accountExternalConsent = "external_consent"
 	// accountLoginMethodVerified는 배운 로그인 방법을 확정 단계 프로그램 로그인으로 검증한 줄이다(product_learned_login.go).
 	accountLoginMethodVerified = "login_method_verified"
+	// accountRole·accountRoleClear는 운영자의 계정 역할 진술과 그 철회다(docs/contracts/multi-account-authorization.md §2).
+	// 진술은 그때 저장된 자격 판(자격 해시)에 묶인다. 자격을 바꾸거나 철회하면 그 진술은 새 신원으로 넘어가지 않고 재확인
+	// 필요가 된다(§2-1). 진술은 결속 때 실행 정책에 동결되므로, 진행 중인 회차는 그 회차가 결속한 역할을 쓴다.
+	accountRole      = "role"
+	accountRoleClear = "role_clear"
 )
 
 type productAccountState struct {
@@ -121,12 +129,38 @@ type productAccountState struct {
 	loginVerified map[string]*productLoginVerified
 	// loginLearned는 마지막 login_method_learned 줄이다(product_login_method.go).
 	loginLearned *productLoginLearned
+	// role·roleBy·roleAt은 지금 자격 판에 유효한 마지막 역할 진술이다. 철회되거나 자격이 바뀌면 비운다.
+	role   string
+	roleBy string
+	roleAt time.Time
+	// roleRevision은 이 계정의 역할 진술·철회 순서다. 같은 역할을 다시 진술해도 진행 중 결속은 이를 감지한다.
+	roleRevision uint64
+	// roleReconfirm은 역할을 진술한 뒤 자격이 바뀌거나 철회되어 그 진술이 지금 자격의 신원에 대한 것인지 모른다는 뜻이다
+	// (계약 §2-1). 같은 아이디의 비밀번호만 바꿨는지는 저널(난수 섞인 보호 파일 해시)로 가릴 수 없어 늘 재확인한다.
+	// previousRole은 무효가 된 진술 값이다(운영자에게 다시 물을 때 보여 주는 용도, 결속·판정에는 쓰지 않는다). 새 진술이나
+	// 철회로 둘 다 비운다.
+	roleReconfirm bool
+	previousRole  string
+}
+
+// invalidateRole은 자격이 바뀌거나 철회된 계정의 역할 진술을 새 신원으로 넘기지 않고 재확인 필요로 바꾼다(계약 §2-1).
+// 진술이 없던 계정은 그대로다. 이미 재확인 필요면 처음 무효가 된 진술 값을 그대로 둔다.
+func (st *productAccountState) invalidateRole() {
+	if st.role == "" {
+		return
+	}
+	st.roleReconfirm, st.previousRole = true, st.role
+	st.role, st.roleBy, st.roleAt = "", "", time.Time{}
 }
 
 // replayAccount는 저널 한 줄을 상태에 반영한다. 대상 저널을 먼저 다 읽은 뒤에 부른다.
 func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 	rec, ok := r.records[e.TargetID]
 	if !ok || e.Actor != rec.Principal || e.At.IsZero() || e.TargetRevision < 1 || e.TargetRevision > rec.Target.Revision {
+		return errPreparation
+	}
+	// 역할 값은 역할 진술 줄에만 있다. 진술 줄은 진술할 수 있는 값만 담는다.
+	if (e.Role != "") != (e.Action == accountRole) || e.Role != "" && !diagnosisprep.ValidAccountRole(e.Role) {
 		return errPreparation
 	}
 	if e.Action == accountLoginMethodVerified {
@@ -159,7 +193,8 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 		r.logins[e.TargetID] = login
 		return nil
 	}
-	if !diagnosisprep.ValidAccountLabel(e.Label) || e.Login != nil || (e.CredentialSHA256 != "") != (e.Action == accountCredential) {
+	// 자격 해시는 자격 줄과 역할 진술 줄(그 진술이 가리키는 자격 판)에만 있다.
+	if !diagnosisprep.ValidAccountLabel(e.Label) || e.Login != nil || (e.CredentialSHA256 != "") != (e.Action == accountCredential || e.Action == accountRole) {
 		return errPreparation
 	}
 	byTarget := r.accounts[e.TargetID]
@@ -185,16 +220,36 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 		}
 		// 예전 해제는 자격도 지웠다(그때 기록 그대로 재생한다).
 		st.marked, st.credentialSHA256 = false, ""
+		st.invalidateRole()
 	case accountCredential:
 		if st == nil || !urlDigestValid(e.CredentialSHA256) || e.StatementSHA256 != "" {
 			return errPreparation
 		}
+		// 보호 파일 해시는 쓸 때마다 새 난수가 섞여, 같은 아이디의 비밀번호 변경과 다른 신원으로의 교체를 저널로 가릴 수 없다.
+		// 그래서 자격을 다시 쓰면 늘 역할을 재확인한다(계약 §2-1).
 		st.credentialSHA256 = e.CredentialSHA256
+		st.invalidateRole()
 	case accountCredentialClear:
 		if st == nil || st.credentialSHA256 == "" || e.StatementSHA256 != "" {
 			return errPreparation
 		}
 		st.credentialSHA256 = ""
+		st.invalidateRole()
+	case accountRole:
+		// 진술은 그때 저장된 자격 판에만 붙는다. 자격이 없거나 다른 판을 가리키는 진술은 받지 않는다.
+		if st == nil || e.StatementSHA256 != "" || st.credentialSHA256 == "" || e.CredentialSHA256 != st.credentialSHA256 {
+			return errPreparation
+		}
+		st.role, st.roleBy, st.roleAt = e.Role, e.Actor, e.At
+		st.roleRevision++
+		st.roleReconfirm, st.previousRole = false, ""
+	case accountRoleClear:
+		if st == nil || st.role == "" && !st.roleReconfirm || e.StatementSHA256 != "" {
+			return errPreparation
+		}
+		st.role, st.roleBy, st.roleAt = "", "", time.Time{}
+		st.roleRevision++
+		st.roleReconfirm, st.previousRole = false, ""
 	default:
 		return errPreparation
 	}
@@ -246,7 +301,64 @@ func (r *productTargetRegistry) accountResponse(rec productTargetRecord, st *pro
 	view := diagnosisprep.ProductAccount{Label: st.label, RegisteredBy: st.registeredBy, RegisteredAt: st.registeredAt}
 	view.CredentialConfigured = r.credentialConfigured(rec.Target.ID, st)
 	view.LoginMethod = loginMethodView(rec, st)
+	if st.role != "" {
+		at := st.roleAt
+		view.Role, view.RoleStatedBy, view.RoleStatedAt = st.role, st.roleBy, &at
+	}
+	view.RoleReconfirmRequired, view.PreviousRole = st.roleReconfirm, st.previousRole
 	return view
+}
+
+// setAccountRole은 운영자의 계정 역할 진술을 저널에 남긴다(docs/contracts/multi-account-authorization.md §2). 역할은 라벨·
+// 아이디로 추론하지 않고 이 진술로만 정한다. 진술은 지금 저장된 자격 판에 묶이므로 자격이 있어야 하고, 그 자격 해시를 줄에
+// 같이 남긴다(§2-1). 같은 값을 다시 진술해도 줄을 남긴다(진술 주체·시각이 바뀐다). 철회된 대상에는 남기지 않는다. 진행 중인
+// 회차는 결속 때 동결한 역할을 쓴다.
+func (r *productTargetRegistry) setAccountRole(principal, id, label, role string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label) || !diagnosisprep.ValidAccountRole(role):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_role")
+	case rec.Target.State == "revoked":
+		return diagnosisprep.ProductAccount{}, errors.New("target_not_approved")
+	case byTarget[label] == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	case !r.credentialConfigured(id, byTarget[label]):
+		// 역할은 그 자격의 신원에 대한 진술이다. 자격이 없거나 보호 파일이 저널과 어긋나면 무엇에 대한 진술인지 정할 수 없다.
+		return diagnosisprep.ProductAccount{}, errors.New("account_credential_required")
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountRole, Role: role, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision,
+		CredentialSHA256: byTarget[label].credentialSHA256}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, byTarget[label]), nil
+}
+
+// clearAccountRole은 그 계정의 역할 진술(또는 재확인 필요 상태)을 철회한다. 둘 다 없으면 바꿀 것이 없어 그대로 돌려준다.
+func (r *productTargetRegistry) clearAccountRole(principal, id, label string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	st := byTarget[label]
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_request")
+	case st == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	case st.role == "" && !st.roleReconfirm:
+		return r.accountResponse(rec, st), nil
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountRoleClear, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, st), nil
 }
 
 // registerAccount는 대상에 계정 라벨을 붙인다. 철회된 대상에는 붙이지 않는다.
@@ -492,7 +604,14 @@ func writePrivateFileAtomic(path string, data []byte) error {
 type productRunAccount struct {
 	Label            string `json:"label"`
 	CredentialSHA256 string `json:"credential_sha256"`
-	credentialPath   string
+	// Role은 결속 때 동결한 운영자 역할 진술이다. 진술이 없으면 칸이 없어 결속 요약이 역할을 넣기 전과 같다.
+	Role string `json:"role,omitempty"`
+	// RoleRevision은 진술이 있는 결속에서만 싣는다. 진술 없는 기존 결속 바이트는 그대로다.
+	RoleRevision uint64 `json:"role_revision,omitempty"`
+	// RoleReconfirmRequired는 역할을 진술했지만 그 뒤 자격이 바뀌어 지금 자격의 역할을 모른다는 것이다(Role은 비어 있음,
+	// 계약 §2-1). 확정 단계는 이 계정이 낀 권한 비교를 끈다. 거짓이면 칸이 없다.
+	RoleReconfirmRequired bool `json:"role_reconfirm_required,omitempty"`
+	credentialPath        string
 }
 
 // productRunAccounts는 실행 시작 때 고른 인증 준비 대상이다(C14 구현 설계 5).
@@ -529,7 +648,12 @@ func (r *productTargetRegistry) runAccounts(rec productTargetRecord) (productRun
 		if !r.credentialConfigured(rec.Target.ID, st) {
 			continue
 		}
-		out.Accounts = append(out.Accounts, productRunAccount{Label: label, CredentialSHA256: st.credentialSHA256, credentialPath: r.credentialPath(rec.Target.ID, label)})
+		roleRevision := uint64(0)
+		if st.role != "" {
+			roleRevision = st.roleRevision
+		}
+		out.Accounts = append(out.Accounts, productRunAccount{Label: label, CredentialSHA256: st.credentialSHA256, Role: st.role, RoleRevision: roleRevision, RoleReconfirmRequired: st.roleReconfirm,
+			credentialPath: r.credentialPath(rec.Target.ID, label)})
 	}
 	if len(out.Accounts) == 0 {
 		return productRunAccounts{}, "", nil
@@ -588,6 +712,24 @@ func (r *productTargetRegistry) accountsCurrent(rec productTargetRecord, bound [
 		}
 	}
 	return nil
+}
+
+// accountRoleState는 계정의 지금 역할 상태(진술 값, 재확인 필요)를 읽는다. 확정 단계가 결속한 역할이 그 뒤 바뀌었는지 볼 때
+// 쓴다(계약 §2-1). 계정이 없거나 대상을 읽지 못하면 ok가 거짓이다.
+func (r *productTargetRegistry) accountRoleState(targetID, label string) (role string, revision uint64, reconfirm, ok bool) {
+	if r == nil {
+		return "", 0, false, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.check() != nil {
+		return "", 0, false, false
+	}
+	st := r.accounts[targetID][label]
+	if st == nil {
+		return "", 0, false, false
+	}
+	return st.role, st.roleRevision, st.roleReconfirm, true
 }
 
 // bindingCredentialName은 실행 결속 디렉터리에 고정하는 자격 사본의 이름이다. 대상·라벨로 찾아 지울 수 있게 접두를 둔다.

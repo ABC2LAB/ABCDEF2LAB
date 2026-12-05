@@ -14,12 +14,14 @@ import { cx } from "../../lib/cx";
 import { dateTimeOf } from "../../live/map";
 import {
   getProductAccessMap,
+  getProductAccessMapFollowups,
   isProductAccessMapShapeError,
   PRODUCT_MAP_ERROR_TEXT,
   PRODUCT_MAP_STATE_TEXT,
   PRODUCT_MAP_TALLY_ORDER,
   PRODUCT_MAP_TALLY_TEXT,
   type ProductAccessMap,
+  type ProductAccessMapFollowups,
   type ProductMapCell,
   type ProductMapState,
   type ProductMapTally,
@@ -54,16 +56,16 @@ const TALLY_STYLE: Record<ProductMapTally, CSSProperties> = {
   na: STATE_STYLE.na,
 };
 
-const wrapStyle: CSSProperties = { overflowX: "auto", marginTop: 10 };
-const tableStyle: CSSProperties = { borderCollapse: "collapse", width: "100%", fontSize: 13 };
-const thCol: CSSProperties = {
+export const wrapStyle: CSSProperties = { overflowX: "auto", marginTop: 10 };
+export const tableStyle: CSSProperties = { borderCollapse: "collapse", width: "100%", fontSize: 13 };
+export const thCol: CSSProperties = {
   textAlign: "center",
   padding: "6px 10px",
   borderBottom: "2px solid var(--rule-2)",
   color: "var(--ink-2)",
   fontWeight: 600,
 };
-const thRow: CSSProperties = {
+export const thRow: CSSProperties = {
   textAlign: "left",
   padding: "6px 10px",
   borderBottom: "1px solid var(--rule)",
@@ -71,7 +73,11 @@ const thRow: CSSProperties = {
   color: "var(--ink)",
   fontWeight: 600,
 };
-const tdStyle: CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--rule)", textAlign: "center" };
+export const tdStyle: CSSProperties = {
+  padding: "4px 6px",
+  borderBottom: "1px solid var(--rule)",
+  textAlign: "center",
+};
 const cellBase: CSSProperties = {
   display: "inline-flex",
   flexDirection: "column",
@@ -102,6 +108,13 @@ export function useProductAccessMap(taskId: string | null, active: boolean): Pol
   });
 }
 
+/** 원래 작업에서 고른 후속 검토 회차들의 지도(§2.5). 본 지도와 같은 때(탭이 보일 때 · 작업마다 한 번) 읽는다. */
+export function useProductAccessMapFollowups(taskId: string | null, active: boolean): Poll<ProductAccessMapFollowups> {
+  return usePoll((signal) => getProductAccessMapFollowups(taskId as string, signal), [taskId], {
+    enabled: active && !!taskId,
+  });
+}
+
 /** 404 = 제품 관리 중계가 아니라 이 경로가 없다(소스 서버 등) → 구획을 두지 않는다. */
 export function notInstalled(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
@@ -114,7 +127,19 @@ const CONFLICT_TEXT: Record<string, string> = {
   product_access_map_binding_unavailable: "이 점검에 결속된 회차가 없어 제품 지도를 읽을 수 없습니다.",
 };
 
-function failText(error: unknown): { text: string; warn: boolean } {
+/** 후속 회차 하나의 지도를 만들지 못한 사유(응답 항목의 오류 코드). 409 류 안내는 본 지도와 같은 글이다. */
+export function followupFailText(code: string): { text: string; warn: boolean } {
+  const conflict = CONFLICT_TEXT[code];
+  if (conflict) return { text: conflict, warn: false };
+  const text: Record<string, string> = {
+    product_access_map_integrity_failed: "제품 지도 기록이 서로 맞지 않거나 상한을 넘어 표시하지 않습니다.",
+    product_access_map_unavailable: "제품 지도 서비스가 응답하지 않거나 당시 정책 선언을 확인하지 못했습니다.",
+  };
+  return { text: text[code] ?? "후속 검토 지도를 읽지 못했습니다.", warn: true };
+}
+
+/** 지도 응답 전체를 읽지 못한 사유. 본 지도와 후속 검토 지도 목록이 같은 글을 쓴다. */
+export function failText(error: unknown): { text: string; warn: boolean } {
   if (isProductAccessMapShapeError(error))
     return { text: "제품 지도 응답 형식을 확인하지 못해 표시하지 않습니다.", warn: true };
   const status = error instanceof ApiError ? error.status : 0;

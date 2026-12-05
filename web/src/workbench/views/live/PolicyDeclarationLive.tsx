@@ -31,6 +31,7 @@ import {
   invalidatedReasonText,
   normalizeDraft,
   type RoleReadiness,
+  readComparable,
   rejectedFieldOf,
   roleReadiness,
   SAVE_FAILURE_TEXT,
@@ -94,11 +95,15 @@ const splitFields = (v: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-/** 종류의 시험 여부 배지 — 소유자 전용 + 표식 칸이 소유자 전용 필드일 때만 확정 단계 시험 대상. */
+/**
+ * 종류의 시험 여부 배지 — 소유자 전용 + 표식 칸이 소유자 전용 필드면 확정 단계 시험 대상, 표식 칸 없이 소유자 칸만 있으면 기존
+ * 객체를 읽기만 해서 비교하는 대상(R1).
+ */
 function TypeBadge({ t }: { t: TypeDraft }) {
   if (t.sharing !== "owner_only") return <span className={cx(s.tag, s.ex)}>공유 — 시험하지 않음(건너뜀)</span>;
-  if (!confirmable(t)) return <span className={cx(s.tag, s.ap)}>표식 칸 미지정 — 시험 불가</span>;
-  return <span className={cx(s.tag, s.in)}>확정 단계 시험 대상</span>;
+  if (confirmable(t)) return <span className={cx(s.tag, s.in)}>확정 단계 시험 대상</span>;
+  if (readComparable(t)) return <span className={cx(s.tag, s.in)}>읽기 비교 대상(생성 요청 없음)</span>;
+  return <span className={cx(s.tag, s.ap)}>표식 칸 미지정 — 시험 불가</span>;
 }
 
 /** 객체 ID 출처(e3contract.CreateSpec): 생성 응답 JSON 경로(id_path) 또는 생성 요청 본문 칸(id_field) 중 하나. */
@@ -221,7 +226,8 @@ function TypeEditor({
               onChange={(e) => onChange({ ...t, ownerOnlyFields: splitFields(e.target.value) })}
             />
           </Field>
-          <h3>시험 객체 생성</h3>
+          {/* 소유자 칸을 적으면 생성 칸을 비워 읽기 비교만 할 수 있다(#1077 경준 리뷰: 생성 칸이 그대로 보여 헷갈림) */}
+          <h3>시험 객체 생성{t.read.ownerPath ? " (읽기 비교만이면 비워 두세요)" : ""}</h3>
           <Field label="생성 경로" issues={f("create.path")} warnings={w("create.path")}>
             <input
               className={cx(s.inp, s.mono, s["w-path"])}
@@ -364,6 +370,41 @@ function TypeEditor({
             />
           </Field>
           <Field
+            label="응답 속 소유자 ID 칸 (선택)"
+            issues={f("read.ownerPath")}
+            help="조회 응답에서 그 객체 소유자의 사용자 식별자가 있는 칸(신원 확인 응답과 같은 값). 적으면 생성 칸을 비우고 기존 객체를 조회만 해서 비교할 수 있어요."
+          >
+            <input
+              className={cx(s.inp, s.mono, s["w-sel"])}
+              aria-label={`자원 종류 ${index + 1} 소유자 ID 칸`}
+              value={t.read.ownerPath ?? ""}
+              onChange={(e) => setRead({ ownerPath: e.target.value })}
+              placeholder="UserId"
+            />
+          </Field>
+          <Field
+            label="배열 위치 · 원소 ID 칸 (선택)"
+            issues={[...f("read.itemPath"), ...f("read.itemIdField")]}
+            help="응답이 목록이면 그 배열 위치와 각 원소의 ID 칸을 적어요. 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 비교해요."
+          >
+            <div className={s.now}>
+              <input
+                className={cx(s.inp, s.mono, s["w-sel"])}
+                aria-label={`자원 종류 ${index + 1} 배열 위치`}
+                value={t.read.itemPath ?? ""}
+                onChange={(e) => setRead({ itemPath: e.target.value })}
+                placeholder="items"
+              />
+              <input
+                className={cx(s.inp, s.mono, s["w-sel"])}
+                aria-label={`자원 종류 ${index + 1} 원소 ID 칸`}
+                value={t.read.itemIdField ?? ""}
+                onChange={(e) => setRead({ itemIdField: e.target.value })}
+                placeholder="id"
+              />
+            </div>
+          </Field>
+          <Field
             label="상태 칸 · 정상 값 (선택)"
             issues={f("read.statusPath")}
             help="둘 다 비우면 정상 응답은 전송 통제의 HTTP 상태 판정을 따릅니다. 확정은 어느 쪽이든 표식 일치가 필요합니다."
@@ -409,7 +450,7 @@ function StoredSummary({ d }: { d: StoredDeclaration }) {
       <p className={s.help}>
         선언자 <span className={s.mono}>{d.declaredBy}</span> · 선언 시각 <span className={s.mono}>{d.declaredAt}</span>{" "}
         · 대상 승인 판 <span className={s.mono}>{d.targetApprovalRevision}</span> · 자원 종류 {d.types.length}개(시험
-        대상 {d.types.filter(confirmable).length}개)
+        대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
       </p>
       <p className={s.help}>
         {d.roles ? (
@@ -479,7 +520,7 @@ function RolesEditor({
             checked={r.accountsSamePrivilege}
             onChange={(e) => onChange({ ...r, accountsSamePrivilege: e.target.checked })}
           />
-          <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 사용자, 관리자 아님)</span>
+          <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 회원, 관리자 아님)</span>
         </label>
       </Field>
       <p className={s.help} data-role-readiness={roleReadiness(roles)}>

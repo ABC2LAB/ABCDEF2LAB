@@ -265,7 +265,8 @@ func followupSteps(e report.DiagnosticEntry) []followupEvidence {
 		if shownPath == "" {
 			shownPath = o.Endpoint
 		}
-		if shownPath == "" || len(shownPath) > 1024 {
+		// 표시 경로는 E② 요청 대상 원문(질의 포함)일 수 있다. 상한은 그 원문 상한과 같다(비교 키는 위 actualPath).
+		if shownPath == "" || len(shownPath) > e2proxy.MaxRequestTargetBytes {
 			continue
 		}
 		pathDigest := ""
@@ -313,6 +314,8 @@ func followupObservations(job *diagnosisprep.Job, data report.DiagnosticReport, 
 		if !e.SourceLoadFailed && (e.Stale || e.Outcome == "unknown" || e.Outcome == "not_executed") {
 			run.SourceFailures++
 		}
+		// 후속 접근 검토의 negative는 그 후보의 정상 허용 판정일 뿐 원래 조치의 수정 확인 근거가 아니다.
+		// 비교 가능한 재관찰이 없으면 원래 조치는 확인 불가로 남긴다.
 		if e.SourceLoadFailed || e.Stale || (e.Outcome != "confirmed" && e.Outcome != "review") {
 			continue
 		}

@@ -1,4 +1,4 @@
-// 제품 접근통제 지도 조회 (GET /api/tasks/{id}/product-access-map, 계약 docs/contracts/product-access-map.md).
+// 제품 접근통제 지도 조회 (GET /api/tasks/{id}/product-access-map · .../followups, 계약 docs/contracts/product-access-map.md).
 // 수평(자원 종류 × 소유 A · 교차 B)만이다. 평가 지도(lib/diagnosis/kg.ts checkAccessMapResponse)와 파서 · 상태 표를 공유하지
 // 않는다 — owner_control · na · na_basis 는 이 파서에서만 받는다(§3 파서 분리). 파서는 서버(server/product_access_map.go)가
 // 만들 수 있는 모양만 받는다(#689 방어 파서 원칙): 하나라도 어긋나면 응답 전체를 깨진 응답으로 보고 일부만 그리지 않는다.
@@ -372,6 +372,76 @@ export async function fetchProductAccessMap(taskId: string, signal?: AbortSignal
  * 같은 자리(workbench/live)에 둔다 — lib/diagnosis 는 workbench 를 가져오지 않는다.
  */
 export const getProductAccessMap = fetchProductAccessMap;
+
+// ---------- 후속 검토 지도 (계약 §2.5) ----------
+
+export const PRODUCT_ACCESS_MAP_FOLLOWUPS_FORMAT = "jindo.workbench-product-access-map-followups/v1";
+/** 한 응답의 후속 회차 지도 수 상한(server productAccessMapMaxFollowups). */
+const MAX_FOLLOWUPS = 16;
+const CANDIDATE_REF = /^candidate-[1-9][0-9]{0,18}$/;
+
+/** 사용자가 고른 후속 검토 회차 하나의 지도. 지도를 만들지 못했으면 map=null · error=서버 오류 코드다. */
+export interface ProductAccessMapFollowup {
+  candidateRef: string;
+  followupTaskId: string;
+  requestedAt: string;
+  map: ProductAccessMap | null;
+  error: string | null;
+}
+
+export interface ProductAccessMapFollowups {
+  taskId: string;
+  followups: ProductAccessMapFollowup[];
+  truncated: boolean;
+}
+
+/** 응답 본문 검사. 회차 지도 하나는 parseProductAccessMap 그대로(그 후속 작업 ID로) 본다. 하나라도 어긋나면 전체를 받지 않는다. */
+export function parseProductAccessMapFollowups(raw: unknown, taskId: string): ProductAccessMapFollowups {
+  const top = obj(raw, ["format", "task_id", "followups", "truncated"], "top");
+  if (
+    top.format !== PRODUCT_ACCESS_MAP_FOLLOWUPS_FORMAT ||
+    top.task_id !== taskId ||
+    typeof top.truncated !== "boolean"
+  )
+    throw new ProductAccessMapShapeError("followups.envelope");
+  if (!Array.isArray(top.followups) || top.followups.length > MAX_FOLLOWUPS)
+    throw new ProductAccessMapShapeError("followups");
+  const followups = top.followups.map((x, i): ProductAccessMapFollowup => {
+    const where = `followups[${i}]`;
+    const f = obj(x, ["candidate_ref", "followup_task_id", "requested_at", "map", "error"], where);
+    const candidateRef = str(f.candidate_ref, CANDIDATE_REF, `${where}.candidate_ref`);
+    const followupTaskId = str(f.followup_task_id, DECIMAL, `${where}.followup_task_id`);
+    if (followupTaskId === taskId) throw new ProductAccessMapShapeError(`${where}.followup_task_id`);
+    if (typeof f.requested_at !== "string" || Number.isNaN(Date.parse(f.requested_at)))
+      throw new ProductAccessMapShapeError(`${where}.requested_at`);
+    if ((f.map === null) === (f.error === null)) throw new ProductAccessMapShapeError(`${where}.map`);
+    return {
+      candidateRef,
+      followupTaskId,
+      requestedAt: f.requested_at,
+      map: f.map === null ? null : parseProductAccessMap(f.map, followupTaskId),
+      error: f.error === null ? null : str(f.error, PRODUCT_CODE, `${where}.error`),
+    };
+  });
+  const refs = followups.map((f) => f.candidateRef);
+  if (new Set(refs).size !== refs.length) throw new ProductAccessMapShapeError("followups.candidate_ref");
+  return { taskId, followups, truncated: top.truncated };
+}
+
+/** GET /api/tasks/{id}/product-access-map/followups. 원래 작업에서 고른 후속 검토 회차들의 지도다. */
+export async function fetchProductAccessMapFollowups(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<ProductAccessMapFollowups> {
+  if (!DECIMAL.test(taskId)) throw new ProductAccessMapShapeError("task_id");
+  const raw = await apiFetch<unknown>(`/api/tasks/${taskId}/product-access-map/followups`, {
+    cache: "no-store",
+    signal,
+  });
+  return parseProductAccessMapFollowups(raw, taskId);
+}
+
+export const getProductAccessMapFollowups = fetchProductAccessMapFollowups;
 
 // ---------- 표시 글 ----------
 

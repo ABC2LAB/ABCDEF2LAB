@@ -152,6 +152,7 @@
 - `index`는 그 시도 행을 만든 마지막 사건 번호다(`intent`만 있으면 그 사건, `result`가 오면 `result` 사건). `closed_index`는 호출 마감 사건 번호다(아직 열려 있으면 칸 없음).
 - `status_code`가 0이면 응답을 받지 못한 것이다(화면 "응답 없음").
 - `path_pattern`은 그 시도에서 E②가 본 실제 요청 경로 원문(정규화한 요청의 `url.URL.EscapedPath()`, 예: `/api/orders/789`)이다(2026-11-30 사용자 결정: 운영자 화면은 실제 관찰 경로를 `{id}` 등으로 가리지 않는다). 숫자·UUID·이름·인코딩 조각을 그대로 두고 디코드·재정규화하지 않는다. query·fragment·헤더·본문은 싣지 않는다. 거부된 시도도 관찰 경로가 있으면 싣되 보낸 요청으로 표시하지 않는다(`decision`·`forward_attempted`·`request_written` 그대로). 요청 URL을 만들지 못한 시도는 비운다(경로를 지어내지 않는다). 우리 보호 값(제어 비밀·E③ 표식: 회차 모델 입력 보호 목록과 실행 기록 가림 값)이 경로 원문이나 percent 디코드를 반복한 모양에 있으면 원문 전체를 싣지 않고 `/{protected}`를, 2048바이트를 넘으면 `/{too_long}`을 자리 표시로 둔다(EscapedPath는 `{`를 `%7B`로 내므로 실제 경로와 겹치지 않는다). 16회 뒤에도 디코드되면 원문을 싣지 않는다. 시험 계정 사용자명·비밀번호·발급 세션은 보호 값이 아니다(2026-11-26 DLP 폐기). E② 경계가 시도 ID와 함께 실행 상태 디렉터리의 0600 표시용 파일(`attempt-patterns.jsonl`)에 기록한다. 원문 행은 새 표시 버전 `display_version: 3`과 새 칸 `observed_path`(원문) 또는 `path_withheld`(`protected`·`too_long`·`invalid`, 원문을 싣지 않은 사유) 중 하나로 쓴다. 이전 버전(`display_version: 2`의 승인 틀 표시·버전 없는 행)의 `path_pattern`은 원문이 아니므로 v3으로 다시 해석하지 않는다: v2는 검증된 틀 그대로, 그 이전은 슬래시 구조만 남겨 이전 기록의 가린 틀로 보인다. 과거 회차는 다른 기록으로 원문을 추정해 채우지 않는다. 기록이 없거나 형식이 맞지 않거나 같은 시도 ID가 중복되면(두 칸이 함께 있음·모르는 사유·모르는 버전·원문 모양 아님) 비운다. 이 값은 승인 범위 판정이나 감사 검증에 쓰지 않는다. 흐름 응답은 기존 엄격 파서를 위해 칸을 늘리지 않으며, 상세 수준은 아래 요청 목록·상세의 `path_detail_state`가 같은 판독 경계(`attemptPathOf`)로 준다.
+- R1 객체 결속을 위해 위 0600 **내부 시도 기록** v3에는 쿼리 원문 `observed_query` 또는 원문을 싣지 않은 사유 `query_withheld`를 추가한다. 쿼리가 없는 새 행에는 `query_absent: true`를 남긴다. 비어 있는 `?`는 `query_withheld: invalid`다. 경로를 싣지 못한 행에는 쿼리 칸도 싣지 않는다. 원문은 2048바이트·UTF-8·형식·보호 값 검사를 거친다(보호 값은 원문과 반복 디코드 모양 모두 검사). 이전 v3 행의 쿼리 부재는 확인할 수 없어 경로 ID 읽기 비교에 쓰지 않는다. `path_pattern`·요청 목록·상세·흐름 API에는 쿼리 원문을 출력하지 않고, E② 승인·감사·계수에도 쓰지 않는다.
 - `stage`: `intent`(보내기 전 판정) · `result`(송신 결과) · `control`(실행 통제 사건) · `call_closed`(호출 마감).
 - `decision`: `allowed` · `denied` · `unsupported`.
 - `reason`: 아래 16개 중 하나. 웹 `e2flow.ts`의 옛 enum(#183 제안 값)은 이것으로 바꾼다.
@@ -216,6 +217,7 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 | `login_verification_pending` | 쓰기 승인 없이 받는 로그인 예외에서, 같은 계정의 앞선 로그인 성공 여부를 아직 확인 중 |
 | `browser_account_in_use` | 같은 브라우저 문맥에 다른 등록 계정이 이미 로그인해 있음 |
 | `login_password_unregistered` | 등록 계정 아이디에 등록된 비밀번호가 아닌 값으로 로그인하려 함(보내지 않음, 연속 실패에 안 셈) |
+| `login_endpoint_rejections_exhausted` | 같은 계정(등록 비밀번호)·같은 아이디(등록 안 된 아이디)의 로그인이 404·405를 회차 상한(10번)만큼 받음(보내지 않음, 연속 실패에 안 셈) |
 
 - 결속: 회차 상태 디렉터리의 `login-attempts.jsonl` 행 중 `stage: diagnosis`·`actor: model`·`method: POST`·이 회차 `run_ref`·`transport: not_sent`·`outcome: not_sent`이고 `transport_ref`가 그 시도의 `call_ref/attempt_id`와 **정확히 같은** 행이 하나일 때만 붙인다. 경로·시각으로 잇지 않는다. 같은 참조의 행이 둘 이상이면 붙이지 않는다.
 - E② 쪽도 다시 본다: 그 시도의 결과 행이 모델 호출(`program` 없음)의 `POST`이고 `decision: denied`·`reason: policy_denied`·`forward_attempted: false`일 때만이다. 서버는 검증된 E② 사건의 호출 종류까지 확인하고, 웹 파서는 응답에 있는 메서드·결정·사유·송신 여부를 다시 확인한다.

@@ -24,6 +24,14 @@ const (
 	ActorProgram      = "program"
 )
 
+// MaxEndpointRejections는 로그인 요청이 404·405를 받아도 되는 횟수다(회차당, §5). 등록 계정의 등록 비밀번호 로그인은 계정마다,
+// 그 밖의 로그인(등록 안 된 아이디)은 아이디마다 센다. 404·405는 대상이 자격을 확인하기 전에 경로·메서드로 거절한 응답이라
+// 연속 실패에 세지 않는다. 그 대신 없는 경로에 자격을 끝없이 뿌리지 않게 이 횟수에 닿은 계정·아이디의 로그인은 보내기 전에
+// 막는다(등록 안 된 아이디까지 넓힌 것은 #1135 동찬 리뷰 P2, 사용자 결정 2026-12-05). 10은 로그인 경로를 모르는 모델이 흔한
+// 경로 몇 개(로그인·인증·회원가입, API 판 접두)를 짚어 보기에 충분한 수로 잡았다(사용자 결정 2026-12-05, 12/5 VAmPI 체인
+// 진단 모델이 추측 경로 3곳씩 404·405를 받아 두 계정이 잠긴 일).
+const MaxEndpointRejections = 10
+
 // 전송 결과·판정(§3 transport·outcome).
 const (
 	TransportSent      = "sent"
@@ -69,6 +77,9 @@ const (
 	// 세지 않는다. 모델이 틀린 비밀번호로 등록 아이디를 상한까지 막아 확정 단계 프로그램 재로그인(등록 비밀번호)까지 막는
 	// 일을 없앤다(12/3 최종 체인 VAmPI, 사용자 결정 2026-12-03). 등록 안 된 아이디의 로그인은 그대로 보낸다.
 	RefusalPasswordUnregistered = "login_password_unregistered"
+	// RefusalEndpointRejections는 같은 계정(등록 비밀번호)·같은 아이디(등록 안 된 아이디)의 로그인 요청이 404·405를
+	// MaxEndpointRejections번 받아 막은 로그인이다(§5). 연속 실패 상한과 따로 센다.
+	RefusalEndpointRejections = "login_endpoint_rejections_exhausted"
 )
 
 // 화면 계정 상태(§4 account_auth). not_attempted·unconfirmed는 모델 로그인에서 새로 생긴 값이다.
@@ -142,6 +153,8 @@ type Row struct {
 	SessionEnded         bool             `json:"session_ended"`
 	Outcome              string           `json:"outcome"`
 	ConsecutiveFailures  int              `json:"consecutive_failures"`
+	// EndpointRejected는 로그인 응답이 404·405였다는 뜻이다. failed로 남기되 연속 실패에 세지 않는다(§4·§5).
+	EndpointRejected bool `json:"endpoint_rejected"`
 }
 
 // RowFieldSource는 동적 로그인 필드의 관찰 위치만 기록하고 값은 기록하지 않는다.
@@ -278,10 +291,12 @@ func (t *Tracker) Result(p Plan) (Result, bool) {
 
 // Tracker는 회차·단계 하나의 로그인 시도 판정기다. 세션 값과 질의 값은 이 메모리에만 있고 회차가 끝나면 버린다.
 type Tracker struct {
-	mu          sync.Mutex
-	cfg         Config
-	attempts    []*attempt
-	failures    map[string]int
+	mu       sync.Mutex
+	cfg      Config
+	attempts []*attempt
+	failures map[string]int
+	// rejections는 로그인 요청이 404·405를 받은 수다(MaxEndpointRejections). 키는 rejectionKey다.
+	rejections  map[string]int
 	state       map[string]string
 	loginPaths  map[string]bool
 	anon        map[string][]observation
@@ -306,7 +321,7 @@ func New(cfg Config) (*Tracker, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tracker{cfg: cfg, failures: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
+	return &Tracker{cfg: cfg, failures: map[string]int{}, rejections: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
 		anon: map[string][]observation{}, anonCookies: map[string]bool{}, anonCookieValues: map[cookieValue]int{},
 		sessionHeaders: map[string]bool{}}, nil
 }
@@ -382,6 +397,10 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 	if cand.passwordUnregistered {
 		t.refuseLocked(a, RefusalPasswordUnregistered)
 		return Plan{Login: true, Refusal: RefusalPasswordUnregistered, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
+	}
+	if t.rejections[rejectionKey(cand.Pair, cand.AccountLabel, cand.Identifier)] >= MaxEndpointRejections {
+		t.refuseLocked(a, RefusalEndpointRejections)
+		return Plan{Login: true, Refusal: RefusalEndpointRejections, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
 	if t.failures[cand.Identifier] >= t.cfg.MaxConsecutiveFailures {
 		t.refuseLocked(a, RefusalExhausted)
@@ -564,6 +583,11 @@ func (t *Tracker) Complete(p Plan, transportRef string, req Request, resp Respon
 	}
 	a.tokens = tokens
 	t.rememberLocked(req.Path, resp.Body)
+	// 404·405는 자격을 확인하기 전 거절이라 실패로 남기되 연속 실패에 세지 않고, 계정(등록 비밀번호)·아이디의 거절 수를 센다.
+	a.row.EndpointRejected = endpointRejected(resp.Status)
+	if a.row.EndpointRejected {
+		t.rejections[rejectionKey(a.cand.Pair, a.cand.AccountLabel, a.cand.Identifier)]++
+	}
 	failed := resp.Status >= 400 || a.row.SessionSource == SourceNone || a.row.LoginFormReturned
 	if failed {
 		t.setOutcomeLocked(a, OutcomeFailed)
@@ -579,6 +603,20 @@ func (t *Tracker) Complete(p Plan, transportRef string, req Request, resp Respon
 	t.emitLocked(a)
 	t.reevaluateLocked()
 	t.emitLocked(a)
+}
+
+// rejectionKey는 404·405 거절 수의 키다. 등록 계정의 등록 비밀번호 로그인은 계정 라벨, 그 밖은 아이디(아이디 칸이 없으면 빈
+// 아이디 하나로 묶음, 연속 실패와 같음)로 센다. 두 이름 공간이 섞이지 않게 접두를 붙인다.
+func rejectionKey(pair bool, label, identifier string) string {
+	if pair {
+		return "account:" + label
+	}
+	return "identifier:" + identifier
+}
+
+// endpointRejected는 로그인 응답 상태가 경로·메서드 거절(404·405)인지다.
+func endpointRejected(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusMethodNotAllowed
 }
 
 func tokenNames(tokens []token, source string) []string {
@@ -608,7 +646,9 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 	a.row.Outcome = outcome
 	switch outcome {
 	case OutcomeFailed:
-		t.failures[a.cand.Identifier]++
+		if !a.row.EndpointRejected {
+			t.failures[a.cand.Identifier]++
+		}
 		if t.cfg.Exception && a.cand.AccountLabel != "" {
 			t.state[a.cand.AccountLabel] = StateLoggedOut
 		}
@@ -657,6 +697,10 @@ func sessionHeader(a *attempt) http.Header {
 func (t *Tracker) AccountOf(h http.Header) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.accountOfLocked(h)
+}
+
+func (t *Tracker) accountOfLocked(h http.Header) string {
 	label := ""
 	for _, a := range t.attempts {
 		if a.seeded || a.cand.AccountLabel == "" {
@@ -674,6 +718,106 @@ func (t *Tracker) AccountOf(h http.Header) string {
 		label = a.cand.AccountLabel
 	}
 	return label
+}
+
+// SessionUse는 요청 하나가 실은 등록 계정 세션의 귀속이다(docs/contracts/multi-account-authorization.md §3). 계정별 탐색
+// 범위를 셀 때 쓴다. 판정 근거가 아니라 관찰 집계다.
+type SessionUse struct {
+	// Label은 요청이 실은 세션의 등록 계정 라벨이다. 계정 세션이 없거나 등록 밖 아이디의 세션이면 빈 값이다.
+	Label string
+	// Confirmed는 AccountOf가 이 요청을 Label 계정으로 귀속한다는 뜻이다(AccountOf와 같은 기준): 성공(authenticated_contrast)한
+	// 로그인 세션을 확인한 방식 그대로 실었거나, 같은 계정의 같은 모양 다시 로그인 세션을 그 방식으로 실었다.
+	Confirmed bool
+	// Mixed는 한 요청이 서로 다른 등록 계정의 세션을 함께 실었다는 뜻이다. 이때 Label은 비어 있다(어느 계정에도 귀속하지 않음).
+	Mixed bool
+}
+
+// SessionOf는 요청 헤더가 실은 등록 계정 세션을 찾는다. 실패하지 않고 보낸 로그인(성공·미확인)의 쿠키 값이나 토큰 값이
+// 그대로 실렸으면 그 계정이다. 두 계정 이상이 맞으면 Mixed다. 실패·결과 불명·미전송 시도의 세션은 보지 않는다.
+// Label은 집계용이라 AccountOf보다 넓게 잡고(미확인 세션도 셈), Confirmed는 AccountOf 판정을 그대로 쓴다.
+func (t *Tracker) SessionOf(h http.Header) SessionUse {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sent := requestCookies(h)
+	// 같은 값을 두 계정의 로그인 응답이 함께 준 경우(예: 공통 CSRF/테마 쿠키), 그 값만으로는 어느 계정 세션인지
+	// 알 수 없다. 계정별 고유 표지만 귀속에 쓴다.
+	markers := map[string]map[string]bool{}
+	for _, a := range t.attempts {
+		if !a.done || a.seeded || a.cand.AccountLabel == "" || a.row.Transport != TransportSent ||
+			a.row.Outcome != OutcomeSucceeded && a.row.Outcome != OutcomeUnconfirmed {
+			continue
+		}
+		for _, marker := range t.sessionMarkersLocked(a, h, sent) {
+			labels := markers[marker]
+			if labels == nil {
+				labels = map[string]bool{}
+				markers[marker] = labels
+			}
+			labels[a.cand.AccountLabel] = true
+		}
+	}
+	labels := map[string]bool{}
+	for _, owners := range markers {
+		if len(owners) != 1 {
+			continue
+		}
+		for label := range owners {
+			labels[label] = true
+		}
+	}
+	switch len(labels) {
+	case 0:
+		return SessionUse{}
+	case 1:
+		for label := range labels {
+			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h) == label}
+		}
+	}
+	return SessionUse{Mixed: true}
+}
+
+// sessionMarkersLocked는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인
+// 로그인은 정확한 쿠키 값·토큰 값(또는 Authorization의 알려진 접두사)만 받는다. 부분 문자열은 받지 않는다. 공통 쿠키
+// (sharedCookieLocked: 다른 계정 로그인도 받았거나 세션 없는 응답이 여러 번 준 값)는 계정 표지가 아니라 뺀다.
+func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[string]string) []string {
+	var out []string
+	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
+		for name, values := range sessionHeader(a) {
+			for _, v := range h.Values(name) {
+				if v == values[0] {
+					return []string{"header:" + http.CanonicalHeaderKey(name) + "\x00" + v}
+				}
+			}
+		}
+		return nil
+	}
+	for name, value := range a.cookies {
+		if sent[name] == value && !t.sharedCookieLocked(a, name, value) {
+			out = append(out, "cookie:"+name+"\x00"+value)
+		}
+	}
+	if a.row.Outcome == OutcomeSucceeded {
+		return out
+	}
+	for _, tk := range a.tokens {
+		for name, values := range h {
+			if http.CanonicalHeaderKey(name) == "Cookie" {
+				continue
+			}
+			for _, v := range values {
+				if v == tk.value || http.CanonicalHeaderKey(name) == "Authorization" &&
+					(v == "Bearer "+tk.value || v == "Token "+tk.value) {
+					out = append(out, "token:"+tk.value)
+				}
+			}
+		}
+		for _, value := range sent {
+			if value == tk.value {
+				out = append(out, "token:"+tk.value)
+			}
+		}
+	}
+	return out
 }
 
 // inheritsConfirmedLocked는 미확인 시도 a의 세션이 요청에 실렸고, 같은 계정이 a보다 먼저 같은 로그인 모양(메서드·경로·본문
@@ -1232,7 +1376,8 @@ func accountAuthOf(labels []string, attempts []*attempt) map[string]string {
 // Seed는 앞 단계(탐색)의 기록 행으로 연속 실패 수와 계정 상태를 잇는다(§5 회차당). 세션 값은 없으므로 뒤 요청 판정에는
 // 쓰지 않는다. 계정 상태는 시도별 마지막 행(처음 나온 순서)으로 정하고, 실패 수는 기록 순서대로 시도의 결과가 바뀐 행마다
 // 다시 센다. 판정기는 결과가 바뀔 때마다 그 행을 바로 남기므로 기록 순서가 실제 실패 수가 바뀐 순서다(앞 시도의 성공이 뒤
-// 시도의 실패보다 늦게 확정돼도 같은 수가 된다, #969 동찬 리뷰 P2).
+// 시도의 실패보다 늦게 확정돼도 같은 수가 된다, #969 동찬 리뷰 P2). 404·405 실패(endpoint_rejected)는 연속 실패에 세지 않고
+// 계정·아이디의 거절 수(MaxEndpointRejections)에 시도마다 한 번 센다.
 func (t *Tracker) Seed(rows []Row) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1242,14 +1387,24 @@ func (t *Tracker) Seed(rows []Row) {
 		t.attempts = append(t.attempts, a)
 	}
 	last := map[string]string{}
+	rejected := map[string]bool{}
 	for _, r := range rows {
-		if r.Schema != Schema || r.AttemptRef == "" || last[r.AttemptRef] == r.Outcome {
+		if r.Schema != Schema || r.AttemptRef == "" {
+			continue
+		}
+		if r.EndpointRejected && r.Transport == TransportSent && !rejected[r.AttemptRef] {
+			rejected[r.AttemptRef] = true
+			t.rejections[rejectionKey(r.AccountLabel != "" && r.PasswordRegistered, r.AccountLabel, r.Identifier)]++
+		}
+		if last[r.AttemptRef] == r.Outcome {
 			continue
 		}
 		last[r.AttemptRef] = r.Outcome
 		switch r.Outcome {
 		case OutcomeFailed:
-			t.failures[r.Identifier]++
+			if !r.EndpointRejected {
+				t.failures[r.Identifier]++
+			}
 		case OutcomeSucceeded:
 			t.failures[r.Identifier] = 0
 		}

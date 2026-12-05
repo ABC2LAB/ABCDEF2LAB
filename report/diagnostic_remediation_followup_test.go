@@ -15,12 +15,18 @@ func TestDiagnosticRemediationFollowupKeepsOriginalAndRecentAttemptSeparate(t *t
 		prepared.RemediationFollowups[0].Outcome != "" {
 		t.Fatalf("original and current result mixed: %v", err)
 	}
+	// v1 범위 안내(팀 결정 6B): 읽기 기반·기능 비교 확정은 아직 자동 재현하지 않는다고 HTML·DOCX 둘 다 적는다
+	const v1Notice = "v1은 표식 기반 확정만 자동 재현합니다."
 	html, err := DiagnosticHTML(in)
-	if err != nil || !strings.Contains(string(html), "execution_interrupted") || !strings.Contains(string(html), "product-verdict-77") {
+	if err != nil || !strings.Contains(string(html), "execution_interrupted") || !strings.Contains(string(html), "product-verdict-77") ||
+		!strings.Contains(string(html), v1Notice) {
 		t.Fatalf("HTML followup missing: %v", err)
 	}
 	docx, err := DiagnosticDOCX(in)
-	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), "execution_interrupted") {
+	if err != nil {
 		t.Fatalf("DOCX followup missing: %v", err)
+	}
+	if doc := string(readWord(t, docx)["word/document.xml"]); !strings.Contains(doc, "execution_interrupted") || !strings.Contains(doc, v1Notice) {
+		t.Fatal("DOCX followup missing")
 	}
 }
