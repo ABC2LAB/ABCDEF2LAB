@@ -59,7 +59,7 @@ func TestPostgresSelectionRecoveryAndAtomicRevision(t *testing.T) {
 	}
 	stale := clone(saved)
 	stale.Snapshot.Revision = saved.Snapshot.Revision
-	if err = store.Save(context.Background(), saved.Snapshot.Revision-1, stale); !errors.Is(err, ErrConflict) {
+	if err = store.Save(context.Background(), saved.Snapshot.Revision-1, stale, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale update accepted", err)
 	}
 	var revisions int
