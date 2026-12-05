@@ -466,3 +466,16 @@ func TestRemediationFollowupIncompleteResults(t *testing.T) {
 		}
 	}
 }
+
+func TestRemediationFollowupNegativeIsNotFixEvidence(t *testing.T) {
+	job := &diagnosisprep.Job{TaskID: "22", State: diagnosisprep.Completed, Started: true, ResultReady: true}
+	data := report.DiagnosticReport{Entries: []report.DiagnosticEntry{{ID: "candidate-1", Kind: "candidate", Outcome: "negative"}}}
+	run := followupObservations(job, data, followupScope{State: "review_required"})
+	if len(run.Findings) != 0 {
+		t.Fatalf("정상 허용을 조치 확인 근거로 보임: %+v", run.Findings)
+	}
+	page := followupDraft{Scope: followupScope{State: "review_required"}, Current: run}
+	if got := page.unreviewedReason(); got != "insufficient_evidence" {
+		t.Fatalf("재관찰 없이 조치 확인됨: %s", got)
+	}
+}

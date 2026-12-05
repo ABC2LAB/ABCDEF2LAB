@@ -251,6 +251,11 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 				return errCandidateVerificationHistory
 			}
 		}
+		if row.Method == AccessReviewMethod {
+			if err := projectAccessReview(ctx, tx, row.ID, row.Latest.State, verdict, row.Latest.Reason, assessment, entry, latest); err != nil {
+				return errCandidateVerificationHistory
+			}
+		}
 		entry.LatestVerification = latest
 	}
 	return nil

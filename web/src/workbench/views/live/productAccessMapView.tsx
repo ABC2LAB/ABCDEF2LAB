@@ -54,16 +54,16 @@ const TALLY_STYLE: Record<ProductMapTally, CSSProperties> = {
   na: STATE_STYLE.na,
 };
 
-const wrapStyle: CSSProperties = { overflowX: "auto", marginTop: 10 };
-const tableStyle: CSSProperties = { borderCollapse: "collapse", width: "100%", fontSize: 13 };
-const thCol: CSSProperties = {
+export const wrapStyle: CSSProperties = { overflowX: "auto", marginTop: 10 };
+export const tableStyle: CSSProperties = { borderCollapse: "collapse", width: "100%", fontSize: 13 };
+export const thCol: CSSProperties = {
   textAlign: "center",
   padding: "6px 10px",
   borderBottom: "2px solid var(--rule-2)",
   color: "var(--ink-2)",
   fontWeight: 600,
 };
-const thRow: CSSProperties = {
+export const thRow: CSSProperties = {
   textAlign: "left",
   padding: "6px 10px",
   borderBottom: "1px solid var(--rule)",
@@ -71,7 +71,11 @@ const thRow: CSSProperties = {
   color: "var(--ink)",
   fontWeight: 600,
 };
-const tdStyle: CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--rule)", textAlign: "center" };
+export const tdStyle: CSSProperties = {
+  padding: "4px 6px",
+  borderBottom: "1px solid var(--rule)",
+  textAlign: "center",
+};
 const cellBase: CSSProperties = {
   display: "inline-flex",
   flexDirection: "column",

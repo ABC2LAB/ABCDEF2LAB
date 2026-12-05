@@ -13,12 +13,15 @@ import {
   type ProductTargetRef,
   parseLoginMethod,
   registerAccount,
+  setAccountRole,
 } from "../live/accounts";
 
 const api = vi.mocked(apiFetch);
 afterEach(() => api.mockReset());
 
 const target: ProductTargetRef = { id: "t1", origin: "https://a.example", state: "approved" };
+
+const NO_ROLE = { role: null, roleReconfirmRequired: false, previousRole: null };
 
 describe("getProductTargets", () => {
   it("id·origin 있는 대상만 받고 형식 깨진 건 버린다", async () => {
@@ -81,6 +84,7 @@ describe("getAccounts (실 GET · 매핑)", () => {
           credentialConfigured: false,
           registeredAt: Date.parse("2026-11-09T01:02:03.5Z"),
           loginMethod: null,
+          ...NO_ROLE,
         },
         {
           ref: "peer",
@@ -88,6 +92,7 @@ describe("getAccounts (실 GET · 매핑)", () => {
           credentialConfigured: false,
           registeredAt: null,
           loginMethod: null,
+          ...NO_ROLE,
         },
         // 자격 등록 여부는 credential_configured 칸으로만 나른다(값 없음). 분류가 real 이어도 같다
         {
@@ -96,8 +101,16 @@ describe("getAccounts (실 GET · 매핑)", () => {
           credentialConfigured: true,
           registeredAt: null,
           loginMethod: null,
+          ...NO_ROLE,
         },
-        { ref: "odd", origin: "https://a.example", credentialConfigured: false, registeredAt: null, loginMethod: null },
+        {
+          ref: "odd",
+          origin: "https://a.example",
+          credentialConfigured: false,
+          registeredAt: null,
+          loginMethod: null,
+          ...NO_ROLE,
+        },
       ],
     });
   });
@@ -346,5 +359,67 @@ describe("login_method 꼬리표", () => {
   it("예전 방법이 지워진 까닭(cleared_reason)을 설명에 싣는다", () => {
     expect(badge({ state: "none", cleared_reason: "target_reapproved" })?.title).toContain("대상을 다시 승인해서");
     expect(badge({ state: "none", cleared_reason: "credential_changed" })?.title).toContain("자격을 다시 넣어서");
+  });
+});
+
+// 계정 역할 진술(계약 multi-account-authorization §2 · §2-1): 서버가 준 member · admin 만 받고, 재확인 필요는 진술이 없고 이전 값이
+// 있을 때만 받는다. 짝이 어긋나면 역할을 모르는 것으로 둔다(화면이 잘못된 역할을 보이지 않게).
+describe("계정 역할", () => {
+  it("getAccounts: 역할 · 재확인 필요 칸을 짝이 맞을 때만 읽는다", async () => {
+    api.mockResolvedValueOnce({
+      accounts: [
+        {
+          label: "a1",
+          credential_configured: true,
+          role: "member",
+          role_stated_by: "ARTEX",
+          role_stated_at: "2026-12-01T00:00:00Z",
+        },
+        { label: "a2", credential_configured: true, role_reconfirm_required: true, previous_role: "admin" },
+        { label: "a3", credential_configured: true, role: "root" },
+        {
+          label: "a4",
+          credential_configured: true,
+          role: "member",
+          role_reconfirm_required: true,
+          previous_role: "admin",
+        },
+        { label: "a5", credential_configured: true, role_reconfirm_required: true },
+      ],
+    });
+    const roles = (await getAccounts(target)).accounts.map((a) => [
+      a.ref,
+      a.role,
+      a.roleReconfirmRequired,
+      a.previousRole,
+    ]);
+    expect(roles).toEqual([
+      ["a1", "member", false, null],
+      ["a2", null, true, "admin"],
+      ["a3", null, false, null],
+      ["a4", null, false, null],
+      ["a5", null, false, null],
+    ]);
+  });
+
+  it("setAccountRole: PUT 은 역할 하나만, null 은 본문 없는 DELETE, 응답 역할이 같을 때만 참", async () => {
+    api.mockResolvedValueOnce({ account: { label: "a1", role: "admin" } });
+    expect(await setAccountRole("t1", "a1", "admin")).toBe(true);
+    expect(api).toHaveBeenCalledWith(
+      "/api/product/targets/t1/accounts/a1/role",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ role: "admin" }) }),
+    );
+    api.mockResolvedValueOnce({ account: { label: "a1", role: "member" } });
+    expect(await setAccountRole("t1", "a1", "admin")).toBe(false);
+    api.mockResolvedValueOnce({ account: { label: "a1" } });
+    expect(await setAccountRole("t1", "a1", null)).toBe(true);
+    expect(api.mock.calls[2][1]).toMatchObject({ method: "DELETE" });
+    expect(api.mock.calls[2][1]).not.toHaveProperty("body");
+    api.mockResolvedValueOnce({ account: { label: "a1", role_reconfirm_required: true, previous_role: "admin" } });
+    expect(await setAccountRole("t1", "a1", null)).toBe(false);
+    api.mockClear();
+    await expect(setAccountRole("t1", "Bad Label", "member")).rejects.toThrow("invalid_account_label");
+    await expect(setAccountRole("t1", "a1", "root" as never)).rejects.toThrow("invalid_account_role");
+    expect(api).not.toHaveBeenCalled();
   });
 });

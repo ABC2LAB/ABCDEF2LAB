@@ -66,7 +66,7 @@ func candidateVerificationCancelHTTP(w http.ResponseWriter, r *http.Request, poo
 FROM diagnostic_candidate_verification_requests q
 LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
 JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
-WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method IN ('active/v1','llm/v1') FOR UPDATE OF q`, requestID, route.task, route.candidate).
+WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method IN ('active/v1','llm/v1','e3/v1') FOR UPDATE OF q`, requestID, route.task, route.candidate).
 		Scan(&requester, &method, &digest, &step, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		candidateVerificationError(w, 404, "verification_not_found")
@@ -74,6 +74,10 @@ WHERE q.id=$1 AND q.task_id=$2 AND q.candidate_id=$3 AND q.method IN ('active/v1
 	}
 	if err != nil || requester != owner {
 		candidateVerificationError(w, 403, "verification_scope_denied")
+		return
+	}
+	if method == AccessReviewMethod {
+		cancelAccessReview(ctx, w, tx, endpoint, owner, requestID, digest, input.PlanDigest, step, state)
 		return
 	}
 	if method == "llm/v1" {

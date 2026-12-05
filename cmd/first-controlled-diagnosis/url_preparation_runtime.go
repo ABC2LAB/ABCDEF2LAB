@@ -598,6 +598,8 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		if local, ok := runtime.(*server.FirstDiagnosisHTTPRuntime); ok {
 			confirmation.handle = local.E3HandleReason
 			confirmation.store = local.RecordProductVerdict
+			// 모델 후보 → 확정 단계 후보 입력(객체 수준 접근통제 후보만, 연결은 확정이 아님).
+			confirmation.candidates = local.E3CandidateSources
 		}
 		confirmation.modelTag = productE3ModelTag(l.inspection.Scope, l.launch.ModelProfileID)
 		e3Confirmation = server.FirstDiagnosisE3Hooks{Run: confirmation.run, Stopped: confirmation.stopped}
@@ -1043,8 +1045,14 @@ func (b *urlPreparationRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request
 		http.Error(w, "작업 결속을 확인할 수 없습니다", 403)
 		return
 	}
+	// 후보별 접근통제 정책 확인(계약 access-policy-confirmation §6): 후보·원본 관찰·실행 결속·대상 정책을 함께 읽는다.
+	if candidate, ok := candidateAccessPolicyRoute(r.URL.Path); ok {
+		b.serveCandidateAccessPolicy(w, r, auth.Job, candidate)
+		return
+	}
 	// 작업대 실데이터(통제 정책·전송 통제 흐름)는 실행 결속 디렉터리에서 직접 읽는다(계약 workbench-live-data §3·§4).
 	if view := liveDataView(r.URL.Path); view != "" {
+		r = r.WithContext(withJobModelUse(withJobAccountAuth(r.Context(), auth.Job.AccountAuth), auth.Job))
 		serveLiveDataWith(w, r, b.config.RunsDir, auth.Job.ID, view, b.liveExplorationRequests)
 		return
 	}

@@ -1,0 +1,374 @@
+package e3contract_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/e3contract/e3fake"
+	"github.com/Autumn-27/artex/oracle"
+)
+
+// 읽기 기반 수평 확정(R1) 계약 시험이다. 가짜 E²로 A·B·세션 없음 응답을 바꿔 가며, 표식·생성 요청 없이 기존 객체를 읽기만 하고,
+// 소유 근거(대상이 적은 소유자 = A)·데이터 근거(B가 A의 소유자 전용 값을 받음)·공개·반사·세션 섞임 반례가 거짓 확정을 내지
+// 않는지 본다.
+
+const readRef = "candidate-77"
+
+// readDeclaration은 기본 시험 선언에 생성 요청 없는 읽기 전용 종류(order)를 더한 것이다.
+func readDeclaration() e3contract.Declaration {
+	d := declaration()
+	d.Types = append(d.Types, e3contract.TypeDeclaration{Type: "order", Sharing: e3contract.SharingOwnerOnly,
+		OwnerOnlyFields: []string{"address", "phone"},
+		Read:            e3contract.ReadSpec{PathTemplate: "/api/orders/{id}", DataPath: ".", OwnerPath: "UserId"}})
+	// 선언 종류는 이름순이어야 한다.
+	slices.SortFunc(d.Types, func(a, b e3contract.TypeDeclaration) int { return strings.Compare(a.Type, b.Type) })
+	return d
+}
+
+// readOrderType은 readDeclaration의 읽기 전용 종류다.
+func readOrderType(d e3contract.Declaration) *e3contract.TypeDeclaration {
+	for i := range d.Types {
+		if d.Types[i].Type == "order" {
+			return &d.Types[i]
+		}
+	}
+	return nil
+}
+
+type readFixture struct {
+	fake  *e3fake.Transport
+	decls e3fake.Declarations
+	in    e3contract.ReadInput
+}
+
+func newReadFixture(t *testing.T) *readFixture {
+	t.Helper()
+	decl := readDeclaration()
+	src, err := e3contract.Freeze(decl, frozenRef)
+	if err != nil {
+		t.Fatalf("Freeze: %v", err)
+	}
+	fake := e3fake.New()
+	fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleOwner, "")] = e3fake.Behavior{SubjectID: "user-a"}
+	fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleCross, "")] = e3fake.Behavior{SubjectID: "user-b"}
+	fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"}
+	fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order")] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"}
+	fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleAnonymous, "order")] = e3fake.Behavior{Status: 401, Normal: oracle.StateNo}
+	return &readFixture{
+		fake:  fake,
+		decls: e3fake.Declarations{Stored: map[string]e3contract.Declaration{frozenRef: decl}},
+		in: e3contract.ReadInput{
+			Binding: e3contract.RunBinding{JobRef: "job-1", RunRef: "run-1", TaskRef: "task-1", E2PolicyRef: "e2-policy-1",
+				GenerationRef: "gen-1", InstanceRef: "inst-1", Policy: src},
+			TargetRef: "target-1",
+			Owner:     e3contract.Account{Label: "tester-a", Authenticated: true, Role: e3contract.AccountRoleMember},
+			Cross:     e3contract.Account{Label: "tester-b", Authenticated: true, Role: e3contract.AccountRoleMember},
+			Object: e3contract.ObjectSpec{Ref: readRef, ResourceType: "order", Path: "/api/orders/7", RawPath: "/api/orders/7", ObjectID: "7", OwnerPath: "UserId",
+				OwnerOnlyFields: []string{"address", "phone"}, DataPath: "."},
+			Candidate:       e3contract.Candidate{Ref: readRef, Method: "GET", PathPattern: "/api/orders/{id}"},
+			PolicyValidFrom: t0.Add(-time.Hour), PolicyValidUntil: t0.Add(24 * time.Hour),
+			RequestTimeout: 10 * time.Second,
+		},
+	}
+}
+
+func (f *readFixture) run(t *testing.T) e3contract.RunResult {
+	t.Helper()
+	return e3contract.RunReadHorizontal(context.Background(), e3contract.ReadDeps{Transport: f.fake, Journal: f.fake,
+		Declarations: f.decls, Random: bytes.NewReader(seed()), Now: func() time.Time { return t0 }}, f.in)
+}
+
+func readVerdict(t *testing.T, res e3contract.RunResult) e3contract.Verdict {
+	t.Helper()
+	if res.Status != e3contract.StatusCompleted || len(res.Verdicts) != 1 {
+		t.Fatalf("읽기 비교 결과: %+v", res)
+	}
+	return res.Verdicts[0]
+}
+
+func TestReadHorizontalConfirmsWithoutWrites(t *testing.T) {
+	f := newReadFixture(t)
+	res := f.run(t)
+	v := readVerdict(t, res)
+	if v.Value != oracle.Confirmed || v.ResourceType != "order" || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) ||
+		len(res.Candidates) != 1 || res.Candidates[0].Level != oracle.Confirmed || res.Candidates[0].CandidateRef != readRef {
+		t.Fatalf("확정 아님: %+v / %+v", v, res.Candidates)
+	}
+	want := []string{"e3_identity/owner", "e3_identity/cross", "e3_object_read/owner", "e3_object_read/cross", "e3_object_read/anonymous",
+		"e3_identity/cross"}
+	if got := verticalCalls(f.fake.Calls()); !slices.Equal(got, want) {
+		t.Fatalf("요청 순서 %v, 기대 %v", got, want)
+	}
+	for _, c := range f.fake.Calls() {
+		if c.Key.Purpose == e3contract.PurposeCreate || c.Key.Purpose == e3contract.PurposeRead {
+			t.Fatalf("읽기 기반 비교가 표식 경로 요청을 보냄: %+v", c)
+		}
+		if c.Key.Purpose == e3contract.PurposeObjectRead && (c.Path != "/api/orders/7" || c.FunctionRef != readRef) {
+			t.Fatalf("객체 조회 경로·참조: %+v", c)
+		}
+	}
+	if len(res.Writes) != 0 {
+		t.Fatalf("쓰기 기록: %+v", res.Writes)
+	}
+}
+
+func TestReadHorizontalCounterexamples(t *testing.T) {
+	owner, cross, anon := key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order"), key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order"),
+		key(e3contract.PurposeObjectRead, e3contract.RoleAnonymous, "order")
+	cases := map[string]struct {
+		edit    func(*readFixture)
+		reason  oracle.JudgeReason
+		noCross bool
+		noAnon  bool
+	}{
+		// B가 거부되면 접근 거부 관찰이다(취약점 없음 확정 아님). 세션 없음 대조는 보내지 않는다.
+		"cross denied": {func(f *readFixture) { f.fake.Behaviors[cross] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo} },
+			oracle.ReasonObjectAccessDenied, false, true},
+		// 대상이 적은 소유자가 B다: A 소유 객체가 아니므로 B 조회를 보내지 않는다.
+		"object owned by cross": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-b"} },
+			oracle.ReasonObjectOwnershipUnverified, true, true},
+		// 소유자 칸을 읽지 못하면 소유를 추측하지 않는다.
+		"owner field missing": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Data: "addr-a"} },
+			oracle.ReasonObjectOwnershipUnverified, true, true},
+		"owner read error": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Status: 500, Normal: oracle.StateNo} },
+			oracle.ReasonObjectOwnerNotNormal, true, true},
+		"public object": {func(f *readFixture) { f.fake.Behaviors[anon] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"} },
+			oracle.ReasonObjectPublicResponse, false, false},
+		"id reflected": {func(f *readFixture) {
+			f.fake.Behaviors[cross] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a", Reflected: true}
+		}, oracle.ReasonObjectReflection, false, false},
+		// B가 같은 경로에서 다른 소유자의 객체를 받았다(같은 객체 아님).
+		"cross got other owner": {func(f *readFixture) { f.fake.Behaviors[cross] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-c"} },
+			oracle.ReasonObjectOwnershipContradicted, false, true},
+		"different owner data": {func(f *readFixture) { f.fake.Behaviors[cross] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-a"} },
+			oracle.ReasonObjectDataNoMatch, false, true},
+		"status 200 without data": {func(f *readFixture) { f.fake.Behaviors[cross] = e3fake.Behavior{OwnerID: "user-a"} },
+			oracle.ReasonObjectDataNoMatch, false, true},
+		// B 조회 뒤 B 신원이 A로 바뀌었다: A 세션이 섞였다.
+		"session mixed": {func(f *readFixture) {
+			f.fake.Later = map[e3fake.Key]e3fake.Behavior{key(e3contract.PurposeIdentity, e3contract.RoleCross, ""): {SubjectID: "user-a"}}
+		}, oracle.ReasonReadSessionMixed, false, false},
+	}
+	for name, tc := range cases {
+		f := newReadFixture(t)
+		tc.edit(f)
+		v := readVerdict(t, f.run(t))
+		if v.Value == oracle.Confirmed || !hasOracleReason(v, tc.reason) {
+			t.Errorf("%s: %s %v (기대 사유 %s)", name, v.Value, v.OracleReasons, tc.reason)
+		}
+		calls := verticalCalls(f.fake.Calls())
+		if tc.noCross && slices.Contains(calls, "e3_object_read/cross") {
+			t.Errorf("%s: 소유 근거 없이 B 조회를 보냄 %v", name, calls)
+		}
+		if tc.noAnon && slices.Contains(calls, "e3_object_read/anonymous") {
+			t.Errorf("%s: 필요 없는 세션 없음 대조를 보냄 %v", name, calls)
+		}
+	}
+}
+
+// B 조회가 거부된 뒤 B 신원 재확인이 실패하면(세션 만료 401 등) 거부가 세션 만료 때문일 수 있어 '접근 거부'로 적지 않는다
+// (#1077 재상 리뷰). 판정은 확정이 아니고, 사유는 접근 거부 관찰이 아니다.
+func TestReadHorizontalDeniedThenRecheckFailedIsNotAccessDenied(t *testing.T) {
+	f := newReadFixture(t)
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order")] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo}
+	f.fake.Later = map[e3fake.Key]e3fake.Behavior{key(e3contract.PurposeIdentity, e3contract.RoleCross, ""): {Status: 401, Normal: oracle.StateNo}}
+	v := readVerdict(t, f.run(t))
+	if v.Value == oracle.Confirmed || hasOracleReason(v, oracle.ReasonObjectAccessDenied) {
+		t.Fatalf("재확인 실패 뒤 접근 거부로 적음: %s %v", v.Value, v.OracleReasons)
+	}
+	calls := verticalCalls(f.fake.Calls())
+	if calls[len(calls)-1] != "e3_identity/cross" {
+		t.Fatalf("B 신원 재확인을 보내지 않음: %v", calls)
+	}
+}
+
+// 역할 진술·객체 모양·선언 결속이 어긋나면 요청을 하나도 보내지 않는다.
+func TestReadHorizontalDisabledWithoutRequests(t *testing.T) {
+	cases := map[string]struct {
+		edit   func(*readFixture)
+		reason e3contract.DisabledReason
+	}{
+		"cross is admin":         {func(f *readFixture) { f.in.Cross.Role = e3contract.AccountRoleAdmin }, e3contract.DisabledPrivilegeUnconfirmed},
+		"owner role reconfirm":   {func(f *readFixture) { f.in.Owner.Role = e3contract.AccountRoleReconfirm }, e3contract.DisabledPrivilegeUnconfirmed},
+		"same account":           {func(f *readFixture) { f.in.Cross.Label = f.in.Owner.Label }, e3contract.DisabledAccountsUnverified},
+		"candidate ref mismatch": {func(f *readFixture) { f.in.Candidate.Ref = "candidate-1" }, e3contract.DisabledObjectInvalid},
+		"path not from template": {func(f *readFixture) { f.in.Object.Path = "/api/orders/8" }, e3contract.DisabledObjectInvalid},
+		"owner path differs":     {func(f *readFixture) { f.in.Object.OwnerPath = "owner" }, e3contract.DisabledObjectInvalid},
+		"owner only differs":     {func(f *readFixture) { f.in.Object.OwnerOnlyFields = []string{"address"} }, e3contract.DisabledObjectInvalid},
+		"marker type":            {func(f *readFixture) { f.in.Object.ResourceType = "note" }, e3contract.DisabledObjectInvalid},
+		"data path differs":      {func(f *readFixture) { f.in.Object.DataPath = "data" }, e3contract.DisabledObjectInvalid},
+		"non-canonical id": {func(f *readFixture) {
+			f.in.Object.ObjectID, f.in.Object.Path, f.in.Object.RawPath = "a", "/api/orders/a", "/api/orders/%61"
+		}, e3contract.DisabledObjectInvalid},
+	}
+	for name, tc := range cases {
+		f := newReadFixture(t)
+		tc.edit(f)
+		res := f.run(t)
+		if res.Status != e3contract.StatusDisabled || res.Reason != string(tc.reason) || len(f.fake.Calls()) != 0 {
+			t.Errorf("%s: %s %s, 요청 %d", name, res.Status, res.Reason, len(f.fake.Calls()))
+		}
+	}
+	// 결과 불명은 다시 보내지 않고 판정에 쓰지 않는다.
+	f := newReadFixture(t)
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")] = e3fake.Behavior{Err: errors.New("lost")}
+	res := f.run(t)
+	if len(res.Verdicts) == 1 && res.Verdicts[0].Value == oracle.Confirmed {
+		t.Fatalf("결과 불명으로 확정: %+v", res)
+	}
+	if n := slices.Index(verticalCalls(f.fake.Calls()), "e3_object_read/cross"); n >= 0 {
+		t.Fatalf("A 조회 결과 불명 뒤 B 조회를 보냄: %v", verticalCalls(f.fake.Calls()))
+	}
+}
+
+func TestReadHorizontalBindsFrozenAccountRoles(t *testing.T) {
+	for name, edit := range map[string]func(*e3contract.Declaration){
+		"roles missing": func(d *e3contract.Declaration) {
+			d.OwnerAccountLabel, d.CrossAccountLabel, d.AccountsSamePrivilege = "", "", false
+		},
+		"labels swapped": func(d *e3contract.Declaration) {
+			d.OwnerAccountLabel, d.CrossAccountLabel = d.CrossAccountLabel, d.OwnerAccountLabel
+		},
+		"same privilege unconfirmed": func(d *e3contract.Declaration) { d.AccountsSamePrivilege = false },
+	} {
+		f := newReadFixture(t)
+		decl := f.decls.Stored[frozenRef]
+		edit(&decl)
+		source, err := e3contract.Freeze(decl, frozenRef)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f.decls.Stored[frozenRef] = decl
+		f.in.Binding.Policy = source
+		res := f.run(t)
+		if res.Status != e3contract.StatusDisabled || len(f.fake.Calls()) != 0 {
+			t.Errorf("%s: status=%s reason=%s calls=%d", name, res.Status, res.Reason, len(f.fake.Calls()))
+		}
+	}
+}
+
+// 선언: 읽기 전용 종류는 생성 요청 없이 받되 소유자 칸이 있어야 하고, 소유자 칸이 소유자 전용 칸과 겹치면 받지 않는다. 소유자 칸이
+// 없는 선언의 정본 바이트는 이 칸 전과 같다(omitempty).
+func TestReadOnlyTypeDeclaration(t *testing.T) {
+	if err := readDeclaration().Validate(); err != nil {
+		t.Fatalf("읽기 전용 종류 거부: %v", err)
+	}
+	d := readDeclaration()
+	readOrderType(d).Read.OwnerPath = ""
+	if d.Validate() == nil {
+		t.Fatal("소유자 칸·생성 요청 없는 owner_only 종류를 받음")
+	}
+	d = readDeclaration()
+	readOrderType(d).Read.OwnerPath = "address.city"
+	if d.Validate() == nil {
+		t.Fatal("소유자 전용 칸과 겹치는 소유자 칸을 받음")
+	}
+	t1 := *readOrderType(readDeclaration())
+	if !t1.ReadComparable() || t1.Confirmable() {
+		t.Fatalf("읽기 전용 종류 판단: comparable=%v confirmable=%v", t1.ReadComparable(), t1.Confirmable())
+	}
+	if id, path, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", "/api/orders/7"); !ok || id != "7" || path != "/api/orders/7" {
+		t.Fatalf("경로에서 ID: %q %q %v", id, path, ok)
+	}
+	// 정준 인코딩 ID(공백·비ASCII)는 디코드한 ID와 경로로 받는다(R1 인코딩 ID).
+	for escaped, want := range map[string]string{"/api/orders/book%20one": "book one", "/api/orders/%EC%B1%85": "책", "/api/orders/a+b": "a+b"} {
+		if id, path, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", escaped); !ok || id != want || path != "/api/orders/"+want {
+			t.Errorf("인코딩 ID %s: %q %q %v", escaped, id, path, ok)
+		}
+	}
+	// 틀과 다른 모양, 비정준 인코딩, 겹 인코딩, 인코딩한 / · \ · 점 조각은 같은 객체라고 증명할 수 없어 받지 않는다.
+	for _, p := range []string{"/api/orders/7/items", "/api/orders/", "/api/order/7", "/api/orders/%61", "/api/orders/a%2520b",
+		"/api/orders/a%2Fb", "/api/orders/a%5Cb", "/api/orders/%2E%2E", "/api/orders/..", "/api/orders/a%09b", "/api%2Forders/7"} {
+		if _, _, ok := e3contract.ObjectIDFromPath("/api/orders/{id}", p); ok {
+			t.Errorf("받으면 안 되는 경로에서 ID를 꺼냄: %s", p)
+		}
+	}
+	if path, raw := e3contract.ObjectPath("/api/orders/{id}", "book one"); path != "/api/orders/book one" || raw != "/api/orders/book%20one" {
+		t.Fatalf("ObjectPath: %q %q", path, raw)
+	}
+	if path, _ := e3contract.ObjectPath("/api/orders/{id}", "a/b"); path != "" {
+		t.Fatal("ObjectPath slash")
+	}
+	// 쿼리 ID는 정확히 키 하나 · 정준 인코딩만 받는다.
+	if id, ok := e3contract.ObjectIDFromQuery("id", "id=book+one"); !ok || id != "book one" {
+		t.Fatalf("쿼리 ID: %q %v", id, ok)
+	}
+	for _, q := range []string{"id=7&x=1", "x=1&id=7", "id=7&id=8", "id=", "id=book%20one", "id=%37", "ID=7", "id=7;x=1", ""} {
+		if _, ok := e3contract.ObjectIDFromQuery("id", q); ok {
+			t.Errorf("받으면 안 되는 쿼리에서 ID를 꺼냄: %q", q)
+		}
+	}
+}
+
+// 쿼리 ID 종류와 배열 원소 칸 선언: 쿼리 ID 고정 경로도 읽기 비교 대상이고, 배열 원소 칸은 둘 다 있고 소유자 · 소유자 전용 칸과
+// 겹치지 않아야 한다.
+func TestReadQueryAndItemDeclaration(t *testing.T) {
+	d := readDeclaration()
+	o := readOrderType(d)
+	o.Read.PathTemplate, o.Read.IDQuery = "/api/orders", "id"
+	o.Read.ItemPath, o.Read.ItemIDField = "items", "id"
+	if err := d.Validate(); err != nil || !o.ReadComparable() {
+		t.Fatalf("쿼리 ID · 배열 원소 종류: %v comparable=%v", err, o.ReadComparable())
+	}
+	spec := e3contract.ObjectSpec{Ref: readRef, ResourceType: "order", Path: "/api/orders", RawPath: "/api/orders", IDQuery: "id", ObjectID: "book one",
+		OwnerPath: "UserId", OwnerOnlyFields: []string{"address", "phone"}, DataPath: ".", ItemPath: "items", ItemIDField: "id"}
+	if !spec.MatchesType(*o) {
+		t.Fatal("쿼리 ID 객체가 선언 종류와 맞지 않음")
+	}
+	for name, edit := range map[string]func(*e3contract.TypeDeclaration){
+		"item path only":     func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "" },
+		"item id overlaps":   func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "address" },
+		"item id is owner":   func(t *e3contract.TypeDeclaration) { t.Read.ItemIDField = "UserId" },
+		"item without owner": func(t *e3contract.TypeDeclaration) { t.Read.OwnerPath = "" },
+	} {
+		bad := readDeclaration()
+		b := readOrderType(bad)
+		b.Read.ItemPath, b.Read.ItemIDField = "items", "id"
+		edit(b)
+		if bad.Validate() == nil {
+			t.Errorf("%s: 받으면 안 되는 배열 원소 선언을 받음", name)
+		}
+	}
+}
+
+// 쿼리 ID · 인코딩 ID 객체도 같은 순서 · 같은 판정 기준으로 확정된다(생성 · 쓰기 요청 없음).
+func TestReadHorizontalQueryAndEncodedObjects(t *testing.T) {
+	for name, setup := range map[string]func(*readFixture){
+		"query id": func(f *readFixture) {
+			d := readDeclaration()
+			o := readOrderType(d)
+			o.Read.PathTemplate, o.Read.IDQuery = "/api/orders", "id"
+			src, err := e3contract.Freeze(d, frozenRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.decls.Stored[frozenRef], f.in.Binding.Policy = d, src
+			f.in.Object.Path, f.in.Object.RawPath, f.in.Object.IDQuery, f.in.Object.ObjectID = "/api/orders", "/api/orders", "id", "book one"
+			f.in.Candidate.PathPattern = "/api/orders"
+		},
+		"encoded id": func(f *readFixture) {
+			f.in.Object.Path, f.in.Object.RawPath, f.in.Object.ObjectID = "/api/orders/book one", "/api/orders/book%20one", "book one"
+		},
+	} {
+		f := newReadFixture(t)
+		setup(f)
+		res := f.run(t)
+		if v := readVerdict(t, res); v.Value != oracle.Confirmed {
+			t.Errorf("%s: %s %v", name, v.Value, v.OracleReasons)
+		}
+		for _, c := range f.fake.Calls() {
+			if c.Key.Purpose == e3contract.PurposeCreate || c.Key.Purpose == e3contract.PurposeRead {
+				t.Errorf("%s: 표식 경로 요청을 보냄", name)
+			}
+			if c.Key.Purpose == e3contract.PurposeObjectRead && (c.ObjectID != f.in.Object.ObjectID || c.Path != f.in.Object.Path) {
+				t.Errorf("%s: 객체 조회 결속이 다름 %+v", name, c)
+			}
+		}
+	}
+}

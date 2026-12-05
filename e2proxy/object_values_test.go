@@ -219,6 +219,46 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	}
 }
 
+// 자격을 해석할 수 없는 요청에서 먼저 본 값은 뒤 계정의 첫 출처로 바꾸지 않는다.
+func TestURLValueAccountRefsUnknownCredentialFirstSource(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ticket":"tk-7002"}`)
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 4)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.ResolveSentAccount = func(h http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[h.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(path, account string, unknown bool) HTTPObservation {
+		t.Helper()
+		req := coreRequest(t, http.MethodGet, target.URL+path)
+		req.Header.Set("Authorization", "Bearer "+account)
+		if unknown {
+			req.Header.Set("X-Account-Hint", "unresolved")
+		}
+		resp, receipt, err := call.Do(context.Background(), req)
+		if err != nil || resp == nil || receipt.Reason != Complete {
+			t.Fatalf("요청 %s: receipt=%+v err=%v", path, receipt, err)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return observations[len(observations)-1]
+	}
+	first := send("/allowed/notice", "synthetic-a", true)
+	if first.RequestAuthContext != "unknown" || first.RequestAccountRef != "" {
+		t.Fatalf("해석 불가 자격을 귀속함: %+v", first)
+	}
+	send("/allowed/notice", "synthetic-b", false)
+	last := send("/allowed/report?ticket=tk-7002", "synthetic-a", false)
+	if last.RequestAccountRef != refA || len(last.URLValueAccountRefs) != 0 {
+		t.Fatalf("나중에 본 B를 첫 출처로 기록함: %+v", last)
+	}
+}
+
 // NodeGoat 모양(12/4 마지막 체인): 세션 없는 /tutorial 안내문 글자에 시드 ID(한 자리 숫자)가 먼저 나와, 계정 페이지 링크·폼의
 // ID가 처음 출처 규칙(세션 없는 트래픽이 처음이면 근거 아님)에 걸려 IDOR 짝이 0이었다. HTML은 링크 속성 URL·폼 값만 보므로 안내문
 // 글자는 출처가 아니고, 계정 페이지 링크(href)·폼(input hidden·option value)의 ID는 A의 것으로 기억된다. 세션 없는 페이지의
