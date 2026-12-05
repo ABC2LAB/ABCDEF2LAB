@@ -265,6 +265,7 @@
 ## 6. 저장과 읽는 쪽
 
 - **탐색 로그인 요약**: 탐색 단계가 끝나면 탐색 단계 행만으로 계정별 결과를 §4 `account_auth` 규칙(6행)으로 정해 회차 상태 디렉터리 `login-summary.json`(0600)에 쓴다. 모양은 `{"format":"abc2lab.login-summary/v1","exploration":{"<라벨>":"authenticated|unconfirmed|login_failed|not_sent|result_unknown|not_attempted"}}`다. 탐색이 대조를 못 세운 비율(`unconfirmed`)을 회차마다 보려는 것이다(사용자 결정 2026-11-26. 그 근거로 2026-12-02 탐색 대조 요청 (가)를 켰다). 화면 API에는 싣지 않는다.
+  - v2(`abc2lab.login-summary/v2`, [다중 계정 계약](multi-account-authorization.md) §3)는 `exploration` 칸을 그대로 두고 계정별 역할·탐색 경계가 센 요청 수·탐색 상태를 더한다. 로그인 성공과 그 계정으로 실제 탐색했는지를 따로 적는다.
 
 - 회차 상태 디렉터리의 보호 파일 `login-attempts.jsonl`(0600, 회차 단위, 덧붙이기)에 둔다. 보관·삭제는 실행 기록과 같다. 서명 저널(E② v3)에는 넣지 않는다. 저널은 지금처럼 요청 단위 감사를 맡고, 이 기록은 `transport_ref`로 저널과 잇는다.
 - **E③ 로그인 재사용**(이동찬)은 `account_label`이 있고 `outcome: succeeded`인 마지막 시도에서 다음을 가져와 같은 방식으로 로그인한다.

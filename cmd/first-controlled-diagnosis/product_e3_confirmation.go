@@ -434,12 +434,19 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		log.Printf("[e3-confirmation] 회차 %s 세대·인스턴스 참조를 읽지 못함", c.jobID)
 	}
 	var share time.Duration
+	// 결속 계정의 운영자 역할 진술(계약 multi-account-authorization §2). 실행 정책에 동결된 값만 쓴다.
+	roles := map[string]string{}
 	// 실행 범위 참조와 확정 몫은 운영자 승인(authority.json)에 결속된 실행 정책에서 읽는다(E② 실행 범위와 같은 값).
 	if binding, err := openRunBinding(c.runsDir, c.jobID); err != nil {
 		log.Printf("[e3-confirmation] 회차 %s 실행 정책을 읽지 못함", c.jobID)
 	} else {
 		in.Binding.RunRef, in.Binding.E2PolicyRef = binding.policy.RunRef, binding.policy.PolicyRef
 		in.AdmittedTypes, share = productE3Admitted(binding.policy.Limits)
+		if binding.policy.Auth != nil {
+			for _, a := range binding.policy.Auth.Accounts {
+				roles[a.Label] = c.currentBoundRole(a)
+			}
+		}
 		if binding.Close() != nil {
 			log.Printf("[e3-confirmation] 회차 %s 실행 정책 닫기 실패", c.jobID)
 		}
@@ -466,6 +473,8 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 	}
 	c.identityPath = decl.Identity.Path
 	in.Owner, in.Cross = productE3Roles(decl, c.accounts)
+	// 역할 진술이 수평 비교와 어긋나면(관리자가 끼거나 두 진술이 다르면) e3contract.Run이 요청 없이 끈다.
+	in.Owner.Role, in.Cross.Role = roles[in.Owner.Label], roles[in.Cross.Label]
 	// 이 회차 인증 결과가 없어도 배운 방법(이 회차 성공·저장된 방법)이 있는 계정은 확정 단계에 쓴다(모델 로그인 계약 §6-1).
 	if ll := c.learnedLoginState(); ll != nil {
 		// 이 회차 성공 행의 출처는 그 실행의 E② 감사 근거와 대조한다. 실행을 받지 못하면(끝남·연결 없음) 진단 행은 쓰지 않는다.
@@ -477,6 +486,32 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		in.Owner, in.Cross = usableLearnedAccounts(in.Owner, in.Cross, ll.usable)
 	}
 	return in, share
+}
+
+// currentBoundRole은 결속한 계정 역할을 확정 단계 입력 값으로 바꾼다(계약 multi-account-authorization §2-1). 결속 때 이미 재확인
+// 필요였거나, 결속 뒤 운영자가 그 계정의 역할을 진술·변경·철회했으면 이 실행의 역할을 믿을 수 없어 재확인 필요로 낸다(수평
+// 확정이 요청 없이 꺼진다). 역할을 결속한 계정의 지금 상태를 읽지 못해도 같다. 결속 역할보다 더 허용하는 쪽으로는 바꾸지 않는다.
+// 자격 교체·철회는 계정 결속 확인(accountsCurrent)이 실행을 먼저 멈춘다.
+func (c *productE3Confirmation) currentBoundRole(a server.E2HTTPFileAuthAccount) string {
+	if a.RoleReconfirmRequired {
+		return e3contract.AccountRoleReconfirm
+	}
+	if c.registry == nil {
+		if a.Role != "" {
+			return e3contract.AccountRoleReconfirm
+		}
+		return ""
+	}
+	role, revision, reconfirm, ok := c.registry.accountRoleState(c.target.Target.ID, a.Label)
+	switch {
+	case !ok && a.Role == "":
+		// 역할을 결속하지 않은 계정은 역할 진술 전과 같다(선언의 같은 등급 확인을 따른다).
+		return ""
+	case !ok || reconfirm || role != a.Role || a.Role != "" && revision != a.RoleRevision:
+		log.Printf("[e3-confirmation] 회차 %s 계정 %s 역할이 결속 뒤 바뀌어 재확인 필요로 봄", c.jobID, a.Label)
+		return e3contract.AccountRoleReconfirm
+	}
+	return a.Role
 }
 
 // learnedLoginState는 이 회차 학습 로그인 재사용 상태를 한 번 만든다. 실행 정책에 결속 계정이 없으면 nil이다(배울 계정 없음).

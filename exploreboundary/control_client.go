@@ -223,6 +223,25 @@ func (r ControlReader) LoginAttempts(ctx context.Context) ([]loginattempt.Row, u
 	return nil, 0, ErrUnavailable
 }
 
+// AccountCoverage는 세션의 계정별 탐색 범위 집계를 읽는다. 상한(MaxTargetAccounts 수준의 계정 + 익명)을 넘는 응답은 받지 않는다.
+func (r ControlReader) AccountCoverage(ctx context.Context) (AccountCoverageReport, error) {
+	resp, err := r.Client.call(ctx, ControlRequest{Op: OpAccountCoverage, SessionRef: r.Binding.SessionRef})
+	if err != nil || resp.AccountCoverage == nil || len(resp.AccountCoverage.Accounts) > maxCoverageAccounts {
+		return AccountCoverageReport{}, ErrUnavailable
+	}
+	seen := map[string]bool{}
+	for _, a := range resp.AccountCoverage.Accounts {
+		if seen[a.Label] || a.ConfirmedRequests > a.Requests || a.Denied > a.Requests || a.Paths > a.Requests || a.Paths > maxCoveragePaths {
+			return AccountCoverageReport{}, ErrUnavailable
+		}
+		seen[a.Label] = true
+	}
+	return *resp.AccountCoverage, nil
+}
+
+// maxCoverageAccounts는 계정별 집계 응답의 행 상한이다(대상 계정 상한 16 + 익명 1, 여유를 둔다).
+const maxCoverageAccounts = 64
+
 func (r ControlReader) Session(ctx context.Context) (diagnosisflow.ExplorationBinding, error) {
 	st, err := controlLease{client: r.Client, binding: r.Binding}.Status(ctx)
 	if err != nil || !st.Active {
