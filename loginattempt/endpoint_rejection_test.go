@@ -64,7 +64,7 @@ func TestUnauthorizedStillLocksAccount(t *testing.T) {
 }
 
 // 등록 비밀번호를 실은 요청이 404·405를 MaxEndpointRejections번 받으면 그 계정의 다음 등록 비밀번호 로그인은 보내기 전에
-// 막는다. 성공해도 이 수는 0으로 돌리지 않고, 다른 계정·등록 안 된 아이디에는 걸리지 않는다. 연속 실패 수도 늘지 않는다.
+// 막는다. 성공해도 이 수는 0으로 돌리지 않고, 다른 계정·다른 아이디에는 걸리지 않는다. 연속 실패 수도 늘지 않는다.
 func TestEndpointRejectionsCapPerAccount(t *testing.T) {
 	tr, rec := newTracker(t, false)
 	n := 0
@@ -111,10 +111,51 @@ func TestEndpointRejectionsCapPerAccount(t *testing.T) {
 	if p := send("/users/v1/login", "user1@owned.test", "alpha-pass-1", 401); p.Refusal != "" {
 		t.Fatalf("다른 계정까지 막음: %s", p.Refusal)
 	}
-	for i := 0; i < MaxEndpointRejections+1; i++ {
-		if p := send("/guess/"+itoa(i), "user9", "nope", 404); p.Refusal != "" {
+	if p := send("/guess/x", "user9", "nope", 404); p.Refusal != "" {
+		t.Fatalf("다른 아이디까지 막음: %s", p.Refusal)
+	}
+}
+
+// 등록 안 된 아이디의 404·405도 연속 실패에 세지 않고(넷째도 보냄), 아이디마다 MaxEndpointRejections번이면 다음 로그인을
+// 보내기 전에 막는다(#1135 동찬 리뷰 P2: 어느 상한에도 안 걸려 끝없이 보낼 수 있었음). 다른 아이디·등록 계정에는 걸리지 않고,
+// 그 아이디의 401은 연속 실패로 센다.
+func TestEndpointRejectionsCapUnregisteredIdentifier(t *testing.T) {
+	tr, rec := newTracker(t, false)
+	for i := 0; i < MaxEndpointRejections; i++ {
+		code := 404
+		if i == 3 {
+			code = 405
+		}
+		login := jsonLoginAt("/guess/"+itoa(i), "admin", "admin")
+		p := tr.Prepare(login, true)
+		if p.Refusal != "" {
 			t.Fatalf("등록 안 된 아이디 %d번째를 막음: %s", i+1, p.Refusal)
 		}
+		tr.Complete(p, "x", login, status(code))
+		if r := rec.last("exploration-" + itoa(i+1)); !r.EndpointRejected || r.ConsecutiveFailures != 0 || r.AccountLabel != "" {
+			t.Fatalf("%d번째 행 %+v", i+1, r)
+		}
+	}
+	p := tr.Prepare(jsonLoginAt("/users/v1/login", "admin", "admin"), true)
+	if !p.Login || p.Refusal != RefusalEndpointRejections {
+		t.Fatalf("%d번째 판정 %+v", MaxEndpointRejections+1, p)
+	}
+	if r := rec.last("exploration-" + itoa(MaxEndpointRejections+1)); r.Transport != TransportNotSent || r.Refusal != RefusalEndpointRejections || r.ConsecutiveFailures != 0 {
+		t.Fatalf("거부 행 %+v", r)
+	}
+	if p := tr.Prepare(jsonLoginAt("/users/v1/login", "user2", "bravo-pass-2"), true); p.Refusal != "" {
+		t.Fatalf("등록 계정까지 막음: %s", p.Refusal)
+	}
+	for i := 0; i < 3; i++ {
+		login := jsonLoginAt("/users/v1/login", "guest", "guest")
+		p := tr.Prepare(login, true)
+		if p.Refusal != "" {
+			t.Fatalf("다른 아이디 %d번째를 막음: %s", i+1, p.Refusal)
+		}
+		tr.Complete(p, "y", login, status(401))
+	}
+	if p := tr.Prepare(jsonLoginAt("/users/v1/login", "guest", "guest"), true); p.Refusal != RefusalExhausted {
+		t.Fatalf("등록 안 된 아이디 401 세 번 뒤 거부 %q", p.Refusal)
 	}
 }
 
@@ -136,7 +177,15 @@ func TestSeedCarriesEndpointRejections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for i := 0; i < MaxEndpointRejections; i++ {
+		login := jsonLoginAt("/guess/"+itoa(i), "admin", "admin")
+		p := explore.Prepare(login, true)
+		explore.Complete(p, "x", login, status(404))
+	}
 	diag.Seed(rec.rows)
+	if p := diag.Prepare(jsonLoginAt("/users/v1/login", "admin", "admin"), true); p.Refusal != RefusalEndpointRejections {
+		t.Fatalf("등록 안 된 아이디의 탐색 거절 수를 잇지 않음: %q", p.Refusal)
+	}
 	if p := diag.Prepare(jsonLoginAt("/users/v1/login", "user2", "bravo-pass-2"), true); p.Refusal != RefusalEndpointRejections {
 		t.Fatalf("탐색 거절 수를 잇지 않음: %q", p.Refusal)
 	}

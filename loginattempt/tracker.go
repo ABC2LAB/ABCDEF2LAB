@@ -24,9 +24,10 @@ const (
 	ActorProgram      = "program"
 )
 
-// MaxEndpointRejections는 계정마다 등록 비밀번호를 실은 로그인 요청이 404·405를 받아도 되는 횟수다(회차당, §5). 404·405는
-// 대상이 자격을 확인하기 전에 경로·메서드로 거절한 응답이라 연속 실패에 세지 않는다. 그 대신 없는 경로에 비밀번호를 끝없이
-// 뿌리지 않게 이 횟수에 닿으면 그 계정의 등록 비밀번호 로그인은 보내기 전에 막는다. 10은 로그인 경로를 모르는 모델이 흔한
+// MaxEndpointRejections는 로그인 요청이 404·405를 받아도 되는 횟수다(회차당, §5). 등록 계정의 등록 비밀번호 로그인은 계정마다,
+// 그 밖의 로그인(등록 안 된 아이디)은 아이디마다 센다. 404·405는 대상이 자격을 확인하기 전에 경로·메서드로 거절한 응답이라
+// 연속 실패에 세지 않는다. 그 대신 없는 경로에 자격을 끝없이 뿌리지 않게 이 횟수에 닿은 계정·아이디의 로그인은 보내기 전에
+// 막는다(등록 안 된 아이디까지 넓힌 것은 #1135 동찬 리뷰 P2, 사용자 결정 2026-12-05). 10은 로그인 경로를 모르는 모델이 흔한
 // 경로 몇 개(로그인·인증·회원가입, API 판 접두)를 짚어 보기에 충분한 수로 잡았다(사용자 결정 2026-12-05, 12/5 VAmPI 체인
 // 진단 모델이 추측 경로 3곳씩 404·405를 받아 두 계정이 잠긴 일).
 const MaxEndpointRejections = 10
@@ -76,8 +77,8 @@ const (
 	// 세지 않는다. 모델이 틀린 비밀번호로 등록 아이디를 상한까지 막아 확정 단계 프로그램 재로그인(등록 비밀번호)까지 막는
 	// 일을 없앤다(12/3 최종 체인 VAmPI, 사용자 결정 2026-12-03). 등록 안 된 아이디의 로그인은 그대로 보낸다.
 	RefusalPasswordUnregistered = "login_password_unregistered"
-	// RefusalEndpointRejections는 그 계정의 등록 비밀번호를 실은 로그인 요청이 404·405를 MaxEndpointRejections번 받아 막은
-	// 로그인이다(§5). 연속 실패 상한과 따로 센다.
+	// RefusalEndpointRejections는 같은 계정(등록 비밀번호)·같은 아이디(등록 안 된 아이디)의 로그인 요청이 404·405를
+	// MaxEndpointRejections번 받아 막은 로그인이다(§5). 연속 실패 상한과 따로 센다.
 	RefusalEndpointRejections = "login_endpoint_rejections_exhausted"
 )
 
@@ -294,7 +295,7 @@ type Tracker struct {
 	cfg      Config
 	attempts []*attempt
 	failures map[string]int
-	// rejections는 계정 라벨마다 등록 비밀번호를 실은 로그인 요청이 404·405를 받은 수다(MaxEndpointRejections).
+	// rejections는 로그인 요청이 404·405를 받은 수다(MaxEndpointRejections). 키는 rejectionKey다.
 	rejections  map[string]int
 	state       map[string]string
 	loginPaths  map[string]bool
@@ -397,7 +398,7 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 		t.refuseLocked(a, RefusalPasswordUnregistered)
 		return Plan{Login: true, Refusal: RefusalPasswordUnregistered, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
-	if cand.Pair && t.rejections[cand.AccountLabel] >= MaxEndpointRejections {
+	if t.rejections[rejectionKey(cand.Pair, cand.AccountLabel, cand.Identifier)] >= MaxEndpointRejections {
 		t.refuseLocked(a, RefusalEndpointRejections)
 		return Plan{Login: true, Refusal: RefusalEndpointRejections, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
 	}
@@ -582,10 +583,10 @@ func (t *Tracker) Complete(p Plan, transportRef string, req Request, resp Respon
 	}
 	a.tokens = tokens
 	t.rememberLocked(req.Path, resp.Body)
-	// 404·405는 자격을 확인하기 전 거절이라 실패로 남기되 연속 실패에 세지 않고, 등록 비밀번호 요청이면 계정의 거절 수를 센다.
+	// 404·405는 자격을 확인하기 전 거절이라 실패로 남기되 연속 실패에 세지 않고, 계정(등록 비밀번호)·아이디의 거절 수를 센다.
 	a.row.EndpointRejected = endpointRejected(resp.Status)
-	if a.row.EndpointRejected && a.cand.Pair {
-		t.rejections[a.cand.AccountLabel]++
+	if a.row.EndpointRejected {
+		t.rejections[rejectionKey(a.cand.Pair, a.cand.AccountLabel, a.cand.Identifier)]++
 	}
 	failed := resp.Status >= 400 || a.row.SessionSource == SourceNone || a.row.LoginFormReturned
 	if failed {
@@ -602,6 +603,15 @@ func (t *Tracker) Complete(p Plan, transportRef string, req Request, resp Respon
 	t.emitLocked(a)
 	t.reevaluateLocked()
 	t.emitLocked(a)
+}
+
+// rejectionKey는 404·405 거절 수의 키다. 등록 계정의 등록 비밀번호 로그인은 계정 라벨, 그 밖은 아이디(아이디 칸이 없으면 빈
+// 아이디 하나로 묶음, 연속 실패와 같음)로 센다. 두 이름 공간이 섞이지 않게 접두를 붙인다.
+func rejectionKey(pair bool, label, identifier string) string {
+	if pair {
+		return "account:" + label
+	}
+	return "identifier:" + identifier
 }
 
 // endpointRejected는 로그인 응답 상태가 경로·메서드 거절(404·405)인지다.
@@ -1263,7 +1273,7 @@ func accountAuthOf(labels []string, attempts []*attempt) map[string]string {
 // 쓰지 않는다. 계정 상태는 시도별 마지막 행(처음 나온 순서)으로 정하고, 실패 수는 기록 순서대로 시도의 결과가 바뀐 행마다
 // 다시 센다. 판정기는 결과가 바뀔 때마다 그 행을 바로 남기므로 기록 순서가 실제 실패 수가 바뀐 순서다(앞 시도의 성공이 뒤
 // 시도의 실패보다 늦게 확정돼도 같은 수가 된다, #969 동찬 리뷰 P2). 404·405 실패(endpoint_rejected)는 연속 실패에 세지 않고
-// 계정의 거절 수(MaxEndpointRejections)에 시도마다 한 번 센다.
+// 계정·아이디의 거절 수(MaxEndpointRejections)에 시도마다 한 번 센다.
 func (t *Tracker) Seed(rows []Row) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1278,9 +1288,9 @@ func (t *Tracker) Seed(rows []Row) {
 		if r.Schema != Schema || r.AttemptRef == "" {
 			continue
 		}
-		if r.EndpointRejected && r.Transport == TransportSent && r.AccountLabel != "" && r.PasswordRegistered && !rejected[r.AttemptRef] {
+		if r.EndpointRejected && r.Transport == TransportSent && !rejected[r.AttemptRef] {
 			rejected[r.AttemptRef] = true
-			t.rejections[r.AccountLabel]++
+			t.rejections[rejectionKey(r.AccountLabel != "" && r.PasswordRegistered, r.AccountLabel, r.Identifier)]++
 		}
 		if last[r.AttemptRef] == r.Outcome {
 			continue

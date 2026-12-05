@@ -49,3 +49,22 @@ func TestReplayFailureCounts(t *testing.T) {
 		})
 	}
 }
+
+// 등록 안 된 아이디(라벨 없음·등록 비밀번호 아님)의 404·405 실패도 연속 실패에 세지 않고, 401은 센다(#1135 동찬 리뷰 P2).
+// 판정기 Seed와 같은 규칙이다.
+func TestReplayFailureCountsUnregisteredEndpointRejected(t *testing.T) {
+	const identifier = "guest"
+	row := func(ref string, status int) Row {
+		r := Row{Schema: RowSchema, RunRef: run, AttemptRef: ref, Identifier: identifier, Transport: TransportSent, Outcome: OutcomeFailed, Status: status}
+		r.EndpointRejected = status == 404 || status == 405
+		return r
+	}
+	rows := []Row{row("exploration-1", 404), row("exploration-2", 405), row("diagnosis-3", 404), row("diagnosis-4", 404), row("diagnosis-5", 401)}
+	counts, guard := ReplayFailureCounts(rows, run, 3)
+	if counts[identifier] != 1 || guard[identifier] != 1 {
+		t.Fatalf("기록 집계 %d, 차단 판단용 집계 %d, 기대 1·1", counts[identifier], guard[identifier])
+	}
+	if got := FailureCounts(rows, run)[identifier]; got != 1 {
+		t.Fatalf("연속 실패 %d", got)
+	}
+}
