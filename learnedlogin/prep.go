@@ -123,6 +123,16 @@ type formInput struct {
 	hasValue bool
 }
 
+// hasInput은 이름이 name인 입력 칸 가운데 종류가 kind를 만족하는 것이 있는지다.
+func (s Screen) hasInput(name string, kind func(string) bool) bool {
+	for _, in := range s.inputs[name] {
+		if kind(in.kind) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseScreen은 로그인 화면 응답을 읽는다. 2xx가 아니거나 HTML·JSON이 아니면 화면이 아니다(ReasonPrepUnavailable).
 func ParseScreen(resp Response) (Screen, Reason) {
 	if resp.Status < 200 || resp.Status > 299 {
@@ -188,6 +198,57 @@ func parseHTMLScreen(body []byte) Screen {
 		}
 		if field != "" {
 			s.inputs[field] = append(s.inputs[field], in)
+		}
+	}
+}
+
+// hasLoginFieldsInSameForm은 서로 다른 form의 칸을 한 로그인 화면으로 합치지 않는다. form을 쓰지 않는 SPA의 두 칸은
+// 바깥 그룹에서 함께 센다. HTML 값은 읽지 않는다.
+func hasLoginFieldsInSameForm(body []byte, usernameField, passwordField string) bool {
+	type fields struct{ username, password bool }
+	groups := map[int]fields{}
+	group, nextGroup := 0, 0
+	z := html.NewTokenizer(bytes.NewReader(body))
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return false
+		}
+		if tt != html.StartTagToken && tt != html.EndTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		name, hasAttr := z.TagName()
+		switch {
+		case tt == html.EndTagToken && string(name) == "form":
+			group = 0
+		case tt == html.StartTagToken && string(name) == "form":
+			nextGroup++
+			group = nextGroup
+		case (tt == html.StartTagToken || tt == html.SelfClosingTagToken) && string(name) == "input" && hasAttr:
+			field, kind := "", "text"
+			for {
+				key, value, more := z.TagAttr()
+				switch string(key) {
+				case "name":
+					field = string(value)
+				case "type":
+					kind = strings.ToLower(strings.TrimSpace(string(value)))
+				}
+				if !more {
+					break
+				}
+			}
+			seen := groups[group]
+			if field == usernameField && kind != "password" && kind != "submit" && kind != "button" {
+				seen.username = true
+			}
+			if field == passwordField && kind == "password" {
+				seen.password = true
+			}
+			if seen.username && seen.password {
+				return true
+			}
+			groups[group] = seen
 		}
 	}
 }

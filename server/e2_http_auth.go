@@ -93,6 +93,22 @@ type E2HTTPAuthResult struct {
 	CallRefs    []string
 	// LoginPaths는 선택 후보 학습 로그인이 쓴 로그인 화면 경로다(모델 로그인 계약 §4 막힘 기준). 그 밖의 인증 준비는 비어 있다.
 	LoginPaths []string
+	// EndpointRejected는 로그인 POST가 404·405를 받아 인증하지 못한 계정이다(라벨 → 참). 자격을 확인하기 전 경로·메서드
+	// 거절이라 선택 후보 실행이 연속 인증 실패에 세지 않고 따로 센다(모델 로그인 계약 §4 endpoint_rejected, #1135 규칙).
+	EndpointRejected map[string]bool
+}
+
+// markEndpointRejected는 그 계정의 로그인 POST가 404·405를 받았다고 남긴다.
+func (r *E2HTTPAuthResult) markEndpointRejected(label string) {
+	if r.EndpointRejected == nil {
+		r.EndpointRejected = map[string]bool{}
+	}
+	r.EndpointRejected[label] = true
+}
+
+// loginEndpointRejected는 로그인 응답 상태가 경로·메서드 거절(404·405)인지다(loginattempt와 같은 기준).
+func loginEndpointRejected(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusMethodNotAllowed
 }
 
 func validE2HTTPFileAuth(a *E2HTTPFileAuth, mode e2proxy.HeaderMode, rules []E2HTTPFileRule) bool {
@@ -590,7 +606,7 @@ func e2HTTPRefreshSession(ctx context.Context, execution *e2proxy.Execution, dir
 		}
 	}()
 	sessions := E2HTTPSessions{}
-	result = authPrepOne(ctx, call, execution, dir, origin, *auth.Login, *account, sessions)
+	result = authPrepOne(ctx, call, execution, dir, origin, *auth.Login, *account, sessions, nil)
 	return sessions[label], result
 }
 
@@ -664,7 +680,8 @@ func e2HTTPAuthPrep(ctx context.Context, execution *e2proxy.Execution, dir, orig
 		}
 	}()
 	for _, account := range auth.Accounts {
-		out.AccountAuth[account.Label] = authPrepOne(ctx, call, execution, dir, origin, *auth.Login, account, out.Sessions)
+		label := account.Label
+		out.AccountAuth[label] = authPrepOne(ctx, call, execution, dir, origin, *auth.Login, account, out.Sessions, func() { out.markEndpointRejected(label) })
 	}
 	return out, nil
 }
@@ -674,7 +691,8 @@ func logAccountAuthNotSent(ctx context.Context, label string) {
 		Status: "not_sent", ReasonCode: "auth_not_sent", AccountLabel: label})
 }
 
-func authPrepOne(ctx context.Context, call *e2proxy.Call, execution *e2proxy.Execution, dir, origin string, login diagnosisprep.TargetLogin, account E2HTTPFileAuthAccount, sessions E2HTTPSessions) (result string) {
+// endpointRejected가 있으면 로그인 POST가 404·405로 거절됐을 때 부른다(다시 로그인 경로는 nil).
+func authPrepOne(ctx context.Context, call *e2proxy.Call, execution *e2proxy.Execution, dir, origin string, login diagnosisprep.TargetLogin, account E2HTTPFileAuthAccount, sessions E2HTTPSessions, endpointRejected func()) (result string) {
 	reason := ""
 	defer func() {
 		status := "failed"
@@ -728,6 +746,9 @@ func authPrepOne(ctx context.Context, call *e2proxy.Call, execution *e2proxy.Exe
 		// 400 이상 또는 400 미만이어도 로그인 화면을 다시 준 응답(soft fail)은 분명한 로그인 실패다.
 		if receipt.StatusCode >= http.StatusBadRequest || softFail {
 			reason = "auth_login_rejected"
+			if endpointRejected != nil && loginEndpointRejected(receipt.StatusCode) {
+				endpointRejected()
+			}
 			return E2HTTPAuthLoginFailed
 		}
 		reason = "auth_session_unavailable"
@@ -767,9 +788,9 @@ func authPrepBody(login diagnosisprep.TargetLogin, username, password string) ([
 	return bytes.TrimSpace(b.Bytes()), "application/json"
 }
 
-// authExtractor는 로그인 방식의 세션 위치에서 보낼 헤더를 뽑는다. 4xx·5xx는 로그인 실패다. 400 미만이어도 로그인 화면을
-// 다시 준 응답(HTML 비밀번호 칸, 같은 origin 로그인 경로로의 리다이렉트)은 세션 쿠키가 와도 실패다(soft fail, 2026-11-27 팀
-// 결정: 실패해도 200 + 로그인 화면 + 세션 쿠키를 주는 앱). 그때 softFail을 켠다. 판정은 학습 로그인과 같은 판독기를 쓴다.
+// authExtractor는 로그인 방식의 세션 위치에서 보낼 헤더를 뽑는다. 4xx·5xx는 로그인 실패다. 400 미만이어도 그 로그인 화면을
+// 다시 준 응답(설정된 아이디·비밀번호 칸이 다 있는 HTML, 같은 origin 로그인 경로로의 리다이렉트)은 세션 쿠키가 와도 실패다
+// (soft fail, 2026-11-27 팀 결정: 실패해도 200 + 로그인 화면 + 세션 쿠키를 주는 앱). 그때 softFail을 켠다.
 func authExtractor(login diagnosisprep.TargetLogin, softFail *bool) e2proxy.AuthExtractor {
 	return func(resp *http.Response, body []byte) (http.Header, error) {
 		if resp.StatusCode >= http.StatusBadRequest {
@@ -846,12 +867,14 @@ func e2HTTPPasswordResponse(auth *E2HTTPFileAuth) string {
 	return auth.PasswordResponse
 }
 
-// authLoginScreenReturned는 로그인 응답이 로그인 화면을 다시 줬는지다: HTML 응답의 비밀번호 칸, 또는 같은 origin의 로그인
-// 경로로 가는 리다이렉트다(learnedlogin.CheckLogin과 같은 실패 신호).
+// authLoginScreenReturned는 로그인 응답이 그 로그인 화면을 다시 줬는지다: HTML 응답에 로그인 설정의 아이디 칸과 비밀번호 칸
+// (type="password")이 둘 다 있거나, 같은 origin의 로그인 경로로 가는 리다이렉트다. 이 경로는 9칸-2a 가드 밖(일반 인증 준비)이라
+// 아무 비밀번호 칸이나 실패로 보지 않는다: 로그인 성공 화면에도 다른 비밀번호 칸이 남는 사이트를 로그인 실패로 오판하지 않게
+// 설정된 칸 이름으로 좁힌다(#1002 리뷰 2026-12-05). 학습 로그인(learnedlogin.CheckLogin)은 지금처럼 비밀번호 칸 하나로 본다.
 func authLoginScreenReturned(login diagnosisprep.TargetLogin, resp *http.Response, body []byte) bool {
 	copied := learnedResponse(resp, body)
 	defer clear(copied.Body)
-	if learnedlogin.HasPasswordInput(copied) {
+	if learnedlogin.HasLoginFields(copied, login.UsernameField, login.PasswordField) {
 		return true
 	}
 	if resp.Request == nil || resp.Request.URL == nil {

@@ -29,6 +29,7 @@
   "execution_failure_reasons": [
     "candidate_auth_preparation_changed",
     "candidate_auth_failed",
+    "candidate_auth_endpoint_rejected",
     "candidate_auth_result_unknown",
     "candidate_auth_not_sent",
     "candidate_first_read_login_redirect",
@@ -47,6 +48,10 @@
     {
       "error": "candidate_learned_login_unusable",
       "reason": "login_attempts_exhausted"
+    },
+    {
+      "error": "candidate_learned_login_unusable",
+      "reason": "login_endpoint_rejections_exhausted"
     },
     {
       "error": "verification_plan_changed"

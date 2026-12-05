@@ -132,6 +132,9 @@ type E2HTTPRunOptions struct {
 	// Sessions는 인증된 시험 계정의 보낼 세션 헤더다(실행 메모리에만, C14). 인증 준비가 없으면 둘 다 비어 있다.
 	AccountAuth map[string]string
 	Sessions    E2HTTPSessions
+	// AuthEndpointRejected는 인증 준비 로그인 POST가 404·405를 받은 계정이다(E2HTTPAuthResult.EndpointRejected). 선택 후보 실행이
+	// 실패 사유를 candidate_auth_endpoint_rejected로 나눌 때만 읽는다.
+	AuthEndpointRejected map[string]bool
 	// RefreshSession은 이 실행의 시험 계정 하나를 인증 준비 경로로 다시 로그인시킨다(refresh_session, C14). 시험 계정
 	// 실행이고 인증된 계정이 있을 때만 채운다.
 	RefreshSession func(ctx context.Context, label string) (http.Header, string)

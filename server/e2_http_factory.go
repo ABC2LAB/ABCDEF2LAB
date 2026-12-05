@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"log"
+	"maps"
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -931,7 +932,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			selectedLogin = &m
 			selectedLoginPaths = append([]string(nil), auth.LoginPaths...)
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, ProofLimit: proofLimit, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober, SelectedLogin: selectedLogin, SelectedLoginPaths: selectedLoginPaths, SelectedAuthCheck: input.SelectedAuthCheck}, nil
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, ProofLimit: proofLimit, AccountAuth: accountAuth, Sessions: auth.Sessions, AuthEndpointRejected: maps.Clone(auth.EndpointRejected), RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober, SelectedLogin: selectedLogin, SelectedLoginPaths: selectedLoginPaths, SelectedAuthCheck: input.SelectedAuthCheck}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))

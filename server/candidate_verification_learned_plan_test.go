@@ -16,6 +16,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/learnedlogin"
+	"github.com/Autumn-27/artex/loginattempt"
 	"github.com/Autumn-27/artex/report"
 )
 
@@ -40,7 +41,7 @@ func TestSelectedCandidateHistoryAcceptsAuthFailureReasons(t *testing.T) {
 	binding := candidateVerificationBinding{Decision: sql.NullString{String: "approved", Valid: true},
 		DecisionDigest: sql.NullString{String: digest, Valid: true}}
 	for _, step := range []int{6, 7} {
-		for _, reason := range []string{"candidate_auth_preparation_changed", "candidate_auth_failed", "candidate_auth_result_unknown", "candidate_auth_not_sent",
+		for _, reason := range []string{"candidate_auth_preparation_changed", "candidate_auth_failed", CandidateAuthEndpointRejected, "candidate_auth_result_unknown", "candidate_auth_not_sent",
 			"candidate_login_in_progress", "candidate_login_unresolved"} {
 			row.Latest.Reason = reason
 			if err := validateCandidateVerificationAttempt(row, step, binding, candidate, report.CandidateAssessment{}); err != nil {
@@ -286,6 +287,9 @@ func TestSelectedCandidateConsecutiveAuthFailures(t *testing.T) {
 		{[]string{"candidate_auth_failed", "execution_started", "candidate_auth_failed"}, 1},
 		{[]string{"model_supported", "candidate_auth_failed"}, 0},
 		{[]string{"candidate_auth_not_sent", "candidate_auth_failed"}, 0},
+		// 로그인 POST의 404·405는 세지도 되돌리지도 않는다(#1135 규칙, #1002 리뷰 2026-12-05).
+		{[]string{CandidateAuthEndpointRejected, "candidate_auth_failed", CandidateAuthEndpointRejected, "candidate_auth_failed"}, 2},
+		{[]string{CandidateAuthEndpointRejected, CandidateAuthEndpointRejected, CandidateAuthEndpointRejected, CandidateAuthEndpointRejected}, 0},
 	} {
 		if got := consecutiveCandidateAuthFailures(tc.reasons); got != tc.want {
 			t.Errorf("%v: %d, want %d", tc.reasons, got, tc.want)
@@ -338,13 +342,138 @@ func (e candidateLoginEndpoint) Call(_ context.Context, req diagnosisprep.Reques
 // 연속 실패 집계 질의는 실제 스키마(계획 jsonb의 account_ref·실행·최근 사건)에서 돈다. 실행이 없으면 0이다.
 func TestSelectedCandidateRecentAuthFailuresQueryPostgres(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
+	missingAccount := fmt.Sprintf("missing-%d", time.Now().UnixNano())
 	tx, err := s.m.pg.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if n, err := candidateRecentAuthFailures(t.Context(), tx, "owned-target", strings.Repeat("c", 64), candidateSelectedLoginMaxFailures); err != nil || n != 0 {
+	if n, err := candidateRecentAuthFailures(t.Context(), tx, "owned-target", missingAccount, candidateSelectedLoginMaxFailures); err != nil || n != 0 {
 		t.Fatalf("집계 질의: %d %v", n, err)
+	}
+	// 404·405 거절 수 질의(같은 로그인 경로)와 두 상한을 합친 판단도 실제 스키마에서 돈다. 실행이 없으면 막지 않는다.
+	if n, err := candidateEndpointRejections(t.Context(), tx, "owned-target", missingAccount, "POST", "/login"); err != nil || n != 0 {
+		t.Fatalf("거절 수 질의: %d %v", n, err)
+	}
+	if reason, err := candidateLoginRefusal(t.Context(), tx, "owned-target", missingAccount, &CandidateLLMAuthPreparation{Method: "POST", ExactPath: "/login"}); err != nil || reason != "" {
+		t.Fatalf("상한 판단: %q %v", reason, err)
+	}
+}
+
+// 실제 결속된 실행 행을 쌓아 404·405가 연속 실패 LIMIT을 잠식하지 않고, 경로별 10회 거절은 다른 종료 뒤에도 남는지 본다.
+func TestSelectedCandidateLoginRefusalWithStoredExecutionsPostgres(t *testing.T) {
+	s, f, _ := trafficEvidenceServer(t)
+	stored, err := s.m.pg.GetFinding(f.FindingID)
+	if err != nil || stored.TaskID == nil {
+		t.Fatal(err)
+	}
+	taskID := *stored.TaskID
+	if err := saveDiagnosisSelectedVerificationPolicy(t.Context(), s.m.pg.DB, taskID, passiveRunRef); err != nil {
+		t.Fatal(err)
+	}
+	storePassiveCandidate(t, s, taskID, "", "", "")
+	candidates, err := s.m.ResolveTask(fmt.Sprint(taskID)).Store.ListDiagnosticCandidates(taskID, passiveRunRef, 2)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("후보: %v, %d", err, len(candidates))
+	}
+	candidate := candidates[0]
+	const empty = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+	accountRef, analysisDigest, planDigest := strings.Repeat("c", 64), strings.Repeat("b", 64), strings.Repeat("a", 64)
+	targetID := fmt.Sprintf("limit-target-%d", time.Now().UnixNano())
+	auth := &CandidateLLMAuthPreparation{Method: "POST", ExactPath: "/login"}
+	insert := func(index int, reason string) {
+		t.Helper()
+		var requestID, approvalID int64
+		key := fmt.Sprintf("%s-%02d", targetID, index)
+		if err := s.m.pg.QueryRowContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_requests(task_id,candidate_id,original_run_ref,original_evidence_version,original_evidence_digest,requester,request_key,method)
+VALUES($1,$2,$3,$4,$5,'ARTEX',$6,'llm/v1') RETURNING id`, taskID, candidate.ID, candidate.RunRef, candidate.EvidenceVersion, candidate.EvidenceDigest, key).Scan(&requestID); err != nil {
+			t.Fatalf("요청 %d: %v", index, err)
+		}
+		exec := func(step string, query string, args ...any) {
+			t.Helper()
+			if _, err := s.m.pg.ExecContext(t.Context(), query, args...); err != nil {
+				t.Fatalf("실행 %d %s: %v", index, step, err)
+			}
+		}
+		exec("1", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version) VALUES($1,1,'requested','selected_by_user',$2,'selected/llm-v1')`, requestID, empty)
+		exec("2", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version) VALUES($1,2,'checking_stored_evidence','analysis_started',$2,'selected/llm-v1')`, requestID, empty)
+		exec("analysis", `INSERT INTO diagnostic_candidate_verification_analyses(request_id,proposal,proposal_digest,profile_id,model_requests,input_tokens,output_tokens,cost_usd_micros) VALUES($1,'{}'::jsonb,$2,1,1,0,0,0)`, requestID, analysisDigest)
+		exec("3", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version) VALUES($1,3,'analysis_ready','analysis_available',$2,'selected/llm-v1')`, requestID, empty)
+		plan, err := json.Marshal(map[string]any{"version": candidateLLMPlanV2, "task_id": taskID, "candidate_id": candidate.ID,
+			"evidence_digest": candidate.EvidenceDigest, "original_run_ref": candidate.RunRef, "analysis_digest": analysisDigest,
+			"target_id": targetID, "target_revision": 3, "account_ref": accountRef,
+			"auth_preparation": map[string]string{"method": auth.Method, "exact_path": auth.ExactPath}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("plan", `INSERT INTO diagnostic_candidate_verification_plans(request_id,plan,plan_digest,target_id,target_revision,expires_at) VALUES($1,$2::jsonb,$3,$4,3,$5)`, requestID, plan, planDigest, targetID, time.Now().Add(10*time.Minute))
+		exec("4", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version) VALUES($1,4,'awaiting_approval','plan_available',$2,'selected/llm-v1')`, requestID, empty)
+		exec("decision", `INSERT INTO diagnostic_candidate_verification_decisions(request_id,plan_digest,decision,decided_by) VALUES($1,$2,'approved','ARTEX')`, requestID, planDigest)
+		if err := s.m.pg.QueryRowContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version,approval_ref) VALUES($1,5,'approved','user_approved',$2,'selected/llm-v1',$3) RETURNING id`, requestID, empty, key).Scan(&approvalID); err != nil {
+			t.Fatalf("승인 %d: %v", index, err)
+		}
+		followup, err := s.m.pg.CreateTask(key, "synthetic read only", nil, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("pause", `UPDATE tasks SET paused=true WHERE id=$1`, followup.ID)
+		runRef := "run-" + key
+		exec("execution", `INSERT INTO diagnostic_candidate_verification_executions(request_id,followup_task_id,approval_event_id,plan_digest,run_ref) VALUES($1,$2,$3,$4,$5)`, requestID, followup.ID, approvalID, planDigest, runRef)
+		exec("6", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version,execution_ref) VALUES($1,6,'running','execution_started',$2,'selected/llm-v1',$3)`, requestID, empty, runRef)
+		exec("7", `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources_digest,rule_version,execution_ref) VALUES($1,7,'failed',$2,$3,'selected/llm-v1',$4)`, requestID, reason, empty, runRef)
+	}
+	for i := 0; i < loginattempt.MaxEndpointRejections; i++ {
+		insert(i, CandidateAuthEndpointRejected)
+	}
+	// 다른 끝 사유가 연속 실패를 끊어도 거절 상한은 누적된다.
+	insert(10, "candidate_execution_unavailable")
+	check := func(wantFailure, wantRejected int, wantRefusal string) {
+		t.Helper()
+		tx, err := s.m.pg.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if n, err := candidateEndpointRejections(t.Context(), tx, targetID, accountRef, "POST", "/login"); err != nil || n != wantRejected {
+			t.Fatalf("거절 수 %d: %v", n, err)
+		}
+		if n, err := candidateEndpointRejections(t.Context(), tx, targetID, accountRef, "POST", "/other"); err != nil || n != 0 {
+			t.Fatalf("다른 경로 거절 수 %d: %v", n, err)
+		}
+		if n, err := candidateRecentAuthFailures(t.Context(), tx, targetID, accountRef, candidateSelectedLoginMaxFailures); err != nil || n != wantFailure {
+			t.Fatalf("연속 실패 %d, 원함 %d: %v", n, wantFailure, err)
+		}
+		if got, err := candidateLoginRefusal(t.Context(), tx, targetID, accountRef, auth); err != nil || got != wantRefusal {
+			t.Fatalf("거절 사유 %q, 원함 %q: %v", got, wantRefusal, err)
+		}
+	}
+	check(0, loginattempt.MaxEndpointRejections, loginattempt.RefusalEndpointRejections)
+	insert(11, "candidate_auth_failed")
+	insert(12, CandidateAuthEndpointRejected)
+	insert(13, "candidate_auth_failed")
+	insert(14, CandidateAuthEndpointRejected)
+	insert(15, "candidate_auth_failed")
+	check(3, loginattempt.MaxEndpointRejections+2, string(learnedlogin.ReasonAttemptsExhausted))
+}
+
+// 인증 준비가 계정을 인증하지 못한 실행의 끝 사유: 로그인 POST가 404·405를 받았으면 인증 실패와 나눈다(연속 실패에 세지 않음).
+// 결과 불명·미전송은 그 표시와 상관없이 지금처럼 남는다.
+func TestCandidateAuthFailureReasonSeparatesEndpointRejection(t *testing.T) {
+	for _, tc := range []struct {
+		err  CandidateAuthPreparationError
+		want string
+	}{
+		{CandidateAuthPreparationError{Result: E2HTTPAuthLoginFailed}, "candidate_auth_failed"},
+		{CandidateAuthPreparationError{Result: E2HTTPAuthSessionNotFound}, "candidate_auth_failed"},
+		{CandidateAuthPreparationError{Result: E2HTTPAuthLoginFailed, EndpointRejected: true}, CandidateAuthEndpointRejected},
+		{CandidateAuthPreparationError{Result: E2HTTPAuthSessionNotFound, EndpointRejected: true}, CandidateAuthEndpointRejected},
+		{CandidateAuthPreparationError{Result: E2HTTPAuthResultUnknown, EndpointRejected: true}, "candidate_auth_result_unknown"},
+		{CandidateAuthPreparationError{Result: E2HTTPAuthNotSent, EndpointRejected: true}, "candidate_auth_not_sent"},
+	} {
+		err := tc.err
+		if got := CandidateAuthFailureReason(&err); got != tc.want {
+			t.Errorf("%+v: %s, want %s", tc.err, got, tc.want)
+		}
 	}
 }
 
@@ -373,9 +502,10 @@ func TestSelectedCandidateLearnedLoginFixture(t *testing.T) {
 			{"error": "candidate_auth_preparation_unavailable"},
 			{"error": "candidate_learned_login_unusable", "reason": "learned_login_transport_unverified"},
 			{"error": "candidate_learned_login_unusable", "reason": "login_attempts_exhausted"},
+			{"error": "candidate_learned_login_unusable", "reason": loginattempt.RefusalEndpointRejections},
 			{"error": "verification_plan_changed"},
 		},
-		"execution_failure_reasons": []string{"candidate_auth_preparation_changed", "candidate_auth_failed", "candidate_auth_result_unknown", "candidate_auth_not_sent",
+		"execution_failure_reasons": []string{"candidate_auth_preparation_changed", "candidate_auth_failed", CandidateAuthEndpointRejected, "candidate_auth_result_unknown", "candidate_auth_not_sent",
 			CandidateFirstReadLoginRedirect, CandidateAuthContrastMissing},
 	}
 	raw, err := json.MarshalIndent(fixture, "", "  ")

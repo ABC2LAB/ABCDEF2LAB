@@ -458,6 +458,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   // 로그인 결과 불명 · 미해결은 자동으로 다시 보내지 않는다(규칙: 결과 불명 쓰기 재송신 금지)
   candidate_auth_preparation_changed: "승인 뒤 로그인 준비(방법 · 자격 판)가 바뀌어 보내지 않음",
   candidate_auth_failed: "시험 계정 로그인이 실패함",
+  candidate_auth_endpoint_rejected: "로그인 경로가 없거나 그 메서드를 받지 않음(404 · 405, 연속 실패에 세지 않음)",
   candidate_auth_result_unknown: "시험 계정 로그인 결과를 알 수 없음(자동으로 다시 보내지 않음)",
   candidate_auth_not_sent: "시험 계정 로그인 요청을 보내지 못함",
   candidate_login_in_progress: "같은 계정의 다른 검증 로그인이 진행 중이라 보내지 않음",
@@ -527,6 +528,7 @@ export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
   learned_login_scope_denied: "로그인 경로가 대상 승인 범위 밖",
   login_attempts_exhausted:
     "같은 계정 로그인이 연달아 3번 실패하거나 결과 불명으로 끝나 이번 회차에는 더 시도하지 않음",
+  login_endpoint_rejections_exhausted: "같은 로그인 경로가 10번 없거나 그 메서드를 받지 않아 이번 회차에는 더 시도하지 않음",
   learned_login_result_unknown: "앞선 학습 로그인 결과를 알 수 없음",
   learned_login_rejected: "앞선 학습 로그인이 거절됨",
   learned_login_session_not_found: "앞선 학습 로그인에서 세션을 찾지 못함",

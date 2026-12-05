@@ -16,6 +16,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/learnedlogin"
+	"github.com/Autumn-27/artex/loginattempt"
 	"github.com/Autumn-27/artex/report"
 )
 
@@ -246,11 +247,14 @@ func candidateAuthPreparationError(w http.ResponseWriter, reason string) {
 const candidateSelectedLoginMaxFailures = 3
 
 // candidateRecentAuthFailures는 그 대상·계정 참조의 가장 최근 선택 검증 실행부터 연달아 인증 실패·결과 불명으로 끝난 수다.
+// 세지도 되돌리지도 않는 끝 사유는 LIMIT 전에 빼야, 그 행들 뒤의 실제 실패가 상한 조회에서 잘리지 않는다.
 func candidateRecentAuthFailures(ctx context.Context, tx *sql.Tx, targetID, accountRef string, limit int) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.reason FROM diagnostic_candidate_verification_plans p
 JOIN diagnostic_candidate_verification_executions x ON x.request_id=p.request_id
 JOIN LATERAL (SELECT reason FROM diagnostic_candidate_verification_events WHERE request_id=p.request_id ORDER BY step DESC LIMIT 1) e ON true
-WHERE p.target_id=$1 AND p.plan->>'account_ref'=$2 ORDER BY p.request_id DESC LIMIT $3`, targetID, accountRef, limit)
+WHERE p.target_id=$1 AND p.plan->>'account_ref'=$2
+  AND e.reason NOT IN ($4,$5,$6)
+ORDER BY p.request_id DESC LIMIT $3`, targetID, accountRef, limit, CandidateAuthEndpointRejected, CandidateAuthContrastMissing, CandidateFirstReadLoginPage)
 	if err != nil {
 		return 0, err
 	}
@@ -275,6 +279,11 @@ WHERE p.target_id=$1 AND p.plan->>'account_ref'=$2 ORDER BY p.request_id DESC LI
 func consecutiveCandidateAuthFailures(latestFirst []string) int {
 	count := 0
 	for _, reason := range latestFirst {
+		if reason == CandidateAuthEndpointRejected {
+			// 로그인 POST의 404·405는 자격을 확인하기 전 거절이라 세지도 되돌리지도 않는다(모델 로그인 계약 §5, #1135 규칙). 같은
+			// 로그인 경로의 거절 수로 따로 센다(candidateEndpointRejections).
+			continue
+		}
 		if reason == CandidateAuthContrastMissing || reason == CandidateFirstReadLoginPage {
 			// 인증 미확인(대조 미성립, 첫 읽기 200 학습 로그인 폼에서 멈춤)은 세지도 되돌리지도 않는다(모델 로그인 계약 §5,
 			// 예약 종료 unconfirmed와 같은 묶음).
@@ -286,6 +295,44 @@ func consecutiveCandidateAuthFailures(latestFirst []string) int {
 		count++
 	}
 	return count
+}
+
+// candidateEndpointRejections는 그 대상·계정 참조의 선택 검증 실행 가운데 같은 로그인 경로(인증 준비 메서드·경로)로 보낸 로그인이
+// 404·405를 받아 끝난(candidate_auth_endpoint_rejected) 수다. 모델 로그인 계약 §5 '없는 경로 거절 상한'과 같이 성공해도 0으로
+// 돌리지 않는다. 로그인 경로가 바뀌면(로그인 설정 수정·새로 배운 방법) 그 경로로 새로 센다.
+func candidateEndpointRejections(ctx context.Context, tx *sql.Tx, targetID, accountRef, method, exactPath string) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM diagnostic_candidate_verification_plans p
+JOIN diagnostic_candidate_verification_executions x ON x.request_id=p.request_id
+JOIN LATERAL (SELECT reason FROM diagnostic_candidate_verification_events WHERE request_id=p.request_id ORDER BY step DESC LIMIT 1) e ON true
+WHERE p.target_id=$1 AND p.plan->>'account_ref'=$2 AND p.plan->'auth_preparation'->>'method'=$3
+  AND p.plan->'auth_preparation'->>'exact_path'=$4 AND e.reason=$5`, targetID, accountRef, method, exactPath, CandidateAuthEndpointRejected).Scan(&n)
+	return n, err
+}
+
+// candidateLoginRefusal은 계정 붙은 후보의 새 계획을 막는 로그인 상한 사유다(없으면 빈 값). 연속 인증 실패 상한
+// (candidateSelectedLoginMaxFailures, 404·405는 빼고 셈)과 같은 로그인 경로의 404·405 거절 상한(loginattempt.MaxEndpointRejections)을
+// 따로 본다. 9칸-2a 가드가 계정 붙은 후보의 계획을 거부하는 동안에는 부르는 곳이 없다: 가드를 걷을 때 계획을 만들기 전에 부른다
+// (docs/contracts/selected-candidate-learned-login.md §5).
+func candidateLoginRefusal(ctx context.Context, tx *sql.Tx, targetID, accountRef string, auth *CandidateLLMAuthPreparation) (string, error) {
+	failures, err := candidateRecentAuthFailures(ctx, tx, targetID, accountRef, candidateSelectedLoginMaxFailures)
+	if err != nil {
+		return "", err
+	}
+	if failures >= candidateSelectedLoginMaxFailures {
+		return string(learnedlogin.ReasonAttemptsExhausted), nil
+	}
+	if auth == nil {
+		return "", nil
+	}
+	rejected, err := candidateEndpointRejections(ctx, tx, targetID, accountRef, auth.Method, auth.ExactPath)
+	if err != nil {
+		return "", err
+	}
+	if rejected >= loginattempt.MaxEndpointRejections {
+		return loginattempt.RefusalEndpointRejections, nil
+	}
+	return "", nil
 }
 
 // candidateAccountBound는 원래 관찰에 계정 참조가 있는 후보(#950 계정 결속 회차의 후보)인지 본다. 9칸-2a에서 이런 후보는

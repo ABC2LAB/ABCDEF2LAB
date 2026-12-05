@@ -112,12 +112,12 @@ func (r *E2HTTPRuntime) runSelectedCandidateActions(ctx context.Context, task *T
 	// 인증된 원본의 재현은 이 실행의 인증 준비(9칸 또는 학습 로그인)가 그 계정 하나를 인증했을 때만 보낸다. 실패·결과 불명·
 	// 미전송이면 재현 행동을 하나도 시도하지 않는다(다시 로그인하지 않음).
 	if accountBound {
-		result := ""
-		for _, value := range lease.AccountAuth {
-			result = value
+		label, result := "", ""
+		for l, value := range lease.AccountAuth {
+			label, result = l, value
 		}
 		if len(lease.AccountAuth) != 1 || result != E2HTTPAuthAuthenticated {
-			return nil, &CandidateAuthPreparationError{Result: result}
+			return nil, &CandidateAuthPreparationError{Result: result, EndpointRejected: len(lease.AccountAuth) == 1 && lease.AuthEndpointRejected[label]}
 		}
 	}
 	// 학습 로그인 실행(계획 v2)은 로그인 성공을 모델 로그인 계약 §4 authenticated_contrast로만 세운다. 세션을 실어 '열림'인 GET과
@@ -219,6 +219,9 @@ const (
 	CandidateFirstReadLoginRedirect = "candidate_first_read_login_redirect"
 	CandidateFirstReadUnconfirmed   = "candidate_auth_unconfirmed"
 	CandidateAuthContrastMissing    = "candidate_auth_contrast_missing"
+	// CandidateAuthEndpointRejected는 인증 준비 로그인 POST가 404·405를 받아 재현 행동을 보내지 않은 실패다. 연속 인증 실패에 세지
+	// 않고 같은 로그인 경로의 거절 수로 따로 센다(loginattempt.MaxEndpointRejections, 모델 로그인 계약 §5 '없는 경로 거절 상한').
+	CandidateAuthEndpointRejected = "candidate_auth_endpoint_rejected"
 )
 
 // CandidateFirstReadError는 인증된 재현이 그 계정 세션을 확인하지 못해 멈췄거나(첫 읽기) 끝까지 인증을 확인하지 못했다는
@@ -387,8 +390,11 @@ func selectedAuditTimeFollowsReceipt(journalAt, receiptAt time.Time) bool {
 }
 
 // CandidateAuthPreparationError는 선택 후보 실행의 인증 준비가 계정을 인증하지 못해 재현 행동을 보내지 않았다는 뜻이다.
-// Result는 인증 준비 고정 결과 코드다(값 없음).
-type CandidateAuthPreparationError struct{ Result string }
+// Result는 인증 준비 고정 결과 코드다(값 없음). EndpointRejected는 로그인 POST가 404·405를 받았다는 뜻이다.
+type CandidateAuthPreparationError struct {
+	Result           string
+	EndpointRejected bool
+}
 
 func (e *CandidateAuthPreparationError) Error() string { return "candidate_auth_preparation_failed" }
 
@@ -405,6 +411,10 @@ func CandidateAuthFailureReason(err error) string {
 	case E2HTTPAuthResultUnknown:
 		return "candidate_auth_result_unknown"
 	case E2HTTPAuthLoginFailed, E2HTTPAuthSessionNotFound:
+		// 404·405는 자격을 확인하기 전 경로·메서드 거절이라 인증 실패와 나눈다(연속 실패에 세지 않음, #1135 규칙).
+		if auth.EndpointRejected {
+			return CandidateAuthEndpointRejected
+		}
 		return "candidate_auth_failed"
 	}
 	return "candidate_auth_not_sent"

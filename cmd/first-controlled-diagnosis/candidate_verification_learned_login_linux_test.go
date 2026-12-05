@@ -361,6 +361,18 @@ func TestSelectedCandidateLearnedAccountBinding(t *testing.T) {
 		t.Fatalf("승인 뒤 바뀐 검증 사건을 실음: %q", reason)
 	}
 	// G03·ST12·ST13: 승인 뒤 verified가 해제되면 실행하지 않고, E③가 다시 검증해 검증 사건이 바뀌어도 옛 계획은 실행하지 않는다.
+	// 해제는 후속 이행점검 실행의 로그인도 막는다(계약 §5-1, #1002 리뷰 2026-12-05). E③ 재검증 뒤에는 다시 쓴다.
+	followupLogin := func() string {
+		t.Helper()
+		_, reason, err := r.verifiedFollowupLoginMethod(rec.Target.ID, "tester-a", rec.Target.Revision, cred)
+		if err != nil {
+			t.Fatalf("후속 로그인 방법 선택: %v", err)
+		}
+		return reason
+	}
+	if reason := followupLogin(); reason != "" {
+		t.Fatalf("해제 전 후속 로그인: %q", reason)
+	}
 	if reason := r.reserveCandidateLogin(rec.Target.ID, "tester-a", stored.Method.Digest(), rec.Target.Revision, cred, stored.Source.At, 1,
 		plan.AuthPreparation.VerifiedRef, "candidate-90"); reason != "" {
 		t.Fatalf("예약 실패: %s", reason)
@@ -371,7 +383,13 @@ func TestSelectedCandidateLearnedAccountBinding(t *testing.T) {
 	if reason := b.candidateLearnedLoginRefusal(plan, ""); reason != candidateReasonUnverified {
 		t.Fatalf("verified 해제 뒤 옛 계획: %q", reason)
 	}
+	if reason := followupLogin(); reason != "login_method_unverified" {
+		t.Fatalf("verified 해제 뒤 후속 로그인: %q", reason)
+	}
 	verifyStored(t, r, rec, "tester-a", stored.Method, "confirmation-2", stored.Source.At.Add(2*time.Hour))
+	if reason := followupLogin(); reason != "" {
+		t.Fatalf("재검증 뒤 후속 로그인: %q", reason)
+	}
 	if b.candidateLearnedLoginCurrent(plan, "") {
 		t.Fatal("다른 검증 사건으로 바뀐 뒤에도 옛 계획이 통과")
 	}

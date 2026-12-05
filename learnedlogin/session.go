@@ -137,6 +137,18 @@ func HasPasswordInput(resp Response) bool {
 	return parseHTMLScreen(resp.Body).LoginForm
 }
 
+// HasLoginFields는 HTML 응답의 같은 form(또는 form 밖)에 이름이 정해진 아이디 칸과 비밀번호 칸(type="password")이
+// 함께 있는지다. 로그인 설정(9칸)처럼 칸 이름을 아는 로그인에서 그 로그인 화면이 다시 왔는지 볼 때 쓴다. 성공 화면의
+// 계정 정보 form과 비밀번호 변경 form을 합쳐 로그인 화면으로 오판하지 않는다.
+func HasLoginFields(resp Response, usernameField, passwordField string) bool {
+	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || media != "text/html" && media != "application/xhtml+xml" || len(resp.Body) == 0 ||
+		usernameField == "" || passwordField == "" || usernameField == passwordField {
+		return false
+	}
+	return hasLoginFieldsInSameForm(resp.Body, usernameField, passwordField)
+}
+
 // RedirectPath는 같은 origin으로 가는 3xx의 Location 경로다. 다른 origin이거나 3xx가 아니면 빈 값이다.
 func RedirectPath(origin *url.URL, resp Response) string {
 	if resp.Status < 300 || resp.Status > 399 {

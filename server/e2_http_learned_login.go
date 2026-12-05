@@ -478,6 +478,9 @@ func e2HTTPSelectedLearnedLogin(ctx context.Context, execution *e2proxy.Executio
 	} else if result.Result == E2HTTPAuthAuthenticated {
 		out.AccountAuth[label] = E2HTTPAuthSessionNotFound
 	}
+	if result.Transport == learnedlogin.TransportSent && out.AccountAuth[label] != E2HTTPAuthAuthenticated && loginEndpointRejected(result.Status) {
+		out.markEndpointRejected(label)
+	}
 	out.LoginPaths = append([]string(nil), result.LoginPaths...)
 	if report != nil {
 		report(E2HTTPSelectedLoginOutcome{Label: label, Result: out.AccountAuth[label], Transport: result.Transport,

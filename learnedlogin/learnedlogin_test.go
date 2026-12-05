@@ -658,3 +658,35 @@ func TestVerifyTransport(t *testing.T) {
 		t.Fatal("다른 회차의 탐색 행 통과")
 	}
 }
+
+// HasLoginFields는 이름이 정해진 아이디 칸과 비밀번호 칸이 둘 다 있을 때만 그 로그인 화면으로 본다(9칸 soft fail, #1002 리뷰).
+func TestHasLoginFieldsNeedsConfiguredNames(t *testing.T) {
+	html := func(body string) Response {
+		return Response{Status: 200, Header: http.Header{"Content-Type": {"text/html; charset=utf-8"}}, Body: []byte(body)}
+	}
+	login := `<form method="post"><input type="email" name="email"><input type="password" name="password"></form>`
+	for _, tc := range []struct {
+		name string
+		resp Response
+		user string
+		pass string
+		want bool
+	}{
+		{"login form", html(login), "email", "password", true},
+		{"formless SPA login", html(`<input name="email"><input type="password" name="password">`), "email", "password", true},
+		{"hidden username still counts", html(`<input type="hidden" name="email"><input type="password" name="password">`), "email", "password", true},
+		{"profile and password change forms are distinct", html(`<form action="/account"><input name="email"></form><form action="/account/password"><input type="password" name="password"></form>`), "email", "password", false},
+		{"change password only", html(`<input type="password" name="current_password"><input type="password" name="new_password">`), "email", "password", false},
+		{"password without username", html(`<input type="password" name="password">`), "email", "password", false},
+		{"username is password kind", html(`<input type="password" name="email"><input type="password" name="password">`), "email", "password", false},
+		{"password field not password kind", html(`<input name="email"><input name="password">`), "email", "password", false},
+		{"username as submit button", html(`<button name="email">go</button><input type="password" name="password">`), "email", "password", false},
+		{"json response", Response{Status: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"email":"","password":""}`)}, "email", "password", false},
+		{"empty names", html(login), "", "password", false},
+		{"same names", html(login), "password", "password", false},
+	} {
+		if got := HasLoginFields(tc.resp, tc.user, tc.pass); got != tc.want {
+			t.Errorf("%s: %v, 원함 %v", tc.name, got, tc.want)
+		}
+	}
+}

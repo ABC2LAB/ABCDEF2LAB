@@ -58,7 +58,7 @@ func TestSelectedLearnedContrastRealE2Postgres(t *testing.T) {
 			wantReads: 1, wantAnon: 0, wantReason: CandidateFirstReadLoginRedirect, wantObserve: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := runSelectedLearnedContrastFixture(t, tc.session, tc.anonymous)
+			run := runSelectedLearnedContrastFixture(t, tc.session, tc.anonymous, 0)
 			if run.logins != 1 || run.reads != tc.wantReads || run.anonymous != tc.wantAnon {
 				t.Fatalf("logins %d reads %d anonymous %d, want 1/%d/%d (paths %v)", run.logins, run.reads, run.anonymous, tc.wantReads, tc.wantAnon, run.anonPaths)
 			}
@@ -88,6 +88,25 @@ func TestSelectedLearnedContrastRealE2Postgres(t *testing.T) {
 	}
 }
 
+// 학습 로그인 POST가 404·405면 재현 행동·대조를 보내지 않고 candidate_auth_endpoint_rejected로 끝난다(연속 실패에 세지 않는 사유,
+// #1135 규칙). 401은 지금처럼 candidate_auth_failed다. 실제 러너·E²·PG로 로그인 결과 → 임대 → 실행 끝 사유 연결을 본다.
+func TestSelectedLearnedLoginEndpointRejectedRealE2Postgres(t *testing.T) {
+	for _, tc := range []struct {
+		login int
+		want  string
+	}{{http.StatusNotFound, CandidateAuthEndpointRejected}, {http.StatusMethodNotAllowed, CandidateAuthEndpointRejected}, {http.StatusUnauthorized, "candidate_auth_failed"}} {
+		t.Run(http.StatusText(tc.login), func(t *testing.T) {
+			run := runSelectedLearnedContrastFixture(t, func(int64) (int, string) { return 200, "" }, 401, tc.login)
+			if run.logins != 1 || run.reads != 0 || run.anonymous != 0 || len(run.observations) != 0 {
+				t.Fatalf("logins %d reads %d anonymous %d observations %d, want 1/0/0/0", run.logins, run.reads, run.anonymous, len(run.observations))
+			}
+			if got := CandidateAuthFailureReason(run.err); got != tc.want {
+				t.Fatalf("reason %q want %q (err %v)", got, tc.want, run.err)
+			}
+		})
+	}
+}
+
 type selectedLearnedContrastRun struct {
 	logins, reads, anonymous int64
 	anonPaths                []string
@@ -96,7 +115,8 @@ type selectedLearnedContrastRun struct {
 	err                      error
 }
 
-func runSelectedLearnedContrastFixture(t *testing.T, session func(int64) (int, string), anonymous int) selectedLearnedContrastRun {
+// login이 0이 아니면 로그인 POST가 그 상태로만 답한다(자격과 상관없이).
+func runSelectedLearnedContrastFixture(t *testing.T, session func(int64) (int, string), anonymous, login int) selectedLearnedContrastRun {
 	t.Helper()
 	helper := firstDiagnosisNativeHelper(t)
 	f := newControlledLocalDatabaseFixture(t)
@@ -126,6 +146,10 @@ func runSelectedLearnedContrastFixture(t *testing.T, session func(int64) (int, s
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/login" && r.Method == http.MethodPost {
 			logins.Add(1)
+			if login != 0 {
+				w.WriteHeader(login)
+				return
+			}
 			if r.ParseForm() != nil || r.Form.Get("email") != "tester@owned.test" || r.Form.Get("password") != password {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -225,10 +249,12 @@ func runSelectedLearnedContrastFixture(t *testing.T, session func(int64) (int, s
 		LocalLLMManifestPath: manifest, Supervisor: &candidateGETTestSupervisor{taskID: task.ID}, CleanupTimeout: 5 * time.Second,
 		Hooks: FirstDiagnosisHTTPHooks{SelectedAuthCheck: func(c CandidateAuthCheck) { checkMu.Lock(); out.check = c; checkMu.Unlock() }},
 	}, mustFirstDiagnosisTaskNumber(task.ID), policy.RunRef, plan)
-	if err != nil && CandidateFirstReadReason(err) == "" && !errors.Is(err, ErrCandidateExecutionBinding) {
+	var authErr *CandidateAuthPreparationError
+	authFailed := errors.As(err, &authErr)
+	if err != nil && CandidateFirstReadReason(err) == "" && !errors.Is(err, ErrCandidateExecutionBinding) && !authFailed {
 		t.Fatalf("unexpected error kind: %v", err)
 	}
-	if err != nil && CandidateFirstReadReason(err) == "" {
+	if err != nil && CandidateFirstReadReason(err) == "" && !authFailed {
 		t.Fatalf("execution failed: %v", err)
 	}
 	out.logins, out.reads, out.anonymous, out.observations, out.err = logins.Load(), reads.Load(), anon.Load(), observations, err
