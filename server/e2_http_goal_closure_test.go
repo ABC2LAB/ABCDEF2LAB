@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -299,6 +301,10 @@ func TestAbandonOpenGoalGuardsPostgres(t *testing.T) {
 	if won, err := store.AbandonOpenGoal(goals[0], unresolvedReasonTestAccounts); err != nil || won {
 		t.Fatalf("met 목표를 닫음 %v %v", won, err)
 	}
+	// 목표 없음 분기의 활동 요약(재상 봇 P2): 열린 목표가 남은 상태는 달성을 말하지 않는다.
+	if got := goallessTaskDoneText(store); got != goallessTaskUnknownSummary {
+		t.Fatalf("열린 목표가 남았을 때 요약 %q", got)
+	}
 	if won, err := store.AbandonOpenGoal(goals[1], "other_reason"); err != nil || !won {
 		t.Fatalf("열린 목표를 못 닫음 %v %v", won, err)
 	}
@@ -313,6 +319,18 @@ func TestAbandonOpenGoalGuardsPostgres(t *testing.T) {
 	if summary.Total != 2 || summary.Met != 1 || summary.Unresolved != 1 || summary.Open != 0 || len(summary.UnresolvedGoals) != 1 ||
 		summary.UnresolvedGoals[0] != (diagnosticlog.UnresolvedGoal{Class: "other", Reason: "unknown"}) {
 		t.Fatalf("목표 요약 %+v", summary)
+	}
+	// 미결이 섞이면 '모든 목표 달성'이 아니라 달성·판단 불가 수를 남긴다.
+	got := goallessTaskDoneText(store)
+	if got != fmt.Sprintf(goallessTaskSettledSummaryFmt, 1, 1) || strings.Contains(got, "모든 목표를 달성") {
+		t.Fatalf("미결이 섞인 목표 없음 요약 %q", got)
+	}
+	assertKoreanError(t, "goalless_settled", got)
+	if err := store.SetNodeState(goals[1], "met"); err != nil {
+		t.Fatal(err)
+	}
+	if got := goallessTaskDoneText(store); got != goallessTaskDoneSummary {
+		t.Fatalf("모두 달성한 목표 없음 요약 %q", got)
 	}
 }
 
