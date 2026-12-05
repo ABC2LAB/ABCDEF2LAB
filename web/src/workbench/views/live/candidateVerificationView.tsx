@@ -10,7 +10,11 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "@/lib/diagnosis/api";
 
 import { cx } from "../../lib/cx";
+import { getCandidateAccessPolicy } from "../../live/accessPolicy";
 import {
+  ACCESS_REVIEW_METHOD,
+  ACCESS_REVIEW_VERDICT_TEXT,
+  accessClassText,
   type AuthPreparation,
   answerQuestion,
   CANCELABLE,
@@ -36,6 +40,7 @@ import { candidateIdOf } from "../../live/productVerdicts";
 import { usePoll } from "../../live/usePoll";
 import { Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { AccessPolicyBox } from "./AccessPolicyBox";
 
 /** 끝나지 않은 검증을 다시 읽는 간격(ms) */
 const ACTIVE_POLL_MS = 4000;
@@ -336,7 +341,134 @@ function UnconfirmedEnd({ v }: { v: Verification }) {
   );
 }
 
-function Current({ v, act, busy, ids }: { v: Verification; act: Act; busy: boolean; ids: [string, string] }) {
+/**
+ * 사용자 선택형 접근통제 후속 검토(e3/v1)의 현재 상태. 단계는 선택 → 후속 실행 → 판정 셋이고, 판정은 프로그램(E③) 딱지다(모델
+ * 판정과 따로 셈). 선택 뒤 조건 대기면 같은 칸 안에 권한 정책 확인 상자를 둔다(질문은 고른 뒤에만, selected-access-review §6).
+ */
+/** 후속 검토에서 다르게 읽히는 상태 글(선택 뒤 조건 대기 · 새 실행) */
+const REVIEW_STATE_TEXT: Partial<Record<ProcessState, string>> = {
+  requested: "조건 확인 · 대기",
+  running: "후속 실행 중",
+};
+
+function ReviewCurrent({
+  v,
+  ids,
+  act,
+  busy,
+  evidenceDigest,
+}: {
+  v: Verification;
+  ids: [string, string];
+  act: Act;
+  busy: boolean;
+  evidenceDigest: string;
+}) {
+  const st = v.latest.process_state;
+  const code = v.latest.verdictCode;
+  // 후속 검토 취소(R3): 선택 대기는 송신 없이 닫고, 실행 중이면 실행을 끊는다(보내는 중이던 요청도 끊겨 결과를 알 수 없고 다시 보내지 않음).
+  // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다(#1079 이경준 리뷰 참고). 대기 중 취소는 보낸 것이 없어 바로 닫는다
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const sendCancel = () => {
+    setConfirmCancel(false);
+    act(
+      () => cancelVerification(ids[0], ids[1], v.id, null),
+      st === "running"
+        ? "취소를 보냈어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요."
+        : "취소했어요. 대상에 보낸 요청은 없어요.",
+    );
+  };
+  const cancelButton =
+    st === "running" && confirmCancel ? (
+      <>
+        <span className={s.help}>
+          실행 중이에요. 취소하면 보내는 중이던 요청은 끊겨 결과를 알 수 없게 되고 나머지는 보내지 않아요. 되돌릴 수
+          없어요.
+        </span>
+        <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={sendCancel}>
+          취소 확정
+        </button>
+        <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => setConfirmCancel(false)}>
+          그만두기
+        </button>
+      </>
+    ) : (
+      <button
+        className={cx(s.btn, s.sm)}
+        type="button"
+        disabled={busy}
+        onClick={() => (st === "running" ? setConfirmCancel(true) : sendCancel())}
+      >
+        검증 취소
+      </button>
+    );
+  return (
+    <div className={s["cv-cur"]}>
+      <p className={s["cv-state"]}>
+        <span className={cx(s.tag, s[STATE_TONE[st] ?? "in"])}>{REVIEW_STATE_TEXT[st] ?? STATE_TEXT[st]}</span>
+        <span>{reasonText(v.latest.reason)}</span>
+        <span className={s.help}>{when(v.latest.at ?? v.requested_at)}</span>
+      </p>
+      {st === "completed" ? (
+        <p className={s["cv-verdict-row"]}>
+          <span className={cx(s["cv-mv"], code === "confirmed" ? s["cv-model_supported"] : undefined)}>
+            {code ? (ACCESS_REVIEW_VERDICT_TEXT[code] ?? `모르는 판정(${code})`) : "—"}
+          </span>
+          <span className={s.help}>프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.</span>
+        </p>
+      ) : null}
+      {st === "requested" ? (
+        <>
+          <p className={s.help}>
+            권한 정책 · 정책 선언 · 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
+            대상에 보내지 않아요.
+          </p>
+          <AccessPolicyBox task={ids[0]} entryId={`candidate-${ids[1]}`} />
+          {v.request_key ? (
+            <div className={s.acts}>
+              <button
+                className={cx(s.btn, s.sm)}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const key = v.request_key;
+                  if (!key) return;
+                  // 같은 요청 키로 다시 보내면 새 이력 없이 서버가 조건을 다시 보고, 맞으면 이 후보 하나만 시작한다
+                  act(
+                    () => requestVerification(ids[0], ids[1], evidenceDigest, key, ACCESS_REVIEW_METHOD),
+                    "조건을 다시 확인하도록 보냈어요.",
+                  );
+                }}
+              >
+                조건 다시 확인
+              </button>
+              {cancelButton}
+            </div>
+          ) : (
+            <div className={s.acts}>{cancelButton}</div>
+          )}
+        </>
+      ) : null}
+      {st === "running" ? <div className={s.acts}>{cancelButton}</div> : null}
+    </div>
+  );
+}
+
+function Current({
+  v,
+  act,
+  busy,
+  ids,
+  evidenceDigest,
+}: {
+  v: Verification;
+  act: Act;
+  busy: boolean;
+  ids: [string, string];
+  evidenceDigest: string;
+}) {
+  if (v.method === ACCESS_REVIEW_METHOD)
+    return <ReviewCurrent v={v} ids={ids} act={act} busy={busy} evidenceDigest={evidenceDigest} />;
   const st = v.latest.process_state;
   let body: ReactNode = null;
   if (st === "analysis_ready") body = <AnalysisStep v={v} act={act} busy={busy} ids={ids} />;
@@ -395,6 +527,12 @@ function History({ rows }: { rows: Verification[] }) {
   );
 }
 
+/** 요청 버튼 글: 접근통제 후보는 '재현 검증'(프로그램 확정), 그 밖은 모델 검증 */
+function requestLabel(accessReview: boolean, again: boolean): string {
+  if (accessReview) return again ? "다시 재현 검증 요청" : "이 후보 재현 검증";
+  return again ? "다시 검증 요청" : "이 후보 검증 요청";
+}
+
 /** 새 검증 요청을 둘 수 있는가: 선택 검증 대상 후보이고 끝나지 않은 요청이 없을 때 */
 const canRequest = (p: VerificationPage) =>
   p.automatic.reason === "selected_verification_required" &&
@@ -413,6 +551,41 @@ export function SelectedVerificationCard({ taskId, entryId }: { taskId: string; 
 
 function VerificationCard({ taskId, candidate }: { taskId: string; candidate: string }) {
   const [open, setOpen] = useState(false);
+  // 종류를 읽지 못하면 검증 방법을 임의로 고르지 않는다.
+  const [accessReview, setAccessReview] = useState<boolean | null>(null);
+  // 기능 수준(BFLA) 후보는 프로그램 확정이 읽기 전용 권한 비교다(D1). 안내 문구만 다르다
+  const [functionReview, setFunctionReview] = useState(false);
+  // 객체 · 기능 수준이 모호한 접근통제 후보는 어느 검증 경로도 열지 않는다(서버도 거절)
+  const [ambiguous, setAmbiguous] = useState(false);
+  // 종류 조회 실패 · 다시 읽기(#1064 이경준 리뷰 P3): 한 번 실패하면 화면을 다시 열기 전까지 요청 버튼이 막히던 것을 다시 읽게 한다
+  const [kindFailed, setKindFailed] = useState(false);
+  const [kindTry, setKindTry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: kindTry 는 다시 읽기 트리거
+  useEffect(() => {
+    let live = true;
+    setAccessReview(null);
+    setFunctionReview(false);
+    setAmbiguous(false);
+    setKindFailed(false);
+    getCandidateAccessPolicy(taskId, Number(candidate))
+      .then((view) => {
+        if (!live) return;
+        if (view.status === "kind_ambiguous") {
+          setAmbiguous(true);
+          return;
+        }
+        setAccessReview(view.kind === "object" || view.kind === "function");
+        setFunctionReview(view.kind === "function");
+      })
+      .catch(() => {
+        if (!live) return;
+        setAccessReview(null);
+        setKindFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [taskId, candidate, kindTry]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const [requestKey, setRequestKey] = useState(newRequestKey);
@@ -451,7 +624,23 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
         poll.reload();
       });
   };
-  const title = <h3>선택 검증 · 모델</h3>;
+  let titleText = "선택 검증";
+  let requestHint = "후보 종류를 읽는 중이에요.";
+  if (ambiguous)
+    requestHint =
+      "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
+  else if (kindFailed)
+    requestHint = "후보 종류를 확인하지 못했어요. [후보 종류 다시 읽기]로 다시 읽은 뒤 선택해 주세요.";
+  if (accessReview === true) {
+    titleText = "선택 검증 · 프로그램 확정";
+    requestHint = functionReview
+      ? "고른 기능 하나를 관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
+      : "고른 후보만 새 실행으로 확인해요. 소유자 ID 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
+  } else if (accessReview === false) {
+    titleText = "선택 검증 · 모델";
+    requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";
+  }
+  const title = <h3>{titleText}</h3>;
   if (poll.error && !data)
     return (
       <section className={s.isec} aria-label="선택 검증">
@@ -476,23 +665,42 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       <p className={s.help}>
         {`저장 관찰 ${data.stored_evidence.observation_count}건 · ${reasonText(data.automatic.reason)}`}
       </p>
-      {latest ? <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} /> : null}
+      {data.access_class ? <p className={s.help}>{`접근통제 분류 · ${accessClassText(data.access_class)}`}</p> : null}
+      {latest ? (
+        <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} evidenceDigest={data.evidence_digest} />
+      ) : null}
       {canRequest(data) ? (
         <div className={s.acts}>
           <button
             className={cx(s.btn, latest ? undefined : s.pri)}
             type="button"
-            disabled={busy}
+            disabled={busy || accessReview === null}
             onClick={() =>
-              act(async () => {
-                await requestVerification(taskId, candidate, data.evidence_digest, requestKey);
-                setRequestKey(newRequestKey());
-              }, "검증을 요청했어요. 모델이 저장된 관찰부터 분석해요.")
+              act(
+                async () => {
+                  await requestVerification(
+                    taskId,
+                    candidate,
+                    data.evidence_digest,
+                    requestKey,
+                    accessReview ? ACCESS_REVIEW_METHOD : "llm/v1",
+                  );
+                  setRequestKey(newRequestKey());
+                },
+                accessReview
+                  ? "재현 검증을 요청했어요. 조건이 맞으면 프로그램이 이 후보 하나만 확인해요."
+                  : "검증을 요청했어요. 모델이 저장된 관찰부터 분석해요.",
+              )
             }
           >
-            {latest ? "다시 검증 요청" : "이 후보 검증 요청"}
+            {requestLabel(accessReview === true, !!latest)}
           </button>
-          <span className={s.help}>새 요청이 필요하면 계획을 따로 승인해야 보내요.</span>
+          <span className={s.help}>{requestHint}</span>
+          {kindFailed ? (
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => setKindTry((n) => n + 1)}>
+              후보 종류 다시 읽기
+            </button>
+          ) : null}
         </div>
       ) : null}
       {msg ? (

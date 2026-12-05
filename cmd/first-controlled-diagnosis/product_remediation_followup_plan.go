@@ -83,21 +83,20 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	}
 	plans := make([]followup.Plan, 0, len(request.Items))
 	for _, item := range request.Items {
-		id, ok := strings.CutPrefix(item.EntryID, "product-verdict-")
-		verdictID, parseErr := strconv.ParseInt(id, 10, 64)
-		if !ok || parseErr != nil || verdictID <= 0 || strconv.FormatInt(verdictID, 10) != id {
+		verdictTask, verdictID, verdictJob, ok := productFollowupVerdictRef(ctx, pool, request.SourceTask, auth.Job.ID, item.EntryID)
+		if !ok {
 			return failed(followup.ReasonOriginalRequestUnavailable)
 		}
 		record, err := db.GetDiagnosticRemediationRecord(ctx, pool, request.SourceTask, item.EntryID)
 		if err != nil || record == nil || record.Stale || record.ID != item.RecordID || record.Bundle.InputDigest != item.OriginalDigest {
 			return failed(followup.ReasonOriginalRequestUnavailable)
 		}
-		verified, err := server.ReadFollowupProductVerdict(ctx, pool, request.SourceTask, verdictID, auth.Job.ID)
+		verified, err := server.ReadFollowupProductVerdict(ctx, pool, verdictTask, verdictID, verdictJob)
 		if err != nil {
 			return failed(followup.ReasonOriginalRequestUnavailable)
 		}
 		source, reason := productFollowupSource(ctx, b.config.RunsDir, productFollowupVerdict{
-			TaskID: request.SourceTask, ResourceType: verified.ResourceType, Value: verified.Value,
+			TaskID: verdictTask, ResourceType: verified.ResourceType, Value: verified.Value,
 			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir))
 		if reason != "" {
 			return failed(reason)
@@ -170,15 +169,6 @@ func digestProductFollowupInput(v any) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
 // planRemediationFollowup is invoked only over the private ProductControl IPC.
 // A repeated call returns the stored plan; it never changes the approval scope
 // and never sends HTTP to the target.
@@ -211,4 +201,27 @@ func (b *urlPreparationRuntime) planRemediationFollowup(ctx context.Context, idT
 		return "", errPreparation
 	}
 	return "planned", nil
+}
+
+// productFollowupVerdictRef는 이행점검 항목이 가리키는 제품 확정 판정의 위치(판정 task·판정 ID·그 회차 job)다. 원래 회차 판정
+// (product-verdict-N)은 원래 task·원래 job이다. 사용자가 고른 후속 검토가 확정해 원본 후보 항목에 투영된 판정(candidate-N)은 실행
+// 결속이 가리키는 후속 검토 task·후속 job이다(작업 16, DB 함수 remediation_followup_access_review_verdict와 같은 규칙). 원래
+// 회차의 승인·범위·제외 경로 검사는 호출자가 원래 job으로 그대로 한다. 그 밖의 모양이거나 이을 수 없으면 ok=false다.
+func productFollowupVerdictRef(ctx context.Context, pool *sql.DB, sourceTask int64, sourceJob, entry string) (task, verdict int64, job string, ok bool) {
+	if id, product := strings.CutPrefix(entry, "product-verdict-"); product {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
+			return 0, 0, "", false
+		}
+		return sourceTask, n, sourceJob, true
+	}
+	candidate, found := server.FollowupCandidateEntryID(entry)
+	if !found {
+		return 0, 0, "", false
+	}
+	review, err := server.ResolveFollowupAccessReviewVerdict(ctx, pool, sourceTask, candidate)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	return review.ReviewTask, review.VerdictID, review.JobID, true
 }

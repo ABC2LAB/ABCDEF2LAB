@@ -50,6 +50,21 @@ func main() {
 	flag.StringVar(&login.header, "session-header", "Authorization", "session header")
 	flag.StringVar(&login.prefix, "session-prefix", "Bearer ", "session header value prefix")
 	flag.StringVar(&login.selectedAccount, "selected-account", "", "selected candidate fixture account label (default: first label)")
+	// 접근통제 후속 검토 종단 시험(vampi-access-front·vampi-bola-model)의 앱 모양이다. 앱별 값은 시험 overlay가 준다.
+	access := vampiAccessConfig{}
+	flag.StringVar(&access.objectList, "object-list-path", "", "owned target object list path")
+	flag.StringVar(&access.listItems, "object-list-items", "", "object list response array field")
+	flag.StringVar(&access.listID, "object-list-id", "", "object list item id field")
+	flag.StringVar(&access.listOwner, "object-list-owner", "", "object list item owner field")
+	flag.StringVar(&access.objectTemplate, "object-path-template", "", "object read path template ending in /{id}")
+	flag.StringVar(&access.objectID, "object-id-field", "", "object response id field")
+	flag.StringVar(&access.objectOwner, "object-owner-field", "", "object response owner field")
+	flag.StringVar(&access.lookupPath, "lookup-path", "", "front query-id alias path")
+	flag.StringVar(&access.lookupKey, "lookup-key", "", "front query-id alias key")
+	flag.StringVar(&access.bundleTemplate, "bundle-path-template", "", "front array bundle path template ending in /{id}")
+	flag.StringVar(&access.bundleItems, "bundle-items", "", "front array bundle response array field")
+	flag.StringVar(&access.adminPath, "admin-path", "", "front synthetic administrator read path")
+	flag.StringVar(&access.adminQuery, "admin-query", "", "canonical query the synthetic model adds to the administrator read")
 	flag.StringVar(&login.objectPath, "object-path", "", "owned target object path with {value} for the cross-account read (empty: none)")
 	flag.StringVar(&login.objectField, "object-field", "", "identity response field whose value fills {value} in -object-path")
 	flag.Parse()
@@ -83,6 +98,10 @@ func main() {
 		must(serveSelectedVampiFront(*upstream, "/rest/products/search", login.identityPath, login.loginPath))
 		return
 	}
+	if *mode == "vampi-access-front" {
+		must(serveVampiAccessFront(*upstream, login.identityPath, access))
+		return
+	}
 	var u *url.URL
 	readyAddress := ""
 	var protectedEcho http.Handler
@@ -109,7 +128,7 @@ func main() {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "object_reads": objectReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
-	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" {
+	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" || *mode == "vampi-bola-model" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /stats", stats)
 		mux.HandleFunc("POST /hold-next-final", func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +145,11 @@ func main() {
 			login.exploreOnly = *mode == "workflow-explore-login-model"
 			login.csrfMode = *mode == "workflow-csrf-model"
 			handler = workflowLoginModel(login)
+		} else if *mode == "vampi-bola-model" {
+			if login.loginPath == "" || login.identityPath == "" || !access.valid() {
+				must(fmt.Errorf("access_fixture_config_required"))
+			}
+			handler = vampiAccessModel(login, access)
 		} else if *mode == "selected-model" {
 			handler = selectedModel(*target)
 		} else if *mode == "selected-model-nosniff" {

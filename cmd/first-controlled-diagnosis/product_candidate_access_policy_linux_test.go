@@ -1,0 +1,176 @@
+//go:build linux
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Autumn-27/artex/candidateverify"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/responseevidence"
+	"github.com/Autumn-27/artex/server"
+)
+
+// 후보 정책 확인 상태(계약 access-policy-confirmation §2·§6): 접근통제 후보만 묻고, 원본 관찰의 실제 경로·계정 귀속으로 범위를 만들며,
+// 정책이 없을 때만 policy_needed다. 같은 범위의 정책은 다른 후보가 재사용하고(reused), '잘 모르겠어요'는 정책이 아니라 policy_unknown이다.
+// 관찰·경로가 없으면 범위를 지어내지 않는다. 어느 상태든 확정 검토 준비는 거짓이다(후속 확정 검토 없음).
+func TestCandidateAccessPolicyView(t *testing.T) {
+	r, _, target := accountTestTarget(t, true)
+	sha := strings.Repeat("b", 64)
+	runsDir, _ := liveRunFixtureWith(t, nil, func(p *server.E2HTTPFilePolicy) {
+		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{{Label: "tester-b", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "b.json", SHA256: sha}}}
+	})
+	attempt := strings.Repeat("c", 32)
+	row, _ := json.Marshal(server.E2AttemptPatternRow{AttemptID: attempt, ObservedPath: "/api/Orders/5", QueryAbsent: true, DisplayVersion: server.E2AttemptObservedDisplayVersion,
+		RequestAuthContext: "cookie", RequestAccountRef: server.CandidateAccountRevision("tester-b", sha)})
+	writeState(t, filepath.Join(runsDir, liveJob, "state"), server.E2AttemptPatternsFile, append(row, '\n'))
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}, config: urlPreparationInstallation{RunsDir: runsDir}}
+	job := &diagnosisprep.Job{ID: liveJob, TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	original := &candidateverify.StoredObservationV2{Source: candidateverify.SourceV2{CallRef: "call-1",
+		Observation: e2proxy.HTTPObservation{AttemptRef: attempt, Method: "GET", StatusCode: 200, RequestAuthContext: "cookie",
+			RequestAccountRef: server.CandidateAccountRevision("tester-b", sha)}}}
+	candidate := func(id int64, class string) db.DiagnosticCandidate {
+		return db.DiagnosticCandidate{ID: id, VulnClass: class, Name: "주문 조회", CallRef: "call-1", EvidenceDigest: strings.Repeat("d", 64)}
+	}
+
+	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "sql_injection"), Original: original}); v.Status != accessStatusNotAccessControl || scope != nil {
+		t.Fatalf("non access-control candidate asked: %+v", v)
+	}
+	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor")}); v.Status != accessStatusObservation || scope != nil {
+		t.Fatalf("scope invented without original observation: %+v", v)
+	}
+	v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original})
+	if v.Status != accessStatusNeeded || v.Kind != accessPolicyObject || scope == nil || *scope != (accessPolicyScope{Kind: accessPolicyObject, Method: "GET", PathTemplate: "/api/Orders/{id}"}) {
+		t.Fatalf("policy needed: %+v %+v", v, scope)
+	}
+	if o := v.Observation; o == nil || o.Path != "/api/Orders/5" || o.AccountLabel != "tester-b" || o.AccountRole != "member" || o.StatusCode != 200 {
+		t.Fatalf("observation: %+v", v.Observation)
+	}
+	// 객체 수준 후보의 남은 것은 후속 검토 대기 사유다(선언 없음). 정책 질문은 고른 뒤에만 화면에 보인다(selected-access-review §6).
+	if v.VerificationReady || !containsAll(v.Missing, accessMissingPolicy, accessWaitDeclarationMissing) || containsAll(v.Missing, accessMissingFollowup) {
+		t.Fatalf("readiness: %+v", v)
+	}
+	// 모름 → policy_unknown(질문은 그대로, 확정 근거 아님)
+	src := accessPolicySource{TaskID: "9", CandidateID: 1, EvidenceDigest: strings.Repeat("d", 64), CallRef: "call-1"}
+	unknown, err := r.putAccessPolicy("ARTEX", target.ID, accessPolicyInput{Scope: *scope, Choice: "unknown", Source: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original}); v.Status != accessStatusUnknown || v.Policy == nil || v.Policy.Reused {
+		t.Fatalf("unknown answer: %+v", v)
+	}
+	if _, err := r.putAccessPolicy("ARTEX", target.ID, accessPolicyInput{Scope: *scope, Choice: "owner_only", Supersedes: unknown.ID, Source: src}); err != nil {
+		t.Fatal(err)
+	}
+	// 같은 범위의 다른 후보는 질문 없이 재사용한다
+	v, _ = b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(2, "bola"), Original: original})
+	if v.Status != accessStatusAvailable || v.Policy == nil || !v.Policy.Reused || v.Policy.Structured.ExpectedAccess != "owner_only" {
+		t.Fatalf("reuse: %+v", v)
+	}
+	if containsAll(v.Missing, accessMissingPolicy) || !containsAll(v.Missing, accessWaitDeclarationMissing) || v.VerificationReady {
+		t.Fatalf("missing after owner_only: %+v", v.Missing)
+	}
+	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 수직 비교(D1) 준비 조건을 따로 본다: 가변 조각 경로는 관찰한 구체 경로 그대로
+	// 비교할 수 있지만(R4) 관리자 진술 계정이 없으면 준비되지 않는다(객체 수준 정책·선언을 재사용하지 않는다). 응답 구조 근거가 없으면
+	// 데이터 위치 후보가 없다(본문 전체 비교만).
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(3, "bfla"), Original: original}); v.Status != accessStatusNeeded || v.Kind != accessPolicyFunction ||
+		v.Policy != nil || v.VerificationReady || containsAll(v.Missing, accessMissingFollowup) || containsAll(v.Missing, accessWaitFunctionPath) ||
+		!containsAll(v.Missing, accessMissingPolicy, accessWaitAdminMissing) || len(v.DataPaths) != 0 {
+		t.Fatalf("function candidate reused object policy: %+v", v)
+	}
+	// 원본 응답 구조 근거가 있으면 기능 수준 후보에만 데이터 위치 후보를 낸다(값 없음, 배열 원소·bool 제외). 객체 수준 후보에는 없다.
+	withEvidence := *original
+	withEvidence.ResponseEvidence = &candidateverify.SelectedResponseEvidence{Evidence: responseevidence.Evidence{State: responseevidence.StateComplete,
+		JSON: &responseevidence.JSONStructure{Fields: []responseevidence.JSONField{{Path: "orders", Type: "array"}, {Path: "orders[].total", Type: "number"},
+			{Path: "success", Type: "bool"}, {Path: "summary", Type: "object"}}}}}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(3, "bfla"), Original: &withEvidence}); strings.Join(v.DataPaths, ",") != "orders,summary" {
+		t.Fatalf("function data paths: %+v", v.DataPaths)
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(2, "bola"), Original: &withEvidence}); len(v.DataPaths) != 0 {
+		t.Fatalf("object candidate got data paths: %+v", v.DataPaths)
+	}
+	// 역할 재확인 필요 계정의 관찰은 역할 사유가 붙는다
+	runsDir2, _ := liveRunFixtureWith(t, nil, func(p *server.E2HTTPFilePolicy) {
+		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{{Label: "tester-b", RoleReconfirmRequired: true, Credential: server.E2HTTPFilePin{File: "b.json", SHA256: sha}}}
+	})
+	writeState(t, filepath.Join(runsDir2, liveJob, "state"), server.E2AttemptPatternsFile, append(row, '\n'))
+	b.config.RunsDir = runsDir2
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(2, "bola"), Original: original}); !v.Observation.RoleReconfirmRequired || !containsAll(v.Missing, accessMissingRole) {
+		t.Fatalf("reconfirm account: %+v", v)
+	}
+	// 실제 경로 기록이 없으면 범위를 만들지 않는다
+	b.config.RunsDir = t.TempDir()
+	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(2, "bola"), Original: original}); v.Status != accessStatusObservation || scope != nil {
+		t.Fatalf("scope without exact path: %+v", v)
+	}
+	for path, want := range map[string]int64{
+		"/api/tasks/9/candidates/7/access-policy":  7,
+		"/api/tasks/9/candidates/07/access-policy": 0,
+		"/api/tasks/9/candidates/7/access-policy/": 0,
+		"/api/tasks/9/candidates/7":                0,
+	} {
+		if got, _ := candidateAccessPolicyRoute(path); got != want {
+			t.Errorf("route %s → %d", path, got)
+		}
+	}
+}
+
+func TestCandidateAccessPolicyPostRejectsUnobservedDataPath(t *testing.T) {
+	read := server.CandidateAccessObservation{Candidate: db.DiagnosticCandidate{EvidenceDigest: strings.Repeat("a", 64)}}
+	scope := &accessPolicyScope{Kind: accessPolicyFunction, Method: "GET", PathTemplate: "/admin/report"}
+	for _, tc := range []struct {
+		name, dataPath string
+		observation    *candidateAccessObservationView
+		wantStatus     int
+		wantReason     string
+	}{
+		{"observed", "report", &candidateAccessObservationView{dataPaths: []string{"report"}}, http.StatusNoContent, ""},
+		{"unobserved", "secret", &candidateAccessObservationView{dataPaths: []string{"report"}}, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"no_structure", "report", &candidateAccessObservationView{}, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"no_observation", "report", nil, http.StatusBadRequest, "function_data_path_unobserved"},
+		{"whole_body", "", &candidateAccessObservationView{}, http.StatusNoContent, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := candidateAccessPolicyBody{Observation: tc.observation}
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					t.Errorf("unexpected method: %s", r.Method)
+				}
+				if !rejectCandidateAccessPolicyPost(w, read.Candidate.EvidenceDigest, tc.dataPath, read, view, scope) {
+					w.WriteHeader(http.StatusNoContent)
+				}
+			})
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tasks/9/candidates/7/access-policy", nil))
+			if w.Code != tc.wantStatus {
+				t.Fatalf("POST status: got %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantReason != "" {
+				var body map[string]string
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != tc.wantReason {
+					t.Fatalf("POST error: %s (%v)", w.Body.String(), err)
+				}
+			}
+		})
+	}
+}
+
+func containsAll(list []string, want ...string) bool {
+	for _, w := range want {
+		found := false
+		for _, v := range list {
+			found = found || v == w
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

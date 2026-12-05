@@ -219,6 +219,9 @@ func explorationSystemPrompt(shell, apiRecon bool, credentials []E2HTTPAccountCr
 		if switchBrowser {
 			out += explorationBrowserAccounts + "\n" + explorationAccountCoverage + "\n"
 		}
+		if accountRolesStated(credentials) {
+			out += explorationAccountRoles + "\n"
+		}
 	} else {
 		out += "\n" + limits
 	}
@@ -235,10 +238,13 @@ func explorationCredentialLines(credentials []E2HTTPAccountCredential) string {
 	var b strings.Builder
 	b.WriteString("\nRegistered accounts:\n")
 	for _, c := range sorted {
-		b.WriteString("- " + c.Label + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
+		b.WriteString("- " + c.Label + accountRoleTag(c.Role) + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
 	}
 	return b.String()
 }
+
+// explorationAccountRoles는 운영자가 역할을 진술한 계정이 있는 탐색 세션의 안내다. 진술이 없는 세션의 지침 바이트는 바뀌지 않는다.
+const explorationAccountRoles = `Roles in parentheses are the operator's statement of each account's privilege level in the target service; the program did not verify them. With an account stated as admin, look for administrator-only pages, menus and API calls, and report them; do not use administrator functions that change state.`
 
 // ExplorationReady는 아직 모델이 없는 구성을 탐색 네트워크 시작 전에 거부할 때 쓴다.
 func (w *Worker) ExplorationReady() bool { return w != nil && w.prov != nil }

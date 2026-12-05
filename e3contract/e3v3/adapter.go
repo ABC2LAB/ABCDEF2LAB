@@ -26,7 +26,11 @@ type Request struct {
 	// Body는 확정 단계가 조립한 생성 본문이다(생성만). ObjectID는 요청 본문 칸 ID다(id_field일 때 생성·조회).
 	Body     e3contract.RequestBody
 	ObjectID string
-	Timeout  time.Duration
+	// Function은 수직 비교(BFLA D1)의 기능 조회 대상이다(기능 조회만).
+	Function e3contract.FunctionSpec
+	// Object는 읽기 기반 수평 비교(R1)의 객체 조회 대상이다(객체 조회만).
+	Object  e3contract.ObjectSpec
+	Timeout time.Duration
 }
 
 // E2는 어댑터가 E²(영수증·저널 v3, 이동찬)에 기대는 것이다(계약 §5·§9).
@@ -58,8 +62,9 @@ type Adapter struct {
 }
 
 var (
-	_ e3contract.Transport = (*Adapter)(nil)
-	_ e3contract.Journal   = (*Adapter)(nil)
+	_ e3contract.Transport         = (*Adapter)(nil)
+	_ e3contract.VerticalTransport = (*Adapter)(nil)
+	_ e3contract.Journal           = (*Adapter)(nil)
 )
 
 // New는 어댑터를 만든다.
@@ -95,6 +100,18 @@ func (a *Adapter) Read(ctx context.Context, req e3contract.ReadRequest) (e3contr
 		CreateRef: req.Create, ObjectID: req.ObjectID, Marker: req.Marker, Timeout: req.Timeout})
 }
 
+// FunctionRead는 수직 비교의 기능 조회 GET이다(관리자·일반 사용자·세션 없음 문맥).
+func (a *Adapter) FunctionRead(ctx context.Context, req e3contract.FunctionReadRequest) (e3contract.Observation, error) {
+	return a.send(ctx, Request{Program: e3contract.PurposeFunctionRead, Binding: req.Binding, Role: req.Role,
+		AccountLabel: req.AccountLabel, Function: req.Spec, Timeout: req.Timeout})
+}
+
+// ObjectRead는 읽기 기반 수평 비교(R1)의 객체 조회 GET이다(A·B·세션 없음 문맥).
+func (a *Adapter) ObjectRead(ctx context.Context, req e3contract.ObjectReadRequest) (e3contract.Observation, error) {
+	return a.send(ctx, Request{Program: e3contract.PurposeObjectRead, Binding: req.Binding, Role: req.Role,
+		AccountLabel: req.AccountLabel, ResourceType: req.Spec.ResourceType, Object: req.Spec, Timeout: req.Timeout})
+}
+
 func (a *Adapter) send(ctx context.Context, req Request) (e3contract.Observation, error) {
 	ev, err := a.e2.Send(ctx, req)
 	if err != nil {
@@ -122,6 +139,13 @@ func (a *Adapter) observe(ctx context.Context, binding e3contract.RunBinding, ev
 	// 조회다. 사용자 승인 모드의 승인 만료는 승인 기한이 확정 단계 시간 몫 끝에 맞춰져 문맥이 끝나는 바로 그 순간에 온다.
 	// 끝난 문맥으로 조회하면 보내지 않은 생성이 결과 불명·쓰기 unknown으로 남는다(리허설 F15, 2026-11-21). 그래서 취소
 	// 없는 문맥으로 조회한다. 보낸 관찰은 지금처럼 호출자 문맥이다.
+	if o.Role == e3contract.RoleAnonymous {
+		// 세션 없음 대조는 계정을 붙이지 않았다. 결속 참조가 비어 있어야 한다(Check가 이미 봤다).
+		if ev.AccountBindingRef != "" {
+			return e3contract.Observation{}, fmt.Errorf("%w: account_binding_ref", e3contract.ErrObservationMismatch)
+		}
+		return o, nil
+	}
 	lookupCtx := ctx
 	if !o.Sent {
 		lookupCtx = context.WithoutCancel(ctx)

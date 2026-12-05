@@ -66,7 +66,7 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 	if run {
 		// e3_write_consent·e3_resettable은 제품 발급(productE3PolicyRules)이 E③ 확정 단계를 켤 때 싣는 칸이다. factory는
 		// 같은 칸을 받으므로 실행 정책 문서도 받는다(선언 있는 회차의 확정 몫 읽기가 이 검증을 쓴다).
-		optional = append(optional, "workflow", "e3_write_consent", "e3_resettable", "selected_account_ref", "exploration_login_evidence", "exploration_source_digest", "followup_only")
+		optional = append(optional, "workflow", "e3_write_consent", "e3_resettable", "selected_account_ref", "exploration_login_evidence", "exploration_source_digest", "followup_only", "excluded_paths")
 		approvalMode = approvalMode || policy.ApprovalMode == e2proxy.ApprovalConfirmEveryRequest || policy.ApprovalMode == e2proxy.ApprovalWorkbenchV1
 	}
 	if !e2HTTPExactJSON(raw, top, optional, "evaluation", "upstream_ca") || !validE2HTTPFileAuth(policy.Auth, policy.HeaderMode, policy.Rules) || !validE2HTTPFollowupPolicy(policy) ||
@@ -133,13 +133,9 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 		policy.Workflow.Format != diagnosisflow.Version || policy.Workflow.Mode == "" || !e2HTTPHash(policy.Workflow.InputSHA256)) {
 		return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 	}
-	// 제외 경로 칸은 쓰면 비지 않아야 한다. null·빈 배열이 "제외 없음"으로 조용히 바뀌지 않게 한다(E② 정책 검사가 패턴 문법을 본다).
-	if policy.Workflow != nil {
-		var workflow map[string]json.RawMessage
-		_ = json.Unmarshal(document["workflow"], &workflow)
-		if _, present := workflow["excluded_paths"]; present && len(policy.Workflow.ExcludedPaths) == 0 {
-			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
-		}
+	// 최상위 제외 경로 칸(워크플로 없는 실행이 이어받은 목록)은 실행 정책에서만, 워크플로 칸 없이, 비지 않게 쓴다.
+	if !e2HTTPExcludedPathsField(raw, policy) || len(policy.ExcludedPaths) > 0 && !run {
+		return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 	}
 	if policy.Evaluation != nil {
 		if !e2HTTPExactJSON(document["evaluation"], []string{"run_ref", "llm_backend", "target_kind"}, nil) {
@@ -194,8 +190,11 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 		if err != nil {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}
+		// 쿼리가 있는 기능 조회 목적 규칙(R4)은 정준 쿼리 원문 하나만 싣는 GET 규칙이다(헤더·엄격 헤더 없음, 목적 규칙이라 접두 매칭 칸 없음).
+		functionQuery := rule.Purpose == e2proxy.PurposeE3FunctionRead && rule.PathMatch == "" && len(rule.RequestHeaders) == 0 && !rule.StrictHeaders &&
+			len(rule.Methods) == 1 && rule.Methods[0] == "GET"
 		if !validSelectedActionInputs(nil, rule.RequestHeaders) || !validSelectedPolicyQuery(rule.ExactQuery) ||
-			(rule.ExactQuery != "" || len(rule.RequestHeaders) > 0 || rule.StrictHeaders) && (rule.PathMatch != "exact" || rule.Purpose != "" || len(rule.Methods) != 1 ||
+			(rule.ExactQuery != "" && !functionQuery || len(rule.RequestHeaders) > 0 || rule.StrictHeaders) && (rule.PathMatch != "exact" || rule.Purpose != "" || len(rule.Methods) != 1 ||
 				rule.Methods[0] != "GET" && rule.Methods[0] != "HEAD") {
 			return E2HTTPFilePolicy{}, "", ErrE2HTTPHost
 		}

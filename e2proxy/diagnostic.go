@@ -204,9 +204,12 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 	sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
 	return out
 }
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic) {
+
+// observeHTTP는 진단 관찰 한 건을 남기고, 그 관찰의 계정 귀속(RequestAuthContext·RequestAccountRef)을 돌려준다. 화면용
+// 시도 기록(AttemptObserver)이 같은 값을 쓴다. 관찰을 남기지 않으면 둘 다 빈 값이다.
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic) (authContext, accountRef string) {
 	if req == nil || req.URL == nil {
-		return
+		return "", ""
 	}
 	// Endpoint는 승인된 prefix로 일반화한다. 정확한 요청 경로는 아래의
 	// 별도 보호 검사를 통과한 경우에만 RequestPath(비교 키)와 RequestTarget(표시 전용)에 남긴다.
@@ -274,12 +277,15 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		}
 		obs.RequestAuthContext = requestAuthContext(sentHeaders, c.e.cfg.TargetCredentialHeader)
 		obs.RequestQueryKeys = requestQueryKeys(req.URL.RawQuery, c.e.RedactRecord)
-		if c.e.cfg.ResolveSentAccount != nil {
+		// 알 수 없는 헤더는 다른 자격일 수 있다. 알려진 세션 하나가 맞더라도 혼합 가능성을 버리지 않는다.
+		if obs.RequestAuthContext != "unknown" && c.e.cfg.ResolveSentAccount != nil {
 			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
 		}
 		obs.RequestURLDigest = c.requestURLDigest(req.URL)
 		traffic.accountRef = obs.RequestAccountRef
-		traffic.anonymous = obs.RequestAuthContext == "none"
+		// 귀속할 수 없는 요청도 값의 첫 출처는 비워 둔 채 기억한다. 완전히 건너뛰면 그 값이 나중에
+		// 다른 계정에서 다시 나왔을 때 그 계정을 첫 출처로 잘못 기록한다. 관찰의 unknown 분류는 유지한다.
+		traffic.anonymous = obs.RequestAccountRef == ""
 		traffic.urlComponents = urlObjectComponents(req.URL)
 		traffic.origin = requestOrigin(req.URL)
 		traffic.page = requestPageKey(method, req.URL)
@@ -293,6 +299,8 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
 		obs.ResponseRedirectPath = c.sameOriginRedirectPath(req.URL, resp.Header.Get("Location"))
 	}
+	// 관찰 목록이 상한에 걸려도 화면용 시도 기록은 같은 계정 귀속을 받는다.
+	authContext, accountRef = obs.RequestAuthContext, obs.RequestAccountRef
 	if resp != nil && r.ResponseReceived && r.ResponseComplete {
 		obs.ResponseMediaClass = diagnosticMediaClass(resp.Header.Get("Content-Type"))
 		if (method == http.MethodGet || method == http.MethodHead) && r.StatusCode == http.StatusOK {
@@ -342,6 +350,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		c.e.responseEvidenceBytes += encodedBytes
 		c.responseEvidence = append(c.responseEvidence, *attached)
 	}
+	return authContext, accountRef
 }
 
 // MaxRequestQueryKeys는 관찰 하나에 싣는 쿼리 키 이름 수 상한이다(e3contract.MaxCandidateQueryKeys와 같다).
@@ -462,8 +471,9 @@ func knownOrdinaryObservationHeader(name string) bool {
 	if reservedAttributionHeader(name) {
 		return true
 	}
+	// 표준 전송·조건·Fetch Metadata 헤더는 계정 신원이 아니다. 임의 X-*·Sec-*는 자격을 실을 수 있으므로 계속 unknown으로 둔다.
 	switch http.CanonicalHeaderKey(name) {
-	case "Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "Content-Type", "X-Requested-With":
+	case "Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "Content-Type", "Content-Length", "Origin", "Referer", "Cache-Control", "Pragma", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "Range", "Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-User", "X-Requested-With":
 		return true
 	}
 	return false

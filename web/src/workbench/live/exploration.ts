@@ -62,7 +62,7 @@ export const BOUNDARY_REASON_LABEL: Record<BoundaryReason, string> = {
   login_verification_pending: "로그인 확인 중(같은 계정)",
   browser_account_in_use: "브라우저에 다른 계정 로그인 중",
   login_password_unregistered: "등록 계정에 등록 안 된 비밀번호",
-  login_endpoint_rejections_exhausted: "없는 로그인 경로 거절 상한(같은 계정·아이디)",
+  login_endpoint_rejections_exhausted: "로그인 경로·메서드 거절 상한(같은 계정·아이디)",
 };
 
 const KNOWN_REASONS = new Set<string>(Object.keys(BOUNDARY_REASON_LABEL));

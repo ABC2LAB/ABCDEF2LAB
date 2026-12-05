@@ -178,9 +178,11 @@ type E2HTTPLearnedLogin struct {
 	FieldsFromResponse []string
 }
 
-// E2HTTPAccountCredential은 등록 계정 하나의 라벨·아이디·비밀번호다. 라벨은 화면·감사용 이름이다.
+// E2HTTPAccountCredential은 등록 계정 하나의 라벨·아이디·비밀번호다. 라벨은 화면·감사용 이름이다. Role은 결속 때 동결한
+// 운영자 역할 진술(member·admin, 없으면 빈 값)이다(docs/contracts/multi-account-authorization.md §2).
 type E2HTTPAccountCredential struct {
 	Label    string
+	Role     string
 	Username string
 	Password string
 }
@@ -1295,10 +1297,39 @@ func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Label < sorted[j].Label })
 	var b strings.Builder
 	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
+	if accountRolesStated(sorted) {
+		b.WriteString(e2HTTPAccountRoles + "\n")
+	}
 	for _, c := range sorted {
-		b.WriteString("- " + c.Label + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
+		b.WriteString("- " + c.Label + accountRoleTag(c.Role) + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
 	}
 	return b.String()
+}
+
+// e2HTTPAccountRoles는 운영자가 역할을 진술한 계정이 있는 실행의 진단 지침이다(docs/contracts/multi-account-authorization.md
+// §2·§5). 역할은 운영자 진술이고 프로그램이 확인한 값이 아니라고 밝힌다. 역할로 전송 권한이 늘지 않으며, 관리자 전용
+// 상태 변경 기능은 어느 계정으로도 부르지 않게 한다(지시서 §11). 진술이 없는 실행의 지침 바이트는 바뀌지 않는다.
+const e2HTTPAccountRoles = `Roles in parentheses are the operator's statement of each account's privilege level in the target service; the program did not verify them. Accounts stated as member are ordinary users at the same privilege level: compare them for object-level access control (one member reading another member's objects: BOLA, IDOR when the object is addressed by a direct identifier). An account stated as admin is a target-service administrator: find functions and data that only it can use, then check with read-only requests whether a member session, or no session, can use the same function (function-level access control: BFLA). Send exactly one account's session in each request and never reuse the admin session in a request meant to test a member. An account without a stated role has an unknown privilege level; do not claim a privilege violation that depends on it. A role never widens what E2 lets you send. Never call state-changing admin functions (delete, role or permission change, payment, reset, account management) with any account.`
+
+// accountRolesStated는 역할을 진술한 계정이 하나라도 있는지다.
+func accountRolesStated(credentials []E2HTTPAccountCredential) bool {
+	for _, c := range credentials {
+		if c.Role != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// accountRoleTag는 자격 줄의 역할 꼬리표다. 진술이 없으면 빈 값이라 줄이 역할을 넣기 전과 같다. 진술할 수 없는 값은
+// 결속 검사(validE2HTTPFileAuth)가 이미 막았지만, 여기서도 알려진 값만 싣는다.
+func accountRoleTag(role string) string {
+	// 값은 diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같다(agent는 diagnosisprep에 기대지 않는다).
+	switch role {
+	case "member", "admin":
+		return " (operator-stated role: " + role + ")"
+	}
+	return ""
 }
 
 // e2HTTPAccountLines는 Worker 지침의 등록 계정 부분이다: 자격 줄과, 자격이 있을 때만 같은 회차 탐색의 로그인 모양 줄.
