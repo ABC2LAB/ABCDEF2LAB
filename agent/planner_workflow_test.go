@@ -57,4 +57,20 @@ func TestPlannerWorkflowPathsRemainUserData(t *testing.T) {
 	if !userFound {
 		t.Fatal("target data absent from user input")
 	}
+	// 실제 Plan 경로가 진단 라운드 입력을 쓴다: 변화 없는 깨움 + 의도 없는 새 작업이라 멈춘 심장박동 머리말과 진단 바닥 규칙이다
+	// (docs/loop-restore-decision.md §4 의도 0개 규칙).
+	stalledRound := false
+	for _, m := range probe.request.Messages {
+		text := m.Text()
+		stalledRound = stalledRound || m.Role == llm.RoleUser && strings.HasPrefix(text, e2HTTPPlannerStalledLead) && strings.Contains(text, e2HTTPPlannerRoundRule)
+	}
+	if !stalledRound {
+		t.Fatal("diagnosis planner round input lacks the stalled lead and the narrowed zero-intent rule")
+	}
+	// 실제 조립된 system 입력도 Hard floor 뒤에 같은 막힘 예외를 싣는다: 목표 미달성·활성 의도 0·보낼 수 있는 요청 0이면
+	// system과 user 둘 다 0개를 허용한다(#1138 이동찬 P2).
+	system := strings.Join(probe.request.System, "\n")
+	if floor, tail := strings.Index(system, "**Hard floor (highest priority)**"), strings.Index(system, e2HTTPPlannerSystemZeroIntentRule); floor < 0 || tail < floor {
+		t.Fatal("assembled diagnosis planner system lacks the zero-intent exception after the hard floor")
+	}
 }
