@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/learnedlogin"
 	"log"
 	"net/http"
 	"net/netip"
@@ -91,6 +92,12 @@ type E2HTTPFileOptions struct {
 	Supervisor       E2HTTPExecutionSupervisor
 	ObserveEvent     func(context.Context, e2proxy.Event) error
 	ObserveResult    func(context.Context, e2runner.Result) error
+	// SelectedLogin은 선택 후보 학습 로그인 결과를 받는다(값 없음). 실행 시작의 학습 로그인 뒤 한 번, 권한 재확인보다 먼저
+	// 부른다(권한 철회로 실행이 실패해도 송신 여부를 알게). nil이면 부르지 않는다.
+	SelectedLogin func(E2HTTPSelectedLoginOutcome)
+	// SelectedAuthCheck는 선택 후보 학습 로그인 실행의 인증 대조 결과를 받는다(값 없음, 계약 selected-candidate-learned-login.md
+	// §4-1). 실행기가 행동을 끝내거나 멈출 때 한 번 부른다. nil이면 부르지 않는다.
+	SelectedAuthCheck func(CandidateAuthCheck)
 	// AttemptPathObserver는 수용시험 회차(eval-e2 설정 v2)의 별도 경로 투영에 쓴다. 제품 화면용 관찰 훅은
 	// 옵션이 nil이고 평가 설정이 없을 때 factory가 건다.
 	AttemptPathObserver e2proxy.AttemptPathObserver
@@ -706,9 +713,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		var selectedSessionHeaders func() (http.Header, bool)
 		credentialHeader := ""
 		if policy.Auth != nil {
-			if policy.Auth.Login != nil {
-				credentialHeader = policy.Auth.Login.Header
-			}
+			credentialHeader = e2HTTPAuthCredentialHeader(policy.Auth)
 			accountRefs := make(map[string]string, len(policy.Auth.Accounts))
 			for _, account := range policy.Auth.Accounts {
 				accountRefs[account.Label] = CandidateAccountRevision(account.Label, account.Credential.SHA256)
@@ -820,7 +825,12 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			// 정책(이전 결속)과 선택 후보 검증 회차(#950, 모델이 없는 프로그램 회차)다. 세션 값은 출력 가림 전용 값으로 등록되고
 			// 실행 메모리에만 있다. 결과(값 없음)는 계정별로 실행 기록에 남긴다.
 			var authErr error
-			auth, authErr = e2HTTPAuthPrep(taskctx, execution, dir, e2HTTPApprovedOrigin(policy), *policy.Auth)
+			if policy.Auth.LearnedMethod != nil {
+				// 선택 후보 검증의 학습 로그인(계획에 결속한 방법·계정 하나, 전용 규칙). 로그인 설정(9칸)을 쓰지 않는다.
+				auth, authErr = e2HTTPSelectedLearnedLogin(taskctx, execution, dir, e2HTTPApprovedOrigin(policy), *policy.Auth, input.SelectedLogin)
+			} else {
+				auth, authErr = e2HTTPAuthPrep(taskctx, execution, dir, e2HTTPApprovedOrigin(policy), *policy.Auth)
+			}
 			accountAuth = auth.AccountAuth
 			if authErr != nil || current(taskctx) != nil {
 				return failed(execution, runner)
@@ -875,7 +885,8 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			prober.execution, prober.tracker, prober.calls = execution, loginAttempts, programCalls
 			go prober.run(taskctx)
 		}
-		if policy.Auth != nil && policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && (policy.FollowupOnly || len(credentials) > 0 || len(auth.Sessions) > 0) {
+		// 선택 후보 학습 로그인 실행에는 다시 로그인 경로가 없다(로그인 설정이 없고 E③ 확정 몫도 없음, 한 번만 로그인).
+		if policy.Auth != nil && policy.Auth.LearnedMethod == nil && policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && (policy.FollowupOnly || len(credentials) > 0 || len(auth.Sessions) > 0) {
 			authPolicy, origin := *policy.Auth, e2HTTPApprovedOrigin(policy)
 			// 모델 회차에는 Worker의 refresh_session이 없다(모델이 직접 다시 로그인한다, 2026-11-26). 선택 후보 검증 회차(#950)는
 			// 프로그램이 같은 계정 세션을 다시 받아야 하므로(두 번째 재검증 등) 그 경로를 남긴다.
@@ -913,7 +924,14 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			verifySelected = hostRecorder.ObservedAt
 			verifyFollowup = hostRecorder.FollowupObservedAt
 		}
-		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, ProofLimit: proofLimit, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober}, nil
+		var selectedLogin *learnedlogin.Method
+		var selectedLoginPaths []string
+		if policy.Auth != nil && policy.Auth.LearnedMethod != nil && policy.SelectedAccountRef != "" {
+			m := policy.Auth.LearnedMethod.Clone()
+			selectedLogin = &m
+			selectedLoginPaths = append([]string(nil), auth.LoginPaths...)
+		}
+		return E2HTTPRunOptions{Runner: newLocalE2HTTPRun(runner), Execution: execution, Release: release, ObserveResult: input.ObserveResult, VerifySelected: verifySelected, VerifyFollowup: verifyFollowup, ProofLimit: proofLimit, AccountAuth: accountAuth, Sessions: auth.Sessions, RefreshSession: refresh, Credentials: credentials, LearnedLogins: learnedLogins, LoginAttempts: loginAttempts, sessionStore: sessionStore, programCalls: programCalls, loginContrast: prober, SelectedLogin: selectedLogin, SelectedLoginPaths: selectedLoginPaths, SelectedAuthCheck: input.SelectedAuthCheck}, nil
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))

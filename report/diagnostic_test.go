@@ -110,6 +110,31 @@ func TestDiagnosticReportKeepsTargetCredentials(t *testing.T) {
 	}
 }
 
+func TestDiagnosticReportKeepsObservedRedirectPath(t *testing.T) {
+	in := diagnosticFixture()
+	e := &in.Entries[3]
+	e.Evidence = `{"trusted":{"call":{"observations":[{"request_path":"/books/12","response_redirect_path":"/private/login"}]}}}`
+	storedEvidence := e.Evidence
+	html, err := DiagnosticHTML(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docx, err := DiagnosticDOCX(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, output := range map[string]string{"HTML": string(html), "DOCX": wordDocumentText(t, readWord(t, docx)["word/document.xml"])} {
+		for _, path := range []string{"/books/12", "/private/login"} {
+			if !strings.Contains(output, path) {
+				t.Fatalf("%s lost observed path %q", name, path)
+			}
+		}
+	}
+	if e.Evidence != storedEvidence {
+		t.Fatal("report changed stored evidence")
+	}
+}
+
 // 가림이 없으므로 '노출 자격 값을 가렸다'는 요약 줄도 없다. HTML·DOCX 둘 다 값을 그대로 싣는다.
 func TestDiagnosticReportHasNoCredentialRedactionSummary(t *testing.T) {
 	in := diagnosticFixture()
