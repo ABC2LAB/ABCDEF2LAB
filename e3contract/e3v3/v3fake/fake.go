@@ -186,6 +186,9 @@ func (f *E2) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 	case e3contract.PurposeFunctionRead:
 		o, err = f.Target.FunctionRead(ctx, e3contract.FunctionReadRequest{Binding: req.Binding, Spec: req.Function, Role: req.Role,
 			AccountLabel: req.AccountLabel, Timeout: req.Timeout})
+	case e3contract.PurposeObjectRead:
+		o, err = f.Target.ObjectRead(ctx, e3contract.ObjectReadRequest{Binding: req.Binding, Spec: req.Object, Role: req.Role,
+			AccountLabel: req.AccountLabel, Timeout: req.Timeout})
 	default:
 		return e3v3.Event{}, fmt.Errorf("v3fake: 목적 %q", req.Program)
 	}
@@ -215,7 +218,7 @@ func (f *E2) Send(ctx context.Context, req e3v3.Request) (e3v3.Event, error) {
 		result.StatusCode, result.Normal, result.RequestMarkerFree, result.Marker = o.StatusCode, o.Normal, o.RequestMarkerFree, o.Marker
 		result.BodyDigestSHA256, result.BodyComplete = o.BodyDigestSHA256, o.BodyComplete
 		result.ObjectIDDigest, result.SubjectDigest = o.ObjectIDDigest, o.SubjectDigest
-		result.DataDigest, result.DataPresent = o.DataDigest, o.DataPresent
+		result.DataDigest, result.DataPresent, result.OwnerDigest, result.DataReflected = o.DataDigest, o.DataPresent, o.OwnerDigest, o.DataReflected
 		if f.Unrecorded == nil || !f.Unrecorded(intent) {
 			f.append(intent)
 		}

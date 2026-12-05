@@ -178,10 +178,16 @@ func declarationScopeField(rec productTargetRecord, d e3contract.Declaration) st
 		return "identity.path"
 	}
 	for i, t := range d.Types {
+		prefix := fmt.Sprintf("types[%d].", i)
 		if !t.Confirmable() {
+			// 생성 요청이 없는 읽기 전용 종류는 R1 비교 가능 여부와 관계없이 조회 틀을 승인 범위와 대조한다.
+			// 쿼리 ID 조회는 이 판의 R1에서 실행하지 않지만, 범위 밖 선언을 저장하지 않는다.
+			if t.Create == (e3contract.CreateSpec{}) && t.Read.OwnerPath != "" &&
+				!within(strings.Replace(t.Read.PathTemplate, e3contract.IDPlaceholder, "0", 1)) {
+				return prefix + "read.path_template"
+			}
 			continue
 		}
-		prefix := fmt.Sprintf("types[%d].", i)
 		switch {
 		case !methods[t.Create.Method]:
 			return prefix + "create.method"

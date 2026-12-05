@@ -253,9 +253,9 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 				if !m["POST"] || r.PathPrefix == "/" || strings.HasSuffix(r.PathPrefix, "/") {
 					return nil, ErrConfig
 				}
-			case PurposeE3Identity, PurposeE3Create, PurposeE3Read, PurposeE3FunctionRead:
+			case PurposeE3Identity, PurposeE3Create, PurposeE3Read, PurposeE3FunctionRead, PurposeE3ObjectRead:
 				if !validE3RulePath(r.PathPrefix, r.Purpose == PurposeE3Read, r.IDQuery) ||
-					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read || r.Purpose == PurposeE3FunctionRead) && !m["GET"] ||
+					(r.Purpose == PurposeE3Identity || r.Purpose == PurposeE3Read || r.Purpose == PurposeE3FunctionRead || r.Purpose == PurposeE3ObjectRead) && !m["GET"] ||
 					r.Purpose == PurposeE3Create && !m["POST"] && !m["PUT"] {
 					return nil, ErrConfig
 				}
