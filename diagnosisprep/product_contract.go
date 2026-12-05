@@ -315,7 +315,7 @@ type ProductResponse struct {
 	// Confirmation은 policy_source의 결과로 같이 주는 확정 단계 결과 상태다(제품 판정 목록 결정 3).
 	Confirmation *ProductConfirmationState `json:"confirmation,omitempty"`
 	// FollowupSources는 준비 서비스가 runtime 역할의 보고서 정본에서 읽은
-	// 정상 종료 상태와 유효한 제품 E③ 확정 항목 ID만 담는다. 실행 권한은 아니다.
+	// 정상 종료 상태와 유효한 제품 E③ 확정 항목 ID(원래 회차 판정·후속 검토가 확정한 후보)만 담는다. 실행 권한은 아니다.
 	FollowupSources *ProductFollowupSources `json:"followup_sources,omitempty"`
 }
 
@@ -325,22 +325,38 @@ type ProductFollowupSources struct {
 	ConfirmedEntries []string `json:"confirmed_entries"`
 }
 
+// MaxProductFollowupCandidateEntries는 이행점검 원본 목록에 싣는 후속 검토 확정 후보 항목(candidate-N)의 상한이다. 원래 회차
+// 제품 판정(product-verdict-N)은 선언 종류 수(e3contract.MaxDeclarationTypes)를 따로 넘지 않는다. 둘을 합쳐도 IPC 한 프레임 안이다.
+const MaxProductFollowupCandidateEntries = 256
+
+// ValidProductFollowupSources는 원본 목록 모양이다: 원래 회차 제품 판정 항목과, 사용자가 고른 후속 검토가 확정한 원본 후보 항목.
 func ValidProductFollowupSources(s ProductFollowupSources) bool {
 	id, err := strconv.ParseInt(s.TaskID, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != s.TaskID ||
-		len(s.ConfirmedEntries) > e3contract.MaxDeclarationTypes || !s.RunCompleted && len(s.ConfirmedEntries) != 0 {
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != s.TaskID || !s.RunCompleted && len(s.ConfirmedEntries) != 0 {
 		return false
 	}
 	seen := make(map[string]bool, len(s.ConfirmedEntries))
+	products, candidates := 0, 0
 	for _, entry := range s.ConfirmedEntries {
-		value, ok := strings.CutPrefix(entry, "product-verdict-")
+		value, product := strings.CutPrefix(entry, "product-verdict-")
+		if !product {
+			var ok bool
+			if value, ok = strings.CutPrefix(entry, "candidate-"); !ok {
+				return false
+			}
+		}
 		n, err := strconv.ParseInt(value, 10, 64)
-		if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != value || seen[entry] {
+		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != value || seen[entry] {
 			return false
+		}
+		if product {
+			products++
+		} else {
+			candidates++
 		}
 		seen[entry] = true
 	}
-	return true
+	return products <= e3contract.MaxDeclarationTypes && candidates <= MaxProductFollowupCandidateEntries
 }
 
 func validProductAccount(a ProductAccount) bool {

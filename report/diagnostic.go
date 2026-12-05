@@ -183,7 +183,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 		return DiagnosticReport{}, ErrExportBlocked
 	}
 	for _, row := range in.RemediationFollowups {
-		if row.RequestID <= 0 || !strings.HasPrefix(row.EntryID, "product-verdict-") || len(row.EntryID) > 64 ||
+		if row.RequestID <= 0 || !strings.HasPrefix(row.EntryID, "product-verdict-") && !strings.HasPrefix(row.EntryID, "candidate-") || len(row.EntryID) > 64 ||
 			(row.Outcome != "" && row.Outcome != "fixed" && row.Outcome != "reproduced" && row.Outcome != "inconclusive") ||
 			(row.PreviousOutcome != "" && row.PreviousOutcome != "fixed" && row.PreviousOutcome != "reproduced" && row.PreviousOutcome != "inconclusive") ||
 			len(row.Reason) > 128 || len(row.State) > 32 {

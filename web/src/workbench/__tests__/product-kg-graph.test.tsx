@@ -39,12 +39,26 @@ const parse = (raw: Golden) => parseProductAccessMap(raw, raw.task_id);
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
+const FOLLOWUPS_PATH = /^\/api\/tasks\/([1-9][0-9]*)\/product-access-map\/followups$/;
+
+/** 본 지도 경로는 body, 후속 검토 지도 경로(§2.5)는 후속 회차가 없는 빈 목록을 돌려준다. */
 function serve(body: unknown) {
-  vi.mocked(apiFetch).mockImplementation(async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    const f = FOLLOWUPS_PATH.exec(String(path));
+    if (f)
+      return {
+        format: "jindo.workbench-product-access-map-followups/v1",
+        task_id: f[1],
+        followups: [],
+        truncated: false,
+      } as never;
     if (body instanceof Error) throw body;
     return body as never;
   });
 }
+
+const mainMapCalls = () =>
+  vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p).endsWith("/product-access-map")).length;
 
 /** VAmPI 수용 실측 모양(§4 수용 결과): golden completed 에서 판정 불가 종류(note)를 뺀 것 — 종류 2(소유자 전용 1 · 공유 1). */
 function vampiShape(): Golden {
@@ -385,7 +399,7 @@ describe("접근통제 지도 구획 — 같은 응답을 격자 · 그래프로
     expect(screen.queryByRole("table")).toBeNull();
     fireEvent.click(within(group).getByRole("button", { name: "격자" }));
     expect(screen.getByRole("table")).toBeInTheDocument();
-    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(mainMapCalls()).toBe(1);
   });
 
   it("보기를 바꿔도 오류 · 대기 안내는 같은 글이다", async () => {
