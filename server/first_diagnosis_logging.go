@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"time"
 
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -219,12 +220,7 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 		event.AuditComplete = &view.AuditComplete
 		event.TargetRequests, event.Approved, event.Denied, event.Blocked = int(view.Counts.ForwardAttempted), int(view.Counts.Allowed), int(view.Counts.Denied), int(view.Counts.Unsupported)
 	}
-	if model := s.ModelUsage(); model != nil {
-		event.Count, event.CountKnown = int(model.Requests), true
-		event.InputTokens, event.OutputTokens = model.InputTokens, model.OutputTokens
-		event.ReservedInputTokens, event.ReservedOutputTokens, event.ReservedCostMicros, event.CostMicros = model.ReservedInputTokens, model.ReservedOutputTokens, model.ReservedCostMicros, model.CostMicros
-		event.CostUncertain = model.Errors > 0
-	}
+	setRunSummaryModelUsage(&event, s.ModelUsage())
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), diagnosisLogQueryTimeout)
 	defer cancel()
 	if err := s.m.pg.QueryRowContext(call, `SELECT count(*) FROM exploration_nodes n JOIN tasks t ON t.exploration_id=n.exploration_id WHERE t.id=$1 AND n.origin='e2_diagnostic_candidate_v1' AND n.payload->'diagnostic_candidate_v1'->>'run_ref'=$2`, task, state.RunRef).Scan(&event.Candidates); err != nil {
@@ -236,6 +232,21 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 	}
 	event.ObservationComplete = &observationComplete
 	_ = diagnosticlog.Emit(ctx, event)
+}
+
+// setRunSummaryModelUsage는 회차 요약 사건에 실행 단계 모델 사용량을 싣는다. 캐시 읽기는 입력의 일부라 0..입력이어야 하고,
+// 아니면(계수 어긋남) 캐시 두 칸을 비워 요약 사건 자체는 남긴다(진단 로그는 두 칸 합이 입력이 아니면 사건을 받지 않는다).
+func setRunSummaryModelUsage(event *diagnosticlog.Event, model *llmpolicy.OpenRouterUsage) {
+	if model == nil {
+		return
+	}
+	event.Count, event.CountKnown = int(model.Requests), true
+	event.InputTokens, event.OutputTokens = model.InputTokens, model.OutputTokens
+	if model.InputTokens > 0 && model.CacheReadInputTokens >= 0 && model.CacheReadInputTokens <= model.InputTokens {
+		event.CacheReadInputTokens, event.UncachedInputTokens = model.CacheReadInputTokens, model.InputTokens-model.CacheReadInputTokens
+	}
+	event.ReservedInputTokens, event.ReservedOutputTokens, event.ReservedCostMicros, event.CostMicros = model.ReservedInputTokens, model.ReservedOutputTokens, model.ReservedCostMicros, model.CostMicros
+	event.CostUncertain = model.Errors > 0
 }
 
 // cancel 정리보다 먼저 defer하여 정리 자체의 취소를 실행 실패로 오인하지 않는다.
