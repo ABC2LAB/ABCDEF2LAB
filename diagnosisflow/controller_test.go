@@ -18,28 +18,38 @@ type memoryStore struct {
 	mu      sync.Mutex
 	records map[string]Record
 	fail    bool
+	// log는 저장에 성공한 원장 줄이다(회차별, 순번 순서).
+	log map[string][]LogEntry
 }
 
-func (m *memoryStore) Create(_ context.Context, r Record) error {
+func (m *memoryStore) Create(_ context.Context, r Record, log []LogEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fail || m.records[r.Snapshot.JobID].Snapshot.Revision != 0 {
+	if m.fail || m.records[r.Snapshot.JobID].Snapshot.Revision != 0 || !validLogBatch(r, log) {
 		return ErrUnavailable
 	}
 	m.records[r.Snapshot.JobID] = clone(r)
+	m.appendLog(r.Snapshot.JobID, log)
 	return nil
 }
-func (m *memoryStore) Save(_ context.Context, old uint64, r Record) error {
+func (m *memoryStore) Save(_ context.Context, old uint64, r Record, log []LogEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fail {
+	if m.fail || !validLogBatch(r, log) {
 		return ErrUnavailable
 	}
 	if m.records[r.Snapshot.JobID].Snapshot.Revision != old {
 		return ErrConflict
 	}
 	m.records[r.Snapshot.JobID] = clone(r)
+	m.appendLog(r.Snapshot.JobID, log)
 	return nil
+}
+func (m *memoryStore) appendLog(job string, log []LogEntry) {
+	if m.log == nil {
+		m.log = map[string][]LogEntry{}
+	}
+	m.log[job] = append(m.log[job], log...)
 }
 func (m *memoryStore) Read(_ context.Context, owner, id string) (Record, error) {
 	m.mu.Lock()

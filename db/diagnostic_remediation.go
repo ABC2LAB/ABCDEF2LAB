@@ -297,23 +297,38 @@ func (d *DB) SaveDiagnosticRemediation(ctx context.Context, taskID int64, entryI
 		source.Context.Observations = observed
 		source.Context.ObservationsTruncated = truncated
 	}
-	bundle, err := remediation.Build(source)
-	if err != nil {
-		return out, err
+	// 입력에도 Build와 같은 원문 상한을 적용한다. 원문은 Source와 생성된 프롬프트에 각각 들어가므로
+	// JSON 이스케이프 뒤 저장 기록 상한을 넘으면 마지막 원문부터 빼고 다시 만든다.
+	source.ObservedTargets, source.ObservedTargetsTruncated = remediation.NormalizeObservedTargets(remediation.NormalizeContext(source.Context), source.ObservedTargets, source.ObservedTargetsTruncated)
+	createdAt := time.Now().UTC()
+	var raw []byte
+	for {
+		bundle, buildErr := remediation.Build(source)
+		if buildErr != nil {
+			return out, buildErr
+		}
+		source.Technologies = append([]remediation.Technology(nil), bundle.Technologies...)
+		source.Context = bundle.Context
+		out = DiagnosticRemediationRecord{TaskID: taskID, EntryID: entryID, Source: source, Bundle: bundle, CreatedAt: createdAt}
+		raw, err = json.Marshal(map[string]any{"summary": "Stored remediation proposal; not applied", "diagnostic_remediation_v1": out})
+		if err != nil {
+			return DiagnosticRemediationRecord{}, ErrDiagnosticRemediation
+		}
+		if len(raw) <= 256<<10 {
+			break
+		}
+		if len(source.ObservedTargets) == 0 {
+			return DiagnosticRemediationRecord{}, ErrDiagnosticRemediation
+		}
+		source.ObservedTargets = source.ObservedTargets[:len(source.ObservedTargets)-1]
+		source.ObservedTargetsTruncated = true
 	}
-	source.Technologies = append([]remediation.Technology(nil), bundle.Technologies...)
-	source.Context = bundle.Context
 	records, err := listDiagnosticRemediationRecords(ctx, tx, taskID, entryID, 1, false)
 	if err != nil {
 		return out, err
 	}
-	if len(records) == 1 && records[0].Bundle.InputDigest == bundle.InputDigest {
+	if len(records) == 1 && records[0].Bundle.InputDigest == out.Bundle.InputDigest {
 		return records[0], tx.Commit()
-	}
-	out = DiagnosticRemediationRecord{TaskID: taskID, EntryID: entryID, Source: source, Bundle: bundle, CreatedAt: time.Now().UTC()}
-	raw, err := json.Marshal(map[string]any{"summary": "Stored remediation proposal; not applied", "diagnostic_remediation_v1": out})
-	if err != nil || len(raw) > 256<<10 {
-		return DiagnosticRemediationRecord{}, ErrDiagnosticRemediation
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin) VALUES($1,'fact',$2,5,'confirmed',$3) RETURNING id`, expID, string(raw), diagnosticRemediationOrigin).Scan(&out.ID)
 	if err != nil {
@@ -451,6 +466,14 @@ func listDiagnosticRemediationRecords(ctx context.Context, q DiagnosticRemediati
 				observed, truncated := current.Context.Observations, current.Context.ObservationsTruncated
 				current.Context = out[i].Source.Context
 				current.Context.Observations, current.Context.ObservationsTruncated = observed, truncated
+			}
+			// 실제 요청 대상 원문(observed_targets) 칸이 생기기 전에 만든 조치 자료는 그 칸 없이 만든 그대로 유효하다. 같은 근거에서
+			// 원문을 새로 읽게 됐다는 이유만으로 낡음으로 보지 않는다(근거 변경은 source·evidence digest가 잡는다). 다시 만들면 원문이 실린다.
+			if len(out[i].Source.ObservedTargets) == 0 && !out[i].Source.ObservedTargetsTruncated {
+				current.ObservedTargets, current.ObservedTargetsTruncated = nil, false
+			} else if out[i].Source.ObservedTargetsTruncated && current.SourceDigest == out[i].Source.SourceDigest && current.EvidenceDigest == out[i].Source.EvidenceDigest {
+				// 저장 기록 상한 때문에 더 뺀 원문도 같은 불변 근거에서는 같은 판본이다.
+				current.ObservedTargets, current.ObservedTargetsTruncated = out[i].Source.ObservedTargets, true
 			}
 			out[i].Stale = out[i].Stale || remediation.IsStale(out[i].Bundle, current)
 			if out[i].Stale {

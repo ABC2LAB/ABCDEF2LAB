@@ -763,7 +763,9 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 		}
 	}
 	if len(workflow) == 1 && workflow[0] {
-		if exec("GRANT SELECT,INSERT,UPDATE ON diagnosis_workflows TO product_runtime") != nil || exec("GRANT SELECT,INSERT ON diagnosis_workflow_events TO product_runtime") != nil {
+		// 사건 원장은 실행 역할이 쓰고(흐름 저장) 읽는다(이력 조회는 준비 서비스가 같은 역할로 중계). 고치거나 지우지 못한다.
+		if exec("GRANT SELECT,INSERT,UPDATE ON diagnosis_workflows TO product_runtime") != nil || exec("GRANT SELECT,INSERT ON diagnosis_workflow_events TO product_runtime") != nil ||
+			exec("GRANT SELECT,INSERT ON diagnosis_workflow_log_entries TO product_runtime") != nil {
 			return errPreparation
 		}
 	}

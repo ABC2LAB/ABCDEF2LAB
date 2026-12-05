@@ -262,6 +262,9 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 		if usage := u.ModelUsage; usage != nil {
 			e.Count = int(usage.Requests)
 			e.InputTokens = usage.InputTokens
+			if usage.InputTokens > 0 && usage.CacheReadInputTokens >= 0 && usage.CacheReadInputTokens <= usage.InputTokens {
+				e.CacheReadInputTokens, e.UncachedInputTokens = usage.CacheReadInputTokens, usage.InputTokens-usage.CacheReadInputTokens
+			}
 			e.OutputTokens = usage.OutputTokens
 			e.ReservedInputTokens = usage.ReservedInputTokens
 			e.ReservedOutputTokens = usage.ReservedOutputTokens

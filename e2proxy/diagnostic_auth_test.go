@@ -110,6 +110,11 @@ func TestExactQueryAndHeadersCannotExpandApprovedRead(t *testing.T) {
 	if !observation.ExactFunction || len(observation.RequestQueryDigest) != 64 || len(observation.RequestHeaderDigest) != 64 {
 		t.Fatalf("approved input digest missing: %+v", observation)
 	}
+	// 요청 대상 원문은 표시 전용 RequestTarget에만 남는다(절대규칙 2). 승인 입력 대조 칸은 digest뿐이고 헤더 값은 싣지 않는다.
+	if observation.RequestTarget != "/allowed?mode=review" {
+		t.Fatalf("request target display: %q", observation.RequestTarget)
+	}
+	observation.RequestTarget = ""
 	encoded, _ := json.Marshal(observation)
 	if strings.Contains(string(encoded), "mode=review") || strings.Contains(string(encoded), "application/json") {
 		t.Fatal("request input was copied to ordinary observation")

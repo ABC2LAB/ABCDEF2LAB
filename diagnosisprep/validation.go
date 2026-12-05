@@ -452,6 +452,14 @@ func ValidateResponse(r Request, response Response) error {
 		if response.Product.Confirmation != nil && (!policySourceOp || response.Product.Reason != "" || !validProductConfirmationState(*response.Product.Confirmation)) {
 			return ErrProtocol
 		}
+		// 흐름 사건 이력은 workflow_events에만, 요청한 회차의 쪽 모양으로만 온다.
+		eventsOp := r.Product.Operation == "workflow_events"
+		if response.Product.WorkflowEvents != nil && (!eventsOp || response.Product.Reason != "" || response.Product.Workflow != nil || !diagnosisflow.ValidEventPage(*response.Product.WorkflowEvents, r.Product.JobID)) {
+			return ErrProtocol
+		}
+		if eventsOp && response.Product.Reason == "" && response.Product.WorkflowEvents == nil {
+			return ErrProtocol
+		}
 		followupSourcesOp := r.Product.Operation == "followup_sources"
 		if response.Product.FollowupSources != nil && (!followupSourcesOp || response.Product.Reason != "" || !ValidProductFollowupSources(*response.Product.FollowupSources)) {
 			return ErrProtocol

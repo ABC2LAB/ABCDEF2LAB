@@ -650,6 +650,8 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 		control.PolicySource, control.Confirmation, err = e.policySource(ctx, r)
 	} else if r.Product.Operation == "followup_sources" {
 		control.FollowupSources, err = e.followupSources(ctx, r)
+	} else if r.Product.Operation == "workflow_events" {
+		control.WorkflowEvents, err = e.workflowEvents(ctx, r)
 	} else if strings.HasPrefix(r.Product.Operation, "workflow_") {
 		control.Workflow, err = e.workflowControl(ctx, r)
 	} else {

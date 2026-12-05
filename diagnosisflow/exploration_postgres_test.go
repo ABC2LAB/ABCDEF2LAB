@@ -123,7 +123,7 @@ func TestPostgresWriteRespectsCleanupDeadlineAndPreservesCancellation(t *testing
 	saved.Snapshot.Revision++
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := store.Save(cancelled, old, saved); err != nil {
+	if err := store.Save(cancelled, old, saved, nil); err != nil {
 		t.Fatal("protected save did not survive caller cancellation")
 	}
 	lock, err := pool.DB.BeginTx(t.Context(), nil)
@@ -139,7 +139,7 @@ func TestPostgresWriteRespectsCleanupDeadlineAndPreservesCancellation(t *testing
 	cleanup, cancelCleanup := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	defer cancelCleanup()
 	done := make(chan error, 1)
-	go func() { done <- store.Save(cleanup, old, saved) }()
+	go func() { done <- store.Save(cleanup, old, saved, nil) }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrUnavailable) {
