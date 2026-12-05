@@ -67,7 +67,15 @@ func TestHTTPObservationCarriesSentQueryKeyNames(t *testing.T) {
 	if strings.Join(obs[0].RequestQueryKeys, ",") != "report_id,sort" || len(obs[1].RequestQueryKeys) != 0 {
 		t.Fatalf("쿼리 키 근거: %v / %v", obs[0].RequestQueryKeys, obs[1].RequestQueryKeys)
 	}
-	raw, _ := json.Marshal(obs)
+	// 쿼리 값은 표시 전용 요청 대상 원문(RequestTarget)에만 남는다(절대규칙 2). 키 근거·비교 칸에는 값이 없다.
+	if obs[0].RequestTarget != "/allowed/report?sort=new&report_id=secret-value-1" || obs[1].RequestTarget != "/denied?report_id=x" {
+		t.Fatalf("요청 대상 원문: %q / %q", obs[0].RequestTarget, obs[1].RequestTarget)
+	}
+	keysOnly := cloneHTTPObservations(obs)
+	for i := range keysOnly {
+		keysOnly[i].RequestTarget = ""
+	}
+	raw, _ := json.Marshal(keysOnly)
 	if bytes.Contains(raw, []byte("secret-value-1")) || bytes.Contains(raw, []byte(`"new"`)) {
 		t.Fatal("관찰에 쿼리 값이 남음")
 	}
