@@ -40,7 +40,7 @@ func e2HTTPPlannerAccountsFrom(ctx context.Context) []E2HTTPPlannerAccount {
 
 // e2HTTPPlannerAccountsGuide는 계정 요약 아래 붙는 계획 안내다. 공개·회원·수평·수직 의도를 나눠 어느 계정 문맥이 필요한지
 // 의도에 적게 하고, 로그인 실패·역할 모름 계정에 기댄 비교는 미검증으로 남기게 한다. 역할은 전송 권한을 늘리지 않는다.
-const e2HTTPPlannerAccountsGuide = `Plan intents by account context and name the account label(s) each intent must use: (1) public area with no session; (2) one member account's authenticated area; (3) object-level comparison (BOLA, IDOR when objects are addressed by direct identifiers) only between two accounts stated as member, reading one member's own object first and then requesting the same object with the other member's session; (4) function-level comparison (BFLA, read-only requests) between an account stated as admin and a member session or no session. Spread diagnosis across the registered accounts instead of using only one. For an account with login not_attempted, plan the Worker login with its bound credentials before the comparison; compare only after that account's session is confirmed. For login_failed, session_not_found, unconfirmed, or unknown login, plan authentication recovery if allowed and leave the comparison unverified until login succeeds. An unknown or must-be-reconfirmed role cannot support a privilege comparison. Roles are the operator's statements, not program-verified facts, and they never widen what E2 lets a request do. Never plan state-changing admin functions.`
+const e2HTTPPlannerAccountsGuide = `Plan intents by account context and name the account label(s) each intent must use: (1) public area with no session; (2) one member account's authenticated area; (3) object-level comparison (BOLA, IDOR when objects are addressed by direct identifiers) only between two accounts stated as member, reading one member's own object first and then requesting the same object with the other member's session; (4) function-level comparison (BFLA, read-only requests) between an account stated as admin and a member session or no session. Spread diagnosis across the registered accounts instead of using only one. For an account with login not_attempted, plan the Worker login with its bound credentials before the comparison; compare only after that account's session is confirmed. Any other login state (login_failed, session_not_found, unconfirmed, result_unknown, not_sent, unknown) means the account has no confirmed session, even where the task objective says the host logs the accounts in: plan authentication recovery if allowed and leave the comparison unverified until login succeeds. An unknown or must-be-reconfirmed role cannot support a privilege comparison. Roles are the operator's statements, not program-verified facts, and they never widen what E2 lets a request do. Never plan state-changing admin functions.`
 
 // renderE2HTTPPlannerAccounts는 Planner 상황 입력의 계정 요약이다. 계정이 없으면 빈 문자열이다.
 func renderE2HTTPPlannerAccounts(accounts []E2HTTPPlannerAccount) string {
@@ -66,6 +66,11 @@ func renderE2HTTPPlannerAccounts(accounts []E2HTTPPlannerAccount) string {
 			auth = "unknown"
 		}
 		b.WriteString("; login " + auth)
+		// 인증된 계정·아직 로그인 안 한 계정 말고는 세션이 없다. host가 세션을 준다는 목표 문장이 있어도(프로그램 로그인 회차)
+		// 그 계정은 실패한 것이므로, 상태 값만 두지 않고 세션 없음을 한 줄 안에서 밝힌다.
+		if auth != "authenticated" && auth != "not_attempted" {
+			b.WriteString(" (no confirmed session for this account)")
+		}
 		if a.Requests == 0 {
 			b.WriteString("; no diagnosis request with this account's session yet\n")
 			continue
