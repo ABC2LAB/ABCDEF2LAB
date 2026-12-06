@@ -519,11 +519,25 @@ func TestRunDisabledSendsNothing(t *testing.T) {
 		edit   func(*fixture, *e3contract.Deps)
 		reason e3contract.DisabledReason
 	}{
-		"no_transport":    {func(_ *fixture, d *e3contract.Deps) { d.Transport = nil }, e3contract.DisabledNotWired},
-		"no_journal":      {func(_ *fixture, d *e3contract.Deps) { d.Journal = nil }, e3contract.DisabledNotWired},
-		"no_reset":        {func(_ *fixture, d *e3contract.Deps) { d.Reset = nil }, e3contract.DisabledNotWired},
-		"no_writes":       {func(_ *fixture, d *e3contract.Deps) { d.Writes = nil }, e3contract.DisabledNotWired},
-		"no_declaration":  {func(f *fixture, _ *e3contract.Deps) { f.in.Binding.Policy = e3contract.PolicySource{} }, e3contract.DisabledNoDeclaration},
+		"no_transport":   {func(_ *fixture, d *e3contract.Deps) { d.Transport = nil }, e3contract.DisabledNotWired},
+		"no_journal":     {func(_ *fixture, d *e3contract.Deps) { d.Journal = nil }, e3contract.DisabledNotWired},
+		"no_reset":       {func(_ *fixture, d *e3contract.Deps) { d.Reset = nil }, e3contract.DisabledNotWired},
+		"no_writes":      {func(_ *fixture, d *e3contract.Deps) { d.Writes = nil }, e3contract.DisabledNotWired},
+		"no_declaration": {func(f *fixture, _ *e3contract.Deps) { f.in.Binding.Policy = e3contract.PolicySource{} }, e3contract.DisabledNoDeclaration},
+		// 최초 회차 표지는 동결본이 없을 때만 사유를 바꾼다.
+		"initial_run": {func(f *fixture, _ *e3contract.Deps) {
+			f.in.Binding.Policy = e3contract.PolicySource{}
+			f.in.InitialRun = true
+		}, e3contract.DisabledInitialRun},
+		"initial_run_not_wired": {func(f *fixture, d *e3contract.Deps) {
+			d.Transport = nil
+			f.in.Binding.Policy = e3contract.PolicySource{}
+			f.in.InitialRun = true
+		}, e3contract.DisabledNotWired},
+		"initial_run_with_policy": {func(f *fixture, _ *e3contract.Deps) {
+			f.in.InitialRun = true
+			f.in.WriteConsent = false
+		}, e3contract.DisabledWriteNotConsented},
 		"binding_invalid": {func(f *fixture, _ *e3contract.Deps) { f.in.Binding.RunRef = "run\n1" }, e3contract.DisabledBindingInvalid},
 		// 연결이 없으면 선언이 없어도 not_wired다(최종 이미지에서 not_wired가 나오지 않는지 이 순서로 드러난다).
 		"not_wired_first": {func(f *fixture, d *e3contract.Deps) {

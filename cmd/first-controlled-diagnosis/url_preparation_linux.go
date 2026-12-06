@@ -199,6 +199,16 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 	// selected-access-review §1). 최초 회차는 선언이 있어도 동결하지 않아 확정 단계가 요청 0으로 꺼지고, E③ 목적 규칙·몫도 없다.
 	var e3Declaration e3contract.Declaration
 	var e3Declared bool
+	// 최초 회차는 선언을 동결하지 않지만, 실행 시작 때 선언이 있었다는 표지만 남긴다. 확정 단계가 그 회차를 "선언 없음"이 아니라
+	// initial_run_no_e3로 끄게 한다(사용자 2026-12-07). 표지에는 선언 내용이 없고 확정 몫·목적 규칙도 열지 않는다.
+	if purpose == issueInitial && l.productTarget != nil && l.productRegistry != nil {
+		if _, active := l.productRegistry.activeDeclaration(*l.productTarget); active {
+			raw, err := marshalProductE3InitialRun()
+			if err != nil || write(productE3InitialRunFile, raw) != nil {
+				return c, errPreparation
+			}
+		}
+	}
 	if purpose.reviewPurpose() && l.productTarget != nil && l.productRegistry != nil {
 		if declaration, active := l.productRegistry.activeDeclaration(*l.productTarget); active {
 			e3Declaration, e3Declared = declaration, true

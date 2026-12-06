@@ -62,6 +62,9 @@ type Input struct {
 	AdmittedTypes int
 	// RequestTimeout은 확정 요청 하나의 전용 시간 상한이다(E② 요청 시간 상한과 따로, 파일럿 실측 뒤 확정).
 	RequestTimeout time.Duration
+	// InitialRun은 실행 시작 때 대상에 유효한 선언이 있었지만 최초 회차라 동결하지 않았다는 준비 단계 표지다. 동결본이 없을
+	// 때만 사유를 initial_run_no_e3로 바꾼다(동결본이 있으면 무시한다).
+	InitialRun bool
 }
 
 // Deps는 확정 단계가 부르는 갈래들이다. 하나라도 없으면 확정 단계를 돌지 않는다.
@@ -338,6 +341,9 @@ func (r *run) disabledReason() DisabledReason {
 		return DisabledNotWired
 	}
 	if r.in.Binding.Policy == (PolicySource{}) {
+		if r.in.InitialRun {
+			return DisabledInitialRun
+		}
 		return DisabledNoDeclaration
 	}
 	if r.in.Binding.Validate() != nil || !refPattern.MatchString(r.in.TargetRef) {
