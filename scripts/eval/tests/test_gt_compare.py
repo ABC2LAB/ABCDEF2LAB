@@ -208,11 +208,19 @@ def outside(n, kind, method, path, title="t"):
 class TestJudgments(unittest.TestCase):
     setUp = TestCompare.setUp
 
-    def load(self, judgments, fmt=cmp.JUDGMENTS_FORMAT):
+    def load(self, judgments, fmt=cmp.JUDGMENTS_FORMAT, target="synthetic"):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "judgments.json"
-            path.write_text(json.dumps({"format": fmt, "target": "synthetic", "judgments": judgments}), encoding="utf-8")
+            path.write_text(json.dumps({"format": fmt, "target": target, "judgments": judgments}), encoding="utf-8")
             return cmp.load_judgments(path, self.target)
+
+    def test_judgments_of_another_target_are_refused(self):
+        # 대상 이름이 다른 판정 파일(VAmPI 판정을 crAPI GT에)은 같은 끝점·유형이어도 읽지 않는다.
+        for wrong in ("vampi", "crapi", "", "synthetic2"):
+            with self.assertRaises(cmp.JudgmentError) as ctx:
+                self.load([judgment()], target=wrong)
+            self.assertEqual(str(ctx.exception), "judgments_target")
+        self.assertEqual(len(self.load([judgment()], target="Synthetic")), 1)
 
     def run_compare(self, report, judgments):
         return cmp.compare(self.target, cmp.candidates_from_report(report), [], {}, frozenset(), self.load(judgments))

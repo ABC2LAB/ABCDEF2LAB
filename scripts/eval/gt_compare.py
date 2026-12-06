@@ -247,6 +247,10 @@ class JudgmentError(ValueError):
     """판정 파일 형식 오류. 메시지에 판정 내용을 넣지 않는다."""
 
 
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def load_judgments(path: Path, target: gt.TargetGroundTruth) -> tuple[Judgment, ...]:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
@@ -254,6 +258,10 @@ def load_judgments(path: Path, target: gt.TargetGroundTruth) -> tuple[Judgment, 
         raise JudgmentError("judgments_unreadable") from exc
     if not isinstance(body, dict) or body.get("format") != JUDGMENTS_FORMAT or not isinstance(body.get("judgments"), list):
         raise JudgmentError("judgments_format")
+    # 다른 대상의 판정 파일을 넘기면 끝점·유형이 겹치는 후보에 조용히 재사용돼 정밀도가 바뀐다(#1134 리뷰). 판정 파일의 대상 이름은
+    # GT 대상 이름(예: "OWASP crAPI v1.1.6")에 영숫자만 남겨 소문자로 맞춘 모양으로 들어 있어야 한다.
+    if not isinstance(body.get("target"), str) or not _slug(body["target"]) or _slug(body["target"]) not in _slug(target.target):
+        raise JudgmentError("judgments_target")
     keys = {i.key for i in target.items}
     kinds_known = {name for _, name in TYPE_RULES}
     out, seen = [], set()
