@@ -7516,12 +7516,17 @@ select.dash-pick {
     grid-template-columns: minmax(0, 1fr) minmax(60px, 1fr);
   }
 }
-@media (max-width: 1280px) {
+/*
+ * 점검별 대시보드 원 카드 줄: 창 폭이 아니라 본문 칸(.vm) 폭으로 칸 수를 정한다. 창이 넓어도 왼쪽 목록 · 오른쪽 패널이 있으면
+ * 본문이 좁아, 네 칸이면 카드 하나가 180px 쯤까지 줄어 범례 이름이 사라지고 위험도 수가 카드 밖으로 밀렸다(사용자 12/06).
+ * 카드 하나에 원(104px) + 범례(딱지 · 수 약 130px) + 안쪽 여백이 들어가야 해서 280px 쯤이 하한이다
+ */
+@container (max-width: 1180px) {
   .drings {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 560px) {
+@container (max-width: 580px) {
   .drings {
     grid-template-columns: minmax(0, 1fr);
   }
