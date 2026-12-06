@@ -21,14 +21,14 @@ func TestOpenRouterProviderWrapFollowsLLMRecords(t *testing.T) {
 		t.Skipf("dedicated PostgreSQL unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	profile := &db.LLMProfile{Name: fmt.Sprintf("openrouter-wrap-%d", time.Now().UnixNano()), Format: "openai", Model: llmpolicy.OpenRouterModel,
+	profile := &db.LLMProfile{Name: fmt.Sprintf("openrouter-wrap-%d", time.Now().UnixNano()), Format: "openai", Model: llmpolicy.OpenRouterDefaultModel,
 		BaseURL: llmpolicy.OpenRouterBaseURL, APIKey: "synthetic-not-a-secret", ContextWindowK: 262, MaxTokens: 4096}
 	id, err := m.pg.SaveProfile(profile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(id) })
-	manifest := map[string]any{"version": 1, "profile_id": id, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+	manifest := map[string]any{"version": 1, "profile_id": id, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 		"provider_slug": "parasail/fp8", "expected_provider_name": "Parasail", "approval_id": "synthetic-owned-approval", "expires_at": time.Now().Add(time.Hour).UTC(),
 		"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 8192, "max_cost_usd_micros": 1000000,
 		"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 4096, "timeout_seconds": 30, "max_concurrent": 1,

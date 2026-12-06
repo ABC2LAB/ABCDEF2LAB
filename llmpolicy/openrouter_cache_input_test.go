@@ -13,7 +13,7 @@ func openRouterCachedReply(prompt, cached int64) string {
 	if cached >= 0 {
 		details = fmt.Sprintf(`,"prompt_tokens_details":{"cached_tokens":%d}`, cached)
 	}
-	return fmt.Sprintf(`{"model":"qwen/qwen3.6-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":2,"cost":0.000012%s}}`, prompt, details)
+	return fmt.Sprintf(`{"model":"qwen/qwen4-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":2,"cost":0.000012%s}}`, prompt, details)
 }
 
 // 승인 장부의 입력 상한은 캐시 읽기를 뺀 입력만 센다(2026-12-04). 같은 입력 크기라도 캐시 읽기가 대부분이면 상한 안에서
@@ -91,7 +91,7 @@ func TestOpenRouterCachedInputSettlementAndInvalid(t *testing.T) {
 	}
 	for _, cached := range []int64{11, -1} {
 		p := openRouterFixture(t)
-		body := fmt.Sprintf(`{"model":"qwen/qwen3.6-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012,"prompt_tokens_details":{"cached_tokens":%d}}}`, cached)
+		body := fmt.Sprintf(`{"model":"qwen/qwen4-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012,"prompt_tokens_details":{"cached_tokens":%d}}}`, cached)
 		client := openRouterClient(p, openRouterRT(func(*http.Request) (*http.Response, error) { return openRouterResponse(body), nil }))
 		if resp, err := client.Do(openRouterRequest()); !errors.Is(err, ErrOpenRouterPolicy) || resp != nil {
 			t.Fatalf("cached %d accepted: %v", cached, err)

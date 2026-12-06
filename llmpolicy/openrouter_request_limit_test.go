@@ -28,7 +28,7 @@ func openRouterByteCapFixture(t *testing.T) *OpenRouterPolicy {
 
 func openRouterTextRequest(t *testing.T, text string) *http.Request {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"model": OpenRouterModel, "messages": []map[string]string{{"role": "user", "content": text}}, "max_tokens": 100, "stream": false})
+	raw, err := json.Marshal(map[string]any{"model": OpenRouterDefaultModel, "messages": []map[string]string{{"role": "user", "content": text}}, "max_tokens": 100, "stream": false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestOpenRouterSerializationExpansionIsBounded(t *testing.T) {
 	p := openRouterByteCapFixture(t)
 	hits := 0
 	client := openRouterClient(p, openRouterRT(func(*http.Request) (*http.Response, error) { hits++; return openRouterResponse(openRouterReply), nil }))
-	raw := `{"model":"` + OpenRouterModel + `","messages":[{"role":"user","content":"` + strings.Repeat("&", openRouterRequestLimit/4) + `"}],"max_tokens":100}`
+	raw := `{"model":"` + OpenRouterDefaultModel + `","messages":[{"role":"user","content":"` + strings.Repeat("&", openRouterRequestLimit/4) + `"}],"max_tokens":100}`
 	if len(raw) > openRouterRequestLimit || !json.Valid([]byte(raw)) {
 		t.Fatal("expansion fixture is not valid bounded JSON")
 	}

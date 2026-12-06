@@ -14,8 +14,53 @@ import (
 )
 
 const OpenRouterBaseURL = "https://openrouter.ai/api/v1"
-const OpenRouterModel = "qwen/qwen3.6-35b-a3b"
+
+// OpenRouterDefaultModel은 새 설치의 기본 외부 모델이다(사용자 2026-12-07: Qwen4-35B-A3B를 기준 모델로 구현을 마친다).
+const OpenRouterDefaultModel = "qwen/qwen4-35b-a3b"
+
+// openRouterModels는 승인 manifest로 보낼 수 있는 외부 모델이다. 회차마다 manifest의 모델 하나로만 보내고(launch·전송이 그
+// 모델과 정확히 대조), 목록은 어느 모델을 승인할 수 있는지만 정한다. DeepSeek V4.1 Flash는 구현 버그와 모델 탓을 가를 때
+// 같은 대상을 다시 돌리는 비교 모델이다(사용자 2026-12-07). 3.6은 2026-11-14부터 12-07까지의 기본 모델이라 남긴다.
+var openRouterModels = []string{OpenRouterDefaultModel, "deepseek/deepseek-v4.1-flash-1017", "qwen/qwen3.6-35b-a3b"}
+
+// openRouterRecordOnlyModels는 기록을 읽을 때만 나오는 모델이다(2026-11-14 전에 만든 작업·설치·진단 기록). 그 모델로는 보내지 못한다.
+var openRouterRecordOnlyModels = []string{"qwen/qwen3.5-35b-a3b"}
+
+// openRouterContext는 호출 하나의 입력 예약(max_input_tokens_per_call)이다. 모델 문맥 창과 따로 둔다: 허용 모델 셋 다 문맥이
+// 이보다 크거나 같고(Qwen4·DeepSeek 1048576, 3.6 262144, OpenRouter 목록 2026-12-07), 값을 키우면 호출당 비용 예약과 하네스
+// 압축 시점이 바뀐다.
 const openRouterContext = 262144
+
+// OpenRouterModels는 보낼 수 있는 모델 목록의 사본이다(첫 항목이 새 설치 기본값).
+func OpenRouterModels() []string { return append([]string(nil), openRouterModels...) }
+
+// OpenRouterModelAllowed는 그 모델로 보낼 수 있는지다.
+func OpenRouterModelAllowed(model string) bool {
+	for _, m := range openRouterModels {
+		if model == m {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenRouterRecordModel은 기록에서 읽을 수 있는 외부 모델인지다(보낼 수 있는 모델 + 기록 전용 모델).
+func OpenRouterRecordModel(model string) bool {
+	if OpenRouterModelAllowed(model) {
+		return true
+	}
+	for _, m := range openRouterRecordOnlyModels {
+		if model == m {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenRouterRecordModels는 기록에서 읽을 수 있는 모델 전부다(진단 로그 어휘가 대조한다).
+func OpenRouterRecordModels() []string {
+	return append(OpenRouterModels(), openRouterRecordOnlyModels...)
+}
 
 var ErrOpenRouterPolicy = errors.New("llmpolicy: OpenRouter 정책 또는 예산이 유효하지 않습니다")
 
@@ -148,6 +193,14 @@ func (p *OpenRouterPolicy) Target() ProfileTarget {
 	m := p.manifest
 	return ProfileTarget{ID: m.ProfileID, Format: m.Format, Model: m.Model, BaseURL: m.BaseURL}
 }
+
+// Model은 이 승인 manifest가 고정한 모델이다(요청·응답 대조에 쓴다).
+func (p *OpenRouterPolicy) Model() string {
+	if p == nil {
+		return ""
+	}
+	return p.manifest.Model
+}
 func (p *OpenRouterPolicy) Resolve(t ProfileTarget) (*OpenRouterPolicy, error) {
 	if p == nil || t != p.Target() || !time.Now().Before(p.manifest.ExpiresAt) {
 		return nil, ErrOpenRouterPolicy
@@ -241,7 +294,7 @@ func parseOpenRouterManifestAt(data []byte, now time.Time) (*OpenRouterPolicy, e
 		}
 		m.ProviderRouting = &routing
 	}
-	if m.ProfileID <= 0 || m.Format != "openai" || m.BaseURL != OpenRouterBaseURL || m.Model != OpenRouterModel ||
+	if m.ProfileID <= 0 || m.Format != "openai" || m.BaseURL != OpenRouterBaseURL || !OpenRouterModelAllowed(m.Model) ||
 		!validProfileValue(m.ExpectedProviderName, 128) || !openRouterSlug.MatchString(m.ProviderSlug) || !openRouterSlug.MatchString(m.ApprovalID) || !m.StrictPrivacyAck || !m.AccountSpendCapAck ||
 		!now.Before(m.ExpiresAt) || m.MaxRequests <= 0 || m.MaxInputTokens <= 0 || m.MaxOutputTokens <= 0 || m.MaxCostMicros <= 0 ||
 		m.MaxInputPerCall != openRouterContext || m.MaxOutputPerCall <= 0 || m.MaxOutputPerCall > openRouterContext ||
@@ -250,7 +303,7 @@ func parseOpenRouterManifestAt(data []byte, now time.Time) (*OpenRouterPolicy, e
 		m.MaxRequests > math.MaxInt32 || m.MaxInputTokens > 1<<53 || m.MaxOutputTokens > 1<<53 || m.MaxCostMicros > 1<<53 {
 		return nil, ErrOpenRouterPolicy
 	}
-	usage := OpenRouterUsage{Provider: m.ProviderSlug, Model: OpenRouterModel, ApprovalRef: fmt.Sprintf("%x", sha256.Sum256([]byte(m.ApprovalID)))}
+	usage := OpenRouterUsage{Provider: m.ProviderSlug, Model: m.Model, ApprovalRef: fmt.Sprintf("%x", sha256.Sum256([]byte(m.ApprovalID)))}
 	if m.Sampling != nil {
 		usage.SamplingOverwrites = new(int64)
 	}

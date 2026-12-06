@@ -14,7 +14,7 @@ import (
 func openRouterConstructorPolicy(t *testing.T) *llmpolicy.OpenRouterPolicy {
 	t.Helper()
 	manifest := map[string]any{
-		"version": 1, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+		"version": 1, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 		"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "constructor-fixture", "expires_at": time.Now().Add(time.Hour),
 		"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 3, "max_input_tokens": 3 * 262144, "max_output_tokens": 300, "max_cost_usd_micros": 1000000,
 		"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 100, "timeout_seconds": 2, "max_concurrent": 1,

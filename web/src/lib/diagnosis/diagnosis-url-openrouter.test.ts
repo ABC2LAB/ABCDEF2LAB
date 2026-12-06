@@ -39,7 +39,16 @@ it("reads a job recorded with the previous model as recorded", () => {
   );
 });
 it.each([
+  "qwen/qwen4-35b-a3b",
+  "deepseek/deepseek-v4.1-flash-1017",
+  "qwen/qwen3.6-35b-a3b",
+])("reads a job sent with allowed model %s", (name) => {
+  const sent = { ...model, model: name };
+  expect(parseURLJob(envelope({ ...ready, scope: { ...scope, model: sent } }), owner).scope?.model).toEqual(sent);
+});
+it.each([
   { ...model, model: "qwen/qwen3.7-35b-a3b" },
+  { ...model, model: "deepseek/deepseek-v4.1-flash" },
   { ...model, mode: "other" },
   { ...model, model: "unapproved" },
   { ...model, external_transfer: false },

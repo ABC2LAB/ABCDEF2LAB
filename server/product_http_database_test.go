@@ -51,7 +51,7 @@ func TestProductCredentialsOwnedPostgres(t *testing.T) {
 	if installer.SetSetting(authPassKey, string(hash)) != nil {
 		t.Fatal("fixture auth")
 	}
-	profile := &pgdb.LLMProfile{Name: "owned-external", Format: "openai", Model: llmpolicy.OpenRouterModel, BaseURL: llmpolicy.OpenRouterBaseURL}
+	profile := &pgdb.LLMProfile{Name: "owned-external", Format: "openai", Model: llmpolicy.OpenRouterDefaultModel, BaseURL: llmpolicy.OpenRouterBaseURL}
 	id, e := installer.SaveProfile(profile)
 	if e != nil {
 		t.Fatal("fixture profile")
@@ -69,7 +69,7 @@ func TestProductCredentialsOwnedPostgres(t *testing.T) {
 		return configured
 	}}
 	revoked := false
-	binding := ProductModelBinding{ProfileRef: "installed-external", ProfileID: id, Model: llmpolicy.OpenRouterModel, Check: func() error {
+	binding := ProductModelBinding{ProfileRef: "installed-external", ProfileID: id, Model: llmpolicy.OpenRouterDefaultModel, Check: func() error {
 		if revoked {
 			return errors.New("revoked")
 		}
@@ -189,5 +189,5 @@ func (p productCredentialEndpoint) Call(ctx context.Context, r diagnosisprep.Req
 	if r.Command != diagnosisprep.ProductControl {
 		return p.base.Call(ctx, r)
 	}
-	return diagnosisprep.Response{Version: diagnosisprep.Version, RequestID: r.RequestID, Product: &diagnosisprep.ProductResponse{Credential: &diagnosisprep.ProductCredential{ProfileID: r.Product.ProfileID, Model: llmpolicy.OpenRouterModel, Configured: p.read()}}}, nil
+	return diagnosisprep.Response{Version: diagnosisprep.Version, RequestID: r.RequestID, Product: &diagnosisprep.ProductResponse{Credential: &diagnosisprep.ProductCredential{ProfileID: r.Product.ProfileID, Model: llmpolicy.OpenRouterDefaultModel, Configured: p.read()}}}, nil
 }

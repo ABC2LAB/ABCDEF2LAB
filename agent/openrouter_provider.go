@@ -20,7 +20,7 @@ var ErrOpenRouterProvider = errors.New("llm: OpenRouter 요청이 차단되었�
 
 // NewOpenRouterProvider는 로컬 팩터리와 분리된 명시적 외부 송신 경로다.
 func (c Config) NewOpenRouterProvider(policy *llmpolicy.OpenRouterPolicy) (llm.Provider, error) {
-	if policy == nil || c.Format != llm.FormatOpenAI || c.BaseURL != llmpolicy.OpenRouterBaseURL || c.Model != llmpolicy.OpenRouterModel ||
+	if policy == nil || c.Format != llm.FormatOpenAI || c.BaseURL != llmpolicy.OpenRouterBaseURL || c.Model != policy.Model() ||
 		c.Proxy != "" || c.Stream || strings.TrimSpace(c.APIKey) == "" || c.SessionHeaderKey != "" || c.ThinkingType != "" || c.ReasoningEffort != "" ||
 		(c.MaxTokensField != "" && c.MaxTokensField != "max_tokens") {
 		return nil, ErrOpenRouterProvider
@@ -46,10 +46,14 @@ func (c Config) newOpenRouterProviderWithClient(client *http.Client) (llm.Provid
 	if err != nil {
 		return nil, ErrOpenRouterProvider
 	}
-	return openRouterProvider{inner: inner}, nil
+	return openRouterProvider{inner: inner, model: c.Model}, nil
 }
 
-type openRouterProvider struct{ inner llm.Provider }
+type openRouterProvider struct {
+	inner llm.Provider
+	// model은 승인 manifest의 모델이다(진단 로그 모델 칸).
+	model string
+}
 
 func (p openRouterProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) { yield(llm.StreamEvent{}, ErrOpenRouterProvider) }
@@ -58,7 +62,7 @@ func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequ
 	if !validOpenRouterHistory(ctx, req) {
 		// 보내기 전 거부는 transport에 닿지 않아 다른 기록이 없다. 모델 예산은 이 실패를 예산 오류로 돌려주므로,
 		// 진단 로그에 사유를 남겨 원인을 찾을 수 있게 한다(내용은 남기지 않는다).
-		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: "history_invalid", Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx)})
+		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: "history_invalid", Model: p.model, Role: diagnosticlog.RoleFrom(ctx)})
 		return llm.Message{}, "", llm.Usage{}, ErrOpenRouterProvider
 	}
 	msg, stop, usage, err := p.inner.Complete(ctx, req)
@@ -78,7 +82,7 @@ func (p openRouterProvider) Complete(ctx context.Context, req llm.CompletionRequ
 		// 남긴다(12/3 최종 체인 crAPI·NodeGoat 탐색: 200 응답 셋을 버리고 같은 요청을 다시 보냈는데 왜 버렸는지 남지 않음).
 		// 응답 글·추론·인수 값은 남기지 않는다.
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "openrouter", Event: "model_response_rejected", Stage: "model_call", Status: "failed", ReasonCode: reason,
-			Model: llmpolicy.OpenRouterModel, Role: diagnosticlog.RoleFrom(ctx), OutputTokens: int64(max(usage.OutputTokens, 0)), ResponseShape: &shape})
+			Model: p.model, Role: diagnosticlog.RoleFrom(ctx), OutputTokens: int64(max(usage.OutputTokens, 0)), ResponseShape: &shape})
 		return llm.Message{}, "", llm.Usage{}, newOpenRouterResponseRejected(reason, shape)
 	}
 	// 받은 응답의 도구 호출 중 하네스가 실행하지 않고 오류 결과로 돌려줄 것을 남긴다(원본 norma harness/tools.go 동작).

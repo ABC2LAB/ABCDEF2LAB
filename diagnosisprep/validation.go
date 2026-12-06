@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/Autumn-27/artex/llmpolicy"
 	"io"
 	"net"
 	"net/netip"
@@ -235,10 +236,10 @@ func validBudget(b Budget) bool {
 	return b.Requests >= 0 && b.ModelRequests >= 0 && b.InputTokens >= 0 && b.OutputTokens >= 0 && b.CostUSDMicros >= 0 && b.DurationSeconds >= 0
 }
 
-// openRouterRecordModel은 기록에서 읽을 수 있는 외부 모델이다. 지금 보내는 모델은 3.6 하나다(llmpolicy.OpenRouterModel,
-// launch·전송이 정확히 대조). 3.5는 2026-11-14 전에 만든 작업·설치 기록을 읽기 위한 값이고, 그 모델로는 보내지 못한다.
+// openRouterRecordModel은 기록에서 읽을 수 있는 외부 모델이다: 보낼 수 있는 모델(llmpolicy 허용 목록, 회차는 승인 manifest의
+// 모델 하나로 보내고 launch·전송이 정확히 대조) + 2026-11-14 전에 만든 작업·설치 기록의 3.5(그 모델로는 보내지 못함).
 func openRouterRecordModel(model string) bool {
-	return model == "qwen/qwen3.6-35b-a3b" || model == "qwen/qwen3.5-35b-a3b"
+	return llmpolicy.OpenRouterRecordModel(model)
 }
 
 func validModel(m *ModelInfo) bool {
