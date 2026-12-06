@@ -308,6 +308,10 @@ type e2HTTPToolState struct {
 	observations map[string]e2DiagnosticObservation
 	// candidateFlush는 한국어 칸 언어 섞임으로 붙잡아 둔 진단 후보를 저장한다(Worker 세션이 끝난 뒤 한 번, flushHeldCandidates).
 	candidateFlush func(context.Context)
+	// 도는 Bash 도구 수와 세션 끝 표시다(e2_http_tool_wait.go). 세션이 끝난 뒤 시작하려는 도구는 실행하지 않는다.
+	inflight    int
+	sessionDone bool
+	toolsIdle   chan struct{}
 }
 
 // A nonzero Bash exit is returned with ErrUnavailable by Runner even when the
@@ -391,6 +395,11 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 			return permission.Allowed()
 		},
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+			// Worker 결과를 정한 뒤에 state·진단 로그를 바꾸지 않게 세션이 기다리는 도구로 센다(e2_http_tool_wait.go).
+			if !state.beginTool() {
+				return actool.Errorf("e2_http_bash_unavailable"), nil
+			}
+			defer state.endTool()
 			command, timeout, err := parseE2HTTPBash(input, hostTimeout)
 			if err != nil {
 				// 입력 형식 오류는 송신이 없는 모델 실수라 intent 결과를 정하지 않는다(C09).
@@ -867,6 +876,10 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 		}
 		emit(e2HTTPRecordActivity(execution, activity))
 	})
+	// 하네스가 끊긴 도구를 기다리지 않고 돌아오므로, 도는 Bash 도구가 E② 결과·진단 로그를 다 남긴 뒤에 결과를 정한다.
+	if !state.settleTools(e2HTTPToolSettleTimeout) {
+		log.Printf("[e2-http] intent %d 세션 뒤 도는 도구가 %s 안에 돌아오지 않아 마감 미완료로 봄", intent.ID, e2HTTPToolSettleTimeout)
+	}
 	// 다시 쓰라고 했지만 다시 내지 않은 후보를 표시를 붙여 저장한다. 쓰기 수에 들어가야 하므로 Writes보다 먼저다.
 	state.flushHeldCandidates(ctx)
 	counts := WriteCounts{}

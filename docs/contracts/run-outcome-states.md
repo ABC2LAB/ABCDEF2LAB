@@ -53,7 +53,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 
 탐색 실패(`failed` + `planning_exploration_failed`)·시간 상한(`completed` + `budget_limited`)·운영자 중지(`cancelled` + `stop_requested`)는 이 세 칸으로 구분된다. 화면 문구는 이경준 몫이다.
 
-진단 로그와의 관계: `failed`의 사유는 감독자 `run_finished`와 같은 값이다. `cancelled`의 사유는 진단 로그와 어휘가 다르다. 감독자는 실행 문맥이 취소된 것만 알아 원인과 관계없이 `user_cancelled`(기존 어휘)로 남기고, 원인 이름(`stop_requested`·`target_ended`·`authority_recheck_failed` 등)은 진단 준비 서비스와 URL 실행기가 알아 상태 칸에만 싣는다(2026-11-27 러너 합성에서 확인).
+진단 로그와의 관계: `failed`의 사유는 감독자 `run_finished`와 같은 값이다. `cancelled`의 사유는 진단 로그와 어휘가 다르다. 감독자는 실행 문맥이 취소된 것만 알아 대부분 원인과 관계없이 `user_cancelled`(기존 어휘)로 남기고, 원인 이름(`stop_requested`·`authority_recheck_failed` 등)은 진단 준비 서비스와 URL 실행기가 알아 상태 칸에만 싣는다(2026-11-27 러너 합성에서 확인). 예외 둘은 실행 문맥·감독자 문맥의 취소 원인을 읽어 상태 칸과 같은 사유를 진단 로그에도 남긴다: 보내기 전 검사가 멈춘 회차 `model_input_protected_value`(2026-11-30), 대상 승인 철회·만료 `target_ended`(D2, 사용자 2026-12-04).
 
 설치·위임 재확인 실패·진행 저장 실패·보내기 전 검사 중지·실행 시간 한도는 운영자 중지가 아닌데도 지금은 `cancelled`다. 사유로 운영자 중지와 구분하고, 상태 값을 바꿀지는 측정 뒤에 정한다(2026-11-26 사용자 결정).
 
@@ -125,6 +125,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 실행이 끝나는 길은 원본 ARTEX와 같다.
 
 - **목표 달성 선언**(Planner `prove_goal`로 모든 목표 달성·`goal_met`, C26): `closing_reason` 없음. 엔진이 아는 `open`·`running` intent가 남아 있으면 목표가 다 met이어도 작업을 끝내지 않고 그 intent를 취소하지 않는다. 다 끝나면 목표 없음 분기가 작업을 `done`으로 마감한다(사용자 결정 2026-12-03, 12/3 최종 체인에서 세 대상 모두 약한 근거로 열린 intent를 남긴 채 complete). Planner 할 일 메모(TodoWrite)는 보지 않는다.
+- **목표 결론**(사용자 결정 2026-12-06): 목표가 모두 `met` 또는 `abandoned`(미결)이면 목표 달성 선언과 같이 끝낸다. `abandoned`는 모델 직접 로그인 회차에서 등록 계정이 잠겨 이룰 수 없게 된 인가 목표를 프로그램이 닫은 것이다(model-login-attempts.md §5-1). 미결은 판단 불가이지 "취약점 없음"이 아니다. 실행 결과(`outcome`·`intent_outcomes`)는 바뀌지 않는다. 목표 결론은 진단 로그 `run_summary` `goals`와 보고서 목표 줄에 따로 싣는다.
 - **실행 상한**: Planner 라운드·도구 호출 상한, 승인 모델 예산, E② 승인 요청 예산, 회차 실행 시간(3.5). `closing_reason: budget_limited`.
 
 Planner가 새 작업 없이 계획을 끝내도(빈 계획) 실행을 마감하지 않는다. Planner는 원본처럼 다음 알림(Worker 완료·발견)이나 심장박동(원본 최소 600초) 때 다시 계획한다. 운영자 중지·실패는 지금과 같다.

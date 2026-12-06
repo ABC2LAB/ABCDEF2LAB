@@ -96,7 +96,7 @@ func TestReadHorizontalConfirmsWithoutWrites(t *testing.T) {
 	f := newReadFixture(t)
 	res := f.run(t)
 	v := readVerdict(t, res)
-	if v.Value != oracle.Confirmed || v.ResourceType != "order" || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) ||
+	if v.Value != oracle.Confirmed || !v.TargetObserved || v.ResourceType != "order" || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) ||
 		len(res.Candidates) != 1 || res.Candidates[0].Level != oracle.Confirmed || res.Candidates[0].CandidateRef != readRef {
 		t.Fatalf("확정 아님: %+v / %+v", v, res.Candidates)
 	}
@@ -166,6 +166,10 @@ func TestReadHorizontalCounterexamples(t *testing.T) {
 		if tc.noCross && slices.Contains(calls, "e3_object_read/cross") {
 			t.Errorf("%s: 소유 근거 없이 B 조회를 보냄 %v", name, calls)
 		}
+		// A 조회에서 멈춘 판단 불가는 대상을 다시 본 것이 아니다. B 조회가 관찰됐으면(거부 포함) 다시 본 것이다(#1103 리뷰).
+		if v.TargetObserved == tc.noCross {
+			t.Errorf("%s: TargetObserved=%v, B 조회 없음=%v", name, v.TargetObserved, tc.noCross)
+		}
 		if tc.noAnon && slices.Contains(calls, "e3_object_read/anonymous") {
 			t.Errorf("%s: 필요 없는 세션 없음 대조를 보냄 %v", name, calls)
 		}
@@ -182,9 +186,24 @@ func TestReadHorizontalDeniedThenRecheckFailedIsNotAccessDenied(t *testing.T) {
 	if v.Value == oracle.Confirmed || hasOracleReason(v, oracle.ReasonObjectAccessDenied) {
 		t.Fatalf("재확인 실패 뒤 접근 거부로 적음: %s %v", v.Value, v.OracleReasons)
 	}
+	// 재확인이 실패한 거부는 대상을 다시 본 것이 아니다(#1103 리뷰 2026-12-05).
+	if v.TargetObserved || !slices.Contains(v.ProductReasons, e3contract.ReasonSessionExpired) {
+		t.Fatalf("재확인 실패 거부: TargetObserved=%v 사유 %v", v.TargetObserved, v.ProductReasons)
+	}
 	calls := verticalCalls(f.fake.Calls())
 	if calls[len(calls)-1] != "e3_identity/cross" {
 		t.Fatalf("B 신원 재확인을 보내지 않음: %v", calls)
+	}
+}
+
+// B가 열린 뒤의 재확인 실패는 대상 동작을 본 것이라 대상을 다시 본 것이다(판정은 확정 아님). 거부 뒤 재확인 실패만 거짓이다
+// (#1103 리뷰 2026-12-05).
+func TestReadHorizontalOpenedThenRecheckFailedStillObserved(t *testing.T) {
+	f := newReadFixture(t)
+	f.fake.Later = map[e3fake.Key]e3fake.Behavior{key(e3contract.PurposeIdentity, e3contract.RoleCross, ""): {Status: 401, Normal: oracle.StateNo}}
+	v := readVerdict(t, f.run(t))
+	if v.Value == oracle.Confirmed || !v.TargetObserved || !slices.Contains(v.ProductReasons, e3contract.ReasonSessionExpired) {
+		t.Fatalf("열린 뒤 재확인 실패: %s TargetObserved=%v 사유 %v", v.Value, v.TargetObserved, v.ProductReasons)
 	}
 }
 

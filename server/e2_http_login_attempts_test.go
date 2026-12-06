@@ -49,7 +49,7 @@ func TestLoginHistoryUnavailableRefusesLogins(t *testing.T) {
 		t.Helper()
 		policy := E2HTTPFilePolicy{RunRef: "run-1", StateDir: dir, Rules: []E2HTTPFileRule{{Ref: "auth-login", Origin: "http://target.test"}},
 			Auth: &E2HTTPFileAuth{RuleRef: "auth-login", ModelLogin: true}, LoginAttempts: &E2HTTPLoginAttemptLimits{MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16}}
-		tr, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), newLoginContrastProber(nil))
+		tr, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), newLoginContrastProber(nil), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +99,7 @@ func TestLoginAttemptsOriginFromApprovedTarget(t *testing.T) {
 	policy := E2HTTPFilePolicy{RunRef: "run-1", StateDir: t.TempDir(), Rules: []E2HTTPFileRule{{Ref: "target-path-a", Origin: "http://target.test"}},
 		Auth: &E2HTTPFileAuth{ModelLogin: true}, LoginAttempts: limits}
 	prober := newLoginContrastProber(nil)
-	if _, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), prober); err != nil {
+	if _, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), prober, nil); err != nil {
 		t.Fatalf("login attempts without a login method: %v", err)
 	}
 	if prober.origin == nil || prober.origin.Host != "target.test" {
@@ -118,7 +118,7 @@ func TestLoginHandoverMarkerSharedWithConfirmationHistory(t *testing.T) {
 		t.Helper()
 		policy := E2HTTPFilePolicy{RunRef: "run-1", StateDir: dir, Rules: []E2HTTPFileRule{{Ref: "auth-login", Origin: "http://target.test"}},
 			Auth: &E2HTTPFileAuth{RuleRef: "auth-login", ModelLogin: true}, LoginAttempts: &E2HTTPLoginAttemptLimits{MaxConsecutiveFailures: 3, MaxContrastProbes: 3, TokenMinBytes: 16}}
-		tr, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), newLoginContrastProber(nil))
+		tr, err := newE2HTTPLoginAttempts(t.Context(), policy, nil, newE2HTTPSessionStore(nil, "run-1", nil), newLoginContrastProber(nil), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

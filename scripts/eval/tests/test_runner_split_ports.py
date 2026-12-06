@@ -361,12 +361,18 @@ class TestProductCommands(PortsCase):
     TASK_ROW = {"task_id": 42, "status": "done", "exploration_id": 7, "completed_at": "2026-11-19T08:35:20Z",
                 "goal_states": {"met": 2, "open": 1}, "intent_states": {"done": 1, "exhausted": 1}}
 
+    def test_task_state_counts_unresolved_goals_apart(self):
+        # 미결(abandoned) 목표는 따로 센다. 달성에 넣지 않는다(제품 계약 model-login-attempts.md §5-1).
+        self.output = self.BoundedResult(0, json.dumps({**self.TASK_ROW, "goal_states": {"met": 1, "abandoned": 2}}).encode() + b"\n", b"")
+        signal = self.ports.task_signal("42")
+        self.assertEqual((signal["goals_total"], signal["goals_met"], signal["goals_unresolved"]), (3, 1, 2))
+
     def test_task_state_comes_from_the_product_db(self):
         # 제품 관리 API는 작업 단건·목표 목록을 중계하지 않는다(목록 307, 단건 403, 2026-11-19 O 진단 회차).
         self.output = self.BoundedResult(0, json.dumps(self.TASK_ROW).encode() + b"\n", b"")
         self.assertEqual(self.ports.task_signal("42"), {
             "status": "done", "completed_at": "2026-11-19T08:35:20Z", "exploration_id": 7, "goals_total": 3, "goals_met": 2,
-            "goal_states": {"met": 2, "open": 1}, "intent_states": {"done": 1, "exhausted": 1}})
+            "goals_unresolved": 0, "goal_states": {"met": 2, "open": 1}, "intent_states": {"done": 1, "exhausted": 1}})
         ((args, _, limit),) = self.bounded
         self.assertEqual(args[:4], ["exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on", "db1"])
         self.assertIn("from tasks t where t.id = 42", args[-1])

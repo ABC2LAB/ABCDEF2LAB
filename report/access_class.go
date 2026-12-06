@@ -1,6 +1,7 @@
 package report
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -172,11 +173,14 @@ var accessReasonText = map[string]string{
 	"e3_allowed":            "프로그램 확정 단계에서 그 접근이 정책상 허용된 범위로 확인됨",
 	"e3_access_denied":      "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
 	"e3_undecidable":        "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
-	"e3_not_run":            "확정 단계가 돌지 못함(조건·계정·대상 상태)",
+	"e3_not_run":            "확정 단계에서 대상 응답을 관찰하지 못함(조건·계정·대상 상태)",
 	"e3_candidate_unlinked": "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
-	"execution_failed":      "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
-	"execution_interrupted": "후속 실행이 끊김(자동으로 다시 보내지 않음)",
-	"user_cancelled":        "운영자가 재현 검증을 취소함(보내는 중이던 요청은 끊겨 결과를 알 수 없고 다시 보내지 않음)",
+	// B 거부 뒤 신원 재확인 실패는 거부가 대상 때문인지 몰라 판정을 바꾸지 않는다(#1103 리뷰 2026-12-05).
+	"e3_recheck_session_expired": "비교 계정 접근이 거부된 뒤 신원 재확인이 세션 만료로 실패해 거부 원인을 가리지 못함",
+	"e3_recheck_unverified":      "비교 계정 접근이 거부된 뒤 신원을 다시 확인하지 못해 거부 원인을 가리지 못함",
+	"execution_failed":           "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
+	"execution_interrupted":      "후속 실행이 끊김(자동으로 다시 보내지 않음)",
+	"user_cancelled":             "운영자가 재현 검증을 취소함(보내는 중이던 요청은 끊겨 결과를 알 수 없고 다시 보내지 않음)",
 }
 
 // AccessReasonText는 접근통제 후속 검토의 최종 사유 한 줄이다(코드와 문구를 함께 남긴다).
@@ -185,10 +189,78 @@ func (e DiagnosticEntry) AccessReasonText() string {
 	if v == nil || v.Method != "e3/v1" {
 		return ""
 	}
-	if text, ok := accessReasonText[v.Reason]; ok {
-		return text + " (" + v.Reason + ")"
+	return accessReasonLine(v.Reason)
+}
+
+func accessReasonLine(reason string) string {
+	if text, ok := accessReasonText[reason]; ok {
+		return text + " (" + reason + ")"
 	}
-	return v.Reason
+	return reason
+}
+
+// DiagnosticAccessAttempt는 현재 판정 근거가 아닌 e3/v1 시도 한 건의 요약이다. FollowupTaskID는 실행을 열었을 때만 0보다 크다.
+type DiagnosticAccessAttempt struct {
+	State, Verdict, Reason string
+	RequestedAt            time.Time
+	FollowupTaskID         int64
+}
+
+// AccessDecisiveReasons는 대상을 실제로 다시 본 완료 사유(결정 시도)다. 이 사유의 완료만 현재 판정을 바꾼다(DB 함수
+// diagnostic_candidate_access_review_decisive와 같은 목록).
+var AccessDecisiveReasons = []string{"e3_confirmed", "e3_allowed", "e3_access_denied", "e3_undecidable"}
+
+// AccessDecisive는 완료 상태·사유가 결정 시도인지다.
+func AccessDecisive(state, reason string) bool {
+	return state == "completed" && slices.Contains(AccessDecisiveReasons, reason)
+}
+
+func (a DiagnosticAccessAttempt) where() string {
+	text := "요청 " + a.RequestedAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
+	if a.FollowupTaskID > 0 {
+		text += " · 후속 작업 #" + strconv.FormatInt(a.FollowupTaskID, 10)
+	}
+	return text
+}
+
+// AccessRetryText는 현재 판정 근거 뒤의 관찰 없는 최근 시도 한 줄이다. 없으면 빈 문자열이다.
+func (e DiagnosticEntry) AccessRetryText() string {
+	v := e.LatestVerification
+	if v == nil || v.Method != "e3/v1" || v.AccessRetry == nil {
+		return ""
+	}
+	r := *v.AccessRetry
+	state := "판정 없이 끝남"
+	switch r.State {
+	case "requested":
+		state = "정책·조건 확인 대기"
+	case "running":
+		state = "후속 실행 진행 중"
+	case "completed":
+		state = "끝났지만 대상을 다시 보지 못함"
+	case "cancelled":
+		if r.Reason == "user_cancelled" {
+			state = "운영자가 취소함"
+		}
+	}
+	return state + " · " + accessReasonLine(r.Reason) + " · " + r.where() + " — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음"
+}
+
+// AccessPreviousText는 현재 판정 근거 앞의 마지막 결정 시도 한 줄이다. 없으면 빈 문자열이다.
+func (e DiagnosticEntry) AccessPreviousText() string {
+	v := e.LatestVerification
+	if v == nil || v.Method != "e3/v1" || v.AccessPrevious == nil {
+		return ""
+	}
+	p := *v.AccessPrevious
+	verdict := "판단 불가 · 근거 부족"
+	switch p.Verdict {
+	case "confirmed":
+		verdict = "확정 · 프로그램(E③)"
+	case "negative":
+		verdict = "정책상 허용 · 프로그램(E③)"
+	}
+	return verdict + " · " + accessReasonLine(p.Reason) + " · " + p.where() + " — 이후 재현 검증으로 현재 집계에서 제외"
 }
 
 // DiagnosticAccessClassCount는 분류별 원본 후보 수와 그중 프로그램 확정 수다.

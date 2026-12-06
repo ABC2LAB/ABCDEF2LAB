@@ -35,15 +35,14 @@ type productAccessMapFollowupsEnvelope struct {
 	Truncated bool                       `json:"truncated"`
 }
 
-// productAccessMapFollowupsSQL은 원래 작업 후보마다 가장 최근의 객체 수준(bola) 후속 검토 중 끝까지 마친(completed) 것 하나를
-// 고른다. 실행 결속이 없는(시작 전 실패·대기) 요청과 기능 수준(bfla) 비교는 수평 지도에 없다.
-const productAccessMapFollowupsSQL = `SELECT DISTINCT ON (q.candidate_id) q.candidate_id, x.followup_task_id, x.run_ref, q.requested_at
-	FROM diagnostic_candidate_verification_requests q
+// productAccessMapFollowupsSQL은 원래 작업 후보마다 현재 판정 근거 시도(대상을 실제로 다시 본 마지막 후속 검토 — 보고서 현재 판정과
+// 같은 DB 함수 diagnostic_candidate_access_review_decisive)가 객체 수준(bola)이면 그 회차 하나를 고른다. 관찰 없이 끝났거나 진행 중인
+// 뒤 시도는 지도를 바꾸지 않고, 결정 시도가 없는 후보와 기능 수준(bfla) 비교는 수평 지도에 없다.
+const productAccessMapFollowupsSQL = `SELECT c.candidate_id, x.followup_task_id, x.run_ref, q.requested_at
+	FROM (SELECT DISTINCT candidate_id FROM diagnostic_candidate_verification_requests WHERE task_id=$1 AND method='e3/v1' ORDER BY candidate_id) c
+	JOIN diagnostic_candidate_verification_requests q ON q.id=diagnostic_candidate_access_review_decisive($1, c.candidate_id, NULL)
 	JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id AND x.access_class='bola'
-	JOIN LATERAL (SELECT ev.process_state FROM diagnostic_candidate_verification_events ev
-		WHERE ev.request_id=q.id ORDER BY ev.step DESC LIMIT 1) last_event ON last_event.process_state='completed'
-	WHERE q.task_id=$1 AND q.method='e3/v1'
-	ORDER BY q.candidate_id, q.id DESC
+	ORDER BY c.candidate_id
 	LIMIT $2`
 
 type productAccessMapFollowupRow struct {

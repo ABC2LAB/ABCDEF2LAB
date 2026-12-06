@@ -633,6 +633,20 @@ func TestFirstDiagnosisRuntimeDatabaseOwnedPostgres(t *testing.T) {
 			}
 			firstDiagnosisSupervisorEngineRun(t, manager, installer, cancelled, "cancel")
 		})
+		t.Run("actual-engine-target-ended-drain-no-new-send", func(t *testing.T) {
+			ended, err := manager.CreateTask("Owned target ended engine fixture", "End the target approval during an active owned request", nil, 60, 60)
+			if err != nil || ended == nil {
+				t.Fatal("독립 대상 종료 task 생성 실패")
+			}
+			if _, err := runtimePool.ExecContext(ctx, "UPDATE tasks SET paused=true WHERE id=$1", ended.ID); err != nil {
+				t.Fatal("대상 종료 task 준비 상태 저장 실패")
+			}
+			ended.updateLifecycle(func(state *taskLifecycleState) { state.Paused = true })
+			if id, err := ended.Store.AddIntent(map[string]any{"summary": "Cancel the owned in-flight request"}, 1, nil, "system"); err != nil || id <= 0 {
+				t.Fatal("실제 대상 종료 intent 생성 실패")
+			}
+			firstDiagnosisSupervisorEngineRun(t, manager, installer, ended, "target-ended")
+		})
 		t.Run("actual-engine-user-stop-drain-no-new-send", func(t *testing.T) {
 			cancelled, err := manager.CreateTask("Owned cancelled engine fixture", "Cancel an active owned request", nil, 60, 60)
 			if err != nil || cancelled == nil {
