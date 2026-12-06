@@ -56,7 +56,8 @@ func validE2HTTPLoginAttempts(policy E2HTTPFilePolicy) bool {
 
 // newE2HTTPLoginAttempts는 모델 직접 로그인 회차의 진단 단계 판정기를 만든다. 성공한 등록 계정 로그인의 세션은 세션
 // 저장소에 넣어 확정 단계 계정 결속(E③)과 보낸 요청의 계정 귀속에 쓴다. 기록 파일의 앞 단계 행으로 연속 실패 수를 잇는다.
-func newE2HTTPLoginAttempts(ctx context.Context, policy E2HTTPFilePolicy, credentials []agent.E2HTTPAccountCredential, store *e2HTTPSessionStore, prober *loginContrastProber) (*loginattempt.Tracker, error) {
+// onLocked는 등록 계정이 새로 잠길 때 부른다(없어도 된다, E2HTTPRequest.OnAccountLocked).
+func newE2HTTPLoginAttempts(ctx context.Context, policy E2HTTPFilePolicy, credentials []agent.E2HTTPAccountCredential, store *e2HTTPSessionStore, prober *loginContrastProber, onLocked func()) (*loginattempt.Tracker, error) {
 	if !policy.LoginAttempts.valid() || store == nil {
 		return nil, errLoginAttempts
 	}
@@ -87,7 +88,7 @@ func newE2HTTPLoginAttempts(ctx context.Context, policy E2HTTPFilePolicy, creden
 		MaxConsecutiveFailures: limits.MaxConsecutiveFailures, MaxContrastProbes: limits.MaxContrastProbes, TokenMinBytes: limits.TokenMinBytes,
 		Sink:        func(row loginattempt.Row) { appendLoginAttemptRow(ctx, path, row) },
 		OnSucceeded: func(label string, session http.Header) { store.replace(label, session) },
-		OnProbe:     prober.notify, HistoryUnavailable: unavailable})
+		OnProbe:     prober.notify, HistoryUnavailable: unavailable, OnAccountLocked: onLocked})
 	if err != nil {
 		return nil, errLoginAttempts
 	}

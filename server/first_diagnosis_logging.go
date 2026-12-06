@@ -27,12 +27,35 @@ func diagnosisLogOutcome(ctx context.Context, err error, fallback string) (strin
 		return "timeout", "timeout"
 	}
 	if errors.Is(err, context.Canceled) || ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// 대상 승인이 철회·만료되어 회차를 멈춘 경우는 운영자 중지가 아니다(초안 사유 target_ended와 같게, D2). 감독자는 실행
+		// 문맥과 감독자 문맥 둘에서 원인을 본다(targetEndedStopError).
+		if errors.Is(err, ErrFirstDiagnosisTargetEnded) || ctx != nil && errors.Is(context.Cause(ctx), ErrFirstDiagnosisTargetEnded) {
+			return "cancelled", targetEndedReason
+		}
 		return "cancelled", "user_cancelled"
 	}
 	if err != nil {
 		return "failed", fallback
 	}
 	return "succeeded", ""
+}
+
+// targetEndedReason은 대상 승인 철회·만료로 멈춘 회차의 진단 로그 사유다(초안 reason_code와 같은 값).
+const targetEndedReason = "target_ended"
+
+// targetEndedStopError는 진단 로그에 싣는 오류에 대상 종료 원인을 붙인다. 실행 문맥(runCtx)과 감독자 문맥(supervisorCtx) 중
+// 하나라도 원인이 ErrFirstDiagnosisTargetEnded면 붙인다(회차 문맥이 자식을 차례로 끊는 사이 감독자가 먼저 끝날 수 있다,
+// protectedRunStopError와 같은 까닭). 실행 결과로 돌려주는 오류는 바꾸지 않는다(초안 사유는 URL 실행기가 이미 붙인다).
+func targetEndedStopError(runCtx, supervisorCtx context.Context, err error) error {
+	if err == nil || errors.Is(err, ErrFirstDiagnosisTargetEnded) {
+		return err
+	}
+	for _, ctx := range []context.Context{runCtx, supervisorCtx} {
+		if ctx != nil && errors.Is(context.Cause(ctx), ErrFirstDiagnosisTargetEnded) {
+			return errors.Join(ErrFirstDiagnosisTargetEnded, err)
+		}
+	}
+	return err
 }
 
 func diagnosisStage(ctx context.Context, task int64, stage string, err error, fallback string, started time.Time) {
@@ -226,6 +249,12 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 	if err := s.m.pg.QueryRowContext(call, `SELECT count(*) FROM exploration_nodes n JOIN tasks t ON t.exploration_id=n.exploration_id WHERE t.id=$1 AND n.origin='e2_diagnostic_candidate_v1' AND n.payload->'diagnostic_candidate_v1'->>'run_ref'=$2`, task, state.RunRef).Scan(&event.Candidates); err != nil {
 		observationComplete = false
 		event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
+	}
+	// 목표 결론(달성·미결·열린 수와 미결 사유)을 싣는다. 못 읽으면 칸을 비우고 관찰 불완전으로 남긴다(0으로 채우지 않는다).
+	if goals, err := readTaskGoalConclusions(call, s.m.pg.DB, task); err == nil {
+		event.Goals = goalLogSummary(goals)
+	} else {
+		observationComplete = false
 	}
 	if event.Status == "succeeded" && event.ReasonCode == "" {
 		event.ReasonCode = budgetCause

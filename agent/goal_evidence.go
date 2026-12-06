@@ -9,6 +9,9 @@ import (
 // 목표에만 실행 기록 근거를 요구한다.
 const GoalClassIDOR = "IDOR"
 
+// GoalClassAccessControl은 제품 진단 고정 목표 가운데 접근통제 목표의 유형 값이다(준비 단계 urlDiagnosisGoalSpecs).
+const GoalClassAccessControl = "Broken Access Control"
+
 // E2HTTPIDORGoalRecordsUnavailable은 실행 기록을 읽지 못해 IDOR 목표 근거를 확인할 수 없을 때 모델에 돌려주는 거절 문장이다.
 const E2HTTPIDORGoalRecordsUnavailable = "prove_goal refused for the IDOR goal: this run's E2 request records could not be read, so the cross-account requests cannot be checked."
 

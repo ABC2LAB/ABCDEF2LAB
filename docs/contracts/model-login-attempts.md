@@ -262,6 +262,39 @@
 - 인계 표지(`login-attempts.unavailable`, 회차 상태 디렉터리, 0600)는 인계가 확인되기 전 상태다. 제품 탐색 경계를 쓰는 회차는 탐색이 경계를 열기 전에 표지를 쓰고, 탐색 행을 모두 기록에 옮긴 것이 확인될 때만 지운다(경계를 열기 전에 끝난 탐색은 탐색 로그인이 없으므로 읽지 않고 지운다). 그래서 탐색 뒤 기록과 표지 저장이 모두 실패해도 표지가 남아 진단 단계가 로그인을 막는다(#969 동찬 리뷰). 시작 때 표지를 쓰지 못하면 탐색을 열지 않는다(대상 송신 없이 계획 준비 실패 `planning_exploration_failed`).
 - 상한 3은 설정값으로 둔다(코드에 박지 않음). 기본 3은 사용자 결정 2026-11-26이다.
 
+### 5-1. 잠긴 계정 때문에 이룰 수 없는 목표 닫기 (사용자 결정 2026-12-06)
+
+모델 직접 로그인 회차(진단 단계 판정기가 있는 회차)에서 등록 계정이 잠기면, 프로그램이 이룰 수 없게 된 인가 목표를 `abandoned`(미결)로 닫는다. 미결은 "시험하지 못함"(판단 불가)이지 "취약점 없음"이 아니다(절대 규칙 5).
+
+- 까닭: 12/5 VAmPI 체인에서 두 계정이 모두 잠긴 뒤에도 IDOR 목표가 `open`으로 남았다. Planner는 증명할 수 없는 목표를 붙잡고 10분 간격 심장박동마다 다시 계획해, 시간 상한까지 53분을 공회전했다.
+- **잠김**: 아이디 연속 실패가 상한(§5, 기본 3)에 닿았거나, 등록 비밀번호로 보낸 404·405가 거절 상한(10)에 닿은 계정이다. 그 계정의 새 로그인은 보내기 전에 거부되므로 이번 회차에 더 인증할 수 없다. 탐색 기록을 넘겨받지 못해 로그인을 막은 경우(`login_history_unavailable`)는 잠김으로 보지 않는다.
+- **인증 가능**: 이번 실행에서 세션을 한 번이라도 얻은(`succeeded`) 계정과 아직 잠기지 않은 계정이다. 세션을 얻었던 계정은 나중에 잠기거나 세션이 끝나도 센다. 잠기기 전에 모은 교차 계정 짝으로 증명할 수 있는 목표를 닫으면 실제 발견을 잃는다.
+- **닫는 목표**:
+  - 인증 가능 계정이 2 미만이면 IDOR 목표를 닫는다.
+  - 인증 가능 계정이 0이면 접근통제 목표를 닫는다. 단, 승인 범위(모델 요청 규칙)에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 있으면 닫지 않는다.
+  - 그 밖의 유형 목표는 닫지 않는다.
+  - 이미 `met`인 목표는 바꾸지 않는다. 같은 순간 `prove_goal`과 겹치면 먼저 바꾼 쪽이 이긴다(`open`일 때만 닫음).
+  - 닫은 목표의 사유(`blocked_reason`)는 `test_accounts_unavailable`이다.
+- **가입한 계정과 (가) 결정**(사용자 결정 2026-12-06): Worker가 대상의 가입 기능으로 새 계정을 만들 수 있는 회차라도 IDOR 목표는 닫는다. 접근통제 목표는 쓰기 메서드가 승인된 회차에서만 남긴다.
+  - 한계: 가입한 계정은 등록 계정이 아니다. E② 요청 계정 귀속(`RequestAccountRef`)은 등록 계정의 세션에만 붙으므로, 가입한 계정의 요청은 IDOR 근거(prove_goal 교차 계정 짝, `server/e2_http_goal_evidence.go`)가 될 수 없다. 그래서 가입이 가능해도 IDOR 목표는 이룰 수 없다.
+  - 접근통제 목표는 계정 귀속 근거를 요구하지 않는다. 가입으로 만든 세션으로도 권한 없는 세션의 접근을 시험할 수 있어서, 가입이 가능한 회차(쓰기 메서드 승인)에서는 닫지 않는다.
+  - 코드에는 대상별 가입 허용 설정이 없다. 그래서 가입 가능 여부는 승인 범위의 쓰기 메서드로만 본다. 가입 경로가 실제로 있는지는 보지 않는다.
+- **닫는 때**:
+  - 계정이 새로 잠긴 순간(판정기 `OnAccountLocked`)에 닫고 엔진을 깨운다.
+  - 진단 실행을 처음 잡을 때 한 번 본다. 탐색 기록을 이어받아 이미 잠긴 계정이 있을 수 있어서다.
+  - 계획 라운드 준비(`PreparePlanning`)에서 한 번 더 본다. 그때 닫은 뒤 `open` 목표가 남지 않으면 그 라운드는 계획하지 않는다.
+- **범위**: 모델 직접 로그인 회차만이다. host 로그인 회차(판정기 없음)는 host 로그인이 실패해도 이번에는 닫지 않는다.
+- **끝 조건**: 남은 목표가 모두 `met` 또는 `abandoned`이면 결론이 난 것이다.
+  - `prove_goal`이 마지막 `open` 목표를 `met`으로 닫으면 작업을 끝낸다. 열린·도는 intent가 남아 있으면 기다리는 규칙(run-outcome-states §3.6)은 그대로다.
+  - 프로그램이 마지막 `open` 목표를 닫으면 엔진의 목표 없음 분기가 도는 intent를 기다렸다가 작업을 `done`으로 끝낸다.
+  - `abandoned` 목표는 `prove_goal`로 다시 열지 않는다.
+- **기록**:
+  - 진단 로그 `goal_closed`(`server`, `blocked`, `test_accounts_unavailable`, `goal_class` `idor`·`access_control`, `count` = 인증 가능 계정 수).
+  - `run_summary`의 `goals`(전체·달성·미결·열린 수, 미결 목표별 유형·사유).
+  - 보고서 3장 관리자 요약의 목표 줄.
+  - 평가 작업 끝 행 `goals_unresolved`(`scripts/eval/runner_split_ports.py`).
+  - intent 결과(`intent_outcomes`)에는 새 칸을 넣지 않는다.
+
 ## 6. 저장과 읽는 쪽
 
 - **탐색 로그인 요약**: 탐색 단계가 끝나면 탐색 단계 행만으로 계정별 결과를 §4 `account_auth` 규칙(6행)으로 정해 회차 상태 디렉터리 `login-summary.json`(0600)에 쓴다. 모양은 `{"format":"abc2lab.login-summary/v1","exploration":{"<라벨>":"authenticated|unconfirmed|login_failed|not_sent|result_unknown|not_attempted"}}`다. 탐색이 대조를 못 세운 비율(`unconfirmed`)을 회차마다 보려는 것이다(사용자 결정 2026-11-26. 그 근거로 2026-12-02 탐색 대조 요청 (가)를 켰다). 화면 API에는 싣지 않는다.
@@ -296,6 +329,7 @@
 
 - 더 뒤의 `succeeded`가 다른 방법이면 그 방법으로 바꾸고 `learned`가 된다(검증 표시는 이전 방법의 것이라 버린다). 같은 방법이면 `learned` 근거만 최신으로 바꾸고 `verified`는 유지한다.
 - 따로 지우는 사건은 없다. 서버가 상태를 계산할 때 저장된 방법이 **지금 대상 판(`target_revision`)과 지금 자격 해시(`credential_sha256`)** 둘 다에 묶여 있을 때만 쓴다. 어느 하나가 바뀌면 `none`이고 `cleared_reason`을 준다. 계정을 지우면 계정 행이 없어진다.
+- 예외 하나: 선택 후보 검증(#950)의 학습 로그인이 보낸 뒤 실패·결과 불명이면 그 `verified`의 현재 유효성만 해제한다(`login_method_verified_cleared`, 2026-11-27 팀 결정). 과거 `login_method_verified` 줄은 남고 상태는 `learned`로 돌아간다(새 `cleared_reason` 값 없음). 미전송(`not_sent`)은 해제하지 않는다. 같은 계정의 #950 로그인은 한 번에 하나이고, 해제 기록을 남기지 못하면 그 계정의 다음 #950을 막는다. 세부는 [선택 후보 학습 로그인 계약](selected-candidate-learned-login.md) §5-1.
 
 #### 6-1-2. 대상 계정 저널 사건
 
@@ -416,7 +450,7 @@
 - 방법 객체·`method_sha256`은 §6-1-2를 따른다(§6-1-1~§6-1-3은 모델 로그인 PR #969 `cdf1ae9f`의 계약 갱신이고, 그 PR이 들어오면 이 문서에 합쳐진다): 칸 이름 `http_method`·`path`·`format`·`identifier_field`·`password_field`·`other_fields`·`fields_from_response`·`session_source`·`session_names`·`session_sent_as`를 이 순서로 둔 JSON(빈 목록은 `[]`)의 SHA-256이다. `learned` 저장과 `verified`가 같은 값을 쓰도록 `learnedlogin.Method.Digest()` 하나로 계산한다(칸 이름·순서는 `TestMethodObjectMatchesContract`가 고정).
 - 위 성공 조건을 모두 채운 계정마다 `login_method_verified` 줄 하나를 쓴다. 칸: `target_id`·`label`·`action`·`actor`(대상 승인자)·`at`(성공을 판정한 시각, UTC. 기록 행의 `at`=보낸 시각과 다름)·`target_revision`·`credential_sha256`(그 회차에 결속한 대상 판·자격 해시)·`method_sha256`(재현한 방법)·`run_ref`·`stage: confirmation`·`attempt_ref`(`confirmation-N`)·`evidence: e3_relogin`. 값은 없다.
 - 쓰기 전에 레지스트리 잠금 안에서 그 회차가 결속한 대상 판·자격 해시가 지금도 같은지 본다. 다르면(재현 도중 재승인·자격 변경) 쓰지 않는다. `verified` 줄은 방법 해시마다 따로 둔다(다른 방법의 결과가 지금 방법의 검증을 덮지 않음). 같은 방법·판·자격의 `verified`가 이미 있거나 같은 방법의 더 뒤 결과가 있으면 쓰지 않는다.
-- 상태 반영은 계산 때 한다(§6-1-2 "지금 `learned` 방법의 해시와 같을 때만"): 지금 `learned` 방법 해시의 `verified` 줄이 지금 대상 판·지금 자격 해시와 같고, 그 방법이 지금 것이 된 시각(다른 방법에서 바뀐 시각. 같은 방법을 다시 배우면 그대로) 뒤에 검증됐을 때만 `verified`다(`loginMethodVerifiedFor(…, methodSince)`). 그래서 "A 검증 → B 배움 → A 다시 배움"에서 옛 A 검증은 다시 보이지 않는다(§6-1-1). 따로 지우는 사건은 없다.
+- 상태 반영은 계산 때 한다(§6-1-2 "지금 `learned` 방법의 해시와 같을 때만"): 지금 `learned` 방법 해시의 `verified` 줄이 지금 대상 판·지금 자격 해시와 같고, 그 방법이 지금 것이 된 시각(다른 방법에서 바뀐 시각. 같은 방법을 다시 배우면 그대로)보다 늦게 검증됐을 때만 `verified`다(`loginMethodVerifiedFor(…, methodSince)`, 같은 시각은 순서를 추정하지 않아 인정하지 않음). 그래서 "A 검증 → B 배움 → A 다시 배움"에서 옛 A 검증은 다시 보이지 않는다(§6-1-1). 지우는 사건은 #950 해제(`login_method_verified_cleared`, §6-1-1) 하나뿐이고, 해제된 검증은 같은 판·자격이어도 E③가 다시 검증할 수 있다.
 - 다시 열 때(재시작) `login_method_verified` 줄을 검증한다: 칸 모양(`stage`·`evidence`·`attempt_ref`·해시·회차 참조), 그때 계정이 있고 그때 자격 해시와 같음, 같은 방법의 앞선 줄보다 대상 판·시각이 뒤임. 다른 동작 줄에 이 칸들이 붙으면 저널 손상으로 본다.
 - 계정 목록 API `login_method`(§6-1-3)는 `learned`를 싣는 모델 로그인 PR이 웹 파서와 같이 낸다. 이 PR은 API 칸을 바꾸지 않는다.
 

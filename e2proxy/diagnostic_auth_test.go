@@ -199,3 +199,102 @@ func TestDiagnosticMediaClassNeverCopiesTargetHeader(t *testing.T) {
 		}
 	}
 }
+
+// 선택 후보 학습 로그인 실행의 인증 대조 요청(G13 3·4, 2026-12-04): ProgramLoginContrast 호출에는 보호 세션을 붙이지 않고,
+// 호출자가 인증 헤더를 실으면 보내지 않는다. 같은 실행의 일반 호출은 지금처럼 그 계정 세션을 붙인다.
+func TestSelectedContrastCallCarriesNoSession(t *testing.T) {
+	var anonymous, authenticated int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" && r.Header.Get("Cookie") == "" {
+			anonymous++
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		authenticated++
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 4)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.SelectedAccountRef = strings.Repeat("a", 64)
+	cfg.ResolveSentAccount = func(header http.Header) string {
+		if header.Get("Authorization") == "Bearer synthetic-a" {
+			return cfg.SelectedAccountRef
+		}
+		return ""
+	}
+	cfg.SelectedSessionHeaders = func() (http.Header, bool) {
+		return http.Header{"Authorization": {"Bearer synthetic-a"}}, true
+	}
+	e, call := coreOpen(t, cfg)
+	response, _, err := call.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
+	if err != nil || response == nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("session read failed: %v", err)
+	}
+	response.Body.Close()
+	contrast, err := e.BeginProgramCall(t.Context(), ProgramLoginContrast, "login-contrast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer contrast.Close(context.Background())
+	response, receipt, err := contrast.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
+	if err != nil || response == nil || response.StatusCode != http.StatusUnauthorized || !receipt.AuditComplete {
+		t.Fatalf("anonymous contrast failed: %+v %v", receipt, err)
+	}
+	response.Body.Close()
+	carried := coreRequest(t, "GET", target.URL+"/allowed")
+	carried.Header.Set("Authorization", "Bearer synthetic-b")
+	if response, receipt, err := contrast.Do(t.Context(), carried); err == nil || response != nil || receipt.ForwardAttempted {
+		t.Fatalf("contrast with credential reached target: %+v %v", receipt, err)
+	}
+	if anonymous != 1 || authenticated != 1 {
+		t.Fatalf("anonymous %d authenticated %d", anonymous, authenticated)
+	}
+	if o := contrast.Result().Observations; len(o) == 0 || o[0].RequestAccountRef != "" || o[0].RequestAuthContext != "none" {
+		t.Fatalf("contrast observation carried an account: %+v", o)
+	}
+}
+
+// 3xx 관찰은 같은 origin의 Location 절대 경로만 남긴다(질의·조각 없음, 정리한 경로). 다른 origin·상대 경로·우리 보호 값이
+// 든 경로는 남기지 않는다.
+func TestObservationRedirectPathSameOriginOnly(t *testing.T) {
+	location := ""
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", location)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 16)
+	e, call := coreOpen(t, cfg)
+	if err := e.AddProtectedValues([]byte("protected-secret-value")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ location, want string }{
+		{"/login?next=%2Fallowed", "/login"},
+		{target.URL + "/signin/../login", "/login"},
+		{"https://elsewhere.example/login", ""},
+		{"login", ""},
+		{"", ""},
+	} {
+		location = tc.location
+		response, _, err := call.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed"))
+		if err != nil || response == nil {
+			t.Fatalf("%q: redirect read failed: %v", tc.location, err)
+		}
+		response.Body.Close()
+		observations := call.Result().Observations
+		if got := observations[len(observations)-1].ResponseRedirectPath; got != tc.want {
+			t.Fatalf("%q: redirect path %q want %q", tc.location, got, tc.want)
+		}
+	}
+	// 우리 보호 값이 Location에 비치면 E②가 응답을 보류하고, 관찰에도 그 경로를 남기지 않는다.
+	location = "/reset/protected-secret-value"
+	if response, _, err := call.Do(t.Context(), coreRequest(t, "GET", target.URL+"/allowed")); err == nil || response != nil {
+		t.Fatal("protected value in Location was not withheld")
+	}
+	for _, o := range call.Result().Observations {
+		if strings.Contains(o.ResponseRedirectPath, "protected") {
+			t.Fatalf("protected redirect path recorded: %+v", o)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -172,8 +173,8 @@ func TestURLDiagnosisCommonGoalIsSharedAndPinned(t *testing.T) {
 	target, paths, labels := "https://owned.example:8443/api/v1", []string{"/api/v1", "/openapi.json", "=/"}, []string{"tester-a", "tester-b"}
 	for _, mode := range []string{"", diagnosisflow.Auto, diagnosisflow.Manual} {
 		for _, methods := range [][]string{{"GET", "HEAD"}, {"GET", "POST"}} {
-			full, common, product := urlDiagnosisGoalParts(target, mode, methods, paths, labels)
-			if common != urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels) || !strings.Contains(full, common) || strings.Replace(full, common, "", 1) != product {
+			full, common, product := urlDiagnosisGoalParts(target, mode, methods, paths, labels, false)
+			if common != urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels, false) || !strings.Contains(full, common) || strings.Replace(full, common, "", 1) != product {
 				t.Fatalf("mode=%q methods=%v: goal is not product prefix + shared text + product tail", mode, methods)
 			}
 			for _, only := range []string{"E2", "Workbench", "workflow", "Approved methods"} {
@@ -184,8 +185,54 @@ func TestURLDiagnosisCommonGoalIsSharedAndPinned(t *testing.T) {
 		}
 	}
 	want, err := os.ReadFile(filepath.Join("testdata", "goal-common-example.txt"))
-	if got := urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels); err != nil || string(want) != got+"\n" {
+	if got := urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels, false); err != nil || string(want) != got+"\n" {
 		t.Fatalf("shared goal text differs from testdata/goal-common-example.txt (update both the file and the evaluation runner's B task text together): err=%v", err)
+	}
+}
+
+// 계정 문장은 로그인 방식을 따른다. 프로그램 로그인 회차는 host가 세션을 준다는 원본(B)과 같은 문장이고, 모델 직접 로그인
+// 회차(Auth.ModelLogin)는 host가 로그인하지 않으므로 Worker가 등록 계정으로 직접 로그인한다는 문장과 Planner 계정 요약 제목을
+// 쓴다. 모델 직접 로그인 판도 고정 파일로 바이트를 잡는다. 계정이 없으면 두 판이 같다(공식 측정 회차 불변).
+func TestURLDiagnosisCommonGoalAccountSentenceFollowsLoginMode(t *testing.T) {
+	paths, labels := []string{"/api/v1", "/openapi.json", "=/"}, []string{"tester-a", "tester-b"}
+	host := urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels, false)
+	model := urlDiagnosisCommonGoal("https://owned.example:8443", paths, labels, true)
+	if !strings.Contains(host, "The host logs in owned disposable test accounts (labels: tester-a, tester-b)") || strings.Contains(host, "Workers log in themselves") {
+		t.Fatalf("program-login sentence changed: %q", host)
+	}
+	for _, w := range []string{"Workers log in themselves with the registered test accounts (labels: tester-a, tester-b)", "the host does not log them in", "[Registered test accounts for this run]", "compare what each account can access"} {
+		if !strings.Contains(model, w) {
+			t.Fatalf("model-login sentence missing %q: %q", w, model)
+		}
+	}
+	if strings.Contains(model, "gives Workers their sessions") {
+		t.Fatal("model-login run still says the host gives sessions")
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "goal-common-model-login-example.txt"))
+	if err != nil || string(want) != model+"\n" {
+		t.Fatalf("model-login shared goal differs from testdata/goal-common-model-login-example.txt: err=%v", err)
+	}
+	if urlDiagnosisCommonGoal("https://owned.example:8443", paths, nil, true) != urlDiagnosisCommonGoal("https://owned.example:8443", paths, nil, false) {
+		t.Fatal("login mode changed the goal of a run without accounts")
+	}
+	full, common, _ := urlDiagnosisGoalParts("https://owned.example:8443/api/v1", diagnosisflow.Auto, []string{"GET"}, paths, labels, true)
+	if common != model || !strings.Contains(full, model) {
+		t.Fatal("goal parts do not carry the model-login shared text")
+	}
+	auth := &server.E2HTTPFileAuth{ModelLogin: true}
+	if !urlGoalModelLogin(auth) || urlGoalModelLogin(&server.E2HTTPFileAuth{}) || urlGoalModelLogin(nil) {
+		t.Fatal("model login flag not read from the bound auth")
+	}
+	// 실행 준비가 쓰는 함수: 결속 인증 하나에서 라벨과 로그인 방식을 같이 읽는다.
+	var job diagnosisprep.Job
+	job.Input.TargetURL, job.Input.WorkflowMode = "https://owned.example:8443/api/v1", diagnosisflow.Auto
+	job.Scope = &diagnosisprep.Scope{Methods: []string{"GET"}, PathPrefixes: paths}
+	accounts := []server.E2HTTPFileAuthAccount{{Label: "tester-b"}, {Label: "tester-a"}}
+	if _, common, _ := urlDiagnosisGoalForRun(job, &server.E2HTTPFileAuth{ModelLogin: true, Accounts: accounts}); common != model {
+		t.Fatal("run goal ignores the model-login binding")
+	}
+	if _, common, _ := urlDiagnosisGoalForRun(job, &server.E2HTTPFileAuth{RuleRef: "auth-prep", Accounts: accounts}); common != host {
+		t.Fatal("run goal of a program-login binding changed")
 	}
 }
 
@@ -193,7 +240,7 @@ func TestURLDiagnosisCommonGoalIsSharedAndPinned(t *testing.T) {
 // 접근통제는 하나 이상일 때만 두고, 그 밖의 유형 목표는 늘 있다(계정 없는 회차가 증명할 수 없는 목표 때문에 시간 상한까지
 // 가지 않게).
 func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
-	common := urlDiagnosisCommonGoal("https://owned.example", []string{"/"}, []string{"tester-a", "tester-b"})
+	common := urlDiagnosisCommonGoal("https://owned.example", []string{"/"}, []string{"tester-a", "tester-b"}, false)
 	for _, piece := range []string{goalIDORTested, goalAccessControlTested, goalPublicReadNotTested, goalTestedOnlyWhen, goalIDORDefinition, goalAccessControlDefinition, goalOtherTypes} {
 		if !strings.Contains(common, piece) {
 			t.Fatalf("task goal does not contain the shared piece %q", piece)

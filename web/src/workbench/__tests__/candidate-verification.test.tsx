@@ -23,9 +23,11 @@ import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
   ERROR_TEXT,
   errorText,
+  LEARNED_LOGIN_REASON_TEXT,
   parseVerificationPage,
   REASON_TEXT,
   readVerifications,
+  VERDICT_TEXT,
 } from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
@@ -37,6 +39,16 @@ const example = (name: string) => {
   const { case: _c, ...rest } = fixture.history_examples.find((x) => x.case === name) as Record<string, unknown>;
   return rest;
 };
+// 학습 로그인 계약 fixture(docs/contracts/fixtures/selected-candidate-learned-login.json)
+const learned = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../docs/contracts/fixtures/selected-candidate-learned-login.json"), "utf8"),
+) as {
+  auth_preparation_examples: Record<string, Record<string, unknown>>;
+  execution_failure_reasons: string[];
+  plan_errors: { error: string; reason?: string }[];
+  plan_v2: Record<string, unknown>;
+};
+const goText = (path: string) => readFileSync(resolve(process.cwd(), "..", path), "utf8");
 const D = (c: string) => c.repeat(64);
 const verification = (name: string, over: Record<string, unknown> = {}) => ({
   id: "101",
@@ -144,6 +156,15 @@ describe("선택 검증 파서(계약 fixture)", () => {
     }
   });
 
+  it("후속 검토(e3/v1) 종료 사유 상수는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const go = readFileSync(resolve(process.cwd(), "../server/candidate_access_review.go"), "utf8");
+    const codes = [...go.matchAll(/\bAccessReviewReason[A-Za-z]+\s*=\s*"([a-z][a-z0-9_]*)"/g)].map((m) => m[1]);
+    expect(codes).toEqual(
+      expect.arrayContaining(["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified", "user_cancelled"]),
+    );
+    expect(codes.filter((c) => !REASON_TEXT[c])).toEqual([]);
+  });
+
   it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {
     expect(REASON_TEXT.candidate_account_verification_unavailable).toBe(
       "시험 계정이 붙은 후보라 승인한 요청을 보내지 않음",
@@ -154,6 +175,90 @@ describe("선택 검증 파서(계약 fixture)", () => {
     expect(REASON_TEXT.approval_mode_unsupported).toBe(
       "원본 회차가 사용자 승인 등 사전 승인 범위가 아닌 방식이라 재현 검증을 시작하지 않음(AI 자동 · 설치 범위 회차만 지원)",
     );
+  });
+
+  it("학습 로그인 계획(v2): 세 모양의 로그인 준비를 읽고, 어긋난 조합은 받지 않는다", () => {
+    const withAuth = (auth: unknown) =>
+      parseVerificationPage(
+        page([
+          verification("awaiting_approval_authenticated", {
+            llm_plan: { ...(example("awaiting_approval_authenticated").llm_plan as object), auth_preparation: auth },
+          }),
+        ]),
+        "42",
+        "7",
+      ).verifications[0].plan?.auth_preparation;
+    const ex = learned.auth_preparation_examples;
+    expect(withAuth(ex.configured_login_v1)).toEqual({ method: "POST", exact_path: "/login", kind: "configured" });
+    expect(withAuth(ex.learned_login_v1_token)).toMatchObject({ kind: "learned_login/v1", requests: 1 });
+    expect(withAuth(ex.learned_login_v1_token)).not.toHaveProperty("prep");
+    expect(withAuth(ex.learned_login_v2_separate_csrf)).toMatchObject({
+      kind: "learned_login/v2",
+      requests: 2,
+      prep: { method: "GET", path: "/api/csrf" },
+    });
+    expect(withAuth(learned.plan_v2.auth_preparation)).toMatchObject({
+      kind: "learned_login/v2",
+      exact_path: "/api/login",
+      contrast_requests: 1,
+    });
+    const v2 = ex.learned_login_v2_separate_csrf;
+    for (const bad of [
+      { ...v2, trust: "unverified" },
+      { ...v2, verified_ref: "x" },
+      { ...v2, requests: 1 },
+      { ...v2, prep_method: "POST" },
+      { ...v2, prep_path: "api/csrf" },
+      { ...ex.learned_login_v1_token, requests: 2 },
+      { ...ex.learned_login_v1_token, prep_path: "/api/csrf" },
+      { ...v2, kind: "learned_login/v3" },
+      { ...ex.configured_login_v1, requests: 1 },
+      { ...v2, contrast_requests: 0 },
+      { ...v2, contrast_requests: 4 },
+      { ...v2, contrast_requests: "1" },
+      { ...ex.configured_login_v1, contrast_requests: 1 },
+    ])
+      expect(() => withAuth(bad)).toThrow();
+  });
+
+  it("학습 로그인 실행 실패 사유 · 서버 실행 실패 표 · 거절 세부 사유는 모두 화면 문구가 있다", () => {
+    const exec = new Set(learned.execution_failure_reasons);
+    const http = goText("server/candidate_verification_http.go");
+    const body = /func candidateLLMExecutionFailureReason[\s\S]*?\n}/.exec(http)?.[0] ?? "";
+    for (const m of body.matchAll(/"([a-z][a-z0-9_]*)"/g)) exec.add(m[1]);
+    for (const m of goText("server/candidate_verification_e2.go").matchAll(/CandidateFirstRead\w+ *= "([a-z_]+)"/g))
+      exec.add(m[1]);
+    expect([...exec]).toEqual(expect.arrayContaining(["candidate_auth_failed", "candidate_first_read_denied"]));
+    expect([...exec].filter((c) => !REASON_TEXT[c])).toEqual([]);
+
+    const reasons = new Set<string>();
+    for (const m of goText("learnedlogin/method.go").matchAll(/Reason\w* Reason = "([a-z_]+)"/g)) reasons.add(m[1]);
+    for (const m of goText("cmd/first-controlled-diagnosis/candidate_login_reservation.go").matchAll(
+      /candidateReason\w+ *= "([a-z_]+)"/g,
+    ))
+      reasons.add(m[1]);
+    for (const e of learned.plan_errors) if (e.reason) reasons.add(e.reason);
+    expect([...reasons]).toEqual(
+      expect.arrayContaining(["learned_login_transport_unverified", "learned_login_unverified"]),
+    );
+    expect([...reasons].filter((r) => !LEARNED_LOGIN_REASON_TEXT[r])).toEqual([]);
+  });
+
+  it("계획 거절(fixture plan_errors)은 코드 없이 글로, 학습 로그인 거절은 세부 사유를 붙인다", () => {
+    for (const e of learned.plan_errors) {
+      const err = new ApiError(409, e.error);
+      if (e.reason) err.reason = e.reason;
+      const text = errorText(err);
+      expect(text).not.toMatch(/[a-z]+_[a-z_]+/);
+      if (e.reason) {
+        expect(text).toContain(`(사유: ${LEARNED_LOGIN_REASON_TEXT[e.reason]})`);
+        expect(text).toMatch(/이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\.$/);
+      }
+    }
+    // 모르는 세부 사유면 코드를 붙이지 않고 일반 문구만
+    const odd = new ApiError(409, "candidate_learned_login_unusable");
+    odd.reason = "learned_login_future_reason";
+    expect(errorText(odd)).toBe(ERROR_TEXT.candidate_learned_login_unusable);
   });
 
   it("진행 중 상태에 판정이 붙어 오면 버린다(확정처럼 보이지 않게), 다른 후보 · 작업 응답은 받지 않는다", () => {
@@ -311,6 +416,7 @@ describe("취약점 상세 선택 검증 칸", () => {
         .some((el) => /tag/.test(el.className)),
     ).toBe(true);
     expect(within(card()).getByText("POST /login")).toBeInTheDocument();
+    expect(within(card()).getByText(/설정한 로그인/)).toBeInTheDocument();
     expect(within(card()).getByText("요청 3개 · 90초")).toBeInTheDocument();
     expect(within(card()).getByText("등록된 시험 계정으로")).toBeInTheDocument();
     fireEvent.click(within(card()).getByRole("button", { name: "승인하고 보내기" }));
@@ -318,6 +424,25 @@ describe("취약점 상세 선택 검증 칸", () => {
     const post = calls().findIndex((c) => c[1] === "POST");
     expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications/101/decision");
     expect(bodyOf(post)).toEqual({ plan_digest: "ab".repeat(32), decision: "approved" });
+  });
+
+  it("학습 로그인 계획: 검증된 방법 · 준비 GET → 로그인 POST · 상한에 든 로그인·인증 대조 요청 수를 보인다(값 없음)", async () => {
+    const base = example("awaiting_approval_authenticated").llm_plan as Record<string, unknown>;
+    serve(
+      page([
+        verification("awaiting_approval_authenticated", {
+          llm_plan: { ...base, auth_preparation: learned.plan_v2.auth_preparation },
+        }),
+      ]),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    // 카드는 이력을 읽은 뒤에 그려진다 — 글이 뜰 때까지 기다린 뒤 카드 안을 본다
+    expect(await screen.findByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
+    expect(within(card()).getByText("GET /api/csrf → POST /api/login")).toBeInTheDocument();
+    expect(within(card()).getByText(/학습해 검증된 방법/)).toBeInTheDocument();
+    expect(within(card()).getByText(/로그인 요청 2개\(상한에 포함\)/)).toBeInTheDocument();
+    expect(within(card()).getByText(/인증 대조 요청 최대 1개/)).toBeInTheDocument();
+    expect(within(card()).queryByText(/설정한 로그인/)).toBeNull();
   });
 
   it("취소는 계획이 있으면 그 판본을 같이, 없으면 빈 본문으로", async () => {
@@ -336,6 +461,26 @@ describe("취약점 상세 선택 검증 칸", () => {
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
     post = calls().findIndex((c) => c[1] === "POST");
     expect(bodyOf(post)).toEqual({});
+  });
+
+  it("인증 미확인 끝: 받은 관찰 참조를 보이고 판정이 없다고 말한다", async () => {
+    const src = { call_ref: "call-followup", attempt_ref: "attempt-followup", observation_digest: D("d") };
+    const unconfirmed = verification("failed", {
+      latest: { process_state: "failed", verdict: null, reason: "candidate_auth_contrast_missing", sources: [src] },
+    });
+    serve(page([unconfirmed]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText("call-followup · attempt-followup")).toBeInTheDocument();
+    expect(within(card()).getByText(/이번 실행에서는 인증을 확인하지 못함/)).toBeInTheDocument();
+    expect(within(card()).getByText(/이 관찰로는 판정하지 않았어요/)).toBeInTheDocument();
+    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+  });
+
+  it("인증 미확인이 아닌 실패는 관찰 칸을 두지 않는다", async () => {
+    serve(page([verification("failed")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText(REASON_TEXT.candidate_execution_unavailable)).toBeInTheDocument();
+    expect(within(card()).queryByText("받은 관찰")).toBeNull();
   });
 
   it("완료: 모델 판정 딱지는 프로그램 확정과 다른 글로, 판정 근거와 함께 · 실패 코드는 사람 글로", async () => {
@@ -566,5 +711,99 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       "bola",
     ])
       expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
+  });
+
+  // 현재 판정 근거 시도(selected-access-review §6, 서버 access_decisive_id) — #1103 이경준 리뷰
+  const decided = (id: string, verdict: string, reason: string) =>
+    review("completed", {
+      id,
+      latest: { process_state: "completed", verdict, reason, sources: [], at: "2026-12-01T01:05:00Z" },
+    });
+
+  it("최근 재선택이 대상을 다시 보지 못하고 끝나면, 현재 판정은 이전 확정 그대로라고 말하고 이력에 근거 딱지를 붙인다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    // B 거부 뒤 신원 재확인 실패도 대상을 다시 본 것이 아니다. 그 이유가 최근 시도 사유로 보인다(#1103 리뷰 2026-12-05)
+    for (const reason of ["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified"]) {
+      serve(
+        page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", reason)], {
+          access_decisive_id: "101",
+        }),
+      );
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      expect(
+        await within(region).findByText(
+          /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(within(region).getByText(REASON_TEXT[reason])).toBeInTheDocument();
+      // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
+      const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
+      expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
+      expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
+      expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("새 선택이 진행 중이면 끝나기 전까지 이전 판정 그대로, 근거가 최근 시도거나 칸이 없으면 덧붙이지 않는다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page([decided("101", "negative", "e3_allowed"), review("running", { id: "102" })], { access_decisive_id: "101" }),
+    );
+    let view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText(
+        /^이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증\(.* · 정책상 허용 · 프로그램\(E③\)\) 그대로예요\.$/,
+      ),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    // 근거 시도가 이 쪽 이력에 없으면(앞 쪽) 시각 · 판정 없이
+    serve(page([review("requested", { id: "102" })], { access_decisive_id: "90" }));
+    view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText("이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증 그대로예요."),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    for (const p of [
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_access_denied")], {
+        access_decisive_id: "102",
+      }),
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_not_run")]),
+    ]) {
+      serve(p);
+      view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("이전 검증 1건");
+      expect(screen.queryByText(/그대로예요/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("근거 시도 ID는 양의 정수 문자열만, 이 쪽에 있으면 끝난 후속 검토만 받는다", () => {
+    expect(parseVerificationPage(page(), "42", "7").access_decisive_id).toBeNull();
+    expect(
+      parseVerificationPage(
+        page([decided("101", "confirmed", "e3_confirmed")], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ).access_decisive_id,
+    ).toBe("101");
+    // 앞 쪽(이 쪽에 없음)은 그대로
+    expect(parseVerificationPage(page([], { access_decisive_id: "9" }), "42", "7").access_decisive_id).toBe("9");
+    for (const bad of [101, "0", "01", "abc", null, ""])
+      expect(() => parseVerificationPage(page([], { access_decisive_id: bad }), "42", "7")).toThrow();
+    // 진행 중 후속 검토 · 모델 검증을 근거로 가리키면 계약 밖
+    expect(() =>
+      parseVerificationPage(page([review("running", { id: "101" })], { access_decisive_id: "101" }), "42", "7"),
+    ).toThrow();
+    expect(() =>
+      parseVerificationPage(
+        page([verification("model_supported", { id: "101" })], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ),
+    ).toThrow();
   });
 });

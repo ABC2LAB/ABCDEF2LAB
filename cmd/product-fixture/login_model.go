@@ -21,6 +21,8 @@ type workflowLoginConfig struct {
 	// 꺼내 objectPath의 {value} 자리에 넣고, 그 URL을 첫 계정·둘째 계정 세션으로 차례로 GET한다. 비면 하지 않는다.
 	objectPath, objectField string
 	exploreOnly, csrfMode   bool
+	// selectedAccount는 인증 후보 모델이 로그인할 계정 라벨이다(비면 라벨 순서 첫 계정).
+	selectedAccount string
 }
 
 var (

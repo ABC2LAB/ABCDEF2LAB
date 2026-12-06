@@ -727,8 +727,36 @@ func (e *Engine) Broadcaster() *Broadcaster { return e.bc }
 // 건드리지 않는다. 포맷 인자(%d)는 원형 보존. [[G132]]
 const (
 	goallessTaskDoneSummary = "모든 목표를 달성했고 직접 투입한 의도의 실행도 끝나, 작업을 종료합니다"
-	plannerRoundSummaryFmt  = "%d차 계획 수립"
+	// 프로그램이 이룰 수 없다고 닫은 목표(abandoned)가 섞여 있으면 '모든 목표 달성'이 아니다(절대 규칙 5, 계약
+	// model-login-attempts §5-1). 목표를 읽지 못하면 달성 여부를 말하지 않는다.
+	goallessTaskSettledSummaryFmt = "열린 목표가 없고(달성 %d · 판단 불가 %d) 직접 투입한 의도의 실행도 끝나, 작업을 종료합니다. 판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다"
+	goallessTaskUnknownSummary    = "열린 목표가 없고 직접 투입한 의도의 실행도 끝나, 작업을 종료합니다"
+	plannerRoundSummaryFmt        = "%d차 계획 수립"
 )
+
+// goallessTaskDoneText는 목표 없음 분기가 작업을 끝낼 때 남기는 활동 요약이다. 목표가 모두 met일 때만 '모든 목표 달성'이다.
+func goallessTaskDoneText(store *db.ExplorationStore) string {
+	goals, err := store.ListByKind(db.KindGoal, 1000)
+	if err != nil {
+		return goallessTaskUnknownSummary
+	}
+	met, abandoned := 0, 0
+	for _, g := range goals {
+		switch g.State {
+		case "met":
+			met++
+		case db.GoalStateAbandoned:
+			abandoned++
+		}
+	}
+	if abandoned == 0 && met == len(goals) {
+		return goallessTaskDoneSummary
+	}
+	if met+abandoned != len(goals) {
+		return goallessTaskUnknownSummary
+	}
+	return fmt.Sprintf(goallessTaskSettledSummaryFmt, met, abandoned)
+}
 
 func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 	id, err := e.appendActivity(t, r)
@@ -972,7 +1000,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 					log.Printf("[goalless] task %s 마무리 done 저장 실패: %v", t.ID, err)
 				} else if won {
 					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
-						Summary: goallessTaskDoneSummary})
+						Summary: goallessTaskDoneText(t.Store)})
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan

@@ -40,6 +40,8 @@ symlink, hardlink, 상대·탈출 경로, 저장소 `.git` 아래 및 일반 `we
 - `duration_ms`, 토큰·비용·건수: 실제 관측값. 원문 에러를 분석해 숫자를 만들지 않는다.
 - 입력 토큰 칸(2026-12-04): `input_tokens`는 제공자가 보고한 입력 전체(캐시 읽기 포함)다. `cache_read_input_tokens`는 그 가운데 캐시에서 읽은 몫(OpenRouter `usage.prompt_tokens_details.cached_tokens`, 로컬은 SDK가 받은 값)이고, `uncached_input_tokens`는 나머지다(둘의 합 = `input_tokens`). 두 칸은 `model_request_finished`(호출 하나)와 감독자·cli `run_summary`(회차 합)에 남고, 입력이 0이면 싣지 않는다. 회차 입력 토큰 상한(승인 manifest `max_input_tokens`·회차 예산)은 `uncached_input_tokens`만 센다. 캐시 읽기는 비용 상한이 실제 청구액으로 센다.
 - 모델 제공자 요청 한도(429, `http_rate_limited`)의 `model_request_finished`에만 `retry_after_ms`(응답 `Retry-After`, 초·HTTP 날짜, 한 시간 상한), `provider_name`(응답 본문 `error.metadata.provider_name`, 영문·숫자·공백·`._/-`만 64바이트), `provider_error`(본문 `error.metadata.raw`, 없으면 `error.message`, 제어 문자는 공백·512바이트)가 있을 수 있다(사용자 결정 2026-11-26, 429 원인 분석). 진단 기록에서 원문을 싣는 유일한 칸이다. 전송이 이 호출의 API 키를 `[REDACTED]`로 가린 뒤에만 싣고, 제어 비밀은 남지 않는다(절대규칙 2). `provider_name`은 해시하지 않는다(`provider_ref`는 응답한 제공자의 해시 그대로).
+- `goals`(`supervisor` `run_summary`만): 회차 목표 결론. `total`·`met`(계획자 판단 달성)·`unresolved`(프로그램이 이룰 수 없다고 닫은 미결, 판단 불가)·`open`(끝날 때 결론 없음)과 `unresolved_goals`(미결 목표별 `class` `idor`·`access_control`·`other`, `reason` 사유 어휘, 16개까지). 목표를 못 읽으면 칸이 없고 `observation_complete`는 거짓이다(계약 model-login-attempts.md §5-1).
+- `goal_class`(`server` `goal_closed`만): 프로그램이 미결로 닫은 목표 유형. `reason_code`는 `test_accounts_unavailable`, `count`는 그때 인증 가능한 시험 계정 수다.
 - `request_split`(`cli` `run_summary`만): 회차 대상 요청 수를 나눈 상한과 쓴 수다. `run_requests`(N, 발급 실행 정책), `confirmation_cap`(E③ 확정 몫), `exploration_cap`(탐색에 준 상한 = (N − 확정 몫) × 설치 비율), `exploration_requests`(경계가 확정한 탐색 요청 수), `diagnosis_requests`(검증한 E② 저널의 모델·로그인 요청 수), `confirmation_requests`(확정 단계 요청 수). 모르는 칸은 비운다. 실행 정책 발급 전에 끝난 회차는 칸이 없다.
 - `response_check`: transport가 HTTP 200 응답을 버린 검사(첫 하나). 회계 검사(`accounting_unknown`): `provider_not_allowed`(승인 목록 밖 제공자) · `model_mismatch` · `usage_invalid`(사용량·비용 없음·범위 밖) · `cost_over_reservation`. 도구 호출 계약(`response_invalid`): `json_invalid` · `choices_invalid`(선택지 수≠1) · `response_error`·`choice_error`(error 칸) · `finish_reason_invalid`(stop·tool_calls 아님) · `tool_id_invalid` · `tool_type_invalid` · `tool_args_invalid` · `finish_tool_mismatch`(finish_reason과 도구 호출 유무 불일치). `tool_unknown`(요청에 없는 도구 이름)은 2026-12-04 전 기록에만 있다(그 뒤로는 버리지 않고 하네스가 오류 결과로 돌려준다, 아래 `model_tool_error_returned`).
 - `finish_reason`: 제공자 응답의 finish_reason을 `stop`·`tool_calls`·`length`·`content_filter`·`error`로, 없거나 null이면 `none`, 그 밖이면 `other`로 줄인 값(200 응답을 읽은 `model_request_finished`).
@@ -63,9 +65,11 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 7. `http_dispatch_authorized`, `http_forward_attempted`, `http_response_received`, `http_finished`, `audit_event_recorded/failed`: E②의 허가·시도·응답·불명·감사 결과. 취약점 확인이 아니다.
 8. `candidate_submitted/validated/saved/duplicate`: 후보 증거 참조 검증과 DB 결과. 일반 후보는 `manual_review_required`다.
 9. `result_save_started/finished`, `run_summary`, `run_finished`, `diagnosis_finished`: 실행·감사·저장 마감과 실제 종료 단계.
+   E② 실행 닫기(감사 마감)는 회차마다 `stage_started`/`stage_finished` `audit_close` 한 번이다. 정상 마감은 회차 안에서 `run_finished` 전에 남는다. 제품 화면 중지·대상 승인 만료·실패로 끝난 회차는 실행 문맥이 끊겨 회차가 E②를 닫지 못하므로 게이트웨이 마감이 닫으며 `run_finished` 뒤·`run_summary` 전에 남긴다(D2). 작업대 중지는 회차 안에서 닫으며 `shutdown` 단계로 남고 `audit_close`를 따로 남기지 않는다.
 10. `service_request_finished`, `report_queried`: 보고서 서비스의 HTTP 응답 범주와 실제 저장 결과 조회. URL이나 본문을 기록하지 않는다.
 11. `account_auth_checked`: 최초 인증 준비 또는 재로그인에서 계정별 세션 확보 결과. `reason_code`는 자격 파일 읽기 실패, 로그인 거절, 응답에서 안전한 세션을 얻지 못함, 세션 가림 등록 실패·용량 초과, 결과 불명 등을 고정 코드로 구분한다. `auth_session_unavailable`은 토큰 위치 오류와 E②의 세션 안전성 거절을 함께 포함하므로 이 코드만으로 더 좁은 원인을 확정하지 않는다. 이 이벤트의 성공도 대상의 신원 경로 검증이나 이후 세션 유효성을 증명하지 않는다.
 12. `login_attempt_refused`: 모델 직접 로그인 회차에서 E②가 보내기 전에 막은 모델 로그인. `reason_code` `login_attempts_exhausted`는 같은 아이디의 연속 실패 상한(회차당)이다. E② 영수증 사유는 운영자 제외 경로처럼 `policy_denied`이고, 시도별 칸은 회차 상태 디렉터리의 `login-attempts.jsonl`(계약 `docs/contracts/model-login-attempts.md`)에 있다. `login_attempt_record_failed`는 그 기록을 쓰지 못한 것이며 송신을 멈추지 않는다.
+13. `goal_closed`: 모델 직접 로그인 회차에서 등록 계정이 잠겨 이룰 수 없게 된 인가 목표를 프로그램이 미결(`abandoned`)로 닫은 것. `status` `blocked`, `reason_code` `test_accounts_unavailable`, `goal_class`, `count`(인증 가능한 시험 계정 수). 판단 불가이지 취약점 없음이 아니다(계약 `docs/contracts/model-login-attempts.md` §5-1).
 
 `run_summary`는 일반 HTTP의 기존 승인/실행 상태와 OpenRouterUsage를 재사용한다.
 실제 송신 수, 허용/거절/차단 수, 후보 수와 감사·drain·결과 저장 확인을 구분한다.
@@ -95,6 +99,7 @@ task로 여러 준비/실행/조회 파일을 묶고, run/call/attempt 해시와
 | `audit_failed`, `drain_failed` | 감사·실행 마감 실패. 로깅 장애와 다름 |
 | `closure_*`, `engine_task_failed` | 일반 HTTP 마감 판정에서 막은 검사(예: `closure_tool_outcome_invalid` 호출 분류, `closure_policy_limited_unmatched` 정책 제한 근거 없음, `closure_call_mismatch` 신뢰 결과와 E② 기록 불일치), 엔진이 작업을 실패로 표시함. 감독자 `stage_finished`·`run_finished`·`run_summary`에 `execution_failed` 대신 남음. 엔진이 계획 준비 실패로 작업을 실패로 표시했으면 `engine_task_failed` 대신 그 분기 사유(`planning_exploration_failed` 등)가 남는다(B1). 실패 실행의 `run_finished` 사유는 진단 상태·진단 준비 Job의 `reason_code`로도 간다([실행 결과 상태 값 계약](contracts/run-outcome-states.md) §3.1) |
 | `user_cancelled`, `cancelled` | 사용자/문맥 취소. 일부 요청이 이미 나갔는지는 E② 감사 확인 |
+| `target_ended` | 대상 승인이 철회·만료되어 회차를 멈춤(운영자 중지 아님, 초안 사유와 같음, D2). 감독자 `stage_finished`·`run_finished`(`cancelled`) |
 | `model_input_protected_value` | 보낼 모델 요청에 보호 값(우리 제어 비밀 · 규칙 자격 · E③ 표식)이 있어 그 요청을 보내지 않음. 회차는 `cancelled` + 같은 사유로 멈추고 종류는 `protected_kind`에만 |
 | `protected_value_too_short`, `protected_value_invalid` | 꼭 지킬 보호 값이 8바이트보다 짧거나 찾을 모양으로 바꾸지 못해 회차를 시작하지 않음. 종류는 `protected_kind` |
 

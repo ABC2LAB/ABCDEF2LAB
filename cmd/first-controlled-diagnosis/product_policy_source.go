@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
@@ -25,14 +28,65 @@ func (e productPreparationEndpoint) policySource(ctx context.Context, r diagnosi
 	if err != nil {
 		return nil, nil, errors.New("policy_source_unavailable")
 	}
-	if bound.Error != "" || bound.Job == nil || bound.Job.ID != r.Product.JobID {
-		return nil, nil, errors.New("not_found")
+	jobID := ""
+	if bound.Error == "" && bound.Job != nil && bound.Job.ID == r.Product.JobID {
+		jobID = bound.Job.ID
+	} else {
+		// 사용자가 고른 후속 검토 회차는 기본 준비 서비스 작업 목록에 없다(실행 결속으로만 있다). 원래 작업 소유를 확인할 수 있을
+		// 때만 그 회차 동결본을 읽는다(작업 16: 원래 작업 지도에서 후속 E③ 판정을 보인다).
+		review, err := e.accessReviewPolicyJob(ctx, r)
+		if err != nil {
+			return nil, nil, err
+		}
+		jobID = review
 	}
-	source, err := readPolicySource(e.product.config.RunsDir, bound.Job.ID)
+	source, err := readPolicySource(e.product.config.RunsDir, jobID)
 	if err != nil {
 		return nil, nil, errors.New("policy_source_unavailable")
 	}
-	return source, readConfirmationState(e.product.config.RunsDir, bound.Job.ID), nil
+	return source, readConfirmationState(e.product.config.RunsDir, jobID), nil
+}
+
+// accessReviewJobPattern은 후속 검토 회차 job 모양이다(executeAccessReview가 "e3-review-<요청>-<원본 digest 16자>"로 만든다).
+var accessReviewJobPattern = regexp.MustCompile(`^e3-review-([1-9][0-9]{0,18})-[0-9a-f]{16}$`)
+
+// accessReviewPolicyJob은 후속 검토 job을 그 실행 결속(요청 ID·run_ref)으로 원래 작업에 잇고, 요청자가 원래 작업을 AuthorizeTask로
+// 통과할 때만 그 job을 돌려준다. 모양이 아니거나 결속이 없거나 원래 작업 승인이 없으면 not_found다(있는지를 응답으로 가르지 않는다).
+func (e productPreparationEndpoint) accessReviewPolicyJob(ctx context.Context, r diagnosisprep.Request) (string, error) {
+	match := accessReviewJobPattern.FindStringSubmatch(r.Product.JobID)
+	if match == nil {
+		return "", errors.New("not_found")
+	}
+	requestID, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil || requestID <= 0 || e.backend == nil {
+		return "", errors.New("not_found")
+	}
+	pool, err := e.backend.candidateDatabase(ctx)
+	if err != nil {
+		return "", errors.New("policy_source_unavailable")
+	}
+	defer pool.Close()
+	var sourceTask int64
+	err = pool.QueryRowContext(ctx, `SELECT q.task_id FROM diagnostic_candidate_access_review_executions x
+		JOIN diagnostic_candidate_verification_requests q ON q.id=x.request_id
+		WHERE x.request_id=$1 AND x.run_ref=$2 AND q.method='e3/v1'`, requestID, "run-"+r.Product.JobID).Scan(&sourceTask)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("not_found")
+	}
+	if err != nil || sourceTask <= 0 {
+		return "", errors.New("policy_source_unavailable")
+	}
+	owner := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: r.RequestID, Principal: r.Principal,
+		Command: diagnosisprep.AuthorizeTask, TaskID: strconv.FormatInt(sourceTask, 10)}
+	auth, err := e.base.Call(ctx, owner)
+	if err != nil {
+		return "", errors.New("policy_source_unavailable")
+	}
+	if diagnosisprep.ValidateResponse(owner, auth) != nil || auth.Authorized == nil || !*auth.Authorized || auth.Job == nil ||
+		auth.Job.TaskID != owner.TaskID {
+		return "", errors.New("not_found")
+	}
+	return r.Product.JobID, nil
 }
 
 // productE3ConfirmationMaxBytes는 확정 단계 결과 파일을 읽는 상한이다. 결과는 종류 16·후보 64·쓰기 기록으로 이보다 훨씬

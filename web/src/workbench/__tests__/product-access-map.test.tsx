@@ -4,7 +4,7 @@
 // 없으면 격자 대신 안내만 보인다(O2).
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // 계정별 진단 현황(account-coverage)도 이 시험 범위가 아니다 — 경로가 없는 서버처럼(404) 구획을 두지 않는다
@@ -27,7 +27,11 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { running } from "@/lib/diagnosis/diagnosis-url-fixtures";
 import { buildCellResolver, checkAccessMapResponse, mapApiAccessMap } from "@/lib/diagnosis/kg";
 
-import { isProductAccessMapShapeError, parseProductAccessMap } from "../live/productAccessMap";
+import {
+  isProductAccessMapShapeError,
+  parseProductAccessMap,
+  parseProductAccessMapFollowups,
+} from "../live/productAccessMap";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { ProductAccessMapSection } from "../views/live/productAccessMapSection";
 import { AccessMapPanel } from "../views/live/UrlAccessMapLive";
@@ -42,12 +46,30 @@ const parse = (raw: Golden) => parseProductAccessMap(raw, raw.task_id);
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
-function serve(body: unknown) {
-  vi.mocked(apiFetch).mockImplementation(async () => {
-    if (body instanceof Error) throw body;
-    return body as never;
+const FOLLOWUPS_PATH = /^\/api\/tasks\/([1-9][0-9]*)\/product-access-map\/followups$/;
+
+/** 후속 검토 회차가 없는 원래 작업의 후속 지도 응답(§2.5). */
+function noFollowups(taskId: string) {
+  return {
+    format: "jindo.workbench-product-access-map-followups/v1",
+    task_id: taskId,
+    followups: [],
+    truncated: false,
+  };
+}
+
+/** 본 지도 경로는 body, 후속 지도 경로는 followups(없으면 빈 목록)를 돌려준다. */
+function serve(body: unknown, followups?: unknown) {
+  vi.mocked(apiFetch).mockImplementation(async (path) => {
+    const f = FOLLOWUPS_PATH.exec(String(path));
+    const out = f ? (followups ?? noFollowups(f[1])) : body;
+    if (out instanceof Error) throw out;
+    return out as never;
   });
 }
+
+const mainMapCalls = () =>
+  vi.mocked(apiFetch).mock.calls.filter(([p]) => String(p).endsWith("/product-access-map")).length;
 
 /** 셀 하나를 바꾼 복사본. index 는 cells 순서(종류 오름차순 × owner → cross). */
 function withCell(name: string, index: number, change: (c: Json) => void): Golden {
@@ -362,7 +384,7 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     serve({ ...clone(cases.completed), task_id: cases.pending.task_id });
     screen.getByRole("button", { name: "제품 지도 다시 읽기" }).click();
     expect(await screen.findByRole("table", { name: /제품 접근통제 격자/ })).toBeInTheDocument();
-    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(mainMapCalls()).toBe(2);
   });
 
   it("숨긴 행 건수와 칸의 '숨긴 판정일 수 있음'을 보이고, 판정 없음을 안전으로 칠하지 않는다", async () => {
@@ -435,6 +457,8 @@ describe("접근통제 지도 패널 연결", () => {
     vi.mocked(apiFetch).mockImplementation(async (path) => {
       if (path === `/api/tasks/${running.task_id}/access-map`) throw new ApiError(409, "kg_unregistered");
       if (path === `/api/tasks/${running.task_id}/product-access-map`) return body as never;
+      if (path === `/api/tasks/${running.task_id}/product-access-map/followups`)
+        return noFollowups(running.task_id as string) as never;
       throw new Error(`unexpected ${String(path)}`);
     });
     render(<AccessMapPanel active />);
@@ -445,5 +469,113 @@ describe("접근통제 지도 패널 연결", () => {
     expect(screen.queryByRole("table", { name: "신원 × 자원 접근통제 격자" })).toBeNull();
     // 예전 제품 판정 목록 경로는 지도 화면에서 부르지 않는다
     expect(vi.mocked(apiFetch).mock.calls.some(([p]) => String(p).endsWith("/product-verdicts"))).toBe(false);
+  });
+});
+
+describe("후속 검토 지도(§2.5)", () => {
+  /** 원래 작업 9 · 후보 30 의 후속 회차(작업 4) 지도 하나와, 지도를 만들지 못한 후보 31(작업 5) 하나. */
+  function followups(): Json {
+    const map = { ...clone(cases.completed), task_id: "4" };
+    return {
+      format: "jindo.workbench-product-access-map-followups/v1",
+      task_id: "9",
+      followups: [
+        {
+          candidate_ref: "candidate-30",
+          followup_task_id: "4",
+          requested_at: "2026-12-02T10:10:00Z",
+          map,
+          error: null,
+        },
+        {
+          candidate_ref: "candidate-31",
+          followup_task_id: "5",
+          requested_at: "2026-12-02T10:12:00Z",
+          map: null,
+          error: "product_access_map_no_declaration",
+        },
+      ],
+      truncated: false,
+    };
+  }
+
+  function expectFollowupsRejected(raw: unknown, taskId = "9") {
+    let err: unknown = null;
+    try {
+      parseProductAccessMapFollowups(raw, taskId);
+    } catch (e) {
+      err = e;
+    }
+    expect(isProductAccessMapShapeError(err)).toBe(true);
+  }
+
+  it("파서: 회차 지도는 그 후속 작업 ID로 본 지도 파서를 그대로 거치고, 오류 항목은 코드만 받는다", () => {
+    const got = parseProductAccessMapFollowups(followups(), "9");
+    expect(got.followups.map((f) => [f.candidateRef, f.followupTaskId, f.map?.taskId ?? null, f.error])).toEqual([
+      ["candidate-30", "4", "4", null],
+      ["candidate-31", "5", null, "product_access_map_no_declaration"],
+    ]);
+    expect(got.truncated).toBe(false);
+  });
+
+  it("파서: 다른 작업 · 회차 지도 작업 불일치 · 지도와 오류 동시 · 같은 후보 두 번 · 원래 작업과 같은 후속 작업을 받지 않는다", () => {
+    expectFollowupsRejected(followups(), "8");
+    const wrongMapTask = followups();
+    ((wrongMapTask.followups as Json[])[0].map as Json).task_id = "5";
+    expectFollowupsRejected(wrongMapTask);
+    const both = followups();
+    (both.followups as Json[])[1].map = (both.followups as Json[])[0].map;
+    expectFollowupsRejected(both);
+    const neither = followups();
+    (neither.followups as Json[])[0].map = null;
+    expectFollowupsRejected(neither);
+    const dup = followups();
+    (dup.followups as Json[])[1].candidate_ref = "candidate-30";
+    expectFollowupsRejected(dup);
+    const self = followups();
+    (self.followups as Json[])[1].followup_task_id = "9";
+    expectFollowupsRejected(self);
+    const badRef = followups();
+    (badRef.followups as Json[])[1].candidate_ref = "product-verdict-1";
+    expectFollowupsRejected(badRef);
+    // 회차 지도 안의 모양 오류도 응답 전체로 거절한다
+    const badCell = followups();
+    (((badCell.followups as Json[])[0].map as Golden).cells[0] as Json).state = "confirmed";
+    expectFollowupsRejected(badCell);
+  });
+
+  it("원래 작업 지도가 선언 없음(409)이어도 후속 회차 지도를 같은 격자로, 못 만든 회차는 사유를 보인다", async () => {
+    serve(new ApiError(409, "product_access_map_no_declaration"), followups());
+    render(<ProductAccessMapSection taskId="9" active />);
+    const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
+    expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 · 후속 작업 #4");
+    // 본 지도 안내(선언 없음)와 후속 지도를 같은 것으로 읽지 않게 묶음 머리말이 한 번 붙는다
+    expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도예요.")).toHaveLength(1);
+    const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });
+    expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
+    const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });
+    expect(within(second).queryByRole("table")).toBeNull();
+    expect(within(second).getByRole("note")).toHaveTextContent("정책 선언 없이 시작해");
+    // 원래 작업 안내는 그대로 안내(경고 아님)
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 보기 전환은 후속 회차 지도에도 같이 적용되고 다시 읽지 않는다
+    const calls = vi.mocked(apiFetch).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "그래프" }));
+    expect(within(first).getByTestId("product-kg-graph")).toBeInTheDocument();
+    expect(within(first).queryByRole("table")).toBeNull();
+    expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls);
+  });
+
+  it("후속 회차가 없으면 구획을 덧붙이지 않고, 목록을 못 읽으면 본 지도와 따로 경고한다", async () => {
+    serve(cases.completed);
+    const a = render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
+    await screen.findByRole("table", { name: /제품 접근통제 격자/ });
+    expect(screen.queryByRole("region", { name: /후속 검토 지도/ })).toBeNull();
+    expect(screen.queryByText(/사용자가 고른 후속 검토 회차의 지도/)).toBeNull();
+    a.unmount();
+    serve(cases.completed, new ApiError(503, "product_access_map_unavailable"));
+    render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("후속 검토 지도: 제품 지도 서비스가 응답하지 않거나");
+    expect(screen.getByRole("table", { name: /제품 접근통제 격자/ })).toBeInTheDocument();
   });
 });

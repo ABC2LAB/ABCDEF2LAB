@@ -209,3 +209,123 @@ func TestAccessReviewFollowupReportPointsAtOriginal(t *testing.T) {
 		t.Fatalf("기능 수준 판정 행 분류: %+v %v", prepared.ByType, err)
 	}
 }
+
+// 팀 결정 2026-12-02(B): 현재 판정 근거 시도에 붙는 '그 뒤 재현 검증'(관찰 없는 최근 시도)과 '이전 재현 검증 판정'(앞 결정 시도)을
+// HTML·DOCX가 같이 싣고, 결정 규칙과 어긋난 조합은 막는다.
+func accessAttemptFixture() DiagnosticReport {
+	in := accessReportFixture()
+	now := in.Entries[0].LatestVerification.RequestedAt
+	in.Entries[0].LatestVerification.AccessRetry = &DiagnosticAccessAttempt{State: "failed", Reason: "reset_confirmation_missing", RequestedAt: now.Add(time.Hour)}
+	in.Entries[2].LatestVerification.AccessPrevious = &DiagnosticAccessAttempt{State: "completed", Verdict: "confirmed", Reason: "e3_confirmed",
+		RequestedAt: now.Add(-time.Hour), FollowupTaskID: 41}
+	return in
+}
+
+func TestAccessReviewAttemptsRendered(t *testing.T) {
+	in := accessAttemptFixture()
+	prepared, err := PrepareDiagnostic(in)
+	if err != nil || prepared.Confirmed != 1 {
+		t.Fatalf("confirmed=%d err=%v", prepared.Confirmed, err)
+	}
+	html, err := DiagnosticHTML(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := DiagnosticDOCX(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := string(readWord(t, doc)["word/document.xml"])
+	for _, text := range []string{
+		"현재 판정 근거 시도",
+		"그 뒤 재현 검증 (현재 판정 안 바꿈)",
+		"판정 없이 끝남 · reset_confirmation_missing · 요청 2026-12-02 04:00:00 UTC — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음",
+		"이전 재현 검증 판정",
+		"확정 · 프로그램(E③) · 프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함 (e3_confirmed) · 요청 2026-12-02 02:00:00 UTC · 후속 작업 #41 — 이후 재현 검증으로 현재 집계에서 제외",
+	} {
+		if !strings.Contains(string(html), text) {
+			t.Errorf("HTML에 %q 없음", text)
+		}
+		if !strings.Contains(word, text) {
+			t.Errorf("DOCX에 %q 없음", text)
+		}
+	}
+}
+
+// B 거부 뒤 신원 재확인 실패로 끝난 시도는 관찰 없는 완료로 '그 뒤 재현 검증' 줄에 이유와 함께 실리고 현재 판정을 바꾸지 않는다
+// (#1103 리뷰 2026-12-05).
+func TestAccessReviewRecheckFailureKeepsVerdict(t *testing.T) {
+	for reason, text := range map[string]string{
+		"e3_recheck_session_expired": "비교 계정 접근이 거부된 뒤 신원 재확인이 세션 만료로 실패해 거부 원인을 가리지 못함",
+		"e3_recheck_unverified":      "비교 계정 접근이 거부된 뒤 신원을 다시 확인하지 못해 거부 원인을 가리지 못함",
+	} {
+		in := accessAttemptFixture()
+		v := in.Entries[0].LatestVerification
+		*v.AccessRetry = DiagnosticAccessAttempt{State: "completed", Verdict: "insufficient", Reason: reason,
+			RequestedAt: v.RequestedAt.Add(time.Hour), FollowupTaskID: 46}
+		prepared, err := PrepareDiagnostic(in)
+		if err != nil || prepared.Confirmed != 1 {
+			t.Fatalf("%s: confirmed=%d err=%v", reason, prepared.Confirmed, err)
+		}
+		html, err := DiagnosticHTML(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "끝났지만 대상을 다시 보지 못함 · " + text + " (" + reason + ") · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #46 — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음"
+		if !strings.Contains(string(html), want) {
+			t.Errorf("%s: HTML에 %q 없음", reason, want)
+		}
+		// 결정 시도로 이전 칸에 오면 받지 않는다.
+		in.Entries[2].LatestVerification.AccessPrevious.Verdict, in.Entries[2].LatestVerification.AccessPrevious.Reason = "insufficient", reason
+		if _, err := PrepareDiagnostic(in); !errors.Is(err, ErrExportBlocked) {
+			t.Errorf("%s: 비결정 완료를 이전 결정 시도로 받음: %v", reason, err)
+		}
+	}
+}
+
+func TestAccessReviewAttemptsRejectMismatch(t *testing.T) {
+	for name, change := range map[string]func(*DiagnosticReport){
+		"최근 시도가 결정 시도": func(r *DiagnosticReport) {
+			*r.Entries[0].LatestVerification.AccessRetry = DiagnosticAccessAttempt{State: "completed", Verdict: "insufficient", Reason: "e3_access_denied",
+				RequestedAt: r.Entries[0].LatestVerification.RequestedAt.Add(time.Hour), FollowupTaskID: 45}
+		},
+		"최근 시도에 결정 사유만 붙음": func(r *DiagnosticReport) {
+			r.Entries[0].LatestVerification.AccessRetry.Reason = "e3_confirmed"
+		},
+		"현재 판정과 결정 사유가 어긋남": func(r *DiagnosticReport) {
+			r.Entries[0].LatestVerification.Reason = "e3_allowed"
+			r.Entries[0].AssessmentReason = "e3_allowed"
+		},
+		"최근 시도가 근거보다 앞섬": func(r *DiagnosticReport) {
+			r.Entries[0].LatestVerification.AccessRetry.RequestedAt = r.Entries[0].LatestVerification.RequestedAt.Add(-time.Minute)
+		},
+		"대기 시도에 후속 작업": func(r *DiagnosticReport) {
+			*r.Entries[0].LatestVerification.AccessRetry = DiagnosticAccessAttempt{State: "requested", Reason: "selected_by_user", RequestedAt: r.Entries[0].LatestVerification.RequestedAt, FollowupTaskID: 9}
+		},
+		"실행 중 시도에 후속 작업 없음": func(r *DiagnosticReport) { r.Entries[0].LatestVerification.AccessRetry.State = "running" },
+		"실패 시도에 판정":         func(r *DiagnosticReport) { r.Entries[0].LatestVerification.AccessRetry.Verdict = "insufficient" },
+		"이전 시도가 관찰 없음":      func(r *DiagnosticReport) { r.Entries[2].LatestVerification.AccessPrevious.Reason = "e3_not_run" },
+		"이전 시도 판정·사유 짝 틀림":  func(r *DiagnosticReport) { r.Entries[2].LatestVerification.AccessPrevious.Verdict = "negative" },
+		"이전 시도가 근거보다 뒤": func(r *DiagnosticReport) {
+			r.Entries[2].LatestVerification.AccessPrevious.RequestedAt = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+		},
+		"근거가 결정 시도가 아님": func(r *DiagnosticReport) {
+			e := &r.Entries[2]
+			e.LatestVerification.State, e.LatestVerification.Verdict, e.LatestVerification.Reason = "failed", "", "execution_failed"
+			e.LatestVerification.InitialVerdict, e.LatestVerification.InitialReason = "", ""
+			e.AssessmentReason = "selected_verification_required"
+		},
+		"e3/v1 아닌 검증에 시도 줄": func(r *DiagnosticReport) {
+			r.Entries[1].LatestVerification = &DiagnosticLatestVerification{State: "requested", Reason: "selected_by_user", Method: "llm/v1",
+				EvidenceDigest: r.Entries[1].Digest, RequestedAt: r.GeneratedAt, AccessRetry: &DiagnosticAccessAttempt{State: "failed", Reason: "x", RequestedAt: r.GeneratedAt}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := accessAttemptFixture()
+			change(&in)
+			if _, err := PrepareDiagnostic(in); !errors.Is(err, ErrExportBlocked) {
+				t.Fatalf("결정 규칙과 어긋난 시도 줄을 받음: %v", err)
+			}
+		})
+	}
+}

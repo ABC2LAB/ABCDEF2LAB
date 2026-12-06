@@ -214,6 +214,12 @@ const (
 	// AccessReviewReasonAccessDenied는 확정 단계가 끝났고 일반 사용자 문맥의 기능 접근이 거부로 관찰된 경우다(BFLA D1, 오라클
 	// function_access_denied). 판정은 insufficient다: 접근 거부 관찰은 '취약점 없음'의 증명이 아니다(절대 규칙 5).
 	AccessReviewReasonAccessDenied = "e3_access_denied"
+	// AccessReviewReasonRecheckSessionExpired·AccessReviewReasonRecheckUnverified는 확정 단계가 끝났고 B 쪽 비교 조회가 거부로
+	// 관찰됐지만, 그 뒤 B 신원 재확인이 세션 만료(401·403)로 끝났거나 확인하지 못한 경우다. 거부가 대상 때문인지 세션 때문인지
+	// 모르므로 대상을 다시 본 것으로 치지 않고(e3_not_run과 같은 비결정 완료) 앞선 판정을 유지한다. 이유가 보고서·작업대에
+	// 보이게 사유를 따로 둔다(#1103 리뷰 2026-12-05).
+	AccessReviewReasonRecheckSessionExpired = "e3_recheck_session_expired"
+	AccessReviewReasonRecheckUnverified     = "e3_recheck_unverified"
 	// AccessReviewReasonUserCancelled는 운영자가 후속 검토를 취소한 경우다(R3). 선택 대기면 step 2, 실행 중이면 step 3 cancelled에 붙는다.
 	AccessReviewReasonUserCancelled = "user_cancelled"
 	// AccessReviewReasonApprovalModeUnsupported는 원본 회차의 승인 방식이 후속 검토에서 지원되지 않아 시작하지 않은 step 2 실패다
@@ -573,7 +579,8 @@ func accessReviewCompletedReason(verdict, reason string) bool {
 		return reason == AccessReviewReasonAllowed
 	case "insufficient":
 		return reason == AccessReviewReasonUndecidable || reason == AccessReviewReasonNotRun || reason == AccessReviewReasonUnlinked ||
-			reason == AccessReviewReasonAccessDenied
+			reason == AccessReviewReasonAccessDenied || reason == AccessReviewReasonRecheckSessionExpired ||
+			reason == AccessReviewReasonRecheckUnverified
 	}
 	return false
 }

@@ -147,6 +147,9 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	}
 	w.chapter("3장. 진단 결과 요약")
 	w.paragraph("Normal", "실행 결과: "+in.RunText+". 실행 결과는 취약점이 없다는 뜻이 아닙니다.")
+	if in.GoalText != "" {
+		w.paragraph("Normal", in.GoalText)
+	}
 	if in.SourceFailures > 0 {
 		w.paragraph("Normal", fmt.Sprintf("근거 불러오기 실패: %d건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.", in.SourceFailures))
 	}
@@ -185,6 +188,8 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	if len(in.RemediationFollowups) > 0 {
 		w.paragraph("Heading2", "별도 프로그램 이행점검")
 		w.paragraph("Normal", "원본 E③ 판정은 유지합니다. 최근 시도가 실패하거나 원본이 변경되면 현재 조치 성공으로 표시하지 않습니다.")
+		// 팀 결정 6B(2026-12-02): v2(읽기 기반·기능 비교 확정 재현)는 발표 뒤라 v1 범위를 보고서에도 적는다
+		w.paragraph("Normal", "v1은 표식 기반 확정만 자동 재현합니다. 읽기 기반·기능 비교로 확정한 항목은 아직 자동 재현하지 않습니다.")
 		rows := [][]string{{"원본 판정", "후속 요청", "처리 상태", "현재 결과", "사유", "이전 완료 결과"}}
 		for _, row := range in.RemediationFollowups {
 			state := row.State
@@ -237,6 +242,12 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			if reason := e.AccessReasonText(); reason != "" {
 				rows = append(rows, []string{"재현 검증 사유", reason})
 			}
+			if retry := e.AccessRetryText(); retry != "" {
+				rows = append(rows, []string{"그 뒤 재현 검증 (현재 판정 안 바꿈)", retry})
+			}
+			if previous := e.AccessPreviousText(); previous != "" {
+				rows = append(rows, []string{"이전 재현 검증 판정", previous})
+			}
 		}
 		w.table(append(rows, [][]string{{"현재 판정", e.VerdictText()}, {"원본 결과 / 검증", e.Outcome + " / " + e.Verification}, {"검증 결과·사유", assessment}, {"위험도 / 원본 상태", e.SeverityText() + " / " + e.Status}, {"실행 / intent", e.Run + " / " + strconv.FormatInt(e.IntentID, 10)}, {"증거 버전 / digest", strconv.FormatInt(e.EvidenceVersion, 10) + " / " + e.Digest}}...))
 		if v := e.LatestVerification; v != nil {
@@ -244,7 +255,11 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			if verdict == "" {
 				verdict = "판정 없음"
 			}
-			w.paragraph("Normal", fmt.Sprintf("최근 선택 검증: %s · %s · %s · %s · 요청 %s", v.State, verdict, v.Reason, v.Method, v.RequestedAt.UTC().Format(time.RFC3339)))
+			label := "최근 선택 검증"
+			if v.Method == "e3/v1" {
+				label = "현재 판정 근거 시도"
+			}
+			w.paragraph("Normal", fmt.Sprintf("%s: %s · %s · %s · %s · 요청 %s", label, v.State, verdict, v.Reason, v.Method, v.RequestedAt.UTC().Format(time.RFC3339)))
 			if v.Final != nil {
 				w.paragraph("Normal", "검증 주장: "+v.Final.Claim)
 				w.paragraph("Normal", "가능한 정상 설명: "+v.Final.NormalExplanation)

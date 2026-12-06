@@ -1,11 +1,12 @@
 # E③ 확정 항목 후속 이행점검 실행·API 계약
 
-상태: 백엔드 v1. 원본 재현·판정 규칙은 `remediation-followup-program.md`를 따른다. 웹 UI 구현은 이 계약에 포함하지 않는다.
+상태: 백엔드 v1. 원본 재현·판정 규칙은 `remediation-followup-program.md`를 따른다. 웹 화면은 아래 '작업대 연결' 문단의 범위만 쓴다.
 
 ## 실행 경계
 
 - 정상 완료한 원래 진단의 E③ 제품 확정 항목과 그 항목에 저장한 조치 기록만 선택한다. 원본 후보나 다른 작업의 항목을 입력으로 승격하지 않는다.
 - 계획은 원래 동결 선언·E③ 판정·생성 객체 ID·계정 자격 판과 지금 승인 대상·범위·학습 로그인 방법을 대조한다. 계획 자체에는 송신 권한이 없다.
+- 로그인은 그 계정의 지금 verified 학습 방법만 쓴다. 선택 후보 검증 로그인이 verified를 해제·재사용 보류하면(선택 후보 학습 로그인 계약 §5-1) E③가 다시 검증하기 전까지 그 계정의 후속 실행도 `login_method_unverified`로 막힌다.
 - 승인 후 별도 task와 새 E② 권한을 발급한다. 정확한 GET 신원·객체 조회, 검증된 방법의 로그인 POST 및 필요할 때 준비 GET만 허용한다. 모델·Planner·E③ 발급과 쓰기는 없다. 원래 실행의 lease와 리셋 게이트를 재사용하지 않는다.
 - 후속 정책에는 워크플로 칸이 없다. 원래 진단이 워크플로 모드(AI 자동·사용자 승인)였으면 그 운영자 제외 경로를 실행 정책 최상위 `excluded_paths`로 이어받아 E②가 송신마다 같은 규칙으로 거부한다(`detachFollowupWorkflow`, 사용자 선택형 후속 검토와 같다 — selected-access-review §4). 이전에는 워크플로 칸을 지우면서 제외 경로 집행이 빠졌다(2026-12-02 작업 16 종단에서 발견).
 - 송신 직전 현재 승인·계정·원본 digest·계획·실행 상태를 다시 검사한다. 회차당 최대 8항목, 항목당 대상 요청 최대 10건, 요청당 10초, 실행 비용 0이다. 기한은 승인·설치·실행 제한 중 이른 값이다.
@@ -26,6 +27,8 @@
 | `POST /api/product/tasks/{task}/remediation-followups/{key}/reject` | 같은 본문 | `rejected` |
 | `POST /api/product/tasks/{task}/remediation-followups/{key}/execute` | 같은 본문 | 승인된 요청의 비동기 실행 예약. 승인 대신 쓸 수 없음 |
 | `POST /api/product/tasks/{task}/remediation-followups/{key}/cancel` | 같은 본문 | `cancelled`, 실행 중이면 취소 전달 |
+
+`entry_id`는 원래 회차 제품 판정(`product-verdict-<id>`) 또는 사용자가 고른 후속 검토가 확정한 원본 후보 항목(`candidate-<id>`, 작업 16)이다. 둘 다 준비 서비스 `followup_sources`가 돌려준 목록에 있어야 받고(아니면 409 `followup_original_unavailable`), 항목 추가 트리거가 같은 결속을 다시 본다.
 
 POST 본문은 `application/json`이다. 처리 상태는 `requested → planned → awaiting_approval → approved → running → completed`이며, 승인 대기에서는 `rejected` 또는 `expired`, 승인·실행 중에는 `cancelled`·`expired`·`failed`가 가능하다. `latest`는 현재 처리 상태이고 `events`는 변경 불가 이력이다. `results`는 `completed`일 때만 있다. 판정 `fixed`, `reproduced`, `inconclusive`와 처리 상태를 혼합하지 않는다. `approval_ref`는 승인 결속 참조이며 전송 자체의 증거가 아니다. 실제 송신은 `results[].audit_refs`와 새 실행 task·run 참조로 대조한다.
 
@@ -72,3 +75,5 @@ DB 사건 트리거는 `requested`·`approved`·`rejected`의 추가를 관리 A
 ```
 
 UI는 원래 진단 보고서에서 확정 항목의 조치 기록을 선택하고, 계획·승인·상태 조회·중지·이력을 위 API에 연결한다. 화면 문구와 버튼 구현은 UI 담당 범위다.
+
+작업대 연결(2026-12-02 팀 결정, 화면 담당 리뷰): 보고서 [이행점검] 탭 아래 '프로그램 재현' 칸이 이 API를 쓴다. 조치 자료를 읽은 뒤 저장한 조치 중 `product-verdict-N`은 `product_entries`에 있는 행만, `candidate-N`은 `entries`의 해당 행이 `selected_access_review_e3` 검증·`confirmed` 결과·원본 읽기 성공인 경우만 줄로 둔다. 두 종류 모두 조치 원본 digest가 있어야 한다. 실제 접수 여부는 서버가 요청 때 다시 정한다. 줄마다 그 조치의 가장 최근 요청 상태와(끝난 요청이면) 결과·사유를 보인다. 요청은 조치 하나씩 보내며, 요청 뒤 바로 계획을 세우고, 계획(대상 요청 최대 건수·요청당 제한·승인 기한)을 보인 뒤 운영자가 승인하거나 거절한다. 승인·실행 중에는 중지만 둔다. 계획을 못 세운 요청은 '요청함'으로 남으므로 같은 요청으로 계획을 다시 세울 수 있다. 프로그램 결과는 같은 탭의 담당자 판정·종결 현황·대시보드 '조치 완료'에 넣지 않는다. v1 범위 안내(표식 기반 확정만 자동 재현)는 화면과 서버 생성 HTML·DOCX에 같이 적는다.

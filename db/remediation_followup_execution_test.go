@@ -106,6 +106,23 @@ func TestRemediationFollowupExecutionHistoryBinding(t *testing.T) {
 		VALUES($1,2,$2,'product-verdict-999',$3)`, good, unissuedProductRecord, digest); err == nil {
 		t.Fatal("unissued product verdict accepted as confirmed source")
 	}
+	// 후보 항목은 그 후보를 고른 후속 검토의 제품 확정 판정으로 이을 수 있을 때만 원본이다(작업 16). 고르지 않은 후보는 거부한다.
+	var unreviewedCandidateRecord int64
+	if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,origin,payload)
+		VALUES($1,'fact','confirmed','diagnostic_remediation_v1',$2::jsonb) RETURNING id`, f.explorationID,
+		`{"diagnostic_remediation_v1":{"task_id":`+strconv.FormatInt(f.taskID, 10)+`,"entry_id":"candidate-999","bundle":{"input_digest":"`+digest+`"}}}`).Scan(&unreviewedCandidateRecord); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
+		(request_id,position,record_id,entry_id,original_digest)
+		VALUES($1,2,$2,'candidate-999',$3)`, good, unreviewedCandidateRecord, digest); err == nil {
+		t.Fatal("unreviewed candidate accepted as confirmed source")
+	}
+	if _, err := d.Exec(`INSERT INTO remediation_followup_execution_items
+		(request_id,position,record_id,entry_id,original_digest)
+		VALUES($1,2,$2,'finding-1',$3)`, good, unreviewedCandidateRecord, digest); err == nil {
+		t.Fatal("finding entry accepted as product followup source")
+	}
 	if err := insertItem(good, 2, strings.Repeat("b", 64)); err == nil {
 		t.Fatal("changed original digest accepted")
 	}

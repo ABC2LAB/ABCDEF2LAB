@@ -27,6 +27,8 @@
 
 제품에서는 준비 서비스의 `productFollowupSource`가 조치가 가리키는 DB 제품 판정 행(`product-verdict-<verdict_id>`, 제품 발급)에서 시작해 그 회차의 보호 입력만 읽어 `Source`를 만든다(#1067 이동찬 합의). 지금 대상 등록의 선언·계정으로 대신하지 않는다(OD06).
 
+사용자가 고른 후속 검토가 확정한 원본 후보 항목(`candidate-<id>`, 작업 16)은 그 후속 검토 task의 제품 판정 행 하나로 잇는다(selected-access-review §6, DB 함수 `remediation_followup_access_review_verdict` — 항목 추가 트리거·원본 목록·계획이 같은 함수). 잇는 시도는 보고서 현재 판정과 같은 결정 시도(`diagnostic_candidate_access_review_decisive`)라서, 확정 뒤 대상을 다시 보지 못하고 끝난 재선택은 원본을 끊지 않고 대상을 다시 본 재선택(접근 거부 등)은 끊는다(팀 결정 2026-12-02). 아래 표의 `<job_ref>`·판정 task는 그 후속 job(`e3-review-<요청>-<digest 16자>`)·후속 task이고, 원래 작업의 승인·범위·제외 경로·예산 검사는 원래 job으로 그대로 한다. 후속 확정이 표식 쓰기 기록 없는 읽기 기반(R1·R4)이면 v1 범위 밖이라 계획이 `original_request_unavailable`로 멈춘다(§1).
+
 | 칸 | 정본 | 대조(맞지 않으면 `original_request_unavailable`) |
 |---|---|---|
 | 판정 | DB 판정 행의 종류·값·결속(`job_ref`·`run_ref`·`e2_policy_ref`·세대·인스턴스·정책 참조·digest·대상 승인 판) | 행이 진위 실패(`record_integrity_failed`)이거나 봉인 `inclusion_failed`면 거부. 봉인 미확인은 진행 |

@@ -28,10 +28,20 @@ func TestE2HTTPPlannerAccountsSummary(t *testing.T) {
 		"For an account with login not_attempted, plan the Worker login with its bound credentials before the comparison",
 		"compare only after that account's session is confirmed",
 		"leave the comparison unverified until login succeeds",
+		"login login_failed (no confirmed session for this account)",
+		"login unknown (no confirmed session for this account)",
+		"even where the task objective says the host logs the accounts in",
+		"result_unknown, not_sent",
 		"BOLA", "BFLA", "Never plan state-changing admin functions",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary missing %q:\n%s", want, got)
+		}
+	}
+	// 인증된 계정·아직 로그인 안 한 계정은 세션 없음 표시를 달지 않는다.
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "- ") && (strings.Contains(line, "login authenticated") || strings.Contains(line, "login not_attempted")) && strings.Contains(line, "no confirmed session") {
+			t.Errorf("no-session marker on a usable account line: %q", line)
 		}
 	}
 	if strings.Index(got, "svc-admin") > strings.Index(got, "tester-a") {

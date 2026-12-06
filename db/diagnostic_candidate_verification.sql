@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_requests (
 );
 CREATE INDEX IF NOT EXISTS diagnostic_candidate_verification_candidate_idx
     ON diagnostic_candidate_verification_requests(task_id, candidate_id, id DESC);
+-- 후속 검토 지도는 후보 ID 순서로 최대 17개 결과를 읽는다. e3/v1 후보만 순서대로 훑어 앞쪽에서 멈출 수 있게 한다.
+CREATE INDEX IF NOT EXISTS diagnostic_candidate_access_review_candidates_idx
+    ON diagnostic_candidate_verification_requests(task_id, candidate_id) WHERE method='e3/v1';
 ALTER TABLE diagnostic_candidate_verification_requests DROP CONSTRAINT IF EXISTS diagnostic_candidate_verification_requests_method_check;
 ALTER TABLE diagnostic_candidate_verification_requests ADD CONSTRAINT diagnostic_candidate_verification_requests_method_check CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1'));
 
@@ -269,7 +272,8 @@ BEGIN
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         WHERE q.id=NEW.request_id AND (
           q.method='active/v1' AND NEW.plan->>'version'='candidate-active/v1' OR
-          q.method='llm/v1' AND NEW.plan->>'version'='candidate-llm-plan/v1' AND
+          -- v2는 학습 로그인 인증 준비 계획이다(docs/contracts/selected-candidate-learned-login.md). v1 저장 계획은 그대로다.
+          q.method='llm/v1' AND NEW.plan->>'version' IN ('candidate-llm-plan/v1','candidate-llm-plan/v2') AND
             EXISTS (SELECT 1 FROM diagnostic_candidate_verification_analyses a
                 JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
                     WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
@@ -563,3 +567,22 @@ DROP TRIGGER IF EXISTS diagnostic_candidate_verification_execution_bind_insert O
 CREATE TRIGGER diagnostic_candidate_verification_execution_bind_insert
 BEFORE INSERT ON diagnostic_candidate_verification_executions
 FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_verification_execution_bind();
+
+-- 접근통제 후속 검토(e3/v1)의 현재 판정 근거 시도(계약 selected-access-review §6 '현재 판정', 팀 결정 2026-12-02). 대상을 실제로
+-- 다시 본 시도(결정 시도: 완료이고 사유가 e3_confirmed·e3_allowed·e3_access_denied·e3_undecidable)만 현재 판정을 바꾼다. 확정
+-- 대상 응답을 관찰하지 못한 완료(e3_not_run)·후보가 선언과 안 이어진 완료(e3_candidate_unlinked)·실패·끊김·취소·만료·대기·실행 중은 관찰이
+-- 없으므로 앞선 결정 시도를 그대로 둔다. 그 후보의 더 최근 요청이 다른 방법(llm/v1 등)이면 e3/v1 판정을 투영하지 않으므로 NULL이다.
+-- p_before가 있으면 방법이 사이에 섞여도 그 요청보다 앞선 결정 시도다(현재 판정 근거 직전 결정 시도를 보일 때). 보고서 투영·작업대 분류·자동 이행점검
+-- 입력·후속 검토 지도가 모두 이 함수로 같은 시도를 고른다. 사유 목록은 report.AccessDecisiveReasons와 같다.
+CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_decisive(p_task bigint, p_candidate bigint, p_before bigint) RETURNS bigint
+LANGUAGE sql STABLE AS $$
+    SELECT q.id FROM diagnostic_candidate_verification_requests q
+    JOIN LATERAL (SELECT ev.process_state, ev.reason FROM diagnostic_candidate_verification_events ev
+        WHERE ev.request_id=q.id ORDER BY ev.step DESC LIMIT 1) e
+      ON e.process_state='completed' AND e.reason IN ('e3_confirmed','e3_allowed','e3_access_denied','e3_undecidable')
+    WHERE q.task_id=p_task AND q.candidate_id=p_candidate AND q.method='e3/v1'
+      AND (p_before IS NULL OR q.id<p_before)
+      AND (p_before IS NOT NULL OR NOT EXISTS (SELECT 1 FROM diagnostic_candidate_verification_requests n
+          WHERE n.task_id=q.task_id AND n.candidate_id=q.candidate_id AND n.id>q.id AND n.method<>'e3/v1'))
+    ORDER BY q.id DESC LIMIT 1
+$$;

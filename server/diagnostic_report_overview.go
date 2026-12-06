@@ -196,6 +196,11 @@ func readDiagnosticOverview(ctx context.Context, tx *sql.Tx, task int64, out *re
 		return err
 	}
 	out.Run = run
+	goals, err := readTaskGoalConclusions(ctx, tx, task)
+	if err != nil {
+		return err
+	}
+	out.Goals = reportGoals(goals)
 	out.ModelAccounting, err = readDiagnosticModelAccounting(ctx, tx, task)
 	if err != nil {
 		return err
