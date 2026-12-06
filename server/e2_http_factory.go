@@ -893,7 +893,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		if policy.LoginAttempts != nil && policy.SelectedAccountRef == "" && (policy.Auth == nil || policy.Auth.ModelLogin) {
 			var trackerErr error
 			prober = newLoginContrastProber(nil)
-			loginAttempts, trackerErr = newE2HTTPLoginAttempts(taskctx, policy, credentials, sessionStore, prober)
+			loginAttempts, trackerErr = newE2HTTPLoginAttempts(taskctx, policy, credentials, sessionStore, prober, request.OnAccountLocked)
 			if trackerErr != nil {
 				return failed(execution, runner)
 			}
@@ -950,12 +950,16 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 	}
 	// 진단 Worker의 insert_assets는 검사를 거친 일반 규칙과 인증 준비 규칙의 origin을 쓴다(C24).
 	approvedOrigins := make([]string, 0, len(policy.Rules))
+	modelWrite := false
 	for _, rule := range policy.Rules {
 		if rule.Purpose == "" || rule.Purpose == e2proxy.PurposeAuthPrep {
 			approvedOrigins = append(approvedOrigins, rule.Origin)
 		}
+		if rule.Purpose == "" {
+			modelWrite = modelWrite || e2HTTPWriteMethods(rule.Methods)
+		}
 	}
-	options := E2HTTPRuntimeOptions{Workflow: input.Workflow, CaptureSelectedProof: input.CaptureSelectedProof, RequestApprovals: input.RequestApprovals, PolicyFingerprintSHA256: fingerprint, PolicyConfigSHA256: policyConfigSHA, HeaderMode: policy.HeaderMode, Evaluation: e2HTTPCloneEvaluation(policy.Evaluation), AuthorityContext: authorityCtx, CheckAuthority: current, AuthorizeIntent: authorize, Expected: expected, Acquire: acquire, RunRequests: policy.MaxRequests, MaxWorkerTurns: policy.Runtime.MaxWorkerTurns, MaxToolCalls: policy.Runtime.MaxToolCalls, WorkerTimeout: workerTimeout, MaxPlannerRounds: policy.Runtime.MaxPlannerRounds, MaxIntentRuns: policy.Runtime.MaxIntentRuns, DrainTimeout: drainTimeout, PlannerLimits: input.PlannerLimits, WebSearch: input.WebSearch, ApprovedOrigins: approvedOrigins,
+	options := E2HTTPRuntimeOptions{Workflow: input.Workflow, CaptureSelectedProof: input.CaptureSelectedProof, RequestApprovals: input.RequestApprovals, PolicyFingerprintSHA256: fingerprint, PolicyConfigSHA256: policyConfigSHA, HeaderMode: policy.HeaderMode, Evaluation: e2HTTPCloneEvaluation(policy.Evaluation), AuthorityContext: authorityCtx, CheckAuthority: current, AuthorizeIntent: authorize, Expected: expected, Acquire: acquire, RunRequests: policy.MaxRequests, MaxWorkerTurns: policy.Runtime.MaxWorkerTurns, MaxToolCalls: policy.Runtime.MaxToolCalls, WorkerTimeout: workerTimeout, MaxPlannerRounds: policy.Runtime.MaxPlannerRounds, MaxIntentRuns: policy.Runtime.MaxIntentRuns, DrainTimeout: drainTimeout, PlannerLimits: input.PlannerLimits, WebSearch: input.WebSearch, ApprovedOrigins: approvedOrigins, ModelWriteApproved: modelWrite,
 		Accounts: e2HTTPPlannerAccountBindings(policy.Auth)}
 	if current(ctx) != nil {
 		clear(auditKey)
@@ -1098,4 +1102,16 @@ func resolveSentAccountRef(tracker *loginattempt.Tracker, store *e2HTTPSessionSt
 		return ""
 	}
 	return accountRefs[label]
+}
+
+// e2HTTPWriteMethods는 메서드 목록에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 있는지 본다.
+func e2HTTPWriteMethods(methods []string) bool {
+	for _, m := range methods {
+		switch strings.ToUpper(m) {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			return true
+		}
+	}
+	return false
 }

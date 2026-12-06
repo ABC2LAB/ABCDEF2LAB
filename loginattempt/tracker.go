@@ -196,6 +196,9 @@ type Config struct {
 	OnProbe func()
 	// HistoryUnavailable은 앞 단계 기록을 넘겨받지 못했다는 뜻이다. 그러면 모든 로그인 시도를 보내기 전에 막는다.
 	HistoryUnavailable bool
+	// OnAccountLocked는 등록 계정이 이번 실행에서 처음 잠긴 순간(연속 실패 상한 또는 404·405 거절 상한) 부른다
+	// (AccountAvailability). 판정기 잠금 안에서 부르므로 막지 않는 알림만 한다.
+	OnAccountLocked func()
 }
 
 type observation struct {
@@ -309,6 +312,10 @@ type Tracker struct {
 	pending          []Probe
 	obsSeq           int
 	n                int
+	// everAuthenticated는 이번 실행(앞 단계 기록 포함)에서 성공한 로그인이 한 번이라도 있었던 등록 계정 라벨이다. 뒤에 잠기거나
+	// 세션이 끝나도 지우지 않는다. lockedSeen은 잠김을 이미 알린 계정 라벨이다.
+	everAuthenticated map[string]bool
+	lockedSeen        map[string]bool
 }
 
 func New(cfg Config) (*Tracker, error) {
@@ -321,7 +328,7 @@ func New(cfg Config) (*Tracker, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tracker{cfg: cfg, failures: map[string]int{}, rejections: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
+	return &Tracker{cfg: cfg, everAuthenticated: map[string]bool{}, lockedSeen: map[string]bool{}, failures: map[string]int{}, rejections: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
 		anon: map[string][]observation{}, anonCookies: map[string]bool{}, anonCookieValues: map[cookieValue]int{},
 		sessionHeaders: map[string]bool{}}, nil
 }
@@ -654,6 +661,9 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 		}
 	case OutcomeSucceeded:
 		t.failures[a.cand.Identifier] = 0
+		if a.cand.AccountLabel != "" {
+			t.everAuthenticated[a.cand.AccountLabel] = true
+		}
 		if t.cfg.OnSucceeded != nil && a.cand.AccountLabel != "" && !a.seeded {
 			if h := sessionHeader(a); len(h) > 0 {
 				t.cfg.OnSucceeded(a.cand.AccountLabel, h)
@@ -661,6 +671,7 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 		}
 	}
 	a.row.ConsecutiveFailures = t.failures[a.cand.Identifier]
+	t.noteLocksLocked()
 }
 
 // sessionHeader는 성공한 시도의 세션을 뒤 요청이 실어 보낸 방식 그대로 헤더로 만든다. 쿠키는 이름 순으로 붙인다.
@@ -1407,6 +1418,56 @@ func (t *Tracker) Seed(rows []Row) {
 			}
 		case OutcomeSucceeded:
 			t.failures[r.Identifier] = 0
+			if r.AccountLabel != "" {
+				t.everAuthenticated[r.AccountLabel] = true
+			}
 		}
+	}
+	t.noteLocksLocked()
+}
+
+// AccountAvailability는 등록 계정 하나가 이번 실행에서 인증 세션을 얻을 수 있는지다(계약 §5-1). Locked는 그 계정 아이디의
+// 연속 실패가 상한에 닿았거나 등록 비밀번호 로그인이 404·405 거절 상한에 닿아 판정기가 더는 로그인을 보내지 않는다는 뜻이다.
+// EverAuthenticated는 이번 실행(앞 단계 기록 포함)에서 성공한 로그인이 한 번이라도 있었다는 뜻이고, 뒤에 잠기거나 세션이
+// 끝나도 참으로 남는다(잠기기 전에 모은 근거로 증명할 수 있는 목표를 닫지 않게, 사용자 결정 2026-12-06). 앞 단계 기록을
+// 넘겨받지 못해 로그인을 모두 막는 경우(HistoryUnavailable)는 잠김이 아니다(확정된 잠김만 센다).
+type AccountAvailability struct {
+	Label             string
+	EverAuthenticated bool
+	Locked            bool
+}
+
+// Authenticatable은 인증 가능 계정인지다: 세션을 얻은 적이 있거나 아직 잠기지 않았다.
+func (a AccountAvailability) Authenticatable() bool { return a.EverAuthenticated || !a.Locked }
+
+// AccountAvailability는 등록 계정마다 인증 가능 여부를 등록 순서대로 돌려준다.
+func (t *Tracker) AccountAvailability() []AccountAvailability {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]AccountAvailability, 0, len(t.cfg.Accounts))
+	for _, acc := range t.cfg.Accounts {
+		if acc.Label == "" {
+			continue
+		}
+		out = append(out, AccountAvailability{Label: acc.Label, EverAuthenticated: t.everAuthenticated[acc.Label], Locked: t.lockedLocked(acc)})
+	}
+	return out
+}
+
+func (t *Tracker) lockedLocked(acc Account) bool {
+	return t.failures[acc.Username] >= t.cfg.MaxConsecutiveFailures || t.rejections[rejectionKey(true, acc.Label, acc.Username)] >= MaxEndpointRejections
+}
+
+// noteLocksLocked는 새로 잠긴 등록 계정이 있으면 OnAccountLocked로 한 번 알린다.
+func (t *Tracker) noteLocksLocked() {
+	changed := false
+	for _, acc := range t.cfg.Accounts {
+		if acc.Label != "" && !t.lockedSeen[acc.Label] && t.lockedLocked(acc) {
+			t.lockedSeen[acc.Label] = true
+			changed = true
+		}
+	}
+	if changed && t.cfg.OnAccountLocked != nil {
+		t.cfg.OnAccountLocked()
 	}
 }

@@ -1621,7 +1621,7 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 			Text: "Test " + goalIDORDefinition + " with the test accounts (labels: " + strings.Join(accountLabels, ", ") + "). " + goalTestedOnlyWhen + ": " + goalIDORTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalIDORRecordedProof})
 	}
 	if len(accountLabels) >= goalAccessControlMinAccounts {
-		goals = append(goals, agent.GoalSpec{VulnClass: "Broken Access Control",
+		goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassAccessControl,
 			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role")})
 	}
 	goals = append(goals, agent.GoalSpec{

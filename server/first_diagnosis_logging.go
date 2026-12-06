@@ -250,6 +250,12 @@ func (s *FirstDiagnosisSupervisor) logRunSummary(ctx context.Context, task int64
 		observationComplete = false
 		event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
 	}
+	// 목표 결론(달성·미결·열린 수와 미결 사유)을 싣는다. 못 읽으면 칸을 비우고 관찰 불완전으로 남긴다(0으로 채우지 않는다).
+	if goals, err := readTaskGoalConclusions(call, s.m.pg.DB, task); err == nil {
+		event.Goals = goalLogSummary(goals)
+	} else {
+		observationComplete = false
+	}
 	if event.Status == "succeeded" && event.ReasonCode == "" {
 		event.ReasonCode = budgetCause
 	}
