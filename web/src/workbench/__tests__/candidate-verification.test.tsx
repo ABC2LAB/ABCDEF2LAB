@@ -171,6 +171,12 @@ describe("선택 검증 파서(계약 fixture)", () => {
     );
   });
 
+  it("후속 검토의 지원되지 않는 승인 방식 사유를 사람에게 읽히는 문구로 표시한다", () => {
+    expect(REASON_TEXT.approval_mode_unsupported).toBe(
+      "원본 회차가 사용자 승인 등 사전 승인 범위가 아닌 방식이라 재현 검증을 시작하지 않음(AI 자동 · 설치 범위 회차만 지원)",
+    );
+  });
+
   it("학습 로그인 계획(v2): 세 모양의 로그인 준비를 읽고, 어긋난 조합은 받지 않는다", () => {
     const withAuth = (auth: unknown) =>
       parseVerificationPage(
@@ -630,10 +636,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       expect(bodyOf(post)).toEqual({});
       view.unmount();
     }
-    for (const st of ["completed", "cancelled", "failed"]) {
-      const reason = { completed: "e3_undecidable", cancelled: "user_cancelled", failed: "execution_failed" }[
-        st
-      ] as string;
+    for (const [st, reason] of [
+      ["completed", "e3_undecidable"],
+      ["cancelled", "user_cancelled"],
+      ["failed", "execution_failed"],
+      ["failed", "approval_mode_unsupported"],
+    ] as const) {
       const row = review(st, {
         latest: {
           process_state: st,
