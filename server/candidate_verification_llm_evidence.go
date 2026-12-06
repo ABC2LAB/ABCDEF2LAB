@@ -49,6 +49,22 @@ func selectedActionMatchesObservation(action CandidateLLMPlanAction, obs e2proxy
 // these durable projections and the preserved original observations.
 func CompleteCandidateLLMEvidence(ctx context.Context, pool *sql.DB, requestID, followupTaskID int64,
 	planDigest, runRef string, observations []candidateverify.StoredObservationV2) error {
+	return completeCandidateLLMObservations(ctx, pool, requestID, followupTaskID, planDigest, runRef, observations, "evidence_ready", "sealed_observations_available")
+}
+
+// CompleteCandidateLLMAuthUnconfirmed는 학습 로그인 실행이 승인한 관찰을 다 받았지만 인증 대조가 서지 않았을 때 그 관찰을
+// 같은 검사로 저장하고 실행을 실패(candidate_auth_contrast_missing)로 닫는다(docs/contracts/selected-candidate-learned-login.md
+// §6). 마지막 모델을 부르지 않고 판정을 만들지 않으므로 후보는 기존 판정을 그대로 가진다. 이력에는 받은 응답 참조가 남는다.
+func CompleteCandidateLLMAuthUnconfirmed(ctx context.Context, pool *sql.DB, requestID, followupTaskID int64,
+	planDigest, runRef string, observations []candidateverify.StoredObservationV2) error {
+	return completeCandidateLLMObservations(ctx, pool, requestID, followupTaskID, planDigest, runRef, observations, "failed", CandidateAuthContrastMissing)
+}
+
+func completeCandidateLLMObservations(ctx context.Context, pool *sql.DB, requestID, followupTaskID int64,
+	planDigest, runRef string, observations []candidateverify.StoredObservationV2, state, reason string) error {
+	if state == "failed" != (reason == CandidateAuthContrastMissing) {
+		return ErrCandidateExecutionBinding
+	}
 	if ctx == nil || ctx.Err() != nil || pool == nil || requestID <= 0 || followupTaskID <= 0 || !candidateVerificationDigest.MatchString(planDigest) ||
 		runRef == "" || len(observations) < 1 || len(observations) > 3 {
 		return ErrCandidateExecutionBinding
@@ -59,7 +75,7 @@ func CompleteCandidateLLMEvidence(ctx context.Context, pool *sql.DB, requestID, 
 	}
 	defer tx.Rollback()
 	var originalTask, candidateID, explorationID int64
-	var originalDigest, originalRun, method, decision, state, storedDigest, scopeDigest string
+	var originalDigest, originalRun, method, decision, latest, storedDigest, scopeDigest string
 	var planJSON []byte
 	err = tx.QueryRowContext(ctx, `SELECT q.task_id,q.candidate_id,q.original_evidence_digest,q.original_run_ref,q.method,
 p.plan,p.plan_digest,d.decision,e.process_state,t.exploration_id,x.scope_digest
@@ -70,8 +86,8 @@ JOIN LATERAL (SELECT process_state FROM diagnostic_candidate_verification_events
 JOIN diagnostic_candidate_verification_executions x ON x.request_id=q.id AND x.plan_digest=p.plan_digest AND x.run_ref=$2
 JOIN tasks t ON t.id=q.task_id AND t.deleted_at IS NULL
 WHERE q.id=$1 AND x.followup_task_id=$3 FOR UPDATE OF q`, requestID, runRef, followupTaskID).
-		Scan(&originalTask, &candidateID, &originalDigest, &originalRun, &method, &planJSON, &storedDigest, &decision, &state, &explorationID, &scopeDigest)
-	if err != nil || method != "llm/v1" || decision != "approved" || state != "running" || storedDigest != planDigest ||
+		Scan(&originalTask, &candidateID, &originalDigest, &originalRun, &method, &planJSON, &storedDigest, &decision, &latest, &explorationID, &scopeDigest)
+	if err != nil || method != "llm/v1" || decision != "approved" || latest != "running" || storedDigest != planDigest ||
 		!candidateVerificationDigest.MatchString(scopeDigest) {
 		return ErrCandidateExecutionBinding
 	}
@@ -87,6 +103,10 @@ WHERE q.id=$1 AND x.followup_task_id=$3 FOR UPDATE OF q`, requestID, runRef, fol
 		return ErrCandidateExecutionBinding
 	}
 	if digest, err := candidateLLMPlanDigest(plan); err != nil || digest != planDigest {
+		return ErrCandidateExecutionBinding
+	}
+	// 대조 미성립 종료는 학습 로그인 계획(v2)에만 있다.
+	if state == "failed" && (plan.AuthPreparation == nil || plan.AuthPreparation.Kind == "") {
 		return ErrCandidateExecutionBinding
 	}
 	candidate, found, err := db.ReadDiagnosticCandidateWithFence(ctx, tx, explorationID, originalTask, candidateID)
@@ -140,7 +160,7 @@ WHERE q.id=$1 AND x.followup_task_id=$3 FOR UPDATE OF q`, requestID, runRef, fol
 	sum := sha256.Sum256(raw)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_events
 (request_id,step,process_state,reason,sources,sources_digest,rule_version,execution_ref)
-VALUES($1,7,'evidence_ready','sealed_observations_available',$2,$3,'selected/llm-v1',$4)`, requestID, raw, hex.EncodeToString(sum[:]), runRef); err != nil {
+VALUES($1,7,$5,$6,$2,$3,'selected/llm-v1',$4)`, requestID, raw, hex.EncodeToString(sum[:]), runRef, state, reason); err != nil {
 		return ErrCandidateExecutionBinding
 	}
 	return tx.Commit()

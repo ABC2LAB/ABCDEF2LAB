@@ -41,6 +41,8 @@ type productLoginLearned struct {
 	evidence         string
 	at               time.Time
 	since            time.Time
+	// generation은 같은 시각·같은 출처의 A→B→A 재학습에서도 조회와 게이트 사이의 변경을 구별한다.
+	generation uint64
 }
 
 // replayLoginMethodLearned는 login_method_learned 줄을 반영한다. 그때 계정이 있고 그때 자격 판에 묶였으며, 방법이 재현할 수
@@ -58,11 +60,22 @@ func (r *productTargetRegistry) replayLoginMethodLearned(e productAccountEvent) 
 		return errPreparation
 	}
 	since := e.At
-	if cur != nil && cur.methodSHA256 == e.MethodSHA256 && cur.targetRevision == e.TargetRevision && cur.credentialSHA256 == e.CredentialSHA256 {
+	generation := uint64(1)
+	sameMethod := cur != nil && cur.methodSHA256 == e.MethodSHA256 && cur.targetRevision == e.TargetRevision && cur.credentialSHA256 == e.CredentialSHA256
+	if cur != nil {
+		generation = cur.generation + 1
+		if generation == 0 {
+			return errPreparation
+		}
+	}
+	if sameMethod {
 		since = cur.since
+	} else {
+		// 다른 방법을 거쳐 돌아왔으면 시각이 같아도 이전 verified는 더 이상 현재 방법의 검증이 아니다.
+		delete(st.loginVerified, e.MethodSHA256)
 	}
 	st.loginLearned = &productLoginLearned{method: e.LoginMethod.Clone(), methodSHA256: e.MethodSHA256, targetRevision: e.TargetRevision,
-		credentialSHA256: e.CredentialSHA256, runRef: e.RunRef, stage: e.Stage, attemptRef: e.AttemptRef, evidence: e.Evidence, at: e.At, since: since}
+		credentialSHA256: e.CredentialSHA256, runRef: e.RunRef, stage: e.Stage, attemptRef: e.AttemptRef, evidence: e.Evidence, at: e.At, since: since, generation: generation}
 	return nil
 }
 

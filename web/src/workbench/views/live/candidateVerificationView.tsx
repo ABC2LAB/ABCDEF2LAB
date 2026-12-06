@@ -15,6 +15,7 @@ import {
   ACCESS_REVIEW_METHOD,
   ACCESS_REVIEW_VERDICT_TEXT,
   accessClassText,
+  type AuthPreparation,
   answerQuestion,
   CANCELABLE,
   cancelVerification,
@@ -72,6 +73,8 @@ const STATE_TONE: Partial<Record<ProcessState, string>> = {
   expired: "out",
 };
 const reasonText = (code: string) => REASON_TEXT[code] ?? code;
+/** 인증 미확인 끝 사유(서버 CandidateAuthContrastMissing) */
+const AUTH_CONTRAST_MISSING = "candidate_auth_contrast_missing";
 const when = (iso: string | null | undefined) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "—");
 
 function Steps({ v }: { v: Verification }) {
@@ -239,6 +242,30 @@ function AnalysisStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: 
   );
 }
 
+/**
+ * 로그인 준비 한 줄: 설정한 로그인 / 학습해 검증된 방법(준비 GET → 로그인 POST, 대상 요청 수). 값(아이디 · 비밀번호 · 세션 ·
+ * CSRF)은 계획에 없다. 학습한 방법의 로그인 요청과 인증 대조 요청은 상한(max_requests = 행동 + 준비 요청 + 대조 요청)에
+ * 들어간다(계약 selected-candidate-learned-login.md §1)
+ */
+function AuthPreparationText({ a }: { a: AuthPreparation }) {
+  const login = `${a.method} ${a.exact_path}`;
+  if (a.kind === "configured")
+    return (
+      <>
+        {"설정한 로그인 · "}
+        <span className={s["cv-mono"]}>{login}</span>
+      </>
+    );
+  return (
+    <>
+      {"학습해 검증된 방법 · "}
+      <span className={s["cv-mono"]}>{a.prep ? `${a.prep.method} ${a.prep.path} → ${login}` : login}</span>
+      {` · 로그인 요청 ${a.requests ?? 1}개(상한에 포함)`}
+      {a.contrast_requests ? ` · 인증 대조 요청 최대 ${a.contrast_requests}개(세션 없는 GET, 상한에 포함)` : null}
+    </>
+  );
+}
+
 /** 계획 승인 대기: 보낼 요청 · 로그인 준비 · 상한 · 기한, [승인하고 보내기] [거부] */
 function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: boolean; ids: [string, string] }) {
   const p = v.plan;
@@ -268,14 +295,7 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
       <Kv
         rows={[
           ...(p.auth_preparation
-            ? ([
-                [
-                  "로그인 준비",
-                  <span key="auth" className={s["cv-mono"]}>
-                    {`${p.auth_preparation.method} ${p.auth_preparation.exact_path}`}
-                  </span>,
-                ],
-              ] as [string, ReactNode][])
+            ? ([["로그인 준비", <AuthPreparationText key="auth" a={p.auth_preparation} />]] as [string, ReactNode][])
             : []),
           ["계정", p.account ? "등록된 시험 계정으로" : "로그인 없이"],
           ["상한", `요청 ${p.max_requests}개 · ${p.duration_seconds}초`],
@@ -303,6 +323,20 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
           거부
         </button>
       </div>
+    </>
+  );
+}
+
+/**
+ * 인증 미확인 끝(단계 7 failed/candidate_auth_contrast_missing): 승인한 요청은 다 보냈으나 인증 대조가 서지 않아 최종 모델을
+ * 부르지 않았다. 실패 가운데 이것만 받은 관찰 참조를 남기므로 운영자가 '시도했다는 사실'을 볼 수 있게 보인다. 판정은 없고 후보의
+ * 기존 판정이 그대로다(계약 selected-candidate-learned-login.md §6)
+ */
+function UnconfirmedEnd({ v }: { v: Verification }) {
+  return (
+    <>
+      <Kv rows={[["받은 관찰", <Sources key="src" refs={v.latest.sources} />]]} />
+      <p className={s.help}>이 관찰로는 판정하지 않았어요 — 후보의 기존 판정이 그대로예요.</p>
     </>
   );
 }
@@ -440,6 +474,8 @@ function Current({
   if (st === "analysis_ready") body = <AnalysisStep v={v} act={act} busy={busy} ids={ids} />;
   else if (st === "awaiting_approval") body = <PlanStep v={v} act={act} busy={busy} ids={ids} />;
   else if (st === "completed") body = <Result v={v} />;
+  else if (st === "failed" && v.latest.reason === AUTH_CONTRAST_MISSING && v.latest.sources.length)
+    body = <UnconfirmedEnd v={v} />;
   return (
     <div className={s["cv-cur"]}>
       <Steps v={v} />
