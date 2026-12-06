@@ -60,3 +60,18 @@ func TestOpenRouterProviderConstructorRejectsStreamAndProxy(t *testing.T) {
 		})
 	}
 }
+
+// 설정 모델은 승인 manifest의 모델과 같아야 한다. 허용 목록 안의 다른 모델이어도 거부한다.
+func TestOpenRouterProviderConstructorRejectsOtherAllowedModel(t *testing.T) {
+	policy := openRouterConstructorPolicy(t)
+	for _, model := range llmpolicy.OpenRouterModels() {
+		if model == policy.Model() {
+			continue
+		}
+		cfg := openRouterSDKConfig()
+		cfg.Model = model
+		if provider, err := cfg.NewOpenRouterProvider(policy); !errors.Is(err, ErrOpenRouterProvider) || provider != nil {
+			t.Fatal("manifest와 다른 모델 설정을 받아들임", model, err)
+		}
+	}
+}
