@@ -326,13 +326,26 @@ func TestProductE3ConfirmationDisabledResults(t *testing.T) {
 	for name, tc := range map[string]struct {
 		declare, fake bool
 		reason        e3contract.DisabledReason
+		// marker는 준비 단계가 남기는 최초 회차 표지(e3-initial-run.json) 내용이다. 비면 쓰지 않는다.
+		marker string
 	}{
-		"product-deps-with-declaration":    {true, false, e3contract.DisabledNotWired},
-		"product-deps-without-declaration": {false, false, e3contract.DisabledNotWired},
-		"fake-deps-without-declaration":    {false, true, e3contract.DisabledNoDeclaration},
+		"product-deps-with-declaration":    {true, false, e3contract.DisabledNotWired, ""},
+		"product-deps-without-declaration": {false, false, e3contract.DisabledNotWired, ""},
+		"fake-deps-without-declaration":    {false, true, e3contract.DisabledNoDeclaration, ""},
+		// 최초 회차가 선언을 동결하지 않은 것이면 선언 없음과 다른 사유다(사용자 2026-12-07).
+		"fake-deps-initial-run": {false, true, e3contract.DisabledInitialRun, `{"version":"e3-initial-run/v1","declaration_active":true}`},
+		// 표지가 깨졌거나 선언이 없었다고 적혀 있으면 지어내지 않고 선언 없음으로 둔다.
+		"fake-deps-initial-run-inactive": {false, true, e3contract.DisabledNoDeclaration, `{"version":"e3-initial-run/v1","declaration_active":false}`},
+		"fake-deps-initial-run-version":  {false, true, e3contract.DisabledNoDeclaration, `{"version":"e3-initial-run/v0","declaration_active":true}`},
+		"fake-deps-initial-run-extra":    {false, true, e3contract.DisabledNoDeclaration, `{"version":"e3-initial-run/v1","declaration_active":true,"x":1}`},
+		// 동결본이 있으면(후속 검토) 표지는 사유를 바꾸지 않는다. 연결이 없으니 not_wired가 그대로 나온다.
+		"product-deps-declaration-and-marker": {true, false, e3contract.DisabledNotWired, `{"version":"e3-initial-run/v1","declaration_active":true}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newE3HookFixture(t, tc.declare, nil)
+			if tc.marker != "" && os.WriteFile(filepath.Join(f.runs, liveJob, productE3InitialRunFile), []byte(tc.marker), 0600) != nil {
+				t.Fatal("표지 쓰기")
+			}
 			var fake *e3fake.Transport
 			if tc.fake {
 				fake = e3HookFake()

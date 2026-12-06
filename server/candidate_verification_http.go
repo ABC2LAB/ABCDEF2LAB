@@ -763,6 +763,22 @@ func scanCandidateVerificationAttempt(scanner candidateVerificationScanner, extr
 	return row, step, binding, nil
 }
 
+// candidateLLMUnconfirmedEnd는 학습 로그인 실행이 승인한 관찰을 다 받고도 인증 대조가 서지 않아 닫힌 단계(7)다. 실패 단계 가운데
+// 이것만 받은 관찰 참조(sources)를 가진다(docs/contracts/selected-candidate-learned-login.md §6).
+func candidateLLMUnconfirmedEnd(step int, state, reason string) bool {
+	return step == 7 && state == "failed" && reason == CandidateAuthContrastMissing
+}
+
+func candidateLLMExecutionFailureReason(reason string) bool {
+	switch reason {
+	case "candidate_execution_unavailable", "candidate_auth_preparation_changed", "candidate_auth_failed", CandidateAuthEndpointRejected, "candidate_auth_result_unknown", "candidate_auth_not_sent",
+		"candidate_login_in_progress", "candidate_login_unresolved", CandidateFirstReadDenied, CandidateFirstReadLoginPage, CandidateFirstReadLoginRedirect,
+		CandidateFirstReadUnconfirmed:
+		return true
+	}
+	return false
+}
+
 func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step int, binding candidateVerificationBinding, candidate db.DiagnosticCandidate, automatic report.CandidateAssessment) error {
 	if row.ID == "" || row.CandidateID != strconv.FormatInt(candidate.ID, 10) || !candidateVerificationKey.MatchString(row.RequestKey) || row.RequestedAt.IsZero() || row.Latest.At.IsZero() || row.Latest.At.Before(row.RequestedAt) ||
 		row.OriginalDigest != candidate.EvidenceDigest || row.OriginalVersion != candidate.EvidenceVersion || row.OriginalRunRef != candidate.RunRef || !candidateVerificationDigest.MatchString(row.Latest.SourcesDigest) || len(row.Latest.Sources) > 16<<10 {
@@ -782,14 +798,16 @@ func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step
 			(step < 6 && row.Latest.ExecutionRef != "") ||
 			(step == 5 && row.Latest.State == "approved") != (row.Latest.ApprovalRef != "") ||
 			(step != 5 && row.Latest.ApprovalRef != "") ||
-			(row.Latest.State != "evidence_ready" && row.Latest.State != "completed" && string(row.Latest.Sources) != "[]") {
+			(row.Latest.State != "evidence_ready" && row.Latest.State != "completed" && !candidateLLMUnconfirmedEnd(step, row.Latest.State, row.Latest.Reason) &&
+				string(row.Latest.Sources) != "[]") {
 			return db.ErrDiagnosticCandidate
 		}
 		if step >= 6 {
 			if !binding.Decision.Valid || binding.Decision.String != "approved" || binding.DecisionDigest.String != row.PlanDigest ||
 				binding.FollowupTask.Valid != binding.RunRef.Valid ||
 				(binding.FollowupTask.Valid && (binding.FollowupTask.Int64 == candidate.TaskID || binding.RunRef.String != row.Latest.ExecutionRef)) ||
-				(!binding.FollowupTask.Valid && (row.Latest.ExecutionRef != "" || row.Latest.State == "running" || row.Latest.State == "evidence_ready" || step >= 8)) {
+				(!binding.FollowupTask.Valid && (row.Latest.ExecutionRef != "" || row.Latest.State == "running" || row.Latest.State == "evidence_ready" || step >= 8 ||
+					candidateLLMUnconfirmedEnd(step, row.Latest.State, row.Latest.Reason))) {
 				return db.ErrDiagnosticCandidate
 			}
 		} else if row.Latest.State == "approved" || row.Latest.State == "rejected" {
@@ -909,11 +927,12 @@ func candidateLLMStepReasonRejected(step int, state, reason string) bool {
 			state == "failed" && (reason == "final_model_unavailable" || reason == "final_model_interrupted") ||
 			state == "completed" && reason == "stored_model_evidence_checked")) ||
 		(step == 6 && !(state == "running" && reason == "execution_started" ||
-			state == "failed" && (reason == "candidate_execution_unavailable" || reason == CandidateAccountVerificationUnavailable) ||
+			state == "failed" && (candidateLLMExecutionFailureReason(reason) || reason == CandidateAccountVerificationUnavailable) ||
 			state == "cancelled" && reason == "candidate_execution_cancelled" ||
 			state == "expired" && reason == "candidate_execution_timeout")) ||
 		(step == 7 && !(state == "evidence_ready" && reason == "sealed_observations_available" ||
-			state == "failed" && reason == "candidate_execution_unavailable" ||
+			candidateLLMUnconfirmedEnd(step, state, reason) ||
+			state == "failed" && candidateLLMExecutionFailureReason(reason) ||
 			state == "cancelled" && reason == "candidate_execution_cancelled" ||
 			state == "expired" && reason == "candidate_execution_timeout")) ||
 		(step == 8 && !(state == "assessing" && reason == "final_model_started" ||

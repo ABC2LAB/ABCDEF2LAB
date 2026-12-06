@@ -112,7 +112,7 @@ func (e *Execution) SendE3FunctionRead(ctx context.Context, in E3FunctionReadInp
 			queryValues = append(queryValues, v...)
 		}
 	}
-	call, err := e.beginCall(ctx, 0, ProgramE3FunctionRead, "", false)
+	call, err := e.beginCall(ctx, 0, ProgramE3FunctionRead, "", false, false)
 	if err != nil {
 		return Event{}, err
 	}

@@ -10,7 +10,10 @@
 - **최초 진단**(일반 제품 회차): 탐색·로그인·Planner·Worker의 실제 진단 요청과 계정별 권한 비교를 기존 승인·E② 통제 그대로 한다. 발견은 취약 의심
   후보로 저장한다. **최초 회차는 E③ 확정 단계를 돌리지 않는다**: 회차 발급 때 정책 선언을 동결하지 않고 E③ 목적 규칙·E③ 몫(요청·시간)을 예약하지
   않으며, 시작 때 E③ 리셋 게이트도 보지 않는다(E③ 쓰기가 없으므로). 확정 단계 훅은 선언이 동결되지 않은 회차와 같이 요청 0으로 꺼진다
-  (`disabled`, 기존 사유 그대로). 최초 회차 마감·감사 봉인·drain·결과 저장은 그대로다.
+  (`disabled`). 사유는 실행 발급 때 대상에 유효한 선언이 있었으면 `initial_run_no_e3`(최초 회차라 동결하지 않음), 없었으면
+  `declaration_missing`이다(2026-12-07 사용자). 이를 위해 발급은 선언 내용 없이 표지 `e3-initial-run.json`(`{"version":"e3-initial-run/v1",
+  "declaration_active":true}`)만 회차 디렉터리에 남기고, 확정 단계는 동결본이 없을 때만 이 표지를 본다(표지가 없거나 모양이 틀리면
+  `declaration_missing`). 최초 회차 마감·감사 봉인·drain·결과 저장은 그대로다.
 - **후속 검토**(이 계약): 최초 회차가 정상 완료된 뒤 운영자가 후보 하나를 고르면(`POST …/verifications` `method: "e3/v1"`) 그 후보만 새 실행
   (새 task/run, 새 E② 권한·예산·감사)으로 E③ 수평 확정을 돈다. 고르지 않은 후보는 어떤 진입점(API·복구·감독자)으로도 후속 송신이 없다.
 - 평가 전용 경로(등록 GET `transmit`·`evidencebind`)와 과거 저장 판정은 바꾸지 않는다.
@@ -46,7 +49,7 @@
   insufficient(`e3_recheck_unverified`)다(§6, #1103 리뷰 2026-12-05).
   끝났지만 고른 후보가 선언 종류 하나와 이어지지 않았으면 insufficient(`e3_candidate_unlinked`)다. 실행을 연 뒤 실패는 step 3
   failed·cancelled·expired(`execution_failed`), 재시작 복구는 failed(`execution_interrupted`), 실행을 열기 전 실패는 step 2 failed(사유:
-  `execution_failed` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
+  `execution_failed`, `approval_mode_unsupported` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
   task, `model_tag` = `program-e3`)에 있고 `candidate_refs`가 원본 후보(`candidate-<id>`)를 가리킨다.
 - 실행 결속 표 `diagnostic_candidate_access_review_executions`(요청당 하나: 후속 task·run_ref·scope digest·선언 digest·정책 digest). 계획·결정이
   없는 방법이라 기존 실행 표와 따로 둔다. 실행 역할만 INSERT, 관리 API는 SELECT. 트리거가 e3/v1·step 1·원본과 다른 아직 시작 전 task를 강제한다.
@@ -69,10 +72,15 @@
 
 ## 4. 후속 실행
 
-- 준비 서비스가 step 1 요청 하나를 받아 조건(§2)을 다시 보고, 설치 예산을 선택 요청 하나 몫으로 예약한 뒤(기존 선택 검증과 같은 예약·환불 없음)
+- 준비 서비스가 step 1 요청 하나를 받아 조건(§2)과 원본 승인 방식을 다시 본다. 지원되는 승인 방식이면 설치 예산을 선택 요청 하나 몫으로
+  예약한 뒤(기존 선택 검증과 같은 예약·환불 없음)
   새 task(`PrepareFirstDiagnosisTask`)와 새 회차(`job e3-review-<request>-<digest16>`)를 발급한다: 원본과 같은 대상 승인 범위의 일반 규칙 +
   지금 선언을 동결한 E③ 목적 규칙 + E③ 몫 + 결속 계정(지금 자격·역할) + 세대·인스턴스 참조. 대상 리셋 게이트(E③ 쓰기 기록)를 이 실행 시작 때 본다.
-- 원본 회차가 워크플로 모드(AI 자동·사용자 승인, 제품 기본)면 후속 실행 정책은 워크플로 칸을 뗀다(탐색·범위 확인 없음 — 다른 후속 경로와 같다).
+- 사용자 승인 모드(요청별 선택 승인, `workbench_selective_v1`) 원본 회차는 후속 검토를 지원하지 않는다. 그 승인 방식은 워크플로의 요청 경계가
+  있어야 E② 실행이 서는데 후속 검토는 워크플로를 떼기 때문이다. 승인 방식을 사전 승인으로 바꿔 운영자의 요청별 승인을 건너뛰지 않고, 예산을
+  잡기 전에 step 2 `failed/approval_mode_unsupported`로 닫는다(송신 0, `accessReviewApprovalRefusal`). 사전 승인 범위(`preauthorized_scope`)가
+  아닌 다른 승인 방식도 같다. 이 처리 전에는 사용자 승인 원본의 후속 검토가 `execution_failed`로 끝났다(#1089 리뷰, 2026-12-05).
+- 원본 회차가 AI 자동 워크플로 모드(제품 기본)면 후속 실행 정책은 워크플로 칸을 뗀다(탐색·범위 확인 없음 — 다른 후속 경로와 같다).
   운영자 제외 경로는 워크플로 칸 안에만 있으므로 실행 정책 최상위 `excluded_paths`로 이어받아 E②가 송신마다 같은 규칙으로 거부하고(지문에 들어감,
   워크플로 칸과 함께 쓰지 않음), 발급 검사(`checkAccessReviewAuthority`)가 발급된 정책의 제외 경로가 원본과 같은지 다시 본다. 이 처리 전에는
   워크플로 원본 회차의 후속 검토가 시작 전에 모두 `execution_failed`였다(작업 16 종단, 2026-12-02). 이행점검 후속도 같은 이어받기를 쓴다
@@ -85,7 +93,7 @@
   저장된 배운 방법으로 다시 로그인한다(기존 확정 단계 학습 로그인 재사용 — 모델 로그인 계약 §6-1). 배운 방법이 없거나 실패하면 그 계정은
   `test_accounts_unavailable`로 꺼진다(새 로그인 방법을 지어내지 않음).
 - `Input.Candidates`에는 고른 후보 하나만 넣는다. 판정은 기존 오라클·E² 감사 근거 그대로, 판정 행은 후속 task로 저장되고 `candidate_refs`가
-  원본 후보를 가리킨다. 사용자 승인 모드면 E③ 생성 요청의 요청별 승인이 그대로 필요하다.
+  원본 후보를 가리킨다.
 - 결과 불명 요청은 다시 보내지 않는다. 재시작 때 step 2 `running`은 `failed/execution_interrupted`로 닫고 다시 보내지 않는다. step 1 요청은
   복구가 조건을 다시 보고서만 시작한다(선택되지 않은 후보는 행이 없어 시작될 수 없다).
 - 표식 생성은 상태 변경이다: 대상 등록의 쓰기 동의·리셋 가능 표시가 있고 선언이 생성 경로를 정한 소유·폐기 가능 환경에서만 돈다(기존 E③ 조건 1).
