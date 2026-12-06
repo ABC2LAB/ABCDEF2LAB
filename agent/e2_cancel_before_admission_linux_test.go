@@ -129,3 +129,89 @@ func TestE2HTTPWorkerCancelledBeforeAdmissionEndsCancelled(t *testing.T) {
 		})
 	}
 }
+
+// 하네스는 도구 문맥이 끊기면 도는 도구를 기다리지 않고 돌아온다(norma harness/streaming.go finish). 끊긴 뒤 실행기 마감
+// 유예만큼 늦게 돌아온 명령의 결과 불명이 Worker 결과·진단 로그에 실려야 한다. 고치기 전에는 Worker가 취소로 끝나고
+// 도구 결과 사건이 Worker 끝 뒤에 남거나 빠졌다(TestE2HTTPWorkerCancelledBeforeAdmissionEndsCancelled 간헐 실패의 원인).
+func TestE2HTTPWorkerWaitsForInterruptedTool(t *testing.T) {
+	const drain = 300 * time.Millisecond
+	execution, _, binding := e2WorkerFixture(t)
+	l, err := diagnosticlog.Create(t.TempDir(), "run", binding.TaskID, binding.RunRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := WithRunInfo(diagnosticlog.With(t.Context(), l), RunInfo{TaskID: binding.TaskID, IntentID: binding.IntentID})
+	ctx, cancel := context.WithCancel(base)
+	defer cancel()
+	provider := &e2WorkerProvider{forever: true}
+	worker := NewWorker(provider, "synthetic", t.TempDir(), nil, 10000, 4)
+	state := &e2HTTPToolState{}
+	tool := e2WorkerBashTool(t, execution, func(callCtx context.Context, _ string) (e2runner.Result, error) {
+		cancel()
+		<-callCtx.Done()
+		time.Sleep(drain) // 실행기가 끊긴 명령을 마감하는 동안
+		return e2runner.Result{Trusted: e2runner.TrustedResult{Version: e2proxy.Version, Execution: execution.SnapshotForIntent(binding.IntentID), Final: true, ProcessDrained: true, ProxyDrained: true, Classification: "result_unknown", Call: e2proxy.CallResult{IntentID: binding.IntentID, CallRef: "synthetic-late-unknown", Final: true, AuditComplete: true, Counts: e2proxy.Counts{ForwardAttempted: 1, Unknown: 1}}}}, e2runner.ErrUnavailable
+	}, time.Second, state)
+	toolCtx, tools := withDiagnosticTools(ctx, []actool.CoreTool{tool}, "worker")
+	opts := agentcore.Options{Provider: provider, Tools: tools, DisableBackgroundTasks: true, PermissionMode: permission.ModeBypass, MaxTurns: 4, MaxDuration: 5 * time.Second, NonStreaming: true}
+	terminal, _, outcome := worker.runE2HTTPSession(toolCtx, "worker", &db.Node{ID: binding.IntentID, Kind: db.KindIntent}, func(db.Activity) {}, opts, "assigned intent", execution, state, nil)
+	observeDiagnosticWorkerFinished(toolCtx, binding, terminal, outcome, time.Second)
+	if !errors.Is(outcome, ErrE2HTTPUnknown) {
+		t.Fatalf("Worker 결과 %v, 기대 결과 불명", outcome)
+	}
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(l.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var e diagnosticlog.Event
+		if json.Unmarshal([]byte(line), &e) != nil {
+			t.Fatal("invalid JSONL")
+		}
+		switch e.Event {
+		case "tool_result_observed":
+			order = append(order, e.Event+"/"+e.Status)
+		case "worker_finished":
+			order = append(order, e.Event+"/"+e.ReasonCode)
+		}
+	}
+	if strings.Join(order, ",") != "tool_result_observed/unknown,worker_finished/e2_http_execution_result_unknown" {
+		t.Fatalf("진단 로그 순서 %v", order)
+	}
+}
+
+// 세션이 끝난 뒤에는 새 도구를 실행하지 않고, 상한 안에 돌아오지 않는 도구는 마감 미완료로 본다.
+func TestE2HTTPToolSettle(t *testing.T) {
+	state := &e2HTTPToolState{}
+	if !state.beginTool() {
+		t.Fatal("세션 중 도구 거부")
+	}
+	if state.settleTools(10 * time.Millisecond) {
+		t.Fatal("도는 도구가 있는데 기다림이 끝남")
+	}
+	state.mu.Lock()
+	incomplete, halted := state.incomplete, state.halted
+	state.mu.Unlock()
+	if !incomplete || !halted {
+		t.Fatalf("상한에 닿은 뒤 마감 미완료 %v·멈춤 %v", incomplete, halted)
+	}
+	if state.beginTool() {
+		t.Fatal("세션 끝난 뒤 새 도구를 실행함")
+	}
+	state.endTool()
+	done := &e2HTTPToolState{}
+	done.beginTool()
+	go func() { time.Sleep(20 * time.Millisecond); done.endTool() }()
+	if !done.settleTools(time.Second) {
+		t.Fatal("돌아온 도구를 기다리지 못함")
+	}
+	done.mu.Lock()
+	defer done.mu.Unlock()
+	if done.incomplete || done.halted {
+		t.Fatal("제때 돌아온 도구를 마감 미완료로 봄")
+	}
+}

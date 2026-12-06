@@ -79,12 +79,16 @@ type Event struct {
 	ProviderName         string    `json:"provider_name,omitempty"`
 	ProviderError        string    `json:"provider_error,omitempty"`
 	InputTokens          int64     `json:"input_tokens,omitempty"`
-	OutputTokens         int64     `json:"output_tokens,omitempty"`
-	ReservedTokens       int64     `json:"reserved_tokens,omitempty"`
-	ReservedCostUSD      float64   `json:"reserved_cost_usd,omitempty"`
-	ReportedCostUSD      float64   `json:"reported_cost_usd,omitempty"`
-	CostUncertain        bool      `json:"cost_uncertain,omitempty"`
-	Complete             *bool     `json:"complete,omitempty"`
+	// CacheReadInputTokens는 InputTokens 가운데 제공자가 캐시에서 읽었다고 보고한 입력이고, UncachedInputTokens는 나머지다
+	// (InputTokens = 둘의 합). 회차 입력 토큰 상한은 캐시 아닌 입력만 센다(2026-12-04). 둘 다 0이면 칸을 싣지 않는다.
+	CacheReadInputTokens int64   `json:"cache_read_input_tokens,omitempty"`
+	UncachedInputTokens  int64   `json:"uncached_input_tokens,omitempty"`
+	OutputTokens         int64   `json:"output_tokens,omitempty"`
+	ReservedTokens       int64   `json:"reserved_tokens,omitempty"`
+	ReservedCostUSD      float64 `json:"reserved_cost_usd,omitempty"`
+	ReportedCostUSD      float64 `json:"reported_cost_usd,omitempty"`
+	CostUncertain        bool    `json:"cost_uncertain,omitempty"`
+	Complete             *bool   `json:"complete,omitempty"`
 	// ProtectedKind는 모델 입력 보내기 전 검사가 걸었거나 시작 전에 거부한 보호 값의 종류다(값 · 값 일부 · 해시는 남기지 않는다).
 	ProtectedKind string `json:"protected_kind,omitempty"`
 	// RequestSplit은 회차 대상 요청 수를 탐색·진단·확정이 나눈 상한과 쓴 수다(cli run_summary).
@@ -96,6 +100,44 @@ type Event struct {
 	ResponseCheck string `json:"response_check,omitempty"`
 	// FinishReason은 제공자가 돌려준 finish_reason을 고정 어휘로 줄인 값이다(없으면 none, 어휘 밖이면 other).
 	FinishReason string `json:"finish_reason,omitempty"`
+	// GoalClass는 프로그램이 닫은 목표의 유형이다(server goal_closed: idor·access_control·other).
+	GoalClass string `json:"goal_class,omitempty"`
+	// Goals는 회차 목표의 결론별 수다(supervisor run_summary). 목표를 못 읽었으면 싣지 않는다.
+	Goals *GoalSummary `json:"goals,omitempty"`
+}
+
+// GoalSummary는 회차 목표를 결론별로 센 것이다. 달성(met)은 계획자(모델) 판단이고, 미결(unresolved)은 프로그램이 이룰 수
+// 없다고 닫은 목표(abandoned)다. 미결은 '취약점 없음'이 아니다. UnresolvedGoals는 미결 목표마다 유형과 사유다.
+type GoalSummary struct {
+	Total           int              `json:"total"`
+	Met             int              `json:"met"`
+	Unresolved      int              `json:"unresolved"`
+	Open            int              `json:"open"`
+	UnresolvedGoals []UnresolvedGoal `json:"unresolved_goals,omitempty"`
+}
+
+// UnresolvedGoal은 미결 목표 하나의 유형(idor·access_control·other)과 사유(사유 어휘, 모르면 unknown)다.
+type UnresolvedGoal struct {
+	Class  string `json:"class"`
+	Reason string `json:"reason"`
+}
+
+// MaxGoalSummaryGoals는 목표 요약에 싣는 미결 목표 수 상한이다(넘는 목표는 unresolved로만 센다).
+const MaxGoalSummaryGoals = 16
+
+func validGoalSummary(g *GoalSummary) bool {
+	if g == nil {
+		return true
+	}
+	if g.Met < 0 || g.Unresolved < 0 || g.Open < 0 || g.Total != g.Met+g.Unresolved+g.Open || len(g.UnresolvedGoals) > g.Unresolved || len(g.UnresolvedGoals) > MaxGoalSummaryGoals {
+		return false
+	}
+	for _, u := range g.UnresolvedGoals {
+		if !allowed(goalClasses, u.Class, false) || !allowed(reasons, u.Reason, false) {
+			return false
+		}
+	}
+	return true
 }
 
 // ResponseShape는 받았지만 버린 모델 응답의 모양이다. 글·추론은 있는지만, 도구 호출은 이름(요청에 등록된 이름만, 아니면
@@ -350,7 +392,8 @@ func (l *Logger) Close() error {
 	return l.err
 }
 func valid(e Event) bool {
-	return allowed(responseChecks, e.ResponseCheck, true) && allowed(finishReasons, e.FinishReason, true) && allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape)
+	return allowed(responseChecks, e.ResponseCheck, true) && allowed(finishReasons, e.FinishReason, true) && allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.CacheReadInputTokens >= 0 && e.UncachedInputTokens >= 0 &&
+		(e.CacheReadInputTokens == 0 && e.UncachedInputTokens == 0 || e.CacheReadInputTokens+e.UncachedInputTokens == e.InputTokens) && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape) && allowed(goalClasses, e.GoalClass, true) && validGoalSummary(e.Goals)
 }
 func validAccountLabel(label string) bool                    { return label == "" || accountLabel.MatchString(label) }
 func finite(n float64) bool                                  { return n >= 0 && !math.IsNaN(n) && !math.IsInf(n, 0) }

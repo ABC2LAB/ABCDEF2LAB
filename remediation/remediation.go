@@ -46,7 +46,33 @@ type Input struct {
 	Status          string       `json:"status"` // verified outcome, not triage status
 	EvidenceCount   int          `json:"evidence_count"`
 	Technologies    []Technology `json:"technologies"`
+	// ObservedPaths는 실행 관측 행(EvidenceRef)마다 E②가 보호 검사를 통과시켜 남긴 실제 요청 경로 원문이다. 화면·보고서
+	// 표시 전용이라 JSON에서 빼서 입력 해시·저장본·모델 입력·재현 단계 결속에 들어가지 않게 한다. 맥락의 Endpoint는
+	// 같은 기능 묶음용 일반화 값 그대로 둔다(그 값으로 묶는 검증·결속이 바뀌지 않게).
+	ObservedPaths map[string]ObservedDisplay `json:"-"`
+	// ObservedTargets는 실행 관측 행마다 E②가 보호 검사를 통과시켜 남긴 실제 요청 대상 원문(경로·질의)과 보낸 여부다. AI 수정
+	// 작업용 프롬프트가 실제 수정 위치를 찾는 근거로 싣는다(맥락의 Endpoint는 묶음용 일반화 값). 저장본·입력 해시에 들어간다.
+	// 이 칸이 생기기 전에 만든 조치 자료는 비어 있고, 낡음 판정은 그 자료를 이 칸 없이 본다(db 낡음 판정 참고).
+	ObservedTargets []ObservedTarget `json:"observed_targets,omitempty"`
+	// ObservedTargetsTruncated는 총량 또는 저장 기록 상한 때문에 뒤 원문을 뺐다는 뜻이다.
+	ObservedTargetsTruncated bool `json:"observed_targets_truncated,omitempty"`
 }
+
+// ObservedTarget은 실행 관측 행 하나의 실제 요청 대상 원문이다(EvidenceRef로 맥락 관측 행과 이어진다).
+type ObservedTarget struct {
+	EvidenceRef string `json:"evidence_ref"`
+	Method      string `json:"method,omitempty"`
+	Target      string `json:"target"`
+	Sent        bool   `json:"sent"`
+}
+
+// MaxObservedTargetBytes는 원문 하나의 상한이다(E② 요청 대상 원문 상한 e2proxy.MaxRequestTargetBytes와 같다).
+// MaxObservedTargetsBytes는 한 조치 자료에 싣는 원문 총량 상한이다. 저장 기록은 JSON 크기를 다시 재서 256KiB에 맞춘다.
+const (
+	MaxObservedTargetBytes  = 2048
+	MaxObservedTargetsBytes = 16 << 10
+)
+
 type Bundle struct {
 	Context              Context      `json:"context"`
 	VulnClass            string       `json:"vuln_class"`
@@ -133,6 +159,7 @@ func normalize(in Input) (Input, error) {
 	sort.Slice(in.Technologies, func(i, j int) bool {
 		return technologyKey(in.Technologies[i]) < technologyKey(in.Technologies[j])
 	})
+	in.ObservedTargets, in.ObservedTargetsTruncated = normalizeObservedTargets(in.Context, in.ObservedTargets, in.ObservedTargetsTruncated)
 	return in, nil
 }
 func technologyKey(t Technology) string {

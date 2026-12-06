@@ -170,6 +170,31 @@ type ProductSkippedType struct {
 
 목록 응답의 `policy_source_unavailable`(값은 보이고 "당시 원본 미확인")은 지도에서는 503이다 — 축 자체를 동결본으로 확인할 수 없기 때문이다.
 
+### 2.5 후속 검토 지도 `GET /api/tasks/{task_id}/product-access-map/followups` (작업 16, 이동찬 — 리뷰 이경준·최민준)
+
+최초 회차는 E③를 돌리지 않는다(selected-access-review §1). 그래서 수평 판정은 사용자가 고른 후속 검토 회차(별도 task·별도 job
+`e3-review-<요청>-<digest 16자>`)에만 있고, 원래 작업 지도는 대개 `product_access_map_no_declaration`(409)이다. 작업 16 종단에서 원래
+작업 지도가 후속 확정을 보이지 못하고 후속 작업 지도는 403이었다(후속 task는 기본 준비 서비스 작업 목록에 없음). 그 길을 연다.
+
+- **순서**: 인증 → 원래 작업 `AuthorizeTask`(§2.1과 같음, 실패는 같은 403) → 후보마다 현재 판정 근거 시도(selected-access-review §6
+  결정 시도, DB 함수 `diagnostic_candidate_access_review_decisive`)가 **객체 수준(`bola`)** 실행 결속이면 그 하나(후보 ID 오름차순, 최대 16,
+  넘으면 `truncated=true`) → 그 후속 task·후속 job으로 §2.1과 같은 지도 투영(`readProductAccessMap`). 결정 시도가 없는 후보와 기능
+  수준(`bfla`) 비교는 싣지 않는다.
+- **준비 서비스 `policy_source`**: 기본 작업 목록에 없는 job이 후속 검토 모양이면 실행 결속(`request_id`·`run_ref = run-<job>`, `e3/v1`)으로
+  원래 task를 찾고, 요청자가 그 원래 task를 `AuthorizeTask`로 통과할 때만 그 회차 동결본을 읽는다. 결속이 없거나 승인이 없으면 `not_found`다.
+  관리 API가 원래 작업 승인을 먼저 봤어도 준비 서비스가 다시 본다.
+- **응답**: `{"format":"jindo.workbench-product-access-map-followups/v1","task_id":"<원래>","followups":[{"candidate_ref":"candidate-N",
+  "followup_task_id":"<후속>","requested_at":"<RFC3339>","map":<§2.2 응답, task_id=후속>|null,"error":"<§2.4 코드>"|null}],"truncated":false}`.
+  `map`과 `error`는 정확히 하나만 있다. 후속 회차 하나의 실패(동결본 없음·IPC 실패·진위 실패)는 그 항목의 `error`로만 남고 다른 회차를 막지 않는다.
+  목록 자체를 읽지 못하면 전체가 §2.4 코드다.
+- **화면**: 원래 작업 지도 구획 아래에 후보마다 '후속 검토 지도 · 후보 #N · 후속 작업 #M · <요청 시각> 요청' 소제목과 같은
+  격자·그래프(같은 보기 전환)를 둔다. 후속 회차가 없으면 아무것도 덧붙이지 않는다. 파서는 회차 지도를 §2.2 파서 그대로(후속 작업 ID로) 본다.
+- 보고서의 현재 판정과 지도는 같은 결정 시도를 고른다(팀 결정 2026-12-02). 새 선택이 대기·실행 중이거나 대상을 다시 보지 못하고
+  끝나면(`e3_not_run`·`e3_recheck_session_expired`·`e3_recheck_unverified` 포함) 지난 결정 시도의 지도가 그대로 남고, 대상을 다시 본
+  시도가 끝나면 그 회차 지도로 바뀐다. "다시 봤다"는 B 쪽 비교 조회(교차 조회·일반 회원 기능 조회)가 관찰된 것이다. A 생성·조회나 관리자
+  조회만 관찰되고 B 비교가 안 나간 시도, B 거부 뒤 신원 재확인이 실패한 시도는 지도를 바꾸지 않는다(selected-access-review §6, #1103 리뷰
+  2026-12-05).
+
 ## 3. 화면 (이경준)
 
 - 지도 화면(`UrlAccessMapLive`)과 보고서 탭 지도: 평가 지도가 409일 때 지금의 안내 + `ProductVerdictMap` 표 대신 제품 지도 격자를 그린다. 평가 지도가 200이면 평가 격자를 그대로 두고 제품 격자는 따로 둔다(두 출처를 한 격자에 섞지 않는다).

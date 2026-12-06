@@ -225,7 +225,7 @@ _UTC_STAMP = re.compile(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{
 
 
 def checked_task_state(row: object) -> dict:
-    """제품 DB 작업 행 검사(db/schema.sql의 상태 어휘). 목표 수·달성 수는 목표 상태별 수에서 센다."""
+    """제품 DB 작업 행 검사(db/schema.sql의 상태 어휘). 목표 수·달성 수·미결 수는 목표 상태별 수에서 센다."""
     fields = {"task_id", "status", "exploration_id", "completed_at", "goal_states", "intent_states"}
     if not isinstance(row, dict) or set(row) != fields:
         raise ValueError("product_task_invalid")
@@ -237,7 +237,10 @@ def checked_task_state(row: object) -> dict:
             or not all(state in _INTENT_STATES and type(n) is int and n > 0 for state, n in intents.items())):
         raise ValueError("product_task_invalid")
     return {"status": row["status"], "completed_at": row["completed_at"], "exploration_id": row["exploration_id"],
-            "goals_total": sum(goals.values()), "goals_met": goals.get("met", 0), "goal_states": dict(sorted(goals.items())),
+            "goals_total": sum(goals.values()), "goals_met": goals.get("met", 0),
+            # 미결 = 프로그램이 이룰 수 없다고 닫은 목표(abandoned, 제품 진단 계약 model-login-attempts.md §5-1). 시험 안 함이지
+            # '취약점 없음'이 아니다.
+            "goals_unresolved": goals.get("abandoned", 0), "goal_states": dict(sorted(goals.items())),
             "intent_states": dict(sorted(intents.items()))}
 
 

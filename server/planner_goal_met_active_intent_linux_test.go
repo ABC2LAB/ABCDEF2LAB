@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"sync"
 	"testing"
@@ -106,5 +107,56 @@ func TestPlannerGoalMetWaitsForActiveIntentsOwnedPostgres(t *testing.T) {
 	waitFor("의도가 끝난 뒤 done", func() bool { return task.lifecycleSnapshot().Status == "done" })
 	if provider.count() != calls {
 		t.Fatalf("목표가 다 met인데 Planner를 다시 부름: %d → %d", calls, provider.count())
+	}
+}
+
+// 프로그램이 목표를 미결(abandoned)로 닫아 열린 목표가 없어지면 목표 없음 분기가 작업을 끝낸다. 그 활동 요약은 '모든 목표
+// 달성'이 아니라 달성·판단 불가 수다(#1139 재상 봇 P2, 절대 규칙 5).
+func TestGoallessDoneWithUnresolvedGoalOwnedPostgres(t *testing.T) {
+	manager, task, intent := firstDiagnosisActualTask(t)
+	goal, err := task.Store.AddGoal(map[string]any{"text": "Test IDOR.", "vulnclass": agent.GoalClassIDOR}, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := task.Store.AbandonOpenGoal(goal, unresolvedReasonTestAccounts); err != nil || !won {
+		t.Fatalf("목표 미결 닫기 %v %v", won, err)
+	}
+	if err := task.Store.SetNodeState(intent.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	provider := &goalProofProvider{}
+	planner := agent.NewPlanner(provider, "owned-fixture", firstDiagnosisPrivateTemp(t), nil, 8192, 4)
+	planner.SetNonStreaming(func() bool { return true })
+	engine := NewEngine(manager)
+	engine.debounce = time.Millisecond
+	engine.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return planner, &agent.Worker{} })
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); engine.plannerLoop(ctx, task) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("planner loop did not stop")
+		}
+	})
+	task.Notify()
+	for task.lifecycleSnapshot().Status != "done" {
+		if ctx.Err() != nil {
+			t.Fatal("미결 목표만 남은 작업이 done으로 끝나지 않음")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var summary string
+	if err := manager.pg.QueryRowContext(t.Context(), "SELECT summary FROM activity WHERE exploration_id=$1 AND worker='system' AND kind='text' ORDER BY id DESC LIMIT 1", task.ExpID).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary != fmt.Sprintf(goallessTaskSettledSummaryFmt, 0, 1) {
+		t.Fatalf("목표 없음 끝 요약 %q", summary)
+	}
+	if provider.count() != 0 {
+		t.Fatalf("열린 목표가 없는데 Planner를 부름: %d", provider.count())
 	}
 }

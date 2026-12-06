@@ -34,6 +34,9 @@ func TestIDORCrossAccountRequests(t *testing.T) {
 		f(&o)
 		return o
 	}
+	status := func(o e2proxy.HTTPObservation, code int) e2proxy.HTTPObservation {
+		return with(o, func(o *e2proxy.HTTPObservation) { o.StatusCode = code })
+	}
 	for _, tc := range []struct {
 		name string
 		obs  [][]e2proxy.HTTPObservation
@@ -41,7 +44,18 @@ func TestIDORCrossAccountRequests(t *testing.T) {
 	}{
 		{"VAmPI shape: B on A's book, A too, across calls", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a")}, {goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, true},
 		{"A requests after B", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-b", "acct-a"), goalEvidenceObs("GET", book, "acct-a")}}, true},
-		{"denied response still counts as a request", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), with(goalEvidenceObs("GET", book, "acct-b", "acct-a"), func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden })}}, true},
+		// 두 응답 모두 2xx만 짝이다(사용자 2026-12-04).
+		{"crAPI shape: 405 and 405", [][]e2proxy.HTTPObservation{{status(goalEvidenceObs("POST", book, "acct-a"), 405), status(goalEvidenceObs("POST", book, "acct-b", "acct-a"), 405)}}, false},
+		{"A 2xx, B 403", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-a"), status(goalEvidenceObs("GET", book, "acct-b", "acct-a"), http.StatusForbidden)}}, false},
+		{"A 404, B 2xx", [][]e2proxy.HTTPObservation{{status(goalEvidenceObs("GET", book, "acct-a"), http.StatusNotFound), goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},
+		{"both redirected", [][]e2proxy.HTTPObservation{{status(goalEvidenceObs("GET", book, "acct-a"), http.StatusFound), status(goalEvidenceObs("GET", book, "acct-b", "acct-a"), http.StatusFound)}}, false},
+		{"both 204", [][]e2proxy.HTTPObservation{{status(goalEvidenceObs("GET", book, "acct-a"), http.StatusNoContent), status(goalEvidenceObs("GET", book, "acct-b", "acct-a"), http.StatusNoContent)}}, true},
+		// 회차 안 어디에든 200·200 짝이 있으면 닫힌다(목표·의도별로 묶지 않음). 다른 URL의 405 짝이 같이 있어도 같다.
+		{"run has a 200 pair besides a 405 pair", [][]e2proxy.HTTPObservation{
+			{status(goalEvidenceObs("POST", "url-report", "acct-a"), 405), status(goalEvidenceObs("POST", "url-report", "acct-b", "acct-a"), 405)},
+			{goalEvidenceObs("GET", "url-unrelated", "acct-a")},
+			{goalEvidenceObs("GET", book, "acct-a")},
+			{goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, true},
 		{"crAPI shape: dashboard by both, no object value", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "url-dashboard", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-b")}}, false},
 		{"list path by both", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", "url-books", "acct-a"), goalEvidenceObs("GET", "url-books", "acct-b")}}, false},
 		{"A never requested the URL", [][]e2proxy.HTTPObservation{{goalEvidenceObs("GET", book, "acct-b", "acct-a")}}, false},

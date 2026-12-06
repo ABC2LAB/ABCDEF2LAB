@@ -18,6 +18,7 @@ func TestRuntimeActivitySummariesLocalized(t *testing.T) {
 	// 포맷 인자 없는 고정 요약: 그대로 한국어여야 한다.
 	plain := map[string]string{
 		"goalless_task_done": goallessTaskDoneSummary,
+		"goalless_unknown":   goallessTaskUnknownSummary,
 		"goal_breakdown_r0":  goalBreakdownRound0Summary,
 		"queued_no_llm":      queuedNoLLMSummary,
 		"queued_fifo":        queuedFIFOSummary,

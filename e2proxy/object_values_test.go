@@ -2,6 +2,7 @@ package e2proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -218,6 +219,46 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	}
 }
 
+// 자격을 해석할 수 없는 요청에서 먼저 본 값은 뒤 계정의 첫 출처로 바꾸지 않는다.
+func TestURLValueAccountRefsUnknownCredentialFirstSource(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ticket":"tk-7002"}`)
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 4)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.ResolveSentAccount = func(h http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[h.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(path, account string, unknown bool) HTTPObservation {
+		t.Helper()
+		req := coreRequest(t, http.MethodGet, target.URL+path)
+		req.Header.Set("Authorization", "Bearer "+account)
+		if unknown {
+			req.Header.Set("X-Account-Hint", "unresolved")
+		}
+		resp, receipt, err := call.Do(context.Background(), req)
+		if err != nil || resp == nil || receipt.Reason != Complete {
+			t.Fatalf("요청 %s: receipt=%+v err=%v", path, receipt, err)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return observations[len(observations)-1]
+	}
+	first := send("/allowed/notice", "synthetic-a", true)
+	if first.RequestAuthContext != "unknown" || first.RequestAccountRef != "" {
+		t.Fatalf("해석 불가 자격을 귀속함: %+v", first)
+	}
+	send("/allowed/notice", "synthetic-b", false)
+	last := send("/allowed/report?ticket=tk-7002", "synthetic-a", false)
+	if last.RequestAccountRef != refA || len(last.URLValueAccountRefs) != 0 {
+		t.Fatalf("나중에 본 B를 첫 출처로 기록함: %+v", last)
+	}
+}
+
 // NodeGoat 모양(12/4 마지막 체인): 세션 없는 /tutorial 안내문 글자에 시드 ID(한 자리 숫자)가 먼저 나와, 계정 페이지 링크·폼의
 // ID가 처음 출처 규칙(세션 없는 트래픽이 처음이면 근거 아님)에 걸려 IDOR 짝이 0이었다. HTML은 링크 속성 URL·폼 값만 보므로 안내문
 // 글자는 출처가 아니고, 계정 페이지 링크(href)·폼(input hidden·option value)의 ID는 A의 것으로 기억된다. 세션 없는 페이지의
@@ -413,9 +454,11 @@ func TestURLValueAccountRefsThroughExecution(t *testing.T) {
 		o := &observations[i]
 		o.AttemptRef, o.RequestURLDigest, o.RequestPathDigest, o.RequestQueryDigest, o.RequestHeaderDigest, o.RequestAccountRef = "", "", "", "", "", ""
 		o.URLValueAccountRefs, o.ObservedAt = nil, time.Time{}
+		// 요청 대상 원문(경로·질의)은 표시 전용 RequestTarget에 남는다(대상 값 가림 폐기). 그 칸을 빼고 본다.
+		o.RequestTarget = ""
 	}
 	encoded, _ := json.Marshal(observations)
-	// 경로는 기존 RequestPath 칸에 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 관찰에 들어가지 않는다.
+	// 경로는 기존 RequestPath 칸에도 남는다(대상 값 가림 폐기). 본문 값·질의 값·자격은 다른 관찰 칸에 들어가지 않는다.
 	for _, value := range []string{"4417", "tk-5150", "shelf-9", "engine", "synthetic-a", "synthetic-b"} {
 		if strings.Contains(string(encoded), value) {
 			t.Fatalf("value %q entered observations", value)
@@ -519,6 +562,33 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 	}
 	if src := n.seen[objectValueKey("", "value-0")]; src.first != "acct-0" || len(src.samePage) != MaxObjectValueAccounts || len(src.requestedBy) != MaxObjectValueAccounts {
 		t.Fatalf("accounts cap first=%s same=%d asked=%d", src.first, len(src.samePage), len(src.requestedBy))
+	}
+	// 목록이 넘친 값은 누구의 근거도 아니다(걸렀어야 할 계정을 모름).
+	if refs := n.crossAccountRefs("", []string{"value-0"}, "other"); len(refs) != 0 {
+		t.Fatalf("saturated value refs %v", refs)
+	}
+	if refs := n.crossAccountRefs("", []string{"value-1"}, "other"); len(refs) != 1 {
+		t.Fatalf("unsaturated value refs %v", refs)
+	}
+}
+
+// 동찬님 #1127 P2: 미룬 출처 메뉴 낱말을 A 뒤 B0~B8 아홉 계정이 서로 다른 자기 페이지에서 보면, seenBy에 못 들어간 B8도
+// 그 값을 A의 근거로 싣지 않는다(제품은 시험 계정 16개까지).
+func TestObjectValuesDeferredSeenByOverflowNinthAccount(t *testing.T) {
+	var n objectValues
+	pageOf := func(name string) [sha256.Size]byte { return sha256.Sum256([]byte(name)) }
+	n.remember("", pageOf("anon /contributions"), []string{"contributions"}, "", true, true) // 세션 없는 요청 URL, 302
+	n.remember("", pageOf("A /dashboard"), []string{"contributions"}, "A", false, false)     // A 응답이 출처를 정함(미룸)
+	for i := 0; i <= MaxObjectValueAccounts; i++ {
+		b := "B" + itoa(i)
+		n.remember("", pageOf(b+" /page-"+itoa(i)), []string{"contributions"}, b, false, false)
+		if refs := n.crossAccountRefs("", []string{"contributions"}, b); len(refs) != 0 {
+			t.Fatalf("account %s saw its own menu, but cross-account refs = %v", b, refs)
+		}
+	}
+	// 넘치기 전 계정도 그대로 빠지고, 값을 보지 않은 다른 계정에도 근거가 되지 않는다.
+	if refs := n.crossAccountRefs("", []string{"contributions"}, "C"); len(refs) != 0 {
+		t.Fatalf("saturated value refs for unseen account %v", refs)
 	}
 }
 

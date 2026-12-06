@@ -113,3 +113,46 @@ func DiagnosticRunText(run *DiagnosticRun) string {
 	}
 	return "실행 결과를 확인할 수 없음"
 }
+
+// DiagnosticGoals는 작업 목표의 결론별 수다. 달성은 계획자(모델) 판단이고, 미결은 프로그램이 이룰 수 없다고 닫은 목표다
+// (계약 docs/contracts/model-login-attempts.md §5-1). 열린 목표는 회차가 끝날 때 결론이 나지 않은 목표다.
+type DiagnosticGoals struct {
+	Total, Met, Unresolved, Open int
+	UnresolvedGoals              []DiagnosticUnresolvedGoal
+}
+
+// DiagnosticUnresolvedGoal은 미결 목표 하나의 유형(idor·access_control·other)과 사유다.
+type DiagnosticUnresolvedGoal struct{ Class, Reason string }
+
+var goalClassText = map[string]string{"idor": "IDOR", "access_control": "접근통제", "other": "그 밖의 유형"}
+var goalReasonText = map[string]string{"test_accounts_unavailable": "인증 가능한 시험 계정 부족"}
+
+// DiagnosticGoalText는 목표 결론 한 줄이다. 목표가 없으면 빈 값이다. 미결은 시험하지 못한 것이라 '취약점 없음'으로 읽지
+// 않게 문구에 적는다(절대 규칙 5).
+func DiagnosticGoalText(g *DiagnosticGoals) string {
+	if g == nil || g.Total == 0 {
+		return ""
+	}
+	text := fmt.Sprintf("목표 %d개: 달성(계획자 판단) %d · 판단 불가 %d · 결론 없음 %d", g.Total, g.Met, g.Unresolved, g.Open)
+	var parts []string
+	for _, u := range g.UnresolvedGoals {
+		class, ok := goalClassText[u.Class]
+		if !ok {
+			class = "알 수 없는 유형"
+		}
+		reason, ok := goalReasonText[u.Reason]
+		if !ok {
+			reason = "사유 확인 불가"
+		}
+		parts = append(parts, class+": "+reason)
+	}
+	if len(parts) > 0 {
+		text += "(" + strings.Join(parts, ", ") + ")"
+	}
+	if g.Unresolved > 0 {
+		text += ". 판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다."
+	} else {
+		text += "."
+	}
+	return text
+}

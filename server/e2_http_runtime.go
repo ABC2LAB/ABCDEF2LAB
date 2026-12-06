@@ -55,6 +55,9 @@ type E2HTTPRequest struct {
 	// 진단 예산을 열지 않는다(탐색+진단 ≤ N, P1-E).
 	ExplorationRequests uint64
 	ExplorationUnknown  bool
+	// OnAccountLocked는 모델 직접 로그인 회차에서 등록 계정이 새로 잠길 때(연속 실패 또는 404·405 상한) 판정기가 부른다.
+	// 판정기 잠금 안에서 불리므로 막지 않아야 한다. 런타임이 이룰 수 없게 된 목표를 닫는 데 쓴다(계약 model-login-attempts §5-1).
+	OnAccountLocked func() `json:"-"`
 }
 
 // Release는 성공한 프로세스/감사 drain 뒤 공급자가 가진 자원을 해제한다.
@@ -225,11 +228,70 @@ type E2HTTPRuntimeOptions struct {
 	// ApprovedOrigins는 신뢰한 E② 정책 규칙의 origin이다. 진단 Worker의 insert_assets가 이 안의 자산만 받는다(C24).
 	// 비어 있으면(원격 평가 실행 등) insert_assets를 붙이지 않는다.
 	ApprovedOrigins []string
+	// ModelWriteApproved는 모델 요청 규칙(승인 범위)에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 하나라도 있는지다. 있으면 Worker가
+	// 가입으로 세션을 만들 수 있어 등록 계정이 다 잠겨도 접근통제 목표를 닫지 않는다(closeUnresolvableGoals).
+	ModelWriteApproved bool
 	// PlannerLimits는 Planner 한 번(Plan)의 턴·시간 상한이다(C26·C32). 0인 칸은 agent 기본값(16턴·170초)이다.
 	// E② 정책 밖 값이라 정책 지문에 들어가지 않고, 제품 설치는 launch 설정(설치 기록 해시)에 묶는다.
 	PlannerLimits agent.E2HTTPPlannerLimits
 	// WebSearch는 진단 Planner·Worker의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 비어 있으면 검색 도구가 없다.
 	WebSearch agent.E2HTTPWebSearch
+	// Accounts는 실행 정책에 결속한 시험 계정의 라벨·역할 진술·계정 판 참조다(값 없음). Planner 계정 요약에만 쓴다(계약
+	// multi-account-authorization §6). 비어 있으면 Planner 입력이 계정 기능 전과 같다.
+	Accounts []E2HTTPPlannerAccountBinding
+}
+
+// E2HTTPPlannerAccountBinding은 Planner 계정 요약의 결속 쪽 값이다. Ref는 E② 관찰의 계정 귀속(CandidateAccountRevision)과 같은 값이다.
+type E2HTTPPlannerAccountBinding struct {
+	Label                 string
+	Role                  string
+	RoleReconfirmRequired bool
+	Ref                   string
+}
+
+// e2HTTPPlannerAccountBindings는 결속 정책의 계정을 Planner 요약용으로 옮긴다.
+func e2HTTPPlannerAccountBindings(auth *E2HTTPFileAuth) []E2HTTPPlannerAccountBinding {
+	if auth == nil {
+		return nil
+	}
+	out := make([]E2HTTPPlannerAccountBinding, 0, len(auth.Accounts))
+	for _, a := range auth.Accounts {
+		out = append(out, E2HTTPPlannerAccountBinding{Label: a.Label, Role: a.Role, RoleReconfirmRequired: a.RoleReconfirmRequired,
+			Ref: CandidateAccountRevision(a.Label, a.Credential.SHA256)})
+	}
+	return out
+}
+
+// plannerAccountsLocked는 Planner 한 회의 계정 요약이다: 결속 역할 + 지금 인증 상태(auth, 호출자가 잠금 전에 읽음) + 이번 회차
+// 진단 결과에서 E②가 그 계정으로 귀속한 요청 수. 결속 계정이 없으면 nil이다. 자격·세션 값은 없다. 호출자는 t.mu를 보유한다.
+func (r *E2HTTPRuntime) plannerAccountsLocked(t *e2HTTPRuntimeTask, auth map[string]string) []agent.E2HTTPPlannerAccount {
+	if len(r.options.Accounts) == 0 {
+		return nil
+	}
+	byRef := map[string]int{}
+	out := make([]agent.E2HTTPPlannerAccount, 0, len(r.options.Accounts))
+	for i, a := range r.options.Accounts {
+		out = append(out, agent.E2HTTPPlannerAccount{Label: a.Label, Role: a.Role, RoleReconfirmRequired: a.RoleReconfirmRequired, Auth: auth[a.Label]})
+		if a.Ref != "" {
+			byRef[a.Ref] = i
+		}
+	}
+	if t == nil {
+		return out
+	}
+	for _, result := range t.results {
+		for _, obs := range result.Call.Observations {
+			i, ok := byRef[obs.RequestAccountRef]
+			if !ok || obs.RequestAccountRef == "" || !obs.ForwardAttempted {
+				continue
+			}
+			out[i].Requests++
+			if obs.ResponseComplete && (obs.StatusCode == 401 || obs.StatusCode == 403) {
+				out[i].Denied++
+			}
+		}
+	}
+	return out
 }
 
 func (E2HTTPRunOptions) String() string       { return "server.E2HTTPRunOptions[protected]" }
@@ -391,13 +453,15 @@ type e2HTTPRuntimeTask struct {
 	// 이 사유(planning_e2_acquire_failed)로 회차를 끝낸다. 작업 닫힘·문맥 취소로 막힌 경우는 아니다.
 	acquireFailed bool
 
-	workerCount       int
-	id                string
-	number            int64
-	exploration       int64
-	store             *db.ExplorationStore
-	ctx               context.Context
-	cancel            context.CancelFunc
+	workerCount int
+	id          string
+	number      int64
+	exploration int64
+	store       *db.ExplorationStore
+	ctx         context.Context
+	cancel      context.CancelFunc
+	// notify는 엔진의 계획 루프를 깨운다(Task.Notify). 이룰 수 없는 목표를 닫은 뒤 쓴다.
+	notify            func()
 	gate              chan struct{}
 	closeGate         chan struct{}
 	mu                sync.Mutex
@@ -508,7 +572,7 @@ func (r *E2HTTPRuntime) admitTaskWithWorkers(ctx context.Context, task *Task, wo
 			return err
 		}
 	}
-	r.task = &e2HTTPRuntimeTask{workerCount: workers, id: task.ID, number: number, exploration: task.ExpID, store: task.Store, ctx: taskctx, cancel: cancel, gate: make(chan struct{}, 1), closeGate: make(chan struct{}, 1), runs: make(map[int64]uint64), active: make(map[int64]chan struct{}), control: control}
+	r.task = &e2HTTPRuntimeTask{workerCount: workers, id: task.ID, number: number, exploration: task.ExpID, store: task.Store, notify: task.Notify, ctx: taskctx, cancel: cancel, gate: make(chan struct{}, 1), closeGate: make(chan struct{}, 1), runs: make(map[int64]uint64), active: make(map[int64]chan struct{}), control: control}
 	return nil
 }
 
@@ -688,6 +752,18 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 			return ctx, r.planningFailed(ctx, "blocked", "planning_workflow_blocked", err)
 		}
 	}
+	// 이룰 수 없게 된 목표를 닫는다(계정이 잠긴 순간에도 닫지만 그 알림이 늦거나 빠진 경우를 여기서 한 번 더 본다). 닫은 뒤 남은
+	// open 목표가 없으면 이번 라운드는 계획하지 않는다: 깨운 엔진의 목표 없음 분기가 도는 의도를 기다렸다 작업을 끝낸다.
+	if r.closeUnresolvableGoals(ctx, t) {
+		if open, err := t.store.HasOpenGoal(); err == nil && !open {
+			return ctx, ErrE2HTTPBusy
+		}
+	}
+	// 계정 인증 상태는 t.mu를 잡기 전에 읽는다(currentAccountAuth가 task.mu를 잠근다).
+	var accountAuth map[string]string
+	if len(r.options.Accounts) > 0 {
+		accountAuth, _ = r.currentAccountAuth(false)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -729,7 +805,7 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	r.planTimeBudget.Delete(task.ID)
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
 	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
-	return agent.WithE2HTTPGoalEvidence(planning, r.goalEvidence(task.ID)), nil
+	return agent.WithE2HTTPPlannerAccounts(agent.WithE2HTTPGoalEvidence(planning, r.goalEvidence(task.ID)), r.plannerAccountsLocked(t, accountAuth)), nil
 }
 
 // 원격 실행에서는 러너가 대상 컨테이너 ID를 eval-e2에 bind한다. 엔진은 그 값을 알 수 없다.
@@ -847,7 +923,8 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 	explored, chargeUnknown, _ := r.diagnosisAllowanceLocked(t)
 	t.mu.Unlock()
 	if lease == nil {
-		acquired, acquireErr := r.options.Acquire(t.ctx, E2HTTPRequest{WorkerCount: t.workerCount, TaskID: t.id, TaskIDNumber: t.number, ExplorationID: t.exploration, IntentID: actual.ID, ExplorationRequests: explored, ExplorationUnknown: chargeUnknown})
+		acquired, acquireErr := r.options.Acquire(t.ctx, E2HTTPRequest{WorkerCount: t.workerCount, TaskID: t.id, TaskIDNumber: t.number, ExplorationID: t.exploration, IntentID: actual.ID, ExplorationRequests: explored, ExplorationUnknown: chargeUnknown,
+			OnAccountLocked: func() { go r.closeUnresolvableGoals(t.ctx, t) }})
 		// 인증 준비 결과는 실행을 잡지 못해도(실패로 끝나도) 실행 결과에 싣는다. 형식이 틀리면 싣지 않는다.
 		if auth := diagnosis.CloneAccountAuth(acquired.AccountAuth); auth != nil {
 			r.accountAuthMu.Lock()
@@ -858,6 +935,9 @@ func (r *E2HTTPRuntime) PrepareWork(ctx context.Context, task *Task, intent *db.
 			r.accountAuthMu.Lock()
 			r.loginAttempts = acquired.LoginAttempts
 			r.accountAuthMu.Unlock()
+			// 탐색 단계 기록을 이어받으며 이미 잠긴 계정은 판정기를 만들 때 알림이 먼저 나가 판정기가 아직 런타임에 없다.
+			// 여기서 한 번 본다.
+			go r.closeUnresolvableGoals(t.ctx, t)
 		}
 		t.mu.Lock()
 		t.lease = &acquired

@@ -63,7 +63,7 @@ func unavailableDiagnosticEntry(entry *report.DiagnosticEntry) {
 	entry.Outcome, entry.Verification = "unknown", "manual_review_required"
 }
 
-// 공유 기본값을 보존한다. 상세 사본은 인증된 관리자가 audience=internal을 명시해야 한다.
+// audience 기본값과 internal은 같은 내부 상세다. 공유용 사본 요청은 받지 않는다.
 func (s *Server) diagnosticReport(w http.ResponseWriter, r *http.Request) {
 	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	if queryErr != nil {
@@ -235,7 +235,7 @@ func readDiagnosticReport(ctx context.Context, tx *sql.Tx, taskID int64, at time
 	return readDiagnosticReportWithCaptures(ctx, tx, taskID, at, true)
 }
 func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images bool) (report.DiagnosticReport, error) {
-	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false, false)
+	out, err := readDiagnosticEntries(ctx, tx, taskID, at, images, false)
 	if err == nil {
 		err = readDiagnosticOverview(ctx, tx, taskID, &out)
 	}
@@ -245,7 +245,7 @@ func readDiagnosticReportWithCaptures(ctx context.Context, tx *sql.Tx, taskID in
 	return out, err
 }
 
-func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions, privateEvidence bool) (report.DiagnosticReport, error) {
+func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at time.Time, images, includeMissingActions bool) (report.DiagnosticReport, error) {
 	out := report.DiagnosticReport{TaskID: taskID, GeneratedAt: at}
 	if taskID <= 0 {
 		return out, errDiagnosticReportScope
@@ -310,6 +310,11 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			severity = c.SuggestedSeverity
 		}
 		entry := report.DiagnosticEntry{ID: fmt.Sprintf("candidate-%d", c.ID), Kind: "candidate", LanguageMixed: c.LanguageMixed, Run: c.RunRef, IntentID: c.IntentID, Title: c.Name, VulnClass: c.VulnClass, Severity: severity, SeveritySource: c.SeveritySource, SeverityRationale: c.SeverityRationale, Status: c.Classification, Verification: c.Verification, Outcome: outcome, Summary: c.Summary, Remediation: c.Remediation, Evidence: c.Evidence, EvidenceVersion: c.EvidenceVersion, Digest: c.EvidenceDigest, ObservedAt: c.ObservedAt, Truncated: c.OutputTruncated}
+		// 접근통제 분류(D4): 사용자 선택형 회차의 후보에 최초 후보 표기로 유도한 분류를 붙인다. 고른 후속 검토가 실행을 열었으면
+		// 선택 이력 읽기가 그 실행이 실제로 비교한 분류로 바꾼다.
+		if out.Run != nil && out.Run.VerificationVersion == diagnosisVerificationSelected && c.RunRef == out.Run.RunRef {
+			entry.Access = accessClassOfCandidate(c)
+		}
 		if out.Run != nil && (out.Run.VerificationVersion == "passive/v1" || out.Run.VerificationVersion == diagnosisVerificationV2 || out.Run.VerificationVersion == diagnosisVerificationSelected) && out.Run.State != report.DiagnosticRunRunning && c.RunRef == out.Run.RunRef {
 			a, found := assessments[c.ID]
 			if !found || a.EvidenceDigest != c.EvidenceDigest {
@@ -369,6 +374,15 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 		if err := attachLatestCandidateVerifications(ctx, tx, taskID, candidates, assessments, &out); err != nil {
 			return out, err
 		}
+	}
+	// 사용자 선택형 후속 검토 작업이면 원본 후보를 가리킨다(판정은 원본 보고서에서 한 번만 센다, D4). 후속 작업은 제품 준비 서비스만
+	// 만들므로 제품 보고서 결속이 있을 때만 찾는다(최소 보고서 역할은 후속 검토 표를 읽지 않는다).
+	if _, product := ctx.Value(diagnosticProductContextKey{}).(diagnosticProductBinding); product {
+		followupOf, err := loadAccessReviewFollowupOrigin(ctx, tx, taskID)
+		if err != nil {
+			return out, err
+		}
+		out.FollowupOf = followupOf
 	}
 	if len(out.Entries) > report.MaxFindings {
 		return out, report.ErrExportBlocked
@@ -522,6 +536,14 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			out.SourceFailures++
 			continue
 		}
+		// 단계 경로·관찰 글은 표시 전용이다(결속 해시는 위에서 일반화 맥락으로 이미 정해졌다). 실제 요청 대상 원문이 있으면
+		// 그것을 보이고, 관찰 글은 표시용 맥락 사본과 같은 규칙(ShownObservation)으로 보인다.
+		for j := range entry.Steps {
+			if shown := source.ObservedPaths[entry.Steps[j].EvidenceRef]; shown.Path != "" {
+				entry.Steps[j].Path = shown.Path
+				entry.Steps[j].Observation = shown.ShownObservation(entry.Steps[j].Observation)
+			}
+		}
 		entry.StepsTruncated = source.Context.ObservationsTruncated
 		if entry.Kind == "candidate" && entry.Outcome == "review" {
 			entry.BusinessRuleReview = diagnosticBusinessRuleReview(entry)
@@ -530,72 +552,7 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			return out, err
 		}
 	}
-	if !privateEvidence {
-		for i := range out.Entries {
-			if out.Entries[i].Kind == "candidate" {
-				out.Entries[i].Evidence = withoutExactObservationPaths(out.Entries[i].Evidence)
-			}
-		}
-	}
 	return out, nil
-}
-
-// Exact attempt paths are internal comparison material. Candidate evidence is
-// also rendered verbatim in HTML, DOCX and remediation detail, so remove this
-// newly added projection only from those public report views. The stored
-// candidate and the private followup reader retain their original digest.
-func withoutExactObservationPaths(raw string) string {
-	var root map[string]any
-	if json.Unmarshal([]byte(raw), &root) != nil {
-		return raw
-	}
-	changed := false
-	strip := func(envelope any) {
-		outer, ok := envelope.(map[string]any)
-		if !ok {
-			return
-		}
-		trusted, ok := outer["trusted"].(map[string]any)
-		if !ok {
-			return
-		}
-		call, ok := trusted["call"].(map[string]any)
-		if !ok {
-			return
-		}
-		observations, ok := call["observations"].([]any)
-		if !ok {
-			return
-		}
-		for _, value := range observations {
-			observation, ok := value.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, ok := observation["request_path"]; ok {
-				delete(observation, "request_path")
-				changed = true
-			}
-			if _, ok := observation["request_path_digest"]; ok {
-				delete(observation, "request_path_digest")
-				changed = true
-			}
-		}
-	}
-	strip(root)
-	if related, ok := root["related_calls"].([]any); ok {
-		for _, value := range related {
-			strip(value)
-		}
-	}
-	if !changed {
-		return raw
-	}
-	projection, err := json.Marshal(root)
-	if err != nil {
-		return "관찰 표시를 생성할 수 없습니다. 원본은 보호된 저장소에서 확인하세요."
-	}
-	return string(projection)
 }
 
 func equalStringSlices(a, b []string) bool {

@@ -174,7 +174,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	e3Logged := mode == "e3-baseline" || mode == "e3-hook" || mode == "e3-hook-disabled"
-	if mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || goalAfterWork || goalConcurrent || e3Logged {
+	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || goalAfterWork || goalConcurrent || e3Logged {
 		logger, err := diagnosticlog.Create(firstDiagnosisPrivateTemp(t), "run", mustFirstDiagnosisTaskNumber(task.ID), "")
 		if err != nil {
 			t.Fatal(err)
@@ -276,7 +276,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				flusher.Flush()
 			}
 		}
-		if mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || mode == "planner-kill-mid-response" {
+		if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || mode == "planner-kill-mid-response" {
 			select {
 			case targetEntered <- struct{}{}:
 				targetEnteredAt.CompareAndSwap(0, time.Now().UnixNano())
@@ -474,7 +474,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				t.Errorf("마감 오류의 원인이 Run 오류와 같은 값이 아님: %v", closeErr)
 			}
 		}
-		if err := closeErr; err != nil && !(((mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause") || mode == "prepare-fail" || mode == "exploration-fail" || mode == "pre-run-stop" || mode == "goal-met-unmatched-limit") && errors.Is(err, ErrFirstDiagnosisOutcome) || mode == "close-fail" && errors.Is(err, ErrE2HTTPClosure)) {
+		if err := closeErr; err != nil && !(((mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause") || mode == "prepare-fail" || mode == "exploration-fail" || mode == "pre-run-stop" || mode == "goal-met-unmatched-limit") && errors.Is(err, ErrFirstDiagnosisOutcome) || mode == "close-fail" && errors.Is(err, ErrE2HTTPClosure)) {
 			t.Error("실제 Engine 경로 최종 종료 실패")
 		}
 
@@ -651,7 +651,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		exec, _, reason := runtime.E3HandleReason(taskID)
 		closeProbe.handle, closeProbe.modelClosed, closeProbe.hitsAtClose = reason, exec != nil && exec.ModelStageClosed(), hits.Load()
 	}
-	e3StopHooked := mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "pre-run-stop"
+	e3StopHooked := mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "pre-run-stop"
 	e3Calls, e3State := 0, ""
 	var e3StoppedCalls atomic.Int64
 	var e3StoppedCtxLive atomic.Bool
@@ -791,8 +791,9 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		return
 	}
 	var runErr error
-	if mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" {
-		runCtx, stopRun := context.WithCancel(ctx)
+	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" {
+		runCtx, stopRunCause := context.WithCancelCause(ctx)
+		stopRun := func() { stopRunCause(context.Canceled) }
 		defer stopRun()
 		done := make(chan error, 1)
 		go func() { done <- supervisor.Run(runCtx, task.ID, 0, "") }()
@@ -836,6 +837,9 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 			if rec.Code != 200 {
 				t.Fatalf("사용자 중지 API 실패: %d %s", rec.Code, rec.Body.String())
 			}
+		} else if mode == "target-ended" {
+			// 대상 승인 철회·만료: URL 실행기가 회차 문맥을 이 원인으로 끊는다(watchURLPreparation·attachRun).
+			stopRunCause(ErrFirstDiagnosisTargetEnded)
 		} else {
 			stopRun()
 		}
@@ -1308,7 +1312,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		}
 		return
 	}
-	if mode == "cancel" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" {
+	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" {
 		if mode == "engine-pause" {
 			// 운영자 밖 엔진 일시정지는 운영자 중지(취소)와 섞지 않고 감독 실패 engine_paused로 끝난다.
 			if reason, ok := diagnosisCheckReason(runErr); !ok || reason != reasonEnginePaused || !errors.Is(runErr, ErrFirstDiagnosisSupervisor) || errors.Is(runErr, context.Canceled) {
@@ -2186,6 +2190,7 @@ func verifySupervisorFailureLog(t *testing.T, path, mode string) {
 	defer file.Close()
 	decoder := json.NewDecoder(file)
 	found := 0
+	var auditClose []diagnosticlog.Event
 	for {
 		var event diagnosticlog.Event
 		err := decoder.Decode(&event)
@@ -2196,6 +2201,9 @@ func verifySupervisorFailureLog(t *testing.T, path, mode string) {
 			t.Error("실패 JSONL 손상", err)
 			return
 		}
+		if event.Event == "stage_finished" && event.Stage == "audit_close" {
+			auditClose = append(auditClose, event)
+		}
 		if event.Event != "run_finished" {
 			continue
 		}
@@ -2204,6 +2212,11 @@ func verifySupervisorFailureLog(t *testing.T, path, mode string) {
 		case "cancel", "user-stop", "pause":
 			if event.Status != "cancelled" || event.ReasonCode != "user_cancelled" {
 				t.Error("실제 취소와 로그 상태 불일치")
+			}
+		case "target-ended":
+			// 대상 승인 철회·만료는 운영자 중지가 아니다(초안 사유 target_ended와 같게, D2).
+			if event.Status != "cancelled" || event.ReasonCode != "target_ended" {
+				t.Errorf("대상 종료의 로그 상태 불일치: stage=%s status=%s reason=%s", event.Stage, event.Status, event.ReasonCode)
 			}
 		case "engine-pause":
 			// 운영자 밖 엔진 일시정지는 운영자 취소(user_cancelled)가 아니라 실행 단계 실패 engine_paused로 남는다.
@@ -2231,6 +2244,19 @@ func verifySupervisorFailureLog(t *testing.T, path, mode string) {
 	}
 	if found != 1 {
 		t.Errorf("실제 실패 회차 마감 이벤트 수=%d", found)
+	}
+	// E② 실행 닫기(감사 마감)는 회차마다 한 번 기록한다. 실행 문맥이 끊겨 회차가 닫지 못한 중지(문맥 취소·대상 종료)와 실패로
+	// 끝난 회차는 게이트웨이 마감이 닫으며 남긴다(D2). 작업대 중지는 회차 안에서 닫으며 shutdown 단계로 남는다.
+	wantAudit := map[string]string{"cancel": "succeeded", "target-ended": "succeeded", "engine-pause": "succeeded", "close-fail": "failed",
+		"goal-met-after-work": "succeeded", "goal-met-auth-unknown": "succeeded", "goal-met-concurrent-denied": "succeeded",
+		"goal-met-concurrent-mid-response": "succeeded", "goal-met-unmatched-limit": "succeeded", "user-stop": "", "pause": ""}
+	if want, ok := wantAudit[mode]; ok {
+		switch {
+		case want == "" && len(auditClose) != 0:
+			t.Errorf("%s: 회차 안에서 닫은 중지에 감사 마감 기록 %d건", mode, len(auditClose))
+		case want != "" && (len(auditClose) != 1 || auditClose[0].Status != want):
+			t.Errorf("%s: 감사 마감 기록 %+v, 기대 %s 한 건", mode, auditClose, want)
+		}
 	}
 }
 
@@ -2437,7 +2463,7 @@ func firstDiagnosisCheckClosingPath(t *testing.T, mode string, runCalls, stopCal
 		// 스스로 끝났지만 E② 실행을 한 번도 잡지 않음 → 확정 단계 훅이 실행 없음으로 기록한다.
 		"planner-only": "no-execution", "plan-turns": "no-execution", "goal-met": "no-execution",
 		// 강제 중지·실패 → 중지 기록(interrupted).
-		"cancel": "stop", "user-stop": "stop", "pause": "stop", "engine-pause": "stop", "prepare-fail": "stop", "goal-met-unmatched-limit": "stop",
+		"cancel": "stop", "target-ended": "stop", "user-stop": "stop", "pause": "stop", "engine-pause": "stop", "prepare-fail": "stop", "goal-met-unmatched-limit": "stop",
 	}[mode]
 	got := "run"
 	switch {

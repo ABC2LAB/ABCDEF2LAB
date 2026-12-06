@@ -209,8 +209,12 @@ VALUES($1,4,'awaiting_approval','action_approval_required','[]'::json,$2,'select
 
 // candidateAccountBound는 원래 관찰에 계정 참조가 있는 후보(#950 계정 결속 회차의 후보)인지 본다. 9칸-2a에서 이런 후보는
 // 계획 · 승인 · 실행뿐 아니라 새 저장 관찰 판정(ReadCandidateStoredAssessmentContext)도 하지 않는다.
+//
+// 자격 문맥이 unknown(알 수 없는 헤더를 함께 실음)인 원본도 계정 붙은 후보로 본다. 이때 E②는 계정 세션을 실었어도 계정 참조를
+// 비운다(한 계정으로 귀속하지 않음). 그래서 참조만 보면 계정 세션 후보가 이 관문을 지나 다른 사유(candidate_action_plan_unavailable)로
+// 거부됐다(#1055 민준 리뷰 P3-5). 어느 쪽이든 송신은 0이고, 사유만 계정 후보와 같게 맞춘다.
 func candidateAccountBound(original *candidateverify.StoredObservationV2) bool {
-	return original != nil && original.Source.Observation.RequestAccountRef != ""
+	return original != nil && (original.Source.Observation.RequestAccountRef != "" || original.Source.Observation.RequestAuthContext == "unknown")
 }
 
 // refuseAccountBoundCandidatePlan은 원래 관찰에 계정 참조가 있으면(계정 붙은 후보) 대상 로그인 방식(9칸) 조회 전에 409

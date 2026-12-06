@@ -376,6 +376,23 @@ func (s *ExplorationStore) SetNodeState(id int64, state string) error {
 	})
 }
 
+// GoalStateAbandoned는 이룰 수 없어 닫힌 목표 상태다(schema ck_node_state). met과 함께 '결론 난' 목표로 센다(HasOpenGoal).
+const GoalStateAbandoned = "abandoned"
+
+// AbandonOpenGoal은 아직 열린(open) 목표 하나를 abandoned로 닫고 사유를 blocked_reason에 남긴다. 이미 met·abandoned면
+// 바꾸지 않고 false다(같은 순간 prove_goal이 met으로 닫은 목표를 덮지 않는다). 프로그램이 이룰 수 없다고 확정한 목표만
+// 닫는다(제품 진단: 인증 가능한 시험 계정이 모자람, 계약 docs/contracts/model-login-attempts.md §5-1).
+func (s *ExplorationStore) AbandonOpenGoal(id int64, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET state='abandoned', blocked_reason=NULLIF($3,''), content_version=content_version+1, completed_at=now()
+WHERE id=$1 AND exploration_id=$2 AND kind='goal' AND state='open'`, id, s.expID, reason)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // UpdateGoalPayload rewrites a goal node's payload text (and optional vulnclass);
 // scoped to kind='goal' so it can never mutate an intent/fact by id. Returns an
 // error if no such goal exists in this exploration.

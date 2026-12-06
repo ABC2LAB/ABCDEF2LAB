@@ -25,9 +25,18 @@ func reconcileRemediationFollowupProductVerdicts(out *report.DiagnosticReport) {
 	for _, verdict := range out.ProductConfirmed {
 		confirmed["product-verdict-"+verdict.VerdictID] = true
 	}
+	// 후속 검토가 확정해 후보 항목에 투영된 판정도 원본이다(작업 16). 지금 투영이 확정이 아니면(뒤 시도·원본 변경) 같은 규칙으로 낡음이다.
+	for _, e := range out.Entries {
+		if e.Kind == "candidate" && e.Verification == report.AccessReviewVerification && e.Outcome == "confirmed" && !e.SourceLoadFailed && !e.Stale {
+			confirmed[e.ID] = true
+		}
+	}
 	for i := range out.RemediationFollowups {
 		row := &out.RemediationFollowups[i]
 		id, ok := strings.CutPrefix(row.EntryID, "product-verdict-")
+		if !ok {
+			id, ok = strings.CutPrefix(row.EntryID, FollowupCandidateEntryPrefix)
+		}
 		parsed, err := strconv.ParseInt(id, 10, 64)
 		if !ok || err != nil || parsed <= 0 || !confirmed[row.EntryID] {
 			row.Stale, row.Outcome, row.Reason = true, "", "original_verdict_unverified"

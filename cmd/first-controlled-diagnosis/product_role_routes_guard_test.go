@@ -57,6 +57,7 @@ var productRouteExclusions = map[string]string{
 	"/api/product/targets/resolve":           "대상 주소 찾기: 준비 서비스 IPC만, DB 없음",
 	"accounts":                               "대상 시험 계정: 준비 서비스 IPC만, DB 없음",
 	"credential":                             "대상 시험 계정 자격: 준비 서비스 IPC만, DB 없음",
+	"role":                                   "대상 시험 계정 역할 진술: 준비 서비스 IPC만, DB 없음",
 	"declaration":                            "대상 정책 선언: 준비 서비스 IPC만, DB 없음",
 	"login":                                  "대상 로그인 방식: 준비 서비스 IPC만, DB 없음",
 	"reset-confirmation":                     "대상 리셋 확인: 준비 서비스 IPC만, DB 없음",
@@ -66,11 +67,14 @@ var productRouteExclusions = map[string]string{
 	"pause":                                  "흐름 일시정지: 준비 서비스 IPC만, DB 없음",
 	"resume":                                 "흐름 재개: 준비 서비스 IPC만, DB 없음",
 	"selection":                              "흐름 범위 선택: 준비 서비스 IPC만, DB 없음",
+	"events":                                 "흐름 사건 이력: 관리 API는 준비 서비스 IPC만, DB 없음(준비 서비스의 product_runtime 원장 조회는 TestWorkflowEventsInstalledRuntimeRole)",
 	"/api/product/external-transfer-consent": "외부 전송 동의: 준비 서비스 IPC만, DB 없음",
 	"/api/product/preparation/release":       "멈춘 작업 해제: 준비 서비스 IPC만, DB 없음",
 	// 실행 중 회차만: 관리 API 다리가 실행 중 엔진(newURLLiveHandler)이나 실행 결속 디렉터리 파일로 넘긴다. 실행 중 엔진의
 	// DB 권한은 일반 실행 역할 검사(CheckFirstDiagnosisHTTPRuntimeDatabase)와 실제·합성 회차가 본다.
 	"control":                           "작업 일시정지·재개: 실행 중 엔진 제어",
+	"access-policy":                     "후보 정책 확인: 준비 서비스 handler가 설치 DSN 파일로 연 product_runtime 연결을 써 경로째 못 부름 — SQL은 '후보 정책 확인 판독(준비 서비스)' 단계가 같은 역할로 부름",
+	"account-coverage":                  "계정별 진단 현황: 실행 결속 디렉터리 파일, DB 없음",
 	"control-policy":                    "통제 정책: 실행 결속 디렉터리 파일(liveDataView), DB 없음",
 	"e2-flow":                           "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
 	"/e2-flow":                          "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",

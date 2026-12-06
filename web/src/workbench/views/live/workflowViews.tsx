@@ -26,7 +26,14 @@ import { clockOf } from "../../live/map";
 import { retryWorkflowAction, runUrlAction, runWorkflowAction, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { URL_ENDED_STATES } from "../../live/urlMap";
 import { usePoll } from "../../live/usePoll";
+import { useWorkflowEventLog } from "../../live/useWorkflowEventLog";
 import { flowStageText, type WorkflowEndpoint, type WorkflowSnapshot } from "../../live/workflow";
+import {
+  EVENT_LOG_KEEP,
+  type EventLog,
+  type WorkflowHistoryReason,
+  type WorkflowLogEntry,
+} from "../../live/workflowEvents";
 import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, CodeCard, InspOpenButton, Isec, Kv, PaneToggle } from "../../ui/parts";
@@ -723,8 +730,11 @@ export function CrawlMeters({
   );
 }
 
-/** 탐색 기록 줄을 가리키는 키. 서버 기록에 id 가 없어 시각 · 종류 · 메서드 · 경로로 가리킨다. */
-const logKeyOf = (ev: FlowEvent) => `${ev.at}:${ev.kind}:${ev.method}:${ev.path}`;
+/**
+ * 탐색 기록 줄을 가리키는 키: 점검 · 사건 원장 순번. 같은 시각 · 종류 · 메서드 · 경로의 다른 사건도 순번이 달라 다른 줄이다.
+ * 점검을 넣어 앞 점검에서 고른 줄이 새 점검의 같은 순번 줄을 가리키지 않게 한다
+ */
+const logKeyOf = (job: string, ev: Pick<WorkflowLogEntry, "seq">) => `${job}:${ev.seq}`;
 
 /** 헤더 · 본문 칸 글: 지금 서버는 저장하지 않는다(not_stored). 모르는 모양은 지어내지 않고 모른다고 적는다 */
 const fieldText = (f: E2Field) => (f.state === "not_stored" ? "저장 안 함" : "이 화면이 모르는 상태");
@@ -989,12 +999,12 @@ const reqKeyOf = (r: Pick<E2RequestRow, "call_ref" | "attempt_id">) => `${r.call
 
 /** 진단 요청 기록(E② 저널)을 이어 읽는 쪽 수 상한(한 쪽 100줄 — 회차의 시도 상한보다 넉넉하다) */
 export const E2_REQUESTS_MAX_PAGES = 10;
-/** 점검 중 진단 요청 기록을 다시 읽는 주기(ms). 흐름 기록(최근 32줄)이 그 사이의 새 줄을 메운다 */
+/** 점검 중 진단 요청 기록을 다시 읽는 주기(ms). 흐름 기록(사건 이력, 흐름 상태가 바뀔 때마다 새 줄)이 그 사이의 새 줄을 메운다 */
 export const E2_REQUESTS_POLL_MS = 10_000;
 
 /**
  * 진단 요청 기록(E② 저널 — 대상에 보낸 진단 · 로그인 · 확정 요청, 계약 §4.1)을 처음부터 끝까지 읽는다. 탐색 기록 한 목록에
- * 흐름 기록(최근 32줄 · 탐색 포함)과 합쳐 보이려고 쪽을 이어 붙인다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰).
+ * 흐름 기록(사건 이력 · 탐색 포함)과 합쳐 보이려고 쪽을 이어 붙인다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰).
  * 상한까지 읽고도 남으면 cut.
  */
 export async function readAllE2Requests(
@@ -1014,16 +1024,46 @@ export async function readAllE2Requests(
   return { rows, total, cut: true };
 }
 
+/**
+ * 탐색 기록이 비었거나 덜 찬 까닭(사건 이력 상태). 기록이 빠진 것(서버에 없음)과 읽지 못한 것(읽기 실패)을 가른다.
+ * 흐름 상태의 미리보기(최근 32줄)가 응답 크기 상한으로 줄어도 이력은 줄지 않는다 — #1126 사용자 12/04
+ */
+const EVENT_HISTORY_TEXT: Record<WorkflowHistoryReason, string> = {
+  legacy_run:
+    "이 점검은 탐색 기록을 따로 남기기 전에 시작해서, 저장된 흐름 상태에 남아 있던 줄만 모았어요. 그때 덜어 낸 줄은 서버에 없어 되살릴 수 없어요.",
+  ledger_not_installed:
+    "이 설치에는 탐색 기록 저장 표가 아직 없어(설치 이관 필요) 저장된 흐름 상태에 남아 있던 줄만 모았어요. 덜어 낸 줄은 서버에 없어 되살릴 수 없어요.",
+  ledger_gap: "저장된 탐색 기록에 빠진 순번이 있어요. 빠진 줄은 서버에 남지 않은 것이지 읽기 실패가 아니에요.",
+  workflow_projection_failed:
+    "흐름 기록을 저장하지 못해 점검이 끝났어요. 마지막 사건은 서버에 남지 않았어요(읽기 실패가 아니에요).",
+};
+export function eventHistoryText(history: EventLog["history"]): string | null {
+  if (!history || history.state === "complete") return null;
+  return history.reason ? EVENT_HISTORY_TEXT[history.reason] : "탐색 기록 일부가 서버에 남지 않았어요.";
+}
+
+/** 탐색 기록을 읽지 못한 까닭(기록이 없는 것과 가른다) */
+function eventsMissText(error: unknown): string {
+  if (error instanceof ApiError && error.status === 403) return "이 점검의 탐색 기록을 볼 권한이 없어요.";
+  if (error instanceof ApiError && error.status === 422) return "탐색 기록 응답 검증 실패 — 내용을 보이지 않아요.";
+  return "탐색 기록을 읽지 못했어요.";
+}
+
 /** 탐색 기록 한 줄: 흐름 기록(탐색 · 관찰 · 처음/끝 줄) 또는 진단 요청 기록 */
-export type CrawlLogLine = { t: "event"; at: string; event: FlowEvent } | { t: "req"; at: string; row: E2RequestRow };
+export type CrawlLogLine<E extends FlowEvent = FlowEvent> =
+  | { t: "event"; at: string; event: E }
+  | { t: "req"; at: string; row: E2RequestRow };
 
 /**
  * 흐름 기록과 진단 요청 기록을 한 목록으로: 최근 것이 위. 흐름 기록에 이미 있는 시도(attempt_id 가 같음)는 흐름 기록 줄을
  * 쓴다(출처 칸이 있다). 경로 없는 흐름 줄은 처음 · 끝만(LOG_SYSTEM_KINDS).
  */
-export function crawlLogLines(events: readonly FlowEvent[], reqs: readonly E2RequestRow[]): CrawlLogLine[] {
+export function crawlLogLines<E extends FlowEvent>(
+  events: readonly E[],
+  reqs: readonly E2RequestRow[],
+): CrawlLogLine<E>[] {
   const seen = new Set(events.map((e) => e.attempt_id).filter((v): v is string => !!v));
-  const lines: Array<CrawlLogLine & { order: number }> = [
+  const lines: Array<CrawlLogLine<E> & { order: number }> = [
     ...events
       .map((event, i) => ({ t: "event" as const, at: event.at, event, order: reqs.length + i }))
       .filter((x) => !!x.event.method || LOG_SYSTEM_KINDS.has(x.event.kind)),
@@ -1301,14 +1341,23 @@ export function WorkflowCrawlLive() {
     intervalMs: runEnded ? 0 : E2_REQUESTS_POLL_MS,
   });
   const endpoints = flow?.endpoints ?? [];
-  const events = flow?.events ?? [];
-  const logLines = useMemo(() => crawlLogLines(flow?.events ?? [], reqs.data?.rows ?? []), [flow?.events, reqs.data]);
+  // 흐름 기록은 서버 사건 원장을 쪽 단위로 읽는다(#1126 근본 해결). 흐름 상태의 events(최근 32줄 미리보기)는 쓰지 않는다 —
+  // 응답 크기 상한으로 줄어 보던 줄이 사라졌다. 새 점검의 job만 먼저 바뀌어 앞 점검의 flow가 남아 있어도 그 flow로 읽지 않는다
+  const jobID = job?.id ?? "";
+  const history = useWorkflowEventLog(job, flow);
+  const events = history.entries;
+  const logLines = useMemo(() => crawlLogLines(events, reqs.data?.rows ?? []), [events, reqs.data]);
+  const historyNote = eventHistoryText(history.log.history);
+  // 아직 못 읽음 · 읽기 실패 · 기록 없음을 가른다(읽기 실패를 '기록 없음'으로 보이지 않게)
+  let emptyLogText = "탐색 기록을 읽는 중입니다.";
+  if (history.log.started) emptyLogText = "아직 기록이 없습니다.";
+  else if (history.error) emptyLogText = "탐색 기록을 읽지 못했습니다.";
   // 진단 요청 기록을 못 읽었을 때만 한 줄(없는 것 — 404 — 은 탐색만 한 점검이라 적지 않는다). 한 번 읽은 뒤의 다시 읽기가
   // 실패해도 알린다 — usePoll 은 실패해도 앞 자료를 남기므로, 말하지 않으면 오래된 줄이 지금 기록처럼 보인다(#1093 리뷰 P2)
   const reqMissed = !!reqs.error && !(reqs.error instanceof ApiError && reqs.error.status === 404);
   const reqStale = reqMissed && !!reqs.data;
   const pickedReq = pick?.kind === "req" ? reqKeyOf(pick.row) : null;
-  const logAt = logKey ? events.findIndex((ev) => logKeyOf(ev) === logKey) : -1;
+  const logAt = logKey ? events.findIndex((ev) => logKeyOf(jobID, ev) === logKey) : -1;
   const logEvent = logAt >= 0 ? events[logAt] : undefined;
   const logEndpoint = logEvent
     ? endpoints.find((e) => e.method === logEvent.method && e.path === logEvent.path)
@@ -1428,8 +1477,9 @@ export function WorkflowCrawlLive() {
                   <h2 id="cLogH">탐색 기록</h2>
                 </div>
                 <div className={s.log} id="cLog">
-                  {/* 한 목록에 다 싣는다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰): 흐름 기록(최근 32줄 · 탐색
-                      포함)과 진단 요청 기록(E② 저널 전체)을 합쳐 최근 것이 위. 탐색 중에는 방금 찾은 줄이 위에 보인다.
+                  {/* 한 목록에 다 싣는다(사용자 12/02 — [최근 기록 | 진단 요청 전체] 전환을 없앰): 흐름 기록(사건 원장 · 탐색
+                      포함, 오래된 줄은 아래 '이전 기록 더 보기')과 진단 요청 기록(E② 저널 전체)을 합쳐 최근 것이 위. 탐색 중에는
+                      방금 찾은 줄이 위에 보인다.
                       칸(사용자 11/25): 같은 경로의 서버 출처를 줄마다, 결과는 맨 끝. 진단 요청 줄의 기록 칸은 요청 종류,
                       출처 칸은 없다(—). 응답 · 요청 원문 칸은 서버가 저장하지 않아 두지 않는다(오른쪽 패널에 이유) */}
                   <div className={s.lh}>
@@ -1477,7 +1527,7 @@ export function WorkflowCrawlLive() {
                       }
                       const event = line.event;
                       if (event.method) {
-                        const key = logKeyOf(event);
+                        const key = logKeyOf(jobID, event);
                         const endpoint = endpointOf.get(`${event.method} ${event.path ?? ""}`);
                         const on = logKey === key;
                         // 누르면 그 기록이 오른쪽 패널에 (줄 아래로 펼치지 않는다)
@@ -1502,16 +1552,47 @@ export function WorkflowCrawlLive() {
                         );
                       }
                       return (
-                        <div className={cx(s.lr, s.sys)} key={`${event.at}:${event.kind}`}>
+                        <div className={cx(s.lr, s.sys)} key={logKeyOf(jobID, event)}>
                           <span className={s.t}>{hms(event.at)}</span>
                           <span>{eventText(event.kind)}</span>
                         </div>
                       );
                     })
                   ) : (
-                    <p className={s.empty}>아직 기록이 없습니다.</p>
+                    // 아직 못 읽음 · 읽기 실패 · 기록 없음을 가른다(읽기 실패를 '기록 없음'으로 보이지 않게)
+                    <p className={s.empty}>{emptyLogText}</p>
                   )}
                 </div>
+                {historyNote ? <p className={s.help}>{historyNote}</p> : null}
+                {history.error ? (
+                  <div className={s["log-more"]}>
+                    <span className={s.err}>
+                      {history.log.started
+                        ? `새 탐색 기록을 읽지 못했어요(보이는 탐색 줄은 마지막으로 읽은 것까지) — ${eventsMissText(history.error)}`
+                        : eventsMissText(history.error)}
+                    </span>
+                    <button className={s.btn} type="button" onClick={history.retry}>
+                      다시 읽기
+                    </button>
+                  </div>
+                ) : null}
+                {!history.log.following ? (
+                  <div className={s["log-more"]}>
+                    <span>{`이전 기록을 읽느라 화면에 둘 수 있는 ${EVENT_LOG_KEEP}줄을 넘어 최근 줄을 잠시 내려놨어요.`}</span>
+                    <button className={s.btn} type="button" onClick={history.reload}>
+                      최근 기록으로
+                    </button>
+                  </div>
+                ) : null}
+                {history.log.chunks[0]?.older ? (
+                  <div className={s["log-more"]}>
+                    {history.olderError ? <span className={s.err}>{eventsMissText(history.olderError)}</span> : null}
+                    <span>{`탐색 기록 ${events.length} / 전체 ${history.log.total}줄`}</span>
+                    <button className={s.btn} type="button" disabled={history.olderBusy} onClick={history.loadOlder}>
+                      {history.olderBusy ? "읽는 중…" : "이전 기록 더 보기"}
+                    </button>
+                  </div>
+                ) : null}
                 {reqMissed ? (
                   <div className={s["log-more"]}>
                     <span className={s.err}>

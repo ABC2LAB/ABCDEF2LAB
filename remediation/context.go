@@ -44,9 +44,64 @@ type ContextObservation struct {
 	StepID             string   `json:"step_id"`
 	DependsOn          []string `json:"depends_on,omitempty"`
 	Truncated          bool     `json:"truncated,omitempty"`
+	// ObservedEndpoint는 표시용 사본(WithObservedPaths)에만 붙는 "<메서드> <실제 요청 경로 원문>"이다. 저장본·입력 해시·
+	// 모델 입력에는 없다(비어 있으면 JSON에서 빠져 기존 직렬화와 같다).
+	ObservedEndpoint string `json:"observed_endpoint,omitempty"`
 }
 
 const UnknownContext = "미확인: 저장소와 승인된 비민감 근거에서 확인 필요"
+
+// ObservedDisplay는 실행 관측 행 하나의 표시 전용 원문이다(Input.ObservedPaths). 저장 맥락·입력 해시·AI 프롬프트에는 없다.
+type ObservedDisplay struct {
+	// Path는 E②가 남긴 실제 요청 대상 원문이다(보내지 않은 시도는 뒤에 "(보내지 않음)").
+	Path string
+	// Observation은 같은 E② 관찰의 요약 글을 Path로 다시 쓴 것이고, Replaces는 저장 맥락에 들어간 일반화 경로 요약 글이다.
+	Observation, Replaces string
+}
+
+// ShownObservation은 저장된 관찰 글 stored의 표시 글이다. stored가 E②가 이 관찰로 만든 일반화 요약(Replaces)과 정확히
+// 같을 때만 원문 경로로 쓴 같은 요약을 돌려준다. 사람이 고친 글·다른 글은 그대로 둔다.
+func (d ObservedDisplay) ShownObservation(stored string) string {
+	if d.Observation != "" && d.Replaces != "" && stored == d.Replaces {
+		return d.Observation
+	}
+	return stored
+}
+
+// WithObservedPaths는 화면·보고서에 내보낼 맥락 사본이다. 실행 관측 행 가운데 paths(EvidenceRef → 표시 원문)에 있는
+// 행에 ObservedEndpoint("<메서드> <경로 원문>")를 붙이고, 관찰 글은 ShownObservation으로 보인다.
+// Endpoint(같은 기능 묶음용 일반화 값)와 원본 c는 바꾸지 않는다.
+// 해시·저장·결속·모델 입력·상충 검사에는 원본을 쓰고 이 사본은 표시에만 쓴다(Input.ObservedPaths).
+func (c Context) WithObservedPaths(paths map[string]ObservedDisplay) Context {
+	if len(paths) == 0 || len(c.Observations) == 0 {
+		return c
+	}
+	observations := make([]ContextObservation, len(c.Observations))
+	for i, o := range c.Observations {
+		observations[i] = o
+		observations[i].DependsOn = append([]string(nil), o.DependsOn...)
+		shown := paths[o.EvidenceRef]
+		if o.Source != "observed" || shown.Path == "" {
+			continue
+		}
+		path := shown.Path
+		if o.Method != "" {
+			path = o.Method + " " + path
+		}
+		observations[i].ObservedEndpoint = path
+		observations[i].Observation = shown.ShownObservation(o.Observation)
+	}
+	c.Observations = observations
+	return c
+}
+
+// ShownEndpoint는 관측 행의 표시 경로다: 실제 요청 경로 원문이 붙었으면 그것, 아니면 일반화 Endpoint.
+func (o ContextObservation) ShownEndpoint() string {
+	if o.ObservedEndpoint != "" {
+		return o.ObservedEndpoint
+	}
+	return o.Endpoint
+}
 
 // 용어 자체가 아니라 지시 전환·실행 명령을 거른다. 보안 동작 설명은 보존한다. 규칙 · 지침 · 정책 무시는 문장 첫머리
 // 명령형일 때만 거른다(문장 중간은 'users can override the discount rules' 같은 정상 설명이라 막지 않는다).
@@ -168,4 +223,80 @@ func NormalizeContext(c Context) Context {
 		c.Observations = append(c.Observations, o)
 	}
 	return c
+}
+
+// normalizeObservedTargets는 맥락의 실행 관측 행(source=observed)에 이어진 원문만 그 행 순서대로 한 번씩 남긴다. 모양이 어긋나거나
+// 지시문 모양이면 뺀다. 총량이 MaxObservedTargetsBytes를 넘으면 뒤부터 빼고 truncated를 세운다. 다시 돌려도 같은 결과다.
+func normalizeObservedTargets(c Context, targets []ObservedTarget, truncated bool) ([]ObservedTarget, bool) {
+	if len(targets) == 0 {
+		return nil, truncated
+	}
+	byRef := map[string]ObservedTarget{}
+	for _, t := range targets {
+		if _, seen := byRef[t.EvidenceRef]; !seen && t.EvidenceRef != "" && validObservedTarget(t.Target) {
+			if !member(t.Method, "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS") {
+				t.Method = ""
+			}
+			byRef[t.EvidenceRef] = t
+		}
+	}
+	var out []ObservedTarget
+	total := 0
+	for _, o := range c.Observations {
+		t, ok := byRef[o.EvidenceRef]
+		if o.Source != "observed" || !ok {
+			continue
+		}
+		delete(byRef, o.EvidenceRef)
+		if total+len(t.Target) > MaxObservedTargetsBytes {
+			truncated = true
+			continue
+		}
+		total += len(t.Target)
+		out = append(out, t)
+	}
+	return out, truncated
+}
+
+// NormalizeObservedTargets는 저장할 입력도 Build와 같은 순서·상한으로 정리한다.
+func NormalizeObservedTargets(c Context, targets []ObservedTarget, truncated bool) ([]ObservedTarget, bool) {
+	return normalizeObservedTargets(c, targets, truncated)
+}
+
+// validObservedTarget은 E② 요청 대상 원문 모양(e2proxy.ValidRequestTarget과 같은 규칙)에 프롬프트 데이터 규칙(지시문 모양·
+// 역따옴표·역슬래시 없음)을 더한다.
+func validObservedTarget(target string) bool {
+	if target == "" || len(target) > MaxObservedTargetBytes || !utf8.ValidString(target) ||
+		!strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") ||
+		strings.ContainsAny(target, "#`\\") {
+		return false
+	}
+	for _, r := range target {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	// URL 인코딩과 폼의 '+'를 풀어 읽는 모델에도 지시문이 데이터로만 남도록 각 단계의 문장을 검사한다.
+	// E②의 보호 값 검사는 별도로 실행된다. 여기서는 프롬프트 주입 모양만 보수적으로 제외한다.
+	decoded := target
+	for i := 0; i < 8; i++ {
+		form := strings.ReplaceAll(decoded, "+", " ")
+		if instructionLike.MatchString(form) || strings.ContainsAny(form, "`\\") {
+			return false
+		}
+		for _, r := range form {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+				return false
+			}
+		}
+		next, err := url.PathUnescape(decoded)
+		if err != nil {
+			return false
+		}
+		if next == decoded {
+			return true
+		}
+		decoded = next
+	}
+	return false
 }

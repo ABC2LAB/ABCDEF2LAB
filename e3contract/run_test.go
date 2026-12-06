@@ -245,6 +245,48 @@ func TestRunMarkerCheckNotCompleteIsUndecidable(t *testing.T) {
 			if got != c.crossN {
 				t.Fatalf("B 조회 %d번, 기대 %d", got, c.crossN)
 			}
+			// A 조회에서 멈춘 판단 불가는 대상을 다시 본 것이 아니다(#1103 리뷰).
+			if v.TargetObserved != (c.crossN > 0) {
+				t.Fatalf("TargetObserved=%v, B 조회 %d번", v.TargetObserved, got)
+			}
+		})
+	}
+}
+
+// 후속 검토의 "대상을 다시 봤다"(TargetObserved)는 B 교차 조회의 완결 응답이 저널 대조까지 끝났을 때만 참이다. A 생성·조회만
+// 관찰되고 B가 안 나간 반쪽 재검토의 판단 불가가 앞선 확정을 덮지 않게 한다(#1103 리뷰). B가 거부로 관찰된 것은 다시 본 것이다.
+func TestRunTargetObservedNeedsCrossRead(t *testing.T) {
+	owner, cross := key(e3contract.PurposeRead, e3contract.RoleOwner, "note"), key(e3contract.PurposeRead, e3contract.RoleCross, "note")
+	cases := []struct {
+		name     string
+		edit     map[e3fake.Key]e3fake.Behavior
+		observed bool
+	}{
+		{"confirmed", nil, true},
+		{"create_only", map[e3fake.Key]e3fake.Behavior{owner: {NotSent: e3contract.NotSentPolicyDenied}}, false},
+		{"owner_read_only", map[e3fake.Key]e3fake.Behavior{owner: {Presence: e3contract.MarkerAbsent}}, false},
+		{"cross_not_sent", map[e3fake.Key]e3fake.Behavior{cross: {NotSent: e3contract.NotSentPolicyDenied}}, false},
+		{"cross_incomplete", map[e3fake.Key]e3fake.Behavior{cross: {Incomplete: true}}, false},
+		{"cross_denied", map[e3fake.Key]e3fake.Behavior{cross: {Status: 403, Normal: oracle.StateNo, Presence: e3contract.MarkerAbsent}}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			for k, be := range c.edit {
+				f.fake.Behaviors[k] = be
+			}
+			res := f.run(t)
+			v := verdictOf(t, res, "note")
+			if v.TargetObserved != c.observed {
+				t.Fatalf("TargetObserved=%v, 원함 %v: %+v", v.TargetObserved, c.observed, v)
+			}
+			if !c.observed && v.Value == oracle.Confirmed {
+				t.Fatalf("B 비교 없이 확정: %+v", v)
+			}
+			// 종류마다 새로 센다: 앞 종류의 관찰이 다음 종류로 넘어가지 않고, 앞 종류의 반쪽 재검토가 다음 종류를 지우지도 않는다.
+			if s := verdictOf(t, res, "secret"); !s.TargetObserved || s.Value != oracle.Confirmed {
+				t.Fatalf("다른 종류까지 바뀜: %+v", s)
+			}
 		})
 	}
 }
@@ -1178,6 +1220,10 @@ func TestRunCrossDenialRechecksIdentity(t *testing.T) {
 				v := verdictOf(t, res, "note")
 				if v.Value != oracle.Undecidable {
 					t.Fatalf("note: %+v", v)
+				}
+				// 재확인이 실패한 거부는 대상을 다시 본 것으로 치지 않는다(#1103 리뷰 2026-12-05). 살아 있는 세션의 거부는 다시 본 것이다.
+				if v.TargetObserved != (c.reason == "") {
+					t.Fatalf("TargetObserved=%v, 재확인 사유 %q", v.TargetObserved, c.reason)
 				}
 				if c.reason == "" {
 					if len(v.ProductReasons) != 0 || !slices.Contains(v.OracleReasons, oracle.ReasonDataNoMatch) ||

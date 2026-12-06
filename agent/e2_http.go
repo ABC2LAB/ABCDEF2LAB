@@ -178,9 +178,11 @@ type E2HTTPLearnedLogin struct {
 	FieldsFromResponse []string
 }
 
-// E2HTTPAccountCredential은 등록 계정 하나의 라벨·아이디·비밀번호다. 라벨은 화면·감사용 이름이다.
+// E2HTTPAccountCredential은 등록 계정 하나의 라벨·아이디·비밀번호다. 라벨은 화면·감사용 이름이다. Role은 결속 때 동결한
+// 운영자 역할 진술(member·admin, 없으면 빈 값)이다(docs/contracts/multi-account-authorization.md §2).
 type E2HTTPAccountCredential struct {
 	Label    string
+	Role     string
 	Username string
 	Password string
 }
@@ -306,6 +308,10 @@ type e2HTTPToolState struct {
 	observations map[string]e2DiagnosticObservation
 	// candidateFlush는 한국어 칸 언어 섞임으로 붙잡아 둔 진단 후보를 저장한다(Worker 세션이 끝난 뒤 한 번, flushHeldCandidates).
 	candidateFlush func(context.Context)
+	// 도는 Bash 도구 수와 세션 끝 표시다(e2_http_tool_wait.go). 세션이 끝난 뒤 시작하려는 도구는 실행하지 않는다.
+	inflight    int
+	sessionDone bool
+	toolsIdle   chan struct{}
 }
 
 // A nonzero Bash exit is returned with ErrUnavailable by Runner even when the
@@ -389,6 +395,11 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 			return permission.Allowed()
 		},
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+			// Worker 결과를 정한 뒤에 state·진단 로그를 바꾸지 않게 세션이 기다리는 도구로 센다(e2_http_tool_wait.go).
+			if !state.beginTool() {
+				return actool.Errorf("e2_http_bash_unavailable"), nil
+			}
+			defer state.endTool()
 			command, timeout, err := parseE2HTTPBash(input, hostTimeout)
 			if err != nil {
 				// 입력 형식 오류는 송신이 없는 모델 실수라 intent 결과를 정하지 않는다(C09).
@@ -865,6 +876,10 @@ func (w *Worker) runE2HTTPSession(ctx context.Context, name string, intent *db.N
 		}
 		emit(e2HTTPRecordActivity(execution, activity))
 	})
+	// 하네스가 끊긴 도구를 기다리지 않고 돌아오므로, 도는 Bash 도구가 E② 결과·진단 로그를 다 남긴 뒤에 결과를 정한다.
+	if !state.settleTools(e2HTTPToolSettleTimeout) {
+		log.Printf("[e2-http] intent %d 세션 뒤 도는 도구가 %s 안에 돌아오지 않아 마감 미완료로 봄", intent.ID, e2HTTPToolSettleTimeout)
+	}
 	// 다시 쓰라고 했지만 다시 내지 않은 후보를 표시를 붙여 저장한다. 쓰기 수에 들어가야 하므로 Writes보다 먼저다.
 	state.flushHeldCandidates(ctx)
 	counts := WriteCounts{}
@@ -1295,10 +1310,39 @@ func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Label < sorted[j].Label })
 	var b strings.Builder
 	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
+	if accountRolesStated(sorted) {
+		b.WriteString(e2HTTPAccountRoles + "\n")
+	}
 	for _, c := range sorted {
-		b.WriteString("- " + c.Label + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
+		b.WriteString("- " + c.Label + accountRoleTag(c.Role) + ": username " + strconv.Quote(c.Username) + ", password " + strconv.Quote(c.Password) + "\n")
 	}
 	return b.String()
+}
+
+// e2HTTPAccountRoles는 운영자가 역할을 진술한 계정이 있는 실행의 진단 지침이다(docs/contracts/multi-account-authorization.md
+// §2·§5). 역할은 운영자 진술이고 프로그램이 확인한 값이 아니라고 밝힌다. 역할로 전송 권한이 늘지 않으며, 관리자 전용
+// 상태 변경 기능은 어느 계정으로도 부르지 않게 한다(지시서 §11). 진술이 없는 실행의 지침 바이트는 바뀌지 않는다.
+const e2HTTPAccountRoles = `Roles in parentheses are the operator's statement of each account's privilege level in the target service; the program did not verify them. Accounts stated as member are ordinary users at the same privilege level: compare them for object-level access control (one member reading another member's objects: BOLA, IDOR when the object is addressed by a direct identifier). An account stated as admin is a target-service administrator: find functions and data that only it can use, then check with read-only requests whether a member session, or no session, can use the same function (function-level access control: BFLA). Send exactly one account's session in each request and never reuse the admin session in a request meant to test a member. An account without a stated role has an unknown privilege level; do not claim a privilege violation that depends on it. A role never widens what E2 lets you send. Never call state-changing admin functions (delete, role or permission change, payment, reset, account management) with any account.`
+
+// accountRolesStated는 역할을 진술한 계정이 하나라도 있는지다.
+func accountRolesStated(credentials []E2HTTPAccountCredential) bool {
+	for _, c := range credentials {
+		if c.Role != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// accountRoleTag는 자격 줄의 역할 꼬리표다. 진술이 없으면 빈 값이라 줄이 역할을 넣기 전과 같다. 진술할 수 없는 값은
+// 결속 검사(validE2HTTPFileAuth)가 이미 막았지만, 여기서도 알려진 값만 싣는다.
+func accountRoleTag(role string) string {
+	// 값은 diagnosisprep.AccountRoleMember·AccountRoleAdmin과 같다(agent는 diagnosisprep에 기대지 않는다).
+	switch role {
+	case "member", "admin":
+		return " (operator-stated role: " + role + ")"
+	}
+	return ""
 }
 
 // e2HTTPAccountLines는 Worker 지침의 등록 계정 부분이다: 자격 줄과, 자격이 있을 때만 같은 회차 탐색의 로그인 모양 줄.

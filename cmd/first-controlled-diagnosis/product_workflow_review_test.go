@@ -16,11 +16,11 @@ type workflowReviewStore struct {
 	fail bool
 }
 
-func (s *workflowReviewStore) Create(_ context.Context, r diagnosisflow.Record) error {
+func (s *workflowReviewStore) Create(_ context.Context, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	s.row = r
 	return nil
 }
-func (s *workflowReviewStore) Save(_ context.Context, _ uint64, r diagnosisflow.Record) error {
+func (s *workflowReviewStore) Save(_ context.Context, _ uint64, r diagnosisflow.Record, _ []diagnosisflow.LogEntry) error {
 	if s.fail {
 		return errors.New("owned projection failure")
 	}

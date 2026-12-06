@@ -343,3 +343,51 @@ func TestProviderDetailFieldsBounded(t *testing.T) {
 		t.Fatal("다듬기 규칙")
 	}
 }
+
+// 목표 닫기 사건과 회차 요약의 목표 칸은 고정 어휘·맞는 합만 받는다.
+func TestGoalFieldsBounded(t *testing.T) {
+	closed := Event{Component: "server", Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: "test_accounts_unavailable", GoalClass: "idor", Count: 1}
+	if !valid(closed) {
+		t.Fatal("goal_closed event rejected")
+	}
+	for _, class := range []string{"IDOR", "Broken Access Control", "sqli"} {
+		e := closed
+		e.GoalClass = class
+		if valid(e) {
+			t.Fatalf("goal class %q accepted", class)
+		}
+	}
+	summary := Event{Component: "supervisor", Event: "run_summary", Stage: "result_storage", Status: "succeeded",
+		Goals: &GoalSummary{Total: 3, Met: 1, Unresolved: 2, Open: 0, UnresolvedGoals: []UnresolvedGoal{{Class: "idor", Reason: "test_accounts_unavailable"}, {Class: "access_control", Reason: "unknown"}}}}
+	if !valid(summary) {
+		t.Fatal("goal summary rejected")
+	}
+	full := summary
+	full.Goals = &GoalSummary{Total: MaxGoalSummaryGoals, Unresolved: MaxGoalSummaryGoals, UnresolvedGoals: manyGoals(MaxGoalSummaryGoals)}
+	if !valid(full) {
+		t.Fatal("goal summary at the list limit rejected")
+	}
+	for name, g := range map[string]GoalSummary{
+		"sum":            {Total: 4, Met: 1, Unresolved: 2},
+		"negative":       {Total: 0, Met: 1, Unresolved: -1},
+		"more listed":    {Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{"idor", "test_accounts_unavailable"}, {"other", "unknown"}}},
+		"free reason":    {Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{"idor", "accounts locked by model"}}},
+		"free class":     {Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{"IDOR", "test_accounts_unavailable"}}},
+		"empty reason":   {Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{"idor", ""}}},
+		"too many goals": {Total: MaxGoalSummaryGoals + 1, Unresolved: MaxGoalSummaryGoals + 1, UnresolvedGoals: manyGoals(MaxGoalSummaryGoals + 1)},
+	} {
+		e := summary
+		e.Goals = &g
+		if valid(e) {
+			t.Fatalf("%s: invalid goal summary accepted", name)
+		}
+	}
+}
+
+func manyGoals(n int) []UnresolvedGoal {
+	out := make([]UnresolvedGoal, n)
+	for i := range out {
+		out[i] = UnresolvedGoal{Class: "idor", Reason: "test_accounts_unavailable"}
+	}
+	return out
+}

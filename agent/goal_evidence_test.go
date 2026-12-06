@@ -192,3 +192,68 @@ func TestPlannerProveGoalUsesContextEvidence(t *testing.T) {
 		}
 	}
 }
+
+// 프로그램이 이룰 수 없다고 닫은 목표(abandoned)는 prove_goal로 다시 열지 않고, 남은 목표가 모두 met 또는 abandoned가 되면
+// 작업을 끝낸다(계약 model-login-attempts §5-1). 모두 met일 때의 원본 동작은 그대로다.
+func TestProveGoalSettlesWithAbandonedGoals(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	task, err := pg.CreateTask("abandoned goal settle", "synthetic only", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Exec("DELETE FROM tasks WHERE id=$1", task.ID)
+		_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+	})
+	store := pg.Exploration(task.ExplorationID)
+	DecomposeWithFixedGoals(context.Background(), nil, "", "synthetic task goal", "", nil, store, task.ID, false, 0, nil, []GoalSpec{
+		{VulnClass: GoalClassIDOR, Text: "Test IDOR."}, {VulnClass: GoalClassAccessControl, Text: "Test access control."}, {Text: "Test other types."}})
+	ids := map[string]int64{}
+	nodes, _ := store.ListByKind(db.KindGoal, 10)
+	for _, n := range nodes {
+		ids[goalVulnClass(n.Payload)] = n.ID
+	}
+	fact, err := store.AddNode(db.KindFact, map[string]any{"summary": "synthetic"}, 5, "confirmed", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := NewToolSet(store, "planner")
+	prove := func(goal int64) (bool, string) {
+		input, _ := json.Marshal(map[string]any{"goal_id": goal, "evidence_id": fact, "reason": "tested"})
+		result, err := tools.proveGoal().Call(context.Background(), input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.IsError, fmt.Sprint(result.Content)
+	}
+	if won, err := store.AbandonOpenGoal(ids[GoalClassIDOR], "test_accounts_unavailable"); err != nil || !won {
+		t.Fatalf("IDOR 목표를 닫지 못함 %v %v", won, err)
+	}
+	if won, _ := store.AbandonOpenGoal(ids[GoalClassIDOR], "test_accounts_unavailable"); won {
+		t.Fatal("닫힌 목표를 다시 닫음")
+	}
+	if isErr, text := prove(ids[GoalClassIDOR]); !isErr || !strings.Contains(text, "closed as unresolved") {
+		t.Fatalf("미결 목표를 증명함: %v %s", isErr, text)
+	}
+	if n, _ := store.GetNode(ids[GoalClassIDOR]); n.State != db.GoalStateAbandoned || n.BlockedReason != "test_accounts_unavailable" {
+		t.Fatalf("미결 목표가 바뀜: %s %q", n.State, n.BlockedReason)
+	}
+	if isErr, _ := prove(ids[""]); isErr || tools.GoalMet {
+		t.Fatalf("열린 목표가 남았는데 끝냄 (오류 %v, GoalMet %v)", isErr, tools.GoalMet)
+	}
+	if isErr, text := prove(ids[GoalClassAccessControl]); isErr || !tools.GoalMet || !strings.Contains(text, "met or was closed as unresolved") || !strings.Contains(tools.Reason, "미결 1") {
+		t.Fatalf("목표가 모두 결론인데 끝내지 않음: %v %v %s / %s", isErr, tools.GoalMet, text, tools.Reason)
+	}
+	// 달성한 목표는 abandoned로 덮지 않는다.
+	if won, _ := store.AbandonOpenGoal(ids[""], "test_accounts_unavailable"); won {
+		t.Fatal("달성한 목표를 미결로 덮음")
+	}
+}

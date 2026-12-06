@@ -14,8 +14,8 @@ import (
 
 var errCandidateVerificationHistory = errors.New("candidate verification history invalid")
 
-// 완료 보고서는 같은 PostgreSQL snapshot에서 최근 요청의 처리 상태만 투영한다.
-// 최초 자동 판정과 원본 종료 기록을 덮어쓰지 않는다.
+// 완료 보고서는 같은 PostgreSQL snapshot에서 최근 요청의 처리 상태만 투영한다(접근통제 후속 검토 e3/v1은 대상을 실제로 다시 본
+// 마지막 시도가 현재 판정이다 — currentAccessReviewAttempt). 최초 자동 판정과 원본 종료 기록을 덮어쓰지 않는다.
 func attachLatestCandidateVerifications(ctx context.Context, tx *sql.Tx, taskID int64, candidates []db.DiagnosticReportCandidate, automatic map[int64]report.CandidateAssessment, out *report.DiagnosticReport) error {
 	byID := make(map[int64]db.DiagnosticReportCandidate, len(candidates))
 	entryIndex := make(map[int64]int, len(candidates))
@@ -86,6 +86,20 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 			validateCandidateLLMEvidence(ctx, tx, row, binding) != nil {
 			return errCandidateVerificationHistory
 		}
+		// 접근통제 후속 검토는 대상을 실제로 다시 본 시도(결정 시도)만 현재 판정을 바꾼다. 최근 요청이 관찰 없이 끝났거나 진행 중이면
+		// 앞선 결정 시도를 현재 판정으로 투영하고 최근 요청은 따로 남긴다(팀 결정 2026-12-02).
+		var accessRetry, accessPrevious *report.DiagnosticAccessAttempt
+		if row.Method == AccessReviewMethod {
+			current, err := currentAccessReviewAttempt(ctx, tx, taskID, candidateID, row, step, binding, candidateRow.Candidate, assessment)
+			if errors.Is(err, ErrAccessReview) {
+				return errCandidateVerificationHistory
+			}
+			if err != nil {
+				return err
+			}
+			row, step, binding = current.row, current.step, current.binding
+			accessRetry, accessPrevious = current.retry, current.previous
+		}
 		var analysis *candidateAnalysisView
 		var answers []candidateBusinessAnswer
 		if row.Method == "llm/v1" {
@@ -119,6 +133,7 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 		latest := &report.DiagnosticLatestVerification{
 			State: row.Latest.State, Verdict: verdict, Reason: row.Latest.Reason,
 			Method: row.Method, EvidenceDigest: row.OriginalDigest, RequestedAt: row.RequestedAt,
+			AccessRetry: accessRetry, AccessPrevious: accessPrevious,
 		}
 		if row.Method == "llm/v1" {
 			latest.Verdict = displayModelVerdict(verdict)
@@ -248,6 +263,11 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 			case "insufficient":
 				entry.Outcome = "review"
 			default:
+				return errCandidateVerificationHistory
+			}
+		}
+		if row.Method == AccessReviewMethod {
+			if err := projectAccessReview(ctx, tx, row.ID, row.Latest.State, verdict, row.Latest.Reason, assessment, entry, latest); err != nil {
 				return errCandidateVerificationHistory
 			}
 		}

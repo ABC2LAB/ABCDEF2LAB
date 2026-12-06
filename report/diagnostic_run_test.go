@@ -59,3 +59,34 @@ func TestDiagnosticExportsCarryRunResult(t *testing.T) {
 		t.Fatal("missing run record not stated", err)
 	}
 }
+
+// 목표 결론 한 줄(계약 model-login-attempts §5-1): 달성·판단 불가·결론 없음 수와 판단 불가 목표의 유형·사유를 쓰고, 판단 불가가
+// 취약점 없음이 아니라고 적는다. 목표가 없으면 줄을 싣지 않는다. HTML·DOCX 모두 싣는다.
+func TestDiagnosticGoalText(t *testing.T) {
+	if DiagnosticGoalText(nil) != "" || DiagnosticGoalText(&DiagnosticGoals{}) != "" {
+		t.Fatal("목표 없이 줄을 씀")
+	}
+	got := DiagnosticGoalText(&DiagnosticGoals{Total: 3, Met: 1, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"idor", "test_accounts_unavailable"}, {"access_control", "unknown"}}})
+	want := "목표 3개: 달성(계획자 판단) 1 · 판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족, 접근통제: 사유 확인 불가). 판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다."
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	if got := DiagnosticGoalText(&DiagnosticGoals{Total: 2, Met: 1, Open: 1}); got != "목표 2개: 달성(계획자 판단) 1 · 판단 불가 0 · 결론 없음 1." {
+		t.Fatalf("미결 없는 줄 %q", got)
+	}
+	in := diagnosticFixture()
+	in.Goals = &DiagnosticGoals{Total: 3, Met: 1, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"idor", "test_accounts_unavailable"}, {"access_control", "unknown"}}}
+	html, err := DiagnosticHTML(in)
+	if err != nil || !strings.Contains(string(html), "판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족") {
+		t.Fatalf("html err=%v", err)
+	}
+	docx, err := DiagnosticDOCX(in)
+	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), "판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족") {
+		t.Fatalf("docx err=%v", err)
+	}
+	in.Goals = nil
+	html, err = DiagnosticHTML(in)
+	if err != nil || strings.Contains(string(html), "달성(계획자 판단)") {
+		t.Fatal("목표 없이 목표 줄을 씀", err)
+	}
+}

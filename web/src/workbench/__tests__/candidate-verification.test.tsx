@@ -11,14 +11,22 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
   apiFetch: vi.fn(),
 }));
 
+// 정책 확인 API(후보 종류)는 따로 둔다: 기본은 접근통제 후보가 아니라 모델 선택 검증이다
+vi.mock("../live/accessPolicy", async (original) => ({
+  ...(await original<typeof import("../live/accessPolicy")>()),
+  getCandidateAccessPolicy: vi.fn(),
+}));
+
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
+import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
   ERROR_TEXT,
   errorText,
   parseVerificationPage,
   REASON_TEXT,
   readVerifications,
+  VERDICT_TEXT,
 } from "../live/candidateVerification";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
@@ -73,6 +81,8 @@ afterEach(cleanup);
 // 중괄호로 감싼다: mockReset() 은 mock 자신(함수)을 돌려주고, beforeEach 가 돌려준 함수는 시험 뒤 정리 함수로 불린다
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
+  vi.mocked(getCandidateAccessPolicy).mockReset();
+  vi.mocked(getCandidateAccessPolicy).mockResolvedValue({ kind: null } as never);
 });
 
 describe("선택 검증 파서(계약 fixture)", () => {
@@ -133,6 +143,15 @@ describe("선택 검증 파서(계약 fixture)", () => {
       expect(text).toMatch(/이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요\.$/);
       expect(text).not.toMatch(/아무것도 보내지 않았/);
     }
+  });
+
+  it("후속 검토(e3/v1) 종료 사유 상수는 모두 화면 문구가 있다(코드 그대로 보이지 않게)", () => {
+    const go = readFileSync(resolve(process.cwd(), "../server/candidate_access_review.go"), "utf8");
+    const codes = [...go.matchAll(/\bAccessReviewReason[A-Za-z]+\s*=\s*"([a-z][a-z0-9_]*)"/g)].map((m) => m[1]);
+    expect(codes).toEqual(
+      expect.arrayContaining(["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified", "user_cancelled"]),
+    );
+    expect(codes.filter((c) => !REASON_TEXT[c])).toEqual([]);
   });
 
   it("계정 붙은 후보(9칸-2a)의 실행 종료 사유는 승인한 요청을 보내지 않았다는 범위로만 쓴다", () => {
@@ -338,5 +357,310 @@ describe("취약점 상세 선택 검증 칸", () => {
     });
     fireEvent.click(within(card()).getByRole("button", { name: "다시 검증 요청" }));
     expect(await within(card()).findByRole("alert")).toHaveTextContent("후보 근거가 바뀌었어요");
+  });
+});
+
+describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () => {
+  const card = () => screen.getByRole("region", { name: "선택 검증" });
+  const objectPolicy = (over: Record<string, unknown> = {}) => ({
+    candidateId: 7,
+    evidenceDigest: D("9"),
+    status: "policy_needed" as const,
+    kind: "object" as const,
+    observation: {
+      method: "GET",
+      path: "/api/orders/12",
+      template: "/api/orders/{id}",
+      authContext: "account",
+      accountLabel: "A",
+      accountRole: "member" as const,
+      roleReconfirmRequired: false,
+      statusCode: 200,
+    },
+    policy: null,
+    verificationReady: false,
+    missing: ["policy_unresolved" as const],
+    dataPaths: [] as string[],
+    ...over,
+  });
+  const review = (state: string, over: Record<string, unknown> = {}) =>
+    verification("requested", {
+      method: "e3/v1",
+      latest: { process_state: state, reason: "selected_by_user", sources: [], at: "2026-12-01T01:00:00Z" },
+      ...over,
+    });
+
+  it("후보 종류 조회가 실패하면 검증 방법을 임의로 골라 보내지 않고, [후보 종류 다시 읽기]로 다시 읽어 열린다(#1064 리뷰 P3)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockRejectedValueOnce(new ApiError(503, "unavailable"));
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText(/^후보 종류를 확인하지 못했어요/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    fireEvent.click(screen.getByRole("button", { name: "후보 종류 다시 읽기" }));
+    expect(await screen.findByRole("button", { name: "이 후보 재현 검증" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "후보 종류 다시 읽기" })).toBeNull();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+  });
+
+  it("객체 접근통제 후보면 제목 · 버튼이 프로그램 확정이고 e3/v1 로 요청한다(정책 질문은 고르기 전엔 없음)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    serve(page(), page([review("requested")]));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "권한 정책 확인" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
+    await waitFor(() => expect(within(card()).getByText("조건 확인 · 대기")).toBeInTheDocument());
+    const post = calls().findIndex((c) => c[1] === "POST");
+    expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications");
+    expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
+    // 고른 뒤 조건 대기면 같은 칸 안에서 정책을 묻는다. 후속 검토는 모델 단계 줄을 두지 않고, 취소(R3)는 기존 버튼 모양 그대로다
+    expect(await within(card()).findByRole("region", { name: "권한 정책 확인" })).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "검증 취소" })).toBeInTheDocument();
+    expect(within(card()).queryByRole("list", { name: "검증 단계" })).toBeNull();
+    // 계정 역할 등을 고친 뒤 같은 요청 키로 다시 보내 조건을 다시 보게 한다(새 이력 없음)
+    fireEvent.click(within(card()).getByRole("button", { name: "조건 다시 확인" }));
+    await waitFor(() => expect(calls().filter((c) => c[1] === "POST")).toHaveLength(2));
+    const again = calls().length - 1 - [...calls()].reverse().findIndex((c) => c[1] === "POST");
+    expect(bodyOf(again)).toEqual({ request_id: "ui-request-0001", evidence_digest: D("9"), method: "e3/v1" });
+  });
+
+  it("객체 · 기능 수준이 모호한 후보는 어느 검증 경로도 열지 않고 확인되지 않음 사유를 보인다(작업 지시 §3.4)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(
+      objectPolicy({ status: "kind_ambiguous", kind: null, observation: null, missing: [] }) as never,
+    );
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByText(/검증 경로를 정할 수 없어요/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "선택 검증" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+    expect(calls().some((c) => c[1] === "POST")).toBe(false);
+  });
+
+  it("기능 수준(BFLA) 후보도 프로그램 확정(e3/v1)이고, 조회만 하는 권한 비교라고 안내한다(D1)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(
+      objectPolicy({
+        kind: "function",
+        observation: { ...objectPolicy().observation, path: "/api/admin/users", template: "/api/admin/users" },
+      }),
+    );
+    const bfla = { access_class: { class: "bfla", direct_object_reference: false, source: "candidate" } };
+    serve(page([], bfla), page([review("requested")], bfla));
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
+    expect(screen.getByText(/관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
+    // 분류(D4)는 보고서와 같은 문구로 보인다(최초 후보 표기, 미검증)
+    expect(
+      within(card()).getByText("접근통제 분류 · BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)"),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
+    await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
+    const post = calls().findIndex((c) => c[1] === "POST");
+    expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
+  });
+
+  it("후속 검토 취소(R3): 조건 대기 · 실행 중이면 같은 취소 버튼으로 cancel 을 보내고, 끝난 검토에는 버튼이 없다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
+    for (const st of ["requested", "running"]) {
+      const row = review(st, {
+        latest: {
+          process_state: st,
+          reason: st === "running" ? "execution_started" : "selected_by_user",
+          sources: [],
+          at: "2026-12-01T01:00:00Z",
+        },
+      });
+      serve(page([row]), page([row]));
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      // 같은 시험 안에서 앞 상태가 보낸 취소 POST는 이번 상태의 첫 클릭 판정에 포함하지 않는다.
+      const callStart = calls().length;
+      const currentCalls = () => calls().slice(callStart);
+      fireEvent.click(await within(region).findByRole("button", { name: "검증 취소" }));
+      if (st === "running") {
+        // 실행 중 취소는 되돌릴 수 없어 한 번 더 확인한다 — 첫 클릭만으로는 보내지 않는다(#1079 리뷰 참고)
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(false);
+        fireEvent.click(within(region).getByRole("button", { name: "그만두기" }));
+        expect(within(region).getByRole("button", { name: "검증 취소" })).toBeInTheDocument();
+        fireEvent.click(within(region).getByRole("button", { name: "검증 취소" }));
+        fireEvent.click(within(region).getByRole("button", { name: "취소 확정" }));
+      }
+      await waitFor(() =>
+        expect(currentCalls().some((c) => c[1] === "POST" && String(c[0]).endsWith("/cancel"))).toBe(true),
+      );
+      const post = calls().findIndex((c, i) => i >= callStart && c[1] === "POST" && String(c[0]).endsWith("/cancel"));
+      expect(calls()[post][0]).toBe(`/api/product/tasks/42/candidates/7/verifications/${row.id}/cancel`);
+      // e3/v1 에는 계획 판본이 없다(빈 본문)
+      expect(bodyOf(post)).toEqual({});
+      view.unmount();
+    }
+    for (const st of ["completed", "cancelled", "failed"]) {
+      const reason = { completed: "e3_undecidable", cancelled: "user_cancelled", failed: "execution_failed" }[
+        st
+      ] as string;
+      const row = review(st, {
+        latest: {
+          process_state: st,
+          reason,
+          ...(st === "completed" ? { verdict: "insufficient" } : {}),
+          sources: [],
+          at: "2026-12-01T01:00:00Z",
+        },
+      });
+      serve(page([row]));
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      // 끝난 검토의 사유가 실제로 그려진 뒤에 버튼이 없는지 본다(카드가 안 그려져서 없는 것과 가른다)
+      expect(await within(region).findByText(REASON_TEXT[reason])).toBeInTheDocument();
+      expect(within(region).queryByRole("button", { name: "검증 취소" })).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("완료된 후속 검토는 프로그램(E③) 판정 딱지로 보인다(모델 판정 글이 아님)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page(
+        [
+          review("completed", {
+            latest: {
+              process_state: "completed",
+              verdict: "confirmed",
+              reason: "e3_confirmed",
+              sources: [],
+              execution_ref: "run-e3-review-101-9999999999999999",
+              at: "2026-12-01T01:05:00Z",
+            },
+          }),
+        ],
+        { access_class: { class: "bola", direct_object_reference: true, source: "program" } },
+      ),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+    ).toBeInTheDocument();
+    expect(within(card()).getByText("프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.")).toBeInTheDocument();
+    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+    expect(
+      within(card()).getByText(
+        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("분류 칸은 정해진 모양만 받는다(BFLA 에 IDOR 세부 표시 · 모르는 분류 · 덧붙은 칸이면 응답을 버림)", () => {
+    expect(parseVerificationPage(page(), "42", "7").access_class).toBeNull();
+    expect(
+      parseVerificationPage(
+        page([], { access_class: { class: "bola", direct_object_reference: false, source: "candidate" } }),
+        "42",
+        "7",
+      ).access_class,
+    ).toEqual({ class: "bola", directObjectReference: false, source: "candidate" });
+    for (const bad of [
+      { class: "bfla", direct_object_reference: true, source: "program" },
+      { class: "idor", direct_object_reference: true, source: "program" },
+      { class: "bola", direct_object_reference: "true", source: "program" },
+      { class: "bola", direct_object_reference: true, source: "model" },
+      { class: "bola", direct_object_reference: true, source: "program", cwe: "CWE-639" },
+      "bola",
+    ])
+      expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
+  });
+
+  // 현재 판정 근거 시도(selected-access-review §6, 서버 access_decisive_id) — #1103 이경준 리뷰
+  const decided = (id: string, verdict: string, reason: string) =>
+    review("completed", {
+      id,
+      latest: { process_state: "completed", verdict, reason, sources: [], at: "2026-12-01T01:05:00Z" },
+    });
+
+  it("최근 재선택이 대상을 다시 보지 못하고 끝나면, 현재 판정은 이전 확정 그대로라고 말하고 이력에 근거 딱지를 붙인다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    // B 거부 뒤 신원 재확인 실패도 대상을 다시 본 것이 아니다. 그 이유가 최근 시도 사유로 보인다(#1103 리뷰 2026-12-05)
+    for (const reason of ["e3_not_run", "e3_recheck_session_expired", "e3_recheck_unverified"]) {
+      serve(
+        page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", reason)], {
+          access_decisive_id: "101",
+        }),
+      );
+      const view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      const region = await screen.findByRole("region", { name: "선택 검증" });
+      expect(
+        await within(region).findByText(
+          /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(within(region).getByText(REASON_TEXT[reason])).toBeInTheDocument();
+      // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
+      const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
+      expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
+      expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
+      expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("새 선택이 진행 중이면 끝나기 전까지 이전 판정 그대로, 근거가 최근 시도거나 칸이 없으면 덧붙이지 않는다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page([decided("101", "negative", "e3_allowed"), review("running", { id: "102" })], { access_decisive_id: "101" }),
+    );
+    let view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText(
+        /^이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증\(.* · 정책상 허용 · 프로그램\(E③\)\) 그대로예요\.$/,
+      ),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    // 근거 시도가 이 쪽 이력에 없으면(앞 쪽) 시각 · 판정 없이
+    serve(page([review("requested", { id: "102" })], { access_decisive_id: "90" }));
+    view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await screen.findByText("이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증 그대로예요."),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    for (const p of [
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_access_denied")], {
+        access_decisive_id: "102",
+      }),
+      page([decided("101", "confirmed", "e3_confirmed"), decided("102", "insufficient", "e3_not_run")]),
+    ]) {
+      serve(p);
+      view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("이전 검증 1건");
+      expect(screen.queryByText(/그대로예요/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("근거 시도 ID는 양의 정수 문자열만, 이 쪽에 있으면 끝난 후속 검토만 받는다", () => {
+    expect(parseVerificationPage(page(), "42", "7").access_decisive_id).toBeNull();
+    expect(
+      parseVerificationPage(
+        page([decided("101", "confirmed", "e3_confirmed")], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ).access_decisive_id,
+    ).toBe("101");
+    // 앞 쪽(이 쪽에 없음)은 그대로
+    expect(parseVerificationPage(page([], { access_decisive_id: "9" }), "42", "7").access_decisive_id).toBe("9");
+    for (const bad of [101, "0", "01", "abc", null, ""])
+      expect(() => parseVerificationPage(page([], { access_decisive_id: bad }), "42", "7")).toThrow();
+    // 진행 중 후속 검토 · 모델 검증을 근거로 가리키면 계약 밖
+    expect(() =>
+      parseVerificationPage(page([review("running", { id: "101" })], { access_decisive_id: "101" }), "42", "7"),
+    ).toThrow();
+    expect(() =>
+      parseVerificationPage(
+        page([verification("model_supported", { id: "101" })], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ),
+    ).toThrow();
   });
 });
