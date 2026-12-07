@@ -28,9 +28,6 @@ import (
 //   - 그 밖의 유형 목표는 닫지 않는다. host 로그인 회차(판정기 없음)는 이번 범위 밖이다.
 const unresolvedReasonTestAccounts = "test_accounts_unavailable"
 
-// unresolvedReasonUnknown은 미결 목표의 사유가 비었거나 고정 어휘 밖일 때 내보내는 값이다.
-const unresolvedReasonUnknown = "unknown"
-
 // 진단 로그·보고서에 싣는 목표 유형 이름이다(목표 payload vulnclass에서 고정 어휘로 줄인다).
 const (
 	goalLogClassIDOR          = "idor"
@@ -130,14 +127,6 @@ func (r *E2HTTPRuntime) closeUnresolvableGoals(ctx context.Context, t *e2HTTPRun
 // taskGoalConclusion은 작업 목표 하나의 결론이다(진단 로그 run_summary·보고서가 같은 값으로 센다).
 type taskGoalConclusion struct{ state, class, reason string }
 
-// unresolvedGoalReason은 미결 목표의 저장된 사유를 고정 어휘로 줄인다. 비었거나 어휘 밖이면 unknown이다.
-func unresolvedGoalReason(stored string) string {
-	if stored == unresolvedReasonTestAccounts {
-		return stored
-	}
-	return unresolvedReasonUnknown
-}
-
 // readTaskGoalConclusions는 작업의 목표를 id 순으로 읽는다. 미결(abandoned) 사유가 비었거나 어휘 밖이면 unknown이다.
 func readTaskGoalConclusions(ctx context.Context, q firstDiagnosisQuerier, task int64) ([]taskGoalConclusion, error) {
 	rows, err := q.QueryContext(ctx, `SELECT n.state, COALESCE(n.blocked_reason,''), COALESCE(n.payload->>'vulnclass','') FROM tasks t
@@ -152,8 +141,8 @@ func readTaskGoalConclusions(ctx context.Context, q firstDiagnosisQuerier, task 
 		if err := rows.Scan(&state, &reason, &vulnClass); err != nil {
 			return nil, err
 		}
-		if state == db.GoalStateAbandoned {
-			reason = unresolvedGoalReason(reason)
+		if state == db.GoalStateAbandoned && reason != unresolvedReasonTestAccounts {
+			reason = "unknown"
 		}
 		out = append(out, taskGoalConclusion{state: state, class: goalLogClass(vulnClass), reason: reason})
 	}

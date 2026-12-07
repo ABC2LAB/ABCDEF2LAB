@@ -214,11 +214,8 @@ type GoalDTO struct {
 	Text      string `json:"text"`
 	VulnClass string `json:"vulnclass,omitempty"`
 	State     string `json:"state"`
-	// UnresolvedReason는 미결(abandoned) 목표의 사유다(고정 어휘, 어휘 밖이면 unknown). 다른 상태면 비운다. 화면이 '판단 불가'
-	// 까닭을 보이려고 싣는다(docs/contracts/model-login-attempts.md §5-1).
-	UnresolvedReason string `json:"unresolved_reason,omitempty"`
-	Origin           string `json:"origin,omitempty"`
-	TS               string `json:"ts"`
+	Origin    string `json:"origin,omitempty"`
+	TS        string `json:"ts"`
 }
 
 func goalDTO(n *db.Node) GoalDTO {
@@ -227,7 +224,7 @@ func goalDTO(n *db.Node) GoalDTO {
 		VulnClass string `json:"vulnclass"`
 	}
 	_ = json.Unmarshal(n.Payload, &p)
-	dto := GoalDTO{
+	return GoalDTO{
 		ID:        i64s(n.ID),
 		Text:      p.Text,
 		VulnClass: p.VulnClass,
@@ -235,10 +232,6 @@ func goalDTO(n *db.Node) GoalDTO {
 		Origin:    n.Origin,
 		TS:        rfc3339(n.CreatedAt),
 	}
-	if n.State == db.GoalStateAbandoned {
-		dto.UnresolvedReason = unresolvedGoalReason(n.BlockedReason)
-	}
-	return dto
 }
 
 func goalDTOs(in []*db.Node) []GoalDTO {
