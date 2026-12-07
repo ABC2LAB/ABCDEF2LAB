@@ -1,0 +1,102 @@
+{
+ "format": "abc2lab.eval-endpoints/v1",
+ "target": "OWASP NodeGoat",
+ "source": {
+  "kind": "express",
+  "origin": "연습 이미지 abc2lab-practice-nodegoat:c5cb68a7084e(sha256:e6bbbf4eb77959a5497d9afbce23e0e8d8dc112fe7623f9252757d0fe887d5b7)의 /home/node/app/app/routes/ (OWASP/NodeGoat c5cb68a7084e4ae7dcc60e6a98768720a81841e8 같은 파일과 바이트 같음)",
+  "files": [
+   {
+    "name": "index.js",
+    "sha256": "3ab970b2888bc1501515db24a83cc7851ac9c09d00948c652300401515185eb5"
+   },
+   {
+    "name": "tutorial.js",
+    "sha256": "502e0b959b37cbc844d15eadd7a78a40b5281155fcf8d532f0e4abdd2fee8eb9"
+   }
+  ]
+ },
+ "script": "scripts/eval/extract_endpoints.py",
+ "note": "채점 전용(제품 입력 아님). 손으로 고치지 말고 스크립트로 다시 만든다.",
+ "endpoints": [
+  {
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "method": "GET",
+   "path": "/allocations/{userId}"
+  },
+  {
+   "method": "GET",
+   "path": "/benefits"
+  },
+  {
+   "method": "POST",
+   "path": "/benefits"
+  },
+  {
+   "method": "GET",
+   "path": "/contributions"
+  },
+  {
+   "method": "POST",
+   "path": "/contributions"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "method": "GET",
+   "path": "/learn"
+  },
+  {
+   "method": "GET",
+   "path": "/login"
+  },
+  {
+   "method": "POST",
+   "path": "/login"
+  },
+  {
+   "method": "GET",
+   "path": "/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/memos"
+  },
+  {
+   "method": "POST",
+   "path": "/memos"
+  },
+  {
+   "method": "GET",
+   "path": "/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/profile"
+  },
+  {
+   "method": "GET",
+   "path": "/research"
+  },
+  {
+   "method": "GET",
+   "path": "/signup"
+  },
+  {
+   "method": "POST",
+   "path": "/signup"
+  },
+  {
+   "method": "GET",
+   "path": "/tutorial"
+  },
+  {
+   "method": "GET",
+   "path": "/tutorial/{page}"
+  }
+ ]
+}
