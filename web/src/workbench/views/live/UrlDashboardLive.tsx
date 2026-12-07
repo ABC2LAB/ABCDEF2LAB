@@ -93,17 +93,6 @@ function DashStrip({
   tokens: { input: number; output: number } | null;
 }) {
   const byOutcome = (o: string) => found.filter((e) => diagnosticOutcome(e) === o).length;
-  const bySev = (k: SevF) => found.filter((e) => diagnosticOutcome(e) === "confirmed" && sevOf(e) === k).length;
-  const sevSub = SEV_RANK.filter((k) => k !== "none" || bySev(k) > 0)
-    .map((k) => `확정 ${k === "none" ? "위험도 미평가" : SEVL[k]} ${bySev(k)}`)
-    .join(" · ");
-  const estimates = SEV_RANK.filter((k) => k !== "none")
-    .map((k) => {
-      const count = found.filter((e) => diagnosticOutcome(e) === "review" && sevOf(e) === k).length;
-      return count ? `검토 필요 ${SEVL[k]} ${count}` : "";
-    })
-    .filter(Boolean)
-    .join(" · ");
   const decide = approvals === null ? null : approvals + (selecting ? 1 : 0);
   // 시안 결정 대기 보조 글: 남은 것만 ('승인 1 · 경로 선택 1'), 없으면 '모두 결정함'
   const decideSub = [approvals ? `승인 ${approvals}` : null, selecting ? "경로 선택 1" : null]
@@ -123,10 +112,13 @@ function DashStrip({
         <div className={s.v} id="dSevN">
           {ready ? found.length : "—"}
         </div>
-        <div className={s.sub} id="dSevSub">
-          {/* 위험도 계약: 확정 분포와 예상(검토 필요) 분포를 섞지 않고 따로 적는다 */}
-          {ready ? [sevSub, estimates].filter(Boolean).join(" · ") : notReady("결과가 저장되면 셉니다")}
-        </div>
+        {/* 위험도별 수('확정 심각 0 · … · 검토 필요 중간 3')는 적지 않는다(사용자 12/07 — 보기 싫음). 같은 수가 바로 아래
+            위험도 원 · 판정 원과 목록 위험도 거르기 버튼에 있다. 결과 전 · 읽기 실패 안내만 둔다 */}
+        {ready ? null : (
+          <div className={s.sub} id="dSevSub">
+            {notReady("결과가 저장되면 셉니다")}
+          </div>
+        )}
       </div>
       <div className={cx(s.cell, !!decide && s.warn)} id="dDecide">
         <div className={s.k}>결정 대기</div>
