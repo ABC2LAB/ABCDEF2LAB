@@ -126,6 +126,31 @@ it("원형 범례: 통합 대시보드는 조각 색 점 + 위험도 이름 + �
   expect(li.querySelector("i")).toBeNull();
 });
 
+it("위험도 딱지 범례는 수를 딱지 바로 옆에 두고 그 묶음을 오른쪽 끝에 붙인다(두 칸 격자, 사용자 12/07) — 다른 범례는 그대로", () => {
+  const sev = (k: string, label: string, n: number) => ({
+    key: k,
+    label,
+    value: n,
+    color: `var(--ring-${k})`,
+    tag: <span className={s.sev}>{label}</span>,
+  });
+  render(<RingCard title="위험도" ring={null} legend={[sev("crit", "심각", 0), sev("hi", "높음", 3)]} />);
+  const list = screen.getByRole("list");
+  expect(list.className).toMatch(/dring-tl/);
+  cleanup();
+  render(
+    <RingCard title="판정" ring={null} legend={[{ key: "c", label: "확정", value: 1, color: "var(--accent)" }]} />,
+  );
+  expect(screen.getByRole("list").className).not.toMatch(/dring-tl/);
+  const rule = (sel: string) =>
+    [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+      ([, x]) => x.trim() === sel,
+    )?.[2] ?? "";
+  expect(rule(".dring-l.dring-tl")).toMatch(/grid-template-columns:\s*max-content max-content/);
+  expect(rule(".dring-l.dring-tl")).toMatch(/justify-content:\s*end/);
+  expect(rule(".dring-l.dring-tl b")).toMatch(/margin-left:\s*0/);
+});
+
 it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 들어가는 폭 — 이행점검 표 · 전체 취약점 표, 좁은 폭 포함(사용자 11/30)", () => {
   // 이행점검 표 위험도 칸이 76px(좁은 폭 64px)이라 '위험도 미평가' 딱지가 취약점 제목을 덮었다
   const MIN_SEV_COL = 96;
