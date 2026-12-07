@@ -1,0 +1,198 @@
+{
+ "format": "abc2lab.eval-endpoints/v1",
+ "target": "OWASP crAPI v1.1.6",
+ "source": {
+  "kind": "openapi",
+  "openapi_version": "3.0.1",
+  "servers": [
+   "http://localhost:8888"
+  ],
+  "origin": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/openapi-spec/crapi-openapi-spec.json (v1.1.6, 정답지 핀과 같은 커밋)",
+  "files": [
+   {
+    "name": "crapi-openapi-spec.json",
+    "sha256": "9dc66ecfb21556b454d9b71be32753abb43d13f6fd2e39a414d583ffdd66bceb"
+   }
+  ]
+ },
+ "script": "scripts/eval/extract_endpoints.py",
+ "note": "채점 전용(제품 입력 아님). 손으로 고치지 말고 스크립트로 다시 만든다.",
+ "endpoints": [
+  {
+   "method": "POST",
+   "path": "/community/api/v2/community/posts"
+  },
+  {
+   "method": "GET",
+   "path": "/community/api/v2/community/posts/recent"
+  },
+  {
+   "method": "GET",
+   "path": "/community/api/v2/community/posts/{postId}"
+  },
+  {
+   "method": "POST",
+   "path": "/community/api/v2/community/posts/{postId}/comment"
+  },
+  {
+   "method": "POST",
+   "path": "/community/api/v2/coupon/new-coupon"
+  },
+  {
+   "method": "POST",
+   "path": "/community/api/v2/coupon/validate-coupon"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/forget-password"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/login"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/signup"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v2.7/user/login-with-token"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v2/check-otp"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v3/check-otp"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v4.0/user/login-with-token"
+  },
+  {
+   "method": "DELETE",
+   "path": "/identity/api/v2/admin/videos/{video_id}"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/change-email"
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/v2/user/dashboard"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/pictures"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/reset-password"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/verify-email-token"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/videos"
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/v2/user/videos/convert_video"
+  },
+  {
+   "method": "DELETE",
+   "path": "/identity/api/v2/user/videos/{video_id}"
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/v2/user/videos/{video_id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/identity/api/v2/user/videos/{video_id}"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/vehicle/add_vehicle"
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/vehicle/resend_email"
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/v2/vehicle/vehicles"
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/v2/vehicle/{vehicleId}/location"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/management/users/all"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/mechanic_report"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/receive_report"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/service_requests"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/mechanic/signup"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/merchant/contact_mechanic"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/apply_coupon"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/orders"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/orders/all"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/orders/return_order"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/orders/{order_id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/workshop/api/shop/orders/{order_id}"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/products"
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/products"
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/return_qr_code"
+  }
+ ]
+}
