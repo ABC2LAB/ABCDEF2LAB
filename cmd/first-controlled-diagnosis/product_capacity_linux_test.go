@@ -36,7 +36,7 @@ func TestProductInstallCapacityBoundariesBeforeSideEffects(t *testing.T) {
 			if os.Chmod(root, 0700) != nil {
 				t.Fatal("fixture")
 			}
-			input := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "owned", "admin_password": "synthetic-only-install-password", "valid_for_hours": tc.hours, "max_runs": tc.runs, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}}
+			input := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "owned", "admin_password": "synthetic-only-install-password", "valid_for_hours": tc.hours, "max_runs": tc.runs, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}, "target_policy": map[string]any{"workflow": testInstallWorkflow(t)}}
 			raw, _ := json.Marshal(input)
 			path := filepath.Join(root, "input.json")
 			if os.WriteFile(path, raw, 0600) != nil {

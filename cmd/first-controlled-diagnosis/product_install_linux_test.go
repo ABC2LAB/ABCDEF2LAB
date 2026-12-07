@@ -10,22 +10,40 @@ import (
 	"testing"
 )
 
+// testInstallWorkflow는 설치 입력의 탐색 흐름 칸이다. 값은 제품 기본값 정본(deploy/product/workflow-defaults.json)에서 읽는다.
+// 새 설치는 탐색 흐름이 있어야 입력 검사를 지난다(productInstallFlowFixed).
+func testInstallWorkflow(t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "product", "workflow-defaults.json"))
+	if err != nil {
+		t.Fatal("workflow defaults", err)
+	}
+	var flow map[string]any
+	if err := json.Unmarshal(raw, &flow); err != nil {
+		t.Fatal("workflow defaults", err)
+	}
+	return flow
+}
+
 func TestProductInstallRejectsUnapprovedInputBeforeSideEffects(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("installer deliberately rejects root")
 	}
+	flow := testInstallWorkflow(t)
 	for _, change := range []map[string]any{
 		{"format": "unknown"}, {"admin_password": "short"}, {"nonmutating_scope_acknowledged": false},
 		{"target_origin": "http://juice.test:9443"}, {"target_origin": "https://u:p@juice.test:9443"},
 		{"target_origin": "https://juice.test:9443?x=1"}, {"target_ip": "127.0.0.1", "allow_private_target": false},
-		{"path_prefixes": []string{"/%2e"}}, {"target_policy": map[string]any{"allowed_ports": []int{0}}}, {"target_policy": map[string]any{"private_cidrs": []string{"0.0.0.0/0"}}}, {"valid_for_hours": 8761}, {"max_runs": 100001}, {"valid_for_hours": -1}, {"max_runs": -1}, {"unexpected": true},
-		{"runtime_limits": map[string]any{"product": map[string]any{"run_seconds": 3601}}}, {"runtime_limits": map[string]any{"product": map[string]any{"run_seconds": 0}}}, {"runtime_limits": map[string]any{"product": map[string]any{"model_concurrency": 2}}}, {"runtime_limits": map[string]any{"product": map[string]any{"planner_turns_per_plan": 0}}}, {"runtime_limits": map[string]any{"product": map[string]any{"planner_seconds_per_plan": 3601}}}, {"runtime_limits": map[string]any{"product": map[string]any{"status_read_retries": 201}}},
+		{"path_prefixes": []string{"/%2e"}}, {"target_policy": map[string]any{"allowed_ports": []int{0}, "workflow": flow}}, {"target_policy": map[string]any{"private_cidrs": []string{"0.0.0.0/0"}, "workflow": flow}}, {"valid_for_hours": 8761}, {"max_runs": 100001}, {"valid_for_hours": -1}, {"max_runs": -1}, {"unexpected": true},
+		{"runtime_limits": map[string]any{"workflow": map[string]any{"run_seconds": 3601}}}, {"runtime_limits": map[string]any{"workflow": map[string]any{"run_seconds": 0}}}, {"runtime_limits": map[string]any{"workflow": map[string]any{"model_concurrency": 2}}}, {"runtime_limits": map[string]any{"workflow": map[string]any{"planner_turns_per_plan": 0}}}, {"runtime_limits": map[string]any{"workflow": map[string]any{"planner_seconds_per_plan": 3601}}}, {"runtime_limits": map[string]any{"workflow": map[string]any{"status_read_retries": 201}}},
+		// 고정 흐름(사용자 결정 2026-12-07): 탐색 흐름 없는 대상 정책과, 탐색 흐름 없는 설치에만 쓰이던 제품 모드 실행 상한은 받지 않는다.
+		{"target_policy": map[string]any{}}, {"target_policy": map[string]any{"max_requests": 64}}, {"runtime_limits": map[string]any{"product": map[string]any{"worker_turns": 12}}}, {"runtime_limits": map[string]any{"product": nil}},
 	} {
 		root := t.TempDir()
 		if os.Chmod(root, 0700) != nil {
 			t.Fatal("fixture permissions")
 		}
-		c := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "valid_for_hours": 24, "max_runs": 1, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}}
+		c := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "valid_for_hours": 24, "max_runs": 1, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}, "target_policy": map[string]any{"workflow": flow}}
 		input := filepath.Join(root, "input.json")
 		valid, _ := json.Marshal(c)
 		if os.WriteFile(input, valid, 0600) != nil {
@@ -185,7 +203,7 @@ func TestProductInstallDefaultsWhenOmitted(t *testing.T) {
 	if os.Chmod(root, 0700) != nil {
 		t.Fatal("fixture permissions")
 	}
-	raw, _ := json.Marshal(map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}})
+	raw, _ := json.Marshal(map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}, "target_policy": map[string]any{"workflow": testInstallWorkflow(t)}})
 	input := filepath.Join(root, "input.json")
 	if os.WriteFile(input, raw, 0600) != nil {
 		t.Fatal("private fixture")
