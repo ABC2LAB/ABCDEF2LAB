@@ -14,8 +14,9 @@ import { getCandidateAccessPolicy } from "../../live/accessPolicy";
 import {
   ACCESS_REVIEW_METHOD,
   ACCESS_REVIEW_VERDICT_TEXT,
-  accessClassText,
   type AuthPreparation,
+  accessClassText,
+  accessResultText,
   answerQuestion,
   CANCELABLE,
   cancelVerification,
@@ -417,6 +418,10 @@ function ReviewCurrent({
           <span className={s.help}>프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.</span>
         </p>
       ) : null}
+      {/* 완료에 함께 남긴 E③ 결과(결정안 §5): 실제로 보냈는지 · 비교 조회까지 봤는지와 그 사유 */}
+      {st === "completed" && v.latest.accessResult ? (
+        <p className={s.help}>{`재현 검증 근거: ${accessResultText(v.latest.accessResult)}`}</p>
+      ) : null}
       {st === "requested" ? (
         <>
           <p className={s.help}>
@@ -528,7 +533,7 @@ function DecisiveNote({
     : "이전 재현 검증";
   const text = isOpen(latest.latest.process_state)
     ? `이번 검증이 끝나기 전까지 현재 판정은 ${what} 그대로예요.`
-    : `현재 판정은 ${what} 그대로예요 — 이번 시도는 대상을 다시 본 결과가 없어 판정을 바꾸지 않았어요.`;
+    : `현재 판정은 ${what} 그대로예요 — 이번 시도는 비교 조회까지 관찰한 결과가 없어 판정을 바꾸지 않았어요.`;
   return <p className={s.help}>{text}</p>;
 }
 
@@ -554,7 +559,9 @@ function History({ rows, decisiveId }: { rows: Verification[]; decisiveId: strin
               </span>
             ) : null}
             {v.id === decisiveId ? <span className={cx(s.tag, s.in)}>현재 판정 근거</span> : null}
-            <span className={s.help}>{` ${when(v.requested_at)} · ${reasonText(v.latest.reason)}`}</span>
+            <span className={s.help}>
+              {` ${when(v.requested_at)} · ${reasonText(v.latest.reason)}${v.latest.accessResult ? ` — ${accessResultText(v.latest.accessResult)}` : ""}`}
+            </span>
           </li>
         ))}
       </ul>

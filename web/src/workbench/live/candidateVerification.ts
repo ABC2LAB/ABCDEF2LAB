@@ -5,6 +5,8 @@
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
+import { isKnownVerdictReason, verdictReasonText } from "./verdictReasons";
+
 export const PROCESS_STATES = [
   "requested",
   "checking_stored_evidence",
@@ -26,6 +28,17 @@ export const MODEL_VERDICTS = ["model_supported", "model_refuted", "insufficient
 export type ModelVerdict = (typeof MODEL_VERDICTS)[number];
 
 export type SourceRef = { call_ref: string; attempt_ref: string; observation_digest: string };
+/**
+ * 접근통제 후속 검토(e3/v1) 완료에 함께 남긴 E③ 결과(결정안 §5). targetSent 는 전송 통제(E②) 봉인 근거상 대상에 실제로 보낸 요청이
+ * 있는지, targetObserved 는 비교 계정 조회까지 관찰했는지(현재 판정을 바꾸는 결정 시도 자격)다. 사유는 닫힌 목록 코드만 온다
+ */
+export type AccessResult = {
+  oracleValue: "confirmed" | "allowed" | "suspected" | "undecidable";
+  targetObserved: boolean;
+  targetSent: boolean;
+  oracleReasons: string[];
+  productReasons: string[];
+};
 export type VerificationEvent = {
   process_state: ProcessState;
   /** 완료된 결과에서만. 모르는 값은 null 로 두고 코드를 verdictCode 에 남긴다 */
@@ -34,6 +47,8 @@ export type VerificationEvent = {
   reason: string;
   sources: SourceRef[];
   at: string | null;
+  /** e3/v1 완료에서만. 이 칸이 생기기 전 완료 · 후보 미연결 완료 · 다른 방법에는 null */
+  accessResult: AccessResult | null;
 };
 export type ProposedAction = { purpose: string; method: string; path_hint: string; kind?: string };
 export type Analysis = {
@@ -186,6 +201,130 @@ function sourceOf(v: unknown): SourceRef {
   if (!obj(v) || !str(v.call_ref, 256) || !str(v.attempt_ref, 256) || !str(v.observation_digest, 128)) invalid();
   return { call_ref: v.call_ref, attempt_ref: v.attempt_ref, observation_digest: v.observation_digest };
 }
+/** 결과 한 칸의 사유 코드 목록: 닫힌 목록 코드 · 겹침 없음 · 16개 이하. 제품 사유는 product_ 로, 오라클 사유는 그 밖으로 시작한다 */
+function accessCodes(v: unknown, product: boolean): string[] {
+  if (!Array.isArray(v) || v.length > 16) invalid();
+  const seen = new Set<string>();
+  for (const c of v) {
+    if (
+      !str(c, 64) ||
+      !isKnownVerdictReason(c) ||
+      !(product ? accessProductCodes : accessOracleCodes).has(c) ||
+      seen.has(c)
+    )
+      invalid();
+    seen.add(c);
+  }
+  return v as string[];
+}
+const ACCESS_RESULT_KEYS = ["oracle_value", "target_observed", "target_sent", "oracle_reasons", "product_reasons"];
+/** E③ 완료 결과에 허용하는 사유만 모은다. report/access_result.go와 같은 집합인지 시험으로 확인한다. */
+export const ACCESS_ORACLE_REASON_CODES = [
+  "data_no_match",
+  "data_nontrivial_match",
+  "data_reflection_present",
+  "data_template_present",
+  "data_unverifiable",
+  "expected_access_policy_invalid",
+  "expected_access_policy_missing",
+  "expected_access_unknown",
+  "function_access_denied",
+  "function_admin_data_exposed",
+  "function_admin_not_normal",
+  "function_audit_incomplete",
+  "function_data_no_match",
+  "function_denied_with_admin_data",
+  "function_error_response",
+  "function_evidence_unverifiable",
+  "function_exception_allows",
+  "function_exception_unknown",
+  "function_member_allowed",
+  "function_member_denied",
+  "function_not_read_only",
+  "function_public_response",
+  "function_template_response",
+  "object_access_denied",
+  "object_audit_incomplete",
+  "object_data_no_match",
+  "object_denied_with_owner_data",
+  "object_error_response",
+  "object_evidence_unverifiable",
+  "object_owner_data_exposed",
+  "object_owner_not_normal",
+  "object_ownership_contradicted",
+  "object_ownership_unverified",
+  "object_public_response",
+  "object_reflection_present",
+  "object_template_response",
+  "policy_allows",
+  "policy_deny_resolved",
+  "read_role_not_stated",
+  "read_session_mixed",
+  "read_session_unbound",
+  "read_subjects_member_verified",
+  "role_not_stated",
+  "roles_stated_subjects_verified",
+  "session_mixed",
+  "session_unbound",
+  "sharing_or_delegation_allows",
+  "sharing_or_delegation_unknown",
+  "subject_not_verified",
+  "subjects_distinct_verified",
+  "subjects_not_distinct",
+] as const;
+export const ACCESS_PRODUCT_REASON_CODES = [
+  "product_admin_function_unusable",
+  "product_confirmation_budget_exhausted",
+  "product_create_approval_denied",
+  "product_create_approval_timeout",
+  "product_create_failed",
+  "product_create_request_unavailable",
+  "product_cross_denial_unverified",
+  "product_data_check_contradiction",
+  "product_data_check_failed",
+  "product_data_encoding_unsupported",
+  "product_data_partial_response",
+  "product_identity_unverified",
+  "product_journal_proof_limit",
+  "product_journal_verification_pending",
+  "product_owner_marker_unobserved",
+  "product_owner_object_unusable",
+  "product_request_denied",
+  "product_request_result_unknown",
+  "product_request_timeout",
+  "product_session_expired",
+  "product_subjects_identical",
+  "product_unprivileged_denial_unverified",
+  "product_write_record_unavailable",
+] as const;
+const accessOracleCodes = new Set<string>(ACCESS_ORACLE_REASON_CODES);
+const accessProductCodes = new Set<string>(ACCESS_PRODUCT_REASON_CODES);
+function accessResultOf(v: unknown, done: boolean, reason: string): AccessResult | null {
+  if (v === undefined || v === null) return null;
+  if (!done || !obj(v) || Object.keys(v).some((k) => !ACCESS_RESULT_KEYS.includes(k))) invalid();
+  const { oracle_value: value, target_observed: observed, target_sent: sent } = v;
+  if (value !== "confirmed" && value !== "allowed" && value !== "suspected" && value !== "undecidable") invalid();
+  // 비교 조회를 관찰했으면 보낸 것이다(서버 · 저장소와 같은 규칙)
+  if (typeof observed !== "boolean" || typeof sent !== "boolean" || (observed && !sent)) invalid();
+  const validReason =
+    (reason === "e3_confirmed" && observed && value === "confirmed") ||
+    (reason === "e3_allowed" && observed && value === "allowed") ||
+    (reason === "e3_access_denied" && observed && value === "undecidable") ||
+    (reason === "e3_undecidable" && sent && (value === "suspected" || value === "undecidable")) ||
+    ((reason === "e3_recheck_session_expired" || reason === "e3_recheck_unverified") &&
+      !observed &&
+      sent &&
+      value === "undecidable") ||
+    (reason === "e3_not_run" && !observed && !sent && value === "undecidable");
+  if (!validReason) invalid();
+  return {
+    oracleValue: value,
+    targetObserved: observed,
+    targetSent: sent,
+    oracleReasons: accessCodes(v.oracle_reasons, false),
+    productReasons: accessCodes(v.product_reasons, true),
+  };
+}
 function eventOf(v: unknown): VerificationEvent {
   if (!obj(v) || !PROCESS_STATES.includes(v.process_state as ProcessState) || !str(v.reason, 128)) invalid();
   if (v.verdict !== null && v.verdict !== undefined && !str(v.verdict, 64)) invalid();
@@ -199,7 +338,20 @@ function eventOf(v: unknown): VerificationEvent {
     reason: v.reason,
     sources: list(v.sources, sourceOf),
     at: instant(v.at),
+    accessResult: accessResultOf(v.access_result, done, v.reason),
   };
+}
+
+/**
+ * 후속 검토 완료 결과 한 줄(보고서 '재현 검증 근거 (E③)'와 같은 글): 실제 송신 · 비교 조회 관찰 여부, 그 뒤 제품 사유 · 오라클 사유.
+ * 값 · 응답 원문은 없다
+ */
+export function accessResultText(r: AccessResult): string {
+  let sent = "대상에 요청을 보내지 못함";
+  if (r.targetObserved) sent = "비교 조회까지 관찰함";
+  else if (r.targetSent) sent = "요청을 보냈지만 비교 조회까지 가지 못함";
+  const reasons = [...r.productReasons, ...r.oracleReasons].map((c) => `${verdictReasonText(c)} (${c})`);
+  return reasons.length ? `${sent} · ${reasons.join(" · ")}` : sent;
 }
 function analysisOf(v: unknown): Analysis | null {
   if (v === undefined || v === null) return null;
@@ -307,12 +459,15 @@ function verificationOf(v: unknown, candidate: string): Verification {
   if (!obj(v) || !str(v.id, 20) || !ID.test(v.id) || !str(v.method, 32)) invalid();
   if (v.candidate_id !== undefined && v.candidate_id !== candidate) invalid();
   if (v.plan_digest !== undefined && !(str(v.plan_digest, 64) && DIGEST.test(v.plan_digest))) invalid();
+  const latest = eventOf(v.latest);
+  // 완료 결과는 접근통제 후속 검토(e3/v1)에만 있다
+  if (latest.accessResult && v.method !== ACCESS_REVIEW_METHOD) invalid();
   return {
     id: v.id,
     method: v.method,
     request_key: typeof v.request_id === "string" && REQUEST_KEY.test(v.request_id) ? v.request_id : null,
     requested_at: instant(v.requested_at),
-    latest: eventOf(v.latest),
+    latest,
     analysis: analysisOf(v.analysis),
     plan: planOf(v.llm_plan),
     plan_digest: typeof v.plan_digest === "string" ? v.plan_digest : null,
@@ -357,7 +512,14 @@ function decisiveOf(v: unknown, rows: readonly Verification[]): string | null {
   if (v === undefined) return null;
   if (typeof v !== "string" || !ID.test(v)) invalid();
   const row = rows.find((r) => r.id === v);
-  if (row && (row.method !== ACCESS_REVIEW_METHOD || row.latest.process_state !== "completed")) invalid();
+  // 비교 조회까지 관찰하지 못한 완료(결정안 §5)는 근거 시도가 아니다
+  if (
+    row &&
+    (row.method !== ACCESS_REVIEW_METHOD ||
+      row.latest.process_state !== "completed" ||
+      row.latest.accessResult?.targetObserved === false)
+  )
+    invalid();
   return v;
 }
 
