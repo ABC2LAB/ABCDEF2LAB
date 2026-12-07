@@ -294,11 +294,29 @@ func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
 	if got := stored(twice, "GET", evidenceBookPath); got != "" {
 		t.Fatalf("주장과 같은 짝 요청이 둘인데 %q가 저장됨", got)
 	}
-	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다.
+	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다. 경로를 비운 주장과도
+	// 맞지 않는다(빈 값끼리 같다고 보지 않는다).
 	candidate, call := evidenceCall(t, "call-two-resources", "bola", pairOnX)
 	call.Call.Observations[1].RequestPath = ""
 	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
 		t.Fatalf("실제 경로 없는 짝 요청이 저장됨: %+v", rows)
+	}
+	candidate.ClaimedPath = ""
+	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
+		t.Fatalf("경로 없는 주장이 경로 없는 짝 요청과 맞음: %+v", rows)
+	}
+	// 형식이 틀린 주장은 후보 검증도 거부한다(둘 다 있거나 둘 다 없어야 하고, 경로에 질의가 없어야 한다).
+	for name, claim := range map[string][2]string{"경로만 없음": {"GET", ""}, "메서드만 없음": {"", evidenceBookPath}, "질의 든 경로": {"GET", evidenceBookPath + "?x=1"}, "소문자 메서드": {"get", evidenceBookPath}} {
+		bad, _ := evidenceCall(t, "call-two-resources", "bola", pairOnX)
+		bad.ClaimedMethod, bad.ClaimedPath = claim[0], claim[1]
+		if bad.Validate() == nil {
+			t.Fatalf("%s: 후보 검증이 형식 틀린 주장을 받아들임", name)
+		}
+	}
+	unclaimed, _ := evidenceCall(t, "call-two-resources", "bola", pairOnX)
+	unclaimed.ClaimedMethod, unclaimed.ClaimedPath = "", ""
+	if err := unclaimed.Validate(); err != nil {
+		t.Fatalf("주장 없는 후보가 유효하지 않음: %v", err)
 	}
 }
 
