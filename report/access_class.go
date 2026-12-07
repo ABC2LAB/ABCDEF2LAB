@@ -200,19 +200,23 @@ func accessReasonLine(reason string) string {
 }
 
 // DiagnosticAccessAttempt는 현재 판정 근거가 아닌 e3/v1 시도 한 건의 요약이다. FollowupTaskID는 실행을 열었을 때만 0보다 크다.
+// AccessResult는 그 시도의 완료 기록에 남긴 E③ 결과다(없으면 nil).
 type DiagnosticAccessAttempt struct {
 	State, Verdict, Reason string
 	RequestedAt            time.Time
 	FollowupTaskID         int64
+	AccessResult           *DiagnosticAccessResult
 }
 
-// AccessDecisiveReasons는 대상을 실제로 다시 본 완료 사유(결정 시도)다. 이 사유의 완료만 현재 판정을 바꾼다(DB 함수
-// diagnostic_candidate_access_review_decisive와 같은 목록).
+// AccessDecisiveReasons는 대상을 실제로 다시 볼 수 있는 완료 사유다(DB 함수 diagnostic_candidate_access_review_decisive와 같은
+// 목록). 이 사유의 완료라도 결과 기록이 B 비교를 관찰하지 못했다고 하면(TargetObserved 거짓 — 요청을 보냈지만 소유 확인에서 멈춘
+// e3_undecidable 등) 결정 시도가 아니다(결정안 §5).
 var AccessDecisiveReasons = []string{"e3_confirmed", "e3_allowed", "e3_access_denied", "e3_undecidable"}
 
-// AccessDecisive는 완료 상태·사유가 결정 시도인지다.
-func AccessDecisive(state, reason string) bool {
-	return state == "completed" && slices.Contains(AccessDecisiveReasons, reason)
+// AccessDecisive는 완료 상태·사유·결과 기록이 결정 시도인지다. 결과 기록이 없으면(이 칸이 생기기 전 완료) 사유만으로 정한다 — 그때의
+// e3_undecidable은 늘 B 비교를 관찰한 완료였다.
+func AccessDecisive(state, reason string, result *DiagnosticAccessResult) bool {
+	return state == "completed" && slices.Contains(AccessDecisiveReasons, reason) && (result == nil || result.TargetObserved)
 }
 
 func (a DiagnosticAccessAttempt) where() string {
@@ -238,12 +242,15 @@ func (e DiagnosticEntry) AccessRetryText() string {
 		state = "후속 실행 진행 중"
 	case "completed":
 		state = "끝났지만 대상을 다시 보지 못함"
+		if r.AccessResult != nil {
+			state = "끝남 · " + accessResultLine(*r.AccessResult)
+		}
 	case "cancelled":
 		if r.Reason == "user_cancelled" {
 			state = "운영자가 취소함"
 		}
 	}
-	return state + " · " + accessReasonLine(r.Reason) + " · " + r.where() + " — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음"
+	return state + " · " + accessReasonLine(r.Reason) + " · " + r.where() + " — 비교 조회까지 관찰한 결과가 아니라 현재 판정을 바꾸지 않음"
 }
 
 // AccessPreviousText는 현재 판정 근거 앞의 마지막 결정 시도 한 줄이다. 없으면 빈 문자열이다.

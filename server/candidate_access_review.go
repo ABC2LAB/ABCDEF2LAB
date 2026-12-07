@@ -240,21 +240,74 @@ func AccessReviewVerdict(oracleValue string) (verdict, reason string) {
 }
 
 // FinishAccessReview는 step 3을 남긴다. state completed면 verdict가 있어야 하고, 그 밖(failed·cancelled·expired)은 verdict가 없다.
-// step 2 running이 아니면(이미 끝났거나 다른 실행) 저장소가 거절한다.
-func FinishAccessReview(ctx context.Context, pool *sql.DB, requestID int64, runRef, state, verdict, reason string) error {
+// step 2 running이 아니면(이미 끝났거나 다른 실행) 저장소가 거절한다. result는 완료의 E③ 결과 요약이다(결정안 §5): 후보가 선언
+// 종류와 이어진 완료는 늘 싣고(e3_not_run은 송신 0일 때만 싣는다), 후보 미연결·꺼짐 완료와 완료가 아닌 종료는 nil이다. 결과는
+// 사유와 같이 저장소 트리거도 다시 확인한다.
+func FinishAccessReview(ctx context.Context, pool *sql.DB, requestID int64, runRef, state, verdict, reason string, result *report.DiagnosticAccessResult) error {
 	if pool == nil || requestID <= 0 || !accessReviewRef.MatchString(runRef) || len(reason) < 1 || len(reason) > 128 ||
-		(state == "completed") != (verdict != "") {
+		(state == "completed") != (verdict != "") || result != nil && (state != "completed" || !result.ValidFor(reason)) {
 		return ErrAccessReview
 	}
-	var verdictValue any
+	var verdictValue, observed, detail any
 	if verdict != "" {
 		verdictValue = verdict
 	}
-	if _, err := pool.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,verdict,reason,sources,sources_digest,rule_version,execution_ref) VALUES($1,3,$2,$3,$4,'[]'::json,$5,$6,$7)`,
-		requestID, state, verdictValue, reason, emptyAccessReviewSourcesDigest, accessReviewRuleVersion, runRef); err != nil {
+	if result != nil {
+		raw, err := json.Marshal(accessReviewResultDetailOf(*result))
+		if err != nil {
+			return ErrAccessReview
+		}
+		observed, detail = result.TargetObserved, string(raw)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,verdict,reason,sources,sources_digest,rule_version,execution_ref,e3_target_observed,e3_result) VALUES($1,3,$2,$3,$4,'[]'::json,$5,$6,$7,$8,$9::jsonb)`,
+		requestID, state, verdictValue, reason, emptyAccessReviewSourcesDigest, accessReviewRuleVersion, runRef, observed, detail); err != nil {
 		return ErrAccessReview
 	}
 	return nil
+}
+
+// accessReviewResultDetail은 완료 행 e3_result 칸의 JSON 모양이다(관찰 여부는 e3_target_observed 칸에 따로 있다). 값·응답 원문은 없다.
+type accessReviewResultDetail struct {
+	OracleValue    string   `json:"oracle_value"`
+	TargetSent     bool     `json:"target_sent"`
+	OracleReasons  []string `json:"oracle_reasons"`
+	ProductReasons []string `json:"product_reasons"`
+}
+
+func accessReviewResultDetailOf(r report.DiagnosticAccessResult) accessReviewResultDetail {
+	return accessReviewResultDetail{OracleValue: r.OracleValue, TargetSent: r.TargetSent,
+		OracleReasons: append([]string{}, r.OracleReasons...), ProductReasons: append([]string{}, r.ProductReasons...)}
+}
+
+// readAccessReviewResult는 완료 행의 두 결과 칸을 읽는다. 둘 다 비었으면 nil이고, 하나만 있거나 모양·어휘가 틀리면 오류다(사유와
+// 맞는지는 validateAccessReviewAttempt가 본다).
+func readAccessReviewResult(observed sql.NullBool, raw []byte) (*candidateAccessResultView, error) {
+	if !observed.Valid && raw == nil {
+		return nil, nil
+	}
+	var detail accessReviewResultDetail
+	if !observed.Valid || raw == nil || strictJSON(raw, &detail) != nil || detail.OracleReasons == nil || detail.ProductReasons == nil {
+		return nil, db.ErrDiagnosticCandidate
+	}
+	return &candidateAccessResultView{OracleValue: detail.OracleValue, TargetObserved: observed.Bool, TargetSent: detail.TargetSent,
+		OracleReasons: detail.OracleReasons, ProductReasons: detail.ProductReasons}, nil
+}
+
+// candidateAccessResultView는 작업대 선택 이력의 e3/v1 완료 결과다(결정안 §5). 화면은 사유 코드를 닫힌 목록 문구로 보인다.
+type candidateAccessResultView struct {
+	OracleValue    string   `json:"oracle_value"`
+	TargetObserved bool     `json:"target_observed"`
+	TargetSent     bool     `json:"target_sent"`
+	OracleReasons  []string `json:"oracle_reasons"`
+	ProductReasons []string `json:"product_reasons"`
+}
+
+func (v *candidateAccessResultView) report() *report.DiagnosticAccessResult {
+	if v == nil {
+		return nil
+	}
+	return &report.DiagnosticAccessResult{OracleValue: v.OracleValue, TargetObserved: v.TargetObserved, TargetSent: v.TargetSent,
+		OracleReasons: append([]string(nil), v.OracleReasons...), ProductReasons: append([]string(nil), v.ProductReasons...)}
 }
 
 // FailAccessReviewBeforeStart는 실행을 열기 전에 끝난 요청을 step 2 failed로 닫는다(송신 없음).
@@ -553,7 +606,8 @@ func validateAccessReviewAttempt(row candidateVerificationAttempt, step int, bin
 		}
 		switch state {
 		case "completed":
-			if !accessReviewCompletedReason(verdict, row.Latest.Reason) {
+			if !accessReviewCompletedReason(verdict, row.Latest.Reason) ||
+				row.Latest.AccessResult != nil && !row.Latest.AccessResult.report().ValidFor(row.Latest.Reason) {
 				return db.ErrDiagnosticCandidate
 			}
 		case "failed", "cancelled", "expired":

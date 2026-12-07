@@ -84,6 +84,99 @@ CREATE INDEX IF NOT EXISTS diagnostic_candidate_verification_event_idx
     ON diagnostic_candidate_verification_events(request_id, step DESC);
 ALTER TABLE diagnostic_candidate_verification_events DROP CONSTRAINT IF EXISTS diagnostic_candidate_verification_events_process_state_check;
 ALTER TABLE diagnostic_candidate_verification_events ADD CONSTRAINT diagnostic_candidate_verification_events_process_state_check CHECK (process_state IN ('requested','checking_stored_evidence','analysis_ready','awaiting_approval','approved','rejected','running','evidence_ready','assessing','completed','failed','cancelled','expired'));
+-- 접근통제 후속 검토(e3/v1) 완료 기록의 E③ 결과(결정안 docs/access-review-followup-decision.md §5). e3_target_observed는 B 쪽 비교 조회를
+-- 관찰했는지(현재 판정을 바꾸는 결정 시도 자격)이고, e3_result는 오라클 값·E② 봉인 근거상 실제 송신 여부·오라클·제품 사유(닫힌 어휘
+-- 코드만, 값·응답 원문 없음)다. 둘은 함께 있고 완료 행에만 있다(어느 방법·단계에 받는지는 결속 트리거가 정한다). 이 칸이 생기기 전
+-- 완료 행은 비어 있다 — 그때의 결정 시도 사유(e3_undecidable 포함)는 늘 B 비교를 관찰한 완료였다. 사유 어휘는 저장소·제품 런타임이
+-- 쓰기 때, 관리 API가 읽을 때 닫힌 목록으로 확인한다(report.AccessOracleReasonKnown·AccessProductReasonKnown).
+ALTER TABLE diagnostic_candidate_verification_events
+    ADD COLUMN IF NOT EXISTS e3_target_observed boolean,
+    ADD COLUMN IF NOT EXISTS e3_result jsonb;
+DO $e3result$
+BEGIN
+    -- 시작마다 표 전체를 다시 검사하지 않도록 없을 때만 더한다.
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='diagnostic_candidate_verification_events_e3_result_check'
+                   AND conrelid='diagnostic_candidate_verification_events'::regclass) THEN
+        ALTER TABLE diagnostic_candidate_verification_events ADD CONSTRAINT diagnostic_candidate_verification_events_e3_result_check CHECK (
+            (e3_target_observed IS NULL) = (e3_result IS NULL) AND
+            (e3_result IS NULL OR process_state='completed' AND jsonb_typeof(e3_result)='object' AND octet_length(e3_result::text) <= 4096));
+    END IF;
+END
+$e3result$;
+
+-- diagnostic_candidate_access_review_result_valid는 e3/v1 완료 결과의 모양과 완료 사유가 맞는지다(report.DiagnosticAccessResult.ValidFor와
+-- 같은 규칙). 결정 시도 사유(e3_confirmed·e3_allowed·e3_access_denied)는 B 비교를 관찰했고, e3_undecidable은 요청을 보냈으며(관찰했으면
+-- 결정 시도, 아니면 소유 확인에서 멈춘 것 같은 비결정 완료), 재확인 실패는 관찰 거짓·송신 참, e3_not_run은 송신 0이다.
+CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_result_valid(p_reason text, p_observed boolean, p_result jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+    v_key text;
+    v_value text;
+    v_sent boolean;
+BEGIN
+    IF p_observed IS NULL OR p_result IS NULL OR jsonb_typeof(p_result)<>'object' THEN
+        RETURN false;
+    END IF;
+    FOR v_key IN SELECT jsonb_object_keys(p_result) LOOP
+        IF v_key NOT IN ('oracle_value','target_sent','oracle_reasons','product_reasons') THEN
+            RETURN false;
+        END IF;
+    END LOOP;
+    IF jsonb_typeof(p_result->'oracle_value') IS DISTINCT FROM 'string' OR jsonb_typeof(p_result->'target_sent') IS DISTINCT FROM 'boolean' OR
+       jsonb_typeof(p_result->'oracle_reasons') IS DISTINCT FROM 'array' OR jsonb_typeof(p_result->'product_reasons') IS DISTINCT FROM 'array' OR
+       jsonb_array_length(p_result->'oracle_reasons')>16 OR jsonb_array_length(p_result->'product_reasons')>16 OR
+       EXISTS (SELECT 1 FROM jsonb_array_elements(p_result->'oracle_reasons') r
+               WHERE jsonb_typeof(r)<>'string' OR (r#>>'{}') <> ALL (ARRAY[
+                   'policy_deny_resolved','policy_allows','sharing_or_delegation_allows',
+                   'expected_access_policy_missing','expected_access_policy_invalid','expected_access_unknown',
+                   'sharing_or_delegation_unknown','subjects_distinct_verified','subject_not_verified',
+                   'subjects_not_distinct','data_nontrivial_match','data_no_match','data_reflection_present',
+                   'data_template_present','data_unverifiable','function_member_denied','function_member_allowed',
+                   'function_exception_allows','function_exception_unknown','function_not_read_only',
+                   'roles_stated_subjects_verified','role_not_stated','session_mixed','session_unbound',
+                   'function_admin_data_exposed','function_access_denied','function_denied_with_admin_data',
+                   'function_error_response','function_template_response','function_public_response',
+                   'function_admin_not_normal','function_data_no_match','function_audit_incomplete',
+                   'function_evidence_unverifiable','read_subjects_member_verified','read_role_not_stated',
+                   'read_session_mixed','read_session_unbound','object_owner_data_exposed','object_access_denied',
+                   'object_denied_with_owner_data','object_owner_not_normal','object_ownership_unverified',
+                   'object_ownership_contradicted','object_data_no_match','object_reflection_present',
+                   'object_public_response','object_error_response','object_template_response',
+                   'object_audit_incomplete','object_evidence_unverifiable'])) OR
+       EXISTS (SELECT 1 FROM jsonb_array_elements(p_result->'product_reasons') r
+               WHERE jsonb_typeof(r)<>'string' OR (r#>>'{}') <> ALL (ARRAY[
+                   'product_data_encoding_unsupported','product_data_partial_response','product_data_check_failed',
+                   'product_owner_marker_unobserved','product_identity_unverified','product_subjects_identical',
+                   'product_create_approval_denied','product_create_approval_timeout',
+                   'product_confirmation_budget_exhausted','product_request_result_unknown','product_request_denied',
+                   'product_create_failed','product_request_timeout','product_write_record_unavailable',
+                   'product_create_request_unavailable','product_data_check_contradiction','product_session_expired',
+                   'product_cross_denial_unverified','product_journal_verification_pending',
+                   'product_journal_proof_limit','product_admin_function_unusable','product_owner_object_unusable',
+                   'product_unprivileged_denial_unverified'])) OR
+       (SELECT count(*) FROM jsonb_array_elements(p_result->'oracle_reasons')) <>
+           (SELECT count(DISTINCT r) FROM jsonb_array_elements(p_result->'oracle_reasons') r) OR
+       (SELECT count(*) FROM jsonb_array_elements(p_result->'product_reasons')) <>
+           (SELECT count(DISTINCT r) FROM jsonb_array_elements(p_result->'product_reasons') r) THEN
+        RETURN false;
+    END IF;
+    v_value := p_result->>'oracle_value';
+    v_sent := (p_result->>'target_sent')::boolean;
+    IF v_value NOT IN ('confirmed','allowed','suspected','undecidable') OR p_observed AND NOT v_sent THEN
+        RETURN false;
+    END IF;
+    RETURN CASE p_reason
+        WHEN 'e3_confirmed' THEN p_observed AND v_value='confirmed'
+        WHEN 'e3_allowed' THEN p_observed AND v_value='allowed'
+        WHEN 'e3_access_denied' THEN p_observed AND v_value='undecidable'
+        WHEN 'e3_undecidable' THEN v_sent AND v_value IN ('suspected','undecidable')
+        WHEN 'e3_recheck_session_expired' THEN NOT p_observed AND v_sent AND v_value='undecidable'
+        WHEN 'e3_recheck_unverified' THEN NOT p_observed AND v_sent AND v_value='undecidable'
+        WHEN 'e3_not_run' THEN NOT p_observed AND NOT v_sent AND v_value='undecidable'
+        ELSE false
+    END;
+END;
+$$;
 
 -- One bounded model analysis per selected request. The immutable source
 -- candidate and the sealed original run remain the authority for its context.
@@ -397,6 +490,10 @@ DECLARE
     method_name text;
 BEGIN
     SELECT method INTO method_name FROM diagnostic_candidate_verification_requests WHERE id=NEW.request_id;
+    -- E③ 결과 칸(결정안 §5)은 e3/v1 완료에만 있다.
+    IF method_name IS DISTINCT FROM 'e3/v1' AND (NEW.e3_result IS NOT NULL OR NEW.e3_target_observed IS NOT NULL) THEN
+        RAISE EXCEPTION 'verification event result invalid' USING ERRCODE='23514';
+    END IF;
     IF method_name='llm/v1' THEN
         IF (NEW.process_state='completed' AND NEW.step IN (5,9)) <> (NEW.verdict IS NOT NULL) OR
            NEW.rule_version<>'selected/llm-v1' OR
@@ -487,6 +584,11 @@ BEGIN
                SELECT 1 FROM diagnostic_candidate_verification_events prev
                WHERE prev.request_id=NEW.request_id AND prev.step=2 AND prev.process_state='running'
                  AND prev.execution_ref=NEW.execution_ref))) OR
+           -- 완료 결과(결정안 §5): 있으면 step 3 완료 사유와 맞아야 하고, 후보가 선언 종류와 이어진 완료(e3_not_run·후보 미연결 말고)는
+           -- 늘 결과를 남긴다 — 결과 없는 e3_undecidable이 관찰 못 한 시도인데도 결정 시도로 읽히지 않게.
+           (NEW.e3_result IS NOT NULL AND (NEW.step<>3 OR
+               NOT diagnostic_candidate_access_review_result_valid(NEW.reason, NEW.e3_target_observed, NEW.e3_result))) OR
+           (NEW.step=3 AND NEW.process_state='completed' AND NEW.e3_result IS NULL AND NEW.reason NOT IN ('e3_not_run','e3_candidate_unlinked')) OR
            (current_user='product_api' AND (NEW.step=2 AND NEW.process_state<>'cancelled' OR NEW.step=3)) OR
            (current_user='product_runtime' AND NEW.step=1) THEN
             RAISE EXCEPTION 'access review event invalid' USING ERRCODE='23514';
@@ -569,7 +671,8 @@ BEFORE INSERT ON diagnostic_candidate_verification_executions
 FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_verification_execution_bind();
 
 -- 접근통제 후속 검토(e3/v1)의 현재 판정 근거 시도(계약 selected-access-review §6 '현재 판정', 팀 결정 2026-12-02). 대상을 실제로
--- 다시 본 시도(결정 시도: 완료이고 사유가 e3_confirmed·e3_allowed·e3_access_denied·e3_undecidable)만 현재 판정을 바꾼다. 확정
+-- 다시 본 시도(결정 시도: 완료이고 사유가 e3_confirmed·e3_allowed·e3_access_denied·e3_undecidable이며 완료 결과가 B 비교를 관찰하지
+-- 못했다고 하지 않음 — 요청을 보냈지만 소유 확인에서 멈춘 e3_undecidable은 비결정 완료다, 결정안 §5)만 현재 판정을 바꾼다. 확정
 -- 대상 응답을 관찰하지 못한 완료(e3_not_run)·후보가 선언과 안 이어진 완료(e3_candidate_unlinked)·실패·끊김·취소·만료·대기·실행 중은 관찰이
 -- 없으므로 앞선 결정 시도를 그대로 둔다. 그 후보의 더 최근 요청이 다른 방법(llm/v1 등)이면 e3/v1 판정을 투영하지 않으므로 NULL이다.
 -- p_before가 있으면 방법이 사이에 섞여도 그 요청보다 앞선 결정 시도다(현재 판정 근거 직전 결정 시도를 보일 때). 보고서 투영·작업대 분류·자동 이행점검
@@ -577,9 +680,10 @@ FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_verification_execution_bind()
 CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_decisive(p_task bigint, p_candidate bigint, p_before bigint) RETURNS bigint
 LANGUAGE sql STABLE AS $$
     SELECT q.id FROM diagnostic_candidate_verification_requests q
-    JOIN LATERAL (SELECT ev.process_state, ev.reason FROM diagnostic_candidate_verification_events ev
+    JOIN LATERAL (SELECT ev.process_state, ev.reason, ev.e3_target_observed FROM diagnostic_candidate_verification_events ev
         WHERE ev.request_id=q.id ORDER BY ev.step DESC LIMIT 1) e
       ON e.process_state='completed' AND e.reason IN ('e3_confirmed','e3_allowed','e3_access_denied','e3_undecidable')
+         AND e.e3_target_observed IS NOT FALSE
     WHERE q.task_id=p_task AND q.candidate_id=p_candidate AND q.method='e3/v1'
       AND (p_before IS NULL OR q.id<p_before)
       AND (p_before IS NOT NULL OR NOT EXISTS (SELECT 1 FROM diagnostic_candidate_verification_requests n

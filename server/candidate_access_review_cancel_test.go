@@ -172,7 +172,7 @@ func TestAccessReviewCancelPostgres(t *testing.T) {
 	if step, st, _ := latest(second); step != 2 || st != "running" || owner.accessCancels.Load() != 3 {
 		t.Fatalf("running cancel changed storage or skipped runtime: %d %s calls=%d", step, st, owner.accessCancels.Load())
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, second, runRef, "cancelled", "", AccessReviewReasonUserCancelled); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, second, runRef, "cancelled", "", AccessReviewReasonUserCancelled, testAccessResult("cancelled", AccessReviewReasonUserCancelled)); err != nil {
 		t.Fatal("user-cancelled finish rejected:", err)
 	}
 	pageOK("running cancelled")
@@ -186,7 +186,7 @@ func TestAccessReviewCancelPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, third, runRef, "completed", "insufficient", AccessReviewReasonUndecidable); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, third, runRef, "completed", "insufficient", AccessReviewReasonUndecidable, testAccessResult("completed", AccessReviewReasonUndecidable)); err != nil {
 		t.Fatal(err)
 	}
 	if got := cancel(third, `{}`); got.Code != 409 || !strings.Contains(got.Body.String(), "verification_cancel_unavailable") {
