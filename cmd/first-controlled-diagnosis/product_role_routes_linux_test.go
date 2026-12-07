@@ -255,7 +255,7 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyProfile, err := installer.SaveProfile(&db.LLMProfile{Name: "role-routes-openrouter", Format: "openai", BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterModel})
+	keyProfile, err := installer.SaveProfile(&db.LLMProfile{Name: "role-routes-openrouter", Format: "openai", BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterDefaultModel})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	// --- 관리 API(product_api, 모델 자격은 product_model_writer) ---
 	endpoint := &productRoleRoutesEndpoint{job: job, reader: reader}
 	step("관리 API 기동(api)")
-	models := []server.ProductModelBinding{{ProfileRef: "openrouter", ProfileID: keyProfile, Model: llmpolicy.OpenRouterModel, Check: func() error { return nil }}}
+	models := []server.ProductModelBinding{{ProfileRef: "openrouter", ProfileID: keyProfile, Model: llmpolicy.OpenRouterDefaultModel, Check: func() error { return nil }}}
 	api, err := server.NewProductDiagnosisHandler(ctx, roles.api, keyDir, dataDir, endpoint, upstream.URL, roles.writer, models)
 	if err != nil {
 		t.Fatal("관리 API 기동", err)
@@ -365,7 +365,7 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 	sendCookies = false
 	call("제품 상태", "GET", "/api/product/health", nil, 200)
 	call("모델 자격 등록", "POST", "/api/product/model-credentials",
-		map[string]string{"profile_id": "openrouter", "model": llmpolicy.OpenRouterModel, "api_key": "synthetic-role-routes-key"}, 200)
+		map[string]string{"profile_id": "openrouter", "model": llmpolicy.OpenRouterDefaultModel, "api_key": "synthetic-role-routes-key"}, 200)
 
 	// (B) 조치 저장: 준비 서비스의 저장 보고서가 product_runtime으로 읽고 쓴다.
 	reportBase := "/api/report/diagnostic"

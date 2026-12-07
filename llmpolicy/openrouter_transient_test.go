@@ -19,7 +19,7 @@ import (
 
 func openRouterV2Fixture(t *testing.T, limit int64) *OpenRouterPolicy {
 	t.Helper()
-	m := openRouterManifest{Version: 2, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterModel,
+	m := openRouterManifest{Version: 2, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterDefaultModel,
 		ProviderSlug: "fixture/endpoint", ExpectedProviderName: "Fixture", ApprovalID: "fixture-approval-v2",
 		ExpiresAt: time.Now().Add(time.Hour), StrictPrivacyAck: true, AccountSpendCapAck: true,
 		MaxRequests: 6, MaxInputTokens: 6 * openRouterContext, MaxOutputTokens: 600, MaxCostMicros: 2000000,

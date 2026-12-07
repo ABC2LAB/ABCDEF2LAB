@@ -93,6 +93,8 @@ type productAccountEvent struct {
 	Stage       string               `json:"stage,omitempty"`
 	AttemptRef  string               `json:"attempt_ref,omitempty"`
 	Evidence    string               `json:"evidence,omitempty"`
+	// ReservationRef는 선택 후보 학습 로그인 예약·종료·verified 해제 줄의 예약 참조다(candidate_login_reservation.go, 값 없음).
+	ReservationRef string `json:"reservation_ref,omitempty"`
 }
 
 const (
@@ -129,6 +131,9 @@ type productAccountState struct {
 	loginVerified map[string]*productLoginVerified
 	// loginLearned는 마지막 login_method_learned 줄이다(product_login_method.go).
 	loginLearned *productLoginLearned
+	// candidateLogin은 열린 선택 후보 학습 로그인 예약이다(candidate_login_reservation.go). 있으면 그 계정의 다른 선택 로그인을
+	// 막는다.
+	candidateLogin *productCandidateLoginReservation
 	// role·roleBy·roleAt은 지금 자격 판에 유효한 마지막 역할 진술이다. 철회되거나 자격이 바뀌면 비운다.
 	role   string
 	roleBy string
@@ -164,15 +169,24 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 		return errPreparation
 	}
 	if e.Action == accountLoginMethodVerified {
-		if e.LoginMethod != nil {
+		if e.ReservationRef != "" || e.LoginMethod != nil {
 			return errPreparation
 		}
 		return r.replayLoginMethodVerified(rec, e)
 	}
-	if e.Action == accountLoginMethodLearned {
+	switch e.Action {
+	case accountCandidateLoginReserved, accountCandidateLoginFinished, accountLoginVerifiedCleared:
+		if e.LoginMethod != nil {
+			return errPreparation
+		}
+		return r.replayCandidateLogin(e)
+	case accountLoginMethodLearned:
+		if e.ReservationRef != "" {
+			return errPreparation
+		}
 		return r.replayLoginMethodLearned(e)
 	}
-	if e.MethodSHA256 != "" || e.RunRef != "" || e.Stage != "" || e.AttemptRef != "" || e.Evidence != "" || e.LoginMethod != nil {
+	if e.MethodSHA256 != "" || e.RunRef != "" || e.Stage != "" || e.AttemptRef != "" || e.Evidence != "" || e.ReservationRef != "" || e.LoginMethod != nil {
 		return errPreparation
 	}
 	if e.Action == accountExternalConsent {

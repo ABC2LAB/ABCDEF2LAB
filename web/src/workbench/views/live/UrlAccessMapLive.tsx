@@ -236,7 +236,9 @@ export function UrlAccessMapLive() {
         crumb="접근통제 지도"
         acts={<BackButton to="보고서" onClick={() => goTo("report")} />}
       />
-      <div className={s.vb}>
+      {/* 오른쪽 패널 없이 본문만(.solo) — 지도 칸은 눌러 여는 상세가 없어, 패널 칸(384px)을 두면 빈 자리만 남아 패널이 안 뜬
+          것처럼 보였다(사용자 12/06). 전송 통제 정책 · 대상 계정 화면과 같은 방식 */}
+      <div className={cx(s.vb, s.solo)}>
         <div className={s.vm}>
           <AccessMapPanel active={route === "accessmap"} />
         </div>

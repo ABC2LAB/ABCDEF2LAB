@@ -33,7 +33,10 @@ const (
 	// DisabledNotWired는 연결이 아직 없는 경우다(E² Transport·Journal 등). 최종 제품 이미지에서는 나오면 안 된다.
 	DisabledNotWired DisabledReason = "not_wired"
 	// DisabledNoDeclaration은 유효한 선언 동결본이 없는 회차다(공식 Juice Shop 측정처럼 E③ 없이 도는 회차).
-	DisabledNoDeclaration      DisabledReason = "declaration_missing"
+	DisabledNoDeclaration DisabledReason = "declaration_missing"
+	// DisabledInitialRun은 대상에 유효한 선언이 있지만 최초 회차라 동결하지 않은 경우다(12/1 결정 "최초 진단은 자율, 재현은
+	// 고른 후보만", 사용자 2026-12-07). 확정은 운영자가 고른 후보의 후속 검토에서 한다. 요청 없이 끝낸다.
+	DisabledInitialRun         DisabledReason = "initial_run_no_e3"
 	DisabledBindingInvalid     DisabledReason = "binding_invalid"
 	DisabledPolicyKind         DisabledReason = "policy_kind_not_product"
 	DisabledWriteNotConsented  DisabledReason = "write_not_consented"

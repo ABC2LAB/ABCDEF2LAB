@@ -501,6 +501,8 @@ class TestRejectedV11(_V11):
         cases = {
             "not_wired": (dict(reason="not_wired"), "E③ 비활성 조건 위반"),
             "accounts": (dict(reason="test_accounts_unavailable"), "E③ 비활성 조건 위반"),
+            # 선언을 저장해 둔 대상의 최초 회차(2026-12-07)도 "선언·시험 계정 없음" 구성이 아니다.
+            "initial_run": (dict(reason="initial_run_no_e3"), "E③ 비활성 조건 위반"),
             "completed": (dict(status="completed", reason=None), "E③ 비활성 조건 위반"),
             "interrupted": (dict(status="interrupted", reason=None), "E③ 비활성 조건 위반"),
             "refused": (dict(status="start_refused", reason="x"), "E③ 비활성 조건 위반"),

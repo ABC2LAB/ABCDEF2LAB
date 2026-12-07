@@ -173,7 +173,7 @@ func TestFirstDiagnosisStoredReportCompletedTaskOwnedPostgres(t *testing.T) {
 		t.Fatal("missing final outcome inferred", w.Code)
 	}
 
-	preparationUsage := llmpolicy.OpenRouterUsage{Requests: 1, InputTokens: 7, OutputTokens: 2, CostMicros: 3, Model: llmpolicy.OpenRouterModel, ApprovalRef: "synthetic-failed-preparation"}
+	preparationUsage := llmpolicy.OpenRouterUsage{Requests: 1, InputTokens: 7, OutputTokens: 2, CostMicros: 3, Model: llmpolicy.OpenRouterDefaultModel, ApprovalRef: "synthetic-failed-preparation"}
 	if saveDiagnosisPreparationModelUsage(ctx, installer.DB, row.ID, preparationUsage, false) != nil {
 		t.Fatal("preparation usage persistence")
 	}

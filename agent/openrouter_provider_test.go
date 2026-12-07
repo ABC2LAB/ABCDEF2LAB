@@ -19,7 +19,7 @@ type openRouterSDKRT func(*http.Request) (*http.Response, error)
 
 func (f openRouterSDKRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func openRouterSDKConfig() Config {
-	return Config{Format: llm.FormatOpenAI, BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterModel, APIKey: "synthetic-not-a-key", MaxTokens: 100, ContextWindowK: 262}
+	return Config{Format: llm.FormatOpenAI, BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterDefaultModel, APIKey: "synthetic-not-a-key", MaxTokens: 100, ContextWindowK: 262}
 }
 func TestOpenRouterSDKToolRoundTrip(t *testing.T) {
 	calls := 0

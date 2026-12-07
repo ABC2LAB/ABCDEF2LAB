@@ -14,8 +14,9 @@ import (
 
 // Reconstruct a ready observation from the sealed follow-up task on every
 // read. An event row by itself cannot make an unaudited response evidence.
+// 인증 대조 미성립 종료(단계 7 실패)도 받은 관찰 참조를 가지므로 같은 검사를 한다.
 func validateCandidateLLMEvidence(ctx context.Context, tx *sql.Tx, row candidateVerificationAttempt, binding candidateVerificationBinding) error {
-	if row.Method != "llm/v1" || row.Latest.State != "evidence_ready" {
+	if row.Method != "llm/v1" || row.Latest.State != "evidence_ready" && !(row.Latest.State == "failed" && row.Latest.Reason == CandidateAuthContrastMissing) {
 		return nil
 	}
 	if row.LLMPlan == nil || !binding.FollowupTask.Valid || !binding.RunRef.Valid ||

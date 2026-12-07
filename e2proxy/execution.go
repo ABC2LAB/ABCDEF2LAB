@@ -62,19 +62,22 @@ type Execution struct {
 	calls      map[string]*Call
 	e3Admitted uint64
 	// modelClosed는 모델 단계가 마감됐는지다(CloseModelStage). 그 뒤로는 확정 단계 요청만 받는다.
-	modelClosed    bool
-	e3Created      map[e3contract.CallRef]string
-	callOrder      []*Call
-	events         []Event
-	counts         Counts
-	next           uint64
-	eventIndex     uint64
-	stopped        bool
-	auditFailed    bool
-	stopReason     Reason
-	controlPending bool
-	stopDone       chan struct{}
-	stopErr        error
+	modelClosed bool
+	// selectedLoginOpened는 이 실행이 선택 후보 학습 로그인 호출(BeginSelectedLoginCall)을 이미 열었는지다. 실행 하나에 한 번만
+	// 연다(로그인 POST·준비 GET 횟수 상한을 호출을 여러 번 열어 우회하지 못함).
+	selectedLoginOpened bool
+	e3Created           map[e3contract.CallRef]string
+	callOrder           []*Call
+	events              []Event
+	counts              Counts
+	next                uint64
+	eventIndex          uint64
+	stopped             bool
+	auditFailed         bool
+	stopReason          Reason
+	controlPending      bool
+	stopDone            chan struct{}
+	stopErr             error
 
 	// responseEvidenceBytes는 이 실행이 만든 응답 근거의 누적 직렬화 크기다(원격 조회 봉투 상한 보호).
 	responseEvidenceBytes int
@@ -118,15 +121,22 @@ type Call struct {
 	intentID    int64
 	program     ProgramCallKind
 	// e3Share는 확정 단계가 연 다시 로그인 호출이다(BeginE3ReloginCall). E③ 프로그램 요청과 함께 떼어 둔 확정 몫을 쓴다.
-	e3Share       bool
-	expires       time.Time
-	closing       bool
-	finalized     bool
-	active        int
-	idle          chan struct{}
-	counts        Counts
-	auditComplete bool
-	reason        Reason
+	e3Share bool
+	// selectedLogin은 선택 후보 검증 실행이 연 학습 로그인 호출이다(BeginSelectedLoginCall). 승인 계획에 결속한 전용
+	// 규칙(auth_prep POST·login_prep GET)만 쓰고 Worker 규칙·확정 몫은 쓰지 않는다.
+	selectedLogin bool
+	// selectedPrep·selectedPost는 이 선택 로그인 호출이 받아들인 준비 GET·로그인 POST 수다(e.mu로 보호). 둘 다 최대 하나이고,
+	// 준비 규칙이 있는 실행이면 성공적으로 해석한 준비 GET 뒤에만 로그인 POST를 받는다. 결과 불명·실패여도 다시 받지 않는다.
+	selectedPrep, selectedPost int
+	selectedPrepComplete       bool
+	expires                    time.Time
+	closing                    bool
+	finalized                  bool
+	active                     int
+	idle                       chan struct{}
+	counts                     Counts
+	auditComplete              bool
+	reason                     Reason
 	// fence는 이 call의 요청 단위 실패가 상한에 닿았을 때의 사유다. 비어 있으면 열려 있다.
 	// 실행 전체가 아니라 이 call의 새 요청만 막는다. 이미 송신 중인 요청은 건드리지 않는다(C01).
 	fence Reason
@@ -164,6 +174,21 @@ func NewExecution(parent context.Context, cfg Config) (*Execution, error) {
 	}
 	if (cfg.SelectedSessionHeaders != nil || cfg.SelectedAccountRef != "") && (cfg.SelectedSessionHeaders == nil || cfg.SelectedAccountRef == "" ||
 		cfg.HeaderMode != HeaderTestAccountPassthrough || cfg.ApprovalMode != ApprovalPreauthorizedScope || cfg.ResolveSentAccount == nil) {
+		return nil, ErrConfig
+	}
+	// 선택 실행의 학습 로그인 호출은 목적별 규칙을 찾는다. 목적 규칙이 둘 이상이면 승인한 정확한 경로 외에도
+	// 맞을 수 있으므로 실행 자체를 거부한다.
+	authPrepRules, loginPrepRules := 0, 0
+	for _, rule := range cfg.Rules {
+		switch rule.Purpose {
+		case PurposeAuthPrep:
+			authPrepRules++
+		case PurposeLoginPrep:
+			loginPrepRules++
+		}
+	}
+	if cfg.SelectedAccountRef != "" && (authPrepRules > 1 || loginPrepRules > 1) ||
+		cfg.SelectedAccountRef == "" && loginPrepRules != 0 {
 		return nil, ErrConfig
 	}
 	if !validApprovalConfig(cfg) || parent == nil || cfg.Recorder == nil || cfg.IntentID <= 0 || !validRef(cfg.OwnerRef) || !validRef(cfg.PolicyRevision) ||
@@ -252,6 +277,12 @@ func compileRules(rules []Rule) ([]compiledRule, error) {
 			switch r.Purpose {
 			case PurposeAuthPrep:
 				if !m["POST"] || r.PathPrefix == "/" || strings.HasSuffix(r.PathPrefix, "/") {
+					return nil, ErrConfig
+				}
+			case PurposeLoginPrep:
+				// 선택 후보 검증 학습 로그인의 준비 GET(로그인 화면·별도 CSRF 발급 경로) 하나다. 정확한 경로에서 GET만
+				// 받고, 선택 실행의 전용 로그인 호출(BeginSelectedLoginCall)만 쓴다(docs/contracts/selected-candidate-learned-login.md).
+				if !m["GET"] {
 					return nil, ErrConfig
 				}
 			case PurposeE3Identity, PurposeE3Create, PurposeE3Read, PurposeE3FunctionRead, PurposeE3ObjectRead:
@@ -466,7 +497,7 @@ func (e *Execution) BeginCallForIntent(parent context.Context, id int64, command
 	if e.cfg.FollowupOnly {
 		return nil, ErrDenied
 	}
-	return e.beginCall(parent, id, "", commandRef, false)
+	return e.beginCall(parent, id, "", commandRef, false, false)
 }
 
 // BeginProgramCall은 실제 intent를 만들거나 빌리지 않는다. 실행 전체의 기존
@@ -485,7 +516,7 @@ func (e *Execution) BeginProgramCall(parent context.Context, program ProgramCall
 	if !program.Valid() || program.isFollowup() {
 		return nil, ErrConfig
 	}
-	return e.beginCall(parent, 0, program, commandRef, false)
+	return e.beginCall(parent, 0, program, commandRef, false, false)
 }
 
 // BeginFollowupCall is available only under a new, plan-bound, read-only E②
@@ -506,7 +537,7 @@ func (e *Execution) BeginFollowupCall(parent context.Context, kind ProgramCallKi
 	if !allowed {
 		return nil, ErrDenied
 	}
-	return e.beginCall(parent, 0, kind, commandRef, false)
+	return e.beginCall(parent, 0, kind, commandRef, false, false)
 }
 
 // BeginE3ReloginCall은 확정 단계 직전 다시 로그인(사용자 결정 2026-11-20 (가)) 호출을 연다. 경로·감사 행은 Worker의
@@ -519,7 +550,59 @@ func (e *Execution) BeginE3ReloginCall(parent context.Context, commandRef string
 	if e.cfg.FollowupOnly {
 		return nil, ErrDenied
 	}
-	return e.beginCall(parent, 0, ProgramRefreshSession, commandRef, true)
+	return e.beginCall(parent, 0, ProgramRefreshSession, commandRef, true, false)
+}
+
+// BeginSelectedLoginCall은 선택 후보 검증 실행(SelectedAccountRef가 있는 실행)의 학습 로그인 호출을 연다(계약
+// docs/contracts/selected-candidate-learned-login.md). 귀속은 인증 준비(ProgramAuthPrep)와 같아 감사·영수증 어휘는 그대로다.
+// 이 호출은 학습 로그인 목적(learned_login POST·login_prep GET)만 쓰고, 둘 다 운영자가 승인한 계획에 결속한 전용 규칙
+// (auth_prep POST·login_prep GET, 정확한 경로)으로만 나간다. 실행의 일반 예산을 쓰고 확정 몫(E③)은 쓰지 않는다. 선택
+// 실행이 아니면 열지 않는다(일반 진단·E③ 회차에서 이 경계로 보낼 수 없음).
+func (e *Execution) BeginSelectedLoginCall(parent context.Context, commandRef string) (*Call, error) {
+	if e == nil || parent == nil || !validRef(commandRef) || e.cfg.SelectedAccountRef == "" {
+		return nil, ErrConfig
+	}
+	if e.cfg.FollowupOnly {
+		return nil, ErrDenied
+	}
+	e.mu.Lock()
+	opened := e.selectedLoginOpened
+	e.selectedLoginOpened = true
+	e.mu.Unlock()
+	if opened {
+		return nil, ErrConfig
+	}
+	return e.beginCall(parent, 0, ProgramAuthPrep, commandRef, false, true)
+}
+
+// admitSelectedLoginLocked는 선택 로그인 호출의 요청 하나를 횟수·순서로 받는다(e.mu를 잡은 채로 부른다). 준비 GET은 로그인
+// POST 전에 한 번, 로그인 POST는 한 번이다. 준비 규칙(login_prep)이 있는 실행은 준비 GET을 성공적으로 해석한 뒤에만 로그인 POST를 받는다.
+// 받은 수는 송신 결과와 상관없이 남는다(결과 불명·실패 뒤 다시 보내지 않음).
+func (c *Call) admitSelectedLoginLocked(purpose string) bool {
+	switch purpose {
+	case PurposeLoginPrep:
+		if c.selectedPrep > 0 || c.selectedPost > 0 {
+			return false
+		}
+		c.selectedPrep++
+	case PurposeLearnedLogin:
+		if c.selectedPost > 0 || !c.selectedPrepComplete && c.e.hasPurposeRuleLocked(PurposeLoginPrep) {
+			return false
+		}
+		c.selectedPost++
+	default:
+		return false
+	}
+	return true
+}
+
+func (e *Execution) hasPurposeRuleLocked(purpose string) bool {
+	for _, r := range e.rules {
+		if r.Purpose == purpose {
+			return true
+		}
+	}
+	return false
 }
 
 // confirmationCall은 확정 단계 호출(E③ 프로그램 요청·확정 단계가 연 다시 로그인)인지다. 확정 몫을 쓰고, 모델 단계가
@@ -596,7 +679,7 @@ func (e *Execution) ModelStageClosed() bool {
 	return e.modelClosed
 }
 
-func (e *Execution) beginCall(parent context.Context, id int64, program ProgramCallKind, commandRef string, e3Share bool) (*Call, error) {
+func (e *Execution) beginCall(parent context.Context, id int64, program ProgramCallKind, commandRef string, e3Share, selectedLogin bool) (*Call, error) {
 	if parent.Err() != nil {
 		return nil, ErrClosed
 	}
@@ -604,7 +687,7 @@ func (e *Execution) beginCall(parent context.Context, id int64, program ProgramC
 	if err != nil {
 		return nil, err
 	}
-	c := &Call{e: e, ref: ref, commandRef: commandRef, intentID: id, program: program, e3Share: e3Share, auditComplete: true, reason: Complete, idle: make(chan struct{}), closeGate: make(chan struct{}, 1)}
+	c := &Call{e: e, ref: ref, commandRef: commandRef, intentID: id, program: program, e3Share: e3Share, selectedLogin: selectedLogin, auditComplete: true, reason: Complete, idle: make(chan struct{}), closeGate: make(chan struct{}, 1)}
 	accepted := false
 	defer func() {
 		if !accepted {
@@ -1415,6 +1498,24 @@ func (e *Execution) matchLearnedLoginLocked(req *http.Request, purpose string) (
 	return e.matchLocked(req)
 }
 
+// matchSelectedLoginLocked는 선택 후보 검증 학습 로그인 요청을 승인 계획에 결속한 전용 규칙으로만 본다. 로그인 POST는
+// 인증 준비 규칙(auth_prep), 준비 GET은 login_prep 규칙과 정확히 같은 경로여야 한다. Worker 규칙(선택 실행에서는 계획의
+// 정확한 GET·HEAD 행동)으로는 보내지 않는다. 질의·조각이 있거나 운영자 제외 경로면 맞지 않는다.
+func (e *Execution) matchSelectedLoginLocked(req *http.Request, purpose string) (compiledRule, bool) {
+	if req == nil || req.URL == nil || req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.Fragment != "" {
+		return compiledRule{}, false
+	}
+	want, rulePurpose := http.MethodGet, PurposeLoginPrep
+	if purpose == PurposeLearnedLogin {
+		want, rulePurpose = http.MethodPost, PurposeAuthPrep
+	}
+	p, ok := requestPath(req.URL)
+	if req.Method != want || !ok || len(e.cfg.ExcludedPaths) > 0 && pathscope.ExcludedAny(p, e.cfg.ExcludedPaths) {
+		return compiledRule{}, false
+	}
+	return e.matchPurposeLocked(req, rulePurpose)
+}
+
 // matchE3IDQuery는 쿼리가 정확히 <key>=<값> 하나이고 값이 비어 있지 않으며 정규 인코딩(url.QueryEscape)인지다. 키는
 // 인코딩이 필요 없는 이름이라 글자 그대로 같아야 한다. 같은 값을 다르게 인코딩한 요청('&'·';' 끼우기, %-표기 바꾸기)은
 // 다시 인코딩한 값이 원문과 달라 맞지 않는다(결정안 §3.3).
@@ -1558,10 +1659,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 규칙 하나뿐이다.
 	learned := learnedLoginPurpose(purpose)
 	if learned {
-		if (c.program != ProgramRefreshSession || !c.e3Share) && c.program != ProgramFollowupLogin {
+		if !(c.program == ProgramRefreshSession && c.e3Share || c.program == ProgramAuthPrep && c.selectedLogin || c.program == ProgramFollowupLogin) {
 			return nil, nil, Receipt{}, ErrConfig
 		}
-	} else if c.program == "" && purpose != "" ||
+	} else if c.selectedLogin || c.program == "" && purpose != "" ||
 		(c.program == ProgramAuthPrep || c.program == ProgramRefreshSession) && purpose != PurposeAuthPrep {
 		return nil, nil, Receipt{}, ErrConfig
 	}
@@ -1634,6 +1735,12 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		if aerr != nil {
 			return nil, nil, rr, aerr
 		}
+		if c.selectedLogin && purpose == PurposeLoginPrep && cause == nil && rr.Reason == Complete {
+			// 준비 응답의 전송·추출·감사가 모두 성공해야 POST 권한을 연다. 실패한 준비 GET도 한 번의 몫은 쓴다.
+			c.e.mu.Lock()
+			c.selectedPrepComplete = true
+			c.e.mu.Unlock()
+		}
 		return resp, session, rr, cause
 	}
 	if req != nil && req.URL != nil && req.URL.Path == "" {
@@ -1668,6 +1775,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	switch {
 	case purpose == "":
 		rule, ok = e.matchLocked(req)
+	case learned && c.selectedLogin:
+		rule, ok = e.matchSelectedLoginLocked(req, purpose)
+		ok = ok && reason == Complete && c.admitSelectedLoginLocked(purpose)
 	case learned:
 		rule, ok = e.matchLearnedLoginLocked(req, purpose)
 	default:
@@ -1695,7 +1805,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		r.Decision, r.Reason = "denied", PolicyDenied
 		return finish(nil, ErrDenied)
 	}
-	if purpose == "" && e.cfg.SelectedSessionHeaders != nil {
+	// 선택 후보 검증 실행의 대조 요청(ProgramLoginContrast)은 세션 없는 응답을 얻으려는 요청이라 보호 세션을 붙이지 않는다
+	// (docs/contracts/selected-candidate-learned-login.md §4-1). 인증 헤더가 실려 있으면 아래 대조 검사가 거부한다.
+	if purpose == "" && c.program != ProgramLoginContrast && e.cfg.SelectedSessionHeaders != nil {
 		protected, bound := e.cfg.SelectedSessionHeaders()
 		if !bound || len(protected) == 0 || e.cfg.ResolveSentAccount(protected) != e.cfg.SelectedAccountRef ||
 			headerPresent(requestHeaders, "Authorization") || headerPresent(requestHeaders, "Cookie") ||
