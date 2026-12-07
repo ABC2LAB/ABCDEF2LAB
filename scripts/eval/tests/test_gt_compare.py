@@ -191,6 +191,103 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(cmp.compare(self.target, cmp.candidates_from_report(zero), [], {}, frozenset())["candidates"]["rows"][0]["bucket"], "insufficient")
 
 
+CELLS = """<article><h3>candidate-4 · {title}</h3><dl><dt>유형</dt><dd>IDOR</dd>{cells}</dl>
+<pre>{{"command": "{command}", "trusted": {{"call": {{"call_ref": "call_o", "observations": [
+ {{"method": "GET", "request_path": "/things/5", "status_code": 200}},
+ {{"method": "GET", "request_path": "/notes", "status_code": 200}}]}}}}}}</pre></article>"""
+CLAIMED = "<dt>후보 주장 요청</dt><dd>{}</dd>"
+ORIGINAL = "<dt>원본 관찰 요청</dt><dd>{}</dd>"
+BASE_VAR = "B=http://t.invalid; python3 probe.py $B"
+
+
+class TestCandidateRequestCells(unittest.TestCase):
+    """제목에 경로가 없는 후보는 보고서의 후보 주장 요청 → 원본 관찰 요청 칸 순으로 맞춘다. 근거 호출의 요청 전부는 쓰지 않는다."""
+
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc([item(), item("t-other", ("idor",), (("GET", "/notes"),))])), encoding="utf-8")
+            self.target = gt.load_target(path)
+
+    def parse(self, cells="", title="다른 계정 물건의 비밀이 보임", command=BASE_VAR):
+        return cmp.candidates_from_report(CELLS.format(title=title, cells=cells, command=command))[0]
+
+    def requests(self, cand):
+        return [(r.method, r.path, r.origin) for r in cand.requests]
+
+    def row(self, cand):
+        return cmp.compare(self.target, [cand], [], {}, frozenset())["candidates"]["rows"][0]
+
+    def test_claimed_request(self):
+        # 실제 회차 모양: 기준 주소를 변수에 담은 스크립트라 명령에서는 `/`만 읽힌다. 주장 칸의 요청 하나로 정답과 맞는다.
+        cand = self.parse(CLAIMED.format("GET /things/quartz-atlas") + ORIGINAL.format("GET /notes"))
+        self.assertEqual(self.requests(cand), [("GET", "/things/quartz-atlas", "claimed")])
+        row = self.row(cand)
+        self.assertEqual((row["bucket"], row["matches"], row["request_origin"]), ("gt_match", {"t-idor": "full"}, ["claimed"]))
+
+    def test_original_request_when_no_claim(self):
+        cand = self.parse(ORIGINAL.format("GET /notes"))
+        self.assertEqual(self.requests(cand), [("GET", "/notes", "original")])
+        self.assertEqual(self.row(cand)["matches"], {"t-other": "full"})
+
+    def test_other_requests_of_the_call_are_not_used(self):
+        # 근거 호출은 /things/5와 /notes도 읽었지만 후보가 가리킨 요청이 아니다. 주장이 다른 경로면 정답과 맞추지 않는다.
+        cand = self.parse(CLAIMED.format("GET /users/someone"))
+        self.assertEqual(self.requests(cand), [("GET", "/users/someone", "claimed")])
+        row = self.row(cand)
+        self.assertEqual((row["bucket"], row["matches"]), ("outside_gt", {}))
+
+    def test_title_requests_still_win(self):
+        cand = self.parse(CLAIMED.format("GET /things/5"), title="IDOR GET /notes")
+        self.assertEqual(self.requests(cand), [("GET", "/notes", "title")])
+
+    def test_old_report_without_cells_uses_command(self):
+        # 주장 칸·원본 관찰 칸이 없는 옛 보고서는 지금처럼 명령 글로 어림한다.
+        cand = self.parse(command="curl http://t.invalid/things/5")
+        self.assertEqual(self.requests(cand), [("GET", "/things/5", "evidence")])
+        self.assertEqual(self.row(cand)["bucket"], "gt_match")
+
+    def test_old_report_without_path_needs_judgment(self):
+        # 명령에서도 경로를 못 읽으면(`/`만) 정답과 맞추지 않고 판정 필요로 남긴다. 호출의 관찰로 채우지 않는다.
+        cand = self.parse()
+        self.assertEqual(self.requests(cand), [(None, "/", "evidence")])
+        row = self.row(cand)
+        self.assertEqual((row["bucket"], row["matches"], row["judgment_status"]), ("outside_gt", {}, "needs_judgment"))
+
+    def test_malformed_cell_is_ignored(self):
+        # 칸 모양이 `메서드 /경로` 하나가 아니면 없는 것으로 보고 다음 출처로 간다.
+        for bad in ("TRACE /things/5", "GET things/5", "GET /things/5 GET /notes", "/things/5", "get /things/5", "GET/things/5", ""):
+            cand = self.parse(CLAIMED.format(bad) + ORIGINAL.format("GET /notes"))
+            self.assertEqual(self.requests(cand), [("GET", "/notes", "original")], bad)
+        cand = self.parse(CLAIMED.format("GET") + ORIGINAL.format("POST"))
+        self.assertEqual(self.requests(cand), [(None, "/", "evidence")])
+
+    def test_cell_text_is_unescaped(self):
+        cand = self.parse(CLAIMED.format("GET /things/a&amp;b"))
+        self.assertEqual(self.requests(cand), [("GET", "/things/a&b", "claimed")])
+
+    def test_cell_with_query_or_fragment_is_ignored(self):
+        # 질의·조각이 섞인 칸은 경로 칸이 아니다. 다음 출처(원본 관찰 칸)로 가고, 결과에 질의·조각이 남지 않는다.
+        for bad in ("GET /things/quartz-atlas?debug", "GET /things/quartz-atlas#frag", "GET /things/quartz-atlas?a=1#frag",
+                    "GET /?debug", "GET /#frag"):
+            cand = self.parse(CLAIMED.format(bad) + ORIGINAL.format("GET /notes"))
+            self.assertEqual(self.requests(cand), [("GET", "/notes", "original")], bad)
+            row = self.row(cand)
+            self.assertEqual((row["requests"], row["matches"]), (["GET /notes"], {"t-other": "full"}), bad)
+            text = json.dumps(row, ensure_ascii=False)
+            self.assertFalse("?" in text or "#" in text or "debug" in text or "frag" in text, bad)
+        # 원본 관찰 칸에 질의가 있으면 그 칸도 쓰지 않고 명령 글로 간다.
+        cand = self.parse(ORIGINAL.format("GET /notes?page=2"))
+        self.assertEqual(self.requests(cand), [(None, "/", "evidence")])
+
+    def test_cell_method_and_path_in_separate_tags(self):
+        # 메서드와 경로를 다른 태그로 그리면 태그 자리가 공백이 되어 사이 공백이 여러 개다. 그래도 요청 하나로 읽는다.
+        for cell in ("<code>GET</code> <code>/things/quartz-atlas</code>", "<code>GET</code><code>/things/quartz-atlas</code>",
+                     "GET\n  /things/quartz-atlas"):
+            cand = self.parse(CLAIMED.format(cell))
+            self.assertEqual(self.requests(cand), [("GET", "/things/quartz-atlas", "claimed")], cell)
+
+
 def judgment(jid="j1", kinds=("xss",), endpoints=(("POST", "/elsewhere"),), verdict="false_positive", category="concrete", gt_item=None):
     return {"id": jid, "kinds": list(kinds), "endpoints": [{"method": m, "path": p} for m, p in endpoints],
             "verdict": verdict, "category": category, "gt_item": gt_item, "note": "n"}

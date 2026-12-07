@@ -178,6 +178,15 @@ func withTargetPolicyDefaults(p productTargetPolicy) productTargetPolicy {
 	return p
 }
 
+// productInstallFlowFixed는 새 설치 입력이 고정 흐름(탐색 → 진단 → 재현·검증)을 따르는지다(사용자 결정 2026-12-07: 실배포와
+// 로컬 시험의 흐름이 같아야 한다). 대상 정책에 탐색 흐름(workflow)이 있어야 하고, 탐색 흐름이 없는 설치에만 쓰이던 실행 상한
+// 제품 모드 칸(runtime_limits.product)은 받지 않는다(조용히 무시되는 설정을 남기지 않는다). 이미 설치된 제품은 입력을 다시
+// 읽지 않으므로(product_already_installed) 갱신에는 영향이 없다.
+func productInstallFlowFixed(c productInstallInput, givenLimits map[string]json.RawMessage) bool {
+	_, productLimitPresent := givenLimits["product"]
+	return c.TargetPolicy.Workflow != nil && !productLimitPresent
+}
+
 func runProductInstall(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("install-product", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -206,8 +215,9 @@ func runProductInstall(ctx context.Context, args []string, stdout, stderr io.Wri
 	}
 	// 칸을 생략했는지와 0을 적었는지를 가른다. 0은 잘못 적은 값으로 보고 아래 검사가 거부한다.
 	var given struct {
-		ValidForHours *int64 `json:"valid_for_hours"`
-		MaxRuns       *int64 `json:"max_runs"`
+		ValidForHours *int64                     `json:"valid_for_hours"`
+		MaxRuns       *int64                     `json:"max_runs"`
+		RuntimeLimits map[string]json.RawMessage `json:"runtime_limits"`
 	}
 	if json.Unmarshal(raw, &given) != nil {
 		return 2
@@ -233,7 +243,7 @@ func runProductInstall(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 2
 	}
 	c.TargetPolicy = withTargetPolicyDefaults(c.TargetPolicy)
-	if !validProductTargetPolicy(c.TargetPolicy) {
+	if !validProductTargetPolicy(c.TargetPolicy) || !productInstallFlowFixed(c, given.RuntimeLimits) {
 		return 2
 	}
 	// 실행 상한(runtime_limits)은 설치 부작용 전에 검사한다. 범위 밖이면 설치하지 않는다.

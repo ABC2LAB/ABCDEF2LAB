@@ -25,7 +25,7 @@
 
 설치 입력에서 직접 실행에 닿는 칸:
 - `target_policy.max_requests`: 회차당 요청 상한이다. 대상 등록 화면이 이 값으로 등록한다.
-- `target_policy.workflow`: 탐색·선택 흐름. 쓰기 검사를 하려면 `allow_reversible_writes: true`로 둔다.
+- `target_policy.workflow`: 탐색·선택 흐름. **필수**다(흐름은 탐색 → 진단 → 재현·검증 고정, 2026-12-07). 없으면 새 설치를 거부한다. 쓰기 검사를 하려면 `allow_reversible_writes: true`로 둔다.
 - `target_policy.exploration`: 브라우저 탐색.
 - `max_runs`·`valid_for_hours`: 리허설까지 포함해 넉넉히 잡는다. 결과 불명 회차도 횟수에 든다.
 

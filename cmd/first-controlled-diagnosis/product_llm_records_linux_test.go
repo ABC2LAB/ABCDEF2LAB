@@ -27,7 +27,7 @@ func TestProductInstallLLMRecordsBlock(t *testing.T) {
 		if os.Chmod(root, 0700) != nil {
 			t.Fatal("fixture permissions")
 		}
-		c := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "valid_for_hours": 24, "max_runs": 1, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}, "llm_records": tc.block}
+		c := map[string]any{"format": "abc2lab.product-install/v2", "database_host": "192.0.2.10", "database_name": "abc2lab", "admin_password": "synthetic-only-install-password", "valid_for_hours": 24, "max_runs": 1, "local_model": map[string]any{"model": "owned-synthetic", "base_url": "http://192.0.2.30:8080/v1", "addresses": []string{"192.0.2.30"}, "context_window_k": 128, "max_tokens": 2048}, "target_policy": map[string]any{"workflow": testInstallWorkflow(t)}, "llm_records": tc.block}
 		raw, _ := json.Marshal(c)
 		input := filepath.Join(root, "input.json")
 		if os.WriteFile(input, raw, 0600) != nil {
