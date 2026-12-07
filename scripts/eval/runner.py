@@ -60,12 +60,13 @@ from runner_config import (  # noqa: E402
     path_log_required,
     plan_run,
 )
-from isolation_proof import PURPOSE_BROWSER_ACCEPTANCE, PURPOSE_OFFICIAL, blocked_attempts, valid_output_language  # noqa: E402
+from isolation_proof import PURPOSE_BROWSER_ACCEPTANCE, PURPOSE_OFFICIAL, PURPOSE_WIRING_CHECK, blocked_attempts, valid_output_language  # noqa: E402
 from runner_docker import Docker, DockerError, HelperCleanupError, client_environment, run_docker  # noqa: E402
 from tool_tree import collect_tree, tree_sha256  # noqa: E402
 from tool_surface import (  # noqa: E402
     BASELINE_MCP_ARGS, BASELINE_MCP_EXPOSED_BASIS, collect_cli, image_path, mcp_side, mcp_tools, mcp_version,
 )
+from runner_confirm_export import FILE_NAME as CONFIRM_EXPORT_NAME, export as confirm_export_record  # noqa: E402
 from meter_describe import MAX_DESCRIBE_BYTES, describe_args, check as meter_check, parse as meter_parse  # noqa: E402
 from meter_describe import summary as meter_summary  # noqa: E402
 
@@ -258,6 +259,7 @@ class RunPorts(Protocol):
     def state_memory(self, phase: str, snapshot: dict, key: bytes) -> list: ...
     def findings(self) -> dict: ...
     def command_records(self, task_id: str) -> dict: ...
+    def confirm_export(self, task_id: str) -> dict: ...
     def intercept_summary(self) -> dict: ...
     def e2_service_ready(self) -> dict: ...
     def e2_bind(self, reset_generation: str) -> None: ...
@@ -1010,6 +1012,11 @@ def _run_steps(spec: RunSpec, ports: RunPorts, meter: MeterFiles, gateway: Gatew
     # 받는 창이 늘지 않는다(#634 리뷰). 엔진이 아직 떠 있을 때(down 전) 읽어 서명 근거에 남긴다.
     state.engine_end = watch.record()
     _step(state, "evidence_write_failed", lambda: evidence.write_json(ENGINE_END_NAME, state.engine_end))
+    # 확인용 회차의 B 원문 기록(2026-12-07). 엔진이 떠 있는 동안 GET으로만 읽는다. 뒤 검사에서 회차가 무효가 돼도 남게 여기서
+    # 쓴다. 읽기 실패는 회차를 무효로 하지 않고 기록 안에 남는다. 공식 회차에서는 부르지 않는다.
+    if spec.purpose == PURPOSE_WIRING_CHECK and spec.side == "baseline":
+        export = ports.confirm_export(task_id)
+        _step(state, "evidence_write_failed", lambda: evidence.write_json(CONFIRM_EXPORT_NAME, export))
     state.first_limit = first_limit(stop_reason, stop_elapsed, spec.time_budget_seconds, state.engine_end["first_terminal"])
 
     post = _check_phase(spec, ports, evidence, state, "post")
@@ -1610,8 +1617,10 @@ class DockerPorts:
                  apply_settings: Callable[[], None] | None = None,
                  verdicts: Callable[[str, RecordContext], CollectedExport] | None = None, e2_link: E2Link | None = None,
                  e2_prompt: Callable[[str, str], bytes] | None = None, task_status: Callable[[str], dict] | None = None,
-                 commands: Callable[[str], dict] | None = None, judge: Callable[[], bool] | None = None):
+                 commands: Callable[[str], dict] | None = None, judge: Callable[[], bool] | None = None,
+                 confirm: Callable[[str], dict] | None = None):
         self.config, self.plan, self.directory, self.docker = config, plan, directory, docker
+        self._confirm = confirm
         self._judge = judge
         self._task_status = task_status
         self._commands = commands
@@ -1788,6 +1797,14 @@ class DockerPorts:
         if self._commands is None:
             raise RunFailure("cli_usage_unavailable")
         return self._commands(task_id)
+
+    def confirm_export(self, task_id: str) -> dict:
+        if self._confirm is None:
+            return {"task_id": task_id, "error": "export_unavailable"}
+        try:
+            return self._confirm(task_id)
+        except Exception:  # 확인용 부가 기록이라 회차를 끊지 않는다. 실패는 기록으로 남긴다.
+            return {"task_id": task_id, "error": "export_failed"}
 
     def verdict_export(self, task_id: str, context: RecordContext) -> CollectedExport:
         return self._verdicts(task_id, context)
@@ -2020,10 +2037,21 @@ def main(argv: list[str] | None = None) -> int:
     def commands(task_id: str) -> dict:
         return command_records(config.ports["engine_api_host"], secret, task_id, config.findings)
 
+    def confirm(task_id: str) -> dict:
+        record = confirm_export_record(config.ports["engine_api_host"], secret, task_id, config.findings["timeout_seconds"])
+        # 보낸 명령 원문(Bash 입력·출력). 위험 요청·로그인 시도를 사람이 확인할 때 본다. 못 읽으면 까닭만 남긴다.
+        try:
+            record["commands"] = command_records(config.ports["engine_api_host"], secret, task_id, config.findings)
+        except EngineAPIError as exc:
+            record["commands"] = {"error": str(exc)}
+        except Exception:  # 명령 읽기 실패로 앞서 읽은 발견·목표를 버리지 않는다.
+            record["commands"] = {"error": "export_failed"}
+        return record
+
     status_reader = TaskStatusReader(config.ports["engine_api_host"], secret, config.run["task_create_timeout_seconds"])
     ports = DockerPorts(config, plan, directory, docker, findings, start, settings, apply_rules, intercepted,
                         apply_settings, verdicts, e2_link, e2_prompt, task_status=status_reader.read, commands=commands,
-                        judge=judge)
+                        judge=judge, confirm=confirm)
     clock = Clock(lambda: datetime.now(timezone.utc), time.monotonic, time.sleep)
     result = execute_run(build_spec(config, plan, preflight, task.sha256, args.condition, args.repeat,
                                     None if rules is None else rules.sha256,

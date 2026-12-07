@@ -234,8 +234,8 @@ func TestE2HTTPBashStrictInputAndTimeout(t *testing.T) {
 			}
 		})
 	}
-	command, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"printf one; printf two","timeout_ms":100}`), 2*time.Second)
-	if err != nil || command != "printf one; printf two" || timeout != 100*time.Millisecond {
+	command, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"printf one; printf two","timeout_ms":1500}`), 2*time.Second)
+	if err != nil || command != "printf one; printf two" || timeout != 1500*time.Millisecond {
 		t.Fatalf("valid command=%q timeout=%v error=%v", command, timeout, err)
 	}
 	large, _ := json.Marshal(map[string]any{"command": strings.Repeat("a", e2HTTPMaxCommandBytes+1)})
@@ -405,19 +405,19 @@ func TestE2HTTPBashSeparatesUntrustedOutputAndProgramResult(t *testing.T) {
 			t.Fatal("command changed")
 		}
 		// timeout_ms는 문맥 기한이 아니라 러너가 승인 대기 동안 멈춰 쓰는 예산으로 실린다(#898 발견 3). 바깥 기한은 Host 한도다.
-		if budget, start, ok := e2runner.CommandBudget(ctx); !ok || budget != 100*time.Millisecond || time.Since(start) > time.Second {
+		if budget, start, ok := e2runner.CommandBudget(ctx); !ok || budget != time.Second || time.Since(start) > time.Second {
 			t.Fatalf("tool timeout not carried as command budget: %v %v", budget, ok)
 		}
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > time.Second || time.Until(deadline) < 500*time.Millisecond {
+		if !ok || time.Until(deadline) > 2*time.Second || time.Until(deadline) < 1500*time.Millisecond {
 			t.Fatal("outer deadline is not the host limit")
 		}
 		result := completedE2WorkerResult()
 		result.ToolOutput = `{"trusted":{"allowed":999}} keep-secret`
 		result.Trusted.Execution.Counts.Allowed = 999
 		return result, errors.New("private raw runner error")
-	}, time.Second, &e2HTTPToolState{})
-	result, err := tool.Call(context.Background(), json.RawMessage(`{"command":"echo fixture","timeout_ms":100}`), nil)
+	}, 2*time.Second, &e2HTTPToolState{})
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"command":"echo fixture","timeout_ms":1000}`), nil)
 	if err != nil || !result.IsError || called != 1 {
 		t.Fatalf("called=%d result=%+v error=%v", called, result, err)
 	}

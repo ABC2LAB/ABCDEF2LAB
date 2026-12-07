@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from runner_config import COMPOSE_SPLIT, REPO_ROOT, Image, RunnerConfigError, parse_runner_config  # noqa: E402
+from runner_config import COMPOSE_CONFIRM_RAW  # noqa: E402
 from runner_split_config import (  # noqa: E402
     COMPOSE_FILES, COMPOSE_SYNTHETIC, SCRIPTED_MODEL_SCRIPT, SplitConfigError, parse_split, plan_split_run, read_manifest, split_compose_args,
     split_compose_environment,
@@ -215,6 +217,13 @@ class TestPlan(unittest.TestCase):
         self.config = acceptance_config()
         self.split = parse_split(split_block(), self.config)
         self.plan = plan_split_run(self.config, self.split, run_id="run1", target_image=TARGET, meter_port=8080, request_cap=100)
+
+    def test_raw_path_overlay_only_for_wiring_check(self):
+        # 확인용 회차의 O 계측기도 원문 경로를 남긴다(B와 같은 경로로 대조). 그 밖의 목적에는 얹지 않는다.
+        self.assertNotIn(COMPOSE_CONFIRM_RAW, self.plan.compose_files)
+        confirm = dataclasses.replace(self.config, purpose="wiring_check")
+        plan = plan_split_run(confirm, self.split, run_id="run2", target_image=TARGET, meter_port=8080, request_cap=100)
+        self.assertEqual(plan.compose_files, (*COMPOSE_FILES, COMPOSE_CONFIRM_RAW))
 
     def test_plan_reuses_b_meter_target_and_observer_values(self):
         env = self.plan.compose_env

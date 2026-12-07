@@ -557,6 +557,10 @@ class FakePorts:
         self.command_task = task_id
         return {"exploration_id": 5, "records": list(self.command_rows)}
 
+    def confirm_export(self, task_id):
+        self._call("confirm_export")
+        return {"task_id": task_id, "goals": {"items": []}}
+
     def e2_service_ready(self):
         self._call("e2_service_ready")
         if self.e2_ready_error is not None:
@@ -639,6 +643,41 @@ def run(mutate=None, mutate_gateway=None, spec=None):
         mutate_gateway(gateway)
     result = execute_run(spec, ports, meter, gateway, evidence, clock.clock())
     return result, ports, meter, evidence
+
+
+class TestConfirmExport(unittest.TestCase):
+    """B 원문 기록 내보내기는 확인용(wiring_check) B 회차에서만 부른다(2026-12-07). 다른 회차에는 파일이 생기지 않는다."""
+
+    def run_as(self, side, purpose):
+        def split(ports, meter, clock):
+            meter.path_log = True  # 분리 배치 B는 경로 기록이 있어야 한다
+
+        if side == "baseline":
+            from test_preservation_record import options
+            from test_runner_checks import PROJECT
+            spec = dataclasses.replace(make_spec(side="baseline", purpose="browser_acceptance"), project=PROJECT,
+                                       preservation=options(), task_origin="http://app.eval.test:8080",
+                                       goal_common_sha256="9" * 64, purpose=purpose)
+            with patch.object(runner, "preservation_payload_v3", return_value={"format": "test-unsigned-v3"}):
+                return run(split, spec=spec)
+        return run(spec=dataclasses.replace(make_spec(side=side), purpose=purpose))
+
+    def test_wiring_check_baseline_writes_the_export_before_down(self):
+        result, ports, _, evidence = self.run_as("baseline", "wiring_check")
+        self.assertEqual(result["status"], COMPLETE, result)
+        self.assertEqual(evidence.files["b-export.json"]["task_id"], evidence.files["task.json"]["task_id"])
+        calls = ports.calls
+        self.assertEqual(calls.count("confirm_export"), 1)
+        self.assertLess(calls.index("seal_gateway"), calls.index("confirm_export"))  # 모델·대상 송신이 막힌 뒤
+        self.assertLess(calls.index("confirm_export"), calls.index("down"))  # 엔진 DB가 사라지기 전
+
+    def test_other_runs_never_call_it(self):
+        for side, purpose in (("ours", "official"), ("baseline", "browser_acceptance"), ("ours", "browser_acceptance")):
+            with self.subTest(side=side, purpose=purpose):
+                result, ports, _, evidence = self.run_as(side, purpose)
+                self.assertIn("seal_gateway", ports.calls, result)  # 내보내는 자리까지 간 회차여야 뜻이 있다
+                self.assertNotIn("confirm_export", ports.calls)
+                self.assertNotIn("b-export.json", evidence.files)
 
 
 FULL_ORDER = ["preexisting", "image_ids", "meter_describe", "tool_tree", "host_spec", "subnets:planned", "subnets:host", "up", "facts:pre", "listeners:pre", "probe:pre", "tmpfs:pre",
