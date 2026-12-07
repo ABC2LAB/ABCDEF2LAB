@@ -258,6 +258,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return fail(stderr, code)
 			}
 		}
+		if os.Getenv(rawPathLogEnv) == "1" {
+			// 확인용 회차(러너가 compose.confirm-raw.yaml을 얹은 회차)만 원문 경로를 남긴다. 공식 회차에는 이 환경변수가 없다.
+			// -path-log 없이 켜면 enableRawPathLog가 거부한다(조용히 기록 없이 돌지 않게).
+			if code := m.enableRawPathLog(); code != "" {
+				if err := m.discard(); err != nil {
+					return fail(stderr, storageUnavailable)
+				}
+				return fail(stderr, code)
+			}
+		}
 		handler, seal, terminate, finish = m, m.seal, m.terminate, m.close
 		if *exploreListen != "" {
 			// 탐색 경계가 보내는 요청은 이 리슨으로 받는다. 같은 기록·순번·봉인을 쓰고 경로 행에 입구만 남긴다.

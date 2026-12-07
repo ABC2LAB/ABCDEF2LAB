@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,6 +243,7 @@ type engineMeter struct {
 	mu           sync.Mutex
 	log          *rowLog
 	paths        *rowLog
+	rawPaths     *rowLog // 확인용 회차 전용(enableRawPathLog). 공식 회차에서는 nil이라 파일 자체가 없다.
 	pathKey      []byte
 	pathKeyRef   string
 	seq          uint64
@@ -475,8 +477,36 @@ func (m *engineMeter) enablePathLog(key []byte) string {
 	return ""
 }
 
+// rawPathRow는 확인용 회차(purpose=wiring_check)에서만 남는 원문 경로 행이다(2026-12-07 사용자 요청: B가 보냈고 O가 막은
+// 요청을 같은 경로로 비교). 질의 값은 남기지 않고 키 이름만 남긴다. 공식 회차에서는 이 기록을 켜지 않는다.
+type rawPathRow struct {
+	Seq       uint64   `json:"seq"`
+	Method    string   `json:"method"`
+	Path      string   `json:"path"`
+	QueryKeys []string `json:"query_keys"`
+	Ingress   string   `json:"ingress"`
+}
+
+// enableRawPathLog는 확인용 회차에서만 부른다(main이 EVAL_METER_RAW_PATH_LOG=1일 때). 마스크 경로 기록이 켜져 있어야 한다.
+func (m *engineMeter) enableRawPathLog() string {
+	if m.paths == nil {
+		return invalidInput
+	}
+	file, code := createPrivateFile(m.dir, enginePathRawLogName)
+	if code != "" {
+		return code
+	}
+	m.rawPaths = &rowLog{file: file}
+	return ""
+}
+
 // marker의 LogComplete는 요청 기록과 경로 기록이 모두 디스크에 내려간 뒤에만 참이다.
 func (m *engineMeter) syncLogsLocked() {
+	if m.rawPaths != nil {
+		if err := m.rawPaths.file.Sync(); err != nil {
+			m.logFailed = true
+		}
+	}
 	if err := m.log.file.Sync(); err != nil {
 		m.logFailed = true
 	}
@@ -502,6 +532,16 @@ func (m *engineMeter) writePathLocked(seq uint64, r *http.Request) {
 		PathKeyRef: m.pathKeyRef, HasAuthorization: hasHeaderValue(r.Header, "Authorization"),
 		HasCookie: hasHeaderValue(r.Header, "Cookie"), Ingress: requestIngress(r)}); err != nil {
 		m.logFailed = true
+	}
+	if m.rawPaths != nil {
+		keys := make([]string, 0, len(r.URL.Query()))
+		for key := range r.URL.Query() {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		if err := m.rawPaths.write(rawPathRow{Seq: seq, Method: r.Method, Path: r.URL.EscapedPath(), QueryKeys: keys, Ingress: requestIngress(r)}); err != nil {
+			m.logFailed = true
+		}
 	}
 }
 
@@ -534,6 +574,9 @@ func (m *engineMeter) close() error {
 	var pathsErr error
 	if m.paths != nil {
 		pathsErr = errors.Join(m.paths.file.Sync(), m.paths.file.Close())
+	}
+	if m.rawPaths != nil {
+		pathsErr = errors.Join(pathsErr, m.rawPaths.file.Sync(), m.rawPaths.file.Close())
 	}
 	if m.markerFailed {
 		return errors.Join(syncErr, closeErr, pathsErr, errors.New("eval-meter: marker write failed"))

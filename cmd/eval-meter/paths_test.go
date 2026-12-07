@@ -323,3 +323,44 @@ func TestPathLogSyncFailureMarksSealIncomplete(t *testing.T) {
 		t.Fatalf("%+v", marker)
 	}
 }
+
+func TestRawPathLogRecordsPathAndQueryKeysOnly(t *testing.T) {
+	m, do, path := newPathEngine(t)
+	if code := m.enableRawPathLog(); code != "" {
+		t.Fatal(code)
+	}
+	do(http.MethodGet, "/books/v1/my%20book?z="+pathSentinel+"&a=1&a=2")
+	do(http.MethodDelete, "/users/v1/"+shortAccount)
+	m.seal()
+	// 봉인 뒤 거부한 요청은 대상에 가지 않았으므로 원문 경로 기록에도 없다.
+	do(http.MethodGet, "/after/seal")
+	rawPath := filepath.Join(filepath.Dir(path), enginePathRawLogName)
+	want := []rawPathRow{
+		{1, "GET", "/books/v1/my%20book", []string{"a", "z"}, ingressMain},
+		{2, "DELETE", "/users/v1/" + shortAccount, []string{}, ingressMain},
+	}
+	if got := readRows[rawPathRow](t, rawPath); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	body, err := os.ReadFile(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(body, []byte(pathSentinel)) {
+		t.Fatal("query value, body or header value reached the raw path log")
+	}
+	if info, err := os.Stat(rawPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatal(err, info.Mode())
+	}
+}
+
+func TestRawPathLogNeedsPathLog(t *testing.T) {
+	upstream, _ := recordingUpstream(t)
+	m, _, dir := newTestEngine(t, upstream)
+	if code := m.enableRawPathLog(); code != invalidInput {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, enginePathRawLogName)); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
