@@ -6,7 +6,7 @@
 
 ## 1. 지금
 
-- 상한은 설치 코드에 박혀 있다. `productInstall`(`cmd/first-controlled-diagnosis/product_install_linux.go`)이 E② 정책 파일(`policy.json`의 `Limits`·`Proxy`·`Runtime`), 실행 예산(launch의 `Budget`)을 고정값으로 쓴다. 워크플로 모드(`target_policy.workflow`)면 다른 고정값 한 벌을 쓴다.
+- 상한은 설치 코드에 박혀 있다. `productInstall`(`cmd/first-controlled-diagnosis/product_install_linux.go`)이 E② 정책 파일(`policy.json`의 `Limits`·`Proxy`·`Runtime`), 실행 예산(launch의 `Budget`)을 고정값으로 쓴다. 워크플로 모드(`target_policy.workflow`)면 다른 고정값 한 벌을 쓴다. (2026-12-07부터 새 설치는 워크플로 모드만 받는다, §10.)
 - 동시 Worker 수: 설치는 DB 설정 `engine.workers`를 2로 쓰지만, 엔진이 읽는 키는 `workers`(`server/manager.go` `settingWorkers`)라 그 쓰기는 적용되지 않는다. 그래서 제품 실행의 Worker 수는 엔진 기본값 3(원본과 같음)이다. `Workers`·`SetWorkers`는 양수만 검사하고 상한이 없다.
 - Planner Plan당 상한은 `agent/e2_http.go`의 상수(`e2HTTPPlannerMaxTurns`·`e2HTTPPlannerMaxDuration`)다. 동시 모델 호출 수는 모델 예산 gate 크기(1)다. 상태 조회 재시도는 없다(C10).
 - 그래서 운영자는 대상·환경에 맞춰 값을 바꿀 수 없고, 바꾸려면 코드를 고쳐야 한다.
@@ -28,8 +28,8 @@
 
 ## 2. 결정
 
-1. **설치 입력에 선택 블록 `runtime_limits`를 둔다.** 형식 판(`abc2lab.product-install/v2`)은 그대로 두고 선택 칸만 더한다. 블록이 없거나 칸이 비면 **설치 코드의 기본값**이다(제품 모드·워크플로 모드 두 벌 모두). 처음에는 "측정(P0) 전에는 기본값을 바꾸지 않는다"였으나 2026-11-14에 철회했다(§7). 기본값 조정은 근거와 함께 별도 PR로 한다.
-2. **칸**(위 표의 값과 같은 뜻, 제품·워크플로 모드에 각각 줄 수 있다):
+1. **설치 입력에 선택 블록 `runtime_limits`를 둔다.** 형식 판(`abc2lab.product-install/v2`)은 그대로 두고 선택 칸만 더한다. 블록이 없거나 칸이 비면 **설치 코드의 기본값**이다(제품 모드·워크플로 모드 두 벌 모두. 2026-12-07부터 새 설치는 워크플로 모드 한 벌만 쓴다, §10). 처음에는 "측정(P0) 전에는 기본값을 바꾸지 않는다"였으나 2026-11-14에 철회했다(§7). 기본값 조정은 근거와 함께 별도 PR로 한다.
+2. **칸**(위 표의 값과 같은 뜻, 제품·워크플로 모드에 각각 줄 수 있다. 2026-12-07부터 새 설치는 `workflow` 칸만 받고 `product` 칸은 거부한다, §10):
    - E② 진단 요청: `request_timeout_ms`(E② 요청 시간. 제품 모드는 프록시 요청 시간도 같은 값으로, 워크플로 모드는 프록시가 운영자 확인을 기다리는 동안 요청을 쥐고 있어야 해서 프록시 요청 시간을 워크플로 값 그대로 둔다), `call_timeout_ms`, `max_calls`(E② 호출 상한과 Worker 도구 호출 상한을 같은 값으로), `max_attempts`.
    - 루프: `worker_turns`, `worker_timeout_ms`, `planner_rounds`, `intent_runs`.
    - 동시 Worker 수(`workers`)는 지금 코드에 상한 검사가 없어(양수만) 이 블록에 두지 않는다. 상한과 검사 위치를 정한 뒤 칸을 연다(§7 철회로 P0 측정을 기다리지 않는다). 그 전까지 제품 실행은 엔진 기본값(3)이다.
@@ -120,3 +120,9 @@
 - 근거: 진단 실행은 Worker 3(엔진 기본, 원본과 같음)과 Planner 1이 모델을 부르는데, 기본 1이면 넷이 호출 하나를 줄 서서 쓴다. 4는 공식 평가 절차의 동시 슬롯 규칙("`worker_count`에 Planner를 더한 수 이상", [official-run.md](evaluation/official-run.md))과 같은 값이다. 호출마다 예약·정산하고 transport 호출 칸으로 대조하므로(C28 결정 2) 동시 호출이 늘어도 승인 총량을 넘지 않는다.
 - 평가: 평가 정책 템플릿과 공식 프로파일에는 이 칸이 없다. 공식 평가는 평가 게이트웨이를 거치고, 동시 요청 수는 위 동시 슬롯 규칙과 시범 회차의 게이트웨이 행으로 정한다. 제품 기본값은 공식 비교 조건을 바꾸지 않는다.
 - 남은 확인: 동시 호출이 늘면 제공자 요청 한도(429)가 더 날 수 있다. 429는 청구되지 않고 2·6·15·30·30초 간격으로 다시 보내며(#584·#585, 2026-11-26 사용자 결정으로 다섯 번·응답 `Retry-After`가 있으면 그 칸과 `Retry-After` 중 큰 쪽, 30초 상한), 실제 회차에서 확인한다.
+
+## 10. 새 설치는 탐색 흐름 필수 — 제품 모드 칸 거부 (2026-12-07, 사용자 결정, #1165)
+
+- 바뀐 것: 새 설치 입력은 대상 정책에 탐색 흐름(`target_policy.workflow`)이 있어야 하고, 실행 상한의 제품 모드 칸(`runtime_limits.product`)이 있으면 설치하지 않는다(`productInstallFlowFixed`, `cmd/first-controlled-diagnosis/product_install_linux.go`). 근거는 실배포와 로컬 시험의 흐름이 같아야 한다는 사용자 결정(탐색 → 진단 → 재현·검증 고정)이다. 제품 모드 칸은 탐색 흐름이 없는 설치에만 쓰이던 값이라, 받으면 조용히 무시되는 설정이 남는다.
+- 그래서 위 §2·§8의 "제품 모드" 기본값과 칸 설명은 이 날 전에 설치한 제품에만 해당한다. 새 설치의 상한은 `runtime_limits.workflow`(없으면 워크플로 기본값)로 정한다. 설치 문서 예시도 `workflow` 칸으로 바뀌었다([설치 문서](../deploy/product/README.md)).
+- 지키는 것: 코드 상한·검사, 정책 지문·설치 지문 결속, 범위 밖 값 거부는 그대로다. 이미 설치된 제품은 설치 갱신(`./update.sh`)이 입력을 다시 읽지 않아(`product_already_installed`) 그대로 돈다. 공식 평가 정책 템플릿과 공식 프로파일은 바뀌지 않는다.

@@ -550,6 +550,7 @@ async function runUrlActionNow(
             exclusionsReviewed: input.exclusions_reviewed === true,
             backupConfirmed: input.backup_confirmed === true,
           },
+          input.without_test_accounts === true,
         );
         const cap = st.cap;
         if (cap.kind !== "v2" || !cap.catalog.profiles.some((p) => p.id === checked.profile_id)) return false;

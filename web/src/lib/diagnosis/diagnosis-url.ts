@@ -22,6 +22,9 @@ export type WorkflowLimits = {
 };
 export type URLDiagnosisInput = {
   external_test_accounts?: true;
+  // '로그인 없이 점검'(사용자 결정 2026-12-07): 있으면 서버가 대상의 시험 계정을 이 회차에 결속하지 않는다. 없으면 대상에
+  // 시험 계정이 있을 때 로그인해서 점검한다(이 칸이 생기기 전과 같음).
+  without_test_accounts?: true;
   // 시작 확인 화면에서 운영자가 한 진술이다. 초안 입력과 함께 서버 준비 저널에 남는 기록일 뿐, 서버가 사실 여부를
   // 확인하거나 요청 허용에 쓰지 않는다. 없으면 진술하지 않은 것이다(이 칸이 생기기 전 초안 · CLI · 평가 러너).
   exclusions_reviewed?: true;
@@ -244,10 +247,12 @@ export function urlDiagnosisInput(
   workflowMode?: WorkflowMode,
   excludedPaths = "",
   startConfirmation: URLStartConfirmation = {},
+  withoutTestAccounts = false,
 ): URLDiagnosisInput {
   // external_test_accounts(회차별 외부 전송 동의)는 더 만들지 않는다 — 외부 전송 동의는 설치 단위다(2026-11-26).
   // 이미 저장된 회차 입력에 있는 값은 parseInput 이 그대로 읽는다.
   return parseInput({
+    ...(withoutTestAccounts ? { without_test_accounts: true } : {}),
     ...(startConfirmation.exclusionsReviewed ? { exclusions_reviewed: true } : {}),
     ...(startConfirmation.backupConfirmed ? { backup_confirmed: true } : {}),
     target_url: target.trim(),
@@ -266,10 +271,14 @@ function parseInput(v: unknown): URLDiagnosisInput {
     "workflow_mode",
     "excluded_paths",
     "external_test_accounts",
+    "without_test_accounts",
     "exclusions_reviewed",
     "backup_confirmed",
   ]);
   if (v.external_test_accounts !== undefined && v.external_test_accounts !== true) return invalid();
+  // 서버와 같다: 거짓 값은 받지 않고(생략이 정본), 옛 회차별 시험 계정 동의와는 반대 진술이라 같이 오지 않는다
+  if (v.without_test_accounts !== undefined && v.without_test_accounts !== true) return invalid();
+  if (v.without_test_accounts === true && v.external_test_accounts === true) return invalid();
   // 서버는 거짓이면 칸을 생략한다(omitempty). true 가 아닌 값은 진술로 읽지 않고 버린다.
   if (v.exclusions_reviewed !== undefined && v.exclusions_reviewed !== true) return invalid();
   if (v.backup_confirmed !== undefined && v.backup_confirmed !== true) return invalid();
@@ -295,6 +304,7 @@ function parseInput(v: unknown): URLDiagnosisInput {
   }
   return {
     ...(v.external_test_accounts === true ? { external_test_accounts: true as const } : {}),
+    ...(v.without_test_accounts === true ? { without_test_accounts: true as const } : {}),
     ...(v.exclusions_reviewed === true ? { exclusions_reviewed: true as const } : {}),
     ...(v.backup_confirmed === true ? { backup_confirmed: true as const } : {}),
     target_url: targetURL(v.target_url),
@@ -309,6 +319,7 @@ export function sameURLInput(a: URLDiagnosisInput, b: URLDiagnosisInput): boolea
     a.target_url === b.target_url &&
     a.profile_id === b.profile_id &&
     a.external_test_accounts === b.external_test_accounts &&
+    a.without_test_accounts === b.without_test_accounts &&
     a.exclusions_reviewed === b.exclusions_reviewed &&
     a.backup_confirmed === b.backup_confirmed &&
     (a.display_name ?? "") === (b.display_name ?? "") &&

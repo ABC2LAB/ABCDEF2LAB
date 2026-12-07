@@ -52,6 +52,10 @@ func CanonicalInput(input Input) (Input, error) {
 	if input.WorkflowMode != "" && !diagnosisflow.ValidMode(input.WorkflowMode) || len(input.ExcludedPaths) > 2048 || input.ExcludedPaths != "" && input.WorkflowMode == "" {
 		return Input{}, ErrProtocol
 	}
+	// 옛 회차별 시험 계정 동의(external_test_accounts)와 '로그인 없이 점검'(without_test_accounts)은 서로 반대 진술이다.
+	if input.ExternalTestAccounts && input.WithoutTestAccounts {
+		return Input{}, ErrProtocol
+	}
 	if input.ExcludedPaths != "" {
 		paths := strings.Split(input.ExcludedPaths, "\n")
 		if len(paths) > pathscope.MaxExcluded {
