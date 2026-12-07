@@ -1,0 +1,49 @@
+package server
+
+import (
+	"testing"
+
+	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/report"
+)
+
+// 결정안 §1: 관찰 방향 후속 회차의 지도·판정 목록은 동결 짝을 뒤집은 주체로 보이고, 동결 짝과 맞지 않는 기록은 보이지 않는다.
+func TestAccessReviewPrincipalsApply(t *testing.T) {
+	frozen := &diagnosisprep.ProductPolicySource{Present: true, SHA256: "s", OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}
+	cases := map[string]struct {
+		p            accessReviewPrincipals
+		owner, cross string
+		ok           bool
+	}{
+		"no record":             {accessReviewPrincipals{}, "tester-a", "tester-b", true},
+		"declaration":           {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionDeclaration, owner: "tester-a", cross: "tester-b", declarationDigest: "s"}, "tester-a", "tester-b", true},
+		"observation same":      {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-a", cross: "tester-b", declarationDigest: "s"}, "tester-a", "tester-b", true},
+		"observation reversed":  {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a", declarationDigest: "s"}, "tester-b", "tester-a", true},
+		"different declaration": {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a", declarationDigest: "other"}, "", "", false},
+		// 선언 방향 기록이 뒤집힌 짝이면 기록과 동결본이 어긋난 것이다.
+		"declaration reversed": {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionDeclaration, owner: "tester-b", cross: "tester-a"}, "", "", false},
+		"outside pair":         {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-c", cross: "tester-a"}, "", "", false},
+		"broken record":        {accessReviewPrincipals{broken: true}, "", "", false},
+	}
+	for name, tc := range cases {
+		got, ok := tc.p.apply(frozen)
+		if ok != tc.ok {
+			t.Errorf("%s: ok=%v", name, ok)
+			continue
+		}
+		if ok && (got.OwnerAccountLabel != tc.owner || got.CrossAccountLabel != tc.cross || got.SHA256 != frozen.SHA256 || !got.Present) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if frozen.OwnerAccountLabel != "tester-a" || frozen.CrossAccountLabel != "tester-b" {
+		t.Fatal("동결본 원본을 고침")
+	}
+	// 동결본이 없거나 읽지 못했으면 부르는 쪽 검사(선언 없음·원본 미확인)에 맡긴다.
+	observed := accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a"}
+	if got, ok := observed.apply(nil); !ok || got != nil {
+		t.Fatal("동결본 없음 처리")
+	}
+	if got, ok := observed.apply(&diagnosisprep.ProductPolicySource{}); !ok || got.Present {
+		t.Fatal("선언 없음 처리")
+	}
+}
