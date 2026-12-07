@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/report"
 )
 
 // 후보 유형 분기(작업 지시 §3·§3.4): 객체 수준은 수평, 기능 수준은 수직, 둘 다 적힌 모호한 후보는 어느 판정기에도 넣지 않는다.
@@ -30,6 +32,41 @@ func TestAccessPolicyKindOfSeparatesAmbiguous(t *testing.T) {
 	for _, c := range cases {
 		if got := AccessPolicyKindOf(c.labels...); got != c.want {
 			t.Errorf("%v: %q want %q", c.labels, got, c.want)
+		}
+	}
+}
+
+// 후보 종류는 후보 도구의 종류 칸이 먼저다(결정안 docs/access-review-followup-decision.md §2). 후속 검토를 받을 수 있는지, 보고서
+// 분류가 무엇인지가 칸 값을 따르고, 칸 없는 후보만 유형 낱말을 따른다.
+func TestCandidateAccessPolicyKindFieldFirst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, vulnClass string
+		want            string
+		review          bool
+		class           string
+	}{
+		"field object korean class":      {db.CandidateAccessKindObject, "다른 사용자 책 열람", AccessPolicyObject, true, report.AccessClassBOLA},
+		"field function korean class":    {db.CandidateAccessKindFunction, "관리자 기능 사용", AccessPolicyFunction, true, report.AccessClassBFLA},
+		"field function ambiguous words": {db.CandidateAccessKindFunction, "BFLA 겸 IDOR", AccessPolicyFunction, true, report.AccessClassBFLA},
+		"field function object words":    {db.CandidateAccessKindFunction, "IDOR/BOLA", AccessPolicyFunction, true, report.AccessClassBFLA},
+		"field none object words":        {db.CandidateAccessKindNone, "IDOR/BOLA", "", false, ""},
+		"no field object words":          {"", "IDOR/BOLA", AccessPolicyObject, true, report.AccessClassBOLA},
+		"no field ambiguous words":       {"", "BFLA 겸 IDOR", AccessPolicyAmbiguous, false, ""},
+		"no field korean class":          {"", "다른 사용자 책 열람", "", false, ""},
+	} {
+		c := db.DiagnosticCandidate{VulnClass: tc.vulnClass, Name: "합성 후보", AccessKind: tc.kind}
+		if got := CandidateAccessPolicyKind(c); got != tc.want {
+			t.Errorf("%s: 종류 %q, 기대 %q", name, got, tc.want)
+		}
+		if got := AccessReviewCandidate(c); got != tc.review {
+			t.Errorf("%s: 후속 검토 후보 %v, 기대 %v", name, got, tc.review)
+		}
+		class := ""
+		if derived := accessClassOfCandidate(c); derived != nil {
+			class = derived.Class
+		}
+		if class != tc.class {
+			t.Errorf("%s: 보고서 분류 %q, 기대 %q", name, class, tc.class)
 		}
 	}
 }

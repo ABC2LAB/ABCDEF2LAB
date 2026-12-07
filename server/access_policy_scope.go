@@ -49,9 +49,15 @@ func AccessPolicyTemplate(path string) string {
 }
 
 // AccessPolicyKindOf는 후보 분류 낱말로 종류를 고른다(계약 §2). 접근통제 후보가 아니면 빈 값이다. 모델 문구는 종류만 고르고
-// 정책 답을 짓지 않는다.
+// 정책 답을 짓지 않는다. 종류 칸 없는 후보의 낱말 규칙이다 — 후보의 종류는 CandidateAccessPolicyKind로 묻는다.
 func AccessPolicyKindOf(labels ...string) string {
 	return candidateverify.AccessKindOf(labels...)
+}
+
+// CandidateAccessPolicyKind는 후보의 종류다(결정안 access-review-followup-decision §2): 후보 도구의 종류 칸이 먼저이고, 칸 없는
+// 후보만 낱말 규칙이다. 후속 검토 선택·정책 확인·보고서 분류·회차 마감이 같은 판단을 쓴다.
+func CandidateAccessPolicyKind(c db.DiagnosticCandidate) string {
+	return candidateverify.CandidateAccessKind(c)
 }
 
 // candidateObjectLevel은 후보가 객체 수준 접근통제 후보(BOLA·IDOR)인지다. 근거 시도를 프로그램이 고를지 가른다.
@@ -59,10 +65,10 @@ func candidateObjectLevel(c db.DiagnosticCandidate) bool {
 	return candidateverify.ObjectLevelCandidate(c)
 }
 
-// accessClassOfCandidate는 최초 후보 표기(유형·주장·이름)에서 유도한 접근통제 분류다(보고서 D4, 미검증). 기능 수준은 BFLA, 객체
+// accessClassOfCandidate는 최초 후보 표기(종류 칸, 칸이 없으면 유형·주장·이름)에서 유도한 접근통제 분류다(보고서 D4, 미검증). 기능 수준은 BFLA, 객체
 // 수준은 BOLA이고, 후보가 스스로 IDOR(직접 객체 참조)라고 적었으면 그 세부 표시를 단다. 접근통제 후보가 아니면 nil이다.
 func accessClassOfCandidate(c db.DiagnosticCandidate) *report.DiagnosticAccessClass {
-	switch AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name) {
+	switch CandidateAccessPolicyKind(c) {
 	case AccessPolicyFunction:
 		return &report.DiagnosticAccessClass{Class: report.AccessClassBFLA, Source: report.AccessClassFromCandidate}
 	case AccessPolicyObject:

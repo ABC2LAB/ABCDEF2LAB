@@ -670,7 +670,7 @@ func (c *productE3Confirmation) inputCandidates(taskID string, binding *runBindi
 	paths := attemptPatterns(binding)
 	var out []e3contract.Candidate
 	for _, src := range sources {
-		if accessPolicyKindOf(src.VulnClass, src.VerificationClaim, src.Name) != accessPolicyObject {
+		if src.Kind() != accessPolicyObject {
 			continue
 		}
 		p, ok := paths[src.AttemptRef]
