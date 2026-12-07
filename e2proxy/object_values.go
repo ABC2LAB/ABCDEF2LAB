@@ -593,8 +593,8 @@ func objectValuesFrom(body []byte, contentType string) []string {
 // '근거 아님'으로 굳어 /allocations/{n} 교차 계정 짝이 0이 됨, 사용자 12/7 중간안). 글 종류(text/*·JSON·JS·XML·CSS·폼)는
 // 그대로 둔다 — 세션 없는 글 응답이 정하는 '공개' 표시(근거 아님)를 잃지 않기 위해서다. Content-Type이 없거나 위 어느 쪽도
 // 아니면 본문 앞 MaxObjectValueScanBytes가 UTF-8이고 NUL이 없을 때만 글로 본다.
+// mediaType은 mime.ParseMediaType이 낸 값(소문자)이다.
 func textObjectBody(body []byte, mediaType string) bool {
-	mediaType = strings.ToLower(mediaType)
 	major, minor, _ := strings.Cut(mediaType, "/")
 	switch {
 	case major == "image" || major == "font" || major == "audio" || major == "video" || mediaType == "application/octet-stream":

@@ -45,6 +45,10 @@ func TestObjectValuesFromSkipsBinaryBodies(t *testing.T) {
 	if got := objectValuesFrom([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes-4)+"\xff"+"가"), ""); got != nil {
 		t.Fatalf("경계 앞 UTF-8 오류를 글로 봄: %v", got)
 	}
+	// 훑는 범위(앞 1 MiB) 뒤의 바이트는 재지 않는다.
+	if got := objectValuesFrom([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes)+"\x00\xff"), ""); !containsString(got, "9") {
+		t.Fatalf("훑는 범위 뒤 바이트로 바이너리로 봄: %v", got)
+	}
 }
 
 // 세션 없는 바이너리 응답은 값의 출처를 정하지 않는다(뒤 계정 응답이 처음 출처가 된다). 세션 없는 글 응답은 그대로 '근거 아님'
