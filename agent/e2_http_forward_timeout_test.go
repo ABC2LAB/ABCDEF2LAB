@@ -32,13 +32,16 @@ func TestE2HTTPForwardNotAttemptedIsCommandFailure(t *testing.T) {
 	for name, change := range map[string]func(*e2runner.Result){
 		"proxy-unavailable": func(r *e2runner.Result) { r.Trusted.Termination = e2runner.TerminationProxyUnavailable },
 		"canceled":          func(r *e2runner.Result) { r.Trusted.Termination = e2runner.TerminationCanceled },
-		"unknown-send":      func(r *e2runner.Result) { r.Trusted.Call.Counts.Unknown = 1 },
-		"not-drained":       func(r *e2runner.Result) { r.Trusted.ProcessDrained = false },
-		"proxy-open":        func(r *e2runner.Result) { r.Trusted.ProxyDrained = false },
-		"call-open":         func(r *e2runner.Result) { r.Trusted.Call.Final = false },
-		"audit-open":        func(r *e2runner.Result) { r.Trusted.Call.AuditComplete = false },
-		"execution-audit":   func(r *e2runner.Result) { r.Trusted.Execution.AuditComplete = false },
-		"not-final":         func(r *e2runner.Result) { r.Trusted.Final = false },
+		// 실행 중 취소: 러너는 종료 사유를 남기지 않고 셸 종료도 확인되지 않는다(#1147 이동찬 P2).
+		"canceled-running": func(r *e2runner.Result) { r.Trusted.Termination, r.Trusted.ProcessBashExited = "", false },
+		"bash-not-exited":  func(r *e2runner.Result) { r.Trusted.ProcessBashExited = false; r.Trusted.Termination = "" },
+		"unknown-send":     func(r *e2runner.Result) { r.Trusted.Call.Counts.Unknown = 1 },
+		"not-drained":      func(r *e2runner.Result) { r.Trusted.ProcessDrained = false },
+		"proxy-open":       func(r *e2runner.Result) { r.Trusted.ProxyDrained = false },
+		"call-open":        func(r *e2runner.Result) { r.Trusted.Call.Final = false },
+		"audit-open":       func(r *e2runner.Result) { r.Trusted.Call.AuditComplete = false },
+		"execution-audit":  func(r *e2runner.Result) { r.Trusted.Execution.AuditComplete = false },
+		"not-final":        func(r *e2runner.Result) { r.Trusted.Final = false },
 	} {
 		result := notForwarded(e2runner.TerminationTimeout)
 		change(&result)

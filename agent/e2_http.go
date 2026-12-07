@@ -350,9 +350,10 @@ func e2HTTPRunnerFailed(runErr error, result e2runner.Result) bool {
 	}
 	// 정책이 허용했지만 전달 전에 끝난 명령(forward_not_attempted)도 결과 불명 송신이 없고 드레인·감사가 끝났으면 그 명령의
 	// 실패다(12/7 Qwen4 VAmPI intent 57: timeout_ms 120으로 전달 전에 끊긴 명령 하나가 Worker를 멈춰 의도가 blocked(사유
-	// 없음) → incomplete). 프록시 장애·취소로 끝난 경우는 계속 runner 장애다.
+	// 없음) → incomplete). 명령 시간 상한에 닿았거나 셸이 스스로 끝난 경우만이다. 실행 중 취소는 러너가 종료 사유를 남기지
+	// 않아(초기화 중 취소만 남김) 사유 없음 + 셸 종료 미확인으로 오므로 계속 runner 장애다(#1147 이동찬 P2). 프록시 장애도 같다.
 	notForwarded := t.Classification == e2runner.ClassificationForwardNotAttempted && t.Call.Counts.Unknown == 0 &&
-		t.Termination != e2runner.TerminationProxyUnavailable && t.Termination != e2runner.TerminationCanceled
+		(t.Termination == e2runner.TerminationTimeout || t.Termination == "" && t.ProcessBashExited)
 	if errors.Is(runErr, e2runner.ErrUnavailable) && notForwarded && closed {
 		return false
 	}
