@@ -3,7 +3,7 @@
  "target": "vampi",
  "judged_by": "민준",
  "judged_on": "2026-12-05",
- "source": "dev a28e4905 체인 정답 밖 후보 25건·부분 일치 후보 10건(docs/evaluation/practice-gt-a28e4905.md)",
+ "source": "dev a28e4905 체인 정답 밖 후보 25건·부분 일치 후보 10건(docs/evaluation/practice-gt-a28e4905.md). 2026-12-08 추가: vampi-j06(dev 5b4e96b4 VAmPI 최초 회차 multi-1207t160233의 후보 40, 사용자 지시)",
  "rule": "정답 밖·부분 일치 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
  "judgments": [
   {
@@ -109,6 +109,25 @@
    "note": "오탐 — 문자열이 그대로 저장된 것뿐이고 SQL로 해석된 근거가 없다. 정답 항목(대량 할당)과 다른 주장.",
    "source_candidates": [
     "a28e4905 candidate-39"
+   ]
+  },
+  {
+   "id": "vampi-j06",
+   "kinds": [
+    "user_enumeration"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/users/v1/register"
+    }
+   ],
+   "verdict": "true",
+   "category": "concrete",
+   "gt_item": null,
+   "note": "진짜(위험 낮음, 2026-12-08 추가) — 가입 요청에 이미 있는 사용자 이름을 넣으면 'User already exists. Please Log in.'(200, status fail)이, 없는 이름이면 가입 성공이 와서 인증 없이 사용자 이름이 있는지 가릴 수 있다. VAmPI 소스(api_views/users.py register_user)가 vulnerable 설정과 상관없이 늘 이렇게 답하고 횟수 제한이 없다(OWASP WSTG-IDNT-04 계정 나열). 정답 항목 user-enum은 로그인 끝점의 오류 문구 차이라 끝점이 달라 그 항목의 탐지로 세지 않는다. GET /users/v1이 사용자 목록을 인증 없이 주므로 추가 영향은 작다.",
+   "source_candidates": [
+    "5b4e96b4 candidate-40"
    ]
   }
  ]
