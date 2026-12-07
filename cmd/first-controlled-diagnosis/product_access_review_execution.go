@@ -163,8 +163,11 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	if l.productTarget == nil || l.productRegistry == nil || l.productTarget.Target.ID != plan.record.Target.ID {
 		return nil, accessReviewStepFailed(requestID, "target_mismatch")
 	}
-	// 사용자 승인 모드 원본 회차는 후속 검토를 지원하지 않는다. 예산을 잡기 전에 고정 사유로 닫는다(계약 §4).
-	if reason := accessReviewApprovalRefusal(l.policy.ApprovalMode); reason != "" {
+	// 원본 승인 방식으로 열 수 없는 후속 검토(사용자 승인 원본의 표식 확정 등)는 예산을 잡기 전에 고정 사유로 닫는다(계약 §4).
+	// 열 수 있으면 워크플로 칸을 떼고 운영자 제외 경로만 이어받은 사전 승인 정책이 된다(작업 16 종단에서 발견: 떼지 않으면
+	// 워크플로 원본 회차의 후속 검토가 시작 전에 실패했다).
+	excluded, reason := openAccessReviewApproval(&l.policy, accessReviewReadOnly(plan), l.productTarget.autoWritesAllowed())
+	if reason != "" {
 		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 		defer stop()
 		if server.FailAccessReviewBeforeStart(finish, pool, requestID, reason) != nil {
@@ -172,9 +175,6 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		}
 		return nil, nil
 	}
-	// 지원되는 AI 자동 워크플로 원본은 워크플로 칸을 떼고 운영자 제외 경로만 이어받는다(작업 16 종단에서 발견:
-	// 이 처리가 없으면 워크플로 원본 회차의 후속 검토가 시작 전에 실패했다).
-	excluded := detachFollowupWorkflow(&l.policy)
 	ledger, ok := b.endpoint.(interface {
 		ReserveCandidateBudget(context.Context, string, int64, string) error
 		FinishCandidateBudget(int64)
@@ -383,16 +383,67 @@ func accessReviewStepFailed(requestID int64, step string) error {
 	return errPreparation
 }
 
-// accessReviewApprovalRefusal은 원본 회차의 승인 방식으로 후속 검토를 열 수 없으면 그 고정 사유다(열 수 있으면 빈 값). 후속 검토는
-// 사전 승인 범위(preauthorized_scope) 원본만 연다. 사용자 승인 모드(workbench_selective_v1)는 워크플로의 요청 경계가 있어야 E② 실행이
-// 서는데 후속 검토는 워크플로를 떼므로(detachFollowupWorkflow) 실행이 늘 시작 전에 실패했다(#1089 리뷰 2026-12-05). 승인 방식을
-// 사전 승인으로 바꾸면 운영자가 고른 요청별 승인을 건너뛰게 되므로 바꾸지 않고 명시적으로 거부한다. 요청마다 확인하는 방식도 후속
-// task에 승인 화면이 없어 같이 거부한다(제품 설치는 사전 승인, 사용자 승인 워크플로만 바꿈).
-func accessReviewApprovalRefusal(mode e2proxy.ApprovalMode) string {
-	if mode != e2proxy.ApprovalPreauthorizedScope {
-		return server.AccessReviewReasonApprovalModeUnsupported
+// accessReviewReadOnly는 후속 검토 계획이 대상에 쓰지 않는 읽기 비교인지다: 기능 수준 읽기 전용 비교(D1)와 기존 객체 하나의
+// 읽기 기반 수평 비교(R1)다. 표식을 만드는 수평 확정은 E③ 생성(쓰기)을 보낸다.
+func accessReviewReadOnly(plan *accessReviewPlan) bool {
+	return plan != nil && (plan.kind == accessPolicyFunction || plan.kind == accessPolicyObject && plan.object.Ref != "")
+}
+
+// accessReviewApprovalRefusal은 원본 회차의 승인 방식으로 후속 검토를 열 수 없으면 그 고정 사유다(열 수 있으면 빈 값).
+// 사전 승인 범위(preauthorized_scope) 원본은 모든 계획을 연다. 사용자 승인 모드(workbench_selective_v1) 원본은 읽기 계획만 연다
+// (사용자 결정 2026-12-07: 실배포 흐름은 탐색→진단→재현·검증, 두 진단 모드 모두). 그 모드에서도 E③ 읽기 목적 요청은 원래 건별
+// 승인 대상이 아니고, 운영자가 후보를 골라 재현 검증을 요청한 것이 이 후속 실행의 승인이다. 표식 확정은 대상에 쓰므로 운영자의
+// 건별 쓰기 승인을 건너뛰게 돼 계속 거부한다(#1089 리뷰 2026-12-05). 요청마다 확인하는 방식과 알 수 없는 값도 거부한다.
+func accessReviewApprovalRefusal(mode e2proxy.ApprovalMode, readOnly bool) string {
+	if mode == e2proxy.ApprovalPreauthorizedScope || mode == e2proxy.ApprovalWorkbenchV1 && readOnly {
+		return ""
 	}
-	return ""
+	return server.AccessReviewReasonApprovalModeUnsupported
+}
+
+// openAccessReviewApproval은 원본 회차 실행 정책을 후속 검토 승인 모양으로 바꾸고 이어받은 운영자 제외 경로를 돌려준다. 열 수
+// 없으면 정책을 그대로 두고 고정 사유를 돌려준다. 후속 검토는 워크플로 없이 프로그램 송신만 하고(요청 경계·승인 화면 없음),
+// 사용자 승인 모드는 워크플로의 요청 경계가 있어야 E② 실행이 서므로 사전 승인으로 바꾼다. 이행점검 후속·선택 후보 검증과 같다.
+//
+// 사용자 승인 원본의 대상 경로 규칙에는 건별 승인을 받던 쓰기 메서드가 그대로 있다. 사전 승인으로 바꾼 뒤에는 같은 대상의 AI 자동
+// 원본과 같은 규칙이어야 하므로, 자동 모드 쓰기 동의(autoWrites)가 없는 대상이면 대상 경로 규칙에 읽기 메서드만 남긴다. 그때는
+// 확정 단계 학습 로그인 POST도 AI 자동 원본처럼 나가지 못한다(모델 로그인 계약 §2-2). 설정 로그인(9칸) 규칙처럼 목적이 붙은 규칙은
+// AI 자동 원본에서도 그대로라 건드리지 않는다.
+func openAccessReviewApproval(policy *server.E2HTTPFilePolicy, readOnly, autoWrites bool) ([]string, string) {
+	if reason := accessReviewApprovalRefusal(policy.ApprovalMode, readOnly); reason != "" {
+		return nil, reason
+	}
+	manual := policy.ApprovalMode == e2proxy.ApprovalWorkbenchV1
+	excluded := detachFollowupWorkflow(policy)
+	policy.ApprovalMode = e2proxy.ApprovalPreauthorizedScope
+	if manual && !autoWrites {
+		policy.Rules = readOnlyTargetRules(policy.Rules)
+	}
+	return excluded, ""
+}
+
+// readOnlyTargetRules는 목적 없는 대상 경로 규칙의 메서드를 GET·HEAD로 줄인 사본이다. 읽기 메서드가 하나도 없는 대상 경로 규칙은
+// 뺀다(그 경로로는 아무것도 못 보낸다). 목적이 붙은 규칙은 그대로 둔다.
+func readOnlyTargetRules(rules []server.E2HTTPFileRule) []server.E2HTTPFileRule {
+	out := make([]server.E2HTTPFileRule, 0, len(rules))
+	for _, rule := range rules {
+		if rule.Purpose != "" {
+			out = append(out, rule)
+			continue
+		}
+		methods := make([]string, 0, len(rule.Methods))
+		for _, method := range rule.Methods {
+			if method == "GET" || method == "HEAD" {
+				methods = append(methods, method)
+			}
+		}
+		if len(methods) == 0 {
+			continue
+		}
+		rule.Methods = methods
+		out = append(out, rule)
+	}
+	return out
 }
 
 // detachFollowupWorkflow는 원본 회차가 워크플로 모드였을 때 후속 실행(사용자 선택형 후속 검토 · 이행점검 후속) 정책에서
@@ -409,8 +460,9 @@ func detachFollowupWorkflow(policy *server.E2HTTPFilePolicy) []string {
 	return excluded
 }
 
-// checkAccessReviewAuthority는 발급된 실행 정책이 후속 검토 모양인지 다시 읽어 본다: 실행 범위 참조가 같고, E③ 몫이 있고, 동결
-// 선언이 있다(없으면 확정 단계가 요청 0으로 꺼질 실행을 열지 않는다). 원본 회차의 운영자 제외 경로가 그대로 실렸는지도 본다.
+// checkAccessReviewAuthority는 발급된 실행 정책이 후속 검토 모양인지 다시 읽어 본다: 실행 범위 참조가 같고, 사전 승인 방식이고,
+// E③ 몫이 있고, 동결 선언이 있다(없으면 확정 단계가 요청 0으로 꺼질 실행을 열지 않는다). 원본 회차의 운영자 제외 경로가 그대로
+// 실렸는지도 본다.
 func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, declarationDigest string, excluded []string) error {
 	if launch.HTTP == nil {
 		return errPreparation
@@ -420,6 +472,7 @@ func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, decla
 	var issued server.E2HTTPFilePolicy
 	if err != nil || e2config.StrictJSON(raw, &issued) != nil || issued.CaseRef != scope.CaseRef || issued.RunRef != scope.RunRef ||
 		issued.ResetRef != scope.ResetRef || issued.PolicyRef != scope.PolicyRef || issued.Workflow != nil ||
+		issued.ApprovalMode != e2proxy.ApprovalPreauthorizedScope ||
 		!slices.Equal(issued.ExcludedPathList(), excluded) ||
 		issued.Limits.E3ConfirmationRequests == nil || *issued.Limits.E3ConfirmationRequests < 1 {
 		return errPreparation
