@@ -367,7 +367,8 @@ class TestNginxAndMerge(unittest.TestCase):
         # 다른 대상의 부분 결과가 섞이면 그 경로가 분모와 집계를 바꾼다(#1176 리뷰). 하나라도 대상이 다르면 멈춘다.
         ours = self.part("openapi", [("GET", "/ours-only")])
         other = self.part("express", [("GET", "/other-only")]) | {"target": "Other"}
-        for parts, target in (([ours, other], "T"), ([ours], "Other"), ([ours | {"target": None}], "T"), ([ours], "")):
+        for parts, target in (([ours, other], "T"), ([ours], "Other"), ([ours | {"target": None}], "T"), ([ours], ""),
+                              ([ours | {"target": ""}], "")):
             with self.subTest(target=target), self.assertRaises(ep.ExtractError) as caught:
                 ep.merge(parts, target)
             self.assertEqual(str(caught.exception), "merge_target_mismatch")
