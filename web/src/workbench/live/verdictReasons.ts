@@ -85,6 +85,8 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   // 확정 단계 꺼짐 사유
   not_wired: "확정 단계가 연결되지 않음",
   declaration_missing: "정책 선언 없음",
+  // 정책 선언은 있지만 최초 점검이라 확정 단계를 돌리지 않음(#1145, 계약 selected-access-review §1 — 재현은 고른 후보만)
+  initial_run_no_e3: "최초 점검이라 확정 단계를 돌리지 않음(재현은 고른 후보만)",
   binding_invalid: "실행 결속 확인 실패",
   policy_kind_not_product: "제품 정책 선언이 아님",
   write_not_consented: "되돌릴 수 있는 쓰기 동의 없음",
