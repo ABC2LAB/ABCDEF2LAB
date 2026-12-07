@@ -7650,11 +7650,12 @@ select.dash-pick {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-/* 딱지 범례(위험도): 딱지 칸 · 수 칸 두 칸 격자, 수는 딱지 바로 옆, 묶음은 카드 오른쪽 끝에 붙인다(사용자 12/07) */
+/* 딱지 범례(위험도): 딱지 칸 · 수 칸 두 칸 격자, 수는 딱지 바로 옆, 묶음은 원 오른쪽 남은 자리의 가운데에 둔다(사용자 12/07 —
+   오른쪽 끝에 붙였다가 '가운데로') */
 .dring-l.dring-tl {
   display: grid;
   grid-template-columns: max-content max-content;
-  justify-content: end;
+  justify-content: center;
   align-items: center;
   gap: 4px 10px;
 }
