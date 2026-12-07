@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/exploration"
 	"github.com/Autumn-27/artex/exploresandbox"
@@ -17,8 +18,12 @@ import (
 // (exploresandbox)이 한다. 대상 요청의 범위·쓰기·예산·기록은 경계가 정하고 이 도구는 판정하지 않는다. 출력 가림과
 // 세션 확인은 바깥 explorationTool이 한다.
 func newExploreBashTool(shell *exploresandbox.DirectBash) actool.CoreTool {
+	return exploreBashTool(shell.CommandTimeout(), shell.Run)
+}
+
+// exploreBashTool은 명령 상한과 실행 함수를 받아 탐색 Bash 도구를 만든다(시험이 격리 실행 없이 입력 처리를 보게 나눔).
+func exploreBashTool(limit time.Duration, run func(context.Context, string, time.Duration) (exploresandbox.Result, error)) actool.CoreTool {
 	originalBash := actool.NewBash()
-	limit := shell.CommandTimeout()
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Run a shell command in the isolated exploration sandbox. Its only network path is the exploration boundary.",
@@ -49,7 +54,7 @@ func newExploreBashTool(shell *exploresandbox.DirectBash) actool.CoreTool {
 			if originalBash.CheckPermissions(ctx, input, permission.Context{}).Behavior == permission.Deny {
 				return actool.Errorf("exploration_bash_safety_floor"), nil
 			}
-			result, err := shell.Run(ctx, command, timeout)
+			result, err := run(ctx, command, timeout)
 			if err != nil {
 				// 원문 오류는 모델에 주지 않는다. 정리 실패(격리 실패)면 이 회차의 Bash는 더 열리지 않는다.
 				exploration.ReportFailure("tool_call", err)

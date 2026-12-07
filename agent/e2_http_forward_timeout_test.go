@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/exploresandbox"
 )
 
 // 12/7 Qwen4 VAmPI intent 57: 정책이 허용했지만 전달 전에 끝난 명령(forward_not_attempted)이 Worker 전체를 멈췄다. 결과 불명
@@ -115,6 +116,26 @@ func TestE2HTTPBashTimeoutBelowMinimumRejectedWithUnit(t *testing.T) {
 	}
 	minimum := tool.InputSchema()["properties"].(map[string]any)["timeout_ms"].(map[string]any)["minimum"]
 	if minimum != e2HTTPMinToolDuration.Milliseconds() || e2HTTPMinToolDuration != time.Second {
+		t.Fatalf("스키마 최솟값=%v", minimum)
+	}
+}
+
+// 탐색 Bash도 같은 입력 처리(parseE2HTTPBash)라 1000 미만이면 실행하지 않고 단위를 알려 준다(#1147 재상 봇 P3).
+func TestExploreBashTimeoutBelowMinimumRejectedWithUnit(t *testing.T) {
+	calls := 0
+	tool := exploreBashTool(2*time.Second, func(context.Context, string, time.Duration) (exploresandbox.Result, error) {
+		calls++
+		return exploresandbox.Result{BashExited: true}, nil
+	})
+	result, err := tool.Call(context.Background(), json.RawMessage(`{"command":"curl -s http://target/x","timeout_ms":120}`), nil)
+	if err != nil || !result.IsError || calls != 0 || len(result.Content) != 1 ||
+		result.Content[0].Text != "exploration_bash_input_invalid: "+e2HTTPBashTimeoutHint {
+		t.Fatalf("calls=%d err=%v result=%+v", calls, err, result)
+	}
+	if result, err = tool.Call(context.Background(), json.RawMessage(`{"command":"true","timeout_ms":1000}`), nil); err != nil || result.IsError || calls != 1 {
+		t.Fatalf("timeout_ms 1000 calls=%d err=%v result=%+v", calls, err, result)
+	}
+	if minimum := tool.InputSchema()["properties"].(map[string]any)["timeout_ms"].(map[string]any)["minimum"]; minimum != e2HTTPMinToolDuration.Milliseconds() {
 		t.Fatalf("스키마 최솟값=%v", minimum)
 	}
 }
