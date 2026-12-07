@@ -152,8 +152,9 @@ class TestORun(unittest.TestCase):
         out = self.run_o()
         why = {m["key"]: m["why"] for m in out["gt_items"]["missed_items"]}
         row = next(r for r in out["rows"] if r["path"] == "/{id}")
-        self.assertFalse(row["found"])
         self.assertFalse(row["tested"])
+        only_unknown = self.f.score([{"method": "GET", "path": "/{too_long}", "who": ec.UNKNOWN, "status": 200}], set())
+        self.assertFalse(next(r for r in only_unknown["rows"] if r["path"] == "/{id}")["found"])
         self.assertEqual(out["requests"]["unknown_path"], 2)
         self.assertEqual(out["requests"]["outside_endpoint_list"], 0)
         self.assertEqual(why["t-nowhere"], ec.NOT_MEASURED)
