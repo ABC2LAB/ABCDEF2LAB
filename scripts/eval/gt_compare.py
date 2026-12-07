@@ -153,7 +153,7 @@ _CELL_REQ = re.compile(r"(%s) (/\S*)" % "|".join(METHODS))
 
 def request_from_cell(text: str | None, origin: str) -> list[Request]:
     """보고서 후보 항목의 요청 칸 하나(`GET /path`)다. 모양이 다르면 없는 것으로 본다(추측하지 않는다)."""
-    m = _CELL_REQ.fullmatch((text or "").strip())
+    m = _CELL_REQ.fullmatch(text or "")
     return [Request(m.group(1), m.group(2), origin)] if m else []
 
 
