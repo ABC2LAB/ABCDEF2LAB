@@ -56,6 +56,7 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
 | `runs_root`, `secrets_env_file`, `runner_key_path` | 절대 경로. 키는 `runs_root` 안이면 거부 |
 | `images.{engine_baseline,engine_ours,engine_db,meter}` | `{"ref": 태그 또는 digest, "id": "sha256:…"}`. `latest`·TODO 거부 |
 | `target_image_id` | 대상 이미지 내용 ID(참조는 사전검사 `pins.target_image`) |
+| `target_stack` | 선택. 컨테이너가 여럿인 연습 대상의 보조 서비스: `{"compose": "<deploy/eval/practice의 overlay 파일 이름>", "services": {"<서비스>": {"ref", "id"}}}`. `observer_format: opaque`에서만 받는다. 보조 서비스는 대상 망에만 붙고, 망 구성·이미지 ID·부정 연결·구간 감시(선언된 healthcheck만 허용)가 이 서비스까지 본다. 분리 배치 O 계획은 이 칸이 있으면 거부한다([연습 대상](practice-targets.md)) |
 | `ports.engine_api_host` | 엔진 API를 publish할 호스트 루프백 포트 |
 | `ports.engine_container` | 엔진 이미지가 API를 듣는 컨테이너 포트 |
 | `ports.target`, `ports.obs`, `ports.obs_host` | 대상 포트(계측기 upstream), 관측 front 포트와 그 호스트 루프백 포트 |

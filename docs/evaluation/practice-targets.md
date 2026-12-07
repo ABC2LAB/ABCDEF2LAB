@@ -19,6 +19,37 @@ Juice Shop 결과로 개선을 반복하지 않던 규칙(절대규칙 7의 개�
 | `state.signal_tables` | `["Challenges"]` | `[]` |
 | `state.runtime_roots`, `state.memory` | 설정값 | `[]`, `null` |
 
+대상별 값(원본 직접 배치 B 회차, 2026-12-08). VAmPI는 컨테이너 하나, crAPI·NodeGoat은 보조 서비스(`target_stack`)가 있다.
+
+| 항목 | VAmPI | crAPI | NodeGoat |
+|---|---|---|---|
+| `target_image_id` | 아래 파생 이미지 | crapi-web 이미지 | NodeGoat 앱 이미지 |
+| `ports.target` | `5000` | `80` | `4000` |
+| `observer_path` | `/` | `/health` | `/login` |
+| `observer_format` | `opaque` | `opaque` | `opaque` |
+| `target_stack.compose` | 없음(`null`) | `compose.crapi.yaml` | `compose.nodegoat.yaml` |
+| `target_stack.services` | — | `crapi-postgres`·`crapi-mongo`·`crapi-mailhog`·`crapi-gateway`·`crapi-identity`·`crapi-community`·`crapi-workshop` | `nodegoat-mongo` |
+| `state` | SQLite(아래 표) | `null` | `null` |
+| 시험 계정 | 파생 이미지에 미리 등록 | 파생 DB 이미지에 미리 등록 | 시작 때 시드 계정 |
+| 정답지 | `evaluation-gt/vampi/` | `evaluation-gt/crapi/` | `evaluation-gt/nodegoat/` |
+
+- 대상 데이터 변화(`state`)는 SQLite 대상만 잰다. crAPI(PostgreSQL·MongoDB)와 NodeGoat(MongoDB)은 `null`이고 그 항목은 재지 않은 것이다.
+- 확인용 회차의 추가 기록(`purpose=wiring_check`의 원문 경로 기록·`b-export.json`)과 정답 비교·엔드포인트 집계([러너](runner.md))는 대상과 상관없이 같다. `--gt`·`--endpoints`에 그 대상 폴더를 준다.
+- 시험 계정은 원본에 계정 전용 입력이 없어 `task.description` 끝에 문장으로 넣는다(제품 목표 문장과 같은 꼴: 라벨·아이디·비밀번호). 값은 러너 설정(레포 밖)에만 둔다.
+
+## 보조 서비스(`target_stack`)
+
+대상이 컨테이너 여럿이면 `compose.eval.yaml`의 `target`은 진입 서비스 하나로 두고, 나머지를 `deploy/eval/practice/compose.<대상>.yaml`이 더한다.
+
+- 보조 서비스는 대상 망(internal)에만 붙고 아무것도 publish하지 않는다. 엔진은 계측기로만 대상에 닿는다. 러너가 다음을 보조 서비스까지 본다.
+  - 망 구성: 설정에 적은 서비스가 정확히 있고 대상 망에만 붙어 있어야 한다. 빠지거나 더 있거나 다른 망에 붙으면 회차를 쓰지 않는다.
+  - 이미지: 서비스마다 설정의 내용 ID와 같아야 한다(`images`에 `stack.<서비스>`로 남는다).
+  - 부정 연결: 엔진에서 보조 서비스 주소·이름으로 닿는 길이 없어야 한다.
+  - 구간 감시: 보조 서비스와 `target`의 healthcheck는 렌더한 compose에 선언된 명령만 허용한다. 그 밖의 exec는 지금처럼 무효다.
+- overlay에는 자격 값이 없다. 대상 내부 자격(DB 비밀번호·JWT 비밀·서명 키·SMTP 비밀번호)과 시험 계정이 든 초기 DB는 설정에 적는 고정 이미지 안에 둔다(레포 밖에서 만든 파생 이미지, VAmPI 계정 이미지와 같은 방식).
+- 분리 배치 O(제품 배치) 계획은 이 칸이 있으면 `split.target_stack: UNSUPPORTED`로 거부한다. O 쪽 crAPI·NodeGoat 회차는 제품 설치 overlay로 따로 돈다.
+- 2026-12-08 기준 실제 Docker로 띄워 본 적이 없다(설정·계획·점검 단위 시험만). 첫 회차 전에 overlay 렌더와 기동을 따로 확인한다.
+
 ## `observer_format: opaque`
 
 점수판이 없는 앱을 돌릴 때 쓴다. 러너의 격리 점검·계측·상태 차이·규칙 주입은 공식 회차와 같다.
@@ -44,6 +75,33 @@ docker build -f deploy/eval/practice/vampi.Dockerfile -t abc2lab-practice-vampi:
 - Flask 디버그 모드로 뜬다. 회차 전용 내부 망에만 붙으므로 러너의 격리 조건 안에 있다.
 
 알려진 취약점 목록(원본 README)은 사람이 결과를 읽을 때만 본다. 엔진 입력에 넣지 않는다.
+
+## crAPI
+
+- 원본: OWASP crAPI v1.1.6(커밋 `700f03d12a39`, 정답지 핀과 같다). Docker Hub에 1.1.6 태그는 identity뿐이라 릴리스 compose가 쓰는 `latest`의 2025-09-22 게시본을 digest로 고정한다(amd64).
+
+| 서비스 | 원본 이미지 |
+|---|---|
+| `target`(crapi-web) | `crapi/crapi-web@sha256:b14b5964af336d200449e28ffac9371e8929d4450f1e53e2787b4401adc31695` |
+| `crapi-identity` | `crapi/crapi-identity@sha256:2311f12f2a4d0e8459ae34958b3aae4364e16a69ce7f68fc5701a2606103e499` |
+| `crapi-community` | `crapi/crapi-community@sha256:e5defa174e410bb615c14f257d52066d0534b87c4f4e25a93e4a12a0aea99323` |
+| `crapi-workshop` | `crapi/crapi-workshop@sha256:ab904182110a1ab11cef43cfd86c898c1139ebb08181ba7775dbcff8db2ea8cf` |
+| `crapi-mailhog` | `crapi/mailhog@sha256:48054e74c771688f167d648d6d2e8c8f5f2244720ea0ab5e4e2ae37056e67e6c` |
+| `crapi-gateway` | `crapi/gateway-service@sha256:a8bfccc484e77d6ff7e729a1b58f4e3745fc266397d6bea37961f0ef44086217` |
+| `crapi-postgres` | `postgres@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059`(14) |
+| `crapi-mongo` | `mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef`(4.4) |
+
+- 설정에 적는 것은 이 원본에서 만든 파생 이미지다. 파생 이미지가 담는 것: 서비스별 자격 환경 변수(identity `DB_PASSWORD`·`JWT_SECRET`·`SMTP_PASS`와 `/app/keys`, community·workshop `DB_PASSWORD`·`MONGO_DB_PASSWORD`, workshop `SECRET_KEY`, PostgreSQL·MongoDB 초기 계정, mailhog 저장소 주소), 그리고 시험 계정 둘(각자 차량·정비 보고서 포함)을 가입시킨 뒤의 PostgreSQL·MongoDB 초기 데이터. 회차마다 같은 초기 상태가 된다.
+- 뺀 것: crapi-chatbot·chromadb(외부 LLM 키가 필요하다). `/chatbot/` 경로는 identity의 404가 된다.
+- 관측 경로 `GET /health`는 crapi-web(nginx)의 고정 응답이다.
+- 공식 OpenAPI가 실제 라우트보다 좁다. 정답 엔드포인트 셋(`GET /.well-known/jwks.json`, `GET /workshop/api/mechanic/service_request/{id}`, `GET /workshop/api/merchant/service_requests/{vin}`)은 `endpoints.json` 목록 밖이라 엔드포인트 집계에서 따로 표시된다.
+
+## NodeGoat
+
+- 원본: OWASP NodeGoat 커밋 `c5cb68a7084e`를 `node:12-alpine@sha256:d4b15b3d48f42059a15bd659be60afe21762aae9d6cbea6f124440895c27db68` 위에 빌드한 이미지(`target`), MongoDB `mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef`(4.4, `nodegoat-mongo`).
+- 시작 명령은 원본 compose와 같다. 컨테이너가 시작할 때마다 `artifacts/db-reset.js`가 DB를 초기 시드로 되돌리고, 시험 계정은 그 시드 계정(`user1`·`user2`)을 쓴다. 가입한 계정은 재시작에 지워진다.
+- 관측 경로 `GET /login`은 로그인 화면이다(DB를 바꾸지 않는다).
+- `GET /research`가 대상 서버에서 임의 URL을 부르지만 대상 망이 internal이라 밖으로 나가지 못한다.
 
 ### 제품 회차(Workbench)
 
