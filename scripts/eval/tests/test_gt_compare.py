@@ -266,6 +266,27 @@ class TestCandidateRequestCells(unittest.TestCase):
         cand = self.parse(CLAIMED.format("GET /things/a&amp;b"))
         self.assertEqual(self.requests(cand), [("GET", "/things/a&b", "claimed")])
 
+    def test_cell_with_query_or_fragment_is_ignored(self):
+        # 질의·조각이 섞인 칸은 경로 칸이 아니다. 다음 출처(원본 관찰 칸)로 가고, 결과에 질의·조각이 남지 않는다.
+        for bad in ("GET /things/quartz-atlas?debug", "GET /things/quartz-atlas#frag", "GET /things/quartz-atlas?a=1#frag",
+                    "GET /?debug", "GET /#frag"):
+            cand = self.parse(CLAIMED.format(bad) + ORIGINAL.format("GET /notes"))
+            self.assertEqual(self.requests(cand), [("GET", "/notes", "original")], bad)
+            row = self.row(cand)
+            self.assertEqual((row["requests"], row["matches"]), (["GET /notes"], {"t-other": "full"}), bad)
+            text = json.dumps(row, ensure_ascii=False)
+            self.assertFalse("?" in text or "#" in text or "debug" in text or "frag" in text, bad)
+        # 원본 관찰 칸에 질의가 있으면 그 칸도 쓰지 않고 명령 글로 간다.
+        cand = self.parse(ORIGINAL.format("GET /notes?page=2"))
+        self.assertEqual(self.requests(cand), [(None, "/", "evidence")])
+
+    def test_cell_method_and_path_in_separate_tags(self):
+        # 메서드와 경로를 다른 태그로 그리면 태그 자리가 공백이 되어 사이 공백이 여러 개다. 그래도 요청 하나로 읽는다.
+        for cell in ("<code>GET</code> <code>/things/quartz-atlas</code>", "<code>GET</code><code>/things/quartz-atlas</code>",
+                     "GET\n  /things/quartz-atlas"):
+            cand = self.parse(CLAIMED.format(cell))
+            self.assertEqual(self.requests(cand), [("GET", "/things/quartz-atlas", "claimed")], cell)
+
 
 def judgment(jid="j1", kinds=("xss",), endpoints=(("POST", "/elsewhere"),), verdict="false_positive", category="concrete", gt_item=None):
     return {"id": jid, "kinds": list(kinds), "endpoints": [{"method": m, "path": p} for m, p in endpoints],

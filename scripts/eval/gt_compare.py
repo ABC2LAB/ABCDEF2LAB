@@ -148,11 +148,13 @@ def requests_from_title(title: str) -> list[Request]:
     return found
 
 
-_CELL_REQ = re.compile(r"(%s) (/\S*)" % "|".join(METHODS))
+# 질의(?)·조각(#)이 든 글은 경로 칸으로 받지 않는다(출력에 질의를 쓰지 않는다). 메서드와 경로를 다른 태그로 그린 칸은 태그
+# 자리가 공백이 되므로 사이 공백은 여러 개여도 받는다.
+_CELL_REQ = re.compile(r"(%s)\s+(/[^\s?#]*)" % "|".join(METHODS))
 
 
 def request_from_cell(text: str | None, origin: str) -> list[Request]:
-    """보고서 후보 항목의 요청 칸 하나(`GET /path`)다. 모양이 다르면 없는 것으로 본다(추측하지 않는다)."""
+    """보고서 후보 항목의 요청 칸 하나(`GET /path`)다. 모양이 다르거나 질의·조각이 있으면 없는 것으로 본다(추측하지 않는다)."""
     m = _CELL_REQ.fullmatch(text or "")
     return [Request(m.group(1), m.group(2), origin)] if m else []
 
