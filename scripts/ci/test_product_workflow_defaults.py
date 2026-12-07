@@ -47,7 +47,8 @@ class WorkflowDefaultsTests(unittest.TestCase):
         examples = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", text, re.S)
                     if '"workflow"' in block and '"max_requests"' in block]
         self.assertEqual(len(examples), 1, "워크플로 설치 예시 블록은 하나여야 한다")
-        self.assertEqual(examples[0]["workflow"], self.defaults)
+        # 탐색 흐름은 새 설치 필수라(2026-12-07) 최초 설치 예시의 target_policy 안에 있다.
+        self.assertEqual(examples[0]["target_policy"]["workflow"], self.defaults)
 
 
 if __name__ == "__main__":

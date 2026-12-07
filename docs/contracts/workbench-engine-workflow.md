@@ -27,7 +27,7 @@ API Recon은 정적/동적 탐색 참고 템플릿이며 로그인 우회 mock·
 
 ## API와 상태 전이
 
-URL 초안·승인·시작·상태·중지·영수증 복구는 `diagnosis-api.v2`를 유지한다. 입력에 선택적인 버전 있는 workflow 모드와 제외 경로를 추가하고 source digest에 포함한다. 설치자가 workflow를 켠 제품의 catalog만 해당 기능을 광고한다. 기존 설치·일반 서버의 권한을 자동 확대하지 않는다.
+URL 초안·승인·시작·상태·중지·영수증 복구는 `diagnosis-api.v2`를 유지한다. 입력에 선택적인 버전 있는 workflow 모드와 제외 경로를 추가하고 source digest에 포함한다. 설치자가 workflow를 켠 제품의 catalog만 해당 기능을 광고한다(2026-12-07부터 새 제품 설치는 workflow 필수라 모든 새 설치가 광고한다. 실배포와 로컬 시험의 흐름을 같게 하려는 사용자 결정). 기존 설치·일반 서버의 권한을 자동 확대하지 않는다.
 
 실제 엔진: 인증 API → URL 준비 서비스 → 같은 task/회차의 Planner intent → 보호 Worker의 초기 탐색 → (사용자 선택 대기 또는 AI 자동 선택) → 같은 Planner/Worker의 심화 진단 → 기존 저장 보고서. 기본 POST /api/tasks fallback은 없다.
 
