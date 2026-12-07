@@ -91,7 +91,8 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 	}
 	picks := map[string]EvidencePick{}
 	for ref, ids := range owners {
-		if len(ids) != 1 || ids[0] <= 0 {
+		// 후보 ID가 없는 후보는 결속할 수 없다: 저장 쪽(selectedObservation)이 후보 없는 고르기를 버린다.
+		if len(ids) != 1 {
 			continue
 		}
 		if own := pairs[ref]; len(own) == 1 {
@@ -138,7 +139,8 @@ func CandidateOwnsStoredObservation(c db.DiagnosticCandidate, row StoredObservat
 	case "":
 		return true
 	case EvidencePickPair:
-		return objectLevel && c.ID > 0 && row.EvidenceCandidateID == c.ID
+		// 유효한 고른 행의 결속 후보는 늘 0보다 크다(ValidSelectedStoredObservation).
+		return objectLevel && row.EvidenceCandidateID == c.ID
 	}
 	return false
 }
