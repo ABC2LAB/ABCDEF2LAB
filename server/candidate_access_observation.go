@@ -65,8 +65,10 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 	if err != nil || len(observations) != run.VerificationObservationsCount {
 		return CandidateAccessObservation{}, false, ErrCandidateAccessObservation
 	}
+	objectLevel := candidateObjectLevel(candidate)
 	for i := range observations {
-		if observations[i].Source.CallRef == candidate.CallRef {
+		// 요청이 여러 건인 호출에서 고른 관찰은 이 후보가 고른 것일 때만 원본이다(같은 호출의 다른 후보가 고른 시도를 물려받지 않음).
+		if candidateverify.CandidateOwnsStoredObservation(candidate, observations[i], objectLevel) {
 			if out.Original != nil {
 				// 같은 호출의 관찰이 둘이면 어느 쪽이 후보의 근거인지 모른다.
 				out.Original = nil

@@ -42,6 +42,12 @@ type DiagnosticCandidate struct {
 	// agent/e2_diagnostic_candidate_lang.go). 둘 다 0이면 칸을 쓰지 않는다.
 	LanguageMixed    bool `json:"language_mixed,omitempty"`
 	LanguageRewrites int  `json:"language_rewrites,omitempty"`
+	// ClaimedMethod·ClaimedPath는 후보를 낸 모델이 "이 후보는 이 요청에 관한 것"이라고 적은 메서드와 실제 경로다(값이 채워진
+	// 경로 그대로, 자리표시·질의 없음). 둘 다 있거나 둘 다 없다. 주장일 뿐 판정 근거가 아니다. 요청이 여러 건인 호출에서 프로그램이
+	// E② 짝 기록으로 고른 근거 시도가 이 주장과 글자 그대로 같을 때만 그 시도를 이 후보의 원본 관찰로 저장한다
+	// (candidateverify.SelectedEvidenceAttempts, 사용자 결정 2026-12-07, #1155 이동찬 P1: 후보가 무엇을 가리키는지 모름).
+	ClaimedMethod string `json:"claimed_method,omitempty"`
+	ClaimedPath   string `json:"claimed_path,omitempty"`
 	// SaveFence is server-owned metadata outside the immutable candidate payload.
 	SaveFence *DiagnosticCandidateSaveFence `json:"-"`
 }
@@ -133,6 +139,9 @@ func (c DiagnosticCandidate) Validate() error {
 	if len(evidence.Related) > 8 {
 		return ErrDiagnosticCandidate
 	}
+	if (c.ClaimedMethod != "" || c.ClaimedPath != "") && !ValidCandidateClaim(c.ClaimedMethod, c.ClaimedPath) {
+		return ErrDiagnosticCandidate
+	}
 	seen := map[string]bool{c.CallRef: true}
 	for _, raw := range evidence.Related {
 		var other struct {
@@ -155,6 +164,8 @@ func (c DiagnosticCandidate) Validate() error {
 		copy.CallRef = other.Trusted.Call.CallRef
 		copy.Classification = other.Trusted.Classification
 		copy.OutputTruncated = other.Trusted.OutputTruncated
+		// 주장 자원은 후보 자신의 것이다(관련 호출 근거의 형식 검사에는 쓰지 않는다).
+		copy.ClaimedMethod, copy.ClaimedPath = "", ""
 		if copy.Validate() != nil {
 			return ErrDiagnosticCandidate
 		}
@@ -452,6 +463,42 @@ func readDiagnosticCandidateRows(rows *sql.Rows, err error, taskID int64, runRef
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// DiagnosticCandidateClaim은 저장된 후보의 주장 자원(메서드·실제 경로)을 읽는다. 후보 저장 도구가 저장 뒤에 실제 보관된 기록과
+// 방금 낸 제출을 견주는 데 쓴다: 같은 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려주므로(중복 검사), 다른 Worker가
+// 저장한 후보여도 응답이 실제 보관 상태를 알릴 수 있다(#1155 이동찬 리뷰).
+func (s *ExplorationStore) DiagnosticCandidateClaim(ctx context.Context, taskID, id int64) (method, path string, err error) {
+	c, found, err := ReadDiagnosticCandidate(ctx, s.db, s.expID, taskID, id)
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", ErrDiagnosticCandidate
+	}
+	return c.ClaimedMethod, c.ClaimedPath, nil
+}
+
+// MaxCandidateClaimPathBytes는 후보가 주장하는 경로 길이 상한이다.
+const MaxCandidateClaimPathBytes = 2048
+
+// ValidCandidateClaim은 후보의 주장 메서드·경로 형식을 본다. 메서드는 영문 대문자 낱말, 경로는 "/"로 시작하고 질의·조각·공백·제어
+// 문자가 없는 실제 경로다. 내용이 맞는지는 보지 않는다(짝 기록과의 비교는 회차 마감이 한다).
+func ValidCandidateClaim(method, path string) bool {
+	if method == "" || len(method) > 16 || path == "" || len(path) > MaxCandidateClaimPathBytes || path[0] != '/' || !utf8.ValidString(path) {
+		return false
+	}
+	for _, r := range method {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	for _, r := range path {
+		if r <= ' ' || r == 0x7f || r == '?' || r == '#' {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeDiagnosticCandidate(id int64, raw []byte, taskID int64, runRef string) (DiagnosticCandidate, error) {

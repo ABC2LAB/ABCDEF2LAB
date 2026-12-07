@@ -22,6 +22,11 @@ type StoredObservationV2 struct {
 	// ResponseEvidence는 revision 2(선택 후보) 행에만 있는 응답 구조 근거다. 이 필드가 생기기 전 행은 비어 있고
 	// 근거 없음(not_recorded)으로 읽는다. 기존 관찰 digest(Source.Digest)의 의미는 바뀌지 않는다.
 	ResponseEvidence *SelectedResponseEvidence `json:"response_evidence,omitempty"`
+	// EvidencePick은 요청이 여러 건인 호출에서 이 시도를 고른 근거다(selected_evidence_attempt.go). 요청이 1건인 호출의 행과
+	// 이 칸이 생기기 전 행은 비어 있다.
+	EvidencePick string `json:"evidence_pick,omitempty"`
+	// EvidenceCandidateID는 고른 행이 결속된 후보 하나다. 고른 행에만 있고, 그 후보만 이 관찰을 원본으로 읽는다.
+	EvidenceCandidateID int64 `json:"evidence_candidate_id,omitempty"`
 }
 
 const MaxStoredObservationsV2 = 2048
