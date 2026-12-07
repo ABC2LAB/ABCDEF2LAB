@@ -363,6 +363,27 @@ class TestNginxAndMerge(unittest.TestCase):
             with self.assertRaises(ep.ExtractError):
                 ep.merge(parts, "T")
 
+    def test_merge_refuses_parts_of_another_target(self):
+        # 다른 대상의 부분 결과가 섞이면 그 경로가 분모와 집계를 바꾼다(#1176 리뷰). 하나라도 대상이 다르면 멈춘다.
+        ours = self.part("openapi", [("GET", "/ours-only")])
+        other = self.part("express", [("GET", "/other-only")]) | {"target": "Other"}
+        for parts, target in (([ours, other], "T"), ([ours], "Other"), ([ours | {"target": None}], "T"), ([ours], "")):
+            with self.subTest(target=target), self.assertRaises(ep.ExtractError) as caught:
+                ep.merge(parts, target)
+            self.assertEqual(str(caught.exception), "merge_target_mismatch")
+        self.assertEqual([e["path"] for e in ep.merge([ours], "T")["endpoints"]], ["/ours-only"])
+
+    def test_cli_merge_refuses_parts_of_another_target(self):
+        (self.root / "routes.go").write_text(GO_ROUTES)
+        (self.root / "nginx.conf").write_text(NGINX)
+        go, ng, out = self.root / "go.json", self.root / "ng.json", self.root / "all.json"
+        self.assertEqual(ep.main(["gorilla", str(self.root / "routes.go"), "--target", "T", "--origin", "o", "--out", str(go)]), 0)
+        self.assertEqual(ep.main(["nginx", str(self.root / "nginx.conf"), "--target", "Other", "--origin", "o", "--out", str(ng)]), 0)
+        for sources, target in (([go, ng], "T"), ([go], "Other")):
+            with self.subTest(target=target):
+                self.assertEqual(ep.main(["merge", *map(str, sources), "--target", target, "--exclude-method", "OPTIONS", "--out", str(out)]), 2)
+                self.assertFalse(out.exists())
+
     def test_cli_builds_parts_and_merges_them(self):
         (self.root / "routes.go").write_text(GO_ROUTES)
         (self.root / "nginx.conf").write_text(NGINX)

@@ -424,10 +424,13 @@ def _same_route(path: str) -> str:
 
 
 def merge(parts: list[dict], target: str, exclude_methods: tuple[str, ...] = ()) -> dict:
-    """부분 결과를 준 순서대로 합친다. 항목마다 출처 종류(sources)를 남긴다."""
+    """부분 결과를 준 순서대로 합친다. 항목마다 출처 종류(sources)를 남긴다. 부분 결과는 모두 같은 대상의 것이어야 한다."""
     excluded = tuple(sorted({m.upper() for m in exclude_methods}))
-    if not parts or any(p.get("format") != FORMAT or not isinstance(p.get("endpoints"), list) for p in parts):
+    if not parts or any(not isinstance(p, dict) or p.get("format") != FORMAT or not isinstance(p.get("endpoints"), list) for p in parts):
         raise ExtractError("endpoints_format")
+    # 다른 대상의 부분 결과가 섞이면 그 대상의 경로가 분모와 발견·시험·도달 집계에 들어간다(#1176 리뷰). 조용히 섞지 않는다.
+    if not target or any(p.get("target") != target for p in parts):
+        raise ExtractError("merge_target_mismatch")
     kinds = [p["source"]["kind"] for p in parts]
     if len(set(kinds)) != len(kinds) or "merged" in kinds:
         raise ExtractError("merge_parts_invalid")
