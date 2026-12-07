@@ -102,6 +102,35 @@ class TestORun(unittest.TestCase):
                                "t-nowhere": (ec.MISS_NOT_FOUND, False), "t-unanswered": (ec.MISS_NOT_TESTED, True)})
         self.assertEqual(out["gt_items"]["detected"], 1)
 
+    def test_unreached_endpoints_of_a_reached_item_are_listed(self):
+        # 정답 하나에 엔드포인트 셋: 하나는 도달, 하나는 보냈지만 답 없음(경로는 앎), 하나는 어디에도 없음.
+        data = json.loads(self.f.gt.read_text())
+        multi = item("t-multi", "POST", "/orders")
+        multi["endpoints"] += [{"method": "PUT", "path": "/slow/{id}"}, {"method": "DELETE", "path": "/nowhere"}]
+        data["challenges"].append(multi)
+        self.f.gt.write_text(json.dumps(data))
+        out = self.run_o()
+        rows = {m["key"]: m for m in out["gt_items"]["missed_items"]}
+        self.assertEqual(rows["t-multi"]["why"], ec.MISS_NOT_CAUGHT)
+        self.assertEqual(rows["t-multi"]["unreached_endpoints"],
+                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.MISS_NOT_TESTED},
+                          {"method": "DELETE", "path": "/nowhere", "state": ec.MISS_NOT_FOUND}])
+        self.assertEqual(rows["t-reached"]["unreached_endpoints"], [])
+        self.assertEqual(rows["t-text-only"]["unreached_endpoints"],
+                         [{"method": "GET", "path": "/hidden/report", "state": ec.MISS_NOT_TESTED}])
+        text = ec.markdown(out)
+        self.assertIn("| `t-multi` | tested_not_caught | `PUT /slow/{id}` found_not_tested, `DELETE /nowhere` not_found |", text)
+        self.assertIn("| `t-reached` | tested_not_caught | - |", text)
+
+    def test_unreached_endpoint_state_is_not_measured_without_discovery_records(self):
+        (self.f.run / "llm_records.jsonl").unlink()
+        rows = {m["key"]: m for m in self.run_o()["gt_items"]["missed_items"]}
+        self.assertEqual(rows["t-nowhere"]["unreached_endpoints"],
+                         [{"method": "DELETE", "path": "/nowhere", "state": ec.NOT_MEASURED}])
+        # 요청으로 경로가 드러난 것은 발견 기록이 없어도 찾은 것이다.
+        self.assertEqual(rows["t-unanswered"]["unreached_endpoints"],
+                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.MISS_NOT_TESTED}])
+
     def test_endpoint_counts_head_is_get_and_login_contrast_is_not_a_test(self):
         e = self.run_o()["endpoints"]
         # GET / 는 HEAD 요청으로 시험됨, DELETE /nowhere 는 프로그램 대조 로그인 행뿐이라 시험 아님, PUT /slow 는 보냈지만 답 없음
