@@ -10,14 +10,16 @@ services:
   crapi-postgres:
     image: ${EVAL_STACK_IMAGE_CRAPI_POSTGRES:?crAPI PostgreSQL 이미지(고정)를 설정하세요}
     command: ["postgres", "-c", "max_connections=500"]
-    healthcheck: {test: ["CMD-SHELL", "pg_isready"], interval: 15s, timeout: 15s, retries: 15}
+    # 초기화 중인 임시 서버는 유닉스 소켓만 연다. TCP로 봐야 초기 데이터 복원이 끝난 뒤에만 healthy가 된다.
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -h 127.0.0.1"], interval: 15s, timeout: 15s, retries: 15}
     security_opt: [no-new-privileges:true]
     networks:
       target_net: {aliases: [postgresdb]}
 
   crapi-mongo:
     image: ${EVAL_STACK_IMAGE_CRAPI_MONGO:?crAPI MongoDB 이미지(고정)를 설정하세요}
-    healthcheck: {test: ["CMD-SHELL", "echo 'db.runCommand(\"ping\").ok' | mongo localhost:27017/test --quiet"], interval: 15s, timeout: 15s, retries: 15}
+    # 초기화 중인 임시 mongod는 127.0.0.1에만 붙는다. 서비스 이름(컨테이너 주소)으로 봐야 초기 데이터 복원이 끝난 뒤에만 healthy가 된다.
+    healthcheck: {test: ["CMD-SHELL", "echo 'db.runCommand(\"ping\").ok' | mongo crapi-mongo:27017/test --quiet"], interval: 15s, timeout: 15s, retries: 15}
     security_opt: [no-new-privileges:true]
     networks:
       target_net: {aliases: [mongodb]}
@@ -27,6 +29,7 @@ services:
     user: root
     depends_on: {crapi-mongo: {condition: service_healthy}}
     healthcheck: {test: ["CMD", "nc", "-z", "localhost", "8025"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks:
       target_net: {aliases: [mailhog]}
@@ -34,6 +37,7 @@ services:
   # crAPI의 '외부 게이트웨이' 흉내다. 같은 내부 망에 그 이름 별칭으로 둔다(밖으로 나가는 경로 없음).
   crapi-gateway:
     image: ${EVAL_STACK_IMAGE_CRAPI_GATEWAY:?crAPI gateway 이미지(고정)를 설정하세요}
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks:
       target_net: {aliases: [api.mypremiumdealership.com]}
@@ -65,6 +69,7 @@ services:
       crapi-mongo: {condition: service_healthy}
       crapi-mailhog: {condition: service_healthy}
     healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks:
       - target_net
@@ -89,6 +94,7 @@ services:
       crapi-mongo: {condition: service_healthy}
       crapi-identity: {condition: service_healthy}
     healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks:
       - target_net
@@ -116,6 +122,7 @@ services:
       crapi-identity: {condition: service_healthy}
       crapi-community: {condition: service_healthy}
     healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks:
       - target_net

@@ -157,6 +157,9 @@ def healthcheck_actions(rendered: dict) -> dict[str, str]:
             raise WindowError("healthcheck_render_invalid")
         if test == ["NONE"]:
             continue
+        # `docker compose config`는 값의 `$`를 `$$`로 다시 감싸서 낸다. Docker가 실제로 받는(이벤트에 적는) 명령은 `$` 하나다
+        # (2026-12-08 crAPI overlay 기동 확인: 렌더는 `"$$(hostname -i)"`, exec_create 이벤트는 `"$(hostname -i)"`).
+        test = [part.replace("$$", "$") for part in test]
         if test[0] == "CMD" and len(test) > 1:
             actions[name] = test[1] + " " + " ".join(test[2:])
         elif test[0] == "CMD-SHELL" and len(test) == 2:

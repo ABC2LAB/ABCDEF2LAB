@@ -49,8 +49,12 @@ class TestHealthcheckActions(unittest.TestCase):
             "d": {"healthcheck": {"test": ["CMD", "true"], "disable": True}},
             "e": {"image": "x"},
             # 인자 없는 CMD: Docker는 `실행 파일 + " " + 인자 이음`이라 끝 공백이 남는다(#663 리뷰, moby daemon/health.go).
-            "f": {"healthcheck": {"test": ["CMD", "true"]}}}}
-        self.assertEqual(healthcheck_actions(rendered), {"a": "curl --fail http://x/health", "b": ENGINE_DB_HEALTHCHECK, "f": "true "})
+            "f": {"healthcheck": {"test": ["CMD", "true"]}},
+            # 실제 `docker compose config` 출력은 `$`를 `$$`로 감싼다. Docker 이벤트의 명령은 `$` 하나다(12/8 기동 확인).
+            "g": {"healthcheck": {"test": ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']}},
+            "h": {"healthcheck": {"test": ["CMD", "sh", "-c", "ping $$(hostname -i)"]}}}}
+        self.assertEqual(healthcheck_actions(rendered), {"a": "curl --fail http://x/health", "b": ENGINE_DB_HEALTHCHECK, "f": "true ",
+                                                         "g": ENGINE_DB_HEALTHCHECK, "h": "sh -c ping $(hostname -i)"})
 
     def test_unknown_shapes_are_refused(self):
         for test in (["CMD"], ["CMD-SHELL", "a", "b"], ["BOGUS", "x"], [], "curl x", ["CMD", 1]):
