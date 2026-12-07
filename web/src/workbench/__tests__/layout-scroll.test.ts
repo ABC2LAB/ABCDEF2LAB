@@ -44,4 +44,3 @@ it("점검별 대시보드 원 카드 줄(.drings)은 본문 칸 폭으로 칸 �
   expect(cols(760)).toBe("repeat(2, minmax(0, 1fr))");
   expect(cols(520)).toBe("minmax(0, 1fr)");
 });
-
