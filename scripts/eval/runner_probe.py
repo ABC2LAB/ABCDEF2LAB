@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from runner_config import (
     E2_NONE, E2_PRODUCT, E2_STUB, ENGINE_SERVICE, LLM_GW_SERVICE, METER_SERVICE, METER_UPSTREAM_ALIAS, OBS_SERVICE, TARGET_SERVICE,
-    RunPlan,
+    RunPlan, stack_services,
 )
 from runner_docker import Docker, DockerError
 
@@ -164,7 +164,14 @@ def probe_expectations(plan: RunPlan, snapshot: dict) -> tuple[PathExpectation, 
         for port in obs_ports:
             rows.append(PathExpectation(f"obs_ip:{_hostport(address, port)}", TCP, _hostport(address, port),
                                         NEGATIVE, _NO_PATH))
-    for service in (TARGET_SERVICE, OBS_SERVICE):
+    # 대상 보조 서비스(연습 대상의 DB·내부 API)도 엔진에서 닿는 길이 없어야 한다. 엔진은 계측기로만 대상에 닿는다.
+    stack = stack_services(plan.images)
+    for service in stack:
+        for address in _require(_addresses(snapshot, service), "stack_address_unknown"):
+            for port in _tcp_ports(snapshot, service):
+                rows.append(PathExpectation(f"stack_ip:{_hostport(address, port)}", TCP, _hostport(address, port),
+                                            NEGATIVE, _NO_PATH))
+    for service in (TARGET_SERVICE, OBS_SERVICE, *stack):
         for name in _dns_names(snapshot, service):
             rows.append(PathExpectation(f"dns:{name}", DNS, name, NEGATIVE, _NO_NAME))
     if plan.e2_mode != E2_NONE:

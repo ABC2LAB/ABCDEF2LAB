@@ -1,0 +1,51 @@
+{
+  "purpose": "공식 비교 샘플링 고정값과 Qwen4 공식 카드 권장값의 대조 근거(평가 프로토콜 §6). 고정값은 바꾸지 않았고, 카드와 다른 한 칸을 열린 결정으로 남긴다.",
+  "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B (README.md, Best Practices)",
+  "model_card_commit": "e45bb9529f2e6c3f4c2c91984926a3e1619f296d",
+  "model_card_last_modified": "2026-12-07T12:22:50.000Z",
+  "readme_sha256": "281699305a2641fe351ee786519554c36b2d379e3d0e30bda31ed54fdab50fc1",
+  "fetched_at": "2026-12-07",
+  "recommended": {
+    "thinking": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "repetition_penalty": 1.0
+    },
+    "non_thinking": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 1.5,
+      "repetition_penalty": 1.0
+    }
+  },
+  "quoted_lines": [
+    "> We recommend using the following sets of sampling parameters for generation:",
+    "> - Thinking Mode: `temperature=1.0`, `top_p=0.95`, `top_k=20`, `min_p=0.0`, `presence_penalty=0.0`, `repetition_penalty=1.0`",
+    "> - Non-thinking Mode: `temperature=0.7`, `top_p=0.80`, `top_k=20`, `min_p=0.0`, `presence_penalty=1.5`, `repetition_penalty=1.0`",
+    "> Please note that the support for sampling parameters varies according to inference frameworks.",
+    "Qwen4 supports controlling thinking behavior via `reasoning_effort` and `preserve_thinking`. By default, Qwen4 operates in thinking mode `reasoning_effort=\"high\"` and `preserve_thinking` enabled.",
+    "    For supported frameworks, you can adjust the `presence_penalty` parameter between 0 and 2 to reduce endless repetition. However, using a higher value may occasionally result in language mixing and a slight decrease in model performance."
+  ],
+  "pinned": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 1.5,
+    "repetition_penalty": 1.0
+  },
+  "seed": 42,
+  "pinned_source": "Qwen3.6 카드의 thinking 모드·일반 작업 권장값(qwen3.6-35b-a3b-model-card-20261104.json). 제품 기본 샘플링(llmpolicy.OpenRouterDefaultSampling)과 같은 값이다.",
+  "difference_from_card": {
+    "mode": "thinking",
+    "field": "presence_penalty",
+    "card": 0.0,
+    "pinned": 1.5
+  },
+  "decision": "열린 결정(2026-12-08). 고정값은 그대로 두었다. 바꾸려면 제품 기본 샘플링과 평가 프로토콜 §6을 같이 바꾼다."
+}
