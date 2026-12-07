@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -232,7 +233,10 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 	var durableObservations []candidateverify.StoredObservationV2
 	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
-			durableObservations, err = candidateverify.ProjectTrustedSelected(task, state.RunRef, trusted[0])
+			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다(E② 짝 기록으로 프로그램이 고름). 못 고르면
+			// 그 호출은 지금처럼 저장하지 않는다(사용자 결정 2026-12-07).
+			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel)
+			durableObservations, err = candidateverify.ProjectTrustedSelectedPicked(task, state.RunRef, trusted[0], picks)
 		} else {
 			durableObservations, err = candidateverify.ProjectTrustedV2(task, state.RunRef, trusted[0])
 		}
@@ -434,8 +438,50 @@ func (s *Server) serveDiagnosisRun(w http.ResponseWriter, r *http.Request, bound
 		writeErr(w, 503, "저장된 모델 사용량을 확인할 수 없습니다")
 		return
 	}
+	response := diagnosisRunResponse{diagnosisRunRecord: result}
+	// 목표 결론을 못 읽어도 실행 기록은 보인다. 못 읽은 것은 '목표 없음'이 아니라 goals_unavailable로 따로 알린다.
+	if goals, goalErr := readTaskGoalConclusions(ctx, s.m.pg.DB, task); goalErr != nil {
+		log.Printf("[diagnosis-run] task %d 목표 결론을 읽지 못함: %v", task, goalErr)
+		response.GoalsUnavailable = true
+	} else {
+		response.Goals = diagnosisRunGoalsOf(goals)
+	}
 	querySucceeded = true
-	writeJSON(w, 200, result)
+	writeJSON(w, 200, response)
+}
+
+// diagnosisRunResponse는 저장된 실행 기록에 조회 때 읽은 목표 결론을 붙인 응답이다. 목표 결론은 저장 기록이 아니라 지금
+// 그래프에서 읽는다(목표는 회차가 끝난 뒤 바뀌지 않는다). 화면이 '목표 달성'과 '판단 불가'를 가르는 근거다(#1139).
+type diagnosisRunResponse struct {
+	diagnosisRunRecord
+	Goals            *diagnosisRunGoals `json:"goals,omitempty"`
+	GoalsUnavailable bool               `json:"goals_unavailable,omitempty"`
+}
+
+// diagnosisRunGoals는 목표 결론별 수다. 달성은 계획자 판단, 미결은 프로그램이 이룰 수 없다고 닫은 목표(판단 불가),
+// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·unknown)별 수다.
+type diagnosisRunGoals struct {
+	Total             int            `json:"total"`
+	Met               int            `json:"met"`
+	Unresolved        int            `json:"unresolved"`
+	Open              int            `json:"open"`
+	UnresolvedReasons map[string]int `json:"unresolved_reasons"`
+}
+
+func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
+	out := &diagnosisRunGoals{Total: len(goals), UnresolvedReasons: map[string]int{}}
+	for _, g := range goals {
+		switch g.state {
+		case "met":
+			out.Met++
+		case db.GoalStateAbandoned:
+			out.Unresolved++
+			out.UnresolvedReasons[g.reason]++
+		default:
+			out.Open++
+		}
+	}
+	return out
 }
 
 // goalDigests는 실행 기록에 실을 목표 SHA 사본이다(정하지 않았으면 nil).

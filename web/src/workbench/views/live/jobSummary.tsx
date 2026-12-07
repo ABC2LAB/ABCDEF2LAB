@@ -22,6 +22,7 @@ import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 import { SEVL } from "../../data/findings";
 import { cx } from "../../lib/cx";
 import { fetchCoverage } from "../../live/api";
+import { fetchGoalConclusions, goalStopBasis, goalUnresolvedText } from "../../live/goalConclusions";
 import { clockOf, fmtDur, planState, sevKey } from "../../live/map";
 import { NotYet, useNow } from "../../live/parts";
 import {
@@ -436,6 +437,9 @@ export function JobSummary({
   );
   // 확정 단계 결과(#991 confirmation, 제품 설치의 상태 응답만). 칸이 없으면 줄을 그리지 않는다
   const confirmationValue = useConfirmationValue(job);
+  // 끝난 회차의 목표 결론(#1139). 끝난 뒤엔 바뀌지 않아 한 번만 읽는다. 목표가 없는 회차는 칸을 그리지 않는다
+  const goalTask = job && URL_ENDED_STATES.includes(job.state) && job.task_id ? job.task_id : null;
+  const goals = usePoll((sig) => fetchGoalConclusions(goalTask as string, sig), [goalTask], { enabled: !!goalTask });
   if (!handle) return null;
 
   const ended = !!job && URL_ENDED_STATES.includes(job.state);
@@ -447,7 +451,9 @@ export function JobSummary({
   if (flow) stageText = flowStageText[flow.stage];
   else if (job) stageText = urlStateText(job.state, verified);
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === handle.input.profile_id) : undefined;
-  const outcomeText = job ? urlOutcomeText(job, "compact") : "";
+  // 목표 결론을 읽기 전 · 못 읽으면 '목표 달성'이라 하지 않는다(#1153 동찬 리뷰)
+  const outcomeText = job ? urlOutcomeText(job, "compact", goalStopBasis(goals.data)) : "";
+  const goalView = goals.data;
   const pending = approvals?.length ?? 0;
   // 지금 하는 일 (시안 진행 중 상세): 진행 중인 계획 → 지금 보는 경로 → 단계 순으로 서버 값만
   const nowText = flow?.plan?.find((p) => planState(p.state).row === "run")?.title ?? flow?.current_path ?? null;
@@ -531,6 +537,25 @@ export function JobSummary({
       <Isec t="점검 정보">
         <Kv rows={rows} />
       </Isec>
+      {goalTask && ((goals.error && !goalView) || goalView?.kind === "unavailable") ? (
+        <Isec t="목표 결론">
+          <p className={s.help}>목표 결론을 읽지 못했습니다.</p>
+        </Isec>
+      ) : null}
+      {goalTask && goalView?.kind === "ok" && goalView.goals.total > 0 ? (
+        <Isec t="목표 결론">
+          <Kv
+            rows={[
+              ["달성(계획자 판단)", `${goalView.goals.met}`],
+              ...(goalView.goals.unresolved > 0 ? [["판단 불가", goalUnresolvedText(goalView.goals)] as const] : []),
+              ...(goalView.goals.open > 0 ? [["결론 없음", `${goalView.goals.open}`] as const] : []),
+            ]}
+          />
+          {goalView.goals.unresolved > 0 ? (
+            <p className={s.help}>판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다.</p>
+          ) : null}
+        </Isec>
+      ) : null}
       {job?.account_auth ? (
         <Isec t="시험 계정 인증">
           <Kv

@@ -628,9 +628,6 @@
 .rs[aria-current="true"] {
   background: var(--rail-2);
 }
-.rs[aria-current="true"] {
-  font-weight: 600;
-}
 .rs .rsub {
   font-weight: 400;
 }
@@ -1096,10 +1093,10 @@ a.ph:hover {
   border-color: var(--ok);
   color: var(--bg);
 }
+/* 지금 단계도 글자색 · 밑줄로만 가른다 — 굵기를 바꾸면 누를 때 글꼴이 바뀐 것처럼 보였다(사용자 12/07, 탭 줄과 같이) */
 .ph[aria-current="step"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 .ph[aria-current="step"] .n {
   border-color: var(--accent);
@@ -1735,10 +1732,10 @@ a.ph:hover {
   cursor: pointer;
   margin-bottom: -1px;
 }
+/* 고른 탭은 글자색 · 밑줄로만 가른다 — 굵기를 바꾸면 누를 때 글꼴이 바뀐 것처럼 보였다(사용자 12/07) */
 .seg-tabs button[aria-selected="true"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 /* 탭 이름 앞 아이콘: 글자 줄에 맞춰 앉히고 이름과 띄운다(버튼 배치는 그대로 — 숫자 칸 간격이 안 바뀌게) */
 .seg-tabs .ic {
@@ -2616,12 +2613,12 @@ select.inp {
   font-family: inherit;
   cursor: pointer;
 }
+/* 고른 것도 굵기는 그대로 — 굵기를 바꾸면 누를 때 글꼴이 바뀐 것처럼 보였다(사용자 12/07 '바뀌는 것들 다'). 바탕 · 색 · 테두리로 가른다 */
 .seg input:checked + span,
 .seg button[aria-pressed="true"] {
   background: var(--bg);
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--rule-2);
-  font-weight: 600;
 }
 .seg input:focus-visible + span,
 .seg button:focus-visible {
@@ -2876,7 +2873,6 @@ select.inp {
   border-color: var(--accent);
   background: var(--accent-bg);
   color: var(--accent-ink);
-  font-weight: 600;
 }
 .goal input:focus-visible + span {
   outline: 2px solid var(--accent);
@@ -4695,7 +4691,6 @@ button.smm:hover {
   border-color: var(--ink);
   background: var(--ink);
   color: var(--bg);
-  font-weight: 600;
 }
 .fchip .c {
   font-family: var(--mono);
@@ -4836,7 +4831,6 @@ button.smm:hover {
 }
 .sh button.aside[aria-pressed="true"] {
   color: var(--ink);
-  font-weight: 600;
   text-decoration: none;
 }
 /* 필터에 걸러 목록이 빈 칸 (시안 rec-none) */
@@ -5560,7 +5554,6 @@ button.smm:hover {
 }
 .act-item[aria-current="true"] {
   background: var(--accent-bg);
-  font-weight: 600;
 }
 .act-no {
   flex: none;
@@ -6559,9 +6552,6 @@ button.smm:hover {
   }
 }
 /* ---- 시안 v91 전수 대조로 옮긴 것 ---- */
-.rs[aria-current="true"] .host {
-  font-weight: 600;
-}
 .frow .fe .host {
   font-family: var(--mono);
   color: var(--ink-2);

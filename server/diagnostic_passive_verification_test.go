@@ -207,6 +207,11 @@ func TestPassiveV2ProductPostSaveAndRunningReportPostgres(t *testing.T) {
 			if runResponse.Code != 200 || json.Unmarshal(runResponse.Body.Bytes(), &visible) != nil || visible.Verification == nil || visible.Verification.Version != diagnosisVerificationV2 || visible.Verification.NonIDORConfirmed != tc.confirmed {
 				t.Fatalf("diagnosis-run projection %d", runResponse.Code)
 			}
+			// 목표 결론(#1139)은 실행 기록 칸과 나란히 실린다. 읽었으면 goals가 있고 goals_unavailable은 없다.
+			var withGoals diagnosisRunResponse
+			if json.Unmarshal(runResponse.Body.Bytes(), &withGoals) != nil || withGoals.Goals == nil || withGoals.GoalsUnavailable || withGoals.Goals.UnresolvedReasons == nil {
+				t.Fatalf("diagnosis-run goals missing: %s", runResponse.Body.String())
+			}
 			closedReview := request("GET", path+"&audience=internal&format=review-json", "")
 			if closedReview.Code != 200 || !strings.Contains(closedReview.Body.String(), record.Verification.Candidates[0].Result.Reason) {
 				t.Fatalf("closed review %d", closedReview.Code)
