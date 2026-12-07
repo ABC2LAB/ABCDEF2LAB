@@ -145,6 +145,7 @@ class TestORun(unittest.TestCase):
         self.f.flow += [{"kind": "request", "attempt_id": "a6", "method": "DELETE", "path": "", "status": 200},
                         {"kind": "request", "attempt_id": "a7", "method": "GET", "path": "/{too_long}", "status": 200}]
         self.f.write_o()
+        (self.f.run / "llm_records.jsonl").write_text("")
         listed = json.loads(self.f.endpoints.read_text())
         listed["endpoints"].append({"method": "GET", "path": "/{id}"})
         self.f.endpoints.write_text(json.dumps(listed))
