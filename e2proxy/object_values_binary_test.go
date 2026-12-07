@@ -166,3 +166,26 @@ func TestNodeGoatReplayBinaryFaviconPair(t *testing.T) {
 		t.Fatalf("favicon 바이트를 글로 훑은 재현 짝 = %v, 기대 없음", got)
 	}
 }
+
+// observe 배선: 세션 없는 바이너리 응답은 출처를 정하지 않아 뒤 A 응답의 값이 근거가 되고, A가 보낸 요청 본문(바이너리가
+// 섞인 multipart)의 값은 그대로 A 값이라 B 응답에 나중에 나와도 A 요청의 근거가 되지 않는다(#1146 재상 봇 P3).
+func TestObserveBinaryResponseOnly(t *testing.T) {
+	var m objectValues
+	send := func(account string, anonymous bool, path string, tr objectTraffic) []string {
+		tr.modelRequest, tr.accountRef, tr.anonymous, tr.origin = true, account, anonymous, "https://app.test"
+		tr.urlComponents = strings.Split(strings.Trim(path, "/"), "/")
+		obs := HTTPObservation{ForwardAttempted: true, RequestURLDigest: "d-" + path, StatusCode: 200}
+		m.observe(&obs, tr)
+		return obs.URLValueAccountRefs
+	}
+	send("", true, "/favicon.ico", objectTraffic{responseUsable: true, response: []byte("\x00\x00\x01\x00 7 x"), responseType: "image/x-icon"})
+	send("acct-a", false, "/home", objectTraffic{responseUsable: true, response: []byte(`<a href="/items/7">mine</a>`), responseType: "text/html"})
+	if got := send("acct-b", false, "/items/7", objectTraffic{}); strings.Join(got, ",") != "acct-a" {
+		t.Fatalf("세션 없는 바이너리 응답 뒤 A 값 = %v, 기대 [acct-a]", got)
+	}
+	send("acct-a", false, "/upload", objectTraffic{requestUsable: true, request: []byte("file=\x00\x01 item_id 42"), requestType: "multipart/form-data"})
+	send("acct-b", false, "/feed", objectTraffic{responseUsable: true, response: []byte(`{"id":"42"}`), responseType: "application/json"})
+	if got := send("acct-a", false, "/items/42", objectTraffic{}); len(got) != 0 {
+		t.Fatalf("A가 보낸 요청 본문 값이 B 값으로 잡힘: %v", got)
+	}
+}
