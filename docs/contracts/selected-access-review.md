@@ -137,7 +137,17 @@
   2xx·JSON(상태 칸이 선언됐으면 그 값)만 정상이고, `error`·`errors`가 비지 않은 JSON 오류 봉투는 제외한다. 정상 응답에서만 (1) 소유자 칸의 문자열 또는 숫자 값을 신원 digest와 같은 계산(`e3-subject` 영역 실행별 키
   HMAC)으로 `owner_digest`에, (2) 소유자 전용 칸이 모두 비지 않았으면 칸→값 정본 JSON의 digest를 `data_digest`에, (3) 소유자 전용 값이 요청
   객체 ID와 같으면(숫자·중첩 값 포함) `data_reflected`를 남긴다. 값 원문은 E² 밖으로 나오지 않는다(v3 감사 칸, 다른 목적의 정본 바이트는 그대로).
-- **순서**(`e3contract.RunReadHorizontal`): 동결 선언 대조(A·B 계정 라벨·같은 등급 확인, 종류·소유자 칸·소유자 전용 칸·조회 틀·데이터 위치·상태 칸) → 표식 등록(E² 결속
+- **비교 방향**(결정안 [access-review-followup-decision](../access-review-followup-decision.md) §1, `readReviewRoles`): 아래 A(소유)·B(교차)는
+  원본 관찰로 고를 수 있다. 후보 저장 원본 관찰의 값 주인 기록(`url_value_account_refs`)과 요청 계정(`request_account_ref`)을 원래 회차
+  실행 결속의 계정 판(`CandidateAccountRevision`)으로만 라벨에 대응하고, 값 주인 판이 정확히 하나·라벨로 풀림·요청 계정과 다름·둘이 선언의
+  두 계정이면 A = 값 주인, B = 요청 계정(`observation`)이다. 하나라도 안 맞으면(기록 없음·둘 이상·다른 판·요청 계정과 같음·선언 밖 계정)
+  선언 방향(`declaration`) 그대로이고 추측해서 뒤집지 않는다. 두 계정의 지금 역할 판(일반 회원·재확인 아님)은 위 준비 조건이 선언 두 라벨에
+  대해 이미 본다 — 관찰 방향은 같은 짝 안에서만 고른다. **값 주인 기록은 역할을 고르는 데만 쓰고 소유 근거가 아니다**: 소유는 그대로 A 응답의
+  소유자 칸이 A 신원과 같은지로 보고, 기록이 틀렸으면 `object_ownership_unverified`로 판단 불가(교차 조회 없음)다. 표식 확정(§4)은 늘 선언
+  방향이다. 방향·두 라벨은 계획에 묶여 감독자가 실행 중에도 대조하고(`accessReviewPlanCurrent`), 실행은 그 라벨로 동결 선언의 두 계정을
+  놓는다(`readPlanAccounts` — 동결 짝과 안 맞으면 요청 없이 꺼짐). `e3contract.ReadInput.Direction=observation`일 때만 선언 짝을 뒤집은
+  입력을 받고, 선언 짝 밖의 계정은 어느 방향이든 `accounts_unverified`다. E② 목적 규칙·송신은 두 라벨에 대칭이라 바뀌지 않는다.
+- **순서**(`e3contract.RunReadHorizontal`): 동결 선언 대조(A·B 계정 라벨(관찰 방향이면 같은 짝의 뒤집기 허용)·같은 등급 확인, 종류·소유자 칸·소유자 전용 칸·조회 틀·데이터 위치·상태 칸) → 표식 등록(E² 결속
   확인용, 요청에 넣지 않음) → 다시 로그인 → A·B 신원 → A 객체 조회 → (A 정상·소유자=A일 때만) B 객체 조회 → (B가 A 소유 객체의 같은
   소유자 전용 데이터를 정상으로 받았을 때만) 세션 없음 대조 → B 신원 재확인(같은 주체면 세션 결속, A 주체면 섞임). 앞 단계가 판정에 쓸 수
   없으면 뒤 요청을 보내지 않는다. 결과 불명은 다시 보내지 않는다.
@@ -312,6 +322,12 @@
   BFLA+IDOR, 객체 수준의 조회 전용 진술, 조회 전용 진술이 없는 BFLA, 분류와 다른 정책 선택지, 선언 출처인데 소유자 전용 아님,
   `unknown` 정책). 이 칸이 생기기 전 시험 판의 행은 비어 있고,
   보고서는 후보 표기 분류와 '적용 정책 기록 없음'으로 보인다.
+- 비교 방향(결정안 §1): 같은 행에 `read_direction`(`declaration`|`observation`)·`owner_account_label`·`cross_account_label`을 같이 남긴다.
+  객체 수준(`bola`)만이고 셋이 같이 있거나 같이 없다(CHECK: 닫힌 값·시험 계정 라벨 모양·두 라벨 다름, `bfla`에는 없음). 새 `bola` 행은 결속
+  트리거가 방향을 요구하고, 이 칸이 생기기 전 행은 비어 있다(방향을 보이지 않음). 보고서 '비교한 계정 방향' 한 줄과 관리 API
+  `access_class.read_direction`(`{direction, owner_account_label, cross_account_label}`, 분류와 같은 결정 시도 행)·작업대 카드 한 줄이 같은
+  문구다. 후속 회차 지도·판정 목록은 그 task의 실행 기록이 `observation`이고 라벨 짝이 그 회차 동결 선언 짝을 뒤집은 것이면 소유·교차 주체를
+  그 방향으로 보인다. 실행 기록의 선언 digest 또는 라벨 짝이 그 회차 동결본과 맞지 않으면 무결성 실패로 보이지 않는다([product-access-map](product-access-map.md) §2.2).
 - 집계: 분류별 '후보 n건 · 프로그램 확정 m건'(원본 후보 하나 한 번). 제품 E③ 판정 행의 유형 집계도 자원 종류로 나눈다(`function` → BFLA,
   그 밖 → BOLA·세부 IDOR).
 - 표준 대응(참고, 코드에 두지 않음): `bola` ↔ OWASP API Security Top 10 2023 API1(Broken Object Level Authorization), 세부 IDOR ↔
