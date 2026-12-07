@@ -38,6 +38,10 @@ const (
 	E2HTTPMaxTaskCalls      = 1000
 	e2HTTPMaxWorkerDuration = time.Hour
 	e2HTTPMaxToolDuration   = 10 * time.Minute
+	// e2HTTPMinToolDuration은 Bash timeout_ms의 최솟값이다. 더 작은 값은 단위 실수(초를 밀리초 칸에)로 보고 거부한다
+	// (12/7 Qwen4 VAmPI intent 57: 모델이 timeout_ms 120을 줘 명령이 0.12초 만에 끊겼다). 조용히 올리면 모델이 뜻한 시간을
+	// 모른 채 또 끊기므로, 단위를 알려 주는 오류로 돌려 다시 쓰게 한다.
+	e2HTTPMinToolDuration = time.Second
 	// 진단 Planner 한 번(Plan)의 턴·시간 기본값이다(C26). 설치 입력 runtime_limits(C32)가 없으면 이 값이다.
 	// 시간은 모델 호출 하나의 시간 상한(승인 manifest timeout_seconds, 공식 값 170초)과 맞춘다(2026-11-22 사용자 결정).
 	// 계획 한 번이 호출 하나보다 먼저 끊기면 느린 시간대의 긴 응답을 받지 못한다. 평가 러너의 제공자 멈춤 기준(180초)보다는
@@ -80,6 +84,12 @@ const e2HTTPPlannerProveGoalTool = "prove_goal"
 
 // errE2HTTPPlannerRoundClosed는 마무리 시간(E2HTTPPlannerWrapUpWindow)까지 지나 라운드를 끊은 원인이다.
 var errE2HTTPPlannerRoundClosed = errors.New("planner_round_wrapup_deadline")
+
+// errE2HTTPBashTimeoutTooSmall은 timeout_ms가 e2HTTPMinToolDuration보다 작은 입력이다. 다른 입력 오류와 달리 모델에 단위를
+// 알려 준다(e2HTTPBashTimeoutHint).
+var errE2HTTPBashTimeoutTooSmall = errors.New("bash_timeout_too_small")
+
+const e2HTTPBashTimeoutHint = "timeout_ms is in milliseconds and must be at least 1000 (120000 is two minutes); omit it to use the host limit"
 
 // e2HTTPPlannerRoundContext는 진단 Planner 라운드 하나의 문맥이다. Plan 상한 시간에 마무리 시간을 더한 시각에 끊긴다.
 // 원래 문맥(일시정지·kill·종료)은 그대로 따른다.
@@ -254,7 +264,7 @@ Complete only the assigned intent, then stop. Bash runs real shell commands in
 the host-provided isolated call scope. Supported HTTP/HTTPS requests are checked
 by E2 before transmission. A policy grant is not a vulnerability judgment.
 Use only the tools explicitly listed for this session. The Bash input fields
-remain command and optional timeout_ms. Background mode is unsupported.
+remain command and optional timeout_ms (milliseconds, at least 1000). Background mode is unsupported.
 Regular files and directories you leave in the Bash working directory carry over
 to your next Bash call for this intent (workspace: saved). When tool_output is cut
 at its limit, output_file names the full redacted output saved there; read it with
@@ -338,6 +348,14 @@ func e2HTTPRunnerFailed(runErr error, result e2runner.Result) bool {
 	if errors.Is(runErr, e2runner.ErrUnavailable) && timedOut && closed {
 		return false
 	}
+	// 정책이 허용했지만 전달 전에 끝난 명령(forward_not_attempted)도 결과 불명 송신이 없고 드레인·감사가 끝났으면 그 명령의
+	// 실패다(12/7 Qwen4 VAmPI intent 57: timeout_ms 120으로 전달 전에 끊긴 명령 하나가 Worker를 멈춰 의도가 blocked(사유
+	// 없음) → incomplete). 프록시 장애·취소로 끝난 경우는 계속 runner 장애다.
+	notForwarded := t.Classification == e2runner.ClassificationForwardNotAttempted && t.Call.Counts.Unknown == 0 &&
+		t.Termination != e2runner.TerminationProxyUnavailable && t.Termination != e2runner.TerminationCanceled
+	if errors.Is(runErr, e2runner.ErrUnavailable) && notForwarded && closed {
+		return false
+	}
 	if errors.Is(runErr, e2runner.ErrUnavailable) && t.Termination == e2runner.TerminationCanceled &&
 		t.Classification == "terminated" && !t.ProcessBashExited && t.Call.Counts.Unknown == 0 && closed {
 		return false
@@ -379,12 +397,12 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Execute a shell command in the bound E2 call scope and return separate tool output and trusted execution status.",
-		Prompt:      "Use command and optional timeout_ms. Timeout can only reduce the host limit. Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable.",
+		Prompt:      "Use command and optional timeout_ms. timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes) and can only reduce the host limit. Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable.",
 		Schema: map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
 				"command":    map[string]any{"type": "string", "minLength": 1, "maxLength": e2HTTPMaxCommandBytes},
-				"timeout_ms": map[string]any{"type": "integer", "minimum": 1, "maximum": e2HTTPMaxToolDuration.Milliseconds()},
+				"timeout_ms": map[string]any{"type": "integer", "minimum": e2HTTPMinToolDuration.Milliseconds(), "maximum": e2HTTPMaxToolDuration.Milliseconds()},
 			}, "required": []any{"command"},
 		},
 		Concurrent: func(json.RawMessage) bool { return false },
@@ -401,6 +419,9 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 			}
 			defer state.endTool()
 			command, timeout, err := parseE2HTTPBash(input, hostTimeout)
+			if errors.Is(err, errE2HTTPBashTimeoutTooSmall) {
+				return actool.Errorf("e2_http_bash_input_invalid: " + e2HTTPBashTimeoutHint), nil
+			}
 			if err != nil {
 				// 입력 형식 오류는 송신이 없는 모델 실수라 intent 결과를 정하지 않는다(C09).
 				return actool.Errorf("e2_http_bash_input_invalid"), nil
@@ -505,6 +526,9 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 			var milliseconds int64
 			if json.Unmarshal(raw, &milliseconds) != nil || milliseconds <= 0 || milliseconds > e2HTTPMaxToolDuration.Milliseconds() {
 				return "", 0, ErrE2HTTPBinding
+			}
+			if milliseconds < e2HTTPMinToolDuration.Milliseconds() {
+				return "", 0, errE2HTTPBashTimeoutTooSmall
 			}
 			timeout = time.Duration(milliseconds) * time.Millisecond
 			if timeout > hostTimeout {

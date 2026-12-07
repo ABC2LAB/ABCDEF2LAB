@@ -22,12 +22,12 @@ func newExploreBashTool(shell *exploresandbox.DirectBash) actool.CoreTool {
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Run a shell command in the isolated exploration sandbox. Its only network path is the exploration boundary.",
-		Prompt:      "Use command and optional timeout_ms. Timeout can only reduce the host limit. Background mode, a browser and the host filesystem are unavailable.",
+		Prompt:      "Use command and optional timeout_ms. timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes) and can only reduce the host limit. Background mode, a browser and the host filesystem are unavailable.",
 		Schema: map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
 				"command":    map[string]any{"type": "string", "minLength": 1, "maxLength": e2HTTPMaxCommandBytes},
-				"timeout_ms": map[string]any{"type": "integer", "minimum": 1, "maximum": limit.Milliseconds()},
+				"timeout_ms": map[string]any{"type": "integer", "minimum": e2HTTPMinToolDuration.Milliseconds(), "maximum": limit.Milliseconds()},
 			}, "required": []any{"command"},
 		},
 		Concurrent: func(json.RawMessage) bool { return false },
@@ -40,6 +40,9 @@ func newExploreBashTool(shell *exploresandbox.DirectBash) actool.CoreTool {
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			// 입력 형식은 진단 Bash와 같다(command, timeout_ms ≤ 설치 상한).
 			command, timeout, err := parseE2HTTPBash(input, limit)
+			if errors.Is(err, errE2HTTPBashTimeoutTooSmall) {
+				return actool.Errorf("exploration_bash_input_invalid: " + e2HTTPBashTimeoutHint), nil
+			}
 			if err != nil {
 				return actool.Errorf("exploration_bash_input_invalid"), nil
 			}
