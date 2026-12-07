@@ -141,7 +141,25 @@ export type VerificationPage = {
  * 접근통제 분류(보고서 D4, selected-access-review §6): 원본 후보 하나에 분류 하나. 객체 수준(BOLA)·기능 수준(BFLA)이 기본 유형이고
  * IDOR 는 BOLA 의 세부 표시다(따로 세지 않음). source 가 program 이면 고른 후속 검토가 실제로 비교한 종류, candidate 면 최초 후보 표기.
  */
-export type AccessClass = { class: "bola" | "bfla"; directObjectReference: boolean; source: "candidate" | "program" };
+export type AccessClass = {
+  class: "bola" | "bfla";
+  directObjectReference: boolean;
+  source: "candidate" | "program";
+  /** 객체 수준 후속 검토가 비교한 계정 방향(결정안 §1). 프로그램 출처 BOLA 에 기록이 있을 때만 */
+  readDirection?: AccessReadDirection;
+};
+
+/**
+ * 비교 방향(결정안 §1): declaration 은 선언의 소유·교차 계정 그대로, observation 은 원본 관찰의 값 주인 기록·요청 계정으로 고른 방향.
+ * 값 주인 기록은 역할 선택에만 쓰고 소유 근거가 아니다
+ */
+export type AccessReadDirection = { direction: "declaration" | "observation"; owner: string; cross: string };
+
+/** 보고서(report/access_class.go DirectionText)와 같은 문구 */
+export function accessDirectionText(d: AccessReadDirection): string {
+  if (d.direction === "declaration") return `선언 방향 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross}`;
+  return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
+}
 
 /** 보고서(report/access_class.go Text)와 같은 문구 */
 export function accessClassText(c: AccessClass): string {
@@ -155,15 +173,39 @@ export function accessClassText(c: AccessClass): string {
   return `${label.replace("권한 위반)", "권한 위반 의심)")} — 최초 후보 표기(미검증)`;
 }
 
+/** 시험 계정 라벨 모양(diagnosisprep.ValidAccountLabel 과 같음) */
+const ACCOUNT_LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+function accessDirectionOf(v: unknown): AccessReadDirection {
+  if (!obj(v) || Object.keys(v).length !== 3) invalid();
+  const { direction, owner_account_label: owner, cross_account_label: cross } = v;
+  if (
+    (direction !== "declaration" && direction !== "observation") ||
+    typeof owner !== "string" ||
+    typeof cross !== "string" ||
+    !ACCOUNT_LABEL.test(owner) ||
+    !ACCOUNT_LABEL.test(cross) ||
+    owner === cross
+  )
+    invalid();
+  return { direction, owner, cross };
+}
+
 function accessClassOf(v: unknown): AccessClass | null {
   if (v === undefined) return null;
-  if (!obj(v) || Object.keys(v).length !== 3) invalid();
+  if (!obj(v)) invalid();
+  const keys = Object.keys(v);
+  const withDirection = keys.includes("read_direction");
+  if (keys.length !== (withDirection ? 4 : 3)) invalid();
   const { class: c, direct_object_reference: d, source } = v;
   if ((c !== "bola" && c !== "bfla") || typeof d !== "boolean" || (source !== "candidate" && source !== "program"))
     invalid();
   // BFLA 에는 직접 객체 참조 세부 표시가 없다
   if (c === "bfla" && d) invalid();
-  return { class: c, directObjectReference: d, source };
+  if (!withDirection) return { class: c, directObjectReference: d, source };
+  // 비교 방향은 프로그램이 실제로 비교한 객체 수준 분류에만 있다
+  if (c !== "bola" || source !== "program") invalid();
+  return { class: c, directObjectReference: d, source, readDirection: accessDirectionOf(v.read_direction) };
 }
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
