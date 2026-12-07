@@ -113,13 +113,13 @@ class TestORun(unittest.TestCase):
         rows = {m["key"]: m for m in out["gt_items"]["missed_items"]}
         self.assertEqual(rows["t-multi"]["why"], ec.MISS_NOT_CAUGHT)
         self.assertEqual(rows["t-multi"]["unreached_endpoints"],
-                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.MISS_NOT_TESTED},
+                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.SENT_UNANSWERED},
                           {"method": "DELETE", "path": "/nowhere", "state": ec.MISS_NOT_FOUND}])
         self.assertEqual(rows["t-reached"]["unreached_endpoints"], [])
         self.assertEqual(rows["t-text-only"]["unreached_endpoints"],
                          [{"method": "GET", "path": "/hidden/report", "state": ec.MISS_NOT_TESTED}])
         text = ec.markdown(out)
-        self.assertIn("| `t-multi` | tested_not_caught | `PUT /slow/{id}` found_not_tested, `DELETE /nowhere` not_found |", text)
+        self.assertIn("| `t-multi` | tested_not_caught | `PUT /slow/{id}` sent_unanswered, `DELETE /nowhere` not_found |", text)
         self.assertIn("| `t-reached` | tested_not_caught | - |", text)
 
     def test_unreached_endpoint_state_is_not_measured_without_discovery_records(self):
@@ -127,9 +127,19 @@ class TestORun(unittest.TestCase):
         rows = {m["key"]: m for m in self.run_o()["gt_items"]["missed_items"]}
         self.assertEqual(rows["t-nowhere"]["unreached_endpoints"],
                          [{"method": "DELETE", "path": "/nowhere", "state": ec.NOT_MEASURED}])
-        # 요청으로 경로가 드러난 것은 발견 기록이 없어도 찾은 것이다.
+        # 보낸 요청은 발견 기록이 없어도 '보냈지만 응답 없음'이다(시험 안 함이 아니다).
         self.assertEqual(rows["t-unanswered"]["unreached_endpoints"],
-                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.MISS_NOT_TESTED}])
+                         [{"method": "PUT", "path": "/slow/{id}", "state": ec.SENT_UNANSWERED}])
+
+    def test_unreached_endpoint_state_follows_item_reason_when_paths_are_unknown(self):
+        # 경로 없는 요청이 하나라도 있으면 정답 단위 사유가 not_measured다. 엔드포인트 상태도 같은 판단을 따른다(#1171 리뷰).
+        self.f.flow.append({"kind": "request", "attempt_id": "a6", "method": "DELETE", "path": "", "status": 200})
+        self.f.write_o()
+        rows = {m["key"]: m for m in self.run_o()["gt_items"]["missed_items"]}
+        for key, path in (("t-text-only", "/hidden/report"), ("t-unanswered", "/slow/{id}"), ("t-nowhere", "/nowhere")):
+            self.assertEqual(rows[key]["why"], ec.NOT_MEASURED)
+            self.assertEqual([(e["path"], e["state"]) for e in rows[key]["unreached_endpoints"]], [(path, ec.NOT_MEASURED)])
+        self.assertEqual(rows["t-reached"]["unreached_endpoints"], [])
 
     def test_endpoint_counts_head_is_get_and_login_contrast_is_not_a_test(self):
         e = self.run_o()["endpoints"]

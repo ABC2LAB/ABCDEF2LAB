@@ -15,7 +15,8 @@
   운영자 입력(선언 경로 등)도 모델이 받은 글이라 발견에 든다.
 - 놓친 정답: gt_compare --json 결과에서 적용 정답 중 후보로 잡히지 않은 것(사람 판정 더한 것·E③ 확정 포함 잡은 것으로 본다).
   그 정답 엔드포인트 중 하나라도 도달 → 시험했지만 못 잡음, 아니면 하나라도 발견 → 찾았지만 시험 안 함, 아니면 못 찾음.
-  정답 엔드포인트가 여럿이면 사유와 따로, 도달 못 한 엔드포인트마다 found_not_tested·not_found·not_measured를 적는다.
+  정답 엔드포인트가 여럿이면 사유와 따로, 도달 못 한 엔드포인트마다 sent_unanswered(보냈지만 응답 없음)·found_not_tested·
+  not_found·not_measured를 적는다. 경로를 모르는 요청이 있으면 사유처럼 not_measured다.
   발견 기록이 없거나 경로를 모르는 요청이 있어 분류할 수 없으면 not_measured.
 
 사용: python3 -I endpoint_coverage.py --endpoints E --gt challenges.json --gt-result gt.json (--o-run 폴더 [--account-coverage c.json] |
@@ -44,6 +45,8 @@ import gt_compare as cmp  # noqa: E402
 FORMAT = "abc2lab.endpoint-coverage/v1"
 NOT_MEASURED = "not_measured"
 MISS_NOT_FOUND, MISS_NOT_TESTED, MISS_NOT_CAUGHT = "not_found", "found_not_tested", "tested_not_caught"
+# 도달 못 한 정답 엔드포인트의 상태 하나 더: 요청은 나갔지만 대상이 답하지 않았다('시험 안 함'으로 읽히면 안 된다).
+SENT_UNANSWERED = "sent_unanswered"
 NONE, UNATTRIBUTED, UNKNOWN = "none", "unattributed", "unknown"
 
 _URL_PATH = re.compile(r"https?://[^\s'\"\\<>`|;)/]+(/[^\s'\"\\<>`|;)?#]*)?")
@@ -283,7 +286,15 @@ def coverage(endpoints: list[tuple[str, str]], target: gt.TargetGroundTruth, res
         for e in item.endpoints:
             if tested(e.method, e.path, reached_only=True):
                 continue
-            state = MISS_NOT_TESTED if found(e.path) else (NOT_MEASURED if unknown_paths or seen is None else MISS_NOT_FOUND)
+            # 경로를 모르는 요청이 있으면 그 요청이 이 엔드포인트에 닿았을 수 있어 정답 단위 사유처럼 판단하지 않는다.
+            if unknown_paths:
+                state = NOT_MEASURED
+            elif tested(e.method, e.path):
+                state = SENT_UNANSWERED
+            elif found(e.path):
+                state = MISS_NOT_TESTED
+            else:
+                state = NOT_MEASURED if seen is None else MISS_NOT_FOUND
             unreached.append({"method": e.method, "path": e.path, "state": state})
         missed.append({"key": item.key, "why": why,
                        "attempted_unanswered": not reached and any(tested(e.method, e.path) for e in item.endpoints),
