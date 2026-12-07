@@ -30,7 +30,7 @@ class TestScenarioOptions(unittest.TestCase):
     def test_single_run_only_for_s07b(self):
         _, config = built("10.93", "--scenario", "S07B")
         self.assertEqual(config["max_runs"], 1)
-        self.assertNotIn("workflow", config["target_policy"])
+        self.assertEqual(config["target_policy"]["workflow"], installer.workflow_defaults())
         for scenario in sorted(set(MODES) - {"S07B"}):
             with self.subTest(scenario=scenario):
                 self.assertEqual(built("10.93", "--scenario", scenario)[1]["max_runs"], installer.DEFAULT_MAX_RUNS)
@@ -49,7 +49,9 @@ class TestScenarioOptions(unittest.TestCase):
     def test_without_scenario_keeps_the_old_defaults(self):
         prefix, config = built()
         self.assertEqual((prefix, config["max_runs"]), ("172.31", installer.DEFAULT_MAX_RUNS))
-        self.assertNotIn("workflow", config["target_policy"])
+        # 제품은 탐색 흐름 없는 새 설치를 받지 않는다. 로그인 POST가 없으면 제품 기본값(쓰기 끔)이다.
+        self.assertEqual(config["target_policy"]["workflow"], installer.workflow_defaults())
+        self.assertFalse(config["target_policy"]["workflow"]["allow_reversible_writes"])
 
     def test_llm_records_flag(self):
         # 2026-11-30 사용자: 기록 켠 설치는 정식 옵션으로 만든다. 없으면 칸이 없어 설치 입력이 전과 같다.

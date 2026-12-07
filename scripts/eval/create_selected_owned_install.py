@@ -3,6 +3,9 @@
 
 `--scenario <ID>` derives the install conditions a scenario needs, so a run cannot forget them: S03·S04 approve the
 owned target's login POST, S07B uses a single-run installation (`max_runs=1`) to exhaust the installation budget.
+Every install carries the exploration flow (`target_policy.workflow`) because the product only installs with it
+(fixed flow: exploration → diagnosis → reproduction). Without login POST it is the product default
+(`deploy/product/workflow-defaults.json`).
 The older trailing `allow-login-post` argument still works. `--llm-records` turns on the product's model call records
 (install input `llm_records.enabled`, products with DLP removal step 6-2c); without it the install input has no such field.
 """
@@ -30,6 +33,13 @@ DEFAULT_MAX_RUNS = 8
 SINGLE_RUN_MAX_RUNS = 1
 LOGIN_POST_SCENARIOS = frozenset({"S03", "S04"})
 SINGLE_RUN_SCENARIOS = frozenset({"S07B"})
+# 탐색 흐름 기본값 정본. 제품은 탐색 흐름 없는 새 설치를 받지 않는다(사용자 결정 2026-12-07: 실배포와 로컬 시험의 흐름을 같게).
+WORKFLOW_DEFAULTS = pathlib.Path(__file__).resolve().parents[2] / "deploy" / "product" / "workflow-defaults.json"
+
+
+def workflow_defaults():
+    """제품 탐색 흐름 기본값(deploy/product/workflow-defaults.json)."""
+    return json.loads(WORKFLOW_DEFAULTS.read_text(encoding="utf-8"))
 
 
 def scenario_options(scenario):
@@ -100,6 +110,8 @@ def build_config(network_prefix, allow_login_post, max_runs, llm_records=False):
             "max_endpoints": 32, "max_response_bytes": 65536,
             "allow_reversible_writes": True,
         }
+    else:
+        config["target_policy"]["workflow"] = workflow_defaults()
     if llm_records:
         config["llm_records"] = {"enabled": True}
     return config
