@@ -67,7 +67,7 @@ class TestCandidates(unittest.TestCase):
             (meter / bc.RAW_PATHS).write_text('{"seq":1,"method":"GET","path":"/a"}\n{"seq":2,"method":"GET","path":"/b"}\n',
                                               encoding="utf-8")
             # seq 2는 요청 행이 없다(끝까지 기록되지 않음) → 보낸 요청으로 세지 않는다.
-            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/a", "status": 200}])
+            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/a", "reached": True, "status": 200}])
             (meter / bc.REQUESTS).unlink()
             with self.assertRaisesRegex(bc.InputError, "requests_log_unreadable"):
                 bc.sent_requests(meter)
@@ -78,15 +78,16 @@ class TestCandidates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             meter = Path(root)
             rows = [req(1, 502, response="none"), req(2, 502), req(3, 0, sent="no", response="none"),
-                    req(4, 503, kind="rejected", sent="no", response="none"), req(5, 0, sent="uncertain", response="none")]
+                    req(4, 503, kind="rejected", sent="no", response="none"), req(5, 200, sent="uncertain")]
             (meter / bc.REQUESTS).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
             (meter / bc.RAW_PATHS).write_text("".join(json.dumps({"seq": i, "method": "GET", "path": f"/p{i}"}) + "\n"
                                                       for i in range(1, 6)), encoding="utf-8")
-            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/p1", "status": None},
-                                                       {"method": "GET", "path": "/p2", "status": 502},
-                                                       {"method": "GET", "path": "/p5", "status": None}])
-            claims = export(finding("1", name="X on GET /p1"), finding("2", name="X on GET /p2"))
-            self.assertEqual([r["responses"] for r in bc.candidates(claims, bc.sent_requests(meter))], [0, 1])
+            # #1148 리뷰: sent=uncertain은 응답 칸이 있어도 실제 도달이 아니다(따로 남지만 근거로 세지 않는다).
+            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/p1", "reached": True, "status": None},
+                                                       {"method": "GET", "path": "/p2", "reached": True, "status": 502},
+                                                       {"method": "GET", "path": "/p5", "reached": False, "status": None}])
+            claims = export(finding("1", name="X on GET /p1"), finding("2", name="X on GET /p2"), finding("5", name="X on GET /p5"))
+            self.assertEqual([r["responses"] for r in bc.candidates(claims, bc.sent_requests(meter))], [0, 1, 0])
 
     def test_head_counts_for_a_get_claim_only(self):
         rows = bc.candidates(export(finding(), finding("2", name="X on HEAD /books/v1/{title}")), [sent("HEAD")])

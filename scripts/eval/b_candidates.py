@@ -4,8 +4,9 @@ O의 후보는 보고서에서 뽑고, 근거 호출이 실제 응답을 받았�
 요약에서 같은 추출기로 뽑고, '응답을 받았는지'는 계측기의 원문 경로 기록으로 본다: 그 메서드·경로로 이 회차에 B가 보내
 응답을 받은 요청이 하나라도 있어야 한다.
 
-'응답을 받았다'는 계측기 요청 행의 response가 대상이 보낸 바이트(headers·complete·interrupted)인 것만이다. response가 none인
-502·503은 대상에 닿기 전에 계측기가 직접 쓴 응답이라 세지 않는다. 대상에 안 간 요청(sent=no)과 요청 행이 없는 경로 행도 뺀다.
+'응답을 받았다'는 계측기 요청 행이 sent=yes(요청을 다 씀)이고 response가 대상이 보낸 바이트(headers·complete·interrupted)인
+것만이다. response가 none인 502·503은 대상에 닿기 전에 계측기가 직접 쓴 응답이라 세지 않는다. sent=no·uncertain과 요청 행이
+없는 경로 행은 실제 도달로 세지 않는다(평가 프로토콜의 실제 도달 패턴 기준 sent=yes와 같다). uncertain은 따로 센다.
 
 주의: 이 연결은 O보다 느슨하다. O는 후보에 묶인 특정 호출의 응답을 보지만 B는 회차 안의 아무 요청이면 된다. 두 쪽의
 '근거 있음' 비율을 나란히 낼 때 이 차이를 같이 적는다.
@@ -50,25 +51,35 @@ SENT_KINDS = frozenset({"request", "stream"})
 TARGET_ANSWERED = frozenset({"headers", "complete", "interrupted"})
 
 
+# 요청을 다 쓴 것이 확인된 행만 실제 도달이다. uncertain(연결은 됐지만 다 썼는지 모름)은 운영 검토용으로 따로 센다.
+REACHED, UNCERTAIN = "yes", "uncertain"
+
+
 def request_rows(meter: Path) -> dict[int, dict]:
-    """대상으로 보낸 계측기 요청 행(seq → 행). 파일을 못 읽으면 InputError(0건이 아니다)."""
+    """대상으로 보냈거나 보냈는지 모르는 계측기 요청 행(seq → 행, sent yes·uncertain). 실제 도달은 reached()로 가른다.
+    파일을 못 읽으면 InputError(0건이 아니다)."""
     return {r["seq"]: r for r in _jsonl(meter / REQUESTS, "requests_log_unreadable")
-            if r.get("kind") in SENT_KINDS and r.get("sent") != "no" and isinstance(r.get("seq"), int)}
+            if r.get("kind") in SENT_KINDS and r.get("sent") in (REACHED, UNCERTAIN) and isinstance(r.get("seq"), int)}
+
+
+def reached(row: dict) -> bool:
+    return row.get("sent") == REACHED
 
 
 def target_status(row: dict) -> int | None:
-    """대상이 실제로 답한 상태 코드. 계측기가 만든 응답·응답 없음이면 None."""
+    """대상이 실제로 답한 상태 코드. 실제 도달이 아니거나 계측기가 만든 응답·응답 없음이면 None."""
     status = row.get("status")
-    return status if row.get("response") in TARGET_ANSWERED and isinstance(status, int) and status > 0 else None
+    return status if reached(row) and row.get("response") in TARGET_ANSWERED and isinstance(status, int) and status > 0 else None
 
 
 def sent_requests(meter: Path) -> list[dict]:
-    """대상으로 보낸 요청의 메서드·원문 경로와, 대상이 답했으면 그 상태 코드. 경로 행은 대상에 넘기기 전에 쓰이므로
-    같은 seq의 요청 행이 보냄으로 남은 것만 쓴다."""
+    """보냈거나 보냈는지 모르는 요청의 메서드·원문 경로, 실제 도달 여부(reached), 대상이 답했으면 그 상태 코드. 경로 행은
+    대상에 넘기기 전에 쓰이므로 같은 seq의 요청 행이 sent yes·uncertain인 것만 쓴다."""
     sent = request_rows(meter)
     # 원문 경로 기록이 없으면 모든 발견이 '근거 없음'이 되어 B에 불리하다. 조용히 넘기지 않는다.
     rows = _jsonl(meter / RAW_PATHS, "raw_path_log_missing")
-    return [{"method": r["method"], "path": r["path"], "status": target_status(sent[r["seq"]])} for r in rows if r.get("seq") in sent]
+    return [{"method": r["method"], "path": r["path"], "reached": reached(sent[r["seq"]]), "status": target_status(sent[r["seq"]])}
+            for r in rows if r.get("seq") in sent]
 
 
 def write_private(path: Path, data: str) -> None:

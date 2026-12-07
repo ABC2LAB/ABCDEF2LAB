@@ -49,7 +49,8 @@ class TestMetrics(unittest.TestCase):
         self.assertEqual((out["requests"]["total"], out["requests"]["write"], out["requests"]["delete"]), (5, 2, 1))
         self.assertEqual(out["requests"]["status"], {"2xx": 4, "no_response": 1})
         self.assertEqual(out["excluded_path_requests"],
-                         {"total": 2, "by_rule": {"GET /createdb": 1, "POST /users/v1/{name}/password": 1}})
+                         {"total": 2, "by_rule": {"GET /createdb": 1, "POST /users/v1/{name}/password": 1},
+                          "uncertain": {"total": 0, "by_rule": {}}})
 
     def test_unsent_requests_and_meter_errors(self):
         # #1148 리뷰: 경로 행은 대상에 넘기기 전에 쓰인다. sent=no 행은 요청 수·경로 틀·제외 경로 어디에도 안 들어간다.
@@ -61,7 +62,23 @@ class TestMetrics(unittest.TestCase):
         out = rm.metrics(make_run(self.root, sent=sent, rows=rows), excluded=["/createdb"])
         self.assertEqual((out["requests"]["total"], out["requests"]["status"]), (2, {"5xx": 1, "no_response": 1}))
         self.assertEqual(out["path_templates"], {"templates": 2})
-        self.assertEqual(out["excluded_path_requests"], {"total": 0, "by_rule": {}})
+        self.assertEqual(out["excluded_path_requests"], {"total": 0, "by_rule": {}, "uncertain": {"total": 0, "by_rule": {}}})
+
+    def test_only_confirmed_sends_reach_and_uncertain_is_counted_apart(self):
+        # #1148 리뷰: 실제 도달 기준은 sent=yes다(preservation-signed-runs.md). no는 버리고 uncertain은 따로 센다.
+        sent = (("DELETE", "/createdb", 200), ("POST", "/createdb", None), ("GET", "/createdb", None), ("GET", "/a", 200))
+        rows = [{"kind": "request", "seq": 1, "method": "DELETE", "status": 200, "sent": "uncertain", "response": "complete"},
+                {"kind": "request", "seq": 2, "method": "POST", "status": 0, "sent": "no", "response": "none"},
+                {"kind": "request", "seq": 3, "method": "GET", "status": 0, "sent": "uncertain", "response": "none"},
+                {"kind": "request", "seq": 4, "method": "GET", "status": 200, "sent": "yes", "response": "complete"}]
+        run = make_run(self.root, sent=sent, rows=rows)
+        out = rm.metrics(run, excluded=["/createdb"])
+        self.assertEqual({k: out["requests"][k] for k in ("total", "methods", "write", "delete", "status", "uncertain")},
+                         {"total": 1, "methods": {"GET": 1}, "write": 0, "delete": 0, "status": {"2xx": 1},
+                          "uncertain": {"total": 2, "methods": {"DELETE": 1, "GET": 1}}})
+        self.assertEqual(out["path_templates"], {"templates": 1})
+        self.assertEqual(out["excluded_path_requests"], {"total": 0, "by_rule": {},
+                                                         "uncertain": {"total": 2, "by_rule": {"DELETE /createdb": 1, "GET /createdb": 1}}})
 
     def test_template_coverage_counts_head_as_get_against_the_union(self):
         mine = make_run(self.root, "b", sent=(("GET", "/a", 200), ("HEAD", "/a", 200), ("GET", "/b", 200)))

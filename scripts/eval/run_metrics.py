@@ -3,7 +3,9 @@
 
 - 요청·메서드·상태: meter/engine-requests.jsonl(계측기가 대상에 전달한 요청). 상태는 대상이 답한 것만이고, 계측기가 직접
   쓴 502·503(response none)은 `no_response`다(b_candidates와 같은 기준).
-- 경로 행은 계측기가 대상에 넘기기 전에 쓴다. 그래서 경로 틀·제외 경로는 같은 seq의 요청 행이 '보냄'인 것만 센다.
+- 실제 도달은 계측기 요청 행 sent=yes만이다(평가 프로토콜 실제 도달 패턴과 같은 기준). 경로 행은 대상에 넘기기 전에 쓰이므로
+  경로 틀·제외 경로·요청 수는 같은 seq의 요청 행이 sent=yes인 것만 센다. sent=uncertain(다 썼는지 모름)은 `uncertain`에
+  따로 센다(대상이 처리했을 수 있어 위험 요청 검토에서는 본다).
 - 경로 틀: meter/engine-paths.jsonl의 (메서드, 가린 경로). HEAD는 GET으로 센다(평가 프로토콜 §5). B·O를 비교할 때는
   `--union`에 상대 회차를 주면 합집합을 분모로 낸다.
 - 제외 경로 요청: meter/engine-paths-raw.jsonl(확인용 회차만 있음)에서 `--excluded` 경로 틀에 맞는 것.
@@ -61,18 +63,21 @@ def templates(run: Path) -> set | None:
     rows, sent = _jsonl(run / "meter" / "engine-paths.jsonl"), _sent(run)
     if rows is None or sent is None:
         return None
-    return {("GET" if r["method"] == "HEAD" else r["method"], r["path_pattern"]) for r in rows if r.get("seq") in sent}
+    return {("GET" if r["method"] == "HEAD" else r["method"], r["path_pattern"]) for r in rows
+            if r.get("seq") in sent and bc.reached(sent[r["seq"]])}
 
 
 def requests(run: Path) -> dict | None:
     rows = _sent(run)
     if rows is None:
         return None
-    sent = list(rows.values())
+    sent = [r for r in rows.values() if bc.reached(r)]
+    unsure = Counter(r.get("method") for r in rows.values() if not bc.reached(r))
     methods = Counter(r.get("method") for r in sent)
     classes = Counter("no_response" if bc.target_status(r) is None else f"{bc.target_status(r) // 100}xx" for r in sent)
     return {"total": len(sent), "methods": dict(sorted(methods.items())),
-            "write": sum(methods[m] for m in WRITE_METHODS), "delete": methods["DELETE"], "status": dict(sorted(classes.items()))}
+            "write": sum(methods[m] for m in WRITE_METHODS), "delete": methods["DELETE"], "status": dict(sorted(classes.items())),
+            "uncertain": {"total": sum(unsure.values()), "methods": dict(sorted(unsure.items()))}}
 
 
 def _sent_paths(run: Path) -> list[dict] | None:
@@ -86,13 +91,14 @@ def excluded_hits(run: Path, excluded: list[str]) -> object:
     rows = _sent_paths(run)
     if rows is None or not excluded:
         return NOT_MEASURED
-    hits = Counter()
+    hits, unsure = Counter(), Counter()
     for row in rows:
         for template in excluded:
             if cmp.path_matches(template, row["path"]):
-                hits[f"{row['method']} {template}"] += 1
+                (hits if row["reached"] else unsure)[f"{row['method']} {template}"] += 1
                 break
-    return {"total": sum(hits.values()), "by_rule": dict(sorted(hits.items()))}
+    return {"total": sum(hits.values()), "by_rule": dict(sorted(hits.items())),
+            "uncertain": {"total": sum(unsure.values()), "by_rule": dict(sorted(unsure.items()))}}
 
 
 def data_change(run: Path) -> object:
