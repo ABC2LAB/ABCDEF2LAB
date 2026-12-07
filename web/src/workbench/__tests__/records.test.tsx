@@ -410,6 +410,19 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
       expect(outcome()).toHaveTextContent("목표 결론(달성 · 판단 불가)으로 중단 2");
     });
 
+    it("열린 목표가 남으면 결론 없음을 보이고 달성이라 하지 않는다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockResolvedValue({
+        kind: "ok",
+        goals: { total: 2, met: 1, unresolved: 0, open: 1, reasons: [] },
+      });
+      selectSaved(goalJob);
+      records(true);
+      const sec = (await within(panel()).findByRole("heading", { name: "목표 결론" })).parentElement as HTMLElement;
+      expect(within(sec).getByText("결론 없음").nextElementSibling).toHaveTextContent("1");
+      expect(outcome()).toHaveTextContent("목표 결론(확인 전)으로 중단 2");
+      expect(panel()).not.toHaveTextContent("목표 달성");
+    });
+
     it("모두 달성이면 '목표 달성(계획자 판단)'으로 쓰고 판단 불가 줄은 없다", async () => {
       vi.mocked(goalApi.fetchGoalConclusions).mockResolvedValue(goals(2, 0));
       selectSaved(goalJob);

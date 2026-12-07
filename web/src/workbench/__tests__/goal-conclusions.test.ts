@@ -157,5 +157,13 @@ describe("실행 결과 한 줄: 목표 결론 근거별 '목표로 멈춘 작�
     expect(goalStopBasis({ kind: "unavailable" })).toBe("unknown");
     expect(goalStopBasis(ok(0))).toBe("met");
     expect(goalStopBasis(ok(1))).toBe("unresolved");
+    // 열린 목표가 남았거나 목표가 없으면 달성이라 하지 않는다(#1153 동찬 리뷰)
+    const view = (met: number, unresolved: number, open: number): GoalConclusionsView => ({
+      kind: "ok",
+      goals: { total: met + unresolved + open, met, unresolved, open, reasons: [] },
+    });
+    expect(goalStopBasis(view(1, 0, 1))).toBe("unknown");
+    expect(goalStopBasis(view(0, 0, 0))).toBe("unknown");
+    expect(goalStopBasis(view(1, 1, 1))).toBe("unresolved");
   });
 });

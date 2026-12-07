@@ -96,10 +96,13 @@ export function goalUnresolvedText(c: GoalConclusions): string {
   return `${c.unresolved} — ${c.reasons.map(([text, n]) => `${text} ${n}`).join(" · ")}`;
 }
 
-/** 실행 결과 줄의 '목표로 멈춘 작업' 문구를 고르는 근거. 목표 결론을 읽기 전 · 못 읽음은 unknown. */
+/** 실행 결과 줄의 '목표로 멈춘 작업' 문구를 고르는 근거. 읽기 전 · 못 읽음 · 열린 목표가 남음 · 목표 없음은 unknown. */
 export type GoalStopBasis = "unknown" | "met" | "unresolved";
 
 export function goalStopBasis(view: GoalConclusionsView | null | undefined): GoalStopBasis {
   if (view?.kind !== "ok") return "unknown";
-  return view.goals.unresolved > 0 ? "unresolved" : "met";
+  const g = view.goals;
+  if (g.unresolved > 0) return "unresolved";
+  // 달성은 목표가 하나 이상이고 모두 met 일 때만(계약 §5-1). 열린 목표가 남았거나 목표가 없으면 근거가 없어 확인 전으로 둔다
+  return g.total > 0 && g.met === g.total ? "met" : "unknown";
 }
