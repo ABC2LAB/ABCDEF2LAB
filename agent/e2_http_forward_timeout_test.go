@@ -31,7 +31,11 @@ func TestE2HTTPForwardNotAttemptedIsCommandFailure(t *testing.T) {
 	}
 	for name, change := range map[string]func(*e2runner.Result){
 		"proxy-unavailable": func(r *e2runner.Result) { r.Trusted.Termination = e2runner.TerminationProxyUnavailable },
-		"canceled":          func(r *e2runner.Result) { r.Trusted.Termination = e2runner.TerminationCanceled },
+		// 프록시가 끊겨 셸이 스스로 끝나도 프록시 장애다(#1147 재상 봇 P3).
+		"proxy-unavailable-bash-exited": func(r *e2runner.Result) {
+			r.Trusted.Termination, r.Trusted.ProcessBashExited = e2runner.TerminationProxyUnavailable, true
+		},
+		"canceled": func(r *e2runner.Result) { r.Trusted.Termination = e2runner.TerminationCanceled },
 		// 실행 중 취소: 러너는 종료 사유를 남기지 않고 셸 종료도 확인되지 않는다(#1147 이동찬 P2).
 		"canceled-running": func(r *e2runner.Result) { r.Trusted.Termination, r.Trusted.ProcessBashExited = "", false },
 		"bash-not-exited":  func(r *e2runner.Result) { r.Trusted.ProcessBashExited = false; r.Trusted.Termination = "" },
