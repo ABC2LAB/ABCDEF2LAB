@@ -233,6 +233,12 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			assessment = e.AssessmentStatus + " / " + e.AssessmentReason
 		}
 		rows := [][]string{{"항목", "값"}, {"고유 ID / 유형", e.ID + " / " + e.VulnClass}}
+		if e.ClaimedRequest != "" {
+			rows = append(rows, []string{"후보 주장 요청", e.ClaimedRequest})
+		}
+		if e.OriginalRequest != "" {
+			rows = append(rows, []string{"원본 관찰 요청", e.OriginalRequest})
+		}
 		if e.Access != nil {
 			rows = append(rows, []string{"접근통제 분류", e.Access.Text()}, []string{"접근통제 검토 상태", e.AccessStateText()},
 				[]string{"재현 요청", e.AccessSendText()})

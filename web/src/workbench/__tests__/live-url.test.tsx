@@ -150,6 +150,11 @@ import {
   EXCLUSIONS_REVIEWED_STATEMENT,
   excludedLines,
   excludedOneLine,
+  LOCAL_MODEL_NOTE,
+  LOGIN_NEEDS_ACCOUNTS,
+  LOGIN_UNKNOWN,
+  LOGIN_WITH_ACCOUNTS,
+  LOGIN_WITHOUT_ACCOUNTS,
 } from "../views/live/UrlNewScanLive";
 import { UrlFacts } from "../views/live/urlParts";
 import { WorkflowCrawlLive } from "../views/live/workflowViews";
@@ -241,7 +246,14 @@ it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조�
   fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
   await waitFor(() => expect(u.createURLDraft).toHaveBeenCalledTimes(1));
   const input = u.createURLDraft.mock.calls[0][0];
-  expect(Object.keys(input).sort()).toEqual(["backup_confirmed", "exclusions_reviewed", "profile_id", "target_url"]);
+  // 대상 판에 등록된 대상이 없어(계정 없음) 로그인 없이로 보낸다(사용자 12/07)
+  expect(Object.keys(input).sort()).toEqual([
+    "backup_confirmed",
+    "exclusions_reviewed",
+    "profile_id",
+    "target_url",
+    "without_test_accounts",
+  ]);
   expect(JSON.stringify(input)).not.toContain("synthetic-input-provider-key");
   expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
 });
@@ -545,30 +557,29 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(await screen.findByLabelText(/점검할 사이트 주소/)).toHaveValue("");
   });
 
-  it("catalog 가 오면 URL 진단 폼, 서버가 받지 않는 시안 칸은 '연결 전'이지만 고칠 수 있고 서버로 보내지 않는다", async () => {
+  it("catalog 가 오면 URL 진단 폼, 서버로 가지 않던 시안 칸(쿠키 · 점검 목표 · LLM 서버 주소)은 없고 로그인 여부는 서버로 간다 (사용자 12/07)", async () => {
+    // 대상 판 조회는 '등록된 대상 없음'(시험 계정 없음)
+    vi.mocked(teamApi.apiFetch).mockResolvedValue({} as never);
     mount("new");
     const target = await screen.findByLabelText(/점검할 사이트 주소/);
-    // 1쪽: 최근 점검한 주소는 줄 없이 빈 안내. 로그인은 지금 실제 동작(로그인 없이)이 기본이고 시안처럼 바꿀 수 있다
-    // '기존 점검 다시 열기' 칸은 두지 않는다(사용자 11/18)
+    // 1쪽: 최근 점검한 주소는 줄 없이 빈 안내. '기존 점검 다시 열기' 칸은 두지 않는다(사용자 11/18)
     expect(screen.queryByText("기존 점검 다시 열기")).toBeNull();
     expect(screen.queryByRole("link", { name: "진행·시작 전 점검 목록" })).toBeNull();
     expect(screen.queryAllByRole("button", { name: /\.(com|io)$/ })).toHaveLength(0);
-    // 계정 분류 · 정책 선언 칸 대신 전 로그인 칸(사용자 11/24 저녁 되돌림): 로그인 여부 · 방법(아이디 · 비밀번호 / 쿠키) · 계정 A · B
+    // 계정 분류 · 정책 선언 칸은 없다(사용자 11/24 저녁)
     expect(screen.queryByRole("region", { name: "계정 분류" })).toBeNull();
     expect(screen.queryByRole("region", { name: "정책 선언" })).toBeNull();
+    // 로그인 칸(사용자 12/07): 로그인해서 / 로그인 없이 점검을 고르고, 로그인 방법(쿠키 붙여넣기)은 없다. 주소 전에는 대상
+    // 시험 계정 유무를 모르므로 서버 원래 동작(있는 계정 결속)인 '로그인해서'가 기본이고 상태 줄은 없다
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
     for (const r of within(login).getAllByRole("radio")) expect(r).toBeEnabled();
-    expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.getByText("계정이 있어야 함")).toBeVisible();
+    expect(within(login).getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     expect(screen.queryByRole("radiogroup", { name: "로그인 방법" })).toBeNull();
-    expect(screen.getAllByText(/^연결 전/).length).toBeGreaterThanOrEqual(2);
-    // 로그인해서 점검: 시안처럼 방법 · 계정 칸이 나오고 입력할 수 있다. 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반
-    // 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장하는 칸이라 로그인 머리의 '연결 전' 딱지가 없다(대상 승인 전이라 저장은 막힘)
-    fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
-    const how = screen.getByRole("radiogroup", { name: "로그인 방법" });
-    expect(within(how).getByRole("radio", { name: "아이디 · 비밀번호" })).toBeChecked();
+    expect(screen.queryByPlaceholderText("Cookie: session=…")).toBeNull();
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     const loginHead = screen.getByRole("heading", { name: "로그인" }).parentElement as HTMLElement;
     expect(loginHead).not.toHaveTextContent("연결 전");
+    // 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장한다(대상 승인 전이라 막힘)
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
     expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
@@ -580,22 +591,28 @@ describe("서버 방식 확인 (catalog)", () => {
     }
     fireEvent.change(accounts[0], { target: { value: "typed-local-id" } });
     fireEvent.change(accounts[1], { target: { value: "typed-local-secret" } });
-    fireEvent.click(within(how).getByRole("radio", { name: "쿠키 붙여넣기" }));
-    // 쿠키 붙여넣기는 아직 연결 전 — 줄은 같은 자리 · 역할 3개
-    expect(screen.getAllByPlaceholderText("Cookie: session=…")).toHaveLength(3);
-    expect(loginHead).toHaveTextContent("연결 전");
-    fireEvent.click(within(how).getByRole("radio", { name: "아이디 · 비밀번호" }));
-    // 1쪽: LLM 서버 주소 · 점검 목표도 고를 수 있다 (지어낸 값 · 연결 상태 없음)
+    // 주소를 넣으면 대상 시험 계정 유무를 읽고, 없으면 '로그인 없이 점검'으로 바뀌어 빠지는 점검을 알린다(계정 상자는 숨김)
     fireEvent.change(target, { target: { value: "https://target.example/" } });
-    expect(screen.getByLabelText("LLM 서버 주소")).toBeEnabled();
-    expect(screen.getByLabelText("LLM 서버 주소")).toHaveValue("");
-    expect(screen.queryByText(/연결됨/)).toBeNull();
-    for (const box of within(screen.getByRole("group", { name: "점검 목표" })).getAllByRole("checkbox")) {
-      expect(box).toBeEnabled();
-      expect(box).not.toBeChecked();
-    }
-    // 꺼진 칸은 시작 조건에 들지 않는다: 주소 · 모델과 시작 확인만으로 범위 확인을 보낼 수 있다
+    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
+    expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
+    // 계정이 없는데 로그인해서를 고르면 계정 상자가 다시 보이고, 계정을 저장하거나 로그인 없이를 고르기 전에는 범위 확인을 막는다
+    fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_NEEDS_ACCOUNTS);
+    expect(screen.getByRole("region", { name: "시험 계정" })).toBeInTheDocument();
     tickStartConfirm();
+    const blocked = screen.getAllByRole("button", { name: "승인 범위 확인" })[0];
+    expect(blocked).toBeDisabled();
+    expect(blocked.parentElement).toHaveTextContent("시험 계정을 저장하거나 '로그인 없이 점검'을 고르세요");
+    fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
+    // 모델: LLM 서버 주소 칸 대신 설치가 정한 서버로만 보낸다는 안내 한 줄(사용자 12/07 Q4). 연결 상태는 지어내지 않는다
+    expect(screen.queryByLabelText("LLM 서버 주소")).toBeNull();
+    expect(screen.getByText(LOCAL_MODEL_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(/연결됨/)).toBeNull();
+    // 점검 목표 · '기타'는 없다(사용자 12/07 Q3)
+    expect(screen.queryByRole("group", { name: "점검 목표" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "기타" })).toBeNull();
+    // 주소 · 모델과 시작 확인만으로 범위 확인을 보낼 수 있다
     expect(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]).toBeEnabled();
     // 2쪽(점검 범위 · 워커 수 · 쓰기 메서드 요청 안내)은 없앴다(사용자 11/24)
     expect(screen.queryByRole("radiogroup", { name: "점검 범위" })).toBeNull();
@@ -604,28 +621,80 @@ describe("서버 방식 확인 (catalog)", () => {
     // 승인 없이 쓰기 요청을 보내는 선택지는 없다 — 실행 허용은 설치 정책 · 진단 모드가 정함 (절대규칙 3 · 6, 리뷰 #479)
     expect(screen.queryByText(/승인 없이/)).toBeNull();
     expect(screen.queryByText("전체 허용")).toBeNull();
-    // 연결 전 칸에 넣은 값은 서버 요청 어디에도 실리지 않는다
+    // 저장하지 않은 계정 칸 값은 초안 요청에 실리지 않고, 로그인 없이는 서버 입력 without_test_accounts 로 간다
     fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
     await waitFor(() => expect(u.createURLDraft).toHaveBeenCalled());
     const sent = JSON.stringify(u.createURLDraft.mock.calls);
     for (const v of ["typed-local-id", "typed-local-secret"]) expect(sent).not.toContain(v);
-    // 요약 패널: 시안 줄 그대로, 서버 값이 없는 줄(점검 범위 · 점검 목표)은 '—' 와 연결 전 딱지. 로그인 줄은 실제 동작
-    // (시험 계정이 없으면 '—')이라 딱지가 없다
+    expect(u.createURLDraft.mock.calls[0][0]).toMatchObject({ without_test_accounts: true });
+    // 요약 패널: 점검 목표 줄은 없다. 서버 값이 없는 점검 범위 줄은 '—' 와 연결 전 딱지. 로그인 줄은 읽은 그대로('로그인 없이')
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
     expect([...sum.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
       "사이트",
       "로그인",
       "분석 모델",
       "점검 범위",
-      "점검 목표",
       "쓰기 요청",
     ]);
-    for (const t of ["점검 범위", "점검 목표"])
-      expect(within(sum).getByText(t).nextElementSibling).toHaveTextContent(/^— 연결 전/);
-    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^—$/);
-    // 워크플로 없는 프로필은 제외 경로가 없다
+    expect(within(sum).getByText("점검 범위").nextElementSibling).toHaveTextContent(/^— 연결 전/);
+    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/);
+    // 탐색 흐름 없는 옛 설치 프로필은 점검 설정(진단 모드 · 제외 경로)이 없다
+    expect(screen.queryByRole("heading", { name: "점검 설정" })).toBeNull();
+    expect(screen.getByRole("group", { name: "대상 · 분석 모델 · 로그인" })).toBeInTheDocument();
     expect(screen.queryByLabelText(/^제외 경로/)).toBeNull();
     expect(u.readURLCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("대상 시험 계정 유무를 읽지 못하면 로그인 상태를 '로그인 없이'로 단정하지 않고, 서버 원래 동작(로그인해서)으로 보낸다 (규칙 5)", async () => {
+    vi.mocked(teamApi.apiFetch).mockRejectedValue(new ApiError(503, "unavailable"));
+    mount("new");
+    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+      target: { value: "https://target.example/" },
+    });
+    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_UNKNOWN);
+    expect(screen.getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
+    const sum = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^—$/);
+    // 모르면 막지 않는다 — 서버가 시작할 때 있는 계정을 결속한다. 입력에 without_test_accounts 는 없다
+    tickStartConfirm();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
+    });
+    expect(u.createURLDraft.mock.calls[0][0]).not.toHaveProperty("without_test_accounts");
+  });
+
+  it("대상에 시험 계정이 있어도 '로그인 없이 점검'을 고르면 계정 상자를 숨기고 서버 입력에 without_test_accounts 를 싣는다 (사용자 12/07)", async () => {
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
+      const p = String(path);
+      if (p.includes("targets/resolve"))
+        return { target: { id: "target-1", origin: "https://target.example", state: "approved" } } as never;
+      if (p.endsWith("/accounts")) return { accounts: [{ label: "tester", credential_configured: true }] } as never;
+      return { configured: true } as never;
+    });
+    mount("new");
+    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+      target: { value: "https://target.example/app" },
+    });
+    // 계정이 있으면 로그인해서가 기본이고 저장된 계정으로 로그인함을 알린다
+    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
+    const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
+    expect(within(login).getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
+    const sum = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
+    fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
+    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/);
+    tickStartConfirm();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
+    });
+    expect(u.createURLDraft.mock.calls[0][0]).toEqual({
+      target_url: "https://target.example/app",
+      profile_id: "profile-1",
+      without_test_accounts: true,
+      ...START_CONFIRMED,
+    });
   });
 
   it("'이 주소로 다시 점검'은 이전 점검의 주소 · 이름 · 모델 · 진단 모드 · 제외 경로를 다 채우고, 시작 확인 두 진술은 다시 받는다(사용자 11/27)", async () => {
@@ -707,30 +776,6 @@ describe("서버 방식 확인 (catalog)", () => {
       workflow_mode: "user_approval_v1",
       ...START_CONFIRMED,
     });
-  });
-
-  it("점검 목표 '기타'를 고르면 옆에 직접 적는 칸이 나오고, 적은 글은 서버로 보내지 않는다 (사용자 11/24)", async () => {
-    mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
-      target: { value: "https://target.example/" },
-    });
-    const goals = screen.getByRole("group", { name: "점검 목표" });
-    const other = within(goals).getByRole("checkbox", { name: "기타" });
-    expect(other).not.toBeChecked();
-    expect(screen.queryByRole("textbox", { name: "기타 점검 목표" })).toBeNull();
-    fireEvent.click(other);
-    const box = within(goals).getByRole("textbox", { name: "기타 점검 목표" });
-    // 한 줄 칸: 제어 문자는 남지 않는다
-    fireEvent.change(box, { target: { value: "쿠폰\t중복 사용" } });
-    expect(box).toHaveValue("쿠폰중복 사용");
-    tickStartConfirm();
-    await act(async () => {
-      fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
-    });
-    expect(JSON.stringify(u.createURLDraft.mock.calls)).not.toContain("쿠폰중복");
-    // 다시 끄면 칸이 사라진다
-    fireEvent.click(other);
-    expect(screen.queryByRole("textbox", { name: "기타 점검 목표" })).toBeNull();
   });
 
   it("제외 경로는 한 줄에 쉼표로 나눠 적고, 서버에는 줄마다 하나로 보낸다 (사용자 11/24)", async () => {
@@ -823,11 +868,11 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(() => url.urlDiagnosisInput("https://target.example/", "profile-1", "", mode, "/delete?id=3")).toThrow();
   });
 
-  it("탐색 흐름이 없는 프로필도 1쪽 '점검 설정'(진단 모드 '연결 전' · 시작 확인)은 보이고 제외 경로 칸은 없다", async () => {
+  it("탐색 흐름이 없는 옛 설치 프로필은 '점검 설정'(진단 모드 · 제외 경로)이 없고 시작 확인은 요약에 있다 (사용자 12/07)", async () => {
     mount("new");
     await screen.findByLabelText(/점검할 사이트 주소/);
-    expect(screen.getByRole("heading", { name: "점검 설정" })).toBeInTheDocument();
-    expect(screen.getByRole("radiogroup", { name: "진단 모드" }).parentElement).toHaveTextContent("연결 전");
+    expect(screen.queryByRole("heading", { name: "점검 설정" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "진단 모드" })).toBeNull();
     expect(exclusionsBox()).toBeInTheDocument();
     expect(screen.queryByLabelText(/^제외 경로/)).toBeNull();
     expect(screen.queryByLabelText(/작업 이름/)).toBeNull();
@@ -863,6 +908,15 @@ describe("서버 방식 확인 (catalog)", () => {
 
 describe("새 점검 → 범위 확인 (URL 진단)", () => {
   it("새 점검은 한 쪽: 대상 · 분석 모델 · 로그인 · 점검 설정이 차례로, 주소 칸 Enter 는 범위 확인 제출 (2쪽 없음, 사용자 11/24)", async () => {
+    // 점검 설정 칸은 탐색 흐름이 있는 설치만 그린다(사용자 12/07 — 새 설치는 탐색 흐름 필수)
+    const limits = {
+      format: "abc2lab.workbench-flow/v1" as const,
+      max_pages: 10,
+      max_endpoints: 20,
+      max_response_bytes: 1000,
+      allow_reversible_writes: false,
+    };
+    u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
     const target = await screen.findByLabelText(/점검할 사이트 주소/);
     const order = ["대상", "분석 모델", "로그인", "점검 설정"].map((name) => screen.getByRole("heading", { name }));
@@ -898,7 +952,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     mount("new");
     const target = await screen.findByLabelText(/점검할 사이트 주소/);
     const form = target.closest("form") as HTMLFormElement;
-    const group = screen.getByRole("group", { name: "대상 · 분석 모델 · 로그인 · 점검 설정" });
+    const group = screen.getByRole("group", { name: "대상 · 분석 모델 · 로그인" });
     const summary = screen.getByRole("complementary", { name: "점검 요약" });
     // 화면 머리에는 [취소]만 (계정 분류 버튼은 두지 않는다)
     expect(screen.getByRole("link", { name: "취소" })).toHaveAttribute("href", "#dashboard");
@@ -939,21 +993,11 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(screen.getByRole("button", { name: "승인 범위 확인" })).toBeEnabled();
   });
 
-  it("진단 모드는 탐색 흐름이 없는 프로필에서도 보이고 고를 수 있지만 '연결 전' · 초안에 넣지 않는다", async () => {
+  it("탐색 흐름이 없는 옛 설치 프로필은 진단 모드를 그리지 않고 초안에 넣지 않는다 (사용자 12/07)", async () => {
     mount("new");
     const target = await screen.findByLabelText(/점검할 사이트 주소/);
     fireEvent.change(target, { target: { value: "https://target.example/" } });
-    const modes = screen.getByRole("radiogroup", { name: "진단 모드" });
-    expect(modes.parentElement).toHaveTextContent("연결 전");
-    const auto = within(modes).getByRole("radio", { name: /^AI 자동/ });
-    const user = within(modes).getByRole("radio", { name: /^사용자 승인/ });
-    expect(auto).toBeEnabled();
-    fireEvent.click(auto);
-    expect(auto).toBeChecked();
-    fireEvent.click(user);
-    expect(user).toBeChecked();
-    fireEvent.click(auto);
-    // 진단 모드를 바꾸면 시작 확인이 풀리므로 모드를 정한 뒤 체크한다
+    expect(screen.queryByRole("radiogroup", { name: "진단 모드" })).toBeNull();
     tickStartConfirm();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "승인 범위 확인" }));
@@ -984,9 +1028,8 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(screen.queryByText(/입력이 잠겨 있습니다/)).toBeNull();
     expect(screen.queryByRole("button", { name: "새로 입력" })).toBeNull();
     fireEvent.change(screen.getByLabelText(/점검할 사이트 주소/), { target: { value: "https://target.example/" } });
-    const auto = screen.getByRole("radio", { name: /^AI 자동/ });
-    fireEvent.click(auto);
-    expect(auto).toBeChecked();
+    // 입력이 잠기지 않았다: 모델을 고를 수 있다
+    expect(screen.getByLabelText("모델")).toBeEnabled();
   });
 
   it("범위 확인 뒤 단계(승인 범위 다시 확인)는 요약 패널에, 바닥 줄에는 진행 버튼 · 패널 여는 버튼이 없다", async () => {
@@ -3902,6 +3945,7 @@ it("회차별 동의로 결속된 예전 외부 회차는 정규화·새로고�
   const sum = await screen.findByRole("complementary", { name: "점검 요약" });
   const login = () => within(sum).getByText("로그인").nextElementSibling;
   await waitFor(() => expect(login()).toHaveTextContent("시험 계정 로그인"));
+  expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
   expect(login()).not.toHaveTextContent("로그인 없이 진행");
 });
 
@@ -3980,7 +4024,7 @@ describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'
 
   it("보고서 [취약점 목록] 탭: 읽는 중에는 숫자를 두지 않는다(0 으로 보이지 않게)", async () => {
     useUrl.setState({ cap: { kind: "v2", catalog }, handle, job: completed, selectedID: completed.id, verified: true });
-    let done: (v: { task_id: number; entries: ReturnType<typeof candidate>[] }) => void = () => {};
+    let done: (v: { task_id: number; entries: ReturnType<typeof candidate>[] }) => void = () => undefined;
     a.fetchRemediation.mockReturnValue(
       new Promise((resolve) => {
         done = resolve;
@@ -4282,6 +4326,19 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     fireEvent.click(anon);
     expect(anon).toBeChecked();
     expect(screen.queryByText(/이번에는 익명으로 점검'을 고르면 시작할 수 있습니다/)).toBeNull();
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
+  });
+
+  it("예전 로그인 방식 없음 응답의 익명 회차는 시작 뒤에도 시험 계정 로그인으로 표시하지 않는다", async () => {
+    serveQuick([{ label: "tester-a", credential_configured: true, login_method_missing: true }]);
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(running);
+    mount("new");
+    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    const summary = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
+    expect(screen.queryByRole("note", { name: "로그인 방식 없음" })).toBeNull();
   });
 
   // 사용자 12/07: 새 점검 로그인 칸의 아이디 · 비밀번호는 시안 두 줄(A 관리자 · B 일반 — 저장되지 않고 역할도 시험 계정 화면과
@@ -4291,7 +4348,10 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
-    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
+    // 초안 입력에 without_test_accounts 가 없으면 로그인해서다(잠김) — 시작 전에 저장한 계정은 시작할 때 결속된다
+    const loginRadio = screen.getByRole("radio", { name: "로그인해서 점검" });
+    expect(loginRadio).toBeChecked();
+    expect(loginRadio).toBeDisabled();
     const box = screen.getByRole("region", { name: "시험 계정" });
     // 시안 줄 모양: 시험 계정 화면의 상자 제목 · 자격 지우기 없이 이름 · 역할 | 아이디 | 비밀번호 한 줄씩
     expect(within(box).queryByRole("heading")).toBeNull();
@@ -4329,8 +4389,9 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     expect(row("A")).toHaveTextContent("저장됨");
     expect(row("C")).toHaveTextContent("저장됨");
     expect(row("B")).not.toHaveTextContent("저장됨");
-    // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다
+    // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다(상태 줄 · 요약)
     await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
   });
 
   it("로그인 칸 줄의 계정이 다른 역할로 진술돼 있으면 그 줄 밑에 알린다", async () => {
@@ -4338,11 +4399,12 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     saveHandle();
     mount("new");
     await screen.findByRole("complementary", { name: "점검 요약" });
-    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
-    const box = screen.getByRole("region", { name: "시험 계정" });
-    expect(
-      await within(within(box).getByRole("group", { name: "계정 A" })).findByText("저장된 역할이 이 자리와 다름"),
-    ).toBeInTheDocument();
+    // 상자는 고르는 버튼 없이 늘 보이고(사용자 12/07), 대상 승인이 오면 다시 그려지므로 매번 새로 찾는다
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "시험 계정" })).getByRole("group", { name: "계정 A" }),
+      ).toHaveTextContent("저장된 역할이 이 자리와 다름"),
+    );
   });
 
   it("로컬 모델 · 시험 계정 등록됨이면 점검 요약 로그인 칸이 '시험 계정 로그인'", async () => {
