@@ -430,7 +430,7 @@ func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		m.appendEvent(objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
 			account: t.accountRef, anonymous: t.anonymous,
-			responseKeys: objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))})
+			responseKeys: objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType))})
 	}
 }
 
@@ -583,6 +583,51 @@ func objectValuesFrom(body []byte, contentType string) []string {
 	}
 	eachObjectValueRun(scan, add)
 	return out
+}
+
+// responseObjectValues는 받은 응답 본문의 값이다. 바이너리 응답은 값을 뽑지 않는다(textObjectBody). 요청 본문에는 이 판별을
+// 걸지 않는다(#1146 재상 봇 P3): 요청 값은 그 계정을 처음 출처로 정하는 표시라, 덜 뽑으면 그 계정이 스스로 보낸 값이 다른
+// 계정 값으로 잡혀 짝이 늘 수 있다(multipart 파일 칸의 NUL 하나로 같은 본문의 글 칸까지 빠지는 경우).
+func responseObjectValues(body []byte, contentType string) []string {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if !textObjectBody(body, mediaType) {
+		return nil
+	}
+	return objectValuesFrom(body, contentType)
+}
+
+// textObjectBody는 응답 본문이 값을 뽑을 글인지다. 바이너리(이미지·글꼴·소리·영상·octet-stream)는 뽑지 않는다(12/6 b801b618 체인
+// NodeGoat: 세션 없는 /favicon.ico(image/x-icon 334KB)를 글처럼 낱말로 훑어 바이트 속 우연한 낱말 1·2·3이 계정 트래픽 전에
+// '근거 아님'으로 굳어 /allocations/{n} 교차 계정 짝이 0이 됨, 사용자 12/7 중간안). 글 종류(text/*·JSON·JS·XML·CSS·폼)는
+// 그대로 둔다 — 세션 없는 글 응답이 정하는 '공개' 표시(근거 아님)를 잃지 않기 위해서다. Content-Type이 없거나 위 어느 쪽도
+// 아니면 본문 앞 MaxObjectValueScanBytes가 UTF-8이고 NUL이 없을 때만 글로 본다.
+// mediaType은 mime.ParseMediaType이 낸 값(소문자)이다.
+func textObjectBody(body []byte, mediaType string) bool {
+	major, minor, _ := strings.Cut(mediaType, "/")
+	switch {
+	case major == "image" || major == "font" || major == "audio" || major == "video" || mediaType == "application/octet-stream":
+		return false
+	case major == "text",
+		mediaType == "application/json", strings.HasSuffix(minor, "+json"),
+		mediaType == "application/xml", strings.HasSuffix(minor, "+xml"),
+		mediaType == "application/javascript", mediaType == "application/x-javascript", mediaType == "application/ecmascript",
+		mediaType == "application/x-www-form-urlencoded":
+		return true
+	}
+	scan := body
+	if len(scan) > MaxObjectValueScanBytes {
+		scan = scan[:MaxObjectValueScanBytes]
+		// 경계에서 잘린 여러 바이트 글자 하나는 UTF-8 오류로 치지 않는다.
+		for i := len(scan) - 1; i >= 0 && i >= len(scan)-utf8.UTFMax; i-- {
+			if utf8.RuneStart(scan[i]) {
+				if !utf8.FullRune(scan[i:]) {
+					scan = scan[:i]
+				}
+				break
+			}
+		}
+	}
+	return bytes.IndexByte(scan, 0) < 0 && utf8.Valid(scan)
 }
 
 // htmlObjectValues는 HTML에서 객체를 가리키는 자리만 본다: 링크 속성 URL(모든 요소의 href·src·action)의 경로 낱말과 질의 값(통째와
