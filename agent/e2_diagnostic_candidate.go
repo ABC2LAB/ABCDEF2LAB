@@ -126,8 +126,11 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 	languagePending := map[string]*languageWait{}
 	languageDone := map[string]int{}
 	// claimAsked는 주장 자원 칸을 채워 다시 내라고 한 번 물은 후보(candidateLanguagePendingKey)다. 후보당 한 번만 묻는다.
-	// claimlessSaved는 물은 뒤에도 칸 없이 저장한 후보다: 그 뒤 칸을 채워 다시 내도 저장소가 옛 후보를 돌려주므로 그렇게 알린다.
-	claimAsked, claimlessSaved := map[string]bool{}, map[string]bool{}
+	claimAsked := map[string]bool{}
+	// savedClaims는 이 Worker가 저장한 후보(저장소 중복 검사와 같은 열쇠 candidateLanguageKey)의 주장 자원이다. 같은 후보를
+	// 다시 내면 저장소는 처음 저장한 기록을 그대로 돌려준다(주장을 고쳐 내도 바뀌지 않는다). 그때 응답이 실제 보관 상태를
+	// 알리도록 처음 저장한 주장과 견준다(#1155 윤재상 봇 P2·이동찬 리뷰).
+	savedClaims := map[string]string{}
 	saved := func(ctx context.Context, c db.DiagnosticCandidate, event func(name, status, reason, ref string)) (int64, bool) {
 		var id int64
 		var err error
@@ -361,15 +364,23 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				claimEvent("object_held_" + claimState)
 				return actool.Errorf(candidateClaimAsk), nil
 			}
-			claimReason, claimNote := "other_"+claimState, ""
+			claimKind := "other"
+			if objectLevel {
+				claimKind = "object"
+			}
+			claimValue := candidate.ClaimedMethod + " " + candidate.ClaimedPath
+			storedClaim, storedBefore := savedClaims[doneKey]
+			claimReason, claimNote := claimKind+"_"+claimState, ""
 			switch {
-			case objectLevel && claimState == "filled" && claimlessSaved[pendingKey]:
-				// 물은 뒤에도 칸 없이 저장한 후보를 칸을 채워 또 냈다. 저장소는 옛 후보를 돌려준다.
-				claimReason, claimNote = "object_late", candidateClaimLateNote
+			case storedBefore && storedClaim != claimValue:
+				// 이미 저장한 후보를 주장만 바꿔 또 냈다. 저장소는 처음 기록을 돌려주고 주장은 바뀌지 않는다.
+				claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
+			case storedBefore:
+				// 같은 후보를 그대로 또 냈다(저장소 중복). 주장 칸을 다시 세지 않는다.
+				claimReason = ""
 			case objectLevel && claimState == "filled" && claimAsked[pendingKey]:
 				claimReason = "object_refilled"
 			case objectLevel && claimState == "filled":
-				claimReason = "object_filled"
 			case claimNeeded:
 				claimReason, claimNote = "object_still_"+claimState, candidateClaimMissingNote
 			case objectLevel:
@@ -388,10 +399,12 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if asks > 0 {
 				languageDone[doneKey] = asks
 			}
-			if claimNeeded {
-				claimlessSaved[pendingKey] = true
+			if !storedBefore {
+				savedClaims[doneKey] = claimValue
 			}
-			claimEvent(claimReason)
+			if claimReason != "" {
+				claimEvent(claimReason)
+			}
 			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote), nil
 		},
 	})
@@ -406,7 +419,7 @@ const (
 		"If you resubmit without them, or do not resubmit, it is recorded without them and cannot continue to follow-up review."
 	// 아래 셋은 저장 결과에 덧붙인다. 후보는 저장됐다.
 	candidateClaimMissingNote = " It is recorded without claimed_method and claimed_path, so it cannot continue to follow-up review. Resubmitting it will not add them."
-	candidateClaimLateNote    = " This candidate was already recorded without claimed_method and claimed_path; the stored record was not changed."
+	candidateClaimLateNote    = " This candidate was already recorded; the stored record was not changed, so its claimed_method and claimed_path stay as first recorded."
 	candidateClaimInvalidNote = " claimed_method and claimed_path were not recorded: give both, an HTTP method and the actual path exactly as sent " +
 		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path)."
 )

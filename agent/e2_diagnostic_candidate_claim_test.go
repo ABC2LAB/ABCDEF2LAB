@@ -150,7 +150,7 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 		t.Fatalf("주장 없이 저장돼야 함: %+v", c)
 	}
 	// 주장 없이 저장한 뒤 칸을 채워 또 냄: 저장소 중복 검사가 옛 후보를 돌려주므로 바뀌지 않았다고 알린다(#1155 윤재상 봇 P2).
-	if isErr, text := f.submit("IDOR/BOLA never", claimFilled); isErr || !strings.Contains(text, "already recorded without") || !strings.Contains(text, "was not changed") {
+	if isErr, text := f.submit("IDOR/BOLA never", claimFilled); isErr || !strings.Contains(text, "already recorded") || !strings.Contains(text, "was not changed") {
 		t.Fatalf("저장 뒤 칸을 채워 다시 낸 후보: isErr=%v text=%s", isErr, text)
 	}
 	// 형식이 틀린 칸도 같다: 한 번 붙잡고, 또 틀리면 주장 없이 저장한다.
@@ -189,6 +189,25 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 	if c := f.saved(n + 4); c.CallRef != "single-call" || c.ClaimedMethod != "" {
 		t.Fatalf("요청 1건 호출의 후보: %+v", c)
 	}
+	// 이미 저장한 후보를 다시 내면 저장소는 처음 기록을 돌려준다. 응답은 실제 보관 상태를 알린다: 주장을 바꿔 냈으면(없던 것을
+	// 채웠든, 다른 값으로 바꿨든, 뺐든) 바뀌지 않았다고 알리고, 그대로 또 냈으면 아무 말도 덧붙이지 않는다(이동찬 리뷰).
+	for name, tc := range map[string]struct {
+		vulnClass, extra string
+		late             bool
+	}{
+		"그 밖 유형: 없던 주장을 채움":    {"sql_injection none", `,"claimed_method":"GET","claimed_path":"/users/v1/x"`, true},
+		"그 밖 유형: 주장을 다른 값으로":   {"sql_injection filled", `,"claimed_method":"GET","claimed_path":"/users/v1/other"`, true},
+		"그 밖 유형: 주장을 뺌":        {"sql_injection filled", ``, true},
+		"그 밖 유형: 그대로 또 냄":      {"sql_injection filled", `,"claimed_method":"POST","claimed_path":"/users/v1/login"`, false},
+		"객체 수준: 처음 주장을 다른 값으로": {"IDOR/BOLA first", `,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`, true},
+		"객체 수준: 그대로 또 냄":       {"IDOR/BOLA first", claimFilled, false},
+	} {
+		isErr, text := f.submit(tc.vulnClass, tc.extra)
+		if isErr || strings.Contains(text, "stored record was not changed") != tc.late {
+			t.Fatalf("%s: isErr=%v 안내=%v text=%s", name, isErr, !tc.late, text)
+		}
+	}
+	f.store.candidates = f.store.candidates[:n+4] // 메모리 저장소는 중복을 거르지 않는다(실제 저장소는 처음 기록을 돌려준다).
 	// Worker 끝에 붙잡아 둔 후보가 없다(전부 다시 냈다).
 	f.state.flushHeldCandidates(f.ctx)
 	if len(f.store.candidates) != n+4 {
@@ -212,10 +231,19 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 		t.Fatalf("도구 설명에 안내가 없음: %s", description)
 	}
 	// 진단 로그: 붙잡음(held_*)·다시 냄(refilled·still_*)·늦게 채움(late)을 사유 코드로 나눠 남긴다.
+	// 끝의 다시 내기 여섯 건은 맵 순서라 따로 센다: 주장을 바꾼 넷은 late(그 밖 유형 셋, 객체 수준 하나), 그대로 낸 둘은 세지 않는다.
 	want := "object_filled,object_held_missing,object_refilled,object_held_missing,object_still_missing,object_late," +
 		"object_held_invalid,object_still_invalid,other_missing,other_filled,other_invalid,object_not_needed"
-	if got := strings.Join(f.claimReasons(), ","); got != want {
-		t.Fatalf("주장 칸 진단 로그 사유:\n got %s\nwant %s", got, want)
+	got := f.claimReasons()
+	if len(got) != 16 || strings.Join(got[:12], ",") != want {
+		t.Fatalf("주장 칸 진단 로그 사유:\n got %s\nwant %s + late 넷", strings.Join(got, ","), want)
+	}
+	late := map[string]int{}
+	for _, reason := range got[12:] {
+		late[reason]++
+	}
+	if late["other_late"] != 3 || late["object_late"] != 1 {
+		t.Fatalf("다시 낸 후보의 사유: %v", late)
 	}
 }
 
