@@ -3398,14 +3398,14 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     // 그 아래 원형 게이지(사용자 11/24): 정상 대조를 뺀 4건을 위험도 · 판정으로 나눠 보이고, 끝난 점검이라 승인 대기 줄은 없다
     const rings = screen.getByRole("region", { name: "분포" });
     const ring = (k: string) => within(rings).getByRole("region", { name: k });
-    // 위험도: 확정된 것만(가운데 2) — 후보의 예상 등급은 넣지 않고 '예상'이라는 말도 없다(사용자 11/24, 위험도 계약)
+    // 위험도: 발견 전부(확정 2 + 검토 필요 2)를 위험도별로 — 아래 위험도 거르기 버튼 수와 같다(사용자 12/07). '예상'이라는 말은 없다
     expect(within(ring("위험도")).getByRole("img")).toHaveAccessibleName(
-      "확정 2건 · 심각 1 · 높음 1 · 중간 0 · 낮음 0",
+      "발견 4건 · 심각 1 · 높음 1 · 중간 1 · 낮음 0 · 위험도 미평가 1",
     );
     expect(ring("위험도")).not.toHaveTextContent("예상");
-    // 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 두고(사용자 11/24), 정보성 · 미평가는 있을 때만(여기선 확정 미평가가 없다)
+    // 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 두고(사용자 11/24), 미평가는 있을 때만(여기선 검토 필요 후보 하나가 미평가)
     const sevLegend = [...ring("위험도").querySelectorAll("li")].map((li) => li.textContent);
-    expect(sevLegend).toEqual(["심각1", "높음1", "중간0", "낮음0"]);
+    expect(sevLegend).toEqual(["심각1", "높음1", "중간1", "낮음0", "위험도 미평가1"]);
     // 판정: 확정 2 / 전체 4, 판단 불가(결과 불명 + 미실행) 0
     expect(ring("판정")).toHaveTextContent("2/4");
     expect(within(ring("판정")).getByRole("img")).toHaveAccessibleName("확정 2 · 검토 필요 2 · 판단 불가 0");
