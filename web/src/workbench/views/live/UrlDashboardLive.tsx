@@ -46,9 +46,6 @@ const WRITE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 type Sel = { kind: "job" } | { kind: "approval"; id: string } | { kind: "finding"; id: string };
 
-/** 발견 목록은 처음에 위험한 순으로 6개만, 나머지는 '모두 보기' (시안 v88). */
-export const FIND_MAX = 6;
-
 /** 위험도 칸. 서버가 심각도를 안 줬거나 모르는 값이면 none(등급 없음). */
 type SevF = SevKey | "none";
 const SEV_RANK: readonly SevF[] = ["crit", "hi", "mid", "lo", "none"];
@@ -491,7 +488,6 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   else if (e2Task && e2.data?.journal === "invalid") e2Note = "전송 기록 검증 실패";
   else if (e2Task) e2Note = "전송 기록을 읽는 중";
   const [ff, setFf] = useState<SevF | "all">("all");
-  const [findAll, setFindAll] = useState(false);
   const shown = ff === "all" ? found : found.filter((e) => sevOf(e) === ff);
   const [picked, setSel] = useState<Sel | null>(null);
   // 고르기 전에는 가장 위험한 발견(시안 처음 선택), 없으면 승인 대기 요청(보내기 전에 사람이 정해야 함), 없으면 점검 정보
@@ -513,10 +509,9 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
     setSel(next);
     openInsp();
   };
-  // 위험도 칩: 바꾸면 처음 6개부터. 보던 발견이 빠지면 남은 첫 줄을 고른다
+  // 위험도 칩: 보던 발견이 빠지면 남은 첫 줄을 고른다
   const pickSev = (k: SevF | "all") => {
     setFf(k);
-    setFindAll(false);
     const rest = k === "all" ? found : found.filter((e) => sevOf(e) === k);
     if (sel.kind === "finding" && rest[0] && !rest.some((e) => e.entry_id === sel.id))
       setSel({ kind: "finding", id: rest[0].entry_id });
@@ -537,8 +532,9 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
     findBody = <p className={s.empty}>저장된 발견이 없습니다. 결과가 없다고 안전하다는 뜻은 아닙니다.</p>;
   else
     findBody = (
-      <div className={s.list} id="dTodo">
-        {(findAll ? shown : shown.slice(0, FIND_MAX)).map((e) => {
+      // 줄은 다 그리고 이 목록 칸 안에서만 스크롤한다 — 처음 6개 + [모두 보기]는 뺐다(사용자 12/07)
+      <div className={cx(s.list, s["dfind-scroll"])} id="dTodo">
+        {shown.map((e) => {
           const on = sel.kind === "finding" && sel.id === e.entry_id;
           return (
             <button
@@ -687,17 +683,6 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
                   </span>
                 ) : null}
               </div>
-              {shown.length > FIND_MAX ? (
-                <button
-                  className={s.aside}
-                  type="button"
-                  id="dFindMore"
-                  aria-expanded={findAll}
-                  onClick={() => setFindAll((v) => !v)}
-                >
-                  {findAll ? "접기" : "모두 보기"}
-                </button>
-              ) : null}
             </div>
             {remFor ? (
               <Chips

@@ -1520,6 +1520,15 @@ a.ph:hover {
   border-radius: 6px;
   overflow: hidden;
 }
+/* 점검별 대시보드 발견 · 검토 대상: 줄을 다 그리고 이 칸 안에서만 스크롤한다(사용자 12/07 — [모두 보기] 대신).
+   줄 높이가 제목 길이에 따라 66 ~ 111px 이라 줄 수 대신 높이로 묶는다. 화면이 낮으면 화면 높이에 맞춘다 */
+.list.dfind-scroll {
+  max-height: clamp(320px, 60vh, 560px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .row {
   display: flex;
   flex-wrap: wrap;
