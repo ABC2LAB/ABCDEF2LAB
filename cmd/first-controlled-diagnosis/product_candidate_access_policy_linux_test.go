@@ -46,6 +46,25 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor")}); v.Status != accessStatusObservation || scope != nil {
 		t.Fatalf("scope invented without original observation: %+v", v)
 	}
+	// 후보 도구의 종류 칸이 있으면 그 값이 종류다(결정안 access-review-followup-decision §2): 유형에 두 표기가 함께 있어도 모호가
+	// 아니고, 유형 이름이 한국어여도 접근통제 후보이며, 유형이 idor여도 칸이 그 밖이면 접근통제 후보가 아니다.
+	withKind := func(class, kind string) server.CandidateAccessObservation {
+		c := candidate(1, class)
+		c.AccessKind = kind
+		return server.CandidateAccessObservation{Candidate: c, Original: original}
+	}
+	if v, _ := b.candidateAccessView(job, withKind("idor bfla", "")); v.Status != accessStatusAmbiguous {
+		t.Fatalf("칸 없는 두 표기 후보가 모호가 아님: %+v", v)
+	}
+	if v, scope := b.candidateAccessView(job, withKind("idor bfla", "object_level")); v.Kind != accessPolicyObject || v.Status != accessStatusNeeded || scope == nil {
+		t.Fatalf("칸이 객체 수준인 두 표기 후보: %+v", v)
+	}
+	if v, _ := b.candidateAccessView(job, withKind("다른 사용자 주문 열람", "function_level")); v.Kind != accessPolicyFunction || v.Status == accessStatusNotAccessControl {
+		t.Fatalf("칸이 기능 수준인 한국어 유형 후보: %+v", v)
+	}
+	if v, scope := b.candidateAccessView(job, withKind("idor", "none")); v.Status != accessStatusNotAccessControl || scope != nil {
+		t.Fatalf("칸이 그 밖인 후보에 정책을 물음: %+v", v)
+	}
 	v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original})
 	if v.Status != accessStatusNeeded || v.Kind != accessPolicyObject || scope == nil || *scope != (accessPolicyScope{Kind: accessPolicyObject, Method: "GET", PathTemplate: "/api/Orders/{id}"}) {
 		t.Fatalf("policy needed: %+v %+v", v, scope)

@@ -229,7 +229,7 @@ func rejectCandidateAccessPolicyPost(w http.ResponseWriter, digest, dataPath str
 func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read server.CandidateAccessObservation) (candidateAccessPolicyBody, *accessPolicyScope) {
 	c := read.Candidate
 	out := candidateAccessPolicyBody{Format: candidateAccessPolicyFormat, CandidateID: c.ID, EvidenceDigest: c.EvidenceDigest, Missing: []string{}}
-	out.Kind = accessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name)
+	out.Kind = server.CandidateAccessPolicyKind(c)
 	if out.Kind == "" {
 		out.Status = accessStatusNotAccessControl
 		return out, nil

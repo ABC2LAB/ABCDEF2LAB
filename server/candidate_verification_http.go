@@ -338,7 +338,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 409, "selected_verification_method_required")
 			return
 		}
-		kind := AccessPolicyKindOf(candidate.VulnClass, candidate.VerificationClaim, candidate.Name)
+		kind := CandidateAccessPolicyKind(candidate)
 		if kind == AccessPolicyAmbiguous {
 			// 객체·기능 수준 표기가 함께 있어 판정기를 고를 수 없다. E③·LLM 어느 쪽으로도 보내지 않는다(확인되지 않음).
 			candidateVerificationError(w, 409, "access_kind_ambiguous")

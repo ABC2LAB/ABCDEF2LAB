@@ -236,6 +236,12 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다(E② 짝 기록으로 프로그램이 고름). 못 고르면
 			// 그 호출은 지금처럼 저장하지 않는다(사용자 결정 2026-12-07).
 			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel)
+			// 종류 칸과 값 주인 기록이 어긋난 후보를 센다(결정안 access-review-followup-decision §2). 종류는 칸 값 그대로이고
+			// 저장·판정에는 쓰지 않는다. 기록을 남기지 못해도 회차 마감을 막지 않는다.
+			for _, c := range candidateverify.AccessKindValueOwnerMismatches(candidates, trusted[0]) {
+				_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "candidate_access_kind_checked", TaskID: task, RunRef: state.RunRef,
+					Stage: "result_storage", Status: "completed", ReasonCode: "candidate_access_kind_value_owner_mismatch", IntentID: c.IntentID, CallRef: c.CallRef})
+			}
 			durableObservations, err = candidateverify.ProjectTrustedSelectedPicked(task, state.RunRef, trusted[0], picks)
 		} else {
 			durableObservations, err = candidateverify.ProjectTrustedV2(task, state.RunRef, trusted[0])
