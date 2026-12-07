@@ -664,8 +664,8 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   if (ambiguous)
     requestHint =
       "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
-  else if (kindFailed)
-    requestHint = "후보 종류를 확인하지 못했어요. [후보 종류 다시 읽기]로 다시 읽은 뒤 선택해 주세요.";
+  // 후보 종류를 못 읽었으면 안내 문장 없이 [후보 종류 다시 읽기] 버튼만 둔다(사용자 12/07 — 문장 빼기). 요청 버튼은 그대로 꺼 둔다
+  else if (kindFailed) requestHint = "";
   if (accessReview === true) {
     titleText = "선택 검증 · 프로그램 확정";
     requestHint = functionReview
@@ -731,7 +731,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
           >
             {requestLabel(accessReview === true, !!latest)}
           </button>
-          <span className={s.help}>{requestHint}</span>
+          {requestHint ? <span className={s.help}>{requestHint}</span> : null}
           {kindFailed ? (
             <button className={cx(s.btn, s.sm)} type="button" onClick={() => setKindTry((n) => n + 1)}>
               후보 종류 다시 읽기
