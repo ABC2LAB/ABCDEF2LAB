@@ -8,11 +8,12 @@
 // 없앰). [승인 범위 확인]은 화면 바닥 줄(formbar) 오른쪽 끝에 둔다. 범위 확인 뒤 단계(승인 대기 · 승인 범위 다시 확인 · 동의 ·
 // 점검 시작)는 오른쪽 요약 패널에만 둔다(패널을 접으면 패널을 펴서 본다).
 // 로그인 '아이디 · 비밀번호'는 시험 계정 화면과 같은 3칸 상자(QuickTestAccount — A · B 일반 회원, C 관리자 선택)로 실제 저장한다
-// (사용자 12/07 — 시안 두 줄 'A 관리자 / B 일반'은 저장되지 않고 역할도 시험 계정 화면과 반대였다). 쿠키 붙여넣기는 아직 연결 전이다.
-// 시안의 최근 점검한 주소 · 점검 목표 · 점검 범위 · 워커 수 · LLM 서버 주소는 서버 진단
-// 입력(URLDiagnosisInput)과 catalog 에 칸이 없다. 시안 모양 그대로 그리되 꺼 두고 '연결 전' 딱지를 붙인다 — 받아도 보낼 곳이
-// 없는 값을 치게 하지 않고, 시작 조건에도 넣지 않는다. 고른 상태는 지금 실제 동작(로그인 없이)만 표시하고, 서버가 정하는
-// 값(점검 범위 · 워커 수 · 등록 날짜 · LLM 연결 상태 · 최근 주소)은 지어내지 않는다.
+// (사용자 12/07 — 시안 두 줄 'A 관리자 / B 일반'은 저장되지 않고 역할도 시험 계정 화면과 반대였다).
+// 실배포 화면 기준 정리(사용자 12/07, 흐름은 탐색 → 진단 → 재현 · 검증 고정): 서버로 가지 않던 시안 칸을 뺐다 — 로그인 여부 ·
+// 로그인 방법(쿠키 붙여넣기)은 대상 시험 계정 유무를 따른 실제 상태 줄로, 점검 목표 · '기타'와 요약의 점검 목표 줄은 없앴고,
+// LLM 서버 주소 칸은 '설치 때 정한 서버로만 보냄' 안내 한 줄로 바꿨다. 진단 모드 · 제외 경로(점검 설정)는 탐색 흐름이 있는
+// 설치에서만 그린다(새 설치는 탐색 흐름 필수, 옛 설치는 받지 않음). 서버가 정하는 값(점검 범위 · 워커 수 · LLM 연결 상태 ·
+// 최근 주소)은 지어내지 않는다.
 
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -127,31 +128,25 @@ function Unwired({ why }: { why: string }) {
   );
 }
 const NO_INPUT = "서버 진단 입력에 칸이 없습니다";
-/** 진단 모드를 받지 않는 프로필(탐색 흐름 없음)에서 고른 진단 모드는 보내지 않는다. */
-const NO_MODE = "이 모델 프로필은 진단 모드를 받지 않아 고른 값을 보내지 않습니다";
-
-/** 쿠키 붙여넣기 칸(연결 전)의 계정 줄 — 시험 계정 상자와 같은 자리 · 역할(A · B 일반 회원, C 관리자 선택) */
-const COOKIE_ACCOUNTS = [
-  ["A", "일반 회원"],
-  ["B", "일반 회원"],
-  ["C", "관리자 · 선택"],
-] as const;
-/** 점검 목표 '기타'에 적는 글 길이 상한(화면 칸만) */
-const GOAL_OTHER_MAX = 80;
+/** 로컬 모델 서버는 설치가 정한다(사용자 12/07 실배포 기준 — 화면은 주소를 받지도 보이지도 않는다) */
+export const LOCAL_MODEL_NOTE = "설치 때 정한 로컬 모델 서버로만 보냄 · 바꾸려면 다시 설치";
+/** 로그인 칸의 실제 상태 줄(사용자 12/07 — 고르는 버튼 대신 서버가 실제로 하는 일) */
+export const LOGIN_WITH_ACCOUNTS = "시험 계정으로 로그인해서 점검";
+export const LOGIN_WITHOUT_ACCOUNTS = "로그인 없이 점검 (IDOR · 관리자 기능 빠짐)";
+export const LOGIN_UNKNOWN = "시험 계정 유무를 확인하지 못했습니다";
+/** 로그인 상태 줄: 시험 계정으로 로그인 → 읽지 못함 → 읽었고 없음 → 아직 묻지 않음(줄 없음) */
+function loginLineOf(withAccounts: boolean, read: boolean, failed: boolean): string | null {
+  if (withAccounts) return LOGIN_WITH_ACCOUNTS;
+  if (failed) return LOGIN_UNKNOWN;
+  if (read) return LOGIN_WITHOUT_ACCOUNTS;
+  return null;
+}
 /** 제어 문자(줄바꿈 · 탭 등)를 뺀다 — 한 줄 칸에 남지 않게(점검 이름 칸과 같은 규칙) */
 function withoutControlChars(v: string): string {
   return Array.from(v)
     .filter((ch) => ch.charCodeAt(0) >= 32 && (ch.charCodeAt(0) < 127 || ch.charCodeAt(0) > 159))
     .join("");
 }
-/** 시안 점검 목표. login: 계정이 있어야 하는 목표('로그인 없이 점검'이면 고를 수 없음, 시안 .goal[data-login]) */
-const GOALS = [
-  ["남의 정보 보기 (IDOR)", true],
-  ["관리자 기능 접근", true],
-  ["로그인 없이 접근", false],
-  ["민감정보 노출", false],
-] as const;
-
 /** 제외 경로 칸의 흐린 예시. 경로 단위라 query(?) 없이 — 서버 · 웹 입력 검사가 '?' 를 받지 않는다. */
 export const EXCLUDE_EXAMPLE = "/logout\n/delete";
 /**
@@ -249,9 +244,6 @@ export function UrlNewScanLive() {
   const [workflowMode, setWorkflowMode] = useState<WorkflowMode>("user_approval_v1");
   const [excluded, setExcluded] = useState("");
   const [credentialReady, setCredentialReady] = useState(false);
-  // 연결 전 칸의 화면 상태(시안 nAuth · nHow). 서버 입력에 칸이 없어 보내지 않는다. 지금 점검은 로그인 없이 진행된다.
-  const [auth, setAuth] = useState<"in" | "pub">("pub");
-  const [how, setHow] = useState<"form" | "sess">("form");
   const [accountRevision, setAccountRevision] = useState(0);
   // 새 점검 화면 진입 세대(아래 route 효과가 올린다) — 진입마다 정책 선언을 다시 읽는 트리거
   const [entryGen, setEntryGen] = useState(0);
@@ -261,9 +253,6 @@ export function UrlNewScanLive() {
   const [urlAuth, setUrlAuth] = useState<TargetStatus>("invalid");
   const [urlAuthOpen, setUrlAuthOpen] = useState(0);
   const [urlAuthExpanded, setUrlAuthExpanded] = useState(false);
-  // 점검 목표 '기타'와 직접 적은 글(연결 전 — 서버 진단 입력에 칸이 없어 보내지 않는다)
-  const [goalOther, setGoalOther] = useState(false);
-  const [goalOtherText, setGoalOtherText] = useState("");
   const [confirmationPlan, setConfirmationPlan] = useState<ConfirmationPlan | null>(null);
   // 지금 대상 판에 유효한 선언이 있는지. 서버 리셋 게이트는 이때만 시작을 거절한다(e3RunStartRefusal)
   const [declarationActive, setDeclarationActive] = useState(false);
@@ -429,11 +418,16 @@ export function UrlNewScanLive() {
   const notStarted = !job || job.state === "ready" || job.state === "awaiting_approval";
   const loginMissing = notStarted && hasTestAccounts && accountPresence.loginMissing;
   const anonChosen = anonChoice.key === consentKey && anonChoice.on;
-  const testAccountLogin = !loginMissing && (hasTestAccounts || shown?.external_test_accounts === true);
-  // 로그인 칸 '연결 전' 설명: 시험 계정으로 로그인하면 '로그인 없이' 라고 단정하지 않는다.
-  const loginUnwiredWhy = testAccountLogin
-    ? `${NO_INPUT} · 시험 계정으로 로그인해 점검합니다`
-    : `${NO_INPUT} · 지금 점검은 로그인 없이 진행됩니다`;
+  // 시작 뒤에도 예전 login_method_missing 응답은 익명 실행으로 남는다. 결속된 예전 외부 회차의 저장된 동의는 우선한다.
+  const testAccountLogin = shown?.external_test_accounts === true || (hasTestAccounts && !accountPresence.loginMissing);
+  // 로그인 칸 상태 줄 · 요약 로그인 줄(사용자 12/07 Q1): 대상의 시험 계정 유무를 읽은 그대로. 아직 묻지 않았으면(주소 전 · 읽는 중)
+  // 줄을 두지 않고, 읽지 못했으면 '로그인 없이'라고 단정하지 않는다(규칙 5)
+  const presenceRead = accountPresence.key === consentKey;
+  const presenceFailed = presenceRead && accountPresence.failed;
+  const loginLine = loginLineOf(testAccountLogin, presenceRead, presenceFailed);
+  let loginSummary = "—";
+  if (testAccountLogin) loginSummary = "시험 계정 로그인";
+  else if (presenceRead && !presenceFailed) loginSummary = "로그인 없이";
   // biome-ignore lint/correctness/useExhaustiveDependencies: accountsGen 은 로그인 칸에서 계정을 저장한 뒤 다시 읽는 트리거
   useEffect(() => {
     // 로컬·외부 모두, 새 초안·결속 회차 모두 대상의 시험 계정 유무를 조회한다 (결속 회차는 정규화된 저장 주소로 다시 확인된다).
@@ -674,20 +668,11 @@ export function UrlNewScanLive() {
     </>
   );
 
-  // 모델 칸 옆: 로컬은 LLM 서버 주소(연결 전), 외부 API 는 API 키 (범위 확인 뒤에는 입력이 잠겨 그리지 않는다)
+  // 모델 칸 아래: 로컬은 설치가 정한 서버로만 보낸다는 안내 한 줄(사용자 12/07 Q4 — 주소 칸은 뺐다), 외부 API 는 API 키
+  // (범위 확인 뒤에는 입력이 잠겨 그리지 않는다)
   let modelSide: ReactNode = null;
   if (!extView) {
-    modelSide = (
-      <div className={s.field}>
-        <div className={s["fsec-ht"]}>
-          <label className={s.lbl} htmlFor="nSrv">
-            LLM 서버 주소
-          </label>
-          <Unwired why="모델 서버 주소는 설치 프로필이 정하고, 화면에서 보거나 바꾸는 서버 입력이 없습니다" />
-        </div>
-        <input id="nSrv" className={cx(s.inp, s.mono)} placeholder="설치 프로필이 정함" autoComplete="off" />
-      </div>
-    );
+    modelSide = <p className={s.help}>{LOCAL_MODEL_NOTE}</p>;
   } else if (!shown) {
     // 외부 전송 동의는 오른쪽 요약 '약관 동의'(transferConsentBox)
     modelSide = (
@@ -853,7 +838,11 @@ export function UrlNewScanLive() {
 
           <div className={s.fgrps}>
             {/* biome-ignore lint/a11y/useSemanticElements: 시안 마크업 그대로 (fieldset 테두리 · 여백 없이 묶음만) */}
-            <div className={cx(s.fgrp, s.fgrid)} role="group" aria-label="대상 · 분석 모델 · 로그인 · 점검 설정">
+            <div
+              className={cx(s.fgrp, s.fgrid)}
+              role="group"
+              aria-label={profile?.workflow ? "대상 · 분석 모델 · 로그인 · 점검 설정" : "대상 · 분석 모델 · 로그인"}
+            >
               {/* 두 세로 단(사용자 11/24 한눈에): 왼쪽 대상 → 분석 모델, 오른쪽 로그인 → 점검 설정. 좁으면 한 줄로 이어진다 */}
               <div className={s.fcol}>
                 <div className={s.fsec}>
@@ -966,7 +955,7 @@ export function UrlNewScanLive() {
                         </label>
                       ))}
                     </div>
-                    {/* 시안 #nLocal: 모델 · LLM 서버 주소. 서버 주소는 설치 프로필이 정하고 화면으로 받지 않아 꺼 둔다.
+                    {/* 시안 #nLocal: 모델 · LLM 서버 주소. 서버 주소는 설치가 정해 칸 대신 안내 한 줄(사용자 12/07).
                       연결 상태(#nLocalState)는 서버가 알려 주지 않아 그리지 않는다.
                       시안 #nApi(외부 API): 제공자 · API 키 · 외부 전송 경고. 제공자는 설치된 외부 프로필 중에서 고른다.
                       반반 두 칸이면 다른 칸과 폭이 달라 위아래로 쌓는다(사용자 11/24 '네모 크기 통일') */}
@@ -999,189 +988,63 @@ export function UrlNewScanLive() {
                 </div>
               </div>
               <div className={s.fcol}>
-                {/* 로그인 칸으로 되돌림(사용자 11/24 저녁: 계정 분류 · 정책 선언 칸을 빼고 전에 있던 로그인 창 · IDOR · 쿠키 칸으로).
-                  로그인 (시안 #nAuth): 서버 진단 입력에 계정 칸이 아직 없다. 화면은 시안처럼 고르고 고칠 수 있게 두되,
-                  여기 넣은 값은 이 화면 상태에만 있고 서버·저장소로 보내지 않는다(연결 전) */}
+                {/* 로그인 (시안 #nAuth): 고르는 버튼 · 로그인 방법(쿠키 붙여넣기)은 뺐다(사용자 12/07 실배포 기준 — 서버는 대상에
+                  시험 계정이 있으면 로그인해서 점검하고, 쿠키 · 세션은 받지 않는다). 지금 상태 줄과 시험 계정 상자(아이디 · 비밀번호
+                  3줄, 실제 저장)만 둔다 */}
                 <div className={s.fsec}>
                   <div className={cx(s["fsec-h"], s["fsec-ht"])}>
                     <h2>로그인</h2>
-                    {/* 아이디 · 비밀번호 상자는 실제로 저장한다. '로그인 없이' 고르기 · 쿠키 붙여넣기만 서버 입력에 칸이 없다 */}
-                    {auth === "in" && how === "form" ? null : <Unwired why={loginUnwiredWhy} />}
                     {/* #914: 대상 시험 계정의 로그인 방식이 없으면 알리고 '이번에는 익명으로 점검'을 고르게 한다 */}
                     {approvedTargetId ? loginMissingBox : null}
                   </div>
                   <div className={s["fsec-b"]}>
-                    <div className={s.seg} role="radiogroup" aria-label="로그인 여부">
-                      <label>
-                        <input
-                          type="radio"
-                          name="nAuth"
-                          value="in"
-                          checked={auth === "in"}
-                          onChange={() => setAuth("in")}
-                        />
-                        <span>로그인해서 점검</span>
-                      </label>
-                      <label>
-                        <input
-                          type="radio"
-                          name="nAuth"
-                          value="pub"
-                          checked={auth === "pub"}
-                          onChange={() => setAuth("pub")}
-                        />
-                        <span>로그인 없이 점검</span>
-                      </label>
-                    </div>
-                    <dl className={s.pubnote} hidden={auth !== "pub"}>
-                      <dt>점검</dt>
-                      <dd>
-                        {GOALS.filter(([, login]) => !login).map(([t]) => (
-                          <span className={s.pg} key={t}>
-                            {t}
-                          </span>
-                        ))}
-                      </dd>
-                      <dt>빠짐</dt>
-                      <dd>
-                        {GOALS.filter(([, login]) => login).map(([t]) => (
-                          <span className={cx(s.pg, s.off)} key={t}>
-                            {t}
-                          </span>
-                        ))}
-                        <small>계정이 있어야 함</small>
-                      </dd>
-                    </dl>
-                    <div className={s["fsec-b"]} hidden={auth !== "in"}>
-                      <div className={s.seg} role="radiogroup" aria-label="로그인 방법">
-                        <label>
-                          <input
-                            type="radio"
-                            name="nHow"
-                            value="form"
-                            checked={how === "form"}
-                            onChange={() => setHow("form")}
-                          />
-                          <span>아이디 · 비밀번호</span>
-                        </label>
-                        <label>
-                          <input
-                            type="radio"
-                            name="nHow"
-                            value="sess"
-                            checked={how === "sess"}
-                            onChange={() => setHow("sess")}
-                          />
-                          <span>쿠키 붙여넣기</span>
-                        </label>
-                      </div>
-                      {/* 아이디 · 비밀번호: 시험 계정 화면과 같은 상자로 실제 저장(칸이 곧 역할 — A · B 일반 회원, C 관리자).
-                        저장하면 대상의 시험 계정 유무를 다시 읽어 '시험 계정으로 로그인'이 바로 반영된다 */}
-                      {how === "form" ? (
-                        <QuickTestAccount
-                          target={accountTarget}
-                          owner={confirmationPlan?.ownerAccount}
-                          cross={confirmationPlan?.crossAccount}
-                          revision={entryGen}
-                          onAdded={() => setAccountsGen((n) => n + 1)}
-                          compact
-                        />
-                      ) : (
-                        COOKIE_ACCOUNTS.map(([id, role]) => (
-                          <div className={s.field} key={id}>
-                            <label className={s.lbl} htmlFor={`nS${id}`}>{`계정 ${id} 쿠키 · ${role}`}</label>
-                            <textarea
-                              className={s.inp}
-                              id={`nS${id}`}
-                              placeholder="Cookie: session=…"
-                              autoComplete="off"
-                            />
-                          </div>
-                        ))
-                      )}
-                    </div>
+                    {loginLine ? (
+                      <p className={s.help} role="status" aria-label="로그인 상태">
+                        {loginLine}
+                      </p>
+                    ) : null}
+                    {/* 아이디 · 비밀번호: 시험 계정 화면과 같은 상자로 실제 저장(칸이 곧 역할 — A · B 일반 회원, C 관리자).
+                      저장하면 대상의 시험 계정 유무를 다시 읽어 상태 줄과 요약 '시험 계정 로그인'이 바로 바뀐다 */}
+                    <QuickTestAccount
+                      target={accountTarget}
+                      owner={confirmationPlan?.ownerAccount}
+                      cross={confirmationPlan?.crossAccount}
+                      revision={entryGen}
+                      onAdded={() => setAccountsGen((n) => n + 1)}
+                      compact
+                    />
                   </div>
                 </div>
-                {/* 점검 설정: 진단 모드 · 점검 목표 · 제외 경로(사용자 11/24, 원래 2쪽). 진단 모드 · 제외 경로는 탐색 흐름이
-                  있는 프로필만 받는다. 시작 확인 두 칸은 오른쪽 요약 '약관 동의', 쓰기 메서드 요청 · 점검 범위 · 워커 수는 2쪽과
-                  함께 뺐다 */}
-                <div className={s.fsec}>
-                  <div className={s["fsec-h"]}>
-                    <h2>점검 설정</h2>
-                  </div>
-                  <div className={s["fsec-b"]}>
-                    {/* 진단 모드: 늘 보이고 고를 수 있다. 탐색 흐름이 없는 프로필은 이 값을 받지 않아 '연결 전'(보내지 않음) */}
-                    <div className={s.field}>
-                      <div className={s["fsec-ht"]}>
+                {/* 점검 설정: 진단 모드 · 제외 경로(사용자 11/24, 원래 2쪽). 탐색 흐름이 있는 설치만 받으므로 그때만 그린다(사용자
+                  12/07 — 새 설치는 탐색 흐름 필수). 점검 목표 칸은 서버로 가지 않아 뺐다(사용자 12/07). 시작 확인 두 칸은 오른쪽
+                  요약 '약관 동의' */}
+                {profile?.workflow ? (
+                  <div className={s.fsec}>
+                    <div className={s["fsec-h"]}>
+                      <h2>점검 설정</h2>
+                    </div>
+                    <div className={s["fsec-b"]}>
+                      <div className={s.field}>
                         <span className={s.lbl} id="nModeL">
                           진단 모드
                         </span>
-                        {profile?.workflow ? null : <Unwired why={NO_MODE} />}
+                        <div className={s.opts} role="radiogroup" aria-labelledby="nModeL">
+                          {MODES.map(([id, label, help]) => (
+                            <label className={s.opt} key={id}>
+                              <input
+                                type="radio"
+                                name="nMode"
+                                value={id}
+                                checked={mv === id}
+                                disabled={g.inputLocked}
+                                onChange={() => setWorkflowMode(id)}
+                              />
+                              <b>{label}</b>
+                              <small>{help}</small>
+                            </label>
+                          ))}
+                        </div>
                       </div>
-                      <div className={s.opts} role="radiogroup" aria-labelledby="nModeL">
-                        {MODES.map(([id, label, help]) => (
-                          <label className={s.opt} key={id}>
-                            <input
-                              type="radio"
-                              name="nMode"
-                              value={id}
-                              checked={mv === id}
-                              disabled={g.inputLocked}
-                              onChange={() => setWorkflowMode(id)}
-                            />
-                            <b>{label}</b>
-                            <small>{help}</small>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                    {/* 점검 목표 (시안 #nGoalL): 서버 진단 입력에 칸이 없어 꺼 둔다. 계정이 있어야 하는 목표는 지금 상태(로그인
-                      없이)에서 고를 수 없는 모양(.off). 무엇을 점검할지 고른 것처럼 보이지 않게 체크는 하지 않는다 */}
-                    <div className={s.field}>
-                      <div className={s["fsec-ht"]}>
-                        <span className={s.lbl} id="nGoalL">
-                          점검 목표
-                        </span>
-                        <Unwired why={NO_INPUT} />
-                      </div>
-                      {/* biome-ignore lint/a11y/useSemanticElements: 시안 마크업 그대로 */}
-                      <div className={s.goals} role="group" aria-labelledby="nGoalL">
-                        {GOALS.map(([t, login]) => (
-                          // 계정이 있어야 하는 목표는 이번 회차가 시험 계정으로 로그인하지 않으면 흐리게 막는다(11/24: 시안의 로그인 고르기 칸을 빼서 실제 결속을 따른다)
-                          <label className={cx(s.goal, login && auth !== "in" && s.off)} key={t}>
-                            <input type="checkbox" disabled={login && auth !== "in"} />
-                            <span>{t}</span>
-                          </label>
-                        ))}
-                        {/* 기타(사용자 11/24): 고르면 옆에 직접 적는 칸. 다른 목표처럼 화면 상태에만 있고 서버로 보내지 않는다 */}
-                        <label className={s.goal}>
-                          <input
-                            type="checkbox"
-                            checked={goalOther}
-                            onChange={(e) => {
-                              setGoalOther(e.target.checked);
-                              if (e.target.checked)
-                                requestAnimationFrame(() => document.getElementById("nGoalOther")?.focus());
-                            }}
-                          />
-                          <span>기타</span>
-                        </label>
-                        {goalOther ? (
-                          <input
-                            id="nGoalOther"
-                            className={cx(s.inp, s["goal-other"])}
-                            type="text"
-                            aria-label="기타 점검 목표"
-                            value={goalOtherText}
-                            maxLength={GOAL_OTHER_MAX}
-                            autoComplete="off"
-                            placeholder="예: 쿠폰 중복 사용"
-                            onChange={(e) => setGoalOtherText(withoutControlChars(e.target.value))}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                    {profile?.workflow ? (
                       <div className={s.field}>
                         <label className={s.lbl} htmlFor="nExcl">
                           제외 경로 · 선택
@@ -1199,11 +1062,9 @@ export function UrlNewScanLive() {
                           placeholder={excludedOneLine(EXCLUDE_EXAMPLE)}
                         />
                       </div>
-                    ) : null}
-                    {/* GET 으로 상태가 바뀌는 주소 · 제외 경로 안내 상자는 뺐다(사용자 11/24, 팀 공유). 시작 확인 두 칸은 오른쪽 요약
-                      '약관 동의' */}
+                    </div>
                   </div>
-                </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -1222,20 +1083,17 @@ export function UrlNewScanLive() {
           </div>
           <div className={s.isec} style={{ borderTop: 0, marginTop: 10, paddingTop: 0 }}>
             <dl className={s.sumkv}>
-              {/* 시안의 로그인 · 점검 범위 · 점검 목표 줄은 서버 진단 입력에 칸이 없어 값 대신 '—' 와 연결 전 딱지 */}
+              {/* 로그인 줄은 대상 시험 계정 유무를 읽은 그대로(모르면 '—'). 시안의 점검 범위 줄은 서버 진단 입력에 칸이 없어 값 대신
+                '—' 와 연결 전 딱지. 점검 목표 줄은 뺐다(사용자 12/07) */}
               <dt>사이트</dt>
               <dd className={s.mono} title={site || undefined}>
                 {site ? urlHost(site) : "—"}
               </dd>
               <dt>로그인</dt>
-              <dd>{testAccountLogin ? "시험 계정 로그인" : "—"}</dd>
+              <dd>{loginSummary}</dd>
               <dt>분석 모델</dt>
               <dd>{profile ? `${profile.model_label} (${external ? "외부 API" : "로컬"})` : "—"}</dd>
               <dt>점검 범위</dt>
-              <dd>
-                — <Unwired why={NO_INPUT} />
-              </dd>
-              <dt>점검 목표</dt>
               <dd>
                 — <Unwired why={NO_INPUT} />
               </dd>
