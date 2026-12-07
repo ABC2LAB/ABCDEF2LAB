@@ -535,7 +535,9 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     vi.mocked(getCandidateAccessPolicy).mockRejectedValueOnce(new ApiError(503, "unavailable"));
     serve(page());
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByText(/^후보 종류를 확인하지 못했어요/)).toBeInTheDocument();
+    // 안내 문장은 두지 않고(사용자 12/07) [후보 종류 다시 읽기]만 — 요청 버튼은 꺼 둔다
+    expect(await screen.findByRole("button", { name: "후보 종류 다시 읽기" })).toBeInTheDocument();
+    expect(screen.queryByText(/후보 종류를 확인하지 못했어요/)).toBeNull();
     expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
     expect(calls().some((c) => c[1] === "POST")).toBe(false);
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
