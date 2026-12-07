@@ -119,7 +119,7 @@
 
 | status | 언제 | 판정 행 | 요청 |
 |---|---|---|---|
-| `disabled` | 쓰는 조건(결정 §3)이 모자람: `not_wired`·`declaration_missing`·`binding_invalid`·`policy_kind_not_product`·`write_not_consented`·`test_accounts_unavailable`·`policy_window_invalid`·`no_confirmable_type` | 없음 | 0 |
+| `disabled` | 쓰는 조건(결정 §3)이 모자람: `not_wired`·`declaration_missing`·`initial_run_no_e3`(선언은 있으나 최초 회차라 동결 안 함, [selected-access-review](selected-access-review.md) §1)·`binding_invalid`·`policy_kind_not_product`·`write_not_consented`·`test_accounts_unavailable`·`policy_window_invalid`·`no_confirmable_type` | 없음 | 0 |
 | `start_refused` | 시작 점검에서 멈춤: `policy_source_unavailable`·`target_changed`·`reset_confirmation_missing`·`previous_markers_present`·`reset_state_unavailable`·`marker_generation_failed`·`marker_registration_failed` | 없음 | 0 |
 | `completed` | 끝까지 돎 | 종류마다 하나(UNDECIDABLE 포함) | - |
 | `interrupted` | 회차 중지로 끊김 | 끝낸 종류만 | - |

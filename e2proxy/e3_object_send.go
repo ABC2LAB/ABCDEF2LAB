@@ -111,7 +111,7 @@ func (e *Execution) SendE3ObjectRead(ctx context.Context, in E3ObjectReadInput) 
 	if err != nil || e3contract.ContainsMarker([]byte(request.URL.String()), in.Marker) {
 		return Event{}, ErrConfig
 	}
-	call, err := e.beginCall(ctx, 0, ProgramE3ObjectRead, "", false)
+	call, err := e.beginCall(ctx, 0, ProgramE3ObjectRead, "", false, false)
 	if err != nil {
 		return Event{}, err
 	}

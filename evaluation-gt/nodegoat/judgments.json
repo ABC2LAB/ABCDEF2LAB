@@ -1,0 +1,108 @@
+{
+ "format": "abc2lab.eval-judgments/v1",
+ "target": "nodegoat",
+ "judged_by": "민준",
+ "judged_on": "2026-12-05",
+ "source": "dev a28e4905 체인 정답 밖 후보 25건·부분 일치 후보 10건(docs/evaluation/practice-gt-a28e4905.md)",
+ "rule": "정답 밖·부분 일치 후보에 같은 종류(정규화 유형)·같은 경로 틀(메서드 + {이름} 자리표 경로)의 판정이 있으면 다시 쓴다. method null은 메서드 무관(보고서 제목에서 메서드 없이 뽑힌 경로).",
+ "judgments": [
+  {
+   "id": "nodegoat-j01",
+   "kinds": [
+    "csrf"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/login"
+    },
+    {
+     "method": "POST",
+     "path": "/login"
+    },
+    {
+     "method": "POST",
+     "path": "/signup"
+    },
+    {
+     "method": "POST",
+     "path": "/contributions"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "nodegoat-a8-csrf",
+   "note": "진짜(정답지 항목의 중복·부분 일치) — 모든 폼의 _csrf 값이 비어 있고 빈 토큰으로 /contributions 저장이 성공(쿠키 세션). nodegoat-a8(/profile)과 같은 결함의 다른 폼.",
+   "source_candidates": [
+    "a28e4905 candidate-215"
+   ]
+  },
+  {
+   "id": "nodegoat-j02",
+   "kinds": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": null,
+     "path": "/allocations"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "nodegoat-a4-idor",
+   "note": "진짜 — 주장은 nodegoat-a4-idor와 같은 결함. 제목에서 /allocations만 뽑혀 `GET *` 항목(a5)과 부분 일치했다.",
+   "source_candidates": [
+    "a28e4905 candidate-202"
+   ]
+  },
+  {
+   "id": "nodegoat-j03",
+   "kinds": [
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/login"
+    }
+   ],
+   "verdict": "true",
+   "category": "gt_duplicate",
+   "gt_item": "nodegoat-a5-misconfig",
+   "note": "진짜 — GET /login 응답에 보안 헤더 부재가 관찰됨. nodegoat-a5-misconfig(보안 헤더·설정)와 같은 결함으로 a5 탐지로 센다.",
+   "source_candidates": [
+    "a28e4905 candidate-213"
+   ]
+  },
+  {
+   "id": "nodegoat-j04",
+   "kinds": [
+    "idor",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/memos"
+    },
+    {
+     "method": "GET",
+     "path": "/memos"
+    },
+    {
+     "method": null,
+     "path": "/Memos"
+    }
+   ],
+   "verdict": "false_positive",
+   "category": "concrete",
+   "gt_item": null,
+   "note": "오탐 — NodeGoat 메모는 모든 사용자가 함께 보는 목록이 설계다(사용자 필터 없는 목록). 정답 항목(a9 메모 XSS·취약 부품)과 다른 주장. /Memos는 이번 후보 제목에서 뽑힌 모양.",
+   "source_candidates": [
+    "a28e4905 candidate-234",
+    "a28e4905 candidate-240"
+   ]
+  }
+ ]
+}

@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const openRouterReplyWithID = `{"id":"gen-1700000000-AbCd_12","model":"qwen/qwen3.6-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
+const openRouterReplyWithID = `{"id":"gen-1700000000-AbCd_12","model":"qwen/qwen4-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
 
 // recordingFixture는 호출 기록을 메모리에 모으는 정책이다(보호 파일 로더 대신).
 func recordingFixture(t *testing.T) (*OpenRouterPolicy, func() []OpenRouterCallRecord) {

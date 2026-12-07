@@ -39,10 +39,18 @@ export const MAX_TARGET_REQUESTS = 1000;
 // 끝점 목록 개수는 탐색 인벤토리와 같은 256이고, 서버는 실제로 공개 투영 바이트(48KiB)에서 먼저 자른다(끝점 바이트 절단).
 export const MAX_WORKFLOW_PAGES = 256;
 export const MAX_WORKFLOW_ENDPOINTS = 256;
+// 서버 llmpolicy.OpenRouterRecordModels와 같은 목록이다(새 설치 기본은 Qwen4, 2026-12-07).
+export const URL_DIAGNOSIS_MODELS = [
+  "qwen/qwen4-35b-a3b",
+  "deepseek/deepseek-v4.1-flash-1017",
+  "qwen/qwen3.6-35b-a3b",
+  "qwen/qwen3.5-35b-a3b",
+] as const;
+export type URLDiagnosisModelName = (typeof URL_DIAGNOSIS_MODELS)[number];
 export type URLDiagnosisModel = {
   mode: "openrouter";
-  // 지금 보내는 모델은 3.6이다. 3.5는 2026-11-14 전에 만든 작업·설치 기록을 읽을 때만 나온다.
-  model: "qwen/qwen3.6-35b-a3b" | "qwen/qwen3.5-35b-a3b";
+  // 보낼 수 있는 모델은 서버 허용 목록(llmpolicy.OpenRouterModels)과 같다. 3.5는 2026-11-14 전에 만든 작업·설치 기록을 읽을 때만 나온다.
+  model: URLDiagnosisModelName;
   provider: string;
   external_transfer: true;
   input_tokens_per_call: number;
@@ -321,11 +329,14 @@ function budget(v: unknown): URLDiagnosisBudget {
   exact(v, [...keys]);
   return Object.fromEntries(keys.map((key) => [key, v[key]])) as URLDiagnosisBudget;
 }
+function urlDiagnosisModelName(v: unknown): v is URLDiagnosisModelName {
+  return (URL_DIAGNOSIS_MODELS as readonly unknown[]).includes(v);
+}
 function model(v: unknown): URLDiagnosisModel {
   if (
     !object(v) ||
     v.mode !== "openrouter" ||
-    (v.model !== "qwen/qwen3.6-35b-a3b" && v.model !== "qwen/qwen3.5-35b-a3b") ||
+    !urlDiagnosisModelName(v.model) ||
     !text(v.provider, 128) ||
     !v.provider ||
     v.external_transfer !== true ||
@@ -338,7 +349,7 @@ function model(v: unknown): URLDiagnosisModel {
   exact(v, ["mode", "model", "provider", "external_transfer", "input_tokens_per_call", "output_tokens_per_call"]);
   return {
     mode: "openrouter",
-    model: v.model,
+    model: v.model as URLDiagnosisModelName,
     provider: v.provider,
     external_transfer: true,
     input_tokens_per_call: 262144,

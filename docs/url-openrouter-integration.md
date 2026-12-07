@@ -1,6 +1,6 @@
 # URL v2 · OpenRouter 설치와 수용 계약
 
-기준 dev는 `8f479109af72200b665605927c18af1b5fbccb97`이다. 기존 `/workbench` URL 준비 서비스, 실제 task/intent, Planner/Worker, E②, 저장 보고서를 사용한다. OpenRouter 송신은 `agent.NewOpenRouterProvider`와 `llmpolicy.NewOpenRouterClient`만 사용한다. 모델은 저장소 허용 목록의 `qwen/qwen3.6-35b-a3b`(2026-11-14부터, 기준 dev 당시는 `qwen/qwen3.5-35b-a3b`), base는 `https://openrouter.ai/api/v1`이며 제공자는 보호 manifest가 고정한다. 임의 모델·provider fallback, 스트리밍, 재시도, redirect는 허용하지 않는다.
+기준 dev는 `8f479109af72200b665605927c18af1b5fbccb97`이다. 기존 `/workbench` URL 준비 서비스, 실제 task/intent, Planner/Worker, E②, 저장 보고서를 사용한다. OpenRouter 송신은 `agent.NewOpenRouterProvider`와 `llmpolicy.NewOpenRouterClient`만 사용한다. 모델은 저장소 허용 목록 중 manifest가 고른 하나(2026-12-07부터 기본 `qwen/qwen4-35b-a3b`, 그 밖에 `deepseek/deepseek-v4.1-flash-1017`·`qwen/qwen3.6-35b-a3b`, 기준 dev 당시는 `qwen/qwen3.5-35b-a3b`), base는 `https://openrouter.ai/api/v1`이며 제공자는 보호 manifest가 고정한다. 임의 모델·provider fallback, 스트리밍, 재시도, redirect는 허용하지 않는다.
 
 ## 예산과 승인 수명
 

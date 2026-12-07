@@ -588,6 +588,9 @@ func (c *productE3Confirmation) input(taskID string) (e3contract.Input, time.Dur
 		// 동결 파일이 있는데 모양이 깨졌다. "선언 없음"으로 보이지 않게 출처 참조만 두어 결속이 계약 모양이 아니게 한다.
 		log.Printf("[e3-confirmation] 회차 %s 동결 정책 출처가 깨짐", c.jobID)
 		in.Binding.Policy = e3contract.PolicySource{Kind: e3contract.PolicyProductDeclaration, Ref: productFrozenPolicyRefPrefix + c.jobID}
+	case !ok:
+		// 동결본이 없다. 최초 회차가 선언을 동결하지 않은 것이면(준비 단계 표지) 선언 없음과 다른 사유로 끈다.
+		in.InitialRun = readProductE3InitialRun(c.runsDir, c.jobID)
 	case ok:
 		in.Binding.Policy = frozen.Policy
 		in.PolicyValidFrom, in.PolicyValidUntil = frozen.ValidFrom, frozen.ValidUntil

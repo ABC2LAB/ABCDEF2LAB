@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/loginattempt"
 )
 
@@ -134,6 +135,9 @@ type E2HTTPRunOptions struct {
 	// Sessions는 인증된 시험 계정의 보낼 세션 헤더다(실행 메모리에만, C14). 인증 준비가 없으면 둘 다 비어 있다.
 	AccountAuth map[string]string
 	Sessions    E2HTTPSessions
+	// AuthEndpointRejected는 인증 준비 로그인 POST가 404·405를 받은 계정이다(E2HTTPAuthResult.EndpointRejected). 선택 후보 실행이
+	// 실패 사유를 candidate_auth_endpoint_rejected로 나눌 때만 읽는다.
+	AuthEndpointRejected map[string]bool
 	// RefreshSession은 이 실행의 시험 계정 하나를 인증 준비 경로로 다시 로그인시킨다(refresh_session, C14). 시험 계정
 	// 실행이고 인증된 계정이 있을 때만 채운다.
 	RefreshSession func(ctx context.Context, label string) (http.Header, string)
@@ -147,6 +151,14 @@ type E2HTTPRunOptions struct {
 	sessionStore *e2HTTPSessionStore
 	// programCalls는 서버가 연 E② 호출(인증 준비 등)이다. 마감 대조가 Worker 결과 없이 따로 센다.
 	programCalls *e2HTTPProgramCalls
+	// SelectedLogin은 선택 후보 검증 실행의 학습 로그인 방법이다(값 없음). 첫 인증 읽기가 그 방법의 로그인 화면으로 돌아왔는지
+	// 판정할 때만 쓴다(runSelectedCandidateActions). 학습 로그인 실행이 아니면 nil이다.
+	SelectedLogin *learnedlogin.Method
+	// SelectedLoginPaths는 그 학습 로그인의 로그인 화면 경로다(리다이렉트 막힘 판정, 모델 로그인 계약 §4). 학습 로그인 실행이
+	// 아니면 비어 있다.
+	SelectedLoginPaths []string
+	// SelectedAuthCheck는 그 실행의 인증 대조 결과를 받는다(E2HTTPFileOptions.SelectedAuthCheck). nil이면 부르지 않는다.
+	SelectedAuthCheck func(CandidateAuthCheck)
 	// loginContrast는 모델 로그인 회차의 프로그램 대조 요청 송신기다. 확정 단계 전에 진행 중 요청을 기다린다(SettleModelStage).
 	loginContrast *loginContrastProber
 }

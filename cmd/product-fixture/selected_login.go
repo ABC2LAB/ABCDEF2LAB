@@ -63,7 +63,12 @@ func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessa
 		return true
 	}
 	sort.Slice(accounts, func(i, j int) bool { return accounts[i].label < accounts[j].label })
-	account := accounts[0]
+	account, index := accounts[0], 0
+	for i, a := range accounts {
+		if cfg.selectedAccount != "" && a.label == cfg.selectedAccount {
+			account, index = a, i
+		}
+	}
 	products := target + "/rest/products/search"
 	bash := func(id, command string) {
 		tool("Bash", id, map[string]any{"command": command, "timeout_ms": selectedLoginCommandMS})
@@ -73,7 +78,11 @@ func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessa
 		bash("owned-anonymous", "curl --silent --show-error --max-time 10 "+products)
 	case 1:
 		authLogins.Add(1)
-		bash("owned-login-"+account.label, fixtureLoginCommand(target, cfg, account))
+		if cfg.csrfMode {
+			bash("owned-login-"+account.label, csrfLoginCommand(cfg, account, index, target))
+		} else {
+			bash("owned-login-"+account.label, fixtureLoginCommand(target, cfg, account))
+		}
 	case 2:
 		match := tokenPattern.FindStringSubmatch(string(results[1]))
 		if match == nil {

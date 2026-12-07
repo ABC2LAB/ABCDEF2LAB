@@ -15,7 +15,7 @@ import (
 
 func externalManifestFixture(t *testing.T) (string, llmpolicy.ProfileTarget) {
 	t.Helper()
-	target := llmpolicy.ProfileTarget{ID: 71, Format: "openai", BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterModel}
+	target := llmpolicy.ProfileTarget{ID: 71, Format: "openai", BaseURL: llmpolicy.OpenRouterBaseURL, Model: llmpolicy.OpenRouterDefaultModel}
 	m := map[string]any{"version": 1, "profile_id": target.ID, "format": target.Format, "base_url": target.BaseURL, "model": target.Model, "provider_slug": "parasail/fp8", "expected_provider_name": "Parasail", "approval_id": "synthetic-owned-approval", "expires_at": time.Now().Add(time.Hour).UTC(), "strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 8192, "max_cost_usd_micros": 1000000, "max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 4096, "timeout_seconds": 30, "max_concurrent": 1, "max_input_price_usd_micros_per_million": 150000, "max_output_price_usd_micros_per_million": 1000000}
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -165,7 +165,7 @@ func TestExecutionModelUsageSubtractsPreparationOverwrites(t *testing.T) {
 // 실제 메서드도 같은 차분을 쓴다: v3 정책과 같은 정책의 준비 스냅숏(실행 서버를 만들 때 잡는 기준값)을 주면 실행 기록의
 // 덮어쓴 수는 0이고 null이 아니다. 돌려받은 값을 바꿔도 다음 호출·정책 계수는 그대로다. v1 정책은 null이다.
 func TestFirstDiagnosisModelUsageOverwritesAreExecutionOnly(t *testing.T) {
-	v3 := map[string]any{"version": 3, "profile_id": 71, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+	v3 := map[string]any{"version": 3, "profile_id": 71, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 		"provider_slug": "parasail/fp8", "expected_provider_name": "Parasail", "approval_id": "synthetic-owned-approval",
 		"expires_at": time.Now().Add(time.Hour).UTC(), "strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2,
 		"max_input_tokens": 524288, "max_output_tokens": 8192, "max_cost_usd_micros": 1000000, "max_input_tokens_per_call": 262144,

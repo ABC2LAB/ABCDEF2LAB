@@ -192,6 +192,57 @@ func parseHTMLScreen(body []byte) Screen {
 	}
 }
 
+// hasLoginFieldsInSameForm은 서로 다른 form의 칸을 한 로그인 화면으로 합치지 않는다. form을 쓰지 않는 SPA의 두 칸은
+// 바깥 그룹에서 함께 센다. HTML 값은 읽지 않는다.
+func hasLoginFieldsInSameForm(body []byte, usernameField, passwordField string) bool {
+	type fields struct{ username, password bool }
+	groups := map[int]fields{}
+	group, nextGroup := 0, 0
+	z := html.NewTokenizer(bytes.NewReader(body))
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return false
+		}
+		if tt != html.StartTagToken && tt != html.EndTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		name, hasAttr := z.TagName()
+		switch {
+		case tt == html.EndTagToken && string(name) == "form":
+			group = 0
+		case tt == html.StartTagToken && string(name) == "form":
+			nextGroup++
+			group = nextGroup
+		case (tt == html.StartTagToken || tt == html.SelfClosingTagToken) && string(name) == "input" && hasAttr:
+			field, kind := "", "text"
+			for {
+				key, value, more := z.TagAttr()
+				switch string(key) {
+				case "name":
+					field = string(value)
+				case "type":
+					kind = strings.ToLower(strings.TrimSpace(string(value)))
+				}
+				if !more {
+					break
+				}
+			}
+			seen := groups[group]
+			if field == usernameField && kind != "password" && kind != "submit" && kind != "button" {
+				seen.username = true
+			}
+			if field == passwordField && kind == "password" {
+				seen.password = true
+			}
+			if seen.username && seen.password {
+				return true
+			}
+			groups[group] = seen
+		}
+	}
+}
+
 // Values는 방법의 나머지 칸 값을 로그인 화면에서 꺼낸다. 응답에서 받는 칸(fields_from_response)은 HTML 입력 칸의 값이나
 // JSON 응답의 같은 점 경로 문자열이다. 값이 기록되지 않은 다른 칸은 HTML 로그인 화면의 숨은 칸·제출 단추에 적힌 값만 쓴다
 // (브라우저가 그대로 보내는 값). 사람이 입력하는 칸·체크 칸 값은 모르므로 재현하지 않는다. 같은 이름의 값이 둘 이상 다르면

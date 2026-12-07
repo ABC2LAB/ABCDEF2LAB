@@ -92,6 +92,26 @@ func TestInitialIssueSkipsE3EvenWithDeclaration(t *testing.T) {
 		t.Fatalf("최초 회차 동결 정책: %v %v", ok, err)
 	}
 	issuedShareIsZero(t, runs, job)
+	// 선언이 있었다는 표지만 남는다(확정 단계 사유 initial_run_no_e3, 사용자 2026-12-07). 선언 내용은 싣지 않는다.
+	raw, err := os.ReadFile(filepath.Join(runs, job, productE3InitialRunFile))
+	if err != nil || string(raw) != `{"version":"e3-initial-run/v1","declaration_active":true}` || !readProductE3InitialRun(runs, job) {
+		t.Fatalf("최초 회차 표지: %q %v", raw, err)
+	}
+}
+
+// 선언 없이 발급한 최초 회차와 후속 검토는 최초 회차 표지를 남기지 않는다.
+func TestInitialRunMarkerOnlyForDeclaredInitialIssue(t *testing.T) {
+	for name, tc := range map[string]struct{ declare, review bool }{
+		"initial-without-declaration": {false, false},
+		"review-with-declaration":     {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs, job, _, _ := issueWithDeclarationFor(t, tc.declare, tc.review)
+			if _, err := os.Stat(filepath.Join(runs, job, productE3InitialRunFile)); !os.IsNotExist(err) || readProductE3InitialRun(runs, job) {
+				t.Fatalf("표지를 씀: %v", err)
+			}
+		})
+	}
 }
 
 func TestIssueFreezesActiveDeclaration(t *testing.T) {

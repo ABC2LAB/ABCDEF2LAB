@@ -192,6 +192,24 @@ func TestE2HTTPAuthPrepJSONToken(t *testing.T) {
 	}
 }
 
+// 로그인 POST가 404·405를 받으면 login_failed와 함께 경로·메서드 거절로 남긴다(선택 후보 실행의 연속 실패 제외, #1135 규칙).
+// 401 같은 자격 거절은 거절 표시가 없다.
+func TestE2HTTPAuthPrepMarksEndpointRejection(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		rejected bool
+	}{{http.StatusNotFound, true}, {http.StatusMethodNotAllowed, true}, {http.StatusUnauthorized, false}, {http.StatusBadRequest, false}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status) }))
+		dir := authTestDir(t)
+		pin := authCredentialPin(t, dir, "tester-a.json", "tester@owned.test", "seeded-pass-88ff")
+		result, err := e2HTTPAuthPrep(t.Context(), authTestExecution(t, srv.URL, &authEventCounter{}), dir, srv.URL, cookieAuth(E2HTTPFileAuthAccount{Label: "tester-a", Credential: pin}))
+		srv.Close()
+		if err != nil || result.AccountAuth["tester-a"] != E2HTTPAuthLoginFailed || result.EndpointRejected["tester-a"] != tc.rejected {
+			t.Errorf("%d: %v %v %v", tc.status, err, result.AccountAuth, result.EndpointRejected)
+		}
+	}
+}
+
 // 로그인은 성공했지만 설정한 세션 위치에 값이 없거나 너무 짧아 가릴 수 없으면 session_not_found이고 세션을 쓰지 않는다.
 func TestE2HTTPAuthPrepSessionNotFound(t *testing.T) {
 	for name, target := range map[string]*authLoginTarget{"missing": {noToken: true}, "too short": {token: "abc"}} {
@@ -261,22 +279,22 @@ func TestE2HTTPAuthExtractor(t *testing.T) {
 	cookies := *cookieAuth().Login
 	cookies.Cookies = []string{"a", "b"}
 	resp := &http.Response{StatusCode: 200, Header: http.Header{"Set-Cookie": {"a=one-value-123"}}}
-	if _, err := authExtractor(cookies)(resp, nil); err == nil {
+	if _, err := authExtractor(cookies, nil)(resp, nil); err == nil {
 		t.Fatal("partial cookie set accepted")
 	}
 	resp.Header.Add("Set-Cookie", "b=two-value-456")
-	if h, err := authExtractor(cookies)(resp, nil); err != nil || h.Get("Cookie") != "a=one-value-123; b=two-value-456" {
+	if h, err := authExtractor(cookies, nil)(resp, nil); err != nil || h.Get("Cookie") != "a=one-value-123; b=two-value-456" {
 		t.Fatalf("cookies: %v %v", h, err)
 	}
 	token := *cookieAuth().Login
 	token.Cookies, token.JSONField, token.Header, token.Prefix = nil, "data.token", "Authorization", "Bearer "
 	for body, ok := range map[string]bool{`{"data":{"token":"tok-123456"}}`: true, `{"data":{"token":5}}`: false, `{"data":"x"}`: false, `{"data":{"token":""}}`: false, `not json`: false} {
-		_, err := authExtractor(token)(&http.Response{StatusCode: 200, Header: http.Header{}}, []byte(body))
+		_, err := authExtractor(token, nil)(&http.Response{StatusCode: 200, Header: http.Header{}}, []byte(body))
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
-	if _, err := authExtractor(token)(&http.Response{StatusCode: 401, Header: http.Header{}}, []byte(`{"data":{"token":"tok-123456"}}`)); err == nil {
+	if _, err := authExtractor(token, nil)(&http.Response{StatusCode: 401, Header: http.Header{}}, []byte(`{"data":{"token":"tok-123456"}}`)); err == nil {
 		t.Fatal("401 treated as a session")
 	}
 }

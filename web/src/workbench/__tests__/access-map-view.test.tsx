@@ -147,6 +147,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
+  it("본문만 화면 폭 전체로 그린다 — 오른쪽 패널 칸을 빈 채로 두지 않는다(사용자 12/06)", () => {
+    vi.mocked(getAccessMap).mockReturnValue(new Promise(() => undefined));
+    const { container } = show();
+    const body = container.querySelector('[class*="vm"]')?.parentElement as HTMLElement;
+    expect(body.className).toMatch(/\bsolo\b|_solo_/);
+    // 오른쪽 패널(aside)은 없다
+    expect(container.querySelector("aside")).toBeNull();
+  });
   it("머리의 [← 보고서]는 보고서 화면으로 돌아간다(사용자 11/24: 지도 화면에 뒤로 가기가 없음)", () => {
     vi.mocked(getAccessMap).mockReturnValue(new Promise(() => undefined));
     const goTo = vi.fn();

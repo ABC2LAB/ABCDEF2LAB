@@ -225,7 +225,7 @@ func TestSelectedCandidateModelLLMRecordsPostgres(t *testing.T) {
 // 보내지 않으므로 제공자 호출 없이 감싸기 선택만 본다(행 규칙은 llmrec 시험이 본다).
 func TestSelectedCandidateOpenRouterModelLLMRecordsWrapPostgres(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
-	profile := &db.LLMProfile{Name: fmt.Sprintf("selected-record-or-%d", time.Now().UnixNano()), Format: "openai", Model: llmpolicy.OpenRouterModel,
+	profile := &db.LLMProfile{Name: fmt.Sprintf("selected-record-or-%d", time.Now().UnixNano()), Format: "openai", Model: llmpolicy.OpenRouterDefaultModel,
 		BaseURL: llmpolicy.OpenRouterBaseURL, APIKey: "sk-or-v1-synthetic-record-key", Streaming: false, ContextWindowK: 256, MaxTokens: 4096}
 	profileID, err := s.m.pg.SaveProfile(profile)
 	if err != nil {
@@ -236,7 +236,7 @@ func TestSelectedCandidateOpenRouterModelLLMRecordsWrapPostgres(t *testing.T) {
 	if os.Chmod(manifestDir, 0700) != nil {
 		t.Fatal("synthetic manifest directory unavailable")
 	}
-	manifest := map[string]any{"version": 1, "profile_id": profileID, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel, "provider_slug": "parasail/fp8", "expected_provider_name": "Parasail", "approval_id": "synthetic-owned-approval", "expires_at": time.Now().Add(time.Hour).UTC(), "strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 8192, "max_cost_usd_micros": 1000000, "max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 4096, "timeout_seconds": 30, "max_concurrent": 1, "max_input_price_usd_micros_per_million": 150000, "max_output_price_usd_micros_per_million": 1000000}
+	manifest := map[string]any{"version": 1, "profile_id": profileID, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel, "provider_slug": "parasail/fp8", "expected_provider_name": "Parasail", "approval_id": "synthetic-owned-approval", "expires_at": time.Now().Add(time.Hour).UTC(), "strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 8192, "max_cost_usd_micros": 1000000, "max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 4096, "timeout_seconds": 30, "max_concurrent": 1, "max_input_price_usd_micros_per_million": 150000, "max_output_price_usd_micros_per_million": 1000000}
 	raw, _ := json.Marshal(manifest)
 	manifestPath := filepath.Join(manifestDir, "model.json")
 	if os.WriteFile(manifestPath, raw, 0600) != nil {

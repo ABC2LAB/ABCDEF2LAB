@@ -145,7 +145,7 @@ func openRouterRejectedStatus(status int) bool {
 }
 func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	// 진단 관측은 송신 권한이나 기존 사용량 집계를 대신하지 않는다.
-	diagnostic := diagnosticlog.Event{Component: "openrouter", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: "policy_denied", Model: OpenRouterModel}
+	diagnostic := diagnosticlog.Event{Component: "openrouter", Event: "model_request_denied", Stage: "model_call", Status: "denied", ReasonCode: "policy_denied", Model: t.policy.Model()}
 	started := time.Now()
 	var diagnosticContext context.Context
 	if r != nil {
@@ -188,7 +188,7 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	var model string
 	var stream bool
 	var output int64
-	if json.Unmarshal(body["model"], &model) != nil || model != OpenRouterModel {
+	if json.Unmarshal(body["model"], &model) != nil || model != t.policy.Model() {
 		return reject()
 	}
 	if v, ok := body["stream"]; ok && (json.Unmarshal(v, &stream) != nil || stream) {
@@ -457,7 +457,7 @@ func (t *openRouterTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	switch {
 	case !providerAllowed:
 		diagnostic.ResponseCheck = "provider_not_allowed"
-	case result.Model != OpenRouterModel:
+	case result.Model != m.Model:
 		diagnostic.ResponseCheck = "model_mismatch"
 	case result.Usage == nil || result.Usage.Cost == nil || result.Usage.Input < 1 || result.Usage.Input > input ||
 		result.Usage.Output < 0 || result.Usage.Output > output || math.IsNaN(*result.Usage.Cost) || math.IsInf(*result.Usage.Cost, 0) || *result.Usage.Cost < 0:
