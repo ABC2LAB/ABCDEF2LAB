@@ -136,6 +136,19 @@ func TestAccessKindAmbiguousRejectedPostgres(t *testing.T) {
 	if code, body := post(db.CandidateAccessKindFunction, ""); code != 409 || !strings.Contains(body, "_requires_e3") {
 		t.Fatalf("칸이 기능 수준인 후보의 llm/v1: status=%d body=%s", code, body)
 	}
+	// 유형·이름이 한국어뿐이어도(영어 낱말 없음) 칸이 객체 수준이면 접근통제 후보다: 모델 선택 검증을 E③로 가라고 거절한다.
+	// 칸이 없으면 이 후보는 접근통제 후보가 아니라 모델 선택 검증으로 갔다.
+	labels := func(vulnClass, name string) {
+		t.Helper()
+		if _, err := s.m.pg.DB.ExecContext(t.Context(), `UPDATE exploration_nodes SET payload=jsonb_set(jsonb_set(payload, '{diagnostic_candidate_v1,vulnclass}', to_jsonb($2::text)), '{diagnostic_candidate_v1,name}', to_jsonb($3::text)) WHERE id=$1`, ambiguous, vulnClass, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	labels("다른 회원 주문 열람", "다른 회원 주문 열람")
+	if code, body := post(db.CandidateAccessKindObject, ""); code != 409 || !strings.Contains(body, "access_control_requires_e3") {
+		t.Fatalf("한국어 유형에 칸이 객체 수준인 후보의 llm/v1: status=%d body=%s", code, body)
+	}
+	labels("idor", "관리자 주문 조회 BFLA 겸 IDOR 의심")
 	if code, body := post(db.CandidateAccessKindFunction, `,"method":"e3/v1"`); code/100 != 2 {
 		t.Fatalf("칸이 기능 수준인 후보의 e3/v1 선택을 받지 않음: status=%d body=%s", code, body)
 	}
