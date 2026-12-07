@@ -14,6 +14,7 @@
 | `evidence/qwen3.6-35b-a3b-model-card-*.json` | 샘플링 고정값의 근거: 모델 공식 카드 커밋·README SHA-256·권장 샘플링 원문·고른 모드와 이유·고정 제공자의 파라미터 지원 |
 | `evidence/openrouter-endpoint-params-*.json` | 고정 엔드포인트의 지원 파라미터 목록(게이트웨이가 `require_parameters:true`로 넣는 일곱 값이 모두 있어야 함) |
 | `evidence/*qwen3.6-35b-a3b*-20261114.json`, `evidence/qwen3.6-35b-a3b-model-card-20261104.json` | 지금 고정(2026-11-14부터 Qwen3.6, `primeintellect/fp8`)의 근거(제공자 선택 속도 측정 `openrouter-throughput-…-20261114.json` 포함). 프로파일 시험·`provider_recheck.py`가 읽는다. 모델 카드는 11/04 조회본을 그대로 쓴다(샘플링 값 같음) |
+| `evidence/*qwen4-35b-a3b*-20261207.json` | 2026-12-08 결정(평가 모델 Qwen4-35B-A3B, `primeintellect/fp8`)의 근거: 엔드포인트 조회(slug 하나 매칭·정밀도), 지원 파라미터, 모델 카드 권장 샘플링과 고정값 대조. 프로파일(`official-*.json`)과 `provider_recheck.py`는 아직 위 Qwen3.6 근거를 읽는다 — 공식 세션 전에 이 근거로 옮긴다([평가 프로토콜 §6](../evaluation-protocol.md)) |
 | `evidence/*qwen3.6-35b-a3b*-20261104.json`(카드 제외), `evidence/*qwen3.5-35b-a3b*.json` | 이전 고정의 근거: 2026-11-06 이전 Qwen3.6·`deepinfra/fp8`, 2026-11-06~11-13 Qwen3.5·`atlas-cloud/fp8`. 이력으로 남기며 지금의 프로파일·도구는 읽지 않는다 |
 | `evidence/ollama-openai-sampling-*.json` | 로컬 서버의 OpenAI 호환 경로가 어떤 샘플링 값을 실제로 적용하는지 잰 결과. local 프로파일의 `sampling` 묶음 근거 |
 | `evidence/ollama-keep-alive-*.json` | 적재 때 준 유지 기간이 OpenAI 호환 요청에도 이어지고, 기본 유지 기간을 넘는 공백 뒤에도 모델이 남는다는 실측 |
