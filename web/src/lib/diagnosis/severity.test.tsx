@@ -186,12 +186,12 @@ it("대시보드는 확정 분포와 후보 예상 분포를 구분하고 예상
     </ShellContext.Provider>,
   );
   const summary = await screen.findByRole("region", { name: "요약" });
-  await waitFor(() => expect(summary).toHaveTextContent("확정 높음 1"));
-  // 확정 분포와 검토 필요(후보) 분포는 따로 적는다 — '예상' 대신 '검토 필요'(사용자 11/24)
-  expect(summary).toHaveTextContent("검토 필요 높음 1");
+  const rows = await screen.findByRole("region", { name: "발견 · 검토 대상" });
+  await waitFor(() => expect(within(rows).getByText(finding.title)).toBeInTheDocument());
+  // 요약 칸엔 위험도별 수 글('확정 높음 1 · 검토 필요 높음 1')을 두지 않는다(사용자 12/07 — 같은 수가 아래 원 · 거르기 버튼에
+  // 있다). 확정인지 후보인지는 줄마다 판정 딱지가 말하고, '예상'이라는 말은 어디에도 없다(사용자 11/24)
+  expect(summary).not.toHaveTextContent(/확정 높음|검토 필요 높음/);
   expect(summary).not.toHaveTextContent("예상");
-  expect(summary).not.toHaveTextContent("확정 높음 2");
-  const rows = screen.getByRole("region", { name: "발견 · 검토 대상" });
   expect(within(rows).getAllByText("높음").length).toBeGreaterThan(0);
   expect(rows).not.toHaveTextContent("예상");
   const confirmedRow = within(rows).getByText(finding.title).closest("button");
