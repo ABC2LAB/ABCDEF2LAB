@@ -45,6 +45,8 @@ COMPOSE_E2_STUB = REPO_ROOT / "deploy" / "eval" / "compose.e2-stub.yaml"
 COMPOSE_E2_PRODUCT = REPO_ROOT / "deploy" / "eval" / "compose.e2-product.yaml"
 # 브라우저 수용시험 회차에만 얹는다(purpose=browser_acceptance). 계측기가 가린 경로를 기록한다.
 COMPOSE_ACCEPTANCE = REPO_ROOT / "deploy" / "eval" / "compose.acceptance.yaml"
+# 확인용 회차(purpose=wiring_check)에서만 얹는다: 계측기가 원문 메서드·경로를 따로 남긴다(2026-12-07). 공식 회차에는 없다.
+COMPOSE_CONFIRM_RAW = REPO_ROOT / "deploy" / "eval" / "compose.confirm-raw.yaml"
 # 탐색 분리 배치(개선 후 O)의 평가 overlay. 제품 compose·제품 수용 overlay 위에 얹는다(탐색 분리 배치 결정안 §2 A(c)).
 # 렌더 조건은 scripts/ci/test_product_eval_split.py가 고정하고, 회차 구성에 쓰는 것은 순서 4-7(제품 구동)이다.
 COMPOSE_SPLIT = REPO_ROOT / "deploy" / "eval" / "compose.split.yaml"
@@ -883,6 +885,8 @@ def plan_run(config: RunnerConfig, preflight: object, side: str, run_id: str) ->
     # 보존 시험·분리 배치 공식 회차는 원본·개선 후 양쪽 회차의 경로를 같은 키로 가려야 비교할 수 있다.
     if path_log_required(config):
         files.append(COMPOSE_ACCEPTANCE)
+    if config.purpose == PURPOSE_WIRING_CHECK:
+        files.append(COMPOSE_CONFIRM_RAW)
     split = config.split
     if split is not None and side != BASELINE_SIDE:
         # 분리 배치의 O는 제품 배치 계획(runner_split_config.plan_split_run)으로만 돈다. 엔진 직접 배치로 돌리지 않는다.
