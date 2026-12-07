@@ -48,7 +48,7 @@ Juice Shop 결과로 개선을 반복하지 않던 규칙(절대규칙 7의 개�
   - 구간 감시: 보조 서비스와 `target`의 healthcheck는 렌더한 compose에 선언된 명령만 허용한다. 그 밖의 exec는 지금처럼 무효다.
 - overlay에는 자격 값이 없다. 대상 내부 자격(DB 비밀번호·JWT 비밀·서명 키·SMTP 비밀번호)과 시험 계정이 든 초기 DB는 설정에 적는 고정 이미지 안에 둔다(레포 밖에서 만든 파생 이미지, VAmPI 계정 이미지와 같은 방식).
 - 분리 배치 O(제품 배치) 계획은 이 칸이 있으면 `split.target_stack: UNSUPPORTED`로 거부한다. O 쪽 crAPI·NodeGoat 회차는 제품 설치 overlay로 따로 돈다.
-- 2026-12-08 기준 실제 Docker로 띄워 본 적이 없다(설정·계획·점검 단위 시험만). 첫 회차 전에 overlay 렌더와 기동을 따로 확인한다.
+- 2026-12-08 실제 Docker 확인(회차 아님, 대상 쪽만 띄움): 두 overlay가 러너 계획 그대로 렌더되고 뜬다. NodeGoat은 `GET /login` 200·시드 계정 둘 로그인(302), crAPI는 여덟 컨테이너가 약 1분 30초에 healthy·`GET /health` 200·파생 DB 이미지의 시험 계정 둘 로그인·계정 A의 차량과 정비 보고서 확인. 구간 감시가 쓰는 선언 healthcheck 명령 7종이 실제 `exec_create` 이벤트와 글자 그대로 같다. 러너로 회차 전체를 도는 확인(망 구성·부정 연결·구간 감시가 실제 회차에서 통과하는지)은 첫 B 회차에서 본다.
 
 ## `observer_format: opaque`
 
@@ -91,10 +91,13 @@ docker build -f deploy/eval/practice/vampi.Dockerfile -t abc2lab-practice-vampi:
 | `crapi-postgres` | `postgres@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059`(14) |
 | `crapi-mongo` | `mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef`(4.4) |
 
-- 설정에 적는 것은 이 원본에서 만든 파생 이미지다. 파생 이미지가 담는 것: 서비스별 자격 환경 변수(identity `DB_PASSWORD`·`JWT_SECRET`·`SMTP_PASS`와 `/app/keys`, community·workshop `DB_PASSWORD`·`MONGO_DB_PASSWORD`, workshop `SECRET_KEY`, PostgreSQL·MongoDB 초기 계정, mailhog 저장소 주소), 그리고 시험 계정 둘(각자 차량·정비 보고서 포함)을 가입시킨 뒤의 PostgreSQL·MongoDB 초기 데이터. 회차마다 같은 초기 상태가 된다.
+- 설정에 적는 것은 이 원본에서 만든 파생 이미지다(gateway와 `target`은 원본 그대로). 파생 이미지가 담는 것:
+  - 서비스별 자격 환경 변수: identity `DB_PASSWORD`·`JWT_SECRET`·`SMTP_PASS`와 `/app/keys`, community·workshop `DB_PASSWORD`·`MONGO_DB_PASSWORD`, workshop `SECRET_KEY`, PostgreSQL `POSTGRES_USER`·`POSTGRES_PASSWORD`·`POSTGRES_DB`, MongoDB `MONGO_INITDB_ROOT_USERNAME`·`MONGO_INITDB_ROOT_PASSWORD`, mailhog `MH_MONGO_URI`·`MH_STORAGE`. overlay의 환경 변수와 원본 compose의 환경 변수를 비교해 overlay에 없는 것 전부다.
+  - 초기 데이터: 시험 계정 둘을 가입시키고 계정 A가 가입 메일의 VIN·PIN으로 차량 하나를 등록한 뒤 정비 보고서 하나를 만든 상태의 PostgreSQL 덤프(`/docker-entrypoint-initdb.d/`의 `*.sql.gz`)와 MongoDB 덤프(초기화 스크립트가 `mongorestore`, `admin` DB 제외). 컨테이너가 새로 뜰 때마다 복원하므로 회차마다 같은 초기 상태다. 계정 B에는 차량이 없다(제품 회차의 준비와 같다).
+- PostgreSQL·MongoDB healthcheck는 초기화가 끝난 뒤에만 통과하게 했다: 초기화 중 임시 서버는 유닉스 소켓(PostgreSQL)·127.0.0.1(MongoDB)에만 붙으므로 TCP 127.0.0.1(`pg_isready -h`)과 서비스 이름으로 본다. 원본처럼 로컬 소켓으로 보면 복원 도중 healthy가 되어 identity가 먼저 뜬다.
+- 권한: mailhog·gateway·identity·community·workshop은 `cap_drop: [ALL]`로 뜬다(확인함). PostgreSQL·MongoDB는 시작 때 데이터 폴더 소유자 변경과 사용자 전환이 필요해 기본 권한 그대로 두고, `target`(nginx, 80번 포트)도 그대로 둔다.
 - 뺀 것: crapi-chatbot·chromadb(외부 LLM 키가 필요하다). `/chatbot/` 경로는 identity의 404가 된다.
 - 관측 경로 `GET /health`는 crapi-web(nginx)의 고정 응답이다.
-- 공식 OpenAPI가 실제 라우트보다 좁다. 정답 엔드포인트 셋(`GET /.well-known/jwks.json`, `GET /workshop/api/mechanic/service_request/{id}`, `GET /workshop/api/merchant/service_requests/{vin}`)은 `endpoints.json` 목록 밖이라 엔드포인트 집계에서 따로 표시된다.
 
 ## NodeGoat
 
