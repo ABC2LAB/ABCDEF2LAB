@@ -95,6 +95,13 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		{Sequence: 44, AttemptRef: "attempt-44", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: bookURL},
 		{Sequence: 45, AttemptRef: "attempt-45", Method: "GET", StatusCode: 401, RequestURLDigest: bookURL},
 	})
+	// 같은 호출을 근거로 낸 객체 수준 후보가 둘이면 어느 후보의 근거인지 정할 수 없어 저장하지 않는다(#1155 이동찬 P1).
+	sharedURL := strings.Repeat("5", 64)
+	sharedFirstID, sharedCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-book-shared", "IDOR/BOLA (Broken Object Level Authorization)", []e2proxy.HTTPObservation{
+		{Sequence: 80, AttemptRef: "attempt-80", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: sharedURL},
+		{Sequence: 81, AttemptRef: "attempt-81", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: sharedURL, URLValueAccountRefs: []string{accountA}},
+	})
+	sharedSecondID, _ := storeMultiRequestCandidate(t, s, taskID, sharedCall.Call.IntentID, "call-book-shared", "BOLA — 다른 주장", sharedCall.Call.Observations)
 	// 그 밖 유형 후보의 요청 여러 건 호출은 지금처럼 저장하지 않는다.
 	otherID, otherCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-sqli", "sql_injection", []e2proxy.HTTPObservation{
 		{Sequence: 60, AttemptRef: "attempt-60", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: meURL},
@@ -103,7 +110,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
 	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil,
-		[]e2runner.TrustedResult{pairCall, noPairCall, otherCall}); err != nil {
+		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, otherCall}); err != nil {
 		t.Fatal(err)
 	}
 	original := func(id int64) *candidateverify.StoredObservationV2 {
@@ -114,12 +121,17 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		}
 		return got.Original
 	}
-	if o := original(pairID); o == nil || o.Source.Observation.AttemptRef != "attempt-128" || o.EvidencePick != candidateverify.EvidencePickPair ||
+	if o := original(pairID); o == nil || o.Source.Observation.AttemptRef != "attempt-128" || o.EvidencePick != candidateverify.EvidencePickPair || o.EvidenceCandidateID != pairID ||
 		o.Source.Observation.RequestAccountRef != accountB {
 		t.Fatalf("짝이 있는 객체 수준 후보의 원본 관찰이 B 조회가 아님: %+v", o)
 	}
 	if o := original(sameCallID); o != nil {
 		t.Fatalf("그 밖 유형 후보가 같은 호출의 짝 관찰을 받음: %+v", o)
+	}
+	for _, id := range []int64{sharedFirstID, sharedSecondID} {
+		if o := original(id); o != nil {
+			t.Fatalf("객체 수준 후보가 둘인 호출의 후보 %d에 원본 관찰이 생김: %+v", id, o)
+		}
 	}
 	if o := original(noPairID); o != nil {
 		t.Fatalf("짝 기록 없는 객체 수준 후보에 원본 관찰이 생김: %+v", o)

@@ -38,7 +38,7 @@ func ProjectTrustedSelectedPicked(taskID int64, runRef string, calls []e2runner.
 			!call.Call.AuditComplete || call.Call.ObservationsTruncated {
 			continue
 		}
-		obs, pickedBy, ok := selectedObservation(call, picks)
+		obs, picked, ok := selectedObservation(call, picks)
 		if !ok {
 			continue
 		}
@@ -55,8 +55,8 @@ func ProjectTrustedSelectedPicked(taskID int64, runRef string, calls []e2runner.
 			return nil, nil
 		}
 		row := StoredObservationV2{Revision: 2, Source: makeSource(call, obs), HeaderMode: call.Execution.HeaderMode,
-			SelectedProof: call.SelectedProof, EvidencePick: pickedBy}
-		if pickedBy != "" && (row.SelectedProof == nil || row.SelectedProof.Event.AttemptID != obs.AttemptRef) {
+			SelectedProof: call.SelectedProof, EvidencePick: picked.By, EvidenceCandidateID: picked.CandidateID}
+		if picked.By != "" && (row.SelectedProof == nil || row.SelectedProof.Event.AttemptID != obs.AttemptRef) {
 			// Host 증빙은 시도 하나에 묶인다. 고른 시도의 것이 아니면 싣지 않는다(증빙 없는 관찰은 확정 근거가 못 됨).
 			row.SelectedProof = nil
 		}
@@ -99,7 +99,7 @@ func ValidSelectedStoredObservation(taskID int64, runRef string, row StoredObser
 			obs.ResponseMediaClass == "plain_text" || obs.ResponseMediaClass == "xml" || obs.ResponseMediaClass == "binary" ||
 			obs.ResponseMediaClass == "other" || obs.ResponseMediaClass == "unknown") &&
 		s.Digest == sourceDigest(obs) && ValidResponseEvidence(row) &&
-		(row.EvidencePick == "" || row.EvidencePick == EvidencePickPair) &&
+		(row.EvidencePick == "" && row.EvidenceCandidateID == 0 || row.EvidencePick == EvidencePickPair && row.EvidenceCandidateID > 0) &&
 		(row.HeaderMode == e2proxy.HeaderPreserve || row.HeaderMode == e2proxy.HeaderProtectedSessionProposal ||
 			row.HeaderMode == e2proxy.HeaderTestAccountPassthrough)
 }
