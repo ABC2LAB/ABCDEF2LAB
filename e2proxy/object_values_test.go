@@ -259,6 +259,131 @@ func TestURLValueAccountRefsUnknownCredentialFirstSource(t *testing.T) {
 	}
 }
 
+// 세션 없는 요청의 본문 값은 요청 URL 값과 같이 다룬다(결정안 docs/anonymous-request-body-origin-decision.md, 사용자 2026-12-08).
+// 12/7 VAmPI 모양: Worker가 빈 자격으로 보낸 책 만들기 401·고치기 405의 본문이 책 이름을 근거 아님으로 굳혀, 뒤에 A가 같은 이름으로
+// 만든 책을 B가 읽어도 값 주인이 실리지 않았다. 세션 없음은 자격 헤더가 없는 요청과 계정을 정하지 못한 자격을 실은 요청 둘 다다.
+func TestURLValueAccountRefsAnonymousRequestBody(t *testing.T) {
+	var mu sync.Mutex
+	// latest는 대상이 받아들인 마지막 제목이다. 계정이 요청 URL에 값을 싣지 않고 응답에서만 보게 하는 데 쓴다(요청 URL에 실으면
+	// 자기 URL 거르기에 걸려 처음 출처 규칙을 보지 못한다).
+	var latest string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var in struct {
+			Title string `json:"title"`
+		}
+		_ = json.Unmarshal(body, &in)
+		user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		member := user == "synthetic-a" || user == "synthetic-b"
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/allowed/v1/books" && r.Method == http.MethodPost && member:
+			latest = in.Title
+			_, _ = io.WriteString(w, `{"status":"created"}`)
+		case r.URL.Path == "/allowed/v1/books" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"status":"fail"}`)
+		case r.URL.Path == "/allowed/v1/echo" && r.Method == http.MethodPost && !member:
+			// 거부 응답이 요청 본문 값을 되울린다.
+			w.WriteHeader(http.StatusUnauthorized)
+			out, _ := json.Marshal(map[string]string{"status": "fail", "rejected": in.Title})
+			_, _ = w.Write(out)
+		case r.URL.Path == "/allowed/v1/suggestions" && r.Method == http.MethodPost:
+			// 세션 없이도 받아 주는 공개 쓰기.
+			latest = in.Title
+			_, _ = io.WriteString(w, `{"status":"accepted"}`)
+		case r.URL.Path == "/allowed/v1/latest":
+			out, _ := json.Marshal(map[string]string{"latest": latest})
+			_, _ = w.Write(out)
+		case strings.HasPrefix(r.URL.Path, "/allowed/v1/books/") && r.Method == http.MethodPatch:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = io.WriteString(w, `{"status":"fail"}`)
+		case strings.HasPrefix(r.URL.Path, "/allowed/v1/books/"):
+			_, _ = io.WriteString(w, `{"secret":"shelf"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	// 세션 없는 요청 두 모양: 자격 헤더 없음, 계정을 정하지 못한 자격(빈·틀린 토큰).
+	for _, anonymous := range []struct{ name, credential string }{{"no_credential", ""}, {"unresolved_credential", "synthetic-unknown"}} {
+		t.Run(anonymous.name, func(t *testing.T) {
+			cfg := coreConfig(t, target.URL, &coreRecorder{}, 40)
+			cfg.HeaderMode = HeaderTestAccountPassthrough
+			cfg.Rules[0].Methods = []string{"GET", "POST", "PATCH"}
+			cfg.ResolveSentAccount = func(header http.Header) string {
+				return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[header.Get("Authorization")]
+			}
+			_, call := coreOpen(t, cfg)
+			send := func(method, path, account, body string, status int) HTTPObservation {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, target.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if body != "" {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				if account != "" {
+					req.Header.Set("Authorization", "Bearer "+account)
+				}
+				resp, r, err := call.Do(context.Background(), req)
+				if err != nil || r.Reason != Complete {
+					t.Fatalf("%s %s: %v %+v", method, path, err, r)
+				}
+				resp.Body.Close()
+				observations := call.Result().Observations
+				o := observations[len(observations)-1]
+				if o.StatusCode != status {
+					t.Fatalf("%s %s: 상태 %d, 시험 전제 %d", method, path, o.StatusCode, status)
+				}
+				if (account == "synthetic-a" || account == "synthetic-b") == (o.RequestAccountRef == "") {
+					t.Fatalf("%s %s: 계정 귀속이 시험 전제와 다름: %+v", method, path, o)
+				}
+				return o
+			}
+			refs := func(o HTTPObservation) string { return strings.Join(o.URLValueAccountRefs, ",") }
+			who := anonymous.credential
+
+			// 1. 후보 19 순서: 세션 없는 만들기 401 → 세션 없는 고치기 405 → A 만들기 200 → B 조회 200. 거부된 요청의 본문은
+			// 출처를 정하지 않으므로 A가 만든 값이 A 것이다.
+			send("POST", "/allowed/v1/books", who, `{"title":"amber_ledger_01"}`, 401)
+			send("PATCH", "/allowed/v1/books/amber_ledger_01", who, `{"title":"amber_ledger_01"}`, 405)
+			send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"amber_ledger_01"}`, 200)
+			if o := send("GET", "/allowed/v1/books/amber_ledger_01", "synthetic-b", "", 200); refs(o) != refA {
+				t.Fatalf("거부된 세션 없는 요청 본문이 값 출처를 굳힘: %+v", o)
+			}
+			// 2. 세션 없는 요청이 2xx를 받으면 그 본문 값은 공개 자원이라 근거 아님이다. 뒤에 A 응답에 나와도 A 값이 아니다.
+			send("POST", "/allowed/v1/suggestions", who, `{"title":"birch_folio_02"}`, 200)
+			send("GET", "/allowed/v1/latest", "synthetic-a", "", 200)
+			if o := send("GET", "/allowed/v1/books/birch_folio_02", "synthetic-b", "", 200); refs(o) != "" {
+				t.Fatalf("받아들여진 세션 없는 요청 본문 값이 근거가 됨: %+v", o)
+			}
+			// 4. 세션 없는 요청의 거부 응답이 본문 값을 되울리면 응답에 처음 나온 값이라 근거 아님이다(규칙을 더 두지 않는다).
+			send("POST", "/allowed/v1/echo", who, `{"title":"cedar_atlas_04"}`, 401)
+			send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"cedar_atlas_04"}`, 200)
+			if o := send("GET", "/allowed/v1/books/cedar_atlas_04", "synthetic-b", "", 200); refs(o) != "" {
+				t.Fatalf("거부 응답이 되울린 값이 근거가 됨: %+v", o)
+			}
+			// 미룬 값 규칙은 그대로다: 거부된 세션 없는 본문에 먼저 나온 값을 A가 정한 뒤, B가 자기 응답에서 먼저 보고 요청하면 세지
+			// 않는다. 세션 없는 본문을 아예 기억하지 않으면 여기서 A가 실린다(A 생성 → B 목록 → B 조회 모양).
+			send("POST", "/allowed/v1/books", who, `{"title":"dune_codex_05"}`, 401)
+			send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"dune_codex_05"}`, 200)
+			send("GET", "/allowed/v1/latest", "synthetic-b", "", 200)
+			if o := send("GET", "/allowed/v1/books/dune_codex_05", "synthetic-b", "", 200); refs(o) != "" {
+				t.Fatalf("미룬 값을 B가 자기 응답에서 본 뒤 요청했는데 근거가 됨: %+v", o)
+			}
+		})
+	}
+}
+
 // NodeGoat 모양(12/4 마지막 체인): 세션 없는 /tutorial 안내문 글자에 시드 ID(한 자리 숫자)가 먼저 나와, 계정 페이지 링크·폼의
 // ID가 처음 출처 규칙(세션 없는 트래픽이 처음이면 근거 아님)에 걸려 IDOR 짝이 0이었다. HTML은 링크 속성 URL·폼 값만 보므로 안내문
 // 글자는 출처가 아니고, 계정 페이지 링크(href)·폼(input hidden·option value)의 ID는 A의 것으로 기억된다. 세션 없는 페이지의

@@ -50,13 +50,16 @@ type objectValueSources struct {
 	// first는 값이 처음 나온 출처 계정 판이다. 비어 있으면 근거가 되지 않는다(아직 안 정했거나 근거 아님으로 정함).
 	// 출처는 요청 본문·받은 응답(본문·링크·폼)에 처음 나온 곳으로 정하고, 정한 뒤에는 바꾸지 않는다(사용자 2026-12-03: A가 만든
 	// 객체가 나중에 B의 목록·세션 없는 목록에 나와도 A의 값이다). 요청 URL에서만 본 값은 출처를 정하지 않는다(사용자 2026-12-04:
-	// NodeGoat에서 모델이 로그인 전 세션 없이 /allocations/2를 넣어 본 뒤 A 메뉴 링크에 2가 나와도 A 값이 못 됐다). 근거 아님으로
-	// 정하는 경우: 세션 없는 트래픽의 본문·응답, 2xx를 받은 세션 없는 요청의 URL(공개 자원), 그 계정이 앞서 요청 URL에 실은 값이
-	// 그 계정 응답에 처음 나옴(자기 링크·정적 경로 낱말 — 이걸 A 값으로 치면 두 계정이 같이 여는 /dashboard 같은 메뉴가 짝이 된다).
+	// NodeGoat에서 모델이 로그인 전 세션 없이 /allocations/2를 넣어 본 뒤 A 메뉴 링크에 2가 나와도 A 값이 못 됐다). 세션 없는
+	// 요청의 본문 값도 요청 URL 값과 같이 정하지 않는다(사용자 2026-12-08: VAmPI에서 Worker가 빈 자격으로 보낸 책 만들기 401의
+	// 본문이 책 이름을 근거 아님으로 굳혀, 뒤에 A가 같은 이름으로 만든 책을 B가 읽어도 A 값이 못 됐다. 세션 없는 요청 본문은
+	// Worker가 보낸 값일 뿐이고 대상이 받아들이지 않은 요청은 객체를 만들지 않았다). 근거 아님으로 정하는 경우: 세션 없는 요청이
+	// 받은 응답, 2xx를 받은 세션 없는 요청의 URL·본문(공개 자원), 그 계정이 앞서 요청 URL에 실은 값이 그 계정 응답에 처음
+	// 나옴(자기 링크·정적 경로 낱말 — 이걸 A 값으로 치면 두 계정이 같이 여는 /dashboard 같은 메뉴가 짝이 된다).
 	first string
 	// decided는 출처를 정했는지다(first가 비어도 '근거 아님'으로 정했을 수 있다).
 	decided bool
-	// deferred는 요청 URL에 먼저 나와 출처를 미뤘다가 응답에서 정한 값이다. 이런 값은 그 계정이 자기 응답·요청 본문에서 이미
+	// deferred는 요청 URL(또는 2xx가 아닌 세션 없는 요청 본문)에 먼저 나와 출처를 미뤘다가 뒤에 정한 값이다. 이런 값은 그 계정이 자기 응답·요청 본문에서 이미
 	// 본 값이면 그 계정 요청의 근거에서 뺀다(seenBy). 세션 없이 넣어 본 메뉴 경로 낱말(/memos)이 A 메뉴에서 A 값이 된 뒤, B가
 	// 자기 메뉴에서 같은 낱말을 보고 요청하면 짝이 되는 것을 막는다(A의 객체 id는 B 화면에 나오지 않아 남는다).
 	deferred bool
@@ -103,7 +106,7 @@ type objectValueEvent struct {
 	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
 	account                            string
 	anonymous, includeRefs             bool
-	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
+	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL·요청 본문 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
 	publicURL bool
 	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
 	undo []objectValueUndo
@@ -113,6 +116,15 @@ type objectValueUndo struct {
 	key  [sha256.Size]byte
 	kind uint8
 }
+
+// objectValueSite는 값이 나온 자리다. 처음 출처를 정하는 규칙이 자리마다 다르다.
+type objectValueSite uint8
+
+const (
+	valueInURL objectValueSite = iota
+	valueInRequestBody
+	valueInResponse
+)
 
 const (
 	undoCreated uint8 = iota
@@ -185,9 +197,10 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 	return out
 }
 
-// remember는 값이 나온 출처를 더한다. 출처를 아직 안 정한 값이면 정한다: 계정 요청의 본문·받은 응답이면 그 계정(그 계정이 앞서
-// URL에 실은 값이면 근거 아님), 세션 없는 트래픽의 본문·응답이면 근거 아님, 요청 URL이면 정하지 않음. URL은 requestedBy에,
-// 다른 계정이 처음 출처와 같은 요청에서 본 것은 samePage에 더한다.
+// remember는 값이 나온 출처를 더한다(url이 아니면 요청 본문 자리로 넣는다). 출처를 아직 안 정한 값이면 정한다: 계정 요청의
+// 본문·받은 응답이면 그 계정(그 계정이 앞서 URL에 실은 값이면 근거 아님), 세션 없는 요청이 받은 응답이면 근거 아님, 요청 URL과
+// 세션 없는 요청의 본문이면 정하지 않음(2xx 세션 없는 요청만 근거 아님). URL은 requestedBy에, 다른 계정이 처음 출처와 같은
+// 요청에서 본 것은 samePage에 더한다.
 func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []string, account string, anonymous, url bool) {
 	if len(values) == 0 || account == "" && !anonymous {
 		return
@@ -201,7 +214,7 @@ func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []
 	m.appendEvent(event)
 }
 
-func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, url bool) {
+func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, site objectValueSite) {
 	// event.undo가 nil이 아니어도 늘 적는다. 굳으면 compact가 버린다.
 	if event.account == "" && !event.anonymous {
 		return
@@ -209,6 +222,10 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 	if m.seen == nil {
 		m.seen = map[[sha256.Size]byte]*objectValueSources{}
 	}
+	url := site == valueInURL
+	// 요청 URL 값과 세션 없는 요청의 본문 값은 Worker가 보낸 것일 뿐이라 처음 출처를 정하지 않는다. 그 요청이 세션 없이 2xx를
+	// 받았을 때만(공개 자원) 근거 아님으로 정한다.
+	sentOnly := url || event.anonymous && site == valueInRequestBody
 	for _, key := range keys {
 		src := m.seen[key]
 		created := false
@@ -221,7 +238,7 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 			created = true
 			event.undo = append(event.undo, objectValueUndo{key, undoCreated})
 		}
-		if !src.decided && (!url || event.publicURL) {
+		if !src.decided && (!sentOnly || event.publicURL) {
 			// 처음 출처 정하기. 계정 요청 본문·받은 응답이고, 그 계정이 앞서 요청 URL에 실은 값이 아닐 때만 그 계정 값이다.
 			src.decided = true
 			if !event.anonymous && !url && !containsString(src.requestedBy, event.account) {
@@ -298,9 +315,9 @@ func (m *objectValues) processEventLocked(event *objectValueEvent) {
 	if event.includeRefs {
 		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account)
 	}
-	m.rememberKeysLocked(event.urlKeys, event, true)
-	m.rememberKeysLocked(event.requestKeys, event, false)
-	m.rememberKeysLocked(event.responseKeys, event, false)
+	m.rememberKeysLocked(event.urlKeys, event, valueInURL)
+	m.rememberKeysLocked(event.requestKeys, event, valueInRequestBody)
+	m.rememberKeysLocked(event.responseKeys, event, valueInResponse)
 }
 
 func (m *objectValues) appendEvent(event objectValueEvent) []string {
