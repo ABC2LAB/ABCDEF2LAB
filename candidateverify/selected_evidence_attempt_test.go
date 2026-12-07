@@ -20,6 +20,17 @@ var (
 	evidenceListURL  = strings.Repeat("2", 64)
 	evidenceBookURL  = strings.Repeat("3", 64)
 	evidenceMeURL    = strings.Repeat("4", 64)
+	evidenceOtherURL = strings.Repeat("5", 64)
+	// URL digest마다의 실제 경로(E② 관찰의 request_path). 로그인·목록·내 정보·책 둘.
+	evidencePaths = map[string]string{
+		evidenceLoginURL: "/users/v1/login", evidenceListURL: "/books/v1", evidenceMeURL: "/me",
+		evidenceBookURL: evidenceBookPath, evidenceOtherURL: evidenceOtherPath,
+	}
+)
+
+const (
+	evidenceBookPath  = "/books/v1/quartz-atlas"
+	evidenceOtherPath = "/books/v1/other-book"
 )
 
 type evidenceRequest struct {
@@ -32,7 +43,8 @@ type evidenceRequest struct {
 	login      bool
 }
 
-// evidenceCall은 요청이 여러 건인 Bash 호출 하나의 신뢰 결과와 그 호출을 근거로 낸 후보다.
+// evidenceCall은 요청이 여러 건인 Bash 호출 하나의 신뢰 결과와 그 호출을 근거로 낸 후보다. 후보의 주장 자원은 책 조회
+// (GET evidenceBookPath)로 둔다. 다른 주장은 시험이 바꾼다.
 func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRequest) (db.DiagnosticCandidate, e2runner.TrustedResult) {
 	t.Helper()
 	candidate, calls := v2Fixture(t, "nosniff_missing", "nosniff_missing")
@@ -47,6 +59,7 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 		o := base
 		o.Sequence, o.AttemptRef = r.sequence, "attempt-"+strconv.FormatUint(r.sequence, 10)
 		o.Method, o.StatusCode, o.RequestAccountRef, o.RequestURLDigest = r.method, r.status, r.account, r.url
+		o.RequestPath = evidencePaths[r.url]
 		if r.valueOwner != "" {
 			o.URLValueAccountRefs = []string{r.valueOwner}
 		}
@@ -61,6 +74,7 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 	}
 	candidate.CallRef, candidate.VulnClass, candidate.VerificationClaim, candidate.Name = callRef, vulnClass, "", "candidate "+callRef
 	candidate.ID = 45
+	candidate.ClaimedMethod, candidate.ClaimedPath = "GET", evidenceBookPath
 	candidate.Evidence, candidate.EvidenceDigest = string(raw), db.DiagnosticEvidenceDigest(string(raw))
 	if err := candidate.Validate(); err != nil {
 		t.Fatalf("합성 후보가 유효하지 않음: %v", err)
@@ -110,6 +124,12 @@ func TestSelectedEvidenceObjectLevelPairStoresCrossAccountRequest(t *testing.T) 
 	}
 	if !CandidateOwnsStoredObservation(candidate, row, true) {
 		t.Fatal("짝으로 고른 관찰이 객체 수준 후보의 원본이 아님")
+	}
+	// 주장 자원이 없으면 후보가 어느 요청을 말하는지 몰라 저장하지 않는다.
+	unclaimed := candidate
+	unclaimed.ClaimedMethod, unclaimed.ClaimedPath = "", ""
+	if rows := storedAttempts(t, unclaimed, calls, unclaimed); len(rows) != 0 {
+		t.Fatalf("주장 자원 없는 후보에 관찰이 저장됨: %+v", rows)
 	}
 	// 같은 호출을 근거로 낸 그 밖 유형 후보는 짝으로 고른 관찰을 물려받지 않는다.
 	if CandidateOwnsStoredObservation(candidate, row, false) {
@@ -207,6 +227,78 @@ func TestSelectedEvidenceObjectLevelPairRules(t *testing.T) {
 	rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call, owner}, candidate)
 	if row, ok := rows["call-b-only"]; !ok || len(rows) != 1 || row.Source.Observation.AttemptRef != "attempt-10" {
 		t.Fatalf("다른 호출의 A 요청과 짝이 안 됨: %+v", rows)
+	}
+}
+
+// 후보가 말하는 자원과 고른 관찰이 같은 요청이어야 한다(#1155 이동찬 P1). 한 호출이 자원 X(책)와 Y(다른 책)를 읽었고 교차 계정
+// 짝은 X에만 있는데 유일한 후보가 Y를 말하면, X의 관찰을 Y 후보의 원본으로 붙이지 않는다. 프로그램이 찾은 짝의 B 쪽 요청과
+// 후보의 주장 자원(메서드·실제 경로)이 글자 그대로 같을 때만 저장한다.
+func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
+	// X: A 조회·B 조회(값이 A 트래픽에서 먼저 나옴 = 짝). Y: A 조회·B 조회(짝 표시 없음).
+	pairOnX := []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 3, method: "GET", status: 200, account: evidenceAccountA, url: evidenceOtherURL},
+		{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceOtherURL},
+	}
+	stored := func(requests []evidenceRequest, method, path string) string {
+		t.Helper()
+		candidate, call := evidenceCall(t, "call-two-resources", "bola", requests)
+		candidate.ClaimedMethod, candidate.ClaimedPath = method, path
+		rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)
+		if len(rows) > 1 {
+			t.Fatalf("호출 하나에 관찰이 둘 이상 저장됨: %+v", rows)
+		}
+		row, ok := rows["call-two-resources"]
+		if !ok {
+			return ""
+		}
+		if row.EvidenceCandidateID != candidate.ID || !CandidateOwnsStoredObservation(candidate, row, true) {
+			t.Fatalf("저장 관찰이 후보에 결속되지 않음: %+v", row)
+		}
+		return row.Source.Observation.AttemptRef
+	}
+	if got := stored(pairOnX, "GET", evidenceBookPath); got != "attempt-2" {
+		t.Fatalf("주장과 짝이 같은 요청인데 저장 %q, 기대 attempt-2", got)
+	}
+	for name, claim := range map[string][2]string{
+		"후보가 Y를 말함":    {"GET", evidenceOtherPath},
+		"주장 없음":        {"", ""},
+		"경로만 없음":       {"GET", ""},
+		"메서드만 없음":      {"", evidenceBookPath},
+		"다른 메서드":       {"POST", evidenceBookPath},
+		"소문자 메서드":      {"get", evidenceBookPath},
+		"자리표시 경로":      {"GET", "/books/v1/{book_title}"},
+		"콜론 자리표시":      {"GET", "/books/v1/:book_title"},
+		"끝 빗금":         {"GET", evidenceBookPath + "/"},
+		"대소문자 다른 경로":   {"GET", strings.ToUpper(evidenceBookPath)},
+		"호출에 없는 경로":    {"GET", "/books/v1/unseen"},
+		"A만 요청한 다른 경로": {"GET", "/me"},
+	} {
+		if got := stored(pairOnX, claim[0], claim[1]); got != "" {
+			t.Fatalf("%s: 주장과 짝이 다른데 %q가 저장됨", name, got)
+		}
+	}
+	// 짝이 X·Y 둘 다에 있으면 주장이 가리키는 쪽만 저장한다.
+	pairOnBoth := append([]evidenceRequest(nil), pairOnX...)
+	pairOnBoth[3].valueOwner = evidenceAccountA
+	if got := stored(pairOnBoth, "GET", evidenceBookPath); got != "attempt-2" {
+		t.Fatalf("짝 둘 중 X 주장: %q", got)
+	}
+	if got := stored(pairOnBoth, "GET", evidenceOtherPath); got != "attempt-4" {
+		t.Fatalf("짝 둘 중 Y 주장: %q", got)
+	}
+	// 주장과 같은 B 쪽 요청이 둘이면 어느 시도인지 모른다.
+	twice := append(append([]evidenceRequest(nil), pairOnX...),
+		evidenceRequest{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
+	if got := stored(twice, "GET", evidenceBookPath); got != "" {
+		t.Fatalf("주장과 같은 짝 요청이 둘인데 %q가 저장됨", got)
+	}
+	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다.
+	candidate, call := evidenceCall(t, "call-two-resources", "bola", pairOnX)
+	call.Call.Observations[1].RequestPath = ""
+	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
+		t.Fatalf("실제 경로 없는 짝 요청이 저장됨: %+v", rows)
 	}
 }
 

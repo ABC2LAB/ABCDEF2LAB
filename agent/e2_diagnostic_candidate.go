@@ -179,24 +179,27 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 		"severity_rationale": map[string]any{"type": "string", "maxLength": db.MaxSeverityRationaleBytes, "description": "A short single-line Korean explanation grounded in actual observed impact and known prerequisites. Keep it within 1,024 UTF-8 bytes (about 300 Korean characters); long explanations are truncated at a UTF-8 boundary with an explicit omission marker. No credentials or invented CVSS."},
 		"related_call_refs":  map[string]any{"type": "array", "maxItems": 8, "items": map[string]any{"type": "string", "maxLength": 256}},
 		"call_ref":           map[string]any{"type": "string", "maxLength": 256},
+		"claimed_method":     map[string]any{"type": "string", "maxLength": 16, "description": "HTTP method of the one request this candidate is about, for example GET. Always fill this in for IDOR/BOLA (object-level access control) candidates: without it the candidate cannot continue to follow-up review. Optional for other types."},
+		"claimed_path":       map[string]any{"type": "string", "maxLength": db.MaxCandidateClaimPathBytes, "description": "The actual path of that one request exactly as it was sent: real values filled in, no placeholders such as {id}, :id or <id>, no scheme or host, no query string. Copy it from the call's trusted result (observations[].request_path). For an IDOR/BOLA candidate this is the object URL path that the other account requested. Always fill this in for IDOR/BOLA candidates: without it the candidate cannot continue to follow-up review. Optional for other types."},
 		"vulnclass":          map[string]any{"type": "string", "maxLength": 128},
 		"verification_claim": map[string]any{"type": "string", "enum": []string{"html_nosniff_missing", "server_version_banner"}, "description": "Optional legacy metadata for historical passive/v2 records. It does not confirm a new candidate and does not require additional target calls."},
 		"name":               map[string]any{"type": "string", "maxLength": 512},
 		"summary":            map[string]any{"type": "string", "maxLength": 8192},
 		"remediation":        map[string]any{"type": "string", "maxLength": 8192},
 	}, "required": []string{"call_ref", "vulnclass", "name", "summary"}}
-	// 제공자에게는 정상 문자열 스키마를 알리되, 새 선택 평가 두 칸만 잘못되어도 후보가 사라지지 않게 한다.
+	// 제공자에게는 정상 문자열 스키마를 알리되, 새 선택 평가 두 칸이나 주장 자원 두 칸의 형식만 잘못되어도 스키마 검사에서 후보가
+	// 사라지지 않게 한다(주장 자원 칸은 아래에서 따로 본다).
 	// RawInput은 아래의 핵심/기존 필드 스키마·엄격 디코더·후보 결속 검사를 대신하지 않는다.
 	coreProperties := map[string]any{}
 	for key, value := range schema["properties"].(map[string]any) {
-		if key != "suggested_severity" && key != "severity_rationale" {
+		if key != "suggested_severity" && key != "severity_rationale" && key != "claimed_method" && key != "claimed_path" {
 			coreProperties[key] = value
 		}
 	}
 	coreSchema := map[string]any{"type": "object", "properties": coreProperties, "required": []any{"call_ref", "vulnclass", "name", "summary"}}
 	return actool.Build(actool.Spec{
 		Name:        "submit_diagnostic_candidate",
-		Description: "Preserve a potential vulnerability for review using an actual Bash call_ref from this intent. This tool cannot confirm a vulnerability, change approval, send requests, or invent evidence. Include related_call_refs only for separately recorded calls already available; do not make requests to satisfy a fixed verification claim or count. Explain plausible normal behavior in the summary. Display text must be Korean. Optionally suggest severity only from observed impact, resource sensitivity and known prerequisites in a completed HTTP observation; never infer a rating from the vulnerability class alone. Omit the estimate when evidence is insufficient. Estimates never confirm a finding.",
+		Description: "Preserve a potential vulnerability for review using an actual Bash call_ref from this intent. This tool cannot confirm a vulnerability, change approval, send requests, or invent evidence. Set claimed_method and claimed_path to the one request the candidate is about: the method and the actual path exactly as sent. For IDOR/BOLA candidates always fill both in; a candidate without them is still recorded but cannot continue to follow-up review. Include related_call_refs only for separately recorded calls already available; do not make requests to satisfy a fixed verification claim or count. Explain plausible normal behavior in the summary. Display text must be Korean. Optionally suggest severity only from observed impact, resource sensitivity and known prerequisites in a completed HTTP observation; never infer a rating from the vulnerability class alone. Omit the estimate when evidence is insufficient. Estimates never confirm a finding.",
 		Schema:      schema,
 		RawInput:    true,
 		Concurrent:  func(json.RawMessage) bool { return false },
@@ -224,6 +227,8 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				SuggestedSeverity json.RawMessage `json:"suggested_severity"`
 				SeverityRationale json.RawMessage `json:"severity_rationale"`
 				RelatedCallRefs   []string        `json:"related_call_refs"`
+				ClaimedMethod     json.RawMessage `json:"claimed_method"`
+				ClaimedPath       json.RawMessage `json:"claimed_path"`
 				CallRef           string          `json:"call_ref"`
 				VulnClass         string          `json:"vulnclass"`
 				VerificationClaim string          `json:"verification_claim"`
@@ -295,6 +300,29 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				candidate.SuggestedSeverity, candidate.SeverityRationale, candidate.SeveritySource = severity, boundedSeverityRationale(redact(rationale)), db.WorkerEstimate
 			}
 			candidate = candidate.NormalizedSeverity()
+			// 주장 자원(메서드·실제 경로): 후보가 어느 요청에 관한 것인지 적는 칸이다. 없거나 형식이 틀려도 후보는 저장한다. 그러면
+			// 주장 없이 저장되고, 요청이 여러 건인 호출의 객체 수준 후보는 원본 관찰이 없어 후속 검토로 이어지지 않는다(거절하면
+			// 모델이 다시 내지 않을 때 원래 보고서에 남던 후보를 통째로 잃는다 — 사용자 결정 2026-12-07).
+			claimNote := ""
+			claimGiven := candidateClaimGiven(in.ClaimedMethod) || candidateClaimGiven(in.ClaimedPath)
+			objectLevel := candidateverify.ObjectLevelCandidate(candidate)
+			claimState := "missing" // 칸 없음
+			if method, path, ok := candidateClaim(in.ClaimedMethod, in.ClaimedPath, redact); ok {
+				candidate.ClaimedMethod, candidate.ClaimedPath = method, path
+				claimState = "filled"
+			} else if claimGiven {
+				claimState = "invalid" // 칸은 있는데 형식이 틀림
+				claimNote = candidateClaimInvalidNote
+			} else if objectLevel {
+				claimNote = candidateClaimMissingNote
+			}
+			// 다음 회차에서 모델이 이 칸을 얼마나 채웠는지 센다: 후보 제출마다 한 줄, 사유 코드에 종류(object·other)와 상태
+			// (filled·missing·invalid)를 싣는다. 상태 값 incomplete는 진단 로그 자체가 불완전하다는 뜻이라 쓰지 않는다.
+			claimKind := "other"
+			if objectLevel {
+				claimKind = "object"
+			}
+			event("candidate_claim_checked", "completed", "candidate_claim_"+claimKind+"_"+claimState, in.CallRef)
 			// 한국어 칸 언어 섞임은 저장될 글(가린 뒤)로 본다. 섞이면 붙잡아 두고 섞인 칸·조각을 짚어 다시 쓰게 하며(최대
 			// db.MaxDiagnosticLanguageRewrites번), 그래도 섞이면 표시를 붙여 저장한다(회차·후보를 막지 않는다).
 			findings := candidateLanguageFindings(candidate)
@@ -330,9 +358,35 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if asks > 0 {
 				languageDone[doneKey] = asks
 			}
-			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding."), nil
+			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote), nil
 		},
 	})
+}
+
+// 주장 자원 칸이 없거나 형식이 틀릴 때 저장 결과에 덧붙여 모델에 알리는 글이다(영어). 후보는 이미 저장됐다.
+const (
+	candidateClaimMissingNote = " claimed_method and claimed_path were not given: this IDOR/BOLA candidate is recorded but cannot continue to follow-up review. " +
+		"For IDOR/BOLA candidates always set both to the one request that shows the cross-account access."
+	candidateClaimInvalidNote = " claimed_method and claimed_path were not recorded: give both, an HTTP method and the actual path exactly as sent " +
+		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path)."
+)
+
+func candidateClaimGiven(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+// candidateClaim은 도구 입력의 주장 메서드·경로를 읽는다. 둘 다 문자열이고 형식이 맞을 때만(db.ValidCandidateClaim) 준다. 메서드는
+// 대문자로 맞추고, 경로는 저장 기록이라 우리 보호 값을 가린 뒤 다시 형식을 본다(가려져 바뀐 경로는 짝 기록과 맞지 않아 쓰이지 않는다).
+func candidateClaim(rawMethod, rawPath json.RawMessage, redact func(string) string) (string, string, bool) {
+	var method, path string
+	if json.Unmarshal(rawMethod, &method) != nil || json.Unmarshal(rawPath, &path) != nil {
+		return "", "", false
+	}
+	method, path = strings.ToUpper(strings.TrimSpace(method)), redact(strings.TrimSpace(path))
+	if !db.ValidCandidateClaim(method, path) {
+		return "", "", false
+	}
+	return method, path, true
 }
 
 // 호출 전에 실행 보호 값·DLP를 먼저 가린다. 설명의 잘림은 HTTP 관찰의 잘림이 아니다.

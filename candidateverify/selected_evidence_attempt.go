@@ -8,10 +8,9 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 )
 
-// EvidencePickPair는 요청이 여러 건인 호출에서 프로그램이 E② 교차 계정 짝 기록으로 근거 시도를 골랐다는 표시다
-// (StoredObservationV2.EvidencePick, 객체 수준 접근통제 후보). 모델이 시도를 지목하는 길은 두지 않는다: 후보에 메서드·경로 칸이
-// 없어 지목이 후보의 주장과 맞는지 프로그램이 확인할 수 없고, 틀린 지목은 다른 자원의 시험 결과를 이 후보에 붙인다
-// (사용자 결정 2026-12-07).
+// EvidencePickPair는 요청이 여러 건인 호출에서 프로그램이 E② 교차 계정 짝 기록으로 근거 시도를 골랐고, 그 시도의 메서드·경로가
+// 후보의 주장 자원과 같다는 표시다(StoredObservationV2.EvidencePick, 객체 수준 접근통제 후보). 모델의 주장만으로는 고르지 않고
+// (틀린 주장은 다른 자원의 시험 결과를 이 후보에 붙인다), 짝 기록만으로도 고르지 않는다(후보가 그 자원을 말하는지 모른다).
 const EvidencePickPair = "cross_account_pair"
 
 // EvidencePick은 호출 하나에서 고른 근거 시도, 고른 근거, 그 관찰이 결속되는 후보 하나다.
@@ -21,10 +20,13 @@ type EvidencePick struct {
 	CandidateID int64
 }
 
-// CrossAccountRequest는 교차 계정 객체 요청 짝에서 B 쪽(다른 계정의 값을 URL에 실은) 요청이다.
+// CrossAccountRequest는 교차 계정 객체 요청 짝에서 B 쪽(다른 계정의 값을 URL에 실은) 요청이다. Method·Path는 그 요청의 메서드와
+// E②가 기록한 실제 경로(EscapedPath, 우리 보호 값이 든 경로면 빈 값)다.
 type CrossAccountRequest struct {
 	CallRef    string
 	AttemptRef string
+	Method     string
+	Path       string
 }
 
 // CrossAccountObjectRequests는 회차의 교차 계정 객체 요청 짝에서 B 쪽 요청을 낸다(사용자 결정 2026-12-03, IDOR 목표 근거와 같은 규칙).
@@ -51,7 +53,8 @@ func CrossAccountObjectRequests(results []e2runner.TrustedResult) []CrossAccount
 			sent[request{o.Method, o.RequestURLDigest, o.RequestAccountRef}] = true
 			for _, owner := range o.URLValueAccountRefs {
 				if owner != "" && owner != o.RequestAccountRef {
-					claims = append(claims, claim{request{o.Method, o.RequestURLDigest, owner}, CrossAccountRequest{result.Call.CallRef, o.AttemptRef}})
+					claims = append(claims, claim{request{o.Method, o.RequestURLDigest, owner},
+						CrossAccountRequest{CallRef: result.Call.CallRef, AttemptRef: o.AttemptRef, Method: o.Method, Path: o.RequestPath}})
 				}
 			}
 		}
@@ -73,30 +76,39 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 }
 
 // SelectedEvidenceAttempts는 호출마다 저장할 근거 시도를 정한다(요청이 여러 건인 호출에만 쓰인다).
-//   - 객체 수준 접근통제 후보(objectLevel): 프로그램이 고른다. 그 후보의 호출에 교차 계정 짝의 B 쪽 요청이 정확히 하나일 때 그
-//     시도다. 없거나 둘 이상이면 고르지 않는다(사용자 결정 2026-12-07).
+//   - 객체 수준 접근통제 후보(objectLevel)만 고른다. 두 출처가 같은 요청을 가리켜야 한다(사용자 결정 2026-12-07):
+//     프로그램이 E② 기록으로 찾은 교차 계정 짝의 B 쪽 요청, 그리고 후보가 적은 주장 자원(ClaimedMethod·ClaimedPath). 그 후보의
+//     호출에 주장과 메서드·실제 경로가 글자 그대로 같은 B 쪽 요청이 정확히 하나일 때 그 시도다.
+//   - 주장이 없거나, 맞는 B 쪽 요청이 없거나 둘 이상이면 고르지 않는다. 후보가 가리키는 자원과 관찰의 결속을 확인할 수 없기
+//     때문이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은 X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음).
 //   - 그 밖 후보: 고르지 않는다(지금처럼 저장하지 않음).
-//   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 어느 후보의 근거인지 정할 수 없어
+//   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장 관찰이 호출당 하나라서
 //     고르지 않는다(#1155 이동찬 P1: 서로 다른 후보가 같은 관찰을 각자의 원본으로 받음).
 func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel func(db.DiagnosticCandidate) bool) map[string]EvidencePick {
-	pairs := map[string][]string{}
+	pairs := map[string][]CrossAccountRequest{}
 	for _, p := range CrossAccountObjectRequests(calls) {
-		pairs[p.CallRef] = append(pairs[p.CallRef], p.AttemptRef)
+		pairs[p.CallRef] = append(pairs[p.CallRef], p)
 	}
-	owners := map[string][]int64{}
+	owners := map[string][]db.DiagnosticCandidate{}
 	for _, c := range candidates {
 		if objectLevel != nil && objectLevel(c) {
-			owners[c.CallRef] = append(owners[c.CallRef], c.ID)
+			owners[c.CallRef] = append(owners[c.CallRef], c)
 		}
 	}
 	picks := map[string]EvidencePick{}
-	for ref, ids := range owners {
+	for ref, own := range owners {
 		// 후보 ID가 없는 후보는 결속할 수 없다: 저장 쪽(selectedObservation)이 후보 없는 고르기를 버린다.
-		if len(ids) != 1 {
+		if len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
 			continue
 		}
-		if own := pairs[ref]; len(own) == 1 {
-			picks[ref] = EvidencePick{AttemptRef: own[0], By: EvidencePickPair, CandidateID: ids[0]}
+		var matched []string
+		for _, p := range pairs[ref] {
+			if p.Method == own[0].ClaimedMethod && p.Path == own[0].ClaimedPath {
+				matched = append(matched, p.AttemptRef)
+			}
+		}
+		if len(matched) == 1 {
+			picks[ref] = EvidencePick{AttemptRef: matched[0], By: EvidencePickPair, CandidateID: own[0].ID}
 		}
 	}
 	return picks

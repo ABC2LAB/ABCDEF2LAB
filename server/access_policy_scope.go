@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/report"
 )
@@ -15,9 +16,9 @@ import (
 // 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보다(작업 지시 §3.4). E③ 수평·수직 어느 쪽에도 넣지 않고 LLM 검증으로도
 // 넘기지 않는다 — 확인되지 않은 상태로 남고 사유는 access_kind_ambiguous다.
 const (
-	AccessPolicyObject    = "object"
-	AccessPolicyFunction  = "function"
-	AccessPolicyAmbiguous = "ambiguous"
+	AccessPolicyObject    = candidateverify.AccessKindObject
+	AccessPolicyFunction  = candidateverify.AccessKindFunction
+	AccessPolicyAmbiguous = candidateverify.AccessKindAmbiguous
 )
 
 // 식별자 모양 경로 조각(계약 §2). 대상 앱 이름·경로를 하드코딩하지 않고 값의 모양만 본다.
@@ -50,32 +51,12 @@ func AccessPolicyTemplate(path string) string {
 // AccessPolicyKindOf는 후보 분류 낱말로 종류를 고른다(계약 §2). 접근통제 후보가 아니면 빈 값이다. 모델 문구는 종류만 고르고
 // 정책 답을 짓지 않는다.
 func AccessPolicyKindOf(labels ...string) string {
-	text := strings.ToLower(strings.Join(labels, " "))
-	has := func(words ...string) bool {
-		for _, w := range words {
-			if strings.Contains(text, w) {
-				return true
-			}
-		}
-		return false
-	}
-	function := has("bfla", "function-level", "function level", "privilege")
-	object := has("idor", "bola", "object-level", "object level")
-	switch {
-	case function && object:
-		// 객체 수준과 기능 수준을 둘 다 적었다. 한쪽 판정기를 임의로 고르지 않는다.
-		return AccessPolicyAmbiguous
-	case function:
-		return AccessPolicyFunction
-	case object || has("access_control", "access control", "broken_access", "authorization"):
-		return AccessPolicyObject
-	}
-	return ""
+	return candidateverify.AccessKindOf(labels...)
 }
 
 // candidateObjectLevel은 후보가 객체 수준 접근통제 후보(BOLA·IDOR)인지다. 근거 시도를 프로그램이 고를지 가른다.
 func candidateObjectLevel(c db.DiagnosticCandidate) bool {
-	return AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name) == AccessPolicyObject
+	return candidateverify.ObjectLevelCandidate(c)
 }
 
 // accessClassOfCandidate는 최초 후보 표기(유형·주장·이름)에서 유도한 접근통제 분류다(보고서 D4, 미검증). 기능 수준은 BFLA, 객체
