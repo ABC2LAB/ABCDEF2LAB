@@ -68,6 +68,7 @@ export function urlStateText(state: UrlState, verified = true): string {
 export function urlOutcomeText(
   job: Pick<URLDiagnosisJob, "state" | "outcome" | "closing_reason" | "intent_outcomes">,
   format: "detail" | "compact" = "detail",
+  goalsUnresolved = false,
 ): string {
   const compact = format === "compact";
   if (compact && job.state === "cancelled") return "중지됨";
@@ -75,11 +76,13 @@ export function urlOutcomeText(
   if (!c) return "";
   const finished = c.done + c.policy_limited;
   const goalMet = c.goal_met ?? 0;
+  // 목표 일부가 미결(판단 불가)로 닫혀 끝났으면 '목표 달성'이 아니라 '목표 결론'으로 멈춘 것이다(#1139, 절대 규칙 5).
+  const goalStop = goalsUnresolved ? "목표 결론(달성 · 판단 불가)으로 중단" : "목표 달성(계획자 판단)으로 중단";
   const remaining = c.incomplete + c.stopped;
   // 목표 달성으로 멈춘 작업은 검사를 끝낸 것도 끊긴 것도 아니라 따로 보인다(#875 발견 6, #894 경준 리뷰).
   if (job.state === "cancelled")
     return goalMet > 0
-      ? `중지됨 · 끝난 ${finished} · 목표 달성(계획자 판단)으로 중단 ${goalMet} / 끊긴 ${remaining + c.unknown}`
+      ? `중지됨 · 끝난 ${finished} · ${goalStop} ${goalMet} / 끊긴 ${remaining + c.unknown}`
       : `중지됨 · 끝난 ${finished} / 끊긴 ${remaining + c.unknown}`;
   if (job.state !== "completed" || !job.outcome) return "";
   const parts: string[] = [];
@@ -93,7 +96,7 @@ export function urlOutcomeText(
   if (c.policy_limited > 0) parts.push(`정책상 검증 안 됨 ${c.policy_limited}`);
   // 목표 달성으로 작업이 끝나 멈춘 작업은 남은 작업이 아니라 따로 보인다(#875 발견 6). 목표 달성은 계획자(모델) 판단이지
   // 프로그램이 검증한 사실이 아니라서 문구에 그렇게 적는다(#894 경준 리뷰, 절대 규칙 4).
-  if (goalMet > 0) parts.push(`목표 달성(계획자 판단)으로 중단 ${goalMet}`);
+  if (goalMet > 0) parts.push(`${goalStop} ${goalMet}`);
   if (job.closing_reason === "budget_limited")
     parts.push(compact ? "예산 상한에서 마감" : "예산 상한에서 마감 · 찾은 취약점은 보존");
   return parts.join(" · ");

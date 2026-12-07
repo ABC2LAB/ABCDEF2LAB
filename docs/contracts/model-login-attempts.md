@@ -293,6 +293,8 @@
   - `run_summary`의 `goals`(전체·달성·미결·열린 수, 미결 목표별 유형·사유).
   - 보고서 3장 관리자 요약의 목표 줄.
   - 평가 작업 끝 행 `goals_unresolved`(`scripts/eval/runner_split_ports.py`).
+  - 목표 API(`GET /api/tasks/{id}/goals`)의 `unresolved_reason`: `abandoned` 목표에만 싣는다. 값은 `test_accounts_unavailable` 하나이고, 비었거나 어휘 밖이면 `unknown`이다.
+  - 화면: 끝난 회차 요약의 '목표 결론' 칸에 달성(계획자 판단) · 판단 불가(사유 문구) · 결론 없음 수를 보인다. 미결이 섞이면 실행 결과 줄의 '목표 달성으로 중단'을 '목표 결론(달성 · 판단 불가)으로 중단'으로 쓴다. 사유 코드는 그대로 보이지 않는다.
   - intent 결과(`intent_outcomes`)에는 새 칸을 넣지 않는다.
 
 ## 6. 저장과 읽는 쪽
