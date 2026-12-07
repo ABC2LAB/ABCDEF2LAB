@@ -32,7 +32,8 @@ ENDPOINTS = [("GET", "/items/{id}"), ("POST", "/orders"), ("GET", "/hidden/repor
 def llm_record(user_texts, system="see /system-only for help"):
     req = {"system": system, "tools": [{"description": "GET /tool-doc"}],
            "messages": [{"role": "user", "content": [{"type": "text", "text": t} for t in user_texts]},
-                        {"role": "assistant", "content": [{"type": "tool_use", "input": {"url": "http://t/assistant-only"}}]},
+                        {"role": "assistant", "content": [{"type": "text", "text": "I will try /assistant-only"},
+                                                          {"type": "tool_use", "input": {"url": "http://t/assistant-only"}}]},
                         {"role": "user", "content": [{"type": "tool_result", "content": "found link http://t:8/hidden/report?x=1"}]}]}
     return {"request_body": json.dumps({"format": "llmrec_text_v1", "text": json.dumps(req)})}
 
@@ -115,7 +116,10 @@ class TestORun(unittest.TestCase):
         out = self.run_o(self.f.coverage())
         self.assertEqual(out["endpoints"]["session_naming"], "account_coverage_matrix")
         self.assertEqual(out["endpoints"]["tested_by_session"], {"alice": 1, "bob": 1, "none": 1, "unattributed": 1})
-        names, naming = ec.label_refs(ec.o_requests(self.f.run), {"body": {"matrix": {"columns": ["alice"], "rows": []}}})
+        # 건수가 하나라도 다르면 이름을 붙이지 않는다(겹치기만 하는 열로 짐작하지 않는다)
+        off = self.f.coverage()
+        off["body"]["matrix"]["rows"][0]["cells"]["alice"]["counts"]["response_observed"] = 2
+        names, naming = ec.label_refs(ec.o_requests(self.f.run), off)
         self.assertEqual(naming, "first_seen_order(matrix_mismatch)")
         self.assertEqual(sorted(names.values()), ["account_ref_1", "account_ref_2"])
 

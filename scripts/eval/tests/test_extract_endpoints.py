@@ -25,6 +25,9 @@ paths:
     post:
       requestBody:
         content: {}
+      x-flags:
+        head:
+          enabled: true
   '/users/v1/{username}':
     # 주석 줄
     get:
