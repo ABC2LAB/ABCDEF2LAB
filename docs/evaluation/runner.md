@@ -202,7 +202,7 @@ python3 -I scripts/eval/endpoint_coverage.py --endpoints evaluation-gt/<대상>/
 ```
 
 - 엔드포인트 목록 `evaluation-gt/<대상>/endpoints.json`은 대상 자체(VAmPI·crAPI 공식 OpenAPI 명세, NodeGoat 라우트 소스)에서 `scripts/eval/extract_endpoints.py`로만 만든다. 출처·핀·파일 해시가 파일에 있다. 채점 전용이고 제품 입력에 넣지 않는다. 정의(발견은 경로 단위, 시험은 진단 요청만 — 탐색 요청은 요청별 기록이 없어 빠짐)는 `endpoint_coverage.py` 머리말.
-- `--gt-result`는 같은 대상·정답 핀의 `gt_compare.py` 결과만 받는다. 발견 기록이 없거나 경로를 모르는 요청 때문에 누락 사유를 확정할 수 없으면 `not_measured`로 표시하고, 경로 미확인 요청 수를 따로 적는다.
+- `--gt-result`는 같은 대상·정답 핀의 `gt_compare.py` 결과만 받는다. 발견 기록이 없거나 경로를 모르는 요청 때문에 누락 사유를 확정할 수 없으면 `not_measured`로 표시하고, 경로 미확인 요청 수를 따로 적는다. 놓친 정답의 사유는 정답 엔드포인트 하나만 도달해도 `tested_not_caught`이므로, 정답 엔드포인트가 여럿이면 도달 못 한 엔드포인트를 따로 적는다(쓰기 요청만 안 나간 경우 등).
 
 - 대상 데이터 변화는 러너 설정 `state`를 켠 **B 회차**만 잰다(분리 배치 O 러너는 상태 비교를 하지 않는다). SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
 - 파생 파일도 원문 경로·발견 제목을 담으므로 회차 디렉터리 안에 둔다(`b_candidates.py`는 0600으로 만들고 같은 이름을 덮어쓰지 않는다).
