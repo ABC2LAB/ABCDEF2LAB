@@ -97,6 +97,42 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	if n := strings.Count(string(page), "<dt>원본 관찰 요청</dt>"); n != 2 {
 		t.Errorf("HTML 원본 관찰 요청 칸 %d개, 기대 2", n)
 	}
+	// 후속 검토(ReadCandidateAccessObservation)와 같은 규칙이어야 하는 두 경우.
+	// (가) 고른 관찰이 결속된 후보가 지금 규칙으로는 객체 수준이 아니다(종류 판정 규칙이 바뀐 뒤 옛 회차를 읽을 때): 원본을 붙이지 않는다.
+	// 저장된 유형만 바꿔 만들고, 아래 손상 검사가 짝 원본을 다시 쓰도록 확인 뒤 되돌린다.
+	// (나) 다른 회차의 유효한 후보가 이 회차 관찰과 같은 호출 참조를 가진다: 이 회차 관찰을 원본으로 받지 않는다.
+	const objectClass, otherClass = "IDOR/BOLA (Broken Object Level Authorization)", "information_disclosure"
+	setPairClass := func(class string) {
+		t.Helper()
+		if _, err := s.m.pg.DB.ExecContext(t.Context(), `UPDATE exploration_nodes SET payload=jsonb_set(payload, '{diagnostic_candidate_v1,vulnclass}', to_jsonb($2::text)) WHERE id=$1`, pairID, class); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPairClass(otherClass)
+	otherRunID, _ := storeMultiRequestCandidateInRun(t, s, taskID, 0, "synthetic-other-run", "call-single", "security_misconfiguration", singlePath, paths, []e2proxy.HTTPObservation{
+		{Sequence: 60, AttemptRef: "attempt-60", Method: "GET", StatusCode: 200, RequestURLDigest: singleURL},
+	})
+	changed, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedWant := map[string][2]string{
+		fmt.Sprintf("candidate-%d", pairID):     {"GET " + bookPath, ""},
+		fmt.Sprintf("candidate-%d", otherRunID): {"GET " + singlePath, ""},
+		fmt.Sprintf("candidate-%d", singleID):   {"", "GET " + singlePath},
+	}
+	for _, e := range changed.Entries {
+		if w, ok := changedWant[e.ID]; ok {
+			if g := [2]string{e.ClaimedRequest, e.OriginalRequest}; g != w {
+				t.Errorf("%s: 주장·원본 요청 = %q, 기대 %q", e.ID, g, w)
+			}
+			delete(changedWant, e.ID)
+		}
+	}
+	if len(changedWant) != 0 {
+		t.Fatalf("보고서에 없는 후보 항목: %v", changedWant)
+	}
+	setPairClass(objectClass)
 	// 저장 관찰 수가 종료 기록과 다르면(손상) 보고서는 그대로 나오고 원본 관찰 요청만 비운다. 주장 칸은 후보 기록이라 남는다.
 	if _, err := s.m.pg.DB.ExecContext(t.Context(), `DELETE FROM diagnostic_candidate_observations_v2 WHERE task_id=$1 AND call_ref='call-single'`, taskID); err != nil {
 		t.Fatal(err)
