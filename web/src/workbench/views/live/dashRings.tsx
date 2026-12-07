@@ -152,7 +152,9 @@ export function RingCard({
       <h3>{title}</h3>
       <div className={s["dring-b"]}>
         {ring}
-        <ul className={s["dring-l"]}>
+        {/* 딱지 범례(위험도)는 수를 딱지 바로 옆에 붙이고 그 묶음을 카드 오른쪽 끝에 둔다 — 딱지는 원 옆 · 수는 오른쪽 끝이면
+            짝이 멀어 안 읽혔다(사용자 12/07). 두 칸 격자라 딱지 폭이 달라도 수는 한 줄로 선다 */}
+        <ul className={cx(s["dring-l"], legend.some((l) => l.tag) && s["dring-tl"])}>
           {legend.map((l) => (
             <li key={l.key}>
               {l.tag ?? (

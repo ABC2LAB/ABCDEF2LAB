@@ -1520,6 +1520,15 @@ a.ph:hover {
   border-radius: 6px;
   overflow: hidden;
 }
+/* 취약점 목록 칸(점검별 대시보드 발견 · 검토 대상, 보고서 취약점 목록): 줄을 다 그리고 이 칸 안에서만 스크롤한다(사용자 12/07 —
+   [모두 보기] 대신). 줄 높이가 제목 길이에 따라 66 ~ 111px 이라 줄 수 대신 높이로 묶는다. 화면이 낮으면 화면 높이에 맞춘다 */
+.list.list-scroll {
+  max-height: clamp(320px, 60vh, 560px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -7527,12 +7536,17 @@ select.dash-pick {
     grid-template-columns: minmax(0, 1fr) minmax(60px, 1fr);
   }
 }
-@media (max-width: 1280px) {
+/*
+ * 점검별 대시보드 원 카드 줄: 창 폭이 아니라 본문 칸(.vm) 폭으로 칸 수를 정한다. 창이 넓어도 왼쪽 목록 · 오른쪽 패널이 있으면
+ * 본문이 좁아, 네 칸이면 카드 하나가 180px 쯤까지 줄어 범례 이름이 사라지고 위험도 수가 카드 밖으로 밀렸다(사용자 12/06).
+ * 카드 하나에 원(104px) + 범례(딱지 · 수 약 130px) + 안쪽 여백이 들어가야 해서 280px 쯤이 하한이다
+ */
+@container (max-width: 1180px) {
   .drings {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 560px) {
+@container (max-width: 580px) {
   .drings {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -7635,6 +7649,24 @@ select.dash-pick {
   font-weight: 600;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+}
+/* 딱지 범례(위험도): 딱지 칸 · 수 칸 두 칸 격자, 수는 딱지 바로 옆, 묶음은 카드 오른쪽 끝에 붙인다(사용자 12/07) */
+.dring-l.dring-tl {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  justify-content: end;
+  align-items: center;
+  gap: 4px 10px;
+}
+.dring-l.dring-tl li {
+  display: contents;
+}
+.dring-l.dring-tl b {
+  margin-left: 0;
+}
+/* 딱지는 가장 긴 이름('위험도 미평가') 폭으로 늘어나니 글자를 딱지 가운데에 둔다(사용자 12/07 — 왼쪽에 붙어 보였다) */
+.dring-l.dring-tl .sev {
+  justify-content: center;
 }
 .dring-n {
   margin: 0;
