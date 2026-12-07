@@ -88,7 +88,7 @@ func FetchOpenRouterEndpoints(ctx context.Context, model string) ([]byte, error)
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: openRouterEndpointsTimeout,
 		ResponseHeaderTimeout: openRouterEndpointsTimeout, DialContext: openRouterDial},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errOpenRouterRequote }}
-	// 모델 이름은 승인 manifest가 고정한 값(OpenRouterModel)이라 경로 조각 검사를 다시 하지 않는다.
+	// 모델 이름은 승인 manifest가 고정한 값(허용 목록 안, OpenRouterModelAllowed)이라 경로 조각 검사를 다시 하지 않는다.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, OpenRouterBaseURL+"/models/"+model+"/endpoints", nil)
 	if err != nil || req.URL.Host != "openrouter.ai" {
 		return nil, errOpenRouterRequote

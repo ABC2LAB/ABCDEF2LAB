@@ -2,6 +2,7 @@ package diagnosticlog
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -39,8 +40,20 @@ var tools = vocabulary("graph_overview list_findings list_facts node_detail expa
 var goalClasses = vocabulary("idor access_control other")
 var roles = vocabulary("goals planner worker mainagent judge reporter unknown")
 
-// 지금 보내는 모델은 3.6이다. 3.5는 2026-11-14 전 진단 기록을 다시 읽을 때만 나온다.
-var models = vocabulary("qwen/qwen3.6-35b-a3b qwen/qwen3.5-35b-a3b")
+// models는 진단 기록의 모델 칸이다. llmpolicy.OpenRouterRecordModels(보낼 수 있는 모델 + 기록 전용 3.5)와 같아야 한다(llmpolicy
+// 시험이 대조한다 — 이 패키지는 llmpolicy를 import하지 못한다).
+var models = vocabulary("qwen/qwen4-35b-a3b deepseek/deepseek-v4.1-flash-1017 qwen/qwen3.6-35b-a3b qwen/qwen3.5-35b-a3b")
+
+// KnownModels는 진단 기록 모델 칸이 받는 값이다(정렬, 사본).
+func KnownModels() []string {
+	out := make([]string, 0, len(models))
+	for m := range models {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
+}
+
 var providers = vocabulary("openrouter local")
 
 // protectedKinds는 모델 입력 보내기 전 검사가 남기는 보호 값 종류다(modelguard.Kind와 같아야 한다, 시험이 대조). 값은 남기지

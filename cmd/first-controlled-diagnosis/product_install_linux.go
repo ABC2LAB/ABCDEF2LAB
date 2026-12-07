@@ -669,7 +669,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 		if e != nil {
 			return errPreparation
 		}
-		if add("openrouter", llmpolicy.OpenRouterModel, llmpolicy.OpenRouterBaseURL, 256, int(p.Limits().OutputPerCall), c.OpenRouterManifest) != nil {
+		if add("openrouter", p.Model(), llmpolicy.OpenRouterBaseURL, 256, int(p.Limits().OutputPerCall), c.OpenRouterManifest) != nil {
 			return errPreparation
 		}
 	}

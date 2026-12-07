@@ -21,7 +21,7 @@ import (
 
 func openRouterFixture(t *testing.T) *OpenRouterPolicy {
 	t.Helper()
-	m := openRouterManifest{Version: 1, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterModel,
+	m := openRouterManifest{Version: 1, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterDefaultModel,
 		ProviderSlug: "fixture/endpoint", ExpectedProviderName: "Fixture", ApprovalID: "fixture-approval",
 		ExpiresAt: time.Now().Add(time.Hour), StrictPrivacyAck: true, AccountSpendCapAck: true,
 		MaxRequests: 3, MaxInputTokens: 3 * openRouterContext, MaxOutputTokens: 300, MaxCostMicros: 1000000,
@@ -39,13 +39,13 @@ type openRouterRT func(*http.Request) (*http.Response, error)
 
 func (f openRouterRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-const openRouterReply = `{"model":"qwen/qwen3.6-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
+const openRouterReply = `{"model":"qwen/qwen4-35b-a3b","provider":"Fixture","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
 
 func openRouterResponse(body string) *http.Response {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 func openRouterRequest() *http.Request {
-	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"synthetic"}],"max_tokens":100,"stream":false}`))
+	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"synthetic"}],"max_tokens":100,"stream":false}`))
 	return r
 }
 func TestOpenRouterWirePrivacyBudget(t *testing.T) {
@@ -90,10 +90,10 @@ func TestOpenRouterRejectsUnsafeRequests(t *testing.T) {
 			r.Body = io.NopCloser(strings.NewReader(`{"model":"other","messages":[],"max_tokens":1}`))
 		},
 		func(r *http.Request) {
-			r.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"content":"x"}],"max_tokens":101}`))
+			r.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"content":"x"}],"max_tokens":101}`))
 		},
 		func(r *http.Request) {
-			r.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"content":"x"}],"max_tokens":1,"stream":true}`))
+			r.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"content":"x"}],"max_tokens":1,"stream":true}`))
 		},
 	} {
 		p := openRouterFixture(t)
@@ -446,7 +446,7 @@ func TestOpenRouterExpiredManifestDescriptionCannotAuthorizeCalls(t *testing.T) 
 // 보낼 수 있고, 누적 기록에도 같은 예약이 남는다. 보고된 입력·비용이 이 예약을 넘으면 상한 가정이 깨진 것이라 막는다.
 func TestOpenRouterReservesRequestSize(t *testing.T) {
 	fixture := func(t *testing.T, ledger *[]int64) *OpenRouterPolicy {
-		m := openRouterManifest{Version: 1, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterModel,
+		m := openRouterManifest{Version: 1, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterDefaultModel,
 			ProviderSlug: "fixture/endpoint", ExpectedProviderName: "Fixture", ApprovalID: "fixture-approval",
 			ExpiresAt: time.Now().Add(time.Hour), StrictPrivacyAck: true, AccountSpendCapAck: true,
 			MaxRequests: 3, MaxInputTokens: openRouterContext, MaxOutputTokens: 300, MaxCostMicros: 1000000,

@@ -19,11 +19,11 @@ import (
 func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 	const secret = "private-wire-marker"
 	request := func() *http.Request {
-		r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"synthetic"}],"max_tokens":100,"stream":false,"tools":[{"type":"function","function":{"name":"Bash","parameters":{"type":"object"}}}]}`))
+		r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"synthetic"}],"max_tokens":100,"stream":false,"tools":[{"type":"function","function":{"name":"Bash","parameters":{"type":"object"}}}]}`))
 		return r
 	}
 	reply := func(message, finish string) string {
-		return `{"model":"qwen/qwen3.6-35b-a3b","provider":"Fixture","choices":[{"message":` + message + `,"finish_reason":` + finish + `}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
+		return `{"model":"qwen/qwen4-35b-a3b","provider":"Fixture","choices":[{"message":` + message + `,"finish_reason":` + finish + `}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000012}}`
 	}
 	call := func(id, name, args string) string {
 		return `{"id":"` + id + `","type":"function","function":{"name":"` + name + `","arguments":"` + args + `"}}`
@@ -57,7 +57,7 @@ func TestOpenRouterWireRejectionDiagnostic(t *testing.T) {
 		{"choice error", reply(`{"content":"x"}`, `"stop","error":{"message":"`+secret+`"}`), "response_invalid", "choice_error", "stop", &diagnosticlog.ResponseShape{Text: true}},
 		{"two choices", strings.Replace(reply(`{"content":"x"}`, `"stop"`), `"choices":[`, `"choices":[{"message":{"content":"y"},"finish_reason":"stop"},`, 1), "response_invalid", "choices_invalid", "none",
 			&diagnosticlog.ResponseShape{}},
-		{"model mismatch", strings.Replace(reply(`{"content":"x"}`, `"stop"`), `"model":"qwen/qwen3.6-35b-a3b"`, `"model":"other/model"`, 1), "accounting_unknown", "model_mismatch", "stop", nil},
+		{"model mismatch", strings.Replace(reply(`{"content":"x"}`, `"stop"`), `"model":"qwen/qwen4-35b-a3b"`, `"model":"other/model"`, 1), "accounting_unknown", "model_mismatch", "stop", nil},
 		{"usage missing", strings.Replace(reply(`{"content":"x"}`, `"stop"`), `"cost":0.000012`, `"cost":null`, 1), "accounting_unknown", "usage_invalid", "stop", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

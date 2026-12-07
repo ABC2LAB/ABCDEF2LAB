@@ -179,7 +179,7 @@ func parseLaunchConfig(data []byte) (launchConfig, error) {
 		}
 		paths = append(paths, c.LocalLLMManifestPath)
 	case "openrouter":
-		if c.Mode != "general_http" || c.LocalLLMManifestPath != "" || c.ModelFormat != "openai" || c.ModelBaseURL != llmpolicy.OpenRouterBaseURL || c.ModelRef != llmpolicy.OpenRouterModel {
+		if c.Mode != "general_http" || c.LocalLLMManifestPath != "" || c.ModelFormat != "openai" || c.ModelBaseURL != llmpolicy.OpenRouterBaseURL || !llmpolicy.OpenRouterModelAllowed(c.ModelRef) {
 			return launchConfig{}, errPreparation
 		}
 		paths = append(paths, c.OpenRouterManifestPath)
