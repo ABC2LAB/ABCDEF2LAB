@@ -147,8 +147,9 @@ it("위험도 딱지 범례는 수를 딱지 바로 옆에 두고 그 묶음을 
       ([, x]) => x.trim() === sel,
     )?.[2] ?? "";
   expect(rule(".dring-l.dring-tl")).toMatch(/grid-template-columns:\s*max-content max-content/);
-  // 묶음은 원 옆 남은 자리의 가운데(사용자 12/07)
-  expect(rule(".dring-l.dring-tl")).toMatch(/justify-content:\s*center/);
+  expect(rule(".dring-l.dring-tl")).toMatch(/justify-content:\s*end/);
+  // 딱지는 같은 폭으로 늘어나니 글자는 딱지 가운데(사용자 12/07)
+  expect(rule(".dring-l.dring-tl .sev")).toMatch(/justify-content:\s*center/);
   expect(rule(".dring-l.dring-tl b")).toMatch(/margin-left:\s*0/);
 });
 
