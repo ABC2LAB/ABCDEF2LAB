@@ -536,6 +536,9 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		return add(s) && eachObjectValueRun(s, add)
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if !textObjectBody(body, mediaType) {
+		return nil
+	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
 		jsonObjectValues(trimmed, addText)
@@ -583,6 +586,40 @@ func objectValuesFrom(body []byte, contentType string) []string {
 	}
 	eachObjectValueRun(scan, add)
 	return out
+}
+
+// textObjectBody는 본문이 값을 뽑을 글인지다. 바이너리(이미지·글꼴·소리·영상·octet-stream)는 뽑지 않는다(12/6 b801b618 체인
+// NodeGoat: 세션 없는 /favicon.ico(image/x-icon 334KB)를 글처럼 낱말로 훑어 바이트 속 우연한 낱말 1·2·3이 계정 트래픽 전에
+// '근거 아님'으로 굳어 /allocations/{n} 교차 계정 짝이 0이 됨, 사용자 12/7 중간안). 글 종류(text/*·JSON·JS·XML·CSS·폼)는
+// 그대로 둔다 — 세션 없는 글 응답이 정하는 '공개' 표시(근거 아님)를 잃지 않기 위해서다. Content-Type이 없거나 위 어느 쪽도
+// 아니면 본문 앞 MaxObjectValueScanBytes가 UTF-8이고 NUL이 없을 때만 글로 본다.
+func textObjectBody(body []byte, mediaType string) bool {
+	mediaType = strings.ToLower(mediaType)
+	major, minor, _ := strings.Cut(mediaType, "/")
+	switch {
+	case major == "image" || major == "font" || major == "audio" || major == "video" || mediaType == "application/octet-stream":
+		return false
+	case major == "text",
+		mediaType == "application/json", strings.HasSuffix(minor, "+json"),
+		mediaType == "application/xml", strings.HasSuffix(minor, "+xml"),
+		mediaType == "application/javascript", mediaType == "application/x-javascript", mediaType == "application/ecmascript",
+		mediaType == "application/x-www-form-urlencoded":
+		return true
+	}
+	scan := body
+	if len(scan) > MaxObjectValueScanBytes {
+		scan = scan[:MaxObjectValueScanBytes]
+		// 경계에서 잘린 여러 바이트 글자 하나는 UTF-8 오류로 치지 않는다.
+		for i := len(scan) - 1; i >= 0 && i >= len(scan)-utf8.UTFMax; i-- {
+			if utf8.RuneStart(scan[i]) {
+				if !utf8.FullRune(scan[i:]) {
+					scan = scan[:i]
+				}
+				break
+			}
+		}
+	}
+	return bytes.IndexByte(scan, 0) < 0 && utf8.Valid(scan)
 }
 
 // htmlObjectValues는 HTML에서 객체를 가리키는 자리만 본다: 링크 속성 URL(모든 요소의 href·src·action)의 경로 낱말과 질의 값(통째와
