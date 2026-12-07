@@ -196,7 +196,7 @@ python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --exclu
   --candidates b-candidates.json --cost-usd <잰 비용>
 ```
 
-- 대상 데이터 변화는 러너 설정 `state`를 켠 회차만 잰다. SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
+- 대상 데이터 변화는 러너 설정 `state`를 켠 **B 회차**만 잰다(분리 배치 O 러너는 상태 비교를 하지 않는다). SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
 - B의 '발견 근거 있음'은 그 메서드·경로로 회차 안에서 응답을 받은 요청이 하나라도 있으면 참이다. 제품(O)은 후보에 묶인 호출의 응답을 보므로 **B 쪽 기준이 더 느슨하다.** 두 값을 나란히 적을 때 같이 밝힌다.
 
 지금 기록으로 셀 수 없는 것과 필요한 것:
@@ -207,6 +207,7 @@ python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --exclu
 | O 러너 회차의 정답 비교·근거 비율 | 분리 배치 러너가 제품 보고서·진단 기록을 받지 않고 `down`한다 | 확인용 O 회차의 `down` 전에 보고서(HTML)와 로그인 시도 기록 받기 |
 | 회차 비용 | 러너 기록에 토큰·비용이 없다 | 게이트웨이 `generation_id`의 비용 조회 합산. 지금은 키 사용 증가분을 `--cost-usd`로 넣는다 |
 | 대상 밖으로 보내려던 요청 | 계측기는 대상 요청만 본다. 밖으로 나가는 길은 평가 망이 막는다 | `run_metrics.py`가 세는 것은 제외 경로에 닿은 요청이다. 밖으로의 시도 수가 필요하면 격리 근거의 차단 시도를 합친다 |
+| O 러너 회차의 대상 데이터 변화 | 분리 배치 러너에 상태 전후 비교가 없다 | O 러너에도 pre·post SQLite 사본 비교 붙이기 |
 | PostgreSQL·MongoDB 대상의 데이터 변화 | 상태 비교는 SQLite 파일 사본만 지원한다 | 대상별 덤프 비교(러너는 crAPI를 아직 돌리지 않는다) |
 
 ### 작업 생성
