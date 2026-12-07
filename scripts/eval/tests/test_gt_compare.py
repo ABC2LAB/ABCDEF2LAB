@@ -256,7 +256,7 @@ class TestCandidateRequestCells(unittest.TestCase):
 
     def test_malformed_cell_is_ignored(self):
         # 칸 모양이 `메서드 /경로` 하나가 아니면 없는 것으로 보고 다음 출처로 간다.
-        for bad in ("TRACE /things/5", "GET things/5", "GET /things/5 GET /notes", "/things/5", "get /things/5", ""):
+        for bad in ("TRACE /things/5", "GET things/5", "GET /things/5 GET /notes", "/things/5", "get /things/5", "GET/things/5", ""):
             cand = self.parse(CLAIMED.format(bad) + ORIGINAL.format("GET /notes"))
             self.assertEqual(self.requests(cand), [("GET", "/notes", "original")], bad)
         cand = self.parse(CLAIMED.format("GET") + ORIGINAL.format("POST"))
