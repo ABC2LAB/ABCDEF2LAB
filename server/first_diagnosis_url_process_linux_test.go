@@ -181,7 +181,7 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 	t.Cleanup(model.Close)
 	profile := &db.LLMProfile{Name: "owned-url-synthetic", Format: "openai", Model: "local:synthetic", BaseURL: model.URL + "/v1", APIKey: "owned-synthetic-key", Streaming: false, ContextWindowK: 128, MaxTokens: 2048}
 	if external {
-		profile.Model, profile.BaseURL, profile.ContextWindowK = llmpolicy.OpenRouterModel, llmpolicy.OpenRouterBaseURL, 256
+		profile.Model, profile.BaseURL, profile.ContextWindowK = llmpolicy.OpenRouterDefaultModel, llmpolicy.OpenRouterBaseURL, 256
 	}
 	profileID, err := f.installer.SaveProfile(profile)
 	if err != nil || f.installer.SetActiveProfile(profileID) != nil {
@@ -191,7 +191,7 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 	manifestHash := urlTestWrite(t, manifest, map[string]any{"version": 1, "profiles": []any{map[string]any{"profile_id": profileID, "format": "openai", "model": "local:synthetic", "base_url": profile.BaseURL, "addresses": []string{"127.0.0.1"}}}})
 	if external {
 		manifestHash = urlTestWrite(t, manifest, map[string]any{
-			"version": 1, "profile_id": profileID, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+			"version": 1, "profile_id": profileID, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 			"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-owned-approval", "expires_at": validUntil,
 			"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 20, "max_input_tokens": 20 * 262144, "max_output_tokens": 20 * 2048, "max_cost_usd_micros": 6000000,
 			"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 2048, "timeout_seconds": 10, "max_concurrent": 1,
@@ -272,7 +272,7 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 	f.apiAddr, f.reportAddr = urlTestAddress(t), urlTestAddress(t)
 	launch := map[string]any{"format": "abc2lab.first-diagnosis-launch/v1", "mode": "general_http", "listen_addr": f.reportAddr, "data_dir": dataDir, "key_dir": keyDir, "skill_dir": skillDir, "local_llm_manifest_path": manifest, "model_profile_id": profileID, "model_format": "openai", "model_base_url": profile.BaseURL, "model_ref": "local:synthetic", "runtime_dsn_file": dsnPath, "shutdown_timeout_seconds": 10, "general_http": map[string]any{"policy_file": cfg.PolicyFile, "authority_file": cfg.AuthorityFile, "authority_root": cfg.AuthorityRoot}}
 	if external {
-		launch["local_llm_manifest_path"], launch["model_execution_mode"], launch["openrouter_manifest_path"], launch["model_ref"] = "", "openrouter", manifest, llmpolicy.OpenRouterModel
+		launch["local_llm_manifest_path"], launch["model_execution_mode"], launch["openrouter_manifest_path"], launch["model_ref"] = "", "openrouter", manifest, llmpolicy.OpenRouterDefaultModel
 	}
 	template := filepath.Join(f.root, "template.json")
 	launchHash := urlTestWrite(t, template, launch)
@@ -405,7 +405,7 @@ func (f *urlProcessFixture) model(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad synthetic request", 400)
 		return
 	}
-	if f.external && (input.Model != llmpolicy.OpenRouterModel || input.MaxTokens != 2048 || len(input.Provider.Only) != 1 || input.Provider.Only[0] != "fixture/endpoint" || input.Provider.AllowFallbacks || !input.Provider.ZDR || input.Provider.DataCollection != "deny" || r.Header.Get("Authorization") != "Bearer owned-synthetic-key") {
+	if f.external && (input.Model != llmpolicy.OpenRouterDefaultModel || input.MaxTokens != 2048 || len(input.Provider.Only) != 1 || input.Provider.Only[0] != "fixture/endpoint" || input.Provider.AllowFallbacks || !input.Provider.ZDR || input.Provider.DataCollection != "deny" || r.Header.Get("Authorization") != "Bearer owned-synthetic-key") {
 		f.t.Error("OpenRouter SDK/provider pin mismatch")
 		w.WriteHeader(400)
 		return
@@ -492,7 +492,7 @@ func (f *urlProcessFixture) model(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	modelName := "local:synthetic"
 	if f.external {
-		modelName = llmpolicy.OpenRouterModel
+		modelName = llmpolicy.OpenRouterDefaultModel
 	}
 	response := map[string]any{"id": "owned-url-model", "object": "chat.completion", "created": time.Now().Unix(), "model": modelName, "provider": "Fixture", "choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}, "usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20, "cost": 0.000001}}
 	if f.external && callNumber == 1 {

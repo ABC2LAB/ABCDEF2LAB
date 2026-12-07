@@ -24,7 +24,7 @@ func TestFirstDiagnosisPreparationModelUsageOwnedPostgres(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	usage := llmpolicy.OpenRouterUsage{Requests: 2, InputTokens: 17, OutputTokens: 9, CostMicros: 19, ReservedCostMicros: 20000, Model: llmpolicy.OpenRouterModel, Provider: "parasail/fp8", ReturnedProvider: "Parasail", ApprovalRef: "synthetic-preparation-one"}
+	usage := llmpolicy.OpenRouterUsage{Requests: 2, InputTokens: 17, OutputTokens: 9, CostMicros: 19, ReservedCostMicros: 20000, Model: llmpolicy.OpenRouterDefaultModel, Provider: "parasail/fp8", ReturnedProvider: "Parasail", ApprovalRef: "synthetic-preparation-one"}
 	for i := 0; i < 2; i++ {
 		if err := saveDiagnosisPreparationModelUsage(t.Context(), pg.DB, task.ID, usage, false); err != nil {
 			t.Fatal(err)
@@ -64,7 +64,7 @@ func TestDiagnosisRunPreservesModelUsageOwnedPostgres(t *testing.T) {
 		}
 	})
 	state := requestApprovalRunState{RunRef: "synthetic-run", Phase: "closed", Outcome: "completed", DrainComplete: true}
-	usage := &llmpolicy.OpenRouterUsage{Requests: 1, InputTokens: 7, OutputTokens: 3, CostMicros: 10, Model: llmpolicy.OpenRouterModel, Provider: "parasail/fp8", ApprovalRef: "synthetic-run-one"}
+	usage := &llmpolicy.OpenRouterUsage{Requests: 1, InputTokens: 7, OutputTokens: 3, CostMicros: 10, Model: llmpolicy.OpenRouterDefaultModel, Provider: "parasail/fp8", ApprovalRef: "synthetic-run-one"}
 	for i := 0; i < 2; i++ {
 		if err := saveDiagnosisRunWithModel(t.Context(), pg.DB, task.ID, state, usage); err != nil {
 			t.Fatal(err)

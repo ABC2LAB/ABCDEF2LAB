@@ -96,7 +96,7 @@ func TestOpenRouterDiagnosticRequestOutcomes(t *testing.T) {
 			})}
 			req := openRouterRequest().WithContext(ctx)
 			req.Header.Set("Authorization", "private-key-marker")
-			req.Body = io.NopCloser(strings.NewReader(strings.Replace(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"private-request-marker"}],"max_tokens":100,"stream":false}`, "unused", "", 1)))
+			req.Body = io.NopCloser(strings.NewReader(strings.Replace(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"private-request-marker"}],"max_tokens":100,"stream":false}`, "unused", "", 1)))
 			resp, err := tr.RoundTrip(req)
 			if resp != nil {
 				_ = resp.Body.Close()
@@ -109,7 +109,7 @@ func TestOpenRouterDiagnosticRequestOutcomes(t *testing.T) {
 				t.Fatal("request lifecycle does not match send")
 			}
 			end := events[1]
-			if end.ReasonCode != tc.reason || end.TaskID != 42 || end.Role != "worker" || end.Model != OpenRouterModel || len(end.ProviderRef) != 64 || end.RunRef != events[0].RunRef {
+			if end.ReasonCode != tc.reason || end.TaskID != 42 || end.Role != "worker" || end.Model != OpenRouterDefaultModel || len(end.ProviderRef) != 64 || end.RunRef != events[0].RunRef {
 				t.Fatal("wrong diagnostic identity or classification")
 			}
 			usage := p.Snapshot()
@@ -279,7 +279,7 @@ func TestOpenRouterRateLimitDetailRecorded(t *testing.T) {
 			})}
 			req := openRouterRequest().WithContext(WithOpenRouterCall(ctx, call))
 			req.Header.Set("Authorization", "Bearer "+key)
-			req.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"hello"}],"max_tokens":100,"stream":false}`))
+			req.Body = io.NopCloser(strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"hello"}],"max_tokens":100,"stream":false}`))
 			if resp, err := tr.RoundTrip(req); err == nil {
 				_ = resp.Body.Close()
 				t.Fatal("429가 성공으로 보임")

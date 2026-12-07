@@ -157,7 +157,7 @@ func (p *productRuntime) model(id string) (urlPreparationProfile, launchConfig, 
 		if e != nil {
 			return m, cfg, policy, nil, errPreparation
 		}
-		if cfg.ModelRef != llmpolicy.OpenRouterModel || cfg.ModelBaseURL != llmpolicy.OpenRouterBaseURL || target.ID != cfg.ModelProfileID {
+		if cfg.ModelRef != target.Model || cfg.ModelBaseURL != llmpolicy.OpenRouterBaseURL || target.ID != cfg.ModelProfileID {
 			return m, cfg, policy, nil, errPreparation
 		}
 	} else {

@@ -111,7 +111,7 @@ func NewProductDiagnosisHandler(ctx context.Context, pool *sql.DB, keyDir, dataD
 			}
 			raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 			defer clear(raw)
-			if err != nil || media != "application/json" || readErr != nil || strictJSON(raw, &body) != nil || body.Model != llmpolicy.OpenRouterModel || len(body.APIKey) < 8 || len(body.APIKey) > 512 || strings.ContainsAny(body.APIKey, "\r\n\x00\t ") {
+			if err != nil || media != "application/json" || readErr != nil || strictJSON(raw, &body) != nil || !llmpolicy.OpenRouterModelAllowed(body.Model) || len(body.APIKey) < 8 || len(body.APIKey) > 512 || strings.ContainsAny(body.APIKey, "\r\n\x00\t ") {
 				writeJSON(w, 400, map[string]string{"error": "invalid_model_credentials"})
 				return
 			}

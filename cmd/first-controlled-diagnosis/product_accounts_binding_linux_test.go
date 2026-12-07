@@ -578,7 +578,7 @@ func externalModelInstall(f *urlNegativeFixture) {
 	f.launch.ModelExecutionMode = "openrouter"
 	f.launch.LocalLLMManifestPath = ""
 	f.launch.OpenRouterManifestPath = filepath.Join(filepath.Dir(f.path), "external.json")
-	f.launch.ModelBaseURL, f.launch.ModelRef = llmpolicy.OpenRouterBaseURL, llmpolicy.OpenRouterModel
+	f.launch.ModelBaseURL, f.launch.ModelRef = llmpolicy.OpenRouterBaseURL, llmpolicy.OpenRouterDefaultModel
 	p := &f.config.Profiles[0]
 	p.InputTokensPerCall = 262144
 	p.Budget.InputTokens = 524288
@@ -586,7 +586,7 @@ func externalModelInstall(f *urlNegativeFixture) {
 	p.AggregateBudget = p.Budget
 	f.write()
 	p.ManifestSHA256 = urlNegativeWrite(f.t, f.launch.OpenRouterManifestPath, map[string]any{
-		"version": 1, "profile_id": 1, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+		"version": 1, "profile_id": 1, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 		"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-inspect", "expires_at": time.Now().Add(time.Hour),
 		"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 2048, "max_cost_usd_micros": 600000,
 		"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 1024, "timeout_seconds": 2, "max_concurrent": 1,

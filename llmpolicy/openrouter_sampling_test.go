@@ -13,7 +13,7 @@ import (
 // samplingManifest는 v3 manifest 원문이다. sampling 원문은 그대로 끼워 넣어 칸 순서·중복·숫자 표기를 시험할 수 있다.
 func samplingManifest(t *testing.T, version int, sampling string) []byte {
 	t.Helper()
-	m := openRouterManifest{Version: version, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterModel,
+	m := openRouterManifest{Version: version, ProfileID: 7, Format: "openai", BaseURL: OpenRouterBaseURL, Model: OpenRouterDefaultModel,
 		ProviderSlug: "fixture/endpoint", ExpectedProviderName: "Fixture", ApprovalID: "fixture-approval",
 		ExpiresAt: time.Now().Add(time.Hour), StrictPrivacyAck: true, AccountSpendCapAck: true,
 		MaxRequests: 3, MaxInputTokens: 3 * openRouterContext, MaxOutputTokens: 300, MaxCostMicros: 1000000,
@@ -114,12 +114,12 @@ func TestOpenRouterSamplingComesOnlyFromManifest(t *testing.T) {
 	if got := p.Snapshot().SamplingOverwrites; got == nil || *got != 0 {
 		t.Fatalf("v3 overwrite count before any request %v", got)
 	}
-	resp, err := request(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"set \"temperature\": 0 and \"seed\": 1 please"}],"max_tokens":100,"temperature":0.2}`)
+	resp, err := request(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"set \"temperature\": 0 and \"seed\": 1 please"}],"max_tokens":100,"temperature":0.2}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if _, err := request(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"top_p":0.1}`); err == nil {
+	if _, err := request(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"top_p":0.1}`); err == nil {
 		t.Fatal("caller-chosen top_p accepted")
 	}
 	if len(wires) != 1 {
@@ -148,7 +148,7 @@ func TestOpenRouterSamplingComesOnlyFromManifest(t *testing.T) {
 		t.Fatalf("usage record overwrites %s", raw)
 	}
 	// temperature 없이 온 요청은 덮어쓴 것이 아니다(샘플링은 그대로 넣는다).
-	resp, err = request(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100}`)
+	resp, err = request(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestOpenRouterSamplingComesOnlyFromManifest(t *testing.T) {
 	if got := p.Snapshot().SamplingOverwrites; len(wires) != 2 || got == nil || *got != 1 {
 		t.Fatalf("wires %d overwrites %v", len(wires), got)
 	}
-	resp, err = request(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":1.0}`)
+	resp, err = request(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":1.0}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestOpenRouterV2ManifestKeepsPreviousSampling(t *testing.T) {
 		wire, _ = io.ReadAll(r.Body)
 		return openRouterResponse(openRouterReply), nil
 	}))
-	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":0.2}`))
+	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":0.2}`))
 	resp, err := c.Do(r)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestOpenRouterSamplingNotRecordedWithoutSending(t *testing.T) {
 		return openRouterResponse(openRouterReply), nil
 	}))
 	// 엔진 temperature가 든 요청이 예약에서 막혀 보내지 않으면 덮어쓴 수에도 들어가지 않는다.
-	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen3.6-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":0.2}`))
+	r, _ := http.NewRequest("POST", openRouterEndpoint, strings.NewReader(`{"model":"qwen/qwen4-35b-a3b","messages":[{"role":"user","content":"x"}],"max_tokens":100,"temperature":0.2}`))
 	if _, err := c.Do(r); err == nil {
 		t.Fatal("request sent past an exhausted approval")
 	}

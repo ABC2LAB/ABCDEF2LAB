@@ -25,7 +25,7 @@ func urlExternalBudget(t *testing.T, observe func(diagnosisprep.ModelUsage) erro
 	}
 	path := filepath.Join(dir, "model.json")
 	raw, _ := json.Marshal(map[string]any{
-		"version": 1, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+		"version": 1, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 		"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-budget-test", "expires_at": time.Now().Add(time.Hour),
 		"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 200, "max_cost_usd_micros": 600000,
 		"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 100, "timeout_seconds": 2, "max_concurrent": 1,
@@ -38,7 +38,7 @@ func urlExternalBudget(t *testing.T, observe func(diagnosisprep.ModelUsage) erro
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b, path, agent.Config{Format: llm.FormatOpenAI, Model: llmpolicy.OpenRouterModel, BaseURL: llmpolicy.OpenRouterBaseURL, APIKey: "synthetic", ContextWindowK: 256, MaxTokens: 100}
+	return b, path, agent.Config{Format: llm.FormatOpenAI, Model: llmpolicy.OpenRouterDefaultModel, BaseURL: llmpolicy.OpenRouterBaseURL, APIKey: "synthetic", ContextWindowK: 256, MaxTokens: 100}
 }
 
 // urlExternalRequestQuote는 요청 하나의 비용 예약이다. 입력 예약(요청 JSON 바이트 + framing 여유)과 출력 상한으로
@@ -350,7 +350,7 @@ func TestFirstDiagnosisOpenRouterRunBudgetPerRun(t *testing.T) {
 			t.Fatal("private directory")
 		}
 		m := map[string]any{
-			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 			"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-run-budget-test", "expires_at": time.Now().Add(time.Hour),
 			"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 200, "max_cost_usd_micros": 600000,
 			"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 100, "timeout_seconds": 2, "max_concurrent": 1,
@@ -412,7 +412,7 @@ func TestFirstDiagnosisOpenRouterRunBudgetRequotesV4Only(t *testing.T) {
 			t.Fatal("private directory")
 		}
 		m := map[string]any{
-			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 			"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-run-requote-test", "expires_at": time.Now().Add(time.Hour),
 			"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 2, "max_input_tokens": 524288, "max_output_tokens": 200, "max_cost_usd_micros": 600000,
 			"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 100, "timeout_seconds": 2, "max_concurrent": 1,

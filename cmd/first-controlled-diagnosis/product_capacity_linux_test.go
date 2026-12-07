@@ -257,7 +257,7 @@ func TestProductOpenRouterLimitsPerRunByVersion(t *testing.T) {
 	parse := func(t *testing.T, version int) *llmpolicy.OpenRouterPolicy {
 		t.Helper()
 		m := map[string]any{
-			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterModel,
+			"version": version, "profile_id": 7, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 			"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "install-limits", "expires_at": expires,
 			"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 9, "max_input_tokens": 524288, "max_output_tokens": 900, "max_cost_usd_micros": 70000,
 			"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 100, "timeout_seconds": 2, "max_concurrent": 1,
