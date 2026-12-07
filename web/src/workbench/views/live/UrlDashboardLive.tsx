@@ -533,7 +533,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   else
     findBody = (
       // 줄은 다 그리고 이 목록 칸 안에서만 스크롤한다 — 처음 6개 + [모두 보기]는 뺐다(사용자 12/07)
-      <div className={cx(s.list, s["dfind-scroll"])} id="dTodo">
+      <div className={cx(s.list, s["list-scroll"])} id="dTodo">
         {shown.map((e) => {
           const on = sel.kind === "finding" && sel.id === e.entry_id;
           return (

@@ -2594,6 +2594,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     mount("report");
     const list = await screen.findByRole("tabpanel", { name: "취약점 목록" });
+    // 보고서 취약점 목록도 줄을 다 그리고 그 목록 칸 안에서만 스크롤한다(사용자 12/07)
+    await waitFor(() => expect(document.getElementById("rList")?.className).toMatch(/list-scroll/));
     const names = () =>
       [...(document.getElementById("rList") as HTMLElement).querySelectorAll("button")].map(
         (b) => /다른 계정 책 조회 \d/.exec(b.textContent ?? "")?.[0],
@@ -3462,10 +3464,10 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     expect(within(sec).queryByRole("button", { name: "접기" })).toBeNull();
     // 목록 칸이 스스로 스크롤한다(높이 상한 + overflow-y auto)
     const list = sec.querySelector("#dTodo") as HTMLElement;
-    expect(list.className).toMatch(/dfind-scroll/);
+    expect(list.className).toMatch(/list-scroll/);
     const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const rule =
-      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === ".list.dfind-scroll")?.[2] ?? "";
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === ".list.list-scroll")?.[2] ?? "";
     expect(rule).toMatch(/max-height:/);
     expect(rule).toMatch(/overflow-y:\s*auto/);
   });

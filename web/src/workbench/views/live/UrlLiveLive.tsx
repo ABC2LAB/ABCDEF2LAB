@@ -1837,15 +1837,18 @@ export function FindingRows({
   id,
   chosen = null,
   onPick,
+  scroll = false,
 }: {
   entries: readonly RemediationEntry[];
   id?: string;
   chosen?: string | null;
   /** 없으면 누르지 않는 읽기 줄(점검 진행의 끝난 점검 발견) */
   onPick?: (e: RemediationEntry) => void;
+  /** 줄을 다 그리고 이 목록 칸 안에서만 스크롤(보고서 취약점 목록, 사용자 12/07) */
+  scroll?: boolean;
 }) {
   return (
-    <div className={s.list} id={id}>
+    <div className={cx(s.list, scroll && s["list-scroll"])} id={id}>
       {entries.map((e) => {
         const o = diagnosticOutcome(e);
         const on = chosen === e.entry_id;
@@ -2142,6 +2145,7 @@ export function UrlReportLive() {
         <FindingRows
           entries={shown}
           id="rList"
+          scroll
           chosen={chosen?.entry_id ?? null}
           onPick={(e) => {
             setSel(e.entry_id);
