@@ -403,22 +403,27 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			}
 			// 이미 저장된 후보를 다시 낸 것인지, 보관된 주장이 방금 낸 것과 같은지 정한다. 저장소에서 보관된 주장을 다시 읽었으면
 			// 그 실제 값과의 비교가 최종 판단이다(다른 Worker가 저장한 후보여도, 앞서 다른 주장으로 냈다가 보관 값으로 다시 내도
-			// 맞다 — #1155 이동찬 리뷰). 다시 읽지 못할 때만 이 도구가 처음 저장한 값(savedClaims)으로 본다.
+			// 맞다 — #1155 이동찬 리뷰). 재조회에 실패하면 보관된 주장 상태는 확인 불가로 응답한다.
 			keptClaim, seenBefore := savedClaims[doneKey]
 			readBack := false
+			readFailed := false
 			if reader, canRead := store.(diagnosticCandidateClaimReader); canRead {
 				if method, path, readErr := reader.DiagnosticCandidateClaim(ctx, candidate.TaskID, id); readErr != nil {
+					readFailed = true
 					log.Printf("[e2-http] intent %d 저장한 후보 %d의 주장 자원을 다시 읽지 못함: %v", binding.IntentID, id, readErr)
 				} else {
 					keptClaim, readBack = method+" "+path, true
 				}
 			}
 			if !readBack && !seenBefore {
-				// 다시 읽지 못했고 이 도구가 처음 저장했다: 방금 낸 값이 보관된 값이다.
+				// 임시 입력값을 기억한다. 재조회 실패 때는 아래에서 보관 상태를 확인 불가로 표시한다.
 				keptClaim = claimValue
 			}
 			savedClaims[doneKey] = keptClaim
 			switch {
+			case readFailed:
+				// 저장은 끝났지만 보관된 주장을 확인할 수 없으므로 제출값을 저장값으로 단정하지 않는다.
+				claimNote = candidateClaimReadUnavailableNote
 			case keptClaim != claimValue:
 				// 보관된 기록의 주장이 방금 낸 것과 다르다: 저장소가 앞서 저장된 기록을 돌려줬고 주장은 바뀌지 않았다.
 				claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
@@ -447,6 +452,8 @@ const (
 	candidateClaimInvalidNote = " claimed_method and claimed_path were not recorded: give both, an HTTP method and the actual path exactly as sent " +
 		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path)."
 )
+
+const candidateClaimReadUnavailableNote = " The candidate ID was recorded, but its stored claimed_method and claimed_path could not be verified. Do not assume this submission changed the stored record."
 
 // candidateClaimEndReason은 Worker 끝에서 저장하는 붙잡아 둔 후보의 주장 칸 사유 코드다. 객체 수준 후보에 주장이 없으면 칸을
 // 채워 다시 내지 않은 채 끝난 것이다.
