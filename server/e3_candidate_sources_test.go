@@ -29,6 +29,20 @@ func TestE3CandidateSourceFromEvidence(t *testing.T) {
 	if s, good := e3CandidateSource(make("call-1", ok)); !good || s.ID != 5 || s.Method != "GET" || s.AttemptRef != ok.AttemptRef || s.VulnClass != "idor" {
 		t.Fatalf("source: %+v %v", s, good)
 	}
+	// 후보 도구의 종류 칸을 그대로 싣고, 종류는 칸이 먼저다(결정안 access-review-followup-decision §2): 유형 이름이 한국어여도
+	// 칸이 객체 수준이면 객체 수준이고, 유형이 idor여도 칸이 그 밖이면 접근통제 후보가 아니다.
+	for _, tc := range []struct{ kind, vulnClass, want string }{
+		{"", "idor", AccessPolicyObject},
+		{db.CandidateAccessKindObject, "다른 사용자 메모 열람", AccessPolicyObject},
+		{db.CandidateAccessKindFunction, "idor", AccessPolicyFunction},
+		{db.CandidateAccessKindNone, "idor", ""},
+	} {
+		c := make("call-1", ok)
+		c.AccessKind, c.VulnClass = tc.kind, tc.vulnClass
+		if s, good := e3CandidateSource(c); !good || s.AccessKind != tc.kind || s.Kind() != tc.want {
+			t.Fatalf("종류 칸 %q 유형 %q: 실린 칸 %q 종류 %q, 기대 %q (%v)", tc.kind, tc.vulnClass, s.AccessKind, s.Kind(), tc.want, good)
+		}
+	}
 	notSent := ok
 	notSent.ForwardAttempted = false
 	for name, c := range map[string]db.DiagnosticCandidate{

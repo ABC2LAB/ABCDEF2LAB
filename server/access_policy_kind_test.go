@@ -115,4 +115,31 @@ func TestAccessKindAmbiguousRejectedPostgres(t *testing.T) {
 	if err := s.m.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_requests WHERE candidate_id=$1`, ambiguous).Scan(&requests); err != nil || requests != 0 {
 		t.Fatalf("ambiguous candidate gained a request row: count=%d err=%v", requests, err)
 	}
+	// 같은 후보가 후보 도구의 종류 칸을 채웠다면 유형 표기로 모호해지지 않는다(결정안 access-review-followup-decision §2). 칸이
+	// 그 밖이면 접근통제 후보가 아니라 E③ 후속 검토(e3/v1)를 받지 않고, 칸이 기능 수준이면 접근통제 후보라 모델 선택 검증
+	// (llm/v1)은 E③로 가라고 거절하고 e3/v1 선택은 받는다. 어느 쪽도 access_kind_ambiguous가 아니다.
+	post := func(kind, method string) (int, string) {
+		t.Helper()
+		if _, err := s.m.pg.DB.ExecContext(t.Context(), `UPDATE exploration_nodes SET payload=jsonb_set(payload, '{diagnostic_candidate_v1,access_kind}', to_jsonb($2::text)) WHERE id=$1`, ambiguous, kind); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"request_id":"kind-%s","evidence_digest":"%s"%s}`, kind, rows[0].EvidenceDigest, method)
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/product/tasks/%d/candidates/%d/verifications", taskID, ambiguous), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		candidateVerificationHTTP(w, req, s.m.pg.DB, func(*http.Request) (string, error) { return "ARTEX", nil }, owner)
+		return w.Code, w.Body.String()
+	}
+	if code, body := post(db.CandidateAccessKindNone, `,"method":"e3/v1"`); code != 409 || !strings.Contains(body, "access_review_not_applicable") {
+		t.Fatalf("칸이 그 밖인 후보의 e3/v1: status=%d body=%s", code, body)
+	}
+	if code, body := post(db.CandidateAccessKindFunction, ""); code != 409 || !strings.Contains(body, "_requires_e3") {
+		t.Fatalf("칸이 기능 수준인 후보의 llm/v1: status=%d body=%s", code, body)
+	}
+	if code, body := post(db.CandidateAccessKindFunction, `,"method":"e3/v1"`); code/100 != 2 {
+		t.Fatalf("칸이 기능 수준인 후보의 e3/v1 선택을 받지 않음: status=%d body=%s", code, body)
+	}
+	if err := s.m.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_requests WHERE candidate_id=$1 AND method='e3/v1'`, ambiguous).Scan(&requests); err != nil || requests != 1 {
+		t.Fatalf("칸이 기능 수준인 후보의 선택 기록: count=%d err=%v", requests, err)
+	}
 }
