@@ -22,7 +22,7 @@ import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 import { SEVL } from "../../data/findings";
 import { cx } from "../../lib/cx";
 import { fetchCoverage } from "../../live/api";
-import { fetchGoalConclusions, goalUnresolvedText } from "../../live/goalConclusions";
+import { fetchGoalConclusions, goalStopBasis, goalUnresolvedText } from "../../live/goalConclusions";
 import { clockOf, fmtDur, planState, sevKey } from "../../live/map";
 import { NotYet, useNow } from "../../live/parts";
 import {
@@ -451,7 +451,9 @@ export function JobSummary({
   if (flow) stageText = flowStageText[flow.stage];
   else if (job) stageText = urlStateText(job.state, verified);
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === handle.input.profile_id) : undefined;
-  const outcomeText = job ? urlOutcomeText(job, "compact", (goals.data?.unresolved ?? 0) > 0) : "";
+  // 목표 결론을 읽기 전 · 못 읽으면 '목표 달성'이라 하지 않는다(#1153 동찬 리뷰)
+  const outcomeText = job ? urlOutcomeText(job, "compact", goalStopBasis(goals.data)) : "";
+  const goalView = goals.data;
   const pending = approvals?.length ?? 0;
   // 지금 하는 일 (시안 진행 중 상세): 진행 중인 계획 → 지금 보는 경로 → 단계 순으로 서버 값만
   const nowText = flow?.plan?.find((p) => planState(p.state).row === "run")?.title ?? flow?.current_path ?? null;
@@ -535,21 +537,21 @@ export function JobSummary({
       <Isec t="점검 정보">
         <Kv rows={rows} />
       </Isec>
-      {goalTask && goals.error && !goals.data ? (
+      {goalTask && ((goals.error && !goalView) || goalView?.kind === "unavailable") ? (
         <Isec t="목표 결론">
           <p className={s.help}>목표 결론을 읽지 못했습니다.</p>
         </Isec>
       ) : null}
-      {goalTask && goals.data && goals.data.total > 0 ? (
+      {goalTask && goalView?.kind === "ok" && goalView.goals.total > 0 ? (
         <Isec t="목표 결론">
           <Kv
             rows={[
-              ["달성(계획자 판단)", `${goals.data.met}`],
-              ...(goals.data.unresolved > 0 ? [["판단 불가", goalUnresolvedText(goals.data)] as const] : []),
-              ...(goals.data.open > 0 ? [["결론 없음", `${goals.data.open}`] as const] : []),
+              ["달성(계획자 판단)", `${goalView.goals.met}`],
+              ...(goalView.goals.unresolved > 0 ? [["판단 불가", goalUnresolvedText(goalView.goals)] as const] : []),
+              ...(goalView.goals.open > 0 ? [["결론 없음", `${goalView.goals.open}`] as const] : []),
             ]}
           />
-          {goals.data.unresolved > 0 ? (
+          {goalView.goals.unresolved > 0 ? (
             <p className={s.help}>판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다.</p>
           ) : null}
         </Isec>
