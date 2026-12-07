@@ -68,7 +68,7 @@ import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell } from "../../shell";
-import { Icon } from "../../ui/icons";
+import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -1913,6 +1913,16 @@ const R_TABS = [
   ["activity", "에이전트 활동"],
 ] as const;
 type RTab = (typeof R_TABS)[number][0];
+/** 탭 이름 앞 아이콘(사용자 12/04): 탭이 여럿이라 글자만으로는 한눈에 갈리지 않는다. 뜻은 이름이 전하고 아이콘은 꾸밈(aria-hidden) */
+const R_TAB_ICON: Readonly<Record<RTab, IconName>> = {
+  list: "bug",
+  graph: "layers",
+  map: "network",
+  doc: "doc",
+  approvals: "listChecks",
+  followup: "clipboardCheck",
+  activity: "activity",
+};
 
 /** 회차 요약 칸 하나: 이름 · 값 · (있을 때만) 보조 글 */
 function RunStat({ k, v, note }: { k: string; v: ReactNode; note?: string | null }) {
@@ -2263,6 +2273,7 @@ export function UrlReportLive() {
                     onClick={() => pickTab(k)}
                     onKeyDown={onTabKey(i)}
                   >
+                    <Icon name={R_TAB_ICON[k]} />
                     {label}
                     {/* 조회 실패는 0 이 아니다 — 숫자 대신 '불러오지 못함', 읽는 중이면 숫자 없이(#1097 리뷰 P2) */}
                     {k === "list" && rem.error ? <span className={cx(s.c, s["c-fail"])}>불러오지 못함</span> : null}

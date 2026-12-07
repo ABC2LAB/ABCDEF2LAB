@@ -1740,6 +1740,11 @@ a.ph:hover {
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
+/* 탭 이름 앞 아이콘: 글자 줄에 맞춰 앉히고 이름과 띄운다(버튼 배치는 그대로 — 숫자 칸 간격이 안 바뀌게) */
+.seg-tabs .ic {
+  vertical-align: -3px;
+  margin-right: 6px;
+}
 .seg-tabs .c {
   font-family: var(--mono);
   font-size: 12px;
@@ -3915,7 +3920,11 @@ button.lr.on {
 .pp:hover {
   border-color: var(--ink-2);
 }
+/* 메서드 · '승인/제외' 표시는 줄어들지 않고 한 줄로 — 긴 경로에서 줄던 쪽이 표시라 '승인'이 두 줄로 꺾였다(사용자 12/07).
+   줄어드는 건 경로 글자(.pt, 넘치면 …)뿐이다 */
 .pp .pm {
+  flex: none;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -3965,6 +3974,8 @@ button.lr.on {
   font-weight: 700;
 }
 .pp .pf {
+  flex: none;
+  white-space: nowrap;
   font-family: var(--sans);
   font-size: 10.5px;
   font-weight: 600;

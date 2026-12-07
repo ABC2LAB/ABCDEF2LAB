@@ -1,5 +1,8 @@
 // 통합 대시보드(전체 보기): 보기 전환 · 끝까지 못 간 점검의 0건을 0 으로 세지 않기 · 추이를 대상별로 묶기 · 전송 통제 낱말 ·
 // 같은 눈금 막대
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -41,7 +44,6 @@ import {
   TrendChart,
   type TrendCol,
   targetGroupsOf,
-  unratedNoteText,
   usableStat,
   type Vuln,
   type VulnRow,
@@ -601,31 +603,11 @@ it("줄을 누르면 보고서 항목은 그 점검 task 의 그 취약점을 �
   expect(useFindingPick.getState()).toEqual({ task: null, entry: null });
 });
 
-it("위험도 미평가를 뺀 수라는 것을 한 줄로 알린다 — 뺀 줄이 실제로 있는 곳을 말하고, 뺀 줄이 없으면 두지 않는다(#1040 이경준 리뷰 P3 · 12/02)", () => {
-  const candidate = (k: string) => vuln(k, "r", "none", "x");
-  // 확정 단계 판정 줄(항목 ID 없음)은 보고서 취약점 목록에 없다 — '제품 확정 단계 판정' 칸에 있다
-  const program = (k: string, verdict: Vuln["verdict"]) => vuln(k, verdict, "none", "x", { entry: null });
-  expect(unratedNoteText([])).toBeNull();
-  // 위험도가 있는 줄 · 미평가인 확정(프로그램 확정)은 빼지 않으니 안내도 없다
-  expect(unratedNoteText([vuln("a", "c", "hi", "x"), program("p", "c"), vuln("f", "c", "none", "x")])).toBeNull();
-  const listed = unratedNoteText([
-    candidate("a"),
-    candidate("b"),
-    vuln("u", "u", "none", "x"),
-    vuln("h", "c", "hi", "x"),
-  ]);
-  expect(listed).toMatch(
-    /위험도 미평가 3건\(검토 필요 · 판단 불가\)은 조치 현황 · 원형 · 전체 취약점 표 수에서 뺐어요/,
-  );
-  expect(listed).toMatch(/뺐어요\. 보고서 취약점 목록에서 볼 수 있어요\.$/);
-  expect(listed).not.toMatch(/제품 확정 단계 판정/);
-  const programOnly = unratedNoteText([program("s", "r"), program("d", "u")]);
-  expect(programOnly).toMatch(/위험도 미평가 2건/);
-  expect(programOnly).toMatch(/뺐어요\. 보고서의 '제품 확정 단계 판정' 칸에서 볼 수 있어요\.$/);
-  expect(programOnly).not.toMatch(/취약점 목록/);
-  const both = unratedNoteText([candidate("a"), candidate("b"), program("s", "r"), program("c", "c")]);
-  expect(both).toMatch(/위험도 미평가 3건/);
-  expect(both).toMatch(/2건은 보고서 취약점 목록, 1건은 보고서의 '제품 확정 단계 판정' 칸에서 볼 수 있어요\.$/);
+it("통합 대시보드는 위험도 미평가를 뺀 수 안내 문장을 두지 않는다(사용자 12/07)", async () => {
+  const mod = await import("../views/live/DashOverview");
+  expect("unratedNoteText" in mod).toBe(false);
+  const src = readFileSync(join(__dirname, "../views/live/DashOverview.tsx"), "utf8");
+  expect(src).not.toMatch(/수에서 뺐어요/);
 });
 
 it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 확정은 위험도가 없어도(미평가) 원형 · 표 · 조치 현황에서 빼지 않는다(12/02 실제 회차)", () => {
@@ -675,10 +657,6 @@ it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 확�
   expect(parts.reduce((n, p) => n + p.n, 0)).toBe(shown.length);
   expect(parts.find((p) => p.key === "none")?.n).toBe(2);
   expect(fixTallyOf(shown, groups, runOf).total).toBe(shown.length);
-  // 뺀 줄 안내: 모델 후보 1건은 취약점 목록, 확정 단계 2건은 '제품 확정 단계 판정' 칸
-  expect(unratedNoteText(latest.map((x) => x.it))).toMatch(
-    /위험도 미평가 3건.*1건은 보고서 취약점 목록, 2건은 보고서의 '제품 확정 단계 판정' 칸/,
-  );
   // 표: 확정 단계 확정 줄이 '위험도 미평가 · 확정'으로 보이고, 위험도 거르기에도 그 수가 있다
   render(<VulnTable rows={shown} onOpen={noop} />);
   const lines = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");

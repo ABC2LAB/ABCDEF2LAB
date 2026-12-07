@@ -44,3 +44,13 @@ it("점검별 대시보드 원 카드 줄(.drings)은 본문 칸 폭으로 칸 �
   expect(cols(760)).toBe("repeat(2, minmax(0, 1fr))");
   expect(cols(520)).toBe("minmax(0, 1fr)");
 });
+
+it("범위 확인 경로 칸의 메서드 · '승인/제외' 표시는 줄어들지 않고 한 줄 — 긴 경로에서 '승인'이 두 줄로 꺾이지 않게(사용자 12/07)", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
+  for (const sel of [".pp .pf", ".pp .pm"]) {
+    expect([sel, rule(sel)]).toEqual([sel, expect.stringMatching(/flex:\s*none/)]);
+    expect([sel, rule(sel)]).toEqual([sel, expect.stringMatching(/white-space:\s*nowrap/)]);
+  }
+  // 줄어드는 건 경로 글자뿐(넘치면 …)
+  expect(rule(".pp .pt")).toMatch(/text-overflow:\s*ellipsis/);
+});
