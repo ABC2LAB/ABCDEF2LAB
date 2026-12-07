@@ -72,6 +72,7 @@ func TestAccessReviewResultInstalledRuntimeInsert(t *testing.T) {
 		strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), server.AccessReviewApplied{
 			Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "fixture", PolicyStatedAt: time.Now().UTC(),
+			ReadDirection: report.AccessReadDirectionObservation, OwnerAccountLabel: "tester-b", CrossAccountLabel: "tester-a",
 		}); err != nil {
 		t.Fatal("runtime start:", err)
 	}

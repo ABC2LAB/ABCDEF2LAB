@@ -174,3 +174,35 @@ func containsAll(list []string, want ...string) bool {
 	}
 	return true
 }
+
+// 결정안 §1: 원본 관찰의 값 주인 기록은 요청 계정과 같은 원래 회차 결속 계정 판으로만 라벨에 대응한다. 풀리지 않는 판은 빈 라벨로
+// 남아 방향을 고르지 않게 하고, 화면 응답에는 싣지 않는다.
+func TestCandidateAccessObservationValueOwners(t *testing.T) {
+	r, _, target := accountTestTarget(t, true)
+	shaA, shaB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	runsDir, _ := liveRunFixtureWith(t, nil, func(p *server.E2HTTPFilePolicy) {
+		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{
+			{Label: "tester-a", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "a.json", SHA256: shaA}},
+			{Label: "tester-b", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "b.json", SHA256: shaB}}}
+	})
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}, config: urlPreparationInstallation{RunsDir: runsDir}}
+	job := &diagnosisprep.Job{ID: liveJob, TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	unbound := strings.Repeat("e", 64)
+	original := &candidateverify.StoredObservationV2{Source: candidateverify.SourceV2{CallRef: "call-1",
+		Observation: e2proxy.HTTPObservation{AttemptRef: strings.Repeat("c", 32), Method: "GET", StatusCode: 200, RequestAuthContext: "cookie",
+			RequestAccountRef:   server.CandidateAccountRevision("tester-a", shaA),
+			URLValueAccountRefs: []string{server.CandidateAccountRevision("tester-b", shaB), unbound}}}}
+	view := b.candidateAccessObservation(job, server.CandidateAccessObservation{Original: original})
+	if view == nil || view.AccountLabel != "tester-a" || len(view.valueOwners) != 2 || view.valueOwners[0] != "tester-b" || view.valueOwners[1] != "" {
+		t.Fatalf("값 주인 기록 대응: %+v", view)
+	}
+	raw, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(raw), "tester-b") || strings.Contains(string(raw), "value") {
+		t.Fatalf("화면 응답에 값 주인 기록이 실림: %s %v", raw, err)
+	}
+	// 같은 기록이라도 판이 다른 회차(다른 자격 판)로 만든 것이면 풀리지 않는다.
+	original.Source.Observation.URLValueAccountRefs = []string{server.CandidateAccountRevision("tester-b", strings.Repeat("f", 64))}
+	if view := b.candidateAccessObservation(job, server.CandidateAccessObservation{Original: original}); len(view.valueOwners) != 1 || view.valueOwners[0] != "" {
+		t.Fatalf("다른 판 값 주인 기록을 풀었음: %+v", view)
+	}
+}

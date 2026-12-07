@@ -57,7 +57,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 	// 보고서 D4: 객체 수평 확정은 BOLA·세부 IDOR, 정책 답이 없으면 선언의 소유자 전용 진술을 재사용한 판으로 남긴다.
 	if plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 		PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: plan.declaration.DeclaredBy,
-		PolicyStatedAt: plan.declaration.DeclaredAt}) {
+		PolicyStatedAt: plan.declaration.DeclaredAt, ReadDirection: report.AccessReadDirectionDeclaration,
+		OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}) {
 		t.Fatalf("declaration plan applied summary: %+v", plan.applied)
 	}
 	if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
@@ -95,7 +96,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 	if w, plan := waitFor(obs, &owner); len(w) != 0 || plan == nil || plan.policyDigest != owner.Digest ||
 		plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginOperator, PolicyReused: owner.Source.TaskID != job.TaskID,
-			PolicyStatedBy: owner.StatedBy, PolicyStatedAt: owner.StatedAt}) {
+			PolicyStatedBy: owner.StatedBy, PolicyStatedAt: owner.StatedAt, ReadDirection: report.AccessReadDirectionDeclaration,
+			OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}) {
 		t.Fatalf("journal owner_only: %v %+v", w, plan)
 	}
 	if b.accessReviewPlanCurrent(job, obs, 7, plan) {
