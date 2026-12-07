@@ -310,6 +310,9 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			severity = c.SuggestedSeverity
 		}
 		entry := report.DiagnosticEntry{ID: fmt.Sprintf("candidate-%d", c.ID), Kind: "candidate", LanguageMixed: c.LanguageMixed, Run: c.RunRef, IntentID: c.IntentID, Title: c.Name, VulnClass: c.VulnClass, Severity: severity, SeveritySource: c.SeveritySource, SeverityRationale: c.SeverityRationale, Status: c.Classification, Verification: c.Verification, Outcome: outcome, Summary: c.Summary, Remediation: c.Remediation, Evidence: c.Evidence, EvidenceVersion: c.EvidenceVersion, Digest: c.EvidenceDigest, ObservedAt: c.ObservedAt, Truncated: c.OutputTruncated}
+		if c.ClaimedMethod != "" && c.ClaimedPath != "" {
+			entry.ClaimedRequest = c.ClaimedMethod + " " + c.ClaimedPath
+		}
 		// 접근통제 분류(D4): 사용자 선택형 회차의 후보에 최초 후보 표기로 유도한 분류를 붙인다. 고른 후속 검토가 실행을 열었으면
 		// 선택 이력 읽기가 그 실행이 실제로 비교한 분류로 바꾼다.
 		if out.Run != nil && out.Run.VerificationVersion == diagnosisVerificationSelected && c.RunRef == out.Run.RunRef {
@@ -375,6 +378,7 @@ func readDiagnosticEntries(ctx context.Context, tx *sql.Tx, taskID int64, at tim
 			return out, err
 		}
 	}
+	attachCandidateOriginalRequests(ctx, tx, taskID, candidates, &out)
 	// 사용자 선택형 후속 검토 작업이면 원본 후보를 가리킨다(판정은 원본 보고서에서 한 번만 센다, D4). 후속 작업은 제품 준비 서비스만
 	// 만들므로 제품 보고서 결속이 있을 때만 찾는다(최소 보고서 역할은 후속 검토 표를 읽지 않는다).
 	if _, product := ctx.Value(diagnosticProductContextKey{}).(diagnosticProductBinding); product {
