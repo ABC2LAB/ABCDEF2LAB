@@ -54,3 +54,24 @@ it("범위 확인 경로 칸의 메서드 · '승인/제외' 표시는 줄어들
   // 줄어드는 건 경로 글자뿐(넘치면 …)
   expect(rule(".pp .pt")).toMatch(/text-overflow:\s*ellipsis/);
 });
+
+it("탭 줄(.seg-tabs) · 단계 줄(.ph)은 고른 칸도 굵기가 같다 — 누를 때 글꼴이 바뀐 것처럼 보이지 않게(사용자 12/07)", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
+  for (const [base, picked] of [
+    [".seg-tabs button", '.seg-tabs button[aria-selected="true"]'],
+    [".ph", '.ph[aria-current="step"]'],
+  ]) {
+    expect([base, rule(base)]).toEqual([base, expect.stringMatching(/font-weight:\s*500/)]);
+    expect([picked, rule(picked)]).toEqual([picked, expect.not.stringMatching(/font-weight/)]);
+    // 고른 칸은 글자색 · 밑줄로 가른다
+    expect([picked, rule(picked)]).toEqual([picked, expect.stringMatching(/border-bottom-color:\s*var\(--accent\)/)]);
+  }
+});
+
+it("고르면 굵어지는 규칙이 없다 — 레일 점검 줄 · 둥근 전환 · 거르기 버튼 · 목표 고르기 · 기록 전환 글자 · 활동 세션 줄(사용자 12/07 '바뀌는 것들 다')", () => {
+  const picked = /aria-(selected|pressed|current)|:checked/;
+  const bold = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel, body]) => picked.test(sel) && /font-weight/.test(body))
+    .map(([, sel]) => sel.trim());
+  expect(bold).toEqual([]);
+});
