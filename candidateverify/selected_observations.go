@@ -17,6 +17,13 @@ var accountRevisionRef = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // vulnerability-type rule. StoredObservationV2 is reused only as a storage
 // envelope; revision 2 keeps these rows distinct from passive/v2 evidence.
 func ProjectTrustedSelected(taskID int64, runRef string, calls []e2runner.TrustedResult) ([]StoredObservationV2, error) {
+	return ProjectTrustedSelectedPicked(taskID, runRef, calls, nil)
+}
+
+// ProjectTrustedSelectedPicked는 요청이 여러 건인 호출에서도 관찰 하나를 남긴다. picks(호출 → 근거 시도, SelectedEvidenceAttempts)가
+// 그 호출의 시도 하나를 정확히 가리킬 때만이고, 가리키지 않거나 그 시도가 아래 관찰 조건(전송·감사·응답 완료)에 안 맞으면
+// 지금처럼 그 호출은 저장하지 않는다(추측하지 않음). 요청이 1건인 호출은 picks와 상관없이 그 관찰이다.
+func ProjectTrustedSelectedPicked(taskID int64, runRef string, calls []e2runner.TrustedResult, picks map[string]EvidencePick) ([]StoredObservationV2, error) {
 	if taskID <= 0 || runRef == "" {
 		return nil, db.ErrDiagnosticCandidate
 	}
@@ -28,10 +35,13 @@ func ProjectTrustedSelected(taskID int64, runRef string, calls []e2runner.Truste
 			call.Call.CallRef == "" || len(call.Call.CallRef) > 128 || call.Execution.PolicyRevision == "" ||
 			!call.Final || !call.ProcessDrained || !call.ProxyDrained || !call.Execution.AuditComplete ||
 			call.Classification != "completed" || call.OutputTruncated || !call.Call.Final ||
-			!call.Call.AuditComplete || call.Call.ObservationsTruncated || len(call.Call.Observations) != 1 {
+			!call.Call.AuditComplete || call.Call.ObservationsTruncated {
 			continue
 		}
-		obs := call.Call.Observations[0]
+		obs, pickedBy, ok := selectedObservation(call, picks)
+		if !ok {
+			continue
+		}
 		if obs.Sequence == 0 || obs.ObservedAt.IsZero() || obs.AttemptRef == "" || len(obs.AttemptRef) > 128 || obs.Method == "" ||
 			obs.Endpoint == "" || obs.RuleRef == "" || obs.Decision != "allowed" || !obs.ForwardAttempted ||
 			!obs.AuditComplete || !obs.ResponseComplete || obs.ResponseTruncated ||
@@ -45,7 +55,11 @@ func ProjectTrustedSelected(taskID int64, runRef string, calls []e2runner.Truste
 			return nil, nil
 		}
 		row := StoredObservationV2{Revision: 2, Source: makeSource(call, obs), HeaderMode: call.Execution.HeaderMode,
-			SelectedProof: call.SelectedProof}
+			SelectedProof: call.SelectedProof, EvidencePick: pickedBy}
+		if pickedBy != "" && (row.SelectedProof == nil || row.SelectedProof.Event.AttemptID != obs.AttemptRef) {
+			// Host 증빙은 시도 하나에 묶인다. 고른 시도의 것이 아니면 싣지 않는다(증빙 없는 관찰은 확정 근거가 못 됨).
+			row.SelectedProof = nil
+		}
 		var evidence *responseevidence.Evidence
 		if ev, ok := callResponseEvidence(call, obs); ok {
 			evidence = &ev
@@ -85,6 +99,7 @@ func ValidSelectedStoredObservation(taskID int64, runRef string, row StoredObser
 			obs.ResponseMediaClass == "plain_text" || obs.ResponseMediaClass == "xml" || obs.ResponseMediaClass == "binary" ||
 			obs.ResponseMediaClass == "other" || obs.ResponseMediaClass == "unknown") &&
 		s.Digest == sourceDigest(obs) && ValidResponseEvidence(row) &&
+		(row.EvidencePick == "" || row.EvidencePick == EvidencePickPair) &&
 		(row.HeaderMode == e2proxy.HeaderPreserve || row.HeaderMode == e2proxy.HeaderProtectedSessionProposal ||
 			row.HeaderMode == e2proxy.HeaderTestAccountPassthrough)
 }

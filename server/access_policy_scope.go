@@ -73,6 +73,11 @@ func AccessPolicyKindOf(labels ...string) string {
 	return ""
 }
 
+// candidateObjectLevel은 후보가 객체 수준 접근통제 후보(BOLA·IDOR)인지다. 근거 시도를 프로그램이 고를지 가른다.
+func candidateObjectLevel(c db.DiagnosticCandidate) bool {
+	return AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name) == AccessPolicyObject
+}
+
 // accessClassOfCandidate는 최초 후보 표기(유형·주장·이름)에서 유도한 접근통제 분류다(보고서 D4, 미검증). 기능 수준은 BFLA, 객체
 // 수준은 BOLA이고, 후보가 스스로 IDOR(직접 객체 참조)라고 적었으면 그 세부 표시를 단다. 접근통제 후보가 아니면 nil이다.
 func accessClassOfCandidate(c db.DiagnosticCandidate) *report.DiagnosticAccessClass {

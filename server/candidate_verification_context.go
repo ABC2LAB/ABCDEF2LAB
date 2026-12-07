@@ -42,7 +42,9 @@ func selectedOriginalObservation(candidate db.DiagnosticCandidate, rows []candid
 	var bound *candidateverify.StoredObservationV2
 	for i := range rows {
 		source := rows[i].Source
-		if source.CallRef != candidate.CallRef {
+		// 요청이 여러 건인 호출에서 고른 관찰(EvidencePick)은 접근통제 후속 검토(e3/v1)의 원본으로만 쓴다. 이 경로는 후보 근거의
+		// 요청 1건과 저장 관찰이 같아야 하므로 고른 행을 원본으로 보지 않는다(지금처럼 원본 없음).
+		if source.CallRef != candidate.CallRef || rows[i].EvidencePick != "" {
 			continue
 		}
 		if len(original.Trusted.Call.Observations) != 1 {
@@ -69,7 +71,8 @@ func selectedOriginalObservation(candidate db.DiagnosticCandidate, rows []candid
 func sealedCandidateObservations(rows []candidateverify.StoredObservationV2, seal db.SealCheckRecord) []candidateverify.StoredObservationV2 {
 	sealed := make([]candidateverify.StoredObservationV2, 0, len(rows))
 	for _, observation := range rows {
-		if selectedObservationSealed(observation, seal) {
+		// 고른 관찰(EvidencePick)은 넣지 않는다: 이 경로가 세는 독립 재현·분석 입력은 요청 1건 호출의 관찰뿐이다(지금과 같음).
+		if observation.EvidencePick == "" && selectedObservationSealed(observation, seal) {
 			sealed = append(sealed, observation)
 		}
 	}
