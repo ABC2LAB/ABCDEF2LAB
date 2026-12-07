@@ -377,19 +377,33 @@ func TestCandidateClaimDuplicateFollowsStoredValue(t *testing.T) {
 	}
 }
 
-// 보관된 주장을 다시 읽지 못하면 이 도구가 처음 저장한 값으로 본다(처음 저장에 잘못된 안내가 붙지 않는다).
-func TestCandidateClaimDuplicateFallsBackWhenReadFails(t *testing.T) {
+// 보관된 주장을 다시 읽지 못하면 최초 입력이 실제 보관 값이라고 추정하지 않는다.
+func TestCandidateClaimReadFailureDoesNotAssumeStoredValue(t *testing.T) {
 	f := newClaimFixture(t)
-	tool := newE2DiagnosticCandidateTool(&failingClaimStore{}, f.binding, f.state)
-	const unchanged = "stored record was not changed"
-	for i, step := range []struct {
-		extra string
-		late  bool
-	}{{claimFilled, false}, {`,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`, true}, {claimFilled, false}} {
-		result, err := tool.Call(f.ctx, json.RawMessage(`{"call_ref":"multi-call","vulnclass":"sql_injection","name":"합성 후보","summary":"관찰"`+step.extra+`}`), nil)
-		if err != nil || result.IsError || strings.Contains(result.Flatten(), unchanged) != step.late {
-			t.Fatalf("%d번째 제출: err=%v 바뀌지 않음 안내 기대=%v text=%s", i+1, err, step.late, result.Flatten())
+	store := &failingClaimStore{}
+	input := func(extra string) json.RawMessage {
+		return json.RawMessage(`{"call_ref":"multi-call","vulnclass":"sql_injection","name":"합성 후보","summary":"관찰"` + extra + `}`)
+	}
+	tool := newE2DiagnosticCandidateTool(store, f.binding, f.state)
+	for i, extra := range []string{
+		claimFilled,
+		`,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`,
+		claimFilled,
+	} {
+		result, err := tool.Call(f.ctx, input(extra), nil)
+		if err != nil || result.IsError || !strings.Contains(result.Flatten(), "could not be verified") ||
+			strings.Contains(result.Flatten(), "stored record was not changed") {
+			t.Fatalf("%d번째 제출: err=%v isError=%v text=%s", i+1, err, result.IsError, result.Flatten())
 		}
+	}
+	// 이전 Worker가 저장한 후보를 새 도구가 다시 내는 경우에도 재조회 실패를 숨기지 않는다.
+	tool = newE2DiagnosticCandidateTool(store, f.binding, f.state)
+	result, err := tool.Call(f.ctx, input(`,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`), nil)
+	if err != nil || result.IsError || !strings.Contains(result.Flatten(), "could not be verified") {
+		t.Fatalf("새 도구의 중복 제출: err=%v isError=%v text=%s", err, result.IsError, result.Flatten())
+	}
+	if len(store.candidates) != 1 || store.candidates[0].ClaimedPath != "/books/v1/quartz-atlas" {
+		t.Fatalf("최초 보관 기록이 바뀜: %+v", store.candidates)
 	}
 }
 
