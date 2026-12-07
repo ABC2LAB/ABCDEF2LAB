@@ -375,6 +375,8 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     });
     const panel = () => screen.getByRole("complementary", { name: "선택한 점검" });
     const outcome = () => within(panel()).getByText("실행 결과").nextElementSibling;
+    // 저장 판정 조회가 비어 있으면(흉내 초기화) 목록이 기다리는 동안 깨진다 — 빈 결과로 둔다
+    beforeEach(() => vi.mocked(api.fetchRemediation).mockResolvedValue({ task_id: 42, entries: [] }));
 
     it("조회 중에는 달성이라 하지 않고 목표 결론 칸도 그리지 않는다", async () => {
       vi.mocked(goalApi.fetchGoalConclusions).mockReturnValue(new Promise(() => undefined));
