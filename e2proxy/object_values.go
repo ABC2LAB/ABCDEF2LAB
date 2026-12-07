@@ -430,7 +430,7 @@ func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		m.appendEvent(objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
 			account: t.accountRef, anonymous: t.anonymous,
-			responseKeys: objectValueKeys(t.origin, objectValuesFrom(t.response, t.responseType))})
+			responseKeys: objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType))})
 	}
 }
 
@@ -536,9 +536,6 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		return add(s) && eachObjectValueRun(s, add)
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	if !textObjectBody(body, mediaType) {
-		return nil
-	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
 		jsonObjectValues(trimmed, addText)
@@ -588,7 +585,18 @@ func objectValuesFrom(body []byte, contentType string) []string {
 	return out
 }
 
-// textObjectBody는 본문이 값을 뽑을 글인지다. 바이너리(이미지·글꼴·소리·영상·octet-stream)는 뽑지 않는다(12/6 b801b618 체인
+// responseObjectValues는 받은 응답 본문의 값이다. 바이너리 응답은 값을 뽑지 않는다(textObjectBody). 요청 본문에는 이 판별을
+// 걸지 않는다(#1146 재상 봇 P3): 요청 값은 그 계정을 처음 출처로 정하는 표시라, 덜 뽑으면 그 계정이 스스로 보낸 값이 다른
+// 계정 값으로 잡혀 짝이 늘 수 있다(multipart 파일 칸의 NUL 하나로 같은 본문의 글 칸까지 빠지는 경우).
+func responseObjectValues(body []byte, contentType string) []string {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if !textObjectBody(body, mediaType) {
+		return nil
+	}
+	return objectValuesFrom(body, contentType)
+}
+
+// textObjectBody는 응답 본문이 값을 뽑을 글인지다. 바이너리(이미지·글꼴·소리·영상·octet-stream)는 뽑지 않는다(12/6 b801b618 체인
 // NodeGoat: 세션 없는 /favicon.ico(image/x-icon 334KB)를 글처럼 낱말로 훑어 바이트 속 우연한 낱말 1·2·3이 계정 트래픽 전에
 // '근거 아님'으로 굳어 /allocations/{n} 교차 계정 짝이 0이 됨, 사용자 12/7 중간안). 글 종류(text/*·JSON·JS·XML·CSS·폼)는
 // 그대로 둔다 — 세션 없는 글 응답이 정하는 '공개' 표시(근거 아님)를 잃지 않기 위해서다. Content-Type이 없거나 위 어느 쪽도

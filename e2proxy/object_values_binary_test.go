@@ -13,40 +13,44 @@ import (
 
 // 사용자 12/7 중간안: 바이너리(image/*·font/*·audio/*·video/*·application/octet-stream)와, Content-Type이 없거나 글 종류가
 // 아닐 때 UTF-8이 아니거나 NUL이 있는 본문은 값을 뽑지 않는다. 글 종류(text/*·JSON·JS·XML·CSS·폼)는 그대로 뽑는다.
-func TestObjectValuesFromSkipsBinaryBodies(t *testing.T) {
+func TestResponseObjectValuesSkipBinaryBodies(t *testing.T) {
 	binary := []byte("\x00\x00\x01\x00 2 3 GIF89a 7")
 	for _, ct := range []string{"image/x-icon", "IMAGE/PNG", "font/woff2", "audio/mpeg", "video/mp4", "application/octet-stream"} {
-		if got := objectValuesFrom([]byte("plain 2 words"), ct); got != nil {
+		if got := responseObjectValues([]byte("plain 2 words"), ct); got != nil {
 			t.Fatalf("%s 본문에서 값을 뽑음: %v", ct, got)
 		}
 	}
 	for _, ct := range []string{"", "application/pdf", "bogus"} {
-		if got := objectValuesFrom(binary, ct); got != nil {
+		if got := responseObjectValues(binary, ct); got != nil {
 			t.Fatalf("Content-Type %q의 NUL 본문에서 값을 뽑음: %v", ct, got)
 		}
-		if got := objectValuesFrom([]byte("ok \xff\xfe 5"), ct); got != nil {
+		if got := responseObjectValues([]byte("ok \xff\xfe 5"), ct); got != nil {
 			t.Fatalf("Content-Type %q의 UTF-8 아닌 본문에서 값을 뽑음: %v", ct, got)
 		}
-		if got := objectValuesFrom([]byte("order 5"), ct); strings.Join(got, ",") != "order,5" {
+		if got := responseObjectValues([]byte("order 5"), ct); strings.Join(got, ",") != "order,5" {
 			t.Fatalf("Content-Type %q의 글 본문 값 = %v", ct, got)
 		}
 	}
 	// 글 종류는 본문을 다시 재지 않는다(공개 표시를 정하는 세션 없는 글 응답을 그대로 둔다).
 	for _, ct := range []string{"text/plain", "text/css", "text/javascript", "application/javascript", "application/x-javascript",
 		"application/ecmascript", "application/xml", "application/atom+xml", "application/problem+json"} {
-		if got := objectValuesFrom([]byte("var id = 7;\x00"), ct); !containsString(got, "7") {
+		if got := responseObjectValues([]byte("var id = 7;\x00"), ct); !containsString(got, "7") {
 			t.Fatalf("%s 본문 값 = %v", ct, got)
 		}
 	}
 	// 훑는 범위 경계에서 잘린 여러 바이트 글자 하나는 UTF-8 오류가 아니다.
-	if got := objectValuesFrom([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes-4)+"가 8"), ""); !containsString(got, "9") {
+	if got := responseObjectValues([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes-4)+"가 8"), ""); !containsString(got, "9") {
 		t.Fatalf("경계에서 글자가 잘린 본문을 바이너리로 봄: %v", got)
 	}
-	if got := objectValuesFrom([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes-4)+"\xff"+"가"), ""); got != nil {
+	if got := responseObjectValues([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes-4)+"\xff"+"가"), ""); got != nil {
 		t.Fatalf("경계 앞 UTF-8 오류를 글로 봄: %v", got)
 	}
+	// 요청 본문은 판별하지 않는다(그 계정이 보낸 값 표시를 잃지 않게, #1146 재상 봇 P3).
+	if got := objectValuesFrom(binary, "multipart/form-data"); !containsString(got, "2") {
+		t.Fatalf("요청 본문 값이 빠짐: %v", got)
+	}
 	// 훑는 범위(앞 1 MiB) 뒤의 바이트는 재지 않는다.
-	if got := objectValuesFrom([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes)+"\x00\xff"), ""); !containsString(got, "9") {
+	if got := responseObjectValues([]byte(" 9 "+strings.Repeat("a", MaxObjectValueScanBytes)+"\x00\xff"), ""); !containsString(got, "9") {
 		t.Fatalf("훑는 범위 뒤 바이트로 바이너리로 봄: %v", got)
 	}
 }
@@ -66,7 +70,7 @@ func TestAnonymousBinaryResponseDoesNotDecideSource(t *testing.T) {
 		m := &objectValues{}
 		ev := page("/favicon.ico")
 		ev.anonymous = true
-		ev.responseKeys = objectValueKeys(origin, objectValuesFrom([]byte("x 3 y"), tc.ct))
+		ev.responseKeys = objectValueKeys(origin, responseObjectValues([]byte("x 3 y"), tc.ct))
 		m.appendEvent(ev)
 		src := m.seen[objectValueKey(origin, "3")]
 		if (src != nil && src.decided) != tc.decided {
@@ -88,7 +92,7 @@ type nodeGoatReplay struct {
 
 // 12/6 b801b618 체인 NodeGoat(run3) 재현: 실제 회차의 E② 시도 400건 순서(메서드·상태·계정 이름표·경로만)에, 같은 이미지
 // (c5cb68a7084e) 내 사본에서 받은 계정별 응답 본문을 맞춰 값 기억을 다시 돈다. 55번 세션 없는 GET /favicon.ico(image/x-icon)
-// 본문은 낱말 1·2·3이 다 들어 있는 앞 112KiB만 담았다. 바이너리를 글로 훑으면 1·2·3이 계정 트래픽 전에 '근거 아님'으로 굳어
+// 본문은 낱말 1·2·3이 다 들어 있는 앞 112KiB만 담았다. /tutorial/a7 본문은 공개 데모 관리자 자격 글이 있어 뺐다(짝 결과와 무관). 바이너리를 글로 훑으면 1·2·3이 계정 트래픽 전에 '근거 아님'으로 굳어
 // 짝이 0, 바이너리를 빼면 /allocations/3 짝이 생긴다(2는 A가 링크 보기 전에 URL로 먼저 요청해 자기 링크 거르기로 근거 아님 —
 // 설계 한계라 기대에 넣지 않음).
 func TestNodeGoatReplayBinaryFaviconPair(t *testing.T) {
@@ -145,7 +149,7 @@ func TestNodeGoatReplayBinaryFaviconPair(t *testing.T) {
 				ct = faviconType
 			}
 			m.appendEvent(objectValueEvent{page: ev.page, shape: ev.shape, account: account, anonymous: anonymous,
-				responseKeys: objectValueKeys(origin, objectValuesFrom(raw, ct))})
+				responseKeys: objectValueKeys(origin, responseObjectValues(raw, ct))})
 		}
 		var out []string
 		for p := range pairs {
