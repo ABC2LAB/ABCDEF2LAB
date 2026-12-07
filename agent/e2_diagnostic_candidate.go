@@ -377,15 +377,9 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				claimKind = "object"
 			}
 			claimValue := candidate.ClaimedMethod + " " + candidate.ClaimedPath
-			storedClaim, storedBefore := savedClaims[doneKey]
+			// 처음 저장이라면 남길 사유·안내다(이미 저장된 후보를 다시 낸 경우는 저장 뒤에 정한다).
 			claimReason, claimNote := claimKind+"_"+claimState, ""
 			switch {
-			case storedBefore && storedClaim != claimValue:
-				// 이미 저장한 후보를 주장만 바꿔 또 냈다. 저장소는 처음 기록을 돌려주고 주장은 바뀌지 않는다.
-				claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
-			case storedBefore:
-				// 같은 후보를 그대로 또 냈다(저장소 중복). 주장 칸을 다시 세지 않는다.
-				claimReason = ""
 			case objectLevel && claimState == "filled" && claimAsked[pendingKey]:
 				claimReason = "object_refilled"
 			case objectLevel && claimState == "filled":
@@ -407,16 +401,30 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if asks > 0 {
 				languageDone[doneKey] = asks
 			}
-			// 실제 보관된 기록의 주장이 방금 낸 것과 다르면(저장소가 앞서 저장된 기록을 돌려줌) 바뀌지 않았다고 알린다.
+			// 이미 저장된 후보를 다시 낸 것인지, 보관된 주장이 방금 낸 것과 같은지 정한다. 저장소에서 보관된 주장을 다시 읽었으면
+			// 그 실제 값과의 비교가 최종 판단이다(다른 Worker가 저장한 후보여도, 앞서 다른 주장으로 냈다가 보관 값으로 다시 내도
+			// 맞다 — #1155 이동찬 리뷰). 다시 읽지 못할 때만 이 도구가 처음 저장한 값(savedClaims)으로 본다.
+			keptClaim, seenBefore := savedClaims[doneKey]
+			readBack := false
 			if reader, canRead := store.(diagnosticCandidateClaimReader); canRead {
 				if method, path, readErr := reader.DiagnosticCandidateClaim(ctx, candidate.TaskID, id); readErr != nil {
 					log.Printf("[e2-http] intent %d 저장한 후보 %d의 주장 자원을 다시 읽지 못함: %v", binding.IntentID, id, readErr)
-				} else if method+" "+path != claimValue {
-					claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
+				} else {
+					keptClaim, readBack = method+" "+path, true
 				}
 			}
-			if !storedBefore {
-				savedClaims[doneKey] = claimValue
+			if !readBack && !seenBefore {
+				// 다시 읽지 못했고 이 도구가 처음 저장했다: 방금 낸 값이 보관된 값이다.
+				keptClaim = claimValue
+			}
+			savedClaims[doneKey] = keptClaim
+			switch {
+			case keptClaim != claimValue:
+				// 보관된 기록의 주장이 방금 낸 것과 다르다: 저장소가 앞서 저장된 기록을 돌려줬고 주장은 바뀌지 않았다.
+				claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
+			case seenBefore:
+				// 이 도구가 이미 저장한 후보를 보관된 주장 그대로 또 냈다(저장소 중복). 주장 칸을 다시 세지 않는다.
+				claimReason = ""
 			}
 			if claimReason != "" {
 				claimEvent(claimReason)

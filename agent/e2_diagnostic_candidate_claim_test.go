@@ -323,6 +323,76 @@ func TestCandidateClaimDuplicateAcrossToolInstances(t *testing.T) {
 	}
 }
 
+// failingClaimStore는 저장은 되지만 보관된 주장을 다시 읽지 못하는 저장소다.
+type failingClaimStore struct{ dedupingCandidateStore }
+
+func (s *failingClaimStore) DiagnosticCandidateClaim(context.Context, int64, int64) (string, string, error) {
+	return "", "", errors.New("synthetic read failure")
+}
+
+// 한 도구 인스턴스에서 '다른 주장 → 보관된 주장' 순서로 내는 경우(#1155 이동찬 리뷰): 보관된 주장을 다시 읽었으면 그 실제 값과의
+// 비교가 최종 판단이다. 다른 주장으로 냈을 때는 바뀌지 않았다고 알리고, 이어서 보관된 값으로 내면 알리지 않는다. 앞선 제출의
+// 입력값을 기억해 견주지 않는다. 처음 기록은 그대로다.
+func TestCandidateClaimDuplicateFollowsStoredValue(t *testing.T) {
+	const unchanged = "stored record was not changed"
+	other := `,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`
+	for name, tc := range map[string]struct {
+		vulnClass, callRef string
+	}{
+		"객체 수준":  {"IDOR/BOLA", "single-call"},
+		"그 밖 유형": {"sql_injection", "multi-call"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newClaimFixture(t)
+			store := &dedupingCandidateStore{}
+			input := func(extra string) json.RawMessage {
+				return json.RawMessage(`{"call_ref":"` + tc.callRef + `","vulnclass":"` + tc.vulnClass + `","name":"합성 후보","summary":"관찰"` + extra + `}`)
+			}
+			// 다른 Worker의 도구가 주장을 채워 처음 저장한다.
+			if result, err := newE2DiagnosticCandidateTool(store, f.binding, f.state).Call(f.ctx, input(claimFilled), nil); err != nil || result.IsError {
+				t.Fatalf("처음 저장: %v %s", err, result.Flatten())
+			}
+			// 새 도구 인스턴스 하나가 이어서 낸다.
+			tool := newE2DiagnosticCandidateTool(store, f.binding, f.state)
+			for i, step := range []struct {
+				extra string
+				late  bool
+			}{{other, true}, {claimFilled, false}, {other, true}, {``, true}, {claimFilled, false}} {
+				result, err := tool.Call(f.ctx, input(step.extra), nil)
+				if err != nil || result.IsError || strings.Contains(result.Flatten(), unchanged) != step.late {
+					t.Fatalf("%d번째 제출: err=%v isError=%v 바뀌지 않음 안내 기대=%v text=%s", i+1, err, result.IsError, step.late, result.Flatten())
+				}
+			}
+			if len(store.candidates) != 1 || store.candidates[0].ClaimedPath != "/books/v1/quartz-atlas" {
+				t.Fatalf("처음 기록이 바뀜: %+v", store.candidates)
+			}
+			// 진단 로그도 보관 값에 맞는다: 처음 저장(채움), 그 뒤 다른 주장으로 낸 세 번만 late. 보관된 값 그대로 다시 낸 두 번은
+			// 이미 본 후보의 중복이라 세지 않는다.
+			kind := map[string]string{"IDOR/BOLA": "object", "sql_injection": "other"}[tc.vulnClass]
+			want := kind + "_filled," + kind + "_late," + kind + "_late," + kind + "_late"
+			if got := strings.Join(f.claimReasons(), ","); got != want {
+				t.Fatalf("진단 로그 사유:\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+// 보관된 주장을 다시 읽지 못하면 이 도구가 처음 저장한 값으로 본다(처음 저장에 잘못된 안내가 붙지 않는다).
+func TestCandidateClaimDuplicateFallsBackWhenReadFails(t *testing.T) {
+	f := newClaimFixture(t)
+	tool := newE2DiagnosticCandidateTool(&failingClaimStore{}, f.binding, f.state)
+	const unchanged = "stored record was not changed"
+	for i, step := range []struct {
+		extra string
+		late  bool
+	}{{claimFilled, false}, {`,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`, true}, {claimFilled, false}} {
+		result, err := tool.Call(f.ctx, json.RawMessage(`{"call_ref":"multi-call","vulnclass":"sql_injection","name":"합성 후보","summary":"관찰"`+step.extra+`}`), nil)
+		if err != nil || result.IsError || strings.Contains(result.Flatten(), unchanged) != step.late {
+			t.Fatalf("%d번째 제출: err=%v 바뀌지 않음 안내 기대=%v text=%s", i+1, err, step.late, result.Flatten())
+		}
+	}
+}
+
 // 붙잡아 둔 후보를 모델이 다시 내지 않으면 Worker 끝에서 주장 없이 저장한다. 실행 문맥이 이미 끝났어도 저장하고 두 번 저장하지
 // 않는다.
 func TestCandidateClaimHeldSavedAtWorkerEnd(t *testing.T) {
