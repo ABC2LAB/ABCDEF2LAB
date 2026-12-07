@@ -2327,6 +2327,13 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 탭은 화살표로 옮긴다 (시안 selTab): 발견 목록 → 자산 지식 그래프, 고른 탭만 Tab 순서에
     const listTab = screen.getByRole("tab", { name: /취약점 목록/ });
     expect(listTab).toHaveAttribute("tabindex", "0");
+    // 탭 이름 앞에 아이콘이 하나씩 있다(사용자 12/04). 꾸밈이라 탭 이름에는 들어가지 않는다(aria-hidden)
+    const reportTabs = within(screen.getByRole("tablist", { name: "보고서 내용" })).getAllByRole("tab");
+    expect(reportTabs.length).toBeGreaterThan(3);
+    for (const t of reportTabs) {
+      expect(t.firstElementChild?.tagName.toLowerCase()).toBe("svg");
+      expect(t.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    }
     fireEvent.keyDown(listTab, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "자산 지식 그래프" })).toHaveAttribute("aria-selected", "true");
     expect(listTab).toHaveAttribute("tabindex", "-1");
