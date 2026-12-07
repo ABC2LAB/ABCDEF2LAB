@@ -113,12 +113,21 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 	// 내지 않고 끝나면 Worker 끝에서 '다른 언어 섞임' 표시를 붙여 저장한다(후보를 잃지 않는다, flushHeldCandidates).
 	// languageDone은 다시 쓰게 한 뒤 저장한 후보(저장소 기준 candidateLanguageKey)의 다시 쓰기 횟수다. 같은 후보를 다시
 	// 내면 또 다시 쓰게 하지 않고 그 횟수로 저장한다.
+	//
+	// 같은 자리에 주장 자원 칸(claimed_method·claimed_path)을 기다리는 객체 수준 후보도 둔다(claimHeld). 요청이 여러 건인
+	// 호출을 근거로 칸 없이 온 객체 수준 후보는 저장 전에 한 번만 붙잡고 칸을 채워 다시 내게 한다. 다시 낸 판은 칸이 있든 없든 저장하고, 다시 내지 않으면 Worker가
+	// 어떻게 끝나든 끝에서 주장 없이 저장한다(후보를 잃지 않는다 — 사용자 결정 2026-12-07, #1155 윤재상 봇 P2: 저장한 뒤
+	// 알리면 다시 낸 판이 중복 검사에 걸려 주장이 버려진다).
 	type languageWait struct {
-		asks int
-		held db.DiagnosticCandidate
+		asks      int
+		held      db.DiagnosticCandidate
+		claimHeld bool
 	}
 	languagePending := map[string]*languageWait{}
 	languageDone := map[string]int{}
+	// claimAsked는 주장 자원 칸을 채워 다시 내라고 한 번 물은 후보(candidateLanguagePendingKey)다. 후보당 한 번만 묻는다.
+	// claimlessSaved는 물은 뒤에도 칸 없이 저장한 후보다: 그 뒤 칸을 채워 다시 내도 저장소가 옛 후보를 돌려주므로 그렇게 알린다.
+	claimAsked, claimlessSaved := map[string]bool{}, map[string]bool{}
 	saved := func(ctx context.Context, c db.DiagnosticCandidate, event func(name, status, reason, ref string)) (int64, bool) {
 		var id int64
 		var err error
@@ -167,6 +176,9 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			for _, ref := range refs {
 				c := languagePending[ref].held
 				delete(languagePending, ref)
+				// 끝날 때 저장하는 후보의 주장 칸 상태도 센다. 칸을 기다리던 객체 수준 후보는 다시 내지 않은 것(unanswered)이다.
+				diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "candidate_claim_checked", Stage: "candidate_storage", Status: "completed",
+					ReasonCode: candidateClaimEndReason(c), TaskID: binding.TaskID, RunRef: binding.RunRef, IntentID: binding.IntentID, CallRef: c.CallRef, Tool: "submit_diagnostic_candidate"})
 				saved(ctx, c, func(name, status, reason, ref string) {
 					diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: name, Stage: "candidate_storage", Status: status, ReasonCode: reason, TaskID: binding.TaskID, RunRef: binding.RunRef, IntentID: binding.IntentID, CallRef: ref, Tool: "submit_diagnostic_candidate"})
 				})
@@ -300,10 +312,8 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				candidate.SuggestedSeverity, candidate.SeverityRationale, candidate.SeveritySource = severity, boundedSeverityRationale(redact(rationale)), db.WorkerEstimate
 			}
 			candidate = candidate.NormalizedSeverity()
-			// 주장 자원(메서드·실제 경로): 후보가 어느 요청에 관한 것인지 적는 칸이다. 없거나 형식이 틀려도 후보는 저장한다. 그러면
-			// 주장 없이 저장되고, 요청이 여러 건인 호출의 객체 수준 후보는 원본 관찰이 없어 후속 검토로 이어지지 않는다(거절하면
-			// 모델이 다시 내지 않을 때 원래 보고서에 남던 후보를 통째로 잃는다 — 사용자 결정 2026-12-07).
-			claimNote := ""
+			// 주장 자원(메서드·실제 경로): 후보가 어느 요청에 관한 것인지 적는 칸이다. 형식이 맞는 값만 후보에 남긴다. 없거나 틀려도
+			// 후보는 잃지 않는다(아래에서 객체 수준 후보를 한 번 붙잡았다가, 끝내 없으면 주장 없이 저장한다).
 			claimGiven := candidateClaimGiven(in.ClaimedMethod) || candidateClaimGiven(in.ClaimedPath)
 			objectLevel := candidateverify.ObjectLevelCandidate(candidate)
 			claimState := "missing" // 칸 없음
@@ -312,17 +322,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				claimState = "filled"
 			} else if claimGiven {
 				claimState = "invalid" // 칸은 있는데 형식이 틀림
-				claimNote = candidateClaimInvalidNote
-			} else if objectLevel {
-				claimNote = candidateClaimMissingNote
 			}
-			// 다음 회차에서 모델이 이 칸을 얼마나 채웠는지 센다: 후보 제출마다 한 줄, 사유 코드에 종류(object·other)와 상태
-			// (filled·missing·invalid)를 싣는다. 상태 값 incomplete는 진단 로그 자체가 불완전하다는 뜻이라 쓰지 않는다.
-			claimKind := "other"
-			if objectLevel {
-				claimKind = "object"
-			}
-			event("candidate_claim_checked", "completed", "candidate_claim_"+claimKind+"_"+claimState, in.CallRef)
 			// 한국어 칸 언어 섞임은 저장될 글(가린 뒤)로 본다. 섞이면 붙잡아 두고 섞인 칸·조각을 짚어 다시 쓰게 하며(최대
 			// db.MaxDiagnosticLanguageRewrites번), 그래도 섞이면 표시를 붙여 저장한다(회차·후보를 막지 않는다).
 			findings := candidateLanguageFindings(candidate)
@@ -347,6 +347,36 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				event("candidate_validated", "failed", "candidate_language_mixed", in.CallRef)
 				return actool.Errorf(candidateLanguageRewriteRequest(findings, asks)), nil
 			}
+			// 객체 수준 후보에 주장 자원 칸이 없으면 저장 전에 한 번만 붙잡는다. 다음 회차에서 모델이 안내를 듣고 칸을 채우는 비율을
+			// 보려고 진단 로그(candidate_claim_checked)에 붙잡음(held_*)·다시 냄(refilled·still_*)·끝날 때 저장(unanswered)을
+			// 사유 코드로 나눠 남긴다. 상태 값 incomplete는 진단 로그 자체가 불완전하다는 뜻이라 쓰지 않는다.
+			claimEvent := func(reason string) {
+				event("candidate_claim_checked", "completed", "candidate_claim_"+reason, in.CallRef)
+			}
+			// 주장은 요청이 여러 건인 호출에서만 쓰인다(요청 1건 호출은 그 관찰이 그대로 원본이다). 그런 호출의 후보는 붙잡지 않는다.
+			claimNeeded := objectLevel && claimState != "filled" && candidateCallRequests(candidate.Evidence) > 1
+			if claimNeeded && !claimAsked[pendingKey] {
+				claimAsked[pendingKey] = true
+				languagePending[pendingKey] = &languageWait{asks: asks, held: candidate, claimHeld: true}
+				claimEvent("object_held_" + claimState)
+				return actool.Errorf(candidateClaimAsk), nil
+			}
+			claimReason, claimNote := "other_"+claimState, ""
+			switch {
+			case objectLevel && claimState == "filled" && claimlessSaved[pendingKey]:
+				// 물은 뒤에도 칸 없이 저장한 후보를 칸을 채워 또 냈다. 저장소는 옛 후보를 돌려준다.
+				claimReason, claimNote = "object_late", candidateClaimLateNote
+			case objectLevel && claimState == "filled" && claimAsked[pendingKey]:
+				claimReason = "object_refilled"
+			case objectLevel && claimState == "filled":
+				claimReason = "object_filled"
+			case claimNeeded:
+				claimReason, claimNote = "object_still_"+claimState, candidateClaimMissingNote
+			case objectLevel:
+				claimReason = "object_not_needed"
+			case claimState == "invalid":
+				claimNote = candidateClaimInvalidNote
+			}
 			event("candidate_validated", "succeeded", "", in.CallRef)
 			id, ok := saved(ctx, candidate, event)
 			if !ok {
@@ -358,18 +388,60 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if asks > 0 {
 				languageDone[doneKey] = asks
 			}
+			if claimNeeded {
+				claimlessSaved[pendingKey] = true
+			}
+			claimEvent(claimReason)
 			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote), nil
 		},
 	})
 }
 
-// 주장 자원 칸이 없거나 형식이 틀릴 때 저장 결과에 덧붙여 모델에 알리는 글이다(영어). 후보는 이미 저장됐다.
+// 주장 자원 칸에 관해 모델에 돌려주는 글이다(영어).
 const (
-	candidateClaimMissingNote = " claimed_method and claimed_path were not given: this IDOR/BOLA candidate is recorded but cannot continue to follow-up review. " +
-		"For IDOR/BOLA candidates always set both to the one request that shows the cross-account access."
+	// candidateClaimAsk는 칸 없이 온 객체 수준 후보를 한 번 붙잡을 때 돌려준다. 후보는 아직 저장하지 않았다.
+	candidateClaimAsk = "diagnostic_candidate_claim_needed: this IDOR/BOLA (object-level access control) candidate is held, not recorded yet. " +
+		"Resubmit it once with claimed_method and claimed_path set to the one request that shows the cross-account access: the HTTP method (for example GET) and the actual path exactly as it was sent " +
+		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path). " +
+		"If you resubmit without them, or do not resubmit, it is recorded without them and cannot continue to follow-up review."
+	// 아래 셋은 저장 결과에 덧붙인다. 후보는 저장됐다.
+	candidateClaimMissingNote = " It is recorded without claimed_method and claimed_path, so it cannot continue to follow-up review. Resubmitting it will not add them."
+	candidateClaimLateNote    = " This candidate was already recorded without claimed_method and claimed_path; the stored record was not changed."
 	candidateClaimInvalidNote = " claimed_method and claimed_path were not recorded: give both, an HTTP method and the actual path exactly as sent " +
 		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path)."
 )
+
+// candidateClaimEndReason은 Worker 끝에서 저장하는 붙잡아 둔 후보의 주장 칸 사유 코드다. 객체 수준 후보에 주장이 없으면 칸을
+// 채워 다시 내지 않은 채 끝난 것이다.
+func candidateClaimEndReason(c db.DiagnosticCandidate) string {
+	filled := c.ClaimedMethod != "" && c.ClaimedPath != ""
+	switch {
+	case candidateverify.ObjectLevelCandidate(c) && filled:
+		return "candidate_claim_object_filled"
+	case candidateverify.ObjectLevelCandidate(c) && candidateCallRequests(c.Evidence) > 1:
+		return "candidate_claim_object_unanswered"
+	case candidateverify.ObjectLevelCandidate(c):
+		return "candidate_claim_object_not_needed"
+	case filled:
+		return "candidate_claim_other_filled"
+	}
+	return "candidate_claim_other_missing"
+}
+
+// candidateCallRequests는 후보 근거(그 호출의 신뢰 결과)에 든 요청 수다. 읽지 못하면 0이다.
+func candidateCallRequests(evidence string) int {
+	var envelope struct {
+		Trusted struct {
+			Call struct {
+				Observations []json.RawMessage `json:"observations"`
+			} `json:"call"`
+		} `json:"trusted"`
+	}
+	if json.Unmarshal([]byte(evidence), &envelope) != nil {
+		return 0
+	}
+	return len(envelope.Trusted.Call.Observations)
+}
 
 func candidateClaimGiven(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"

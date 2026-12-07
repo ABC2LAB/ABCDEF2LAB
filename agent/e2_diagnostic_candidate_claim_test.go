@@ -1,96 +1,201 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
-	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
+	"github.com/Autumn-27/norma/agentcore"
+	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/permission"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
-// 주장 자원 칸(claimed_method·claimed_path, 사용자 결정 2026-12-07): 후보가 어느 요청에 관한 것인지 모델이 적는다. 없거나 형식이
-// 틀려도 후보는 저장한다(거절하면 모델이 다시 내지 않을 때 원래 남던 후보를 잃는다). 주장 없이 저장된 객체 수준 후보는 원본 관찰이
-// 없어 후속 검토로 이어지지 않는다는 것만 알려 준다. 내용이 맞는지는 도구가 보지 않는다(회차 마감이 E② 짝 기록과 맞춰 본다).
-// 모델이 칸을 얼마나 채웠는지는 진단 로그(candidate_claim_checked)로 센다.
-func TestE2DiagnosticCandidateClaimedResource(t *testing.T) {
+const claimFilled = `,"claimed_method":"get","claimed_path":"/books/v1/quartz-atlas"`
+
+// claimFixture는 후보 도구와 진단 로그를 묶은 시험 틀이다. submit은 후보 하나를 내고 (오류 여부, 도구 글)을 준다. 후보는
+// vulnClass가 다르면 다른 후보다(같은 호출·같은 근거).
+type claimFixture struct {
+	t         *testing.T
+	ctx       context.Context
+	log       *diagnosticlog.Logger
+	store     *candidateMemoryStore
+	state     *e2HTTPToolState
+	tool      actool.CoreTool
+	execution *e2proxy.Execution
+	binding   E2HTTPExecution
+}
+
+func newClaimFixture(t *testing.T) *claimFixture {
+	t.Helper()
 	execution, _, binding := e2WorkerFixture(t)
 	log, err := diagnosticlog.Create(t.TempDir(), "run", binding.TaskID, binding.RunRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := WithRunInfo(diagnosticlog.With(t.Context(), log), RunInfo{TaskID: binding.TaskID, IntentID: binding.IntentID})
-	state := &e2HTTPToolState{}
-	state.observeDiagnostic(execution, 22, "curl a; curl b", e2runner.Result{ToolOutput: "two responses", Trusted: e2runner.TrustedResult{
-		Execution: execution.SnapshotForIntent(22), Classification: "completed",
-		Call: e2proxy.CallResult{IntentID: 22, CallRef: "multi-call", Final: true, AuditComplete: true}}})
-	store := &candidateMemoryStore{}
-	tool := newE2DiagnosticCandidateTool(store, binding, state)
-	var wantReasons []string
-	// submit은 후보를 하나 내고, 저장된 후보와 도구가 돌려준 글을 준다. 어떤 경우에도 후보는 저장돼야 한다.
-	submit := func(vulnClass, name, extra, wantReason string) (db.DiagnosticCandidate, string) {
-		t.Helper()
-		before := len(store.candidates)
-		result, err := tool.Call(ctx, json.RawMessage(`{"call_ref":"multi-call","vulnclass":"`+vulnClass+`","name":"`+name+`","summary":"관찰"`+extra+`}`), nil)
-		if err != nil || result.IsError || len(store.candidates) != before+1 {
-			t.Fatalf("%s: 후보를 잃음 err=%v isError=%v text=%s", name, err, result.IsError, result.Flatten())
-		}
-		c := store.candidates[before]
-		if c.Validate() != nil {
-			t.Fatalf("%s: 저장된 후보가 유효하지 않음: %+v", name, c)
-		}
-		wantReasons = append(wantReasons, wantReason)
-		return c, result.Flatten()
+	f := &claimFixture{t: t, log: log, store: &candidateMemoryStore{}, state: &e2HTTPToolState{}, execution: execution, binding: binding}
+	f.ctx = WithRunInfo(diagnosticlog.With(t.Context(), log), RunInfo{TaskID: binding.TaskID, IntentID: binding.IntentID})
+	// multi-call은 요청 2건, single-call은 요청 1건인 Bash 호출이다.
+	request := func(sequence uint64, path string) e2proxy.HTTPObservation {
+		return e2proxy.HTTPObservation{Sequence: sequence, AttemptRef: "attempt-" + path, Method: "GET", Endpoint: "/books/{resource}", RuleRef: "approved-rule",
+			Decision: "allowed", StatusCode: 200, ResponseComplete: true, ForwardAttempted: true, AuditComplete: true, RequestPath: path}
 	}
-	// 객체 수준 후보가 두 칸을 채움: 주장 자원이 남는다. 메서드는 대문자로 맞춘다.
-	c, text := submit("IDOR/BOLA", "책 교차 계정 조회", `,"claimed_method":"get","claimed_path":"/books/v1/quartz-atlas"`, "candidate_claim_object_filled")
-	if c.ClaimedMethod != "GET" || c.ClaimedPath != "/books/v1/quartz-atlas" || strings.Contains(text, "claimed_") {
-		t.Fatalf("주장 자원이 저장되지 않음: %q %q text=%s", c.ClaimedMethod, c.ClaimedPath, text)
-	}
-	// 객체 수준 후보가 칸 없이 옴: 저장은 하고(주장 없음), 후속 검토로 못 이어진다고 알려 준다.
-	c, text = submit("IDOR/BOLA", "칸 없는 교차 계정 조회", ``, "candidate_claim_object_missing")
-	if c.ClaimedMethod != "" || c.ClaimedPath != "" || !strings.Contains(text, "cannot continue to follow-up review") {
-		t.Fatalf("칸 없는 객체 수준 후보: %q %q text=%s", c.ClaimedMethod, c.ClaimedPath, text)
-	}
-	c, _ = submit("IDOR/BOLA", "null 칸", `,"claimed_method":null,"claimed_path":null`, "candidate_claim_object_missing")
-	if c.ClaimedMethod != "" || c.ClaimedPath != "" {
-		t.Fatalf("null 칸이 주장으로 남음: %+v", c)
-	}
-	// 형식이 틀린 칸: 후보는 저장하고 칸만 버린다(한쪽만 있어도 둘 다 버린다).
-	for name, extra := range map[string]string{
-		"메서드만":     `,"claimed_method":"GET"`,
-		"경로만":      `,"claimed_path":"/books/v1/quartz-atlas"`,
-		"숫자":       `,"claimed_method":"GET","claimed_path":7`,
-		"빈 경로":     `,"claimed_method":"GET","claimed_path":""`,
-		"상대 경로":    `,"claimed_method":"GET","claimed_path":"books/v1/quartz-atlas"`,
-		"호스트 포함":   `,"claimed_method":"GET","claimed_path":"http://target/books/v1/quartz-atlas"`,
-		"질의 포함":    `,"claimed_method":"GET","claimed_path":"/books/v1/quartz-atlas?x=1"`,
-		"공백 든 경로":  `,"claimed_method":"GET","claimed_path":"/books/v1/quartz atlas"`,
-		"메서드 아님":   `,"claimed_method":"GET /books","claimed_path":"/books/v1/quartz-atlas"`,
-		"너무 긴 경로":  `,"claimed_method":"GET","claimed_path":"/` + strings.Repeat("a", db.MaxCandidateClaimPathBytes) + `"`,
-		"너무 긴 메서드": `,"claimed_method":"` + strings.Repeat("A", 17) + `","claimed_path":"/books/v1/quartz-atlas"`,
+	for ref, observations := range map[string][]e2proxy.HTTPObservation{
+		"multi-call":  {request(1, "/books/v1/quartz-atlas"), request(2, "/books/v1/other-book")},
+		"single-call": {request(3, "/books/v1/quartz-atlas")},
 	} {
-		c, text := submit("IDOR/BOLA", "형식 틀린 칸 "+name, extra, "candidate_claim_object_invalid")
-		if c.ClaimedMethod != "" || c.ClaimedPath != "" || !strings.Contains(text, "were not recorded") {
-			t.Fatalf("%s: 형식 틀린 주장이 남았거나 알림이 없음: %q %q text=%s", name, c.ClaimedMethod, c.ClaimedPath, text)
+		f.state.observeDiagnostic(execution, binding.IntentID, "curl", e2runner.Result{ToolOutput: "responses", Trusted: e2runner.TrustedResult{
+			Execution: execution.SnapshotForIntent(binding.IntentID), Classification: "completed",
+			Call: e2proxy.CallResult{IntentID: binding.IntentID, CallRef: ref, Final: true, AuditComplete: true, Observations: observations}}})
+	}
+	f.tool = newE2DiagnosticCandidateTool(f.store, binding, f.state)
+	return f
+}
+
+func claimInput(vulnClass, summary, extra string) string {
+	return `{"call_ref":"multi-call","vulnclass":"` + vulnClass + `","name":"합성 후보","summary":"` + summary + `"` + extra + `}`
+}
+
+func (f *claimFixture) submit(vulnClass, extra string) (bool, string) {
+	f.t.Helper()
+	result, err := f.tool.Call(f.ctx, json.RawMessage(claimInput(vulnClass, "관찰", extra)), nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return result.IsError, result.Flatten()
+}
+
+// saved는 지금까지 저장된 후보 수가 want인지 보고 마지막 후보를 준다(유효성 포함).
+func (f *claimFixture) saved(want int) db.DiagnosticCandidate {
+	f.t.Helper()
+	if len(f.store.candidates) != want {
+		f.t.Fatalf("저장된 후보 %d건, 기대 %d건", len(f.store.candidates), want)
+	}
+	c := f.store.candidates[want-1]
+	if c.Validate() != nil {
+		f.t.Fatalf("저장된 후보가 유효하지 않음: %+v", c)
+	}
+	return c
+}
+
+// claimReasons는 진단 로그를 닫고 candidate_claim_checked 줄의 사유 코드를 남은 순서대로 준다. 로그 자체가 불완전·오류로
+// 표시되면 실패다.
+func (f *claimFixture) claimReasons() []string {
+	f.t.Helper()
+	if err := f.log.Close(); err != nil || f.log.Err() != nil || f.log.Incomplete() {
+		f.t.Fatalf("진단 로그 상태: close=%v err=%v incomplete=%v", err, f.log.Err(), f.log.Incomplete())
+	}
+	raw, err := os.ReadFile(f.log.Path())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var e diagnosticlog.Event
+		if json.Unmarshal([]byte(line), &e) != nil {
+			f.t.Fatal("진단 로그 줄이 JSON이 아님")
 		}
+		if e.Event != "candidate_claim_checked" {
+			continue
+		}
+		// 호출 참조는 로그에 digest로 남는다(후보 단위로 묶어 셀 때 쓴다).
+		if e.Status != "completed" || e.Stage != "candidate_storage" || e.CallRef == "" || strings.HasSuffix(e.CallRef, "-call") || e.Tool != "submit_diagnostic_candidate" {
+			f.t.Fatalf("candidate_claim_checked 줄: %+v", e)
+		}
+		out = append(out, strings.TrimPrefix(e.ReasonCode, "candidate_claim_"))
 	}
-	// 그 밖 유형: 칸이 없으면 아무 말 없이 저장하고, 있으면 남기고, 형식이 틀리면 칸만 버린다.
-	if c, text := submit("sql_injection", "칸 없는 후보", ``, "candidate_claim_other_missing"); c.ClaimedMethod != "" || strings.Contains(text, "claimed_") {
-		t.Fatalf("그 밖 유형 후보(칸 없음): %+v text=%s", c, text)
+	return out
+}
+
+// 주장 자원 칸(claimed_method·claimed_path, 사용자 결정 2026-12-07): 후보가 어느 요청에 관한 것인지 모델이 적는다. 요청이 여러 건인
+// 호출을 근거로 칸 없이 온 객체 수준 후보는 저장 전에 한 번만 붙잡고 칸을 채워 다시 내게 한다. 다시 낸 판은 칸이 있든 없든 저장한다. 어떤 경우에도 후보를
+// 잃지 않는다. 내용이 맞는지는 도구가 보지 않는다(회차 마감이 E② 짝 기록과 맞춰 본다).
+func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
+	f := newClaimFixture(t)
+	// 처음부터 채운 객체 수준 후보: 바로 저장한다. 메서드는 대문자로 맞춘다.
+	if isErr, text := f.submit("IDOR/BOLA first", claimFilled); isErr || strings.Contains(text, "claimed_") {
+		t.Fatalf("칸을 채운 후보: %s", text)
 	}
-	if c, _ := submit("sql_injection", "칸 있는 후보", `,"claimed_method":"POST","claimed_path":"/users/v1/login"`, "candidate_claim_other_filled"); c.ClaimedMethod != "POST" || c.ClaimedPath != "/users/v1/login" {
-		t.Fatalf("그 밖 유형 후보의 주장 자원: %q %q", c.ClaimedMethod, c.ClaimedPath)
+	if c := f.saved(1); c.ClaimedMethod != "GET" || c.ClaimedPath != "/books/v1/quartz-atlas" {
+		t.Fatalf("주장 자원이 저장되지 않음: %q %q", c.ClaimedMethod, c.ClaimedPath)
 	}
-	if c, text := submit("sql_injection", "칸 형식 틀린 후보", `,"claimed_method":"GET","claimed_path":"/users/v1/x?id=1"`, "candidate_claim_other_invalid"); c.ClaimedMethod != "" || !strings.Contains(text, "were not recorded") {
-		t.Fatalf("그 밖 유형 후보(형식 틀림): %+v text=%s", c, text)
+	// 칸 없이 옴: 붙잡고(아직 저장 안 함) 다시 내라고 한다. 칸을 채워 다시 내면 그 판을 저장한다.
+	isErr, text := f.submit("IDOR/BOLA refill", ``)
+	if !isErr || len(f.store.candidates) != 1 || !strings.Contains(text, "diagnostic_candidate_claim_needed") ||
+		!strings.Contains(text, "claimed_method") || !strings.Contains(text, "claimed_path") || !strings.Contains(text, "request_path") {
+		t.Fatalf("칸 없는 객체 수준 후보를 붙잡지 않음: isErr=%v n=%d text=%s", isErr, len(f.store.candidates), text)
+	}
+	if isErr, text := f.submit("IDOR/BOLA refill", claimFilled); isErr || strings.Contains(text, "claimed_") {
+		t.Fatalf("칸을 채워 다시 낸 후보: %s", text)
+	}
+	if c := f.saved(2); c.ClaimedMethod != "GET" || c.ClaimedPath != "/books/v1/quartz-atlas" {
+		t.Fatalf("다시 낸 판의 주장 자원: %+v", c)
+	}
+	// 다시 냈는데 또 칸이 없음: 그 판을 주장 없이 저장한다(후보당 한 번만 붙잡는다).
+	if isErr, _ := f.submit("IDOR/BOLA never", ``); !isErr {
+		t.Fatal("칸 없는 객체 수준 후보를 붙잡지 않음")
+	}
+	if isErr, text := f.submit("IDOR/BOLA never", ``); isErr || !strings.Contains(text, "cannot continue to follow-up review") || !strings.Contains(text, "will not add them") {
+		t.Fatalf("또 칸 없이 낸 후보: isErr=%v text=%s", isErr, text)
+	}
+	if c := f.saved(3); c.ClaimedMethod != "" || c.ClaimedPath != "" {
+		t.Fatalf("주장 없이 저장돼야 함: %+v", c)
+	}
+	// 주장 없이 저장한 뒤 칸을 채워 또 냄: 저장소 중복 검사가 옛 후보를 돌려주므로 바뀌지 않았다고 알린다(#1155 윤재상 봇 P2).
+	if isErr, text := f.submit("IDOR/BOLA never", claimFilled); isErr || !strings.Contains(text, "already recorded without") || !strings.Contains(text, "was not changed") {
+		t.Fatalf("저장 뒤 칸을 채워 다시 낸 후보: isErr=%v text=%s", isErr, text)
+	}
+	// 형식이 틀린 칸도 같다: 한 번 붙잡고, 또 틀리면 주장 없이 저장한다.
+	if isErr, text := f.submit("IDOR/BOLA invalid", `,"claimed_method":"GET","claimed_path":"/books/v1/x?id=1"`); !isErr || !strings.Contains(text, "diagnostic_candidate_claim_needed") {
+		t.Fatalf("형식 틀린 칸을 붙잡지 않음: %s", text)
+	}
+	before := len(f.store.candidates)
+	if isErr, text := f.submit("IDOR/BOLA invalid", `,"claimed_method":"GET"`); isErr || !strings.Contains(text, "cannot continue to follow-up review") {
+		t.Fatalf("또 형식 틀린 칸: isErr=%v text=%s", isErr, text)
+	}
+	if c := f.saved(before + 1); c.ClaimedMethod != "" || c.ClaimedPath != "" {
+		t.Fatalf("형식 틀린 주장이 남음: %+v", c)
+	}
+	// 그 밖 유형은 붙잡지 않는다: 칸이 없으면 아무 말 없이 저장하고, 있으면 남기고, 형식이 틀리면 칸만 버린다.
+	n := len(f.store.candidates)
+	if isErr, text := f.submit("sql_injection none", ``); isErr || strings.Contains(text, "claimed_") {
+		t.Fatalf("그 밖 유형 후보(칸 없음): isErr=%v text=%s", isErr, text)
+	}
+	if isErr, text := f.submit("sql_injection filled", `,"claimed_method":"POST","claimed_path":"/users/v1/login"`); isErr {
+		t.Fatalf("그 밖 유형 후보(칸 있음): %s", text)
+	}
+	if c := f.saved(n + 2); c.ClaimedMethod != "POST" || c.ClaimedPath != "/users/v1/login" {
+		t.Fatalf("그 밖 유형 후보의 주장 자원: %+v", c)
+	}
+	if isErr, text := f.submit("sql_injection invalid", `,"claimed_method":"GET","claimed_path":7`); isErr || !strings.Contains(text, "were not recorded") {
+		t.Fatalf("그 밖 유형 후보(형식 틀림): isErr=%v text=%s", isErr, text)
+	}
+	if c := f.saved(n + 3); c.ClaimedMethod != "" || c.ClaimedPath != "" {
+		t.Fatalf("형식 틀린 주장이 남음: %+v", c)
+	}
+	// 요청이 1건인 호출을 근거로 한 객체 수준 후보는 칸이 없어도 붙잡지 않는다(그 관찰이 그대로 원본이라 주장이 쓰이지 않는다).
+	result, err := f.tool.Call(f.ctx, json.RawMessage(`{"call_ref":"single-call","vulnclass":"IDOR/BOLA","name":"합성 후보","summary":"관찰"}`), nil)
+	if err != nil || result.IsError || strings.Contains(result.Flatten(), "claimed_") {
+		t.Fatalf("요청 1건 호출의 객체 수준 후보: err=%v isError=%v text=%s", err, result.IsError, result.Flatten())
+	}
+	if c := f.saved(n + 4); c.CallRef != "single-call" || c.ClaimedMethod != "" {
+		t.Fatalf("요청 1건 호출의 후보: %+v", c)
+	}
+	// Worker 끝에 붙잡아 둔 후보가 없다(전부 다시 냈다).
+	f.state.flushHeldCandidates(f.ctx)
+	if len(f.store.candidates) != n+4 {
+		t.Fatalf("다시 낸 후보를 끝에 또 저장함: %d건", len(f.store.candidates))
 	}
 	// 도구 스키마가 두 칸을 문자열로 알리고, 필수 목록에는 넣지 않는다. 객체 수준 후보는 꼭 채우라고 설명에 적는다.
-	schema := tool.InputSchema()
+	schema := f.tool.InputSchema()
 	for _, key := range []string{"claimed_method", "claimed_path"} {
 		property, ok := schema["properties"].(map[string]any)[key].(map[string]any)
 		if !ok || property["type"] != "string" || !strings.Contains(property["description"].(string), "Always fill this in for IDOR/BOLA") ||
@@ -103,35 +208,177 @@ func TestE2DiagnosticCandidateClaimedResource(t *testing.T) {
 			t.Fatalf("주장 자원 칸이 스키마 필수 목록에 들어감: %v", schema["required"])
 		}
 	}
-	if description := tool.Description(); !strings.Contains(description, "For IDOR/BOLA candidates always fill both in") {
+	if description := f.tool.Description(); !strings.Contains(description, "For IDOR/BOLA candidates always fill both in") {
 		t.Fatalf("도구 설명에 안내가 없음: %s", description)
 	}
-	// 진단 로그: 후보 제출마다 candidate_claim_checked 한 줄, 사유 코드에 종류와 상태. 로그 자체는 불완전·오류로 표시되지 않는다.
-	if err := log.Close(); err != nil || log.Err() != nil || log.Incomplete() {
-		t.Fatalf("진단 로그 상태: close=%v err=%v incomplete=%v", err, log.Err(), log.Incomplete())
+	// 진단 로그: 붙잡음(held_*)·다시 냄(refilled·still_*)·늦게 채움(late)을 사유 코드로 나눠 남긴다.
+	want := "object_filled,object_held_missing,object_refilled,object_held_missing,object_still_missing,object_late," +
+		"object_held_invalid,object_still_invalid,other_missing,other_filled,other_invalid,object_not_needed"
+	if got := strings.Join(f.claimReasons(), ","); got != want {
+		t.Fatalf("주장 칸 진단 로그 사유:\n got %s\nwant %s", got, want)
 	}
-	raw, err := os.ReadFile(log.Path())
-	if err != nil {
-		t.Fatal(err)
+}
+
+// 붙잡아 둔 후보를 모델이 다시 내지 않으면 Worker 끝에서 주장 없이 저장한다. 실행 문맥이 이미 끝났어도 저장하고 두 번 저장하지
+// 않는다.
+func TestCandidateClaimHeldSavedAtWorkerEnd(t *testing.T) {
+	f := newClaimFixture(t)
+	if isErr, _ := f.submit("IDOR/BOLA", ``); !isErr || len(f.store.candidates) != 0 {
+		t.Fatal("칸 없는 객체 수준 후보를 붙잡지 않음")
 	}
-	var gotReasons []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		var e diagnosticlog.Event
-		if json.Unmarshal([]byte(line), &e) != nil {
-			t.Fatal("진단 로그 줄이 JSON이 아님")
+	ended, cancel := context.WithCancel(f.ctx)
+	cancel()
+	f.state.flushHeldCandidates(ended)
+	if c := f.saved(1); c.ClaimedMethod != "" || c.ClaimedPath != "" || c.CallRef != "multi-call" {
+		t.Fatalf("끝에 저장한 후보: %+v", c)
+	}
+	f.state.flushHeldCandidates(f.ctx)
+	if len(f.store.candidates) != 1 {
+		t.Fatal("붙잡은 후보를 두 번 저장함")
+	}
+	if got := strings.Join(f.claimReasons(), ","); got != "object_held_missing,object_unanswered" {
+		t.Fatalf("진단 로그 사유: %s", got)
+	}
+}
+
+// 언어 섞임 다시 쓰기와 함께 걸릴 때: 붙잡아 둔 것은 늘 가장 나중 제출 하나이고, 끝에 한 번만 저장한다.
+func TestCandidateClaimHoldWithLanguageRewrite(t *testing.T) {
+	mixed := "권한 검사가 " + hanStrict + "하지 않습니다."
+	call := func(f *claimFixture, summary, extra string) (bool, string) {
+		t.Helper()
+		result, err := f.tool.Call(f.ctx, json.RawMessage(claimInput("IDOR/BOLA", summary, extra)), nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if e.Event == "candidate_claim_checked" {
-			// 호출 참조는 로그에 digest로 남는다(후보 단위로 묶어 셀 때 쓴다).
-			if e.Status != "completed" || e.Stage != "candidate_storage" || e.CallRef == "" || e.CallRef == "multi-call" || e.Tool != "submit_diagnostic_candidate" {
-				t.Fatalf("candidate_claim_checked 줄: %+v", e)
+		return result.IsError, result.Flatten()
+	}
+	t.Run("언어 고친 뒤 칸을 채움", func(t *testing.T) {
+		f := newClaimFixture(t)
+		if isErr, text := call(f, mixed, ``); !isErr || !strings.Contains(text, "diagnostic_candidate_language_mixed") {
+			t.Fatalf("언어 섞임을 먼저 붙잡지 않음: %s", text)
+		}
+		if isErr, text := call(f, "권한 검사가 엄격하지 않습니다.", ``); !isErr || !strings.Contains(text, "diagnostic_candidate_claim_needed") {
+			t.Fatalf("언어를 고친 판에서 칸을 묻지 않음: %s", text)
+		}
+		if isErr, text := call(f, "권한 검사가 엄격하지 않습니다.", claimFilled); isErr {
+			t.Fatalf("칸을 채운 판: %s", text)
+		}
+		f.state.flushHeldCandidates(f.ctx)
+		if c := f.saved(1); c.ClaimedPath != "/books/v1/quartz-atlas" || c.LanguageMixed || c.LanguageRewrites != 1 {
+			t.Fatalf("저장된 후보: claim=%q mixed=%v rewrites=%d", c.ClaimedPath, c.LanguageMixed, c.LanguageRewrites)
+		}
+	})
+	t.Run("칸을 채운 판이 언어 섞임으로 붙잡힌 채 끝남", func(t *testing.T) {
+		f := newClaimFixture(t)
+		if isErr, _ := call(f, "권한 검사가 엄격하지 않습니다.", ``); !isErr {
+			t.Fatal("칸 없는 후보를 붙잡지 않음")
+		}
+		if isErr, text := call(f, mixed, claimFilled); !isErr || !strings.Contains(text, "diagnostic_candidate_language_mixed") {
+			t.Fatalf("칸을 채운 판의 언어 섞임: %s", text)
+		}
+		f.state.flushHeldCandidates(f.ctx)
+		if c := f.saved(1); c.ClaimedPath != "/books/v1/quartz-atlas" || !c.LanguageMixed {
+			t.Fatalf("끝에 저장한 후보는 가장 나중 제출이어야 함: claim=%q mixed=%v", c.ClaimedPath, c.LanguageMixed)
+		}
+		if got := strings.Join(f.claimReasons(), ","); got != "object_held_missing,object_filled" {
+			t.Fatalf("진단 로그 사유: %s", got)
+		}
+	})
+}
+
+// claimUnrelatedCall은 모델이 없는 호출 참조로 후보 도구를 부르는 왕복이다(거절되고 아무것도 저장·붙잡지 않는다).
+func claimUnrelatedCall(yield func(llm.StreamEvent, error) bool) {
+	for _, event := range []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolID: "unrelated-call", ToolName: "submit_diagnostic_candidate"},
+		{Type: llm.SEToolInputJSON, Text: `{"call_ref":"invented","vulnclass":"note","name":"합성","summary":"관찰"}`},
+		{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+	} {
+		if !yield(event, nil) {
+			return
+		}
+	}
+}
+
+// Worker가 어떻게 끝나든(정상 종료, 왕복 상한, 시간 상한, 취소, 모델 오류) 붙잡아 둔 후보는 세션 끝(runE2HTTPSession)에서 주장
+// 없이 저장된다. 후보는 잃지 않는다(사용자 결정 2026-12-07). 경우마다 세션이 실제로 그 사유로 끝났는지도 본다. 예산 상한은
+// E②가 도구 호출을 거절하는 식으로 오고 세션은 이 다섯 가운데 하나로 끝난다(저장은 세션이 돌아온 뒤 한 자리에서 한다).
+func TestE2HTTPSessionSavesClaimHeldCandidateOnEveryEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		end         string // 세션이 끝난 사유(harness.TerminalReason)
+		maxTurns    int
+		maxDuration time.Duration
+		// second는 후보를 붙잡힌 다음 왕복에서 모델이 하는 일이다. cancel은 세션 문맥을 끊는다.
+		second func(ctx context.Context, cancel context.CancelFunc, yield func(llm.StreamEvent, error) bool)
+	}{
+		{"정상 종료", "completed", 3, 3 * time.Second, func(_ context.Context, _ context.CancelFunc, yield func(llm.StreamEvent, error) bool) {
+			if yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "done"}, nil) {
+				yield(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn"}, nil)
 			}
-			gotReasons = append(gotReasons, e.ReasonCode)
-		}
-	}
-	sort.Strings(gotReasons)
-	sort.Strings(wantReasons)
-	if strings.Join(gotReasons, ",") != strings.Join(wantReasons, ",") {
-		t.Fatalf("주장 칸 진단 로그 사유:\n got %v\nwant %v", gotReasons, wantReasons)
+		}},
+		// 상한은 왕복 경계에서 본다. 모델이 저장되지 않는 도구 호출(없는 호출 참조)만 되풀이하다 상한에 닿는다.
+		{"왕복 상한", "max_turns", 2, 3 * time.Second, func(_ context.Context, _ context.CancelFunc, yield func(llm.StreamEvent, error) bool) {
+			claimUnrelatedCall(yield)
+		}},
+		{"시간 상한", "timeout", 50, 300 * time.Millisecond, func(_ context.Context, _ context.CancelFunc, yield func(llm.StreamEvent, error) bool) {
+			time.Sleep(400 * time.Millisecond)
+			claimUnrelatedCall(yield)
+		}},
+		{"취소", "aborted_streaming", 5, 5 * time.Second, func(ctx context.Context, cancel context.CancelFunc, yield func(llm.StreamEvent, error) bool) {
+			cancel()
+			<-ctx.Done()
+			yield(llm.StreamEvent{}, ctx.Err())
+		}},
+		{"모델 오류", "model_error", 5, 3 * time.Second, func(_ context.Context, _ context.CancelFunc, yield func(llm.StreamEvent, error) bool) {
+			yield(llm.StreamEvent{}, errors.New("synthetic provider failure"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newClaimFixture(t)
+			ctx, cancel := context.WithCancel(f.ctx)
+			defer cancel()
+			turn := 0
+			provider := captureUsageProvider{stream: func(streamCtx context.Context, yield func(llm.StreamEvent, error) bool) {
+				turn++
+				if turn > 1 {
+					if tc.second != nil {
+						tc.second(streamCtx, cancel, yield)
+					}
+					return
+				}
+				for _, event := range []llm.StreamEvent{
+					{Type: llm.SEToolUseStart, ToolID: "candidate-call", ToolName: f.tool.Name()},
+					{Type: llm.SEToolInputJSON, Text: claimInput("IDOR/BOLA", "관찰", ``)},
+					{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+				} {
+					if !yield(event, nil) {
+						return
+					}
+				}
+			}}
+			opts := agentcore.Options{
+				Provider: provider, Tools: []actool.CoreTool{&diagnosticTool{CoreTool: f.tool}},
+				PermissionMode: permission.ModeBypass, DisableBackgroundTasks: true, MaxTurns: tc.maxTurns, MaxDuration: tc.maxDuration,
+			}
+			w := &Worker{}
+			reason, _, _ := w.runE2HTTPSession(ctx, "worker-claim", &db.Node{ID: f.binding.IntentID}, nil, opts, "synthetic", f.execution, f.state, nil)
+			if string(reason) != tc.end {
+				t.Fatalf("세션이 %q로 끝남, 이 경우는 %q여야 함(시험 전제)", reason, tc.end)
+			}
+			if turn < 1 {
+				t.Fatal("모델이 후보를 내지 않음")
+			}
+			if c := f.saved(1); c.ClaimedMethod != "" || c.ClaimedPath != "" || c.CallRef != "multi-call" {
+				t.Fatalf("세션 끝에 저장한 후보: %+v", c)
+			}
+			f.state.flushHeldCandidates(f.ctx)
+			if len(f.store.candidates) != 1 {
+				t.Fatal("붙잡은 후보를 두 번 저장함")
+			}
+			if got := strings.Join(f.claimReasons(), ","); got != "object_held_missing,object_unanswered" {
+				t.Fatalf("진단 로그 사유: %s", got)
+			}
+		})
 	}
 }
 
