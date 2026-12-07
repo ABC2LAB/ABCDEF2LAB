@@ -67,3 +67,11 @@ it("탭 줄(.seg-tabs) · 단계 줄(.ph)은 고른 칸도 굵기가 같다 — 
     expect([picked, rule(picked)]).toEqual([picked, expect.stringMatching(/border-bottom-color:\s*var\(--accent\)/)]);
   }
 });
+
+it("고르면 굵어지는 규칙이 없다 — 레일 점검 줄 · 둥근 전환 · 거르기 버튼 · 목표 고르기 · 기록 전환 글자 · 활동 세션 줄(사용자 12/07 '바뀌는 것들 다')", () => {
+  const picked = /aria-(selected|pressed|current)|:checked/;
+  const bold = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel, body]) => picked.test(sel) && /font-weight/.test(body))
+    .map(([, sel]) => sel.trim());
+  expect(bold).toEqual([]);
+});
