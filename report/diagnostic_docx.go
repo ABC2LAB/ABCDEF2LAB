@@ -238,6 +238,9 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 				[]string{"재현 요청", e.AccessSendText()})
 			if e.AccessReview != nil {
 				rows = append(rows, []string{"적용한 서비스 권한 규칙 (송신 승인·확정 아님)", e.AccessReview.PolicyText()})
+				if direction := e.AccessReview.DirectionText(); direction != "" {
+					rows = append(rows, []string{"비교한 계정 방향", direction})
+				}
 			}
 			if reason := e.AccessReasonText(); reason != "" {
 				rows = append(rows, []string{"재현 검증 사유", reason})

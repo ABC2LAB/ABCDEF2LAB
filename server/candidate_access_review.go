@@ -160,13 +160,28 @@ type AccessReviewApplied struct {
 	PolicyReadOnly, PolicyReused bool
 	PolicyStatedBy               string
 	PolicyStatedAt               time.Time
+	// 객체 수준(bola)만: 비교 방향(declaration·observation)과 소유·교차 계정 라벨(결정안 §1). 기능 수준은 비운다.
+	ReadDirection                        string
+	OwnerAccountLabel, CrossAccountLabel string
 }
 
+func (a AccessReviewApplied) review() report.DiagnosticAccessReview {
+	return report.DiagnosticAccessReview{FollowupTaskID: 1, PolicyChoice: a.PolicyChoice, PolicyOrigin: a.PolicyOrigin,
+		PolicyReadOnly: a.PolicyReadOnly, PolicyReused: a.PolicyReused, PolicyStatedBy: a.PolicyStatedBy, PolicyStatedAt: a.PolicyStatedAt, Recorded: true,
+		ReadDirection: a.ReadDirection, OwnerAccountLabel: a.OwnerAccountLabel, CrossAccountLabel: a.CrossAccountLabel}
+}
+
+// valid는 새로 남기는 적용 기록 모양이다. 객체 수준은 비교 방향이 늘 있어야 한다(옛 행만 방향 없이 읽힌다).
 func (a AccessReviewApplied) valid() bool {
 	class := report.DiagnosticAccessClass{Class: a.Class, DirectObjectReference: a.DirectObjectReference, Source: report.AccessClassFromProgram}
-	review := report.DiagnosticAccessReview{FollowupTaskID: 1, PolicyChoice: a.PolicyChoice, PolicyOrigin: a.PolicyOrigin,
-		PolicyReadOnly: a.PolicyReadOnly, PolicyReused: a.PolicyReused, PolicyStatedBy: a.PolicyStatedBy, PolicyStatedAt: a.PolicyStatedAt, Recorded: true}
-	return class.Valid() && review.Valid(class)
+	return class.Valid() && a.review().Valid(class) && (a.Class != report.AccessClassBOLA || a.ReadDirection != "")
+}
+
+func nullableText(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // StartAccessReviewExecution은 후속 실행 결속(적용 분류·정책 포함)과 step 2 running을 한 트랜잭션에 남긴다. 요청이 선택(step 1)
@@ -186,9 +201,11 @@ func StartAccessReviewExecution(ctx context.Context, pool *sql.DB, requestID, fo
 		return ErrAccessReview
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_access_review_executions(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest,
-access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at,
+read_direction,owner_account_label,cross_account_label) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		requestID, followupTask, runRef, scopeDigest, declarationDigest, policyDigest, applied.Class, applied.DirectObjectReference, applied.PolicyChoice,
-		applied.PolicyReadOnly, applied.PolicyReused, applied.PolicyOrigin, applied.PolicyStatedBy, applied.PolicyStatedAt.UTC()); err != nil {
+		applied.PolicyReadOnly, applied.PolicyReused, applied.PolicyOrigin, applied.PolicyStatedBy, applied.PolicyStatedAt.UTC(),
+		nullableText(applied.ReadDirection), nullableText(applied.OwnerAccountLabel), nullableText(applied.CrossAccountLabel)); err != nil {
 		return ErrAccessReview
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,reason,sources,sources_digest,rule_version,execution_ref) VALUES($1,2,'running','execution_started','[]'::json,$2,$3,$4)`,
