@@ -11,6 +11,10 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchRequestApprovals: vi.fn(),
   fetchRemediation: vi.fn(),
 }));
+vi.mock("../live/goalConclusions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../live/goalConclusions")>()),
+  fetchGoalConclusions: vi.fn(),
+}));
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { activeURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
@@ -18,6 +22,7 @@ import type { URLDiagnosisJob } from "@/lib/diagnosis/diagnosis-url";
 import { catalog, handle, running } from "@/lib/diagnosis/diagnosis-url-fixtures";
 
 import * as api from "../live/api";
+import * as goalApi from "../live/goalConclusions";
 import { useHiddenRuns } from "../live/hiddenRuns";
 import { LiveRailTasks, railElapsedText } from "../live/rail";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
@@ -349,6 +354,84 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     records(true);
     const panel = screen.getByRole("complementary", { name: "선택한 점검" });
     expect(within(panel).getByText("실행 결과").nextElementSibling).toHaveTextContent(result);
+  });
+  // #1139 · #1153 동찬 리뷰: goal_met 은 목표가 모두 결론 난(달성 또는 미결) 것이라, 목표 결론을 읽기 전 · 못 읽으면 '목표 달성'이라
+  // 하지 않는다. 미결이 섞이면 '목표 결론', 모두 달성일 때만 '목표 달성'.
+  describe("끝난 회차의 목표 결론", () => {
+    const goalJob = {
+      ...completed,
+      outcome: "complete" as const,
+      intent_outcomes: { done: 1, incomplete: 0, stopped: 0, unknown: 0, policy_limited: 0, goal_met: 2 },
+    };
+    const goals = (met: number, unresolved: number): goalApi.GoalConclusionsView => ({
+      kind: "ok",
+      goals: {
+        total: met + unresolved,
+        met,
+        unresolved,
+        open: 0,
+        reasons: unresolved > 0 ? [[goalApi.goalUnresolvedReasonText.test_accounts_unavailable, unresolved]] : [],
+      },
+    });
+    const panel = () => screen.getByRole("complementary", { name: "선택한 점검" });
+    const outcome = () => within(panel()).getByText("실행 결과").nextElementSibling;
+    // 저장 판정 조회가 비어 있으면(흉내 초기화) 목록이 기다리는 동안 깨진다 — 빈 결과로 둔다
+    beforeEach(() => vi.mocked(api.fetchRemediation).mockResolvedValue({ task_id: 42, entries: [] }));
+
+    it("조회 중에는 달성이라 하지 않고 목표 결론 칸도 그리지 않는다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockReturnValue(new Promise(() => undefined));
+      selectSaved(goalJob);
+      records(true);
+      await waitFor(() => expect(goalApi.fetchGoalConclusions).toHaveBeenCalledWith("42", expect.anything()));
+      expect(outcome()).toHaveTextContent("목표 결론(확인 전)으로 중단 2");
+      expect(panel()).not.toHaveTextContent("목표 달성");
+      expect(within(panel()).queryByRole("heading", { name: "목표 결론" })).toBeNull();
+    });
+
+    it("조회에 실패하면 읽지 못했다고 적고 달성이라 하지 않는다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockRejectedValue(new ApiError(503, "down"));
+      selectSaved(goalJob);
+      records(true);
+      expect(await within(panel()).findByText("목표 결론을 읽지 못했습니다.")).toBeInTheDocument();
+      expect(outcome()).toHaveTextContent("목표 결론(확인 전)으로 중단 2");
+      expect(panel()).not.toHaveTextContent("목표 달성");
+    });
+
+    it("미결이 섞이면 판단 불가와 사유를 보이고 '목표 결론'으로 쓴다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockResolvedValue(goals(1, 1));
+      selectSaved(goalJob);
+      records(true);
+      const sec = (await within(panel()).findByRole("heading", { name: "목표 결론" })).parentElement as HTMLElement;
+      expect(within(sec).getByText("판단 불가").nextElementSibling).toHaveTextContent(
+        "1 — 인증 가능한 시험 계정 부족(IDOR은 2개, 접근통제는 1개 필요)",
+      );
+      expect(sec).toHaveTextContent("판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다.");
+      expect(sec).not.toHaveTextContent("test_accounts_unavailable");
+      expect(outcome()).toHaveTextContent("목표 결론(달성 · 판단 불가)으로 중단 2");
+    });
+
+    it("열린 목표가 남으면 결론 없음을 보이고 달성이라 하지 않는다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockResolvedValue({
+        kind: "ok",
+        goals: { total: 2, met: 1, unresolved: 0, open: 1, reasons: [] },
+      });
+      selectSaved(goalJob);
+      records(true);
+      const sec = (await within(panel()).findByRole("heading", { name: "목표 결론" })).parentElement as HTMLElement;
+      expect(within(sec).getByText("결론 없음").nextElementSibling).toHaveTextContent("1");
+      expect(outcome()).toHaveTextContent("목표 결론(확인 전)으로 중단 2");
+      expect(panel()).not.toHaveTextContent("목표 달성");
+    });
+
+    it("모두 달성이면 '목표 달성(계획자 판단)'으로 쓰고 판단 불가 줄은 없다", async () => {
+      vi.mocked(goalApi.fetchGoalConclusions).mockResolvedValue(goals(2, 0));
+      selectSaved(goalJob);
+      records(true);
+      const sec = (await within(panel()).findByRole("heading", { name: "목표 결론" })).parentElement as HTMLElement;
+      expect(within(sec).getByText("달성(계획자 판단)").nextElementSibling).toHaveTextContent("2");
+      expect(within(sec).queryByText("판단 불가")).toBeNull();
+      expect(outcome()).toHaveTextContent("목표 달성(계획자 판단)으로 중단 2");
+    });
   });
   // #914 인계: 끝난 회차에 account_auth 가 없으면 '인증 준비 기록 없음'(로그인 성공 · 실패로 단정하지 않음)
   it("끝난 회차에 인증 준비 기록이 없으면 그렇게 적는다", () => {
