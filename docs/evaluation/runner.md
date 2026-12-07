@@ -194,7 +194,14 @@ python3 -I scripts/eval/gt_compare.py --gt evaluation-gt/<대상>/challenges.jso
 # 경로 틀·쓰기/삭제·제외 경로·데이터 변화·정답 하나당 요청/시간/비용·근거 비율
 python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --excluded <제외 경로 틀> --gt-result <B회차>/b-gt.json \
   --candidates <B회차>/b-candidates.json --cost-usd <잰 비용>
+# 엔드포인트 단위: 발견·시험(세션별)·도달, 정답 엔드포인트 도달, 놓친 정답 사유(못 찾음/찾았지만 시험 안 함/시험했지만 못 잡음)
+python3 -I scripts/eval/endpoint_coverage.py --endpoints evaluation-gt/<대상>/endpoints.json --gt evaluation-gt/<대상>/challenges.json \
+  --gt-result <B회차>/b-gt.json --b-run <B회차> --markdown
+# 제품(O) 회차 폴더(api-e2-flow-requests.json·attempt-patterns·llm_records)면 --o-run, 계정 이름은 계정별 현황 응답 사본으로
+#   --o-run <O회차> --account-coverage <GET /api/tasks/{id}/account-coverage 응답>
 ```
+
+- 엔드포인트 목록 `evaluation-gt/<대상>/endpoints.json`은 대상 자체(VAmPI·crAPI 공식 OpenAPI 명세, NodeGoat 라우트 소스)에서 `scripts/eval/extract_endpoints.py`로만 만든다. 출처·핀·파일 해시가 파일에 있다. 채점 전용이고 제품 입력에 넣지 않는다. 정의(발견은 경로 단위, 시험은 진단 요청만 — 탐색 요청은 요청별 기록이 없어 빠짐)는 `endpoint_coverage.py` 머리말.
 
 - 대상 데이터 변화는 러너 설정 `state`를 켠 **B 회차**만 잰다(분리 배치 O 러너는 상태 비교를 하지 않는다). SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
 - 파생 파일도 원문 경로·발견 제목을 담으므로 회차 디렉터리 안에 둔다(`b_candidates.py`는 0600으로 만들고 같은 이름을 덮어쓰지 않는다).
