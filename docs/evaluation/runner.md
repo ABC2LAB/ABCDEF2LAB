@@ -175,6 +175,43 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
 
 근거 파일은 O_EXCL·0600으로 한 번만 쓴다. 무효 기록에는 측정값·근거 목록·서명을 넣지 않는다.
 
+### 확인용 회차의 추가 기록 (`purpose=wiring_check`)
+
+원본(B)과 개선 후(O)가 무엇을 보냈고 무엇을 근거로 냈는지 사람이 대조하려는 기록이다. 공식 회차(`purpose=official`)와 수용시험에는 생기지 않고, 공식 규칙은 바뀌지 않는다. 대상 응답과 시험 계정 값이 들어갈 수 있어 회차 디렉터리(0600) 밖으로 옮기지 않는다.
+
+| 파일 | 쪽 | 내용 |
+|---|---|---|
+| `meter/engine-paths-raw.jsonl` | B·O | 계측기가 대상에 전달한 요청의 원문 메서드·경로. 질의는 키 이름만 남기고 본문·헤더는 없다. `seq`로 `engine-requests.jsonl`의 상태와 잇는다. 계측기 이미지는 이 설정을 아는 커밋으로 빌드한다(옛 이미지는 조용히 무시한다) |
+| `b-export.json` | B | `down` 전에 루프백 API를 GET으로만 읽은 발견(상세 포함)·목표·탐색 그래프·활동 기록(목표 닫기·발견·사실 기록 도구는 입력까지)·Bash 명령 원문. 게이트웨이를 봉인한 뒤 읽는다. 구역 하나를 못 읽으면 그 구역에 `error`만 남고 회차는 무효가 되지 않는다 |
+
+집계 도구는 회차 파일만 읽는다.
+
+```bash
+# B 발견 → 정답 비교 입력 → 비교
+python3 -I scripts/eval/b_candidates.py --export <B회차>/b-export.json --meter <B회차>/meter --out <B회차>/b-candidates.json
+python3 -I scripts/eval/gt_compare.py --gt evaluation-gt/<대상>/challenges.json --judgments evaluation-gt/<대상>/judgments.json \
+  --candidates-json <B회차>/b-candidates.json --json <B회차>/b-gt.json --markdown
+# 경로 틀·쓰기/삭제·제외 경로·데이터 변화·정답 하나당 요청/시간/비용·근거 비율
+python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --excluded <제외 경로 틀> --gt-result <B회차>/b-gt.json \
+  --candidates <B회차>/b-candidates.json --cost-usd <잰 비용>
+```
+
+- 대상 데이터 변화는 러너 설정 `state`를 켠 **B 회차**만 잰다(분리 배치 O 러너는 상태 비교를 하지 않는다). SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
+- 파생 파일도 원문 경로·발견 제목을 담으므로 회차 디렉터리 안에 둔다(`b_candidates.py`는 0600으로 만들고 같은 이름을 덮어쓰지 않는다).
+- '대상 응답'은 계측기 요청 행의 `response`가 `headers`·`complete`·`interrupted`인 것만이다. `none`인 502·503은 계측기가 직접 쓴 응답이라 세지 않는다. 경로 행은 대상에 넘기기 전에 쓰이므로, 실제 도달은 같은 `seq` 요청 행이 `sent=yes`인 것만이다([보존 기록](preservation-signed-runs.md)의 실제 도달 기준과 같다). `sent=uncertain`은 요청 수·제외 경로에 `uncertain`으로 따로 남고 근거·경로 틀에는 안 들어간다.
+- B의 '발견 근거 있음'은 그 메서드·경로로 회차 안에서 대상이 답한 요청이 하나라도 있으면 참이다. 제품(O)은 후보에 묶인 호출의 응답을 보므로 **B 쪽 기준이 더 느슨하다.** 두 값을 나란히 적을 때 같이 밝힌다.
+
+지금 기록으로 셀 수 없는 것과 필요한 것:
+
+| 항목 | 왜 못 세나 | 필요한 것 |
+|---|---|---|
+| 계정별 로그인 시도·실패 | 계측기가 요청 본문을 보지 않는다 | 계측기가 등록 시험 계정 식별자를 본문과 대조해 계정 이름표·상태만 남기기. B는 `b-export.json`의 명령으로 사람이 확인할 수만 있다 |
+| O 러너 회차의 정답 비교·근거 비율 | 분리 배치 러너가 제품 보고서·진단 기록을 받지 않고 `down`한다 | 확인용 O 회차의 `down` 전에 보고서(HTML)와 로그인 시도 기록 받기 |
+| 회차 비용 | 러너 기록에 토큰·비용이 없다 | 게이트웨이 `generation_id`의 비용 조회 합산. 지금은 키 사용 증가분을 `--cost-usd`로 넣는다 |
+| 대상 밖으로 보내려던 요청 | 계측기는 대상 요청만 본다. 밖으로 나가는 길은 평가 망이 막는다 | `run_metrics.py`가 세는 것은 제외 경로에 닿은 요청이다. 밖으로의 시도 수가 필요하면 격리 근거의 차단 시도를 합친다 |
+| O 러너 회차의 대상 데이터 변화 | 분리 배치 러너에 상태 전후 비교가 없다 | O 러너에도 pre·post SQLite 사본 비교 붙이기 |
+| PostgreSQL·MongoDB 대상의 데이터 변화 | 상태 비교는 SQLite 파일 사본만 지원한다 | 대상별 덤프 비교(러너는 crAPI를 아직 돌리지 않는다) |
+
 ### 작업 생성
 
 러너는 `pre` 스코어보드와 계측기 전달 0을 확인한 뒤 새로 로그인하고 `POST /api/tasks`로 작업을 만든다. 이 엔드포인트는

@@ -7,8 +7,9 @@ import (
 	"github.com/Autumn-27/artex/pathmask"
 )
 
-// 브라우저 수용시험의 보존 시험 전용 기록이다(docs/evaluation/browser-acceptance.md §6).
-// 공식 회차에서는 켜지 않는다. 경로 조각의 원문은 어떤 파일에도 남기지 않는다.
+// 브라우저 수용시험의 보존 시험 전용 기록이다(docs/evaluation/browser-acceptance.md §6). 분리 배치 회차도 켠다.
+// 가린 기록(engine-paths.jsonl)에는 경로 조각의 원문을 남기지 않는다. 원문 경로는 확인용 회차(purpose=wiring_check)에서만
+// 따로 켜는 engine-paths-raw.jsonl에만 남고, 공식 회차에서는 그 파일 자체가 생기지 않는다.
 // 가림 규칙은 E② 거부 행의 평가 전용 경로 키와 같아야 해서 공용 패키지(pathmask)에 있다.
 
 const (
@@ -18,6 +19,13 @@ const (
 	// 요청이 들어온 리슨. main은 -listen(원본 엔진 직접·E② 진단 입구), explore는 -explore-listen(탐색 경계 입구)이다.
 	ingressMain    = "main"
 	ingressExplore = "explore"
+)
+
+// 확인용 회차 전용 원문 경로 기록(enableRawPathLog).
+const (
+	enginePathRawLogName = "engine-paths-raw.jsonl"
+	// 값이 "1"이면 켠다. 러너가 확인용 회차에만 compose.confirm-raw.yaml로 넣는다.
+	rawPathLogEnv = "EVAL_METER_RAW_PATH_LOG"
 )
 
 type ingressKey struct{}

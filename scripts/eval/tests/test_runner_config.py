@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from runner_split_config import COMPOSE_SYNTHETIC  # noqa: E402
 from runner_config import (
-    COMPOSE_ACCEPTANCE, COMPOSE_COMMON, COMPOSE_E2_PRODUCT, COMPOSE_SPLIT, COMPOSE_TARGET_ALIAS, COMPOSE_E2_STUB, COMPOSE_EVAL, COMPOSE_LLM_API, COMPOSE_LOCAL_LLM, E2_SERVICE, ENGINE_SERVICE, ENGINE_DATA_PATH,
+    COMPOSE_ACCEPTANCE, COMPOSE_COMMON, COMPOSE_CONFIRM_RAW, COMPOSE_E2_PRODUCT, COMPOSE_SPLIT, COMPOSE_TARGET_ALIAS, COMPOSE_E2_STUB, COMPOSE_EVAL, COMPOSE_LLM_API, COMPOSE_LOCAL_LLM, E2_SERVICE, ENGINE_SERVICE, ENGINE_DATA_PATH,
     ENGINE_DB_DATA_PATH, METER_UPSTREAM_ALIAS,
     GENERATION_LOOKUP_TIMEOUT_SECONDS, MAX_DRAIN_GRACE_SECONDS, MAX_GATEWAY_TEMPERATURE, METER_SERVICE, REPO_ROOT, SECRET_ENV_NAMES,
     RunnerConfigError,
@@ -970,7 +970,7 @@ class TestComposeContract(unittest.TestCase):
 
     def test_every_compose_file_is_covered(self):
         files = {COMPOSE_COMMON, COMPOSE_LLM_API, COMPOSE_LOCAL_LLM, COMPOSE_EVAL, COMPOSE_E2_STUB, COMPOSE_E2_PRODUCT,
-                 COMPOSE_ACCEPTANCE, COMPOSE_SPLIT, COMPOSE_TARGET_ALIAS, COMPOSE_SYNTHETIC}
+                 COMPOSE_ACCEPTANCE, COMPOSE_SPLIT, COMPOSE_TARGET_ALIAS, COMPOSE_SYNTHETIC, COMPOSE_CONFIRM_RAW}
         on_disk = set((REPO_ROOT / "deploy" / "engine-isolated").glob("compose*.yaml"))
         on_disk |= set((REPO_ROOT / "deploy" / "eval").glob("compose*.yaml"))
         self.assertEqual(on_disk, files)
@@ -1053,6 +1053,22 @@ class TestAcceptanceWiring(unittest.TestCase):
                      "read_only: true", "create_host_path: false"):
             self.assertIn(line, block)
         self.assertEqual(compose_services(COMPOSE_ACCEPTANCE), {METER_SERVICE})
+
+    def test_raw_path_overlay_only_adds_the_meter_switch(self):
+        # 확인용 회차의 원문 경로 기록(2026-12-07). 계측기 환경변수 하나만 더하고 명령·볼륨은 건드리지 않는다.
+        text = _yaml_without_comments(COMPOSE_CONFIRM_RAW.read_text(encoding="utf-8"))
+        self.assertEqual(compose_services(COMPOSE_CONFIRM_RAW), {METER_SERVICE})
+        self.assertEqual([l.strip() for l in text.splitlines() if l.strip()],
+                         ["services:", "eval-meter:", "environment:", 'EVAL_METER_RAW_PATH_LOG: "1"'])
+        # 계측기 코드의 환경변수 이름과 같아야 켜진다.
+        go = (REPO_ROOT / "cmd" / "eval-meter" / "paths.go").read_text(encoding="utf-8")
+        self.assertIn('rawPathLogEnv = "EVAL_METER_RAW_PATH_LOG"', go)
+        for purpose in ("official", "browser_acceptance"):
+            payload = runner_config() | (self.ACCEPTANCE if purpose == "browser_acceptance" else {})
+            for side in ("baseline", "ours"):
+                with self.subTest(purpose=purpose, side=side):
+                    plan = plan_run(parse_runner_config(payload), configuration(), side, f"{side}-raw")
+                    self.assertNotIn(COMPOSE_CONFIRM_RAW, plan.compose_files)
 
     @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "POSIX 전용")
     def test_key_files_are_checked_before_up(self):
