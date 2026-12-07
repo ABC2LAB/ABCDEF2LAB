@@ -3388,9 +3388,9 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const strip = screen.getByRole("region", { name: "요약" });
     const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
     expect(within(cell("발견 · 검토 대상")).getByText("4")).toBeInTheDocument();
-    expect(cell("발견 · 검토 대상")).toHaveTextContent(
-      "확정 심각 1 · 확정 높음 1 · 확정 중간 0 · 확정 낮음 0 · 검토 필요 중간 1",
-    );
+    // 위험도별 수 글은 두지 않는다(사용자 12/07 — 아래 원 · 거르기 버튼에 같은 수). 칸은 이름과 수만
+    expect(cell("발견 · 검토 대상")).toHaveTextContent(/^발견 · 검토 대상4$/);
+    expect(strip.querySelector("#dSevSub")).toBeNull();
     expect(strip.querySelector("#dSevStack")).toBeNull();
     expect(cell("결과 확인")).toHaveTextContent("결과 불명 0 · 미실행 0");
     // 끝난 점검이라 결정할 것이 없다 (시안 v77 '모두 결정함')
