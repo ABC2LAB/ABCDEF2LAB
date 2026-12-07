@@ -18,7 +18,14 @@ Linux Docker Engine 26 이상과 Compose 2.35 이상이 필요하다. UID 1000�
     "format": "abc2lab.product-target-policy/v1",
     "allowed_ports": [443],
     "max_requests": 400,
-    "max_targets": 32
+    "max_targets": 32,
+    "workflow": {
+      "format": "abc2lab.workbench-flow/v1",
+      "max_pages": 256,
+      "max_endpoints": 256,
+      "max_response_bytes": 2097152,
+      "allow_reversible_writes": false
+    }
   },
   "valid_for_hours": 720,
   "max_runs": 100,
@@ -32,9 +39,9 @@ Linux Docker Engine 26 이상과 Compose 2.35 이상이 필요하다. UID 1000�
 }
 ```
 
-`192.0.2.*`는 문서용 모델 주소다. 실제 승인된 고정 모델 endpoint를 지정한다. OpenRouter만 사용할 때는 `local_model` 대신 아래의 보호된 `openrouter_manifest`를 제공한다. 로컬 추론 서버를 Docker로 붙이는 배치와 서버 조건은 [로컬 추론 서버 연결](#로컬-추론-서버-연결)을 따른다.
+`target_policy.workflow`(탐색 흐름)는 필수다. 제품 흐름은 탐색 → 진단 → 재현·검증으로 고정이고(사용자 결정 2026-12-07: 실배포와 로컬 시험의 흐름이 같아야 한다) 탐색 흐름이 없는 새 설치 입력은 거부한다. 값은 [탐색·선택 워크플로 설치](#탐색선택-워크플로-설치)의 기본값을 그대로 쓰고, 쓰기 검사를 하려면 `allow_reversible_writes`만 `true`로 바꾼다. `192.0.2.*`는 문서용 모델 주소다. 실제 승인된 고정 모델 endpoint를 지정한다. OpenRouter만 사용할 때는 `local_model` 대신 아래의 보호된 `openrouter_manifest`를 제공한다. 로컬 추론 서버를 Docker로 붙이는 배치와 서버 조건은 [로컬 추론 서버 연결](#로컬-추론-서버-연결)을 따른다.
 
-실행 상한은 선택 블록 `runtime_limits`로 바꿀 수 있다([결정안](../../docs/install-limits-decision.md), C32). 없으면 설치 기본값이다(결정안 §8 표: 회차 대상 요청 400, E② Bash 호출 1000, 동시 송신 16, 요청 60초, 호출 600초, Worker 턴 1000·시간 1200초, Planner 라운드 100, 실행 1800초). 모드별로 `product`·`workflow` 칸을 따로 주고, 안의 칸은 모두 선택이다: `request_timeout_ms`(E② 요청 시간, 제품 모드는 프록시 요청 시간도 같이·워크플로 모드는 프록시 요청 시간 그대로), `call_timeout_ms`, `max_calls`(E② 호출과 Worker 도구 호출 상한), `max_attempts`, `worker_turns`, `worker_timeout_ms`, `planner_rounds`, `intent_runs`, `run_seconds`(회차 하나의 실행 시간, 기본 1800초), `model_concurrency`(동시 모델 호출 수. 기본은 OpenRouter launch 4(승인 `max_concurrent`가 더 작으면 그 값), 로컬 모델 launch 1. 값을 주면 OpenRouter만 설치했을 때 그 승인 `max_concurrent` 이하, 로컬 모델이 설치에 있으면 1만), `planner_turns_per_plan`·`planner_seconds_per_plan`(진단 Planner 한 번의 턴 수·시간(초), 기본 16턴·170초. 준비 계획과 실행 계획 모두. 이 상한에 닿은 뒤 원본처럼 마무리 단계가 에이전트 설정의 마무리 턴 수(기본 10턴)까지 더 돌고, 마무리 단계는 시간 상한을 보지 않는다. 실행 시간 상한과 모델 예산은 마무리 단계도 자른다), `status_read_retries`(실행 상태 조회가 연속으로 실패해도 다시 묻는 횟수, 기본 0 = 첫 실패에서 멈춤. 다 쓰면 결과 불명, 상한 200), `max_response_body_bytes`(진단 응답을 도구에 줄 본문 상한, 기본은 요청 본문 상한과 같음 — 제품 16 MiB·워크플로는 대상 정책의 `max_response_bytes`. 상한은 제품 64 MiB, 워크플로는 대상 정책의 `max_response_bytes`. 넘는 응답은 앞부분만 준다), `max_response_scan_bytes`(보호 값 반사를 검사할 만큼 읽는 상한, 기본 응답 상한 + 가장 긴 보호 값 길이, 상한 65 MiB. 주면 응답 상한 이상이어야 하고, 보호 값이 있으면 응답 상한 + 가장 긴 보호 값 길이 − 1 이상이어야 한다). 상한은 코드가 정한 검사 상한(요청 시간 60초, Worker 턴·도구 호출 1000, Worker 시간 1시간, Planner 라운드 100, intent 실행 10, 실행 시간 3600초(2026-11-14 600초에서 올림), Plan당 턴 1000·시간 3600초 등)이고, 범위 밖·0 이하(밀리초 값이 시간으로 바꿀 때 넘치는 값 포함)는 설치 전에 거부한다. 값은 E② 정책 파일(정책 지문)이나 설치 기록의 회차 예산(`run_seconds`, 회차 승인 범위에도 남음), launch 설정(`model_concurrency`·Plan당 상한·`status_read_retries`, 설치 기록 해시)에 묶인다. 예: `"runtime_limits": {"product": {"worker_turns": 16, "planner_rounds": 12}}`. 값은 설치할 때 정책 파일·설치 기록에 들어가므로 바꾸려면 새로 설치한다. 설치 갱신(`./update.sh`)은 기존 설치를 그대로 재사용해(`product_already_installed`) 바뀐 `runtime_limits`나 새 기본값을 반영하지 않는다.
+실행 상한은 선택 블록 `runtime_limits`로 바꿀 수 있다([결정안](../../docs/install-limits-decision.md), C32). 없으면 설치 기본값이다(결정안 §8 표: 회차 대상 요청 400, E② Bash 호출 1000, 동시 송신 16, 요청 60초, 호출 600초, Worker 턴 1000·시간 1200초, Planner 라운드 100, 실행 1800초). `workflow` 칸 하나에 주고, 안의 칸은 모두 선택이다(탐색 흐름 없는 설치에만 쓰이던 `product` 칸은 새 설치에서 거부한다): `request_timeout_ms`(E② 요청 시간, 프록시 요청 시간은 그대로), `call_timeout_ms`, `max_calls`(E② 호출과 Worker 도구 호출 상한), `max_attempts`, `worker_turns`, `worker_timeout_ms`, `planner_rounds`, `intent_runs`, `run_seconds`(회차 하나의 실행 시간, 기본 1800초), `model_concurrency`(동시 모델 호출 수. 기본은 OpenRouter launch 4(승인 `max_concurrent`가 더 작으면 그 값), 로컬 모델 launch 1. 값을 주면 OpenRouter만 설치했을 때 그 승인 `max_concurrent` 이하, 로컬 모델이 설치에 있으면 1만), `planner_turns_per_plan`·`planner_seconds_per_plan`(진단 Planner 한 번의 턴 수·시간(초), 기본 16턴·170초. 준비 계획과 실행 계획 모두. 이 상한에 닿은 뒤 원본처럼 마무리 단계가 에이전트 설정의 마무리 턴 수(기본 10턴)까지 더 돌고, 마무리 단계는 시간 상한을 보지 않는다. 실행 시간 상한과 모델 예산은 마무리 단계도 자른다), `status_read_retries`(실행 상태 조회가 연속으로 실패해도 다시 묻는 횟수, 기본 0 = 첫 실패에서 멈춤. 다 쓰면 결과 불명, 상한 200), `max_response_body_bytes`(진단 응답을 도구에 줄 본문 상한, 기본·상한은 대상 정책 탐색 흐름의 `max_response_bytes`. 넘는 응답은 앞부분만 준다), `max_response_scan_bytes`(보호 값 반사를 검사할 만큼 읽는 상한, 기본 응답 상한 + 가장 긴 보호 값 길이, 상한 65 MiB. 주면 응답 상한 이상이어야 하고, 보호 값이 있으면 응답 상한 + 가장 긴 보호 값 길이 − 1 이상이어야 한다). 상한은 코드가 정한 검사 상한(요청 시간 60초, Worker 턴·도구 호출 1000, Worker 시간 1시간, Planner 라운드 100, intent 실행 10, 실행 시간 3600초(2026-11-14 600초에서 올림), Plan당 턴 1000·시간 3600초 등)이고, 범위 밖·0 이하(밀리초 값이 시간으로 바꿀 때 넘치는 값 포함)는 설치 전에 거부한다. 값은 E② 정책 파일(정책 지문)이나 설치 기록의 회차 예산(`run_seconds`, 회차 승인 범위에도 남음), launch 설정(`model_concurrency`·Plan당 상한·`status_read_retries`, 설치 기록 해시)에 묶인다. 예: `"runtime_limits": {"workflow": {"worker_turns": 16, "planner_rounds": 12}}`. 값은 설치할 때 정책 파일·설치 기록에 들어가므로 바꾸려면 새로 설치한다. 설치 갱신(`./update.sh`)은 기존 설치를 그대로 재사용해(`product_already_installed`) 바뀐 `runtime_limits`나 새 기본값을 반영하지 않는다.
 
 웹 검색은 선택 블록 `web_search`로 켠다([루프 복원 결정안 §2-1](../../docs/loop-restore-decision.md)). 외부 API(OpenRouter)만 쓰는 설치만 받고, 로컬 모델(`local_model`)이 있는 설치는 거부한다(완전 로컬 모드는 외부 송신 전면 차단). `backend`는 `ddgs`(DuckDuckGo, 키 없음)·`brave-free`·`tavily`이고, 뒤 둘은 `api_key_file`(설치 보호 입력, `/tmp/product-private/` 아래 0600 파일)이 있어야 한다. 키는 설치 디렉터리의 보호 파일로만 옮기고 launch 설정에는 파일 경로와 SHA-256만 적는다. 켜면 진단 Planner·Worker가 원본 `web_search` 도구를 받는다. 검색은 대상이 아니라 검색 서비스로 나가며 E② 기록·대상 요청 예산에 들어가지 않는다. 진단 Worker는 검색어에 그 실행의 보호 값(시험 계정 세션·비밀번호 등)이 있으면 보내지 않는다. 외부 LLM 사전 공지 양식 2절에 검색 서비스가 들어 있다. 예: `"web_search": {"backend": "ddgs"}`.
 
@@ -140,22 +147,10 @@ OpenRouter는 운영자가 `openrouter_manifest`에 [기존 보호 승인 JSON �
 
 ## 탐색·선택 워크플로 설치
 
-새 설치에서만 `target_policy.max_requests`와 선택적인 `target_policy.workflow`를 함께 지정한다. `workflow` 블록의 제품 기본값은 [`workflow-defaults.json`](workflow-defaults.json) 하나가 정본이고, 아래 예시는 그 파일과 같다(`scripts/ci/test_product_workflow_defaults.py`가 대조). 발견 수·페이지 수는 코드 상한(256)이다. 발견 목록 크기는 공개 투영 바이트 절단이 맡고, 페이지 수는 제품이 회차 요청 상한의 절반으로 다시 줄인다(아래 예시의 요청 상한 64면 32페이지). 쓰기(되돌릴 수 있는 상태 변경)는 기본으로 끈다.
+새 설치에서 `target_policy.max_requests`와 함께 `target_policy.workflow`를 반드시 지정한다(탐색 흐름이 없는 새 설치 입력은 거부한다. 이미 설치된 제품은 `./update.sh`가 입력을 다시 읽지 않아 그대로다). `workflow` 블록의 제품 기본값은 [`workflow-defaults.json`](workflow-defaults.json) 하나가 정본이고, [최초 설치](#최초-설치) 예시의 `target_policy.workflow`는 그 파일과 같다(`scripts/ci/test_product_workflow_defaults.py`가 대조). 발견 수·페이지 수는 코드 상한(256)이다. 발견 목록 크기는 공개 투영 바이트 절단이 맡고, 페이지 수는 제품이 회차 요청 상한의 절반으로 다시 줄인다(최초 설치 예시의 요청 상한 400이면 200페이지). 쓰기(되돌릴 수 있는 상태 변경)는 기본으로 끈다.
 
 탐색 경계·브라우저 샌드박스를 띄운 설치는 `target_policy.exploration` 블록을 넣는다([탐색 경계·브라우저 샌드박스](#탐색-경계브라우저-샌드박스설치-조직이-켬)). 없으면 탐색은 `NOT_RUN`이고 E② 정적 크롤만 쓴다.
 
-```json
-{
-  "max_requests": 64,
-  "workflow": {
-    "format": "abc2lab.workbench-flow/v1",
-    "max_pages": 256,
-    "max_endpoints": 256,
-    "max_response_bytes": 2097152,
-    "allow_reversible_writes": false
-  }
-}
-```
 
 Workbench에서 AI 자동 또는 사용자 승인 모드를 고른다. 두 모드 모두 보호 Worker의 E② Bash 경로로 초기 정적 탐색을 수행한다. 사용자 승인 모드는 저장된 발견 중 선택한 메서드·경로만 심화 검사하며, 설치 상한과 대상 등록에서 별도로 동의한 복구 가능한 상태 변경만 요청별 확인으로 보낸다. 자동 모드는 대상에 승인한 메서드를 쓰고(쓰기는 되돌릴 수 있는 쓰기 승인과 자동 모드 동의가 있을 때만), 진단 단계에서는 고른 끝점 밖이라도 대상 승인 범위 안의 경로면 보낸다. GET 폼은 별도 확인 대상이며, 정적 문자열에서 HTTP 메서드를 확인하지 못하면 `UNKNOWN`으로 남겨 자동 방문·선택하지 않는다. 동적 SPA 전체 탐색과 대상 로그인 A/B 연결은 지원하지 않는다.
 
@@ -268,7 +263,7 @@ docker compose -f deploy/product/compose.yaml -f deploy/product/compose.acceptan
 
 ### 탐색·선택·요청 승인 종단 시험
 
-선택적인 workflow를 켠 제품은 [워크플로 계약](../../docs/contracts/workbench-engine-workflow.md)과 [실측 수용 기록](../../docs/workbench-workflow-acceptance.md)을 따른다. 위 화면 API 표는 workflow 미설치 경로다. 설치한 경우 자산 탐색·선택·요청 승인·보고서를 실제 workflow API에 연결한다.
+제품은 늘 workflow를 켠다(새 설치 필수). [워크플로 계약](../../docs/contracts/workbench-engine-workflow.md)과 [실측 수용 기록](../../docs/workbench-workflow-acceptance.md)을 따른다. 위 화면 API 표는 workflow 없이 설치된 옛 설치의 경로다. 지금 설치는 자산 탐색·선택·요청 승인·보고서를 실제 workflow API에 연결한다.
 
 소유 일회용 환경에서 `compose.workflow-acceptance.yaml`을 세 번째 overlay로 추가하면 모델은 `workflow-model`, A/B front는 `workflow-target` 역할을 사용한다. `/workflow`는 시험용 HTML 탐색 페이지이고 실제 상품·버전·계정 생성은 뒤의 Juice Shop에 전달한다. 모델 id는 설치 JSON에 `owned-synthetic-workflow`로 명시한다. 유료 모델 수용에 사용하지 않는다.
 
