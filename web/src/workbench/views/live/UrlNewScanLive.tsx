@@ -7,12 +7,14 @@
 // 입력은 한 쪽(시안 fgrps · fgrp)에 대상 · 분석 모델 · 로그인 · 점검 설정을 차례로 둔다(사용자 11/24, 2쪽 · [다음] · [이전]을
 // 없앰). [승인 범위 확인]은 화면 바닥 줄(formbar) 오른쪽 끝에 둔다. 범위 확인 뒤 단계(승인 대기 · 승인 범위 다시 확인 · 동의 ·
 // 점검 시작)는 오른쪽 요약 패널에만 둔다(패널을 접으면 패널을 펴서 본다).
-// 시안의 로그인(계정 A 관리자 / B 일반) · 최근 점검한 주소 · 점검 목표 · 점검 범위 · 워커 수 · LLM 서버 주소는 서버 진단
+// 로그인 '아이디 · 비밀번호'는 시험 계정 화면과 같은 3칸 상자(QuickTestAccount — A · B 일반 회원, C 관리자 선택)로 실제 저장한다
+// (사용자 12/07 — 시안 두 줄 'A 관리자 / B 일반'은 저장되지 않고 역할도 시험 계정 화면과 반대였다). 쿠키 붙여넣기는 아직 연결 전이다.
+// 시안의 최근 점검한 주소 · 점검 목표 · 점검 범위 · 워커 수 · LLM 서버 주소는 서버 진단
 // 입력(URLDiagnosisInput)과 catalog 에 칸이 없다. 시안 모양 그대로 그리되 꺼 두고 '연결 전' 딱지를 붙인다 — 받아도 보낼 곳이
 // 없는 값을 치게 하지 않고, 시작 조건에도 넣지 않는다. 고른 상태는 지금 실제 동작(로그인 없이)만 표시하고, 서버가 정하는
 // 값(점검 범위 · 워커 수 · 등록 날짜 · LLM 연결 상태 · 최근 주소)은 지어내지 않는다.
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import {
@@ -31,7 +33,6 @@ import {
 import { readTargetAccountPresence } from "@/lib/diagnosis/target-account-presence";
 
 import { cx } from "../../lib/cx";
-import { NO_SPACE_USERNAME } from "../../live/accounts";
 import { type ConfirmationPlan, confirmationPlanOf } from "../../live/confirmationPlan";
 import { getDeclaration } from "../../live/declaration";
 import { fmtDur, shortTimeOf } from "../../live/map";
@@ -46,6 +47,7 @@ import { CloseInspButton, HelpTip, InspOpenButton, PaneToggle } from "../../ui/p
 import s from "../../workbench.module.css";
 import { ApprovedWriteNotice } from "./ApprovedWriteNotice";
 import { ExternalModelSettings } from "./ExternalModelSettings";
+import { QuickTestAccount } from "./QuickTestAccount";
 import { ResetConfirmationBox } from "./ResetConfirmationBox";
 import { StuckReleaseBox } from "./StuckReleaseBox";
 import { TargetApprovalPanel, type TargetStatus } from "./TargetApprovalPanel";
@@ -128,10 +130,11 @@ const NO_INPUT = "서버 진단 입력에 칸이 없습니다";
 /** 진단 모드를 받지 않는 프로필(탐색 흐름 없음)에서 고른 진단 모드는 보내지 않는다. */
 const NO_MODE = "이 모델 프로필은 진단 모드를 받지 않아 고른 값을 보내지 않습니다";
 
-/** 시안 로그인 계정 줄 (역할 이름만, 값은 비운다). */
-const LOGIN_ACCOUNTS = [
-  ["A", "관리자"],
-  ["B", "일반 · 테스트"],
+/** 쿠키 붙여넣기 칸(연결 전)의 계정 줄 — 시험 계정 상자와 같은 자리 · 역할(A · B 일반 회원, C 관리자 선택) */
+const COOKIE_ACCOUNTS = [
+  ["A", "일반 회원"],
+  ["B", "일반 회원"],
+  ["C", "관리자 · 선택"],
 ] as const;
 /** 점검 목표 '기타'에 적는 글 길이 상한(화면 칸만) */
 const GOAL_OTHER_MAX = 80;
@@ -268,6 +271,13 @@ export function UrlNewScanLive() {
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
   const approvedTargetId = productTarget?.state === "approved" ? productTarget.id : null;
+  // 로그인 칸의 시험 계정 상자가 쓰는 대상(승인 전이면 null — 칸은 보이고 저장만 막힌다). 상자는 id 만 쓴다
+  const accountTarget = useMemo(
+    () => (approvedTargetId ? { id: approvedTargetId, origin: "", state: "approved" } : null),
+    [approvedTargetId],
+  );
+  // 로그인 칸에서 계정을 저장한 횟수 — 대상의 시험 계정 유무를 다시 읽는 트리거
+  const [accountsGen, setAccountsGen] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: entryGen 은 화면에 들어올 때마다 다시 읽는 트리거
   useEffect(() => {
     setConfirmationPlan(null);
@@ -424,6 +434,7 @@ export function UrlNewScanLive() {
   const loginUnwiredWhy = testAccountLogin
     ? `${NO_INPUT} · 시험 계정으로 로그인해 점검합니다`
     : `${NO_INPUT} · 지금 점검은 로그인 없이 진행됩니다`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: accountsGen 은 로그인 칸에서 계정을 저장한 뒤 다시 읽는 트리거
   useEffect(() => {
     // 로컬·외부 모두, 새 초안·결속 회차 모두 대상의 시험 계정 유무를 조회한다 (결속 회차는 정규화된 저장 주소로 다시 확인된다).
     if (!tv || urlTargetHint(tv)) return;
@@ -446,7 +457,7 @@ export function UrlNewScanLive() {
       current = false;
       controller.abort();
     };
-  }, [tv, consentKey]);
+  }, [tv, consentKey, accountsGen]);
   // 외부 모델을 고르면 이 설치의 외부 전송 동의를 읽는다(초안이 없을 때만 — 초안 뒤에는 서버가 검토 사유로 알린다)
   const needsConsent = external && !shown;
   // biome-ignore lint/correctness/useExhaustiveDependencies: consentSeq 는 [다시 확인]으로 같은 동의를 다시 읽는 트리거
@@ -994,7 +1005,8 @@ export function UrlNewScanLive() {
                 <div className={s.fsec}>
                   <div className={cx(s["fsec-h"], s["fsec-ht"])}>
                     <h2>로그인</h2>
-                    <Unwired why={loginUnwiredWhy} />
+                    {/* 아이디 · 비밀번호 상자는 실제로 저장한다. '로그인 없이' 고르기 · 쿠키 붙여넣기만 서버 입력에 칸이 없다 */}
+                    {auth === "in" && how === "form" ? null : <Unwired why={loginUnwiredWhy} />}
                     {/* #914: 대상 시험 계정의 로그인 방식이 없으면 알리고 '이번에는 익명으로 점검'을 고르게 한다 */}
                     {approvedTargetId ? loginMissingBox : null}
                   </div>
@@ -1063,40 +1075,30 @@ export function UrlNewScanLive() {
                           <span>쿠키 붙여넣기</span>
                         </label>
                       </div>
-                      {how === "form"
-                        ? LOGIN_ACCOUNTS.map(([id, role]) => (
-                            <div className={s.acct} key={id}>
-                              <span className={s.an}>
-                                {`계정 ${id}`}
-                                <small className={id === "A" ? s.adm : undefined}>{role}</small>
-                              </span>
-                              <input
-                                className={s.inp}
-                                placeholder="아이디"
-                                autoComplete="off"
-                                {...NO_SPACE_USERNAME}
-                                aria-label={`계정 ${id} (${role}) 아이디`}
-                              />
-                              <input
-                                className={s.inp}
-                                type="password"
-                                placeholder="비밀번호"
-                                autoComplete="new-password"
-                                aria-label={`계정 ${id} (${role}) 비밀번호`}
-                              />
-                            </div>
-                          ))
-                        : LOGIN_ACCOUNTS.map(([id, role]) => (
-                            <div className={s.field} key={id}>
-                              <label className={s.lbl} htmlFor={`nS${id}`}>{`계정 ${id} 쿠키 · ${role}`}</label>
-                              <textarea
-                                className={s.inp}
-                                id={`nS${id}`}
-                                placeholder="Cookie: session=…"
-                                autoComplete="off"
-                              />
-                            </div>
-                          ))}
+                      {/* 아이디 · 비밀번호: 시험 계정 화면과 같은 상자로 실제 저장(칸이 곧 역할 — A · B 일반 회원, C 관리자).
+                        저장하면 대상의 시험 계정 유무를 다시 읽어 '시험 계정으로 로그인'이 바로 반영된다 */}
+                      {how === "form" ? (
+                        <QuickTestAccount
+                          target={accountTarget}
+                          owner={confirmationPlan?.ownerAccount}
+                          cross={confirmationPlan?.crossAccount}
+                          revision={entryGen}
+                          onAdded={() => setAccountsGen((n) => n + 1)}
+                          compact
+                        />
+                      ) : (
+                        COOKIE_ACCOUNTS.map(([id, role]) => (
+                          <div className={s.field} key={id}>
+                            <label className={s.lbl} htmlFor={`nS${id}`}>{`계정 ${id} 쿠키 · ${role}`}</label>
+                            <textarea
+                              className={s.inp}
+                              id={`nS${id}`}
+                              placeholder="Cookie: session=…"
+                              autoComplete="off"
+                            />
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1226,9 +1228,7 @@ export function UrlNewScanLive() {
                 {site ? urlHost(site) : "—"}
               </dd>
               <dt>로그인</dt>
-              <dd>
-                {testAccountLogin ? "시험 계정 로그인" : "—"} <Unwired why={loginUnwiredWhy} />
-              </dd>
+              <dd>{testAccountLogin ? "시험 계정 로그인" : "—"}</dd>
               <dt>분석 모델</dt>
               <dd>{profile ? `${profile.model_label} (${external ? "외부 API" : "로컬"})` : "—"}</dd>
               <dt>점검 범위</dt>

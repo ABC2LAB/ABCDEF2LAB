@@ -13,6 +13,8 @@
 //   (소속 · 직급 · 세부 역할은 묻지 않는다). 자격을 바꾸면 서버가 예전 진술을 다시 확인으로 돌리고, 같은 저장이 칸의 역할을 새 자격에
 //   다시 진술한다(D5: 예전 신원 · 소유 · 권한 확인은 승계하지 않음 — 실제 신원은 실행이 다시 확인). 관리자 칸은 비워 둬도 점검은
 //   시작된다. 대상 서비스 관리자이며 JinDo 제품 관리자와는 상관없다.
+// ※ 줄 모양 두 가지: 시험 계정 화면은 테두리 상자 · 제목 · 상태 딱지(기본), 새 점검 로그인 칸은 compact — 새 점검 시안의 계정 줄
+//   (이름 · 역할 | 아이디 | 비밀번호) 모양 그대로 둔다(사용자 12/07, 기존 디자인 유지). 저장 · 비밀번호 처리 · 역할 진술은 같다.
 
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 
@@ -107,6 +109,7 @@ export function QuickTestAccount({
   cross,
   revision = 0,
   onAdded,
+  compact = false,
 }: {
   /** 승인된 대상. 없으면(승인 전) 칸은 보이고 저장만 막는다(사용자 11/24: 새 점검에서 늘 보이게) */
   target: ProductTargetRef | null;
@@ -116,6 +119,8 @@ export function QuickTestAccount({
   owner?: string;
   cross?: string;
   onAdded?: () => void;
+  /** 새 점검 로그인 칸 모양(시안 계정 줄 — 상자 · 제목 없이 한 줄씩, 자격 지우기 · 로그인 방법 딱지는 시험 계정 화면에만) */
+  compact?: boolean;
 }) {
   const uid = useId();
   const targetId = target?.id ?? null;
@@ -254,6 +259,112 @@ export function QuickTestAccount({
   if (!targetId) blocked = "대상이 승인되면 저장할 수 있습니다";
   else if (readFailed) blocked = "계정 정보를 읽지 못했습니다";
 
+  const stateOf = (a: TargetAccount | undefined): string => {
+    if (rows && !a) return "등록 안 됨";
+    if (rows) return a?.credentialConfigured ? "자격 등록됨" : "자격 없음";
+    return targetId ? "확인 중" : "대상 승인 전";
+  };
+  // 아이디 · 비밀번호 칸(두 모양 같음). 값은 상태에 두지 않는다(위 ※)
+  const inputsOf = (x: Slot, saved: boolean) => (
+    <>
+      <input
+        ref={x.user}
+        id={`${uid}-${x.key}-u`}
+        className={s.inp}
+        type="text"
+        aria-label={`계정 ${x.key} 아이디`}
+        placeholder="아이디"
+        {...NO_SPACE_USERNAME}
+        autoComplete="off"
+        data-1p-ignore
+        data-lpignore="true"
+        data-form-type="other"
+        spellCheck={false}
+      />
+      <input
+        ref={x.pass}
+        id={`${uid}-${x.key}-p`}
+        className={s.inp}
+        type="password"
+        aria-label={`계정 ${x.key} 비밀번호`}
+        placeholder={saved ? "비밀번호 (새로 넣으면 바꿈)" : "비밀번호"}
+        autoComplete="off"
+        data-1p-ignore
+        data-lpignore="true"
+        data-form-type="other"
+      />
+    </>
+  );
+  // 칸의 역할과 계정 진술이 어긋날 때만 붙는 딱지(두 모양 같음)
+  const roleWarnings = (x: Slot, a: TargetAccount | undefined) => (
+    <>
+      {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. */}
+      {a?.roleReconfirmRequired ? (
+        <span
+          className={cx(s.tag, s.out)}
+          title="자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. 자격을 이 칸에 다시 넣고 저장하면 역할을 진술합니다."
+        >
+          역할 다시 확인
+        </span>
+      ) : null}
+      {a?.roleReconfirmRequired && a.previousRole && a.previousRole !== x.role ? (
+        <span className={cx(s.tag, s.out)} title={`이전 진술은 ${ACCOUNT_ROLE_TEXT[a.previousRole]}였습니다.`}>
+          이전 역할이 이 자리와 다름
+        </span>
+      ) : null}
+      {/* 칸과 다른 역할이 이미 진술된 계정(예: 관리자로 진술한 계정이 일반 회원 칸에 있음). 자격을 새로 넣어 저장해야 칸의 역할이 된다 */}
+      {a?.role && a.role !== x.role ? (
+        <span className={cx(s.tag, s.out)} title={`이 계정은 ${ACCOUNT_ROLE_TEXT[a.role]}(으)로 진술돼 있습니다.`}>
+          저장된 역할이 이 자리와 다름
+        </span>
+      ) : null}
+    </>
+  );
+  const hasRoleWarning = (x: Slot, a: TargetAccount | undefined) =>
+    !!a?.roleReconfirmRequired || (!!a?.role && a.role !== x.role);
+  const foot = (
+    <>
+      {blocked ? <p className={s.empty}>{blocked}</p> : null}
+      <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
+        {busy ? "저장하는 중…" : "저장"}
+      </button>
+      {error ? (
+        <p className={s.err} role="alert">
+          {error}
+        </p>
+      ) : null}
+      {done ? <p role="status">{done}</p> : null}
+    </>
+  );
+
+  if (compact)
+    return (
+      <section className={s["acct-rows"]} aria-label="시험 계정">
+        {slots.map((x) => {
+          const a = find(x.label);
+          const saved = stateOf(a) === "자격 등록됨";
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: 이름 · 아이디 · 비밀번호 한 줄 묶음(fieldset 테두리 없이)
+            <div role="group" aria-label={`계정 ${x.key}`} key={`${targetId}:${x.key}:${x.label}`}>
+              <div className={s.acct}>
+                {/* 내부 별칭은 마우스를 올리면만(시험 계정 화면과 같음). 관리자 칸은 비워도 된다 */}
+                <span className={s.an} title={`별칭 ${x.label}`}>
+                  {`계정 ${x.key}`}
+                  <small className={x.role === "admin" ? s.adm : undefined}>
+                    {x.role === "admin" ? "관리자 · 선택" : ACCOUNT_ROLE_TEXT[x.role]}
+                  </small>
+                  {saved ? <small>저장됨</small> : null}
+                </span>
+                {inputsOf(x, saved)}
+              </div>
+              {hasRoleWarning(x, a) ? <div className={s["acct-rows-tags"]}>{roleWarnings(x, a)}</div> : null}
+            </div>
+          );
+        })}
+        <div className={s["acct-rows-foot"]}>{foot}</div>
+      </section>
+    );
+
   return (
     <section className={s["acct-quick"]} aria-label="시험 계정">
       {/* 대상 로그인 방식(9칸) 입력은 9칸-2a(#1027)에서 숨겼다 — 모델이 직접 로그인하고(11/26 결정) 계정 붙은 #950 후보는 9칸이
@@ -261,9 +372,7 @@ export function QuickTestAccount({
       <h3 className={s["acct-quick-h"]}>시험 계정</h3>
       {slots.map((x) => {
         const a = find(x.label);
-        let state = targetId ? "확인 중" : "대상 승인 전";
-        if (rows && !a) state = "등록 안 됨";
-        else if (rows) state = a?.credentialConfigured ? "자격 등록됨" : "자격 없음";
+        const state = stateOf(a);
         return (
           // biome-ignore lint/a11y/useSemanticElements: 아이디 · 비밀번호 두 칸 묶음(fieldset 테두리 없이)
           <div
@@ -285,29 +394,7 @@ export function QuickTestAccount({
               <span className={cx(s.tag, state === "자격 등록됨" ? s.in : s.ex)}>{state}</span>
               {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
               <LoginMethodTag account={a} />
-              {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. */}
-              {a?.roleReconfirmRequired ? (
-                <span
-                  className={cx(s.tag, s.out)}
-                  title="자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. 자격을 이 칸에 다시 넣고 저장하면 역할을 진술합니다."
-                >
-                  역할 다시 확인
-                </span>
-              ) : null}
-              {a?.roleReconfirmRequired && a.previousRole && a.previousRole !== x.role ? (
-                <span className={cx(s.tag, s.out)} title={`이전 진술은 ${ACCOUNT_ROLE_TEXT[a.previousRole]}였습니다.`}>
-                  이전 역할이 이 자리와 다름
-                </span>
-              ) : null}
-              {/* 칸과 다른 역할이 이미 진술된 계정(예: 관리자로 진술한 계정이 일반 회원 칸에 있음). 자격을 새로 넣어 저장해야 칸의 역할이 된다 */}
-              {a?.role && a.role !== x.role ? (
-                <span
-                  className={cx(s.tag, s.out)}
-                  title={`이 계정은 ${ACCOUNT_ROLE_TEXT[a.role]}(으)로 진술돼 있습니다.`}
-                >
-                  저장된 역할이 이 자리와 다름
-                </span>
-              ) : null}
+              {roleWarnings(x, a)}
               {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}
               {state === "자격 등록됨" ? (
                 <button
@@ -320,47 +407,11 @@ export function QuickTestAccount({
                 </button>
               ) : null}
             </div>
-            <div className={s["acct-pair-in"]}>
-              <input
-                ref={x.user}
-                id={`${uid}-${x.key}-u`}
-                className={s.inp}
-                type="text"
-                aria-label={`계정 ${x.key} 아이디`}
-                placeholder="아이디"
-                {...NO_SPACE_USERNAME}
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
-                data-form-type="other"
-                spellCheck={false}
-              />
-              <input
-                ref={x.pass}
-                id={`${uid}-${x.key}-p`}
-                className={s.inp}
-                type="password"
-                aria-label={`계정 ${x.key} 비밀번호`}
-                placeholder={state === "자격 등록됨" ? "비밀번호 (새로 넣으면 바꿈)" : "비밀번호"}
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
-                data-form-type="other"
-              />
-            </div>
+            <div className={s["acct-pair-in"]}>{inputsOf(x, state === "자격 등록됨")}</div>
           </div>
         );
       })}
-      {blocked ? <p className={s.empty}>{blocked}</p> : null}
-      <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
-        {busy ? "저장하는 중…" : "저장"}
-      </button>
-      {error ? (
-        <p className={s.err} role="alert">
-          {error}
-        </p>
-      ) : null}
-      {done ? <p role="status">{done}</p> : null}
+      {foot}
     </section>
   );
 }

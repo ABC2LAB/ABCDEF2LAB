@@ -562,12 +562,18 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(screen.getByText("계정이 있어야 함")).toBeVisible();
     expect(screen.queryByRole("radiogroup", { name: "로그인 방법" })).toBeNull();
     expect(screen.getAllByText(/^연결 전/).length).toBeGreaterThanOrEqual(2);
-    // 로그인해서 점검: 시안처럼 방법 · 계정 칸이 나오고 입력할 수 있다
+    // 로그인해서 점검: 시안처럼 방법 · 계정 칸이 나오고 입력할 수 있다. 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반
+    // 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장하는 칸이라 로그인 머리의 '연결 전' 딱지가 없다(대상 승인 전이라 저장은 막힘)
     fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
     const how = screen.getByRole("radiogroup", { name: "로그인 방법" });
     expect(within(how).getByRole("radio", { name: "아이디 · 비밀번호" })).toBeChecked();
-    const accounts = screen.getAllByLabelText(/^계정 [AB] /);
-    expect(accounts).toHaveLength(4);
+    const loginHead = screen.getByRole("heading", { name: "로그인" }).parentElement as HTMLElement;
+    expect(loginHead).not.toHaveTextContent("연결 전");
+    const box = screen.getByRole("region", { name: "시험 계정" });
+    expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
+    expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
+    const accounts = screen.getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/);
+    expect(accounts).toHaveLength(6);
     for (const el of accounts) {
       expect(el).toBeEnabled();
       expect(el).toHaveValue("");
@@ -575,7 +581,9 @@ describe("서버 방식 확인 (catalog)", () => {
     fireEvent.change(accounts[0], { target: { value: "typed-local-id" } });
     fireEvent.change(accounts[1], { target: { value: "typed-local-secret" } });
     fireEvent.click(within(how).getByRole("radio", { name: "쿠키 붙여넣기" }));
-    expect(screen.getAllByPlaceholderText("Cookie: session=…")).toHaveLength(2);
+    // 쿠키 붙여넣기는 아직 연결 전 — 줄은 같은 자리 · 역할 3개
+    expect(screen.getAllByPlaceholderText("Cookie: session=…")).toHaveLength(3);
+    expect(loginHead).toHaveTextContent("연결 전");
     fireEvent.click(within(how).getByRole("radio", { name: "아이디 · 비밀번호" }));
     // 1쪽: LLM 서버 주소 · 점검 목표도 고를 수 있다 (지어낸 값 · 연결 상태 없음)
     fireEvent.change(target, { target: { value: "https://target.example/" } });
@@ -601,7 +609,8 @@ describe("서버 방식 확인 (catalog)", () => {
     await waitFor(() => expect(u.createURLDraft).toHaveBeenCalled());
     const sent = JSON.stringify(u.createURLDraft.mock.calls);
     for (const v of ["typed-local-id", "typed-local-secret"]) expect(sent).not.toContain(v);
-    // 요약 패널: 시안 줄 그대로, 서버 값이 없는 줄(로그인 · 점검 범위 · 점검 목표)은 '—' 와 연결 전 딱지
+    // 요약 패널: 시안 줄 그대로, 서버 값이 없는 줄(점검 범위 · 점검 목표)은 '—' 와 연결 전 딱지. 로그인 줄은 실제 동작
+    // (시험 계정이 없으면 '—')이라 딱지가 없다
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
     expect([...sum.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
       "사이트",
@@ -611,8 +620,9 @@ describe("서버 방식 확인 (catalog)", () => {
       "점검 목표",
       "쓰기 요청",
     ]);
-    for (const t of ["로그인", "점검 범위", "점검 목표"])
+    for (const t of ["점검 범위", "점검 목표"])
       expect(within(sum).getByText(t).nextElementSibling).toHaveTextContent(/^— 연결 전/);
+    expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^—$/);
     // 워크플로 없는 프로필은 제외 경로가 없다
     expect(screen.queryByLabelText(/^제외 경로/)).toBeNull();
     expect(u.readURLCatalog).toHaveBeenCalledTimes(1);
@@ -4232,6 +4242,12 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
           rows = rows.map((r) => (r.label === label ? { ...r, credential_configured: true } : r));
           return { account: { label, credential_configured: true } } as never;
         }
+        // 칸의 역할 진술(D2): 보낸 역할을 그대로 돌려준다
+        if (p.endsWith("/role")) {
+          const role = JSON.parse(String(init?.body)).role;
+          rows = rows.map((r) => (r.label === label ? { ...r, role } : r));
+          return { account: { label, credential_configured: true, role } } as never;
+        }
         return {} as never;
       }
       if (p.endsWith(`/${TARGET_ID}/accounts`)) return { accounts: rows } as never;
@@ -4266,6 +4282,67 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     fireEvent.click(anon);
     expect(anon).toBeChecked();
     expect(screen.queryByText(/이번에는 익명으로 점검'을 고르면 시작할 수 있습니다/)).toBeNull();
+  });
+
+  // 사용자 12/07: 새 점검 로그인 칸의 아이디 · 비밀번호는 시안 두 줄(A 관리자 · B 일반 — 저장되지 않고 역할도 시험 계정 화면과
+  // 반대)이 아니라 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택)로 실제 저장한다. 줄 모양은 시안 그대로
+  it("로그인 칸 아이디 · 비밀번호는 A · B 일반 회원 · C 관리자 3줄이고, 저장하면 등록 → 자격 → 칸 역할 진술 뒤 '시험 계정 로그인'", async () => {
+    const { calls, sent } = serveQuick([]);
+    saveHandle();
+    mount("new");
+    const summary = await screen.findByRole("complementary", { name: "점검 요약" });
+    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
+    const box = screen.getByRole("region", { name: "시험 계정" });
+    // 시안 줄 모양: 시험 계정 화면의 상자 제목 · 자격 지우기 없이 이름 · 역할 | 아이디 | 비밀번호 한 줄씩
+    expect(within(box).queryByRole("heading")).toBeNull();
+    expect(within(box).queryByRole("button", { name: "자격 지우기" })).toBeNull();
+    const row = (k: string) => within(box).getByRole("group", { name: `계정 ${k}` });
+    expect(row("A")).toHaveTextContent(/^계정 A일반 회원$/);
+    expect(row("B")).toHaveTextContent(/^계정 B일반 회원$/);
+    expect(row("C")).toHaveTextContent(/^계정 C관리자 · 선택$/);
+    // 별칭은 선언의 소유 · 교차 계정 이름(마우스 글)
+    await waitFor(() => expect(within(row("A")).getByText("계정 A")).toHaveAttribute("title", "별칭 tester-a"));
+    expect(within(row("B")).getByText("계정 B")).toHaveAttribute("title", "별칭 tester-b");
+    const save = within(box).getByRole("button", { name: "저장" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.change(within(row("A")).getByLabelText("계정 A 아이디"), { target: { value: "member-user" } });
+    fireEvent.change(within(row("A")).getByLabelText("계정 A 비밀번호"), {
+      target: { value: "synthetic-pass-a-1234" },
+    });
+    fireEvent.change(within(row("C")).getByLabelText("계정 C 아이디"), { target: { value: "admin-user" } });
+    fireEvent.change(within(row("C")).getByLabelText("계정 C 비밀번호"), {
+      target: { value: "synthetic-pass-c-1234" },
+    });
+    fireEvent.click(save);
+    expect(await within(box).findByText("저장함")).toBeInTheDocument();
+    expect(calls).toEqual([
+      "POST /accounts",
+      "PUT /accounts/tester-a/credential",
+      "POST /accounts",
+      "PUT /accounts/tester-c/credential",
+      "PUT /accounts/tester-a/role",
+      "PUT /accounts/tester-c/role",
+    ]);
+    expect(sent.slice(-2).map((b) => JSON.parse(b).role)).toEqual(["member", "admin"]);
+    // 칸 값은 보내자마자 비운다. 저장한 줄은 '저장됨'
+    for (const el of within(box).getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/)) expect(el).toHaveValue("");
+    expect(row("A")).toHaveTextContent("저장됨");
+    expect(row("C")).toHaveTextContent("저장됨");
+    expect(row("B")).not.toHaveTextContent("저장됨");
+    // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다
+    await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));
+  });
+
+  it("로그인 칸 줄의 계정이 다른 역할로 진술돼 있으면 그 줄 밑에 알린다", async () => {
+    serveQuick([{ label: "tester-a", credential_configured: true, role: "admin" }]);
+    saveHandle();
+    mount("new");
+    await screen.findByRole("complementary", { name: "점검 요약" });
+    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
+    const box = screen.getByRole("region", { name: "시험 계정" });
+    expect(
+      await within(within(box).getByRole("group", { name: "계정 A" })).findByText("저장된 역할이 이 자리와 다름"),
+    ).toBeInTheDocument();
   });
 
   it("로컬 모델 · 시험 계정 등록됨이면 점검 요약 로그인 칸이 '시험 계정 로그인'", async () => {

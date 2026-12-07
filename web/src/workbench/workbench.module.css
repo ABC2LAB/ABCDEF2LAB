@@ -4785,6 +4785,35 @@ button.smm:hover {
 .acct-pair-act {
   margin-left: auto;
 }
+/* 새 점검 로그인 칸의 시험 계정 줄(QuickTestAccount compact, 사용자 12/07 — 시안 계정 줄 .acct 모양 그대로, 상자 · 제목 없이) */
+.acct-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* 역할 어긋남 딱지는 이름 칸(72px) 뒤 입력 칸 밑에 */
+.acct-rows-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 4px 0 0 80px;
+}
+@container (max-width: 520px) {
+  .acct-rows-tags {
+    margin-left: 0;
+  }
+}
+.acct-rows-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.acct-rows-foot .empty,
+.acct-rows-foot .err,
+.acct-rows-foot p {
+  margin: 0;
+}
 .acct-pair-in {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
