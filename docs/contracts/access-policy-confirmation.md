@@ -30,9 +30,14 @@
       요청했고, 둘 다 2xx).
     - 후보: 후보가 적은 주장 자원(`claimed_method`·`claimed_path`, `submit_diagnostic_candidate`의 칸). 후보가 어느 요청에 관한
       것인지 모델이 적는 메서드와 실제 경로(값이 채워진 경로 그대로, 자리표시·호스트·질의 없음)다. 스키마에서는 선택 칸이고,
-      도구 설명이 객체 수준 후보는 꼭 채우라고 알린다. 없거나 형식이 틀려도 후보는 저장한다(주장 없이 — 거절하면 모델이 다시
-      내지 않을 때 후보를 잃는다). 주장일 뿐 판정 근거가 아니다. 채움 여부는 진단 로그 `candidate_claim_checked`(사유 코드
-      `candidate_claim_{object|other}_{filled|missing|invalid}`)로 센다.
+      도구 설명이 객체 수준 후보는 꼭 채우라고 알린다. 주장일 뿐 판정 근거가 아니다.
+    - 요청이 여러 건인 호출을 근거로 한 객체 수준 후보가 이 칸 없이(또는 형식이 틀리게) 오면 저장 전에 **한 번만** 붙잡고 칸을
+      채워 다시 내게 한다. 다시 낸 판은 칸이 있든 없든 저장하고, 다시 내지 않으면 Worker가 어떻게 끝나든(정상·상한·취소·오류)
+      끝에서 주장 없이 저장한다. 후보는 잃지 않는다. 요청이 한 건인 호출의 후보와 그 밖 유형은 붙잡지 않는다.
+    - 진단 로그 `candidate_claim_checked`의 사유 코드(`candidate_claim_` 뒤): 객체 수준 `object_filled`(처음부터 채움)·
+      `object_held_{missing|invalid}`(붙잡음)·`object_refilled`(다시 내며 채움)·`object_still_{missing|invalid}`(다시 냈지만
+      없음)·`object_unanswered`(다시 내지 않아 끝에 저장)·`object_late`(주장 없이 저장한 뒤 채워 냄)·`object_not_needed`(요청
+      한 건 호출), 그 밖 유형 `other_{filled|missing|invalid}`.
     - 그 후보의 호출에 주장과 메서드·실제 경로(E② 관찰의 `request_path`)가 **글자 그대로 같은** B 쪽 요청이 정확히 하나일 때 그
       시도를 저장한다.
   - 못 고르면 추측하지 않고 지금처럼 저장하지 않는다(`observation_unavailable`): 그 밖 유형 후보, 주장 없음, 주장과 같은 B 쪽

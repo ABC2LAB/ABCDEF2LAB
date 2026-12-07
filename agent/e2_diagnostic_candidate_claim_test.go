@@ -284,6 +284,22 @@ func TestCandidateClaimHoldWithLanguageRewrite(t *testing.T) {
 			t.Fatalf("진단 로그 사유: %s", got)
 		}
 	})
+	t.Run("요청 1건 호출의 후보가 언어 섞임으로 붙잡힌 채 끝남", func(t *testing.T) {
+		f := newClaimFixture(t)
+		input := `{"call_ref":"single-call","vulnclass":"IDOR/BOLA","name":"합성 후보","summary":"` + mixed + `"}`
+		result, err := f.tool.Call(f.ctx, json.RawMessage(input), nil)
+		if err != nil || !result.IsError || !strings.Contains(result.Flatten(), "diagnostic_candidate_language_mixed") {
+			t.Fatalf("언어 섞임을 붙잡지 않음: %v %s", err, result.Flatten())
+		}
+		f.state.flushHeldCandidates(f.ctx)
+		if c := f.saved(1); c.CallRef != "single-call" || c.ClaimedMethod != "" || !c.LanguageMixed {
+			t.Fatalf("끝에 저장한 후보: %+v", c)
+		}
+		// 요청 1건 호출은 주장이 쓰이지 않으므로 '다시 내지 않음'이 아니라 '필요 없음'으로 센다.
+		if got := strings.Join(f.claimReasons(), ","); got != "object_not_needed" {
+			t.Fatalf("진단 로그 사유: %s", got)
+		}
+	})
 }
 
 // claimUnrelatedCall은 모델이 없는 호출 참조로 후보 도구를 부르는 왕복이다(거절되고 아무것도 저장·붙잡지 않는다).
