@@ -216,6 +216,9 @@ NGINX = """server {
   location /mailhog/ {
     proxy_pass  http://${MAILHOG_WEB_SERVICE}/;
   }
+  location /legacy/ {
+    proxy_pass  http://old-service/v1/;
+  }
   location /health {
     return 200;
   }
@@ -265,10 +268,13 @@ class TestGorilla(unittest.TestCase):
             ("OPTIONS", "/community/api/v2/posts/{postID}"), ("POST", "/community/api/v2/posts")])
 
     def test_route_without_methods_is_refused(self):
-        text = GO_ROUTES.replace('wrap(controller.Home)).Methods("GET")', "wrap(controller.Home))")
-        with self.assertRaises(ep.ExtractError) as caught:
-            ep.gorilla_endpoints(self._routes(text))
-        self.assertEqual(str(caught.exception), "gorilla_methods_missing")
+        # 마지막 라우트든 가운데 라우트든, 뒤 라우트의 메서드를 끌어다 쓰지 않는다.
+        for old in ('wrap(controller.Home)).Methods("GET")', 'auth(controller.Add, server.DB))).Methods("POST", "OPTIONS")'):
+            text = GO_ROUTES.replace(old, old.split(".Methods(")[0])
+            self.assertNotEqual(text, GO_ROUTES)
+            with self.subTest(old=old), self.assertRaises(ep.ExtractError) as caught:
+                ep.gorilla_endpoints(self._routes(text))
+            self.assertEqual(str(caught.exception), "gorilla_methods_missing")
 
 
 class TestDjango(unittest.TestCase):
