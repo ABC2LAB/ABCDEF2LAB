@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from runner_config import (
     API_FRONT_SERVICE, E2_NET, E2_NONE, E2_PRODUCT, E2_SERVICE, E2_STUB, ENGINE_API_NET, ENGINE_DB_SERVICE, ENGINE_NET,
     ENGINE_SERVICE, LLM_EGRESS_NET, LLM_GW_SERVICE, METER_SERVICE, OBS_NET, OBS_SERVICE, TARGET_NET, TARGET_SERVICE,
-    RunnerConfig, RunPlan,
+    RunnerConfig, RunPlan, stack_services,
 )
 from runner_docker import DaemonIdentity
 
@@ -125,10 +125,12 @@ def expected_topology(config: RunnerConfig, plan: RunPlan) -> ExpectedTopology:
     ports = config.ports
     # 제품 E²의 망 배치는 가짜 E²와 같다(compose.e2-product.yaml).
     front = METER_SERVICE if plan.e2_mode == E2_NONE else E2_SERVICE
+    stack = frozenset(stack_services(plan.images))
     networks = {
         ENGINE_NET: NetworkExpectation(True, frozenset({ENGINE_SERVICE, ENGINE_DB_SERVICE, front,
                                                         LLM_GW_SERVICE, API_FRONT_SERVICE})),
-        TARGET_NET: NetworkExpectation(True, frozenset({TARGET_SERVICE, METER_SERVICE, OBS_SERVICE})),
+        # 대상 보조 서비스(연습 대상 target_stack)는 대상 망에만 붙고 아무것도 publish하지 않는다.
+        TARGET_NET: NetworkExpectation(True, frozenset({TARGET_SERVICE, METER_SERVICE, OBS_SERVICE}) | stack),
         LLM_EGRESS_NET: NetworkExpectation(False, frozenset({LLM_GW_SERVICE})),
         ENGINE_API_NET: NetworkExpectation(False, frozenset({API_FRONT_SERVICE})),
         OBS_NET: NetworkExpectation(False, frozenset({OBS_SERVICE})),
@@ -142,6 +144,8 @@ def expected_topology(config: RunnerConfig, plan: RunPlan) -> ExpectedTopology:
         API_FRONT_SERVICE: frozenset({Binding(f"{ports['api_front']}/tcp", LOOPBACK_V4, ports["engine_api_host"])}),
         OBS_SERVICE: frozenset({Binding(f"{ports['obs']}/tcp", LOOPBACK_V4, ports["obs_host"])}),
     }
+    for service in stack:
+        publishes[service] = frozenset()
     if plan.e2_mode != E2_NONE:
         networks[E2_NET] = NetworkExpectation(True, frozenset({E2_SERVICE, METER_SERVICE}))
         publishes[E2_SERVICE] = frozenset()

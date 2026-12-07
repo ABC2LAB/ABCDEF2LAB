@@ -1,0 +1,19 @@
+# 연습 대상 OWASP NodeGoat의 보조 서비스(원본 직접 배치 B 회차). 러너 설정 target_stack.compose로만 얹는다
+# (docs/evaluation/practice-targets.md#nodegoat). compose.eval.yaml의 target이 NodeGoat 앱이고 여기서 MongoDB를 더한다.
+# 둘 다 대상 망(internal)에만 붙고 아무것도 publish하지 않는다. 이미지는 러너가 고정 ID로 넘긴 것만 쓴다(pull·build 안 함).
+# 시작 명령은 원본 compose와 같다: 컨테이너 시작마다 db-reset.js가 DB를 초기 시드(시험 계정 포함)로 되돌린다.
+services:
+  nodegoat-mongo:
+    image: ${EVAL_STACK_IMAGE_NODEGOAT_MONGO:?MongoDB 이미지(digest 고정)를 설정하세요}
+    user: mongodb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - target_net
+
+  target:
+    environment:
+      MONGODB_URI: mongodb://nodegoat-mongo:27017/nodegoat
+    command: [sh, -c, "until nc -z -w 2 nodegoat-mongo 27017 && node artifacts/db-reset.js && npm start; do sleep 2; done"]
+    security_opt: [no-new-privileges:true]
+    depends_on: [nodegoat-mongo]
