@@ -1096,10 +1096,10 @@ a.ph:hover {
   border-color: var(--ok);
   color: var(--bg);
 }
+/* 지금 단계도 글자색 · 밑줄로만 가른다 — 굵기를 바꾸면 누를 때 글꼴이 바뀐 것처럼 보였다(사용자 12/07, 탭 줄과 같이) */
 .ph[aria-current="step"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 .ph[aria-current="step"] .n {
   border-color: var(--accent);

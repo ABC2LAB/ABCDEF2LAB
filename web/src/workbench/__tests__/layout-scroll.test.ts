@@ -55,10 +55,15 @@ it("범위 확인 경로 칸의 메서드 · '승인/제외' 표시는 줄어들
   expect(rule(".pp .pt")).toMatch(/text-overflow:\s*ellipsis/);
 });
 
-it("탭 줄(.seg-tabs)은 고른 탭도 굵기가 같다 — 누를 때 글꼴이 바뀐 것처럼 보이지 않게(사용자 12/07)", () => {
+it("탭 줄(.seg-tabs) · 단계 줄(.ph)은 고른 칸도 굵기가 같다 — 누를 때 글꼴이 바뀐 것처럼 보이지 않게(사용자 12/07)", () => {
   const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
-  expect(rule(".seg-tabs button")).toMatch(/font-weight:\s*500/);
-  expect(rule('.seg-tabs button[aria-selected="true"]')).not.toMatch(/font-weight/);
-  // 고른 탭은 글자색 · 밑줄로 가른다
-  expect(rule('.seg-tabs button[aria-selected="true"]')).toMatch(/border-bottom-color:\s*var\(--accent\)/);
+  for (const [base, picked] of [
+    [".seg-tabs button", '.seg-tabs button[aria-selected="true"]'],
+    [".ph", '.ph[aria-current="step"]'],
+  ]) {
+    expect([base, rule(base)]).toEqual([base, expect.stringMatching(/font-weight:\s*500/)]);
+    expect([picked, rule(picked)]).toEqual([picked, expect.not.stringMatching(/font-weight/)]);
+    // 고른 칸은 글자색 · 밑줄로 가른다
+    expect([picked, rule(picked)]).toEqual([picked, expect.stringMatching(/border-bottom-color:\s*var\(--accent\)/)]);
+  }
 });
