@@ -58,7 +58,7 @@ from runner_config import (  # noqa: E402
     METER_SERVICE, OBS_SERVICE, OBSERVER_OPAQUE, OBSERVER_SCOREBOARD, TARGET_SERVICE, POLICY_SWITCH_SIDE, RunDirectory, RunnerConfig, RunnerConfigError,
     RunPlan, check_admin_password_file, check_key_files, compose_base_args, compose_environment, create_run_directory, load_runner_config, new_run_id,
     path_log_required,
-    plan_run,
+    plan_run, STACK_IMAGE_ROLE_PREFIX, stack_services,
 )
 from isolation_proof import PURPOSE_BROWSER_ACCEPTANCE, PURPOSE_OFFICIAL, PURPOSE_WIRING_CHECK, blocked_attempts, valid_output_language  # noqa: E402
 from runner_docker import Docker, DockerError, HelperCleanupError, client_environment, run_docker  # noqa: E402
@@ -119,7 +119,7 @@ from runner_record import (  # noqa: E402
     run_record, solve_events, timeline,
 )
 from runner_window import (  # noqa: E402
-    BackgroundWatch, HostWatch, events_reasons, judge_events, watch_reasons, watch_summary,
+    ENGINE_DB_HEALTHCHECK, BackgroundWatch, HostWatch, events_reasons, healthcheck_actions, judge_events, watch_reasons, watch_summary,
 )
 from runner_serving import (  # noqa: E402
     KEEP_ALIVE_SLACK_SECONDS, PLACEMENT_GPU, judge_serving, read_gpu_used_bytes, read_serving, unload_model,
@@ -243,6 +243,7 @@ class RunPorts(Protocol):
     def judge_enabled(self) -> bool: ...
     def apply_engine_rules(self) -> dict: ...
     def tool_tree(self) -> str: ...
+    def stack_healthchecks(self) -> dict[str, str]: ...
     def tool_surface(self) -> dict: ...
     def meter_describe(self) -> object: ...
     def host_spec(self) -> dict: ...
@@ -398,6 +399,9 @@ class _State:
     tmpfs_pre: dict | None = None
     host: dict | None = None
     tool_tree_sha256: str | None = None
+    # 대상 보조 서비스(target_stack)가 있는 회차만: 서비스 → 렌더한 compose에 선언된 healthcheck 명령. 구간 감시가 이 명령의
+    # exec만 허용한다. 보조 서비스가 없으면 None이고 지금처럼 엔진 DB healthcheck만 허용한다.
+    stack_healthchecks: dict | None = None
     tool_surface: dict | None = None
     preservation_v3: bool = False
     engine_settings_sha256: str | None = None
@@ -445,9 +449,11 @@ def _window(spec: RunSpec, evidence, state: _State, pre: dict, start: datetime, 
     raw, stream_complete = streamed
     networks = {n["id"]: key for key, n in pre["networks"].items()}
     containers = {s["id"]: service for service, s in pre["services"].items()}
+    healthchecks = (None if state.stack_healthchecks is None else
+                    {**state.stack_healthchecks, ENGINE_DB_SERVICE: ENGINE_DB_HEALTHCHECK})
     events = _step(state, "window_events_failed", lambda: judge_events(
         raw, _ns(start), networks, containers, frozenset({METER_SERVICE, LLM_GW_SERVICE}),
-        frozenset({ENGINE_DB_SERVICE}), frozenset(state.runner_containers), stream_complete))
+        frozenset({ENGINE_DB_SERVICE}), frozenset(state.runner_containers), stream_complete, healthchecks=healthchecks))
     reasons = watch_reasons(host) + events_reasons(events)
     record = {"start": _event_time(start), "end": _event_time(end), "lookback_seconds": spec.events_lookback_seconds,
               "host_watch": host, "docker_events": events, "reasons": reasons}
@@ -501,7 +507,10 @@ def _check_phase(spec: RunSpec, ports: RunPorts, evidence, state: _State, phase:
     host = (check_other_publishes(spec.project, running) + check_namespace_sharing(containers, running)
             + check_host_listeners(listeners, spec.allowed_listens))
     snapshot = network_snapshot(facts.daemon, spec.project, networks, containers)
-    images = sorted(f"service.{service}: IMAGE_MISMATCH" for role, services in _image_services(spec.e2_mode).items()
+    roles = dict(_image_services(spec.e2_mode))
+    # 대상 보조 서비스는 역할 하나가 서비스 하나다(설정 target_stack.services의 고정 이미지).
+    roles.update({STACK_IMAGE_ROLE_PREFIX + service: (service,) for service in stack_services(spec.image_ids)})
+    images = sorted(f"service.{service}: IMAGE_MISMATCH" for role, services in roles.items()
                     for service in services if service in spec.expected.services
                     if snapshot["services"].get(service, {}).get("image") != spec.image_ids[role])
     _step(state, "evidence_write_failed", lambda: evidence.write_json(f"{phase}-checks.json", {
@@ -896,6 +905,9 @@ def _run_steps(spec: RunSpec, ports: RunPorts, meter: MeterFiles, gateway: Gatew
     found = _step(state, "image_id_failed", ports.image_ids)
     if found != spec.image_ids:
         raise RunFailure("image_id_mismatch")
+    if stack_services(spec.image_ids):
+        # 보조 서비스의 healthcheck exec는 구간 안에서도 돈다. 띄우기 전에 렌더한 compose의 선언 명령을 받아 둔다.
+        state.stack_healthchecks = _step(state, "stack_healthcheck_failed", ports.stack_healthchecks)
     _meter_preflight(spec, ports, evidence, state)
     # Dockerfile이 도구 버전을 고정하지 않아 이미지 ID로는 도구가 같은지 알 수 없다. 채점기가 대조한다(프로토콜 §2).
     state.tool_tree_sha256 = _step(state, "tool_tree_failed", ports.tool_tree)
@@ -1638,6 +1650,11 @@ class DockerPorts:
 
     def planned_subnets(self) -> list[str]:
         return planned_subnets(self.docker.compose_config(self.base_args))
+
+    def stack_healthchecks(self) -> dict[str, str]:
+        actions = healthcheck_actions(self.docker.compose_config(self.base_args))
+        wanted = {TARGET_SERVICE, *stack_services(self.plan.images)}
+        return {service: action for service, action in actions.items() if service in wanted}
 
     def host_subnets(self) -> list[str]:
         return sorted({subnet for network in self.docker.inspect_networks(self.docker.all_network_ids())

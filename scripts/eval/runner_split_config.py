@@ -277,6 +277,9 @@ def plan_split_run(config: RunnerConfig, split: SplitConfig, *, run_id: str, tar
     """O 회차 계획. 계측기·대상·관측 칸은 B와 같은 러너 설정 값이다. 대상 이름은 계측기 본 입구로 풀린다(overlay)."""
     if not _int(meter_port, 1, 65535) or meter_port in (split.product_port, split.dns_control_port, split.explore_port):
         raise SplitConfigError(["split.meter_port: INVALID"])
+    if getattr(config, "target_stack", None) is not None:
+        # 보조 서비스 overlay는 원본 직접 배치(B)의 대상 망에 맞춘 것이다. 제품 배치(O)에 얹는 길은 아직 없어 조용히 빼지 않고 거부한다.
+        raise SplitConfigError(["split.target_stack: UNSUPPORTED"])
     if not _int(request_cap, 1, MAX_REQUEST_CAP):
         raise SplitConfigError(["split.request_cap: INVALID"])
     env = {
