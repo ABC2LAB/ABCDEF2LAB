@@ -51,6 +51,12 @@ func finishLoginAttempt(t *loginattempt.Tracker, p loginattempt.Plan, req logina
 	}
 }
 
+// credentialAccepted는 로그인 시도가 아닌 요청이 응답을 받았고 그 응답이 자격 거부(401·403·로그인 화면)가 아닌지 본다. 계정
+// 귀속에서 토큰 접두 표기만 다른 다시 로그인 세션을 받을지 가른다(loginattempt.SessionOfAccepted).
+func credentialAccepted(t *loginattempt.Tracker, p loginattempt.Plan, req loginattempt.Request, resp *loginattempt.Response) bool {
+	return t != nil && !p.Login && resp != nil && !t.Refused(req, *resp)
+}
+
 // loginAttemptObservation은 모델 요청 하나의 로그인 판정을 관찰 칸으로 만든다(계약 §6-4). 로그인 시도가 아니면 nil이다.
 // 판정기가 응답을 본 직후의 값이다: 응답에 실패 신호가 있으면 failed, 아니면 unconfirmed(세션은 받았고 대조 전)이다.
 func loginAttemptObservation(t *loginattempt.Tracker, p loginattempt.Plan) *LoginAttemptObservation {

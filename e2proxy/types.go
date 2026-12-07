@@ -217,6 +217,10 @@ type Config struct {
 	// return a non-secret stable account revision only after matching the
 	// credentials in the actual sent request, never a model-provided label.
 	ResolveSentAccount func(http.Header) string `json:"-"`
+	// ResolveAcceptedAccount는 응답을 받았고 대상이 자격을 거부하지 않은 요청(401·403·로그인 화면이 아님)의 관찰 귀속에 쓴다.
+	// 다시 로그인한 미확인 세션이 앞선 성공과 토큰 접두 표기만 다르게 실린 경우를 그 요청에 한해 귀속한다(사용자 결정
+	// 2026-12-07, loginattempt.SessionOfAccepted). 없으면 ResolveSentAccount를 쓴다. 보내기 전 검사에는 쓰지 않는다.
+	ResolveAcceptedAccount func(http.Header) string `json:"-"`
 	// SelectedSessionHeaders is only for a separately approved candidate
 	// execution. It injects one protected test session after path admission;
 	// the credential never appears in a Bash command or model input.

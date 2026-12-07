@@ -708,10 +708,12 @@ func sessionHeader(a *attempt) http.Header {
 func (t *Tracker) AccountOf(h http.Header) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.accountOfLocked(h)
+	return t.accountOfLocked(h, false)
 }
 
-func (t *Tracker) accountOfLocked(h http.Header) string {
+// accepted는 이 요청의 응답을 받았고 대상이 자격을 거부하지 않았다는 뜻이다(Refused). 다시 로그인 세션이 앞선 성공과 접두 표기만
+// 다르게 실렸을 때에만 쓴다(sameTokenNotation).
+func (t *Tracker) accountOfLocked(h http.Header, accepted bool) string {
 	label := ""
 	for _, a := range t.attempts {
 		if a.seeded || a.cand.AccountLabel == "" {
@@ -719,7 +721,7 @@ func (t *Tracker) accountOfLocked(h http.Header) string {
 		}
 		switch {
 		case a.row.Outcome == OutcomeSucceeded && t.carriesSessionLocked(a, h):
-		case a.row.Outcome == OutcomeUnconfirmed && t.inheritsConfirmedLocked(a, h):
+		case a.row.Outcome == OutcomeUnconfirmed && t.inheritsConfirmedLocked(a, h, accepted):
 		default:
 			continue
 		}
@@ -749,6 +751,29 @@ type SessionUse struct {
 func (t *Tracker) SessionOf(h http.Header) SessionUse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.sessionOfLocked(h, false)
+}
+
+// SessionOfAccepted는 응답을 받았고 대상이 자격을 거부하지 않은 요청(Refused가 거짓)의 SessionOf다. 그런 요청에 한해, 같은 계정이
+// 다시 로그인해 받은 미확인 세션이 앞선 성공과 접두 표기만 다르게 실렸어도 그 계정으로 확인한다(사용자 결정 2026-12-07,
+// #1154 이동찬 리뷰: 대상이 그 방식을 받아들였는지 근거 없이 귀속하지 않는다).
+func (t *Tracker) SessionOfAccepted(h http.Header) SessionUse {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sessionOfLocked(h, true)
+}
+
+// Refused는 응답이 대상의 자격 거부(401·403·로그인 화면으로 돌려보냄·로그인 화면)인지 본다. 뒤 요청 신호의 막힘(blocked)·로그인
+// 화면 판정과 같은 기준이다.
+func (t *Tracker) Refused(req Request, resp Response) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p := cleanPath(req.Path)
+	o := observation{status: resp.Status, loc: redirectPath(t.cfg.Origin, p, resp), loginForm: hasPasswordInput(resp)}
+	return t.blocked(o) || o.loginForm
+}
+
+func (t *Tracker) sessionOfLocked(h http.Header, accepted bool) SessionUse {
 	sent := requestCookies(h)
 	// 같은 값을 두 계정의 로그인 응답이 함께 준 경우(예: 공통 CSRF/테마 쿠키), 그 값만으로는 어느 계정 세션인지
 	// 알 수 없다. 계정별 고유 표지만 귀속에 쓴다.
@@ -781,7 +806,7 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 		return SessionUse{}
 	case 1:
 		for label := range labels {
-			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h) == label}
+			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h, accepted) == label}
 		}
 	}
 	return SessionUse{Mixed: true}
@@ -834,7 +859,7 @@ func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[strin
 // inheritsConfirmedLocked는 미확인 시도 a의 세션이 요청에 실렸고, 같은 계정이 a보다 먼저 같은 로그인 모양(메서드·경로·본문
 // 형식·세션 자리)으로 성공한 로그인이 있으며, a의 세션이 그 성공이 확인한 방식(session_sent_as)으로 실렸는지 본다. 등록
 // 비밀번호로 보낸 로그인만 받는다.
-func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
+func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header, accepted bool) bool {
 	if !a.done || a.row.Transport != TransportSent || !a.row.PasswordRegistered {
 		return false
 	}
@@ -848,7 +873,7 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 		if s.row.SessionSentAs == "cookie" {
 			names = s.confirmedCookies
 		}
-		if t.carriesSessionAsLocked(a, s.row.SessionSentAs, names, h) {
+		if t.carriesSessionAsLocked(a, s.row.SessionSentAs, names, h, accepted) {
 			return true
 		}
 	}
@@ -858,8 +883,9 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 // carriesSessionAsLocked는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히
 // 실렸는지 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names) 가운데 공통 쿠키(sharedCookieLocked)를 뺀 이름이 모두 a의 값
 // 그대로 실려야 한다. 남는 이름이 없으면(빈 목록·모두 공통) 귀속하지 않는다. 토큰은 확인한 헤더 이름과 정확한 값이고, 접두는
-// 같은 실리는 방식이어야 한다(sameTokenPrefix).
-func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h http.Header) bool {
+// 글자 그대로 같아야 한다. 접두가 표기만 다른 경우(sameTokenNotation)는 accepted(대상이 이 요청의 자격을 거부하지 않음)일 때만
+// 받는다.
+func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h http.Header, accepted bool) bool {
 	if sentAs == "cookie" {
 		sent := requestCookies(h)
 		own := 0
@@ -884,7 +910,7 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 			continue
 		}
 		for _, v := range h.Values(header) {
-			if sent, ok := strings.CutSuffix(v, tk.value); ok && sameTokenPrefix(prefix, sent) {
+			if sent, ok := strings.CutSuffix(v, tk.value); ok && (sent == prefix || accepted && sameTokenNotation(prefix, sent)) {
 				return true
 			}
 		}
@@ -892,36 +918,21 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 	return false
 }
 
-// sameTokenPrefix는 같은 헤더에서 토큰 앞 접두 둘이 같은 실리는 방식인지 본다(사용자 결정 2026-12-07). 글자 그대로 같거나,
-// 둘 다 인증 방식 표기(없음 또는 Bearer 같은 낱말 하나 + 공백 하나)이고 방식 이름이 대소문자 무시로 같거나 한쪽에 접두가 없을
-// 때다. 12/7 체인 VAmPI 후보 19: 앞선 성공은 `Authorization: <토큰>`, 다시 로그인한 세션은 `Authorization: Bearer <토큰>`으로
-// 실려 표기만 다른데 귀속이 빠졌다. 서로 다른 방식 이름(Bearer와 Token)이나 방식 표기가 아닌 접두(`token=` 등)는 지금처럼
-// 글자 그대로 같아야 한다.
-func sameTokenPrefix(confirmed, sent string) bool {
-	if confirmed == sent {
-		return true
-	}
-	a, okA := tokenScheme(confirmed)
-	b, okB := tokenScheme(sent)
-	return okA && okB && (a == "" || b == "" || a == b)
-}
+// bearerPrefix는 접두 없는 토큰과 표기만 다른 것으로 보는 유일한 접두다.
+const bearerPrefix = "Bearer "
 
-// tokenScheme은 접두가 인증 방식 표기면 그 이름(소문자)을 준다. 빈 접두는 방식 없음("")이다.
-func tokenScheme(prefix string) (string, bool) {
-	if prefix == "" {
-		return "", true
-	}
-	name, ok := strings.CutSuffix(prefix, " ")
-	if !ok || name == "" {
-		return "", false
-	}
-	for i, r := range name {
-		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
-		if !letter && (i == 0 || !(r >= '0' && r <= '9' || r == '-')) {
-			return "", false
-		}
-	}
-	return strings.ToLower(name), true
+// sameTokenNotation은 같은 헤더에서 토큰 앞 접두 둘이 표기만 다른 같은 실리는 방식인지 본다(사용자 결정 2026-12-07): 한쪽은 접두가
+// 없고 다른 쪽은 `Bearer `일 때뿐이다. 12/7 체인 VAmPI 후보 19: 앞선 성공은 `Authorization: <토큰>`, 다시 로그인한 세션은
+// `Authorization: Bearer <토큰>`으로 실려 표기만 다른데 귀속이 빠졌다.
+//
+// 다른 방식 이름(Token·Basic·JWT)·대소문자가 다른 표기·아무 낱말·방식 표기가 아닌 접두(`token=`)는 다른 방식이다(#1154 윤재상 봇
+// P2: 접두 없음과 아무 낱말을 짝지으면 토큰 모양 문자열 뒤에 실은 요청까지 같은 방식이 된다). 미확인 세션을 알아보는 자리
+// (sessionMarkersLocked)도 Authorization에서는 글자 그대로 `Bearer `·`Token `만 받는다.
+//
+// 표기가 다르면 대상이 그 표기를 받아들이는지는 앞선 성공이 확인해 준 적이 없다. 그래서 부르는 쪽은 그 요청의 응답이 자격 거부가
+// 아닐 때만 이 판정을 쓴다(carriesSessionAsLocked의 accepted, #1154 이동찬 리뷰).
+func sameTokenNotation(confirmed, sent string) bool {
+	return confirmed == "" && sent == bearerPrefix || confirmed == bearerPrefix && sent == ""
 }
 
 // carriesConfirmedLocked는 요청이 그 계정의 성공한 로그인 세션(확인한 방식 그대로)을 실었는지 본다. 닫힌 브라우저 문맥의

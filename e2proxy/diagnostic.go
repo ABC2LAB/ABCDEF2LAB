@@ -207,7 +207,8 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 
 // observeHTTP는 진단 관찰 한 건을 남기고, 그 관찰의 계정 귀속(RequestAuthContext·RequestAccountRef)을 돌려준다. 화면용
 // 시도 기록(AttemptObserver)이 같은 값을 쓴다. 관찰을 남기지 않으면 둘 다 빈 값이다.
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic) (authContext, accountRef string) {
+// credentialAccepted는 로그인 판정기가 이 요청의 응답을 자격 거부가 아니라고 본 경우다(응답 없음·로그인 요청·판정기 없음은 거짓).
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic, credentialAccepted bool) (authContext, accountRef string) {
 	if req == nil || req.URL == nil {
 		return "", ""
 	}
@@ -279,7 +280,11 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		obs.RequestQueryKeys = requestQueryKeys(req.URL.RawQuery, c.e.RedactRecord)
 		// 알 수 없는 헤더는 다른 자격일 수 있다. 알려진 세션 하나가 맞더라도 혼합 가능성을 버리지 않는다.
 		if obs.RequestAuthContext != "unknown" && c.e.cfg.ResolveSentAccount != nil {
-			obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
+			if credentialAccepted && c.e.cfg.ResolveAcceptedAccount != nil {
+				obs.RequestAccountRef = c.e.cfg.ResolveAcceptedAccount(sentHeaders)
+			} else {
+				obs.RequestAccountRef = c.e.cfg.ResolveSentAccount(sentHeaders)
+			}
 		}
 		obs.RequestURLDigest = c.requestURLDigest(req.URL)
 		traffic.accountRef = obs.RequestAccountRef
