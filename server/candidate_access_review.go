@@ -222,8 +222,9 @@ const (
 	AccessReviewReasonRecheckUnverified     = "e3_recheck_unverified"
 	// AccessReviewReasonUserCancelled는 운영자가 후속 검토를 취소한 경우다(R3). 선택 대기면 step 2, 실행 중이면 step 3 cancelled에 붙는다.
 	AccessReviewReasonUserCancelled = "user_cancelled"
-	// AccessReviewReasonApprovalModeUnsupported는 원본 회차의 승인 방식이 후속 검토에서 지원되지 않아 시작하지 않은 step 2 실패다
-	// (예산 예약 전, 계약 selected-access-review §4).
+	// AccessReviewReasonApprovalModeUnsupported는 원본 회차의 승인 방식이 이 후속 검토 계획을 지원하지 않아 시작하지 않은 step 2
+	// 실패다(예산 예약 전, 계약 selected-access-review §4). 제품에서는 사용자 승인 원본의 표식 확정(쓰기)이다. 사용자 승인 원본의
+	// 읽기 계획(D1·R1)은 연다(사용자 결정 2026-12-07).
 	AccessReviewReasonApprovalModeUnsupported = "approval_mode_unsupported"
 )
 
