@@ -15,6 +15,7 @@
   운영자 입력(선언 경로 등)도 모델이 받은 글이라 발견에 든다.
 - 놓친 정답: gt_compare --json 결과에서 적용 정답 중 후보로 잡히지 않은 것(사람 판정 더한 것·E③ 확정 포함 잡은 것으로 본다).
   그 정답 엔드포인트 중 하나라도 도달 → 시험했지만 못 잡음, 아니면 하나라도 발견 → 찾았지만 시험 안 함, 아니면 못 찾음.
+  발견 기록이 없거나 경로를 모르는 요청이 있어 분류할 수 없으면 not_measured.
 
 사용: python3 -I endpoint_coverage.py --endpoints E --gt challenges.json --gt-result gt.json (--o-run 폴더 [--account-coverage c.json] |
       --b-run 폴더) [--json out.json] [--markdown]
@@ -211,6 +212,18 @@ def b_seen_paths(run: Path) -> set[str] | None:
 
 # ---- 채점 -----------------------------------------------------------------------------------------------------
 
+def validate_result(target: gt.TargetGroundTruth, result: dict) -> None:
+    """정답 비교 JSON이 같은 대상·정답 핀에서 생성됐는지 확인한다."""
+    if (not isinstance(result, dict) or result.get("format") != cmp.FORMAT or
+            result.get("target") != target.target or not isinstance(result.get("pin"), str) or
+            result["pin"] != target.pin.get("commit")):
+        raise InputError("gt_result_target_pin_mismatch")
+
+
+def unknown_request_path(path: str) -> bool:
+    return not path or path == "/{too_long}"
+
+
 def detected_keys(result: dict) -> set[str]:
     cands = result.get("candidates") or {}
     keys = set((cands.get("applicable") or {}).get("keys") or []) | set(cands.get("judged_gt_items") or [])
@@ -221,18 +234,20 @@ def detected_keys(result: dict) -> set[str]:
 def coverage(endpoints: list[tuple[str, str]], target: gt.TargetGroundTruth, result: dict, requests: list[dict],
              seen: set[str] | None, names: dict[str, str] | None, naming: str) -> dict:
     names = names or {}
+    unknown_paths = sum(unknown_request_path(r["path"]) for r in requests)
 
     def who(r):
         return names.get(r["who"], r["who"])
 
     def tested(method, template, reached_only=False):
-        return [r for r in requests if same_method(method, r["method"]) and cmp.path_matches(template, r["path"])
+        return [r for r in requests if not unknown_request_path(r["path"]) and same_method(method, r["method"])
+                and cmp.path_matches(template, r["path"])
                 and (r["status"] is not None or not reached_only)]
 
     def found(template):
-        if seen is not None and any(cmp.path_matches(template, p) for p in seen):
+        if seen is not None and any(not unknown_request_path(p) and cmp.path_matches(template, p) for p in seen):
             return True
-        return any(cmp.path_matches(template, r["path"]) for r in requests)
+        return any(not unknown_request_path(r["path"]) and cmp.path_matches(template, r["path"]) for r in requests)
 
     columns = sorted({who(r) for r in requests})
     rows = []
@@ -255,12 +270,19 @@ def coverage(endpoints: list[tuple[str, str]], target: gt.TargetGroundTruth, res
             continue
         reached = any(tested(e.method, e.path, reached_only=True) for e in item.endpoints)
         seen_any = any(found(e.path) for e in item.endpoints)
-        missed.append({"key": item.key, "why": MISS_NOT_CAUGHT if reached else (MISS_NOT_TESTED if seen_any else MISS_NOT_FOUND),
+        if reached:
+            why = MISS_NOT_CAUGHT
+        elif unknown_paths or (seen is None and not seen_any):
+            why = NOT_MEASURED
+        else:
+            why = MISS_NOT_TESTED if seen_any else MISS_NOT_FOUND
+        missed.append({"key": item.key, "why": why,
                        "attempted_unanswered": not reached and any(tested(e.method, e.path) for e in item.endpoints)})
     return {
         "format": FORMAT, "target": target.target,
         "endpoints": {"total": len(endpoints), "found": NOT_MEASURED if seen is None else sum(r["found"] for r in rows),
-                      "found_by_requests_only": sum(1 for r in rows if any(cmp.path_matches(r["path"], q["path"]) for q in requests)),
+                      "found_by_requests_only": sum(1 for r in rows if any(not unknown_request_path(q["path"]) and
+                                                                     cmp.path_matches(r["path"], q["path"]) for q in requests)),
                       "tested": sum(r["tested"] for r in rows), "reached": sum(r["reached"] for r in rows),
                       "tested_by_session": by_session if requests and not all(r["who"] == UNKNOWN for r in requests) else NOT_MEASURED,
                       "session_naming": naming},
@@ -269,8 +291,10 @@ def coverage(endpoints: list[tuple[str, str]], target: gt.TargetGroundTruth, res
         "gt_items": {"applicable": len(target.applicable()), "detected": len(detected & {i.key for i in target.applicable()}),
                      "missed": dict(Counter(m["why"] for m in missed)), "missed_items": missed},
         "requests": {"total": len(requests), "answered": sum(1 for r in requests if r["status"] is not None),
-                     "outside_endpoint_list": sum(1 for r in requests if not any(same_method(m, r["method"]) and cmp.path_matches(p, r["path"])
-                                                                                 for m, p in endpoints))},
+                     "unknown_path": unknown_paths,
+                     "outside_endpoint_list": sum(1 for r in requests if not unknown_request_path(r["path"]) and
+                                                  not any(same_method(m, r["method"]) and cmp.path_matches(p, r["path"])
+                                                          for m, p in endpoints))},
         "rows": rows, "gt_rows": gt_rows,
     }
 
@@ -282,6 +306,7 @@ def markdown(out: dict) -> str:
     lines = [f"### {out['target']} 엔드포인트", "",
              f"- 엔드포인트 {e['total']}개: 발견 {e['found']} · 시험 {e['tested']} · 도달 {e['reached']}",
              f"- 세션별 시험({e['session_naming']}): {sess_text}",
+             f"- 경로 미확인 요청 {out['requests']['unknown_path']}건",
              f"- 정답 엔드포인트 {g['total']}개 중 도달 {g['reached']}"
              + (f" (목록에 없는 정답 엔드포인트: {', '.join(g['not_in_endpoint_list'])})" if g["not_in_endpoint_list"] else ""),
              f"- 적용 정답 {k['applicable']} 중 잡음 {k['detected']}, 놓침: "
@@ -307,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         endpoints = ep.load(args.endpoints)
         target = gt.load_target(args.gt)
         result = _json(args.gt_result, "gt_result_unreadable")
+        validate_result(target, result)
         if args.o_run:
             requests = o_requests(args.o_run)
             seen = o_seen_paths(args.o_run)
