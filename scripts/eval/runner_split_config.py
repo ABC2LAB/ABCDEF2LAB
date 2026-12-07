@@ -16,7 +16,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from runner_config import COMPOSE_SPLIT, MAX_REQUEST_CAP, REPO_ROOT, Image, RunnerConfig
+from isolation_proof import PURPOSE_WIRING_CHECK
+from runner_config import COMPOSE_CONFIRM_RAW, COMPOSE_SPLIT, MAX_REQUEST_CAP, REPO_ROOT, Image, RunnerConfig
 from cli_usage import CliUsageError, validate_names
 from runner_docker import MAX_STOP_TIMEOUT_SECONDS
 from runner_e2v3 import E2V3Settings, parse_settings as parse_e2_v3
@@ -302,6 +303,8 @@ def plan_split_run(config: RunnerConfig, split: SplitConfig, *, run_id: str, tar
     if split.synthetic:
         files = (*COMPOSE_FILES, COMPOSE_SYNTHETIC)
         env["EVAL_SCRIPTED_MODEL_SCRIPT"] = str(SCRIPTED_MODEL_SCRIPT)
+    if config.purpose == PURPOSE_WIRING_CHECK:
+        files = (*files, COMPOSE_CONFIRM_RAW)
     images = {**split.images, "meter": config.images["meter"], "target": target_image}
     return SplitPlan(run_id=run_id, project=f"eval-{run_id}", compose_files=files, profiles=PROFILES,
                      compose_env=env, images=images, target_origin=f"http://{split.target_name}:{meter_port}",

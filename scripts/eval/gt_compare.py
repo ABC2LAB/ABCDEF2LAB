@@ -230,6 +230,25 @@ def candidates_from_report(text: str) -> list[Candidate]:
     return out
 
 
+CANDIDATES_FORMAT = "abc2lab.eval-candidates/v1"
+
+
+def candidates_from_json(body: dict) -> list[Candidate]:
+    """보고서가 아닌 후보 목록(원본 엔진 발견을 b_candidates.py가 바꾼 것). 유형 정규화는 보고서 후보와 같은 규칙이다."""
+    if not isinstance(body, dict) or body.get("format") != CANDIDATES_FORMAT or not isinstance(body.get("candidates"), list):
+        raise ValueError("candidates_format")
+    out = []
+    for raw in body["candidates"]:
+        type_text, title = str(raw["type_text"]), str(raw["title"])
+        c = Candidate(ref=str(raw["ref"]), type_text=type_text, types=normalize_types(type_text),
+                      verdict=str(raw.get("verdict") or ""), title=title)
+        c.requests = [Request(r["method"], str(r["path"]), str(r["origin"])) for r in raw["requests"]]
+        c.statuses = Counter({int(code): int(count) for code, count in raw["statuses"].items()})
+        c.responses = int(raw["responses"])
+        out.append(c)
+    return out
+
+
 # ---- 사람 판정 --------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -517,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--gt", type=Path)
     ap.add_argument("--report", type=Path)
+    ap.add_argument("--candidates-json", type=Path, help="보고서 대신 후보 목록(b_candidates.py 출력)")
     ap.add_argument("--judgments", type=Path, help="사람 판정 파일(evaluation-gt/<대상>/judgments.json)")
     ap.add_argument("--combine", nargs="+", type=Path, help="대상별 --json 결과를 합친 정밀도만 출력")
     ap.add_argument("--verdicts", type=Path)
@@ -529,11 +549,14 @@ def main(argv: list[str] | None = None) -> int:
         total = combine([json.loads(p.read_text(encoding="utf-8")) for p in args.combine])
         sys.stdout.write(json.dumps(total, ensure_ascii=False) + "\n")
         return 0
-    if not args.gt or not args.report:
-        ap.error("--gt and --report are required")
+    if not args.gt or bool(args.report) == bool(args.candidates_json):
+        ap.error("--gt and exactly one of --report / --candidates-json are required")
     target = gt.load_target(args.gt)
     judgments = load_judgments(args.judgments, target) if args.judgments else ()
-    candidates = candidates_from_report(args.report.read_text(encoding="utf-8"))
+    if args.report:
+        candidates = candidates_from_report(args.report.read_text(encoding="utf-8"))
+    else:
+        candidates = candidates_from_json(json.loads(args.candidates_json.read_text(encoding="utf-8")))
     confirmed = []
     if args.verdicts:
         body = json.loads(args.verdicts.read_text(encoding="utf-8"))

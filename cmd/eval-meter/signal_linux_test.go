@@ -242,6 +242,49 @@ func TestRunEnginePathLogFlagWritesPatterns(t *testing.T) {
 	if len(rows) != 1 || rows[0].PathPattern != "/"+pathmask.Pseudonym("api", testPathKey)+"/"+pathmask.Pseudonym("Users", testPathKey)+"/{id}" {
 		t.Fatalf("%+v", rows)
 	}
+	// 환경변수가 없으면(공식 회차) 원문 경로 파일은 생기지 않는다.
+	if _, err := os.Stat(filepath.Join(dir, enginePathRawLogName)); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+// 확인용 회차만 환경변수로 원문 경로 기록을 켠다. "1"이 아닌 값은 켜지 않는다.
+func TestRunEngineRawPathLogEnv(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"1", true}, {"true", false}, {"", false}} {
+		t.Run("env="+tc.value, func(t *testing.T) {
+			t.Setenv(rawPathLogEnv, tc.value)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+			defer upstream.Close()
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+			addr, dir, exit := runEngine(t, upstream.URL, "-path-log", "-path-key-file", writePathKey(t, testPathKey, 0o600))
+			resp, err := client.Get("http://" + addr + "/api/Users/7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exit:
+			case <-time.After(10 * time.Second):
+				t.Fatal("front did not stop")
+			}
+			_, statErr := os.Stat(filepath.Join(dir, enginePathRawLogName))
+			if tc.want != (statErr == nil) {
+				t.Fatal(statErr)
+			}
+			if tc.want {
+				rows := readRows[rawPathRow](t, filepath.Join(dir, enginePathRawLogName))
+				if len(rows) != 1 || rows[0].Method != http.MethodGet || rows[0].Path != "/api/Users/7" {
+					t.Fatalf("%+v", rows)
+				}
+			}
+		})
+	}
 }
 
 // -explore-listen은 두 번째 리슨을 열고, 같은 기록에 입구를 나눠 남긴다. 종료 신호 하나로 둘 다 닫힌다.
