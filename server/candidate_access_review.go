@@ -41,7 +41,7 @@ var emptyAccessReviewSourcesDigest = func() string {
 // AccessReviewCandidate는 후속 검토를 받을 수 있는 후보인지다: 객체 수준(E③ 수평 확정)과 기능 수준(BFLA, 사용자 결정 D1의 읽기
 // 전용 수직 비교) 접근통제 후보다(계약 access-policy-confirmation §2, selected-access-review §5). 그 밖은 모델 선택 검증(llm/v1)이다.
 func AccessReviewCandidate(c db.DiagnosticCandidate) bool {
-	kind := AccessPolicyKindOf(c.VulnClass, c.VerificationClaim, c.Name)
+	kind := CandidateAccessPolicyKind(c)
 	return kind == AccessPolicyObject || kind == AccessPolicyFunction
 }
 

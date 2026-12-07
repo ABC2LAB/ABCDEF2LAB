@@ -17,8 +17,15 @@ type E3CandidateSource struct {
 	VulnClass         string
 	VerificationClaim string
 	Name              string
-	Method            string
-	AttemptRef        string
+	// AccessKind는 후보 도구의 종류 칸 값이다(없으면 빈 값).
+	AccessKind string
+	Method     string
+	AttemptRef string
+}
+
+// Kind는 후보의 종류다(CandidateAccessPolicyKind: 종류 칸이 먼저, 칸이 없으면 유형 낱말). 확정 단계는 객체 수준 후보만 잇는다.
+func (s E3CandidateSource) Kind() string {
+	return CandidateAccessPolicyKind(db.DiagnosticCandidate{VulnClass: s.VulnClass, VerificationClaim: s.VerificationClaim, Name: s.Name, AccessKind: s.AccessKind})
 }
 
 // ErrE3CandidateSources는 후보 저장소를 읽지 못했다는 뜻이다. 확정 단계는 후보 없이(연결 없이) 진행한다.
@@ -65,5 +72,6 @@ func e3CandidateSource(c db.DiagnosticCandidate) (E3CandidateSource, bool) {
 	if o.AttemptRef == "" || o.Method == "" || !o.ForwardAttempted {
 		return E3CandidateSource{}, false
 	}
-	return E3CandidateSource{ID: c.ID, VulnClass: c.VulnClass, VerificationClaim: c.VerificationClaim, Name: c.Name, Method: o.Method, AttemptRef: o.AttemptRef}, true
+	return E3CandidateSource{ID: c.ID, VulnClass: c.VulnClass, VerificationClaim: c.VerificationClaim, Name: c.Name, AccessKind: c.AccessKind,
+		Method: o.Method, AttemptRef: o.AttemptRef}, true
 }

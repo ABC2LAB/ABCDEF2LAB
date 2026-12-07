@@ -38,6 +38,15 @@
       `object_held_{missing|invalid}`(붙잡음)·`object_refilled`(다시 내며 채움)·`object_still_{missing|invalid}`(다시 냈지만
       없음)·`object_unanswered`(다시 내지 않아 끝에 저장)·`object_not_needed`(요청 한 건 호출), 그 밖 유형
       `other_{filled|missing|invalid}`, 이미 저장한 후보를 주장만 바꿔 또 냄 `{object|other}_late`.
+    - 종류 칸(`access_kind`, `submit_diagnostic_candidate`의 칸, [결정안 §2](../access-review-followup-decision.md)): 닫힌 값
+      `object_level`·`function_level`·`none`이다. 스키마에서는 선택 칸이고 도구 설명이 늘 채우라고 알린다(객체 수준은 "호출은
+      되지만 객체가 다른 계정 것", 기능 수준은 "그 역할이 그 기능을 쓰면 안 됨"으로 가른다). 없거나 값이 목록 밖이어도 후보는
+      저장한다(칸 없는 후보). **칸에 값이 있으면 그 값이 종류다** — 유형 낱말이나 프로그램 근거로 뒤집지 않는다(`none`이면 유형에 IDOR가 적혀
+      있어도 접근통제 후보가 아니다). 칸 없는 후보만 아래의 유형 낱말 규칙을 따른다. 종류만 고르고 정책 답·판정에는 쓰지 않는다.
+      후보 저장 도구·회차 마감·정책 확인·후속 검토 선택·보고서 분류가 같은 함수(`candidateverify.CandidateAccessKind`)를 쓴다.
+    - 진단 로그 `candidate_access_kind_checked`의 사유 코드(`candidate_access_kind_` 뒤): 후보를 처음 저장할 때 칸 상태
+      `object_level`·`function_level`·`none`·`absent`(칸 없음)·`invalid`(목록 밖 값), 회차 마감에서 칸이 기능 수준·그 밖인데 그
+      후보가 가리킨 요청에 다른 계정의 값 주인 기록이 있음 `value_owner_mismatch`(종류는 칸 값 그대로, 후보마다 한 번).
     - 이미 저장한 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려준다(주장을 바꿔 내도 바뀌지 않음). 도구 응답은 그 사실을
       알린다("저장된 기록은 바뀌지 않았다"). 그대로 또 낸 경우에는 덧붙이지 않는다. 저장 후 보관된 주장 재조회에 실패하면
       후보 ID는 반환하되 주장 값의 보관 상태는 확인 불가라고 응답하고, 최초 기록은 바꾸지 않는다.

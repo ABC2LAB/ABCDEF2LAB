@@ -48,6 +48,10 @@ type DiagnosticCandidate struct {
 	// (candidateverify.SelectedEvidenceAttempts, 사용자 결정 2026-12-07, #1155 이동찬 P1: 후보가 무엇을 가리키는지 모름).
 	ClaimedMethod string `json:"claimed_method,omitempty"`
 	ClaimedPath   string `json:"claimed_path,omitempty"`
+	// AccessKind는 후보를 낸 모델이 후보 도구의 닫힌 칸에 적은 접근통제 종류다(결정안 docs/access-review-followup-decision.md §2):
+	// object_level·function_level·none. 칸이 없었거나 값이 목록 밖이면 비어 있다(칸 없는 후보 — 종류는 지금처럼 유형 낱말로 고른다).
+	// 종류(어느 검토 경로인지)만 고르고 정책 답·판정에는 쓰지 않는다.
+	AccessKind string `json:"access_kind,omitempty"`
 	// SaveFence is server-owned metadata outside the immutable candidate payload.
 	SaveFence *DiagnosticCandidateSaveFence `json:"-"`
 }
@@ -140,6 +144,9 @@ func (c DiagnosticCandidate) Validate() error {
 		return ErrDiagnosticCandidate
 	}
 	if (c.ClaimedMethod != "" || c.ClaimedPath != "") && !ValidCandidateClaim(c.ClaimedMethod, c.ClaimedPath) {
+		return ErrDiagnosticCandidate
+	}
+	if c.AccessKind != "" && !ValidCandidateAccessKind(c.AccessKind) {
 		return ErrDiagnosticCandidate
 	}
 	seen := map[string]bool{c.CallRef: true}
@@ -477,6 +484,23 @@ func (s *ExplorationStore) DiagnosticCandidateClaim(ctx context.Context, taskID,
 		return "", "", ErrDiagnosticCandidate
 	}
 	return c.ClaimedMethod, c.ClaimedPath, nil
+}
+
+// 후보 도구의 접근통제 종류 칸 값(닫힌 목록). 빈 값은 칸 없는 후보다.
+const (
+	CandidateAccessKindObject   = "object_level"
+	CandidateAccessKindFunction = "function_level"
+	CandidateAccessKindNone     = "none"
+)
+
+// CandidateAccessKinds는 종류 칸이 받는 값이다(후보 도구 스키마와 같은 목록).
+func CandidateAccessKinds() []string {
+	return []string{CandidateAccessKindObject, CandidateAccessKindFunction, CandidateAccessKindNone}
+}
+
+// ValidCandidateAccessKind는 종류 칸 값이 닫힌 목록 안인지다.
+func ValidCandidateAccessKind(kind string) bool {
+	return kind == CandidateAccessKindObject || kind == CandidateAccessKindFunction || kind == CandidateAccessKindNone
 }
 
 // MaxCandidateClaimPathBytes는 후보가 주장하는 경로 길이 상한이다.

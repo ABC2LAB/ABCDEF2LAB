@@ -128,6 +128,8 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 		asks      int
 		held      db.DiagnosticCandidate
 		claimHeld bool
+		// kindState는 붙잡은 제출의 종류 칸 상태다(값·absent·invalid). 끝날 때 저장하면 이 상태로 센다.
+		kindState string
 	}
 	languagePending := map[string]*languageWait{}
 	languageDone := map[string]int{}
@@ -185,8 +187,10 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			}
 			sort.Strings(refs)
 			for _, ref := range refs {
-				c := languagePending[ref].held
+				c, kindState := languagePending[ref].held, languagePending[ref].kindState
 				delete(languagePending, ref)
+				diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "candidate_access_kind_checked", Stage: "candidate_storage", Status: "completed",
+					ReasonCode: "candidate_access_kind_" + kindState, TaskID: binding.TaskID, RunRef: binding.RunRef, IntentID: binding.IntentID, CallRef: c.CallRef, Tool: "submit_diagnostic_candidate"})
 				// 끝날 때 저장하는 후보의 주장 칸 상태도 센다. 칸을 기다리던 객체 수준 후보는 다시 내지 않은 것(unanswered)이다.
 				diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "candidate_claim_checked", Stage: "candidate_storage", Status: "completed",
 					ReasonCode: candidateClaimEndReason(c), TaskID: binding.TaskID, RunRef: binding.RunRef, IntentID: binding.IntentID, CallRef: c.CallRef, Tool: "submit_diagnostic_candidate"})
@@ -205,24 +209,25 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 		"claimed_method":     map[string]any{"type": "string", "maxLength": 16, "description": "HTTP method of the one request this candidate is about, for example GET. Always fill this in for IDOR/BOLA (object-level access control) candidates: without it the candidate cannot continue to follow-up review. Optional for other types."},
 		"claimed_path":       map[string]any{"type": "string", "maxLength": db.MaxCandidateClaimPathBytes, "description": "The actual path of that one request exactly as it was sent: real values filled in, no placeholders such as {id}, :id or <id>, no scheme or host, no query string. Copy it from the call's trusted result (observations[].request_path). For an IDOR/BOLA candidate this is the object URL path that the other account requested. Always fill this in for IDOR/BOLA candidates: without it the candidate cannot continue to follow-up review. Optional for other types."},
 		"vulnclass":          map[string]any{"type": "string", "maxLength": 128},
+		"access_kind":        map[string]any{"type": "string", "enum": db.CandidateAccessKinds(), "description": "Which kind of access control problem this candidate is about. Always set it and choose exactly one. object_level: the account may call this endpoint, but the object it reached belongs to another account (IDOR/BOLA). function_level: the account's role must not be able to use this function or endpoint at all (BFLA, for example a normal member using an admin function). none: every other vulnerability type (for example injection, XSS, misconfiguration). This value alone selects which follow-up review the candidate goes to; the vulnclass wording does not override it. Without it the review is chosen from the vulnclass wording, and a candidate whose wording mentions both kinds or uses no standard English term cannot continue to follow-up review. It does not confirm anything."},
 		"verification_claim": map[string]any{"type": "string", "enum": []string{"html_nosniff_missing", "server_version_banner"}, "description": "Optional legacy metadata for historical passive/v2 records. It does not confirm a new candidate and does not require additional target calls."},
 		"name":               map[string]any{"type": "string", "maxLength": 512},
 		"summary":            map[string]any{"type": "string", "maxLength": 8192},
 		"remediation":        map[string]any{"type": "string", "maxLength": 8192},
 	}, "required": []string{"call_ref", "vulnclass", "name", "summary"}}
-	// 제공자에게는 정상 문자열 스키마를 알리되, 새 선택 평가 두 칸이나 주장 자원 두 칸의 형식만 잘못되어도 스키마 검사에서 후보가
-	// 사라지지 않게 한다(주장 자원 칸은 아래에서 따로 본다).
+	// 제공자에게는 정상 문자열 스키마를 알리되, 새 선택 평가 두 칸이나 주장 자원 두 칸, 종류 칸의 형식만 잘못되어도 스키마 검사에서
+	// 후보가 사라지지 않게 한다(주장 자원 칸과 종류 칸은 아래에서 따로 본다).
 	// RawInput은 아래의 핵심/기존 필드 스키마·엄격 디코더·후보 결속 검사를 대신하지 않는다.
 	coreProperties := map[string]any{}
 	for key, value := range schema["properties"].(map[string]any) {
-		if key != "suggested_severity" && key != "severity_rationale" && key != "claimed_method" && key != "claimed_path" {
+		if key != "suggested_severity" && key != "severity_rationale" && key != "claimed_method" && key != "claimed_path" && key != "access_kind" {
 			coreProperties[key] = value
 		}
 	}
 	coreSchema := map[string]any{"type": "object", "properties": coreProperties, "required": []any{"call_ref", "vulnclass", "name", "summary"}}
 	return actool.Build(actool.Spec{
 		Name:        "submit_diagnostic_candidate",
-		Description: "Preserve a potential vulnerability for review using an actual Bash call_ref from this intent. This tool cannot confirm a vulnerability, change approval, send requests, or invent evidence. Set claimed_method and claimed_path to the one request the candidate is about: the method and the actual path exactly as sent. For IDOR/BOLA candidates always fill both in; a candidate without them is still recorded but cannot continue to follow-up review. Include related_call_refs only for separately recorded calls already available; do not make requests to satisfy a fixed verification claim or count. Explain plausible normal behavior in the summary. Display text must be Korean. Optionally suggest severity only from observed impact, resource sensitivity and known prerequisites in a completed HTTP observation; never infer a rating from the vulnerability class alone. Omit the estimate when evidence is insufficient. Estimates never confirm a finding.",
+		Description: "Preserve a potential vulnerability for review using an actual Bash call_ref from this intent. This tool cannot confirm a vulnerability, change approval, send requests, or invent evidence. Always set access_kind (object_level, function_level or none): it selects which follow-up review the candidate goes to, and a candidate without it may not continue to follow-up review. Set claimed_method and claimed_path to the one request the candidate is about: the method and the actual path exactly as sent. For IDOR/BOLA candidates always fill both in; a candidate without them is still recorded but cannot continue to follow-up review. Include related_call_refs only for separately recorded calls already available; do not make requests to satisfy a fixed verification claim or count. Explain plausible normal behavior in the summary. Display text must be Korean. Optionally suggest severity only from observed impact, resource sensitivity and known prerequisites in a completed HTTP observation; never infer a rating from the vulnerability class alone. Omit the estimate when evidence is insufficient. Estimates never confirm a finding.",
 		Schema:      schema,
 		RawInput:    true,
 		Concurrent:  func(json.RawMessage) bool { return false },
@@ -252,6 +257,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				RelatedCallRefs   []string        `json:"related_call_refs"`
 				ClaimedMethod     json.RawMessage `json:"claimed_method"`
 				ClaimedPath       json.RawMessage `json:"claimed_path"`
+				AccessKind        json.RawMessage `json:"access_kind"`
 				CallRef           string          `json:"call_ref"`
 				VulnClass         string          `json:"vulnclass"`
 				VerificationClaim string          `json:"verification_claim"`
@@ -325,6 +331,16 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			candidate = candidate.NormalizedSeverity()
 			// 주장 자원(메서드·실제 경로): 후보가 어느 요청에 관한 것인지 적는 칸이다. 형식이 맞는 값만 후보에 남긴다. 없거나 틀려도
 			// 후보는 잃지 않는다(아래에서 객체 수준 후보를 한 번 붙잡았다가, 끝내 없으면 주장 없이 저장한다).
+			// 종류 칸: 닫힌 목록 값만 후보에 남긴다. 없거나 목록 밖이어도 후보는 잃지 않고 칸 없는 후보로 저장한다(종류는 지금처럼
+			// 유형 낱말로 고른다, 결정안 access-review-followup-decision §2). 칸을 채우는 비율을 보려고 상태를 진단 로그에 남긴다.
+			kindState := "absent"
+			if candidateClaimGiven(in.AccessKind) {
+				kindState = "invalid"
+				var kind string
+				if json.Unmarshal(in.AccessKind, &kind) == nil && db.ValidCandidateAccessKind(kind) {
+					candidate.AccessKind, kindState = kind, kind
+				}
+			}
 			claimGiven := candidateClaimGiven(in.ClaimedMethod) || candidateClaimGiven(in.ClaimedPath)
 			objectLevel := candidateverify.ObjectLevelCandidate(candidate)
 			claimState := "missing" // 칸 없음
@@ -354,7 +370,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				asks++
 				candidate.LanguageMixed, candidate.LanguageRewrites = true, asks
 				// 앞서 붙잡아 둔 제출은 버리고 이번 제출을 붙잡는다(끝까지 안 고쳐지면 가장 나중 판을 표시와 함께 저장).
-				languagePending[pendingKey] = &languageWait{asks: asks, held: candidate}
+				languagePending[pendingKey] = &languageWait{asks: asks, held: candidate, kindState: kindState}
 				event("candidate_validated", "failed", "candidate_language_mixed", in.CallRef)
 				return actool.Errorf(candidateLanguageRewriteRequest(findings, asks)), nil
 			}
@@ -368,7 +384,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			claimNeeded := objectLevel && claimState != "filled" && candidateCallRequests(candidate.Evidence) > 1
 			if claimNeeded && !claimAsked[pendingKey] {
 				claimAsked[pendingKey] = true
-				languagePending[pendingKey] = &languageWait{asks: asks, held: candidate, claimHeld: true}
+				languagePending[pendingKey] = &languageWait{asks: asks, held: candidate, claimHeld: true, kindState: kindState}
 				claimEvent("object_held_" + claimState)
 				return actool.Errorf(candidateClaimAsk), nil
 			}
@@ -405,6 +421,14 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			// 그 실제 값과의 비교가 최종 판단이다(다른 Worker가 저장한 후보여도, 앞서 다른 주장으로 냈다가 보관 값으로 다시 내도
 			// 맞다 — #1155 이동찬 리뷰). 재조회에 실패하면 보관된 주장 상태는 확인 불가로 응답한다.
 			keptClaim, seenBefore := savedClaims[doneKey]
+			kindNote := ""
+			if !seenBefore {
+				// 이 도구가 처음 저장한 후보만 종류 칸 상태를 센다(같은 후보를 다시 낸 것은 저장 기록이 바뀌지 않는다).
+				event("candidate_access_kind_checked", "completed", "candidate_access_kind_"+kindState, in.CallRef)
+				if kindState == "invalid" {
+					kindNote = candidateAccessKindInvalidNote
+				}
+			}
 			readBack := false
 			readFailed := false
 			if reader, canRead := store.(diagnosticCandidateClaimReader); canRead {
@@ -434,7 +458,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if claimReason != "" {
 				claimEvent(claimReason)
 			}
-			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote), nil
+			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote + kindNote), nil
 		},
 	})
 }
@@ -452,6 +476,9 @@ const (
 	candidateClaimInvalidNote = " claimed_method and claimed_path were not recorded: give both, an HTTP method and the actual path exactly as sent " +
 		"(real values filled in, no placeholders such as {id} or :id, no scheme or host, no query string; copy observations[].request_path)."
 )
+
+// candidateAccessKindInvalidNote는 종류 칸 값이 목록 밖이라 남기지 않았다는 안내다. 후보는 칸 없이 저장됐다.
+const candidateAccessKindInvalidNote = " access_kind was not recorded: it must be one of object_level, function_level, none. Resubmitting this candidate will not change the stored record."
 
 const candidateClaimReadUnavailableNote = " The candidate ID was recorded, but its stored claimed_method and claimed_path could not be verified. Do not assume this submission changed the stored record."
 

@@ -31,7 +31,9 @@
   기능 수준(BFLA)은 E③ 수직(§5), 그 밖은 LLM 선택 검증이다. 접근통제 종류(객체·기능)인 후보는 `llm/v1`을 `409 access_control_requires_e3`로
   거절한다 — E③ 조건이 모자라다고 LLM 판정으로 넘기지 않는다. 객체 수준(idor·bola·object-level)과 기능 수준(bfla·function-level·privilege)
   표기가 함께 있는 모호한 후보는 `e3/v1`·`llm/v1` 모두 `409 access_kind_ambiguous`이고(선택 기록 없음), 정책 GET은 상태 `kind_ambiguous`(종류
-  없음)로 정책을 묻지 않는다. 화면은 선택 버튼을 막고 '확인되지 않음' 사유를 보인다.
+  없음)로 정책을 묻지 않는다. 화면은 선택 버튼을 막고 '확인되지 않음' 사유를 보인다. 후보 도구의 종류 칸(`access_kind`)에 값이 있는
+  후보는 그 값이 종류라 유형 표기로 모호해지지 않고, 유형 이름이 한국어여도 종류가 정해진다(칸 없는 후보만 유형 표기를 따른다,
+  [access-policy-confirmation §2](access-policy-confirmation.md)).
 - 저장은 선택 기록뿐이다(대상·모델 송신 권한 없음). 저장 뒤 관리 API가 준비 서비스에 `access_review_schedule`(요청 번호·근거 digest)을
   보낸다. 연결이 실패해도 선택은 남고, 정책 답변·재시작 복구가 다시 예약한다.
 - 사건 단계(`e3/v1`, 트리거가 강제):
