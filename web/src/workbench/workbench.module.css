@@ -1735,10 +1735,10 @@ a.ph:hover {
   cursor: pointer;
   margin-bottom: -1px;
 }
+/* 고른 탭은 글자색 · 밑줄로만 가른다 — 굵기를 바꾸면 누를 때 글꼴이 바뀐 것처럼 보였다(사용자 12/07) */
 .seg-tabs button[aria-selected="true"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 /* 탭 이름 앞 아이콘: 글자 줄에 맞춰 앉히고 이름과 띄운다(버튼 배치는 그대로 — 숫자 칸 간격이 안 바뀌게) */
 .seg-tabs .ic {
