@@ -548,6 +548,58 @@ func TestProductBindsAccountWithoutLoginMethod(t *testing.T) {
 	}
 }
 
+// '로그인 없이 점검'(WithoutTestAccounts, 사용자 결정 2026-12-07)을 고른 회차는 대상에 자격 있는 계정이 있어도 결속하지
+// 않는다. 계정 없는 대상의 회차와 같은 결속(인증 준비 칸 없음, 머리말 보존, 계정 사본 없음)이고, 고르지 않으면 지금처럼
+// 결속한다.
+func TestProductRunWithoutTestAccountsSkipsBinding(t *testing.T) {
+	runtime, _, target, input := accountRunFixture(t)
+	r := runtime.targets
+	plain, err := runtime.load("ARTEX", input, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainPolicy, plainMaterials := plain.launch.HTTP.PolicyFile, len(plain.materials)
+	plain.clearMaterials()
+	if _, err := r.registerAccount("ARTEX", target.ID, "tester-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.setAccountCredential("ARTEX", target.ID, "tester-a", diagnosisprep.AccountCredential{Username: "u", Password: "seeded-pass-a"}); err != nil {
+		t.Fatal(err)
+	}
+	anonymous := input
+	anonymous.WithoutTestAccounts = true
+	loaded, err := runtime.load("ARTEX", anonymous, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.policy.Auth != nil || len(loaded.productAccounts) != 0 || loaded.policy.HeaderMode != e2proxy.HeaderPreserve || len(loaded.materials) != plainMaterials {
+		t.Fatalf("anonymous run bound accounts: auth=%+v accounts=%d header=%s materials=%d", loaded.policy.Auth, len(loaded.productAccounts), loaded.policy.HeaderMode, len(loaded.materials))
+	}
+	if loaded.launch.HTTP.PolicyFile != plainPolicy {
+		t.Fatalf("anonymous run binding differs from the no-account binding: %s != %s", loaded.launch.HTTP.PolicyFile, plainPolicy)
+	}
+	// 저장 보고서는 원본 입력의 선택과 원본 요약으로, 계정 접미사 없는 이 결속을 다시 찾아야 한다.
+	anonymousSource := diagnosisprep.SourceDigest(anonymous, loaded.inspection.InstallationDigest)
+	loaded.clearMaterials()
+	report, err := runtime.load("ARTEX", anonymous, true, target.ID, anonymousSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.policy.Auth != nil || len(report.productAccounts) != 0 || report.launch.HTTP.PolicyFile != plainPolicy ||
+		diagnosisprep.SourceDigest(anonymous, report.inspection.InstallationDigest) != anonymousSource {
+		t.Fatal("anonymous report did not reopen the account-free binding")
+	}
+	report.clearMaterials()
+	withAccounts, err := runtime.load("ARTEX", input, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer withAccounts.clearMaterials()
+	if withAccounts.policy.Auth == nil || len(withAccounts.productAccounts) != 1 {
+		t.Fatal("run without the choice did not bind the account")
+	}
+}
+
 // 로그인 방식이 있는 결속의 요약은 9칸-1 전과 같은 값이다(이미 만든 결속 디렉터리 이름이 그대로 맞는다).
 func TestRunAccountsDigestKeepsLoginBindings(t *testing.T) {
 	login := diagnosisprep.TargetLogin{Method: "POST", Path: "/login", Format: "form", UsernameField: "email", PasswordField: "password", Cookies: []string{"session"}}
