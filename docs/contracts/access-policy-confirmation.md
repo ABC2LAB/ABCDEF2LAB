@@ -36,8 +36,10 @@
       끝에서 주장 없이 저장한다. 후보는 잃지 않는다. 요청이 한 건인 호출의 후보와 그 밖 유형은 붙잡지 않는다.
     - 진단 로그 `candidate_claim_checked`의 사유 코드(`candidate_claim_` 뒤): 객체 수준 `object_filled`(처음부터 채움)·
       `object_held_{missing|invalid}`(붙잡음)·`object_refilled`(다시 내며 채움)·`object_still_{missing|invalid}`(다시 냈지만
-      없음)·`object_unanswered`(다시 내지 않아 끝에 저장)·`object_late`(주장 없이 저장한 뒤 채워 냄)·`object_not_needed`(요청
-      한 건 호출), 그 밖 유형 `other_{filled|missing|invalid}`.
+      없음)·`object_unanswered`(다시 내지 않아 끝에 저장)·`object_not_needed`(요청 한 건 호출), 그 밖 유형
+      `other_{filled|missing|invalid}`, 이미 저장한 후보를 주장만 바꿔 또 냄 `{object|other}_late`.
+    - 이미 저장한 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려준다(주장을 바꿔 내도 바뀌지 않음). 도구 응답은 그 사실을
+      알린다("저장된 기록은 바뀌지 않았다"). 그대로 또 낸 경우에는 덧붙이지 않는다.
     - 그 후보의 호출에 주장과 메서드·실제 경로(E② 관찰의 `request_path`)가 **글자 그대로 같은** B 쪽 요청이 정확히 하나일 때 그
       시도를 저장한다.
   - 못 고르면 추측하지 않고 지금처럼 저장하지 않는다(`observation_unavailable`): 그 밖 유형 후보, 주장 없음, 주장과 같은 B 쪽
