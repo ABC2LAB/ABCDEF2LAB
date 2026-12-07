@@ -2,16 +2,135 @@
  "format": "abc2lab.eval-endpoints/v1",
  "target": "OWASP crAPI v1.1.6",
  "source": {
-  "kind": "openapi",
-  "openapi_version": "3.0.1",
-  "servers": [
-   "http://localhost:8888"
+  "kind": "merged",
+  "excluded_methods": [
+   "OPTIONS"
   ],
-  "origin": "https://github.com/OWASP/crAPI/blob/700f03d12a392d9e408260b4beae72ed02a4a1a4/openapi-spec/crapi-openapi-spec.json (v1.1.6, 정답지 핀과 같은 커밋)",
   "files": [
    {
-    "name": "crapi-openapi-spec.json",
+    "name": "openapi:crapi-openapi-spec.json",
     "sha256": "9dc66ecfb21556b454d9b71be32753abb43d13f6fd2e39a414d583ffdd66bceb"
+   },
+   {
+    "name": "spring:AuthController.java",
+    "sha256": "eb2b2a6eb3cdeab5ece53543c16a3de5bc1e28259e0ff5d18d7e9edd4ef2bf33"
+   },
+   {
+    "name": "spring:ChangeEmailController.java",
+    "sha256": "59a4580700480b0c86ebc9b01330ef6a24cd464f8fac02ab92691d457dc75fe3"
+   },
+   {
+    "name": "spring:ChangePhoneController.java",
+    "sha256": "878070bc5431d830e26805e9cd5a7fc83d6dab40704923a9bf33ffc3743bf790"
+   },
+   {
+    "name": "spring:HealthCheckController.java",
+    "sha256": "95f29d8262fc639fc789bb6731ba9da79008beacfbfc7281bde8ba3bb19ccae3"
+   },
+   {
+    "name": "spring:ManagementControlller.java",
+    "sha256": "2002b284b98eaacaafbe73b440067cb76a72901bbbc5c183727a4e5c1e437e87"
+   },
+   {
+    "name": "spring:ProfileController.java",
+    "sha256": "80c357806f390e28d3ca8f32e12c40fa3d063efcf8038249d5ac5593043677b0"
+   },
+   {
+    "name": "spring:UserController.java",
+    "sha256": "74c6227341f8c2df349b78747073c128ae22426b4efcbe839a4deceeaa1ad4fc"
+   },
+   {
+    "name": "spring:VehicleController.java",
+    "sha256": "53dd92fdb2c5886126a10cf5669cfce9e286ad98de81d6e2bdc835b77c2253d2"
+   },
+   {
+    "name": "gorilla:routes.go",
+    "sha256": "989b43823bd3974ed2849b1a1b88394f85cf98ce8dcbb1eca2279238050c7526"
+   },
+   {
+    "name": "django:crapi_site/urls.py",
+    "sha256": "2c61570eea6a5039392a6be8dcf8c881492144d8688ef356e3dc1bdb39dc9ca4"
+   },
+   {
+    "name": "django:crapi/urls.py",
+    "sha256": "17f964523d598375553993dffc947850676252a3bfce35680865ceee1608ea39"
+   },
+   {
+    "name": "django:crapi/mechanic/urls.py",
+    "sha256": "71827f3da6fb806172edd044349890dbe2d3e37e92d2a0657ce5f4eacf756ff9"
+   },
+   {
+    "name": "django:crapi/mechanic/views.py",
+    "sha256": "037f0ebb9045b21a9ee838e5f32fa1be5da17d978f719a8a738f4bbb15426521"
+   },
+   {
+    "name": "django:crapi/merchant/urls.py",
+    "sha256": "d45ca0ef9945085fdf0f0f5129139a7b62c1bde929e38d293239e4ce2e3b8119"
+   },
+   {
+    "name": "django:crapi/merchant/views.py",
+    "sha256": "118fbc0232b24093ece778ab173948026242fb67ee12199ef788ff2162627981"
+   },
+   {
+    "name": "django:crapi/shop/urls.py",
+    "sha256": "5f2eae16f5e64552e779d6e5aec01bb50c929f74572c40ca78a7f72db4739f61"
+   },
+   {
+    "name": "django:crapi/shop/views.py",
+    "sha256": "2a7002e0d47f6bf958742a45bfd098f37b7a563c9e90242dfa213f6972550f49"
+   },
+   {
+    "name": "django:crapi/user/urls.py",
+    "sha256": "a6cc6277113677762c836cdad3b026393a43aff82734f5c38779766a9a92c180"
+   },
+   {
+    "name": "django:crapi/user/views.py",
+    "sha256": "6ddcfbe25bac927d8a2b1d5ddf6aadfc0e04cfe596ca412afbaa071c92912f16"
+   },
+   {
+    "name": "nginx:nginx.conf.template",
+    "sha256": "0dd8c52da0ce6306b9ac69ec4913b7bdad267f877210ea6d769a018801dccf8d"
+   }
+  ],
+  "parts": [
+   {
+    "kind": "openapi",
+    "openapi_version": "3.0.1",
+    "servers": [
+     "http://localhost:8888"
+    ],
+    "origin": "https://github.com/OWASP/crAPI/tree/700f03d12a392d9e408260b4beae72ed02a4a1a4/openapi-spec/crapi-openapi-spec.json (v1.1.6, 정답지 핀과 같은 커밋)",
+    "endpoints": 44
+   },
+   {
+    "kind": "spring",
+    "origin": "https://github.com/OWASP/crAPI/tree/700f03d12a392d9e408260b4beae72ed02a4a1a4/services/identity/src/main/java/com/crapi/controller",
+    "endpoints": 31
+   },
+   {
+    "kind": "gorilla",
+    "origin": "https://github.com/OWASP/crAPI/tree/700f03d12a392d9e408260b4beae72ed02a4a1a4/services/community/api/router/routes.go",
+    "endpoints": 7
+   },
+   {
+    "kind": "django",
+    "skipped": [
+     "view:workshop/admin/",
+     "include:health_check.urls"
+    ],
+    "origin": "https://github.com/OWASP/crAPI/tree/700f03d12a392d9e408260b4beae72ed02a4a1a4/services/workshop",
+    "endpoints": 26
+   },
+   {
+    "kind": "nginx",
+    "origin": "https://github.com/OWASP/crAPI/tree/700f03d12a392d9e408260b4beae72ed02a4a1a4/services/web/nginx.conf.template",
+    "endpoints": 1,
+    "aliases": [
+     {
+      "path": "/.well-known/jwks.json",
+      "upstream_path": "/identity/api/auth/jwks.json"
+     }
+    ]
    }
   ]
  },
@@ -19,180 +138,503 @@
  "note": "채점 전용(제품 입력 아님). 손으로 고치지 말고 스크립트로 다시 만든다.",
  "endpoints": [
   {
+   "method": "GET",
+   "path": "/.well-known/jwks.json",
+   "sources": [
+    "nginx"
+   ]
+  },
+  {
    "method": "POST",
-   "path": "/community/api/v2/community/posts"
+   "path": "/community/api/v2/community/posts",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
   },
   {
    "method": "GET",
-   "path": "/community/api/v2/community/posts/recent"
+   "path": "/community/api/v2/community/posts/recent",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
   },
   {
    "method": "GET",
-   "path": "/community/api/v2/community/posts/{postId}"
+   "path": "/community/api/v2/community/posts/{postId}",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
   },
   {
    "method": "POST",
-   "path": "/community/api/v2/community/posts/{postId}/comment"
+   "path": "/community/api/v2/community/posts/{postId}/comment",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
   },
   {
    "method": "POST",
-   "path": "/community/api/v2/coupon/new-coupon"
+   "path": "/community/api/v2/coupon/new-coupon",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
   },
   {
    "method": "POST",
-   "path": "/community/api/v2/coupon/validate-coupon"
+   "path": "/community/api/v2/coupon/validate-coupon",
+   "sources": [
+    "openapi",
+    "gorilla"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/community/home",
+   "sources": [
+    "gorilla"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/forget-password"
+   "path": "/identity/api/auth/forget-password",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/identity/api/auth/jwks.json",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/login"
+   "path": "/identity/api/auth/login",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/signup"
+   "path": "/identity/api/auth/reset-test-users",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/v2.7/user/login-with-token"
+   "path": "/identity/api/auth/signup",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/v2/check-otp"
+   "path": "/identity/api/auth/unlock",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/v3/check-otp"
+   "path": "/identity/api/auth/v2.7/user/login-with-token",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/auth/v4.0/user/login-with-token"
+   "path": "/identity/api/auth/v2/check-otp",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v3/check-otp",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/v4.0/user/login-with-token",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/auth/verify",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "DELETE",
-   "path": "/identity/api/v2/admin/videos/{video_id}"
+   "path": "/identity/api/v2/admin/videos/{video_id}",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/user/change-email"
+   "path": "/identity/api/v2/user/change-email",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/change-phone-number",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/identity/api/v2/user/dashboard"
+   "path": "/identity/api/v2/user/dashboard",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/user/pictures"
+   "path": "/identity/api/v2/user/pictures",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/user/reset-password"
+   "path": "/identity/api/v2/user/reset-password",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/user/verify-email-token"
+   "path": "/identity/api/v2/user/verify-email-token",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/user/videos"
+   "path": "/identity/api/v2/user/verify-phone-otp",
+   "sources": [
+    "spring"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/identity/api/v2/user/videos",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/identity/api/v2/user/videos/convert_video"
+   "path": "/identity/api/v2/user/videos/convert_video",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "DELETE",
-   "path": "/identity/api/v2/user/videos/{video_id}"
+   "path": "/identity/api/v2/user/videos/{video_id}",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/identity/api/v2/user/videos/{video_id}"
+   "path": "/identity/api/v2/user/videos/{video_id}",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "PUT",
-   "path": "/identity/api/v2/user/videos/{video_id}"
+   "path": "/identity/api/v2/user/videos/{video_id}",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/vehicle/add_vehicle"
+   "path": "/identity/api/v2/vehicle/add_vehicle",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/identity/api/v2/vehicle/resend_email"
+   "path": "/identity/api/v2/vehicle/resend_email",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/identity/api/v2/vehicle/vehicles"
+   "path": "/identity/api/v2/vehicle/vehicles",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/identity/api/v2/vehicle/{vehicleId}/location"
+   "path": "/identity/api/v2/vehicle/{vehicleId}/location",
+   "sources": [
+    "openapi",
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/workshop/api/management/users/all"
-  },
-  {
-   "method": "GET",
-   "path": "/workshop/api/mechanic/"
-  },
-  {
-   "method": "GET",
-   "path": "/workshop/api/mechanic/mechanic_report"
-  },
-  {
-   "method": "GET",
-   "path": "/workshop/api/mechanic/receive_report"
-  },
-  {
-   "method": "GET",
-   "path": "/workshop/api/mechanic/service_requests"
+   "path": "/identity/health_check",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/workshop/api/mechanic/signup"
+   "path": "/identity/management/admin/lockUser",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "POST",
-   "path": "/workshop/api/merchant/contact_mechanic"
-  },
-  {
-   "method": "POST",
-   "path": "/workshop/api/shop/apply_coupon"
-  },
-  {
-   "method": "POST",
-   "path": "/workshop/api/shop/orders"
+   "path": "/identity/management/user/apikey",
+   "sources": [
+    "spring"
+   ]
   },
   {
    "method": "GET",
-   "path": "/workshop/api/shop/orders/all"
-  },
-  {
-   "method": "POST",
-   "path": "/workshop/api/shop/orders/return_order"
+   "path": "/workshop/api/management/users/all",
+   "sources": [
+    "openapi",
+    "django"
+   ]
   },
   {
    "method": "GET",
-   "path": "/workshop/api/shop/orders/{order_id}"
+   "path": "/workshop/api/mechanic/",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/download_report",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/mechanic_report",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/receive_report",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/service_request",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/mechanic/service_request/{service_request_id}",
+   "sources": [
+    "django"
+   ]
   },
   {
    "method": "PUT",
-   "path": "/workshop/api/shop/orders/{order_id}"
+   "path": "/workshop/api/mechanic/service_request/{service_request_id}",
+   "sources": [
+    "django"
+   ]
   },
   {
    "method": "GET",
-   "path": "/workshop/api/shop/products"
+   "path": "/workshop/api/mechanic/service_request/{service_request_id}/comment",
+   "sources": [
+    "django"
+   ]
   },
   {
    "method": "POST",
-   "path": "/workshop/api/shop/products"
+   "path": "/workshop/api/mechanic/service_request/{service_request_id}/comment",
+   "sources": [
+    "django"
+   ]
   },
   {
    "method": "GET",
-   "path": "/workshop/api/shop/return_qr_code"
+   "path": "/workshop/api/mechanic/service_requests",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/mechanic/signup",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/merchant/contact_mechanic",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/merchant/service_requests/{vin}",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/apply_coupon",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/orders",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/orders",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/workshop/api/shop/orders",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/orders/all",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/orders/return_order",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/orders/{order_id}",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/orders/{order_id}",
+   "sources": [
+    "django"
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/workshop/api/shop/orders/{order_id}",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/products",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/workshop/api/shop/products",
+   "sources": [
+    "openapi",
+    "django"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/workshop/api/shop/return_qr_code",
+   "sources": [
+    "openapi",
+    "django"
+   ]
   }
  ]
 }
