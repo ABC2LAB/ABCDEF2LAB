@@ -857,7 +857,8 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 
 // carriesSessionAsLocked는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히
 // 실렸는지 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names) 가운데 공통 쿠키(sharedCookieLocked)를 뺀 이름이 모두 a의 값
-// 그대로 실려야 한다. 남는 이름이 없으면(빈 목록·모두 공통) 귀속하지 않는다. 토큰은 확인한 헤더 이름·접두와 정확한 값이다.
+// 그대로 실려야 한다. 남는 이름이 없으면(빈 목록·모두 공통) 귀속하지 않는다. 토큰은 확인한 헤더 이름과 정확한 값이고, 접두는
+// 같은 실리는 방식이어야 한다(sameTokenPrefix).
 func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h http.Header) bool {
 	if sentAs == "cookie" {
 		sent := requestCookies(h)
@@ -883,12 +884,44 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 			continue
 		}
 		for _, v := range h.Values(header) {
-			if v == prefix+tk.value {
+			if sent, ok := strings.CutSuffix(v, tk.value); ok && sameTokenPrefix(prefix, sent) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// sameTokenPrefix는 같은 헤더에서 토큰 앞 접두 둘이 같은 실리는 방식인지 본다(사용자 결정 2026-12-07). 글자 그대로 같거나,
+// 둘 다 인증 방식 표기(없음 또는 Bearer 같은 낱말 하나 + 공백 하나)이고 방식 이름이 대소문자 무시로 같거나 한쪽에 접두가 없을
+// 때다. 12/7 체인 VAmPI 후보 19: 앞선 성공은 `Authorization: <토큰>`, 다시 로그인한 세션은 `Authorization: Bearer <토큰>`으로
+// 실려 표기만 다른데 귀속이 빠졌다. 서로 다른 방식 이름(Bearer와 Token)이나 방식 표기가 아닌 접두(`token=` 등)는 지금처럼
+// 글자 그대로 같아야 한다.
+func sameTokenPrefix(confirmed, sent string) bool {
+	if confirmed == sent {
+		return true
+	}
+	a, okA := tokenScheme(confirmed)
+	b, okB := tokenScheme(sent)
+	return okA && okB && (a == "" || b == "" || a == b)
+}
+
+// tokenScheme은 접두가 인증 방식 표기면 그 이름(소문자)을 준다. 빈 접두는 방식 없음("")이다.
+func tokenScheme(prefix string) (string, bool) {
+	if prefix == "" {
+		return "", true
+	}
+	name, ok := strings.CutSuffix(prefix, " ")
+	if !ok || name == "" {
+		return "", false
+	}
+	for i, r := range name {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		if !letter && (i == 0 || !(r >= '0' && r <= '9' || r == '-')) {
+			return "", false
+		}
+	}
+	return strings.ToLower(name), true
 }
 
 // carriesConfirmedLocked는 요청이 그 계정의 성공한 로그인 세션(확인한 방식 그대로)을 실었는지 본다. 닫힌 브라우저 문맥의
