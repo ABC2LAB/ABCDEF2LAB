@@ -9,7 +9,10 @@ export type Theme = "system" | "light" | "dark";
 /** 넓은 화면에서 64px 줄로 접을 수 있는 패널: 왼쪽 레일 · 오른쪽 상세. 좁은 화면의 서랍과는 별개다. */
 export type Panel = "rail" | "insp";
 /** '이 주소로 다시 점검'이 새 점검 칸에 미리 채울 이전 점검 값(주소 밖). 시작 확인 진술은 넣지 않는다(이번 점검마다 받는다) */
-export type PrefillRest = Pick<URLDiagnosisInput, "display_name" | "profile_id" | "workflow_mode" | "excluded_paths">;
+export type PrefillRest = Pick<
+  URLDiagnosisInput,
+  "display_name" | "profile_id" | "workflow_mode" | "excluded_paths" | "without_test_accounts"
+>;
 export const createInitialState = () => ({
   accent: "petrol" as Accent,
   theme: "system" as Theme,

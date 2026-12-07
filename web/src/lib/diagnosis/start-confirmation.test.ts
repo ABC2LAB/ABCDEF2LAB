@@ -78,3 +78,27 @@ it("시작 확인이 든 조회 핸들은 새로고침 뒤에도 같은 입력�
   storeURLHandle(confirmed);
   expect(readURLHandle(owner)?.input).toEqual(confirmed.input);
 });
+
+// '로그인 없이 점검'(사용자 12/07): 고르면 without_test_accounts=true 로 싣고, 안 고르면 칸을 만들지 않는다. 서버와 같이 거짓 값과
+// 옛 회차별 시험 계정 동의(external_test_accounts)와의 동시 진술은 받지 않는다. 다른 선택이면 다른 입력이다.
+it("로그인 없이 점검은 without_test_accounts 로 싣고, 서버와 같은 규칙으로 읽는다", () => {
+  const plain = urlDiagnosisInput("https://target.example/", "profile-1", "");
+  const anonymous = urlDiagnosisInput("https://target.example/", "profile-1", "", undefined, "", {}, true);
+  expect(plain).not.toHaveProperty("without_test_accounts");
+  expect(anonymous).toEqual({
+    target_url: "https://target.example/",
+    profile_id: "profile-1",
+    without_test_accounts: true,
+  });
+  expect(sameURLInput(plain, anonymous)).toBe(false);
+  expect(
+    parseURLJob(envelope({ ...draft, input: { ...draft.input, without_test_accounts: true } }), owner).input,
+  ).toMatchObject({ without_test_accounts: true });
+  expect(parseURLJob(envelope(draft), owner).input).not.toHaveProperty("without_test_accounts");
+  for (const extra of [
+    { without_test_accounts: false },
+    { without_test_accounts: "true" },
+    { without_test_accounts: true, external_test_accounts: true },
+  ])
+    expect(() => parseURLJob(envelope({ ...draft, input: { ...draft.input, ...extra } }), owner)).toThrow();
+});
