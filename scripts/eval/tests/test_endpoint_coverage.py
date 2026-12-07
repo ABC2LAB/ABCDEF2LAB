@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -48,7 +50,8 @@ class Fixture:
                                        "challenges": ITEMS}))
         self.endpoints = tmp / "endpoints.json"
         self.endpoints.write_text(json.dumps({"format": ep.FORMAT, "endpoints": [{"method": m, "path": p} for m, p in ENDPOINTS]}))
-        self.result = {"candidates": {"applicable": {"keys": ["t-caught"]}, "judged_gt_items": []}, "confirmed": {}}
+        self.result = {"format": ec.cmp.FORMAT, "target": "Synth", "pin": "0" * 40,
+                       "candidates": {"applicable": {"keys": ["t-caught"]}, "judged_gt_items": []}, "confirmed": {}}
         self.flow = [
             {"kind": "request", "attempt_id": "a1", "method": "GET", "path": "/items/7", "status": 200},
             {"kind": "request", "attempt_id": "a2", "method": "POST", "path": "/orders", "status": 201},
@@ -131,9 +134,41 @@ class TestORun(unittest.TestCase):
         (self.f.run / "llm_records.jsonl").unlink()
         out = self.run_o()
         self.assertEqual(out["endpoints"]["found"], ec.NOT_MEASURED)
-        # 놓친 정답 분류는 요청으로 찾은 것만 본다: 글로만 나온 /hidden/report 는 못 찾음으로 떨어진다
         why = {m["key"]: m["why"] for m in out["gt_items"]["missed_items"]}
+        self.assertEqual(why["t-text-only"], ec.NOT_MEASURED)
+        (self.f.run / "llm_records.jsonl").write_text("")
+        known_absence = self.run_o()
+        why = {m["key"]: m["why"] for m in known_absence["gt_items"]["missed_items"]}
         self.assertEqual(why["t-text-only"], ec.MISS_NOT_FOUND)
+
+    def test_unknown_request_paths_do_not_claim_missed_endpoint(self):
+        self.f.flow += [{"kind": "request", "attempt_id": "a6", "method": "DELETE", "path": "", "status": 200},
+                        {"kind": "request", "attempt_id": "a7", "method": "GET", "path": "/{too_long}", "status": 200}]
+        self.f.write_o()
+        listed = json.loads(self.f.endpoints.read_text())
+        listed["endpoints"].append({"method": "GET", "path": "/{id}"})
+        self.f.endpoints.write_text(json.dumps(listed))
+        out = self.run_o()
+        why = {m["key"]: m["why"] for m in out["gt_items"]["missed_items"]}
+        row = next(r for r in out["rows"] if r["path"] == "/{id}")
+        self.assertFalse(row["found"])
+        self.assertFalse(row["tested"])
+        self.assertEqual(out["requests"]["unknown_path"], 2)
+        self.assertEqual(out["requests"]["outside_endpoint_list"], 0)
+        self.assertEqual(why["t-nowhere"], ec.NOT_MEASURED)
+        self.assertEqual(why["t-reached"], ec.MISS_NOT_CAUGHT)
+
+    def test_cli_rejects_other_target_or_pin(self):
+        result_file = self.f.tmp / "result.json"
+        args = ["--endpoints", str(self.f.endpoints), "--gt", str(self.f.gt), "--gt-result", str(result_file),
+                "--o-run", str(self.f.run)]
+        for target, pin, want in [("Other", "0" * 40, 2), ("Synth", "1" * 40, 2),
+                                  (None, "0" * 40, 2), ("Synth", None, 2), ("Synth", "0" * 40, 0)]:
+            with self.subTest(target=target, pin=pin):
+                result_file.write_text(json.dumps({**self.f.result, "target": target, "pin": pin}))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = ec.main(args)
+                self.assertEqual(code, want)
 
 
 class TestBRun(unittest.TestCase):
