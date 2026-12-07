@@ -179,7 +179,8 @@ func TestObserveBinaryResponseOnly(t *testing.T) {
 		return obs.URLValueAccountRefs
 	}
 	send("", true, "/favicon.ico", objectTraffic{responseUsable: true, response: []byte("\x00\x00\x01\x00 7 x"), responseType: "image/x-icon"})
-	send("acct-a", false, "/home", objectTraffic{responseUsable: true, response: []byte(`<a href="/items/7">mine</a>`), responseType: "text/html"})
+	// A 응답에는 값 7만 둔다(경로 낱말 items가 따로 짝을 만들지 않게).
+	send("acct-a", false, "/home", objectTraffic{responseUsable: true, response: []byte(`{"id":"7"}`), responseType: "application/json"})
 	if got := send("acct-b", false, "/items/7", objectTraffic{}); strings.Join(got, ",") != "acct-a" {
 		t.Fatalf("세션 없는 바이너리 응답 뒤 A 값 = %v, 기대 [acct-a]", got)
 	}
