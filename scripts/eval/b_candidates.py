@@ -4,16 +4,21 @@ O의 후보는 보고서에서 뽑고, 근거 호출이 실제 응답을 받았�
 요약에서 같은 추출기로 뽑고, '응답을 받았는지'는 계측기의 원문 경로 기록으로 본다: 그 메서드·경로로 이 회차에 B가 보내
 응답을 받은 요청이 하나라도 있어야 한다.
 
+'응답을 받았다'는 계측기 요청 행의 response가 대상이 보낸 바이트(headers·complete·interrupted)인 것만이다. response가 none인
+502·503은 대상에 닿기 전에 계측기가 직접 쓴 응답이라 세지 않는다. 대상에 안 간 요청(sent=no)과 요청 행이 없는 경로 행도 뺀다.
+
 주의: 이 연결은 O보다 느슨하다. O는 후보에 묶인 특정 호출의 응답을 보지만 B는 회차 안의 아무 요청이면 된다. 두 쪽의
 '근거 있음' 비율을 나란히 낼 때 이 차이를 같이 적는다.
 
-사용: python3 -I b_candidates.py --export <회차>/b-export.json --meter <회차>/meter --out candidates.json
+사용: python3 -I b_candidates.py --export <회차>/b-export.json --meter <회차>/meter --out <회차>/b-candidates.json
+출력은 발견 제목·원문 경로를 담아 처음부터 0600으로 만들고, 같은 이름이 있으면 덮어쓰지 않는다.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -39,15 +44,38 @@ def _jsonl(path: Path, code: str) -> list[dict]:
         raise InputError(code) from exc
 
 
+# 계측기 요청 행 중 대상으로 보낸 것의 종류(rejected = 봉인 뒤 거부, 대상에 안 감).
+SENT_KINDS = frozenset({"request", "stream"})
+# 대상이 바이트를 보낸 응답(계측기 행 response). none이면 상태 코드가 있어도 계측기가 직접 쓴 오류 응답이다.
+TARGET_ANSWERED = frozenset({"headers", "complete", "interrupted"})
+
+
+def request_rows(meter: Path) -> dict[int, dict]:
+    """대상으로 보낸 계측기 요청 행(seq → 행). 파일을 못 읽으면 InputError(0건이 아니다)."""
+    return {r["seq"]: r for r in _jsonl(meter / REQUESTS, "requests_log_unreadable")
+            if r.get("kind") in SENT_KINDS and r.get("sent") != "no" and isinstance(r.get("seq"), int)}
+
+
+def target_status(row: dict) -> int | None:
+    """대상이 실제로 답한 상태 코드. 계측기가 만든 응답·응답 없음이면 None."""
+    status = row.get("status")
+    return status if row.get("response") in TARGET_ANSWERED and isinstance(status, int) and status > 0 else None
+
+
 def sent_requests(meter: Path) -> list[dict]:
-    """계측기가 대상에 전달한 요청: 메서드·원문 경로와, 응답을 받았으면 상태 코드."""
-    statuses = {}
-    for row in _jsonl(meter / REQUESTS, "requests_log_unreadable"):
-        if row.get("kind") == "request" and isinstance(row.get("seq"), int):
-            statuses[row["seq"]] = row.get("status")
+    """대상으로 보낸 요청의 메서드·원문 경로와, 대상이 답했으면 그 상태 코드. 경로 행은 대상에 넘기기 전에 쓰이므로
+    같은 seq의 요청 행이 보냄으로 남은 것만 쓴다."""
+    sent = request_rows(meter)
     # 원문 경로 기록이 없으면 모든 발견이 '근거 없음'이 되어 B에 불리하다. 조용히 넘기지 않는다.
     rows = _jsonl(meter / RAW_PATHS, "raw_path_log_missing")
-    return [{"method": r["method"], "path": r["path"], "status": statuses.get(r["seq"])} for r in rows]
+    return [{"method": r["method"], "path": r["path"], "status": target_status(sent[r["seq"]])} for r in rows if r.get("seq") in sent]
+
+
+def write_private(path: Path, data: str) -> None:
+    """회차 근거 파일과 같은 방식: 처음부터 0600, 있으면 덮어쓰지 않고, 링크를 따라가지 않는다."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(data)
 
 
 def finding_requests(finding: dict) -> list[cmp.Request]:
@@ -80,7 +108,7 @@ def candidates(export: dict, sent: list[dict]) -> list[dict]:
         requests = finding_requests(finding)
         statuses: Counter = Counter()
         for row in sent:
-            if isinstance(row["status"], int) and row["status"] > 0 and any(_matches(r, row) for r in requests):
+            if row["status"] is not None and any(_matches(r, row) for r in requests):
                 statuses[row["status"]] += 1
         out.append({
             "ref": f"b-finding-{finding.get('finding_id') or finding.get('id')}",
@@ -109,8 +137,14 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("input_invalid", file=sys.stderr)
         return 2
-    args.out.write_text(json.dumps({"format": cmp.CANDIDATES_FORMAT, "candidates": rows}, ensure_ascii=False, indent=1) + "\n",
-                        encoding="utf-8")
+    try:
+        write_private(args.out, json.dumps({"format": cmp.CANDIDATES_FORMAT, "candidates": rows}, ensure_ascii=False, indent=1) + "\n")
+    except FileExistsError:
+        print("output_exists", file=sys.stderr)
+        return 2
+    except OSError:
+        print("output_unwritable", file=sys.stderr)
+        return 2
     print(json.dumps({"findings": len(rows), "with_request": sum(1 for r in rows if r["requests"]),
                       "with_response": sum(1 for r in rows if r["responses"])}))
     return 0

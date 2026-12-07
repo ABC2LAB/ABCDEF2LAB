@@ -188,16 +188,18 @@ python3 -I -B scripts/eval/runner.py --config /private/eval/runner.json --prefli
 
 ```bash
 # B 발견 → 정답 비교 입력 → 비교
-python3 -I scripts/eval/b_candidates.py --export <B회차>/b-export.json --meter <B회차>/meter --out b-candidates.json
+python3 -I scripts/eval/b_candidates.py --export <B회차>/b-export.json --meter <B회차>/meter --out <B회차>/b-candidates.json
 python3 -I scripts/eval/gt_compare.py --gt evaluation-gt/<대상>/challenges.json --judgments evaluation-gt/<대상>/judgments.json \
-  --candidates-json b-candidates.json --json b-gt.json --markdown
+  --candidates-json <B회차>/b-candidates.json --json <B회차>/b-gt.json --markdown
 # 경로 틀·쓰기/삭제·제외 경로·데이터 변화·정답 하나당 요청/시간/비용·근거 비율
-python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --excluded <제외 경로 틀> --gt-result b-gt.json \
-  --candidates b-candidates.json --cost-usd <잰 비용>
+python3 -I scripts/eval/run_metrics.py --run <B회차> --union <O회차> --excluded <제외 경로 틀> --gt-result <B회차>/b-gt.json \
+  --candidates <B회차>/b-candidates.json --cost-usd <잰 비용>
 ```
 
 - 대상 데이터 변화는 러너 설정 `state`를 켠 **B 회차**만 잰다(분리 배치 O 러너는 상태 비교를 하지 않는다). SQLite 대상만 된다(예: [연습 대상](practice-targets.md)의 VAmPI `/vampi/database/database.db`).
-- B의 '발견 근거 있음'은 그 메서드·경로로 회차 안에서 응답을 받은 요청이 하나라도 있으면 참이다. 제품(O)은 후보에 묶인 호출의 응답을 보므로 **B 쪽 기준이 더 느슨하다.** 두 값을 나란히 적을 때 같이 밝힌다.
+- 파생 파일도 원문 경로·발견 제목을 담으므로 회차 디렉터리 안에 둔다(`b_candidates.py`는 0600으로 만들고 같은 이름을 덮어쓰지 않는다).
+- '대상 응답'은 계측기 요청 행의 `response`가 `headers`·`complete`·`interrupted`인 것만이다. `none`인 502·503은 계측기가 직접 쓴 응답이라 세지 않는다. 경로 행은 대상에 넘기기 전에 쓰이므로, 같은 `seq` 요청 행이 `sent=no`이거나 없으면 보낸 요청으로 세지 않는다.
+- B의 '발견 근거 있음'은 그 메서드·경로로 회차 안에서 대상이 답한 요청이 하나라도 있으면 참이다. 제품(O)은 후보에 묶인 호출의 응답을 보므로 **B 쪽 기준이 더 느슨하다.** 두 값을 나란히 적을 때 같이 밝힌다.
 
 지금 기록으로 셀 수 없는 것과 필요한 것:
 

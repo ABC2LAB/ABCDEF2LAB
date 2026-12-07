@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -26,6 +28,11 @@ def export(*items):
 
 def sent(method="GET", path="/books/v1/abc", status=200):
     return {"method": method, "path": path, "status": status}
+
+
+def req(seq, status, *, kind="request", sent="yes", response="complete"):
+    """계측기 요청 행(engine-requests.jsonl)의 판정에 쓰는 칸."""
+    return {"kind": kind, "seq": seq, "status": status, "sent": sent, "response": response}
 
 
 class TestCandidates(unittest.TestCase):
@@ -54,13 +61,55 @@ class TestCandidates(unittest.TestCase):
     def test_missing_raw_log_is_an_error_not_zero_evidence(self):
         with tempfile.TemporaryDirectory() as root:
             meter = Path(root)
-            (meter / bc.REQUESTS).write_text('{"kind":"request","seq":1,"status":200}\n', encoding="utf-8")
+            (meter / bc.REQUESTS).write_text(json.dumps(req(1, 200)) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(bc.InputError, "raw_path_log_missing"):
                 bc.sent_requests(meter)
             (meter / bc.RAW_PATHS).write_text('{"seq":1,"method":"GET","path":"/a"}\n{"seq":2,"method":"GET","path":"/b"}\n',
                                               encoding="utf-8")
-            self.assertEqual(bc.sent_requests(meter),
-                             [{"method": "GET", "path": "/a", "status": 200}, {"method": "GET", "path": "/b", "status": None}])
+            # seq 2는 요청 행이 없다(끝까지 기록되지 않음) → 보낸 요청으로 세지 않는다.
+            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/a", "status": 200}])
+            (meter / bc.REQUESTS).unlink()
+            with self.assertRaisesRegex(bc.InputError, "requests_log_unreadable"):
+                bc.sent_requests(meter)
+
+    def test_only_target_answers_count_and_unsent_paths_are_dropped(self):
+        # #1148 리뷰: 대상에 닿기 전 계측기가 쓴 502(response none)는 응답이 아니다. 대상이 돌려준 502는 응답이다.
+        # 경로 행은 대상에 넘기기 전에 쓰이므로 sent=no·봉인 뒤 거부 행의 경로는 보낸 요청이 아니다.
+        with tempfile.TemporaryDirectory() as root:
+            meter = Path(root)
+            rows = [req(1, 502, response="none"), req(2, 502), req(3, 0, sent="no", response="none"),
+                    req(4, 503, kind="rejected", sent="no", response="none"), req(5, 0, sent="uncertain", response="none")]
+            (meter / bc.REQUESTS).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            (meter / bc.RAW_PATHS).write_text("".join(json.dumps({"seq": i, "method": "GET", "path": f"/p{i}"}) + "\n"
+                                                      for i in range(1, 6)), encoding="utf-8")
+            self.assertEqual(bc.sent_requests(meter), [{"method": "GET", "path": "/p1", "status": None},
+                                                       {"method": "GET", "path": "/p2", "status": 502},
+                                                       {"method": "GET", "path": "/p5", "status": None}])
+            claims = export(finding("1", name="X on GET /p1"), finding("2", name="X on GET /p2"))
+            self.assertEqual([r["responses"] for r in bc.candidates(claims, bc.sent_requests(meter))], [0, 1])
+
+    def test_head_counts_for_a_get_claim_only(self):
+        rows = bc.candidates(export(finding(), finding("2", name="X on HEAD /books/v1/{title}")), [sent("HEAD")])
+        self.assertEqual([r["responses"] for r in rows], [1, 1])
+        rows = bc.candidates(export(finding("3", name="X on POST /books/v1/{title}")), [sent("HEAD")])
+        self.assertEqual(rows[0]["responses"], 0)
+
+    def test_output_is_private_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "e.json").write_text(json.dumps(export(finding())), encoding="utf-8")
+            (root / bc.REQUESTS).write_text(json.dumps(req(1, 200)) + "\n", encoding="utf-8")
+            (root / bc.RAW_PATHS).write_text('{"seq":1,"method":"GET","path":"/books/v1/x"}\n', encoding="utf-8")
+            args = ["--export", str(root / "e.json"), "--meter", str(root), "--out", str(root / "c.json")]
+            old = os.umask(0o022)
+            try:
+                self.assertEqual(bc.main(args), 0)
+            finally:
+                os.umask(old)
+            self.assertEqual(stat.S_IMODE((root / "c.json").stat().st_mode), 0o600)
+            before = (root / "c.json").read_bytes()
+            self.assertEqual(bc.main(args), 2)  # 같은 이름이 있으면 덮어쓰지 않는다
+            self.assertEqual((root / "c.json").read_bytes(), before)
 
     def test_failed_export_is_not_zero_findings(self):
         with self.assertRaisesRegex(bc.InputError, "export_findings_unavailable"):
@@ -77,7 +126,7 @@ class TestCandidates(unittest.TestCase):
             (root / "gt.json").write_text(json.dumps(truth), encoding="utf-8")
             (root / "e.json").write_text(json.dumps(export(finding(), finding("2", name="IDOR on GET /never", vulnclass="IDOR"))),
                                          encoding="utf-8")
-            (root / bc.REQUESTS).write_text('{"kind":"request","seq":1,"status":200}\n', encoding="utf-8")
+            (root / bc.REQUESTS).write_text(json.dumps(req(1, 200)) + "\n", encoding="utf-8")
             (root / bc.RAW_PATHS).write_text('{"seq":1,"method":"GET","path":"/books/v1/x"}\n', encoding="utf-8")
             self.assertEqual(bc.main(["--export", str(root / "e.json"), "--meter", str(root), "--out", str(root / "c.json")]), 0)
             self.assertEqual(cmp.main(["--gt", str(root / "gt.json"), "--candidates-json", str(root / "c.json"),

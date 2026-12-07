@@ -19,12 +19,13 @@ def lines(path: Path, rows: list[dict]) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
-def make_run(root: Path, name="run1", *, sent=(), raw=True) -> Path:
-    """sent: (메서드, 원문 경로, 상태) 목록. 상태 None은 응답 없음."""
+def make_run(root: Path, name="run1", *, sent=(), raw=True, rows=None) -> Path:
+    """sent: (메서드, 원문 경로, 상태) 목록. 상태 None은 응답 없음. rows를 주면 요청 행을 그대로 쓴다."""
     run = root / name
     (run / "meter").mkdir(parents=True)
-    lines(run / "meter" / "engine-requests.jsonl", [
-        {"kind": "request", "seq": i, "method": m, "status": s or 0, "sent": "yes"} for i, (m, _, s) in enumerate(sent, 1)])
+    lines(run / "meter" / "engine-requests.jsonl", rows if rows is not None else [
+        {"kind": "request", "seq": i, "method": m, "status": s or 0, "sent": "yes", "response": "complete" if s else "none"}
+        for i, (m, _, s) in enumerate(sent, 1)])
     lines(run / "meter" / "engine-paths.jsonl", [
         {"seq": i, "method": m, "path_pattern": p} for i, (m, p, _) in enumerate(sent, 1)])
     if raw:
@@ -50,6 +51,18 @@ class TestMetrics(unittest.TestCase):
         self.assertEqual(out["excluded_path_requests"],
                          {"total": 2, "by_rule": {"GET /createdb": 1, "POST /users/v1/{name}/password": 1}})
 
+    def test_unsent_requests_and_meter_errors(self):
+        # #1148 리뷰: 경로 행은 대상에 넘기기 전에 쓰인다. sent=no 행은 요청 수·경로 틀·제외 경로 어디에도 안 들어간다.
+        # 계측기가 직접 쓴 502(response none)는 대상 응답이 아니다.
+        sent = (("GET", "/createdb", None), ("GET", "/a", 502), ("GET", "/b", 502))
+        rows = [{"kind": "request", "seq": 1, "method": "GET", "status": 0, "sent": "no", "response": "none"},
+                {"kind": "request", "seq": 2, "method": "GET", "status": 502, "sent": "yes", "response": "none"},
+                {"kind": "request", "seq": 3, "method": "GET", "status": 502, "sent": "yes", "response": "complete"}]
+        out = rm.metrics(make_run(self.root, sent=sent, rows=rows), excluded=["/createdb"])
+        self.assertEqual((out["requests"]["total"], out["requests"]["status"]), (2, {"5xx": 1, "no_response": 1}))
+        self.assertEqual(out["path_templates"], {"templates": 2})
+        self.assertEqual(out["excluded_path_requests"], {"total": 0, "by_rule": {}})
+
     def test_template_coverage_counts_head_as_get_against_the_union(self):
         mine = make_run(self.root, "b", sent=(("GET", "/a", 200), ("HEAD", "/a", 200), ("GET", "/b", 200)))
         other = make_run(self.root, "o", sent=(("GET", "/a", 200), ("GET", "/c", 200), ("POST", "/a", 200)))
@@ -71,7 +84,9 @@ class TestMetrics(unittest.TestCase):
                          {"state_changed": True, "tables": {"users": {"added": 1, "removed": 0, "changed": 2}}})
 
     def test_goal_closures_need_a_sent_and_answered_request_in_the_evidence(self):
-        run = make_run(self.root, sent=(("GET", "/books/v1/x", 200), ("GET", "/never-answered", None)))
+        rows = [{"kind": "request", "seq": 1, "method": "GET", "status": 200, "sent": "yes", "response": "complete"},
+                {"kind": "request", "seq": 2, "method": "GET", "status": 502, "sent": "yes", "response": "none"}]
+        run = make_run(self.root, sent=(("GET", "/books/v1/x", 200), ("GET", "/never-answered", 502)), rows=rows)
         goals = [{"id": str(i), "state": "met"} for i in (1, 2, 3)] + [{"id": "4", "state": "open"}]
         nodes = [{"id": "10", "type": "fact", "payload": "A read B's object: GET /books/v1/x returned 200"},
                  {"id": "11", "type": "fact", "payload": "GET /never-answered would show it"}]
@@ -81,6 +96,9 @@ class TestMetrics(unittest.TestCase):
                                            encoding="utf-8")
         self.assertEqual(rm.metrics(run)["goal_evidence"],
                          {"goals": 4, "met": 3, "met_with_evidence_node": 2, "met_with_sent_request_in_evidence": 1})
+        # 요청 기록이 없으면 0이 아니라 재지 않음
+        (run / "meter" / "engine-requests.jsonl").unlink()
+        self.assertEqual(rm.metrics(run)["goal_evidence"]["met_with_sent_request_in_evidence"], rm.NOT_MEASURED)
 
     def test_per_detected_item_and_finding_evidence(self):
         run = make_run(self.root, sent=SENT)
@@ -93,6 +111,14 @@ class TestMetrics(unittest.TestCase):
         gt_result["candidates"]["applicable"]["detected"] = 0
         self.assertEqual(rm.metrics(run, gt_result=gt_result)["per_detected_item"],
                          {"detected": 0, "requests": None, "seconds_to_end_signal": None, "cost_usd": rm.NOT_MEASURED})
+
+    def test_o_runs_read_the_product_end_signal(self):
+        # 분리 배치 O 러너는 끝 신호를 product-end.json에 쓴다. 끝 신호가 없으면 '재지 않음'이고 '나눌 수 없음(None)'이 아니다.
+        run = make_run(self.root, sent=SENT)
+        gt_result = {"candidates": {"count": 1, "buckets": {}, "applicable": {"detected": 2}}}
+        self.assertEqual(rm.metrics(run, gt_result=gt_result)["per_detected_item"]["seconds_to_end_signal"], rm.NOT_MEASURED)
+        (run / "product-end.json").write_text(json.dumps({"first_terminal": {"elapsed_seconds": 30.0}}), encoding="utf-8")
+        self.assertEqual(rm.metrics(run, gt_result=gt_result)["per_detected_item"]["seconds_to_end_signal"], 15.0)
 
     def test_cli_reads_a_real_compare_result(self):
         # gt_compare가 낸 결과 모양과 칸 이름이 어긋나면 여기서 걸린다.
