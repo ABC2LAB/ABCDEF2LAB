@@ -465,6 +465,20 @@ func readDiagnosticCandidateRows(rows *sql.Rows, err error, taskID int64, runRef
 	return out, rows.Err()
 }
 
+// DiagnosticCandidateClaim은 저장된 후보의 주장 자원(메서드·실제 경로)을 읽는다. 후보 저장 도구가 저장 뒤에 실제 보관된 기록과
+// 방금 낸 제출을 견주는 데 쓴다: 같은 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려주므로(중복 검사), 다른 Worker가
+// 저장한 후보여도 응답이 실제 보관 상태를 알릴 수 있다(#1155 이동찬 리뷰).
+func (s *ExplorationStore) DiagnosticCandidateClaim(ctx context.Context, taskID, id int64) (method, path string, err error) {
+	c, found, err := ReadDiagnosticCandidate(ctx, s.db, s.expID, taskID, id)
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", ErrDiagnosticCandidate
+	}
+	return c.ClaimedMethod, c.ClaimedPath, nil
+}
+
 // MaxCandidateClaimPathBytes는 후보가 주장하는 경로 길이 상한이다.
 const MaxCandidateClaimPathBytes = 2048
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"slices"
 	"sort"
 	"strconv"
@@ -100,6 +101,11 @@ type diagnosticCandidateStore interface {
 	RecordDiagnosticCandidate(context.Context, db.DiagnosticCandidate) (int64, error)
 }
 
+// diagnosticCandidateClaimReader는 저장된 후보의 주장 자원을 다시 읽는 저장소다. 저장 뒤 실제 보관 상태를 응답에 알리는 데 쓴다.
+type diagnosticCandidateClaimReader interface {
+	DiagnosticCandidateClaim(ctx context.Context, taskID, id int64) (method, path string, err error)
+}
+
 type diagnosticCandidateFenceStore interface {
 	RecordDiagnosticCandidateWithFence(context.Context, db.DiagnosticCandidate, func() (db.DiagnosticCandidateSaveFence, error)) (int64, error)
 }
@@ -127,9 +133,11 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 	languageDone := map[string]int{}
 	// claimAsked는 주장 자원 칸을 채워 다시 내라고 한 번 물은 후보(candidateLanguagePendingKey)다. 후보당 한 번만 묻는다.
 	claimAsked := map[string]bool{}
-	// savedClaims는 이 Worker가 저장한 후보(저장소 중복 검사와 같은 열쇠 candidateLanguageKey)의 주장 자원이다. 같은 후보를
-	// 다시 내면 저장소는 처음 저장한 기록을 그대로 돌려준다(주장을 고쳐 내도 바뀌지 않는다). 그때 응답이 실제 보관 상태를
-	// 알리도록 처음 저장한 주장과 견준다(#1155 윤재상 봇 P2·이동찬 리뷰).
+	// savedClaims는 이 도구가 저장한 후보(저장소 중복 검사와 같은 열쇠 candidateLanguageKey)의 주장 자원이다. 같은 후보를
+	// 다시 내면 저장소는 처음 저장한 기록을 그대로 돌려준다(주장을 고쳐 내도 바뀌지 않는다). 응답이 실제 보관 상태를 알리도록
+	// 저장 뒤에 보관된 기록의 주장을 다시 읽어 방금 낸 제출과 견준다(diagnosticCandidateClaimReader — 다른 Worker의 도구가
+	// 저장한 후보여도 맞다). 이 맵은 다시 읽지 못하는 저장소의 대비책이고, 그대로 또 낸 제출을 로그에 다시 세지 않는 데 쓴다
+	// (#1155 윤재상 봇 P2·이동찬 리뷰).
 	savedClaims := map[string]string{}
 	saved := func(ctx context.Context, c db.DiagnosticCandidate, event func(name, status, reason, ref string)) (int64, bool) {
 		var id int64
@@ -398,6 +406,14 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			delete(languagePending, pendingKey)
 			if asks > 0 {
 				languageDone[doneKey] = asks
+			}
+			// 실제 보관된 기록의 주장이 방금 낸 것과 다르면(저장소가 앞서 저장된 기록을 돌려줌) 바뀌지 않았다고 알린다.
+			if reader, canRead := store.(diagnosticCandidateClaimReader); canRead {
+				if method, path, readErr := reader.DiagnosticCandidateClaim(ctx, candidate.TaskID, id); readErr != nil {
+					log.Printf("[e2-http] intent %d 저장한 후보 %d의 주장 자원을 다시 읽지 못함: %v", binding.IntentID, id, readErr)
+				} else if method+" "+path != claimValue {
+					claimReason, claimNote = claimKind+"_late", candidateClaimLateNote
+				}
 			}
 			if !storedBefore {
 				savedClaims[doneKey] = claimValue

@@ -247,6 +247,82 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 	}
 }
 
+// dedupingCandidateStore는 실제 저장소처럼 같은 후보(실행·호출·유형·이름·증거)를 다시 받으면 처음 기록과 그 ID를 돌려주고,
+// 저장된 주장 자원을 다시 읽게 해 준다.
+type dedupingCandidateStore struct {
+	candidates []db.DiagnosticCandidate
+	byKey      map[string]int64
+}
+
+func (s *dedupingCandidateStore) RecordDiagnosticCandidate(_ context.Context, c db.DiagnosticCandidate) (int64, error) {
+	key := candidateLanguageKey(c)
+	if id, ok := s.byKey[key]; ok {
+		return id, nil
+	}
+	if s.byKey == nil {
+		s.byKey = map[string]int64{}
+	}
+	s.candidates = append(s.candidates, c)
+	s.byKey[key] = int64(len(s.candidates))
+	return int64(len(s.candidates)), nil
+}
+
+func (s *dedupingCandidateStore) DiagnosticCandidateClaim(_ context.Context, _, id int64) (string, string, error) {
+	if id < 1 || id > int64(len(s.candidates)) {
+		return "", "", db.ErrDiagnosticCandidate
+	}
+	c := s.candidates[id-1]
+	return c.ClaimedMethod, c.ClaimedPath, nil
+}
+
+// Worker 경계를 넘는 중복 제출(#1155 이동찬 리뷰): 앞선 도구 인스턴스가 저장한 후보를 새 도구 인스턴스가 주장만 바꿔 내면
+// 저장소는 처음 기록과 그 ID를 돌려준다. 새 인스턴스의 기억은 비어 있지만, 저장 뒤 실제 보관된 기록을 다시 읽어 견주므로 응답이
+// "바뀌지 않았다"고 알린다. 처음 기록은 그대로다.
+func TestCandidateClaimDuplicateAcrossToolInstances(t *testing.T) {
+	f := newClaimFixture(t)
+	store := &dedupingCandidateStore{}
+	submit := func(vulnClass, callRef, extra string) string {
+		t.Helper()
+		// 제출마다 새 도구 인스턴스(다른 Worker)다. 저장소만 같다.
+		tool := newE2DiagnosticCandidateTool(store, f.binding, f.state)
+		result, err := tool.Call(f.ctx, json.RawMessage(`{"call_ref":"`+callRef+`","vulnclass":"`+vulnClass+`","name":"합성 후보","summary":"관찰"`+extra+`}`), nil)
+		if err != nil || result.IsError {
+			t.Fatalf("제출 실패: %v %s", err, result.Flatten())
+		}
+		return result.Flatten()
+	}
+	const unchanged = "stored record was not changed"
+	// 그 밖 유형: 주장 없이 저장 → 다른 인스턴스가 채워 냄.
+	if text := submit("sql_injection", "multi-call", ``); strings.Contains(text, unchanged) {
+		t.Fatalf("처음 저장에 안내가 붙음: %s", text)
+	}
+	if text := submit("sql_injection", "multi-call", `,"claimed_method":"GET","claimed_path":"/users/v1/x"`); !strings.Contains(text, unchanged) || !strings.Contains(text, ": 1.") {
+		t.Fatalf("다른 인스턴스가 주장을 채워 낸 중복 제출에 안내가 없거나 기존 ID가 아님: %s", text)
+	}
+	// 객체 수준(요청 1건 호출): 주장을 채워 저장 → 다른 인스턴스가 다른 값·빈 값으로 냄.
+	if text := submit("IDOR/BOLA", "single-call", claimFilled); strings.Contains(text, unchanged) {
+		t.Fatalf("처음 저장에 안내가 붙음: %s", text)
+	}
+	if text := submit("IDOR/BOLA", "single-call", `,"claimed_method":"GET","claimed_path":"/books/v1/other-book"`); !strings.Contains(text, unchanged) {
+		t.Fatalf("다른 값으로 낸 중복 제출에 안내가 없음: %s", text)
+	}
+	if text := submit("IDOR/BOLA", "single-call", ``); !strings.Contains(text, unchanged) {
+		t.Fatalf("주장을 뺀 중복 제출에 안내가 없음: %s", text)
+	}
+	// 그대로 또 낸 중복 제출은 보관된 기록과 같으므로 안내를 붙이지 않는다.
+	if text := submit("IDOR/BOLA", "single-call", claimFilled); strings.Contains(text, unchanged) {
+		t.Fatalf("같은 주장으로 낸 중복 제출에 안내가 붙음: %s", text)
+	}
+	// 처음 기록은 그대로다: 레코드 둘, 주장은 처음 저장한 값.
+	if len(store.candidates) != 2 || store.candidates[0].ClaimedPath != "" || store.candidates[1].ClaimedPath != "/books/v1/quartz-atlas" {
+		t.Fatalf("처음 기록이 바뀜: %d건 %q %q", len(store.candidates), store.candidates[0].ClaimedPath, store.candidates[1].ClaimedPath)
+	}
+	want := "other_missing,other_late,object_filled,object_late,object_late,object_filled"
+	if got := strings.Join(f.claimReasons(), ","); got != want {
+		t.Fatalf("진단 로그 사유:\n got %s\nwant %s", got, want)
+	}
+}
+
 // 붙잡아 둔 후보를 모델이 다시 내지 않으면 Worker 끝에서 주장 없이 저장한다. 실행 문맥이 이미 끝났어도 저장하고 두 번 저장하지
 // 않는다.
 func TestCandidateClaimHeldSavedAtWorkerEnd(t *testing.T) {
@@ -439,5 +515,67 @@ func TestValidCandidateClaim(t *testing.T) {
 		if got := db.ValidCandidateClaim(tc.method, tc.path); got != tc.want {
 			t.Fatalf("ValidCandidateClaim(%q, %q) = %v, 기대 %v", tc.method, tc.path, got, tc.want)
 		}
+	}
+}
+
+// 실제 저장소(PostgreSQL)로 같은 경계를 본다: 앞선 도구 인스턴스가 주장 없이 저장한 후보를 새 인스턴스가 주장을 채워 내면 저장소는
+// 처음 기록과 그 ID를 돌려주고, 응답은 바뀌지 않았다고 알린다. 보관된 기록은 하나이고 주장은 비어 있다.
+func TestCandidateClaimDuplicateAcrossToolInstancesPostgres(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("synthetic PostgreSQL not configured")
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	task, err := pg.CreateTask("synthetic candidate claim", "synthetic only", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Exec("DELETE FROM tasks WHERE id=$1", task.ID)
+	defer pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+	store := pg.Exploration(task.ExplorationID)
+	intent, err := store.AddIntent(map[string]any{"summary": "synthetic observation"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution, _, binding := e2WorkerFixture(t, task.ID, intent)
+	state := &e2HTTPToolState{}
+	state.observeDiagnostic(execution, intent, "curl", e2runner.Result{ToolOutput: "response", Trusted: e2runner.TrustedResult{
+		Execution: execution.SnapshotForIntent(intent), Classification: "completed",
+		Call: e2proxy.CallResult{IntentID: intent, CallRef: "pg-claim-call", Final: true, AuditComplete: true}}})
+	submit := func(extra string) (bool, string) {
+		t.Helper()
+		// 제출마다 새 도구 인스턴스(다른 Worker)다. 저장소만 같다.
+		result, err := newE2DiagnosticCandidateTool(store, binding, state).Call(t.Context(),
+			json.RawMessage(`{"call_ref":"pg-claim-call","vulnclass":"sql_injection","name":"합성 후보","summary":"관찰"`+extra+`}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.IsError, result.Flatten()
+	}
+	const unchanged = "stored record was not changed"
+	isErr, first := submit(``)
+	if isErr || strings.Contains(first, unchanged) {
+		t.Fatalf("처음 저장: isErr=%v %s", isErr, first)
+	}
+	isErr, second := submit(`,"claimed_method":"GET","claimed_path":"/users/v1/x"`)
+	if isErr || !strings.Contains(second, unchanged) || strings.TrimSuffix(second, candidateClaimLateNote) != first {
+		t.Fatalf("주장을 채워 낸 중복 제출: isErr=%v\n first %s\nsecond %s", isErr, first, second)
+	}
+	if isErr, third := submit(``); isErr || third != first {
+		t.Fatalf("그대로 또 낸 중복 제출: isErr=%v %s", isErr, third)
+	}
+	candidates, err := store.ListDiagnosticCandidates(task.ID, binding.RunRef, 10)
+	if err != nil || len(candidates) != 1 || candidates[0].ClaimedMethod != "" || candidates[0].ClaimedPath != "" {
+		t.Fatalf("처음 기록이 바뀌었거나 기록이 늘어남: %v %+v", err, candidates)
+	}
+	if method, path, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID); err != nil || method != "" || path != "" {
+		t.Fatalf("보관된 주장 읽기: %q %q %v", method, path, err)
+	}
+	if _, _, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID+1000); err == nil {
+		t.Fatal("없는 후보의 주장을 읽음")
 	}
 }
