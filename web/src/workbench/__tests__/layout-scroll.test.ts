@@ -27,6 +27,24 @@ it("점검 진행 '지금' 카드의 하는 일 글(.lcard-task)은 한 줄로 �
   expect(rule?.[2]).toMatch(/min-width:\s*0/);
 });
 
+it("점검별 대시보드 원 카드 줄(.drings)은 본문 칸 폭으로 칸 수를 줄인다 — 창 폭 기준이면 패널이 있을 때 카드가 좁아져 범례가 밀렸다(사용자 12/06)", () => {
+  const raw = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = [...raw.matchAll(/@(media|container)\s*\(max-width:\s*(\d+)px\)\s*\{([\s\S]*?)\n\}/g)];
+  const rings = blocks.filter(([, , , body]) => /\.drings\s*\{/.test(body));
+  // 창 폭(@media) 규칙은 없고, 본문 칸(@container) 규칙만 있다
+  expect(rings.filter(([, kind]) => kind === "media")).toHaveLength(0);
+  const cols = (w: number) => {
+    const hit = rings.filter(([, , max]) => w <= Number(max)).sort((a, b) => Number(a[2]) - Number(b[2]))[0];
+    const m = hit?.[3].match(/\.drings\s*\{[^}]*grid-template-columns:\s*([^;]+);/);
+    return m ? m[1].trim() : "repeat(4, minmax(0, 1fr))";
+  };
+  // 카드 하나가 280px 쯤 되어야 원 · 범례가 들어간다: 네 칸은 1180px 넘을 때만
+  expect(cols(1200)).toBe("repeat(4, minmax(0, 1fr))");
+  expect(cols(1100)).toBe("repeat(2, minmax(0, 1fr))");
+  expect(cols(760)).toBe("repeat(2, minmax(0, 1fr))");
+  expect(cols(520)).toBe("minmax(0, 1fr)");
+});
+
 it("범위 확인 경로 칸의 메서드 · '승인/제외' 표시는 줄어들지 않고 한 줄 — 긴 경로에서 '승인'이 두 줄로 꺾이지 않게(사용자 12/07)", () => {
   const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
   for (const sel of [".pp .pf", ".pp .pm"]) {

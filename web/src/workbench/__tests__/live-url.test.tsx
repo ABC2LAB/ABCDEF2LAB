@@ -2,6 +2,9 @@
 // → 점검 진행(상태 조회 · 중지 · 실제 task 전송 통제) → 보고서(결과 저장 확인 뒤). 팀 lib 의 요청 함수만 모의하고
 // 검증 · 결속 함수(matchURLJob · matchURLHandle · urlDiagnosisInput · 핸들 저장)는 진짜를 쓴다.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import "@testing-library/jest-dom/vitest";
 import { useState } from "react";
 
@@ -2598,6 +2601,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     mount("report");
     const list = await screen.findByRole("tabpanel", { name: "취약점 목록" });
+    // 보고서 취약점 목록도 줄을 다 그리고 그 목록 칸 안에서만 스크롤한다(사용자 12/07)
+    await waitFor(() => expect(document.getElementById("rList")?.className).toMatch(/list-scroll/));
     const names = () =>
       [...(document.getElementById("rList") as HTMLElement).querySelectorAll("button")].map(
         (b) => /다른 계정 책 조회 \d/.exec(b.textContent ?? "")?.[0],
@@ -3451,7 +3456,7 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     expect(screen.queryByRole("heading", { name: /취약점/ })).toBeNull();
   });
 
-  it("대시보드: 발견이 6개를 넘으면 처음 6개만, '모두 보기'로 전부 · '접기'로 다시 6개", async () => {
+  it("대시보드: 발견은 처음부터 다 그리고 그 목록 칸 안에서만 스크롤한다 — [모두 보기] · [접기] 없음(사용자 12/07)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({
@@ -3461,11 +3466,17 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     mount("dashboard");
     const sec = await screen.findByRole("region", { name: "발견 · 검토 대상" });
     const rows = () => sec.querySelectorAll("[data-dsel^='fd-']").length;
-    await waitFor(() => expect(rows()).toBe(6));
-    fireEvent.click(within(sec).getByRole("button", { name: "모두 보기" }));
-    expect(rows()).toBe(8);
-    fireEvent.click(within(sec).getByRole("button", { name: "접기" }));
-    expect(rows()).toBe(6);
+    await waitFor(() => expect(rows()).toBe(8));
+    expect(within(sec).queryByRole("button", { name: "모두 보기" })).toBeNull();
+    expect(within(sec).queryByRole("button", { name: "접기" })).toBeNull();
+    // 목록 칸이 스스로 스크롤한다(높이 상한 + overflow-y auto)
+    const list = sec.querySelector("#dTodo") as HTMLElement;
+    expect(list.className).toMatch(/list-scroll/);
+    const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule =
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === ".list.list-scroll")?.[2] ?? "";
+    expect(rule).toMatch(/max-height:/);
+    expect(rule).toMatch(/overflow-y:\s*auto/);
   });
 
   it("토큰은 v2 catalog 로 먼저 확인한다: 401 → 로그인, /api/tasks 는 부르지 않는다", async () => {
