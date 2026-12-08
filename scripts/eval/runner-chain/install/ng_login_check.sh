@@ -8,8 +8,11 @@ set -euo pipefail
 OUT=${1:-$R/obs-nodegoat/login-check-$(date -u +%Y%m%dt%H%M%Sz).json}
 mkdir -p -m 700 "$(dirname "$OUT")"
 NET=$(docker network ls --format '{{.Name}}' | grep -E "^${COMPOSE_PROJECT_NAME}_target$")
-ACC=$(python3 -I -c 'import json; print(json.dumps({k: v for k, v in json.load(open(sys.argv[1])).items()}))' "$JINDO_HOME/config/nodegoat-accounts.json")
-docker run --rm --network "$NET" -e NG_ACCOUNTS="$ACC" -e NODE_TLS_REJECT_UNAUTHORIZED=0 abc2lab-practice-nodegoat:c5cb68a7084e node -e '
+# 시드 비밀번호는 저장소에 두지 않는다(환경변수 또는 $JINDO_SECRETS/nodegoat-accounts.json — jindo_paths.nodegoat_seed_passwords).
+# 값이 docker 명령줄(ps에 보임)에 나오지 않게 내보낸 환경변수 이름만 -e로 넘긴다.
+NG_ACCOUNTS=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import jindo_paths as jp; print(json.dumps(jp.nodegoat_seed_passwords()))' "$JINDO_HOME")
+export NG_ACCOUNTS
+docker run --rm --network "$NET" -e NG_ACCOUNTS -e NODE_TLS_REJECT_UNAUTHORIZED=0 abc2lab-practice-nodegoat:c5cb68a7084e node -e '
 const http = require("http"), https = require("https"), qs = require("querystring");
 const acc = JSON.parse(process.env.NG_ACCOUNTS);
 function post(base, user, pass) { return new Promise(r => { const data = qs.stringify({userName: user, password: pass});

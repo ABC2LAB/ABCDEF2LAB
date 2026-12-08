@@ -1,6 +1,7 @@
 """리허설 준비 NodeGoat 판(up.sh가 REHEARSAL_TARGET=nodegoat일 때 부름, 11/26): 모델 키를 제품에 넣고, 시드 시험 계정 user1·user2를
 private/login.txt(0600)에 적는다. NodeGoat는 시작마다 db-reset.js가 시드 계정을 다시 만들므로 가입하지 않는다(가입 계정은 재시작에
-지워짐). 시드 비밀번호는 저장소 공개 기본값이고 보호 파일 phase2/private/nodegoat-accounts.json에서 읽는다. 값은 출력하지 않는다."""
+지워짐). 시드 비밀번호는 NodeGoat 소스의 공개 기본값이지만 저장소에 두지 않는다(절대 규칙 2) — jindo_paths.nodegoat_seed_passwords()가
+환경변수 JINDO_NG_USER1_PASSWORD·JINDO_NG_USER2_PASSWORD 또는 $JINDO_SECRETS/nodegoat-accounts.json(0600)에서 읽는다. 값은 출력하지 않는다."""
 import json, os, sys, urllib.error, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jindo_paths as jp  # noqa: E402
@@ -36,7 +37,7 @@ elif "openrouter_manifest" in install:
     print(json.dumps({"step": "model_credential", "status": "set"}))
 else:
     print(json.dumps({"step": "model_credential", "status": "local_model"}))
-seeds = json.load(open(os.path.join(jp.CONFIG, "nodegoat-accounts.json")))
+seeds = jp.nodegoat_seed_passwords()
 lines = [f"화면: http://localhost:{os.environ['PRODUCT_PORT']}", "관리자 아이디: ABC2LAB", f"관리자 비밀번호: {install['admin_password']}", ""]
 lines += [f"시험 계정 {name}: 아이디 {name} / 비밀번호 {seeds[name]}" for name in ("user1", "user2")]
 fd = os.open(PRIV + "/login.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
