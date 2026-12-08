@@ -229,7 +229,17 @@ func (s *ExplorationStore) Root() (description, goal string, err error) {
 
 // AddNode writes a typed reasoning node with optional anchors to asset ids.
 func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
-	return s.addNode(kind, payload, priority, state, origin, anchors, 0)
+	return s.addNode(kind, payload, priority, state, origin, anchors, 0, 0)
+}
+
+// AddFactFromIntent는 관찰 노드와 그 관찰을 낸 의도의 yields 연결을 한 트랜잭션에 넣는다.
+// 따로 저장하면 연결만 실패했을 때 어느 작업에서 나왔는지 모르는 관찰이 남고, 그 작업의 근거
+// 목록(FactsYielded)과 Planner 완료 알림에서 빠진다. 연결을 못 하면 관찰도 남기지 않는다.
+func (s *ExplorationStore) AddFactFromIntent(payload map[string]any, origin string, anchors []int64, intentID int64) (int64, error) {
+	if intentID <= 0 {
+		return 0, ErrFactIntentReference
+	}
+	return s.addNode(KindFact, payload, 5, "confirmed", origin, anchors, 0, intentID)
 }
 
 // ErrFactAssetReference는 결속 작업이나 사실의 자산 참조를 확인하지 못했을 때 반환한다.
@@ -237,6 +247,9 @@ var ErrFactAssetReference = errors.New("asset_reference_invalid: use an ID from 
 
 // ErrFactAssetLimit은 한 사실에 연결할 수 있는 자산 수를 넘었을 때 반환한다.
 var ErrFactAssetLimit = fmt.Errorf("asset_reference_limit: supply at most %d asset IDs per fact", MaxTaskAssetMutationCount)
+
+// ErrFactIntentReference는 관찰을 낸 의도가 이 회차의 의도가 아닐 때 반환한다. 모델에 그대로 가는 글이라 영어다.
+var ErrFactIntentReference = errors.New("intent_reference_invalid: intent_id must be an intent of this task")
 
 // AddTaskFact는 결속 작업에 연결됐거나 list_assets 범위에 속한 자산을 사실의 출처로 받는다.
 func (s *ExplorationStore) AddTaskFact(taskID int64, payload map[string]any, origin string, anchors []int64) (int64, error) {
@@ -246,10 +259,25 @@ func (s *ExplorationStore) AddTaskFact(taskID int64, payload map[string]any, ori
 	if len(anchors) > MaxTaskAssetMutationCount {
 		return 0, ErrFactAssetLimit
 	}
-	return s.addNode(KindFact, payload, 5, "confirmed", origin, anchors, taskID)
+	return s.addNode(KindFact, payload, 5, "confirmed", origin, anchors, taskID, 0)
 }
 
-func (s *ExplorationStore) addNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64, taskID int64) (int64, error) {
+// AddTaskFactFromIntent는 AddTaskFact에 의도의 yields 연결을 같은 트랜잭션으로 더한다(AddFactFromIntent 참고).
+func (s *ExplorationStore) AddTaskFactFromIntent(taskID int64, payload map[string]any, origin string, anchors []int64, intentID int64) (int64, error) {
+	if taskID <= 0 {
+		return 0, ErrFactAssetReference
+	}
+	if len(anchors) > MaxTaskAssetMutationCount {
+		return 0, ErrFactAssetLimit
+	}
+	if intentID <= 0 {
+		return 0, ErrFactIntentReference
+	}
+	return s.addNode(KindFact, payload, 5, "confirmed", origin, anchors, taskID, intentID)
+}
+
+// addNode의 yieldsFrom이 0보다 크면 그 의도 --yields--> 새 노드 연결까지 같은 트랜잭션에서 넣는다.
+func (s *ExplorationStore) addNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64, taskID, yieldsFrom int64) (int64, error) {
 	raw, _ := json.Marshal(payload)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -278,6 +306,16 @@ func (s *ExplorationStore) addNode(kind string, payload map[string]any, priority
 			return 0, err
 		}
 	}
+	if yieldsFrom > 0 {
+		var isIntent bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind=$3)`,
+			yieldsFrom, s.expID, KindIntent).Scan(&isIntent); err != nil {
+			return 0, err
+		}
+		if !isIntent {
+			return 0, ErrFactIntentReference
+		}
+	}
 	var id int64
 	if err := tx.QueryRow(`
 INSERT INTO exploration_nodes(exploration_id, kind, payload, priority, state, origin)
@@ -288,6 +326,13 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 	for _, a := range anchors {
 		if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id, asset_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, a); err != nil {
 			return 0, anchorInsertError(err, a)
+		}
+	}
+	if yieldsFrom > 0 {
+		if _, err := tx.Exec(`
+INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id) VALUES ($1,$2,$3,$4)
+ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, yieldsFrom, RelYields, id); err != nil {
+			return 0, err
 		}
 	}
 	return id, tx.Commit()
@@ -378,6 +423,38 @@ func (s *ExplorationStore) SetNodeState(id int64, state string) error {
 
 // GoalStateAbandoned는 이룰 수 없어 닫힌 목표 상태다(schema ck_node_state). met과 함께 '결론 난' 목표로 센다(HasOpenGoal).
 const GoalStateAbandoned = "abandoned"
+
+// ErrGoalNotProvable은 증명하려는 목표가 이 회차의 목표가 아니거나 이미 abandoned로 닫혔을 때다.
+var ErrGoalNotProvable = errors.New("goal_not_provable")
+
+// ProveGoal은 근거 노드 --proves--> 목표 연결과 목표의 met 변경을 한 트랜잭션에 넣는다. 따로 저장하면
+// 근거 없는 met이나 연결만 있는 열린 목표가 남는다. abandoned 조건을 UPDATE에 두어, 호출자가 확인한 뒤
+// 프로그램이 닫은 목표(AbandonOpenGoal)를 met으로 덮지 않는다. 이미 met이면 연결만 더하고 성공이다.
+func (s *ExplorationStore) ProveGoal(evidenceID, goalID int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE exploration_nodes SET state='met',blocked_reason=NULL,content_version=content_version+1
+WHERE id=$1 AND exploration_id=$2 AND kind=$3 AND state<>$4`, goalID, s.expID, KindGoal, GoalStateAbandoned)
+	if err != nil {
+		return err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return ErrGoalNotProvable
+	}
+	if _, err := tx.Exec(`
+INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id) VALUES ($1,$2,$3,$4)
+ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, evidenceID, RelProves, goalID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // AbandonOpenGoal은 아직 열린(open) 목표 하나를 abandoned로 닫고 사유를 blocked_reason에 남긴다. 이미 met·abandoned면
 // 바꾸지 않고 false다(같은 순간 prove_goal이 met으로 닫은 목표를 덮지 않는다). 프로그램이 이룰 수 없다고 확정한 목표만
