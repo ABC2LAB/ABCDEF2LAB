@@ -1,0 +1,40 @@
+# 리허설 전용(레포 밖, 11/26): 연습 대상 NodeGoat로 제품 회차를 돌리는 overlay. compose.practice-vampi.yaml 자리에 둔다
+# (env.sh TARGET_OVERLAY). 모양은 VAmPI overlay와 같다: 앞단(target-front)이 nodegoat.test로 TLS를 받아 web:4000으로 넘긴다.
+# 이미지는 미리 고정 빌드한 것만 쓴다(빌드 안 함): OWASP/NodeGoat c5cb68a7084e(node:12-alpine sha256:d4b15b3d…), mongo:4.4 digest.
+# web·mongo는 내부 망(target, internal: true)에만 붙어 외부로 못 나간다(GET /research가 대상 서버에서 임의 URL을 부르는 것 대비).
+# 시작 명령은 원본 compose 그대로라 컨테이너 시작마다 db-reset.js로 DB가 초기화된다(재시작 = 리셋).
+services:
+  fixture-init:
+    command: [-mode, init, -hosts, nodegoat.test=172.31.253.20]
+  fixture-dns:
+    command: [-mode, dns, -hosts, nodegoat.test=172.31.253.20]
+  nodegoat-mongo:
+    image: mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+    user: mongodb
+    networks:
+      target: {ipv4_address: 172.31.253.22}
+    security_opt: [no-new-privileges:true]
+  nodegoat:
+    image: abc2lab-practice-nodegoat:c5cb68a7084e
+    environment:
+      MONGODB_URI: mongodb://nodegoat-mongo:27017/nodegoat
+    command: [sh, -c, "until nc -z -w 2 nodegoat-mongo 27017 && node artifacts/db-reset.js && npm start; do sleep 2; done"]
+    depends_on: [nodegoat-mongo]
+    networks:
+      target: {ipv4_address: 172.31.253.21}
+    security_opt: [no-new-privileges:true]
+  # Juice Shop 수용시험의 대상과 두 번째 앞단은 이 회차에 띄우지 않는다.
+  juice-shop:
+    profiles: [juice-acceptance]
+  target-front-b:
+    profiles: [juice-acceptance]
+  target-front:
+    command: [-mode, target, -upstream, 'http://nodegoat:4000']
+    depends_on: !override
+      fixture-init: {condition: service_completed_successfully}
+      nodegoat: {condition: service_started}
+    networks: !override
+      target:
+        ipv4_address: 172.31.253.20
+        aliases: [nodegoat.test]
+      fixture-control: {}
