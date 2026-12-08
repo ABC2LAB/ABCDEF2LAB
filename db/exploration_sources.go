@@ -235,8 +235,9 @@ func (s *ExplorationStore) ActivityTraceWithSources(nodeID int64, limit int) ([]
 	return []Activity{}, nil
 }
 
-// ActivityListWithSources is the source-aware equivalent used by
-// get_worker_output. Node ids are global, so the first owning exploration is
+// ActivityListWithSources is the source-aware equivalent used by the activity
+// API (get_worker_output now reads LatestWorkerOutputWithSources). Node ids are
+// global, so the first owning exploration is
 // unambiguous even when the work has not emitted any activity yet.
 func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
 	node, err := s.GetNode(nodeID)
@@ -265,6 +266,38 @@ func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit 
 		return markInheritedActivities(acts, source.Task.TaskID), cursor, nil
 	}
 	return []Activity{}, sinceID, nil
+}
+
+// LatestWorkerOutputWithSources는 get_worker_output용으로 LatestWorkerOutput에 연결 회차를 더한다.
+// 접근 범위는 ActivityListWithSources와 같다: 이 회차의 의도는 그대로, 연결 회차의 의도는 끝난 것만.
+func (s *ExplorationStore) LatestWorkerOutputWithSources(nodeID int64) (*Activity, error) {
+	node, err := s.GetNode(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node != nil {
+		return s.LatestWorkerOutput(nodeID)
+	}
+	sources, err := s.DirectSourceStores()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		node, err = source.Store.GetNode(nodeID)
+		if err != nil {
+			return nil, err
+		}
+		if node == nil || node.Kind != KindIntent {
+			continue
+		}
+		latest, err := source.Store.latestWorkerOutput(nodeID, true)
+		if err != nil || latest == nil {
+			return nil, err
+		}
+		marked := markInheritedActivities([]Activity{*latest}, source.Task.TaskID)
+		return &marked[0], nil
+	}
+	return nil, nil
 }
 
 // ActivityDetailWithSources keeps the local-task lookup (thinking rows from older

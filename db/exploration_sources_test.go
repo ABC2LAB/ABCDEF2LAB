@@ -60,6 +60,10 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	if err != nil || len(details) != 2 || details[0].ID != textID || details[1].ID != resultID {
 		t.Fatalf("terminal detail boundary: details=%+v err=%v", details, err)
 	}
+	latest, err := store.latestWorkerOutput(intentID, true)
+	if err != nil || latest == nil || latest.ID != resultID {
+		t.Fatalf("terminal latest output boundary: latest=%+v err=%v", latest, err)
+	}
 
 	// Reopening a source intent must close every inherited activity read even if
 	// callers still hold a stale terminal-state snapshot.
@@ -85,6 +89,15 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	details, err = store.ActivityByIDsForTerminalIntents([]int64{textID, resultID})
 	if err != nil || len(details) != 0 {
 		t.Fatalf("reopened intent leaked through detail: details=%+v err=%v", details, err)
+	}
+	latest, err = store.latestWorkerOutput(intentID, true)
+	if err != nil || latest != nil {
+		t.Fatalf("reopened intent leaked through latest output: latest=%+v err=%v", latest, err)
+	}
+	// 이 회차 자신의 의도는 진행 중이어도 읽는다(경계는 연결 회차에만 건다).
+	latest, err = store.LatestWorkerOutput(intentID)
+	if err != nil || latest == nil || latest.ID != resultID {
+		t.Fatalf("local latest output: latest=%+v err=%v", latest, err)
 	}
 }
 
