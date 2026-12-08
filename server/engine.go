@@ -1056,6 +1056,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
 		e.EndLLMCall(t.ID)
 		e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
+		if err != nil {
+			// 이 라운드는 끝내지 못했다(모델 오류, 일시정지로 끊김 등). 비운 트리거를 되돌려 다음 라운드가 다시 본다. 원본은
+			// 버려서 다음 라운드가 어떤 의도가 끝났는지, 사람이 무엇을 바꿨는지 모른 채 계획했다. 라운드가 중간까지 그 트리거를
+			// 보고 움직였다면 다음 라운드에 같은 변화를 한 번 더 보지만, 상황 요약이 현재 상태를 함께 주니 놓치는 것보다 낫다.
+			t.requeueTriggers(triggers)
+		}
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s 계획 오류: %v", t.ID, err)
@@ -1097,6 +1103,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 }
 
 func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
+	var claimLog claimFailureLog
 	for {
 		select {
 		case <-ctx.Done():
@@ -1134,7 +1141,7 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}
-		claimed := e.runWorkerStep(ctx, t, name, worker)
+		claimed := e.runWorkerStep(ctx, t, name, worker, &claimLog)
 		e.decInflight(t.ID)
 		e.maybeParkControlledTask(t)
 		if !claimed && sleepCtx(ctx, 800*time.Millisecond) {
@@ -1145,13 +1152,14 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 
 // runWorkerStep claims one intent from the frontier and fully settles it via
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
-// only caller.
-func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker *agent.Worker) bool {
+// only caller. claimLog는 그 Worker의 할 일 조회 실패 로그 상태다(nil이면 실패마다 남긴다).
+func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker *agent.Worker, claimLog *claimFailureLog) bool {
 	if e.firstModelBudget.LimitReached() {
 		return false
 	}
 	ctx = e.withRuntimeHooks(ctx)
-	intent := e.claimNext(t, name)
+	intent, err := e.claimNext(t, name)
+	claimLog.observe(name, t.ID, err)
 	if intent == nil {
 		return false
 	}
@@ -1512,12 +1520,47 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
-func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	fr, _ := t.Store.Frontier(20)
+// claimFrontierLimit는 Worker가 한 번에 훑는 열린 의도 수다(원본 값).
+const claimFrontierLimit = 20
+
+// claimNext는 열린 의도 하나를 잡는다. 잡을 것이 없으면 nil, nil이다. 조회나 잡기가 실패하면 그 오류를 돌려줘 "할 일 없음"과
+// 구별한다(원본은 오류를 버려 DB 장애가 조용히 할 일 없음으로 보였다). 한 의도를 잡다 실패해도 다음 의도는 시도한다.
+func (e *Engine) claimNext(t *Task, name string) (*db.Node, error) {
+	fr, err := t.Store.Frontier(claimFrontierLimit)
+	if err != nil {
+		return nil, err
+	}
+	var claimErr error
 	for _, in := range fr {
-		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
-			return in
+		ok, err := t.Store.ClaimIntent(in.ID, name)
+		if err != nil {
+			claimErr = err
+			continue
+		}
+		if ok {
+			return in, nil
 		}
 	}
-	return nil
+	return nil, claimErr
+}
+
+// claimFailureLog는 Worker 하나의 할 일 조회 실패를 처음 실패할 때와 회복할 때만 로그로 남긴다. Worker 루프는 할 일이 없으면
+// 짧게 쉬고 다시 돌아, 매번 남기면 DB 장애 동안 로그가 넘친다. Worker 루프 하나가 혼자 쓰므로 잠금이 없다.
+type claimFailureLog struct{ failing bool }
+
+func (l *claimFailureLog) observe(worker, taskID string, err error) {
+	if l == nil {
+		if err != nil {
+			log.Printf("[worker %s] task %s 할 일 조회 실패: %s", worker, taskID, dropReason(err))
+		}
+		return
+	}
+	switch {
+	case err != nil && !l.failing:
+		l.failing = true
+		log.Printf("[worker %s] task %s 할 일 조회 실패, 회복할 때까지 다시 남기지 않음: %s", worker, taskID, dropReason(err))
+	case err == nil && l.failing:
+		l.failing = false
+		log.Printf("[worker %s] task %s 할 일 조회 회복", worker, taskID)
+	}
 }
