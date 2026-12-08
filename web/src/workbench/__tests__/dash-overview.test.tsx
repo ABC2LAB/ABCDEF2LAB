@@ -714,7 +714,7 @@ const vrow = (it: Vuln, host = "a.example"): VulnRow => ({
   fu: "none",
 });
 
-it("전체 취약점 표: 위험도 버튼 · 찾기 · 대상 고르기로 거르고(판정 · 이행점검 거르기 버튼은 없다, 사용자 12/01), 10줄 뒤는 더 보기 · 접기, 줄을 누르면 그 줄로 연다", () => {
+it("전체 취약점 표: 위험도 버튼 · 찾기 · 대상 고르기로 거르고(판정 · 이행점검 거르기 버튼은 없다, 사용자 12/01), 줄은 처음부터 다 그리고 목록 칸 안에서만 스크롤하며(더 보기 · 접기 없음, 사용자 12/08), 줄을 누르면 그 줄로 연다", () => {
   const rows: VulnRow[] = [
     vrow(vuln("c1", "c", "hi", "2026-11-28T01:00:00Z", { title: "주문 조회" })),
     ...Array.from({ length: 11 }, (_, i) => vrow(vuln(`r${i}`, "r", "lo", "2026-11-28T01:00:00Z"), "b.example")),
@@ -735,20 +735,23 @@ it("전체 취약점 표: 위험도 버튼 · 찾기 · 대상 고르기로 거�
       .map((b) => b.textContent);
   expect(labels()).toEqual(["전체13", "높음1", "낮음12"]);
   const list = () => screen.queryAllByRole("listitem");
-  expect(list()).toHaveLength(10);
-  expect(list()[0]).toHaveTextContent(/^높음주문 조회GET \/api\/c1a\.example확정/);
-  fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+  // 13줄을 처음부터 다 그린다 — [더 보기] · [접기] 없음(사용자 12/08)
   expect(list()).toHaveLength(13);
-  expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
-  // 펼친 뒤엔 접기로 처음 10줄로 돌아간다(사용자 11/30)
-  fireEvent.click(screen.getByRole("button", { name: "접기" }));
-  expect(list()).toHaveLength(10);
-  expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
+  expect(list()[0]).toHaveTextContent(/^높음주문 조회GET \/api\/c1a\.example확정/);
+  expect(screen.queryByRole("button", { name: /더 보기|접기/ })).toBeNull();
+  // 줄 목록 칸이 스스로 스크롤한다(높이 상한 + overflow-y auto). 거르기 줄 · 머리 줄은 그 칸 밖이다
+  const ul = screen.getByRole("list");
+  expect(ul.className).toMatch(/ov-vrows/);
+  expect(ul).not.toContainElement(within(sev).getByRole("button", { name: /^전체/ }));
+  const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === ".ov-vrows")?.[2] ?? "";
+  expect(rule).toMatch(/max-height:/);
+  expect(rule).toMatch(/overflow-y:\s*auto/);
 
   fireEvent.click(within(sev).getByRole("button", { name: /^높음/ }));
   expect(list().map((li) => li.textContent)).toEqual([expect.stringContaining("주문 조회")]);
   fireEvent.click(within(sev).getByRole("button", { name: /^전체/ }));
-  expect(list()).toHaveLength(10);
+  expect(list()).toHaveLength(13);
 
   fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
     target: { value: "/api/c1" },

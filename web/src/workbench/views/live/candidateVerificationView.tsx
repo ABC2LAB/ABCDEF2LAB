@@ -603,16 +603,20 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   // 종류 조회 실패 · 다시 읽기(#1064 이경준 리뷰 P3): 한 번 실패하면 화면을 다시 열기 전까지 요청 버튼이 막히던 것을 다시 읽게 한다
   const [kindFailed, setKindFailed] = useState(false);
   const [kindTry, setKindTry] = useState(0);
+  // 다시 읽는 동안: 실패 표시(버튼 · 빈 안내)는 그대로 두고 버튼만 잠깐 끈다. 전엔 누를 때마다 버튼이 사라지고 '읽는 중' 글로
+  // 바뀌었다가 돌아와서, 계속 누르면 칸이 깜빡이고 줄이 바뀌었다(사용자 12/08)
+  const [kindLoading, setKindLoading] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: kindTry 는 다시 읽기 트리거
   useEffect(() => {
     let live = true;
     setAccessReview(null);
     setFunctionReview(false);
     setAmbiguous(false);
-    setKindFailed(false);
+    setKindLoading(true);
     getCandidateAccessPolicy(taskId, Number(candidate))
       .then((view) => {
         if (!live) return;
+        setKindFailed(false);
         if (view.status === "kind_ambiguous") {
           setAmbiguous(true);
           return;
@@ -624,6 +628,9 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
         if (!live) return;
         setAccessReview(null);
         setKindFailed(true);
+      })
+      .finally(() => {
+        if (live) setKindLoading(false);
       });
     return () => {
       live = false;
@@ -744,7 +751,13 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
           </button>
           {requestHint ? <span className={s.help}>{requestHint}</span> : null}
           {kindFailed ? (
-            <button className={cx(s.btn, s.sm)} type="button" onClick={() => setKindTry((n) => n + 1)}>
+            <button
+              className={cx(s.btn, s.sm)}
+              type="button"
+              disabled={kindLoading}
+              aria-busy={kindLoading}
+              onClick={() => setKindTry((n) => n + 1)}
+            >
               후보 종류 다시 읽기
             </button>
           ) : null}

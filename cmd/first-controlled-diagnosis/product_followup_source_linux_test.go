@@ -103,7 +103,7 @@ func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 	src, reason := productFollowupSource(t.Context(), runs, v, func(_ context.Context, got productFollowupVerdict) (map[string]string, error) {
 		asked = got
 		return original, nil
-	})
+	}, nil)
 	if reason != "" {
 		t.Fatal(reason)
 	}
@@ -197,15 +197,47 @@ func TestProductFollowupSourceRefusals(t *testing.T) {
 			if tc.accounts != nil {
 				accounts = tc.accounts
 			}
-			if _, reason := productFollowupSource(t.Context(), runs, v, accounts); reason != followup.ReasonOriginalRequestUnavailable {
+			if _, reason := productFollowupSource(t.Context(), runs, v, accounts, nil); reason != followup.ReasonOriginalRequestUnavailable {
 				t.Fatalf("사유 %q", reason)
+			}
+			// 사유는 모두 같고, 거절한 검사는 단계 이름으로 가른다(서버 로그).
+			want, ok := sourceRefusalSteps[name]
+			if _, reason, step := productFollowupSourceStep(t.Context(), runs, v, accounts, nil); !ok || reason != followup.ReasonOriginalRequestUnavailable || step != want {
+				t.Fatalf("단계 %q, 기대 %q(표에 있음 %v)", step, want, ok)
 			}
 		})
 	}
 	runs, v, _ := followupSourceFixture(t)
-	if _, reason := productFollowupSource(t.Context(), runs, v, nil); reason != followup.ReasonOriginalRequestUnavailable {
+	if _, reason, step := productFollowupSourceStep(t.Context(), runs, v, nil, nil); reason != followup.ReasonOriginalRequestUnavailable ||
+		step != productFollowupStepSourceInput {
 		t.Fatal("계정 읽기 없음")
 	}
+}
+
+// sourceRefusalSteps는 TestProductFollowupSourceRefusals 경우마다 거절한 검사 이름이다.
+var sourceRefusalSteps = map[string]string{
+	"record integrity failed": productFollowupStepSourceRecord,
+	"seal inclusion failed":   productFollowupStepSourceRecord,
+	"job ref escapes":         productFollowupStepFrozenPolicy,
+	"job ref with path":       productFollowupStepFrozenPolicy,
+	"other job":               productFollowupStepFrozenPolicy,
+	"policy ref":              productFollowupStepFrozenPolicy,
+	"policy digest":           productFollowupStepFrozenPolicy,
+	"approval revision":       productFollowupStepFrozenPolicy,
+	"run ref":                 productFollowupStepConfirmationBinding,
+	"e2 policy ref":           productFollowupStepConfirmationBinding,
+	"generation":              productFollowupStepConfirmationBinding,
+	"instance":                productFollowupStepConfirmationBinding,
+	"value differs":           productFollowupStepConfirmationVerdict,
+	"type not judged":         productFollowupStepConfirmationVerdict,
+	"empty type":              productFollowupStepSourceInput,
+	"declaration tampered":    productFollowupStepFrozenDeclaration,
+	"result unknown field":    productFollowupStepConfirmationBinding,
+	"result trailing value":   productFollowupStepConfirmationBinding,
+	"result other version":    productFollowupStepConfirmationBinding,
+	"result missing":          productFollowupStepConfirmationBinding,
+	"accounts unreadable":     productFollowupStepRunAccounts,
+	"accounts empty":          productFollowupStepRunAccounts,
 }
 
 // 원래 계정 판은 그 회차 실행 결속(policy.json + 해시가 맞는 authority.json)에서만 읽는다. 결속이 판정 행과 다르거나 지금 발급

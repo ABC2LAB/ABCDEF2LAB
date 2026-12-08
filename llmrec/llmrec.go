@@ -465,7 +465,7 @@ func (r *Recorder) bodyChoices(call recordedCall) []recordTexts {
 		return envelopeChoice(call.errorCode, marker, marker)
 	}
 	prompt := clipText(reqText, promptHeadBytes, promptTailBytes)
-	answer := clipText(respText, responseHeadBytes, 0)
+	answer := clipText(respText, responseHeadBytes, responseTailBytes)
 	return append(envelopeChoice(call.errorCode, prompt, answer),
 		envelopeChoice(call.errorCode, droppedText(prompt, droppedRunLimit), droppedText(answer, droppedRunLimit))...)
 }

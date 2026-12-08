@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Autumn-27/artex/diagnosisprep"
@@ -46,5 +47,21 @@ func TestAccessReviewPrincipalsApply(t *testing.T) {
 	}
 	if got, ok := observed.apply(&diagnosisprep.ProductPolicySource{}); !ok || got.Present {
 		t.Fatal("선언 없음 처리")
+	}
+}
+
+// 이행점검 준비가 읽는 방향 기록: 칸이 일부만 있는 기록은 "기록 없음"이 아니라 오류다(저장소 CHECK가 막는 행이라 DB 시험으로는
+// 닿지 않는다).
+func TestAccessReviewPrincipalsReadDirection(t *testing.T) {
+	if d, found, err := (accessReviewPrincipals{broken: true}).readDirection(); !errors.Is(err, ErrAccessReviewDirection) || found || d != (AccessReviewDirection{}) {
+		t.Fatalf("일부만 있는 기록: %+v %v %v", d, found, err)
+	}
+	if d, found, err := (accessReviewPrincipals{}).readDirection(); err != nil || found || d != (AccessReviewDirection{}) {
+		t.Fatalf("기록 없음: %+v %v %v", d, found, err)
+	}
+	p := accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a", declarationDigest: "s"}
+	want := AccessReviewDirection{Direction: report.AccessReadDirectionObservation, OwnerLabel: "tester-b", CrossLabel: "tester-a", DeclarationDigest: "s"}
+	if d, found, err := p.readDirection(); err != nil || !found || d != want {
+		t.Fatalf("기록 있음: %+v %v %v", d, found, err)
 	}
 }

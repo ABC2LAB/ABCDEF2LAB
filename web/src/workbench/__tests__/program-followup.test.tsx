@@ -323,7 +323,11 @@ describe("프로그램 재현 파서 · 조회", () => {
   it("새 요청 키는 서버 키 규칙에 맞고, 사유 글은 v1 범위 · 승인 만료 재등록을 말한다(팀 결정 6B · 8B)", () => {
     expect(newProgramKey("product-verdict-7")).toMatch(SERVER_KEY);
     expect(newProgramKey("candidate-123456789012345678", Number.MAX_SAFE_INTEGER, 0.999999)).toMatch(SERVER_KEY);
-    expect(programReasonText("original_request_unavailable")).toContain("v1은 표식 기반 확정만");
+    expect(programReasonText("original_request_unavailable")).toContain("표식 기반 확정과 읽기 기반(객체 조회) 확정만");
+    // 객체 ID 글자 때문에 거절된 계획은 '기록 없음'과 다른 글이다
+    expect(programReasonText("object_id_not_supported")).toContain("그대로 보낼 수 없는 글자");
+    expect(programReasonText("object_id_not_supported")).not.toBe(programReasonText("original_request_unavailable"));
+    expect(programErrorText(new ApiError(409, "object_id_not_supported"))).toContain("그대로 보낼 수 없는 글자");
     expect(programReasonText("scope_changed")).toMatch(/대상 승인 만료.*다시 등록/);
     expect(programReasonText("followup_execution_cancelled")).toBe(
       "후속 실행이 중지됐어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요",
@@ -493,7 +497,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(row).toHaveTextContent("E③ 확정");
     expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
-    expect(screen.getByText(/v1은 표식 기반 확정만 자동 재현해요/)).toBeInTheDocument();
+    expect(screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/)).toBeInTheDocument();
     expect(screen.getByText(/대시보드 '조치 완료'에 넣지 않아요/)).toBeInTheDocument();
     // 담당자 표 쪽(뒤 회차 없음)과 탭 수는 그대로
     expect(screen.getByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();

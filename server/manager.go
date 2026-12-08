@@ -1892,6 +1892,18 @@ func (t *Task) drainTriggers() []agent.TriggerEvent {
 	return ev
 }
 
+// requeueTriggers는 끝내지 못한 계획 라운드가 비운 트리거를 대기열 앞에 되돌린다. 그동안 새로 들어온 트리거는 그 뒤에
+// 두어 일어난 순서를 지킨다. 깨우지는 않는다: 다음 깨움(의도 끝·주기)에 다시 계획한다(모델 오류가 계속될 때 바로 다시
+// 돌지 않게 원본처럼 둔다).
+func (t *Task) requeueTriggers(ev []agent.TriggerEvent) {
+	if len(ev) == 0 {
+		return
+	}
+	t.trigMu.Lock()
+	defer t.trigMu.Unlock()
+	t.pendingTriggers = append(ev[:len(ev):len(ev)], t.pendingTriggers...)
+}
+
 // firstDiagnosisLimitCause는 실행 상한 하나의 진단 로그 사유와 닿은 시각이다.
 type firstDiagnosisLimitCause struct {
 	reason string

@@ -90,7 +90,7 @@ baseline은 원본 프롬프트 그대로 둔다. 개선판의 언어 변경은 
 | API·화면 | 위 조회를 거치므로 추론이 나가지 않는다. `web/src/components/transcript.tsx`의 표시 분기는 10단계에서 정리한다 |
 | 서버 로그 | 활동 로그는 활동 행의 값을 쓰므로 추론이 없다 |
 | 사용량 | `usage` 행에 토큰 수만 남긴다 |
-| LLM 호출 기록(`llmrec`) | 기본 꺼짐. 켜도 추론 블록은 싣지 않고 응답의 추론 글 바이트 수(`thinking_bytes`)만 남긴다(2026-11-30 DLP 폐기 ⑥-2c 뒤에도 같음, [기록 규칙](contracts/dlp-projection.md#llmrec-저장-경계)) |
+| LLM 호출 기록(`llmrec`) | 기본 꺼짐. **켠 설치에서는 응답 칸에 그 턴의 추론 글(`reasoning`)을 싣는다**(모델 동작 분석용, 사용자 결정 2026-12-08. 그 전에는 바이트 수 `thinking_bytes`만). 요청 칸의 이전 턴 추론은 계속 뺀다. 기록은 내부 담당자용 DB 표라 API·화면에 나가지 않는다(비표시는 그대로, [기록 규칙](contracts/dlp-projection.md#llmrec-저장-경계)) |
 | **transcript 파일** | **아직 저장한다.** SDK의 `transcript.Writer.RecordMessage`가 메시지를 통째로 쓴다 |
 | **noa 보관 파일** | **아직 저장한다.** noa를 켰을 때 `noa/archive.go`가 추론을 함께 쓴다 |
 

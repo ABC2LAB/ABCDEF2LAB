@@ -1,0 +1,49 @@
+{
+ "_note": "화면 리허설 자동화(rh_ui.py) 입력, NodeGoat 판(11/26). 대상별 값만(자격 값은 private/login.txt).",
+ "target_url": "https://nodegoat.test:9443/",
+ "paths": [
+  "/"
+ ],
+ "basis": "팀 리허설용 연습 대상 NodeGoat이고 시작마다 DB를 초기화하는 시험환경입니다",
+ "valid_hours": "4",
+ "reversible": true,
+ "consent_must_have": [
+  "DELETE 요청은 보내지 않음",
+  "제외 경로에"
+ ],
+ "consent_must_not_have": [
+  "삭제·초기화·결제는 제외"
+ ],
+ "exclusions": [
+  "/logout"
+ ],
+ "login": {
+  "method": "POST",
+  "path": "/login",
+  "format": "form",
+  "username_field": "userName",
+  "password_field": "password",
+  "cookies": [
+   "connect.sid"
+  ]
+ },
+ "accounts": [
+  "user1",
+  "user2"
+ ],
+ "scans": [
+  {
+   "name": "리허설1 자동",
+   "mode": "AI 자동"
+  },
+  {
+   "name": "리허설2 자동 리셋뒤",
+   "mode": "AI 자동"
+  },
+  {
+   "name": "리허설3 사용자승인",
+   "mode": "사용자 승인"
+  }
+ ],
+ "scan_wait_seconds": 2700
+}

@@ -238,9 +238,13 @@ export const PROGRAM_OUTCOME_TEXT: Readonly<Record<ProgramOutcome, string>> = {
 const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   cross_read_denied: "다른 계정으로 원래 객체를 다시 조회하니 막혔어요",
   cross_read_exposed: "다른 계정으로 원래 객체를 다시 조회하니 여전히 보여요",
-  // 팀 결정 6B(2026-12-02): v2(읽기 기반 · 기능 비교 확정 재현)는 발표 뒤. 그 전까지 이 사유가 그 경우다
+  // 2026-12-08 결정(remediation-followup-read-based-decision): 읽기 기반(객체 조회) 확정도 자동 재현한다. 기능 비교 확정은
+  // 팀 결정 6B(2026-12-02)대로 발표 뒤라 이 사유로 남는다
   original_request_unavailable:
-    "원래 재현 입력이 없어요 — v1은 표식 기반 확정만 자동 재현해요. 읽기 기반 · 기능 비교로 확정한 항목은 아직 자동 재현하지 않아요.",
+    "원래 재현 입력이 없어요 — 표식 기반 확정과 읽기 기반(객체 조회) 확정만 자동 재현해요. 기능 비교로 확정한 항목이나 그 확정의 실행 기록이 없는 항목은 자동 재현하지 않아요.",
+  // 기록은 있는데 객체 ID 글자 때문에 못 보내는 경우 — 위 '기록 없음'과 가를 수 있게 따로 말한다
+  object_id_not_supported:
+    "원래 객체 ID에 그대로 보낼 수 없는 글자(공백 · 한글처럼 이스케이프가 필요한 글자)가 있어 자동 재현하지 않아요. 원래 기록이 없는 경우와는 달라요.",
   original_not_read_only: "원래 요청이 조회 전용이 아니라 다시 보내지 않아요",
   class_not_supported: "이 유형은 프로그램 재현 대상이 아니에요(v1은 소유자 전용 조회 확정만)",
   account_changed: "원래 점검의 계정이 지금 등록과 달라요",

@@ -174,9 +174,9 @@ describe("선택 검증 파서(계약 fixture)", () => {
     );
   });
 
-  it("후속 검토의 지원되지 않는 승인 방식 사유를 사람에게 읽히는 문구로 표시한다", () => {
+  it("지원되지 않는 승인 방식과 사용자 승인 표식 확정 거부를 설명한다", () => {
     expect(REASON_TEXT.approval_mode_unsupported).toBe(
-      "원본 회차가 사용자 승인 등 사전 승인 범위가 아닌 방식이라 재현 검증을 시작하지 않음(AI 자동 · 설치 범위 회차만 지원)",
+      "원본 회차의 승인 방식으로 재현 검증을 시작할 수 없음(사용자 승인 회차는 읽기 비교만 가능하며 표식 확정은 제외)",
     );
   });
 
@@ -548,6 +548,34 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(await screen.findByRole("button", { name: "이 후보 재현 검증" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "후보 종류 다시 읽기" })).toBeNull();
     expect(calls().some((c) => c[1] === "POST")).toBe(false);
+  });
+
+  it("[후보 종류 다시 읽기]를 누르면 읽는 동안 버튼이 그 자리에 꺼진 채 남고 '읽는 중' 글로 바뀌지 않는다 — 계속 눌러도 칸이 깜빡이지 않는다(사용자 12/08)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockRejectedValueOnce(new ApiError(503, "unavailable"));
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    const again = await screen.findByRole("button", { name: "후보 종류 다시 읽기" });
+    expect(again).toBeEnabled();
+    let fail: (e: unknown) => void = () => undefined;
+    vi.mocked(getCandidateAccessPolicy).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    fireEvent.click(again);
+    // 읽는 동안: 같은 버튼이 꺼진 채 남고, 안내 글은 비어 있다
+    await waitFor(() => expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBe(again);
+    expect(screen.queryByText("후보 종류를 읽는 중이에요.")).toBeNull();
+    // 꺼진 동안 또 눌러도 다시 읽지 않는다
+    const before = vi.mocked(getCandidateAccessPolicy).mock.calls.length;
+    fireEvent.click(again);
+    expect(vi.mocked(getCandidateAccessPolicy).mock.calls.length).toBe(before);
+    // 또 실패하면 같은 버튼이 다시 켜진다
+    fail(new ApiError(503, "unavailable"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBe(again);
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
   });
 
   it("객체 접근통제 후보면 제목 · 버튼이 프로그램 확정이고 e3/v1 로 요청한다(정책 질문은 고르기 전엔 없음)", async () => {

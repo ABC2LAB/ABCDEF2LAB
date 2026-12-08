@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/llmpolicy"
@@ -15,16 +16,19 @@ import (
 )
 
 // 기록 칸 규칙(DLP 폐기 ⑥-2c, 사용자 결정 2026-11-30). 바이트 수는 칸에 넣기 전 원래 글 기준이다.
+// 한도는 모델 동작 분석(헤매는 지점 찾기)에 맞춘다(사용자 결정 2026-12-08). 기록은 켠 설치에서만 남는다.
 const (
 	// recordFormat은 request_body·response_body 칸의 봉투 형식 이름이다. 형식을 바꾸면 이름도 바꾼다.
 	recordFormat = "llmrec_text_v1"
-	// 프롬프트 칸은 앞(지침·처음 문맥)과 뒤(가장 최근 대화)를 남긴다.
+	// 프롬프트 칸은 앞(지침·처음 문맥)과 뒤(가장 최근 대화)를 남긴다. 뒤는 Planner 라운드 입력(그래프 전체)이나 큰 도구
+	// 결과처럼 한 번에 들어온 입력이 통째로 남을 만큼 둔다. 그보다 앞의 대화는 같은 세션의 이전 행에 있다.
 	promptHeadBytes = 32 << 10
-	promptTailBytes = 96 << 10
-	// 응답 칸은 앞만 남긴다(도구 호출을 먼저 직렬화한다).
-	responseHeadBytes = 64 << 10
-	// runRecordLimitBytes는 회차(task) 하나가 llm_records 본문 칸에 쓸 수 있는 총량이다.
-	runRecordLimitBytes = 256 << 20
+	promptTailBytes = 224 << 10
+	// 응답 칸은 앞(도구 호출·답 글·추론 시작)과 뒤(추론 끝)를 남긴다. 응답은 출력 토큰 상한에 묶여 보통 다 들어간다.
+	responseHeadBytes = 192 << 10
+	responseTailBytes = 64 << 10
+	// runRecordLimitBytes는 회차(task) 하나가 llm_records 본문 칸에 쓸 수 있는 총량이다. 긴 회차도 끝까지 남게 둔다.
+	runRecordLimitBytes = 1 << 30
 )
 
 // 본문을 남기지 못한 까닭. 고정 값만 쓴다(원문·오류 글을 넣지 않는다).
@@ -90,7 +94,7 @@ type recordedThinking struct {
 }
 
 // recordedRequest는 프롬프트 칸의 직렬화 순서다. 작은 설정 칸과 지침(system)을 앞에, 대화(messages)를 뒤에 둬서 앞
-// 32 KiB에 지침·처음 문맥이, 뒤 96 KiB에 가장 최근 대화가 남는다. 도구는 이름만 싣는다(전체 schema는 빌드마다 같다).
+// 32 KiB에 지침·처음 문맥이, 뒤 224 KiB에 가장 최근 대화가 남는다. 도구는 이름만 싣는다(전체 schema는 빌드마다 같다).
 type recordedRequest struct {
 	MaxTokens   int               `json:"max_tokens"`
 	Temperature *float64          `json:"temperature,omitempty"`
@@ -103,7 +107,7 @@ type recordedRequest struct {
 }
 
 // requestView는 원본 ARTEX의 serializeRequest와 같은 칸을 같은 의미로 싣는다(thinking은 실제로 보낸 유효값). 대화 안의
-// 모델 추론 블록은 싣지 않는다(내부 추론 비저장, docs/engine-language-migration.md 6단계).
+// 이전 턴 추론 블록은 싣지 않는다. 그 추론은 그 턴을 답한 행의 응답 칸(reasoning)에 이미 있다.
 func (r *Recorder) requestView(req llm.CompletionRequest) recordedRequest {
 	view := recordedRequest{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Stop: req.Stop, System: req.System, Messages: messagesWithoutThinking(req.Messages)}
 	effType := r.thinkingType
@@ -123,13 +127,15 @@ func (r *Recorder) requestView(req llm.CompletionRequest) recordedRequest {
 	return view
 }
 
-// recordedResponse는 응답 칸의 직렬화 순서다. 앞 64 KiB에 끝난 까닭·사용량·도구 호출이 먼저 남는다. 추론 블록은 싣지
-// 않고 그 글 바이트 수만 남긴다(내부 추론 비저장).
+// recordedResponse는 응답 칸의 직렬화 순서다. 끝난 까닭·사용량·도구 호출·답 글을 앞에, 모델 추론 글(reasoning)을 맨
+// 뒤에 둬서 칸이 잘려도 행동과 추론의 시작·끝이 남는다. 추론 블록이 여럿이면 순서대로 빈 줄로 잇는다. thinking_bytes는
+// 잇기 전 추론 글 바이트 합이다.
 type recordedResponse struct {
 	StopReason    string             `json:"stop_reason"`
 	Usage         llm.Usage          `json:"usage"`
 	ThinkingBytes int                `json:"thinking_bytes,omitempty"`
 	Content       []llm.ContentBlock `json:"content"`
+	Reasoning     string             `json:"reasoning,omitempty"`
 }
 
 // marshalRecord는 v를 직렬화한다. 메시지 안의 도구 입력(json.RawMessage)이 올바른 JSON이 아니면 직렬화가 실패하므로,
@@ -152,7 +158,7 @@ func (r *Recorder) requestText(req llm.CompletionRequest) (string, error) {
 
 func responseText(msg llm.Message, stopReason string, usage llm.Usage) (string, error) {
 	content, thinking := withoutThinking(msg.Content)
-	view := recordedResponse{StopReason: stopReason, Usage: usage, ThinkingBytes: thinking, Content: responseBlocks(content)}
+	view := recordedResponse{StopReason: stopReason, Usage: usage, ThinkingBytes: thinking, Content: responseBlocks(content), Reasoning: reasoningText(msg.Content)}
 	return marshalRecord(view, func() any {
 		view.Content = recordableBlocks(view.Content)
 		return view
@@ -173,6 +179,17 @@ func responseBlocks(blocks []llm.ContentBlock) []llm.ContentBlock {
 		}
 	}
 	return out
+}
+
+// reasoningText는 추론 블록의 글을 순서대로 빈 줄로 이은 것이다. 서명(Signature)은 제공자 검증용이라 싣지 않는다.
+func reasoningText(blocks []llm.ContentBlock) string {
+	var parts []string
+	for _, block := range blocks {
+		if block.Type == llm.BlockThinking && block.Thinking != "" {
+			parts = append(parts, block.Thinking)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // withoutThinking은 추론 블록을 뺀 사본과 뺀 추론 글 바이트 수다. 추론 블록이 없으면 원래 조각을 그대로 돌려준다.

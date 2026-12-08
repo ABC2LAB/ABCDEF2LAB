@@ -34,6 +34,8 @@ type productRoleDB struct {
 	runtime   *sql.DB
 	writer    *sql.DB
 	trace     *productRoleTrace
+	// dsn은 역할별 접속 문자열이다. 설치 DSN 파일로만 DB를 여는 경로(candidateDatabase 등)를 실제로 돌리는 시험이 쓴다.
+	dsn map[string]string
 }
 
 // productRoleFailure는 설치 역할로 실행한 SQL이 PostgreSQL 오류로 끝난 한 건이다.
@@ -177,7 +179,7 @@ func newProductRoleDB(t *testing.T, prefix string) *productRoleDB {
 	}
 	name := prefix + "_" + productRandom(8)
 	ident := func(s string) string { return pgx.Identifier{s}.Sanitize() }
-	out := &productRoleDB{trace: &productRoleTrace{}}
+	out := &productRoleDB{trace: &productRoleTrace{}, dsn: map[string]string{}}
 	created := []string{}
 	t.Cleanup(func() {
 		for _, pool := range []*sql.DB{out.api, out.runtime, out.writer} {
@@ -240,6 +242,7 @@ func newProductRoleDB(t *testing.T, prefix string) *productRoleDB {
 	open := func(role string) *sql.DB {
 		v := *u
 		v.User = url.UserPassword(role, password)
+		out.dsn[role] = v.String()
 		cfg, err := pgx.ParseConfig(v.String())
 		if err != nil {
 			t.Fatal(err)
