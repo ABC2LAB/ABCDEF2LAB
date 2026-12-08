@@ -681,7 +681,11 @@ func validJournalEvent(event Event, version string) bool {
 	if event.Index == 0 || event.Version != version || !knownJournalVersion(version) || !validJournalTime(event.At) {
 		return false
 	}
-	if version == VersionV1 && (event.Reason == Withheld || event.ResponseTruncated || event.Program != "") {
+	if version == VersionV1 && (event.Reason == Withheld || event.ResponseTruncated || event.Program != "" || event.DenialDetail != "") {
+		return false
+	}
+	// 거부 세부 사유는 policy_denied 거부 결과 행에만, 닫힌 목록 값으로 붙는다. 이 칸 전의 기록에는 없을 수 있다.
+	if event.DenialDetail != "" && (event.Stage != "result" || event.Decision != "denied" || event.Reason != PolicyDenied || !KnownDenial(event.DenialDetail)) {
 		return false
 	}
 	// 보류 결과는 허용해서 보냈고 대상이 답한 뒤 표현만 주지 않은 것이다. 끝까지 전달한 응답이 아니다. call_closed 행은

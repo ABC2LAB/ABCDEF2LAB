@@ -44,7 +44,7 @@ func TestSuccessfulRecorderACKProjectionHasContinuousIndices(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	if _, err := call.Reject(t.Context(), "CONNECT", Unsupported); err != nil {
+	if _, err := call.Reject(t.Context(), "CONNECT", Unsupported, ""); err != nil {
 		t.Fatal(err)
 	}
 	events := e.Events(0, 200)

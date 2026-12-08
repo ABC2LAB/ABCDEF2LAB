@@ -37,8 +37,8 @@ class TestJournalCounts(unittest.TestCase):
         counts = journal_counts(journal(CONTROL, RESULT, dict(RESULT, index=5), E3_IDENTITY, E3_AUDIT_ONLY))
         self.assertEqual((counts["headers"], counts["events"]), (1, 5))
         self.assertEqual(counts["e3_events"], 2)  # 프로그램 종류로 하나, E③ 감사 칸으로 하나
-        self.assertEqual(counts["by_kind"], {"control|-|allow|-": 1, "result|-|allow|-": 2, "result|e3_identity|allow|-": 1,
-                                             "intent|-|allow|-": 1})
+        self.assertEqual(counts["by_kind"], {"control|-|allow|-|-": 1, "result|-|allow|-|-": 2,
+                                             "result|e3_identity|allow|-|-": 1, "intent|-|allow|-|-": 1})
         self.assertNotIn("c1", json.dumps(counts))  # 호출 참조·메서드 같은 값은 옮기지 않는다
 
     def test_timeline_keeps_order_model_flag_and_time_only(self):
@@ -73,7 +73,7 @@ class TestJournalCounts(unittest.TestCase):
             with self.subTest(value=value):
                 counts = journal_counts(journal(dict(CONTROL, program=value, stage=value, decision=value, reason=value)))
                 self.assertEqual((counts["events"], counts["e3_events"]), (1, 0))
-                self.assertEqual(counts["by_kind"], {"invalid|invalid|invalid|invalid": 1})
+                self.assertEqual(counts["by_kind"], {"invalid|invalid|invalid|invalid|-": 1})
                 self.assertEqual({e["program"] for e in counts["timeline"]}, {"invalid"})
         # E③ 감사 칸이 있으면 program 값과 상관없이 E③ 사건이다
         self.assertEqual(journal_counts(journal(dict(E3_AUDIT_ONLY, program=[])))["e3_events"], 1)
@@ -81,9 +81,23 @@ class TestJournalCounts(unittest.TestCase):
         record = {"sequence": 1, "previous": "", "payload": {"action": ["confirmation_writes"]}, "digest": "d"}
         self.assertEqual(declaration_counts(lines(record))["by_action"], {"invalid": 1})
 
+    def test_denial_detail_is_part_of_the_kind(self):
+        # 최민준 결정(12/08): 회차별로 평가 내보내기의 denied_by_detail과 맞춰 보도록 거부 세부 사유도 종류 키에 넣는다.
+        denied = dict(RESULT, decision="denied", reason="policy_denied", denial_detail="path_out_of_scope")
+        counts = journal_counts(journal(denied, dict(denied, index=6), dict(denied, index=7, denial_detail="excluded_path"),
+                                        dict(denied, index=8, denial_detail=None), dict(denied, index=9, denial_detail=["x"]),
+                                        dict(denied, index=10, denial_detail="Path/../x")))
+        self.assertEqual(counts["by_kind"], {"result|-|denied|policy_denied|path_out_of_scope": 2,
+                                             "result|-|denied|policy_denied|excluded_path": 1,
+                                             "result|-|denied|policy_denied|-": 1,  # 칸 없는 옛 행
+                                             "result|-|denied|policy_denied|invalid": 2})
+        self.assertNotIn("Path", json.dumps(counts))
+        # 시각 순서 줄은 그대로 네 어휘만 싣는다
+        self.assertNotIn("denial_detail", counts["timeline"][0])
+
     def test_non_vocabulary_values_are_counted_as_invalid(self):
         counts = journal_counts(journal(dict(CONTROL, reason="Bad Value/../x", decision=7)))
-        self.assertEqual(counts["by_kind"], {"control|-|invalid|invalid": 1})
+        self.assertEqual(counts["by_kind"], {"control|-|invalid|invalid|-": 1})
         self.assertNotIn("Bad", json.dumps(counts))
 
     def test_missing_empty_and_broken_journals(self):
