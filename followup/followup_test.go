@@ -53,46 +53,46 @@ func TestPrepareUsesConfirmedEvidence(t *testing.T) {
 	}
 }
 
-// 재현할 수 없으면 송신 없이 고정 사유로 확인 못 함이다.
+// 재현할 수 없으면 송신 없이 고정 사유로 확인 못 함이다. 거절 단계는 검사마다 다른 이름이다(서버 로그로 어느 검사인지 가른다).
 func TestPrepareRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
-		mutate func(*Source, *Current)
-		want   string
+		mutate     func(*Source, *Current)
+		want, step string
 	}{
-		"not confirmed":   {func(s *Source, _ *Current) { s.Verdict = oracle.Undecidable }, ReasonClassNotSupported},
-		"digest mismatch": {func(s *Source, _ *Current) { s.Declaration.Identity.Path = "/whoami" }, ReasonOriginalRequestUnavailable},
-		"type missing":    {func(s *Source, _ *Current) { s.ResourceType = "order" }, ReasonOriginalRequestUnavailable},
+		"not confirmed":   {func(s *Source, _ *Current) { s.Verdict = oracle.Undecidable }, ReasonClassNotSupported, StepVerdictNotConfirmed},
+		"digest mismatch": {func(s *Source, _ *Current) { s.Declaration.Identity.Path = "/whoami" }, ReasonOriginalRequestUnavailable, StepDeclarationUnverified},
+		"type missing":    {func(s *Source, _ *Current) { s.ResourceType = "order" }, ReasonOriginalRequestUnavailable, StepTypeNotDeclared},
 		"roles undeclared": {func(s *Source, _ *Current) {
 			d := s.Declaration
 			d.OwnerAccountLabel, d.CrossAccountLabel, d.AccountsSamePrivilege = "", "", false
 			*s = refreeze(s, d)
-		}, ReasonOriginalRequestUnavailable},
+		}, ReasonOriginalRequestUnavailable, StepDeclarationPairInvalid},
 		"privilege unconfirmed": {func(s *Source, _ *Current) {
 			d := s.Declaration
 			d.AccountsSamePrivilege = false
 			*s = refreeze(s, d)
-		}, ReasonOriginalRequestUnavailable},
-		"original revision unknown": {func(s *Source, _ *Current) { delete(s.Accounts, "acct-b") }, ReasonOriginalRequestUnavailable},
-		"owner credential changed":  {func(_ *Source, c *Current) { c.Accounts["acct-a"] = "rev-a2" }, ReasonAccountChanged},
-		"cross account removed":     {func(_ *Source, c *Current) { delete(c.Accounts, "acct-b") }, ReasonAccountChanged},
+		}, ReasonOriginalRequestUnavailable, StepDeclarationPairInvalid},
+		"original revision unknown": {func(s *Source, _ *Current) { delete(s.Accounts, "acct-b") }, ReasonOriginalRequestUnavailable, StepOriginalAccountUnknown},
+		"owner credential changed":  {func(_ *Source, c *Current) { c.Accounts["acct-a"] = "rev-a2" }, ReasonAccountChanged, StepAccountRevisionChanged},
+		"cross account removed":     {func(_ *Source, c *Current) { delete(c.Accounts, "acct-b") }, ReasonAccountChanged, StepAccountRevisionChanged},
 		"id_path type": {func(s *Source, _ *Current) {
 			d := s.Declaration
 			d.Types = append([]e3contract.TypeDeclaration(nil), d.Types...)
 			d.Types[0].Create.IDField, d.Types[0].Create.IDPath = "", "id"
 			*s = refreeze(s, d)
-		}, ReasonOriginalRequestUnavailable},
-		"no created write": {func(s *Source, _ *Current) { s.Writes[0].Outcome = e3contract.WriteUnknown }, ReasonOriginalRequestUnavailable},
-		"other type write": {func(s *Source, _ *Current) { s.Writes[0].ResourceType = "order" }, ReasonOriginalRequestUnavailable},
+		}, ReasonOriginalRequestUnavailable, StepCreateIDFieldMissing},
+		"no created write": {func(s *Source, _ *Current) { s.Writes[0].Outcome = e3contract.WriteUnknown }, ReasonOriginalRequestUnavailable, StepCreatedObjectMissing},
+		"other type write": {func(s *Source, _ *Current) { s.Writes[0].ResourceType = "order" }, ReasonOriginalRequestUnavailable, StepCreatedObjectMissing},
 		"two created objects": {func(s *Source, _ *Current) {
 			s.Writes = append(s.Writes, e3contract.ConfirmationWrite{ResourceType: "book", Outcome: e3contract.WriteCreated, ObjectID: "e3id-other"})
-		}, ReasonOriginalRequestUnavailable},
-		"id with slash":     {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "a/b" }, ReasonOriginalRequestUnavailable},
-		"id needing escape": {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "my book" }, ReasonOriginalRequestUnavailable},
-		"read out of scope": {func(_ *Source, c *Current) { c.Allows = func(m, p string) bool { return p == "/me" } }, ReasonScopeChanged},
+		}, ReasonOriginalRequestUnavailable, StepCreatedObjectConflict},
+		"id with slash":     {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "a/b" }, ReasonOriginalRequestUnavailable, StepCreatedObjectNeedsEscape},
+		"id needing escape": {func(s *Source, _ *Current) { s.Writes[0].ObjectID = "my book" }, ReasonOriginalRequestUnavailable, StepCreatedObjectNeedsEscape},
+		"read out of scope": {func(_ *Source, c *Current) { c.Allows = func(m, p string) bool { return p == "/me" } }, ReasonScopeChanged, StepScopeNotAllowed},
 		"identity out of scope": {func(_ *Source, c *Current) {
 			c.Allows = func(m, p string) bool { return strings.HasPrefix(p, "/books/v1/") }
-		}, ReasonScopeChanged},
-		"no scope check": {func(_ *Source, c *Current) { c.Allows = nil }, ReasonScopeChanged},
+		}, ReasonScopeChanged, StepScopeNotAllowed},
+		"no scope check": {func(_ *Source, c *Current) { c.Allows = nil }, ReasonScopeChanged, StepScopeNotAllowed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := source(t, bookDeclaration())
@@ -103,7 +103,24 @@ func TestPrepareRefusals(t *testing.T) {
 			if _, reason := Prepare(src, cur); reason != tc.want {
 				t.Fatalf("사유 %q, 기대 %q", reason, tc.want)
 			}
+			if plan, reason, step := PrepareDetail(src, cur); reason != tc.want || step != tc.step || plan.Path != "" {
+				t.Fatalf("상세 사유 %q 단계 %q, 기대 %q %q", reason, step, tc.want, tc.step)
+			}
 		})
+	}
+}
+
+// 거절 단계 이름은 겹치지 않고 사유 이름과도 다르다(로그에서 사유와 단계를 헷갈리지 않게). 성공한 계획은 단계가 비어 있다.
+func TestPlanStepsDistinct(t *testing.T) {
+	seen := map[string]bool{}
+	for _, s := range PlanSteps {
+		if s == "" || seen[s] || slices.Contains(PlanReasons, s) {
+			t.Fatalf("단계 이름 %q", s)
+		}
+		seen[s] = true
+	}
+	if _, reason, step := PrepareDetail(source(t, bookDeclaration()), current()); reason != "" || step != "" {
+		t.Fatalf("성공한 계획에 사유·단계: %q %q", reason, step)
 	}
 }
 

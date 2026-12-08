@@ -127,17 +127,42 @@ func (c confirmedAccessReview) selectReview(t *testing.T, key string) int64 {
 	return id
 }
 
-// recordReviewVerdict는 후속 task에 그 후속 job·run 결속의 제품 판정 하나를 저장한다(실제 확정 단계가 남기는 모양).
+// reviewReadVerdict는 객체 수준 후속 검토가 실제로 내는 읽기 기반 판정이다(합성 입력을 판정기에 넣은 출력). 확정은 모든 사실이
+// 참인 경우, 판단 불가는 소유 확인만 모르는 경우다.
+func reviewReadVerdict(t *testing.T, value oracle.VerdictValue) oracle.OracleVerdict {
+	t.Helper()
+	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	c := oracle.ReadCase{
+		Policy: oracle.PolicyAssertion{ExpectedAccess: oracle.AccessDeny, Sharing: oracle.ResolvedNone, Delegation: oracle.ResolvedNone,
+			HasRegisteredSource: true, HintMatchesCanonical: true, ValidFrom: at.Add(-time.Hour), ValidUntil: at.Add(time.Hour)},
+		Subjects: oracle.ReadSubjects{Subjects: oracle.SubjectContext{OwnerStatus: oracle.SubjectVerified, EvaluatedStatus: oracle.SubjectVerified,
+			OwnerRef: "subject-a", EvaluatedRef: "subject-b"}, OwnerMember: oracle.StateYes, CrossMember: oracle.StateYes, SessionBound: oracle.StateYes},
+		Facts: oracle.ReadFacts{SameObject: oracle.StateYes, OwnerNormal: oracle.StateYes, Ownership: oracle.StateYes, CrossOpened: oracle.StateYes,
+			CrossOwnerIsOwner: oracle.StateYes, OwnerDataMatch: oracle.StateYes, AnonymousDenied: oracle.StateYes, ReflectionExcluded: oracle.StateYes,
+			TemplateExcluded: oracle.StateYes, ErrorExcluded: oracle.StateYes, AuditComplete: oracle.StateYes}}
+	if value != oracle.Confirmed {
+		c.Facts.Ownership = oracle.StateUnknown
+	}
+	judged := oracle.EvaluateRead(c, at)
+	if judged.Value != value {
+		t.Fatalf("합성 읽기 판정 %s, 기대 %s", judged.Value, value)
+	}
+	return judged
+}
+
+// recordReviewVerdict는 후속 task에 그 후속 job·run 결속의 제품 판정 하나를 저장한다(실제 확정 단계가 남기는 모양: 값·검사·사유는
+// 판정기 출력 그대로).
 func (c confirmedAccessReview) recordReviewVerdictKind(t *testing.T, kind string, value oracle.VerdictValue, candidateRefs []string) db.ProductVerdictResult {
 	t.Helper()
+	judged := reviewReadVerdict(t, value)
 	v := db.ProductVerdict{TaskID: c.followupTaskID,
 		Binding: db.ProductBinding{JobRef: c.jobID, RunRef: c.runRef, E2PolicyRef: "e2-policy-synthetic", GenerationRef: "generation-synthetic",
 			InstanceRef: "instance-synthetic", Policy: db.ProductPolicySource{Ref: "declaration-" + c.jobID,
 				DigestSHA256: productListDeclaration(), TargetApprovalRevision: "target-revision-1"}},
 		Checkpoint:   &db.ProductCheckpoint{JournalID: "journal-synthetic", Sequence: 12, MAC: strings.Repeat("c", 64)},
 		ResourceType: kind, ResourceRef: kind + ":" + strings.Repeat("b", 64), ModelTag: "synthetic-model",
-		Value: value, PolicyCheck: oracle.StateYes, IdentityCheck: oracle.StateYes, DataCheck: oracle.StateYes,
-		OracleReasons:  []oracle.JudgeReason{oracle.ReasonPolicyDenyResolved},
+		Value: judged.Value, PolicyCheck: judged.PolicyCheck, IdentityCheck: judged.IdentityCheck, DataCheck: judged.DataCheck,
+		OracleReasons:  judged.ReasonCodes,
 		ProductReasons: []string{}, CandidateRefs: candidateRefs,
 		Evidence:   []db.ProductEvidence{{CallRef: "call-" + kind, AttemptID: "attempt-" + kind, Sequence: 1}},
 		ObservedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}

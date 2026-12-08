@@ -199,8 +199,43 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 			if !slices.Contains(PlanReasons, reason) {
 				t.Fatalf("사유 %s가 계획 사유 목록에 없음", reason)
 			}
+			// 같은 사유라도 거절한 검사는 단계 이름으로 가른다(서버 로그).
+			want, ok := readRefusalSteps[name]
+			if _, r, step := PrepareDetail(src, cur); !ok || r != reason || step != want {
+				t.Fatalf("단계 %q, 기대 %q(표에 있음 %v)", step, want, ok)
+			}
 		})
 	}
+}
+
+// readRefusalSteps는 TestPrepareReadBasedRefusals 경우마다 거절한 검사 이름이다.
+var readRefusalSteps = map[string]string{
+	"no direction":                           StepReadDirectionMissing,
+	"unknown direction":                      StepReadDirectionMissing,
+	"no labels":                              StepReadDirectionPairMismatch,
+	"reversed pair in declaration direction": StepReadDirectionPairMismatch,
+	"label outside declared pair":            StepReadDirectionPairMismatch,
+	"same label twice":                       StepReadDirectionPairMismatch,
+	"no object path":                         StepReadObjectPathCount,
+	"two object paths":                       StepReadObjectPathCount,
+	"path of another template":               StepReadObjectPathShape,
+	"path with extra segment":                StepReadObjectPathShape,
+	"path with empty id":                     StepReadObjectPathShape,
+	"escaped path recorded":                  StepReadObjectPathShape,
+	"object id needs escaping":               StepReadObjectIDNeedsEscape,
+	"object id not ascii":                    StepReadObjectIDNeedsEscape,
+	"object id needs escaping but record has no direction": StepReadDirectionMissing,
+	"type missing from frozen declaration":                 StepTypeNotDeclared,
+	"type not read comparable":                             StepReadNotComparable,
+	"query id type":                                        StepReadQueryID,
+	"query id type with account changed":                   StepReadQueryID,
+	"frozen declaration digest mismatch":                   StepDeclarationUnverified,
+	"privilege not declared same":                          StepDeclarationPairInvalid,
+	"original account revision unknown":                    StepOriginalAccountUnknown,
+	"account changed":                                      StepAccountRevisionChanged,
+	"read path out of scope":                               StepScopeNotAllowed,
+	"identity path out of scope":                           StepScopeNotAllowed,
+	"not confirmed":                                        StepVerdictNotConfirmed,
 }
 
 // 시험 8: 조회 전용 종류(생성 선언 없음)와 배열 응답 종류도 읽기 기반으로 확정됐으면 계획이 만들어진다. 표식 확정으로는 여전히
