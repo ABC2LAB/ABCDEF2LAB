@@ -31,9 +31,7 @@ NT=$(echo $TG | wc -w); DNEED=$(( ${E3F_D_MIN:-50} + NT * ${E3F_LLM_RECORDS_GB_P
 DISK=$(MIN_DISK_GB=$DNEED python3 -I $G/resources.py disk); DRC=$?
 echo "disk $DISK"; echo "$DISK" >> $GATES
 [ $DRC = 0 ] || { echo "disk_low_or_unknown — 시작 안 함"; exit 2; }
-CLK=$(python3 -I $G/clock_drift.py 70 0.5); CRC=$?; echo "$CLK"
-printf '{"gate":"clock","rc":%d,"line":"%s"}\n' $CRC "$CLK" >> $GATES
-[ $CRC = 0 ] || { echo "clock_drift — 시작 안 함"; exit 2; }
+bash $G/clock_gate.sh $GATES || exit 2
 CREDIT=$(python3 -I $G/credit_check.py 6); CRC=$?
 echo "credit $CREDIT"; [ $CRC = 0 ] || { echo "credit_below_6_or_unknown — 시작 안 함"; exit 3; }
 gate() { # 기준은 그대로(heavy_ok.sh), 통과할 때까지 30초마다 최대 60분 기다린다(Windows 여유 메모리가 오르내린다)

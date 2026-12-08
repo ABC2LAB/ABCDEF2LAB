@@ -77,9 +77,7 @@ SETUP_ONLY=${CHAIN_SETUP_ONLY:-0}
 [ "$SETUP_ONLY" = 1 ] && echo "setup_only — 회차 없음, 모델 키 넣지 않음, 시계 검사 건너뜀"
 GATES=${CHAIN_GATES_FILE:-$(mktemp)}
 if [ "$SETUP_ONLY" != 1 ]; then
-  CLK=$(python3 -I $G/clock_drift.py 70 0.5); CRC=$?; echo "$CLK"
-  printf '{"gate":"clock","rc":%d,"line":"%s"}\n' $CRC "$CLK" >> $GATES
-  [ $CRC = 0 ] || { echo "clock_drift — 시작 안 함"; exit 2; }
+  bash $G/clock_gate.sh $GATES || exit 2
 fi
 # 회차 목적(CHAIN_PURPOSE): compare = 비교 회차(발표·비교 숫자에 쓴다, 기본) · flowcheck = 흐름 확인용(숫자에 섞지 않는다).
 # 폴더 이름 앞머리와 run-meta.json의 purpose 칸으로 구분한다(사용자 12/8).
