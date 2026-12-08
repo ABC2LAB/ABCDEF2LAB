@@ -2,7 +2,7 @@
 """리허설 설치에서 점검 하나를 API로 만들고 시작한 뒤, 끝날 때까지 상태만 지켜본다(11/26 #964 확인용).
 범위 선택·승인은 하지 않는다(승인 모드에서 범위 확인 대기 중 시간 상한에 닿는 경우를 재현). 출력: 흐름 단계 변화와 끝 상태 칸.
 사용: venv python api_start_wait.py <workflow_mode> <최대 분>"""
-import json, secrets, sys, time
+import json, os, secrets, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rh_ui
 import urllib.request, urllib.error
