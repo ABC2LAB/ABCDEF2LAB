@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -343,6 +344,32 @@ VALUES($1,$2,$3,$4,$4,$4,$5,$6,$7,$8,false,'operator','ARTEX',$9,$10,$11,$12)`, 
 	}
 	if p, err := loadAccessReviewPrincipals(t.Context(), s.m.pg.DB, taskID); err != nil || p.present || p.broken {
 		t.Fatalf("original task has review principals: %+v %v", p, err)
+	}
+	// 이행점검 준비도 같은 실행 기록에서 방향·라벨·선언 digest를 읽는다(읽기 기반 확정 후보를 같은 방향으로 다시 조회).
+	if d, found, err := ReadAccessReviewDirection(t.Context(), s.m.pg.DB, followup.ID); err != nil || !found ||
+		d.Direction != report.AccessReadDirectionObservation || d.OwnerLabel != "tester-b" || d.CrossLabel != "tester-a" ||
+		d.DeclarationDigest != strings.Repeat("b", 64) {
+		t.Fatalf("follow-up direction not read back: %+v %v %v", d, found, err)
+	}
+	if d, found, err := ReadAccessReviewDirection(t.Context(), s.m.pg.DB, taskID); err != nil || found || d != (AccessReviewDirection{}) {
+		t.Fatalf("original task has a review direction: %+v %v %v", d, found, err)
+	}
+	for name, read := range map[string]func() (AccessReviewDirection, bool, error){
+		"no pool": func() (AccessReviewDirection, bool, error) {
+			return ReadAccessReviewDirection(t.Context(), nil, followup.ID)
+		},
+		"zero task": func() (AccessReviewDirection, bool, error) {
+			return ReadAccessReviewDirection(t.Context(), s.m.pg.DB, 0)
+		},
+	} {
+		if d, found, err := read(); !errors.Is(err, ErrAccessReviewDirection) || found || d != (AccessReviewDirection{}) {
+			t.Fatalf("%s: direction read accepted: %+v %v %v", name, d, found, err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if d, found, err := ReadAccessReviewDirection(cancelled, s.m.pg.DB, followup.ID); err == nil || found || d != (AccessReviewDirection{}) {
+		t.Fatalf("cancelled direction read returned a record: %+v %v %v", d, found, err)
 	}
 	// 송신마다 감독자가 선택·실행 결속을 다시 본다: 붙기 전·멈춘 task·다른 run·다른 후보 digest·현재 확인 실패는 거부.
 	currentErr := error(nil)

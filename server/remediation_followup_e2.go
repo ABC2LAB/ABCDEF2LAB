@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2host"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/oracle"
@@ -50,7 +51,7 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	}
 	for _, p := range plans {
 		if p.OwnerLabel == "" || p.CrossLabel == "" || p.OwnerLabel == p.CrossLabel || p.MaxRequests != followup.MaxRequestsPerItem ||
-			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || p.MarkerField == "" {
+			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || !followupPlanComparable(p) {
 			return nil, ErrRemediationFollowupExecution
 		}
 		if p.OwnerLabel != plans[0].OwnerLabel || p.CrossLabel != plans[0].CrossLabel ||
@@ -279,15 +280,27 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 				read := func(label, binding string) followup.Read {
 					var normal oracle.CheckState
 					var present bool
-					var digest string
+					var digest, owner string
 					step := followupReadStep(ctx, lease, origin, label, binding, p.Path,
 						func(resp *http.Response, body []byte) {
+							if p.ReadBased {
+								normal, owner, present, digest = e2proxy.InspectFollowupObjectRead(resp, body, e2proxy.FollowupObjectSpec{
+									DataPath: p.Read.DataPath, StatusPath: p.Read.StatusPath, NormalValue: p.Read.NormalValue, OwnerPath: p.Read.OwnerPath,
+									OwnerOnlyFields: p.OwnerOnlyFields, ItemPath: p.Read.ItemPath, ItemIDField: p.Read.ItemIDField, ObjectID: p.ObjectID}, key)
+								return
+							}
 							normal, present, digest = e2proxy.InspectFollowupRead(resp, body, p.Read.DataPath, p.Read.StatusPath, p.Read.NormalValue, p.MarkerField, key)
 						}, &refs, &evidence.BudgetExhausted)
-					return followup.Read{Step: step, Normal: normal, FieldPresent: present, FieldDigest: digest}
+					// 읽기 기반 계획: 응답의 소유자 칸이 이 실행에서 신원을 확인한 소유 계정의 값과 같은지다(A 응답이면 그 객체가 여전히
+					// A 것, B 응답이면 B가 받은 것이 A의 객체). 표식 계획에서는 쓰지 않는다.
+					return followup.Read{Step: step, Normal: normal, FieldPresent: present, FieldDigest: digest,
+						OwnerMatches: p.ReadBased && owner != "" && owner == ownerSubject}
 				}
 				evidence.Owner = read(p.OwnerLabel, auth.ownerBinding)
-				if evidence.Owner.AuditComplete && evidence.Owner.Normal == oracle.StateYes && evidence.Owner.FieldPresent {
+				// 소유 계정이 원래 객체를 정상으로 읽지 못했으면(읽기 기반은 소유자 칸 확인 포함) 교차 조회를 보내지 않는다. 판정은
+				// 확인 못 함이다(고쳐짐이 아니다).
+				if evidence.Owner.AuditComplete && evidence.Owner.Normal == oracle.StateYes && evidence.Owner.FieldPresent &&
+					(!p.ReadBased || evidence.Owner.OwnerMatches) {
 					evidence.Cross = read(p.CrossLabel, auth.crossBinding)
 					if evidence.Cross.AuditComplete && (evidence.Cross.Status == 401 || evidence.Cross.Status == 403 || evidence.Cross.Status == 404) {
 						recheck, digest := identity(p.CrossLabel, auth.crossBinding)
@@ -312,4 +325,16 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 	clear(raw)
 	return db.FollowupResult{Outcome: judged.Outcome, Reason: judged.Reason, RuleVersion: judged.Version,
 		EvidenceDigest: hex.EncodeToString(digest[:]), AuditRefs: refs, CompletedAt: time.Now().UTC()}
+}
+
+// followupPlanComparable은 계획이 비교할 칸을 갖췄는지다. 표식 계획은 표식 칸이 있어야 한다. 읽기 기반 계획(결정안
+// docs/remediation-followup-read-based-decision.md)은 표식 칸이 없고 소유자 칸·소유자 전용 칸이 있어야 하며, 계획 경로가 그
+// 종류 조회 틀과 객체 ID로 다시 만든 경로와 글자 그대로 같아야 한다(객체 ID가 질의 값인 종류·이스케이프가 필요한 ID는 받지 않는다).
+func followupPlanComparable(p followup.Plan) bool {
+	if !p.ReadBased {
+		return p.MarkerField != "" && len(p.OwnerOnlyFields) == 0
+	}
+	exact, raw := e3contract.ObjectPath(p.Read.PathTemplate, p.ObjectID)
+	return p.MarkerField == "" && p.Read.OwnerPath != "" && p.Read.IDQuery == "" && len(p.OwnerOnlyFields) > 0 &&
+		exact != "" && exact == p.Path && raw == p.Path
 }

@@ -112,6 +112,10 @@ func (e *productRoleFlowEndpoint) readOriginals(ctx context.Context, step string
 		if _, err := server.ReadFollowupProductVerdict(ctx, e.roles.runtime, request.SourceTask, verdictID, e.job.ID); err != nil {
 			e.note("%s: 제품 판정 읽기(runtime): %v", step, err)
 		}
+		// 읽기 기반 확정이면 그 회차 후속 검토 실행 행의 방향·라벨도 읽는다(행이 없어도 권한 오류는 아니어야 한다).
+		if _, _, err := server.ReadAccessReviewDirection(ctx, e.roles.runtime, request.SourceTask); err != nil {
+			e.note("%s: 후속 검토 실행 방향 읽기(runtime): %v", step, err)
+		}
 	}
 }
 

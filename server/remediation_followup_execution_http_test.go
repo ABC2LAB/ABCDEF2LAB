@@ -22,6 +22,8 @@ type followupRequestTestEndpoint struct {
 	verificationOwnerEndpoint
 	store    *db.DB
 	executes int
+	// planReason이 있으면 준비 서비스가 계획을 그 사유로 거절한 것처럼 답한다.
+	planReason string
 }
 
 type followupSourceOverrideEndpoint struct {
@@ -146,6 +148,10 @@ func TestRemediationFollowupReportProjectsLatestWithoutRewritingE3(t *testing.T)
 }
 
 func (e *followupRequestTestEndpoint) Call(ctx context.Context, req diagnosisprep.Request) (diagnosisprep.Response, error) {
+	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "followup_plan" && e.planReason != "" {
+		return diagnosisprep.Response{Version: req.Version, RequestID: req.RequestID,
+			Product: &diagnosisprep.ProductResponse{Reason: e.planReason}}, nil
+	}
 	if req.Command == diagnosisprep.ProductControl && req.Product != nil && req.Product.Operation == "followup_plan" {
 		id, err := strconv.ParseInt(req.Product.JobID, 10, 64)
 		if err != nil {
@@ -275,6 +281,33 @@ func TestRemediationFollowupRequestProductAPI(t *testing.T) {
 		!strings.Contains(listed.Body.String(), `"events":[{"step":1`) {
 		t.Fatalf("history list status=%d", listed.Code)
 	}
+	// 준비 서비스가 계획을 거절하면 닫힌 목록의 사유만 409로 그대로 돌려준다. 기록이 없어서(original_request_unavailable)와 객체
+	// ID 글자 때문에(object_id_not_supported)가 다른 코드로 남는다. 목록 밖 글은 내보내지 않는다. 요청은 계획 전 상태 그대로다.
+	for reason, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		followup.ReasonOriginalRequestUnavailable: {409, followup.ReasonOriginalRequestUnavailable},
+		followup.ReasonObjectIDNotSupported:       {409, followup.ReasonObjectIDNotSupported},
+		followup.ReasonScopeChanged:               {409, followup.ReasonScopeChanged},
+		"made_up_reason":                          {503, "followup_plan_unavailable"},
+		"":                                        {503, "followup_plan_unavailable"},
+	} {
+		endpoint.planReason = reason
+		if reason == "" {
+			endpoint.planReason = " "
+		}
+		refused := call(http.MethodPost, path+"/synthetic-followup-api-001/plan", nil)
+		if refused.Code != want.status || !strings.Contains(refused.Body.String(), `"`+want.code+`"`) ||
+			(want.status == 503 && strings.Contains(refused.Body.String(), "made_up_reason")) {
+			t.Fatalf("plan refusal %q: status=%d body=%s", reason, refused.Code, refused.Body.String())
+		}
+		still := call(http.MethodGet, path+"?request_id=synthetic-followup-api-001", nil)
+		if still.Code != 200 || !strings.Contains(still.Body.String(), `"state":"requested"`) || strings.Contains(still.Body.String(), `"awaiting_approval"`) {
+			t.Fatalf("refused plan changed the request: %d %s", still.Code, still.Body.String())
+		}
+	}
+	endpoint.planReason = ""
 	planned := call(http.MethodPost, path+"/synthetic-followup-api-001/plan", nil)
 	if planned.Code != 200 || !strings.Contains(planned.Body.String(), `"state":"awaiting_approval"`) ||
 		!strings.Contains(planned.Body.String(), `"max_requests":10`) {

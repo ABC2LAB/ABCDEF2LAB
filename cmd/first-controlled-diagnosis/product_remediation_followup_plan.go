@@ -97,7 +97,8 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		}
 		source, reason := productFollowupSource(ctx, b.config.RunsDir, productFollowupVerdict{
 			TaskID: verdictTask, ResourceType: verified.ResourceType, Value: verified.Value,
-			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir))
+			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir),
+			productFollowupRunReadBased(b.config.RunsDir, productFollowupReviewDirection(pool)))
 		if reason != "" {
 			return failed(reason)
 		}
@@ -145,19 +146,26 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		Scope  diagnosisprep.Scope
 		Input  diagnosisprep.Input
 	}{*target, *l.inspection.Scope, auth.Job.Input})
-	planDigest := digestProductFollowupInput(struct {
+	planDigest := productFollowupPlanDigest(request.ID, request.SourceTask, request.Items, plans, methodDigests, scopeDigest)
+	if planDigest == "" || scopeDigest == "" {
+		return failed(followup.ReasonOriginalRequestUnavailable)
+	}
+	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
+		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
+}
+
+// productFollowupPlanDigest는 운영자 승인에 묶는 계획 digest다. 칸 이름·순서·followup.Plan의 직렬화가 그대로 들어가므로, 이
+// 모양이 바뀌면 이미 승인 대기 중인 계획과 같은 입력에서 다른 값이 나온다. 표식 확정 계획의 값은 시험
+// (TestProductFollowupPlanDigestUnchangedForMarkerPlan)이 고정한다.
+func productFollowupPlanDigest(requestID, source int64, items []db.FollowupSelection, plans []followup.Plan, methods map[string]string, scope string) string {
+	return digestProductFollowupInput(struct {
 		RequestID int64
 		Source    int64
 		Items     []db.FollowupSelection
 		Plans     []followup.Plan
 		Methods   map[string]string
 		Scope     string
-	}{request.ID, request.SourceTask, request.Items, plans, methodDigests, scopeDigest})
-	if planDigest == "" || scopeDigest == "" {
-		return failed(followup.ReasonOriginalRequestUnavailable)
-	}
-	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
-		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
+	}{requestID, source, items, plans, methods, scope})
 }
 
 func digestProductFollowupInput(v any) string {

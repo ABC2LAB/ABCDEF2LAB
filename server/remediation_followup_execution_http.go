@@ -139,7 +139,8 @@ func remediationFollowupExecutionHTTP(w http.ResponseWriter, r *http.Request, po
 			return
 		}
 		if response.Product.Reason != "planned" {
-			for _, reason := range followup.InconclusiveReasons {
+			// 계획 거절 사유는 닫힌 목록에 있는 것만 운영자에게 그대로 돌려준다(계획 전용 사유 포함).
+			for _, reason := range followup.PlanReasons {
 				if response.Product.Reason == reason {
 					candidateVerificationError(w, 409, reason)
 					return
