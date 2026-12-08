@@ -138,19 +138,41 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		{Sequence: 60, AttemptRef: "attempt-60", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: meURL},
 		{Sequence: 61, AttemptRef: "attempt-61", Method: "GET", StatusCode: 500, RequestAccountRef: accountA, RequestURLDigest: listURL},
 	})
+	// crAPI 후보 49 모양(합성): 종류 칸은 객체 수준인데 그 호출은 로그인과 GET뿐이고 질의 값도 다른 계정 값도 없다. 근거 시도를
+	// 못 고른 까닭이 '다른 계정 객체를 가리킨 요청 없음'으로 회차 끝 기록에 남는다(사용자 결정 2026-12-09).
+	noReferenceID, noReferenceCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindObject, "call-no-reference",
+		"인증 토큰 서명 미검증", "/me", paths, []e2proxy.HTTPObservation{
+			{Sequence: 70, AttemptRef: "attempt-70", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
+			{Sequence: 71, AttemptRef: "attempt-71", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+			{Sequence: 72, AttemptRef: "attempt-72", Method: "GET", StatusCode: 200, RequestURLDigest: meURL},
+		})
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
 	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil,
-		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall}); err != nil {
+		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall}); err != nil {
 		t.Fatal(err)
 	}
-	original := func(id int64) *candidateverify.StoredObservationV2 {
+	read := func(id int64) CandidateAccessObservation {
 		t.Helper()
 		got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, id)
 		if err != nil || !found || !got.RunCompleted {
 			t.Fatalf("후보 %d 읽기: found=%v completed=%v err=%v", id, found, got.RunCompleted, err)
 		}
-		return got.Original
+		return got
+	}
+	original := func(id int64) *candidateverify.StoredObservationV2 {
+		t.Helper()
+		return read(id).Original
+	}
+	// '다른 계정 참조 없음'은 후보 49 모양에만 붙는다. 짝·본문 가능 요청이 있는 호출, 그 밖 유형, 근거를 고른 후보에는 붙지 않는다.
+	if got := read(noReferenceID); got.Original != nil || !got.CrossAccountReferenceAbsent {
+		t.Fatalf("후보 49 모양: 원본 %+v, 다른 계정 참조 없음 %v", got.Original, got.CrossAccountReferenceAbsent)
+	}
+	for name, id := range map[string]int64{"pair": pairID, "same call other type": sameCallID, "no pair (unattributed POST)": noPairID,
+		"two object candidates": sharedFirstID, "wrong resource": wrongResourceID, "unclaimed": unclaimedID, "other type": otherID} {
+		if read(id).CrossAccountReferenceAbsent {
+			t.Errorf("%s: 다른 계정 참조 없음이 붙음", name)
+		}
 	}
 	if o := original(pairID); o == nil || o.Source.Observation.AttemptRef != "attempt-128" || o.EvidencePick != candidateverify.EvidencePickPair || o.EvidenceCandidateID != pairID ||
 		o.Source.Observation.RequestAccountRef != accountB {
@@ -179,6 +201,47 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	var count int
 	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("저장 관찰 수=%d err=%v, 기대 1(짝으로 고른 B 조회)", count, err)
+	}
+	// 기록 손상: '다른 계정 참조 없음' 칸은 정한 값 하나로, 근거를 기다리는 후보 행에만 붙는다. 어긋나면 회차 기록을 믿지 않는다.
+	var saved []byte
+	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT payload FROM exploration_nodes WHERE exploration_id=(SELECT exploration_id FROM tasks WHERE id=$1) AND origin=$2`,
+		taskID, diagnosisRunOrigin).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	write := func(payload []byte) {
+		t.Helper()
+		if _, err := s.m.pg.DB.ExecContext(t.Context(), `UPDATE exploration_nodes SET payload=$3::jsonb WHERE exploration_id=(SELECT exploration_id FROM tasks WHERE id=$1) AND origin=$2`,
+			taskID, diagnosisRunOrigin, string(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, edit := range map[string]func(row map[string]any){
+		"unknown value":            func(row map[string]any) { row["cross_account_reference"] = "present" },
+		"row not awaiting evidence": func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
+	} {
+		var payload map[string]any
+		if err := json.Unmarshal(saved, &payload); err != nil {
+			t.Fatal(err)
+		}
+		edited := false
+		for _, raw := range payload["verification"].(map[string]any)["candidates"].([]any) {
+			if row := raw.(map[string]any); row["candidate_id"].(float64) == float64(noReferenceID) {
+				if row["cross_account_reference"] != "absent" {
+					t.Fatalf("회차 기록의 후보 49 모양 행: %+v", row)
+				}
+				edit(row)
+				edited = true
+			}
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil || !edited {
+			t.Fatalf("%s: 기록을 고치지 못함 %v", name, err)
+		}
+		write(raw)
+		if _, _, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, noReferenceID); err == nil {
+			t.Errorf("%s: 손상된 회차 기록을 받음", name)
+		}
+		write(saved)
 	}
 }
 

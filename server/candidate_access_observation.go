@@ -21,6 +21,9 @@ type CandidateAccessObservation struct {
 	Original  *candidateverify.StoredObservationV2
 	// RunCompleted는 원본 회차가 정상 완료로 저장됐는지다.
 	RunCompleted bool
+	// CrossAccountReferenceAbsent는 Original이 없는 까닭이 '그 호출에 다른 계정 객체를 가리킨 요청 없음'이라는 회차 끝 기록이다
+	// (report.CandidateAssessment). Original이 있으면 늘 거짓이다.
+	CrossAccountReferenceAbsent bool
 }
 
 // ReadCandidateAccessObservation은 작업의 후보 하나와 원본 관찰을 한 읽기 전용 snapshot에서 읽는다. 대상·모델 송신이 없다.
@@ -57,6 +60,14 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 	if err != nil {
 		return CandidateAccessObservation{}, false, ErrCandidateAccessObservation
 	}
+	if run != nil && run.State == report.DiagnosticRunCompleted && run.RunRef == candidate.RunRef {
+		// 회차 끝 기록의 '다른 계정 참조 없음'은 저장 관찰이 하나도 없는 회차에도 남는다(그 호출의 관찰은 원래 저장하지 않는다).
+		for _, a := range run.CandidateAssessments {
+			if a.CandidateID == candidate.ID && a.EvidenceDigest == candidate.EvidenceDigest {
+				out.CrossAccountReferenceAbsent = a.CrossAccountReferenceAbsent
+			}
+		}
+	}
 	if run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != candidate.RunRef || !run.VerificationObservationsStored {
 		return out, true, nil
 	}
@@ -77,6 +88,10 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 			o := observations[i]
 			out.Original = &o
 		}
+	}
+	if out.Original != nil {
+		// 고른 관찰이 있으면 까닭 기록은 쓰지 않는다(기록이 어긋났으면 관찰 쪽이 맞다).
+		out.CrossAccountReferenceAbsent = false
 	}
 	return out, true, tx.Commit()
 }

@@ -59,7 +59,14 @@ type diagnosisCandidateAssessment struct {
 	CandidateID             int64                  `json:"candidate_id"`
 	EvidenceDigest          string                 `json:"evidence_digest"`
 	Result                  candidateverify.Result `json:"result"`
+	// CrossAccountReference는 선택 검증 회차에서 객체 수준 후보의 근거 시도를 고르지 못한 까닭이 '그 호출에 다른 계정 객체를
+	// 가리킨 요청이 없음'일 때만 crossAccountReferenceAbsent다(candidateverify.CrossAccountReferenceAbsent, 사용자 결정
+	// 2026-12-09). 그 밖은 비어 있고, 이 칸이 생기기 전 기록에도 없다(지금처럼 관찰 없음으로 읽힌다).
+	CrossAccountReference string `json:"cross_account_reference,omitempty"`
 }
+
+// crossAccountReferenceAbsent는 diagnosisCandidateAssessment.CrossAccountReference가 받는 유일한 값이다.
+const crossAccountReferenceAbsent = "absent"
 
 // diagnosisLanguageCounts는 저장된 진단 후보 기준이다. 다시 쓰라고 했지만 모델이 다시 내지 않은 요청은 진단 로그
 // (candidate_language_mixed)에만 있다.
@@ -231,11 +238,14 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 	}
 	verification := &diagnosisVerificationRecord{Version: version, Candidates: make([]diagnosisCandidateAssessment, 0, len(candidates))}
 	var durableObservations []candidateverify.StoredObservationV2
+	// noCrossReference는 근거 시도를 못 고른 까닭이 '다른 계정 객체를 가리킨 요청 없음'인 객체 수준 후보다(선택 검증만).
+	var noCrossReference map[int64]bool
 	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
 			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다(E② 짝 기록으로 프로그램이 고름). 못 고르면
 			// 그 호출은 지금처럼 저장하지 않는다(사용자 결정 2026-12-07).
 			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel)
+			noCrossReference = candidateverify.CrossAccountReferenceAbsent(candidates, trusted[0], picks, candidateObjectLevel)
 			// 종류 칸과 값 주인 기록이 어긋난 후보를 센다(결정안 access-review-followup-decision §2). 종류는 칸 값 그대로이고
 			// 저장·판정에는 쓰지 않는다. 기록을 남기지 못해도 회차 마감을 막지 않는다.
 			for _, c := range candidateverify.AccessKindValueOwnerMismatches(candidates, trusted[0]) {
@@ -288,6 +298,9 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 			}
 		}
 		row := diagnosisCandidateAssessment{CandidateID: candidate.ID, EvidenceDigest: candidate.EvidenceDigest, Result: result}
+		if version == diagnosisVerificationSelected && result.Reason == "selected_verification_required" && noCrossReference[candidate.ID] {
+			row.CrossAccountReference = crossAccountReferenceAbsent
+		}
 		if version == diagnosisVerificationV2 && verification.ObservationsStored && candidateverify.SupportedV2(candidate) {
 			stored := candidateverify.AssessStoredV2(candidate, durableObservations)
 			if stored.Status != result.Status || stored.Reason != result.Reason || !reflect.DeepEqual(stored.Attempts, result.Attempts) || !reflect.DeepEqual(stored.Sources, result.Sources) {
