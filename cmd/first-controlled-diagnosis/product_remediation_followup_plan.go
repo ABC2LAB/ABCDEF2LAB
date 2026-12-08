@@ -95,10 +95,9 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		if err != nil {
 			return failed(followup.ReasonOriginalRequestUnavailable)
 		}
-		source, reason := productFollowupSource(ctx, b.config.RunsDir, productFollowupVerdict{
+		source, reason := productFollowupPlanSource(ctx, b.config.RunsDir, productFollowupVerdict{
 			TaskID: verdictTask, ResourceType: verified.ResourceType, Value: verified.Value,
-			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir),
-			productFollowupRunReadBased(b.config.RunsDir, productFollowupReviewDirection(pool)))
+			Binding: verified.Binding, RecordIntact: true}, productFollowupReviewDirection(pool))
 		if reason != "" {
 			return failed(reason)
 		}

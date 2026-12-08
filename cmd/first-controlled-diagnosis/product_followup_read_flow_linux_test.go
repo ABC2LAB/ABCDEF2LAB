@@ -143,8 +143,8 @@ func TestProductFollowupReadBasedFromReviewRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			runs, v, recorded := readReviewRunFixture(t, tc.direction)
-			src, reason := productFollowupSource(t.Context(), runs, v, productFollowupRunAccounts(runs),
-				productFollowupRunReadBased(runs, record(recorded, true)))
+			// 계획 단계가 쓰는 원본 읽기 그대로다(실행 행 읽기만 대역).
+			src, reason := productFollowupPlanSource(t.Context(), runs, v, record(recorded, true))
 			if reason != "" || src.ReadBased == nil || len(src.Writes) != 0 {
 				t.Fatalf("원본: %q %+v", reason, src.ReadBased)
 			}

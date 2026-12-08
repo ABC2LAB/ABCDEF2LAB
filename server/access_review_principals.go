@@ -81,6 +81,12 @@ func ReadAccessReviewDirection(ctx context.Context, pool *sql.DB, followupTaskID
 	if err != nil {
 		return AccessReviewDirection{}, false, err
 	}
+	return p.readDirection()
+}
+
+// readDirection은 읽은 실행 기록을 이행점검 준비가 쓰는 방향 기록으로 옮긴다. 칸이 일부만 있는 행은 저장소 CHECK가 막지만,
+// 그런 행이 읽히면 "기록 없음"으로 넘기지 않고 오류로 돌려준다.
+func (p accessReviewPrincipals) readDirection() (AccessReviewDirection, bool, error) {
 	if p.broken {
 		return AccessReviewDirection{}, false, ErrAccessReviewDirection
 	}

@@ -144,6 +144,11 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 			return readSource(t, "report", DirectionObservation, "acct-a", "acct-b", "/reports")
 		}, nil,
 			ReasonOriginalRequestUnavailable},
+		// 질의 ID 종류는 계정 대조보다 먼저 거절한다: 계정이 바뀌었어도 사유는 기록 없음이다(계정만 바뀐 것처럼 보이지 않게).
+		"query id type with account changed": {func(t *testing.T) Source {
+			return readSource(t, "report", DirectionObservation, "acct-a", "acct-b", "/reports")
+		},
+			func(_ *Source, c *Current) { c.Accounts["acct-b"] = "rev-b2" }, ReasonOriginalRequestUnavailable},
 		"frozen declaration digest mismatch": {func(t *testing.T) Source {
 			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", book)
 		},
@@ -322,6 +327,16 @@ func TestJudgeReadBased(t *testing.T) {
 	marker.Cross, marker.CrossRecheck = denied(403), &recheck
 	if got := Judge(planMarker(t), marker); got.Outcome != Fixed {
 		t.Fatalf("표식 계획 판정이 바뀜: %+v", got)
+	}
+	// 표식 칸이 빈 표식 계획은 비교할 칸이 없으니 판정하지 않는다(교차 거부를 고쳐짐으로, 같은 응답을 재현으로 올리지 않는다).
+	noMarker := planMarker(t)
+	noMarker.MarkerField = ""
+	sameRead := goodEvidence()
+	sameRead.Cross, sameRead.CrossRecheck = sameRead.Owner, nil
+	for name, e := range map[string]Evidence{"cross denied": marker, "cross reads owner marker": sameRead} {
+		if got := Judge(noMarker, e); got.Outcome != Inconclusive || got.Reason != ReasonOriginalRequestUnavailable {
+			t.Errorf("표식 칸 없는 표식 계획 %s: %+v", name, got)
+		}
 	}
 }
 
