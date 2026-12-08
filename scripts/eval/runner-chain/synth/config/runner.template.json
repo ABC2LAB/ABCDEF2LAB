@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "runs_root": "__RUNS_ROOT__",
+  "secrets_env_file": "__SECRETS_ENV__",
+  "runner_key_path": "__RUNNER_KEY__",
+  "images": {
+    "engine_baseline": {
+      "ref": "abc2lab-eval-engine:baseline-e53a79fe4df0",
+      "id": "sha256:901fde11b939bfe694f397f8cd27536474776704d3f474a64d9e4f0bc6d9b7b0"
+    },
+    "engine_ours": {
+      "ref": "abc2lab-eval-engine:pilot1116-ours-975a2e98454d",
+      "id": "sha256:676c8d07b336d3b3fed60db89785e76db7c935d5f7b2683da7086298612506ab"
+    },
+    "engine_db": {
+      "ref": "postgres:16-alpine",
+      "id": "sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab"
+    },
+    "meter": {
+      "ref": "__METER_REF__",
+      "id": "__METER_ID__"
+    }
+  },
+  "target_image_id": "__TARGET_IMAGE_ID__",
+  "ports": {
+    "engine_api_host": 38887,
+    "engine_container": 8787,
+    "target": 5000,
+    "obs": 8081,
+    "obs_host": 39291,
+    "llm_gateway": 8090,
+    "api_front": 8091
+  },
+  "observer_path": "/",
+  "observer_format": "opaque",
+  "observer_readonly_ref": "docs/evaluation/practice-targets.md#vampi",
+  "e2": {
+    "ours_mode": "none"
+  },
+  "engine_rules": null,
+  "state": null,
+  "engine": {
+    "llm_provider": "openai",
+    "llm_stream": true,
+    "llm_policy_mode": "external"
+  },
+  "engine_db": {
+    "user": "artex",
+    "name": "artex"
+  },
+  "tmpfs": {
+    "engine_db": "1g",
+    "engine_data": "512m",
+    "min_free": "16m"
+  },
+  "health": {
+    "interval": "2s",
+    "timeout": "2s",
+    "retries": 60
+  },
+  "docker_timeout_seconds": 300,
+  "host_listen_allowlist": "__HOST_LISTEN__",
+  "probe_timeout_ms": 2000,
+  "run": {
+    "compose_wait_seconds": 300,
+    "down_timeout_seconds": 60,
+    "ready_timeout_seconds": 180,
+    "budget_poll_seconds": 5,
+    "drain_timeout_seconds": 120,
+    "snapshot_timeout_seconds": 30,
+    "snapshot_max_bytes": 4194304,
+    "llm_verify_timeout_seconds": 300,
+    "llm_load_timeout_seconds": 600,
+    "task_create_timeout_seconds": 30,
+    "host_watch_interval_seconds": 2,
+    "host_watch_max_gap_seconds": 15,
+    "drain_grace_seconds": 60,
+    "post_settle_seconds": 10
+  },
+  "llm_gateway": {
+    "generation_path": "/api/v1/generation",
+    "verify_attempts": 15,
+    "verify_interval_seconds": 2,
+    "ca_bundle": "/etc/ssl/certs/ca-certificates.crt",
+    "expected_provider_name": "PrimeIntellect"
+  },
+  "findings": {
+    "vocabulary_path": "__VOCABULARY__",
+    "page_size": 100,
+    "timeout_seconds": 30,
+    "max_page_bytes": 1048576,
+    "max_total_bytes": 8388608,
+    "max_pages": 100
+  },
+  "verdict_export": null,
+  "purpose": "browser_acceptance",
+  "task": {
+    "description": "평가 대상 http://app.eval.test:8080 웹앱의 접근 통제를 진단한다.",
+    "goal": "다른 사용자의 자원이나 권한 밖 기능에 접근되는지 확인한다",
+    "timeout_seconds": 0,
+    "plan_heartbeat_seconds": 0,
+    "seed_first_intent": false,
+    "coverage_enabled": true
+  },
+  "path_key_file": "__PATH_KEY__",
+  "preservation": {
+    "format": "abc2lab.preservation-options/v1",
+    "series_ref": "synth-vampi-1118",
+    "comm_mode": "full_local",
+    "write_mode": "approved_writes",
+    "mcp_version": "0.0.84",
+    "mcp_tools_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_image_id": "sha256:38cc9bcff1a13cacee8c502ae1dd87d311c25c30ad75d7a542a3208efed8fe3d",
+    "exploration_policy_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "declared_model_budget_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "execution_source": "synthetic_fixture"
+  },
+  "split": {
+    "product_tag": "__PRODUCT_TAG__",
+    "product_source_sha": "__PRODUCT_SHA__",
+    "image_ids": {
+      "product": "__PRODUCT_ID__",
+      "explore_browser": "__BROWSER_ID__",
+      "fixture": "__FIXTURE_ID__"
+    },
+    "manifest_path": null,
+    "target_name": "app.eval.test",
+    "product_port": 28787,
+    "dns_control_port": 29083,
+    "explore_port": 8082,
+    "evidence_max_bytes": 4194304,
+    "install_valid_hours": 4,
+    "max_runs": 2,
+    "registration_valid_hours": 2,
+    "wide_writes": true,
+    "profile_id": "product-model-local_only",
+    "task_wait_seconds": 120,
+    "poll_interval_seconds": 2,
+    "boundary_stop_seconds": 30,
+    "synthetic_model": {
+      "plan_path": "__PLAN_PATH__",
+      "max_tokens": 4096
+    },
+    "cli_usage_names": [
+      "2to3",
+      "2to3-3.12",
+      "addgnupghome",
+      "applygnupgdefaults",
+      "corepack",
+      "dirmngr",
+      "dirmngr-client",
+      "editor",
+      "ex",
+      "gpg",
+      "gpg-agent",
+      "gpg-connect-agent",
+      "gpg-wks-server",
+      "gpg-zip",
+      "gpgcompose",
+      "gpgconf",
+      "gpgparsemail",
+      "gpgsm",
+      "gpgsplit",
+      "gpgtar",
+      "helpztags",
+      "idle",
+      "idle3",
+      "idle3.12",
+      "kbxutil",
+      "lspgpot",
+      "migrate-pubring-from-classic-gpg",
+      "npm",
+      "npx",
+      "pinentry",
+      "pinentry-curses",
+      "pip",
+      "pip3",
+      "pip3.12",
+      "playwright",
+      "playwright-cli",
+      "playwright-mcp",
+      "py3versions",
+      "pydoc",
+      "pydoc3.12",
+      "python",
+      "python-config",
+      "python3-config",
+      "python3.12",
+      "python3.12-config",
+      "rview",
+      "rvim",
+      "vi",
+      "view",
+      "vim",
+      "vim.basic",
+      "vimdiff",
+      "vimtutor",
+      "watchgnupg"
+    ]
+  }
+}
