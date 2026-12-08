@@ -215,6 +215,35 @@ func TestRunVerticalDecisionTable(t *testing.T) {
 	}
 }
 
+// 기능 수준 비교의 TargetSent도 근거 관찰로만 정한다. 관리자 문맥 조회를 보냈지만 쓸 수 없어 비교하지 않았으면 대상을 다시 본 것은
+// 아니지만 보낸 것은 참이다(#1169 민준 리뷰).
+func TestRunVerticalTargetSentFromEvidence(t *testing.T) {
+	idAdmin, idMember := key(e3contract.PurposeIdentity, e3contract.RolePrivileged, ""), key(e3contract.PurposeIdentity, e3contract.RoleUnprivileged, "")
+	admin := key(e3contract.PurposeFunctionRead, e3contract.RolePrivileged, "")
+	denied := e3fake.Behavior{NotSent: e3contract.NotSentPolicyDenied}
+	for _, c := range []struct {
+		name           string
+		edit           map[e3fake.Key]e3fake.Behavior
+		observed, sent bool
+	}{
+		{"member_observed", nil, true, true},
+		{"admin_unusable", map[e3fake.Key]e3fake.Behavior{admin: {Incomplete: true}}, false, true},
+		{"nothing_sent", map[e3fake.Key]e3fake.Behavior{idAdmin: denied, idMember: denied}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVerticalFixture(t)
+			for k, be := range c.edit {
+				f.fake.Behaviors[k] = be
+			}
+			v := onlyVerdict(t, f.run(t))
+			if v.TargetObserved != c.observed || v.TargetSent != c.sent {
+				t.Fatalf("TargetObserved=%v TargetSent=%v, 원함 %v %v: %v", v.TargetObserved, v.TargetSent, c.observed, c.sent,
+					verticalCalls(f.fake.Calls()))
+			}
+		})
+	}
+}
+
 // 읽기 전용 진술·기능 정책·역할 진술이 없으면 D1 범위가 아니다: 요청을 하나도 보내지 않고 끈다.
 func TestRunVerticalDisabledSendsNothing(t *testing.T) {
 	cases := []struct {
