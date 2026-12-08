@@ -19,6 +19,15 @@ JINDO_PRODUCT_PORT=${JINDO_PRODUCT_PORT:-48787}
 JINDO_STATE=${JINDO_STATE:-$JINDO_RUNS/install}
 JINDO_CHAIN_OUT=${JINDO_CHAIN_OUT:-$JINDO_RUNS/chain}
 JINDO_CRAPI_KEYS=${JINDO_CRAPI_KEYS:-$JINDO_SECRETS/crapi-keys}
+# 결과·설치 상태·비밀 파일 폴더는 저장소 밖이어야 한다(대상 응답·관리자 비밀번호·키가 실수로 커밋되지 않게).
+# 상대 경로·심볼릭 링크·하위 경로 덮어쓰기까지 막으려고 절대 정준 경로(realpath -m, 있는 부분의 링크는 따라감)로 바꾼 뒤
+# 저장소 정준 경로와 비교한다. 바꾼 절대 경로를 그대로 내보내서 대본이 폴더를 옮겨도 뜻이 바뀌지 않게 한다.
+_jindo_repo_real=$(realpath -m -- "$JINDO_REPO")
+for _jindo_var in JINDO_RUNS JINDO_STATE JINDO_CHAIN_OUT JINDO_SECRETS JINDO_CRAPI_KEYS; do
+  _jindo_real=$(realpath -m -- "${!_jindo_var}") || { echo "$_jindo_var 경로를 해석할 수 없다" >&2; exit 2; }
+  case "$_jindo_real/" in "$_jindo_repo_real"/*) echo "$_jindo_var는 저장소 밖이어야 한다(결과·비밀이 커밋되지 않게): $_jindo_real" >&2; exit 2;; esac
+  printf -v "$_jindo_var" '%s' "$_jindo_real"
+done
+unset _jindo_var _jindo_real _jindo_repo_real
 export JINDO_HOME JINDO_REPO JINDO_RUNS JINDO_SECRETS JINDO_WORKTREES JINDO_PY_BROWSER JINDO_PROJECT JINDO_PRODUCT_PORT \
   JINDO_STATE JINDO_CHAIN_OUT JINDO_CRAPI_KEYS
-case "$JINDO_RUNS" in "$JINDO_REPO"|"$JINDO_REPO"/*) echo "JINDO_RUNS는 저장소 밖이어야 한다(결과가 커밋되지 않게)" >&2; exit 2;; esac

@@ -15,9 +15,20 @@ def _repo() -> str:
 
 
 REPO = _repo()
-RUNS = os.environ.get("JINDO_RUNS") or os.path.expanduser("~/jindo-runs")
-SECRETS = os.environ.get("JINDO_SECRETS") or os.path.expanduser("~/jindo-secrets")
-STATE = os.environ.get("JINDO_STATE") or os.path.join(RUNS, "install")
+
+
+def _outside_repo(name: str, path: str) -> str:
+    """paths.sh와 같은 규칙: 절대 정준 경로(링크 풀기)로 바꿔 저장소 안이면 멈춘다(결과·비밀이 커밋되지 않게)."""
+    real = os.path.realpath(path)
+    repo = os.path.realpath(REPO) if REPO else None
+    if repo and (real == repo or real.startswith(repo + os.sep)):
+        raise SystemExit(f"{name}는 저장소 밖이어야 한다(결과·비밀이 커밋되지 않게): {real}")
+    return real
+
+
+RUNS = _outside_repo("JINDO_RUNS", os.environ.get("JINDO_RUNS") or os.path.expanduser("~/jindo-runs"))
+SECRETS = _outside_repo("JINDO_SECRETS", os.environ.get("JINDO_SECRETS") or os.path.expanduser("~/jindo-secrets"))
+STATE = _outside_repo("JINDO_STATE", os.environ.get("JINDO_STATE") or os.path.join(RUNS, "install"))
 PRIV = os.path.join(STATE, "private")
 LOGIN_TXT = os.environ.get("LOGIN_TXT") or os.path.join(PRIV, "login.txt")
 PROJECT = os.environ.get("JINDO_PROJECT") or os.environ.get("COMPOSE_PROJECT_NAME") or "jindo-runner"
