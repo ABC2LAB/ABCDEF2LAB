@@ -207,6 +207,40 @@ func TestReadHorizontalOpenedThenRecheckFailedStillObserved(t *testing.T) {
 	}
 }
 
+// 판정 행의 TargetSent는 근거 관찰 가운데 E²가 실제로 보낸 것이 있는지다. 읽기 비교가 소유 확인에서 멈춰도 그 전에 보낸 신원 확인·
+// 소유 계정 조회가 근거에 있어 참이고, 그래야 그 완료가 미실행(e3_not_run)으로 남지 않는다(#1169 민준 리뷰).
+func TestReadHorizontalTargetSentFromEvidence(t *testing.T) {
+	idOwner, idCross := key(e3contract.PurposeIdentity, e3contract.RoleOwner, ""), key(e3contract.PurposeIdentity, e3contract.RoleCross, "")
+	owner := key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")
+	denied := e3fake.Behavior{NotSent: e3contract.NotSentPolicyDenied}
+	for _, c := range []struct {
+		name           string
+		edit           map[e3fake.Key]e3fake.Behavior
+		observed, sent bool
+		reason         oracle.JudgeReason
+	}{
+		{"cross_observed", nil, true, true, oracle.ReasonObjectOwnerDataExposed},
+		// 소유 계정 조회는 보냈지만 대상이 적은 소유자가 소유 계정이 아니다: 교차 조회 없이 멈춘다.
+		{"stopped_at_ownership", map[e3fake.Key]e3fake.Behavior{owner: {Data: "addr-b", OwnerID: "user-b"}}, false, true,
+			oracle.ReasonObjectOwnershipUnverified},
+		{"nothing_sent", map[e3fake.Key]e3fake.Behavior{idOwner: denied, idCross: denied}, false, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newReadFixture(t)
+			for k, be := range c.edit {
+				f.fake.Behaviors[k] = be
+			}
+			v := readVerdict(t, f.run(t))
+			if v.TargetObserved != c.observed || v.TargetSent != c.sent {
+				t.Fatalf("TargetObserved=%v TargetSent=%v, 원함 %v %v: %+v", v.TargetObserved, v.TargetSent, c.observed, c.sent, v)
+			}
+			if c.reason != "" && !hasOracleReason(v, c.reason) {
+				t.Fatalf("오라클 사유 %s 없음: %v", c.reason, v.OracleReasons)
+			}
+		})
+	}
+}
+
 // 역할 진술·객체 모양·선언 결속이 어긋나면 요청을 하나도 보내지 않는다.
 func TestReadHorizontalDisabledWithoutRequests(t *testing.T) {
 	cases := map[string]struct {
