@@ -36,8 +36,9 @@ CREDIT=$(python3 -I $G/credit_check.py 6); CRC=$?
 echo "credit $CREDIT"; [ $CRC = 0 ] || { echo "credit_below_6_or_unknown — 시작 안 함"; exit 3; }
 gate() { # 기준은 그대로(heavy_ok.sh), 통과할 때까지 30초마다 최대 60분 기다린다(Windows 여유 메모리가 오르내린다)
   local W=0
-  until $G/heavy_ok.sh >/dev/null; do W=$((W+1)); [ $W -lt 120 ] || { $G/heavy_ok.sh | tee -a $GATES; return 1; }; sleep 30; done
-  echo "gate_ok after_wait=$((W*30))s $($G/heavy_ok.sh | tee -a $GATES)"
+  until $G/heavy_ok.sh >/dev/null; do W=$((W+1)); [ $W -lt 120 ] || { python3 -I $G/resources.py memory | tee -a $GATES; return 1; }; sleep 30; done
+  # run-meta.json은 JSON 줄만 읽으므로 heavy_ok.sh 줄 대신 resources.py memory JSON(읽은 방식 포함)을 그대로 붙인다
+  echo "gate_ok after_wait=$((W*30))s $(python3 -I $G/resources.py memory | tee -a $GATES)"
 }
 gate || { echo "heavy_not_ok 60분 — 시작 안 함"; exit 9; }
 # 이 설치(JINDO_PROJECT)만 볼륨까지 내린다(합성과 고정 IP가 겹친다). 다른 프로젝트는 건드리지 않는다.
