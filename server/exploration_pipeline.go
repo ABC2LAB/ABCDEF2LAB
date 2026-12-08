@@ -213,7 +213,7 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 			if seq <= lastSeq {
 				continue
 			}
-			if _, e = o.Workflow.ReportObserved(call, b, seq); e != nil {
+			if _, e = o.Workflow.ReportObserved(diagnosisLogContext(call, ctx), b, seq); e != nil {
 				if errors.Is(e, diagnosisflow.ErrExplorationReaderClosed) {
 					return errExplorationReaderClosed
 				}
@@ -244,7 +244,7 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 			if seq <= lastSeq {
 				continue
 			}
-			if _, e = o.Workflow.ReportCapCloseObserved(call, b, seq); e != nil {
+			if _, e = o.Workflow.ReportCapCloseObserved(diagnosisLogContext(call, ctx), b, seq); e != nil {
 				// 검증에 걸린 관찰 하나는 그것만 빼고 다음 순번을 싣는다. 그 밖의 실패(일시정지 중 포함: 마감은 기다리지 않음)는
 				// 남은 순번을 싣지 않는다.
 				if errors.Is(e, diagnosisflow.ErrExplorationObservation) {
@@ -370,7 +370,7 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 		return out, exploration.ErrBinding
 	}
 	bound.Store(true)
-	_, crawlErr := o.Workflow.CrawlExploration(session.Context(), b, host.Fetch)
+	_, crawlErr := o.Workflow.CrawlExploration(diagnosisLogContext(session.Context(), ctx), b, host.Fetch)
 	if crawlErr != nil {
 		reason := session.ClosedReason()
 		if reason == "" && session.Context().Err() != nil {
