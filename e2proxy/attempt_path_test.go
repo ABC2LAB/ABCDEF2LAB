@@ -55,7 +55,7 @@ func TestAttemptPathObserverSeesEveryAttemptOnce(t *testing.T) {
 	denied := do("/outside/7")
 	encoded := do("/allowed/a%2Fb")
 	empty := do("")
-	unsupported, err := call.Reject(t.Context(), http.MethodGet, Unsupported)
+	unsupported, err := call.Reject(t.Context(), http.MethodGet, Unsupported, "")
 	if err != nil {
 		t.Fatal(err)
 	}

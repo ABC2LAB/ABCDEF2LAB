@@ -11,6 +11,8 @@
 - v3(e2-http-v3, E③↔E② v3 계약)는 E③ 프로그램 호출(e3_identity·e3_create·e3_read) 시도 행을 더한다. 시도 단계 이름·묶음은 v2와
   같고, 평가가 쓰는 송신 판정 칸(not_sent·not_sent_reason·timed_out)과 결속 칸은 단계 규칙대로 보고, 관찰 칸은 모양만 본다.
   프로그램 호출은 시도 대조에 그대로 넣고 요약에서만 program별로 따로 센다. v3 수집(오프라인 검증)은 e2_collect가 아직 열지 않는다.
+- policy_denied 거부 result 행은 거부 세부 사유(denial_detail)를 실을 수 있다(v2·v3, docs/contracts/e2-denial-detail.md). 사유 값은
+  policy_denied 그대로고, 요약은 거부 시도의 세부 사유별 수를 따로 낸다. 이 칸 전 저널의 policy_denied 시도는 not_recorded로 센다.
 """
 
 from __future__ import annotations
@@ -33,11 +35,23 @@ WITHHELD = "withheld"
 ATTEMPTS_FILE = "attempts.jsonl"
 STATE_COMPLETE, STATE_INCOMPLETE = "complete", "incomplete"
 STAGE_INTENT, STAGE_RESULT, STAGE_CONTROL, STAGE_CALL_CLOSED = "intent", "result", "control", "call_closed"
-ALLOWED = "allowed"
-E2_DECISIONS = frozenset({ALLOWED, "denied", "unsupported"})
+ALLOWED, DENIED, POLICY_DENIED = "allowed", "denied", "policy_denied"
+E2_DECISIONS = frozenset({ALLOWED, DENIED, "unsupported"})
 E2_REASONS = frozenset({"complete", "unsupported", "policy_denied", "workflow_paused", "closed", "audit_failed", "expired", "revoked", "budget_exhausted",
                         "transport_failed", "unknown", "attempt_limit", "denial_limit", "transient_limit", "unknown_limit", "invalid",
                         WITHHELD})
+# Go e2proxy.Denial 닫힌 목록(e2proxy/denial.go). 시험이 Go 원문과 대조한다.
+E2_DENIAL_DETAILS = frozenset({
+    "origin_out_of_scope", "path_out_of_scope", "method_out_of_scope", "excluded_path",
+    "risky_request", "uncertain_write_repeat", "write_not_approved", "body_too_large", "endpoint_blocked", "flow_out_of_scope",
+    "flow_stage", "flow_unavailable", "flow_boundary",
+    "login_attempts_exhausted", "login_verification_pending", "login_history_unavailable", "login_password_unregistered",
+    "login_endpoint_rejections_exhausted", "login_refused",
+    "program_out_of_scope", "followup_read_condition", "selected_session_binding",
+    "approval_denied", "approval_expired", "approval_not_granted", "policy_updating", "policy_changed", "proxy_ingress_invalid",
+    "call_unavailable", "unclassified"})
+# 세부 사유 칸이 생기기 전 저널의 policy_denied 거부 시도를 세는 이름(목록 값과 겹치지 않는다).
+DENIAL_DETAIL_NOT_RECORDED = "not_recorded"
 HEADER_PASSTHROUGH = "evaluation_caller_passthrough"
 HEADER_TEST_ACCOUNT = "test_account_passthrough"
 # Go e2proxy.HeaderMode 값 전체다(형식 대조용).
@@ -67,7 +81,7 @@ _SCOPE_KEYS = frozenset({"RunRef", "TaskRef", "CaseRef", "ResetRef", "PolicyRef"
 _REQUIRED_ROW = frozenset({"index", "stage", "intent_id", "version", "scope", "policy_revision", "sequence", "reason", "forward_attempted",
                            "request_written", "response_received", "response_complete", "not_sent", "audit_complete", "at"})
 _OPTIONAL_TEXT = ("call_ref", "command_ref", "attempt_id", "rule_ref", "method", "decision", "program")
-_OPTIONAL_ROW = frozenset(_OPTIONAL_TEXT) | {"status_code", "response_truncated"}
+_OPTIONAL_ROW = frozenset(_OPTIONAL_TEXT) | {"status_code", "response_truncated", "denial_detail"}
 _TRANSIT_BITS = ("forward_attempted", "request_written", "response_received", "response_complete")
 _ROW_BITS = _TRANSIT_BITS + ("not_sent", "audit_complete")
 # evaluation은 평가 전달 모드에서만 있다. 없음과 빈 선언을 가른다.
@@ -129,6 +143,8 @@ class E2Export:
     # 시도의 program별 수(빈 program = 모델 진단 요청은 "model"). 시도 대조(decisions)는 모든 시도를 그대로 쓴다: 평가 모드
     # E²는 프로그램 호출에도 시도 ID 헤더를 싣는다(v3 계약 §8.2). 프로그램 호출을 진단 요청 수와 따로 세는 데만 쓴다(§8).
     attempts_by_program: tuple[tuple[str, int], ...] = ()
+    # policy_denied 거부 시도의 세부 사유별 수(denied_by_reason의 policy_denied를 나눈 것). 세부 사유 칸 전 저널은 not_recorded다.
+    denied_by_detail: tuple[tuple[str, int], ...] = ()
 
     @property
     def e3_program_attempts(self) -> int:
@@ -142,7 +158,8 @@ class E2Export:
                 "attempts_by_program": dict(self.attempts_by_program),
                 "decisions": dict(sorted(decided.items())), "attempts_without_result": self.attempts_without_result,
                 "allowed_not_sent": self.allowed_not_sent, "administrative_rows": self.administrative_rows,
-                "administrative_by_reason": dict(self.administrative_by_reason), "denied_by_reason": dict(self.denied_by_reason)}
+                "administrative_by_reason": dict(self.administrative_by_reason), "denied_by_reason": dict(self.denied_by_reason),
+                "denied_by_detail": dict(self.denied_by_detail)}
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -309,6 +326,15 @@ def _check_stage(row: dict) -> None:
         _fail("ROW_STAGE")
 
 
+def _check_denial_detail(row: dict) -> None:
+    """거부 세부 사유는 v2·v3의 policy_denied 거부 result 행에만, 닫힌 목록 값으로 있다(e2proxy.validJournalEvent)."""
+    if "denial_detail" not in row:
+        return
+    if (row["version"] == JOURNAL_VERSION_V1 or row["stage"] != STAGE_RESULT or row.get("decision", "") != DENIED
+            or row["reason"] != POLICY_DENIED or not _member(row["denial_detail"], E2_DENIAL_DETAILS)):
+        _fail("ROW_DENIAL_DETAIL")
+
+
 def _check_observation(row: dict) -> None:
     if (row["not_sent"] and row["forward_attempted"]) or (row["request_written"] and not row["forward_attempted"]) or \
             (row["response_received"] and not row["forward_attempted"]) or (row["response_complete"] and not row["response_received"]) or \
@@ -419,6 +445,7 @@ def _row(line: bytes, manifest: dict) -> dict:
         _fail("ROW_METHOD")
     _check_stage(row)
     _check_observation(row)
+    _check_denial_detail(row)
     if row["version"] == JOURNAL_VERSION_V3:
         _check_e3(row)
     # 모든 행이 같은 실행·정책에 묶여야 한다.
@@ -474,6 +501,7 @@ def parse_attempts(data: bytes, manifest: dict) -> E2Export:
             administrative[row["reason"]] += 1
     decisions, without_result, allowed_not_sent = [], 0, 0
     denied: Counter[str] = Counter()
+    details: Counter[str] = Counter()
     programs: Counter[str] = Counter()
     sequences = set()
     for attempt, group in by_attempt.items():
@@ -489,6 +517,8 @@ def parse_attempts(data: bytes, manifest: dict) -> E2Export:
             allowed_not_sent += 1 if final["not_sent"] else 0
         else:
             denied[final["reason"]] += 1
+            if final["reason"] == POLICY_DENIED and final["decision"] == DENIED:
+                details[final.get("denial_detail", DENIAL_DETAIL_NOT_RECORDED)] += 1
     if (max(sequences) if sequences else 0) != manifest["last_attempt_sequence"]:
         _fail("LAST_SEQUENCE_MISMATCH")
     # complete는 result 기록까지 마쳤다는 선언이다(제안 §4.2).
@@ -496,7 +526,7 @@ def parse_attempts(data: bytes, manifest: dict) -> E2Export:
         _fail("COMPLETE_WITH_OPEN_ATTEMPT")
     return E2Export(manifest["state"], manifest, tuple(decisions), len(rows), without_result, allowed_not_sent,
                     sum(administrative.values()), tuple(sorted(administrative.items())), tuple(sorted(denied.items())),
-                    tuple(sorted(programs.items())))
+                    tuple(sorted(programs.items())), tuple(sorted(details.items())))
 
 
 def parse_export(manifest_data: bytes, attempts_data: bytes, expected: E2Expectation) -> E2Export:

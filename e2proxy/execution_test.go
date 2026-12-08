@@ -413,7 +413,7 @@ func TestCoreNoEventsAfterFinalCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(e.Events(0, 200))
-	if _, err := c.Reject(context.Background(), "GET", Unsupported); !errors.Is(err, ErrClosed) {
+	if _, err := c.Reject(context.Background(), "GET", Unsupported, ""); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 	if len(e.Events(0, 200)) != before || !c.Result().Final {

@@ -250,8 +250,8 @@ func (p *Proxy) serveCONNECT(ctx context.Context, conn net.Conn, reader *bufio.R
 		writeProxyFailure(conn, http.StatusBadRequest, proxyOutcomeOf(p.reject(ctx, http.MethodConnect)))
 		return
 	}
-	if !p.call.CheckCONNECTAuthority(authority) {
-		writeProxyFailure(conn, http.StatusBadGateway, proxyOutcomeOf(p.call.Reject(ctx, http.MethodConnect, PolicyDenied)))
+	if denial := p.call.connectDenial(authority); denial != "" {
+		writeProxyFailure(conn, http.StatusBadGateway, proxyOutcomeOf(p.call.Reject(ctx, http.MethodConnect, PolicyDenied, denial)))
 		return
 	}
 	leaf, err := p.leaf(host)
@@ -313,7 +313,7 @@ func (p *Proxy) serveCONNECT(ctx context.Context, conn net.Conn, reader *bufio.R
 
 func (p *Proxy) forward(ctx context.Context, conn net.Conn, req *http.Request) {
 	if !p.validIngress() {
-		writeProxyFailure(conn, http.StatusBadGateway, proxyOutcomeOf(p.call.Reject(ctx, req.Method, PolicyDenied)))
+		writeProxyFailure(conn, http.StatusBadGateway, proxyOutcomeOf(p.call.Reject(ctx, req.Method, PolicyDenied, DenialProxyIngress)))
 		return
 	}
 	if req.Header.Get("Upgrade") != "" || req.Header.Get("Expect") != "" || len(req.Trailer) != 0 || req.Method == http.MethodConnect {
@@ -358,7 +358,7 @@ func (p *Proxy) forward(ctx context.Context, conn net.Conn, req *http.Request) {
 }
 
 func (p *Proxy) reject(ctx context.Context, method string) (Receipt, error) {
-	return p.call.Reject(ctx, method, Unsupported)
+	return p.call.Reject(ctx, method, Unsupported, "")
 }
 
 func stripResponseHopHeaders(headers http.Header) {

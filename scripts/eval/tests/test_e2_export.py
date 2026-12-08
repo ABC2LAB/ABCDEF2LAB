@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from attempt_reconcile import reconcile  # noqa: E402
-from e2_export import PROGRAM_CALL_KINDS, E2_DECISIONS, E2_HEADER_MODES, E2_REASONS, E2Expectation, E2ExportError, parse_attempts, parse_export, parse_manifest  # noqa: E402
+from e2_export import PROGRAM_CALL_KINDS, E2_DECISIONS, E2_DENIAL_DETAILS, E2_HEADER_MODES, E2_REASONS, E2Expectation, E2ExportError, parse_attempts, parse_export, parse_manifest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 A1, A2, A3 = "0" * 31 + "1", "0" * 31 + "2", "0" * 31 + "3"
@@ -25,8 +25,8 @@ EXPECTED = E2Expectation(eval_run_id="eval-run-1", model_tag="model-1", reset_ge
                          engine_task_id="17", policy_fingerprint_sha256=FINGERPRINT, header_mode="evaluation_caller_passthrough",
                          llm_backend="api")
 # 파서가 따라가는 Go 정의. 바뀌면 파서를 다시 맞추고 값을 갱신한다.
-GO_SHAPES = {"e2proxy/audit.go": {"func validJournalEvent(": "003ec100acf7d859ee76ad421a19d2c8291304b1b46774e1f764a47864bb6dc0", "func validJournalRef(": "19e535e1f750fa71646b37c58e528f0a2409c5d182d45e2f57889e7f2e26fb77", "func validJournalTime(": "ba9dc33173dcd0c3498013c1ddb3a9dfa93539240a5371212e42ed7b104740a6"},
-             "e2proxy/types.go": {"type Receipt struct": "a874afbd266b6e51e5162a0a48a8ad08cf49e32af805ef619615c26834db825d", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'a4410d8825bde6611533c1797b55a468f10b5bc6c42bee5efc607b563e379404'}}
+GO_SHAPES = {"e2proxy/audit.go": {"func validJournalEvent(": "d22485f8aa405e07ff93c6fa3461c086e268de097ffdffb31ea5fdf5b2634ebd", "func validJournalRef(": "19e535e1f750fa71646b37c58e528f0a2409c5d182d45e2f57889e7f2e26fb77", "func validJournalTime(": "ba9dc33173dcd0c3498013c1ddb3a9dfa93539240a5371212e42ed7b104740a6"},
+             "e2proxy/types.go": {"type Receipt struct": "c411ac2c9b0b8b20f76411e4a5b37d8b4a5ac284346a5caae7aa47e462b2b5b4", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'a4410d8825bde6611533c1797b55a468f10b5bc6c42bee5efc607b563e379404'}}
 
 # Follow-up calls are product-only and are deliberately rejected by the
 # evaluation export parser even though the Go E② engine recognizes them.
@@ -197,6 +197,33 @@ class TestAttempts(unittest.TestCase):
         with self.assertRaises(E2ExportError) as caught:
             self.parse(attempt_rows, **changes)
         self.assertEqual(str(caught.exception), f"e2_export: {code}")
+
+    def test_policy_denied_rows_are_counted_by_detail(self):
+        rows = normal_rows()
+        rows[3] = rows[3] | {"denial_detail": "path_out_of_scope"}
+        result = self.parse(rows)
+        self.assertEqual(dict(result.denied_by_reason), {"policy_denied": 1, "unsupported": 1})
+        self.assertEqual(dict(result.denied_by_detail), {"path_out_of_scope": 1})
+        self.assertEqual(result.summary()["denied_by_detail"], {"path_out_of_scope": 1})
+        # 세부 사유 칸 전 저널의 policy_denied 거부는 따로 센다(0으로 채우거나 빼지 않는다).
+        self.assertEqual(dict(self.parse(normal_rows()).denied_by_detail), {"not_recorded": 1})
+        for version in ("e2-http-v2", "e2-http-v3"):
+            with self.subTest(version=version):
+                row = attempt(1, "result", A1, 1, "denied", "policy_denied", version=version, denial_detail="approval_expired")
+                self.assertEqual(dict(self.parse([row]).denied_by_detail), {"approval_expired": 1})
+
+    def test_denial_detail_only_on_policy_denied_results(self):
+        denied = attempt(1, "result", A1, 1, "denied", "policy_denied")
+        for row in (denied | {"denial_detail": "unknown_detail"}, denied | {"denial_detail": ""}, denied | {"denial_detail": 1},
+                    denied | {"denial_detail": ["path_out_of_scope"]}, denied | {"denial_detail": "not_recorded"},
+                    denied | {"denial_detail": "path_out_of_scope", "version": "e2-http-v1"},
+                    attempt(1, "result", A1, 1, "denied", "closed", denial_detail="path_out_of_scope"),
+                    attempt(1, "result", A1, 1, "unsupported", "unsupported", method="", denial_detail="path_out_of_scope"),
+                    attempt(1, "result", A1, 1, "denied", "workflow_paused", denial_detail="flow_boundary")):
+            with self.subTest(row=row.get("denial_detail"), reason=row["reason"], version=row["version"]):
+                self.rejected([row], "ROW_DENIAL_DETAIL")
+        self.rejected([attempt(1, "intent", A1, 1, "allowed", denial_detail="path_out_of_scope")], "ROW_DENIAL_DETAIL")
+        self.rejected([control(1) | {"denial_detail": "policy_updating"}], "ROW_DENIAL_DETAIL")
 
     def test_program_attribution_is_explicit_and_bound(self):
         for kind in ("auth_prep", "refresh_session", "login_contrast"):
@@ -423,6 +450,12 @@ class TestGoDefinitions(unittest.TestCase):
         self.assertEqual(set(re.findall(r'\bProgramCallKind\s*=\s*"([a-z_]+)"', types)), set(PROGRAM_CALL_KINDS | PRODUCT_ONLY_PROGRAM_CALL_KINDS))
         audit = (ROOT / "e2proxy/audit.go").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'event\.Decision != "([a-z]+)"', audit)), set(E2_DECISIONS))
+        denial = (ROOT / "e2proxy/denial.go").read_text(encoding="utf-8")
+        details = re.findall(r'\bDenial\s*=\s*"([a-z_]+)"', denial)
+        self.assertEqual(len(details), len(set(details)))
+        self.assertEqual(set(details), set(E2_DENIAL_DETAILS))
+        # 닫힌 목록 map에도 모든 상수가 들어 있어야 Go 검증이 받는다.
+        self.assertEqual(len(re.findall(r'\bDenial[A-Za-z]+: true', denial)), len(details))
 
     def test_followed_go_blocks_are_unchanged(self):
         for path, shapes in GO_SHAPES.items():

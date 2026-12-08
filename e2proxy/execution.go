@@ -1281,6 +1281,7 @@ func (c *Call) preserveOutcomeLocked(r Receipt, err error) {
 
 func (c *Call) finish(ctx context.Context, r Receipt, observe ...func(Receipt)) (Receipt, error) {
 	r.At = time.Now().UTC()
+	r.DenialDetail = resultDenial(r)
 	err := c.e.recordBounded(ctx, Event{Stage: "result", Receipt: r})
 	// 모델 응답·호출 결과에는 기존 정책 거부를 보내고, 정본 감사에는 구체적인 거부 사유를 남긴다.
 	if r.Reason == WorkflowPaused {
@@ -1357,7 +1358,7 @@ func (c *Call) fenceLocked() {
 		c.fence = TransientLimit
 	}
 }
-func (c *Call) Reject(ctx context.Context, method string, reason Reason) (Receipt, error) {
+func (c *Call) Reject(ctx context.Context, method string, reason Reason, denial Denial) (Receipt, error) {
 	if ctx == nil {
 		return Receipt{}, ErrConfig
 	}
@@ -1370,7 +1371,7 @@ func (c *Call) Reject(ctx context.Context, method string, reason Reason) (Receip
 	}
 	r.Decision = "unsupported"
 	if reason == PolicyDenied {
-		r.Decision = "denied"
+		r.Decision, r.DenialDetail = "denied", denial
 	}
 	r.Reason = reason
 	// 형식 오류·CONNECT 단계 거부는 요청 URL이 없어 경로를 만들 수 없다(평가 집계에서 "경로 미확보").
@@ -1425,15 +1426,47 @@ func (e *Execution) matchLocked(req *http.Request) (compiledRule, bool) {
 		if r.Purpose != "" {
 			continue
 		}
-		withQuery := req.URL.RawQuery != "" || req.URL.ForceQuery
-		if req.URL.Scheme == r.origin.Scheme && a == r.authority && r.methods[req.Method] &&
-			(r.PathMatch == "exact" && !req.URL.ForceQuery && req.URL.RawQuery == r.ExactQuery &&
-				(pathscope.Scope{Path: r.PathPrefix, Mode: pathscope.Exact}).Allows(p, false) ||
-				r.PathMatch == "" && (pathscope.Scope{Path: r.PathPrefix, Mode: pathscope.Prefix}).Allows(p, withQuery)) {
+		if req.URL.Scheme == r.origin.Scheme && a == r.authority && r.methods[req.Method] && modelRulePathMatches(r, req.URL, p) {
 			return r, true
 		}
 	}
 	return compiledRule{}, false
+}
+
+// modelRulePathMatches는 모델 요청의 경로·쿼리가 규칙 r의 경로 범위에 맞는지다(matchLocked와 scopeDenialLocked가 같이 쓴다).
+func modelRulePathMatches(r compiledRule, u *url.URL, p string) bool {
+	withQuery := u.RawQuery != "" || u.ForceQuery
+	return r.PathMatch == "exact" && !u.ForceQuery && u.RawQuery == r.ExactQuery &&
+		(pathscope.Scope{Path: r.PathPrefix, Mode: pathscope.Exact}).Allows(p, false) ||
+		r.PathMatch == "" && (pathscope.Scope{Path: r.PathPrefix, Mode: pathscope.Prefix}).Allows(p, withQuery)
+}
+
+// scopeDenialLocked는 matchLocked가 맞는 규칙을 못 찾은 모델 요청이 어디서 어긋났는지 가른다. 감사 기록 전용이고 허용
+// 판정은 matchLocked만 한다. origin이 맞는 규칙이 없으면 origin, origin이 맞는 규칙 중 경로가 맞는 것이 없으면 경로, origin과
+// 경로가 맞는 규칙이 있는데도 못 찾았으면 메서드다. 호출자는 execution 잠금을 보유한다.
+func (e *Execution) scopeDenialLocked(req *http.Request) Denial {
+	if req == nil || req.URL == nil {
+		return DenialOriginOutOfScope
+	}
+	a, err := canonicalAuthority(req.URL)
+	if err != nil {
+		return DenialOriginOutOfScope
+	}
+	p, pathOK := requestPath(req.URL)
+	originSeen := false
+	for _, r := range e.rules {
+		if r.Purpose != "" || req.URL.Scheme != r.origin.Scheme || a != r.authority {
+			continue
+		}
+		originSeen = true
+		if pathOK && modelRulePathMatches(r, req.URL, p) {
+			return DenialMethodOutOfScope
+		}
+	}
+	if originSeen {
+		return DenialPathOutOfScope
+	}
+	return DenialOriginOutOfScope
 }
 
 // matchPurposeLocked는 목적 규칙만 본다. 조회 틀의 ID 조각을 제외한 경로는 정확히 같아야 한다. 쿼리는 쿼리 ID 조회
@@ -1784,8 +1817,16 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		rule, ok = e.matchPurposeLocked(req, purpose)
 	}
 	revision := e.cfg.PolicyRevision
-	if reason == Complete && !ok {
+	switch {
+	case reason == PolicyDenied:
+		// blockedLocked의 policy_denied는 승인 정책 갱신을 기록하는 중일 때뿐이다.
+		r.DenialDetail = DenialPolicyUpdating
+	case reason == Complete && !ok:
 		reason = PolicyDenied
+		r.DenialDetail = DenialProgramOutOfScope
+		if purpose == "" {
+			r.DenialDetail = e.scopeDenialLocked(req)
+		}
 	}
 	e.mu.Unlock()
 	if reason != Complete {
@@ -1802,7 +1843,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		len(req.Header.Values("Authorization")) == 0 && len(req.Header.Values("Cookie")) == 0 &&
 			(e.cfg.TargetCredentialHeader == "" || len(req.Header.Values(e.cfg.TargetCredentialHeader)) == 0) ||
 		e.cfg.ResolveSentAccount(requestHeaders) == "") {
-		r.Decision, r.Reason = "denied", PolicyDenied
+		r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, DenialFollowupReadCondition
 		return finish(nil, ErrDenied)
 	}
 	// 선택 후보 검증 실행의 대조 요청(ProgramLoginContrast)은 세션 없는 응답을 얻으려는 요청이라 보호 세션을 붙이지 않는다
@@ -1812,12 +1853,12 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		if !bound || len(protected) == 0 || e.cfg.ResolveSentAccount(protected) != e.cfg.SelectedAccountRef ||
 			headerPresent(requestHeaders, "Authorization") || headerPresent(requestHeaders, "Cookie") ||
 			e.cfg.TargetCredentialHeader != "" && headerPresent(requestHeaders, e.cfg.TargetCredentialHeader) {
-			r.Decision, r.Reason = "denied", PolicyDenied
+			r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, DenialSelectedSession
 			return finish(nil, ErrDenied)
 		}
 		for key, values := range protected {
 			if len(requestHeaders.Values(key)) != 0 || len(values) == 0 {
-				r.Decision, r.Reason = "denied", PolicyDenied
+				r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, DenialSelectedSession
 				return finish(nil, ErrDenied)
 			}
 			requestHeaders[key] = append([]string(nil), values...)
@@ -1873,13 +1914,13 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 인코딩 표기로 우회하지 못한다. E③ 목적은 matchPurposeLocked에서 따로 대조한다. 인증 준비는 대상 등록 때 승인한 로그인 경로를 쓴다.
 	if purpose == "" && len(e.cfg.ExcludedPaths) > 0 {
 		if p, ok := requestPath(req.URL); !ok || pathscope.ExcludedAny(p, e.cfg.ExcludedPaths) {
-			r.Decision, r.Reason = "denied", PolicyDenied
+			r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, DenialExcludedPath
 			return finish(nil, ErrDenied)
 		}
 	}
 	// 모델 직접 로그인(사용자 결정 2026-11-26): 아이디별 연속 실패 상한에 닿은 로그인은 보내지 않는다. E② 사유 어휘는 늘리지
 	// 않고 운영자 제외 경로(#627)처럼 policy_denied로 남긴다. 고정 사유 login_attempts_exhausted는 로그인 시도 기록과 진단
-	// 로그에 있다(계약 §5).
+	// 로그(계약 §5), 결과 행의 거부 세부 사유(denial_detail)에 있다.
 	if purpose == "" && e3 == nil && c.program == "" {
 		if tracker := e.loginAttempts.Load(); tracker != nil {
 			loginTracker = tracker
@@ -1888,14 +1929,14 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			loginPlan = tracker.Prepare(loginReq, true)
 			if loginPlan.Refusal != "" {
 				diagnosticReceipt(e.ctx, r, "login_attempt_refused", "denied", loginPlan.Refusal)
-				r.Decision, r.Reason = "denied", PolicyDenied
+				r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, loginDenial(loginPlan.Refusal)
 				return finish(nil, ErrDenied)
 			}
 		}
 	}
 	if boundary != nil {
 		if err := boundary.Before(ctx, view); err != nil {
-			r.Decision, r.Reason = "denied", boundaryDenialReason(err)
+			r.Decision, r.Reason, r.DenialDetail = "denied", boundaryDenialReason(err), boundaryDenial(err)
 			return finish(nil, ErrDenied)
 		}
 	}
@@ -1922,6 +1963,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		// 보호 자격 원문은 승인 소비자에게 전달하지 않는다. 참조만 결속한다.
 		var allowed bool
 		var approvalErr error
+		var approvalOutcome RequestApprovalOutcome
 		// 승인을 기다리는 동안은 러너가 명령 시간 예산을 쓰지 않는다(#898 발견 3). call 기한·회차 기한은 그대로다.
 		// 프록시 요청 상한도 멈추고 승인 대기가 끝나면 처음부터 다시 잰다(request_clock.go, 사용자 결정 2026-11-25).
 		// 승인 대기 자체는 승인 기한(approvalExpires)과 call 문맥까지만이다.
@@ -1929,11 +1971,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		clock.pause()
 		c.approvals.add(1)
 		if gate, ok := e.cfg.RequestApproval.(RequestApprovalOutcomeGate); ok {
-			var outcome RequestApprovalOutcome
-			outcome, approvalErr = gate.AwaitRequestApprovalOutcome(approvalCtx, proposal)
-			allowed = outcome == RequestApprovalAllowed
+			approvalOutcome, approvalErr = gate.AwaitRequestApprovalOutcome(approvalCtx, proposal)
+			allowed = approvalOutcome == RequestApprovalAllowed
 			if e3 != nil {
-				e3.approval = outcome
+				e3.approval = approvalOutcome
 			}
 		} else {
 			allowed, approvalErr = e.cfg.RequestApproval.AwaitRequestApproval(approvalCtx, proposal)
@@ -1962,7 +2003,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			}
 			if e3 != nil && e3.approval == RequestApprovalExpired {
 				r.Reason = PolicyDenied
+				approvalOutcome = RequestApprovalExpired
 			}
+			r.DenialDetail = approvalDenial(approvalOutcome)
 			return finish(nil, ErrDenied)
 		}
 	}
@@ -1976,7 +2019,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	}
 	if boundary != nil {
 		if err := boundary.Before(ctx, view); err != nil {
-			r.Decision, r.Reason = "denied", boundaryDenialReason(err)
+			r.Decision, r.Reason, r.DenialDetail = "denied", boundaryDenialReason(err), boundaryDenial(err)
 			return finish(nil, ErrDenied)
 		}
 	}
@@ -2004,7 +2047,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 본다(#487 리뷰 P2). 기다리지 않은 요청은 위 검사 그대로다.
 	if waited && boundary != nil {
 		if err := boundary.Before(ctx, view); err != nil {
-			r.Decision, r.Reason = "denied", boundaryDenialReason(err)
+			r.Decision, r.Reason, r.DenialDetail = "denied", boundaryDenialReason(err), boundaryDenial(err)
 			return finish(nil, ErrDenied)
 		}
 	}
@@ -2060,10 +2103,18 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			}
 		}
 	}
+	// 여기의 policy_denied는 정책 갱신 기록 중(blockedLocked)이거나 기다리는 동안 정책 판이 바뀐 것이다.
+	policyDenial := DenialPolicyChanged
+	if e.controlPending {
+		policyDenial = DenialPolicyUpdating
+	}
 	e.mu.Unlock()
 	if reason != Complete {
 		r.Decision = "denied"
 		r.Reason = reason
+		if reason == PolicyDenied {
+			r.DenialDetail = policyDenial
+		}
 		return finish(nil, ErrDenied)
 	}
 	// Once reserved, the intent ACK has a bounded persistence context, just like
@@ -2544,29 +2595,39 @@ func (*Call) GoString() string      { return "e2proxy.Call" }
 // CheckCONNECTAuthority is a preliminary policy check, never send authority.
 // The decrypted request still passes Do with its own proxy-issued attempt ID.
 func (c *Call) CheckCONNECTAuthority(authority string) bool {
+	return c.connectDenial(authority) == ""
+}
+
+// connectDenial은 CONNECT 단계 거부의 세부 사유다. 받으면 빈 값이다. call이 이미 막혔으면(정책 갱신 기록 중·닫힘·
+// 만료·감사 실패) 대상 탓이 아니므로 범위 밖으로 세지 않는다.
+func (c *Call) connectDenial(authority string) Denial {
 	if c == nil || c.e == nil {
-		return false
+		return DenialCallUnavailable
 	}
 	u, err := url.Parse("https://" + authority)
 	if err != nil {
-		return false
+		return DenialOriginOutOfScope
 	}
 	a, err := canonicalAuthority(u)
 	if err != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery {
-		return false
+		return DenialOriginOutOfScope
 	}
 	e := c.e
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if c.blockedLocked() != Complete {
-		return false
+	switch c.blockedLocked() {
+	case Complete:
+	case PolicyDenied:
+		return DenialPolicyUpdating
+	default:
+		return DenialCallUnavailable
 	}
 	for _, r := range e.rules {
 		if !ProgramCallKind(r.Purpose).isE3() && r.origin.Scheme == "https" && r.authority == a {
-			return true
+			return ""
 		}
 	}
-	return false
+	return DenialOriginOutOfScope
 }
 
 // The bridge and proxy share a trusted address space. This private capability
