@@ -11,8 +11,8 @@
 
 공식 비교 평가(`docs/evaluation/official-run.md`)와는 별개다. 개발 중 회차와 흐름 확인에 쓴다.
 
-- 이 폴더: `install/`(설치), `chain/`(회차·뒤처리), `gates/`(시작 전 검사), `config/`(설치 입력 틀·고정 값)
-- 합성 회차 대본(`synth/`)과 원본 대 우리 대본은 다음 PR에서 들어온다.
+- 이 폴더: `install/`(설치), `chain/`(회차·뒤처리), `gates/`(시작 전 검사), `synth/`(dev 합성), `config/`(설치 입력 틀·고정 값)
+- 원본 대 우리 대본은 다음 PR에서 들어온다.
 
 ## 0. 준비물과 경로
 
@@ -83,10 +83,29 @@ bash install/down.sh                       # 끝나면 내린다(볼륨·보호 
 
 ## 3. 합성 회차
 
-유료 회차는 dev 합성(기본·동시 두 회차)을 통과한 커밋에서만 돈다.
+유료 회차는 dev 합성(기본·동시 두 회차)을 통과한 커밋에서만 돈다. 합성은 무료다(스크립트 모델, 모델 키·외부 송신 없음).
+두 테스터(민준·동찬) 누구나 자기 PC에서 돌리고, 결과를 그 dev 커밋 코멘트에 남긴다(CONTRIBUTING 7번).
 
-- 합성 대본은 다음 PR(`synth/dev_synth.sh`)이다. 그 전에는 다른 곳에서 합성을 통과한 커밋에서만 `E3F_SYNTH_PASSED=<그 커밋>`을 주고 체인을 돌린다.
-- 이 값은 `run-meta.json`에 "운영자 진술"로 남는다.
+```bash
+# 1) 기계마다 처음 한 번: 기준선 만들기(합성이 통과한 커밋 또는 지금 dev)
+bash synth/dev_synth.sh --make-baseline <커밋>
+# 2) dev 커밋마다: 기본 회차(기준선과 비교) + 동시 실행 회차
+bash synth/dev_synth.sh <dev 커밋> | tee "$JINDO_RUNS/synth/dev_synth-<커밋 8자>.out"
+```
+
+- 끝 줄 `exit=0`이고 `pass ` 줄이 둘이면 통과다. 체인(`chain_e3flow.sh`)은 이 기록이 있으면 합성을 건너뛰고, 없으면 직접 돌린다.
+- 준비(`synth/prepare_synth.sh`, 커밋마다 한 번, 이미 있으면 건너뜀):
+  - 보호 입력 `$JINDO_SECRETS/synth/`(0600): 러너 서명 키(`e2-audit-keygen`), 경로 가림 키(32바이트), 비밀 env(합성 전용 무작위 관리자·DB 비밀번호, 모델 키 없음).
+  - 작업 트리 `$JINDO_WORKTREES/synth-<커밋 12자>`(분리 HEAD). 합성 계획·러너 코드는 그 커밋 것을 쓴다.
+  - 이미지(태그 `synth-<커밋 12자>`): 제품·탐색 브라우저·준비 fixture·계측기. 대상은 `abc2lab-practice-vampi:synth`(저장소 `deploy/eval/practice/vampi.Dockerfile`, 한 번만).
+- 판정:
+  - 기본 회차: 러너 `complete` + 제품 `completed` + 기준선과 비교(`synth/compare_runs.py`) 전부 SAME.
+  - 동시 회차: 그 커밋의 `scripts/eval/synthetic_concurrency_check.py` 종료 0.
+  - 실패 회차만 진단 로그·Host 저널·컨테이너 로그 사본을 `$JINDO_RUNS/synth/vref/<이름>/keep/`에 남긴다(`synth/keep_wrapper.py`).
+- 기준선은 합성 계획이나 제품 흐름을 일부러 바꾼 PR이 머지되면 새로 만든다. 새로 만들었으면 합성 코멘트에 적는다.
+- 리눅스 PC는 `JINDO_HOST_LISTEN`을 그 PC의 호스트 리슨(예: `127.0.0.53:53`)으로 맞춘다. 기본값은 WSL DNS 리졸버(`10.255.255.254:53`)다. 비우면 허용 없음.
+- 합성 중에는 다른 설치·회차가 떠 있으면 시작하지 않는다(`containers_running`).
+- 합성 대본이 없는 옛 커밋을 다른 곳에서 합성했으면 `E3F_SYNTH_PASSED=<그 커밋>`을 주고 체인을 돌린다. 이 값은 `run-meta.json`에 "운영자 진술"로 남는다.
 
 ## 4. VAmPI 한 회차
 
@@ -123,6 +142,7 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 | 숫자 | 비교·발표 숫자에 쓴다 | 쓰지 않는다(기능이 끝까지 도는지만 본다) |
 
 - 비교할 회차는 전부 같은 커밋에서 돌린다.
+- 비교 회차는 최민준 PC에서만 돌린다(같은 기계에서 잰 숫자끼리만 비교한다). 다른 PC는 흐름 확인용(`CHAIN_PURPOSE=flowcheck`)과 dev 합성만 돌린다.
 - 흐름 확인용에서 이행점검 계획이 알려진 한계로 거절될 때 기록만 하고 넘기려면 `CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1`을 준다.
   - 넘어가는 사유는 `original_request_unavailable`·`class_not_supported`·`object_id_not_supported`뿐이다.
   - 다른 사유는 그대로 멈춘다.
