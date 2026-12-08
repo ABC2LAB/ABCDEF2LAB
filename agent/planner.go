@@ -247,18 +247,12 @@ func intentSummary(ts *db.ExplorationStore, id int64) string {
 
 // workerOutput returns the finished worker's conclusion for an intent — the last
 // 'result' (else 'text') activity's full detail, truncated. Same source get_worker_output uses.
+// 고르는 기준은 db.LatestWorkerOutput 하나다(get_worker_output과 같은 행, 오래 돈 작업도 최신 결론).
 func workerOutput(ts *db.ExplorationStore, id int64) string {
-	acts, _, err := ts.ActivityList(&id, 0, 1000)
+	pick, err := ts.LatestWorkerOutput(id)
 	if err != nil {
+		log.Printf("[planner] exp=%d 의도 %d 최종 출력 조회 실패: %v", ts.ID(), id, err)
 		return "(failed to fetch output)"
-	}
-	var pick *db.Activity
-	for i := range acts {
-		if acts[i].Kind == "result" {
-			pick = &acts[i]
-		} else if acts[i].Kind == "text" && pick == nil {
-			pick = &acts[i]
-		}
 	}
 	if pick == nil {
 		return "(this work has no output record yet)"

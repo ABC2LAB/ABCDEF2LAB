@@ -1687,6 +1687,38 @@ func (s *ExplorationStore) ActivityListForTerminalIntent(nodeID, sinceID int64, 
 	return out, cursor, rows.Err()
 }
 
+// LatestWorkerOutput는 작업(의도) 하나의 최종 출력 행을 고른다: 가장 최근 result, 없으면 가장 최근 text.
+// 오래된 순 앞부분만 읽으면 오래 돈 작업이나 이어서 돈 작업의 최신 결론을 놓치고, 읽는 경로마다
+// 다른 행을 고르게 된다. Planner 완료 알림과 get_worker_output이 이 한 기준을 같이 쓴다.
+// 고를 행이 없으면 nil, nil이다.
+func (s *ExplorationStore) LatestWorkerOutput(nodeID int64) (*Activity, error) {
+	return s.latestWorkerOutput(nodeID, false)
+}
+
+// latestWorkerOutput의 terminalOnly는 연결 회차 경계다. 끝난 의도의 행만 돌려주고, 상태 확인과
+// 읽기를 한 문장에서 해서 그 사이 다시 열린 의도의 진행 중 기록이 새지 않게 한다
+// (ActivityListForTerminalIntent와 같은 경계).
+func (s *ExplorationStore) latestWorkerOutput(nodeID int64, terminalOnly bool) (*Activity, error) {
+	var a Activity
+	err := s.db.QueryRow(`SELECT a.id, a.node_id, COALESCE(a.worker,''), COALESCE(a.kind,''), COALESCE(a.tool,''),
+		COALESCE(a.tool_use_id,''), a.is_error, COALESCE(a.summary,''), a.metadata, a.created_at
+	FROM activity a
+	WHERE a.exploration_id=$1 AND a.node_id=$2 AND a.kind IN ('result','text')
+	  AND (NOT $3 OR EXISTS (
+		SELECT 1 FROM exploration_nodes n
+		WHERE n.id=a.node_id AND n.exploration_id=a.exploration_id
+		  AND n.kind='intent' AND n.state IN ('done','blocked','exhausted','stopped')))
+	ORDER BY (a.kind='result') DESC, a.id DESC LIMIT 1`, s.expID, nodeID, terminalOnly).Scan(
+		&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.Metadata, &a.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 // ActivitySessionFilter selects one UI "session" within a task's activity stream.
 // Exactly one field is meaningful:
 //   - Main == true  → the main-agent session (worker="mainagent") for one segment
