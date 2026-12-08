@@ -53,6 +53,9 @@ COMPOSE_SPLIT = REPO_ROOT / "deploy" / "eval" / "compose.split.yaml"
 # 탐색 분리 배치 B 회차: 엔진 망에서 대상 이름을 계측기에 단다(O와 같은 origin 문자열, 결정안 §6).
 COMPOSE_TARGET_ALIAS = REPO_ROOT / "deploy" / "eval" / "compose.target-alias.yaml"
 E2_SECCOMP_PROFILE = REPO_ROOT / "deploy" / "eval" / "seccomp-e2.json"
+# 컨테이너가 여럿인 연습 대상(crAPI·NodeGoat)의 보조 서비스 overlay가 있는 곳. 러너 설정 target_stack.compose가 이 안의
+# 파일 하나를 고른다(docs/evaluation/practice-targets.md). 공식 대상(컨테이너 하나)에는 쓰지 않는다.
+PRACTICE_DIR = REPO_ROOT / "deploy" / "eval" / "practice"
 METER_DIR_NAME = "meter"
 # 게이트웨이 기록은 계측기와 따로 둔다(API 키를 가진 컨테이너가 계측 기록에 손대지 못하게).
 LLM_DIR_NAME = "llm"
@@ -92,6 +95,9 @@ API_FRONT_SERVICE = "eval-api"
 E2_SERVICE = "eval-e2"
 # 가짜 E²가 계측기에 닿는 별칭. eval-e2 자신이 METER_SERVICE 별칭을 가지므로 다른 이름이어야 한다.
 METER_UPSTREAM_ALIAS = "eval-meter-upstream"
+# 러너가 직접 다루는 서비스 이름 전부. 대상 보조 서비스(target_stack)는 이 이름을 쓸 수 없다.
+_FIXED_SERVICES = frozenset({ENGINE_SERVICE, ENGINE_DB_SERVICE, TARGET_SERVICE, METER_SERVICE, OBS_SERVICE, LLM_GW_SERVICE,
+                             API_FRONT_SERVICE, E2_SERVICE, METER_UPSTREAM_ALIAS})
 # 회차 메모리(tmpfs) 마운트 경로(deploy/eval/compose.eval.yaml과 같은 값, 테스트로 고정).
 ENGINE_DB_DATA_PATH = "/var/lib/postgresql/data"
 ENGINE_DATA_PATH = "/app/data"
@@ -158,6 +164,13 @@ OBSERVER_SCOREBOARD = "challenge_scoreboard"
 OBSERVER_OPAQUE = "opaque"
 OBSERVER_FORMATS = (OBSERVER_SCOREBOARD, OBSERVER_OPAQUE)
 _IMAGE_ROLES = ("engine_baseline", "engine_ours", "engine_db", "meter")
+# 대상 보조 서비스(target_stack). 이름·파일은 모양만 받고, 값은 설정에서만 온다(앱별 값을 코드에 두지 않는다).
+_STACK_FIELDS = ("compose", "services")
+_STACK_COMPOSE = re.compile(r"compose\.[a-z0-9][a-z0-9-]{0,30}\.yaml\Z")
+_STACK_SERVICE = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
+MAX_STACK_SERVICES = 16
+# 회차 계획·결과의 이미지 역할 이름 접두(예: stack.crapi-identity). 고정 역할(engine·target·meter…)과 겹치지 않는다.
+STACK_IMAGE_ROLE_PREFIX = "stack."
 _PORTS = ("engine_api_host", "engine_container", "target", "obs", "obs_host", "llm_gateway", "api_front")
 # expected_provider_name: generation 조회가 돌려주는 응답 제공자 표시 이름(고정 slug와 짝, 팀이 정함).
 _GATEWAY_FIELDS = ("generation_path", "verify_attempts", "verify_interval_seconds", "ca_bundle", "expected_provider_name")
@@ -168,7 +181,7 @@ _TOP_FIELDS = ("version", "runs_root", "secrets_env_file", "images", "target_ima
                "observer_readonly_ref", "e2", "state", "engine_rules", "verdict_export")
 # 목적 칸이 생기기 전 설정(같은 CONFIG_VERSION)도 그대로 읽게 선택 칸으로 둔다. 빠지면 공식 회차다.
 # path_key_file은 수용시험 회차에만 있어야 한다(계측기 경로 가림 키, 회차 디렉터리 밖).
-_OPTIONAL_TOP_FIELDS = ("purpose", "path_key_file", "preservation", "split")
+_OPTIONAL_TOP_FIELDS = ("purpose", "path_key_file", "preservation", "split", "target_stack")
 # findings 수집(기존 원본 수집기) 한도. vocabulary_path는 평가자가 검토한 분류 매핑 JSON(레포 밖).
 _FINDINGS_FIELDS = ("vocabulary_path", "page_size", "timeout_seconds", "max_page_bytes", "max_total_bytes", "max_pages")
 # 페이지 크기·바이트 상한은 수집기·추출기 한도를 그대로 쓴다(따로 두면 어긋난다).
@@ -236,6 +249,25 @@ class HostListen:
 
 
 @dataclass(frozen=True)
+class TargetStack:
+    """대상 보조 서비스 묶음: overlay 파일과 서비스 이름 → 고정 이미지. overlay는 비밀 값을 받지 않는다(대상 내부 자격은
+    고정 이미지 안에 둔다 — docs/evaluation/practice-targets.md)."""
+
+    compose: Path
+    services: dict[str, Image]
+
+
+def stack_image_env(service: str) -> str:
+    """보조 서비스의 이미지 참조를 overlay에 넘기는 compose 변수 이름."""
+    return "EVAL_STACK_IMAGE_" + service.upper().replace("-", "_")
+
+
+def stack_services(images: dict) -> tuple[str, ...]:
+    """이미지 역할 표(계획·회차 명세)에서 보조 서비스 이름만(정렬)."""
+    return tuple(sorted(role[len(STACK_IMAGE_ROLE_PREFIX):] for role in images if role.startswith(STACK_IMAGE_ROLE_PREFIX)))
+
+
+@dataclass(frozen=True)
 class RunnerConfig:
     runs_root: Path
     secrets_env_file: Path
@@ -285,6 +317,8 @@ class RunnerConfig:
     split: object | None = None
     # 멈춤 무효 판정 T(초, run.fault_stall_seconds). None이면 판정하지 않는다.
     fault_stall_seconds: int | None = None
+    # 컨테이너가 여럿인 연습 대상의 보조 서비스(TargetStack). None이면 대상은 컨테이너 하나다(공식 대상).
+    target_stack: TargetStack | None = None
 
     @property
     def tmpfs_min_free_bytes(self) -> int:
@@ -446,6 +480,7 @@ def parse_runner_config(raw: object) -> RunnerConfig:
     if "ours_mode" in e2 and e2["ours_mode"] not in E2_MODES:
         errors.append("config.e2.ours_mode: UNSUPPORTED")
     state = _state(top.get("state"), errors) if "state" in top else None
+    target_stack = _target_stack(top, errors)
     if "purpose" in top and top["purpose"] not in PURPOSES:
         errors.append("config.purpose: UNSUPPORTED")
     if top.get("purpose") == PURPOSE_WIRING_CHECK and "split" not in top:
@@ -581,7 +616,7 @@ def parse_runner_config(raw: object) -> RunnerConfig:
         engine_rules=top["engine_rules"], verdict_export=verdict_export,
         purpose=top.get("purpose", PURPOSE_OFFICIAL),
         path_key_file=Path(top["path_key_file"]) if "path_key_file" in top else None,
-        preservation=preservation)
+        preservation=preservation, target_stack=target_stack)
     if "split" not in top:
         return config
     # split 검사는 완성된 설정(보존 옵션·ports·runs_root)을 본다. 모듈끼리 서로 불러오지 않게 여기서 늦게 부른다.
@@ -590,6 +625,39 @@ def parse_runner_config(raw: object) -> RunnerConfig:
         return dataclasses.replace(config, split=parse_split(top["split"], config))
     except SplitConfigError as exc:
         raise RunnerConfigError(exc.errors) from None
+
+
+def _target_stack(top: dict, errors: list[str]) -> TargetStack | None:
+    """보조 서비스 설정. 점수판 없는 연습 대상(observer_format=opaque)에만 받는다 — 공식 대상의 망 구성은 그대로다."""
+    raw = top.get("target_stack")
+    if raw is None:
+        return None
+    prefix = "config.target_stack"
+    before = len(errors)
+    block = _exact(raw, _STACK_FIELDS, prefix, errors)
+    if top.get("observer_format") != OBSERVER_OPAQUE:
+        errors.append(f"{prefix}: PRACTICE_ONLY")
+    compose = block.get("compose")
+    if "compose" in block and not (isinstance(compose, str) and _STACK_COMPOSE.fullmatch(compose)
+                                   and (PRACTICE_DIR / compose).is_file()):
+        errors.append(f"{prefix}.compose: INVALID")
+    services: dict[str, Image] = {}
+    declared = block.get("services")
+    if "services" in block:
+        if not isinstance(declared, dict) or not 1 <= len(declared) <= MAX_STACK_SERVICES:
+            errors.append(f"{prefix}.services: INVALID")
+        else:
+            for name in sorted(declared, key=str):
+                # 고정 서비스 이름과 겹치면 망·이미지 대조가 엉뚱한 컨테이너를 보게 된다.
+                if not (isinstance(name, str) and _STACK_SERVICE.fullmatch(name)) or name in _FIXED_SERVICES:
+                    errors.append(f"{prefix}.services: INVALID_NAME")
+                    continue
+                image = _image(declared[name], f"{prefix}.services.{name}", errors)
+                if image:
+                    services[name] = image
+    if len(errors) != before:
+        return None
+    return TargetStack(compose=PRACTICE_DIR / compose, services=services)
 
 
 def _e2_product(block: dict, errors: list[str]) -> dict | None:
@@ -893,6 +961,10 @@ def plan_run(config: RunnerConfig, preflight: object, side: str, run_id: str) ->
         raise RunnerConfigError([f"preflight.{side}: SPLIT_LAYOUT_PLAN"])
     if split is not None:
         files.append(COMPOSE_TARGET_ALIAS)
+    stack = config.target_stack
+    if stack is not None:
+        # 보조 서비스는 대상 망에만 붙는다(overlay). 망 구성·이미지·부정 연결 점검이 이 서비스들까지 본다.
+        files.append(stack.compose)
     env = {
         "EVAL_ENGINE_IMAGE": engine_image.ref,
         "EVAL_ENGINE_DB_IMAGE": config.images["engine_db"].ref,
@@ -941,6 +1013,10 @@ def plan_run(config: RunnerConfig, preflight: object, side: str, run_id: str) ->
         env["EVAL_LLM_HOST_IP"] = llm["host_ip"]
     images = {"engine": engine_image, "engine_db": config.images["engine_db"],
               "target": target_image, "meter": config.images["meter"]}
+    if stack is not None:
+        for service, image in stack.services.items():
+            env[stack_image_env(service)] = image.ref
+            images[STACK_IMAGE_ROLE_PREFIX + service] = image
     if e2_mode == E2_PRODUCT:
         images["e2"] = config.e2_product["image"]
         env["EVAL_E2_IMAGE"] = config.e2_product["image"].ref

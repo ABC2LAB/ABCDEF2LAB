@@ -35,6 +35,23 @@ const (
 	ReasonOwnerObjectUnusable ProductReason = "product_owner_object_unusable"
 )
 
+// ReadDirection은 읽기 비교의 소유·교차 역할을 어디서 정했는지다(결정안 §1, 닫힌 값).
+type ReadDirection string
+
+const (
+	// ReadDirectionDeclaration은 동결 선언의 소유 계정(A)·교차 계정(B)을 그대로 쓴 비교다. 빈 값도 이것으로 읽는다.
+	ReadDirectionDeclaration ReadDirection = "declaration"
+	// ReadDirectionObservation은 원본 관찰(값 주인 기록·요청 계정)로 역할을 고른 비교다. 선언 짝 안에서 방향만 바뀐다: 입력 Owner·
+	// Cross가 선언 짝을 뒤집은 것이어도 받는다. 값 주인 기록은 역할을 고르는 데만 쓰고 소유 근거가 아니다 — 소유 확인(oracle
+	// Ownership)은 그대로 본다.
+	ReadDirectionObservation ReadDirection = "observation"
+)
+
+// Valid는 닫힌 값인지다(빈 값은 선언 방향).
+func (d ReadDirection) Valid() bool {
+	return d == "" || d == ReadDirectionDeclaration || d == ReadDirectionObservation
+}
+
 // maxObjectIDBytes는 후보 경로·쿼리에서 꺼낸 객체 ID(디코드한 값) 길이 상한이다.
 const maxObjectIDBytes = 256
 
@@ -208,11 +225,13 @@ type ReadTransport interface {
 // ReadInput은 읽기 기반 비교 한 회의 입력이다. 모두 서버가 실행 결속·지금 선언·정책에서 채우고 모델이 쓴 값은 없다.
 // Owner·Cross의 Role은 결속 때 동결한 운영자 역할 진술이다(둘 다 member여야 한다, D2). 정책은 owner_only 확인(정책 저널 답 또는
 // 선언의 소유자 전용 진술)이 준비 조건이라 판정 입력은 표식 판정과 같다(B 거부, 공유·위임 없음).
+// Direction이 관찰 방향이면 Owner·Cross는 선언 짝을 뒤집은 것일 수 있다(선언 짝 밖의 계정은 어느 방향이든 받지 않는다).
 type ReadInput struct {
 	Binding                           RunBinding
 	TargetRef                         string
 	Owner                             Account
 	Cross                             Account
+	Direction                         ReadDirection
 	Object                            ObjectSpec
 	Candidate                         Candidate
 	PolicyValidFrom, PolicyValidUntil time.Time
@@ -250,7 +269,7 @@ func RunReadHorizontal(ctx context.Context, deps ReadDeps, in ReadInput) RunResu
 		seen: map[string]bool{}}
 	res := h.execute(ctx)
 	if deps.Logger != nil {
-		deps.Logger.Info("E③ 읽기 기반 수평 비교 끝", "status", string(res.Status), "reason", res.Reason,
+		deps.Logger.Info("E③ 읽기 기반 수평 비교 끝", "status", string(res.Status), "reason", res.Reason, "direction", string(in.Direction),
 			"verdicts", len(res.Verdicts), "requests", res.Requests)
 	}
 	return res
@@ -278,6 +297,9 @@ func (h *readHorizontal) disabledReason() DisabledReason {
 	// D2: 두 계정 모두 지금 자격 판에 일반 회원으로 진술돼 있어야 한다(관리자를 B로 써서 정상 권한 조회를 거짓 확정하지 않게).
 	if o.Role != AccountRoleMember || c.Role != AccountRoleMember {
 		return DisabledPrivilegeUnconfirmed
+	}
+	if !in.Direction.Valid() {
+		return DisabledAccountsUnverified
 	}
 	if !in.Object.Valid() || !refPattern.MatchString(in.Candidate.Ref) || in.Candidate.Ref != in.Object.Ref || in.Candidate.Method != "GET" {
 		return DisabledObjectInvalid
@@ -308,11 +330,14 @@ func (h *readHorizontal) execute(ctx context.Context) RunResult {
 		return h.integrityResult()
 	}
 	// 읽기 비교도 동결 선언의 A·B 역할과 같은 등급 확인에 결속한다. 입력 라벨만 믿으면 다른 계정 짝으로
-	// 기존 객체를 조회하고도 선언의 owner_only 정책을 적용할 수 있다.
+	// 기존 객체를 조회하고도 선언의 owner_only 정책을 적용할 수 있다. 관찰 방향(결정안 §1)은 같은 짝의 방향만 바꾼다.
 	if decl.OwnerAccountLabel == "" {
 		return h.result(StatusDisabled, string(DisabledAccountRolesUndeclared))
 	}
-	if decl.OwnerAccountLabel != h.rin.Owner.Label || decl.CrossAccountLabel != h.rin.Cross.Label {
+	declared := decl.OwnerAccountLabel == h.rin.Owner.Label && decl.CrossAccountLabel == h.rin.Cross.Label
+	reversed := h.rin.Direction == ReadDirectionObservation &&
+		decl.OwnerAccountLabel == h.rin.Cross.Label && decl.CrossAccountLabel == h.rin.Owner.Label
+	if !declared && !reversed {
 		return h.result(StatusDisabled, string(DisabledAccountsUnverified))
 	}
 	if !decl.AccountsSamePrivilege || horizontalRolesConflict(h.rin.Owner, h.rin.Cross) {
@@ -610,8 +635,8 @@ func (h *readHorizontal) verdict(s readSubjects, bound oracle.CheckState, facts 
 	}
 	out := oracle.EvaluateRead(c, observedAt)
 	verdict := Verdict{ResourceType: h.rin.Object.ResourceType, Value: out.Value, PolicyCheck: out.PolicyCheck,
-		TargetObserved: h.targetObserved,
-		IdentityCheck:  out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
+		TargetObserved: h.targetObserved, TargetSent: h.sentIn(evidence),
+		IdentityCheck: out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
 		ProductReasons: []ProductReason{}, CandidateRefs: []string{h.rin.Candidate.Ref}, Evidence: evidence,
 		ObservedAt: observedAt.UTC()}
 	if verdict.Evidence == nil {

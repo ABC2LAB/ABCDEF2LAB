@@ -1470,6 +1470,11 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
   it("탐색 기록 종류는 글로 바꾸고 모르는 종류는 코드 그대로", () => {
     expect(eventText("crawl_started")).toBe("탐색 시작");
     expect(eventText("page_failed")).toBe("관찰 실패");
+    // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록도 코드가 아니라 글로 보인다
+    expect(eventText("exploration_observed_time_ahead")).toBe("관찰함 · 시계 어긋남");
+    expect(eventText("exploration_observed_skipped_time_missing")).toBe("시각 없는 기록이라 목록에 안 올림");
+    expect(eventText("exploration_observed_skipped_not_forwarded")).toBe("보내지 않은 요청이라 목록에 안 올림");
+    expect(eventText("exploration_observed_skipped_shape_invalid")).toBe("형식이 틀린 기록이라 목록에 안 올림");
     expect(eventText("awaiting_selection")).toBe("탐색 완료 · 범위 확인 대기");
     expect(eventText("constructor")).toBe("constructor");
     expect(eventText("new_server_kind")).toBe("new_server_kind");

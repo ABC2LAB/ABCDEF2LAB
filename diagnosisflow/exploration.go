@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 )
 
 const (
@@ -22,6 +24,18 @@ const (
 	// EventExplorationObservedSkipped는 보낸 탐색 요청의 경로를 흐름 표기로 담지 못해 발견 목록에 올리지 않은 기록이다
 	// (고정 사유: 형식 밖 경로, 건수는 Counts.InvalidPaths).
 	EventExplorationObservedSkipped = "exploration_observed_skipped"
+	// 관찰 하나의 모양 오류로 그 관찰만 건너뛴 기록이다(결정안 exploration-observation-failure-decision §3-2). 흐름 기록
+	// 형식(Event)에는 사유 칸이 없어서 사유 코드를 종류 끝에 붙인다.
+	EventExplorationObservedSkippedTimeMissing  = "exploration_observed_skipped_time_missing"
+	EventExplorationObservedSkippedNotForwarded = "exploration_observed_skipped_not_forwarded"
+	EventExplorationObservedSkippedShapeInvalid = "exploration_observed_skipped_shape_invalid"
+	// EventExplorationObservedTimeAhead는 관찰 시각이 읽은 때보다 뒤인 관찰을 실은 기록이다(exploration_observed 자리, §3-1).
+	EventExplorationObservedTimeAhead = "exploration_observed_time_ahead"
+	// 관찰 하나에 남기는 사유 코드(닫힌 목록)다. 진단 로그 exploration_observation_checked의 reason_code로 남는다.
+	ObservationTimeAhead    = "observation_time_ahead"
+	ObservationTimeMissing  = "observation_time_missing"
+	ObservationNotForwarded = "observation_not_forwarded"
+	ObservationShapeInvalid = "observation_shape_invalid"
 	// 승인·요청 상한과 다른 저장 상한이다. 공개 선택 목록이 차도 발견 근거를 따로 보존한다.
 	maxDiscoveryInventory      = 256
 	maxDiscoveryInventoryBytes = 64 << 10
@@ -187,58 +201,93 @@ func (c *Controller) explorationReaderFor(ctx context.Context, b ExplorationBind
 	}
 	return c.explorationReader, nil
 }
-func (c *Controller) readExploration(ctx context.Context, b ExplorationBinding, seq uint64) (ExplorationObservation, error) {
+
+// observationRead는 읽은 관찰 하나와 읽은 때, 그 관찰만 건너뛸 사유다.
+type observationRead struct {
+	o ExplorationObservation
+	// readAt은 관찰을 읽은 때의 벽시계다. 관찰 시각이 이보다 뒤면 경계가 찍은 뒤 호스트 시계가 뒤로 간 것이다.
+	readAt time.Time
+	// skip이 있으면 관찰 하나의 모양 오류다. 발견 목록에 올리지 않고 그 관찰만 건너뛴다(사유 코드).
+	skip string
+}
+
+func (c *Controller) readExploration(ctx context.Context, b ExplorationBinding, seq uint64) (observationRead, error) {
 	return c.readExplorationAt(ctx, b, seq, true)
 }
 
 // readExplorationAt은 결속된 host reader로 관찰 하나를 읽고 검증한다. requireOpen이면 경계 세션이 열려 있어야 한다. 상한 마감
 // 관찰(ReportCapCloseObserved)만 닫힌 세션을 읽는다: 결속·순번·전달·출처 검사는 그대로다.
-func (c *Controller) readExplorationAt(ctx context.Context, b ExplorationBinding, seq uint64, requireOpen bool) (ExplorationObservation, error) {
+//
+// 오류는 경계나 읽은 답을 믿을 수 없는 경우뿐이다(경계를 읽지 못함, 세션 닫힘·결속 다름, 돌아온 기록의 결속·순번이 요청한 것과
+// 다름). 관찰 하나의 모양 오류는 오류가 아니라 skip 사유로 돌려준다. 미래 시각은 모양 오류가 아니다: 호스트 벽시계가 뒤로 가면
+// 경계가 방금 찍은 시각이 읽는 쪽에서 미래가 된다(2026-12-07 VAmPI 회차가 이 검사 하나로 실패). 사용자 결정 2026-12-08,
+// 결정안 exploration-observation-failure-decision §3.
+func (c *Controller) readExplorationAt(ctx context.Context, b ExplorationBinding, seq uint64, requireOpen bool) (observationRead, error) {
 	reader, err := c.explorationReaderFor(ctx, b)
 	if err != nil {
-		return ExplorationObservation{}, err
+		return observationRead{}, err
 	}
 	if requireOpen {
 		active, err := reader.Session(ctx)
 		if err != nil {
-			return ExplorationObservation{}, errors.Join(ErrExplorationBinding, ErrExplorationReaderClosed)
+			return observationRead{}, errors.Join(ErrExplorationBinding, ErrExplorationReaderClosed)
 		}
 		if active != b {
-			return ExplorationObservation{}, ErrExplorationBinding
+			return observationRead{}, ErrExplorationBinding
 		}
 	}
 	if seq == 0 {
-		return ExplorationObservation{}, ErrExplorationObservation
+		return observationRead{}, ErrExplorationObservation
 	}
 	o, err := reader.ReadObservation(ctx, b, seq)
 	if err != nil {
-		return o, ErrUnavailable
+		return observationRead{}, ErrUnavailable
 	}
-	if o.Binding != b || o.Seq != seq || !o.Forwarded || o.At.IsZero() || o.At.After(time.Now().Add(time.Second)) {
-		return o, ErrExplorationObservation
+	if o.Binding != b || o.Seq != seq {
+		return observationRead{}, ErrExplorationObservation
 	}
+	return observationRead{o: o, readAt: time.Now().UTC(), skip: observationSkipReason(o)}, nil
+}
+
+// observationSkipReason은 관찰 하나의 모양 오류를 사유 코드로 돌려준다(없으면 빈 값).
+func observationSkipReason(o ExplorationObservation) string {
+	switch {
+	case !o.Forwarded:
+		return ObservationNotForwarded
+	case o.At.IsZero():
+		return ObservationTimeMissing
+	case !observationShapeValid(o):
+		return ObservationShapeInvalid
+	}
+	return ""
+}
+
+// observationMethodValid는 관찰의 메서드 표기가 흐름 표기 그대로인지 본다.
+func observationMethodValid(method string) bool {
+	return normalizedMethod(method) == method && method != "UNKNOWN"
+}
+
+func observationShapeValid(o ExplorationObservation) bool {
 	if o.Source != SourceBrowserNavigation && o.Source != SourceBrowserXHR && o.Source != SourceBrowserForm && o.Source != SourceAPIReconRuntime {
-		return o, ErrExplorationObservation
+		return false
 	}
 	if o.Kind != "page" && o.Kind != "api" && o.Kind != "form" && o.Kind != "script" {
-		return o, ErrExplorationObservation
+		return false
 	}
 	if o.Transport != "http" && o.Transport != "sse" && o.Transport != "websocket" {
-		return o, ErrExplorationObservation
+		return false
 	}
-	if normalizedMethod(o.Method) != o.Method || o.Method == "UNKNOWN" || o.ResponseReceived && boundedStatus(o.Status) == 0 || !o.ResponseReceived && o.Status != 0 {
-		return o, ErrExplorationObservation
+	if !observationMethodValid(o.Method) || o.ResponseReceived && boundedStatus(o.Status) == 0 || !o.ResponseReceived && o.Status != 0 {
+		return false
 	}
 	if _, ok := discoveryKeys(o.QueryKeys); !ok {
-		return o, ErrExplorationObservation
+		return false
 	}
 	if _, ok := discoveryKeys(o.BodyKeys); !ok {
-		return o, ErrExplorationObservation
+		return false
 	}
-	if _, ok := discoveryMediaType(o.ContentType); !ok {
-		return o, ErrExplorationObservation
-	}
-	return o, nil
+	_, ok := discoveryMediaType(o.ContentType)
+	return ok
 }
 func observationDigest(o ExplorationObservation) string {
 	b, _ := json.Marshal([]any{o, o.ResponseContentType, hex.EncodeToString(o.ResponseSHA256[:])})
@@ -248,11 +297,11 @@ func observationDigest(o ExplorationObservation) string {
 
 // ReportObserved는 고정된 host reader만 읽는다. 모델 JSON에 seq를 붙여도 이 경로로 승격되지 않는다.
 func (c *Controller) ReportObserved(ctx context.Context, b ExplorationBinding, seq uint64) (int, error) {
-	o, err := c.readExploration(ctx, b, seq)
+	read, err := c.readExploration(ctx, b, seq)
 	if err != nil {
 		return 0, err
 	}
-	return c.reportObservedRecord(ctx, b, seq, o)
+	return c.reportObservedRecord(ctx, b, seq, read)
 }
 
 // ReportCapCloseObserved는 경계가 상한으로 닫히기 전에 끝난 승인 대상 관찰을 발견 목록에 싣는다(#1049 후속, 사용자 결정
@@ -262,9 +311,14 @@ func (c *Controller) ReportObserved(ctx context.Context, b ExplorationBinding, s
 // 대상 전달 행)에서만 준다. 실제로 보낸 요청이라 흐름 탐색 요청 수에도 평소처럼 더해 경계 수와 맞춘다(사용자 결정 2026-12-01).
 // 예산·요청 상한은 흐름 수가 아니라 경계 몫(탐색 파이프라인 Charge)으로 계산하므로 바뀌지 않는다.
 func (c *Controller) ReportCapCloseObserved(ctx context.Context, b ExplorationBinding, seq uint64) (int, error) {
-	o, err := c.readExplorationAt(ctx, b, seq, false)
+	read, err := c.readExplorationAt(ctx, b, seq, false)
 	if err != nil {
 		return 0, err
+	}
+	// 마감 뒤 싣기는 지금 동작 그대로다(결정안 §3-4): 모양 오류인 관찰은 흐름에 남기지 않고 관찰 오류로 돌려, 부른 쪽이 그것만
+	// 빼고 다음 순번을 싣는다. 미래 시각 관찰은 평소처럼 싣는다.
+	if read.skip != "" {
+		return 0, ErrExplorationObservation
 	}
 	// 마감의 일부라 일시정지가 풀리기를 기다리지 않는다(#1063 재상 봇 P2): 기다리면 마감 시간 몫을 다 써 탐색 실패로 끝난다.
 	// 멈춰 있으면 싣지 않고(이 PR 전과 같음) 부른 쪽이 남은 순번을 건너뛰고 마감을 이어 간다.
@@ -273,9 +327,9 @@ func (c *Controller) ReportCapCloseObserved(ctx context.Context, b ExplorationBi
 	if c.record.Snapshot.Paused {
 		return 0, ErrExplorationPaused
 	}
-	return c.recordObservedLocked(ctx, b, seq, o)
+	return c.recordObservedLocked(ctx, b, seq, read)
 }
-func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
+func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBinding, seq uint64, read observationRead) (int, error) {
 	// 진행 중 응답은 버리지 않고 재개를 기다린다. 일시정지는 결속 실패가 아니다.
 	for {
 		if err := c.Wait(ctx); err != nil {
@@ -288,15 +342,17 @@ func (c *Controller) reportObservedRecord(ctx context.Context, b ExplorationBind
 		c.mu.Unlock()
 	}
 	defer c.mu.Unlock()
-	return c.recordObservedLocked(ctx, b, seq, o)
+	return c.recordObservedLocked(ctx, b, seq, read)
 }
 
-// recordObservedLocked는 검증한 관찰 하나를 발견 목록에 싣는다. c.mu를 잡고 부른다.
-func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBinding, seq uint64, o ExplorationObservation) (int, error) {
+// recordObservedLocked는 읽은 관찰 하나를 발견 목록에 싣거나, 모양 오류면 그 관찰만 건너뛴다. c.mu를 잡고 부른다.
+func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBinding, seq uint64, read observationRead) (int, error) {
 	if c.poisoned || c.record.Exploration == nil || c.record.Exploration.Binding != b || c.record.Exploration.ClosedReason != "" || c.record.Snapshot.Stage != "crawling" || c.record.Snapshot.Paused || c.binding.Current() != nil {
 		return 0, ErrExplorationBinding
 	}
+	o := read.o
 	state := c.record.Exploration
+	// digest는 경계가 찍은 원래 시각으로 만든다. 읽은 시각으로 바꾸면 같은 순번을 다시 읽을 때 달라져 순번 충돌이 된다.
 	digest := observationDigest(o)
 	if seq <= state.LastSequence {
 		if seq == state.LastSequence && digest == state.LastDigest {
@@ -304,6 +360,16 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 		}
 		return 0, ErrConflict
 	}
+	// 전달되지 않은 행은 보낸 요청이 아니다. 범위를 따질 요청도, 셀 요청도 없다.
+	if read.skip == ObservationNotForwarded {
+		return 0, c.skipObservedLocked(ctx, b, seq, digest, o, read.skip, false)
+	}
+	// 메서드 표기를 읽을 수 없으면 범위를 따질 수 없다. 그 관찰만 건너뛴다.
+	if read.skip != "" && !observationMethodValid(o.Method) {
+		return 0, c.skipObservedLocked(ctx, b, seq, digest, o, read.skip, true)
+	}
+	// 아래 범위 검사는 모양 오류인 관찰에도 그대로 한다. 전달된 관찰이 승인 메서드·흐름 범위 밖이면 경계와 흐름의 판정이
+	// 어긋난 것이라, 다른 칸의 모양이 틀렸어도 건너뛰지 않고 지금처럼 관찰 오류다(결정안 §4, 이동찬 결정 2026-12-08).
 	if !has(c.binding.Methods, o.Method) {
 		return 0, ErrExplorationObservation
 	}
@@ -311,6 +377,9 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 	if !ok || path != o.Path || strings.ContainsAny(o.Path, "?#") {
 		if !c.unrepresentableObservedPath(o.Path) || !c.allowedPath(o.Method, o.Path) {
 			return 0, ErrExplorationObservation
+		}
+		if read.skip != "" {
+			return 0, c.skipObservedLocked(ctx, b, seq, digest, o, read.skip, true)
 		}
 		// 경계는 보낸 요청의 경로를 경계 표기로 남긴다. 흐름 표기(canonicalPath)로 담지 못하는 경로(Go가 다시 인코딩하는
 		// `*`·괄호·작은따옴표 등, 흐름 경로 길이 상한을 넘는 경로. 셸 글롭이 안 풀린 모델 명령이 흔한 출처)는 그 한 건만
@@ -326,8 +395,18 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 	if !c.allowedPath(o.Method, path) {
 		return 0, ErrExplorationObservation
 	}
+	if read.skip != "" {
+		return 0, c.skipObservedLocked(ctx, b, seq, digest, o, read.skip, true)
+	}
+	// 관찰 시각이 읽은 때보다 뒤면 시계가 어긋난 것이다. 관찰은 그대로 싣고 관찰 시각(at)도 경계가 찍은 값 그대로 둔다. 순서에
+	// 쓰는 파생 값인 처음 본 때(first_at)에만 읽은 시각을 쓴다(이미 있던 발견에 합칠 때는 inventoryLocked가 앞선 값을 지킨다).
+	// 사용자 결정 2026-12-08: 시각을 고쳐 쓰지 않고 어긋남만 표시한다.
+	kind, firstAt, ahead := "exploration_observed", o.At, o.At.Sub(read.readAt)
+	if ahead > 0 {
+		kind, firstAt = EventExplorationObservedTimeAhead, read.readAt
+	}
 	state.LastSequence, state.LastDigest = seq, digest
-	fact := DiscoveryEvidence{Method: o.Method, Path: path, Kind: o.Kind, Source: o.Source, Confidence: "observed", InScope: true, SessionRef: b.SessionRef, Seq: seq, FirstSeq: seq, FirstAt: o.At, ObservationCount: 1, At: o.At, Transport: o.Transport, Status: o.Status, QueryKeys: mergeDiscoveryKeys(nil, o.QueryKeys), BodyKeys: mergeDiscoveryKeys(nil, o.BodyKeys), ContentType: o.ContentType}
+	fact := DiscoveryEvidence{Method: o.Method, Path: path, Kind: o.Kind, Source: o.Source, Confidence: "observed", InScope: true, SessionRef: b.SessionRef, Seq: seq, FirstSeq: seq, FirstAt: firstAt, ObservationCount: 1, At: o.At, Transport: o.Transport, Status: o.Status, QueryKeys: mergeDiscoveryKeys(nil, o.QueryKeys), BodyKeys: mergeDiscoveryKeys(nil, o.BodyKeys), ContentType: o.ContentType}
 	c.inventoryLocked(fact)
 	e := c.addLocked(o.Method, path, o.Kind, o.Source, "/")
 	accepted := 0
@@ -353,7 +432,52 @@ func (c *Controller) recordObservedLocked(ctx context.Context, b ExplorationBind
 		accepted = 1
 	}
 	c.record.Snapshot.Counts.ExplorationRequests++
-	return accepted, c.saveRefLocked(ctx, false, "exploration_observed", o.Method, path, o.Status, eventRef{session: b.SessionRef, seq: seq})
+	if err := c.saveRefLocked(ctx, false, kind, o.Method, path, o.Status, eventRef{session: b.SessionRef, seq: seq}); err != nil {
+		return accepted, err
+	}
+	if ahead > 0 {
+		noteObservation(ctx, ObservationTimeAhead, ahead)
+	}
+	return accepted, nil
+}
+
+// skipObservedLocked는 모양 오류인 관찰 하나만 건너뛴다. 형식 밖 경로 건너뛰기(2026-11-26)와 같은 방식이다: 순번과 digest를
+// 전진시켜 같은 관찰을 다시 읽지 않고, 발견 목록에는 올리지 않고, 흐름 기록에 사유를 남긴다. 탐색 세션과 회차는 계속한다.
+// sent면 실제로 전달된 요청이라 탐색 요청 수에 더해 경계 수와 맞춘다(결정안 §3-2).
+func (c *Controller) skipObservedLocked(ctx context.Context, b ExplorationBinding, seq uint64, digest string, o ExplorationObservation, reason string, sent bool) error {
+	kind := EventExplorationObservedSkippedShapeInvalid
+	switch reason {
+	case ObservationNotForwarded:
+		kind = EventExplorationObservedSkippedNotForwarded
+	case ObservationTimeMissing:
+		kind = EventExplorationObservedSkippedTimeMissing
+	}
+	// 모양이 틀린 관찰의 메서드·상태 값은 흐름 기록 형식에 맞을 때만 남긴다(원장 줄은 메서드 길이·상태 범위를 검사한다).
+	method := ""
+	if observationMethodValid(o.Method) {
+		method = o.Method
+	}
+	state := c.record.Exploration
+	state.LastSequence, state.LastDigest = seq, digest
+	if sent {
+		c.record.Snapshot.Counts.ExplorationRequests++
+	}
+	if err := c.saveRefLocked(ctx, false, kind, method, "", boundedStatus(o.Status), eventRef{session: b.SessionRef, seq: seq}); err != nil {
+		return err
+	}
+	noteObservation(ctx, reason, 0)
+	return nil
+}
+
+// noteObservation은 관찰 하나의 사유 코드를 진단 로그에 남긴다. ahead는 관찰 시각이 읽은 때보다 뒤인 크기이고 밀리초로
+// 올림해 남긴다(흐름 기록 형식에는 수치 칸이 없다). 관찰 싣기는 이미 끝났으므로 진단 로그를 남기지 못해도 탐색을 막지 않는다.
+// 남지 못한 기록은 로거가 따로 센다.
+func noteObservation(ctx context.Context, reason string, ahead time.Duration) {
+	event := diagnosticlog.Event{Component: "server", Event: "exploration_observation_checked", Level: "WARN", Stage: "exploration", Status: "completed", ReasonCode: reason}
+	if ahead > 0 {
+		event.DurationMS = int64((ahead + time.Millisecond - 1) / time.Millisecond)
+	}
+	_ = diagnosticlog.Emit(ctx, event)
 }
 
 // unrepresentableObservedPath는 경계가 보낸 경로가 흐름 표기(canonicalPath)로 담기지 않는 까닭이 표기 차이(Go 표준 경로
@@ -597,11 +721,21 @@ func (c *Controller) CrawlExploration(ctx context.Context, b ExplorationBinding,
 			}
 			continue
 		}
-		o, err := c.readExploration(ctx, b, result.Seq)
+		read, err := c.readExploration(ctx, b, result.Seq)
 		if err != nil {
 			clear(result.Body)
 			return true, err
 		}
+		if read.skip != "" {
+			// 서버가 가져온 요청의 관찰이 모양 오류면 그 관찰만 건너뛰고 받은 본문은 쓰지 않는다. 그 끝점은 방문하지 못한
+			// 채로 남아 탐색이 부분으로 끝난다. 범위 밖이면 싣기가 지금처럼 관찰 오류를 낸다.
+			clear(result.Body)
+			if _, err = c.reportObservedRecord(ctx, b, result.Seq, read); err != nil {
+				return true, err
+			}
+			continue
+		}
+		o := read.o
 		if o.Method != "GET" || o.Path != path {
 			clear(result.Body)
 			return true, ErrExplorationObservation
@@ -619,7 +753,8 @@ func (c *Controller) CrawlExploration(ctx context.Context, b ExplorationBinding,
 			clear(result.Body)
 			return true, ErrExplorationObservation
 		}
-		if _, err = c.reportObservedRecord(ctx, b, result.Seq, o); err != nil {
+		read.o = o
+		if _, err = c.reportObservedRecord(ctx, b, result.Seq, read); err != nil {
 			clear(result.Body)
 			return true, err
 		}

@@ -194,12 +194,13 @@ function DashRingRow({
 }) {
   const by = (o: string) => found.filter((e) => diagnosticOutcome(e) === o).length;
   const total = found.length;
-  // ① 위험도: 확정된 것만 센다(diagnostic-candidate-severity 계약: 확정 분포엔 확정만). 후보의 예상 등급은 이 원에 넣지 않고
-  // '예상'이라는 말도 두지 않는다(사용자 11/24: 너무 별로). 후보(검토 필요) 수는 옆 '판정' 원에 있다
+  // ① 위험도: 이 점검의 발견 전부(확정 · 검토 필요 · 판단 불가)를 위험도별로 센다(사용자 12/07 — 확정만 세면 검토 필요 후보가
+  // 많아도 0 으로 보였다). 아래 목록의 위험도 거르기 버튼 수와 같다. 확정인지는 옆 '판정' 원이 말한다. '예상'이라는 말은 두지
+  // 않는다(사용자 11/24). 계약 diagnostic-candidate-severity '점검별 대시보드 위험도 원' 절
   const sevSegs: RingSeg[] = SEV_RANK.map((k) => ({
     key: k,
     label: k === "none" ? "위험도 미평가" : SEVL[k],
-    value: found.filter((e) => diagnosticOutcome(e) === "confirmed" && sevOf(e) === k).length,
+    value: found.filter((e) => sevOf(e) === k).length,
     color: SEV_RING[k],
   }));
   // 범례: 심각 · 높음 · 중간 · 낮음은 0 이어도 늘 둔다(사용자 11/24), 미평가는 있을 때만
@@ -257,10 +258,10 @@ function DashRingRow({
             segs={sevSegs}
             total={ready ? sumOf(sevSegs) : 0}
             center={ready ? sumOf(sevSegs) : dash}
-            caption="확정"
+            caption="발견"
             label={
               ready
-                ? `확정 ${sumOf(sevSegs)}건${sevRows.map((g) => ` · ${g.label} ${g.value}`).join("")}`
+                ? `발견 ${sumOf(sevSegs)}건${sevRows.map((g) => ` · ${g.label} ${g.value}`).join("")}`
                 : notReadyText
             }
           />

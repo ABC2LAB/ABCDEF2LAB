@@ -81,7 +81,7 @@ func seedAccessReview(t *testing.T, verdict string) confirmedAccessReview {
 	if verdict != "confirmed" {
 		reason = AccessReviewReasonUndecidable
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, out.requestID, out.runRef, "completed", verdict, reason); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, out.requestID, out.runRef, "completed", verdict, reason, testAccessResult("completed", reason)); err != nil {
 		t.Fatal("bound verdict rejected:", err)
 	}
 	return out
@@ -105,9 +105,9 @@ func (c confirmedAccessReview) startExecution(t *testing.T, requestID int64) (fo
 	scope := transmit.Scope{TaskRef: created.ID, RunRef: runRef, CaseRef: c.digest, PolicyRef: "policy-" + jobID}
 	scopeRaw, _ := json.Marshal(scope)
 	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
-		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), ReadDirection: report.AccessReadDirectionDeclaration, OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}
 	if err := StartAccessReviewExecution(t.Context(), c.server.m.pg.DB, requestID, followupTask, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
-		strings.Repeat("b", 64), strings.Repeat("c", 64), applied); err != nil {
+		productMapSource().SHA256, strings.Repeat("c", 64), applied); err != nil {
 		t.Fatal("bound follow-up execution rejected:", err)
 	}
 	return followupTask, jobID, runRef
@@ -214,7 +214,7 @@ func TestFollowupAccessReviewVerdictResolvesConfirmedCandidatePostgres(t *testin
 	}
 	// 재시도가 대상을 실제로 다시 보고(접근 거부) 끝나면 그 시도가 현재 판정이라 더는 확정 원본이 아니다.
 	_, _, retryRun := c.startExecution(t, retry)
-	if err := FinishAccessReview(t.Context(), pool, retry, retryRun, "completed", "insufficient", AccessReviewReasonAccessDenied); err != nil {
+	if err := FinishAccessReview(t.Context(), pool, retry, retryRun, "completed", "insufficient", AccessReviewReasonAccessDenied, testAccessResult("completed", AccessReviewReasonAccessDenied)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolve(); !errors.Is(err, ErrFollowupProductVerdictUnavailable) {
@@ -293,6 +293,20 @@ func TestProductAccessMapFollowupsPostgres(t *testing.T) {
 	})
 	if status != http.StatusOK || len(empty.Followups) != 0 {
 		t.Fatalf("follow-up task listed follow-ups: %+v", empty)
+	}
+	// 실행 기록과 동결 선언의 digest가 어긋나면 같은 라벨 짝이어도 주체 방향을 투영하지 않는다.
+	if _, err := c.server.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET declaration_digest=$1
+		WHERE request_id=$2`, strings.Repeat("b", 64), c.requestID); err != nil {
+		t.Fatal(err)
+	}
+	brokenDigest, status := read()
+	if status != http.StatusOK || len(brokenDigest.Followups) != 1 || brokenDigest.Followups[0].Map != nil ||
+		brokenDigest.Followups[0].Error == nil || *brokenDigest.Followups[0].Error != productAccessMapIntegrityFailed {
+		t.Fatalf("bad declaration digest must be an item error: %d %+v", status, brokenDigest)
+	}
+	if _, err := c.server.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET declaration_digest=$1
+		WHERE request_id=$2`, productMapSource().SHA256, c.requestID); err != nil {
+		t.Fatal(err)
 	}
 	// 실행 참조가 깨진 한 회차는 목록 전체를 막지 않고 그 항목의 진위 오류로 남긴다.
 	if _, err := c.server.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET run_ref='run-invalid'

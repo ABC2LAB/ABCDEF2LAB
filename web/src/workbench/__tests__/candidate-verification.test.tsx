@@ -21,6 +21,8 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
+  ACCESS_ORACLE_REASON_CODES,
+  ACCESS_PRODUCT_REASON_CODES,
   ERROR_TEXT,
   errorText,
   LEARNED_LOGIN_REASON_TEXT,
@@ -29,6 +31,7 @@ import {
   readVerifications,
   VERDICT_TEXT,
 } from "../live/candidateVerification";
+import { isKnownVerdictReason } from "../live/verdictReasons";
 import { SelectedVerificationCard } from "../views/live/candidateVerificationView";
 
 // 계약 합성 fixture(docs/contracts/fixtures/selected-candidate-llm-verification.json) — 상태별 부분 응답이라 바깥 칸을 붙여 읽는다
@@ -679,7 +682,18 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
             },
           }),
         ],
-        { access_class: { class: "bola", direct_object_reference: true, source: "program" } },
+        {
+          access_class: {
+            class: "bola",
+            direct_object_reference: true,
+            source: "program",
+            read_direction: {
+              direction: "observation",
+              owner_account_label: "tester-b",
+              cross_account_label: "tester-a",
+            },
+          },
+        },
       ),
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
@@ -693,6 +707,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
       ),
     ).toBeInTheDocument();
+    // 결정안 §1: 객체 수준 후속 검토가 비교한 계정 방향(보고서 '비교한 계정 방향'과 같은 문구)
+    expect(
+      within(card()).getByText(
+        "비교한 계정 방향 · 원본 관찰 방향 · 소유 계정 tester-b(원본 요청 URL 값의 주인) · 교차 계정 tester-a(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("분류 칸은 정해진 모양만 받는다(BFLA 에 IDOR 세부 표시 · 모르는 분류 · 덧붙은 칸이면 응답을 버림)", () => {
@@ -704,13 +724,37 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         "7",
       ).access_class,
     ).toEqual({ class: "bola", directObjectReference: false, source: "candidate" });
+    const declared = { direction: "declaration", owner_account_label: "tester-a", cross_account_label: "tester-b" };
+    expect(
+      parseVerificationPage(
+        page([], {
+          access_class: { class: "bola", direct_object_reference: true, source: "program", read_direction: declared },
+        }),
+        "42",
+        "7",
+      ).access_class,
+    ).toEqual({
+      class: "bola",
+      directObjectReference: true,
+      source: "program",
+      readDirection: { direction: "declaration", owner: "tester-a", cross: "tester-b" },
+    });
+    const program = { class: "bola", direct_object_reference: true, source: "program" };
     for (const bad of [
       { class: "bfla", direct_object_reference: true, source: "program" },
       { class: "idor", direct_object_reference: true, source: "program" },
       { class: "bola", direct_object_reference: "true", source: "program" },
       { class: "bola", direct_object_reference: true, source: "model" },
-      { class: "bola", direct_object_reference: true, source: "program", cwe: "CWE-639" },
+      { ...program, cwe: "CWE-639" },
       "bola",
+      // 비교 방향(결정안 §1): 닫힌 값 · 라벨 모양 · 서로 다른 두 계정 · 프로그램 출처 BOLA 에만 · 덧붙은 칸 없음
+      { ...program, read_direction: { ...declared, direction: "guess" } },
+      { ...program, read_direction: { ...declared, cross_account_label: "tester-a" } },
+      { ...program, read_direction: { ...declared, owner_account_label: "Tester A" } },
+      { ...program, read_direction: { ...declared, extra: 1 } },
+      { ...program, read_direction: null },
+      { ...program, source: "candidate", read_direction: declared },
+      { class: "bfla", direct_object_reference: false, source: "program", read_direction: declared },
     ])
       expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
   });
@@ -807,5 +851,163 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         "7",
       ),
     ).toThrow();
+  });
+
+  // 완료 결과(결정안 §5): 실제 송신 · 비교 조회 관찰 여부와 오라클 · 제품 사유
+  const sentOnly = {
+    oracle_value: "undecidable",
+    target_observed: false,
+    target_sent: true,
+    oracle_reasons: ["read_subjects_member_verified", "object_ownership_unverified"],
+    product_reasons: [],
+  };
+  const withResult = (id: string, verdict: string, reason: string, result: Record<string, unknown>) =>
+    review("completed", {
+      id,
+      latest: {
+        process_state: "completed",
+        verdict,
+        reason,
+        sources: [],
+        at: "2026-12-01T01:05:00Z",
+        access_result: result,
+      },
+    });
+
+  it("보냈지만 비교 조회까지 가지 못한 판단 불가는 앞선 확정을 덮지 않고, 실제 사유를 보인다(결정안 §5)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page(
+        [decided("101", "confirmed", "e3_confirmed"), withResult("102", "insufficient", "e3_undecidable", sentOnly)],
+        { access_decisive_id: "101" },
+      ),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    const region = await screen.findByRole("region", { name: "선택 검증" });
+    expect(
+      await within(region).findByText(
+        /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — 이번 시도는 비교 조회까지 관찰한 결과가 없어 판정을 바꾸지 않았어요\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText(
+        "재현 검증 근거: 요청을 보냈지만 비교 조회까지 가지 못함 · 두 일반 회원 신원 확인 · 역할 진술 일치 (read_subjects_member_verified) · 대상 응답으로 소유 회원의 객체임을 확인하지 못함 (object_ownership_unverified)",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("송신 0 · 관찰한 완료 결과도 같은 글로, 이력 줄에도 붙는다", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page(
+        [
+          withResult("101", "confirmed", "e3_confirmed", {
+            oracle_value: "confirmed",
+            target_observed: true,
+            target_sent: true,
+            oracle_reasons: ["policy_deny_resolved"],
+            product_reasons: [],
+          }),
+          withResult("102", "insufficient", "e3_not_run", {
+            oracle_value: "undecidable",
+            target_observed: false,
+            target_sent: false,
+            oracle_reasons: [],
+            product_reasons: ["product_write_record_unavailable"],
+          }),
+        ],
+        { access_decisive_id: "101" },
+      ),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    const region = await screen.findByRole("region", { name: "선택 검증" });
+    expect(
+      await within(region).findByText(
+        "재현 검증 근거: 대상에 요청을 보내지 못함 · 쓰기 기록을 남기지 못해 보내지 않음 (product_write_record_unavailable)",
+      ),
+    ).toBeInTheDocument();
+    const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
+    expect(
+      within(hist).getByText(/— 비교 조회까지 관찰함 · 정책상 교차 계정 접근 금지 \(policy_deny_resolved\)$/),
+    ).toBeInTheDocument();
+  });
+
+  it("완료 결과는 닫힌 모양만 받는다(e3/v1 완료에서만 · 덧붙은 칸 · 관찰했는데 송신 없음 · 모르는 · 칸이 틀린 · 겹친 사유면 버림)", () => {
+    const parsed = parseVerificationPage(
+      page([withResult("101", "insufficient", "e3_undecidable", sentOnly)]),
+      "42",
+      "7",
+    );
+    expect(parsed.verifications[0].latest.accessResult).toEqual({
+      oracleValue: "undecidable",
+      targetObserved: false,
+      targetSent: true,
+      oracleReasons: ["read_subjects_member_verified", "object_ownership_unverified"],
+      productReasons: [],
+    });
+    expect(
+      parseVerificationPage(
+        page([withResult("101", "insufficient", "e3_undecidable", { ...sentOnly, oracle_value: "suspected" })]),
+        "42",
+        "7",
+      ).verifications[0].latest.accessResult?.oracleValue,
+    ).toBe("suspected");
+    expect(
+      parseVerificationPage(page([decided("101", "confirmed", "e3_confirmed")]), "42", "7").verifications[0].latest
+        .accessResult,
+    ).toBeNull();
+    for (const bad of [
+      { ...sentOnly, extra: 1 },
+      { ...sentOnly, oracle_value: "maybe" },
+      { ...sentOnly, target_observed: true, target_sent: false },
+      { ...sentOnly, oracle_reasons: ["made_up"] },
+      { ...sentOnly, oracle_reasons: ["binding_invalid"] },
+      { ...sentOnly, oracle_reasons: ["product_request_timeout"] },
+      { ...sentOnly, product_reasons: ["object_ownership_unverified"] },
+      { ...sentOnly, oracle_reasons: ["data_unverifiable", "data_unverifiable"] },
+      { ...sentOnly, oracle_reasons: "data_unverifiable" },
+      { ...sentOnly, target_sent: false },
+    ])
+      expect(() =>
+        parseVerificationPage(page([withResult("101", "insufficient", "e3_undecidable", bad)]), "42", "7"),
+      ).toThrow();
+    expect(() =>
+      parseVerificationPage(page([withResult("101", "confirmed", "e3_confirmed", sentOnly)]), "42", "7"),
+    ).toThrow();
+    // 완료가 아닌 시도 · 모델 검증에 붙어 오면 계약 밖
+    expect(() =>
+      parseVerificationPage(
+        page([
+          review("running", {
+            latest: { process_state: "running", reason: "execution_started", sources: [], access_result: sentOnly },
+          }),
+        ]),
+        "42",
+        "7",
+      ),
+    ).toThrow();
+    expect(() =>
+      parseVerificationPage(
+        page([withResult("101", "insufficient", "e3_undecidable", sentOnly)].map((r) => ({ ...r, method: "llm/v1" }))),
+        "42",
+        "7",
+      ),
+    ).toThrow();
+    // 비교 조회를 관찰하지 못한 완료를 근거 시도로 가리키면 계약 밖
+    expect(() =>
+      parseVerificationPage(
+        page([withResult("101", "insufficient", "e3_undecidable", sentOnly)], { access_decisive_id: "101" }),
+        "42",
+        "7",
+      ),
+    ).toThrow();
+  });
+
+  it("보고서와 웹이 받는 후속 검토 사유 어휘가 같고 모두 화면 문구가 있다(report/access_result.go)", () => {
+    const go = goText("report/access_result.go");
+    const codes = [...go.matchAll(/^\t"([a-z][a-z0-9_]*)":\s+"/gm)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(60);
+    expect(codes.filter((c) => !isKnownVerdictReason(c))).toEqual([]);
+    expect([...ACCESS_ORACLE_REASON_CODES, ...ACCESS_PRODUCT_REASON_CODES].sort()).toEqual(codes.sort());
   });
 });

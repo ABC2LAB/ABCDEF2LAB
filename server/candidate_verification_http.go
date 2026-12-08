@@ -91,6 +91,9 @@ type candidateVerificationEvent struct {
 	ExecutionRef  string          `json:"execution_ref,omitempty"`
 	ApprovalRef   string          `json:"approval_ref,omitempty"`
 	At            time.Time       `json:"at"`
+	// AccessResult는 e3/v1 완료 기록에 함께 남긴 E③ 결과 요약이다(결정안 §5): 실제 송신·B 비교 관찰 여부와 오라클·제품 사유. 다른
+	// 방법과 이 칸이 생기기 전 완료·후보 미연결 완료에는 없다.
+	AccessResult *candidateAccessResultView `json:"access_result,omitempty"`
 }
 
 // 후속 이력에는 이미 종료 기록에 있는 관찰 본문 projection을 복제하지 않는다.
@@ -338,7 +341,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 409, "selected_verification_method_required")
 			return
 		}
-		kind := AccessPolicyKindOf(candidate.VulnClass, candidate.VerificationClaim, candidate.Name)
+		kind := CandidateAccessPolicyKind(candidate)
 		if kind == AccessPolicyAmbiguous {
 			// 객체·기능 수준 표기가 함께 있어 판정기를 고를 수 없다. E③·LLM 어느 쪽으로도 보내지 않는다(확인되지 않음).
 			candidateVerificationError(w, 409, "access_kind_ambiguous")
@@ -650,7 +653,7 @@ func createCandidateVerification(ctx context.Context, tx *sql.Tx, route candidat
 }
 
 func listCandidateVerifications(ctx context.Context, tx *sql.Tx, route candidateVerificationRoute, candidate db.DiagnosticCandidate, automatic report.CandidateAssessment) ([]candidateVerificationAttempt, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref FROM diagnostic_candidate_verification_requests q LEFT JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id LEFT JOIN diagnostic_candidate_verification_decisions d ON d.request_id=q.id LEFT JOIN diagnostic_candidate_verification_executions x ON x.request_id=q.id AND x.plan_digest=p.plan_digest WHERE q.task_id=$1 AND q.candidate_id=$2 AND ($3::bigint=0 OR q.id<$3) ORDER BY q.id DESC LIMIT $4`, route.task, route.candidate, route.before, candidateVerificationHistoryLimit+1)
+	rows, err := tx.QueryContext(ctx, `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,e.e3_target_observed,e.e3_result,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref FROM diagnostic_candidate_verification_requests q LEFT JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id LEFT JOIN diagnostic_candidate_verification_decisions d ON d.request_id=q.id LEFT JOIN diagnostic_candidate_verification_executions x ON x.request_id=q.id AND x.plan_digest=p.plan_digest WHERE q.task_id=$1 AND q.candidate_id=$2 AND ($3::bigint=0 OR q.id<$3) ORDER BY q.id DESC LIMIT $4`, route.task, route.candidate, route.before, candidateVerificationHistoryLimit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -729,9 +732,14 @@ func scanCandidateVerificationAttempt(scanner candidateVerificationScanner, extr
 	var planDigest sql.NullString
 	var binding candidateVerificationBinding
 	var row candidateVerificationAttempt
-	columns := []any{&id, &candidateID, &row.RequestKey, &row.Method, &row.OriginalDigest, &row.OriginalVersion, &row.OriginalRunRef, &row.RequestedAt, &step, &row.Latest.State, &verdict, &row.Latest.Reason, &row.Latest.Sources, &row.Latest.SourcesDigest, &row.Latest.RuleVersion, &row.Latest.ExecutionRef, &row.Latest.ApprovalRef, &row.Latest.At, &planJSON, &planDigest, &binding.Decision, &binding.DecisionDigest, &binding.FollowupTask, &binding.RunRef}
+	var accessObserved sql.NullBool
+	var accessResult []byte
+	columns := []any{&id, &candidateID, &row.RequestKey, &row.Method, &row.OriginalDigest, &row.OriginalVersion, &row.OriginalRunRef, &row.RequestedAt, &step, &row.Latest.State, &verdict, &row.Latest.Reason, &row.Latest.Sources, &row.Latest.SourcesDigest, &row.Latest.RuleVersion, &row.Latest.ExecutionRef, &row.Latest.ApprovalRef, &row.Latest.At, &accessObserved, &accessResult, &planJSON, &planDigest, &binding.Decision, &binding.DecisionDigest, &binding.FollowupTask, &binding.RunRef}
 	err := scanner.Scan(append(columns, extraColumns...)...)
 	if err != nil {
+		return row, 0, binding, err
+	}
+	if row.Latest.AccessResult, err = readAccessReviewResult(accessObserved, accessResult); err != nil {
 		return row, 0, binding, err
 	}
 	row.ID = strconv.FormatInt(id, 10)
@@ -781,7 +789,8 @@ func candidateLLMExecutionFailureReason(reason string) bool {
 
 func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step int, binding candidateVerificationBinding, candidate db.DiagnosticCandidate, automatic report.CandidateAssessment) error {
 	if row.ID == "" || row.CandidateID != strconv.FormatInt(candidate.ID, 10) || !candidateVerificationKey.MatchString(row.RequestKey) || row.RequestedAt.IsZero() || row.Latest.At.IsZero() || row.Latest.At.Before(row.RequestedAt) ||
-		row.OriginalDigest != candidate.EvidenceDigest || row.OriginalVersion != candidate.EvidenceVersion || row.OriginalRunRef != candidate.RunRef || !candidateVerificationDigest.MatchString(row.Latest.SourcesDigest) || len(row.Latest.Sources) > 16<<10 {
+		row.OriginalDigest != candidate.EvidenceDigest || row.OriginalVersion != candidate.EvidenceVersion || row.OriginalRunRef != candidate.RunRef || !candidateVerificationDigest.MatchString(row.Latest.SourcesDigest) || len(row.Latest.Sources) > 16<<10 ||
+		row.Method != AccessReviewMethod && row.Latest.AccessResult != nil {
 		return db.ErrDiagnosticCandidate
 	}
 	sum := sha256.Sum256(row.Latest.Sources)
@@ -838,6 +847,7 @@ func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step
 	if row.Method == AccessReviewMethod {
 		return validateAccessReviewAttempt(row, step, binding, candidate)
 	}
+
 	if row.Method != "stored/v1" || step != 1 || row.Plan != nil || row.PlanDigest != "" || binding.Decision.Valid || binding.FollowupTask.Valid ||
 		row.Latest.RuleVersion != "passive/v2" || row.Latest.ExecutionRef != "" || row.Latest.ApprovalRef != "" {
 		return db.ErrDiagnosticCandidate

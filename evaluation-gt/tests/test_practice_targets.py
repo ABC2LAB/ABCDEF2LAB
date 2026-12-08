@@ -48,7 +48,9 @@ class TestPracticeTargets(unittest.TestCase):
     def test_endpoint_lists_are_script_made_and_cover_gt_endpoints(self):
         # 엔드포인트 목록(12/7)은 대상 명세·라우트에서 스크립트로만 만든다. 정답 엔드포인트 중 목록에 없는 것(명세에 안 적힌 경로)
         # 은 건수만 본다: 목록이 갑자기 비거나 다른 대상 것이 들어오면 여기서 늘어난다.
-        allowed_outside = {"vampi": 0, "crapi": 4, "nodegoat": 0}
+        # crAPI는 공식 명세가 실제 라우트보다 좁아 라우트 소스로 보강했다(12/8). 남은 하나는 띄우지 않는 chatbot(`POST /chatbot/*`,
+        # 적용 밖 정답)이다. 적용 정답의 엔드포인트는 세 대상 모두 목록 안이어야 한다.
+        allowed_outside = {"vampi": 0, "crapi": 1, "nodegoat": 0}
         for target in TARGETS:
             path = REPO / "evaluation-gt" / target / "endpoints.json"
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -57,9 +59,24 @@ class TestPracticeTargets(unittest.TestCase):
             endpoints = ep.load(path)
             self.assertEqual(endpoints, sorted(set(endpoints), key=lambda x: (x[1], x[0])), f"{target} 정렬·중복")
             loaded = gt.load_target(REPO / "evaluation-gt" / target / "challenges.json")
-            outside = {(e.method, e.path) for i in loaded.items for e in i.endpoints
-                       if not any(m == e.method and (cmp.path_matches(p, e.path) or cmp.path_matches(e.path, p)) for m, p in endpoints)}
+
+            def listed(e):
+                return any(m == e.method and (cmp.path_matches(p, e.path) or cmp.path_matches(e.path, p)) for m, p in endpoints)
+            outside = {(e.method, e.path) for i in loaded.items for e in i.endpoints if not listed(e)}
             self.assertEqual(len(outside), allowed_outside[target], f"{target} 목록 밖 정답 엔드포인트 수")
+            self.assertEqual([(i.key, e.path) for i in loaded.applicable() for e in i.endpoints if not listed(e)], [],
+                             f"{target} 적용 정답 엔드포인트가 목록 밖")
+
+    def test_merged_endpoint_list_names_the_source_of_every_item(self):
+        # 합친 목록(crAPI)은 항목마다 출처 종류를 남긴다. 공식 명세의 항목은 전부 라우트 소스에도 있어야 한다(읽기 누락 감지).
+        doc = json.loads((REPO / "evaluation-gt" / "crapi" / "endpoints.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["source"]["kind"], "merged")
+        kinds = [part["kind"] for part in doc["source"]["parts"]]
+        self.assertEqual(kinds[0], "openapi")
+        for e in doc["endpoints"]:
+            self.assertTrue(e["sources"] and set(e["sources"]) <= set(kinds), e)
+        self.assertEqual([e for e in doc["endpoints"] if e["sources"] == ["openapi"]], [])
+        self.assertGreater(sum(1 for e in doc["endpoints"] if "openapi" not in e["sources"]), 0)
 
 
 if __name__ == "__main__":

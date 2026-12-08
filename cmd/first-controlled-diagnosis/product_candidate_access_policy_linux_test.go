@@ -46,6 +46,25 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor")}); v.Status != accessStatusObservation || scope != nil {
 		t.Fatalf("scope invented without original observation: %+v", v)
 	}
+	// 후보 도구의 종류 칸이 있으면 그 값이 종류다(결정안 access-review-followup-decision §2): 유형에 두 표기가 함께 있어도 모호가
+	// 아니고, 유형 이름이 한국어여도 접근통제 후보이며, 유형이 idor여도 칸이 그 밖이면 접근통제 후보가 아니다.
+	withKind := func(class, kind string) server.CandidateAccessObservation {
+		c := candidate(1, class)
+		c.AccessKind = kind
+		return server.CandidateAccessObservation{Candidate: c, Original: original}
+	}
+	if v, _ := b.candidateAccessView(job, withKind("idor bfla", "")); v.Status != accessStatusAmbiguous {
+		t.Fatalf("칸 없는 두 표기 후보가 모호가 아님: %+v", v)
+	}
+	if v, scope := b.candidateAccessView(job, withKind("idor bfla", "object_level")); v.Kind != accessPolicyObject || v.Status != accessStatusNeeded || scope == nil {
+		t.Fatalf("칸이 객체 수준인 두 표기 후보: %+v", v)
+	}
+	if v, _ := b.candidateAccessView(job, withKind("다른 사용자 주문 열람", "function_level")); v.Kind != accessPolicyFunction || v.Status == accessStatusNotAccessControl {
+		t.Fatalf("칸이 기능 수준인 한국어 유형 후보: %+v", v)
+	}
+	if v, scope := b.candidateAccessView(job, withKind("idor", "none")); v.Status != accessStatusNotAccessControl || scope != nil {
+		t.Fatalf("칸이 그 밖인 후보에 정책을 물음: %+v", v)
+	}
 	v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original})
 	if v.Status != accessStatusNeeded || v.Kind != accessPolicyObject || scope == nil || *scope != (accessPolicyScope{Kind: accessPolicyObject, Method: "GET", PathTemplate: "/api/Orders/{id}"}) {
 		t.Fatalf("policy needed: %+v %+v", v, scope)
@@ -173,4 +192,36 @@ func containsAll(list []string, want ...string) bool {
 		}
 	}
 	return true
+}
+
+// 결정안 §1: 원본 관찰의 값 주인 기록은 요청 계정과 같은 원래 회차 결속 계정 판으로만 라벨에 대응한다. 풀리지 않는 판은 빈 라벨로
+// 남아 방향을 고르지 않게 하고, 화면 응답에는 싣지 않는다.
+func TestCandidateAccessObservationValueOwners(t *testing.T) {
+	r, _, target := accountTestTarget(t, true)
+	shaA, shaB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	runsDir, _ := liveRunFixtureWith(t, nil, func(p *server.E2HTTPFilePolicy) {
+		p.Auth.Accounts = []server.E2HTTPFileAuthAccount{
+			{Label: "tester-a", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "a.json", SHA256: shaA}},
+			{Label: "tester-b", Role: diagnosisprep.AccountRoleMember, Credential: server.E2HTTPFilePin{File: "b.json", SHA256: shaB}}}
+	})
+	b := &urlPreparationRuntime{product: &productRuntime{targets: r}, config: urlPreparationInstallation{RunsDir: runsDir}}
+	job := &diagnosisprep.Job{ID: liveJob, TaskID: "9", Scope: &diagnosisprep.Scope{TargetRef: target.ID}}
+	unbound := strings.Repeat("e", 64)
+	original := &candidateverify.StoredObservationV2{Source: candidateverify.SourceV2{CallRef: "call-1",
+		Observation: e2proxy.HTTPObservation{AttemptRef: strings.Repeat("c", 32), Method: "GET", StatusCode: 200, RequestAuthContext: "cookie",
+			RequestAccountRef:   server.CandidateAccountRevision("tester-a", shaA),
+			URLValueAccountRefs: []string{server.CandidateAccountRevision("tester-b", shaB), unbound}}}}
+	view := b.candidateAccessObservation(job, server.CandidateAccessObservation{Original: original})
+	if view == nil || view.AccountLabel != "tester-a" || len(view.valueOwners) != 2 || view.valueOwners[0] != "tester-b" || view.valueOwners[1] != "" {
+		t.Fatalf("값 주인 기록 대응: %+v", view)
+	}
+	raw, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(raw), "tester-b") || strings.Contains(string(raw), "value") {
+		t.Fatalf("화면 응답에 값 주인 기록이 실림: %s %v", raw, err)
+	}
+	// 같은 기록이라도 판이 다른 회차(다른 자격 판)로 만든 것이면 풀리지 않는다.
+	original.Source.Observation.URLValueAccountRefs = []string{server.CandidateAccountRevision("tester-b", strings.Repeat("f", 64))}
+	if view := b.candidateAccessObservation(job, server.CandidateAccessObservation{Original: original}); len(view.valueOwners) != 1 || view.valueOwners[0] != "" {
+		t.Fatalf("다른 판 값 주인 기록을 풀었음: %+v", view)
+	}
 }

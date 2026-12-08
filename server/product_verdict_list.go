@@ -109,6 +109,10 @@ func readProductVerdictList(ctx context.Context, pool *sql.DB, taskID int64, job
 	if err != nil {
 		return productVerdictListFail("seal-checks", http.StatusServiceUnavailable, productVerdictsUnavailable)
 	}
+	principals, err := loadAccessReviewPrincipals(ctx, tx, taskID)
+	if err != nil {
+		return productVerdictListFail("review-principals", http.StatusServiceUnavailable, productVerdictsUnavailable)
+	}
 	if tx.Commit() != nil {
 		return productVerdictListFail("commit", http.StatusServiceUnavailable, productVerdictsUnavailable)
 	}
@@ -116,6 +120,11 @@ func readProductVerdictList(ctx context.Context, pool *sql.DB, taskID int64, job
 	if err != nil {
 		return productVerdictListFail("policy-source", http.StatusServiceUnavailable, productVerdictsUnavailable)
 	}
+	source, ok := principals.apply(got.source)
+	if !ok {
+		return productVerdictListFail("review-principals", http.StatusUnprocessableEntity, productVerdictsIntegrityFailed)
+	}
+	got.source = source
 	return assembleProductVerdictList(taskID, exploration, jobID, rows, got, seals)
 }
 

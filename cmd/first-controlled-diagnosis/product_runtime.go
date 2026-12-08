@@ -344,7 +344,8 @@ func (p *productRuntime) loadBinding(principal string, input diagnosisprep.Input
 	if !reportOnly && external && !p.externalTransferConsented() {
 		return nil, urlPreparationError("external_transfer_consent_required")
 	}
-	if !reportOnly {
+	// 운영자가 '로그인 없이 점검'을 골랐으면(WithoutTestAccounts) 계정을 고르지 않는다 — 계정 없는 대상과 같은 결속이 된다.
+	if !reportOnly && !input.WithoutTestAccounts {
 		if accounts, accountDigest, e = p.targets.runAccounts(rec); e != nil {
 			return nil, e
 		}

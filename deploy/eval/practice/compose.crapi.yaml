@@ -1,0 +1,143 @@
+# 연습 대상 OWASP crAPI의 보조 서비스(원본 직접 배치 B 회차). 러너 설정 target_stack.compose로만 얹는다
+# (docs/evaluation/practice-targets.md#crapi). compose.eval.yaml의 target이 crapi-web(nginx, 80)이고 여기서 identity·community·
+# workshop·PostgreSQL·MongoDB·mailhog·gateway를 더한다. 전부 대상 망(internal)에만 붙고 아무것도 publish하지 않는다.
+# 이미지는 러너가 고정 ID로 넘긴 것만 쓴다(pull·build 안 함). 대상 내부 자격(DB 비밀번호·JWT 비밀·서명 키)과 시험 계정이 든
+# 초기 DB는 그 고정 이미지 안에 있다 — 이 파일과 레포에는 값이 없다.
+# 그래서 identity·community·workshop의 DB_PASSWORD·MONGO_DB_PASSWORD·JWT_SECRET·SECRET_KEY·SMTP_PASS와 /app/keys는 여기 없다.
+# 뺀 것: crapi-chatbot·chromadb(외부 LLM 키가 필요하다). nginx가 chatbot 주소를 시작 때 풀어서 CHATBOT_SERVICE는 있는
+# 서비스(identity)로 돌린다 → /chatbot/ 경로는 identity의 404가 된다.
+services:
+  crapi-postgres:
+    image: ${EVAL_STACK_IMAGE_CRAPI_POSTGRES:?crAPI PostgreSQL 이미지(고정)를 설정하세요}
+    command: ["postgres", "-c", "max_connections=500"]
+    # 초기화 중인 임시 서버는 유닉스 소켓만 연다. TCP로 봐야 초기 데이터 복원이 끝난 뒤에만 healthy가 된다.
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -h 127.0.0.1"], interval: 15s, timeout: 15s, retries: 15}
+    security_opt: [no-new-privileges:true]
+    networks:
+      target_net: {aliases: [postgresdb]}
+
+  crapi-mongo:
+    image: ${EVAL_STACK_IMAGE_CRAPI_MONGO:?crAPI MongoDB 이미지(고정)를 설정하세요}
+    # 초기화 중인 임시 mongod는 127.0.0.1에만 붙는다. 서비스 이름(컨테이너 주소)으로 봐야 초기 데이터 복원이 끝난 뒤에만 healthy가 된다.
+    healthcheck: {test: ["CMD-SHELL", "echo 'db.runCommand(\"ping\").ok' | mongo crapi-mongo:27017/test --quiet"], interval: 15s, timeout: 15s, retries: 15}
+    security_opt: [no-new-privileges:true]
+    networks:
+      target_net: {aliases: [mongodb]}
+
+  crapi-mailhog:
+    image: ${EVAL_STACK_IMAGE_CRAPI_MAILHOG:?crAPI mailhog 이미지(고정)를 설정하세요}
+    user: root
+    depends_on: {crapi-mongo: {condition: service_healthy}}
+    healthcheck: {test: ["CMD", "nc", "-z", "localhost", "8025"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      target_net: {aliases: [mailhog]}
+
+  # crAPI의 '외부 게이트웨이' 흉내다. 같은 내부 망에 그 이름 별칭으로 둔다(밖으로 나가는 경로 없음).
+  crapi-gateway:
+    image: ${EVAL_STACK_IMAGE_CRAPI_GATEWAY:?crAPI gateway 이미지(고정)를 설정하세요}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      target_net: {aliases: [api.mypremiumdealership.com]}
+
+  crapi-identity:
+    image: ${EVAL_STACK_IMAGE_CRAPI_IDENTITY:?crAPI identity 이미지(고정)를 설정하세요}
+    environment:
+      LOG_LEVEL: INFO
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8080"
+      ENABLE_SHELL_INJECTION: "false"
+      MAILHOG_HOST: mailhog
+      MAILHOG_PORT: "1025"
+      MAILHOG_DOMAIN: example.com
+      SMTP_HOST: smtp.example.com
+      SMTP_PORT: "587"
+      SMTP_EMAIL: user@example.com
+      SMTP_FROM: no-reply@example.com
+      SMTP_AUTH: "true"
+      SMTP_STARTTLS: "true"
+      JWT_EXPIRATION: "604800000"
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+    depends_on:
+      crapi-postgres: {condition: service_healthy}
+      crapi-mongo: {condition: service_healthy}
+      crapi-mailhog: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - target_net
+
+  crapi-community:
+    image: ${EVAL_STACK_IMAGE_CRAPI_COMMUNITY:?crAPI community 이미지(고정)를 설정하세요}
+    environment:
+      LOG_LEVEL: INFO
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8087"
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: "27017"
+      MONGO_DB_USER: admin
+      MONGO_DB_NAME: crapi
+      TLS_ENABLED: "false"
+    depends_on:
+      crapi-postgres: {condition: service_healthy}
+      crapi-mongo: {condition: service_healthy}
+      crapi-identity: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - target_net
+
+  crapi-workshop:
+    image: ${EVAL_STACK_IMAGE_CRAPI_WORKSHOP:?crAPI workshop 이미지(고정)를 설정하세요}
+    environment:
+      LOG_LEVEL: INFO
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_HOST: postgresdb
+      DB_PORT: "5432"
+      SERVER_PORT: "8000"
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: "27017"
+      MONGO_DB_USER: admin
+      MONGO_DB_NAME: crapi
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+      FILES_LIMIT: "1000"
+    depends_on:
+      crapi-postgres: {condition: service_healthy}
+      crapi-mongo: {condition: service_healthy}
+      crapi-identity: {condition: service_healthy}
+      crapi-community: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "/app/health.sh"], interval: 15s, timeout: 15s, retries: 15}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - target_net
+
+  target:
+    environment:
+      COMMUNITY_SERVICE: crapi-community:8087
+      IDENTITY_SERVICE: crapi-identity:8080
+      WORKSHOP_SERVICE: crapi-workshop:8000
+      CHATBOT_SERVICE: crapi-identity:8080
+      MAILHOG_WEB_SERVICE: mailhog:8025
+      TLS_ENABLED: "false"
+    depends_on:
+      crapi-community: {condition: service_healthy}
+      crapi-identity: {condition: service_healthy}
+      crapi-workshop: {condition: service_healthy}
+    healthcheck: {test: ["CMD-SHELL", "curl 0.0.0.0:80/health"], interval: 15s, timeout: 15s, retries: 15}
+    security_opt: [no-new-privileges:true]

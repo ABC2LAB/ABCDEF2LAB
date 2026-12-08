@@ -12,6 +12,10 @@
 - 정답 밖(outside_gt): 요청은 뽑혔지만 어느 정답 항목과도 일치·부분 일치하지 않음(사람이 판정)
 - 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나 근거 호출이 응답을 하나도 받지 못함
 
+후보의 요청은 후보가 가리킨 것 하나를 먼저 쓴다(2026-12-07): 제목 → 보고서 '후보 주장 요청' 칸(모델이 적은 메서드·실제 경로) →
+'원본 관찰 요청' 칸(후속 검토가 쓰는 저장 원본 관찰 하나). 근거 호출이 보낸 요청 전부는 쓰지 않는다 — 곁다리 요청으로 정답·사람
+판정과 맞기 때문이다. 세 가지가 다 없는 옛 보고서만 근거 명령 글에서 어림하고, 거기서도 경로를 못 읽으면 정답 밖(판정 필요)으로 남는다.
+
 사람 판정(`evaluation-gt/<대상>/judgments.json`, 형식 `abc2lab.eval-judgments/v1`, 2026-12-05):
 - 정답 밖·부분 일치 후보에 같은 종류(정규화 유형이 하나라도 겹침)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정이 있으면
   그 판정을 다시 쓴다. 없거나 맞는 판정끼리 결론이 다르면 정답 밖은 `판정 필요`, 부분 일치는 `부분 일치(판정 전)`으로 남긴다.
@@ -129,7 +133,7 @@ def path_matches(template: str, path: str) -> bool:
 class Request:
     method: str | None  # None = 모름(제목에 경로만 있음)
     path: str
-    origin: str  # title | evidence | related
+    origin: str  # title | claimed | original | evidence | related
 
 
 _TITLE_REQ = re.compile(r"\b(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(/[^\s,()'\"`]*)")
@@ -142,6 +146,17 @@ def requests_from_title(title: str) -> list[Request]:
     rest = _TITLE_REQ.sub(" ", title)
     found += [Request(None, m.group(1), "title") for m in _TITLE_PATH.finditer(rest)]
     return found
+
+
+# 질의(?)·조각(#)이 든 글은 경로 칸으로 받지 않는다(출력에 질의를 쓰지 않는다). 메서드와 경로를 다른 태그로 그린 칸은 태그
+# 자리가 공백이 되므로 사이 공백은 여러 개여도 받는다.
+_CELL_REQ = re.compile(r"(%s)\s+(/[^\s?#]*)" % "|".join(METHODS))
+
+
+def request_from_cell(text: str | None, origin: str) -> list[Request]:
+    """보고서 후보 항목의 요청 칸 하나(`GET /path`)다. 모양이 다르거나 질의·조각이 있으면 없는 것으로 본다(추측하지 않는다)."""
+    m = _CELL_REQ.fullmatch(text or "")
+    return [Request(m.group(1), m.group(2), origin)] if m else []
 
 
 def _curl_method(segment: str) -> str:
@@ -200,6 +215,10 @@ def _evidence_blocks(article: str) -> list[dict]:
     return out
 
 
+# 보고서 후보 항목의 칸 이름이다(report/diagnostic.go 본문 틀과 같아야 한다).
+CLAIMED_CELL, ORIGINAL_CELL = "후보 주장 요청", "원본 관찰 요청"
+
+
 def candidates_from_report(text: str) -> list[Candidate]:
     out = []
     for article in re.findall(r"<article[^>]*>(.*?)</article>", text, re.S):
@@ -211,7 +230,10 @@ def candidates_from_report(text: str) -> list[Candidate]:
         type_text = _cell(article, "유형") or ""
         c = Candidate(ref=m.group(1), type_text=type_text, types=normalize_types(type_text),
                       verdict=_cell(article, "현재 판정") or "", title=m.group(2))
-        c.requests = requests_from_title(c.title)
+        # 후보가 가리킨 요청 하나를 먼저 쓴다: 제목 → 후보 주장 칸 → 후속 검토가 쓰는 저장 원본 관찰 하나. 근거 호출의 요청 전부는
+        # 쓰지 않는다 — 곁다리 요청으로 정답·사람 판정과 맞는다(2026-12-07 사용자 결정). 셋 다 없는 옛 보고서만 명령 글로 어림한다.
+        c.requests = (requests_from_title(c.title) or request_from_cell(_cell(article, CLAIMED_CELL), "claimed")
+                      or request_from_cell(_cell(article, ORIGINAL_CELL), "original"))
         blocks = _evidence_blocks(article)
         main = blocks[0] if blocks else {}
         call = ((main.get("trusted") or {}).get("call") or {})

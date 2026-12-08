@@ -291,6 +291,37 @@ func TestRunTargetObservedNeedsCrossRead(t *testing.T) {
 	}
 }
 
+// 결정안 §5: TargetSent는 판정 근거 관찰 가운데 E²가 실제로 보냈다고 기록하고 봉인 대조까지 마친 것이 있는지다. B 비교까지 가지
+// 못한 판단 불가라도 신원 확인 등 무엇이든 보냈으면 참이고(후속 검토는 e3_undecidable과 사유로 남긴다), 하나도 보내지 못했으면
+// 거짓이다(e3_not_run). 비교를 관찰했으면 늘 참이다.
+func TestRunTargetSentFromSealedEvidence(t *testing.T) {
+	create, cross := key(e3contract.PurposeCreate, e3contract.RoleOwner, "note"), key(e3contract.PurposeRead, e3contract.RoleCross, "note")
+	idOwner, idCross := key(e3contract.PurposeIdentity, e3contract.RoleOwner, ""), key(e3contract.PurposeIdentity, e3contract.RoleCross, "")
+	denied := e3fake.Behavior{NotSent: e3contract.NotSentPolicyDenied}
+	for _, c := range []struct {
+		name           string
+		edit           map[e3fake.Key]e3fake.Behavior
+		observed, sent bool
+	}{
+		{"confirmed", nil, true, true},
+		{"cross_denied_observed", map[e3fake.Key]e3fake.Behavior{cross: {Status: 403, Normal: oracle.StateNo, Presence: e3contract.MarkerAbsent}}, true, true},
+		{"create_not_sent", map[e3fake.Key]e3fake.Behavior{create: denied}, false, true},
+		{"cross_not_sent", map[e3fake.Key]e3fake.Behavior{cross: denied}, false, true},
+		{"nothing_sent", map[e3fake.Key]e3fake.Behavior{idOwner: denied, idCross: denied}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			for k, be := range c.edit {
+				f.fake.Behaviors[k] = be
+			}
+			v := verdictOf(t, f.run(t), "note")
+			if v.TargetObserved != c.observed || v.TargetSent != c.sent {
+				t.Fatalf("TargetObserved=%v TargetSent=%v, 원함 %v %v: %+v", v.TargetObserved, v.TargetSent, c.observed, c.sent, v)
+			}
+		})
+	}
+}
+
 // 진위 실패 공통 단언: 판정 행 없음, 상태가 그대로 드러남, 후보는 SUSPECTED + 사유.
 func integrityFailed(t *testing.T, res e3contract.RunResult, reason e3contract.IntegrityReason) {
 	t.Helper()

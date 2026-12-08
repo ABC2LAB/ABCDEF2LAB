@@ -122,8 +122,11 @@ func TestObservedMetadataDoesNotTrustStaticNamesOrReplay(t *testing.T) {
 		t.Fatal("replay wrote extra fact")
 	}
 }
+
+// 범위 밖·질의·다른 origin·승인 안 된 메서드는 경계와 흐름의 판정이 어긋난 것이라 관찰 오류다. 관찰 하나의 모양 오류(전달 안 됨·
+// 시각 없음·출처·키 이름·content-type·전송)는 그 관찰만 건너뛴다(exploration_observation_skip_test.go, 사용자 결정 2026-12-08).
 func TestObservedDiscoveryChecksScopeAndRequestShapes(t *testing.T) {
-	for name, change := range map[string]func(*ExplorationObservation){"outside": func(o *ExplorationObservation) { o.Path = "/other" }, "query value": func(o *ExplorationObservation) { o.Path = "/read?q=secret" }, "foreign origin": func(o *ExplorationObservation) { o.Path = "https://foreign.test/read" }, "method": func(o *ExplorationObservation) { o.Method = "DELETE" }, "denied": func(o *ExplorationObservation) { o.Forwarded = false }, "missing time": func(o *ExplorationObservation) { o.At = time.Time{} }, "bad source": func(o *ExplorationObservation) { o.Source = "model" }, "body value": func(o *ExplorationObservation) { o.BodyKeys = []string{"q=secret"} }, "header value": func(o *ExplorationObservation) { o.ContentType = "application/json; token=secret" }, "raw websocket": func(o *ExplorationObservation) { o.Transport = "raw_frames" }} {
+	for name, change := range map[string]func(*ExplorationObservation){"outside": func(o *ExplorationObservation) { o.Path = "/other" }, "query value": func(o *ExplorationObservation) { o.Path = "/read?q=secret" }, "foreign origin": func(o *ExplorationObservation) { o.Path = "https://foreign.test/read" }, "method": func(o *ExplorationObservation) { o.Method = "DELETE" }} {
 		t.Run(name, func(t *testing.T) {
 			c, _, r, b := explorationFixture(t, Manual)
 			o := observationFor(b, 1, "/read/api")

@@ -249,6 +249,19 @@ func (c *productE3Confirmation) confirmVertical(ctx context.Context, taskID stri
 	return res, nil
 }
 
+// readPlanAccounts는 계획의 소유·교차 라벨(적용 기록에 남긴 방향)에 맞게 이 회차 동결 선언의 두 계정을 놓는다(결정안 §1). 관찰
+// 방향만 짝을 뒤집을 수 있다. 계획 라벨이 동결 짝과 맞지 않으면 적용 기록과 다른 방향으로 돌지 않게 빈 계정을 넘겨 요청 없이 끈다
+// (e3contract accounts_unverified).
+func readPlanAccounts(declOwner, declCross e3contract.Account, plan *accessReviewPlan) (e3contract.Account, e3contract.Account) {
+	switch {
+	case plan.owner == declOwner.Label && plan.cross == declCross.Label:
+		return declOwner, declCross
+	case plan.direction == e3contract.ReadDirectionObservation && plan.owner == declCross.Label && plan.cross == declOwner.Label:
+		return declCross, declOwner
+	}
+	return e3contract.Account{}, e3contract.Account{}
+}
+
 // confirmRead는 객체 수준 후보 하나의 읽기 기반 수평 비교(R1, 계약 selected-access-review §4-1)를 한 번 돌고 결과를 돌려준다.
 // 결속·정책 기간·확정 몫·A·B 계정(동결 선언의 라벨, 결속 역할, 인증·학습 로그인 결과)은 표식 수평 확정과 같은 회차 기록에서 읽는다.
 // 표식 생성·쓰기가 없으므로 쓰기 기록을 남기지 않는다. 결과 파일·판정 저장은 confirm과 같다.
@@ -257,8 +270,10 @@ func (c *productE3Confirmation) confirmRead(ctx context.Context, taskID string, 
 		return e3contract.RunResult{}, errors.New("e3_read_plan_invalid")
 	}
 	base, share := c.input(taskID)
-	in := e3contract.ReadInput{Binding: base.Binding, TargetRef: base.TargetRef, Owner: base.Owner, Cross: base.Cross, Object: plan.object,
-		Candidate: plan.candidate, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil, RequestTimeout: base.RequestTimeout}
+	owner, cross := readPlanAccounts(base.Owner, base.Cross, plan)
+	in := e3contract.ReadInput{Binding: base.Binding, TargetRef: base.TargetRef, Owner: owner, Cross: cross, Direction: plan.direction,
+		Object: plan.object, Candidate: plan.candidate, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil,
+		RequestTimeout: base.RequestTimeout}
 	if base.AdmittedTypes < 1 {
 		// 확정 몫을 받지 못했다(confirmation_share_unavailable로 요청 없이 꺼진다).
 		in.RequestTimeout = 0
@@ -670,7 +685,7 @@ func (c *productE3Confirmation) inputCandidates(taskID string, binding *runBindi
 	paths := attemptPatterns(binding)
 	var out []e3contract.Candidate
 	for _, src := range sources {
-		if accessPolicyKindOf(src.VulnClass, src.VerificationClaim, src.Name) != accessPolicyObject {
+		if src.Kind() != accessPolicyObject {
 			continue
 		}
 		p, ok := paths[src.AttemptRef]

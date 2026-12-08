@@ -31,7 +31,9 @@
   기능 수준(BFLA)은 E③ 수직(§5), 그 밖은 LLM 선택 검증이다. 접근통제 종류(객체·기능)인 후보는 `llm/v1`을 `409 access_control_requires_e3`로
   거절한다 — E③ 조건이 모자라다고 LLM 판정으로 넘기지 않는다. 객체 수준(idor·bola·object-level)과 기능 수준(bfla·function-level·privilege)
   표기가 함께 있는 모호한 후보는 `e3/v1`·`llm/v1` 모두 `409 access_kind_ambiguous`이고(선택 기록 없음), 정책 GET은 상태 `kind_ambiguous`(종류
-  없음)로 정책을 묻지 않는다. 화면은 선택 버튼을 막고 '확인되지 않음' 사유를 보인다.
+  없음)로 정책을 묻지 않는다. 화면은 선택 버튼을 막고 '확인되지 않음' 사유를 보인다. 후보 도구의 종류 칸(`access_kind`)에 값이 있는
+  후보는 그 값이 종류라 유형 표기로 모호해지지 않고, 유형 이름이 한국어여도 종류가 정해진다(칸 없는 후보만 유형 표기를 따른다,
+  [access-policy-confirmation §2](access-policy-confirmation.md)).
 - 저장은 선택 기록뿐이다(대상·모델 송신 권한 없음). 저장 뒤 관리 API가 준비 서비스에 `access_review_schedule`(요청 번호·근거 digest)을
   보낸다. 연결이 실패해도 선택은 남고, 정책 답변·재시작 복구가 다시 예약한다.
 - 사건 단계(`e3/v1`, 트리거가 강제):
@@ -43,14 +45,27 @@
 | 3 | completed / failed / cancelled / expired | product_runtime | 판정(verdict: confirmed·negative·insufficient) 또는 종료 |
 
   `completed`의 verdict는 E③ 오라클 값의 요약이다(사유 고정): confirmed→confirmed(`e3_confirmed`), allowed(정상 허용)→negative
-  (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). 대상 완결 응답을 저널 대조까지 확인하지 못했으면 결과 값에 관계없이
-  insufficient(`e3_not_run`)이고, 확정 단계가 끝나지 않았을 때도 같다. B 쪽 비교 조회가 거부로 관찰됐지만 그 뒤 B 신원 재확인이
+  (`e3_allowed`), suspected·undecidable→insufficient(`e3_undecidable`). B 쪽 비교 조회를 관찰하지 못했으면(§6 `target_observed` 거짓)
+  결정안 §5(docs/access-review-followup-decision.md)대로 실제 송신 여부로 가른다: 요청을 보냈다는 E② 봉인 근거(`Sent` 관찰)가 있으면
+  insufficient(`e3_undecidable`)와 그 오라클·제품 사유(예: 소유 회원 객체임을 확인하지 못함 `object_ownership_unverified`)이고, 하나도
+  보내지 못했으면 insufficient(`e3_not_run`)이다. 확정 단계가 끝나지 않았을 때(꺼짐·중단)도 `e3_not_run`이다. 둘 다 관찰이 없어 앞선
+  판정을 바꾸지 않는다(§6). B 쪽 비교 조회가 거부로 관찰됐지만 그 뒤 B 신원 재확인이
   세션 만료(401·403)로 실패했으면 insufficient(`e3_recheck_session_expired`), 재확인을 못 했으면(보내지 못함·결과 불명·다른 주체 등)
   insufficient(`e3_recheck_unverified`)다(§6, #1103 리뷰 2026-12-05).
   끝났지만 고른 후보가 선언 종류 하나와 이어지지 않았으면 insufficient(`e3_candidate_unlinked`)다. 실행을 연 뒤 실패는 step 3
   failed·cancelled·expired(`execution_failed`), 재시작 복구는 failed(`execution_interrupted`), 실행을 열기 전 실패는 step 2 failed(사유:
   `execution_failed`, `approval_mode_unsupported` 또는 리셋 게이트 거절 사유)다. 실제 판정 행(정책·신원·데이터 검사·근거)은 E③ 판정 저장소(`product_verdicts`, 후속
   task, `model_tag` = `program-e3`)에 있고 `candidate_refs`가 원본 후보(`candidate-<id>`)를 가리킨다.
+- **완료 결과(결정안 §5)**: 고른 후보가 선언 종류 하나와 이어진 step 3 `completed`는 그 종류 E③ 판정 행의 요약을 같은 사건 행에 함께
+  남긴다. `e3_target_observed`(boolean, B 비교 관찰 = 결정 시도 자격)와 `e3_result`(jsonb, 닫힌 키 `oracle_value`·`target_sent`·
+  `oracle_reasons`·`product_reasons`)다. `oracle_value`는 `confirmed`·`allowed`·`suspected`·`undecidable`이다. `target_sent`는 그 판정 근거 관찰 가운데 E²가 실제로 보냈다고 기록하고 봉인 대조까지 마친 것이
+  있는지(`e3contract.Verdict.TargetSent`)이고, 사유는 오라클(`oracle.JudgeReason`)·제품(`e3contract.ProductReason`) 코드만(각 16개 이하,
+  겹침 없음) 싣는다 — 값·응답 원문은 없다. 사유와 결과는 서로 맞아야 한다: `e3_confirmed`·`e3_allowed`·`e3_access_denied`는 관찰 참,
+  `e3_undecidable`은 송신 참·오라클 값 `suspected` 또는 `undecidable`(관찰 참이면 결정 시도, 거짓이면 비결정 완료), 재확인 실패는 관찰 거짓·송신 참, `e3_not_run`은 송신 거짓.
+  관찰 참이면 송신도 참이다. 결과는 완료에만 있고(다른 방법·다른 상태에는 없음), 후보 미연결·확정 단계 꺼짐(`e3_not_run`)은 결과 없이도
+  받는다. 그 밖의 완료는 결과가 있어야 한다. 제품 런타임(`FinishAccessReview`)이 저장 전에, 저장소 트리거
+  (`diagnostic_candidate_access_review_result_valid`)가 모양·사유 짝·닫힌 어휘를, 관리 API가 읽을 때 어휘(`report.AccessOracleReasonKnown`·
+  `AccessProductReasonKnown`)를 다시 본다. 두 칸이 생기기 전 완료 행은 비어 있다(그때의 결정 시도 사유는 늘 B 비교를 관찰한 완료였다).
 - 실행 결속 표 `diagnostic_candidate_access_review_executions`(요청당 하나: 후속 task·run_ref·scope digest·선언 digest·정책 digest). 계획·결정이
   없는 방법이라 기존 실행 표와 따로 둔다. 실행 역할만 INSERT, 관리 API는 SELECT. 트리거가 e3/v1·step 1·원본과 다른 아직 시작 전 task를 강제한다.
 - 시작 전 조건(서버가 매번 다시 본다, 송신 없음): 대상 승인 유효, 원본 작업 소유·결속 유효, **현재 정책**(아래 §3)이 `owner_only`로 확인됨,
@@ -135,7 +150,17 @@
   2xx·JSON(상태 칸이 선언됐으면 그 값)만 정상이고, `error`·`errors`가 비지 않은 JSON 오류 봉투는 제외한다. 정상 응답에서만 (1) 소유자 칸의 문자열 또는 숫자 값을 신원 digest와 같은 계산(`e3-subject` 영역 실행별 키
   HMAC)으로 `owner_digest`에, (2) 소유자 전용 칸이 모두 비지 않았으면 칸→값 정본 JSON의 digest를 `data_digest`에, (3) 소유자 전용 값이 요청
   객체 ID와 같으면(숫자·중첩 값 포함) `data_reflected`를 남긴다. 값 원문은 E² 밖으로 나오지 않는다(v3 감사 칸, 다른 목적의 정본 바이트는 그대로).
-- **순서**(`e3contract.RunReadHorizontal`): 동결 선언 대조(A·B 계정 라벨·같은 등급 확인, 종류·소유자 칸·소유자 전용 칸·조회 틀·데이터 위치·상태 칸) → 표식 등록(E² 결속
+- **비교 방향**(결정안 [access-review-followup-decision](../access-review-followup-decision.md) §1, `readReviewRoles`): 아래 A(소유)·B(교차)는
+  원본 관찰로 고를 수 있다. 후보 저장 원본 관찰의 값 주인 기록(`url_value_account_refs`)과 요청 계정(`request_account_ref`)을 원래 회차
+  실행 결속의 계정 판(`CandidateAccountRevision`)으로만 라벨에 대응하고, 값 주인 판이 정확히 하나·라벨로 풀림·요청 계정과 다름·둘이 선언의
+  두 계정이면 A = 값 주인, B = 요청 계정(`observation`)이다. 하나라도 안 맞으면(기록 없음·둘 이상·다른 판·요청 계정과 같음·선언 밖 계정)
+  선언 방향(`declaration`) 그대로이고 추측해서 뒤집지 않는다. 두 계정의 지금 역할 판(일반 회원·재확인 아님)은 위 준비 조건이 선언 두 라벨에
+  대해 이미 본다 — 관찰 방향은 같은 짝 안에서만 고른다. **값 주인 기록은 역할을 고르는 데만 쓰고 소유 근거가 아니다**: 소유는 그대로 A 응답의
+  소유자 칸이 A 신원과 같은지로 보고, 기록이 틀렸으면 `object_ownership_unverified`로 판단 불가(교차 조회 없음)다. 표식 확정(§4)은 늘 선언
+  방향이다. 방향·두 라벨은 계획에 묶여 감독자가 실행 중에도 대조하고(`accessReviewPlanCurrent`), 실행은 그 라벨로 동결 선언의 두 계정을
+  놓는다(`readPlanAccounts` — 동결 짝과 안 맞으면 요청 없이 꺼짐). `e3contract.ReadInput.Direction=observation`일 때만 선언 짝을 뒤집은
+  입력을 받고, 선언 짝 밖의 계정은 어느 방향이든 `accounts_unverified`다. E② 목적 규칙·송신은 두 라벨에 대칭이라 바뀌지 않는다.
+- **순서**(`e3contract.RunReadHorizontal`): 동결 선언 대조(A·B 계정 라벨(관찰 방향이면 같은 짝의 뒤집기 허용)·같은 등급 확인, 종류·소유자 칸·소유자 전용 칸·조회 틀·데이터 위치·상태 칸) → 표식 등록(E² 결속
   확인용, 요청에 넣지 않음) → 다시 로그인 → A·B 신원 → A 객체 조회 → (A 정상·소유자=A일 때만) B 객체 조회 → (B가 A 소유 객체의 같은
   소유자 전용 데이터를 정상으로 받았을 때만) 세션 없음 대조 → B 신원 재확인(같은 주체면 세션 결속, A 주체면 섞임). 앞 단계가 판정에 쓸 수
   없으면 뒤 요청을 보내지 않는다. 결과 불명은 다시 보내지 않는다.
@@ -256,9 +281,11 @@
     `model_supported`를 검토 필요로 센다 — 서버가 보내지 않는 조합은 지금처럼 결과 불명). 이 처리 전에는 후속 확정이 작업대에서 '결과 불명'과
     '판정 또는 증거 정보를 확인하지 못했어요'로 보였다(작업 16 화면 확인, 2026-12-02).
   - **현재 판정 근거 시도(팀 결정 2026-12-02)**: 같은 후보를 여러 번 고르면 **대상을 실제로 다시 본 시도(결정 시도)만** 현재 판정을 바꾼다.
-    결정 시도는 `completed`이고 사유가 `e3_confirmed`·`e3_allowed`·`e3_access_denied`·`e3_undecidable`인 것이다. 대기·실행 중, 실행 전
-    실패(리셋 확인 없음·승인 만료 등), `execution_failed`·`execution_interrupted`, 운영자 취소, 만료, 대상 응답을 관찰하지 못한 완료
-    (`e3_not_run`)·후보가 선언과 안 이어진 완료(`e3_candidate_unlinked`)·B 거부 뒤 신원 재확인 실패
+    결정 시도는 `completed`이고 사유가 `e3_confirmed`·`e3_allowed`·`e3_access_denied`·`e3_undecidable`이며 완료 결과(§2)의
+    `e3_target_observed`가 거짓이 아닌 것이다(결정안 §5 — 결과가 없는 옛 행은 사유로만 본다). 대기·실행 중, 실행 전
+    실패(리셋 확인 없음·승인 만료 등), `execution_failed`·`execution_interrupted`, 운영자 취소, 만료, 송신 없이 끝난 완료
+    (`e3_not_run`)·요청을 보냈지만 B 비교까지 가지 못한 판단 불가(`e3_undecidable`·관찰 거짓)·후보가 선언과 안 이어진 완료
+    (`e3_candidate_unlinked`)·B 거부 뒤 신원 재확인 실패
     (`e3_recheck_session_expired`·`e3_recheck_unverified`)는 관찰이 없으므로 앞선 결정 시도를 그대로 둔다(규칙 5: 미실행을
     결과처럼 기록하지 않음). 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정 안 바꿈)' 줄로, 현재 근거 앞의 결정 시도를 '이전 재현 검증 판정
     — 이후 재현 검증으로 현재 집계에서 제외' 줄로 따로 싣는다(HTML·DOCX). 결정 시도가 하나도 없으면 최근 요청 그대로다. 그 후보의 더 최근
@@ -274,10 +301,14 @@
     (#1103 리뷰 2026-12-05). B 비교가 거부(401·403·404)로 관찰됐어도 그 뒤 B 신원 재확인이 실패하면(제품 사유
     `product_session_expired`·`product_cross_denial_unverified`·`product_unprivileged_denial_unverified`) 거짓이다. 재확인은 거부가 대상이
     고쳐져서인지 우리 세션이 만료돼서인지 가리려는 것이라, 실패하면 대상이 달라졌다는 근거가 없다. B가 열린 뒤의 재확인 실패는 대상
-    동작을 본 것이라 참이다(판단 불가 결정 시도). 이 값이 거짓이면 판정 값과 관계없이 `e3_not_run`으로, 재확인 실패면
-    `e3_recheck_session_expired`·`e3_recheck_unverified`로 요약해 앞선 판정을 유지한다. 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정
+    동작을 본 것이라 참이다(판단 불가 결정 시도). 이 값이 거짓이면 판정 값과 관계없이, 재확인 실패면
+    `e3_recheck_session_expired`·`e3_recheck_unverified`로, 실제로 보낸 요청이 있으면 `e3_undecidable`(관찰 거짓)과 그 사유로, 하나도
+    보내지 못했으면 `e3_not_run`으로 요약해 앞선 판정을 유지한다(결정안 §5). 보고서는 그 시도를 '그 뒤 재현 검증 (현재 판정
     안 바꿈)' 줄에 사유 문구와 함께 싣고, 작업대 카드는 최근 시도 사유와 '현재 판정은 이전 재현 검증 … 그대로예요' 줄을 보인다. 참인 `undecidable`은
     `e3_undecidable` 결정 시도로 앞선 판정을 대체한다.
+    완료 결과는 이력 응답 각 시도의 `latest.access_result`(`oracle_value`·`target_observed`·`target_sent`·`oracle_reasons`·
+    `product_reasons`)로 나가고, 작업대 카드는 '재현 검증 근거: <비교 조회까지 관찰함 | 요청을 보냈지만 비교 조회까지 가지 못함 | 대상에
+    요청을 보내지 못함> · <사유 문구 (코드)> …'를, 보고서는 '재현 검증 근거 (E③)' 칸(HTML·DOCX)과 '그 뒤 재현 검증' 줄에 같은 글을 싣는다.
   - **한 번만 센다**: 같은 발견은 원본 보고서의 이 항목으로만 센다. 후속 task 보고서는 'candidate-M의 후속 검토 — 판정은 원본 보고서에서
     한 번만 집계, 이 수치는 근거 확인용'이라고 원본을 가리킨다. 후속 작업은 제품 준비 서비스만 만들므로 이 안내는 제품 보고서 결속이
     있을 때만 찾는다(최소 보고서 역할의 조회 권한은 그대로).
@@ -304,6 +335,12 @@
   BFLA+IDOR, 객체 수준의 조회 전용 진술, 조회 전용 진술이 없는 BFLA, 분류와 다른 정책 선택지, 선언 출처인데 소유자 전용 아님,
   `unknown` 정책). 이 칸이 생기기 전 시험 판의 행은 비어 있고,
   보고서는 후보 표기 분류와 '적용 정책 기록 없음'으로 보인다.
+- 비교 방향(결정안 §1): 같은 행에 `read_direction`(`declaration`|`observation`)·`owner_account_label`·`cross_account_label`을 같이 남긴다.
+  객체 수준(`bola`)만이고 셋이 같이 있거나 같이 없다(CHECK: 닫힌 값·시험 계정 라벨 모양·두 라벨 다름, `bfla`에는 없음). 새 `bola` 행은 결속
+  트리거가 방향을 요구하고, 이 칸이 생기기 전 행은 비어 있다(방향을 보이지 않음). 보고서 '비교한 계정 방향' 한 줄과 관리 API
+  `access_class.read_direction`(`{direction, owner_account_label, cross_account_label}`, 분류와 같은 결정 시도 행)·작업대 카드 한 줄이 같은
+  문구다. 후속 회차 지도·판정 목록은 그 task의 실행 기록이 `observation`이고 라벨 짝이 그 회차 동결 선언 짝을 뒤집은 것이면 소유·교차 주체를
+  그 방향으로 보인다. 실행 기록의 선언 digest 또는 라벨 짝이 그 회차 동결본과 맞지 않으면 무결성 실패로 보이지 않는다([product-access-map](product-access-map.md) §2.2).
 - 집계: 분류별 '후보 n건 · 프로그램 확정 m건'(원본 후보 하나 한 번). 제품 E③ 판정 행의 유형 집계도 자원 종류로 나눈다(`function` → BFLA,
   그 밖 → BOLA·세부 IDOR).
 - 표준 대응(참고, 코드에 두지 않음): `bola` ↔ OWASP API Security Top 10 2023 API1(Broken Object Level Authorization), 세부 IDOR ↔
@@ -320,3 +357,6 @@
   넓히기(하지 않음). 실제 VAmPI 관리자 조회 기능 종단 시험은 합성 픽스처 결과를 따로 적는다.
 - R2: 후속 실행 시간·요청 상한(지금은 설치 회차 상한과 600초 중 짧은 쪽 + 원본 승인 범위 그대로의 E③ 몫 공식).
 - R3: §4-2로 구현(선택 대기·실행 중 취소). 남은 것: 취소 뒤 같은 요청 키로 다시 고르는 길(지금은 새 선택).
+- R5(결정안, 리뷰 전 — 구현 안 함): 읽기 비교의 소유·교차 역할을 원본 관찰에서 정하기, 후보 종류를 후보 도구의 칸으로 받기, 판단 불가의
+  실제 사유 싣기. [결정안](../access-review-followup-decision.md) §1·§2·§5. 낱말 ID의 종류 맞춤을 표식 종류로 넓히는 안(§3)은 보류했다
+  (값 주인 기록이 고정 형제 경로를 거르지 못함).

@@ -74,6 +74,11 @@ type Input struct {
 	// 제품 설치는 2026-11-26부터 설치 단위 동의(외부 전송 동의 기록)로 결속을 정하고 이 값을 쓰지 않는다. 이미 저장된
 	// 초안·회차 입력(원본 요약 포함)과 옛 클라이언트를 그대로 읽으려고 칸은 남긴다.
 	ExternalTestAccounts bool `json:"external_test_accounts,omitempty"`
+	// WithoutTestAccounts는 이 회차를 로그인 없이 돌린다는 운영자 선택이다(새 점검의 '로그인 없이 점검', 사용자 결정
+	// 2026-12-07). 있으면 대상에 저장된 시험 계정을 결속하지 않아 계정이 없는 대상의 회차와 같다(계정이 있어야 하는 IDOR ·
+	// 관리자 기능 비교는 빠진다). 없으면 지금처럼 대상의 시험 계정을 결속한다. 후속 실행은 원본 입력을 다시 읽어 같은 선택을
+	// 따른다. omitempty라 이 칸이 없는 입력의 기록 바이트·원본 요약은 전과 같다.
+	WithoutTestAccounts bool `json:"without_test_accounts,omitempty"`
 	// ExclusionsReviewed·BackupConfirmed는 운영자가 시작 확인 화면에서 한 진술이다. 초안 입력과 함께 준비 저널에 남겨
 	// 누가 무엇을 확인하고 시작했는지 나중에 볼 수 있게 한다(감사 기록). 서버는 이 진술의 사실 여부를 확인하지 않고,
 	// 요청 허용·거부에도 쓰지 않는다(GET 자체는 통제하지 않는다). 없으면 진술하지 않은 것이다(옛 화면·CLI·평가 러너).

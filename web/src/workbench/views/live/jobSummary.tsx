@@ -374,9 +374,11 @@ export function RescanButton({ primary = false }: { primary?: boolean }) {
       className={cx(s.btn, primary && s.pri)}
       type="button"
       onClick={() => {
-        const { target_url, display_name, profile_id, workflow_mode, excluded_paths } = input;
+        const { target_url, display_name, profile_id, workflow_mode, excluded_paths, without_test_accounts } = input;
         disconnectUrl();
-        useWb.getState().nPrefill(target_url, { display_name, profile_id, workflow_mode, excluded_paths });
+        useWb
+          .getState()
+          .nPrefill(target_url, { display_name, profile_id, workflow_mode, excluded_paths, without_test_accounts });
         goTo("new");
       }}
     >

@@ -225,12 +225,13 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 		requestID, emptyAccessReviewSourcesDigest); err == nil {
 		t.Fatal("running event without an execution binding accepted")
 	}
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-unbound", "completed", "confirmed", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-unbound", "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("verdict without a started execution accepted")
 	}
 	statedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
-		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: statedAt}
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: statedAt,
+		ReadDirection: report.AccessReadDirectionObservation, OwnerAccountLabel: "tester-b", CrossAccountLabel: "tester-a"}
 	if StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, taskID, "run-e3-review-original", strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), applied) == nil {
 		t.Fatal("original task reused as the follow-up execution")
 	}
@@ -264,6 +265,15 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 		},
 		"unknown policy": func(a *AccessReviewApplied) { a.PolicyChoice = "unknown" },
 		"no class":       func(a *AccessReviewApplied) { a.Class = "" },
+		// 결정안 §1: 객체 수준은 비교 방향이 늘 있고, 방향은 닫힌 값·서로 다른 두 시험 계정 라벨이다. 기능 수준에는 없다.
+		"object without direction": func(a *AccessReviewApplied) { a.ReadDirection, a.OwnerAccountLabel, a.CrossAccountLabel = "", "", "" },
+		"unknown direction":        func(a *AccessReviewApplied) { a.ReadDirection = "guess" },
+		"direction same labels":    func(a *AccessReviewApplied) { a.CrossAccountLabel = a.OwnerAccountLabel },
+		"direction missing label":  func(a *AccessReviewApplied) { a.CrossAccountLabel = "" },
+		"direction label shape":    func(a *AccessReviewApplied) { a.OwnerAccountLabel = "Tester B" },
+		"function with direction": func(a *AccessReviewApplied) {
+			a.Class, a.DirectObjectReference, a.PolicyChoice, a.PolicyReadOnly = report.AccessClassBFLA, false, "admin_only", true
+		},
 	} {
 		b := applied
 		bad(&b)
@@ -298,8 +308,41 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 		strings.Repeat("a", 64), statedAt); err == nil {
 		t.Fatal("function review without read-only policy accepted by storage")
 	}
+	// 저장소도 비교 방향(결정안 §1)을 Go와 같은 규칙으로 막는다: 새 bola 행은 방향 필수, 셋이 같이, 닫힌 값·라벨 모양·서로 다름,
+	// bfla에는 없음.
+	for name, fields := range map[string]struct {
+		class            string
+		direct, readOnly bool
+		choice           string
+		direction        any
+		owner, cross     any
+	}{
+		"bola without direction":   {"bola", true, false, "owner_only", nil, nil, nil},
+		"direction without labels": {"bola", true, false, "owner_only", "observation", nil, nil},
+		"unknown direction":        {"bola", true, false, "owner_only", "guess", "tester-b", "tester-a"},
+		"same labels":              {"bola", true, false, "owner_only", "observation", "tester-a", "tester-a"},
+		"label shape":              {"bola", true, false, "owner_only", "declaration", "Tester A", "tester-b"},
+		"bfla with direction":      {"bfla", false, true, "admin_only", "declaration", "tester-a", "tester-b"},
+	} {
+		if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_access_review_executions
+(request_id,followup_task_id,run_ref,scope_digest,declaration_digest,policy_digest,access_class,direct_object_reference,
+policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at,read_direction,owner_account_label,cross_account_label)
+VALUES($1,$2,$3,$4,$4,$4,$5,$6,$7,$8,false,'operator','ARTEX',$9,$10,$11,$12)`, requestID, followup.ID, runRef,
+			strings.Repeat("a", 64), fields.class, fields.direct, fields.choice, fields.readOnly, statedAt,
+			fields.direction, fields.owner, fields.cross); err == nil {
+			t.Fatalf("%s: invalid read direction accepted by storage", name)
+		}
+	}
 	if err := StartAccessReviewExecution(t.Context(), s.m.pg.DB, requestID, followup.ID, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)), strings.Repeat("b", 64), strings.Repeat("c", 64), applied); err != nil {
 		t.Fatal("bound follow-up execution rejected:", err)
+	}
+	// 후속 회차 지도·판정 목록은 그 task의 실행 기록 방향을 읽는다(결정안 §1).
+	if p, err := loadAccessReviewPrincipals(t.Context(), s.m.pg.DB, followup.ID); err != nil || !p.present || p.broken ||
+		p.direction != report.AccessReadDirectionObservation || p.owner != "tester-b" || p.cross != "tester-a" {
+		t.Fatalf("follow-up principals not read back: %+v %v", p, err)
+	}
+	if p, err := loadAccessReviewPrincipals(t.Context(), s.m.pg.DB, taskID); err != nil || p.present || p.broken {
+		t.Fatalf("original task has review principals: %+v %v", p, err)
 	}
 	// 송신마다 감독자가 선택·실행 결속을 다시 본다: 붙기 전·멈춘 task·다른 run·다른 후보 digest·현재 확인 실패는 거부.
 	currentErr := error(nil)
@@ -366,17 +409,17 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 	}
 	reportOK("running", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류", "검토 중 · 후속 실행 진행",
 		fmt.Sprintf("후속 작업 #%d에서 새 실행으로 다시 확인", followup.ID), "소유자만 볼 수 있음 · 확인 ARTEX 2026-12-01T09:00:00Z")
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("completion without a verdict accepted")
 	}
 	if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,verdict,reason,sources,sources_digest,rule_version,execution_ref) VALUES($1,3,'completed','unsupported','x','[]'::json,$2,'selected/e3-v1',$3)`,
 		requestID, emptyAccessReviewSourcesDigest, runRef); err == nil {
 		t.Fatal("unsupported verdict accepted")
 	}
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-other", "completed", "confirmed", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-other", "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("verdict for another execution accepted")
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "confirmed", AccessReviewReasonConfirmed); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)); err != nil {
 		t.Fatal("bound verdict rejected:", err)
 	}
 	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE tasks SET paused=false WHERE id=$1`, followup.ID); err != nil {
@@ -389,11 +432,15 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 	page = candidateVerificationPage{}
 	if history.Code != 200 || json.Unmarshal(history.Body.Bytes(), &page) != nil || len(page.Verifications) != 1 ||
 		page.Verifications[0].Latest.State != "completed" || page.Verifications[0].Latest.Verdict == nil || *page.Verifications[0].Latest.Verdict != "confirmed" ||
-		page.AccessClass == nil || *page.AccessClass != (candidateAccessClassView{Class: report.AccessClassBOLA, DirectObjectReference: true, Source: report.AccessClassFromProgram}) {
+		page.AccessClass == nil || page.AccessClass.Class != report.AccessClassBOLA || !page.AccessClass.DirectObjectReference ||
+		page.AccessClass.Source != report.AccessClassFromProgram || page.AccessClass.ReadDirection == nil ||
+		*page.AccessClass.ReadDirection != (candidateAccessDirectionView{Direction: report.AccessReadDirectionObservation,
+			OwnerAccountLabel: "tester-b", CrossAccountLabel: "tester-a"}) {
 		t.Fatalf("completed review not shown: status=%d body=%s", history.Code, history.Body.String())
 	}
 	reportOK("completed", "확정 · 프로그램(E③)", "프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함 (e3_confirmed)",
-		"후보 1건 · 프로그램 확정 1건")
+		"후보 1건 · 프로그램 확정 1건", "비교한 계정 방향",
+		"원본 관찰 방향 · 소유 계정 tester-b(원본 요청 URL 값의 주인) · 교차 계정 tester-a(원본 요청 계정)")
 	// 같은 발견은 원본 후보 항목 하나로만 센다: 프로그램 확정 1건, 최초 판정은 따로 남고, BOLA·IDOR를 두 번 세지 않는다.
 	data, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
 	if err != nil {
@@ -432,10 +479,17 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET access_class=NULL WHERE request_id=$1`, requestID); err == nil {
 		t.Fatal("partial legacy execution row accepted by CHECK")
 	}
+	// 비교 방향(결정안 §1)은 객체 수준 적용 칸과 같이만 있다. 적용 칸만 비우고 방향을 남긴 행은 받지 않는다.
+	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET
+access_class=NULL,direct_object_reference=NULL,policy_choice=NULL,policy_read_only=NULL,policy_reused=NULL,
+policy_origin=NULL,policy_stated_by=NULL,policy_stated_at=NULL WHERE request_id=$1`, requestID); err == nil {
+		t.Fatal("read direction without applied classification accepted by CHECK")
+	}
 	// 적용 칸 도입 전의 실행 행은 NULL 그대로 읽는다. 완료 판정은 유지하고 분류 출처만 후보 표기로 되돌린다.
 	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE diagnostic_candidate_access_review_executions SET
 access_class=NULL,direct_object_reference=NULL,policy_choice=NULL,policy_read_only=NULL,policy_reused=NULL,
-policy_origin=NULL,policy_stated_by=NULL,policy_stated_at=NULL WHERE request_id=$1`, requestID); err != nil {
+policy_origin=NULL,policy_stated_by=NULL,policy_stated_at=NULL,read_direction=NULL,owner_account_label=NULL,cross_account_label=NULL
+WHERE request_id=$1`, requestID); err != nil {
 		t.Fatal(err)
 	}
 	legacy := invoke(access, "")

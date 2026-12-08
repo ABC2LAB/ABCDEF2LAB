@@ -39,7 +39,9 @@ type urlPreparationRuntime struct {
 	preparationRecovery map[string]*urlPreparationRecovery
 	reports             map[string]*savedReportService
 	// openReport는 저장 보고서 조회를 연다. nil이면 openURLReport다(시험이 바꾼다).
-	openReport       func(context.Context, *urlLoadedProfile, int64) (*savedReportService, error)
+	openReport func(context.Context, *urlLoadedProfile, int64) (*savedReportService, error)
+	// now는 후속 실행 재시작 복구가 승인 만료를 볼 때 쓰는 시계다. nil이면 time.Now다(시험이 바꾼다).
+	now              func() time.Time
 	product          *productRuntime
 	hostCapabilities urlRuntimeHostCapabilities
 	candidateWorkers map[int64]context.CancelFunc

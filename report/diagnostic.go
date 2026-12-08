@@ -134,6 +134,10 @@ type DiagnosticEntry struct {
 	// Access는 접근통제 후보의 분류 하나(D4)이고, AccessReview는 사용자가 고른 후속 검토(e3/v1)가 실제로 연 실행의 결속·적용 정책이다.
 	Access       *DiagnosticAccessClass
 	AccessReview *DiagnosticAccessReview
+	// ClaimedRequest는 후보를 낸 모델이 "이 후보는 이 요청에 관한 것"이라고 적은 메서드·실제 경로이고(후보 주장 칸), OriginalRequest는
+	// 후속 검토가 시험 대상으로 쓰는 저장 원본 관찰 하나의 메서드·경로다. 없으면 빈 값이다(호출의 다른 요청으로 채우지 않는다).
+	// 표시일 뿐 판정 입력이 아니다. 평가 채점이 후보가 가리킨 요청을 이 두 칸에서 읽는다.
+	ClaimedRequest, OriginalRequest string
 }
 
 // DiagnosticLatestVerification은 원본 자동 판정과 구별되는 최근 사용자 요청의
@@ -153,6 +157,8 @@ type DiagnosticLatestVerification struct {
 	// 그 뒤 대상을 다시 보지 못하고 끝났거나 아직 진행 중인 최근 시도(현재 판정을 바꾸지 않음)이고 AccessPrevious는 그 앞의 마지막
 	// 결정 시도(이후 결정 시도로 현재 집계에서 빠짐)다(계약 selected-access-review §6, 팀 결정 2026-12-02).
 	AccessRetry, AccessPrevious *DiagnosticAccessAttempt
+	// AccessResult는 e3/v1 완료 기록에 함께 남긴 E③ 결과 요약이다(결정안 §5). 이 칸이 생기기 전 완료·후보 미연결 완료는 nil이다.
+	AccessResult *DiagnosticAccessResult
 }
 
 type DiagnosticFinalReview struct {
@@ -330,9 +336,14 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			}
 			if latest.AccessPrevious != nil {
 				copy := *latest.AccessPrevious
+				copy.AccessResult = cloneAccessResult(copy.AccessResult)
 				latest.AccessPrevious = &copy
 			}
-			if latest.Method != "e3/v1" && (latest.AccessRetry != nil || latest.AccessPrevious != nil) {
+			if latest.AccessRetry != nil {
+				latest.AccessRetry.AccessResult = cloneAccessResult(latest.AccessRetry.AccessResult)
+			}
+			latest.AccessResult = cloneAccessResult(latest.AccessResult)
+			if latest.Method != "e3/v1" && (latest.AccessRetry != nil || latest.AccessPrevious != nil || latest.AccessResult != nil) {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
 			if e.Kind != "candidate" || in.Run == nil ||
@@ -860,7 +871,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 {{if .AccessClassCounts}}<h3>접근통제 분류별 집계</h3><p>원본 후보 하나를 한 번만 셉니다(BOLA와 세부 IDOR를 따로 세지 않음). 확정은 사용자가 고른 재현 검증의 프로그램 판정만 셉니다.</p><ul>{{range .AccessClassCounts}}<li>{{.Label}}: 후보 {{.Total}}건 · 프로그램 확정 {{.Confirmed}}건</li>{{end}}</ul>{{end}}
 <h2>4장. 취약점별 상세 결과</h2><p>확정 항목과 검토 필요·미실행·불명·비취약 항목은 결과 구분을 기준으로 분리해서 검토하세요.</p>
 {{range .Entries}}<article id="{{.ID}}"><h3>{{.ID}} · {{.Title}}</h3>
-<dl><dt>유형</dt><dd>{{.VulnClass}}</dd>{{with .Access}}<dt>접근통제 분류</dt><dd>{{.Text}}</dd>{{end}}{{if .Access}}<dt>접근통제 검토 상태</dt><dd>{{.AccessStateText}}</dd><dt>재현 요청</dt><dd>{{.AccessSendText}}</dd>{{with .AccessReview}}<dt>적용한 서비스 권한 규칙 (송신 승인·확정 아님)</dt><dd>{{.PolicyText}}</dd>{{end}}{{with .AccessReasonText}}<dt>재현 검증 사유</dt><dd>{{.}}</dd>{{end}}{{with .AccessRetryText}}<dt>그 뒤 재현 검증 (현재 판정 안 바꿈)</dt><dd>{{.}}</dd>{{end}}{{with .AccessPreviousText}}<dt>이전 재현 검증 판정</dt><dd>{{.}}</dd>{{end}}{{end}}<dt>현재 판정</dt><dd>{{.VerdictText}}</dd><dt>원본 결과 구분</dt><dd>{{.Outcome}}</dd>
+<dl><dt>유형</dt><dd>{{.VulnClass}}</dd>{{with .ClaimedRequest}}<dt>후보 주장 요청</dt><dd>{{.}}</dd>{{end}}{{with .OriginalRequest}}<dt>원본 관찰 요청</dt><dd>{{.}}</dd>{{end}}{{with .Access}}<dt>접근통제 분류</dt><dd>{{.Text}}</dd>{{end}}{{if .Access}}<dt>접근통제 검토 상태</dt><dd>{{.AccessStateText}}</dd><dt>재현 요청</dt><dd>{{.AccessSendText}}</dd>{{with .AccessReview}}<dt>적용한 서비스 권한 규칙 (송신 승인·확정 아님)</dt><dd>{{.PolicyText}}</dd>{{with .DirectionText}}<dt>비교한 계정 방향</dt><dd>{{.}}</dd>{{end}}{{end}}{{with .AccessReasonText}}<dt>재현 검증 사유</dt><dd>{{.}}</dd>{{end}}{{with .AccessResultText}}<dt>재현 검증 근거 (E③)</dt><dd>{{.}}</dd>{{end}}{{with .AccessRetryText}}<dt>그 뒤 재현 검증 (현재 판정 안 바꿈)</dt><dd>{{.}}</dd>{{end}}{{with .AccessPreviousText}}<dt>이전 재현 검증 판정</dt><dd>{{.}}</dd>{{end}}{{end}}<dt>현재 판정</dt><dd>{{.VerdictText}}</dd><dt>원본 결과 구분</dt><dd>{{.Outcome}}</dd>
 <dt>검증 방법</dt><dd>{{.Verification}}</dd><dt>검증 결과·사유</dt><dd>{{if .AssessmentStatus}}{{.AssessmentStatus}} / {{.AssessmentReason}}{{else}}추가 검증 기록 없음{{end}}</dd><dt>심각도</dt><dd>{{.SeverityText}}</dd>{{if .SeverityRationale}}<dt>예상 심각도 근거 · 모델 제안</dt><dd>{{.SeverityRationale}}</dd>{{end}}<dt>원본 처리/실행 상태</dt><dd>{{.Status}}</dd>
 {{with .LatestVerification}}<dt>{{if eq .Method "e3/v1"}}현재 판정 근거 시도{{else}}최근 선택 검증{{end}}</dt><dd>{{.State}} · {{if .Verdict}}{{.Verdict}}{{else}}판정 없음{{end}} · {{.Reason}} · {{.Method}} · 요청 {{.RequestedAt}}</dd>{{range .BusinessQuestions}}<dt>업무 사실 질문 {{.QuestionIndex}}</dt><dd>{{.Question}}</dd>{{if .Answered}}<dt>사용자 답변 (송신 승인 아님)</dt><dd>{{.Answer}}</dd>{{end}}{{end}}{{with .Final}}<dt>검증 주장</dt><dd>{{.Claim}}</dd><dt>가능한 정상 설명</dt><dd>{{.NormalExplanation}}</dd><dt>판정 근거</dt><dd>{{.Reason}}</dd><dt>판정 한계</dt><dd>{{.Limitations}}</dd><dt>수정 요청</dt><dd>{{.Remediation}}</dd><dt>수정 후 확인</dt><dd>{{.VerificationCriteria}}</dd>{{end}}{{if .InitialVerdict}}<dt>최초 자동 검증</dt><dd>{{.InitialVerdict}} · {{.InitialReason}}</dd>{{end}}{{range .Sources}}<dt>추가 감사 관찰</dt><dd>호출 {{.CallRef}} · 시도 {{.AttemptRef}} · digest {{.ObservationDigest}}</dd>{{end}}{{if .EarlierVerdict}}<dt>이전 유효 추가 검증</dt><dd>{{.EarlierVerdict}} · {{.EarlierReason}} · 요청 {{.EarlierRequestedAt}}{{if .EarlierSuperseded}} · 이후 추가 검증으로 현재 집계에서 제외{{end}}</dd>{{range .EarlierSources}}<dt>이전 감사 관찰</dt><dd>호출 {{.CallRef}} · 시도 {{.AttemptRef}} · digest {{.ObservationDigest}}</dd>{{end}}{{end}}{{end}}
 <dt>회차 / intent</dt><dd>{{if .Run}}{{.Run}}{{else}}회차 미기록{{end}} / {{if .IntentID}}{{.IntentID}}{{else}}intent 미기록{{end}}</dd><dt>관찰 시각</dt><dd>{{if .ObservedAt.IsZero}}미기록{{else}}{{.ObservedAt}}{{end}}</dd>
@@ -984,13 +995,14 @@ func (e DiagnosticEntry) SeverityText() string {
 // validAccessAttempts는 e3/v1 현재 판정 근거 시도에 붙은 최근 시도·이전 결정 시도가 결정 규칙과 맞는지다. 둘 다 현재 판정 근거가
 // 결정 시도일 때만 붙고, 최근 시도는 관찰 없는 시도로 근거보다 뒤, 이전 시도는 결정 시도로 근거보다 앞이다.
 func validAccessAttempts(latest DiagnosticLatestVerification) bool {
-	if latest.State == "completed" && !accessCompletedVerdictMatchesReason(latest.Verdict, latest.Reason) {
+	if latest.State == "completed" && !accessCompletedVerdictMatchesReason(latest.Verdict, latest.Reason) ||
+		!validAccessResult(latest.State, latest.Reason, latest.AccessResult) {
 		return false
 	}
 	if latest.AccessRetry == nil && latest.AccessPrevious == nil {
 		return true
 	}
-	if !AccessDecisive(latest.State, latest.Reason) {
+	if !AccessDecisive(latest.State, latest.Reason, latest.AccessResult) {
 		return false
 	}
 	if r := latest.AccessRetry; r != nil {
@@ -1000,12 +1012,13 @@ func validAccessAttempts(latest DiagnosticLatestVerification) bool {
 				return false
 			}
 		case "running", "failed", "cancelled", "expired":
-			if r.Verdict != "" || AccessDecisive("completed", r.Reason) ||
+			if r.Verdict != "" || r.AccessResult != nil || AccessDecisive("completed", r.Reason, nil) ||
 				r.State == "running" && (r.FollowupTaskID == 0 || r.Reason != "execution_started") {
 				return false
 			}
 		case "completed":
-			if r.Verdict != "insufficient" || !accessUnobservedCompletion(r.Reason) || r.FollowupTaskID == 0 {
+			if r.Verdict != "insufficient" || !accessUnobservedCompletion(r.Reason, r.AccessResult) || r.FollowupTaskID == 0 ||
+				!validAccessResult(r.State, r.Reason, r.AccessResult) {
 				return false
 			}
 		default:
@@ -1016,7 +1029,8 @@ func validAccessAttempts(latest DiagnosticLatestVerification) bool {
 		}
 	}
 	if p := latest.AccessPrevious; p != nil {
-		if !AccessDecisive(p.State, p.Reason) || !accessVerdictMatchesReason(p.Verdict, p.Reason) || p.FollowupTaskID <= 0 ||
+		if !AccessDecisive(p.State, p.Reason, p.AccessResult) || !accessVerdictMatchesReason(p.Verdict, p.Reason) || p.FollowupTaskID <= 0 ||
+			!validAccessResult(p.State, p.Reason, p.AccessResult) ||
 			p.RequestedAt.IsZero() || p.RequestedAt.After(latest.RequestedAt) {
 			return false
 		}
@@ -1025,12 +1039,32 @@ func validAccessAttempts(latest DiagnosticLatestVerification) bool {
 }
 
 func accessCompletedVerdictMatchesReason(verdict, reason string) bool {
-	return accessVerdictMatchesReason(verdict, reason) || verdict == "insufficient" && accessUnobservedCompletion(reason)
+	return accessVerdictMatchesReason(verdict, reason) || verdict == "insufficient" && accessUnobservedCompletion(reason, nil)
+}
+
+// validAccessResult는 완료 기록의 E③ 결과가 그 상태·사유와 맞는지다. 결과는 완료에만 있고, 결정 시도 사유(e3_confirmed 등)와
+// 재확인 실패 사유는 이 칸이 생긴 뒤 늘 결과를 갖지만, 그 전 완료 기록은 결과 없이도 받는다(nil).
+func validAccessResult(state, reason string, result *DiagnosticAccessResult) bool {
+	return result == nil || state == "completed" && result.ValidFor(reason)
+}
+
+func cloneAccessResult(r *DiagnosticAccessResult) *DiagnosticAccessResult {
+	if r == nil {
+		return nil
+	}
+	copy := *r
+	copy.OracleReasons = append([]string(nil), r.OracleReasons...)
+	copy.ProductReasons = append([]string(nil), r.ProductReasons...)
+	return &copy
 }
 
 // accessUnobservedCompletion은 완료했지만 대상을 다시 보지 못한 사유(비결정 완료)인지다: 확정 단계가 대상 응답을 관찰하지 못함,
+// 요청을 보냈지만 B 비교까지 가지 못한 판단 불가(e3_undecidable이고 결과의 TargetObserved 거짓, 결정안 §5),
 // 후보가 선언과 안 이어짐, B 거부 뒤 신원 재확인 실패(#1103 리뷰 2026-12-05). 이 완료는 현재 판정을 바꾸지 않는다.
-func accessUnobservedCompletion(reason string) bool {
+func accessUnobservedCompletion(reason string, result *DiagnosticAccessResult) bool {
+	if reason == "e3_undecidable" && result != nil && !result.TargetObserved {
+		return true
+	}
 	switch reason {
 	case "e3_not_run", "e3_candidate_unlinked", "e3_recheck_session_expired", "e3_recheck_unverified":
 		return true

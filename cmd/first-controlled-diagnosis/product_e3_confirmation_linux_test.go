@@ -1236,6 +1236,11 @@ func TestProductE3InputPassesObjectCandidates(t *testing.T) {
 		{ID: 13, VulnClass: "sql_injection", Method: "GET", AttemptRef: id("a")},
 		{ID: 14, VulnClass: "bola", Method: "GET", AttemptRef: id("b")}, // 경로 원문 없음
 		{ID: 15, VulnClass: "access_control", Method: "GET", AttemptRef: id("c")},
+		// 후보 도구의 종류 칸이 있으면 그 값이 종류다(결정안 access-review-followup-decision §2): 유형 이름이 한국어여도 객체
+		// 수준으로 잇고, 유형에 idor가 적혀 있어도 칸이 기능 수준·그 밖이면 잇지 않는다.
+		{ID: 16, VulnClass: "다른 사용자 메모 열람", AccessKind: "object_level", Method: "GET", AttemptRef: id("a")},
+		{ID: 17, VulnClass: "idor", AccessKind: "function_level", Method: "GET", AttemptRef: id("a")},
+		{ID: 18, VulnClass: "idor", AccessKind: "none", Method: "GET", AttemptRef: id("a")},
 	}
 	fixture := func(declare bool) e3HookFixture {
 		f := newE3HookFixture(t, declare, nil)
@@ -1257,6 +1262,7 @@ func TestProductE3InputPassesObjectCandidates(t *testing.T) {
 	want := []e3contract.Candidate{
 		{Ref: "candidate-11", Method: "GET", PathPattern: "/app/notes/{id}"},
 		{Ref: "candidate-15", Method: "GET", PathPattern: "/app/notes/{id}/attachments"},
+		{Ref: "candidate-16", Method: "GET", PathPattern: "/app/notes/{id}"},
 	}
 	if gotTask != 9 || gotRun != in.Binding.RunRef || !reflect.DeepEqual(in.Candidates, want) {
 		t.Fatalf("candidates: %+v (task %d run %q)", in.Candidates, gotTask, gotRun)

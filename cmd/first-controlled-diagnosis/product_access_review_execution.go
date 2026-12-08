@@ -18,6 +18,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/server"
 	"github.com/Autumn-27/artex/transmit"
 )
@@ -113,7 +114,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 		state, reason := accessReviewFailure(ctx)
 		var err error
 		if started {
-			err = server.FinishAccessReview(finish, pool, requestID, runRef, state, "", reason)
+			err = server.FinishAccessReview(finish, pool, requestID, runRef, state, "", reason, nil)
 		} else if state == "failed" {
 			err = server.FailAccessReviewBeforeStart(finish, pool, requestID, reason)
 		}
@@ -319,11 +320,11 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	if err != nil || !ran {
 		return nil, errors.Join(errPreparation, err)
 	}
-	verdict, reason := accessReviewOutcome(res, plan.candidate.Ref)
+	verdict, reason, result := accessReviewOutcome(res, plan.candidate.Ref)
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 	defer stop()
 	if err := b.recordAccessReviewCompletion(ctx, func() error {
-		return server.FinishAccessReview(finish, pool, requestID, runRef, "completed", verdict, reason)
+		return server.FinishAccessReview(finish, pool, requestID, runRef, "completed", verdict, reason, result)
 	}); err != nil {
 		return nil, err
 	}
@@ -348,11 +349,12 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 	}
 	waiting, current := b.reviewReadiness(expected.kind, job, obs, candidateID, currentPolicy)
 	// 기능 수준은 고른 관리자·일반 사용자 계정과 기능 경로도 그대로여야 한다(계정 교체·역할 철회 뒤 다음 송신을 막는다, D5).
-	// 읽기 기반 수평 비교(R1)는 고른 객체·선언 종류 값이 그대로여야 하고, 표식 경로와 서로 바뀌면 안 된다.
+	// 읽기 기반 수평 비교(R1)는 고른 객체·선언 종류 값·비교 방향(소유·교차 계정)이 그대로여야 하고, 표식 경로와 서로 바뀌면 안 된다.
 	return len(waiting) == 0 && current != nil && current.kind == expected.kind && current.declarationDigest == expected.declarationDigest &&
 		current.policyDigest == expected.policyDigest && current.function == expected.function &&
 		current.privileged == expected.privileged && current.unprivileged == expected.unprivileged &&
-		sameObjectSpec(current.object, expected.object)
+		sameObjectSpec(current.object, expected.object) &&
+		current.direction == expected.direction && current.owner == expected.owner && current.cross == expected.cross
 }
 
 // sameObjectSpec은 두 읽기 비교 객체가 같은지다(소유자 전용 칸 목록 포함).
@@ -492,44 +494,73 @@ func checkAccessReviewAuthority(launch launchConfig, scope transmit.Scope, decla
 }
 
 // accessReviewOutcome은 확정 단계 결과에서 고른 후보의 판정 요약이다(계약 §2). 후보가 선언 종류 하나와 이어져 그 종류 판정이
-// 있으면 그 값을 옮기고, 확정 단계가 끝나지 않았거나(꺼짐·중단) 후보가 이어지지 않았으면 판단 불가다.
-func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict, reason string) {
+// 있으면 그 값을 옮기고, 확정 단계가 끝나지 않았거나(꺼짐·중단) 후보가 이어지지 않았으면 판단 불가다. 이어진 판정이 있으면 그 E③
+// 결과(오라클 값·B 비교 관찰·E② 봉인 근거상 실제 송신·오라클·제품 사유)를 완료 기록에 함께 남긴다(결정안 §5).
+func accessReviewOutcome(res e3contract.RunResult, candidateRef string) (verdict, reason string, result *report.DiagnosticAccessResult) {
 	if res.Status != e3contract.StatusCompleted {
-		return "insufficient", server.AccessReviewReasonNotRun
+		return "insufficient", server.AccessReviewReasonNotRun, nil
 	}
 	for _, c := range res.Candidates {
 		if c.CandidateRef != candidateRef || c.ResourceType == "" || c.Reason != "" {
 			continue
 		}
 		for _, v := range res.Verdicts {
-			if v.ResourceType == c.ResourceType {
-				if !v.TargetObserved {
-					return "insufficient", accessReviewNotObservedReason(v.ProductReasons)
-				}
-				// 기능 수준·읽기 기반 수평 비교에서 일반 회원(B) 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
-				if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 &&
-					(slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) || slices.Contains(v.OracleReasons, oracle.ReasonObjectAccessDenied)) {
-					return "insufficient", server.AccessReviewReasonAccessDenied
-				}
-				return server.AccessReviewVerdict(string(v.Value))
+			if v.ResourceType != c.ResourceType {
+				continue
 			}
+			if !v.TargetObserved {
+				reason = accessReviewNotObservedReason(v)
+			} else if v.Value == oracle.Undecidable && len(v.ProductReasons) == 0 &&
+				(slices.Contains(v.OracleReasons, oracle.ReasonFunctionAccessDenied) || slices.Contains(v.OracleReasons, oracle.ReasonObjectAccessDenied)) {
+				// 기능 수준·읽기 기반 수평 비교에서 일반 회원(B) 접근이 거부로 관찰된 것은 판단 불가 안에서 따로 남긴다(취약점 없음 아님).
+				reason = server.AccessReviewReasonAccessDenied
+			}
+			verdict = "insufficient"
+			if reason == "" {
+				verdict, reason = server.AccessReviewVerdict(string(v.Value))
+			}
+			return verdict, reason, accessReviewResultOf(v, reason)
 		}
 	}
-	return "insufficient", server.AccessReviewReasonUnlinked
+	return "insufficient", server.AccessReviewReasonUnlinked, nil
 }
 
-// accessReviewNotObservedReason은 대상을 다시 보지 못한 완료(TargetObserved 거짓)의 사유다. B 비교가 거부로 관찰됐지만 그 뒤
-// 신원 재확인이 실패한 시도는 e3contract가 거짓으로 두고 재확인 사유를 싣는다. 그 이유가 보고서·작업대에 보이게 따로 남긴다
-// (#1103 리뷰 2026-12-05). 둘 다 비결정 완료라 앞선 판정을 덮지 않는다.
-func accessReviewNotObservedReason(reasons []e3contract.ProductReason) string {
+// accessReviewNotObservedReason은 B 비교를 관찰하지 못한 완료(TargetObserved 거짓)의 사유다(결정안 §5).
+//   - B 비교가 거부로 관찰됐지만 그 뒤 신원 재확인이 실패한 시도는 e3contract가 재확인 사유를 싣는다. 그 이유가 보고서·작업대에
+//     보이게 따로 남긴다(#1103 리뷰 2026-12-05).
+//   - 요청을 실제로 보냈지만(E② 봉인 근거) 앞 단계에서 멈춘 시도(소유 회원 객체임을 확인하지 못함 등)는 판단 불가(e3_undecidable)와
+//     오라클 사유로 남긴다. 요청을 하나도 보내지 못했으면 e3_not_run이다.
+//
+// 어느 쪽이든 B 비교를 관찰하지 못한 비결정 완료라 앞선 결정 시도를 덮지 않는다(결과의 TargetObserved 거짓, 저장소 결정 시도 규칙).
+func accessReviewNotObservedReason(v e3contract.Verdict) string {
 	switch {
-	case slices.Contains(reasons, e3contract.ReasonSessionExpired):
+	case slices.Contains(v.ProductReasons, e3contract.ReasonSessionExpired):
 		return server.AccessReviewReasonRecheckSessionExpired
-	case slices.Contains(reasons, e3contract.ReasonCrossDenialUnverified),
-		slices.Contains(reasons, e3contract.ReasonUnprivilegedDenialUnverified):
+	case slices.Contains(v.ProductReasons, e3contract.ReasonCrossDenialUnverified),
+		slices.Contains(v.ProductReasons, e3contract.ReasonUnprivilegedDenialUnverified):
 		return server.AccessReviewReasonRecheckUnverified
+	case v.TargetSent:
+		return server.AccessReviewReasonUndecidable
 	}
 	return server.AccessReviewReasonNotRun
+}
+
+// accessReviewResultOf는 이어진 판정 행 하나의 결과 요약이다. 사유 어휘가 닫힌 목록 밖이거나 완료 사유와 맞지 않으면(e3contract 계약
+// 위반) 결과를 싣지 않는다 — 저장소가 결과 없는 결정 시도 사유를 받지 않으므로 그 완료 기록은 실패로 남고 판정을 만들지 않는다.
+func accessReviewResultOf(v e3contract.Verdict, reason string) *report.DiagnosticAccessResult {
+	r := &report.DiagnosticAccessResult{OracleValue: string(v.Value), TargetObserved: v.TargetObserved, TargetSent: v.TargetSent,
+		OracleReasons: make([]string, 0, len(v.OracleReasons)), ProductReasons: make([]string, 0, len(v.ProductReasons))}
+	for _, code := range v.OracleReasons {
+		r.OracleReasons = append(r.OracleReasons, string(code))
+	}
+	for _, code := range v.ProductReasons {
+		r.ProductReasons = append(r.ProductReasons, string(code))
+	}
+	if !r.ValidFor(reason) {
+		log.Printf("[access-review] E③ 결과가 완료 사유 %s와 맞지 않아 싣지 않음(관찰 %v 송신 %v 오라클 %s)", reason, v.TargetObserved, v.TargetSent, v.Value)
+		return nil
+	}
+	return r
 }
 
 // recordAccessReviewCompletion은 완료 판정 기록(write)을 운영자 취소(cancelAccessReview)와 같은 런타임 잠금 아래에서 한다. 취소가
@@ -630,7 +661,7 @@ func (b *urlPreparationRuntime) recoverAccessReviews(ctx context.Context, pool *
 			[]server.FirstDiagnosisBoundTask{{TaskID: r.FollowupTaskID, ExplorationID: r.FollowupExplorationID}}); err != nil {
 			return errPreparation
 		}
-		if server.FinishAccessReview(ctx, pool, r.ID, r.ExecutionRef, "failed", "", server.AccessReviewReasonInterrupted) != nil {
+		if server.FinishAccessReview(ctx, pool, r.ID, r.ExecutionRef, "failed", "", server.AccessReviewReasonInterrupted, nil) != nil {
 			return errPreparation
 		}
 	}

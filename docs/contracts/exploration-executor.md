@@ -30,6 +30,17 @@
    - 경계 기록(실제로 오간 요청)에서 나온 것은 `observed`로, 출처는 `browser_navigation`·`browser_xhr`·`browser_form`·`api_recon_runtime`이다.
      - 경계가 보낸 경로를 흐름 표기로 담지 못하면(Go가 다시 인코딩하는 `*`·괄호·작은따옴표, 흐름 경로 길이 상한을 넘는 경로 등) 그 한 건만 발견 목록에 올리지 않는다. 요청 수(`counts.exploration_requests`)와 형식 밖 경로 수(`counts.invalid_paths`)를 세고 흐름 기록 `exploration_observed_skipped`(경로 없음)를 남긴다. 탐색 세션과 회차는 계속한다(사용자 결정 2026-11-26 (가)).
      - 흐름 경로 규칙은 넓히지 않는다. 승인 경로와 보낸 경로가 어긋날 틈이 생기기 때문이다. 흐름 범위 밖·질의·다른 origin·승인 안 된 메서드처럼 경계와 흐름의 판정이 어긋난 관찰은 지금처럼 관찰 오류이고 세션을 닫는다(`boundary_unavailable`). 이때 탐색 작업자 취소 원인은 `exploration_observation_unavailable`이다.
+     - **관찰 하나의 모양 오류는 그 관찰만 건너뛴다(사용자 결정 2026-12-08, [결정안](../exploration-observation-failure-decision.md)).** 대상은 시각 없음(`observation_time_missing`), 전달되지 않은 행(`observation_not_forwarded`), 출처·종류·전송이 목록 밖이거나 메서드 표기·상태 값·키 이름·content-type 형식이 틀림(`observation_shape_invalid`)이다.
+       - 순번을 전진시켜 같은 관찰을 다시 읽지 않고, 발견 목록에는 올리지 않는다. 탐색 세션과 회차는 계속한다.
+       - 흐름 기록은 종류에 사유를 붙여 남긴다: `exploration_observed_skipped_time_missing`·`exploration_observed_skipped_not_forwarded`·`exploration_observed_skipped_shape_invalid`(경로 없음, 메서드·상태 값은 흐름 기록 형식에 맞을 때만). 진단 로그에는 사건 `exploration_observation_checked`와 사유 코드를 남긴다.
+       - 실제로 전달된 요청이면 요청 수(`counts.exploration_requests`)에 더해 경계 수와 맞춘다. 전달되지 않은 행은 더하지 않는다. 형식 밖 경로 수(`counts.invalid_paths`)는 늘지 않는다.
+       - 범위 검사가 먼저다. 모양 오류인 관찰도 메서드 표기를 읽을 수 있으면 승인 메서드·흐름 범위를 그대로 검사하고, 범위 밖이면 건너뛰지 않고 위처럼 관찰 오류다(세션 닫음, 이동찬 결정 2026-12-08). 메서드 표기를 읽을 수 없는 관찰과 전달되지 않은 행(보낸 요청이 아님)은 범위를 따지지 않고 건너뛴다.
+       - 돌아온 기록의 결속·순번이 요청한 것과 다르면 읽은 답 자체를 믿을 수 없으므로 지금처럼 관찰 오류다.
+       - 상한 마감 관찰은 바뀌지 않는다: 모양 오류인 관찰은 흐름에 남기지 않고 그것만 뺀다.
+       - 서버가 가져온 요청(크롤)의 관찰이 모양 오류면 그 관찰만 건너뛰고 받은 본문은 쓰지 않는다. 그 끝점은 방문하지 못한 채로 남아 탐색이 부분으로 끝난다.
+     - **미래 시각 관찰은 건너뛰지 않고 싣는다(같은 결정).** 관찰 시각이 읽은 때보다 뒤면(경계가 찍은 뒤 호스트 벽시계가 뒤로 간 경우) 관찰 시각(발견 항목의 `at`)과 순번 대조용 digest는 경계가 찍은 값 그대로 두고, 처음 본 때(`first_at`)에만 읽은 시각을 쓴다. 이미 있던 발견에 합칠 때는 앞선 `first_at`을 지킨다.
+       - 흐름 기록은 `exploration_observed` 자리에 `exploration_observed_time_ahead`를 남긴다. 진단 로그에는 `exploration_observation_checked`에 사유 코드 `observation_time_ahead`와 어긋난 크기(`duration_ms`: 관찰 시각 − 읽은 시각, 밀리초 올림)를 남긴다.
+       - 상한 마감 관찰과 서버 크롤 관찰도 같다. 건너뛴 관찰에는 건너뛴 사유만 남긴다.
    - 에이전트가 보고 도구로 낸 것(번들·문서에서 찾은 경로)은 `inferred`로, 출처는 `api_recon_static`이다. 보고 도구는 메서드·경로·query 키 이름·JSON 본문 키 이름·content-type만 받고, 프로그램이 승인 origin·경로 범위를 다시 검사한다. 범위 밖·형식 오류는 버리고 건수만 센다.
    - 진단 결과·확정 취약점으로 다루지 않는다(절대규칙 5).
 4. **세션 하나, 회차 하나.** 탐색 단계 시작 때 서버가 경계 세션을 연다(계약 §2·§9-4). 에이전트는 세션 값을 모른다. 단계가 끝나면 서버가 세션을 닫고, 닫힌 세션 뒤 요청은 경계가 `session_closed`로 막는다.

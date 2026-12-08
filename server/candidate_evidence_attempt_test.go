@@ -18,6 +18,18 @@ import (
 // claimPath가 있으면 후보의 주장 자원을 GET claimPath로 적는다. paths는 URL digest마다의 실제 경로(E② 관찰의 request_path)다.
 func storeMultiRequestCandidate(t *testing.T, s *Server, taskID, intent int64, callRef, vulnClass, claimPath string, paths map[string]string, observations []e2proxy.HTTPObservation) (int64, e2runner.TrustedResult) {
 	t.Helper()
+	return storeMultiRequestCandidateInRun(t, s, taskID, intent, passiveRunRef, callRef, vulnClass, claimPath, paths, observations)
+}
+
+// storeMultiRequestCandidateInRun은 storeMultiRequestCandidate와 같고 후보·근거·저장 울타리의 회차만 runRef로 둔다.
+func storeMultiRequestCandidateInRun(t *testing.T, s *Server, taskID, intent int64, runRef, callRef, vulnClass, claimPath string, paths map[string]string, observations []e2proxy.HTTPObservation) (int64, e2runner.TrustedResult) {
+	t.Helper()
+	return storeMultiRequestCandidateKind(t, s, taskID, intent, runRef, "", callRef, vulnClass, claimPath, paths, observations)
+}
+
+// storeMultiRequestCandidateKind는 storeMultiRequestCandidateInRun과 같고 후보 도구의 종류 칸(access_kind)을 kind로 둔다(빈 값은 칸 없음).
+func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int64, runRef, kind, callRef, vulnClass, claimPath string, paths map[string]string, observations []e2proxy.HTTPObservation) (int64, e2runner.TrustedResult) {
+	t.Helper()
 	task := s.m.ResolveTask(fmt.Sprint(taskID))
 	if intent == 0 {
 		created, err := task.Store.AddIntent(map[string]any{"description": "synthetic multi-request call"}, 5, nil, "test")
@@ -33,15 +45,15 @@ func storeMultiRequestCandidate(t *testing.T, s *Server, taskID, intent int64, c
 		o.RequestPath = paths[o.RequestURLDigest]
 	}
 	raw, err := json.Marshal(map[string]any{"trusted": map[string]any{"classification": "completed", "final": true, "output_truncated": false,
-		"execution": map[string]any{"scope": map[string]string{"TaskRef": fmt.Sprint(taskID), "RunRef": passiveRunRef}, "intent_id": intent, "policy_revision": "synthetic-policy", "header_mode": "preserve"},
+		"execution": map[string]any{"scope": map[string]string{"TaskRef": fmt.Sprint(taskID), "RunRef": runRef}, "intent_id": intent, "policy_revision": "synthetic-policy", "header_mode": "preserve"},
 		"call":      map[string]any{"call_ref": callRef, "intent_id": intent, "final": true, "audit_complete": true, "observations": observations},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := db.DiagnosticCandidate{TaskID: taskID, IntentID: intent, RunRef: passiveRunRef, CallRef: callRef, VulnClass: vulnClass, Name: "합성 후보 " + callRef, Summary: "모델 주장",
+	c := db.DiagnosticCandidate{TaskID: taskID, IntentID: intent, RunRef: runRef, CallRef: callRef, VulnClass: vulnClass, Name: "합성 후보 " + callRef, Summary: "모델 주장",
 		Classification: "completed", Verification: "manual_review_required", EvidenceVersion: 1, Evidence: string(raw), EvidenceDigest: db.DiagnosticEvidenceDigest(string(raw)),
-		ObservedAt: time.Now().UTC()}
+		ObservedAt: time.Now().UTC(), AccessKind: kind}
 	if claimPath != "" {
 		c.ClaimedMethod, c.ClaimedPath = "GET", claimPath
 	}
@@ -56,7 +68,7 @@ func storeMultiRequestCandidate(t *testing.T, s *Server, taskID, intent int64, c
 		t.Fatal(err)
 	}
 	id, err := task.Store.RecordDiagnosticCandidateWithFence(t.Context(), c, func() (db.DiagnosticCandidateSaveFence, error) {
-		return db.DiagnosticCandidateSaveFence{AttemptHighWater: 1, TaskRef: fmt.Sprint(taskID), RunRef: passiveRunRef, ScopeDigest: db.DiagnosticEvidenceDigest(string(scope)), PolicyRevision: "synthetic-policy"}, nil
+		return db.DiagnosticCandidateSaveFence{AttemptHighWater: 1, TaskRef: fmt.Sprint(taskID), RunRef: runRef, ScopeDigest: db.DiagnosticEvidenceDigest(string(scope)), PolicyRevision: "synthetic-policy"}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
