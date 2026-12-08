@@ -28,6 +28,10 @@
 | `JINDO_PY_BROWSER` | `python3` | 위 venv의 python(`~/jindo-venv/bin/python`) |
 | `JINDO_PROJECT` | `jindo-runner` | 설치의 compose 프로젝트 이름 |
 | `JINDO_PRODUCT_PORT` | `48787` | 제품 화면·API 포트 |
+| `JINDO_WIN_DRIVE` | `D` | WSL에서 디스크 여유를 볼 Windows 드라이브 글자 |
+
+- JINDO_WIN_DRIVE는 WSL 디스크가 있는 드라이브로 맞춘다(예: C).
+- `JINDO_RUNS`·`JINDO_SECRETS`(그리고 따로 덮어쓴 `JINDO_STATE`·`JINDO_CHAIN_OUT`·`JINDO_CRAPI_KEYS`)는 저장소 밖이어야 한다. 상대 경로·심볼릭 링크를 풀어 본 뒤 저장소 안이면 시작하지 않는다.
 
 한 기계에는 설치를 하나만 띄운다. 제품 compose의 망 주소와 포트가 고정이라, 두 설치를 띄우면 겹친다.
 
@@ -42,6 +46,22 @@ printf '%s' '<관리자 비밀번호 12자 이상>' > ~/jindo-secrets/admin-pass
 - 키와 비밀번호는 저장소·채팅·PR에 붙이지 않는다.
 - 관리자 비밀번호는 시험 계정 비밀번호와 달라야 한다(같으면 회차가 시작하지 않는다).
 - OpenRouter 키의 남은 한도가 $6보다 적으면 체인이 시작하지 않는다.
+- 회차용 키에는 한도를 걸어 둔다. 한도가 없는 키는 남은 한도를 읽을 수 없어서, 회차마다 하는 한도 검사에서 멈춘다.
+
+### NodeGoat 시드 비밀번호
+
+NodeGoat 시드 계정(user1·user2) 비밀번호는 NodeGoat 소스의 공개 기본값이지만 저장소에 두지 않는다(CLAUDE.md 절대 규칙 2).
+값은 `prepare_targets.sh`가 받아 둔 NodeGoat 고정 커밋 소스의 `artifacts/db-reset.js`에서 확인한다. 둘 중 하나로 넣는다.
+
+```bash
+# (가) 환경변수(둘 다)
+export JINDO_NG_USER1_PASSWORD='<user1 비밀번호>' JINDO_NG_USER2_PASSWORD='<user2 비밀번호>'
+# (나) 비밀 폴더 파일(틀: config/nodegoat-accounts.example.json)
+cp config/nodegoat-accounts.example.json ~/jindo-secrets/nodegoat-accounts.json && chmod 600 ~/jindo-secrets/nodegoat-accounts.json
+# 그다음 파일을 열어 user1·user2 값을 채운다
+```
+
+NodeGoat를 돌리지 않으면(`E3F_TARGETS=vampi`) 넣지 않아도 된다.
 
 ## 2. 대상 셋 띄우기
 
@@ -84,7 +104,7 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
   - 합성 통과
 - 메모리·디스크는 WSL이면 Windows 값(PowerShell)으로 읽는다.
   - 메모리: 커밋 여유와 WSL 안 여유
-  - 디스크: `JINDO_WIN_DRIVE` 드라이브(기본 D)
+  - 디스크: `JINDO_WIN_DRIVE` 드라이브(기본 D). WSL 디스크가 있는 드라이브로 맞춘다(예: C). 없는 드라이브면 '못 읽음'으로 시작하지 않는다.
 - WSL이 아니면 리눅스 값으로 읽는다.
   - 메모리: `/proc/meminfo` MemAvailable
   - 디스크: Docker 데이터 폴더의 df
@@ -106,6 +126,8 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 - 흐름 확인용에서 이행점검 계획이 알려진 한계로 거절될 때 기록만 하고 넘기려면 `CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1`을 준다.
   - 넘어가는 사유는 `original_request_unavailable`·`class_not_supported`·`object_id_not_supported`뿐이다.
   - 다른 사유는 그대로 멈춘다.
+- 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
+  `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다. 비교 회차는 넘길 수 없다.
 
 ## 6. 결과 폴더에 남는 것
 
@@ -121,7 +143,16 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 
 결과 폴더에는 대상 응답과 모델 기록이 들어 있다. 저장소에 올리지 않는다.
 
-## 7. 같이 쓰는 기계에서
+## 7. 대본 시험
+
+네트워크·Docker·모델 호출 없이 돈다. 대본을 고치면 같이 돌린다.
+
+```bash
+bash tests/test_paths.sh        # 결과·비밀 경로가 저장소 안이면 거절(상대 경로·링크·하위 경로 덮어쓰기)
+bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·빈 값·모르는 값에서 멈추는지
+```
+
+## 8. 같이 쓰는 기계에서
 
 - 체인이 도는 동안 `$JINDO_RUNS/MEASURING` 파일이 있다.
 - 그 사이 같은 기계의 다른 사람은 Docker·빌드·무거운 시험을 쉰다.
