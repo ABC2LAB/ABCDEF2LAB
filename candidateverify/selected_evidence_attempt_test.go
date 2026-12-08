@@ -548,3 +548,47 @@ func TestStoredEvidenceGroupSizeShape(t *testing.T) {
 		}
 	}
 }
+
+// 같은 요청 반복 판정의 조건 하나하나(저장 단계 검사와 겹치지 않게 고르기 결과로 본다).
+func TestSameRequestRepeatedConditions(t *testing.T) {
+	base := func() []CrossAccountRequest {
+		return []CrossAccountRequest{
+			{AttemptRef: "attempt-5", Method: "GET", Path: evidenceBookPath, Sequence: 5, URLDigest: evidenceBookURL, AccountRef: evidenceAccountB, ValueOwners: []string{evidenceAccountA}},
+			{AttemptRef: "attempt-6", Method: "GET", Path: evidenceBookPath, Sequence: 6, URLDigest: evidenceBookURL, AccountRef: evidenceAccountB, ValueOwners: []string{evidenceAccountA}},
+		}
+	}
+	if !sameRequestRepeated(base()) {
+		t.Fatal("같은 요청 반복이 아님으로 읽힘")
+	}
+	for name, edit := range map[string]func([]CrossAccountRequest){
+		"URL digest 빈 값": func(r []CrossAccountRequest) { r[0].URLDigest, r[1].URLDigest = "", "" },
+		"순번 같음":          func(r []CrossAccountRequest) { r[1].Sequence = 5 },
+		"순번 0":           func(r []CrossAccountRequest) { r[0].Sequence = 0 },
+	} {
+		r := base()
+		edit(r)
+		if sameRequestRepeated(r) {
+			t.Fatalf("%s: 같은 요청 반복으로 읽힘", name)
+		}
+	}
+	// 고르기 단계에서 잘린 호출은 반복이어도 고르지 않는다(저장 단계 검사와 따로 본다).
+	requests := []evidenceRequest{
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+	}
+	candidate, call := evidenceCall(t, "call-repeat", "bola", requests)
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
+		t.Fatalf("기준 반복 고르기: %+v", pick)
+	}
+	call.Call.ObservationsTruncated = true
+	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; ok {
+		t.Fatalf("잘린 호출에서 고름: %+v", pick)
+	}
+	// 값 주인 계정 집합은 순서와 상관없이 같으면 같다.
+	requests[1].moreOwners, requests[2].valueOwner, requests[2].moreOwners = []string{evidenceAccountC}, evidenceAccountC, []string{evidenceAccountA}
+	candidate, call = evidenceCall(t, "call-repeat", "bola", requests)
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
+		t.Fatalf("값 주인 순서만 다른 반복: %+v", pick)
+	}
+}
