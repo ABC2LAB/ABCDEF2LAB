@@ -1,4 +1,4 @@
-"""verify_ref 하네스(레포 밖, 12/1 사용자): 러너가 제품 볼륨을 지우기 직전에 진단 자료 사본을 레포 밖에 남긴다.
+"""합성 하네스(scripts/eval/runner-chain/synth): 러너가 제품 볼륨을 지우기 직전에 진단 자료 사본을 저장소 밖에 남긴다.
 
 사용: python3 -I -B keep_wrapper.py <러너 트리> <보관 디렉터리> -- <runner.py 인자...>
 
@@ -9,7 +9,7 @@
 down은 구간 감시·이벤트 스트림을 멈춘 뒤 finally에서 불리므로(runner_split_run) 도우미 컨테이너가 구간 판정에 들어가지 않는다.
 도우미는 러너 복사 도우미와 같은 제약(망 없음·읽기 전용 루트·볼륨 읽기 전용·cap 전부 제거·no-new-privileges)으로 돈다.
 복사가 실패해도 러너 결과는 바꾸지 않고 keep-errors.txt에만 남기며, 원래 down은 늘 부른다.
-통과 회차 사본은 부르는 쪽(verify_ref_keep.sh)이 지운다. 실패 회차 사본만 남는다.
+통과 회차 사본은 부르는 쪽(synth/verify_ref.sh)이 지운다. 실패 회차 사본만 남는다.
 """
 
 from __future__ import annotations

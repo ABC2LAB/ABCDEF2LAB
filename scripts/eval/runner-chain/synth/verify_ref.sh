@@ -27,16 +27,27 @@ PLAN=${VREF_PLAN:-$WT/deploy/eval/synthetic/vampi.json}
 [ -f "$PLAN" ] || { echo "plan_missing $PLAN"; exit 2; }
 echo "commit $SHA name $NAME rule $RULE out $OUT base ${BASE:-none} plan ${PLAN#$WT/}"
 python3 -I "$SY/fill_config.py" "$IMG" "$OUT" "$PLAN" > /dev/null
+# 이번 호출이 만든 회차 디렉터리만 판정한다: 같은 이름으로 다시 돌리면 전에 통과한 회차가 남아 있을 수 있다(그걸 읽으면 거짓 통과).
+BEFORE=$(ls -d "$OUT"/runs/ours-* 2>/dev/null | sort || true)
 cd "$WT"
 set +e
 python3 -I -B "$SY/keep_wrapper.py" "$WT" "$OUT/keep" -- --config "$OUT/runner.json" --preflight "$OUT/preflight.json" \
   --side ours --condition "vref-$NAME" --repeat 1 > "$OUT/run.stdout" 2> "$OUT/run.stderr"
 echo "runner exit $?"
+AFTER=$(ls -d "$OUT"/runs/ours-* 2>/dev/null | sort)
+NEW=$(comm -13 <(printf '%s\n' "$BEFORE" | sed '/^$/d') <(printf '%s\n' "$AFTER" | sed '/^$/d'))
+NNEW=$(printf '%s' "$NEW" | grep -c .)
 set -e
-RUN=$(ls -d "$OUT"/runs/ours-* 2>/dev/null | tail -1)
-[ -n "$RUN" ] || { echo "FAIL rule=$RULE run_dir_missing (러너 오류는 $OUT/run.stderr)"; exit 1; }
+[ "$NNEW" = 1 ] || { echo "FAIL rule=$RULE new_run_dirs=$NNEW — 이번 호출이 만든 회차가 하나가 아님(러너 오류는 $OUT/run.stderr)"; exit 1; }
+RUN=$NEW
+# 비교기 종료 코드로 판정한다: 0 전부 SAME · 1 DIFF · 그 밖은 비교기 오류(통과 아님)
+CMP_RC=0
 : > "$OUT/compare.txt"
-if [ "$RULE" = same ]; then set +e; python3 -I "$SY/compare_runs.py" "$BASE" "$RUN" | tee "$OUT/compare.txt"; set -e; fi
+if [ "$RULE" = same ]; then
+  set +e; python3 -I "$SY/compare_runs.py" "$BASE" "$RUN" > "$OUT/compare.txt" 2>&1; CMP_RC=$?; set -e
+  grep -E '^[a-z0-9_]+ (SAME|DIFF)' "$OUT/compare.txt" | cut -c1-300 || true
+  echo "compare rc=$CMP_RC"
+fi
 KEEP="$OUT/keep/$(basename "$RUN")"
 STATES=$(python3 -I -c 'import json,sys
 def r(p, *k):
@@ -48,13 +59,14 @@ def r(p, *k):
 print(r(sys.argv[1]+"/runner-result.json","status"), r(sys.argv[1]+"/product-end.json","final","state"))' "$RUN")
 PASS=0
 case "$RULE" in
-  same) [ "$STATES" = "complete completed" ] && [ -s "$OUT/compare.txt" ] && ! grep -q " DIFF" "$OUT/compare.txt" && PASS=1 ;;
+  same) [ "$STATES" = "complete completed" ] && [ "$CMP_RC" = 0 ] && grep -q '^compare SAME$' "$OUT/compare.txt" && PASS=1 ;;
   base) [ "$STATES" = "complete completed" ] && PASS=1 ;;
   conc) python3 -I -B "$WT/scripts/eval/synthetic_concurrency_check.py" "$RUN" > "$OUT/concurrency-check.json" 2>&1 && PASS=1
         cut -c1-700 "$OUT/concurrency-check.json" ;;
 esac
 # 지우기 전에 요약만 남긴다: E² 요청별 지연·마지막 모델 요청까지 시간, 모델 도구 오류 수·Host 근거 상한
-python3 -I -B "$SY/synth_timing.py" "$RUN" "$KEEP" > "$OUT/timing-summary.json" 2>&1; echo "timing $(cut -c1-400 "$OUT/timing-summary.json")"
-python3 -I -B "$SY/proof_summary.py" "$KEEP" > "$OUT/proof-summary.json" 2>&1; echo "proof $(cut -c1-600 "$OUT/proof-summary.json")"
+# 요약은 판정에 쓰지 않는다: 실패해도 FAIL/pass 줄까지 간다(set -e로 빠지지 않게).
+python3 -I -B "$SY/synth_timing.py" "$RUN" "$KEEP" > "$OUT/timing-summary.json" 2>&1 || true; echo "timing $(cut -c1-400 "$OUT/timing-summary.json")"
+python3 -I -B "$SY/proof_summary.py" "$KEEP" > "$OUT/proof-summary.json" 2>&1 || true; echo "proof $(cut -c1-600 "$OUT/proof-summary.json")"
 if [ "$PASS" = 1 ]; then rm -rf "$KEEP"; echo "pass rule=$RULE states=$STATES run=$RUN keep=removed"
 else echo "FAIL rule=$RULE states=$STATES run=$RUN keep=$KEEP ($(find "$KEEP" -type f 2>/dev/null | wc -l) files)"; exit 1; fi

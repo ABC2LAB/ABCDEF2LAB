@@ -99,7 +99,8 @@ bash synth/dev_synth.sh <dev 커밋> | tee "$JINDO_RUNS/synth/dev_synth-<커밋 
   - 작업 트리 `$JINDO_WORKTREES/synth-<커밋 12자>`(분리 HEAD). 합성 계획·러너 코드는 그 커밋 것을 쓴다.
   - 이미지(태그 `synth-<커밋 12자>`): 제품·탐색 브라우저·준비 fixture·계측기. 대상은 `abc2lab-practice-vampi:synth`(저장소 `deploy/eval/practice/vampi.Dockerfile`, 한 번만).
 - 판정:
-  - 기본 회차: 러너 `complete` + 제품 `completed` + 기준선과 비교(`synth/compare_runs.py`) 전부 SAME.
+  - 기본 회차: 러너 `complete` + 제품 `completed` + 기준선과 비교(`synth/compare_runs.py`, 종료 0) 전부 SAME. 비교하는 칸은 러너 결과·목표 상태·구간 사유·전후 검사·E③ 확인값·E③ 상한·격리 행·E③ 흔적 수와 E② 저널·선언이다.
+  - 판정은 그 호출이 새로 만든 회차 폴더 하나만 본다(같은 이름으로 다시 돌려도 이전 회차를 읽지 않는다).
   - 동시 회차: 그 커밋의 `scripts/eval/synthetic_concurrency_check.py` 종료 0.
   - 실패 회차만 진단 로그·Host 저널·컨테이너 로그 사본을 `$JINDO_RUNS/synth/vref/<이름>/keep/`에 남긴다(`synth/keep_wrapper.py`).
 - 기준선은 합성 계획이나 제품 흐름을 일부러 바꾼 PR이 머지되면 새로 만든다. 새로 만들었으면 합성 코멘트에 적는다.
@@ -170,6 +171,8 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 ```bash
 bash tests/test_paths.sh        # 결과·비밀 경로가 저장소 안이면 거절(상대 경로·링크·하위 경로 덮어쓰기)
 bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·빈 값·모르는 값에서 멈추는지
+bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
+bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지
 ```
 
 ## 8. 같이 쓰는 기계에서
