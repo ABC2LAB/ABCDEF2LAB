@@ -96,7 +96,7 @@ print("%d,%d" % (round(float(e["prompt"])*1e12*1.5), round(float(e["completion"]
 echo "model=$MODEL_ID provider=$PROVIDER_SLUG price_caps_micros_per_million=$CAPS"
 # 12/2 밤 사용자: 다음 체인부터 설치 관리자 비밀번호 고정. 값은 비밀 파일에서만 읽고 출력·기록하지 않는다(없거나 12자 미만이면 시작 안 함).
 ADMIN_PW_FILE=$JINDO_SECRETS/admin-password
-[ "$(stat -c %a "$ADMIN_PW_FILE" 2>/dev/null)" = 600 ] && [ "$(wc -c < "$ADMIN_PW_FILE")" -ge 12 ] || { echo "admin_password_file_missing — 시작 안 함"; exit 2; }
+[ "$(stat -L -c %a "$ADMIN_PW_FILE" 2>/dev/null)" = 600 ] && [ "$(wc -c < "$ADMIN_PW_FILE")" -ge 12 ] || { echo "admin_password_file_missing — 시작 안 함"; exit 2; }
 # 12/3: 시험 계정이 관리자 비밀번호를 같이 쓰지 않게(rh_accounts.py는 이 변수가 있으면 시험 계정에도 씀)
 unset REHEARSAL_SIMPLE_PASSWORD
 cd $I
