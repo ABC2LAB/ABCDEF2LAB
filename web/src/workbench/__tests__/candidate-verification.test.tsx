@@ -550,6 +550,34 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     expect(calls().some((c) => c[1] === "POST")).toBe(false);
   });
 
+  it("[후보 종류 다시 읽기]를 누르면 읽는 동안 버튼이 그 자리에 꺼진 채 남고 '읽는 중' 글로 바뀌지 않는다 — 계속 눌러도 칸이 깜빡이지 않는다(사용자 12/08)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockRejectedValueOnce(new ApiError(503, "unavailable"));
+    serve(page());
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    const again = await screen.findByRole("button", { name: "후보 종류 다시 읽기" });
+    expect(again).toBeEnabled();
+    let fail: (e: unknown) => void = () => undefined;
+    vi.mocked(getCandidateAccessPolicy).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    fireEvent.click(again);
+    // 읽는 동안: 같은 버튼이 꺼진 채 남고, 안내 글은 비어 있다
+    await waitFor(() => expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBe(again);
+    expect(screen.queryByText("후보 종류를 읽는 중이에요.")).toBeNull();
+    // 꺼진 동안 또 눌러도 다시 읽지 않는다
+    const before = vi.mocked(getCandidateAccessPolicy).mock.calls.length;
+    fireEvent.click(again);
+    expect(vi.mocked(getCandidateAccessPolicy).mock.calls.length).toBe(before);
+    // 또 실패하면 같은 버튼이 다시 켜진다
+    fail(new ApiError(503, "unavailable"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "후보 종류 다시 읽기" })).toBe(again);
+    expect(screen.getByRole("button", { name: "이 후보 검증 요청" })).toBeDisabled();
+  });
+
   it("객체 접근통제 후보면 제목 · 버튼이 프로그램 확정이고 e3/v1 로 요청한다(정책 질문은 고르기 전엔 없음)", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
     serve(page(), page([review("requested")]));
