@@ -358,34 +358,48 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 // an empty context and always needs this first).
 func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 	out := map[string]any{}
+	// 읽지 못한 칸은 0·빈 목록 대신 키를 빼고 unavailable에 이름을 남긴다(overviewGaps).
+	gaps := overviewGaps{scope: "현재 회차", expID: t.ts.ID()}
 	// goals summary folded in so the planner needn't call list_goals each round.
-	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
-	gsum := make([]map[string]any, 0, len(goals))
-	for _, g := range goals {
-		var p map[string]any
-		_ = json.Unmarshal(g.Payload, &p)
-		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
+	goals, err := t.ts.ListByKind(db.KindGoal, 100)
+	if err != nil {
+		gaps.miss("목표", err, "goals")
+	} else {
+		gsum := make([]map[string]any, 0, len(goals))
+		for _, g := range goals {
+			var p map[string]any
+			_ = json.Unmarshal(g.Payload, &p)
+			gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
+		}
+		out["goals"] = gsum
 	}
-	out["goals"] = gsum
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
 	// planner reads them every round when generating intents (否则只写不读).
-	hints, _ := t.ts.ListByKind(db.KindHint, 50)
-	hsum := make([]map[string]any, 0, len(hints))
-	for _, h := range hints {
-		var p map[string]any
-		_ = json.Unmarshal(h.Payload, &p)
-		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
-		if findingTrafficBindingEnabled(ctx) && p["traffic_refs"] != nil {
-			hint["traffic_refs"] = p["traffic_refs"]
+	hints, err := t.ts.ListByKind(db.KindHint, 50)
+	if err != nil {
+		gaps.miss("힌트", err, "hints")
+	} else {
+		hsum := make([]map[string]any, 0, len(hints))
+		for _, h := range hints {
+			var p map[string]any
+			_ = json.Unmarshal(h.Payload, &p)
+			hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
+			if findingTrafficBindingEnabled(ctx) && p["traffic_refs"] != nil {
+				hint["traffic_refs"] = p["traffic_refs"]
+			}
+			hsum = append(hsum, hint)
 		}
-		hsum = append(hsum, hint)
+		out["hints"] = hsum
 	}
-	out["hints"] = hsum
 	// lineage from the exploration edges: an intent's parents (what it
 	// derived_from — possibly several facts combined) and its yields (the
 	// facts/findings it produced). factFrom maps a fact → the intent that
 	// produced it. This is the relationship layer the flat lists lacked.
-	edges, _ := t.ts.Edges(5000)
+	edges, err := t.ts.Edges(5000)
+	if err != nil {
+		// 연결을 못 읽으면 parents·yields·from_intent가 빠진다. 없는 연결로 읽히지 않게 표시한다.
+		gaps.miss("의도·관찰 연결", err, "parents", "yields", "from_intent")
+	}
 	parentsOf := map[int64][]int64{}
 	yieldsOf := map[int64][]int64{}
 	factFrom := map[int64]int64{}
@@ -403,7 +417,11 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 	// §6 render-time revival check: a covered member that has become hot again (a new
 	// intent derived from it) must reappear this round — so `hidden` folds a member out
 	// only when it is covered AND still cold.
-	covered, _ := t.ts.CoveredMembers()
+	covered, err := t.ts.CoveredMembers()
+	if err != nil {
+		// 접힌 관찰을 모르면 평평한 목록에 그대로 보일 뿐 빠지는 칸은 없다 → 로그만 남긴다.
+		gaps.miss("접힌 관찰 목록", err)
+	}
 	// Render-time hot set (ancestor of a live intent / fact under a live intent).
 	// §6 revival check: a covered member that revived (now hot) must NOT stay folded
 	// — hidden() only folds a member out when it is covered AND still cold. Computed
@@ -411,12 +429,23 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 	var hotAtRender map[int64]bool
 	if cg, _, err := loadColdGraph(t.ts); err == nil {
 		hotAtRender = cg.hotSet()
+	} else {
+		// 되살아난 구성원을 판정할 수 없으면 관찰을 숨기지 않는다.
+		gaps.miss("접힌 관찰의 활성 상태", err)
+		covered = nil
 	}
 	hidden := func(id int64) bool { _, c := covered[id]; return c && !hotAtRender[id] }
 	const openIntentsCap = 30
-	fr, _ := t.ts.Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
-	out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
-	all, _ := t.ts.ListByKind(db.KindIntent, 300)
+	fr, frErr := t.ts.Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
+	if frErr != nil {
+		gaps.miss("열린 의도", frErr, "open_intents")
+	} else {
+		out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
+	}
+	all, intentsErr := t.ts.ListByKind(db.KindIntent, 300)
+	if intentsErr != nil {
+		gaps.miss("의도 목록", intentsErr, "running_intents", "recent_done_intents")
+	}
 	var running, recentDone []*db.Node
 	for _, n := range all {
 		switch n.State {
@@ -429,27 +458,44 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 			recentDone = append(recentDone, n) // 最新在前（all 按 id 降序）；折叠的已剔除，输出时截最新 N
 		}
 	}
-	out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
+	if intentsErr == nil {
+		out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
+	}
 	// done_intents_total：已结束意图（done/blocked/exhausted）总数，与 recent_done_intents
 	// 平行命名——后者只是它的最新窗口截断视图。两键并排即自描述："看到的是 N/总数"，
 	// 让 planner 去重时别把"没显示"当成"没派过"，无需在提示词里另行解释。
 	if dt, err := t.ts.CountFinishedIntents(); err == nil {
 		out["done_intents_total"] = dt
+	} else {
+		gaps.miss("끝난 의도 수", err, "done_intents_total")
 	}
 	// frontier_open：开放意图真实总数（open_intents 只是其中优先级最高的前 N 条截断视图）。
 	if fo, err := t.ts.CountOpenIntents(); err == nil {
 		out["frontier_open"] = fo
-	} else {
+	} else if frErr == nil {
+		// 원래 동작대로 읽은 열린 의도 수로 대신한다(이 값은 상한 30에서 잘릴 수 있다).
+		gaps.miss("열린 의도 수", err)
 		out["frontier_open"] = len(fr)
+	} else {
+		// 열린 의도도 못 읽었으면 len(nil)=0은 "열린 의도 없음"으로 읽히므로 뺀다.
+		gaps.miss("열린 의도 수", err, "frontier_open")
 	}
 	// findings (confirmed vulns) and facts (worker exploration results) are
 	// now distinct node kinds. recent_facts surfaces fact summaries (esp.
 	// negative results) so the planner sees them in one call; full content
 	// via node_detail(id).
-	vulnNodes, _ := t.ts.ListByKind(db.KindFinding, 1000)
-	factNodes, _ := t.ts.ListByKind(db.KindFact, 1000) // newest first
-	out["findings_total"] = len(vulnNodes)             // 确认漏洞总数（目标判定看它）；明细见 finding_list（最新一窗）
-	out["facts"] = len(factNodes)                      // 探索事实/结论数（含否定结论）
+	vulnNodes, findingsErr := t.ts.ListByKind(db.KindFinding, 1000)
+	if findingsErr != nil {
+		gaps.miss("발견", findingsErr, "findings_total", "finding_list")
+	} else {
+		out["findings_total"] = len(vulnNodes) // 确认漏洞总数（目标判定看它）；明细见 finding_list（最新一窗）
+	}
+	factNodes, factsErr := t.ts.ListByKind(db.KindFact, 1000) // newest first
+	if factsErr != nil {
+		gaps.miss("관찰", factsErr, "facts", "recent_facts")
+	} else {
+		out["facts"] = len(factNodes) // 探索事实/结论数（含否定结论）
+	}
 	// findings 是任务里最高价值的产物 → 概览带最新一窗（≤10 条，vulnNodes 已按 id 降序即最新在前），
 	// 让 planner 每轮判目标时一眼看到最近确认的漏洞；全量/更早的用 list_findings 取。
 	// 每条只留 {id, summary, from_intent?}：from_intent 是产生本漏洞的意图。
@@ -468,7 +514,9 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 		}
 		findingList = append(findingList, m)
 	}
-	out["finding_list"] = findingList
+	if findingsErr == nil {
+		out["finding_list"] = findingList
+	}
 	// recent_facts：非折叠事实里最新的一窗（≤N，factNodes 按 id 降序即最新在前）。已折进
 	// digest 且仍冷的（hidden）走 cold_digests，不在此重复。每条 {id, summary, from_intent?,
 	// confidence?}；evidence 等详情用 node_detail(id)。更早的用 list_facts 翻。
@@ -495,18 +543,25 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 		}
 		recentFacts = append(recentFacts, m)
 	}
-	out["recent_facts"] = recentFacts
+	if factsErr == nil {
+		out["recent_facts"] = recentFacts
+	}
 	// recent_done_intents：非折叠的已结束意图里最新的一窗（≤N，recentDone 已按 id 降序）。
 	// 更早的看 done_intents_total 计数 + node_detail(id)。
 	const recentDoneCap = 12
 	if len(recentDone) > recentDoneCap {
 		recentDone = recentDone[:recentDoneCap]
 	}
-	out["recent_done_intents"] = compactIntents(recentDone, parentsOf, yieldsOf)
+	if intentsErr == nil {
+		out["recent_done_intents"] = compactIntents(recentDone, parentsOf, yieldsOf)
+	}
 	// cold-digest §6.1: 折叠冷区的 digest body，按最新成员时间降序取前 N；被截的更旧 digest
 	// 只给裸 id（仍可 expand_digest 展开），避免冷区唯一出口被无限拉长。
 	const coldDigestsCap = 15
-	if cds, more := coldDigestsRecent(t.ts, coldDigestsCap); len(cds) > 0 {
+	if cds, more, err := coldDigestsRecent(t.ts, coldDigestsCap); err != nil {
+		// 접힌 관찰은 평평한 목록에서 빠져 있으므로 요약까지 못 읽으면 조용히 사라진다.
+		gaps.miss("접힌 요약", err, "cold_digests")
+	} else if len(cds) > 0 {
 		out["cold_digests"] = cds // [{id, body, member_count}] —— 直接读 body (§6.1)
 		if len(more) > 0 {
 			out["cold_digests_more"] = more // 被截断的更旧 digest 的 id；用 expand_digest(id) 展开
@@ -520,7 +575,11 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 	// Direct source tasks are a live, read-only blackboard view. Keep their
 	// summaries in a separate field so their intents never enter this task's
 	// frontier or get mistaken for locally claimable work.
-	out["related_tasks"] = t.relatedTaskOverviews()
+	if related, err := t.relatedTaskOverviews(); err != nil {
+		gaps.miss("연결 회차", err, "related_tasks")
+	} else {
+		out["related_tasks"] = related
+	}
 	// coverage：粗略的资产测试覆盖度参考——范围(task_scope)内的资产里，被 fact 碰过的
 	// 占比 + by_type(按类型的 总数/已测)。要看未测的具体资产由 agent 按需调 list_untested_assets 自行判断。仅任务上下文有。
 	// 资产覆盖度功能关闭时(coverageDisabled)：只保留 host_count(目标主机数的感知信息)，
@@ -530,7 +589,9 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 		{
 			m := map[string]any{}
 			if !t.coverageDisabled {
-				if cov, err := t.as.TaskCoverageWithSources(t.taskID); err == nil {
+				if cov, err := t.as.TaskCoverageWithSources(t.taskID); err != nil {
+					gaps.miss("자산 커버리지", err, "coverage.denominator", "coverage.tested", "coverage.by_type", "coverage.pct", "coverage.status", "coverage.note")
+				} else {
 					m["denominator"] = cov.Denominator
 					m["tested"] = cov.Tested
 					m["by_type"] = cov.ByType
@@ -543,7 +604,9 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 					}
 				}
 			}
-			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {
+			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err != nil {
+				gaps.miss("대상 호스트 수", err, "coverage.host_count")
+			} else {
 				// 只给主机总数，不再把 host 列表平铺进 graph_overview（大范围任务里那是每轮
 				// 都重复携带的大量字符串，对规划决策价值有限）；具体主机按需 list_assets 查。
 				m["host_count"] = len(hosts)
@@ -553,6 +616,7 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 			}
 		}
 	}
+	gaps.attach(out)
 	return out
 }
 
@@ -631,16 +695,21 @@ func (b *overviewTextBudget) take(value any, fieldLimit int) string {
 	return text
 }
 
-func recentTerminalIntents(store *db.ExplorationStore, limit int) []*db.Node {
+// recentTerminalIntents는 페이지 조회가 실패하면 err를 돌려준다. 앞 페이지만 읽고 멈춘 목록을
+// 다 읽은 것처럼 넘기지 않으려는 것이다.
+func recentTerminalIntents(store *db.ExplorationStore, limit int) ([]*db.Node, error) {
 	if limit <= 0 {
-		return []*db.Node{}
+		return []*db.Node{}, nil
 	}
 	const batch = 300
 	cursor := int64(0)
 	out := make([]*db.Node, 0, limit)
 	for len(out) < limit {
 		page, more, err := store.ListByKindPage(db.KindIntent, cursor, batch)
-		if err != nil || len(page) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
 			break
 		}
 		for _, intent := range page {
@@ -657,17 +726,24 @@ func recentTerminalIntents(store *db.ExplorationStore, limit int) []*db.Node {
 		}
 		cursor = page[len(page)-1].ID
 	}
-	return out
+	return out, nil
 }
 
 // relatedTaskOverviews distills persistent blackboard state from direct source
 // tasks. It intentionally reads each source's local store methods, never its own
 // related sources, so inheritance is one level only.
-func (t *ToolSet) relatedTaskOverviews() []map[string]any {
+// 연결 회차 목록 자체를 못 읽으면 err를 돌려준다. 빈 목록으로 넘기면 "연결 회차 없음"으로 읽힌다.
+func (t *ToolSet) relatedTaskOverviews() ([]map[string]any, error) {
 	sources, err := t.ts.DirectSourceStores()
 	if err != nil {
-		return []map[string]any{}
+		return nil, err
 	}
+	return t.relatedTaskOverviewsFrom(sources), nil
+}
+
+// relatedTaskOverviewsFrom은 연결 회차마다 요약을 만든다. 회차 안에서 읽지 못한 칸은 그 회차
+// 항목의 unavailable에 남긴다(overviewGaps).
+func (t *ToolSet) relatedTaskOverviewsFrom(sources []db.DirectSourceStore) []map[string]any {
 	if len(sources) > db.MaxTaskSourceCount {
 		sources = sources[:db.MaxTaskSourceCount]
 	}
@@ -675,9 +751,14 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 	out := make([]map[string]any, 0, len(sources))
 	for _, source := range sources {
 		ts := source.Store
+		gaps := overviewGaps{scope: fmt.Sprintf("연결 회차 %d", source.Task.TaskID), expID: ts.ID()}
 		// §2 cross-task: render the source task's OWN folded view — fold out the
 		// members it has already folded, and surface its cold_digests read-only.
-		hidden := hiddenMembersFor(ts)
+		hidden, hiddenErr := hiddenMembersFor(ts)
+		if hiddenErr != nil {
+			// 접힘 상태를 모르면 구성원을 평평한 목록에 남긴다.
+			gaps.miss("접힌 관찰의 활성 상태", hiddenErr)
+		}
 		budget := overviewTextBudget{remaining: perSourceTextBudget}
 		item := map[string]any{
 			"source_task_id": source.Task.TaskID,
@@ -689,8 +770,14 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			},
 		}
 		stats, statsErr := ts.Stats()
+		if statsErr != nil {
+			gaps.miss("노드 수", statsErr, "node_stats")
+		}
 
-		edges, _ := ts.Edges(5000)
+		edges, err := ts.Edges(5000)
+		if err != nil {
+			gaps.miss("의도·관찰 연결", err, "parents", "yields", "from_intent")
+		}
 		parentsOf := map[int64][]int64{}
 		yieldsOf := map[int64][]int64{}
 		factFrom := map[int64]int64{}
@@ -704,37 +791,64 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			}
 		}
 
-		goals, _ := ts.ListByKind(db.KindGoal, relatedOverviewMaxGoalsPerSource)
-		goalSummary := make([]map[string]any, 0, len(goals))
-		for _, goal := range goals {
-			var payload map[string]any
-			_ = json.Unmarshal(goal.Payload, &payload)
-			goalSummary = append(goalSummary, inheritedMap(map[string]any{
-				"id": goal.ID, "state": goal.State, "text": budget.take(payload["text"], 400),
-			}, source.Task.TaskID))
+		goals, err := ts.ListByKind(db.KindGoal, relatedOverviewMaxGoalsPerSource)
+		if err != nil {
+			gaps.miss("목표", err, "goals")
+		} else {
+			goalSummary := make([]map[string]any, 0, len(goals))
+			for _, goal := range goals {
+				var payload map[string]any
+				_ = json.Unmarshal(goal.Payload, &payload)
+				goalSummary = append(goalSummary, inheritedMap(map[string]any{
+					"id": goal.ID, "state": goal.State, "text": budget.take(payload["text"], 400),
+				}, source.Task.TaskID))
+			}
+			item["goals"] = goalSummary
 		}
-		item["goals"] = goalSummary
 
-		hints, _ := ts.ListByKind(db.KindHint, relatedOverviewMaxHintsPerSource)
-		hintSummary := make([]map[string]any, 0, len(hints))
-		for _, hint := range hints {
-			var payload map[string]any
-			_ = json.Unmarshal(hint.Payload, &payload)
-			hintSummary = append(hintSummary, inheritedMap(map[string]any{
-				"id": hint.ID, "state": hint.State, "text": budget.take(payload["text"], 400),
-			}, source.Task.TaskID))
+		hints, err := ts.ListByKind(db.KindHint, relatedOverviewMaxHintsPerSource)
+		if err != nil {
+			gaps.miss("힌트", err, "hints")
+		} else {
+			hintSummary := make([]map[string]any, 0, len(hints))
+			for _, hint := range hints {
+				var payload map[string]any
+				_ = json.Unmarshal(hint.Payload, &payload)
+				hintSummary = append(hintSummary, inheritedMap(map[string]any{
+					"id": hint.ID, "state": hint.State, "text": budget.take(payload["text"], 400),
+				}, source.Task.TaskID))
+			}
+			item["hints"] = hintSummary
 		}
-		item["hints"] = hintSummary
 
-		facts, _ := ts.ListByKind(db.KindFact, relatedOverviewMaxFactsPerSource)
-		findings, _ := ts.ListByKind(db.KindFinding, relatedOverviewMaxFindingsPerTask)
-		intentNodes, _ := ts.ListByKind(db.KindIntent, 300)
+		facts, factsErr := ts.ListByKind(db.KindFact, relatedOverviewMaxFactsPerSource)
+		if factsErr != nil {
+			gaps.miss("관찰", factsErr, "recent_facts")
+		}
+		findings, findingsErr := ts.ListByKind(db.KindFinding, relatedOverviewMaxFindingsPerTask)
+		if findingsErr != nil {
+			gaps.miss("발견", findingsErr, "recent_findings")
+		}
+		intentNodes, err := ts.ListByKind(db.KindIntent, 300)
+		if err != nil {
+			// 끝난 의도인지 모르면 from_intent를 달지 않는다 → 없는 연결로 읽히지 않게 표시한다.
+			gaps.miss("의도 목록", err, "from_intent")
+		}
 		terminalIntent := make(map[int64]bool, len(intentNodes))
 		for _, intent := range intentNodes {
 			terminalIntent[intent.ID] = inheritedIntentSummaryState(intent.State)
 		}
-		item["facts"] = len(facts)
-		item["findings"] = len(findings)
+		// 개수는 노드 수(stats)가 우선이다. 노드 수도 목록도 못 읽은 칸은 0 대신 뺀다.
+		if factsErr == nil {
+			item["facts"] = len(facts)
+		} else if statsErr != nil {
+			gaps.miss("관찰 수", factsErr, "facts")
+		}
+		if findingsErr == nil {
+			item["findings"] = len(findings)
+		} else if statsErr != nil {
+			gaps.miss("발견 수", findingsErr, "findings")
+		}
 		if statsErr == nil {
 			item["facts"] = stats[db.KindFact]
 			item["findings"] = stats[db.KindFinding]
@@ -749,7 +863,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			entry["summary"] = budget.take(entry["summary"], 400)
 			recentFindings = append(recentFindings, entry)
 		}
-		item["recent_findings"] = recentFindings
+		if findingsErr == nil {
+			item["recent_findings"] = recentFindings
+		}
 		recentFacts := make([]map[string]any, 0, len(facts))
 		for _, fact := range facts {
 			if hidden(fact.ID) {
@@ -768,9 +884,14 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			}
 			recentFacts = append(recentFacts, m)
 		}
-		item["recent_facts"] = recentFacts
+		if factsErr == nil {
+			item["recent_facts"] = recentFacts
+		}
 
-		recentDoneRaw := recentTerminalIntents(ts, relatedOverviewMaxIntentsPerTask)
+		recentDoneRaw, recentDoneErr := recentTerminalIntents(ts, relatedOverviewMaxIntentsPerTask)
+		if recentDoneErr != nil {
+			gaps.miss("끝난 의도", recentDoneErr, "recent_intent_results")
+		}
 		recentDone := recentDoneRaw[:0] // in-place filter: drop this source's folded intents (§2)
 		for _, intent := range recentDoneRaw {
 			if hidden(intent.ID) {
@@ -787,6 +908,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			intentResults[i]["summary"] = budget.take(intentResults[i]["summary"], 400)
 			acts, _, err := ts.ActivityPageForTerminalIntent(intent.ID, 0, 20)
 			if err != nil {
+				resultGaps := overviewGaps{scope: fmt.Sprintf("연결 회차 %d 의도 %d", source.Task.TaskID, intent.ID), expID: ts.ID()}
+				resultGaps.miss("결과 요약", err, "result_summary")
+				resultGaps.attach(intentResults[i])
 				continue
 			}
 			var resultSummary, textFallback string
@@ -805,11 +929,15 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 				intentResults[i]["result_summary"] = budget.take(resultSummary, 800)
 			}
 		}
-		item["recent_intent_results"] = intentResults
+		if recentDoneErr == nil {
+			item["recent_intent_results"] = intentResults
+		}
 		// §2 cross-task: the source task's folded cold region, read-only, newest-member
 		// first & capped like the current task's. Members (and overflow digests) are
 		// resolvable via expand_digest(id)/node_detail(id), which search source tasks.
-		if cds, more := coldDigestsRecent(ts, relatedOverviewMaxDigestsPerSource); len(cds) > 0 {
+		if cds, more, err := coldDigestsRecent(ts, relatedOverviewMaxDigestsPerSource); err != nil {
+			gaps.miss("접힌 요약", err, "cold_digests")
+		} else if len(cds) > 0 {
 			for _, cd := range cds {
 				cd["inherited"] = true
 				cd["source_task_id"] = source.Task.TaskID
@@ -824,7 +952,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 
 		if t.as != nil {
-			if scopeRows, err := t.as.ListTaskScope(source.Task.TaskID); err == nil && len(scopeRows) > 0 {
+			if scopeRows, err := t.as.ListTaskScope(source.Task.TaskID); err != nil {
+				gaps.miss("자산 범위", err, "asset_scope", "asset_scope_count")
+			} else if len(scopeRows) > 0 {
 				scopeCount := len(scopeRows)
 				if len(scopeRows) > relatedOverviewMaxScopePerSource {
 					scopeRows = scopeRows[:relatedOverviewMaxScopePerSource]
@@ -848,7 +978,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 				item["asset_scope"] = scope
 				item["asset_scope_count"] = scopeCount
 			}
-			if coverage, err := t.as.TaskCoverage(source.Task.TaskID, source.Task.ExplorationID); err == nil {
+			if coverage, err := t.as.TaskCoverage(source.Task.TaskID, source.Task.ExplorationID); err != nil {
+				gaps.miss("자산 커버리지", err, "asset_coverage")
+			} else {
 				item["asset_coverage"] = map[string]any{
 					"denominator": coverage.Denominator,
 					"tested":      coverage.Tested,
@@ -860,6 +992,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		if budget.truncated {
 			item["summary_truncated"] = true
 		}
+		gaps.attach(item)
 		out = append(out, item)
 	}
 	return out
@@ -1194,8 +1327,19 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(refusal), nil
 				}
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
+			// 근거 연결과 met 변경을 한 트랜잭션으로 저장한다. 저장하지 못했으면 met이라고 답하지 않는다.
+			if err := t.ts.ProveGoal(ev, goal); err != nil {
+				if errors.Is(err, db.ErrGoalNotProvable) {
+					return actool.Errorf(fmt.Sprintf("goal %d was closed as unresolved by the host (it cannot be tested in this run); it can't be proved", goal)), nil
+				}
+				var sqlErr interface{ SQLState() string }
+				if errors.As(err, &sqlErr) {
+					log.Printf("[prove_goal] 회차=%d 목표=%d 증명 저장 확인 실패 SQLSTATE=%s", t.ts.ID(), goal, sqlErr.SQLState())
+				} else {
+					log.Printf("[prove_goal] 회차=%d 목표=%d 증명 저장 확인 실패 오류 유형=%T", t.ts.ID(), goal, err)
+				}
+				return actool.Errorf(fmt.Sprintf("saving the proof for goal %d could not be confirmed; check list_goals and call prove_goal again if needed", goal)), nil
+			}
 			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
 			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
 			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
@@ -1378,24 +1522,30 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		if len(anchors) != len(it.AssetIDs) {
 			return 0, db.ErrFactAssetReference
 		}
-		id, err = t.ts.AddTaskFact(t.taskID, payload, t.worker, anchors)
-		if err != nil && !errors.Is(err, db.ErrFactAssetReference) && !errors.Is(err, db.ErrFactAssetLimit) {
-			var sqlErr interface{ SQLState() string }
-			if errors.As(err, &sqlErr) {
-				log.Printf("[diagnostic-fact] 사실 저장 실패 작업=%d SQLSTATE=%s", t.taskID, sqlErr.SQLState())
-			} else {
-				log.Printf("[diagnostic-fact] 사실 저장 실패 작업=%d 오류 유형=%T", t.taskID, err)
-			}
-			return 0, fmt.Errorf("fact_storage_unavailable")
+		if intent > 0 {
+			id, err = t.ts.AddTaskFactFromIntent(t.taskID, payload, t.worker, anchors, intent)
+		} else {
+			id, err = t.ts.AddTaskFact(t.taskID, payload, t.worker, anchors)
 		}
+	} else if intent > 0 {
+		// chain: intent -> fact. 관찰과 연결을 한 트랜잭션에 넣어, 연결에 실패하면 관찰도 남기지 않고 실패로 알린다.
+		id, err = t.ts.AddFactFromIntent(payload, t.worker, anchors, intent)
 	} else {
 		id, err = t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
 	}
 	if err != nil {
-		return 0, err
-	}
-	if intent > 0 {
-		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
+		var unknownAssets *db.UnknownAssetsError
+		if errors.Is(err, db.ErrFactAssetReference) || errors.Is(err, db.ErrFactAssetLimit) || errors.Is(err, db.ErrFactIntentReference) ||
+			errors.Is(err, db.ErrAnchorNodeMissing) || errors.As(err, &unknownAssets) {
+			return 0, err
+		}
+		var sqlErr interface{ SQLState() string }
+		if errors.As(err, &sqlErr) {
+			log.Printf("[record_fact] 작업=%d 사실 저장 실패 SQLSTATE=%s", t.taskID, sqlErr.SQLState())
+		} else {
+			log.Printf("[record_fact] 작업=%d 사실 저장 실패 오류 유형=%T", t.taskID, err)
+		}
+		return 0, fmt.Errorf("fact_storage_unavailable")
 	}
 	t.writes.Facts++
 	return id, nil
@@ -1807,23 +1957,10 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
 				return actool.Errorf("intent_id doesn't belong to this task or its directly linked tasks"), nil
 			}
-			acts, _, err := t.ts.ActivityListWithSources(id, 0, 1000)
+			// Planner 완료 알림(workerOutput)과 같은 기준으로 고른다: 최신 result, 없으면 최신 text.
+			pick, err := t.ts.LatestWorkerOutputWithSources(id)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
-			}
-			var chosen, fallback *db.Activity
-			for i := range acts {
-				switch acts[i].Kind {
-				case "result":
-					chosen = &acts[i]
-					fallback = &acts[i]
-				case "text":
-					fallback = &acts[i]
-				}
-			}
-			pick := chosen
-			if pick == nil {
-				pick = fallback
 			}
 			if pick == nil {
 				if intentNode.Inherited {
@@ -1833,10 +1970,11 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 				}
 				return actool.Text("(this work has no output yet)"), nil
 			}
-			detail, _ := t.ts.ActivityDetailWithSources(pick.ID)
-			if detail == "" {
-				detail = pick.Summary
+			detail, err := t.ts.ActivityDetailWithSources(pick.ID)
+			if err != nil {
+				log.Printf("[get_worker_output] exp=%d 활동 %d 상세 조회 실패, 요약으로 대신함: %v", t.ts.ID(), pick.ID, err)
 			}
+			detail = workerOutputText(detail, err, pick.Summary)
 			result := map[string]any{
 				"intent_id": id, "final_text": detail,
 				"summary": pick.Summary, "is_error": pick.IsError,

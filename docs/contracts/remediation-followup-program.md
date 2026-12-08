@@ -14,6 +14,7 @@
   - 대상이 리셋돼 원래 객체가 없으면 `object_missing`이다. 고쳐짐이 아니다.
 - 원래 객체 ID는 요청 본문 칸 ID(`create.id_field`) 종류에만 있다(`RunResult.Writes[].object_id`).
   - 응답 경로 ID(`id_path`) 종류는 ID가 E② 밖으로 나오지 않으므로 v1에서 `original_request_unavailable`이다.
+- **구현 전(결정안, 2026-12-08).** 후속 검토가 기존 객체를 조회만 해서 확정한 후보(읽기 기반 수평 확정, selected-access-review §4-1)는 만든 객체가 없어 지금은 `original_request_unavailable`(조회 전용 종류는 `class_not_supported`)이다. 이 후보까지 넓힌다: 원래 객체와 계정 방향을 그 후보를 확정한 후속 검토 실행 기록에서만 읽고, 읽기 요청만 보내고, 소유 계정 조회가 여전히 성공하고 교차 계정 조회가 막혔을 때만 고쳐짐이다. 표식 확정 후보의 이행점검은 그대로다. [읽기 기반으로 확정된 후보의 이행점검 결정안](../remediation-followup-read-based-decision.md). 구현 전까지는 위 동작이다.
 
 ## 2. ② 재현 입력 — `followup.Prepare(Source, Current) (Plan, reason)`
 `Source`는 준비 서비스가 원래 회차에서 읽어 채운다.

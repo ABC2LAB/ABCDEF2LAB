@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 
 	"github.com/Autumn-27/artex/db"
@@ -42,10 +43,15 @@ func (t *ToolSet) digestMemberEntry(store *db.ExplorationStore, id int64) map[st
 // stay reachable via expand_digest even when not shown inline — cold_digests is the
 // only exit for folded cold nodes. Shared by the current task overview and the
 // read-only related-task overview (§2 cross-task reuse).
-func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]any, moreIDs []int64) {
+// 활성 요약을 못 읽으면 err를 돌려준다. 접힌 관찰은 평평한 목록에서 빠져 있어서, 빈 결과로
+// 넘기면 그 관찰들이 상황 요약에서 조용히 사라진다.
+func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]any, moreIDs []int64, err error) {
 	ads, err := store.ActiveDigests()
-	if err != nil || len(ads) == 0 {
-		return nil, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ads) == 0 {
+		return nil, nil, nil
 	}
 	type dg struct {
 		id        int64
@@ -58,14 +64,21 @@ func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]
 			Body string `json:"body"`
 		}
 		_ = json.Unmarshal(d.Payload, &p)
-		ms, _ := store.DigestMembers(d.ID) // sorted asc → last = freshest
+		entry := map[string]any{"id": d.ID, "body": p.Body}
+		ms, membersErr := store.DigestMembers(d.ID) // sorted asc → last = freshest
+		if membersErr != nil {
+			// 구성원을 못 읽었을 때 member_count=0을 실으면 빈 요약으로 읽히므로 칸을 뺀다.
+			log.Printf("[graph-overview] exp=%d 접힌 요약 %d 구성원 조회 실패, member_count를 뺌: %v", store.ID(), d.ID, membersErr)
+		} else {
+			entry["member_count"] = len(ms)
+		}
 		var fresh int64
 		if len(ms) > 0 {
 			fresh = ms[len(ms)-1]
 		}
 		items = append(items, dg{
 			id:        d.ID,
-			entry:     map[string]any{"id": d.ID, "body": p.Body, "member_count": len(ms)},
+			entry:     entry,
 			freshness: fresh,
 		})
 	}
@@ -77,25 +90,25 @@ func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]
 			moreIDs = append(moreIDs, it.id)
 		}
 	}
-	return shown, moreIDs
+	return shown, moreIDs, nil
 }
 
-// hiddenMembersFor returns a predicate telling whether a member is hidden (folded
-// into an active digest AND still cold) in the given store — so a source task's
-// overview folds exactly the way that task folds itself (§2 cross-task: "当前任务
-// 什么展示逻辑，关联任务就什么逻辑"). A revived (now hot) covered member is NOT
-// hidden (§6 render-time revival check). Returns a never-hidden predicate when the
-// store has no digests.
-func hiddenMembersFor(store *db.ExplorationStore) func(int64) bool {
+// hiddenMembersFor는 접힌 구성원 중 활성 상태가 아닌 것만 숨기는 판정을 돌려준다.
+// 접힘이나 활성 상태를 못 읽으면 구성원을 숨기지 않고 오류를 돌려준다.
+func hiddenMembersFor(store *db.ExplorationStore) (func(int64) bool, error) {
 	covered, err := store.CoveredMembers()
-	if err != nil || len(covered) == 0 {
-		return func(int64) bool { return false }
+	if err != nil {
+		return func(int64) bool { return false }, err
 	}
-	var hot map[int64]bool
-	if cg, _, err := loadColdGraph(store); err == nil {
-		hot = cg.hotSet()
+	if len(covered) == 0 {
+		return func(int64) bool { return false }, nil
 	}
-	return func(id int64) bool { _, c := covered[id]; return c && !hot[id] }
+	cg, _, err := loadColdGraph(store)
+	if err != nil {
+		return func(int64) bool { return false }, err
+	}
+	hot := cg.hotSet()
+	return func(id int64) bool { _, c := covered[id]; return c && !hot[id] }, nil
 }
 
 // resolveDigest finds a digest node by id in the current task, else in a direct

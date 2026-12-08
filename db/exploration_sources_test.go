@@ -60,6 +60,10 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	if err != nil || len(details) != 2 || details[0].ID != textID || details[1].ID != resultID {
 		t.Fatalf("terminal detail boundary: details=%+v err=%v", details, err)
 	}
+	latest, err := store.latestWorkerOutput(intentID, true)
+	if err != nil || latest == nil || latest.ID != resultID {
+		t.Fatalf("terminal latest output boundary: latest=%+v err=%v", latest, err)
+	}
 
 	// Reopening a source intent must close every inherited activity read even if
 	// callers still hold a stale terminal-state snapshot.
@@ -85,6 +89,108 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	details, err = store.ActivityByIDsForTerminalIntents([]int64{textID, resultID})
 	if err != nil || len(details) != 0 {
 		t.Fatalf("reopened intent leaked through detail: details=%+v err=%v", details, err)
+	}
+	latest, err = store.latestWorkerOutput(intentID, true)
+	if err != nil || latest != nil {
+		t.Fatalf("reopened intent leaked through latest output: latest=%+v err=%v", latest, err)
+	}
+	// 이 회차 자신의 의도는 진행 중이어도 읽는다(경계는 연결 회차에만 건다).
+	latest, err = store.LatestWorkerOutput(intentID)
+	if err != nil || latest == nil || latest.ID != resultID {
+		t.Fatalf("local latest output: latest=%+v err=%v", latest, err)
+	}
+}
+
+func TestInheritedWorkerOutputReadsCloseWhenIntentReopens(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) - skipping", err)
+	}
+	defer d.Close()
+
+	source, err := d.CreateTask("source worker output", "source goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := d.CreateTaskWithOptions("current worker output", "current goal", TaskCreateOptions{
+		SourceTaskIDs: []int64{source.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = d.DeleteTask(current.ID)
+		_ = d.DeleteTask(source.ID)
+	})
+
+	sourceStore := d.Exploration(source.ExplorationID)
+	currentStore := d.Exploration(current.ExplorationID)
+	sourceIntent, err := sourceStore.AddIntent(map[string]any{"summary": "source worker"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendStep := func(kind string) int64 {
+		t.Helper()
+		id, appendErr := sourceStore.AppendActivity(Activity{
+			NodeID: &sourceIntent, Worker: "worker", Kind: kind, Summary: kind + " output",
+		})
+		if appendErr != nil {
+			t.Fatal(appendErr)
+		}
+		return id
+	}
+	textID := appendStep("text")
+	resultID := appendStep("result")
+	if err := sourceStore.SetIntentState(sourceIntent, "done"); err != nil {
+		t.Fatal(err)
+	}
+
+	latest, err := currentStore.LatestWorkerOutputWithSources(sourceIntent)
+	if err != nil || latest == nil || latest.ID != resultID || !latest.Inherited || latest.SourceTaskID != source.ID {
+		t.Fatalf("terminal source latest output: latest=%+v err=%v", latest, err)
+	}
+	list, cursor, err := currentStore.ActivityListWithSources(sourceIntent, 0, 10)
+	if err != nil || len(list) != 2 || list[0].ID != textID || list[1].ID != resultID || cursor != resultID ||
+		!list[0].Inherited || !list[1].Inherited || list[0].SourceTaskID != source.ID || list[1].SourceTaskID != source.ID {
+		t.Fatalf("terminal source activity list: list=%+v cursor=%d err=%v", list, cursor, err)
+	}
+
+	if err := sourceStore.SetIntentState(sourceIntent, "running"); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = currentStore.LatestWorkerOutputWithSources(sourceIntent)
+	if err != nil || latest != nil {
+		t.Fatalf("reopened source latest output leaked: latest=%+v err=%v", latest, err)
+	}
+	list, cursor, err = currentStore.ActivityListWithSources(sourceIntent, 0, 10)
+	if err != nil || len(list) != 0 || cursor != 0 {
+		t.Fatalf("reopened source activity list leaked: list=%+v cursor=%d err=%v", list, cursor, err)
+	}
+
+	// 목표 달성으로 취소돼 stopped가 된 연결 회차 의도도 끝난 의도라 결론을 읽는다(#1186 민준 리뷰).
+	if err := sourceStore.SetIntentState(sourceIntent, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = currentStore.LatestWorkerOutputWithSources(sourceIntent)
+	if err != nil || latest == nil || latest.ID != resultID || !latest.Inherited {
+		t.Fatalf("stopped source latest output: latest=%+v err=%v", latest, err)
+	}
+
+	// 이 회차의 의도는 진행 중이어도 지금처럼 최신 출력을 돌려준다. 끝난 의도만 읽는 경계는 연결 회차에만 있다.
+	currentIntent, err := currentStore.AddIntent(map[string]any{"summary": "current worker"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := currentStore.SetIntentState(currentIntent, "running"); err != nil {
+		t.Fatal(err)
+	}
+	runningText, err := currentStore.AppendActivity(Activity{NodeID: &currentIntent, Worker: "worker", Kind: "text", Summary: "in progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err = currentStore.LatestWorkerOutputWithSources(currentIntent)
+	if err != nil || latest == nil || latest.ID != runningText || latest.Inherited {
+		t.Fatalf("running current-task intent latest output: latest=%+v err=%v", latest, err)
 	}
 }
 

@@ -566,6 +566,19 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, reason, id, s.expID)
 	return err
 }
 
+// CompareAndSetIntentBlockedReason은 Worker가 끝낸 running 의도에 상태와 사유를 함께 저장한다.
+// 재시도 사이 다른 경로가 의도를 바꿨다면 그 상태를 덮지 않는다.
+func (s *ExplorationStore) CompareAndSetIntentBlockedReason(id int64, expected, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET state='blocked', blocked_reason=NULLIF($1,''), content_version=content_version+1, completed_at=now()
+WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state=$4`, reason, id, s.expID, expected)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (s *ExplorationStore) ReopenIntentsByBlockedReason(reason string) (int64, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes
 SET state='open', blocked_reason=NULL, completed_at=NULL
