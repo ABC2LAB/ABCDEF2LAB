@@ -216,7 +216,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		}
 	}
 	for name, edit := range map[string]func(row map[string]any){
-		"unknown value":            func(row map[string]any) { row["cross_account_reference"] = "present" },
+		"unknown value":             func(row map[string]any) { row["cross_account_reference"] = "present" },
 		"row not awaiting evidence": func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
 	} {
 		var payload map[string]any
