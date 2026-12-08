@@ -75,7 +75,8 @@ func TestAddFactFromIntentStoresNodeAndLinkTogether(t *testing.T) {
 	}
 
 	before := countKind(t, store, KindFact)
-	for name, bad := range map[string]int64{"foreign intent": foreignIntent, "not an intent": goal, "missing": 1 << 40} {
+	// 의도 0은 부르는 쪽이 넘기지 않지만, 닿으면 연결 없는 관찰이 조용히 남는 자리라 거절을 본다(#1187 민준 리뷰).
+	for name, bad := range map[string]int64{"foreign intent": foreignIntent, "not an intent": goal, "missing": 1 << 40, "zero intent": 0} {
 		if _, err := store.AddFactFromIntent(map[string]any{"summary": name}, "worker", nil, bad); !errors.Is(err, ErrFactIntentReference) {
 			t.Errorf("%s: err=%v, want ErrFactIntentReference", name, err)
 		}
