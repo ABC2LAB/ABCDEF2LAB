@@ -207,6 +207,40 @@ func TestReadHorizontalOpenedThenRecheckFailedStillObserved(t *testing.T) {
 	}
 }
 
+// 판정 행의 TargetSent는 근거 관찰 가운데 E²가 실제로 보낸 것이 있는지다. 읽기 비교가 소유 확인에서 멈춰도 그 전에 보낸 신원 확인·
+// 소유 계정 조회가 근거에 있어 참이고, 그래야 그 완료가 미실행(e3_not_run)으로 남지 않는다(#1169 민준 리뷰).
+func TestReadHorizontalTargetSentFromEvidence(t *testing.T) {
+	idOwner, idCross := key(e3contract.PurposeIdentity, e3contract.RoleOwner, ""), key(e3contract.PurposeIdentity, e3contract.RoleCross, "")
+	owner := key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")
+	denied := e3fake.Behavior{NotSent: e3contract.NotSentPolicyDenied}
+	for _, c := range []struct {
+		name           string
+		edit           map[e3fake.Key]e3fake.Behavior
+		observed, sent bool
+		reason         oracle.JudgeReason
+	}{
+		{"cross_observed", nil, true, true, oracle.ReasonObjectOwnerDataExposed},
+		// 소유 계정 조회는 보냈지만 대상이 적은 소유자가 소유 계정이 아니다: 교차 조회 없이 멈춘다.
+		{"stopped_at_ownership", map[e3fake.Key]e3fake.Behavior{owner: {Data: "addr-b", OwnerID: "user-b"}}, false, true,
+			oracle.ReasonObjectOwnershipUnverified},
+		{"nothing_sent", map[e3fake.Key]e3fake.Behavior{idOwner: denied, idCross: denied}, false, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newReadFixture(t)
+			for k, be := range c.edit {
+				f.fake.Behaviors[k] = be
+			}
+			v := readVerdict(t, f.run(t))
+			if v.TargetObserved != c.observed || v.TargetSent != c.sent {
+				t.Fatalf("TargetObserved=%v TargetSent=%v, 원함 %v %v: %+v", v.TargetObserved, v.TargetSent, c.observed, c.sent, v)
+			}
+			if c.reason != "" && !hasOracleReason(v, c.reason) {
+				t.Fatalf("오라클 사유 %s 없음: %v", c.reason, v.OracleReasons)
+			}
+		})
+	}
+}
+
 // 역할 진술·객체 모양·선언 결속이 어긋나면 요청을 하나도 보내지 않는다.
 func TestReadHorizontalDisabledWithoutRequests(t *testing.T) {
 	cases := map[string]struct {
@@ -269,6 +303,99 @@ func TestReadHorizontalBindsFrozenAccountRoles(t *testing.T) {
 		if res.Status != e3contract.StatusDisabled || len(f.fake.Calls()) != 0 {
 			t.Errorf("%s: status=%s reason=%s calls=%d", name, res.Status, res.Reason, len(f.fake.Calls()))
 		}
+	}
+}
+
+// 관찰 방향(결정안 §1): 원본 관찰이 "A가 B의 객체를 읽음"이면 소유 쪽 B·교차 쪽 A로 돈다. 선언 짝 안에서 방향만 바뀌고, 소유
+// 확인은 그대로 소유 쪽(B) 응답의 소유자 칸이 B 신원과 같은지 본다.
+func reversedReadFixture(t *testing.T) *readFixture {
+	t.Helper()
+	f := newReadFixture(t)
+	f.in.Owner, f.in.Cross = f.in.Cross, f.in.Owner
+	f.in.Direction = e3contract.ReadDirectionObservation
+	f.fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleOwner, "")] = e3fake.Behavior{SubjectID: "user-b"}
+	f.fake.Behaviors[key(e3contract.PurposeIdentity, e3contract.RoleCross, "")] = e3fake.Behavior{SubjectID: "user-a"}
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-b"}
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order")] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-b"}
+	return f
+}
+
+func TestReadHorizontalObservationDirection(t *testing.T) {
+	f := reversedReadFixture(t)
+	v := readVerdict(t, f.run(t))
+	if v.Value != oracle.Confirmed || !v.TargetObserved || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) {
+		t.Fatalf("관찰 방향 비교가 확정되지 않음: %+v", v)
+	}
+	// 소유 역할 요청은 선언의 교차 계정(tester-b)으로, 교차 역할 요청은 선언의 소유 계정(tester-a)으로 나간다.
+	for _, c := range f.fake.Calls() {
+		want := map[e3contract.Role]string{e3contract.RoleOwner: "tester-b", e3contract.RoleCross: "tester-a", e3contract.RoleAnonymous: ""}[c.Key.Role]
+		if c.Account != want {
+			t.Fatalf("역할 %s 요청 계정 %q, 기대 %q", c.Key.Role, c.Account, want)
+		}
+	}
+
+	// 같은 입력인데 대상이 적은 소유자 칸이 B가 아니면 소유 확인에서 판단 불가이고 교차 조회를 보내지 않는다.
+	f = reversedReadFixture(t)
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-c"}
+	v = readVerdict(t, f.run(t))
+	if v.Value == oracle.Confirmed || !hasOracleReason(v, oracle.ReasonObjectOwnershipUnverified) || v.TargetObserved {
+		t.Fatalf("값 주인 기록이 틀린 관찰 방향이 소유 확인 없이 진행됨: %+v", v)
+	}
+	if slices.Contains(verticalCalls(f.fake.Calls()), "e3_object_read/cross") {
+		t.Fatalf("소유 확인 없이 교차 조회를 보냄: %v", verticalCalls(f.fake.Calls()))
+	}
+
+	// 관찰 방향이 선언 방향과 같으면 지금과 같은 요청·판정이다.
+	same, base := newReadFixture(t), newReadFixture(t)
+	same.in.Direction = e3contract.ReadDirectionObservation
+	sv, bv := readVerdict(t, same.run(t)), readVerdict(t, base.run(t))
+	if sv.Value != bv.Value || !slices.Equal(sv.OracleReasons, bv.OracleReasons) ||
+		!slices.Equal(verticalCalls(same.fake.Calls()), verticalCalls(base.fake.Calls())) {
+		t.Fatalf("같은 방향인데 결과가 다름: %+v / %+v", sv, bv)
+	}
+}
+
+// 결정안 §3 회귀(보류, §8-4): 값 주인 기록으로 대체 맞춤된 고정 형제 경로(예: 목록·소개 경로)는 객체 하나가 아니어서 소유 쪽 응답에
+// 소유자 칸이 없다. 소유 확인에서 판단 불가로 끝나고 교차 조회를 보내지 않는다(확정 아님).
+func TestReadHorizontalFixedSiblingPathOwnershipUnverified(t *testing.T) {
+	f := reversedReadFixture(t)
+	f.in.Object.Path, f.in.Object.RawPath, f.in.Object.ObjectID = "/api/orders/featured", "/api/orders/featured", "featured"
+	f.fake.Behaviors[key(e3contract.PurposeObjectRead, e3contract.RoleOwner, "order")] = e3fake.Behavior{Data: "listing"}
+	v := readVerdict(t, f.run(t))
+	if v.Value == oracle.Confirmed || !hasOracleReason(v, oracle.ReasonObjectOwnershipUnverified) || v.TargetObserved {
+		t.Fatalf("고정 형제 경로가 소유 확인 없이 진행됨: %+v", v)
+	}
+	if slices.Contains(verticalCalls(f.fake.Calls()), "e3_object_read/cross") {
+		t.Fatalf("교차 조회를 보냄: %v", verticalCalls(f.fake.Calls()))
+	}
+}
+
+func TestReadHorizontalDirectionStaysInsideDeclaredPair(t *testing.T) {
+	for name, edit := range map[string]func(*readFixture){
+		// 선언 방향 입력은 뒤집힌 짝을 받지 않는다(지금 동작).
+		"declared direction reversed pair": func(f *readFixture) { f.in.Direction = e3contract.ReadDirectionDeclaration },
+		"empty direction reversed pair":    func(f *readFixture) { f.in.Direction = "" },
+		// 관찰 방향도 선언 짝 밖의 계정은 받지 않는다.
+		"observation outside pair": func(f *readFixture) {
+			f.in.Cross = e3contract.Account{Label: "tester-c", Authenticated: true, Role: e3contract.AccountRoleMember}
+		},
+		"unknown direction": func(f *readFixture) { f.in.Direction = "guess" },
+		// 관찰 방향이어도 두 계정 모두 일반 회원 진술이어야 한다.
+		"observation owner not member": func(f *readFixture) { f.in.Owner.Role = e3contract.AccountRoleAdmin },
+	} {
+		f := reversedReadFixture(t)
+		edit(f)
+		res := f.run(t)
+		if res.Status != e3contract.StatusDisabled || len(f.fake.Calls()) != 0 {
+			t.Errorf("%s: status=%s reason=%s calls=%d", name, res.Status, res.Reason, len(f.fake.Calls()))
+		}
+	}
+	// 목록 밖 방향 값은 선언 짝 그대로여도 받지 않는다. 위 "unknown direction"은 뒤집힌 짝이 먼저 막으므로 따로 본다(#1175 민준 리뷰).
+	f := newReadFixture(t)
+	f.in.Direction = "guess"
+	res := f.run(t)
+	if res.Status != e3contract.StatusDisabled || res.Reason != string(e3contract.DisabledAccountsUnverified) || len(f.fake.Calls()) != 0 {
+		t.Errorf("선언 짝 + 목록 밖 방향: status=%s reason=%s calls=%d", res.Status, res.Reason, len(f.fake.Calls()))
 	}
 }
 

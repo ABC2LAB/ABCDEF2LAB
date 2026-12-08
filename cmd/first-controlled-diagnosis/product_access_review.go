@@ -76,6 +76,9 @@ type accessReviewPlan struct {
 	// object는 읽기 기반 수평 확정(R1)으로 비교할 기존 객체다. 비어 있지 않으면 표식 생성 없이 그 객체를 A·B·세션 없음으로 읽어
 	// 비교하고(쓰기 동의·리셋 게이트 불필요), 비어 있으면 기존 표식 수평 확정이다.
 	object e3contract.ObjectSpec
+	// 객체 수준만: 비교 방향과 소유·교차 계정 라벨(결정안 §1). 읽기 비교는 원본 관찰로 방향을 고를 수 있고, 표식 확정은 늘 선언 방향이다.
+	direction    e3contract.ReadDirection
+	owner, cross string
 	// applied는 실행 결속 행에 함께 남길 적용 분류·정책 요약이다(보고서 D4). 이 실행이 실제로 비교하는 종류와 그때 쓴 정책 판이다.
 	applied server.AccessReviewApplied
 }
@@ -260,19 +263,40 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	// 읽기 기반 비교(R1)의 후보 경로 틀은 맞은 선언 조회 틀이다(관찰 틀 추정이 낱말·인코딩 ID를 {id}로 바꾸지 못해도 같은 종류에
 	// 묶인다). 표식 생성 비교는 지금처럼 관찰 틀이다.
 	pattern := obs.Template
+	direction, owner, cross := e3contract.ReadDirectionDeclaration, decl.OwnerAccountLabel, decl.CrossAccountLabel
 	if object.Ref != "" {
 		pattern = matched[0].Read.PathTemplate
+		direction, owner, cross = readReviewRoles(decl, obs)
 	}
 	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: digest,
 		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: pattern},
-		object:    object,
+		object:    object, direction: direction, owner: owner, cross: cross,
 		applied: server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: decl.DeclaredBy, PolicyStatedAt: decl.DeclaredAt}}
 	if journal != nil {
 		plan.policyDigest = journal.Digest
 		plan.applied = appliedOperatorPolicy(report.AccessClassBOLA, true, job, candidateID, journal)
 	}
+	plan.applied.ReadDirection, plan.applied.OwnerAccountLabel, plan.applied.CrossAccountLabel = string(direction), owner, cross
 	return nil, plan
+}
+
+// readReviewRoles는 읽기 기반 비교(R1)의 소유·교차 계정을 정한다(결정안 §1). 원본 관찰의 값 주인 기록이 계정 하나이고, 그 계정과
+// 요청 계정이 서로 다르며 둘이 선언의 두 계정이면 소유 = 값 주인, 교차 = 요청 계정(관찰 방향)이다. 하나라도 안 맞으면(기록 없음·
+// 둘 이상·풀리지 않은 판·요청 계정과 같음·선언 밖 계정) 추측하지 않고 선언 방향 그대로다. 두 계정의 지금 역할 판(일반 회원·재확인
+// 아님)은 준비 조건(accessWaitAccountsUnconfirmed)이 선언 두 라벨에 대해 이미 본다 — 관찰 방향은 같은 짝 안에서만 고르므로 그
+// 확인이 두 역할에 그대로 적용된다. 값 주인 기록은 역할 선택에만 쓰고, 소유 근거는 실행 때 소유 쪽 응답의 소유자 칸 확인이다.
+func readReviewRoles(decl e3contract.Declaration, obs *candidateAccessObservationView) (e3contract.ReadDirection, string, string) {
+	owner, cross := decl.OwnerAccountLabel, decl.CrossAccountLabel
+	if obs == nil || len(obs.valueOwners) != 1 {
+		return e3contract.ReadDirectionDeclaration, owner, cross
+	}
+	valueOwner, requester := obs.valueOwners[0], obs.AccountLabel
+	if valueOwner == "" || requester == "" || valueOwner == requester ||
+		!(valueOwner == owner && requester == cross || valueOwner == cross && requester == owner) {
+		return e3contract.ReadDirectionDeclaration, owner, cross
+	}
+	return e3contract.ReadDirectionObservation, valueOwner, requester
 }
 
 // declaredReadTypes는 관찰에 맞는 선언 종류다. 고정 조회 경로를 우선하고, 관찰 경로 틀(숫자·UUID·16진·긴 토큰 조각만 {id})로 맞춘다. 하나도 맞지 않으면

@@ -132,6 +132,10 @@ func readProductAccessMap(ctx context.Context, pool *sql.DB, taskID int64, jobID
 	if err != nil {
 		return productAccessMapFail("seal-checks", http.StatusServiceUnavailable, productAccessMapUnavailable)
 	}
+	principals, err := loadAccessReviewPrincipals(ctx, tx, taskID)
+	if err != nil {
+		return productAccessMapFail("review-principals", http.StatusServiceUnavailable, productAccessMapUnavailable)
+	}
 	if tx.Commit() != nil {
 		return productAccessMapFail("commit", http.StatusServiceUnavailable, productAccessMapUnavailable)
 	}
@@ -139,6 +143,11 @@ func readProductAccessMap(ctx context.Context, pool *sql.DB, taskID int64, jobID
 	if err != nil {
 		return productAccessMapFail("policy-source", http.StatusServiceUnavailable, productAccessMapUnavailable)
 	}
+	source, ok := principals.apply(got.source)
+	if !ok {
+		return productAccessMapFail("review-principals", http.StatusUnprocessableEntity, productAccessMapIntegrityFailed)
+	}
+	got.source = source
 	got.jobID = jobID
 	return assembleProductAccessMap(taskID, exploration, rows, got, seals)
 }

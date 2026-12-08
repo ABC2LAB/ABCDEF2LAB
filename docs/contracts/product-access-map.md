@@ -113,7 +113,7 @@ type ProductSkippedType struct {
 | `format`·`source_kind`·`axis` | 고정값. 평가 지도 응답과 형식이 다르다(평가 파서로 읽지 않게) |
 | `policy_source` | 동결본 참조·digest. 대상 승인 판·계정 라벨은 `principals`에 있으므로 여기 두지 않는다 |
 | `confirmation` | IPC 확정 단계 상태·사유 그대로. 결과 파일이 없으면 `null` |
-| `principals` | 동결본 라벨 둘, 순서 고정(owner → cross). 라벨은 C14 등록 라벨이고 자격·세션이 아니다 |
+| `principals` | 동결본 라벨 둘, 순서 고정(owner → cross). 라벨은 C14 등록 라벨이고 자격·세션이 아니다. 후속 검토 task의 실행 기록이 관찰 방향(selected-access-review §4-1 비교 방향)이고 라벨 짝이 동결 짝을 뒤집은 것이면 그 방향의 소유·교차로 놓는다(축·진위 확인은 동결본 그대로). 기록이 동결 짝과 맞지 않으면 `product_access_map_integrity_failed`(422). 판정 목록 `policy_source`의 두 라벨도 같은 규칙이다 |
 | `resources` | IPC `Types` 그대로(오름차순) |
 | `hidden_records` | 진위 실패로 값과 종류를 숨긴 판정 행 수. 진위 확인은 통과했지만 종류가 `resources`에 없는 행도 여기에 센다(한 행 때문에 응답 전체를 막지 않는다 — #801 행 단위 원칙) |
 | `cells` | `resources` × `principals` 전부, 행 순서(종류 오름차순, 그 안에서 owner → cross). 빠진 칸 없음 |

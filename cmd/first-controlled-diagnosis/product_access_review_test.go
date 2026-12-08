@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,7 +57,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 	// 보고서 D4: 객체 수평 확정은 BOLA·세부 IDOR, 정책 답이 없으면 선언의 소유자 전용 진술을 재사용한 판으로 남긴다.
 	if plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 		PolicyOrigin: report.AccessPolicyOriginDeclaration, PolicyReused: true, PolicyStatedBy: plan.declaration.DeclaredBy,
-		PolicyStatedAt: plan.declaration.DeclaredAt}) {
+		PolicyStatedAt: plan.declaration.DeclaredAt, ReadDirection: report.AccessReadDirectionDeclaration,
+		OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}) {
 		t.Fatalf("declaration plan applied summary: %+v", plan.applied)
 	}
 	if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
@@ -94,7 +96,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 	if w, plan := waitFor(obs, &owner); len(w) != 0 || plan == nil || plan.policyDigest != owner.Digest ||
 		plan.applied != (server.AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
 			PolicyOrigin: report.AccessPolicyOriginOperator, PolicyReused: owner.Source.TaskID != job.TaskID,
-			PolicyStatedBy: owner.StatedBy, PolicyStatedAt: owner.StatedAt}) {
+			PolicyStatedBy: owner.StatedBy, PolicyStatedAt: owner.StatedAt, ReadDirection: report.AccessReadDirectionDeclaration,
+			OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}) {
 		t.Fatalf("journal owner_only: %v %+v", w, plan)
 	}
 	if b.accessReviewPlanCurrent(job, obs, 7, plan) {
@@ -130,55 +133,86 @@ func TestAccessReviewReadiness(t *testing.T) {
 	}
 }
 
-// 확정 단계 결과 요약(계약 §2): 고른 후보가 선언 종류 하나와 이어진 판정만 옮기고, 꺼짐·끊김·연결 없음은 판단 불가다.
+// 확정 단계 결과 요약(계약 §2): 고른 후보가 선언 종류 하나와 이어진 판정만 옮기고, 꺼짐·끊김·연결 없음은 판단 불가다. 이어진
+// 판정은 E③ 결과(관찰·실제 송신·사유)를 완료 기록에 함께 싣는다(결정안 §5). 요청을 보냈지만 B 비교까지 가지 못한 시도는 e3_not_run이
+// 아니라 판단 불가와 오라클 사유이고, 관찰 거짓이라 앞선 판정을 덮지 않는다.
 func TestAccessReviewOutcome(t *testing.T) {
 	ref := "candidate-7"
 	linked := func(status e3contract.ConfirmationStatus, value oracle.VerdictValue, cc e3contract.CandidateConfirmation) e3contract.RunResult {
-		return e3contract.RunResult{Status: status, Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: value, TargetObserved: status == e3contract.StatusCompleted}}, Candidates: []e3contract.CandidateConfirmation{cc}}
+		done := status == e3contract.StatusCompleted
+		return e3contract.RunResult{Status: status, Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: value, TargetObserved: done, TargetSent: done}}, Candidates: []e3contract.CandidateConfirmation{cc}}
 	}
 	ok := e3contract.CandidateConfirmation{CandidateRef: ref, ResourceType: "note", Level: oracle.Confirmed}
+	one := func(v e3contract.Verdict) e3contract.RunResult {
+		v.ResourceType = "note"
+		return e3contract.RunResult{Status: e3contract.StatusCompleted, Verdicts: []e3contract.Verdict{v}, Candidates: []e3contract.CandidateConfirmation{ok}}
+	}
 	for name, c := range map[string]struct {
 		res             e3contract.RunResult
 		verdict, reason string
+		// result는 완료 기록에 E③ 결과를 싣는지, observed는 그 결과의 B 비교 관찰(결정 시도 자격)이다.
+		result, observed bool
 	}{
-		"confirmed":   {linked(e3contract.StatusCompleted, oracle.Confirmed, ok), "confirmed", server.AccessReviewReasonConfirmed},
-		"allowed":     {linked(e3contract.StatusCompleted, oracle.Allowed, ok), "negative", server.AccessReviewReasonAllowed},
-		"undecidable": {linked(e3contract.StatusCompleted, oracle.Undecidable, ok), "insufficient", server.AccessReviewReasonUndecidable},
-		"completed without target response": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonWriteRecordUnavailable}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonNotRun},
-		"same product reason after target response": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable, TargetObserved: true,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonRequestTimeout}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonUndecidable},
+		"confirmed":   {linked(e3contract.StatusCompleted, oracle.Confirmed, ok), "confirmed", server.AccessReviewReasonConfirmed, true, true},
+		"allowed":     {linked(e3contract.StatusCompleted, oracle.Allowed, ok), "negative", server.AccessReviewReasonAllowed, true, true},
+		"undecidable": {linked(e3contract.StatusCompleted, oracle.Undecidable, ok), "insufficient", server.AccessReviewReasonUndecidable, true, true},
+		"suspected":   {linked(e3contract.StatusCompleted, oracle.Suspected, ok), "insufficient", server.AccessReviewReasonUndecidable, true, true},
+		// 생성 전에 멈춰 대상에 아무 요청도 보내지 못한 완료는 e3_not_run이다(송신 0).
+		"completed without target request": {one(e3contract.Verdict{Value: oracle.Undecidable,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonWriteRecordUnavailable}}),
+			"insufficient", server.AccessReviewReasonNotRun, true, false},
+		// 소유 회원 객체 조회까지 보냈지만 소유 확인이 안 돼 B 조회를 보내지 않은 완료(12/7 VAmPI): 판단 불가와 오라클 사유다.
+		"ownership unverified after requests": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+			OracleReasons: []oracle.JudgeReason{oracle.ReasonReadRolesStatedVerified, oracle.ReasonObjectOwnershipUnverified}}),
+			"insufficient", server.AccessReviewReasonUndecidable, true, false},
+		"same product reason after target response": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetObserved: true, TargetSent: true,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonRequestTimeout}}),
+			"insufficient", server.AccessReviewReasonUndecidable, true, true},
 		// B 거부 뒤 신원 재확인 실패(e3contract가 TargetObserved를 거짓으로 둠)는 재확인 사유로 남는다(#1103 리뷰 2026-12-05).
-		"denial then recheck session expired": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonSessionExpired}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonRecheckSessionExpired},
-		"denial then recheck unverified": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonCrossDenialUnverified}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonRecheckUnverified},
-		"member denial then recheck unverified": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonUnprivilegedDenialUnverified}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonRecheckUnverified},
+		"denial then recheck session expired": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonSessionExpired}}),
+			"insufficient", server.AccessReviewReasonRecheckSessionExpired, true, false},
+		"denial then recheck unverified": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonCrossDenialUnverified}}),
+			"insufficient", server.AccessReviewReasonRecheckUnverified, true, false},
+		"member denial then recheck unverified": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonUnprivilegedDenialUnverified}}),
+			"insufficient", server.AccessReviewReasonRecheckUnverified, true, false},
 		// B가 열린 뒤의 재확인 실패는 대상을 다시 본 것이라 판단 불가 결정 시도다.
-		"opened then recheck session expired": {e3contract.RunResult{Status: e3contract.StatusCompleted,
-			Verdicts: []e3contract.Verdict{{ResourceType: "note", Value: oracle.Undecidable, TargetObserved: true,
-				ProductReasons: []e3contract.ProductReason{e3contract.ReasonSessionExpired}}},
-			Candidates: []e3contract.CandidateConfirmation{ok}}, "insufficient", server.AccessReviewReasonUndecidable},
-		"not run": {linked(e3contract.StatusDisabled, oracle.Confirmed, ok), "insufficient", server.AccessReviewReasonNotRun},
+		"opened then recheck session expired": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetObserved: true, TargetSent: true,
+			ProductReasons: []e3contract.ProductReason{e3contract.ReasonSessionExpired}}),
+			"insufficient", server.AccessReviewReasonUndecidable, true, true},
+		"not run": {linked(e3contract.StatusDisabled, oracle.Confirmed, ok), "insufficient", server.AccessReviewReasonNotRun, false, false},
 		"other candidate": {linked(e3contract.StatusCompleted, oracle.Confirmed,
-			e3contract.CandidateConfirmation{CandidateRef: "candidate-8", ResourceType: "note"}), "insufficient", server.AccessReviewReasonUnlinked},
+			e3contract.CandidateConfirmation{CandidateRef: "candidate-8", ResourceType: "note"}), "insufficient", server.AccessReviewReasonUnlinked, false, false},
 		"ambiguous link": {linked(e3contract.StatusCompleted, oracle.Confirmed,
-			e3contract.CandidateConfirmation{CandidateRef: ref, Reason: "link_ambiguous"}), "insufficient", server.AccessReviewReasonUnlinked},
+			e3contract.CandidateConfirmation{CandidateRef: ref, Reason: "link_ambiguous"}), "insufficient", server.AccessReviewReasonUnlinked, false, false},
+		// 닫힌 어휘 밖 사유나 사유와 맞지 않는 결과(관찰 참인데 송신 근거 없음)는 싣지 않는다 — 저장소가 결과 없는 결정 시도 사유를
+		// 받지 않아 완료 기록이 실패로 남는다.
+		"unknown oracle reason": {one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+			OracleReasons: []oracle.JudgeReason{"made_up_reason"}}),
+			"insufficient", server.AccessReviewReasonUndecidable, false, false},
+		"observed without sent evidence": {one(e3contract.Verdict{Value: oracle.Confirmed, TargetObserved: true}),
+			"confirmed", server.AccessReviewReasonConfirmed, false, false},
 	} {
-		if v, r := accessReviewOutcome(c.res, ref); v != c.verdict || r != c.reason {
+		v, r, result := accessReviewOutcome(c.res, ref)
+		if v != c.verdict || r != c.reason {
 			t.Errorf("%s: %s/%s", name, v, r)
 		}
+		if (result != nil) != c.result || result != nil && (result.TargetObserved != c.observed || !result.ValidFor(r)) {
+			t.Errorf("%s: result %+v", name, result)
+		}
+		if result != nil && report.AccessDecisive("completed", r, result) != c.observed {
+			t.Errorf("%s: decisive mismatch", name)
+		}
+	}
+	// 오라클·제품 사유는 그 판정 행의 코드 그대로 옮긴다(값·응답 원문 없음).
+	_, _, result := accessReviewOutcome(one(e3contract.Verdict{Value: oracle.Undecidable, TargetSent: true,
+		OracleReasons:  []oracle.JudgeReason{oracle.ReasonObjectOwnershipUnverified},
+		ProductReasons: []e3contract.ProductReason{e3contract.ReasonRequestTimeout}}), ref)
+	if result == nil || !slices.Equal(result.OracleReasons, []string{"object_ownership_unverified"}) ||
+		!slices.Equal(result.ProductReasons, []string{"product_request_timeout"}) || result.OracleValue != "undecidable" || !result.TargetSent {
+		t.Fatalf("reasons not carried: %+v", result)
 	}
 }
 
@@ -292,29 +326,31 @@ func TestAccessReviewOutcomeFunctionDenied(t *testing.T) {
 	ref := "candidate-11"
 	res := e3contract.RunResult{Status: e3contract.StatusCompleted,
 		Verdicts: []e3contract.Verdict{{ResourceType: e3contract.FunctionResourceType, Value: oracle.Undecidable,
-			TargetObserved: true,
-			OracleReasons:  []oracle.JudgeReason{oracle.ReasonFunctionMemberDenied, oracle.ReasonRolesStatedVerified, oracle.ReasonFunctionAccessDenied}}},
+			TargetObserved: true, TargetSent: true,
+			OracleReasons: []oracle.JudgeReason{oracle.ReasonFunctionMemberDenied, oracle.ReasonRolesStatedVerified, oracle.ReasonFunctionAccessDenied}}},
 		Candidates: []e3contract.CandidateConfirmation{{CandidateRef: ref, ResourceType: e3contract.FunctionResourceType, Level: oracle.Suspected}}}
-	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonAccessDenied {
+	if v, r, _ := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonAccessDenied {
 		t.Fatalf("denied function: %s %s", v, r)
 	}
 	// 제품 사유(세션 만료 등)가 있으면 접근 거부로 적지 않는다.
 	res.Verdicts[0].ProductReasons = []e3contract.ProductReason{e3contract.ReasonSessionExpired}
-	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonUndecidable {
+	if v, r, _ := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonUndecidable {
 		t.Fatalf("unverified denial: %s %s", v, r)
 	}
 	// 거부 뒤 재확인이 실패한 시도는 e3contract가 대상을 다시 본 것으로 치지 않는다: 비결정 사유로 남는다(#1103 리뷰 2026-12-05).
 	res.Verdicts[0].TargetObserved = false
-	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonRecheckSessionExpired {
+	if v, r, _ := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonRecheckSessionExpired {
 		t.Fatalf("recheck failure cannot replace prior verdict: %s %s", v, r)
 	}
 	res.Verdicts[0].ProductReasons = nil
-	if v, r := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonNotRun {
+	res.Verdicts[0].TargetSent = false
+	if v, r, _ := accessReviewOutcome(res, ref); v != "insufficient" || r != server.AccessReviewReasonNotRun {
 		t.Fatalf("no target response cannot replace prior verdict: %s %s", v, r)
 	}
 	res.Verdicts[0].TargetObserved = true
+	res.Verdicts[0].TargetSent = true
 	res.Verdicts[0].ProductReasons, res.Verdicts[0].Value = nil, oracle.Confirmed
-	if v, r := accessReviewOutcome(res, ref); v != "confirmed" || r != server.AccessReviewReasonConfirmed {
+	if v, r, _ := accessReviewOutcome(res, ref); v != "confirmed" || r != server.AccessReviewReasonConfirmed {
 		t.Fatalf("confirmed function: %s %s", v, r)
 	}
 }
