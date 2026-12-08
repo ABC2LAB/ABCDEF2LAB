@@ -46,15 +46,15 @@ func readCurrent() Current {
 }
 
 // 시험 1: 원래 객체와 계정 방향은 그 후보를 확정한 후속 검토 실행 기록에서 온다. 방향이 observation이면 선언 짝을 뒤집은 라벨을
-// 그대로 쓰고, 인코딩이 필요한 객체 ID는 실행 결속의 디코드 경로에서 정준 형태 하나로 복원한다(보낼 경로는 이스케이프 경로).
+// 그대로 쓴다.
 func TestPrepareReadBasedUsesReviewExecutionRecord(t *testing.T) {
-	src := readSource(t, "book", DirectionObservation, "acct-b", "acct-a", "/books/v1/quartz atlas")
+	src := readSource(t, "book", DirectionObservation, "acct-b", "acct-a", "/books/v1/quartz-atlas_2")
 	plan, reason := Prepare(src, readCurrent())
 	if reason != "" {
 		t.Fatal(reason)
 	}
 	if !plan.ReadBased || plan.OwnerLabel != "acct-b" || plan.CrossLabel != "acct-a" || plan.OwnerRevision != "rev-b1" || plan.CrossRevision != "rev-a1" ||
-		plan.ObjectID != "quartz atlas" || plan.Path != "/books/v1/quartz atlas" || plan.RawPath != "/books/v1/quartz%20atlas" ||
+		plan.ObjectID != "quartz-atlas_2" || plan.Path != "/books/v1/quartz-atlas_2" ||
 		plan.MarkerField != "" || plan.Read.OwnerPath != "owner" || len(plan.OwnerOnlyFields) != 1 || plan.OwnerOnlyFields[0] != "secret" ||
 		plan.Identity.Path != "/me" || plan.PolicyDigest != src.Policy.DigestSHA256 || plan.MaxRequests != MaxRequestsPerItem {
 		t.Fatalf("읽기 기반 계획: %+v", plan)
@@ -65,7 +65,7 @@ func TestPrepareReadBasedUsesReviewExecutionRecord(t *testing.T) {
 		"observation other pair": {DirectionObservation, "acct-b", "acct-a"},
 	} {
 		plan, reason := Prepare(readSource(t, "book", tc[0], tc[1], tc[2], "/books/v1/plain"), readCurrent())
-		if reason != "" || plan.OwnerLabel != tc[1] || plan.CrossLabel != tc[2] || plan.Path != "/books/v1/plain" || plan.RawPath != "/books/v1/plain" {
+		if reason != "" || plan.OwnerLabel != tc[1] || plan.CrossLabel != tc[2] || plan.Path != "/books/v1/plain" {
 			t.Errorf("%s: %q %+v", name, reason, plan)
 		}
 	}
@@ -115,6 +115,14 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 		// 실행 결속의 경로는 디코드 모양이다. 이스케이프 표기가 그대로 들어 있으면 같은 객체라고 볼 수 없다.
 		"escaped path recorded": {func(t *testing.T) Source {
 			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/quartz%20atlas")
+		}, nil, ReasonOriginalRequestUnavailable},
+		// 인코딩이 필요한 객체 ID는 디코드 경로에서 정준 형태로 복원되지만(TestObjectIDFromExactPath), 이행점검의 E② 정확 경로
+		// 규칙으로 보낼 수 없어 표식 계획과 같이 계획 단계에서 거절한다.
+		"object id needs escaping": {func(t *testing.T) Source {
+			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/quartz atlas")
+		}, nil, ReasonOriginalRequestUnavailable},
+		"object id not ascii": {func(t *testing.T) Source {
+			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/책-하나")
 		}, nil, ReasonOriginalRequestUnavailable},
 		"type missing from frozen declaration": {func(t *testing.T) Source {
 			return readSource(t, "ticket", DirectionObservation, "acct-a", "acct-b", "/tickets/1")
@@ -287,7 +295,6 @@ func TestJudgeReadBased(t *testing.T) {
 	}
 	// 계획이 읽기 기반 모양이 아니면 판정하지 않는다.
 	for name, edit := range map[string]func(*Plan){
-		"no raw path":          func(p *Plan) { p.RawPath = "" },
 		"marker field set":     func(p *Plan) { p.MarkerField = "secret" },
 		"no owner path":        func(p *Plan) { p.Read.OwnerPath = "" },
 		"no owner only fields": func(p *Plan) { p.OwnerOnlyFields = nil },
@@ -352,9 +359,50 @@ func TestMarkerPlanBytesUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"ReadBased":true`, `"RawPath":"/books/v1/quartz-atlas"`, `"OwnerOnlyFields":["secret"]`} {
+	for _, key := range []string{`"ReadBased":true`, `"Path":"/books/v1/quartz-atlas"`, `"OwnerOnlyFields":["secret"]`} {
 		if !strings.Contains(string(read), key) {
 			t.Errorf("읽기 기반 계획 직렬화에 %s 없음: %s", key, read)
 		}
+	}
+}
+
+// 실행 결속의 경로(디코드 모양)에서 객체 ID를 꺼낼 때 디코드 경로와 이스케이프 경로를 구별한다(이동찬 리뷰 #1188). 인코딩이
+// 필요한 ID도 정준 형태 하나로만 복원되고, E③와 같은 규칙(ObjectPath)으로 다시 만든 디코드 경로가 기록과 글자 그대로 같다.
+func TestObjectIDFromExactPath(t *testing.T) {
+	const template = "/books/v1/{id}"
+	for exact, want := range map[string]string{
+		"/books/v1/plain":        "plain",
+		"/books/v1/quartz atlas": "quartz atlas",
+		"/books/v1/책-하나":         "책-하나",
+		"/books/v1/a+b=c":        "a+b=c",
+	} {
+		id, ok := objectIDFromExactPath(template, exact)
+		if !ok || id != want {
+			t.Errorf("%q: id=%q ok=%v", exact, id, ok)
+			continue
+		}
+		decoded, raw := e3contract.ObjectPath(template, id)
+		if decoded != exact || raw == "" {
+			t.Errorf("%q: 다시 만든 경로 %q / %q", exact, decoded, raw)
+		}
+	}
+	// 이스케이프 표기를 디코드 경로로 잘못 읽으면 ID에 %가 남는다. 다시 만든 디코드 경로는 같아도 보낼 경로가 겹 인코딩이 되므로
+	// (%2520), 계획은 이 ID를 받지 않는다(TestPrepareReadBasedRefusals "escaped path recorded").
+	if id, ok := objectIDFromExactPath(template, "/books/v1/quartz%20atlas"); !ok || id != "quartz%20atlas" {
+		t.Errorf("이스케이프 표기: id=%q ok=%v", id, ok)
+	} else if _, raw := e3contract.ObjectPath(template, id); raw == "/books/v1/quartz%20atlas" {
+		t.Errorf("이스케이프 표기가 그대로 보낼 경로가 됨: %q", raw)
+	}
+	for _, exact := range []string{"/books/v1/", "/books/v1", "/books/v2/plain", "/books/v1/a/b", "books/v1/plain", ""} {
+		if id, ok := objectIDFromExactPath(template, exact); ok {
+			t.Errorf("%q를 받음: %q", exact, id)
+		}
+	}
+	// 조회 틀에 {id}가 둘이거나 없으면 꺼내지 않는다.
+	if _, ok := objectIDFromExactPath("/a/{id}/b/{id}", "/a/1/b/1"); ok {
+		t.Error("{id} 둘인 틀을 받음")
+	}
+	if _, ok := objectIDFromExactPath("/a/b", "/a/b"); ok {
+		t.Error("{id} 없는 틀을 받음")
 	}
 }

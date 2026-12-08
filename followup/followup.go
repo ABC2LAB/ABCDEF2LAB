@@ -132,13 +132,12 @@ type Plan struct {
 	// PolicyDigest는 원래 회차 동결 선언 digest다(결과 이력에 남김).
 	PolicyDigest string
 	MaxRequests  int
-	// 아래 셋은 읽기 기반 계획에만 있다. 비어 있으면 직렬화에서 빠져서, 표식 확정 계획의 바이트(계획 digest)는 이 칸이 생기기
+	// 아래 둘은 읽기 기반 계획에만 있다. 비어 있으면 직렬화에서 빠져서, 표식 확정 계획의 바이트(계획 digest)는 이 칸이 생기기
 	// 전과 같다. 새 칸을 더할 때도 이 규칙을 지킨다(시험 TestMarkerPlanBytesUnchanged).
 	//
 	// ReadBased가 참이면 표식 칸 대신 소유자 칸(Read.OwnerPath)과 소유자 전용 칸(OwnerOnlyFields)으로 비교한다. MarkerField는
-	// 비어 있다. Path는 실행 결속에 남은 정확한 경로(디코드 모양, E² 규칙 비교용)이고 RawPath가 실제로 보낼 이스케이프 경로다.
+	// 비어 있다. Path는 그 후보를 확정한 실행 결속에 남은 원래 객체 경로다.
 	ReadBased       bool     `json:",omitempty"`
-	RawPath         string   `json:",omitempty"`
 	OwnerOnlyFields []string `json:",omitempty"`
 }
 
@@ -256,12 +255,17 @@ func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) 
 	if exact == "" || raw == "" || exact != rb.ObjectPaths[0] {
 		return Plan{}, ReasonOriginalRequestUnavailable
 	}
-	if cur.Allows == nil || !cur.Allows("GET", raw) || !cur.Allows("GET", src.Declaration.Identity.Path) {
+	// 이행점검 실행은 계획 경로를 E② 정확 경로 규칙으로 보내고, 그 규칙은 이스케이프가 필요한 글자를 받지 않는다. 표식 계획과
+	// 같이, 이스케이프가 필요한 객체 ID(보낼 경로가 디코드 경로와 다름)는 승인·송신 전에 여기서 거절한다.
+	if raw != exact || strings.ContainsAny(id, "/?#;{}") {
+		return Plan{}, ReasonOriginalRequestUnavailable
+	}
+	if cur.Allows == nil || !cur.Allows("GET", exact) || !cur.Allows("GET", src.Declaration.Identity.Path) {
 		return Plan{}, ReasonScopeChanged
 	}
 	return Plan{ResourceType: src.ResourceType, OwnerLabel: owner, OwnerRevision: ownerRev, CrossLabel: cross, CrossRevision: crossRev,
 		Identity: src.Declaration.Identity, Read: decl.Read, ObjectID: id, Path: exact, PolicyDigest: src.Policy.DigestSHA256,
-		MaxRequests: MaxRequestsPerItem, ReadBased: true, RawPath: raw, OwnerOnlyFields: append([]string(nil), decl.OwnerOnlyFields...)}, ""
+		MaxRequests: MaxRequestsPerItem, ReadBased: true, OwnerOnlyFields: append([]string(nil), decl.OwnerOnlyFields...)}, ""
 }
 
 // objectIDFromExactPath는 정확한 경로(디코드 모양)에서 조회 틀 {id} 자리의 객체 ID를 꺼낸다. 고정 조각은 글자 그대로 같아야

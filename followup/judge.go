@@ -122,7 +122,7 @@ func Judge(p Plan, e Evidence) Result {
 		return inconclusive(ReasonOriginalRequestUnavailable)
 	}
 	if p.ReadBased {
-		if p.RawPath == "" || p.MarkerField != "" || p.Read.OwnerPath == "" || len(p.OwnerOnlyFields) == 0 {
+		if p.MarkerField != "" || p.Read.OwnerPath == "" || len(p.OwnerOnlyFields) == 0 {
 			return inconclusive(ReasonOriginalRequestUnavailable)
 		}
 	} else if p.MarkerField == "" {
