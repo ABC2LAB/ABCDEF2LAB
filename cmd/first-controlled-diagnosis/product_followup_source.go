@@ -42,6 +42,12 @@ type productFollowupAccountsReader func(ctx context.Context, v productFollowupVe
 // 돌려준다(제품은 productFollowupRunReadBased). 표식 확정 회차면 nil이다.
 type productFollowupReadBasedReader func(ctx context.Context, v productFollowupVerdict) (*followup.ReadBasedSource, error)
 
+// productFollowupPlanSource는 계획 단계가 원본을 읽는 방식이다: 회차 계정 기록과 함께, 그 회차가 읽기 기반 후속 검토였으면
+// 실행 결속과 후속 검토 실행 행(direction)도 읽는다. 표식 확정만 보는 호출은 productFollowupSource에 nil을 넘긴다.
+func productFollowupPlanSource(ctx context.Context, runsDir string, v productFollowupVerdict, direction productFollowupDirectionReader) (followup.Source, string) {
+	return productFollowupSource(ctx, runsDir, v, productFollowupRunAccounts(runsDir), productFollowupRunReadBased(runsDir, direction))
+}
+
 // productFollowupSource는 판정 행과 회차 보호 입력으로 followup.Source를 만든다. 만들 수 없으면 확인 못 함 사유를 돌려준다.
 // readBased가 nil이면 읽기 기반 확정을 보지 않는다(표식 확정만).
 func productFollowupSource(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader,
