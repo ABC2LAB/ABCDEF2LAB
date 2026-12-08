@@ -1,0 +1,29 @@
+#!/bin/bash
+# 원본(B) 회차 뒤 집계 — 회차 파일만 읽는다(docs/evaluation/runner.md '확인용 회차의 추가 기록' 명령 그대로). 모델 호출·Docker 없음.
+# 사용: b/after.sh <vampi|crapi|nodegoat> [회차 폴더]        (회차 폴더 기본: 그 대상의 가장 최근 baseline-* 폴더)
+# 환경(선택): B_CURRENT(기본 $JINDO_RUNS/b/current.json) · B_COST_USD(세션 기록의 키 사용 증가분, 사람이 넣는다)
+# 만드는 것(회차 폴더 안): b-candidates.json · b-gt.json · b-gt.md · b-endpoints.md · b-metrics.out
+# 정답지(evaluation-gt/<대상>)는 채점에만 쓴다.
+set -u
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/paths.sh"
+TARGET=${1:?대상}
+ALL=${B_CURRENT:-$JINDO_RUNS/b/current.json}
+[ -f "$ALL" ] || { echo "b/prepare.sh 먼저"; exit 2; }
+SESSION=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["session"])' "$ALL")
+TREE=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["tree"])' "$ALL")
+RUN=${2:-$(ls -1dt "$SESSION/$TARGET/runs"/baseline-* 2>/dev/null | head -1)}
+[ -n "$RUN" ] && [ -d "$RUN" ] || { echo "run_missing"; exit 2; }
+GT=evaluation-gt/$TARGET
+cd "$TREE" || exit 2
+echo "run=$RUN tree=$(git rev-parse --short HEAD) gt=$GT"
+[ -f "$RUN/b-export.json" ] || { echo "b_export_missing — 확인용 회차(purpose=wiring_check)가 아니거나 끝까지 못 감"; exit 3; }
+python3 -I scripts/eval/b_candidates.py --export "$RUN/b-export.json" --meter "$RUN/meter" --out "$RUN/b-candidates.json"; echo "b_candidates rc=$?"
+python3 -I scripts/eval/gt_compare.py --gt "$GT/challenges.json" --judgments "$GT/judgments.json" \
+  --candidates-json "$RUN/b-candidates.json" --json "$RUN/b-gt.json" --markdown > "$RUN/b-gt.md"; echo "gt_compare rc=$?"
+python3 -I scripts/eval/endpoint_coverage.py --endpoints "$GT/endpoints.json" --gt "$GT/challenges.json" \
+  --gt-result "$RUN/b-gt.json" --b-run "$RUN" --markdown > "$RUN/b-endpoints.md"; echo "endpoint_coverage rc=$?"
+# 경로 틀·쓰기/삭제·데이터 변화·정답 하나당 요청/시간(비용은 세션 기록의 키 사용 증가분을 사람이 넣는다: B_COST_USD)
+python3 -I scripts/eval/run_metrics.py --run "$RUN" --gt-result "$RUN/b-gt.json" --candidates "$RUN/b-candidates.json" \
+  ${B_COST_USD:+--cost-usd "$B_COST_USD"} > "$RUN/b-metrics.out" 2>&1; echo "run_metrics rc=$?"
+head -40 "$RUN/b-gt.md" | cut -c1-220
+head -30 "$RUN/b-endpoints.md" | cut -c1-220
