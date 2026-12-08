@@ -69,6 +69,24 @@ expect 1 "기준선에 e3-traces.json 없음" "$T/notraces" "$T/same"
 # 참고 칸(목표 뒤 사건)의 시각이 읽히지 않아도 판정은 그대로(오류로 빠지지 않음)
 make_run "$T/badtime" 'e3-traces.json:e2_host_journal.timeline=[{"at": "not-a-time", "model": true, "stage": "intent"}]'
 expect 0 "참고 칸 시각을 못 읽음" "$T/base" "$T/badtime"
+# e3-traces v1(사건 종류 키 네 칸)과 v2(#1199, 다섯째 칸 denial_detail)를 섞어 비교: v1 쪽 키에만 빈 다섯째 칸을 붙인다
+K4='{"intent|-|allowed|complete": 2, "control|-|-|closed": 1}'
+K5='{"intent|-|allowed|complete|-": 2, "control|-|-|closed|-": 1}'
+make_run "$T/v1" 'e3-traces.json:format="abc2lab.e3-traces/v1"' "e3-traces.json:e2_host_journal.by_kind=$K4"
+make_run "$T/v2" 'e3-traces.json:format="abc2lab.e3-traces/v2"' "e3-traces.json:e2_host_journal.by_kind=$K5"
+make_run "$T/v2_detail" 'e3-traces.json:format="abc2lab.e3-traces/v2"' 'e3-traces.json:e2_host_journal.by_kind={"intent|-|allowed|complete|-": 2, "control|-|-|closed|path_not_allowed": 1}'
+make_run "$T/v2_count" 'e3-traces.json:format="abc2lab.e3-traces/v2"' 'e3-traces.json:e2_host_journal.by_kind={"intent|-|allowed|complete|-": 3, "control|-|-|closed|-": 1}'
+make_run "$T/v2_four" 'e3-traces.json:format="abc2lab.e3-traces/v2"' "e3-traces.json:e2_host_journal.by_kind=$K4"
+make_run "$T/v3" 'e3-traces.json:format="abc2lab.e3-traces/v3"' "e3-traces.json:e2_host_journal.by_kind=$K5"
+expect 0 "v1 기준선·v2 새 회차, 다섯째 칸 비어 있음" "$T/v1" "$T/v2"
+expect 0 "v2 기준선·v1 새 회차(거꾸로)" "$T/v2" "$T/v1"
+expect 1 "v1·v2, v2에 거부 세부 사유 있음" "$T/v1" "$T/v2_detail"
+expect 1 "v1·v2, 사건 수 다름" "$T/v1" "$T/v2_count"
+expect 1 "같은 v2끼리는 키를 맞추지 않음(네 칸 키는 DIFF)" "$T/v2_four" "$T/v2"
+expect 1 "모르는 판(v3)과 v1은 맞추지 않음" "$T/v1" "$T/v3"
+make_run "$T/v1_three" 'e3-traces.json:format="abc2lab.e3-traces/v1"' 'e3-traces.json:e2_host_journal.by_kind={"intent|-|allowed": 2}'
+make_run "$T/v2_three" 'e3-traces.json:format="abc2lab.e3-traces/v2"' 'e3-traces.json:e2_host_journal.by_kind={"intent|-|allowed|-": 2}'
+expect 1 "v1의 네 칸이 아닌 키(모양 이상)는 맞추지 않음" "$T/v1_three" "$T/v2_three"
 # 비교기 오류는 DIFF(1)와 다른 코드(2) — 칸 모양이 이상해 describe()가 예외
 make_run "$T/broken" 'isolation-evidence.json:rows=["not-a-row"]'
 expect 2 "비교기 오류(행 모양 이상)" "$T/base" "$T/broken"
