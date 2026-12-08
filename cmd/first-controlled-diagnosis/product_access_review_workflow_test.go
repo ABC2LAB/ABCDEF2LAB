@@ -94,6 +94,47 @@ func TestOpenAccessReviewApproval(t *testing.T) {
 	}
 }
 
+// 실행 경로가 원본 정책을 여는 자리는 읽기 계획 여부를 계획에서, 자동 모드 쓰기 동의를 대상 판에서 읽는다(#1164 민준 리뷰).
+// 사용자 승인 원본의 표식 확정은 고정 사유로 닫히고 정책은 그대로다. 읽기 계획은 동의가 없으면 대상 경로 규칙이 GET·HEAD만
+// 남고(되돌릴 수 있는 쓰기만 있고 자동 모드 동의 판이 아닌 대상 포함), 동의가 있으면 쓰기 메서드가 남는다.
+func TestOpenAccessReviewFor(t *testing.T) {
+	manual := func() server.E2HTTPFilePolicy {
+		return server.E2HTTPFilePolicy{ApprovalMode: e2proxy.ApprovalWorkbenchV1, Rules: []server.E2HTTPFileRule{
+			{Ref: "target-path-a", PathPrefix: "/books", Methods: []string{"GET", "HEAD", "POST", "PUT"}}},
+			Workflow: &server.E2HTTPWorkflowPolicy{Format: diagnosisflow.Version, Mode: diagnosisflow.Manual}}
+	}
+	marker := &accessReviewPlan{kind: accessPolicyObject}
+	objectRead := &accessReviewPlan{kind: accessPolicyObject, object: e3contract.ObjectSpec{Ref: "candidate-1"}}
+	function := &accessReviewPlan{kind: accessPolicyFunction}
+	noConsent := productTargetRecord{}
+	otherConsent := productTargetRecord{ReversibleWrites: true, WriteConsent: "other"}
+	consent := productTargetRecord{ReversibleWrites: true, WriteConsent: productWriteConsentAuto}
+
+	refused := manual()
+	if excluded, reason := openAccessReviewFor(&refused, marker, consent); reason != server.AccessReviewReasonApprovalModeUnsupported ||
+		excluded != nil || refused.ApprovalMode != e2proxy.ApprovalWorkbenchV1 || refused.Workflow == nil ||
+		!slices.Equal(refused.Rules[0].Methods, []string{"GET", "HEAD", "POST", "PUT"}) {
+		t.Fatalf("manual marker plan not refused untouched: %q %+v", reason, refused)
+	}
+	for _, c := range []struct {
+		name    string
+		plan    *accessReviewPlan
+		target  productTargetRecord
+		methods []string
+	}{
+		{"object read without consent", objectRead, noConsent, []string{"GET", "HEAD"}},
+		{"function without consent", function, noConsent, []string{"GET", "HEAD"}},
+		{"reversible writes without auto consent", objectRead, otherConsent, []string{"GET", "HEAD"}},
+		{"object read with consent", objectRead, consent, []string{"GET", "HEAD", "POST", "PUT"}},
+	} {
+		opened := manual()
+		if _, reason := openAccessReviewFor(&opened, c.plan, c.target); reason != "" || opened.ApprovalMode != e2proxy.ApprovalPreauthorizedScope ||
+			opened.Workflow != nil || len(opened.Rules) != 1 || !slices.Equal(opened.Rules[0].Methods, c.methods) {
+			t.Errorf("%s: %q %+v", c.name, reason, opened)
+		}
+	}
+}
+
 // 작업 16 종단에서 발견: 원본 회차가 워크플로 모드면 후속 검토가 시작 전에 모두 실패했다. 후속 검토 정책은 워크플로 칸을 떼고
 // 운영자 제외 경로만 최상위 칸으로 이어받는다(E②가 계속 송신마다 거부). 워크플로가 아닌 원본 회차는 그대로다.
 func TestDetachFollowupWorkflowCarriesExcludedPaths(t *testing.T) {
