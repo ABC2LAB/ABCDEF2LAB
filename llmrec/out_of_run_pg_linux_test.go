@@ -73,7 +73,7 @@ func TestOutOfRunRecorderBindsRowWithoutTouchingWireOrMetering(t *testing.T) {
 			t.Fatalf("local=%v: row = %+v count=%d", local, rec, count)
 		}
 		req, resp := decodeRecorded(t, rec.RequestBody), decodeRecorded(t, rec.ResponseBody)
-		if !strings.Contains(req.Text, recordPrompt) || !strings.Contains(resp.Text, recordAnswer) || strings.Contains(resp.Text, "thinking-"+recordAnswer) {
+		if !strings.Contains(req.Text, recordPrompt) || !strings.Contains(resp.Text, recordAnswer) || !strings.Contains(resp.Text, `"reasoning":"thinking-`+recordAnswer+`"`) || strings.Contains(req.Text, "thinking-"+recordAnswer) {
 			t.Fatalf("local=%v: bodies not recorded by the llmrec_text_v1 rules", local)
 		}
 	}
