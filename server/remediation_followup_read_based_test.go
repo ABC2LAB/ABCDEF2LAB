@@ -203,7 +203,9 @@ func TestFollowupPlanComparable(t *testing.T) {
 		"read plan with query id":      func(p *followup.Plan) { p.Read.IDQuery = "id" },
 		"read plan path mismatch":      func(p *followup.Plan) { p.Path = "/orders/18" },
 		"read plan id needs escaping":  func(p *followup.Plan) { p.ObjectID, p.Path = "a b", "/orders/a b" },
-		"read plan other template":     func(p *followup.Plan) { p.Read.PathTemplate = "/users/{id}" },
+		// 보낼 경로(이스케이프 모양)만 맞고 정확한 경로(디코드 모양)와 다른 계획도 받지 않는다.
+		"read plan escaped path":   func(p *followup.Plan) { p.ObjectID, p.Path = "a b", "/orders/a%20b" },
+		"read plan other template": func(p *followup.Plan) { p.Read.PathTemplate = "/users/{id}" },
 	} {
 		p := readFollowupPlan()
 		edit(&p)
