@@ -2,6 +2,7 @@ package followup
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,7 +73,7 @@ func TestPrepareReadBasedUsesReviewExecutionRecord(t *testing.T) {
 }
 
 // 시험 5·9: 실행 기록이 없거나 동결 선언과 어긋나면 보내지 않고 original_request_unavailable이다. 계정 판·승인 범위는 지금과
-// 같은 사유다.
+// 같은 사유다. 기록은 맞는데 객체 ID에 이스케이프가 필요한 글자가 있으면 object_id_not_supported로 따로 남는다.
 func TestPrepareReadBasedRefusals(t *testing.T) {
 	const book = "/books/v1/quartz-atlas"
 	for name, tc := range map[string]struct {
@@ -117,12 +118,16 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/quartz%20atlas")
 		}, nil, ReasonOriginalRequestUnavailable},
 		// 인코딩이 필요한 객체 ID는 디코드 경로에서 정준 형태로 복원되지만(TestObjectIDFromExactPath), 이행점검의 E② 정확 경로
-		// 규칙으로 보낼 수 없어 표식 계획과 같이 계획 단계에서 거절한다.
+		// 규칙으로 보낼 수 없어 계획 단계에서 거절한다. 실행 기록은 있으므로 사유가 다르다.
 		"object id needs escaping": {func(t *testing.T) Source {
 			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/quartz atlas")
-		}, nil, ReasonOriginalRequestUnavailable},
+		}, nil, ReasonObjectIDNotSupported},
 		"object id not ascii": {func(t *testing.T) Source {
 			return readSource(t, "book", DirectionObservation, "acct-a", "acct-b", "/books/v1/책-하나")
+		}, nil, ReasonObjectIDNotSupported},
+		// 객체 ID 글자 검사는 기록 대조 뒤다: 방향이 없는 기록은 ID 글자와 상관없이 기록 없음으로 남는다.
+		"object id needs escaping but record has no direction": {func(t *testing.T) Source {
+			return readSource(t, "book", "", "acct-a", "acct-b", "/books/v1/quartz atlas")
 		}, nil, ReasonOriginalRequestUnavailable},
 		"type missing from frozen declaration": {func(t *testing.T) Source {
 			return readSource(t, "ticket", DirectionObservation, "acct-a", "acct-b", "/tickets/1")
@@ -181,8 +186,13 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(&src, &cur)
 			}
-			if plan, reason := Prepare(src, cur); reason != tc.want || plan.Path != "" || plan.ReadBased {
+			plan, reason := Prepare(src, cur)
+			if reason != tc.want || plan.Path != "" || plan.ReadBased {
 				t.Fatalf("사유 %q(기대 %q), 계획 %+v", reason, tc.want, plan)
+			}
+			// 계획 API는 이 목록에 있는 사유만 운영자에게 그대로 돌려준다.
+			if !slices.Contains(PlanReasons, reason) {
+				t.Fatalf("사유 %s가 계획 사유 목록에 없음", reason)
 			}
 		})
 	}
@@ -404,5 +414,20 @@ func TestObjectIDFromExactPath(t *testing.T) {
 	}
 	if _, ok := objectIDFromExactPath("/a/b", "/a/b"); ok {
 		t.Error("{id} 없는 틀을 받음")
+	}
+}
+
+// 계획 전용 사유는 계획 사유 목록에만 있다. 결과로 저장되는 사유 목록(저장 검사·DB 결과 표 CHECK와 같은 목록)에는 넣지 않는다.
+func TestPlanReasons(t *testing.T) {
+	for _, reason := range InconclusiveReasons {
+		if !slices.Contains(PlanReasons, reason) {
+			t.Fatalf("결과 사유 %s가 계획 사유 목록에 없음", reason)
+		}
+	}
+	if !slices.Contains(PlanReasons, ReasonObjectIDNotSupported) || slices.Contains(InconclusiveReasons, ReasonObjectIDNotSupported) {
+		t.Fatal("object_id_not_supported는 계획 사유 목록에만 있어야 한다")
+	}
+	if len(PlanReasons) != len(InconclusiveReasons)+1 || ReasonObjectIDNotSupported == ReasonOriginalRequestUnavailable {
+		t.Fatalf("계획 사유 목록: %v", PlanReasons)
 	}
 }

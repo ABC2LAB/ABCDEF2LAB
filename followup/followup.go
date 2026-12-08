@@ -63,7 +63,11 @@ const (
 	ReasonAuditIncomplete            = "audit_incomplete"
 )
 
-// InconclusiveReasons는 확인 못 함 사유 전체다(화면 문구 표·저장 검사가 쓴다).
+// ReasonObjectIDNotSupported는 원래 객체가 기록에 있는데 그 ID를 그대로 다시 보낼 수 없을 때다(이스케이프가 필요한 글자).
+// 기록이 없어서 못 만드는 original_request_unavailable과 운영자가 가를 수 있게 따로 둔다. 계획 단계에서만 나온다.
+const ReasonObjectIDNotSupported = "object_id_not_supported"
+
+// InconclusiveReasons는 결과로 저장되는 확인 못 함 사유 전체다(화면 문구 표·저장 검사·DB 결과 표 CHECK가 같은 목록이다).
 var InconclusiveReasons = []string{
 	ReasonOriginalRequestUnavailable, ReasonOriginalNotReadOnly, ReasonClassNotSupported, ReasonAccountChanged,
 	ReasonLoginMethodUnverified, ReasonAccountLoginFailed, ReasonAccountIdentityUnverified, ReasonObjectMissing,
@@ -71,6 +75,10 @@ var InconclusiveReasons = []string{
 	ReasonBudgetExhausted, ReasonRequestNotSent, ReasonResultUnknown, ReasonResponseTruncated, ReasonTargetError,
 	ReasonAuditIncomplete,
 }
+
+// PlanReasons는 계획(Prepare)을 거절할 때 운영자에게 돌려주는 사유 전체다. 결과 사유에 계획 단계에서만 나오는 사유를 더한
+// 것이다. 계획이 거절되면 실행도 결과 저장도 없으므로 계획 전용 사유는 InconclusiveReasons(저장 검사)에 넣지 않는다.
+var PlanReasons = append(append([]string(nil), InconclusiveReasons...), ReasonObjectIDNotSupported)
 
 // Source는 원래 회차에서 읽은 것이다. 준비 서비스가 그 회차 디렉터리(동결 선언·정책 출처·E③ 결과)와 그 회차 정책의
 // 계정 자격 판에서 채운다.
@@ -209,7 +217,8 @@ func Prepare(src Source, cur Current) (Plan, string) {
 
 // prepareReadBased는 읽기 기반으로 확정된 후보의 재현 계획이다. 원래 객체와 계정 방향은 그 확정을 한 후속 검토 실행 기록에서만
 // 온다. 기록이 동결 선언과 어긋나면 보내지 않고 original_request_unavailable이다. 생성 선언을 쓰지 않으므로 조회 전용 종류도
-// 되고(Confirmable 대신 ReadComparable), 객체 ID가 질의 값인 종류는 실행 결속에 값이 남지 않아 안 된다.
+// 되고(Confirmable 대신 ReadComparable), 객체 ID가 질의 값인 종류는 실행 결속에 값이 남지 않아 안 된다. 기록은 맞는데 객체
+// ID에 이스케이프가 필요한 글자가 있으면 object_id_not_supported다.
 func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) (Plan, string) {
 	rb := *src.ReadBased
 	if !decl.ReadComparable() || decl.Read.IDQuery != "" {
@@ -255,10 +264,11 @@ func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) 
 	if exact == "" || raw == "" || exact != rb.ObjectPaths[0] {
 		return Plan{}, ReasonOriginalRequestUnavailable
 	}
-	// 이행점검 실행은 계획 경로를 E② 정확 경로 규칙으로 보내고, 그 규칙은 이스케이프가 필요한 글자를 받지 않는다. 표식 계획과
-	// 같이, 이스케이프가 필요한 객체 ID(보낼 경로가 디코드 경로와 다름)는 승인·송신 전에 여기서 거절한다.
+	// 이행점검 실행은 계획 경로를 E② 정확 경로 규칙으로 보내고, 그 규칙은 이스케이프가 필요한 글자를 받지 않는다. 이스케이프가
+	// 필요한 객체 ID(보낼 경로가 디코드 경로와 다름)는 승인·송신 전에 여기서 거절한다. 실행 기록은 온전히 있으므로 기록이 없을
+	// 때의 사유와 구별한다(알려진 한계).
 	if raw != exact || strings.ContainsAny(id, "/?#;{}") {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return Plan{}, ReasonObjectIDNotSupported
 	}
 	if cur.Allows == nil || !cur.Allows("GET", exact) || !cur.Allows("GET", src.Declaration.Identity.Path) {
 		return Plan{}, ReasonScopeChanged
