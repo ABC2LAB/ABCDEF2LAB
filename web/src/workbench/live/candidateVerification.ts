@@ -760,7 +760,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   execution_failed: "후속 실행을 마치지 못함(자동으로 다시 보내지 않음)",
   execution_interrupted: "후속 실행이 끊김(자동으로 다시 보내지 않음)",
   approval_mode_unsupported:
-    "원본 회차가 사용자 승인 등 사전 승인 범위가 아닌 방식이라 재현 검증을 시작하지 않음(AI 자동 · 설치 범위 회차만 지원)",
+    "원본 회차의 승인 방식으로 재현 검증을 시작할 수 없음(사용자 승인 회차는 읽기 비교만 가능하며 표식 확정은 제외)",
   reset_confirmation_missing: "지난 확정 단계 쓰기의 초기화 확인이 필요해 시작하지 않음",
   previous_markers_present: "지난 확정 단계 시험 객체가 남아 있어 시작하지 않음",
   reset_state_unavailable: "대상 초기화 상태를 읽지 못해 시작하지 않음",
