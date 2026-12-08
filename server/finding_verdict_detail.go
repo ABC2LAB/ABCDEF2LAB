@@ -980,8 +980,10 @@ func verifyProductVerdictDetail(taskID, exploration int64, r verdictDetailRow) (
 		}
 	}
 	// 저장 검사(uniqueMatching)와 같이 사유·후보는 겹치지 않는다. 다시 서명한 위조 행이 겹친 값을 가지면 그 행만 진위
-	// 실패다(화면 파서가 응답 전체를 거절하지 않게, #808 리뷰).
-	if !verdictDetailUnique(payload.OracleReasons, func(r string) bool { return accessMapReason(oracle.JudgeReason(r)) }) ||
+	// 실패다(화면 파서가 응답 전체를 거절하지 않게, #808 리뷰). 판정 사유는 판정기가 낼 수 있는 사유여야 한다. 접근통제 지도의
+	// 표식 판정 사유 목록(accessMapReason)으로 보면 읽기 기반·기능 수준 확정의 사유가 진위 실패로 읽힌다(12/8 실제 회차 이행점검
+	// 계획 거절).
+	if !verdictDetailUnique(payload.OracleReasons, func(r string) bool { return oracle.KnownReason(oracle.JudgeReason(r)) }) ||
 		!verdictDetailUnique(payload.ProductReasons, verdictDetailProductCode.MatchString) ||
 		!verdictDetailUnique(payload.CandidateRefs, verdictDetailProductRef.MatchString) {
 		return out, false
