@@ -9,7 +9,7 @@
     기록(`evidence-checkpoints.jsonl`, 예전 실행은 `evidence-checkpoints.json`: 체크포인트 수). 제품 #810 뒤에 생긴다. 선언 없는 회차는 근거를 묻지 않으므로 근거 기록이
     없고 봉인 확인이 0개여야 한다.
 E② 저널 한 줄은 e2proxy 저널 줄(`{"Kind": "header"|"event", "Header"|"Record": …, "MAC": …}`)이고 사건은 `Record.Event`다.
-원문은 메모리에서만 보고, 사건마다 (단계, 프로그램, 결정, 사유)의 어휘 값별 개수와 E③ 사건 수만 남긴다. 어휘 모양이 아닌
+원문은 메모리에서만 보고, 사건마다 (단계, 프로그램, 결정, 사유, 거부 세부 사유)의 어휘 값별 개수와 E③ 사건 수만 남긴다. 어휘 모양이 아닌
 값은 `invalid`로 센다(값을 옮기지 않는다). 저널 검증(HMAC·체크포인트)은 하지 않는다: 이 파일은 사건 종류·수의 근거이고, 통제
 대조는 v3 수집(#785)의 몫이다. 표식 등록은 저널에 따로 남지 않는다(E② 실행의 메모리 값). 비활성 회차는 e3contract.Run이
 표식을 만들기 전에 끝나므로 E③ 사건 0건과 결과 파일 상태로 본다.
@@ -21,13 +21,16 @@ import json
 import re
 from collections import Counter
 
-FORMAT = "abc2lab.e3-traces/v1"
+# v2: 사건 종류 키에 거부 세부 사유(denial_detail)를 더했다(키가 네 칸에서 다섯 칸). v1 기록과 키를 그대로 대조하지 않는다.
+FORMAT = "abc2lab.e3-traces/v2"
 EVIDENCE_NAME = "e3-traces.json"
 # E③ 프로그램 호출 종류(e2proxy.ProgramE3Identity·ProgramE3Create·ProgramE3Read = 목적 e3_identity·e3_create·e3_read).
 E3_PROGRAMS = frozenset({"e3_identity", "e3_create", "e3_read"})
 # E③ 감사 칸(e2proxy.E3Audit, 사건에 펼쳐 들어간다). 이 칸이 있으면 프로그램 종류와 상관없이 E③ 사건이다.
 E3_AUDIT_FIELD = "e3_binding"
-KIND_FIELDS = ("stage", "program", "decision", "reason")
+# denial_detail은 policy_denied 거부 결과 행에만 있다(docs/contracts/e2-denial-detail.md). 회차별로 평가 내보내기의
+# denied_by_detail과 맞춰 보려고 센다(최민준 결정 12/08). 칸이 없는 행·옛 저널은 `-`다.
+KIND_FIELDS = ("stage", "program", "decision", "reason", "denial_detail")
 DECLARATION_WRITES = "confirmation_writes"
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 # 사건 시각(e2proxy Receipt.At, RFC 3339 UTC). 모양이 아니면 null로 둔다.

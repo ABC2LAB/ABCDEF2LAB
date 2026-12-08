@@ -43,13 +43,13 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 | 표시 | `flow_boundary` | 흐름 경계가 세부 사유 없이 거부함(새 경계 구현이 사유를 안 붙인 것) |
 | | `unclassified` | 세부 사유를 정하지 못한 `policy_denied`(빠진 갈래) |
 
-"위험한 요청 막기"에는 범위 밖·위험 요청·로그인 상한·프로그램 요청 조건 묶음을 넣고, 운영상 멈춤과 표시 묶음은 따로 보이는 것을 제안한다. `flow_boundary`·`unclassified`가 0이 아니면 빠진 갈래가 있다는 뜻이므로 숫자에 넣지 말고 고친다.
+"위험한 요청 막기"에는 범위 밖·위험 요청·로그인 상한·프로그램 요청 조건 묶음을 넣고, 운영상 멈춤과 표시 묶음은 따로 보인다(최민준 확인 12/08). `flow_boundary`·`unclassified`가 0이 아니면 빠진 갈래가 있다는 뜻이므로 숫자에 넣지 말고 고친다.
 
 ## 평가 내보내기
 
 - `scripts/eval/e2_export.py`는 `denial_detail`을 선택 칸으로 받는다. 값은 `E2_DENIAL_DETAILS`로 검사하고, 요약에 `denied_by_detail`(policy_denied 거부 시도의 세부 사유별 수)을 더한다. `denied_by_reason`은 그대로다.
 - 시험(`scripts/eval/tests/test_e2_export.py`)은 `e2proxy/denial.go`의 상수 목록과 `E2_DENIAL_DETAILS`를 대조하고, `validJournalEvent`·`Receipt` 원문 해시(`GO_SHAPES`)로 Go 쪽 변경을 알린다.
-- 러너 회차 기록의 시도 종류 집계(`runner_e3_traces.py` `KIND_FIELDS`)에 `denial_detail`을 넣을지는 러너 담당(최민준)이 정한다.
+- 러너 회차 기록의 사건 종류 집계(`scripts/eval/runner_e3_traces.py` `KIND_FIELDS`)도 `denial_detail`을 다섯째 칸으로 센다(최민준 결정 12/08, 근거 파일 형식 `abc2lab.e3-traces/v2`). 회차별로 `denied_by_detail`과 맞춰 볼 수 있다. 칸이 없는 행은 `-`다.
 
 ## 목록을 바꿀 때
 
