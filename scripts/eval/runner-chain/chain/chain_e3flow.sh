@@ -26,7 +26,9 @@ echo "chain_start $(date -u +%FT%TZ) sha=$S8 targets=$TG requests=$MR initial_on
 # 시작 전 검사 결과(어느 방식으로 읽었는지 포함)를 한 줄 JSON으로 모아 결과 폴더 run-meta.json에 넘긴다.
 GATES=$(mktemp); export CHAIN_GATES_FILE=$GATES
 # 디스크: WSL이면 Windows 드라이브(JINDO_WIN_DRIVE, 기본 D), 아니면 Docker 데이터 폴더 df. 기준 E3F_D_MIN(기본 50GB). 못 읽으면 시작 안 함.
-DISK=$(MIN_DISK_GB=${E3F_D_MIN:-50} python3 -I $G/resources.py disk); DRC=$?
+# 모델 호출 기록(llm_records)은 회차당 최대 1GiB까지 커질 수 있어 대상 수만큼 디스크 기준에 더한다(#1196).
+NT=$(echo $TG | wc -w); DNEED=$(( ${E3F_D_MIN:-50} + NT * ${E3F_LLM_RECORDS_GB_PER_RUN:-1} ))
+DISK=$(MIN_DISK_GB=$DNEED python3 -I $G/resources.py disk); DRC=$?
 echo "disk $DISK"; echo "$DISK" >> $GATES
 [ $DRC = 0 ] || { echo "disk_low_or_unknown — 시작 안 함"; exit 2; }
 CLK=$(python3 -I $G/clock_drift.py 70 0.5); CRC=$?; echo "$CLK"
