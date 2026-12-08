@@ -267,6 +267,13 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	if !ok || len(related) != 1 {
 		t.Fatalf("related_tasks: %#v", overview["related_tasks"])
 	}
+	// 모두 읽었으면 조회 실패 표시는 붙지 않는다(정상 회차의 모델 입력은 그대로).
+	if v, has := overview["unavailable"]; has {
+		t.Fatalf("readable overview must not carry unavailable: %#v", v)
+	}
+	if v, has := related[0]["unavailable"]; has {
+		t.Fatalf("readable related task must not carry unavailable: %#v", v)
+	}
 	if related[0]["source_task_id"] != source.ID || related[0]["inherited"] != true {
 		t.Fatalf("related source provenance: %#v", related[0])
 	}
