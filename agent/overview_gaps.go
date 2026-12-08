@@ -3,6 +3,7 @@ package agent
 import (
 	"log"
 	"slices"
+	"strings"
 )
 
 // overviewUnavailableNote는 빠진 칸을 0건·빈 목록으로 읽지 말라는 설명이다. 모델이 읽는 글이라 영어다.
@@ -38,6 +39,28 @@ func (g *overviewGaps) attach(out map[string]any) {
 		return
 	}
 	out["unavailable"] = map[string]any{"fields": g.fields, "note": overviewUnavailableNote}
+}
+
+// dropCoverageGaps는 Worker 보기에서 coverage를 지운 뒤 unavailable에 남은 coverage 칸 이름을 뺀다. Worker에게
+// 보이지 않는 칸이 빠졌다는 안내를 주지 않으려는 것이다(#1185 민준 리뷰). 남는 이름이 없으면 unavailable도 뺀다.
+// 이름 목록은 새로 만들어 Planner 쪽 값과 나눠 쓰지 않는다.
+func dropCoverageGaps(data map[string]any) {
+	u, ok := data["unavailable"].(map[string]any)
+	if !ok {
+		return
+	}
+	fields, _ := u["fields"].([]string)
+	kept := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if field != "coverage" && !strings.HasPrefix(field, "coverage.") {
+			kept = append(kept, field)
+		}
+	}
+	if len(kept) == 0 {
+		delete(data, "unavailable")
+		return
+	}
+	data["unavailable"] = map[string]any{"fields": kept, "note": u["note"]}
 }
 
 // workerOutputText는 Worker 결과로 모델에 줄 글을 고른다. 상세가 원래 비어 있으면 요약을 그대로 쓰고,

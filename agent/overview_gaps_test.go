@@ -94,6 +94,32 @@ func TestGraphOverviewMarksUnreadableFieldsInsteadOfZero(t *testing.T) {
 			t.Errorf("%s input still reports a failed read as zero: %s", name, rendered)
 		}
 	}
+	// Worker 보기는 coverage를 지우므로 그 칸 이름도 안내하지 않는다. Planner는 그대로 받는다(#1185 민준 리뷰).
+	if worker := renderWorkerGraphOverview(tools.graphOverviewData(context.Background())); strings.Contains(worker, "coverage.") {
+		t.Errorf("worker input names hidden coverage fields: %s", worker)
+	}
+	if !strings.Contains(renderGraphOverview(overview), "coverage.denominator") {
+		t.Error("planner input lost the coverage field names")
+	}
+}
+
+// coverage 칸만 빠졌으면 Worker 입력에는 unavailable 자체가 없다. 다른 칸이 같이 빠졌으면 그 이름만 남는다.
+func TestWorkerOverviewDropsHiddenCoverageGaps(t *testing.T) {
+	only := map[string]any{"facts": 3, "coverage": map[string]any{}, "unavailable": map[string]any{
+		"fields": []string{"coverage.denominator", "coverage.pct"}, "note": overviewUnavailableNote}}
+	if rendered := renderWorkerGraphOverview(only); strings.Contains(rendered, "unavailable") {
+		t.Fatalf("coverage-only gap must not reach the worker: %s", rendered)
+	}
+	fields := []string{"facts", "coverage.pct"}
+	mixed := map[string]any{"coverage": map[string]any{}, "unavailable": map[string]any{"fields": fields, "note": overviewUnavailableNote}}
+	rendered := renderWorkerGraphOverview(mixed)
+	if !strings.Contains(rendered, `"fields":["facts"]`) || strings.Contains(rendered, "coverage") ||
+		!strings.Contains(rendered, overviewUnavailableNote) {
+		t.Fatalf("mixed gap must keep only visible fields: %s", rendered)
+	}
+	if !slices.Equal(fields, []string{"facts", "coverage.pct"}) {
+		t.Fatalf("shared field list changed: %v", fields)
+	}
 }
 
 func TestRelatedTaskOverviewMarksUnreadableFieldsPerSource(t *testing.T) {
@@ -161,5 +187,64 @@ func TestWorkerOutputTextSeparatesFailedDetailFromEmptyDetail(t *testing.T) {
 	}
 	if failed == workerOutputText("", nil, summary) {
 		t.Fatal("failed detail and empty detail must not read the same")
+	}
+}
+
+// 접힌 요약은 읽었는데 그 구성원만 못 읽었으면 그 항목에 member_count를 싣지 않는다. 0을 실으면 빈 요약으로 읽힌다
+// (#1185 민준 리뷰). 구성원 조회만 실패시키려고 연결 표(exploration_edges)를 다른 트랜잭션이 잠근 동안, 짧은 잠금 대기
+// 시간을 둔 연결 하나로 읽는다. 요약 노드(exploration_nodes)는 그대로 읽힌다.
+func TestColdDigestsOmitMemberCountWhenMembersUnreadable(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTask("digest members unreadable", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	store := d.Exploration(task.ExplorationID)
+	member, err := store.AddNode(db.KindFact, map[string]any{"summary": "cooled"}, 5, "confirmed", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddDigest(map[string]any{"body": "folded facts"}, []int64{member}); err != nil {
+		t.Fatal(err)
+	}
+	dsn, _, err := db.DSN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shortDB.Close() })
+	shortDB.SetMaxOpenConns(1)
+	if _, err := shortDB.Exec(`SET lock_timeout = '200ms'`); err != nil {
+		t.Fatal(err)
+	}
+	short := (&db.DB{DB: shortDB}).Exploration(task.ExplorationID)
+
+	shown, _, err := coldDigestsRecent(short, 10)
+	if err != nil || len(shown) != 1 || shown[0]["member_count"] != 1 {
+		t.Fatalf("readable digest: %#v err=%v", shown, err)
+	}
+
+	lock, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err := lock.Exec(`LOCK TABLE exploration_edges IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	shown, _, err = coldDigestsRecent(short, 10)
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || len(shown) != 1 || shown[0]["body"] != "folded facts" {
+		t.Fatalf("digest with unreadable members must stay listed: %#v err=%v", shown, err)
+	}
+	if v, has := shown[0]["member_count"]; has {
+		t.Fatalf("unreadable members must not be reported as a count: member_count=%#v", v)
 	}
 }
