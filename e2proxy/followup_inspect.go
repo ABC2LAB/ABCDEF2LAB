@@ -126,3 +126,85 @@ func InspectFollowupRead(resp *http.Response, body []byte, dataPath, statusPath,
 	digest := followupValueDigest(key, "followup-field", field)
 	return normal, digest != "", digest
 }
+
+// FollowupObjectSpec은 읽기 기반으로 확정된 후보의 이행점검이 조회 응답을 볼 때 쓰는 그 종류의 동결 선언 값과 원래 객체 ID다
+// (E③ 읽기 기반 조회 ObjectSpec과 같은 칸).
+type FollowupObjectSpec struct {
+	DataPath, StatusPath, NormalValue string
+	OwnerPath                         string
+	OwnerOnlyFields                   []string
+	ItemPath, ItemIDField             string
+	ObjectID                          string
+}
+
+// InspectFollowupObjectRead는 읽기 기반 이행점검의 조회 응답을 E③ 읽기 기반 조회(inspectObjectRead)와 같은 규칙으로 줄인다
+// (결정안 docs/remediation-followup-read-based-decision.md §3-3). 돌려주는 것은 정상 여부, 소유자 칸 값의 신원 digest
+// (InspectFollowupIdentity와 같은 digest라 같은 실행의 신원 확인 결과와 바로 비교한다), 소유자 전용 칸 값 전체의 digest다.
+//   - 2xx가 아니면 비정상, JSON이 아니거나 상태 칸이 없으면 모름, 상태 값이 다르거나 명시적인 오류 봉투면 비정상이다.
+//   - 배열 응답 종류는 요청한 객체 ID와 원소 ID 칸이 같은 원소가 정확히 하나일 때만 그 원소를 본다.
+//   - 소유자 전용 칸이 하나라도 없거나 비었거나, 요청한 객체 ID만 되돌린 값이면 present가 거짓이다(비교 근거가 아니다).
+//
+// 값 원문은 남기지 않는다.
+func InspectFollowupObjectRead(resp *http.Response, body []byte, spec FollowupObjectSpec, key []byte) (normal oracle.CheckState, ownerDigest string, present bool, dataDigest string) {
+	if resp == nil {
+		return oracle.StateUnknown, "", false, ""
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return oracle.StateNo, "", false, ""
+	}
+	root, ok := followupJSON(resp, body)
+	if !ok || spec.DataPath == "" || spec.OwnerPath == "" || len(spec.OwnerOnlyFields) == 0 || spec.ObjectID == "" {
+		return oracle.StateUnknown, "", false, ""
+	}
+	normal = oracle.StateYes
+	if spec.StatusPath != "" {
+		status, found := e3JSONPath(root, spec.StatusPath)
+		if !found {
+			return oracle.StateUnknown, "", false, ""
+		}
+		if status != spec.NormalValue {
+			return oracle.StateNo, "", false, ""
+		}
+	}
+	data := root
+	if spec.DataPath != "." {
+		if data, ok = e3JSONPath(root, spec.DataPath); !ok {
+			return normal, "", false, ""
+		}
+	}
+	if objectErrorEnvelope(root) || objectErrorEnvelope(data) {
+		return oracle.StateNo, "", false, ""
+	}
+	if spec.ItemPath != "" {
+		item, found := selectObjectItem(data, spec.ItemPath, spec.ItemIDField, spec.ObjectID)
+		if !found {
+			return normal, "", false, ""
+		}
+		data = item
+		if objectErrorEnvelope(data) {
+			return oracle.StateNo, "", false, ""
+		}
+	}
+	if owner, found := e3JSONPath(data, spec.OwnerPath); found {
+		switch value := owner.(type) {
+		case string:
+			ownerDigest = followupValueDigest(key, "followup-subject", value)
+		case json.Number:
+			ownerDigest = followupValueDigest(key, "followup-subject", string(value))
+		}
+	}
+	values := make(map[string]any, len(spec.OwnerOnlyFields))
+	for _, field := range spec.OwnerOnlyFields {
+		value, found := e3JSONPath(data, field)
+		if !found || !nonEmptyJSON(value) || objectIDReflected(value, spec.ObjectID) {
+			return normal, ownerDigest, false, ""
+		}
+		values[field] = value
+	}
+	canonical, err := json.Marshal(values)
+	if err != nil {
+		return normal, ownerDigest, false, ""
+	}
+	dataDigest = followupValueDigest(key, "followup-object-data", string(canonical))
+	return normal, ownerDigest, dataDigest != "", dataDigest
+}
