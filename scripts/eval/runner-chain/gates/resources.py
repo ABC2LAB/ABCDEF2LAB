@@ -16,7 +16,10 @@ what = sys.argv[1] if len(sys.argv) > 1 else "all"
 MIN_COMMIT_GB = float(os.environ.get("MIN_COMMIT_GB", "4"))
 MIN_AVAIL_GB = float(os.environ.get("MIN_AVAIL_GB", "3"))
 MIN_DISK_GB = float(os.environ.get("MIN_DISK_GB") or os.environ.get("E3F_D_MIN") or "50")
+# WSL 디스크(vhdx)가 있는 Windows 드라이브 글자 하나. 글자 하나가 아니면 PowerShell에 넘기지 않고 못 읽음으로 끝낸다.
 DRIVE = os.environ.get("JINDO_WIN_DRIVE", "D")
+if not (len(DRIVE) == 1 and DRIVE.isascii() and DRIVE.isalpha()):
+    DRIVE = "missing"
 POWERSHELL = os.environ.get("JINDO_POWERSHELL", "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
 
 
@@ -41,10 +44,11 @@ def mem_available_gb():
 
 def powershell(command: str):
     try:
-        done = subprocess.run([POWERSHELL, "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60)
+        # 바이트로 받는다: 한국어 Windows 오류 글(CP949)이 섞여도 해독 오류로 죽지 않고 '못 읽음'으로 끝나게
+        done = subprocess.run([POWERSHELL, "-NoProfile", "-Command", command], capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    value = done.stdout.strip().replace("\r", "")
+    value = done.stdout.decode("utf-8", errors="replace").strip().replace("\r", "")
     return int(value) if value.isdigit() else None
 
 
@@ -78,7 +82,9 @@ if what in ("memory", "all"):
     out["memory"] = mem
 if what in ("disk", "all"):
     if wsl:
-        size = powershell(f"[math]::Floor((Get-PSDrive {DRIVE}).Free/1GB)")
+        # 드라이브가 없으면 Free가 비어 0 GB로 읽히므로(그러면 '모자람'으로 기다린다) 먼저 있는지 보고, 없으면 못 읽음으로 끝낸다
+        size = None if DRIVE == "missing" else powershell(
+            f"$d = Get-PSDrive {DRIVE} -ErrorAction SilentlyContinue; if ($d) {{ [math]::Floor($d.Free/1GB) }} else {{ 'missing' }}")
         disk = {"method": f"wsl_powershell_drive_{DRIVE}", "free_gb": size, "min_gb": MIN_DISK_GB}
     else:
         root = docker_root()
