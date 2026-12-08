@@ -112,6 +112,31 @@ func TestObservedTimeNotAheadIsUnchanged(t *testing.T) {
 	}
 }
 
+// 미래 시각 판정에는 여유가 없다(결정안 §3-1): 관찰 시각이 읽은 때보다 조금이라도 뒤면 처음 본 때에 읽은 시각을 쓰고 시계
+// 어긋남 기록을 남긴다. 읽은 때를 정해 주려고 싣기 함수를 직접 부른다.
+func TestObservedTimeAheadHasNoTolerance(t *testing.T) {
+	for name, ahead := range map[string]time.Duration{"1ns": time.Nanosecond, "300ms": 300 * time.Millisecond, "1s": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _, b := explorationFixture(t, Manual)
+			row := observationFor(b, 1, "/read/api")
+			readAt := row.At.Add(-ahead)
+			c.mu.Lock()
+			n, err := c.recordObservedLocked(t.Context(), b, 1, observationRead{o: row, readAt: readAt})
+			c.mu.Unlock()
+			if err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+			facts := c.DiscoveryInventory()
+			if len(facts) != 1 || !facts[0].At.Equal(row.At) || !facts[0].FirstAt.Equal(readAt) {
+				t.Fatal("관찰 시각·처음 본 때", facts, readAt)
+			}
+			if kinds := eventKinds(t, c); kinds[EventExplorationObservedTimeAhead] != 1 || kinds["exploration_observed"] != 0 {
+				t.Fatal("시계 어긋남 기록", kinds)
+			}
+		})
+	}
+}
+
 // 시험 3·4: 관찰 하나의 모양 오류는 그 관찰만 건너뛴다. 발견 목록에 올리지 않고, 순번을 전진시켜 다시 읽어도 두 번 세지 않고,
 // 다음 순번의 정상 관찰은 실린다. 전달되지 않은 행만 탐색 요청 수에 더하지 않는다.
 func TestObservedShapeErrorSkipsOnlyThatObservation(t *testing.T) {

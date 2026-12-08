@@ -62,6 +62,69 @@ func TestExplorationPipelineLoadsObservationsStampedAheadOfHostClock(t *testing.
 	if observed != 3 {
 		t.Fatal("미래 시각 관찰이 발견 목록에 실리지 않음", observed)
 	}
+	if noted := timeAheadNotes(t, log, ahead); noted != 3 {
+		t.Fatalf("시계 어긋남 기록 %d건, 기대 3건(크롤 2·작업자 도구 1)", noted)
+	}
+}
+
+// 상한 마감 뒤 싣는 관찰도 미래 시각이면 그대로 싣고, 어긋난 크기를 회차 진단 로그에 남긴다. 마감은 세션 닫기가 새 문맥으로
+// 부르므로 회차의 관측기를 따로 넘겨야 기록이 남는다.
+func TestExplorationPipelineCapCloseObservationAheadOfHostClockIsLogged(t *testing.T) {
+	const ahead = 10 * time.Minute
+	server, task, o, b, _, http, _ := pipelineFixture(t)
+	o.RecordCapClose = func(context.Context) {}
+	factory := o.OpenHost
+	o.OpenHost = func(ctx context.Context, binding exploration.Binding, w *agent.Worker) (ExplorationPipelineHost, error) {
+		host, err := factory(ctx, binding, w)
+		// 상태 조회가 먼저 닫힘을 보는 길과 섞이지 않게 조회 간격을 늘린다.
+		host.Session.StatusInterval = time.Second
+		reader := host.Reader.(*pipelinePrivateReader)
+		sequences := host.Sequences
+		stopped := false
+		var capClose []uint64
+		host.Sequences = func(ctx context.Context, fb diagnosisflow.ExplorationBinding) ([]uint64, error) {
+			if http.navigate.Load() > 0 && !stopped {
+				// 도구가 끝낸 관찰 하나를 발견에 싣기 전에 경계가 상한으로 닫힌다.
+				reader.mu.Lock()
+				capClose = append(capClose, reader.add("/read/last-one", diagnosisflow.SourceBrowserXHR, nil))
+				b.lease.stop(exploration.CapExhausted)
+				reader.mu.Unlock()
+				stopped = true
+			}
+			return sequences(ctx, fb)
+		}
+		host.CapCloseSequences = func(context.Context, diagnosisflow.ExplorationBinding) ([]uint64, error) {
+			return append([]uint64(nil), capClose...), nil
+		}
+		host.Reader = aheadObservationReader{ExplorationReader: reader, ahead: ahead}
+		return host, err
+	}
+	log, err := diagnosticlog.Create(t.TempDir(), "run", 0, o.Binding.RunRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := server.RunExplorationPipeline(diagnosticlog.With(t.Context(), log), task, o)
+	snapshot, _ := o.Workflow.Snapshot()
+	if err != nil || result.Status != "PARTIAL" || result.Reason != "cap_exhausted" || snapshot.Stage != "diagnosing" {
+		t.Fatal("상한 마감이 진단으로 넘어가지 않음", err, result.Status, result.Reason, snapshot.Stage)
+	}
+	loaded := false
+	for _, fact := range o.Workflow.DiscoveryInventory() {
+		if fact.Path == "/read/last-one" {
+			loaded = fact.Confidence == "observed" && fact.At.After(time.Now().Add(ahead/2)) && fact.FirstAt.Before(time.Now().Add(ahead/2))
+		}
+	}
+	if !loaded {
+		t.Fatal("상한 마감 뒤 미래 시각 관찰이 원래 시각으로 실리지 않음")
+	}
+	if noted := timeAheadNotes(t, log, ahead); noted != 3 {
+		t.Fatalf("시계 어긋남 기록 %d건, 기대 3건(크롤 2·상한 마감 1)", noted)
+	}
+}
+
+// timeAheadNotes는 진단 로그를 닫고 시계 어긋남 기록(exploration_observation_checked) 수를 센다.
+func timeAheadNotes(t *testing.T, log *diagnosticlog.Logger, ahead time.Duration) int {
+	t.Helper()
 	if err := log.Close(); err != nil || log.Err() != nil || log.Incomplete() {
 		t.Fatalf("진단 로그 상태: close=%v err=%v incomplete=%v", err, log.Err(), log.Incomplete())
 	}
@@ -78,14 +141,12 @@ func TestExplorationPipelineLoadsObservationsStampedAheadOfHostClock(t *testing.
 		if e.Event != "exploration_observation_checked" {
 			continue
 		}
-		// 어긋난 크기는 밀리초다. 시험이 도는 동안 흐른 시간만큼만 줄어든다.
+		// 어긋난 크기는 밀리초다. 시험이 도는 동안 흐른 시간이나 벽시계 보정만큼만 달라진다.
 		if e.ReasonCode != "observation_time_ahead" || e.Component != "server" || e.Stage != "exploration" || e.Status != "completed" || e.Level != "WARN" ||
-			e.DurationMS > ahead.Milliseconds() || e.DurationMS < (ahead-time.Minute).Milliseconds() {
+			e.DurationMS > (ahead+time.Minute).Milliseconds() || e.DurationMS < (ahead-time.Minute).Milliseconds() {
 			t.Fatalf("exploration_observation_checked 줄: %+v", e)
 		}
 		noted++
 	}
-	if noted != 3 {
-		t.Fatalf("시계 어긋남 기록 %d건, 기대 3건(크롤 2·작업자 도구 1)", noted)
-	}
+	return noted
 }
