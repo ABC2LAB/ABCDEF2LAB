@@ -35,7 +35,6 @@ type productRoleFlowEndpoint struct {
 	roles    *productRoleDB
 	job      diagnosisprep.Job
 	reader   productPreparationEndpoint
-	planTTL  time.Duration
 	mu       sync.Mutex
 	problems []string
 }
@@ -80,12 +79,8 @@ func (e *productRoleFlowEndpoint) Call(ctx context.Context, r diagnosisprep.Requ
 			return diagnosisprep.Response{}, err
 		}
 		e.readOriginals(ctx, "plan", request)
-		ttl := e.planTTL
-		if ttl == 0 {
-			ttl = 10 * time.Minute
-		}
 		plan := db.FollowupPlan{Digest: productRoleHex(), ScopeDigest: productRoleHex(),
-			MaxRequests: len(request.Items) * followup.MaxRequestsPerItem, RequestTimeoutMS: 10000, ExpiresAt: time.Now().UTC().Add(ttl)}
+			MaxRequests: len(request.Items) * followup.MaxRequestsPerItem, RequestTimeoutMS: 10000, ExpiresAt: time.Now().UTC().Add(10 * time.Minute)}
 		if err := store.PlanRemediationFollowup(ctx, id, plan); err != nil {
 			e.note("plan: 계획 저장(runtime): %v", err)
 			return diagnosisprep.Response{}, err
@@ -399,7 +394,9 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 			}
 		}
 	}
-	// 6) 재시작 복구(runtime): 실행 중이던 요청은 failed, 기한 지난 승인 대기는 expired.
+	// 6) 재시작 복구(runtime): 실행 중이던 요청은 failed, 기한 지난 승인 대기는 expired. 만료는 복구가 보는 시계를 정해 줘서
+	// 본다. 짧은 만료를 걸고 벽시계가 흐르기를 기다리면(1.5초 만료 + 2초 대기) 벽시계가 뒤로 보정되거나 실행이 느릴 때
+	// 여유가 모자라 실패한다(2026-12-08, 벽시계가 32초마다 1.2초 뒤로 가는 PC에서 전체 실행 5번 중 3번).
 	if _, ok := create("role-flow-recover-006"); ok {
 		if planned, ok := plan("role-flow-recover-006"); ok {
 			if approved, ok := decide("approve", "role-flow-recover-006", planned.Plan.Digest, 200); ok {
@@ -407,21 +404,33 @@ func TestProductFollowupFlowInstalledRoles(t *testing.T) {
 			}
 		}
 	}
-	endpoint.planTTL = 1500 * time.Millisecond
-	if _, ok := create("role-flow-expire-007"); ok {
-		plan("role-flow-expire-007")
-	}
-	endpoint.planTTL = 0
-	time.Sleep(2 * time.Second)
-	step("재시작 복구(runtime)")
-	if err := (&urlPreparationRuntime{}).recoverRemediationFollowups(ctx, roles.runtime); err != nil {
-		flowProblems = append(flowProblems, fmt.Sprintf("재시작 복구(runtime): %v", err))
-	}
-	for key, want := range map[string]string{"role-flow-recover-006": "failed", "role-flow-expire-007": "expired"} {
-		step("복구 뒤 조회(api) " + key)
-		if code, got, body := call("GET", base+"?request_id="+key, nil); expect("복구 뒤 조회 "+key, code, 200, body) && got.Latest.State != want {
-			flowProblems = append(flowProblems, fmt.Sprintf("복구 뒤 %s: 상태 %q(기대 %s)", key, got.Latest.State, want))
+	var expires time.Time
+	if created, ok := create("role-flow-expire-007"); ok {
+		if _, ok := plan("role-flow-expire-007"); ok {
+			step("계획 만료 시각 읽기(runtime) role-flow-expire-007")
+			if stored, err := runtimeStore.RemediationFollowupRequestByID(ctx, created.ID); err != nil || stored.Plan == nil {
+				flowProblems = append(flowProblems, fmt.Sprintf("계획 만료 시각 읽기(runtime): %v", err))
+			} else {
+				expires = stored.Plan.ExpiresAt
+			}
 		}
+	}
+	recoverAt := func(name string, at time.Time, want map[string]string) {
+		step("재시작 복구(runtime) " + name)
+		if err := (&urlPreparationRuntime{now: func() time.Time { return at }}).recoverRemediationFollowups(ctx, roles.runtime); err != nil {
+			flowProblems = append(flowProblems, fmt.Sprintf("재시작 복구(runtime) %s: %v", name, err))
+		}
+		for key, state := range want {
+			step("복구 뒤 조회(api) " + key)
+			if code, got, body := call("GET", base+"?request_id="+key, nil); expect("복구 뒤 조회 "+key, code, 200, body) && got.Latest.State != state {
+				flowProblems = append(flowProblems, fmt.Sprintf("복구 뒤(%s) %s: 상태 %q(기대 %s)", name, key, got.Latest.State, state))
+			}
+		}
+	}
+	if !expires.IsZero() {
+		// 만료 직전의 복구는 실행 중이던 요청만 닫고 승인 대기는 그대로 둔다. 만료 시각의 복구가 승인 대기를 닫는다.
+		recoverAt("만료 직전", expires.Add(-time.Millisecond), map[string]string{"role-flow-recover-006": "failed", "role-flow-expire-007": "awaiting_approval"})
+		recoverAt("만료 시각", expires, map[string]string{"role-flow-recover-006": "failed", "role-flow-expire-007": "expired"})
 	}
 
 	endpoint.mu.Lock()
