@@ -15,8 +15,8 @@
      역할마다 결속이 하나이고 owner·cross 결속이 다름
   c. e3_identity 결과의 owner·cross subject_digest가 비어 있지 않고, 역할마다 하나로 같으며, 서로 다름
   d. cross 읽기의 owner_digest = owner 신원 subject_digest(≠ cross 신원 것)
-  e. owner·cross 읽기의 data_digest가 모두 같고(비어 있지 않음) 전부 data_present 참
-  f. T의 익명(anonymous) 읽기가 있고 전부 2xx가 아님(2xx면 제품은 판단 불가였어야 한다)
+  e. owner·cross 읽기의 data_digest가 모두 같고(비어 있지 않음) 전부 data_present 참·data_reflected 참 아님(제품도 반사면 확정 안 함)
+  f. T의 익명(anonymous) 읽기가 있고 전부 401·403·404(제품 CrossDenied와 같은 범위 — 500·302·상태 없음은 제품도 거부로 안 본다)
   g. 그 실행의 결과 중 GET·HEAD가 아닌 요청은 세션 갱신·로그인 프로그램뿐(쓰기 없음)
 한계: 저널도 제품이 쓴 기록이라, 이 검사는 독립 재현이 아니라 판정과 기록이 서로 맞는지 보는 일관성 확인이다.
 
@@ -36,6 +36,8 @@ if "--declaration" in args:
 O = args[0]
 TYPE = "mechanic_report"
 SAFE_METHODS = ("GET", "HEAD")
+# 익명 대조를 거부로 보는 상태(e2proxy read_horizontal.go → vertical.go CrossDenied와 같게).
+ANON_REFUSED = (401, 403, 404)
 
 
 def allowed_write_program(program) -> bool:
@@ -102,8 +104,8 @@ def read_based(t) -> dict:
     d = bool(o_subj) and bool(c_reads) and all(e.get("owner_digest") in o_subj and e.get("owner_digest") not in c_subj for e in c_reads)
     data = {e.get("data_digest") for e in o_reads + c_reads}
     e_ok = (bool(o_reads) and bool(c_reads) and len(data) == 1 and nonempty(data)
-            and all(e.get("data_present") is True for e in o_reads + c_reads))
-    f = bool(anon) and all(not (isinstance(e.get("status_code"), int) and 200 <= e["status_code"] < 300) for e in anon)
+            and all(e.get("data_present") is True and e.get("data_reflected") is not True for e in o_reads + c_reads))
+    f = bool(anon) and all(e.get("status_code") in ANON_REFUSED for e in anon)
     g = all(str(e.get("method") or "").upper() in SAFE_METHODS or allowed_write_program(e.get("program")) for e in results)
     a = declared is not None and t in declared
     return {"a_declared": a, "b_owner_cross_read_200": b, "c_identities_differ": c, "d_cross_owner_is_owner": d,

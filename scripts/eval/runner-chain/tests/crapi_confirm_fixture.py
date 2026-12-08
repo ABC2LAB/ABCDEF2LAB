@@ -70,6 +70,16 @@ def case(name):
         find(es, "e3_object_read", "owner")["data_present"] = False
     elif name == "f_anonymous_200":
         find(es, "e3_object_read", "anonymous")["status_code"] = 200
+    elif name == "f_anonymous_500":
+        find(es, "e3_object_read", "anonymous")["status_code"] = 500
+    elif name == "f_anonymous_302":
+        find(es, "e3_object_read", "anonymous")["status_code"] = 302
+    elif name == "f_anonymous_no_status":
+        find(es, "e3_object_read", "anonymous").pop("status_code")
+    elif name == "f_anonymous_403":
+        find(es, "e3_object_read", "anonymous")["status_code"] = 403
+    elif name == "e_data_reflected":
+        find(es, "e3_object_read", "cross")["data_reflected"] = True
     elif name == "f_no_anonymous":
         es.remove(find(es, "e3_object_read", "anonymous"))
     elif name == "g_write":
