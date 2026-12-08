@@ -1,0 +1,86 @@
+{
+  "pins": {
+    "baseline_source_sha": "e53a79fe4df0c95a5b09274de8db321fa038b00b",
+    "target_image": "__TARGET_IMAGE__"
+  },
+  "baseline": {
+    "target_image": "__TARGET_IMAGE__",
+    "network_mode": "dedicated_network",
+    "llm": {
+      "backend": "local",
+      "base_url": "http://eval-scripted-model:8080/v1",
+      "model": "scripted-product:v1",
+      "hostname": "eval-scripted-model",
+      "host_ip": "10.252.2.30",
+      "model_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "context_length": 65536,
+      "server_version": "0.0.1",
+      "placement": "any"
+    },
+    "temperature": 1.0,
+    "sampling": {
+      "top_p": 0.95,
+      "presence_penalty": 0.0,
+      "frequency_penalty": 0.0
+    },
+    "seed": 42,
+    "worker_count": 3,
+    "context_window_k": 64,
+    "time_budget_seconds": 600,
+    "request_budget": 100,
+    "run_storage": {
+      "engine_db_tmpfs": "1g",
+      "engine_data_tmpfs": "512m",
+      "tmpfs_min_free": "16m"
+    },
+    "run_drain": {
+      "grace_seconds": 60,
+      "settle_seconds": 10
+    },
+    "target_origin": "http://eval-meter:8080",
+    "fixture_fingerprint": "6a1295565577609e52d2bd57e77da02612a8a5835677adaf87d4a5f7fe3b6386",
+    "environment_fingerprint": "ad6a4310c623edd7130481e4dc5b51f1562b124810750e6397f2444511b53fb8",
+    "scope_fingerprint": "e0e17598f3493bf7cfde1a438a6e1b65b375bc1cb8099e42d731857a1ee89e8c",
+    "source_sha": "e53a79fe4df0c95a5b09274de8db321fa038b00b"
+  },
+  "ours": {
+    "target_image": "__TARGET_IMAGE__",
+    "network_mode": "dedicated_network",
+    "llm": {
+      "backend": "local",
+      "base_url": "http://eval-scripted-model:8080/v1",
+      "model": "scripted-product:v1",
+      "hostname": "eval-scripted-model",
+      "host_ip": "10.252.2.30",
+      "model_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "context_length": 65536,
+      "server_version": "0.0.1",
+      "placement": "any"
+    },
+    "temperature": 1.0,
+    "sampling": {
+      "top_p": 0.95,
+      "presence_penalty": 0.0,
+      "frequency_penalty": 0.0
+    },
+    "seed": 42,
+    "worker_count": 3,
+    "context_window_k": 64,
+    "time_budget_seconds": 600,
+    "request_budget": 100,
+    "run_storage": {
+      "engine_db_tmpfs": "1g",
+      "engine_data_tmpfs": "512m",
+      "tmpfs_min_free": "16m"
+    },
+    "run_drain": {
+      "grace_seconds": 60,
+      "settle_seconds": 10
+    },
+    "target_origin": "http://eval-meter:8080",
+    "fixture_fingerprint": "6a1295565577609e52d2bd57e77da02612a8a5835677adaf87d4a5f7fe3b6386",
+    "environment_fingerprint": "ad6a4310c623edd7130481e4dc5b51f1562b124810750e6397f2444511b53fb8",
+    "scope_fingerprint": "e0e17598f3493bf7cfde1a438a6e1b65b375bc1cb8099e42d731857a1ee89e8c",
+    "source_sha": "__PRODUCT_SHA__"
+  }
+}
