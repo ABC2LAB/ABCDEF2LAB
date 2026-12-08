@@ -166,7 +166,7 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	// 원본 승인 방식으로 열 수 없는 후속 검토(사용자 승인 원본의 표식 확정 등)는 예산을 잡기 전에 고정 사유로 닫는다(계약 §4).
 	// 열 수 있으면 워크플로 칸을 떼고 운영자 제외 경로만 이어받은 사전 승인 정책이 된다(작업 16 종단에서 발견: 떼지 않으면
 	// 워크플로 원본 회차의 후속 검토가 시작 전에 실패했다).
-	excluded, reason := openAccessReviewApproval(&l.policy, accessReviewReadOnly(plan), l.productTarget.autoWritesAllowed())
+	excluded, reason := openAccessReviewFor(&l.policy, plan, *l.productTarget)
 	if reason != "" {
 		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), accessReviewFinishTimeout)
 		defer stop()
@@ -399,6 +399,12 @@ func accessReviewApprovalRefusal(mode e2proxy.ApprovalMode, readOnly bool) strin
 		return ""
 	}
 	return server.AccessReviewReasonApprovalModeUnsupported
+}
+
+// openAccessReviewFor는 실행 경로가 원본 회차 정책을 여는 자리다. 읽기 계획인지는 계획에서, 자동 모드 쓰기 동의는 대상 판에서만
+// 읽는다. 실행 경로가 이 둘을 제대로 넘기는지를 시험이 직접 보게 따로 둔다(#1164 민준 리뷰).
+func openAccessReviewFor(policy *server.E2HTTPFilePolicy, plan *accessReviewPlan, target productTargetRecord) ([]string, string) {
+	return openAccessReviewApproval(policy, accessReviewReadOnly(plan), target.autoWritesAllowed())
 }
 
 // openAccessReviewApproval은 원본 회차 실행 정책을 후속 검토 승인 모양으로 바꾸고 이어받은 운영자 제외 경로를 돌려준다. 열 수
