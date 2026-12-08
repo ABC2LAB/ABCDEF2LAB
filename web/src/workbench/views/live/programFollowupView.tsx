@@ -156,7 +156,7 @@ export function ProgramSection({
         현황 · 대시보드 &apos;조치 완료&apos;에 넣지 않아요.
       </p>
       <p className={s.help}>
-        v1은 표식 기반 확정만 자동 재현해요. 읽기 기반 · 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
+        표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
       </p>
       {poll.error ? (
         <p className={s.err}>{`프로그램 재현 기록을 읽지 못했어요 — ${programErrorText(poll.error)}`}</p>
