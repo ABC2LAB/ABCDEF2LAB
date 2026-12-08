@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"path/filepath"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/oracle"
+	"github.com/Autumn-27/artex/server"
 )
 
 // 프로그램 이행점검의 원본 재현 입력(②) 읽기(docs/contracts/remediation-followup-program.md §2, #1067 이동찬 합의).
@@ -35,8 +38,14 @@ type productFollowupVerdict struct {
 // productFollowupRunAccounts).
 type productFollowupAccountsReader func(ctx context.Context, v productFollowupVerdict) (map[string]string, error)
 
+// productFollowupReadBasedReader는 판정 행의 회차가 읽기 기반 후속 검토(기존 객체를 조회만 해서 확정)였으면 그 실행 기록을
+// 돌려준다(제품은 productFollowupRunReadBased). 표식 확정 회차면 nil이다.
+type productFollowupReadBasedReader func(ctx context.Context, v productFollowupVerdict) (*followup.ReadBasedSource, error)
+
 // productFollowupSource는 판정 행과 회차 보호 입력으로 followup.Source를 만든다. 만들 수 없으면 확인 못 함 사유를 돌려준다.
-func productFollowupSource(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader) (followup.Source, string) {
+// readBased가 nil이면 읽기 기반 확정을 보지 않는다(표식 확정만).
+func productFollowupSource(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader,
+	readBased productFollowupReadBasedReader) (followup.Source, string) {
 	unavailable := func() (followup.Source, string) { return followup.Source{}, followup.ReasonOriginalRequestUnavailable }
 	if ctx == nil || ctx.Err() != nil || runsDir == "" || accounts == nil || !v.RecordIntact || v.SealInclusionFailed || v.ResourceType == "" {
 		return unavailable()
@@ -73,8 +82,15 @@ func productFollowupSource(ctx context.Context, runsDir string, v productFollowu
 	if err != nil || len(original) == 0 {
 		return unavailable()
 	}
-	return followup.Source{ResourceType: v.ResourceType, Verdict: v.Value, Declaration: decl, Policy: frozen.Policy,
-		Writes: res.Writes, Accounts: original}, ""
+	source := followup.Source{ResourceType: v.ResourceType, Verdict: v.Value, Declaration: decl, Policy: frozen.Policy,
+		Writes: res.Writes, Accounts: original}
+	if readBased != nil {
+		// 읽기 기반 후속 검토였는지와 그 실행 기록은 이 회차 실행 결속·실행 행에서만 읽는다. 읽지 못하면 계획을 만들지 않는다.
+		if source.ReadBased, err = readBased(ctx, v); err != nil {
+			return unavailable()
+		}
+	}
+	return source, ""
 }
 
 // productFollowupPolicyMatches는 동결 정책 출처가 DB 행 결속의 정책(참조·digest·대상 승인 판)과 같은지다.
@@ -149,4 +165,68 @@ func (r *productTargetRegistry) productFollowupCurrentAccounts(rec productTarget
 		out[a.Label] = a.CredentialSHA256
 	}
 	return out, nil
+}
+
+// productFollowupRunReadBased는 판정 행의 회차가 읽기 기반 후속 검토였는지를 그 회차 실행 결속에서 보고, 그랬으면 실행 기록을
+// 돌려준다(결정안 docs/remediation-followup-read-based-decision.md §3-1·§7-1).
+//   - 실행 결속(runs/<job>/policy.json, openRunBinding이 운영자 승인의 정책 해시와 대조)에 E③ 객체 조회 목적 규칙이 없으면
+//     표식 확정 회차다(nil).
+//   - 있으면 그 규칙들의 정확한 경로(디코드 모양)와, 그 회차 task의 후속 검토 실행 행에 남은 비교 방향·소유·교차 계정 라벨을
+//     싣는다. 규칙이 정확히 하나인지, 라벨 짝이 동결 선언과 맞는지는 followup.Prepare가 본다.
+//   - 실행 행이 없거나 방향 칸이 비었으면(이 칸이 생기기 전 실행) 방향 없이 돌려줘 계획이 거절하게 한다. 실행 행의 선언
+//     digest가 판정 행 결속의 정책 digest와 다르면 그 기록은 이 회차의 것이 아니므로 오류다.
+//
+// 실행 정책의 run·정책 참조와 승인 task 대조는 계정 읽기(productFollowupRunAccounts)와 같다. direction은 그 task의 실행 행을
+// 읽는 함수다(제품은 productFollowupReviewDirection).
+func productFollowupRunReadBased(runsDir string, direction productFollowupDirectionReader) productFollowupReadBasedReader {
+	return func(ctx context.Context, v productFollowupVerdict) (*followup.ReadBasedSource, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if direction == nil {
+			return nil, errPreparation
+		}
+		job := v.Binding.JobRef
+		run, err := openRunBinding(runsDir, job)
+		if err != nil {
+			return nil, err
+		}
+		defer run.Close()
+		p := run.policy
+		if p.RunRef != v.Binding.RunRef || p.PolicyRef != v.Binding.E2PolicyRef || p.RunRef != "run-"+job || p.PolicyRef != "policy-"+job ||
+			run.taskID < 1 || run.taskID != v.TaskID {
+			return nil, errPreparation
+		}
+		var paths []string
+		for _, rule := range p.Rules {
+			if rule.Purpose == e2proxy.PurposeE3ObjectRead {
+				paths = append(paths, rule.PathPrefix)
+			}
+		}
+		if len(paths) == 0 {
+			return nil, nil
+		}
+		record := &followup.ReadBasedSource{ObjectPaths: paths}
+		recorded, found, err := direction(ctx, v.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if recorded.DeclarationDigest != hex.EncodeToString(v.Binding.Policy.DigestSHA256[:]) {
+				return nil, errPreparation
+			}
+			record.Direction, record.OwnerLabel, record.CrossLabel = recorded.Direction, recorded.OwnerLabel, recorded.CrossLabel
+		}
+		return record, nil
+	}
+}
+
+// productFollowupDirectionReader는 후속 task의 실행 행에서 비교 방향 기록을 읽는다. 행이 없거나 방향 칸이 비었으면 found가 거짓이다.
+type productFollowupDirectionReader func(ctx context.Context, followupTaskID int64) (server.AccessReviewDirection, bool, error)
+
+// productFollowupReviewDirection은 준비 서비스 DB에서 그 실행 행을 읽는 제품 구현이다.
+func productFollowupReviewDirection(pool *sql.DB) productFollowupDirectionReader {
+	return func(ctx context.Context, followupTaskID int64) (server.AccessReviewDirection, bool, error) {
+		return server.ReadAccessReviewDirection(ctx, pool, followupTaskID)
+	}
 }

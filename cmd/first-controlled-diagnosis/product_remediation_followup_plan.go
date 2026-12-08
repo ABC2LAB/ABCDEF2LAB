@@ -97,7 +97,8 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		}
 		source, reason := productFollowupSource(ctx, b.config.RunsDir, productFollowupVerdict{
 			TaskID: verdictTask, ResourceType: verified.ResourceType, Value: verified.Value,
-			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir))
+			Binding: verified.Binding, RecordIntact: true}, productFollowupRunAccounts(b.config.RunsDir),
+			productFollowupRunReadBased(b.config.RunsDir, productFollowupReviewDirection(pool)))
 		if reason != "" {
 			return failed(reason)
 		}

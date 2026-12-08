@@ -62,3 +62,33 @@ func (p accessReviewPrincipals) apply(src *diagnosisprep.ProductPolicySource) (*
 	}
 	return src, false
 }
+
+// AccessReviewDirection은 후속 검토 실행 하나가 비교한 계정 방향 기록이다. 이행점검이 읽기 기반으로 확정된 후보를 다시 볼 때
+// 같은 방향·같은 계정으로 조회하려고 읽는다(결정안 docs/remediation-followup-read-based-decision.md §3-1).
+type AccessReviewDirection struct {
+	Direction, OwnerLabel, CrossLabel string
+	// DeclarationDigest는 그 실행이 동결한 선언의 digest다.
+	DeclarationDigest string
+}
+
+// ReadAccessReviewDirection은 후속 task의 실행 행에서 비교 방향 기록을 읽는다. 행이 없거나 방향 칸이 비었으면(후속 검토 task가
+// 아님·기능 수준·이 칸이 생기기 전 실행) found가 거짓이다. 칸이 일부만 있는 행은 무결성 실패라 오류다.
+func ReadAccessReviewDirection(ctx context.Context, pool *sql.DB, followupTaskID int64) (AccessReviewDirection, bool, error) {
+	if ctx == nil || pool == nil || followupTaskID <= 0 {
+		return AccessReviewDirection{}, false, ErrAccessReviewDirection
+	}
+	p, err := loadAccessReviewPrincipals(ctx, pool, followupTaskID)
+	if err != nil {
+		return AccessReviewDirection{}, false, err
+	}
+	if p.broken {
+		return AccessReviewDirection{}, false, ErrAccessReviewDirection
+	}
+	if !p.present {
+		return AccessReviewDirection{}, false, nil
+	}
+	return AccessReviewDirection{Direction: p.direction, OwnerLabel: p.owner, CrossLabel: p.cross, DeclarationDigest: p.declarationDigest}, true, nil
+}
+
+// ErrAccessReviewDirection은 후속 검토 실행 행의 비교 방향 기록을 믿을 수 없을 때다(칸이 일부만 있음, 잘못된 인자).
+var ErrAccessReviewDirection = errors.New("access_review_direction_invalid")

@@ -103,7 +103,7 @@ func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 	src, reason := productFollowupSource(t.Context(), runs, v, func(_ context.Context, got productFollowupVerdict) (map[string]string, error) {
 		asked = got
 		return original, nil
-	})
+	}, nil)
 	if reason != "" {
 		t.Fatal(reason)
 	}
@@ -197,13 +197,13 @@ func TestProductFollowupSourceRefusals(t *testing.T) {
 			if tc.accounts != nil {
 				accounts = tc.accounts
 			}
-			if _, reason := productFollowupSource(t.Context(), runs, v, accounts); reason != followup.ReasonOriginalRequestUnavailable {
+			if _, reason := productFollowupSource(t.Context(), runs, v, accounts, nil); reason != followup.ReasonOriginalRequestUnavailable {
 				t.Fatalf("사유 %q", reason)
 			}
 		})
 	}
 	runs, v, _ := followupSourceFixture(t)
-	if _, reason := productFollowupSource(t.Context(), runs, v, nil); reason != followup.ReasonOriginalRequestUnavailable {
+	if _, reason := productFollowupSource(t.Context(), runs, v, nil, nil); reason != followup.ReasonOriginalRequestUnavailable {
 		t.Fatal("계정 읽기 없음")
 	}
 }
