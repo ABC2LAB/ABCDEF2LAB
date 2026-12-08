@@ -2,7 +2,7 @@
 """#936 확인(11/25): 점검 하나의 초안 상태(GET /api/diagnoses/v2/drafts/{id}/status)를 2초마다 읽어 account_auth·
 account_auth_updated_at(어디에 있든)과 상태·단계가 바뀔 때만 남긴다. 계정 라벨과 고정 상태 값만 낸다.
 사용: acctauth_watch.py <초안 ID> [분]"""
-import json, sys, time
+import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from map_evidence import api, token
 draft = sys.argv[1]; deadline = time.time() + 60 * (int(sys.argv[2]) if len(sys.argv) > 2 else 25)

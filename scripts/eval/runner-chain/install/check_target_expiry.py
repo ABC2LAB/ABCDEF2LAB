@@ -2,7 +2,7 @@
 """대상 승인 남은 시간 확인(12/4 감독·[기존]: 대상 승인 4시간 만료가 체인 중간에 걸리지 않게).
 ui-plan의 대상 주소와 같은 origin의 approved 대상 중 가장 늦게 끝나는 승인의 남은 분을 내고, <필요 분>보다 적으면 종료 7.
 값(토큰)은 출력하지 않는다. 사용: check_target_expiry.py <ui-plan.json> <필요 분>"""
-import datetime, json, re, sys
+import datetime, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from register_target_api import api, R
 

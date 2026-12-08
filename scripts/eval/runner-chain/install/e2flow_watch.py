@@ -2,7 +2,7 @@
 """#929·#931 확인(11/25): 점검 하나의 e2-flow target_requests 칸 변화(exploration_state·수)를 2초마다 읽어 바뀔 때만 남기고,
 점검이 끝나면 e2-flow/requests를 페이지로 끝까지 읽어 줄 수·중복·순서를 본다. 값(본문)은 출력하지 않는다.
 사용: e2flow_watch.py <초안 ID> [--max 분]"""
-import json, sys, time
+import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from map_evidence import api, token
 draft = sys.argv[1]; deadline = time.time() + 60 * (int(sys.argv[3]) if len(sys.argv) > 3 else 25)

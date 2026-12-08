@@ -4,6 +4,7 @@ api_accounts.py 사본에서 PUT …/login을 뺐다. 마지막에 GET …/login
 몰래 로그인한다. 계정 분류 폐지(11/26) 뒤라 mark-test도 부르지 않는다. 값(아이디·비밀번호·토큰)은 출력하지 않는다.
 사용: python3 -I api_accounts_only.py <ui-plan.json> [check-only]"""
 import json
+import os
 import re
 import sys
 

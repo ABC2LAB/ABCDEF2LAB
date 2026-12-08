@@ -4,6 +4,7 @@ E③ 후속 검토는 선언의 소유·교차 계정이 지금 자격 판에 me
 저장된 자격에 묶이므로 자격 등록(api_accounts_only.py) 뒤에 부른다. 연습 대상 시험 계정은 둘 다 일반 회원이다(관리자 아님).
 값(아이디·비밀번호·토큰)은 출력하지 않는다. 사용: python3 -I api_account_roles.py <ui-plan.json>   종료: 0 다 진술됨 · 1 아님"""
 import json
+import os
 import re
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

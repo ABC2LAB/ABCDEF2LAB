@@ -7,6 +7,7 @@
 fixture-init·fixture-dns는 세 이름을 한 -hosts 목록으로 받는다. 대상 망 172.31.253.0/24와 설치 target_policy.private_cidrs는 그대로다.
 사용: python3 -I make_multi_overlay.py <제품 작업 트리> <출력 파일>"""
 import copy
+import os
 import sys
 
 import yaml
