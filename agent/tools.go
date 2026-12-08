@@ -1401,7 +1401,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		id, err = t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
 	}
 	if err != nil {
-		if errors.Is(err, db.ErrFactAssetReference) || errors.Is(err, db.ErrFactAssetLimit) || errors.Is(err, db.ErrFactIntentReference) {
+		var unknownAssets *db.UnknownAssetsError
+		if errors.Is(err, db.ErrFactAssetReference) || errors.Is(err, db.ErrFactAssetLimit) || errors.Is(err, db.ErrFactIntentReference) ||
+			errors.Is(err, db.ErrAnchorNodeMissing) || errors.As(err, &unknownAssets) {
 			return 0, err
 		}
 		var sqlErr interface{ SQLState() string }

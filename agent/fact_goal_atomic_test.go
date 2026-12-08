@@ -96,6 +96,61 @@ func TestRecordFactFailsWhenItsIntentLinkIsNotStored(t *testing.T) {
 	}
 }
 
+func TestRecordFactReportsUnknownAssetsOnOriginalPath(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTask("fact unknown asset", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	store := d.Exploration(task.ExplorationID)
+	tools := NewToolSet(store, "worker")
+	tools.SetTaskID(task.ID)
+	if tools.scopedFactAnchors {
+		t.Fatal("test must exercise the original fact writer")
+	}
+	intent, err := store.AddIntent(map[string]any{"summary": "probe"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	factCount := func() int {
+		t.Helper()
+		nodes, err := store.ListByKind(db.KindFact, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(nodes)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		withIntent bool
+	}{
+		{name: "without intent"},
+		{name: "with intent", withIntent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := map[string]any{"summary": "observed", "asset_ids": []int64{9223372036854775807}}
+			if tc.withIntent {
+				input["intent_id"] = intent
+			}
+			raw, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := factCount()
+			result, err := tools.recordFact().Call(context.Background(), raw, nil)
+			if err != nil || !result.IsError || !strings.Contains(result.Flatten(), "do not exist") {
+				t.Fatalf("missing asset must return its fixed guidance: result=%v err=%v", result, err)
+			}
+			if got := factCount(); got != before || tools.writes.Facts != 0 {
+				t.Fatalf("invalid fact was stored or counted: facts %d -> %d, writes=%d", before, got, tools.writes.Facts)
+			}
+		})
+	}
+}
+
 func TestProveGoalReportsMetOnlyAfterProofIsStored(t *testing.T) {
 	d := testDB(t)
 	t.Cleanup(func() { _ = d.Close() })
