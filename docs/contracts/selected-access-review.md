@@ -170,6 +170,9 @@
   못함) · `object_ownership_contradicted` · `object_data_no_match` · `object_reflection_present` · `object_public_response` ·
   `object_error_response` · `object_template_response` · `read_session_mixed` 등. HTTP 200만으로 확정하지 않는다. 판정 행은 선언 종류
   `resource_type`, 모델 태그 `program-e3`로 저장하고 결과 요약은 §5와 같다(B 거부는 `insufficient/e3_access_denied`).
+- **구현 전(결정안, 2026-12-08).** 세션 없는 대조가 정상 응답이면 지금은 내용과 상관없이 `object_public_response`(판단 불가)다. 운영자가 그 경로에
+  직접 소유자 전용이라고 답했고 세션 없는 응답의 소유자 칸·소유자 전용 칸이 소유 계정이 읽은 것과 같으면 "소유자 전용 자원이 인증 없이 열림"으로
+  확정하는 안이다(BOLA와 따로 셈). [결정안](../unauthenticated-owner-data-decision.md). 구현 전까지는 위 동작이다.
 - **분류(D4)**: `bola` + `direct_object_reference`(경로 `{id}` 조회), 출처는 '재현 검증이 실제로 비교한 종류'.
 - **화면**: 선택 카드 안내가 '소유자 칸을 선언한 종류면 기존 객체를 조회만 해서 비교'를 알린다. 선언 화면의 조회 칸에 '응답 속 소유자 칸
   (선택)' 입력 하나와 종류 배지 '읽기 비교 대상(생성 요청 없음)'을 기존 입력 모양 그대로 더했다.
