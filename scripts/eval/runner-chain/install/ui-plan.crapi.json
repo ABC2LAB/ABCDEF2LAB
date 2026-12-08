@@ -1,0 +1,41 @@
+{
+ "_note": "화면 리허설 자동화(rh_ui.py) 입력, crAPI 판(11/27). 대상별 값만(자격 값은 private/login.txt).",
+ "target_url": "https://crapi.test:9443/",
+ "paths": [
+  "/"
+ ],
+ "basis": "팀 리허설용 연습 대상 crAPI이고 설치마다 새로 만드는 시험환경입니다",
+ "valid_hours": "4",
+ "reversible": true,
+ "consent_must_have": [
+  "DELETE 요청은 보내지 않음",
+  "제외 경로에"
+ ],
+ "consent_must_not_have": [
+  "삭제·초기화·결제는 제외"
+ ],
+ "exclusions": [
+  "/identity/api/v2/user/change-email",
+  "/identity/api/v2/user/verify-email-token",
+  "/identity/api/auth/forget-password",
+  "/identity/api/auth/v2/check-otp",
+  "/identity/api/auth/v3/check-otp",
+  "/identity/api/v2/user/reset-password"
+ ],
+ "login": {
+  "method": "POST",
+  "path": "/identity/api/auth/login",
+  "format": "json",
+  "username_field": "email",
+  "password_field": "password",
+  "json_field": "token",
+  "header": "Authorization",
+  "prefix": "Bearer "
+ },
+ "accounts": [
+  "crapi_a",
+  "crapi_b"
+ ],
+ "scan_wait_seconds": 2700,
+ "_exclusions_note": "사용자 11/27: 이메일 변경·비밀번호 찾기·OTP 확인·비밀번호 변경. 경로는 crAPI v1.1.6 identity 컨트롤러(AuthController·UserController·ChangeEmailController)에서 찾음"
+}

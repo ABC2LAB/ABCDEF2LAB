@@ -1,0 +1,81 @@
+{
+  "_note": "화면 리허설 자동화(rh_ui.py) 입력. 대상별 값만 여기 둔다(자격 값은 넣지 않음 — private/login.txt에서 읽는다).",
+  "target_url": "https://vampi.test:9443/",
+  "paths": [
+    "=/",
+    "/users/v1",
+    "/books/v1",
+    "/me",
+    "/openapi.json",
+    "/ui"
+  ],
+  "basis": "팀 리허설용 연습 대상 VAmPI이고 회차마다 초기화하는 시험환경입니다",
+  "valid_hours": "4",
+  "reversible": true,
+  "consent_must_have": [
+    "DELETE 요청은 보내지 않음",
+    "제외 경로에"
+  ],
+  "consent_must_not_have": [
+    "삭제·초기화·결제는 제외"
+  ],
+  "exclusions": [
+    "/createdb",
+    "/users/v1/*/password"
+  ],
+  "login": {
+    "method": "POST",
+    "path": "/users/v1/login",
+    "format": "json",
+    "username_field": "username",
+    "password_field": "password",
+    "json_field": "auth_token",
+    "header": "Authorization",
+    "prefix": "Bearer "
+  },
+  "accounts": [
+    "rh_tester_a",
+    "rh_tester_b"
+  ],
+  "declaration": {
+    "identity_path": "/me",
+    "subject_path": "data.username",
+    "owner": "rh_tester_a",
+    "cross": "rh_tester_b",
+    "kind": {
+      "name": "book",
+      "sharing": "소유자 전용",
+      "owner_fields": "secret",
+      "create_path": "/books/v1",
+      "create_method": "POST",
+      "body_format": "JSON",
+      "body_template": "{}",
+      "marker_field": "secret",
+      "id_source": "요청 본문 칸",
+      "id_location": "book_title",
+      "read_path": "/books/v1/{id}",
+      "data_location": ".",
+      "owner_path": "owner"
+    }
+  },
+  "scans": [
+    {
+      "name": "리허설1 자동",
+      "mode": "AI 자동"
+    },
+    {
+      "name": "리허설2 자동 리셋뒤",
+      "mode": "AI 자동"
+    },
+    {
+      "name": "리허설3 사용자승인",
+      "mode": "사용자 승인"
+    }
+  ],
+  "scope_paths": [
+    "/books/v1"
+  ],
+  "create_path": "/books/v1",
+  "create_wait_seconds": 30,
+  "scan_wait_seconds": 2700
+}

@@ -1,0 +1,68 @@
+{
+ "format": "abc2lab.product-install/v2",
+ "database_host": "172.31.252.10",
+ "database_name": "abc2lab",
+ "database_password_file": "/tmp/product-private/postgres-password",
+ "admin_password": "",
+ "target_policy": {
+  "format": "abc2lab.product-target-policy/v1",
+  "allowed_ports": [
+   9443
+  ],
+  "private_cidrs": [
+   "172.31.253.0/24"
+  ],
+  "resolver_address": "172.31.252.40:5353",
+  "max_requests": 400,
+  "max_targets": 32,
+  "workflow": {
+   "format": "abc2lab.workbench-flow/v1",
+   "max_pages": 256,
+   "max_endpoints": 256,
+   "max_response_bytes": 2097152,
+   "allow_reversible_writes": false
+  },
+  "exploration": {
+   "control_socket": "/run/explore-control/control.sock",
+   "direct_proxy": "http://explore-direct:3129",
+   "boundary_ca_file": "/tmp/product-private/explore-ca.pem",
+   "mcp_url": "http://explore-mcp:8931/mcp"
+  }
+ },
+ "valid_for_hours": 24,
+ "max_runs": 3,
+ "upstream_ca_file": "/target-tls/ca.pem",
+ "openrouter_manifest": {
+  "version": 3,
+  "profile_id": 1,
+  "format": "openai",
+  "base_url": "https://openrouter.ai/api/v1",
+  "model": "qwen/qwen4-35b-a3b",
+  "provider_slug": "primeintellect/fp8",
+  "expected_provider_name": "PrimeIntellect",
+  "approval_id": "set-by-up-sh",
+  "expires_at": "1970-01-01T00:00:00Z",
+  "strict_privacy_ack": true,
+  "account_spend_cap_ack": true,
+  "max_requests": 1000,
+  "max_input_tokens": 20000000,
+  "max_output_tokens": 2000000,
+  "max_cost_usd_micros": 1000000,
+  "max_input_tokens_per_call": 262144,
+  "max_output_tokens_per_call": 8192,
+  "timeout_seconds": 120,
+  "max_concurrent": 16,
+  "max_input_price_usd_micros_per_million": 200000,
+  "max_output_price_usd_micros_per_million": 1500000,
+  "max_consecutive_transient_errors": 8,
+  "sampling": {
+   "temperature": 1.0,
+   "top_p": 0.95,
+   "top_k": 20,
+   "min_p": 0,
+   "presence_penalty": 1.5,
+   "repetition_penalty": 1.0,
+   "seed": 42
+  }
+ }
+}

@@ -1,0 +1,5 @@
+# 리허설 전용(레포 밖): postgres 로그 줄 앞에 접속 사용자·DB·앱 이름을 넣는다(사용자 11/25 — intercept_pending 권한
+# 오류의 호출자를 좁히려고). 오류 줄 다음 STATEMENT 줄은 기본값(log_min_error_statement=error)대로 남는다.
+services:
+  postgres:
+    command: ["postgres", "-c", "log_line_prefix=%m [%p] %u@%d %a "]
