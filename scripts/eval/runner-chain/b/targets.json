@@ -1,0 +1,65 @@
+{
+ "_note": "원본(B) 세 대상의 러너 설정 값(docs/evaluation/practice-targets.md '대상별 값' 표 그대로). image·stack.services는 images.json의 이름. 계정 값은 여기 두지 않는다: accounts.file은 $JINDO_SECRETS 아래 비공개 파일(0600)이고, kind는 label_objects({라벨: {아이디 칸, 비밀번호 칸}}) 또는 label_passwords({아이디: 비밀번호}, 라벨 = 아이디).",
+ "vampi": {
+  "image": "target(vampi)",
+  "ports_target": 5000,
+  "observer_path": "/",
+  "observer_readonly_ref": "docs/evaluation/practice-targets.md#vampi",
+  "stack": null,
+  "state": {
+   "sqlite_path": "/vampi/database/database.db",
+   "signal_tables": [],
+   "max_copy_bytes": 16777216,
+   "runtime_roots": [],
+   "memory": null
+  },
+  "accounts": {
+   "file": "b-accounts/vampi.json",
+   "kind": "label_objects",
+   "username_field": "username",
+   "password_field": "password"
+  }
+ },
+ "crapi": {
+  "image": "target(crapi-web)",
+  "ports_target": 80,
+  "observer_path": "/health",
+  "observer_readonly_ref": "docs/evaluation/practice-targets.md#crapi",
+  "stack": {
+   "compose": "compose.crapi.yaml",
+   "services": [
+    "crapi-postgres",
+    "crapi-mongo",
+    "crapi-mailhog",
+    "crapi-gateway",
+    "crapi-identity",
+    "crapi-community",
+    "crapi-workshop"
+   ]
+  },
+  "state": null,
+  "accounts": {
+   "file": "b-accounts/crapi.json",
+   "kind": "label_objects",
+   "username_field": "email",
+   "password_field": "password"
+  }
+ },
+ "nodegoat": {
+  "image": "target(nodegoat)",
+  "ports_target": 4000,
+  "observer_path": "/login",
+  "observer_readonly_ref": "docs/evaluation/practice-targets.md#nodegoat",
+  "stack": {
+   "compose": "compose.nodegoat.yaml",
+   "services": [
+    "nodegoat-mongo"
+   ]
+  },
+  "state": null,
+  "accounts": {
+   "file": "nodegoat-accounts.json",
+   "kind": "label_passwords"
+  }
+ }
+}

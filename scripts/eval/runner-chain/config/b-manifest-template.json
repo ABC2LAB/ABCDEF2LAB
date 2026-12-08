@@ -1,0 +1,31 @@
+{
+ "version": 3,
+ "profile_id": 1,
+ "format": "openai",
+ "base_url": "https://openrouter.ai/api/v1",
+ "model": "qwen/qwen3.6-35b-a3b",
+ "provider_slug": "primeintellect/fp8",
+ "expected_provider_name": "PrimeIntellect",
+ "strict_privacy_ack": true,
+ "account_spend_cap_ack": true,
+ "max_requests": 2000,
+ "max_input_tokens": 80000000,
+ "max_output_tokens": 8000000,
+ "max_cost_usd_micros": 5000000,
+ "max_input_tokens_per_call": 262144,
+ "max_output_tokens_per_call": 8192,
+ "timeout_seconds": 170,
+ "max_concurrent": 4,
+ "max_input_price_usd_micros_per_million": 285000,
+ "max_output_price_usd_micros_per_million": 2550000,
+ "max_consecutive_transient_errors": 8,
+ "sampling": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "min_p": 0,
+  "presence_penalty": 1.5,
+  "repetition_penalty": 1.0,
+  "seed": 42
+ }
+}
