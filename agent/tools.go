@@ -1194,8 +1194,19 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(refusal), nil
 				}
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
+			// 근거 연결과 met 변경을 한 트랜잭션으로 저장한다. 저장하지 못했으면 met이라고 답하지 않는다.
+			if err := t.ts.ProveGoal(ev, goal); err != nil {
+				if errors.Is(err, db.ErrGoalNotProvable) {
+					return actool.Errorf(fmt.Sprintf("goal %d was closed as unresolved by the host (it cannot be tested in this run); it can't be proved", goal)), nil
+				}
+				var sqlErr interface{ SQLState() string }
+				if errors.As(err, &sqlErr) {
+					log.Printf("[prove_goal] 회차=%d 목표=%d 증명 저장 확인 실패 SQLSTATE=%s", t.ts.ID(), goal, sqlErr.SQLState())
+				} else {
+					log.Printf("[prove_goal] 회차=%d 목표=%d 증명 저장 확인 실패 오류 유형=%T", t.ts.ID(), goal, err)
+				}
+				return actool.Errorf(fmt.Sprintf("saving the proof for goal %d could not be confirmed; check list_goals and call prove_goal again if needed", goal)), nil
+			}
 			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
 			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
 			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
@@ -1378,24 +1389,28 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		if len(anchors) != len(it.AssetIDs) {
 			return 0, db.ErrFactAssetReference
 		}
-		id, err = t.ts.AddTaskFact(t.taskID, payload, t.worker, anchors)
-		if err != nil && !errors.Is(err, db.ErrFactAssetReference) && !errors.Is(err, db.ErrFactAssetLimit) {
-			var sqlErr interface{ SQLState() string }
-			if errors.As(err, &sqlErr) {
-				log.Printf("[diagnostic-fact] 사실 저장 실패 작업=%d SQLSTATE=%s", t.taskID, sqlErr.SQLState())
-			} else {
-				log.Printf("[diagnostic-fact] 사실 저장 실패 작업=%d 오류 유형=%T", t.taskID, err)
-			}
-			return 0, fmt.Errorf("fact_storage_unavailable")
+		if intent > 0 {
+			id, err = t.ts.AddTaskFactFromIntent(t.taskID, payload, t.worker, anchors, intent)
+		} else {
+			id, err = t.ts.AddTaskFact(t.taskID, payload, t.worker, anchors)
 		}
+	} else if intent > 0 {
+		// chain: intent -> fact. 관찰과 연결을 한 트랜잭션에 넣어, 연결에 실패하면 관찰도 남기지 않고 실패로 알린다.
+		id, err = t.ts.AddFactFromIntent(payload, t.worker, anchors, intent)
 	} else {
 		id, err = t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
 	}
 	if err != nil {
-		return 0, err
-	}
-	if intent > 0 {
-		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
+		if errors.Is(err, db.ErrFactAssetReference) || errors.Is(err, db.ErrFactAssetLimit) || errors.Is(err, db.ErrFactIntentReference) {
+			return 0, err
+		}
+		var sqlErr interface{ SQLState() string }
+		if errors.As(err, &sqlErr) {
+			log.Printf("[record_fact] 작업=%d 사실 저장 실패 SQLSTATE=%s", t.taskID, sqlErr.SQLState())
+		} else {
+			log.Printf("[record_fact] 작업=%d 사실 저장 실패 오류 유형=%T", t.taskID, err)
+		}
+		return 0, fmt.Errorf("fact_storage_unavailable")
 	}
 	t.writes.Facts++
 	return id, nil
