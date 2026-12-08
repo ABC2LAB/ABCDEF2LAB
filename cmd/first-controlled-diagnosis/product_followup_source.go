@@ -43,32 +43,57 @@ type productFollowupAccountsReader func(ctx context.Context, v productFollowupVe
 type productFollowupReadBasedReader func(ctx context.Context, v productFollowupVerdict) (*followup.ReadBasedSource, error)
 
 // productFollowupPlanSource는 계획 단계가 원본을 읽는 방식이다: 회차 계정 기록과 함께, 그 회차가 읽기 기반 후속 검토였으면
-// 실행 결속과 후속 검토 실행 행(direction)도 읽는다. 표식 확정만 보는 호출은 productFollowupSource에 nil을 넘긴다.
-func productFollowupPlanSource(ctx context.Context, runsDir string, v productFollowupVerdict, direction productFollowupDirectionReader) (followup.Source, string) {
-	return productFollowupSource(ctx, runsDir, v, productFollowupRunAccounts(runsDir), productFollowupRunReadBased(runsDir, direction))
+// 실행 결속과 후속 검토 실행 행(direction)도 읽는다. 표식 확정만 보는 호출은 productFollowupSource에 nil을 넘긴다. 거절이면
+// 어느 검사에서 거절했는지(서버 로그용 단계 이름)도 돌려준다.
+func productFollowupPlanSource(ctx context.Context, runsDir string, v productFollowupVerdict, direction productFollowupDirectionReader) (followup.Source, string, string) {
+	return productFollowupSourceStep(ctx, runsDir, v, productFollowupRunAccounts(runsDir), productFollowupRunReadBased(runsDir, direction))
 }
+
+// 원본 읽기 거절 단계(서버 로그용). 사유는 모두 original_request_unavailable이라 어느 검사인지는 이 이름으로 가른다.
+const (
+	productFollowupStepSourceInput         = "source_input_invalid"
+	productFollowupStepSourceRecord        = "source_record_unverified"
+	productFollowupStepFrozenPolicy        = "frozen_policy_mismatch"
+	productFollowupStepFrozenDeclaration   = "frozen_declaration_unverified"
+	productFollowupStepConfirmationBinding = "confirmation_result_mismatch"
+	productFollowupStepConfirmationVerdict = "confirmation_verdict_mismatch"
+	productFollowupStepRunAccounts         = "run_accounts_unreadable"
+	productFollowupStepReadBasedRecord     = "read_based_record_unreadable"
+)
 
 // productFollowupSource는 판정 행과 회차 보호 입력으로 followup.Source를 만든다. 만들 수 없으면 확인 못 함 사유를 돌려준다.
 // readBased가 nil이면 읽기 기반 확정을 보지 않는다(표식 확정만).
 func productFollowupSource(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader,
 	readBased productFollowupReadBasedReader) (followup.Source, string) {
-	unavailable := func() (followup.Source, string) { return followup.Source{}, followup.ReasonOriginalRequestUnavailable }
-	if ctx == nil || ctx.Err() != nil || runsDir == "" || accounts == nil || !v.RecordIntact || v.SealInclusionFailed || v.ResourceType == "" {
-		return unavailable()
+	source, reason, _ := productFollowupSourceStep(ctx, runsDir, v, accounts, readBased)
+	return source, reason
+}
+
+// productFollowupSourceStep은 productFollowupSource와 같고, 거절이면 거절한 검사 이름을 같이 돌려준다.
+func productFollowupSourceStep(ctx context.Context, runsDir string, v productFollowupVerdict, accounts productFollowupAccountsReader,
+	readBased productFollowupReadBasedReader) (followup.Source, string, string) {
+	unavailable := func(step string) (followup.Source, string, string) {
+		return followup.Source{}, followup.ReasonOriginalRequestUnavailable, step
+	}
+	if ctx == nil || ctx.Err() != nil || runsDir == "" || accounts == nil || v.ResourceType == "" {
+		return unavailable(productFollowupStepSourceInput)
+	}
+	if !v.RecordIntact || v.SealInclusionFailed {
+		return unavailable(productFollowupStepSourceRecord)
 	}
 	// job 참조 모양(관리 참조·경로 한 조각)은 readFrozenPolicy가 먼저 검사한다. 통과한 참조만 뒤 파일 읽기에 쓴다.
 	job := v.Binding.JobRef
 	frozen, ok, err := readFrozenPolicy(runsDir, job)
 	if err != nil || !ok || !productFollowupPolicyMatches(frozen.Policy, v.Binding.Policy) {
-		return unavailable()
+		return unavailable(productFollowupStepFrozenPolicy)
 	}
 	decl, err := (productDeclarationReader{runsDir: runsDir}).ReadFrozen(ctx, frozen.Policy)
 	if err != nil || e3contract.VerifyFrozen(frozen.Policy, decl) != nil {
-		return unavailable()
+		return unavailable(productFollowupStepFrozenDeclaration)
 	}
 	res, err := readProductConfirmationResult(runsDir, job)
 	if err != nil || res.Binding == nil || !productFollowupBindingMatches(*res.Binding, v.Binding) || res.Binding.Policy != frozen.Policy {
-		return unavailable()
+		return unavailable(productFollowupStepConfirmationBinding)
 	}
 	// 확정 결과 파일과 DB 행이 같은 종류를 같은 값으로 판정했어야 한다. 한 종류에 판정이 둘이면 계약 밖이다.
 	found := 0
@@ -78,25 +103,25 @@ func productFollowupSource(ctx context.Context, runsDir string, v productFollowu
 		}
 		found++
 		if r.Value != v.Value {
-			return unavailable()
+			return unavailable(productFollowupStepConfirmationVerdict)
 		}
 	}
 	if found != 1 {
-		return unavailable()
+		return unavailable(productFollowupStepConfirmationVerdict)
 	}
 	original, err := accounts(ctx, v)
 	if err != nil || len(original) == 0 {
-		return unavailable()
+		return unavailable(productFollowupStepRunAccounts)
 	}
 	source := followup.Source{ResourceType: v.ResourceType, Verdict: v.Value, Declaration: decl, Policy: frozen.Policy,
 		Writes: res.Writes, Accounts: original}
 	if readBased != nil {
 		// 읽기 기반 후속 검토였는지와 그 실행 기록은 이 회차 실행 결속·실행 행에서만 읽는다. 읽지 못하면 계획을 만들지 않는다.
 		if source.ReadBased, err = readBased(ctx, v); err != nil {
-			return unavailable()
+			return unavailable(productFollowupStepReadBasedRecord)
 		}
 	}
-	return source, ""
+	return source, "", ""
 }
 
 // productFollowupPolicyMatches는 동결 정책 출처가 DB 행 결속의 정책(참조·digest·대상 승인 판)과 같은지다.

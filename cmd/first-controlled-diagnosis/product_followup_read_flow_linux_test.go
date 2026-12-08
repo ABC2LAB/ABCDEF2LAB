@@ -144,9 +144,9 @@ func TestProductFollowupReadBasedFromReviewRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			runs, v, recorded := readReviewRunFixture(t, tc.direction)
 			// 계획 단계가 쓰는 원본 읽기 그대로다(실행 행 읽기만 대역).
-			src, reason := productFollowupPlanSource(t.Context(), runs, v, record(recorded, true))
-			if reason != "" || src.ReadBased == nil || len(src.Writes) != 0 {
-				t.Fatalf("원본: %q %+v", reason, src.ReadBased)
+			src, reason, step := productFollowupPlanSource(t.Context(), runs, v, record(recorded, true))
+			if reason != "" || step != "" || src.ReadBased == nil || len(src.Writes) != 0 {
+				t.Fatalf("원본: %q %q %+v", reason, step, src.ReadBased)
 			}
 			plan, reason := followup.Prepare(src, current(runs, v))
 			if reason != "" {
@@ -173,15 +173,16 @@ func TestProductFollowupReadBasedFromReviewRun(t *testing.T) {
 			if reason != "" {
 				t.Fatal(reason)
 			}
-			if _, reason := followup.Prepare(blank, current(runs, v)); reason != followup.ReasonOriginalRequestUnavailable {
-				t.Fatalf("방향 없는 기록으로 계획이 나옴: %q", reason)
+			if _, reason, step := followup.PrepareDetail(blank, current(runs, v)); reason != followup.ReasonOriginalRequestUnavailable ||
+				step != followup.StepReadDirectionMissing {
+				t.Fatalf("방향 없는 기록으로 계획이 나옴: %q %q", reason, step)
 			}
-			// 실행 기록의 선언 digest가 이 회차 동결 선언과 다르면 원본을 만들지 않는다.
+			// 실행 기록의 선언 digest가 이 회차 동결 선언과 다르면 원본을 만들지 않는다. 거절한 검사는 실행 기록 읽기다.
 			other := recorded
 			other.DeclarationDigest = strings.Repeat("0", 64)
-			if _, reason := productFollowupSource(t.Context(), runs, v, productFollowupRunAccounts(runs),
-				productFollowupRunReadBased(runs, record(other, true))); reason != followup.ReasonOriginalRequestUnavailable {
-				t.Fatalf("다른 선언의 실행 기록을 받음: %q", reason)
+			if _, reason, step := productFollowupPlanSource(t.Context(), runs, v, record(other, true)); reason != followup.ReasonOriginalRequestUnavailable ||
+				step != productFollowupStepReadBasedRecord {
+				t.Fatalf("다른 선언의 실행 기록을 받음: %q %q", reason, step)
 			}
 			// 지금 승인 범위가 그 객체 조회를 덮지 않으면 scope_changed다.
 			narrow := current(runs, v)

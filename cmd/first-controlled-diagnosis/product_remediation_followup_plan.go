@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -25,44 +26,68 @@ type productFollowupPrepared struct {
 	stored      db.FollowupPlan
 }
 
+// 계획 단계 거절 단계(서버 로그용). 같은 사유를 내는 검사가 여럿이라 어느 검사에서 거절했는지 이 이름으로 가른다. 원본 읽기·
+// followup.PrepareDetail 단계 이름은 각자 정한다. API·결과 이력에는 사유만 나간다.
+const (
+	productFollowupStepRequestShape           = "request_shape_invalid"
+	productFollowupStepSourceTaskUnauthorized = "source_task_unauthorized"
+	productFollowupStepJobInput               = "job_input_unloadable"
+	productFollowupStepScopeMaterial          = "scope_material_missing"
+	productFollowupStepTargetChanged          = "target_changed"
+	productFollowupStepBudgetShort            = "budget_short"
+	productFollowupStepCurrentAccounts        = "current_accounts_unreadable"
+	productFollowupStepVerdictRef             = "verdict_ref_unresolved"
+	productFollowupStepRemediationRecord      = "remediation_record_mismatch"
+	productFollowupStepProductVerdict         = "product_verdict_unverified"
+	productFollowupStepLoginMethod            = "login_method_unverified"
+	productFollowupStepLoginPath              = "login_path_out_of_scope"
+	productFollowupStepPlanWindow             = "plan_window_closed"
+	productFollowupStepPlanDigest             = "plan_digest_failed"
+)
+
 // prepareProductFollowup plans against the original protected E③ inputs and
 // today's target approval. It does not issue a lease or contact the target.
+// 거절하면 사유와 거절한 검사 이름을 서버 로그에 남긴다(같은 사유라도 검사가 여럿이라, 로그가 없으면 실제 설치에서 원인을 못
+// 가른다 — 12/8 VAmPI 이행점검 계획 거절).
 func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool *sql.DB, request db.FollowupRequest) (productFollowupPrepared, string) {
-	failed := func(reason string) (productFollowupPrepared, string) { return productFollowupPrepared{}, reason }
+	failed := func(reason, step string) (productFollowupPrepared, string) {
+		log.Printf("[이행점검] 요청 %d 계획 거절: 사유 %s, 검사 %s", request.ID, reason, step)
+		return productFollowupPrepared{}, reason
+	}
 	if b == nil || b.product == nil || b.endpoint == nil || pool == nil || ctx == nil || ctx.Err() != nil ||
 		request.ID <= 0 || request.SourceTask <= 0 || request.Requester != "ARTEX" ||
 		(request.Latest.State != "requested" && request.Latest.State != "approved" && request.Latest.State != "running") || len(request.Items) == 0 || len(request.Items) > followup.MaxItemsPerRun {
-		return failed(followup.ReasonOriginalRequestUnavailable)
+		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepRequestShape)
 	}
 	ownerRequest := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "followup-original-owner",
 		Command: diagnosisprep.AuthorizeTask, Principal: "ARTEX", TaskID: strconv.FormatInt(request.SourceTask, 10)}
 	auth, err := b.endpoint.Call(ctx, ownerRequest)
 	if err != nil || diagnosisprep.ValidateResponse(ownerRequest, auth) != nil || auth.Authorized == nil ||
 		!*auth.Authorized || auth.Job == nil || auth.Job.Scope == nil || auth.Job.TaskID != ownerRequest.TaskID {
-		return failed(followup.ReasonOriginalRequestUnavailable)
+		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepSourceTaskUnauthorized)
 	}
 	l, err := b.load("ARTEX", auth.Job.Input)
 	if err != nil || l == nil {
-		return failed(followup.ReasonScopeChanged)
+		return failed(followup.ReasonScopeChanged, productFollowupStepJobInput)
 	}
 	defer l.clearMaterials()
 	if l.productTarget == nil || l.productRegistry == nil || l.inspection.Scope == nil {
-		return failed(followup.ReasonScopeChanged)
+		return failed(followup.ReasonScopeChanged, productFollowupStepScopeMaterial)
 	}
 	target, _, err := b.product.targets.view("ARTEX", l.productTarget.Target.ID)
 	if err != nil || target == nil || target.State != "approved" || target.ID != auth.Job.Scope.TargetRef ||
 		target.Origin != auth.Job.Scope.Origin || target.Revision != l.productTarget.Target.Revision ||
 		l.inspection.Scope.TargetRef != target.ID || l.inspection.Scope.Origin != target.Origin ||
 		!time.Now().Before(target.ExpiresAt) {
-		return failed(followup.ReasonScopeChanged)
+		return failed(followup.ReasonScopeChanged, productFollowupStepTargetChanged)
 	}
 	budget, err := server.NewRemediationFollowupBudget(len(request.Items))
 	if err != nil || target.Requests < int64(budget.MaxRequests) || l.inspection.Scope.Budget.Requests < int64(budget.MaxRequests) {
-		return failed(followup.ReasonBudgetExhausted)
+		return failed(followup.ReasonBudgetExhausted, productFollowupStepBudgetShort)
 	}
 	accounts, err := l.productRegistry.productFollowupCurrentAccounts(*l.productTarget)
 	if err != nil {
-		return failed(followup.ReasonAccountChanged)
+		return failed(followup.ReasonAccountChanged, productFollowupStepCurrentAccounts)
 	}
 	allows := func(method, path string) bool {
 		if (method != "GET" && method != "POST") || !strings.HasPrefix(path, "/") || !pathscope.Allows(path, false, "="+path) ||
@@ -85,25 +110,25 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	for _, item := range request.Items {
 		verdictTask, verdictID, verdictJob, ok := productFollowupVerdictRef(ctx, pool, request.SourceTask, auth.Job.ID, item.EntryID)
 		if !ok {
-			return failed(followup.ReasonOriginalRequestUnavailable)
+			return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepVerdictRef)
 		}
 		record, err := db.GetDiagnosticRemediationRecord(ctx, pool, request.SourceTask, item.EntryID)
 		if err != nil || record == nil || record.Stale || record.ID != item.RecordID || record.Bundle.InputDigest != item.OriginalDigest {
-			return failed(followup.ReasonOriginalRequestUnavailable)
+			return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepRemediationRecord)
 		}
 		verified, err := server.ReadFollowupProductVerdict(ctx, pool, verdictTask, verdictID, verdictJob)
 		if err != nil {
-			return failed(followup.ReasonOriginalRequestUnavailable)
+			return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepProductVerdict)
 		}
-		source, reason := productFollowupPlanSource(ctx, b.config.RunsDir, productFollowupVerdict{
+		source, reason, step := productFollowupPlanSource(ctx, b.config.RunsDir, productFollowupVerdict{
 			TaskID: verdictTask, ResourceType: verified.ResourceType, Value: verified.Value,
 			Binding: verified.Binding, RecordIntact: true}, productFollowupReviewDirection(pool))
 		if reason != "" {
-			return failed(reason)
+			return failed(reason, step)
 		}
-		plan, reason := followup.Prepare(source, followup.Current{Accounts: accounts, Allows: allows})
+		plan, reason, step := followup.PrepareDetail(source, followup.Current{Accounts: accounts, Allows: allows})
 		if reason != "" {
-			return failed(reason)
+			return failed(reason, step)
 		}
 		plans = append(plans, plan)
 	}
@@ -119,11 +144,11 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 				if reason == "" {
 					reason = followup.ReasonLoginMethodUnverified
 				}
-				return failed(reason)
+				return failed(reason, productFollowupStepLoginMethod)
 			}
 			method := learned.Method
 			if !allows("POST", method.Path) || method.NeedsPrep() && !allows("GET", method.PrepPath()) {
-				return failed(followup.ReasonScopeChanged)
+				return failed(followup.ReasonScopeChanged, productFollowupStepLoginPath)
 			}
 			methods[label] = method
 			methodDigests[label] = method.Digest()
@@ -138,7 +163,7 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		expires = l.inspection.Scope.ExpiresAt
 	}
 	if !expires.After(now) {
-		return failed(followup.ReasonScopeChanged)
+		return failed(followup.ReasonScopeChanged, productFollowupStepPlanWindow)
 	}
 	scopeDigest := digestProductFollowupInput(struct {
 		Target diagnosisprep.ProductTarget
@@ -147,7 +172,7 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	}{*target, *l.inspection.Scope, auth.Job.Input})
 	planDigest := productFollowupPlanDigest(request.ID, request.SourceTask, request.Items, plans, methodDigests, scopeDigest)
 	if planDigest == "" || scopeDigest == "" {
-		return failed(followup.ReasonOriginalRequestUnavailable)
+		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepPlanDigest)
 	}
 	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
 		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
