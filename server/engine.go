@@ -74,6 +74,12 @@ const (
 	workControlWaitTimeout = 30 * time.Second
 )
 
+// 끝난 의도의 최종 상태 저장은 순간 DB 장애에 대비해 짧게 다시 시도한다. 시도마다 기다림을 이만큼씩 늘린다.
+const (
+	intentFinalStateAttempts = 3
+	intentFinalStateBackoff  = 25 * time.Millisecond
+)
+
 var errWorkControlConflict = errors.New("work control conflict")
 
 // 아래 네 상수는 controlIntent(HTTP 핸들러)와 sendWorkerMessage(의도 개입)가 writeErr 로
@@ -558,6 +564,17 @@ func transitionIntentState(store *db.ExplorationStore, intentID int64, expected,
 		// controlIntent 의 writeErr 409 로 사람에게 간다. 에이전트 도구(actool)로는 나가지
 		// 않으므로 한국어다.
 		return fmt.Errorf("%w: 의도 %d 는 더 이상 %s 상태가 아니다", db.ErrIntentStateConflict, intentID, expected)
+	}
+	return nil
+}
+
+func transitionIntentBlockedReason(store *db.ExplorationStore, intentID int64, reason string) error {
+	changed, err := store.CompareAndSetIntentBlockedReason(intentID, "running", reason)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return fmt.Errorf("%w: 의도 %d 는 더 이상 running 상태가 아니다", db.ErrIntentStateConflict, intentID)
 	}
 	return nil
 }
@@ -1069,7 +1086,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			log.Printf("[planner] task %s 목표 달성 판정: %s", t.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
-				log.Printf("[planner] task %s 완료 표시 저장 실패: %v", t.ID, err)
+				// 회차는 아직 running이다. 여기서 취소하면 그 사이 잡힌 의도가 종료된 회차의 stopped가 아니라 blocked로
+				// 정리된다(원본은 그래도 취소했다). 취소하지 않고 둔다: 목표가 다 met이면 다음 라운드의 목표 없음 분기가 의도가
+				// 다 끝날 때 done으로 마감하고(모델 호출 없음), goal_met 선언뿐이면 다음 라운드에 Planner가 다시 판단한다.
+				log.Printf("[planner] task %s 완료 표시 저장 실패, 실행 중 작업을 취소하지 않고 다음 라운드에 다시 마감: %s", t.ID, dropReason(err))
+				break
 			}
 			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
 			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
@@ -1403,26 +1424,55 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d 실행 시간 초과(exhausted), 마무리 뒤 기록 %s", name, intent.ID, wrote)
 	}
+	writeState := func() error { return transitionIntentState(t.Store, intent.ID, "running", state) }
 	if state == "blocked" && e.e2HTTP != nil && (errors.Is(err, agent.ErrE2HTTPPolicyLimited) || errors.Is(err, agent.ErrE2HTTPUnsupported)) {
 		// 프로그램이 확인한 미실행 사유를 보존한다. 일반 blocked나 결과 불명과 섞지 않는다.
 		blockedReason := "e2_http_policy_limited"
 		if errors.Is(err, agent.ErrE2HTTPUnsupported) {
 			blockedReason = "e2_http_unsupported"
 		}
-		if stateErr := t.Store.SetIntentBlockedReason(intent.ID, blockedReason); stateErr != nil {
-			log.Printf("[E2] task %s 의도 #%d 제한 사유 저장 실패: %v", t.ID, intent.ID, stateErr)
-		}
+		writeState = func() error { return transitionIntentBlockedReason(t.Store, intent.ID, blockedReason) }
 	} else if state == "blocked" && isTaskLLMChainExhausted(err) {
-		_ = t.Store.SetIntentBlockedReason(intent.ID, db.IntentBlockedLLMQuota)
-	} else {
-		if stateErr := transitionIntentState(t.Store, intent.ID, "running", state); stateErr != nil {
-			log.Printf("[worker %s] task %s 의도 #%d 최종 상태 %s 저장 실패: %v", name, t.ID, intent.ID, state, stateErr)
-		}
+		// 할당량 사유가 저장돼야 할당량을 다시 채운 뒤 ReopenIntentsByBlockedReason이 이 의도를 다시 연다.
+		writeState = func() error { return transitionIntentBlockedReason(t.Store, intent.ID, db.IntentBlockedLLMQuota) }
 	}
-	log.Printf("[worker %s] task %s 의도 #%d 종료: %s (기록 %s)", name, t.ID, intent.ID, state, wrote)
+	settled, stateErr := saveIntentFinalState(writeState)
+	if stateErr != nil && !settled {
+		log.Printf("[worker %s] task %s 의도 #%d 최종 상태 %s 저장 실패: %s", name, t.ID, intent.ID, state, dropReason(stateErr))
+	}
 	e.touch(t.ID)
+	if !settled {
+		// 최종 상태를 저장하지 못했다. 끝났다고 알리면 Planner는 끝난 의도로 읽는데 DB에는 running으로 남는다(원본은 그래도
+		// 알렸다). 완료 트리거 없이 깨우기만 한다: 이 작업이 남긴 관찰·발견은 이미 그래프에 있다. 의도는 running으로 남아
+		// 완료 판정을 막고, 재시작 때 ResetRunningIntents가 원본대로 다시 open으로 돌린다.
+		log.Printf("[worker %s] task %s 의도 #%d 종료(%s)를 저장하지 못해 완료 알림 없이 Planner만 깨움 (기록 %s)", name, t.ID, intent.ID, state, wrote)
+		t.Notify()
+		return true
+	}
+	if errors.Is(stateErr, db.ErrIntentStateConflict) {
+		log.Printf("[worker %s] task %s 의도 #%d 다른 경로가 상태를 변경해 종료 상태 재기록 생략 (기록 %s)", name, t.ID, intent.ID, wrote)
+	} else {
+		log.Printf("[worker %s] task %s 의도 #%d 종료: %s (기록 %s)", name, t.ID, intent.ID, state, wrote)
+	}
 	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
 	return true
+}
+
+// saveIntentFinalState는 끝난 의도의 최종 상태를 저장한다. 저장했거나 다른 쪽이 이미 running에서 바꿔 놓았으면(CAS 충돌)
+// settled다. 충돌은 다시 시도해도 같으니 바로 끝낸다. 그 밖의 오류는 순간 장애일 수 있어 짧게 다시 시도하고, 끝내 저장하지
+// 못하면 settled=false와 마지막 오류다. 마지막 이전 시도가 커밋됐는데 응답만 잃었다면 다음 CAS가 충돌로 끝난다.
+// 마지막 시도의 응답을 잃으면 완료를 확신할 수 없으므로 호출자가 완료 트리거 없이 깨우기만 한다.
+func saveIntentFinalState(write func() error) (settled bool, err error) {
+	for attempt := 1; ; attempt++ {
+		err = write()
+		if err == nil || errors.Is(err, db.ErrIntentStateConflict) {
+			return true, err
+		}
+		if attempt >= intentFinalStateAttempts {
+			return false, err
+		}
+		time.Sleep(time.Duration(attempt) * intentFinalStateBackoff)
+	}
 }
 
 // runDetachedIntent runs one paused intent OUTSIDE the worker pool in its own
