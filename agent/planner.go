@@ -263,11 +263,11 @@ func workerOutput(ts *db.ExplorationStore, id int64) string {
 	if pick == nil {
 		return "(this work has no output record yet)"
 	}
-	out, _ := ts.ActivityDetail(pick.ID)
-	if out == "" {
-		out = pick.Summary
+	detail, err := ts.ActivityDetail(pick.ID)
+	if err != nil {
+		log.Printf("[planner] exp=%d 활동 %d 상세 조회 실패, 요약으로 대신함: %v", ts.ID(), pick.ID, err)
 	}
-	return truncOutput(out, 800)
+	return truncOutput(workerOutputText(detail, err, pick.Summary), 800)
 }
 
 // truncOutput caps a worker-output blob so the trigger context doesn't bloat the
