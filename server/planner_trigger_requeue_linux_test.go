@@ -126,8 +126,16 @@ func TestPlannerErrorRequeuesTriggers(t *testing.T) {
 	if findingAt < 0 || findingAt < doneAt {
 		t.Fatalf("a trigger that arrived during the failed round must follow the requeued ones: done=%d finding=%d", doneAt, findingAt)
 	}
-	if leftover := task.drainTriggers(); len(leftover) != 0 {
-		t.Fatalf("a successful round must consume its triggers: %+v", leftover)
+	// 성공한 라운드는 비운 트리거를 되돌리지 않는다. 요청이 기록된 때는 그 라운드가 아직 Plan 안이라 대기열을 바로 보면
+	// 되돌림보다 먼저 볼 수 있다. 한 번 더 깨워 다음 라운드 입력을 본다(같은 고루틴이라 그 라운드는 앞 라운드의 되돌림까지
+	// 끝난 뒤에 돈다). Planner 기록(transcript)이 없어 라운드 입력은 그 라운드의 트리거만 싣는다.
+	task.Notify()
+	waitFor("round after the successful one", func() bool { _, requests := provider.snapshot(); return len(requests) >= 2 })
+	_, requests = provider.snapshot()
+	for _, id := range []int64{finished, later} {
+		if strings.Contains(requests[1], fmt.Sprintf("The worker of intent #%d (", id)) {
+			t.Fatalf("a successful round must consume its triggers: intent #%d came back in the next round", id)
+		}
 	}
 }
 
