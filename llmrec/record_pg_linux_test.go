@@ -225,9 +225,9 @@ func TestRecorderStoresAnsweredPromptAndResponse(t *testing.T) {
 		if !strings.Contains(answer.Text, recordAnswer) || !strings.Contains(answer.Text, `"input":{"command":"id"}`) || !strings.Contains(answer.Text, `"thinking_bytes":35`) {
 			t.Fatalf("stream=%v: response not recorded: %s", stream, answer.Text)
 		}
-		// 내부 추론은 싣지 않는다(바이트 수만).
-		if strings.Contains(rec.RequestBody+rec.ResponseBody, "thinking-"+recordAnswer) {
-			t.Fatalf("stream=%v: model reasoning stored", stream)
+		// 이번 턴 추론은 응답 칸에 싣는다(스트림이면 조각을 모은 글).
+		if !strings.Contains(answer.Text, `"reasoning":"thinking-`+recordAnswer+`"`) || strings.Contains(prompt.Text, "thinking-"+recordAnswer) {
+			t.Fatalf("stream=%v: reasoning not recorded in the response only: %s", stream, answer.Text)
 		}
 	}
 }

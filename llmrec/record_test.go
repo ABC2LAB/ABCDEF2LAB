@@ -26,7 +26,7 @@ func TestClipTextKeepsWholeTextUnderLimit(t *testing.T) {
 }
 
 func TestClipTextKeepsPromptHeadAndTailOnRuneBoundaries(t *testing.T) {
-	// "가"는 3바이트라 32 KiB·96 KiB 자리가 글자 한가운데에 걸린다.
+	// "가"는 3바이트라 32 KiB·224 KiB 자리가 글자 한가운데에 걸린다.
 	text := "<" + strings.Repeat("가", (promptHeadBytes+promptTailBytes)/3+1000) + ">"
 	got := clipText(text, promptHeadBytes, promptTailBytes)
 	sum := sha256.Sum256([]byte(text))
@@ -44,11 +44,32 @@ func TestClipTextKeepsPromptHeadAndTailOnRuneBoundaries(t *testing.T) {
 	}
 }
 
-func TestClipTextResponseKeepsHeadOnly(t *testing.T) {
-	text := strings.Repeat("b", responseHeadBytes) + "tail-marker"
-	got := clipText(text, responseHeadBytes, 0)
-	if got.Head != strings.Repeat("b", responseHeadBytes) || got.Tail != "" || got.OmittedBytes != len("tail-marker") {
-		t.Fatalf("response clip head=%d tail=%q omitted=%d", len(got.Head), got.Tail, got.OmittedBytes)
+// 응답 칸이 넘치면 앞(도구 호출·답 글·추론 시작)과 뒤(추론 끝)를 남긴다.
+func TestResponseClipKeepsActionsAndReasoningEnd(t *testing.T) {
+	reasoning := "reasoning-start " + strings.Repeat("r", responseHeadBytes+responseTailBytes) + " reasoning-end"
+	answer := llm.Message{Content: []llm.ContentBlock{
+		{Type: llm.BlockThinking, Thinking: reasoning},
+		llm.TextBlock("answer-text"),
+		{Type: llm.BlockToolUse, ID: "call-1", Name: "bash", Input: json.RawMessage(`{"command":"id"}`)},
+	}}
+	choices := (&Recorder{}).bodyChoices(recordedCall{request: &llm.CompletionRequest{}, response: &answer, stopReason: "tool_use"})
+	if len(choices) == 0 {
+		t.Fatal("no body choice for an answered call")
+	}
+	var got recordedText
+	if err := json.Unmarshal([]byte(choices[0].response), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OmittedBytes <= 0 || len(got.Head) > responseHeadBytes || len(got.Tail) > responseTailBytes {
+		t.Fatalf("response not clipped to head+tail: head=%d tail=%d omitted=%d", len(got.Head), len(got.Tail), got.OmittedBytes)
+	}
+	for _, want := range []string{`"name":"bash"`, "answer-text", "reasoning-start"} {
+		if !strings.Contains(got.Head, want) {
+			t.Fatalf("response head lost %q", want)
+		}
+	}
+	if !strings.Contains(got.Tail, "reasoning-end") {
+		t.Fatal("response tail lost the end of the reasoning")
 	}
 }
 
@@ -174,8 +195,8 @@ func TestRecordBudgetLimitsPerRunAndFailsClosedOnLoadError(t *testing.T) {
 	}
 }
 
-// 대화 기록·응답의 모델 추론 블록은 싣지 않는다(내부 추론 비저장, engine-language-migration 6단계).
-func TestRecordTextOmitsModelReasoning(t *testing.T) {
+// 응답 칸은 이번 턴의 모델 추론을 싣고, 요청 칸은 이전 턴 추론을 뺀다(그 추론은 이전 행의 응답 칸에 있다).
+func TestRecordTextKeepsReasoningOnlyInResponse(t *testing.T) {
 	history := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.ContentBlock{llm.TextBlock("question")}},
 		{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockThinking, Thinking: "earlier-reasoning", Signature: "sig"}, llm.TextBlock("earlier-answer")}},
@@ -188,9 +209,31 @@ func TestRecordTextOmitsModelReasoning(t *testing.T) {
 	if history[1].Content[0].Thinking != "earlier-reasoning" {
 		t.Fatal("caller history was changed")
 	}
-	response, err := responseText(llm.Message{Content: []llm.ContentBlock{{Type: llm.BlockThinking, Thinking: "now-reasoning"}, llm.TextBlock("now-answer")}}, "stop", llm.Usage{})
-	if err != nil || strings.Contains(response, "now-reasoning") || !strings.Contains(response, `"thinking_bytes":13`) || !strings.Contains(response, "now-answer") {
-		t.Fatalf("response reasoning not omitted: %v %s", err, response)
+	response, err := responseText(llm.Message{Content: []llm.ContentBlock{
+		{Type: llm.BlockThinking, Thinking: "now-reasoning", Signature: "now-sig"},
+		llm.TextBlock("now-answer"),
+		{Type: llm.BlockThinking, Thinking: "more-reasoning"},
+	}}, "stop", llm.Usage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view recordedResponse
+	if err := json.Unmarshal([]byte(response), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Reasoning != "now-reasoning\n\nmore-reasoning" || view.ThinkingBytes != len("now-reasoning")+len("more-reasoning") {
+		t.Fatalf("response reasoning = %q bytes=%d", view.Reasoning, view.ThinkingBytes)
+	}
+	if len(view.Content) != 1 || view.Content[0].Text != "now-answer" || strings.Contains(response, "now-sig") {
+		t.Fatalf("response content kept thinking blocks or signature: %s", response)
+	}
+	if strings.Index(response, `"content"`) > strings.Index(response, `"reasoning"`) {
+		t.Fatalf("reasoning is not after the content: %s", response)
+	}
+	// 추론이 없는 응답은 reasoning 칸이 없다.
+	plain, err := responseText(llm.Message{Content: []llm.ContentBlock{llm.TextBlock("plain")}}, "stop", llm.Usage{})
+	if err != nil || strings.Contains(plain, `"reasoning"`) || strings.Contains(plain, "thinking_bytes") {
+		t.Fatalf("plain response has reasoning fields: %v %s", err, plain)
 	}
 }
 
