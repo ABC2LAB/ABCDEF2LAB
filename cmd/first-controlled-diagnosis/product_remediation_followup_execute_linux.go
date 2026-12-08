@@ -261,6 +261,10 @@ func (b *urlPreparationRuntime) recoverRemediationFollowups(ctx context.Context,
 		return errPreparation
 	}
 	store := &db.DB{DB: pool}
+	now := time.Now
+	if b.now != nil {
+		now = b.now
+	}
 	for _, p := range items {
 		if p.state == "running" {
 			if !p.task.Valid || !p.exploration.Valid || p.exploration.Int64 <= 0 {
@@ -274,7 +278,7 @@ func (b *urlPreparationRuntime) recoverRemediationFollowups(ctx context.Context,
 			}
 			continue
 		}
-		if !time.Now().Before(p.expires) {
+		if !now().Before(p.expires) {
 			if store.AppendRemediationFollowupEvent(ctx, p.id, "expired", "approval_expired", "", 0, "") != nil {
 				return errPreparation
 			}
