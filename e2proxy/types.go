@@ -315,6 +315,8 @@ type Receipt struct {
 	// ResponseTruncated는 응답 본문 앞부분만 도구에 준 것이다(e2-http-v2, 사유는 withheld).
 	ResponseTruncated bool      `json:"response_truncated,omitempty"`
 	At                time.Time `json:"at"`
+	// DenialDetail은 policy_denied 거부 결과 행에만 싣는 고정 세부 사유다(denial.go). 모델 입력에는 넣지 않는다.
+	DenialDetail Denial `json:"denial_detail,omitempty"`
 }
 type Event struct {
 	Index uint64 `json:"index"`

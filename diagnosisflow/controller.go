@@ -857,55 +857,88 @@ func (c *Controller) Before(ctx context.Context, v e2proxy.RequestView) error {
 	c.mu.Unlock()
 	if native {
 		if c.binding.Current() != nil {
-			return ErrUnavailable
+			return e2proxy.DenyWith(e2proxy.DenialFlowUnavailable, ErrUnavailable)
 		}
 	} else if err := c.wait(ctx, true); err != nil {
-		return err
+		// 끝난 흐름(완료·중지·실패)은 단계 탓, 그 밖(일시정지 기다림 끝·결속 오류·투영 실패)은 흐름을 쓸 수 없는 것이다.
+		if errors.Is(err, ErrDenied) {
+			return e2proxy.DenyWith(e2proxy.DenialFlowStage, err)
+		}
+		return e2proxy.DenyWith(e2proxy.DenialFlowUnavailable, err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// 단계에 따라 받는 경로 표기가 다르므로 단계를 읽는 잠금 안에서 경로를 정한다.
 	path, decoded, ok := c.requestPathLocked(v)
 	if !ok {
-		return ErrDenied
+		return e2proxy.DenyWith(e2proxy.DenialFlowOutOfScope, ErrDenied)
 	}
 	// 결과 불명으로 끝난 부작용 가능 요청과 같은 메서드·경로다. 기록은 부작용 가능 요청만 남기므로 메서드로 거르지 않는다.
 	if c.uncertainWrites[normalizedMethod(v.Method)+" "+path] {
-		return ErrDenied
+		return e2proxy.DenyWith(e2proxy.DenialUncertainWriteRepeat, ErrDenied)
 	}
 	e := c.requestEndpointLocked(v.Method, path)
-	if v.BodyBytes > 65536 || e != nil && (!e.InScope || e.Change == "blocked") || !c.allowedPath(v.Method, path) {
-		return ErrDenied
+	if v.BodyBytes > 65536 {
+		return e2proxy.DenyWith(e2proxy.DenialBodyTooLarge, ErrDenied)
+	}
+	if e != nil && (!e.InScope || e.Change == "blocked") {
+		return e2proxy.DenyWith(e2proxy.DenialEndpointBlocked, ErrDenied)
+	}
+	if !c.allowedPath(v.Method, path) {
+		return e2proxy.DenyWith(c.pathDenial(v.Method, path), ErrDenied)
 	}
 	// 경로가 범위 안이어도 query에 파괴 동작이 실리면 막는다(위험 query 검증 유지, C23).
 	u, err := url.Parse(v.URL)
-	if err != nil || !c.allowedURLPath(path, u.RawQuery != "" || u.ForceQuery) || riskyRequest(normalizedMethod(v.Method), path, looseQuery(u.RawQuery)) {
-		return ErrDenied
+	if err != nil || !c.allowedURLPath(path, u.RawQuery != "" || u.ForceQuery) {
+		return e2proxy.DenyWith(e2proxy.DenialFlowOutOfScope, ErrDenied)
+	}
+	if riskyRequest(normalizedMethod(v.Method), path, looseQuery(u.RawQuery)) {
+		return e2proxy.DenyWith(e2proxy.DenialRiskyRequest, ErrDenied)
 	}
 	// 인코딩한 경로 조각(진단 단계만)은 풀린 경로로도 범위·제외·위험 단어를 본다. 둘 중 하나라도 걸리면 막는다.
 	if decoded != path && !c.decodedPathAllowed(normalizedMethod(v.Method), decoded, u.RawQuery != "" || u.ForceQuery) {
-		return ErrDenied
+		return e2proxy.DenyWith(c.pathDenial(v.Method, decoded), ErrDenied)
 	}
 	s := c.record.Snapshot
 	if s.Stage == "crawling" {
 		if e == nil || v.Method != "GET" || v.BodyPresent || e.Change != "attested_read" {
-			return ErrDenied
+			return e2proxy.DenyWith(e2proxy.DenialFlowStage, ErrDenied)
 		}
 		return nil
 	}
 	if s.Stage != "diagnosing" {
-		return ErrDenied
+		return e2proxy.DenyWith(e2proxy.DenialFlowStage, ErrDenied)
 	}
 	change, ok := c.diagnosisChangeLocked(v.Method, path)
 	if !ok {
-		return ErrDenied
+		return e2proxy.DenyWith(e2proxy.DenialFlowOutOfScope, ErrDenied)
 	}
 	// 대상에 승인한 쓰기(되돌릴 수 있는 쓰기 승인)가 있으면 건별 확인 없이 보낸다(C21, 2026-11-13 결정: 자동 모드는
 	// 승인 없이 돈다). 범위·메서드·위험 요청·예산 검사는 그대로다.
 	if change != "attested_read" && !c.binding.ReversibleWrites {
-		return ErrDenied
+		return e2proxy.DenyWith(e2proxy.DenialWriteNotApproved, ErrDenied)
 	}
 	return nil
+}
+
+// pathDenial은 allowedPath·decodedPathAllowed가 막은 경로의 E② 감사 세부 사유다. 기록 전용이고 허용 판정은 그 함수들이
+// 한다. 위험 단어·제외 경로를 적힌 경로와 풀린 경로로 보고, 둘 다 아니면 흐름 경로 범위 밖이다.
+func (c *Controller) pathDenial(method, path string) e2proxy.Denial {
+	paths := []string{path}
+	if decoded, err := url.PathUnescape(path); err == nil && decoded != path {
+		paths = append(paths, decoded)
+	}
+	for _, p := range paths {
+		if riskyRequest(normalizedMethod(method), p, nil) {
+			return e2proxy.DenialRiskyRequest
+		}
+		for _, excluded := range c.binding.Excluded {
+			if excludedWithin(p, excluded) {
+				return e2proxy.DenialExcludedPath
+			}
+		}
+	}
+	return e2proxy.DenialFlowOutOfScope
 }
 
 // uncertainSideEffectLocked는 결과 불명으로 끝난 요청이 상태를 바꿨을 수 있다고 볼지다.

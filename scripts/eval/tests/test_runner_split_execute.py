@@ -1527,7 +1527,7 @@ class TestE3ConfirmationRow(unittest.TestCase):
         self.assertEqual(ports.trace_args, ["draft-1"])
         record = evidence.files["e3-traces.json"]
         self.assertEqual((record["format"], record["e2_host_journal"]["events"], record["e2_product_journal"]["by_kind"]),
-                         ("abc2lab.e3-traces/v1", 3, {"control|-|allow|-": 2}))
+                         ("abc2lab.e3-traces/v2", 3, {"control|-|allow|-|-": 2}))
         # 결과 파일(쓰기 기록 0건)도 같이 센다
         self.assertEqual(result["e3_traces"], {"e3_events": 1, "product_journal_e3_events": 0, "declaration_writes": 0,
                                                "result_writes": 0, "host_seal_phase": None, "host_seal_checks": None,
@@ -1538,7 +1538,7 @@ class TestE3ConfirmationRow(unittest.TestCase):
             with self.subTest(purpose=purpose):
                 result, _, evidence = run(lambda p: setattr(p, "trace_sources", RuntimeError("docker_timeout")), purpose=purpose)
                 self.assertEqual(result["status"], "complete", result)
-                self.assertEqual(evidence.files["e3-traces.json"], {"format": "abc2lab.e3-traces/v1", "error": "e3_traces_copy_failed"})
+                self.assertEqual(evidence.files["e3-traces.json"], {"format": "abc2lab.e3-traces/v2", "error": "e3_traces_copy_failed"})
                 self.assertEqual(result["e3_traces"], {"error": "e3_traces_copy_failed"})
         # 결과 파일을 못 읽었으면 결과 쓰기 수는 null이다
         result, _, _ = run(lambda p: setattr(p, "e3_file", RuntimeError("missing")))
