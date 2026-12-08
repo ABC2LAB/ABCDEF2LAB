@@ -49,8 +49,6 @@ import { UrlHead } from "./urlParts";
 const TREND_RUNS = 14;
 /** 대상별 · 점검별 전송 줄 수 */
 const LIST_ROWS = 6;
-/** 전체 취약점 목록에 처음 보이는 줄 수. 나머지는 [더 보기]로 이만큼씩 */
-const VULN_ROWS = 10;
 /** 끝난 점검 읽기가 일부 실패했을 때 실패한 점검만 다시 읽는 간격(ms)과 횟수 상한(#978 이동찬 리뷰: 일시 오류가 남지 않게) */
 const ENDED_RETRY_MS = 15_000;
 const ENDED_RETRIES = 4;
@@ -1017,8 +1015,6 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
   const [timeSort, setTimeSort] = useState<TimeSort>("default");
   const [host, setHost] = useState("");
   const [q, setQ] = useState("");
-  const [pages, setPages] = useState(1);
-  const top = useRef<HTMLDivElement>(null);
   // 위험도 미평가 줄은 표에 두지 않는다(사용자 12/01 — 대부분 결론 없는 검토 필요 · 판단 불가라 대시보드에선 보지 않음).
   // 화면에서 덜 보이는 것뿐 기록은 그대로다: 보고서 취약점 목록 · 점검별 대시보드엔 다 남는다. 위 조치 현황 · 발견된 취약점 원형도
   // 같이 빼고 센다(뺀 수 안내 문장은 두지 않음, 사용자 12/07)
@@ -1037,13 +1033,9 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
     base.filter((x) => !sevOnly || x.it.sev === sevOnly),
     timeSort,
   );
-  const limit = VULN_ROWS * pages;
-  const pick = (k: SevF | null) => {
-    setSevOnly(k);
-    setPages(1);
-  };
+  const pick = (k: SevF | null) => setSevOnly(k);
   return (
-    <div className={s["ov-vt"]} ref={top}>
+    <div className={s["ov-vt"]}>
       <div className={s["ov-vtools"]}>
         {/* 대상 고르기 · 찾기는 왼쪽 맨 앞(사용자 12/01), 위험도 버튼은 그 뒤 */}
         <span className={s["ov-vfind"]}>
@@ -1052,10 +1044,7 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
               className={s["ov-vsel"]}
               aria-label="대상"
               value={hostNow}
-              onChange={(e) => {
-                setHost(e.target.value);
-                setPages(1);
-              }}
+              onChange={(e) => setHost(e.target.value)}
             >
               <option value="">모든 대상</option>
               {hosts.map((h) => (
@@ -1071,10 +1060,7 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
             aria-label="취약점 이름 · 경로 찾기"
             placeholder="취약점 이름 · 경로"
             value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPages(1);
-            }}
+            onChange={(e) => setQ(e.target.value)}
           />
         </span>
         {/* 거르기 버튼은 위험도만(사용자 12/01 — 판정 · 이행점검 버튼은 뺐다: 미평가를 뺀 뒤엔 거의 다 확정이고, 줄이 적어
@@ -1121,9 +1107,10 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           </span>
         </button>
       </div>
+      {/* 줄은 처음부터 다 그리고 이 목록 칸 안에서만 스크롤한다(사용자 12/08 — [더 보기] · [접기] 뺌) */}
       {shown.length ? (
         <ul className={s["ov-vrows"]}>
-          {shown.slice(0, limit).map((x) => {
+          {shown.map((x) => {
             const vd = VD_CLASS[x.it.verdict];
             const fuShown = fuShownOf(x.fu);
             return (
@@ -1159,28 +1146,6 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           {rows.length && !rated.length ? "위험도가 매겨진 취약점이 없어요" : "맞는 취약점이 없어요"}
         </p>
       )}
-      {shown.length > limit || pages > 1 ? (
-        <div className={s["ov-vmores"]}>
-          {shown.length > limit ? (
-            <button type="button" className={s["ov-vmore"]} onClick={() => setPages((n) => n + 1)}>
-              더 보기
-            </button>
-          ) : null}
-          {/* 펼친 뒤 처음 10줄로 돌아가기(사용자 11/30) — 줄어든 표의 머리가 보이게 올린다 */}
-          {pages > 1 ? (
-            <button
-              type="button"
-              className={s["ov-vmore"]}
-              onClick={() => {
-                setPages(1);
-                top.current?.scrollIntoView?.({ block: "nearest" });
-              }}
-            >
-              접기
-            </button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
