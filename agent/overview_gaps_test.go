@@ -122,6 +122,41 @@ func TestWorkerOverviewDropsHiddenCoverageGaps(t *testing.T) {
 	}
 }
 
+// 점 없는 `coverage` 이름도 Worker 보기에서는 뺀다. 지금 그 이름을 남기는 조회는 없지만(coverage.* 만 남긴다), 생기면 Worker에게
+// 보이지 않는 칸이 빠졌다는 안내가 나가지 않아야 한다(#1185 변이 검사: 이 줄을 빼도 통과하던 방어 줄).
+func TestWorkerOverviewDropsBareCoverageGapName(t *testing.T) {
+	only := map[string]any{"coverage": map[string]any{}, "unavailable": map[string]any{
+		"fields": []string{"coverage"}, "note": overviewUnavailableNote}}
+	if rendered := renderWorkerGraphOverview(only); strings.Contains(rendered, "unavailable") || strings.Contains(rendered, "coverage") {
+		t.Fatalf("bare coverage gap must not reach the worker: %s", rendered)
+	}
+	mixed := map[string]any{"coverage": map[string]any{}, "unavailable": map[string]any{
+		"fields": []string{"coverage", "facts", "coverage.pct"}, "note": overviewUnavailableNote}}
+	rendered := renderWorkerGraphOverview(mixed)
+	if !strings.Contains(rendered, `"fields":["facts"]`) || strings.Contains(rendered, "coverage") {
+		t.Fatalf("bare coverage name kept for the worker: %s", rendered)
+	}
+	// 이름이 coverage로 시작만 하는 다른 칸은 Worker에게도 보이는 칸이라 남긴다.
+	other := map[string]any{"unavailable": map[string]any{"fields": []string{"coverage_notes", "asset_coverage"}, "note": overviewUnavailableNote}}
+	if rendered := renderWorkerGraphOverview(other); !strings.Contains(rendered, `"fields":["coverage_notes","asset_coverage"]`) {
+		t.Fatalf("visible field names dropped: %s", rendered)
+	}
+}
+
+// Worker 보기는 받은 unavailable 맵을 고치지 않고 새로 만든다. 지금은 상황 요약을 부를 때마다 새로 만들어 나눠 쓰는 곳이 없지만,
+// 같은 맵을 Planner와 나눠 쓰게 바뀌어도 Planner 쪽 안내가 줄어들지 않아야 한다(#1185 변이 검사: 제자리에서 덮어써도 통과).
+func TestWorkerOverviewLeavesGivenUnavailableMapAlone(t *testing.T) {
+	shared := map[string]any{"fields": []string{"facts", "coverage.pct"}, "note": overviewUnavailableNote}
+	data := map[string]any{"coverage": map[string]any{}, "unavailable": shared}
+	if rendered := renderWorkerGraphOverview(data); !strings.Contains(rendered, `"fields":["facts"]`) {
+		t.Fatalf("worker view: %s", rendered)
+	}
+	fields, ok := shared["fields"].([]string)
+	if !ok || !slices.Equal(fields, []string{"facts", "coverage.pct"}) || shared["note"] != overviewUnavailableNote || len(shared) != 2 {
+		t.Fatalf("given unavailable map changed: %#v", shared)
+	}
+}
+
 func TestRelatedTaskOverviewMarksUnreadableFieldsPerSource(t *testing.T) {
 	closed := closedOverviewDB(t)
 	tools := NewToolSet(closed.Exploration(4243), "planner")
