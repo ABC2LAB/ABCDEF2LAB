@@ -166,6 +166,32 @@ func TestInheritedWorkerOutputReadsCloseWhenIntentReopens(t *testing.T) {
 	if err != nil || len(list) != 0 || cursor != 0 {
 		t.Fatalf("reopened source activity list leaked: list=%+v cursor=%d err=%v", list, cursor, err)
 	}
+
+	// 목표 달성으로 취소돼 stopped가 된 연결 회차 의도도 끝난 의도라 결론을 읽는다(#1186 민준 리뷰).
+	if err := sourceStore.SetIntentState(sourceIntent, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = currentStore.LatestWorkerOutputWithSources(sourceIntent)
+	if err != nil || latest == nil || latest.ID != resultID || !latest.Inherited {
+		t.Fatalf("stopped source latest output: latest=%+v err=%v", latest, err)
+	}
+
+	// 이 회차의 의도는 진행 중이어도 지금처럼 최신 출력을 돌려준다. 끝난 의도만 읽는 경계는 연결 회차에만 있다.
+	currentIntent, err := currentStore.AddIntent(map[string]any{"summary": "current worker"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := currentStore.SetIntentState(currentIntent, "running"); err != nil {
+		t.Fatal(err)
+	}
+	runningText, err := currentStore.AppendActivity(Activity{NodeID: &currentIntent, Worker: "worker", Kind: "text", Summary: "in progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err = currentStore.LatestWorkerOutputWithSources(currentIntent)
+	if err != nil || latest == nil || latest.ID != runningText || latest.Inherited {
+		t.Fatalf("running current-task intent latest output: latest=%+v err=%v", latest, err)
+	}
 }
 
 func TestExplorationDirectSourceReadView(t *testing.T) {

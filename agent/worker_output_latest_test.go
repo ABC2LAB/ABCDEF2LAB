@@ -97,3 +97,11 @@ func TestWorkerOutputPathsAgreeOnLatestConclusion(t *testing.T) {
 		}
 	}
 }
+
+// Planner 완료 알림은 출력 조회가 실패하면 "출력 없음"이 아니라 조회 실패로 적는다. 둘이 같은 글이면 조회에 실패한 작업이
+// 아무것도 남기지 않은 작업으로 읽힌다(#1186 민준 리뷰, #1185와 같은 닫힌 DB).
+func TestWorkerOutputReportsReadFailureNotMissingOutput(t *testing.T) {
+	if got := workerOutput(closedExplorationStore(t, 4245), 1); got != "(failed to fetch output)" {
+		t.Fatalf("read failure reported as %q", got)
+	}
+}
