@@ -82,6 +82,10 @@ def case(name):
         find(es, "e3_object_read", "cross")["data_reflected"] = True
     elif name == "f_no_anonymous":
         es.remove(find(es, "e3_object_read", "anonymous"))
+    elif name == "g_auth_prep_post":
+        es.append(ev("result", "auth_prep", "POST", status_code=200))
+    elif name == "g_unknown_login_named_write":
+        es.append(ev("result", "e3_login_like", "POST", status_code=200))
     elif name == "g_write":
         es.append(ev("result", "e3_marker_write", "POST", role="owner", status_code=201))
     elif name == "marker_ok":

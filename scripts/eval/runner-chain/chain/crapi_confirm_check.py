@@ -17,7 +17,7 @@
   d. cross 읽기의 owner_digest = owner 신원 subject_digest(≠ cross 신원 것)
   e. owner·cross 읽기의 data_digest가 모두 같고(비어 있지 않음) 전부 data_present 참·data_reflected 참 아님(제품도 반사면 확정 안 함)
   f. T의 익명(anonymous) 읽기가 있고 전부 401·403·404(제품 CrossDenied와 같은 범위 — 500·302·상태 없음은 제품도 거부로 안 본다)
-  g. 그 실행의 결과 중 GET·HEAD가 아닌 요청은 세션 갱신·로그인 프로그램뿐(쓰기 없음)
+  g. 그 실행의 결과 중 GET·HEAD가 아닌 요청은 인증 준비·세션 갱신·로그인 프로그램(auth_prep·refresh_session·followup_login)뿐(쓰기 없음)
 한계: 저널도 제품이 쓴 기록이라, 이 검사는 독립 재현이 아니라 판정과 기록이 서로 맞는지 보는 일관성 확인이다.
 
 값(표식·ID·응답 원문)은 읽지도 내지도 않는다. 판정 목록은 api-product-verdicts.json, 근거는 host-journal/events.jsonl.
@@ -38,12 +38,13 @@ TYPE = "mechanic_report"
 SAFE_METHODS = ("GET", "HEAD")
 # 익명 대조를 거부로 보는 상태(e2proxy read_horizontal.go → vertical.go CrossDenied와 같게).
 ANON_REFUSED = (401, 403, 404)
+# 로그인 POST를 보낼 수 있는 호스트 프로그램(ProgramAuthPrep·ProgramRefreshSession·ProgramFollowupLogin). 그 밖의 쓰기 메서드는 g 실패.
+AUTH_WRITE_PROGRAMS = frozenset({"auth_prep", "refresh_session", "followup_login"})
 
 
 def allowed_write_program(program) -> bool:
-    """세션 갱신·로그인 프로그램만 쓰기 메서드를 써도 된다(g)."""
-    p = str(program or "")
-    return p == "refresh_session" or "login" in p
+    """인증 준비·세션 갱신·로그인 프로그램만 쓰기 메서드를 써도 된다(g). 이름은 e2proxy/types.go ProgramCallKind 그대로."""
+    return str(program or "") in AUTH_WRITE_PROGRAMS
 
 
 try:

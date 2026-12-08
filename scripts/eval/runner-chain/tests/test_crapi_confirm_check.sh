@@ -36,6 +36,8 @@ expect 13 f_anonymous_no_status
 expect 0 f_anonymous_403
 expect 13 e_data_reflected
 expect 13 g_write
+expect 0 g_auth_prep_post
+expect 13 g_unknown_login_named_write
 expect 0 marker_ok
 expect 13 marker_absent
 expect 0 no_confirmation
