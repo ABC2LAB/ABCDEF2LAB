@@ -215,20 +215,16 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, edit := range map[string]func(row map[string]any){
-		"unknown value":             func(row map[string]any) { row["cross_account_reference"] = "present" },
-		"row not awaiting evidence": func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
-	} {
+	// editRow는 저장된 회차 기록에서 후보 id의 평가 행을 고친 기록을 쓴다.
+	editRow := func(name string, id int64, edit func(row map[string]any)) {
+		t.Helper()
 		var payload map[string]any
 		if err := json.Unmarshal(saved, &payload); err != nil {
 			t.Fatal(err)
 		}
 		edited := false
 		for _, raw := range payload["verification"].(map[string]any)["candidates"].([]any) {
-			if row := raw.(map[string]any); row["candidate_id"].(float64) == float64(noReferenceID) {
-				if row["cross_account_reference"] != "absent" {
-					t.Fatalf("회차 기록의 후보 49 모양 행: %+v", row)
-				}
+			if row := raw.(map[string]any); row["candidate_id"].(float64) == float64(id) {
 				edit(row)
 				edited = true
 			}
@@ -238,10 +234,60 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			t.Fatalf("%s: 기록을 고치지 못함 %v", name, err)
 		}
 		write(raw)
+	}
+	for name, edit := range map[string]func(row map[string]any){
+		"unknown value":             func(row map[string]any) { row["cross_account_reference"] = "present" },
+		"row not awaiting evidence": func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
+	} {
+		editRow(name, noReferenceID, func(row map[string]any) {
+			if row["cross_account_reference"] != "absent" {
+				t.Fatalf("회차 기록의 후보 49 모양 행: %+v", row)
+			}
+			edit(row)
+		})
 		if _, _, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, noReferenceID); err == nil {
 			t.Errorf("%s: 손상된 회차 기록을 받음", name)
 		}
 		write(saved)
+	}
+	// 기록과 후보가 어긋나면 까닭 기록을 쓰지 않는다: 근거 digest가 다른 행(그 후보의 근거가 아님), 고른 원본 관찰이 있는 후보.
+	editRow("other evidence digest", noReferenceID, func(row map[string]any) { row["evidence_digest"] = strings.Repeat("e", 64) })
+	if got := read(noReferenceID); got.CrossAccountReferenceAbsent {
+		t.Error("근거 digest가 다른 평가 행의 까닭 기록을 씀")
+	}
+	write(saved)
+	editRow("mark beside an original", pairID, func(row map[string]any) { row["cross_account_reference"] = "absent" })
+	if got := read(pairID); got.Original == nil || got.CrossAccountReferenceAbsent {
+		t.Errorf("원본 관찰이 있는 후보에 까닭 기록을 씀: 원본 %v, 없음 %v", got.Original != nil, got.CrossAccountReferenceAbsent)
+	}
+	write(saved)
+}
+
+// 회차가 '완료'여도 마감이 실패했으면 후보 평가는 run_not_completed다. 그 행에는 '다른 계정 참조 없음'을 붙이지 않는다 — 붙이면
+// 읽는 쪽이 회차 기록 전체를 손상으로 본다.
+func TestCrossAccountReferenceNotMarkedWhenClosureFailedPostgres(t *testing.T) {
+	s, finding, _ := trafficEvidenceServer(t)
+	stored, err := s.m.pg.GetFinding(finding.FindingID)
+	if err != nil || stored.TaskID == nil {
+		t.Fatal(err)
+	}
+	taskID := *stored.TaskID
+	if err := saveDiagnosisSelectedVerificationPolicy(t.Context(), s.m.pg.DB, taskID, passiveRunRef); err != nil {
+		t.Fatal(err)
+	}
+	accountB, meURL := strings.Repeat("b", 64), strings.Repeat("4", 64)
+	id, call := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindObject, "call-no-reference",
+		"인증 토큰 서명 미검증", "/me", map[string]string{meURL: "/me"}, []e2proxy.HTTPObservation{
+			{Sequence: 71, AttemptRef: "attempt-71", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+			{Sequence: 72, AttemptRef: "attempt-72", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+		})
+	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "failed", Outcome: "completed", ClosureFailed: true}
+	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, []e2runner.TrustedResult{call}); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, id)
+	if err != nil || !found || got.CrossAccountReferenceAbsent {
+		t.Fatalf("마감 실패 회차: found=%v 없음=%v err=%v", found, got.CrossAccountReferenceAbsent, err)
 	}
 }
 
