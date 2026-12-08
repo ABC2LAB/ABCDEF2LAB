@@ -141,6 +141,13 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   }
 
   const chosen = v.policy ? ACCESS_POLICY_CHOICES[kind].find(([c]) => c === v.policy?.choice)?.[1] : null;
+  // 원본 관찰이 없을 때 '실제 관찰' 자리의 문구. 다른 계정 참조 없음 문구는 초안이다(재상님 확정 대기). 이 사유는 '등록된 시험 계정
+  // 세션으로 다른 계정 값을 실은 요청이 없음'까지만 말한다 — 세션 없는 요청이나 등록 계정으로 풀리지 않는 토큰 요청은 다른 계정 값을
+  // 대조하지 않는다.
+  const unobservedText =
+    v.status === "cross_account_reference_absent"
+      ? "이 호출에는 등록된 시험 계정 세션으로 다른 계정의 값을 실은 요청이 없어요. 자동 검증 경로가 없어 수동 검토로 둬요."
+      : "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요).";
   return (
     <Isec>
       <section className={s.brr} aria-label="권한 정책 확인">
@@ -158,12 +165,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                   {` · 응답 ${o.statusCode || "없음"} · `}
                   {sessionText(o)}
                 </>
-              ) : v.status === "cross_account_reference_absent" ? (
-                // 초안 문구(재상님 확정 대기). 이 사유는 '등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음'까지만 말한다 —
-                // 세션 없는 요청이나 등록 계정으로 풀리지 않는 토큰 요청은 다른 계정 값을 대조하지 않는다.
-                "이 호출에는 등록된 시험 계정 세션으로 다른 계정의 값을 실은 요청이 없어요. 자동 검증 경로가 없어 수동 검토로 둬요."
               ) : (
-                "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
+                unobservedText
               )}
             </dd>
           </div>
