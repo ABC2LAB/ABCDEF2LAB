@@ -610,8 +610,8 @@ func (h *readHorizontal) verdict(s readSubjects, bound oracle.CheckState, facts 
 	}
 	out := oracle.EvaluateRead(c, observedAt)
 	verdict := Verdict{ResourceType: h.rin.Object.ResourceType, Value: out.Value, PolicyCheck: out.PolicyCheck,
-		TargetObserved: h.targetObserved,
-		IdentityCheck:  out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
+		TargetObserved: h.targetObserved, TargetSent: h.sentIn(evidence),
+		IdentityCheck: out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
 		ProductReasons: []ProductReason{}, CandidateRefs: []string{h.rin.Candidate.Ref}, Evidence: evidence,
 		ObservedAt: observedAt.UTC()}
 	if verdict.Evidence == nil {

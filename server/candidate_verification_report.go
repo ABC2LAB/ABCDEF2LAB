@@ -35,7 +35,7 @@ func attachLatestCandidateVerifications(ctx context.Context, tx *sql.Tx, taskID 
 		}
 		entryIndex[id] = i
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref
+	rows, err := tx.QueryContext(ctx, `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,e.e3_target_observed,e.e3_result,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref
 FROM (SELECT DISTINCT ON (candidate_id) * FROM diagnostic_candidate_verification_requests WHERE task_id=$1 ORDER BY candidate_id,id DESC) q
 LEFT JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
 LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
@@ -133,7 +133,7 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 		latest := &report.DiagnosticLatestVerification{
 			State: row.Latest.State, Verdict: verdict, Reason: row.Latest.Reason,
 			Method: row.Method, EvidenceDigest: row.OriginalDigest, RequestedAt: row.RequestedAt,
-			AccessRetry: accessRetry, AccessPrevious: accessPrevious,
+			AccessRetry: accessRetry, AccessPrevious: accessPrevious, AccessResult: row.Latest.AccessResult.report(),
 		}
 		if row.Method == "llm/v1" {
 			latest.Verdict = displayModelVerdict(verdict)
@@ -290,7 +290,7 @@ func displayModelVerdict(verdict string) string {
 
 // Return the last decisive verdict and whether a newer active request
 // supersedes it. A failed or inconclusive request can only set the latter.
-const priorCandidateVerdictSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref,
+const priorCandidateVerdictSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,e.e3_target_observed,e.e3_result,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref,
 EXISTS (SELECT 1 FROM diagnostic_candidate_verification_requests newer
         WHERE newer.task_id=q.task_id AND newer.candidate_id=q.candidate_id AND newer.method IN ('active/v1','llm/v1') AND newer.id>q.id AND newer.id<$3)
 FROM diagnostic_candidate_verification_requests q

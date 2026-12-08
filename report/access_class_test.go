@@ -239,7 +239,7 @@ func TestAccessReviewAttemptsRendered(t *testing.T) {
 	for _, text := range []string{
 		"현재 판정 근거 시도",
 		"그 뒤 재현 검증 (현재 판정 안 바꿈)",
-		"판정 없이 끝남 · reset_confirmation_missing · 요청 2026-12-02 04:00:00 UTC — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음",
+		"판정 없이 끝남 · reset_confirmation_missing · 요청 2026-12-02 04:00:00 UTC — 비교 조회까지 관찰한 결과가 아니라 현재 판정을 바꾸지 않음",
 		"이전 재현 검증 판정",
 		"확정 · 프로그램(E③) · 프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함 (e3_confirmed) · 요청 2026-12-02 02:00:00 UTC · 후속 작업 #41 — 이후 재현 검증으로 현재 집계에서 제외",
 	} {
@@ -271,7 +271,7 @@ func TestAccessReviewRecheckFailureKeepsVerdict(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "끝났지만 대상을 다시 보지 못함 · " + text + " (" + reason + ") · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #46 — 대상을 다시 본 결과가 아니라 현재 판정을 바꾸지 않음"
+		want := "끝났지만 대상을 다시 보지 못함 · " + text + " (" + reason + ") · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #46 — 비교 조회까지 관찰한 결과가 아니라 현재 판정을 바꾸지 않음"
 		if !strings.Contains(string(html), want) {
 			t.Errorf("%s: HTML에 %q 없음", reason, want)
 		}

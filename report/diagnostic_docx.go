@@ -248,6 +248,9 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			if reason := e.AccessReasonText(); reason != "" {
 				rows = append(rows, []string{"재현 검증 사유", reason})
 			}
+			if result := e.AccessResultText(); result != "" {
+				rows = append(rows, []string{"재현 검증 근거 (E③)", result})
+			}
 			if retry := e.AccessRetryText(); retry != "" {
 				rows = append(rows, []string{"그 뒤 재현 검증 (현재 판정 안 바꿈)", retry})
 			}

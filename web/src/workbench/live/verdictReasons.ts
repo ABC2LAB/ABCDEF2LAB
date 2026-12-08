@@ -134,6 +134,11 @@ export function verdictReasonText(code: string): string {
   return Object.hasOwn(REASON_TEXT, code) ? REASON_TEXT[code] : UNKNOWN_REASON_TEXT;
 }
 
+/** 표에 있는 사유 코드인지. 닫힌 어휘만 받는 칸(후속 검토 완료 결과 등)이 쓴다. */
+export function isKnownVerdictReason(code: string): boolean {
+  return Object.hasOwn(REASON_TEXT, code);
+}
+
 /** 판정 상세의 빠진 확정 조건(view.missing_requirements) 문구. */
 export const REQUIREMENT_TEXT: Readonly<Record<string, string>> = {
   policy_check: "정책 검사",

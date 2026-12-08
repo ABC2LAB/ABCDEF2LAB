@@ -225,7 +225,7 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 		requestID, emptyAccessReviewSourcesDigest); err == nil {
 		t.Fatal("running event without an execution binding accepted")
 	}
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-unbound", "completed", "confirmed", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-unbound", "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("verdict without a started execution accepted")
 	}
 	statedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -366,17 +366,17 @@ VALUES($1,$2,$3,$4,$4,$4,'bfla',false,'admin_only',false,false,'operator','ARTEX
 	}
 	reportOK("running", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류", "검토 중 · 후속 실행 진행",
 		fmt.Sprintf("후속 작업 #%d에서 새 실행으로 다시 확인", followup.ID), "소유자만 볼 수 있음 · 확인 ARTEX 2026-12-01T09:00:00Z")
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("completion without a verdict accepted")
 	}
 	if _, err := s.m.pg.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,verdict,reason,sources,sources_digest,rule_version,execution_ref) VALUES($1,3,'completed','unsupported','x','[]'::json,$2,'selected/e3-v1',$3)`,
 		requestID, emptyAccessReviewSourcesDigest, runRef); err == nil {
 		t.Fatal("unsupported verdict accepted")
 	}
-	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-other", "completed", "confirmed", AccessReviewReasonConfirmed) == nil {
+	if FinishAccessReview(t.Context(), s.m.pg.DB, requestID, "run-other", "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)) == nil {
 		t.Fatal("verdict for another execution accepted")
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "confirmed", AccessReviewReasonConfirmed); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, requestID, runRef, "completed", "confirmed", AccessReviewReasonConfirmed, testAccessResult("completed", AccessReviewReasonConfirmed)); err != nil {
 		t.Fatal("bound verdict rejected:", err)
 	}
 	if _, err := s.m.pg.ExecContext(t.Context(), `UPDATE tasks SET paused=false WHERE id=$1`, followup.ID); err != nil {

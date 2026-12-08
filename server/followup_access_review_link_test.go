@@ -81,7 +81,7 @@ func seedAccessReview(t *testing.T, verdict string) confirmedAccessReview {
 	if verdict != "confirmed" {
 		reason = AccessReviewReasonUndecidable
 	}
-	if err := FinishAccessReview(t.Context(), s.m.pg.DB, out.requestID, out.runRef, "completed", verdict, reason); err != nil {
+	if err := FinishAccessReview(t.Context(), s.m.pg.DB, out.requestID, out.runRef, "completed", verdict, reason, testAccessResult("completed", reason)); err != nil {
 		t.Fatal("bound verdict rejected:", err)
 	}
 	return out
@@ -214,7 +214,7 @@ func TestFollowupAccessReviewVerdictResolvesConfirmedCandidatePostgres(t *testin
 	}
 	// 재시도가 대상을 실제로 다시 보고(접근 거부) 끝나면 그 시도가 현재 판정이라 더는 확정 원본이 아니다.
 	_, _, retryRun := c.startExecution(t, retry)
-	if err := FinishAccessReview(t.Context(), pool, retry, retryRun, "completed", "insufficient", AccessReviewReasonAccessDenied); err != nil {
+	if err := FinishAccessReview(t.Context(), pool, retry, retryRun, "completed", "insufficient", AccessReviewReasonAccessDenied, testAccessResult("completed", AccessReviewReasonAccessDenied)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolve(); !errors.Is(err, ErrFollowupProductVerdictUnavailable) {

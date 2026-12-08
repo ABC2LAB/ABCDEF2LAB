@@ -145,8 +145,10 @@ type run struct {
 	// 재확인이 실패하면 다시 거짓으로 둔다.
 	targetObserved bool
 	// pending은 이번 요청의 관찰을 저널 확인 대기 시한·근거 상한 때문에 쓰지 못한 사유다(진위 실패 아님). call마다 새로 정한다.
-	pending   ProductReason
-	seen      map[string]bool
+	pending ProductReason
+	seen    map[string]bool
+	// sent는 봉인 대조를 마친 관찰 가운데 E²가 대상에 보냈다고 기록한 것의 참조다. 판정 행의 TargetSent를 근거 관찰로만 정한다.
+	sent      map[CallRef]bool
 	integrity IntegrityReason
 	budget    bool // 확정 단계 전용 몫이 다 됐다. 더 보내지 않는다.
 	stopped   bool // 회차 중지로 끊겼다.
@@ -486,6 +488,12 @@ func (r *run) call(ctx context.Context, want Observation, send func() (Observati
 	}
 	if obs.At.After(r.lastAt) {
 		r.lastAt = obs.At
+	}
+	if obs.Sent {
+		if r.sent == nil {
+			r.sent = map[CallRef]bool{}
+		}
+		r.sent[obs.Ref] = true
 	}
 	if comparisonRead(want) && obs.Sent && obs.ResponseComplete {
 		r.targetObserved = true
@@ -876,8 +884,8 @@ func (r *run) verdict(t TypeDeclaration, subjects oracle.SubjectContext, facts o
 	}
 	out := oracle.Evaluate(c, observedAt)
 	v := Verdict{ResourceType: t.Type, Value: out.Value, PolicyCheck: out.PolicyCheck, IdentityCheck: out.IdentityCheck,
-		TargetObserved: r.targetObserved,
-		DataCheck:      out.DataCheck, OracleReasons: out.ReasonCodes, ProductReasons: []ProductReason{},
+		TargetObserved: r.targetObserved, TargetSent: r.sentIn(evidence),
+		DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes, ProductReasons: []ProductReason{},
 		CandidateRefs: []string{}, Evidence: evidence, ObjectIDDigest: r.objectDigest, ObservedAt: observedAt.UTC(), Case: c}
 	if v.Evidence == nil {
 		v.Evidence = []CallRef{}
@@ -971,3 +979,13 @@ func pathPatternMatches(pattern, template string) bool {
 // PathPatternMatches는 linkCandidates와 같은 규칙으로 후보 경로 틀이 조회 틀과 맞는지다. 사용자 선택형 후속 검토가 실행 전에 그
 // 후보가 선언 종류 하나와 맞는지 미리 보는 데 쓴다(맞지 않으면 후속 실행을 열지 않는다).
 func PathPatternMatches(pattern, template string) bool { return pathPatternMatches(pattern, template) }
+
+// sentIn은 근거 관찰 가운데 E²가 대상에 보냈다고 기록하고 봉인 대조까지 마친 것이 있는지다(Verdict.TargetSent).
+func (r *run) sentIn(evidence []CallRef) bool {
+	for _, ref := range evidence {
+		if r.sent[ref] {
+			return true
+		}
+	}
+	return false
+}

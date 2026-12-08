@@ -169,7 +169,7 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 	}
 	finish := func(request int64, run, state, verdict, reason string) {
 		t.Helper()
-		if err := FinishAccessReview(t.Context(), pool, request, run, state, verdict, reason); err != nil {
+		if err := FinishAccessReview(t.Context(), pool, request, run, state, verdict, reason, testAccessResult(state, reason)); err != nil {
 			t.Fatalf("finish %d %s/%s: %v", request, state, reason, err)
 		}
 	}
@@ -194,6 +194,31 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 		task, _, run := c.startExecution(t, r)
 		finish(r, run, "completed", "insufficient", reason)
 		keepsConfirmed("retry "+reason, "completed", reason, task)
+	}
+	// 4b) 요청은 보냈지만 소유 회원 객체임을 확인하지 못해 B 비교까지 가지 못한 판단 불가(결정안 §5·§7.4): 사유는 e3_undecidable이어도
+	// 완료 결과가 관찰 거짓이라 결정 시도가 아니다. 그 실제 사유가 보고서·이력에 실린다.
+	r4b := c.selectReview(t, "decisive-4b")
+	t4b, _, run4b := c.startExecution(t, r4b)
+	sentOnly := &report.DiagnosticAccessResult{OracleValue: "undecidable", TargetSent: true,
+		OracleReasons: []string{"read_subjects_member_verified", "object_ownership_unverified"}, ProductReasons: []string{}}
+	if err := FinishAccessReview(t.Context(), pool, r4b, run4b, "completed", "insufficient", AccessReviewReasonUndecidable, sentOnly); err != nil {
+		t.Fatal(err)
+	}
+	keepsConfirmed("retry sent but unobserved", "completed", AccessReviewReasonUndecidable, t4b)
+	if got := c.snapshot(t, "retry sent but unobserved"); got.entry.LatestVerification.AccessRetry.AccessResult == nil ||
+		!strings.Contains(got.html, "요청을 보냈지만 비교 조회까지 가지 못함") || !strings.Contains(got.html, "object_ownership_unverified") {
+		t.Fatalf("unobserved result not rendered: %+v", got.entry.LatestVerification.AccessRetry)
+	}
+	var unobservedSeen bool
+	for _, v := range c.history(t).Verifications {
+		if v.ID == strconv.FormatInt(r4b, 10) {
+			a := v.Latest.AccessResult
+			unobservedSeen = a != nil && !a.TargetObserved && a.TargetSent && a.OracleValue == "undecidable" &&
+				strings.Join(a.OracleReasons, ",") == "read_subjects_member_verified,object_ownership_unverified"
+		}
+	}
+	if !unobservedSeen {
+		t.Fatal("history lacks the unobserved access_result")
 	}
 	// 5) 운영자 취소.
 	r5 := c.selectReview(t, "decisive-5")
@@ -303,7 +328,7 @@ func TestAccessReviewPreviousDecisionAcrossMethodPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, _, run := c.startExecution(t, next)
-	if err := FinishAccessReview(t.Context(), pool, next, run, "completed", "insufficient", AccessReviewReasonAccessDenied); err != nil {
+	if err := FinishAccessReview(t.Context(), pool, next, run, "completed", "insufficient", AccessReviewReasonAccessDenied, testAccessResult("completed", AccessReviewReasonAccessDenied)); err != nil {
 		t.Fatal(err)
 	}
 	if current, err := accessReviewDecisive(t.Context(), pool, c.taskID, c.candidate, 0); err != nil || current != next {
@@ -327,16 +352,24 @@ func TestAccessReviewDecisiveReasonsMatchSQL(t *testing.T) {
 	}
 	for _, reason := range []string{AccessReviewReasonNotRun, AccessReviewReasonUnlinked, AccessReviewReasonFailed, AccessReviewReasonInterrupted,
 		AccessReviewReasonUserCancelled, AccessReviewReasonRecheckSessionExpired, AccessReviewReasonRecheckUnverified} {
-		if report.AccessDecisive("completed", reason) {
+		if report.AccessDecisive("completed", reason, nil) {
 			t.Fatalf("%s counted as decisive", reason)
 		}
 	}
-	if report.AccessDecisive("failed", AccessReviewReasonConfirmed) {
+	if report.AccessDecisive("failed", AccessReviewReasonConfirmed, nil) {
 		t.Fatal("non-completed attempt counted as decisive")
 	}
+	// 결정안 §5: 요청을 보냈지만 B 비교를 관찰하지 못한 e3_undecidable은 결과 기록으로 비결정 완료다(사유만으로 정하지 않는다).
+	unobserved := &report.DiagnosticAccessResult{OracleValue: "undecidable", TargetSent: true, OracleReasons: []string{"object_ownership_unverified"}, ProductReasons: []string{}}
+	if report.AccessDecisive("completed", AccessReviewReasonUndecidable, unobserved) {
+		t.Fatal("unobserved undecidable counted as decisive")
+	}
+	if !report.AccessDecisive("completed", AccessReviewReasonUndecidable, nil) {
+		t.Fatal("legacy undecidable without result no longer decisive")
+	}
 	sqlText := strings.Join(strings.Fields(candidateVerificationSchemaForTest(t)), " ")
-	if !strings.Contains(sqlText, "e.reason IN ('e3_confirmed','e3_allowed','e3_access_denied','e3_undecidable')") {
-		t.Fatal("DB decisive function reason list differs from report.AccessDecisiveReasons")
+	if !strings.Contains(sqlText, "e.reason IN ('e3_confirmed','e3_allowed','e3_access_denied','e3_undecidable') AND e.e3_target_observed IS NOT FALSE") {
+		t.Fatal("DB decisive function differs from report.AccessDecisive")
 	}
 }
 
@@ -347,4 +380,60 @@ func candidateVerificationSchemaForTest(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// 결정안 §5 저장 규칙: 완료 결과는 저장소 트리거·제약이 다시 본다. 후보가 선언과 이어진 완료(e3_not_run·후보 미연결 말고)는 결과가
+// 있어야 하고, 결과는 사유와 맞고 닫힌 모양이어야 하며 완료에만 있다. 관리 API 경로(FinishAccessReview)를 거치지 않은 직접 기록으로 본다.
+func TestAccessReviewResultStorageRulesPostgres(t *testing.T) {
+	c := seedAccessReview(t, "confirmed")
+	pool := c.server.m.pg.DB
+	request := c.selectReview(t, "result-rules")
+	_, _, run := c.startExecution(t, request)
+	insert := func(state string, verdict any, reason string, observed any, result any) error {
+		_, err := pool.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events(request_id,step,process_state,verdict,reason,sources,sources_digest,rule_version,execution_ref,e3_target_observed,e3_result) VALUES($1,3,$2,$3,$4,'[]'::json,$5,$6,$7,$8,$9::jsonb)`,
+			request, state, verdict, reason, emptyAccessReviewSourcesDigest, accessReviewRuleVersion, run, observed, result)
+		return err
+	}
+	const sentOnly = `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":["object_ownership_unverified"],"product_reasons":[]}`
+	for name, c := range map[string]struct {
+		state         string
+		verdict       any
+		reason        string
+		observed, res any
+	}{
+		"결과 없는 판단 불가":   {"completed", "insufficient", AccessReviewReasonUndecidable, nil, nil},
+		"결과 없는 확정":      {"completed", "confirmed", AccessReviewReasonConfirmed, nil, nil},
+		"관찰 없는 확정":      {"completed", "confirmed", AccessReviewReasonConfirmed, false, `{"oracle_value":"confirmed","target_sent":true,"oracle_reasons":[],"product_reasons":[]}`},
+		"보내지 않은 관찰":     {"completed", "insufficient", AccessReviewReasonUndecidable, true, `{"oracle_value":"undecidable","target_sent":false,"oracle_reasons":[],"product_reasons":[]}`},
+		"보낸 e3_not_run": {"completed", "insufficient", AccessReviewReasonNotRun, false, sentOnly},
+		"덧붙은 칸":         {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":[],"product_reasons":[],"body":"x"}`},
+		"사유 모양 틀림":      {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":["Bad Code"],"product_reasons":[]}`},
+		"어휘 밖 오라클 사유":   {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":["invented_reason"],"product_reasons":[]}`},
+		"어휘 밖 제품 사유":    {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":[],"product_reasons":["product_invented_reason"]}`},
+		"사유 칸 바뀜":       {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":["product_identity_unverified"],"product_reasons":[]}`},
+		"사유 중복":         {"completed", "insufficient", AccessReviewReasonUndecidable, false, `{"oracle_value":"undecidable","target_sent":true,"oracle_reasons":["object_ownership_unverified","object_ownership_unverified"],"product_reasons":[]}`},
+		"관찰 칸만 있음":      {"completed", "insufficient", AccessReviewReasonUndecidable, false, nil},
+		"완료 아닌 종료에 결과":  {"failed", nil, AccessReviewReasonFailed, false, sentOnly},
+		"후보 미연결에 결과":    {"completed", "insufficient", AccessReviewReasonUnlinked, false, sentOnly},
+	} {
+		if err := insert(c.state, c.verdict, c.reason, c.observed, c.res); err == nil {
+			t.Fatalf("%s: stored", name)
+		}
+	}
+	// 대조: 같은 칸으로 맞는 결과는 받는다.
+	if err := insert("completed", "insufficient", AccessReviewReasonUndecidable, false, sentOnly); err != nil {
+		t.Fatalf("valid unobserved result rejected: %v", err)
+	}
+	var decisive any
+	if err := pool.QueryRowContext(t.Context(), `SELECT diagnostic_candidate_access_review_decisive($1,$2,NULL)`, c.taskID, c.candidate).Scan(&decisive); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(decisive) != strconv.FormatInt(c.requestID, 10) {
+		t.Fatalf("decisive moved to unobserved attempt: %v (first %d)", decisive, c.requestID)
+	}
+	var suspectedValid bool
+	if err := pool.QueryRowContext(t.Context(), `SELECT diagnostic_candidate_access_review_result_valid(
+		'e3_undecidable',true,'{"oracle_value":"suspected","target_sent":true,"oracle_reasons":["expected_access_unknown"],"product_reasons":[]}'::jsonb)`).Scan(&suspectedValid); err != nil || !suspectedValid {
+		t.Fatalf("suspected oracle result rejected: %v valid=%v", err, suspectedValid)
+	}
 }

@@ -143,7 +143,7 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 // DB 함수 diagnostic_candidate_access_review_decisive 하나다(자동 이행점검 입력·후속 검토 지도·분류 조회와 같음).
 
 // accessReviewAttemptSQL은 e3/v1 요청 하나를 보고서 최근 요청과 같은 열로 읽는다.
-const accessReviewAttemptSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref
+const accessReviewAttemptSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,e.e3_target_observed,e.e3_result,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref
 FROM diagnostic_candidate_verification_requests q
 JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
 LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
@@ -185,7 +185,7 @@ func currentAccessReviewAttempt(ctx context.Context, tx *sql.Tx, taskID, candida
 		return out, err
 	}
 	switch {
-	case decisive > latestID, report.AccessDecisive(latest.Latest.State, latest.Latest.Reason) && decisive != latestID:
+	case decisive > latestID, report.AccessDecisive(latest.Latest.State, latest.Latest.Reason, latest.Latest.AccessResult.report()) && decisive != latestID:
 		return out, ErrAccessReview
 	case decisive != 0 && decisive != latestID:
 		if out.retry, err = accessReviewAttemptSummary(ctx, tx, latestID, latest); err != nil {
@@ -195,7 +195,7 @@ func currentAccessReviewAttempt(ctx context.Context, tx *sql.Tx, taskID, candida
 			return out, err
 		}
 	}
-	if !report.AccessDecisive(out.row.Latest.State, out.row.Latest.Reason) {
+	if !report.AccessDecisive(out.row.Latest.State, out.row.Latest.Reason, out.row.Latest.AccessResult.report()) {
 		return out, nil
 	}
 	currentID, err := strconv.ParseInt(out.row.ID, 10, 64)
@@ -231,7 +231,8 @@ func readAccessReviewAttempt(ctx context.Context, tx *sql.Tx, taskID, candidateI
 
 // accessReviewAttemptSummary는 현재 판정 근거가 아닌 시도 한 건 요약이다. 실행을 열었으면 그 후속 작업 번호를 붙인다.
 func accessReviewAttemptSummary(ctx context.Context, tx *sql.Tx, requestID int64, row candidateVerificationAttempt) (*report.DiagnosticAccessAttempt, error) {
-	summary := &report.DiagnosticAccessAttempt{State: row.Latest.State, Reason: row.Latest.Reason, RequestedAt: row.RequestedAt.UTC()}
+	summary := &report.DiagnosticAccessAttempt{State: row.Latest.State, Reason: row.Latest.Reason, RequestedAt: row.RequestedAt.UTC(),
+		AccessResult: row.Latest.AccessResult.report()}
 	if row.Latest.Verdict != nil {
 		summary.Verdict = *row.Latest.Verdict
 	}
