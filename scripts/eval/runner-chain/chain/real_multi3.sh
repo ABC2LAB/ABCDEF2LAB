@@ -41,7 +41,7 @@
 #     (회차 요청 예산 = 대상 requests, 설치 상한 이하). 없으면 화면 등록(설치 상한 그대로).
 #   - 시간 상한은 제품이 설치 전체 값 하나(runtime_limits.workflow.run_seconds)라 대상별로 못 준다. 러너 대기 분 CHAIN_MIN_<대상>은 줄 수 있지만
 #     제품 시간 상한보다 짧으면 러너가 먼저 끊으므로 run_seconds/60+3분보다 짧으면 시작하지 않는다.
-# 12/7 E③ 새 흐름(e3-new-flow-runner.md, 옛 판 .bak-1207e3): 최초 회차는 E③ 없음(initial_run_no_e3 정상) → 대상마다
+# 12/7 E③ 새 흐름(e3-new-flow-runner.md — 러너 개인 메모, 저장소에 없음): 최초 회차는 E③ 없음(initial_run_no_e3 정상) → 대상마다
 #   select_candidates.py(후보 id 순서로 e3/v1, 제품이 받은 것만 최대 3개) → 후속 검토 자료(후속 작업 판정·Host 저널) → 원본 보고서
 #   candidate-N 확정 항목 조치 저장 → 이행점검. VAmPI는 저장 뒤 vulnerable=0(기대 fixed), crAPI는 되돌리지 않음(기대 reproduced).
 #   확정 검사(crapi_confirm_check)는 후속 작업 기준. 최초 회차에 확정이 나오면 이상(멈춤). 리셋 없이 리셋 확인만 누르지 않으므로
@@ -149,7 +149,7 @@ python3 -I $RR/vampi_book.py create $PROJ-vampi-1 $R/private/login.txt rh_tester
 python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);sys.exit(0 if d.get("read_as_b")==200 else 1)' $S/vampi-book-create.out && [ $VB = 0 ] || { echo "vampi_book_prep_failed — 멈춤"; exit 3; }
 fi
 # crAPI 준비(12/8 사용자): A 차량 등록·정비 보고서 하나, 두 시험 계정 주문 하나씩(값 기록 안 함), 그리고 E③ 선언.
-# 선언 기본은 full(경로에 ID가 있는 소유자 전용 자원 전부, crapi-선언-점검-1208.md). 선언이 거절되거나 넣으려던 모양과 다르게 저장됐으면
+# 선언 기본은 full(경로에 ID가 있는 소유자 전용 자원 전부, crapi-선언-점검-1208.md — 러너 개인 메모, 저장소에 없음). 선언이 거절되거나 넣으려던 모양과 다르게 저장됐으면
 # 여기서 멈춘다 — 12/1 모양으로 조용히 되돌려 넣지 않는다. 주문 준비가 안 돼도 멈춘다(주문 종류를 볼 객체가 없다). 설치는 둔다.
 has_target crapi && {
 python3 -I $RR/crapi_vehicle.py $PROJ $R/private/login.txt crapi_a crapi_b > $S/crapi-vehicle.out 2>&1; echo "crapi_vehicle_prep rc=$? $(cut -c1-300 $S/crapi-vehicle.out)"

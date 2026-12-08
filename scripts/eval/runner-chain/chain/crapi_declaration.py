@@ -13,7 +13,7 @@ VIN·정비사 코드 같은 값은 출력하지 않는다(제품 선언에는 �
   - 소유자 칸(read.owner_path, 읽기 기반 비교 R1)을 채운다. crAPI 응답이 소유자를 이메일로 적으므로(정비 보고서 vehicle.owner.email,
     주문 order.user.email, 차량 위치 email) 신원 값도 dashboard의 email로 바꾼다(전에는 id — 조회 응답 어디에도 그 숫자 id가 없다).
   - **기본 선언은 full이다(사용자 12/8 결정). 기준: 경로에 ID가 있는 소유자 전용 자원 전부**(정답지에 있어서 넣는 게 아니다.
-    대상 자체의 명세·라우트 표에서 경로 ID 조회를 전부 뽑고 응답을 봐서 정했다 — crapi-선언-점검-1208.md). 조회 전용(생성 요청 없음) 넷:
+    대상 자체의 명세·라우트 표에서 경로 ID 조회를 전부 뽑고 응답을 봐서 정했다 — crapi-선언-점검-1208.md, 러너 개인 메모라 저장소에 없음). 조회 전용(생성 요청 없음) 넷:
       주문              GET /workshop/api/shop/orders/{id}                 소유자 칸 order.user.email
       차량 위치         GET /identity/api/v2/vehicle/{id}/location         소유자 칸 email
       정비 접수(경로 ID) GET /workshop/api/mechanic/service_request/{id}    소유자 칸 vehicle.owner.email
