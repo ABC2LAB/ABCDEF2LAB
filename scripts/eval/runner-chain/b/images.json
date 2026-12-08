@@ -1,5 +1,5 @@
 {
- "_note": "원본(B) 회차가 쓰는 대상 이미지 참조(러너 설정 target_image_id·target_stack.services에 적는다). image_ids.sh가 각 참조의 내용 ID를 찾아 image-ids.txt를 쓴다. 계정이 미리 든 이미지(VAmPI 계정·crAPI 계정·차량을 넣은 DB)는 이 PR에 만드는 대본이 없다 — README 'B 대상 이미지'.",
+ "_note": "원본(B) 회차가 쓰는 대상 이미지 참조(러너 설정 target_image_id·target_stack.services에 적는다). image_ids.sh가 각 참조의 내용 ID를 찾아 image-ids.txt를 쓴다. 계정이 미리 든 이미지(VAmPI 계정·crAPI 환경·계정·차량을 넣은 DB)는 b/target_images.sh가 이 참조로 만든다(만드는 법 b/image_build.json).",
  "target(vampi)": "abc2lab-practice-vampi:b-accts-1206",
  "target(crapi-web)": "abc2lab-practice-crapi-crapi-web:20250922",
  "crapi-postgres": "abc2lab-practice-crapi-postgres:b3-1208-accts",
