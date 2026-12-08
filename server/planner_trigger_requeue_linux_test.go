@@ -147,6 +147,25 @@ func TestClaimNextReportsReadFailure(t *testing.T) {
 	}
 }
 
+// Worker 단계는 조회 실패를 Worker별 로그 상태에 전달한다.
+func TestRunWorkerStepObservesClaimFailure(t *testing.T) {
+	sqlDB, err := sql.Open("pgx", "postgres://closed.invalid/closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	task := &Task{ID: "1", Store: (&db.DB{DB: sqlDB}).Exploration(1)}
+	var state claimFailureLog
+	if claimed := (&Engine{}).runWorkerStep(t.Context(), task, "worker", nil, &state); claimed {
+		t.Fatal("a failed frontier read must not claim an intent")
+	}
+	if !state.failing {
+		t.Fatal("the Worker step must observe the failed frontier read")
+	}
+}
+
 // 조회 실패 로그는 처음 실패할 때와 회복할 때만 남는다.
 func TestClaimFailureLogOnlyOnTransitions(t *testing.T) {
 	var buf bytes.Buffer
@@ -200,5 +219,19 @@ END $$`, name),
 	}
 	if n, getErr := task.Store.GetNode(intentID); getErr != nil || n == nil || n.State != "open" {
 		t.Fatalf("a failed claim must leave the intent open: node=%+v err=%v", n, getErr)
+	}
+	nextID, err := task.Store.AddIntent(map[string]any{"summary": "later synthetic work"}, 5, nil, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := (&Engine{}).claimNext(task, "worker")
+	if err != nil || next == nil || next.ID != nextID {
+		t.Fatalf("a failed claim must allow the next open intent to be claimed: intent=%+v err=%v", next, err)
+	}
+	if n, getErr := task.Store.GetNode(nextID); getErr != nil || n == nil || n.State != "running" {
+		t.Fatalf("the next intent must be claimed: node=%+v err=%v", n, getErr)
+	}
+	if n, getErr := task.Store.GetNode(intentID); getErr != nil || n == nil || n.State != "open" {
+		t.Fatalf("a failed claim must leave the first intent open: node=%+v err=%v", n, getErr)
 	}
 }
