@@ -57,12 +57,6 @@ import { reasonText, UrlHead, UrlNotices, UrlPill } from "./urlParts";
 
 /** 입력 → 서버에 보낼 초안 입력 (팀 lib 검사를 통과해야만). */
 
-/** 동의 시각(서버 RFC3339) → 이 브라우저 시각 'YYYY-MM-DD HH:MM'. */
-function consentAtText(at: string): string {
-  const d = new Date(at);
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
 /** 시작 전 범위의 승인 방식(서버 값). */
 type ApprovalMode = "preauthorized_scope" | "confirm_every_request" | "workbench_selective_v1";
 // 점검 이름(display_name)은 선택 칸으로 받는다(사용자 11/18 — 서버 목록은 원문 URL 을 주지 않아 이름이 없으면 줄이
@@ -787,11 +781,8 @@ export function UrlNewScanLive() {
         </section>
       );
     } else if (consentValue.required && consentValue.consented) {
-      transferConsentBox = (
-        <p className={s.help}>
-          {`외부 전송 동의됨 · ${consentValue.source === "install" ? "설치 때" : "관리자 화면"} · ${consentAtText(consentValue.consentedAt)}`}
-        </p>
-      );
+      // 이미 동의한 설치는 한마디만(사용자 12/09 — 동의 출처 '설치 때 · 관리자 화면'과 시각은 뺌)
+      transferConsentBox = <p className={s.help}>외부 전송 동의됨</p>;
     }
   }
 

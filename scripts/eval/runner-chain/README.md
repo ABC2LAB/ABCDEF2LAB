@@ -148,7 +148,7 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
   - 넘어가는 사유는 `original_request_unavailable`·`class_not_supported`·`object_id_not_supported`뿐이다.
   - 다른 사유는 그대로 멈춘다.
 - 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
-  `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다. 비교 회차는 넘길 수 없다.
+  `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다(시계가 기준 안이라 넘길 필요가 없었어도 이유는 남는다, `override: false`). 비교 회차는 넘길 수 없다.
 
 ## 6. 결과 폴더에 남는 것
 
@@ -171,6 +171,7 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 ```bash
 bash tests/test_paths.sh        # 결과·비밀 경로가 저장소 안이면 거절(상대 경로·링크·하위 경로 덮어쓰기)
 bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·빈 값·모르는 값에서 멈추는지
+bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록 줄이 늘 JSON인지(넘김 이유에 따옴표·역슬래시·줄바꿈)
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지
 ```
