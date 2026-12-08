@@ -62,3 +62,42 @@ func TestBeforeTagsDenialDetail(t *testing.T) {
 	manual.mu.Unlock()
 	denied(t, manual, get("/read/item"), e2proxy.DenialFlowStage)
 }
+
+// 운영자가 범위 밖으로 표시했거나 변경을 막은 끝점은 되돌릴 수 있는 쓰기 승인이 있어도 보내지 않는다. 수동 모드의 고른 끝점은
+// 그 끝점의 변경 분류를 그대로 쓰고 자동 모드의 고르지 않은 끝점은 접두 범위로 판정하므로, 뒤의 검사는 이 경우를 막지 않는다.
+// 끝점 표시를 보는 검사 하나만 막는다(#1199 최민준 변이 A5·B2).
+func TestBeforeRefusesBlockedEndpointWithReversibleWrites(t *testing.T) {
+	view := e2proxy.RequestView{Method: "GET", URL: "https://owned.test/read/fenced"}
+	for _, mode := range []string{Manual, Auto} {
+		for _, mark := range []string{"out_of_scope", "change_blocked"} {
+			t.Run(mode+"/"+mark, func(t *testing.T) {
+				c, _ := flowFixture(t, mode)
+				c.mu.Lock()
+				c.record.Snapshot.Stage = "diagnosing"
+				e := c.addLocked("GET", "/read/fenced", "page", "html_link", "/read")
+				if e == nil || !e.InScope || e.Change != "attested_read" || !c.binding.ReversibleWrites {
+					c.mu.Unlock()
+					t.Fatalf("fixture endpoint %+v, 되돌릴 수 있는 쓰기 승인 %v", e, c.binding.ReversibleWrites)
+				}
+				e.Selected = mode == Manual
+				c.mu.Unlock()
+				// 표시가 없으면 같은 요청을 보낸다(아래 거부가 끝점 표시 때문인지 가린다).
+				if err := c.Before(t.Context(), view); err != nil {
+					t.Fatalf("표시 없는 끝점이 막힘: %v", err)
+				}
+				c.mu.Lock()
+				e = c.endpointLocked("GET", "/read/fenced")
+				if mark == "out_of_scope" {
+					e.InScope = false
+				} else {
+					e.Change = "blocked"
+				}
+				c.mu.Unlock()
+				err := c.Before(t.Context(), view)
+				if !errors.Is(err, ErrDenied) || e2proxy.DenialOf(err) != e2proxy.DenialEndpointBlocked {
+					t.Fatalf("막은 끝점: err=%v 세부 사유 %q, 기대 %q", err, e2proxy.DenialOf(err), e2proxy.DenialEndpointBlocked)
+				}
+			})
+		}
+	}
+}
