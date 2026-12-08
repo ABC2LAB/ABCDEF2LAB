@@ -139,8 +139,9 @@ for T in nodegoat crapi vampi; do
   grep -q '"login_empty": true' $S/accounts-$T.out || { echo "login_method_not_empty $T — 멈춤"; exit 3; }
   [ "$(grep -c '"credential_configured": true' $S/accounts-$T.out)" -ge 2 ] || { echo "accounts_not_ready $T — 멈춤"; exit 3; }
   # 12/7: E③ 후속 검토는 소유·교차 계정이 일반 회원으로 진술돼 있어야 연다(accounts_unconfirmed). 자격 등록 뒤에 진술한다.
-  timeout 120 $PY -I api_account_roles.py ui-plan.$T.json > $S/roles-$T.out 2>&1; echo "roles_$T rc=$? $(cut -c1-300 $S/roles-$T.out)"
-  grep -q '"status": 4\|"status": 5\|"status": 0' $S/roles-$T.out && { echo "account_roles_failed $T — 멈춤"; exit 3; }
+  timeout 120 $PY -I api_account_roles.py ui-plan.$T.json > $S/roles-$T.out 2>&1; RRC=$?; echo "roles_$T rc=$RRC $(cut -c1-300 $S/roles-$T.out)"
+  # 닫힌 쪽 실패: 종료 0 + 계획의 모든 계정이 2xx·실제 member일 때만 넘어간다(시간 초과·예외·빈 출력·3xx도 멈춤, 유료 회차 전)
+  python3 -I $G/roles_ok.py $S/roles-$T.out ui-plan.$T.json $RRC || { echo "account_roles_failed $T — 멈춤"; exit 3; }
 done
 # 이행점검 준비(VAmPI): A의 고정 제목 책. vulnerable=1이라 B도 200이어야 한다.
 if has_target vampi; then
@@ -159,9 +160,9 @@ python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declar
 }
 if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done out=$S — 회차 안 돌림. 설치는 떠 있다(내리기: bash $I/down.sh)"; exit 0; fi
 key_check() {
-  local LIM; LIM=$(python3 -I -B $I/usage.py spent 2>/dev/null | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("limit_remaining"))' 2>/dev/null)
-  echo "key_limit_remaining_usd=$LIM"
-  python3 -I -c 'import sys;v=sys.argv[1];sys.exit(1 if v not in ("None","") and float(v)<=0.30 else 0)' "$LIM" || { echo "key_limit_low — 멈춤"; exit 3; }
+  # 닫힌 쪽 실패: 조회 실패·빈 값·None(한도 없는 키)·숫자 아님·$0.30 이하는 전부 멈춘다(유료 회차 전)
+  local UO URC; UO=$(python3 -I -B $I/usage.py spent 2>/dev/null); URC=$?
+  printf '%s' "$UO" | python3 -I $G/key_limit.py "$URC" 0.30 || { echo "key_limit_low_or_unknown — 멈춤"; exit 3; }
 }
 key_check
 
