@@ -486,7 +486,7 @@ func TestFirstDiagnosisModelBudgetCostLimitStopsWorker(t *testing.T) {
 	}
 	// 저장소 없는 task로 호출한다. 배정이나 수동 재시작을 시도하면 시험이 실패한다.
 	task := &Task{ID: "1"}
-	if engine.runWorkerStep(t.Context(), task, "worker", nil) {
+	if engine.runWorkerStep(t.Context(), task, "worker", nil, nil) {
 		t.Fatal("worker claimed a new intent after the approved cost limit")
 	}
 	if err := engine.runDetachedIntent(t.Context(), task, 1, "request", "continue", "continue"); !errors.Is(err, ErrFirstDiagnosisModelBudget) {
