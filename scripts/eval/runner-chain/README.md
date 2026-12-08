@@ -168,7 +168,7 @@ bash b/prepare.sh <커밋>                 # 결과 $JINDO_RUNS/b/b-<날짜>/, �
 DRY=1 bash b/run.sh vampi                # 모의 진행(모델 호출 없음)
 # 2) 회차(유료, 사용자 지시 뒤에만): 시계 70초 0.5초 안 · 키 한도 · 다른 컨테이너 없음을 보고 시작. 사용 상한 B_USAGE_CAP_USD(기본 4)
 bash b/run.sh <vampi|crapi|nodegoat>
-# 3) 뒤처리(회차 파일만 읽음): B 후보 → 정답 비교 → 엔드포인트 집계 → 요청 지표
+# 3) 뒤처리(회차 파일만 읽음): B 후보 → 정답 비교 → 엔드포인트 집계 → 요청 지표. 한 단계라도 실패하면 멈추고 산출물을 지운다(다 끝나면 b-after.ok)
 bash b/after.sh <vampi|crapi|nodegoat>
 ```
 
@@ -203,6 +203,7 @@ bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
+bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 ```
 
 ## 8. 같이 쓰는 기계에서
