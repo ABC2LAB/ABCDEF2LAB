@@ -32,7 +32,7 @@
 
 POST 본문은 `application/json`이다. 처리 상태는 `requested → planned → awaiting_approval → approved → running → completed`이며, 승인 대기에서는 `rejected` 또는 `expired`, 승인·실행 중에는 `cancelled`·`expired`·`failed`가 가능하다. `latest`는 현재 처리 상태이고 `events`는 변경 불가 이력이다. `results`는 `completed`일 때만 있다. 판정 `fixed`, `reproduced`, `inconclusive`와 처리 상태를 혼합하지 않는다. `approval_ref`는 승인 결속 참조이며 전송 자체의 증거가 아니다. 실제 송신은 `results[].audit_refs`와 새 실행 task·run 참조로 대조한다.
 
-오류는 `{"error":"<고정 사유>"}` 형태다. 인증 401, 다른 작업 403, 없는 요청 404, 바뀐 계획·이미 닫힌 결정·원본 불일치 409, 저장소·준비 서비스 장애 503을 쓴다. 계획 불가에는 `followup.InconclusiveReasons`의 고정 사유를 409로 돌려준다. `followup_plan_changed`가 오면 새 계획을 임의 승인하지 말고 현재 상태를 다시 조회한다.
+오류는 `{"error":"<고정 사유>"}` 형태다. 인증 401, 다른 작업 403, 없는 요청 404, 바뀐 계획·이미 닫힌 결정·원본 불일치 409, 저장소·준비 서비스 장애 503을 쓴다. 계획 불가에는 `followup.PlanReasons`(결과 사유 + 계획 전용 사유 `object_id_not_supported`)의 고정 사유를 409로 돌려준다. `followup_plan_changed`가 오면 새 계획을 임의 승인하지 말고 현재 상태를 다시 조회한다.
 
 ## 합성 응답 예시
 
