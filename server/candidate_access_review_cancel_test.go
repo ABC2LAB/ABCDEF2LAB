@@ -92,7 +92,7 @@ func TestAccessReviewCancelPostgres(t *testing.T) {
 	}
 	statedAt := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
-		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: statedAt}
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: statedAt, ReadDirection: report.AccessReadDirectionDeclaration, OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}
 	start := func(id int64, label string) (string, error) {
 		t.Helper()
 		created, err := s.m.CreateTask("synthetic access review followup "+label, "synthetic", nil, 0, 0)

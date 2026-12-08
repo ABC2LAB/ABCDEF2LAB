@@ -1,6 +1,7 @@
 package report
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,42 @@ type DiagnosticAccessReview struct {
 	PolicyStatedAt               time.Time
 	// Recorded는 적용 분류·정책 칸이 저장된 실행인지다(그 칸이 생기기 전 시험 판에서 만든 행은 거짓이고 정책 칸이 비어 있다).
 	Recorded bool
+	// 객체 수준(bola)만: 비교 방향과 소유·교차 계정 라벨(결정안 §1). 이 칸이 생기기 전 실행·기능 수준은 셋 다 비어 있다.
+	ReadDirection                        string
+	OwnerAccountLabel, CrossAccountLabel string
+}
+
+// 비교 방향(결정안 §1, e3contract.ReadDirection과 같은 닫힌 값).
+const (
+	AccessReadDirectionDeclaration = "declaration"
+	AccessReadDirectionObservation = "observation"
+)
+
+// accessAccountLabel은 시험 계정 라벨 모양이다(diagnosisprep.ValidAccountLabel과 같은 규칙, 저장소 CHECK와 같다).
+var accessAccountLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// directionValid는 비교 방향 칸이 분류에 맞는지다. 셋 다 비었거나(옛 행·기능 수준), 객체 수준에서 닫힌 방향과 서로 다른 두 라벨이다.
+func (r DiagnosticAccessReview) directionValid(class string) bool {
+	if r.ReadDirection == "" && r.OwnerAccountLabel == "" && r.CrossAccountLabel == "" {
+		return true
+	}
+	return r.Recorded && class == AccessClassBOLA &&
+		(r.ReadDirection == AccessReadDirectionDeclaration || r.ReadDirection == AccessReadDirectionObservation) &&
+		accessAccountLabel.MatchString(r.OwnerAccountLabel) && accessAccountLabel.MatchString(r.CrossAccountLabel) &&
+		r.OwnerAccountLabel != r.CrossAccountLabel
+}
+
+// DirectionText는 후속 검토가 비교한 계정 방향 한 줄이다(기록이 없으면 빈 문자열). 값 주인 기록은 역할을 고르는 데만 썼고 소유
+// 근거가 아니라는 점을 같이 적는다.
+func (r DiagnosticAccessReview) DirectionText() string {
+	switch r.ReadDirection {
+	case AccessReadDirectionDeclaration:
+		return "선언 방향 · 소유 계정 " + r.OwnerAccountLabel + " · 교차 계정 " + r.CrossAccountLabel
+	case AccessReadDirectionObservation:
+		return "원본 관찰 방향 · 소유 계정 " + r.OwnerAccountLabel + "(원본 요청 URL 값의 주인) · 교차 계정 " + r.CrossAccountLabel +
+			"(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인"
+	}
+	return ""
 }
 
 var accessPolicyChoiceText = map[string]string{
@@ -91,6 +128,9 @@ func accessPolicyChoiceValid(class, choice string) bool {
 
 func (r DiagnosticAccessReview) Valid(class DiagnosticAccessClass) bool {
 	if r.FollowupTaskID <= 0 {
+		return false
+	}
+	if !r.directionValid(class.Class) {
 		return false
 	}
 	if !r.Recorded {

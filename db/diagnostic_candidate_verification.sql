@@ -462,10 +462,26 @@ ALTER TABLE diagnostic_candidate_access_review_executions ADD CONSTRAINT diagnos
      policy_origin IS NOT NULL AND policy_origin IN ('operator','declaration') AND
      (policy_origin='operator' OR access_class='bola' AND policy_choice='owner_only' AND policy_reused) AND
      policy_stated_by IS NOT NULL AND length(policy_stated_by) BETWEEN 1 AND 128 AND policy_stated_at IS NOT NULL));
+-- 결정안 §1: 객체 수준(bola) 후속 실행이 비교한 계정 방향과 소유·교차 계정 라벨. 읽기 기반 비교는 원본 관찰의 값 주인 기록으로
+-- 방향을 고를 수 있고(observation), 표식 확정과 그 밖은 선언 방향(declaration)이다. 셋이 같이 있거나 같이 없고, 기능 수준(bfla)에는
+-- 없다. 이 칸이 생기기 전 행은 비어 있고(보고서·작업대는 방향을 보이지 않는다), 새 bola 행은 결속 트리거가 채우게 한다. CHECK는
+-- UNKNOWN을 통과시키므로 둘째 갈래의 칸마다 IS NOT NULL을 적는다.
+-- 후속 회차 지도·판정 목록은 observation이고 라벨 짝이 그 회차 동결 선언 짝을 뒤집은 것일 때만 주체를 바꿔 보인다.
+ALTER TABLE diagnostic_candidate_access_review_executions
+    ADD COLUMN IF NOT EXISTS read_direction text,
+    ADD COLUMN IF NOT EXISTS owner_account_label text,
+    ADD COLUMN IF NOT EXISTS cross_account_label text;
+ALTER TABLE diagnostic_candidate_access_review_executions DROP CONSTRAINT IF EXISTS diagnostic_candidate_access_review_executions_direction_check;
+ALTER TABLE diagnostic_candidate_access_review_executions ADD CONSTRAINT diagnostic_candidate_access_review_executions_direction_check CHECK (
+    (read_direction IS NULL AND owner_account_label IS NULL AND cross_account_label IS NULL) OR
+    (access_class IS NOT NULL AND access_class='bola' AND read_direction IS NOT NULL AND read_direction IN ('declaration','observation') AND
+     owner_account_label IS NOT NULL AND cross_account_label IS NOT NULL AND
+     owner_account_label ~ '^[a-z0-9][a-z0-9_-]{0,31}$' AND cross_account_label ~ '^[a-z0-9][a-z0-9_-]{0,31}$' AND
+     owner_account_label<>cross_account_label));
 CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_execution_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.access_class IS NULL OR NOT EXISTS (
+    IF NEW.access_class IS NULL OR NEW.access_class='bola' AND NEW.read_direction IS NULL OR NOT EXISTS (
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
             WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true

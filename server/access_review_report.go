@@ -26,8 +26,11 @@ func projectAccessReview(ctx context.Context, tx *sql.Tx, requestRef, state, ver
 	var class, choice, origin, statedBy sql.NullString
 	var direct, readOnly, reused sql.NullBool
 	var statedAt sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT followup_task_id,access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at
-FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, requestID).Scan(&followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt)
+	var direction accessReviewDirectionColumns
+	err = tx.QueryRowContext(ctx, `SELECT followup_task_id,access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at,
+read_direction,owner_account_label,cross_account_label
+FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, requestID).Scan(&followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
+		&direction.direction, &direction.owner, &direction.cross)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if state == "running" || state == "completed" {
@@ -41,11 +44,15 @@ FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, request
 		class.Valid && (!direct.Valid || !choice.Valid || !readOnly.Valid || !reused.Valid || !origin.Valid || !statedBy.Valid || !statedAt.Valid) {
 		return ErrAccessReview
 	}
+	if !direction.consistent() {
+		return ErrAccessReview
+	}
 	review := &report.DiagnosticAccessReview{FollowupTaskID: followup}
 	if class.Valid {
 		review.Recorded = true
 		review.PolicyChoice, review.PolicyOrigin, review.PolicyStatedBy = choice.String, origin.String, statedBy.String
 		review.PolicyReadOnly, review.PolicyReused, review.PolicyStatedAt = readOnly.Bool, reused.Bool, statedAt.Time.UTC()
+		direction.apply(review)
 		entry.Access = &report.DiagnosticAccessClass{Class: class.String, DirectObjectReference: direct.Bool, Source: report.AccessClassFromProgram}
 	}
 	entry.AccessReview = review
@@ -83,11 +90,33 @@ JOIN diagnostic_candidate_verification_requests q ON q.id=x.request_id WHERE x.f
 	return &origin, nil
 }
 
-// candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목과 같은 값).
+// accessReviewDirectionColumns는 실행 결속 행의 비교 방향 칸이다(결정안 §1). 셋이 같이 있거나 같이 없다(저장소 CHECK와 같다).
+type accessReviewDirectionColumns struct {
+	direction, owner, cross sql.NullString
+}
+
+func (c accessReviewDirectionColumns) consistent() bool {
+	return c.direction.Valid == c.owner.Valid && c.owner.Valid == c.cross.Valid
+}
+
+func (c accessReviewDirectionColumns) apply(r *report.DiagnosticAccessReview) {
+	r.ReadDirection, r.OwnerAccountLabel, r.CrossAccountLabel = c.direction.String, c.owner.String, c.cross.String
+}
+
+// candidateAccessDirectionView는 객체 수준 후속 검토가 비교한 계정 방향이다(보고서 '비교한 계정 방향'과 같은 값).
+type candidateAccessDirectionView struct {
+	Direction         string `json:"direction"`
+	OwnerAccountLabel string `json:"owner_account_label"`
+	CrossAccountLabel string `json:"cross_account_label"`
+}
+
+// candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목과 같은 값). ReadDirection은 프로그램 출처 객체 수준 분류에
+// 방향 기록이 있을 때만 있다.
 type candidateAccessClassView struct {
-	Class                 string `json:"class"`
-	DirectObjectReference bool   `json:"direct_object_reference"`
-	Source                string `json:"source"`
+	Class                 string                        `json:"class"`
+	DirectObjectReference bool                          `json:"direct_object_reference"`
+	Source                string                        `json:"source"`
+	ReadDirection         *candidateAccessDirectionView `json:"read_direction,omitempty"`
 }
 
 // candidateAccessClass는 보고서와 같은 규칙으로 후보의 분류를 정한다: 현재 판정 근거 시도(결정 시도, 없으면 가장 최근 선택 이력)가
@@ -104,12 +133,15 @@ func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.Di
 	var class, choice, origin, statedBy sql.NullString
 	var direct, readOnly, reused sql.NullBool
 	var statedAt sql.NullTime
+	var direction accessReviewDirectionColumns
 	err := tx.QueryRowContext(ctx, `SELECT q.method,x.followup_task_id,x.access_class,x.direct_object_reference,x.policy_choice,
-x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at FROM diagnostic_candidate_verification_requests q
+x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at,x.read_direction,x.owner_account_label,x.cross_account_label
+FROM diagnostic_candidate_verification_requests q
 LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id WHERE q.task_id=$1 AND q.candidate_id=$2
 AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 	(SELECT max(r.id) FROM diagnostic_candidate_verification_requests r WHERE r.task_id=$1 AND r.candidate_id=$2))`,
-		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt)
+		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
+		&direction.direction, &direction.owner, &direction.cross)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
 	}
@@ -130,10 +162,20 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 		review := report.DiagnosticAccessReview{FollowupTaskID: followup.Int64, Recorded: class.Valid,
 			PolicyChoice: choice.String, PolicyReadOnly: readOnly.Bool, PolicyReused: reused.Bool, PolicyOrigin: origin.String,
 			PolicyStatedBy: statedBy.String, PolicyStatedAt: statedAt.Time.UTC()}
+		if !direction.consistent() {
+			return nil, ErrAccessReview
+		}
+		direction.apply(&review)
 		if !selected.Valid() || !review.Valid(selected) {
 			return nil, ErrAccessReview
 		}
 		view.Class, view.DirectObjectReference, view.Source = selected.Class, selected.DirectObjectReference, selected.Source
+		if review.ReadDirection != "" {
+			view.ReadDirection = &candidateAccessDirectionView{Direction: review.ReadDirection,
+				OwnerAccountLabel: review.OwnerAccountLabel, CrossAccountLabel: review.CrossAccountLabel}
+		}
+	} else if direction.direction.Valid || direction.owner.Valid || direction.cross.Valid {
+		return nil, ErrAccessReview
 	}
 	return view, nil
 }

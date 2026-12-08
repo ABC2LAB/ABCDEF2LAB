@@ -28,7 +28,8 @@ func accessReportFixture() DiagnosticReport {
 	confirmed.Outcome, confirmed.Verification, confirmed.Severity = "confirmed", AccessReviewVerification, "미평가"
 	confirmed.AssessmentStatus, confirmed.AssessmentReason = "confirmed", "e3_confirmed"
 	confirmed.AccessReview = &DiagnosticAccessReview{FollowupTaskID: 43, PolicyChoice: "owner_only", PolicyOrigin: AccessPolicyOriginOperator,
-		PolicyStatedBy: "ARTEX", PolicyStatedAt: stated, Recorded: true}
+		PolicyStatedBy: "ARTEX", PolicyStatedAt: stated, Recorded: true,
+		ReadDirection: AccessReadDirectionObservation, OwnerAccountLabel: "tester-b", CrossAccountLabel: "tester-a"}
 	confirmed.LatestVerification = &DiagnosticLatestVerification{State: "completed", Verdict: "confirmed", Reason: "e3_confirmed", Method: "e3/v1",
 		EvidenceDigest: confirmed.Digest, RequestedAt: now, InitialVerdict: "insufficient", InitialReason: "selected_verification_required"}
 	unselected := accessEntry("candidate-2", "bfla", DiagnosticAccessClass{Class: AccessClassBFLA, Source: AccessClassFromCandidate})
@@ -74,6 +75,8 @@ func TestAccessReviewProjectedOnceAndRendered(t *testing.T) {
 		"새 재현 요청 없음(최초 진단의 저장 관찰만 있음)",
 		"판단 불가 · 근거 부족",
 		"관리자만 사용할 수 있음 · 조회 전용 기능으로 확인 · 이전에 확인한 같은 범위의 정책을 다시 씀",
+		"비교한 계정 방향",
+		"원본 관찰 방향 · 소유 계정 tester-b(원본 요청 URL 값의 주인) · 교차 계정 tester-a(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인",
 		"일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님) (e3_access_denied)",
 		"접근통제 분류별 집계",
 		"의심(재현 검증 전)",
@@ -178,6 +181,16 @@ func TestAccessReviewProjectionRejectsMismatch(t *testing.T) {
 		"확정 근거 digest 불일치":   func(r *DiagnosticReport) { r.Entries[0].Evidence = "changed" },
 		"프로그램 확정 위험도 과장":     func(r *DiagnosticReport) { r.Entries[0].Severity = "high" },
 		"선택형 아닌 회차에 분류":      func(r *DiagnosticReport) { r.Run.VerificationVersion = "passive/v2" },
+		// 결정안 §1 비교 방향: 닫힌 값·서로 다른 두 시험 계정 라벨·객체 수준·적용 칸 기록이 있는 실행만.
+		"모르는 비교 방향": func(r *DiagnosticReport) { r.Entries[0].AccessReview.ReadDirection = "guess" },
+		"방향 라벨 같음":  func(r *DiagnosticReport) { r.Entries[0].AccessReview.CrossAccountLabel = "tester-b" },
+		"방향 라벨 빠짐":  func(r *DiagnosticReport) { r.Entries[0].AccessReview.OwnerAccountLabel = "" },
+		"방향 라벨 모양":  func(r *DiagnosticReport) { r.Entries[0].AccessReview.OwnerAccountLabel = "Tester<b>" },
+		"방향 없이 라벨만": func(r *DiagnosticReport) { r.Entries[0].AccessReview.ReadDirection = "" },
+		"기능 수준에 비교 방향": func(r *DiagnosticReport) {
+			r.Entries[2].AccessReview.ReadDirection, r.Entries[2].AccessReview.OwnerAccountLabel, r.Entries[2].AccessReview.CrossAccountLabel =
+				AccessReadDirectionDeclaration, "tester-a", "tester-b"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := accessReportFixture()

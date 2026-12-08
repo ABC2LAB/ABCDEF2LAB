@@ -682,7 +682,18 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
             },
           }),
         ],
-        { access_class: { class: "bola", direct_object_reference: true, source: "program" } },
+        {
+          access_class: {
+            class: "bola",
+            direct_object_reference: true,
+            source: "program",
+            read_direction: {
+              direction: "observation",
+              owner_account_label: "tester-b",
+              cross_account_label: "tester-a",
+            },
+          },
+        },
       ),
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
@@ -696,6 +707,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
       ),
     ).toBeInTheDocument();
+    // 결정안 §1: 객체 수준 후속 검토가 비교한 계정 방향(보고서 '비교한 계정 방향'과 같은 문구)
+    expect(
+      within(card()).getByText(
+        "비교한 계정 방향 · 원본 관찰 방향 · 소유 계정 tester-b(원본 요청 URL 값의 주인) · 교차 계정 tester-a(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("분류 칸은 정해진 모양만 받는다(BFLA 에 IDOR 세부 표시 · 모르는 분류 · 덧붙은 칸이면 응답을 버림)", () => {
@@ -707,13 +724,37 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
         "7",
       ).access_class,
     ).toEqual({ class: "bola", directObjectReference: false, source: "candidate" });
+    const declared = { direction: "declaration", owner_account_label: "tester-a", cross_account_label: "tester-b" };
+    expect(
+      parseVerificationPage(
+        page([], {
+          access_class: { class: "bola", direct_object_reference: true, source: "program", read_direction: declared },
+        }),
+        "42",
+        "7",
+      ).access_class,
+    ).toEqual({
+      class: "bola",
+      directObjectReference: true,
+      source: "program",
+      readDirection: { direction: "declaration", owner: "tester-a", cross: "tester-b" },
+    });
+    const program = { class: "bola", direct_object_reference: true, source: "program" };
     for (const bad of [
       { class: "bfla", direct_object_reference: true, source: "program" },
       { class: "idor", direct_object_reference: true, source: "program" },
       { class: "bola", direct_object_reference: "true", source: "program" },
       { class: "bola", direct_object_reference: true, source: "model" },
-      { class: "bola", direct_object_reference: true, source: "program", cwe: "CWE-639" },
+      { ...program, cwe: "CWE-639" },
       "bola",
+      // 비교 방향(결정안 §1): 닫힌 값 · 라벨 모양 · 서로 다른 두 계정 · 프로그램 출처 BOLA 에만 · 덧붙은 칸 없음
+      { ...program, read_direction: { ...declared, direction: "guess" } },
+      { ...program, read_direction: { ...declared, cross_account_label: "tester-a" } },
+      { ...program, read_direction: { ...declared, owner_account_label: "Tester A" } },
+      { ...program, read_direction: { ...declared, extra: 1 } },
+      { ...program, read_direction: null },
+      { ...program, source: "candidate", read_direction: declared },
+      { class: "bfla", direct_object_reference: false, source: "program", read_direction: declared },
     ])
       expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
   });

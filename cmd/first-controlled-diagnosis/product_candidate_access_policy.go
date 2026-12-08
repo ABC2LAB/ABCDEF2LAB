@@ -82,6 +82,9 @@ type candidateAccessObservationView struct {
 	queryAbsent bool
 	// dataPaths는 원본 응답 구조 근거에서 고른 기능 비교 데이터 위치 후보다(R4, 값 없음, 화면 응답에는 data_paths로만 싣는다).
 	dataPaths []string
+	// valueOwners는 원본 관찰의 값 주인 기록(url_value_account_refs)을 원래 회차 결속 계정 판으로 푼 라벨이다(결정안 §1). 풀리지
+	// 않은 판은 빈 라벨로 남는다. 읽기 비교의 역할을 고르는 데만 쓰고 소유 근거가 아니다. 화면 응답에는 싣지 않는다.
+	valueOwners []string
 }
 
 type candidateAccessPolicyView struct {
@@ -355,11 +358,21 @@ func (b *urlPreparationRuntime) candidateAccessObservation(job *diagnosisprep.Jo
 	if p, ok := attemptPatterns(binding)[o.AttemptRef]; ok && p.State == server.PathDetailExact {
 		view.Path, view.Template, view.query, view.queryAbsent = p.Path, accessPolicyTemplate(p.Path), p.Query, p.QueryAbsent
 	}
-	if binding.policy.Auth != nil && o.RequestAccountRef != "" {
+	if binding.policy.Auth != nil {
+		labels := map[string]string{}
 		for _, a := range binding.policy.Auth.Accounts {
-			if server.CandidateAccountRevision(a.Label, a.Credential.SHA256) == o.RequestAccountRef {
+			ref := server.CandidateAccountRevision(a.Label, a.Credential.SHA256)
+			if ref == "" {
+				continue
+			}
+			labels[ref] = a.Label
+			if o.RequestAccountRef != "" && ref == o.RequestAccountRef {
 				view.AccountLabel, view.AccountRole, view.RoleReconfirmRequired = a.Label, a.Role, a.RoleReconfirmRequired
 			}
+		}
+		// 값 주인 기록도 요청 계정과 같은 원래 회차 결속 계정 판으로만 푼다(다른 회차·지금 등록으로 대신하지 않는다).
+		for _, ref := range o.URLValueAccountRefs {
+			view.valueOwners = append(view.valueOwners, labels[ref])
 		}
 	}
 	return view

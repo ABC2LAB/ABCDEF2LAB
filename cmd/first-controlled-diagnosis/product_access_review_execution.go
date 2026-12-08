@@ -349,11 +349,12 @@ func (b *urlPreparationRuntime) accessReviewPlanCurrent(job *diagnosisprep.Job, 
 	}
 	waiting, current := b.reviewReadiness(expected.kind, job, obs, candidateID, currentPolicy)
 	// 기능 수준은 고른 관리자·일반 사용자 계정과 기능 경로도 그대로여야 한다(계정 교체·역할 철회 뒤 다음 송신을 막는다, D5).
-	// 읽기 기반 수평 비교(R1)는 고른 객체·선언 종류 값이 그대로여야 하고, 표식 경로와 서로 바뀌면 안 된다.
+	// 읽기 기반 수평 비교(R1)는 고른 객체·선언 종류 값·비교 방향(소유·교차 계정)이 그대로여야 하고, 표식 경로와 서로 바뀌면 안 된다.
 	return len(waiting) == 0 && current != nil && current.kind == expected.kind && current.declarationDigest == expected.declarationDigest &&
 		current.policyDigest == expected.policyDigest && current.function == expected.function &&
 		current.privileged == expected.privileged && current.unprivileged == expected.unprivileged &&
-		sameObjectSpec(current.object, expected.object)
+		sameObjectSpec(current.object, expected.object) &&
+		current.direction == expected.direction && current.owner == expected.owner && current.cross == expected.cross
 }
 
 // sameObjectSpec은 두 읽기 비교 객체가 같은지다(소유자 전용 칸 목록 포함).
