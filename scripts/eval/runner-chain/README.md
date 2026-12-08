@@ -174,6 +174,7 @@ bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·�
 bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록 줄이 늘 JSON인지(넘김 이유에 따옴표·역슬래시·줄바꿈)
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지
+bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g) 규칙, 조건 하나만 깨져도 의심(13)
 ```
 
 ## 8. 같이 쓰는 기계에서
