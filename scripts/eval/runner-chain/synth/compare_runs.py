@@ -1,5 +1,11 @@
 """합성 O 회차 둘(기준선, 확인 대상)의 E③ 상태·흔적·E② 저널 사건 수 비교. 근거 파일만 읽고 원문은 없다.
 
+비교하는 것(하나라도 다르면 DIFF): describe()의 칸 전부(회차 이름 빼고 — 러너 결과·목표 상태·구간 사유·전후 검사·
+E③ 확인값·E③ 상한·격리 행·E③ 흔적 수)와 e3-traces.json의 E② Host·제품 저널·선언(시각 칸 빼고).
+같은 합성 계획이면 이 칸들이 회차마다 같다(12/8 dev-2c79edd7·dev-b0aaf998 두 통과 회차로 확인). 필수 파일
+(runner-result.json·e3-traces.json)이 어느 쪽에든 없으면 DIFF다.
+종료: 0 전부 SAME · 1 DIFF 있음 · 2 비교기 오류(예외) — 부르는 쪽은 0일 때만 통과로 본다.
+
 사용: python3 -I compare_runs.py <기준선 회차 디렉터리> <확인 회차 디렉터리>
 """
 
@@ -38,6 +44,7 @@ def describe(run: Path) -> dict:
 
 
 TIME_KEYS = ("timeline", "timeline_truncated")
+REQUIRED_FILES = ("runner-result.json", "e3-traces.json")
 
 
 def without_time(value):
@@ -49,7 +56,11 @@ def after_goal_met(run: Path) -> dict:
     같은 초 안의 앞선 사건도 '뒤'로 셀 수 있다(보수적). 첫 닫힘(control/closed) 시각과 마지막 모델 쪽 사건 시각도 둔다."""
     from datetime import datetime
     def ts(v):
-        return datetime.fromisoformat(v.replace("Z", "+00:00")) if isinstance(v, str) and v else None
+        # 참고 정보라 판정에 쓰지 않는다: 읽지 못하는 시각은 시각 없음으로 센다(model_untimed).
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")) if isinstance(v, str) and v else None
+        except ValueError:
+            return None
     task = ((load(run, "product-task-end.json") or {}).get("task") or {})
     goal_met = ts(task.get("completed_at"))
     out = {"goal_met_at": task.get("completed_at")}
@@ -73,17 +84,38 @@ def after_goal_met(run: Path) -> dict:
 
 def main() -> int:
     base, new = Path(sys.argv[1]), Path(sys.argv[2])
+    diff = False
     for run in (base, new):
-        print(json.dumps(describe(run), ensure_ascii=False))
+        for name in REQUIRED_FILES:
+            if load(run, name) is None:
+                print("missing", "DIFF", json.dumps({"run": run.name, "file": name}, ensure_ascii=False))
+                diff = True
+    described = [describe(run) for run in (base, new)]
+    for item in described:
+        print(json.dumps(item, ensure_ascii=False))
+    for key in described[0]:
+        if key == "run":
+            continue
+        a, b = described[0][key], described[1][key]
+        diff |= a != b
+        print(key, "SAME" if a == b else "DIFF", "" if a == b else json.dumps({"base": a, "new": b}, ensure_ascii=False))
     traces = [load(run, "e3-traces.json") or {} for run in (base, new)]
     for key in ("e2_host_journal", "e2_product_journal", "declarations"):
         a, b = without_time(traces[0].get(key)), without_time(traces[1].get(key))
+        diff |= a != b
         print(key, "SAME" if a == b else "DIFF", "" if a == b else json.dumps({"base": a, "new": b}, ensure_ascii=False))
     for key in ("host_seal_checks", "host_evidence_checkpoints"):
         print(key, json.dumps(traces[1].get(key), ensure_ascii=False))
     print("after_goal_met", json.dumps(after_goal_met(new), ensure_ascii=False))
-    return 0
+    print("compare", "DIFF" if diff else "SAME")
+    return 1 if diff else 0
 
+
+COMPARE_ERROR = 2  # 비교기 자체 오류(DIFF의 1과 구별, 통과 아님)
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001 — 어떤 예외든 통과로 새지 않게 별도 코드로 끝낸다
+        print("compare ERROR", type(exc).__name__, str(exc)[:300])
+        sys.exit(COMPARE_ERROR)
