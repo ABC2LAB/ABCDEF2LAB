@@ -93,7 +93,10 @@ func TestServerRemediationReportFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.m.pg.AppendRemediationFollowupEvent(t.Context(), request.ID, "running", "execution_started", "approval-fixture", run.ID, "run-fixture-001"); err != nil {
+	// 실행 참조는 DB 전체에서 하나만 '실행 중'일 수 있다(remediation_followup_execution_run_once_idx). 같은 시험 DB를 다시 쓰면
+	// 앞 실행이 남긴 행과 겹치므로 이 실행의 task 번호로 만든다(고정 파일은 값이 아니라 모양만 비교한다).
+	runRef := "run-fixture-" + strconv.FormatInt(run.ID, 10)
+	if err := s.m.pg.AppendRemediationFollowupEvent(t.Context(), request.ID, "running", "execution_started", "approval-fixture", run.ID, runRef); err != nil {
 		t.Fatal(err)
 	}
 	result := db.FollowupResult{Position: 1, Outcome: followup.Fixed, Reason: followup.ReasonCrossReadDenied, RuleVersion: followup.Version,
