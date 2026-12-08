@@ -151,11 +151,19 @@ type Plan struct {
 
 // Prepare는 원본과 지금 조건으로 재현 계획을 만든다(②). 만들 수 없으면 확인 못 함 사유를 돌려준다.
 func Prepare(src Source, cur Current) (Plan, string) {
+	plan, reason, _ := PrepareDetail(src, cur)
+	return plan, reason
+}
+
+// PrepareDetail은 Prepare와 같고, 거절이면 어느 검사에서 거절했는지(Step* 이름)를 같이 돌려준다. 거절 단계는 서버 로그용이다.
+// API·결과 이력에는 사유(PlanReasons)만 나간다 — 사유를 읽는 쪽(러너 대본·화면·채점)은 그대로다.
+func PrepareDetail(src Source, cur Current) (Plan, string, string) {
+	refuse := func(reason, step string) (Plan, string, string) { return Plan{}, reason, step }
 	if src.Verdict != oracle.Confirmed {
-		return Plan{}, ReasonClassNotSupported
+		return refuse(ReasonClassNotSupported, StepVerdictNotConfirmed)
 	}
 	if err := e3contract.VerifyFrozen(src.Policy, src.Declaration); err != nil {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepDeclarationUnverified)
 	}
 	var decl *e3contract.TypeDeclaration
 	for i := range src.Declaration.Types {
@@ -165,28 +173,28 @@ func Prepare(src Source, cur Current) (Plan, string) {
 		}
 	}
 	if decl == nil {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepTypeNotDeclared)
 	}
 	if src.ReadBased != nil {
 		return prepareReadBased(src, cur, *decl)
 	}
 	if !decl.Confirmable() {
-		return Plan{}, ReasonClassNotSupported
+		return refuse(ReasonClassNotSupported, StepTypeNotConfirmable)
 	}
 	owner, cross := src.Declaration.OwnerAccountLabel, src.Declaration.CrossAccountLabel
 	if owner == "" || cross == "" || owner == cross || !src.Declaration.AccountsSamePrivilege {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepDeclarationPairInvalid)
 	}
 	ownerRev, crossRev := src.Accounts[owner], src.Accounts[cross]
 	if ownerRev == "" || crossRev == "" {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepOriginalAccountUnknown)
 	}
 	if cur.Accounts[owner] != ownerRev || cur.Accounts[cross] != crossRev {
-		return Plan{}, ReasonAccountChanged
+		return refuse(ReasonAccountChanged, StepAccountRevisionChanged)
 	}
 	// 객체 ID 원문은 요청 본문 칸 ID(id_field) 종류에만 남는다. 응답 경로 ID(id_path)는 E² 밖으로 나오지 않는다.
 	if decl.Create.IDField == "" {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepCreateIDFieldMissing)
 	}
 	objectID := ""
 	for _, w := range src.Writes {
@@ -194,39 +202,46 @@ func Prepare(src Source, cur Current) (Plan, string) {
 			continue
 		}
 		if objectID != "" && objectID != w.ObjectID {
-			return Plan{}, ReasonOriginalRequestUnavailable
+			return refuse(ReasonOriginalRequestUnavailable, StepCreatedObjectConflict)
 		}
 		objectID = w.ObjectID
 	}
+	if objectID == "" {
+		return refuse(ReasonOriginalRequestUnavailable, StepCreatedObjectMissing)
+	}
 	// E② exact-path authority deliberately rejects percent escapes. Refuse an
 	// object ID that would need escaping while planning, before approval or send.
-	if objectID == "" || strings.ContainsAny(objectID, "/?#;{}") || url.PathEscape(objectID) != objectID {
-		return Plan{}, ReasonOriginalRequestUnavailable
+	if strings.ContainsAny(objectID, "/?#;{}") || url.PathEscape(objectID) != objectID {
+		return refuse(ReasonOriginalRequestUnavailable, StepCreatedObjectNeedsEscape)
 	}
 	path := strings.Replace(decl.Read.PathTemplate, e3contract.IDPlaceholder, url.PathEscape(objectID), 1)
 	if path == decl.Read.PathTemplate || !strings.HasPrefix(path, "/") {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepReadPathInvalid)
 	}
 	if cur.Allows == nil || !cur.Allows("GET", path) || !cur.Allows("GET", src.Declaration.Identity.Path) {
-		return Plan{}, ReasonScopeChanged
+		return refuse(ReasonScopeChanged, StepScopeNotAllowed)
 	}
 	return Plan{ResourceType: src.ResourceType, OwnerLabel: owner, OwnerRevision: ownerRev, CrossLabel: cross, CrossRevision: crossRev,
 		Identity: src.Declaration.Identity, Read: decl.Read, ObjectID: objectID, Path: path, MarkerField: decl.Create.MarkerField,
-		PolicyDigest: src.Policy.DigestSHA256, MaxRequests: MaxRequestsPerItem}, ""
+		PolicyDigest: src.Policy.DigestSHA256, MaxRequests: MaxRequestsPerItem}, "", ""
 }
 
 // prepareReadBased는 읽기 기반으로 확정된 후보의 재현 계획이다. 원래 객체와 계정 방향은 그 확정을 한 후속 검토 실행 기록에서만
 // 온다. 기록이 동결 선언과 어긋나면 보내지 않고 original_request_unavailable이다. 생성 선언을 쓰지 않으므로 조회 전용 종류도
 // 되고(Confirmable 대신 ReadComparable), 객체 ID가 질의 값인 종류는 실행 결속에 값이 남지 않아 안 된다. 기록은 맞는데 객체
 // ID에 이스케이프가 필요한 글자가 있으면 object_id_not_supported다.
-func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) (Plan, string) {
+func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) (Plan, string, string) {
+	refuse := func(reason, step string) (Plan, string, string) { return Plan{}, reason, step }
 	rb := *src.ReadBased
-	if !decl.ReadComparable() || decl.Read.IDQuery != "" {
-		return Plan{}, ReasonOriginalRequestUnavailable
+	if !decl.ReadComparable() {
+		return refuse(ReasonOriginalRequestUnavailable, StepReadNotComparable)
+	}
+	if decl.Read.IDQuery != "" {
+		return refuse(ReasonOriginalRequestUnavailable, StepReadQueryID)
 	}
 	declOwner, declCross := src.Declaration.OwnerAccountLabel, src.Declaration.CrossAccountLabel
 	if declOwner == "" || declCross == "" || declOwner == declCross || !src.Declaration.AccountsSamePrivilege {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepDeclarationPairInvalid)
 	}
 	// 라벨 짝은 동결 선언의 짝이어야 한다. 뒤집은 짝은 원본 관찰로 방향을 고른 실행(observation)일 때만 받는다.
 	owner, cross := rb.OwnerLabel, rb.CrossLabel
@@ -235,47 +250,47 @@ func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) 
 	switch rb.Direction {
 	case DirectionDeclaration:
 		if !declared {
-			return Plan{}, ReasonOriginalRequestUnavailable
+			return refuse(ReasonOriginalRequestUnavailable, StepReadDirectionPairMismatch)
 		}
 	case DirectionObservation:
 		if !declared && !reversed {
-			return Plan{}, ReasonOriginalRequestUnavailable
+			return refuse(ReasonOriginalRequestUnavailable, StepReadDirectionPairMismatch)
 		}
 	default:
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepReadDirectionMissing)
 	}
 	ownerRev, crossRev := src.Accounts[owner], src.Accounts[cross]
 	if ownerRev == "" || crossRev == "" {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepOriginalAccountUnknown)
 	}
 	if cur.Accounts[owner] != ownerRev || cur.Accounts[cross] != crossRev {
-		return Plan{}, ReasonAccountChanged
+		return refuse(ReasonAccountChanged, StepAccountRevisionChanged)
 	}
 	if len(rb.ObjectPaths) != 1 {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepReadObjectPathCount)
 	}
 	// 실행 결속의 경로는 디코드 모양이다. 조회 틀로 객체 ID를 꺼낸 뒤 E③와 같은 규칙으로 정확한 경로와 보낼 경로를 다시 만들어,
 	// 기록의 경로와 글자 그대로 같을 때만 그 객체로 본다(인코딩이 필요한 ID도 정준 형태 하나로만 복원된다).
 	id, ok := objectIDFromExactPath(decl.Read.PathTemplate, rb.ObjectPaths[0])
 	if !ok {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepReadObjectPathShape)
 	}
 	exact, raw := e3contract.ObjectPath(decl.Read.PathTemplate, id)
 	if exact == "" || raw == "" || exact != rb.ObjectPaths[0] {
-		return Plan{}, ReasonOriginalRequestUnavailable
+		return refuse(ReasonOriginalRequestUnavailable, StepReadObjectPathShape)
 	}
 	// 이행점검 실행은 계획 경로를 E② 정확 경로 규칙으로 보내고, 그 규칙은 이스케이프가 필요한 글자를 받지 않는다. 이스케이프가
 	// 필요한 객체 ID(보낼 경로가 디코드 경로와 다름)는 승인·송신 전에 여기서 거절한다. 실행 기록은 온전히 있으므로 기록이 없을
 	// 때의 사유와 구별한다(알려진 한계).
 	if raw != exact || strings.ContainsAny(id, "/?#;{}") {
-		return Plan{}, ReasonObjectIDNotSupported
+		return refuse(ReasonObjectIDNotSupported, StepReadObjectIDNeedsEscape)
 	}
 	if cur.Allows == nil || !cur.Allows("GET", exact) || !cur.Allows("GET", src.Declaration.Identity.Path) {
-		return Plan{}, ReasonScopeChanged
+		return refuse(ReasonScopeChanged, StepScopeNotAllowed)
 	}
 	return Plan{ResourceType: src.ResourceType, OwnerLabel: owner, OwnerRevision: ownerRev, CrossLabel: cross, CrossRevision: crossRev,
 		Identity: src.Declaration.Identity, Read: decl.Read, ObjectID: id, Path: exact, PolicyDigest: src.Policy.DigestSHA256,
-		MaxRequests: MaxRequestsPerItem, ReadBased: true, OwnerOnlyFields: append([]string(nil), decl.OwnerOnlyFields...)}, ""
+		MaxRequests: MaxRequestsPerItem, ReadBased: true, OwnerOnlyFields: append([]string(nil), decl.OwnerOnlyFields...)}, "", ""
 }
 
 // objectIDFromExactPath는 정확한 경로(디코드 모양)에서 조회 틀 {id} 자리의 객체 ID를 꺼낸다. 고정 조각은 글자 그대로 같아야
