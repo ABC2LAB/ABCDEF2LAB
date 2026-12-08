@@ -356,6 +356,13 @@ func TestReadHorizontalDirectionStaysInsideDeclaredPair(t *testing.T) {
 			t.Errorf("%s: status=%s reason=%s calls=%d", name, res.Status, res.Reason, len(f.fake.Calls()))
 		}
 	}
+	// 목록 밖 방향 값은 선언 짝 그대로여도 받지 않는다. 위 "unknown direction"은 뒤집힌 짝이 먼저 막으므로 따로 본다(#1175 민준 리뷰).
+	f := newReadFixture(t)
+	f.in.Direction = "guess"
+	res := f.run(t)
+	if res.Status != e3contract.StatusDisabled || res.Reason != string(e3contract.DisabledAccountsUnverified) || len(f.fake.Calls()) != 0 {
+		t.Errorf("선언 짝 + 목록 밖 방향: status=%s reason=%s calls=%d", res.Status, res.Reason, len(f.fake.Calls()))
+	}
 }
 
 // 선언: 읽기 전용 종류는 생성 요청 없이 받되 소유자 칸이 있어야 하고, 소유자 칸이 소유자 전용 칸과 겹치면 받지 않는다. 소유자 칸이

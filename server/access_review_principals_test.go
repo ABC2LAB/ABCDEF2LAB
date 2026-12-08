@@ -20,9 +20,10 @@ func TestAccessReviewPrincipalsApply(t *testing.T) {
 		"observation same":      {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-a", cross: "tester-b", declarationDigest: "s"}, "tester-a", "tester-b", true},
 		"observation reversed":  {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a", declarationDigest: "s"}, "tester-b", "tester-a", true},
 		"different declaration": {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-b", cross: "tester-a", declarationDigest: "other"}, "", "", false},
-		// 선언 방향 기록이 뒤집힌 짝이면 기록과 동결본이 어긋난 것이다.
-		"declaration reversed": {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionDeclaration, owner: "tester-b", cross: "tester-a"}, "", "", false},
-		"outside pair":         {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-c", cross: "tester-a"}, "", "", false},
+		// 선언 방향 기록이 뒤집힌 짝이면 기록과 동결본이 어긋난 것이다. 선언 digest는 맞춰 두어 라벨 짝 대조만으로 걸리는지 본다
+		// (#1175 민준 리뷰).
+		"declaration reversed": {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionDeclaration, owner: "tester-b", cross: "tester-a", declarationDigest: "s"}, "", "", false},
+		"outside pair":         {accessReviewPrincipals{present: true, direction: report.AccessReadDirectionObservation, owner: "tester-c", cross: "tester-a", declarationDigest: "s"}, "", "", false},
 		"broken record":        {accessReviewPrincipals{broken: true}, "", "", false},
 	}
 	for name, tc := range cases {
