@@ -159,6 +159,11 @@ if [ -n "${REHEARSAL_VAMPI_IMAGE:-}" ]; then
   BUILD_SVCS="api explore-browser fixture-init"
 fi
 [ "${LEARNED:-0}" = 1 ] && BUILD_SVCS=$(echo "$BUILD_SVCS" | sed "s/explore-browser //")   # 11/27: 탐색 overlay 없음
+# 12/9 민준: 제품 compose의 고정 서브넷이 이미 있는 Docker 망과 겹치면 빌드 전에 멈춘다(겹친 망 이름·붙은 컨테이너 수를 찍음).
+# 검사는 읽기만 하고, 망·컨테이너를 지우지 않는다. 멈춘 뒤에는 겹친 망의 주인을 확인하고 down.sh로 private/를 치운다.
+if ! dc config --format json 2>"$R/compose-config.err" | python3 -I "$JINDO_HOME/gates/subnet_overlap.py" -; then
+  echo "서브넷 겹침 검사에서 멈춤(망·컨테이너는 지우지 않음) — 위 JSON의 existing_network 주인 확인 뒤 down.sh"; exit 2
+fi
 dc build -q $BUILD_SVCS > "$R/build.log" 2>&1
 dc up -d --no-build > "$R/up.log" 2>&1
 if [ -n "${REHEARSAL_VAMPI_IMAGE:-}" ]; then
