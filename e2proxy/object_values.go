@@ -27,6 +27,14 @@ import (
 //
 // 값 원문은 어디에도 남기지 않는다: 회차 메모리에는 값의 SHA-256만 두고, 관찰에는 계정 판만 싣는다.
 //
+// 숫자 값의 컬렉션 범위(2026-12-09 흐름 확인 체인): 값은 origin과 글자로만 묶여서, 짧은 숫자 객체 ID(주문 8·12)가 그 전에 다른
+// 자리(사용자 번호·수량·가격·타임스탬프의 분)에서 먼저 나오면 엉뚱한 계정이 처음 출처가 되거나 근거 아님으로 굳었다(crAPI 숫자 ID
+// 교차 조회 4건 모두 값 주인 없음, 긴 문자열 ID는 2건 모두 있음). 그래서 숫자로만 된 값은 전역 키에 더해 '범위 키'로도 기억한다:
+// 요청 본문·응답에 통째로(JSON 수, 숫자만 든 JSON 문자열, 폼 값) 나온 숫자를 그 요청 경로와 한 단계 위 경로 범위에 묶는다. URL의
+// 숫자 조각은 그 조각 앞 경로(컬렉션, 질의 값은 경로 전체) 범위 키로 찾고, 그 범위에서 처음 출처를 정했으면 그것을, 아니면 지금처럼
+// 전역 키를 쓴다. 거르기 규칙(처음 출처·세션 없음·요청 URL·같은 페이지)은 범위 키에도 그대로 건다. 글 안 낱말(날짜의 숫자 등)은
+// 범위 키를 만들지 않는다.
+//
 // 값과 URL digest는 요청 origin(scheme·host·port)에 묶는다(#1111 이동찬 P2). 승인 origin이 여럿이면 origin A의 /books/1과
 // origin B의 /books/1은 다른 객체라 짝이 되지 않고, 한 origin 트래픽에 나온 값이 다른 origin 요청의 근거가 되지도 않는다.
 const (
@@ -129,8 +137,10 @@ type objectValueEvent struct {
 	attempt                            string
 	page, shape                        [sha256.Size]byte
 	urlKeys, requestKeys, responseKeys [][sha256.Size]byte
-	account                            string
-	anonymous, includeRefs             bool
+	// urlScopedKeys는 urlKeys와 같은 자리의 범위 키다(숫자 조각이 아니면 0). 판정은 범위 키를 먼저 본다(crossAccountRefsLocked).
+	urlScopedKeys          [][sha256.Size]byte
+	account                string
+	anonymous, includeRefs bool
 	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL·요청 본문 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
 	publicURL bool
 	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
@@ -181,6 +191,10 @@ type objectTraffic struct {
 	order         uint64
 	responseOrder uint64
 	urlComponents []string
+	// urlScoped는 urlComponents와 같은 자리의 범위 값이다(숫자 조각만, 아니면 ""). scopes는 이 요청 본문·응답의 숫자 값을 묶는
+	// 범위(요청 경로와 한 단계 위)다. 둘 다 비면 범위 키를 만들지 않는다(지금 동작).
+	urlScoped []string
+	scopes    []string
 }
 
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
@@ -195,18 +209,19 @@ func (m *objectValues) crossAccountRefs(origin string, components []string, acco
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.crossAccountRefsLocked(objectValueKeys(origin, components), account, [sha256.Size]byte{})
+	return m.crossAccountRefsLocked(objectValueKeys(origin, components), nil, account, [sha256.Size]byte{})
 }
 
-// crossAccountRefsLocked의 page는 이 요청의 키다(requestPageKey). 0이면 앞서 URL에 실은 값을 늘 뺀다.
-func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account string, page [sha256.Size]byte) []string {
+// crossAccountRefsLocked의 page는 이 요청의 키다(requestPageKey). 0이면 앞서 URL에 실은 값을 늘 뺀다. scoped는 keys와 같은
+// 자리의 범위 키다(없으면 nil·0). 범위 키의 처음 출처를 정했으면 그 값으로, 아니면 전역 키로 판정한다.
+func (m *objectValues) crossAccountRefsLocked(keys, scoped [][sha256.Size]byte, account string, page [sha256.Size]byte) []string {
 	if account == "" {
 		return nil
 	}
 	refs := map[string]bool{}
-	for _, key := range keys {
-		src := m.seen[key]
-		if src == nil || !src.countsFor(account) || src.requestedElsewhere(account, page) {
+	for i := range keys {
+		src := m.judgedSourceLocked(keys, scoped, i)
+		if !src.countsAt(account, page) {
 			continue
 		}
 		refs[src.first] = true
@@ -220,6 +235,21 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 		out = out[:MaxURLValueAccountRefs]
 	}
 	return out
+}
+
+// judgedSourceLocked는 URL 자리 i의 판정에 쓰는 출처다: 범위 키의 처음 출처를 정했으면 그것, 아니면 전역 키(없으면 nil).
+func (m *objectValues) judgedSourceLocked(keys, scoped [][sha256.Size]byte, i int) *objectValueSources {
+	if i < len(scoped) && scoped[i] != ([sha256.Size]byte{}) {
+		if s := m.seen[scoped[i]]; s != nil && s.decided {
+			return s
+		}
+	}
+	return m.seen[keys[i]]
+}
+
+// countsAt은 이 값이 page 요청을 보낸 account에게 다른 계정 값으로 세는지다(nil이면 아님).
+func (src *objectValueSources) countsAt(account string, page [sha256.Size]byte) bool {
+	return src != nil && src.countsFor(account) && !src.requestedElsewhere(account, page)
 }
 
 // countsFor는 requestedBy를 빼고 이 값이 account 요청에서 다른 계정 값으로 셀 수 있는지다.
@@ -255,7 +285,9 @@ func (m *objectValues) remember(origin string, page [sha256.Size]byte, values []
 	m.appendEvent(event)
 }
 
-func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, site objectValueSite) {
+// counted는 URL 자리에서 keys와 같은 자리의 이 요청 판정이다(processEventLocked가 기억 전에 구함). 다시 보낸 같은 요청이 처음
+// 판정을 따르도록 requestedPage에 적는다. 0 키는 건너뛴다(범위 키가 없는 자리).
+func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objectValueEvent, site objectValueSite, counted []bool) {
 	// event.undo가 nil이 아니어도 늘 적는다. 굳으면 compact가 버린다.
 	if event.account == "" && !event.anonymous {
 		return
@@ -267,7 +299,10 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 	// 요청 URL 값과 세션 없는 요청의 본문 값은 Worker가 보낸 것일 뿐이라 처음 출처를 정하지 않는다. 그 요청이 세션 없이 2xx를
 	// 받았을 때만(공개 자원) 근거 아님으로 정한다.
 	sentOnly := url || event.anonymous && site == valueInRequestBody
-	for _, key := range keys {
+	for i, key := range keys {
+		if key == ([sha256.Size]byte{}) {
+			continue
+		}
 		src := m.seen[key]
 		created := false
 		if src == nil {
@@ -294,9 +329,10 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 		case event.anonymous:
 		case url:
 			if !containsString(src.requestedBy, event.account) {
-				// URL 자리에서는 위에서 출처·계정 목록을 바꾸지 않으므로, 여기 판정은 이 요청의 crossAccountRefsLocked와 같다.
+				// 이 요청의 crossAccountRefsLocked 판정(전역·범위 키 가운데 판정에 쓴 출처)을 전역·범위 키 모두에 적는다. 판정에
+				// 쓰지 않은 키에 따로 판정하면, 그 키가 뒤에 판정 출처가 됐을 때 처음 판정과 다른 결과가 난다.
 				var page [sha256.Size]byte
-				if src.countsFor(event.account) {
+				if i < len(counted) && counted[i] {
 					page = event.page
 				}
 				if m.addAccountLocked(src, key, &src.requestedBy, event, undoRequestedBy) {
@@ -363,11 +399,20 @@ func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
 
 func (m *objectValues) processEventLocked(event *objectValueEvent) {
 	if event.includeRefs {
-		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account, event.page)
+		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.urlScopedKeys, event.account, event.page)
 	}
-	m.rememberKeysLocked(event.urlKeys, event, valueInURL)
-	m.rememberKeysLocked(event.requestKeys, event, valueInRequestBody)
-	m.rememberKeysLocked(event.responseKeys, event, valueInResponse)
+	// URL 기억은 출처·계정 목록 판정을 바꾸므로 판정을 먼저 구해 두 키에 같이 적는다.
+	var counted []bool
+	if event.account != "" && len(event.urlKeys) > 0 {
+		counted = make([]bool, len(event.urlKeys))
+		for i := range event.urlKeys {
+			counted[i] = m.judgedSourceLocked(event.urlKeys, event.urlScopedKeys, i).countsAt(event.account, event.page)
+		}
+	}
+	m.rememberKeysLocked(event.urlKeys, event, valueInURL, counted)
+	m.rememberKeysLocked(event.urlScopedKeys, event, valueInURL, counted)
+	m.rememberKeysLocked(event.requestKeys, event, valueInRequestBody, nil)
+	m.rememberKeysLocked(event.responseKeys, event, valueInResponse, nil)
 }
 
 func (m *objectValues) appendEvent(event objectValueEvent) []string {
@@ -563,7 +608,7 @@ type preparedObjectValues struct {
 
 // keyCount는 든 값 키 수다(기다림 크기 상한에 쓴다).
 func (p preparedObjectValues) keyCount() int {
-	return len(p.request.urlKeys) + len(p.request.requestKeys) + len(p.response.responseKeys)
+	return len(p.request.urlKeys) + len(p.request.urlScopedKeys) + len(p.request.requestKeys) + len(p.response.responseKeys)
 }
 
 // prepareObjectValues는 기억할 요청이면 값 키를 뽑는다. 계정 귀속과 상관없는 부분만 한다.
@@ -572,15 +617,22 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 		return preparedObjectValues{}, false
 	}
 	p := preparedObjectValues{request: objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
-		urlKeys: objectValueKeys(t.origin, t.urlComponents)}, urlDigest: obs.RequestURLDigest != "", status: obs.StatusCode}
+		urlKeys: objectValueKeys(t.origin, t.urlComponents), urlScopedKeys: scopedValueKeys(t.origin, t.urlScoped)},
+		urlDigest: obs.RequestURLDigest != "", status: obs.StatusCode}
 	if t.requestUsable {
-		p.request.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
+		p.request.requestKeys = append(objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType)),
+			scopedValueKeys(t.origin, scopedValues(t.scopes, wholeNumericValues(t.request, t.requestType)))...)
 	}
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		p.hasResponse = true
+		var numeric []string
+		if textObjectBody(t.response, mediaTypeOf(t.responseType)) { // responseObjectValues와 같은 바이너리 판별
+			numeric = wholeNumericValues(t.response, t.responseType)
+		}
 		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
-			responseKeys: objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType))}
+			responseKeys: append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
+				scopedValueKeys(t.origin, scopedValues(t.scopes, numeric))...)}
 	}
 	return p, true
 }
@@ -655,31 +707,168 @@ func requestOrigin(u *url.URL) string {
 
 // urlObjectComponents는 URL 경로 조각(한 번 푼 값)과 질의 값이다. 질의 키는 객체가 아니라 뺀다.
 func urlObjectComponents(u *url.URL) []string {
-	var out []string
-	for _, part := range strings.Split(u.EscapedPath(), "/") {
-		if part == "" {
-			continue
-		}
+	out, _ := urlObjectComponentsScoped(u)
+	return out
+}
+
+// urlObjectComponentsScoped는 urlObjectComponents와 같은 자리의 범위 값도 낸다. 숫자로만 된 조각은 그 조각 앞 경로(컬렉션)에,
+// 숫자로만 된 질의 값은 경로 전체에 묶는다. 나머지 자리는 ""다.
+func urlObjectComponentsScoped(u *url.URL) (out, scoped []string) {
+	segments := scopeSegments(u)
+	for i, part := range segments {
 		if decoded, err := url.PathUnescape(part); err == nil {
 			part = decoded
 		}
-		out = appendObjectValue(out, part)
+		if validObjectValue(part) {
+			out = append(out, part)
+			scoped = append(scoped, scopedValue(scopeJoin(segments[:i]), part))
+		}
 	}
+	path := scopeJoin(segments)
 	if q, err := url.ParseQuery(u.RawQuery); err == nil {
 		for _, values := range q {
 			for _, v := range values {
-				out = appendObjectValue(out, v)
+				if validObjectValue(v) {
+					out = append(out, v)
+					scoped = append(scoped, scopedValue(path, v))
+				}
+			}
+		}
+	}
+	return out, scoped
+}
+
+// requestScopes는 요청 본문·응답의 숫자 값을 묶는 범위다: 요청 경로와 한 단계 위 경로. 만들기(POST /orders → id)와 목록
+// (GET /orders/all → id들)이 그 객체 URL(/orders/{id})의 컬렉션과 맞는다.
+func requestScopes(u *url.URL) []string {
+	segments := scopeSegments(u)
+	path := scopeJoin(segments)
+	if len(segments) == 0 {
+		return []string{path}
+	}
+	return []string{path, scopeJoin(segments[:len(segments)-1])}
+}
+
+// scopeSegments는 범위를 만드는 경로 조각이다(인코딩한 그대로, 빈 조각은 뺀다). URL 조각과 본문 범위가 같은 표기를 쓴다.
+func scopeSegments(u *url.URL) []string {
+	var out []string
+	for _, part := range strings.Split(u.EscapedPath(), "/") {
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func scopeJoin(segments []string) string { return "/" + strings.Join(segments, "/") }
+
+// scopedValue는 숫자로만 된 값이면 범위에 묶은 값(범위와 값 사이에 0x01)을, 아니면 ""를 낸다.
+func scopedValue(scope, value string) string {
+	if !digitsOnly(value) {
+		return ""
+	}
+	return scope + "\x01" + value
+}
+
+// scopedValues는 숫자 값마다 범위 수만큼 범위 값을 낸다.
+func scopedValues(scopes, values []string) []string {
+	if len(scopes) == 0 || len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(scopes)*len(values))
+	for _, v := range values {
+		for _, scope := range scopes {
+			if s := scopedValue(scope, v); s != "" {
+				out = append(out, s)
 			}
 		}
 	}
 	return out
 }
 
-func appendObjectValue(out []string, v string) []string {
-	if v == "" || len(v) > MaxObjectValueBytes || !utf8.ValidString(v) {
+// scopedValueKeys는 자리를 지킨 범위 키다(빈 값은 0 키). 전역 값에는 제어 문자가 들어갈 수 있으므로 해시
+// 입력 첫 바이트로 두 종류를 갈라, 전역 문자열 "<scope>\x01<value>"가 범위 출처를 차지하지 못하게 한다.
+func scopedValueKeys(origin string, values []string) [][sha256.Size]byte {
+	var keys [][sha256.Size]byte
+	for i, v := range values {
+		if v != "" {
+			if keys == nil {
+				keys = make([][sha256.Size]byte, len(values))
+			}
+			keys[i] = sha256.Sum256([]byte("\x01" + origin + "\x00" + v))
+		}
+	}
+	return keys
+}
+
+func digitsOnly(v string) bool {
+	if v == "" || len(v) > MaxObjectValueBytes {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// wholeNumericValues는 본문에 통째로 나온 숫자 값이다: JSON의 정수 수와 숫자로만 된 JSON 문자열, 폼 값. 글 안 낱말(날짜·문장의
+// 숫자)은 내지 않는다. 범위 키에만 쓴다(objectValuesFrom의 전역 값은 그대로).
+func wholeNumericValues(body []byte, contentType string) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(v []byte) bool {
+		if len(out) >= MaxObjectValuesPerMessage {
+			return false
+		}
+		if digitsOnly(string(v)) && !seen[string(v)] {
+			seen[string(v)] = true
+			out = append(out, string(v))
+		}
+		return true
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+		jsonObjectValues(trimmed, add, nil) // 훑기 경계에서 잘린 문자열의 낱말은 통째 값이 아니라 뺀다.
 		return out
 	}
-	return append(out, v)
+	if strings.EqualFold(mediaTypeOf(contentType), "application/x-www-form-urlencoded") {
+		scan := body[:min(len(body), MaxObjectValueScanBytes)]
+		truncated := len(scan) < len(body)
+		for rest := scan; len(rest) > 0; {
+			var pair []byte
+			var complete bool
+			pair, rest, complete = bytes.Cut(rest, []byte("&"))
+			if truncated && !complete {
+				break
+			}
+			_, value, _ := bytes.Cut(pair, []byte("="))
+			if bytes.ContainsAny(value, "%+") {
+				decoded, err := url.QueryUnescape(string(value))
+				if err != nil {
+					continue
+				}
+				value = []byte(decoded)
+			}
+			if !add(value) {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func mediaTypeOf(contentType string) string {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	return mediaType
+}
+
+func validObjectValue(v string) bool {
+	return v != "" && len(v) <= MaxObjectValueBytes && utf8.ValidString(v)
 }
 
 // objectValuesFrom은 본문에서 값을 뽑는다. JSON은 키를 빼고 값만(문자열은 통째와 낱말, 수는 그 표기), 폼은 값만(통째와 낱말),
@@ -712,7 +901,7 @@ func objectValuesFrom(body []byte, contentType string) []string {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
-		jsonObjectValues(trimmed, addText)
+		jsonObjectValues(trimmed, addText, func(prefix []byte) { eachObjectValueRun(prefix, add) })
 		return out
 	}
 	scan := body
@@ -1045,7 +1234,8 @@ func objectValueByte(c byte) bool {
 // jsonObjectValues는 JSON 값(키 아님)을 차례로 넘긴다. 문자열은 그 글(이스케이프가 있으면 푼 글), 수는 그 표기다. body는
 // json.Valid를 통과한 JSON이다. 토큰 값을 따로 만들지 않고 바이트를 훑으며, 앞 MaxObjectValueScanBytes만 본다(그 경계에
 // 걸친 문자열은 경계까지). add가 false면 멈춘다.
-func jsonObjectValues(body []byte, add func([]byte) bool) {
+// cut은 훑기 경계에서 잘린 문자열의 앞부분을 받는다(nil이면 버린다).
+func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
 	type frame struct{ object, expectKey bool }
 	var stack []frame
 	valueDone := func() {
@@ -1092,7 +1282,9 @@ func jsonObjectValues(body []byte, add func([]byte) bool) {
 						}
 						prefix = prefix[:j+1]
 					}
-					eachObjectValueRun(prefix, add)
+					if cut != nil {
+						cut(prefix)
+					}
 				}
 				return
 			}
