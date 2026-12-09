@@ -2972,14 +2972,15 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       [withCtx({ observations: [obs("GET /users/v1/name1", "GET"), obs("GET /users/v1/name2", "GET")] })],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(md).toContain("관찰된 요청 경로 GET /users/v1/name1 외 1개");
+    expect(md).toContain("요청 경로 GET /users/v1/name1 외 1개");
+    expect(md).not.toContain("관찰된 요청 경로");
     expect(md).not.toContain("취약한 경로");
     // 전송되지 않은 E② 요청 시도도 관찰에 남는다. 그 경로가 취약하다는 뜻으로 표시하면 안 된다.
     const denied = buildPocMarkdown(
       [withCtx({ observations: [{ endpoint: "GET /api/me", method: "GET", observation: "전송 시도=false" }] })],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(denied).toContain("관찰된 요청 경로 GET /api/me");
+    expect(denied).toContain("요청 경로 GET /api/me");
     expect(denied).not.toContain("취약한 경로");
     expect(denied).toContain("**요청 시도 · 응답 관찰:**");
     expect(denied).not.toContain("**실제 요청 · 응답:**");
@@ -2991,7 +2992,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
         onReload={noop}
       />,
     );
-    expect(within(view.container).getByText("관찰된 요청 경로")).toBeInTheDocument();
+    // '관찰된' 은 빼고 '요청 경로'(사용자 12/09)
+    expect(within(view.container).getByText("요청 경로")).toBeInTheDocument();
+    expect(within(view.container).queryByText("관찰된 요청 경로")).toBeNull();
     expect(within(view.container).queryByText("취약한 경로")).toBeNull();
     view.unmount();
     // 문서도 오른쪽 상세와 같은 이름: 발견 시각, 내부 ID 없음, 서버 기본 단계 제목은 '요청 n'(사용자 11/19 · 11/20)
@@ -3030,6 +3033,44 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     expect(withStep).toContain("- **요청 1** — GET /users/v1/name1");
     expect(withStep).not.toContain("저장된 실행 관찰");
+  });
+
+  it("취약점 상세 상태 카드는 값을 한 줄로 — 넘치면 … 로 자르고 전체는 마우스 글, 요청 경로는 경로만 줄이고 '외 n개'는 남긴다(사용자 12/09)", () => {
+    const long = "CSRF (Cross-Site Request Forgery) + Misconfigured CORS";
+    const e = {
+      ...candidate(1),
+      vuln_class: long,
+      context: {
+        endpoint: "미확인",
+        observations: [
+          { endpoint: "POST /{segment}/{resource}", method: "POST" },
+          { endpoint: "GET /api/me", method: "GET" },
+        ],
+      },
+    } as unknown as Parameters<typeof entryEp>[0];
+    const view = render(<FindingDetail e={e} host="crapi.test:9443" taskId="42" onReload={noop} />);
+    const dl = view.container.querySelector("dl[class*='frows-1']") as HTMLElement;
+    expect(dl).not.toBeNull();
+    const dd = (name: string) => within(dl).getByText(name).nextElementSibling as HTMLElement;
+    // 마우스 글에 전체 값
+    expect(dd("유형")).toHaveAttribute("title", long);
+    const path = dd("요청 경로");
+    expect(path).toHaveAttribute("title", "POST /{segment}/{resource} 외 1개");
+    expect(path.className).toMatch(/ep1/);
+    // '외 1개'는 경로와 따로 감싸 늘 보인다(글은 그대로)
+    expect(path).toHaveTextContent("POST /{segment}/{resource} 외 1개");
+    expect(path.querySelector("[class*='ep-more']")).toHaveTextContent("외 1개");
+    view.unmount();
+    // 한 줄 규칙: 값 칸은 꺾지 않고 … 로 자른다(이행점검 줄 제외), 요청 경로는 경로 칸만 줄고 메서드 · '외 n개'는 줄지 않는다
+    const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) =>
+      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2] ?? "";
+    expect(rule(".frows.frows-1 dd:not(.fix-save)")).toMatch(/white-space:\s*nowrap/);
+    expect(rule(".frows.frows-1 dd:not(.fix-save)")).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule(".frows.frows-1 .chip-list")).toMatch(/flex-wrap:\s*nowrap/);
+    expect(rule(".frows.frows-1 .chip-list .chip")).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule(".frows.frows-1 dd.ep1 .p")).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule(".frows.frows-1 dd.ep1 > .m,\n.frows.frows-1 dd.ep1 > .ep-more")).toMatch(/flex:\s*none/);
   });
 
   it("PoC 문서: 코드 상자 울타리는 본문의 ` 줄보다 길게, 목록 줄 글의 줄바꿈은 띄어쓰기로", () => {
