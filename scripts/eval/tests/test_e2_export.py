@@ -26,11 +26,11 @@ EXPECTED = E2Expectation(eval_run_id="eval-run-1", model_tag="model-1", reset_ge
                          llm_backend="api")
 # 파서가 따라가는 Go 정의. 바뀌면 파서를 다시 맞추고 값을 갱신한다.
 GO_SHAPES = {"e2proxy/audit.go": {"func validJournalEvent(": "d22485f8aa405e07ff93c6fa3461c086e268de097ffdffb31ea5fdf5b2634ebd", "func validJournalRef(": "19e535e1f750fa71646b37c58e528f0a2409c5d182d45e2f57889e7f2e26fb77", "func validJournalTime(": "ba9dc33173dcd0c3498013c1ddb3a9dfa93539240a5371212e42ed7b104740a6"},
-             "e2proxy/types.go": {"type Receipt struct": "c411ac2c9b0b8b20f76411e4a5b37d8b4a5ac284346a5caae7aa47e462b2b5b4", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'a4410d8825bde6611533c1797b55a468f10b5bc6c42bee5efc607b563e379404'}}
+             "e2proxy/types.go": {"type Receipt struct": "c411ac2c9b0b8b20f76411e4a5b37d8b4a5ac284346a5caae7aa47e462b2b5b4", "type Event struct": "b76400d2b19d095202ef7f2be6a32264645d6104f4f8aa274fe60701c23df7a2", 'func ValidCallAttribution(': '30a25655f3e9b634a1209da141699ae569b8f0863239e76227db428a8d2b5c0c', 'func (k ProgramCallKind) Valid()': 'fbf56cd82f58a2af53bcefd563090848a9d1c960b43c1c9023edcbe8c455d753'}}
 
 # Follow-up calls are product-only and are deliberately rejected by the
 # evaluation export parser even though the Go E② engine recognizes them.
-PRODUCT_ONLY_PROGRAM_CALL_KINDS = frozenset({"followup_login", "followup_read"})
+PRODUCT_ONLY_PROGRAM_CALL_KINDS = frozenset({"followup_login", "followup_read", "followup_anonymous_read"})
 
 
 def go_block(text, start):

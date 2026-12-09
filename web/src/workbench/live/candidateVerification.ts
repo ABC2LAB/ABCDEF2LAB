@@ -155,12 +155,20 @@ export type AccessClass = {
 
 /**
  * 비교 방향(결정안 §1): declaration 은 선언의 소유·교차 계정 그대로, observation 은 원본 관찰의 값 주인 기록·요청 계정으로 고른 방향.
- * 값 주인 기록은 역할 선택에만 쓰고 소유 근거가 아니다
+ * 값 주인 기록은 역할 선택에만 쓰고 소유 근거가 아니다. rolesSwapped 는 처음 소유로 고른 계정의 응답 소유자 칸이 교차 계정이라
+ * 두 역할을 바꿔 다시 비교했을 때만 참이고, owner·cross 는 바꾼 뒤 짝이다(후보 162)
  */
-export type AccessReadDirection = { direction: "declaration" | "observation"; owner: string; cross: string };
+export type AccessReadDirection = {
+  direction: "declaration" | "observation";
+  owner: string;
+  cross: string;
+  rolesSwapped?: true;
+};
 
 /** 보고서(report/access_class.go DirectionText)와 같은 문구 */
 export function accessDirectionText(d: AccessReadDirection): string {
+  if (d.rolesSwapped)
+    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"} · 소유 계정 ${d.owner} · 교차 계정 ${d.cross} · 역할 바꿈(처음 소유로 본 ${d.cross} 응답의 소유자가 ${d.owner})`;
   if (d.direction === "declaration") return `선언 방향 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross}`;
   return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }
@@ -191,7 +199,10 @@ export function accessClassText(c: AccessClass): string {
 const ACCOUNT_LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 function accessDirectionOf(v: unknown): AccessReadDirection {
-  if (!obj(v) || Object.keys(v).length !== 3) invalid();
+  if (!obj(v)) invalid();
+  // 역할을 바꾼 비교만 roles_swapped 가 있고 늘 true 다(서버 omitempty)
+  const swapped = Object.keys(v).includes("roles_swapped");
+  if (Object.keys(v).length !== (swapped ? 4 : 3) || (swapped && v.roles_swapped !== true)) invalid();
   const { direction, owner_account_label: owner, cross_account_label: cross } = v;
   if (
     (direction !== "declaration" && direction !== "observation") ||
@@ -202,7 +213,7 @@ function accessDirectionOf(v: unknown): AccessReadDirection {
     owner === cross
   )
     invalid();
-  return { direction, owner, cross };
+  return swapped ? { direction, owner, cross, rolesSwapped: true } : { direction, owner, cross };
 }
 
 function accessClassOf(v: unknown): AccessClass | null {

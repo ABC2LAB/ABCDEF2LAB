@@ -49,6 +49,11 @@ RUNNER_PATTERN="[s]cripts/eval/runner.py --config $S/runner.json"
 RUNS_ROOT=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['runs_root'])" "$S/runner.json")
 RUNS_BEFORE=$(ls -A "$RUNS_ROOT" 2>/dev/null | wc -l)
 echo "session=$SESSION run_sh_sha256=$(sha256sum "$0" | cut -c1-64)"
+# 세션 폴더에 run-meta.json(민준 12/10): 짝인 O 커밋의 'O만 가진 자원'(공개 JWT 비밀 목록 등)을 적되 side B·o_only_resources_in_run
+# false라 이 회차(B)엔 없다는 게 보인다. official_session은 있는 세션 폴더를 그대로 쓴다(세션 기록 파일이 있을 때만 거절).
+OURS=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["ours"])' "$S/current.json")
+mkdir -p -m 0700 "$SESSION" && python3 -I "$G/run_meta.py" "$SESSION" "$OURS" compare --side B \
+  || { echo "run_meta_failed — 시작 안 함"; exit 2; }
 # 끝나면(정상·SIGINT·SIGTERM 모두) 비밀 파일을 지우고, 메모리 기록을 끝내고, 남은 러너 프로세스 수를 적는다
 cleanup() {
   rm -f "$S/eval.secrets.env" "$S/manifest.json" "$S/admin.password"

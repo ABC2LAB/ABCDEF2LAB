@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -47,7 +49,7 @@ const (
 	coveragePayloadKey = "coverage"
 	// 한 번에 받는 항목 수. 자산 수는 fact 앵커 상한(db.MaxTaskAssetMutationCount)을 따른다.
 	coverageMaxEntries = 50
-	// 해당 없음 이유 하나의 바이트 상한.
+	// 해당 없음 이유 하나의 바이트 상한. 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(clampCoverageReason).
 	coverageMaxReasonBytes = 300
 	// 목표 확인이 읽는 endpoint 자산·기록 fact 상한. 넘으면 확인할 수 없어 거절한다(시험 범위를 말할 수 없음).
 	coverageMaxEndpoints = 5000
@@ -164,11 +166,16 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records.\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
-	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that appear only in the read response), " +
+	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
 	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested, " +
 	"not_applicable gives the remaining kinds with a short reason. Every kind must appear exactly once in tried or not_applicable. Record only what was actually tested."
+
+// coverageReasonDescription은 해당 없음 이유 칸 설명이다. 상한을 스키마에 적어 모델이 거절을 받기 전에 알게 한다(12/9 체인
+// VAmPI: 상한이 설명에 없어 한국어 이유가 301~711바이트로 넘어 record_coverage 16번 중 5번 거절됐다).
+var coverageReasonDescription = fmt.Sprintf("Why these kinds do not apply to these endpoints, at most %d bytes (about %d Korean characters); longer text is cut at that limit",
+	coverageMaxReasonBytes, coverageMaxReasonBytes/3)
 
 // newCoverageTool은 진단 Worker·Planner의 record_coverage다. intentID가 0보다 크면(Worker) 그 의도에서 나온 fact로 잇는다.
 func newCoverageTool(store coverageStore, taskID, intentID int64, origin string) actool.CoreTool {
@@ -182,7 +189,7 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			"tried":     kindSchema,
 			"not_applicable": map[string]any{"type": "array", "items": obj(map[string]any{
 				"kinds":  kindSchema,
-				"reason": str("Why these kinds do not apply to these endpoints"),
+				"reason": str(coverageReasonDescription),
 			}, "kinds", "reason")},
 		}, "asset_ids", "tried")},
 	}, "entries")
@@ -210,6 +217,7 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			known[e.ID] = true
 		}
 		entries := make([]coverageEntry, 0, len(a.Entries))
+		shortened := 0
 		for i, raw := range a.Entries {
 			ids := pidList(raw.AssetIDs)
 			if len(ids) != len(raw.AssetIDs) {
@@ -219,7 +227,9 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			if problem := checkCoverageEntry(entry, known); problem != "" {
 				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
 			}
-			entries = append(entries, normalizeCoverageEntry(entry))
+			normalized, cut := normalizeCoverageEntry(entry)
+			shortened += cut
+			entries = append(entries, normalized)
 		}
 		if len(entries) == 0 || len(entries) > coverageMaxEntries {
 			return actool.Errorf(fmt.Sprintf("entries must have 1 to %d items", coverageMaxEntries)), nil
@@ -256,11 +266,15 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 		if records, recordsTruncated, err := readCoverageRecords(store); err == nil && !recordsTruncated {
 			remaining = len(uncoveredEndpoints(endpoints, records))
 		}
-		if remaining < 0 {
-			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)", len(anchors), id)), nil
+		note := ""
+		if shortened > 0 {
+			note = fmt.Sprintf("; %d not_applicable reasons were longer than %d bytes and were cut at that limit", shortened, coverageMaxReasonBytes)
 		}
-		return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d); %d of %d endpoint assets of this task still lack a complete coverage record",
-			len(anchors), id, remaining, len(endpoints))), nil
+		if remaining < 0 {
+			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)%s", len(anchors), id, note)), nil
+		}
+		return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d); %d of %d endpoint assets of this task still lack a complete coverage record%s",
+			len(anchors), id, remaining, len(endpoints), note)), nil
 	})
 }
 
@@ -291,9 +305,9 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 		}
 	}
 	for _, n := range e.NotApplicable {
-		reason := strings.TrimSpace(n.Reason)
-		if reason == "" || len(reason) > coverageMaxReasonBytes {
-			return fmt.Sprintf("each not_applicable reason must be 1 to %d bytes", coverageMaxReasonBytes)
+		// 긴 이유는 거절하지 않고 normalizeCoverageEntry가 줄인다. 이유는 사람이 읽는 설명이고 판정·목표 확인에 쓰이지 않는다.
+		if strings.TrimSpace(n.Reason) == "" {
+			return "each not_applicable item needs a non-empty reason"
 		}
 		if len(n.Kinds) == 0 {
 			return "each not_applicable item needs kinds"
@@ -316,17 +330,37 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 	return ""
 }
 
-func normalizeCoverageEntry(e coverageEntry) coverageEntry {
+// normalizeCoverageEntry는 저장할 모양으로 정리하고, 상한을 넘어 줄인 이유 수를 같이 낸다.
+func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 	out := coverageEntry{AssetIDs: slices.Clone(e.AssetIDs), Tried: slices.Clone(e.Tried)}
 	slices.Sort(out.AssetIDs)
 	out.AssetIDs = slices.Compact(out.AssetIDs)
 	if out.Tried == nil {
 		out.Tried = []string{}
 	}
+	shortened := 0
 	for _, n := range e.NotApplicable {
-		out.NotApplicable = append(out.NotApplicable, coverageNotApplicable{Kinds: slices.Clone(n.Kinds), Reason: strings.TrimSpace(n.Reason)})
+		reason, cut := clampCoverageReason(strings.TrimSpace(n.Reason))
+		if cut {
+			shortened++
+		}
+		out.NotApplicable = append(out.NotApplicable, coverageNotApplicable{Kinds: slices.Clone(n.Kinds), Reason: reason})
 	}
-	return out
+	return out, shortened
+}
+
+// clampCoverageReason은 이유를 coverageMaxReasonBytes 안으로 줄인다. 글자(UTF-8) 중간에서 자르지 않고, 줄였다는 표시(…)를 상한
+// 안에 붙인다. 모델이 고칠 상한을 모른 채 같은 거절을 되풀이하지 않게 거절 대신 줄여 받는다(#1219 Bash timeout과 같은 방식).
+func clampCoverageReason(reason string) (string, bool) {
+	if len(reason) <= coverageMaxReasonBytes {
+		return reason, false
+	}
+	const mark = "…"
+	limit := coverageMaxReasonBytes - len(mark)
+	for limit > 0 && !utf8.RuneStart(reason[limit]) {
+		limit--
+	}
+	return strings.TrimRightFunc(reason[:limit], unicode.IsSpace) + mark, true
 }
 
 // readCoverageRecords는 이 탐색의 시험 범위 기록을 읽는다. 판이 다르거나 모양이 깨진 기록은 버린다(프로그램이 쓴 칸이라 생기지

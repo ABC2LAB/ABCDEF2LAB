@@ -25,7 +25,7 @@ const (
 	StepReadObjectPathShape       = "read_object_path_shape"
 	StepReadObjectIDNeedsEscape   = "read_object_id_needs_escape"
 	// 인증 없이 열림 확정(결정안 unauthenticated-owner-data-decision §3-6)은 세션 없는 조회까지 다시 봐야 고쳐짐을 말할 수 있다.
-	// 그 조회를 더하기 전에는 교차 계정만 막힌 것을 고쳐짐으로 적지 않도록 계획을 만들지 않는다.
+	// 세션 없는 조회는 읽기 기반 계획에만 있으므로, 읽기 기반 실행 기록이 없는 인증 없이 열림 확정은 계획을 만들지 않는다.
 	StepAnonymousOpenNotSupported = "anonymous_open_not_supported"
 )
 

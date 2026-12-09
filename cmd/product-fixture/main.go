@@ -128,7 +128,8 @@ func main() {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "object_reads": objectReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
-	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" || *mode == "vampi-bola-model" {
+	sessionScript, sessionMode := sessionModelModes[*mode]
+	if sessionMode || *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" || *mode == "vampi-bola-model" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /stats", stats)
 		mux.HandleFunc("POST /hold-next-final", func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +179,16 @@ func main() {
 		} else if *mode == "selected-model-control-citation-nosniff" {
 			// 재현과 정상 대조를 실행한 뒤 최종 모델이 원본과 정상 대조만 인용해 확정을 주장한다(게이트 v2 재현 인용 반례).
 			handler = modelWithSelectionMode(*target, true, true, false, nil, true, false, false, true)
+		} else if sessionMode {
+			// llm/v2 세션 수용: 원 진단 회차와 llm/v1 선택 검증은 nosniff 후보 모델이, 세션 모델 단계는 대본이 답한다.
+			inner := selectedNosniffModel(*target)
+			if *mode == "selected-model-session-auth" {
+				if login.loginPath == "" {
+					must(fmt.Errorf("login_fixture_path_required"))
+				}
+				inner = modelWithSelectionMode(*target, true, true, false, &login, false, false, false)
+			}
+			handler = sessionModel(sessionScript, inner)
 		}
 		mux.Handle("POST /v1/chat/completions", handler)
 		must(http.ListenAndServe(":8080", mux))
@@ -503,7 +514,8 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			Model string `json:"model"`
 			Tools []struct {
 				Function struct {
-					Name string `json:"name"`
+					Name       string          `json:"name"`
+					Parameters json.RawMessage `json:"parameters"`
 				} `json:"function"`
 			} `json:"tools"`
 			Messages []fixtureMessage `json:"messages"`
@@ -537,8 +549,17 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 		}
 		calls.Add(1)
 		names := map[string]bool{}
+		// coverage는 진단 Worker가 시험 범위를 기록할 유형 목록이다(coverage.go). 자산을 넣을 도구와 기록 도구가 둘 다 있을
+		// 때만 채운다(원본·#1240 전 제품은 기록 없이 예전 순서대로 끝난다).
+		var coverage []string
 		for _, t := range req.Tools {
 			names[t.Function.Name] = true
+			if t.Function.Name == "record_coverage" {
+				coverage = fixtureCoverageKinds(t.Function.Parameters)
+			}
+		}
+		if !names["insert_assets"] {
+			coverage = nil
 		}
 		message := map[string]any{"role": "assistant", "content": "No further approved action."}
 		finish := "stop"
@@ -669,7 +690,7 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			worker.Add(1)
 			turn.worker++
 			if login != nil {
-				if !selectedLoginWorker(tool, req.Messages, target, *login, tokenPattern) {
+				if !selectedLoginWorker(tool, req.Messages, target, *login, tokenPattern, coverage) {
 					http.Error(w, "trusted_observation_missing", 500)
 					return
 				}
@@ -710,6 +731,12 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 				fallthrough
 			case 4:
 				tool("Bash", "owned-deny", map[string]any{"command": "curl --silent --show-error --max-time 5 " + selectedDeniedTarget(target), "timeout_ms": 7000})
+			case 5, 6:
+				// 선택 후보 시나리오만 목표를 증명한다(Planner의 selected 갈래). 그 밖 유형 목표가 받도록 마지막 단계 뒤에 시험
+				// 범위를 기록한다. 의도 완료(Worker 대화 끝) 뒤에만 Planner가 증명하므로 기록이 증명보다 먼저다.
+				if selected {
+					fixtureCoverageStep(tool, turn.worker-5, target+"/rest/products/search", coverage, fixtureLastToolResult(req.Messages))
+				}
 			}
 		default:
 			if login != nil {

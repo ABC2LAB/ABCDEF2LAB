@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
@@ -137,5 +138,15 @@ func TestE2HTTPPreparePlanningCarriesGoalEvidence(t *testing.T) {
 	}
 	if got := agent.E2HTTPGoalEvidenceFrom(agent.WithE2HTTPPlanning(context.Background()))(agent.GoalClassIDOR); got != agent.E2HTTPIDORGoalRecordsUnavailable {
 		t.Fatalf("확인 함수 없는 진단 Planner 문맥이 IDOR를 받음: %q", got)
+	}
+}
+
+// 거절 문장은 E② 값 주인 규칙 두 가지(직접 가입 계정 = 세션 없음, 앞서 URL에 넣은 값)를 알린다. 모르면 모델이 같은 모양으로
+// 거절을 되풀이한다(12/9 흐름 확인 체인 NodeGoat 거절 10번).
+func TestIDORGoalRefusalStatesValueOwnerRules(t *testing.T) {
+	for _, want := range []string{"has no registered account reference", "never count as evidence, even if a registered account sees them later", "first exact request (method and URL)", "or repeats of that request"} {
+		if !strings.Contains(e2HTTPIDORGoalNoCrossAccount, want) {
+			t.Fatalf("refusal misses %q: %q", want, e2HTTPIDORGoalNoCrossAccount)
+		}
 	}
 }

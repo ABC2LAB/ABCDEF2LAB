@@ -249,6 +249,7 @@ func productFollowupRunReadBased(runsDir string, direction productFollowupDirect
 				return nil, errPreparation
 			}
 			record.Direction, record.OwnerLabel, record.CrossLabel = recorded.Direction, recorded.OwnerLabel, recorded.CrossLabel
+			record.RolesSwapped = recorded.RolesSwapped
 		}
 		return record, nil
 	}

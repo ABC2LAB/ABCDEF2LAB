@@ -149,11 +149,13 @@ v1·v2 판정의 재조회 의미는 바뀌지 않는다: `llm/v1`의 최신 판
 | S6 | 인증 후보 | 인증 라운드 NOT_RUN — 9칸-2a 가드 유지(G13 대기). PR3a: 계정 붙은 원본의 다음 라운드 요청이 익명 실행 대신 판단 불가(`candidate_account_verification_unavailable`)로 끝남 PASS(`TestCandidateSessionRoundBindingPostgres/account-bound`) |
 | S7 | 저장 근거로 결론, 새 요청 없음 | PASS(`TestStoredEvidenceConcludesWithoutNewRequests`) |
 | S9 | 지원 안 하는 능력 → 정확한 사유로 판단 불가 | PASS(`TestUnsupportedCapabilityEndsInsufficient`) |
-| S10 | E②·승인·계정·예산·감사 경계 | 엔진 예산 PASS(`TestCumulativeBudget`). PR3a: 라운드 계획 실행 보기가 실제 E² 러너에서 범위 안 1건만 보내고 범위 밖 0건(`TestSelectedCandidateRoundPlanRealE2SyntheticRunnerPostgres`), 실행 결속·송신 직전 감독·실행 중 취소(`TestCandidateSessionRoundBindingPostgres`) PASS. PR3b: 승인 전 송신 0·다른 계획 digest 거절·대상 취소 뒤 승인 거부·승인은 그 digest 실행 예약만(`TestCandidateSessionAPIPostgres`) PASS. 제품 설치 종단(API 승인 → 실제 Host·러너 → 결론)은 NOT_RUN(후속 수용 대본) |
+| S10 | E②·승인·계정·예산·감사 경계 | 엔진 예산 PASS(`TestCumulativeBudget`). PR3a: 라운드 계획 실행 보기가 실제 E² 러너에서 범위 안 1건만 보내고 범위 밖 0건(`TestSelectedCandidateRoundPlanRealE2SyntheticRunnerPostgres`), 실행 결속·송신 직전 감독·실행 중 취소(`TestCandidateSessionRoundBindingPostgres`) PASS. PR3b: 승인 전 송신 0·다른 계획 digest 거절·대상 취소 뒤 승인 거부·승인은 그 digest 실행 예약만(`TestCandidateSessionAPIPostgres`) PASS. 제품 설치 종단(API 승인 → 실제 Host·러너 → 결론): 수용 V01(승인 전 송신 0·다른 digest 409·승인 뒤 송신 1·범위 밖 0)·V04(거절, 답은 송신 승인 아님)·V05(송신 중 취소, 늦은 송신·검토 없음) PASS(2026-12-09, 실행 문서 `docs/evaluation/selected-candidate-product-acceptance.md`) |
 | S11 | IDOR/BOLA·BFLA 회귀 | 기존 `CandidateAccessKind`·E③ 라우팅 변경 없음. `candidateverify` 전체 및 개인 PG16의 모호 접근통제 라우팅 시험 PASS. 회차 마감 종류 시험은 기존 `diagnostic_log_create_failed` 환경 오류로 실패 |
-| S12 | `llm/v1` 기록 호환 | v1·v2 게이트 시험 PASS(최신 판본 v2 그대로). PR3b: 같은 경로의 llm/v1 계획·결정·답·취소는 기존 처리 그대로, 이력에 v1·v2가 함께 읽힘(`TestCandidateSessionAPIPostgres`) PASS |
+| S12 | `llm/v1` 기록 호환 | v1·v2 게이트 시험 PASS(최신 판본 v2 그대로). PR3b: 같은 경로의 llm/v1 계획·결정·답·취소는 기존 처리 그대로, 이력에 v1·v2가 함께 읽힘(`TestCandidateSessionAPIPostgres`) PASS. 제품 수용 V06(같은 후보 v1 완료 뒤 v2 완료, v1 행 불변) PASS |
 
 추가: 엔진에 취약점 유형 낱말 문자열·유형 칸 읽기가 생기면 실패하는 `TestEngineHasNoVulnerabilityTypeBranches`.
+
+제품 설치 종단 수용(V01~V08)은 같은 항목을 실제 관리 API·E② Host·러너·합성 모델로 다시 본다. S1·S3·S8·S10=V01, S2·S5=V02, S9=V03, S4·S10=V04, S10=V05, S12=V06, S6 경계=V07, S8 과신 모델 경계=V08. 합성 모델 대본이 엔진 검사(`ParseRoundProposal`·`Decide`)를 지나는지는 `TestSessionFixtureScriptsPassTheEngine`이 본다. 2026-12-09 최초 빌드에서 V01~V06 PASS, V07은 인증 원 회차 정지로 NOT_RUN이었다. #1240·#1259를 포함한 후속 합성 빌드에서는 V07과 대조 S03이 PASS했다. #1246 HEAD `50e42507`에서는 과신 모델 판정을 `insufficient`로 낮추는 V08이 제품 종단 PASS했다(실행 문서 `docs/evaluation/selected-candidate-product-acceptance.md`). 합성 판정은 실제 모델 품질 측정이 아니다.
 
 ## 13. 남은 결정
 
