@@ -314,7 +314,17 @@ func accountsFromBinding(dir, suffix string) (productRunAccounts, string, error)
 	return out, digest, nil
 }
 
+// loadProgram은 모델 없는 프로그램 실행(접근통제 후속 검토·이행점검)의 결속을 읽는다. 검증 전용 계정까지 결속한다
+// (programRunAccounts, multi-account-authorization §2-2). 결속 이름은 계정 요약이 달라 모델 실행의 결속과 따로 생긴다.
+func (p *productRuntime) loadProgram(principal string, input diagnosisprep.Input) (*urlLoadedProfile, error) {
+	return p.loadBindingFor(principal, input, false, "", "", true)
+}
+
 func (p *productRuntime) loadBinding(principal string, input diagnosisprep.Input, reportOnly bool, reportID, reportAccounts string) (*urlLoadedProfile, error) {
+	return p.loadBindingFor(principal, input, reportOnly, reportID, reportAccounts, false)
+}
+
+func (p *productRuntime) loadBindingFor(principal string, input diagnosisprep.Input, reportOnly bool, reportID, reportAccounts string, program bool) (*urlLoadedProfile, error) {
 	if reportOnly && reportID == "" {
 		return nil, errPreparation
 	}
@@ -346,7 +356,7 @@ func (p *productRuntime) loadBinding(principal string, input diagnosisprep.Input
 	}
 	// 운영자가 '로그인 없이 점검'을 골랐으면(WithoutTestAccounts) 계정을 고르지 않는다 — 계정 없는 대상과 같은 결속이 된다.
 	if !reportOnly && !input.WithoutTestAccounts {
-		if accounts, accountDigest, e = p.targets.runAccounts(rec); e != nil {
+		if accounts, accountDigest, e = p.targets.selectRunAccounts(rec, program); e != nil {
 			return nil, e
 		}
 	}
@@ -852,6 +862,17 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 				a, err = p.targets.setAccountRole(r.Principal, r.Product.TargetID, r.Product.Account.Label, r.Product.Account.Role)
 			} else {
 				a, err = p.targets.clearAccountRole(r.Principal, r.Product.TargetID, r.Product.Account.Label)
+			}
+			if err == nil {
+				control.Account = &a
+			}
+		case "account_verification_only_set", "account_verification_only_clear":
+			// 검증 전용 진술도 자격·결속 사본을 바꾸지 않는다. 다음 결속부터 모델 실행에서 빠지거나 다시 들어간다(§2-2).
+			var a diagnosisprep.ProductAccount
+			if r.Product.Operation == "account_verification_only_set" {
+				a, err = p.targets.setAccountVerificationOnly(r.Principal, r.Product.TargetID, r.Product.Account.Label)
+			} else {
+				a, err = p.targets.clearAccountVerificationOnly(r.Principal, r.Product.TargetID, r.Product.Account.Label)
 			}
 			if err == nil {
 				control.Account = &a
