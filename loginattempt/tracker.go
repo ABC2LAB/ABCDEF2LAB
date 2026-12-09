@@ -316,6 +316,9 @@ type Tracker struct {
 	// 세션이 끝나도 지우지 않는다. lockedSeen은 잠김을 이미 알린 계정 라벨이다.
 	everAuthenticated map[string]bool
 	lockedSeen        map[string]bool
+	// changed는 어느 시도의 outcome이 바뀌면 닫고 새로 만드는 알림이다(Changed). 미확인 세션으로 앞서 보낸 진단 요청의 계정
+	// 귀속을 그 로그인이 성공으로 확인될 때까지 기다리는 쪽이 쓴다(e2proxy Config.SentAccountChanged).
+	changed chan struct{}
 }
 
 func New(cfg Config) (*Tracker, error) {
@@ -330,7 +333,15 @@ func New(cfg Config) (*Tracker, error) {
 	}
 	return &Tracker{cfg: cfg, everAuthenticated: map[string]bool{}, lockedSeen: map[string]bool{}, failures: map[string]int{}, rejections: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
 		anon: map[string][]observation{}, anonCookies: map[string]bool{}, anonCookieValues: map[cookieValue]int{},
-		sessionHeaders: map[string]bool{}}, nil
+		sessionHeaders: map[string]bool{}, changed: make(chan struct{})}, nil
+}
+
+// Changed는 지금 뒤로 어느 로그인 시도의 outcome이 처음 바뀔 때 닫히는 채널이다. 채널을 먼저 받고 상태(AccountOf·SessionOf)를
+// 본 뒤 기다려야 그 사이 바뀐 것을 놓치지 않는다.
+func (t *Tracker) Changed() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.changed
 }
 
 func urlKey(p, rawQuery string) string {
@@ -651,6 +662,8 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 		return
 	}
 	a.row.Outcome = outcome
+	close(t.changed)
+	t.changed = make(chan struct{})
 	switch outcome {
 	case OutcomeFailed:
 		if !a.row.EndpointRejected {
@@ -708,10 +721,10 @@ func sessionHeader(a *attempt) http.Header {
 func (t *Tracker) AccountOf(h http.Header) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.accountOfLocked(h)
+	return t.accountOfLocked(newRawSent(h))
 }
 
-func (t *Tracker) accountOfLocked(h http.Header) string {
+func (t *Tracker) accountOfLocked(h sentView) string {
 	label := ""
 	for _, a := range t.attempts {
 		if a.seeded || a.cand.AccountLabel == "" {
@@ -749,7 +762,18 @@ type SessionUse struct {
 func (t *Tracker) SessionOf(h http.Header) SessionUse {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	sent := requestCookies(h)
+	return t.sessionOfLocked(newRawSent(h))
+}
+
+// SessionOfDigest는 SessionOf와 같되 헤더 원문 대신 그 digest(DigestSent)로 묻는다. 늦은 귀속이 자격 값 원문을 들지 않고
+// 로그인 확인 뒤 다시 물을 때 쓴다.
+func (t *Tracker) SessionOfDigest(d SentDigest) SessionUse {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sessionOfLocked(d)
+}
+
+func (t *Tracker) sessionOfLocked(h sentView) SessionUse {
 	// 같은 값을 두 계정의 로그인 응답이 함께 준 경우(예: 공통 CSRF/테마 쿠키), 그 값만으로는 어느 계정 세션인지
 	// 알 수 없다. 계정별 고유 표지만 귀속에 쓴다.
 	markers := map[string]map[string]bool{}
@@ -758,7 +782,7 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 			a.row.Outcome != OutcomeSucceeded && a.row.Outcome != OutcomeUnconfirmed {
 			continue
 		}
-		for _, marker := range t.sessionMarkersLocked(a, h, sent) {
+		for _, marker := range t.sessionMarkersLocked(a, h) {
 			labels := markers[marker]
 			if labels == nil {
 				labels = map[string]bool{}
@@ -790,20 +814,18 @@ func (t *Tracker) SessionOf(h http.Header) SessionUse {
 // sessionMarkersLocked는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인
 // 로그인은 정확한 쿠키 값·토큰 값(또는 Authorization의 알려진 접두사)만 받는다. 부분 문자열은 받지 않는다. 공통 쿠키
 // (sharedCookieLocked: 다른 계정 로그인도 받았거나 세션 없는 응답이 여러 번 준 값)는 계정 표지가 아니라 뺀다.
-func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[string]string) []string {
+func (t *Tracker) sessionMarkersLocked(a *attempt, h sentView) []string {
 	var out []string
 	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
 		for name, values := range sessionHeader(a) {
-			for _, v := range h.Values(name) {
-				if v == values[0] {
-					return []string{"header:" + http.CanonicalHeaderKey(name) + "\x00" + v}
-				}
+			if h.headerHas(name, values[0]) {
+				return []string{"header:" + http.CanonicalHeaderKey(name) + "\x00" + values[0]}
 			}
 		}
 		return nil
 	}
 	for name, value := range a.cookies {
-		if sent[name] == value && !t.sharedCookieLocked(a, name, value) {
+		if h.cookieIs(name, value) && !t.sharedCookieLocked(a, name, value) {
 			out = append(out, "cookie:"+name+"\x00"+value)
 		}
 	}
@@ -811,21 +833,9 @@ func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[strin
 		return out
 	}
 	for _, tk := range a.tokens {
-		for name, values := range h {
-			if http.CanonicalHeaderKey(name) == "Cookie" {
-				continue
-			}
-			for _, v := range values {
-				if v == tk.value || http.CanonicalHeaderKey(name) == "Authorization" &&
-					(v == "Bearer "+tk.value || v == "Token "+tk.value) {
-					out = append(out, "token:"+tk.value)
-				}
-			}
-		}
-		for _, value := range sent {
-			if value == tk.value {
-				out = append(out, "token:"+tk.value)
-			}
+		if h.otherHeaderHas(tk.value) || h.anyNamedHas("Authorization", "Bearer "+tk.value) ||
+			h.anyNamedHas("Authorization", "Token "+tk.value) || h.anyCookieIs(tk.value) {
+			out = append(out, "token:"+tk.value)
 		}
 	}
 	return out
@@ -834,7 +844,7 @@ func (t *Tracker) sessionMarkersLocked(a *attempt, h http.Header, sent map[strin
 // inheritsConfirmedLocked는 미확인 시도 a의 세션이 요청에 실렸고, 같은 계정이 a보다 먼저 같은 로그인 모양(메서드·경로·본문
 // 형식·세션 자리)으로 성공한 로그인이 있으며, a의 세션이 그 성공이 확인한 방식(session_sent_as)으로 실렸는지 본다. 등록
 // 비밀번호로 보낸 로그인만 받는다.
-func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
+func (t *Tracker) inheritsConfirmedLocked(a *attempt, h sentView) bool {
 	if !a.done || a.row.Transport != TransportSent || !a.row.PasswordRegistered {
 		return false
 	}
@@ -858,16 +868,15 @@ func (t *Tracker) inheritsConfirmedLocked(a *attempt, h http.Header) bool {
 // carriesSessionAsLocked는 시도 a의 세션(쿠키·토큰)이 확인된 방식 sentAs와 세션 이름 names(그 성공 시도의 것)로 정확히
 // 실렸는지 본다. 쿠키는 성공 대조를 세운 요청이 실은 이름(names) 가운데 공통 쿠키(sharedCookieLocked)를 뺀 이름이 모두 a의 값
 // 그대로 실려야 한다. 남는 이름이 없으면(빈 목록·모두 공통) 귀속하지 않는다. 토큰은 확인한 헤더 이름·접두와 정확한 값이다.
-func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h http.Header) bool {
+func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []string, h sentView) bool {
 	if sentAs == "cookie" {
-		sent := requestCookies(h)
 		own := 0
 		for _, name := range names {
 			value, ok := a.cookies[name]
 			if ok && t.sharedCookieLocked(a, name, value) {
 				continue
 			}
-			if !ok || sent[name] != value {
+			if !ok || !h.cookieIs(name, value) {
 				return false
 			}
 			own++
@@ -882,10 +891,8 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 		if tk.source != a.row.SessionSource || tk.name != names[0] {
 			continue
 		}
-		for _, v := range h.Values(header) {
-			if v == prefix+tk.value {
-				return true
-			}
+		if h.headerHas(header, prefix+tk.value) {
+			return true
 		}
 	}
 	return false
@@ -895,7 +902,7 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 // 세션도 센다(서버 세션은 살아 있을 수 있다).
 func (t *Tracker) carriesConfirmedLocked(h http.Header, label string) bool {
 	for _, a := range t.attempts {
-		if !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && t.carriesSessionLocked(a, h) {
+		if !a.seeded && a.row.Outcome == OutcomeSucceeded && a.cand.AccountLabel == label && t.carriesSessionLocked(a, newRawSent(h)) {
 			return true
 		}
 	}
@@ -903,15 +910,14 @@ func (t *Tracker) carriesConfirmedLocked(h http.Header, label string) bool {
 }
 
 // carriesSession은 요청 헤더가 성공 대조에서 확인한 방식(session_sent_as)으로 그 시도의 세션을 실었는지 본다.
-func (t *Tracker) carriesSessionLocked(a *attempt, h http.Header) bool {
-	sent := requestCookies(h)
+func (t *Tracker) carriesSessionLocked(a *attempt, h sentView) bool {
 	// 귀속은 성공 대조에서 확인한 방식으로만 한다(#969 동찬 리뷰 P2). 처음 세션 자리를 찾을 때(carrierLocked)처럼 아무
 	// 헤더에서나 토큰을 찾으면 관계없는 메타데이터 헤더에 토큰 문자열이 든 요청도 그 계정으로 귀속된다.
 	if a.row.SessionSentAs == "cookie" {
 		// 공통 쿠키는 빼고, 남은 쿠키 가운데 하나만 맞아도 귀속한다. 전부 맞기를 요구하면 요청마다 바뀌는 쿠키(CSRF 등)가
 		// 있는 대상에서 귀속이 끊긴다.
 		for name, value := range a.cookies {
-			if sent[name] == value && !t.sharedCookieLocked(a, name, value) {
+			if h.cookieIs(name, value) && !t.sharedCookieLocked(a, name, value) {
 				return true
 			}
 		}
@@ -922,10 +928,8 @@ func (t *Tracker) carriesSessionLocked(a *attempt, h http.Header) bool {
 		return false
 	}
 	for name, values := range want {
-		for _, v := range h.Values(name) {
-			if v == values[0] {
-				return true
-			}
+		if h.headerHas(name, values[0]) {
+			return true
 		}
 	}
 	return false
