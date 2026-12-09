@@ -226,6 +226,9 @@ type ReadTransport interface {
 // Owner·Cross의 Role은 결속 때 동결한 운영자 역할 진술이다(둘 다 member여야 한다, D2). 정책은 owner_only 확인(정책 저널 답 또는
 // 선언의 소유자 전용 진술)이 준비 조건이라 판정 입력은 표식 판정과 같다(B 거부, 공유·위임 없음).
 // Direction이 관찰 방향이면 Owner·Cross는 선언 짝을 뒤집은 것일 수 있다(선언 짝 밖의 계정은 어느 방향이든 받지 않는다).
+// PolicyOperatorStated는 적용 정책이 운영자가 그 메서드·경로 틀에 직접 답한 소유자 전용인가다(선언 진술 재사용이면 거짓). 참일
+// 때만 세션 없는 요청에도 열린 객체를 "인증 없이 열림"으로 확정할 수 있다(결정안 docs/unauthenticated-owner-data-decision.md §3-4).
+// 송신(어느 요청을 보내나)은 이 값으로 바뀌지 않는다.
 type ReadInput struct {
 	Binding                           RunBinding
 	TargetRef                         string
@@ -236,6 +239,7 @@ type ReadInput struct {
 	Candidate                         Candidate
 	PolicyValidFrom, PolicyValidUntil time.Time
 	RequestTimeout                    time.Duration
+	PolicyOperatorStated              bool
 }
 
 // ReadDeps는 읽기 기반 비교가 부르는 갈래다. 쓰기가 없으므로 리셋 확인·쓰기 기록이 없다.
@@ -469,6 +473,19 @@ func (h *readHorizontal) compare(ctx context.Context) Verdict {
 			return h.verdict(subjects, oracle.StateUnknown, facts, evidence, reason)
 		}
 		facts.AnonymousDenied = anonymousDenied(anonymous)
+		if facts.AnonymousDenied == oracle.StateNo {
+			// 세션 없는 응답도 열렸다: 교차 비교와 같은 검사(소유자 칸·소유자 전용 칸 digest·오류 응답·ID 되돌림)를 그 응답에도
+			// 건다. 판정은 오라클이 다섯 사실이 모두 확인됐을 때만 "인증 없이 열림"으로 내린다.
+			facts.AnonymousOwnerIsOwner = ownerIs(anonymous, subjects.owner)
+			facts.AnonymousDataMatch = dataMatch(owner, anonymous)
+			_, facts.AnonymousErrorExcluded = memberOpened(anonymous)
+			if anonymous.DataPresent {
+				facts.AnonymousReflectionExcluded = oracle.StateYes
+				if anonymous.DataReflected {
+					facts.AnonymousReflectionExcluded = oracle.StateNo
+				}
+			}
+		}
 	}
 	// B 조회가 B 세션 하나만 실었는지 다시 확인한다. 같은 주체면 결속(yes), A 주체로 바뀌었으면 섞임(no)이다.
 	bound, recheck, reason := h.recheckCross(ctx, subjects)
@@ -588,7 +605,8 @@ func (h *readHorizontal) recheckCross(ctx context.Context, s readSubjects) (orac
 func unknownReadFacts() oracle.ReadFacts {
 	u := oracle.StateUnknown
 	return oracle.ReadFacts{SameObject: u, OwnerNormal: u, Ownership: u, CrossOpened: u, CrossOwnerIsOwner: u, OwnerDataMatch: u,
-		AnonymousDenied: u, ReflectionExcluded: u, TemplateExcluded: u, ErrorExcluded: u, AuditComplete: u}
+		AnonymousDenied: u, ReflectionExcluded: u, TemplateExcluded: u, ErrorExcluded: u, AuditComplete: u,
+		AnonymousOwnerIsOwner: u, AnonymousDataMatch: u, AnonymousErrorExcluded: u, AnonymousReflectionExcluded: u, PolicyOperatorStated: u}
 }
 
 // ownerIs는 응답의 소유자 칸 digest가 A 신원과 같은지다. 소유자 칸을 읽지 못했으면 모르고, 다른 값(B 포함)이면 no다.
@@ -632,6 +650,9 @@ func (h *readHorizontal) verdict(s readSubjects, bound oracle.CheckState, facts 
 			OwnerRef: s.owner, EvaluatedRef: s.cross}, OwnerMember: member(h.rin.Owner.Role), CrossMember: member(h.rin.Cross.Role),
 			SessionBound: bound},
 		Facts: facts,
+	}
+	if h.rin.PolicyOperatorStated {
+		c.Facts.PolicyOperatorStated = oracle.StateYes
 	}
 	out := oracle.EvaluateRead(c, observedAt)
 	verdict := Verdict{ResourceType: h.rin.Object.ResourceType, Value: out.Value, PolicyCheck: out.PolicyCheck,
