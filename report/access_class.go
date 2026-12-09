@@ -126,13 +126,14 @@ func (r DiagnosticAccessReview) directionValid(class string) bool {
 func (r DiagnosticAccessReview) DirectionText() string {
 	if r.RolesSwapped {
 		// 바꾼 뒤에는 '원본 요청 URL 값의 주인' 같은 역할 고른 까닭이 거꾸로 되므로 적지 않는다. 소유는 바꾼 뒤 소유 계정의 응답
-		// 소유자 칸으로 다시 확인했다.
+		// 소유자 칸으로 다시 확인했다. 앞부분은 안 바꾼 경우와 같게 두고, 바꾼 까닭(처음 소유로 본 계정 = 바꾼 뒤 교차 계정의 응답
+		// 소유자가 바꾼 뒤 소유 계정)은 실제 라벨로 뒤에 붙인다(문구 #1249 재상님 확정).
 		start := map[string]string{AccessReadDirectionDeclaration: "선언 방향", AccessReadDirectionObservation: "원본 관찰 방향"}[r.ReadDirection]
 		if start == "" {
 			return ""
 		}
-		return start + "에서 역할을 바꿈 · 소유 계정 " + r.OwnerAccountLabel + " · 교차 계정 " + r.CrossAccountLabel +
-			" · 처음 소유로 고른 계정의 응답 소유자 칸이 다른 계정이라 두 역할을 바꿔 다시 비교"
+		return start + " · 소유 계정 " + r.OwnerAccountLabel + " · 교차 계정 " + r.CrossAccountLabel +
+			" · 역할 바꿈(처음 소유로 본 " + r.CrossAccountLabel + " 응답의 소유자가 " + r.OwnerAccountLabel + ")"
 	}
 	switch r.ReadDirection {
 	case AccessReadDirectionDeclaration:

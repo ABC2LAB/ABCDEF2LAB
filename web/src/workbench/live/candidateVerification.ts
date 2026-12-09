@@ -168,7 +168,7 @@ export type AccessReadDirection = {
 /** 보고서(report/access_class.go DirectionText)와 같은 문구 */
 export function accessDirectionText(d: AccessReadDirection): string {
   if (d.rolesSwapped)
-    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"}에서 역할을 바꿈 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross} · 처음 소유로 고른 계정의 응답 소유자 칸이 다른 계정이라 두 역할을 바꿔 다시 비교`;
+    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"} · 소유 계정 ${d.owner} · 교차 계정 ${d.cross} · 역할 바꿈(처음 소유로 본 ${d.cross} 응답의 소유자가 ${d.owner})`;
   if (d.direction === "declaration") return `선언 방향 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross}`;
   return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }

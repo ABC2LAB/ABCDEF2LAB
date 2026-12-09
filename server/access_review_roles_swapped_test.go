@@ -61,7 +61,7 @@ WHERE followup_task_id=$1`, c.followupTaskID).Scan(&owner, &cross); err != nil |
 		t.Fatalf("작업대 방향 칸: %+v", got)
 	}
 	snap := c.snapshot(t, "roles-swapped")
-	want := "선언 방향에서 역할을 바꿈 · 소유 계정 tester-b · 교차 계정 tester-a · 처음 소유로 고른 계정의 응답 소유자 칸이 다른 계정이라 두 역할을 바꿔 다시 비교"
+	want := "선언 방향 · 소유 계정 tester-b · 교차 계정 tester-a · 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)"
 	if snap.entry.AccessReview == nil || !snap.entry.AccessReview.RolesSwapped || !strings.Contains(snap.html, want) {
 		t.Fatalf("보고서 비교한 계정 방향: %+v", snap.entry.AccessReview)
 	}

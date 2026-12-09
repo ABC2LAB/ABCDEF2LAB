@@ -782,7 +782,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
     expect(
       within(card()).getByText(
-        "비교한 계정 방향 · 선언 방향에서 역할을 바꿈 · 소유 계정 tester-b · 교차 계정 tester-a · 처음 소유로 고른 계정의 응답 소유자 칸이 다른 계정이라 두 역할을 바꿔 다시 비교",
+        "비교한 계정 방향 · 선언 방향 · 소유 계정 tester-b · 교차 계정 tester-a · 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)",
       ),
     ).toBeInTheDocument();
   });
