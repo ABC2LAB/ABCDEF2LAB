@@ -23,6 +23,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosis"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/server"
 )
@@ -428,8 +429,17 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	// 목표 문장의 공통 부분·제품 전용 부분 SHA를 실행 기록에 남긴다(평가 러너가 원본 본문의 공통 부분과 대조).
 	commonSum, productSum := sha256.Sum256([]byte(goalCommon)), sha256.Sum256([]byte(goalProduct))
 	goalCommonSHA, goalProductSHA := hex.EncodeToString(commonSum[:]), hex.EncodeToString(productSum[:])
+	objectPaths := urlDeclaredObjectPaths(l)
 	if supervisor.SetGoalDigests(goalCommonSHA, goalProductSHA) != nil {
 		diagnostics.reason = "preparation_goal_binding_failed"
+		finishPrepare()
+		manager.Close()
+		return knownFailure("preparation_host_failed", true)
+	}
+	// 짝 없는 객체 수준 후보의 주장 요청은 운영자가 선언한 경로 ID 조회 틀에 맞을 때만 원본으로 고른다(최민준 리뷰 2026-12-09).
+	// 회차 시작 때의 유효 선언 틀을 감독자에만 넘긴다(모델 입력 아님). 선언이 없으면 넘기지 않아 그 고르기가 꺼진다.
+	if len(objectPaths) != 0 && supervisor.SetDeclaredObjectPaths(objectPaths) != nil {
+		diagnostics.reason = "preparation_declaration_binding_failed"
 		finishPrepare()
 		manager.Close()
 		return knownFailure("preparation_host_failed", true)
@@ -584,8 +594,8 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	}
 	// 회차 실행 시간 상한에 닿기 전에 budget_limited 마감을 시작해, 끝난 작업의 결과를 버리지 않고 실행 시간 안에서
 	// 마감한다(실행 결과 상태 값 계약 §3.4). 실행 끝 시각은 위 hard 문맥의 기한이다.
-	// 실행 기록(실행 단계 감독자가 씀)에도 준비 때와 같은 목표 SHA를 남긴다. 준비 단계 감독자에만 넣으면 실행 기록의
-	// goal 칸이 비어 평가 러너가 원본 본문의 공통 부분과 대조하지 못한다(VAmPI 3차 회차에서 발견).
+	// 실행 기록(실행 단계 감독자가 씀)에도 준비 때와 같은 목표 SHA·선언 객체 조회 틀을 넘긴다. 준비 단계 감독자에만 넣으면
+	// 회차 마감이 이 값을 읽지 못한다.
 	// 제품 대상 회차는 모델 단계가 끝난 뒤 E② 마감 전에 E③ 확정 단계를 돈다(결정 §5). 시험 계정 인증 결과는 실행 runtime에서
 	// 그때 읽는다.
 	var e3Confirmation server.FirstDiagnosisE3Hooks
@@ -610,7 +620,9 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	end, hasEnd := hard.Deadline()
 	closeAt, drain := urlTimeBudgetClose(end, time.Duration(l.profile.Budget.DurationSeconds)*time.Second, time.Duration(launch.ShutdownTimeoutSeconds)*time.Second, confirmShare)
 	if !hasEnd || shareErr != nil || d.supervisor == nil || d.supervisor.SetTimeBudget(closeAt, drain) != nil ||
-		d.supervisor.SetGoalDigests(goalCommonSHA, goalProductSHA) != nil || e3Confirmation.Run != nil && d.supervisor.SetE3Confirmation(e3Confirmation) != nil {
+		d.supervisor.SetGoalDigests(goalCommonSHA, goalProductSHA) != nil ||
+		len(objectPaths) != 0 && d.supervisor.SetDeclaredObjectPaths(objectPaths) != nil ||
+		e3Confirmation.Run != nil && d.supervisor.SetE3Confirmation(e3Confirmation) != nil {
 		cleanup, done := launchCleanupContext(context.WithoutCancel(parent), launch)
 		closeErr := d.Close(cleanup)
 		done()
@@ -1629,4 +1641,27 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	goals = append(goals, agent.GoalSpec{
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalMetWithoutFinding})
 	return goals
+}
+
+// urlDeclaredObjectPaths는 이 실행 대상의 유효 선언에서 경로 ID 조회 틀(질의 ID 조회 아님)을 겹침 없이 모은다.
+// 제품 대상이 아니거나 선언이 없으면 nil이다.
+func urlDeclaredObjectPaths(l *urlLoadedProfile) []string {
+	if l == nil || l.productTarget == nil || l.productRegistry == nil {
+		return nil
+	}
+	d, active := l.productRegistry.activeDeclaration(*l.productTarget)
+	if !active {
+		return nil
+	}
+	return declaredObjectReadPaths(d)
+}
+
+func declaredObjectReadPaths(d e3contract.Declaration) []string {
+	var out []string
+	for _, t := range d.Types {
+		if t.Read.IDQuery == "" && t.Read.PathTemplate != "" && !slices.Contains(out, t.Read.PathTemplate) {
+			out = append(out, t.Read.PathTemplate)
+		}
+	}
+	return out
 }

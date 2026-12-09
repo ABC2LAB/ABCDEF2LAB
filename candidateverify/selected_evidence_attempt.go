@@ -7,6 +7,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 )
 
 // EvidencePickPair는 요청이 여러 건인 호출에서 프로그램이 E② 교차 계정 짝 기록으로 근거 시도를 골랐고, 그 시도의 메서드·경로가
@@ -27,6 +28,8 @@ const EvidencePickPairRepeat = "cross_account_pair_repeat"
 // 아니다: 후속 검토(E③ R1)가 선언한 소유자 칸으로 A 응답의 소유자가 A 신원인지 따로 확인하고, 아니면 판단 불가로 남긴다
 // (selected-access-review §4-1). 짝을 요구하면 두 계정이 같은 객체를 200으로 읽었는데도 값 출처 기록이 없어(추측한 순번 ID,
 // 회차 밖에서 만든 객체, 세션 없이 먼저 넣어 본 값) 후속 검토가 열리지 않았다(12/9 체인 접근통제 후보 22개 중 준비 1개).
+// 주장 경로가 운영자가 선언한 객체 조회 틀에 맞아 객체 ID가 뽑힐 때만 고른다(최민준 리뷰 2026-12-09): 위조 토큰처럼 선언한
+// 객체 경로가 아닌 곳을 주장한 객체 수준 후보(crAPI 후보 49 모양)는 고르지 않아 '다른 계정 참조 없음' 수동 검토로 남는다.
 const EvidencePickClaim = "claimed_request"
 
 // EvidencePick은 호출 하나에서 고른 근거 시도, 고른 근거, 그 관찰이 결속되는 후보 하나다. GroupSize는 같은 요청 반복에서 첫째를 고른
@@ -111,13 +114,15 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 //     사용자 결정 2026-12-07). 둘 이상이어도 모두 같은 요청 반복이면 순번이 가장 앞선 시도다(EvidencePickPairRepeat,
 //     2026-12-09 감독 결정). URL digest·요청 계정·값 주인 집합이 같고 순번이 달라야 하며 관찰이 잘리지 않아야 한다.
 //     조건이 다른 짝 요청이 둘 이상이면 고르지 않는다.
-//   - 맞는 짝이 없으면, 그 호출에서 주장과 같은 귀속 2xx 요청(로그인 아님, 전송·응답 완료)이 모두 같은 URL일 때 가장 앞 시도다
-//     (EvidencePickClaim, 2026-12-09). URL이 둘 이상이면 어느 객체인지 몰라 고르지 않는다. 소유는 후속 검토가 따로 확인한다.
+//   - 맞는 짝이 없으면, 주장 경로가 선언한 객체 조회 틀의 객체 경로(declaredObject가 참, ID가 뽑힘)일 때만 그 호출에서 주장과
+//     같은 귀속 2xx 요청(로그인 아님, 전송·응답 완료)이 모두 같은 URL이면 가장 앞 시도다(EvidencePickClaim, 2026-12-09).
+//     URL이 둘 이상이면 어느 객체인지 몰라 고르지 않는다. declaredObject가 nil(선언 없음·옛 회차)이면 주장 요청을 고르지 않는다.
+//     소유는 후속 검토가 따로 확인한다.
 //   - 주장이 없거나 맞는 요청이 없으면 고르지 않는다.
 //   - 그 밖 후보: 고르지 않는다(지금처럼 저장하지 않음).
 //   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장 관찰이 호출당 하나라서
 //     고르지 않는다(#1155 이동찬 P1: 서로 다른 후보가 같은 관찰을 각자의 원본으로 받음).
-func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel func(db.DiagnosticCandidate) bool) map[string]EvidencePick {
+func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) map[string]EvidencePick {
 	pairs := map[string][]CrossAccountRequest{}
 	for _, p := range CrossAccountObjectRequests(calls) {
 		pairs[p.CallRef] = append(pairs[p.CallRef], p)
@@ -165,7 +170,7 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 				}
 			}
 			picks[ref] = EvidencePick{AttemptRef: first.AttemptRef, By: EvidencePickPairRepeat, CandidateID: own[0].ID, GroupSize: len(matched)}
-		case len(matched) == 0:
+		case len(matched) == 0 && declaredObject != nil && declaredObject(own[0].ClaimedPath):
 			if attempt := claimedRequestAttempt(results[ref], own[0].ClaimedMethod, own[0].ClaimedPath); attempt != "" {
 				picks[ref] = EvidencePick{AttemptRef: attempt, By: EvidencePickClaim, CandidateID: own[0].ID}
 			}
@@ -254,4 +259,22 @@ func CandidateOwnsStoredObservation(c db.DiagnosticCandidate, row StoredObservat
 		return objectLevel && row.EvidenceCandidateID == c.ID
 	}
 	return false
+}
+
+// DeclaredObjectPath는 운영자가 선언한 경로 ID 조회 틀(e3contract 선언의 Read.PathTemplate, 질의 ID 아님) 가운데 하나에 맞아
+// 실제 경로에서 객체 ID가 뽑히는지를 보는 판정이다(EvidencePickClaim의 조건). 틀이 없으면 nil이라 주장 요청을 고르지 않는다.
+// 틀이 무효면 그 틀은 아무 경로에도 맞지 않는다(e3contract.ObjectIDFromPath가 거절).
+func DeclaredObjectPath(templates []string) func(path string) bool {
+	if len(templates) == 0 {
+		return nil
+	}
+	own := append([]string(nil), templates...)
+	return func(path string) bool {
+		for _, t := range own {
+			if _, _, ok := e3contract.ObjectIDFromPath(t, path); ok {
+				return true
+			}
+		}
+		return false
+	}
 }

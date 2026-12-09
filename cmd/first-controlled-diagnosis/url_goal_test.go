@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -299,5 +301,41 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 				t.Fatalf("goal classes %v, want %v", classes, tc.classes)
 			}
 		})
+	}
+}
+
+// 회차 마감의 주장 요청 고르기에 넘길 선언 틀은 경로 ID 조회 틀만이다(질의 ID 조회·빈 틀 제외, 같은 틀은 한 번).
+func TestDeclaredObjectReadPaths(t *testing.T) {
+	book, user := "/books/v1/"+e3contract.IDPlaceholder, "/users/v1/"+e3contract.IDPlaceholder
+	d := e3contract.Declaration{Types: []e3contract.TypeDeclaration{
+		{Type: "book", Read: e3contract.ReadSpec{PathTemplate: book}},
+		{Type: "book-copy", Read: e3contract.ReadSpec{PathTemplate: book}},
+		{Type: "order", Read: e3contract.ReadSpec{PathTemplate: "/orders", IDQuery: "order_id"}},
+		{Type: "empty"},
+		{Type: "user", Read: e3contract.ReadSpec{PathTemplate: user}},
+	}}
+	if got := declaredObjectReadPaths(d); !slices.Equal(got, []string{book, user}) {
+		t.Fatalf("선언 객체 조회 틀 = %v", got)
+	}
+	if got := declaredObjectReadPaths(e3contract.Declaration{}); got != nil {
+		t.Fatalf("선언 종류 없음 = %v", got)
+	}
+	if got := urlDeclaredObjectPaths(&urlLoadedProfile{}); got != nil {
+		t.Fatalf("제품 대상 아님 = %v", got)
+	}
+	r, _, target, _ := declarationTestTarget(t)
+	l := connectionTestProfile(r, r.records[target.ID])
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("선언 전 대상 = %v", got)
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	if got := urlDeclaredObjectPaths(l); !slices.Equal(got, []string{"/app/notes/" + e3contract.IDPlaceholder}) {
+		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", got)
+	}
+	r.now = func() time.Time { return target.ExpiresAt }
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("만료된 대상의 선언 틀 = %v", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/report"
 )
 
@@ -57,7 +58,8 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 		{Sequence: 50, AttemptRef: "attempt-50", Method: "GET", StatusCode: 200, RequestURLDigest: queryURL, RequestQueryKeys: []string{"q"}},
 	})
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
-	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil,
+	// 시험 대상의 선언 객체 조회 틀(책 하나 조회): 짝 없는 책 경로 주장만 주장 요청으로 고른다(/me 등 틀 밖 주장은 고르지 않음).
+	if err := saveDiagnosisRunRecordDeclared(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, []string{"/books/v1/" + e3contract.IDPlaceholder},
 		[]e2runner.TrustedResult{pairCall, wrongCall, noneCall, singleCall, queryCall}); err != nil {
 		t.Fatal(err)
 	}

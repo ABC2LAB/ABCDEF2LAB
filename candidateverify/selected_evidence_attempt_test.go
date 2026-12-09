@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 )
 
 // 합성 계정 판(64자리 hex)과 URL digest. 실제 회차 값이 아니다.
@@ -94,13 +95,16 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 	return candidate, call
 }
 
+// evidenceDeclaredObject는 시험 대상의 선언 객체 조회 틀(책 하나 조회)이다. 책 경로 주장만 주장 요청 고르기에 들어간다.
+var evidenceDeclaredObject = DeclaredObjectPath([]string{"/books/v1/" + e3contract.IDPlaceholder})
+
 func evidenceObjectLevel(c db.DiagnosticCandidate) bool {
 	return strings.Contains(strings.ToLower(c.VulnClass), "bola")
 }
 
 func storedAttempts(t *testing.T, c db.DiagnosticCandidate, calls []e2runner.TrustedResult, candidates ...db.DiagnosticCandidate) map[string]StoredObservationV2 {
 	t.Helper()
-	rows, err := ProjectTrustedSelectedPicked(c.TaskID, c.RunRef, calls, SelectedEvidenceAttempts(candidates, calls, evidenceObjectLevel))
+	rows, err := ProjectTrustedSelectedPicked(c.TaskID, c.RunRef, calls, SelectedEvidenceAttempts(candidates, calls, evidenceObjectLevel, evidenceDeclaredObject))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,6 +248,60 @@ func TestSelectedEvidenceObjectLevelWithoutPairStoresClaimedRequest(t *testing.T
 		if got := stored(tc.change, tc.edit, tc.others...); got != "" {
 			t.Fatalf("%s: 주장 요청으로 고르면 안 되는데 %q가 저장됨", name, got)
 		}
+	}
+}
+
+// 주장 요청 고르기는 주장 경로가 선언한 경로 ID 조회 틀에 맞아 객체 ID가 뽑힐 때만이다(최민준 리뷰 2026-12-09). 선언이 없거나
+// 틀 밖 경로(위조 토큰으로 자기 정보를 읽은 crAPI 후보 49 모양)는 고르지 않아 '다른 계정 참조 없음' 수동 검토로 남는다. 짝 고르기는
+// 선언과 무관하다.
+func TestSelectedEvidenceClaimedRequestNeedsDeclaredObjectPath(t *testing.T) {
+	noPair := []evidenceRequest{
+		{sequence: 39, method: "POST", status: 200, url: evidenceLoginURL, login: true},
+		{sequence: 42, method: "GET", status: 200, url: evidenceBookURL},
+		{sequence: 44, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL},
+	}
+	candidate, call := evidenceCall(t, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", noPair)
+	pick := func(c db.DiagnosticCandidate, call e2runner.TrustedResult, declared func(string) bool) (EvidencePick, bool) {
+		got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, declared)[call.Call.CallRef]
+		return got, ok
+	}
+	if got, ok := pick(candidate, call, evidenceDeclaredObject); !ok || got.By != EvidencePickClaim || got.AttemptRef != "attempt-44" {
+		t.Fatalf("선언 틀에 맞는 주장 요청을 고르지 않음: %+v %v", got, ok)
+	}
+	for name, declared := range map[string]func(string) bool{
+		"선언 없음":        nil,
+		"빈 틀 목록":       DeclaredObjectPath(nil),
+		"다른 종류 틀":      DeclaredObjectPath([]string{"/users/v1/" + e3contract.IDPlaceholder}),
+		"조각 수가 다른 틀":   DeclaredObjectPath([]string{"/books/v1/" + e3contract.IDPlaceholder + "/pages"}),
+		"고정 경로(ID 없음)": DeclaredObjectPath([]string{evidenceBookPath}),
+		"무효 틀":         DeclaredObjectPath([]string{"books/v1/" + e3contract.IDPlaceholder}),
+	} {
+		if got, ok := pick(candidate, call, declared); ok {
+			t.Errorf("%s: 주장 요청을 고름 %+v", name, got)
+		}
+	}
+	// crAPI 후보 49 모양(합성): 객체 수준 종류로 낸 위조 토큰 후보가 자기 정보(/me)를 주장한다. 귀속 2xx 요청이 있어도 선언한
+	// 객체 경로가 아니라 고르지 않고, 그래서 다른 계정 참조 없음으로 남는다.
+	forged, forgedCall := evidenceCall(t, "call-me-49", "IDOR/BOLA (Broken Object Level Authorization)", []evidenceRequest{
+		{sequence: 70, method: "POST", status: 200, url: evidenceLoginURL, login: true},
+		{sequence: 71, method: "GET", status: 200, account: evidenceAccountB, url: evidenceMeURL},
+		{sequence: 72, method: "GET", status: 200, url: evidenceMeURL},
+	})
+	forged.ClaimedPath = "/me"
+	picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{forged}, []e2runner.TrustedResult{forgedCall}, evidenceObjectLevel, evidenceDeclaredObject)
+	if len(picks) != 0 {
+		t.Fatalf("선언 밖 주장(후보 49 모양)을 고름: %+v", picks)
+	}
+	if absent := CrossAccountReferenceAbsent([]db.DiagnosticCandidate{forged}, []e2runner.TrustedResult{forgedCall}, picks, evidenceObjectLevel); !absent[forged.ID] {
+		t.Fatalf("후보 49 모양이 다른 계정 참조 없음으로 남지 않음: %+v", absent)
+	}
+	// 짝 고르기는 선언이 없어도 지금처럼 된다.
+	paired, pairedCall := evidenceCall(t, "call-book-45", "IDOR/BOLA (Broken Object Level Authorization)", []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+	})
+	if got, ok := pick(paired, pairedCall, nil); !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
+		t.Fatalf("선언 없이 짝 고르기가 안 됨: %+v %v", got, ok)
 	}
 }
 
@@ -472,7 +530,7 @@ func TestSelectedEvidenceDuplicateCallRefStoresNothing(t *testing.T) {
 		invalid := call
 		invalid.ProcessDrained = false
 		for _, calls := range [][]e2runner.TrustedResult{{call, invalid}, {call, invalid, invalid}} {
-			picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, calls, evidenceObjectLevel)
+			picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, calls, evidenceObjectLevel, evidenceDeclaredObject)
 			if len(picks) != 0 {
 				t.Fatalf("%s: 중복 CallRef를 골랐음: %+v", name, picks)
 			}
@@ -674,17 +732,17 @@ func TestSameRequestRepeatedConditions(t *testing.T) {
 		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
 	}
 	candidate, call := evidenceCall(t, "call-repeat", "bola", requests)
-	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
 		t.Fatalf("기준 반복 고르기: %+v", pick)
 	}
 	call.Call.ObservationsTruncated = true
-	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; ok {
+	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; ok {
 		t.Fatalf("잘린 호출에서 고름: %+v", pick)
 	}
 	// 값 주인 계정 집합은 순서와 상관없이 같으면 같다.
 	requests[1].moreOwners, requests[2].valueOwner, requests[2].moreOwners = []string{evidenceAccountC}, evidenceAccountC, []string{evidenceAccountA}
 	candidate, call = evidenceCall(t, "call-repeat", "bola", requests)
-	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
 		t.Fatalf("값 주인 순서만 다른 반복: %+v", pick)
 	}
 }

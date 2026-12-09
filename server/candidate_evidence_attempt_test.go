@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 )
 
 // storeMultiRequestCandidate는 요청이 여러 건인 Bash 호출을 근거로 한 후보를 실제 저장소에 넣고 그 호출의 신뢰 결과를 돌려준다.
@@ -150,7 +151,13 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		})
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
-	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil,
+	// 시험 대상의 선언 객체 조회 틀(책 하나 조회): 짝 없는 책 경로 주장만 주장 요청으로 고른다(/me 등 틀 밖 주장은 고르지 않음).
+	// 회차 시작 때 감독자가 받은 틀을 회차 마감이 쓰는 경로 그대로 거친다.
+	supervisor := &FirstDiagnosisSupervisor{}
+	if err := supervisor.SetDeclaredObjectPaths([]string{"/books/v1/" + e3contract.IDPlaceholder}); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.saveRunRecord(t.Context(), s.m.pg.DB, taskID, state, nil, nil,
 		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall}); err != nil {
 		t.Fatal(err)
 	}
