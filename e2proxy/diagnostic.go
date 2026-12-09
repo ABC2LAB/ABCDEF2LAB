@@ -308,10 +308,10 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			}
 			var waiting *deferredAttribution
 			if pending != nil {
-				waiting = c.e.objectValues.deferOrder(traffic.order, prepared.keyCount())
+				waiting = c.e.objectValues.deferOrder(traffic.order, prepared)
 			}
 			if waiting != nil {
-				defer c.attributeLater(obs.AttemptRef, pending, prepared, waiting)
+				defer c.attributeLater(obs.AttemptRef, pending, waiting)
 			} else {
 				obs.URLValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
 			}
@@ -515,12 +515,11 @@ func (o HTTPObservation) SummaryWithPath(path string) string {
 // 시도 참조·값 키·손잡이(헤더 값 digest)뿐이고 본문·자격 값 원문은 들지 않는다(#1230 이동찬 P1·민준 2026-12-09). 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
 // 귀속하지 않는다. 호출이 아직 닫히지 않았으면 그 관찰의 계정 귀속도 고친다. 닫힌 호출 결과는 이미 Worker·러너에 넘어갔으므로
 // 바꾸지 않는다.
-func (c *Call) attributeLater(attempt string, pending PendingSession, prepared preparedObjectValues, waiting *deferredAttribution) {
+func (c *Call) attributeLater(attempt string, pending PendingSession, waiting *deferredAttribution) {
 	go func() {
-		defer c.e.objectValues.endDefer(waiting)
 		ref := c.e.awaitSentAccount(pending, waiting.evicted)
-		c.e.objectValues.commit(prepared, ref, ref == "")
-		if ref == "" {
+		// 그 사이 밀려났으면 이미 귀속 없이 기억됐다(settleDeferred가 거짓). 관찰의 계정도 고치지 않는다.
+		if !c.e.objectValues.settleDeferred(waiting, ref) || ref == "" {
 			return
 		}
 		c.e.mu.Lock()

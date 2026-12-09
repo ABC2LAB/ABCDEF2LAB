@@ -3,6 +3,7 @@ package e2proxy
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -306,61 +307,194 @@ func TestLateAttributionReplaysRequestsBetweenWriteAndResponse(t *testing.T) {
 	}
 }
 
+// testDeferPrepared는 요청 URL 값 하나와 응답 값들을 든 시험용 값 키다.
+func testDeferPrepared(order uint64, attempt string, values ...string) preparedObjectValues {
+	return preparedObjectValues{request: objectValueEvent{order: order, attempt: attempt, urlKeys: objectValueKeys(testDeferOrigin, []string{"late-page"})},
+		hasResponse: true, response: objectValueEvent{order: order, responseKeys: objectValueKeys(testDeferOrigin, values)}}
+}
+
+const testDeferOrigin = "http://target.test:80"
+
+// testDeferKeys는 URL 값 키를 n개 든 시험용 값 키다(크기 상한 시험).
+func testDeferKeys(order uint64, n int) preparedObjectValues {
+	keys := make([][sha256.Size]byte, n)
+	for i := range keys {
+		keys[i] = sha256.Sum256([]byte(fmt.Sprint("key-", order, "-", i)))
+	}
+	return preparedObjectValues{request: objectValueEvent{order: order, urlKeys: keys}}
+}
+
+func evictedNow(d *deferredAttribution) bool {
+	select {
+	case <-d.evicted:
+		return true
+	default:
+		return false
+	}
+}
+
 // 이미 놓은 순번(기록이 들어왔거나 0)은 다시 쥐지 않는다. 쥐면 놓을 사람이 없는 순번이 진행 중으로 남아 그 뒤 기록이 끝내 굳지
-// 않는다. 기다림은 수·키 상한을 넘으면 가장 오래된 것부터 밀어내고(evicted 닫힘), 끝나면 목록·쥔 순번이 모두 빈다.
+// 않는다. 기다림은 수·키 상한을 넘으면 가장 오래된 것부터 밀어내고(그 자리에서 귀속 없이 기억·순번 놓음·evicted 닫힘), 끝나면
+// 목록·쥔 순번이 모두 빈다.
 func TestDeferOrderRefusesReleasedOrderAndEvictsOldest(t *testing.T) {
 	var m objectValues
-	if m.deferOrder(0, 1) != nil {
+	if m.deferOrder(0, testDeferKeys(0, 1)) != nil {
 		t.Fatal("0 순번을 쥠")
 	}
 	order := m.reserveOrder()
-	d := m.deferOrder(order, 1)
+	d := m.deferOrder(order, testDeferKeys(order, 1))
 	if d == nil || len(m.deferred) != 1 || m.deferredKeys != 1 {
 		t.Fatal("진행 중 순번을 못 쥠")
 	}
 	m.releaseOrder(order)
-	m.endDefer(d)
-	if m.deferOrder(order, 1) != nil || len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
+	if !m.settleDeferred(d, "") || m.settleDeferred(d, "") {
+		t.Fatal("기다림을 한 번만 끝내지 않음")
+	}
+	if m.deferOrder(order, testDeferKeys(order, 1)) != nil || len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
 		t.Fatalf("놓은 순번을 다시 쥠: %v %d", m.inflight, len(m.deferred))
 	}
-	evictedNow := func(d *deferredAttribution) bool {
-		select {
-		case <-d.evicted:
-			return true
-		default:
-			return false
-		}
-	}
-	// 수 상한: 하나 더 넣으면 가장 오래된 것이 밀려난다.
+	// 수 상한: 하나 더 넣으면 가장 오래된 것이 밀려나고 그 순번도 놓인다.
 	var waiting []*deferredAttribution
 	for range MaxDeferredAttributions + 1 {
 		o := m.reserveOrder()
-		w := m.deferOrder(o, 1)
+		w := m.deferOrder(o, testDeferKeys(o, 1))
 		if w == nil {
 			t.Fatal("못 미룸")
 		}
+		m.releaseOrder(o)
 		waiting = append(waiting, w)
 	}
-	if !evictedNow(waiting[0]) || evictedNow(waiting[1]) || len(m.deferred) != MaxDeferredAttributions || m.deferredKeys != MaxDeferredAttributions {
-		t.Fatalf("수 상한에서 가장 오래된 것을 밀어내지 않음: %d", len(m.deferred))
+	if !evictedNow(waiting[0]) || evictedNow(waiting[1]) || len(m.deferred) != MaxDeferredAttributions || m.deferredKeys != MaxDeferredAttributions ||
+		m.inflight[waiting[0].order] != 0 || len(m.inflight) != MaxDeferredAttributions {
+		t.Fatalf("수 상한에서 가장 오래된 것을 밀어내지 않음: 기다림 %d·진행 중 %d", len(m.deferred), len(m.inflight))
 	}
 	// 키 상한: 큰 기다림이 들어오면 합이 상한 안에 들 때까지 오래된 것부터 밀려난다.
-	big := m.deferOrder(m.reserveOrder(), MaxDeferredKeys-2)
+	bigOrder := m.reserveOrder()
+	big := m.deferOrder(bigOrder, testDeferKeys(bigOrder, MaxDeferredKeys-2))
+	m.releaseOrder(bigOrder)
 	if big == nil || m.deferredKeys > MaxDeferredKeys || len(m.deferred) != 3 || !evictedNow(waiting[len(waiting)-3]) || evictedNow(waiting[len(waiting)-2]) {
 		t.Fatalf("키 상한: 기다림 %d·키 %d", len(m.deferred), m.deferredKeys)
 	}
-	if m.deferOrder(m.reserveOrder(), MaxDeferredKeys+1) != nil {
+	tooBig := m.reserveOrder()
+	if m.deferOrder(tooBig, testDeferKeys(tooBig, MaxDeferredKeys+1)) != nil {
 		t.Fatal("상한보다 큰 하나를 미룸")
 	}
+	m.releaseOrder(tooBig)
+	settled := 0
 	for _, w := range append(waiting, big) {
-		m.releaseOrder(w.order)
-		m.endDefer(w)
+		if m.settleDeferred(w, "") {
+			settled++
+		}
 	}
-	for o := range m.inflight {
+	if settled != 3 || len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
+		t.Fatalf("끝낸 기다림 %d, 놓지 않은 것: %v %d %d", settled, m.inflight, len(m.deferred), m.deferredKeys)
+	}
+}
+
+// 상한에서 밀려난 요청은 그 자리에서 귀속 없이 기억된다. 그 뒤 로그인이 확인돼 계정 판으로 끝내려 해도 다시 기억하지 않아, 그
+// 요청이 받은 값은 A 값이 되지 않는다(#1230 이동찬 P2: 밀려남과 확인이 겹쳐도 미귀속).
+func TestEvictedDeferralStaysUnattributedAfterConfirm(t *testing.T) {
+	var m objectValues
+	o := m.reserveOrder()
+	d := m.deferOrder(o, testDeferPrepared(o, "attempt-old", "it-1"))
+	m.releaseOrder(o)
+	var rest []*deferredAttribution
+	for i := range MaxDeferredAttributions {
+		oi := m.reserveOrder()
+		rest = append(rest, m.deferOrder(oi, testDeferPrepared(oi, fmt.Sprint("attempt-", i), fmt.Sprint("other-", i))))
+		m.releaseOrder(oi)
+	}
+	if !evictedNow(d) {
+		t.Fatal("시험 전제: 가장 오래된 기다림이 밀려나지 않음")
+	}
+	if _, ok := m.refsForAttempt("attempt-old"); !ok {
+		t.Fatal("밀려난 요청을 그 자리에서 기억하지 않음")
+	}
+	if m.settleDeferred(d, "ref-a") {
+		t.Fatal("밀려난 요청을 확인 뒤 다시 기억함")
+	}
+	if refs := m.crossAccountRefs(testDeferOrigin, []string{"it-1"}, "ref-b"); len(refs) != 0 {
+		t.Fatalf("밀려난 요청이 받은 값을 A 값으로 셈: %v", refs)
+	}
+	for _, w := range rest {
+		m.settleDeferred(w, "ref-a")
+	}
+	if refs := m.crossAccountRefs(testDeferOrigin, []string{"other-0"}, "ref-b"); len(refs) != 1 || refs[0] != "ref-a" {
+		t.Fatalf("남은 기다림의 확인 귀속: %v", refs)
+	}
+	if len(m.inflight) != 0 || len(m.deferred) != 0 {
+		t.Fatalf("놓지 않은 것: %v %d", m.inflight, len(m.deferred))
+	}
+}
+
+// 밀려남과 기다림 끝이 동시에 일어나도 요청 하나는 정확히 한 번, 한쪽 결과대로만 기억된다(경합 시험, -race로도 돈다).
+func TestDeferredEvictionSettleRace(t *testing.T) {
+	for round := range 40 {
+		var m objectValues
+		value := fmt.Sprint("it-race-", round)
+		o := m.reserveOrder()
+		d := m.deferOrder(o, testDeferPrepared(o, "attempt-race", value))
 		m.releaseOrder(o)
+		var settled bool
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		var rest []*deferredAttribution
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			settled = m.settleDeferred(d, "ref-a")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			for range MaxDeferredAttributions {
+				oi := m.reserveOrder()
+				rest = append(rest, m.deferOrder(oi, testDeferKeys(oi, 1)))
+				m.releaseOrder(oi)
+			}
+		}()
+		close(start)
+		wg.Wait()
+		refs := m.crossAccountRefs(testDeferOrigin, []string{value}, "ref-b")
+		if settled != (len(refs) == 1 && refs[0] == "ref-a") || !settled && len(refs) != 0 {
+			t.Fatalf("round %d: 끝냄=%t인데 B 근거 %v", round, settled, refs)
+		}
+		if settled == evictedNow(d) {
+			t.Fatalf("round %d: 끝냄=%t·밀려남=%t", round, settled, evictedNow(d))
+		}
+		for _, w := range rest {
+			m.settleDeferred(w, "")
+		}
+		if len(m.inflight) != 0 || len(m.deferred) != 0 {
+			t.Fatalf("round %d: 놓지 않은 것 %v %d", round, m.inflight, len(m.deferred))
+		}
 	}
-	if len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
-		t.Fatalf("놓지 않은 것: %v %d %d", m.inflight, len(m.deferred), m.deferredKeys)
+}
+
+// 늦은 귀속 하나가 오래 기다려도 그 동안 다른 요청이 받은 값은 기억된다. 굳지 못한 기록의 본문 값 칸이 차면 가장 오래 기다린
+// 것부터 밀어내 굳힘을 풀기 때문이다(#1230 윤재상 P2 재현: 같은 값 4096개 응답 16번 뒤 새 값).
+func TestDeferralDoesNotStarveLaterValues(t *testing.T) {
+	for _, n := range []int{15, 16, 17} {
+		var m objectValues
+		o := m.reserveOrder()
+		d := m.deferOrder(o, testDeferPrepared(o, "attempt-late", "it-late"))
+		m.releaseOrder(o)
+		list := make([]string, MaxObjectValuesPerMessage)
+		for i := range list {
+			list[i] = fmt.Sprint("list-", i)
+		}
+		for range n {
+			m.appendEvent(objectValueEvent{account: "ref-a", responseKeys: objectValueKeys(testDeferOrigin, list)})
+		}
+		m.appendEvent(objectValueEvent{account: "ref-b", responseKeys: objectValueKeys(testDeferOrigin, []string{"unique-late"})})
+		m.settleDeferred(d, "")
+		if m.seen[objectValueKey(testDeferOrigin, "unique-late")] == nil {
+			t.Fatalf("n=%d: 기다림 동안 받은 새 값을 기억하지 못함", n)
+		}
+		if len(m.inflight) != 0 || len(m.deferred) != 0 {
+			t.Fatalf("n=%d: 놓지 않은 것 %v %d", n, m.inflight, len(m.deferred))
+		}
 	}
 }
 

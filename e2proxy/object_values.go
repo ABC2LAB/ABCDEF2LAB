@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -46,8 +47,9 @@ const (
 	MaxURLValueAccountRefs = 4
 	// MaxDeferredAttributions는 로그인 확인을 기다리는 미확인 세션 요청(늦은 귀속) 수 상한이고, MaxDeferredKeys는 그 요청들이 든
 	// 값 키 수 합의 상한이다(키 하나 32바이트라 2 MiB). 기다리는 요청 하나는 본문·자격 값 원문을 들지 않고 뽑은 값 키와 보낸 헤더
-	// 값의 digest만 든다. 새 요청이 들어와 어느 상한이든 넘으면 가장 오래 기다린 것부터 밀어내 지금 귀속 없이 기억한다(늦은 귀속
-	// 전과 같은 동작, #1230 이동찬 P1·민준 2026-12-09).
+	// 값의 digest만 든다. 새 요청이 들어와 어느 상한이든 넘거나, 기다림이 쥔 순번 때문에 굳지 못한 기록의 본문 값 칸
+	// (MaxObjectValues)이 차면 가장 오래 기다린 것부터 밀어내 지금 귀속 없이 기억한다(늦은 귀속 전과 같은 동작, #1230 이동찬 P1·
+	// 민준 2026-12-09·윤재상 P2).
 	MaxDeferredAttributions = 64
 	MaxDeferredKeys         = 1 << 16
 )
@@ -113,11 +115,12 @@ type objectValues struct {
 	deferredKeys int
 }
 
-// deferredAttribution은 기다리는 늦은 귀속 하나다. 상한에서 밀려나면 evicted가 닫힌다.
+// deferredAttribution은 기다리는 늦은 귀속 하나다. 밀려나면 그 자리에서 귀속 없이 기억되고 evicted가 닫힌다.
 type deferredAttribution struct {
-	order   uint64
-	keys    int
-	evicted chan struct{}
+	order    uint64
+	keys     int
+	prepared preparedObjectValues
+	evicted  chan struct{}
 }
 
 // 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
@@ -370,6 +373,15 @@ func (m *objectValues) processEventLocked(event *objectValueEvent) {
 func (m *objectValues) appendEvent(event objectValueEvent) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendEventLocked(event)
+}
+
+func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
+	// 기다리는 늦은 귀속이 순번을 쥐어 뒤 기록이 굳지 못하는 동안 본문 값 칸이 차면, 가장 오래 기다린 것부터 밀어내 굳힘을 푼다.
+	// 밀어내지 않으면 그 동안 다른 요청이 받은 값이 칸에서 잘려 영영 기억되지 않는다(#1230 윤재상 P2).
+	for len(m.deferred) > 0 && m.pendingKeys+len(event.requestKeys)+len(event.responseKeys) > MaxObjectValues {
+		m.evictOldestLocked()
+	}
 	m.nextID++
 	event.id = m.nextID
 	if event.order == 0 {
@@ -436,40 +448,51 @@ func (m *objectValues) reserveOrder() uint64 {
 	return m.nextOrder
 }
 
-// deferOrder는 값 키 keys개를 든 늦은 귀속 하나를 시작한다. 그 순번이 아직 진행 중이면 순번을 한 번 더 쥐고 기다림 목록 끝에
-// 넣는다. 넣으면 수·키 상한을 넘는 동안 가장 오래된 것부터 밀어낸다(evicted를 닫음 — 그쪽은 귀속 없이 기억하고 endDefer를
-// 부른다). nil이면 기다리지 않는다(쥔 것 없음). nil이 아니면 끝날 때 endDefer를 꼭 부른다.
-func (m *objectValues) deferOrder(order uint64, keys int) *deferredAttribution {
+// deferOrder는 값 키 p를 든 늦은 귀속 하나를 시작한다. 그 순번이 아직 진행 중이면 순번을 한 번 더 쥐고 기다림 목록 끝에 넣는다.
+// 넣으면 수·키 상한을 넘는 동안 가장 오래된 것부터 밀어낸다(evictOldestLocked). nil이면 기다리지 않는다(쥔 것 없음 — 부른 쪽이
+// 지금 기억한다). nil이 아니면 기다림이 끝날 때 settleDeferred를 꼭 부른다.
+func (m *objectValues) deferOrder(order uint64, p preparedObjectValues) *deferredAttribution {
+	keys := p.keyCount()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if order == 0 || m.inflight[order] == 0 || keys > MaxDeferredKeys {
 		return nil
 	}
 	for len(m.deferred) > 0 && (len(m.deferred) >= MaxDeferredAttributions || m.deferredKeys+keys > MaxDeferredKeys) {
-		oldest := m.deferred[0]
-		m.deferred = m.deferred[1:]
-		m.deferredKeys -= oldest.keys
-		close(oldest.evicted)
+		m.evictOldestLocked()
 	}
-	d := &deferredAttribution{order: order, keys: keys, evicted: make(chan struct{})}
+	d := &deferredAttribution{order: order, keys: keys, prepared: p, evicted: make(chan struct{})}
 	m.inflight[order]++
 	m.deferred = append(m.deferred, d)
 	m.deferredKeys += keys
 	return d
 }
 
-// endDefer는 deferOrder로 시작한 늦은 귀속을 끝낸다(아직 목록에 있으면 빼고, 쥔 순번을 놓는다).
-func (m *objectValues) endDefer(d *deferredAttribution) {
+// evictOldestLocked는 가장 오래 기다린 늦은 귀속을 밀어낸다: 그 자리에서 귀속 없이 기억하고 쥔 순번을 놓은 뒤 evicted를 닫는다.
+// 밀어냄과 기억을 같은 잠금 안에서 하므로, 그 뒤 로그인이 확인돼도 settleDeferred가 다시 기억하지 않는다(#1230 이동찬 P2).
+func (m *objectValues) evictOldestLocked() {
+	d := m.deferred[0]
+	m.deferred = m.deferred[1:]
+	m.deferredKeys -= d.keys
+	m.commitLocked(d.prepared, "", true)
+	m.releaseOrderLocked(d.order)
+	close(d.evicted)
+}
+
+// settleDeferred는 기다림이 끝난 늦은 귀속을 계정 판 ref로(빈 값이면 귀속 없이) 기억하고 쥔 순번을 놓는다. 이미 밀려났으면
+// (그때 귀속 없이 기억함) 아무것도 하지 않고 거짓이다. 밀려남 판정과 기억을 같은 잠금 안에서 한다(#1230 이동찬 P2).
+func (m *objectValues) settleDeferred(d *deferredAttribution, ref string) bool {
 	m.mu.Lock()
-	for i, other := range m.deferred {
-		if other == d {
-			m.deferred = append(m.deferred[:i], m.deferred[i+1:]...)
-			m.deferredKeys -= d.keys
-			break
-		}
+	defer m.mu.Unlock()
+	i := slices.Index(m.deferred, d)
+	if i < 0 {
+		return false
 	}
-	m.mu.Unlock()
-	m.releaseOrder(d.order)
+	m.deferred = slices.Delete(m.deferred, i, i+1)
+	m.deferredKeys -= d.keys
+	m.commitLocked(d.prepared, ref, ref == "")
+	m.releaseOrderLocked(d.order)
+	return true
 }
 
 // releaseOrder는 그 순번의 기록이 들어왔거나(observe 뒤) 들어오지 않게 된 순번을 놓고, 굳은 기록을 events에서 뺀다.
@@ -479,6 +502,10 @@ func (m *objectValues) releaseOrder(order uint64) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.releaseOrderLocked(order)
+}
+
+func (m *objectValues) releaseOrderLocked(order uint64) {
 	if m.inflight[order] > 1 {
 		m.inflight[order]--
 		return
@@ -561,16 +588,22 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 // commit은 뽑은 값 키를 그 계정(또는 세션 없음)으로 기억하고 요청 URL의 다른 계정 판을 준다. 귀속도 세션 없음도 아니면 기억하지
 // 않는다.
 func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.commitLocked(p, account, anonymous)
+}
+
+func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) []string {
 	if account == "" && !anonymous {
 		return nil
 	}
 	p.request.account, p.request.anonymous = account, anonymous
 	p.request.includeRefs = p.urlDigest && account != ""
 	p.request.publicURL = anonymous && p.status >= 200 && p.status < 300
-	refs := m.appendEvent(p.request)
+	refs := m.appendEventLocked(p.request)
 	if p.hasResponse {
 		p.response.account, p.response.anonymous = account, anonymous
-		m.appendEvent(p.response)
+		m.appendEventLocked(p.response)
 	}
 	return refs
 }

@@ -43,20 +43,23 @@ func heapInUse() uint64 {
 // 않고 수·키 상한까지만 남으며, 넘치면 가장 오래된 것부터 지금 귀속 없이 기억한다. 확인·실패·상한 시간 뒤에는 기다림과 쥔 순번이
 // 모두 비고(재상 P3), 확인되면 남아 있던 요청의 값으로 B 요청을 다시 계산하고 밀려난 요청의 값은 A 값으로 세지 않는다.
 func TestLateAttributionBoundedUnderLargeResponses(t *testing.T) {
-	const responseBytes = 2 << 20
+	// 응답은 값 찾는 앞부분 상한(MaxObjectValueScanBytes)만큼이다. 기다리는 쪽이 본문을 들면 64건이면 64 MiB가 남는다.
+	const responseBytes = MaxObjectValueScanBytes
 	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	pad := strings.Repeat("x", responseBytes)
+	// 호출 상한 시간은 큰 응답을 순서대로 다 보낼 만큼 넉넉히 둔다(-race에서 1분으로는 모자랐다, #1230 이동찬 리뷰). 상한 시간
+	// 갈래는 작은 응답 몇 건만 보내고 그 시간에 호출이 닫히는 것을 본다.
 	for name, tc := range map[string]struct {
 		resolve     string
 		callTimeout time.Duration
 		sent        int
+		padBytes    int
 	}{
-		"confirmed": {"confirmed", time.Minute, MaxDeferredAttributions + 8},
-		"failed":    {"failed", time.Minute, MaxDeferredAttributions + 8},
-		// 상한 시간 갈래는 호출도 그 시간에 닫힌다. 순번을 놓는지만 본다.
-		"timeout": {"", 2 * time.Second, 4},
+		"confirmed": {"confirmed", 10 * time.Minute, MaxDeferredAttributions + 8, responseBytes},
+		"failed":    {"failed", 10 * time.Minute, MaxDeferredAttributions + 8, responseBytes},
+		"timeout":   {"", 5 * time.Second, 4, 1024},
 	} {
 		t.Run(name, func(t *testing.T) {
+			pad := strings.Repeat("x", tc.padBytes)
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/allowed/big" {
@@ -84,7 +87,7 @@ func TestLateAttributionBoundedUnderLargeResponses(t *testing.T) {
 			if grown := runtime.NumGoroutine() - baseRoutines; grown > MaxDeferredAttributions+16 {
 				t.Fatalf("고루틴이 %d개 늘어남", grown)
 			}
-			// 기다리는 귀속이 본문을 들면 상한만큼 응답(64 × 2 MiB)이 남는다. 값 키·digest만 들면 그보다 훨씬 작다.
+			// 기다리는 귀속이 본문을 들면 상한만큼 응답(64 × 1 MiB)이 남는다. 값 키·digest만 들면 그보다 훨씬 작다.
 			if held := int64(heapInUse()) - int64(baseHeap); held > 32<<20 {
 				t.Fatalf("기다리는 동안 힙 %d MiB를 쥠", held>>20)
 			}
