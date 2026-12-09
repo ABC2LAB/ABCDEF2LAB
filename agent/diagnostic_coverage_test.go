@@ -190,7 +190,15 @@ func TestCoverageGoalRefusal(t *testing.T) {
 		unavailable bool
 	}{
 		"all covered and requested": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}}, sent: sent, wantAccept: true},
-		"no endpoints":              {store: &fakeCoverageStore{}, sent: sent, wantAccept: true},
+		// endpoint 자산과 이 회차 진단 요청이 둘 다 0일 때만 받는다(최민준 #1240 조건 2).
+		"no endpoints and no requests": {store: &fakeCoverageStore{}, sent: sentRequests(), wantAccept: true},
+		"no endpoints but requests": {store: &fakeCoverageStore{}, sent: sent,
+			want: []string{"sent diagnostic requests to 2 method and path pairs", "GET /api/items/7;", "POST /api/login;", "insert_assets"}},
+		"no endpoints but protected path request": {store: &fakeCoverageStore{}, sent: sentRequests(E2HTTPSentRequest{Method: "PUT"}),
+			want: []string{"sent diagnostic requests to 1 method and path pairs", "PUT [path unavailable]", "insert_assets"}},
+		"no endpoints, requests unreadable": {store: &fakeCoverageStore{}, sent: func() ([]E2HTTPSentRequest, bool) { return nil, false },
+			want: []string{"cannot be confirmed that nothing was tested"}, unavailable: true},
+		"no endpoints, no request hook": {store: &fakeCoverageStore{}, want: []string{"request records could not be read"}, unavailable: true},
 		"no record": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()}, sent: sent,
 			want: []string{"3 of 3 endpoint assets", "asset 11 GET /api/items/42 (missing: injection, stored_script"}},
 		// record_coverage는 항목마다 모든 유형을 받으므로 저장된 불완전 항목은 깨진 기록이다. 일부만 세지 않고 버린다.
@@ -212,7 +220,7 @@ func TestCoverageGoalRefusal(t *testing.T) {
 			{AssetIDs: []int64{13}, Tried: []string{"injection", "injection"}, NotApplicable: allKindsExcept("injection")},
 		}})}}, sent: sent, want: []string{"1 of 1 endpoint assets"}},
 		"requests unreadable":  {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}}, sent: func() ([]E2HTTPSentRequest, bool) { return nil, false }, want: []string{"request records could not be read"}, unavailable: true},
-		"no request hook":      {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()}, want: []string{"coverage records could not be read"}, unavailable: true},
+		"no request hook":      {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()}, want: []string{"request records could not be read"}, unavailable: true},
 		"endpoints truncated":  {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), endpointsTruncated: true}, sent: sent, want: []string{"more than 5000 endpoint assets"}, unavailable: true},
 		"endpoints unreadable": {store: &fakeCoverageStore{endpointsErr: errors.New("secret db detail")}, sent: sent, want: []string{"could not be read"}, notContains: []string{"secret db detail"}, unavailable: true},
 		"records truncated":    {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}, factsTruncated: true}, sent: sent, want: []string{"more than 2000 coverage records"}, unavailable: true},
@@ -330,6 +338,66 @@ func TestCoverageRefusalSignatureUsesFullList(t *testing.T) {
 	}
 }
 
+// 미결로 닫을 때 남기는 목록: 빠진 표면(메서드·경로·유형)·요청 없는 시도함·자산 없는 요청을 상한까지 싣고 전체 수를 남긴다.
+// 확인하지 못한 거절은 원인만 남긴다. 상한 전에는 목록을 만들지 않는다.
+func TestCoverageGapRecordAtLimit(t *testing.T) {
+	var endpoints []db.EndpointAsset
+	for i := range coverageGapRecordLimit + 5 {
+		endpoints = append(endpoints, db.EndpointAsset{ID: int64(i + 1), URL: fmt.Sprintf("http://target.invalid/p/%d?q=secret", i), Method: "GET"})
+	}
+	endpoints = append(endpoints, db.EndpointAsset{ID: 9999, URL: "http://[bad", Method: "POST"})
+	var streaks coverageRefusalStreaks
+	var d coverageGoalDecision
+	for range coverageRefusalRepeatLimit {
+		if d.gaps != nil {
+			t.Fatal("gaps before the limit")
+		}
+		d = decideCoverageGoal(&streaks, 1, coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints}, 7, sentRequests()))
+	}
+	g := d.gaps
+	if g == nil || g.Version != CoverageGapVersion || g.Reason != GoalUnresolvedCoverageIncomplete || g.Repeats != coverageRefusalRepeatLimit ||
+		g.UncoveredTotal != len(endpoints) || len(g.Uncovered) != coverageGapRecordLimit || g.UnsentTotal != 0 || len(g.Unsent) != 0 {
+		t.Fatalf("gap record %+v", g)
+	}
+	first := g.Uncovered[0]
+	if first.AssetID != 1 || first.Method != "GET" || first.Path != "/p/0" || len(first.Missing) != len(coverageKinds) {
+		t.Fatalf("first surface %+v", first)
+	}
+	raw, _ := json.Marshal(g)
+	if strings.Contains(string(raw), "secret") {
+		t.Fatal("query value stored")
+	}
+	// 자산 없는 요청
+	streaks = coverageRefusalStreaks{}
+	for range coverageRefusalRepeatLimit {
+		d = decideCoverageGoal(&streaks, 2, coverageGoalCheck(&fakeCoverageStore{}, 7, sentRequests(E2HTTPSentRequest{Method: "put", Path: "/api/orders/7"}, E2HTTPSentRequest{Method: "PUT", Path: "/api/orders/7"})))
+	}
+	if d.gaps == nil || d.gaps.UnregisteredTotal != 1 || d.gaps.Unregistered[0] != (CoverageGapRequest{Method: "PUT", Path: "/api/orders/7"}) {
+		t.Fatalf("unregistered %+v", d.gaps)
+	}
+	// 확인하지 못한 거절
+	streaks = coverageRefusalStreaks{}
+	for range coverageRefusalRepeatLimit {
+		d = decideCoverageGoal(&streaks, 3, coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints, factsErr: errors.New("down")}, 7, sentRequests()))
+	}
+	if d.gaps == nil || d.gaps.Reason != GoalUnresolvedCoverageUnavailable || d.gaps.Cause != "records_unreadable" || d.gaps.UncoveredTotal != 0 {
+		t.Fatalf("unavailable %+v", d.gaps)
+	}
+}
+
+// 모델에 주는 목표 사본에서 미결 목록 칸만 뺀다. 다른 노드·칸은 그대로다.
+func TestWithoutCoverageGaps(t *testing.T) {
+	goal := &db.Node{ID: 5, Kind: db.KindGoal, Payload: json.RawMessage(`{"text":"t","vulnclass":"x","unresolved_coverage":{"uncovered_total":3}}`)}
+	got := withoutCoverageGaps(goal)
+	if got == goal || strings.Contains(string(got.Payload), CoverageGapPayloadKey) || !strings.Contains(string(got.Payload), `"text":"t"`) || !strings.Contains(string(goal.Payload), CoverageGapPayloadKey) {
+		t.Fatalf("filtered %s / original %s", got.Payload, goal.Payload)
+	}
+	fact := &db.Node{ID: 6, Kind: db.KindFact, Payload: json.RawMessage(`{"unresolved_coverage":1}`)}
+	if withoutCoverageGaps(fact) != fact || withoutCoverageGaps(nil) != nil {
+		t.Fatal("non-goal node changed")
+	}
+}
+
 func TestCoveragePathMatches(t *testing.T) {
 	for _, tc := range []struct {
 		asset, sent string
@@ -342,6 +410,8 @@ func TestCoveragePathMatches(t *testing.T) {
 		{"/api/items/%7Bid%7D", "/api/items/abc", true},
 		{"/api/items/:id", "/api/items/abc", true},
 		{"/api/items/42", "/api/items/abc", false},
+		// 자산 쪽 조각도 ID여야 한다: 고정 조각(me)을 시도함으로 적고 ID만 보냈으면 그 자산 요청이 아니다(jsang01 #1240 P3).
+		{"/api/users/me", "/api/users/42", false},
 		{"/api/items/42", "/api/items/42/edit", false},
 		{"/api/items", "/api/users", false},
 		{"/api/items/:id", "/api/items/", false},
@@ -360,9 +430,10 @@ func TestCoveragePathMatches(t *testing.T) {
 }
 
 func TestCoverageGoalNoEndpointsAndSafeRefusalLabel(t *testing.T) {
-	// 끝점이 없으면 기록 훅이 없어도 확인할 대상이 없다.
-	if got := coverageGoalCheck(&fakeCoverageStore{}, 7, nil); got.refusal != "" {
-		t.Fatalf("zero endpoints refused: %+v", got)
+	// 끝점이 없어도 전송 기록 훅이 없으면 이 회차 진단 요청이 0인지 알 수 없어 거절한다(최민준 #1240 조건 2). 둘 다 0일 때만
+	// 받는 것은 TestCoverageGoalRefusal이 본다.
+	if got := coverageGoalCheck(&fakeCoverageStore{}, 7, nil); got.refusal == "" || !got.unavailable {
+		t.Fatalf("zero endpoints accepted without request records: %+v", got)
 	}
 	// 자산 URL 파싱 오류의 원문에는 보호 값이 있을 수 있다. 거절 문장에는 내보내지 않는다.
 	const secret = "private-value"
@@ -373,8 +444,6 @@ func TestCoverageGoalNoEndpointsAndSafeRefusalLabel(t *testing.T) {
 	}
 }
 
-// 실제 저장소: record_coverage가 쓴 기록으로만 그 밖 유형 목표가 닫히고, record_fact로는 coverage 칸을 만들 수 없다. 다른 유형
-// 목표와 확인 함수가 없는 Planner(원본)는 그대로다.
 // coverageGoalFixture는 실제 PostgreSQL 작업 하나에 endpoint 자산 둘(읽기·정적 파일)과 IDOR·그 밖 유형 고정 목표를 만들고,
 // 진단 Planner처럼 확인 함수를 단 ToolSet을 준다. requests는 E② 전송 요청 목록이다.
 type coverageGoalFixture struct {
@@ -670,6 +739,41 @@ func TestPlannerProveGoalChecksCoverage(t *testing.T) {
 		if wired != slices.Contains(provider.tools, coverageToolName) {
 			t.Fatalf("wired=%v: planner tools %v", wired, provider.tools)
 		}
+	}
+}
+
+// 세 번째 같은 거절 전에 목표가 이미 결론 났으면(예: 다른 prove_goal이 먼저 met으로 닫음) 닫지 못한다. 거절 글만 돌려주고,
+// "호스트가 미결로 닫았다"는 글·goal_closed 사건·작업 끝냄이 없다(jsang01 #1240 P3).
+func TestProveGoalDoesNotReportCloseOfConcludedGoal(t *testing.T) {
+	pg := coveragePG(t)
+	logger, err := diagnosticlog.Create(t.TempDir(), "run", 7, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := diagnosticlog.With(context.Background(), logger)
+	f := newCoverageGoalFixture(t, pg, ctx)
+	for i := 1; i < coverageRefusalRepeatLimit; i++ {
+		if isErr, _ := f.prove(t, ctx, f.other); !isErr {
+			t.Fatalf("refusal %d accepted", i)
+		}
+	}
+	if err := f.store.ProveGoal(f.fact, f.other); err != nil {
+		t.Fatal(err)
+	}
+	isErr, text := f.prove(t, ctx, f.other)
+	state, reason := f.goal(t, f.other)
+	if !isErr || strings.Contains(text, "closed goal") || !strings.Contains(text, "prove_goal refused") || state != "met" || reason != "" || f.tools.GoalMet {
+		t.Fatalf("concluded goal reported closed: err=%v state=%s reason=%s met=%v %s", isErr, state, reason, f.tools.GoalMet, text)
+	}
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(logger.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"goal_closed"`) {
+		t.Fatal("goal_closed event for a goal the host did not close")
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 // 계획 문맥의 전송 요청 목록(작업 54): 보낸 시도의 메서드와 질의 뺀 경로만 넘기고, 보내지 않았거나 비교용 경로가
-// 없는(보호 값 검사 탈락 등) 관찰은 뺀다. 다른 task·기록을 잃은 실행은 읽지 못함이다. 계획 문맥에도 실린다.
+// 없는(보호 값 검사 탈락 등) 송신도 빈 경로로 센다. 보내지 않은 관찰은 뺀다. 다른 task·기록을 잃은 실행은 읽지 못함이다.
 func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	runtime, task := e2HTTPRuntimeFixture(t, nil)
 	if err := runtime.AdmitTask(context.Background(), task); err != nil {
@@ -26,7 +26,8 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{sent, notSent}, []e2proxy.HTTPObservation{noPath})
 	runtime.task.mu.Unlock()
 	got, ok := read()
-	if !ok || len(got) != 1 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}) {
+	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}) ||
+		got[1] != (agent.E2HTTPSentRequest{Method: "PUT"}) {
 		t.Fatalf("sent requests: %+v %v", got, ok)
 	}
 	if _, ok := runtime.sentRequests("8")(); ok {
@@ -38,7 +39,7 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	}
 	if hook := agent.E2HTTPSentRequestsFrom(planning); hook == nil {
 		t.Fatal("계획 문맥에 전송 요청 목록이 없음")
-	} else if got, ok := hook(); !ok || len(got) != 1 {
+	} else if got, ok := hook(); !ok || len(got) != 2 {
 		t.Fatalf("계획 문맥 전송 요청: %+v %v", got, ok)
 	}
 	runtime.task.mu.Lock()

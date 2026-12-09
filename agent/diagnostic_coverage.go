@@ -58,7 +58,46 @@ const (
 	// 기록도 새 E② 전송도 없이 두 번 더 같은 거절이면 모델이 이 회차에 고칠 수 없거나 고치지 않는 것으로 본다. 목표를 계속
 	// 붙잡고 시간 상한까지 도는 것(12/5 공회전 53분)을 막는다. 같은 아이디 연속 실패 로그인 상한(회차당 3번)과 같은 크기다.
 	coverageRefusalRepeatLimit = 3
+	// coverageGapRecordLimit는 미결로 닫을 때 목표에 남기는 표면(·요청) 목록 하나의 상한이다. 넘는 것은 잘린 수(*_total)로
+	// 남긴다. endpoint 상한(5000)을 다 실으면 목표 노드 하나가 수백 KB가 되어 보고서·회차 기록 읽기가 무거워진다.
+	coverageGapRecordLimit = 200
 )
+
+// CoverageGapPayloadKey는 미결로 닫힌 그 밖 유형 목표 payload에 남기는 "시험하지 못한 것" 목록 칸이다(최민준 #1240 조건 1).
+// 회차 기록(진단 실행 조회)·보고서가 읽는다. 모델에는 주지 않는다(list_goals·node_detail이 뺀다).
+const CoverageGapPayloadKey = "unresolved_coverage"
+
+// CoverageGapVersion은 CoverageGapRecord의 판이다.
+const CoverageGapVersion = "coverage-gaps/v1"
+
+// CoverageGapRecord는 같은 거절이 상한만큼 이어져 미결로 닫힌 순간의 확인 결과다. 목록마다 앞 coverageGapRecordLimit개와 전체 수를
+// 남긴다. Cause는 확인하지 못한 거절의 원인이다(그때 목록은 비어 있다).
+type CoverageGapRecord struct {
+	Version           string               `json:"version"`
+	Reason            string               `json:"reason"`
+	Repeats           int                  `json:"repeats"`
+	Cause             string               `json:"cause,omitempty"`
+	Uncovered         []CoverageGapSurface `json:"uncovered"`
+	UncoveredTotal    int                  `json:"uncovered_total"`
+	Unsent            []CoverageGapSurface `json:"unsent"`
+	UnsentTotal       int                  `json:"unsent_total"`
+	Unregistered      []CoverageGapRequest `json:"unregistered_requests"`
+	UnregisteredTotal int                  `json:"unregistered_requests_total"`
+}
+
+// CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없는 유형이다(요청 없는 시도함이면 비어 있다).
+type CoverageGapSurface struct {
+	AssetID int64    `json:"asset_id"`
+	Method  string   `json:"method,omitempty"`
+	Path    string   `json:"path"`
+	Missing []string `json:"missing,omitempty"`
+}
+
+// CoverageGapRequest는 작업 범위에 endpoint 자산이 없는데 이 회차에 보낸 진단 요청 하나(메서드·질의 뺀 경로)다.
+type CoverageGapRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
 
 // 그 밖 유형 목표를 프로그램이 미결(abandoned)로 닫은 사유다. 판단 불가이지 '취약점 없음'이 아니다(절대 규칙 5). 진단 로그
 // 사유 어휘·보고서 문구·목표 결론 읽기(server readTaskGoalConclusions)가 같은 값을 쓴다.
@@ -385,10 +424,15 @@ func uncoveredEndpoints(endpoints []db.EndpointAsset, records []coverageRecord) 
 type coverageVerdict struct {
 	refusal, signature string
 	unavailable        bool
+	// 미결로 닫을 때 남길 목록(전체). cause는 확인하지 못한 거절의 원인이다.
+	cause        string
+	uncovered    []uncoveredEndpoint
+	unsent       []db.EndpointAsset
+	unregistered []E2HTTPSentRequest
 }
 
 // coverageGoalCheck는 그 밖 유형 목표 prove_goal의 확인이다(회차 전체 기준, 인용 노드 무관). 작업 범위에 endpoint 자산이
-// 없으면 확인할 대상이 없어 받는다.
+// 없고 이 회차 E② 진단 요청도 없으면 확인할 대상이 없어 받는다.
 func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequests) coverageVerdict {
 	const prefix = "prove_goal refused for the other-vulnerability-types goal: "
 	if store == nil || taskID <= 0 {
@@ -418,11 +462,19 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 	if truncated {
 		return coverageUnavailable("endpoints_over_limit", recordCount, sentCount, prefix+fmt.Sprintf("this task has more than %d endpoint assets, so coverage cannot be checked.", coverageMaxEndpoints))
 	}
-	if len(endpoints) == 0 {
-		return coverageVerdict{}
-	}
 	if sent == nil {
 		return coverageUnavailable("unwired", recordCount, nil, prefix+"this run's E2 request records could not be read, so tried endpoints cannot be checked.")
+	}
+	if len(endpoints) == 0 {
+		// endpoint 자산도 이 회차 진단 요청도 실제로 0일 때만 확인할 대상이 없다(최민준 #1240 조건 2). 요청이 있는데 범위에
+		// endpoint 자산이 없으면 시험한 표면을 기록할 수 없으므로 거절한다. 요청을 읽지 못하면 0인지 알 수 없어 거절한다.
+		if !sentOK {
+			return coverageUnavailable("requests_unreadable", recordCount, nil, prefix+"this run's E2 request records could not be read, so it cannot be confirmed that nothing was tested.")
+		}
+		if len(requests) == 0 {
+			return coverageVerdict{}
+		}
+		return unregisteredRequestsVerdict(prefix, requests, recordCount)
 	}
 	if recordsErr != nil {
 		log.Printf("[prove_goal] 작업=%d 시험 범위 기록 읽기 실패 오류 유형=%T", taskID, recordsErr)
@@ -479,7 +531,52 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		b.WriteString(" ")
 	}
 	b.WriteString("Test the applicable kinds on them (or record with record_coverage why a kind does not apply), then call prove_goal again.")
-	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil))}
+	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: unsent}
+}
+
+// unregisteredRequestsVerdict는 작업 범위에 endpoint 자산이 없는데 이 회차에 진단 요청이 있는 거절이다. 요청은 메서드·경로로
+// 줄여 정렬한다. signature는 줄인 요청 전체와 기록 수로 만든다.
+func unregisteredRequestsVerdict(prefix string, requests []E2HTTPSentRequest, recordCount *int) coverageVerdict {
+	seen := map[E2HTTPSentRequest]bool{}
+	var distinct []E2HTTPSentRequest
+	for _, r := range requests {
+		path := r.Path
+		if path == "" {
+			path = "[path unavailable]"
+		}
+		key := E2HTTPSentRequest{Method: strings.ToUpper(r.Method), Path: path}
+		if !seen[key] {
+			seen[key] = true
+			distinct = append(distinct, key)
+		}
+	}
+	slices.SortFunc(distinct, func(a, b E2HTTPSentRequest) int {
+		if c := strings.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Method, b.Method)
+	})
+	records := "?"
+	if recordCount != nil {
+		records = strconv.Itoa(*recordCount)
+	}
+	sig := sha256.New()
+	fmt.Fprintf(sig, "unregistered|records=%s|requests=%d|", records, len(requests))
+	for _, r := range distinct {
+		fmt.Fprintf(sig, "%s %s;", r.Method, r.Path)
+	}
+	var b strings.Builder
+	b.WriteString(prefix)
+	fmt.Fprintf(&b, "this run sent diagnostic requests to %d method and path pairs, but this task has no endpoint assets in scope to record their coverage:", len(distinct))
+	for i, r := range distinct {
+		if i == coverageRefusalListed {
+			fmt.Fprintf(&b, " and %d more", len(distinct)-i)
+			break
+		}
+		fmt.Fprintf(&b, " %s %s;", r.Method, r.Path)
+	}
+	b.WriteString(" Register the tested endpoints with insert_assets, record their coverage with record_coverage, then call prove_goal again.")
+	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), unregistered: distinct}
 }
 
 // coverageUnavailable은 확인하지 못한 거절이다. 읽은 기록 수·전송 요청 수를 signature에 넣어(읽지 못했으면 "?"), 그 사이 새
@@ -491,7 +588,7 @@ func coverageUnavailable(cause string, records, requests *int, refusal string) c
 		}
 		return strconv.Itoa(*n)
 	}
-	return coverageVerdict{refusal: refusal, signature: "unavailable|" + cause + "|records=" + count(records) + "|requests=" + count(requests), unavailable: true}
+	return coverageVerdict{refusal: refusal, signature: "unavailable|" + cause + "|records=" + count(records) + "|requests=" + count(requests), unavailable: true, cause: cause}
 }
 
 // coverageRefusalStreaks는 그 밖 유형 목표마다 연속 같은 거절 수를 센다. Planner가 라운드를 넘어 가진다(목표 id는 노드 id라
@@ -532,6 +629,8 @@ func (s *coverageRefusalStreaks) observe(goalID int64, v coverageVerdict) int {
 type coverageGoalDecision struct {
 	refusal, unresolved string
 	repeats             int
+	// gaps는 미결로 닫을 때 목표에 남기는 목록이다(unresolved가 있을 때만).
+	gaps *CoverageGapRecord
 }
 
 func decideCoverageGoal(streaks *coverageRefusalStreaks, goalID int64, v coverageVerdict) coverageGoalDecision {
@@ -542,11 +641,61 @@ func decideCoverageGoal(streaks *coverageRefusalStreaks, goalID int64, v coverag
 		if v.unavailable {
 			d.unresolved = GoalUnresolvedCoverageUnavailable
 		}
+		d.gaps = coverageGapRecordOf(v, d.unresolved, n)
 	}
 	return d
 }
 
+// coverageGapRecordOf는 거절 하나의 목록을 상한까지 줄여 남길 기록으로 만든다.
+func coverageGapRecordOf(v coverageVerdict, reason string, repeats int) *CoverageGapRecord {
+	r := &CoverageGapRecord{Version: CoverageGapVersion, Reason: reason, Repeats: repeats, Cause: v.cause,
+		Uncovered: []CoverageGapSurface{}, Unsent: []CoverageGapSurface{}, Unregistered: []CoverageGapRequest{},
+		UncoveredTotal: len(v.uncovered), UnsentTotal: len(v.unsent), UnregisteredTotal: len(v.unregistered)}
+	for _, u := range v.uncovered[:min(len(v.uncovered), coverageGapRecordLimit)] {
+		r.Uncovered = append(r.Uncovered, CoverageGapSurface{AssetID: u.asset.ID, Method: u.asset.Method, Path: endpointPath(u.asset), Missing: append([]string(nil), u.missing...)})
+	}
+	for _, ep := range v.unsent[:min(len(v.unsent), coverageGapRecordLimit)] {
+		r.Unsent = append(r.Unsent, CoverageGapSurface{AssetID: ep.ID, Method: ep.Method, Path: endpointPath(ep)})
+	}
+	for _, q := range v.unregistered[:min(len(v.unregistered), coverageGapRecordLimit)] {
+		r.Unregistered = append(r.Unregistered, CoverageGapRequest{Method: q.Method, Path: q.Path})
+	}
+	return r
+}
+
+// withoutCoverageGaps는 모델에 주는 노드 사본에서 미결 목록 칸을 뺀다. 닫힌 목표는 다시 증명하지 않으므로 모델에 필요 없고,
+// 목록(최대 수백 표면)이 list_goals 결과를 키운다. 칸이 없으면 그대로 돌려준다.
+func withoutCoverageGaps(n *db.Node) *db.Node {
+	if n == nil || n.Kind != db.KindGoal || !strings.Contains(string(n.Payload), CoverageGapPayloadKey) {
+		return n
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(n.Payload, &payload) != nil {
+		return n
+	}
+	if _, ok := payload[CoverageGapPayloadKey]; !ok {
+		return n
+	}
+	delete(payload, CoverageGapPayloadKey)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return n
+	}
+	copy := *n
+	copy.Payload = raw
+	return &copy
+}
+
 func endpointLabel(ep db.EndpointAsset) string {
+	path := endpointPath(ep)
+	if ep.Method == "" {
+		return path
+	}
+	return ep.Method + " " + path
+}
+
+// endpointPath는 자산 URL의 경로다. URL을 읽지 못하면 원문 대신 고정 표시를 쓴다.
+func endpointPath(ep db.EndpointAsset) string {
 	path := "[invalid endpoint URL]"
 	if u, err := url.Parse(ep.URL); err == nil {
 		path = u.EscapedPath()
@@ -554,10 +703,7 @@ func endpointLabel(ep db.EndpointAsset) string {
 			path = "/"
 		}
 	}
-	if ep.Method == "" {
-		return path
-	}
-	return ep.Method + " " + path
+	return path
 }
 
 // endpointRequested는 endpoint 자산에 이 회차 E② 전송 요청이 있었는지다. 메서드가 같고(자산 메서드가 비면 아무 메서드)
