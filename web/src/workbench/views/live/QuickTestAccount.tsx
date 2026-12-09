@@ -173,6 +173,7 @@ export function QuickTestAccount({
     { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
   ];
   const find = (label: string) => rows?.find((a) => a.ref === label);
+  const adminAccount = find(labelC);
 
   function save() {
     // 값은 여기서 한 번 읽고 바로 비운다(보내지 않는 경우도)
@@ -355,8 +356,10 @@ export function QuickTestAccount({
   const foot = (
     <>
       <p className={s.help}>
-        관리자 C의 자격을 저장할 때 먼저 검증 전용으로 설정합니다. 검증 전용 계정은 모델 점검에서 제외하고 프로그램
-        검증에만 씁니다. 진행 중인 회차에는 다음 회차부터 반영돼요. 일부 학습 로그인 재현은 즉시 멈출 수 있습니다.
+        계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
+        {adminAccount
+          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 후보 검증의 로그인은 즉시 멈출 수 있습니다."
+          : null}
       </p>
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
@@ -396,14 +399,14 @@ export function QuickTestAccount({
           );
         })}
         <div className={s["acct-rows-foot"]}>
-          {rows && find(labelC)?.verificationOnly !== null && find(labelC) ? (
+          {rows && adminAccount && adminAccount.verificationOnly !== null ? (
             <button
               className={cx(s.btn, s.sm)}
               type="button"
               disabled={busy}
-              onClick={() => changeVerificationOnly(labelC, !find(labelC)?.verificationOnly)}
+              onClick={() => changeVerificationOnly(labelC, !adminAccount.verificationOnly)}
             >
-              {find(labelC)?.verificationOnly ? "관리자 C 검증 전용 해제" : "관리자 C 검증 전용으로 설정"}
+              {adminAccount.verificationOnly ? "계정 C 검증 전용 해제" : "계정 C 검증 전용으로 설정"}
             </button>
           ) : null}
           {foot}
