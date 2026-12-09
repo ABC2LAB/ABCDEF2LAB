@@ -18,6 +18,7 @@ import {
   NO_SPACE_USERNAME,
   type ProductTargetRef,
   setAccountCredential,
+  setAccountVerificationOnly,
   type TargetAccount,
   validAccountCredential,
 } from "../../live/accounts";
@@ -207,6 +208,14 @@ export function AccountManager({
                         {a.credentialConfigured ? "자격 등록됨" : "자격 없음"}
                       </span>
                       <LoginMethodTag account={a} />
+                      {a.verificationOnly === true ? (
+                        <span className={cx(s.tag, s.in)} title="모델 점검에는 싣지 않고 프로그램 검증에만 씁니다.">
+                          검증 전용
+                        </span>
+                      ) : null}
+                      {a.verificationOnly === null ? (
+                        <span className={cx(s.tag, s.out)}>검증 전용 확인 못 함</span>
+                      ) : null}
                       <span className={s["acct-acts"]}>
                         <button
                           className={cx(s.btn, s.sm)}
@@ -236,6 +245,24 @@ export function AccountManager({
                             }
                           >
                             자격 지우기
+                          </button>
+                        ) : null}
+                        {a.verificationOnly !== null ? (
+                          <button
+                            className={cx(s.btn, s.sm)}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              doWrite(
+                                (id, l) =>
+                                  setAccountVerificationOnly(id, l, !a.verificationOnly).then((confirmed) => {
+                                    if (!confirmed) throw new Error("verification_only_not_confirmed");
+                                  }),
+                                a.ref,
+                              )
+                            }
+                          >
+                            {a.verificationOnly ? "검증 전용 해제" : "검증 전용으로 설정"}
                           </button>
                         ) : null}
                       </span>
@@ -300,6 +327,12 @@ export function AccountManager({
                   );
                 })}
               </ul>
+            ) : null}
+            {others && others.length > 0 ? (
+              <p className={s.help}>
+                검증 전용은 모델 점검에서 제외하고 프로그램 검증에만 씁니다. 진행 중인 회차에는 다음 회차부터 반영돼요.
+                일부 학습 로그인 재현은 즉시 멈출 수 있습니다.
+              </p>
             ) : null}
           </>
         ) : null}

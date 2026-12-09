@@ -40,6 +40,8 @@ export type TargetAccount = {
    */
   roleReconfirmRequired: boolean;
   previousRole: AccountRole | null;
+  /** 검증 전용 진술. null 은 서버 응답의 표시·주체·시각 짝을 확인하지 못한 상태다. */
+  verificationOnly: boolean | null;
 };
 
 /** 계정 역할 진술 값(서버 diagnosisprep.AccountRoleMember · AccountRoleAdmin) */
@@ -326,6 +328,7 @@ export async function getAccounts(target: ProductTargetRef | null): Promise<Targ
       loginMethod: parseLoginMethod(a.login_method),
       // 재확인 필요는 진술이 없을 때만 받는다(서버 응답 검증과 같은 짝). 어긋나면 둘 다 모름으로 둔다.
       ...accountRoleState(a),
+      verificationOnly: accountVerificationOnly(a),
     });
   }
   return { accounts };
@@ -341,6 +344,17 @@ function accountRoleState(
   if (reconfirm && (role !== null || previous === null))
     return { role: null, roleReconfirmRequired: false, previousRole: null };
   return { role, roleReconfirmRequired: reconfirm, previousRole: reconfirm ? previous : null };
+}
+
+/** 검증 전용 진술은 표시·주체·시각이 함께 있거나 함께 없어야 한다(계약 §2-2). */
+function accountVerificationOnly(a: Record<string, unknown>): boolean | null {
+  const stated = a.verification_only;
+  const by = a.verification_only_stated_by;
+  const at = a.verification_only_stated_at;
+  if ((stated === undefined || stated === false) && by === undefined && at === undefined) return false;
+  if (stated === true && typeof by === "string" && by.length > 0 && typeof at === "string" && validUTCInstant(at))
+    return true;
+  return null;
 }
 
 // ---------- 실 API (쓰기) ----------
@@ -615,6 +629,19 @@ export async function setAccountRole(targetId: string, label: string, role: Acco
   return role === null ? got.role === null && !got.roleReconfirmRequired : got.role === role;
 }
 
+/**
+ * 계정의 검증 전용 진술(§2-2). 역할·자격과 독립적이며, PUT·DELETE 모두 본문 없이 보낸다.
+ * 응답의 표시·주체·시각이 같은 상태인지 확인한 뒤에만 성공으로 돌려준다.
+ */
+export async function setAccountVerificationOnly(targetId: string, label: string, enabled: boolean): Promise<boolean> {
+  if (!ACCOUNT_LABEL.test(label)) throw new Error("invalid_account_label");
+  const res = await apiFetch<unknown>(`${accountsBase(targetId)}/${encodeURIComponent(label)}/verification-only`, {
+    method: enabled ? "PUT" : "DELETE",
+    redirect: "error",
+  });
+  return isObj(res) && isObj(res.account) && accountVerificationOnly(res.account) === enabled;
+}
+
 /** 역할 표시 글(화면) */
 export const ACCOUNT_ROLE_TEXT: Record<AccountRole, string> = { member: "일반 회원", admin: "관리자" };
 
@@ -642,6 +669,7 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   invalid_account_role: "역할은 일반 회원 · 관리자 중 하나만 고를 수 있습니다.",
   account_credential_required: "역할은 자격(아이디 · 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
   role_not_confirmed: "서버가 역할 저장을 확인하지 못했습니다. 목록을 다시 읽어 역할 표시를 확인하세요.",
+  verification_only_not_confirmed: "서버가 검증 전용 진술을 확인하지 못했습니다. 계정 목록을 다시 읽으세요.",
   credential_not_confirmed:
     "서버가 자격 등록을 확인하지 못했습니다. 목록의 '자격 등록됨' 표시를 확인하고 다시 입력하세요.",
 };

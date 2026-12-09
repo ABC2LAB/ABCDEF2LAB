@@ -4378,6 +4378,26 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
         sent.push(String(init?.body ?? ""));
         const label = p.split("/accounts/")[1]?.split("/")[0];
         if (m === "POST" && p.endsWith("/accounts")) rows.push({ label: JSON.parse(String(init?.body)).label });
+        if (p.endsWith("/verification-only")) {
+          rows = rows.map((r) =>
+            r.label === label
+              ? {
+                  ...r,
+                  verification_only: true,
+                  verification_only_stated_by: "ARTEX",
+                  verification_only_stated_at: "2026-12-10T00:00:00Z",
+                }
+              : r,
+          );
+          return {
+            account: {
+              label,
+              verification_only: true,
+              verification_only_stated_by: "ARTEX",
+              verification_only_stated_at: "2026-12-10T00:00:00Z",
+            },
+          } as never;
+        }
         if (p.endsWith("/credential")) {
           rows = rows.map((r) => (r.label === label ? { ...r, credential_configured: true } : r));
           return { account: { label, credential_configured: true } } as never;
@@ -4475,6 +4495,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
       "POST /accounts",
       "PUT /accounts/tester-a/credential",
       "POST /accounts",
+      "PUT /accounts/tester-c/verification-only",
       "PUT /accounts/tester-c/credential",
       "PUT /accounts/tester-a/role",
       "PUT /accounts/tester-c/role",
