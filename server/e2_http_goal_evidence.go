@@ -15,7 +15,7 @@ const (
 		"Values first seen without a session or in the requesting account's own traffic do not count, and pages without an object ID (dashboard, profile, lists) never count. " +
 		"A session issued to an account signed up during the run has no registered account reference; values first seen in its responses cannot establish an owner. " +
 		"For the requesting account, a value counts only on its first exact request (method and URL) using that value, or repeats of that request, and only if the first request followed the value's appearance in another registered account's traffic. " +
-		"IDs tried earlier by guessing cannot count for that account later. " +
+		"IDs tried earlier by guessing cannot count as proof for that account later; probing other IDs is still useful for finding candidates. " +
 		"Use an object ID or name that one test account created or received, request that exact URL with both test accounts' sessions (Bash through the approved route), compare the responses, " +
 		"then prove the goal with the fact that records the comparison."
 )
