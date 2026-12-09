@@ -399,10 +399,19 @@ export function responseCutOf(read: CallRead, curl: number, occ: number): Respon
 
 /** 요청 글: 요청 줄(HTTP 판은 명령에 없어 적지 않는다) · 명령에 적힌 헤더 · 본문 */
 export type RequestMsg = { line: string; headers: ReadonlyArray<readonly [string, string]>; body: string | null };
-/** 요청 상세의 실제 경로가 있으면 그 경로(질의는 명령의 것), 없으면 명령의 경로 */
+/**
+ * 보일 경로 · 질의: 경로에 이미 질의가 붙어 있으면(관측 행의 실제 요청 경로 원문 — 질의까지 남음) 그 질의만,
+ * 없으면 명령의 질의를 붙인다. 두 곳의 질의를 겹쳐 '?x=1?x=1' 로 보이지 않게 한다
+ */
+export function pathQueryOf(path: string, cmdQuery: string): { path: string; query: string } {
+  const q = path.indexOf("?");
+  return q >= 0 ? { path: path.slice(0, q), query: path.slice(q) } : { path, query: cmdQuery };
+}
+
+/** 요청 상세의 실제 경로가 있으면 그 경로(질의는 그 경로에 없을 때만 명령의 것), 없으면 명령의 경로 */
 export function requestMsgOf(c: CurlReq, method: string, path: string | null): RequestMsg {
-  const p = path && !PATH_SLOT.test(path) ? path : c.path;
-  return { line: `${method} ${p}${c.query}`, headers: c.headers, body: c.body };
+  const pq = pathQueryOf(path && !PATH_SLOT.test(path) ? path : c.path, c.query);
+  return { line: `${method} ${pq.path}${pq.query}`, headers: c.headers, body: c.body };
 }
 
 /** 글 상자 한 줄의 갈래: 요청 · 상태 줄, 헤더, 빈 줄, 본문 */

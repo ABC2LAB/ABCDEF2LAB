@@ -34,6 +34,7 @@ import {
   type MsgLine,
   markedLines,
   pairCurls,
+  pathQueryOf,
   prettyOutput,
   RESULT_UNKNOWN,
   type ResponseCut,
@@ -700,6 +701,7 @@ function RequestViewer({
               if (!x) return null;
               const p = pairs[i];
               const c = p && p.curl >= 0 ? reads[q.callIndex]?.shell.curls[p.curl] : undefined;
+              const pq = pathQueryOf(x.path, c?.query ?? "");
               return (
                 <button
                   key={q.step.id}
@@ -716,9 +718,9 @@ function RequestViewer({
                     {c?.host ?? "—"}
                   </span>
                   <span className={cx(s.m, s[q.step.method])}>{q.step.method}</span>
-                  <span className={cx(s.p, s["rqv-cell"])} title={`${x.path}${c?.query ?? ""}` || undefined}>
-                    <PathText p={x.path} />
-                    {c?.query ? <span className={s["rqv-dim"]}>{c.query}</span> : null}
+                  <span className={cx(s.p, s["rqv-cell"])} title={`${pq.path}${pq.query}` || undefined}>
+                    <PathText p={pq.path} />
+                    {pq.query ? <span className={s["rqv-dim"]}>{pq.query}</span> : null}
                   </span>
                   <ResultMark word={x.word} />
                   <span className={s["rqv-cell"]}>{q.traits?.media ? MEDIA_TEXT[q.traits.media] : "—"}</span>

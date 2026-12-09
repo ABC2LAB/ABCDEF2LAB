@@ -14,6 +14,7 @@ import {
   markedLines,
   pairCurls,
   pathHit,
+  pathQueryOf,
   requestLines,
   requestMsgOf,
   responseCutOf,
@@ -274,6 +275,30 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   );
 });
 
+it("관측 행의 실제 경로에 질의가 있으면 그 질의 한 번만 — 요청 상세를 못 읽은 요청의 표 · 요청 줄 (#1242 리뷰)", async () => {
+  // 서버는 observed_endpoint 에 질의까지 싣는다(remediation/context_observed_test.go 'GET /api/users/42?x=1')
+  const e = entry();
+  e.context = {
+    observations: [
+      {
+        evidence_ref: "ev-2",
+        method: "GET",
+        endpoint: "GET /{segment}/{resource}",
+        observed_endpoint: "GET /users/v1?page=2",
+      },
+    ],
+  } as RemediationEntry["context"];
+  vi.mocked(readE2RequestDetail).mockImplementation(async (_task, _call, attempt) =>
+    attempt === A1 ? detail(A1, "/users/v1/_debug", 200) : { ok: false, why: "not_found", status: 404 },
+  );
+  const { dialog, rows } = openViewer(e);
+  await waitFor(() => expect(cells(rows()[0] as HTMLElement)[4]).toBe("/users/v1/_debug"));
+  const row = rows()[1] as HTMLElement;
+  expect(cells(row)[4]).toBe("/users/v1?page=2");
+  expect(row.children[4]).toHaveAttribute("title", "/users/v1?page=2");
+  fireEvent.click(row);
+  await waitFor(() => expect(textLines(pane(dialog, "요청"))[0]).toBe("GET /users/v1?page=2"));
+});
 it("요청 칸: 명령의 curl 을 다시 그린 요청 글 — 경로는 E② 실제 경로, 헤더는 명령에 적힌 것(아는 변수는 값으로), [명령]은 그 curl 줄만 칠한다", async () => {
   const { dialog } = openViewer();
   const req = pane(dialog, "요청");
@@ -769,6 +794,11 @@ it("요청 · 응답 글: 요청 줄은 실제 경로 + 명령의 질의(HTTP �
   expect(msg.line).toBe("POST /a/77?q=1");
   // 일반화 틀이면 명령의 경로
   expect(requestMsgOf(c, "POST", "/a/{id}").line).toBe("POST /a/{x}?q=1");
+  // 실제 경로에 질의가 이미 있으면 그 질의만(명령의 질의를 또 붙이지 않음)
+  expect(requestMsgOf(c, "POST", "/a/77?q=2").line).toBe("POST /a/77?q=2");
+  expect(pathQueryOf("/a/77?q=2", "?q=1")).toEqual({ path: "/a/77", query: "?q=2" });
+  expect(pathQueryOf("/a/77", "?q=1")).toEqual({ path: "/a/77", query: "?q=1" });
+  expect(pathQueryOf("/a/77", "")).toEqual({ path: "/a/77", query: "" });
   expect(requestLines(msg, false).map((l) => [l.kind, l.text])).toEqual([
     ["start", "POST /a/77?q=1"],
     ["header", "Host: t.test"],
