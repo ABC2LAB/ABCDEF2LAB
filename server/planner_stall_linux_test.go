@@ -138,6 +138,10 @@ func startStallLoop(t *testing.T, intentOpen, refuse bool) (*Task, int64, *stall
 // 머리말 라운드를 돌리고, 그것도 0개면 열린 목표를 planner_no_direction 미결로 닫아 작업이 끝난다. 모델 호출은 두 번뿐이다.
 func TestPlannerLoopClosesStalledGoalsOwnedPostgres(t *testing.T) {
 	task, goal, provider, _, ctx := startStallLoop(t, false, false)
+	otherGoal, err := task.Store.AddGoal(map[string]any{"text": "Test other vulnerability types."}, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
 	task.Notify()
 	for task.lifecycleSnapshot().Status != "done" {
 		if ctx.Err() != nil {
@@ -145,9 +149,11 @@ func TestPlannerLoopClosesStalledGoalsOwnedPostgres(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	node, err := task.Store.GetNode(goal)
-	if err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
-		t.Fatalf("목표가 멈춤 미결로 닫히지 않음: %+v %v", node, err)
+	for _, id := range []int64{goal, otherGoal} {
+		node, err := task.Store.GetNode(id)
+		if err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
+			t.Fatalf("목표 %d가 멈춤 미결로 닫히지 않음: %+v %v", id, node, err)
+		}
 	}
 	time.Sleep(300 * time.Millisecond)
 	inputs := provider.snapshot()
@@ -274,6 +280,34 @@ func TestPlannerLoopProducedClosedIntentWithNotifyOwnedPostgres(t *testing.T) {
 	}
 	if node, err := task.Store.GetNode(goal); err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
 		t.Fatalf("goal conclusion after produced round: %+v %v", node, err)
+	}
+}
+
+// 첫 빈 라운드를 센 뒤, 다음 라운드 도중 이전 의도의 완료 알림이 쌓이면 그 알림을 먼저 처리한다.
+// 알림을 무시하면 두 번째 빈 라운드로 잘못 세어 목표가 2번 호출 뒤 닫힌다.
+func TestPlannerLoopQueuedCompletionPreventsEarlyCloseOwnedPostgres(t *testing.T) {
+	task, goal, provider, _, ctx := startStallLoop(t, false, false)
+	intents, err := task.Store.ListByKind(db.KindIntent, 10)
+	if err != nil || len(intents) != 1 {
+		t.Fatalf("prior intent fixture: %d %v", len(intents), err)
+	}
+	provider.setOnRound(func(round int) {
+		if round == 2 {
+			task.NotifyDone(intents[0].ID)
+		}
+	})
+	task.Notify()
+	for task.lifecycleSnapshot().Status != "done" {
+		if ctx.Err() != nil {
+			t.Fatalf("queued completion was not handled: %d calls", len(provider.snapshot()))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls := len(provider.snapshot()); calls != plannerStallRoundLimit+3 {
+		t.Fatalf("queued completion was counted as an empty round: %d calls", calls)
+	}
+	if node, err := task.Store.GetNode(goal); err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
+		t.Fatalf("goal conclusion after queued completion: %+v %v", node, err)
 	}
 }
 

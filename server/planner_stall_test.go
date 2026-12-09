@@ -1,8 +1,11 @@
 package server
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 // 멈춤 셈: 의도 0개 라운드 뒤 바로 다시 보고, '멈춤' 머리말 라운드가 연달아 plannerStallRoundLimit번 0개면 닫는다. 진행 중 일,
@@ -45,5 +48,26 @@ func TestPlannerStallStep(t *testing.T) {
 	}
 	if plannerStallRoundLimit != 2 {
 		t.Fatalf("table assumes a limit of 2, got %d", plannerStallRoundLimit)
+	}
+}
+
+// 의도·목표 저장소를 읽지 못하면 빈 그래프로 판정하지 않고 기존 멈춤 셈을 유지한다.
+func TestReadPlannerIdleGraphFailureKeepsStreak(t *testing.T) {
+	pool, err := sql.Open("pgx", "postgres:///synthetic-unused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	task := &Task{ID: "unreadable-graph", Store: (&db.DB{DB: pool}).Exploration(1)}
+	idle := readPlannerIdle(task, &plannerRefusalWaker{})
+	if idle.ok {
+		t.Fatalf("closed graph storage treated as readable: %+v", idle)
+	}
+	stall := plannerStall{idleStalledRounds: 1}
+	recheck, close := stall.step(plannerRoundResult{stalledLead: true}, idle)
+	if recheck || close || stall.idleStalledRounds != 1 {
+		t.Fatalf("graph read failure changed stall count: recheck=%v close=%v count=%d", recheck, close, stall.idleStalledRounds)
 	}
 }
