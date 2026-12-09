@@ -260,6 +260,10 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 			var classes []string
 			for _, g := range goals {
 				classes = append(classes, g.VulnClass)
+				// 준비 서버는 상한을 넘는 고정 목표가 있으면 실행을 거절한다(validFirstDiagnosisGoals).
+				if len(g.Text) > server.MaxFirstDiagnosisGoalTextBytes {
+					t.Fatalf("%q goal exceeds preparation limit: %d bytes", g.VulnClass, len(g.Text))
+				}
 				// 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다(발견이 없어도 닫힌다).
 				if !strings.Contains(g.Text, "This goal is met once that testing has been done, whether or not a vulnerability is found.") {
 					t.Fatalf("goal can only close on a finding: %q", g.Text)
@@ -297,9 +301,9 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalOtherTypesCoverage+" "+goalMetWithoutFinding) || strings.Contains(common, goalOtherTypesCoverage) {
 						t.Fatalf("other-type goal coverage list: %q", g.Text)
 					}
-					// 준비 서버의 고정 목표 상한(server/first_diagnosis_model_mode.go)은 2048바이트다.
-					if len(g.Text) > 2048 {
-						t.Fatalf("other-type goal exceeds preparation limit: %d bytes", len(g.Text))
+					// 이 목표는 모델 판단으로 닫히므로, 표면별 유형 시도·해당 없음 이유를 적은 fact로만 증명하게 한다(최민준 리뷰 2026-12-09).
+					if !strings.Contains(g.Text, "Prove this goal only with a fact that lists each discovered input and endpoint with the kinds tried on it and, for each kind not tried, why it does not apply") {
+						t.Fatalf("other-type goal closure: %q", g.Text)
 					}
 				}
 			}
