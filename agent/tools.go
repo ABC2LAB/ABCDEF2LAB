@@ -1293,6 +1293,10 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			g, _ := t.ts.ListByKind(db.KindGoal, 100)
+			// 미결로 닫힌 목표의 "시험하지 못한 것" 목록은 모델에 주지 않는다(withoutCoverageGaps).
+			for i := range g {
+				g[i] = withoutCoverageGaps(g[i])
+			}
 			return jsonResult(g)
 		})
 }
@@ -1392,7 +1396,13 @@ func (t *ToolSet) settleGoals(trigger int64) (total, abandoned int) {
 // closeCoverageGoalUnresolved는 같은 거절이 상한만큼 이어진 그 밖 유형 목표를 미결(abandoned)로 닫는다(작업 54). 판단
 // 불가이지 '취약점 없음'이 아니다(절대 규칙 5). 닫지 못했거나 이미 결론이 난 목표면 거절만 돌려준다.
 func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d coverageGoalDecision) actool.Result {
-	won, err := t.ts.AbandonOpenGoal(goal, d.unresolved)
+	gaps, err := json.Marshal(d.gaps)
+	if err != nil || d.gaps == nil {
+		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 목록을 만들지 못함", t.ts.ID(), goal)
+		return actool.Errorf(d.refusal)
+	}
+	// 닫기와 "시험하지 못한 것" 목록(회차 기록·보고서가 읽음)을 한 UPDATE로 남긴다(최민준 #1240 조건 1).
+	won, err := t.ts.AbandonOpenGoalWithPayload(goal, d.unresolved, CoverageGapPayloadKey, gaps)
 	if err != nil {
 		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 닫기 실패 오류 유형=%T", t.ts.ID(), goal, err)
 		return actool.Errorf(d.refusal)

@@ -125,7 +125,11 @@ func (r *E2HTTPRuntime) closeUnresolvableGoals(ctx context.Context, t *e2HTTPRun
 }
 
 // taskGoalConclusion은 작업 목표 하나의 결론이다(진단 로그 run_summary·보고서가 같은 값으로 센다).
-type taskGoalConclusion struct{ state, class, reason string }
+type taskGoalConclusion struct {
+	state, class, reason string
+	// gaps는 시험 범위 반복 거절로 미결이 된 목표의 "시험하지 못한 것" 목록이다(작업 54). 없거나 판이 다르면 nil이다.
+	gaps *agent.CoverageGapRecord
+}
 
 // unresolvedGoalReasons는 프로그램이 목표를 미결로 닫는 사유 어휘다. 계정 부족(이 파일)과 그 밖 유형 목표의 시험 범위 확인
 // 반복 거절(agent prove_goal, 작업 54)이다. 진단 로그 사유 어휘·보고서 문구와 같은 값이다.
@@ -137,24 +141,39 @@ var unresolvedGoalReasons = map[string]bool{
 
 // readTaskGoalConclusions는 작업의 목표를 id 순으로 읽는다. 미결(abandoned) 사유가 비었거나 어휘 밖이면 unknown이다.
 func readTaskGoalConclusions(ctx context.Context, q firstDiagnosisQuerier, task int64) ([]taskGoalConclusion, error) {
-	rows, err := q.QueryContext(ctx, `SELECT n.state, COALESCE(n.blocked_reason,''), COALESCE(n.payload->>'vulnclass','') FROM tasks t
- JOIN exploration_nodes n ON n.exploration_id=t.exploration_id WHERE t.id=$1 AND n.kind='goal' ORDER BY n.id`, task)
+	rows, err := q.QueryContext(ctx, `SELECT n.state, COALESCE(n.blocked_reason,''), COALESCE(n.payload->>'vulnclass',''), COALESCE(n.payload->>$2,'') FROM tasks t
+ JOIN exploration_nodes n ON n.exploration_id=t.exploration_id WHERE t.id=$1 AND n.kind='goal' ORDER BY n.id`, task, agent.CoverageGapPayloadKey)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []taskGoalConclusion
 	for rows.Next() {
-		var state, reason, vulnClass string
-		if err := rows.Scan(&state, &reason, &vulnClass); err != nil {
+		var state, reason, vulnClass, gapsRaw string
+		if err := rows.Scan(&state, &reason, &vulnClass, &gapsRaw); err != nil {
 			return nil, err
 		}
 		if state == db.GoalStateAbandoned && !unresolvedGoalReasons[reason] {
 			reason = "unknown"
 		}
-		out = append(out, taskGoalConclusion{state: state, class: goalLogClass(vulnClass), reason: reason})
+		c := taskGoalConclusion{state: state, class: goalLogClass(vulnClass), reason: reason}
+		if state == db.GoalStateAbandoned && gapsRaw != "" {
+			c.gaps = readCoverageGaps(task, reason, gapsRaw)
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// readCoverageGaps는 미결 목표의 시험하지 못한 것 목록을 읽는다. 판이 다르거나 사유가 목표 사유와 다르면 버리고 서버 로그에
+// 남긴다(보고서·회차 기록에는 목록 없이 사유만 남는다).
+func readCoverageGaps(task int64, reason, raw string) *agent.CoverageGapRecord {
+	var gaps agent.CoverageGapRecord
+	if err := json.Unmarshal([]byte(raw), &gaps); err != nil || gaps.Version != agent.CoverageGapVersion || gaps.Reason != reason {
+		log.Printf("[goals] task %d 미결 목표의 시험 범위 목록을 읽지 못해 뺌", task)
+		return nil
+	}
+	return &gaps
 }
 
 // goalLogSummary는 목표 결론을 진단 로그 요약으로 센다. met·abandoned 밖(open)은 열린 목표다.
@@ -186,7 +205,26 @@ func reportGoals(goals []taskGoalConclusion) *report.DiagnosticGoals {
 	for _, g := range goals {
 		if g.state == db.GoalStateAbandoned {
 			out.UnresolvedGoals = append(out.UnresolvedGoals, report.DiagnosticUnresolvedGoal{Class: g.class, Reason: g.reason})
+			if g.gaps != nil {
+				out.CoverageGaps = append(out.CoverageGaps, reportCoverageGaps(g.class, g.reason, g.gaps))
+			}
 		}
+	}
+	return out
+}
+
+// reportCoverageGaps는 미결 목표의 시험하지 못한 것 목록을 보고서 모양으로 옮긴다.
+func reportCoverageGaps(class, reason string, g *agent.CoverageGapRecord) report.DiagnosticCoverageGaps {
+	out := report.DiagnosticCoverageGaps{Class: class, Reason: reason, Cause: g.Cause, Repeats: g.Repeats,
+		UncoveredTotal: g.UncoveredTotal, UnsentTotal: g.UnsentTotal, UnregisteredTotal: g.UnregisteredTotal}
+	for _, s := range g.Uncovered {
+		out.Uncovered = append(out.Uncovered, report.DiagnosticCoverageGapSurface{Method: s.Method, Path: s.Path, Missing: s.Missing})
+	}
+	for _, s := range g.Unsent {
+		out.Unsent = append(out.Unsent, report.DiagnosticCoverageGapSurface{Method: s.Method, Path: s.Path})
+	}
+	for _, r := range g.Unregistered {
+		out.Unregistered = append(out.Unregistered, report.DiagnosticCoverageGapSurface{Method: r.Method, Path: r.Path})
 	}
 	return out
 }

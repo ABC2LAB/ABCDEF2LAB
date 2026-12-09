@@ -645,6 +645,25 @@ func TestProveGoalClosesOtherTypesGoalAfterRepeatedRefusal(t *testing.T) {
 	if isErr, text := f.prove(t, ctx, f.other); !isErr || !strings.Contains(text, "closed as unresolved by the host") {
 		t.Fatalf("closed goal proved again: %s", text)
 	}
+	// 닫을 때 시험하지 못한 것 목록이 목표에 남는다(회차 기록·보고서가 읽음). 모델에 주는 list_goals·node_detail에는 없다.
+	node, err := f.store.GetNode(f.other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]json.RawMessage
+	_ = json.Unmarshal(node.Payload, &payload)
+	var gaps CoverageGapRecord
+	if err := json.Unmarshal(payload[CoverageGapPayloadKey], &gaps); err != nil || gaps.Reason != GoalUnresolvedCoverageIncomplete || gaps.UncoveredTotal != 2 || len(gaps.Uncovered) != 2 ||
+		gaps.Uncovered[0].AssetID != f.read || gaps.Uncovered[0].Path != "/api/items/42" || len(gaps.Uncovered[0].Missing) != len(coverageKinds) || payload["text"] == nil {
+		t.Fatalf("gap record not stored: %v %s", err, node.Payload)
+	}
+	for name, tool := range map[string]actool.CoreTool{"list_goals": f.tools.listGoals(), "node_detail": f.tools.nodeDetail()} {
+		in, _ := json.Marshal(map[string]any{"id": f.other})
+		result, err := tool.Call(ctx, in, nil)
+		if out := fmt.Sprint(result.Content); err != nil || result.IsError || strings.Contains(out, CoverageGapPayloadKey) || !strings.Contains(out, "abandoned") {
+			t.Fatalf("%s shows the gap record: %v %s", name, err, out)
+		}
+	}
 	if err := logger.Close(); err != nil {
 		t.Fatal(err)
 	}

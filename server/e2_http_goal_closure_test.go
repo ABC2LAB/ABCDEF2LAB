@@ -461,10 +461,33 @@ func TestReadTaskGoalConclusionsCoverageReasons(t *testing.T) {
 		t.Fatalf("goals %d %v", len(goals), err)
 	}
 	slices.SortFunc(goals, func(a, b *db.Node) int { return cmp.Compare(a.ID, b.ID) })
+	// 첫 목표에는 시험하지 못한 것 목록을, 둘째에는 판이 다른 목록을 남긴다(읽지 않고 버려야 함).
+	record := agent.CoverageGapRecord{Version: agent.CoverageGapVersion, Reason: agent.GoalUnresolvedCoverageIncomplete, Repeats: 3,
+		Uncovered: []agent.CoverageGapSurface{{AssetID: 11, Method: "GET", Path: "/api/items/42", Missing: []string{"injection"}}}, UncoveredTotal: 7,
+		Unsent: []agent.CoverageGapSurface{}, Unregistered: []agent.CoverageGapRequest{}}
+	good, _ := json.Marshal(record)
+	stale := record
+	stale.Version, stale.Reason = "coverage-gaps/v0", agent.GoalUnresolvedCoverageUnavailable
+	staleRaw, _ := json.Marshal(stale)
 	for i, g := range goals {
-		if won, err := store.AbandonOpenGoal(g.ID, reasons[i]); err != nil || !won {
+		var won bool
+		switch i {
+		case 0:
+			won, err = store.AbandonOpenGoalWithPayload(g.ID, reasons[i], agent.CoverageGapPayloadKey, good)
+		case 1:
+			won, err = store.AbandonOpenGoalWithPayload(g.ID, reasons[i], agent.CoverageGapPayloadKey, staleRaw)
+		default:
+			won, err = store.AbandonOpenGoal(g.ID, reasons[i])
+		}
+		if err != nil || !won {
 			t.Fatalf("abandon %d: %v %v", g.ID, won, err)
 		}
+	}
+	if won, err := store.AbandonOpenGoalWithPayload(goals[0].ID, reasons[0], agent.CoverageGapPayloadKey, good); err != nil || won {
+		t.Fatalf("closed goal closed again: %v %v", won, err)
+	}
+	if _, err := store.AbandonOpenGoalWithPayload(goals[0].ID, reasons[0], agent.CoverageGapPayloadKey, []byte("{")); !errors.Is(err, db.ErrCoverageGoalPayload) {
+		t.Fatalf("invalid payload accepted: %v", err)
 	}
 	conclusions, err := readTaskGoalConclusions(context.Background(), d.DB, row.ID)
 	if err != nil {
@@ -475,14 +498,26 @@ func TestReadTaskGoalConclusionsCoverageReasons(t *testing.T) {
 		t.Fatalf("conclusions %+v", conclusions)
 	}
 	for i, c := range conclusions {
-		if c.state != db.GoalStateAbandoned || c.class != goalLogClassOther || c.reason != want[i] {
+		if c.state != db.GoalStateAbandoned || c.class != goalLogClassOther || c.reason != want[i] || (c.gaps != nil) != (i == 0) {
 			t.Fatalf("conclusion %d %+v", i, c)
 		}
+	}
+	if g := conclusions[0].gaps; g.UncoveredTotal != 7 || g.Uncovered[0].Path != "/api/items/42" {
+		t.Fatalf("gaps %+v", g)
+	}
+	// 회차 기록(진단 실행 조회)의 목표 칸에 목록이 실린다.
+	run, err := json.Marshal(diagnosisRunGoalsOf(conclusions))
+	if err != nil || !strings.Contains(string(run), `"unresolved_coverage":[{"class":"other","version":"coverage-gaps/v1"`) || !strings.Contains(string(run), `"path":"/api/items/42"`) || !strings.Contains(string(run), `"uncovered_total":7`) {
+		t.Fatalf("run goals %s", run)
 	}
 	if summary := goalLogSummary(conclusions); summary.Unresolved != 3 || len(summary.UnresolvedGoals) != 3 || summary.UnresolvedGoals[0].Reason != agent.GoalUnresolvedCoverageIncomplete {
 		t.Fatalf("진단 로그 목표 요약 %+v", summary)
 	}
-	if r := reportGoals(conclusions); r == nil || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 기록 미완") || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 확인 불가") {
+	r := reportGoals(conclusions)
+	if r == nil || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 기록 미완") || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 확인 불가") {
 		t.Fatalf("보고서 목표 %+v", r)
+	}
+	if sections := report.DiagnosticCoverageGapSections(r); len(sections) != 1 || sections[0].Omitted != 6 || !strings.HasPrefix(sections[0].Items[0], "GET /api/items/42") {
+		t.Fatalf("보고서 시험하지 못한 것 %+v", sections)
 	}
 }

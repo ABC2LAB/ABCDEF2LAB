@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -69,3 +70,23 @@ WHERE exploration_id=$1 AND kind=$2 AND payload ? $3 ORDER BY id LIMIT $4`, s.ex
 	}
 	return out, false, nil
 }
+
+// AbandonOpenGoalWithPayload는 AbandonOpenGoal처럼 열린(open) 목표 하나를 abandoned로 닫고 사유를 남기면서, payload의 칸 key를
+// value(JSON)로 같은 UPDATE에서 쓴다(작업 54: 미결로 닫힌 그 밖 유형 목표의 "시험하지 못한 것" 목록). 닫기와 목록이 따로
+// 저장되어 한쪽만 남지 않게 한다. 이미 met·abandoned면 바꾸지 않고 false다.
+func (s *ExplorationStore) AbandonOpenGoalWithPayload(id int64, reason, key string, value []byte) (bool, error) {
+	if key == "" || !json.Valid(value) {
+		return false, ErrCoverageGoalPayload
+	}
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET state='abandoned', blocked_reason=NULLIF($3,''), payload=payload || jsonb_build_object($4::text, $5::jsonb), content_version=content_version+1, completed_at=now()
+WHERE id=$1 AND exploration_id=$2 AND kind='goal' AND state='open'`, id, s.expID, reason, key, string(value))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ErrCoverageGoalPayload는 미결 목표에 남길 칸 이름이 비었거나 값이 JSON이 아닐 때다.
+var ErrCoverageGoalPayload = errors.New("coverage_goal_payload_invalid")
