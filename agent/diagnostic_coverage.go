@@ -540,11 +540,8 @@ func unregisteredRequestsVerdict(prefix string, requests []E2HTTPSentRequest, re
 	seen := map[E2HTTPSentRequest]bool{}
 	var distinct []E2HTTPSentRequest
 	for _, r := range requests {
-		path := r.Path
-		if path == "" {
-			path = "[path unavailable]"
-		}
-		key := E2HTTPSentRequest{Method: strings.ToUpper(r.Method), Path: path}
+		// 경로를 남기지 못한 송신은 빈 경로 그대로 기록한다. 거절 글은 sentPathLabel을 쓴다.
+		key := E2HTTPSentRequest{Method: strings.ToUpper(r.Method), Path: r.Path}
 		if !seen[key] {
 			seen[key] = true
 			distinct = append(distinct, key)
@@ -573,7 +570,7 @@ func unregisteredRequestsVerdict(prefix string, requests []E2HTTPSentRequest, re
 			fmt.Fprintf(&b, " and %d more", len(distinct)-i)
 			break
 		}
-		fmt.Fprintf(&b, " %s %s;", r.Method, r.Path)
+		fmt.Fprintf(&b, " %s %s;", r.Method, sentPathLabel(r.Path))
 	}
 	b.WriteString(" Register the tested endpoints with insert_assets, record their coverage with record_coverage, then call prove_goal again.")
 	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), unregistered: distinct}
@@ -692,6 +689,14 @@ func endpointLabel(ep db.EndpointAsset) string {
 		return path
 	}
 	return ep.Method + " " + path
+}
+
+// sentPathLabel은 전송 요청 경로의 표시다. 보호 값 검사로 비교 경로를 남기지 못한 송신은 경로가 비어 있다.
+func sentPathLabel(path string) string {
+	if path == "" {
+		return "[path unavailable]"
+	}
+	return path
 }
 
 // endpointPath는 자산 URL의 경로다. URL을 읽지 못하면 원문 대신 고정 표시를 쓴다.

@@ -190,7 +190,12 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 			}
 			sec := DiagnosticGapSection{Title: fmt.Sprintf("%s: %s %d개", head, title, total), Omitted: total - len(list)}
 			for _, s := range list {
-				item := strings.TrimSpace(s.Method + " " + s.Path)
+				path := s.Path
+				if path == "" {
+					// 보호 값 검사로 경로를 남기지 않은 송신이다.
+					path = "(경로를 남기지 않은 요청)"
+				}
+				item := strings.TrimSpace(s.Method + " " + path)
 				if len(s.Missing) > 0 {
 					kinds := make([]string, 0, len(s.Missing))
 					for _, k := range s.Missing {

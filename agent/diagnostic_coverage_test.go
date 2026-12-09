@@ -375,6 +375,19 @@ func TestCoverageGapRecordAtLimit(t *testing.T) {
 	if d.gaps == nil || d.gaps.UnregisteredTotal != 1 || d.gaps.Unregistered[0] != (CoverageGapRequest{Method: "PUT", Path: "/api/orders/7"}) {
 		t.Fatalf("unregistered %+v", d.gaps)
 	}
+	// 보호 값 검사로 경로를 남기지 못한 송신도 송신이다: endpoint 0개여도 받지 않고, 거절 글에는 경로 대신 고정 표시를 쓴다.
+	withheld := coverageGoalCheck(&fakeCoverageStore{}, 7, sentRequests(E2HTTPSentRequest{Method: "POST"}))
+	if withheld.refusal == "" || withheld.unavailable || !strings.Contains(withheld.refusal, "POST [path unavailable];") || len(withheld.unregistered) != 1 || withheld.unregistered[0].Path != "" {
+		t.Fatalf("withheld path send: %+v", withheld)
+	}
+	withheldRecord := coverageGapRecordOf(withheld, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit)
+	if withheldRecord.UnregisteredTotal != 1 || len(withheldRecord.Unregistered) != 1 || withheldRecord.Unregistered[0] != (CoverageGapRequest{Method: "POST", Path: ""}) {
+		t.Fatalf("withheld path record: %+v", withheldRecord)
+	}
+	withheldJSON, err := json.Marshal(withheldRecord)
+	if err != nil || !strings.Contains(string(withheldJSON), `"path":""`) || strings.Contains(string(withheldJSON), "[path unavailable]") {
+		t.Fatalf("withheld path JSON: %s, err=%v", withheldJSON, err)
+	}
 	// 확인하지 못한 거절
 	streaks = coverageRefusalStreaks{}
 	for range coverageRefusalRepeatLimit {

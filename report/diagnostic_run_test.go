@@ -103,14 +103,14 @@ func TestDiagnosticCoverageGapSections(t *testing.T) {
 			{Class: "other", Reason: "coverage_record_incomplete", Repeats: 3,
 				Uncovered: []DiagnosticCoverageGapSurface{{Method: "GET", Path: "/api/items/42", Missing: []string{"injection", "mass_assignment"}}}, UncoveredTotal: 205,
 				Unsent: []DiagnosticCoverageGapSurface{{Method: "POST", Path: "/api/login"}}, UnsentTotal: 1,
-				Unregistered: []DiagnosticCoverageGapSurface{{Method: "PUT", Path: "/api/orders/7"}}, UnregisteredTotal: 1},
+				Unregistered: []DiagnosticCoverageGapSurface{{Method: "PUT", Path: "/api/orders/7"}, {Method: "POST"}}, UnregisteredTotal: 2},
 			{Class: "other", Reason: "coverage_check_unavailable", Repeats: 3, Cause: "records_unreadable"},
 		}}
 	sections := DiagnosticCoverageGapSections(goals)
 	if len(sections) != 4 || sections[0].Omitted != 204 || len(sections[0].Items) != 1 ||
 		sections[0].Items[0] != "GET /api/items/42 — 기록 없는 유형: 주입(SQL·NoSQL·서버 측 코드·OS 명령), 대량 할당" ||
 		!strings.Contains(sections[0].Title, "시험 범위 기록이 빠진 표면 205개") || !strings.Contains(sections[1].Title, "이 회차 진단 요청이 없는 표면 1개") ||
-		sections[2].Items[0] != "PUT /api/orders/7" || !strings.Contains(sections[3].Title, "시험 범위 기록 읽기 실패") || len(sections[3].Items) != 0 {
+		sections[2].Items[0] != "PUT /api/orders/7" || sections[2].Items[1] != "POST (경로를 남기지 않은 요청)" || !strings.Contains(sections[3].Title, "시험 범위 기록 읽기 실패") || len(sections[3].Items) != 0 {
 		t.Fatalf("sections %+v", sections)
 	}
 	if DiagnosticCoverageGapSections(nil) != nil || DiagnosticCoverageGapSections(&DiagnosticGoals{Total: 1, Met: 1}) != nil {
