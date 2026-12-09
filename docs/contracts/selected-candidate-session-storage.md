@@ -113,6 +113,29 @@ analysis_ready(r) → assessing(r, 운영자 답 뒤 재검토, 대상 요청 �
 
 **시험**(개인 PG16, `-p 1`): `server/candidate_session_test.go`(계획 역할·범위·변조, 실행 역할의 계정·인증 불명 원본 재거절, 활동 시간, 결정·9칸-2a 변환, 게이트 v3 판정), `server/candidate_session_store_test.go`(합성 모델로 저장 검토 → 질문 → 답 → 재검토 → 판단 불가 결론, 재생·덮어쓰기 거절), `server/candidate_session_round_test.go`(봉인 원본으로 계획·결정·실행 결속·이중 결속 거절·감독·가짜 관찰 거절·실행 중 취소, 계정 원본 판단 불가), `server/candidate_verification_llm_run_linux_test.go`의 라운드 계획 실제 E² 실행(범위 안 1건 송신·범위 밖 0건), `cmd/.../candidate_session_step_test.go`(예산 상한·잔여 활동 시간·라운드 입구 반례·실패 사유), `cmd/.../candidate_session_recovery_linux_test.go`(설치 역할 복구).
 
-## 7. 다음 (PR3b)
+## 7. 관리 API (PR3b)
 
-관리 API: `llm/v2` 요청 생성(활성화 설정 `JINDO_SELECTED_VERIFY_SESSION`, 기본 꺼짐), 라운드 계획 생성·결정·취소·운영자 답·재검토, 행동이 다 빠진 계획이면 모델 재검토 요청, 최소 칸 조회 API. 9칸-2a 가드(계정 붙은 후보 409)는 G13 결정 전까지 `llm/v2`에도 그대로 둔다. 라운드 전체 수용시험(S1~S12)은 계획을 만드는 API가 있어야 하므로 PR3b에서 돈다.
+관리 API(`product_api`)는 세션 기록을 쓰고 실행 역할 작업을 예약만 한다. 대상 송신·모델 호출을 직접 하지 않는다. 송신 여부는 실행 역할의 E②·감독이 실행 직전에 다시 정한다.
+
+**켜기 설정** `JINDO_SELECTED_VERIFY_SESSION`(관리 API 환경 변수). `1`·`true`면 켬, 없음·빈 값·`0`·`false`면 끔(기본), 그 밖 값은 `503 candidate_session_config_invalid`(조용히 켜거나 끄지 않음). 꺼져 있으면 새 진행(요청 만들기·계획·승인·재검토)만 `409 candidate_session_disabled`이고 취소·거절·업무 답·조회는 받는다. 이미 승인된 라운드의 같은 승인 재시도와 재시작 복구는 새 승인으로 보지 않고 기존 계획 digest의 실행 예약을 같은 키로 다시 보낸다. 진행 중 세션까지 멈추려면 취소한다. 켜는 시점은 팀이 정하고, 켜려면 관리자가 Compose로 관리 API 컨테이너에 값을 넘긴다(이 PR은 Compose를 바꾸지 않음).
+
+| 경로 | 본문 | 하는 일 |
+|---|---|---|
+| `POST …/verifications` | `method: "llm/v2"` | llm/v1과 같은 가드(선택 회차, IDOR·E③ 묶임 409, 접근통제 후보 409, 근거 digest, 진행 중 요청 409). 선택 검증 필요로 남은 후보만(`409 candidate_session_not_applicable`). 요청 행과 `requested(0)` 뒤 커밋하고 `candidate_session_step` 예약(실패면 503, 요청은 남아 재시작 복구가 다시 예약) |
+| `POST …/{id}/plan` | `review_digest` | 최신 검토가 `plan_round`이고 지금 `analysis_ready`일 때 그 검토의 행동으로 라운드 계획을 저장하고 `awaiting_approval(r+1)`. 계정 붙은 원본 `409 candidate_account_verification_unavailable`, 예산 `409 candidate_session_budget_exhausted`(사유 칸), 검토 뒤 대상 범위가 바뀌어 행동이 다 빠지면 `409 candidate_round_plan_empty`(빠진 사유). 같은 검토로 다시 부르면 저장 계획을 돌려준다(지금도 승인 범위 안일 때만, 아니면 `409 verification_plan_changed`) |
+| `POST …/{id}/decision` | `plan_digest`, `decision` | 그 digest 하나의 승인·거절 기록과 사건. 승인은 지금 대상 승인·예산을 다시 보고 `candidate_session_execute`(키 = 계획 digest) 예약만 한다. 같은 결정 되풀이는 같은 응답, 다른 결정은 `409 verification_already_decided`. 만료된 계획은 `expired`를 남기고 409 |
+| `POST …/{id}/answers` | `review_digest`, `question_index`, `answer` | 최신 검토가 `await_operator`일 때 질문 하나에 답(진술, 송신 승인 아님). 같은 답 되풀이는 같은 응답, 다른 답은 `409 business_answer_conflict` |
+| `POST …/{id}/reassess` | `review_digest` | 그 검토에 묶인 답이 있으면 모델 단계 예약(대상 요청 없음, 모델 1회). 답이 없으면 `409 business_answer_required`, 모델 호출 예산이 없으면 409 |
+| `POST …/{id}/cancel` | (`plan_digest`) | 송신 전 상태와 모델 호출 중은 관리 API가 `cancelled`를 쓰고(모델 호출 중이면 뒤에 일꾼 중단 알림), `approved`·`running`·`evidence_ready`는 실행 역할 `candidate_session_cancel`에 넘긴다. 후보가 뒤에 E③에 묶이거나 근거가 바뀌어도 취소는 받는다 |
+
+경로 분기: `/plan`·`/decision`·`/answers`·`/cancel`은 인증 뒤 요청 방법이 `llm/v2`일 때만 세션 처리로 간다. 다른 방법은 기존 처리 그대로다. `/reassess`는 세션 전용이다(다른 방법이면 404). 모든 처리는 작업 행·요청 행을 잠근 뒤 저장 기록으로 세션을 다시 만들고(§5와 같은 재구성), 커밋 직전에 같은 사용자·작업 권한을 다시 확인한다. 요청자가 아닌 사용자는 403이다.
+
+**빈 계획 처리(결정 3 변경)**: 지금 대상 범위 밖 행동은 모델 검토를 저장하기 전 실행 역할의 검토 단계가 빼고 `ReasonActionOutsideScope`를 전이의 빠진 행동에 남긴다. 다음 모델 입력이 그 사유를 본다. 다 빠지면 같은 검토를 판단 불가(`action_outside_approved_scope`)로 끝낸다. 엔진의 쓸 행동 없음 규칙과 같다. "빈 계획이면 모델에 다시 묻기"는 PR2 트리거가 `analysis_ready(plan_round) → assessing`을 막고, 호출 하나 = 검토 하나 원칙과도 부딪혀 하지 않는다. 계획 시점에 빠지는 것은 검토 뒤 범위가 바뀐 경우뿐이고 `409 candidate_round_plan_empty`다(운영자가 취소하고 새로 시작).
+
+**조회** `GET …/verifications`: `llm/v2` 행에 `session` 칸을 더한다. 칸은 라운드, 최신 검토 digest·다음 단계·사유, 업무 질문·답, 빠진 행동, 승인 대기 계획·digest, 사용량, 상한, 최종 판정이다. 원문 모델 출력·프롬프트·라운드 관찰 원문은 싣지 않는다. 판정은 모델 권고 표시(`model_supported`·`model_refuted`)다. 세션 재구성이 실패하면 기존 행과 같이 쪽 전체를 503으로 막는다. 이력은 과거 기록을 읽되, 모델 송신 직전과 검토 저장 직전에는 지금 E③ 결속·접근통제 후보 경계를 다시 검사한다. 새 결속으로 거절되면 `failed(session_scope_changed)`로 닫아 후속 요청을 막지 않는다.
+
+**보고서**: 최근 선택 검증이 `llm/v2`면 llm/v1과 같은 자리(최근 선택 검증, 업무 질문·답, 결론, 출처)에 싣는다. 항목 판정은 게이트를 지난 판정만 투영한다(`selected_model_review_v1`, AssessmentReason `selected_model_evidence_checked`). 프로그램 사유로 끝난 판단 불가 결론은 설명 칸이 비어 있을 수 있어 주장·근거만 필수다. 앞선 결정 판정의 "이후 추가 검증" 표시는 `llm/v2` 요청도 센다. 뒤 요청이 실패·취소되면 앞선 결정적 `llm/v2` 판정을 저장 결속·출처 검사 후 이전 판정 칸에 남긴다.
+
+**시험**: `TestCandidateSessionAPIPostgres`(server PG, 슈퍼유저 연결: 켜기 설정·생성 예약·검토 단계 범위 밖 빼기·계획 digest·재호출·요청자 403·승인 예약 키·되풀이·덮어쓰기 거부·대상 취소 뒤 승인 거부·답·재검토·결론·보고서 검사·빈 계획 409·거절(꺼짐에서도)·승인 대기 취소·승인 뒤 취소 실행 역할 위임·llm/v1 분기 불변), `TestProductRoutesInstalledRoles`(설치 GRANT 그대로 `product_api`·`product_runtime`: 생성·재검토 409·모델 단계·답·재검토 200·모델 단계·결론 조회·완료 뒤 취소 409), `TestDecideCandidateSessionStep`(검토 단계 범위 밖 빼기·전부 빠지면 판단 불가), `TestCandidateSessionRejectsLateE3BindingPostgres`(모델 호출 사이 E③ 결속 뒤 송신·저장 거절과 진행 상태 종료).
+
+**남은 것**: 제품 설치 종단 수용(실제 Host·러너·합성 모델 대본으로 S1~S12, `scripts/eval/selected_candidate_product_acceptance.py`에 `llm/v2` 시나리오)은 아직 NOT_RUN이다. 합성 모델이 라운드 제안 형식을 내도록 대본을 늘리는 후속 작업이다.

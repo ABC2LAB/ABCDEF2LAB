@@ -32,6 +32,14 @@ const EvidencePickPairRepeat = "cross_account_pair_repeat"
 // 객체 경로가 아닌 곳을 주장한 객체 수준 후보(crAPI 후보 49 모양)는 고르지 않아 '다른 계정 참조 없음' 수동 검토로 남는다.
 const EvidencePickClaim = "claimed_request"
 
+// EvidencePickFunctionClaim은 요청이 여러 건인 호출에서 기능 수준 접근통제 후보(BFLA)의 주장 요청을 고른 표시다. 고르는 요청은
+// EvidencePickClaim과 같다(주장 메서드·실제 경로와 글자 그대로 같고 시험 계정으로 귀속돼 2xx를 받은 요청, 같은 URL만이면 가장 앞
+// 시도). 기능은 객체가 아니어서 선언 객체 조회 틀은 묻지 않는다. 이 관찰은 "그 계정이 그 기능을 불러 2xx를 받았다"까지만 말하고
+// 그 역할이 막혀야 하는지는 말하지 않는다: 후속 검토(BFLA D1)가 운영자의 기능 정책·관리자 진술 계정으로 따로 비교하고, 모자라면
+// 대기·판단 불가로 남는다. 이 표시가 없을 때 기능 수준 후보는 요청이 여러 건인 호출에서 원본 관찰을 못 얻어 늘 '관찰 없음'이었다
+// (12/9 세 대상 체인 기능 수준 후보 5개 중 4개, 그중 crAPI 후보 97은 주장과 같은 귀속 200 요청이 호출에 정확히 하나 있었다).
+const EvidencePickFunctionClaim = "function_claimed_request"
+
 // EvidencePick은 호출 하나에서 고른 근거 시도, 고른 근거, 그 관찰이 결속되는 후보 하나다. GroupSize는 같은 요청 반복에서 첫째를 고른
 // 경우(EvidencePickPairRepeat)의 같은 요청 건수이고, 그 밖에는 0이다.
 type EvidencePick struct {
@@ -107,9 +115,9 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 }
 
 // SelectedEvidenceAttempts는 호출마다 저장할 근거 시도를 정한다(요청이 여러 건인 호출에만 쓰인다).
-//   - 객체 수준 접근통제 후보(objectLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장 자원(ClaimedMethod·ClaimedPath)과 메서드·실제
-//     경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은 X에만 있는데 후보는 Y를 말하는 경우 X의
-//     관찰이 붙음).
+//   - 접근통제 후보(객체 수준 objectLevel, 아래 경우의 기능 수준 functionLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장
+//     자원(ClaimedMethod·ClaimedPath)과 메서드·실제 경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가
+//     있고 짝은 X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음).
 //   - 먼저 프로그램이 E② 기록으로 찾은 교차 계정 짝의 B 쪽 요청 가운데 주장과 같은 것이 정확히 하나면 그 시도다(EvidencePickPair,
 //     사용자 결정 2026-12-07). 둘 이상이어도 모두 같은 요청 반복이면 순번이 가장 앞선 시도다(EvidencePickPairRepeat,
 //     2026-12-09 감독 결정). URL digest·요청 계정·값 주인 집합이 같고 순번이 달라야 하며 관찰이 잘리지 않아야 한다.
@@ -119,10 +127,14 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 //     URL이 둘 이상이면 어느 객체인지 몰라 고르지 않는다. declaredObject가 nil(선언 없음·옛 회차)이면 주장 요청을 고르지 않는다.
 //     소유는 후속 검토가 따로 확인한다.
 //   - 주장이 없거나 맞는 요청이 없으면 고르지 않는다.
+//   - 기능 수준 접근통제 후보(functionLevel): 그 호출에 객체 수준 후보가 없고 기능 수준 후보가 정확히 하나일 때, 위 주장 요청과
+//     같은 규칙으로 고른다(EvidencePickFunctionClaim). 선언 객체 틀은 묻지 않는다. 관찰이 잘린 호출은 보지 못한 요청에 다른
+//     URL이 있을 수 있어 고르지 않는다. 객체 수준 후보가 있는 호출은 지금처럼 객체 수준 규칙만 본다(저장 관찰은 호출당 하나).
+//     functionLevel이 nil이면 기능 수준 후보를 고르지 않는다.
 //   - 그 밖 후보: 고르지 않는다(지금처럼 저장하지 않음).
 //   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장 관찰이 호출당 하나라서
-//     고르지 않는다(#1155 이동찬 P1: 서로 다른 후보가 같은 관찰을 각자의 원본으로 받음).
-func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) map[string]EvidencePick {
+//     고르지 않는다(#1155 이동찬 P1: 서로 다른 후보가 같은 관찰을 각자의 원본으로 받음). 기능 수준 후보가 둘 이상이어도 같다.
+func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel, functionLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) map[string]EvidencePick {
 	pairs := map[string][]CrossAccountRequest{}
 	for _, p := range CrossAccountObjectRequests(calls) {
 		pairs[p.CallRef] = append(pairs[p.CallRef], p)
@@ -141,10 +153,13 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 		}
 		results[call.Call.CallRef] = call
 	}
-	owners := map[string][]db.DiagnosticCandidate{}
+	owners, functionOwners := map[string][]db.DiagnosticCandidate{}, map[string][]db.DiagnosticCandidate{}
 	for _, c := range candidates {
-		if objectLevel != nil && objectLevel(c) {
+		switch {
+		case objectLevel != nil && objectLevel(c):
 			owners[c.CallRef] = append(owners[c.CallRef], c)
+		case functionLevel != nil && functionLevel(c):
+			functionOwners[c.CallRef] = append(functionOwners[c.CallRef], c)
 		}
 	}
 	picks := map[string]EvidencePick{}
@@ -176,12 +191,22 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 			}
 		}
 	}
+	for ref, own := range functionOwners {
+		// 객체 수준 후보가 있는 호출은 위 규칙의 몫이다(고르지 못했어도 기능 수준 후보로 넘기지 않는다).
+		if len(owners[ref]) != 0 || duplicateRefs[ref] || truncated[ref] || len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
+			continue
+		}
+		if attempt := claimedRequestAttempt(results[ref], own[0].ClaimedMethod, own[0].ClaimedPath); attempt != "" {
+			picks[ref] = EvidencePick{AttemptRef: attempt, By: EvidencePickFunctionClaim, CandidateID: own[0].ID}
+		}
+	}
 	return picks
 }
 
 // validEvidencePick은 고른 근거와 같은 요청 건수의 모양이다. 같은 요청 반복만 건수가 둘 이상이다.
 func validEvidencePick(by string, groupSize int) bool {
-	return (by == EvidencePickPair || by == EvidencePickClaim) && groupSize == 0 || by == EvidencePickPairRepeat && groupSize >= 2
+	return (by == EvidencePickPair || by == EvidencePickClaim || by == EvidencePickFunctionClaim) && groupSize == 0 ||
+		by == EvidencePickPairRepeat && groupSize >= 2
 }
 
 // sameRequestRepeated는 주장과 맞는 B 쪽 요청들이 같은 요청을 다시 보낸 것인지다: 요청 URL digest(빈 값 아님)·요청 계정·값 주인
@@ -245,8 +270,8 @@ func selectedObservation(call e2runner.TrustedResult, picks map[string]EvidenceP
 }
 
 // CandidateOwnsStoredObservation은 저장 관찰이 이 후보의 근거로 고른 것인지 본다. 요청이 1건인 호출의 행(EvidencePick 없음)은
-// 지금처럼 그 호출 후보의 관찰이다. 고른 행은 그 행이 결속된 객체 수준 후보 하나의 것이고, 같은 호출의 다른 후보는
-// (유형이 같아도) 물려받지 않는다.
+// 지금처럼 그 호출 후보의 관찰이다. 고른 행은 그 행이 결속된 후보 하나의 것이고, 같은 호출의 다른 후보는 (유형이 같아도)
+// 물려받지 않는다. 객체 수준 표시의 행은 객체 수준 후보(objectLevel)만, 기능 수준 표시의 행은 기능 수준 후보만 읽는다.
 func CandidateOwnsStoredObservation(c db.DiagnosticCandidate, row StoredObservationV2, objectLevel bool) bool {
 	if row.Source.CallRef != c.CallRef {
 		return false
@@ -257,6 +282,8 @@ func CandidateOwnsStoredObservation(c db.DiagnosticCandidate, row StoredObservat
 	case EvidencePickPair, EvidencePickPairRepeat, EvidencePickClaim:
 		// 유효한 고른 행의 결속 후보는 늘 0보다 크다(ValidSelectedStoredObservation).
 		return objectLevel && row.EvidenceCandidateID == c.ID
+	case EvidencePickFunctionClaim:
+		return FunctionLevelCandidate(c) && row.EvidenceCandidateID == c.ID
 	}
 	return false
 }

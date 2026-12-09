@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/candidateverify"
+	"github.com/Autumn-27/artex/claimverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2proxy"
@@ -129,6 +130,9 @@ var productRoleRouteTable = []productRoleRoute{
 	{"후보 결정", "product_api", []string{"/decision"}},
 	{"후보 취소", "product_api", []string{"/cancel"}},
 	{"후보 분석 실패 마감(준비 서비스)", "product_runtime", nil},
+	// 범용 검증 세션(llm/v2): 재검토 예약은 관리 API, 모델 단계 저장은 준비 서비스다.
+	{"후보 세션 재검토", "product_api", []string{"/reassess"}},
+	{"후보 세션 모델 단계(준비 서비스)", "product_runtime", nil},
 	// 후보 정책 확인(access-policy)은 준비 서비스 handler가 설치 DSN 파일로 연 product_runtime 연결로 읽는다. 경로째는 못 불러
 	// handler가 부르는 SQL을 같은 역할로 부른다(productRouteExclusions의 access-policy 사유).
 	{"후보 정책 확인 판독(준비 서비스)", "product_runtime", nil},
@@ -162,8 +166,11 @@ func (e *productRoleRoutesEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 		case "candidate_analyze":
 			e.analyzed = append(e.analyzed, r.Product.JobID)
 			return reply("scheduled")
-		case "candidate_analysis_cancel", "candidate_cancel", "candidate_llm_cancel", "candidate_stored_cancel":
+		case "candidate_analysis_cancel", "candidate_cancel", "candidate_llm_cancel", "candidate_stored_cancel", "candidate_session_cancel":
 			return reply("cancelled")
+		case "candidate_session_step":
+			e.analyzed = append(e.analyzed, r.Product.JobID)
+			return reply("scheduled")
 		}
 	}
 	if other, ok := e.others[r.TaskID]; ok && r.Command == diagnosisprep.AuthorizeTask {
@@ -528,12 +535,106 @@ func TestProductRoutesInstalledRoles(t *testing.T) {
 					problems = append(problems, fmt.Sprintf("후보 분석 실패: 문맥 읽기(runtime) %v", err))
 				} else if err := server.BeginCandidateAnalysis(ctx, roles.runtime, selected); err != nil {
 					problems = append(problems, fmt.Sprintf("후보 분석 실패: 시작(runtime) %v", err))
-				} else if err := server.FailCandidateAnalysis(ctx, roles.runtime, id, "analysis_model_failed"); err != nil {
+				} else if err := server.FailCandidateAnalysis(ctx, roles.runtime, id, "analysis_unavailable"); err != nil {
 					problems = append(problems, fmt.Sprintf("후보 분석 실패: 마감(runtime) %v", err))
 				}
 				t.Logf("후보 분석 실패 마감: SQL %v", roles.trace.statements("후보 분석 실패 마감(준비 서비스)"))
 			}
 		}
+	}
+
+	// 범용 검증 세션(llm/v2): 관리 API(product_api)가 요청·업무 답·재검토 예약·취소를 쓰고 이력을 다시 만들어 읽는다. 모델 단계
+	// 저장은 준비 서비스(product_runtime)다(합성 제안, 모델 송신 없음).
+	t.Setenv(server.CandidateSessionEnableEnv, "1")
+	page.Verifications = nil
+	var sessionID int64
+	if _, body := call("후보 검증 만들기", "POST", verifications,
+		map[string]string{"request_id": "role-routes-session-001", "evidence_digest": candidate.EvidenceDigest, "method": "llm/v2"}, 200); json.Unmarshal(body, &page) == nil {
+		for _, v := range page.Verifications {
+			if v.RequestKey == "role-routes-session-001" {
+				sessionID, _ = strconv.ParseInt(v.ID, 10, 64)
+			}
+		}
+	}
+	if sessionID > 0 {
+		one := verifications + "/" + strconv.FormatInt(sessionID, 10)
+		call("후보 세션 재검토", "POST", one+"/reassess", map[string]string{"review_digest": strings.Repeat("0", 64)}, 409)
+		// 실행 역할의 예산 원장 예약(ReserveCandidateBudget)을 대신한다.
+		if _, err := installer.ExecContext(ctx, `INSERT INTO diagnostic_candidate_budget_reservations
+(request_id,task_id,evidence_digest,delegation_ref,installation_digest,requests,model_requests,input_tokens,output_tokens,cost_usd_micros,duration_seconds)
+VALUES($1,$2,$3,'delegation-role-routes',$4,9,6,1000000,1000000,0,900)`, sessionID, row.ID, candidate.EvidenceDigest, candidate.EvidenceDigest); err != nil {
+			t.Fatal(err)
+		}
+		hypothesis := &claimverify.Hypothesis{Version: claimverify.HypothesisVersion, Claim: "합성 주장", NormalHypothesis: "합성 정상 설명",
+			Questions: []string{"이 동작은 업무상 허용됩니까?"},
+			Facts: []claimverify.Fact{{ID: "marker", Statement: "s", Why: "w", ExpectUnderClaim: true,
+				Predicate: claimverify.Predicate{Kind: claimverify.PredErrorSignal, Field: "stack_trace"}}}}
+		sessionStep := func(proposal claimverify.RoundProposal) {
+			step("후보 세션 모델 단계(준비 서비스)")
+			begun, err := server.BeginCandidateSessionStep(ctx, roles.runtime, sessionID)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("후보 세션: 단계 시작(runtime) %v", err))
+				return
+			}
+			view, err := server.ReadCandidateSession(ctx, roles.runtime, sessionID)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("후보 세션: 세션 읽기(runtime) %v", err))
+				return
+			}
+			raw, _ := json.Marshal(proposal)
+			out, err := server.DecideCandidateSessionStep(view, raw, claimverify.DefaultBudget(),
+				server.CandidateSessionScope{Input: job.Input, Scope: *job.Scope}, time.Now())
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("후보 세션: 결정 %v", err))
+				return
+			}
+			if err := server.CompleteCandidateSessionStep(ctx, roles.runtime, begun, out, analysisProfile,
+				diagnosisprep.ModelUsage{Requests: 1, UsageKnown: true}); err != nil {
+				problems = append(problems, fmt.Sprintf("후보 세션: 단계 저장(runtime) %v", err))
+			}
+			t.Logf("후보 세션 모델 단계: SQL %v", roles.trace.statements("후보 세션 모델 단계(준비 서비스)"))
+		}
+		sessionStep(claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: candidateID, Decision: claimverify.DecisionAsk,
+			Reason: "business rule unknown", Hypothesis: hypothesis})
+		var history struct {
+			Verifications []struct {
+				ID      string `json:"id"`
+				Session *struct {
+					ReviewDigest string `json:"review_digest"`
+					Final        *struct {
+						Verdict string `json:"verdict"`
+					} `json:"final_verdict"`
+				} `json:"session"`
+			} `json:"verifications"`
+		}
+		reviewDigest := ""
+		if _, body := call("후보 검증 목록", "GET", verifications, nil, 200); json.Unmarshal(body, &history) == nil {
+			for _, v := range history.Verifications {
+				if v.ID == strconv.FormatInt(sessionID, 10) && v.Session != nil {
+					reviewDigest = v.Session.ReviewDigest
+				}
+			}
+		}
+		if reviewDigest == "" {
+			problems = append(problems, "후보 세션: 이력에 검토 digest 없음")
+			reviewDigest = strings.Repeat("0", 64)
+		}
+		call("후보 업무 답", "POST", one+"/answers", map[string]any{"review_digest": reviewDigest, "question_index": 1, "answer": "허용되지 않습니다"}, 200)
+		call("후보 세션 재검토", "POST", one+"/reassess", map[string]string{"review_digest": reviewDigest}, 200)
+		sessionStep(claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: candidateID, Decision: claimverify.DecisionConclude,
+			Reason: "answer alone does not decide", Conclusion: &claimverify.Conclusion{Verdict: claimverify.VerdictInsufficient,
+				Reason: "no new observation", Sources: []claimverify.Ref{}}})
+		concluded := false
+		if _, body := call("후보 검증 목록", "GET", verifications, nil, 200); json.Unmarshal(body, &history) == nil {
+			for _, v := range history.Verifications {
+				concluded = concluded || v.ID == strconv.FormatInt(sessionID, 10) && v.Session != nil && v.Session.Final != nil &&
+					v.Session.Final.Verdict == claimverify.VerdictInsufficient
+			}
+		}
+		if !concluded {
+			problems = append(problems, "후보 세션: 결론이 이력에 없음")
+		}
+		call("후보 취소", "POST", one+"/cancel", map[string]string{}, 409)
 	}
 
 	// 후보 정책 확인(access-policy, 계약 access-policy-confirmation §6): handler(serveCandidateAccessPolicy)의 DB 연결은 설치 DSN

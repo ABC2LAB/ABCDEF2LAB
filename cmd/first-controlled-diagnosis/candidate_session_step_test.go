@@ -53,6 +53,7 @@ func TestCandidateSessionStepFailureReasons(t *testing.T) {
 		{wrap(claimverify.ErrBudgetConfig), nil, "budget_unavailable"},
 		{wrap(server.ErrCandidateSessionOutput), nil, server.CandidateSessionOutputInvalid},
 		{wrap(server.ErrCandidateSessionProposal), nil, server.CandidateSessionProposalRejected},
+		{wrap(server.ErrCandidateSessionBoundary), nil, server.CandidateSessionScopeChanged},
 		{wrap(server.ErrCandidateSession), nil, server.CandidateSessionStateUnavailable},
 		{errors.New("provider refused"), nil, server.CandidateSessionModelUnavailable},
 	} {
