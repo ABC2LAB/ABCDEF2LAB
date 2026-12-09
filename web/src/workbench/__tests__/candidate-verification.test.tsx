@@ -22,6 +22,7 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
   ACCESS_ORACLE_REASON_CODES,
+  accessClassText,
   ACCESS_PRODUCT_REASON_CODES,
   ERROR_TEXT,
   errorText,
@@ -783,6 +784,40 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       { ...program, read_direction: null },
       { ...program, source: "candidate", read_direction: declared },
       { class: "bfla", direct_object_reference: false, source: "program", read_direction: declared },
+    ])
+      expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
+  });
+
+  // 보이는 분류(결정안 unauthenticated-owner-data-decision §3 · §7): 보고서 시험(report/access_class_shown_test.go)과 같은 기대 표를
+  // 읽는다. 서버가 인증 없이 열림 판정의 분류를 anonymous_open 으로 주면 화면도 BOLA 로 부르지 않는다.
+  it("보이는 분류 기대 표: 인증 없이 열림은 BOLA 가 아닌 딱지로 보인다(보고서와 같은 문구)", () => {
+    const table = JSON.parse(readFileSync(resolve(process.cwd(), "../report/testdata/access_class_shown.json"), "utf8")) as {
+      anonymous_reason: string;
+      bola_labels: string[];
+      cases: {
+        name: string;
+        oracle_reasons: string[];
+        shown: { class: string; direct_object_reference: boolean; source: string };
+        text: string;
+      }[];
+    };
+    expect(ACCESS_ORACLE_REASON_CODES).toContain(table.anonymous_reason);
+    expect(isKnownVerdictReason(table.anonymous_reason)).toBe(true);
+    const declared = { direction: "declaration", owner_account_label: "tester-a", cross_account_label: "tester-b" };
+    expect(table.cases.length).toBeGreaterThan(0);
+    for (const c of table.cases) {
+      const anonymous = c.oracle_reasons.includes(table.anonymous_reason);
+      expect(c.shown.class === "anonymous_open", c.name).toBe(anonymous);
+      const withDirection = c.shown.class !== "bfla" ? { read_direction: declared } : {};
+      const parsed = parseVerificationPage(page([], { access_class: { ...c.shown, ...withDirection } }), "42", "7").access_class;
+      expect(parsed, c.name).not.toBeNull();
+      expect(accessClassText(parsed!), c.name).toBe(c.text);
+      if (anonymous) for (const label of table.bola_labels) expect(c.text, c.name).not.toContain(label);
+    }
+    for (const bad of [
+      // 인증 없이 열림에는 직접 객체 참조 세부 표시가 없고, 비교 방향은 프로그램 출처에만 있다
+      { class: "anonymous_open", direct_object_reference: true, source: "program" },
+      { class: "anonymous_open", direct_object_reference: false, source: "candidate", read_direction: declared },
     ])
       expect(() => parseVerificationPage(page([], { access_class: bad }), "42", "7")).toThrow();
   });
