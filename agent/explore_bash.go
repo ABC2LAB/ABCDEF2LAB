@@ -27,15 +27,9 @@ func exploreBashTool(limit time.Duration, run func(context.Context, string, time
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Run a shell command in the isolated exploration sandbox. Its only network path is the exploration boundary.",
-		Prompt:      "Use command and optional timeout_ms. timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes) and can only reduce the host limit. Background mode, a browser and the host filesystem are unavailable.",
-		Schema: map[string]any{
-			"type": "object", "additionalProperties": false,
-			"properties": map[string]any{
-				"command":    map[string]any{"type": "string", "minLength": 1, "maxLength": e2HTTPMaxCommandBytes},
-				"timeout_ms": map[string]any{"type": "integer", "minimum": e2HTTPMinToolDuration.Milliseconds(), "maximum": limit.Milliseconds()},
-			}, "required": []any{"command"},
-		},
-		Concurrent: func(json.RawMessage) bool { return false },
+		Prompt:      e2HTTPBashPrompt(limit) + " Background mode, a browser and the host filesystem are unavailable.",
+		Schema:      e2HTTPBashSchema(limit),
+		Concurrent:  func(json.RawMessage) bool { return false },
 		Permissions: func(ctx context.Context, input json.RawMessage, pc permission.Context) permission.Decision {
 			if originalBash.CheckPermissions(ctx, input, pc).Behavior == permission.Deny {
 				return permission.Denied("exploration_bash_safety_floor")
@@ -43,7 +37,7 @@ func exploreBashTool(limit time.Duration, run func(context.Context, string, time
 			return permission.Allowed()
 		},
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
-			// 입력 형식은 진단 Bash와 같다(command, timeout_ms ≤ 설치 상한).
+			// 입력 형식은 진단 Bash와 같다. 상한을 넘는 timeout_ms는 파서가 줄인다.
 			command, timeout, err := parseE2HTTPBash(input, limit)
 			if errors.Is(err, errE2HTTPBashTimeoutTooSmall) {
 				return actool.Errorf("exploration_bash_input_invalid: " + e2HTTPBashTimeoutHint), nil

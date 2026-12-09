@@ -9,6 +9,7 @@ import (
 
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/exploresandbox"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // 12/7 Qwen4 VAmPI intent 57: 정책이 허용했지만 전달 전에 끝난 명령(forward_not_attempted)이 Worker 전체를 멈췄다. 결과 불명
@@ -93,8 +94,8 @@ func TestE2HTTPBashTimeoutBelowMinimumRejectedWithUnit(t *testing.T) {
 	if _, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"true","timeout_ms":1000}`), 2*time.Second); err != nil || timeout != time.Second {
 		t.Fatalf("timeout_ms 1000: %v %v", timeout, err)
 	}
-	// 최솟값보다 작은 것과 다른 형식 오류는 섞지 않는다(0·음수·상한 초과는 지금처럼 형식 오류).
-	for _, input := range []string{`{"command":"true","timeout_ms":0}`, `{"command":"true","timeout_ms":-5}`, `{"command":"true","timeout_ms":2001}`} {
+	// 최솟값보다 작은 것과 다른 형식 오류는 섞지 않는다(0·음수는 지금처럼 형식 오류. 상한 초과는 아래 상한 줄임 시험).
+	for _, input := range []string{`{"command":"true","timeout_ms":0}`, `{"command":"true","timeout_ms":-5}`} {
 		if _, _, err := parseE2HTTPBash(json.RawMessage(input), 2*time.Second); err != ErrE2HTTPBinding {
 			t.Fatalf("%s: err=%v", input, err)
 		}
@@ -124,6 +125,102 @@ func TestE2HTTPBashTimeoutBelowMinimumRejectedWithUnit(t *testing.T) {
 	minimum := tool.InputSchema()["properties"].(map[string]any)["timeout_ms"].(map[string]any)["minimum"]
 	if minimum != e2HTTPMinToolDuration.Milliseconds() || e2HTTPMinToolDuration != time.Second {
 		t.Fatalf("스키마 최솟값=%v", minimum)
+	}
+}
+
+// 진단 Worker의 남은 시간이나 탐색 설치 상한이 1초 미만이면 timeout_ms에 유효한 스키마 값이 없다.
+func TestE2HTTPBashTimeoutBelowSchemaMinimum(t *testing.T) {
+	const short = 500 * time.Millisecond
+	input := json.RawMessage(`{"command":"true","timeout_ms":180000}`)
+	if _, timeout, err := parseE2HTTPBash(input, short); err != nil || timeout != short {
+		t.Fatalf("짧은 상한으로 줄임: timeout=%v err=%v", timeout, err)
+	}
+	if _, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"true"}`), short); err != nil || timeout != short {
+		t.Fatalf("짧은 상한 생략: timeout=%v err=%v", timeout, err)
+	}
+	if _, _, err := parseE2HTTPBash(input, 0); err != ErrE2HTTPBinding {
+		t.Fatalf("0 상한: err=%v", err)
+	}
+
+	execution, _, _ := e2WorkerFixture(t)
+	diagnostic := e2WorkerBashTool(t, execution, func(context.Context, string) (e2runner.Result, error) {
+		return completedE2WorkerResult(), nil
+	}, short, &e2HTTPToolState{})
+	explore := exploreBashTool(short, func(context.Context, string, time.Duration) (exploresandbox.Result, error) {
+		return exploresandbox.Result{BashExited: true}, nil
+	})
+	for _, tool := range []actool.CoreTool{diagnostic, explore} {
+		if _, ok := tool.InputSchema()["properties"].(map[string]any)["timeout_ms"]; ok {
+			t.Errorf("짧은 상한의 스키마에 유효하지 않은 timeout_ms가 있음: %s", tool.Name())
+		}
+		if !strings.Contains(tool.Prompt(), "omit timeout_ms") {
+			t.Errorf("짧은 상한 안내 없음: %s", tool.Name())
+		}
+	}
+}
+
+// 설치 상한보다 긴 timeout_ms는 거절하지 않고 상한으로 줄여 실행한다(2026-12-09 crAPI 탐색: 180000을 입력 오류로 9번 거절).
+// 상한 자체는 그대로다. 아주 큰 값도 곱셈 넘침 없이 상한이 된다.
+func TestE2HTTPBashTimeoutAboveHostLimitRunsWithHostLimit(t *testing.T) {
+	const host = 2 * time.Second
+	for input, want := range map[string]time.Duration{
+		`{"command":"true","timeout_ms":1999}`:                host - time.Millisecond,
+		`{"command":"true","timeout_ms":2000}`:                host,
+		`{"command":"true","timeout_ms":2001}`:                host,
+		`{"command":"true","timeout_ms":180000}`:              host,
+		`{"command":"true","timeout_ms":600001}`:              host,
+		`{"command":"true","timeout_ms":9223372036854775807}`: host,
+	} {
+		if _, timeout, err := parseE2HTTPBash(json.RawMessage(input), host); err != nil || timeout != want {
+			t.Fatalf("%s: timeout=%v err=%v, 기대 %v", input, timeout, err, want)
+		}
+	}
+	if _, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"true","timeout_ms":2000}`), host+time.Nanosecond); err != nil || timeout != host {
+		t.Fatalf("밀리초 정수 경계: timeout=%v err=%v, 기대 %v", timeout, err, host)
+	}
+	// 설치 상한이 도구 상한(e2HTTPMaxToolDuration)보다 길어도 도구 상한을 넘지 않는다.
+	if _, timeout, err := parseE2HTTPBash(json.RawMessage(`{"command":"true","timeout_ms":9000000}`), time.Hour); err != nil || timeout != e2HTTPMaxToolDuration {
+		t.Fatalf("도구 상한: timeout=%v err=%v", timeout, err)
+	}
+	// 정수가 아니거나 int64를 넘는 값은 지금처럼 형식 오류다.
+	for _, input := range []string{`{"command":"true","timeout_ms":9223372036854775808}`, `{"command":"true","timeout_ms":1e20}`} {
+		if _, _, err := parseE2HTTPBash(json.RawMessage(input), host); err != ErrE2HTTPBinding {
+			t.Fatalf("%s: err=%v", input, err)
+		}
+	}
+
+	execution, _, _ := e2WorkerFixture(t)
+	state := &e2HTTPToolState{}
+	calls := 0
+	tool := e2WorkerBashTool(t, execution, func(ctx context.Context, _ string) (e2runner.Result, error) {
+		calls++
+		if budget, _, ok := e2runner.CommandBudget(ctx); !ok || budget != host {
+			t.Errorf("진단 명령 예산=%v ok=%v, 기대 %v", budget, ok, host)
+		}
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > host {
+			t.Errorf("진단 호출 기한=%v ok=%v, 기대 설치 상한 이하", deadline, ok)
+		}
+		return completedE2WorkerResult(), nil
+	}, host, state)
+	if result, err := tool.Call(context.Background(), json.RawMessage(`{"command":"curl -s http://target/x","timeout_ms":180000}`), nil); err != nil || result.IsError || calls != 1 {
+		t.Fatalf("진단 Bash 상한 초과: calls=%d err=%v result=%+v", calls, err, result)
+	}
+	if maximum := tool.InputSchema()["properties"].(map[string]any)["timeout_ms"].(map[string]any)["maximum"]; maximum != host.Milliseconds() {
+		t.Fatalf("진단 Bash 스키마 최댓값=%v, 기대 설치 상한 %d", maximum, host.Milliseconds())
+	}
+
+	var got time.Duration
+	explore := exploreBashTool(host, func(_ context.Context, _ string, timeout time.Duration) (exploresandbox.Result, error) {
+		got = timeout
+		return exploresandbox.Result{BashExited: true}, nil
+	})
+	if result, err := explore.Call(context.Background(), json.RawMessage(`{"command":"true","timeout_ms":180000}`), nil); err != nil || result.IsError || got != host {
+		t.Fatalf("탐색 Bash 상한 초과: timeout=%v err=%v result=%+v", got, err, result)
+	}
+	for _, prompt := range []string{tool.Prompt(), explore.Prompt()} {
+		if !strings.Contains(prompt, e2HTTPBashTimeoutRule) {
+			t.Fatalf("도구 설명에 상한 규칙 없음: %q", prompt)
+		}
 	}
 }
 

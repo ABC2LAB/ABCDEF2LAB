@@ -91,6 +91,27 @@ var errE2HTTPBashTimeoutTooSmall = errors.New("bash_timeout_too_small")
 
 const e2HTTPBashTimeoutHint = "timeout_ms is in milliseconds and must be at least 1000 (120000 is two minutes); omit it to use the host limit"
 
+// e2HTTPBashTimeoutRule은 진단·탐색 Bash 도구 설명의 timeout_ms 규칙이다(parseE2HTTPBash와 같은 규칙).
+const e2HTTPBashTimeoutRule = "timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes). A value above the host limit (the schema maximum) runs with the host limit."
+
+// 남은 실행 시간이 1초 미만일 때는 timeout_ms에 유효한 값이 없으므로 도구 스키마에서 뺀다.
+func e2HTTPBashSchema(hostTimeout time.Duration) map[string]any {
+	properties := map[string]any{
+		"command": map[string]any{"type": "string", "minLength": 1, "maxLength": e2HTTPMaxCommandBytes},
+	}
+	if hostTimeout >= e2HTTPMinToolDuration {
+		properties["timeout_ms"] = map[string]any{"type": "integer", "minimum": e2HTTPMinToolDuration.Milliseconds(), "maximum": min(hostTimeout, e2HTTPMaxToolDuration).Milliseconds()}
+	}
+	return map[string]any{"type": "object", "additionalProperties": false, "properties": properties, "required": []any{"command"}}
+}
+
+func e2HTTPBashPrompt(hostTimeout time.Duration) string {
+	if hostTimeout < e2HTTPMinToolDuration {
+		return "Use command. The host limit is below one second, so omit timeout_ms."
+	}
+	return "Use command and optional timeout_ms. " + e2HTTPBashTimeoutRule
+}
+
 // e2HTTPPlannerRoundContext는 진단 Planner 라운드 하나의 문맥이다. Plan 상한 시간에 마무리 시간을 더한 시각에 끊긴다.
 // 원래 문맥(일시정지·kill·종료)은 그대로 따른다.
 func e2HTTPPlannerRoundContext(ctx context.Context, maxDuration time.Duration) (context.Context, context.CancelFunc) {
@@ -398,15 +419,9 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Execute a shell command in the bound E2 call scope and return separate tool output and trusted execution status.",
-		Prompt:      "Use command and optional timeout_ms. timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes) and can only reduce the host limit. Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable.",
-		Schema: map[string]any{
-			"type": "object", "additionalProperties": false,
-			"properties": map[string]any{
-				"command":    map[string]any{"type": "string", "minLength": 1, "maxLength": e2HTTPMaxCommandBytes},
-				"timeout_ms": map[string]any{"type": "integer", "minimum": e2HTTPMinToolDuration.Milliseconds(), "maximum": e2HTTPMaxToolDuration.Milliseconds()},
-			}, "required": []any{"command"},
-		},
-		Concurrent: func(json.RawMessage) bool { return false },
+		Prompt:      e2HTTPBashPrompt(hostTimeout) + " Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable.",
+		Schema:      e2HTTPBashSchema(hostTimeout),
+		Concurrent:  func(json.RawMessage) bool { return false },
 		Permissions: func(ctx context.Context, input json.RawMessage, pc permission.Context) permission.Decision {
 			if originalBash.CheckPermissions(ctx, input, pc).Behavior == permission.Deny {
 				return permission.Denied("e2_http_bash_safety_floor")
@@ -525,15 +540,17 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 			}
 		case "timeout_ms":
 			var milliseconds int64
-			if json.Unmarshal(raw, &milliseconds) != nil || milliseconds <= 0 || milliseconds > e2HTTPMaxToolDuration.Milliseconds() {
+			if json.Unmarshal(raw, &milliseconds) != nil || milliseconds <= 0 {
 				return "", 0, ErrE2HTTPBinding
 			}
 			if milliseconds < e2HTTPMinToolDuration.Milliseconds() {
 				return "", 0, errE2HTTPBashTimeoutTooSmall
 			}
-			timeout = time.Duration(milliseconds) * time.Millisecond
-			if timeout > hostTimeout {
-				return "", 0, ErrE2HTTPBinding
+			// 설치 상한보다 긴 값은 거절하지 않고 상한으로 줄인다. 상한 자체는 그대로라 통제는 같고, 거절하면 모델이 같은
+			// 값을 되풀이했다(2026-12-09 crAPI 탐색: timeout_ms 180000을 입력 오류로 9번 거절). 곱하기 전에 비교해 넘침을 막는다.
+			timeout = hostTimeout
+			if milliseconds <= hostTimeout.Milliseconds() {
+				timeout = time.Duration(milliseconds) * time.Millisecond
 			}
 		default:
 			return "", 0, ErrE2HTTPBinding
