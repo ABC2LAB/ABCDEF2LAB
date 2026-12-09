@@ -1243,10 +1243,17 @@ export function entryEp(e: RemediationEntry): { m: string | null; p: string; mor
   return first ? { m: first.m, p: first.p, more: rest.length } : null;
 }
 
-/** 대표 경로와 E② 요청 시도의 관찰 경로를 구분한다. 둘 다 취약점 확정 근거가 아니다. */
+/** 대표 경로와 E② 요청 시도의 경로를 구분한다. 둘 다 취약점 확정 근거가 아니다('관찰된' 은 뺌, 사용자 12/09). */
 function entryPathLabel(e: RemediationEntry): string {
   if (knownText(e.context?.endpoint) || !entryEp(e)) return "관련 경로";
-  return "관찰된 요청 경로";
+  return "요청 경로";
+}
+
+/** 엔드포인트 글 한 줄(마우스 글용): 메서드 · 경로 · 외 n개 */
+function entryEpText(e: RemediationEntry): string {
+  const ep = entryEp(e);
+  if (!ep) return "";
+  return `${ep.m ? `${ep.m} ` : ""}${ep.p}${ep.more ? ` 외 ${ep.more}개` : ""}`;
 }
 
 /** 엔드포인트 글 (시안 ep · pth: 메서드 딱지 + 경로, 경로의 {이름} 자리는 기울임). */
@@ -1266,7 +1273,8 @@ export function EntryEp({ e }: { e: RemediationEntry }) {
           /^\{\w+\}$/.test(x) ? <i key={i}>{x}</i> : x,
         )}
       </span>
-      {ep.more ? ` 외 ${ep.more}개` : null}
+      {/* 상태 카드의 한 줄 칸에서 경로만 줄이고 '외 n개'는 남기도록 따로 감싼다(글은 그대로) */}
+      {ep.more ? <span className={s["ep-more"]}>{` 외 ${ep.more}개`}</span> : null}
     </>
   );
 }
@@ -1526,10 +1534,11 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
   const o = diagnosticOutcome(e);
   return (
     <Isec t="상태">
-      <dl className={s.frows}>
+      {/* 값은 한 줄로(사용자 12/09) — 넘치면 … 로 자르고 전체는 마우스 글(title) */}
+      <dl className={cx(s.frows, s["frows-1"])}>
         <div>
           <dt>ID</dt>
-          <dd>
+          <dd title={e.entry_id}>
             <span className={s.chip}>{e.entry_id}</span>
           </dd>
         </div>
@@ -1547,7 +1556,7 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
         </div>
         <div>
           <dt>유형</dt>
-          <dd>
+          <dd title={e.vuln_class ?? undefined}>
             {e.vuln_class ? (
               <span className={s["chip-list"]}>
                 {vulnClassParts(e.vuln_class).map((part) => (
@@ -1563,12 +1572,18 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
         </div>
         <div>
           <dt>{entryPathLabel(e)}</dt>
-          <dd>{entryEp(e) ? <EntryEp e={e} /> : "—"}</dd>
+          {entryEp(e) ? (
+            <dd className={s.ep1} title={entryEpText(e)}>
+              <EntryEp e={e} />
+            </dd>
+          ) : (
+            <dd>—</dd>
+          )}
         </div>
         {host ? (
           <div>
             <dt>점검 대상</dt>
-            <dd>{host}</dd>
+            <dd title={host}>{host}</dd>
           </div>
         ) : null}
         <div>

@@ -58,8 +58,8 @@ func (c DiagnosticAccessClass) Valid() bool {
 // Label은 분류 이름이다(세부 표시 포함, 출처 없음). 집계 열쇠와 작업대 딱지가 같은 말을 쓴다.
 func (c DiagnosticAccessClass) Label() string {
 	if c.Class == AccessClassAnonymousOpen {
-		// 문구 초안(재상님 확인 대기)
-		return "소유자 전용 자원이 인증 없이 열림"
+		// 재상님 문구 확정(#1218, 2026-12-09): 괄호·덧말 없이 이것만
+		return "인증 없이 열림"
 	}
 	if c.Class == AccessClassBFLA {
 		return "BFLA(기능 수준 권한 위반)"
@@ -195,6 +195,18 @@ func (e DiagnosticEntry) AccessShown() *DiagnosticAccessClass {
 		reasons = v.AccessResult.OracleReasons
 	}
 	return AccessClassShown(e.Access, reasons)
+}
+
+// AccessDirectionText는 보고서 '비교한 계정 방향' 줄이다. 보이는 분류가 인증 없이 열림이면 그리지 않는다: 근거가 세션 없는
+// 요청인데 '교차 계정 B'가 보이면 'B 계정으로 읽힘'처럼 읽힌다(#1218 재상님 확정, 2026-12-09). 기록은 그대로다.
+func (e DiagnosticEntry) AccessDirectionText() string {
+	if e.AccessReview == nil {
+		return ""
+	}
+	if shown := e.AccessShown(); shown != nil && shown.Class == AccessClassAnonymousOpen {
+		return ""
+	}
+	return e.AccessReview.DirectionText()
 }
 
 // AccessStateText는 접근통제 후보의 보고서 상태다(지시 §27 표): 미선택은 취약 의심·미재현, 선택 뒤 진행 중은 검토 중, 완료는 프로그램
