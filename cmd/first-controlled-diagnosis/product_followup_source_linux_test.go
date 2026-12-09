@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,10 @@ func TestProductFollowupSourceFromConfirmedRun(t *testing.T) {
 	}
 	if asked != v || src.ResourceType != "note" || src.Verdict != oracle.Confirmed || len(src.Writes) != 1 || src.Accounts["tester-a"] != "sha-a" {
 		t.Fatalf("Source: %+v", src)
+	}
+	// 오라클 사유는 결과 파일의 그 판정에서 그대로 온다(인증 없이 열림 확정이면 계획을 거절하는 근거, followup.PrepareDetail).
+	if len(src.OracleReasons) == 0 || !slices.Equal(src.OracleReasons, res.Verdicts[0].OracleReasons) {
+		t.Fatalf("오라클 사유: %v, 결과 파일 %v", src.OracleReasons, res.Verdicts[0].OracleReasons)
 	}
 	plan, reason := followup.Prepare(src, followup.Current{Accounts: map[string]string{"tester-a": "sha-a", "tester-b": "sha-b"},
 		Allows: func(method, path string) bool { return method == "GET" }})

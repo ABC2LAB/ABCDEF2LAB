@@ -97,6 +97,7 @@ func productFollowupSourceStep(ctx context.Context, runsDir string, v productFol
 	}
 	// 확정 결과 파일과 DB 행이 같은 종류를 같은 값으로 판정했어야 한다. 한 종류에 판정이 둘이면 계약 밖이다.
 	found := 0
+	var reasons []oracle.JudgeReason
 	for _, r := range res.Verdicts {
 		if r.ResourceType != v.ResourceType {
 			continue
@@ -105,6 +106,7 @@ func productFollowupSourceStep(ctx context.Context, runsDir string, v productFol
 		if r.Value != v.Value {
 			return unavailable(productFollowupStepConfirmationVerdict)
 		}
+		reasons = r.OracleReasons
 	}
 	if found != 1 {
 		return unavailable(productFollowupStepConfirmationVerdict)
@@ -114,7 +116,7 @@ func productFollowupSourceStep(ctx context.Context, runsDir string, v productFol
 		return unavailable(productFollowupStepRunAccounts)
 	}
 	source := followup.Source{ResourceType: v.ResourceType, Verdict: v.Value, Declaration: decl, Policy: frozen.Policy,
-		Writes: res.Writes, Accounts: original}
+		Writes: res.Writes, Accounts: original, OracleReasons: append([]oracle.JudgeReason(nil), reasons...)}
 	if readBased != nil {
 		// 읽기 기반 후속 검토였는지와 그 실행 기록은 이 회차 실행 결속·실행 행에서만 읽는다. 읽지 못하면 계획을 만들지 않는다.
 		if source.ReadBased, err = readBased(ctx, v); err != nil {

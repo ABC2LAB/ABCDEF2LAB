@@ -15,6 +15,7 @@ package followup
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/Autumn-27/artex/e3contract"
@@ -95,6 +96,8 @@ type Source struct {
 	Accounts map[string]string
 	// ReadBased는 그 후보를 확정한 후속 검토가 읽기 기반 비교였을 때 그 실행 기록에서 읽은 것이다. nil이면 표식 확정이다.
 	ReadBased *ReadBasedSource
+	// OracleReasons는 원래 회차 E③ 결과 파일에서 그 종류 판정의 오라클 사유다(판정 행과 값이 맞는 한 판정).
+	OracleReasons []oracle.JudgeReason
 }
 
 // 읽기 기반 후속 검토 실행이 비교한 계정 방향이다(실행 행 read_direction과 같은 값).
@@ -161,6 +164,9 @@ func PrepareDetail(src Source, cur Current) (Plan, string, string) {
 	refuse := func(reason, step string) (Plan, string, string) { return Plan{}, reason, step }
 	if src.Verdict != oracle.Confirmed {
 		return refuse(ReasonClassNotSupported, StepVerdictNotConfirmed)
+	}
+	if slices.Contains(src.OracleReasons, oracle.ReasonObjectAnonymousOwnerDataExposed) {
+		return refuse(ReasonClassNotSupported, StepAnonymousOpenNotSupported)
 	}
 	if err := e3contract.VerifyFrozen(src.Policy, src.Declaration); err != nil {
 		return refuse(ReasonOriginalRequestUnavailable, StepDeclarationUnverified)
