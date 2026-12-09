@@ -24,6 +24,11 @@ func roundPlanScope(now time.Time) (diagnosisprep.Input, diagnosisprep.Scope, di
 
 var roundReviewDigest = strings.Repeat("c", 64)
 
+func sessionScope(now time.Time) CandidateSessionScope {
+	input, scope, target := roundPlanScope(now)
+	return CandidateSessionScope{Input: input, Scope: scope, Target: target}
+}
+
 // 라운드 계획은 최신 검토 전이의 행동만 쓴다. 역할은 프로그램이 정하고(원본과 같은 조건 = 재현, 정상 대조 종류 = 대조, 그 밖 =
 // 보조), 지금 범위 밖 행동은 빼고 사유를 남긴다. 계정 붙은 원본은 계획하지 않는다(9칸-2a).
 func TestCandidateRoundPlanRolesAndScope(t *testing.T) {
@@ -188,27 +193,42 @@ func TestDecideCandidateSessionStep(t *testing.T) {
 	budget := claimverify.DefaultBudget()
 	now := time.Now().UTC()
 	v := sessionView(t, selected)
-	if _, err := DecideCandidateSessionStep(v, []byte(`{"version":"claimverify/round-v1"`), budget, now); !errors.Is(err, ErrCandidateSessionOutput) {
+	if _, err := DecideCandidateSessionStep(v, []byte(`{"version":"claimverify/round-v1"`), budget, sessionScope(now), now); !errors.Is(err, ErrCandidateSessionOutput) {
 		t.Fatalf("malformed output: %v", err)
 	}
 	revise := claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: selected.Candidate.ID, Decision: claimverify.DecisionRevise, Reason: "r"}
-	if _, err := DecideCandidateSessionStep(v, roundProposalJSON(t, revise), budget, now); !errors.Is(err, ErrCandidateSessionProposal) {
+	if _, err := DecideCandidateSessionStep(v, roundProposalJSON(t, revise), budget, sessionScope(now), now); !errors.Is(err, ErrCandidateSessionProposal) {
 		t.Fatalf("rule-breaking proposal: %v", err)
 	}
 	gather := claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: selected.Candidate.ID, Decision: claimverify.DecisionGather,
 		Reason: "need a reproduction", Hypothesis: sessionHypothesis(),
 		Actions: []claimverify.ProposedAction{{Purpose: "repeat", Method: "GET", Path: "/documents", Facts: []string{"trace"}}}}
-	out, err := DecideCandidateSessionStep(v, roundProposalJSON(t, gather), budget, now)
+	out, err := DecideCandidateSessionStep(v, roundProposalJSON(t, gather), budget, sessionScope(now), now)
 	if err != nil || out.Next() != claimverify.NextPlanRound || out.Verdict != nil || out.Transition.Budget != budget ||
 		out.Transition.Usage.ModelCalls != 1 || out.Transition.Hypothesis.Revision != 1 || len(out.Transition.Actions) != 1 {
 		t.Fatalf("gather: %+v %v", out, err)
+	}
+	// 지금 대상 범위 밖 행동은 검토 단계에서 빠지고 사유가 전이에 남는다(다음 모델 입력이 본다). 다 빠지면 판단 불가로 끝난다.
+	mixed := gather
+	mixed.Actions = append([]claimverify.ProposedAction{{Purpose: "outside", Method: "GET", Path: "/admin", Facts: []string{"trace"}}}, gather.Actions...)
+	out, err = DecideCandidateSessionStep(v, roundProposalJSON(t, mixed), budget, sessionScope(now), now)
+	if err != nil || out.Next() != claimverify.NextPlanRound || len(out.Transition.Actions) != 1 || out.Transition.Actions[0].Path != "/documents" ||
+		len(out.Transition.Dropped) != 1 || out.Transition.Dropped[0].Index != 0 || out.Transition.Dropped[0].Reason != ReasonActionOutsideScope {
+		t.Fatalf("partial scope drop: %+v %v", out.Transition, err)
+	}
+	outside := gather
+	outside.Actions = mixed.Actions[:1]
+	out, err = DecideCandidateSessionStep(v, roundProposalJSON(t, outside), budget, sessionScope(now), now)
+	if err != nil || out.Next() != claimverify.NextConclude || out.Verdict == nil || out.Verdict.Verdict != claimverify.VerdictInsufficient ||
+		out.Verdict.BlockedReason != ReasonActionOutsideScope || len(out.Transition.Actions) != 0 {
+		t.Fatalf("all actions outside scope: %+v %v", out.Verdict, err)
 	}
 	// 계정 붙은 원본은 다음 라운드 대신 판단 불가로 끝난다.
 	account := selected
 	obs := *selected.OriginalObservation
 	obs.Source.Observation.RequestAuthContext, obs.Source.Observation.RequestAccountRef = "cookie", strings.Repeat("a", 64)
 	account.OriginalObservation = &obs
-	out, err = DecideCandidateSessionStep(sessionView(t, account), roundProposalJSON(t, gather), budget, now)
+	out, err = DecideCandidateSessionStep(sessionView(t, account), roundProposalJSON(t, gather), budget, sessionScope(now), now)
 	if err != nil || out.Next() != claimverify.NextConclude || out.Verdict == nil || out.Verdict.Verdict != claimverify.VerdictInsufficient ||
 		out.Verdict.BlockedReason != CandidateAccountVerificationUnavailable || len(out.Transition.Actions) != 0 {
 		t.Fatalf("account session planned a round: %+v %v", out, err)
@@ -218,7 +238,7 @@ func TestDecideCandidateSessionStep(t *testing.T) {
 	conclude := claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: selected.Candidate.ID, Decision: claimverify.DecisionConclude,
 		Reason: "looks real", Hypothesis: sessionHypothesis(), Conclusion: &claimverify.Conclusion{Verdict: claimverify.VerdictConfirmed,
 			Reason: "trace", NormalExplanation: "considered", Sources: []claimverify.Ref{originalRef}}}
-	out, err = DecideCandidateSessionStep(v, roundProposalJSON(t, conclude), budget, now)
+	out, err = DecideCandidateSessionStep(v, roundProposalJSON(t, conclude), budget, sessionScope(now), now)
 	if err != nil || out.Verdict == nil || out.Verdict.Verdict != claimverify.VerdictInsufficient || out.Verdict.ModelVerdict != claimverify.VerdictConfirmed ||
 		out.Verdict.BlockedReason == "" || len(out.Verdict.Sources) != 1 || out.Verdict.EvidenceGate != candidateEvidenceGateV3 {
 		t.Fatalf("stored-only confirmation: %+v %v", out.Verdict, err)

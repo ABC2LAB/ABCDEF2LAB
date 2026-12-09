@@ -155,6 +155,10 @@ func NewProductDiagnosisHandler(ctx context.Context, pool *sql.DB, keyDir, dataD
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, candidateVerificationPrefix) && strings.Contains(r.URL.Path, "/verifications") {
+			// 범용 검증 세션(llm/v2) 요청의 계획·결정·답·취소·재검토는 세션 처리로 보낸다. 다른 방법은 아래 기존 처리 그대로다.
+			if candidateSessionDispatch(w, r, pool, authenticate, endpoint) {
+				return
+			}
 			if strings.HasSuffix(r.URL.Path, "/answers") {
 				candidateVerificationAnswerHTTP(w, r, pool, authenticate, endpoint)
 				return

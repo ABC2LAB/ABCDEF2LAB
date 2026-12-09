@@ -102,6 +102,14 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 		}
 		var analysis *candidateAnalysisView
 		var answers []candidateBusinessAnswer
+		var session *candidateSessionSummary
+		if row.Method == candidateSessionMethod {
+			var readErr error
+			session, readErr = readCandidateSessionSummary(ctx, tx, row)
+			if readErr != nil || (row.Latest.State == "completed") != (session.Final != nil) {
+				return errCandidateVerificationHistory
+			}
+		}
 		if row.Method == "llm/v1" {
 			requestID, parseErr := strconv.ParseInt(row.ID, 10, 64)
 			if parseErr != nil {
@@ -135,8 +143,21 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 			Method: row.Method, EvidenceDigest: row.OriginalDigest, RequestedAt: row.RequestedAt,
 			AccessRetry: accessRetry, AccessPrevious: accessPrevious, AccessResult: row.Latest.AccessResult.report(),
 		}
-		if row.Method == "llm/v1" {
+		if row.Method == "llm/v1" || row.Method == candidateSessionMethod {
 			latest.Verdict = displayModelVerdict(verdict)
+		}
+		if session != nil {
+			byIndex := make(map[int]candidateBusinessAnswer, len(session.Answers))
+			for _, answer := range session.Answers {
+				byIndex[answer.QuestionIndex] = answer
+			}
+			for i, question := range session.Questions {
+				item := report.DiagnosticBusinessQuestion{QuestionIndex: i + 1, Question: question}
+				if answer, found := byIndex[i+1]; found {
+					item.Answer, item.Answered, item.AnsweredAt = answer.Answer, true, answer.AnsweredAt
+				}
+				latest.BusinessQuestions = append(latest.BusinessQuestions, item)
+			}
 		}
 		if analysis != nil {
 			byIndex := make(map[int]candidateBusinessAnswer, len(answers))
@@ -182,12 +203,17 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 				if err != nil || earlier.Final == nil {
 					return errCandidateVerificationHistory
 				}
+			case candidateSessionMethod:
+				summary, err := readCandidateSessionSummary(ctx, tx, earlier)
+				if err != nil || summary.Final == nil {
+					return errCandidateVerificationHistory
+				}
 			default:
 				return errCandidateVerificationHistory
 			}
 			latest.EarlierSuperseded = superseded
 			latest.EarlierVerdict, latest.EarlierReason, latest.EarlierRequestedAt = *earlier.Latest.Verdict, earlier.Latest.Reason, earlier.RequestedAt
-			if earlier.Method == "llm/v1" {
+			if earlier.Method == "llm/v1" || earlier.Method == candidateSessionMethod {
 				latest.EarlierVerdict = displayModelVerdict(latest.EarlierVerdict)
 			}
 			var refs []candidateVerificationSourceRef
@@ -266,6 +292,36 @@ ORDER BY q.candidate_id LIMIT $2`, taskID, report.MaxFindings+1)
 				return errCandidateVerificationHistory
 			}
 		}
+		if session != nil && session.Final != nil {
+			// 세션 결론도 모델 권고다. 게이트를 지난 판정(final.Verdict)만 항목 판정으로 투영하고, 모델 원래 판정은 보고서에 따로 싣지 않는다.
+			final := session.Final
+			latest.Final = &report.DiagnosticFinalReview{Claim: final.Claim, NormalExplanation: final.NormalExplanation,
+				Reason: final.Reason, Limitations: final.Limitations, Remediation: final.Remediation,
+				VerificationCriteria: final.VerificationCriteria}
+			entry.AssessmentStatus, entry.AssessmentReason = displayModelVerdict(final.Verdict), "selected_model_evidence_checked"
+			entry.Summary = final.Claim + "\n" + final.Reason
+			if final.Remediation != "" {
+				entry.Remediation = final.Remediation
+			}
+			if final.VerificationCriteria != "" {
+				entry.Report = final.VerificationCriteria
+			}
+			latest.Sources = make([]report.DiagnosticVerificationSourceRef, 0, len(final.Sources))
+			for _, ref := range final.Sources {
+				latest.Sources = append(latest.Sources, report.DiagnosticVerificationSourceRef{CallRef: ref.CallRef,
+					AttemptRef: ref.AttemptRef, ObservationDigest: ref.ObservationDigest})
+			}
+			switch final.Verdict {
+			case "confirmed":
+				entry.Outcome, entry.Verification = "model_supported", "selected_model_review_v1"
+			case "negative":
+				entry.Outcome = "model_refuted"
+			case "insufficient":
+				entry.Outcome = "review"
+			default:
+				return errCandidateVerificationHistory
+			}
+		}
 		if row.Method == AccessReviewMethod {
 			if err := projectAccessReview(ctx, tx, row.ID, row.Latest.State, verdict, row.Latest.Reason, assessment, entry, latest); err != nil {
 				return errCandidateVerificationHistory
@@ -292,11 +348,11 @@ func displayModelVerdict(verdict string) string {
 // supersedes it. A failed or inconclusive request can only set the latter.
 const priorCandidateVerdictSQL = `SELECT q.id,q.candidate_id,q.request_key,q.method,q.original_evidence_digest,q.original_evidence_version,q.original_run_ref,q.requested_at,e.step,e.process_state,e.verdict,e.reason,e.sources,e.sources_digest,e.rule_version,e.execution_ref,e.approval_ref,e.event_at,e.e3_target_observed,e.e3_result,p.plan,p.plan_digest,d.decision,d.plan_digest,x.followup_task_id,x.run_ref,
 EXISTS (SELECT 1 FROM diagnostic_candidate_verification_requests newer
-        WHERE newer.task_id=q.task_id AND newer.candidate_id=q.candidate_id AND newer.method IN ('active/v1','llm/v1') AND newer.id>q.id AND newer.id<$3)
+        WHERE newer.task_id=q.task_id AND newer.candidate_id=q.candidate_id AND newer.method IN ('active/v1','llm/v1','llm/v2') AND newer.id>q.id AND newer.id<$3)
 FROM diagnostic_candidate_verification_requests q
 JOIN LATERAL (SELECT * FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON e.process_state='completed' AND e.verdict IN ('confirmed','negative')
 LEFT JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
 LEFT JOIN diagnostic_candidate_verification_decisions d ON d.request_id=q.id AND d.plan_digest=p.plan_digest
 LEFT JOIN diagnostic_candidate_verification_executions x ON x.request_id=q.id AND x.plan_digest=p.plan_digest
-WHERE q.task_id=$1 AND q.candidate_id=$2 AND q.id<$3 AND q.method IN ('active/v1','llm/v1')
+WHERE q.task_id=$1 AND q.candidate_id=$2 AND q.id<$3 AND q.method IN ('active/v1','llm/v1','llm/v2')
 ORDER BY q.id DESC LIMIT 1`
