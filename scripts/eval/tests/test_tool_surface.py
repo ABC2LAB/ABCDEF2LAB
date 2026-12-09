@@ -37,7 +37,10 @@ class TestGoBinding(unittest.TestCase):
         body = re.search(r"func sandboxRuntimePaths\(.*?\n}\n", self.helper, re.S).group(0)
         fixed = re.search(r"paths := \[\]string\{(.*?)\n\t\}", body, re.S).group(1)
         items = [part.strip() for part in fixed.replace("\n", " ").split(",") if part.strip()]
-        rendered = [re.sub(r'^"([^"]*)" \+ triplet$', r"\1{triplet}", item).strip('"') for item in items]
+        source = (ROOT / "e2sandbox/reference_lists.go").read_text(encoding="utf-8")
+        reference_dir = re.search(r'^const ReferenceListDir = "([^"]+)"$', source, re.M).group(1)
+        rendered = [reference_dir if item == "ReferenceListDir" else
+                    re.sub(r'^"([^"]*)" \+ triplet$', r"\1{triplet}", item).strip('"') for item in items]
         self.assertEqual(tuple(rendered), SANDBOX_FIXED)
         self.assertEqual(re.findall(r'range \[\]string\{([^}]*)\}', body), [", ".join(f'"{g}"' for g in SANDBOX_DIR_GLOBS)])
         self.assertEqual(re.findall(r'shared, err := glob\("([^"]+)"\)', body), list(SANDBOX_FILE_GLOBS))
