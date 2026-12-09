@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosis"
@@ -487,13 +488,21 @@ type diagnosisRunResponse struct {
 }
 
 // diagnosisRunGoals는 목표 결론별 수다. 달성은 계획자 판단, 미결은 프로그램이 이룰 수 없다고 닫은 목표(판단 불가),
-// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·unknown)별 수다.
+// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·coverage_record_incomplete·coverage_check_unavailable·unknown)별 수다.
 type diagnosisRunGoals struct {
 	Total             int            `json:"total"`
 	Met               int            `json:"met"`
 	Unresolved        int            `json:"unresolved"`
 	Open              int            `json:"open"`
 	UnresolvedReasons map[string]int `json:"unresolved_reasons"`
+	// UnresolvedCoverage는 시험 범위 반복 거절로 미결이 된 목표의 "시험하지 못한 것" 목록이다(작업 54, 최민준 #1240).
+	UnresolvedCoverage []diagnosisRunCoverageGaps `json:"unresolved_coverage,omitempty"`
+}
+
+// diagnosisRunCoverageGaps는 미결 목표 하나(유형)와 그 목록이다.
+type diagnosisRunCoverageGaps struct {
+	Class string `json:"class"`
+	agent.CoverageGapRecord
 }
 
 func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
@@ -505,6 +514,9 @@ func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
 		case db.GoalStateAbandoned:
 			out.Unresolved++
 			out.UnresolvedReasons[g.reason]++
+			if g.gaps != nil {
+				out.UnresolvedCoverage = append(out.UnresolvedCoverage, diagnosisRunCoverageGaps{Class: g.class, CoverageGapRecord: *g.gaps})
+			}
 		default:
 			out.Open++
 		}

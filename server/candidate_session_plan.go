@@ -212,9 +212,8 @@ func makeCandidateRoundPlan(now time.Time, selected CandidateSelectedContext, ro
 	}
 	var dropped []CandidateRoundDropped
 	for i, a := range actions {
-		action := CandidateLLMPlanAction{Purpose: a.Purpose, Method: a.Method, ExactPath: a.Path, Kind: a.Kind,
-			Query: maps.Clone(a.Query), Headers: maps.Clone(a.Headers)}
-		if len(a.Body) > 0 || len(a.InputFrom) > 0 || !candidateActionApproved(action, p.ExcludedPaths, scope, target) {
+		action, ok := candidateRoundActionInScope(a, p.ExcludedPaths, scope, target)
+		if !ok {
 			dropped = append(dropped, CandidateRoundDropped{Index: i, Reason: ReasonActionOutsideScope})
 			continue
 		}
@@ -233,6 +232,31 @@ func makeCandidateRoundPlan(now time.Time, selected CandidateSelectedContext, ro
 		return CandidateRoundPlan{}, "", dropped, err
 	}
 	return p, digest, dropped, nil
+}
+
+// candidateRoundActionInScope는 제안 행동을 실행 행동 모양으로 바꾸고 지금 대상 범위(작업 범위·대상 승인 메서드·경로, 제외 경로)
+// 안인지 본다. 검토 단계(범위 밖 미리 빼기)와 계획 만들기·실행 직전 재검사가 같은 검사를 쓴다.
+func candidateRoundActionInScope(a claimverify.ProposedAction, excluded []string, scope diagnosisprep.Scope, target diagnosisprep.ProductTarget) (CandidateLLMPlanAction, bool) {
+	action := CandidateLLMPlanAction{Purpose: a.Purpose, Method: a.Method, ExactPath: a.Path, Kind: a.Kind,
+		Query: maps.Clone(a.Query), Headers: maps.Clone(a.Headers)}
+	return action, len(a.Body) == 0 && len(a.InputFrom) == 0 && candidateActionApproved(action, excluded, scope, target)
+}
+
+// CandidateSessionScope는 지금 설치 대상 범위다(원본 작업 입력·작업 범위·제품 대상). 검토 단계가 범위 밖 행동을 미리 빼서 다음
+// 모델 입력이 그 사유를 보게 한다. 송신 권한을 주지 않는다(계획 승인·실행 직전 재검사는 따로 한다).
+type CandidateSessionScope struct {
+	Input  diagnosisprep.Input
+	Scope  diagnosisprep.Scope
+	Target diagnosisprep.ProductTarget
+}
+
+func (s CandidateSessionScope) allows(a claimverify.ProposedAction) bool {
+	var excluded []string
+	if s.Input.ExcludedPaths != "" {
+		excluded = strings.Split(s.Input.ExcludedPaths, "\n")
+	}
+	_, ok := candidateRoundActionInScope(a, excluded, s.Scope, s.Target)
+	return ok
 }
 
 // candidateSessionPlanBlocked는 라운드를 계획할 수 없는 고정 사유다(비면 계획할 수 있음). 원본 관찰이 없으면 비교 기준이 없어
@@ -308,7 +332,7 @@ func candidateSessionOriginalCurrent(ctx context.Context, tx *sql.Tx, exploratio
 	candidate, found, err := db.ReadDiagnosticCandidateWithFence(ctx, tx, explorationID, taskID, candidateID)
 	linkedE3, linkErr := candidateClaimedByE3(ctx, tx, taskID, candidateID)
 	if err != nil || !found || candidate.Validate() != nil || candidate.EvidenceVersion != evidenceVersion || candidate.EvidenceDigest != evidenceDigest ||
-		candidate.RunRef != runRef || ownershipIDORCandidate(candidate) || linkErr != nil || linkedE3 {
+		candidate.RunRef != runRef || ownershipIDORCandidate(candidate) || CandidateAccessPolicyKind(candidate) != "" || linkErr != nil || linkedE3 {
 		return ErrCandidateExecutionBinding
 	}
 	run, err := readDiagnosticRun(ctx, tx, taskID)

@@ -47,6 +47,9 @@ type Planner struct {
 	// dispatch it step-by-step over rounds instead of front-loading it in parallel.
 	todoMu sync.Mutex
 	todos  map[int64]*actool.TodoStore
+
+	// coverageStreaks는 그 밖 유형 목표의 연속 같은 거절 수다(작업 54). 라운드마다 새 ToolSet을 만들어도 이어서 센다.
+	coverageStreaks coverageRefusalStreaks
 }
 
 func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int) *Planner {
@@ -369,6 +372,16 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
 	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
 	tsx.goalEvidence = E2HTTPGoalEvidenceFrom(ctx)
+	var coverage coverageStore
+	if isE2HTTPPlanning(ctx) {
+		// 그 밖 유형 목표는 시험 범위 기록과 E② 전송 기록으로만 닫는다(작업 54). 자산 저장소나 전송 기록이 없는 문맥이면
+		// 확인 함수가 늘 거절한다.
+		coverage = newCoverageDBStore(ts, as)
+		sent := E2HTTPSentRequestsFrom(ctx)
+		tsx.coverageGoal = func(goalID int64) coverageGoalDecision {
+			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheck(coverage, taskID, sent))
+		}
+	}
 	if origin, _ := ts.OriginFactID(); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
 	}
@@ -387,9 +400,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		if searchErr != nil {
 			return false, "", searchErr
 		}
-		var bound map[string]actool.CoreTool
+		bound := map[string]actool.CoreTool{}
 		if search != nil {
-			bound = map[string]actool.CoreTool{e2HTTPWebSearchToolName: search}
+			bound[e2HTTPWebSearchToolName] = search
+		}
+		if record := newCoverageTool(coverage, taskID, 0, "planner"); record != nil {
+			bound[coverageToolName] = record
 		}
 		selected, selectErr := diagnosisPlannerProfile.selectTools(base, bound, nil)
 		if selectErr != nil {

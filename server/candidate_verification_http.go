@@ -130,6 +130,8 @@ type candidateVerificationAttempt struct {
 	// EvidenceReview는 완료 판정의 프로그램 응답 비교(재조회 때 저장 문맥에서 다시 계산)다. 응답 근거가 없는 옛 회차는 생략한다.
 	EvidenceReview  *CandidateEvidenceReview  `json:"evidence_review,omitempty"`
 	BusinessAnswers []candidateBusinessAnswer `json:"business_answers,omitempty"`
+	// Session은 llm/v2 세션의 최소 표시다(다른 방법이면 없음).
+	Session *candidateSessionSummary `json:"session,omitempty"`
 }
 
 type candidateVerificationPage struct {
@@ -209,8 +211,13 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 400, "invalid_verification_request")
 			return
 		}
-		if input.Method != "" && input.Method != "stored/v1" && input.Method != "active/v1" && input.Method != "llm/v1" && input.Method != AccessReviewMethod {
+		if input.Method != "" && input.Method != "stored/v1" && input.Method != "active/v1" && input.Method != "llm/v1" && input.Method != candidateSessionMethod &&
+			input.Method != AccessReviewMethod {
 			candidateVerificationError(w, 400, "invalid_verification_method")
+			return
+		}
+		// 범용 검증 세션은 켜기 설정 전에는 새 요청을 받지 않는다(기존 이력 조회는 막지 않음).
+		if input.Method == candidateSessionMethod && refuseDisabledCandidateSession(w) {
 			return
 		}
 		current, err := authenticate(r)
@@ -335,9 +342,10 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 		// 접근통제 후속 검토(e3/v1)는 selected 회차의 객체·기능 수준 접근통제 후보만 받는다(계약 selected-access-review §2·§5). 선택 기록만
 		// 남기고 대상·모델 송신 권한을 주지 않는다. 실행은 준비 서비스가 정책·선언·계정 조건을 다시 본 뒤에만 연다.
 		accessReview := input.Method == AccessReviewMethod
-		if run.VerificationVersion == diagnosisVerificationSelected && input.Method != "llm/v1" && !accessReview ||
+		llmMethod := input.Method == "llm/v1" || input.Method == candidateSessionMethod
+		if run.VerificationVersion == diagnosisVerificationSelected && !llmMethod && !accessReview ||
 			run.VerificationVersion != diagnosisVerificationSelected && accessReview ||
-			run.VerificationVersion == diagnosisVerificationV2 && input.Method == "llm/v1" {
+			run.VerificationVersion == diagnosisVerificationV2 && llmMethod {
 			candidateVerificationError(w, 409, "selected_verification_method_required")
 			return
 		}
@@ -388,7 +396,12 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 				candidateVerificationError(w, 409, "candidate_evidence_changed")
 				return
 			}
-			if err := createCandidateLLMVerification(ctx, tx, route, candidate, owner, input.RequestID); err != nil {
+			// 세션은 선택 검증이 필요하다고 남은 후보만 받는다(세션 원본 읽기와 같은 조건). 다른 후보로 세션을 만들면 이력이 읽히지 않는다.
+			if input.Method == candidateSessionMethod && !candidateSessionEligible(candidate, *automatic) {
+				candidateVerificationError(w, 409, "candidate_session_not_applicable")
+				return
+			}
+			if err := createCandidateLLMVerification(ctx, tx, route, candidate, owner, input.RequestID, input.Method); err != nil {
 				if errors.Is(err, errCandidateVerificationPending) {
 					candidateVerificationError(w, 409, "verification_already_pending")
 				} else if errors.Is(err, errCandidateVerificationConflict) {
@@ -483,7 +496,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 	} else if r.Method == http.MethodPost && run.VerificationVersion == diagnosisVerificationSelected {
 		var selectedID string
 		for _, attempt := range page.Verifications {
-			if attempt.RequestKey == input.RequestID && attempt.Method == "llm/v1" {
+			if attempt.RequestKey == input.RequestID && attempt.Method == input.Method {
 				selectedID = attempt.ID
 				break
 			}
@@ -492,8 +505,13 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 			candidateVerificationError(w, 503, "analysis_schedule_unavailable")
 			return
 		}
-		command := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "candidate-analysis-schedule", Command: diagnosisprep.ProductControl,
-			Principal: owner, Product: &diagnosisprep.ProductRequest{Operation: "candidate_analyze", JobID: selectedID, CommandKey: candidate.EvidenceDigest}}
+		// llm/v2는 세션 모델 단계(저장 근거 검토)를 예약한다. 예약은 모델 호출 하나만 열고 대상 송신 권한을 주지 않는다.
+		operation, scheduleID := "candidate_analyze", "candidate-analysis-schedule"
+		if input.Method == candidateSessionMethod {
+			operation, scheduleID = "candidate_session_step", "candidate-session-step"
+		}
+		command := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: scheduleID, Command: diagnosisprep.ProductControl,
+			Principal: owner, Product: &diagnosisprep.ProductRequest{Operation: operation, JobID: selectedID, CommandKey: candidate.EvidenceDigest}}
 		result, callErr := endpoint.Call(ctx, command)
 		if callErr != nil || diagnosisprep.ValidateResponse(command, result) != nil || result.Error != "" || result.Product == nil || result.Product.Reason == "" {
 			// The durable requested event remains retryable; no target action is
@@ -506,7 +524,7 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 	// sealed replay. Public JSON never presents it as a program confirmation.
 	for i := range page.Verifications {
 		attempt := &page.Verifications[i]
-		if attempt.Method != "llm/v1" {
+		if attempt.Method != "llm/v1" && attempt.Method != candidateSessionMethod {
 			continue
 		}
 		if attempt.Latest.Verdict != nil {
@@ -516,6 +534,11 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 		if attempt.Final != nil {
 			attempt.Final.Verdict = displayModelVerdict(attempt.Final.Verdict)
 		}
+		if attempt.Session != nil && attempt.Session.Final != nil {
+			final := *attempt.Session.Final
+			final.Verdict, final.ModelVerdict = displayModelVerdict(final.Verdict), displayModelVerdict(final.ModelVerdict)
+			attempt.Session.Final = &final
+		}
 	}
 	writeJSON(w, 200, page)
 }
@@ -523,11 +546,14 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 var errCandidateVerificationPending = errors.New("candidate_verification_pending")
 var errCandidateVerificationConflict = errors.New("candidate_verification_conflict")
 
-func createCandidateLLMVerification(ctx context.Context, tx *sql.Tx, route candidateVerificationRoute, candidate db.DiagnosticCandidate, owner, requestKey string) error {
+func createCandidateLLMVerification(ctx context.Context, tx *sql.Tx, route candidateVerificationRoute, candidate db.DiagnosticCandidate, owner, requestKey, method string) error {
+	if method != "llm/v1" && method != candidateSessionMethod {
+		return errCandidateVerificationConflict
+	}
 	var existingMethod string
 	err := tx.QueryRowContext(ctx, `SELECT method FROM diagnostic_candidate_verification_requests WHERE task_id=$1 AND candidate_id=$2 AND requester=$3 AND request_key=$4`, route.task, route.candidate, owner, requestKey).Scan(&existingMethod)
 	if err == nil {
-		if existingMethod != "llm/v1" {
+		if existingMethod != method {
 			return errCandidateVerificationConflict
 		}
 		return nil
@@ -544,9 +570,13 @@ func createCandidateLLMVerification(ctx context.Context, tx *sql.Tx, route candi
 		return err
 	}
 	var id int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO diagnostic_candidate_verification_requests(task_id,candidate_id,original_run_ref,original_evidence_version,original_evidence_digest,requester,request_key,method) VALUES($1,$2,$3,$4,$5,$6,$7,'llm/v1') RETURNING id`, route.task, route.candidate, candidate.RunRef, candidate.EvidenceVersion, candidate.EvidenceDigest, owner, requestKey).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO diagnostic_candidate_verification_requests(task_id,candidate_id,original_run_ref,original_evidence_version,original_evidence_digest,requester,request_key,method) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, route.task, route.candidate, candidate.RunRef, candidate.EvidenceVersion, candidate.EvidenceDigest, owner, requestKey, method).Scan(&id)
 	if err != nil {
 		return err
+	}
+	if method == candidateSessionMethod {
+		// 세션 첫 사건은 라운드 0 요청이다. 대상·모델 송신 권한을 주지 않는다(모델 단계 예약은 커밋 뒤에 따로).
+		return insertCandidateSessionEvent(ctx, tx, id, 1, "requested", "selected_by_user", 0, "")
 	}
 	emptySources := []byte("[]")
 	sum := sha256.Sum256(emptySources)
@@ -682,6 +712,13 @@ func listCandidateVerifications(ctx context.Context, tx *sql.Tx, route candidate
 			validateCandidateActiveEvidence(ctx, tx, pendingRow.row, pendingRow.binding, candidate) != nil ||
 			validateCandidateLLMEvidence(ctx, tx, pendingRow.row, pendingRow.binding) != nil {
 			return nil, false, db.ErrDiagnosticCandidate
+		}
+		if pendingRow.row.Method == candidateSessionMethod {
+			summary, err := readCandidateSessionSummary(ctx, tx, pendingRow.row)
+			if err != nil {
+				return nil, false, db.ErrDiagnosticCandidate
+			}
+			pendingRow.row.Session = summary
 		}
 		if pendingRow.row.Method == "llm/v1" {
 			id, err := strconv.ParseInt(pendingRow.row.ID, 10, 64)
@@ -846,6 +883,9 @@ func validateCandidateVerificationAttempt(row candidateVerificationAttempt, step
 	}
 	if row.Method == AccessReviewMethod {
 		return validateAccessReviewAttempt(row, step, binding, candidate)
+	}
+	if row.Method == candidateSessionMethod {
+		return validateCandidateSessionAttempt(row, step, binding)
 	}
 
 	if row.Method != "stored/v1" || step != 1 || row.Plan != nil || row.PlanDigest != "" || binding.Decision.Valid || binding.FollowupTask.Valid ||
