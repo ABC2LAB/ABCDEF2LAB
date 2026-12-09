@@ -40,7 +40,7 @@ SIDE_FORMAT = "abc2lab.tool-surface-side/v1"
 # E² 샌드박스 Bash 환경과 붙이는 경로(e2sandbox/helper_linux.go). Go와 같은지는 시험이 원문으로 대조한다.
 SANDBOX_PATH = "/usr/local/bin:/usr/sbin:/usr/bin:/bin"
 SANDBOX_FIXED = ("/usr/bin", "/usr/sbin", "/bin", "/usr/local/bin", "/usr/lib/{triplet}", "/lib/{triplet}", "/usr/lib64", "/lib64",
-                 "/usr/lib/cargo/bin/coreutils", "/etc/alternatives", "/etc/ld.so.cache")
+                 "/usr/lib/cargo/bin/coreutils", "/etc/alternatives", "/etc/ld.so.cache", "/usr/share/jindo/wordlists")
 SANDBOX_DIR_GLOBS = ("/usr/lib/python3*", "/usr/local/lib/python3*")
 SANDBOX_FILE_GLOBS = ("/usr/local/lib/libpython3*",)
 TRIPLETS = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}

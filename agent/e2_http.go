@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -419,7 +420,7 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Execute a shell command in the bound E2 call scope and return separate tool output and trusted execution status.",
-		Prompt:      e2HTTPBashPrompt(hostTimeout) + " Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable.",
+		Prompt:      e2HTTPBashPrompt(hostTimeout) + " Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable." + e2HTTPReferenceListPrompt(os.Stat),
 		Schema:      e2HTTPBashSchema(hostTimeout),
 		Concurrent:  func(json.RawMessage) bool { return false },
 		Permissions: func(ctx context.Context, input json.RawMessage, pc permission.Context) permission.Decision {
