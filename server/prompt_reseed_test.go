@@ -224,6 +224,10 @@ func TestBuiltinPromptDefaultsCoverSeparatelySeededAgents(t *testing.T) {
 // 재검증 에이전트는 내장 기본 시드와 별도로 생성된다. 실제 시드 경로로 만든 옛 본문도 기동 갱신 대상이다.
 func TestReseedBuiltinPromptsRefreshesFindingRetester(t *testing.T) {
 	s, pg := newPromptReseedServer(t)
+	if err := pg.DeleteAgent(db.FindingRetestAgentKey); err != nil {
+		t.Fatal(err)
+	}
+	clearSetting(t, pg, "finding_retester_seed_v1")
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +240,11 @@ func TestReseedBuiltinPromptsRefreshesFindingRetester(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	if current, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || current != agent.RetesterDefaultPrompt || author != db.PromptAuthorSystem {
+		t.Fatalf("retester seed must record program author: author=%q err=%v", author, err)
+	}
 	const olderDefault = "earlier built-in retester prompt"
-	if _, err := pg.SavePrompt(a.ID, olderDefault, "내장 기본값", db.PromptAuthorSystem); err != nil {
+	if _, err := pg.Exec(`UPDATE agent_prompts SET template_text=$1 WHERE id=(SELECT current_prompt_id FROM agents WHERE id=$2)`, olderDefault, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	s.reseedBuiltinPrompts()
