@@ -14,9 +14,12 @@ import { clockOf } from "../live/map";
 import {
   DiagnosticEntryRequests,
   DiagnosticEntrySections,
+  observedSentences,
   pocCopyText,
   stepHeading,
+  summarySentences,
 } from "../views/live/DiagnosticEntrySections";
+import s from "../workbench.module.css";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
@@ -156,6 +159,75 @@ it("fetches images only on explicit view and rejects a mismatched image hash", a
   expect(digest).toHaveBeenCalledOnce();
   expect(create).not.toHaveBeenCalled();
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+
+it("summarySentences: 한글 · 닫는 괄호 · 따옴표 뒤 마침표와 줄바꿈에서만 끊는다 — 3.11.15 · v1. 은 그대로 (사용자 12/09)", () => {
+  expect(
+    summarySentences(
+      "GET /users/v1/_debug 엔드포인트는 인증이 필요 없다. Werkzeug/2.2.3 Python/3.11.15 를 쓴다. 예: 'a'를 읽었다(관리자).\n정상적인 설명: 없음",
+    ),
+  ).toEqual([
+    "GET /users/v1/_debug 엔드포인트는 인증이 필요 없다.",
+    "Werkzeug/2.2.3 Python/3.11.15 를 쓴다.",
+    "예: 'a'를 읽었다(관리자).",
+    "정상적인 설명: 없음",
+  ]);
+  expect(summarySentences("v1. 다음 3.11 버전")).toEqual(["v1. 다음 3.11 버전"]);
+  expect(summarySentences("  ")).toEqual([]);
+});
+
+it("observedSentences: 둘째 문장부터 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다 — 첫 문장 · 본 것을 잇는 말은 둔다 (사용자 12/09)", () => {
+  const seen = ["A 는 B 의 책을 읽었다.", "예: B 의 secret 이 보였다."];
+  for (const tail of [
+    "이는 소유자 검사가 없음을 의미한다.",
+    "즉 접근통제가 없다.",
+    "따라서 누구나 읽는다.",
+    "결과적으로 노출된다.",
+    "공격자는 모든 책을 읽을 수 있다.",
+    "공격자가 계정을 사칭할 수 있다.",
+    "이를 통해 공격자는 표적 공격을 할 수 있다.",
+    "정상적인 설명: 공개 목록일 수 있다.",
+    "정상 동작 가정: 책은 비공개다.",
+    "정당한 정상 동작이라면 403 이어야 한다.",
+    "일반적인 JSON API라면 실행은 제한된다.",
+  ])
+    expect(observedSentences([...seen, tail, "또한 /x 도 같다."])).toEqual(seen);
+  // 첫 문장은 늘 둔다 · 본 것을 잇는 말('이로 인해 …') · '정상적으로 200' 은 관찰이라 그대로
+  expect(
+    observedSentences(["이는 첫 문장이다.", "이로 인해 B 가 A 의 서적을 읽었다.", "정상적으로 200 을 받았다."]),
+  ).toEqual(["이는 첫 문장이다.", "이로 인해 B 가 A 의 서적을 읽었다.", "정상적으로 200 을 받았다."]);
+  expect(observedSentences([])).toEqual([]);
+});
+
+it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, E③ 안내는 제목 옆 (?) 안에 (사용자 12/09)", () => {
+  const summary =
+    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";
+  renderPanel({ ...fixture(), summary });
+  const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
+  expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
+    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다.",
+    "예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다.",
+  ]);
+  // '이는' 부터 끝까지(해석 · 정상 동작 설명)는 패널에 두지 않는다
+  expect(sec).not.toHaveTextContent(/이는|정상적인 설명/);
+  // 경로만 고정폭 — 낱말 사이 /(admin/user · 개발/디버깅) · 태그는 경로가 아니다
+  expect([...sec.querySelectorAll("code")].map((x) => x.textContent)).toEqual(["GET /users/v1/_debug"]);
+  expect(sec.querySelector(`.${s["ai-lb"]}`)).toHaveTextContent(/^예:$/);
+  // 판정 안내는 늘 펼쳐 두지 않고 (?) 안에 — 누르면 보인다
+  expect(within(sec).getByText(/취약점 확정이 아닙니다/)).not.toBeVisible();
+  fireEvent.click(within(sec).getByRole("button", { name: "AI 분석 설명" }));
+  expect(within(sec).getByRole("note")).toHaveTextContent(
+    "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.",
+  );
+  expect(within(sec).getByRole("note")).toBeVisible();
+});
+
+it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내도 요약 밑에 늘 보인다", () => {
+  const summary = "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 정상적인 설명: 공개 목록일 수 있다.";
+  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), summary }} onReload={vi.fn()} layout="page" />);
+  expect(screen.getByText(summary)).toBeVisible();
+  expect(screen.getByText(/취약점 확정이 아닙니다/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
 });
 
 it("상세 보고는 Markdown 으로 그리되 원문 HTML · 링크 이동 · 이미지 불러오기는 하지 않고, 화면은 그대로 · 복사만 가린다", async () => {

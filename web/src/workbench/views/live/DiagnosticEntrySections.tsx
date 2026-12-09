@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import Image from "next/image";
 
@@ -14,7 +14,7 @@ import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } 
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
 import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
-import { Isec } from "../../ui/parts";
+import { HelpTip, Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { FindingRequests } from "./FindingRequests";
 
@@ -259,6 +259,79 @@ export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: 
   );
 }
 
+/** 판정은 E③ 근거만 따른다 — AI 분석 글을 확정으로 읽지 않게. 패널은 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 요약 밑 */
+const E3_HELP = "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.";
+
+/** 모델 요약을 문장으로 끊는다: 줄바꿈, 또는 한글 · 닫는 괄호 · 따옴표 뒤 마침표 다음 빈칸에서만(3.11.15 · v1. 같은 곳은 그대로) */
+export function summarySentences(text: string): string[] {
+  return text
+    .split(/\n+|(?<=[가-힣)\]"'’”]\.)\s+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 요약 속 요청 경로(앞 메서드 포함). 낱말 · 한글 · / · : · < · ; · & 바로 뒤의 / 는 경로가 아니다
+ * (admin/user · 개발/디버깅 · https:// · </script> · &lt;/…)
+ */
+const SUMMARY_PATH =
+  /(?<![\w가-힣/:<;&])(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?\/[\w\-.~%{}/:@!$&*+,;=?#]*[\w}/]/g;
+/**
+ * 해석 · 영향 · 정상 동작 설명으로 여는 문장. '이로 인해 B 가 A 의 서적을 읽었다'처럼 본 것을 잇는 말과 '정상적으로 200'은
+ * 관찰이라 넣지 않는다(저장본 요약 56건으로 맞춤, 12/09)
+ */
+const SUMMARY_EXPLAIN =
+  /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 )/;
+
+/**
+ * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09
+ * '이는 부터 밑까지 다'). 첫 문장은 늘 둔다. 전체 글은 상세 보기 페이지 요약 · 내려받는 보고서에 그대로 남는다
+ */
+export function observedSentences(parts: readonly string[]): string[] {
+  const cut = parts.findIndex((p, i) => i > 0 && SUMMARY_EXPLAIN.test(p));
+  return cut < 0 ? [...parts] : parts.slice(0, cut);
+}
+
+/** 문장 앞 짧은 머리말("예:", "확인된 사용자 목록:") */
+const SUMMARY_LABEL = /^([가-힣A-Za-z ]{1,14})\s*[:：]\s+/;
+
+function withPaths(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(SUMMARY_PATH)) {
+    const i = m.index;
+    if (i > at) out.push(text.slice(at, i));
+    out.push(<code key={i}>{m[0]}</code>);
+    at = i + m[0].length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+/** ② AI 분석 요약: 관찰 문장만 문장마다 끊고, 첫 문장(무엇을 봤나)만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09) */
+function AiSummary({ text }: { text: string }) {
+  const parts = observedSentences(summarySentences(text));
+  if (!parts.length) return null;
+  return (
+    <div className={s["ai-sum"]}>
+      {parts.map((p, i) => {
+        const label = SUMMARY_LABEL.exec(p);
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 고정 글을 문장으로 나눈 것이라 순서가 곧 정체성
+          <p key={i}>
+            {label ? (
+              <>
+                <b className={s["ai-lb"]}>{label[0].trim()}</b>{" "}
+              </>
+            ) : null}
+            {withPaths(label ? p.slice(label[0].length) : p)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export function DiagnosticEntrySections({
   task,
   entry,
@@ -308,11 +381,7 @@ export function DiagnosticEntrySections({
   const truncNote = entry.truncated ? (
     <p role="status">실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.</p>
   ) : null;
-  const e3Help = (
-    <p className={s.help}>
-      HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.
-    </p>
-  );
+  const e3Help = <p className={s.help}>{E3_HELP}</p>;
   const reportCopy = (
     <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyReport()}>
       복사
@@ -374,8 +443,11 @@ export function DiagnosticEntrySections({
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
-        <h3>② AI 분석</h3>
-        <p>{entry.summary}</p>
+        <div className={cx(s["ai-h"], s.tipline)}>
+          <h3>② AI 분석</h3>
+          <HelpTip label="AI 분석 설명">{E3_HELP}</HelpTip>
+        </div>
+        <AiSummary text={entry.summary} />
         {entry.report ? (
           <section className={s.dcard} aria-label="상세 보고">
             <div className={s["dcard-h"]}>
@@ -389,7 +461,6 @@ export function DiagnosticEntrySections({
           </section>
         ) : null}
         {truncNote}
-        {e3Help}
       </Isec>
     </>
   );
