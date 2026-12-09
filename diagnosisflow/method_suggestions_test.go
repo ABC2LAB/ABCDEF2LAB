@@ -62,6 +62,23 @@ func TestSuggestedMethods(t *testing.T) {
 	}
 }
 
+// 쓰기 승인만으로 이미 막힌 실제 끝점을 제안해서는 안 된다.
+func TestSuggestedMethodsExcludeBlockedEndpointWithReversibleWrites(t *testing.T) {
+	flow := suggestionFlow(t, Auto, true, []string{"/api"}, []string{"/api"}, nil)
+	flow.mu.Lock()
+	endpoint := flow.addLocked("POST", "/api/orders/7", "form", "form", "")
+	if endpoint == nil {
+		flow.mu.Unlock()
+		t.Fatal("시험 끝점을 만들지 못함")
+	}
+	endpoint.Change = "blocked"
+	flow.mu.Unlock()
+
+	if got := flow.SuggestedMethods("/api/orders/7"); slices.Contains(got, "POST") {
+		t.Fatalf("막힌 실제 끝점에 POST를 제안함: %v", got)
+	}
+}
+
 // 제안한 (메서드, 경로)는 E② 진단 단계 판정(diagnosisChangeLocked + 쓰기 승인)이 보내는 짝과 같다. 제안 규칙이 E² 판정과
 // 갈라지면(제안했는데 E②가 막음, 또는 E②가 보내는데 빠짐) 이 시험이 잡는다. HEAD·DELETE·OPTIONS는 일부러 제안하지 않는다.
 func TestSuggestedMethodsMatchDiagnosisDecision(t *testing.T) {
