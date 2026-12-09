@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""비교 회차 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다(민준 12/9: 발표 숫자 회차는 DB를 남긴다).
+install/down.sh가 부른다(real_multi3.sh가 비교 회차 준비를 마치면 $JINDO_STATE/dump-pending에 회차 폴더를 적어 둔다).
+
+- 대상: 설치 compose 프로젝트($JINDO_PROJECT)에서 도는 컨테이너 중 이미지 이름이 postgres·mongo인 것 전부
+  (제품 DB, crAPI postgres·mongo, NodeGoat mongo). 제품 DB(서비스 postgres)가 없으면 실패다.
+- PG: DB마다 pg_dump -Fc, 역할·설정은 pg_dumpall --globals-only --no-role-passwords. Mongo: mongodump --archive --gzip.
+- 비밀 값: 접속 자격은 컨테이너 안 환경변수 이름으로만 넘긴다(sh -c 안에서 펼침). 그래서 값이 이 기계의 명령 줄·로그에 안 나온다.
+  도구 오류 글도 남기지 않고 줄 수만 센다. 덤프 파일 자체에는 DB 내용(자격·대상 응답 포함)이 그대로 들어가므로
+  폴더는 0700·파일은 0600으로 두고, 덤프 밖 파일(manifest.json·출력)에는 서비스·DB 이름·크기·sha256·종료 코드만 쓴다.
+- 반쯤 쓴 덤프는 남기지 않는다(.partial에 쓰고 성공일 때만 이름을 바꾼다).
+- 이미 성공한 manifest가 있으면 다시 뜨지 않는다(down.sh를 다시 불러도 같다).
+
+사용: db_dump.py <회차 폴더>   종료: 0 성공(또는 이미 성공) · 1 하나라도 실패 · 2 사용법
+환경: JINDO_DOCKER(시험용 docker 명령) · JINDO_DB_DUMP_TIMEOUT(덤프 하나 상한 초, 기본 1800) ·
+      JINDO_DB_DUMP_MARGIN_BYTES(PG 크기에 더해 남아 있어야 할 디스크, 기본 1GiB)"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import jindo_paths as jp  # noqa: E402
+
+DOCKER = shlex.split(os.environ.get("JINDO_DOCKER") or "docker")
+TIMEOUT = int(os.environ.get("JINDO_DB_DUMP_TIMEOUT") or 1800)
+MARGIN = int(os.environ.get("JINDO_DB_DUMP_MARGIN_BYTES") or (1 << 30))
+DB_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
+PG_USER = '"${POSTGRES_USER:-postgres}"'
+PG_LIST = "psql -U %s -d postgres -Atc \"SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY 1\"" % PG_USER
+PG_SIZE = "psql -U %s -d postgres -Atc \"SELECT coalesce(sum(pg_database_size(datname)),0) FROM pg_database\"" % PG_USER
+PG_DUMP = 'pg_dump -U %s -Fc -d "$1"' % PG_USER
+PG_GLOBALS = "pg_dumpall -U %s --globals-only --no-role-passwords" % PG_USER
+MONGO_DUMP = ('if [ -n "${MONGO_INITDB_ROOT_USERNAME:-}" ]; then exec mongodump --quiet --archive --gzip '
+              '-u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; '
+              'else exec mongodump --quiet --archive --gzip; fi')
+
+
+def docker(*args, timeout=60):
+    return subprocess.run(DOCKER + list(args), capture_output=True, timeout=timeout)
+
+
+def in_container(name, script, *params, timeout=60):
+    # 스크립트는 고정 글, 바뀌는 값(DB 이름)은 위치 인자로만 넘긴다
+    return docker("exec", name, "sh", "-c", script, "sh", *params, timeout=timeout)
+
+
+def kind_of(image):
+    base = image.split("@")[0].split(":")[0].rsplit("/", 1)[-1]
+    return {"postgres": "pg", "mongo": "mongo"}.get(base)
+
+
+def dump_to(path, name, script, *params):
+    """컨테이너 표준 출력을 path에 바로 쓴다(0600). 성공이면 크기·sha256, 실패면 반쯤 쓴 파일을 지운다."""
+    part = path + ".partial"
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    rc, err_lines = None, 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            done = subprocess.run(DOCKER + ["exec", name, "sh", "-c", script, "sh", *params],
+                                  stdout=out, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        rc, err_lines = done.returncode, len(done.stderr.splitlines())
+    except subprocess.TimeoutExpired:
+        rc = "timeout"
+    item = {"file": os.path.basename(path), "rc": rc, "stderr_lines": err_lines}
+    if rc == 0 and os.path.getsize(part) > 0:
+        os.replace(part, path)
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        item.update(bytes=os.path.getsize(path), sha256=h.hexdigest(), ok=True)
+    else:
+        if rc == 0:
+            item["rc"] = "empty_output"
+        os.unlink(part)
+        item["ok"] = False
+    return item
+
+
+def dump_pg(name, service, out_dir, items):
+    for tool in ("psql", "pg_dump", "pg_dumpall"):
+        if in_container(name, "command -v %s" % tool).returncode != 0:
+            items.append({"service": service, "kind": "pg", "ok": False, "error": "tool_missing", "tool": tool})
+            return
+    size = in_container(name, PG_SIZE)
+    listed = in_container(name, PG_LIST)
+    if size.returncode != 0 or listed.returncode != 0:
+        items.append({"service": service, "kind": "pg", "ok": False, "error": "list_failed"})
+        return
+    try:
+        need = int(size.stdout.decode().strip() or "0") + MARGIN
+    except ValueError:
+        items.append({"service": service, "kind": "pg", "ok": False, "error": "size_unreadable"})
+        return
+    free = shutil.disk_usage(out_dir).free
+    if free < need:
+        items.append({"service": service, "kind": "pg", "ok": False, "error": "disk_low", "need_bytes": need, "free_bytes": free})
+        return
+    names = [n for n in listed.stdout.decode().split() if n]
+    bad = [n for n in names if not DB_NAME.match(n)]
+    if bad or not names:
+        items.append({"service": service, "kind": "pg", "ok": False, "error": "db_name_unexpected" if bad else "no_databases"})
+        return
+    item = dump_to(os.path.join(out_dir, "%s.pg-globals.sql" % service), name, PG_GLOBALS)
+    items.append({"service": service, "kind": "pg_globals", **item})
+    for db in names:
+        item = dump_to(os.path.join(out_dir, "%s.pg-%s.dump" % (service, db)), name, PG_DUMP, db)
+        items.append({"service": service, "kind": "pg", "db": db, **item})
+
+
+def dump_mongo(name, service, out_dir, items):
+    if in_container(name, "command -v mongodump").returncode != 0:
+        items.append({"service": service, "kind": "mongo", "ok": False, "error": "tool_missing", "tool": "mongodump"})
+        return
+    item = dump_to(os.path.join(out_dir, "%s.mongo.archive.gz" % service), name, MONGO_DUMP)
+    items.append({"service": service, "kind": "mongo", **item})
+
+
+def main():
+    if len(sys.argv) != 2 or not os.path.isdir(sys.argv[1]):
+        print("사용: db_dump.py <회차 폴더(있어야 함)>")
+        return 2
+    out_dir = os.path.join(os.path.realpath(sys.argv[1]), "db-dump")
+    manifest = os.path.join(out_dir, "manifest.json")
+    if os.path.exists(manifest):
+        try:
+            if json.load(open(manifest, encoding="utf-8")).get("ok") is True:
+                print("db_dump_already ok=true %s" % manifest)
+                return 0
+        except ValueError:
+            pass
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    os.chmod(out_dir, 0o700)
+    for f in os.listdir(out_dir):  # 앞선 실패의 남은 파일은 지우고 처음부터 다시
+        os.unlink(os.path.join(out_dir, f))
+    ps = docker("ps", "--filter", "label=com.docker.compose.project=%s" % jp.PROJECT,
+                "--format", '{{.Names}}\t{{.Label "com.docker.compose.service"}}')
+    items, error = [], None
+    if ps.returncode != 0:
+        error = "docker_ps_failed"
+    else:
+        for line in ps.stdout.decode().splitlines():
+            name, _, service = line.partition("\t")
+            if not name:
+                continue
+            img = docker("inspect", "-f", "{{.Config.Image}}", name)
+            kind = kind_of(img.stdout.decode().strip()) if img.returncode == 0 else None
+            if kind == "pg":
+                dump_pg(name, service or name, out_dir, items)
+            elif kind == "mongo":
+                dump_mongo(name, service or name, out_dir, items)
+        if not any(i.get("service") == "postgres" and i.get("kind") == "pg" for i in items):
+            error = "product_postgres_missing"
+    ok = error is None and bool(items) and all(i.get("ok") for i in items)
+    total = sum(i.get("bytes", 0) for i in items)
+    doc = {"ok": ok, "error": error, "project": jp.PROJECT, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+           "total_bytes": total, "items": items}
+    fd = os.open(manifest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
+    parts = ["%s/%s:%s" % (i.get("service"), i.get("db") or i.get("kind"), i.get("bytes", i.get("error") or i.get("rc"))) for i in items]
+    print("db_dump ok=%s error=%s total_bytes=%d items=%s" % (str(ok).lower(), error, total, ",".join(parts)))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
