@@ -1663,7 +1663,7 @@ func (c *Call) LearnedLogin(ctx context.Context, req *http.Request, purpose stri
 // FollowupRead sends a plan-bound GET. Only a protected program inspector sees
 // the complete response body; it is never returned to a worker or tool.
 func (c *Call) FollowupRead(ctx context.Context, req *http.Request, inspect func(*http.Response, []byte)) (Receipt, error) {
-	if c == nil || c.program != ProgramFollowupRead || inspect == nil {
+	if c == nil || !c.program.isFollowupRead() || inspect == nil {
 		return Receipt{}, ErrConfig
 	}
 	_, _, receipt, err := c.do(ctx, req, "", func(resp *http.Response, body []byte) (http.Header, error) {
@@ -1681,7 +1681,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	if ctx == nil || c == nil {
 		return nil, nil, Receipt{}, ErrConfig
 	}
-	if c.program == ProgramFollowupRead && extract == nil {
+	if c.program.isFollowupRead() && extract == nil {
 		return nil, nil, Receipt{}, ErrConfig
 	}
 	if c.program.isE3() && (e3 == nil || c.program != e3.kind || purpose != string(c.program)) ||
@@ -1839,10 +1839,13 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		r.Decision, r.Reason = "unsupported", Unsupported
 		return finish(nil, ErrDenied)
 	}
-	if c.program == ProgramFollowupRead && (purpose != "" || method != http.MethodGet || rule.PathMatch != "exact" ||
-		len(req.Header.Values("Authorization")) == 0 && len(req.Header.Values("Cookie")) == 0 &&
-			(e.cfg.TargetCredentialHeader == "" || len(req.Header.Values(e.cfg.TargetCredentialHeader)) == 0) ||
-		e.cfg.ResolveSentAccount(requestHeaders) == "") {
+	// 후속 조회는 계정 세션 조회면 자격이 있고 등록 계정으로 귀속돼야, 세션 없는 조회면 자격 헤더가 하나도 없고 어느 계정으로도
+	// 귀속되지 않아야 보낸다. 자격은 넘기기 전 원래 헤더로 본다.
+	credentials := len(req.Header.Values("Authorization")) != 0 || len(req.Header.Values("Cookie")) != 0 ||
+		e.cfg.TargetCredentialHeader != "" && len(req.Header.Values(e.cfg.TargetCredentialHeader)) != 0
+	if c.program.isFollowupRead() && (purpose != "" || method != http.MethodGet || rule.PathMatch != "exact" ||
+		c.program == ProgramFollowupRead && (!credentials || e.cfg.ResolveSentAccount(requestHeaders) == "") ||
+		c.program == ProgramFollowupAnonymousRead && (credentials || e.cfg.ResolveSentAccount(requestHeaders) != "")) {
 		r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, DenialFollowupReadCondition
 		return finish(nil, ErrDenied)
 	}
@@ -1883,7 +1886,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	if traffic.modelRequest {
 		traffic.request, traffic.requestType, traffic.requestUsable = body, requestHeaders.Get("Content-Type"), true
 	}
-	if c.program == ProgramFollowupRead && len(body) != 0 {
+	if c.program.isFollowupRead() && len(body) != 0 {
 		r.Decision, r.Reason = "unsupported", Unsupported
 		return finish(nil, ErrDenied)
 	}
@@ -2331,7 +2334,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		session = inspected
 		return finish(nil, nil)
 	}
-	if c.program == ProgramFollowupRead {
+	if c.program.isFollowupRead() {
 		if oversized || resp.StatusCode == http.StatusPartialContent || resp.Header.Get("Content-Range") != "" ||
 			resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
 			clear(responseBody)
