@@ -276,3 +276,28 @@ func TestPassiveV2RuleOnlyGoldSet(t *testing.T) {
 		t.Fatalf("rule baseline confirmed=%d false-confirmed=%d negative=%d false-negative=%d review=%d", correctConfirmed, falseConfirmed, correctNegative, falseNegative, human)
 	}
 }
+
+// 실제 흐름에서 신뢰 결과에는 비교용 경로 칸(RequestComparePath)이 있고 후보 근거(모델 입력 사본)에는 없다(이슈 #1214).
+// 판정은 칸이 없을 때와 같아야 하고, 저장 출처에는 칸이 실리지 않는다.
+func TestAssessV2IgnoresComparePathOnTrustedCalls(t *testing.T) {
+	c, calls := v2Fixture(t, "nosniff_missing", "nosniff_missing")
+	want := AssessV2(c, calls)
+	if want.Status == Insufficient || len(want.Sources) < 2 {
+		t.Fatalf("fixture must reach an independent comparison: %+v", want)
+	}
+	for i := range calls {
+		calls[i].Call = e2proxy.CloneCallResult(calls[i].Call)
+		for j := range calls[i].Call.Observations {
+			calls[i].Call.Observations[j].RequestComparePath = "/compare-only-marker"
+		}
+	}
+	got := AssessV2(c, calls)
+	if got.Status != want.Status || got.Reason != want.Reason || len(got.Sources) != len(want.Sources) {
+		t.Fatalf("compare path changed the assessment: got %+v want %+v", got, want)
+	}
+	for i := range got.Sources {
+		if got.Sources[i].Observation.RequestComparePath != "" || got.Sources[i].Digest != want.Sources[i].Digest {
+			t.Fatalf("stored source carries the compare path: %+v", got.Sources[i])
+		}
+	}
+}
