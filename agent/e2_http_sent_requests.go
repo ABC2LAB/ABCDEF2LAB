@@ -1,0 +1,27 @@
+package agent
+
+import "context"
+
+// 이 회차 E② 전송 요청 목록 훅(작업 54). 서버(E2HTTPRuntime)가 계획 문맥에 싣는다. 특정 목표에 묶지 않는다: 그 밖 유형 목표
+// 확인(diagnostic_coverage.go)이 처음 쓰고, 다른 목표 확인도 같은 훅으로 메서드·경로를 읽을 수 있다.
+
+// E2HTTPSentRequest는 이 회차 E② 전송 요청 하나의 메서드와 질의를 뺀 경로다(E② 관찰 request_compare_path).
+type E2HTTPSentRequest struct {
+	Method, Path string
+}
+
+// E2HTTPSentRequests는 이 회차 E② 전송 요청 목록을 읽는다. 읽지 못하면 ok가 거짓이다.
+type E2HTTPSentRequests func() (requests []E2HTTPSentRequest, ok bool)
+
+type e2HTTPSentRequestsKey struct{}
+
+// WithE2HTTPSentRequests는 진단 Planner 문맥에 E② 전송 요청 목록 함수를 싣는다.
+func WithE2HTTPSentRequests(ctx context.Context, read E2HTTPSentRequests) context.Context {
+	return context.WithValue(ctx, e2HTTPSentRequestsKey{}, read)
+}
+
+// E2HTTPSentRequestsFrom은 진단 Planner 문맥의 E② 전송 요청 목록 함수다. 없으면 nil이다(그 밖 유형 목표 확인은 그때 거절한다).
+func E2HTTPSentRequestsFrom(ctx context.Context) E2HTTPSentRequests {
+	read, _ := ctx.Value(e2HTTPSentRequestsKey{}).(E2HTTPSentRequests)
+	return read
+}

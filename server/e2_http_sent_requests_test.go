@@ -1,0 +1,50 @@
+package server
+
+import (
+	"context"
+	"testing"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/e2proxy"
+)
+
+// 계획 문맥의 전송 요청 목록(작업 54): 보낸 시도의 메서드와 질의 뺀 경로만 넘기고, 보내지 않았거나 비교용 경로가
+// 없는(보호 값 검사 탈락 등) 관찰은 뺀다. 다른 task·기록을 잃은 실행은 읽지 못함이다. 계획 문맥에도 실린다.
+func TestE2HTTPRuntimeSentRequests(t *testing.T) {
+	runtime, task := e2HTTPRuntimeFixture(t, nil)
+	if err := runtime.AdmitTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	read := runtime.sentRequests(task.ID)
+	if got, ok := read(); !ok || len(got) != 0 {
+		t.Fatalf("empty run: %v %v", got, ok)
+	}
+	sent := e2proxy.HTTPObservation{Method: "GET", ForwardAttempted: true, RequestComparePath: "/api/items/7"}
+	notSent := e2proxy.HTTPObservation{Method: "POST", ForwardAttempted: false, RequestComparePath: "/api/items"}
+	noPath := e2proxy.HTTPObservation{Method: "PUT", ForwardAttempted: true}
+	runtime.task.mu.Lock()
+	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{sent, notSent}, []e2proxy.HTTPObservation{noPath})
+	runtime.task.mu.Unlock()
+	got, ok := read()
+	if !ok || len(got) != 1 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}) {
+		t.Fatalf("sent requests: %+v %v", got, ok)
+	}
+	if _, ok := runtime.sentRequests("8")(); ok {
+		t.Fatal("다른 task 기록을 읽음")
+	}
+	planning, err := runtime.PreparePlanning(context.Background(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hook := agent.E2HTTPSentRequestsFrom(planning); hook == nil {
+		t.Fatal("계획 문맥에 전송 요청 목록이 없음")
+	} else if got, ok := hook(); !ok || len(got) != 1 {
+		t.Fatalf("계획 문맥 전송 요청: %+v %v", got, ok)
+	}
+	runtime.task.mu.Lock()
+	runtime.task.resultsFailed = true
+	runtime.task.mu.Unlock()
+	if _, ok := read(); ok {
+		t.Fatal("기록을 잃은 실행에서 읽음")
+	}
+}
