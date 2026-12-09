@@ -791,6 +791,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 요청해 주세요.",
   idor_requires_e3: "IDOR 후보는 확정 단계(E③)에서 판정해요.",
   access_control_requires_e3: "접근통제 후보는 프로그램 확정(E③)에서만 판정해요. 모델 검증으로 넘기지 않아요.",
+  // 재현 검증 세션(llm/v2, #1238)은 선택 검증이 필요하다고 남은 후보만 받는다. 문구 초안(재상 확인 대기)
+  candidate_session_not_applicable: "이 후보는 재현 검증 세션 대상이 아니에요(선택 검증이 필요한 후보만 받아요).",
   access_kind_ambiguous: "객체 수준과 기능 수준 표기가 함께 있어 검증 경로를 정할 수 없어요(확인되지 않음).",
   access_review_not_applicable:
     "이 후보는 접근통제(객체 · 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
