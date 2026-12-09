@@ -131,12 +131,14 @@ type taskGoalConclusion struct {
 	gaps *agent.CoverageGapRecord
 }
 
-// unresolvedGoalReasons는 프로그램이 목표를 미결로 닫는 사유 어휘다. 계정 부족(이 파일)과 그 밖 유형 목표의 시험 범위 확인
-// 반복 거절(agent prove_goal, 작업 54)이다. 진단 로그 사유 어휘·보고서 문구와 같은 값이다.
+// unresolvedGoalReasons는 프로그램이 목표를 미결로 닫는 사유 어휘다. 계정 부족(이 파일), 그 밖 유형 목표의 시험 범위 확인
+// 반복 거절(agent prove_goal, 작업 54), 진단 Planner가 의도 0개로 멈춤(planner_stall.go, 작업 63)이다. 진단 로그 사유
+// 어휘·보고서 문구와 같은 값이다.
 var unresolvedGoalReasons = map[string]bool{
 	unresolvedReasonTestAccounts:            true,
 	agent.GoalUnresolvedCoverageIncomplete:  true,
 	agent.GoalUnresolvedCoverageUnavailable: true,
+	unresolvedReasonPlannerNoDirection:      true,
 }
 
 // readTaskGoalConclusions는 작업의 목표를 id 순으로 읽는다. 미결(abandoned) 사유가 비었거나 어휘 밖이면 unknown이다.

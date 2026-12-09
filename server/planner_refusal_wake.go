@@ -145,6 +145,13 @@ func (w *plannerRefusalWaker) stop() {
 	}
 }
 
+// hasPending은 아직 전달되지 않은 거절 깨움이 있는지 본다. 멈춤 판정은 예약된 깨움도 다음 구체 변화로 기다린다.
+func (w *plannerRefusalWaker) hasPending() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.pending) > 0
+}
+
 // notifyGoalRefused는 거절 트리거를 남기고 Planner를 깨운다. 같은 목표의 읽히지 않은 거절 트리거는 최신 하나로 바꾼다.
 func (t *Task) notifyGoalRefused(goalID int64, refusal string) {
 	t.trigMu.Lock()

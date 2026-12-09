@@ -63,46 +63,61 @@ func diagnosisStage(ctx context.Context, task int64, stage string, err error, fa
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "stage_finished", TaskID: task, Stage: stage, Status: status, ReasonCode: reason, DurationMS: time.Since(started).Milliseconds()})
 }
 
-// 추가 조회는 로거가 연결된 첫 진단에만 수행하며 실행 결과를 바꾸지 않는다.
+// 의도 high-water 조회는 진단 기록 또는 E② 멈춤 판정이 필요한 라운드에서만 수행한다. 읽지 못하면 멈춤 판정을 건너뛴다.
 func (s *FirstDiagnosisSupervisor) plannerLogStart(ctx context.Context, task *Task) (int64, bool) {
 	return s.server.engine.plannerLogStart(ctx, task)
 }
 func (e *Engine) plannerLogStart(ctx context.Context, task *Task) (int64, bool) {
-	if diagnosticlog.From(ctx) == nil {
+	sink := diagnosticlog.From(ctx)
+	if sink == nil && e.e2HTTP == nil {
 		return 0, false
 	}
-	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "planner", Event: "planner_started", TaskID: mustFirstDiagnosisTaskNumber(task.ID), Stage: "planning", Status: "started"})
+	if sink != nil {
+		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "planner", Event: "planner_started", TaskID: mustFirstDiagnosisTaskNumber(task.ID), Stage: "planning", Status: "started"})
+	}
 	call, cancel := context.WithTimeout(ctx, diagnosisLogQueryTimeout)
 	defer cancel()
 	var last int64
 	err := e.m.pg.QueryRowContext(call, "SELECT COALESCE(max(id),0) FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent'", task.ExpID).Scan(&last)
-	if err != nil {
+	if err != nil && sink != nil {
 		_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "planner", Event: "stage_finished", TaskID: mustFirstDiagnosisTaskNumber(task.ID), Stage: "planning", Status: "incomplete", ReasonCode: "intent_storage_failed"})
 	}
 	return last, err == nil
 }
-func (e *Engine) plannerLogFinish(ctx context.Context, task *Task, last int64, observed bool, operationErr error, started time.Time) {
+
+// plannerLogFinish는 기록과 함께 이번 라운드가 새 의도를 냈는지도 돌려준다. 기록이 꺼진 진단 회차에서도
+// 같은 작업의 의도 high-water를 읽어 멈춤 판정이 생산한 라운드를 빈 라운드로 오인하지 않게 한다.
+func (e *Engine) plannerLogFinish(ctx context.Context, task *Task, last int64, observed bool, operationErr error, started time.Time) (count int, counted bool) {
 	// 마감 판정이 읽는 계획 결과다. 진단 기록이 없는 경로에서도 남긴다.
 	e.e2HTTP.recordPlanResult(task.ID, operationErr == nil)
-	if diagnosticlog.From(ctx) == nil {
-		return
+	sink := diagnosticlog.From(ctx)
+	if sink == nil && e.e2HTTP == nil {
+		return 0, false
 	}
-	status, reason := diagnosisLogOutcome(ctx, operationErr, "planner_failed")
-	event := diagnosticlog.Event{Component: "planner", Event: "planner_finished", TaskID: mustFirstDiagnosisTaskNumber(task.ID), Stage: "planning", Status: status, ReasonCode: reason, DurationMS: time.Since(started).Milliseconds()}
+	var event diagnosticlog.Event
+	if sink != nil {
+		status, reason := diagnosisLogOutcome(ctx, operationErr, "planner_failed")
+		event = diagnosticlog.Event{Component: "planner", Event: "planner_finished", TaskID: mustFirstDiagnosisTaskNumber(task.ID), Stage: "planning", Status: status, ReasonCode: reason, DurationMS: time.Since(started).Milliseconds()}
+	}
 	if observed {
 		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), diagnosisLogQueryTimeout)
 		defer cancel()
-		var count int
 		err := e.m.pg.QueryRowContext(call, "SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent' AND id>$2", task.ExpID, last).Scan(&count)
-		if err == nil {
-			event.Count, event.CountKnown = count, true
-		} else {
-			event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
+		counted = err == nil
+		if sink != nil {
+			if counted {
+				event.Count, event.CountKnown = count, true
+			} else {
+				event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
+			}
 		}
-	} else {
+	} else if sink != nil {
 		event.Status, event.ReasonCode = "incomplete", "intent_storage_failed"
 	}
-	_ = diagnosticlog.Emit(ctx, event)
+	if sink != nil {
+		_ = diagnosticlog.Emit(ctx, event)
+	}
+	return count, counted
 }
 
 func diagnosisLogStage(stage string) string {
