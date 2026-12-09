@@ -23,6 +23,44 @@ func TestProductUpdateDatabaseDoesNotExposeAdminPassword(t *testing.T) {
 	}
 }
 
+// 설치 서비스가 기존 제품을 만나도 DB 스키마 갱신 실패를 성공으로 보고하지 않는다.
+func TestProductInstallExistingInstallationPropagatesUpdateFailure(t *testing.T) {
+	f := newURLNegativeFixture(t)
+	root := filepath.Dir(f.path)
+	config := filepath.Join(root, "config")
+	if err := os.Mkdir(config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.path = filepath.Join(config, "installation.json")
+	f.config.APILaunch.File = filepath.Join(config, "api-launch.json")
+	f.config.Profiles[0].Launch.File = filepath.Join(config, "local_only-launch.json")
+	f.write()
+	model := f.config.Profiles[0]
+	f.config.Profiles = nil
+	policyPath := filepath.Join(config, "targets-policy.json")
+	policy := productTargetPolicy{Format: "abc2lab.product-target-policy/v1", AllowedPorts: []int{443},
+		PrivateCIDRs: []string{"10.200.1.0/24"}, MaxRequests: 4, MaxTargets: 32}
+	f.config.Product = &urlProductInstallation{Format: "abc2lab.product-runtime/v2",
+		TargetPolicy: urlProtectedPin{File: policyPath, SHA256: urlNegativeWrite(t, policyPath, policy)},
+		Models:       []urlPreparationProfile{model}}
+	urlNegativeWrite(t, f.path, f.config)
+	for _, name := range []string{"config/api.dsn", "config/model-writer.dsn", "keys/jwt.key"} {
+		if err := productWrite(filepath.Join(root, name), []byte("owned-synthetic-"+name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := productPrepareAPIProjection(root); err != nil {
+		t.Fatalf("API projection fixture: %v", err)
+	}
+	var stdout, stderr strings.Builder
+	code := runProductInstall(t.Context(), []string{"-input", f.path, "-root", root}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "product_update_failed: runtime_dsn_unreadable") ||
+		strings.Contains(stdout.String(), "product_already_installed") {
+		t.Fatalf("update failure hidden: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	f.assertNoConnections()
+}
+
 // 이미 설치된 제품의 갱신(#1237). 옛 이미지로 설치된 DB에 기존 행이 있는 상태를 만든다. 옛 DB는 12/02 전 이행점검 항목 검사를 쓰고,
 // 나중에 생긴 칸·표가 없다. 갱신 경로가 지금 스키마를 적용하면 새 값 저장을 받아야 하고, 기존 행은 그대로 남아야 하며, 새 표에도
 // 런타임 역할 권한이 다시 걸려야 한다. 신규 DB에서 도는 CI는 이 경로를 검증하지 않는다(#1232 리뷰).
@@ -97,8 +135,9 @@ func TestProductUpdateAppliesSchemaToInstalledDatabasePostgres(t *testing.T) {
 		exec(`ALTER TABLE ` + c.table + ` ADD CONSTRAINT ` + c.constraint + ` ` + c.old)
 	}
 	exec(`ALTER TABLE tasks DROP COLUMN pinned_at`)
-	exec(`DROP TABLE e3_seal_checks`) // pgdb.Open 스키마(e3_finding_schema.sql)가 만드는 표
-	exec(`DROP TABLE llm_records`)    // 설치 마이그레이션(EnsureLLMRecordsTable)이 만드는 표
+	exec(`DROP TABLE e3_seal_checks`)                 // pgdb.Open 스키마(e3_finding_schema.sql)가 만드는 표
+	exec(`DROP TABLE llm_records`)                    // 설치 마이그레이션(EnsureLLMRecordsTable)이 만드는 표
+	exec(`DROP TABLE diagnosis_workflow_log_entries`) // 옛 흐름 설치에는 새 사건 원장 표가 없다.
 	// 갱신 전에는 옛 검사가 새 값을 거부한다(이슈가 말한 저장 실패).
 	for _, c := range updateChecks {
 		var pgErr *pgconn.PgError
@@ -152,6 +191,10 @@ func TestProductUpdateAppliesSchemaToInstalledDatabasePostgres(t *testing.T) {
 		has_table_privilege('product_api','e3_seal_checks','SELECT'), has_table_privilege('product_runtime','llm_records','INSERT')`).Scan(
 		&runtimeInsert, &apiSelect, &recordsInsert); err != nil || !runtimeInsert || !apiSelect || !recordsInsert {
 		t.Fatalf("새 표 권한: e3_seal_checks runtime INSERT %v·api SELECT %v, llm_records runtime INSERT %v, %v", runtimeInsert, apiSelect, recordsInsert, err)
+	}
+	var workflowLogInsert bool
+	if err := installer.QueryRowContext(ctx, `SELECT has_table_privilege('product_runtime','diagnosis_workflow_log_entries','INSERT')`).Scan(&workflowLogInsert); err != nil || !workflowLogInsert {
+		t.Fatalf("흐름 원장 복구·권한: INSERT %v %v", workflowLogInsert, err)
 	}
 	var seals int
 	if err := roles.runtime.QueryRowContext(ctx, `SELECT count(*) FROM e3_seal_checks`).Scan(&seals); err != nil || seals != 0 {
