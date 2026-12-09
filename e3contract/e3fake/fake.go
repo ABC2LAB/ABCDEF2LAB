@@ -26,6 +26,12 @@ type Key struct {
 	Type    string
 }
 
+// AccountKey는 ByAccount 열쇠다(세션 없음 요청은 Account가 빈 값이다).
+type AccountKey struct {
+	Key     Key
+	Account string
+}
+
 // Behavior는 요청 하나에 대한 가짜 E²·대상 동작이다. 영값은 정상 응답(200, 정상, 표식 검사 완료)이다.
 type Behavior struct {
 	// Err는 Transport가 돌려줄 오류다(결과 불명이나 권한 철회).
@@ -77,6 +83,9 @@ type Transport struct {
 	// Later는 같은 열쇠의 두 번째 요청부터 쓰는 동작이다(교차 거부 뒤 B 신원 재확인처럼 같은 요청이 다시 올 때). 없으면
 	// Behaviors 그대로다.
 	Later map[Key]Behavior
+	// ByAccount는 열쇠와 계정 라벨이 같은 요청의 동작이다. 있으면 Behaviors·Later보다 먼저 쓴다(같은 역할을 다른 계정이 맡는
+	// 시험 — 읽기 기반 비교의 역할 바꾸기처럼 실제 E²는 역할이 아니라 계정 세션으로 응답이 갈린다).
+	ByAccount map[AccountKey]Behavior
 	// RegisterErr는 RegisterMarker가 돌려줄 오류다(ErrNotImplemented 등).
 	RegisterErr error
 	// Tamper는 돌려줄 관찰을 바꾼다. 저널에는 바꾸기 전 값이 봉인된다(저널 대조 실패를 만든다).
@@ -195,6 +204,9 @@ func (t *Transport) do(c Call, b e3contract.RunBinding, create e3contract.CallRe
 	t.seen[c.Key]++
 	if later, ok := t.Later[c.Key]; ok && t.seen[c.Key] > 1 {
 		be = later
+	}
+	if byAccount, ok := t.ByAccount[AccountKey{c.Key, c.Account}]; ok {
+		be = byAccount
 	}
 	if be.Err != nil {
 		return e3contract.Observation{}, be.Err
