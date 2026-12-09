@@ -267,7 +267,7 @@ class WebChangedTests(unittest.TestCase):
 
     def test_vite_query_imports_read_the_file(self):
         # Vite는 "?raw"·"?url" 꼬리 붙은 import로 파일을 읽는다. 그 파일에 fs 접근이 없어도 따라간다.
-        for suffix in ("?raw", "?url", "?raw#section"):
+        for suffix in ("?raw", "?url", "?raw#section", "#section"):
             with self.subTest(suffix=suffix):
                 self.write("web/src/live/raw.test.ts",
                            f'import src from "../../../server/candidate_verification_http.go{suffix}";\n')
