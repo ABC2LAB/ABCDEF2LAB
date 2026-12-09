@@ -56,6 +56,35 @@ func sessionFixtureHandler(t *testing.T, script string) http.Handler {
 	}))
 }
 
+func TestSessionFixtureUsesLatestReproductionRound(t *testing.T) {
+	in := sessionFixtureInput{Observations: []sessionFixtureObservation{
+		{Role: claimverify.RoleOriginal, Source: claimverify.Ref{CallRef: "original"}},
+		{Role: claimverify.RoleReproduction, Round: 2, Source: claimverify.Ref{CallRef: "newer"}},
+		{Role: claimverify.RoleReproduction, Round: 1, Source: claimverify.Ref{CallRef: "older"}},
+	}}
+	_, reproduction, hasOriginal, hasReproduction := sessionRefs(in)
+	if !hasOriginal || !hasReproduction || reproduction.Round != 2 || reproduction.Source.CallRef != "newer" {
+		t.Fatalf("latest reproduction round lost: %+v", reproduction)
+	}
+}
+
+func TestSessionFixtureNeedsOperatorAnswerBeforeReproduction(t *testing.T) {
+	in := sessionFixtureInput{Hypothesis: sessionHypothesis(sessionScriptAsk), Observations: []sessionFixtureObservation{
+		{Role: claimverify.RoleOriginal, Method: "GET", Endpoint: "/rest/products/search",
+			Source: claimverify.Ref{CallRef: "original"}},
+	}}
+	in.Candidate.ID = 7
+	withoutAnswer := sessionProposal(sessionScriptAsk, in)
+	if withoutAnswer.Decision != claimverify.DecisionCannotVerify || len(withoutAnswer.Actions) != 0 {
+		t.Fatalf("reproduction proposed without operator answer: %+v", withoutAnswer)
+	}
+	in.Answers = []claimverify.Answer{{Question: 1, Answer: "Yes"}}
+	withAnswer := sessionProposal(sessionScriptAsk, in)
+	if withAnswer.Decision != claimverify.DecisionGather || len(withAnswer.Actions) != 1 || withAnswer.Actions[0].Path != "/rest/products/search" {
+		t.Fatalf("answered question did not allow reproduction: %+v", withAnswer)
+	}
+}
+
 func TestSessionFixtureScriptsPassTheEngine(t *testing.T) {
 	html := sessionFixtureEvidence("text/html", "<html><body>Owned synthetic product listing</body></html>")
 	original := sessionFixtureObserved(claimverify.RoleOriginal, 0, "1", html)
