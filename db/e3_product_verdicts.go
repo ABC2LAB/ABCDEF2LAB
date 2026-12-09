@@ -99,6 +99,9 @@ type ProductVerdict struct {
 	CandidateRefs  []string
 	Evidence       []ProductEvidence
 	ObservedAt     time.Time
+	// ReadRolesSwapped는 읽기 기반 비교가 대상 응답의 소유자 칸을 보고 소유·교차 역할을 바꿨는지다(e3contract.Verdict 같은 칸,
+	// 후보 162). 실행 행(실행 시작 때의 방향·라벨)은 바꾸지 않으므로 지도·이행점검·보고서는 이 값으로 짝을 뒤집는다.
+	ReadRolesSwapped bool
 }
 
 type ProductVerdictResult struct {
@@ -139,6 +142,8 @@ type productPayloadJSON struct {
 	ObservedAt     string                `json:"observed_at"`
 	ModelTag       string                `json:"model_tag"`
 	Policy         productPolicyJSON     `json:"policy_source"`
+	// 거짓이면 칸을 쓰지 않는다: 바꾸지 않은 판정(이 칸이 생기기 전 행 포함)의 정본 바이트·digest가 그대로다.
+	ReadRolesSwapped bool `json:"read_roles_swapped,omitempty"`
 }
 
 type productManifestJSON struct {
@@ -309,7 +314,8 @@ func prepareProductVerdict(in ProductVerdict) (productSnapshot, error) {
 	if s.payload, err = json.Marshal(productPayloadJSON{Format: productVerdictFormat, SourceKind: E3SourceProduct, CaseRef: s.caseRef,
 		ResourceType: in.ResourceType, ResourceRef: in.ResourceRef, OracleValue: string(in.Value), PolicyCheck: string(in.PolicyCheck),
 		IdentityCheck: string(in.IdentityCheck), DataCheck: string(in.DataCheck), OracleReasons: oracleReasons, ProductReasons: product,
-		CandidateRefs: candidates, Evidence: evidence, ObservedAt: productTime(in.ObservedAt), ModelTag: in.ModelTag, Policy: policy}); err != nil {
+		CandidateRefs: candidates, Evidence: evidence, ObservedAt: productTime(in.ObservedAt), ModelTag: in.ModelTag, Policy: policy,
+		ReadRolesSwapped: in.ReadRolesSwapped}); err != nil {
 		return productSnapshot{}, ErrProductVerdictInput
 	}
 	manifest := productManifestJSON{Format: productManifestFormat, RunRef: in.Binding.RunRef}
