@@ -44,8 +44,8 @@ type DiagnosticCandidate struct {
 	LanguageRewrites int  `json:"language_rewrites,omitempty"`
 	// ClaimedMethod·ClaimedPath는 후보를 낸 모델이 "이 후보는 이 요청에 관한 것"이라고 적은 메서드와 실제 경로다(값이 채워진
 	// 경로 그대로, 자리표시·질의 없음). 둘 다 있거나 둘 다 없다. 주장일 뿐 판정 근거가 아니다. 요청이 여러 건인 호출에서 프로그램이
-	// E② 짝 기록으로 고른 근거 시도가 이 주장과 글자 그대로 같을 때만 그 시도를 이 후보의 원본 관찰로 저장한다
-	// (candidateverify.SelectedEvidenceAttempts, 사용자 결정 2026-12-07, #1155 이동찬 P1: 후보가 무엇을 가리키는지 모름).
+	// 이 주장과 메서드·실제 경로가 글자 그대로 같은 요청만 이 후보의 원본 관찰로 고른다. E② 교차 계정 짝을 우선하고,
+	// 맞는 짝이 없으면 귀속 2xx 주장 요청을 고른다(candidateverify.SelectedEvidenceAttempts, 2026-12-07·12-09 결정).
 	ClaimedMethod string `json:"claimed_method,omitempty"`
 	ClaimedPath   string `json:"claimed_path,omitempty"`
 	// AccessKind는 후보를 낸 모델이 후보 도구의 닫힌 칸에 적은 접근통제 종류다(결정안 docs/access-review-followup-decision.md §2):

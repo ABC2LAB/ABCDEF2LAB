@@ -27,6 +27,14 @@ func ProjectTrustedSelectedPicked(taskID int64, runRef string, calls []e2runner.
 	if taskID <= 0 || runRef == "" {
 		return nil, db.ErrDiagnosticCandidate
 	}
+	callRefs := map[string]bool{}
+	for _, call := range calls {
+		if callRefs[call.Call.CallRef] {
+			// 유효성 검사에서 한쪽만 빠져도 같은 참조의 다른 결과를 원본으로 남기지 않는다.
+			return nil, nil
+		}
+		callRefs[call.Call.CallRef] = true
+	}
 	out := make([]StoredObservationV2, 0)
 	seenCalls, seenAttempts := map[string]bool{}, map[string]bool{}
 	for _, call := range calls {
