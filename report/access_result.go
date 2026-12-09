@@ -79,6 +79,8 @@ var accessOracleReasonText = map[string]string{
 	"object_template_response":      "누구에게나 같은 화면 틀 응답일 수 있음",
 	"object_audit_incomplete":       "감사 기록이 완결되지 않음",
 	"object_evidence_unverifiable":  "객체 근거를 확인할 수 없음",
+	// 소유자 전용 자원이 인증 없이 열림(결정안 unauthenticated-owner-data-decision §3, 문구 초안 — 재상님 확인 대기)
+	"object_anonymous_owner_data_exposed": "로그인하지 않은 요청에도 소유자 전용 데이터가 그대로 열림",
 }
 
 // accessProductReasonText는 제품 사유(판단 불가의 이유)의 보고서 문구다(작업대 verdictReasons.ts와 같은 뜻). 키가 곧 받는 어휘다 —

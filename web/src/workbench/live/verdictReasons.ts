@@ -58,6 +58,8 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   object_template_response: "누구에게나 같은 화면 틀 응답일 수 있음",
   object_audit_incomplete: "감사 기록이 완결되지 않음",
   object_evidence_unverifiable: "객체 근거를 확인할 수 없음",
+  // 소유자 전용 자원이 인증 없이 열림(결정안 unauthenticated-owner-data-decision §3, 문구 초안 — 재상님 확인 대기)
+  object_anonymous_owner_data_exposed: "로그인하지 않은 요청에도 소유자 전용 데이터가 그대로 열림",
   // 제품 세부 사유(판단 불가의 이유)
   product_data_encoding_unsupported: "응답 인코딩을 읽을 수 없음",
   product_data_partial_response: "응답을 끝까지 받지 못함",
