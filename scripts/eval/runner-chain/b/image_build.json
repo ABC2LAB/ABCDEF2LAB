@@ -1,0 +1,31 @@
+{
+ "_note": "원본(B) 대상 중 계정이 미리 든 이미지를 만드는 법(b/target_images.py). 만드는 이미지 참조는 b/images.json의 이름으로 적는다. 계정 값은 여기 두지 않는다(accounts는 $JINDO_SECRETS 아래 0600 파일, 칸 이름은 b/targets.json과 같다).",
+ "vampi": {
+  "from": "abc2lab-practice-vampi:pilot1116",
+  "out": "target(vampi)",
+  "port": 5000,
+  "accounts": "b-accounts/vampi.json",
+  "fields": ["username", "password"]
+ },
+ "crapi": {
+  "rehearsal": "scripts/eval/runner-chain/install/compose.rehearsal-crapi.yaml",
+  "overlay": "deploy/eval/practice/compose.crapi.yaml",
+  "stack": "crapi",
+  "env_images": {
+   "crapi-mailhog": "crapi-mailhog",
+   "crapi-identity": "crapi-identity",
+   "crapi-community": "crapi-community",
+   "crapi-workshop": "crapi-workshop"
+  },
+  "seed_images": {
+   "crapi-postgres": "crapi-postgres",
+   "crapi-mongo": "crapi-mongo"
+  },
+  "keys_service": "crapi-identity",
+  "keys_path": "/app/keys/",
+  "accounts": "b-accounts/crapi.json",
+  "fields": ["name", "email", "number", "password"],
+  "labels": ["crapi_a", "crapi_b"],
+  "client_service": "crapi-workshop"
+ }
+}

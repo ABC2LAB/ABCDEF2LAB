@@ -156,13 +156,18 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 세 대상용으로 고친 것이다. 목적은 `wiring_check`(확인용 회차, 공식 채점에 섞이지 않음)이고, 화면 관찰은 없다.
 
 준비물(저장소 밖):
-- `$JINDO_SECRETS/b-accounts/vampi.json`·`crapi.json`: `{라벨: {아이디 칸, "password"}}`(VAmPI는 `username`, crAPI는 `email`).
+- `$JINDO_SECRETS/b-accounts/vampi.json`·`crapi.json`(0600): `{라벨: {아이디 칸, "password"}}`(VAmPI는 `username`, crAPI는 `email`에 `name`·`number`).
   NodeGoat는 1절의 `nodegoat-accounts.json`을 그대로 쓴다. 칸 이름은 `b/targets.json`. 값은 설정 파일(0600)에만 들어가고 출력되지 않는다.
 - `$JINDO_SECRETS/eval/vocabulary.json`: 평가자가 검토한 분류 매핑(공식 절차의 `findings.vocabulary_path`). 다른 곳이면 `JINDO_B_VOCABULARY`.
-- 대상 이미지(`b/images.json`): 계정이 미리 든 VAmPI 이미지와 계정·차량을 넣은 crAPI DB 이미지는 **이 폴더에 만드는 대본이 없다**
-  (12/6·12/8에 손으로 만든 것). 이미지가 없으면 `prepare.sh`가 `target_image_missing`으로 멈춘다.
+- 대상 이미지(`b/images.json`): 계정이 미리 든 VAmPI 이미지와 계정·A 차량·정비 보고서를 넣은 crAPI 이미지는 0)의 `b/target_images.sh`로
+  만든다(12/6·12/8 손작업을 옮김, 만드는 법 `b/image_build.json`). 이미지가 없으면 `prepare.sh`가 `target_image_missing`으로 멈춘다.
+  crAPI 계정 파일에는 가입에 쓰는 `name`·`number`도 있어야 하고, 서명 키 폴더 `$JINDO_CRAPI_KEYS`(1절)를 identity 이미지에 넣는다.
 
 ```bash
+# 0) 대상 이미지(모델 호출 없음, Docker 빌드·컨테이너 있음 — 측정 구간이 아닐 때, 다른 세션에 Docker 사용을 알리고). 이미 있으면 건너뜀(--rebuild)
+bash b/target_images.sh vampi            # 기준 이미지를 망 없이 띄워 계정 둘 가입 → commit → 다시 띄워 로그인 확인
+bash b/target_images.sh crapi            # 환경 이미지(리허설 overlay에만 있는 내부 자격·서명 키) → 내부 망 스택에서 계정·A 차량·보고서
+                                         # → DB 덤프 이미지 → 레포 overlay 환경으로 다시 띄워 로그인·A 차량 확인. 기록 $JINDO_RUNS/b/target-images/
 # 1) 준비(모델 호출 없음, Docker 빌드 있음 — 측정 구간이 아닐 때): 이미지 빌드·도구 면·키·대상별 runner.json·선언
 bash b/prepare.sh <커밋>                 # 결과 $JINDO_RUNS/b/b-<날짜>/, 같은 날 두 번째면 B_DATE=<YYYYMMDD>
 DRY=1 bash b/run.sh vampi                # 모의 진행(모델 호출 없음)
@@ -202,8 +207,10 @@ bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·�
 bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록 줄이 늘 JSON인지(넘김 이유에 따옴표·역슬래시·줄바꿈)
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
+bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g) 규칙, 조건 하나만 깨져도 의심(13)
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
+bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 ```
 
 ## 8. 같이 쓰는 기계에서

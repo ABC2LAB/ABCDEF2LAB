@@ -70,7 +70,7 @@ test -z "$(git -C "$T" status --porcelain)" || { echo "tree_dirty_after_build"; 
 [ -f "$KEYS/runner.key" ] || (cd "$T" && go run ./cmd/e2-audit-keygen --key-file "$KEYS/runner.key") >> "$LOG" 2>&1
 PATH_KEY_DIR=$KEYS/path-$(basename "$SESSION")
 ( umask 077 && mkdir "$PATH_KEY_DIR" && set -C && head -c 32 /dev/urandom > "$PATH_KEY_DIR/path.key" )
-# 5. 대상 이미지 참조·내용 ID(없는 게 있으면 멈춘다 — 계정이 든 대상 이미지는 README 'B 대상 이미지')
+# 5. 대상 이미지 참조·내용 ID(없는 게 있으면 멈춘다 — 계정이 든 대상 이미지는 b/target_images.sh로 먼저 만든다)
 bash "$B/image_ids.sh" > "$SESSION/image-ids.txt"
 ! grep -q MISSING "$SESSION/image-ids.txt" || { echo "target_image_missing:"; grep MISSING "$SESSION/image-ids.txt"; exit 2; }
 # 6·7. fill.json → 대상마다 선언·runner.json

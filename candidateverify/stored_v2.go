@@ -27,6 +27,9 @@ type StoredObservationV2 struct {
 	EvidencePick string `json:"evidence_pick,omitempty"`
 	// EvidenceCandidateID는 고른 행이 결속된 후보 하나다. 고른 행에만 있고, 그 후보만 이 관찰을 원본으로 읽는다.
 	EvidenceCandidateID int64 `json:"evidence_candidate_id,omitempty"`
+	// EvidenceGroupSize는 같은 요청을 다시 보낸 B 쪽 요청들에서 첫째를 고른 행(EvidencePickPairRepeat)의 같은 요청 건수다(2 이상).
+	// 그 밖의 행과 이 칸이 생기기 전 행은 비어 있다.
+	EvidenceGroupSize int `json:"evidence_group_size,omitempty"`
 }
 
 const MaxStoredObservationsV2 = 2048

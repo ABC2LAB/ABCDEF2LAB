@@ -21,16 +21,22 @@ var (
 	evidenceBookURL  = strings.Repeat("3", 64)
 	evidenceMeURL    = strings.Repeat("4", 64)
 	evidenceOtherURL = strings.Repeat("5", 64)
-	// URL digest마다의 실제 경로(E② 관찰의 request_path). 로그인·목록·내 정보·책 둘.
+	// 같은 경로의 질의 값 ID 객체 둘(…?report_id=1, …?report_id=2). E② request_path는 질의 없는 경로다.
+	evidenceReport1URL = strings.Repeat("6", 64)
+	evidenceReport2URL = strings.Repeat("7", 64)
+	evidenceAccountC   = strings.Repeat("c", 64)
+	// URL digest마다의 실제 경로(E② 관찰의 request_path). 로그인·목록·내 정보·책 둘·보고서 둘(같은 경로).
 	evidencePaths = map[string]string{
 		evidenceLoginURL: "/users/v1/login", evidenceListURL: "/books/v1", evidenceMeURL: "/me",
 		evidenceBookURL: evidenceBookPath, evidenceOtherURL: evidenceOtherPath,
+		evidenceReport1URL: evidenceReportPath, evidenceReport2URL: evidenceReportPath,
 	}
 )
 
 const (
-	evidenceBookPath  = "/books/v1/quartz-atlas"
-	evidenceOtherPath = "/books/v1/other-book"
+	evidenceBookPath   = "/books/v1/quartz-atlas"
+	evidenceOtherPath  = "/books/v1/other-book"
+	evidenceReportPath = "/app/reports"
 )
 
 type evidenceRequest struct {
@@ -41,6 +47,9 @@ type evidenceRequest struct {
 	url        string
 	valueOwner string
 	login      bool
+	// queryKeys·moreOwners는 같은 경로 짝 묶음 시험에만 쓴다(질의 키 이름, 값 주인 계정을 더 실음).
+	queryKeys  []string
+	moreOwners []string
 }
 
 // evidenceCall은 요청이 여러 건인 Bash 호출 하나의 신뢰 결과와 그 호출을 근거로 낸 후보다. 후보의 주장 자원은 책 조회
@@ -61,7 +70,10 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 		o.Method, o.StatusCode, o.RequestAccountRef, o.RequestURLDigest = r.method, r.status, r.account, r.url
 		o.RequestPath = evidencePaths[r.url]
 		if r.valueOwner != "" {
-			o.URLValueAccountRefs = []string{r.valueOwner}
+			o.URLValueAccountRefs = append([]string{r.valueOwner}, r.moreOwners...)
+		}
+		if r.queryKeys != nil {
+			o.RequestQueryKeys = r.queryKeys
 		}
 		if r.login {
 			o.LoginAttempt = &e2proxy.LoginAttemptObservation{}
@@ -206,14 +218,21 @@ func TestSelectedEvidenceObjectLevelPairRules(t *testing.T) {
 		"B 자기 값":    func(r []evidenceRequest) []evidenceRequest { r[1].valueOwner = evidenceAccountB; return r },
 		"B 계정 모름":   func(r []evidenceRequest) []evidenceRequest { r[1].account = ""; return r },
 		"B 요청이 로그인": func(r []evidenceRequest) []evidenceRequest { r[1].login = true; return r },
-		// B 쪽 요청이 둘이면 어느 쪽이 후보의 근거인지 모른다.
-		"B 쪽 요청 둘": func(r []evidenceRequest) []evidenceRequest {
-			return append(r, evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
+		// B 쪽 요청이 둘인데 같은 주장을 똑같이 뒷받침하지 않으면(값 주인 집합이 다름) 어느 쪽이 후보의 근거인지 모른다.
+		"B 쪽 요청 둘(값 주인 다름)": func(r []evidenceRequest) []evidenceRequest {
+			return append(r, evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL,
+				valueOwner: evidenceAccountA, moreOwners: []string{evidenceAccountC}})
 		},
 	} {
 		if got := pair(change); got != 0 {
 			t.Fatalf("%s: 짝이 아닌데 관찰이 저장됨(%d)", name, got)
 		}
+	}
+	// 같은 요청을 다시 보낸 B 쪽 요청 둘은 같은 주장을 똑같이 뒷받침하는 묶음이라 하나를 대표로 저장한다.
+	if got := pair(func(r []evidenceRequest) []evidenceRequest {
+		return append(r, evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
+	}); got != 1 {
+		t.Fatalf("같은 요청 두 번의 짝 묶음이 저장되지 않음: %d", got)
 	}
 	// A의 요청은 같은 회차의 다른 호출에 있어도 된다(순서도 묻지 않는다).
 	candidate, call := evidenceCall(t, "call-b-only", "bola", []evidenceRequest{
@@ -288,11 +307,18 @@ func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
 	if got := stored(pairOnBoth, "GET", evidenceOtherPath); got != "attempt-4" {
 		t.Fatalf("짝 둘 중 Y 주장: %q", got)
 	}
-	// 주장과 같은 B 쪽 요청이 둘이면 어느 시도인지 모른다.
+	// 주장과 같은 B 쪽 요청이 둘이라도 같은 주장을 똑같이 뒷받침하는 묶음(같은 요청을 다시 보냄)이면 앞선 것을 대표로 고른다
+	// (묶음 조건 하나라도 다르면 고르지 않는다: TestSelectedEvidenceSamePathPairGroup).
 	twice := append(append([]evidenceRequest(nil), pairOnX...),
 		evidenceRequest{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
-	if got := stored(twice, "GET", evidenceBookPath); got != "" {
-		t.Fatalf("주장과 같은 짝 요청이 둘인데 %q가 저장됨", got)
+	if got := stored(twice, "GET", evidenceBookPath); got != "attempt-2" {
+		t.Fatalf("같은 요청을 다시 보낸 짝 묶음에서 %q가 저장됨, 기대 attempt-2", got)
+	}
+	// 그 둘 중 하나가 다른 계정 값을 더 실었으면 같은 뒷받침이 아니라 고르지 않는다.
+	twiceOther := append([]evidenceRequest(nil), twice...)
+	twiceOther[4].moreOwners = []string{evidenceAccountC}
+	if got := stored(twiceOther, "GET", evidenceBookPath); got != "" {
+		t.Fatalf("값 주인이 다른 짝 요청 둘인데 %q가 저장됨", got)
 	}
 	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다. 경로를 비운 주장과도
 	// 맞지 않는다(빈 값끼리 같다고 보지 않는다).
@@ -408,5 +434,161 @@ func TestSelectedEvidenceKeepsOnlyMatchingProof(t *testing.T) {
 	call.SelectedProof.Event.AttemptID = "attempt-2"
 	if row := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-proof"]; row.SelectedProof == nil {
 		t.Fatal("고른 시도의 증빙이 빠짐")
+	}
+}
+
+// 한 호출 안에서 B가 같은 요청(같은 URL)을 다시 보내 E②가 둘 다 다른 계정 값으로 표시하면(#1211 뒤) 한 요청으로 보고 순번이
+// 가장 앞선 B 요청을 고르고 같은 요청 건수를 남긴다. URL·요청 계정·값 주인 계정 집합이 하나라도 다르거나 관찰이 잘렸으면
+// 고르지 않는다. 같은 경로라도 URL이 다른 짝(질의 값이 다른 객체)은 다른 객체라 묶지 않는다(감독 2026-12-09 D5).
+func TestSelectedEvidenceSameRequestRepeat(t *testing.T) {
+	repeat := func() []evidenceRequest {
+		return []evidenceRequest{
+			{sequence: 1, method: "POST", status: 200, url: evidenceLoginURL, login: true},
+			{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+			{sequence: 4, method: "POST", status: 200, url: evidenceLoginURL, login: true},
+			{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+			{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		}
+	}
+	stored := func(requests []evidenceRequest, claimPath string, edit func(*e2runner.TrustedResult)) (StoredObservationV2, bool) {
+		t.Helper()
+		candidate, call := evidenceCall(t, "call-repeat", "bola", requests)
+		candidate.ClaimedMethod, candidate.ClaimedPath = "GET", claimPath
+		if edit != nil {
+			edit(&call)
+		}
+		row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-repeat"]
+		if ok && (row.EvidenceCandidateID != candidate.ID || !CandidateOwnsStoredObservation(candidate, row, true)) {
+			t.Fatalf("저장 관찰이 후보에 결속되지 않음: %+v", row)
+		}
+		return row, ok
+	}
+	row, ok := stored(repeat(), evidenceBookPath, nil)
+	if !ok || row.Source.Observation.AttemptRef != "attempt-5" || row.EvidencePick != EvidencePickPairRepeat || row.EvidenceGroupSize != 2 {
+		t.Fatalf("같은 요청 반복의 첫째: ok=%v row=%+v", ok, row)
+	}
+	// 관찰 순서가 순번 순서와 달라도 순번이 가장 앞선 것을 고른다.
+	reversed := repeat()
+	reversed[3], reversed[4] = reversed[4], reversed[3]
+	if row, ok := stored(reversed, evidenceBookPath, nil); !ok || row.Source.Observation.AttemptRef != "attempt-5" || row.EvidenceGroupSize != 2 {
+		t.Fatalf("순서 바꾼 반복의 첫째: ok=%v row=%+v", ok, row)
+	}
+	three := append(repeat(), evidenceRequest{sequence: 7, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
+	if row, ok := stored(three, evidenceBookPath, nil); !ok || row.Source.Observation.AttemptRef != "attempt-5" || row.EvidenceGroupSize != 3 {
+		t.Fatalf("세 번 보낸 요청: ok=%v row=%+v", ok, row)
+	}
+	for name, edit := range map[string]func([]evidenceRequest) []evidenceRequest{
+		// C 계정도 A의 값을 실어 짝이 되지만(A가 같은 URL을 보냄) B와 다른 계정이다.
+		"요청 계정 다름":   func(r []evidenceRequest) []evidenceRequest { r[4].account = evidenceAccountC; return r },
+		"값 주인 집합 다름": func(r []evidenceRequest) []evidenceRequest { r[4].moreOwners = []string{evidenceAccountC}; return r },
+		"순번 같음":      func(r []evidenceRequest) []evidenceRequest { r[4].sequence = 5; return r },
+	} {
+		if row, ok := stored(edit(repeat()), evidenceBookPath, nil); ok {
+			t.Fatalf("%s: 같은 요청 반복이 아닌데 %+v가 저장됨", name, row)
+		}
+	}
+	// 관찰이 잘린 호출은 보지 못한 요청이 있어 같은 요청 반복인지 모른다.
+	if row, ok := stored(repeat(), evidenceBookPath, func(c *e2runner.TrustedResult) { c.Call.ObservationsTruncated = true }); ok {
+		t.Fatalf("잘린 호출에서 %+v가 저장됨", row)
+	}
+	// 같은 경로인데 URL이 다른 짝 둘(질의 값이 다른 객체)은 어느 객체인지 몰라 고르지 않는다. E②가 질의 있는 요청의 실제 경로를
+	// 비우므로 지금은 주장 경로와도 맞지 않지만, 실제 경로가 같다고 가정한 모양(합성)으로 묶지 않음을 본다.
+	keys := []string{"report_id"}
+	twoObjects := []evidenceRequest{
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceReport1URL, queryKeys: keys},
+		{sequence: 3, method: "GET", status: 200, account: evidenceAccountA, url: evidenceReport2URL, queryKeys: keys},
+		{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceReport1URL, valueOwner: evidenceAccountA, queryKeys: keys},
+		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceReport2URL, valueOwner: evidenceAccountA, queryKeys: keys},
+	}
+	if row, ok := stored(twoObjects, evidenceReportPath, nil); ok {
+		t.Fatalf("다른 객체 둘의 짝에서 %+v가 저장됨", row)
+	}
+	// 주장과 메서드가 다른 짝은 반복에 들지 않는다: 남은 하나는 지금처럼 하나뿐인 짝으로 고른다.
+	head := repeat()
+	head[4].method = "HEAD"
+	if row, ok := stored(head, evidenceBookPath, nil); !ok || row.Source.Observation.AttemptRef != "attempt-5" || row.EvidencePick != EvidencePickPair || row.EvidenceGroupSize != 0 {
+		t.Fatalf("메서드 다른 짝이 섞인 호출: ok=%v row=%+v", ok, row)
+	}
+}
+
+// 같은 요청 반복 표시와 건수의 모양이 맞지 않는 저장 행·고르기는 무효다(하나뿐인 짝에 건수, 반복에 건수 없음·1, 표시 없이 건수).
+func TestStoredEvidenceGroupSizeShape(t *testing.T) {
+	candidate, call := evidenceCall(t, "call-repeat", "bola", []evidenceRequest{
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+	})
+	row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-repeat"]
+	if !ok || row.EvidencePick != EvidencePickPairRepeat {
+		t.Fatalf("기준 반복 행: ok=%v %+v", ok, row)
+	}
+	for name, bad := range map[string]func(StoredObservationV2) StoredObservationV2{
+		"반복에 건수 없음":  func(r StoredObservationV2) StoredObservationV2 { r.EvidenceGroupSize = 0; return r },
+		"반복에 건수 1":   func(r StoredObservationV2) StoredObservationV2 { r.EvidenceGroupSize = 1; return r },
+		"하나뿐인 짝에 건수": func(r StoredObservationV2) StoredObservationV2 { r.EvidencePick = EvidencePickPair; return r },
+		"표시 없이 건수": func(r StoredObservationV2) StoredObservationV2 {
+			r.EvidencePick, r.EvidenceCandidateID = "", 0
+			return r
+		},
+		"반복에 후보 없음": func(r StoredObservationV2) StoredObservationV2 { r.EvidenceCandidateID = 0; return r },
+		"모르는 표시":    func(r StoredObservationV2) StoredObservationV2 { r.EvidencePick = "cross_account_pair_group"; return r },
+	} {
+		if ValidSelectedStoredObservation(candidate.TaskID, candidate.RunRef, bad(row)) {
+			t.Fatalf("%s: 무효 모양이 유효로 읽힘", name)
+		}
+	}
+	for name, pick := range map[string]EvidencePick{
+		"반복에 건수 1":   {AttemptRef: "attempt-5", By: EvidencePickPairRepeat, CandidateID: candidate.ID, GroupSize: 1},
+		"하나뿐인 짝에 건수": {AttemptRef: "attempt-5", By: EvidencePickPair, CandidateID: candidate.ID, GroupSize: 2},
+		"모르는 표시":     {AttemptRef: "attempt-5", By: "cross_account_pair_group", CandidateID: candidate.ID, GroupSize: 2},
+	} {
+		rows, err := ProjectTrustedSelectedPicked(candidate.TaskID, candidate.RunRef, []e2runner.TrustedResult{call}, map[string]EvidencePick{"call-repeat": pick})
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("%s: 모양이 틀린 고르기가 저장됨: %d %v", name, len(rows), err)
+		}
+	}
+}
+
+// 같은 요청 반복 판정의 조건 하나하나(저장 단계 검사와 겹치지 않게 고르기 결과로 본다).
+func TestSameRequestRepeatedConditions(t *testing.T) {
+	base := func() []CrossAccountRequest {
+		return []CrossAccountRequest{
+			{AttemptRef: "attempt-5", Method: "GET", Path: evidenceBookPath, Sequence: 5, URLDigest: evidenceBookURL, AccountRef: evidenceAccountB, ValueOwners: []string{evidenceAccountA}},
+			{AttemptRef: "attempt-6", Method: "GET", Path: evidenceBookPath, Sequence: 6, URLDigest: evidenceBookURL, AccountRef: evidenceAccountB, ValueOwners: []string{evidenceAccountA}},
+		}
+	}
+	if !sameRequestRepeated(base()) {
+		t.Fatal("같은 요청 반복이 아님으로 읽힘")
+	}
+	for name, edit := range map[string]func([]CrossAccountRequest){
+		"URL digest 빈 값": func(r []CrossAccountRequest) { r[0].URLDigest, r[1].URLDigest = "", "" },
+		"순번 같음":          func(r []CrossAccountRequest) { r[1].Sequence = 5 },
+		"순번 0":           func(r []CrossAccountRequest) { r[0].Sequence = 0 },
+	} {
+		r := base()
+		edit(r)
+		if sameRequestRepeated(r) {
+			t.Fatalf("%s: 같은 요청 반복으로 읽힘", name)
+		}
+	}
+	// 고르기 단계에서 잘린 호출은 반복이어도 고르지 않는다(저장 단계 검사와 따로 본다).
+	requests := []evidenceRequest{
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 5, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+	}
+	candidate, call := evidenceCall(t, "call-repeat", "bola", requests)
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
+		t.Fatalf("기준 반복 고르기: %+v", pick)
+	}
+	call.Call.ObservationsTruncated = true
+	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; ok {
+		t.Fatalf("잘린 호출에서 고름: %+v", pick)
+	}
+	// 값 주인 계정 집합은 순서와 상관없이 같으면 같다.
+	requests[1].moreOwners, requests[2].valueOwner, requests[2].moreOwners = []string{evidenceAccountC}, evidenceAccountC, []string{evidenceAccountA}
+	candidate, call = evidenceCall(t, "call-repeat", "bola", requests)
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
+		t.Fatalf("값 주인 순서만 다른 반복: %+v", pick)
 	}
 }
