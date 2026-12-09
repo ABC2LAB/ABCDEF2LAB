@@ -176,3 +176,15 @@ func TestReadHorizontalSwapLimits(t *testing.T) {
 		}
 	}
 }
+
+// 역할을 바꾸면 소유 조회가 한 번 늘어 요청이 종류 몫(신원 재확인 포함 4)을 하나 넘는다. 다시 로그인이 고정 몫을 다 쓴
+// 대상(계정마다 요청 2 + 대조 1)이면 마지막 신원 재확인이 확정 몫 소진으로 안 나간다. 그때는 바꾸지 않은 비교에서 재확인이
+// 안 나간 것과 같이 세션 결속을 확인 못 한 판단 불가로 남는다(바꿨다는 표시는 그대로).
+func TestReadHorizontalSwapBudgetExhaustedAtReconfirm(t *testing.T) {
+	f := newSwapFixture(t)
+	f.fake.ByAccount[e3fake.AccountKey{Key: swapCrossID, Account: swapA}] = e3fake.Behavior{NotSent: e3contract.NotSentBudgetExhausted}
+	v := readVerdict(t, f.run(t))
+	if v.Value != oracle.Undecidable || !v.ReadRolesSwapped || !hasOracleReason(v, oracle.ReasonReadSessionUnbound) {
+		t.Fatalf("몫 소진인데: %s %v %v swapped=%v", v.Value, v.OracleReasons, v.ProductReasons, v.ReadRolesSwapped)
+	}
+}
