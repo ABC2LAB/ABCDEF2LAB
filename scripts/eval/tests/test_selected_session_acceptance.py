@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -92,6 +94,44 @@ class TestHarnessChecks(unittest.TestCase):
         two["actions"] = two["actions"] * 2
         with self.assertRaises(RuntimeError):
             harness.check_same_condition_plan(two)
+        too_many = self.plan()
+        too_many["max_requests"] = 2
+        with self.assertRaisesRegex(RuntimeError, "round_plan_size_unexpected"):
+            harness.check_same_condition_plan(too_many)
+
+    def test_approval_does_not_send_before_decision(self):
+        class EarlySendCounters:
+            def read(self):
+                return {}
+
+            def since(self, _before):
+                return {"sends": 1}
+
+        planned = {"plan": self.plan(), "plan_digest": "a" * 64}
+        with mock.patch.object(harness, "refused"), mock.patch.object(harness, "plan_round", return_value=planned), \
+                mock.patch.object(harness, "decide") as decide, self.assertRaisesRegex(RuntimeError, "send_before_approval"):
+            harness.approve_and_conclude("http://x", "t", "/r", "9", EarlySendCounters(), "b" * 64)
+        decide.assert_not_called()
+
+    def test_unfinished_session_cannot_be_decisive_in_report(self):
+        word = io.BytesIO()
+        with zipfile.ZipFile(word, "w") as archive:
+            archive.writestr("word/document.xml", "<document>safe</document>")
+        entry = {"entry_id": "candidate-17", "outcome": "model_supported"}
+
+        def response(_product, path, _token, binary=False):
+            if path.endswith("&format=docx"):
+                return word.getvalue()
+            if binary:
+                return b"<html>safe</html>"
+            return {"entries": [entry]}
+
+        with mock.patch.object(harness, "request", side_effect=response), \
+                self.assertRaisesRegex(RuntimeError, "undecided_session_promoted_in_report"):
+            harness.check_report("http://x", "t", "task", "17", [b"control-secret"])
+        entry["outcome"] = "insufficient"
+        with mock.patch.object(harness, "request", side_effect=response):
+            self.assertEqual(harness.check_report("http://x", "t", "task", "17", [b"control-secret"]), "insufficient")
 
     def test_completed_verdict_needs_matching_session_final(self):
         verdict, _ = harness.completed_verdict(item("completed", verdict="model_supported", final={"verdict": "model_supported"}))

@@ -155,7 +155,7 @@ v1·v2 판정의 재조회 의미는 바뀌지 않는다: `llm/v1`의 최신 판
 
 추가: 엔진에 취약점 유형 낱말 문자열·유형 칸 읽기가 생기면 실패하는 `TestEngineHasNoVulnerabilityTypeBranches`.
 
-제품 설치 종단 수용(V01~V07)은 같은 항목을 실제 관리 API·E② Host·러너·합성 모델로 다시 본다. S1·S3·S8·S10=V01, S2·S5=V02, S9=V03, S4·S10=V04, S10=V05, S12=V06, S6 경계=V07. 합성 모델 대본이 엔진 검사(`ParseRoundProposal`·`Decide`)를 지나는지는 `TestSessionFixtureScriptsPassTheEngine`이 본다. 2026-12-09 실행: V01~V06 PASS, V07 NOT_RUN(세션 전 인증 원 진단 회차가 멈춤 — 기존 #950 S03 대조도 같은 지점에서 멈춰 세션과 무관). 합성 판정은 실제 모델 품질 측정이 아니다.
+제품 설치 종단 수용(V01~V07)은 같은 항목을 실제 관리 API·E② Host·러너·합성 모델로 다시 본다. S1·S3·S8·S10=V01, S2·S5=V02, S9=V03, S4·S10=V04, S10=V05, S12=V06, S6 경계=V07. 합성 모델 대본이 엔진 검사(`ParseRoundProposal`·`Decide`)를 지나는지는 `TestSessionFixtureScriptsPassTheEngine`이 본다. 2026-12-09 최초 빌드에서 V01~V06 PASS, V07은 인증 원 회차 정지로 NOT_RUN이었다. #1240·#1259를 포함한 후속 합성 빌드에서는 V07과 대조 S03이 PASS했다(실행 문서 `docs/evaluation/selected-candidate-product-acceptance.md`). 합성 판정은 실제 모델 품질 측정이 아니다.
 
 ## 13. 남은 결정
 

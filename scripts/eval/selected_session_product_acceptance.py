@@ -306,7 +306,7 @@ def scenario_cancel(ctx):
     require(cancelled.get("process_state") == "cancelled", "active_cancel_not_recorded")
     repeated = request(product, route + "/" + verification + "/cancel", token, body={"plan_digest": planned["plan_digest"]})
     require(repeated.get("process_state") == "cancelled", "cancel_not_idempotent")
-    time.sleep(16)  # 잡아 둔 대상 응답이 돌아온 뒤에도 늦은 송신·검토가 없어야 한다.
+    time.sleep(22)  # 대상의 15초 지연 뒤에도 늦은 송신·검토가 없어야 한다(느린 호스트 여유 7초).
     _, item = session_item(product, token, route, verification)
     require(item["latest"]["process_state"] == "cancelled" and item["latest"].get("reason") == "candidate_session_cancelled",
             "cancel_reason:" + str(item["latest"].get("reason")))

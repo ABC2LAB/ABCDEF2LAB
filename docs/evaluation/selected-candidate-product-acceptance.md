@@ -51,7 +51,7 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 | V02 | S2·S5 | 관찰과 어긋나는 다른 주장(JSON 응답)이 같은 경로로 재현 1건 뒤 `model_refuted` |
 | V03 | S9 | 쓰기 메서드·요청 본문 제안만 → 정확한 사유(`required_capability_unsupported`, 빠진 사유 2개)로 판단 불가, 송신 0, 모델 1회, 계획 409 |
 | V04 | S4·S10 | 업무 질문 → 계획·답 없는 재검토 409 → 답(되풀이 같음, 다른 답 409) → 송신 0 → 재검토(모델 2회째) → 계획 → 거절 → 거절 뒤 승인 409, 송신 0 |
-| V05 | S10 | 승인 뒤 대상 응답을 잡아 둔 동안 취소 → `cancelled`·`candidate_session_cancelled`, 16초 뒤에도 송신 1(잡아 둔 것)·검토 모델 호출 0 |
+| V05 | S10 | 승인 뒤 대상 응답을 잡아 둔 동안 취소 → `cancelled`·`candidate_session_cancelled`, 대상의 15초 지연 뒤 7초를 더 기다려도 송신 1(잡아 둔 것)·검토 모델 호출 0 |
 | V06 | S12 | 같은 후보에 `llm/v1` 완료(`model_supported`) 뒤 `llm/v2` 완료, 이력에 두 방법이 새것부터 함께 읽히고 v1 행 불변 |
 | V07 | S6 경계 | 모델 로그인 원 회차의 계정 붙은 후보 → 세션 첫 검토가 익명 라운드 대신 `candidate_account_verification_unavailable` 판단 불가, 로그인·송신 0 |
 
@@ -69,6 +69,6 @@ PR3b `f207f58c` 위 미커밋 작업 트리를 임시 index로 묶은 tree `f5b3
 | V04 | PASS | 0 | 0 | 2 | `rejected`·`user_rejected` | 결정 판정 없음 |
 | V05 | PASS | 1(잡아 둔 것) | 0 | 1 | `cancelled`·`candidate_session_cancelled` | 결정 판정 없음 |
 | V06 | PASS | v1 1 → v2 1 | 0 | v1 2 → v2 2 | v1·v2 모두 `model_supported`, 이력 `[llm/v2, llm/v1]`·v1 행 불변 | `model_supported` |
-| V07 | NOT_RUN | — | — | — | 세션 전 원 진단(모델 로그인 인증 회차)이 240초 안에 끝나지 않음 | — |
+| V07 | PASS (후속 합성 빌드) | 0 | 0 | — | `completed`·`insufficient`·`candidate_account_verification_unavailable`, 로그인 0 | 결정 판정 없음 |
 
-V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머문다. 같은 이미지에서 기존 대본 S03(세션 감싸개 없는 `selected-model-auth-nosniff`)도 같은 지점에서 같은 사유(`diagnosis_not_completed:running`)로 멈춰, 이 기준의 인증 원 회차 합성 흐름 문제로 본다(세션 변경과 무관). 계정 붙은 원본의 세션 거부 자체는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)가 본다.
+첫 빌드의 V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머물렀고, 같은 이미지의 대조 S03도 멈췄다. 이후 dev `e612e872` + 이 PR + #1259의 합성 트리 `bae2b8a3`를 동일한 제품·fixture 이미지 revision으로 빌드해 V07과 대조 S03을 다시 실행해 PASS했다. V07은 `llm/v2`의 `insufficient`·`candidate_account_verification_unavailable`로 끝났고 송신·로그인·범위 밖 송신이 모두 0이었다. 같은 빌드의 V01과 S02도 PASS했다. 유료 모델 호출은 없었다. 이 결과는 합성 트리에서의 수용이며 현재 PR HEAD 자체의 제품 재실행 결과는 아니다. 계정 붙은 원본의 세션 거부는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)도 본다.
