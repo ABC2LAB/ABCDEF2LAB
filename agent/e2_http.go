@@ -570,8 +570,10 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 }
 
 func encodeE2HTTPResult(result e2runner.Result, isError bool, controls ...E2HTTPControlView) actool.Result {
-	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력(원본 진단)은 바꾸지 않는다.
+	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력(원본 진단)은 바꾸지 않는다. 비교용 경로 칸도 회차 끝
+	// 근거 고르기 전용이라 뺀다(이슈 #1214). 사본이라 회차 끝에 다시 읽는 신뢰 결과는 그대로다.
 	result.Trusted.Call.ResponseEvidence = nil
+	result.Trusted.Call.Observations = e2proxy.ModelObservations(result.Trusted.Call.Observations)
 	var value any = result
 	if len(controls) > 0 {
 		value = struct {

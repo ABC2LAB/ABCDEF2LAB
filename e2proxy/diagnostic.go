@@ -10,6 +10,7 @@ import (
 	"net/url"
 	pathpkg "path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,10 @@ type HTTPObservation struct {
 	// neither encoded nor decoded form contains our protected values. It has no
 	// query, host, headers or body. Empty covers older and withheld observations.
 	RequestPath string `json:"request_path,omitempty"`
+	// RequestComparePath는 보낸 시도의 실제 EscapedPath에서 질의만 뺀 비교용 경로다(이슈 #1214, 2026-12-09). RequestPath와 같은
+	// 보호 값·길이 검사를 거치고, 질의가 없으면 RequestPath와 같다. 질의가 붙은 객체 요청도 후보 주장과 맞춰 회차 끝 근거를
+	// 고를 수 있게 하려는 칸이라, 회차 끝 근거 고르기·기록에만 쓰고 모델 입력에는 싣지 않는다(ModelObservations가 비움).
+	RequestComparePath string `json:"request_compare_path,omitempty"`
 	// ResponseRedirectPath는 3xx 응답의 Location이 같은 origin의 절대 경로를 가리킬 때 그 경로만 담는다(질의·조각·호스트 없음,
 	// path.Clean). 다른 origin·상대 경로·우리 보호 값이 든 경로·상한 초과면 비운다. 선택 후보 검증이 로그인 화면 경로로의
 	// 리다이렉트를 가리는 데 쓴다(docs/contracts/selected-candidate-learned-login.md §9, 모델 로그인 계약 §4 막힘·열림).
@@ -145,7 +150,23 @@ var diagnosticProduct = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9._+-]{0,31})(?:/
 // The protected-value guard must also see percent-encoded and nested encoded
 // forms before an exact target path is copied to a diagnostic observation.
 // maxRedirectPathBytes는 관찰에 남기는 리다이렉트 경로 상한이다(RequestPath와 같음).
-const maxRedirectPathBytes = 1024
+const maxRedirectPathBytes = maxRequestPathBytes
+
+// maxRequestPathBytes는 관찰에 남기는 실제 요청 경로(RequestPath·RequestComparePath) 상한이다.
+const maxRequestPathBytes = 1024
+
+// ModelObservations는 관찰을 모델 입력에 실을 사본이다. 회차 끝 근거 고르기·기록 전용 칸(RequestComparePath)을 비운다. 원본
+// 슬라이스는 바꾸지 않는다(같은 신뢰 결과를 회차 끝 근거 고르기가 다시 읽는다).
+func ModelObservations(in []HTTPObservation) []HTTPObservation {
+	if in == nil {
+		return nil
+	}
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].RequestComparePath = ""
+	}
+	return out
+}
 
 // sameOriginRedirectPath는 Location이 요청과 같은 origin의 절대 경로이면 정리한 경로를 돌려준다. 모델 로그인 판정의
 // learnedlogin.RedirectPath와 같은 기준이다(상대 경로는 로그인 화면과 비교하지 않음). 보호 값이 든 경로는 남기지 않는다.
@@ -258,11 +279,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	obs.RequestTarget = c.requestTarget(req.URL, approvedOrigin)
 	if r.ForwardAttempted {
 		path := req.URL.EscapedPath()
-		if strings.HasPrefix(path, "/") && len(path) <= 1024 && req.URL.RawQuery == "" &&
-			c.diagnosticPathUnprotected(path) {
-			sum := sha256.Sum256([]byte(path))
-			obs.RequestPath = path
-			obs.RequestPathDigest = hex.EncodeToString(sum[:])
+		if strings.HasPrefix(path, "/") && len(path) <= maxRequestPathBytes && c.diagnosticPathUnprotected(path) {
+			obs.RequestComparePath = path
+			if req.URL.RawQuery == "" {
+				sum := sha256.Sum256([]byte(path))
+				obs.RequestPath = path
+				obs.RequestPathDigest = hex.EncodeToString(sum[:])
+			}
 		}
 		if exactQuery != "" && req.URL.RawQuery == exactQuery {
 			sum := sha256.Sum256([]byte(exactQuery))
