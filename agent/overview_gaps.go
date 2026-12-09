@@ -41,7 +41,7 @@ func (g *overviewGaps) attach(out map[string]any) {
 	out["unavailable"] = map[string]any{"fields": g.fields, "note": overviewUnavailableNote}
 }
 
-// dropCoverageGaps는 Worker 보기에서 coverage를 지운 뒤 unavailable에 남은 coverage 칸 이름을 뺀다. Worker에게
+// dropCoverageGaps는 Worker 보기에서 coverage·method_gaps를 지운 뒤 unavailable에 남은 그 칸 이름을 뺀다. Worker에게
 // 보이지 않는 칸이 빠졌다는 안내를 주지 않으려는 것이다(#1185 민준 리뷰). 남는 이름이 없으면 unavailable도 뺀다.
 // 이름 목록은 새로 만들어 Planner 쪽 값과 나눠 쓰지 않는다.
 func dropCoverageGaps(data map[string]any) {
@@ -52,7 +52,7 @@ func dropCoverageGaps(data map[string]any) {
 	fields, _ := u["fields"].([]string)
 	kept := make([]string, 0, len(fields))
 	for _, field := range fields {
-		if field != "coverage" && !strings.HasPrefix(field, "coverage.") {
+		if field != "coverage" && !strings.HasPrefix(field, "coverage.") && field != "method_gaps" && !strings.HasPrefix(field, "method_gaps.") {
 			kept = append(kept, field)
 		}
 	}
