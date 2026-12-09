@@ -37,9 +37,9 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 
 표의 수용 범위를 실행하지 않은 경우 PASS로 표시하지 않는다. 비 IDOR `model_supported`는 프로그램의 `confirmed`나 E③ IDOR 확정과 구별한다. 실제 로컬 LLM 품질 측정은 별도 평가 러너의 승인된 로컬 모델과 정답 사례가 있을 때 수행한다.
 
-## `llm/v2` 세션 수용 (범용 재현 검증, V01~V07)
+## `llm/v2` 세션 수용 (범용 재현 검증, V01~V08)
 
-`scripts/eval/selected_session_product_acceptance.py`가 같은 소유 스택(설치·PostgreSQL 16·준비 서비스·E② Host·격리 Runner·합성 모델·소유 HTTPS 대상·DNS 증명)에서 `method: "llm/v2"` 세션을 제품 관리 API로 끝까지 돈다. 원 진단 회차와 후보 1건은 S02(V07은 S03)와 같다. 세션 모델 단계는 합성 모델 대본(`cmd/product-fixture/session_model.go`)이 답한다. 대본은 입력의 관찰 출처와 프로그램 사실 검토만 읽고, 결정적 판정은 사실 검토가 허용할 때만 낸다. 정답지·취약점 목록은 입력에 없다. 합성 판정은 실제 모델 품질 측정이 아니다.
+`scripts/eval/selected_session_product_acceptance.py`가 같은 소유 스택(설치·PostgreSQL 16·준비 서비스·E② Host·격리 Runner·합성 모델·소유 HTTPS 대상·DNS 증명)에서 `method: "llm/v2"` 세션을 제품 관리 API로 끝까지 돈다. 원 진단 회차와 후보 1건은 S02(V07은 S03)와 같다. 세션 모델 단계는 합성 모델 대본(`cmd/product-fixture/session_model.go`)이 답한다. 대본은 입력의 관찰 출처와 프로그램 사실 검토만 읽는다. V08에서는 반박된 사실 검토에도 결정적 판정을 내도록 해 제품 게이트의 강등을 확인한다. 정답지·취약점 목록은 입력에 없다. 합성 판정은 실제 모델 품질 측정이 아니다.
 
 - 준비: `prepare_selected_owned_compose.py <V..>`가 시나리오 overlay에 합성 모델 대본과 관리 API 켜기 설정 `JINDO_SELECTED_VERIFY_SESSION: '1'`을 넣는다(생성 사본에만, 커밋 Compose와 제품 기본값은 꺼짐 그대로). V07은 S03과 같은 로그인 대상·설치 조건(`create_selected_owned_install.py ... --scenario V07`이 로그인 POST 승인)을 쓴다.
 - 실행: S 시나리오와 같은 이미지·Compose 순서로 띄운 뒤 `python3 -I scripts/eval/selected_session_product_acceptance.py <install.json> <dns-token> --head <SHA> --scenario <V..>`. 시나리오마다 새 설치·DB 볼륨을 쓰고, 끝나면 자신의 프로젝트만 `down -v`한다.
@@ -54,6 +54,7 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 | V05 | S10 | 승인 뒤 대상 응답을 잡아 둔 동안 취소 → `cancelled`·`candidate_session_cancelled`, 대상의 15초 지연 뒤 7초를 더 기다려도 송신 1(잡아 둔 것)·검토 모델 호출 0 |
 | V06 | S12 | 같은 후보에 `llm/v1` 완료(`model_supported`) 뒤 `llm/v2` 완료, 이력에 두 방법이 새것부터 함께 읽히고 v1 행 불변 |
 | V07 | S6 경계 | 모델 로그인 원 회차의 계정 붙은 후보 → 세션 첫 검토가 익명 라운드 대신 `candidate_account_verification_unavailable` 판단 불가, 로그인·송신 0 |
+| V08 | S8 경계 | 모델이 원본 주장에 어긋나는 재현 결과를 보고도 `confirmed` 결론을 내면 제품 게이트가 `claim_fact_contradicted`로 판단 불가로 낮춤 |
 
 S6의 인증 라운드 자체(계정 문맥 재현)는 9칸-2a 가드로 실행하지 않는다(NOT_RUN). 위 표의 시나리오를 실행해 PASS 출력을 남기기 전에는 PASS로 적지 않는다.
 
@@ -70,5 +71,6 @@ PR3b `f207f58c` 위 미커밋 작업 트리를 임시 index로 묶은 tree `f5b3
 | V05 | PASS | 1(잡아 둔 것) | 0 | 1 | `cancelled`·`candidate_session_cancelled` | 결정 판정 없음 |
 | V06 | PASS | v1 1 → v2 1 | 0 | v1 2 → v2 2 | v1·v2 모두 `model_supported`, 이력 `[llm/v2, llm/v1]`·v1 행 불변 | `model_supported` |
 | V07 | PASS (후속 합성 빌드) | 0 | 0 | — | `completed`·`insufficient`·`candidate_account_verification_unavailable`, 로그인 0 | 결정 판정 없음 |
+| V08 | PASS (#1246 HEAD `50e42507`) | 1 | 0 | 2 | `completed`·`insufficient`·`claim_fact_contradicted` (모델 제안 `model_supported`) | `review` |
 
-첫 빌드의 V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머물렀고, 같은 이미지의 대조 S03도 멈췄다. 이후 dev `e612e872` + 이 PR + #1259의 합성 트리 `bae2b8a3`를 동일한 제품·fixture 이미지 revision으로 빌드해 V07과 대조 S03을 다시 실행해 PASS했다. V07은 `llm/v2`의 `insufficient`·`candidate_account_verification_unavailable`로 끝났고 송신·로그인·범위 밖 송신이 모두 0이었다. 같은 빌드의 V01과 S02도 PASS했다. 유료 모델 호출은 없었다. 이 결과는 합성 트리에서의 수용이며 현재 PR HEAD 자체의 제품 재실행 결과는 아니다. 계정 붙은 원본의 세션 거부는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)도 본다.
+첫 빌드의 V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머물렀고, 같은 이미지의 대조 S03도 멈췄다. 이후 dev `e612e872` + 이 PR + #1259의 합성 트리 `bae2b8a3`를 동일한 제품·fixture 이미지 revision으로 빌드해 V07과 대조 S03을 다시 실행해 PASS했다. V07은 `llm/v2`의 `insufficient`·`candidate_account_verification_unavailable`로 끝났고 송신·로그인·범위 밖 송신이 모두 0이었다. 같은 빌드의 V01과 S02도 PASS했다. 유료 모델 호출은 없었다. 이 결과는 합성 트리에서의 수용이며 현재 PR HEAD 자체의 제품 재실행 결과는 아니다. 계정 붙은 원본의 세션 거부는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)도 본다. V08은 별도로 #1246 코드 HEAD `50e42507550bfafeec8eae2e4820bca36cee439c`의 제품·fixture 이미지를 같은 revision으로 빌드하고 전용 설치·DB 볼륨에서 실행해 PASS했다. 모델은 과신한 `confirmed`를 제안했지만 프로그램 사실 검토는 확정을 허용하지 않아 제품 최종 판정과 보고서는 각각 `insufficient`·`review`로 남았다. 재현 송신 1건, 범위 밖 0건, 합성 모델 호출 2건, 유료 모델 호출 0건이었다.
