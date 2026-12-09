@@ -56,8 +56,8 @@ const (
 	coverageMaxRecords   = 2000
 	// 거절 문장에 이름을 적는 자산 수.
 	coverageRefusalListed = 10
-	// coverageRefusalRepeatLimit은 목표를 미결로 닫는 연속 같은 거절 수다. 첫 거절로 빠진 것을 알린 뒤, 그 사이 새 시험 범위
-	// 기록도 새 E② 전송도 없이 두 번 더 같은 거절이면 모델이 이 회차에 고칠 수 없거나 고치지 않는 것으로 본다. 목표를 계속
+	// coverageRefusalRepeatLimit은 목표를 미결로 닫는 연속 같은 거절 수다. 첫 거절로 빠진 것을 알린 뒤, 그 사이
+	// 빠진 목록 변화도 새 E② 전송도 없이 두 번 더 같은 거절이면 모델이 이 회차에 고칠 수 없거나 고치지 않는 것으로 본다. 목표를 계속
 	// 붙잡고 시간 상한까지 도는 것(12/5 공회전 53분)을 막는다. 같은 아이디 연속 실패 로그인 상한(회차당 3번)과 같은 크기다.
 	coverageRefusalRepeatLimit = 3
 	// coverageGapRecordLimit는 미결로 닫을 때 목표에 남기는 표면(·요청) 목록 하나의 상한이다. 넘는 것은 잘린 수(*_total)로
@@ -87,7 +87,7 @@ type CoverageGapRecord struct {
 	UnregisteredTotal int                  `json:"unregistered_requests_total"`
 }
 
-// CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없는 유형이다(요청 없는 시도함이면 비어 있다).
+// CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없거나 untested로 남은 유형이다(요청 없는 시도함이면 비어 있다).
 type CoverageGapSurface struct {
 	AssetID int64    `json:"asset_id"`
 	Method  string   `json:"method,omitempty"`
@@ -482,8 +482,8 @@ func uncoveredEndpoints(endpoints []db.EndpointAsset, records []coverageRecord) 
 }
 
 // coverageVerdict는 그 밖 유형 목표 확인 한 번의 결과다. refusal이 비면 받는다. signature는 같은 거절을 가르는 결정적 값이다:
-// 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 자산 목록(거절 문장처럼 앞 10개로 자르지 않음)과 이 회차 시험 범위 기록 수·E②
-// 전송 요청 수로 만든다. 그래서 그 사이 새 기록이나 새 전송이 있으면 같은 거절이 아니다. unavailable은 프로그램이 확인하지
+// 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 자산 목록(거절 문장처럼 앞 10개로 자르지 않음)과 E② 전송 요청 수로
+// 만든다. 그래서 그 사이 빠진 목록이 변하거나 새 전송이 있으면 같은 거절이 아니다. unavailable은 프로그램이 확인하지
 // 못한 거절이다(모델이 고칠 수 없음).
 type coverageVerdict struct {
 	refusal, signature string
@@ -562,7 +562,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		return coverageVerdict{}
 	}
 	sig := sha256.New()
-	fmt.Fprintf(sig, "gap|records=%d|requests=%d|uncovered=", len(records), len(requests))
+	fmt.Fprintf(sig, "gap|requests=%d|uncovered=", len(requests))
 	for _, u := range uncovered {
 		fmt.Fprintf(sig, "%d:%s;", u.asset.ID, strings.Join(u.missing, ","))
 	}
