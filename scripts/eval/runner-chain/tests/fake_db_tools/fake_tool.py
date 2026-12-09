@@ -1,5 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""가짜 psql·pg_dump·pg_dumpall·mongodump(이 폴더의 같은 이름 링크가 부른다). 컨테이너 env로 동작을 고른다:
+"""가짜 psql·pg_dump·pg_dumpall·mongodump·pg_isready·mongosh(이 폴더의 같은 이름 링크가 부른다).
+준비 확인(pg_isready·mongosh)은 출력 없이 0 — 준비 안 됨은 FAKE_FAIL_PG_ISREADY·FAKE_FAIL_MONGOSH로. 컨테이너 env로 동작을 고른다:
   FAKE_PG_DBS(공백 구분 DB 이름) · FAKE_PG_SIZE(바이트) · FAKE_FAIL_<도구>(종료 코드, 출력 조금 낸 뒤) · FAKE_EMPTY_<도구>=1(출력 없이 0)
   FAKE_DATA_SECRET(덤프 내용에 넣는 값 — DB 안에 비밀이 든 경우 흉내). 받은 인자는 FAKE_TOOL_LOG에 남긴다."""
 import json
