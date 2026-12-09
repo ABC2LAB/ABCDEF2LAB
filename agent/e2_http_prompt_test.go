@@ -331,6 +331,8 @@ func TestDiagnosisGuidanceKeepsUnseenWriteEffectsOpen(t *testing.T) {
 		"shows the effect of an earlier test",
 		"Put the earlier call in related_call_refs only if it was recorded in this intent",
 		"otherwise cite the earlier fact in the candidate summary",
+		"check prior facts and worker traces for a candidate already submitted for the same observed effect",
+		"if one exists and this intent adds no new evidence, cite that record instead of submitting a duplicate",
 	} {
 		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
 			t.Fatalf("진단 지침에 %q 없음", want)
