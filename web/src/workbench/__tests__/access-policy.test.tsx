@@ -353,8 +353,8 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     render(<AccessPolicyBox task="9" entryId="candidate-49" />);
     const box = await screen.findByRole("region", { name: "권한 정책 확인" });
     expect(within(box).getByText("수동 검토")).toBeInTheDocument();
-    // 범위: 등록된 시험 계정 세션으로 실은 다른 계정 값만 말한다(그보다 넓게 읽히지 않게)
-    expect(within(box).getByText(/등록된 시험 계정 세션으로 다른 계정의 값을 실은 요청이 없어요/)).toBeInTheDocument();
+    // '실제 관찰' 줄을 그리지 않는다(재상 문구 확정 12/09: 딱지만)
+    expect(within(box).queryByText("실제 관찰")).toBeNull();
     expect(within(box).queryByRole("button", { name: "소유자만 볼 수 있어요" })).toBeNull();
     expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
   });
