@@ -164,7 +164,7 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records.\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
-	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that appear only in the read response), " +
+	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
 	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested, " +

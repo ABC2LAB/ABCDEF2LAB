@@ -228,7 +228,8 @@ func TestE2HTTPGuidanceSubmitsSignalsWithoutFullTrigger(t *testing.T) {
 // 진단 지침·마무리 지시가 부르는 도구는 진단 Worker 프로필 안에 있어야 한다. 프로필 밖 도구를 부르라고 하면
 // 모델이 없는 도구를 찾거나 Bash로 우회하려 한다.
 func TestE2HTTPGuidanceNamesOnlyProfileTools(t *testing.T) {
-	allowed := map[string]bool{"intent_id": true, "call_ref": true}
+	// 도구 이름 말고는 프로필 도구의 실제 인자 이름만 쓴다(related_call_refs는 submit_diagnostic_candidate 인자).
+	allowed := map[string]bool{"intent_id": true, "call_ref": true, "related_call_refs": true}
 	for _, entry := range diagnosisWorkerProfile.entries {
 		allowed[entry.name] = true
 	}
@@ -318,5 +319,27 @@ func TestE2HTTPSessionLines(t *testing.T) {
 	a, b := strings.Index(got, "- tester-a: Cookie: session=value-a"), strings.Index(got, "- tester-b: Authorization: Bearer token-b")
 	if a < 0 || b < 0 || a > b || !strings.Contains(got, "approved origin") {
 		t.Fatalf("session lines: %q", got)
+	}
+}
+
+// 쓰기 시험의 효과를 못 본 것은 부정 결과가 아니고, 뒤에 그 효과가 보이면 후보로 남긴다(12/9 흐름 확인 체인 VAmPI: 등록에 넣은
+// 권한 칸이 저장됐는데 같은 경로 조회만 보고 "효과 없음"으로 닫았고, 다른 Worker가 본 참 값은 후보로 이어지지 않았다).
+func TestDiagnosisGuidanceKeepsUnseenWriteEffectsOpen(t *testing.T) {
+	for _, want := range []string{
+		"A write test whose effect you could not see is not a negative result",
+		"record the effect as unverified, since another read may show the field",
+		"shows the effect of an earlier test",
+		"Put the earlier call in related_call_refs only if it was recorded in this intent",
+		"otherwise cite the earlier fact in the candidate summary",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 지침에 %q 없음", want)
+		}
+	}
+	if !strings.Contains(coverageToolDescription, "checked in every read of that record, not just one") || strings.Contains(coverageToolDescription, "appear only in the read response") {
+		t.Fatalf("record_coverage mass_assignment 설명: %q", coverageToolDescription)
+	}
+	if !strings.Contains(plannerDefaultTmpl, "refutes that negative fact: dispatch an intent to preserve the candidate from the later observation") {
+		t.Fatal("Planner 지침에 앞선 부정 사실을 뒤집는 관찰 처리 없음")
 	}
 }
