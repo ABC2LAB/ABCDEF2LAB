@@ -35,7 +35,7 @@ func TestCandidateAccessObservationDeclarationPublicResponsePostgres(t *testing.
 		t.Helper()
 		id := c.selectReview(t, key)
 		_, _, runRef := c.startExecutionApplied(t, id, applied(origin))
-		result := &report.DiagnosticAccessResult{OracleValue: value, TargetSent: true, OracleReasons: reasons, ProductReasons: []string{}}
+		result := &report.DiagnosticAccessResult{OracleValue: value, TargetSent: true, TargetObserved: true, OracleReasons: reasons, ProductReasons: []string{}}
 		if err := FinishAccessReview(t.Context(), pool, id, runRef, "completed", "insufficient", AccessReviewReasonUndecidable, result); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
