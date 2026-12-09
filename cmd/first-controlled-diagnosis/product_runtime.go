@@ -732,6 +732,26 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 			} else {
 				control.Reason, err = e.backend.cancelCandidateStoredAssessment(ctx, r.Product.JobID, r.Product.CommandKey)
 			}
+		case "candidate_session_step":
+			// 범용 검증 세션(llm/v2) 모델 호출 한 단계(처음 검토·운영자 답 뒤 재검토). 대상 송신은 없다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleCandidateSessionStep(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
+		case "candidate_session_execute":
+			// 승인된 라운드 계획 digest(CommandKey) 하나의 실행. 실행 뒤 같은 일꾼이 근거 검토를 잇는다.
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.scheduleCandidateSessionExecution(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
+		case "candidate_session_cancel":
+			if e.backend == nil {
+				err = errPreparation
+			} else {
+				control.Reason, err = e.backend.cancelCandidateSession(ctx, r.Product.JobID, r.Product.CommandKey)
+			}
 		case "candidate_cancel":
 			if e.backend == nil {
 				err = errPreparation
