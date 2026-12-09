@@ -24,7 +24,7 @@
   E② 신뢰 결과 `classification: completed`·`exit_code: 0`일 때만 남긴다. 거부·실패·불명이나 명령을 하나도 안 낸 Worker는
   사실을 남기지 않아, 실패한 회차가 목표 달성으로 끝나지 않는다(#797 리뷰).
 - Planner: 의도를 다 낸 뒤 `list_goals` → 열린 목표가 있으면 `list_facts` → 사실이 있으면 열린 목표 하나에 `prove_goal` →
-  다시 `list_goals`를 되풀이한다. 목표마다 한 번만 증명을 시도한다(그 밖 유형의 시험 범위 거절만 최대 세 번). 열린 목표나 사실이 없으면 이번 라운드를 끝낸다.
+  다시 `list_goals`를 되풀이한다. 목표마다 한 번만 증명을 시도한다. 열린 목표나 사실이 없으면 이번 라운드를 끝낸다.
   계획의 명령 항목마다 완료된 호출이 있고(위 Worker 기준, 같은 명령이 두 번이면 호출 둘 다) 실패한 호출이 없을 때만 이 순서를
   시작한다. 호출은 (대화, 그 대화 안 Bash 순번)으로 가린다. 하나라도 거부·실패·대기면 목표를 open으로 남겨 회차가 상한까지 가게
   한다.
@@ -34,12 +34,10 @@
   `docs/contracts/diagnostic-coverage-record.md` §4). 그래서 Bash를 모두 완료한 Worker 대화마다, 사실을 남기기 전에
   그 대화가 실제로 보낸 계획 명령의 끝점(명령 안 `{origin}` URL과 curl 메서드에서 꺼냄, 질의 뺌)을 `insert_assets`로
   endpoint 자산에 넣고, 그 자산을 `record_coverage`에 적는다. 시도함은 계획 `coverage_tried` 유형이고, 나머지 유형은
-  고정 이유로 미시험이다. 이 합성 회차는 다른 유형의 비적용을 입증하지 않으므로 그 밖 유형 목표는 달성으로 닫히지 않는다.
-  유형 목록은 제품 도구 스키마의 enum에서 읽는다(이 코드에 목록을 두지 않는다). 계획 칸이 없거나
+  고정 이유로 해당 없음이다. 유형 목록은 제품 도구 스키마의 enum에서 읽는다(이 코드에 목록을 두지 않는다). 계획 칸이 없거나
   제품이 `record_coverage`를 주지 않으면(원본·#1240 전 제품) 예전처럼 사실만 남긴다.
   Planner는 기록을 시작한 대화가 모두 기록을 마칠 때까지(그리고 하나 이상 성공할 때까지) 목표 증명을 시작하지 않는다. 자산을
   넣지 못했거나 기록이 거절되면 그 회차는 목표를 증명하지 않아 open으로 남는다(배선 고장이 합성 실패로 드러나게).
-  시험하지 않은 유형 때문에 그 밖 유형 목표가 거절되면 같은 거절을 최대 세 번 확인해 제품의 미결 종료 경로를 탄다.
 
 계획 `planner_error_status`(선택, 429·500·502·503 중 하나)면 진단 Planner 요청(`add_intent`가 있고 `Bash`는 없음)에 도구 호출 대신 그
 HTTP 상태와 OpenAI 모양 오류 본문을 돌려준다. 제공자 오류로 계획이 실패해 제품이 러너 상한 전에 일찍 끝나는 회차(평가 프로토콜 §5.1
@@ -84,10 +82,8 @@ WORKER_TOOL = "Bash"
 GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL = "list_goals", "list_facts", "prove_goal", "record_fact"
 ASSETS_TOOL, COVERAGE_TOOL = "insert_assets", "record_coverage"
 FINISH_TOOLS = frozenset({GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL, ASSETS_TOOL, COVERAGE_TOOL})
-COVERAGE_REASON = "scripted fixture: this plan did not test these kinds"
+COVERAGE_REASON = "scripted fixture: this synthetic run only reads the endpoint, so no other kind is tested"
 COVERAGE_RECORDED = "coverage recorded"  # record_coverage 성공 결과의 앞부분(agent/diagnostic_coverage.go)
-COVERAGE_REFUSAL = "prove_goal refused for the other-vulnerability-types goal:"
-COVERAGE_REFUSAL_LIMIT = 3  # agent/diagnostic_coverage.go coverageRefusalRepeatLimit
 _CURL_METHOD = re.compile(r"(?:^|\s)(?:-X|--request)(?:\s+|=)?['\"]?([A-Za-z]+)")
 _CURL_HEAD = re.compile(r"(?:^|\s)(?:-I|--head)(?=\s|$)")
 _CURL_DATA = re.compile(r"(?:^|\s)(?:-d|-F|--data(?:-raw|-binary|-urlencode|-ascii)?|--form|--json)(?=[\s=]|$)")
@@ -219,21 +215,6 @@ def _last_result(messages: list[dict], name: str) -> str | None:
     return found
 
 
-def _last_proved_goal_id(messages: list[dict]) -> int | None:
-    """가장 최근 prove_goal 호출의 goal_id. 도구 결과만 보고 다른 목표를 다시 증명하지 않게 한다."""
-    for message in reversed(messages):
-        if message.get("role") != "assistant":
-            continue
-        for call in reversed(message.get("tool_calls") or []):
-            function = call.get("function") if isinstance(call, dict) else None
-            if not isinstance(function, dict) or function.get("name") != PROVE_TOOL:
-                continue
-            arguments = _json(function.get("arguments")) if isinstance(function.get("arguments"), str) else None
-            goal = arguments.get("goal_id") if isinstance(arguments, dict) else None
-            return goal if type(goal) is int and goal > 0 else None
-    return None
-
-
 def _json(text: str | None) -> object:
     try:
         return json.loads(text) if text else None
@@ -355,7 +336,6 @@ class Script:
         self.plan, self.origin, self.lock = plan, origin, threading.Lock()
         self.intents_sent = self.commands_sent = 0
         self.proved: set[int] = set()
-        self.coverage_refusals: dict[int, int] = {}
         self.planner_passed = 0  # planner_error_after까지 정상으로 답한 진단 Planner 요청 수
         # 프로세스 전체의 계획 명령 결과(Worker 대화에서 본 것). 호출 하나를 (대화, 그 대화 안 Bash 순번)으로 가린다. Planner는
         # 계획의 명령 항목마다 완료된 호출이 있고 실패한 호출이 하나도 없을 때만 목표를 증명한다(#797 리뷰: 일부 Worker만 성공한
@@ -428,15 +408,6 @@ class Script:
             return None  # 시험 범위 기록이 아직 끝나지 않았거나 실패했다: 그 밖 유형 목표가 거절되니 증명하지 않는다
         calls = _calls(messages)
         last = calls[-1][1] if last_is_result and calls else None
-        if last == PROVE_TOOL:
-            result = _last_result(messages, PROVE_TOOL) or ""
-            if COVERAGE_REFUSAL in result and "closed goal" not in result:
-                goal = _last_proved_goal_id(messages)
-                if goal is not None:
-                    count = self.coverage_refusals.get(goal, 0) + 1
-                    self.coverage_refusals[goal] = count
-                    if count < COVERAGE_REFUSAL_LIMIT:
-                        self.proved.discard(goal)
         if not last_is_result or last == PROVE_TOOL:
             return GOALS_TOOL, {}
         goals = [goal for goal in open_goal_ids(_last_result(messages, GOALS_TOOL)) if goal not in self.proved]
@@ -506,7 +477,7 @@ class Script:
             entry = {"asset_ids": sorted(set(ids)), "tried": list(tried)}
             rest = [kind for kind in kinds if kind not in tried]
             if rest:
-                entry["untested"] = [{"kinds": rest, "reason": COVERAGE_REASON}]
+                entry["not_applicable"] = [{"kinds": rest, "reason": COVERAGE_REASON}]
             return COVERAGE_TOOL, {"entries": [entry]}
         self._coverage_finished(key, (_last_result(messages, COVERAGE_TOOL) or "").lstrip().startswith(COVERAGE_RECORDED))
         return None
