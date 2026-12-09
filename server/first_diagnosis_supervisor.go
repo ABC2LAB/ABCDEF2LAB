@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/diagnosis"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/transmit"
 )
@@ -90,16 +91,19 @@ func firstDiagnosisRegistrationContext(ctx context.Context, taskID string) conte
 type FirstDiagnosisSupervisor struct {
 	// goal은 작업 목표 문장의 공통 부분·제품 전용 부분 SHA다(SetGoalDigests). 실행 기록에 남겨 평가 러너가 원본(B)
 	// 본문의 공통 부분과 대조한다(평가 결정안 exploration-split-decision §6). 없으면 기록에 싣지 않는다.
-	goal       *diagnosisGoalDigests
-	ctx        context.Context
-	m          *Manager
-	mu         sync.Mutex
-	server     *Server
-	closing    bool
-	closed     bool
-	running    bool
-	preparing  bool
-	runStarted bool
+	goal *diagnosisGoalDigests
+	// objectPaths는 회차 시작 때 대상의 유효 선언에서 받은 경로 ID 조회 틀이다(SetDeclaredObjectPaths). 회차 마감이 짝 없는 객체 수준
+	// 후보의 주장 요청을 원본으로 고를지 이 틀로 정한다. 모델 입력이 아니라 감독자 메모리에만 둔다. 없으면 그 고르기를 하지 않는다.
+	objectPaths []string
+	ctx         context.Context
+	m           *Manager
+	mu          sync.Mutex
+	server      *Server
+	closing     bool
+	closed      bool
+	running     bool
+	preparing   bool
+	runStarted  bool
 	// e2Closed는 회차 실행이 E② 실행 닫기(audit_close 단계 또는 작업대 중지 마감)를 이미 기록했는지다. 아니면 게이트웨이 마감
 	// (cancelAndDrain)이 E②를 닫으며 audit_close 단계를 남긴다(제품 화면 중지·대상 승인 만료·실패로 끝난 회차, D2).
 	e2Closed bool
@@ -181,6 +185,29 @@ func (s *FirstDiagnosisSupervisor) SetGoalDigests(common, product string) error 
 	s.goal = &diagnosisGoalDigests{Version: diagnosisGoalDigestVersion, CommonSHA256: common, ProductSHA256: product}
 	return nil
 }
+
+// SetDeclaredObjectPaths는 이 회차의 선언 객체 조회 틀을 회차 시작 전에 한 번 정한다. 틀 하나하나의 모양은 고를 때
+// e3contract.ObjectIDFromPath가 다시 확인한다(무효 틀은 아무 경로에도 맞지 않음).
+func (s *FirstDiagnosisSupervisor) SetDeclaredObjectPaths(templates []string) error {
+	if s == nil || len(templates) == 0 || len(templates) > e3contract.MaxDeclarationTypes {
+		return ErrFirstDiagnosisSupervisor
+	}
+	for _, t := range templates {
+		if t == "" || len(t) > maxDeclaredObjectPathBytes {
+			return ErrFirstDiagnosisSupervisor
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.objectPaths != nil || s.runStarted {
+		return ErrFirstDiagnosisSupervisor
+	}
+	s.objectPaths = append([]string(nil), templates...)
+	return nil
+}
+
+// maxDeclaredObjectPathBytes는 선언 객체 조회 틀 하나의 상한이다. 틀은 선언 검증을 지난 경로라 짧다. 넘으면 감독자가 받지 않는다.
+const maxDeclaredObjectPathBytes = 2 << 10
 
 // firstDiagnosisDeadlineDrain은 엔진 기한을 시간 상한으로 쓰는 실행의 진행 중 작업 유예다. 엔진 정리 유예 상한과 작업
 // 시간의 1/4 중 작은 값이라, 짧은 작업도 3/4 이상을 작업에 쓴다.
