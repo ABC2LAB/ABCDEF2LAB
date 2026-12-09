@@ -22,6 +22,13 @@ import (
 
 const objectReadPath = "/allowed/orders/7"
 
+// 기록 원문 검색에 쓰는 소유자·소유자 전용 값이다. 숫자·16진수로는 나올 수 없는 글자를 넣었다: 숫자 값(예: 7001)은 기록 시각
+// 나노초나 무작위 call_ref·attempt 참조에 우연히 들어가 시험이 가끔 실패했다(dev 7517729b, 12000번에 23번).
+const (
+	e3ObjectOwnerMarker     = "OWNER_zq7x"
+	e3ObjectOwnerOnlyMarker = "OWNERONLY_zq7x"
+)
+
 func e3ObjectFixture(t *testing.T, target string, recorder Recorder) (*Execution, E3ObjectReadInput) {
 	t.Helper()
 	return e3ObjectFixtureWith(t, target, recorder, objectReadPath, "", e3contract.ObjectSpec{Ref: "candidate-77", ResourceType: "order",
@@ -78,7 +85,7 @@ func subjectDigest(key []byte, subject string) string {
 
 func TestE3ObjectReadDigestsOwnerAndOwnerOnlyData(t *testing.T) {
 	var requests atomic.Int64
-	server := jsonServer(t, http.StatusOK, `{"UserId":7001,"address":"1 Secret Rd","phone":"010-0000","status":"paid"}`, func(r *http.Request) {
+	server := jsonServer(t, http.StatusOK, `{"UserId":"`+e3ObjectOwnerMarker+`","address":"`+e3ObjectOwnerOnlyMarker+`","phone":"010-0000","status":"paid"}`, func(r *http.Request) {
 		requests.Add(1)
 		if r.Method != "GET" || r.URL.Path != objectReadPath || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer fixture-session" ||
 			r.Header.Get(AttemptHeader) == "" {
@@ -97,25 +104,36 @@ func TestE3ObjectReadDigestsOwnerAndOwnerOnlyData(t *testing.T) {
 		a.Role != e3contract.RoleOwner || !validE3AuditEvent(event) {
 		t.Fatalf("객체 조회 결과·감사 칸: event=%+v audit=%+v", event, a)
 	}
-	// 소유자 칸(숫자)은 신원 확인과 같은 계산이다: 신원 응답의 같은 값과 digest가 같다.
-	if a.OwnerDigest != subjectDigest(in.DigestKey, "7001") {
+	// 소유자 칸은 신원 확인과 같은 계산이다: 신원 응답의 같은 값과 digest가 같다.
+	if a.OwnerDigest != subjectDigest(in.DigestKey, e3ObjectOwnerMarker) {
 		t.Fatal("소유자 칸 digest가 신원 digest 계산과 다름")
 	}
+	// 기록 전체를 글자로 찾는다: 어느 칸에 원문이 새도 잡는다.
 	for _, row := range recorder.events {
 		raw, err := json.Marshal(row)
 		if err != nil || !validJournalRecordEvent(row, JournalVersionV3) || bytes.Contains(raw, []byte("fixture-session")) ||
-			bytes.Contains(raw, []byte("Secret Rd")) || bytes.Contains(raw, []byte("7001")) {
+			bytes.Contains(raw, []byte(e3ObjectOwnerOnlyMarker)) || bytes.Contains(raw, []byte(e3ObjectOwnerMarker)) {
 			t.Fatalf("v3 사건에 세션·응답 값 원문이 남거나 형식이 틀림: %s", raw)
 		}
 	}
+	// 숫자 소유자 칸도 신원 확인처럼 같은 텍스트로 digest한다(JSON 숫자 7001 = 문자열 "7001"). 숫자는 기록에 우연히 나올 수
+	// 있어 이 응답들의 기록은 원문 검색을 하지 않는다.
+	for _, body := range []string{`{"UserId":7001,"address":"x","phone":"y"}`, `{"UserId":"7001","address":"x","phone":"y"}`} {
+		numeric := jsonServer(t, http.StatusOK, body, nil)
+		en, inn := e3ObjectFixture(t, numeric.URL, &coreRecorder{})
+		got, err := en.SendE3ObjectRead(t.Context(), inn)
+		if err != nil || got.E3Audit == nil || got.E3Audit.OwnerDigest != subjectDigest(inn.DigestKey, "7001") {
+			t.Fatalf("소유자 칸 %s의 digest가 신원 계산과 다름: %v", body, err)
+		}
+	}
 	// 같은 소유자 전용 값은 칸 순서·다른 칸과 관계없이 같은 digest다. 값이 다르면 다르다.
-	same := jsonServer(t, http.StatusOK, `{"status":"shipped","phone":"010-0000","address":"1 Secret Rd","UserId":"7001"}`, nil)
+	same := jsonServer(t, http.StatusOK, `{"status":"shipped","phone":"010-0000","address":"`+e3ObjectOwnerOnlyMarker+`","UserId":"`+e3ObjectOwnerMarker+`"}`, nil)
 	e2, in2 := e3ObjectFixture(t, same.URL, &coreRecorder{})
 	got, err := e2.SendE3ObjectRead(t.Context(), in2)
 	if err != nil || got.E3Audit.DataDigest != a.DataDigest || got.E3Audit.OwnerDigest != a.OwnerDigest {
 		t.Fatalf("같은 값의 digest가 다름: %v", err)
 	}
-	diff := jsonServer(t, http.StatusOK, `{"UserId":7001,"address":"2 Other Rd","phone":"010-0000"}`, nil)
+	diff := jsonServer(t, http.StatusOK, `{"UserId":"`+e3ObjectOwnerMarker+`","address":"OWNERONLY_kw3v","phone":"010-0000"}`, nil)
 	e3, in3 := e3ObjectFixture(t, diff.URL, &coreRecorder{})
 	if got, err := e3.SendE3ObjectRead(t.Context(), in3); err != nil || got.E3Audit.DataDigest == a.DataDigest {
 		t.Fatalf("다른 값이 같은 digest: %v", err)

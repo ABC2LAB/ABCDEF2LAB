@@ -13,8 +13,9 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
+import { ACCESS_ORACLE_REASON_CODES } from "../live/candidateVerification";
 import { clockOf } from "../live/map";
-import { isProductVerdictsShapeError, parseProductVerdicts } from "../live/productVerdicts";
+import { isOracleReason, isProductVerdictsShapeError, parseProductVerdicts } from "../live/productVerdicts";
 import { ProductVerdictReport } from "../views/live/productVerdictViews";
 import golden from "./product-verdicts.server-golden.json";
 
@@ -54,6 +55,24 @@ describe("parseProductVerdicts", () => {
     expect(
       parseProductVerdicts(cases.revisions_differ, cases.revisions_differ.task_id).policySource?.targetApprovalRevision,
     ).toBeNull();
+  });
+
+  // 읽기 기반 · 기능 수준 판정 사유(#1198 뒤 서버가 보냄): 표식 판정 사유만 알던 옛 목록은 이런 행 하나로 응답 전체를 버렸다.
+  it("읽기 기반 · 기능 수준 판정 사유를 받는다(서버 oracle.KnownReason 과 같은 목록)", () => {
+    for (const reasons of [
+      ["policy_deny_resolved", "read_subjects_member_verified", "object_owner_data_exposed"],
+      ["policy_deny_resolved", "roles_stated_subjects_verified", "function_admin_data_exposed"],
+      ["read_subjects_member_verified", "object_public_response"],
+    ]) {
+      const raw = clone(cases.verified);
+      raw.items[0].oracle_reason_codes = reasons;
+      const row = parseProductVerdicts(raw, raw.task_id).items[0];
+      // 숨긴 행(진위 실패)에는 사유 칸이 없다 — 보이는 행으로 좁혀 본다.
+      if (row.recordStatus === "record_integrity_failed") throw new Error(`숨긴 행: ${reasons.join(",")}`);
+      expect(row.oracleReasonCodes, reasons.join(",")).toEqual(reasons);
+    }
+    for (const code of ACCESS_ORACLE_REASON_CODES) expect(isOracleReason(code), code).toBe(true);
+    expect(isOracleReason("looks_vulnerable")).toBe(false);
   });
 
   // 봉인 확인(E1, e3-product-verdict-store §7): 서버가 실제로 낸 세 단계를 그대로 받고, 근거 호출이 없는 판정은 null 이다.

@@ -149,7 +149,8 @@ func BuildCandidateFinalRequest(c CandidateAssessmentContext, maxTokens int) (ll
 	} else if c.Plan.CandidateID != c.Original.Candidate.ID || c.Plan.EvidenceDigest != c.Original.Candidate.EvidenceDigest {
 		return llm.CompletionRequest{}, ErrCandidateFinalVerdict
 	}
-	if c.EvidenceGate != "" && c.EvidenceGate != candidateEvidenceGateV2 {
+	if c.EvidenceGate != "" && c.EvidenceGate != candidateEvidenceGateV2 &&
+		(c.EvidenceGate != candidateEvidenceGateV3 || c.Session == nil) {
 		return llm.CompletionRequest{}, ErrCandidateFinalVerdict
 	}
 	review := reviewCandidateEvidence(c)
@@ -158,7 +159,7 @@ func BuildCandidateFinalRequest(c CandidateAssessmentContext, maxTokens int) (ll
 		system += candidateEvidenceFinalSystem
 		promptLimit = candidateFinalEvidencePromptBytes
 	}
-	if c.EvidenceGate == candidateEvidenceGateV2 {
+	if c.EvidenceGate == candidateEvidenceGateV2 || c.EvidenceGate == candidateEvidenceGateV3 {
 		system += candidateEvidenceGateV2System
 		if gated {
 			system += candidateEvidenceGateV2ClaimSystem
@@ -308,7 +309,7 @@ func ParseCandidateFinalVerdict(raw []byte, c CandidateAssessmentContext) (Candi
 		}
 	}
 	// v2: 결정적 권고는 원본과 실제 재현을 인용해야 한다. 정상 대조만 인용한 권고는 재현 근거가 아니다(역할은 승인 계획이 정한다).
-	if c.EvidenceGate == candidateEvidenceGateV2 && out.Verdict != "insufficient" {
+	if (c.EvidenceGate == candidateEvidenceGateV2 || c.EvidenceGate == candidateEvidenceGateV3) && out.Verdict != "insufficient" {
 		if !original {
 			out.Verdict, out.Reason = "insufficient", evidenceReasonOriginalUncited
 		} else if !reproductionCited {
