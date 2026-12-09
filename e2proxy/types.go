@@ -217,6 +217,13 @@ type Config struct {
 	// return a non-secret stable account revision only after matching the
 	// credentials in the actual sent request, never a model-provided label.
 	ResolveSentAccount func(http.Header) string `json:"-"`
+	// PendingSentAccount는 요청이 실은 세션이 등록 계정 한 곳의 아직 확인되지 않은 로그인 세션이라 나중에 확인되면
+	// ResolveSentAccount가 그 계정을 줄 수 있는지다. 참이면 그 요청의 값 기억은 확인·실패·호출 상한 시간까지 미뤘다가, 그때
+	// ResolveSentAccount가 주는 계정으로(빈 값이면 지금처럼 귀속 없이) 원래 순번 자리에 넣는다. nil이면 미루지 않는다.
+	PendingSentAccount func(http.Header) bool `json:"-"`
+	// SentAccountChanged는 로그인 확인 상태가 바뀔 때 닫히는 채널을 준다(loginattempt.Tracker.Changed). nil 채널이면 상한
+	// 시간까지 기다린다.
+	SentAccountChanged func() <-chan struct{} `json:"-"`
 	// SelectedSessionHeaders is only for a separately approved candidate
 	// execution. It injects one protected test session after path admission;
 	// the credential never appears in a Bash command or model input.

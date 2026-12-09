@@ -100,8 +100,8 @@ type objectValues struct {
 	nextID      uint64
 	nextOrder   uint64
 	lastOrder   uint64
-	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번이다(reserveOrder·releaseOrder).
-	inflight map[uint64]struct{}
+	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번과 그 순번을 쥔 수다(reserveOrder·holdOrder·releaseOrder).
+	inflight map[uint64]int
 }
 
 // 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
@@ -414,10 +414,22 @@ func (m *objectValues) reserveOrder() uint64 {
 	defer m.mu.Unlock()
 	m.nextOrder++
 	if m.inflight == nil {
-		m.inflight = map[uint64]struct{}{}
+		m.inflight = map[uint64]int{}
 	}
-	m.inflight[m.nextOrder] = struct{}{}
+	m.inflight[m.nextOrder] = 1
 	return m.nextOrder
+}
+
+// holdOrder는 아직 놓지 않은 순번을 한 번 더 쥔다. 계정 귀속을 미룬 요청이 기록을 넣을 때까지 그 순번 뒤 기록이 굳지 않게
+// 한다. 이미 놓은 순번(0 포함)은 쥐지 않고 거짓이다.
+func (m *objectValues) holdOrder(order uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if order == 0 || m.inflight[order] == 0 {
+		return false
+	}
+	m.inflight[order]++
+	return true
 }
 
 // releaseOrder는 그 순번의 기록이 들어왔거나(observe 뒤) 들어오지 않게 된 순번을 놓고, 굳은 기록을 events에서 뺀다.
@@ -427,6 +439,10 @@ func (m *objectValues) releaseOrder(order uint64) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.inflight[order] > 1 {
+		m.inflight[order]--
+		return
+	}
 	delete(m.inflight, order)
 	m.compactLocked()
 }

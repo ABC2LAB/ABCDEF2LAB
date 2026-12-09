@@ -294,7 +294,21 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.modelRequest = traffic.modelRequest && traffic.order != 0 && r.ResponseComplete && r.StatusCode != 0
 		traffic.requestUsable = traffic.requestUsable && r.ResponseComplete
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
-		c.e.objectValues.observe(&obs, traffic)
+		if traffic.modelRequest && login == nil && obs.RequestAccountRef == "" && obs.RequestAuthContext != "unknown" &&
+			c.e.cfg.PendingSentAccount != nil && c.e.cfg.PendingSentAccount(sentHeaders) {
+			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이다. 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 순번을
+			// 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 뒤 기록이 굳지 않는다. 미루는 일은 관찰을 목록에 넣은 뒤 시작한다(defer).
+			held := objectTraffic{order: traffic.order, responseOrder: traffic.responseOrder}
+			if !c.e.objectValues.holdOrder(held.order) {
+				held.order = 0
+			}
+			if !c.e.objectValues.holdOrder(held.responseOrder) {
+				held.responseOrder = 0
+			}
+			defer c.attributeLater(obs, sentHeaders.Clone(), traffic, held)
+		} else {
+			c.e.objectValues.observe(&obs, traffic)
+		}
 	}
 	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
 		obs.ResponseRedirectPath = c.sameOriginRedirectPath(req.URL, resp.Header.Get("Location"))
@@ -486,4 +500,59 @@ func (o HTTPObservation) Summary() string {
 // 글을 만들 때 쓴다(저장 맥락·입력 해시·AI 프롬프트는 Summary 그대로).
 func (o HTTPObservation) SummaryWithPath(path string) string {
 	return fmt.Sprintf("실제 통제 요청 %s %s: 전송 시도=%t, HTTP 상태=%d, 응답 완료=%t, 승인 판단=%s, 결과=%s. 이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다.", o.Method, path, o.ForwardAttempted, o.StatusCode, o.ResponseComplete, o.Decision, o.Reason)
+}
+
+// attributeLater는 미확인 로그인 세션을 실은 요청의 계정 귀속을 그 로그인 결과까지 기다렸다가 값 기억에 넣는다(사용자 2026-12-09,
+// M3). 같은 세션의 로그인 성공이 뒤에 확인되면 그 계정으로, 실패하거나 호출 상한 시간 안에 확인되지 않거나 실행이 끝나면 지금처럼
+// 귀속 없이 넣는다. 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
+// 귀속하지 않는다. 호출이 아직 닫히지 않았으면 그 관찰의 계정 귀속도 고친다. 닫힌 호출 결과는 이미 Worker·러너에 넘어갔으므로
+// 바꾸지 않는다.
+func (c *Call) attributeLater(obs HTTPObservation, sent http.Header, traffic, held objectTraffic) {
+	go func() {
+		defer c.e.objectValues.releaseOrder(held.order)
+		defer c.e.objectValues.releaseOrder(held.responseOrder)
+		ref := c.e.awaitSentAccount(sent)
+		obs.RequestAccountRef = ref
+		traffic.accountRef, traffic.anonymous = ref, ref == ""
+		c.e.objectValues.observe(&obs, traffic)
+		if ref == "" {
+			return
+		}
+		c.e.mu.Lock()
+		defer c.e.mu.Unlock()
+		if c.finalized {
+			return
+		}
+		for i := range c.diagnostics {
+			if c.diagnostics[i].AttemptRef == obs.AttemptRef {
+				c.diagnostics[i].RequestAccountRef = ref
+			}
+		}
+	}()
+}
+
+// awaitSentAccount는 sent가 실은 미확인 세션의 로그인이 확인되면 그 계정 판을, 실패하거나(더는 미확인 세션이 아님) 호출 상한
+// 시간이 지나거나 실행이 끝나면 빈 값을 준다. 귀속 규칙은 ResolveSentAccount 그대로다.
+func (e *Execution) awaitSentAccount(sent http.Header) string {
+	timer := time.NewTimer(e.cfg.Limits.CallTimeout)
+	defer timer.Stop()
+	for {
+		var changed <-chan struct{}
+		if e.cfg.SentAccountChanged != nil {
+			changed = e.cfg.SentAccountChanged()
+		}
+		if ref := e.cfg.ResolveSentAccount(sent); ref != "" {
+			return ref
+		}
+		if !e.cfg.PendingSentAccount(sent) {
+			return ""
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return ""
+		case <-e.ctx.Done():
+			return ""
+		}
+	}
 }
