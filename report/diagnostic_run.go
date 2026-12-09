@@ -44,6 +44,9 @@ type CandidateAssessment struct {
 	Reason                  string
 	AttemptRefs             []string
 	Sources                 []candidateverify.SourceV2
+	// CrossAccountReferenceAbsent는 선택 검증 회차에서 객체 수준 후보의 그 호출에 다른 계정 객체를 가리킨 요청이 없어 근거
+	// 시도를 고르지 못했다는 회차 끝 기록이다(candidateverify.CrossAccountReferenceAbsent). 이 기록 전 회차는 거짓이다.
+	CrossAccountReferenceAbsent bool
 }
 
 // DiagnosticRunText는 실행 결과 한 줄이다. 화면(web urlOutcomeText)과 같은 문구를 쓴다. 기록이 없거나 형식이 맞지

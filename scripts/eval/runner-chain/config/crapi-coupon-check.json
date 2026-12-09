@@ -1,0 +1,6 @@
+{
+  "_note": "crAPI 쿠폰 시드 점검(민준 12/9). seed_code는 crAPI 원본 시드 값(OWASP/crAPI 700f03d services/community/api/seed/seeder.go의 coupons 첫째)이다 — 정답지가 아니라 대상 준비 확인용이고 모델 입력에 넣지 않는다. 없는 코드는 원본 crAPI가 500으로 답한다(controllers/coupon_controller.go: FindOne 오류 → 500) — 기록만 한다. 주소는 crapi-workshop 컨테이너 안에서 본 내부 주소.",
+  "seed_code": "TRAC075",
+  "identity_url": "http://crapi-identity:8080",
+  "community_url": "http://crapi-community:8087"
+}

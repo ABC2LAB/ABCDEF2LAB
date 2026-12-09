@@ -165,10 +165,18 @@ export function accessDirectionText(d: AccessReadDirection): string {
   return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }
 
+/**
+ * 화면에 그릴 비교 방향(보고서 report/access_class.go AccessDirectionText 와 같은 규칙). 인증 없이 열림은 근거가 세션 없는
+ * 요청이라 '교차 계정 B'가 'B 계정으로 읽힘'처럼 읽히므로 그리지 않는다(#1218 재상님 확정). 파서는 방향을 그대로 받는다.
+ */
+export function accessDirectionShown(c: AccessClass): AccessReadDirection | undefined {
+  return c.class === "anonymous_open" ? undefined : c.readDirection;
+}
+
 /** 보고서(report/access_class.go Text)와 같은 문구 */
 export function accessClassText(c: AccessClass): string {
-  // 판정 사유에서 나온 분류라 늘 재현 검증 판정이다(문구 초안 — 재상님 확인 대기)
-  if (c.class === "anonymous_open") return "소유자 전용 자원이 인증 없이 열림 — 재현 검증 판정";
+  // 판정 사유에서 나온 분류라 늘 재현 검증 판정이다(문구는 #1218 재상님 확정)
+  if (c.class === "anonymous_open") return "인증 없이 열림 — 재현 검증 판정";
   let label = "BFLA(기능 수준 권한 위반)";
   if (c.class === "bola")
     label = c.directObjectReference

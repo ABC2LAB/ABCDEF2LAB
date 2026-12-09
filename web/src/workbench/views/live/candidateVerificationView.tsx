@@ -16,6 +16,7 @@ import {
   ACCESS_REVIEW_VERDICT_TEXT,
   type AuthPreparation,
   accessClassText,
+  accessDirectionShown,
   accessDirectionText,
   accessResultText,
   answerQuestion,
@@ -709,6 +710,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   const eligible = data.automatic.reason === "selected_verification_required";
   if (!eligible && !rows.length) return null;
   const [latest, ...older] = rows;
+  const shownDirection = data.access_class ? accessDirectionShown(data.access_class) : undefined;
   return (
     <section className={s.isec} aria-label="선택 검증">
       {title}
@@ -716,9 +718,7 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
         {`저장 관찰 ${data.stored_evidence.observation_count}건 · ${reasonText(data.automatic.reason)}`}
       </p>
       {data.access_class ? <p className={s.help}>{`접근통제 분류 · ${accessClassText(data.access_class)}`}</p> : null}
-      {data.access_class?.readDirection ? (
-        <p className={s.help}>{`비교한 계정 방향 · ${accessDirectionText(data.access_class.readDirection)}`}</p>
-      ) : null}
+      {shownDirection ? <p className={s.help}>{`비교한 계정 방향 · ${accessDirectionText(shownDirection)}`}</p> : null}
       {latest ? (
         <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} evidenceDigest={data.evidence_digest} />
       ) : null}
