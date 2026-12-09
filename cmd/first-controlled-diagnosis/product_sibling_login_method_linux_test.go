@@ -176,3 +176,97 @@ func TestVerifiedFollowupLoginMethodBorrowsSibling(t *testing.T) {
 		t.Fatalf("ambiguous siblings: %q %q", path, reason)
 	}
 }
+
+// siblingStoredFake는 자기 방법 사유를 정해 두고, 형제 쪽은 늘 tester-a의 /login 방법을 주는 저장 경계다.
+type siblingStoredFake struct{ own learnedlogin.Reason }
+
+func (f siblingStoredFake) learnedLoginMethod(string, string, uint64, string) (learnedlogin.Learned, learnedlogin.Reason) {
+	return learnedlogin.Learned{}, f.own
+}
+
+func (f siblingStoredFake) siblingVerifiedLoginMethod(string, string, uint64, string) (learnedlogin.Learned, string, learnedlogin.Reason) {
+	return learnedlogin.Learned{Method: learnedMethod("/login")}, "tester-a", ""
+}
+
+// 자기 방법이 없거나 대상 재승인·자격 변경으로 낡았을 때만 형제 방법으로 넘어간다. 기록 손상·출처 불일치처럼 믿을 수 없는
+// 사유는 넘어가지 않고 그 사유를 그대로 돌려준다(계약 model-login-attempts §6-2, jsang01 #1270 P3).
+func TestSiblingFallbackOnlyForMissingOrStaleOwnMethod(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	creds := map[string]string{"admin-v": credentialOf(r, rec.Target.ID, "admin-v")}
+	runs, job := learnedRunDir(t, nil)
+	for own, borrows := range map[learnedlogin.Reason]bool{
+		learnedlogin.ReasonNone: true, learnedlogin.ReasonTargetChanged: true, learnedlogin.ReasonCredentialChanged: true,
+		learnedlogin.ReasonRecordInvalid: false, learnedlogin.ReasonTransportUnverified: false, learnedlogin.ReasonFormatUnsupported: false,
+	} {
+		ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+		ll.stored = siblingStoredFake{own: own}
+		m, source, reason := ll.plan("admin-v")
+		if borrows && (reason != "" || source != productSiblingLoginSource+":tester-a" || m.Method.Path != "/login") {
+			t.Fatalf("own %s: should borrow, got %q %q %q", own, m.Method.Path, source, reason)
+		}
+		if !borrows && (reason != own || source != "" || m.Method.Path != "") {
+			t.Fatalf("own %s: must not borrow, got %q %q %q", own, m.Method.Path, source, reason)
+		}
+	}
+}
+
+// 빌린 방법이 한 번 실패하면 그 회차에서는 다시 보내지 않는다: 같은 모양·같은 자격은 같은 결과라 같은 아이디 연속 실패만
+// 쌓인다(jsang01 #1270). 프로세스가 다시 떠도 회차 시도 기록으로 지킨다. 다른 회차는 다시 시도할 수 있다.
+func TestSiblingLoginMethodNotRetriedAfterFailure(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job0", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v")}
+	runs, job := learnedRunDir(t, nil)
+	failed := server.E2HTTPLearnedLoginResult{Result: server.E2HTTPAuthLoginFailed, Requests: 1, Transport: learnedlogin.TransportSent,
+		TransportRef: "call_x/attempt_y", Status: 401, At: time.Now().UTC(), LoginPaths: []string{"/login"}}
+	fake := &fakeLearnedAccounts{result: failed, contrast: server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, refs: map[string]string{"admin-v": "acct-1"}}
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := ll.relogin(t.Context(), "admin-v", fake, nil); sent == 0 || len(fake.requests) != 1 {
+		t.Fatalf("first borrowed login: sent %d, requests %d", sent, len(fake.requests))
+	}
+	contrasts := len(fake.contrasts)
+	if sent := ll.relogin(t.Context(), "admin-v", fake, nil); sent != 0 || len(fake.requests) != 1 || len(fake.contrasts) != contrasts {
+		t.Fatalf("failed borrowed method sent again: sent %d, requests %d", sent, len(fake.requests))
+	}
+	restarted := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := restarted.relogin(t.Context(), "admin-v", fake, nil); sent != 0 || len(fake.requests) != 1 {
+		t.Fatalf("failed borrowed method sent again after restart: sent %d, requests %d", sent, len(fake.requests))
+	}
+	next := auditedLearnedLogin(r, runs, job, rec, "run-job2", creds, "/api/me")
+	if sent := next.relogin(t.Context(), "admin-v", fake, nil); sent == 0 || len(fake.requests) != 2 {
+		t.Fatalf("another run must be able to try the borrowed method: sent %d, requests %d", sent, len(fake.requests))
+	}
+}
+
+// 회차 안 한 번만 규칙은 실패한 빌린 방법에만 걸린다. 빌린 방법이 성공했으면 다시 로그인할 수 있고, 자기 방법은 지금처럼
+// 같은 아이디 연속 실패 상한까지 다시 시도한다(자기 방법은 그 계정으로 세운 방법이라 한 번 실패가 모양 문제라는 근거가 없음).
+func TestSiblingRetryGuardOnlyForFailedBorrowedMethod(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job0", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v"), "tester-a": credentialOf(r, id, "tester-a")}
+	runs, job := learnedRunDir(t, nil)
+	ok := &fakeLearnedAccounts{result: authenticatedResult(), contrast: server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, refs: map[string]string{"admin-v": "acct-1", "tester-a": "acct-2"}}
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	for i := 1; i <= 2; i++ {
+		if sent := ll.relogin(t.Context(), "admin-v", ok, nil); sent == 0 || len(ok.requests) != i {
+			t.Fatalf("successful borrowed method relogin %d: sent %d, requests %d", i, sent, len(ok.requests))
+		}
+	}
+	if _, source, reason := ll.plan("tester-a"); reason != "" || source != "stored" {
+		t.Fatalf("tester-a own method: %q %q", source, reason)
+	}
+	failed := &fakeLearnedAccounts{result: server.E2HTTPLearnedLoginResult{Result: server.E2HTTPAuthLoginFailed, Requests: 1, Transport: learnedlogin.TransportSent,
+		TransportRef: "call_x/attempt_y", Status: 401, At: time.Now().UTC(), LoginPaths: []string{"/login"}}, refs: map[string]string{"tester-a": "acct-2"}}
+	for i := 1; i <= 2; i++ {
+		if sent := ll.relogin(t.Context(), "tester-a", failed, nil); sent == 0 || len(failed.requests) != i {
+			t.Fatalf("own method retry %d after failure: sent %d, requests %d", i, sent, len(failed.requests))
+		}
+	}
+	// 다시 뜬 실행도 자기 방법의 실패 행을 빌린 방법 실패로 보지 않는다(연속 실패 상한 3 안).
+	restarted := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := restarted.relogin(t.Context(), "tester-a", failed, nil); sent == 0 || len(failed.requests) != 3 {
+		t.Fatalf("own method retry after restart: sent %d, requests %d", sent, len(failed.requests))
+	}
+}
