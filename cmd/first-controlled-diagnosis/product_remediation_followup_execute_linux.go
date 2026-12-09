@@ -121,7 +121,8 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 		auth.Job == nil || auth.Job.TaskID != ownerReq.TaskID {
 		return errPreparation
 	}
-	l, err := b.load("ARTEX", auth.Job.Input)
+	// 이행점검은 모델 없는 프로그램 실행이라 검증 전용 계정까지 결속한다(multi-account-authorization §2-2).
+	l, err := b.loadProgram("ARTEX", auth.Job.Input)
 	if err != nil || l == nil {
 		return errPreparation
 	}
