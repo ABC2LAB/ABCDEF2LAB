@@ -313,6 +313,10 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 			var classes []string
 			for _, g := range goals {
 				classes = append(classes, g.VulnClass)
+				// 준비 서버는 상한을 넘는 고정 목표가 있으면 실행을 거절한다(validFirstDiagnosisGoals).
+				if len(g.Text) > server.MaxFirstDiagnosisGoalTextBytes {
+					t.Fatalf("%q goal exceeds preparation limit: %d bytes", g.VulnClass, len(g.Text))
+				}
 				// 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다(발견이 없어도 닫힌다).
 				if !strings.Contains(g.Text, "This goal is met once that testing has been done, whether or not a vulnerability is found.") {
 					t.Fatalf("goal can only close on a finding: %q", g.Text)
@@ -345,6 +349,14 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
 						t.Fatalf("other-type goal: %q", g.Text)
+					}
+					// 표면별 시험 목록은 제품 고정 목표에만 있다. 작업 목표 문장(원본(B)과 같은 본문)에는 없어야 한다.
+					if !strings.Contains(g.Text, goalOtherTypesCoverage+" "+goalMetWithoutFinding) || strings.Contains(common, goalOtherTypesCoverage) {
+						t.Fatalf("other-type goal coverage list: %q", g.Text)
+					}
+					// 이 목표는 모델 판단으로 닫히므로, 표면별 유형 시도·해당 없음 이유를 적은 fact로만 증명하게 한다(최민준 리뷰 2026-12-09).
+					if !strings.Contains(g.Text, "Prove this goal only with a fact that lists each discovered input and endpoint with the kinds tried on it and, for each kind not tried, why it does not apply") {
+						t.Fatalf("other-type goal closure: %q", g.Text)
 					}
 				}
 			}
