@@ -307,7 +307,7 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
     local CONF; CONF=$(python3 -I -c 'import json,sys;print(json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])["confirmed"])' $E/verdicts.out 2>/dev/null || echo 0)
     REVIEW_CONFIRMED=$(( REVIEW_CONFIRMED + CONF ))
     if [ $T = crapi ] && [ "$CONF" != 0 ]; then
-      python3 -I $RR/crapi_confirm_check.py $E > $E/crapi-confirm-check.json 2>&1; local CK=$?
+      python3 -I $RR/crapi_confirm_check.py $E --declaration $S/crapi-declaration.out > $E/crapi-confirm-check.json 2>&1; local CK=$?
       echo "crapi_confirm_check candidate-$CID rc=$CK $(cut -c1-600 $E/crapi-confirm-check.json)"
       [ $CK = 0 ] || stop_here $E "review$N:crapi_confirm_check rc=$CK"
     fi
