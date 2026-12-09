@@ -40,7 +40,7 @@ func TestReseedBuiltinPromptsReplacesOldBodyOnce(t *testing.T) {
 	if err != nil || a == nil {
 		t.Fatalf("planner agent: %v, %v", a, err)
 	}
-	if _, err := pg.SavePrompt(a.ID, oldBody, "test", "test"); err != nil {
+	if _, err := pg.SavePrompt(a.ID, oldBody, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	clearSetting(t, pg, "builtin_prompts_english_v1")
@@ -66,7 +66,7 @@ func TestReseedBuiltinPromptsReplacesOldBodyOnce(t *testing.T) {
 		t.Fatal("old prompt body must stay in version history")
 	}
 
-	if _, err := pg.SavePrompt(a.ID, oldBody, "test", "test"); err != nil {
+	if _, err := pg.SavePrompt(a.ID, oldBody, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.reseedBuiltinPrompts()
@@ -79,6 +79,103 @@ func TestReseedBuiltinPromptsReplacesOldBodyOnce(t *testing.T) {
 	}
 	if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 옛 기본값과 본문이 완전히 같아도 화면이나 다른 주체가 저장한 버전은 보존한다.
+func TestReseedBuiltinPromptsPreservesAuthoredLegacyBody(t *testing.T) {
+	s, pg := newPromptReseedServer(t)
+	seedPrompts(pg)
+	a, err := pg.GetAgentByKey("planner")
+	if err != nil || a == nil {
+		t.Fatalf("planner agent: %v, %v", a, err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, author := range []string{"ui", "other"} {
+		if _, err := pg.SavePrompt(a.ID, legacyPlannerPromptFixture, "운영자 저장", author); err != nil {
+			t.Fatal(err)
+		}
+		before, err := pg.ListPromptVersions(a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clearSetting(t, pg, "builtin_prompts_english_v1")
+		s.reseedBuiltinPrompts()
+		cur, gotAuthor, err := pg.CurrentPromptWithAuthor(a.ID)
+		if err != nil || cur != legacyPlannerPromptFixture || gotAuthor != author {
+			t.Fatalf("authored legacy body changed: author=%q err=%v", gotAuthor, err)
+		}
+		after, err := pg.ListPromptVersions(a.ID)
+		if err != nil || len(after) != len(before) {
+			t.Fatalf("authored legacy body created a version: %d -> %d (err=%v)", len(before), len(after), err)
+		}
+	}
+}
+
+// 프로그램이 쓴 옛 기본값(시드·복원·갱신)은 1회성 플래그와 무관하게 기동마다 현재 기본값으로 오르고, 이전 본문은 버전 기록에
+// 남는다. 이미 오른 뒤에는 버전을 더 만들지 않는다. 화면에서 저장한 본문은 같은 글이어도 보존한다.
+func TestReseedBuiltinPromptsRefreshesProgramWrittenOldDefault(t *testing.T) {
+	s, pg := newPromptReseedServer(t)
+	seedPrompts(pg)
+	a, err := pg.GetAgentByKey("planner")
+	if err != nil || a == nil {
+		t.Fatalf("planner agent: %v, %v", a, err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
+			t.Error(err)
+		}
+	})
+	const olderDefault = "an earlier built-in planner body that a later release replaced"
+	if _, err := pg.SavePrompt(a.ID, olderDefault, "내장 기본값", db.PromptAuthorSystem); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.SetSetting("builtin_prompts_english_v1", "true"); err != nil {
+		t.Fatal(err)
+	}
+
+	s.reseedBuiltinPrompts()
+
+	cur, author, err := pg.CurrentPromptWithAuthor(a.ID)
+	if err != nil || cur != agent.BuiltinPromptSeeds()["planner"] || author != db.PromptAuthorSystem {
+		t.Fatalf("program-written old default not refreshed: author=%q err=%v", author, err)
+	}
+	versions, err := pg.ListPromptVersions(a.ID)
+	if err != nil || len(versions) < 2 || versions[1].Template != olderDefault || versions[0].Note != "내장 기본값 갱신" {
+		t.Fatalf("old default must stay in history under a refresh version: err=%v", err)
+	}
+	s.reseedBuiltinPrompts()
+	again, err := pg.ListPromptVersions(a.ID)
+	if err != nil || len(again) != len(versions) {
+		t.Fatalf("refresh must be idempotent: %d -> %d (err=%v)", len(versions), len(again), err)
+	}
+
+	if _, err := pg.SavePrompt(a.ID, olderDefault, "운영자 저장", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	s.reseedBuiltinPrompts()
+	if cur, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || cur != olderDefault || author != "ui" {
+		t.Fatalf("operator-saved body changed: author=%q err=%v", author, err)
+	}
+	if ver, err := pg.RefreshPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"], ""); err != nil || ver != 0 {
+		t.Fatalf("stale refresh must leave UI version untouched: version=%d err=%v", ver, err)
+	}
+}
+
+// 기동 갱신은 내장 시드에 더해 따로 시드하는 보고서 작성·재검증 에이전트의 기본값도 본다.
+func TestBuiltinPromptDefaultsCoverSeparatelySeededAgents(t *testing.T) {
+	got := builtinPromptDefaults()
+	if got["reporter"] != agent.ReporterDefaultPrompt || got[db.FindingRetestAgentKey] != agent.RetesterDefaultPrompt {
+		t.Fatal("reporter or retester default missing")
+	}
+	for key, tmpl := range agent.BuiltinPromptSeeds() {
+		if got[key] != tmpl {
+			t.Fatalf("builtin seed %s missing", key)
+		}
 	}
 }
 
