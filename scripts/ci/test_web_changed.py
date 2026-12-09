@@ -265,6 +265,27 @@ class WebChangedTests(unittest.TestCase):
                 self.write("server/candidate_verification_http.go", "after\n")
                 self.assertTrue(self.changed(base=before, head=self.commit()))
 
+    def test_vite_query_imports_read_the_file(self):
+        # Vite는 "?raw"·"?url" 꼬리 붙은 import로 파일을 읽는다. 그 파일에 fs 접근이 없어도 따라간다.
+        for suffix in ("?raw", "?url", "?raw#section"):
+            with self.subTest(suffix=suffix):
+                self.write("web/src/live/raw.test.ts",
+                           f'import src from "../../../server/candidate_verification_http.go{suffix}";\n')
+                self.write("server/candidate_verification_http.go", "before\n")
+                before = self.commit()
+                self.write("server/candidate_verification_http.go", "after\n")
+                self.assertTrue(self.changed(base=before, head=self.commit()))
+
+    def test_import_meta_glob_follows_directory(self):
+        self.write("web/src/live/glob.test.ts",
+                   'const files = import.meta.glob("../../../server/*.go", { query: "?raw", eager: true });\n')
+        for path, want in (("server/candidate_session_http.go", True), ("server/candidate_session_http_test.go", False)):
+            with self.subTest(path=path):
+                self.write(path, "before\n")
+                before = self.commit()
+                self.write(path, "after\n")
+                self.assertEqual(self.changed(base=before, head=self.commit()), want)
+
     def test_deleted_or_renamed_read_file_builds(self):
         self.write("web/src/busy.test.ts",
                    'import { readFileSync } from "node:fs";\n'
@@ -336,8 +357,9 @@ def unfollowed_reads(root, head):
                 continue
             beside = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), literal.decode())).encode()
             inside = beside in tree or b"web/" + fragment in tree
+            # glob 패턴은 디렉터리 조각이 된다(그 아래 전부를 따라감).
             followed = gate.read_by_web(fragment, prefixes) and (
-                fragment in tree or any(d + b"/" + fragment in tree for d in local))
+                fragment in tree or fragment in directories or any(d + b"/" + fragment in tree for d in local))
             if not inside and not followed:
                 missing.append(f"{name.decode()}: {literal.decode()}")
     return readers, missing
@@ -368,6 +390,10 @@ class UnfollowedReadGuardTests(unittest.TestCase):
                    'readFileSync(join(__dirname, "../app.module.css"));\n'
         head = self.head_with({"web/src/a.test.ts": followed, "web/app.module.css": "", "server/closure.go": ""})
         self.assertEqual(unfollowed_reads(self.root, head), (1, []))
+        globbed = 'const files = import.meta.glob("../../server/*.go");\n'
+        head = self.head_with({"web/src/g.test.ts": globbed})
+        self.assertEqual(unfollowed_reads(self.root, head), (2, []))
+        (self.root / "web/src/g.test.ts").unlink()
         # 디렉터리 이름을 문자열로 두지 않고 만들면 게이트가 못 따라간다: 가드가 실패를 알린다.
         computed = 'import { readFileSync } from "node:fs";\n' \
                    'readFileSync(join(process.cwd(), "..", ["ser", "ver"].join(""), "closure.go"));\n'

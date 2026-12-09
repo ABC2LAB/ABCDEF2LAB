@@ -35,14 +35,15 @@ ROOT_INPUTS = {
 # 웹 시험은 웹 밖 파일(서버 Go 원본의 사유 코드, 계약 예시·문서 등)을 직접 읽어 화면 문구와 대조한다(#1238 뒤 회귀:
 # 서버에 새 409 사유가 들어갔는데 웹 변경이 없어 Web 검증을 건너뛰었다). 웹 시험의 결과는 웹 입력과 그 시험이 읽는
 # 파일로만 정해지므로, 읽는 파일이 바뀐 변경만 더 돌리면 된다. 목록을 손으로 두지 않고 대상 커밋의 웹 소스에서 뽑는다:
-# 파일을 읽을 수 있는 웹 소스(fs·process.cwd()·__dirname·import.meta.url을 쓰는 파일)의 문자열 조각 전부와, 웹 밖을
-# 가리키는 상대 import. 조각은 앞의 ./·../를 떼고 저장소 경로 접두로 본다. 디렉터리 조각(readdirSync, join(root,
-# "server", 파일))은 그 아래 _test.go가 아닌 파일 전부를 덮는다. 경로가 아닌 낱말이 우연히 저장소 디렉터리 이름과
-# 같으면 그만큼 더 돌 뿐이다(놓치는 것보다 낫다).
+# 파일을 읽을 수 있는 웹 소스(fs·process.cwd()·__dirname·import.meta.url·import.meta.glob을 쓰는 파일)의 문자열 조각
+# 전부와, 웹 밖을 가리키는 상대 import(Vite ?raw·?url 같은 꼬리는 뗌). 조각은 앞의 ./·../를 떼고, glob 문자(* { [)가
+# 있으면 그 앞까지만 저장소 경로 접두로 본다. 디렉터리 조각(readdirSync, join(root, "server", 파일), glob)은 그 아래
+# _test.go가 아닌 파일 전부를 덮는다. 경로가 아닌 낱말이 우연히 저장소 디렉터리 이름과 같으면 그만큼 더 돌 뿐이다
+# (놓치는 것보다 낫다).
 WEB_SOURCE = re.compile(rb"\.(?:[cm]?[jt]sx?)$")
 WEB_FILE_ACCESS = re.compile(
     rb"""["'](?:node:)?fs(?:/promises)?["']|\b(?:readFileSync|readdirSync|existsSync|statSync|opendirSync|"""
-    rb"""createReadStream)\b|process\.cwd\(\)|__dirname|import\.meta\.url"""
+    rb"""createReadStream)\b|process\.cwd\(\)|__dirname|import\.meta\.(?:url|glob)\b"""
 )
 STRING_LITERAL = re.compile(rb""""((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`""", re.S)
 TEMPLATE_HOLE = re.compile(rb"\$\{[^}]*\}")
@@ -50,6 +51,8 @@ RELATIVE_IMPORT = re.compile(
     rb"""(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*["'](\.{1,2}/[^"']+)["']"""
 )
 REPO_PATH = re.compile(rb"[A-Za-z0-9_.@-]+(?:/[A-Za-z0-9_.@-]+)*")
+GLOB_START = re.compile(rb"[*{\[]")
+IMPORT_SUFFIX = re.compile(rb"[?#].*", re.S)
 
 
 def path_fragments(text):
@@ -59,7 +62,8 @@ def path_fragments(text):
         for part in TEMPLATE_HOLE.split(template) if template is not None else [literal or b""]:
             while part.startswith((b"./", b"../")):
                 part = part[part.index(b"/") + 1:]
-            part = part.rstrip(b"/")
+            # glob 패턴("server/*.go", "docs/{a,b}.md")은 glob 문자 앞 디렉터리까지가 읽는 범위다.
+            part = GLOB_START.split(part, 1)[0].rstrip(b"/")
             if part not in (b"", b".", b"..") and REPO_PATH.fullmatch(part):
                 yield part
 
@@ -100,6 +104,7 @@ def web_read_prefixes(sources):
     prefixes = set()
     for name, text in sources.items():
         for target in RELATIVE_IMPORT.findall(text):
+            target = IMPORT_SUFFIX.sub(b"", target)  # "../x.go?raw"·"../x.svg?url"·"#hash"는 그 파일을 읽는다.
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), target.decode()))
             if not resolved.startswith(("web/", "../")):
                 prefixes.add(resolved.encode())
