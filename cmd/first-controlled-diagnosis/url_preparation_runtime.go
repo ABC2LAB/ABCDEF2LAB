@@ -1623,7 +1623,13 @@ func goalAuthzNotApplicable(what string) string {
 // goalIDORRecordedProof는 IDOR 목표의 닫는 조건을 프로그램 검사와 맞춘다. 진단 Planner의 prove_goal은 IDOR 목표를 이 회차 E②
 // 요청 기록에 교차 계정 객체 요청(B의 URL에 A 트래픽에서 먼저 나온 값, A도 같은 URL 요청)이 있을 때만 받는다(server
 // goalEvidence, 사용자 결정 2026-12-03). 그래서 IDOR 목표에는 '해당 없음' 길(goalAuthzNotApplicable)을 두지 않는다 — 프로그램이 늘 거절할 길을 안내하지 않는다.
-const goalIDORRecordedProof = "Proof of this goal is accepted only when this run's request records show a cross-account object request: one test account requested a URL carrying an object ID or name that first appeared in another test account's traffic (its request body or a response it received), and that other account requested the same URL too. Pages without an object ID (dashboard, profile, lists) do not count."
+// 끝의 두 규칙은 E② 값 주인 판정을 그대로 옮긴 것이다(docs/contracts/idor-goal-evidence.md §1). 12/9 흐름 확인 체인 NodeGoat에서
+// 모델이 몰라 증명이 막혔다: 직접 가입한 계정을 값 주인으로 댐(그 세션은 세션 없는 요청으로 기록), 다른 계정 링크를 보기 전에
+// ID를 넣어 본 값을 그 계정으로 다시 씀. 요청 계정은 그 값을 처음 실은 URL에서만 센다(e2proxy requestedElsewhere: 첫 URL 기억만 둠). 거절 10번 뒤 '검증 요건이 구조적으로 불가능'이라 판단하고 24분 의도 0개였다.
+const goalIDORRecordedProof = "Proof of this goal is accepted only when this run's request records show a cross-account object request: one test account requested a URL carrying an object ID or name that first appeared in another test account's traffic (its request body or a response it received), and that other account requested the same URL too. Pages without an object ID (dashboard, profile, lists) do not count. " + goalIDORValueRules
+
+// goalIDORValueRules는 IDOR 목표 문장과 prove_goal 거절 문장이 같이 알리는 값 주인 규칙이다(위 주석).
+const goalIDORValueRules = "Only registered test accounts count: a session issued to an account signed up during the run has no registered account reference, so values first seen in its responses cannot establish an owner. A value counts for a requesting account only on its first exact request (method and URL) using that value, or repeats of that request, and only if the first request followed the value's appearance in another registered account's traffic. An ID tried earlier, for example by guessing it, cannot count for that account later."
 
 // IDOR은 계정마다 같은 객체를 비교해야 시험한 것이라 결속 계정이 둘 이상일 때만, 접근통제는 역할 없는 세션이 있어야 해서
 // 하나 이상일 때만 목표로 둔다.
