@@ -1339,6 +1339,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if t.coverageGoal != nil && goalVulnClass(goalNode.Payload) == GoalClassOtherTypes {
 				if d := t.coverageGoal(goal); d.refusal != "" {
 					if d.unresolved == "" {
+						goalRefused(ctx, goal, d.refusal)
 						return actool.Errorf(d.refusal), nil
 					}
 					return t.closeCoverageGoalUnresolved(ctx, goal, d), nil
@@ -1357,6 +1358,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				}
 				return actool.Errorf(fmt.Sprintf("saving the proof for goal %d could not be confirmed; check list_goals and call prove_goal again if needed", goal)), nil
 			}
+			goalConcluded(ctx, goal)
 			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
 			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
 			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
@@ -1407,6 +1409,8 @@ func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d
 		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 닫기 실패 오류 유형=%T", t.ts.ID(), goal, err)
 		return actool.Errorf(d.refusal)
 	}
+	// 이미 결론이 난 목표(!won)든 지금 닫은 목표든, 그 목표의 남은 거절 깨움은 쓸모가 없다.
+	goalConcluded(ctx, goal)
 	if !won {
 		return actool.Errorf(d.refusal)
 	}
