@@ -334,6 +334,8 @@ type E2HTTPRuntime struct {
 	// 기다리다 멈춘 흐름 모드 회차를 마감 검사가 실패가 아니라 실행 상한 마감으로 가른다(#964,
 	// firstDiagnosisSelectionWaitClosure).
 	planTimeBudget sync.Map
+	// workflowAssets는 작업별로 시험 범위 자산에 올린 고른 끝점이다(작업 ID → *workflowAssetSet, 작업 68).
+	workflowAssets sync.Map
 }
 
 // recordPlanResult는 계획 한 번의 결과를 남긴다(준비 단계의 첫 계획과 실행 단계의 계획 반복 모두).

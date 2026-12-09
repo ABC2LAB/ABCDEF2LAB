@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestOwnedPostgresExplorationSelectionThenProtectedDiagnosis(t *testing.T) {
 	defer cancel()
 	manager, err := NewFirstDiagnosisManager(ctx, t.TempDir(), fixture.Runtime)
 	if err != nil {
-		t.Fatal("owned transition manager failed")
+		t.Fatalf("owned transition manager failed: %v", err)
 	}
 	task, err := manager.CreateTask("Owned exploration diagnosis transition", "Preserve selected exploration evidence and protected diagnosis", nil, 60, 60)
 	if err != nil || task == nil {
@@ -239,6 +240,11 @@ func TestOwnedPostgresExplorationSelectionThenProtectedDiagnosis(t *testing.T) {
 	}
 	if observed != 3 || inferred != 2 {
 		t.Fatalf("transition discovery count mismatch: observed=%d inferred=%d total=%d", observed, inferred, len(flow.DiscoveryInventory()))
+	}
+	// 계획 라운드가 고른 끝점을 그 밖 유형 목표가 보는 작업 범위 endpoint 자산으로 올린다. 고르지 않은 발견은 올리지 않는다(작업 68).
+	inventory, _, err := installer.Assets().TaskEndpointAssets(mustFirstDiagnosisTaskNumber(task.ID), 100)
+	if err != nil || len(inventory) != 1 || inventory[0].Method != "GET" || !strings.HasSuffix(inventory[0].URL, "/read/browser-api") {
+		t.Fatalf("selected endpoint missing from the coverage inventory: %+v err=%v", inventory, err)
 	}
 	closeCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
