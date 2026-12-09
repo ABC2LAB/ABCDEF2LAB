@@ -37,7 +37,7 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	})
 	// 같은 호출의 그 밖 유형 후보: 주장은 보이지만 다른 후보가 고른 관찰을 원본으로 받지 않는다.
 	sameCallID, _ := storeMultiRequestCandidate(t, s, taskID, pairCall.Call.IntentID, "call-pair", "information_disclosure", userPath, paths, pairCall.Call.Observations)
-	// 짝이 다른 자원에만 있는 후보: 주장만 보인다(짝 관찰도, 호출의 다른 요청도 원본으로 붙지 않는다).
+	// 짝이 다른 자원에만 있는 후보: 자기 주장과 같은 요청을 원본으로 고른다. 다른 자원의 짝은 붙이지 않는다.
 	wrongID, wrongCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-wrong", "IDOR/BOLA (Broken Object Level Authorization)", otherPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 20, AttemptRef: "attempt-20", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: bookURL},
 		{Sequence: 21, AttemptRef: "attempt-21", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: bookURL, URLValueAccountRefs: []string{accountA}},
@@ -77,7 +77,7 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	want := map[int64][2]string{
 		pairID:     {"GET " + bookPath, "GET " + bookPath},
 		sameCallID: {"GET " + userPath, ""},
-		wrongID:    {"GET " + otherPath, ""},
+		wrongID:    {"GET " + otherPath, "GET " + otherPath},
 		noneID:     {"", ""},
 		singleID:   {"", "GET " + singlePath},
 		queryID:    {"", ""},
@@ -94,8 +94,8 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(page), "<dt>원본 관찰 요청</dt>"); n != 2 {
-		t.Errorf("HTML 원본 관찰 요청 칸 %d개, 기대 2", n)
+	if n := strings.Count(string(page), "<dt>원본 관찰 요청</dt>"); n != 3 {
+		t.Errorf("HTML 원본 관찰 요청 칸 %d개, 기대 3", n)
 	}
 	// 후속 검토(ReadCandidateAccessObservation)와 같은 규칙이어야 하는 두 경우.
 	// (가) 고른 관찰이 결속된 후보가 지금 규칙으로는 객체 수준이 아니다(종류 판정 규칙이 바뀐 뒤 옛 회차를 읽을 때): 원본을 붙이지 않는다.

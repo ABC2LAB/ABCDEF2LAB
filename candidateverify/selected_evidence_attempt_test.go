@@ -621,6 +621,7 @@ func TestStoredEvidenceGroupSizeShape(t *testing.T) {
 		"반복에 건수 없음":  func(r StoredObservationV2) StoredObservationV2 { r.EvidenceGroupSize = 0; return r },
 		"반복에 건수 1":   func(r StoredObservationV2) StoredObservationV2 { r.EvidenceGroupSize = 1; return r },
 		"하나뿐인 짝에 건수": func(r StoredObservationV2) StoredObservationV2 { r.EvidencePick = EvidencePickPair; return r },
+		"주장 요청에 건수":  func(r StoredObservationV2) StoredObservationV2 { r.EvidencePick = EvidencePickClaim; return r },
 		"표시 없이 건수": func(r StoredObservationV2) StoredObservationV2 {
 			r.EvidencePick, r.EvidenceCandidateID = "", 0
 			return r
