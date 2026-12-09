@@ -62,7 +62,10 @@ func assessV2(c db.DiagnosticCandidate, calls []e2runner.TrustedResult, observe 
 		if calls[i].Call.CallRef != c.CallRef {
 			continue
 		}
-		if primary != nil || !e2proxy.EqualCallResults(original.Trusted.Call, calls[i].Call) {
+		// 후보 근거는 모델 입력 사본이다(비교용 경로 칸 없음, 이슈 #1214). 신뢰 결과도 같은 사본으로 맞춰 대조한다.
+		trustedCall := calls[i].Call
+		trustedCall.Observations = e2proxy.ModelObservations(trustedCall.Observations)
+		if primary != nil || !e2proxy.EqualCallResults(original.Trusted.Call, trustedCall) {
 			return Result{Status: Insufficient, Reason: "primary_source_mismatch"}
 		}
 		primary = &calls[i]
@@ -162,6 +165,9 @@ func sameRun(c db.DiagnosticCandidate, call e2runner.TrustedResult) bool {
 func stringTaskID(id int64) string { return strconv.FormatInt(id, 10) }
 
 func makeSource(call e2runner.TrustedResult, obs e2proxy.HTTPObservation) SourceV2 {
+	// 비교용 경로 칸은 회차 끝 근거 고르기 전용이다(이슈 #1214). 저장 관찰은 후보 검증 모델 입력으로 가고 후보 근거(같은 칸이 빠진
+	// 모델 사본)와 바이트로 대조하므로 싣지 않는다.
+	obs.RequestComparePath = ""
 	scope, _ := json.Marshal(call.Execution.Scope)
 	return SourceV2{CallRef: call.Call.CallRef, IntentID: call.Call.IntentID, TaskRef: call.Execution.Scope.TaskRef, RunRef: call.Execution.Scope.RunRef, ScopeDigest: db.DiagnosticEvidenceDigest(string(scope)), PolicyRevision: call.Execution.PolicyRevision, Observation: obs, Digest: sourceDigest(obs)}
 }
