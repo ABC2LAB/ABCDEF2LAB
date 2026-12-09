@@ -201,6 +201,58 @@ func (f *sessionFixture) reject(step, code string, run func() error) {
 	f.roles.trace.setStep("")
 }
 
+// llm/v2를 위해 판정 열 CHECK를 (0,1)로 푼 뒤에도 llm/v1의 모델 호출 1회 결속은 트리거가 지켜야 한다.
+func TestCandidateSessionKeepsV1VerdictModelRequest(t *testing.T) {
+	f := newSessionFixture(t)
+	runtime := f.roles.runtime
+	id := f.request("llm/v1", "session-v1-verdict-model-request")
+	for _, event := range []struct {
+		step          int
+		state, reason string
+	}{
+		{1, "requested", "selected_by_user"},
+		{2, "checking_stored_evidence", "analysis_started"},
+	} {
+		pool := runtime
+		if event.step == 1 {
+			pool = f.roles.api
+		}
+		if _, err := pool.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events
+			(request_id,step,process_state,reason,sources,sources_digest,rule_version)
+			VALUES($1,$2,$3,$4,'[]'::json,$5,'selected/llm-v1')`,
+			id, event.step, event.state, event.reason, sessionHex("[]")); err != nil {
+			t.Fatalf("llm/v1 event %d: %v", event.step, err)
+		}
+	}
+	const profile = 7
+	if _, err := runtime.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_analyses
+		(request_id,proposal,proposal_digest,profile_id,model_requests,input_tokens,output_tokens,cost_usd_micros)
+		VALUES($1,'{}'::jsonb,$2,$3,1,0,0,0)`, id, sessionHex("{}"), profile); err != nil {
+		t.Fatalf("llm/v1 analysis: %v", err)
+	}
+	for _, event := range []struct {
+		step          int
+		state, reason string
+	}{
+		{3, "analysis_ready", "analysis_available"},
+		{4, "assessing", "model_assessing"},
+	} {
+		if _, err := runtime.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events
+			(request_id,step,process_state,reason,sources,sources_digest,rule_version)
+			VALUES($1,$2,$3,$4,'[]'::json,$5,'selected/llm-v1')`,
+			id, event.step, event.state, event.reason, sessionHex("[]")); err != nil {
+			t.Fatalf("llm/v1 event %d: %v", event.step, err)
+		}
+	}
+	f.reject("llm/v1 verdict without model request", "23514", func() error {
+		return f.verdict(runtime, id, sessionHex("review"), 0, profile)
+	})
+	if err := f.verdict(runtime, id, sessionHex("review"), 1, profile); err != nil {
+		t.Fatalf("llm/v1 verdict with model request: %v", err)
+	}
+	f.roles.requireNoRoleFailures(t)
+}
+
 // 세션 하나가 두 라운드(실행·운영자 답 뒤 재검토)를 거쳐 결론까지 가는 정상 경로를 설치 역할로 저장한다.
 func TestCandidateSessionStorageInstalledRoles(t *testing.T) {
 	f := newSessionFixture(t)
