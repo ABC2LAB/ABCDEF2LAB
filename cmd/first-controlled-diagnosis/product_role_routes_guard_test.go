@@ -40,6 +40,7 @@ var productRouterFiles = []string{
 	"../../server/remediation_followup_execution_http.go",
 	"../../server/candidate_verification_http.go",
 	"../../server/candidate_verification_cancel.go",
+	"../../server/candidate_session_http.go",
 	"url_preparation_runtime.go",
 	"url_live_views.go",
 	"url_request_details.go",

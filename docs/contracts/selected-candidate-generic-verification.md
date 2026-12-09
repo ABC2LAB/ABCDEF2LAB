@@ -130,14 +130,15 @@ v1·v2 판정의 재조회 의미는 바뀌지 않는다: `llm/v1`의 최신 판
 
 인증 준비는 취약점별 부가 기능이 아니라 라운드 계획의 공통 단계다. 원본 관찰의 계정 참조가 있으면 기존 학습 로그인 계획(`candidate-llm-plan/v2`의 `auth_preparation`, verified 방법·계정 판본·CSRF 준비·인증 대조·연속 실패 상한)을 라운드마다 그대로 붙인다. 인증 준비·대조 요청은 세션 요청 예산에 들어간다. **9칸-2a 가드는 유지한다**: G13 팀 합의와 활성화 결정 전에는 계정 붙은 후보의 라운드 계획도 `409 candidate_account_verification_unavailable`이고, 익명 실행으로 바꾸지 않는다. 같은 계정 문맥을 증명할 수 없으면 판단 불가다.
 
-## 11. 저장·복구·API·화면 (다음 PR 설계)
+## 11. 저장·복구·API·화면
 
 - **PR2 저장**: `llm/v2` 요청 = 세션. 새 표 `diagnostic_candidate_verification_hypotheses(request_id, revision)`, `..._round_plans(request_id, round)`, `..._round_decisions`, `..._round_executions(followup_task_id UNIQUE)`, `..._round_reviews`(모델 출력·사용량·프로그램 전이). 사건 표에 `round` 칸을 더하고 `llm/v2` 트리거는 라운드 안 상태 전이(`analysis_ready → awaiting_approval → approved → running → evidence_ready → assessing → analysis_ready(다음 라운드)|completed|failed|cancelled|expired`)와 쓰기 역할을 검사한다. 최종 판정은 기존 `diagnostic_candidate_verification_verdicts`를 쓴다. 기존 `llm/v1` 트리거·표는 그대로다.
-- **복구**: 재시작 때 `assessing`(모델 호출 중)·`running`(송신 중)은 다시 보내지 않고 `failed/*_interrupted`로 끝낸다. `analysis_ready`·`await_operator`는 다시 예약할 수 있다. 이미 받은 관찰·사용량은 보존한다.
-- **PR3 실행·API**: 라운드 계획 `POST .../verifications/{id}/plan`(현재 라운드), 결정·취소는 라운드 계획 digest에 묶는다. 운영자 답 뒤 재검토 `POST .../verifications/{id}/reassess`(대상 요청 없음, 모델 1회). 보호 실행기는 `executeCandidateLLMVerification`의 발급·감독·봉인 경로를 라운드 표에서 읽도록 일반화한다. 질문 답변은 송신 승인이 아니다.
+- **복구**(PR3a 구현): 재시작 때 모델 호출 중(`checking_stored_evidence`·`assessing`)과 송신 중(`running`, 실행 결속된 `approved`)은 다시 보내지 않고 실패로 끝낸다. 아직 아무것도 보내지 않은 `requested`·`evidence_ready`·답이 있는 `analysis_ready`와 결속 전 `approved`만 다시 예약한다. 이미 받은 관찰·사용량은 보존한다. 표는 세션 저장 계약 §6.
+- **PR3a 실행 역할 런타임**(구현): 모델 호출 단계·라운드 실행·취소·복구. 라운드 실행은 기존 보호 실행기(`ExecuteSelectedCandidateActions`)의 발급·감독·봉인 경로를 그대로 쓰고 라운드 표에서 읽는 감독만 새로 둔다. 세부는 세션 저장 계약 §6.
+- **PR3b API**(구현): 요청 `method: "llm/v2"`, 라운드 계획 `POST .../verifications/{id}/plan`(현재 라운드), 결정·취소는 라운드 계획 digest에 묶는다. 운영자 답 뒤 재검토 `POST .../verifications/{id}/reassess`(대상 요청 없음, 모델 1회). 활성화 설정 `JINDO_SELECTED_VERIFY_SESSION`은 기본 꺼짐. 질문 답변은 송신 승인이 아니다. 지금 범위 밖 행동은 검토 단계에서 빠지고 다 빠지면 판단 불가다. 조회·보고서는 최소 칸만 싣는다. 세부는 세션 저장 계약 §7.
 - **PR4 화면**(경준 리뷰): 기존 재현 검증 카드·이력에 주장, 현재 상태, 사실별 평가(확인됨·어긋남·확인 못 함, 모델 판단은 따로), 라운드 수, 승인 대기, 누적 요청·비용, 최종 판단·판단 불가 사유를 더한다. 미실행 계획·가설은 증거처럼 보이지 않게 한다. 라운드는 별도 취약점으로 세지 않는다.
 
-## 12. 수용시험과 현재 결과 (PR1 기준)
+## 12. 수용시험과 현재 결과 (PR1 기준, PR3a·PR3b 추가분 표시)
 
 | # | 내용 | 결과 |
 |---|---|---|
@@ -145,12 +146,12 @@ v1·v2 판정의 재조회 의미는 바뀌지 않는다: `llm/v1`의 최신 판
 | S2 | 이름 목록에 없는 주장 | PASS(같은 시험의 미등록 주장, `TestCandidateEvidenceGateV3Layers`의 새 유형 낱말) |
 | S4 | 가설 수정·사전 등록·반대 관찰 유지 | PASS(`TestRevisionCannotLowerRequirements`, `TestNextActionsFollowObservations`) |
 | S5 | 정상 동작 반박·실패 응답은 반박 아님 | PASS(`TestNormalBehaviorRefutedOnlyByObservation`) |
-| S6 | 인증 후보 | NOT_RUN — 9칸-2a 가드 유지(G13 대기) |
+| S6 | 인증 후보 | 인증 라운드 NOT_RUN — 9칸-2a 가드 유지(G13 대기). PR3a: 계정 붙은 원본의 다음 라운드 요청이 익명 실행 대신 판단 불가(`candidate_account_verification_unavailable`)로 끝남 PASS(`TestCandidateSessionRoundBindingPostgres/account-bound`) |
 | S7 | 저장 근거로 결론, 새 요청 없음 | PASS(`TestStoredEvidenceConcludesWithoutNewRequests`) |
 | S9 | 지원 안 하는 능력 → 정확한 사유로 판단 불가 | PASS(`TestUnsupportedCapabilityEndsInsufficient`) |
-| S10 | E②·승인·계정·예산·감사 경계 | 엔진 예산 PASS(`TestCumulativeBudget`), E②·승인·감사 연결은 PR3 NOT_RUN |
+| S10 | E②·승인·계정·예산·감사 경계 | 엔진 예산 PASS(`TestCumulativeBudget`). PR3a: 라운드 계획 실행 보기가 실제 E² 러너에서 범위 안 1건만 보내고 범위 밖 0건(`TestSelectedCandidateRoundPlanRealE2SyntheticRunnerPostgres`), 실행 결속·송신 직전 감독·실행 중 취소(`TestCandidateSessionRoundBindingPostgres`) PASS. PR3b: 승인 전 송신 0·다른 계획 digest 거절·대상 취소 뒤 승인 거부·승인은 그 digest 실행 예약만(`TestCandidateSessionAPIPostgres`) PASS. 제품 설치 종단(API 승인 → 실제 Host·러너 → 결론)은 NOT_RUN(후속 수용 대본) |
 | S11 | IDOR/BOLA·BFLA 회귀 | 기존 `CandidateAccessKind`·E③ 라우팅 변경 없음. `candidateverify` 전체 및 개인 PG16의 모호 접근통제 라우팅 시험 PASS. 회차 마감 종류 시험은 기존 `diagnostic_log_create_failed` 환경 오류로 실패 |
-| S12 | `llm/v1` 기록 호환 | v1·v2 게이트 시험 PASS(최신 판본 v2 그대로) |
+| S12 | `llm/v1` 기록 호환 | v1·v2 게이트 시험 PASS(최신 판본 v2 그대로). PR3b: 같은 경로의 llm/v1 계획·결정·답·취소는 기존 처리 그대로, 이력에 v1·v2가 함께 읽힘(`TestCandidateSessionAPIPostgres`) PASS |
 
 추가: 엔진에 취약점 유형 낱말 문자열·유형 칸 읽기가 생기면 실패하는 `TestEngineHasNoVulnerabilityTypeBranches`.
 

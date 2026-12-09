@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,13 @@ const (
 	MaxObjectValueScanBytes = 1 << 20
 	// MaxURLValueAccountRefs는 관찰 하나에 싣는 다른 계정 판 수 상한이다.
 	MaxURLValueAccountRefs = 4
+	// MaxDeferredAttributions는 로그인 확인을 기다리는 미확인 세션 요청(늦은 귀속) 수 상한이고, MaxDeferredKeys는 그 요청들이 든
+	// 값 키 수 합의 상한이다(키 하나 32바이트라 2 MiB). 기다리는 요청 하나는 본문·자격 값 원문을 들지 않고 뽑은 값 키와 보낸 헤더
+	// 값의 digest만 든다. 새 요청이 들어와 어느 상한이든 넘거나, 기다림이 쥔 순번 때문에 굳지 못한 기록의 본문 값 칸
+	// (MaxObjectValues)이 차면 가장 오래 기다린 것부터 밀어내 지금 귀속 없이 기억한다(늦은 귀속 전과 같은 동작, #1230 이동찬 P1·
+	// 민준 2026-12-09·윤재상 P2).
+	MaxDeferredAttributions = 64
+	MaxDeferredKeys         = 1 << 16
 )
 
 type objectValueSources struct {
@@ -100,8 +108,19 @@ type objectValues struct {
 	nextID      uint64
 	nextOrder   uint64
 	lastOrder   uint64
-	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번이다(reserveOrder·releaseOrder).
-	inflight map[uint64]struct{}
+	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번과 그 순번을 쥔 수다(reserveOrder·deferOrder·releaseOrder).
+	inflight map[uint64]int
+	// deferred는 로그인 확인을 기다리는 늦은 귀속이다(오래된 순, deferOrder·endDefer). deferredKeys는 그들이 든 값 키 수 합이다.
+	deferred     []*deferredAttribution
+	deferredKeys int
+}
+
+// deferredAttribution은 기다리는 늦은 귀속 하나다. 밀려나면 그 자리에서 귀속 없이 기억되고 evicted가 닫힌다.
+type deferredAttribution struct {
+	order    uint64
+	keys     int
+	prepared preparedObjectValues
+	evicted  chan struct{}
 }
 
 // 완료된 요청의 값은 해시만 보존한다. 늦게 끝난 앞선 요청이 있으면 전송 순서로 재판정한다.
@@ -354,6 +373,15 @@ func (m *objectValues) processEventLocked(event *objectValueEvent) {
 func (m *objectValues) appendEvent(event objectValueEvent) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendEventLocked(event)
+}
+
+func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
+	// 기다리는 늦은 귀속이 순번을 쥐어 뒤 기록이 굳지 못하는 동안 본문 값 칸이 차면, 가장 오래 기다린 것부터 밀어내 굳힘을 푼다.
+	// 밀어내지 않으면 그 동안 다른 요청이 받은 값이 칸에서 잘려 영영 기억되지 않는다(#1230 윤재상 P2).
+	for len(m.deferred) > 0 && m.pendingKeys+len(event.requestKeys)+len(event.responseKeys) > MaxObjectValues {
+		m.evictOldestLocked()
+	}
 	m.nextID++
 	event.id = m.nextID
 	if event.order == 0 {
@@ -414,10 +442,57 @@ func (m *objectValues) reserveOrder() uint64 {
 	defer m.mu.Unlock()
 	m.nextOrder++
 	if m.inflight == nil {
-		m.inflight = map[uint64]struct{}{}
+		m.inflight = map[uint64]int{}
 	}
-	m.inflight[m.nextOrder] = struct{}{}
+	m.inflight[m.nextOrder] = 1
 	return m.nextOrder
+}
+
+// deferOrder는 값 키 p를 든 늦은 귀속 하나를 시작한다. 그 순번이 아직 진행 중이면 순번을 한 번 더 쥐고 기다림 목록 끝에 넣는다.
+// 넣으면 수·키 상한을 넘는 동안 가장 오래된 것부터 밀어낸다(evictOldestLocked). nil이면 기다리지 않는다(쥔 것 없음 — 부른 쪽이
+// 지금 기억한다). nil이 아니면 기다림이 끝날 때 settleDeferred를 꼭 부른다.
+func (m *objectValues) deferOrder(order uint64, p preparedObjectValues) *deferredAttribution {
+	keys := p.keyCount()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if order == 0 || m.inflight[order] == 0 || keys > MaxDeferredKeys {
+		return nil
+	}
+	for len(m.deferred) > 0 && (len(m.deferred) >= MaxDeferredAttributions || m.deferredKeys+keys > MaxDeferredKeys) {
+		m.evictOldestLocked()
+	}
+	d := &deferredAttribution{order: order, keys: keys, prepared: p, evicted: make(chan struct{})}
+	m.inflight[order]++
+	m.deferred = append(m.deferred, d)
+	m.deferredKeys += keys
+	return d
+}
+
+// evictOldestLocked는 가장 오래 기다린 늦은 귀속을 밀어낸다: 그 자리에서 귀속 없이 기억하고 쥔 순번을 놓은 뒤 evicted를 닫는다.
+// 밀어냄과 기억을 같은 잠금 안에서 하므로, 그 뒤 로그인이 확인돼도 settleDeferred가 다시 기억하지 않는다(#1230 이동찬 P2).
+func (m *objectValues) evictOldestLocked() {
+	d := m.deferred[0]
+	m.deferred = m.deferred[1:]
+	m.deferredKeys -= d.keys
+	m.commitLocked(d.prepared, "", true)
+	m.releaseOrderLocked(d.order)
+	close(d.evicted)
+}
+
+// settleDeferred는 기다림이 끝난 늦은 귀속을 계정 판 ref로(빈 값이면 귀속 없이) 기억하고 쥔 순번을 놓는다. 이미 밀려났으면
+// (그때 귀속 없이 기억함) 아무것도 하지 않고 거짓이다. 밀려남 판정과 기억을 같은 잠금 안에서 한다(#1230 이동찬 P2).
+func (m *objectValues) settleDeferred(d *deferredAttribution, ref string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.Index(m.deferred, d)
+	if i < 0 {
+		return false
+	}
+	m.deferred = slices.Delete(m.deferred, i, i+1)
+	m.deferredKeys -= d.keys
+	m.commitLocked(d.prepared, ref, ref == "")
+	m.releaseOrderLocked(d.order)
+	return true
 }
 
 // releaseOrder는 그 순번의 기록이 들어왔거나(observe 뒤) 들어오지 않게 된 순번을 놓고, 굳은 기록을 events에서 뺀다.
@@ -427,6 +502,14 @@ func (m *objectValues) releaseOrder(order uint64) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.releaseOrderLocked(order)
+}
+
+func (m *objectValues) releaseOrderLocked(order uint64) {
+	if m.inflight[order] > 1 {
+		m.inflight[order]--
+		return
+	}
 	delete(m.inflight, order)
 	m.compactLocked()
 }
@@ -463,23 +546,66 @@ func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 // 모델 로그인 시도(LoginAttempt)는 세지 않는다. 로그인 요청은 세션 없이 나가 세션 없는 트래픽으로 잡히는데, 그 본문에는 그 계정
 // 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
 func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
-	if !t.modelRequest || !obs.ForwardAttempted || obs.LoginAttempt != nil || t.accountRef == "" && !t.anonymous {
-		return
+	if p, ok := prepareObjectValues(obs, t); ok {
+		obs.URLValueAccountRefs = m.commit(p, t.accountRef, t.anonymous)
 	}
-	event := objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
-		account: t.accountRef, anonymous: t.anonymous, includeRefs: obs.RequestURLDigest != "" && t.accountRef != "",
-		publicURL: t.anonymous && obs.StatusCode >= 200 && obs.StatusCode < 300,
-		urlKeys:   objectValueKeys(t.origin, t.urlComponents)}
+}
+
+// preparedObjectValues는 요청 하나에서 뽑은 값 키다(계정은 아직 없음). 본문·값 원문은 들지 않는다. 늦은 귀속은 응답을 받은 직후
+// 이것만 들고 본문은 놓는다(#1230 이동찬 P1).
+type preparedObjectValues struct {
+	request, response objectValueEvent
+	hasResponse       bool
+	// urlDigest·status는 귀속이 정해진 뒤 기록 모양을 정하는 데 쓰는 관찰 값이다(includeRefs·publicURL).
+	urlDigest bool
+	status    int
+}
+
+// keyCount는 든 값 키 수다(기다림 크기 상한에 쓴다).
+func (p preparedObjectValues) keyCount() int {
+	return len(p.request.urlKeys) + len(p.request.requestKeys) + len(p.response.responseKeys)
+}
+
+// prepareObjectValues는 기억할 요청이면 값 키를 뽑는다. 계정 귀속과 상관없는 부분만 한다.
+func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectValues, bool) {
+	if !t.modelRequest || !obs.ForwardAttempted || obs.LoginAttempt != nil {
+		return preparedObjectValues{}, false
+	}
+	p := preparedObjectValues{request: objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
+		urlKeys: objectValueKeys(t.origin, t.urlComponents)}, urlDigest: obs.RequestURLDigest != "", status: obs.StatusCode}
 	if t.requestUsable {
-		event.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
+		p.request.requestKeys = objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType))
 	}
-	obs.URLValueAccountRefs = m.appendEvent(event)
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
-		m.appendEvent(objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
-			account: t.accountRef, anonymous: t.anonymous,
-			responseKeys: objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType))})
+		p.hasResponse = true
+		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
+			responseKeys: objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType))}
 	}
+	return p, true
+}
+
+// commit은 뽑은 값 키를 그 계정(또는 세션 없음)으로 기억하고 요청 URL의 다른 계정 판을 준다. 귀속도 세션 없음도 아니면 기억하지
+// 않는다.
+func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.commitLocked(p, account, anonymous)
+}
+
+func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) []string {
+	if account == "" && !anonymous {
+		return nil
+	}
+	p.request.account, p.request.anonymous = account, anonymous
+	p.request.includeRefs = p.urlDigest && account != ""
+	p.request.publicURL = anonymous && p.status >= 200 && p.status < 300
+	refs := m.appendEventLocked(p.request)
+	if p.hasResponse {
+		p.response.account, p.response.anonymous = account, anonymous
+		m.appendEventLocked(p.response)
+	}
+	return refs
 }
 
 // objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.

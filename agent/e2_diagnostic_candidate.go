@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	actool "github.com/Autumn-27/norma/tool"
@@ -38,8 +39,10 @@ func (s *e2HTTPToolState) observeDiagnostic(execution E2HTTPScope, intentID int6
 	// 후보 근거는 저장 기록이다. 제품 기록은 대상 응답·시험 계정 자격·세션 값을 가리지 않고(절대규칙 2, 2026-11-26 DLP
 	// 폐기), 뒤에 모델 입력(후보 검증)으로 다시 갈 수 있으므로 E③ 표식·제어 비밀만 가린다(RedactRecord).
 	// 응답 구조 근거는 종료 뒤 저장 관찰(ProjectTrustedSelected)에만 옮긴다. 후보 근거 원문에는 넣지 않아 이 사본이 독립 근거처럼
-	// 쓰이지 않게 한다.
+	// 쓰이지 않게 한다. 비교용 경로 칸(RequestComparePath)도 회차 끝 근거 고르기 전용이라 후보 근거에 넣지 않는다(후보 근거는 뒤에
+	// 후보 검증 모델 입력으로 갈 수 있다, 이슈 #1214).
 	result.Trusted.Call.ResponseEvidence = nil
+	result.Trusted.Call.Observations = e2proxy.ModelObservations(result.Trusted.Call.Observations)
 	safeCommand := string(execution.RedactRecord([]byte(command)))
 	result.ToolOutput = string(execution.RedactRecord([]byte(result.ToolOutput)))
 	// JSON escaping 팽창까지 계산한다. 원문 전체를 보존했다고 주장하지 않고
@@ -568,6 +571,7 @@ func diagnosticUTF8Prefix(s string, n int) string {
 
 // 저장 증거는 최대 256KiB다. 모델의 상세 조회가 원문으로 문맥을 채우지 않게 한다.
 func diagnosticNodeResult(n *db.Node) (actool.Result, error) {
+	n = withoutCoverageGaps(n) // 미결 목표의 "시험하지 못한 것" 목록은 모델에 주지 않는다(작업 54).
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(n.Payload, &payload); err != nil {
 		return actool.Errorf("node_payload_invalid"), nil

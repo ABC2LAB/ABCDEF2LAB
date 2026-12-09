@@ -164,6 +164,9 @@ python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declar
 [ $CD = 0 ] || { echo "crapi_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다. 사유는 위 attempts의 status·error·field"; exit 3; }
 }
 if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done out=$S — 회차 안 돌림. 설치는 떠 있다(내리기: bash $I/down.sh)"; exit 0; fi
+# 12/9 민준: 비교 회차는 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다. down.sh가 이 표시를 보고 chain/db_dump.py를 부르고,
+# 덤프가 실패하면 내리지 않는다. 흐름 확인용(flowcheck)은 덤프하지 않는다.
+[ "$PURPOSE" = compare ] && { printf '%s\n' "$S" > $R/dump-pending; echo "db_dump_pending $S"; }
 key_check() {
   # 닫힌 쪽 실패: 조회 실패·빈 값·None(한도 없는 키)·숫자 아님·$0.30 이하는 전부 멈춘다(유료 회차 전)
   local UO URC; UO=$(python3 -I -B $I/usage.py spent 2>/dev/null); URC=$?

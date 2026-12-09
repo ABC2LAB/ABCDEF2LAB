@@ -26,15 +26,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/auditcheckpoint"
-	"github.com/Autumn-27/artex/auditkeys"
 	pgdb "github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2checkpoint"
 	"github.com/Autumn-27/artex/e2host"
 	"github.com/Autumn-27/artex/e2proxy"
-	"github.com/Autumn-27/artex/evidencerevision"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/server"
 	"golang.org/x/crypto/bcrypt"
@@ -201,6 +197,12 @@ func runProductInstall(ctx context.Context, args []string, stdout, stderr io.Wri
 		if err = productPrepareAPIProjection(*root); err != nil {
 			return 1
 		}
+		// 갱신(update.sh)도 이 갈래로 온다. 새 이미지의 DB 스키마 변경을 적용하지 못하면 비0으로 끝난다. 런타임 서비스는 이 서비스가
+		// 성공한 뒤에만 새 런타임 컨테이너를 시작하므로 새 이미지가 옛 스키마 위에서 돌지 않는다(#1237).
+		if err = productUpdateInstalled(ctx, *root, productDatabasePasswordFile); err != nil {
+			fmt.Fprintln(stderr, "product_update_failed:", err)
+			return 1
+		}
 		fmt.Fprintln(stdout, "product_already_installed")
 		return 0
 	}
@@ -227,7 +229,7 @@ func runProductInstall(ctx context.Context, args []string, stdout, stderr io.Wri
 		return 2
 	}
 	if c.DatabasePasswordFile == "" {
-		c.DatabasePasswordFile = "/tmp/product-private/postgres-password"
+		c.DatabasePasswordFile = productDatabasePasswordFile
 	}
 	ip, e := netip.ParseAddr(c.DatabaseHost)
 	if e != nil || ip.String() != c.DatabaseHost || !managementReference.MatchString(c.DatabaseName) {
@@ -448,15 +450,7 @@ func productInstall(ctx context.Context, root string, c productInstallInput, hos
 		return errPreparation
 	}
 	defer admin.Close()
-	for _, m := range []func(context.Context, *sql.DB) error{auditcheckpoint.Migrate, auditkeys.Migrate, evidencerevision.Migrate, e2checkpoint.Migrate} {
-		if m(ctx, admin.DB) != nil {
-			return errPreparation
-		}
-	}
-	if c.TargetPolicy.Workflow != nil && diagnosisflow.Migrate(ctx, admin.DB) != nil {
-		return errPreparation
-	}
-	if admin.EnsureLLMUsageTable() != nil || admin.EnsureLLMRecordsTable() != nil {
+	if productMigrateDatabase(ctx, admin, c.TargetPolicy.Workflow != nil) != nil {
 		return errPreparation
 	}
 	var tasks int
@@ -865,6 +859,20 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 	if exec("GRANT SELECT, INSERT ON diagnostic_candidate_observations_v2 TO product_runtime") != nil ||
 		exec("GRANT SELECT ON diagnostic_candidate_observations_v2 TO product_api") != nil {
 		return errPreparation
+	}
+	// 범용 재현 검증 세션(llm/v2, 계약 selected-candidate-generic-verification §11): 계획·결정·업무 답은 관리 API만, 가설·모델 검토·
+	// 실행 결속은 실행 역할만 쓴다. 결속 트리거는 호출자 권한으로 상대 표를 읽으므로 서로 읽기만 준다. 수정·삭제 권한은 없다.
+	for _, table := range []string{"diagnostic_candidate_verification_round_plans", "diagnostic_candidate_verification_round_decisions",
+		"diagnostic_candidate_verification_round_answers"} {
+		if exec("GRANT SELECT, INSERT ON "+table+" TO product_api") != nil || exec("GRANT SELECT ON "+table+" TO product_runtime") != nil {
+			return errPreparation
+		}
+	}
+	for _, table := range []string{"diagnostic_candidate_verification_hypotheses", "diagnostic_candidate_verification_reviews",
+		"diagnostic_candidate_verification_round_executions"} {
+		if exec("GRANT SELECT, INSERT ON "+table+" TO product_runtime") != nil || exec("GRANT SELECT ON "+table+" TO product_api") != nil {
+			return errPreparation
+		}
 	}
 	// 원본 후보가 같은 탐색 intent에서 나온 사실만 확인한다. 그래프 전체
 	// 변경 권한은 제품 API에 주지 않는다.

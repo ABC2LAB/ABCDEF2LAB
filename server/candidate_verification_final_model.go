@@ -120,6 +120,8 @@ type candidateModelObservation struct {
 
 func modelObservation(row candidateverify.StoredObservationV2, withEvidence ...bool) candidateModelObservation {
 	out := candidateModelObservation{Source: row.Source, HeaderMode: row.HeaderMode}
+	// 비교용 경로 칸은 회차 끝 근거 고르기·기록 전용이다(이슈 #1214). 저장 관찰에는 남아도 모델 입력에는 싣지 않는다.
+	out.Source.Observation.RequestComparePath = ""
 	if len(withEvidence) == 1 && withEvidence[0] {
 		ev := candidateverify.RowResponseEvidence(row)
 		out.ResponseEvidence = &ev

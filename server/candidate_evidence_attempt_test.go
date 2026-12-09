@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
+	"github.com/Autumn-27/artex/e3contract"
 )
 
 // storeMultiRequestCandidate는 요청이 여러 건인 Bash 호출을 근거로 한 후보를 실제 저장소에 넣고 그 호출의 신뢰 결과를 돌려준다.
@@ -80,7 +81,9 @@ func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int6
 
 // 12/7 체인(d15dae17) VAmPI 책 BOLA 후보 45·19의 호출 모양(합성)을 실제 저장소·회차 마감·원본 관찰 읽기로 돌린다. 요청이 여러 건인
 // 호출은 회차 마감이 저장하지 않아 후속 검토가 observation_unavailable이었다(#1064 새 흐름에서 생긴 구멍). 이제 객체 수준 후보는
-// E② 짝 기록의 B 쪽 요청이 원본 관찰로 저장된다. 짝이 없거나 그 밖 유형이면 지금처럼 없다.
+// E② 짝 기록의 B 쪽 요청이 원본 관찰로 저장된다. 짝이 없으면 주장 자원과 같은 귀속 2xx 요청이 저장된다(2026-12-09, 소유는
+// 후속 검토가 확인). 주장이 없거나, 같은 호출의 객체 수준 후보가 둘이거나, 그 밖 유형이면 지금처럼 없다. 기능 수준 후보는 주장과
+// 같은 귀속 2xx 요청이 원본이다(12/9 체인 crAPI 후보 97 모양, 역할 정책은 후속 검토가 확인).
 func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	s, finding, _ := trafficEvidenceServer(t)
 	stored, err := s.m.pg.GetFinding(finding.FindingID)
@@ -93,9 +96,9 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	}
 	accountA, accountB := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	loginURL, listURL, bookURL, meURL := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
-	sharedURL, otherURL := strings.Repeat("5", 64), strings.Repeat("6", 64)
-	const bookPath, sharedPath, otherPath = "/books/v1/quartz-atlas", "/books/v1/shared-book", "/books/v1/other-book"
-	paths := map[string]string{loginURL: "/users/v1/login", listURL: "/books/v1", bookURL: bookPath, meURL: "/me", sharedURL: sharedPath, otherURL: otherPath}
+	sharedURL, otherURL, adminURL := strings.Repeat("5", 64), strings.Repeat("6", 64), strings.Repeat("7", 64)
+	const bookPath, sharedPath, otherPath, adminPath = "/books/v1/quartz-atlas", "/books/v1/shared-book", "/books/v1/other-book", "/admin/reports"
+	paths := map[string]string{loginURL: "/users/v1/login", listURL: "/books/v1", bookURL: bookPath, meURL: "/me", sharedURL: sharedPath, otherURL: otherPath, adminURL: adminPath}
 	login := &e2proxy.LoginAttemptObservation{}
 	// 후보 45 모양: A 로그인 → A 책 생성 → A 조회 → B 로그인 → B 조회(값이 A 트래픽에서 먼저 나옴).
 	pairID, pairCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-book-45", "IDOR/BOLA (Broken Object Level Authorization)", bookPath, paths, []e2proxy.HTTPObservation{
@@ -107,7 +110,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	})
 	// 같은 호출을 근거로 낸 그 밖 유형 후보: 짝으로 고른 관찰을 물려받지 않는다.
 	sameCallID, _ := storeMultiRequestCandidate(t, s, taskID, pairCall.Call.IntentID, "call-book-45", "information_disclosure", bookPath, paths, pairCall.Call.Observations)
-	// 후보 19 모양: A의 생성·조회에 계정 귀속이 없어 E② 짝 기록이 없다.
+	// 후보 19 모양: A의 생성·조회에 계정 귀속이 없어 E② 짝 기록이 없다. 주장한 책 조회를 B가 2xx로 받은 요청을 고른다.
 	noPairID, noPairCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", bookPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 39, AttemptRef: "attempt-39", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
 		{Sequence: 41, AttemptRef: "attempt-41", Method: "POST", StatusCode: 200, RequestURLDigest: listURL},
@@ -121,7 +124,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		{Sequence: 81, AttemptRef: "attempt-81", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: sharedURL, URLValueAccountRefs: []string{accountA}},
 	})
 	sharedSecondID, _ := storeMultiRequestCandidate(t, s, taskID, sharedCall.Call.IntentID, "call-book-shared", "BOLA — 다른 주장", sharedPath, paths, sharedCall.Call.Observations)
-	// 한 호출이 자원 X·Y를 읽었고 짝은 X에만 있는데 유일한 후보가 Y를 말한다: X의 관찰을 붙이지 않는다(#1155 이동찬 P1).
+	// 한 호출이 자원 X·Y를 읽었고 짝은 X에만 있는데 유일한 후보가 Y를 말한다: X의 관찰을 붙이지 않는다(#1155 이동찬 P1). Y는
+	// 짝이 없으니 Y 자기 요청(A 조회, 앞 시도)을 주장 요청으로 고른다.
 	wrongResourceID, wrongResourceCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-two-resources", "IDOR/BOLA (Broken Object Level Authorization)", otherPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 90, AttemptRef: "attempt-90", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: sharedURL},
 		{Sequence: 91, AttemptRef: "attempt-91", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: sharedURL, URLValueAccountRefs: []string{accountA}},
@@ -146,10 +150,31 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			{Sequence: 71, AttemptRef: "attempt-71", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
 			{Sequence: 72, AttemptRef: "attempt-72", Method: "GET", StatusCode: 200, RequestURLDigest: meURL},
 		})
+	// crAPI 후보 97·99 모양(합성): 기능 수준 후보가 로그인 뒤 여러 조회를 한 호출을 근거로 낸다. 같은 관리자 기능을 세션 없이도
+	// 불렀지만(귀속 없음) 일반 회원 B의 귀속 200 요청이 주장과 같아 그 시도가 원본이다(역할 정책은 후속 검토가 확인).
+	functionID, functionCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindFunction, "call-admin-report",
+		"BFLA (Broken Function Level Authorization)", adminPath, paths, []e2proxy.HTTPObservation{
+			{Sequence: 100, AttemptRef: "attempt-100", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
+			{Sequence: 101, AttemptRef: "attempt-101", Method: "GET", StatusCode: 200, RequestURLDigest: adminURL},
+			{Sequence: 102, AttemptRef: "attempt-102", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+			{Sequence: 103, AttemptRef: "attempt-103", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: adminURL},
+		})
+	// crAPI 후보 106 모양(합성): 주장한 기능 요청이 404뿐이라 그 기능을 불러 성공한 관찰이 없다. 지금처럼 원본이 없다.
+	functionFailedID, functionFailedCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindFunction, "call-admin-missing",
+		"BFLA (Broken Function Level Authorization)", adminPath, paths, []e2proxy.HTTPObservation{
+			{Sequence: 110, AttemptRef: "attempt-110", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
+			{Sequence: 111, AttemptRef: "attempt-111", Method: "GET", StatusCode: 404, RequestAccountRef: accountB, RequestURLDigest: adminURL},
+		})
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
-	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil,
-		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall}); err != nil {
+	// 시험 대상의 선언 객체 조회 틀(책 하나 조회): 짝 없는 책 경로 주장만 주장 요청으로 고른다(/me 등 틀 밖 주장은 고르지 않음).
+	// 회차 시작 때 감독자가 받은 틀을 회차 마감이 쓰는 경로 그대로 거친다.
+	supervisor := &FirstDiagnosisSupervisor{}
+	if err := supervisor.SetDeclaredObjectPaths([]string{"/books/v1/" + e3contract.IDPlaceholder}); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.saveRunRecord(t.Context(), s.m.pg.DB, taskID, state, nil, nil,
+		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall, functionCall, functionFailedCall}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(id int64) CandidateAccessObservation {
@@ -169,7 +194,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Fatalf("후보 49 모양: 원본 %+v, 다른 계정 참조 없음 %v", got.Original, got.CrossAccountReferenceAbsent)
 	}
 	for name, id := range map[string]int64{"pair": pairID, "same call other type": sameCallID, "no pair (unattributed POST)": noPairID,
-		"two object candidates": sharedFirstID, "wrong resource": wrongResourceID, "unclaimed": unclaimedID, "other type": otherID} {
+		"two object candidates": sharedFirstID, "wrong resource": wrongResourceID, "unclaimed": unclaimedID, "other type": otherID,
+		"function level": functionID, "function level failed": functionFailedID} {
 		if read(id).CrossAccountReferenceAbsent {
 			t.Errorf("%s: 다른 계정 참조 없음이 붙음", name)
 		}
@@ -186,21 +212,30 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			t.Fatalf("객체 수준 후보가 둘인 호출의 후보 %d에 원본 관찰이 생김: %+v", id, o)
 		}
 	}
-	if o := original(wrongResourceID); o != nil {
-		t.Fatalf("다른 자원을 말하는 후보에 짝 관찰이 붙음: %+v", o)
+	if o := original(wrongResourceID); o == nil || o.Source.Observation.AttemptRef != "attempt-92" || o.EvidencePick != candidateverify.EvidencePickClaim ||
+		o.EvidenceCandidateID != wrongResourceID {
+		t.Fatalf("Y를 말하는 후보의 원본이 Y 자기 요청이 아님(X 짝 관찰이 붙으면 안 됨): %+v", o)
 	}
 	if o := original(unclaimedID); o != nil {
 		t.Fatalf("주장 자원 없는 후보에 원본 관찰이 생김: %+v", o)
 	}
-	if o := original(noPairID); o != nil {
-		t.Fatalf("짝 기록 없는 객체 수준 후보에 원본 관찰이 생김: %+v", o)
+	if o := original(noPairID); o == nil || o.Source.Observation.AttemptRef != "attempt-44" || o.EvidencePick != candidateverify.EvidencePickClaim ||
+		o.EvidenceCandidateID != noPairID || o.Source.Observation.RequestAccountRef != accountB {
+		t.Fatalf("짝 기록 없는 객체 수준 후보의 원본이 주장한 B 조회가 아님: %+v", o)
 	}
 	if o := original(otherID); o != nil {
 		t.Fatalf("그 밖 유형 후보에 원본 관찰이 생김: %+v", o)
 	}
+	if o := original(functionID); o == nil || o.Source.Observation.AttemptRef != "attempt-103" || o.EvidencePick != candidateverify.EvidencePickFunctionClaim ||
+		o.EvidenceCandidateID != functionID || o.Source.Observation.RequestAccountRef != accountB {
+		t.Fatalf("기능 수준 후보의 원본이 주장한 B 기능 요청이 아님: %+v", o)
+	}
+	if o := original(functionFailedID); o != nil {
+		t.Fatalf("주장 기능 요청이 성공하지 않은 기능 수준 후보에 원본 관찰이 생김: %+v", o)
+	}
 	var count int
-	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("저장 관찰 수=%d err=%v, 기대 1(짝으로 고른 B 조회)", count, err)
+	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 4 {
+		t.Fatalf("저장 관찰 수=%d err=%v, 기대 4(짝으로 고른 B 조회, 주장 요청 둘, 기능 수준 주장 요청)", count, err)
 	}
 	// 기록 손상: '다른 계정 참조 없음' 칸은 정한 값 하나로, 근거를 기다리는 후보 행에만 붙는다. 어긋나면 회차 기록을 믿지 않는다.
 	var saved []byte
@@ -297,8 +332,12 @@ func TestPickedObservationStaysOutOfLLMPath(t *testing.T) {
 	picked := candidateverify.StoredObservationV2{Revision: 2, EvidencePick: candidateverify.EvidencePickPair}
 	picked.Source.CallRef = "call-book-45"
 	candidate := db.DiagnosticCandidate{CallRef: "call-book-45", Evidence: `{"trusted":{"call":{"observations":[{},{}]}}}`}
-	if bound, err := selectedOriginalObservation(candidate, []candidateverify.StoredObservationV2{picked}); err != nil || bound != nil {
-		t.Fatalf("고른 관찰이 llm 경로 원본이 됨: bound=%v err=%v", bound, err)
+	for _, by := range []string{candidateverify.EvidencePickPair, candidateverify.EvidencePickClaim, candidateverify.EvidencePickFunctionClaim} {
+		row := picked
+		row.EvidencePick = by
+		if bound, err := selectedOriginalObservation(candidate, []candidateverify.StoredObservationV2{row}); err != nil || bound != nil {
+			t.Fatalf("%s로 고른 관찰이 llm 경로 원본이 됨: bound=%v err=%v", by, bound, err)
+		}
 	}
 	unpicked := picked
 	unpicked.EvidencePick = ""

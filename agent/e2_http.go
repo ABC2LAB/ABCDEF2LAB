@@ -570,8 +570,10 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 }
 
 func encodeE2HTTPResult(result e2runner.Result, isError bool, controls ...E2HTTPControlView) actool.Result {
-	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력(원본 진단)은 바꾸지 않는다.
+	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력(원본 진단)은 바꾸지 않는다. 비교용 경로 칸도 회차 끝
+	// 근거 고르기 전용이라 뺀다(이슈 #1214). 사본이라 회차 끝에 다시 읽는 신뢰 결과는 그대로다.
 	result.Trusted.Call.ResponseEvidence = nil
+	result.Trusted.Call.Observations = e2proxy.ModelObservations(result.Trusted.Call.Observations)
 	var value any = result
 	if len(controls) > 0 {
 		value = struct {
@@ -784,6 +786,10 @@ func (w *Worker) executeE2HTTP(ctx context.Context, name string, taskID int64, a
 		toolset = newE2HTTPWorkerToolSet(ts, as, name, taskID, intent.ID)
 		base = append(toolset.WorkerTools(), base...)
 		bindings["submit_diagnostic_candidate"] = newE2DiagnosticCandidateTool(ts, binding, state, func() { toolset.writes.Facts++ })
+		// 시험 범위 기록(작업 54). 그 밖 유형 목표는 이 기록으로만 닫힌다.
+		if record := newCoverageTool(newCoverageDBStore(ts, as), taskID, intent.ID, name); record != nil {
+			bindings[coverageToolName] = record
+		}
 		if refresh := e2RefreshSessionBinding(binding); refresh != nil {
 			bindings["refresh_session"] = refresh
 		}
@@ -1164,16 +1170,19 @@ func constrainE2HTTPPlannerOptions(ctx context.Context, opts *agentcore.Options)
 	if opts == nil {
 		return ErrE2HTTPBinding
 	}
-	// 검색 도구는 Planner 도구를 고를 때 bound로 넣은 것만 다시 받는다. 설치가 켜지 않았으면 같은 이름이 있어도 뺀다.
-	var searchBound map[string]actool.CoreTool
-	if e2HTTPWebSearchFrom(ctx).Enabled() {
-		for _, t := range opts.Tools {
-			if t != nil && !isNilCoreTool(t) && t.Name() == e2HTTPWebSearchToolName {
-				searchBound = map[string]actool.CoreTool{e2HTTPWebSearchToolName: t}
-			}
+	// bound 도구는 Planner 도구를 고를 때(Plan) bound로 넣은 것만 다시 받는다. 검색 도구는 설치가 켜지 않았으면 같은 이름이
+	// 있어도 뺀다. 시험 범위 기록(작업 54)은 Plan이 자산 저장소가 있을 때만 넣는다(원본 도구에는 같은 이름이 없다).
+	bound := map[string]actool.CoreTool{}
+	searchEnabled := e2HTTPWebSearchFrom(ctx).Enabled()
+	for _, t := range opts.Tools {
+		if t == nil || isNilCoreTool(t) {
+			continue
+		}
+		if t.Name() == e2HTTPWebSearchToolName && searchEnabled || t.Name() == coverageToolName {
+			bound[t.Name()] = t
 		}
 	}
-	tools, err := diagnosisPlannerProfile.selectTools(opts.Tools, searchBound, nil)
+	tools, err := diagnosisPlannerProfile.selectTools(opts.Tools, bound, nil)
 	if err != nil {
 		return err
 	}

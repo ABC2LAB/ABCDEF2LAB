@@ -90,6 +90,14 @@ func seedAccessReview(t *testing.T, verdict string) confirmedAccessReview {
 // startExecution은 그 선택 요청에 새 후속 task와 실행 결속(객체 수준·owner_only)을 남긴다(준비 서비스가 실행을 열 때의 모양).
 func (c confirmedAccessReview) startExecution(t *testing.T, requestID int64) (followupTask int64, jobID, runRef string) {
 	t.Helper()
+	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
+		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), ReadDirection: report.AccessReadDirectionDeclaration, OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}
+	return c.startExecutionApplied(t, requestID, applied)
+}
+
+// startExecutionApplied는 startExecution과 같되 실행 결속의 적용 분류·정책 요약을 받는다.
+func (c confirmedAccessReview) startExecutionApplied(t *testing.T, requestID int64, applied AccessReviewApplied) (followupTask int64, jobID, runRef string) {
+	t.Helper()
 	created, err := c.server.m.CreateTask("synthetic access review followup", "synthetic", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -104,8 +112,6 @@ func (c confirmedAccessReview) startExecution(t *testing.T, requestID int64) (fo
 	runRef = "run-" + jobID
 	scope := transmit.Scope{TaskRef: created.ID, RunRef: runRef, CaseRef: c.digest, PolicyRef: "policy-" + jobID}
 	scopeRaw, _ := json.Marshal(scope)
-	applied := AccessReviewApplied{Class: report.AccessClassBOLA, DirectObjectReference: true, PolicyChoice: "owner_only",
-		PolicyOrigin: report.AccessPolicyOriginOperator, PolicyStatedBy: "ARTEX", PolicyStatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), ReadDirection: report.AccessReadDirectionDeclaration, OwnerAccountLabel: "tester-a", CrossAccountLabel: "tester-b"}
 	if err := StartAccessReviewExecution(t.Context(), c.server.m.pg.DB, requestID, followupTask, runRef, db.DiagnosticEvidenceDigest(string(scopeRaw)),
 		productMapSource().SHA256, strings.Repeat("c", 64), applied); err != nil {
 		t.Fatal("bound follow-up execution rejected:", err)

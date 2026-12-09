@@ -16,7 +16,8 @@ import (
 func ExecuteSelectedCandidateActions(ctx context.Context, manager *Manager, options FirstDiagnosisHTTPStartOptions,
 	taskID int64, runRef string, plan CandidateLLMPlan) ([]candidateverify.StoredObservationV2, error) {
 	if ctx == nil || ctx.Err() != nil || manager == nil || taskID <= 0 || runRef == "" ||
-		plan.Version != candidateLLMPlanV1 && plan.Version != candidateLLMPlanV2 || len(plan.Actions) < 1 || len(plan.Actions) > 3 ||
+		plan.Version != candidateLLMPlanV1 && plan.Version != candidateLLMPlanV2 && plan.Version != candidateRoundPlanV1 ||
+		len(plan.Actions) < 1 || len(plan.Actions) > 3 || plan.Version == candidateRoundPlanV1 && plan.AccountRef != "" ||
 		plan.MaxRequests != CandidateLLMPlanRequests(plan) ||
 		(plan.AccountRef == "") != (plan.AuthPreparation == nil) || !candidateVerificationOrigin.MatchString(plan.Origin) {
 		return nil, ErrCandidateExecutionBinding

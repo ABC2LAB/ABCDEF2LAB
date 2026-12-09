@@ -482,3 +482,20 @@ func TestProductAccessMapRowCap(t *testing.T) {
 		t.Fatalf("행 상한: %d %q IPC %d", status, code, len(endpoint.calls))
 	}
 }
+
+// 인증 없이 열림 판정(결정안 unauthenticated-owner-data-decision §3)도 세 검사가 yes인 확정이라 B 칸은 확정 그대로이고, 오라클
+// 사유를 그대로 실어 화면이 그 사유로 딱지·합계를 가른다(민준 결정 2026-12-09: 칸은 확정(빨강), 딱지 '인증 없이 열림',
+// 교차 확정 합계에서 빼고 따로 셈 — 화면 productMapTally 몫). 지도가 사유를 빼거나 다른 상태로 바꾸면 화면이 BOLA 확정으로 센다.
+func TestProductAccessMapCrossCellAnonymousOpenKeepsReason(t *testing.T) {
+	yes := oracle.StateYes
+	item := productMapItem(oracle.Confirmed, yes, yes, yes)
+	reasons := []string{string(oracle.ReasonPolicyDenyResolved), string(oracle.ReasonReadRolesStatedVerified), string(oracle.ReasonObjectAnonymousOwnerDataExposed)}
+	item.OracleReasonCodes = reasons
+	c := productMapCrossCell("tester-b", "note", []productVerdictListItem{item}, 0, "completed")
+	if c.State != productMapStateConfirmed || c.ProjectionError != nil {
+		t.Fatalf("인증 없이 열림 칸이 확정이 아님: %+v (오류 %q)", c, cellError(c))
+	}
+	if strings.Join(c.OracleReasonCodes, ",") != strings.Join(reasons, ",") {
+		t.Fatalf("오라클 사유: %v, 기대 %v", c.OracleReasonCodes, reasons)
+	}
+}

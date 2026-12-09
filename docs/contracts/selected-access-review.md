@@ -72,7 +72,8 @@
   지금 대상 판에 유효한 E③ 선언이 있고 그 종류의 조회 틀과 후보 경로 틀이 정확히 하나 맞음, 선언의 소유·교차 계정이 지금 자격 판에 `member`로
   진술됨(D2·D5), 대상 등록에 쓰기 동의·리셋 가능 표시가 있음(표식 생성은 상태 변경). 하나라도 없으면 step 1에 머물고 정책 확인 GET
   (`…/access-policy`)의 `missing`이 대기 사유를 준다(`policy_unresolved`(정책 필요·모름)·`policy_not_owner_only`·`policy_conflict`·
-  `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`), 모두 갖춰지면
+  `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
+  `anonymous_open_policy_needed`), 모두 갖춰지면
   `verification_ready: true`다(송신 승인 아님 — 실행은 선택이 있을 때만, 준비 서비스가 다시 본다). 대기는 판정이 아니다.
 
 ## 3. 정책 (확인 뒤 재사용, 답변은 송신 승인이 아님)
@@ -82,6 +83,12 @@
   규칙 — 재사용, 다시 묻지 않음, 정책 표시 ID `decl-<선언 digest 앞 32자리>`, 저널 판이 아니어서 그 답을 바꿀 때 `supersedes`로 쓰지 않는다).
   둘이 충돌하면(정책 저널은 public·공유인데 선언은 owner_only 등) 시작하지 않는다(`policy_conflict`). 저널 답이 '잘 모르겠어요'면 선언이 있어도
   재사용하지 않고 정책 질문을 그대로 둔다.
+- 선언 재사용으로 돈 후속 검토가 세션 없는 요청에도 열림(판단 불가 `object_public_response`)으로 끝났으면(그 후보의 현재 판정 근거 시도 기준),
+  선언 재사용을 멈추고 정책 질문을 다시 연다(`policy_needed` + 대기 사유 `anonymous_open_policy_needed`, 결정안
+  [unauthenticated-owner-data-decision](../unauthenticated-owner-data-decision.md) §3-4·§5). 선언만으로는 '인증 없이 열림'을 확정하지 않는다 —
+  선언이 틀린 공개 자원일 수 있어서다. 운영자가 그 경로를 소유자만이라고 답하면 정책 저널 답이 생겨 다음 고르기는 운영자 정책으로 돈다(판정이
+  세션 없는 응답의 소유자·데이터를 보고 확정을 가름). 공개라고 답하면 지금처럼 `policy_conflict`·`policy_not_owner_only`로 시작하지 않는다.
+  다시 고르는 건 운영자 몫이다(답변만으로 실행하지 않음). 운영자 정책으로 돈 시도가 현재 판정 근거가 되면 다시 묻지 않는다.
 - 정책 답변은 후속 검토에 결속되고 과거 회차의 동결 정책을 바꾸지 않는다. 저장 관찰만으로 과거 회차를 소급 확정하지 않는다(정책 유효 시점이
   관찰 뒤이므로 오라클 정책 검사가 통과하지 않는다) — 그래서 이 방법은 늘 새 후속 실행에서 판정한다.
 

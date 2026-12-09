@@ -88,6 +88,9 @@ type candidateAccessObservationView struct {
 	// valueOwners는 원본 관찰의 값 주인 기록(url_value_account_refs)을 원래 회차 결속 계정 판으로 푼 라벨이다(결정안 §1). 풀리지
 	// 않은 판은 빈 라벨로 남는다. 읽기 비교의 역할을 고르는 데만 쓰고 소유 근거가 아니다. 화면 응답에는 싣지 않는다.
 	valueOwners []string
+	// declarationPublic는 이 후보의 현재 판정 근거 시도가 선언 재사용 정책으로 돌아 세션 없는 요청에도 열림으로 끝났다는 뜻이다
+	// (server.CandidateAccessObservation.DeclarationPublicResponse). 화면 응답에는 싣지 않고 대기 사유로만 보인다.
+	declarationPublic bool
 }
 
 type candidateAccessPolicyView struct {
@@ -285,7 +288,8 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		waiting, _ = b.functionReviewReadiness(job, obs, c.ID, journal)
 	} else {
 		waiting, _ = b.accessReviewReadiness(job, obs, c.ID, journal)
-		if journal == nil && err == nil && !containsString(waiting, accessWaitDeclarationMissing) && !containsString(waiting, accessWaitDeclarationType) {
+		if journal == nil && err == nil && !containsString(waiting, accessWaitDeclarationMissing) && !containsString(waiting, accessWaitDeclarationType) &&
+			!containsString(waiting, accessWaitAnonymousOpenPolicy) {
 			// 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 owner_only면 그 확인을 재사용하고 다시 묻지 않는다(계약 selected-access-review §3).
 			decl := b.declarationFor(job)
 			if digest := accessDeclarationDigestOf(decl); digest != "" {
@@ -357,7 +361,8 @@ func (b *urlPreparationRuntime) candidateAccessObservation(job *diagnosisprep.Jo
 	}
 	o := read.Original.Source.Observation
 	view := &candidateAccessObservationView{Method: o.Method, AuthContext: o.RequestAuthContext, StatusCode: o.StatusCode,
-		queryKeys: append([]string(nil), o.RequestQueryKeys...), dataPaths: functionDataPathsOf(read.Original.ResponseEvidence)}
+		queryKeys: append([]string(nil), o.RequestQueryKeys...), dataPaths: functionDataPathsOf(read.Original.ResponseEvidence),
+		declarationPublic: read.DeclarationPublicResponse}
 	binding, err := openRunBinding(b.config.RunsDir, job.ID)
 	if err != nil {
 		return view

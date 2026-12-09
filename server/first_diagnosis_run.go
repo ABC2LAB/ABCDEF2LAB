@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosis"
@@ -144,7 +145,7 @@ func (s *FirstDiagnosisSupervisor) PersistRunOutcomeStoredStop(ctx context.Conte
 	if server.engine != nil && server.engine.e2HTTP != nil {
 		trusted = server.engine.e2HTTP.Results(task)
 	}
-	err := saveDiagnosisRunRecordGoal(ctx, s.m.pg.DB, mustFirstDiagnosisTaskNumber(task), state, server.FirstDiagnosisModelUsage(), result, s.goalDigests(), trusted)
+	err := s.saveRunRecord(ctx, s.m.pg.DB, mustFirstDiagnosisTaskNumber(task), state, server.FirstDiagnosisModelUsage(), result, trusted)
 	status, reason := diagnosisLogOutcome(ctx, err, "result_storage_failed")
 	stored := err == nil
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "result_save_finished", TaskID: mustFirstDiagnosisTaskNumber(task), RunRef: state.RunRef, Stage: "result_storage", Status: status, ReasonCode: reason, DurationMS: time.Since(startedAt).Milliseconds(), ResultStored: &stored})
@@ -210,6 +211,12 @@ func saveDiagnosisRunRecord(ctx context.Context, pool *sql.DB, task int64, state
 // saveDiagnosisRunRecordGoal은 saveDiagnosisRunRecord에 목표 SHA 칸을 더한다. 같은 task의 기록이 이미 있으면 목표 칸까지
 // 같아야 같은 기록으로 본다.
 func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, state requestApprovalRunState, model *llmpolicy.OpenRouterUsage, result *diagnosis.RunResult, goal *diagnosisGoalDigests, trusted ...[]e2runner.TrustedResult) error {
+	return saveDiagnosisRunRecordDeclared(ctx, pool, task, state, model, result, goal, nil, trusted...)
+}
+
+// saveDiagnosisRunRecordDeclared는 saveDiagnosisRunRecordGoal에 회차 시작 때 받은 선언 객체 조회 틀(objectPaths)을 더한다. 짝이
+// 없는 객체 수준 후보의 주장 요청은 그 틀에 맞아 객체 ID가 뽑힐 때만 원본으로 고른다(최민준 리뷰 2026-12-09). 틀이 없으면 고르지 않는다.
+func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int64, state requestApprovalRunState, model *llmpolicy.OpenRouterUsage, result *diagnosis.RunResult, goal *diagnosisGoalDigests, objectPaths []string, trusted ...[]e2runner.TrustedResult) error {
 	if ctx == nil || pool == nil || task <= 0 || !validDiagnosisRun(state) || !validDiagnosisRunResult(state, result) {
 		return ErrFirstDiagnosisOutcome
 	}
@@ -242,9 +249,12 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 	var noCrossReference map[int64]bool
 	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
-			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다(E② 짝 기록으로 프로그램이 고름). 못 고르면
-			// 그 호출은 지금처럼 저장하지 않는다(사용자 결정 2026-12-07).
-			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel)
+			// 요청이 여러 건인 호출은 접근통제 후보의 근거 시도 하나만 남긴다. 객체 수준: 주장 자원과 같은 E② 짝의 B 쪽 요청(사용자
+			// 결정 2026-12-07), 짝이 없으면 주장 자원이 선언한 객체 조회 틀에 맞을 때 그와 같은 귀속 2xx 요청(2026-12-09, 소유는 후속
+			// 검토가 확인). 기능 수준: 객체 수준 후보가 없는 호출에서 주장과 같은 귀속 2xx 요청(역할 정책은 후속 검토가 확인). 못 고르면
+			// 그 호출은 지금처럼 저장하지 않는다.
+			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel, candidateverify.FunctionLevelCandidate,
+				candidateverify.DeclaredObjectPath(objectPaths))
 			noCrossReference = candidateverify.CrossAccountReferenceAbsent(candidates, trusted[0], picks, candidateObjectLevel)
 			// 종류 칸과 값 주인 기록이 어긋난 후보를 센다(결정안 access-review-followup-decision §2). 종류는 칸 값 그대로이고
 			// 저장·판정에는 쓰지 않는다. 기록을 남기지 못해도 회차 마감을 막지 않는다.
@@ -478,13 +488,21 @@ type diagnosisRunResponse struct {
 }
 
 // diagnosisRunGoals는 목표 결론별 수다. 달성은 계획자 판단, 미결은 프로그램이 이룰 수 없다고 닫은 목표(판단 불가),
-// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·unknown)별 수다.
+// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·coverage_record_incomplete·coverage_check_unavailable·unknown)별 수다.
 type diagnosisRunGoals struct {
 	Total             int            `json:"total"`
 	Met               int            `json:"met"`
 	Unresolved        int            `json:"unresolved"`
 	Open              int            `json:"open"`
 	UnresolvedReasons map[string]int `json:"unresolved_reasons"`
+	// UnresolvedCoverage는 시험 범위 반복 거절로 미결이 된 목표의 "시험하지 못한 것" 목록이다(작업 54, 최민준 #1240).
+	UnresolvedCoverage []diagnosisRunCoverageGaps `json:"unresolved_coverage,omitempty"`
+}
+
+// diagnosisRunCoverageGaps는 미결 목표 하나(유형)와 그 목록이다.
+type diagnosisRunCoverageGaps struct {
+	Class string `json:"class"`
+	agent.CoverageGapRecord
 }
 
 func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
@@ -496,6 +514,9 @@ func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
 		case db.GoalStateAbandoned:
 			out.Unresolved++
 			out.UnresolvedReasons[g.reason]++
+			if g.gaps != nil {
+				out.UnresolvedCoverage = append(out.UnresolvedCoverage, diagnosisRunCoverageGaps{Class: g.class, CoverageGapRecord: *g.gaps})
+			}
 		default:
 			out.Open++
 		}
@@ -504,6 +525,17 @@ func diagnosisRunGoalsOf(goals []taskGoalConclusion) *diagnosisRunGoals {
 }
 
 // goalDigests는 실행 기록에 실을 목표 SHA 사본이다(정하지 않았으면 nil).
+// saveRunRecord는 이 감독자가 회차 시작 때 받은 목표 SHA·선언 객체 조회 틀로 회차 끝 기록을 쓴다.
+func (s *FirstDiagnosisSupervisor) saveRunRecord(ctx context.Context, pool *sql.DB, task int64, state requestApprovalRunState, model *llmpolicy.OpenRouterUsage, result *diagnosis.RunResult, trusted []e2runner.TrustedResult) error {
+	return saveDiagnosisRunRecordDeclared(ctx, pool, task, state, model, result, s.goalDigests(), s.declaredObjectPaths(), trusted)
+}
+
+func (s *FirstDiagnosisSupervisor) declaredObjectPaths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.objectPaths...)
+}
+
 func (s *FirstDiagnosisSupervisor) goalDigests() *diagnosisGoalDigests {
 	s.mu.Lock()
 	defer s.mu.Unlock()

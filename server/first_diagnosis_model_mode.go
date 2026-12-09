@@ -171,9 +171,10 @@ func (s *FirstDiagnosisSupervisor) ModelUsage() *llmpolicy.OpenRouterUsage {
 }
 
 // 고정 목표의 상한이다. 지금 준비 단계가 만드는 목표는 유형별 셋 이하이고, 한 목표는 조건 문장을 담은 몇 문장이다.
+// 목표 문장 상한은 고정 목표를 만드는 cmd 시험이 같은 값으로 확인하도록 내보낸다(넘으면 준비 서버가 실행을 거절).
 const (
 	maxFirstDiagnosisGoals         = 8
-	maxFirstDiagnosisGoalTextBytes = 2048
+	MaxFirstDiagnosisGoalTextBytes = 2048
 )
 
 // validFirstDiagnosisGoals는 호출자가 준 고정 목표를 다시 검사한다(빈 목록은 원본 분해라 허용).
@@ -183,7 +184,7 @@ func validFirstDiagnosisGoals(goals []agent.GoalSpec) bool {
 	}
 	for _, g := range goals {
 		text := strings.TrimSpace(g.Text)
-		if text == "" || len(text) > maxFirstDiagnosisGoalTextBytes || !utf8.ValidString(g.Text) || !utf8.ValidString(g.VulnClass) {
+		if text == "" || len(text) > MaxFirstDiagnosisGoalTextBytes || !utf8.ValidString(g.Text) || !utf8.ValidString(g.VulnClass) {
 			return false
 		}
 	}

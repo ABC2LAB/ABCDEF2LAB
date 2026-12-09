@@ -54,6 +54,8 @@ var diagnosisWorkerProfile = toolProfile{name: "diagnosis_worker", entries: []to
 	{name: "get_worker_trace", source: fromBase},
 	{name: "node_detail", source: fromBase},
 	{name: "submit_diagnostic_candidate", source: bound},
+	// 시험 범위 기록(작업 54). 자산 저장소가 있는 실행에서만 채운다.
+	{name: "record_coverage", source: bound},
 	// 시험 계정 세션이 있는 실행에만 채운다(C14 refresh_session). 세션 없는 실행(평가 포함)의 도구 목록은 그대로다.
 	{name: "refresh_session", source: bound},
 }}
@@ -70,6 +72,8 @@ var diagnosisPlannerProfile = toolProfile{name: "diagnosis_planner", entries: []
 	// 원본 목록에서 이름으로 바로 고르므로 바인딩과 상관없이 보였고, 12/1 crAPI 실제 회차에서 Planner가 "탐색 결과를
 	// 기다리겠다"며 goal_met을 불러 진단 11건에서 회차가 끝났다. 회차는 의도 소진·예산·시간·목표 증명으로 끝난다.
 	{name: "prove_goal", source: fromBase},
+	// 시험 범위 기록(작업 54). 그 밖 유형 목표의 prove_goal은 이 기록을 본다.
+	{name: "record_coverage", source: bound},
 	// 작업 제어(C27). Planner가 Worker 실행 중에도 돌므로 원본처럼 실행 중 작업을 멈추거나 방향을 고친다. kill_work로
 	// 진행 중 E② 호출이 끊기면 그 intent만 결과 불명으로 끝난다(C01 뒤, 결과 불명 송신은 다시 보내지 않음).
 	{name: "kill_work", source: fromBase}, {name: "steer_work", source: fromBase},

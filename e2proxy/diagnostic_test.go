@@ -40,11 +40,12 @@ func TestHTTPObservationBoundedIndependentProjection(t *testing.T) {
 		t.Fatalf("wrong projection %+v", first)
 	}
 	// 요청 대상 원문(경로·질의)은 대상 값이라 표시 전용 RequestTarget에만 남는다(절대규칙 2, 2026-11-26 DLP 폐기).
-	// 비교 키 RequestPath는 질의가 있으면 비운다. 본문·자격·응답 헤더 값은 여전히 싣지 않는다.
-	if first.RequestTarget != "/allowed/private-id?token=private-query" || first.RequestPath != "" {
+	// 비교 키 RequestPath는 질의가 있으면 비운다. 질의를 뺀 경로는 근거 고르기 전용 RequestComparePath에만 남는다(이슈 #1214).
+	// 본문·자격·응답 헤더 값은 여전히 싣지 않는다.
+	if first.RequestTarget != "/allowed/private-id?token=private-query" || first.RequestPath != "" || first.RequestComparePath != "/allowed/private-id" {
 		t.Fatalf("request target display: %+v", first)
 	}
-	first.RequestTarget = ""
+	first.RequestTarget, first.RequestComparePath = "", ""
 	raw, _ := json.Marshal(first)
 	for _, secret := range []string{"private-id", "private-query", "private-cookie", "private-body", "private-value"} {
 		if strings.Contains(string(raw), secret) {
@@ -208,21 +209,25 @@ func TestHTTPObservationRequestTargetDisplay(t *testing.T) {
 	if err := e.AddProtectedValues([]byte("control-secret"), []byte("two words")); err != nil {
 		t.Fatal(err)
 	}
+	// compare는 근거 고르기 전용 RequestComparePath다(이슈 #1214): 보낸 시도의 질의를 뺀 경로이고 RequestPath와 같은 상한·보호
+	// 검사를 거친다. 질의에만 보호 값이 있으면 경로는 남는다(질의는 싣지 않음).
 	cases := []struct {
-		name, url, want string
-		sent            bool
+		name, url, want, compare string
+		sent                     bool
 	}{
-		{"query", target.URL + "/allowed/items?id=7&q=a+b", "/allowed/items?id=7&q=a+b", true},
-		{"over-request-path-cap", target.URL + long, long, true},
-		{"over-target-cap", target.URL + tooLong, "", true},
-		{"denied-same-origin", target.URL + "/outside/x?y=1", "/outside/x?y=1", false},
-		{"denied-other-origin", "http://other.invalid:8080/x?y=1", "http://other.invalid:8080/x?y=1", false},
-		{"protected-encoded-query", target.URL + "/allowed/x?k=%63ontrol-secret", "", true},
-		{"protected-form-query", target.URL + "/allowed/x?k=two+words", "", true},
-		{"protected-encoded-form-query", target.URL + "/allowed/x?k=two%2Bwords", "", true},
-		{"protected-nested-form-query", target.URL + "/allowed/x?k=two%252Bwords", "", true},
-		{"protected-path", target.URL + "/allowed/control-secret", "", true},
-		{"protected-host", "http://control-secret.invalid/x", "", false},
+		{"query", target.URL + "/allowed/items?id=7&q=a+b", "/allowed/items?id=7&q=a+b", "/allowed/items", true},
+		{"over-request-path-cap", target.URL + long, long, "", true},
+		{"over-target-cap", target.URL + tooLong, "", "", true},
+		{"denied-same-origin", target.URL + "/outside/x?y=1", "/outside/x?y=1", "", false},
+		{"denied-other-origin", "http://other.invalid:8080/x?y=1", "http://other.invalid:8080/x?y=1", "", false},
+		{"protected-encoded-query", target.URL + "/allowed/x?k=%63ontrol-secret", "", "/allowed/x", true},
+		{"protected-form-query", target.URL + "/allowed/x?k=two+words", "", "/allowed/x", true},
+		{"protected-encoded-form-query", target.URL + "/allowed/x?k=two%2Bwords", "", "/allowed/x", true},
+		{"protected-nested-form-query", target.URL + "/allowed/x?k=two%252Bwords", "", "/allowed/x", true},
+		{"protected-path", target.URL + "/allowed/control-secret", "", "", true},
+		{"protected-encoded-path", target.URL + "/allowed/%63ontrol-secret?id=7", "", "", true},
+		{"protected-host", "http://control-secret.invalid/x", "", "", false},
+		{"plain", target.URL + "/allowed/plain", "/allowed/plain", "/allowed/plain", true},
 	}
 	for _, tc := range cases {
 		resp, _, err := call.Do(context.Background(), coreRequest(t, "GET", tc.url))
@@ -243,6 +248,13 @@ func TestHTTPObservationRequestTargetDisplay(t *testing.T) {
 		if o.RequestTarget != "" && !ValidRequestTarget(o.RequestTarget) {
 			t.Errorf("%s: invalid target shape %q", tc.name, o.RequestTarget)
 		}
+		// 질의가 없으면 비교용 경로는 RequestPath와 같고, 질의가 있으면 RequestPath는 비고 비교용 경로만 남는다.
+		if o.RequestComparePath != tc.compare || o.RequestPath != "" && o.RequestPath != o.RequestComparePath {
+			t.Errorf("%s: compare path %q (request path %q), want %q", tc.name, o.RequestComparePath, o.RequestPath, tc.compare)
+		}
+	}
+	if o := result.Observations[len(cases)-1]; o.RequestPath != "/allowed/plain" || o.RequestPathDigest == "" {
+		t.Fatalf("plain request lost its comparison key: %+v", o)
 	}
 	if o := result.Observations[0]; o.RequestPath != "" || o.Endpoint != "/allowed/{resource}" {
 		t.Fatalf("comparison key changed for query request: %+v", o)
@@ -277,5 +289,21 @@ func TestValidRequestTarget(t *testing.T) {
 		if got := ValidRequestTarget(tc.target); got != tc.want {
 			t.Errorf("%q: %t", tc.target, got)
 		}
+	}
+}
+
+// 모델 입력 사본은 비교용 경로 칸만 비우고 원본 관찰은 바꾸지 않는다(이슈 #1214).
+func TestModelObservationsDropsComparePathOnly(t *testing.T) {
+	if ModelObservations(nil) != nil {
+		t.Fatal("nil observations became non-nil")
+	}
+	in := []HTTPObservation{{AttemptRef: "a1", RequestPath: "/x", RequestComparePath: "/x"}, {AttemptRef: "a2", RequestComparePath: "/y", RequestTarget: "/y?id=7"}}
+	out := ModelObservations(in)
+	if len(out) != 2 || out[0].RequestComparePath != "" || out[1].RequestComparePath != "" || out[0].RequestPath != "/x" || out[1].RequestTarget != "/y?id=7" ||
+		out[0].AttemptRef != "a1" || out[1].AttemptRef != "a2" {
+		t.Fatalf("model copy: %+v", out)
+	}
+	if in[0].RequestComparePath != "/x" || in[1].RequestComparePath != "/y" {
+		t.Fatalf("model copy changed the original: %+v", in)
 	}
 }

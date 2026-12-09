@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -114,6 +116,57 @@ func TestURLDiagnosisGoalListsApprovedPaths(t *testing.T) {
 	}
 	if strings.Contains(urlDiagnosisGoal("https://owned.example", "", []string{"GET"}, nil, nil), "Approved paths") {
 		t.Fatal("no approved paths must not produce an empty list sentence")
+	}
+}
+
+// 실행 단계 감독자가 유효 선언의 경로 ID 조회 틀을 받아야 회차 마감의 주장 요청 고르기에 쓸 수 있다.
+// 선언이 없는 회차에는 이 설정을 건너뛴다. 준비 단계 감독자 설정만으로는 회차 기록에 닿지 않는다.
+func TestURLExecutionSupervisorBindsDeclaredObjectPaths(t *testing.T) {
+	r, _, target, _ := declarationTestTarget(t)
+	l := connectionTestProfile(r, r.records[target.ID])
+	book := "/app/notes/" + e3contract.IDPlaceholder
+	newBindings := func() urlSupervisorBindings {
+		return newURLSupervisorBindings(strings.Repeat("a", 64), strings.Repeat("b", 64), l)
+	}
+	configure := func(bindings urlSupervisorBindings) *server.FirstDiagnosisSupervisor {
+		t.Helper()
+		supervisor := &server.FirstDiagnosisSupervisor{}
+		d := &launchedDiagnosis{supervisor: supervisor}
+		if err := bindings.configureExecutionSupervisor(d, time.Now().Add(time.Minute), 0, server.FirstDiagnosisE3Hooks{}); err != nil {
+			t.Fatalf("실행 감독자 설정: %v", err)
+		}
+		return supervisor
+	}
+	if err := configure(newBindings()).SetDeclaredObjectPaths([]string{book}); err != nil {
+		t.Fatalf("선언 없는 실행 감독자에 경로 틀이 설정됨: %v", err)
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	bindings := newBindings()
+	if !slices.Equal(bindings.objectPaths, []string{book}) {
+		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", bindings.objectPaths)
+	}
+	// 준비 뒤 선언이 만료돼도 실행 감독자는 준비 때 붙잡은 경로 틀을 쓴다.
+	r.now = func() time.Time { return target.ExpiresAt }
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("만료된 선언이 새 실행에 남음: %v", got)
+	}
+	if err := configure(bindings).SetDeclaredObjectPaths([]string{book}); err == nil {
+		t.Fatal("준비 때 붙잡은 경로 ID 조회 틀이 실행 감독자에 설정되지 않음")
+	}
+	// Execute 전체는 외부 설치·모델이 필요하므로, 준비 때 만든 결속을 실행 감독자 호출에 그대로 쓰는 지점도 묶는다.
+	source, err := os.ReadFile("url_preparation_runtime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{
+		"bindings := newURLSupervisorBindings(goalCommonSHA, goalProductSHA, l)",
+		"bindings.configureExecutionSupervisor(d, closeAt, drain, e3Confirmation)",
+	} {
+		if !strings.Contains(string(source), call) {
+			t.Fatalf("Execute에서 준비·실행 감독자 결속이 끊김: %q", call)
+		}
 	}
 }
 
@@ -251,15 +304,19 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 		accounts []string
 		classes  []string
 	}{
-		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", ""}},
-		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", ""}},
-		{"no-accounts", nil, []string{""}},
+		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes}},
+		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes}},
+		{"no-accounts", nil, []string{agent.GoalClassOtherTypes}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goals := urlDiagnosisGoalSpecs(tc.accounts)
 			var classes []string
 			for _, g := range goals {
 				classes = append(classes, g.VulnClass)
+				// 준비 서버는 상한을 넘는 고정 목표가 있으면 실행을 거절한다(validFirstDiagnosisGoals).
+				if len(g.Text) > server.MaxFirstDiagnosisGoalTextBytes {
+					t.Fatalf("%q goal exceeds preparation limit: %d bytes", g.VulnClass, len(g.Text))
+				}
 				// 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다(발견이 없어도 닫힌다).
 				if !strings.Contains(g.Text, "This goal is met once that testing has been done, whether or not a vulnerability is found.") {
 					t.Fatalf("goal can only close on a finding: %q", g.Text)
@@ -288,16 +345,64 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalAccessControlTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalIDORTested) {
 						t.Fatalf("access control goal lost its tested condition: %q", g.Text)
 					}
-				default:
+				case agent.GoalClassOtherTypes:
 					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
 						t.Fatalf("other-type goal: %q", g.Text)
 					}
+					// 표면별 시험 목록은 제품 고정 목표에만 있다. 작업 목표 문장(원본(B)과 같은 본문)에는 없어야 한다.
+					if !strings.Contains(g.Text, goalOtherTypesCoverage+" "+goalMetWithoutFinding) || strings.Contains(common, goalOtherTypesCoverage) {
+						t.Fatalf("other-type goal coverage list: %q", g.Text)
+					}
+					// prove_goal은 이 목표를 시험 범위 기록·E② 전송 기록으로 확인한 뒤에만 받는다(최민준 리뷰 2026-12-09, 작업 54).
+					// 목표 문장은 그 확인과 같은 조건을 말해야 한다.
+					if !strings.Contains(g.Text, goalOtherTypesClosure) || !strings.Contains(g.Text, "record_coverage covers every endpoint asset") ||
+						!strings.Contains(g.Text, "an endpoint recorded as tried needs a request in this run") {
+						t.Fatalf("other-type goal closure: %q", g.Text)
+					}
+				default:
+					t.Fatalf("unexpected goal class %q", g.VulnClass)
 				}
 			}
 			if !slices.Equal(classes, tc.classes) {
 				t.Fatalf("goal classes %v, want %v", classes, tc.classes)
 			}
 		})
+	}
+}
+
+// 회차 마감의 주장 요청 고르기에 넘길 선언 틀은 경로 ID 조회 틀만이다(질의 ID 조회·빈 틀 제외, 같은 틀은 한 번).
+func TestDeclaredObjectReadPaths(t *testing.T) {
+	book, user := "/books/v1/"+e3contract.IDPlaceholder, "/users/v1/"+e3contract.IDPlaceholder
+	d := e3contract.Declaration{Types: []e3contract.TypeDeclaration{
+		{Type: "book", Read: e3contract.ReadSpec{PathTemplate: book}},
+		{Type: "book-copy", Read: e3contract.ReadSpec{PathTemplate: book}},
+		{Type: "order", Read: e3contract.ReadSpec{PathTemplate: "/orders", IDQuery: "order_id"}},
+		{Type: "empty"},
+		{Type: "user", Read: e3contract.ReadSpec{PathTemplate: user}},
+	}}
+	if got := declaredObjectReadPaths(d); !slices.Equal(got, []string{book, user}) {
+		t.Fatalf("선언 객체 조회 틀 = %v", got)
+	}
+	if got := declaredObjectReadPaths(e3contract.Declaration{}); got != nil {
+		t.Fatalf("선언 종류 없음 = %v", got)
+	}
+	if got := urlDeclaredObjectPaths(&urlLoadedProfile{}); got != nil {
+		t.Fatalf("제품 대상 아님 = %v", got)
+	}
+	r, _, target, _ := declarationTestTarget(t)
+	l := connectionTestProfile(r, r.records[target.ID])
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("선언 전 대상 = %v", got)
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	if got := urlDeclaredObjectPaths(l); !slices.Equal(got, []string{"/app/notes/" + e3contract.IDPlaceholder}) {
+		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", got)
+	}
+	r.now = func() time.Time { return target.ExpiresAt }
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("만료된 대상의 선언 틀 = %v", got)
 	}
 }

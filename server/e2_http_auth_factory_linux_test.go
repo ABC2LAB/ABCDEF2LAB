@@ -1273,6 +1273,25 @@ func TestE2HTTPModelLoginContrastProbe(t *testing.T) {
 	if got := lease.LoginAttempts.AccountAuth()["tester-a"]; got != loginattempt.AuthAuthenticated || anonymous.Load() != 1 {
 		t.Fatalf("대조 요청으로 성공 안 함: %s 세션 없는 GET=%d", got, anonymous.Load())
 	}
+	// 미확인 세션으로 보낸 그 GET은 보낼 때 귀속되지 않았다가, 대조로 성공이 서면 아직 열린 호출의 관찰이 tester-a로 귀속된다
+	// (늦은 귀속, 사용자 2026-12-09 M3). 성공을 세운 것은 세션 없는 같은 요청의 302이지 이 GET의 200이 아니다.
+	wantRef := CandidateAccountRevision("tester-a", pin.SHA256)
+	var dashRef string
+	for time.Now().Before(deadline) {
+		dashRef = ""
+		for _, o := range call.Result().Observations {
+			if o.Method == "GET" && o.StatusCode == 200 {
+				dashRef = o.RequestAccountRef
+			}
+		}
+		if dashRef != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if dashRef != wantRef {
+		t.Fatalf("확인 뒤 세션 GET이 계정으로 귀속되지 않음: %q", dashRef)
+	}
 	rows, _, err := readLoginAttemptRows(filepath.Join(policy.StateDir, E2HTTPLoginAttemptsFile))
 	if err != nil || len(rows) == 0 {
 		t.Fatal("기록 없음")

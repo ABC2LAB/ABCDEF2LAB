@@ -75,6 +75,12 @@ bash install/prepare_targets.sh            # 처음 한 번: NodeGoat 빌드(고
   validate-coupon에 보내 200·같은 코드가 아니면 체인이 멈춘다. 없는 임의 코드는 원본 crAPI가 500으로 답하므로 상태만 기록한다.
 - `up.sh`는 빌드 전에 제품 compose의 고정 서브넷이 이미 있는 Docker 망과 겹치는지 본다(`gates/subnet_overlap.py`, 읽기만).
   겹치면 겹친 망 이름·붙은 컨테이너 수를 찍고 멈춘다. 망·컨테이너는 지우지 않는다 — 주인을 확인하고 사람이 정리한 뒤 `down.sh`로 `private/`를 치우고 다시 올린다.
+- 비교 회차(`CHAIN_PURPOSE=compare`)는 `down.sh`가 내리기 전에 설치의 PG·Mongo DB를 회차 폴더 `db-dump/`에 덤프한다(`chain/db_dump.py`:
+  PG는 DB마다 `pg_dump -Fc`와 비밀번호 뺀 globals, Mongo는 `mongodump --archive --gzip`). 덤프에는 DB 내용(자격·대상 응답)이 그대로 들어가므로
+  폴더 0700·파일 0600이고, 덤프 밖(`manifest.json`·출력)에는 서비스·DB 이름·크기·sha256·종료 코드만 남는다. 덤프가 실패하면 내리지 않는다
+  (볼륨 그대로, 원인은 `db-dump/manifest.json`). 덤프 없이 내리려면 사람이 정해서 `JINDO_DOWN_WITHOUT_DUMP=1 bash install/down.sh`.
+  체인이 앞 대상 서비스를 멈춰 두므로 멈춘 DB 컨테이너도 잠깐 켜서(준비 기다림 상한 `JINDO_DB_DUMP_START_WAIT`, 기본 120초) 뜨고 다시 멈춘다
+  (manifest 항목에 `was_state`·`restopped`). 켜지 못하거나 준비가 안 되면 실패다.
 - 설치만 띄워 대상 등록·선언까지 확인하려면(회차 없음, 모델 키 안 넣음):
 
 ```bash
@@ -217,6 +223,7 @@ bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실�
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
+bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 
 ## 8. 같이 쓰는 기계에서

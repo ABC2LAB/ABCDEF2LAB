@@ -150,6 +150,15 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 	if in.GoalText != "" {
 		w.paragraph("Normal", in.GoalText)
 	}
+	for _, sec := range in.GoalGaps {
+		w.paragraph("Normal", sec.Title)
+		for _, item := range sec.Items {
+			w.paragraph("Normal", "- "+item)
+		}
+		if sec.Omitted > 0 {
+			w.paragraph("Normal", fmt.Sprintf("이 밖에 %d개는 기록 상한을 넘어 이름을 남기지 않았습니다.", sec.Omitted))
+		}
+	}
 	if in.SourceFailures > 0 {
 		w.paragraph("Normal", fmt.Sprintf("근거 불러오기 실패: %d건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.", in.SourceFailures))
 	}
