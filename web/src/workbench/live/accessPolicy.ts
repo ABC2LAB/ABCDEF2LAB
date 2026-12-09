@@ -17,6 +17,9 @@ export type AccessPolicyStatus =
   | "observation_unavailable"
   // 객체 수준 후보인데 그 호출에 등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음(자동 검증 경로 없음 — 수동 검토)
   | "cross_account_reference_absent"
+  // 기능 수준 후보인데 그 호출에 주장한 요청이 없음 / 있지만 하나도 2xx가 아님(성공 근거 없음 — 수동 검토)
+  | "function_claim_absent"
+  | "function_claim_unsuccessful"
   | "policy_needed"
   | "policy_unknown"
   | "policy_available";
@@ -136,6 +139,8 @@ const STATUSES: readonly AccessPolicyStatus[] = [
   "kind_ambiguous",
   "observation_unavailable",
   "cross_account_reference_absent",
+  "function_claim_absent",
+  "function_claim_unsuccessful",
   "policy_needed",
   "policy_unknown",
   "policy_available",

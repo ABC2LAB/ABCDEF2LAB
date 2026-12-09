@@ -370,6 +370,27 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
   });
 
+  it.each([
+    "function_claim_absent",
+    "function_claim_unsuccessful",
+  ])("주장한 기능 요청이 없거나 성공하지 않은 기능 수준 후보(%s)는 질문 없이 수동 검토로 보인다(후보 47·106 모양)", async (status) => {
+    const manual = {
+      ...fnNeeded(),
+      status,
+      observation: null,
+      missing: ["policy_unresolved", "followup_review_not_available"],
+    };
+    expect(parseCandidateAccessPolicy(manual).status).toBe(status);
+    expect(() => parseCandidateAccessPolicy({ ...manual, kind: undefined })).toThrow(AccessPolicyShapeError);
+    api.mockResolvedValueOnce(manual as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-106" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("수동 검토")).toBeInTheDocument();
+    expect(within(box).queryByText("실제 관찰")).toBeNull();
+    expect(within(box).queryAllByRole("button")).toHaveLength(0);
+    expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
+  });
+
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {
     api.mockResolvedValueOnce({
       ...needed(),

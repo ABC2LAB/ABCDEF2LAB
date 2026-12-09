@@ -26,6 +26,9 @@ type CandidateAccessObservation struct {
 	// CrossAccountReferenceAbsent는 Original이 없는 까닭이 '그 호출에 다른 계정 객체를 가리킨 요청 없음'이라는 회차 끝 기록이다
 	// (report.CandidateAssessment). Original이 있으면 늘 거짓이다.
 	CrossAccountReferenceAbsent bool
+	// FunctionClaimUnavailable은 Original이 없는 까닭이 기능 수준 후보의 '주장 요청 없음'(absent)·'주장 요청이 성공하지 않음'
+	// (unsuccessful)이라는 회차 끝 기록이다(report.CandidateAssessment). Original이 있으면 늘 비어 있다.
+	FunctionClaimUnavailable string
 	// DeclarationPublicResponse는 이 후보의 현재 판정 근거 시도(diagnostic_candidate_access_review_decisive)가 선언 재사용 정책
 	// (policy_origin=declaration)으로 돌았고 판단 불가·object_public_response(세션 없는 요청에도 열림)로 끝났다는 뜻이다. 결정안
 	// unauthenticated-owner-data-decision §3-4: 선언만으로는 확정하지 않고 그 후보의 정책 질문을 운영자에게 다시 연다.
@@ -70,10 +73,12 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 		return CandidateAccessObservation{}, false, ErrCandidateAccessObservation
 	}
 	if run != nil && run.State == report.DiagnosticRunCompleted && run.RunRef == candidate.RunRef {
-		// 회차 끝 기록의 '다른 계정 참조 없음'은 저장 관찰이 하나도 없는 회차에도 남는다(그 호출의 관찰은 원래 저장하지 않는다).
+		// 회차 끝 기록의 '다른 계정 참조 없음'·'주장 요청' 까닭은 저장 관찰이 하나도 없는 회차에도 남는다(그 호출의 관찰은 원래
+		// 저장하지 않는다).
 		for _, a := range run.CandidateAssessments {
 			if a.CandidateID == candidate.ID && a.EvidenceDigest == candidate.EvidenceDigest {
 				out.CrossAccountReferenceAbsent = a.CrossAccountReferenceAbsent
+				out.FunctionClaimUnavailable = a.FunctionClaimUnavailable
 			}
 		}
 	}
@@ -101,6 +106,7 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 	if out.Original != nil {
 		// 고른 관찰이 있으면 까닭 기록은 쓰지 않는다(기록이 어긋났으면 관찰 쪽이 맞다).
 		out.CrossAccountReferenceAbsent = false
+		out.FunctionClaimUnavailable = ""
 	}
 	return out, true, tx.Commit()
 }
