@@ -24,6 +24,9 @@ const (
 	StepReadObjectPathCount       = "read_object_path_count"
 	StepReadObjectPathShape       = "read_object_path_shape"
 	StepReadObjectIDNeedsEscape   = "read_object_id_needs_escape"
+	// 인증 없이 열림 확정(결정안 unauthenticated-owner-data-decision §3-6)은 세션 없는 조회까지 다시 봐야 고쳐짐을 말할 수 있다.
+	// 그 조회를 더하기 전에는 교차 계정만 막힌 것을 고쳐짐으로 적지 않도록 계획을 만들지 않는다.
+	StepAnonymousOpenNotSupported = "anonymous_open_not_supported"
 )
 
 // PlanSteps는 PrepareDetail이 낼 수 있는 거절 단계 전부다(이름이 겹치지 않는지 시험이 본다).
@@ -32,5 +35,5 @@ var PlanSteps = []string{
 	StepOriginalAccountUnknown, StepAccountRevisionChanged, StepCreateIDFieldMissing, StepCreatedObjectConflict, StepCreatedObjectMissing,
 	StepCreatedObjectNeedsEscape, StepReadPathInvalid, StepScopeNotAllowed,
 	StepReadNotComparable, StepReadQueryID, StepReadDirectionMissing, StepReadDirectionPairMismatch, StepReadObjectPathCount,
-	StepReadObjectPathShape, StepReadObjectIDNeedsEscape,
+	StepReadObjectPathShape, StepReadObjectIDNeedsEscape, StepAnonymousOpenNotSupported,
 }

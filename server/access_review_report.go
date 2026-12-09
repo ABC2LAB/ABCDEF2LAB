@@ -110,8 +110,9 @@ type candidateAccessDirectionView struct {
 	CrossAccountLabel string `json:"cross_account_label"`
 }
 
-// candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목과 같은 값). ReadDirection은 프로그램 출처 객체 수준 분류에
-// 방향 기록이 있을 때만 있다.
+// candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목에 보이는 분류와 같은 값, report.AccessClassShown). 현재 판정
+// 근거 시도의 오라클 사유에 인증 없이 열림 사유가 있으면 Class는 결속 분류(bola)가 아니라 anonymous_open이다. ReadDirection은
+// 프로그램 출처 객체 수준 결속에 방향 기록이 있을 때만 있다(보이는 분류가 anonymous_open이어도 비교한 방향은 그대로 보인다).
 type candidateAccessClassView struct {
 	Class                 string                        `json:"class"`
 	DirectObjectReference bool                          `json:"direct_object_reference"`
@@ -134,14 +135,19 @@ func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.Di
 	var direct, readOnly, reused sql.NullBool
 	var statedAt sql.NullTime
 	var direction accessReviewDirectionColumns
+	var observed sql.NullBool
+	var result []byte
 	err := tx.QueryRowContext(ctx, `SELECT q.method,x.followup_task_id,x.access_class,x.direct_object_reference,x.policy_choice,
-x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at,x.read_direction,x.owner_account_label,x.cross_account_label
+x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at,x.read_direction,x.owner_account_label,x.cross_account_label,
+e.e3_target_observed,e.e3_result
 FROM diagnostic_candidate_verification_requests q
-LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id WHERE q.task_id=$1 AND q.candidate_id=$2
+LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id
+LEFT JOIN LATERAL (SELECT v.e3_target_observed,v.e3_result FROM diagnostic_candidate_verification_events v
+	WHERE v.request_id=q.id ORDER BY v.step DESC LIMIT 1) e ON true WHERE q.task_id=$1 AND q.candidate_id=$2
 AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 	(SELECT max(r.id) FROM diagnostic_candidate_verification_requests r WHERE r.task_id=$1 AND r.candidate_id=$2))`,
 		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
-		&direction.direction, &direction.owner, &direction.cross)
+		&direction.direction, &direction.owner, &direction.cross, &observed, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
 	}
@@ -169,7 +175,16 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 		if !selected.Valid() || !review.Valid(selected) {
 			return nil, ErrAccessReview
 		}
-		view.Class, view.DirectObjectReference, view.Source = selected.Class, selected.DirectObjectReference, selected.Source
+		accessResult, err := readAccessReviewResult(observed, result)
+		if err != nil {
+			return nil, err
+		}
+		var reasons []string
+		if accessResult != nil {
+			reasons = accessResult.OracleReasons
+		}
+		shown := report.AccessClassShown(&selected, reasons)
+		view.Class, view.DirectObjectReference, view.Source = shown.Class, shown.DirectObjectReference, shown.Source
 		if review.ReadDirection != "" {
 			view.ReadDirection = &candidateAccessDirectionView{Direction: review.ReadDirection,
 				OwnerAccountLabel: review.OwnerAccountLabel, CrossAccountLabel: review.CrossAccountLabel}

@@ -5,6 +5,8 @@
 
 import { apiFetch } from "@/lib/diagnosis/api";
 
+import { ACCESS_ORACLE_REASON_CODES } from "./candidateVerification";
+
 export const PRODUCT_VERDICTS_FORMAT = "jindo.workbench-product-verdicts/v1";
 /** 서버 고정 제목(OD11 제품 제목). */
 export const PRODUCT_VERDICTS_TITLE = "제품 확정 단계 판정";
@@ -91,24 +93,13 @@ const CONFIRMATION_STATUSES = new Set<string>([
   "confirmation_integrity_failed",
   "unreadable",
 ]);
-/** 오라클 사유(oracle/model.go JudgeReason, server accessMapReason 과 같은 목록). */
-const ORACLE_REASONS = new Set<string>([
-  "policy_deny_resolved",
-  "policy_allows",
-  "sharing_or_delegation_allows",
-  "expected_access_policy_missing",
-  "expected_access_policy_invalid",
-  "expected_access_unknown",
-  "sharing_or_delegation_unknown",
-  "subjects_distinct_verified",
-  "subject_not_verified",
-  "subjects_not_distinct",
-  "data_nontrivial_match",
-  "data_no_match",
-  "data_reflection_present",
-  "data_template_present",
-  "data_unverifiable",
-]);
+/**
+ * 오라클 사유. 서버 제품 판정 읽기(finding_verdict_detail verifyProductVerdictDetail)가 받는 oracle.KnownReason 과 같은 목록이다
+ * (#1198 뒤 읽기 기반 · 기능 수준 판정도 온다). 표식 판정만 아는 옛 목록(server accessMapReason)을 쓰면 읽기 기반 확정이 하나만
+ * 있어도 제품 판정 목록 · 제품 접근통제 지도 응답 전체를 형식 오류로 버렸다. 후보 검증 결과 사유와 같은 목록을 쓰고, 그 목록은
+ * report/access_result.go 와 같은지 시험이 본다.
+ */
+const ORACLE_REASONS = new Set<string>(ACCESS_ORACLE_REASON_CODES);
 
 const TOP_KEYS = ["format", "task_id", "source_kind", "title", "policy_source", "confirmation", "items"];
 const POLICY_KEYS = ["ref", "digest_sha256", "target_approval_revision", "owner_account_label", "cross_account_label"];

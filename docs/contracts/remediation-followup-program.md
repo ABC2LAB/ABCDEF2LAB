@@ -8,6 +8,8 @@
 - 대상: **E③가 CONFIRMED로 확정한 소유자 전용 종류**의 조회 하나.
   - 종류 선언이 `Confirmable()`(소유자 전용이고 표식 칸이 소유자 전용 필드)이어야 한다.
   - 모델 후보 BOLA·공유 종류·그 밖의 유형은 `class_not_supported`다.
+  - "인증 없이 열림"(`object_anonymous_owner_data_exposed`) 확정도 지금은 `class_not_supported`다(거절 단계 `anonymous_open_not_supported`).
+    고쳐짐을 말하려면 세션 없는 조회도 막혔는지 봐야 하는데 아직 그 조회를 보내지 않는다([결정안](../unauthenticated-owner-data-decision.md) §3-6).
 - 다시 보내는 것은 원래 회차 동결 선언의 신원 확인 GET과 조회 GET(`read.path_template` + 원래 객체 ID)뿐이다.
   - 쓰기·표식 생성은 없다. 그래서 E③ 리셋 게이트(리셋 확인·잔존 표식 점검)를 거치지 않는다.
   - 새 E② 권한과 송신 직전 검사는 그대로 거친다.

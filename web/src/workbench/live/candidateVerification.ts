@@ -142,7 +142,11 @@ export type VerificationPage = {
  * IDOR 는 BOLA 의 세부 표시다(따로 세지 않음). source 가 program 이면 고른 후속 검토가 실제로 비교한 종류, candidate 면 최초 후보 표기.
  */
 export type AccessClass = {
-  class: "bola" | "bfla";
+  /**
+   * anonymous_open 은 결속 분류가 아니라 보이는 분류다(report.AccessClassShown): 현재 판정 근거 시도의 오라클 사유에
+   * object_anonymous_owner_data_exposed 가 있으면 서버가 bola 대신 이 값을 준다(BOLA 로 부르지 않음, 결정안 §3 · §7)
+   */
+  class: "bola" | "bfla" | "anonymous_open";
   directObjectReference: boolean;
   source: "candidate" | "program";
   /** 객체 수준 후속 검토가 비교한 계정 방향(결정안 §1). 프로그램 출처 BOLA 에 기록이 있을 때만 */
@@ -161,8 +165,18 @@ export function accessDirectionText(d: AccessReadDirection): string {
   return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }
 
+/**
+ * 화면에 그릴 비교 방향(보고서 report/access_class.go AccessDirectionText 와 같은 규칙). 인증 없이 열림은 근거가 세션 없는
+ * 요청이라 '교차 계정 B'가 'B 계정으로 읽힘'처럼 읽히므로 그리지 않는다(#1218 재상님 확정). 파서는 방향을 그대로 받는다.
+ */
+export function accessDirectionShown(c: AccessClass): AccessReadDirection | undefined {
+  return c.class === "anonymous_open" ? undefined : c.readDirection;
+}
+
 /** 보고서(report/access_class.go Text)와 같은 문구 */
 export function accessClassText(c: AccessClass): string {
+  // 판정 사유에서 나온 분류라 늘 재현 검증 판정이다(문구는 #1218 재상님 확정)
+  if (c.class === "anonymous_open") return "인증 없이 열림 — 재현 검증 판정";
   let label = "BFLA(기능 수준 권한 위반)";
   if (c.class === "bola")
     label = c.directObjectReference
@@ -198,13 +212,17 @@ function accessClassOf(v: unknown): AccessClass | null {
   const withDirection = keys.includes("read_direction");
   if (keys.length !== (withDirection ? 4 : 3)) invalid();
   const { class: c, direct_object_reference: d, source } = v;
-  if ((c !== "bola" && c !== "bfla") || typeof d !== "boolean" || (source !== "candidate" && source !== "program"))
+  if (
+    (c !== "bola" && c !== "bfla" && c !== "anonymous_open") ||
+    typeof d !== "boolean" ||
+    (source !== "candidate" && source !== "program")
+  )
     invalid();
-  // BFLA 에는 직접 객체 참조 세부 표시가 없다
-  if (c === "bfla" && d) invalid();
+  // BFLA · 인증 없이 열림에는 직접 객체 참조 세부 표시가 없다
+  if (c !== "bola" && d) invalid();
   if (!withDirection) return { class: c, directObjectReference: d, source };
-  // 비교 방향은 프로그램이 실제로 비교한 객체 수준 분류에만 있다
-  if (c !== "bola" || source !== "program") invalid();
+  // 비교 방향은 프로그램이 실제로 비교한 객체 수준 결속에만 있다(인증 없이 열림도 객체 수준 비교의 판정이다)
+  if (c === "bfla" || source !== "program") invalid();
   return { class: c, directObjectReference: d, source, readDirection: accessDirectionOf(v.read_direction) };
 }
 
@@ -286,6 +304,7 @@ export const ACCESS_ORACLE_REASON_CODES = [
   "function_public_response",
   "function_template_response",
   "object_access_denied",
+  "object_anonymous_owner_data_exposed",
   "object_audit_incomplete",
   "object_data_no_match",
   "object_denied_with_owner_data",

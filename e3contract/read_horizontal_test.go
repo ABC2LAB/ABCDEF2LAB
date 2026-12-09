@@ -518,3 +518,64 @@ func TestReadHorizontalQueryAndEncodedObjects(t *testing.T) {
 		}
 	}
 }
+
+// 인증 없이 열림(결정안 docs/unauthenticated-owner-data-decision.md §3·§10): 운영자가 그 경로에 직접 소유자 전용이라고 답했고
+// 세션 없는 응답도 A 소유·같은 소유자 전용 데이터면 확정하고 BOLA 사유를 내지 않는다. 보내는 요청은 바뀌지 않는다.
+func TestReadHorizontalAnonymousOpen(t *testing.T) {
+	anon := key(e3contract.PurposeObjectRead, e3contract.RoleAnonymous, "order")
+	cross := key(e3contract.PurposeObjectRead, e3contract.RoleCross, "order")
+	want := []string{"e3_identity/owner", "e3_identity/cross", "e3_object_read/owner", "e3_object_read/cross", "e3_object_read/anonymous",
+		"e3_identity/cross"}
+	f := newReadFixture(t)
+	f.in.PolicyOperatorStated = true
+	f.fake.Behaviors[anon] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"}
+	v := readVerdict(t, f.run(t))
+	if v.Value != oracle.Confirmed || !hasOracleReason(v, oracle.ReasonObjectAnonymousOwnerDataExposed) ||
+		hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) || hasOracleReason(v, oracle.ReasonObjectPublicResponse) || !v.TargetObserved {
+		t.Fatalf("인증 없이 열림 확정 아님: %s %v", v.Value, v.OracleReasons)
+	}
+	if got := verticalCalls(f.fake.Calls()); !slices.Equal(got, want) {
+		t.Fatalf("요청 순서 %v, 기대 %v", got, want)
+	}
+	// 선언 진술 재사용(운영자 직접 답 아님)이면 지금처럼 판단 불가이고 보내는 요청도 같다(§10-2).
+	f = newReadFixture(t)
+	f.fake.Behaviors[anon] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"}
+	if v := readVerdict(t, f.run(t)); v.Value != oracle.Undecidable || !hasOracleReason(v, oracle.ReasonObjectPublicResponse) {
+		t.Fatalf("선언 출처인데 판단 불가가 아님: %s %v", v.Value, v.OracleReasons)
+	}
+	if got := verticalCalls(f.fake.Calls()); !slices.Equal(got, want) {
+		t.Fatalf("선언 출처 요청 순서 %v", got)
+	}
+	// 세션 없는 응답이 근거가 못 되는 경우(§10-3): 소유자 전용 칸 없음·소유자 칸 다름·소유자 칸 없음·값 다름·ID 되돌림·오류 응답.
+	for name, b := range map[string]e3fake.Behavior{
+		"소유자 전용 칸 없음": {OwnerID: "user-a"},
+		"소유자 칸 다른 계정": {Data: "addr-a", OwnerID: "user-c"},
+		"소유자 칸 B":     {Data: "addr-a", OwnerID: "user-b"},
+		"소유자 칸 없음":    {Data: "addr-a"},
+		"값 다름":        {Data: "summary", OwnerID: "user-a"},
+		"ID 되돌림":      {Data: "addr-a", OwnerID: "user-a", Reflected: true},
+		"오류 응답":       {Status: 200, Normal: oracle.StateNo, Data: "addr-a", OwnerID: "user-a"},
+		"서버 오류":       {Status: 500, Normal: oracle.StateNo},
+	} {
+		f := newReadFixture(t)
+		f.in.PolicyOperatorStated = true
+		f.fake.Behaviors[anon] = b
+		if v := readVerdict(t, f.run(t)); v.Value == oracle.Confirmed {
+			t.Errorf("%s: 확정됨 %v", name, v.OracleReasons)
+		}
+	}
+	// 세션 없음 거부(401)는 운영자 답이어도 지금처럼 BOLA 확정이다(§10-4).
+	f = newReadFixture(t)
+	f.in.PolicyOperatorStated = true
+	if v := readVerdict(t, f.run(t)); v.Value != oracle.Confirmed || !hasOracleReason(v, oracle.ReasonObjectOwnerDataExposed) {
+		t.Fatalf("세션 없음 거부인데 BOLA 확정 아님: %s %v", v.Value, v.OracleReasons)
+	}
+	// 교차가 막히면 세션 없는 대조를 보내지 않는다(§10-5, 운영자 답이어도).
+	f = newReadFixture(t)
+	f.in.PolicyOperatorStated = true
+	f.fake.Behaviors[cross] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo}
+	f.fake.Behaviors[anon] = e3fake.Behavior{Data: "addr-a", OwnerID: "user-a"}
+	if v := readVerdict(t, f.run(t)); v.Value == oracle.Confirmed || slices.Contains(verticalCalls(f.fake.Calls()), "e3_object_read/anonymous") {
+		t.Fatalf("교차 막힘인데 세션 없는 대조를 보냈거나 확정: %s %v", v.Value, verticalCalls(f.fake.Calls()))
+	}
+}
