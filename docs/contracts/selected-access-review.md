@@ -164,15 +164,24 @@
   확인용, 요청에 넣지 않음) → 다시 로그인 → A·B 신원 → A 객체 조회 → (A 정상·소유자=A일 때만) B 객체 조회 → (B가 A 소유 객체의 같은
   소유자 전용 데이터를 정상으로 받았을 때만) 세션 없음 대조 → B 신원 재확인(같은 주체면 세션 결속, A 주체면 섞임). 앞 단계가 판정에 쓸 수
   없으면 뒤 요청을 보내지 않는다. 결과 불명은 다시 보내지 않는다.
-- **판정**: 순수 판정기 `oracle.EvaluateRead`(`bola-read-oracle/v1`). 정책·신원 검사는 표식 판정과 같은 함수이고, 데이터 검사는 A 정상·
+- **판정**: 순수 판정기 `oracle.EvaluateRead`(`bola-read-oracle/v2`). 정책·신원 검사는 표식 판정과 같은 함수이고, 데이터 검사는 A 정상·
   소유 근거(A 응답 소유자=A)·B 열림·B 응답 소유자=A·소유자 전용 데이터 일치·세션 없음 거부·반사 아님·틀/오류 아님·감사 완료가 모두 있을
   때만 확정이다. 사유: `object_access_denied`(B 거부 관찰, 취약점 없음 아님) · `object_ownership_unverified`(A 소유를 대상 응답으로 확인
   못함) · `object_ownership_contradicted` · `object_data_no_match` · `object_reflection_present` · `object_public_response` ·
   `object_error_response` · `object_template_response` · `read_session_mixed` 등. HTTP 200만으로 확정하지 않는다. 판정 행은 선언 종류
   `resource_type`, 모델 태그 `program-e3`로 저장하고 결과 요약은 §5와 같다(B 거부는 `insufficient/e3_access_denied`).
-- **구현 전(결정안, 2026-12-08).** 세션 없는 대조가 정상 응답이면 지금은 내용과 상관없이 `object_public_response`(판단 불가)다. 운영자가 그 경로에
-  직접 소유자 전용이라고 답했고 세션 없는 응답의 소유자 칸·소유자 전용 칸이 소유 계정이 읽은 것과 같으면 "소유자 전용 자원이 인증 없이 열림"으로
-  확정하는 안이다(BOLA와 따로 셈). [결정안](../unauthenticated-owner-data-decision.md). 구현 전까지는 위 동작이다.
+- **인증 없이 열림(v2, [결정안](../unauthenticated-owner-data-decision.md) §3).** 세션 없는 대조가 정상 응답이면 v1은 내용과 상관없이
+  `object_public_response`(판단 불가)였다. v2는 아래 다섯이 모두 확인되고 위의 교차 비교 조건(B 열림·B 응답 소유자=A·데이터 일치·반사·틀·오류
+  아님·감사 완료)도 모두 있으면 확정하고 사유를 `object_anonymous_owner_data_exposed`로 둔다(`object_owner_data_exposed`는 같이 내지 않음 —
+  교차 계정에게도 열린 사실은 같은 발견의 일부, 보이는 분류는 §6-1 `anonymous_open`).
+  - 적용 정책이 운영자가 그 메서드·경로 틀에 직접 답한 소유자 전용이다(`policy_origin=operator`·`owner_only`, `ReadInput.PolicyOperatorStated`).
+    선언 진술 재사용(`declaration`)이면 v1과 같이 `object_public_response`다. 그 후보의 정책 질문을 다시 여는 것은 준비 서비스 후속 PR.
+  - 세션 없는 응답의 소유자 칸이 A 신원이다 · 소유자 전용 칸 값이 A 응답과 같다(E② 안 digest) · 오류 응답이 아니다 · 요청 ID를 되돌린 값이 아니다.
+  - 하나라도 모르거나 아니면 `object_public_response`(판단 불가)다. 보내는 요청은 v1과 같다(세션 없는 대조를 보내는 때도 그대로, 교차가 막히면
+    보내지 않음 — 세션 없이는 열리고 교차는 막힌 자원은 관찰하지 않는 알려진 한계).
+  - 판 번호는 저장되지 않는다(판정 행·실행 결과에 이 문자열 없음). v1 때 저장된 판정은 사유가 그대로 닫힌 어휘 안이라 그대로 읽힌다.
+  - 이 사유로 확정된 후보의 프로그램 이행점검은 세션 없는 조회를 다시 보는 판이 들어올 때까지 계획 단계에서 `class_not_supported`로
+    거절한다(교차 계정만 막힌 것을 고쳐짐으로 적지 않게, [이행점검 계약](remediation-followup-program.md)).
 - **분류(D4)**: `bola` + `direct_object_reference`(경로 `{id}` 조회), 출처는 '재현 검증이 실제로 비교한 종류'.
 - **화면**: 선택 카드 안내가 '소유자 칸을 선언한 종류면 기존 객체를 조회만 해서 비교'를 알린다. 선언 화면의 조회 칸에 '응답 속 소유자 칸
   (선택)' 입력 하나와 종류 배지 '읽기 비교 대상(생성 요청 없음)'을 기존 입력 모양 그대로 더했다.
@@ -358,7 +367,7 @@
 
 ## 7. 열린 결정
 
-- R1: §4-1·§4-1-1로 구현(선언 `read.owner_path`·`item_path`/`item_id_field` + `e3_object_read` + `bola-read-oracle/v1`, 쿼리 ID·정준 인코딩 ID·배열
+- R1: §4-1·§4-1-1로 구현(선언 `read.owner_path`·`item_path`/`item_id_field` + `e3_object_read` + `bola-read-oracle/v2`, 쿼리 ID·정준 인코딩 ID·배열
   원소 선택). 남은 것: 쿼리 원문을 기록하기 전 회차의 쿼리 ID 후보(값이 없어 판단 불가), 정준이 아닌 인코딩·인코딩한 `/`·`\`·`%`·`.` ID, 소유자가
   여럿이거나 공유 목록인 응답(소유 미확인으로 남김).
 - R4: §5로 구현(원본 응답 구조에서 고른 관리자 전용 데이터 위치를 정책 답으로 동결, 관찰한 구체 가변 경로, 정준 쿼리 기능 + 반사·bool 배제).
