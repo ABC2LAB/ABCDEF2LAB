@@ -140,6 +140,10 @@ func TestReadHorizontalSwapLimits(t *testing.T) {
 			f.fake.ByAccount[ownerA] = e3fake.Behavior{Status: 200, Normal: oracle.StateNo, Data: "addr-b", OwnerID: "user-b"}
 		}, []string{"e3_identity/owner/" + swapA, "e3_identity/cross/" + swapB, "e3_object_read/owner/" + swapA},
 			oracle.ReasonObjectOwnerNotNormal, ""},
+		// 소유자 칸이 B여도 소유자 전용 데이터가 없는 응답이면 바꾸지 않는다.
+		"owner read without data": {func(f *readFixture) { f.fake.ByAccount[ownerA] = e3fake.Behavior{OwnerID: "user-b"} },
+			[]string{"e3_identity/owner/" + swapA, "e3_identity/cross/" + swapB, "e3_object_read/owner/" + swapA},
+			oracle.ReasonObjectOwnerNotNormal, ""},
 		// 한 번만 바꾼다: 바꾼 뒤 B 조회의 소유자 칸이 다시 A면 또 바꾸지 않고 판단 불가다. B의 두 번째 조회부터는 소유자 칸이
 		// B라, 바꾸기를 되풀이하는 결함은 무한히 돌지 않고 소유 조회가 더 나간 요청 순서로 드러난다.
 		"swap once": {func(f *readFixture) {

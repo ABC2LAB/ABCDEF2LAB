@@ -531,11 +531,11 @@ func (h *readHorizontal) readOwnerOnce(ctx context.Context, s readSubjects, fact
 // 고를 때 객체가 누구 것인지 모르면(값 주인 기록 없는 claimed_request 등) 선언 방향대로 A를 소유로 두는데, 대상이 적은 소유자가 B면
 // 그 객체는 B 것이고 A 조회는 교차 조회였다. 그때 B로 소유 조회를 다시 보내고 A를 교차로 비교한다(A 조회를 교차 근거로 다시 쓰지
 // 않는다 — 소유 근거가 먼저 확인돼야 교차 비교를 보낸다는 순서를 지킨다). 확정 조건(소유자 칸·같은 소유자 전용 데이터·세션 없음
-// 대조)은 그대로다. 한 번만 바꾼다(ownerRead가 구조로 지킨다). 정상이 아니거나 소유자 칸이 어느 계정과도 같지 않으면 바꾸지 않는다(지금처럼 판단 불가).
-// 두 신원이 같으면 신원 단계에서 이미 끝났다(subjects_identical).
+// 대조)은 그대로다. 한 번만 바꾼다(ownerRead가 구조로 지킨다). 소유자 전용 데이터가 든 정상 응답이 아니거나 소유자 칸이 교차
+// 신원과 같지 않으면 바꾸지 않는다(지금처럼 판단 불가). 두 신원은 신원 단계에서 서로 다르다고 확인됐으므로(같으면
+// subjects_identical로 이미 끝남) 소유자 칸이 교차 신원과 같으면 소유 신원과는 다르다.
 func (h *readHorizontal) swapRoles(owner Observation, s *readSubjects) bool {
-	if adminNormal(owner) != oracle.StateYes || ownerIs(owner, s.owner) != oracle.StateNo ||
-		ownerIs(owner, s.cross) != oracle.StateYes {
+	if adminNormal(owner) != oracle.StateYes || ownerIs(owner, s.cross) != oracle.StateYes {
 		return false
 	}
 	h.swapped = true
