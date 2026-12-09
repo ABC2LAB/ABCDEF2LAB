@@ -232,3 +232,99 @@ func coreNextCall(t *testing.T, e *Execution) *Call {
 	})
 	return c
 }
+
+// 미룬 요청이 쓰이고 응답을 받는 사이에 끝난 다른 요청의 기록도 굳지 않고 남아, 귀속이 정해지면 다시 계산된다(요청 순번을 쥠). A가
+// 미확인 세션으로 본문에 값을 실어 보내고 응답이 늦는 동안 B가 그 값으로 읽으면, A가 확인된 뒤 B 요청이 A 값으로 센다.
+func TestLateAttributionReplaysRequestsBetweenWriteAndResponse(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": "pending", "token-b": "confirmed"})
+	arrived, release := make(chan struct{}), make(chan struct{})
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/allowed/slow" {
+			close(arrived)
+			<-release
+		}
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(target.Close)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+	accounts.install(&cfg)
+	_, call := coreOpen(t, cfg)
+	early := make(chan string, 1)
+	go func() {
+		req := coreRequest(t, http.MethodGet, target.URL+"/allowed/slow")
+		req.Body = io.NopCloser(strings.NewReader(`{"item":"it-7701"}`))
+		req.ContentLength = int64(len(`{"item":"it-7701"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer token-a")
+		resp, receipt, err := call.Do(context.Background(), req)
+		if err == nil && resp != nil {
+			resp.Body.Close()
+		}
+		early <- receipt.AttemptID
+	}()
+	<-arrived
+	between := lateSend(t, call, target.URL+"/allowed/items/it-7701", "token-b")
+	close(release)
+	a := <-early
+	if a == "" {
+		t.Fatal("A 요청이 안 나감")
+	}
+	accounts.set("token-a", "confirmed")
+	if o := waitObservation(t, call, a, func(o HTTPObservation) bool { return o.RequestAccountRef != "" }); o.RequestAccountRef != refA {
+		t.Fatalf("A 관찰: %+v", o)
+	}
+	if o := waitObservation(t, call, between, func(o HTTPObservation) bool { return len(o.URLValueAccountRefs) != 0 }); len(o.URLValueAccountRefs) != 1 || o.URLValueAccountRefs[0] != refA {
+		t.Fatalf("A 요청과 응답 사이의 B 요청이 다시 계산되지 않음: %+v", o)
+	}
+}
+
+// 이미 놓은 순번(기록이 들어왔거나 0)은 다시 쥐지 않는다. 쥐면 놓을 사람이 없는 순번이 진행 중으로 남아 그 뒤 기록이 끝내 굳지
+// 않는다.
+func TestHoldOrderRefusesReleasedOrder(t *testing.T) {
+	var m objectValues
+	if m.holdOrder(0) {
+		t.Fatal("0 순번을 쥠")
+	}
+	order := m.reserveOrder()
+	if !m.holdOrder(order) {
+		t.Fatal("진행 중 순번을 못 쥠")
+	}
+	m.releaseOrder(order)
+	m.releaseOrder(order)
+	if m.holdOrder(order) || len(m.inflight) != 0 {
+		t.Fatalf("놓은 순번을 다시 쥠: %v", m.inflight)
+	}
+}
+
+// 뜻 모를 자격 헤더가 함께 실린 요청(인증 맥락 unknown)은 ResolveSentAccount처럼 귀속하지 않는다: 미확인 세션이어도 미루지 않고,
+// 그 로그인이 뒤에 확인돼도 그 요청의 값은 A 값이 아니다.
+func TestLateAttributionSkipsUnknownAuthContext(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": "pending", "token-b": "confirmed"})
+	target := lateTarget(t)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+	accounts.install(&cfg)
+	_, call := coreOpen(t, cfg)
+	req := coreRequest(t, http.MethodGet, target.URL+"/allowed/mine")
+	req.Header.Set("Authorization", "Bearer token-a")
+	req.Header.Set("X-Session-Extra", "1")
+	resp, receipt, err := call.Do(context.Background(), req)
+	if err != nil || resp == nil || receipt.Reason != Complete {
+		t.Fatalf("요청: receipt=%+v err=%v", receipt, err)
+	}
+	resp.Body.Close()
+	if o := lateObservation(t, call, receipt.AttemptID); o.RequestAuthContext != "unknown" {
+		t.Fatalf("시험 전제(인증 맥락 unknown) 아님: %+v", o)
+	}
+	accounts.set("token-a", "confirmed")
+	time.Sleep(100 * time.Millisecond)
+	if o := lateObservation(t, call, receipt.AttemptID); o.RequestAccountRef != "" {
+		t.Fatalf("unknown 인증 맥락 요청을 귀속함: %+v", o)
+	}
+	b := lateSend(t, call, target.URL+"/allowed/items/it-5501", "token-b")
+	if o := lateObservation(t, call, b); len(o.URLValueAccountRefs) != 0 {
+		t.Fatalf("unknown 인증 맥락 요청이 받은 값을 A 값으로 셈: %+v", o)
+	}
+}
