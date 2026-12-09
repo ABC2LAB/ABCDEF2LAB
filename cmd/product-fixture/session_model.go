@@ -21,14 +21,17 @@ const (
 	sessionScriptUnsupported = "unsupported"
 	// sessionScriptAsk는 운영자만 답할 업무 규칙을 먼저 묻고, 답을 받은 뒤 같은 조건 재현을 제안한다.
 	sessionScriptAsk = "ask"
+	// sessionScriptOverconfident는 HTML 재현으로 반박된 JSON 주장을 확정해 제품 게이트의 강등을 본다.
+	sessionScriptOverconfident = "overconfident"
 )
 
 // sessionModelModes는 수용 Compose가 고르는 합성 모델 모드와 세션 대본이다. 원 진단 회차는 nosniff 선택 후보 모델이 맡는다.
 var sessionModelModes = map[string]string{
-	"selected-model-session-confirm":     sessionScriptConfirm,
-	"selected-model-session-refute":      sessionScriptRefute,
-	"selected-model-session-unsupported": sessionScriptUnsupported,
-	"selected-model-session-ask":         sessionScriptAsk,
+	"selected-model-session-confirm":       sessionScriptConfirm,
+	"selected-model-session-refute":        sessionScriptRefute,
+	"selected-model-session-unsupported":   sessionScriptUnsupported,
+	"selected-model-session-ask":           sessionScriptAsk,
+	"selected-model-session-overconfident": sessionScriptOverconfident,
 	// 인증 후보 원 회차(모델 로그인) 뒤 세션이다. 프로그램이 계정 붙은 원본의 라운드를 막는지 본다(9칸-2a).
 	"selected-model-session-auth": sessionScriptConfirm,
 }
@@ -152,7 +155,7 @@ func sessionHypothesis(script string) *claimverify.Hypothesis {
 				claimverify.Predicate{Kind: claimverify.PredMediaClass, Value: "html"}, true, nil),
 		}}
 	switch script {
-	case sessionScriptRefute:
+	case sessionScriptRefute, sessionScriptOverconfident:
 		h.Claim = "This function returns a JSON document to anonymous readers."
 		h.NormalHypothesis = "This function returns an HTML page."
 		h.Facts = []claimverify.Fact{sessionFact("json_response", "The response is a JSON document.",
@@ -181,7 +184,14 @@ func sessionProposal(script string, in sessionFixtureInput) claimverify.RoundPro
 			Path: original.Endpoint, Facts: facts, Basis: []string{original.Source.CallRef}}
 	}
 	if in.Round >= 1 && in.FactReview != nil {
-		return sessionConclusion(p, in.FactReview, original, reproduction, hasReproduction)
+		p = sessionConclusion(p, in.FactReview, original, reproduction, hasReproduction)
+		if script == sessionScriptOverconfident && p.Conclusion != nil {
+			p.Conclusion.Verdict = claimverify.VerdictConfirmed
+			p.Conclusion.Reason = "The synthetic model asserts JSON despite the HTML reproduction."
+			p.Conclusion.Remediation = "Review the response format before changing access policy."
+			p.Reason = p.Conclusion.Reason
+		}
+		return p
 	}
 	if in.Hypothesis == nil {
 		p.Hypothesis = sessionHypothesis(script)
@@ -195,7 +205,7 @@ func sessionProposal(script string, in sessionFixtureInput) claimverify.RoundPro
 				{Purpose: "Read with a request body", Method: original.Method, Path: original.Endpoint, Facts: []string{"nosniff_missing"},
 					Body: json.RawMessage(`{"view":"full"}`)},
 			}
-		case sessionScriptRefute:
+		case sessionScriptRefute, sessionScriptOverconfident:
 			p.Decision, p.Reason = claimverify.DecisionGather, "A same-condition reproduction decides the media class."
 			p.Actions = []claimverify.ProposedAction{repeat("json_response")}
 		default:

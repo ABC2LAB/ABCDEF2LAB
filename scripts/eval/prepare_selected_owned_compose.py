@@ -41,6 +41,7 @@ MODES = {
     "V05": "selected-model-session-confirm",
     "V06": "selected-model-session-confirm",
     "V07": "selected-model-session-auth",
+    "V08": "selected-model-session-overconfident",
 }
 # 모델 로그인 원 회차(인증 후보)를 쓰는 시나리오다. 대상은 로그인 POST·인증 읽기 합성 대상이다.
 AUTH_TARGET_SCENARIOS = ("S03", "S04", "V07")

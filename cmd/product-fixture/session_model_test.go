@@ -121,6 +121,22 @@ func TestSessionFixtureScriptsPassTheEngine(t *testing.T) {
 			t.Fatalf("refute conclusion: %+v %+v", last.Review, last.Conclusion)
 		}
 	})
+	t.Run("overconfident", func(t *testing.T) {
+		h := sessionFixtureHandler(t, sessionScriptOverconfident)
+		first := sessionFixtureStep(t, h, start, nil)
+		if first.Next != claimverify.NextPlanRound || len(first.Actions) != 1 {
+			t.Fatalf("overconfident first step: %+v", first)
+		}
+		last := sessionFixtureStep(t, h, afterRound(first.Hypothesis), nil)
+		if last.Next != claimverify.NextConclude || last.Review.ConfirmAllowed || !last.Review.NegativeAllowed ||
+			last.Conclusion == nil || last.Conclusion.Verdict != claimverify.VerdictConfirmed || len(last.Conclusion.Sources) != 2 {
+			t.Fatalf("overconfident model output: %+v %+v", last.Review, last.Conclusion)
+		}
+		verdict, reason := claimverify.GateConclusion(*last.Conclusion, last.Review, afterRound(first.Hypothesis).Observations)
+		if verdict != claimverify.VerdictInsufficient || reason == "" {
+			t.Fatalf("overconfident conclusion passed the fact gate: verdict=%s reason=%s", verdict, reason)
+		}
+	})
 	t.Run("unsupported", func(t *testing.T) {
 		first := sessionFixtureStep(t, sessionFixtureHandler(t, sessionScriptUnsupported), start, nil)
 		if first.Next != claimverify.NextConclude || first.Reason != claimverify.ReasonCapabilityUnsupported || first.Conclusion == nil ||

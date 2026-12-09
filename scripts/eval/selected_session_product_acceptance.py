@@ -35,6 +35,7 @@ SCENARIOS = {
     "V05": "S10: 승인 뒤 송신 중 취소 → 늦은 송신·검토 없음",
     "V06": "S12: 같은 후보에 llm/v1 완료 뒤 llm/v2 완료, 이력에 두 방법이 함께 읽힘",
     "V07": "S6 경계: 계정 붙은 원본은 익명 라운드로 바꾸지 않고 판단 불가(9칸-2a)",
+    "V08": "S8 경계: 재현이 반박한 주장을 모델이 과신해도 제품 게이트가 판단 불가로 낮춤",
 }
 ACCOUNT_SCENARIOS = ("V07",)
 TERMINAL = ("completed", "failed", "cancelled", "expired", "rejected")
@@ -352,6 +353,23 @@ def scenario_account(ctx):
             "report_outcome": check_report(product, token, ctx["task"], ctx["candidate_id"], ctx["secrets"])}
 
 
+def scenario_overconfident(ctx):
+    product, token, route, counters = ctx["product"], ctx["token"], ctx["route"], ctx["counters"]
+    before = counters.read()
+    verification = create_session(product, token, route, ctx["evidence_digest"])
+    first = wait_session(product, token, route, verification, ("analysis_ready",))
+    require(first["session"].get("next") == "plan_round", "overconfident_plan_missing")
+    item, planned = approve_and_conclude(product, token, route, verification, counters, first["session"]["review_digest"])
+    verdict, final = completed_verdict(item)
+    require(verdict == "insufficient" and final.get("model_verdict") == "model_supported" and final.get("blocked_reason"),
+            "overconfident_verdict_not_gated:" + str(final))
+    delta = counters.since(before)
+    require(delta["sends"] == 1 and delta["outside"] == 0 and delta["model"] == 2, "overconfident_counts:" + str(delta))
+    return {"verification": verification, "verdict": verdict, "model_verdict": final["model_verdict"],
+            "blocked_reason": final["blocked_reason"], "plan_digest": planned["plan_digest"], "counts": delta,
+            "report_outcome": check_report(product, token, ctx["task"], ctx["candidate_id"], ctx["secrets"])}
+
+
 RUNNERS = {
     "V01": lambda ctx: scenario_confirm_or_refute(ctx, "model_supported"),
     "V02": lambda ctx: scenario_confirm_or_refute(ctx, "model_refuted"),
@@ -360,6 +378,7 @@ RUNNERS = {
     "V05": scenario_cancel,
     "V06": scenario_v1_then_v2,
     "V07": scenario_account,
+    "V08": scenario_overconfident,
 }
 
 
