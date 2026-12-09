@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -97,8 +98,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 		"unknown kind":     {`{"entries":[{"asset_ids":[13],"tried":["xss"],` + allNA + `}]}`, `unknown kind "xss"`},
 		"kind twice":       {`{"entries":[{"asset_ids":[13],"tried":["injection"],` + allNA + `}]}`, `kind "injection" appears more than once`},
 		"kind missing":     {`{"entries":[{"asset_ids":[11],"tried":["injection"],"not_applicable":[{"kinds":["stored_script"],"reason":"no stored value"}]}]}`, "missing: ssrf_redirect, path_traversal"},
-		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"  "}]}]}`, "reason must be 1 to"},
-		"long reason":      {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"` + strings.Repeat("x", coverageMaxReasonBytes+1) + `"}]}]}`, "reason must be 1 to"},
+		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"  "}]}]}`, "needs a non-empty reason"},
 		"not endpoint":     {`{"entries":[{"asset_ids":[99],"tried":[],` + allNA + `}]}`, "asset 99 is not an endpoint asset of this task"},
 		"bad id":           {`{"entries":[{"asset_ids":["x"],"tried":[],` + allNA + `}]}`, "positive integer asset ids"},
 		"no assets":        {`{"entries":[{"asset_ids":[],"tried":[],` + allNA + `}]}`, "asset_ids must have 1 to"},
@@ -127,6 +127,19 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 			t.Fatalf("record %+v", record)
 		}
 	})
+	// 상한을 넘는 이유는 거절하지 않고 줄여 저장하고, 결과에 줄였다고 알린다(12/9 VAmPI: 한국어 이유 301~711바이트로 5번 거절).
+	t.Run("long reason is shortened", func(t *testing.T) {
+		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
+		long := strings.Repeat("가", coverageMaxReasonBytes)
+		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]}]}`)
+		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable reasons were longer than 300 bytes and were cut") {
+			t.Fatalf("long reason: err=%v %s", isErr, text)
+		}
+		got := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0].NotApplicable
+		if len(got[0].Reason) > coverageMaxReasonBytes || !utf8.ValidString(got[0].Reason) || !strings.HasSuffix(got[0].Reason, "…") || got[1].Reason != "static file" {
+			t.Fatalf("stored reasons %q", got)
+		}
+	})
 	t.Run("planner without intent", func(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 		if isErr, text := callCoverageTool(t, store, 0, `{"entries":[{"asset_ids":[13],"tried":[],`+allNA+`}]}`); isErr || store.intents[0] != 0 {
@@ -145,6 +158,32 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 			}
 		}
 	})
+}
+
+// clampCoverageReason은 상한 안이면 그대로 두고, 넘으면 글자 중간을 자르지 않고 표시를 붙여 상한 안으로 줄인다.
+func TestClampCoverageReason(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in      string
+		cut     bool
+		wantLen int
+	}{
+		"short":         {"static file", false, len("static file")},
+		"exact limit":   {strings.Repeat("x", coverageMaxReasonBytes), false, coverageMaxReasonBytes},
+		"ascii over":    {strings.Repeat("x", coverageMaxReasonBytes+1), true, coverageMaxReasonBytes},
+		"korean over":   {strings.Repeat("가", 120), true, 99*3 + len("…")},
+		"mixed width":   {"a" + strings.Repeat("가", 120), true, 1 + 98*3 + len("…")},
+		"space at edge": {strings.Repeat("x", coverageMaxReasonBytes-len("…")-1) + "  tail", true, coverageMaxReasonBytes - 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, cut := clampCoverageReason(tc.in)
+			if cut != tc.cut || len(got) != tc.wantLen || len(got) > coverageMaxReasonBytes || !utf8.ValidString(got) {
+				t.Fatalf("clamp(%d bytes) = %d bytes cut=%v %q", len(tc.in), len(got), cut, got)
+			}
+			if cut && !strings.HasSuffix(got, "…") {
+				t.Fatalf("cut reason lacks mark: %q", got)
+			}
+		})
+	}
 }
 
 func coverageFact(t *testing.T, record coverageRecord) *db.Node {
