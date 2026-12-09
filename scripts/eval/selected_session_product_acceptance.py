@@ -361,7 +361,7 @@ def scenario_overconfident(ctx):
     require(first["session"].get("next") == "plan_round", "overconfident_plan_missing")
     item, planned = approve_and_conclude(product, token, route, verification, counters, first["session"]["review_digest"])
     verdict, final = completed_verdict(item)
-    require(verdict == "insufficient" and final.get("model_verdict") == "model_supported" and final.get("blocked_reason"),
+    require(verdict == "insufficient" and final.get("model_verdict") == "model_supported" and final.get("blocked_reason") == "claim_fact_contradicted",
             "overconfident_verdict_not_gated:" + str(final))
     delta = counters.since(before)
     require(delta["sends"] == 1 and delta["outside"] == 0 and delta["model"] == 2, "overconfident_counts:" + str(delta))
