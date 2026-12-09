@@ -42,6 +42,18 @@ RUN npm install -g @playwright/mcp@0.0.84 @playwright/cli@0.1.23 playwright@1.65
     && playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright \
     && rm -rf /var/lib/apt/lists/*
+# 진단 Worker가 격리 안에서 오프라인으로 대조하는 공개 JWT HMAC 서명 비밀 목록(wallarm/jwt-secrets, MIT, 사용자 승인
+# 2026-12-09). 실행 중에는 내려받지 않는다. 고정 커밋 파일을 sha256으로 확인한 뒤 줄 끝 CR만 빼고 라이선스와 함께 둔다.
+# 격리는 이 디렉터리만 읽기 전용으로 붙인다(e2sandbox.ReferenceListDir·JWTSecretListFile). VCS_REF보다 앞에 둬 캐시를 쓴다.
+RUN set -eu; \
+    src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; \
+    dir=/usr/share/jindo/wordlists; tmp=$(mktemp -d); \
+    curl -fsSL --proto =https -o "$tmp/list" "$src/jwt.secrets.list"; \
+    curl -fsSL --proto =https -o "$tmp/LICENSE" "$src/LICENSE"; \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 "$tmp/list" \
+      8f74e68f4e0c30b5396cff3ce49fcf28ec71b59d6d5a1bbe7c67ec5bc96f430d "$tmp/LICENSE" | sha256sum -c -; \
+    mkdir -p "$dir"; sed 's/\r$//' "$tmp/list" > "$dir/jwt-secrets.txt"; cp "$tmp/LICENSE" "$dir/jwt-secrets.LICENSE"; \
+    rm -rf "$tmp"; chmod 0755 /usr/share/jindo "$dir"; chmod 0444 "$dir"/*
 ARG VCS_REF=dev
 LABEL org.opencontainers.image.source="https://github.com/ABC2LAB/ABCDEF2LAB" \
       org.opencontainers.image.revision="${VCS_REF}" \
