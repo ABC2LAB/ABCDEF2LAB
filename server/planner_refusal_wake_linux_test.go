@@ -68,11 +68,19 @@ func (*refusalWakeProvider) Stream(context.Context, llm.CompletionRequest) iter.
 	}
 }
 
-// 실제 Planner 루프에서: 거절 하나가 바로 다음 라운드를 부르고, 같은 목표의 두 번째 거절은 가짜 시계 30초에 한 라운드를
-// 부른다. 깨운 라운드의 입력은 '구체 변화' 머리말과 앞 라운드의 거절 문장을 싣는다. 목표가 닫히면 남은 지연 깨움을 거두고
-// 작업이 끝나며, 시계를 정기 깨움(600초) 넘게 돌려도 라운드가 더 돌지 않는다. 정기 깨움 타이머는 실제 시계라 이 시험 안에
-// 울리지 않는다(라운드는 전부 거절 깨움으로만 돎).
-func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
+type refusalWakeLoop struct {
+	task     *Task
+	goal     int64
+	provider *refusalWakeProvider
+	clock    *fakeWakeClock
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+// startRefusalWakeLoop은 실제 Planner 루프를 가짜 LLM과 가짜 거절 깨움 시계로 띄운다.
+func startRefusalWakeLoop(t *testing.T) *refusalWakeLoop {
+	t.Helper()
 	manager, task, intent := firstDiagnosisActualTask(t)
 	if err := task.Store.SetNodeState(intent.ID, "done"); err != nil {
 		t.Fatal(err)
@@ -95,7 +103,6 @@ func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
 	engine.refusalWakeClock = clock
 	engine.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return planner, &agent.Worker{} })
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
 	done := make(chan struct{})
 	go func() { defer close(done); engine.plannerLoop(ctx, task) }()
 	t.Cleanup(func() {
@@ -106,32 +113,45 @@ func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
 			t.Error("planner loop did not stop")
 		}
 	})
-	calls := func() int { n, _, _ := provider.snapshot(); return n }
-	waitFor := func(what string, ok func() bool) {
-		t.Helper()
-		for !ok() {
-			if ctx.Err() != nil {
-				t.Fatalf("시간 안에 안 됨: %s", what)
-			}
-			time.Sleep(10 * time.Millisecond)
+	return &refusalWakeLoop{task: task, goal: goal, provider: provider, clock: clock, ctx: ctx, cancel: cancel, done: done}
+}
+
+func (l *refusalWakeLoop) calls() int { n, _, _ := l.provider.snapshot(); return n }
+
+func (l *refusalWakeLoop) waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for !ok() {
+		if l.ctx.Err() != nil {
+			t.Fatalf("시간 안에 안 됨: %s", what)
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	settled := func(what string, want int) {
-		t.Helper()
-		time.Sleep(300 * time.Millisecond)
-		if got := calls(); got != want {
-			t.Fatalf("%s: 모델 호출 %d, 기대 %d", what, got, want)
-		}
+}
+
+func (l *refusalWakeLoop) settled(t *testing.T, what string, want int) {
+	t.Helper()
+	time.Sleep(300 * time.Millisecond)
+	if got := l.calls(); got != want {
+		t.Fatalf("%s: 모델 호출 %d, 기대 %d", what, got, want)
 	}
+}
+
+// 실제 Planner 루프에서: 거절 하나가 바로 다음 라운드를 부르고, 같은 목표의 두 번째 거절은 가짜 시계 30초에 한 라운드를
+// 부른다. 깨운 라운드의 입력은 '구체 변화' 머리말과 앞 라운드의 거절 문장을 싣는다. 목표가 닫히면 남은 지연 깨움을 거두고
+// 작업이 끝나며, 시계를 정기 깨움(600초) 넘게 돌려도 라운드가 더 돌지 않는다. 정기 깨움 타이머는 실제 시계라 이 시험 안에
+// 울리지 않는다(라운드는 전부 거절 깨움으로만 돎).
+func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
+	l := startRefusalWakeLoop(t)
+	task, goal, clock := l.task, l.goal, l.clock
 	task.Notify() // 첫 라운드는 다른 깨움
-	waitFor("거절 뒤 바로 다음 라운드", func() bool { return calls() >= 2 })
-	waitFor("두 번째 거절의 지연 깨움", func() bool { return clock.live() == 1 })
-	settled("30초 전", 2)
+	l.waitFor(t, "거절 뒤 바로 다음 라운드", func() bool { return l.calls() >= 2 })
+	l.waitFor(t, "두 번째 거절의 지연 깨움", func() bool { return clock.live() == 1 })
+	l.settled(t, "30초 전", 2)
 	clock.Advance(plannerRefusalWakeSpacing - time.Second)
-	settled("29초", 2)
+	l.settled(t, "29초", 2)
 	clock.Advance(time.Second)
-	waitFor("30초 깨움 라운드의 prove_goal", func() bool { return calls() >= 4 })
-	waitFor("작업 끝", func() bool { return task.lifecycleSnapshot().Status == "done" })
+	l.waitFor(t, "30초 깨움 라운드의 prove_goal", func() bool { return l.calls() >= 4 })
+	l.waitFor(t, "작업 끝", func() bool { return task.lifecycleSnapshot().Status == "done" })
 	if n, err := task.Store.GetNode(goal); err != nil || n.State != "met" {
 		t.Fatalf("목표 %+v %v", n, err)
 	}
@@ -139,8 +159,8 @@ func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
 		t.Fatal("목표가 닫혔는데 지연 깨움이 남음")
 	}
 	clock.Advance(time.Duration(2*db.MinPlanHeartbeatSeconds) * time.Second)
-	settled("닫힌 뒤", 4)
-	_, inputs, noHook := provider.snapshot()
+	l.settled(t, "닫힌 뒤", 4)
+	_, inputs, noHook := l.provider.snapshot()
 	if noHook {
 		t.Fatal("Planner 라운드 문맥에 거절 알림 받는 곳이 없음")
 	}
@@ -153,5 +173,27 @@ func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
 	}
 	if strings.Contains(inputs[0], "is still open: prove_goal refused") {
 		t.Fatal("첫 라운드 입력에 거절 트리거")
+	}
+}
+
+// Planner 루프가 끝나면(일시정지·삭제·서버 종료) 남은 지연 깨움을 거둔다. 그 뒤 시계가 지나도 끝난 루프의 작업을 깨우지 않는다.
+func TestPlannerLoopStopCancelsRefusalWakeOwnedPostgres(t *testing.T) {
+	l := startRefusalWakeLoop(t)
+	l.task.Notify()
+	l.waitFor(t, "두 번째 거절의 지연 깨움", func() bool { return l.calls() >= 2 && l.clock.live() == 1 })
+	l.cancel()
+	select {
+	case <-l.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("planner loop did not stop")
+	}
+	if l.clock.live() != 0 {
+		t.Fatal("루프가 끝났는데 지연 깨움이 남음")
+	}
+	l.clock.Advance(plannerRefusalWakeSpacing)
+	select {
+	case <-l.task.notify:
+		t.Fatal("끝난 루프의 작업을 깨움")
+	default:
 	}
 }

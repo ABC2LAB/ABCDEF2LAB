@@ -200,8 +200,9 @@ func TestRefusalWakeOtherGoalSeparate(t *testing.T) {
 	}
 }
 
-// 목표에 결론이 나면(met·미결) 남은 지연 깨움과 읽히지 않은 그 목표의 거절 트리거를 거둔다. 거둔 뒤 늦게 울린 타이머도
-// 아무 일도 하지 않는다. 루프가 끝나면 남은 깨움을 모두 거두고 그 뒤 거절은 깨우지 않는다.
+// 목표에 결론이 나면(met·미결) 남은 지연 깨움과 읽히지 않은 그 목표의 거절 트리거를 거둔다. 거두기 직전에 울린 타이머도
+// 아무 일도 하지 않는다. 결론 난 목표가 다시 열리면 첫 거절로 센다. 루프가 끝나면 남은 깨움을 모두 거두고 그 뒤 거절은
+// 깨우지 않는다.
 func TestRefusalWakeConcludedAndStopped(t *testing.T) {
 	clock, task := newFakeWakeClock(), refusalWakeTask()
 	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
@@ -218,14 +219,19 @@ func TestRefusalWakeConcludedAndStopped(t *testing.T) {
 		t.Fatalf("결론 뒤 트리거 %+v", got)
 	}
 	w.fire(7, pending) // 거두기 직전에 울린 타이머
-	clock.Advance(time.Hour)
+	clock.Advance(time.Second)
 	if woke(task) || len(task.drainTriggers()) != 0 {
 		t.Fatal("결론 뒤 깨움")
 	}
-	// 결론 난 목표는 처음부터 다시 센다(다시 열린 목표는 없지만 남은 기록이 깨움을 막지 않게).
-	w.GoalRefused(8, "eight again")
+	// 앞 깨움에서 1초 뒤지만, 결론 난 목표가 다시 열렸으면 첫 거절이라 바로 깨운다(사람이 목표를 다시 여는 경우).
+	w.GoalRefused(7, "seven reopened")
+	if !woke(task) || clock.live() != 0 {
+		t.Fatal("다시 열린 목표의 첫 거절이 바로 깨우지 않음")
+	}
+	task.drainTriggers()
+	w.GoalRefused(7, "seven reopened again")
 	if woke(task) || clock.live() != 1 {
-		t.Fatal("목표 8 두 번째 거절")
+		t.Fatal("다시 열린 목표의 둘째 거절")
 	}
 	w.stop()
 	if clock.live() != 0 {
@@ -233,7 +239,7 @@ func TestRefusalWakeConcludedAndStopped(t *testing.T) {
 	}
 	clock.Advance(time.Hour)
 	w.GoalRefused(9, "nine")
-	if woke(task) || len(refusedTriggers(task.drainTriggers())) != 1 {
+	if woke(task) || len(task.drainTriggers()) != 0 {
 		t.Fatal("루프 끝 뒤 깨움")
 	}
 }
@@ -253,9 +259,13 @@ func TestRefusalTriggerRequeue(t *testing.T) {
 	if got := task.drainTriggers(); !reflect.DeepEqual(got, round) {
 		t.Fatalf("되돌린 뒤 %+v", got)
 	}
-	task.requeueTriggers(round)
+	task.requeueTriggers(round) // 대기 트리거가 비어 있어 round 배열을 그대로 쓴다
+	saved := slices.Clone(round)
 	clock.Advance(plannerRefusalWakeSpacing)
 	w.GoalRefused(7, "seven newer")
+	if !reflect.DeepEqual(round, saved) {
+		t.Fatalf("되돌린 라운드의 트리거 배열이 바뀜: %+v", round)
+	}
 	got := task.drainTriggers()
 	if len(got) != 2 || got[0].Kind != "done" || got[1].Detail != "seven newer" {
 		t.Fatalf("새 거절 뒤 %+v", got)
