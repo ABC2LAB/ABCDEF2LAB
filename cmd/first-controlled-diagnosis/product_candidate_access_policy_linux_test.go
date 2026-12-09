@@ -46,6 +46,18 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor")}); v.Status != accessStatusObservation || scope != nil {
 		t.Fatalf("scope invented without original observation: %+v", v)
 	}
+	// 원본 관찰이 없는 까닭이 '다른 계정 객체를 가리킨 요청 없음'이면 그 사유로 보인다(사용자 결정 2026-12-09, crAPI 후보 49).
+	// 정책을 묻지 않고 검증 경로도 열지 않는다. 기능 수준 후보와 원본 관찰이 있는 후보에는 붙지 않는다.
+	if v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), CrossAccountReferenceAbsent: true}); v.Status != accessStatusNoCrossReference ||
+		v.Kind != accessPolicyObject || scope != nil || v.Observation != nil || v.VerificationReady || !containsAll(v.Missing, accessMissingPolicy, accessMissingFollowup) {
+		t.Fatalf("다른 계정 참조 없음: %+v", v)
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "bfla"), CrossAccountReferenceAbsent: true}); v.Status != accessStatusObservation {
+		t.Fatalf("기능 수준 후보에 다른 계정 참조 없음: %+v", v)
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original, CrossAccountReferenceAbsent: true}); v.Status != accessStatusNeeded {
+		t.Fatalf("원본 관찰이 있는데 다른 계정 참조 없음: %+v", v)
+	}
 	// 후보 도구의 종류 칸이 있으면 그 값이 종류다(결정안 access-review-followup-decision §2): 유형에 두 표기가 함께 있어도 모호가
 	// 아니고, 유형 이름이 한국어여도 접근통제 후보이며, 유형이 idor여도 칸이 그 밖이면 접근통제 후보가 아니다.
 	withKind := func(class, kind string) server.CandidateAccessObservation {
