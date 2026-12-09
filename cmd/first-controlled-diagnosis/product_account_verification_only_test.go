@@ -60,6 +60,10 @@ func TestProductAccountVerificationOnlyLifecycle(t *testing.T) {
 	if programDigest != beforeDigest {
 		t.Fatal("program binding digest differs from the same account set")
 	}
+	current, err := r.productFollowupCurrentAccounts(rec)
+	if err != nil || len(current) != 3 || current["admin-v"] == "" || current["member-a"] == "" || current["member-b"] == "" {
+		t.Fatalf("followup current accounts excluded verification-only: %v %v", current, err)
+	}
 	if admins, members := r.verticalAccountLabels(target.ID); len(admins) != 1 || admins[0] != "admin-v" || len(members) != 1 || members[0] != "member-a" {
 		t.Fatalf("vertical labels: %v %v", admins, members)
 	}
@@ -203,6 +207,53 @@ func TestProductAccountVerificationOnlyReplayRejectsForged(t *testing.T) {
 	defer reopened.Close()
 	if a := accountByLabel(t, reopened, target.ID, "tester-a"); !a.VerificationOnly {
 		t.Fatalf("valid event not applied: %+v", a)
+	}
+}
+
+// 검증 전용 철회 사건도 진술 해시를 싣지 않는다. 재생기가 해시 칸을 무시하면
+// 바뀐 저널 줄을 정상 철회로 받아들일 수 있으므로, 정상 줄과 위조 줄을 함께 본다.
+func TestProductAccountVerificationOnlyClearReplayRejectsStatementHash(t *testing.T) {
+	for _, tc := range []struct {
+		name, hash string
+		valid      bool
+	}{
+		{name: "valid clear", valid: true},
+		{name: "forged statement hash", hash: strings.Repeat("0", 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, root, target := accountTestTarget(t, true)
+			if _, err := r.registerAccount("ARTEX", target.ID, "tester-a"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.setAccountVerificationOnly("ARTEX", target.ID, "tester-a"); err != nil {
+				t.Fatal(err)
+			}
+			event := productAccountEvent{TargetID: target.ID, Label: "tester-a", Action: accountVerificationOnlyClear,
+				Actor: "ARTEX", At: time.Now().UTC(), TargetRevision: target.Revision, StatementSHA256: tc.hash}
+			raw, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.accountJournal.Append(raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := newProductTargetRegistry(root, r.policy, func() error { return nil })
+			if tc.valid {
+				if err != nil {
+					t.Fatalf("valid clear rejected: %v", err)
+				}
+				defer reopened.Close()
+				if accountByLabel(t, reopened, target.ID, "tester-a").VerificationOnly {
+					t.Fatal("valid clear did not remove verification-only statement")
+				}
+			} else if err == nil {
+				reopened.Close()
+				t.Fatal("clear with statement hash replayed")
+			}
+		})
 	}
 }
 
