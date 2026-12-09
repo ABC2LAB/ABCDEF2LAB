@@ -128,7 +128,8 @@ func main() {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"fixture": true, "ready": ready, "model_calls": calls.Load(), "goal_calls": goals.Load(), "planner_calls": planner.Load(), "worker_calls": worker.Load(), "explore_calls": exploreTurns.Load(), "explore_bash_calls": exploreBash.Load(), "explore_bash_seen": exploreBashSeen.Load(), "allowed_received": allowed.Load(), "outside_received": denied.Load(), "auth_logins": authLogins.Load(), "authenticated_reads": authenticatedReads.Load(), "object_reads": objectReads.Load(), "anonymous_reads": anonymousReads.Load(), "login_pages": loginPages.Load(), "structured_reads": structuredReads.Load(), "held_target_reads": heldTargetReads.Load(), "held_final_models": heldFinalModels.Load(), "protected_echo_reads": protectedEchoReads.Load()})
 	})
-	if *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" || *mode == "vampi-bola-model" {
+	sessionScript, sessionMode := sessionModelModes[*mode]
+	if sessionMode || *mode == "model" || *mode == "workflow-model" || *mode == "selected-model" || *mode == "selected-model-nosniff" || *mode == "selected-model-stored-nosniff" || *mode == "selected-model-auth-nosniff" || *mode == "selected-model-auth-csrf-nosniff" || *mode == "selected-model-structured-nosniff" || *mode == "selected-model-overconfident-nosniff" || *mode == "selected-model-control-citation-nosniff" || *mode == "selected-model-unsupported-write" || *mode == "workflow-login-model" || *mode == "workflow-explore-login-model" || *mode == "workflow-csrf-model" || *mode == "vampi-bola-model" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /stats", stats)
 		mux.HandleFunc("POST /hold-next-final", func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +179,16 @@ func main() {
 		} else if *mode == "selected-model-control-citation-nosniff" {
 			// 재현과 정상 대조를 실행한 뒤 최종 모델이 원본과 정상 대조만 인용해 확정을 주장한다(게이트 v2 재현 인용 반례).
 			handler = modelWithSelectionMode(*target, true, true, false, nil, true, false, false, true)
+		} else if sessionMode {
+			// llm/v2 세션 수용: 원 진단 회차와 llm/v1 선택 검증은 nosniff 후보 모델이, 세션 모델 단계는 대본이 답한다.
+			inner := selectedNosniffModel(*target)
+			if *mode == "selected-model-session-auth" {
+				if login.loginPath == "" {
+					must(fmt.Errorf("login_fixture_path_required"))
+				}
+				inner = modelWithSelectionMode(*target, true, true, false, &login, false, false, false)
+			}
+			handler = sessionModel(sessionScript, inner)
 		}
 		mux.Handle("POST /v1/chat/completions", handler)
 		must(http.ListenAndServe(":8080", mux))

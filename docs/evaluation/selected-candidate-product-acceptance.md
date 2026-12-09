@@ -36,3 +36,24 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 | 별도 회귀 | 기존 E③·보고서·#918 회귀 | Go/DB/race/CI와 별도 제품 회귀 결과 |
 
 표의 수용 범위를 실행하지 않은 경우 PASS로 표시하지 않는다. 비 IDOR `model_supported`는 프로그램의 `confirmed`나 E③ IDOR 확정과 구별한다. 실제 로컬 LLM 품질 측정은 별도 평가 러너의 승인된 로컬 모델과 정답 사례가 있을 때 수행한다.
+
+## `llm/v2` 세션 수용 (범용 재현 검증, V01~V07)
+
+`scripts/eval/selected_session_product_acceptance.py`가 같은 소유 스택(설치·PostgreSQL 16·준비 서비스·E② Host·격리 Runner·합성 모델·소유 HTTPS 대상·DNS 증명)에서 `method: "llm/v2"` 세션을 제품 관리 API로 끝까지 돈다. 원 진단 회차와 후보 1건은 S02(V07은 S03)와 같다. 세션 모델 단계는 합성 모델 대본(`cmd/product-fixture/session_model.go`)이 답한다. 대본은 입력의 관찰 출처와 프로그램 사실 검토만 읽고, 결정적 판정은 사실 검토가 허용할 때만 낸다. 정답지·취약점 목록은 입력에 없다. 합성 판정은 실제 모델 품질 측정이 아니다.
+
+- 준비: `prepare_selected_owned_compose.py <V..>`가 시나리오 overlay에 합성 모델 대본과 관리 API 켜기 설정 `JINDO_SELECTED_VERIFY_SESSION: '1'`을 넣는다(생성 사본에만, 커밋 Compose와 제품 기본값은 꺼짐 그대로). V07은 S03과 같은 로그인 대상·설치 조건(`create_selected_owned_install.py ... --scenario V07`이 로그인 POST 승인)을 쓴다.
+- 실행: S 시나리오와 같은 이미지·Compose 순서로 띄운 뒤 `python3 -I scripts/eval/selected_session_product_acceptance.py <install.json> <dns-token> --head <SHA> --scenario <V..>`. 시나리오마다 새 설치·DB 볼륨을 쓰고, 끝나면 자신의 프로젝트만 `down -v`한다.
+- 대본은 단계마다 대상 수신 수(승인 경로·범위 밖)·모델 호출 수·로그인 수를 fixture `/stats`로 세고, 이력 API의 최신 사건·`session` 칸과 보고서 항목 판정·HTML/DOCX의 제어 비밀 비노출을 본다.
+
+| 시나리오 | 계약 수용 항목 | 끝에서 끝까지 확인 |
+| --- | --- | --- |
+| V01 | S1·S3·S8·S10 | 첫 검토(모델 1회, 송신 0)에서 범위 밖 제안이 `action_outside_approved_scope`로 빠짐 → 다른 검토 digest 계획 409 → 같은 조건 재현 1건 계획(재호출 같은 digest) → 다른 계획 digest 승인 409 → 승인 전 송신 0 → 승인 → 실제 E② 송신 1·범위 밖 0 → 모델 검토 1회 → `completed`·`model_supported`(게이트 통과, 원본·재현 인용) → 완료 뒤 취소 409 → 보고서 `model_supported` |
+| V02 | S2·S5 | 관찰과 어긋나는 다른 주장(JSON 응답)이 같은 경로로 재현 1건 뒤 `model_refuted` |
+| V03 | S9 | 쓰기 메서드·요청 본문 제안만 → 정확한 사유(`required_capability_unsupported`, 빠진 사유 2개)로 판단 불가, 송신 0, 모델 1회, 계획 409 |
+| V04 | S4·S10 | 업무 질문 → 계획·답 없는 재검토 409 → 답(되풀이 같음, 다른 답 409) → 송신 0 → 재검토(모델 2회째) → 계획 → 거절 → 거절 뒤 승인 409, 송신 0 |
+| V05 | S10 | 승인 뒤 대상 응답을 잡아 둔 동안 취소 → `cancelled`·`candidate_session_cancelled`, 16초 뒤에도 송신 1(잡아 둔 것)·검토 모델 호출 0 |
+| V06 | S12 | 같은 후보에 `llm/v1` 완료(`model_supported`) 뒤 `llm/v2` 완료, 이력에 두 방법이 새것부터 함께 읽히고 v1 행 불변 |
+| V07 | S6 경계 | 모델 로그인 원 회차의 계정 붙은 후보 → 세션 첫 검토가 익명 라운드 대신 `candidate_account_verification_unavailable` 판단 불가, 로그인·송신 0 |
+
+S6의 인증 라운드 자체(계정 문맥 재현)는 9칸-2a 가드로 실행하지 않는다(NOT_RUN). 위 표의 시나리오를 실행해 PASS 출력을 남기기 전에는 PASS로 적지 않는다.
+

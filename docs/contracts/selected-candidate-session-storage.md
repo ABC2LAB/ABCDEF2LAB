@@ -138,4 +138,4 @@ analysis_ready(r) → assessing(r, 운영자 답 뒤 재검토, 대상 요청 �
 
 **시험**: `TestCandidateSessionAPIPostgres`(server PG, 슈퍼유저 연결: 켜기 설정·생성 예약·검토 단계 범위 밖 빼기·계획 digest·재호출·요청자 403·승인 예약 키·되풀이·덮어쓰기 거부·대상 취소 뒤 승인 거부·답·재검토·결론·보고서 검사·빈 계획 409·거절(꺼짐에서도)·승인 대기 취소·승인 뒤 취소 실행 역할 위임·llm/v1 분기 불변), `TestProductRoutesInstalledRoles`(설치 GRANT 그대로 `product_api`·`product_runtime`: 생성·재검토 409·모델 단계·답·재검토 200·모델 단계·결론 조회·완료 뒤 취소 409), `TestDecideCandidateSessionStep`(검토 단계 범위 밖 빼기·전부 빠지면 판단 불가), `TestCandidateSessionRejectsLateE3BindingPostgres`(모델 호출 사이 E③ 결속 뒤 송신·저장 거절과 진행 상태 종료).
 
-**남은 것**: 제품 설치 종단 수용(실제 Host·러너·합성 모델 대본으로 S1~S12, `scripts/eval/selected_candidate_product_acceptance.py`에 `llm/v2` 시나리오)은 아직 NOT_RUN이다. 합성 모델이 라운드 제안 형식을 내도록 대본을 늘리는 후속 작업이다.
+**남은 것**: 제품 설치 종단 수용은 `scripts/eval/selected_session_product_acceptance.py`(V01~V07)와 합성 모델 라운드 제안 대본으로 작성했고, 실행은 NOT_RUN이다(실행 문서 `docs/evaluation/selected-candidate-product-acceptance.md`).
