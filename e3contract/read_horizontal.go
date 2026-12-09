@@ -521,7 +521,7 @@ func (h *readHorizontal) compare(ctx context.Context) Verdict {
 // 대조)은 그대로다. 한 번만 바꾼다. 정상이 아니거나 소유자 칸이 어느 계정과도 같지 않으면 바꾸지 않는다(지금처럼 판단 불가).
 // 두 신원이 같으면 신원 단계에서 이미 끝났다(subjects_identical).
 func (h *readHorizontal) swapRoles(owner Observation, s *readSubjects) bool {
-	if h.swapped || h.stopped || h.budget || adminNormal(owner) != oracle.StateYes || ownerIs(owner, s.owner) != oracle.StateNo ||
+	if h.swapped || adminNormal(owner) != oracle.StateYes || ownerIs(owner, s.owner) != oracle.StateNo ||
 		ownerIs(owner, s.cross) != oracle.StateYes {
 		return false
 	}
