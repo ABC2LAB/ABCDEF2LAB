@@ -77,7 +77,8 @@ func TestLateAttributionBoundedUnderLargeResponses(t *testing.T) {
 				lateSend(t, call, fmt.Sprintf("%s/allowed/big?n=%d", target.URL, 5500+i), "token-a")
 			}
 			deferred, keys, _ := lateDeferredState(e)
-			if tc.resolve != "" && (deferred != MaxDeferredAttributions || keys > MaxDeferredKeys) {
+			// 기다리는 요청마다 URL·응답 값 키를 든다(키 수가 크기 상한에 들어감).
+			if tc.resolve != "" && (deferred != MaxDeferredAttributions || keys > MaxDeferredKeys || keys < 2*deferred) {
 				t.Fatalf("기다리는 귀속 %d(상한 %d)·키 %d", deferred, MaxDeferredAttributions, keys)
 			}
 			if grown := runtime.NumGoroutine() - baseRoutines; grown > MaxDeferredAttributions+16 {
