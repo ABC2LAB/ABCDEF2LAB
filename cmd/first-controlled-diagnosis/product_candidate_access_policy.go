@@ -37,9 +37,12 @@ const (
 	// accessStatusAmbiguous는 객체·기능 수준 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보다(종류 칸 없음, 검증 경로 없음).
 	accessStatusAmbiguous   = "kind_ambiguous"
 	accessStatusObservation = "observation_unavailable"
-	accessStatusNeeded      = "policy_needed"
-	accessStatusUnknown     = "policy_unknown"
-	accessStatusAvailable   = "policy_available"
+	// accessStatusNoCrossReference는 객체 수준 후보인데 그 호출에 다른 계정 객체를 가리킨 요청이 없어 근거 관찰이 없는 후보다
+	// (사용자 결정 2026-12-09, crAPI 후보 49). 관찰 없음과 같이 정책을 묻지 않고 검증 경로도 열지 않는다 — 수동 검토 대상이다.
+	accessStatusNoCrossReference = "cross_account_reference_absent"
+	accessStatusNeeded           = "policy_needed"
+	accessStatusUnknown          = "policy_unknown"
+	accessStatusAvailable        = "policy_available"
 )
 
 // 확정 검토 준비가 안 된 사유(닫힌 목록). 정책 답만으로는 E③ 수평·BFLA 확정 입력이 다 차지 않는다(계약 §5·§6).
@@ -243,6 +246,11 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		return out, nil
 	}
 	obs := b.candidateAccessObservation(job, read)
+	if obs == nil && out.Kind == accessPolicyObject && read.CrossAccountReferenceAbsent {
+		out.Status = accessStatusNoCrossReference
+		out.Missing = append(out.Missing, accessMissingPolicy, accessMissingFollowup)
+		return out, nil
+	}
 	if obs == nil || obs.Template == "" {
 		out.Status, out.Observation = accessStatusObservation, obs
 		out.Missing = append(out.Missing, accessMissingPolicy, accessMissingFollowup)
