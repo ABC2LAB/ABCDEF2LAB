@@ -1,0 +1,234 @@
+package e2proxy
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// lateAccounts는 시험용 로그인 확인 상태다. 토큰별로 pending(미확인)·confirmed(확인)·failed(실패)이고, 바뀌면 changed를 닫는다.
+type lateAccounts struct {
+	mu      sync.Mutex
+	state   map[string]string
+	refs    map[string]string
+	changed chan struct{}
+}
+
+func newLateAccounts(refs map[string]string, state map[string]string) *lateAccounts {
+	return &lateAccounts{state: state, refs: refs, changed: make(chan struct{})}
+}
+
+func (l *lateAccounts) token(h http.Header) string {
+	return strings.TrimPrefix(h.Get("Authorization"), "Bearer ")
+}
+
+func (l *lateAccounts) set(token, state string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.state[token] = state
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+func (l *lateAccounts) install(cfg *Config) {
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.ResolveSentAccount = func(h http.Header) string {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if tk := l.token(h); l.state[tk] == "confirmed" {
+			return l.refs[tk]
+		}
+		return ""
+	}
+	cfg.PendingSentAccount = func(h http.Header) bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.state[l.token(h)] == "pending"
+	}
+	cfg.SentAccountChanged = func() <-chan struct{} {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.changed
+	}
+}
+
+// lateTarget은 A의 목록이 객체 ID를 주고, 그 ID 경로는 누구에게나 200인 대상이다.
+func lateTarget(t *testing.T) *httptest.Server {
+	t.Helper()
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/allowed/mine":
+			_, _ = io.WriteString(w, `{"item":"it-5501"}`)
+		default:
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}
+	}))
+	t.Cleanup(target.Close)
+	return target
+}
+
+func lateSend(t *testing.T, call *Call, url, token string) string {
+	t.Helper()
+	req := coreRequest(t, http.MethodGet, url)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, receipt, err := call.Do(context.Background(), req)
+	if err != nil || resp == nil || receipt.Reason != Complete {
+		t.Fatalf("요청 %s: receipt=%+v err=%v", url, receipt, err)
+	}
+	resp.Body.Close()
+	return receipt.AttemptID
+}
+
+func lateObservation(t *testing.T, call *Call, attempt string) HTTPObservation {
+	t.Helper()
+	for _, o := range call.Result().Observations {
+		if o.AttemptRef == attempt {
+			return o
+		}
+	}
+	t.Fatalf("관찰 없음: %s", attempt)
+	return HTTPObservation{}
+}
+
+// waitObservation은 늦은 귀속이 끝나 cond가 참이 될 때까지 기다린다(귀속은 따로 돈다).
+func waitObservation(t *testing.T, call *Call, attempt string, cond func(HTTPObservation) bool) HTTPObservation {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		o := lateObservation(t, call, attempt)
+		if cond(o) || time.Now().After(deadline) {
+			return o
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// 미확인 로그인 세션으로 앞서 보낸 요청(M3, 사용자 2026-12-09): 그 로그인이 뒤에 확인되면 그 요청이 받은 값이 그 계정 값이 되어,
+// 확인 전·후의 B 요청 모두 A 값을 실은 것으로 센다. A 관찰도 호출이 열려 있으면 A로 귀속된다.
+func TestLateConfirmedLoginAttributesEarlierRequest(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": "pending", "token-b": "confirmed"})
+	target := lateTarget(t)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+	accounts.install(&cfg)
+	_, call := coreOpen(t, cfg)
+	early := lateSend(t, call, target.URL+"/allowed/mine", "token-a")
+	if o := lateObservation(t, call, early); o.RequestAccountRef != "" {
+		t.Fatalf("확인 전에 귀속함: %+v", o)
+	}
+	// 확인 전 B가 A의 객체를 읽는다. 이 기록은 미룬 A 기록 뒤 순번이라 A가 정해지면 다시 계산된다.
+	before := lateSend(t, call, target.URL+"/allowed/items/it-5501", "token-b")
+	accounts.set("token-a", "confirmed")
+	if o := waitObservation(t, call, early, func(o HTTPObservation) bool { return o.RequestAccountRef != "" }); o.RequestAccountRef != refA {
+		t.Fatalf("확인 뒤 A 관찰이 A로 귀속되지 않음: %+v", o)
+	}
+	if o := waitObservation(t, call, before, func(o HTTPObservation) bool { return len(o.URLValueAccountRefs) != 0 }); len(o.URLValueAccountRefs) != 1 || o.URLValueAccountRefs[0] != refA {
+		t.Fatalf("확인 전 B 요청이 A 값으로 안 셈: %+v", o)
+	}
+	// 같은 요청을 다시 보내도 센다(처음 요청을 A 값으로 다시 셌으므로 requestedPage가 그 요청이다).
+	after := lateSend(t, call, target.URL+"/allowed/items/it-5501", "token-b")
+	if o := lateObservation(t, call, after); len(o.URLValueAccountRefs) != 1 || o.URLValueAccountRefs[0] != refA {
+		t.Fatalf("확인 뒤 B 요청이 A 값으로 안 셈: %+v", o)
+	}
+}
+
+// 로그인이 실패로 끝나거나, 호출 상한 시간 안에 확인되지 않거나, 기다리지 않는 세션(PendingSentAccount 거짓)이면 지금처럼 귀속 없이
+// 넣는다: 그 요청이 받은 값은 근거 아님이고 B 요청은 A 값으로 세지 않는다.
+func TestLateLoginNotConfirmedStaysUnattributed(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for name, tc := range map[string]struct {
+		initial     string
+		resolve     string
+		callTimeout time.Duration
+	}{
+		"failed":      {"pending", "failed", time.Minute},
+		"timeout":     {"pending", "", 300 * time.Millisecond},
+		"not pending": {"none", "", time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": tc.initial, "token-b": "confirmed"})
+			target := lateTarget(t)
+			cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+			cfg.Limits.CallTimeout = tc.callTimeout
+			accounts.install(&cfg)
+			_, call := coreOpen(t, cfg)
+			early := lateSend(t, call, target.URL+"/allowed/mine", "token-a")
+			if tc.resolve != "" {
+				accounts.set("token-a", tc.resolve)
+			}
+			// 미룬 기록이 들어갈 때까지 기다린다(실패·상한 시간). 들어가면 순번을 놓아 다음 요청이 그 뒤에 선다.
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, ok := call.e.objectValues.refsForAttempt(early); ok || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			// 확인되지 않은 동안 다른 갈래로 확인된 것처럼 바뀌어도(시험 전제 확인용) 이미 넣은 기록은 그대로다.
+			accounts.set("token-a", "confirmed")
+			if o := lateObservation(t, call, early); o.RequestAccountRef != "" {
+				t.Fatalf("확인 안 된 요청을 귀속함: %+v", o)
+			}
+			// 상한 시간 갈래는 그 호출도 상한에 닿아 닫히므로 다음 호출로 본다.
+			next := coreNextCall(t, call.e)
+			b := lateSend(t, next, target.URL+"/allowed/items/it-5501", "token-b")
+			if o := lateObservation(t, next, b); len(o.URLValueAccountRefs) != 0 {
+				t.Fatalf("확인 안 된 세션이 받은 값을 A 값으로 셈: %+v", o)
+			}
+		})
+	}
+}
+
+// 호출이 닫힌 뒤 확인되면 닫힌 호출 결과(Worker·러너에 넘어감)는 바꾸지 않고, 값 기억만 A로 정해 다음 호출의 B 요청이 A 값으로
+// 센다.
+func TestLateConfirmedAfterCallClosed(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": "pending", "token-b": "confirmed"})
+	target := lateTarget(t)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+	accounts.install(&cfg)
+	execution, call := coreOpen(t, cfg)
+	early := lateSend(t, call, target.URL+"/allowed/mine", "token-a")
+	closed, err := call.Close(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts.set("token-a", "confirmed")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := execution.objectValues.refsForAttempt(early); ok || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, o := range append(closed.Observations, call.Result().Observations...) {
+		if o.AttemptRef == early && o.RequestAccountRef != "" {
+			t.Fatalf("닫힌 호출 결과를 바꿈: %+v", o)
+		}
+	}
+	next := coreNextCall(t, execution)
+	b := lateSend(t, next, target.URL+"/allowed/items/it-5501", "token-b")
+	if o := lateObservation(t, next, b); len(o.URLValueAccountRefs) != 1 || o.URLValueAccountRefs[0] != refA {
+		t.Fatalf("닫힌 뒤 확인된 A 값을 다음 호출에서 안 셈: %+v", o)
+	}
+}
+
+func coreNextCall(t *testing.T, e *Execution) *Call {
+	t.Helper()
+	c, err := e.BeginCall(context.Background(), "command-ref-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = c.Close(ctx)
+	})
+	return c
+}

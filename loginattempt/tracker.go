@@ -316,6 +316,9 @@ type Tracker struct {
 	// 세션이 끝나도 지우지 않는다. lockedSeen은 잠김을 이미 알린 계정 라벨이다.
 	everAuthenticated map[string]bool
 	lockedSeen        map[string]bool
+	// changed는 어느 시도의 outcome이 바뀌면 닫고 새로 만드는 알림이다(Changed). 미확인 세션으로 앞서 보낸 진단 요청의 계정
+	// 귀속을 그 로그인이 성공으로 확인될 때까지 기다리는 쪽이 쓴다(e2proxy Config.SentAccountChanged).
+	changed chan struct{}
 }
 
 func New(cfg Config) (*Tracker, error) {
@@ -330,7 +333,15 @@ func New(cfg Config) (*Tracker, error) {
 	}
 	return &Tracker{cfg: cfg, everAuthenticated: map[string]bool{}, lockedSeen: map[string]bool{}, failures: map[string]int{}, rejections: map[string]int{}, state: map[string]string{}, loginPaths: map[string]bool{},
 		anon: map[string][]observation{}, anonCookies: map[string]bool{}, anonCookieValues: map[cookieValue]int{},
-		sessionHeaders: map[string]bool{}}, nil
+		sessionHeaders: map[string]bool{}, changed: make(chan struct{})}, nil
+}
+
+// Changed는 지금 뒤로 어느 로그인 시도의 outcome이 처음 바뀔 때 닫히는 채널이다. 채널을 먼저 받고 상태(AccountOf·SessionOf)를
+// 본 뒤 기다려야 그 사이 바뀐 것을 놓치지 않는다.
+func (t *Tracker) Changed() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.changed
 }
 
 func urlKey(p, rawQuery string) string {
@@ -651,6 +662,8 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 		return
 	}
 	a.row.Outcome = outcome
+	close(t.changed)
+	t.changed = make(chan struct{})
 	switch outcome {
 	case OutcomeFailed:
 		if !a.row.EndpointRejected {
