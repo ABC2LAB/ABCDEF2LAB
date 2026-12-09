@@ -116,7 +116,7 @@ type coverageNotApplicable struct {
 }
 
 // coverageEntry는 기록 항목 하나다. 유형마다 tried·not_applicable·untested 가운데 정확히 한 곳에 있다. untested는 그 표면에
-// 적용되는데 이 기록에서 시험하지 않은 유형이다(다른 의도로 넘김·못 닿음·정책으로 못 보냄). 목표 확인에서 빠진 유형으로 남는다
+// 적용되고 승인 메서드로 닿지만 이 기록에서 시험하지 않은 유형이다(다른 의도로 넘김·아직 안 함·승인 메서드 안에서 E② 차단). 목표 확인에서 빠진 유형으로 남는다
 // (작업 63 R8: 12/9 흐름 확인 체인 세 대상 모두 "다른 인텐트에서 다룸"·"직접 요청 안 함"·"고의 미실행"·정책 차단을
 // not_applicable에 넣어 시험하지 않은 유형으로 그 밖 유형 목표가 닫혔다). 옛 기록(칸 없음)은 빈 값이다.
 type coverageEntry struct {
@@ -167,7 +167,7 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 	return coverageDBStore{ts: ts, as: as}
 }
 
-const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind does not apply. " +
+const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
 	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records.\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
@@ -175,14 +175,14 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
 	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested; " +
-	"not_applicable gives kinds that cannot apply because the endpoint takes no input of that kind, with a short reason; " +
-	"untested gives kinds that apply but were not tested in this record (left to another intent, not reached, or blocked by the approval or policy), with a short reason. " +
+	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
+	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
 	"Every kind must appear exactly once in tried, not_applicable or untested. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
 	"until a record marks it tried or not_applicable."
 
 // coverageReasonDescription은 해당 없음 이유 칸 설명이다. 상한을 스키마에 적어 모델이 거절을 받기 전에 알게 한다(12/9 체인
 // VAmPI: 상한이 설명에 없어 한국어 이유가 301~711바이트로 넘어 record_coverage 16번 중 5번 거절됐다).
-var coverageReasonDescription = fmt.Sprintf("Why these kinds do not apply to these endpoints, at most %d bytes (about %d Korean characters); longer text is cut at that limit",
+var coverageReasonDescription = fmt.Sprintf("Why these kinds need no test on these endpoints (the kind does not occur there or the approved methods cannot reach it), at most %d bytes (about %d Korean characters); longer text is cut at that limit",
 	coverageMaxReasonBytes, coverageMaxReasonBytes/3)
 
 // coverageUntestedReasonDescription은 미시험 이유 칸 설명이다. 상한은 해당 없음 이유와 같다.
@@ -594,7 +594,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		}
 		b.WriteString(" ")
 	}
-	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind cannot apply), then call prove_goal again.")
+	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
 	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: unsent}
 }
 

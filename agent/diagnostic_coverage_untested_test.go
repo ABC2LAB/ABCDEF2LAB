@@ -87,11 +87,24 @@ func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
 		!strings.Contains(untested.Items.Properties["reason"].Description, "at most 300 bytes") {
 		t.Fatalf("untested schema: %s", raw)
 	}
-	for _, want := range []string{"cannot apply because the endpoint takes no input of that kind", "untested gives kinds that apply but were not tested in this record",
-		"still counts as missing for the goal"} {
+	if reason := untested.Items.Properties["reason"].Description; reason != coverageUntestedReasonDescription ||
+		!strings.Contains(reason, "Why these applicable kinds were not tested in this record") {
+		t.Fatalf("untested reason description %q", reason)
+	}
+	// 해당 없음은 목표 문장(goalOtherTypesCoverage: "does not occur on the discovered surface, or that the approved methods
+	// cannot reach, needs no test")과 같은 두 경우다. 승인 범위가 막는 유형을 untested로 보내면 목표 문장과 어긋난다(#1268 리뷰).
+	na := schema.Properties.Entries.Items.Properties["not_applicable"].Items.Properties["reason"].Description
+	if na != coverageReasonDescription || !strings.Contains(na, "the approved methods cannot reach it") {
+		t.Fatalf("not_applicable reason description %q", na)
+	}
+	for _, want := range []string{"not_applicable gives kinds that need no test on these endpoints", "the kind does not occur there, or the approved methods cannot reach it",
+		"untested gives kinds that apply and the approved methods can reach but that this record did not test", "still counts as missing for the goal"} {
 		if !strings.Contains(coverageToolDescription, want) {
 			t.Fatalf("description lacks %q", want)
 		}
+	}
+	if strings.Contains(coverageToolDescription, "blocked by the approval") {
+		t.Fatalf("description still sends approval-blocked kinds to untested")
 	}
 }
 
