@@ -22,8 +22,9 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { getCandidateAccessPolicy } from "../live/accessPolicy";
 import {
   ACCESS_ORACLE_REASON_CODES,
-  accessClassText,
   ACCESS_PRODUCT_REASON_CODES,
+  accessClassText,
+  accessDirectionShown,
   ERROR_TEXT,
   errorText,
   LEARNED_LOGIN_REASON_TEXT,
@@ -744,6 +745,45 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
   });
 
+  it("인증 없이 열림 판정은 분류 딱지만 보이고 비교한 계정 방향 줄은 그리지 않는다(#1218 재상님 확정)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page(
+        [
+          review("completed", {
+            latest: {
+              process_state: "completed",
+              verdict: "confirmed",
+              reason: "e3_confirmed",
+              sources: [],
+              execution_ref: "run-e3-review-101-9999999999999999",
+              at: "2026-12-01T01:05:00Z",
+            },
+          }),
+        ],
+        {
+          access_class: {
+            class: "anonymous_open",
+            direct_object_reference: false,
+            source: "program",
+            read_direction: {
+              direction: "declaration",
+              owner_account_label: "tester-a",
+              cross_account_label: "tester-b",
+            },
+          },
+        },
+      ),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+    ).toBeInTheDocument();
+    expect(within(card()).getByText("접근통제 분류 · 인증 없이 열림 — 재현 검증 판정")).toBeInTheDocument();
+    expect(within(card()).queryByText(/비교한 계정 방향/)).toBeNull();
+    expect(within(card()).queryByText(/BOLA/)).toBeNull();
+  });
+
   it("분류 칸은 정해진 모양만 받는다(BFLA 에 IDOR 세부 표시 · 모르는 분류 · 덧붙은 칸이면 응답을 버림)", () => {
     expect(parseVerificationPage(page(), "42", "7").access_class).toBeNull();
     expect(
@@ -791,7 +831,9 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
   // 보이는 분류(결정안 unauthenticated-owner-data-decision §3 · §7): 보고서 시험(report/access_class_shown_test.go)과 같은 기대 표를
   // 읽는다. 서버가 인증 없이 열림 판정의 분류를 anonymous_open 으로 주면 화면도 BOLA 로 부르지 않는다.
   it("보이는 분류 기대 표: 인증 없이 열림은 BOLA 가 아닌 딱지로 보인다(보고서와 같은 문구)", () => {
-    const table = JSON.parse(readFileSync(resolve(process.cwd(), "../report/testdata/access_class_shown.json"), "utf8")) as {
+    const table = JSON.parse(
+      readFileSync(resolve(process.cwd(), "../report/testdata/access_class_shown.json"), "utf8"),
+    ) as {
       anonymous_reason: string;
       bola_labels: string[];
       cases: {
@@ -809,9 +851,18 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       const anonymous = c.oracle_reasons.includes(table.anonymous_reason);
       expect(c.shown.class === "anonymous_open", c.name).toBe(anonymous);
       const withDirection = c.shown.class !== "bfla" ? { read_direction: declared } : {};
-      const parsed = parseVerificationPage(page([], { access_class: { ...c.shown, ...withDirection } }), "42", "7").access_class;
+      const parsed = parseVerificationPage(
+        page([], { access_class: { ...c.shown, ...withDirection } }),
+        "42",
+        "7",
+      ).access_class;
       expect(parsed, c.name).not.toBeNull();
-      expect(accessClassText(parsed!), c.name).toBe(c.text);
+      if (parsed) {
+        expect(accessClassText(parsed), c.name).toBe(c.text);
+        // 비교 방향: 파서는 받되 인증 없이 열림은 화면에 그리지 않는다(#1218 재상님 확정, 보고서 AccessDirectionText 와 같음)
+        if (c.shown.class !== "bfla") expect(parsed.readDirection, c.name).toBeDefined();
+        expect(accessDirectionShown(parsed) === undefined, c.name).toBe(c.shown.class !== "bola");
+      }
       if (anonymous) for (const label of table.bola_labels) expect(c.text, c.name).not.toContain(label);
     }
     for (const bad of [
