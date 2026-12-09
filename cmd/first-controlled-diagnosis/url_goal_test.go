@@ -119,6 +119,36 @@ func TestURLDiagnosisGoalListsApprovedPaths(t *testing.T) {
 	}
 }
 
+// 실행 단계 감독자가 유효 선언의 경로 ID 조회 틀을 받아야 회차 마감의 주장 요청 고르기에 쓸 수 있다.
+// 선언이 없는 회차에는 이 설정을 건너뛴다. 준비 단계 감독자 설정만으로는 회차 기록에 닿지 않는다.
+func TestURLExecutionSupervisorBindsDeclaredObjectPaths(t *testing.T) {
+	r, _, target, _ := declarationTestTarget(t)
+	l := connectionTestProfile(r, r.records[target.ID])
+	book := "/app/notes/" + e3contract.IDPlaceholder
+	configure := func() *server.FirstDiagnosisSupervisor {
+		t.Helper()
+		supervisor := &server.FirstDiagnosisSupervisor{}
+		d := &launchedDiagnosis{supervisor: supervisor}
+		if err := configureURLExecutionSupervisor(d, time.Now().Add(time.Minute), 0,
+			strings.Repeat("a", 64), strings.Repeat("b", 64), urlDeclaredObjectPaths(l), server.FirstDiagnosisE3Hooks{}); err != nil {
+			t.Fatalf("실행 감독자 설정: %v", err)
+		}
+		return supervisor
+	}
+	if err := configure().SetDeclaredObjectPaths([]string{book}); err != nil {
+		t.Fatalf("선언 없는 실행 감독자에 경로 틀이 설정됨: %v", err)
+	}
+	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
+		t.Fatal(err)
+	}
+	if got := urlDeclaredObjectPaths(l); !slices.Equal(got, []string{book}) {
+		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", got)
+	}
+	if err := configure().SetDeclaredObjectPaths([]string{book}); err == nil {
+		t.Fatal("유효 선언의 경로 ID 조회 틀이 실행 감독자에 설정되지 않음")
+	}
+}
+
 // 러너 작업 본문 검사(scripts/eval/runner_engine.py task_request)와 같은 정규식으로 볼 때, 점이 든 경로가 있어도 본문의
 // URL은 모두 점검 주소와 같은 origin이고 URL 밖에는 IP·도메인 꼴이 없다. 원본 parseTarget(server/server.go)이 잡는 첫
 // URL은 점검 주소다(엔진은 설명+" "+목표에서 첫 URL로 대상을 심는다).

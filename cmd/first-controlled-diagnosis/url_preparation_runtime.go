@@ -619,10 +619,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	}
 	end, hasEnd := hard.Deadline()
 	closeAt, drain := urlTimeBudgetClose(end, time.Duration(l.profile.Budget.DurationSeconds)*time.Second, time.Duration(launch.ShutdownTimeoutSeconds)*time.Second, confirmShare)
-	if !hasEnd || shareErr != nil || d.supervisor == nil || d.supervisor.SetTimeBudget(closeAt, drain) != nil ||
-		d.supervisor.SetGoalDigests(goalCommonSHA, goalProductSHA) != nil ||
-		len(objectPaths) != 0 && d.supervisor.SetDeclaredObjectPaths(objectPaths) != nil ||
-		e3Confirmation.Run != nil && d.supervisor.SetE3Confirmation(e3Confirmation) != nil {
+	if !hasEnd || shareErr != nil || configureURLExecutionSupervisor(d, closeAt, drain, goalCommonSHA, goalProductSHA, objectPaths, e3Confirmation) != nil {
 		cleanup, done := launchCleanupContext(context.WithoutCancel(parent), launch)
 		closeErr := d.Close(cleanup)
 		done()
@@ -1641,6 +1638,18 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	goals = append(goals, agent.GoalSpec{
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalMetWithoutFinding})
 	return goals
+}
+
+// configureURLExecutionSupervisor는 회차 마감 기록을 쓰는 실행 단계 감독자에 준비 결과를 결속한다.
+// 선언이 없을 때는 경로 틀을 설정하지 않아, 다른 회차의 선언을 만들어 내지 않는다.
+func configureURLExecutionSupervisor(d *launchedDiagnosis, closeAt time.Time, drain time.Duration, commonSHA, productSHA string, objectPaths []string, e3 server.FirstDiagnosisE3Hooks) error {
+	if d == nil || d.supervisor == nil || d.supervisor.SetTimeBudget(closeAt, drain) != nil ||
+		d.supervisor.SetGoalDigests(commonSHA, productSHA) != nil ||
+		len(objectPaths) != 0 && d.supervisor.SetDeclaredObjectPaths(objectPaths) != nil ||
+		e3.Run != nil && d.supervisor.SetE3Confirmation(e3) != nil {
+		return errPreparation
+	}
+	return nil
 }
 
 // urlDeclaredObjectPaths는 이 실행 대상의 유효 선언에서 경로 ID 조회 틀(질의 ID 조회 아님)을 겹침 없이 모은다.
