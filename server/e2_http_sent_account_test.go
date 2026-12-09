@@ -66,3 +66,73 @@ func TestResolveSentAccountRefRefusesMixedAndUnconfirmedSessions(t *testing.T) {
 		t.Fatalf("판정기 없는 회차의 저장소 대조: %q", got)
 	}
 }
+
+// 미확인 로그인 세션을 실은 요청의 늦은 귀속(사용자 2026-12-09, M3): 같은 토큰의 로그인 성공이 뒤에 대조로 확인되어야만 그 계정이
+// 된다. 그 세션으로 받은 5xx나 세션 없이도 열리는 공개 응답만으로는 확인되지 않고, 확인 전까지 pendingSentAccountRef가 참이다.
+// 두 계정 세션이 섞인 요청은 기다리지 않는다. outcome이 바뀌면 Changed 채널이 닫힌다.
+func TestPendingSentAccountRefWaitsForContrast(t *testing.T) {
+	origin, _ := url.Parse("http://target.test:4000")
+	tracker, err := loginattempt.New(loginattempt.Config{RunRef: "synthetic-run", Stage: loginattempt.StageDiagnosis, Origin: origin,
+		Accounts:               []loginattempt.Account{{Label: "tester-a", Username: "user-a", Password: "alpha-pass-1"}, {Label: "tester-b", Username: "user-b", Password: "bravo-pass-2"}},
+		MaxConsecutiveFailures: 3, MaxContrastProbes: 0, TokenMinBytes: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := map[string]string{"tester-a": "ref-a", "tester-b": "ref-b"}
+	login := func(user, password, token, ref string) {
+		req := loginattempt.Request{Method: "POST", Path: "/api/login", ContentType: "application/json",
+			Body: []byte(`{"username":"` + user + `","password":"` + password + `"}`), Header: http.Header{}}
+		plan := tracker.Prepare(req, true)
+		tracker.Complete(plan, ref, req, loginattempt.Response{Status: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"token":"` + token + `"}`)})
+	}
+	observe := func(path, token string, status int) {
+		h := http.Header{}
+		if token != "" {
+			h.Set("Authorization", "Bearer "+token)
+		}
+		tracker.Observe(loginattempt.Request{Method: "GET", Path: path, Header: h},
+			loginattempt.Response{Status: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"ok":true}`)})
+	}
+	tokenA := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLWEifQ.c2lnbmF0dXJlLWE"
+	tokenB := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLWIifQ.c2lnbmF0dXJlLWI"
+	sentA := http.Header{"Authorization": {"Bearer " + tokenA}}
+	sentB := http.Header{"Authorization": {"Bearer " + tokenB}}
+	login("user-a", "alpha-pass-1", tokenA, "1")
+	login("user-b", "bravo-pass-2", tokenB, "2")
+	check := func(step string, sent http.Header, pending bool, want string) {
+		t.Helper()
+		if got := pendingSentAccountRef(tracker, sent); got != pending {
+			t.Fatalf("%s: pending=%t want %t", step, got, pending)
+		}
+		if got := resolveSentAccountRef(tracker, nil, "", refs, sent); got != want {
+			t.Fatalf("%s: ref=%q want %q", step, got, want)
+		}
+	}
+	check("unconfirmed a", sentA, true, "")
+	check("mixed a+b", http.Header{"Authorization": {"Bearer " + tokenA}, "Cookie": {"x=" + tokenB}}, false, "")
+	check("no session", http.Header{}, false, "")
+	if pendingSentAccountRef(nil, sentA) {
+		t.Fatal("판정기 없는 회차에서 기다림")
+	}
+	changed := tracker.Changed()
+	// 5xx와 세션 없이도 열리는 공개 응답은 대조가 아니다.
+	observe("/api/broken", tokenA, http.StatusInternalServerError)
+	observe("/api/public", "", http.StatusOK)
+	observe("/api/public", tokenA, http.StatusOK)
+	check("a after 5xx and public", sentA, true, "")
+	select {
+	case <-changed:
+		t.Fatal("outcome이 안 바뀌었는데 Changed가 닫힘")
+	default:
+	}
+	// 세션 없는 /api/me 401과 A 토큰의 /api/me 200이 대조를 세운다.
+	observe("/api/me", "", http.StatusUnauthorized)
+	observe("/api/me", tokenA, http.StatusOK)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("A 로그인 성공에 Changed가 닫히지 않음")
+	}
+	check("confirmed a", sentA, false, "ref-a")
+	check("b still unconfirmed", sentB, true, "")
+}
