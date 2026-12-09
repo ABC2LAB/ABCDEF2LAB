@@ -14,7 +14,7 @@ var knownReasons = map[JudgeReason]struct{}{
 	ReasonObjectOwnerDataExposed: {}, ReasonObjectAccessDenied: {}, ReasonObjectContradiction: {}, ReasonObjectOwnerNotNormal: {},
 	ReasonObjectOwnershipUnverified: {}, ReasonObjectDataNoMatch: {}, ReasonObjectReflection: {}, ReasonObjectPublicResponse: {},
 	ReasonObjectErrorResponse: {}, ReasonObjectTemplateResponse: {}, ReasonObjectAuditIncomplete: {}, ReasonObjectEvidenceUnverifiable: {},
-	ReasonObjectOwnershipContradicted: {},
+	ReasonObjectOwnershipContradicted: {}, ReasonObjectAnonymousOwnerDataExposed: {},
 	// 기능 수준 수직 판정
 	ReasonFunctionMemberDenied: {}, ReasonFunctionMemberAllowed: {}, ReasonFunctionExceptionAllows: {}, ReasonFunctionExceptionUnknown: {},
 	ReasonFunctionNotReadOnly: {}, ReasonRolesStatedVerified: {}, ReasonRoleNotStated: {}, ReasonSessionMixed: {}, ReasonSessionUnbound: {},

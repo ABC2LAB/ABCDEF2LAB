@@ -1,0 +1,57 @@
+{
+  "about": "보이는 접근통제 분류 기대 표(report.AccessClassShown·report 집계·작업대 accessClassText가 같이 읽는다). 결정안 docs/unauthenticated-owner-data-decision.md §3·§7: 인증 없이 열림 사유가 있으면 BOLA로 보이거나 세지 않는다.",
+  "anonymous_reason": "object_anonymous_owner_data_exposed",
+  "bola_labels": ["BOLA(객체 수준 권한 위반)", "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"],
+  "cases": [
+    {
+      "name": "인증 없이 열림 확정",
+      "base": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "oracle_value": "confirmed",
+      "assessment_reason": "e3_confirmed",
+      "oracle_reasons": ["policy_deny_resolved", "read_subjects_member_verified", "object_anonymous_owner_data_exposed"],
+      "shown": {"class": "anonymous_open", "direct_object_reference": false, "source": "program"},
+      "label": "인증 없이 열림",
+      "text": "인증 없이 열림 — 재현 검증 판정"
+    },
+    {
+      "name": "인증 없이 열림 의심(정책 내용 모름)",
+      "base": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "oracle_value": "suspected",
+      "assessment_reason": "e3_undecidable",
+      "oracle_reasons": ["expected_access_unknown", "read_subjects_member_verified", "object_anonymous_owner_data_exposed"],
+      "shown": {"class": "anonymous_open", "direct_object_reference": false, "source": "program"},
+      "label": "인증 없이 열림",
+      "text": "인증 없이 열림 — 재현 검증 판정"
+    },
+    {
+      "name": "교차 계정 확정은 BOLA 그대로",
+      "base": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "oracle_value": "confirmed",
+      "assessment_reason": "e3_confirmed",
+      "oracle_reasons": ["policy_deny_resolved", "read_subjects_member_verified", "object_owner_data_exposed"],
+      "shown": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "label": "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)",
+      "text": "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류"
+    },
+    {
+      "name": "공개 응답 판단 불가는 BOLA 그대로",
+      "base": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "oracle_value": "undecidable",
+      "assessment_reason": "e3_undecidable",
+      "oracle_reasons": ["policy_deny_resolved", "read_subjects_member_verified", "object_public_response"],
+      "shown": {"class": "bola", "direct_object_reference": true, "source": "program"},
+      "label": "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)",
+      "text": "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류"
+    },
+    {
+      "name": "기능 수준 확정은 BFLA 그대로",
+      "base": {"class": "bfla", "direct_object_reference": false, "source": "program"},
+      "oracle_value": "confirmed",
+      "assessment_reason": "e3_confirmed",
+      "oracle_reasons": ["policy_deny_resolved", "roles_stated_subjects_verified", "function_admin_data_exposed"],
+      "shown": {"class": "bfla", "direct_object_reference": false, "source": "program"},
+      "label": "BFLA(기능 수준 권한 위반)",
+      "text": "BFLA(기능 수준 권한 위반) — 재현 검증이 실제로 비교한 종류"
+    }
+  ]
+}
