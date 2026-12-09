@@ -339,6 +339,37 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     );
   });
 
+  it("선언 재사용 검토가 로그인 없이도 열렸으면 질문을 다시 열고 다시 연 까닭을 보인다(결정안 unauthenticated-owner-data-decision §3-4)", async () => {
+    const reopened = { ...needed(), missing: ["policy_unresolved", "anonymous_open_policy_needed"] };
+    expect(parseCandidateAccessPolicy(reopened).missing).toEqual(["policy_unresolved", "anonymous_open_policy_needed"]);
+    api.mockResolvedValueOnce(reopened as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-23" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("정책 확인 필요")).toBeInTheDocument();
+    expect(box.textContent).toContain("로그인 없이도 열려요 — 이 경로의 정책을 다시 정해 주세요");
+    expect(within(box).getByRole("button", { name: "소유자만 볼 수 있어요" })).toBeInTheDocument();
+  });
+
+  it("다른 계정 참조 근거가 없는 객체 수준 후보는 질문 없이 수동 검토로 보인다(사용자 12/09, 후보 49)", async () => {
+    const absent = {
+      ...needed(),
+      status: "cross_account_reference_absent",
+      observation: null,
+      missing: ["policy_unresolved", "followup_review_not_available"],
+    };
+    expect(parseCandidateAccessPolicy(absent).status).toBe("cross_account_reference_absent");
+    // 종류 없이 오면 받지 않는다(객체 수준 후보의 사유)
+    expect(() => parseCandidateAccessPolicy({ ...absent, kind: undefined })).toThrow(AccessPolicyShapeError);
+    api.mockResolvedValueOnce(absent as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-49" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("수동 검토")).toBeInTheDocument();
+    // '실제 관찰' 줄을 그리지 않는다(재상 문구 확정 12/09: 딱지만)
+    expect(within(box).queryByText("실제 관찰")).toBeNull();
+    expect(within(box).queryByRole("button", { name: "소유자만 볼 수 있어요" })).toBeNull();
+    expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
+  });
+
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {
     api.mockResolvedValueOnce({
       ...needed(),

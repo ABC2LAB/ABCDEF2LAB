@@ -38,6 +38,22 @@ func TestSelectedCandidateActionsRealE2SyntheticRunnerPostgres(t *testing.T) {
 	}
 }
 
+// 범용 검증 라운드 계획의 실행 보기(candidate-round-plan/v1)도 같은 실행기·E² 경계로만 나간다. 계정 결속은 받지 않는다.
+func TestSelectedCandidateRoundPlanRealE2SyntheticRunnerPostgres(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		action  CandidateLLMPlanAction
+		allowed bool
+	}{
+		{"round-approved", CandidateLLMPlanAction{Purpose: "Repeat original", Method: "GET", ExactPath: "/documents"}, true},
+		{"round-outside", CandidateLLMPlanAction{Purpose: "Probe outside", Method: "GET", ExactPath: "/blocked"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runSelectedCandidateActionFixtureVersion(t, candidateRoundPlanV1, test.action, test.allowed, nil)
+		})
+	}
+}
+
 // selectedFixtureAccount는 선택 계정 회차(#950)의 합성 시험 계정이다. 대상 /documents는 로그인한 사용자의 비밀번호를
 // 프로필처럼 되돌려 준다.
 type selectedFixtureAccount struct {
@@ -45,6 +61,10 @@ type selectedFixtureAccount struct {
 }
 
 func runSelectedCandidateActionFixture(t *testing.T, action CandidateLLMPlanAction, wantAllowed bool, account *selectedFixtureAccount) []candidateverify.StoredObservationV2 {
+	return runSelectedCandidateActionFixtureVersion(t, candidateLLMPlanV1, action, wantAllowed, account)
+}
+
+func runSelectedCandidateActionFixtureVersion(t *testing.T, version string, action CandidateLLMPlanAction, wantAllowed bool, account *selectedFixtureAccount) []candidateverify.StoredObservationV2 {
 	helper := firstDiagnosisNativeHelper(t)
 	f := newControlledLocalDatabaseFixture(t)
 	installer := &db.DB{DB: f.Installer}
@@ -119,7 +139,7 @@ func runSelectedCandidateActionFixture(t *testing.T, action CandidateLLMPlanActi
 	policy.Rules = []E2HTTPFileRule{{Ref: "candidate-exact", Origin: target.URL, ConnectIP: "127.0.0.1", PathPrefix: "/documents", PathMatch: "exact",
 		ExactQuery: selectedActionQuery(action.Query), RequestHeaders: action.Headers, StrictHeaders: true, PathScopeRef: "candidate-exact", Methods: []string{"GET"}}}
 	policy.MaxRequests, policy.Limits.MaxAttempts, policy.Limits.MaxCalls = 1, 1, 1
-	plan := CandidateLLMPlan{Version: "candidate-llm-plan/v1", Origin: target.URL, Actions: []CandidateLLMPlanAction{action}, MaxRequests: 1}
+	plan := CandidateLLMPlan{Version: version, Origin: target.URL, Actions: []CandidateLLMPlanAction{action}, MaxRequests: 1}
 	if account != nil {
 		// 제품 선택 후보 정책 모양(cmd bindCandidateLLMAccount): 선택 계정 하나, 로그인 경로 하나의 인증 준비 규칙, 시험 계정
 		// 헤더 모드, 모델 로그인 표시와 판정 설정은 원래 제품 결속 그대로. 자격은 합성 값이다.

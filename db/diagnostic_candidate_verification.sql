@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_requests (
     original_evidence_digest text NOT NULL CHECK (original_evidence_digest ~ '^[0-9a-f]{64}$'),
     requester text NOT NULL CHECK (length(requester) BETWEEN 1 AND 128),
     request_key text NOT NULL CHECK (request_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$'),
-    method text NOT NULL CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1')),
+    method text NOT NULL CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1','llm/v2')),
     requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (task_id, candidate_id, requester, request_key)
 );
@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS diagnostic_candidate_verification_candidate_idx
 CREATE INDEX IF NOT EXISTS diagnostic_candidate_access_review_candidates_idx
     ON diagnostic_candidate_verification_requests(task_id, candidate_id) WHERE method='e3/v1';
 ALTER TABLE diagnostic_candidate_verification_requests DROP CONSTRAINT IF EXISTS diagnostic_candidate_verification_requests_method_check;
-ALTER TABLE diagnostic_candidate_verification_requests ADD CONSTRAINT diagnostic_candidate_verification_requests_method_check CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1'));
+ALTER TABLE diagnostic_candidate_verification_requests ADD CONSTRAINT diagnostic_candidate_verification_requests_method_check CHECK (method IN ('stored/v1','active/v1','llm/v1','e3/v1','llm/v2'));
 
 -- product_api can insert requests but cannot supply a candidate from another task,
 -- a non-candidate node, or a different immutable evidence version. Keep this
@@ -103,6 +103,19 @@ BEGIN
     END IF;
 END
 $e3result$;
+-- 범용 재현 검증 세션(llm/v2, 계약 selected-candidate-generic-verification §11)의 라운드 번호. 0은 원본 회차 저장 근거만 본 단계이고,
+-- 계획·승인·실행·관찰 평가는 그 라운드 번호를 단다. llm/v2 사건에만 있다(결속 트리거).
+ALTER TABLE diagnostic_candidate_verification_events
+    ADD COLUMN IF NOT EXISTS round integer;
+DO $sessionround$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='diagnostic_candidate_verification_events_round_check'
+                   AND conrelid='diagnostic_candidate_verification_events'::regclass) THEN
+        ALTER TABLE diagnostic_candidate_verification_events ADD CONSTRAINT diagnostic_candidate_verification_events_round_check
+            CHECK (round IS NULL OR round BETWEEN 0 AND 8);
+    END IF;
+END
+$sessionround$;
 
 -- diagnostic_candidate_access_review_result_valid는 e3/v1 완료 결과의 모양과 완료 사유가 맞는지다(report.DiagnosticAccessResult.ValidFor와
 -- 같은 규칙). 결정 시도 사유(e3_confirmed·e3_allowed·e3_access_denied)는 B 비교를 관찰했고, e3_undecidable은 요청을 보냈으며(관찰했으면
@@ -142,7 +155,7 @@ BEGIN
                    'object_denied_with_owner_data','object_owner_not_normal','object_ownership_unverified',
                    'object_ownership_contradicted','object_data_no_match','object_reflection_present',
                    'object_public_response','object_error_response','object_template_response',
-                   'object_audit_incomplete','object_evidence_unverifiable'])) OR
+                   'object_audit_incomplete','object_evidence_unverifiable','object_anonymous_owner_data_exposed'])) OR
        EXISTS (SELECT 1 FROM jsonb_array_elements(p_result->'product_reasons') r
                WHERE jsonb_typeof(r)<>'string' OR (r#>>'{}') <> ALL (ARRAY[
                    'product_data_encoding_unsupported','product_data_partial_response','product_data_check_failed',
@@ -218,16 +231,39 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_verdicts (
     result jsonb NOT NULL CHECK (jsonb_typeof(result)='object' AND octet_length(result::text) <= 16384),
     result_digest text NOT NULL CHECK (result_digest ~ '^[0-9a-f]{64}$'),
     profile_id bigint NOT NULL CHECK (profile_id > 0),
-    model_requests integer NOT NULL CHECK (model_requests = 1),
+    model_requests integer NOT NULL CHECK (model_requests IN (0,1)),
     input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
     output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
     cost_usd_micros bigint NOT NULL CHECK (cost_usd_micros >= 0),
     assessed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- llm/v2 판정은 결론을 낸 모델 검토 행의 결과다. 그 호출의 사용량은 검토 행에만 두고 판정 행은 0으로 둔다(두 번 세지 않게).
+-- llm/v1 판정은 그대로 모델 호출 1이다(결속 트리거).
+-- 옛 열 CHECK(model_requests = 1)는 자동 이름이 63자 상한에서 잘려 이름으로 찾지 않고 정의로 찾는다.
+DO $verdictrequests$
+DECLARE
+    c record;
+BEGIN
+    FOR c IN SELECT conname FROM pg_constraint WHERE conrelid='diagnostic_candidate_verification_verdicts'::regclass
+        AND contype='c' AND pg_get_constraintdef(oid) LIKE '%model_requests = 1%' LOOP
+        EXECUTE format('ALTER TABLE diagnostic_candidate_verification_verdicts DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='diagnostic_candidate_verification_verdicts'::regclass
+        AND contype='c' AND pg_get_constraintdef(oid) LIKE '%model_requests%') THEN
+        ALTER TABLE diagnostic_candidate_verification_verdicts ADD CONSTRAINT candidate_verdict_model_requests_check CHECK (model_requests IN (0,1));
+    END IF;
+END
+$verdictrequests$;
 CREATE OR REPLACE FUNCTION diagnostic_candidate_verification_verdict_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NOT EXISTS (
+    IF EXISTS (SELECT 1 FROM diagnostic_candidate_verification_requests q WHERE q.id=NEW.request_id AND q.method='llm/v2') THEN
+        IF NOT diagnostic_candidate_session_verdict_valid(NEW) THEN
+            RAISE EXCEPTION 'selected verdict binding invalid' USING ERRCODE='23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.model_requests<>1 OR NOT EXISTS (
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN diagnostic_candidate_verification_analyses a ON a.request_id=q.id
         JOIN diagnostic_candidate_verification_events e ON e.request_id=q.id AND e.step IN (4,8)
@@ -307,7 +343,7 @@ BEGIN
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
             WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
-        WHERE q.id=NEW.request_id AND q.task_id=NEW.task_id AND q.method IN ('llm/v1','e3/v1')
+        WHERE q.id=NEW.request_id AND q.task_id=NEW.task_id AND q.method IN ('llm/v1','e3/v1','llm/v2')
           AND q.original_evidence_digest=NEW.evidence_digest AND e.step=1 AND e.process_state='requested'
     ) THEN
         RAISE EXCEPTION 'candidate budget binding invalid' USING ERRCODE='23514';
@@ -481,6 +517,8 @@ ALTER TABLE diagnostic_candidate_access_review_executions ADD CONSTRAINT diagnos
 CREATE OR REPLACE FUNCTION diagnostic_candidate_access_review_execution_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    -- llm/v2와 같은 후속 task를 서로 다른 방법이 결속하지 못하게 task 행에서 직렬화한다.
+    PERFORM id FROM tasks WHERE id=NEW.followup_task_id FOR UPDATE;
     IF NEW.access_class IS NULL OR NEW.access_class='bola' AND NEW.read_direction IS NULL OR NOT EXISTS (
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events
@@ -489,7 +527,8 @@ BEGIN
         WHERE q.id=NEW.request_id AND q.method='e3/v1' AND q.task_id<>NEW.followup_task_id
           AND e.step=1 AND e.process_state='requested'
           AND t.paused AND NOT t.queued AND t.first_run_at IS NULL AND t.completed_at IS NULL
-    ) THEN
+    ) OR EXISTS (SELECT 1 FROM diagnostic_candidate_verification_round_executions x
+        WHERE x.followup_task_id=NEW.followup_task_id) THEN
         RAISE EXCEPTION 'access review execution binding invalid' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -510,7 +549,16 @@ BEGIN
     IF method_name IS DISTINCT FROM 'e3/v1' AND (NEW.e3_result IS NOT NULL OR NEW.e3_target_observed IS NOT NULL) THEN
         RAISE EXCEPTION 'verification event result invalid' USING ERRCODE='23514';
     END IF;
-    IF method_name='llm/v1' THEN
+    -- 라운드 번호는 llm/v2 세션 사건에만 있다.
+    IF (method_name='llm/v2') <> (NEW.round IS NOT NULL) THEN
+        RAISE EXCEPTION 'verification event round invalid' USING ERRCODE='23514';
+    END IF;
+    IF method_name='llm/v2' THEN
+        -- 세션 전이·쓰기 역할·결속 검사는 diagnostic_candidate_session.sql에 있다.
+        IF NOT diagnostic_candidate_session_event_valid(NEW) THEN
+            RAISE EXCEPTION 'selected session event invalid' USING ERRCODE='23514';
+        END IF;
+    ELSIF method_name='llm/v1' THEN
         IF (NEW.process_state='completed' AND NEW.step IN (5,9)) <> (NEW.verdict IS NOT NULL) OR
            NEW.rule_version<>'selected/llm-v1' OR
            (NEW.step<6 AND NEW.execution_ref<>'') OR
@@ -664,6 +712,7 @@ FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_verification_event_bind();
 CREATE OR REPLACE FUNCTION diagnostic_candidate_verification_execution_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM id FROM tasks WHERE id=NEW.followup_task_id FOR UPDATE;
     IF NOT EXISTS (
         SELECT 1 FROM diagnostic_candidate_verification_requests q
         JOIN diagnostic_candidate_verification_plans p ON p.request_id=q.id
@@ -675,7 +724,8 @@ BEGIN
           AND e.process_state='approved' AND e.verdict IS NULL AND
               (q.method='active/v1' AND e.step=2 OR q.method='llm/v1' AND e.step=5)
           AND t.paused AND NOT t.queued AND t.first_run_at IS NULL AND t.completed_at IS NULL
-    ) THEN
+    ) OR EXISTS (SELECT 1 FROM diagnostic_candidate_verification_round_executions x
+        WHERE x.followup_task_id=NEW.followup_task_id) THEN
         RAISE EXCEPTION 'candidate execution binding invalid' USING ERRCODE='23514';
     END IF;
     RETURN NEW;

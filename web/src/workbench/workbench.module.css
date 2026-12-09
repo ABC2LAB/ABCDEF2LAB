@@ -2285,6 +2285,43 @@ a.ph:hover {
   text-align: left;
   overflow-wrap: anywhere;
 }
+/* 취약점 상세 상태 카드: 값은 한 줄로(사용자 12/09 — '외 1개' · 긴 유형 이름이 다음 줄로 꺾이던 것). 넘치면 … 로 자르고 전체는
+   마우스 글(title). 이행점검 줄(fix-save)은 버튼 밑에 안내 · 실패 글이 쌓이는 칸이라 그대로 둔다 */
+.frows.frows-1 dd:not(.fix-save) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.frows.frows-1 .chip-list {
+  display: flex;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.frows.frows-1 .chip-list .chip {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+/* 요청 경로: 경로만 … 로 줄이고 메서드 · '외 n개'는 늘 보인다 */
+.frows.frows-1 dd.ep1 {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 4px;
+}
+.frows.frows-1 dd.ep1 .p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.frows.frows-1 dd.ep1 > .m,
+.frows.frows-1 dd.ep1 > .ep-more {
+  flex: none;
+}
 .acts {
   display: flex;
   flex-wrap: wrap;

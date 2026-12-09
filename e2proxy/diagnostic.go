@@ -10,6 +10,7 @@ import (
 	"net/url"
 	pathpkg "path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,10 @@ type HTTPObservation struct {
 	// neither encoded nor decoded form contains our protected values. It has no
 	// query, host, headers or body. Empty covers older and withheld observations.
 	RequestPath string `json:"request_path,omitempty"`
+	// RequestComparePath는 보낸 시도의 실제 EscapedPath에서 질의만 뺀 비교용 경로다(이슈 #1214, 2026-12-09). RequestPath와 같은
+	// 보호 값·길이 검사를 거치고, 질의가 없으면 RequestPath와 같다. 질의가 붙은 객체 요청도 후보 주장과 맞춰 회차 끝 근거를
+	// 고를 수 있게 하려는 칸이라, 회차 끝 근거 고르기·기록에만 쓰고 모델 입력에는 싣지 않는다(ModelObservations가 비움).
+	RequestComparePath string `json:"request_compare_path,omitempty"`
 	// ResponseRedirectPath는 3xx 응답의 Location이 같은 origin의 절대 경로를 가리킬 때 그 경로만 담는다(질의·조각·호스트 없음,
 	// path.Clean). 다른 origin·상대 경로·우리 보호 값이 든 경로·상한 초과면 비운다. 선택 후보 검증이 로그인 화면 경로로의
 	// 리다이렉트를 가리는 데 쓴다(docs/contracts/selected-candidate-learned-login.md §9, 모델 로그인 계약 §4 막힘·열림).
@@ -145,7 +150,23 @@ var diagnosticProduct = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9._+-]{0,31})(?:/
 // The protected-value guard must also see percent-encoded and nested encoded
 // forms before an exact target path is copied to a diagnostic observation.
 // maxRedirectPathBytes는 관찰에 남기는 리다이렉트 경로 상한이다(RequestPath와 같음).
-const maxRedirectPathBytes = 1024
+const maxRedirectPathBytes = maxRequestPathBytes
+
+// maxRequestPathBytes는 관찰에 남기는 실제 요청 경로(RequestPath·RequestComparePath) 상한이다.
+const maxRequestPathBytes = 1024
+
+// ModelObservations는 관찰을 모델 입력에 실을 사본이다. 회차 끝 근거 고르기·기록 전용 칸(RequestComparePath)을 비운다. 원본
+// 슬라이스는 바꾸지 않는다(같은 신뢰 결과를 회차 끝 근거 고르기가 다시 읽는다).
+func ModelObservations(in []HTTPObservation) []HTTPObservation {
+	if in == nil {
+		return nil
+	}
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].RequestComparePath = ""
+	}
+	return out
+}
 
 // sameOriginRedirectPath는 Location이 요청과 같은 origin의 절대 경로이면 정리한 경로를 돌려준다. 모델 로그인 판정의
 // learnedlogin.RedirectPath와 같은 기준이다(상대 경로는 로그인 화면과 비교하지 않음). 보호 값이 든 경로는 남기지 않는다.
@@ -258,11 +279,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	obs.RequestTarget = c.requestTarget(req.URL, approvedOrigin)
 	if r.ForwardAttempted {
 		path := req.URL.EscapedPath()
-		if strings.HasPrefix(path, "/") && len(path) <= 1024 && req.URL.RawQuery == "" &&
-			c.diagnosticPathUnprotected(path) {
-			sum := sha256.Sum256([]byte(path))
-			obs.RequestPath = path
-			obs.RequestPathDigest = hex.EncodeToString(sum[:])
+		if strings.HasPrefix(path, "/") && len(path) <= maxRequestPathBytes && c.diagnosticPathUnprotected(path) {
+			obs.RequestComparePath = path
+			if req.URL.RawQuery == "" {
+				sum := sha256.Sum256([]byte(path))
+				obs.RequestPath = path
+				obs.RequestPathDigest = hex.EncodeToString(sum[:])
+			}
 		}
 		if exactQuery != "" && req.URL.RawQuery == exactQuery {
 			sum := sha256.Sum256([]byte(exactQuery))
@@ -294,7 +317,28 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.modelRequest = traffic.modelRequest && traffic.order != 0 && r.ResponseComplete && r.StatusCode != 0
 		traffic.requestUsable = traffic.requestUsable && r.ResponseComplete
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
-		c.e.objectValues.observe(&obs, traffic)
+		// 값 키는 지금 뽑는다. 늦은 귀속도 본문 대신 이것만 든다(#1230 이동찬 P1). 로그인 요청·미송신 등 기억하지 않는 요청은
+		// 여기서 빠진다.
+		if prepared, ok := prepareObjectValues(&obs, traffic); ok {
+			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이면 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 요청
+			// 순번을 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 그 뒤 기록(이 요청이 쓰고 응답을 받는 사이 끝난 다른 요청 포함)이
+			// 굳지 않는다. 응답 순번은 요청 순번보다 늘 뒤라 따로 쥐지 않는다(굳는 경계는 진행 중 가장 이른 순번). 기다리는 쪽은
+			// 값 키와 손잡이(헤더 값 digest)만 들고, 기다림 상한을 넘으면 가장 오래된 것부터 귀속 없이 기억한다(deferOrder). 미루는
+			// 일은 관찰을 목록에 넣은 뒤 시작한다(defer).
+			var pending PendingSession
+			if obs.RequestAccountRef == "" && obs.RequestAuthContext != "unknown" && c.e.cfg.PendingSentAccount != nil {
+				pending = c.e.cfg.PendingSentAccount(sentHeaders)
+			}
+			var waiting *deferredAttribution
+			if pending != nil {
+				waiting = c.e.objectValues.deferOrder(traffic.order, prepared)
+			}
+			if waiting != nil {
+				defer c.attributeLater(obs.AttemptRef, pending, waiting)
+			} else {
+				obs.URLValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
+			}
+		}
 	}
 	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
 		obs.ResponseRedirectPath = c.sameOriginRedirectPath(req.URL, resp.Header.Get("Location"))
@@ -486,4 +530,60 @@ func (o HTTPObservation) Summary() string {
 // 글을 만들 때 쓴다(저장 맥락·입력 해시·AI 프롬프트는 Summary 그대로).
 func (o HTTPObservation) SummaryWithPath(path string) string {
 	return fmt.Sprintf("실제 통제 요청 %s %s: 전송 시도=%t, HTTP 상태=%d, 응답 완료=%t, 승인 판단=%s, 결과=%s. 이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다.", o.Method, path, o.ForwardAttempted, o.StatusCode, o.ResponseComplete, o.Decision, o.Reason)
+}
+
+// attributeLater는 미확인 로그인 세션을 실은 요청의 계정 귀속을 그 로그인 결과까지 기다렸다가 값 기억에 넣는다(사용자 2026-12-09,
+// M3). 같은 세션의 로그인 성공이 뒤에 확인되면 그 계정으로, 실패하거나 호출 상한 시간 안에 확인되지 않거나 실행이 끝나면 지금처럼
+// 귀속 없이 넣는다. 기다림 상한(MaxDeferredAttributions·MaxDeferredKeys)에서 밀려나도 귀속 없이 넣는다. 기다리는 동안 든 것은
+// 시도 참조·값 키·손잡이(헤더 값 digest)뿐이고 본문·자격 값 원문은 들지 않는다(#1230 이동찬 P1·민준 2026-12-09). 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
+// 귀속하지 않는다. 호출이 아직 닫히지 않았으면 그 관찰의 계정 귀속도 고친다. 닫힌 호출 결과는 이미 Worker·러너에 넘어갔으므로
+// 바꾸지 않는다.
+func (c *Call) attributeLater(attempt string, pending PendingSession, waiting *deferredAttribution) {
+	go func() {
+		ref := c.e.awaitSentAccount(pending, waiting.evicted)
+		// 그 사이 밀려났으면 이미 귀속 없이 기억됐다(settleDeferred가 거짓). 관찰의 계정도 고치지 않는다.
+		if !c.e.objectValues.settleDeferred(waiting, ref) || ref == "" {
+			return
+		}
+		c.e.mu.Lock()
+		defer c.e.mu.Unlock()
+		if c.finalized {
+			return
+		}
+		for i := range c.diagnostics {
+			if c.diagnostics[i].AttemptRef == attempt {
+				c.diagnostics[i].RequestAccountRef = ref
+			}
+		}
+	}()
+}
+
+// awaitSentAccount는 손잡이가 가리키는 미확인 세션의 로그인이 확인되면 그 계정 판을, 실패하거나(더는 미확인 세션이 아님) 호출
+// 상한 시간이 지나거나 기다림 상한에서 밀려나거나(evicted) 실행이 끝나면 빈 값을 준다. 귀속 규칙은 서버 손잡이가 ResolveSentAccount의
+// 판정기 갈래와 같게 정한다.
+func (e *Execution) awaitSentAccount(pending PendingSession, evicted <-chan struct{}) string {
+	timer := time.NewTimer(e.cfg.Limits.CallTimeout)
+	defer timer.Stop()
+	for {
+		var changed <-chan struct{}
+		if e.cfg.SentAccountChanged != nil {
+			changed = e.cfg.SentAccountChanged()
+		}
+		ref, waiting := pending.Resolve()
+		if ref != "" {
+			return ref
+		}
+		if !waiting {
+			return ""
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return ""
+		case <-evicted:
+			return ""
+		case <-e.ctx.Done():
+			return ""
+		}
+	}
 }

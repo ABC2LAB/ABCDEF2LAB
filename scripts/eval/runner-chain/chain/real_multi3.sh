@@ -12,6 +12,7 @@
 #     화면 입력 칸은 아직 없어 화면 단계 7 대신 API).
 #     12/8 사용자: 선언 기본은 full(경로에 ID가 있는 소유자 전용 자원 전부 — 주문·정비 접수·차량 위치·차량별 접수 목록 + 정비 보고서).
 #     두 계정 주문 하나씩 준비(crapi_order.py). 선언이 거절되거나 넣은 것과 다르게 저장되면 **멈춘다**(다른 모양으로 되돌려 넣지 않는다).
+#     12/9 민준: 쿠폰 시드 점검(crapi_coupon.py) — 시드 쿠폰이 200이 아니면 멈춘다. 임의 코드 500은 원래 동작이라 기록만.
 #   - CHAIN_SETUP_ONLY=1: 설치·대상 등록·준비·선언 저장까지만 하고 끝낸다(회차 없음, 모델 키 넣지 않음, 시계 검사 건너뜀).
 #   - 보고: 회차마다 탐색 계정 전환 도구 호출 수, 계정별 로그인 뒤 탐색 요청 수(login-summary v2 + 시간순 추정).
 #   - 정비 접수 주소(mechanic_api)는 설치 환경마다 다른 값이다. 기본은 리허설 multi overlay의 내부 주소, 다른 설치는 CRAPI_MECHANIC_API.
@@ -155,10 +156,17 @@ has_target crapi && {
 python3 -I $RR/crapi_vehicle.py $PROJ $R/private/login.txt crapi_a crapi_b > $S/crapi-vehicle.out 2>&1; echo "crapi_vehicle_prep rc=$? $(cut -c1-300 $S/crapi-vehicle.out)"
 python3 -I $RR/crapi_order.py $PROJ $R/private/login.txt crapi_a crapi_b > $S/crapi-order.out 2>&1; CO=$?; echo "crapi_order_prep rc=$CO $(cut -c1-600 $S/crapi-order.out)"
 [ $CO = 0 ] || { echo "crapi_order_prep_failed — 멈춤(설치는 둠)"; exit 3; }
+# 12/9 민준: 쿠폰 시드 점검 — A로 시드 쿠폰 하나를 validate-coupon에 보내 200이어야 한다(쿠폰 저장소·시드가 살아 있는지).
+# 없는 임의 코드의 상태(원본 crAPI는 500)는 기록만 한다. 시드가 200이 아니면 멈춘다(이미지는 고치지 않는다).
+python3 -I $RR/crapi_coupon.py $PROJ $R/private/login.txt crapi_a > $S/crapi-coupon.out 2>&1; CC=$?; echo "crapi_coupon_seed rc=$CC $(cut -c1-300 $S/crapi-coupon.out)"
+[ $CC = 0 ] || { echo "crapi_coupon_seed_not_200 — 멈춤(설치는 둠). 쿠폰 저장소(Mongo crapi.coupons)·시드 확인"; exit 3; }
 python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declaration.out 2>&1; CD=$?; echo "crapi_declaration rc=$CD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("requested_form","form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/crapi-declaration.out 2>/dev/null | cut -c1-900)"
 [ $CD = 0 ] || { echo "crapi_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다. 사유는 위 attempts의 status·error·field"; exit 3; }
 }
 if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done out=$S — 회차 안 돌림. 설치는 떠 있다(내리기: bash $I/down.sh)"; exit 0; fi
+# 12/9 민준: 비교 회차는 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다. down.sh가 이 표시를 보고 chain/db_dump.py를 부르고,
+# 덤프가 실패하면 내리지 않는다. 흐름 확인용(flowcheck)은 덤프하지 않는다.
+[ "$PURPOSE" = compare ] && { printf '%s\n' "$S" > $R/dump-pending; echo "db_dump_pending $S"; }
 key_check() {
   # 닫힌 쪽 실패: 조회 실패·빈 값·None(한도 없는 키)·숫자 아님·$0.30 이하는 전부 멈춘다(유료 회차 전)
   local UO URC; UO=$(python3 -I -B $I/usage.py spent 2>/dev/null); URC=$?

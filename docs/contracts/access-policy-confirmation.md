@@ -24,7 +24,9 @@
   `{id}`로 바꾼다. 메서드는 관찰 그대로. 원본 관찰·정확한 경로가 없으면 `observation_unavailable`(질문 대신 '검토 필요'만, 정책 저장 불가).
 - 원본 관찰은 호출당 하나다. 그 호출이 요청을 한 건 보냈으면 그 관찰이다. 여러 건 보냈으면 회차 마감이 객체 수준 후보의 근거 시도
   하나를 고를 수 있을 때만 저장한다(2026-12-07 사용자 결정, `candidateverify.SelectedEvidenceAttempts`·`ProjectTrustedSelectedPicked`).
-  - 두 출처가 같은 요청을 가리켜야 한다.
+  고른 요청은 늘 후보의 주장 자원과 메서드·실제 경로가 글자 그대로 같은 요청이다. 짝 고르기(아래)를 먼저 보고, 맞는 짝이 없으면
+  주장 요청 고르기(2026-12-09, 아래 '짝이 없을 때')로 간다.
+  - 짝 고르기(`evidence_pick: cross_account_pair`): 두 출처가 같은 요청을 가리켜야 한다.
     - 프로그램: E② 교차 계정 짝 기록의 B 쪽 요청([idor-goal-evidence](idor-goal-evidence.md) §2와 같은 규칙,
       `candidateverify.CrossAccountObjectRequests` — URL 값이 다른 계정 트래픽에서 먼저 나왔고, 그 계정도 같은 메서드·URL을
       요청했고, 둘 다 2xx).
@@ -57,15 +59,46 @@
       (`request_url_digest`, 경로·질의)·요청 계정·값 주인 계정 집합이 모두 같고 순번이 서로 다름, 호출 관찰이 잘리지 않음. 고른 행은
       `evidence_pick: cross_account_pair_repeat`와 같은 요청 건수(`evidence_group_size`, 2 이상)를 싣는다. URL이 다른 짝(같은
       경로의 다른 객체 포함)은 어느 객체인지 몰라 묶지 않는다.
+  - 짝이 없을 때(`evidence_pick: claimed_request`, 2026-12-09): 주장과 같은 B 쪽 짝 요청이 하나도 없고 **주장 경로가 대상의
+    유효 선언에 있는 경로 ID 조회 틀(`read.path_template`, `read.id_query` 없음) 가운데 하나에 맞아 객체 ID가 뽑히면**
+    (`e3contract.ObjectIDFromPath`, 최민준 리뷰 2026-12-09), 그 호출에서 주장과 메서드·실제 경로가 글자 그대로 같고 시험
+    계정으로 귀속돼 2xx를 받은 요청(로그인 아님, 전송·응답 완료)을 고른다. 그런 요청이
+    여럿이면 모두 같은 URL(메서드·경로·질의, `request_url_digest`)일 때만 가장 앞 시도를 고른다(어느 요청이든 같은 객체). URL이
+    둘 이상이거나 귀속 2xx 요청이 없으면 고르지 않는다. 서로 다른 짝 요청이 둘 이상이어서 못 고른 경우도 이리로 오지 않는다.
+    - 이 관찰은 소유 근거가 아니다. 후속 검토의 읽기 기반 확정(R1, [selected-access-review](selected-access-review.md) §4-1)이 선언한
+      소유자 칸으로 A 응답의 소유자가 A 신원인지 따로 보고, 아니면 판단 불가(`object_ownership_unverified`)로 남긴다. 값 주인 기록이
+      없는 관찰은 역할 방향도 선언 그대로다. 그래서 주장이 가리키는 그 요청 자체를 고르는 일은 다른 자원의 결과를 붙이는 일이 아니다.
+    - 선언 틀은 회차 시작 때 그 대상의 유효 선언에서 받아 감독자에만 둔다(모델 입력 아님). 선언이 없는 대상·회차는 주장 요청을
+      고르지 않는다. 선언한 객체 경로가 아닌 곳을 주장한 객체 수준 후보(위조 토큰으로 자기 정보를 읽은 crAPI 후보 49 모양)는
+      고르지 않아 아래 `cross_account_reference_absent` 수동 검토로 남는다.
+    - #1209와 함께 적용할 때(2026-12-09 결정): 위 규칙으로 귀속 2xx 주장 요청을 원본으로 골랐다면 다른 계정 URL 값 기록이
+      없어도 `cross_account_reference_absent`를 붙이지 않는다(후속 검토 R1이 응답 소유자를 따로 확인). 이 수동 검토 사유는
+      원본을 고르지 못한 객체 수준 후보의 호출에만 평가한다.
+    - 왜: 12/9 세 대상 체인에서 접근통제 객체 후보 22개 중 준비 1개였다. 대부분 두 계정이 같은 객체 URL을 200으로 읽었는데도 값 주인
+      기록이 없어(추측한 순번 ID, 회차 밖에서 만든 객체, 세션 없이 먼저 넣어 본 값) 짝이 서지 않아 원본 관찰이 저장되지 않았다.
   - 못 고르면 추측하지 않고 지금처럼 저장하지 않는다(`observation_unavailable`): 그 밖 유형 후보, 주장 없음, 주장과 같은 B 쪽
-    요청이 없거나, 둘 이상인데 같은 요청 반복이 아님, E②가 실제 경로를 기록하지 못한 요청(질의가 있거나 보호 값이 든 경로), 고른 시도의 전송·감사·응답이
-    안 끝남.
-  - 짝 기록만으로 고르지 않는다: 한 호출이 자원 X·Y를 읽고 짝이 X에만 있는데 후보가 Y를 말하면 X의 결과가 Y 후보에 붙는다.
-    모델의 주장만으로도 고르지 않는다: 틀린 주장은 다른 자원의 시험 결과를 이 후보에 붙인다(거짓 확정과 같게 본다).
+    짝 요청이 둘 이상인데 같은 요청 반복이 아님, 짝도 주장 요청도 없음(선언 틀에 맞지 않음·선언 없음·귀속 2xx 없음·URL 둘 이상), E②가 실제 경로를 기록하지 못한
+    요청(질의가 있거나 보호 값이 든 경로), 고른 시도의 전송·감사·응답이 안 끝남.
+  - 못 고른 까닭 하나는 따로 남긴다(사용자 결정 2026-12-09, crAPI 후보 49): 객체 수준 후보의 그 호출(요청 둘 이상, 관찰이
+    잘리지 않음)에서 로그인이 아닌 요청이 하나 이상이고, 그 모두가 **다른 계정 객체를 가리켰다고 볼 근거가 없으면** 회차 끝
+    기록의 후보 평가에 `cross_account_reference: absent`를 싣고, 정책 확인 상태는 `cross_account_reference_absent`다.
+    근거가 있다고 보는 것(하나라도 있으면 지금처럼 `observation_unavailable`):
+    - GET·HEAD가 아닌 요청(본문에 실린 값은 E② 관찰에 없다 — 모르므로 '없음'이라 하지 않는다)
+    - 질의 값이 있는 요청(질의 ID 객체일 수 있다)
+    - URL(경로 조각·질의 값)에 다른 계정 트래픽에서 먼저 나온 값이 실린 요청(E② `url_value_account_refs`)
+    - 계정이 귀속됐는데 E②가 URL 값을 대조하지 못한 요청(보내지 않음, URL 기록 없음)
+    - 계정이 귀속되지 않은 요청(세션 없음, 시험 계정으로 풀리지 않는 토큰)은 다른 계정 참조가 될 수 없어 URL 값을 묻지 않는다.
+      인증 헤더·쿠키의 토큰 값은 세지 않는다.
+    - 한계: 이 사유는 "등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음"까지만 말한다. 세션 없는 요청이나 등록 계정이
+      아닌 토큰 요청의 URL에 등록 계정의 객체 값이 실려 있어도 E②가 대조하지 않으므로 이 사유가 붙는다.
+    - 이 칸이 생기기 전 회차는 지금처럼 `observation_unavailable`로 남는다.
+  - 짝 기록만으로 고르지 않는다: 한 호출이 자원 X·Y를 읽고 짝이 X에만 있는데 후보가 Y를 말하면 X의 결과가 Y 후보에 붙는다(Y는
+    Y 자기 요청을 주장 요청으로 고를 수 있다). 주장과 글자 그대로 같은 요청이 없으면 주장만으로 고르지 않는다.
   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장하지 않는다(저장 관찰은 호출당
-    하나). 고른 행은 `evidence_pick: cross_account_pair`(또는 `cross_account_pair_repeat`)와 결속된 후보(`evidence_candidate_id`)를 싣고 그 후보만
+    하나). 고른 행은 `evidence_pick`(`cross_account_pair`, `cross_account_pair_repeat`, `claimed_request`)과 결속된 후보(`evidence_candidate_id`)를 싣고 그 후보만
     원본으로 읽는다(같은 호출의 다른 후보는 유형이 같아도 물려받지 않음). Host 증빙은 고른 시도의 것일 때만 싣는다. `llm/v1` 후속 검증은
     고른 행을 원본·독립 재현으로 쓰지 않는다(요청 한 건 호출만, 지금과 같음).
+  - 같은 호출 참조의 결과가 둘 이상이면 어느 결과가 원본인지 모호해 그 회차의 저장 관찰을 비운다.
 - 관찰 문맥: 그 요청을 실은 계정 라벨·결속 역할(재확인 필요 포함)·응답 코드. 화면이 "실제 관찰"로 질문보다 먼저 보인다.
 
 ## 3. 질문과 선택지 (프로그램 고정 문구)
@@ -105,12 +138,13 @@
 
 `GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
 `jindo.candidate-access-policy/v1`) → `status`:
-`not_access_control` · `observation_unavailable` · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
-`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`)이고, 정책·대기 사유가
+`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
+`anonymous_open_policy_needed`)이고, 정책·대기 사유가
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
 `admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
 기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.

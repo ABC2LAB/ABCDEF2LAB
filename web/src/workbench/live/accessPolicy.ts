@@ -15,6 +15,8 @@ export type AccessPolicyStatus =
   // 객체 · 기능 수준 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보(종류 없음, 검증 경로 없음 — 확인되지 않음)
   | "kind_ambiguous"
   | "observation_unavailable"
+  // 객체 수준 후보인데 그 호출에 등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음(자동 검증 경로 없음 — 수동 검토)
+  | "cross_account_reference_absent"
   | "policy_needed"
   | "policy_unknown"
   | "policy_available";
@@ -30,6 +32,8 @@ export type AccessPolicyMissing =
   | "accounts_unconfirmed"
   | "write_consent_missing"
   | "target_not_approved"
+  // 선언 재사용으로 돈 후속 검토가 세션 없는 요청에도 열려 정책 질문을 다시 엶(결정안 unauthenticated-owner-data-decision §3-4)
+  | "anonymous_open_policy_needed"
   // 기능 수준(BFLA) 읽기 전용 수직 비교(사용자 결정 D1, 계약 selected-access-review §5) 대기 사유
   | "function_not_read_only"
   // 정책 답의 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조에 없음(R4)
@@ -112,6 +116,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
+  anonymous_open_policy_needed: "로그인 없이도 열려요 — 이 경로의 정책을 다시 정해 주세요",
   function_not_read_only: "이 기능이 조회 전용인지 확인되지 않음(조회 전용 기능만 비교함)",
   function_data_path_unobserved:
     "확인한 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조에 없음(위치를 다시 골라 주세요)",
@@ -130,6 +135,7 @@ const STATUSES: readonly AccessPolicyStatus[] = [
   "not_access_control",
   "kind_ambiguous",
   "observation_unavailable",
+  "cross_account_reference_absent",
   "policy_needed",
   "policy_unknown",
   "policy_available",
@@ -145,6 +151,7 @@ const MISSING: readonly AccessPolicyMissing[] = [
   "accounts_unconfirmed",
   "write_consent_missing",
   "target_not_approved",
+  "anonymous_open_policy_needed",
   "function_not_read_only",
   "function_data_path_unobserved",
   "policy_not_admin_only",

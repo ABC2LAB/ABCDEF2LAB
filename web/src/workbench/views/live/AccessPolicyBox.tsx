@@ -27,6 +27,8 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   // 객체 · 기능 수준이 모호한 후보는 정책을 묻지 않는다(검증 경로 없음)
   kind_ambiguous: null,
   observation_unavailable: "검토 필요",
+  // 다른 계정 참조 근거가 없어 자동 검증 경로가 없는 객체 수준 후보(재상 문구 확정 12/09)
+  cross_account_reference_absent: "수동 검토",
   policy_needed: "정책 확인 필요",
   policy_unknown: "정책 미확인 · 취약 의심",
   policy_available: "정책 확인됨",
@@ -139,6 +141,9 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   }
 
   const chosen = v.policy ? ACCESS_POLICY_CHOICES[kind].find(([c]) => c === v.policy?.choice)?.[1] : null;
+  // 다른 계정 참조 없음(수동 검토)은 원본 관찰이 없어도 '실제 관찰' 줄을 그리지 않고 머리줄 딱지만 보인다(재상 문구 확정 12/09).
+  // 한계(등록된 시험 계정 세션으로 실은 다른 계정 값만 대조)는 계약 문서에 둔다.
+  const showObservation = o != null || v.status !== "cross_account_reference_absent";
   return (
     <Isec>
       <section className={s.brr} aria-label="권한 정책 확인">
@@ -147,20 +152,22 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           {tag ? <span className={cx(s.tag, v.status === "policy_available" ? s.in : s.ap)}>{tag}</span> : null}
         </div>
         <dl className={s.kv}>
-          <div>
-            <dt>실제 관찰</dt>
-            <dd>
-              {o ? (
-                <>
-                  <span className={s.mono}>{`${o.method} ${o.path || "(경로 표시 불가)"}`}</span>
-                  {` · 응답 ${o.statusCode || "없음"} · `}
-                  {sessionText(o)}
-                </>
-              ) : (
-                "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
-              )}
-            </dd>
-          </div>
+          {showObservation ? (
+            <div>
+              <dt>실제 관찰</dt>
+              <dd>
+                {o ? (
+                  <>
+                    <span className={s.mono}>{`${o.method} ${o.path || "(경로 표시 불가)"}`}</span>
+                    {` · 응답 ${o.statusCode || "없음"} · `}
+                    {sessionText(o)}
+                  </>
+                ) : (
+                  "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
+                )}
+              </dd>
+            </div>
+          ) : null}
           {chosen && !changing ? (
             <div>
               <dt>확인한 정책</dt>

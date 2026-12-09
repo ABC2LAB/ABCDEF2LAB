@@ -84,25 +84,33 @@ func sealedCandidateObservations(rows []candidateverify.StoredObservationV2, sea
 // current requester and recheck the request state immediately before any model
 // or E² work; a read-only snapshot is never an execution authority.
 func ReadCandidateSelectedContext(ctx context.Context, pool *sql.DB, requestID int64) (CandidateSelectedContext, error) {
-	return readCandidateSelectedContext(ctx, pool, requestID, 1, "requested")
+	return readCandidateSelectedContext(ctx, pool, requestID, "llm/v1", 1, "requested")
 }
 
 // The assessment phase reads the same immutable original after the new E²
 // evidence is sealed. This still grants neither model nor target authority.
 func ReadCandidateAssessmentOriginal(ctx context.Context, pool *sql.DB, requestID int64) (CandidateSelectedContext, error) {
-	return readCandidateSelectedContext(ctx, pool, requestID, 7, "evidence_ready")
+	return readCandidateSelectedContext(ctx, pool, requestID, "llm/v1", 7, "evidence_ready")
 }
 
 func ReadCandidateStoredAssessmentOriginal(ctx context.Context, pool *sql.DB, requestID int64) (CandidateSelectedContext, error) {
-	return readCandidateSelectedContext(ctx, pool, requestID, 3, "analysis_ready")
+	return readCandidateSelectedContext(ctx, pool, requestID, "llm/v1", 3, "analysis_ready")
 }
 
 func readCandidatePlanOriginal(ctx context.Context, pool *sql.DB, requestID int64) (CandidateSelectedContext, error) {
-	return readCandidateSelectedContext(ctx, pool, requestID, 0, "")
+	return readCandidateSelectedContext(ctx, pool, requestID, "llm/v1", 0, "")
 }
 
-func readCandidateSelectedContext(ctx context.Context, pool *sql.DB, requestID int64, wantStep int, wantState string) (CandidateSelectedContext, error) {
-	if ctx == nil || ctx.Err() != nil || pool == nil || requestID <= 0 {
+// readCandidateSessionOriginal은 범용 검증 세션(llm/v2)의 원본 문맥이다. 세션은 여러 단계를 거치므로 단계를 묶지 않고
+// (진행 상태는 세션 저장 함수가 따로 검사한다) 원본 후보·회차·봉인 관찰만 같은 검사로 읽는다.
+func readCandidateSessionOriginal(ctx context.Context, pool *sql.DB, requestID int64) (CandidateSelectedContext, error) {
+	return readCandidateSelectedContext(ctx, pool, requestID, "llm/v2", -1, "")
+}
+
+// wantStep: 양수면 그 단계·상태, 0이면 llm/v1 계획 단계(분석 완료·승인 대기), -1이면 단계를 묻지 않는다(llm/v2만).
+func readCandidateSelectedContext(ctx context.Context, pool *sql.DB, requestID int64, method string, wantStep int, wantState string) (CandidateSelectedContext, error) {
+	if ctx == nil || ctx.Err() != nil || pool == nil || requestID <= 0 || method != "llm/v1" && method != "llm/v2" ||
+		(method == "llm/v2") != (wantStep == -1) {
 		return CandidateSelectedContext{}, ErrCandidateSelectedContext
 	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -118,8 +126,8 @@ func readCandidateSelectedContext(ctx context.Context, pool *sql.DB, requestID i
 FROM diagnostic_candidate_verification_requests q
 JOIN tasks t ON t.id=q.task_id AND t.deleted_at IS NULL
 JOIN LATERAL (SELECT step,process_state FROM diagnostic_candidate_verification_events WHERE request_id=q.id ORDER BY step DESC LIMIT 1) e ON true
-WHERE q.id=$1 AND q.method='llm/v1'`, requestID).Scan(&out.TaskID, &candidateID, &explorationID, &originalVersion, &originalDigest, &originalRun, &step, &state)
-	if err != nil || (wantStep != 0 && (step != wantStep || state != wantState)) ||
+WHERE q.id=$1 AND q.method=$2`, requestID, method).Scan(&out.TaskID, &candidateID, &explorationID, &originalVersion, &originalDigest, &originalRun, &step, &state)
+	if err != nil || (wantStep > 0 && (step != wantStep || state != wantState)) ||
 		(wantStep == 0 && !(step == 3 && state == "analysis_ready" || step == 4 && state == "awaiting_approval")) {
 		return CandidateSelectedContext{}, ErrCandidateSelectedContext
 	}

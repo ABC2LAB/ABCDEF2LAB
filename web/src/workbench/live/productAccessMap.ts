@@ -461,19 +461,47 @@ export const PRODUCT_MAP_STATE_TEXT: Record<ProductMapState, string> = {
  * 합계 칩의 갈래. 저장된 판단불가 판정(undecidable)과 판정이 없는 칸(투영 오류)은 둘 다 state=unknown 이지만 합치지 않는다
  * (계약 §2.3 — undecidable 과 observation_unavailable 을 합치지 않는다).
  */
-export type ProductMapTally = "confirmed" | "suspected" | "undecidable" | "no_verdict" | "na";
-export const PRODUCT_MAP_TALLY_ORDER: ProductMapTally[] = ["confirmed", "suspected", "undecidable", "no_verdict", "na"];
+export type ProductMapTally = "confirmed" | "anonymous_open" | "suspected" | "undecidable" | "no_verdict" | "na";
+export const PRODUCT_MAP_TALLY_ORDER: ProductMapTally[] = [
+  "confirmed",
+  "anonymous_open",
+  "suspected",
+  "undecidable",
+  "no_verdict",
+  "na",
+];
 export const PRODUCT_MAP_TALLY_TEXT: Record<ProductMapTally, string> = {
   confirmed: "취약 확정",
+  anonymous_open: "인증 없이 열림",
   suspected: "취약 의심",
   undecidable: "판정 불가(저장 판정)",
   no_verdict: "판정 기록 · 근거 없음",
   na: "— (공유 선언)",
 };
 
+/** 인증 없이 열림 판정 사유(oracle.ReasonObjectAnonymousOwnerDataExposed, 보고서 report.AccessAnonymousOpenReason 과 같음). */
+export const PRODUCT_MAP_ANONYMOUS_OPEN_REASON = "object_anonymous_owner_data_exposed";
+
+/**
+ * 인증 없이 열림으로 확정된 교차 칸인지(결정안 unauthenticated-owner-data-decision §3, 민준 결정 2026-12-09). B가 실제로 읽은 것은
+ * 사실이라 칸은 확정(빨강) 그대로 두되, 딱지는 '인증 없이 열림'이고 교차 확정 합계에서는 빼고 따로 센다(새 확정을 BOLA 로 보이지
+ * 않게). 보고서 · 작업대의 보이는 분류(report.AccessClassShown)처럼 판정 사유에서 정한다.
+ */
+export function productMapAnonymousOpen(cell: ProductMapCell): boolean {
+  const v = cell.verdict;
+  if (cell.role !== "cross" || cell.state !== "confirmed" || v === null) return false;
+  return v.oracleReasonCodes.includes(PRODUCT_MAP_ANONYMOUS_OPEN_REASON);
+}
+
+/** 칸 딱지. 인증 없이 열림 확정 칸만 '인증 없이 열림'이고 나머지는 상태 글 그대로다. */
+export function productMapCellLabel(cell: ProductMapCell): string {
+  return productMapAnonymousOpen(cell) ? PRODUCT_MAP_TALLY_TEXT.anonymous_open : PRODUCT_MAP_STATE_TEXT[cell.state];
+}
+
 /** 교차(B) 칸의 합계 갈래. 소유 칸은 판정 대상이 아니라 세지 않는다(null). */
 export function productMapTally(cell: ProductMapCell): ProductMapTally | null {
   if (cell.role !== "cross") return null;
+  if (productMapAnonymousOpen(cell)) return "anonymous_open";
   if (cell.state === "confirmed" || cell.state === "suspected" || cell.state === "na") return cell.state;
   return cell.verdict ? "undecidable" : "no_verdict";
 }

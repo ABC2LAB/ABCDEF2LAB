@@ -758,6 +758,8 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		var accountSessionStore atomic.Pointer[e2HTTPSessionStore]
 		var accountLoginAttempts atomic.Pointer[loginattempt.Tracker]
 		var resolveSentAccount func(http.Header) string
+		var pendingSentAccount func(http.Header) e2proxy.PendingSession
+		var sentAccountChanged func() <-chan struct{}
 		var selectedSessionHeaders func() (http.Header, bool)
 		credentialHeader := ""
 		if policy.Auth != nil {
@@ -768,6 +770,15 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 			resolveSentAccount = func(sent http.Header) string {
 				return resolveSentAccountRef(accountLoginAttempts.Load(), accountSessionStore.Load(), credentialHeader, accountRefs, sent)
+			}
+			pendingSentAccount = func(sent http.Header) e2proxy.PendingSession {
+				return pendingSentSession(accountLoginAttempts.Load(), accountRefs, sent)
+			}
+			sentAccountChanged = func() <-chan struct{} {
+				if tracker := accountLoginAttempts.Load(); tracker != nil {
+					return tracker.Changed()
+				}
+				return nil
 			}
 			if policy.SelectedAccountRef != "" && len(policy.Auth.Accounts) == 1 &&
 				accountRefs[policy.Auth.Accounts[0].Label] == policy.SelectedAccountRef {
@@ -809,7 +820,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			e3Verifier = e2HostE3Verifier{host: hostRecorder}
 		}
 		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, FollowupOnly: policy.FollowupOnly, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
-			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver})
+			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, PendingSentAccount: pendingSentAccount, SentAccountChanged: sentAccountChanged, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver})
 		if createErr != nil {
 			return failed(nil, nil)
 		}
@@ -1121,6 +1132,41 @@ func resolveSentAccountRef(tracker *loginattempt.Tracker, store *e2HTTPSessionSt
 		return ""
 	}
 	return accountRefs[label]
+}
+
+// pendingSentSession은 요청이 실은 세션이 등록 계정 한 곳의 아직 확인되지 않은 모델 로그인 세션이면(resolveSentAccountRef가
+// 귀속하지 않는 미확인 갈래) 그 귀속을 나중에 다시 물을 손잡이를 준다. 아니면 nil이다. 손잡이가 있으면 E②가 그 요청의 값 기억을
+// 로그인 확인까지 미룬다(Config.PendingSentAccount). 두 계정 세션이 섞였으면 SessionOf가 라벨을 비우므로(Mixed) nil이다.
+// 손잡이는 헤더 원문 대신 값 digest(loginattempt.SentDigest)만 든다(#1230 이동찬 P1·민준 2026-12-09).
+func pendingSentSession(tracker *loginattempt.Tracker, accountRefs map[string]string, sent http.Header) e2proxy.PendingSession {
+	if tracker == nil {
+		return nil
+	}
+	digest := loginattempt.DigestSent(sent)
+	if use := tracker.SessionOfDigest(digest); use.Label == "" || use.Confirmed {
+		return nil
+	}
+	return pendingSentSessionHandle{tracker: tracker, accountRefs: accountRefs, sent: digest}
+}
+
+// pendingSentSessionHandle은 pendingSentSession의 손잡이다. 귀속은 resolveSentAccountRef의 판정기 갈래와 같다: 확인되면 그 계정,
+// 아직 미확인이면 기다림, 그 밖(실패·혼합·세션 없음)이면 귀속하지 않는다. 판정기가 세션을 못 찾은 요청의 보호 저장소 정확 대조는
+// 미확인 세션을 실은 요청에는 처음부터 해당하지 않아 하지 않는다.
+type pendingSentSessionHandle struct {
+	tracker     *loginattempt.Tracker
+	accountRefs map[string]string
+	sent        loginattempt.SentDigest
+}
+
+func (h pendingSentSessionHandle) Resolve() (string, bool) {
+	use := h.tracker.SessionOfDigest(h.sent)
+	switch {
+	case use.Mixed || use.Label == "":
+		return "", false
+	case use.Confirmed:
+		return h.accountRefs[use.Label], false
+	}
+	return "", true
 }
 
 // e2HTTPWriteMethods는 메서드 목록에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 있는지 본다.
