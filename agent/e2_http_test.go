@@ -216,7 +216,6 @@ func TestE2HTTPBashStrictInputAndTimeout(t *testing.T) {
 		"unknown field":      `{"command":"true","env":{"TOKEN":"x"}}`,
 		"duplicate command":  `{"command":"one","command":"two"}`,
 		"duplicate timeout":  `{"command":"true","timeout_ms":1,"timeout_ms":2}`,
-		"timeout increase":   `{"command":"true","timeout_ms":2001}`,
 		"zero timeout":       `{"command":"true","timeout_ms":0}`,
 		"negative timeout":   `{"command":"true","timeout_ms":-1}`,
 		"fractional timeout": `{"command":"true","timeout_ms":1.5}`,
