@@ -47,7 +47,7 @@ func selectedLoginPlanner(turn *fixtureTurns, tool func(string, string, any), me
 // 승인 밖 요청 순서다. 판단하지 않는 fixture라 계정 줄이 없으면 로그인하지 않고, 토큰을 못 받으면 다시 로그인하지 않고
 // 멈춘다. 자격은 지침에서, 토큰은 이 대화의 도구 결과에서만 읽는다(프로그램이 세션을 채우지 않는다). false는 후보로 쓸
 // 신뢰 관찰이 없다는 뜻이다.
-func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessage, target string, cfg workflowLoginConfig, tokenPattern *regexp.Regexp) bool {
+func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessage, target string, cfg workflowLoginConfig, tokenPattern *regexp.Regexp, coverage []string) bool {
 	var accounts []fixtureAccount
 	var results []json.RawMessage
 	for _, m := range messages {
@@ -100,6 +100,9 @@ func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessa
 		tool("submit_diagnostic_candidate", "owned-candidate", selectedNosniffCandidate(ref))
 	case 4:
 		bash("owned-deny", "curl --silent --show-error --max-time 10 "+selectedDeniedTarget(target))
+	case selectedLoginWorkerSteps, selectedLoginWorkerSteps + 1:
+		// 명령을 다 낸 뒤 시험 범위를 기록한다(coverage.go). 증명은 이 대화가 끝나 의도가 완료된 뒤라 기록이 먼저다.
+		fixtureCoverageStep(tool, len(results)-selectedLoginWorkerSteps, products, coverage, results[len(results)-1])
 	}
 	return true
 }
