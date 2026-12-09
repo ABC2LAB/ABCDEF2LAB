@@ -258,6 +258,17 @@ func TestScopedNumericValueLateAttributionReplaysURLKeys(t *testing.T) {
 // 같은 요청을 다시 보내면 그대로 센다. 처음 세지 않은 요청(전역 값이 자기 값)은 범위 출처가 뒤에 정해져도 다시 보낸 것을 세지
 // 않는다.
 func TestScopedNumericValueRepeatKeepsFirstJudgment(t *testing.T) {
+	t.Run("undecided collection falls back to global", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/me", `{"id":12}`))
+		// URL에서만 본 범위 키는 아직 출처가 없다. B의 첫 요청은 전역 A 출처로 판정해야 한다.
+		observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/12?view=summary", ""))
+		for range 2 {
+			if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/12", "")); !slices.Equal(got, []string{"A"}) {
+				t.Fatalf("undecided collection hid global source on first or repeated request: %v", got)
+			}
+		}
+	})
 	t.Run("counted first", func(t *testing.T) {
 		var m objectValues
 		observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/me", `{"id":12}`))
@@ -338,10 +349,14 @@ func TestScopedHTMLLinkCommonMenuAndPrivateObject(t *testing.T) {
 	})
 	t.Run("A-only object", func(t *testing.T) {
 		var m objectValues
+		// 전역 값 2는 세션 없는 스크립트가 차지한다. B 요청은 HTML 링크의 범위 출처로만 센다.
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var n=2;`))
 		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/allocations/2">object</a>`))
 		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-home", "text/html", `<a href="/allocations/3">own object</a>`))
-		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/allocations/2", "")); !slices.Equal(got, []string{"A"}) {
-			t.Fatalf("A-only object link lost its owner: %v", got)
+		for range 2 {
+			if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/allocations/2", "")); !slices.Equal(got, []string{"A"}) {
+				t.Fatalf("A-only scoped link lost its owner on first or repeated request: %v", got)
+			}
 		}
 	})
 }
@@ -416,6 +431,8 @@ func TestHTMLLinkScopedValuesBaseElement(t *testing.T) {
 	}{
 		{"same origin base", `<a href="items/5">before</a><base href="/catalog/"><a href="items/6">after</a>`,
 			[]string{"/catalog/items\x015", "/catalog/items\x016"}},
+		{"first of two base elements", `<base href="/first/"><base href="/second/"><a href="items/5">item</a>`,
+			[]string{"/first/items\x015"}},
 		{"base repeats earlier link", `<a href="/catalog/">catalog</a><base href="/catalog/"><a href="items/5">item</a>`,
 			[]string{"/catalog/items\x015"}},
 		{"external base", `<base href="https://other.test/"><a href="items/5">relative</a><a href="/items/6">root</a><a href="https://shop.test/items/7">absolute</a>`,
