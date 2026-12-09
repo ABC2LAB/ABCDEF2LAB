@@ -1356,7 +1356,7 @@ func e2HTTPSessionLines(sessions map[string]http.Header) string {
 // 중에 직접 가입한 계정의 세션은 세션 없는 요청으로 기록한다(e2proxy diagnostic.go: RequestAccountRef가 비면 anonymous). 그
 // 응답에 처음 나온 값은 근거 아님으로 굳어 교차 계정 근거가 되지 못한다. 12/9 흐름 확인 체인 NodeGoat: Worker가 새 계정을
 // 만들어 그 계정을 값 주인으로 IDOR 증명을 두 번 시도했고 둘 다 거절됐다(그 회차 등록 계정에 묶이지 않은 쿠키 요청 30건).
-const e2HTTPSelfCreatedAccounts = "Only these accounts count as test accounts in this run's records: requests with the session of an account you sign up yourself are recorded as requests without a session, so compare accounts with these, not self-created ones. "
+const e2HTTPSelfCreatedAccounts = "Only these accounts count as test accounts in this run's records: requests with the session of an account you sign up yourself are recorded as requests without a session, so compare accounts with these, not self-created ones. Values first seen in responses to the session of an account signed up during the run never count as evidence, even if a registered account sees them later. "
 
 // 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다(CLAUDE.md 절대규칙 1·3). 라벨 순서로 고정한다. 없으면 빈 문자열이다.
 func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {

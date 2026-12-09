@@ -19,4 +19,7 @@ func TestE2HTTPAccountLinesStateSelfCreatedAccounts(t *testing.T) {
 	if !strings.Contains(e2HTTPSelfCreatedAccounts, "recorded as requests without a session") {
 		t.Fatalf("rule does not say how E2 records them: %q", e2HTTPSelfCreatedAccounts)
 	}
+	if !strings.Contains(e2HTTPSelfCreatedAccounts, "never count as evidence, even if a registered account sees them later") {
+		t.Fatalf("rule does not preserve the first-source rejection: %q", e2HTTPSelfCreatedAccounts)
+	}
 }

@@ -330,6 +330,7 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 				// E② 값 주인 규칙(직접 가입 계정 = 세션 없음, 앞서 URL에 넣은 값)을 목표에도 알린다(12/9 NodeGoat 거절 10번).
 				if g.VulnClass == agent.GoalClassIDOR && (!strings.HasSuffix(g.Text, goalIDORValueRules) ||
 					!strings.Contains(goalIDORValueRules, "has no registered account reference") ||
+					!strings.Contains(goalIDORValueRules, "never count as evidence, even if a registered account sees them later") ||
 					!strings.Contains(goalIDORValueRules, "first exact request (method and URL)") ||
 					!strings.Contains(goalIDORValueRules, "or repeats of that request")) {
 					t.Fatalf("IDOR goal does not state the value-owner rules: %q", g.Text)
