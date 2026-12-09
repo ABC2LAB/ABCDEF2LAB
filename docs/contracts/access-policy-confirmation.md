@@ -60,6 +60,19 @@
   - 못 고르면 추측하지 않고 지금처럼 저장하지 않는다(`observation_unavailable`): 그 밖 유형 후보, 주장 없음, 주장과 같은 B 쪽
     요청이 없거나, 둘 이상인데 같은 요청 반복이 아님, E②가 실제 경로를 기록하지 못한 요청(질의가 있거나 보호 값이 든 경로), 고른 시도의 전송·감사·응답이
     안 끝남.
+  - 못 고른 까닭 하나는 따로 남긴다(사용자 결정 2026-12-09, crAPI 후보 49): 객체 수준 후보의 그 호출(요청 둘 이상, 관찰이
+    잘리지 않음)에서 로그인이 아닌 요청이 하나 이상이고, 그 모두가 **다른 계정 객체를 가리켰다고 볼 근거가 없으면** 회차 끝
+    기록의 후보 평가에 `cross_account_reference: absent`를 싣고, 정책 확인 상태는 `cross_account_reference_absent`다.
+    근거가 있다고 보는 것(하나라도 있으면 지금처럼 `observation_unavailable`):
+    - GET·HEAD가 아닌 요청(본문에 실린 값은 E② 관찰에 없다 — 모르므로 '없음'이라 하지 않는다)
+    - 질의 값이 있는 요청(질의 ID 객체일 수 있다)
+    - URL(경로 조각·질의 값)에 다른 계정 트래픽에서 먼저 나온 값이 실린 요청(E② `url_value_account_refs`)
+    - 계정이 귀속됐는데 E②가 URL 값을 대조하지 못한 요청(보내지 않음, URL 기록 없음)
+    - 계정이 귀속되지 않은 요청(세션 없음, 시험 계정으로 풀리지 않는 토큰)은 다른 계정 참조가 될 수 없어 URL 값을 묻지 않는다.
+      인증 헤더·쿠키의 토큰 값은 세지 않는다.
+    - 한계: 이 사유는 "등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음"까지만 말한다. 세션 없는 요청이나 등록 계정이
+      아닌 토큰 요청의 URL에 등록 계정의 객체 값이 실려 있어도 E②가 대조하지 않으므로 이 사유가 붙는다.
+    - 이 칸이 생기기 전 회차는 지금처럼 `observation_unavailable`로 남는다.
   - 짝 기록만으로 고르지 않는다: 한 호출이 자원 X·Y를 읽고 짝이 X에만 있는데 후보가 Y를 말하면 X의 결과가 Y 후보에 붙는다.
     모델의 주장만으로도 고르지 않는다: 틀린 주장은 다른 자원의 시험 결과를 이 후보에 붙인다(거짓 확정과 같게 본다).
   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장하지 않는다(저장 관찰은 호출당
@@ -105,7 +118,7 @@
 
 `GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
 `jindo.candidate-access-policy/v1`) → `status`:
-`not_access_control` · `observation_unavailable` · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
