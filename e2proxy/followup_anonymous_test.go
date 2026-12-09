@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,10 @@ func TestFollowupAnonymousReadSendsOnlyWithoutCredentials(t *testing.T) {
 		}
 		return req
 	}
+	withBody, err := http.NewRequest(http.MethodGet, origin+"/allowed/item", strings.NewReader("id=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, req := range map[string]*http.Request{
 		"cookie":            with("GET", "/allowed/item", "Cookie", "sid=synthetic-session"),
 		"unbound cookie":    with("GET", "/allowed/item", "Cookie", "sid=other"),
@@ -44,6 +49,7 @@ func TestFollowupAnonymousReadSendsOnlyWithoutCredentials(t *testing.T) {
 		"account header":    with("GET", "/allowed/item", "X-Session-Ref", "synthetic"),
 		"other path":        with("GET", "/allowed/other", "", ""),
 		"post":              with("POST", "/allowed/item", "", ""),
+		"get with body":     withBody,
 	} {
 		if receipt, err := call.FollowupRead(t.Context(), req, func(*http.Response, []byte) {}); !errors.Is(err, ErrDenied) || receipt.ForwardAttempted {
 			t.Fatalf("%s: 세션 없는 후속 조회가 나감 %+v %v", name, receipt, err)
