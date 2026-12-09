@@ -969,7 +969,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	heartbeat := time.NewTimer(interval)
 	defer heartbeat.Stop()
 	// prove_goal 거절 깨움(그 밖 유형 목표의 시험 범위 거절만). 정기 깨움 타이머와 하한은 그대로다.
-	refusals := newPlannerRefusalWaker(e.refusalWakeClock, plannerRefusalWakeSpacing, t)
+	refusals := newPlannerRefusalWaker(e.refusalWakeClock, plannerRefusalWakeSpacing, t, func() bool { return refusalWakeIntentsActive(t) })
 	defer refusals.stop()
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。

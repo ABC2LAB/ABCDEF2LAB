@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"reflect"
 	"slices"
 	"sync"
@@ -97,6 +98,8 @@ func (c *fakeWakeClock) next() (time.Duration, bool) {
 	return best, found
 }
 
+func noIntents() bool { return false }
+
 func refusalWakeTask() *Task {
 	return &Task{ID: "t-refusal", notify: make(chan struct{}, 1)}
 }
@@ -141,7 +144,7 @@ func TestPlannerHeartbeatFloorAndRefusalSpacing(t *testing.T) {
 // 30초 되는 때 한 번 깨운다(그 사이 거절이 더 와도 타이머는 하나, 문장은 최신). 간격이 지난 뒤 거절은 바로 깨운다.
 func TestRefusalWakeSpacingPerGoal(t *testing.T) {
 	clock, task := newFakeWakeClock(), refusalWakeTask()
-	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, noIntents)
 	w.GoalRefused(7, "refusal one")
 	if !woke(task) {
 		t.Fatal("첫 거절이 바로 깨우지 않음")
@@ -183,7 +186,7 @@ func TestRefusalWakeSpacingPerGoal(t *testing.T) {
 // 다른 목표의 거절은 그 목표의 첫 거절로 친다.
 func TestRefusalWakeOtherGoalSeparate(t *testing.T) {
 	clock, task := newFakeWakeClock(), refusalWakeTask()
-	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, noIntents)
 	w.GoalRefused(7, "seven")
 	woke(task)
 	clock.Advance(time.Second)
@@ -205,7 +208,7 @@ func TestRefusalWakeOtherGoalSeparate(t *testing.T) {
 // 깨우지 않는다.
 func TestRefusalWakeConcludedAndStopped(t *testing.T) {
 	clock, task := newFakeWakeClock(), refusalWakeTask()
-	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, noIntents)
 	w.GoalRefused(7, "seven")
 	w.GoalRefused(8, "eight")
 	woke(task)
@@ -248,7 +251,7 @@ func TestRefusalWakeConcludedAndStopped(t *testing.T) {
 // 바꾸고, 결론이 나면 되돌린 트리거도 거둔다. 다른 트리거는 그대로다.
 func TestRefusalTriggerRequeue(t *testing.T) {
 	clock, task := newFakeWakeClock(), refusalWakeTask()
-	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, noIntents)
 	task.NotifyDone(41)
 	w.GoalRefused(7, "seven")
 	round := task.drainTriggers()
@@ -284,7 +287,7 @@ func TestRefusalTriggerRequeue(t *testing.T) {
 func TestRefusalWakeClosesWithoutHeartbeat(t *testing.T) {
 	const round = 7 * time.Second
 	clock, task := newFakeWakeClock(), refusalWakeTask()
-	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task)
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, noIntents)
 	start := clock.Now()
 	calls := 0
 	var firstRefusal, closedAt time.Time
@@ -332,5 +335,60 @@ func TestRefusalWakeClosesWithoutHeartbeat(t *testing.T) {
 	clock.Advance(2 * heartbeat)
 	if woke(task) || clock.live() != 0 {
 		t.Fatal("닫힌 뒤 라운드가 또 깨워짐")
+	}
+}
+
+// 열린·진행 중 의도가 있으면 거절이 깨우지도 지연 깨움을 잡지도 않는다(재상 #1254 [P2]: 빠진 유형을 시험하러 보낸 Worker가
+// E② 요청을 보내기 전에 같은 거절이 이어져 목표가 미결로 닫히지 않게). 잡은 지연 깨움이 울릴 때 의도가 생겼으면 그 깨움도
+// 건너뛴다. 건너뛴 거절은 간격을 재는 앞 깨움으로 치지 않는다. 의도가 끝난 뒤의 거절은 다시 깨운다.
+func TestRefusalWakeSkippedWhileIntentsActive(t *testing.T) {
+	clock, task := newFakeWakeClock(), refusalWakeTask()
+	active := true
+	w := newPlannerRefusalWaker(clock, plannerRefusalWakeSpacing, task, func() bool { return active })
+	w.GoalRefused(7, "one")
+	if woke(task) || clock.live() != 0 || len(task.drainTriggers()) != 0 {
+		t.Fatal("열린 의도가 있는데 깨움")
+	}
+	active = false // 의도 끝
+	w.GoalRefused(7, "two")
+	if !woke(task) || clock.live() != 0 {
+		t.Fatal("의도가 끝난 뒤 거절이 바로 깨우지 않음")
+	}
+	if got := task.drainTriggers(); len(got) != 1 || got[0].Detail != "two" {
+		t.Fatalf("트리거 %+v", got)
+	}
+	clock.Advance(5 * time.Second)
+	w.GoalRefused(7, "three")
+	if woke(task) || clock.live() != 1 {
+		t.Fatal("간격 안 거절")
+	}
+	active = true // 같은 라운드에서 거절 뒤 의도를 냄
+	clock.Advance(plannerRefusalWakeSpacing)
+	if woke(task) || clock.live() != 0 || len(task.drainTriggers()) != 0 || w.pending[7] != nil {
+		t.Fatal("의도가 생긴 뒤 지연 깨움이 깨움")
+	}
+	active = false // 의도 끝 뒤 다시 거절: 앞 깨움("two")에서 35초
+	w.GoalRefused(7, "four")
+	if !woke(task) || clock.live() != 0 {
+		t.Fatal("의도 끝 뒤 거절이 바로 깨우지 않음")
+	}
+	if got := task.drainTriggers(); len(got) != 1 || got[0].Detail != "four" {
+		t.Fatalf("트리거 %+v", got)
+	}
+}
+
+// 진행 중 의도를 읽지 못하면 있는 쪽으로 본다(activeIntentsBlockCompletion과 같은 기준): 깨우지 않고 의도 끝·정기 깨움을 기다린다.
+func TestRefusalWakeIntentsReadFailureSkips(t *testing.T) {
+	sqlDB, err := sql.Open("pgx", "postgres://refusal-wake.invalid/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	task := refusalWakeTask()
+	task.Store = (&db.DB{DB: sqlDB}).Exploration(1)
+	if !refusalWakeIntentsActive(task) {
+		t.Fatal("의도를 못 읽었는데 없는 쪽으로 봄")
 	}
 }

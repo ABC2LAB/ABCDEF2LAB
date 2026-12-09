@@ -71,6 +71,7 @@ func (*refusalWakeProvider) Stream(context.Context, llm.CompletionRequest) iter.
 type refusalWakeLoop struct {
 	task     *Task
 	goal     int64
+	intent   int64
 	provider *refusalWakeProvider
 	clock    *fakeWakeClock
 	ctx      context.Context
@@ -78,12 +79,16 @@ type refusalWakeLoop struct {
 	done     chan struct{}
 }
 
-// startRefusalWakeLoop은 실제 Planner 루프를 가짜 LLM과 가짜 거절 깨움 시계로 띄운다.
-func startRefusalWakeLoop(t *testing.T) *refusalWakeLoop {
+// startRefusalWakeLoop은 실제 Planner 루프를 가짜 LLM과 가짜 거절 깨움 시계로 띄운다. intentOpen이면 작업의 의도를 열어 둔다.
+func startRefusalWakeLoop(t *testing.T, intentOpen bool) *refusalWakeLoop {
 	t.Helper()
 	manager, task, intent := firstDiagnosisActualTask(t)
-	if err := task.Store.SetNodeState(intent.ID, "done"); err != nil {
-		t.Fatal(err)
+	if !intentOpen {
+		if err := task.Store.SetNodeState(intent.ID, "done"); err != nil {
+			t.Fatal(err)
+		}
+	} else if active, err := task.Store.HasActiveIntent(); err != nil || !active {
+		t.Fatalf("열린 의도 준비 %v %v", active, err)
 	}
 	goal, err := task.Store.AddGoal(map[string]any{"text": "Test other web vulnerability types."}, "human")
 	if err != nil {
@@ -113,7 +118,7 @@ func startRefusalWakeLoop(t *testing.T) *refusalWakeLoop {
 			t.Error("planner loop did not stop")
 		}
 	})
-	return &refusalWakeLoop{task: task, goal: goal, provider: provider, clock: clock, ctx: ctx, cancel: cancel, done: done}
+	return &refusalWakeLoop{task: task, goal: goal, intent: intent.ID, provider: provider, clock: clock, ctx: ctx, cancel: cancel, done: done}
 }
 
 func (l *refusalWakeLoop) calls() int { n, _, _ := l.provider.snapshot(); return n }
@@ -141,7 +146,7 @@ func (l *refusalWakeLoop) settled(t *testing.T, what string, want int) {
 // 작업이 끝나며, 시계를 정기 깨움(600초) 넘게 돌려도 라운드가 더 돌지 않는다. 정기 깨움 타이머는 실제 시계라 이 시험 안에
 // 울리지 않는다(라운드는 전부 거절 깨움으로만 돎).
 func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
-	l := startRefusalWakeLoop(t)
+	l := startRefusalWakeLoop(t, false)
 	task, goal, clock := l.task, l.goal, l.clock
 	task.Notify() // 첫 라운드는 다른 깨움
 	l.waitFor(t, "거절 뒤 바로 다음 라운드", func() bool { return l.calls() >= 2 })
@@ -178,7 +183,7 @@ func TestPlannerLoopRefusalWakeOwnedPostgres(t *testing.T) {
 
 // Planner 루프가 끝나면(일시정지·삭제·서버 종료) 남은 지연 깨움을 거둔다. 그 뒤 시계가 지나도 끝난 루프의 작업을 깨우지 않는다.
 func TestPlannerLoopStopCancelsRefusalWakeOwnedPostgres(t *testing.T) {
-	l := startRefusalWakeLoop(t)
+	l := startRefusalWakeLoop(t, false)
 	l.task.Notify()
 	l.waitFor(t, "두 번째 거절의 지연 깨움", func() bool { return l.calls() >= 2 && l.clock.live() == 1 })
 	l.cancel()
@@ -195,5 +200,42 @@ func TestPlannerLoopStopCancelsRefusalWakeOwnedPostgres(t *testing.T) {
 	case <-l.task.notify:
 		t.Fatal("끝난 루프의 작업을 깨움")
 	default:
+	}
+}
+
+// 실제 Planner 루프와 실제 의도 상태로: 열린 의도가 있으면 거절이 라운드를 부르지도 지연 깨움을 잡지도 않는다(재상 #1254
+// [P2]). 의도가 끝나 의도 끝 깨움으로 돈 라운드의 거절은 바로 다음 라운드를 부르고, 그 라운드 입력에 거절 문장이 실린다.
+func TestPlannerLoopRefusalWakeWaitsForIntentOwnedPostgres(t *testing.T) {
+	l := startRefusalWakeLoop(t, true)
+	task, goal, clock := l.task, l.goal, l.clock
+	task.Notify()
+	l.waitFor(t, "첫 라운드", func() bool { return l.calls() >= 1 })
+	l.settled(t, "열린 의도", 1)
+	if clock.live() != 0 {
+		t.Fatal("열린 의도가 있는데 지연 깨움을 잡음")
+	}
+	clock.Advance(plannerRefusalWakeSpacing)
+	l.settled(t, "열린 의도, 30초", 1)
+	if err := task.Store.SetNodeState(l.intent, "done"); err != nil {
+		t.Fatal(err)
+	}
+	task.NotifyDone(l.intent)
+	l.waitFor(t, "의도 끝 라운드의 거절 뒤 바로 다음 라운드의 prove_goal", func() bool { return l.calls() >= 4 })
+	l.waitFor(t, "작업 끝", func() bool { return task.lifecycleSnapshot().Status == "done" })
+	if n, err := task.Store.GetNode(goal); err != nil || n.State != "met" {
+		t.Fatalf("목표 %+v %v", n, err)
+	}
+	_, inputs, noHook := l.provider.snapshot()
+	if noHook {
+		t.Fatal("Planner 라운드 문맥에 거절 알림 받는 곳이 없음")
+	}
+	refused := func(n int) string {
+		return fmt.Sprintf("- Goal #%d is still open: prove_goal refused for the other-vulnerability-types goal: synthetic refusal %d.", goal, n)
+	}
+	if strings.Contains(inputs[1], refused(1)) {
+		t.Fatalf("열린 의도 때 거절이 의도 끝 라운드에 실림:\n%s", inputs[1])
+	}
+	if !strings.Contains(inputs[2], refused(2)) {
+		t.Fatalf("의도 끝 뒤 거절이 다음 라운드에 없음:\n%s", inputs[2])
 	}
 }

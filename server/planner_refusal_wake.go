@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 // 목표의 다음 거절은 앞 깨움에서 이만큼 지난 때에 한 번 깨운다. 거절 뒤 정기 깨움(db.MinPlanHeartbeatSeconds = 600초)까지 쉬지
 // 않게 하되(12/9 #1253 합성: 거절 뒤 600.9초 쉼), 모델이 같은 목표를 곧바로 되풀이해 부를 때 라운드가 쉬지 않고 이어지지 않게
 // 한다(최민준 12/9 지시). 같은 거절이 이어지면 목표가 미결로 닫혀 목표 하나의 깨움은 끝이 있다(agent coverageRefusalRepeatLimit).
+// 열린·진행 중 의도가 있으면 깨우지 않는다: 그 의도가 끝날 때의 깨움을 기다린다(지시 취지 = 새 의도 없이 놀 때만 600초를 줄임).
 const plannerRefusalWakeSpacing = 30 * time.Second
 
 // refusalWakeClock은 거절 깨움의 시계다. 시험은 가짜 시계를 넣는다.
@@ -37,6 +39,8 @@ type plannerRefusalWaker struct {
 	clock   refusalWakeClock
 	spacing time.Duration
 	task    *Task
+	// intentsActive가 참이면 깨우지 않는다(Engine.activeIntentsBlockCompletion과 같은 기준: open·running 의도, 못 읽으면 있음).
+	intentsActive func() bool
 
 	mu       sync.Mutex
 	stopped  bool
@@ -46,15 +50,30 @@ type plannerRefusalWaker struct {
 
 var _ agent.GoalRefusalHook = (*plannerRefusalWaker)(nil)
 
-func newPlannerRefusalWaker(clock refusalWakeClock, spacing time.Duration, t *Task) *plannerRefusalWaker {
+func newPlannerRefusalWaker(clock refusalWakeClock, spacing time.Duration, t *Task, intentsActive func() bool) *plannerRefusalWaker {
 	if clock == nil {
 		clock = realRefusalWakeClock{}
 	}
-	return &plannerRefusalWaker{clock: clock, spacing: spacing, task: t, lastWake: map[int64]time.Time{}, pending: map[int64]*pendingRefusalWake{}}
+	return &plannerRefusalWaker{clock: clock, spacing: spacing, task: t, intentsActive: intentsActive,
+		lastWake: map[int64]time.Time{}, pending: map[int64]*pendingRefusalWake{}}
+}
+
+// refusalWakeIntentsActive는 거절 깨움을 건너뛸지 본다. 기준은 activeIntentsBlockCompletion과 같다(open·running 의도가 있거나
+// 읽지 못하면 있음). 의도가 돌거나 열려 있는데 깨우면, 빠진 유형을 시험하러 보낸 Worker가 E② 요청을 보내기 전(승인 대기·첫
+// LLM 차례)에 같은 거절이 이어져 목표가 미결로 닫힐 수 있다(시험 범위 거절의 같음은 실제 보낸 요청 수로 가른다). 그때는 의도
+// 끝 깨움(NotifyDone)이 원래대로 Planner를 부른다.
+func refusalWakeIntentsActive(t *Task) bool {
+	active, err := t.Store.HasActiveIntent()
+	if err != nil {
+		log.Printf("[planner] task %s 진행 중 의도 확인 실패, 거절 깨움 건너뜀(의도 끝·정기 깨움을 기다림): %v", t.ID, err)
+		return true
+	}
+	return active
 }
 
 // GoalRefused는 첫 거절이면(또는 앞 깨움에서 간격이 지났으면) 바로 깨우고, 아니면 간격이 차는 때에 한 번 깨운다. 이미 잡힌
-// 지연 깨움이 있으면 새로 잡지 않고 거절 문장만 최신으로 바꾼다(타이머가 쌓이지 않게).
+// 지연 깨움이 있으면 새로 잡지 않고 거절 문장만 최신으로 바꾼다(타이머가 쌓이지 않게). 열린·진행 중 의도가 있으면 깨우지도
+// 잡지도 않는다.
 func (w *plannerRefusalWaker) GoalRefused(goalID int64, refusal string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -63,6 +82,9 @@ func (w *plannerRefusalWaker) GoalRefused(goalID int64, refusal string) {
 	}
 	if p := w.pending[goalID]; p != nil {
 		p.refusal = refusal
+		return
+	}
+	if w.intentsActive() {
 		return
 	}
 	now := w.clock.Now()
@@ -85,6 +107,10 @@ func (w *plannerRefusalWaker) fire(goalID int64, p *pendingRefusalWake) {
 		return
 	}
 	delete(w.pending, goalID)
+	// 잡은 뒤 의도가 생겼으면(같은 라운드에서 거절 뒤 의도를 냄) 깨우지 않는다. 다음 거절이 다시 잰다.
+	if w.intentsActive() {
+		return
+	}
 	w.wakeLocked(goalID, p.refusal, w.clock.Now())
 }
 
