@@ -368,6 +368,11 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 						!strings.Contains(g.Text, "an endpoint recorded as tried needs a request in this run") {
 						t.Fatalf("other-type goal closure: %q", g.Text)
 					}
+					// mass assignment 효과는 같은 경로 조회만이 아니라 그 기록을 보여 주는 모든 읽기에서 찾는다(12/9 VAmPI 누락).
+					if !strings.Contains(g.Text, "mass assignment of fields that only reads show, checked in every read of that record, not just one") ||
+						strings.Contains(g.Text, "matching read response") {
+						t.Fatalf("other-type goal mass assignment check: %q", g.Text)
+					}
 				default:
 					t.Fatalf("unexpected goal class %q", g.VulnClass)
 				}
