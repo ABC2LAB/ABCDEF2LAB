@@ -262,12 +262,24 @@ export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: 
 /** 판정은 E③ 근거만 따른다 — AI 분석 글을 확정으로 읽지 않게. 패널은 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 요약 밑 */
 const E3_HELP = "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.";
 
-/** 모델 요약을 문장으로 끊는다: 줄바꿈, 또는 한글 · 닫는 괄호 · 따옴표 뒤 마침표 다음 빈칸에서만(3.11.15 · v1. 같은 곳은 그대로) */
+/** 모델 요약을 문장으로 끊는다. 버전 뒤의 마침표는 문장 끝으로 보지 않는다. */
 export function summarySentences(text: string): string[] {
-  return text
-    .split(/\n+|(?<=[가-힣)\]"'’”]\.)\s+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
+  const parts: string[] = [];
+  let start = 0;
+  for (const boundary of text.matchAll(/\n+|(?<=\.)[ \t]+/g)) {
+    const before = text.slice(start, boundary.index).trim();
+    if (boundary[0][0] !== "\n") {
+      if (!/[가-힣)\]"'’”0-9A-Za-z]\.$/.test(before)) continue;
+      // 3.11.15 · Python/3.11.15 · v1. 같은 판본 표기는 다음 글과 한 문장으로 둔다.
+      const token = /([^\s]+)\.$/.exec(before)?.[1] ?? "";
+      if (/^(?:v\d+|\d+(?:\.\d+)+|[^\s]+\/\d+(?:\.\d+)+)$/i.test(token)) continue;
+    }
+    if (before) parts.push(before);
+    start = boundary.index + boundary[0].length;
+  }
+  const last = text.slice(start).trim();
+  if (last) parts.push(last);
+  return parts;
 }
 
 /**

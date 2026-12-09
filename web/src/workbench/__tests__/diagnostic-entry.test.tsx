@@ -199,6 +199,27 @@ it("observedSentences: 둘째 문장부터 해석 · 영향 · 정상 동작 설
   expect(observedSentences([])).toEqual([]);
 });
 
+it("숫자 상태코드·영문 뒤의 해석 문장은 패널에서 제외하고 판본 표기는 보존한다", () => {
+  for (const [seen, explanation] of [
+    ["B 계정 요청은 HTTP 200.", "이는 접근통제 부재를 뜻한다."],
+    ["B 계정 요청은 HTTP 403.", "따라서 접근은 거부됐다."],
+    ["Owner request succeeded.", "이는 저장된 관찰의 해석이다."],
+  ]) {
+    const parts = summarySentences(`${seen} ${explanation}`);
+    expect(parts).toEqual([seen, explanation]);
+    expect(observedSentences(parts)).toEqual([seen]);
+  }
+  expect(summarySentences("Python/3.11.15 를 쓴다. v1. 다음 3.11 버전")).toEqual([
+    "Python/3.11.15 를 쓴다.",
+    "v1. 다음 3.11 버전",
+  ]);
+
+  renderPanel({ ...fixture(), summary: "B 계정 요청은 HTTP 200. 이는 접근통제 부재를 뜻한다." });
+  const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
+  expect(sec).toHaveTextContent("B 계정 요청은 HTTP 200.");
+  expect(sec).not.toHaveTextContent("이는 접근통제 부재를 뜻한다.");
+});
+
 it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, E③ 안내는 제목 옆 (?) 안에 (사용자 12/09)", () => {
   const summary =
     "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";
