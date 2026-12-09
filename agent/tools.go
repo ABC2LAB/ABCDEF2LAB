@@ -1409,11 +1409,10 @@ func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d
 		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 닫기 실패 오류 유형=%T", t.ts.ID(), goal, err)
 		return actool.Errorf(d.refusal)
 	}
-	// 이미 결론이 난 목표(!won)든 지금 닫은 목표든, 그 목표의 남은 거절 깨움은 쓸모가 없다.
-	goalConcluded(ctx, goal)
 	if !won {
 		return actool.Errorf(d.refusal)
 	}
+	goalConcluded(ctx, goal) // 닫힌 목표의 남은 거절 깨움은 쓸모가 없다
 	log.Printf("[prove_goal] 회차=%d 그 밖 유형 목표 %d를 미결로 닫음: 같은 거절 %d번, 사유=%s", t.ts.ID(), goal, d.repeats, d.unresolved)
 	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: d.unresolved, GoalClass: "other", Count: d.repeats})
 	text := fmt.Sprintf("%s The same refusal came %d times in a row with no new coverage record and no new diagnostic request in between, so the host closed goal %d as unresolved: "+

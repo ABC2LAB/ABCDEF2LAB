@@ -137,16 +137,15 @@ func (t *Task) dropGoalRefusedTriggers(goalID int64) {
 
 const goalRefusedTrigger = "goal_refused"
 
+// withoutGoalRefused는 새 슬라이스로 거른다. 대기 트리거는 되돌린 라운드의 배열을 그대로 쓸 수 있어(requeueTriggers) 제자리에서
+// 거르면 그 배열을 고치게 된다.
 func withoutGoalRefused(ev []agent.TriggerEvent, goalID int64) []agent.TriggerEvent {
-	out := ev[:0]
+	var out []agent.TriggerEvent
 	for _, e := range ev {
 		if e.Kind == goalRefusedTrigger && e.GoalID == goalID {
 			continue
 		}
 		out = append(out, e)
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
