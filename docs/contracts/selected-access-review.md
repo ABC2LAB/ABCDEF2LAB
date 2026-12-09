@@ -345,7 +345,13 @@
   문구다. 후속 회차 지도·판정 목록은 그 task의 실행 기록이 `observation`이고 라벨 짝이 그 회차 동결 선언 짝을 뒤집은 것이면 소유·교차 주체를
   그 방향으로 보인다. 실행 기록의 선언 digest 또는 라벨 짝이 그 회차 동결본과 맞지 않으면 무결성 실패로 보이지 않는다([product-access-map](product-access-map.md) §2.2).
 - 집계: 분류별 '후보 n건 · 프로그램 확정 m건'(원본 후보 하나 한 번). 제품 E③ 판정 행의 유형 집계도 자원 종류로 나눈다(`function` → BFLA,
-  그 밖 → BOLA·세부 IDOR).
+  그 밖 → BOLA·세부 IDOR). 둘 다 아래 '보이는 분류'를 쓴다.
+- **보이는 분류 `anonymous_open`**([결정안](../unauthenticated-owner-data-decision.md) §3·§7, 2026-12-09): 결속 칸 `access_class`는 판정 전에
+  "무엇을 비교했나"를 적는 칸이라 객체 수평 비교면 늘 `bola`다. 보고서·작업대에 보이는 분류는 현재 판정 근거 시도(결정 시도)의 오라클 사유에
+  `object_anonymous_owner_data_exposed`(소유자 전용 자원이 인증 없이 열림)가 있으면 `anonymous_open`이고(직접 객체 참조 표시 없음, BOLA로
+  부르지 않음), 그 밖에는 결속 분류 그대로다(`report.AccessClassShown`). 보고서 항목 딱지·HTML·DOCX·분류별 집계·제품 판정 행 유형 집계,
+  관리 API `access_class.class`(작업대 분류 칸)가 같은 값을 쓴다. 비교 방향(`read_direction`)은 결속 그대로 보인다. `anonymous_open`은 결속 칸·
+  저장소 CHECK에는 쓰지 않는다. 기대 표 `report/testdata/access_class_shown.json`을 보고서·작업대 시험이 같이 읽는다. 문구는 초안(재상 확인 대기).
 - 표준 대응(참고, 코드에 두지 않음): `bola` ↔ OWASP API Security Top 10 2023 API1(Broken Object Level Authorization), 세부 IDOR ↔
   CWE-639(Authorization Bypass Through User-Controlled Key); `bfla` ↔ API5(Broken Function Level Authorization), CWE-285(Improper
   Authorization). 범용 CWE·OWASP·CVSS 체계는 별도 작업이다.
