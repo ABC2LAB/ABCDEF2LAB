@@ -122,6 +122,26 @@ func TestRemediationFollowupAnonymousOpenBudgetExhausted(t *testing.T) {
 	}
 }
 
+// 로그인을 뺀 몫(조치 하나 10건 − 계정별 CSRF GET·로그인 POST 4건 = 6건)이면 고쳐짐까지 간다. 요청이 하나라도 늘면 이 시험이
+// 깨져서, 조치 하나일 때 상한 여유 0건(10건 유지, 이동찬 리뷰 2026-12-09)이 무너진 것을 알린다.
+func TestRemediationFollowupAnonymousOpenFixedWithinLoginFreeBudget(t *testing.T) {
+	const aOrder = `{"id":17,"user":{"name":"a"},"payment":{"card_number":"4111-synthetic"}}`
+	const loginFree = followupRequestsPerItem - 4
+	fake := &anonymousFollowupTarget{readFollowupTarget: readFollowupTarget{
+		owner: func() (int, string) { return 200, aOrder }, cross: func() (int, string) { return 403, `{}` }},
+		anonymous: func() (int, string) { return 401, `{}` }}
+	target := httptest.NewServer(fake)
+	defer target.Close()
+	lease, auth, key := readFollowupLeaseBudget(t, target.URL, loginFree)
+	got := runRemediationFollowupItem(t.Context(), lease, target.URL, anonymousFollowupPlan(), auth, key)
+	if got.Outcome != followup.Fixed || got.Reason != followup.ReasonCrossReadDenied {
+		t.Fatalf("판정 %s/%s (요청 %v)", got.Outcome, got.Reason, fake.requests())
+	}
+	if len(fake.requests()) != loginFree {
+		t.Fatalf("대상 요청 %v, 기대 %d건", fake.requests(), loginFree)
+	}
+}
+
 // 세션 없는 조회 계획은 읽기 기반 계획만 받는다.
 func TestFollowupPlanComparableAnonymous(t *testing.T) {
 	if !followupPlanComparable(anonymousFollowupPlan()) {

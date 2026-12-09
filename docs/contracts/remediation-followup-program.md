@@ -96,7 +96,7 @@
   - A·B 조회 2
   - B 거부 뒤 신원 재확인 1
   - 인증 없이 열림 계획이면 세션 없는 조회 1
-- 로그인은 실행에 한 번이다. 조치가 하나면 실행기는 최대 9건(인증 없이 열림 계획이면 10건)을 보낸다. 인증 없이 열림 계획은 상한 여유가 0건이다. 상한을 그대로 둘지는 구현 PR에서 이동찬과 정한다(결정안 §3-6). 넘치면 E②가 보내지 않고 `budget_exhausted`(확인 못 함)다(시험 `TestRemediationFollowupAnonymousOpenBudgetExhausted`). 무세션 대조 요청은 보내지 않는다.
+- 로그인은 실행에 한 번이다. 조치가 하나면 실행기는 최대 9건(인증 없이 열림 계획이면 10건)을 보낸다. 인증 없이 열림 계획은 상한 여유가 0건이다. 상한은 10건 그대로 둔다(이동찬 리뷰 2026-12-09, #1232: 11건으로 올리면 계획 상한·저장 검사·예약 시간·E② 권한 결속이 같이 바뀌고 이미 요청된 계획이 걸림). 로그인을 뺀 6건이면 고쳐짐까지 가는지는 시험 `TestRemediationFollowupAnonymousOpenFixedWithinLoginFreeBudget`이 본다. 넘치면 E②가 보내지 않고 `budget_exhausted`(확인 못 함)다(시험 `TestRemediationFollowupAnonymousOpenBudgetExhausted`). 무세션 대조 요청은 보내지 않는다.
 - 실행당 조치 **최대 8개**(`MaxItemsPerRun`).
 - 다시 보내기는 없다. 결과 불명이면 `result_unknown`이다.
 - 요청당 시한은 E③ 확정 요청 시한과 같다.
