@@ -29,7 +29,12 @@ var followupExecutionSchemaSQL string
 //go:embed diagnostic_candidate_verification.sql
 var candidateVerificationSchemaSQL string
 
-var schemaSQL = baseSchemaSQL + "\n" + followupSchemaSQL + "\n" + followupExecutionSchemaSQL + "\n" + candidateVerificationSchemaSQL
+// 범용 재현 검증 세션(llm/v2) 표. 사건·판정 결속 트리거가 이 파일의 검사 함수를 부르므로 위 파일 뒤에 둔다.
+//
+//go:embed diagnostic_candidate_session.sql
+var candidateSessionSchemaSQL string
+
+var schemaSQL = baseSchemaSQL + "\n" + followupSchemaSQL + "\n" + followupExecutionSchemaSQL + "\n" + candidateVerificationSchemaSQL + "\n" + candidateSessionSchemaSQL
 
 const schemaMigrationLockKey int64 = 7337741001
 
