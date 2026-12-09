@@ -203,7 +203,7 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 			view.ReadDirection = &candidateAccessDirectionView{Direction: review.ReadDirection,
 				OwnerAccountLabel: review.OwnerAccountLabel, CrossAccountLabel: review.CrossAccountLabel, RolesSwapped: review.RolesSwapped}
 		}
-	} else if direction.direction.Valid || direction.owner.Valid || direction.cross.Valid || direction.swapped {
+	} else if direction.direction.Valid || direction.owner.Valid || direction.cross.Valid {
 		return nil, ErrAccessReview
 	}
 	return view, nil

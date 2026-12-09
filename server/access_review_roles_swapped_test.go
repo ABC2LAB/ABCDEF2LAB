@@ -34,6 +34,11 @@ func TestAccessReviewRolesSwappedPostgres(t *testing.T) {
 	if got, err := ReadFollowupProductVerdict(t.Context(), c.server.m.pg.DB, c.followupTaskID, swapped.VerdictID, c.jobID); err != nil || got.Value != oracle.Confirmed {
 		t.Fatalf("바꾼 판정 정본 검증: %+v %v", got, err)
 	}
+	// 다른 후속 task(같은 후보의 다음 선택)는 이 판정과 상관없다: 바꿈 표시는 그 task의 판정에서만 읽는다.
+	other, _, _ := c.startExecution(t, c.selectReview(t, "roles-swapped-other"))
+	if p, err := loadAccessReviewPrincipals(t.Context(), c.server.m.pg.DB, other); err != nil || p.swapped || p.owner != "tester-a" {
+		t.Fatalf("다른 후속 task가 바뀜: %+v %v", p, err)
+	}
 	p, err := loadAccessReviewPrincipals(t.Context(), c.server.m.pg.DB, c.followupTaskID)
 	if err != nil || !p.present || p.broken || !p.swapped || p.direction != report.AccessReadDirectionDeclaration ||
 		p.owner != "tester-b" || p.cross != "tester-a" {
