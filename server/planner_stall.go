@@ -48,6 +48,7 @@ type plannerRoundResult struct {
 	err         error
 	met         bool
 	stalledLead bool
+	produced    bool
 }
 
 // plannerIdle은 라운드 뒤 회차 상태다. ok가 거짓이면 그래프를 읽지 못한 것이다.
@@ -61,7 +62,7 @@ func (s *plannerStall) step(r plannerRoundResult, idle plannerIdle) (recheck, cl
 	if r.err != nil || !idle.ok {
 		return false, false
 	}
-	if r.met || idle.active || !idle.openGoal {
+	if r.met || r.produced || idle.active || !idle.openGoal {
 		s.idleStalledRounds = 0
 		return false, false
 	}
@@ -88,7 +89,7 @@ func readPlannerIdle(t *Task, refusals *plannerRefusalWaker) plannerIdle {
 		log.Printf("[planner] task %s 멈춤 확인 실패(의도 %v, 목표 %v), 정기 깨움을 기다림", t.ID, activeErr, openErr)
 		return plannerIdle{}
 	}
-	return plannerIdle{ok: true, active: active, openGoal: open, pending: len(t.notify) > 0 || refusals.hasPending()}
+	return plannerIdle{ok: true, active: active, openGoal: open, pending: refusals.hasPending() || len(t.notify) > 0}
 }
 
 // settlePlannerStall은 진단 라운드 뒤 멈춤을 본다. 다음 깨움을 바로 부를지 돌려준다.

@@ -24,6 +24,8 @@ func TestPlannerStallStep(t *testing.T) {
 		{"stalled rounds close", []step{{stalled, idle, true, false}, {stalled, idle, false, true}}},
 		{"changed zero round between stalled rounds resets count", []step{{stalled, idle, true, false}, {changed, idle, true, false}, {stalled, idle, true, false}, {stalled, idle, false, true}}},
 		{"running intent resets", []step{{stalled, idle, true, false}, {stalled, plannerIdle{ok: true, openGoal: true, active: true}, false, false}, {stalled, idle, true, false}}},
+		{"produced and closed intent resets", []step{{stalled, idle, true, false}, {plannerRoundResult{stalledLead: true, produced: true}, idle, false, false}, {stalled, idle, true, false}}},
+		{"produced intent with pending notify resets", []step{{stalled, idle, true, false}, {plannerRoundResult{stalledLead: true, produced: true}, plannerIdle{ok: true, openGoal: true, pending: true}, false, false}, {stalled, idle, true, false}}},
 		{"met resets", []step{{stalled, idle, true, false}, {plannerRoundResult{met: true, stalledLead: true}, idle, false, false}, {stalled, idle, true, false}}},
 		{"no open goal resets", []step{{stalled, idle, true, false}, {stalled, plannerIdle{ok: true}, false, false}, {stalled, idle, true, false}}},
 		{"pending trigger waits without counting", []step{{stalled, idle, true, false}, {stalled, plannerIdle{ok: true, openGoal: true, pending: true}, false, false}, {stalled, idle, false, true}}},

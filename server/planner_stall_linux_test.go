@@ -23,10 +23,11 @@ import (
 
 // stallProvider는 라운드마다 의도 없이 끝내는 진단 Planner 모델이다(12/9 NodeGoat 마지막 라운드들처럼 '막힘'만 말함).
 type stallProvider struct {
-	mu     sync.Mutex
-	inputs []string
-	goal   int64
-	refuse bool
+	mu      sync.Mutex
+	inputs  []string
+	goal    int64
+	refuse  bool
+	onRound func(int)
 }
 
 func (p *stallProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
@@ -39,12 +40,21 @@ func (p *stallProvider) Complete(ctx context.Context, req llm.CompletionRequest)
 		}
 	}
 	p.inputs = append(p.inputs, strings.Join(text, "\n"))
+	if p.onRound != nil {
+		p.onRound(len(p.inputs))
+	}
 	if p.refuse && len(p.inputs) <= 2 {
 		if hook := agent.GoalRefusalHookFrom(ctx); hook != nil {
 			hook.GoalRefused(p.goal, "synthetic coverage refusal")
 		}
 	}
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("No request can satisfy the remaining goal; zero intents this round.")}}, "end_turn", llm.Usage{InputTokens: 10, OutputTokens: 10}, nil
+}
+
+func (p *stallProvider) setOnRound(action func(int)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onRound = action
 }
 
 func (p *stallProvider) snapshot() []string {
@@ -172,6 +182,144 @@ func TestPlannerLoopWaitsForOpenIntentOwnedPostgres(t *testing.T) {
 	}
 }
 
+// Worker가 아직 실행 중이면 여러 깨움에도 의도 0개 멈춤으로 세지 않고 목표를 열어 둔다.
+func TestPlannerLoopWaitsForRunningIntentOwnedPostgres(t *testing.T) {
+	task, goal, provider, _, ctx := startStallLoop(t, true, false)
+	intents, err := task.Store.ListByKind(db.KindIntent, 10)
+	if err != nil || len(intents) != 1 {
+		t.Fatalf("intent fixture: %d %v", len(intents), err)
+	}
+	if err := task.Store.SetNodeState(intents[0].ID, "running"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		task.Notify()
+		for len(provider.snapshot()) < i {
+			if ctx.Err() != nil {
+				t.Fatal("running-intent round did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	time.Sleep(250 * time.Millisecond)
+	if calls := len(provider.snapshot()); calls != 3 {
+		t.Fatalf("running intent triggered extra Planner rounds: %d", calls)
+	}
+	if node, err := task.Store.GetNode(goal); err != nil || node.State != "open" {
+		t.Fatalf("running intent closed goal: %+v %v", node, err)
+	}
+}
+
+// 같은 라운드에서 새 의도가 나왔다가 NotifyDone 없이 끝나도 그 라운드를 의도 0개로 세지 않는다.
+// 결과 불명 막힘은 touch만 하고 깨우지 않는 경로라, 여기서 바로 재계획·미결 닫기가 나면 결함이다.
+func TestPlannerLoopProducedClosedIntentWithoutNotifyOwnedPostgres(t *testing.T) {
+	task, goal, provider, _, ctx := startStallLoop(t, false, false)
+	provider.setOnRound(func(round int) {
+		if round != 1 {
+			return
+		}
+		id, err := task.Store.AddIntent(map[string]any{"summary": "finished during Planner round"}, 1, nil, "synthetic")
+		if err != nil {
+			t.Errorf("add same-round intent: %v", err)
+			return
+		}
+		if err := task.Store.SetNodeState(id, "blocked"); err != nil {
+			t.Errorf("finish same-round intent: %v", err)
+		}
+	})
+	task.Notify()
+	for len(provider.snapshot()) == 0 {
+		if ctx.Err() != nil {
+			t.Fatal("same-round intent test did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(350 * time.Millisecond)
+	if calls := len(provider.snapshot()); calls != 1 {
+		t.Fatalf("produced-and-closed intent triggered empty-round retry: %d", calls)
+	}
+	if node, err := task.Store.GetNode(goal); err != nil || node.State != "open" {
+		t.Fatalf("produced-and-closed intent closed goal: %+v %v", node, err)
+	}
+}
+
+// 같은 라운드에서 새 의도가 끝나며 NotifyDone을 보낸 경우에도 그 라운드는 멈춤 셈에 넣지 않는다.
+// 알림으로 들어온 변화 라운드와 다음 두 빈 라운드가 끝난 뒤에야 열린 목표가 미결로 닫힌다.
+func TestPlannerLoopProducedClosedIntentWithNotifyOwnedPostgres(t *testing.T) {
+	task, goal, provider, _, ctx := startStallLoop(t, false, false)
+	provider.setOnRound(func(round int) {
+		if round != 1 {
+			return
+		}
+		id, err := task.Store.AddIntent(map[string]any{"summary": "finished with notify during Planner round"}, 1, nil, "synthetic")
+		if err != nil {
+			t.Errorf("add same-round intent: %v", err)
+			return
+		}
+		if err := task.Store.SetNodeState(id, "done"); err != nil {
+			t.Errorf("finish same-round intent: %v", err)
+			return
+		}
+		task.NotifyDone(id)
+	})
+	task.Notify()
+	for task.lifecycleSnapshot().Status != "done" {
+		if ctx.Err() != nil {
+			t.Fatalf("produced-and-closed intent loop did not finish: %d calls", len(provider.snapshot()))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls := len(provider.snapshot()); calls != plannerStallRoundLimit+2 {
+		t.Fatalf("produced round was counted as an empty round: %d calls", calls)
+	}
+	if node, err := task.Store.GetNode(goal); err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
+		t.Fatalf("goal conclusion after produced round: %+v %v", node, err)
+	}
+}
+
+// E②가 없는 원본 Planner는 의도 0개 라운드 뒤에도 정기 깨움까지 기다린다.
+func TestPlannerLoopOriginalWaitsAfterZeroIntentOwnedPostgres(t *testing.T) {
+	manager, task, intent := firstDiagnosisActualTask(t)
+	if err := task.Store.SetNodeState(intent.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	goal, err := task.Store.AddGoal(map[string]any{"text": "Original Planner should wait", "vulnclass": agent.GoalClassIDOR}, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &stallProvider{}
+	planner := agent.NewPlanner(provider, "owned-fixture", firstDiagnosisPrivateTemp(t), nil, 8192, 1)
+	planner.SetNonStreaming(func() bool { return true })
+	engine := NewEngine(manager)
+	engine.debounce = time.Millisecond
+	engine.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return planner, &agent.Worker{} })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); engine.plannerLoop(ctx, task) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("original Planner loop did not stop")
+		}
+	})
+	task.Notify()
+	for len(provider.snapshot()) == 0 {
+		if ctx.Err() != nil {
+			t.Fatal("original Planner round did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if calls := len(provider.snapshot()); calls != 1 {
+		t.Fatalf("original Planner retried without its regular wake: %d calls", calls)
+	}
+	if node, err := task.Store.GetNode(goal); err != nil || node.State != "open" {
+		t.Fatalf("original Planner closed goal: %+v %v", node, err)
+	}
+}
+
 // 같은 목표의 두 번째 거절 깨움은 30초 뒤로 예약된다. 그동안 의도가 0개여도 멈춤 닫기가 예약된 구체 변화를 앞지르지 않는다.
 func TestPlannerLoopWaitsForScheduledRefusalOwnedPostgres(t *testing.T) {
 	task, goal, provider, clock, ctx := startStallLoop(t, false, true)
@@ -197,8 +345,9 @@ func TestPlannerLoopWaitsForScheduledRefusalOwnedPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	inputs := provider.snapshot()
-	if len(inputs) < 3 || !strings.Contains(inputs[2], "synthetic coverage refusal") {
-		t.Fatalf("예약된 거절 사유가 다음 라운드에 전달되지 않음: 호출 %d", len(inputs))
+	// 첫 두 라운드의 거절, 예약 깨움 라운드, 뒤이은 멈춤 라운드 둘: 총 5번만 돈다.
+	if len(inputs) != 5 || !strings.Contains(inputs[2], "synthetic coverage refusal") {
+		t.Fatalf("예약된 거절 뒤 모델 호출이 예상과 다름: %d", len(inputs))
 	}
 	if node, err := task.Store.GetNode(goal); err != nil || node.State != db.GoalStateAbandoned || node.BlockedReason != unresolvedReasonPlannerNoDirection {
 		t.Fatalf("거절 깨움 뒤에도 의도 0개인 목표가 닫히지 않음: %+v %v", node, err)

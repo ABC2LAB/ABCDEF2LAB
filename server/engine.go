@@ -1087,7 +1087,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
 		e.EndLLMCall(t.ID)
-		e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
+		newIntents, intentsCounted := e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
 		if err != nil {
 			// 이 라운드는 끝내지 못했다(모델 오류, 일시정지로 끊김 등). 비운 트리거를 되돌려 다음 라운드가 다시 본다. 원본은
 			// 버려서 다음 라운드가 어떤 의도가 끝났는지, 사람이 무엇을 바꿨는지 모른 채 계획했다. 라운드가 중간까지 그 트리거를
@@ -1122,7 +1122,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		e.touch(t.ID)
 		if e.e2HTTP != nil {
-			recheckSoon = e.settlePlannerStall(ectx, t, refusals, &stall, plannerRoundResult{err: err, met: met, stalledLead: stalledLead})
+			if intentsCounted {
+				recheckSoon = e.settlePlannerStall(ectx, t, refusals, &stall, plannerRoundResult{err: err, met: met, stalledLead: stalledLead, produced: newIntents > 0})
+			} else {
+				log.Printf("[planner] task %s 의도 수를 읽지 못해 멈춤 판정을 건너뜀", t.ID)
+			}
 		}
 	}
 
