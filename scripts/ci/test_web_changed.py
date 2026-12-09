@@ -240,9 +240,13 @@ class WebChangedTests(unittest.TestCase):
             "web/src/test-utils/files.ts": 'import { readFileSync } from "fs";\n'
                                            'export const spec = () => readFileSync("../report/testdata/shown.json");\n',
             "web/src/live/example.test.ts": 'import example from "../../../docs/examples/run.json";\n',
+            # 비동기 읽기는 fs 모듈 import로만 드러난다.
+            "web/src/live/async.test.ts": 'import { readFile } from "node:fs/promises";\n'
+                                          'await readFile("../docs/contracts/states.md", "utf8");\n',
         }
         for source, path in (("web/src/test-utils/files.ts", "report/testdata/shown.json"),
-                             ("web/src/live/example.test.ts", "docs/examples/run.json")):
+                             ("web/src/live/example.test.ts", "docs/examples/run.json"),
+                             ("web/src/live/async.test.ts", "docs/contracts/states.md")):
             with self.subTest(source=source):
                 self.write(source, sources[source])
                 self.write(path, "{}\n")
