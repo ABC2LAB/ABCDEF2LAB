@@ -9,6 +9,7 @@ import getpass
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -30,7 +31,9 @@ if "--side" in rest:
 
 # 공개 JWT 서명 비밀 목록(#1261, wallarm/jwt-secrets, MIT). 목록을 이미지에 넣는 건 제품 Dockerfile뿐이다.
 # e2sandbox/reference_lists.go는 격리 쪽 경로 상수일 뿐이다(동찬 #1267 리뷰).
-# 그래서 Dockerfile의 한 명령(RUN, 줄 이음 포함) 안에 고정 출처 커밋·설치 경로·sha256 확인이 다 있을 때만 목록에 넣는다.
+# 그래서 Dockerfile의 한 명령(RUN, 줄 이음 포함) 안에서 다음이 모두 맞을 때만 목록에 넣는다.
+# 고정 출처 커밋에서 목록 파일(jwt.secrets.list)을 내려받은 그 경로가 ① 고정 해시와 짝지어 `sha256sum -c`로 검사되고
+# ② 설치 경로의 jwt-secrets.txt로 놓인다. 같은 명령에 다른 파일(LICENSE 등)의 해시만 있으면 맞지 않는다(동찬 #1267 두 번째 리뷰).
 # Dockerfile이 그 목록을 말하는데 하나라도 빠지면 들어갔는지 확정할 수 없다. 그때는 목록을 비우고 o_only_resources_unverified에 적는다.
 # Go 파일은 근거 칸에만 남긴다. 판(@)은 고정 커밋 앞 8자다.
 JWT_LIST_GO = "e2sandbox/reference_lists.go"
@@ -38,8 +41,9 @@ PRODUCT_DOCKERFILE = "deploy/product/Dockerfile"
 JWT_LIST_NAME = "jwt_public_secret_list"
 JWT_LIST_INSTALL_DIR = "/usr/share/jindo/wordlists"
 JWT_LIST_INSTALL_FILE = "jwt-secrets.txt"
+JWT_LIST_REMOTE_FILE = "jwt.secrets.list"
 JWT_LIST_SOURCE = re.compile(r"wallarm/jwt-secrets/([0-9a-f]{40})")
-SHA256_HEX = re.compile(r"\b[0-9a-f]{64}\b")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def git(*args):
@@ -60,6 +64,78 @@ def dockerfile_instructions(text):
     return out
 
 
+def shell_segments(block):
+    """명령 하나를 셸 명령 단위(; · && · 줄바꿈, 따옴표 안은 안 자름)로 나눠 단어 목록으로. 파이프(|)는 같은 단위에 둔다.
+    못 나누는 단위(따옴표가 안 닫힘)는 버린다 — 버린 단위로는 무엇도 확인되지 않아 목록에 안 들어간다."""
+    text = re.sub(r"\\\n", " ", block)
+    parts, cur, quote, i = [], [], None, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            quote = None if ch == quote else quote
+            cur.append(ch)
+        elif ch in "'\"":
+            quote = ch
+            cur.append(ch)
+        elif ch in ";\n" or text.startswith("&&", i):
+            parts.append("".join(cur))
+            cur = []
+            i += 1 if text.startswith("&&", i) else 0
+        else:
+            cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    out = []
+    for p in parts:
+        try:
+            words = shlex.split(p)
+        except ValueError:
+            continue
+        if words:
+            out.append(words)
+    return out
+
+
+def list_download_path(segments):
+    """고정 출처의 jwt.secrets.list를 curl -o / --output(또는 wget -O)로 받은 경로. 없으면 None."""
+    for w in segments:
+        if not any(x in ("curl", "wget") for x in w) or not any(JWT_LIST_REMOTE_FILE in x for x in w):
+            continue
+        for flag in ("-o", "--output", "-O"):
+            if flag in w and w.index(flag) + 1 < len(w):
+                return w[w.index(flag) + 1]
+    return None
+
+
+def list_hash_checked(segments, path):
+    """그 경로가 고정 해시와 짝지어 `sha256sum -c`로 검사되는지(해시 바로 다음 단어가 그 경로, 또는 '해시  경로' 한 단어)."""
+    for w in segments:
+        if "sha256sum" not in w or not ({"-c", "--check"} & set(w[w.index("sha256sum"):])):
+            continue
+        for a, b in zip(w, w[1:]):
+            if SHA256_HEX.fullmatch(a) and b == path:
+                return True
+        if any(re.fullmatch(rf"{SHA256_HEX.pattern}\s+\*?{re.escape(path)}", x) for x in w):
+            return True
+    return False
+
+
+def list_installed(segments, path):
+    """받은 그 경로가 설치 경로(/usr/share/jindo/wordlists/jwt-secrets.txt)로 놓이는지.
+    같은 단위에 받은 경로와 설치 경로가 같이 있어야 한다. 같은 명령의 `이름=값` 대입(dir=… 등)을 펼쳐 비교한다."""
+    assigns = {}
+    for w in segments:
+        for x in w:
+            m = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", x)
+            if m:
+                assigns[m.group(1)] = m.group(2)
+
+    def expand(x):
+        return re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: assigns.get(m.group(1), m.group(0)), x)
+    target = f"{JWT_LIST_INSTALL_DIR}/{JWT_LIST_INSTALL_FILE}"
+    return any(any(expand(x) == expand(path) for x in w) and any(expand(x) == target for x in w) for w in segments)
+
+
 def o_only_resources(commit):
     """(자원 목록, 확정 못 한 자원, 근거). 커밋을 못 읽으면 SystemExit — 모르는 것을 빈 목록(=없음)으로 적지 않는다."""
     if git("rev-parse", "--verify", f"{commit}^{{commit}}") is None:
@@ -69,10 +145,12 @@ def o_only_resources(commit):
     mentions = "jwt-secrets" in dockerfile
     block = next((b for b in dockerfile_instructions(dockerfile) if JWT_LIST_SOURCE.search(b)), "")
     pin = JWT_LIST_SOURCE.search(block)
-    installs = JWT_LIST_INSTALL_DIR in block and JWT_LIST_INSTALL_FILE in block
-    checked = "sha256sum" in block and SHA256_HEX.search(block) is not None
+    segments = shell_segments(block)
+    path = list_download_path(segments)
+    checked = path is not None and list_hash_checked(segments, path)
+    installs = path is not None and list_installed(segments, path)
     evidence = {"reference_lists_go": has_go, "dockerfile_jwt_list": mentions, "dockerfile_pin": pin.group(1) if pin else None,
-                "dockerfile_install_path": installs, "dockerfile_sha256_check": checked}
+                "dockerfile_list_download": path is not None, "dockerfile_install_path": installs, "dockerfile_sha256_check": checked}
     if pin and installs and checked:
         return [f"{JWT_LIST_NAME}@{pin.group(1)[:8]}"], [], evidence
     return [], [JWT_LIST_NAME] if mentions else [], evidence

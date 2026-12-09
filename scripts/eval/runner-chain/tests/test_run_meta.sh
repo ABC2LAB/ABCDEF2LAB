@@ -30,6 +30,70 @@ RUN set -eu; \
 RUN echo next
 EOF
 C_FULL=$(commit full)
+# #1261과 같은 RUN인데 sha256sum -c로는 LICENSE만 확인(목록 해시·목록 경로 검사를 뺌) — 같은 명령에 64자 해시가 있어도 목록은 확인 안 됨
+cat > "$DF" <<'EOF'
+FROM debian
+RUN set -eu; \
+    src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; \
+    dir=/usr/share/jindo/wordlists; tmp=$(mktemp -d); \
+    curl -fsSL --proto =https -o "$tmp/list" "$src/jwt.secrets.list"; \
+    curl -fsSL --proto =https -o "$tmp/LICENSE" "$src/LICENSE"; \
+    printf '%s  %s\n' 8f74e68f4e0c30b5396cff3ce49fcf28ec71b59d6d5a1bbe7c67ec5bc96f430d "$tmp/LICENSE" | sha256sum -c -; \
+    mkdir -p "$dir"; sed 's/\r$//' "$tmp/list" > "$dir/jwt-secrets.txt"; cp "$tmp/LICENSE" "$dir/jwt-secrets.LICENSE"
+EOF
+C_LICENSE_ONLY=$(commit docker-license-only)
+# 목록 해시는 있는데 다른 경로와 짝지음(받은 경로가 아닌 파일을 검사)
+cat > "$DF" <<'EOF'
+FROM debian
+RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; dir=/usr/share/jindo/wordlists; \
+    curl -o /tmp/list "$src/jwt.secrets.list" && \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 /tmp/other | sha256sum -c - && \
+    cp /tmp/list "$dir/jwt-secrets.txt"
+EOF
+C_OTHER_PATH=$(commit docker-hash-other-path)
+# 받은 경로를 검사하지만 설치는 다른 파일로(받은 목록이 jwt-secrets.txt로 안 놓임)
+cat > "$DF" <<'EOF'
+FROM debian
+RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; dir=/usr/share/jindo/wordlists; \
+    curl -o /tmp/list "$src/jwt.secrets.list" && \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 /tmp/list | sha256sum -c - && \
+    cp /tmp/elsewhere "$dir/jwt-secrets.txt"
+EOF
+C_INSTALL_OTHER=$(commit docker-install-other)
+# 설치 경로로 바로 받고 그 파일을 검사('해시  경로' 한 단어·&& 이음) — 셋 다 맞음
+cat > "$DF" <<'EOF'
+FROM debian
+RUN curl -fsSL --output /usr/share/jindo/wordlists/jwt-secrets.txt https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc/jwt.secrets.list \
+    && echo "d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0  /usr/share/jindo/wordlists/jwt-secrets.txt" | sha256sum --check
+EOF
+C_DIRECT=$(commit docker-direct)
+# '해시  경로' 한 단어 꼴인데 경로가 받은 파일이 아님
+cat > "$DF" <<'EOF'
+FROM debian
+RUN curl -fsSL --output /usr/share/jindo/wordlists/jwt-secrets.txt https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc/jwt.secrets.list \
+    && echo "d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0  /tmp/other" | sha256sum --check
+EOF
+C_ONEWORD_OTHER=$(commit docker-oneword-other)
+# 고정 출처에서 목록이 아닌 파일(README)을 받아 검사·설치 — 목록 파일을 받은 게 아님
+cat > "$DF" <<'EOF'
+FROM debian
+RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; dir=/usr/share/jindo/wordlists; \
+    curl -o /tmp/a "$src/README.md" && \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 /tmp/a | sha256sum -c - && \
+    cp /tmp/a "$dir/jwt-secrets.txt"
+EOF
+C_WRONG_FILE=$(commit docker-wrong-file)
+# 셋 다 맞고, 설치 줄의 sed 식 따옴표 안에 ; 가 있음(따옴표 안은 명령 단위로 안 자름)
+cat > "$DF" <<'EOF'
+FROM debian
+RUN set -eu; \
+    src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; \
+    dir=/usr/share/jindo/wordlists; tmp=$(mktemp -d); \
+    curl -fsSL -o "$tmp/list" "$src/jwt.secrets.list"; \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 "$tmp/list" | sha256sum -c -; \
+    mkdir -p "$dir"; sed 's/\r$//;s/[[:space:]]*$//' "$tmp/list" > "$dir/jwt-secrets.txt"
+EOF
+C_SEDQUOTE=$(commit docker-sed-quote)
 printf 'FROM debian\nRUN echo base\n' > "$DF"
 printf 'package e2sandbox\n\nconst ReferenceListDir = "/usr/share/jindo/wordlists"\n' > "$R/e2sandbox/reference_lists.go"
 C_GO=$(commit go-only)
@@ -55,12 +119,21 @@ RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2d
     curl -o /usr/share/jindo/wordlists/jwt-secrets.txt "$src/jwt.secrets.list"; sha256sum /usr/share/jindo/wordlists/jwt-secrets.txt
 EOF
 C_NOHEX=$(commit docker-nohex)
-# 고정 출처·sha256 확인은 있는데 다른 경로에 설치
+# 해시·경로를 짝지어 sha256sum에 넘기지만 -c가 없음(값만 계산, 대조 안 함)
 cat > "$DF" <<'EOF'
 FROM debian
+RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; dir=/usr/share/jindo/wordlists; \
+    curl -o "$dir/jwt-secrets.txt" "$src/jwt.secrets.list"; \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 "$dir/jwt-secrets.txt" | sha256sum
+EOF
+C_NOCHECK=$(commit docker-nocheck)
+# 고정 출처·sha256 확인은 있는데 다른 폴더의 같은 이름 파일로 설치(설치 경로 문자열은 주석에만)
+cat > "$DF" <<'EOF'
+FROM debian
+# 원래는 /usr/share/jindo/wordlists 에 둠
 RUN src=https://raw.githubusercontent.com/wallarm/jwt-secrets/99e2360ba3357d5d2ddac1f054f003945e82b9bc; \
-    curl -o /opt/lists/jwt.txt "$src/jwt.secrets.list"; \
-    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 /opt/lists/jwt.txt | sha256sum -c -
+    curl -o /opt/lists/jwt-secrets.txt "$src/jwt.secrets.list"; \
+    printf '%s  %s\n' d9aaae732134c7603189e7f4745ab806efaa12863c9da1c6523fe7d1424306c0 /opt/lists/jwt-secrets.txt | sha256sum -c -
 EOF
 C_NOPATH=$(commit docker-nopath)
 # 셋이 다 있지만 sha256 확인이 다른 명령(다른 내려받기)에 있음 — 한 명령으로 묶어 봐야 걸린다
@@ -90,12 +163,29 @@ listed() { field "$1" '[m["o_only_resources"], m["o_only_resources_unverified"]]
 
 run none "$C_NONE" compare
 expect "목록 없는 커밋 = 빈 목록·확정 못 한 것 없음" "$(listed none)" '[[], []]'
-expect "목록 없는 커밋 근거 다 없음" "$(field none 'm["o_only_resources_evidence"]')" '{"reference_lists_go": false, "dockerfile_jwt_list": false, "dockerfile_pin": null, "dockerfile_install_path": false, "dockerfile_sha256_check": false}'
+expect "목록 없는 커밋 근거 다 없음" "$(field none 'm["o_only_resources_evidence"]')" '{"reference_lists_go": false, "dockerfile_jwt_list": false, "dockerfile_pin": null, "dockerfile_list_download": false, "dockerfile_install_path": false, "dockerfile_sha256_check": false}'
 expect "기본 side = O" "$(field none '[m["side"], m["o_only_resources_in_run"]]')" '["O", true]'
 
 run full "$C_FULL" compare
 expect "Dockerfile 한 명령에 셋 다 = 판 8자" "$(listed full)" '[["jwt_public_secret_list@99e2360b"], []]'
 expect "Dockerfile 근거(고정 커밋 전체·설치 경로·sha256)" "$(field full '[m["o_only_resources_evidence"][k] for k in ("dockerfile_pin","dockerfile_install_path","dockerfile_sha256_check")]')" "[\"$PIN\", true, true]"
+
+run licenseonly "$C_LICENSE_ONLY" compare
+expect "같은 RUN에서 LICENSE만 sha256 확인 = 확정 못 함(동찬 리뷰 회귀)" "$(listed licenseonly)" '[[], ["jwt_public_secret_list"]]'
+expect "LICENSE만 확인: 내려받기·설치는 참, 목록 확인은 거짓" "$(field licenseonly '[m["o_only_resources_evidence"][k] for k in ("dockerfile_list_download","dockerfile_install_path","dockerfile_sha256_check")]')" '[true, true, false]'
+run otherpath "$C_OTHER_PATH" compare
+expect "목록 해시를 다른 경로와 짝지음 = 확정 못 함" "$(listed otherpath)" '[[], ["jwt_public_secret_list"]]'
+run installother "$C_INSTALL_OTHER" compare
+expect "검사한 파일이 아닌 다른 파일을 설치 = 확정 못 함" "$(listed installother)" '[[], ["jwt_public_secret_list"]]'
+run direct "$C_DIRECT" compare
+expect "설치 경로로 바로 받고 그 파일 검사('해시  경로' 한 단어) = 판 8자" "$(listed direct)" '[["jwt_public_secret_list@99e2360b"], []]'
+
+run onewordother "$C_ONEWORD_OTHER" compare
+expect "'해시  경로' 한 단어인데 다른 경로 = 확정 못 함" "$(listed onewordother)" '[[], ["jwt_public_secret_list"]]'
+run wrongfile "$C_WRONG_FILE" compare
+expect "고정 출처의 다른 파일을 받아 설치 = 확정 못 함" "$(listed wrongfile)" '[[], ["jwt_public_secret_list"]]'
+run sedquote "$C_SEDQUOTE" compare
+expect "설치 줄 따옴표 안 ; = 판 8자" "$(listed sedquote)" '[["jwt_public_secret_list@99e2360b"], []]'
 
 run go "$C_GO" compare
 expect "격리 경로 상수 파일만 = 빈 목록(이미지엔 없음)" "$(listed go)" '[[], []]'
@@ -107,6 +197,8 @@ run nohash "$C_NOHASH" compare
 expect "sha256 확인 없음 = 확정 못 함" "$(listed nohash)" '[[], ["jwt_public_secret_list"]]'
 run nohex "$C_NOHEX" compare
 expect "sha256sum만 있고 고정 해시 없음 = 확정 못 함" "$(listed nohex)" '[[], ["jwt_public_secret_list"]]'
+run nocheck "$C_NOCHECK" compare
+expect "sha256sum에 -c 없음 = 확정 못 함" "$(listed nocheck)" '[[], ["jwt_public_secret_list"]]'
 run nopath "$C_NOPATH" compare
 expect "설치 경로 다름 = 확정 못 함" "$(listed nopath)" '[[], ["jwt_public_secret_list"]]'
 run split "$C_SPLIT" compare
