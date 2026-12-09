@@ -52,6 +52,34 @@ describe("목표 결론 파서(#1139, diagnosis-run goals 칸)", () => {
     expect(goalUnresolvedText(c as NonNullable<typeof c>)).toBe(`1 — ${ACCOUNTS}`);
   });
 
+  it("그 밖 유형 목표의 시험 범위 미결 사유를 읽는다(서버가 새 사유를 내도 읽기 실패가 아니다)", () => {
+    const c = readGoalConclusions(
+      goals({
+        total: 4,
+        met: 1,
+        unresolved: 3,
+        open: 0,
+        unresolved_reasons: {
+          coverage_check_unavailable: 1,
+          coverage_record_incomplete: 1,
+          test_accounts_unavailable: 1,
+        },
+        unresolved_coverage: [{ class: "other", version: "coverage-gaps/v1", uncovered_total: 2 }],
+      }),
+    );
+    expect(c?.reasons).toEqual([
+      [ACCOUNTS, 1],
+      ["시험 범위 기록 미완(같은 거절 반복)", 1],
+      ["시험 범위 확인 불가(같은 거절 반복)", 1],
+    ]);
+    expect(
+      readGoalConclusionsView(
+        { task_id: 42, goals: goals({ unresolved_reasons: { coverage_record_incomplete: 3 } }) },
+        "42",
+      )?.kind,
+    ).toBe("ok");
+  });
+
   it("목표 0개도 결론으로 읽는다(원본 목표 없는 작업)", () => {
     expect(readGoalConclusions({ total: 0, met: 0, unresolved: 0, open: 0, unresolved_reasons: {} })).toEqual({
       total: 0,
@@ -110,6 +138,15 @@ describe("목표 결론 파서(#1139, diagnosis-run goals 칸)", () => {
     const closure = readFileSync(join(root, "server", "e2_http_goal_closure.go"), "utf8");
     expect(closure).toMatch(/const unresolvedReasonTestAccounts = "test_accounts_unavailable"/);
     expect(closure).toMatch(/reason = "unknown"/);
+    expect(closure).toMatch(/agent\.GoalUnresolvedCoverageIncomplete: +true/);
+    expect(closure).toMatch(/agent\.GoalUnresolvedCoverageUnavailable: +true/);
+    const coverage = readFileSync(join(root, "agent", "diagnostic_coverage.go"), "utf8");
+    expect(coverage).toMatch(/GoalUnresolvedCoverageIncomplete = "coverage_record_incomplete"/);
+    expect(coverage).toMatch(/GoalUnresolvedCoverageUnavailable = "coverage_check_unavailable"/);
+    const report = readFileSync(join(root, "report", "diagnostic_run.go"), "utf8");
+    for (const r of ["coverage_record_incomplete", "coverage_check_unavailable"] as const) {
+      expect(report).toContain(`"${r}": "${goalUnresolvedReasonText[r]}"`);
+    }
     const run = readFileSync(join(root, "server", "first_diagnosis_run.go"), "utf8");
     for (const tag of [
       'json:"goals,omitempty"',
