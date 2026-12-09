@@ -296,14 +296,13 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
 		if traffic.modelRequest && login == nil && obs.RequestAccountRef == "" && obs.RequestAuthContext != "unknown" &&
 			c.e.cfg.PendingSentAccount != nil && c.e.cfg.PendingSentAccount(sentHeaders) {
-			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이다. 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 순번을
-			// 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 뒤 기록이 굳지 않는다. 미루는 일은 관찰을 목록에 넣은 뒤 시작한다(defer).
-			held := objectTraffic{order: traffic.order, responseOrder: traffic.responseOrder}
-			if !c.e.objectValues.holdOrder(held.order) {
-				held.order = 0
-			}
-			if !c.e.objectValues.holdOrder(held.responseOrder) {
-				held.responseOrder = 0
+			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이다. 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 요청
+			// 순번을 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 그 뒤 기록(이 요청이 쓰고 응답을 받는 사이 끝난 다른 요청 포함)이 굳지
+			// 않는다. 응답 순번은 요청 순번보다 늘 뒤라 따로 쥐지 않는다(굳는 경계는 진행 중 가장 이른 순번). 미루는 일은 관찰을
+			// 목록에 넣은 뒤 시작한다(defer).
+			held := traffic.order
+			if !c.e.objectValues.holdOrder(held) {
+				held = 0
 			}
 			defer c.attributeLater(obs, sentHeaders.Clone(), traffic, held)
 		} else {
@@ -507,10 +506,9 @@ func (o HTTPObservation) SummaryWithPath(path string) string {
 // 귀속 없이 넣는다. 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
 // 귀속하지 않는다. 호출이 아직 닫히지 않았으면 그 관찰의 계정 귀속도 고친다. 닫힌 호출 결과는 이미 Worker·러너에 넘어갔으므로
 // 바꾸지 않는다.
-func (c *Call) attributeLater(obs HTTPObservation, sent http.Header, traffic, held objectTraffic) {
+func (c *Call) attributeLater(obs HTTPObservation, sent http.Header, traffic objectTraffic, held uint64) {
 	go func() {
-		defer c.e.objectValues.releaseOrder(held.order)
-		defer c.e.objectValues.releaseOrder(held.responseOrder)
+		defer c.e.objectValues.releaseOrder(held)
 		ref := c.e.awaitSentAccount(sent)
 		obs.RequestAccountRef = ref
 		traffic.accountRef, traffic.anonymous = ref, ref == ""

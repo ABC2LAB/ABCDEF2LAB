@@ -1134,13 +1134,13 @@ func resolveSentAccountRef(tracker *loginattempt.Tracker, store *e2HTTPSessionSt
 
 // pendingSentAccountRef는 요청이 실은 세션이 등록 계정 한 곳의 아직 확인되지 않은 모델 로그인 세션인지다(resolveSentAccountRef가
 // 귀속하지 않는 미확인 갈래). 참이면 E②가 그 요청의 값 기억을 로그인 확인까지 미룬다(Config.PendingSentAccount). 두 계정 세션이
-// 섞였으면 거짓이다(확인돼도 귀속하지 않는다).
+// 섞였으면 SessionOf가 라벨을 비우므로(Mixed) 거짓이다(확인돼도 귀속하지 않는다).
 func pendingSentAccountRef(tracker *loginattempt.Tracker, sent http.Header) bool {
 	if tracker == nil {
 		return false
 	}
 	use := tracker.SessionOf(sent)
-	return !use.Mixed && use.Label != "" && !use.Confirmed
+	return use.Label != "" && !use.Confirmed
 }
 
 // e2HTTPWriteMethods는 메서드 목록에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 있는지 본다.
