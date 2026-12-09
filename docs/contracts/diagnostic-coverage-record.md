@@ -95,7 +95,7 @@
 진단 Planner의 `graph_overview`에 `method_gaps` 블록을 싣는다. 발견한 경로에 같은 경로의 다른 승인 메서드(POST로만 본 경로의 GET,
 GET으로만 본 객체의 PUT·PATCH)를 아직 안 보냈으면 알려서, 숨은 기능을 시도하게 하려는 정보다.
 
-- 행: endpoint 자산을 경로 틀(객체 ID 조각을 `{number}`·`{uuid}` 등으로 바꾼 것, `diagnosisflow.PathTemplate`)로 묶는다. 칸은
+- 행: endpoint 자산을 경로 틀(객체 ID 조각을 `{number}`·`{uuid}` 등으로 바꾼 것, `diagnosisflow.PathTemplate`)로 묶는다. `{username}`처럼 명시적 이름 틀 자산이 있으면 그 틀에 유일하게 맞는 구체 경로 자산도 같은 행으로 묶는다. 명시적 틀이 없거나 둘 이상에 맞는 일반 문자열 경로는 개별 행으로 둔다. 칸은
   `path`·`discovered`(자산 메서드)·`sent`(이 회차 E② 전송 요청 중 같은 틀, §6 훅)·`untried`(제안 메서드 − 발견 − 보냄)이다.
   `untried`가 빈 틀은 싣지 않는다. 쓰기로만 발견한 경로를 먼저, 그다음 틀 순서이고 40행 또는 블록 JSON 12KiB를 넘으면
   빠진 행을 `omitted`로 센다. 긴 경로 때문에 모든 행이 빠져도 `paths: []`와 `omitted`를 싣는다.
@@ -106,8 +106,8 @@ GET으로만 본 객체의 PUT·PATCH)를 아직 안 보냈으면 알려서, 숨
   없어 블록도 없다. 일치는 시험(`TestSuggestedMethodsMatchDiagnosisDecision`)이 지킨다.
 - 허용은 여전히 E②가 요청마다 판정한다. 블록의 안내 문장도 "목록에 있다고 승인·안전한 것이 아니고 결과 불명 요청은 다시 보내지
   않는다"고 적는다.
-- 송신 일치는 같은 경로 틀의 같은 ID 종류로 본다. 자산 경로가 `{id}`·`:id`처럼 명시적 틀이면 실제 ID 모양의 송신과만 맞춘다.
-  숫자 ID의 UUID 요청이나 `{id}`와 `/search` 같은 별도 기능 송신은 제안을 지우지 않는다.
+- 송신 일치는 같은 경로 틀의 같은 ID 종류로 본다. 자산 경로가 `{id}`·`:userId`처럼 ID류 명시적 틀이면 실제 ID 모양의 송신과만 맞춘다. `{username}`·`{slug}`처럼 이름 틀이면 빈 값이 아닌 임의의 조각과 맞춘다. 따라서 `/users/v1/{username}` 뒤의 실제 `PUT /users/v1/name1`은 보냄으로 센다. 숫자 ID의 UUID 요청이나 `{id}`와 `/search` 같은 별도 기능 송신은 제안을 지우지 않는다.
+- 한계: 송신 기록에는 origin이 없어서 작업의 여러 origin에 같은 경로가 있으면 서로 섞일 수 있다. 보호 값이나 길이 상한 때문에 경로를 남기지 못한 송신은 이 블록에서 보냄으로 세지 못하므로 `untried`가 실제 송신과 다를 수 있다. 명시적 틀이 없는 일반 문자열 객체 경로도 자동으로 한 행에 묶지 않는다.
 - 송신 기록이나 endpoint 자산을 읽지 못하면 블록 대신 `unavailable.fields`에 `method_gaps`를 남긴다. Worker 보기에서는 `coverage`처럼
   블록과 그 칸 이름을 뺀다(Worker는 받은 의도만 한다).
 - 모델 입력 변경이다(Planner 상황 요약). Worker 목표 문장·원본(B) 본문은 바꾸지 않는다.

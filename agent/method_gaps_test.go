@@ -41,6 +41,7 @@ func TestMethodGapsWriteRun(t *testing.T) {
 	sent := []E2HTTPSentRequest{
 		{Method: "GET", Path: "/api/users/7"},                  // 같은 틀의 다른 ID
 		{Method: "PUT", Path: "/api/users/1"},                  // 같은 경로
+		{Method: "PUT", Path: "/api/users/1"},                  // 중복 송신은 sent 한 번
 		{Method: "get", Path: "/api/orders"},                   // 소문자 메서드
 		{Method: "PATCH", Path: "/api/books/9"},                // 틀 조각 자산
 		{Method: "POST", Path: ""},                             // 경로를 남기지 못한 송신은 어느 경로에도 붙이지 않는다
@@ -112,6 +113,27 @@ func TestMethodGapsSentKeepsDistinctFunctions(t *testing.T) {
 	}
 }
 
+// 명시적 username 틀은 숫자·UUID가 아닌 이름도 같은 자리로 본다. 실제 이름 자산도 그 틀로 묶어
+// 보낸 PUT 뒤에 이미 보낸 쓰기를 다시 untried로 안내하지 않는다.
+func TestMethodGapsUsernameTemplateCountsSentName(t *testing.T) {
+	endpoints := []db.EndpointAsset{
+		{URL: "https://t.test/users/v1/%7Busername%7D", Method: "GET"},
+		{URL: "https://t.test/users/v1/name1", Method: "GET"},
+		{URL: "https://t.test/users/v1/name2", Method: "GET"},
+	}
+	suggest := func(string) []string { return []string{"PUT"} }
+	rows, omitted := methodGaps(endpoints, nil, suggest)
+	if len(rows) != 1 || omitted != 0 || rows[0].Path != "/users/v1/%7Busername%7D" {
+		t.Fatalf("concrete usernames did not group under the explicit template: %#v omitted=%d", rows, omitted)
+	}
+	for _, sentName := range []string{"name1", "name2"} {
+		rows, _ = methodGaps(endpoints, []E2HTTPSentRequest{{Method: "PUT", Path: "/users/v1/" + sentName}}, suggest)
+		if len(rows) != 0 {
+			t.Fatalf("PUT for %s remained untried: %#v", sentName, rows)
+		}
+	}
+}
+
 func TestMethodGapsLimit(t *testing.T) {
 	var endpoints []db.EndpointAsset
 	for i := 0; i < methodGapsMaxPaths+5; i++ {
@@ -121,6 +143,10 @@ func TestMethodGapsLimit(t *testing.T) {
 	rows, omitted := methodGaps(endpoints, nil, writeRunSuggestions(&asked))
 	if len(rows) != methodGapsMaxPaths || omitted != 5 || rows[0].Path != "/api/r00" {
 		t.Fatalf("상한: 행 %d omitted %d 첫 행 %v", len(rows), omitted, rows[0])
+	}
+	block := boundedMethodGapsBlock(rows, omitted, false)
+	if block["omitted"] != 5 || len(block["paths"].([]methodGapPath)) != methodGapsMaxPaths {
+		t.Fatalf("행 상한이 블록에 전파되지 않음: %#v", block)
 	}
 }
 

@@ -109,12 +109,36 @@ func methodGaps(endpoints []db.EndpointAsset, sent []E2HTTPSentRequest, suggest 
 		discovered       []string
 	}
 	groups := map[string]*group{}
+	// 명시적으로 발견한 틀은 일반 문자열 객체 경로의 묶기 기준이다. 틀이 여러 개에 맞으면
+	// 어느 자산의 자리인지 알 수 없어 원래 경로에 둔다.
+	var explicitTemplates []string
+	for _, ep := range endpoints {
+		if path := endpointPath(ep); methodGapTemplated(path) && !slices.Contains(explicitTemplates, path) {
+			explicitTemplates = append(explicitTemplates, path)
+		}
+	}
+	sort.Strings(explicitTemplates)
 	for _, ep := range endpoints {
 		path := endpointPath(ep)
 		if !strings.HasPrefix(path, "/") {
 			continue // URL을 읽지 못한 자산
 		}
 		template := diagnosisflow.PathTemplate(path)
+		if !methodGapTemplated(path) {
+			matched := ""
+			for _, candidate := range explicitTemplates {
+				if methodGapSentMatches(candidate, []string{candidate}, path) {
+					if matched != "" {
+						matched = "" // 모호한 틀에는 묶지 않는다.
+						break
+					}
+					matched = candidate
+				}
+			}
+			if matched != "" {
+				template = diagnosisflow.PathTemplate(matched)
+			}
+		}
 		g := groups[template]
 		if g == nil {
 			g = &group{template: template, sample: path}
@@ -178,7 +202,8 @@ func methodGapTemplated(path string) bool {
 
 // 범위 기록의 coveragePathMatches는 숫자와 UUID도 같은 ID로 보고, {id}는 아무 문자열과 맞춘다.
 // method_gaps에서는 다른 기능 경로의 송신이 제안을 지우지 않게 같은 ID 종류를 요구한다.
-// 자산이 명시적 틀({id}, :id)이면 실제 ID 모양 값과만 맞춘다.
+// ID류 명시적 틀({id}, :userId)은 실제 ID 모양 값과만, 이름·슬러그 틀({username})은
+// 빈 값이 아닌 어떤 경로 조각과도 맞춘다.
 func methodGapSentMatches(template string, paths []string, sentPath string) bool {
 	if diagnosisflow.PathTemplate(sentPath) == template {
 		return true
@@ -197,7 +222,7 @@ func methodGapSentMatches(template string, paths []string, sentPath string) bool
 				if unescaped, err := url.PathUnescape(value); err == nil {
 					decoded = unescaped
 				}
-				if diagnosisflow.PathTemplate("/"+decoded) == "/"+decoded {
+				if methodGapIDPlaceholder(segment) && diagnosisflow.PathTemplate("/"+decoded) == "/"+decoded {
 					matches = false
 					break
 				}
@@ -211,4 +236,15 @@ func methodGapSentMatches(template string, paths []string, sentPath string) bool
 		}
 	}
 	return false
+}
+
+// methodGapIDPlaceholder는 ID 모양만 허용할 명시적 틀이다. 이름·슬러그 틀은 일반 문자열도 받는다.
+func methodGapIDPlaceholder(segment string) bool {
+	if decoded, err := url.PathUnescape(segment); err == nil {
+		segment = decoded
+	}
+	segment = strings.TrimPrefix(segment, ":")
+	segment = strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}")
+	name := strings.ToLower(segment)
+	return name == "id" || name == "uuid" || strings.HasSuffix(name, "id")
 }
