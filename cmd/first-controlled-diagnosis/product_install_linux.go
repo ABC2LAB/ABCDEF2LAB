@@ -866,6 +866,20 @@ func productGrantRoles(ctx context.Context, pool *sql.DB, name string, workflow 
 		exec("GRANT SELECT ON diagnostic_candidate_observations_v2 TO product_api") != nil {
 		return errPreparation
 	}
+	// 범용 재현 검증 세션(llm/v2, 계약 selected-candidate-generic-verification §11): 계획·결정·업무 답은 관리 API만, 가설·모델 검토·
+	// 실행 결속은 실행 역할만 쓴다. 결속 트리거는 호출자 권한으로 상대 표를 읽으므로 서로 읽기만 준다. 수정·삭제 권한은 없다.
+	for _, table := range []string{"diagnostic_candidate_verification_round_plans", "diagnostic_candidate_verification_round_decisions",
+		"diagnostic_candidate_verification_round_answers"} {
+		if exec("GRANT SELECT, INSERT ON "+table+" TO product_api") != nil || exec("GRANT SELECT ON "+table+" TO product_runtime") != nil {
+			return errPreparation
+		}
+	}
+	for _, table := range []string{"diagnostic_candidate_verification_hypotheses", "diagnostic_candidate_verification_reviews",
+		"diagnostic_candidate_verification_round_executions"} {
+		if exec("GRANT SELECT, INSERT ON "+table+" TO product_runtime") != nil || exec("GRANT SELECT ON "+table+" TO product_api") != nil {
+			return errPreparation
+		}
+	}
 	// 원본 후보가 같은 탐색 intent에서 나온 사실만 확인한다. 그래프 전체
 	// 변경 권한은 제품 API에 주지 않는다.
 	if exec("GRANT SELECT(exploration_id,src_id,rel,dst_id) ON exploration_edges TO product_api") != nil {
