@@ -13,8 +13,8 @@ const (
 	// FunctionClaimAbsent는 주장한 메서드·경로와 같은 요청이 그 호출에 없다는 뜻이다(12/9 crAPI 후보 47 모양: 주장한
 	// POST 요청이 그 호출에 없었다).
 	FunctionClaimAbsent = "absent"
-	// FunctionClaimUnsuccessful은 주장과 같은 요청을 보내 응답까지 받았지만 하나도 2xx가 아니라는 뜻이다(12/9 crAPI 후보 106
-	// 모양: 주장 요청이 전부 404).
+	// FunctionClaimUnsuccessful은 계정에 귀속된 주장 요청을 보내 응답까지 받았지만 모두 4xx였다는 뜻이다(12/9 crAPI
+	// 후보 106 모양: 주장 요청이 전부 404).
 	FunctionClaimUnsuccessful = "unsuccessful"
 )
 
@@ -92,8 +92,8 @@ func functionClaimReason(observations []e2proxy.HTTPObservation, method, path st
 			continue
 		}
 		matched++
-		if o.LoginAttempt != nil || !o.ForwardAttempted || !o.ResponseComplete || o.StatusCode <= 0 ||
-			o.StatusCode >= http.StatusOK && o.StatusCode < http.StatusMultipleChoices {
+		if o.LoginAttempt != nil || !o.ForwardAttempted || !o.ResponseComplete || o.RequestAccountRef == "" ||
+			o.StatusCode < http.StatusBadRequest || o.StatusCode >= http.StatusInternalServerError {
 			return ""
 		}
 	}

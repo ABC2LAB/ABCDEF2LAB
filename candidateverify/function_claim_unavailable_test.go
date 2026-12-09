@@ -36,14 +36,18 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 		edit         func(fixture)
 		want         string
 	}{
-		"claimed requests all 404":   {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404), req("a2", "GET", claimPath, 404)}, want: FunctionClaimUnsuccessful},
-		"claimed request redirected": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 302)}, want: FunctionClaimUnsuccessful},
+		"claimed requests all 404":     {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404), req("a2", "GET", claimPath, 404)}, want: FunctionClaimUnsuccessful},
+		"claimed request redirected":   {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 302)}, want: ""},
+		"claimed request server error": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)}, want: ""},
+		"denied and unknown claimed requests": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 403), edit(req("a2", "GET", claimPath, 401), func(o *e2proxy.HTTPObservation) {
+			o.RequestAccountRef = ""
+		})}, want: ""},
 		"claimed request with query denied": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 403), func(o *e2proxy.HTTPObservation) {
 			o.RequestPath = ""
 		})}, want: FunctionClaimUnsuccessful},
 		"unattributed claimed request denied": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 401), func(o *e2proxy.HTTPObservation) {
 			o.RequestAccountRef = ""
-		})}, want: FunctionClaimUnsuccessful},
+		})}, want: ""},
 		"no claimed request":                   {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/workshop/api/shop/orders", 200)}, want: FunctionClaimAbsent},
 		"same path with another method only":   {observations: []e2proxy.HTTPObservation{other, req("a1", "POST", claimPath, 200)}, want: FunctionClaimAbsent},
 		"login with claimed method elsewhere":  {observations: []e2proxy.HTTPObservation{login, other}, want: FunctionClaimAbsent},
@@ -112,7 +116,7 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 func TestFunctionClaimUnavailableDuplicateCallRef(t *testing.T) {
 	obs := []e2proxy.HTTPObservation{
 		{AttemptRef: "o1", Method: "GET", RequestPath: "/a", RequestComparePath: "/a", ForwardAttempted: true, ResponseComplete: true, StatusCode: 200},
-		{AttemptRef: "a1", Method: "GET", RequestPath: "/b", RequestComparePath: "/b", ForwardAttempted: true, ResponseComplete: true, StatusCode: 404},
+		{AttemptRef: "a1", Method: "GET", RequestPath: "/b", RequestComparePath: "/b", RequestAccountRef: "rev-b", ForwardAttempted: true, ResponseComplete: true, StatusCode: 404},
 	}
 	call := e2runner.TrustedResult{Call: e2proxy.CallResult{CallRef: "call-1", Observations: obs}}
 	c := db.DiagnosticCandidate{ID: 106, CallRef: "call-1", ClaimedMethod: "GET", ClaimedPath: "/b"}
