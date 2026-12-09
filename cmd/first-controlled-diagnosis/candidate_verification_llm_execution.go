@@ -282,14 +282,10 @@ VALUES($1,6,'running','execution_started','[]'::json,$2,'selected/llm-v1',$3)`, 
 		runtimePool.Close()
 		return errPreparation
 	}
-	for i, action := range plan.Actions {
-		if issued.Rules[i].Purpose != "" || issued.Rules[i].Credentials != nil || issued.Rules[i].PathMatch != "exact" || issued.Rules[i].PathPrefix != action.ExactPath ||
-			issued.Rules[i].ExactQuery != server.CandidateActionQuery(action.Query) || !maps.Equal(issued.Rules[i].RequestHeaders, action.Headers) || !issued.Rules[i].StrictHeaders ||
-			len(issued.Rules[i].Methods) != 1 || issued.Rules[i].Methods[0] != action.Method {
-			clear(rawPolicy)
-			runtimePool.Close()
-			return errPreparation
-		}
+	if !issuedCandidateRulesMatch(issued, plan.Actions) {
+		clear(rawPolicy)
+		runtimePool.Close()
+		return errPreparation
 	}
 	clear(rawPolicy)
 	phase = "manager"
@@ -386,6 +382,23 @@ VALUES($1,6,'running','execution_started','[]'::json,$2,'selected/llm-v1',$3)`, 
 		return errPreparation
 	}
 	return nil
+}
+
+// issuedCandidateRulesMatch는 발급된 E② 정책의 앞 규칙들이 계획 행동과 하나씩 정확히 같은지다(정확한 경로·질의·헤더·메서드,
+// 목적·자격 없음). llm/v1 실행과 llm/v2 라운드 실행이 같은 검사를 쓴다.
+func issuedCandidateRulesMatch(issued server.E2HTTPFilePolicy, actions []server.CandidateLLMPlanAction) bool {
+	if len(issued.Rules) < len(actions) {
+		return false
+	}
+	for i, action := range actions {
+		rule := issued.Rules[i]
+		if rule.Purpose != "" || rule.Credentials != nil || rule.PathMatch != "exact" || rule.PathPrefix != action.ExactPath ||
+			rule.ExactQuery != server.CandidateActionQuery(action.Query) || !maps.Equal(rule.RequestHeaders, action.Headers) || !rule.StrictHeaders ||
+			len(rule.Methods) != 1 || rule.Methods[0] != action.Method {
+			return false
+		}
+	}
+	return true
 }
 
 // prepareAnonymousCandidate는 원래 관찰이 익명인 후보(계획에 계정 참조 없음)의 실행 준비다. 계정 준비 계획이 붙어 있으면

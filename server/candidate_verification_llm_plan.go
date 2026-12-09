@@ -309,30 +309,39 @@ func candidateLLMPlanStillApproved(now time.Time, p CandidateLLMPlan, original d
 	}
 	reproductions := 0
 	for _, action := range p.Actions {
-		if action.Purpose == "" || len(action.Purpose) > 1024 || action.Method != "GET" && action.Method != "HEAD" ||
-			!validSelectedExactPath(action.ExactPath) || action.Kind != "" && action.Kind != "normal_control" ||
-			!validSelectedActionInputs(action.Query, action.Headers) ||
-			pathscope.ExcludedAny(action.ExactPath, p.ExcludedPaths) ||
-			!slices.Contains(scope.Methods, action.Method) || !slices.Contains(target.Methods, action.Method) {
+		if !candidateActionApproved(action, p.ExcludedPaths, scope, target) {
 			return false
 		}
 		if action.Kind == "" {
 			reproductions++
 		}
-		for _, prefixes := range [][]string{scope.PathPrefixes, target.PathPrefixes} {
-			allowed := false
-			for _, prefix := range prefixes {
-				if pathscope.Allows(action.ExactPath, false, prefix) {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				return false
-			}
-		}
 	}
 	return reproductions > 0
+}
+
+// candidateActionApproved는 계획 행동 하나가 지금 작업 범위·대상 승인 안의 정확한 읽기인지다. llm/v1 계획과 llm/v2 라운드
+// 계획이 같은 검사를 쓴다(만들 때·승인할 때·송신 직전).
+func candidateActionApproved(action CandidateLLMPlanAction, excluded []string, scope diagnosisprep.Scope, target diagnosisprep.ProductTarget) bool {
+	if action.Purpose == "" || len(action.Purpose) > 1024 || action.Method != "GET" && action.Method != "HEAD" ||
+		!validSelectedExactPath(action.ExactPath) || action.Kind != "" && action.Kind != "normal_control" ||
+		!validSelectedActionInputs(action.Query, action.Headers) ||
+		pathscope.ExcludedAny(action.ExactPath, excluded) ||
+		!slices.Contains(scope.Methods, action.Method) || !slices.Contains(target.Methods, action.Method) {
+		return false
+	}
+	for _, prefixes := range [][]string{scope.PathPrefixes, target.PathPrefixes} {
+		allowed := false
+		for _, prefix := range prefixes {
+			if pathscope.Allows(action.ExactPath, false, prefix) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
+	return true
 }
 
 // candidateLearnedPreparationApproved는 학습 로그인 준비 요청이 지금 대상 승인 안인지다: 정확한 로그인 POST와 (있으면)

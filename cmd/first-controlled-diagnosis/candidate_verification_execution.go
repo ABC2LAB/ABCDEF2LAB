@@ -175,6 +175,9 @@ WHERE q.method='active/v1' AND e.process_state IN ('approved','running') ORDER B
 	if err := b.recoverCandidateLLMExecutions(ctx, pool); err != nil {
 		return err
 	}
+	if err := b.recoverCandidateSessions(ctx, pool); err != nil {
+		return err
+	}
 	if err := b.recoverAccessReviews(ctx, pool); err != nil {
 		return err
 	}

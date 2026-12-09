@@ -1,6 +1,6 @@
 # 선택 후보 범용 재현 검증 세션 저장 계약 (`llm/v2`)
 
-상태: **저장 경계만 구현(PR2), 제품 경로 미연결.** 표·결속 트리거·설치 권한까지다. 관리 API가 `llm/v2` 요청을 만들지 않고 실행 역할도 이 표를 쓰지 않으므로, 지금 제품 동작은 `llm/v1` 그대로다. 실행기·API 연결(PR3)과 화면(PR4) 전에는 세션이 동작한다고 말하지 않는다.
+상태: **저장 경계(PR2)와 실행 역할 런타임(PR3a)까지 구현, 관리 API 미연결.** 실행 역할은 §6대로 이 표를 쓰지만, 관리 API가 아직 `llm/v2` 요청·라운드 계획·결정·답을 만들지 않으므로(PR3b) 지금 제품 동작은 `llm/v1` 그대로다. 관리 API 연결(PR3b)과 화면(PR4) 전에는 세션이 제품에서 동작한다고 말하지 않는다.
 
 관련: 엔진 설계와 피드백 루프는 범용 재현 검증 엔진 계약(PR #1224, `docs/contracts/selected-candidate-generic-verification.md`), `llm/v1` 저장은 [비 IDOR 선택 검증](selected-candidate-llm-verification.md).
 
@@ -69,6 +69,50 @@ analysis_ready(r) → assessing(r, 운영자 답 뒤 재검토, 대상 요청 �
 - 끝 상태: 거절·만료·실패·시작 전 취소, `llm/v2` 세션 예산 예약.
 - 추가 반례: 판정 행과 완료 사건의 값 불일치, 미래 사건 시각으로 조기 만료, 만료 뒤 결정 시각 소급, 미커밋 승인과 만료의 동시 삽입, `llm/v2` task를 `active/v1`이 뒤늦게 재사용, 옛 CHECK 제약 업그레이드·반복 적용.
 
-## 6. 다음(PR3)
+## 6. 실행 역할 런타임 (PR3a)
 
-실행 역할의 세션 진행(모델 호출 → 가설·검토·전이 저장 → 사건), 라운드 계획 생성·결정·취소·재검토 관리 API, 보호 실행기의 라운드 실행(기존 발급·감독·봉인 경로), 재시작 복구(모델 호출 중·송신 중 → 실패, 관찰 완료 → 재검토 예약), 조회 API·보고서 투영. 9칸-2a 가드(계정 붙은 후보 409)는 G13 결정 전까지 `llm/v2`에도 그대로 둔다.
+제품 실행 역할의 작업 세 개(`candidate_session_step`·`candidate_session_execute`·`candidate_session_cancel`, `diagnosisprep` 후보 작업 허용 목록)다. 관리 API(PR3b)가 부를 진입점이며, 지금은 복구만 이것을 부른다.
+
+**모델 호출 단계**(`stepCandidateSession`, 일꾼은 요청당 하나, 시한 180초):
+
+1. 원본 소유자 재인가(`AuthorizeTask`) → 설치 예산 한 번 예약(`ReserveCandidateBudget`, 세션 시작 때 예약한 것과 같아야 함) → 호출 하나짜리 모델 예산.
+2. 모델 호출 상태 사건을 **먼저** 쓴다(`BeginCandidateSessionStep`: `requested → checking_stored_evidence`, `evidence_ready → assessing`, 답이 있는 `analysis_ready(await_operator) → assessing`). 그 밖 상태면 아무것도 쓰지 않고 `ErrCandidateSessionMoved`다.
+3. 저장 기록에서 세션을 다시 만든다(`ReadCandidateSession`, repeatable read 읽기 전용): 사건 단계 연속·가설 digest·검토 번호 연속·전이 digest·한 모델 설정·한 예산·답 digest·라운드 계획 digest·봉인된 라운드 관찰(`checkCandidateRoundObservations`)을 다시 맞추고, 하나라도 어긋나면 `session_state_unavailable`로 끝낸다.
+4. 세션 예산: 첫 검토 때 `JINDO_SELECTED_VERIFY_*`(엔진 계약 §9)를 설치 예산(요청·모델 호출·시간)으로 깎아 정하고, 깎은 값이 최소(모델 호출 2·60초)를 못 채우면 시작하지 않는다(`budget_unavailable`). 정한 값은 모든 검토 전이에 기록되고 이후 바뀌지 않는다(설정을 바꿔도 진행 중 세션은 그대로). 세션 시간은 모델 호출 중·송신 중·봉인 중 상태에 머문 시간만 센다(운영자 대기·승인 대기 제외).
+5. 모델에 한 번 묻는다(`SelectedCandidateModel.Round`, 시스템 지시는 `claimverify.SystemPrompt`, 다시 보내지 않음). 호출 직전 최신 사건이 2의 사건 그대로인지, 누적 활동 시간 상한이 남았는지 다시 본다. 호출 문맥은 남은 세션 시간으로도 자른다.
+6. 프로그램이 다음 단계를 정해(`DecideCandidateSessionStep` → `claimverify.Decide`) 한 트랜잭션으로 저장한다(`CompleteCandidateSessionStep`): 가설 판본(올라갔을 때만) → 검토 행(모델 출력·전이·사용량) → `analysis_ready`(사유 = `plan_round`·`await_operator`) 또는 판정 행 + `completed`. 저장 전 검토 수 = 모델 호출 사건 수, 누적 모델 호출·토큰·비용 ≤ 예약을 다시 본다.
+
+**라운드를 계획할 수 없는 원본**: 원본 관찰이 없거나(`original_unavailable`) 원본이 익명임을 증명하지 못하면(계정 붙음·인증 문맥 불명, 9칸-2a `candidate_account_verification_unavailable`) `plan_round` 전이를 판단 불가 결론으로 바꾼다. 실행 역할도 저장 원본을 다시 읽어 같은 조건을 검사한다. 익명 실행으로 대신하지 않는다.
+
+**판정 행**(`selected/session-verdict-v1`): 결론 출처를 게이트 v3(`reviewCandidateEvidence`, 역할·라운드는 세션 기록이 정함)과 `claimverify.GateConclusion`에 모두 통과시킨 값이다. 모델 결론은 `model_verdict`로 따로 남기고, 프로그램이 판단 불가로 바꾼 사유는 `blocked_reason`(완료 사건 사유와 같음)이다. `review_digest`는 결론 검토의 전이 digest, 사용량은 0이다.
+
+**라운드 계획**(`candidate-round-plan/v1`, `makeCandidateRoundPlan` — 관리 API가 PR3b에서 쓴다): 최신 검토 전이의 행동만 쓴다. 조회(GET·HEAD)·정확 경로·행동 3개·실행 90초·승인 대기 10분·계획 8 KiB·라운드 8까지다. 역할은 프로그램이 정한다(원본 관찰과 같은 조건 = 재현, `normal_control` = 대조, 그 밖 = 보조). 지금 대상 범위·제외 경로 밖 행동은 빼고 `action_outside_approved_scope`로 남기며, 다 빠지면 계획이 없다.
+
+**라운드 실행**(`executeCandidateSessionRound`, 시한 270초): 최신 사건이 그 digest의 `approved`가 아니면 아무것도 쓰지 않는다. 저장된 세션 상한의 남은 라운드·요청·모델 호출·활동 시간을 확인하고 계획을 지금 대상 범위로 다시 확인(`CandidateRoundPlanStillApproved`) → 새 후속 task 하나 → 실행 결속 + `running` 한 트랜잭션 → E② 발급(계정·인증 준비 없음, 발급 규칙이 계획 행동과 정확히 같아야 함) → 보호 실행기(`ExecuteSelectedCandidateActions`, llm/v1과 같은 발급·감독·봉인 경로) → 봉인 관찰 검사 뒤 `evidence_ready` → 이어서 재검토 단계. 실행 문맥은 남은 세션 시간으로도 자른다. 송신 직전 감독(`CandidateSessionExecutionSupervisor`)은 매 송신마다 최신 사건이 그 라운드의 `running`이고 계획이 최신 검토에 묶였으며 누적 활동 시간이 상한 안인지 본다.
+
+**실패 사유**(끝난 세션에는 쓰지 않고, 기대한 단계와 최신 단계가 다르면 덮어쓰지 않음):
+
+| 사유 | 경우 |
+|---|---|
+| `session_model_timeout` · `session_model_interrupted` | 단계 시한 · 취소·재시작(모델 호출 중) |
+| `session_model_unavailable` | 모델 호출·연결 실패 |
+| `session_model_output_invalid` · `session_proposal_rejected` | 모델 출력 형식 오류 · 판본 규칙 위반 제안 |
+| `session_state_unavailable` | 저장 기록 재구성·결속 불일치 |
+| `budget_unavailable` | 설치 예산 예약·세션 상한 설정 실패 |
+| `candidate_execution_unavailable` · `candidate_execution_timeout` | 실행 중 재시작 · 결속 전 승인 만료 |
+
+**재시작 복구**(`recoverCandidateSessions`, 기존 선택 검증 복구 뒤):
+
+| 최신 상태 | 처리 |
+|---|---|
+| `requested` · `evidence_ready` · 답이 있는 `analysis_ready(await_operator)` | 모델 호출 단계 다시 예약(아직 아무것도 보내지 않음) |
+| `checking_stored_evidence` · `assessing` | `failed/session_model_interrupted`(결과 불명 호출을 다시 보내지 않음) |
+| `running`, 또는 실행 결속된 `approved` | 후속 task 해제 뒤 `failed/candidate_execution_unavailable`(다시 보내지 않음) |
+| 실행 결속 전 `approved` | 계획 만료 뒤면 `expired/candidate_execution_timeout`, 아니면 실행 다시 예약 |
+| 답 없는 `analysis_ready` · `awaiting_approval` · 끝난 세션 | 건드리지 않음 |
+
+**시험**(개인 PG16, `-p 1`): `server/candidate_session_test.go`(계획 역할·범위·변조, 실행 역할의 계정·인증 불명 원본 재거절, 활동 시간, 결정·9칸-2a 변환, 게이트 v3 판정), `server/candidate_session_store_test.go`(합성 모델로 저장 검토 → 질문 → 답 → 재검토 → 판단 불가 결론, 재생·덮어쓰기 거절), `server/candidate_session_round_test.go`(봉인 원본으로 계획·결정·실행 결속·이중 결속 거절·감독·가짜 관찰 거절·실행 중 취소, 계정 원본 판단 불가), `server/candidate_verification_llm_run_linux_test.go`의 라운드 계획 실제 E² 실행(범위 안 1건 송신·범위 밖 0건), `cmd/.../candidate_session_step_test.go`(예산 상한·잔여 활동 시간·라운드 입구 반례·실패 사유), `cmd/.../candidate_session_recovery_linux_test.go`(설치 역할 복구).
+
+## 7. 다음 (PR3b)
+
+관리 API: `llm/v2` 요청 생성(활성화 설정 `JINDO_SELECTED_VERIFY_SESSION`, 기본 꺼짐), 라운드 계획 생성·결정·취소·운영자 답·재검토, 행동이 다 빠진 계획이면 모델 재검토 요청, 최소 칸 조회 API. 9칸-2a 가드(계정 붙은 후보 409)는 G13 결정 전까지 `llm/v2`에도 그대로 둔다. 라운드 전체 수용시험(S1~S12)은 계획을 만드는 API가 있어야 하므로 PR3b에서 돈다.
