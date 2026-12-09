@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -215,6 +218,148 @@ func TestBuiltinPromptDefaultsCoverSeparatelySeededAgents(t *testing.T) {
 		if got[key] != tmpl {
 			t.Fatalf("builtin seed %s missing", key)
 		}
+	}
+}
+
+// 재검증 에이전트는 내장 기본 시드와 별도로 생성된다. 실제 시드 경로로 만든 옛 본문도 기동 갱신 대상이다.
+func TestReseedBuiltinPromptsRefreshesFindingRetester(t *testing.T) {
+	s, pg := newPromptReseedServer(t)
+	if err := s.seedFindingRetester(); err != nil {
+		t.Fatal(err)
+	}
+	a, err := pg.GetAgentByKey(db.FindingRetestAgentKey)
+	if err != nil || a == nil {
+		t.Fatalf("retester agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.RetesterDefaultPrompt); err != nil {
+			t.Error(err)
+		}
+	})
+	const olderDefault = "earlier built-in retester prompt"
+	if _, err := pg.SavePrompt(a.ID, olderDefault, "내장 기본값", db.PromptAuthorSystem); err != nil {
+		t.Fatal(err)
+	}
+	s.reseedBuiltinPrompts()
+	if current, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || current != agent.RetesterDefaultPrompt || author != db.PromptAuthorSystem {
+		t.Fatalf("separately seeded retester not refreshed: author=%q err=%v", author, err)
+	}
+}
+
+// 화면 저장 여러 건은 버전 번호를 직렬화해야 한다. 기동 갱신도 마지막 UI 버전을 덮지 않는다.
+func TestConcurrentPromptSavesRemainAuthoredAfterReseed(t *testing.T) {
+	s, pg := newPromptReseedServer(t)
+	seedPrompts(pg)
+	a, err := pg.GetAgentByKey("planner")
+	if err != nil || a == nil {
+		t.Fatalf("planner agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
+			t.Error(err)
+		}
+	})
+	before, err := pg.ListPromptVersions(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers = 12
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for i := range writers {
+		go func() {
+			<-start
+			_, err := pg.SavePrompt(a.ID, fmt.Sprintf("operator prompt %d", i), "운영자 저장", "ui")
+			results <- err
+		}()
+	}
+	close(start)
+	for range writers {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent UI save: %v", err)
+		}
+	}
+	after, err := pg.ListPromptVersions(a.ID)
+	if err != nil || len(after) != len(before)+writers {
+		t.Fatalf("concurrent versions: %d -> %d (err=%v)", len(before), len(after), err)
+	}
+	s.reseedBuiltinPrompts()
+	if current, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || author != "ui" || !strings.HasPrefix(current, "operator prompt ") {
+		t.Fatalf("last UI version changed after reseed: author=%q err=%v", author, err)
+	}
+}
+
+// 갱신이 에이전트 행 잠금을 기다린 뒤 UI 저장을 다시 읽어야, 동시에 저장된 운영자 본문을 덮지 않는다.
+func TestRefreshPromptWaitsForConcurrentOperatorEdit(t *testing.T) {
+	_, pg := newPromptReseedServer(t)
+	seedPrompts(pg)
+	a, err := pg.GetAgentByKey("planner")
+	if err != nil || a == nil {
+		t.Fatalf("planner agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pg.SavePrompt(a.ID, "old system prompt", "내장 기본값", db.PromptAuthorSystem); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pg.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var id, promptID int64
+	var version int
+	if err := tx.QueryRow(`SELECT id FROM agents WHERE id=$1 FOR UPDATE`, a.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(max(version),0)+1 FROM agent_prompts WHERE agent_id=$1`, a.ID).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(`INSERT INTO agent_prompts(agent_id,version,template_text,note,updated_by)
+		VALUES ($1,$2,'operator concurrent edit','운영자 저장','ui') RETURNING id`, a.ID, version).Scan(&promptID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE agents SET current_prompt_id=$1 WHERE id=$2`, promptID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		version int
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		version, err := pg.RefreshPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"], "")
+		done <- result{version, err}
+	}()
+	// SELECT ... FOR UPDATE 또는 잘못된 INSERT가 실제로 잠금 대기에 닿은 뒤 UI 트랜잭션을 끝낸다.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var waiting int
+		if err := pg.QueryRow(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND state='active' AND wait_event_type='Lock'
+			AND query LIKE '%agent_prompts%' AND pid<>pg_backend_pid()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("prompt refresh did not reach the concurrent row lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || got.version != 0 {
+		t.Fatalf("refresh overwrote concurrent edit: version=%d err=%v", got.version, got.err)
+	}
+	if current, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || current != "operator concurrent edit" || author != "ui" {
+		t.Fatalf("concurrent UI edit changed: author=%q err=%v", author, err)
 	}
 }
 
