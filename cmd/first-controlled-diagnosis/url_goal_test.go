@@ -293,6 +293,14 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
 						t.Fatalf("other-type goal: %q", g.Text)
 					}
+					// 표면별 시험 목록은 제품 고정 목표에만 있다. 작업 목표 문장(원본(B)과 같은 본문)에는 없어야 한다.
+					if !strings.Contains(g.Text, goalOtherTypesCoverage+" "+goalMetWithoutFinding) || strings.Contains(common, goalOtherTypesCoverage) {
+						t.Fatalf("other-type goal coverage list: %q", g.Text)
+					}
+					// 준비 서버의 고정 목표 상한(server/first_diagnosis_model_mode.go)은 2048바이트다.
+					if len(g.Text) > 2048 {
+						t.Fatalf("other-type goal exceeds preparation limit: %d bytes", len(g.Text))
+					}
 				}
 			}
 			if !slices.Equal(classes, tc.classes) {

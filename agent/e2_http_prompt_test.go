@@ -201,6 +201,26 @@ func TestE2HTTPSystemPromptKeepsProxyTextUntrusted(t *testing.T) {
 	}
 }
 
+// 후보 단계는 놓침보다 과탐을 택한다(2026-12-09 사용자): 완전히 터뜨리지 못해도 응답에 신호가 있으면 후보로 낸다.
+// 신호 없이 주입될 것처럼만 보이는 칸은 여전히 후보가 아니다(확정은 E③가 엄격하게 따로 한다).
+func TestE2HTTPGuidanceSubmitsSignalsWithoutFullTrigger(t *testing.T) {
+	for _, want := range []string{
+		"a missed vulnerability costs more than an extra candidate",
+		"even if you could not fully trigger or exploit it",
+		"the server accepted an arbitrary target address",
+		"responses revealed whether a user name exists",
+		"what was not shown and a plausible normal explanation",
+		"with no such signal in any response, is not a candidate",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 지침에 %q 없음", want)
+		}
+	}
+	if strings.Contains(e2HTTPDiagnosticPrompt, "If you suspect an issue but could not trigger it, record an inferred fact instead") {
+		t.Fatal("못 터뜨린 신호를 후보에서 빼는 옛 문장이 남음")
+	}
+}
+
 // 진단 지침·마무리 지시가 부르는 도구는 진단 Worker 프로필 안에 있어야 한다. 프로필 밖 도구를 부르라고 하면
 // 모델이 없는 도구를 찾거나 Bash로 우회하려 한다.
 func TestE2HTTPGuidanceNamesOnlyProfileTools(t *testing.T) {

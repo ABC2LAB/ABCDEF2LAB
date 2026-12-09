@@ -1588,6 +1588,13 @@ const (
 	goalPublicReadNotTested     = "Reading data that any unauthenticated client can read does not by itself test IDOR or access control."
 )
 
+// goalOtherTypesCoverage는 그 밖 유형 고정 목표에만 붙는 표면별 시험 목록이다(작업 목표 문장에는 없어 원본(B) 본문과 같은
+// 문장은 그대로다). "injection, sensitive data exposure ..." 예시만으로는 Planner가 떠올린 유형만 시험하고 목표를 닫았다
+// (2026-12-09 세 대상 체인: 서버 측 코드 평가·사용자 이름 열거·조회 응답 칸의 mass assignment·마크다운 렌더링을 한 번도 시도하지
+// 않고 "유형별 커버리지 종결"). 대상과 무관한 표면 종류별 목록이며 특정 앱의 경로·칸 이름을 넣지 않는다. 계정 없는 회차에도
+// 남는 목표라 계정·세션 낱말을 쓰지 않는다.
+const goalOtherTypesCoverage = "Cover each discovered input and endpoint by kind, choosing what applies: every parameter, form field, JSON field, header and path segment with injection suited to its context (SQL, NoSQL operators, server-side code or template evaluation, OS command); every value the application stores and shows again with script injection where it is rendered, including other pages, other users' views and markdown or rich text; every URL- or host-like value with server-side request forgery and open redirect; every file- or path-like value with path traversal; login, registration and password reset with user name enumeration through response differences; every write endpoint with mass assignment of fields that appear only in the matching read response; numeric and quantity fields with negative, zero and very large values, and one-time actions repeated; every authentication token with its signature, algorithm and expiry handling, checking for a weak signing secret offline against a captured token; library and framework versions the application reveals, against known vulnerabilities. A kind that does not occur on the discovered surface, or that the approved methods cannot reach, needs no test; every other applicable item must have been tried before this goal is met."
+
 // 고정 목표에만 붙는 끝 문장이다(작업 목표 문장에는 없다). 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다.
 const goalMetWithoutFinding = "This goal is met once that testing has been done, whether or not a vulnerability is found."
 
@@ -1627,6 +1634,6 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role")})
 	}
 	goals = append(goals, agent.GoalSpec{
-		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalMetWithoutFinding})
+		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalOtherTypesCoverage + " " + goalMetWithoutFinding})
 	return goals
 }
