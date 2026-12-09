@@ -294,19 +294,27 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.modelRequest = traffic.modelRequest && traffic.order != 0 && r.ResponseComplete && r.StatusCode != 0
 		traffic.requestUsable = traffic.requestUsable && r.ResponseComplete
 		traffic.responseUsable = traffic.responseUsable && r.ResponseComplete
-		if traffic.modelRequest && login == nil && obs.RequestAccountRef == "" && obs.RequestAuthContext != "unknown" &&
-			c.e.cfg.PendingSentAccount != nil && c.e.cfg.PendingSentAccount(sentHeaders) {
-			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이다. 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 요청
-			// 순번을 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 그 뒤 기록(이 요청이 쓰고 응답을 받는 사이 끝난 다른 요청 포함)이 굳지
-			// 않는다. 응답 순번은 요청 순번보다 늘 뒤라 따로 쥐지 않는다(굳는 경계는 진행 중 가장 이른 순번). 미루는 일은 관찰을
-			// 목록에 넣은 뒤 시작한다(defer).
-			held := traffic.order
-			if !c.e.objectValues.holdOrder(held) {
-				held = 0
+		// 값 키는 지금 뽑는다. 늦은 귀속도 본문 대신 이것만 든다(#1230 이동찬 P1). 로그인 요청·미송신 등 기억하지 않는 요청은
+		// 여기서 빠진다.
+		if prepared, ok := prepareObjectValues(&obs, traffic); ok {
+			// 아직 확인되지 않은 등록 계정 로그인 세션을 실은 요청이면 값 기억을 그 로그인 결과까지 미룬다(attributeLater). 요청
+			// 순번을 여기서 쥐어야 이 함수를 부른 쪽이 놓아도 그 뒤 기록(이 요청이 쓰고 응답을 받는 사이 끝난 다른 요청 포함)이
+			// 굳지 않는다. 응답 순번은 요청 순번보다 늘 뒤라 따로 쥐지 않는다(굳는 경계는 진행 중 가장 이른 순번). 기다리는 쪽은
+			// 값 키와 손잡이(헤더 값 digest)만 들고, 기다림 상한을 넘으면 가장 오래된 것부터 귀속 없이 기억한다(deferOrder). 미루는
+			// 일은 관찰을 목록에 넣은 뒤 시작한다(defer).
+			var pending PendingSession
+			if obs.RequestAccountRef == "" && obs.RequestAuthContext != "unknown" && c.e.cfg.PendingSentAccount != nil {
+				pending = c.e.cfg.PendingSentAccount(sentHeaders)
 			}
-			defer c.attributeLater(obs, sentHeaders.Clone(), traffic, held)
-		} else {
-			c.e.objectValues.observe(&obs, traffic)
+			var waiting *deferredAttribution
+			if pending != nil {
+				waiting = c.e.objectValues.deferOrder(traffic.order, prepared.keyCount())
+			}
+			if waiting != nil {
+				defer c.attributeLater(obs.AttemptRef, pending, prepared, waiting)
+			} else {
+				obs.URLValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
+			}
 		}
 	}
 	if resp != nil && r.ResponseReceived && r.StatusCode >= 300 && r.StatusCode <= 399 {
@@ -503,16 +511,15 @@ func (o HTTPObservation) SummaryWithPath(path string) string {
 
 // attributeLater는 미확인 로그인 세션을 실은 요청의 계정 귀속을 그 로그인 결과까지 기다렸다가 값 기억에 넣는다(사용자 2026-12-09,
 // M3). 같은 세션의 로그인 성공이 뒤에 확인되면 그 계정으로, 실패하거나 호출 상한 시간 안에 확인되지 않거나 실행이 끝나면 지금처럼
-// 귀속 없이 넣는다. 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
+// 귀속 없이 넣는다. 기다림 상한(MaxDeferredAttributions·MaxDeferredKeys)에서 밀려나도 귀속 없이 넣는다. 기다리는 동안 든 것은
+// 시도 참조·값 키·손잡이(헤더 값 digest)뿐이고 본문·자격 값 원문은 들지 않는다(#1230 이동찬 P1·민준 2026-12-09). 성공은 판정기의 대조(세션 없는 같은 요청이 막힘)로만 서고, 이 요청이 받은 응답(5xx·공개 응답 등)만으로는
 // 귀속하지 않는다. 호출이 아직 닫히지 않았으면 그 관찰의 계정 귀속도 고친다. 닫힌 호출 결과는 이미 Worker·러너에 넘어갔으므로
 // 바꾸지 않는다.
-func (c *Call) attributeLater(obs HTTPObservation, sent http.Header, traffic objectTraffic, held uint64) {
+func (c *Call) attributeLater(attempt string, pending PendingSession, prepared preparedObjectValues, waiting *deferredAttribution) {
 	go func() {
-		defer c.e.objectValues.releaseOrder(held)
-		ref := c.e.awaitSentAccount(sent)
-		obs.RequestAccountRef = ref
-		traffic.accountRef, traffic.anonymous = ref, ref == ""
-		c.e.objectValues.observe(&obs, traffic)
+		defer c.e.objectValues.endDefer(waiting)
+		ref := c.e.awaitSentAccount(pending, waiting.evicted)
+		c.e.objectValues.commit(prepared, ref, ref == "")
 		if ref == "" {
 			return
 		}
@@ -522,16 +529,17 @@ func (c *Call) attributeLater(obs HTTPObservation, sent http.Header, traffic obj
 			return
 		}
 		for i := range c.diagnostics {
-			if c.diagnostics[i].AttemptRef == obs.AttemptRef {
+			if c.diagnostics[i].AttemptRef == attempt {
 				c.diagnostics[i].RequestAccountRef = ref
 			}
 		}
 	}()
 }
 
-// awaitSentAccount는 sent가 실은 미확인 세션의 로그인이 확인되면 그 계정 판을, 실패하거나(더는 미확인 세션이 아님) 호출 상한
-// 시간이 지나거나 실행이 끝나면 빈 값을 준다. 귀속 규칙은 ResolveSentAccount 그대로다.
-func (e *Execution) awaitSentAccount(sent http.Header) string {
+// awaitSentAccount는 손잡이가 가리키는 미확인 세션의 로그인이 확인되면 그 계정 판을, 실패하거나(더는 미확인 세션이 아님) 호출
+// 상한 시간이 지나거나 기다림 상한에서 밀려나거나(evicted) 실행이 끝나면 빈 값을 준다. 귀속 규칙은 서버 손잡이가 ResolveSentAccount의
+// 판정기 갈래와 같게 정한다.
+func (e *Execution) awaitSentAccount(pending PendingSession, evicted <-chan struct{}) string {
 	timer := time.NewTimer(e.cfg.Limits.CallTimeout)
 	defer timer.Stop()
 	for {
@@ -539,15 +547,18 @@ func (e *Execution) awaitSentAccount(sent http.Header) string {
 		if e.cfg.SentAccountChanged != nil {
 			changed = e.cfg.SentAccountChanged()
 		}
-		if ref := e.cfg.ResolveSentAccount(sent); ref != "" {
+		ref, waiting := pending.Resolve()
+		if ref != "" {
 			return ref
 		}
-		if !e.cfg.PendingSentAccount(sent) {
+		if !waiting {
 			return ""
 		}
 		select {
 		case <-changed:
 		case <-timer.C:
+			return ""
+		case <-evicted:
 			return ""
 		case <-e.ctx.Done():
 			return ""

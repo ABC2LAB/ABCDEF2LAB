@@ -2,6 +2,7 @@ package e2proxy
 
 import (
 	"context"
+	"crypto/sha256"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,16 +46,41 @@ func (l *lateAccounts) install(cfg *Config) {
 		}
 		return ""
 	}
-	cfg.PendingSentAccount = func(h http.Header) bool {
+	cfg.PendingSentAccount = func(h http.Header) PendingSession {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		return l.state[l.token(h)] == "pending"
+		if l.state[l.token(h)] != "pending" {
+			return nil
+		}
+		// 손잡이는 토큰 원문 대신 digest만 든다(제품 손잡이와 같게).
+		return lateHandle{l: l, digest: sha256.Sum256([]byte(l.token(h)))}
 	}
 	cfg.SentAccountChanged = func() <-chan struct{} {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		return l.changed
 	}
+}
+
+// lateHandle은 시험용 PendingSession이다. 토큰 digest로 상태를 다시 찾는다.
+type lateHandle struct {
+	l      *lateAccounts
+	digest [sha256.Size]byte
+}
+
+func (h lateHandle) Resolve() (string, bool) {
+	h.l.mu.Lock()
+	defer h.l.mu.Unlock()
+	for tk, state := range h.l.state {
+		if sha256.Sum256([]byte(tk)) != h.digest {
+			continue
+		}
+		if state == "confirmed" {
+			return h.l.refs[tk], false
+		}
+		return "", state == "pending"
+	}
+	return "", false
 }
 
 // lateTarget은 A의 목록이 객체 ID를 주고, 그 ID 경로는 누구에게나 200인 대상이다.
@@ -281,20 +307,60 @@ func TestLateAttributionReplaysRequestsBetweenWriteAndResponse(t *testing.T) {
 }
 
 // 이미 놓은 순번(기록이 들어왔거나 0)은 다시 쥐지 않는다. 쥐면 놓을 사람이 없는 순번이 진행 중으로 남아 그 뒤 기록이 끝내 굳지
-// 않는다.
-func TestHoldOrderRefusesReleasedOrder(t *testing.T) {
+// 않는다. 기다림은 수·키 상한을 넘으면 가장 오래된 것부터 밀어내고(evicted 닫힘), 끝나면 목록·쥔 순번이 모두 빈다.
+func TestDeferOrderRefusesReleasedOrderAndEvictsOldest(t *testing.T) {
 	var m objectValues
-	if m.holdOrder(0) {
+	if m.deferOrder(0, 1) != nil {
 		t.Fatal("0 순번을 쥠")
 	}
 	order := m.reserveOrder()
-	if !m.holdOrder(order) {
+	d := m.deferOrder(order, 1)
+	if d == nil || len(m.deferred) != 1 || m.deferredKeys != 1 {
 		t.Fatal("진행 중 순번을 못 쥠")
 	}
 	m.releaseOrder(order)
-	m.releaseOrder(order)
-	if m.holdOrder(order) || len(m.inflight) != 0 {
-		t.Fatalf("놓은 순번을 다시 쥠: %v", m.inflight)
+	m.endDefer(d)
+	if m.deferOrder(order, 1) != nil || len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
+		t.Fatalf("놓은 순번을 다시 쥠: %v %d", m.inflight, len(m.deferred))
+	}
+	evictedNow := func(d *deferredAttribution) bool {
+		select {
+		case <-d.evicted:
+			return true
+		default:
+			return false
+		}
+	}
+	// 수 상한: 하나 더 넣으면 가장 오래된 것이 밀려난다.
+	var waiting []*deferredAttribution
+	for range MaxDeferredAttributions + 1 {
+		o := m.reserveOrder()
+		w := m.deferOrder(o, 1)
+		if w == nil {
+			t.Fatal("못 미룸")
+		}
+		waiting = append(waiting, w)
+	}
+	if !evictedNow(waiting[0]) || evictedNow(waiting[1]) || len(m.deferred) != MaxDeferredAttributions || m.deferredKeys != MaxDeferredAttributions {
+		t.Fatalf("수 상한에서 가장 오래된 것을 밀어내지 않음: %d", len(m.deferred))
+	}
+	// 키 상한: 큰 기다림이 들어오면 합이 상한 안에 들 때까지 오래된 것부터 밀려난다.
+	big := m.deferOrder(m.reserveOrder(), MaxDeferredKeys-2)
+	if big == nil || m.deferredKeys > MaxDeferredKeys || len(m.deferred) != 3 || !evictedNow(waiting[len(waiting)-3]) || evictedNow(waiting[len(waiting)-2]) {
+		t.Fatalf("키 상한: 기다림 %d·키 %d", len(m.deferred), m.deferredKeys)
+	}
+	if m.deferOrder(m.reserveOrder(), MaxDeferredKeys+1) != nil {
+		t.Fatal("상한보다 큰 하나를 미룸")
+	}
+	for _, w := range append(waiting, big) {
+		m.releaseOrder(w.order)
+		m.endDefer(w)
+	}
+	for o := range m.inflight {
+		m.releaseOrder(o)
+	}
+	if len(m.inflight) != 0 || len(m.deferred) != 0 || m.deferredKeys != 0 {
+		t.Fatalf("놓지 않은 것: %v %d %d", m.inflight, len(m.deferred), m.deferredKeys)
 	}
 }
 

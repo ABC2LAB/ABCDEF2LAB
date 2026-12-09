@@ -178,6 +178,14 @@ type Limits struct {
 	MaxTransient uint64
 	MaxUnknown   uint64
 }
+
+// PendingSession은 미확인 로그인 세션을 실은 요청의 귀속을 나중에 다시 묻는 손잡이다(Config.PendingSentAccount). 자격 값 원문을
+// 들지 않는다(값 digest만, #1230 이동찬 P1·민준 2026-12-09). Resolve는 지금 귀속할 계정 판(확인됨)과, 아직 확인을 기다리는
+// 중인지를 준다. 계정 판이 비고 기다리는 중도 아니면(실패·혼합 등) 귀속하지 않는다.
+type PendingSession interface {
+	Resolve() (accountRef string, pending bool)
+}
+
 type Config struct {
 	// FollowupOnly disables Worker/model and ordinary program transmission.
 	// A fresh plan-bound E② authority may use only BeginFollowupCall.
@@ -217,10 +225,10 @@ type Config struct {
 	// return a non-secret stable account revision only after matching the
 	// credentials in the actual sent request, never a model-provided label.
 	ResolveSentAccount func(http.Header) string `json:"-"`
-	// PendingSentAccount는 요청이 실은 세션이 등록 계정 한 곳의 아직 확인되지 않은 로그인 세션이라 나중에 확인되면
-	// ResolveSentAccount가 그 계정을 줄 수 있는지다. 참이면 그 요청의 값 기억은 확인·실패·호출 상한 시간까지 미뤘다가, 그때
-	// ResolveSentAccount가 주는 계정으로(빈 값이면 지금처럼 귀속 없이) 원래 순번 자리에 넣는다. nil이면 미루지 않는다.
-	PendingSentAccount func(http.Header) bool `json:"-"`
+	// PendingSentAccount는 요청이 실은 세션이 등록 계정 한 곳의 아직 확인되지 않은 로그인 세션이면 그 귀속을 나중에 다시 물을
+	// 손잡이를 준다(아니면 nil). 손잡이가 있으면 그 요청의 값 기억은 확인·실패·호출 상한 시간(또는 기다림 상한에서 밀려남)까지
+	// 미뤘다가, 그때 손잡이가 주는 계정으로(빈 값이면 지금처럼 귀속 없이) 원래 순번 자리에 넣는다. 함수가 nil이면 미루지 않는다.
+	PendingSentAccount func(http.Header) PendingSession `json:"-"`
 	// SentAccountChanged는 로그인 확인 상태가 바뀔 때 닫히는 채널을 준다(loginattempt.Tracker.Changed). nil 채널이면 상한
 	// 시간까지 기다린다.
 	SentAccountChanged func() <-chan struct{} `json:"-"`
