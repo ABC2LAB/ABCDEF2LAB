@@ -244,6 +244,27 @@ VALUES($1,$2,$3,'delegation-session-api-test',$4,9,6,1000000,1000000,0,900)`, id
 
 	// A: 검토 → 계획 → 승인 → 승인 뒤 취소(실행 역할).
 	a := create("session-api-a")
+	// 이력은 요청자별로 거르지 않는다. 다른 요청자가 같은 키로 나중에 만든
+	// llm/v1 시도가 앞에 와도 llm/v2 재요청은 자기 세션 ID만 예약해야 한다.
+	var foreignID int64
+	if err := pool.QueryRowContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_requests
+(task_id,candidate_id,original_run_ref,original_evidence_version,original_evidence_digest,requester,request_key,method)
+VALUES($1,$2,$3,$4,$5,'OTHER','session-api-a','llm/v1') RETURNING id`,
+		taskID, candidate.ID, candidate.RunRef, candidate.EvidenceVersion, candidate.EvidenceDigest).Scan(&foreignID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_events
+(request_id,step,process_state,reason,sources,sources_digest,rule_version)
+VALUES($1,1,'requested','selected_by_user','[]','4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945','selected/llm-v1')`, foreignID); err != nil {
+		t.Fatal(err)
+	}
+	expect(invoke(http.MethodPost, path, body), 200, "")
+	if ops := endpoint.take(); len(ops) != 1 || ops[0] != "candidate_session_step:"+a.ID+":"+candidate.EvidenceDigest {
+		t.Fatalf("same key with another method scheduled the wrong attempt: %v", ops)
+	}
+	if _, err := pool.ExecContext(t.Context(), `DELETE FROM diagnostic_candidate_verification_requests WHERE id=$1`, foreignID); err != nil {
+		t.Fatal(err)
+	}
 	expect(invoke(http.MethodPost, path, fmt.Sprintf(`{"request_id":"session-api-other","evidence_digest":%q,"method":"llm/v2"}`, candidate.EvidenceDigest)),
 		409, "verification_already_pending")
 	_ = endpoint.take()

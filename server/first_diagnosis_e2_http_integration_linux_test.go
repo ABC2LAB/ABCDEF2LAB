@@ -169,6 +169,8 @@ func (p *firstDiagnosisE2Provider) Complete(_ context.Context, request llm.Compl
 			"insert_assets":
 		case "submit_diagnostic_candidate":
 			// 같은 intent의 실제 관찰만 저장하는 로컬 도구이며 송신 권한을 늘리지 않는다.
+		case "record_coverage":
+			// 시험 범위 기록(작업 54). 작업 범위 endpoint 자산에 기록 fact를 남길 뿐 송신 권한을 늘리지 않는다.
 		default:
 			p.unsupportedTool = true
 		}

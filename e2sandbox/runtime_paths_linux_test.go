@@ -32,12 +32,12 @@ func TestSandboxRuntimePathsCoverEngineToolTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/lib/x86_64-linux-gnu", "/etc/alternatives", "/etc/ld.so.cache", "/usr/lib/python3", "/usr/local/lib/python3.12", "/usr/local/lib/libpython3.12.so.1.0"} {
+	for _, want := range []string{"/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/lib/x86_64-linux-gnu", "/etc/alternatives", "/etc/ld.so.cache", "/usr/lib/python3", "/usr/local/lib/python3.12", "/usr/local/lib/libpython3.12.so.1.0", ReferenceListDir} {
 		if !slices.Contains(paths, want) {
 			t.Error("빠진 경로", want)
 		}
 	}
-	for _, hidden := range []string{"/usr/local/lib", "/usr/lib/python3.txt", "/etc", "/etc/passwd"} {
+	for _, hidden := range []string{"/usr/local/lib", "/usr/lib/python3.txt", "/etc", "/etc/passwd", "/usr/share", "/usr/share/jindo"} {
 		if slices.Contains(paths, hidden) {
 			t.Error("넣으면 안 되는 경로", hidden)
 		}
@@ -104,6 +104,29 @@ func TestRuntimePathInfoSkipsOnlyMissingPaths(t *testing.T) {
 	denied := func(string) (os.FileInfo, error) { return nil, fs.ErrPermission }
 	if _, present, err = runtimePathInfo(denied, dir); !errors.Is(err, fs.ErrPermission) || present {
 		t.Fatal("권한 오류를 건너뜀", present, err)
+	}
+}
+
+// 제품 이미지가 채운 공개 참조 목록은 격리 안에서 읽히고 쓸 수 없어야 하며, 그 밖의 /usr/share는 계속 안 보여야 한다.
+// 목록이 없는 호스트(개발 PC·CI)에서는 건너뛰고, 제품 이미지 안에서 이 시험 바이너리로 확인한다.
+func TestSandboxReadsReferenceListReadOnly(t *testing.T) {
+	list, err := os.Stat(JWTSecretListFile)
+	if os.IsNotExist(err) {
+		t.Skip("호스트에 공개 참조 목록이 없음")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSandboxFixture(t, `wc -c < `+JWTSecretListFile+`
+touch `+ReferenceListDir+`/probe 2>/dev/null; echo write=$?
+ls /usr/share`)
+	r := f.run(t)
+	if r.ExitCode != 0 || !r.Drained {
+		t.Fatalf("실행 실패 %+v", r)
+	}
+	want := fmt.Sprintf("%d\nwrite=1\njindo\n", list.Size())
+	if string(r.Output) != want {
+		t.Fatalf("참조 목록 노출이 다름 got=%q want=%q", r.Output, want)
 	}
 }
 

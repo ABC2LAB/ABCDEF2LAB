@@ -29,6 +29,15 @@
   시작한다. 호출은 (대화, 그 대화 안 Bash 순번)으로 가린다. 하나라도 거부·실패·대기면 목표를 open으로 남겨 회차가 상한까지 가게
   한다.
   모든 목표가 met가 되면 엔진이 작업을 자동 완료한다(`agent/tools.go` prove_goal).
+- 시험 범위 기록(계획 `coverage_tried`, 선택, #1240 그 밖 유형 목표 확인): 그 밖 유형 목표는 `record_coverage` 기록이 작업
+  범위의 endpoint 자산을 빠짐없이 덮고, 시도함으로 적은 자산에 이 회차 E② 요청이 있어야 닫힌다(계약
+  `docs/contracts/diagnostic-coverage-record.md` §4). 그래서 Bash를 모두 완료한 Worker 대화마다, 사실을 남기기 전에
+  그 대화가 실제로 보낸 계획 명령의 끝점(명령 안 `{origin}` URL과 curl 메서드에서 꺼냄, 질의 뺌)을 `insert_assets`로
+  endpoint 자산에 넣고, 그 자산을 `record_coverage`에 적는다. 시도함은 계획 `coverage_tried` 유형이고, 나머지 유형은
+  고정 이유로 해당 없음이다. 유형 목록은 제품 도구 스키마의 enum에서 읽는다(이 코드에 목록을 두지 않는다). 계획 칸이 없거나
+  제품이 `record_coverage`를 주지 않으면(원본·#1240 전 제품) 예전처럼 사실만 남긴다.
+  Planner는 기록을 시작한 대화가 모두 기록을 마칠 때까지(그리고 하나 이상 성공할 때까지) 목표 증명을 시작하지 않는다. 자산을
+  넣지 못했거나 기록이 거절되면 그 회차는 목표를 증명하지 않아 open으로 남는다(배선 고장이 합성 실패로 드러나게).
 
 계획 `planner_error_status`(선택, 429·500·502·503 중 하나)면 진단 Planner 요청(`add_intent`가 있고 `Bash`는 없음)에 도구 호출 대신 그
 HTTP 상태와 OpenAI 모양 오류 본문을 돌려준다. 제공자 오류로 계획이 실패해 제품이 러너 상한 전에 일찍 끝나는 회차(평가 프로토콜 §5.1
@@ -62,7 +71,7 @@ from pathlib import Path
 
 PLAN_FORMAT = "abc2lab.scripted-product-plan/v1"
 PLAN_FIELDS = frozenset({"format", "model", "exploration", "intents", "commands", "timeout_ms"})
-PLAN_OPTIONAL = frozenset({"finish", "planner_error_status", "planner_error_after", "intents_per_call"})
+PLAN_OPTIONAL = frozenset({"finish", "planner_error_status", "planner_error_after", "intents_per_call", "coverage_tried"})
 PROVIDER_ERROR_STATUSES = frozenset({429, 500, 502, 503})
 FINISH_PROVE_GOALS = "prove_goals"
 STEP_KINDS = frozenset({"navigate", "bash"})
@@ -71,7 +80,14 @@ NAVIGATE_TOOL = "mcp__explore_browser__browser_navigate"
 PLANNER_TOOL = "add_intent"
 WORKER_TOOL = "Bash"
 GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL = "list_goals", "list_facts", "prove_goal", "record_fact"
-FINISH_TOOLS = frozenset({GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL})
+ASSETS_TOOL, COVERAGE_TOOL = "insert_assets", "record_coverage"
+FINISH_TOOLS = frozenset({GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL, ASSETS_TOOL, COVERAGE_TOOL})
+COVERAGE_REASON = "scripted fixture: this synthetic run only reads the endpoint, so no other kind is tested"
+COVERAGE_RECORDED = "coverage recorded"  # record_coverage 성공 결과의 앞부분(agent/diagnostic_coverage.go)
+_CURL_METHOD = re.compile(r"(?:^|\s)(?:-X|--request)(?:\s+|=)?['\"]?([A-Za-z]+)")
+_CURL_HEAD = re.compile(r"(?:^|\s)(?:-I|--head)(?=\s|$)")
+_CURL_DATA = re.compile(r"(?:^|\s)(?:-d|-F|--data(?:-raw|-binary|-urlencode|-ascii)?|--form|--json)(?=[\s=]|$)")
+_URL_STOP = "\\s'\";|&()<>`"
 FACT_FIELDS = {"summary": "합성 회차 고정 관찰: 이 의도의 계획 명령이 모두 완료됨", "detail": "scripted fixture (not a model judgment)",
                "evidence": "scripted fixture", "confidence": "observed"}
 PROVE_REASON = "scripted fixture: plan finished"
@@ -126,14 +142,19 @@ def load_plan(path: str | Path, origin: str) -> dict:
             or ("planner_error_after" in plan and ("planner_error_status" not in plan or type(plan["planner_error_after"]) is not int
                                                    or not 0 <= plan["planner_error_after"] <= MAX_ITEMS))
             or ("intents_per_call" in plan and (type(plan["intents_per_call"]) is not int
-                                                or not 1 <= plan["intents_per_call"] <= MAX_ITEMS))):
+                                                or not 1 <= plan["intents_per_call"] <= MAX_ITEMS))
+            # 시험 범위 기록은 목표 증명(finish)이 있는 계획에서만 쓴다. 유형 이름 자체는 제품 스키마 enum으로 실행 때 본다.
+            or ("coverage_tried" in plan and ("finish" not in plan or not isinstance(plan["coverage_tried"], list)
+                                              or not 1 <= len(plan["coverage_tried"]) <= MAX_ITEMS
+                                              or not all(_text(kind) for kind in plan["coverage_tried"])
+                                              or len(set(plan["coverage_tried"])) != len(plan["coverage_tried"])))):
         raise PlanError("plan_invalid")
 
     def fill(value: str) -> str:
         return value.replace(ORIGIN_SLOT, origin)
     return {"model": plan["model"], "timeout_ms": plan["timeout_ms"], "finish": "finish" in plan,
             "planner_error_status": plan.get("planner_error_status"), "planner_error_after": plan.get("planner_error_after", 0),
-            "intents_per_call": plan.get("intents_per_call", 1),
+            "intents_per_call": plan.get("intents_per_call", 1), "coverage_tried": list(plan.get("coverage_tried", [])),
             "intents": [fill(i) for i in intents],
             "commands": [fill(c) for c in commands],
             "exploration": [{kind: fill(value) for kind, value in step.items()} for step in steps]}
@@ -267,11 +288,52 @@ def fact_ids(text: str | None) -> list[int]:
     return _ids(value.get("facts") if isinstance(value, dict) else None)
 
 
+def command_endpoints(command: str, origin: str) -> list[tuple[str, str]]:
+    """명령 안 대상 origin URL마다 (메서드, 질의 뺀 URL). 메서드는 curl 인자에서 읽는다: -X/--request, 없으면 -I/--head는
+    HEAD, 본문 인자(-d·--data*·-F·--form·--json)는 POST, 그 밖은 GET. 같은 끝점은 한 번만 넣는다."""
+    found = _CURL_METHOD.search(command)
+    method = (found.group(1).upper() if found else "HEAD" if _CURL_HEAD.search(command)
+              else "POST" if _CURL_DATA.search(command) else "GET")
+    endpoints = []
+    for path in re.findall(re.escape(origin) + f"([^{_URL_STOP}]*)", command):
+        if path and path[0] not in "/?#":
+            continue  # 다른 호스트(origin 뒤에 글자가 이어짐, 예: origin.evil)는 대상 끝점이 아니다
+        path = re.split(r"[?#]", path, maxsplit=1)[0] or "/"
+        endpoint = (method, origin + path)
+        if endpoint not in endpoints:
+            endpoints.append(endpoint)
+    return endpoints
+
+
+def coverage_kinds(schema: dict) -> list[str]:
+    """record_coverage 스키마의 유형 목록(entries.items.tried.items.enum). 읽지 못하면 빈 목록."""
+    entries = _properties(schema).get("entries")
+    items = entries.get("items") if isinstance(entries, dict) else None
+    tried = _properties(items).get("tried") if isinstance(items, dict) else None
+    kinds = (tried.get("items") or {}).get("enum") if isinstance(tried, dict) and isinstance(tried.get("items"), dict) else None
+    return [k for k in kinds if isinstance(k, str)] if isinstance(kinds, list) else []
+
+
+def inserted_asset_ids(text: str | None, count: int) -> list[int] | None:
+    """insert_assets 결과에서 넘긴 순서대로의 자산 번호. 오류가 하나라도 있거나 번호가 빠지면 None."""
+    value = _json(text)
+    if not isinstance(value, dict) or value.get("errors") or not isinstance(value.get("results"), list):
+        return None
+    by_index = {}
+    for row in value["results"]:
+        if (isinstance(row, dict) and type(row.get("index")) is int and type(row.get("id")) is int and row["id"] > 0
+                and 0 <= row["index"] < count):
+            by_index[row["index"]] = row["id"]
+    return [by_index[i] for i in range(count)] if len(by_index) == count else None
+
+
 class Script:
     """프로세스 전체 진행 상태(의도·명령 순번). 요청이 여러 스레드로 와도 한 번씩만 낸다."""
 
-    def __init__(self, plan: dict):
-        self.plan, self.lock = plan, threading.Lock()
+    def __init__(self, plan: dict, origin: str = ""):
+        # origin은 시험 범위 기록에서 명령의 대상 끝점을 가리는 데만 쓴다(계획 사본에 넣지 않는다: 계획 요청 목록 고정 시험이 계획
+        # 안 URL을 모두 요청으로 본다).
+        self.plan, self.origin, self.lock = plan, origin, threading.Lock()
         self.intents_sent = self.commands_sent = 0
         self.proved: set[int] = set()
         self.planner_passed = 0  # planner_error_after까지 정상으로 답한 진단 Planner 요청 수
@@ -280,6 +342,11 @@ class Script:
         # 회차나, 같은 명령이 계획에 두 번 있는데 한 번만 완료된 회차가 목표 달성으로 끝나 거부·대기 중인 요청을 가리지 않게).
         self.command_results: dict[tuple[str, int], tuple[str, bool]] = {}
         self.failed_commands: set[str] = set()  # 한 번이라도 실패하면 남는다(같은 자리를 다른 대화가 덮어도 지워지지 않게)
+        # 시험 범위 기록(계획 coverage_tried): 기록을 시작한 대화·마친 대화·실패한 대화(대화 지문). Planner는 시작한 대화가 모두
+        # 마치고 실패가 없을 때만 목표를 증명한다.
+        self.coverage_pending: set[str] = set()
+        self.coverage_done: set[str] = set()
+        self.coverage_failed: set[str] = set()
         self.counts = {"requests": 0, "exploration": 0, "planner": 0, "worker": 0, "finish": 0, "done": 0, "skipped": 0,
                        "provider_error": 0}
 
@@ -336,6 +403,9 @@ class Script:
             return None
         if not self.plan_commands_completed():
             return None  # 계획 명령이 아직 다 끝나지 않았거나 실패가 있다: 목표를 open으로 둔다
+        if self.plan.get("coverage_tried") and COVERAGE_TOOL in tools and (
+                self.coverage_pending or self.coverage_failed or not self.coverage_done):
+            return None  # 시험 범위 기록이 아직 끝나지 않았거나 실패했다: 그 밖 유형 목표가 거절되니 증명하지 않는다
         calls = _calls(messages)
         last = calls[-1][1] if last_is_result and calls else None
         if not last_is_result or last == PROVE_TOOL:
@@ -355,9 +425,15 @@ class Script:
         return None
 
     def _finish_worker(self, tools: dict, messages: list[dict]) -> tuple[str, dict] | None:
-        """명령을 다 낸 Worker가 그 의도로 고정 관찰 사실 하나를 남긴다(대화마다 한 번)."""
-        if (not self.plan["finish"] or FACT_TOOL not in tools or any(name == FACT_TOOL for _, name in _calls(messages))
-                or not bash_succeeded(messages)):
+        """명령을 다 낸 Worker가 (계획 coverage_tried면 시험 범위를 먼저 기록하고) 그 의도로 고정 관찰 사실 하나를 남긴다(대화마다
+        한 번)."""
+        if not self.plan["finish"] or not bash_succeeded(messages):
+            return None
+        if self.plan.get("coverage_tried") and COVERAGE_TOOL in tools:
+            step = self._coverage_step(tools, messages)
+            if step is not None:
+                return step
+        if FACT_TOOL not in tools or any(name == FACT_TOOL for _, name in _calls(messages)):
             return None
         match = next((m for m in (_INTENT_ID.search(_content(message)) for message in messages
                                   if message.get("role") in ("system", "user")) if m), None)
@@ -367,6 +443,44 @@ class Script:
         arguments = {"intent_id": int(match.group(1))}
         arguments.update({key: value for key, value in FACT_FIELDS.items() if key in properties})
         return FACT_TOOL, arguments
+
+    def _sent_endpoints(self, messages: list[dict]) -> list[tuple[str, str]]:
+        """이 대화에서 완료된 Bash 명령이 실제로 보낸 끝점(메서드, URL), 처음 나온 순서."""
+        endpoints = []
+        for command, ok in bash_outcomes(messages):
+            for endpoint in command_endpoints(command, self.origin) if ok and command and self.origin else []:
+                if endpoint not in endpoints:
+                    endpoints.append(endpoint)
+        return endpoints
+
+    def _coverage_finished(self, key: str, ok: bool) -> None:
+        self.coverage_pending.discard(key)
+        (self.coverage_done if ok else self.coverage_failed).add(key)
+
+    def _coverage_step(self, tools: dict, messages: list[dict]) -> tuple[str, dict] | None:
+        """시험 범위 기록의 다음 도구 호출(insert_assets → record_coverage). 끝났거나 실패했으면 None(사실 기록으로 넘어감)."""
+        key = conversation_key(messages)
+        names = [name for _, name in _calls(messages)]
+        endpoints = self._sent_endpoints(messages)
+        if ASSETS_TOOL not in names:
+            if ASSETS_TOOL not in tools or not endpoints:
+                self._coverage_finished(key, False)  # 끝점을 넣을 길이 없다: 목표는 open으로 남는다
+                return None
+            self.coverage_pending.add(key)
+            return ASSETS_TOOL, {"assets": [{"type": "endpoint", "url": url, "method": method} for method, url in endpoints]}
+        if COVERAGE_TOOL not in names:
+            ids = inserted_asset_ids(_last_result(messages, ASSETS_TOOL), len(endpoints))
+            kinds, tried = coverage_kinds(tools[COVERAGE_TOOL]), self.plan["coverage_tried"]
+            if ids is None or not set(tried) <= set(kinds):
+                self._coverage_finished(key, False)
+                return None
+            entry = {"asset_ids": sorted(set(ids)), "tried": list(tried)}
+            rest = [kind for kind in kinds if kind not in tried]
+            if rest:
+                entry["not_applicable"] = [{"kinds": rest, "reason": COVERAGE_REASON}]
+            return COVERAGE_TOOL, {"entries": [entry]}
+        self._coverage_finished(key, (_last_result(messages, COVERAGE_TOOL) or "").lstrip().startswith(COVERAGE_RECORDED))
+        return None
 
     def _exploration(self, tools: dict, results: int) -> tuple[str, dict] | None:
         # 그 대화의 도구 결과 수가 진행 위치다. 쓸 수 없는 단계(도구 없음)는 건너뛰고 센다.
@@ -492,7 +606,7 @@ def main(argv: list[str] | None = None) -> int:
     except PlanError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    make_server(args.host, args.port, Script(plan)).serve_forever()
+    make_server(args.host, args.port, Script(plan, args.origin)).serve_forever()
     return 0
 
 

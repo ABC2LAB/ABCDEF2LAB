@@ -220,7 +220,9 @@ describe("UrlFindingLive (단독 발견 상세 · 저장 결과)", () => {
     // 클립보드는 화면 밖으로 나가므로 가린다(#975 이동찬 P2) — 토큰 값 · 스크린샷 안내 글은 없다. 화면 증거 칸은 가리지 않는다
     expect(text).not.toContain("synthetic-poc-token");
     expect(text).not.toContain("스크린샷");
-    expect(page).toHaveTextContent("synthetic-poc-token");
+    // 화면은 가리지 않는다 — 단계가 있으면 증거는 요청 보기 창에서 본다(사용자 12/09)
+    fireEvent.click(within(page).getByRole("button", { name: "요청 보기" }));
+    expect(screen.getByRole("dialog", { name: "요청 보기" })).toHaveTextContent("synthetic-poc-token");
     vi.unstubAllGlobals();
   });
 

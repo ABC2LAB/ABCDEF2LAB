@@ -79,6 +79,8 @@ bash install/prepare_targets.sh            # 처음 한 번: NodeGoat 빌드(고
   PG는 DB마다 `pg_dump -Fc`와 비밀번호 뺀 globals, Mongo는 `mongodump --archive --gzip`). 덤프에는 DB 내용(자격·대상 응답)이 그대로 들어가므로
   폴더 0700·파일 0600이고, 덤프 밖(`manifest.json`·출력)에는 서비스·DB 이름·크기·sha256·종료 코드만 남는다. 덤프가 실패하면 내리지 않는다
   (볼륨 그대로, 원인은 `db-dump/manifest.json`). 덤프 없이 내리려면 사람이 정해서 `JINDO_DOWN_WITHOUT_DUMP=1 bash install/down.sh`.
+  체인이 앞 대상 서비스를 멈춰 두므로 멈춘 DB 컨테이너도 잠깐 켜서(준비 기다림 상한 `JINDO_DB_DUMP_START_WAIT`, 기본 120초) 뜨고 다시 멈춘다
+  (manifest 항목에 `was_state`·`restopped`). 켜지 못하거나 준비가 안 되면 실패다.
 - 설치만 띄워 대상 등록·선언까지 확인하려면(회차 없음, 모델 키 안 넣음):
 
 ```bash
@@ -202,6 +204,16 @@ bash b/after.sh <vampi|crapi|nodegoat>
 - 시작 시각
 - 목적
 - 시작 전 검사 결과: 메모리·디스크를 어느 방식(`wsl_powershell_*` / `linux_*`)으로 읽었는지 포함
+- 우리(O) 이미지에만 있는 자원(`o_only_resources`): 원본(B) 이미지에는 없는 자원을 빌드 커밋의 제품 `deploy/product/Dockerfile`에서 읽어 적는다.
+  - 지금은 공개 JWT 서명 비밀 목록 하나다(`jwt_public_secret_list@<출처 고정 커밋 앞 8자>`).
+  - Dockerfile의 한 명령(줄 이음 포함) 안에서 다음이 다 맞을 때만 목록에 넣는다.
+    - 고정 출처 커밋에서 `jwt.secrets.list`를 `curl -o`(`--output`, wget `-O`)로 받은 경로가 있다.
+    - 그 경로가 고정 해시와 짝지어 `sha256sum -c`로 검사된다. 같은 명령에 다른 파일(LICENSE 등)의 해시만 있으면 맞지 않는다.
+    - 그 경로가 `/usr/share/jindo/wordlists/jwt-secrets.txt`로 놓인다. 같은 명령의 `dir=…` 같은 대입은 펼쳐서 비교한다.
+  - Dockerfile이 그 목록을 말하는데 셋 중 하나라도 빠지면, 목록을 비우고 `o_only_resources_unverified`에 적는다.
+  - `e2sandbox/reference_lists.go`는 격리 쪽 경로 상수일 뿐이라 이미지에 목록을 넣지 않는다. 그래서 근거 칸에만 남긴다.
+  - 근거는 `o_only_resources_evidence`에 남는다. 빌드 커밋을 못 읽으면 시작하지 않는다.
+  - 원본(B) 회차는 `b/run.sh`가 세션 폴더에 `run-meta.json`을 쓴다. `side`는 `B`이고, 목록은 짝인 O 커밋 기준이다. `o_only_resources_in_run: false`라서 B 쪽엔 없다는 게 보인다.
 
 결과 폴더에는 대상 응답과 모델 기록이 들어 있다. 저장소에 올리지 않는다.
 
@@ -221,7 +233,8 @@ bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실�
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
-bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴
+bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side면 멈춤, B는 in_run false
+bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 
 ## 8. 같이 쓰는 기계에서

@@ -104,7 +104,7 @@ func evidenceObjectLevel(c db.DiagnosticCandidate) bool {
 
 func storedAttempts(t *testing.T, c db.DiagnosticCandidate, calls []e2runner.TrustedResult, candidates ...db.DiagnosticCandidate) map[string]StoredObservationV2 {
 	t.Helper()
-	rows, err := ProjectTrustedSelectedPicked(c.TaskID, c.RunRef, calls, SelectedEvidenceAttempts(candidates, calls, evidenceObjectLevel, evidenceDeclaredObject))
+	rows, err := ProjectTrustedSelectedPicked(c.TaskID, c.RunRef, calls, SelectedEvidenceAttempts(candidates, calls, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestSelectedEvidenceClaimedRequestNeedsDeclaredObjectPath(t *testing.T) {
 	}
 	candidate, call := evidenceCall(t, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", noPair)
 	pick := func(c db.DiagnosticCandidate, call e2runner.TrustedResult, declared func(string) bool) (EvidencePick, bool) {
-		got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, declared)[call.Call.CallRef]
+		got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, declared)[call.Call.CallRef]
 		return got, ok
 	}
 	if got, ok := pick(candidate, call, evidenceDeclaredObject); !ok || got.By != EvidencePickClaim || got.AttemptRef != "attempt-44" {
@@ -288,7 +288,7 @@ func TestSelectedEvidenceClaimedRequestNeedsDeclaredObjectPath(t *testing.T) {
 		{sequence: 72, method: "GET", status: 200, url: evidenceMeURL},
 	})
 	forged.ClaimedPath = "/me"
-	picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{forged}, []e2runner.TrustedResult{forgedCall}, evidenceObjectLevel, evidenceDeclaredObject)
+	picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{forged}, []e2runner.TrustedResult{forgedCall}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)
 	if len(picks) != 0 {
 		t.Fatalf("선언 밖 주장(후보 49 모양)을 고름: %+v", picks)
 	}
@@ -530,7 +530,7 @@ func TestSelectedEvidenceDuplicateCallRefStoresNothing(t *testing.T) {
 		invalid := call
 		invalid.ProcessDrained = false
 		for _, calls := range [][]e2runner.TrustedResult{{call, invalid}, {call, invalid, invalid}} {
-			picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, calls, evidenceObjectLevel, evidenceDeclaredObject)
+			picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, calls, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)
 			if len(picks) != 0 {
 				t.Fatalf("%s: 중복 CallRef를 골랐음: %+v", name, picks)
 			}
@@ -732,17 +732,17 @@ func TestSameRequestRepeatedConditions(t *testing.T) {
 		{sequence: 6, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
 	}
 	candidate, call := evidenceCall(t, "call-repeat", "bola", requests)
-	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.GroupSize != 2 {
 		t.Fatalf("기준 반복 고르기: %+v", pick)
 	}
 	call.Call.ObservationsTruncated = true
-	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; ok {
+	if pick, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)["call-repeat"]; ok {
 		t.Fatalf("잘린 호출에서 고름: %+v", pick)
 	}
 	// 값 주인 계정 집합은 순서와 상관없이 같으면 같다.
 	requests[1].moreOwners, requests[2].valueOwner, requests[2].moreOwners = []string{evidenceAccountC}, evidenceAccountC, []string{evidenceAccountA}
 	candidate, call = evidenceCall(t, "call-repeat", "bola", requests)
-	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
+	if pick := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)["call-repeat"]; pick.By != EvidencePickPairRepeat || pick.AttemptRef != "attempt-5" {
 		t.Fatalf("값 주인 순서만 다른 반복: %+v", pick)
 	}
 }

@@ -342,3 +342,39 @@ func TestAccessReviewAttemptsRejectMismatch(t *testing.T) {
 		})
 	}
 }
+
+// 역할을 바꾼 읽기 기반 비교(후보 162): '비교한 계정 방향' 줄은 바꾼 뒤 짝과 바꾼 까닭을 적고, 원본 관찰 방향의 역할 고른 까닭
+// (값 주인·요청 계정)은 거꾸로 되므로 적지 않는다. 방향 기록 없이 바꿨다는 값만 있으면 받지 않는다. 문구는 #1249 재상님 확정.
+func TestAccessReviewRolesSwappedDirection(t *testing.T) {
+	const tail = " · 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)"
+	for direction, start := range map[string]string{AccessReadDirectionDeclaration: "선언 방향", AccessReadDirectionObservation: "원본 관찰 방향"} {
+		r := DiagnosticAccessReview{FollowupTaskID: 1, Recorded: true, ReadDirection: direction, OwnerAccountLabel: "tester-b",
+			CrossAccountLabel: "tester-a", RolesSwapped: true}
+		if got := r.DirectionText(); got != start+" · 소유 계정 tester-b · 교차 계정 tester-a"+tail {
+			t.Errorf("%s: %q", direction, got)
+		}
+		if !r.directionValid(AccessClassBOLA) {
+			t.Errorf("%s: 바꾼 기록을 거절", direction)
+		}
+	}
+	if (DiagnosticAccessReview{FollowupTaskID: 1, Recorded: true, RolesSwapped: true}).directionValid(AccessClassBOLA) {
+		t.Error("방향 기록 없는 바꿈을 받음")
+	}
+	if got := (DiagnosticAccessReview{ReadDirection: "guess", OwnerAccountLabel: "tester-b", CrossAccountLabel: "tester-a", RolesSwapped: true}).DirectionText(); got != "" {
+		t.Errorf("모르는 방향인데 문구: %q", got)
+	}
+	in := accessReportFixture()
+	for i := range in.Entries {
+		if r := in.Entries[i].AccessReview; r != nil && r.ReadDirection != "" {
+			r.RolesSwapped = true
+		}
+	}
+	html, err := DiagnosticHTML(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(html), "원본 관찰 방향 · 소유 계정 tester-b · 교차 계정 tester-a"+tail) ||
+		strings.Contains(string(html), "원본 요청 URL 값의 주인") {
+		t.Error("보고서가 바꾼 방향을 그리지 않음")
+	}
+}

@@ -47,6 +47,9 @@ type Planner struct {
 	// dispatch it step-by-step over rounds instead of front-loading it in parallel.
 	todoMu sync.Mutex
 	todos  map[int64]*actool.TodoStore
+
+	// coverageStreaks는 그 밖 유형 목표의 연속 같은 거절 수다(작업 54). 라운드마다 새 ToolSet을 만들어도 이어서 센다.
+	coverageStreaks coverageRefusalStreaks
 }
 
 func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int) *Planner {
@@ -154,6 +157,8 @@ func renderPlannerTodos(items []actool.Todo) string {
 //	            single call (Goals = 本次新增的目标文本，1+ 条；set_goals 支持批量).
 //	"goal_deleted" — the human deleted a goal from 总览的目标管理 (Detail = 被删目标文本).
 //	"goal_edited"  — the human edited a goal from 总览的目标管理 (OldGoal→NewGoal 文本).
+//	"goal_refused" — 진단 Planner의 prove_goal이 그 밖 유형 목표 GoalID를 시험 범위로 거절해 엔진이 다시 깨웠다
+//	            (Detail = 모델에 돌려준 거절 문장, docs/contracts/diagnostic-coverage-record.md §5-1).
 //	"cancelled" — the human deleted intent IntentID (Detail = 删除原因). The intent is
 //	            stopped (not deleted) and the reason is attached to it as a fact.
 type TriggerEvent struct {
@@ -165,6 +170,7 @@ type TriggerEvent struct {
 	OldGoal  string   // Kind=="goal_edited" 专用：修改前的目标文本
 	NewGoal  string   // Kind=="goal_edited" 专用：修改后的目标文本
 	Hints    []string // Kind=="hint" 专用：本次 add_hint 新增的提示文本（1 条或多条）
+	GoalID   int64    // Kind=="goal_refused" 전용: prove_goal이 거절된 목표(거절 문장은 Detail)
 }
 
 // renderTriggers spells out the change(s) that fired this round: for a finished
@@ -195,6 +201,9 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 			b.WriteString(fmt.Sprintf("\n- The human deleted this goal: %s. It has been removed; rejudge the remaining goals and directions (no more intents for it).", ev.Detail))
 		case "goal_edited":
 			b.WriteString(fmt.Sprintf("\n- The human changed a goal from \"%s\" to \"%s\". Adjust exploration directions to the new goal (stop dispatching old directions that no longer apply).", ev.OldGoal, ev.NewGoal))
+		case "goal_refused":
+			// 라운드마다 새 대화라 앞 라운드의 거절 문장이 남지 않는다. 깨운 까닭(거절과 빠진 것)을 그대로 보인다.
+			b.WriteString(fmt.Sprintf("\n- Goal #%d is still open: %s", ev.GoalID, ev.Detail))
 		case "finding":
 			b.WriteString(fmt.Sprintf("\n- The worker of intent #%d (%s) reported a finding: %s", ev.IntentID, intentSummary(ts, ev.IntentID), ev.Detail))
 		case "cancelled":
@@ -304,7 +313,7 @@ Task goal: {{.Goal}}
 1. **The full situation is attached below this prompt** (it is the graph_overview result; no need to call it): task (original title + goal/root node), asset counts, goals + status, open/running/recent_done intents, sites_without_endpoints (sites without endpoints, hinting at directions to explore), facts (count of exploration facts, separate from vulnerabilities), recent_facts ({id,summary,confidence?}).
    - **Scope**: exploration nodes (goals/intents/facts/findings) are for this task only; **the asset graph is shared globally** (one copy across tasks; asset counts are global within scope, not specific to this task). Ignore assets unrelated to this task.
    - **Lineage**: each intent has parents (upstream: which facts or intents it derives from) and yields (downstream: which facts or findings it produced); each recent_facts item has from_intent. Use these to understand which facts came from which direction and whether they can combine into a new direction.
-   - **Negative or doubtful observations** (such as "port closed" or "not injectable" in recent_facts) are worker observations, not verdicts. Before accepting one, check the evidence with node_detail(id). Treat the direction as closed for now only if the evidence is solid, confidence=observed and the means are exhausted. If evidence is missing, it is only "looks like" or "probed once", or confidence=inferred, treat it as [not yet established]; if it is in scope and no other intent covers it, by default dispatch one recheck intent to confirm or refute it (**recheck the same negative direction at most once**; if it is still negative with reasonable evidence, accept the conclusion and don't dispatch again).
+   - **Negative or doubtful observations** (such as "port closed" or "not injectable" in recent_facts) are worker observations, not verdicts. Before accepting one, check the evidence with node_detail(id). Treat the direction as closed for now only if the evidence is solid, confidence=observed and the means are exhausted. If evidence is missing, it is only "looks like" or "probed once", or confidence=inferred, treat it as [not yet established]; if it is in scope and no other intent covers it, by default dispatch one recheck intent to confirm or refute it (**recheck the same negative direction at most once**; if it is still negative with reasonable evidence, accept the conclusion and don't dispatch again). A later fact that shows what an earlier negative fact said did not happen (for example the effect of an earlier test reported as absent) refutes that negative fact: dispatch an intent to preserve the candidate from the later observation, citing both facts.
    - **Call for deeper detail only when needed**: list_facts (paged, newest first, default 20, q filters, before pages, returns total/has_more), list_findings (all vulnerabilities), node_detail(id) (full evidence and detail; lists and recent_facts only give summaries), list_assets (pull: q search, type/company_id/task_id filters, paging, or id/ids directly), asset_neighbors. Assets are shared globally; don't pull everything by default.
 
 2. **Judge goals (core duty)**: the goals field has goals and status. For an unmet goal already proven by a finding or fact, call prove_goal(goal_id, evidence_id, reason) to mark it met. **When the one you mark is the last unmet goal, the system automatically marks the whole task complete**: completion is driven only by individual prove_goal calls; there is no other "complete all" action.
@@ -369,6 +378,16 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
 	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
 	tsx.goalEvidence = E2HTTPGoalEvidenceFrom(ctx)
+	var coverage coverageStore
+	if isE2HTTPPlanning(ctx) {
+		// 그 밖 유형 목표는 시험 범위 기록과 E② 전송 기록으로만 닫는다(작업 54). 자산 저장소나 전송 기록이 없는 문맥이면
+		// 확인 함수가 늘 거절한다.
+		coverage = newCoverageDBStore(ts, as)
+		sent := E2HTTPSentRequestsFrom(ctx)
+		tsx.coverageGoal = func(goalID int64) coverageGoalDecision {
+			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheck(coverage, taskID, sent))
+		}
+	}
 	if origin, _ := ts.OriginFactID(); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
 	}
@@ -387,9 +406,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		if searchErr != nil {
 			return false, "", searchErr
 		}
-		var bound map[string]actool.CoreTool
+		bound := map[string]actool.CoreTool{}
 		if search != nil {
-			bound = map[string]actool.CoreTool{e2HTTPWebSearchToolName: search}
+			bound[e2HTTPWebSearchToolName] = search
+		}
+		if record := newCoverageTool(coverage, taskID, 0, "planner"); record != nil {
+			bound[coverageToolName] = record
 		}
 		selected, selectErr := diagnosisPlannerProfile.selectTools(base, bound, nil)
 		if selectErr != nil {

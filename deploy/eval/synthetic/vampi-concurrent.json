@@ -3,6 +3,7 @@
  "model": "scripted-product:v1",
  "timeout_ms": 60000,
  "finish": "prove_goals",
+ "coverage_tried": ["known_versions"],
  "intents_per_call": 3,
  "exploration": [
   {

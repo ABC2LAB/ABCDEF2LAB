@@ -46,14 +46,16 @@ var diagnosisWorkerProfile = toolProfile{name: "diagnosis_worker", entries: []to
 	{name: "Write", source: bound},
 	{name: "Edit", source: bound},
 	{name: "LS", source: bound},
-	{name: "list_findings", source: fromBase},
+	{name: "list_findings", source: fromBase, description: diagnosisWorkerFindingsDescription},
 	{name: "record_fact", source: fromBase},
 	{name: "insert_assets", source: bound},
 	{name: "list_assets", source: fromBase},
 	{name: "search_all_worker_traces", source: fromBase},
 	{name: "get_worker_trace", source: fromBase},
-	{name: "node_detail", source: fromBase},
+	{name: "node_detail", source: fromBase, description: diagnosisWorkerNodeDetailDescription},
 	{name: "submit_diagnostic_candidate", source: bound},
+	// 시험 범위 기록(작업 54). 자산 저장소가 있는 실행에서만 채운다.
+	{name: "record_coverage", source: bound},
 	// 시험 계정 세션이 있는 실행에만 채운다(C14 refresh_session). 세션 없는 실행(평가 포함)의 도구 목록은 그대로다.
 	{name: "refresh_session", source: bound},
 }}
@@ -70,6 +72,8 @@ var diagnosisPlannerProfile = toolProfile{name: "diagnosis_planner", entries: []
 	// 원본 목록에서 이름으로 바로 고르므로 바인딩과 상관없이 보였고, 12/1 crAPI 실제 회차에서 Planner가 "탐색 결과를
 	// 기다리겠다"며 goal_met을 불러 진단 11건에서 회차가 끝났다. 회차는 의도 소진·예산·시간·목표 증명으로 끝난다.
 	{name: "prove_goal", source: fromBase},
+	// 시험 범위 기록(작업 54). 그 밖 유형 목표의 prove_goal은 이 기록을 본다.
+	{name: "record_coverage", source: bound},
 	// 작업 제어(C27). Planner가 Worker 실행 중에도 돌므로 원본처럼 실행 중 작업을 멈추거나 방향을 고친다. kill_work로
 	// 진행 중 E② 호출이 끊기면 그 intent만 결과 불명으로 끝난다(C01 뒤, 결과 불명 송신은 다시 보내지 않음).
 	{name: "kill_work", source: fromBase}, {name: "steer_work", source: fromBase},
@@ -85,6 +89,19 @@ var diagnosisPlannerProfile = toolProfile{name: "diagnosis_planner", entries: []
 	// 나가고 대상으로 보내지 않는다.
 	{name: "web_search", source: bound},
 }}
+
+// 진단 Worker 판 list_findings·node_detail 설명. 원본 설명은 Worker에 없는 도구(list_facts·graph_overview·asset_neighbors)를
+// 쓰라고 안내한다. 원본 WorkerTools도 진단 Worker 프로필도 그 도구를 주지 않는다(읽기·복기는 Planner 몫). 12/9 흐름 확인
+// 체인(e612e872) VAmPI·NodeGoat에서 Worker가 그 안내대로 list_facts를 불러 모르는 도구 오류가 났다. 동작·스키마는 원본
+// 그대로 두고, Worker에 있는 도구만 가리키게 설명만 바꾼다(작업 63 R3).
+const diagnosisWorkerFindingsDescription = "List [confirmed vulnerabilities] of this task and directly linked tasks (compact: id+task_id+intent_id+vulnclass+severity+summary+state). " +
+	"Linked-task entries carry source_task_id/inherited=true and are read-only. This covers vulnerabilities only; for what other workers observed, " +
+	"use search_all_worker_traces, then get_worker_trace(intent_id); use node_detail(id) for a listed finding's details."
+
+const diagnosisWorkerNodeDetailDescription = "Get details of an [exploration graph node] of this task or a directly linked task by id. " +
+	"Inherited nodes carry source_task_id/inherited=true and are read-only. Only exploration node ids are accepted: the id field from list_findings " +
+	"(not finding_id), intent_id from search_all_worker_traces or get_worker_trace (not a trace step_id), and successful fact ids returned by record_fact; " +
+	"for assets use list_assets."
 
 const diagnosisTaskScopeDescription = "Add test scope to [this task]. In this diagnosis run, scope only widens the asset-coverage denominator and asset membership. " +
 	"It does NOT change which hosts, ports, paths or methods diagnostic requests may reach: the approved diagnosis policy decides that, and requests outside it are refused " +

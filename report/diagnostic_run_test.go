@@ -71,6 +71,10 @@ func TestDiagnosticGoalText(t *testing.T) {
 	if got != want {
 		t.Fatalf("got %q", got)
 	}
+	got = DiagnosticGoalText(&DiagnosticGoals{Total: 2, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"other", "coverage_record_incomplete"}, {"other", "coverage_check_unavailable"}}})
+	if !strings.Contains(got, "그 밖의 유형: 시험 범위 기록 미완(같은 거절 반복)") || !strings.Contains(got, "그 밖의 유형: 시험 범위 확인 불가(같은 거절 반복)") || !strings.Contains(got, "취약점이 없다는 뜻이 아닙니다") {
+		t.Fatalf("시험 범위 미결 줄 %q", got)
+	}
 	if got := DiagnosticGoalText(&DiagnosticGoals{Total: 2, Met: 1, Open: 1}); got != "목표 2개: 달성(계획자 판단) 1 · 판단 불가 0 · 결론 없음 1." {
 		t.Fatalf("미결 없는 줄 %q", got)
 	}
@@ -88,5 +92,39 @@ func TestDiagnosticGoalText(t *testing.T) {
 	html, err = DiagnosticHTML(in)
 	if err != nil || strings.Contains(string(html), "달성(계획자 판단)") {
 		t.Fatal("목표 없이 목표 줄을 씀", err)
+	}
+}
+
+// 시험 범위 반복 거절로 미결이 된 목표는 시험하지 못한 표면(메서드·경로·기록 없는 유형)과 잘린 수를 HTML·DOCX 보고서에
+// 싣는다(작업 54, 최민준 #1240 조건 1). 확인하지 못한 거절은 원인을 싣는다.
+func TestDiagnosticCoverageGapSections(t *testing.T) {
+	goals := &DiagnosticGoals{Total: 2, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"other", "coverage_record_incomplete"}, {"other", "coverage_check_unavailable"}},
+		CoverageGaps: []DiagnosticCoverageGaps{
+			{Class: "other", Reason: "coverage_record_incomplete", Repeats: 3,
+				Uncovered: []DiagnosticCoverageGapSurface{{Method: "GET", Path: "/api/items/42", Missing: []string{"injection", "mass_assignment"}}}, UncoveredTotal: 205,
+				Unsent: []DiagnosticCoverageGapSurface{{Method: "POST", Path: "/api/login"}}, UnsentTotal: 1,
+				Unregistered: []DiagnosticCoverageGapSurface{{Method: "PUT", Path: "/api/orders/7"}, {Method: "POST"}}, UnregisteredTotal: 2},
+			{Class: "other", Reason: "coverage_check_unavailable", Repeats: 3, Cause: "records_unreadable"},
+		}}
+	sections := DiagnosticCoverageGapSections(goals)
+	if len(sections) != 4 || sections[0].Omitted != 204 || len(sections[0].Items) != 1 ||
+		sections[0].Items[0] != "GET /api/items/42 — 기록 없는 유형: 주입(SQL·NoSQL·서버 측 코드·OS 명령), 대량 할당" ||
+		!strings.Contains(sections[0].Title, "시험 범위 기록이 빠진 표면 205개") || !strings.Contains(sections[1].Title, "이 회차 진단 요청이 없는 표면 1개") ||
+		sections[2].Items[0] != "PUT /api/orders/7" || sections[2].Items[1] != "POST (경로를 남기지 않은 요청)" || !strings.Contains(sections[3].Title, "시험 범위 기록 읽기 실패") || len(sections[3].Items) != 0 {
+		t.Fatalf("sections %+v", sections)
+	}
+	if DiagnosticCoverageGapSections(nil) != nil || DiagnosticCoverageGapSections(&DiagnosticGoals{Total: 1, Met: 1}) != nil {
+		t.Fatal("목록 없이 묶음을 만듦")
+	}
+	in := diagnosticFixture()
+	in.Goals = goals
+	html, err := DiagnosticHTML(in)
+	if err != nil || !strings.Contains(string(html), "<li>GET /api/items/42 — 기록 없는 유형") || !strings.Contains(string(html), "이 밖에 204개는 기록 상한을 넘어") {
+		t.Fatalf("html err=%v", err)
+	}
+	docx, err := DiagnosticDOCX(in)
+	doc := string(readWord(t, docx)["word/document.xml"])
+	if err != nil || !strings.Contains(doc, "- POST /api/login") || !strings.Contains(doc, "이 밖에 204개는 기록 상한을 넘어") {
+		t.Fatalf("docx err=%v", err)
 	}
 }

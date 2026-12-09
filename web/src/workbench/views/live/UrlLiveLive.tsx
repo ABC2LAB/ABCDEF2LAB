@@ -70,13 +70,27 @@ import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
+import {
+  HelpTip,
+  InspHead,
+  InspOpenButton,
+  Isec,
+  PaneToggle,
+  useScrollTopOnChange,
+  vulnClassParts,
+} from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
 import { SelectedVerificationCard } from "./candidateVerificationView";
 import { AssetGraphTab } from "./coverageGraphView";
-import { DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
+import {
+  DiagnosticEntryRequests,
+  DiagnosticEntrySections,
+  ModelSentences,
+  stepHeading,
+  summarySentences,
+} from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
 import { PriceCapsLine } from "./PriceCapsLine";
@@ -1362,6 +1376,9 @@ export function Download({ taskId }: { taskId: string }) {
   );
 }
 
+/** 모델이 매긴 위험도는 제안일 뿐 — 패널은 '심각도 근거' 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 근거 밑 */
+const SEVERITY_HELP = "이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.";
+
 /** 발견 상세 (오른쪽). 대시보드도 같이 쓴다. */
 export function FindingDetail({
   e,
@@ -1392,6 +1409,9 @@ export function FindingDetail({
     );
   }
   const o = diagnosticOutcome(e);
+  // 발견 · 근거가 바뀌면 칸 안 상태(요청 보기 창 · 복사 안내 등)를 새로 시작한다. 같은 줄의 형제라 칸마다 앞말을 달리한다
+  // (같은 key 형제는 React 가 옛 칸을 지우지 못해 발견을 바꿀 때마다 칸이 쌓인다)
+  const entryKey = `${taskId}:${e.entry_id}:${e.source_digest}:${e.record?.id ?? 0}:${e.record?.bundle?.input_digest ?? ""}`;
   return (
     <>
       {/* 시안 findingHtml 머리: 유형 · 주소, 제목, 위험도 + 판정 딱지, 엔드포인트 */}
@@ -1417,16 +1437,22 @@ export function FindingDetail({
         }
       />
       {/* ARTEX 발견 상세처럼(사용자 11/17) 칸마다 흰 카드로: 맨 위 상태 카드(ID · 위험도 · 판정 · 유형 · 관련 경로 · 발견 시각,
-          줄마다 구분선 · 값은 오른쪽), 그 아래 AI 분석 · 재현 절차 · 보안 조치 · AI 프롬프트 · 기술 정보 카드.
+          줄마다 구분선 · 값은 오른쪽), 바로 밑 요청 시도 · 응답 관찰(사용자 12/09), 그 아래 선택 검증 · AI 분석 카드.
           ARTEX 와 달리 위험도 · 처리 상태를 여기서 바꾸지 않는다 — 판정은 저장된 E③ 근거만 따른다(절대규칙 3 · 5) */}
       <div className={s.fdet}>
         <StatusCard e={e} save={onFixSaved ? { taskId, onSaved: onFixSaved } : undefined} />
+        {/* 보낸 요청 · 받은 응답은 상태 칸 바로 밑(사용자 12/09) */}
+        <DiagnosticEntryRequests key={`requests:${entryKey}`} task={taskId} entry={e} />
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec t="심각도 근거 · 모델 제안">
-            <p>{e.severity_rationale ?? ""}</p>
-            <p className={s.help}>이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.</p>
+          <Isec>
+            {/* AI 분석과 같게: 근거는 문장마다 · 안내 문장은 제목 옆 (?) 안에(사용자 12/09) */}
+            <div className={cx(s["ai-h"], s.tipline)}>
+              <h3>심각도 근거 · 모델 제안</h3>
+              <HelpTip label="심각도 근거 설명">{SEVERITY_HELP}</HelpTip>
+            </div>
+            <ModelSentences parts={summarySentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}
         {!e.available ? (
@@ -1435,12 +1461,7 @@ export function FindingDetail({
             <span>{e.unavailable_reason}</span>
           </div>
         ) : null}
-        <DiagnosticEntrySections
-          key={`${taskId}:${e.entry_id}:${e.source_digest}:${e.record?.id ?? 0}:${e.record?.bundle?.input_digest ?? ""}`}
-          task={taskId}
-          entry={e}
-          onReload={onReload}
-        />
+        <DiagnosticEntrySections key={`sections:${entryKey}`} task={taskId} entry={e} onReload={onReload} />
       </div>
       {/* 계정별 응답 비교 · 다음 단계('연결 전' 자리)와 분류(머리 유형과 겹침)는 뺐다 — 사용자 11/17 '오른쪽 패널 지저분' */}
     </>
@@ -1660,7 +1681,7 @@ export function FindingPage({
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
             <Isec t="심각도 근거 · 모델 제안">
               <p>{e.severity_rationale ?? ""}</p>
-              <p className={s.help}>이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.</p>
+              <p className={s.help}>{SEVERITY_HELP}</p>
             </Isec>
           ) : null}
         </aside>

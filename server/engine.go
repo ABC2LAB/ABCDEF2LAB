@@ -114,6 +114,7 @@ func (e *Engine) retryableWorkerModelError(reason harness.TerminalReason, err er
 type Engine struct {
 	m                       *Manager
 	debounce                time.Duration
+	refusalWakeClock        refusalWakeClock       // 거절 깨움 시계(nil = 실제 시계, 시험만 넣음)
 	controlledReads         *controlledReadRuntime // installed by Server before any task starts
 	e2HTTP                  *E2HTTPRuntime         // 일반 HTTP는 등록 GET의 상태·승인과 분리한다.
 	firstDiagnosis          bool
@@ -967,6 +968,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	// 触发第一轮规划。之后每次唤醒(边沿/心跳)都重臂 = 距上次任意规划触发的时长。
 	heartbeat := time.NewTimer(interval)
 	defer heartbeat.Stop()
+	// prove_goal 거절 깨움(그 밖 유형 목표의 시험 범위 거절만). 정기 깨움 타이머와 하한은 그대로다.
+	refusals := newPlannerRefusalWaker(e.refusalWakeClock, plannerRefusalWakeSpacing, t, func() bool { return refusalWakeIntentsActive(t) })
+	defer refusals.stop()
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。
 	runRound := func(src string) {
@@ -1030,6 +1034,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		e.touch(t.ID)
 		emit := func(r db.Activity) { e.emitActivity(t, r) }
 		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
+		ectx = agent.WithGoalRefusalHook(ectx, refusals)
 		if ectx.Err() != nil || e.IsDeleting(t.ID) {
 			return
 		}

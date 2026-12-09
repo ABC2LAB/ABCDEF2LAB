@@ -155,12 +155,20 @@ export type AccessClass = {
 
 /**
  * 비교 방향(결정안 §1): declaration 은 선언의 소유·교차 계정 그대로, observation 은 원본 관찰의 값 주인 기록·요청 계정으로 고른 방향.
- * 값 주인 기록은 역할 선택에만 쓰고 소유 근거가 아니다
+ * 값 주인 기록은 역할 선택에만 쓰고 소유 근거가 아니다. rolesSwapped 는 처음 소유로 고른 계정의 응답 소유자 칸이 교차 계정이라
+ * 두 역할을 바꿔 다시 비교했을 때만 참이고, owner·cross 는 바꾼 뒤 짝이다(후보 162)
  */
-export type AccessReadDirection = { direction: "declaration" | "observation"; owner: string; cross: string };
+export type AccessReadDirection = {
+  direction: "declaration" | "observation";
+  owner: string;
+  cross: string;
+  rolesSwapped?: true;
+};
 
 /** 보고서(report/access_class.go DirectionText)와 같은 문구 */
 export function accessDirectionText(d: AccessReadDirection): string {
+  if (d.rolesSwapped)
+    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"} · 소유 계정 ${d.owner} · 교차 계정 ${d.cross} · 역할 바꿈(처음 소유로 본 ${d.cross} 응답의 소유자가 ${d.owner})`;
   if (d.direction === "declaration") return `선언 방향 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross}`;
   return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }
@@ -191,7 +199,10 @@ export function accessClassText(c: AccessClass): string {
 const ACCOUNT_LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 function accessDirectionOf(v: unknown): AccessReadDirection {
-  if (!obj(v) || Object.keys(v).length !== 3) invalid();
+  if (!obj(v)) invalid();
+  // 역할을 바꾼 비교만 roles_swapped 가 있고 늘 true 다(서버 omitempty)
+  const swapped = Object.keys(v).includes("roles_swapped");
+  if (Object.keys(v).length !== (swapped ? 4 : 3) || (swapped && v.roles_swapped !== true)) invalid();
   const { direction, owner_account_label: owner, cross_account_label: cross } = v;
   if (
     (direction !== "declaration" && direction !== "observation") ||
@@ -202,7 +213,7 @@ function accessDirectionOf(v: unknown): AccessReadDirection {
     owner === cross
   )
     invalid();
-  return { direction, owner, cross };
+  return swapped ? { direction, owner, cross, rolesSwapped: true } : { direction, owner, cross };
 }
 
 function accessClassOf(v: unknown): AccessClass | null {
@@ -791,6 +802,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 요청해 주세요.",
   idor_requires_e3: "IDOR 후보는 확정 단계(E③)에서 판정해요.",
   access_control_requires_e3: "접근통제 후보는 프로그램 확정(E③)에서만 판정해요. 모델 검증으로 넘기지 않아요.",
+  // 재현 검증 세션(llm/v2, #1238)은 선택 검증이 필요하다고 남은 후보만 받는다. 문구 초안(재상 확인 대기)
+  candidate_session_not_applicable: "이 후보는 재현 검증 세션 대상이 아니에요(선택 검증이 필요한 후보만 받아요).",
   access_kind_ambiguous: "객체 수준과 기능 수준 표기가 함께 있어 검증 경로를 정할 수 없어요(확인되지 않음).",
   access_review_not_applicable:
     "이 후보는 접근통제(객체 · 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",

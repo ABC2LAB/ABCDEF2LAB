@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -82,6 +83,10 @@ type ToolSet struct {
 	steerWork func(intentID int64, msg string) error
 	// goalEvidence, if set, is asked before prove_goal marks a goal met (E2 diagnosis planner only).
 	goalEvidence E2HTTPGoalEvidence
+	// coverageGoal, if set, is asked before prove_goal marks the other-vulnerability-types goal met (E2 diagnosis planner only,
+	// 작업 54). refusal이 비면 받고, 아니면 모델에 돌려줄 거절 문장이다. unresolved가 있으면 같은 거절이 상한만큼 이어져
+	// 목표를 그 사유로 미결로 닫는다.
+	coverageGoal func(goalID int64) coverageGoalDecision
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -1288,6 +1293,10 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			g, _ := t.ts.ListByKind(db.KindGoal, 100)
+			// 미결로 닫힌 목표의 "시험하지 못한 것" 목록은 모델에 주지 않는다(withoutCoverageGaps).
+			for i := range g {
+				g[i] = withoutCoverageGaps(g[i])
+			}
 			return jsonResult(g)
 		})
 }
@@ -1299,7 +1308,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			"evidence_id": idp("Id of the finding or fact node that proves it"),
 			"reason":      str("Why this evidence satisfies the goal"),
 		}, "goal_id", "evidence_id"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				GoalID     json.RawMessage `json:"goal_id"`
 				EvidenceID json.RawMessage `json:"evidence_id"`
@@ -1327,6 +1336,15 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(refusal), nil
 				}
 			}
+			if t.coverageGoal != nil && goalVulnClass(goalNode.Payload) == GoalClassOtherTypes {
+				if d := t.coverageGoal(goal); d.refusal != "" {
+					if d.unresolved == "" {
+						goalRefused(ctx, goal, d.refusal)
+						return actool.Errorf(d.refusal), nil
+					}
+					return t.closeCoverageGoalUnresolved(ctx, goal, d), nil
+				}
+			}
 			// 근거 연결과 met 변경을 한 트랜잭션으로 저장한다. 저장하지 못했으면 met이라고 답하지 않는다.
 			if err := t.ts.ProveGoal(ev, goal); err != nil {
 				if errors.Is(err, db.ErrGoalNotProvable) {
@@ -1340,32 +1358,69 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				}
 				return actool.Errorf(fmt.Sprintf("saving the proof for goal %d could not be confirmed; check list_goals and call prove_goal again if needed", goal)), nil
 			}
+			goalConcluded(ctx, goal)
 			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
 			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
 			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
-				settled, abandoned := true, 0
-				for _, g := range goals {
-					if g.State == db.GoalStateAbandoned {
-						abandoned++
-					} else if g.State != "met" {
-						settled = false
-						break
-					}
-				}
-				if settled && abandoned == 0 {
-					t.GoalMet = true
-					t.Reason = fmt.Sprintf("목표 %d개가 모두 met 상태다(마지막 트리거: goal %d)", len(goals), goal)
-					return actool.Text(fmt.Sprintf("goal %d marked met; all goals of this task are met, and the task is automatically judged complete", goal)), nil
-				}
-				if settled {
-					t.GoalMet = true
-					t.Reason = fmt.Sprintf("목표 %d개가 모두 결론이 났다(달성 %d, 미결 %d, 마지막 트리거: goal %d)", len(goals), len(goals)-abandoned, abandoned, goal)
-					return actool.Text(fmt.Sprintf("goal %d marked met; every other goal of this task is met or was closed as unresolved by the host, and the task is automatically judged complete", goal)), nil
-				}
+			switch total, abandoned := t.settleGoals(goal); {
+			case total > 0 && abandoned == 0:
+				return actool.Text(fmt.Sprintf("goal %d marked met; all goals of this task are met, and the task is automatically judged complete", goal)), nil
+			case total > 0:
+				return actool.Text(fmt.Sprintf("goal %d marked met; every other goal of this task is met or was closed as unresolved by the host, and the task is automatically judged complete", goal)), nil
 			}
 			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
 		})
+}
+
+// settleGoals는 작업의 모든 목표가 결론(met 또는 abandoned)이면 작업을 끝낸다(GoalMet). 끝냈으면 목표 수와 미결 수를, 아니면
+// 0을 돌려준다. trigger는 이번에 결론이 난 목표다.
+func (t *ToolSet) settleGoals(trigger int64) (total, abandoned int) {
+	goals, err := t.ts.ListByKind(db.KindGoal, 1000)
+	if err != nil || len(goals) == 0 {
+		return 0, 0
+	}
+	for _, g := range goals {
+		if g.State == db.GoalStateAbandoned {
+			abandoned++
+		} else if g.State != "met" {
+			return 0, 0
+		}
+	}
+	t.GoalMet = true
+	if abandoned == 0 {
+		t.Reason = fmt.Sprintf("목표 %d개가 모두 met 상태다(마지막 트리거: goal %d)", len(goals), trigger)
+	} else {
+		t.Reason = fmt.Sprintf("목표 %d개가 모두 결론이 났다(달성 %d, 미결 %d, 마지막 트리거: goal %d)", len(goals), len(goals)-abandoned, abandoned, trigger)
+	}
+	return len(goals), abandoned
+}
+
+// closeCoverageGoalUnresolved는 같은 거절이 상한만큼 이어진 그 밖 유형 목표를 미결(abandoned)로 닫는다(작업 54). 판단
+// 불가이지 '취약점 없음'이 아니다(절대 규칙 5). 닫지 못했거나 이미 결론이 난 목표면 거절만 돌려준다.
+func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d coverageGoalDecision) actool.Result {
+	gaps, err := json.Marshal(d.gaps)
+	if err != nil || d.gaps == nil {
+		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 목록을 만들지 못함", t.ts.ID(), goal)
+		return actool.Errorf(d.refusal)
+	}
+	// 닫기와 "시험하지 못한 것" 목록(회차 기록·보고서가 읽음)을 한 UPDATE로 남긴다(최민준 #1240 조건 1).
+	won, err := t.ts.AbandonOpenGoalWithPayload(goal, d.unresolved, CoverageGapPayloadKey, gaps)
+	if err != nil {
+		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 닫기 실패 오류 유형=%T", t.ts.ID(), goal, err)
+		return actool.Errorf(d.refusal)
+	}
+	if !won {
+		return actool.Errorf(d.refusal)
+	}
+	goalConcluded(ctx, goal) // 닫힌 목표의 남은 거절 깨움은 쓸모가 없다
+	log.Printf("[prove_goal] 회차=%d 그 밖 유형 목표 %d를 미결로 닫음: 같은 거절 %d번, 사유=%s", t.ts.ID(), goal, d.repeats, d.unresolved)
+	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: d.unresolved, GoalClass: "other", Count: d.repeats})
+	text := fmt.Sprintf("%s The same refusal came %d times in a row with no new coverage record and no new diagnostic request in between, so the host closed goal %d as unresolved: "+
+		"its coverage could not be shown in this run, which is not a no-vulnerability result. Don't call prove_goal for it again.", d.refusal, d.repeats, goal)
+	if total, _ := t.settleGoals(goal); total > 0 {
+		text += " Every goal of this task is now met or closed as unresolved, and the task is automatically judged complete."
+	}
+	return actool.Text(text)
 }
 
 func (t *ToolSet) goalMet() actool.CoreTool {

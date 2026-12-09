@@ -61,7 +61,7 @@ Workbench는 `http://127.0.0.1:8787/`, 사용자명은 `ABC2LAB`, 비밀번호�
 
 로그인 이름은 `ABC2LAB`이다. 기존 설치의 비밀번호와 저장된 진단을 그대로 사용하도록 JWT subject·승인 정책의 내부 관리자 식별자 `ARTEX`는 유지한다. 이전 로그인 이름 `ARTEX`는 받지 않는다.
 
-`./install.sh`는 같은 환경변수로 구성 검사·제품 소스 build·`up -d --wait`를 실행한다. `./update.sh`는 검토한 소스에서 같은 절차로 기존 설치를 검증·재사용한다. 비밀번호 복구는 같은 환경변수로 `./reset-password.sh`를 실행해 숨김 입력한다.
+`./install.sh`는 같은 환경변수로 구성 검사·제품 소스 build·`up -d --wait`를 실행한다. `./update.sh`는 검토한 소스에서 같은 절차로 기존 설치를 검증·재사용한다. 이때 설치 서비스가 새 이미지의 DB 스키마 변경(검사 바꾸기·칸·표 추가)과 새 표의 역할 권한을 기존 DB에 적용한다. 기존 진단 행·역할·자격은 유지하고, 설치 입력은 다시 읽지 않는다. 적용에 실패하면 설치 서비스가 `product_update_failed: <고정 사유 코드>`를 남기고 비0으로 끝난다. 새 런타임 컨테이너는 설치 서비스가 성공한 뒤에만 시작하므로 새 이미지가 옛 스키마 위에서 돌지 않는다(#1237). 이미 실행 중인 옛 런타임 컨테이너는 갱신 중에도 DB를 사용할 수 있다. 스키마 적용의 DDL 잠금·옛 코드 호환을 고려해 작업이 없는 유지보수 시간에 갱신한다. 스키마는 멱등이라 원인을 고친 뒤 다시 `./update.sh`를 돌리면 된다. 기존 표의 검사를 바꾸는 스키마 변경은 이름 붙인 `DROP CONSTRAINT IF EXISTS`·`ADD CONSTRAINT`로 적어야 기존 설치에 들어간다. 비밀번호 복구는 같은 환경변수로 `./reset-password.sh`를 실행해 숨김 입력한다.
 
 기존 설치의 DB 역할도 재사용한다. 그래프 조회의 신규 권한이 필요한 설치는 승인된 관리자가 [기존 설치의 조회 권한 점검](../../docs/contracts/product-report-graph-read.md#기존-설치의-조회-권한-점검)으로 조회 역할과 열 권한을 확인한다. 데이터·예산과 기존 설치 형식은 이 업데이트에서 그대로 유지된다.
 
@@ -191,6 +191,8 @@ flowchart LR
 workbench에는 DB·키·제품 상태 볼륨이 없다. preparation netns 안의 TCP 리슨은 preparation·api가 127.0.0.1, workbench가 frontend 망 고정 주소(`172.31.250.12:8787`)뿐이라 모든 인터페이스에 열린 포트가 없다(엔진이 탐색 제어망에 붙어도 그 망에 포트가 열리지 않게 하려는 조건, 계약 §9-1). 호스트 쪽 공개는 그대로 `127.0.0.1:8787`이다. api는 상태 볼륨을 읽기 전용으로 사용한다. preparation만 회차와 영속 상태를 쓴다. 세 서비스는 기존 loopback API 계약 때문에 preparation의 network namespace만 공유한다. PID·capability·rootfs는 분리한다. PostgreSQL과 시험 대상은 내부 control/target 망에 있으며 DB 포트를 공개하지 않는다. 외부 모델 연결은 명시적으로 설치된 보호 정책만 허용한다.
 
 런타임은 UID 1000, read-only rootfs, cap_drop ALL, no-new-privileges다. [준비 서비스 seccomp](seccomp-preparation.json)는 [Docker 기본 정책](https://docs.docker.com/engine/security/seccomp/)의 deny 기본값에 필요한 namespace 조합과 내부 mount·pivot만 추가한다. 원본 Moby profiles commit은 `4b8214fc4971e06172938a1f1554ccff6647ee80`; [라이선스](seccomp-preparation.LICENSE)를 포함한다. Bash helper의 기존 capability 제거·추가 seccomp·네트워크 격리는 유지한다. AppArmor가 별도로 막는 호스트에서는 운영자의 정책 검토가 필요하다.
+
+진단 Bash 격리에는 이미지 빌드 때 넣은 공개 JWT HMAC 서명 비밀 목록 `/usr/share/jindo/wordlists/jwt-secrets.txt`가 읽기 전용으로 보인다. 출처는 [wallarm/jwt-secrets](https://github.com/wallarm/jwt-secrets)(MIT) commit `99e2360ba3357d5d2ddac1f054f003945e82b9bc`의 `jwt.secrets.list`이고, sha256을 확인한 뒤 줄 끝 CR만 뺀다. 같은 디렉터리에 라이선스(`jwt-secrets.LICENSE`)가 있다. 진단 Bash 도구는 Worker에게 잡은 토큰의 서명을 이 목록 전체와 격리 안에서 오프라인으로 대조하라고 안내한다. 대조 자체는 대상에 아무것도 보내지 않는다. 빌드에는 이 파일을 받을 네트워크가 필요하고, 실행 중에는 내려받지 않는다. `/usr/share`의 나머지는 계속 격리 밖이다.
 
 `postgres-data`(DB)와 `product-state`(키·정책·authority·receipt·audit)를 함께 백업하고 권한을 보존한다. `target-tls`는 소유 시험 전용이다. 재기동은 `docker compose down` 후 `docker compose up -d --wait`로 수행한다. `down -v`는 영속 상태를 삭제하므로 복구 절차에 사용하지 않는다. 실행 중 강제 종료는 unknown으로 남으며 자동 재실행하지 않는다. 진행 중인 회차가 없는데 새 시작이 `busy`로 막히면(이전 회차 자원 마감 미확인, C04) 같은 `down`·`up -d --wait` 재기동으로 풀린다. 준비 컨테이너의 init이 바뀐 것을 자원 종료 증거로 쓰며 이전 결과·예약·실행 횟수는 바꾸지 않는다([준비 문서](../../docs/url-diagnosis-preparation.md#c04c33-운영-보완-543-인계)). 완료된 회차는 재기동 후 저장 보고서로 조회한다.
 
