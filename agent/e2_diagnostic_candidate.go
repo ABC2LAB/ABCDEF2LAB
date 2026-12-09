@@ -571,6 +571,7 @@ func diagnosticUTF8Prefix(s string, n int) string {
 
 // 저장 증거는 최대 256KiB다. 모델의 상세 조회가 원문으로 문맥을 채우지 않게 한다.
 func diagnosticNodeResult(n *db.Node) (actool.Result, error) {
+	n = withoutCoverageGaps(n) // 미결 목표의 "시험하지 못한 것" 목록은 모델에 주지 않는다(작업 54).
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(n.Payload, &payload); err != nil {
 		return actool.Errorf("node_payload_invalid"), nil
