@@ -109,7 +109,7 @@ func TestDiagnosticCoverageGapSections(t *testing.T) {
 	sections := DiagnosticCoverageGapSections(goals)
 	if len(sections) != 4 || sections[0].Omitted != 204 || len(sections[0].Items) != 1 ||
 		sections[0].Items[0] != "GET /api/items/42 — 시험하지 않은 유형: 주입(SQL·NoSQL·서버 측 코드·OS 명령), 대량 할당" ||
-		!strings.Contains(sections[0].Title, "시험하지 않은 유형이 남은 표면 205개") || !strings.Contains(sections[1].Title, "이 회차 진단 요청이 없는 표면 1개") ||
+		!strings.Contains(sections[0].Title, "시험하지 않은 유형이 남은 표면 205개") || !strings.Contains(sections[1].Title, "이 회차에 닿은 진단 요청이 없는 표면(보내지 않았거나 모두 형식 거절) 1개") ||
 		sections[2].Items[0] != "PUT /api/orders/7" || sections[2].Items[1] != "POST (경로를 남기지 않은 요청)" || !strings.Contains(sections[3].Title, "시험 범위 기록 읽기 실패") || len(sections[3].Items) != 0 {
 		t.Fatalf("sections %+v", sections)
 	}

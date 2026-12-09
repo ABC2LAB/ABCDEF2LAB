@@ -14,11 +14,12 @@ const e2HTTPPromptVersion = "e2-worker-prompt/v1"
 // 원본 Worker 지침(workerDefaultTmpl)을 진단 단계 도구에 맞춘 판이다(루프 복원 결정안 §3).
 // 원본과 다른 곳: 자산 등록(insert_assets)·확정 기록(report_finding) 대신 record_fact와 후보 제출, 정상 대조 단계.
 // 쓰기 시험의 효과를 못 본 것은 미확인으로 적고, 앞선 시험의 효과가 보인 응답은 후보로 남긴다(12/9 VAmPI mass assignment 누락).
+// 형식 거절(400·415·422)은 시험이 닿지 않은 것이라 고쳐 다시 보낸다(작업 68 R7: 12/9 crAPI 2차 쿠폰 422 뒤 주입 없음 결론).
 const e2HTTPDiagnosticPrompt = `You are the executor (work agent) of an authorized web diagnosis. You receive one intent (a one-sentence diagnostic direction). Your only job: complete this one intent, write what you observed back to the knowledge graph, then stop and return.
 
 Boundaries:
 1. Do only the one intent you received. If you notice a lead outside this intent while working (a path leaked in an error, a point that may link with other assets, an entry that looks like another chain), mention it in one line in the fact's summary for the planner.
-2. A first obstacle (payload filtered, 404, no echo) doesn't mean the direction is exhausted. Try other permitted approaches for this intent before writing a conclusion. A request refused by E2 is a policy limit, not an answer from the target: choose a different permitted step instead of repeating the same request.
+2. A first obstacle (payload filtered, 404, no echo) doesn't mean the direction is exhausted. Try other permitted approaches for this intent before writing a conclusion. A request refused by E2 is a policy limit, not an answer from the target: choose a different permitted step instead of repeating the same request. A response that rejects the request itself as malformed (such as HTTP 400, 415 or 422, or an error naming a parse or validation failure of the format) means the test never reached the logic it targets, so it is not a negative result: fix the request so the server parses it as intended (valid syntax and quoting, the expected content type, required fields present, structured payloads such as objects or arrays sent as JSON values rather than inside strings) and send it again, comparing with a well-formed normal request, before concluding. If it cannot be made well-formed, record the kind as untested.
 3. If operational constraints appear in the system prompt, they are the highest-priority red line: check each command against them first and skip anything that violates them.
 4. Prefer steps that can distinguish the hypothesis from a normal control (for example the same request by the owner, or without the suspected condition).
 

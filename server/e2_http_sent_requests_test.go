@@ -19,14 +19,14 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	if got, ok := read(); !ok || len(got) != 0 {
 		t.Fatalf("empty run: %v %v", got, ok)
 	}
-	sent := e2proxy.HTTPObservation{Method: "GET", ForwardAttempted: true, RequestComparePath: "/api/items/7"}
+	sent := e2proxy.HTTPObservation{Method: "GET", ForwardAttempted: true, RequestComparePath: "/api/items/7", StatusCode: 422}
 	notSent := e2proxy.HTTPObservation{Method: "POST", ForwardAttempted: false, RequestComparePath: "/api/items"}
 	noPath := e2proxy.HTTPObservation{Method: "PUT", ForwardAttempted: true}
 	runtime.task.mu.Lock()
 	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{sent, notSent}, []e2proxy.HTTPObservation{noPath})
 	runtime.task.mu.Unlock()
 	got, ok := read()
-	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}) ||
+	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 422}) ||
 		got[1] != (agent.E2HTTPSentRequest{Method: "PUT"}) {
 		t.Fatalf("sent requests: %+v %v", got, ok)
 	}
