@@ -1,0 +1,14 @@
+{
+ "_note": "원본(B) 회차가 쓰는 대상 이미지 참조(러너 설정 target_image_id·target_stack.services에 적는다). image_ids.sh가 각 참조의 내용 ID를 찾아 image-ids.txt를 쓴다. 계정이 미리 든 이미지(VAmPI 계정·crAPI 환경·계정·차량을 넣은 DB)는 b/target_images.sh가 이 참조로 만든다(만드는 법 b/image_build.json).",
+ "target(vampi)": "abc2lab-practice-vampi:b-accts-1206",
+ "target(crapi-web)": "abc2lab-practice-crapi-crapi-web:20250922",
+ "crapi-postgres": "abc2lab-practice-crapi-postgres:b3-1208-accts",
+ "crapi-mongo": "abc2lab-practice-crapi-mongo:b3-1208-accts",
+ "crapi-mailhog": "abc2lab-practice-crapi-mailhog:b3-1208-env",
+ "crapi-gateway": "abc2lab-practice-crapi-gateway-service:20250922",
+ "crapi-identity": "abc2lab-practice-crapi-identity:b3-1208-env",
+ "crapi-community": "abc2lab-practice-crapi-community:b3-1208-env",
+ "crapi-workshop": "abc2lab-practice-crapi-workshop:b3-1208-env",
+ "target(nodegoat)": "abc2lab-practice-nodegoat:c5cb68a7084e",
+ "nodegoat-mongo": "mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef"
+}

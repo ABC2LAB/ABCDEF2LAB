@@ -74,6 +74,12 @@ type objectValueSources struct {
 	samePage []string
 	// requestedBy는 그 값을 요청 URL에 실은 계정이다. 그 계정이 앞서 보낸 URL의 값은 그 계정 요청의 근거에서 뺀다(정적 경로 단어 거르기).
 	requestedBy []string
+	// requestedPage는 requestedBy와 같은 자리 계정이 그 값을 처음 URL에 실은 요청(메서드·origin·경로·질의)의 키다. 그 요청을
+	// 이미 다른 계정 값으로 셌을 때만 남기고, 아니면 0이다. 같은 계정이 그 요청을 다시 보내면 처음 판정을 그대로 둔다: B가 A 객체
+	// URL을 같은 요청으로 다시 보낼 때 근거가 사라지면, A가 그 URL을 B보다 늦게 같은 세션으로 보낸 호출에서 짝이 서지 않는다(12/9
+	// crAPI 차량 위치: 첫 호출 B 요청은 A 값으로 셌는데 A 요청이 귀속되지 않았고, 다음 호출에서 둘 다 귀속됐을 때 B 요청은
+	// 근거가 비었다). 다른 요청(정적 낱말 /catalog → /catalog/77)과 출처를 정하기 전에 실은 값은 지금처럼 뺀다.
+	requestedPage [][sha256.Size]byte
 	// saturated는 위 계정 목록 하나라도 상한에 닿아 계정을 더 못 넣은 값이다. 어느 계정이 걸러졌어야 하는지 모르므로 이 값은
 	// 누구의 근거도 되지 않는다(놓치는 쪽).
 	saturated bool
@@ -161,7 +167,7 @@ type objectTraffic struct {
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
 //   - 처음 출처를 아직 안 정했거나(요청 URL에서만 봄) 근거 아님으로 정한 값(세션 없는 트래픽, 2xx 세션 없는 요청 URL, 자기 링크).
 //   - 이 요청을 보낸 계정 자신이 처음 출처인 값.
-//   - 이 계정이 앞서 보낸 요청 URL에 실린 값.
+//   - 이 계정이 앞서 보낸 요청 URL에 실린 값. 단 이미 다른 계정 값으로 센 요청을 그대로 다시 보낸 것은 센다(requestedPage).
 //   - 이 계정이 처음 출처 계정과 같은 요청(firstPage)에서 이미 본 값(페이지 장식).
 //   - 출처를 미뤘던 값(요청 URL에 먼저 나옴)인데 이 계정이 자기 요청 본문·받은 응답에서 이미 본 값(메뉴 경로 낱말).
 func (m *objectValues) crossAccountRefs(origin string, components []string, account string) []string {
@@ -170,18 +176,18 @@ func (m *objectValues) crossAccountRefs(origin string, components []string, acco
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.crossAccountRefsLocked(objectValueKeys(origin, components), account)
+	return m.crossAccountRefsLocked(objectValueKeys(origin, components), account, [sha256.Size]byte{})
 }
 
-func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account string) []string {
+// crossAccountRefsLocked의 page는 이 요청의 키다(requestPageKey). 0이면 앞서 URL에 실은 값을 늘 뺀다.
+func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account string, page [sha256.Size]byte) []string {
 	if account == "" {
 		return nil
 	}
 	refs := map[string]bool{}
 	for _, key := range keys {
 		src := m.seen[key]
-		if src == nil || src.first == "" || src.first == account || src.saturated || containsString(src.requestedBy, account) || containsString(src.samePage, account) ||
-			src.deferred && containsString(src.seenBy, account) {
+		if src == nil || !src.countsFor(account) || src.requestedElsewhere(account, page) {
 			continue
 		}
 		refs[src.first] = true
@@ -195,6 +201,22 @@ func (m *objectValues) crossAccountRefsLocked(keys [][sha256.Size]byte, account 
 		out = out[:MaxURLValueAccountRefs]
 	}
 	return out
+}
+
+// countsFor는 requestedBy를 빼고 이 값이 account 요청에서 다른 계정 값으로 셀 수 있는지다.
+func (src *objectValueSources) countsFor(account string) bool {
+	return src.first != "" && src.first != account && !src.saturated && !containsString(src.samePage, account) &&
+		!(src.deferred && containsString(src.seenBy, account))
+}
+
+// requestedElsewhere는 account가 앞서 그 값을 요청 URL에 실었는데, 그게 page와 같은 요청을 다른 계정 값으로 센 것이 아닌지다.
+func (src *objectValueSources) requestedElsewhere(account string, page [sha256.Size]byte) bool {
+	for i, a := range src.requestedBy {
+		if a == account {
+			return src.requestedPage[i] == [sha256.Size]byte{} || src.requestedPage[i] != page
+		}
+	}
+	return false
 }
 
 // remember는 값이 나온 출처를 더한다(url이 아니면 요청 본문 자리로 넣는다). 출처를 아직 안 정한 값이면 정한다: 계정 요청의
@@ -253,7 +275,14 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 		case event.anonymous:
 		case url:
 			if !containsString(src.requestedBy, event.account) {
-				m.addAccountLocked(src, key, &src.requestedBy, event, undoRequestedBy)
+				// URL 자리에서는 위에서 출처·계정 목록을 바꾸지 않으므로, 여기 판정은 이 요청의 crossAccountRefsLocked와 같다.
+				var page [sha256.Size]byte
+				if src.countsFor(event.account) {
+					page = event.page
+				}
+				if m.addAccountLocked(src, key, &src.requestedBy, event, undoRequestedBy) {
+					src.requestedPage = append(src.requestedPage, page)
+				}
 			}
 		case src.first != "" && event.account != src.first &&
 			(event.page == src.firstPage || event.shape != ([sha256.Size]byte{}) && event.shape == src.firstShape) &&
@@ -263,17 +292,18 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 	}
 }
 
-// addAccountLocked는 계정 목록에 계정을 더한다. 상한에 닿아 못 더하면 값을 saturated로 바꾼다.
-func (m *objectValues) addAccountLocked(src *objectValueSources, key [sha256.Size]byte, list *[]string, event *objectValueEvent, kind uint8) {
+// addAccountLocked는 계정 목록에 계정을 더하고 더했는지 돌려준다. 상한에 닿아 못 더하면 값을 saturated로 바꾼다.
+func (m *objectValues) addAccountLocked(src *objectValueSources, key [sha256.Size]byte, list *[]string, event *objectValueEvent, kind uint8) bool {
 	if len(*list) < MaxObjectValueAccounts {
 		*list = append(*list, event.account)
 		event.undo = append(event.undo, objectValueUndo{key, kind})
-		return
+		return true
 	}
 	if !src.saturated {
 		src.saturated = true
 		event.undo = append(event.undo, objectValueUndo{key, undoSaturated})
 	}
+	return false
 }
 
 // undoEventLocked는 processEventLocked가 seen에 한 변경을 거꾸로 되돌린다(뒤 기록부터 부른다).
@@ -289,6 +319,7 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 			delete(m.seen, u.key)
 		case undoRequestedBy:
 			src.requestedBy = src.requestedBy[:len(src.requestedBy)-1]
+			src.requestedPage = src.requestedPage[:len(src.requestedPage)-1]
 		case undoSamePage:
 			src.samePage = src.samePage[:len(src.samePage)-1]
 		case undoDecided:
@@ -313,7 +344,7 @@ func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
 
 func (m *objectValues) processEventLocked(event *objectValueEvent) {
 	if event.includeRefs {
-		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account)
+		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.account, event.page)
 	}
 	m.rememberKeysLocked(event.urlKeys, event, valueInURL)
 	m.rememberKeysLocked(event.requestKeys, event, valueInRequestBody)

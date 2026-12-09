@@ -150,6 +150,39 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 - 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
   `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다(시계가 기준 안이라 넘길 필요가 없었어도 이유는 남는다, `override: false`). 비교 회차는 넘길 수 없다.
 
+## 5-1. 원본(B) 회차 — 원본 대 우리 비교
+
+원본 ARTEX(B)를 같은 대상·같은 모델로 한 번 돌려 우리 쪽(체인) 숫자와 나란히 본다. 공식 회차 절차(`docs/evaluation/official-run.md` 4절)를
+세 대상용으로 고친 것이다. 목적은 `wiring_check`(확인용 회차, 공식 채점에 섞이지 않음)이고, 화면 관찰은 없다.
+
+준비물(저장소 밖):
+- `$JINDO_SECRETS/b-accounts/vampi.json`·`crapi.json`(0600): `{라벨: {아이디 칸, "password"}}`(VAmPI는 `username`, crAPI는 `email`에 `name`·`number`).
+  NodeGoat는 1절의 `nodegoat-accounts.json`을 그대로 쓴다. 칸 이름은 `b/targets.json`. 값은 설정 파일(0600)에만 들어가고 출력되지 않는다.
+- `$JINDO_SECRETS/eval/vocabulary.json`: 평가자가 검토한 분류 매핑(공식 절차의 `findings.vocabulary_path`). 다른 곳이면 `JINDO_B_VOCABULARY`.
+- 대상 이미지(`b/images.json`): 계정이 미리 든 VAmPI 이미지와 계정·A 차량·정비 보고서를 넣은 crAPI 이미지는 0)의 `b/target_images.sh`로
+  만든다(12/6·12/8 손작업을 옮김, 만드는 법 `b/image_build.json`). 이미지가 없으면 `prepare.sh`가 `target_image_missing`으로 멈춘다.
+  crAPI 계정 파일에는 가입에 쓰는 `name`·`number`도 있어야 하고, 서명 키 폴더 `$JINDO_CRAPI_KEYS`(1절)를 identity 이미지에 넣는다.
+
+```bash
+# 0) 대상 이미지(모델 호출 없음, Docker 빌드·컨테이너 있음 — 측정 구간이 아닐 때, 다른 세션에 Docker 사용을 알리고). 이미 있으면 건너뜀(--rebuild)
+bash b/target_images.sh vampi            # 기준 이미지를 망 없이 띄워 계정 둘 가입 → commit → 다시 띄워 로그인 확인
+bash b/target_images.sh crapi            # 환경 이미지(리허설 overlay에만 있는 내부 자격·서명 키) → 내부 망 스택에서 계정·A 차량·보고서
+                                         # → DB 덤프 이미지 → 레포 overlay 환경으로 다시 띄워 로그인·A 차량 확인. 기록 $JINDO_RUNS/b/target-images/
+# 1) 준비(모델 호출 없음, Docker 빌드 있음 — 측정 구간이 아닐 때): 이미지 빌드·도구 면·키·대상별 runner.json·선언
+bash b/prepare.sh <커밋>                 # 결과 $JINDO_RUNS/b/b-<날짜>/, 같은 날 두 번째면 B_DATE=<YYYYMMDD>
+DRY=1 bash b/run.sh vampi                # 모의 진행(모델 호출 없음)
+# 2) 회차(유료, 사용자 지시 뒤에만): 시계 70초 0.5초 안 · 키 한도 · 다른 컨테이너 없음을 보고 시작. 사용 상한 B_USAGE_CAP_USD(기본 4)
+bash b/run.sh <vampi|crapi|nodegoat>
+# 3) 뒤처리(회차 파일만 읽음): B 후보 → 정답 비교 → 엔드포인트 집계 → 요청 지표. 한 단계라도 실패하면 멈추고 산출물을 지운다(다 끝나면 b-after.ok)
+bash b/after.sh <vampi|crapi|nodegoat>
+```
+
+- 비교할 회차는 전부 같은 커밋이어야 한다. 체인을 돌린 커밋으로 `prepare.sh`를 다시 돌린다.
+- 모델은 공식 프로파일 사본에서 식별자만 바꾼다(`B_MODEL`, 기본 Qwen4). 제공자·샘플링은 프로파일 그대로다. 저장소의 공식 프로파일은 그대로 둔다.
+- 상한은 요청 800·3600초(`B_REQUESTS`·`B_SECONDS`)로, 제품 실제 회차와 같게 둔다.
+- 멈추기: `run.sh`에 Ctrl-C 또는 SIGINT·SIGTERM(PID로). 진행 중 회차는 러너가 정리해 시도로 세고, 다음 회차는 시작하지 않는다.
+  두 번째 Ctrl-C는 곧바로 세션을 멈춘다.
+
 ## 6. 결과 폴더에 남는 것
 
 모든 결과 폴더에 `run-meta.json`이 생긴다.
@@ -175,6 +208,9 @@ bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g) 규칙, 조건 하나만 깨져도 의심(13)
+bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
+bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
+bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 ```
 
 ## 8. 같이 쓰는 기계에서

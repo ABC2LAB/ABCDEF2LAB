@@ -172,8 +172,30 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	// A 생성 → B 목록(B 응답에 X) → B /books/v1/X: A.
 	send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"Quartz Atlas"}`)
 	send("GET", "/allowed/v1/books", "synthetic-b", "")
+	firstB := send("GET", "/allowed/v1/books/Quartz%20Atlas", "synthetic-b", "")
+	if refs(firstB) != refA {
+		t.Fatalf("A-created object seen in B's list not counted: %+v", firstB)
+	}
+	// 첫 호출에서 같은 URL을 A로 귀속하지 못해도, 다음 호출의 B·A 짝에는 첫 B 판정이 남아야 한다.
+	send("GET", "/allowed/v1/books/Quartz%20Atlas", "", "")
+	// B가 같은 요청을 다시 보내도 처음 판정(A 값)을 그대로 둔다(12/9 crAPI 차량 위치: 다시 보낸 B 요청의 근거가 비어, A가 같은
+	// URL을 보낸 호출에서 짝이 서지 않았다). 같은 값을 실은 다른 요청은 지금처럼 앞서 URL에 실은 값이라 뺀다.
 	if o := send("GET", "/allowed/v1/books/Quartz%20Atlas", "synthetic-b", ""); refs(o) != refA {
-		t.Fatalf("A-created object seen in B's list not counted: %+v", o)
+		t.Fatalf("B's repeat of the same request lost A's value: %+v", o)
+	}
+	if o := send("GET", "/allowed/v1/books/Quartz%20Atlas", "synthetic-a", ""); o.RequestURLDigest != firstB.RequestURLDigest || refs(o) != "" {
+		t.Fatalf("A's paired request changed URL or gained a foreign value: %+v", o)
+	}
+	if o := send("GET", "/allowed/v1/books/Quartz%20Atlas?view=full", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("value from B's earlier URL counted on another request: %+v", o)
+	}
+	// 출처를 정하기 전에 B가 URL에 실은 값은, A가 뒤에 만든 같은 이름이어도 B의 같은 요청에서 세지 않는다(처음 판정이 '안 셈').
+	if o := send("GET", "/allowed/v1/books/Ember%20Key", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("undecided value counted: %+v", o)
+	}
+	send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"Ember Key"}`)
+	if o := send("GET", "/allowed/v1/books/Ember%20Key", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("value B sent before its origin was decided counted on repeat: %+v", o)
 	}
 	// A 생성 → 세션 없는 목록 → B 요청: A.
 	send("POST", "/allowed/v1/books", "synthetic-a", `{"title":"Cobalt Index"}`)
@@ -196,6 +218,9 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	if o := send("GET", "/allowed/contributions", "synthetic-b", ""); refs(o) != "" {
 		t.Fatalf("menu word counted for B: %+v", o)
 	}
+	if o := send("GET", "/allowed/contributions", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("repeat of B's menu request counted: %+v", o)
+	}
 	if o := send("GET", "/allowed/contributions", "synthetic-a", ""); refs(o) != "" {
 		t.Fatalf("menu word counted for A: %+v", o)
 	}
@@ -216,6 +241,9 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	send("GET", "/allowed/catalog", "synthetic-b", "")
 	if o := send("GET", "/allowed/catalog/77", "synthetic-b", ""); refs(o) != "" {
 		t.Fatalf("word from B's earlier URL counted: %+v", o)
+	}
+	if o := send("GET", "/allowed/catalog/77", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("repeat of a request that was not counted got counted: %+v", o)
 	}
 }
 
@@ -685,8 +713,9 @@ func TestObjectValuesMemoryLimits(t *testing.T) {
 		n.remember("", page, []string{"value-0"}, "seen-"+itoa(i), false, false)
 		n.remember("", page, []string{"value-0"}, "asked-"+itoa(i), false, true)
 	}
-	if src := n.seen[objectValueKey("", "value-0")]; src.first != "acct-0" || len(src.samePage) != MaxObjectValueAccounts || len(src.requestedBy) != MaxObjectValueAccounts {
-		t.Fatalf("accounts cap first=%s same=%d asked=%d", src.first, len(src.samePage), len(src.requestedBy))
+	if src := n.seen[objectValueKey("", "value-0")]; src.first != "acct-0" || len(src.samePage) != MaxObjectValueAccounts ||
+		len(src.requestedBy) != MaxObjectValueAccounts || len(src.requestedPage) != len(src.requestedBy) {
+		t.Fatalf("accounts cap first=%s same=%d asked=%d pages=%d", src.first, len(src.samePage), len(src.requestedBy), len(src.requestedPage))
 	}
 	// 목록이 넘친 값은 누구의 근거도 아니다(걸렀어야 할 계정을 모름).
 	if refs := n.crossAccountRefs("", []string{"value-0"}, "other"); len(refs) != 0 {
@@ -714,6 +743,20 @@ func TestObjectValuesDeferredSeenByOverflowNinthAccount(t *testing.T) {
 	// 넘치기 전 계정도 그대로 빠지고, 값을 보지 않은 다른 계정에도 근거가 되지 않는다.
 	if refs := n.crossAccountRefs("", []string{"contributions"}, "C"); len(refs) != 0 {
 		t.Fatalf("saturated value refs for unseen account %v", refs)
+	}
+}
+
+// 요청 키를 모르는 판정(0)은 같은 요청인지 알 수 없어, 그 계정이 앞서 URL에 실은 값을 늘 뺀다.
+func TestObjectValuesRepeatNeedsRequestKey(t *testing.T) {
+	var m objectValues
+	var unknown [sha256.Size]byte
+	m.remember("", sha256.Sum256([]byte("A /orders")), []string{"order-7"}, "A", false, false)
+	m.remember("", unknown, []string{"order-7"}, "B", false, true)
+	if refs := m.crossAccountRefs("", []string{"order-7"}, "B"); len(refs) != 0 {
+		t.Fatalf("value from B's earlier URL counted without a request key: %v", refs)
+	}
+	if refs := m.crossAccountRefs("", []string{"order-7"}, "C"); strings.Join(refs, ",") != "A" {
+		t.Fatalf("A's value lost for another account: %v", refs)
 	}
 }
 

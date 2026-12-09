@@ -523,7 +523,8 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             st.check("쓰기 메서드(POST) 승인됨", "POST" in text)
 
     token = None
-    if want("5") or want("6"):
+    # 7단계도 저장된 선언을 API로 읽어 소유자 칸을 확인한다(화면의 '현재 선언' 영역은 요약만 보여 종류별 칸이 없다).
+    if want("5") or want("6") or want("7"):
         token = admin_token(values)
         state["target_id"] = target_id(token, origin)
 
@@ -650,7 +651,13 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             st.check("현재 선언에 종류 1개·A·B", "자원 종류 1개" in current and d["owner"] in current and d["cross"] in current)
             st.check("'아직 선언이 없습니다' 아님", "아직 선언이 없습니다" not in current)
             if k.get("owner_path"):
-                st.check("현재 선언에 소유자 ID 칸", k["owner_path"] in current)
+                # 12/9: 화면의 '현재 선언' 영역은 선언자·시각·종류 수·A/B 요약만 보여 종류별 칸(소유자 ID 칸)이 없다 — 화면 글로 보면
+                # 늘 실패했다(12/8·12/9 체인). 저장된 선언을 API로 읽어 그 종류의 read.owner_path가 계획 값과 같은지 본다.
+                status, body = api("GET", f"/api/product/targets/{state['target_id']}/declaration", token=token)
+                types = ((body.get("declaration") if isinstance(body, dict) else None) or {}).get("types") or []
+                stored = {(t or {}).get("type"): ((t or {}).get("read") or {}).get("owner_path") for t in types if isinstance(t, dict)}
+                st.note(f"API GET declaration → {status}, 종류 {sorted(stored, key=str)}")
+                st.check("저장된 선언(API)에 소유자 ID 칸", status == 200 and stored.get(k["name"]) == k["owner_path"])
 
     for idx, (start_step, report_step) in enumerate((("8", "10"), ("15", "16"), ("18", "22"))):
         # 11/30: crAPI 계획처럼 화면 점검 목록(scans)이 없는 계획은 설정 단계만 쓴다(점검 시작은 api_start_wait.py) — 없으면 건너뛴다

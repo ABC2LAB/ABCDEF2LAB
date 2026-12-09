@@ -254,7 +254,8 @@ func TestObjectValuesTailReplayMatchesFullReplay(t *testing.T) {
 		for k, w := range ref.seen {
 			g := m.seen[k]
 			if g == nil || g.first != w.first || g.firstPage != w.firstPage || g.firstShape != w.firstShape ||
-				strings.Join(g.samePage, ",") != strings.Join(w.samePage, ",") || strings.Join(g.requestedBy, ",") != strings.Join(w.requestedBy, ",") {
+				strings.Join(g.samePage, ",") != strings.Join(w.samePage, ",") || strings.Join(g.requestedBy, ",") != strings.Join(w.requestedBy, ",") ||
+				fmt.Sprint(g.requestedPage) != fmt.Sprint(w.requestedPage) || len(g.requestedPage) != len(g.requestedBy) {
 				t.Fatalf("seed %d: source differs: %+v vs %+v", seed, g, w)
 			}
 		}
