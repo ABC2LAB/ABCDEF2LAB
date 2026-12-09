@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/candidateverify"
+	"github.com/Autumn-27/artex/claimverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/responseevidence"
 )
@@ -61,6 +62,8 @@ type CandidateEvidenceReview struct {
 	NegativeReason  string                        `json:"negative_blocked_reason,omitempty"`
 	// Claim은 v2의 주장별 근거 충분성 검사 결과다. v1 판정 재조회에는 없다.
 	Claim *candidateClaimReview `json:"claim,omitempty"`
+	// Facts는 v3의 사전 등록 사실 검토다(범용 세션만). v1·v2 판정에는 없다.
+	Facts *claimverify.FactReview `json:"facts,omitempty"`
 }
 
 // candidateClaimReview는 주장 범주에 필요한 사실과 실제로 관찰된 사실이다. 관찰 사실은 원본과 모든 재현에 공통인 것만 센다.
@@ -103,6 +106,13 @@ func sourceRefOf(row candidateverify.StoredObservationV2) candidateVerificationS
 
 // followupRole은 계획 행동의 종류로 역할을 정한다. 저장 관찰 평가(계획 없음)의 독립 관찰은 같은 기능의 재현이다.
 func followupRole(c CandidateAssessmentContext, row candidateverify.StoredObservationV2) responseevidence.Role {
+	if c.Session != nil {
+		// 세션의 역할은 승인된 라운드 계획이 정한다. 재현으로 정해지지 않은 관찰은 재현으로 세지 않는다.
+		if c.Session.Roles[sourceRefOf(row)] == claimverify.RoleReproduction {
+			return responseevidence.RoleReproduction
+		}
+		return responseevidence.RoleNormalControl
+	}
 	for i, action := range c.Plan.Actions {
 		if row.Source.Observation.RuleRef == fmt.Sprintf("candidate-llm-%d", i+1) && action.Kind == "normal_control" {
 			return responseevidence.RoleNormalControl
@@ -148,6 +158,10 @@ var reproductionBreaking = map[string]bool{responseevidence.DiffStatus: true, re
 
 // reviewCandidateEvidence는 원본·재현·정상 대조 근거를 비교하고 결정적 권고 허용 여부를 정한다. 판본은 c.EvidenceGate를 따른다.
 func reviewCandidateEvidence(c CandidateAssessmentContext) *CandidateEvidenceReview {
+	if c.EvidenceGate == candidateEvidenceGateV3 {
+		// v3은 새 세션에만 있고 늘 근거 봉투를 요구한다(옛 회차 예외 없음).
+		return reviewCandidateEvidenceV3(c)
+	}
 	if !candidateEvidenceGateActive(c) {
 		return nil
 	}

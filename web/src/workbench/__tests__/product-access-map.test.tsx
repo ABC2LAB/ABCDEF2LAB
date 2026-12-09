@@ -362,6 +362,20 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     expect(counts.querySelector("[data-tally='no_verdict']")).toBeNull();
   });
 
+  it("읽기 기반 확정 칸(#1198 뒤 서버가 보냄)도 응답을 버리지 않고 확정으로 그린다", async () => {
+    const raw = withCell("completed", 1, (c) => {
+      c.oracle_reason_codes = ["policy_deny_resolved", "read_subjects_member_verified", "object_owner_data_exposed"];
+    });
+    expect(parse(raw).cells[1].verdict?.oracleReasonCodes).toContain("read_subjects_member_verified");
+    serve(raw);
+    render(<ProductAccessMapSection taskId={raw.task_id} active />);
+    const table = await screen.findByRole("table", { name: /제품 접근통제 격자/ });
+    expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
+    expect(screen.getByTestId("product-map-counts").querySelector("[data-tally='confirmed']")).toHaveTextContent(
+      "취약 확정 1",
+    );
+  });
+
   it("합계 칩은 저장된 판정 불가와 판정 없는 칸을 합치지 않는다", async () => {
     serve(cases.interrupted_suspected);
     render(<ProductAccessMapSection taskId={cases.interrupted_suspected.task_id} active />);

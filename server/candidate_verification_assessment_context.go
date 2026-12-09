@@ -28,6 +28,9 @@ type CandidateAssessmentContext struct {
 	// EvidenceGate는 이 판정에 적용하는 응답 근거 게이트 판본이다. 새 검증은 최신 판본, 재조회는 저장된 판정에 적힌 판본("" = v1 이전
 	// 의미)을 쓴다. 재조회가 새 정책으로 옛 판정 의미를 바꾸지 않게 한다.
 	EvidenceGate string
+	// Session은 범용 검증 세션(llm/v2)의 가설과 후속 관찰 역할이다. 있을 때만 게이트 v3을 쓴다. llm/v1 문맥에는 없다
+	// (docs/contracts/selected-candidate-generic-verification.md).
+	Session *CandidateSessionEvidence
 }
 
 func ReadCandidateAssessmentContext(ctx context.Context, pool *sql.DB, requestID int64) (CandidateAssessmentContext, error) {
