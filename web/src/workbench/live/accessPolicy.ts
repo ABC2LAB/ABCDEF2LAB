@@ -116,8 +116,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
-  // TODO(최민준): 재상님 문구 확인(STATUS 열린 결정 7 — 정책 질문 다시 엶)
-  anonymous_open_policy_needed: "로그인 없이도 열려서, 선언만으로는 확정하지 않고 이 경로의 정책을 다시 여쭤요",
+  anonymous_open_policy_needed: "로그인 없이도 열려요 — 이 경로의 정책을 다시 정해 주세요",
   function_not_read_only: "이 기능이 조회 전용인지 확인되지 않음(조회 전용 기능만 비교함)",
   function_data_path_unobserved:
     "확인한 관리자 전용 데이터 위치가 이 후보의 원본 응답 구조에 없음(위치를 다시 골라 주세요)",

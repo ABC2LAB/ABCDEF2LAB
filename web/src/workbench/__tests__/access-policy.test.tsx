@@ -346,7 +346,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     render(<AccessPolicyBox task="9" entryId="candidate-23" />);
     const box = await screen.findByRole("region", { name: "권한 정책 확인" });
     expect(within(box).getByText("정책 확인 필요")).toBeInTheDocument();
-    expect(box.textContent).toContain("로그인 없이도 열려서, 선언만으로는 확정하지 않고 이 경로의 정책을 다시 여쭤요");
+    expect(box.textContent).toContain("로그인 없이도 열려요 — 이 경로의 정책을 다시 정해 주세요");
     expect(within(box).getByRole("button", { name: "소유자만 볼 수 있어요" })).toBeInTheDocument();
   });
 
