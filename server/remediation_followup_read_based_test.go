@@ -64,13 +64,19 @@ func (f *readFollowupTarget) requests() []string {
 // readFollowupLease는 후속 전용 E② 실행과 두 계정 세션, 그리고 실행이 남긴 결과 사건으로 답하는 Host 검증 대역이다.
 func readFollowupLease(t *testing.T, origin string) (*E2HTTPRunOptions, remediationFollowupAuth, []byte) {
 	t.Helper()
+	return readFollowupLeaseBudget(t, origin, 80)
+}
+
+// readFollowupLeaseBudget은 readFollowupLease와 같고 실행 예산(대상 요청 수)만 정한다.
+func readFollowupLeaseBudget(t *testing.T, origin string, requests uint64) (*E2HTTPRunOptions, remediationFollowupAuth, []byte) {
+	t.Helper()
 	now := time.Now()
 	ledger, err := budget.New(budget.Limits{MaxApprovals: 1, MaxRequestsPerApproval: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
 	grant := budget.Grant{Key: budget.Key{TaskRef: "task", BudgetRef: "budget"}, Binding: budget.Binding{PolicyRef: "policy", ResetRef: "reset"},
-		MaxRequests: 80, ValidFrom: now.Add(-time.Minute), ValidUntil: now.Add(time.Hour)}
+		MaxRequests: requests, ValidFrom: now.Add(-time.Minute), ValidUntil: now.Add(time.Hour)}
 	if err := ledger.Register(grant, now); err != nil {
 		t.Fatal(err)
 	}

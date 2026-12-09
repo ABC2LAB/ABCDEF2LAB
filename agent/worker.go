@@ -327,6 +327,8 @@ func renderWorkerGraphOverview(data map[string]any) string {
 	// 那条意图、别追未覆盖的点」的职责边界相悖 → 从 worker 视图里剔除。data 是本次 worker
 	// 专属的新 map，删键不影响 planner。
 	delete(data, "coverage")
+	// method_gaps(발견 경로에 아직 안 보낸 메서드)도 Planner가 다음 의도를 고르는 신호라 Worker 보기에서 뺀다(B 12번).
+	delete(data, "method_gaps")
 	dropCoverageGaps(data)
 	b, err := json.Marshal(data)
 	if err != nil {

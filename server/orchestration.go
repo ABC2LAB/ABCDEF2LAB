@@ -499,7 +499,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
 	s.seedReporterAgent()             // 预置「보고서 작성」agent + 工具绑定 + finding 触发器(一次性)
-	s.reseedBuiltinPrompts()          // 기존 DB의 내장 프롬프트를 현재 기본값으로 올린다(1회)
+	s.reseedBuiltinPrompts()          // 기존 DB의 내장 프롬프트 중 프로그램이 쓴 옛 기본값을 현재 기본값으로 올린다(기동마다)
 	s.upgradeReporterTriggerMessage() // 기존 DB의 reporter 트리거 문구를 영어로 올린다(1회)
 	s.seedFindingTrafficTools()       // 增加可选证据参数及只读证据工具，保留用户配置
 	s.seedFindingWorkflowTools()
@@ -639,10 +639,12 @@ func (s *Server) unbindGoalMetDefault() {
 	_ = s.m.pg.SetSetting(flag, "true")
 }
 
-// reseedBuiltinPrompts 는 기존 DB의 내장 에이전트 프롬프트를 현재 코드 기본값으로 올린다.
-// SeedPromptIfEmpty 는 비어 있을 때만 넣으므로 기존 설치에는 옛 중국어 본문이 남는다. 새 버전을
-// 덧붙여 전환하되 알려진 옛 기본값만 교체하고 운영자가 편집한 현재 본문은 보존한다. 전부 성공해야
-// 플래그를 세운다. 일시적인 DB 오류로 옛 프롬프트에 머물지 않고 다음 기동 때 다시 시도하기 위해서다.
+// reseedBuiltinPrompts 는 기존 DB의 내장 에이전트 프롬프트를 현재 코드 기본값으로 올린다. 기동마다 돈다.
+// SeedPromptIfEmpty 는 비어 있을 때만 넣으므로, 처음 시드한 뒤 코드 기본값이 바뀌어도 기존 설치에는 시드 때 본문이
+// 남아 그 뒤의 지침 개선이 닿지 않았다. 그래서 현재 버전을 프로그램이 썼으면(시드·복원·갱신, db.PromptAuthorSystem)
+// 운영자가 고치지 않은 옛 기본값으로 보고 새 버전을 덧붙여 올린다. 운영자가 화면에서 저장한 본문은 보존한다.
+// 언어 변경 전 옛 기본값과 정확히 같은 본문은 작성자 기록이 없을 때만 1회 올린다(플래그). 전부 성공해야 플래그를 세워,
+// 일시적인 DB 오류로 옛 프롬프트에 머물지 않고 다음 기동 때 다시 시도한다.
 func (s *Server) reseedBuiltinPrompts() {
 	const flag = "builtin_prompts_english_v1"
 	v, _, err := s.m.pg.GetSetting(flag)
@@ -650,19 +652,15 @@ func (s *Server) reseedBuiltinPrompts() {
 		log.Printf("[prompts] 플래그 읽기 실패: %v", err)
 		return
 	}
-	if v == "true" {
-		return
-	}
-	seeds := agent.BuiltinPromptSeeds()
-	seeds["reporter"] = agent.ReporterDefaultPrompt
+	legacyPending := v != "true"
 	done := true
-	for key, tmpl := range seeds {
-		if err := s.reseedPrompt(key, tmpl); err != nil {
+	for key, tmpl := range builtinPromptDefaults() {
+		if err := s.reseedPrompt(key, tmpl, legacyPending); err != nil {
 			log.Printf("[prompts] %s 프롬프트 갱신 실패: %v", key, err)
 			done = false
 		}
 	}
-	if !done {
+	if !legacyPending || !done {
 		return
 	}
 	if err := s.m.pg.SetSetting(flag, "true"); err != nil {
@@ -670,9 +668,18 @@ func (s *Server) reseedBuiltinPrompts() {
 	}
 }
 
-// reseedPrompt 는 알려진 옛 기본값과 정확히 같을 때만 새 기본값 버전을 넣는다.
-// 에이전트 행이 없으면 할 일이 없다. 나중에 만들어질 때 최신 기본값으로 심긴다.
-func (s *Server) reseedPrompt(key, tmpl string) error {
+// builtinPromptDefaults 는 코드 기본값이 있는 에이전트의 현재 기본 본문이다. 내장 시드에 보고서 작성·재검증 에이전트를 더한다
+// (둘 다 프로그램이 따로 시드한다).
+func builtinPromptDefaults() map[string]string {
+	seeds := agent.BuiltinPromptSeeds()
+	seeds["reporter"] = agent.ReporterDefaultPrompt
+	seeds[db.FindingRetestAgentKey] = agent.RetesterDefaultPrompt
+	return seeds
+}
+
+// reseedPrompt 는 현재 본문을 프로그램이 썼거나(legacy가 참이면) 작성자 기록 없는 옛 기본값과 정확히 같을 때만
+// 새 기본값 버전을 넣는다. 에이전트 행이나 본문이 없으면 할 일이 없다. 나중에 시드될 때 최신 기본값으로 심긴다.
+func (s *Server) reseedPrompt(key, tmpl string, legacy bool) error {
 	a, err := s.m.pg.GetAgentByKey(key)
 	if err != nil {
 		return err
@@ -680,21 +687,28 @@ func (s *Server) reseedPrompt(key, tmpl string) error {
 	if a == nil {
 		return nil
 	}
-	cur, err := s.m.pg.CurrentPrompt(a.ID)
+	cur, author, err := s.m.pg.CurrentPromptWithAuthor(a.ID)
 	if err != nil {
 		return err
 	}
-	if cur == tmpl {
+	if cur == "" || cur == tmpl {
 		return nil
 	}
-	if !isLegacyPromptDefault(key, cur) {
+	legacyBody := ""
+	if legacy && author == "" && isLegacyPromptDefault(key, cur) {
+		legacyBody = cur
+	}
+	if author != db.PromptAuthorSystem && legacyBody == "" {
 		log.Printf("[prompts] %s 사용자 프롬프트 유지", key)
 		return nil
 	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+	ver, err := s.m.pg.RefreshPromptToDefault(a.ID, tmpl, legacyBody)
+	if err != nil {
 		return err
 	}
-	log.Printf("[prompts] %s 프롬프트를 현재 기본값으로 갱신", key)
+	if ver > 0 {
+		log.Printf("[prompts] %s 프롬프트를 현재 기본값으로 갱신", key)
+	}
 	return nil
 }
 

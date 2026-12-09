@@ -726,6 +726,20 @@ func (d *DB) PromptVars(agentID int64) ([]PromptVar, error) {
 	return out, rows.Err()
 }
 
+// PromptAuthorSystem은 프로그램이 쓴 프롬프트 버전(내장 기본값 시드·복원·갱신)의 작성자다. 화면 저장은 "ui"로 남는다.
+// 기동 때 현재 버전의 작성자가 이 값이면 운영자가 고치지 않은 기본값으로 보고 현재 코드 기본값으로 올린다.
+const PromptAuthorSystem = "system"
+
+// CurrentPromptWithAuthor는 현재 본문과 그 버전을 쓴 주체(updated_by)를 돌려준다. 버전이 없으면 둘 다 빈 문자열이다.
+func (d *DB) CurrentPromptWithAuthor(agentID int64) (template, author string, err error) {
+	var tmpl, by sql.NullString
+	err = d.QueryRow(`SELECT p.template_text, p.updated_by FROM agents a JOIN agent_prompts p ON p.id=a.current_prompt_id WHERE a.id=$1`, agentID).Scan(&tmpl, &by)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	return tmpl.String, by.String, err
+}
+
 // CurrentPrompt returns the agent's active template text ("" if none set yet).
 func (d *DB) CurrentPrompt(agentID int64) (string, error) {
 	var tmpl sql.NullString
@@ -741,21 +755,52 @@ func (d *DB) CurrentPrompt(agentID int64) (string, error) {
 // SeedTool's first-insert-only philosophy: a user's edited prompt is never
 // clobbered on restart. Idempotent — a no-op once any version exists.
 func (d *DB) SeedPromptIfEmpty(agentID int64, tmpl string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var cur sql.NullInt64
-	if err := d.QueryRow(`SELECT current_prompt_id FROM agents WHERE id=$1`, agentID).Scan(&cur); err != nil {
+	if err := tx.QueryRow(`SELECT current_prompt_id FROM agents WHERE id=$1 FOR UPDATE`, agentID).Scan(&cur); err != nil {
 		return err
 	}
 	if cur.Valid {
 		return nil // already seeded or user-edited → leave it
 	}
-	_, err := d.SavePrompt(agentID, tmpl, "내장 기본값", "system")
-	return err
+	if _, err := savePromptVersion(tx, agentID, tmpl, "내장 기본값", PromptAuthorSystem); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ResetPromptToDefault appends the code-default template as a new version and
 // points current at it — the explicit "恢复为内置默认" action.
 func (d *DB) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
-	return d.SavePrompt(agentID, tmpl, "내장 기본값으로 복원", "system")
+	return d.SavePrompt(agentID, tmpl, "내장 기본값으로 복원", PromptAuthorSystem)
+}
+
+// RefreshPromptToDefault는 프로그램이 쓴 현재 본문을 새 기본값으로 올린다.
+// legacyBody는 작성자 기록이 없는 옛 기본값과 정확히 일치할 때만 허용한다.
+// 에이전트 행을 잠근 뒤 다시 확인해 다른 서버의 UI 저장을 덮지 않는다.
+func (d *DB) RefreshPromptToDefault(agentID int64, tmpl, legacyBody string) (int, error) {
+	tx, err := d.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var cur, author sql.NullString
+	if err := tx.QueryRow(`SELECT p.template_text, p.updated_by FROM agents a LEFT JOIN agent_prompts p ON p.id=a.current_prompt_id WHERE a.id=$1 FOR UPDATE OF a`, agentID).Scan(&cur, &author); err != nil {
+		return 0, err
+	}
+	if !cur.Valid || cur.String == "" || cur.String == tmpl ||
+		!(author.String == PromptAuthorSystem || (!author.Valid && legacyBody != "" && cur.String == legacyBody)) {
+		return 0, nil
+	}
+	ver, err := savePromptVersion(tx, agentID, tmpl, "내장 기본값 갱신", PromptAuthorSystem)
+	if err != nil {
+		return 0, err
+	}
+	return ver, tx.Commit()
 }
 
 // SavePrompt appends a new version and points current_prompt_id at it.
@@ -765,6 +810,19 @@ func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	// 버전 번호 계산과 현재 본문 변경을 갱신 작업과 직렬화한다.
+	var id int64
+	if err := tx.QueryRow(`SELECT id FROM agents WHERE id=$1 FOR UPDATE`, agentID).Scan(&id); err != nil {
+		return 0, err
+	}
+	ver, err := savePromptVersion(tx, agentID, template, note, by)
+	if err != nil {
+		return 0, err
+	}
+	return ver, tx.Commit()
+}
+
+func savePromptVersion(tx *sql.Tx, agentID int64, template, note, by string) (int, error) {
 	var ver int
 	if err := tx.QueryRow(`SELECT COALESCE(max(version),0)+1 FROM agent_prompts WHERE agent_id=$1`, agentID).Scan(&ver); err != nil {
 		return 0, err
@@ -777,7 +835,7 @@ func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
 	if _, err := tx.Exec(`UPDATE agents SET current_prompt_id=$1 WHERE id=$2`, pid, agentID); err != nil {
 		return 0, err
 	}
-	return ver, tx.Commit()
+	return ver, nil
 }
 
 type PromptVersion struct {

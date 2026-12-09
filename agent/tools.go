@@ -621,6 +621,12 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 			}
 		}
 	}
+	// 발견한 경로에 아직 안 보낸 승인 메서드(B 12번). 진단 Planner 문맥에만 제안 함수가 있다.
+	if block, err := t.methodGapsBlock(ctx); err != nil {
+		gaps.miss("메서드 시도 내역", err, "method_gaps")
+	} else if block != nil {
+		out["method_gaps"] = block
+	}
 	gaps.attach(out)
 	return out
 }

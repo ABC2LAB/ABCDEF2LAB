@@ -222,20 +222,36 @@ func followupVerifiedLogin(ctx context.Context, lease *E2HTTPRunOptions, result 
 // budget을 참으로 둔다. 그래야 ④가 미송신(request_not_sent)이 아니라 예산 소진(budget_exhausted)으로 판정한다.
 func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, label, bindingRef, path string,
 	inspect func(*http.Response, []byte), refs *[]db.FollowupAuditRef, budget *bool) followup.Step {
-	var step followup.Step
-	if lease == nil || lease.sessionStore == nil || !validSelectedExactPath(path) {
-		return step
+	if lease == nil || lease.sessionStore == nil || label == "" || bindingRef == "" {
+		return followup.Step{}
 	}
 	session, err := lease.sessionStore.BoundSession(lease.Execution.Snapshot().Scope.RunRef, label, bindingRef)
-	if err != nil {
+	if err != nil || len(session) == 0 {
+		return followup.Step{}
+	}
+	return followupSend(ctx, lease, origin, path, session, e2proxy.ProgramFollowupRead, inspect, refs, budget)
+}
+
+// followupAnonymousReadStep은 인증 없이 열림 이행점검의 세션 없는 조회다(결정안 unauthenticated-owner-data-decision §3-6). 등록
+// 계정 세션을 꺼내지 않고 빈 헤더로 E② 세션 없는 후속 조회(followup_anonymous_read)로 보낸다. E②는 그 호출에 자격 헤더가 있거나
+// 등록 계정으로 귀속되면 보내지 않는다.
+func followupAnonymousReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, path string,
+	inspect func(*http.Response, []byte), refs *[]db.FollowupAuditRef, budget *bool) followup.Step {
+	return followupSend(ctx, lease, origin, path, http.Header{}, e2proxy.ProgramFollowupAnonymousRead, inspect, refs, budget)
+}
+
+func followupSend(ctx context.Context, lease *E2HTTPRunOptions, origin, path string, header http.Header, kind e2proxy.ProgramCallKind,
+	inspect func(*http.Response, []byte), refs *[]db.FollowupAuditRef, budget *bool) followup.Step {
+	var step followup.Step
+	if lease == nil || lease.Execution == nil || !validSelectedExactPath(path) {
 		return step
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 	if err != nil {
 		return step
 	}
-	request.Header = session
-	call, err := lease.Execution.BeginFollowupCall(ctx, e2proxy.ProgramFollowupRead, "followup-read")
+	request.Header = header
+	call, err := lease.Execution.BeginFollowupCall(ctx, kind, "followup-read")
 	if err != nil {
 		return step
 	}
@@ -250,7 +266,7 @@ func followupReadStep(ctx context.Context, lease *E2HTTPRunOptions, origin, labe
 	step = followup.Step{Sent: receipt.ForwardAttempted, Unknown: receipt.Reason == e2proxy.Unknown,
 		ResponseComplete: receipt.ResponseComplete, Truncated: receipt.ResponseTruncated, Status: receipt.StatusCode}
 	if sendErr == nil && closeErr == nil {
-		step.AuditComplete = followupVerifiedReceipt(ctx, lease, receipt, e2proxy.ProgramFollowupRead, refs)
+		step.AuditComplete = followupVerifiedReceipt(ctx, lease, receipt, kind, refs)
 	}
 	return step
 }
@@ -277,11 +293,18 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 			evidence.CrossIdentity.Matches = auth.ownerExpected != "" && auth.crossExpected != "" && auth.ownerExpected != auth.crossExpected && crossSubject == auth.crossExpected
 			if evidence.OwnerIdentity.Matches && evidence.CrossIdentity.Matches &&
 				evidence.OwnerIdentity.AuditComplete && evidence.CrossIdentity.AuditComplete {
+				// label이 비면 세션 없는 조회다(인증 없이 열림 계획에서만).
 				read := func(label, binding string) followup.Read {
 					var normal oracle.CheckState
 					var present bool
 					var digest, owner string
-					step := followupReadStep(ctx, lease, origin, label, binding, p.Path,
+					send := func(inspect func(*http.Response, []byte)) followup.Step {
+						if label == "" {
+							return followupAnonymousReadStep(ctx, lease, origin, p.Path, inspect, &refs, &evidence.BudgetExhausted)
+						}
+						return followupReadStep(ctx, lease, origin, label, binding, p.Path, inspect, &refs, &evidence.BudgetExhausted)
+					}
+					step := send(
 						func(resp *http.Response, body []byte) {
 							if p.ReadBased {
 								normal, owner, present, digest = e2proxy.InspectFollowupObjectRead(resp, body, e2proxy.FollowupObjectSpec{
@@ -290,7 +313,7 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 								return
 							}
 							normal, present, digest = e2proxy.InspectFollowupRead(resp, body, p.Read.DataPath, p.Read.StatusPath, p.Read.NormalValue, p.MarkerField, key)
-						}, &refs, &evidence.BudgetExhausted)
+						})
 					// 읽기 기반 계획: 응답의 소유자 칸이 이 실행에서 신원을 확인한 소유 계정의 값과 같은지다(A 응답이면 그 객체가 여전히
 					// A 것, B 응답이면 B가 받은 것이 A의 객체). 표식 계획에서는 쓰지 않는다.
 					return followup.Read{Step: step, Normal: normal, FieldPresent: present, FieldDigest: digest,
@@ -299,8 +322,16 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 				evidence.Owner = read(p.OwnerLabel, auth.ownerBinding)
 				// 소유 계정이 원래 객체를 정상으로 읽지 못했으면(읽기 기반은 소유자 칸 확인 포함) 교차 조회를 보내지 않는다. 판정은
 				// 확인 못 함이다(고쳐짐이 아니다).
-				if evidence.Owner.AuditComplete && evidence.Owner.Normal == oracle.StateYes && evidence.Owner.FieldPresent &&
-					(!p.ReadBased || evidence.Owner.OwnerMatches) {
+				ownerRead := evidence.Owner.AuditComplete && evidence.Owner.Normal == oracle.StateYes && evidence.Owner.FieldPresent &&
+					(!p.ReadBased || evidence.Owner.OwnerMatches)
+				// 인증 없이 열림 계획: 세션 없는 조회를 먼저 보내고, 막혔을 때(401·403·404)만 교차 조회로 간다. 세션 없는 조회가
+				// 열렸거나 모호하면 판정은 교차 조회 없이 정해지므로 보내지 않는다(조치 하나 10건 상한, 여유 없음).
+				if ownerRead && p.AnonymousRead {
+					anonymous := read("", "")
+					evidence.Anonymous = &anonymous
+					ownerRead = anonymous.AuditComplete && (anonymous.Status == 401 || anonymous.Status == 403 || anonymous.Status == 404)
+				}
+				if ownerRead {
 					evidence.Cross = read(p.CrossLabel, auth.crossBinding)
 					if evidence.Cross.AuditComplete && (evidence.Cross.Status == 401 || evidence.Cross.Status == 403 || evidence.Cross.Status == 404) {
 						recheck, digest := identity(p.CrossLabel, auth.crossBinding)
@@ -330,9 +361,11 @@ func runRemediationFollowupItem(ctx context.Context, lease *E2HTTPRunOptions, or
 // followupPlanComparable은 계획이 비교할 칸을 갖췄는지다. 표식 계획은 표식 칸이 있어야 한다. 읽기 기반 계획(결정안
 // docs/remediation-followup-read-based-decision.md)은 표식 칸이 없고 소유자 칸·소유자 전용 칸이 있어야 하며, 계획 경로가 그
 // 종류 조회 틀과 객체 ID로 다시 만든 경로와 글자 그대로 같아야 한다(객체 ID가 질의 값인 종류·이스케이프가 필요한 ID는 받지 않는다).
+//
+// 세션 없는 조회(AnonymousRead)는 읽기 기반 계획에만 있다.
 func followupPlanComparable(p followup.Plan) bool {
 	if !p.ReadBased {
-		return p.MarkerField != "" && len(p.OwnerOnlyFields) == 0
+		return p.MarkerField != "" && len(p.OwnerOnlyFields) == 0 && !p.AnonymousRead
 	}
 	exact, raw := e3contract.ObjectPath(p.Read.PathTemplate, p.ObjectID)
 	return p.MarkerField == "" && p.Read.OwnerPath != "" && p.Read.IDQuery == "" && len(p.OwnerOnlyFields) > 0 &&
