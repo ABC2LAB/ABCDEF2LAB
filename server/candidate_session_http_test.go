@@ -292,6 +292,22 @@ VALUES($1,$2,$3,'delegation-session-api-test',$4,9,6,1000000,1000000,0,900)`, id
 	if ops := endpoint.take(); len(ops) != 0 {
 		t.Fatalf("refused decisions scheduled work: %v", ops)
 	}
+	// 승인 대기 중 설정을 끄면 결정도 실행 예약도 남기지 않는다.
+	flag = "0"
+	expect(invoke(http.MethodPost, sessionPath+"/decision", fmt.Sprintf(`{"plan_digest":%q,"decision":"approved"}`, plan.Digest)),
+		409, "candidate_session_disabled")
+	var decisionRows int
+	if err := pool.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_verification_round_decisions
+		WHERE request_id=$1 AND round=$2`, a.ID, plan.Round).Scan(&decisionRows); err != nil || decisionRows != 0 {
+		t.Fatalf("disabled approval wrote a decision: %d %v", decisionRows, err)
+	}
+	if ops := endpoint.take(); len(ops) != 0 {
+		t.Fatalf("disabled approval scheduled work: %v", ops)
+	}
+	if got := sessionOf(a.ID).Latest.State; got != "awaiting_approval" {
+		t.Fatalf("disabled approval changed session state: %s", got)
+	}
+	flag = "1"
 	approved := invoke(http.MethodPost, sessionPath+"/decision", fmt.Sprintf(`{"plan_digest":%q,"decision":"approved"}`, plan.Digest))
 	if approved.Code != 200 || !strings.Contains(approved.Body.String(), `"execution_start":"scheduled"`) {
 		t.Fatalf("approve: %d %s", approved.Code, approved.Body.String())
@@ -299,10 +315,15 @@ VALUES($1,$2,$3,'delegation-session-api-test',$4,9,6,1000000,1000000,0,900)`, id
 	if ops := endpoint.take(); len(ops) != 1 || ops[0] != "candidate_session_execute:"+a.ID+":"+plan.Digest {
 		t.Fatalf("execution not scheduled for the plan digest: %v", ops)
 	}
+	// 이미 승인된 계획의 같은 결정 재시도는 설정을 끈 뒤에도 같은 실행 키로 복구된다.
+	flag = "0"
 	if repeat := invoke(http.MethodPost, sessionPath+"/decision", fmt.Sprintf(`{"plan_digest":%q,"decision":"approved"}`, plan.Digest)); repeat.Code != 200 {
 		t.Fatalf("idempotent approval: %d %s", repeat.Code, repeat.Body.String())
 	}
-	_ = endpoint.take()
+	if ops := endpoint.take(); len(ops) != 1 || ops[0] != "candidate_session_execute:"+a.ID+":"+plan.Digest {
+		t.Fatalf("approved retry changed execution key: %v", ops)
+	}
+	flag = "1"
 	expect(invoke(http.MethodPost, sessionPath+"/decision", fmt.Sprintf(`{"plan_digest":%q,"decision":"rejected"}`, plan.Digest)), 409, "verification_already_decided")
 	if got := sessionOf(a.ID); got.Latest.State != "approved" || got.Latest.ApprovalRef == "" {
 		t.Fatalf("approved history: %+v", got.Latest)

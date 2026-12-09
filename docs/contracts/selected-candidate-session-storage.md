@@ -117,7 +117,7 @@ analysis_ready(r) → assessing(r, 운영자 답 뒤 재검토, 대상 요청 �
 
 관리 API(`product_api`)는 세션 기록을 쓰고 실행 역할 작업을 예약만 한다. 대상 송신·모델 호출을 직접 하지 않는다. 송신 여부는 실행 역할의 E②·감독이 실행 직전에 다시 정한다.
 
-**켜기 설정** `JINDO_SELECTED_VERIFY_SESSION`(관리 API 환경 변수). `1`·`true`면 켬, 없음·빈 값·`0`·`false`면 끔(기본), 그 밖 값은 `503 candidate_session_config_invalid`(조용히 켜거나 끄지 않음). 꺼져 있으면 새 진행(요청 만들기·계획·승인·재검토)만 `409 candidate_session_disabled`이고 취소·거절·업무 답·조회는 받는다. 켜는 시점은 팀이 정하고, 켜려면 관리자가 Compose로 관리 API 컨테이너에 값을 넘긴다(이 PR은 Compose를 바꾸지 않음).
+**켜기 설정** `JINDO_SELECTED_VERIFY_SESSION`(관리 API 환경 변수). `1`·`true`면 켬, 없음·빈 값·`0`·`false`면 끔(기본), 그 밖 값은 `503 candidate_session_config_invalid`(조용히 켜거나 끄지 않음). 꺼져 있으면 새 진행(요청 만들기·계획·승인·재검토)만 `409 candidate_session_disabled`이고 취소·거절·업무 답·조회는 받는다. 이미 승인된 라운드의 같은 승인 재시도와 재시작 복구는 새 승인으로 보지 않고 기존 계획 digest의 실행 예약을 같은 키로 다시 보낸다. 진행 중 세션까지 멈추려면 취소한다. 켜는 시점은 팀이 정하고, 켜려면 관리자가 Compose로 관리 API 컨테이너에 값을 넘긴다(이 PR은 Compose를 바꾸지 않음).
 
 | 경로 | 본문 | 하는 일 |
 |---|---|---|
