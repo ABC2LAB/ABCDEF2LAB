@@ -22,11 +22,14 @@ const (
 	CandidateSessionOutputInvalid    = "session_model_output_invalid"
 	CandidateSessionProposalRejected = "session_proposal_rejected"
 	CandidateSessionStateUnavailable = "session_state_unavailable"
+	CandidateSessionScopeChanged     = "session_scope_changed"
 )
 
 var (
 	// ErrCandidateSessionMoved는 세션이 이 일꾼 밖에서 이미 다음 상태(취소 등)로 갔다는 뜻이다. 실패를 새로 쓰지 않는다.
 	ErrCandidateSessionMoved = errors.New("candidate_session_moved")
+	// ErrCandidateSessionBoundary는 현재 후보가 E③·접근통제 경계 밖으로 옮겨졌다는 뜻이다. 상태 자체는 아직 진행 중이므로 실패 사건으로 닫는다.
+	ErrCandidateSessionBoundary = errors.New(CandidateSessionScopeChanged)
 	// ErrCandidateSessionOutput은 모델 출력이 제안 형식이 아니라는 뜻이다(다시 묻지 않고 실패로 끝냄).
 	ErrCandidateSessionOutput = errors.New(CandidateSessionOutputInvalid)
 	// ErrCandidateSessionProposal은 제안이 판본·결속 규칙을 어겼다는 뜻이다(다시 묻지 않고 실패로 끝냄).
@@ -112,9 +115,44 @@ FROM diagnostic_candidate_verification_reviews r WHERE r.request_id=$1 ORDER BY 
 func CandidateSessionCurrent(ctx context.Context, pool *sql.DB, step CandidateSessionStep) error {
 	var latest int
 	var state string
-	if ctx == nil || pool == nil || pool.QueryRowContext(ctx, `SELECT step,process_state FROM diagnostic_candidate_verification_events
-WHERE request_id=$1 ORDER BY step DESC LIMIT 1`, step.RequestID).Scan(&latest, &state) != nil || latest != step.Step || state != step.State {
+	if ctx == nil || pool == nil || step.RequestID <= 0 {
+		return ErrCandidateSession
+	}
+	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return ErrCandidateSession
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT step,process_state FROM diagnostic_candidate_verification_events
+WHERE request_id=$1 ORDER BY step DESC LIMIT 1`, step.RequestID).Scan(&latest, &state); err != nil {
+		return ErrCandidateSession
+	}
+	if latest != step.Step || state != step.State {
 		return ErrCandidateSessionMoved
+	}
+	if err := candidateSessionModelBoundaryCurrent(ctx, tx, step.RequestID); err != nil {
+		return err
+	}
+	if tx.Commit() != nil {
+		return ErrCandidateSession
+	}
+	return nil
+}
+
+// 모델 송신·결론 저장에는 현재 후보 경계를 다시 적용한다. 이력 재구성은 과거 기록을 읽을 수 있어야 하므로 이 검사는 실행
+// 경계에만 둔다.
+func candidateSessionModelBoundaryCurrent(ctx context.Context, tx *sql.Tx, requestID int64) error {
+	original, err := readCandidateSessionOriginalTx(ctx, tx, requestID)
+	if err != nil {
+		return ErrCandidateSession
+	}
+	candidate := original.Candidate
+	linkedE3, err := candidateClaimedByE3(ctx, tx, original.TaskID, candidate.ID)
+	if err != nil {
+		return ErrCandidateSession
+	}
+	if ownershipIDORCandidate(candidate) || CandidateAccessPolicyKind(candidate) != "" || linkedE3 {
+		return ErrCandidateSessionBoundary
 	}
 	return nil
 }
@@ -156,7 +194,7 @@ func (o CandidateSessionOutcome) Next() string { return o.Transition.Next }
 
 // DecideCandidateSessionStep은 모델 출력을 해석·검사해 다음 단계를 정한다(저장 없음). view는 이번 모델 호출 사건을 쓴 뒤 읽은
 // 세션이라 사용량에 이번 호출이 들어 있다. 그래서 Decide의 예산 검사가 다음 검토 호출을 늘 남겨 둔다.
-func DecideCandidateSessionStep(view CandidateSessionView, raw []byte, budget claimverify.Budget, now time.Time) (CandidateSessionOutcome, error) {
+func DecideCandidateSessionStep(view CandidateSessionView, raw []byte, budget claimverify.Budget, scope CandidateSessionScope, now time.Time) (CandidateSessionOutcome, error) {
 	proposal, err := claimverify.ParseRoundProposal(raw, view.Original.Candidate.ID)
 	if err != nil {
 		return CandidateSessionOutcome{}, ErrCandidateSessionOutput
@@ -172,6 +210,29 @@ func DecideCandidateSessionStep(view CandidateSessionView, raw []byte, budget cl
 		t.Next, t.Reason, t.Actions = claimverify.NextConclude, blocked, nil
 		t.Conclusion = &claimverify.Conclusion{Verdict: claimverify.VerdictInsufficient, Reason: blocked,
 			NormalExplanation: t.Hypothesis.NormalHypothesis, Limitations: proposal.Limitations, Sources: []claimverify.Ref{}}
+	}
+	// 지금 대상 범위 밖 행동은 검토 단계에서 빼고 사유를 전이에 남긴다. 다음 모델 입력이 그 사유를 보고 범위 안에서 다시 제안한다.
+	// 다 빠지면 엔진의 쓸 행동 없음 규칙처럼 판단 불가로 끝낸다(같은 검토에서 모델을 다시 부르지 않는다: 호출 하나 = 검토 하나).
+	if t.Next == claimverify.NextPlanRound {
+		var kept []claimverify.ProposedAction
+		for _, a := range t.Actions {
+			if scope.allows(a) {
+				kept = append(kept, a)
+				continue
+			}
+			for i := range proposal.Actions {
+				if proposal.Actions[i].Key() == a.Key() {
+					t.Dropped = append(t.Dropped, claimverify.DroppedAction{Index: i, Reason: ReasonActionOutsideScope})
+					break
+				}
+			}
+		}
+		t.Actions = kept
+		if len(t.Actions) == 0 {
+			t.Next, t.Reason = claimverify.NextConclude, ReasonActionOutsideScope
+			t.Conclusion = &claimverify.Conclusion{Verdict: claimverify.VerdictInsufficient, Reason: ReasonActionOutsideScope,
+				NormalExplanation: t.Hypothesis.NormalHypothesis, Limitations: proposal.Limitations, Sources: []claimverify.Ref{}}
+		}
 	}
 	out := CandidateSessionOutcome{Proposal: proposal, Transition: candidateSessionTransition{Transition: t, Budget: budget, Usage: state.Usage}}
 	if t.Next != claimverify.NextConclude {
@@ -267,6 +328,10 @@ func CompleteCandidateSessionStep(ctx context.Context, pool *sql.DB, step Candid
 	}
 	if latest.Step != step.Step || latest.State != step.State || latest.Round != step.Round {
 		return ErrCandidateSessionMoved
+	}
+	// 모델 호출 중 E③ 결속·후보 종류가 바뀌었으면 출력과 결론을 저장하지 않는다.
+	if err := candidateSessionModelBoundaryCurrent(ctx, tx, step.RequestID); err != nil {
+		return err
 	}
 	var calls, reviews, currentRevision int
 	var usedInput, usedOutput, usedCost int64
