@@ -139,7 +139,7 @@ type DiagnosticCoverageGaps struct {
 	UnregisteredTotal    int
 }
 
-// DiagnosticCoverageGapSurface는 표면(메서드·경로) 하나와 기록이 빠진 유형이다.
+// DiagnosticCoverageGapSurface는 표면(메서드·경로) 하나와 시험하지 않은 유형이다. 기록이 없는 유형과 untested로 적힌 유형을 같이 담는다.
 type DiagnosticCoverageGapSurface struct {
 	Method, Path string
 	Missing      []string
@@ -205,13 +205,13 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 							kinds = append(kinds, k)
 						}
 					}
-					item += " — 기록 없는 유형: " + strings.Join(kinds, ", ")
+					item += " — 시험하지 않은 유형: " + strings.Join(kinds, ", ")
 				}
 				sec.Items = append(sec.Items, item)
 			}
 			out = append(out, sec)
 		}
-		surfaces("시험 범위 기록이 빠진 표면", c.Uncovered, c.UncoveredTotal)
+		surfaces("시험하지 않은 유형이 남은 표면", c.Uncovered, c.UncoveredTotal)
 		surfaces("시도함으로 기록했지만 이 회차 진단 요청이 없는 표면", c.Unsent, c.UnsentTotal)
 		surfaces("endpoint 자산 없이 보낸 진단 요청", c.Unregistered, c.UnregisteredTotal)
 	}
