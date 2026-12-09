@@ -123,7 +123,8 @@
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
-`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`)이고, 정책·대기 사유가
+`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
+`anonymous_open_policy_needed`)이고, 정책·대기 사유가
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
 `admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
 기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.
