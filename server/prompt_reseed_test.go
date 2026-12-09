@@ -166,6 +166,45 @@ func TestReseedBuiltinPromptsRefreshesProgramWrittenOldDefault(t *testing.T) {
 	}
 }
 
+// 새 설치가 SeedPromptIfEmpty로 심은 기본값도 다음 버전 기동에서 새 코드 기본값으로 올라야 한다.
+func TestReseedBuiltinPromptsRefreshesSeededOldDefault(t *testing.T) {
+	s, pg := newPromptReseedServer(t)
+	seedPrompts(pg)
+	a, err := pg.GetAgentByKey("planner")
+	if err != nil || a == nil {
+		t.Fatalf("planner agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pg.ResetPromptToDefault(a.ID, agent.BuiltinPromptSeeds()["planner"]); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pg.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	const olderDefault = "built-in planner body from an earlier installation"
+	if err := pg.SeedPromptIfEmpty(a.ID, olderDefault); err != nil {
+		t.Fatal(err)
+	}
+	if cur, author, err := pg.CurrentPromptWithAuthor(a.ID); err != nil || cur != olderDefault || author != db.PromptAuthorSystem {
+		t.Fatalf("seeded default: author=%q err=%v", author, err)
+	}
+	if err := pg.SetSetting("builtin_prompts_english_v1", "true"); err != nil {
+		t.Fatal(err)
+	}
+
+	s.reseedBuiltinPrompts()
+
+	cur, author, err := pg.CurrentPromptWithAuthor(a.ID)
+	if err != nil || cur != agent.BuiltinPromptSeeds()["planner"] || author != db.PromptAuthorSystem {
+		t.Fatalf("seeded old default not refreshed: author=%q err=%v", author, err)
+	}
+	versions, err := pg.ListPromptVersions(a.ID)
+	if err != nil || len(versions) < 2 || versions[1].Template != olderDefault || versions[0].Note != "내장 기본값 갱신" {
+		t.Fatalf("seeded old default not kept in version history: err=%v", err)
+	}
+}
+
 // 기동 갱신은 내장 시드에 더해 따로 시드하는 보고서 작성·재검증 에이전트의 기본값도 본다.
 func TestBuiltinPromptDefaultsCoverSeparatelySeededAgents(t *testing.T) {
 	got := builtinPromptDefaults()
