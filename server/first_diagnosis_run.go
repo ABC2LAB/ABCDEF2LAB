@@ -485,7 +485,7 @@ type diagnosisRunResponse struct {
 }
 
 // diagnosisRunGoals는 목표 결론별 수다. 달성은 계획자 판단, 미결은 프로그램이 이룰 수 없다고 닫은 목표(판단 불가),
-// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·unknown)별 수다.
+// 열린 목표는 결론이 나지 않은 목표다. 미결 사유는 고정 어휘(test_accounts_unavailable·coverage_record_incomplete·coverage_check_unavailable·unknown)별 수다.
 type diagnosisRunGoals struct {
 	Total             int            `json:"total"`
 	Met               int            `json:"met"`

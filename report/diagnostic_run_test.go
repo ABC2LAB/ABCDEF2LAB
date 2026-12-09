@@ -71,6 +71,10 @@ func TestDiagnosticGoalText(t *testing.T) {
 	if got != want {
 		t.Fatalf("got %q", got)
 	}
+	got = DiagnosticGoalText(&DiagnosticGoals{Total: 2, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"other", "coverage_record_incomplete"}, {"other", "coverage_check_unavailable"}}})
+	if !strings.Contains(got, "그 밖의 유형: 시험 범위 기록 미완(같은 거절 반복)") || !strings.Contains(got, "그 밖의 유형: 시험 범위 확인 불가(같은 거절 반복)") || !strings.Contains(got, "취약점이 없다는 뜻이 아닙니다") {
+		t.Fatalf("시험 범위 미결 줄 %q", got)
+	}
 	if got := DiagnosticGoalText(&DiagnosticGoals{Total: 2, Met: 1, Open: 1}); got != "목표 2개: 달성(계획자 판단) 1 · 판단 불가 0 · 결론 없음 1." {
 		t.Fatalf("미결 없는 줄 %q", got)
 	}

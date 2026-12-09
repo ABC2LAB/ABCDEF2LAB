@@ -127,6 +127,14 @@ func (r *E2HTTPRuntime) closeUnresolvableGoals(ctx context.Context, t *e2HTTPRun
 // taskGoalConclusion은 작업 목표 하나의 결론이다(진단 로그 run_summary·보고서가 같은 값으로 센다).
 type taskGoalConclusion struct{ state, class, reason string }
 
+// unresolvedGoalReasons는 프로그램이 목표를 미결로 닫는 사유 어휘다. 계정 부족(이 파일)과 그 밖 유형 목표의 시험 범위 확인
+// 반복 거절(agent prove_goal, 작업 54)이다. 진단 로그 사유 어휘·보고서 문구와 같은 값이다.
+var unresolvedGoalReasons = map[string]bool{
+	unresolvedReasonTestAccounts:            true,
+	agent.GoalUnresolvedCoverageIncomplete:  true,
+	agent.GoalUnresolvedCoverageUnavailable: true,
+}
+
 // readTaskGoalConclusions는 작업의 목표를 id 순으로 읽는다. 미결(abandoned) 사유가 비었거나 어휘 밖이면 unknown이다.
 func readTaskGoalConclusions(ctx context.Context, q firstDiagnosisQuerier, task int64) ([]taskGoalConclusion, error) {
 	rows, err := q.QueryContext(ctx, `SELECT n.state, COALESCE(n.blocked_reason,''), COALESCE(n.payload->>'vulnclass','') FROM tasks t
@@ -141,7 +149,7 @@ func readTaskGoalConclusions(ctx context.Context, q firstDiagnosisQuerier, task 
 		if err := rows.Scan(&state, &reason, &vulnClass); err != nil {
 			return nil, err
 		}
-		if state == db.GoalStateAbandoned && reason != unresolvedReasonTestAccounts {
+		if state == db.GoalStateAbandoned && !unresolvedGoalReasons[reason] {
 			reason = "unknown"
 		}
 		out = append(out, taskGoalConclusion{state: state, class: goalLogClass(vulnClass), reason: reason})

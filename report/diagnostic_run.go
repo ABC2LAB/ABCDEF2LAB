@@ -128,7 +128,12 @@ type DiagnosticGoals struct {
 type DiagnosticUnresolvedGoal struct{ Class, Reason string }
 
 var goalClassText = map[string]string{"idor": "IDOR", "access_control": "접근통제", "other": "그 밖의 유형"}
-var goalReasonText = map[string]string{"test_accounts_unavailable": "인증 가능한 시험 계정 부족"}
+var goalReasonText = map[string]string{
+	"test_accounts_unavailable": "인증 가능한 시험 계정 부족",
+	// 그 밖 유형 목표의 시험 범위 확인이 같은 거절로 이어져 닫힘(agent prove_goal, 작업 54).
+	"coverage_record_incomplete": "시험 범위 기록 미완(같은 거절 반복)",
+	"coverage_check_unavailable": "시험 범위 확인 불가(같은 거절 반복)",
+}
 
 // DiagnosticGoalText는 목표 결론 한 줄이다. 목표가 없으면 빈 값이다. 미결은 시험하지 못한 것이라 '취약점 없음'으로 읽지
 // 않게 문구에 적는다(절대 규칙 5).
