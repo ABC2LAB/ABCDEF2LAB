@@ -87,6 +87,15 @@ func TestRedactMasksPasswordInEveryDSNForm(t *testing.T) {
 	if got := Redact("postgres://artex@h/artex?password=" + secret + "&sslmode=disable;bad"); got != redactedDSN {
 		t.Errorf("읽지 못한 URL 질의: %q", got)
 	}
+	for _, malformed := range []string{
+		"password secret host=x", // '='가 없으면 password 값의 첫 글자도 로그에 남기지 않는다.
+		"host=h password='a'b",
+		"host=h password='a'b=foo", // 따옴표 바로 뒤의 다음 키 모양도 허용하지 않는다.
+	} {
+		if got := Redact(malformed); got != redactedDSN {
+			t.Errorf("잘못된 keyword DSN을 표시함: %q → %q", malformed, got)
+		}
+	}
 	for _, tc := range []struct{ in, want string }{
 		{"host=h PASSWORD = " + secret + " dbname=artex", "host=h PASSWORD = **** dbname=artex"},
 		{"host=h password='x " + secret + " with\\' quote' dbname=artex", "host=h password=**** dbname=artex"},
