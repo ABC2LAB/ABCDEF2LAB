@@ -69,6 +69,11 @@ func ObjectLevelCandidate(c db.DiagnosticCandidate) bool {
 	return CandidateAccessKind(c) == AccessKindObject
 }
 
+// FunctionLevelCandidate는 후보가 기능 수준 접근통제 후보(BFLA)인지다. 객체·기능 수준을 둘 다 적은 칸 없는 후보(모호)는 아니다.
+func FunctionLevelCandidate(c db.DiagnosticCandidate) bool {
+	return CandidateAccessKind(c) == AccessKindFunction
+}
+
 // AccessKindValueOwnerMismatches는 종류 칸과 프로그램 쪽 근거가 다른 방향인 후보다(결정안 §2 '칸과 근거가 어긋난 건수'): 칸이
 // 기능 수준·그 밖인데, 그 후보가 가리킨 요청에 다른 계정의 E② 값 주인 기록(url_value_account_refs)이 실렸다. 가리킨 요청은 주장
 // 자원(메서드·실제 경로)과 글자 그대로 같은 요청이고, 주장이 없으면 요청 한 건 호출의 그 요청이다. 종류는 칸 값 그대로 둔다 —
