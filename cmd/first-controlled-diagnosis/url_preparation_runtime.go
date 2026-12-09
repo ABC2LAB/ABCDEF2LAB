@@ -429,8 +429,8 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	// 목표 문장의 공통 부분·제품 전용 부분 SHA를 실행 기록에 남긴다(평가 러너가 원본 본문의 공통 부분과 대조).
 	commonSum, productSum := sha256.Sum256([]byte(goalCommon)), sha256.Sum256([]byte(goalProduct))
 	goalCommonSHA, goalProductSHA := hex.EncodeToString(commonSum[:]), hex.EncodeToString(productSum[:])
-	objectPaths := urlDeclaredObjectPaths(l)
-	if supervisor.SetGoalDigests(goalCommonSHA, goalProductSHA) != nil {
+	bindings := newURLSupervisorBindings(goalCommonSHA, goalProductSHA, l)
+	if supervisor.SetGoalDigests(bindings.goalCommonSHA, bindings.goalProductSHA) != nil {
 		diagnostics.reason = "preparation_goal_binding_failed"
 		finishPrepare()
 		manager.Close()
@@ -438,7 +438,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	}
 	// 짝 없는 객체 수준 후보의 주장 요청은 운영자가 선언한 경로 ID 조회 틀에 맞을 때만 원본으로 고른다(최민준 리뷰 2026-12-09).
 	// 회차 시작 때의 유효 선언 틀을 감독자에만 넘긴다(모델 입력 아님). 선언이 없으면 넘기지 않아 그 고르기가 꺼진다.
-	if len(objectPaths) != 0 && supervisor.SetDeclaredObjectPaths(objectPaths) != nil {
+	if len(bindings.objectPaths) != 0 && supervisor.SetDeclaredObjectPaths(bindings.objectPaths) != nil {
 		diagnostics.reason = "preparation_declaration_binding_failed"
 		finishPrepare()
 		manager.Close()
@@ -619,7 +619,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	}
 	end, hasEnd := hard.Deadline()
 	closeAt, drain := urlTimeBudgetClose(end, time.Duration(l.profile.Budget.DurationSeconds)*time.Second, time.Duration(launch.ShutdownTimeoutSeconds)*time.Second, confirmShare)
-	if !hasEnd || shareErr != nil || configureURLExecutionSupervisor(d, closeAt, drain, goalCommonSHA, goalProductSHA, objectPaths, e3Confirmation) != nil {
+	if !hasEnd || shareErr != nil || bindings.configureExecutionSupervisor(d, closeAt, drain, e3Confirmation) != nil {
 		cleanup, done := launchCleanupContext(context.WithoutCancel(parent), launch)
 		closeErr := d.Close(cleanup)
 		done()
@@ -1640,12 +1640,23 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	return goals
 }
 
-// configureURLExecutionSupervisor는 회차 마감 기록을 쓰는 실행 단계 감독자에 준비 결과를 결속한다.
-// 선언이 없을 때는 경로 틀을 설정하지 않아, 다른 회차의 선언을 만들어 내지 않는다.
-func configureURLExecutionSupervisor(d *launchedDiagnosis, closeAt time.Time, drain time.Duration, commonSHA, productSHA string, objectPaths []string, e3 server.FirstDiagnosisE3Hooks) error {
+// urlSupervisorBindings는 준비 시점의 목표 SHA와 유효 선언 경로 틀을 함께 붙잡는다.
+// 실행 단계에서 선언을 다시 읽으면 준비 중 만료·교체된 선언으로 회차 기록이 달라질 수 있다.
+type urlSupervisorBindings struct {
+	goalCommonSHA, goalProductSHA string
+	objectPaths                   []string
+}
+
+func newURLSupervisorBindings(commonSHA, productSHA string, l *urlLoadedProfile) urlSupervisorBindings {
+	return urlSupervisorBindings{goalCommonSHA: commonSHA, goalProductSHA: productSHA, objectPaths: urlDeclaredObjectPaths(l)}
+}
+
+// configureExecutionSupervisor는 회차 마감 기록을 쓰는 실행 단계 감독자에 준비 때 만든 결속을 그대로 넘긴다.
+// 선언이 없을 때는 경로 틀을 설정하지 않는다.
+func (bindings urlSupervisorBindings) configureExecutionSupervisor(d *launchedDiagnosis, closeAt time.Time, drain time.Duration, e3 server.FirstDiagnosisE3Hooks) error {
 	if d == nil || d.supervisor == nil || d.supervisor.SetTimeBudget(closeAt, drain) != nil ||
-		d.supervisor.SetGoalDigests(commonSHA, productSHA) != nil ||
-		len(objectPaths) != 0 && d.supervisor.SetDeclaredObjectPaths(objectPaths) != nil ||
+		d.supervisor.SetGoalDigests(bindings.goalCommonSHA, bindings.goalProductSHA) != nil ||
+		len(bindings.objectPaths) != 0 && d.supervisor.SetDeclaredObjectPaths(bindings.objectPaths) != nil ||
 		e3.Run != nil && d.supervisor.SetE3Confirmation(e3) != nil {
 		return errPreparation
 	}

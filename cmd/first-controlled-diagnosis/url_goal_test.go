@@ -125,27 +125,48 @@ func TestURLExecutionSupervisorBindsDeclaredObjectPaths(t *testing.T) {
 	r, _, target, _ := declarationTestTarget(t)
 	l := connectionTestProfile(r, r.records[target.ID])
 	book := "/app/notes/" + e3contract.IDPlaceholder
-	configure := func() *server.FirstDiagnosisSupervisor {
+	newBindings := func() urlSupervisorBindings {
+		return newURLSupervisorBindings(strings.Repeat("a", 64), strings.Repeat("b", 64), l)
+	}
+	configure := func(bindings urlSupervisorBindings) *server.FirstDiagnosisSupervisor {
 		t.Helper()
 		supervisor := &server.FirstDiagnosisSupervisor{}
 		d := &launchedDiagnosis{supervisor: supervisor}
-		if err := configureURLExecutionSupervisor(d, time.Now().Add(time.Minute), 0,
-			strings.Repeat("a", 64), strings.Repeat("b", 64), urlDeclaredObjectPaths(l), server.FirstDiagnosisE3Hooks{}); err != nil {
+		if err := bindings.configureExecutionSupervisor(d, time.Now().Add(time.Minute), 0, server.FirstDiagnosisE3Hooks{}); err != nil {
 			t.Fatalf("실행 감독자 설정: %v", err)
 		}
 		return supervisor
 	}
-	if err := configure().SetDeclaredObjectPaths([]string{book}); err != nil {
+	if err := configure(newBindings()).SetDeclaredObjectPaths([]string{book}); err != nil {
 		t.Fatalf("선언 없는 실행 감독자에 경로 틀이 설정됨: %v", err)
 	}
 	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
 		t.Fatal(err)
 	}
-	if got := urlDeclaredObjectPaths(l); !slices.Equal(got, []string{book}) {
-		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", got)
+	bindings := newBindings()
+	if !slices.Equal(bindings.objectPaths, []string{book}) {
+		t.Fatalf("유효 선언의 경로 ID 조회 틀 = %v", bindings.objectPaths)
 	}
-	if err := configure().SetDeclaredObjectPaths([]string{book}); err == nil {
-		t.Fatal("유효 선언의 경로 ID 조회 틀이 실행 감독자에 설정되지 않음")
+	// 준비 뒤 선언이 만료돼도 실행 감독자는 준비 때 붙잡은 경로 틀을 쓴다.
+	r.now = func() time.Time { return target.ExpiresAt }
+	if got := urlDeclaredObjectPaths(l); got != nil {
+		t.Fatalf("만료된 선언이 새 실행에 남음: %v", got)
+	}
+	if err := configure(bindings).SetDeclaredObjectPaths([]string{book}); err == nil {
+		t.Fatal("준비 때 붙잡은 경로 ID 조회 틀이 실행 감독자에 설정되지 않음")
+	}
+	// Execute 전체는 외부 설치·모델이 필요하므로, 준비 때 만든 결속을 실행 감독자 호출에 그대로 쓰는 지점도 묶는다.
+	source, err := os.ReadFile("url_preparation_runtime.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{
+		"bindings := newURLSupervisorBindings(goalCommonSHA, goalProductSHA, l)",
+		"bindings.configureExecutionSupervisor(d, closeAt, drain, e3Confirmation)",
+	} {
+		if !strings.Contains(string(source), call) {
+			t.Fatalf("Execute에서 준비·실행 감독자 결속이 끊김: %q", call)
+		}
 	}
 }
 
