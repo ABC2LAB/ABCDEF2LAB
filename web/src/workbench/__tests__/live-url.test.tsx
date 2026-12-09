@@ -140,6 +140,7 @@ import {
   buildPocMarkdown,
   entryEp,
   FindingDetail,
+  FindingPage,
   flowPauseOf,
   LIVE_DETAIL_POLL_MS,
   planNoOf,
@@ -3058,6 +3059,32 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     ]);
     expect(within(det).getAllByText("다른 계정 응답 후보")).toHaveLength(1);
     view.unmount();
+  });
+
+  it("심각도 근거 · 모델 제안: 패널은 근거를 문장마다(첫 문장 진하게 · 경로 고정폭), 안내 문장은 제목 옆 (?) 안에 — 상세 보기 페이지는 그대로 (사용자 12/09)", () => {
+    const rationale = "GET /orders/{id} 응답에 다른 계정 주문이 보였다. 금융 정보라 높음으로 제안한다.";
+    const e = { ...candidate(1), severity: "high", severity_rationale: rationale };
+    const note = "이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.";
+    const view = render(<FindingDetail e={e} host={null} taskId="42" onReload={noop} />);
+    const sec = screen.getByRole("heading", { name: "심각도 근거 · 모델 제안" }).closest(`.${s.isec}`) as HTMLElement;
+    expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
+      "GET /orders/{id} 응답에 다른 계정 주문이 보였다.",
+      "금융 정보라 높음으로 제안한다.",
+    ]);
+    expect([...sec.querySelectorAll("code")].map((x) => x.textContent)).toEqual(["GET /orders/{id}"]);
+    // 안내 문장은 늘 펼쳐 두지 않고 (?) 안에 — 누르면 보인다
+    expect(within(sec).getByText(note)).not.toBeVisible();
+    fireEvent.click(within(sec).getByRole("button", { name: "심각도 근거 설명" }));
+    expect(within(sec).getByRole("note")).toHaveTextContent(note);
+    expect(within(sec).getByRole("note")).toBeVisible();
+    view.unmount();
+    // 상세 보기 페이지는 근거 한 덩어리 · 안내 문장도 늘 보인다
+    const page = render(<FindingPage e={e} host={null} taskId="42" onReload={noop} onBack={noop} />);
+    const side = page.getByRole("heading", { name: "심각도 근거 · 모델 제안" }).closest(`.${s.isec}`) as HTMLElement;
+    expect(within(side).getByText(rationale)).toBeVisible();
+    expect(within(side).getByText(note)).toBeVisible();
+    expect(within(side).queryByRole("button", { name: "심각도 근거 설명" })).toBeNull();
+    page.unmount();
   });
 
   it("취약점 상세 상태 카드는 값을 한 줄로 — 넘치면 … 로 자르고 전체는 마우스 글, 요청 경로는 경로만 줄이고 '외 n개'는 남긴다(사용자 12/09)", () => {

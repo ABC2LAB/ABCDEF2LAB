@@ -308,9 +308,8 @@ function withPaths(text: string): ReactNode[] {
   return out;
 }
 
-/** ② AI 분석 요약: 관찰 문장만 문장마다 끊고, 첫 문장(무엇을 봤나)만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09) */
-function AiSummary({ text }: { text: string }) {
-  const parts = observedSentences(summarySentences(text));
+/** 모델이 쓴 글을 문장마다 그린다: 첫 문장만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거) */
+export function ModelSentences({ parts }: { parts: readonly string[] }) {
   if (!parts.length) return null;
   return (
     <div className={s["ai-sum"]}>
@@ -330,6 +329,11 @@ function AiSummary({ text }: { text: string }) {
       })}
     </div>
   );
+}
+
+/** ② AI 분석 요약: 관찰 문장만(사용자 12/09) */
+function AiSummary({ text }: { text: string }) {
+  return <ModelSentences parts={observedSentences(summarySentences(text))} />;
 }
 
 export function DiagnosticEntrySections({

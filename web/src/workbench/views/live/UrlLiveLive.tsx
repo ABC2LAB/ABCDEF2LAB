@@ -70,13 +70,27 @@ import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
+import {
+  HelpTip,
+  InspHead,
+  InspOpenButton,
+  Isec,
+  PaneToggle,
+  useScrollTopOnChange,
+  vulnClassParts,
+} from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
 import { SelectedVerificationCard } from "./candidateVerificationView";
 import { AssetGraphTab } from "./coverageGraphView";
-import { DiagnosticEntryRequests, DiagnosticEntrySections, stepHeading } from "./DiagnosticEntrySections";
+import {
+  DiagnosticEntryRequests,
+  DiagnosticEntrySections,
+  ModelSentences,
+  stepHeading,
+  summarySentences,
+} from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
 import { PriceCapsLine } from "./PriceCapsLine";
@@ -1362,6 +1376,9 @@ export function Download({ taskId }: { taskId: string }) {
   );
 }
 
+/** 모델이 매긴 위험도는 제안일 뿐 — 패널은 '심각도 근거' 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 근거 밑 */
+const SEVERITY_HELP = "이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.";
+
 /** 발견 상세 (오른쪽). 대시보드도 같이 쓴다. */
 export function FindingDetail({
   e,
@@ -1429,9 +1446,13 @@ export function FindingDetail({
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec t="심각도 근거 · 모델 제안">
-            <p>{e.severity_rationale ?? ""}</p>
-            <p className={s.help}>이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.</p>
+          <Isec>
+            {/* AI 분석과 같게: 근거는 문장마다 · 안내 문장은 제목 옆 (?) 안에(사용자 12/09) */}
+            <div className={cx(s["ai-h"], s.tipline)}>
+              <h3>심각도 근거 · 모델 제안</h3>
+              <HelpTip label="심각도 근거 설명">{SEVERITY_HELP}</HelpTip>
+            </div>
+            <ModelSentences parts={summarySentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}
         {!e.available ? (
@@ -1660,7 +1681,7 @@ export function FindingPage({
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
             <Isec t="심각도 근거 · 모델 제안">
               <p>{e.severity_rationale ?? ""}</p>
-              <p className={s.help}>이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.</p>
+              <p className={s.help}>{SEVERITY_HELP}</p>
             </Isec>
           ) : null}
         </aside>
