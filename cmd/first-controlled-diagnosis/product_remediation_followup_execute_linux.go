@@ -114,22 +114,11 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	if reason != "" || prepared.stored.Digest != digest || prepared.stored.ScopeDigest != request.Plan.ScopeDigest {
 		return errPreparation
 	}
-	ownerReq := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "followup-execution-owner",
-		Command: diagnosisprep.AuthorizeTask, Principal: "ARTEX", TaskID: strconv.FormatInt(request.SourceTask, 10)}
-	auth, err := b.endpoint.Call(ctx, ownerReq)
-	if err != nil || diagnosisprep.ValidateResponse(ownerReq, auth) != nil || auth.Authorized == nil || !*auth.Authorized ||
-		auth.Job == nil || auth.Job.TaskID != ownerReq.TaskID {
-		return errPreparation
-	}
-	// 이행점검은 모델 없는 프로그램 실행이라 검증 전용 계정까지 결속한다(multi-account-authorization §2-2).
-	l, err := b.loadProgram("ARTEX", auth.Job.Input)
-	if err != nil || l == nil {
+	l, err := b.loadProductFollowupExecution(ctx, request.SourceTask)
+	if err != nil {
 		return errPreparation
 	}
 	defer l.clearMaterials()
-	if l.productTarget == nil || l.productTarget.Target.ID != auth.Job.Scope.TargetRef || l.current() != nil {
-		return errPreparation
-	}
 	jobID := fmt.Sprintf("remediation-followup-%d-%s", id, digest[:12])
 	runRef := "run-" + jobID
 	hard, cancel := context.WithDeadline(ctx, request.Plan.ExpiresAt)
@@ -227,6 +216,31 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	}
 	completed = true
 	return nil
+}
+
+// loadProductFollowupExecution은 승인된 원본 회차를 다시 확인하고 모델 없는 프로그램 결속을 연다.
+// 호출자는 반환한 보호 사본을 반드시 clearMaterials로 정리한다.
+func (b *urlPreparationRuntime) loadProductFollowupExecution(ctx context.Context, sourceTask int64) (*urlLoadedProfile, error) {
+	if b == nil || b.endpoint == nil || ctx == nil || ctx.Err() != nil || sourceTask <= 0 {
+		return nil, errPreparation
+	}
+	ownerReq := diagnosisprep.Request{Version: diagnosisprep.Version, RequestID: "followup-execution-owner",
+		Command: diagnosisprep.AuthorizeTask, Principal: "ARTEX", TaskID: strconv.FormatInt(sourceTask, 10)}
+	auth, err := b.endpoint.Call(ctx, ownerReq)
+	if err != nil || diagnosisprep.ValidateResponse(ownerReq, auth) != nil || auth.Authorized == nil || !*auth.Authorized ||
+		auth.Job == nil || auth.Job.Scope == nil || auth.Job.TaskID != ownerReq.TaskID {
+		return nil, errPreparation
+	}
+	// 이행점검은 모델 없는 프로그램 실행이라 검증 전용 계정까지 결속한다(multi-account-authorization §2-2).
+	l, err := b.loadProgram("ARTEX", auth.Job.Input)
+	if err != nil || l == nil {
+		return nil, errPreparation
+	}
+	if l.productTarget == nil || l.productTarget.Target.ID != auth.Job.Scope.TargetRef || l.current() != nil {
+		l.clearMaterials()
+		return nil, errPreparation
+	}
+	return l, nil
 }
 
 // A restarted service never replays a bound E② execution. Its previous send
