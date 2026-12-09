@@ -36,8 +36,9 @@
 - 입력: `entries[]`. 항목 하나는 다음으로 이뤄진다.
   - `asset_ids`: 같은 결과의 endpoint 자산 묶음
   - `tried`: 실제 시험한 유형
-  - `not_applicable[]`(`kinds` + `reason`): 그 끝점이 그 유형의 입력을 받지 않아 적용될 수 없는 유형
-  - `untested[]`(`kinds` + `reason`): 적용되지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나, 닿지 못했거나, 승인·정책으로 보내지 못한 경우다.
+  - `not_applicable[]`(`kinds` + `reason`): 시험이 필요 없는 유형. 그 끝점에 그 유형이 없거나, 승인된 메서드로 닿을 수 없는 경우다. 목표 문장(`goalOtherTypesCoverage` 끝, "does not occur on the discovered surface, or that the approved methods cannot reach, needs no test")과 같은 두 경우다.
+  - `untested[]`(`kinds` + `reason`): 적용되고 승인된 메서드로 닿지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나 손대지 못한 경우다. 승인된 메서드 안에서 보낸 요청을 E②가 막은 경우도 여기다.
+  - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
   - 항목마다 9유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
   - `not_applicable`·`untested` 이유는 비어 있으면 안 된다. 300바이트를 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(#1256).
@@ -72,8 +73,9 @@
 
 - 같은 거절의 기준은 결정적이다. 아래 값으로 만든 signature가 같으면 같은 거절이다.
   - 빠진 (자산, 유형) 전체 목록과 요청 없는 시도함 자산 전체 목록. 거절 글처럼 앞 10개로 자르지 않는다.
-  - 이 회차 시험 범위 기록 수와 E② 전송 요청 수.
-  - 그래서 그 사이 새 `record_coverage`나 새 E② 전송이 있으면 다시 1부터 센다. 받으면 지운다.
+  - 이 회차 E② 전송 요청 수.
+  - 그래서 그 사이 빠진 목록을 줄이는 `record_coverage`나 새 E② 전송이 있으면 다시 1부터 센다. 받으면 지운다.
+  - 기록 수는 넣지 않는다. 빠진 목록을 그대로 두는 기록(`untested`만 적은 기록 등)은 진전이 아니다. 처음 판은 기록 수를 넣어서, 거절 → 바로 깨움(§5-1) → Worker가 또 `untested`로 적음 → 셈 1이 시간 상한까지 돌 수 있었다(#1268 민준 리뷰).
 - 확인하지 못한 거절(읽기 실패·상한 초과·전송 기록 없음)도 같은 방식으로 센다. 원인 + 읽은 기록 수·전송 수로 signature를 만든다.
 - `coverageRefusalRepeatLimit = 3`번째 같은 거절에서 목표를 `abandoned`로 닫는다(`AbandonOpenGoal`). 사유:
   - `coverage_record_incomplete`: 빠진 유형·자산이나 요청 없는 시도함이 그대로다.
@@ -128,7 +130,10 @@
 
 ## 7. 바꾸지 않는 것
 
-- 목표 문장(`goalOtherTypesClosure`)은 그대로다. 닫는 조건이 "시도함 또는 해당 없음 이유"라서 `untested`가 목표를 닫지 않는 것과 맞다. 그 밖 유형 목표는 2048바이트 상한에 가깝다.
+- 목표 문장(`goalOtherTypesCoverage`·`goalOtherTypesClosure`)은 그대로다. 닫는 조건이 "시도함 또는 해당 없음 이유"라서 `untested`가 목표를 닫지 않는 것과 맞고, 해당 없음의 두 경우(§3)도 목표 문장 그대로다. 그 밖 유형 목표는 2048바이트 상한에 가깝다.
+- 합성 모델(`scripts/eval/scripted_product_llm.py`)과 제품 fixture(`cmd/product-fixture/coverage.go`)는 바꾸지 않는다. 둘은 배선 확인용이라 나머지 유형을 해당 없음으로 적어 목표를 met으로 닫는다. 합성 기준선(`goal_states`)도 그대로다(#1268 민준 리뷰).
+- 미결 목록(`missing`)과 보고서는 유형 이름만 싣고 `untested` 이유는 싣지 않는다(한계). 보고서는 기록 없는 유형과 `untested` 유형을 같이 "시험하지 않은 유형"으로 적는다.
+- 칸 이름 `untested`는 `list_untested_assets`와 같은 낱말이다. 둘 다 "아직 시험하지 않음"이라는 같은 뜻이라 그대로 둔다.
 - `untested`만 남은 자산도 기록 fact에 앵커가 달려 `list_untested_assets`에서는 빠진다(전과 같다). 남은 유형은 이 확인의 거절 글이 자산별로 알린다.
 - `tried`의 유형별 시도 결속(유형·입력 위치·페이로드와 E② 요청을 잇기)은 이번 범위 밖이다. `tried`는 지금처럼 같은 메서드·경로 요청 하나로 확인한다.
 
