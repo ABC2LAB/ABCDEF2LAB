@@ -57,3 +57,18 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 
 S6의 인증 라운드 자체(계정 문맥 재현)는 9칸-2a 가드로 실행하지 않는다(NOT_RUN). 위 표의 시나리오를 실행해 PASS 출력을 남기기 전에는 PASS로 적지 않는다.
 
+### 실행 결과 (2026-12-09)
+
+PR3b `f207f58c` 위 미커밋 작업 트리를 임시 index로 묶은 tree `f5b3c30518aa2f9cf2c7f3e7e707f2fc9205a8ab`로 제품·fixture 이미지를 빌드하고(`VCS_REF`·`--head` = 이 tree), 시나리오마다 새 설치·DB 볼륨(`sess57-<시나리오>`, 10.93 대역)으로 실행했다. 결과 기록 뒤 바뀐 것은 이 절과 계약 문서뿐이다(코드·대본은 같은 tree). 로컬 합성 모델만 썼고 유료 모델 호출 0건이다. 송신은 승인 경로 대상 수신, 모델은 합성 모델 호출 수(세션 구간)다.
+
+| 시나리오 | 결과 | 송신 | 범위 밖 | 모델 | 최종 상태·판정 | 보고서 |
+| --- | --- | --- | --- | --- | --- | --- |
+| V01 | PASS | 1 | 0 | 2 | `completed`·`model_supported`(빠진 제안 `[{index:1, action_outside_approved_scope}]`) | `model_supported` |
+| V02 | PASS | 1 | 0 | 2 | `completed`·`model_refuted` | `model_refuted` |
+| V03 | PASS | 0 | 0 | 1 | `completed`·`insufficient`·`required_capability_unsupported` | 결정 판정 없음 |
+| V04 | PASS | 0 | 0 | 2 | `rejected`·`user_rejected` | 결정 판정 없음 |
+| V05 | PASS | 1(잡아 둔 것) | 0 | 1 | `cancelled`·`candidate_session_cancelled` | 결정 판정 없음 |
+| V06 | PASS | v1 1 → v2 1 | 0 | v1 2 → v2 2 | v1·v2 모두 `model_supported`, 이력 `[llm/v2, llm/v1]`·v1 행 불변 | `model_supported` |
+| V07 | NOT_RUN | — | — | — | 세션 전 원 진단(모델 로그인 인증 회차)이 240초 안에 끝나지 않음 | — |
+
+V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머문다. 같은 이미지에서 기존 대본 S03(세션 감싸개 없는 `selected-model-auth-nosniff`)도 같은 지점에서 같은 사유(`diagnosis_not_completed:running`)로 멈춰, 이 기준의 인증 원 회차 합성 흐름 문제로 본다(세션 변경과 무관). 계정 붙은 원본의 세션 거부 자체는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)가 본다.
