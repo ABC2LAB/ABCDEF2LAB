@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -378,6 +379,28 @@ func TestHTMLLinkScopedValuesBaseElement(t *testing.T) {
 				t.Fatalf("htmlLinkScopedValues = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// 값 수 상한에 먼저 닿아도 뒤의 base href를 읽어 앞서 모은 상대 링크의 기준을 바로잡는다.
+func TestHTMLLinkScopedValuesBaseAfterValueLimit(t *testing.T) {
+	base, err := url.Parse("https://shop.test/accounts/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	for i := 1; i <= MaxObjectValuesPerMessage; i++ {
+		body.WriteString(`<a href="items/`)
+		body.WriteString(strconv.Itoa(i))
+		body.WriteString(`">item</a>`)
+	}
+	body.WriteString(`<base href="/catalog/">`)
+	got := htmlLinkScopedValues([]byte(body.String()), "text/html", base)
+	if len(got) != MaxObjectValuesPerMessage {
+		t.Fatalf("late base href ignored after value limit: count=%d", len(got))
+	}
+	if got[0] != "/catalog/items\x011" || got[len(got)-1] != "/catalog/items\x01"+strconv.Itoa(MaxObjectValuesPerMessage) {
+		t.Fatalf("late base href ignored after value limit: first=%q last=%q", got[0], got[len(got)-1])
 	}
 }
 
