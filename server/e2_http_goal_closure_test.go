@@ -448,7 +448,7 @@ func TestReadTaskGoalConclusionsCoverageReasons(t *testing.T) {
 		_, _ = d.Exec("DELETE FROM explorations WHERE id=$1", row.ExplorationID)
 	})
 	store := d.Exploration(row.ExplorationID)
-	reasons := []string{agent.GoalUnresolvedCoverageIncomplete, agent.GoalUnresolvedCoverageUnavailable, "free_text_reason"}
+	reasons := []string{agent.GoalUnresolvedCoverageIncomplete, agent.GoalUnresolvedCoverageUnavailable, unresolvedReasonPlannerNoDirection, "free_text_reason"}
 	var specs []agent.GoalSpec
 	for i := range reasons {
 		specs = append(specs, agent.GoalSpec{VulnClass: agent.GoalClassOtherTypes, Text: "Test other types " + strconv.Itoa(i) + "."})
@@ -493,7 +493,7 @@ func TestReadTaskGoalConclusionsCoverageReasons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{agent.GoalUnresolvedCoverageIncomplete, agent.GoalUnresolvedCoverageUnavailable, "unknown"}
+	want := []string{agent.GoalUnresolvedCoverageIncomplete, agent.GoalUnresolvedCoverageUnavailable, unresolvedReasonPlannerNoDirection, "unknown"}
 	if len(conclusions) != len(want) {
 		t.Fatalf("conclusions %+v", conclusions)
 	}
@@ -510,11 +510,13 @@ func TestReadTaskGoalConclusionsCoverageReasons(t *testing.T) {
 	if err != nil || !strings.Contains(string(run), `"unresolved_coverage":[{"class":"other","version":"coverage-gaps/v1"`) || !strings.Contains(string(run), `"path":"/api/items/42"`) || !strings.Contains(string(run), `"uncovered_total":7`) {
 		t.Fatalf("run goals %s", run)
 	}
-	if summary := goalLogSummary(conclusions); summary.Unresolved != 3 || len(summary.UnresolvedGoals) != 3 || summary.UnresolvedGoals[0].Reason != agent.GoalUnresolvedCoverageIncomplete {
+	if summary := goalLogSummary(conclusions); summary.Unresolved != 4 || len(summary.UnresolvedGoals) != 4 || summary.UnresolvedGoals[0].Reason != agent.GoalUnresolvedCoverageIncomplete ||
+		summary.UnresolvedGoals[2].Reason != unresolvedReasonPlannerNoDirection {
 		t.Fatalf("진단 로그 목표 요약 %+v", summary)
 	}
 	r := reportGoals(conclusions)
-	if r == nil || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 기록 미완") || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 확인 불가") {
+	if r == nil || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 기록 미완") || !strings.Contains(report.DiagnosticGoalText(r), "시험 범위 확인 불가") ||
+		!strings.Contains(report.DiagnosticGoalText(r), "계획자가 새 진단 방향 없이 멈춤") {
 		t.Fatalf("보고서 목표 %+v", r)
 	}
 	if sections := report.DiagnosticCoverageGapSections(r); len(sections) != 1 || sections[0].Omitted != 6 || !strings.HasPrefix(sections[0].Items[0], "GET /api/items/42") {
