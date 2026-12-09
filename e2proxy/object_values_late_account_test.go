@@ -451,6 +451,48 @@ func TestAwaitSentAccountStopsWhenEvicted(t *testing.T) {
 	}
 }
 
+// resolvedPending은 곧바로 확인된 계정 판을 주는 손잡이다.
+type resolvedPending string
+
+func (r resolvedPending) Resolve() (string, bool) { return string(r), false }
+
+// 밀려난 뒤 손잡이가 확인 계정을 먼저 돌려줘도(밀려남 신호보다 로그인 확인이 먼저 잡힌 경합) 관찰 계정을 고치지 않는다. 그 요청은
+// 밀려날 때 이미 귀속 없이 기억됐다(#1230 이동찬 P2).
+func TestLateAttributionAfterEvictionKeepsObservationUnattributed(t *testing.T) {
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	accounts := newLateAccounts(map[string]string{"token-a": refA, "token-b": refB}, map[string]string{"token-a": "pending", "token-b": "confirmed"})
+	target := lateTarget(t)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 8)
+	accounts.install(&cfg)
+	e, call := coreOpen(t, cfg)
+	early := lateSend(t, call, target.URL+"/allowed/mine", "token-a")
+	e.objectValues.mu.Lock()
+	if len(e.objectValues.deferred) != 1 {
+		e.objectValues.mu.Unlock()
+		t.Fatal("시험 전제: 미확인 세션 요청이 기다리지 않음")
+	}
+	waiting := e.objectValues.deferred[0]
+	e.objectValues.mu.Unlock()
+	var rest []*deferredAttribution
+	for range MaxDeferredAttributions {
+		o := e.objectValues.reserveOrder()
+		rest = append(rest, e.objectValues.deferOrder(o, testDeferKeys(o, 1)))
+		e.objectValues.releaseOrder(o)
+	}
+	if !evictedNow(waiting) {
+		t.Fatal("시험 전제: 상한에서 밀려나지 않음")
+	}
+	call.attributeLater(early, resolvedPending(refA), waiting)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if o := lateObservation(t, call, early); o.RequestAccountRef != "" {
+			t.Fatalf("밀려난 요청의 관찰을 계정 %q로 고침", o.RequestAccountRef)
+		}
+	}
+	for _, d := range rest {
+		e.objectValues.settleDeferred(d, "")
+	}
+}
+
 // 밀려남과 기다림 끝이 동시에 일어나도 요청 하나는 정확히 한 번, 한쪽 결과대로만 기억된다(경합 시험, -race로도 돈다).
 func TestDeferredEvictionSettleRace(t *testing.T) {
 	for round := range 40 {
