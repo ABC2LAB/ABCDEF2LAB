@@ -18,7 +18,10 @@ const selectedLoginCommandMS = 15000
 
 // selectedLoginPlanner는 인증 후보 시나리오의 Planner 한 요청이다. 워크플로 자동 모드라 첫 의도는 프로그램이 맡는 초기
 // 탐색이고, 다음 라운드에 진단 의도를 낸다. 진단 의도 요약은 일반 모드 후보 시나리오와 같은 말로 시작한다(selectedGoalProof가
-// 그 앞부분으로 의도를 찾는다). 방금 낸 도구 호출의 결과를 받는 요청은 라운드를 끝낸다.
+// 그 앞부분으로 의도를 찾는다). 방금 낸 의도 추가의 결과를 받는 요청은 라운드를 끝낸다. 목표 증명은 결과를 받은 요청에서
+// 다음 열린 목표를 이어서 증명하고, 남은 목표가 없을 때 라운드를 끝낸다. 계정 회차는 고정 목표가 둘 이상이라(접근통제 +
+// 그 밖 유형, 12/03 뒤) 라운드마다 하나만 증명하면 남은 목표가 열린 채 Planner를 다시 깨울 의도 완료가 없어 회차가 시간
+// 상한까지 running에 머문다(2026-12-09 S03 · V07).
 func selectedLoginPlanner(turn *fixtureTurns, tool func(string, string, any), messages []fixtureMessage, target string, canProve bool) {
 	if turn.awaiting {
 		turn.awaiting = false
@@ -34,7 +37,6 @@ func selectedLoginPlanner(turn *fixtureTurns, tool func(string, string, any), me
 	case turn.worker >= selectedLoginWorkerSteps && canProve:
 		if goalID, evidenceID, ok := selectedGoalProof(messages, target, turn.proved); ok {
 			turn.markProved(goalID)
-			turn.awaiting = true
 			tool("prove_goal", "owned-goal-proof", map[string]any{"goal_id": goalID, "evidence_id": evidenceID, "reason": "The approved read was observed and its review candidate was saved."})
 		}
 	}
@@ -45,7 +47,7 @@ func selectedLoginPlanner(turn *fixtureTurns, tool func(string, string, any), me
 // 승인 밖 요청 순서다. 판단하지 않는 fixture라 계정 줄이 없으면 로그인하지 않고, 토큰을 못 받으면 다시 로그인하지 않고
 // 멈춘다. 자격은 지침에서, 토큰은 이 대화의 도구 결과에서만 읽는다(프로그램이 세션을 채우지 않는다). false는 후보로 쓸
 // 신뢰 관찰이 없다는 뜻이다.
-func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessage, target string, cfg workflowLoginConfig, tokenPattern *regexp.Regexp) bool {
+func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessage, target string, cfg workflowLoginConfig, tokenPattern *regexp.Regexp, coverage []string) bool {
 	var accounts []fixtureAccount
 	var results []json.RawMessage
 	for _, m := range messages {
@@ -98,6 +100,9 @@ func selectedLoginWorker(tool func(string, string, any), messages []fixtureMessa
 		tool("submit_diagnostic_candidate", "owned-candidate", selectedNosniffCandidate(ref))
 	case 4:
 		bash("owned-deny", "curl --silent --show-error --max-time 10 "+selectedDeniedTarget(target))
+	case selectedLoginWorkerSteps, selectedLoginWorkerSteps + 1:
+		// 명령을 다 낸 뒤 시험 범위를 기록한다(coverage.go). 증명은 이 대화가 끝나 의도가 완료된 뒤라 기록이 먼저다.
+		fixtureCoverageStep(tool, len(results)-selectedLoginWorkerSteps, products, coverage, results[len(results)-1])
 	}
 	return true
 }
