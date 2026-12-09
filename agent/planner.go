@@ -157,6 +157,8 @@ func renderPlannerTodos(items []actool.Todo) string {
 //	            single call (Goals = 本次新增的目标文本，1+ 条；set_goals 支持批量).
 //	"goal_deleted" — the human deleted a goal from 总览的目标管理 (Detail = 被删目标文本).
 //	"goal_edited"  — the human edited a goal from 总览的目标管理 (OldGoal→NewGoal 文本).
+//	"goal_refused" — 진단 Planner의 prove_goal이 그 밖 유형 목표 GoalID를 시험 범위로 거절해 엔진이 다시 깨웠다
+//	            (Detail = 모델에 돌려준 거절 문장, docs/contracts/diagnostic-coverage-record.md §5-1).
 //	"cancelled" — the human deleted intent IntentID (Detail = 删除原因). The intent is
 //	            stopped (not deleted) and the reason is attached to it as a fact.
 type TriggerEvent struct {
@@ -168,6 +170,7 @@ type TriggerEvent struct {
 	OldGoal  string   // Kind=="goal_edited" 专用：修改前的目标文本
 	NewGoal  string   // Kind=="goal_edited" 专用：修改后的目标文本
 	Hints    []string // Kind=="hint" 专用：本次 add_hint 新增的提示文本（1 条或多条）
+	GoalID   int64    // Kind=="goal_refused" 전용: prove_goal이 거절된 목표(거절 문장은 Detail)
 }
 
 // renderTriggers spells out the change(s) that fired this round: for a finished
@@ -198,6 +201,9 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 			b.WriteString(fmt.Sprintf("\n- The human deleted this goal: %s. It has been removed; rejudge the remaining goals and directions (no more intents for it).", ev.Detail))
 		case "goal_edited":
 			b.WriteString(fmt.Sprintf("\n- The human changed a goal from \"%s\" to \"%s\". Adjust exploration directions to the new goal (stop dispatching old directions that no longer apply).", ev.OldGoal, ev.NewGoal))
+		case "goal_refused":
+			// 라운드마다 새 대화라 앞 라운드의 거절 문장이 남지 않는다. 깨운 까닭(거절과 빠진 것)을 그대로 보인다.
+			b.WriteString(fmt.Sprintf("\n- Goal #%d is still open: %s", ev.GoalID, ev.Detail))
 		case "finding":
 			b.WriteString(fmt.Sprintf("\n- The worker of intent #%d (%s) reported a finding: %s", ev.IntentID, intentSummary(ts, ev.IntentID), ev.Detail))
 		case "cancelled":

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import Image from "next/image";
 
@@ -12,9 +12,11 @@ import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 import { cx } from "../../lib/cx";
 import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } from "../../live/businessRuleReview";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
+import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
-import { Isec } from "../../ui/parts";
+import { HelpTip, Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { FindingRequests } from "./FindingRequests";
 
 const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string> = {
   captured: "확보",
@@ -107,16 +109,13 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
 }
 
 // 판정·재현·조치·프롬프트는 같은 저장 항목만 사용한다. 이 화면은 대상이나 모델을 호출하지 않는다.
-/** 서버가 단계마다 붙이는 기본 제목(reproduction/model.go '저장된 실행 관찰 n'). 번호만 되풀이해 뜻이 없다. */
-const DEFAULT_STEP_TITLE = /^저장된 실행 관찰 \d+$/;
-
 /**
  * 실행 단계 제목: '요청 n'(사용자 11/20 — 'Step 1. 저장된 실행 관찰 1'은 번호가 두 번이고 말이 어색했다). 서버 기본 제목이 아니면
  * '요청 n · 제목'. 화면 칸 · PoC 복사가 같이 쓴다.
  */
 export function stepHeading(step: Pick<ReproductionStep, "number" | "title">): string {
-  const title = step.title;
-  return !title || DEFAULT_STEP_TITLE.test(title) ? `요청 ${step.number}` : `요청 ${step.number} · ${title}`;
+  const title = stepTitleOf(step);
+  return title ? `요청 ${step.number} · ${title}` : `요청 ${step.number}`;
 }
 
 /**
@@ -207,6 +206,150 @@ function BusinessRuleReviewBox({ task, entryId }: { task: string; entryId: strin
   );
 }
 
+/** 요청 단계 몸통: 근거 실패 · 잘림 안내 + 요청 요약([요청 보기]) 또는 단계 없음 안내. 오른쪽 패널의 요청 칸과 상세 페이지가 같이 쓴다 */
+function RequestSteps({ task, entry }: { task: string; entry: RemediationEntry }) {
+  // 요청 보기 창의 스크린샷 칸: 단계 · 캡처가 바뀌면 새로 그린다(앞 요청의 이미지 · 읽기 상태가 남지 않게)
+  const shot = (step: ReproductionStep) => (
+    <StoredScreenshot
+      key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
+      task={task}
+      entry={entry.entry_id}
+      step={step}
+    />
+  );
+  return (
+    <>
+      {entry.source_load_failed ? (
+        <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
+      ) : null}
+      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
+      {entry.steps?.length ? (
+        <FindingRequests task={task} entry={entry} shot={shot} />
+      ) : (
+        <p className={s.help}>구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.</p>
+      )}
+    </>
+  );
+}
+
+/** 증거 원문: 요청 단계가 없을 때만 칸에 둔다. 단계가 있으면 요청 보기 창이 요청마다 명령 · 응답(또는 원문)을 보인다 */
+function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
+  if (entry.steps?.length) return null;
+  return <pre className={cx(s.code, s.dbox)}>{entry.evidence || "저장된 증거 본문 없음"}</pre>;
+}
+
+/**
+ * 오른쪽 취약점 상세의 '① 요청 시도 · 응답 관찰' 칸. 부르는 쪽(FindingDetail)이 상태 칸 바로 밑에 둔다(사용자 12/09 — 보낸 요청 ·
+ * 받은 응답을 먼저 보게). E②의 요청 시도에는 거부된 미송신 시도도 포함된다. 응답이 없을 수 있으므로 송신·응답 완료를 단정하지 않는다
+ */
+export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
+  return (
+    <Isec>
+      <h3>① 요청 시도 · 응답 관찰</h3>
+      <RequestSteps task={task} entry={entry} />
+      {entry.steps?.length ? null : (
+        <section className={s.dcard} aria-label="증거">
+          <div className={s["dcard-h"]}>
+            <h4>증거 · 전송 통제 기록</h4>
+          </div>
+          <EvidenceRaw entry={entry} />
+        </section>
+      )}
+    </Isec>
+  );
+}
+
+/** 판정은 E③ 근거만 따른다 — AI 분석 글을 확정으로 읽지 않게. 패널은 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 요약 밑 */
+const E3_HELP = "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.";
+
+/** 모델 요약을 문장으로 끊는다. 버전 뒤의 마침표는 문장 끝으로 보지 않는다. */
+export function summarySentences(text: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (const boundary of text.matchAll(/\n+|(?<=\.)[ \t]+/g)) {
+    const before = text.slice(start, boundary.index).trim();
+    if (boundary[0][0] !== "\n") {
+      if (!/[가-힣)\]"'’”0-9A-Za-z]\.$/.test(before)) continue;
+      // 문장 첫머리의 번호 목록(1. 내용)은 번호만 따로 떼지 않는다.
+      if (/^\d{1,2}\.$/.test(before)) continue;
+      // 3.11.15 · Python/3.11.15 · v1. 같은 판본 표기는 다음 글과 한 문장으로 둔다.
+      const token = /([^\s]+)\.$/.exec(before)?.[1] ?? "";
+      if (/^(?:v\d+|\d+(?:\.\d+)+|[^\s]+\/\d+(?:\.\d+)+)$/i.test(token)) continue;
+    }
+    if (before) parts.push(before);
+    start = boundary.index + boundary[0].length;
+  }
+  const last = text.slice(start).trim();
+  if (last) parts.push(last);
+  return parts;
+}
+
+/**
+ * 요약 속 요청 경로(앞 메서드 포함). 낱말 · 한글 · / · : · < · ; · & 바로 뒤의 / 는 경로가 아니다
+ * (admin/user · 개발/디버깅 · https:// · </script> · &lt;/…)
+ */
+const SUMMARY_PATH =
+  /(?<![\w가-힣/:<;&])(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?\/[\w\-.~%{}/:@!$&*+,;=?#]*[\w}/]/g;
+/**
+ * 해석 · 영향 · 정상 동작 설명으로 여는 문장. '이로 인해 B 가 A 의 서적을 읽었다'처럼 본 것을 잇는 말과 '정상적으로 200'은
+ * 관찰이라 넣지 않는다(저장본 요약 56건으로 맞춤, 12/09)
+ */
+const SUMMARY_EXPLAIN =
+  /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 )/;
+
+/**
+ * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09
+ * '이는 부터 밑까지 다'). 첫 문장은 늘 둔다. 전체 글은 상세 보기 페이지 요약 · 내려받는 보고서에 그대로 남는다
+ */
+export function observedSentences(parts: readonly string[]): string[] {
+  const cut = parts.findIndex((p, i) => i > 0 && SUMMARY_EXPLAIN.test(p));
+  return cut < 0 ? [...parts] : parts.slice(0, cut);
+}
+
+/** 문장 앞 짧은 머리말("예:", "확인된 사용자 목록:") */
+const SUMMARY_LABEL = /^([가-힣A-Za-z ]{1,14})\s*[:：]\s+/;
+
+function withPaths(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(SUMMARY_PATH)) {
+    const i = m.index;
+    if (i > at) out.push(text.slice(at, i));
+    out.push(<code key={i}>{m[0]}</code>);
+    at = i + m[0].length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+/** 모델이 쓴 글을 문장마다 그린다: 첫 문장만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거) */
+export function ModelSentences({ parts }: { parts: readonly string[] }) {
+  if (!parts.length) return null;
+  return (
+    <div className={s["ai-sum"]}>
+      {parts.map((p, i) => {
+        const label = SUMMARY_LABEL.exec(p);
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 고정 글을 문장으로 나눈 것이라 순서가 곧 정체성
+          <p key={i}>
+            {label ? (
+              <>
+                <b className={s["ai-lb"]}>{label[0].trim()}</b>{" "}
+              </>
+            ) : null}
+            {withPaths(label ? p.slice(label[0].length) : p)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+/** ② AI 분석 요약: 관찰 문장만(사용자 12/09) */
+function AiSummary({ text }: { text: string }) {
+  return <ModelSentences parts={observedSentences(summarySentences(text))} />;
+}
+
 export function DiagnosticEntrySections({
   task,
   entry,
@@ -217,7 +360,8 @@ export function DiagnosticEntrySections({
   /** 상세를 다시 읽기. 보안 조치 · AI 프롬프트 생성을 뺀 뒤로 이 부품은 쓰지 않는다(부르는 쪽 모양 유지) */
   onReload: () => void;
   /**
-   * panel = 오른쪽 취약점 상세(① AI 분석 · ② 요청 시도 · 응답 관찰).
+   * panel = 오른쪽 취약점 상세의 업무 규칙 검토 · ② AI 분석. '① 요청 시도 · 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
+   * 부르는 쪽이 상태 칸 바로 밑에 둔다(사용자 12/09).
    * page = 상세 보기 페이지, ARTEX 발견 상세 순서와 이름(요약 · 증거 / PoC · 상세 보고서, 사용자 11/17).
    * 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다(사용자 11/19 — AI 가 권고를 비워 두고 생성 버튼을 눌러야만 채워져 빈 칸만
    * 보였다). 서버 API(조치 생성 · 프롬프트 복사)와 내려받기 보고서는 그대로다
@@ -255,41 +399,7 @@ export function DiagnosticEntrySections({
   const truncNote = entry.truncated ? (
     <p role="status">실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.</p>
   ) : null;
-  const e3Help = (
-    <p className={s.help}>
-      HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.
-    </p>
-  );
-  const steps = (
-    <>
-      {entry.source_load_failed ? (
-        <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
-      ) : null}
-      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
-      {entry.steps?.length ? (
-        entry.steps.map((step) => (
-          <section key={step.id}>
-            <h4>{stepHeading(step)}</h4>
-            <p>
-              {step.method} {step.path || "비민감 경로 미기록"}
-            </p>
-            {step.prerequisites ? <p>사전 조건: {step.prerequisites}</p> : null}
-            <p>{step.observation}</p>
-            {step.truncated ? <p>이 단계의 관측이 잘렸습니다.</p> : null}
-            <StoredScreenshot
-              key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
-              task={task}
-              entry={entry.entry_id}
-              step={step}
-            />
-          </section>
-        ))
-      ) : (
-        <p className={s.help}>구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.</p>
-      )}
-    </>
-  );
-  const evidenceText = entry.evidence || "저장된 증거 본문 없음";
+  const e3Help = <p className={s.help}>{E3_HELP}</p>;
   const reportCopy = (
     <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyReport()}>
       복사
@@ -312,8 +422,8 @@ export function DiagnosticEntrySections({
           <p className={s.help}>
             E②에 기록된 요청 시도와 응답 관찰입니다. 전송되지 않았거나 응답이 없는 시도도 포함될 수 있습니다.
           </p>
-          {steps}
-          <pre className={cx(s.code, s.dbox)}>{evidenceText}</pre>
+          <RequestSteps task={task} entry={entry} />
+          <EvidenceRaw entry={entry} />
           {/* 칸 맨 밑: 이 칸 내용(단계 · 요청 · 응답 증거)을 글로 복사 (사용자 11/18) */}
           <div className={s["poc-a"]}>
             <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyPoc()}>
@@ -351,8 +461,11 @@ export function DiagnosticEntrySections({
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
-        <h3>① AI 분석</h3>
-        <p>{entry.summary}</p>
+        <div className={cx(s["ai-h"], s.tipline)}>
+          <h3>② AI 분석</h3>
+          <HelpTip label="AI 분석 설명">{E3_HELP}</HelpTip>
+        </div>
+        <AiSummary text={entry.summary} />
         {entry.report ? (
           <section className={s.dcard} aria-label="상세 보고">
             <div className={s["dcard-h"]}>
@@ -366,18 +479,6 @@ export function DiagnosticEntrySections({
           </section>
         ) : null}
         {truncNote}
-        {e3Help}
-      </Isec>
-      <Isec>
-        {/* E②의 요청 시도에는 거부된 미송신 시도도 포함된다. 응답이 없을 수 있으므로 송신·응답 완료를 단정하지 않는다. */}
-        <h3>② 요청 시도 · 응답 관찰</h3>
-        {steps}
-        <section className={s.dcard} aria-label="증거">
-          <div className={s["dcard-h"]}>
-            <h4>증거 · 전송 통제 기록</h4>
-          </div>
-          <pre className={cx(s.code, s.dbox)}>{evidenceText}</pre>
-        </section>
       </Isec>
     </>
   );
