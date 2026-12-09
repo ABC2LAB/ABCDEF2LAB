@@ -134,6 +134,48 @@ func TestMethodGapsUsernameTemplateCountsSentName(t *testing.T) {
 	}
 }
 
+// 명시적 이름 틀 옆에 로그인·가입처럼 다른 메서드로 발견된 정적 경로가 있으면
+// 그 경로를 이름 틀에 묶거나 그 경로의 송신으로 틀의 제안을 지우지 않는다.
+func TestMethodGapsUsernameTemplateKeepsStaticSiblings(t *testing.T) {
+	endpoints := []db.EndpointAsset{
+		{URL: "https://t.test/users/v1/_debug", Method: "GET"},
+		{URL: "https://t.test/users/v1/login", Method: "POST"},
+		{URL: "https://t.test/users/v1/register", Method: "POST"},
+		{URL: "https://t.test/users/v1/%7Busername%7D", Method: "GET"},
+		{URL: "https://t.test/users/v1/%7Busername%7D", Method: "DELETE"},
+		{URL: "https://t.test/users/v1/name1", Method: "GET"},
+	}
+	suggest := func(string) []string { return []string{"GET", "POST", "PUT"} }
+	sent := []E2HTTPSentRequest{{Method: "POST", Path: "/users/v1/login"}, {Method: "PUT", Path: "/users/v1/register"}}
+	rows, omitted := methodGaps(endpoints, sent, suggest)
+	if len(rows) != 5 || omitted != 0 {
+		t.Fatalf("static siblings were merged into username template: %#v omitted=%d", rows, omitted)
+	}
+	byPath := map[string]methodGapPath{}
+	for _, row := range rows {
+		byPath[row.Path] = row
+	}
+	for _, path := range []string{"/users/v1/_debug", "/users/v1/login", "/users/v1/register", "/users/v1/name1"} {
+		if _, ok := byPath[path]; !ok {
+			t.Fatalf("static or concrete path disappeared: %s, rows=%#v", path, rows)
+		}
+	}
+	template := "/users/v1/%7Busername%7D"
+	if row, ok := byPath[template]; !ok || !slices.Contains(row.Untried, "PUT") || slices.Contains(row.Sent, "PUT") || slices.Contains(row.Discovered, "POST") {
+		t.Fatalf("another function's PUT or POST changed username gap: %#v", row)
+	}
+	if row := byPath["/users/v1/register"]; !slices.Contains(row.Sent, "PUT") || slices.Contains(row.Untried, "PUT") {
+		t.Fatalf("register PUT was not counted in its own row: %#v", row)
+	}
+	sent = append(sent, E2HTTPSentRequest{Method: "PUT", Path: "/users/v1/name1"})
+	rows, _ = methodGaps(endpoints, sent, suggest)
+	for _, row := range rows {
+		if row.Path == template && (!slices.Contains(row.Sent, "PUT") || slices.Contains(row.Untried, "PUT")) {
+			t.Fatalf("username PUT did not count in explicit template: %#v", row)
+		}
+	}
+}
+
 func TestMethodGapsLimit(t *testing.T) {
 	var endpoints []db.EndpointAsset
 	for i := 0; i < methodGapsMaxPaths+5; i++ {

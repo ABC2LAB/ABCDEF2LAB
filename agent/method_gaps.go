@@ -109,15 +109,37 @@ func methodGaps(endpoints []db.EndpointAsset, sent []E2HTTPSentRequest, suggest 
 		discovered       []string
 	}
 	groups := map[string]*group{}
-	// 명시적으로 발견한 틀은 일반 문자열 객체 경로의 묶기 기준이다. 틀이 여러 개에 맞으면
-	// 어느 자산의 자리인지 알 수 없어 원래 경로에 둔다.
+	// 명시적 이름 틀과 같은 깊이의 정적 형제 경로는 별도 기능일 수 있다. 발견 메서드가
+	// 틀과 다르면 구체 경로를 이 틀에 묶지 않고, 그 경로의 송신도 틀의 송신으로 세지 않는다.
 	var explicitTemplates []string
+	explicitMethods := map[string][]string{}
+	concreteMethods := map[string][]string{}
 	for _, ep := range endpoints {
-		if path := endpointPath(ep); methodGapTemplated(path) && !slices.Contains(explicitTemplates, path) {
-			explicitTemplates = append(explicitTemplates, path)
+		path := endpointPath(ep)
+		if methodGapTemplated(path) {
+			if !slices.Contains(explicitTemplates, path) {
+				explicitTemplates = append(explicitTemplates, path)
+			}
+			if ep.Method != "" && !slices.Contains(explicitMethods[path], ep.Method) {
+				explicitMethods[path] = append(explicitMethods[path], ep.Method)
+			}
+		} else if ep.Method != "" && !slices.Contains(concreteMethods[path], ep.Method) {
+			concreteMethods[path] = append(concreteMethods[path], ep.Method)
 		}
 	}
 	sort.Strings(explicitTemplates)
+	ambiguousNames := map[string]bool{}
+	for _, candidate := range explicitTemplates {
+		if !methodGapNameTemplate(candidate) {
+			continue
+		}
+		for path, methods := range concreteMethods {
+			if methodGapSentMatches(candidate, []string{candidate}, path) && methodGapStaticSibling(explicitMethods[candidate], methods) {
+				ambiguousNames[candidate] = true
+				break
+			}
+		}
+	}
 	for _, ep := range endpoints {
 		path := endpointPath(ep)
 		if !strings.HasPrefix(path, "/") {
@@ -127,6 +149,9 @@ func methodGaps(endpoints []db.EndpointAsset, sent []E2HTTPSentRequest, suggest 
 		if !methodGapTemplated(path) {
 			matched := ""
 			for _, candidate := range explicitTemplates {
+				if ambiguousNames[candidate] {
+					continue
+				}
 				if methodGapSentMatches(candidate, []string{candidate}, path) {
 					if matched != "" {
 						matched = "" // 모호한 틀에는 묶지 않는다.
@@ -159,6 +184,10 @@ func methodGaps(endpoints []db.EndpointAsset, sent []E2HTTPSentRequest, suggest 
 		for _, s := range sent {
 			method := strings.ToUpper(s.Method)
 			if s.Path == "" || slices.Contains(sentMethods, method) {
+				continue
+			}
+			if len(explicitMethods[g.template]) > 0 && methodGapNameTemplate(g.template) &&
+				methodGapStaticSibling(explicitMethods[g.template], concreteMethods[s.Path]) {
 				continue
 			}
 			if methodGapSentMatches(g.template, g.paths, s.Path) {
@@ -198,6 +227,24 @@ func methodGapWriteOnly(discovered []string) bool {
 
 func methodGapTemplated(path string) bool {
 	return slices.ContainsFunc(strings.Split(path, "/"), coverageTemplateSegment)
+}
+
+func methodGapNameTemplate(path string) bool {
+	for _, segment := range strings.Split(path, "/") {
+		if coverageTemplateSegment(segment) && !methodGapIDPlaceholder(segment) {
+			return true
+		}
+	}
+	return false
+}
+
+func methodGapStaticSibling(templateMethods, concreteMethods []string) bool {
+	for _, method := range concreteMethods {
+		if !slices.Contains(templateMethods, method) {
+			return true
+		}
+	}
+	return false
 }
 
 // 범위 기록의 coveragePathMatches는 숫자와 UUID도 같은 ID로 보고, {id}는 아무 문자열과 맞춘다.
