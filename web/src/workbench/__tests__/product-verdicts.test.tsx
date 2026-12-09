@@ -66,7 +66,10 @@ describe("parseProductVerdicts", () => {
     ]) {
       const raw = clone(cases.verified);
       raw.items[0].oracle_reason_codes = reasons;
-      expect(parseProductVerdicts(raw, raw.task_id).items[0].oracleReasonCodes, reasons.join(",")).toEqual(reasons);
+      const row = parseProductVerdicts(raw, raw.task_id).items[0];
+      // 숨긴 행(진위 실패)에는 사유 칸이 없다 — 보이는 행으로 좁혀 본다.
+      if (row.recordStatus === "record_integrity_failed") throw new Error(`숨긴 행: ${reasons.join(",")}`);
+      expect(row.oracleReasonCodes, reasons.join(",")).toEqual(reasons);
     }
     for (const code of ACCESS_ORACLE_REASON_CODES) expect(isOracleReason(code), code).toBe(true);
     expect(isOracleReason("looks_vulnerable")).toBe(false);
