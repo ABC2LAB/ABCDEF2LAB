@@ -25,8 +25,9 @@ import (
 // Version은 판정 규칙 판이다. 결과 이력에 같이 남긴다.
 const Version = "remediation-followup-program/v1"
 
-// 예산(§21-5, 이동찬 리뷰로 10건): 조치당 대상 요청 최대 10건(계정당 CSRF 준비 GET+로그인 POST, 무세션 대조 1, 신원 확인 2,
-// A·B 조회 2, B 거부 뒤 신원 재확인 1), 실행당 조치 최대 8개. 다시 보내기는 없다.
+// 예산(§21-5, 이동찬 리뷰로 10건): 조치당 대상 요청 최대 10건(계정당 CSRF 준비 GET+로그인 POST, 신원 확인 2, A·B 조회 2,
+// B 거부 뒤 신원 재확인 1, 인증 없이 열림 확정이면 세션 없는 조회 1), 실행당 조치 최대 8개. 로그인은 실행에 한 번이라 조치가
+// 하나일 때 가장 빠듯하다(4+6=10, 여유 없음). 모자라면 E②가 보내지 않고 budget_exhausted(확인 못 함)다. 다시 보내기는 없다.
 const (
 	MaxRequestsPerItem = 10
 	MaxItemsPerRun     = 8
@@ -43,6 +44,11 @@ const (
 const (
 	ReasonCrossReadDenied  = "cross_read_denied"
 	ReasonCrossReadExposed = "cross_read_exposed"
+	// 아래 둘은 인증 없이 열림 확정(oracle object_anonymous_owner_data_exposed)의 이행점검에서만 나오는 재현됨 사유다(결정안
+	// unauthenticated-owner-data-decision §3-6). 세션 없는 조회가 여전히 소유자 전용 데이터를 받으면 앞의 것, 세션 없는 조회는
+	// 막혔는데 교차 계정 조회가 받으면 뒤의 것이다. 뒤의 것은 인증 없는 접근만 막히고 객체 수준 권한 위반은 남은 것이라 고쳐짐이 아니다.
+	ReasonAnonymousReadExposed                 = "anonymous_read_exposed"
+	ReasonCrossReadExposedAfterAnonymousDenied = "cross_read_exposed_after_anonymous_denied"
 
 	ReasonOriginalRequestUnavailable = "original_request_unavailable"
 	ReasonOriginalNotReadOnly        = "original_not_read_only"
@@ -62,6 +68,9 @@ const (
 	ReasonResponseTruncated          = "response_truncated"
 	ReasonTargetError                = "target_error"
 	ReasonAuditIncomplete            = "audit_incomplete"
+	// ReasonAnonymousResponseAmbiguous는 세션 없는 조회가 막히지도(401·403·404) 소유자 전용 데이터를 그대로 주지도 않았을 때다
+	// (공개용 요약·다른 값·리다이렉트 등). 막혔다고 볼 수 없으니 고쳐짐으로 가지 않는다.
+	ReasonAnonymousResponseAmbiguous = "anonymous_response_ambiguous"
 )
 
 // ReasonObjectIDNotSupported는 원래 객체가 기록에 있는데 그 ID를 그대로 다시 보낼 수 없을 때다(이스케이프가 필요한 글자).
@@ -74,8 +83,11 @@ var InconclusiveReasons = []string{
 	ReasonLoginMethodUnverified, ReasonAccountLoginFailed, ReasonAccountIdentityUnverified, ReasonObjectMissing,
 	ReasonOwnerReadFailed, ReasonCrossResponseAmbiguous, ReasonProtectedDataUncomparable, ReasonScopeChanged,
 	ReasonBudgetExhausted, ReasonRequestNotSent, ReasonResultUnknown, ReasonResponseTruncated, ReasonTargetError,
-	ReasonAuditIncomplete,
+	ReasonAuditIncomplete, ReasonAnonymousResponseAmbiguous,
 }
+
+// ReproducedReasons는 재현됨 사유 전체다(저장 검사·DB 결과 표 CHECK·화면 문구 표가 같은 목록이다).
+var ReproducedReasons = []string{ReasonCrossReadExposed, ReasonAnonymousReadExposed, ReasonCrossReadExposedAfterAnonymousDenied}
 
 // PlanReasons는 계획(Prepare)을 거절할 때 운영자에게 돌려주는 사유 전체다. 결과 사유에 계획 단계에서만 나오는 사유를 더한
 // 것이다. 계획이 거절되면 실행도 결과 저장도 없으므로 계획 전용 사유는 InconclusiveReasons(저장 검사)에 넣지 않는다.
@@ -150,6 +162,9 @@ type Plan struct {
 	// 비어 있다. Path는 그 후보를 확정한 실행 결속에 남은 원래 객체 경로다.
 	ReadBased       bool     `json:",omitempty"`
 	OwnerOnlyFields []string `json:",omitempty"`
+	// AnonymousRead는 인증 없이 열림 확정의 계획이다(읽기 기반 계획에만). 소유 조회 뒤 같은 경로를 세션 없이 한 번 더 보내고,
+	// 세션 없는 조회가 막혔을 때만 교차 조회로 고쳐짐을 가린다.
+	AnonymousRead bool `json:",omitempty"`
 }
 
 // Prepare는 원본과 지금 조건으로 재현 계획을 만든다(②). 만들 수 없으면 확인 못 함 사유를 돌려준다.
@@ -165,7 +180,8 @@ func PrepareDetail(src Source, cur Current) (Plan, string, string) {
 	if src.Verdict != oracle.Confirmed {
 		return refuse(ReasonClassNotSupported, StepVerdictNotConfirmed)
 	}
-	if slices.Contains(src.OracleReasons, oracle.ReasonObjectAnonymousOwnerDataExposed) {
+	anonymousOpen := slices.Contains(src.OracleReasons, oracle.ReasonObjectAnonymousOwnerDataExposed)
+	if anonymousOpen && src.ReadBased == nil {
 		return refuse(ReasonClassNotSupported, StepAnonymousOpenNotSupported)
 	}
 	if err := e3contract.VerifyFrozen(src.Policy, src.Declaration); err != nil {
@@ -182,7 +198,11 @@ func PrepareDetail(src Source, cur Current) (Plan, string, string) {
 		return refuse(ReasonOriginalRequestUnavailable, StepTypeNotDeclared)
 	}
 	if src.ReadBased != nil {
-		return prepareReadBased(src, cur, *decl)
+		plan, reason, step := prepareReadBased(src, cur, *decl)
+		if reason == "" {
+			plan.AnonymousRead = anonymousOpen
+		}
+		return plan, reason, step
 	}
 	if !decl.Confirmable() {
 		return refuse(ReasonClassNotSupported, StepTypeNotConfirmable)
