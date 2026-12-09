@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ import (
 //   - 재사용: 확정 단계 직전 다시 로그인은 이 회차 성공 방법을 먼저, 없으면 저장된 방법(⑤-B가 productLearnedMethodReader를
 //     구현해야 쓸 수 있음)을 쓴다. 둘 다 없으면 지금 로그인 설정(9칸)으로 다시 로그인한다(전환 기간 호환). 배운 방법이 있는데
 //     실패하면 로그인 설정으로 대신하지 않는다.
+//   - 형제 검증 방법: 자기 방법이 없거나 낡은 검증 전용 계정은 같은 대상 다른 계정의 verified 방법 모양을 빌린다
+//     (product_sibling_login_method.go). 빌린 방법의 성공은 verified 줄로 남기지 않는다.
 //   - 검증: 프로그램 로그인 세션으로 연 확정 단계 신원 응답이 열림이고 같은 경로의 세션 없는 대조 응답이 막힘이며, 두 계정의
 //     신원이 다르고, 그 사이 세션이 바뀌지 않았고, 확정 단계가 끝까지 돌았을 때만 succeeded이고 verified 줄을 남긴다.
 
@@ -287,6 +290,8 @@ type productProgramLogin struct {
 	row     learnedlogin.Row
 	// contrastProbes는 이 시도 동안 보낸 대조 요청 수다.
 	contrastProbes int
+	// borrowed는 형제 계정의 verified 방법을 빌린 시도다. 성공해도 verified 줄을 쓰지 않는다.
+	borrowed bool
 }
 
 // newProductLearnedLogin은 회차 기록과 실행 정책에서 다시 로그인할 때 필요한 제한을 모은다.
@@ -347,10 +352,21 @@ func (ll *productLearnedLogin) plan(label string) (learnedlogin.Learned, string,
 		return learnedlogin.Learned{}, "", learnedlogin.ReasonNone
 	}
 	stored, reason := ll.stored.learnedLoginMethod(ll.targetID, label, ll.revision, credential)
-	if reason != "" {
-		return learnedlogin.Learned{}, "", reason
+	if reason == "" {
+		return stored, "stored", ""
 	}
-	return stored, "stored", ""
+	// 자기 방법이 없거나 낡은 검증 전용 계정은 같은 대상 다른 계정의 verified 방법 모양을 빌린다(§6-2 형제 검증 방법).
+	// 검증 전용이 아니면 형제 쪽은 learned_login_none이라 원래 사유를 그대로 돌려준다.
+	if sibling, ok := ll.stored.(productSiblingMethodReader); ok && siblingFallback(reason) {
+		borrowed, from, siblingReason := sibling.siblingVerifiedLoginMethod(ll.targetID, label, ll.revision, credential)
+		switch {
+		case siblingReason == "":
+			return borrowed, productSiblingLoginSource + ":" + from, ""
+		case siblingReason != learnedlogin.ReasonNone:
+			return learnedlogin.Learned{}, "", siblingReason
+		}
+	}
+	return learnedlogin.Learned{}, "", reason
 }
 
 // usable은 그 계정에 확정 단계에서 쓸 배운 방법(이 회차 성공 또는 저장된 방법)이 있는지다.
@@ -365,7 +381,8 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 	plan, source, reason := ll.plan(label)
 	if reason != "" {
 		log.Printf("[e3-confirmation] 회차 %s 배운 로그인 방법 없음: %s", ll.jobID, reason)
-		if reason != learnedlogin.ReasonNone || legacy == nil {
+		// 형제 방법이 모호해 못 고른 것은 배운 방법이 없는 것과 같아 로그인 설정을 검토한다.
+		if reason != learnedlogin.ReasonNone && reason != learnedlogin.ReasonSiblingAmbiguous || legacy == nil {
 			return 0
 		}
 		if refusal := ll.reloginRefusal(label, true); refusal != "" {
@@ -404,7 +421,8 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 		MaxFailures: productLearnedLoginMaxFailures})
 	requests += res.Requests
 	log.Printf("[e3-confirmation] 회차 %s 확정 전 다시 로그인(배운 방법·%s): %s %s 요청 %d", ll.jobID, source, res.Result, res.Reason, res.Requests)
-	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes}
+	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes,
+		borrowed: strings.HasPrefix(source, productSiblingLoginSource+":")}
 	attempt.row = ll.programRow(label, attempt)
 	ll.mu.Lock()
 	ll.attempts[label] = attempt
@@ -579,6 +597,11 @@ func (ll *productLearnedLogin) finish(bindingRef func(label string) string, acce
 	// verified 줄의 at은 성공을 판정한 시각이다(계약 §6-1-2). 행의 at(로그인을 보낸 시각)과 다르다.
 	judged := time.Now().UTC()
 	for label, a := range verified {
+		if a.borrowed {
+			// 빌린 방법은 이 계정의 learned가 아니고, 그 verified를 세운 자격은 형제 계정의 것이라 남기지 않는다.
+			log.Printf("[e3-confirmation] 회차 %s 형제 방법 로그인 성공은 검증 기록으로 남기지 않음", ll.jobID)
+			continue
+		}
 		if _, err := ll.registry.recordLoginMethodVerified(ll.targetID, label, ll.revision, ll.credentials[label], a.learned.Method.Digest(), ll.runRef,
 			a.row.AttemptRef, judged); err != nil {
 			log.Printf("[e3-confirmation] 회차 %s 로그인 방법 검증 저장 실패", ll.jobID)
