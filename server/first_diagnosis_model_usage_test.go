@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/diagnosis"
+	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/report"
 )
@@ -288,5 +289,36 @@ func TestDiagnosisRunRecordsGoalDigestsOwnedPostgres(t *testing.T) {
 	started := &FirstDiagnosisSupervisor{runStarted: true}
 	if started.SetGoalDigests(common, product) == nil {
 		t.Fatal("goal digests changed after the run started")
+	}
+}
+
+// 선언 객체 조회 틀은 회차 시작 전에 한 번만 받고, 빈 목록·빈 틀·상한 넘는 목록은 받지 않는다. 받은 목록은 복사해 둔다.
+func TestSupervisorDeclaredObjectPaths(t *testing.T) {
+	book := "/books/v1/" + e3contract.IDPlaceholder
+	tooMany := make([]string, e3contract.MaxDeclarationTypes+1)
+	for i := range tooMany {
+		tooMany[i] = book
+	}
+	s := &FirstDiagnosisSupervisor{}
+	for name, bad := range map[string][]string{"없음": nil, "빈 목록": {}, "빈 틀": {""}, "긴 틀": {"/" + strings.Repeat("a", maxDeclaredObjectPathBytes)}, "상한 넘음": tooMany} {
+		if s.SetDeclaredObjectPaths(bad) == nil {
+			t.Errorf("%s: 받음", name)
+		}
+	}
+	if got := s.declaredObjectPaths(); len(got) != 0 {
+		t.Fatalf("거절한 틀이 남음: %v", got)
+	}
+	in := []string{book}
+	if s.SetDeclaredObjectPaths(in) != nil || s.SetDeclaredObjectPaths(in) == nil {
+		t.Fatal("선언 틀은 정확히 한 번만 정해져야 함")
+	}
+	in[0] = "/changed"
+	if got := s.declaredObjectPaths(); len(got) != 1 || got[0] != book {
+		t.Fatalf("감독자 틀이 호출자 목록을 따라 바뀜: %v", got)
+	}
+	var nilSupervisor *FirstDiagnosisSupervisor
+	started := &FirstDiagnosisSupervisor{runStarted: true}
+	if nilSupervisor.SetDeclaredObjectPaths([]string{book}) == nil || started.SetDeclaredObjectPaths([]string{book}) == nil {
+		t.Fatal("감독자 없음·회차 시작 뒤 선언 틀을 받음")
 	}
 }

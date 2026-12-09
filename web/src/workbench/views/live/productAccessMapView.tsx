@@ -17,7 +17,6 @@ import {
   getProductAccessMapFollowups,
   isProductAccessMapShapeError,
   PRODUCT_MAP_ERROR_TEXT,
-  PRODUCT_MAP_STATE_TEXT,
   PRODUCT_MAP_TALLY_ORDER,
   PRODUCT_MAP_TALLY_TEXT,
   type ProductAccessMap,
@@ -25,6 +24,7 @@ import {
   type ProductMapCell,
   type ProductMapState,
   type ProductMapTally,
+  productMapCellLabel,
   productMapTally,
 } from "../../live/productAccessMap";
 import { CONFIRMATION_TEXT, EVIDENCE_SEAL_TEXT } from "../../live/productVerdicts";
@@ -50,6 +50,7 @@ const STATE_STYLE: Record<ProductMapState, CSSProperties> = {
 /** 합계 칩 색. 판정 없는 칸은 판단불가 판정과 같은 색이되 점선으로 갈라 보인다. */
 const TALLY_STYLE: Record<ProductMapTally, CSSProperties> = {
   confirmed: STATE_STYLE.confirmed,
+  anonymous_open: STATE_STYLE.confirmed,
   suspected: STATE_STYLE.suspected,
   undecidable: STATE_STYLE.unknown,
   no_verdict: { ...STATE_STYLE.unknown, borderStyle: "dashed" },
@@ -306,7 +307,7 @@ export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload:
 function Cell({ cell }: { cell: ProductMapCell }) {
   const v = cell.verdict;
   // 판정 불가는 저장 판정이면 판정 번호 · 사유를, 판정 없는 칸이면 투영 오류 문구를 붙여 가른다(둘을 합치지 않는다).
-  const label = PRODUCT_MAP_STATE_TEXT[cell.state];
+  const label = productMapCellLabel(cell);
   const reasons = v ? [...v.oracleReasonCodes, ...v.productReasonCodes] : [];
   return (
     <span

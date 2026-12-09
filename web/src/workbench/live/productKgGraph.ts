@@ -10,6 +10,7 @@ import {
   type ProductMapCell,
   type ProductMapResource,
   type ProductMapRole,
+  productMapCellLabel,
   productMapTally,
 } from "./productAccessMap";
 
@@ -61,6 +62,7 @@ export function productKgEdgeKind(cell: ProductMapCell): ProductKgEdgeKind {
   if (cell.role === "owner") return "owner";
   switch (productMapTally(cell)) {
     case "confirmed":
+    case "anonymous_open":
     case "suspected":
       return "judged";
     case "na":
@@ -75,7 +77,7 @@ export function productKgEdgeKind(cell: ProductMapCell): ProductKgEdgeKind {
 function edgeLabel(kind: ProductKgEdgeKind, cell: ProductMapCell): string {
   switch (kind) {
     case "judged":
-      return PRODUCT_MAP_STATE_TEXT[cell.state];
+      return productMapCellLabel(cell);
     case "owner":
       return "소유 계정(선언)";
     case "undecidable":
