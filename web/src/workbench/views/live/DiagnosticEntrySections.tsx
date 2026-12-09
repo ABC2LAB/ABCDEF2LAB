@@ -12,9 +12,11 @@ import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 import { cx } from "../../lib/cx";
 import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } from "../../live/businessRuleReview";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
+import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
 import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { FindingRequests } from "./FindingRequests";
 
 const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string> = {
   captured: "확보",
@@ -107,16 +109,13 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
 }
 
 // 판정·재현·조치·프롬프트는 같은 저장 항목만 사용한다. 이 화면은 대상이나 모델을 호출하지 않는다.
-/** 서버가 단계마다 붙이는 기본 제목(reproduction/model.go '저장된 실행 관찰 n'). 번호만 되풀이해 뜻이 없다. */
-const DEFAULT_STEP_TITLE = /^저장된 실행 관찰 \d+$/;
-
 /**
  * 실행 단계 제목: '요청 n'(사용자 11/20 — 'Step 1. 저장된 실행 관찰 1'은 번호가 두 번이고 말이 어색했다). 서버 기본 제목이 아니면
  * '요청 n · 제목'. 화면 칸 · PoC 복사가 같이 쓴다.
  */
 export function stepHeading(step: Pick<ReproductionStep, "number" | "title">): string {
-  const title = step.title;
-  return !title || DEFAULT_STEP_TITLE.test(title) ? `요청 ${step.number}` : `요청 ${step.number} · ${title}`;
+  const title = stepTitleOf(step);
+  return title ? `요청 ${step.number} · ${title}` : `요청 ${step.number}`;
 }
 
 /**
@@ -260,6 +259,19 @@ export function DiagnosticEntrySections({
       HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.
     </p>
   );
+  // 요청 보기 창의 스크린샷 칸: 단계 · 캡처가 바뀌면 새로 그린다(앞 요청의 이미지 · 읽기 상태가 남지 않게)
+  const shot = (step: ReproductionStep) => (
+    <StoredScreenshot
+      key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
+      task={task}
+      entry={entry.entry_id}
+      step={step}
+    />
+  );
+  // 증거 원문: 요청 단계가 없을 때만 칸에 둔다. 단계가 있으면 요청 보기 창이 요청마다 명령 · 응답(또는 원문)을 보인다
+  const evidenceRaw = entry.steps?.length ? null : (
+    <pre className={cx(s.code, s.dbox)}>{entry.evidence || "저장된 증거 본문 없음"}</pre>
+  );
   const steps = (
     <>
       {entry.source_load_failed ? (
@@ -267,29 +279,12 @@ export function DiagnosticEntrySections({
       ) : null}
       {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
       {entry.steps?.length ? (
-        entry.steps.map((step) => (
-          <section key={step.id}>
-            <h4>{stepHeading(step)}</h4>
-            <p>
-              {step.method} {step.path || "비민감 경로 미기록"}
-            </p>
-            {step.prerequisites ? <p>사전 조건: {step.prerequisites}</p> : null}
-            <p>{step.observation}</p>
-            {step.truncated ? <p>이 단계의 관측이 잘렸습니다.</p> : null}
-            <StoredScreenshot
-              key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
-              task={task}
-              entry={entry.entry_id}
-              step={step}
-            />
-          </section>
-        ))
+        <FindingRequests task={task} entry={entry} shot={shot} />
       ) : (
         <p className={s.help}>구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.</p>
       )}
     </>
   );
-  const evidenceText = entry.evidence || "저장된 증거 본문 없음";
   const reportCopy = (
     <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyReport()}>
       복사
@@ -313,7 +308,7 @@ export function DiagnosticEntrySections({
             E②에 기록된 요청 시도와 응답 관찰입니다. 전송되지 않았거나 응답이 없는 시도도 포함될 수 있습니다.
           </p>
           {steps}
-          <pre className={cx(s.code, s.dbox)}>{evidenceText}</pre>
+          {evidenceRaw}
           {/* 칸 맨 밑: 이 칸 내용(단계 · 요청 · 응답 증거)을 글로 복사 (사용자 11/18) */}
           <div className={s["poc-a"]}>
             <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyPoc()}>
@@ -372,12 +367,14 @@ export function DiagnosticEntrySections({
         {/* E②의 요청 시도에는 거부된 미송신 시도도 포함된다. 응답이 없을 수 있으므로 송신·응답 완료를 단정하지 않는다. */}
         <h3>② 요청 시도 · 응답 관찰</h3>
         {steps}
-        <section className={s.dcard} aria-label="증거">
-          <div className={s["dcard-h"]}>
-            <h4>증거 · 전송 통제 기록</h4>
-          </div>
-          <pre className={cx(s.code, s.dbox)}>{evidenceText}</pre>
-        </section>
+        {evidenceRaw ? (
+          <section className={s.dcard} aria-label="증거">
+            <div className={s["dcard-h"]}>
+              <h4>증거 · 전송 통제 기록</h4>
+            </div>
+            {evidenceRaw}
+          </section>
+        ) : null}
       </Isec>
     </>
   );

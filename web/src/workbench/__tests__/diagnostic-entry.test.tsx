@@ -10,6 +10,7 @@ import {
   readCopyPrompt,
 } from "@/lib/diagnosis/remediation";
 
+import { clockOf } from "../live/map";
 import { DiagnosticEntrySections, pocCopyText, stepHeading } from "../views/live/DiagnosticEntrySections";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
 
@@ -103,7 +104,11 @@ it("shows two sections in order and never offers remediation generation or promp
   // 검증 방식 · 실행 · 단계별 근거 ID 같은 기록 값('기술 정보')은 화면에 두지 않는다(사용자 11/19 — 내부 사본에 남음)
   expect(screen.queryByText("기술 정보")).toBeNull();
   expect(screen.queryByText(/e3_structured|owner-proof/)).toBeNull();
-  expect(screen.getByText(/스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요/)).toBeVisible();
+  // 요청은 요약(요청 수 · 결과별 수)과 [요청 보기]만 — 요청 줄 · 캡처 안내는 창에서(사용자 12/09 요청 보기)
+  expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
+  expect(screen.getByRole("button", { name: "요청 보기" })).toBeVisible();
+  expect(screen.queryByText(/스크린샷 미확보/)).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   // 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다 — 저장 조치(bundle)가 있어도 보이거나 만들거나 복사하지 않는다
   expect(screen.queryByRole("heading", { name: /보안 조치|AI 수정 작업용 프롬프트/ })).toBeNull();
   expect(screen.queryByText(/자세한 조치|조치 · 프롬프트/)).toBeNull();
@@ -131,6 +136,7 @@ it("fetches images only on explicit view and rejects a mismatched image hash", a
   Object.defineProperty(png, "arrayBuffer", { value: async () => new Uint8Array([137, 80, 78, 71]).buffer });
   vi.mocked(apiFetchBlob).mockResolvedValue(png);
   render(<DiagnosticEntrySections task="42" entry={e} onReload={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   expect(apiFetchBlob).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "검증된 증적 이미지 보기" }));
   await screen.findByRole("alert");
@@ -252,15 +258,30 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   entry.steps = [{ ...step, path: "/api/me", observation: "전송 시도=false, HTTP 상태=0, 응답 완료=false" }];
   const panel = render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
   expect(screen.getByRole("heading", { name: "② 요청 시도 · 응답 관찰" })).toBeVisible();
-  expect(screen.getByText("전송 시도=false, HTTP 상태=0, 응답 완료=false")).toBeVisible();
+  expect(screen.getByRole("list", { name: "결과별 수" })).toHaveTextContent(/^결과 모름1$/);
+  fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
+  const dialog = screen.getByRole("dialog", { name: "요청 보기" });
+  expect(within(dialog).getByText("전송 시도=false, HTTP 상태=0, 응답 완료=false")).toBeVisible();
   expect(screen.queryByText(/실제 요청·응답|실제로 보내고/)).toBeNull();
   panel.unmount();
 
   render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} layout="page" />);
   expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
+  expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.queryByText(/실제 요청·응답|실제로 보내고/)).toBeNull();
   expect(pocCopyText(entry)).toContain("요청 시도 · 응답 관찰:");
   expect(pocCopyText(entry)).not.toContain("실제 요청 · 응답:");
+});
+
+it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {
+  const e = fixture();
+  const panel = render(<DiagnosticEntrySections task="42" entry={e} onReload={vi.fn()} />);
+  expect(screen.queryByRole("region", { name: "증거" })).toBeNull();
+  expect(screen.queryByText("stored receipt")).toBeNull();
+  panel.unmount();
+  render(<DiagnosticEntrySections task="42" entry={{ ...e, steps: [] }} onReload={vi.fn()} />);
+  expect(within(screen.getByRole("region", { name: "증거" })).getByText("stored receipt")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "요청 보기" })).toBeNull();
 });
 
 it("reports source load failure without presenting generated steps", () => {
@@ -284,6 +305,7 @@ it("distinguishes missing current images from integrity failures", async () => {
   entry.steps[0].capture = { status: "captured", digest: "c".repeat(64), width: 4, height: 4 };
   vi.mocked(apiFetchBlob).mockRejectedValue(new ApiError(404, "missing"));
   render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   fireEvent.click(screen.getByRole("button", { name: "검증된 증적 이미지 보기" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("현재 회차에서 이미지를 찾지 못했습니다");
 });
@@ -304,6 +326,20 @@ it("실행 단계 제목은 '요청 n' — 서버 기본 제목('저장된 실�
       onReload={vi.fn()}
     />,
   );
-  expect(screen.getByRole("heading", { level: 4, name: "요청 1" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
+  const rows = within(screen.getByRole("navigation", { name: "요청 1개" })).getAllByRole("button");
+  expect(rows).toHaveLength(1);
+  // 표 칸: # · 호출 · 호스트 · 메서드 · 경로 · 상태 · 형식 · 인증 · 시각(명령 · 서버 갈래가 없으면 —)
+  expect([...(rows[0] as HTMLElement).children].map((c) => c.textContent)).toEqual([
+    "1",
+    "호출 모름",
+    "—",
+    "GET",
+    "경로 미기록",
+    "결과 모름",
+    "—",
+    "—",
+    clockOf(step.observed_at),
+  ]);
   expect(screen.queryByText(/Step 1|저장된 실행 관찰/)).toBeNull();
 });
