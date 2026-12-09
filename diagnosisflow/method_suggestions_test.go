@@ -77,6 +77,12 @@ func TestSuggestedMethodsExcludeBlockedEndpointWithReversibleWrites(t *testing.T
 	if got := flow.SuggestedMethods("/api/orders/7"); slices.Contains(got, "POST") {
 		t.Fatalf("막힌 실제 끝점에 POST를 제안함: %v", got)
 	}
+	flow.mu.Lock()
+	endpoint.InScope, endpoint.Change = false, "possible"
+	flow.mu.Unlock()
+	if got := flow.SuggestedMethods("/api/orders/7"); slices.Contains(got, "POST") {
+		t.Fatalf("범위 밖 실제 끝점에 POST를 제안함: %v", got)
+	}
 }
 
 // 제안한 (메서드, 경로)는 E② 진단 단계 판정(diagnosisChangeLocked + 쓰기 승인)이 보내는 짝과 같다. 제안 규칙이 E² 판정과

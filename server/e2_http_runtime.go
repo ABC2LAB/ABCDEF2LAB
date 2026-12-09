@@ -825,7 +825,11 @@ func (r *E2HTTPRuntime) planningRecords(ctx context.Context, taskID string) cont
 	ctx = agent.WithE2HTTPSentRequests(agent.WithE2HTTPGoalEvidence(ctx, r.goalEvidence(taskID)), r.sentRequests(taskID))
 	if r.options.Workflow != nil {
 		snapshot, err := r.options.Workflow.Snapshot()
-		if err != nil || snapshot.Mode != diagnosisflow.Auto {
+		if err != nil {
+			log.Printf("[E2] task %s 진단 흐름 상태 조회 실패: %v", taskID, err)
+			return ctx
+		}
+		if snapshot.Mode != diagnosisflow.Auto {
 			return ctx
 		}
 		// 발견 경로에 아직 안 보낸 승인 메서드 제안(B 12번). 회차 흐름 통제의 범위 규칙을 넘길 뿐 E② 허용 판정은 그대로다.
