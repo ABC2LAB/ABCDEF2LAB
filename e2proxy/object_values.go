@@ -195,6 +195,8 @@ type objectTraffic struct {
 	// 범위(요청 경로와 한 단계 위)다. 둘 다 비면 범위 키를 만들지 않는다(지금 동작).
 	urlScoped []string
 	scopes    []string
+	// base는 요청 URL이다. HTML 응답 링크를 이 페이지 기준으로 풀어 범위 값을 만든다(htmlLinkScopedValues). nil이면 안 만든다.
+	base *url.URL
 }
 
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
@@ -626,13 +628,14 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		p.hasResponse = true
-		var numeric []string
+		var scoped []string
 		if textObjectBody(t.response, mediaTypeOf(t.responseType)) { // responseObjectValues와 같은 바이너리 판별
-			numeric = wholeNumericValues(t.response, t.responseType)
+			scoped = append(scopedValues(t.scopes, wholeNumericValues(t.response, t.responseType)),
+				htmlLinkScopedValues(t.response, t.responseType, t.base)...)
 		}
 		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
 			responseKeys: append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
-				scopedValueKeys(t.origin, scopedValues(t.scopes, numeric))...)}
+				scopedValueKeys(t.origin, scoped)...)}
 	}
 	return p, true
 }
@@ -862,6 +865,76 @@ func wholeNumericValues(body []byte, contentType string) []string {
 	return out
 }
 
+// htmlLinkScopedValues는 HTML 응답의 링크(href·src·action)를 요청 URL(base) 또는 첫 base href 기준으로 풀어, 같은 origin 링크의 숫자 경로
+// 조각·질의 값을 요청 URL과 같은 규칙(urlObjectComponentsScoped)의 범위 값으로 낸다. 링크 경로 자체가 컬렉션을 알려 준다:
+// 계정 페이지의 /allocations/2 링크는 (/allocations, 2)다. 폼 값·본문 글자는 범위 값을 만들지 않는다(어느 컬렉션인지 모름).
+// 12/9 흐름 확인 체인 NodeGoat: 세션 없는 JS·CSS 글 낱말의 2·3이 전역 값을 근거 아님으로 굳혀, A 대시보드 링크의
+// /allocations/2를 B가 처음 요청해도 값 주인이 없었다(요청 526건 중 0).
+func htmlLinkScopedValues(body []byte, contentType string, base *url.URL) []string {
+	if base == nil || len(body) == 0 || !htmlMediaType(mediaTypeOf(contentType)) {
+		return nil
+	}
+	origin := requestOrigin(base)
+	scan := body[:min(len(body), MaxObjectValueScanBytes)]
+	// 첫 base href는 문서 전체의 상대 링크에 적용된다. 뒤에 나온 링크도 같은 기준으로 풀기 위해 원문만 먼저 모은다.
+	var baseHref string
+	hasBaseHref := false
+	var links []string
+	htmlObjectValues(scan, func(raw string, baseLink bool) bool {
+		if baseLink {
+			if !hasBaseHref {
+				baseHref, hasBaseHref = raw, true
+			}
+		} else {
+			links = append(links, raw)
+		}
+		return true
+	}, func([]byte) bool { return true }, true)
+	documentBase := base
+	if hasBaseHref {
+		ref, err := url.Parse(strings.TrimSpace(baseHref))
+		if err != nil {
+			documentBase = nil // 잘못된 기준 URL이면 상대 링크는 버린다.
+		} else {
+			documentBase = base.ResolveReference(ref)
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range links {
+		ref, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		if documentBase == nil && !ref.IsAbs() {
+			continue
+		}
+		u := ref
+		if documentBase != nil {
+			u = documentBase.ResolveReference(ref)
+		}
+		if requestOrigin(u) != origin { // 다른 origin·mailto·javascript 링크는 빠진다
+			continue
+		}
+		_, scoped := urlObjectComponentsScoped(u)
+		for _, s := range scoped {
+			if s == "" || seen[s] {
+				continue
+			}
+			if len(out) >= MaxObjectValuesPerMessage {
+				return out
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func htmlMediaType(mediaType string) bool {
+	return strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml")
+}
+
 func mediaTypeOf(contentType string) string {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	return mediaType
@@ -932,8 +1005,8 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		}
 		return out
 	}
-	if strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml") {
-		htmlObjectValues(scan, add, addText)
+	if htmlMediaType(mediaType) {
+		htmlObjectValues(scan, func(raw string, _ bool) bool { return htmlURLObjectValues(raw, add, addText) }, addText, false)
 		return out
 	}
 	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
@@ -1001,10 +1074,12 @@ func textObjectBody(body []byte, mediaType string) bool {
 //
 // 메모리(#1111 이동찬 P2와 같은 기준): 글자는 건너뛰기만 하고 토큰을 만들지 않는다(html.Tokenizer는 긴 텍스트 노드를 통째로 버퍼에
 // 모은다). 고른 속성 값만 할당한다.
-func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
+// link는 링크 속성 값(엔티티를 푼 원문)과 base href 여부를, values는 폼 값을 받는다. 둘 중 하나가 false면 멈춘다.
+// scanBaseHref는 속성 상한 뒤에도 base href만 찾는다. 전역 값 경로는 기존 상한 동작을 유지한다.
+func htmlObjectValues(scan []byte, link func(string, bool) bool, values func([]byte) bool, scanBaseHref bool) {
 	type pick struct {
-		url bool
-		raw []byte
+		url, baseHref bool
+		raw           []byte
 	}
 	// 고른 속성은 태그를 닫는 '>'를 볼 때까지 이 고정 버퍼에만 둔다(#1123 이동찬 P2: 속성 수만큼 늘던 임시 목록이 긴 태그 하나에
 	// 할당 8.7 MB). 태그 하나에서 htmlMaxTagPicks개 뒤의 고른 속성은 버린다(놓치는 쪽).
@@ -1084,7 +1159,7 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			case len(picks) == cap(picks):
 				// 상한을 넘은 속성은 읽고 지나가기만 한다. 태그가 닫히는지는 끝까지 본다.
 			case bytes.EqualFold(name, []byte("href")) || bytes.EqualFold(name, []byte("src")) || bytes.EqualFold(name, []byte("action")):
-				picks = append(picks, pick{url: true, raw: value})
+				picks = append(picks, pick{url: true, baseHref: bytes.EqualFold(tag, []byte("base")) && bytes.EqualFold(name, []byte("href")), raw: value})
 			case bytes.EqualFold(name, []byte("value")) && (bytes.EqualFold(tag, []byte("input")) || bytes.EqualFold(tag, []byte("option"))):
 				picks = append(picks, pick{raw: value})
 			}
@@ -1099,11 +1174,16 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			if p.url {
 				seen = seenURL
 			}
-			if seen[string(v)] { // 맵 조회의 변환은 할당하지 않는다.
+			if seen[string(v)] && !(scanBaseHref && p.baseHref) { // 링크 범위에서는 앞선 링크와 값이 같은 base href도 본다.
 				continue
 			}
 			if len(seenURL)+len(seenValue) >= MaxObjectValuesPerMessage {
-				return
+				if !scanBaseHref {
+					return
+				}
+				if !p.baseHref {
+					continue // 링크 범위에서는 뒤의 base href까지 확인하되 일반 값은 더 모으지 않는다.
+				}
 			}
 			seen[string(v)] = true
 			if bytes.IndexByte(v, '&') >= 0 {
@@ -1111,7 +1191,7 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			}
 			ok := false
 			if p.url {
-				ok = htmlURLObjectValues(string(v), words, values)
+				ok = link(string(v), p.baseHref)
 			} else {
 				ok = values(v)
 			}

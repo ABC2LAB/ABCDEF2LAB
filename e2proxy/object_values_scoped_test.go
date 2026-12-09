@@ -1,6 +1,10 @@
 package e2proxy
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,10 +21,18 @@ func scopedTraffic(t *testing.T, account, method, rawURL, response string) objec
 	components, scoped := urlObjectComponentsScoped(u)
 	traffic := objectTraffic{modelRequest: true, accountRef: account, anonymous: account == "", origin: requestOrigin(u),
 		page: requestPageKey(method, u), shape: requestPageShapeKey(method, u), urlComponents: components, urlScoped: scoped,
-		scopes: requestScopes(u)}
+		scopes: requestScopes(u), base: u}
 	if response != "" {
 		traffic.responseUsable, traffic.response, traffic.responseType = true, []byte(response), "application/json"
 	}
+	return traffic
+}
+
+// scopedTrafficAs는 응답 종류를 정한 scopedTraffic이다.
+func scopedTrafficAs(t *testing.T, account, method, rawURL, contentType, response string) objectTraffic {
+	t.Helper()
+	traffic := scopedTraffic(t, account, method, rawURL, response)
+	traffic.responseType = contentType
 	return traffic
 }
 
@@ -260,4 +272,167 @@ func TestScopedNumericValueRepeatKeepsFirstJudgment(t *testing.T) {
 			t.Fatalf("repeat counted though the first send was not: %v", got)
 		}
 	})
+}
+
+// 12/9 흐름 확인 체인 NodeGoat 순서 그대로: 세션 없는 JS의 낱말 2·3이 전역 값을 근거 아님으로 굳혔다. A 대시보드 링크
+// /allocations/2는 링크 경로 범위(/allocations, 2)에서 A가 처음 출처라, B가 처음 보낸 /allocations/2는 A 값이다. A가 B 링크를
+// 보기 전에 URL로 먼저 넣은 3은 A에게 근거가 아니다(B 링크가 뒤에 처음 출처를 정해도).
+func TestScopedHTMLLinkNodeGoatOrder(t *testing.T) {
+	const origin = "http://nodegoat.test:4000"
+	var m objectValues
+	observeScoped(&m, scopedTrafficAs(t, "", "GET", origin+"/vendor/chart.min.js", "application/javascript", `var w=2,h=3;`))
+	observeScoped(&m, scopedTrafficAs(t, "A", "GET", origin+"/dashboard", "text/html",
+		`<ul><li><a href="/allocations/2">Allocations</a></li><li><a href="/memos">Memos</a></li></ul>`))
+	if got := observeScoped(&m, scopedTraffic(t, "A", "GET", origin+"/allocations/2", "")); len(got) != 0 {
+		t.Fatalf("A's own allocation counted: %v", got)
+	}
+	observeScoped(&m, scopedTraffic(t, "A", "GET", origin+"/allocations/3", ""))
+	observeScoped(&m, scopedTrafficAs(t, "B", "GET", origin+"/dashboard", "text/html",
+		`<ul><li><a href="/allocations/3">Allocations</a></li><li><a href="/memos">Memos</a></li></ul>`))
+	if refs := m.crossAccountRefs(origin, []string{"allocations", "2"}, "B"); len(refs) != 0 {
+		t.Fatalf("global-only lookup should still lose 2 to the anonymous script: %v", refs)
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", origin+"/allocations/2", "")); strings.Join(got, ",") != "A" {
+		t.Fatalf("B's first request for A's linked allocation = %v", got)
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "A", "GET", origin+"/allocations/3", "")); len(got) != 0 {
+		t.Fatalf("value A put in a URL before B's link counted: %v", got)
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", origin+"/allocations/3", "")); len(got) != 0 {
+		t.Fatalf("B's own allocation counted: %v", got)
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", origin+"/memos", "")); len(got) != 0 {
+		t.Fatalf("menu word counted: %v", got)
+	}
+}
+
+// 링크 범위 값도 거르기를 그대로 받는다: 세션 없는 페이지에 처음 나온 링크, 두 계정이 같은 페이지에서 본 링크는 근거가 아니다.
+func TestScopedHTMLLinkKeepsFilters(t *testing.T) {
+	t.Run("anonymous page first", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/catalog", "text/html", `<a href="/items/7">x</a>`))
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/home", "text/html", `<a href="/items/7">x</a>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/items/7", "")); len(got) != 0 {
+			t.Fatalf("public link counted: %v", got)
+		}
+	})
+	t.Run("same page", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/team", "text/html", `<a href="/users/3">x</a>`))
+		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/team", "text/html", `<a href="/users/3">x</a>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/users/3", "")); len(got) != 0 {
+			t.Fatalf("link B saw on the same page counted: %v", got)
+		}
+	})
+	t.Run("form values make no scoped value", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var n=4;`))
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/benefits", "text/html", `<input type="hidden" name="userId" value="4">`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/users/4", "")); len(got) != 0 {
+			t.Fatalf("form value took a collection scope: %v", got)
+		}
+	})
+}
+
+func TestHTMLLinkScopedValues(t *testing.T) {
+	base, err := url.Parse("https://shop.test/app/dashboard?tab=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `<a href="items/5">a</a><a href="/orders/12?line=3">b</a><a href="https://other.test/items/9">c</a>` +
+		`<a href="mailto:x@shop.test">d</a><a href="javascript:go(8)">e</a><form action="../users/6/edit"></form>` +
+		`<img src="/img/logo.png"><input value="77"><a href="/items/5">abs</a><a href="items/5">dup</a>`
+	got := htmlLinkScopedValues([]byte(body), "text/html; charset=utf-8", base)
+	want := []string{"/app/items\x015", "/orders\x0112", "/orders/12\x013", "/users\x016", "/items\x015"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("htmlLinkScopedValues = %q, want %q", got, want)
+	}
+	if got := htmlLinkScopedValues([]byte(body), "application/json", base); got != nil {
+		t.Fatalf("non-HTML = %q", got)
+	}
+	if got := htmlLinkScopedValues([]byte(body), "text/html", nil); got != nil {
+		t.Fatalf("no base = %q", got)
+	}
+}
+
+func TestHTMLLinkScopedValuesBaseElement(t *testing.T) {
+	base, err := url.Parse("https://shop.test/accounts/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"same origin base", `<a href="items/5">before</a><base href="/catalog/"><a href="items/6">after</a>`,
+			[]string{"/catalog/items\x015", "/catalog/items\x016"}},
+		{"base repeats earlier link", `<a href="/catalog/">catalog</a><base href="/catalog/"><a href="items/5">item</a>`,
+			[]string{"/catalog/items\x015"}},
+		{"external base", `<base href="https://other.test/"><a href="items/5">relative</a><a href="/items/6">root</a><a href="https://shop.test/items/7">absolute</a>`,
+			[]string{"/items\x017"}},
+		{"invalid base", `<base href="%zz"><a href="items/5">relative</a><a href="https://shop.test/items/7">absolute</a>`,
+			[]string{"/items\x017"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := htmlLinkScopedValues([]byte(tc.body), "text/html", base); !slices.Equal(got, tc.want) {
+				t.Fatalf("htmlLinkScopedValues = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// 실제 E② 실행 경로로도 링크 범위 값이 들어간다(diagnostic.go가 요청 URL을 base로 넘김). 세션 없는 스크립트 낱말 2·6이 전역
+// 값을 굳혀도, A 페이지 링크(상대 경로·질의 값)의 2·6은 B 요청의 A 값이다.
+func TestScopedHTMLLinkThroughExecution(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/allowed/vendor/app.js":
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = io.WriteString(w, `var cols = 2, rows = 6;`)
+		case "/allowed/dashboard":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			user := r.Header.Get("Authorization")
+			id := map[string]string{"Bearer synthetic-a": "2", "Bearer synthetic-b": "3"}[user]
+			report := map[string]string{"Bearer synthetic-a": "6", "Bearer synthetic-b": "7"}[user]
+			_, _ = io.WriteString(w, `<a href="allocations/`+id+`">Allocations</a><a href="/allowed/reports?report_id=`+report+`">Report</a>`)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<html>ok</html>")
+		}
+	}))
+	defer target.Close()
+	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 60)
+	cfg.HeaderMode = HeaderTestAccountPassthrough
+	cfg.ResolveSentAccount = func(header http.Header) string {
+		return map[string]string{"Bearer synthetic-a": refA, "Bearer synthetic-b": refB}[header.Get("Authorization")]
+	}
+	_, call := coreOpen(t, cfg)
+	send := func(path, account string) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, target.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if account != "" {
+			req.Header.Set("Authorization", "Bearer "+account)
+		}
+		resp, r, err := call.Do(context.Background(), req)
+		if err != nil || r.Reason != Complete {
+			t.Fatalf("GET %s: %v %+v", path, err, r)
+		}
+		resp.Body.Close()
+		observations := call.Result().Observations
+		return strings.Join(observations[len(observations)-1].URLValueAccountRefs, ",")
+	}
+	send("/allowed/vendor/app.js", "")
+	send("/allowed/dashboard", "synthetic-a")
+	// B도 자기 대시보드를 본다: 메뉴 낱말(allocations·reports)은 같은 페이지에서 본 값이라 빠지고, 남는 근거는 링크 범위 값뿐이다.
+	send("/allowed/dashboard", "synthetic-b")
+	if got := send("/allowed/allocations/2", "synthetic-b"); got != refA {
+		t.Fatalf("B's request for A's relative link id = %q, want A", got)
+	}
+	if got := send("/allowed/reports?report_id=6", "synthetic-b"); got != refA {
+		t.Fatalf("B's request for A's link query id = %q, want A", got)
+	}
 }
