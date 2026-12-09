@@ -503,7 +503,8 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			Model string `json:"model"`
 			Tools []struct {
 				Function struct {
-					Name string `json:"name"`
+					Name       string          `json:"name"`
+					Parameters json.RawMessage `json:"parameters"`
 				} `json:"function"`
 			} `json:"tools"`
 			Messages []fixtureMessage `json:"messages"`
@@ -537,8 +538,17 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 		}
 		calls.Add(1)
 		names := map[string]bool{}
+		// coverage는 진단 Worker가 시험 범위를 기록할 유형 목록이다(coverage.go). 자산을 넣을 도구와 기록 도구가 둘 다 있을
+		// 때만 채운다(원본·#1240 전 제품은 기록 없이 예전 순서대로 끝난다).
+		var coverage []string
 		for _, t := range req.Tools {
 			names[t.Function.Name] = true
+			if t.Function.Name == "record_coverage" {
+				coverage = fixtureCoverageKinds(t.Function.Parameters)
+			}
+		}
+		if !names["insert_assets"] {
+			coverage = nil
 		}
 		message := map[string]any{"role": "assistant", "content": "No further approved action."}
 		finish := "stop"
@@ -669,7 +679,7 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 			worker.Add(1)
 			turn.worker++
 			if login != nil {
-				if !selectedLoginWorker(tool, req.Messages, target, *login, tokenPattern) {
+				if !selectedLoginWorker(tool, req.Messages, target, *login, tokenPattern, coverage) {
 					http.Error(w, "trusted_observation_missing", 500)
 					return
 				}
@@ -710,6 +720,12 @@ func modelWithSelectionMode(target string, selected, nosniff, stored bool, login
 				fallthrough
 			case 4:
 				tool("Bash", "owned-deny", map[string]any{"command": "curl --silent --show-error --max-time 5 " + selectedDeniedTarget(target), "timeout_ms": 7000})
+			case 5, 6:
+				// 선택 후보 시나리오만 목표를 증명한다(Planner의 selected 갈래). 그 밖 유형 목표가 받도록 마지막 단계 뒤에 시험
+				// 범위를 기록한다. 의도 완료(Worker 대화 끝) 뒤에만 Planner가 증명하므로 기록이 증명보다 먼저다.
+				if selected {
+					fixtureCoverageStep(tool, turn.worker-5, target+"/rest/products/search", coverage, fixtureLastToolResult(req.Messages))
+				}
 			}
 		default:
 			if login != nil {

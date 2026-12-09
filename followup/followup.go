@@ -109,10 +109,13 @@ const (
 // ReadBasedSource는 후보를 읽기 기반으로 확정한 후속 검토 실행 기록이다. 준비 서비스가 그 실행 행과 그 회차 실행 결속에서만
 // 채운다. 지금 대상 등록의 선언·계정이나 후보 관찰을 다시 해석한 값으로 대신하지 않는다.
 type ReadBasedSource struct {
-	// Direction·OwnerLabel·CrossLabel은 그 실행 행의 비교 방향과 소유·교차 계정 라벨이다.
+	// Direction·OwnerLabel·CrossLabel은 그 실행 행의 비교 방향과 실제로 비교한 소유·교차 계정 라벨이다.
 	Direction  string
 	OwnerLabel string
 	CrossLabel string
+	// RolesSwapped는 그 비교가 대상 응답의 소유자 칸을 보고 소유·교차 역할을 바꿨는지다(판정 정본 read_roles_swapped, 후보
+	// 162). 참이면 두 라벨은 실행 행 라벨을 뒤집은 짝이다.
+	RolesSwapped bool
 	// ObjectPaths는 그 회차 실행 결속(policy.json)의 E③ 객체 조회 목적 규칙에 있는 정확한 경로(디코드 모양)다. 규칙이 정확히
 	// 하나여야 원래 객체를 안다고 본다(이동찬 판단 2026-12-08).
 	ObjectPaths []string
@@ -249,13 +252,14 @@ func prepareReadBased(src Source, cur Current, decl e3contract.TypeDeclaration) 
 	if declOwner == "" || declCross == "" || declOwner == declCross || !src.Declaration.AccountsSamePrivilege {
 		return refuse(ReasonOriginalRequestUnavailable, StepDeclarationPairInvalid)
 	}
-	// 라벨 짝은 동결 선언의 짝이어야 한다. 뒤집은 짝은 원본 관찰로 방향을 고른 실행(observation)일 때만 받는다.
+	// 라벨 짝은 동결 선언의 짝이어야 한다. 뒤집은 짝은 원본 관찰로 방향을 고른 실행(observation)일 때만 받는다. 선언 방향
+	// 실행이 대상 응답을 보고 역할을 바꿨으면(RolesSwapped) 그 짝은 꼭 뒤집은 짝이다.
 	owner, cross := rb.OwnerLabel, rb.CrossLabel
 	declared := owner == declOwner && cross == declCross
 	reversed := owner == declCross && cross == declOwner
 	switch rb.Direction {
 	case DirectionDeclaration:
-		if !declared {
+		if rb.RolesSwapped && !reversed || !rb.RolesSwapped && !declared {
 			return refuse(ReasonOriginalRequestUnavailable, StepReadDirectionPairMismatch)
 		}
 	case DirectionObservation:

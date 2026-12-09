@@ -492,7 +492,8 @@ func (c *productE3Confirmation) storeVerdicts(ctx context.Context, taskID string
 			ResourceRef: productE3ResourceRef(v), ModelTag: c.modelTag, Value: v.Value,
 			PolicyCheck: v.PolicyCheck, IdentityCheck: v.IdentityCheck, DataCheck: v.DataCheck,
 			OracleReasons: append([]oracle.JudgeReason{}, v.OracleReasons...), ProductReasons: make([]string, 0, len(v.ProductReasons)),
-			CandidateRefs: append([]string{}, v.CandidateRefs...), Evidence: make([]db.ProductEvidence, 0, len(v.Evidence)), ObservedAt: v.ObservedAt}
+			CandidateRefs: append([]string{}, v.CandidateRefs...), Evidence: make([]db.ProductEvidence, 0, len(v.Evidence)), ObservedAt: v.ObservedAt,
+			ReadRolesSwapped: v.ReadRolesSwapped}
 		for _, r := range v.ProductReasons {
 			pv.ProductReasons = append(pv.ProductReasons, string(r))
 		}

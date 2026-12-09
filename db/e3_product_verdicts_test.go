@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -263,5 +264,28 @@ source_kind,policy_source_ref,policy_source_digest,policy_target_approval_revisi
 		if err == nil || !strings.Contains(err.Error(), "violates check constraint") {
 			t.Fatal("표 검사가 막지 않음:", name, err)
 		}
+	}
+}
+
+// 역할을 바꾸지 않은 판정은 정본에 read_roles_swapped 칸이 없고 바이트가 칸 생기기 전과 같다(옛 행 digest 그대로 — 금값은
+// dev b7b5a51b에서 같은 입력으로 계산). 바꾼 판정만 칸이 참으로 붙는다. DB 없이 돈다.
+func TestProductVerdictRolesSwappedCanonical(t *testing.T) {
+	const beforeField = "8436e8e166e07457da8d49a3b191b9011f2fad5246fb734f51fb2fc91c2809bc"
+	plain, err := prepareProductVerdict(productVerdictFor(1, "run-1", "document", oracle.Confirmed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := sha256.Sum256(plain.payload); hex.EncodeToString(d[:]) != beforeField || strings.Contains(string(plain.payload), "read_roles_swapped") {
+		t.Fatalf("바꾸지 않은 판정의 정본이 달라짐: %s", plain.payload)
+	}
+	in := productVerdictFor(1, "run-1", "document", oracle.Confirmed)
+	in.ReadRolesSwapped = true
+	swapped, err := prepareProductVerdict(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSuffix(string(plain.payload), "}") + `,"read_roles_swapped":true}`
+	if string(swapped.payload) != want || swapped.inputDigest == plain.inputDigest {
+		t.Fatalf("바꾼 판정 정본 %s, 기대 %s", swapped.payload, want)
 	}
 }

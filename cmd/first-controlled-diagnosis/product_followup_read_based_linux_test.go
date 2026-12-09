@@ -70,8 +70,14 @@ func TestProductFollowupRunReadBased(t *testing.T) {
 	runs, _ := liveRunFixtureWith(t, nil, objectReview("/api/orders/17"))
 	got, err := productFollowupRunReadBased(runs, found(recorded))(t.Context(), verdict)
 	if err != nil || got == nil || got.Direction != followup.DirectionObservation || got.OwnerLabel != "tester-b" || got.CrossLabel != "tester-a" ||
-		len(got.ObjectPaths) != 1 || got.ObjectPaths[0] != "/api/orders/17" {
+		len(got.ObjectPaths) != 1 || got.ObjectPaths[0] != "/api/orders/17" || got.RolesSwapped {
 		t.Fatalf("읽기 기반 실행 기록: %+v %v", got, err)
+	}
+	// 대상 응답의 소유자 칸을 보고 역할을 바꾼 비교(후보 162)는 그 표시도 싣는다(계획이 뒤집은 짝을 받는 조건).
+	swappedRecord := recorded
+	swappedRecord.RolesSwapped = true
+	if got, err := productFollowupRunReadBased(runs, found(swappedRecord))(t.Context(), verdict); err != nil || got == nil || !got.RolesSwapped {
+		t.Fatalf("역할을 바꾼 실행 기록: %+v %v", got, err)
 	}
 	// 실행 행이 없거나 방향 칸이 빈 옛 실행: 방향 없이 돌려줘 계획이 original_request_unavailable로 거절한다.
 	got, err = productFollowupRunReadBased(runs, absent)(t.Context(), verdict)

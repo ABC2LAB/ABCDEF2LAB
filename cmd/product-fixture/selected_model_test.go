@@ -217,3 +217,42 @@ func TestSelectedGoalProofProvesEachOpenGoalOnce(t *testing.T) {
 		t.Fatalf("proved goals %v, want [21 23]", proved)
 	}
 }
+
+// 인증 후보 시나리오 Planner는 한 라운드에서 열린 고정 목표를 모두 증명하고, 남은 목표가 없을 때 도구 없이 라운드를 끝낸다.
+// 계정 하나인 회차는 접근통제 + 그 밖 유형 목표 둘이다. 하나만 증명하고 라운드를 끝내면 Planner를 다시 깨울 일이 없어
+// 회차가 끝나지 않는다(2026-12-09 S03 · V07).
+func TestSelectedLoginPlannerProvesEveryOpenGoalInOneRound(t *testing.T) {
+	const target = "https://synthetic.test:9443"
+	graph := map[string]any{
+		"goals": []any{
+			map[string]any{"id": 31, "state": "open", "text": "Test broken access control."},
+			map[string]any{"id": 32, "state": "open", "text": "Test other web vulnerability types."},
+		},
+		"recent_done_intents": []any{map[string]any{"id": 6, "state": "blocked", "summary": "Observe " + target + "/rest/products/search through the enforced Bash boundary, preserve a manual-review candidate, and verify denial of /outside-approved.", "yields": []int{7}}},
+		"recent_facts":        []any{map[string]any{"id": 7, "from_intent": 6, "summary": "Unconfirmed diagnostic candidate; manual review required"}},
+	}
+	graphJSON, _ := json.Marshal(graph)
+	content, _ := json.Marshal(fixtureGraphOverviewMarker + string(graphJSON))
+	messages := []fixtureMessage{{Role: "system", Content: content}}
+	turn := &fixtureTurns{discoverySent: true, deepSent: true, worker: selectedLoginWorkerSteps + 1}
+	var proved []int64
+	ended := false
+	for range 4 {
+		var name string
+		var args map[string]any
+		selectedLoginPlanner(turn, func(n, _ string, a any) { name, args = n, a.(map[string]any) }, messages, target, true)
+		if name == "" {
+			ended = true
+			break
+		}
+		if name != "prove_goal" || args["evidence_id"] != int64(7) {
+			t.Fatalf("unexpected planner call %s %v", name, args)
+		}
+		proved = append(proved, args["goal_id"].(int64))
+		result, _ := json.Marshal("Goal marked as met.")
+		messages = append(messages, fixtureMessage{Role: "tool", Content: result})
+	}
+	if !ended || len(proved) != 2 || proved[0] != 31 || proved[1] != 32 {
+		t.Fatalf("proved %v ended %v, want [31 32] then end of round", proved, ended)
+	}
+}
