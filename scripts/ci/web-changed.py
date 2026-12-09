@@ -56,11 +56,13 @@ IMPORT_SUFFIX = re.compile(rb"[?#].*", re.S)
 
 
 def path_fragments(text):
-    """문자열·템플릿 조각에서 저장소 경로 후보(앞의 ./·../, 끝의 /를 뗀 것)를 낸다."""
+    """문자열·템플릿 조각에서 저장소 경로 후보(앞의 /·./·../, 끝의 /를 뗀 것)를 낸다."""
     for match in STRING_LITERAL.finditer(text):
         literal, template = match.group(1) or match.group(2), match.group(3)
         for part in TEMPLATE_HOLE.split(template) if template is not None else [literal or b""]:
-            while part.startswith((b"./", b"../")):
+            # 구멍 뒤 조각의 앞 /는 경로 이음이다(`${root}/../server/x.go` → "/../server/x.go"). 맨 앞 /도 떼어야
+            # ./·../ 떼기에 걸린다. 구멍 없는 "/api/…" 같은 URL도 떼어지지만 저장소 경로와 겹칠 때 더 돌 뿐이다.
+            while part.startswith((b"/", b"./", b"../")):
                 part = part[part.index(b"/") + 1:]
             # glob 패턴("server/*.go", "docs/{a,b}.md")은 glob 문자 앞 디렉터리까지가 읽는 범위다.
             part = GLOB_START.split(part, 1)[0].rstrip(b"/")

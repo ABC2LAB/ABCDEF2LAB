@@ -211,6 +211,10 @@ class WebChangedTests(unittest.TestCase):
                     'readFileSync(join(root, "agent", "diagnostic_coverage.go"));',
             "directory": 'readdirSync(join(process.cwd(), "..", "e3contract"));',
             "template": 'readFileSync(`../docs/contracts/${name}.md`);',
+            # 보간 뒤에 웹 밖 경로가 오는 읽기(#1252 이동찬 P2).
+            "hole": 'const root = process.cwd();\n'
+                    'readFileSync(`${root}/../server/candidate_verification_http.go`, "utf8");',
+            "hole_root": 'readFileSync(`${process.cwd()}/../e3contract/${name}`);',
         }
         cases = [
             ("literal", "diagnosisprep/start_refusal.go", True),
@@ -224,6 +228,10 @@ class WebChangedTests(unittest.TestCase):
             ("directory", "e3contract_v2/run.go", False),
             ("template", "docs/contracts/run-outcome-states.md", True),
             ("template", "docs/guide.md", False),
+            ("hole", "server/candidate_verification_http.go", True),
+            ("hole", "server/other.go", False),
+            ("hole_root", "e3contract/transport.go", True),
+            ("hole_root", "e3contract_v2/run.go", False),
         ]
         for form, path, want in cases:
             with self.subTest(form=form, path=path):
@@ -347,22 +355,32 @@ def unfollowed_reads(root, head):
         readers += 1
         local = [d for d in gate.path_fragments(text) if d in directories]
         for match in gate.STRING_LITERAL.finditer(text):
-            literal = match.group(1) or match.group(2) or match.group(3) or b""
-            # 템플릿 구멍·접미 패턴(".go", "_test.go")·URL 경로는 파일 경로가 아니다.
-            if b"${" in literal or not TEXT_FILE.search(literal) or \
-                    literal.startswith((b"/", b".", b"_")) and not literal.startswith((b"./", b"../")):
-                continue
-            fragment = next(gate.path_fragments(b'"' + literal + b'"'), None)
-            if fragment is None:
-                continue
-            beside = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), literal.decode())).encode()
-            inside = beside in tree or b"web/" + fragment in tree
-            # glob 패턴은 디렉터리 조각이 된다(그 아래 전부를 따라감).
-            followed = gate.read_by_web(fragment, prefixes) and (
-                fragment in tree or fragment in directories or any(d + b"/" + fragment in tree for d in local))
-            if not inside and not followed:
-                missing.append(f"{name.decode()}: {literal.decode()}")
+            literal, template = match.group(1) or match.group(2), match.group(3)
+            candidates = [literal or b""]
+            if template is not None:
+                # 템플릿은 보간을 뺀 조각마다 본다. 구멍 뒤 조각의 앞 /는 경로 이음이다(`${root}/../server/x.go`).
+                parts = gate.TEMPLATE_HOLE.split(template)
+                candidates = [parts[0]] + [part.lstrip(b"/") for part in parts[1:]]
+            for literal in candidates:
+                missing.extend(unfollowed_literal(name, literal, tree, directories, local, prefixes))
     return readers, missing
+
+
+def unfollowed_literal(name, literal, tree, directories, local, prefixes):
+    """경로 모양 문자열 하나가 웹 안에도 없고 게이트가 따라가지도 못하면 그 표시를 낸다."""
+    # 접미 패턴(".go", "_test.go")·URL 경로는 파일 경로가 아니다.
+    if not TEXT_FILE.search(literal) or literal.startswith((b"/", b".", b"_")) and not literal.startswith((b"./", b"../")):
+        return
+    fragment = next(gate.path_fragments(b'"' + literal + b'"'), None)
+    if fragment is None:
+        return
+    beside = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), literal.decode())).encode()
+    inside = beside in tree or b"web/" + fragment in tree
+    # glob 패턴은 디렉터리 조각이 된다(그 아래 전부를 따라감).
+    followed = gate.read_by_web(fragment, prefixes) and (
+        fragment in tree or fragment in directories or any(d + b"/" + fragment in tree for d in local))
+    if not inside and not followed:
+        yield f"{name.decode()}: {literal.decode()}"
 
 
 class UnfollowedReadGuardTests(unittest.TestCase):
@@ -398,6 +416,15 @@ class UnfollowedReadGuardTests(unittest.TestCase):
         computed = 'import { readFileSync } from "node:fs";\n' \
                    'readFileSync(join(process.cwd(), "..", ["ser", "ver"].join(""), "closure.go"));\n'
         head = self.head_with({"web/src/a.test.ts": computed})
+        self.assertEqual(unfollowed_reads(self.root, head), (1, ["web/src/a.test.ts: closure.go"]))
+        # 템플릿도 보간을 뺀 조각마다 본다: 보간 뒤 경로를 따라가면 통과, 디렉터리를 보간으로 만들면 실패.
+        hole = 'import { readFileSync } from "node:fs";\nconst root = process.cwd();\n' \
+               'readFileSync(`${root}/../server/closure.go`, "utf8");\n'
+        head = self.head_with({"web/src/a.test.ts": hole})
+        self.assertEqual(unfollowed_reads(self.root, head), (1, []))
+        computed_hole = 'import { readFileSync } from "node:fs";\nconst root = process.cwd();\n' \
+                        'readFileSync(`${root}/../${dir}/closure.go`, "utf8");\n'
+        head = self.head_with({"web/src/a.test.ts": computed_hole})
         self.assertEqual(unfollowed_reads(self.root, head), (1, ["web/src/a.test.ts: closure.go"]))
 
 
