@@ -745,6 +745,48 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
   });
 
+  it("역할을 바꾼 비교는 바꾼 뒤 짝과 바꾼 까닭을 그린다(후보 162, 보고서와 같은 문구)", async () => {
+    vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
+    serve(
+      page(
+        [
+          review("completed", {
+            latest: {
+              process_state: "completed",
+              verdict: "confirmed",
+              reason: "e3_confirmed",
+              sources: [],
+              execution_ref: "run-e3-review-101-9999999999999999",
+              at: "2026-12-01T01:05:00Z",
+            },
+          }),
+        ],
+        {
+          access_class: {
+            class: "bola",
+            direct_object_reference: true,
+            source: "program",
+            read_direction: {
+              direction: "declaration",
+              owner_account_label: "tester-b",
+              cross_account_label: "tester-a",
+              roles_swapped: true,
+            },
+          },
+        },
+      ),
+    );
+    render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    expect(
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+    ).toBeInTheDocument();
+    expect(
+      within(card()).getByText(
+        "비교한 계정 방향 · 선언 방향 · 소유 계정 tester-b · 교차 계정 tester-a · 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("인증 없이 열림 판정은 분류 딱지만 보이고 비교한 계정 방향 줄은 그리지 않는다(#1218 재상님 확정)", async () => {
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy({ status: "policy_available" }));
     serve(
@@ -808,6 +850,26 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       source: "program",
       readDirection: { direction: "declaration", owner: "tester-a", cross: "tester-b" },
     });
+    // 역할을 바꾼 비교(후보 162): roles_swapped 는 있을 때 늘 true 이고, 라벨은 바꾼 뒤 짝이다
+    expect(
+      parseVerificationPage(
+        page([], {
+          access_class: {
+            class: "bola",
+            direct_object_reference: true,
+            source: "program",
+            read_direction: {
+              ...declared,
+              owner_account_label: "tester-b",
+              cross_account_label: "tester-a",
+              roles_swapped: true,
+            },
+          },
+        }),
+        "42",
+        "7",
+      ).access_class?.readDirection,
+    ).toEqual({ direction: "declaration", owner: "tester-b", cross: "tester-a", rolesSwapped: true });
     const program = { class: "bola", direct_object_reference: true, source: "program" };
     for (const bad of [
       { class: "bfla", direct_object_reference: true, source: "program" },
@@ -821,6 +883,8 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       { ...program, read_direction: { ...declared, cross_account_label: "tester-a" } },
       { ...program, read_direction: { ...declared, owner_account_label: "Tester A" } },
       { ...program, read_direction: { ...declared, extra: 1 } },
+      { ...program, read_direction: { ...declared, roles_swapped: false } },
+      { ...program, read_direction: { ...declared, roles_swapped: "true" } },
       { ...program, read_direction: null },
       { ...program, source: "candidate", read_direction: declared },
       { class: "bfla", direct_object_reference: false, source: "program", read_direction: declared },

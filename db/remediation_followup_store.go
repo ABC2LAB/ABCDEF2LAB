@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/Autumn-27/artex/followup"
@@ -423,7 +424,7 @@ func (d *DB) CompleteRemediationFollowup(ctx context.Context, requestID int64, r
 				return ErrRemediationFollowupInput
 			}
 		case followup.Reproduced:
-			if result.Reason != followup.ReasonCrossReadExposed || len(result.AuditRefs) == 0 {
+			if !slices.Contains(followup.ReproducedReasons, result.Reason) || len(result.AuditRefs) == 0 {
 				return ErrRemediationFollowupInput
 			}
 		case followup.Inconclusive:

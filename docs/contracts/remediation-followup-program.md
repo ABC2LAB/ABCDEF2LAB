@@ -8,8 +8,8 @@
 - 대상: **E③가 CONFIRMED로 확정한 소유자 전용 종류**의 조회 하나.
   - 종류 선언이 `Confirmable()`(소유자 전용이고 표식 칸이 소유자 전용 필드)이어야 한다.
   - 모델 후보 BOLA·공유 종류·그 밖의 유형은 `class_not_supported`다.
-  - "인증 없이 열림"(`object_anonymous_owner_data_exposed`) 확정도 지금은 `class_not_supported`다(거절 단계 `anonymous_open_not_supported`).
-    고쳐짐을 말하려면 세션 없는 조회도 막혔는지 봐야 하는데 아직 그 조회를 보내지 않는다([결정안](../unauthenticated-owner-data-decision.md) §3-6).
+  - "인증 없이 열림"(`object_anonymous_owner_data_exposed`) 확정은 읽기 기반 계획에 세션 없는 조회를 더해 다시 본다([결정안](../unauthenticated-owner-data-decision.md) §3-6, 판정은 아래 §4).
+    읽기 기반 실행 기록이 없으면 `class_not_supported`다(거절 단계 `anonymous_open_not_supported`).
 - 다시 보내는 것은 원래 회차 동결 선언의 신원 확인 GET과 조회 GET(`read.path_template` + 원래 객체 ID)뿐이다.
   - 쓰기·표식 생성은 없다. 그래서 E③ 리셋 게이트(리셋 확인·잔존 표식 점검)를 거치지 않는다.
   - 새 E② 권한과 송신 직전 검사는 그대로 거친다.
@@ -86,7 +86,8 @@
 - 표식 칸
 - 원래 동결 선언 digest
 - 조치당 요청 상한
-- 읽기 기반 계획에만: `ReadBased` 표시와 소유자 전용 칸 목록(`OwnerOnlyFields`). 표식 칸은 비어 있다. 이 두 칸은 비어 있으면 직렬화에서 빠진다. 운영자 승인이 계획 digest에 묶이므로, `Plan`에 칸을 더할 때는 비어 있을 때 빠지게 해서 표식 확정 계획의 digest가 바뀌지 않게 한다.
+- 읽기 기반 계획에만: `ReadBased` 표시와 소유자 전용 칸 목록(`OwnerOnlyFields`). 표식 칸은 비어 있다. 이 두 칸은 비어 있으면 직렬화에서 빠진다.
+- 인증 없이 열림 확정의 읽기 기반 계획에만: `AnonymousRead`(세션 없는 조회를 더함). 원본 E③ 결과의 그 종류 판정 사유에 `object_anonymous_owner_data_exposed`가 있을 때 참이다. 거짓이면 직렬화에서 빠진다. 운영자 승인이 계획 digest에 묶이므로, `Plan`에 칸을 더할 때는 비어 있을 때 빠지게 해서 표식 확정 계획의 digest가 바뀌지 않게 한다.
 
 ## 3. 예산 (§21-5)
 - 조치당 대상 요청 **최대 10건**(`MaxRequestsPerItem`).
@@ -94,7 +95,8 @@
   - 신원 확인 2
   - A·B 조회 2
   - B 거부 뒤 신원 재확인 1
-- 현재 실행기는 최대 9건을 보내며 1건은 상한 여유다. 무세션 대조 요청은 보내지 않는다.
+  - 인증 없이 열림 계획이면 세션 없는 조회 1
+- 로그인은 실행에 한 번이다. 조치가 하나면 실행기는 최대 9건(인증 없이 열림 계획이면 10건)을 보낸다. 인증 없이 열림 계획은 상한 여유가 0건이다. 상한은 10건 그대로 둔다(이동찬 리뷰 2026-12-09, #1232: 11건으로 올리면 계획 상한·저장 검사·예약 시간·E② 권한 결속이 같이 바뀌고 이미 요청된 계획이 걸림). 로그인을 뺀 6건이면 고쳐짐까지 가는지는 시험 `TestRemediationFollowupAnonymousOpenFixedWithinLoginFreeBudget`이 본다. 넘치면 E②가 보내지 않고 `budget_exhausted`(확인 못 함)다(시험 `TestRemediationFollowupAnonymousOpenBudgetExhausted`). 무세션 대조 요청은 보내지 않는다.
 - 실행당 조치 **최대 8개**(`MaxItemsPerRun`).
 - 다시 보내기는 없다. 결과 불명이면 `result_unknown`이다.
 - 요청당 시한은 E③ 확정 요청 시한과 같다.
@@ -111,6 +113,7 @@
 | `OwnerLogin`, `CrossLogin` | ③ | `ok`, `method_unverified`(검증된 방법 없음, 보내지 않음), `failed`(실패·결과 불명·연속 실패 상한) |
 | `OwnerIdentity`, `CrossIdentity`, `CrossRecheck` | ③ | 신원 확인 GET의 송신 사실과 `Matches`(응답 신원이 그 계정과 같음). `CrossRecheck`는 B 조회가 거부된 뒤 B 세션으로 다시 한 확인 |
 | `Owner`, `Cross` | ① | 조회 GET의 송신 사실, `Normal`, `FieldPresent`, `FieldDigest`. 읽기 기반 계획이면 `OwnerMatches`(응답의 소유자 칸 값이 소유 계정 신원 값과 같음)도 채운다 |
+| `Anonymous` | ① | 인증 없이 열림 계획에서만. 같은 조회 GET을 자격 헤더 없이 보낸 사실(칸은 `Owner`와 같음). E② 프로그램 호출 `followup_anonymous_read`로 보내고, E②는 자격 헤더가 있거나 등록 계정으로 귀속되면 보내지 않는다. 그 밖의 계획에서는 없음(근거 digest 바이트 그대로) |
 
 송신 사실(`Step`) 칸은 `Sent`, `Unknown`, `AuditComplete`, `ResponseComplete`, `Truncated`, `Status`다. 쓸 수 없는 송신은 다음 순서로 사유가 정해진다.
 1. 결과 불명 → `result_unknown`
@@ -152,8 +155,17 @@
 - **소유 계정 조회가 실패하면 확인 못 함이다. 고쳐짐이 아니다.** 404·410은 `object_missing`, 그 밖의 실패는 `owner_read_failed`, 소유자 칸·소유자 전용 칸을 읽지 못했거나 소유자 칸이 소유 계정이 아니면 `protected_data_uncomparable`이다.
 - 실행 틀은 소유 계정 조회가 위 조건을 채운 뒤에만 교차 계정 조회를 보낸다.
 
-확인 못 함 사유 18개는 `followup.InconclusiveReasons`에 있다(결과 저장 검사·DB 결과 표 CHECK와 같은 목록).
-- 계획 거절에서만 나오는 `object_id_not_supported`는 `followup.PlanReasons`(위 18개 + 계획 전용 사유)에만 있다. 계획이 거절되면 실행도 결과 저장도 없으므로 결과 사유 목록에는 넣지 않는다.
+인증 없이 열림 계획(`AnonymousRead`, 결정안 §3-6)은 소유 계정 조회 뒤 세션 없는 조회를 먼저 보고, 막혔을 때만 교차 계정으로 간다.
+- 소유 계정 조회가 실패하면 위와 같은 확인 못 함이다. 세션 없는 조회도 교차 조회도 보내지 않는다.
+- **`reproduced`/`anonymous_read_exposed`**: 세션 없는 조회가 2xx·`Normal` 예이고 소유자 칸이 소유 계정이며 소유자 전용 칸 digest가 소유 계정이 읽은 것과 같을 때다. 교차 조회는 보내지 않는다.
+- 세션 없는 조회가 401·403·404면 교차 계정 조회로 간다.
+  - **`reproduced`/`cross_read_exposed_after_anonymous_denied`**: 교차 계정 조회가 위 읽기 기반 재현 조건을 채울 때다. 인증 없는 접근만 막히고 객체 수준 권한 위반은 남은 것이라 고쳐짐이 아니다.
+  - **`fixed`/`cross_read_denied`**: 교차 계정 조회도 막히고 재확인이 통과했을 때다(읽기 기반과 같은 조건).
+- 세션 없는 조회가 거부도 노출도 아니면(공개용 요약, 다른 값, 소유자 칸 다름, 3xx 등) `anonymous_response_ambiguous`(확인 못 함)다. 송신 사유(미송신·감사 누락·5xx 등)는 위 순서 그대로다.
+- 읽기 기반이 아닌 계획에 `AnonymousRead`가 있으면 판정하지 않는다(`original_request_unavailable`).
+
+확인 못 함 사유 19개는 `followup.InconclusiveReasons`에, 재현됨 사유 셋은 `followup.ReproducedReasons`에 있다(결과 저장 검사·DB 결과 표 CHECK와 같은 목록, 시험 `TestRemediationFollowupResultCheckMatchesReasons`).
+- 계획 거절에서만 나오는 `object_id_not_supported`는 `followup.PlanReasons`(위 19개 + 계획 전용 사유)에만 있다. 계획이 거절되면 실행도 결과 저장도 없으므로 결과 사유 목록에는 넣지 않는다.
 - 계획 거절은 사유와 함께 거절한 검사 이름(`followup.PlanSteps`·준비 서비스의 원본 읽기·계획 단계 이름)을 준비 서비스 로그에 `[이행점검] 요청 N 계획 거절: 사유 …, 검사 …`로 남긴다. 같은 사유를 내는 검사가 여럿이라 로그로 어느 검사인지 가른다. 검사 이름은 API·결과 이력에 나가지 않는다.
 - `original_not_read_only`는 ①이 재현 조건이 모호할 때 쓴다(이동찬 §21 답).
 - 화면·보고서 문구 표는 윤재상·이경준 몫이다(§21-4). 서버는 결과·사유 코드·출처(`program`)·규칙 판·실행 참조·E② 호출 참조만 넘긴다.

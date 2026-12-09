@@ -328,6 +328,8 @@ type verdictDetailProductPayload struct {
 	ObservedAt     string                         `json:"observed_at"`
 	ModelTag       string                         `json:"model_tag"`
 	Policy         verdictDetailProductPolicy     `json:"policy_source"`
+	// ReadRolesSwapped는 읽기 기반 비교가 역할을 바꿨을 때만 있다(db 정본과 같은 칸, 없으면 거짓).
+	ReadRolesSwapped bool `json:"read_roles_swapped,omitempty"`
 }
 
 type verdictDetailProductManifest struct {
@@ -791,42 +793,64 @@ func productVerdictInputDigest(payload, manifest, binding [32]byte) [32]byte {
 	return sha256.Sum256(raw)
 }
 
-// verdictDetailExactKeys는 정본 최상위 객체의 키가 형식의 칸과 정확히 같은지 본다. 누락 키를 0값으로 받지 않는다.
+// verdictDetailExactKeys는 정본 최상위 객체의 키가 형식의 칸과 정확히 같은지 본다. 누락 키를 0값으로 받지 않는다. omitempty 칸은
+// 저장 쪽이 0값이면 쓰지 않는 칸이라(예: 제품 판정 read_roles_swapped) 없어도 되지만, 있으면 0값이 아니어야 한다 — 같은 판정의
+// 정본 바이트가 둘이 되지 않게 한다. 형식에 없는 키는 거절한다.
 func verdictDetailExactKeys(raw []byte, model any) bool {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil {
 		return false
 	}
-	names := verdictDetailJSONNames(reflect.TypeOf(model))
-	if len(object) != len(names) {
-		return false
-	}
+	names, optional := verdictDetailJSONNames(reflect.TypeOf(model))
 	for _, name := range names {
 		if _, ok := object[name]; !ok {
 			return false
 		}
 	}
-	return true
+	extra := 0
+	for _, name := range optional {
+		if value, ok := object[name]; ok {
+			if verdictDetailZeroJSON(value) {
+				return false
+			}
+			extra++
+		}
+	}
+	return len(object) == len(names)+extra
 }
 
-func verdictDetailJSONNames(t reflect.Type) []string {
-	var out []string
+// verdictDetailZeroJSON은 encoding/json omitempty가 빼는 값(false·0·빈 글·null·빈 배열·빈 객체)인지다.
+func verdictDetailZeroJSON(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "false", "0", `""`, "null", "[]", "{}":
+		return true
+	}
+	return false
+}
+
+// verdictDetailJSONNames는 형식의 JSON 칸 이름을 늘 있어야 하는 칸과 omitempty 칸으로 나눠 돌려준다.
+func verdictDetailJSONNames(t reflect.Type) (names, optional []string) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if f.Anonymous && f.Type.Kind() == reflect.Struct {
-			out = append(out, verdictDetailJSONNames(f.Type)...)
+			n, o := verdictDetailJSONNames(f.Type)
+			names, optional = append(names, n...), append(optional, o...)
 			continue
 		}
 		if !f.IsExported() {
 			continue
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name == "" {
 			name = f.Name
 		}
-		out = append(out, name)
+		if slices.Contains(strings.Split(opts, ","), "omitempty") {
+			optional = append(optional, name)
+			continue
+		}
+		names = append(names, name)
 	}
-	return out
+	return names, optional
 }
 
 // verifyEvalVerdictDetail은 평가 판정(record_version 1)의 정본 해시·발급 입력 digest·발급 칸↔Source·

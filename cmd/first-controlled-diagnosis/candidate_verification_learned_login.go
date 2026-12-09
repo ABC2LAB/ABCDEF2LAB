@@ -58,7 +58,9 @@ func (r *productTargetRegistry) candidateAccount(principal, targetID, accountRef
 	if found == nil {
 		return productCandidateAccount{}, learnedlogin.ReasonCredentialChanged
 	}
-	if !r.credentialConfigured(targetID, found) {
+	// 검증 전용 계정(multi-account-authorization §2-2)은 모델이 쓰는 실행에 싣지 않는다. 이 되돌림은 선택 후보 모델 검증만 쓰므로,
+	// 원본 관찰이 진술 전 회차에서 왔어도 그 자격은 모델 검증에 쓸 수 없다.
+	if !r.credentialConfigured(targetID, found) || found.verificationOnly {
 		return productCandidateAccount{}, learnedlogin.ReasonCredentialUnavailable
 	}
 	return productCandidateAccount{rec: rec, label: found.label, credential: found.credentialSHA256, path: r.credentialPath(targetID, found.label)}, ""

@@ -433,6 +433,31 @@ func TestExecuteAccessReviewUserApprovalSource(t *testing.T) {
 	})
 }
 
+// 후속 검토 실행은 모델 없는 프로그램 결속을 써야 한다. 검증 전용 계정이 발급 정책에 없으면
+// 관리자·일반 회원 비교에 필요한 세션을 실행이 받을 수 없다.
+func TestExecuteAccessReviewBindsVerificationOnlyAccount(t *testing.T) {
+	roles := newProductRoleDB(t, "access_review_verification_only")
+	profileID, err := roles.installer.SaveProfile(&db.LLMProfile{Name: "access-review-verification-only", Format: "openai", BaseURL: "http://127.0.0.1:1/v1", Model: "synthetic-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := newAccessReviewExecFixture(t, roles, profileID, true)
+	if _, err := x.registry.setAccountVerificationOnly("ARTEX", x.target.ID, "tester-b"); err != nil {
+		t.Fatal(err)
+	}
+	got := x.execute(t, x.requestReview(t, "/app/orders/41"))
+	x.requireOpened(t, got)
+	labels := map[string]bool{}
+	if got.issued.Auth != nil {
+		for _, a := range got.issued.Auth.Accounts {
+			labels[a.Label] = true
+		}
+	}
+	if len(labels) != 2 || !labels["tester-a"] || !labels["tester-b"] {
+		t.Fatalf("verification-only account missing from review policy: %v", labels)
+	}
+}
+
 // 발급 정책 검사가 실패하면(E② Host 소켓 없는 설치라 E③ 몫이 0인 정책) 실행을 열지 않고 실패로 닫는다(#1164 민준 리뷰 D8).
 // 검사 결과를 보지 않으면 실행 시작까지 가서 다른 이유로 실패하므로, 멈춘 단계 로그가 authority_check 하나인지로 가른다.
 func TestExecuteAccessReviewStopsWhenIssuedPolicyIsNotReviewShaped(t *testing.T) {

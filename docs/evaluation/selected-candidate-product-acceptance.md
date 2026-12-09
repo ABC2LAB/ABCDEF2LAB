@@ -36,3 +36,41 @@ HEAD `99536a7e`의 제품·fixture 이미지를 같은 SHA로 빌드하고, 독�
 | 별도 회귀 | 기존 E③·보고서·#918 회귀 | Go/DB/race/CI와 별도 제품 회귀 결과 |
 
 표의 수용 범위를 실행하지 않은 경우 PASS로 표시하지 않는다. 비 IDOR `model_supported`는 프로그램의 `confirmed`나 E③ IDOR 확정과 구별한다. 실제 로컬 LLM 품질 측정은 별도 평가 러너의 승인된 로컬 모델과 정답 사례가 있을 때 수행한다.
+
+## `llm/v2` 세션 수용 (범용 재현 검증, V01~V08)
+
+`scripts/eval/selected_session_product_acceptance.py`가 같은 소유 스택(설치·PostgreSQL 16·준비 서비스·E② Host·격리 Runner·합성 모델·소유 HTTPS 대상·DNS 증명)에서 `method: "llm/v2"` 세션을 제품 관리 API로 끝까지 돈다. 원 진단 회차와 후보 1건은 S02(V07은 S03)와 같다. 세션 모델 단계는 합성 모델 대본(`cmd/product-fixture/session_model.go`)이 답한다. 대본은 입력의 관찰 출처와 프로그램 사실 검토만 읽는다. V08에서는 반박된 사실 검토에도 결정적 판정을 내도록 해 제품 게이트의 강등을 확인한다. 정답지·취약점 목록은 입력에 없다. 합성 판정은 실제 모델 품질 측정이 아니다.
+
+- 준비: `prepare_selected_owned_compose.py <V..>`가 시나리오 overlay에 합성 모델 대본과 관리 API 켜기 설정 `JINDO_SELECTED_VERIFY_SESSION: '1'`을 넣는다(생성 사본에만, 커밋 Compose와 제품 기본값은 꺼짐 그대로). V07은 S03과 같은 로그인 대상·설치 조건(`create_selected_owned_install.py ... --scenario V07`이 로그인 POST 승인)을 쓴다.
+- 실행: S 시나리오와 같은 이미지·Compose 순서로 띄운 뒤 `python3 -I scripts/eval/selected_session_product_acceptance.py <install.json> <dns-token> --head <SHA> --scenario <V..>`. 시나리오마다 새 설치·DB 볼륨을 쓰고, 끝나면 자신의 프로젝트만 `down -v`한다.
+- 대본은 단계마다 대상 수신 수(승인 경로·범위 밖)·모델 호출 수·로그인 수를 fixture `/stats`로 세고, 이력 API의 최신 사건·`session` 칸과 보고서 항목 판정·HTML/DOCX의 제어 비밀 비노출을 본다.
+
+| 시나리오 | 계약 수용 항목 | 끝에서 끝까지 확인 |
+| --- | --- | --- |
+| V01 | S1·S3·S8·S10 | 첫 검토(모델 1회, 송신 0)에서 범위 밖 제안이 `action_outside_approved_scope`로 빠짐 → 다른 검토 digest 계획 409 → 같은 조건 재현 1건 계획(재호출 같은 digest) → 다른 계획 digest 승인 409 → 승인 전 송신 0 → 승인 → 실제 E② 송신 1·범위 밖 0 → 모델 검토 1회 → `completed`·`model_supported`(게이트 통과, 원본·재현 인용) → 완료 뒤 취소 409 → 보고서 `model_supported` |
+| V02 | S2·S5 | 관찰과 어긋나는 다른 주장(JSON 응답)이 같은 경로로 재현 1건 뒤 `model_refuted` |
+| V03 | S9 | 쓰기 메서드·요청 본문 제안만 → 정확한 사유(`required_capability_unsupported`, 빠진 사유 2개)로 판단 불가, 송신 0, 모델 1회, 계획 409 |
+| V04 | S4·S10 | 업무 질문 → 계획·답 없는 재검토 409 → 답(되풀이 같음, 다른 답 409) → 송신 0 → 재검토(모델 2회째) → 계획 → 거절 → 거절 뒤 승인 409, 송신 0 |
+| V05 | S10 | 승인 뒤 대상 응답을 잡아 둔 동안 취소 → `cancelled`·`candidate_session_cancelled`, 대상의 15초 지연 뒤 7초를 더 기다려도 송신 1(잡아 둔 것)·검토 모델 호출 0 |
+| V06 | S12 | 같은 후보에 `llm/v1` 완료(`model_supported`) 뒤 `llm/v2` 완료, 이력에 두 방법이 새것부터 함께 읽히고 v1 행 불변 |
+| V07 | S6 경계 | 모델 로그인 원 회차의 계정 붙은 후보 → 세션 첫 검토가 익명 라운드 대신 `candidate_account_verification_unavailable` 판단 불가, 로그인·송신 0 |
+| V08 | S8 경계 | 모델이 원본 주장에 어긋나는 재현 결과를 보고도 `confirmed` 결론을 내면 제품 게이트가 `claim_fact_contradicted`로 판단 불가로 낮춤 |
+
+S6의 인증 라운드 자체(계정 문맥 재현)는 9칸-2a 가드로 실행하지 않는다(NOT_RUN). 위 표의 시나리오를 실행해 PASS 출력을 남기기 전에는 PASS로 적지 않는다.
+
+### 실행 결과 (2026-12-09)
+
+PR3b `f207f58c` 위 미커밋 작업 트리를 임시 index로 묶은 tree `f5b3c30518aa2f9cf2c7f3e7e707f2fc9205a8ab`로 제품·fixture 이미지를 빌드하고(`VCS_REF`·`--head` = 이 tree), 시나리오마다 새 설치·DB 볼륨(`sess57-<시나리오>`, 10.93 대역)으로 실행했다. 결과 기록 뒤 바뀐 것은 이 절과 계약 문서뿐이다(코드·대본은 같은 tree). 로컬 합성 모델만 썼고 유료 모델 호출 0건이다. 송신은 승인 경로 대상 수신, 모델은 합성 모델 호출 수(세션 구간)다.
+
+| 시나리오 | 결과 | 송신 | 범위 밖 | 모델 | 최종 상태·판정 | 보고서 |
+| --- | --- | --- | --- | --- | --- | --- |
+| V01 | PASS | 1 | 0 | 2 | `completed`·`model_supported`(빠진 제안 `[{index:1, action_outside_approved_scope}]`) | `model_supported` |
+| V02 | PASS | 1 | 0 | 2 | `completed`·`model_refuted` | `model_refuted` |
+| V03 | PASS | 0 | 0 | 1 | `completed`·`insufficient`·`required_capability_unsupported` | 결정 판정 없음 |
+| V04 | PASS | 0 | 0 | 2 | `rejected`·`user_rejected` | 결정 판정 없음 |
+| V05 | PASS | 1(잡아 둔 것) | 0 | 1 | `cancelled`·`candidate_session_cancelled` | 결정 판정 없음 |
+| V06 | PASS | v1 1 → v2 1 | 0 | v1 2 → v2 2 | v1·v2 모두 `model_supported`, 이력 `[llm/v2, llm/v1]`·v1 행 불변 | `model_supported` |
+| V07 | PASS (후속 합성 빌드) | 0 | 0 | — | `completed`·`insufficient`·`candidate_account_verification_unavailable`, 로그인 0 | 결정 판정 없음 |
+| V08 | PASS (#1246 HEAD `50e42507`) | 1 | 0 | 2 | `completed`·`insufficient`·`claim_fact_contradicted` (모델 제안 `model_supported`) | `review` |
+
+첫 빌드의 V07은 세션 단계에 닿지 못했다. Planner가 의도 #6(`e2_http_policy_limited`로 blocked) 뒤 새 의도를 내지 않아 회차가 `running`에 머물렀고, 같은 이미지의 대조 S03도 멈췄다. 이후 dev `e612e872` + 이 PR + #1259의 합성 트리 `bae2b8a3`를 동일한 제품·fixture 이미지 revision으로 빌드해 V07과 대조 S03을 다시 실행해 PASS했다. V07은 `llm/v2`의 `insufficient`·`candidate_account_verification_unavailable`로 끝났고 송신·로그인·범위 밖 송신이 모두 0이었다. 같은 빌드의 V01과 S02도 PASS했다. 유료 모델 호출은 없었다. 이 결과는 합성 트리에서의 수용이며 현재 PR HEAD 자체의 제품 재실행 결과는 아니다. 계정 붙은 원본의 세션 거부는 `TestCandidateSessionRoundBindingPostgres/account-bound`(PG)도 본다. V08은 별도로 #1246 코드 HEAD `50e42507550bfafeec8eae2e4820bca36cee439c`의 제품·fixture 이미지를 같은 revision으로 빌드하고 전용 설치·DB 볼륨에서 실행해 PASS했다. 모델은 과신한 `confirmed`를 제안했지만 프로그램 사실 검토는 확정을 허용하지 않아 제품 최종 판정과 보고서는 각각 `insufficient`·`review`로 남았다. 재현 송신 1건, 범위 밖 0건, 합성 모델 호출 2건, 유료 모델 호출 0건이었다.

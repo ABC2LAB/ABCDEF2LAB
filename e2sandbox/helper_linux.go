@@ -284,10 +284,11 @@ func emptyCapabilities() bool {
 
 // 평가에서 원본 엔진과 같은 도구로 비교하려면 이미지의 도구 경로가 샌드박스에도 보여야 한다.
 // /usr/local/lib 전체는 넣지 않는다. 호스트에 따라 매우 커서 시작마다 하는 특수 파일 검사가 느려진다.
+// /usr/share도 통째로 넣지 않고 제품 이미지가 채운 공개 참조 목록 디렉터리(ReferenceListDir)만 붙인다.
 func sandboxRuntimePaths(triplet string, glob func(string) ([]string, error), isDir func(string) bool) ([]string, error) {
 	paths := []string{
 		"/usr/bin", "/usr/sbin", "/bin", "/usr/local/bin", "/usr/lib/" + triplet, "/lib/" + triplet, "/usr/lib64", "/lib64",
-		"/usr/lib/cargo/bin/coreutils", "/etc/alternatives", "/etc/ld.so.cache",
+		"/usr/lib/cargo/bin/coreutils", "/etc/alternatives", "/etc/ld.so.cache", ReferenceListDir,
 	}
 	for _, pattern := range []string{"/usr/lib/python3*", "/usr/local/lib/python3*"} {
 		found, err := glob(pattern)

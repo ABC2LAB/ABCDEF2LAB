@@ -76,6 +76,7 @@ E③ 오라클(`oracle.Evaluate`)이 내는 **구조화 판정 1건**을 저장�
 | `policy_source_ref`·`policy_source_digest`·`policy_target_approval_revision` | 없음(NULL) | 필수. 실행 시작 때 동결한 정책 선언(`runs/<job>/e3-declaration.json`)의 참조·SHA-256·대상 승인 판 |
 | `product_reason_codes`·`candidate_refs` | 없음(NULL) | 필수(JSON 배열, 빈 배열 가능). 증거 부족 사유와 검증된 후보 연결 |
 | 판정 정본 `record_version` | 1 (`e3record`) | 2 (`e3-product-verdict/v1`) |
+| 판정 정본 `read_roles_swapped` | 없음 | 읽기 기반 비교가 대상 응답의 소유자 칸을 보고 소유·교차 역할을 바꿨을 때만 `true`로 맨 끝에 붙는다(후보 162, [selected-access-review](selected-access-review.md) '역할 바꾸기'). 거짓이면 칸을 쓰지 않아 그 전 행과 정본 바이트·digest가 같다. 정본 읽기는 이 칸만 없어도 받고, 있으면 `true`만 받는다 |
 
 - 제품 판정은 finding을 만들지 않는다. 후보는 `manual_review_required` 그대로이고 `candidate_refs`로만 잇는다(결정 §9).
 - 확정(CONFIRMED) 제품 판정은 세 검사(policy·identity·data)가 모두 yes, 근거 호출 1개 이상, 제품 사유 없음일 때만 저장한다.

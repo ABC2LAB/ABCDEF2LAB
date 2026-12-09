@@ -28,9 +28,9 @@ func projectAccessReview(ctx context.Context, tx *sql.Tx, requestRef, state, ver
 	var statedAt sql.NullTime
 	var direction accessReviewDirectionColumns
 	err = tx.QueryRowContext(ctx, `SELECT followup_task_id,access_class,direct_object_reference,policy_choice,policy_read_only,policy_reused,policy_origin,policy_stated_by,policy_stated_at,
-read_direction,owner_account_label,cross_account_label
-FROM diagnostic_candidate_access_review_executions WHERE request_id=$1`, requestID).Scan(&followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
-		&direction.direction, &direction.owner, &direction.cross)
+x.read_direction,x.owner_account_label,x.cross_account_label,`+accessReviewRolesSwappedSQL+`
+FROM diagnostic_candidate_access_review_executions x WHERE x.request_id=$1`, requestID).Scan(&followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
+		&direction.direction, &direction.owner, &direction.cross, &direction.swapped)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if state == "running" || state == "completed" {
@@ -93,14 +93,26 @@ JOIN diagnostic_candidate_verification_requests q ON q.id=x.request_id WHERE x.f
 // accessReviewDirectionColumns는 실행 결속 행의 비교 방향 칸이다(결정안 §1). 셋이 같이 있거나 같이 없다(저장소 CHECK와 같다).
 type accessReviewDirectionColumns struct {
 	direction, owner, cross sql.NullString
+	// swapped는 accessReviewRolesSwappedSQL 값이다(그 실행의 판정이 역할을 바꿈).
+	swapped bool
 }
 
+// consistent는 방향 세 칸이 같이 있거나 같이 없고, 역할을 바꾼 판정은 방향 기록이 있는 실행에만 있는지다.
 func (c accessReviewDirectionColumns) consistent() bool {
-	return c.direction.Valid == c.owner.Valid && c.owner.Valid == c.cross.Valid
+	return c.direction.Valid == c.owner.Valid && c.owner.Valid == c.cross.Valid && (!c.swapped || c.direction.Valid)
+}
+
+// labels는 실제로 비교한 소유·교차 라벨이다. 역할을 바꿨으면 실행 행 라벨을 뒤집는다.
+func (c accessReviewDirectionColumns) labels() (owner, cross string) {
+	if c.swapped {
+		return c.cross.String, c.owner.String
+	}
+	return c.owner.String, c.cross.String
 }
 
 func (c accessReviewDirectionColumns) apply(r *report.DiagnosticAccessReview) {
-	r.ReadDirection, r.OwnerAccountLabel, r.CrossAccountLabel = c.direction.String, c.owner.String, c.cross.String
+	r.ReadDirection, r.RolesSwapped = c.direction.String, c.swapped
+	r.OwnerAccountLabel, r.CrossAccountLabel = c.labels()
 }
 
 // candidateAccessDirectionView는 객체 수준 후속 검토가 비교한 계정 방향이다(보고서 '비교한 계정 방향'과 같은 값).
@@ -108,6 +120,8 @@ type candidateAccessDirectionView struct {
 	Direction         string `json:"direction"`
 	OwnerAccountLabel string `json:"owner_account_label"`
 	CrossAccountLabel string `json:"cross_account_label"`
+	// RolesSwapped는 대상 응답의 소유자 칸을 보고 역할을 바꿨을 때만 있다(라벨은 바꾼 뒤 짝).
+	RolesSwapped bool `json:"roles_swapped,omitempty"`
 }
 
 // candidateAccessClassView는 작업대 선택 검증 칸의 분류다(보고서 항목에 보이는 분류와 같은 값, report.AccessClassShown). 현재 판정
@@ -139,7 +153,7 @@ func candidateAccessClass(ctx context.Context, tx *sql.Tx, taskID int64, c db.Di
 	var result []byte
 	err := tx.QueryRowContext(ctx, `SELECT q.method,x.followup_task_id,x.access_class,x.direct_object_reference,x.policy_choice,
 x.policy_read_only,x.policy_reused,x.policy_origin,x.policy_stated_by,x.policy_stated_at,x.read_direction,x.owner_account_label,x.cross_account_label,
-e.e3_target_observed,e.e3_result
+`+accessReviewRolesSwappedSQL+`,e.e3_target_observed,e.e3_result
 FROM diagnostic_candidate_verification_requests q
 LEFT JOIN diagnostic_candidate_access_review_executions x ON x.request_id=q.id
 LEFT JOIN LATERAL (SELECT v.e3_target_observed,v.e3_result FROM diagnostic_candidate_verification_events v
@@ -147,7 +161,7 @@ LEFT JOIN LATERAL (SELECT v.e3_target_observed,v.e3_result FROM diagnostic_candi
 AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 	(SELECT max(r.id) FROM diagnostic_candidate_verification_requests r WHERE r.task_id=$1 AND r.candidate_id=$2))`,
 		taskID, c.ID).Scan(&method, &followup, &class, &direct, &choice, &readOnly, &reused, &origin, &statedBy, &statedAt,
-		&direction.direction, &direction.owner, &direction.cross, &observed, &result)
+		&direction.direction, &direction.owner, &direction.cross, &direction.swapped, &observed, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
 	}
@@ -187,7 +201,7 @@ AND q.id=COALESCE(diagnostic_candidate_access_review_decisive($1,$2,NULL),
 		view.Class, view.DirectObjectReference, view.Source = shown.Class, shown.DirectObjectReference, shown.Source
 		if review.ReadDirection != "" {
 			view.ReadDirection = &candidateAccessDirectionView{Direction: review.ReadDirection,
-				OwnerAccountLabel: review.OwnerAccountLabel, CrossAccountLabel: review.CrossAccountLabel}
+				OwnerAccountLabel: review.OwnerAccountLabel, CrossAccountLabel: review.CrossAccountLabel, RolesSwapped: review.RolesSwapped}
 		}
 	} else if direction.direction.Valid || direction.owner.Valid || direction.cross.Valid {
 		return nil, ErrAccessReview

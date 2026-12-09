@@ -227,6 +227,8 @@ var goalReasonText = map[string]string{
 	// 그 밖 유형 목표의 시험 범위 확인이 같은 거절로 이어져 닫힘(agent prove_goal, 작업 54).
 	"coverage_record_incomplete": "시험 범위 기록 미완(같은 거절 반복)",
 	"coverage_check_unavailable": "시험 범위 확인 불가(같은 거절 반복)",
+	// 진단 Planner가 열린·도는 의도 없이 '멈춤' 라운드를 연달아 의도 0개로 끝내 남은 목표가 닫힘(server planner_stall.go, 작업 63).
+	"planner_no_direction": "계획자가 새 진단 방향 없이 멈춤(시험하지 못함)",
 }
 
 // DiagnosticGoalText는 목표 결론 한 줄이다. 목표가 없으면 빈 값이다. 미결은 시험하지 못한 것이라 '취약점 없음'으로 읽지

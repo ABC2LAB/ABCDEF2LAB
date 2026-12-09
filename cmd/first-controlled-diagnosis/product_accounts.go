@@ -115,6 +115,10 @@ const (
 	// 필요가 된다(§2-1). 진술은 결속 때 실행 정책에 동결되므로, 진행 중인 회차는 그 회차가 결속한 역할을 쓴다.
 	accountRole      = "role"
 	accountRoleClear = "role_clear"
+	// accountVerificationOnly·accountVerificationOnlyClear는 운영자의 검증 전용 진술과 그 철회다(multi-account-authorization §2-2).
+	// 신원이 아니라 쓰임새에 대한 진술이라 자격 판에 묶지 않는다: 자격을 바꿔도 검증 전용은 그대로다(모델 입력에 넣지 않는 쪽).
+	accountVerificationOnly      = "verification_only"
+	accountVerificationOnlyClear = "verification_only_clear"
 )
 
 type productAccountState struct {
@@ -146,6 +150,10 @@ type productAccountState struct {
 	// 철회로 둘 다 비운다.
 	roleReconfirm bool
 	previousRole  string
+	// verificationOnly·verificationOnlyBy·verificationOnlyAt은 지금 유효한 검증 전용 진술이다. 철회하면 비운다.
+	verificationOnly   bool
+	verificationOnlyBy string
+	verificationOnlyAt time.Time
 }
 
 // invalidateRole은 자격이 바뀌거나 철회된 계정의 역할 진술을 새 신원으로 넘기지 않고 재확인 필요로 바꾼다(계약 §2-1).
@@ -264,6 +272,17 @@ func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 		st.role, st.roleBy, st.roleAt = "", "", time.Time{}
 		st.roleRevision++
 		st.roleReconfirm, st.previousRole = false, ""
+	case accountVerificationOnly:
+		// 이미 검증 전용이어도 다시 진술한 줄은 받는다(진술 주체·시각이 바뀐다).
+		if st == nil || e.StatementSHA256 != "" {
+			return errPreparation
+		}
+		st.verificationOnly, st.verificationOnlyBy, st.verificationOnlyAt = true, e.Actor, e.At
+	case accountVerificationOnlyClear:
+		if st == nil || !st.verificationOnly || e.StatementSHA256 != "" {
+			return errPreparation
+		}
+		st.verificationOnly, st.verificationOnlyBy, st.verificationOnlyAt = false, "", time.Time{}
 	default:
 		return errPreparation
 	}
@@ -320,7 +339,59 @@ func (r *productTargetRegistry) accountResponse(rec productTargetRecord, st *pro
 		view.Role, view.RoleStatedBy, view.RoleStatedAt = st.role, st.roleBy, &at
 	}
 	view.RoleReconfirmRequired, view.PreviousRole = st.roleReconfirm, st.previousRole
+	if st.verificationOnly {
+		at := st.verificationOnlyAt
+		view.VerificationOnly, view.VerificationOnlyStatedBy, view.VerificationOnlyStatedAt = true, st.verificationOnlyBy, &at
+	}
 	return view
+}
+
+// setAccountVerificationOnly는 그 계정을 검증 전용으로 진술한 줄을 남긴다(multi-account-authorization §2-2). 검증 전용 계정은
+// 모델이 자격을 받는 실행에 결속하지 않는다(runAccounts). 자격이 없어도 진술할 수 있다(자격을 넣기 전에 먼저 막아 두는 순서도
+// 받는다). 철회된 대상에는 남기지 않는다. 진행 중인 회차는 결속 때 고른 계정을 그대로 쓴다.
+func (r *productTargetRegistry) setAccountVerificationOnly(principal, id, label string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_request")
+	case rec.Target.State == "revoked":
+		return diagnosisprep.ProductAccount{}, errors.New("target_not_approved")
+	case byTarget[label] == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountVerificationOnly, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, byTarget[label]), nil
+}
+
+// clearAccountVerificationOnly는 검증 전용 진술을 철회한다. 진술이 없으면 바꿀 것이 없어 그대로 돌려준다. 철회 뒤 시작하는
+// 회차부터 그 계정이 모델 실행에도 결속된다.
+func (r *productTargetRegistry) clearAccountVerificationOnly(principal, id, label string) (diagnosisprep.ProductAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, byTarget, err := r.accountTarget(principal, id)
+	if err != nil {
+		return diagnosisprep.ProductAccount{}, err
+	}
+	st := byTarget[label]
+	switch {
+	case !diagnosisprep.ValidAccountLabel(label):
+		return diagnosisprep.ProductAccount{}, errors.New("invalid_account_request")
+	case st == nil:
+		return diagnosisprep.ProductAccount{}, errors.New("account_not_found")
+	case !st.verificationOnly:
+		return r.accountResponse(rec, st), nil
+	}
+	if err := r.appendAccount(productAccountEvent{TargetID: id, Label: label, Action: accountVerificationOnlyClear, Actor: principal, At: r.now(), TargetRevision: rec.Target.Revision}); err != nil {
+		return diagnosisprep.ProductAccount{}, errPreparation
+	}
+	return r.accountResponse(rec, st), nil
 }
 
 // setAccountRole은 운영자의 계정 역할 진술을 저널에 남긴다(docs/contracts/multi-account-authorization.md §2). 역할은 라벨·
@@ -639,8 +710,19 @@ type productRunAccounts struct {
 // 결속한다(9칸-1, 계약 docs/contracts/model-login-attempts.md §7): 모델이 Worker 지침의 자격으로 직접 로그인한다. 로그인
 // 방식이 있으면 같이 싣고, E③ 확정 단계의 프로그램 다시 로그인이 그것을 쓴다. 계정을 시험·실계정으로 따로 분류하지
 // 않는다(사용자 결정 2026-11-26, CLAUDE.md 절대규칙 2: 시험 계정만 등록하라는 공지는 사용자 책임). 두 번째 값은 결속
-// 디렉터리 이름에 넣는 요약(없으면 빈 값)이다.
+// 디렉터리 이름에 넣는 요약(없으면 빈 값)이다. 검증 전용 계정은 고르지 않는다: 이 결속은 모델이 자격을 받는 실행(최초 회차의
+// 탐색·진단, 선택 후보 모델 검증)도 쓴다(multi-account-authorization §2-2).
 func (r *productTargetRegistry) runAccounts(rec productTargetRecord) (productRunAccounts, string, error) {
+	return r.selectRunAccounts(rec, false)
+}
+
+// programRunAccounts는 모델 없는 프로그램 실행(접근통제 후속 검토·이행점검)의 결속 계정이다. runAccounts에 검증 전용 계정을
+// 더한다. 그 실행은 모델 예산이 0이라 자격이 모델 입력에 들어가지 않는다.
+func (r *productTargetRegistry) programRunAccounts(rec productTargetRecord) (productRunAccounts, string, error) {
+	return r.selectRunAccounts(rec, true)
+}
+
+func (r *productTargetRegistry) selectRunAccounts(rec productTargetRecord, withVerificationOnly bool) (productRunAccounts, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.check() != nil {
@@ -659,7 +741,7 @@ func (r *productTargetRegistry) runAccounts(rec productTargetRecord) (productRun
 	out := productRunAccounts{}
 	for _, label := range labels {
 		st := r.accounts[rec.Target.ID][label]
-		if !r.credentialConfigured(rec.Target.ID, st) {
+		if !r.credentialConfigured(rec.Target.ID, st) || st.verificationOnly && !withVerificationOnly {
 			continue
 		}
 		roleRevision := uint64(0)
@@ -707,12 +789,13 @@ func runAccountsDigest(a productRunAccounts) (string, error) {
 var errAccountBindingChanged = errors.New("account_binding_changed")
 
 // accountsCurrent는 결속한 계정 각각이 지금도 같은 자격으로 골라지는지 본다. 결속 뒤 새로 표시한 계정은 이 실행과
-// 상관없다(그 실행은 계속).
+// 상관없다(그 실행은 계속). 검증 전용 진술은 자격 신원이 아니라 쓰임새라, 프로그램 실행 결속(programRunAccounts)과 같은
+// 집합으로 본다: 진행 중에 검증 전용으로 바꿔도 그 실행의 송신은 멈추지 않고(역할 진술처럼 결속 때 동결), 다음 결속부터 빠진다.
 func (r *productTargetRegistry) accountsCurrent(rec productTargetRecord, bound []productRunAccount) error {
 	if len(bound) == 0 {
 		return nil
 	}
-	now, _, err := r.runAccounts(rec)
+	now, _, err := r.programRunAccounts(rec)
 	if err != nil {
 		return err
 	}

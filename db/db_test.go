@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,21 @@ import (
 )
 
 type schemaExecFunc func(context.Context, string, ...any) (sql.Result, error)
+
+func TestOpenHidesPasswordInConnectionError(t *testing.T) {
+	const secret = "synthetic-db-password"
+	missingSocket := filepath.Join(t.TempDir(), "no-socket")
+	for _, dsn := range []string{
+		"host=" + missingSocket + " user=artex password='" + secret + " with spaces' dbname=artex connect_timeout=1",
+		"host=h password='" + secret + " with spaces",
+		"postgres://user:" + secret + "%zz@localhost/app",
+	} {
+		_, err := Open(dsn)
+		if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "ping postgres (") {
+			t.Errorf("DB 접속 오류 비밀번호 가림 실패: %v", err)
+		}
+	}
+}
 
 func (f schemaExecFunc) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	return f(ctx, query, args...)
