@@ -182,7 +182,7 @@
   실행 행(실행 시작 때의 방향·라벨, INSERT만)은 바꾸지 않는다. 지도·판정 목록 주체, 이행점검 방향(`ReadAccessReviewDirection`), 보고서
   '비교한 계정 방향', 관리 API `access_class.read_direction.roles_swapped`는 그 task의 제품 판정 중 바꾼 것이 있으면 실행 행 라벨 짝을 뒤집어
   보인다(`accessReviewRolesSwappedSQL`). 이행점검 계획은 선언 방향 실행이 역할을 바꿨으면 뒤집은 짝만 받는다. 모델 입력은 바뀌지 않는다
-  (후속 검토 실행과 판정만 바뀜). 문구는 초안(재상 확인 대기).
+  (후속 검토 실행과 판정만 바뀜). 문구는 재상 확정(12/9).
 - **판정**: 순수 판정기 `oracle.EvaluateRead`(`bola-read-oracle/v2`). 정책·신원 검사는 표식 판정과 같은 함수이고, 데이터 검사는 A 정상·
   소유 근거(A 응답 소유자=A)·B 열림·B 응답 소유자=A·소유자 전용 데이터 일치·세션 없음 거부·반사 아님·틀/오류 아님·감사 완료가 모두 있을
   때만 확정이다. 사유: `object_access_denied`(B 거부 관찰, 취약점 없음 아님) · `object_ownership_unverified`(A 소유를 대상 응답으로 확인
