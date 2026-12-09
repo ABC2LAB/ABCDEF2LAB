@@ -336,7 +336,8 @@ func (s *Session) ObservedAt(ctx context.Context, ref ObservationRef) (Verificat
 // under its fresh plan-bound journal. It cannot verify an ordinary result or
 // an E③ result and does not grant E③ authority.
 func (s *Session) FollowupObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
-	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead {
+	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead &&
+		ref.Program != e2proxy.ProgramFollowupAnonymousRead {
 		return Verification{}, ErrBindingMismatch
 	}
 	return s.observedAt(ctx, ref, ref.Program)

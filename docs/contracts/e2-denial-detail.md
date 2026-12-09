@@ -34,7 +34,7 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 | | `login_verification_pending` · `login_history_unavailable` · `login_password_unregistered` · `login_endpoint_rejections_exhausted` | 로그인 시도 판정기의 고정 거절 사유 |
 | | `login_refused` | 그 밖의 판정기 거절 |
 | 프로그램 요청 조건 | `program_out_of_scope` | 인증 준비·E③·대조 요청이 목적 규칙에 맞지 않음 |
-| | `followup_read_condition` | 후속 읽기 조건(GET·정확 경로·계정 자격) 밖 |
+| | `followup_read_condition` | 후속 읽기 조건(GET·정확 경로·계정 자격, 세션 없는 후속 조회는 자격 없음) 밖 |
 | | `selected_session_binding` | 선택 후보 검증의 보호 세션 결속과 맞지 않음 |
 | 운영상 멈춤 | `approval_denied` · `approval_expired` · `approval_not_granted` | 사용자 승인 모드의 거절·기한 만료·미승인 |
 | | `policy_updating` · `policy_changed` | 승인 정책 갱신 기록 중, 기다리는 동안 정책 판이 바뀜 |

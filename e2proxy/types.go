@@ -258,9 +258,13 @@ const (
 	// 후속 이행점검은 별도 승인 계획에 결속한 새 실행에서만 여는 프로그램 호출이다.
 	ProgramFollowupLogin ProgramCallKind = "followup_login"
 	ProgramFollowupRead  ProgramCallKind = "followup_read"
-	ProgramE3Identity    ProgramCallKind = ProgramCallKind(PurposeE3Identity)
-	ProgramE3Create      ProgramCallKind = ProgramCallKind(PurposeE3Create)
-	ProgramE3Read        ProgramCallKind = ProgramCallKind(PurposeE3Read)
+	// ProgramFollowupAnonymousRead는 인증 없이 열림 확정의 이행점검이 같은 객체를 세션 없이 다시 여는 조회다(결정안
+	// unauthenticated-owner-data-decision §3-6). followup_read와 조건이 같고, 자격 헤더가 하나라도 있거나 등록 계정으로
+	// 귀속되면 보내지 않는다(followup_read는 반대로 자격이 있어야 보낸다).
+	ProgramFollowupAnonymousRead ProgramCallKind = "followup_anonymous_read"
+	ProgramE3Identity            ProgramCallKind = ProgramCallKind(PurposeE3Identity)
+	ProgramE3Create              ProgramCallKind = ProgramCallKind(PurposeE3Create)
+	ProgramE3Read                ProgramCallKind = ProgramCallKind(PurposeE3Read)
 	// ProgramE3FunctionRead는 수직 비교(BFLA D1)의 기능 조회다. 관리자·일반 사용자 문맥은 그 계정 세션 하나만, 세션 없음
 	// 문맥은 세션 없이 보낸다.
 	ProgramE3FunctionRead ProgramCallKind = ProgramCallKind(PurposeE3FunctionRead)
@@ -271,11 +275,16 @@ const (
 // Valid는 현재 영수증·저널에서 인정하는 프로그램 호출만 판별한다.
 func (k ProgramCallKind) Valid() bool {
 	return k == ProgramAuthPrep || k == ProgramRefreshSession || k == ProgramLoginContrast ||
-		k == ProgramFollowupLogin || k == ProgramFollowupRead
+		k == ProgramFollowupLogin || k == ProgramFollowupRead || k == ProgramFollowupAnonymousRead
 }
 
 func (k ProgramCallKind) isFollowup() bool {
-	return k == ProgramFollowupLogin || k == ProgramFollowupRead
+	return k == ProgramFollowupLogin || k.isFollowupRead()
+}
+
+// isFollowupRead는 후속 이행점검의 조회 호출(계정 세션·세션 없음)이다. 둘 다 GET·정확 경로·본문 없음이고 응답은 줄여서만 넘긴다.
+func (k ProgramCallKind) isFollowupRead() bool {
+	return k == ProgramFollowupRead || k == ProgramFollowupAnonymousRead
 }
 
 func (k ProgramCallKind) isE3() bool {

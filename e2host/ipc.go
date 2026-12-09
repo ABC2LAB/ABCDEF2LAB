@@ -338,7 +338,8 @@ func (c *Client) ObservedAt(ctx context.Context, ref ObservationRef) (Verificati
 }
 
 func (c *Client) FollowupObservedAt(ctx context.Context, ref ObservationRef) (Verification, error) {
-	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead {
+	if ref.Program != e2proxy.ProgramFollowupLogin && ref.Program != e2proxy.ProgramFollowupRead &&
+		ref.Program != e2proxy.ProgramFollowupAnonymousRead {
 		return Verification{}, ErrBindingMismatch
 	}
 	return c.verification(ctx, message{Operation: "followup_observed", Observation: &ref})
