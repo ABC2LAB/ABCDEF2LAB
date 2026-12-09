@@ -233,8 +233,9 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 	var durableObservations []candidateverify.StoredObservationV2
 	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
-			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다(E② 짝 기록으로 프로그램이 고름). 못 고르면
-			// 그 호출은 지금처럼 저장하지 않는다(사용자 결정 2026-12-07).
+			// 요청이 여러 건인 호출은 객체 수준 접근통제 후보의 근거 시도 하나만 남긴다: 주장 자원과 같은 E② 짝의 B 쪽 요청(사용자
+			// 결정 2026-12-07), 짝이 없으면 주장 자원과 같은 귀속 2xx 요청(2026-12-09, 소유는 후속 검토가 확인). 못 고르면 그 호출은
+			// 지금처럼 저장하지 않는다.
 			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel)
 			// 종류 칸과 값 주인 기록이 어긋난 후보를 센다(결정안 access-review-followup-decision §2). 종류는 칸 값 그대로이고
 			// 저장·판정에는 쓰지 않는다. 기록을 남기지 못해도 회차 마감을 막지 않는다.

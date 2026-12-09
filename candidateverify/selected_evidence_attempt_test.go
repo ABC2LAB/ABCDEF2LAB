@@ -181,9 +181,10 @@ func TestSelectedEvidenceObjectLevelPairStoresCrossAccountRequest(t *testing.T) 
 }
 
 // 같은 체인 후보 19의 호출 모양(합성): A의 생성·조회 요청에 계정 귀속이 없어(RequestAccountRef 빈 값) E②가 짝을 싣지 않았다.
-// 프로그램이 고를 근거가 없으므로 추측하지 않고 지금처럼 저장하지 않는다.
-func TestSelectedEvidenceObjectLevelWithoutPairStoresNothing(t *testing.T) {
-	candidate, call := evidenceCall(t, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", []evidenceRequest{
+// 짝은 없지만 후보가 주장한 책 조회를 시험 계정 B가 보내 2xx를 받았으므로 그 요청을 고른다(EvidencePickClaim, 2026-12-09).
+// 소유는 후속 검토(E③ R1)가 선언한 소유자 칸으로 따로 확인한다 — 이 관찰은 어느 객체를 읽을지만 정한다.
+func TestSelectedEvidenceObjectLevelWithoutPairStoresClaimedRequest(t *testing.T) {
+	requests := []evidenceRequest{
 		{sequence: 39, method: "POST", status: 200, url: evidenceLoginURL, login: true},
 		{sequence: 40, method: "POST", status: 200, url: evidenceLoginURL, login: true},
 		{sequence: 41, method: "POST", status: 200, url: evidenceListURL},
@@ -191,24 +192,86 @@ func TestSelectedEvidenceObjectLevelWithoutPairStoresNothing(t *testing.T) {
 		{sequence: 44, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL},
 		{sequence: 45, method: "GET", status: 401, url: evidenceBookURL},
 		{sequence: 49, method: "GET", status: 200, account: evidenceAccountB, url: evidenceMeURL},
-	})
-	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
-		t.Fatalf("짝 기록 없는 객체 수준 후보에 관찰이 저장됨: %+v", rows)
+	}
+	candidate, call := evidenceCall(t, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", requests)
+	row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-book-19"]
+	if !ok || row.Source.Observation.AttemptRef != "attempt-44" || row.EvidencePick != EvidencePickClaim || row.EvidenceCandidateID != candidate.ID {
+		t.Fatalf("주장한 요청이 저장되지 않음: ok=%v row=%+v", ok, row)
+	}
+	if !CandidateOwnsStoredObservation(candidate, row, true) || CandidateOwnsStoredObservation(candidate, row, false) {
+		t.Fatal("주장으로 고른 관찰이 객체 수준 후보에만 결속되지 않음")
+	}
+	sibling := candidate
+	sibling.ID = 46
+	if CandidateOwnsStoredObservation(sibling, row, true) {
+		t.Fatal("같은 호출의 다른 후보가 주장으로 고른 관찰을 받음")
+	}
+	stored := func(change func([]evidenceRequest) []evidenceRequest, edit func(*db.DiagnosticCandidate), others ...db.DiagnosticCandidate) string {
+		t.Helper()
+		c, call := evidenceCall(t, "call-book-19", "bola", change(append([]evidenceRequest(nil), requests...)))
+		if edit != nil {
+			edit(&c)
+		}
+		rows := storedAttempts(t, c, []e2runner.TrustedResult{call}, append([]db.DiagnosticCandidate{c}, others...)...)
+		return rows["call-book-19"].Source.Observation.AttemptRef
+	}
+	same := func(r []evidenceRequest) []evidenceRequest { return r }
+	// 같은 URL을 두 계정이 2xx로 읽었으면(가장 흔한 IDOR 시험) 어느 요청이든 같은 객체라 가장 앞 시도를 고른다.
+	if got := stored(func(r []evidenceRequest) []evidenceRequest { r[3].account = evidenceAccountA; return r }, nil); got != "attempt-42" {
+		t.Fatalf("같은 URL 두 계정 요청 중 앞 시도가 아님: %q", got)
+	}
+	for name, tc := range map[string]struct {
+		change func([]evidenceRequest) []evidenceRequest
+		edit   func(*db.DiagnosticCandidate)
+		others []db.DiagnosticCandidate
+	}{
+		// 귀속 안 된(세션 없거나 모르는 자격) 요청은 시험 계정이 객체를 읽은 근거가 아니다.
+		"주장 요청 귀속 없음": {change: func(r []evidenceRequest) []evidenceRequest { r[4].account = ""; return r }},
+		"주장 요청 거부":    {change: func(r []evidenceRequest) []evidenceRequest { r[4].status = http.StatusForbidden; return r }},
+		"주장 요청이 로그인":  {change: func(r []evidenceRequest) []evidenceRequest { r[4].login = true; return r }},
+		// 같은 경로인데 URL(질의)이 다른 귀속 2xx 요청이 둘이면 어느 객체인지 모른다.
+		"같은 경로 다른 URL": {change: func(r []evidenceRequest) []evidenceRequest {
+			r[3].account, r[3].url = evidenceAccountA, evidenceOtherURL
+			evidencePathOverride(t, evidenceOtherURL, evidenceBookPath)
+			return r
+		}},
+		"주장 없음":         {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod, c.ClaimedPath = "", "" }},
+		"주장 메서드 다름":     {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod = "POST" }},
+		"주장 경로 없음 요청":   {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedPath = "/books/v1/unseen" }},
+		"그 밖 유형 후보":     {change: same, edit: func(c *db.DiagnosticCandidate) { c.VulnClass = "sql_injection" }},
+		"같은 호출 객체 후보 둘": {change: same, others: []db.DiagnosticCandidate{sibling}},
+	} {
+		if got := stored(tc.change, tc.edit, tc.others...); got != "" {
+			t.Fatalf("%s: 주장 요청으로 고르면 안 되는데 %q가 저장됨", name, got)
+		}
 	}
 }
 
+// evidencePathOverride는 시험 하나 동안 URL digest의 실제 경로를 바꾼다(같은 경로·다른 URL 모양).
+func evidencePathOverride(t *testing.T, url, path string) {
+	t.Helper()
+	old := evidencePaths[url]
+	evidencePaths[url] = path
+	t.Cleanup(func() { evidencePaths[url] = old })
+}
+
 func TestSelectedEvidenceObjectLevelPairRules(t *testing.T) {
-	pair := func(change func([]evidenceRequest) []evidenceRequest) int {
+	// 저장된 행의 고른 근거를 낸다(저장 없음 = "-"). 짝이 아니면 주장 요청(EvidencePickClaim)으로 떨어질 수 있다.
+	pair := func(change func([]evidenceRequest) []evidenceRequest) string {
 		requests := change([]evidenceRequest{
 			{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
 			{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
 			{sequence: 3, method: "GET", status: 200, account: evidenceAccountB, url: evidenceMeURL},
 		})
 		candidate, call := evidenceCall(t, "call-pair", "bola", requests)
-		return len(storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate))
+		row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-pair"]
+		if !ok {
+			return "-"
+		}
+		return row.EvidencePick
 	}
-	if got := pair(func(r []evidenceRequest) []evidenceRequest { return r }); got != 1 {
-		t.Fatalf("기준 짝이 저장되지 않음: %d", got)
+	if got := pair(func(r []evidenceRequest) []evidenceRequest { return r }); got != EvidencePickPair {
+		t.Fatalf("기준 짝이 저장되지 않음: %q", got)
 	}
 	for name, change := range map[string]func([]evidenceRequest) []evidenceRequest{
 		"B 응답이 거부":  func(r []evidenceRequest) []evidenceRequest { r[1].status = http.StatusForbidden; return r },
@@ -224,15 +287,15 @@ func TestSelectedEvidenceObjectLevelPairRules(t *testing.T) {
 				valueOwner: evidenceAccountA, moreOwners: []string{evidenceAccountC}})
 		},
 	} {
-		if got := pair(change); got != 0 {
-			t.Fatalf("%s: 짝이 아닌데 관찰이 저장됨(%d)", name, got)
+		if got := pair(change); got == EvidencePickPair || got == EvidencePickPairRepeat {
+			t.Fatalf("%s: 짝이 아닌데 짝으로 저장됨", name)
 		}
 	}
 	// 같은 요청을 다시 보낸 B 쪽 요청 둘은 같은 주장을 똑같이 뒷받침하는 묶음이라 하나를 대표로 저장한다.
 	if got := pair(func(r []evidenceRequest) []evidenceRequest {
 		return append(r, evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA})
-	}); got != 1 {
-		t.Fatalf("같은 요청 두 번의 짝 묶음이 저장되지 않음: %d", got)
+	}); got != EvidencePickPairRepeat {
+		t.Fatalf("같은 요청 두 번의 짝 묶음이 저장되지 않음: %q", got)
 	}
 	// A의 요청은 같은 회차의 다른 호출에 있어도 된다(순서도 묻지 않는다).
 	candidate, call := evidenceCall(t, "call-b-only", "bola", []evidenceRequest{
@@ -280,8 +343,11 @@ func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
 	if got := stored(pairOnX, "GET", evidenceBookPath); got != "attempt-2" {
 		t.Fatalf("주장과 짝이 같은 요청인데 저장 %q, 기대 attempt-2", got)
 	}
+	// 후보가 Y를 말하면 X의 짝 관찰을 붙이지 않는다. 짝이 없는 Y는 주장 요청(Y의 A 조회, 앞 시도)으로 고른다.
+	if got := stored(pairOnX, "GET", evidenceOtherPath); got != "attempt-3" {
+		t.Fatalf("후보가 Y를 말함: X의 관찰이 붙거나 Y 요청을 못 고름 %q", got)
+	}
 	for name, claim := range map[string][2]string{
-		"후보가 Y를 말함":    {"GET", evidenceOtherPath},
 		"주장 없음":        {"", ""},
 		"경로만 없음":       {"GET", ""},
 		"메서드만 없음":      {"", evidenceBookPath},
@@ -322,10 +388,16 @@ func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
 	}
 	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다. 경로를 비운 주장과도
 	// 맞지 않는다(빈 값끼리 같다고 보지 않는다).
+	// (실제 경로가 기록된 다른 요청이 주장과 같으면 그 요청은 주장 요청으로 고를 수 있다 — 경로 없는 짝 요청은 아니다.)
 	candidate, call := evidenceCall(t, "call-two-resources", "bola", pairOnX)
 	call.Call.Observations[1].RequestPath = ""
+	if row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-two-resources"]; ok &&
+		(row.EvidencePick == EvidencePickPair || row.Source.Observation.AttemptRef == "attempt-2") {
+		t.Fatalf("실제 경로 없는 짝 요청이 저장됨: %+v", row)
+	}
+	call.Call.Observations[0].RequestPath = ""
 	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
-		t.Fatalf("실제 경로 없는 짝 요청이 저장됨: %+v", rows)
+		t.Fatalf("실제 경로 없는 요청만 남았는데 저장됨: %+v", rows)
 	}
 	candidate.ClaimedPath = ""
 	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
@@ -386,6 +458,29 @@ func TestSelectedEvidencePickedAttemptMustBeStorable(t *testing.T) {
 	twice.Call.Observations[0].AttemptRef = "attempt-2"
 	if rows, err := ProjectTrustedSelectedPicked(c.TaskID, c.RunRef, []e2runner.TrustedResult{twice}, pick); err != nil || len(rows) != 0 {
 		t.Fatalf("둘인 시도 참조가 저장됨 count=%d err=%v", len(rows), err)
+	}
+}
+
+// 같은 CallRef 결과가 둘 이상이면 짝 또는 주장 요청이 있더라도 어느 결과인지 모른다. 한쪽이 저장 조건에서 빠져도
+// 나머지 결과를 원본으로 남기지 않는다.
+func TestSelectedEvidenceDuplicateCallRefStoresNothing(t *testing.T) {
+	for name, owner := range map[string]string{"pair": evidenceAccountA, "claim": ""} {
+		candidate, call := evidenceCall(t, "call-duplicate", "bola", []evidenceRequest{
+			{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+			{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: owner},
+		})
+		invalid := call
+		invalid.ProcessDrained = false
+		for _, calls := range [][]e2runner.TrustedResult{{call, invalid}, {call, invalid, invalid}} {
+			picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, calls, evidenceObjectLevel)
+			if len(picks) != 0 {
+				t.Fatalf("%s: 중복 CallRef를 골랐음: %+v", name, picks)
+			}
+			if rows, err := ProjectTrustedSelectedPicked(candidate.TaskID, candidate.RunRef, calls,
+				map[string]EvidencePick{"call-duplicate": {AttemptRef: "attempt-2", By: EvidencePickPair, CandidateID: candidate.ID}}); err != nil || len(rows) != 0 {
+				t.Fatalf("%s: 중복 CallRef 결과가 남음: rows=%+v err=%v", name, rows, err)
+			}
+		}
 	}
 }
 
