@@ -2,8 +2,11 @@
 """비교 회차 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다(민준 12/9: 발표 숫자 회차는 DB를 남긴다).
 install/down.sh가 부른다(real_multi3.sh가 비교 회차 준비를 마치면 $JINDO_STATE/dump-pending에 회차 폴더를 적어 둔다).
 
-- 대상: 설치 compose 프로젝트($JINDO_PROJECT)에서 도는 컨테이너 중 이미지 이름이 postgres·mongo인 것 전부
+- 대상: 설치 compose 프로젝트($JINDO_PROJECT)의 컨테이너 중 이미지 이름이 postgres·mongo인 것 전부
   (제품 DB, crAPI postgres·mongo, NodeGoat mongo). 제품 DB(서비스 postgres)가 없으면 실패다.
+  멈춘 DB 컨테이너도 뜬다: 체인은 다음 대상으로 넘어갈 때 앞 대상 서비스를 멈추므로(real_multi3.sh `dc stop`)
+  실행 중인 것만 보면 앞 대상 DB가 빠진다(12/9 중간 점검에서 crAPI가 빠짐). 멈춘 것은 잠깐 켜서 준비될 때까지
+  기다린 뒤 뜨고 다시 멈춘다. 켜지 못하거나 준비가 안 되면 그 DB는 실패로 적는다(→ down.sh가 내리지 않음).
 - PG: DB마다 pg_dump -Fc, 역할·설정은 pg_dumpall --globals-only --no-role-passwords. Mongo: mongodump --archive --gzip.
 - 비밀 값: 접속 자격은 컨테이너 안 환경변수 이름으로만 넘긴다(sh -c 안에서 펼침). 그래서 값이 이 기계의 명령 줄·로그에 안 나온다.
   도구 오류 글도 남기지 않고 줄 수만 센다. 덤프 파일 자체에는 DB 내용(자격·대상 응답 포함)이 그대로 들어가므로
@@ -13,7 +16,8 @@ install/down.sh가 부른다(real_multi3.sh가 비교 회차 준비를 마치면
 
 사용: db_dump.py <회차 폴더>   종료: 0 성공(또는 이미 성공) · 1 하나라도 실패 · 2 사용법
 환경: JINDO_DOCKER(시험용 docker 명령) · JINDO_DB_DUMP_TIMEOUT(덤프 하나 상한 초, 기본 1800) ·
-      JINDO_DB_DUMP_MARGIN_BYTES(PG 크기에 더해 남아 있어야 할 디스크, 기본 1GiB)"""
+      JINDO_DB_DUMP_MARGIN_BYTES(PG 크기에 더해 남아 있어야 할 디스크, 기본 1GiB) ·
+      JINDO_DB_DUMP_START_WAIT(멈춘 DB를 켠 뒤 준비를 기다리는 상한 초, 기본 120)"""
 import datetime
 import hashlib
 import json
@@ -23,6 +27,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jindo_paths as jp  # noqa: E402
@@ -30,6 +35,14 @@ import jindo_paths as jp  # noqa: E402
 DOCKER = shlex.split(os.environ.get("JINDO_DOCKER") or "docker")
 TIMEOUT = int(os.environ.get("JINDO_DB_DUMP_TIMEOUT") or 1800)
 MARGIN = int(os.environ.get("JINDO_DB_DUMP_MARGIN_BYTES") or (1 << 30))
+START_WAIT = float(os.environ.get("JINDO_DB_DUMP_START_WAIT") or 120)
+READY_POLL_SECONDS = 2
+# 켠 직후 DB가 접속을 받는지 본다(자격 없이 되는 것만 — PG는 pg_isready, Mongo는 ping)
+READY = {
+    "pg": 'pg_isready -q -U "${POSTGRES_USER:-postgres}"',
+    "mongo": ('if command -v mongosh >/dev/null 2>&1; then exec mongosh --quiet --eval "db.adminCommand({ping:1}).ok"; '
+              'else exec mongo --quiet --eval "db.adminCommand({ping:1}).ok"; fi'),
+}
 DB_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
 PG_USER = '"${POSTGRES_USER:-postgres}"'
 PG_LIST = "psql -U %s -d postgres -Atc \"SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY 1\"" % PG_USER
@@ -122,6 +135,39 @@ def dump_mongo(name, service, out_dir, items):
     items.append({"service": service, "kind": "mongo", **item})
 
 
+def wait_ready(name, kind):
+    deadline = time.monotonic() + START_WAIT
+    while True:
+        if in_container(name, READY[kind]).returncode == 0:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(READY_POLL_SECONDS)
+
+
+def dump_one(name, service, kind, state, out_dir, items):
+    """실행 중이면 바로 뜬다. 멈춰 있으면 켜서 준비를 기다린 뒤 뜨고, 끝나면(실패여도) 다시 멈춘다."""
+    dump = dump_pg if kind == "pg" else dump_mongo
+    if state == "running":
+        dump(name, service, out_dir, items)
+        return
+    if docker("start", name).returncode != 0:
+        items.append({"service": service, "kind": kind, "ok": False, "error": "start_failed", "was_state": state})
+        return
+    before = len(items)
+    try:
+        if wait_ready(name, kind):
+            dump(name, service, out_dir, items)
+        else:
+            items.append({"service": service, "kind": kind, "ok": False, "error": "not_ready"})
+    finally:
+        stopped = docker("stop", name, timeout=120).returncode == 0
+        for i in items[before:]:
+            i.update(was_state=state, restopped=stopped)
+        if not stopped:
+            print("db_dump_warn 켠 DB를 다시 멈추지 못함 service=%s" % service)
+
+
 def main():
     if len(sys.argv) != 2 or not os.path.isdir(sys.argv[1]):
         print("사용: db_dump.py <회차 폴더(있어야 함)>")
@@ -139,22 +185,20 @@ def main():
     os.chmod(out_dir, 0o700)
     for f in os.listdir(out_dir):  # 앞선 실패의 남은 파일은 지우고 처음부터 다시
         os.unlink(os.path.join(out_dir, f))
-    ps = docker("ps", "--filter", "label=com.docker.compose.project=%s" % jp.PROJECT,
-                "--format", '{{.Names}}\t{{.Label "com.docker.compose.service"}}')
+    ps = docker("ps", "-a", "--filter", "label=com.docker.compose.project=%s" % jp.PROJECT,
+                "--format", '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}')
     items, error = [], None
     if ps.returncode != 0:
         error = "docker_ps_failed"
     else:
         for line in ps.stdout.decode().splitlines():
-            name, _, service = line.partition("\t")
+            name, service, state = (line.split("\t") + ["", ""])[:3]
             if not name:
                 continue
             img = docker("inspect", "-f", "{{.Config.Image}}", name)
             kind = kind_of(img.stdout.decode().strip()) if img.returncode == 0 else None
-            if kind == "pg":
-                dump_pg(name, service or name, out_dir, items)
-            elif kind == "mongo":
-                dump_mongo(name, service or name, out_dir, items)
+            if kind in ("pg", "mongo"):
+                dump_one(name, service or name, kind, state, out_dir, items)
         if not any(i.get("service") == "postgres" and i.get("kind") == "pg" for i in items):
             error = "product_postgres_missing"
     ok = error is None and bool(items) and all(i.get("ok") for i in items)
