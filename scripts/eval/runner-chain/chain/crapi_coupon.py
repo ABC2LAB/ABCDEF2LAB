@@ -3,6 +3,9 @@
 없는 임의 코드 하나도 보내 상태만 기록한다 — 원본 crAPI는 없는 코드에 500으로 답한다(원래 동작, 판정에 안 씀).
 대상 쪽 준비라 crapi-workshop 컨테이너 안 python으로 내부 서비스에 보낸다(회차 전 준비 구간만). 자격은 stdin으로 넘기고,
 토큰·쿠폰 응답 내용은 출력하지 않는다(상태 코드와 '응답 코드가 보낸 시드와 같은지'만).
+회차 기록 밖(민준 12/9 — 모델이 시드 코드를 알면 c12 결과가 오염된다): 회차 시작 전에, 제품(E²·탐색 경계·제품 API)을 거치지 않고
+대상 내부 주소로 직접 보낸다. 그래서 E² 저널·Host 저널·llm_records·e2-observations에 안 남는다. 시드 코드는 출력·결과 파일에도
+쓰지 않는다(시험이 봄). validate-coupon은 조회만 해서 대상 상태를 바꾸지 않는다(crAPI FindOne).
 설정: config/crapi-coupon-check.json(JINDO_CRAPI_COUPON_CONFIG로 바꿈, 시험용). docker 명령은 JINDO_DOCKER(시험용).
 사용: crapi_coupon.py <compose 프로젝트> <login.txt> <A 라벨>   종료: 0 시드 200 · 1 아님(멈춤)"""
 import json

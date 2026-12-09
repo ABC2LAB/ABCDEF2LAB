@@ -37,6 +37,15 @@ rows=[json.loads(l) for l in open(sys.argv[1])]
 v=[r for r in rows if r["path"].endswith("validate-coupon")]
 sys.exit(0 if len(v)==2 and all(r["auth"] and r["keys"]==["coupon_code"] for r in v) else 1)' "$T/requests.jsonl"; then
   echo "ok   validate-coupon 두 번(시드·임의), 둘 다 A 토큰·본문 coupon_code 하나"; else echo "FAIL 보낸 요청 모양"; FAIL=1; fi
+# 회차 기록 밖: 시드 코드가 출력(체인이 결과 폴더에 남기는 crapi-coupon.out)에 안 나오고, 요청은 설정의 대상 내부 주소로만 간다
+SEED=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["seed_code"])' "$H/config/crapi-coupon-check.json")
+grep -q "$SEED" "$T/out" && { echo "FAIL 시드 코드가 출력에 나옴"; FAIL=1; } || echo "ok   시드 코드가 출력에 안 나옴"
+python3 -I -c '
+import json,sys
+c=json.load(open(sys.argv[1]))
+ok = all(c[k].startswith(("http://crapi-identity:","http://crapi-community:")) for k in ("identity_url","community_url")) and "proxy" not in json.dumps(c).lower()
+sys.exit(0 if ok else 1)' "$H/config/crapi-coupon-check.json" && echo "ok   기본 주소는 대상 내부 서비스(제품·프록시 안 거침)" || { echo "FAIL 기본 주소"; FAIL=1; }
+grep -q -i 'PRODUCT_PORT\|proxy\|/api/product' "$H/chain/crapi_coupon.py" && { echo "FAIL 점검이 제품·프록시 주소를 씀"; FAIL=1; } || echo "ok   점검 대본에 제품 API·프록시 주소 없음"
 grep -q '"container": "jindo-runner-crapi-workshop-1"' "$FAKE_CALLS" && echo "ok   workshop 컨테이너 안에서 보냄" || { echo "FAIL 컨테이너 이름"; FAIL=1; }
 
 start random_200
