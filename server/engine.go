@@ -961,8 +961,6 @@ func (e *Engine) activeIntentsBlockCompletion(t *Task) bool {
 	return active
 }
 
-const workflowCoverageAssetRetryDelay = 5 * time.Second
-
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -1058,37 +1056,28 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				return
 			}
 		}
-		// what fired this round (worker done / finding; may be several — debounce
-		// coalesces a burst; empty for time/heartbeat wakes).
-		triggers := t.drainTriggers()
-		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
-		goal := t.Goal
-		targetData := ""
-		if e.e2HTTP != nil && e.e2HTTP.options.Workflow != nil {
-			var instructions string
-			instructions, targetData = e.e2HTTP.plannerWorkflowInput(t.ID, e.e2HTTP.options.Workflow)
-			goal += instructions
-			if !e.registerWorkflowCoverageAssets(t.ID, taskIDInt) {
-				// 빠진 자산을 분모에 넣기 전에 prove_goal을 돌리면 거짓으로 닫힐 수 있다.
-				// 트리거를 보존하고 잠시 뒤 깨워 등록을 다시 시도한다.
-				t.requeueTriggers(triggers)
-				time.AfterFunc(workflowCoverageAssetRetryDelay, func() {
-					if ctx.Err() == nil {
-						t.Notify()
-					}
-				})
-				return
-			}
-		}
 		log.Printf("[planner] task %s 계획 중...(%s 트리거)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
 		// UI can separate rounds in the transcript (kind='round').
 		e.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
 			Summary: fmt.Sprintf(plannerRoundSummaryFmt, e.nextPlannerRound(t.ID))})
+		// what fired this round (worker done / finding; may be several — debounce
+		// coalesces a burst; empty for time/heartbeat wakes).
+		triggers := t.drainTriggers()
+		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		lastIntent, observed := e.plannerLogStart(ectx, t)
 		planStarted := time.Now()
 		e.BeginLLMCall(t.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
+		goal := t.Goal
+		targetData := ""
+		planCtx := ectx
+		if e.e2HTTP != nil && e.e2HTTP.options.Workflow != nil {
+			var instructions string
+			instructions, targetData = e.e2HTTP.plannerWorkflowInput(t.ID, e.e2HTTP.options.Workflow)
+			goal += instructions
+			planCtx = e.workflowPlanContext(ectx, t.ID, taskIDInt)
+		}
+		met, reason, err := planner.Plan(planCtx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
 		e.EndLLMCall(t.ID)
 		e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
 		if err != nil {

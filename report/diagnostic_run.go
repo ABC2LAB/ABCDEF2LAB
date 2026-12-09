@@ -161,6 +161,7 @@ var coverageKindText = map[string]string{
 var coverageCauseText = map[string]string{
 	"unwired": "확인 연결 없음", "endpoints_unreadable": "endpoint 자산 읽기 실패", "endpoints_over_limit": "endpoint 자산 상한 초과",
 	"records_unreadable": "시험 범위 기록 읽기 실패", "records_over_limit": "시험 범위 기록 상한 초과", "requests_unreadable": "진단 요청 기록 읽기 실패",
+	"inventory_incomplete": "탐색 끝점 자산 등록 미완료",
 }
 
 // DiagnosticCoverageGapSections는 미결 목표의 시험하지 못한 것을 보고서 묶음으로 만든다. 미결은 시험하지 못한 것이지 취약점이

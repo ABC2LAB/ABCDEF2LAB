@@ -384,8 +384,10 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		// 확인 함수가 늘 거절한다.
 		coverage = newCoverageDBStore(ts, as)
 		sent := E2HTTPSentRequestsFrom(ctx)
+		// 흐름 모드면 확인 직전에 고른 탐색 끝점을 분모(작업 endpoint 자산)에 채운다(작업 68). record_coverage는 그대로 쓴다.
+		goalStore := withCoverageInventory(coverage, E2HTTPCoverageInventoryFrom(ctx))
 		tsx.coverageGoal = func(goalID int64) coverageGoalDecision {
-			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheck(coverage, taskID, sent))
+			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheck(goalStore, taskID, sent))
 		}
 	}
 	if origin, _ := ts.OriginFactID(); origin > 0 {

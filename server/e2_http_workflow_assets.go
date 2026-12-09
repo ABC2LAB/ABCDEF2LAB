@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net"
 	"net/url"
 	"sync"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisflow"
 )
@@ -30,7 +32,8 @@ type workflowAssetSet struct {
 // Worker의 insert_assets와 같은 등록(같은 URL·메서드면 한 자산으로 합침)과 범위 추가(AddAutoScope)를 쓴다. 출처 기록은
 // 자산 트리거가 만드는 일반 연결 그대로 둔다: Worker가 먼저 올린 자산의 출처(agent)를 덮어쓰지 않으려는 것이다. IP 주소
 // 대상은 범위가 자산 IP로 맞춰지므로(contextCoverageCTE) 주소를 IP 칸에도 넣는다. 실패한 끝점은 표시하지 않아 다음 라운드에
-// 다시 올린다. 등록이 하나라도 실패하면 이번 계획 라운드를 보류한다. 요청은 보내지 않는다(E② 판정과 무관).
+// 다시 올린다. 모두 올렸으면 참이다: 그 밖 유형 목표 확인은 거짓이면 확인하지 못한 거절로 남긴다(계획은 막지 않는다).
+// 요청은 보내지 않는다(E② 판정과 무관).
 func (r *E2HTTPRuntime) registerWorkflowEndpoints(taskID string, taskNum int64, store workflowEndpointAssetStore, endpoints []diagnosisflow.CoverageEndpoint) bool {
 	if len(endpoints) == 0 {
 		return true
@@ -68,7 +71,7 @@ func (r *E2HTTPRuntime) registerWorkflowEndpoints(taskID string, taskNum int64, 
 	}
 	if failed > 0 {
 		// 대상 경로가 오류 글에 들어갈 수 있어 유형만 남긴다.
-		log.Printf("[coverage] 작업 %s 탐색 끝점 %d개를 시험 범위 자산으로 올리지 못했다(다음 계획 라운드에 다시 시도) 오류 유형=%T", taskID, failed, lastErr)
+		log.Printf("[coverage] 작업 %s 탐색 끝점 %d개를 시험 범위 자산으로 올리지 못했다(다음 계획 라운드·목표 확인 때 다시 시도) 오류 유형=%T", taskID, failed, lastErr)
 	}
 	return failed == 0
 }
@@ -87,7 +90,7 @@ func workflowEndpointParams(ep diagnosisflow.CoverageEndpoint) []map[string]any 
 
 // registerWorkflowCoverageAssets는 흐름 모드 실행의 계획 라운드 직전에 고른 끝점을 작업 자산으로 올린다. 고른 끝점 데이터를
 // Planner 입력에 붙이는 곳과 같은 곳이다. 준비 단계의 첫 계획은 탐색·범위 선택 전이라 올릴 끝점이 없어 부르지 않는다. 흐름이
-// 없으면 하지 않는다. 고른 끝점이 있는데 자산 저장소가 없으면 계획을 보류한다.
+// 없으면 할 일이 없어 참이다. 고른 끝점이 있는데 자산 저장소가 없으면 거짓이다(목표 확인이 확인하지 못한 거절로 남김).
 func (e *Engine) registerWorkflowCoverageAssets(taskID string, taskNum int64) bool {
 	if e == nil || e.e2HTTP == nil || e.e2HTTP.options.Workflow == nil {
 		return true
@@ -97,4 +100,16 @@ func (e *Engine) registerWorkflowCoverageAssets(taskID string, taskNum int64) bo
 		return len(endpoints) == 0
 	}
 	return e.e2HTTP.registerWorkflowEndpoints(taskID, taskNum, e.m.assets, endpoints)
+}
+
+// workflowPlanContext는 흐름 모드 계획 라운드의 문맥이다(작업 68). 고른 탐색 끝점을 이번 라운드 Planner가 볼 수 있게 작업
+// 자산으로 미리 올리고, 그 밖 유형 목표 확인이 확인 직전에 다시 올려 보는 함수를 싣는다. 올리기가 실패해도 계획은 한다:
+// 끝점 하나가 계속 실패하면 진단 전체가 멈추기 때문이다. 대신 확인이 다 올리지 못한 것을 확인하지 못한 거절로 남긴다
+// (agent inventoryCoverageStore). 흐름이 없으면 문맥을 그대로 돌려준다.
+func (e *Engine) workflowPlanContext(ctx context.Context, taskID string, taskNum int64) context.Context {
+	if e == nil || e.e2HTTP == nil || e.e2HTTP.options.Workflow == nil {
+		return ctx
+	}
+	e.registerWorkflowCoverageAssets(taskID, taskNum)
+	return agent.WithE2HTTPCoverageInventory(ctx, func() bool { return e.registerWorkflowCoverageAssets(taskID, taskNum) })
 }
