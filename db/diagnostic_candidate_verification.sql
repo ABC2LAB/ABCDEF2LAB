@@ -142,7 +142,7 @@ BEGIN
                    'object_denied_with_owner_data','object_owner_not_normal','object_ownership_unverified',
                    'object_ownership_contradicted','object_data_no_match','object_reflection_present',
                    'object_public_response','object_error_response','object_template_response',
-                   'object_audit_incomplete','object_evidence_unverifiable'])) OR
+                   'object_audit_incomplete','object_evidence_unverifiable','object_anonymous_owner_data_exposed'])) OR
        EXISTS (SELECT 1 FROM jsonb_array_elements(p_result->'product_reasons') r
                WHERE jsonb_typeof(r)<>'string' OR (r#>>'{}') <> ALL (ARRAY[
                    'product_data_encoding_unsupported','product_data_partial_response','product_data_check_failed',

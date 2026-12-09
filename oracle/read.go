@@ -33,6 +33,10 @@ const (
 	ReasonObjectAuditIncomplete       JudgeReason = "object_audit_incomplete"
 	ReasonObjectEvidenceUnverifiable  JudgeReason = "object_evidence_unverifiable"
 	ReasonObjectOwnershipContradicted JudgeReason = "object_ownership_contradicted"
+	// ReasonObjectAnonymousOwnerDataExposed는 소유자 전용 자원이 세션 없는 요청에도 같은 소유자 전용 데이터로 열렸다는 사유다
+	// (결정안 docs/unauthenticated-owner-data-decision.md §3, BOLA로 부르지 않는다). 받는 어휘를 먼저 열고 이 사유를 내는 판정은
+	// 따로 넣는다: 판정이 이 사유를 내기 시작할 때 보고서·화면이 이미 BOLA가 아닌 분류로 보이게 하려는 순서다.
+	ReasonObjectAnonymousOwnerDataExposed JudgeReason = "object_anonymous_owner_data_exposed"
 )
 
 // ReadSubjects는 A(소유)·B(교차) 계정의 신원 확인과 역할 진술이다. 역할은 운영자 진술만 인정한다(D2: 두 계정 모두 일반 회원).

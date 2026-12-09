@@ -21,7 +21,27 @@ const (
 	// 적용 정책 출처: 운영자가 정책 확인에서 답한 판, 또는 E③ 선언의 소유자 전용 진술(객체 수준만).
 	AccessPolicyOriginOperator    = "operator"
 	AccessPolicyOriginDeclaration = "declaration"
+	// AccessClassAnonymousOpen은 보고서·화면에 보이는 분류 값이다: 후속 검토 판정 사유에 AccessAnonymousOpenReason이 있으면 결속
+	// 분류(무엇을 비교했나, bola)와 상관없이 이 분류로 보이고 세고, BOLA로 부르지 않는다(결정안 unauthenticated-owner-data-decision
+	// §3·§7). 결속 칸(후속 실행 결속 행 access_class)에는 쓰지 않는다 — 결속은 판정 전에 비교 방식을 적는 칸이다.
+	AccessClassAnonymousOpen = "anonymous_open"
+	// AccessAnonymousOpenReason은 oracle.ReasonObjectAnonymousOwnerDataExposed와 같은 값이다(report는 oracle을 가져오지 않는다,
+	// access_class_test.go가 같은지 본다).
+	AccessAnonymousOpenReason = "object_anonymous_owner_data_exposed"
 )
+
+// AccessClassShown은 보고서·화면에 보이는 분류다. 판정 사유에 인증 없이 열림 사유가 있으면 AccessClassAnonymousOpen(출처는 결속
+// 분류의 출처 그대로)이고, 그 밖에는 결속 분류 그대로다. base가 nil이면 nil이다(접근통제 후보가 아님).
+func AccessClassShown(base *DiagnosticAccessClass, oracleReasons []string) *DiagnosticAccessClass {
+	if base == nil {
+		return nil
+	}
+	shown := *base
+	if slices.Contains(oracleReasons, AccessAnonymousOpenReason) {
+		shown = DiagnosticAccessClass{Class: AccessClassAnonymousOpen, Source: base.Source}
+	}
+	return &shown
+}
 
 // DiagnosticAccessClass는 원본 후보 항목에 붙는 접근통제 분류 하나다.
 type DiagnosticAccessClass struct {
@@ -37,6 +57,10 @@ func (c DiagnosticAccessClass) Valid() bool {
 
 // Label은 분류 이름이다(세부 표시 포함, 출처 없음). 집계 열쇠와 작업대 딱지가 같은 말을 쓴다.
 func (c DiagnosticAccessClass) Label() string {
+	if c.Class == AccessClassAnonymousOpen {
+		// 재상님 문구 확정(#1218, 2026-12-09): 괄호·덧말 없이 이것만
+		return "인증 없이 열림"
+	}
 	if c.Class == AccessClassBFLA {
 		return "BFLA(기능 수준 권한 위반)"
 	}
@@ -49,6 +73,10 @@ func (c DiagnosticAccessClass) Label() string {
 // Text는 분류와 그 출처 한 줄이다. 최초 후보 표기(미검증)는 '위반'을 단정하지 않게 '권한 위반 의심'으로 적는다(#1074 경준·재상
 // 리뷰). 집계 열쇠(Label)는 유형 이름이라 그대로 둔다.
 func (c DiagnosticAccessClass) Text() string {
+	if c.Class == AccessClassAnonymousOpen {
+		// 판정 사유에서 나온 분류라 늘 재현 검증 판정이다(최초 후보 표기에서는 나오지 않는다).
+		return c.Label() + " — 재현 검증 판정"
+	}
 	if c.Source == AccessClassFromProgram {
 		return c.Label() + " — 재현 검증이 실제로 비교한 종류"
 	}
@@ -157,6 +185,28 @@ func (r DiagnosticAccessReview) PolicyText() string {
 		text += " · 이전에 확인한 같은 범위의 정책을 다시 씀"
 	}
 	return text + " · 확인 " + r.PolicyStatedBy + " " + r.PolicyStatedAt.UTC().Format(time.RFC3339)
+}
+
+// AccessShown은 이 항목에 보이는 접근통제 분류다(AccessClassShown): 현재 판정 근거인 e3/v1 완료 결과의 오라클 사유를 본다.
+// 보고서 항목 딱지·문서 내보내기·분류별 집계가 이 값을 쓴다(결속 분류 e.Access는 검사·적용 정책 대조에만 쓴다).
+func (e DiagnosticEntry) AccessShown() *DiagnosticAccessClass {
+	var reasons []string
+	if v := e.LatestVerification; v != nil && v.Method == "e3/v1" && v.AccessResult != nil {
+		reasons = v.AccessResult.OracleReasons
+	}
+	return AccessClassShown(e.Access, reasons)
+}
+
+// AccessDirectionText는 보고서 '비교한 계정 방향' 줄이다. 보이는 분류가 인증 없이 열림이면 그리지 않는다: 근거가 세션 없는
+// 요청인데 '교차 계정 B'가 보이면 'B 계정으로 읽힘'처럼 읽힌다(#1218 재상님 확정, 2026-12-09). 기록은 그대로다.
+func (e DiagnosticEntry) AccessDirectionText() string {
+	if e.AccessReview == nil {
+		return ""
+	}
+	if shown := e.AccessShown(); shown != nil && shown.Class == AccessClassAnonymousOpen {
+		return ""
+	}
+	return e.AccessReview.DirectionText()
 }
 
 // AccessStateText는 접근통제 후보의 보고서 상태다(지시 §27 표): 미선택은 취약 의심·미재현, 선택 뒤 진행 중은 검토 중, 완료는 프로그램
