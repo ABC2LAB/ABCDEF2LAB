@@ -59,7 +59,12 @@ func TestPrepareRefusals(t *testing.T) {
 		mutate     func(*Source, *Current)
 		want, step string
 	}{
-		"not confirmed":   {func(s *Source, _ *Current) { s.Verdict = oracle.Undecidable }, ReasonClassNotSupported, StepVerdictNotConfirmed},
+		"not confirmed": {func(s *Source, _ *Current) { s.Verdict = oracle.Undecidable }, ReasonClassNotSupported, StepVerdictNotConfirmed},
+		// 인증 없이 열림 확정은 세션 없는 조회를 다시 보는 이행점검이 생기기 전까지 계획하지 않는다(교차 계정만 막힌 것을 고쳐짐으로
+		// 적지 않게).
+		"anonymous open": {func(s *Source, _ *Current) {
+			s.OracleReasons = []oracle.JudgeReason{oracle.ReasonPolicyDenyResolved, oracle.ReasonObjectAnonymousOwnerDataExposed}
+		}, ReasonClassNotSupported, StepAnonymousOpenNotSupported},
 		"digest mismatch": {func(s *Source, _ *Current) { s.Declaration.Identity.Path = "/whoami" }, ReasonOriginalRequestUnavailable, StepDeclarationUnverified},
 		"type missing":    {func(s *Source, _ *Current) { s.ResourceType = "order" }, ReasonOriginalRequestUnavailable, StepTypeNotDeclared},
 		"roles undeclared": {func(s *Source, _ *Current) {

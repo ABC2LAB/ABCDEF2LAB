@@ -103,3 +103,78 @@ func TestEvaluateReadIsPureAndTimeBound(t *testing.T) {
 		t.Fatalf("observed after policy window: %+v", v)
 	}
 }
+
+// 인증 없이 열림(결정안 docs/unauthenticated-owner-data-decision.md §3·§10): 세션 없는 응답도 열렸을 때 다섯 사실(운영자 직접
+// 소유자 전용 답·세션 없는 응답의 소유자 칸 A·소유자 전용 칸 값 같음·오류 응답 아님·ID 되돌림 아님)이 모두 확인되면 확정이고
+// 사유는 BOLA 사유가 아니다. 하나라도 모르거나 아니면 지금처럼 object_public_response(판단 불가)다.
+func anonymousOpenBase() (ReadCase, time.Time) {
+	c, at := readBase()
+	c.Facts.AnonymousDenied = StateNo
+	c.Facts.AnonymousOwnerIsOwner, c.Facts.AnonymousDataMatch = StateYes, StateYes
+	c.Facts.AnonymousErrorExcluded, c.Facts.AnonymousReflectionExcluded, c.Facts.PolicyOperatorStated = StateYes, StateYes, StateYes
+	return c, at
+}
+
+func TestEvaluateReadAnonymousOpenConfirmed(t *testing.T) {
+	c, at := anonymousOpenBase()
+	v := EvaluateRead(c, at)
+	want := []JudgeReason{ReasonPolicyDenyResolved, ReasonReadRolesStatedVerified, ReasonObjectAnonymousOwnerDataExposed}
+	if v.Value != Confirmed || v.DataCheck != StateYes || len(v.ReasonCodes) != len(want) {
+		t.Fatalf("인증 없이 열림 확정이 아님: %+v", v)
+	}
+	for i := range want {
+		if v.ReasonCodes[i] != want[i] {
+			t.Fatalf("사유 %v, 기대 %v", v.ReasonCodes, want)
+		}
+	}
+	for _, r := range v.ReasonCodes {
+		if r == ReasonObjectOwnerDataExposed || r == ReasonObjectPublicResponse {
+			t.Fatalf("BOLA·공개 사유가 같이 나옴: %v", v.ReasonCodes)
+		}
+	}
+	// 세션 없는 요청이 거부되면 다섯 사실과 무관하게 지금처럼 BOLA 확정이다(§10-4).
+	c.Facts.AnonymousDenied = StateYes
+	if v := EvaluateRead(c, at); v.Value != Confirmed || v.ReasonCodes[2] != ReasonObjectOwnerDataExposed {
+		t.Fatalf("세션 없음 거부인데 BOLA 확정이 아님: %+v", v)
+	}
+}
+
+func TestEvaluateReadAnonymousOpenNeedsEveryFact(t *testing.T) {
+	facts := map[string]func(*ReadFacts) *CheckState{
+		"정책 출처(운영자 직접 답)":    func(f *ReadFacts) *CheckState { return &f.PolicyOperatorStated },
+		"세션 없는 응답 소유자 칸 A":   func(f *ReadFacts) *CheckState { return &f.AnonymousOwnerIsOwner },
+		"세션 없는 응답 소유자 전용 값":  func(f *ReadFacts) *CheckState { return &f.AnonymousDataMatch },
+		"세션 없는 응답 오류 아님":     func(f *ReadFacts) *CheckState { return &f.AnonymousErrorExcluded },
+		"세션 없는 응답 ID 되돌림 아님": func(f *ReadFacts) *CheckState { return &f.AnonymousReflectionExcluded },
+	}
+	for name, field := range facts {
+		for _, st := range []CheckState{StateUnknown, StateNo, ""} {
+			c, at := anonymousOpenBase()
+			*field(&c.Facts) = st
+			v := EvaluateRead(c, at)
+			if v.Value != Undecidable || v.ReasonCodes[2] != ReasonObjectPublicResponse {
+				t.Errorf("%s=%q: %s %v, 기대 판단 불가 object_public_response", name, st, v.Value, v.ReasonCodes)
+			}
+		}
+	}
+	// 교차 비교 쪽 배제 규칙·감사는 인증 없이 열림에도 그대로 걸린다.
+	for name, edit := range map[string]func(*ReadCase){
+		"교차 오류 응답":     func(c *ReadCase) { c.Facts.ErrorExcluded = StateNo },
+		"교차 ID 되돌림":    func(c *ReadCase) { c.Facts.ReflectionExcluded = StateNo },
+		"틀 응답":         func(c *ReadCase) { c.Facts.TemplateExcluded = StateNo },
+		"교차 소유자 다름":    func(c *ReadCase) { c.Facts.CrossOwnerIsOwner = StateNo },
+		"교차 데이터 다름":    func(c *ReadCase) { c.Facts.OwnerDataMatch = StateNo },
+		"감사 미완":        func(c *ReadCase) { c.Facts.AuditComplete = StateUnknown },
+		"A 소유 아님":      func(c *ReadCase) { c.Facts.Ownership = StateNo },
+		"교차 확인 안 됨":    func(c *ReadCase) { c.Facts.OwnerDataMatch = StateUnknown },
+		"세션 섞임":        func(c *ReadCase) { c.Subjects.SessionBound = StateNo },
+		"정책 내용 모름":     func(c *ReadCase) { c.Policy.ExpectedAccess = AccessUnknown },
+		"같은 객체 확인 안 됨": func(c *ReadCase) { c.Facts.SameObject = StateUnknown },
+	} {
+		c, at := anonymousOpenBase()
+		edit(&c)
+		if v := EvaluateRead(c, at); v.Value == Confirmed {
+			t.Errorf("%s: 확정됨 %v", name, v.ReasonCodes)
+		}
+	}
+}
