@@ -350,6 +350,12 @@ func TestGoalFieldsBounded(t *testing.T) {
 	if !valid(closed) {
 		t.Fatal("goal_closed event rejected")
 	}
+	// 진단 Planner 멈춤으로 닫은 목표(server planner_stall.go, 작업 63).
+	stalled := closed
+	stalled.ReasonCode, stalled.Count = "planner_no_direction", 2
+	if !valid(stalled) || !validGoalSummary(&GoalSummary{Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{Class: "idor", Reason: "planner_no_direction"}}}) {
+		t.Fatal("planner_no_direction goal_closed event or summary rejected")
+	}
 	// 그 밖 유형 목표의 시험 범위 반복 거절(agent prove_goal, 작업 54)과 그 사유가 든 회차 요약.
 	for _, reason := range []string{"coverage_record_incomplete", "coverage_check_unavailable"} {
 		e := Event{Component: "agent", Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: reason, GoalClass: "other", Count: 3}

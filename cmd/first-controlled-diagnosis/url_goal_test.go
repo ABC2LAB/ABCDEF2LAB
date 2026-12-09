@@ -327,6 +327,14 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 				if g.VulnClass == agent.GoalClassIDOR && (strings.Contains(g.Text, "none of them") || !strings.Contains(g.Text, "request records show a cross-account object request")) {
 					t.Fatalf("IDOR goal does not state the recorded-proof condition: %q", g.Text)
 				}
+				// E② 값 주인 규칙(직접 가입 계정 = 세션 없음, 앞서 URL에 넣은 값)을 목표에도 알린다(12/9 NodeGoat 거절 10번).
+				if g.VulnClass == agent.GoalClassIDOR && (!strings.HasSuffix(g.Text, goalIDORValueRules) ||
+					!strings.Contains(goalIDORValueRules, "has no registered account reference") ||
+					!strings.Contains(goalIDORValueRules, "never count as evidence, even if a registered account sees them later") ||
+					!strings.Contains(goalIDORValueRules, "first exact request (method and URL)") ||
+					!strings.Contains(goalIDORValueRules, "or repeats of that request")) {
+					t.Fatalf("IDOR goal does not state the value-owner rules: %q", g.Text)
+				}
 				if g.VulnClass == "Broken Access Control" && (!strings.Contains(g.Text, "actually requested with the test account sessions and their responses show that none of them") ||
 					!strings.Contains(g.Text, "Not having explored or tested yet, or the results of the first discovery intent alone, never meet it.")) {
 					t.Fatalf("authorization goal not-applicable closure is not narrowed: %q", g.Text)
@@ -359,6 +367,11 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalOtherTypesClosure) || !strings.Contains(g.Text, "record_coverage covers every endpoint asset") ||
 						!strings.Contains(g.Text, "an endpoint recorded as tried needs a request in this run") {
 						t.Fatalf("other-type goal closure: %q", g.Text)
+					}
+					// mass assignment 효과는 같은 경로 조회만이 아니라 그 기록을 보여 주는 모든 읽기에서 찾는다(12/9 VAmPI 누락).
+					if !strings.Contains(g.Text, "mass assignment of fields that only reads show, checked in every read of that record, not just one") ||
+						strings.Contains(g.Text, "matching read response") {
+						t.Fatalf("other-type goal mass assignment check: %q", g.Text)
 					}
 				default:
 					t.Fatalf("unexpected goal class %q", g.VulnClass)

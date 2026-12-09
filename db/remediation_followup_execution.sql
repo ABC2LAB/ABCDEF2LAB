@@ -268,6 +268,22 @@ CREATE TABLE IF NOT EXISTS remediation_followup_execution_results (
                'budget_exhausted','request_not_sent','result_unknown','response_truncated',
                'target_error','audit_incomplete')))
 );
+-- 인증 없이 열림 확정의 이행점검(결정안 unauthenticated-owner-data-decision §3-6)은 재현됨 사유 둘과 확인 못 함 사유 하나를 더 쓴다.
+-- 위 표 검사(이름 없는 표 검사라 PostgreSQL이 _check로 이름 붙임)는 이미 설치된 표에도 바꿔 건다. 목록은 followup 패키지의
+-- ReproducedReasons·InconclusiveReasons와 같아야 한다(시험 TestRemediationFollowupResultCheckMatchesReasons).
+ALTER TABLE remediation_followup_execution_results DROP CONSTRAINT IF EXISTS remediation_followup_execution_results_check;
+ALTER TABLE remediation_followup_execution_results ADD CONSTRAINT remediation_followup_execution_results_check
+    CHECK ((outcome='fixed' AND reason='cross_read_denied' AND jsonb_array_length(audit_refs)>0) OR
+           (outcome='reproduced' AND reason IN (
+               'cross_read_exposed','anonymous_read_exposed','cross_read_exposed_after_anonymous_denied') AND
+            jsonb_array_length(audit_refs)>0) OR
+           (outcome='inconclusive' AND reason IN (
+               'original_request_unavailable','original_not_read_only','class_not_supported',
+               'account_changed','login_method_unverified','account_login_failed',
+               'account_identity_unverified','object_missing','owner_read_failed',
+               'cross_response_ambiguous','protected_data_uncomparable','scope_changed',
+               'budget_exhausted','request_not_sent','result_unknown','response_truncated',
+               'target_error','audit_incomplete','anonymous_response_ambiguous')));
 
 CREATE OR REPLACE FUNCTION remediation_followup_execution_result_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$

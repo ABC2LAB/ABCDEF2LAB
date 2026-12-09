@@ -129,6 +129,18 @@ func TestProductUpdateAppliesSchemaToInstalledDatabasePostgres(t *testing.T) {
 		{"remediation_followup_execution_items", "remediation_followup_execution_items_entry_id_check",
 			`CHECK (entry_id ~ '^product-verdict-[1-9][0-9]{0,18}$')`,
 			func() error { return replicaInsert(itemInsert, request, 2, node(), "candidate-7", digest) }},
+		// #1232: 인증 없이 열림 확정의 이행점검 재현됨 사유. 옛 검사는 재현됨을 cross_read_exposed 하나만 받았다.
+		{"remediation_followup_execution_results", "remediation_followup_execution_results_check",
+			`CHECK ((outcome='fixed' AND reason='cross_read_denied' AND jsonb_array_length(audit_refs)>0) OR
+			(outcome='reproduced' AND reason='cross_read_exposed' AND jsonb_array_length(audit_refs)>0) OR
+			(outcome='inconclusive' AND reason IN ('original_request_unavailable','original_not_read_only','class_not_supported',
+			'account_changed','login_method_unverified','account_login_failed','account_identity_unverified','object_missing',
+			'owner_read_failed','cross_response_ambiguous','protected_data_uncomparable','scope_changed','budget_exhausted',
+			'request_not_sent','result_unknown','response_truncated','target_error','audit_incomplete')))`,
+			func() error {
+				return replicaInsert(`INSERT INTO remediation_followup_execution_results(request_id,position,outcome,reason,rule_version,evidence_digest,audit_refs)
+					VALUES($1,2,'reproduced','anonymous_read_exposed','followup-v1',$2,'[{"call_ref":"c","attempt_ref":"a"}]'::jsonb)`, request, digest)
+			}},
 	}
 	for _, c := range updateChecks {
 		exec(`ALTER TABLE ` + c.table + ` DROP CONSTRAINT ` + c.constraint)
@@ -173,7 +185,7 @@ func TestProductUpdateAppliesSchemaToInstalledDatabasePostgres(t *testing.T) {
 			t.Fatalf("갱신 %d회 기존 결과: %q %q %v", round, outcome, reason, err)
 		}
 		if err := installer.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM remediation_followup_execution_items WHERE request_id=$1),
-			(SELECT count(*) FROM remediation_followup_execution_results WHERE request_id=$1)`, request).Scan(&items, &results); err != nil || items != 2 || results != 1 {
+			(SELECT count(*) FROM remediation_followup_execution_results WHERE request_id=$1)`, request).Scan(&items, &results); err != nil || items != 2 || results != 2 {
 			t.Fatalf("갱신 %d회 행 수: 항목 %d 결과 %d %v", round, items, results, err)
 		}
 	}

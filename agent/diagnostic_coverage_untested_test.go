@@ -87,11 +87,24 @@ func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
 		!strings.Contains(untested.Items.Properties["reason"].Description, "at most 300 bytes") {
 		t.Fatalf("untested schema: %s", raw)
 	}
-	for _, want := range []string{"cannot apply because the endpoint takes no input of that kind", "untested gives kinds that apply but were not tested in this record",
-		"still counts as missing for the goal"} {
+	if reason := untested.Items.Properties["reason"].Description; reason != coverageUntestedReasonDescription ||
+		!strings.Contains(reason, "Why these applicable kinds were not tested in this record") {
+		t.Fatalf("untested reason description %q", reason)
+	}
+	// 해당 없음은 목표 문장(goalOtherTypesCoverage: "does not occur on the discovered surface, or that the approved methods
+	// cannot reach, needs no test")과 같은 두 경우다. 승인 범위가 막는 유형을 untested로 보내면 목표 문장과 어긋난다(#1268 리뷰).
+	na := schema.Properties.Entries.Items.Properties["not_applicable"].Items.Properties["reason"].Description
+	if na != coverageReasonDescription || !strings.Contains(na, "the approved methods cannot reach it") {
+		t.Fatalf("not_applicable reason description %q", na)
+	}
+	for _, want := range []string{"not_applicable gives kinds that need no test on these endpoints", "the kind does not occur there, or the approved methods cannot reach it",
+		"untested gives kinds that apply and the approved methods can reach but that this record did not test", "still counts as missing for the goal"} {
 		if !strings.Contains(coverageToolDescription, want) {
 			t.Fatalf("description lacks %q", want)
 		}
+	}
+	if strings.Contains(coverageToolDescription, "blocked by the approval") {
+		t.Fatalf("description still sends approval-blocked kinds to untested")
 	}
 }
 
@@ -123,17 +136,21 @@ func TestCoverageGoalTreatsUntestedAsMissing(t *testing.T) {
 	if d := decideCoverageGoal(&streaks, 5, coverageGoalCheck(store, 7, sent)); d.repeats != 2 || d.unresolved != "" {
 		t.Fatalf("same refusal %+v", d)
 	}
-	// 빠진 유형이 같아도 새 untested 기록이 들어오면 새로운 상태로 보고 다시 1부터 센다.
+	// 빠진 유형을 그대로 두는 새 untested 기록은 진전이 아니다. 기록 수로 다시 1부터 세면 거절 → 깨움 → 또 untested가
+	// 시간 상한까지 돈다(#1268 리뷰). 그래서 같은 거절로 이어 세어 세 번째에 미결로 닫는다.
 	store.facts = append(store.facts, coverageFact(t, deferred))
-	if d := decideCoverageGoal(&streaks, 5, coverageGoalCheck(store, 7, sent)); d.repeats != 1 || d.unresolved != "" {
-		t.Fatalf("new untested record did not reset refusal streak %+v", d)
-	}
-	if d := decideCoverageGoal(&streaks, 5, coverageGoalCheck(store, 7, sent)); d.repeats != 2 || d.unresolved != "" {
-		t.Fatalf("repeated untested refusal %+v", d)
-	}
 	if d := decideCoverageGoal(&streaks, 5, coverageGoalCheck(store, 7, sent)); d.repeats != coverageRefusalRepeatLimit || d.unresolved != GoalUnresolvedCoverageIncomplete || d.gaps == nil ||
 		!slices.Equal(d.gaps.Uncovered[0].Missing, []string{"mass_assignment"}) {
-		t.Fatalf("untested refusal did not close unresolved %+v", d)
+		t.Fatalf("untested-only record reset the refusal streak or did not close unresolved %+v", d)
+	}
+	// 새 E② 송신은 빠진 유형을 시험하러 간 Worker의 진전일 수 있어 여전히 다시 1부터 센다(계약 §5·§5-1).
+	var fresh coverageRefusalStreaks
+	if d := decideCoverageGoal(&fresh, 5, coverageGoalCheck(store, 7, sent)); d.repeats != 1 {
+		t.Fatalf("first refusal %+v", d)
+	}
+	more := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}, E2HTTPSentRequest{Method: "POST", Path: "/api/items/7"})
+	if d := decideCoverageGoal(&fresh, 5, coverageGoalCheck(store, 7, more)); d.repeats != 1 || d.unresolved != "" {
+		t.Fatalf("new E2 request did not reset refusal streak %+v", d)
 	}
 
 	later := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{{AssetIDs: []int64{11}, Tried: []string{"mass_assignment"},

@@ -819,8 +819,25 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	r.planTimeBudget.Delete(task.ID)
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
 	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
-	planning = agent.WithE2HTTPSentRequests(agent.WithE2HTTPGoalEvidence(planning, r.goalEvidence(task.ID)), r.sentRequests(task.ID))
-	return agent.WithE2HTTPPlannerAccounts(planning, r.plannerAccountsLocked(t, accountAuth)), nil
+	return agent.WithE2HTTPPlannerAccounts(r.planningRecords(planning, task.ID), r.plannerAccountsLocked(t, accountAuth)), nil
+}
+
+// planningRecords는 진단 Planner 문맥에 이 회차 기록 조회 함수(목표 근거·E② 전송 요청·메서드 제안)를 싣는다.
+func (r *E2HTTPRuntime) planningRecords(ctx context.Context, taskID string) context.Context {
+	ctx = agent.WithE2HTTPSentRequests(agent.WithE2HTTPGoalEvidence(ctx, r.goalEvidence(taskID)), r.sentRequests(taskID))
+	if r.options.Workflow != nil {
+		snapshot, err := r.options.Workflow.Snapshot()
+		if err != nil {
+			log.Printf("[E2] task %s 진단 흐름 상태 조회 실패: %v", taskID, err)
+			return ctx
+		}
+		if snapshot.Mode != diagnosisflow.Auto {
+			return ctx
+		}
+		// 발견 경로에 아직 안 보낸 승인 메서드 제안(B 12번). 회차 흐름 통제의 범위 규칙을 넘길 뿐 E② 허용 판정은 그대로다.
+		ctx = agent.WithE2HTTPMethodSuggestions(ctx, r.options.Workflow.SuggestedMethods)
+	}
+	return ctx
 }
 
 // 원격 실행에서는 러너가 대상 컨테이너 ID를 eval-e2에 bind한다. 엔진은 그 값을 알 수 없다.

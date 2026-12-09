@@ -156,7 +156,8 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	if len(waiting) != 0 || plan == nil {
 		return waiting, nil
 	}
-	l, err := b.load("ARTEX", job.Input)
+	// 후속 검토는 모델 없는 프로그램 실행이라 검증 전용 계정까지 결속한다(관리자 진술 계정, multi-account-authorization §2-2).
+	l, err := b.loadProgram("ARTEX", job.Input)
 	if err != nil || l == nil {
 		return nil, accessReviewStepFailed(requestID, "load")
 	}

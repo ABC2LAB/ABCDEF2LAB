@@ -59,9 +59,19 @@ func TestMgmtAPI(t *testing.T) {
 	}
 
 	// valid template using seeded catalog vars → 200
-	code, _ = do("PUT", "/api/agents/planner/prompt", map[string]string{"template": "你是规划者，目标：{{.Goal}}，摘要 {{.AssetSummary}}"})
+	const operatorPrompt = "你是规划者，目标：{{.Goal}}，摘要 {{.AssetSummary}}"
+	code, _ = do("PUT", "/api/agents/planner/prompt", map[string]string{"template": operatorPrompt})
 	if code != 200 {
 		t.Fatalf("valid prompt save: %d", code)
+	}
+	// 화면 저장 API는 ui 작성자로 남아야 다음 기동의 내장 지침 갱신이 덮지 않는다.
+	planner, err := m.pg.GetAgentByKey("planner")
+	if err != nil || planner == nil {
+		t.Fatalf("planner agent: %v", err)
+	}
+	s.reseedBuiltinPrompts()
+	if current, author, err := m.pg.CurrentPromptWithAuthor(planner.ID); err != nil || current != operatorPrompt || author != "ui" {
+		t.Fatalf("API-saved prompt changed after reseed: author=%q err=%v", author, err)
 	}
 
 	// preview renders with catalog examples
@@ -69,7 +79,7 @@ func TestMgmtAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("preview: %d", code)
 	}
-	if rendered, _ := out["rendered"].(string); rendered == "" || rendered == "你是规划者，目标：{{.Goal}}，摘要 {{.AssetSummary}}" {
+	if rendered, _ := out["rendered"].(string); rendered == "" || rendered == operatorPrompt {
 		t.Fatalf("preview did not substitute: %q", out["rendered"])
 	}
 

@@ -259,16 +259,127 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
-// String is a redacted view of the resolved DSN (password masked) for logging.
-func Redact(dsn string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
+// redactedDSN은 읽지 못한 DSN 대신 로그에 남기는 고정 표시다. 비밀번호가 어디 있는지 모르는 원문을 남기지 않는다.
+const redactedDSN = "[unparsable DSN]"
+
+func dsnSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+// redactKeywordDSN은 libpq keyword/value의 값 경계를 따라가며 password 값만 바꾼다.
+// 형식이 깨진 뒤에는 비밀번호 경계를 알 수 없으므로 원문을 표시하지 않는다.
+func redactKeywordDSN(dsn string) string {
+	var result strings.Builder
+	last, i := 0, 0
+	masked := false
+	for i < len(dsn) {
+		for i < len(dsn) && dsnSpace(dsn[i]) {
+			i++
+		}
+		if i == len(dsn) {
+			break
+		}
+		keyStart := i
+		for i < len(dsn) && !dsnSpace(dsn[i]) && dsn[i] != '=' {
+			i++
+		}
+		keyEnd := i
+		for i < len(dsn) && dsnSpace(dsn[i]) {
+			i++
+		}
+		if keyStart == keyEnd || i == len(dsn) || dsn[i] != '=' {
+			return redactedDSN
+		}
+		i++
+		for i < len(dsn) && dsnSpace(dsn[i]) {
+			i++
+		}
+		valueStart := i
+		if i < len(dsn) && dsn[i] == '\'' {
+			i++
+			for {
+				if i == len(dsn) {
+					return redactedDSN
+				}
+				if dsn[i] == '\\' {
+					i++
+					if i == len(dsn) {
+						return redactedDSN
+					}
+					i++
+					continue
+				}
+				if dsn[i] == '\'' {
+					i++
+					break
+				}
+				i++
+			}
+			if i < len(dsn) && !dsnSpace(dsn[i]) {
+				return redactedDSN
+			}
+		} else {
+			for i < len(dsn) && !dsnSpace(dsn[i]) {
+				if dsn[i] == '\\' {
+					i++
+					if i == len(dsn) {
+						return redactedDSN
+					}
+				}
+				i++
+			}
+		}
+		if strings.EqualFold(dsn[keyStart:keyEnd], "password") {
+			result.WriteString(dsn[last:valueStart])
+			result.WriteString("****")
+			last = i
+			masked = true
+		}
+	}
+	if !masked {
 		return dsn
 	}
+	result.WriteString(dsn[last:])
+	return result.String()
+}
+
+// Redact는 로그용 DSN 표시다(비밀번호를 가림). URL 형식(postgres://)은 사용자 정보의 비밀번호와 password 질의를, keyword/value
+// 형식은 password 값을 가린다. 예전에는 URL만 가려 keyword 형식 DSN(제품 설치가 쓰는 모양)의 비밀번호가 db.Open 연결 실패
+// 오류에 그대로 실렸다(2026-12-09, PR #1243 리뷰). URL 형식인데 읽지 못하면 원문 대신 고정 표시를 돌려준다.
+func Redact(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "postgres://") && !strings.HasPrefix(lower, "postgresql://") {
+		return redactKeywordDSN(dsn)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return redactedDSN
+	}
+	masked := false
 	if u.User != nil {
 		if _, hasPw := u.User.Password(); hasPw {
 			u.User = url.UserPassword(u.User.Username(), "****")
+			masked = true
 		}
 	}
-	return fmt.Sprintf("%s", u.String())
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return redactedDSN
+	}
+	queryMasked := false
+	for key := range q {
+		if strings.EqualFold(key, "password") {
+			q[key] = []string{"****"}
+			masked = true
+			queryMasked = true
+		}
+	}
+	if !masked {
+		return dsn
+	}
+	if queryMasked {
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
 }

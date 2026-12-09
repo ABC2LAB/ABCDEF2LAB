@@ -23,8 +23,8 @@ type followupExecutionBudget struct {
 	MaxModelMicros int64
 }
 
-// 후속 실행에서 CSRF 준비 GET·계정별 로그인·무세션 대조·신원 확인·
-// A/B 조회·B 거부 뒤 신원 재확인을 모두 셀 수 있도록 10건씩 예약한다.
+// 후속 실행에서 CSRF 준비 GET·계정별 로그인·신원 확인·A/B 조회·세션 없는 조회(인증 없이 열림만)·
+// B 거부 뒤 신원 재확인을 모두 셀 수 있도록 10건씩 예약한다(인증 없이 열림 조치 하나면 여유 0건).
 // 실제 E② 시도는 성공 여부와 관계없이 이 별도 몫에서 차감하며 재전송하지 않는다.
 func newFollowupExecutionBudget(items int, requestTimeout time.Duration) (followupExecutionBudget, error) {
 	if items < 1 || items > followupMaxItems || requestTimeout <= 0 ||

@@ -247,6 +247,13 @@ type ProductAccount struct {
 	// 이 계정이 낀 권한 비교는 확정하지 않는다.
 	RoleReconfirmRequired bool   `json:"role_reconfirm_required,omitempty"`
 	PreviousRole          string `json:"previous_role,omitempty"`
+	// VerificationOnly는 운영자가 이 계정을 검증 전용으로 진술했다는 것이다(docs/contracts/multi-account-authorization.md §2-2).
+	// 검증 전용 계정은 모델이 자격을 받는 실행(최초 회차의 탐색·진단, 선택 후보 모델 검증)에 결속하지 않고, 모델 없는 프로그램
+	// 실행(접근통제 후속 검토·이행점검)에만 결속한다. 진술이 없으면 칸이 없다. VerificationOnlyStatedBy·VerificationOnlyStatedAt은
+	// 그 진술의 주체·시각이다.
+	VerificationOnly         bool       `json:"verification_only,omitempty"`
+	VerificationOnlyStatedBy string     `json:"verification_only_stated_by,omitempty"`
+	VerificationOnlyStatedAt *time.Time `json:"verification_only_stated_at,omitempty"`
 }
 
 // ProductLoginMethod는 계정의 배운 로그인 방법 상태다(계약 §6-1-3). 아이디·비밀번호·세션 값은 없다.
@@ -410,6 +417,11 @@ func validProductAccount(a ProductAccount) bool {
 	if a.RoleReconfirmRequired != (a.PreviousRole != "") || a.RoleReconfirmRequired && (roleStated || !ValidAccountRole(a.PreviousRole)) {
 		return false
 	}
+	// 검증 전용 진술도 표시·주체·시각이 함께 있거나 함께 없다.
+	if a.VerificationOnly != (a.VerificationOnlyStatedBy != "") || a.VerificationOnly != (a.VerificationOnlyStatedAt != nil) ||
+		a.VerificationOnly && (!reference.MatchString(a.VerificationOnlyStatedBy) || a.VerificationOnlyStatedAt.IsZero()) {
+		return false
+	}
 	return ValidAccountLabel(a.Label) && reference.MatchString(a.RegisteredBy) && !a.RegisteredAt.IsZero() && (!a.LoginMethodMissing || a.CredentialConfigured)
 }
 
@@ -503,7 +515,7 @@ func validProductRequest(r *ProductRequest) bool {
 			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential == nil
 		case "account_role_set":
 			return r.Account != nil && ValidAccountLabel(r.Account.Label) && ValidAccountRole(r.Account.Role) && r.Login == nil && r.Credential == nil
-		case "account_role_clear":
+		case "account_role_clear", "account_verification_only_set", "account_verification_only_clear":
 			return r.Account != nil && ValidAccountLabel(r.Account.Label) && r.Account.Role == "" && r.Login == nil && r.Credential == nil
 		}
 		return false

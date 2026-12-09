@@ -58,6 +58,9 @@ type Evidence struct {
 	Owner, Cross           Read
 	// CrossRecheck는 B 조회가 거부된 뒤 B 세션으로 다시 한 신원 확인이다. 거부가 세션 만료 때문이 아님을 보인다.
 	CrossRecheck *Identity
+	// Anonymous는 인증 없이 열림 계획(Plan.AnonymousRead)에서 소유 조회 뒤 세션을 붙이지 않고 보낸 같은 조회다. 그 밖의 계획에서는
+	// nil이다(근거 digest 바이트가 이 칸이 생기기 전과 같다).
+	Anonymous *Read `json:",omitempty"`
 }
 
 // Result는 조치 하나의 프로그램 판정이다.
@@ -117,6 +120,11 @@ func denied(status int) bool { return status == 401 || status == 403 || status =
 //
 // 읽기 기반 계획도 뼈대는 같고 비교하는 칸만 다르다(결정안 §3-3): A 조회가 여전히 성공해 소유자 칸이 A이고 소유자 전용 칸을 읽었을
 // 때만 B 거부를 fixed로 본다. A 조회가 실패하면(대상이 죽었거나 객체가 없어짐) 확인 못 함이지 fixed가 아니다.
+//
+// 인증 없이 열림 계획(Plan.AnonymousRead, 결정안 unauthenticated-owner-data-decision §3-6)은 A 조회 뒤 세션 없는 조회를 먼저 본다.
+// 세션 없는 조회가 A와 같은 소유자 전용 데이터를 받으면 reproduced(anonymous_read_exposed)다. 막혔으면(401·403·404) B 조회로
+// 넘어가 B가 받으면 reproduced(cross_read_exposed_after_anonymous_denied), B도 막혔으면 표식·읽기 기반과 같은 조건으로 fixed다.
+// 그 밖의 세션 없는 응답은 확인 못 함이다.
 func Judge(p Plan, e Evidence) Result {
 	if p.Path == "" || p.OwnerLabel == "" || p.CrossLabel == "" {
 		return inconclusive(ReasonOriginalRequestUnavailable)
@@ -152,13 +160,32 @@ func Judge(p Plan, e Evidence) Result {
 	case e.Owner.Normal != oracle.StateYes || !readCompared(p, e.Owner):
 		return inconclusive(ReasonProtectedDataUncomparable)
 	}
+	exposed := ReasonCrossReadExposed
+	if p.AnonymousRead {
+		if !p.ReadBased {
+			return inconclusive(ReasonOriginalRequestUnavailable)
+		}
+		if e.Anonymous == nil {
+			return inconclusive(ReasonRequestNotSent)
+		}
+		if r := stepReason(e.Anonymous.Step); r != "" {
+			return inconclusive(r)
+		}
+		switch {
+		case sameOwnerData(p, e.Owner, *e.Anonymous):
+			return Result{Outcome: Reproduced, Reason: ReasonAnonymousReadExposed, Version: Version}
+		case !denied(e.Anonymous.Status):
+			return inconclusive(ReasonAnonymousResponseAmbiguous)
+		}
+		exposed = ReasonCrossReadExposedAfterAnonymousDenied
+	}
 	if r := stepReason(e.Cross.Step); r != "" {
 		return inconclusive(r)
 	}
 	switch {
 	case e.Cross.Status >= 200 && e.Cross.Status < 300:
-		if e.Cross.Normal == oracle.StateYes && readCompared(p, e.Cross) && e.Cross.FieldDigest == e.Owner.FieldDigest {
-			return Result{Outcome: Reproduced, Reason: ReasonCrossReadExposed, Version: Version}
+		if sameOwnerData(p, e.Owner, e.Cross) {
+			return Result{Outcome: Reproduced, Reason: exposed, Version: Version}
 		}
 		return inconclusive(ReasonCrossResponseAmbiguous)
 	case denied(e.Cross.Status):
@@ -177,4 +204,10 @@ func Judge(p Plan, e Evidence) Result {
 // 그 객체가 여전히 A 것임을, B 응답이면 B가 받은 것이 A의 객체임을 뜻한다.
 func readCompared(p Plan, r Read) bool {
 	return r.FieldPresent && r.FieldDigest != "" && (!p.ReadBased || r.OwnerMatches)
+}
+
+// sameOwnerData는 다른 문맥(B 세션·세션 없음) 조회가 2xx·정상으로 A가 읽은 것과 같은 비교 칸 값을 받았는지다.
+func sameOwnerData(p Plan, owner, other Read) bool {
+	return other.Status >= 200 && other.Status < 300 && other.Normal == oracle.StateYes && readCompared(p, other) &&
+		other.FieldDigest == owner.FieldDigest
 }
