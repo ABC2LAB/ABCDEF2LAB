@@ -102,7 +102,7 @@ func (f *sessionModelFixture) call(t *testing.T, s *Server, step CandidateSessio
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := DecideCandidateSessionStep(view, raw, budget, time.Now())
+	out, err := DecideCandidateSessionStep(view, raw, budget, sessionScope(time.Now()), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,5 +271,38 @@ FROM diagnostic_candidate_verification_verdicts v WHERE v.request_id=$1`, id).Sc
 	}
 	if err := CandidateSessionCurrent(t.Context(), pool, started); !errors.Is(err, ErrCandidateSessionMoved) {
 		t.Fatalf("model admission after failure: %v", err)
+	}
+}
+
+// 모델 호출 뒤 후보가 E③ 발급에 묶이면 늦게 온 모델 결론은 저장하지 않는다. 다음 모델 송신 입구도 같은 결속을 거절한다.
+func TestCandidateSessionRejectsLateE3BindingPostgres(t *testing.T) {
+	s, finding, _ := trafficEvidenceServer(t)
+	pool := s.m.pg.DB
+	taskID, candidate := sealedOriginalCandidate(t, s, finding, "")
+	id := insertSessionRequest(t, pool, taskID, candidate, "session-late-e3-binding")
+	model := newSessionModelFixture(t, s, claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: candidate.ID,
+		Decision: claimverify.DecisionGather, Reason: "need independent read", Hypothesis: sessionHypothesis(),
+		Actions: []claimverify.ProposedAction{{Purpose: "repeat original", Method: "GET", Path: "/documents", Facts: []string{"trace"}}}})
+	step, err := BeginCandidateSessionStep(t.Context(), pool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, usage := model.call(t, s, step)
+	storeCandidateProductVerdict(t, s.m.pg, taskID, candidate.RunRef, "document", []string{"candidate-" + fmt.Sprint(candidate.ID)})
+	if err := CandidateSessionCurrent(t.Context(), pool, step); !errors.Is(err, ErrCandidateSessionBoundary) {
+		t.Fatalf("model admission after E3 binding: %v", err)
+	}
+	if _, err := ReadCandidateSession(t.Context(), pool, id); err != nil {
+		t.Fatalf("historical session unreadable after E3 binding: %v", err)
+	}
+	if err := CompleteCandidateSessionStep(t.Context(), pool, step, out, model.profileID, usage); !errors.Is(err, ErrCandidateSessionBoundary) {
+		t.Fatalf("late model review stored after E3 binding: %v", err)
+	}
+	// 실제 일꾼의 실패 종료와 같은 기대 단계 CAS: 이동 오류와 달리 경계 거절은 진행 상태를 닫아야 한다.
+	if err := EndCandidateSession(t.Context(), pool, id, step.Step, "failed", CandidateSessionScopeChanged); err != nil {
+		t.Fatal(err)
+	}
+	if _, state, reason, _ := latestSessionEvent(t, pool, id); state != "failed" || reason != CandidateSessionScopeChanged {
+		t.Fatalf("late E3 session remained pending: %s %s", state, reason)
 	}
 }

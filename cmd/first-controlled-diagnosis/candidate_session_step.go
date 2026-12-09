@@ -72,6 +72,8 @@ func candidateSessionStepFailure(err, ctxErr error) string {
 		return server.CandidateSessionOutputInvalid
 	case errors.Is(err, server.ErrCandidateSessionProposal):
 		return server.CandidateSessionProposalRejected
+	case errors.Is(err, server.ErrCandidateSessionBoundary):
+		return server.CandidateSessionScopeChanged
 	case errors.Is(err, server.ErrCandidateSession):
 		return server.CandidateSessionStateUnavailable
 	}
@@ -202,6 +204,13 @@ func (b *urlPreparationRuntime) stepCandidateSession(ctx context.Context, reques
 	if l.productTarget == nil || l.current() != nil {
 		return errPreparation
 	}
+	// 범위 밖 행동을 검토 단계에서 미리 빼려고 지금 대상 승인을 읽는다(모델 호출 전: 읽기 실패로 모델 결과를 버리지 않게). 송신
+	// 권한이 아니다: 계획·승인·실행 직전은 각자 지금 범위를 다시 본다.
+	currentTarget, _, err := b.product.targets.view(head.requester, l.productTarget.Target.ID)
+	if err != nil || currentTarget == nil {
+		return errPreparation
+	}
+	scope := server.CandidateSessionScope{Input: response.Job.Input, Scope: *response.Job.Scope, Target: *currentTarget}
 	ledger, ok := b.endpoint.(interface {
 		ReserveCandidateBudget(context.Context, string, int64, string) error
 		FinishCandidateBudget(int64)
@@ -307,7 +316,7 @@ func (b *urlPreparationRuntime) stepCandidateSession(ctx context.Context, reques
 		}
 		return errors.Join(errPreparation, err)
 	}
-	outcome, err := server.DecideCandidateSessionStep(view, raw, sessionBudget, time.Now())
+	outcome, err := server.DecideCandidateSessionStep(view, raw, sessionBudget, scope, time.Now())
 	if err != nil {
 		return err
 	}

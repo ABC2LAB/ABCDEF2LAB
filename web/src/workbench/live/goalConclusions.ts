@@ -1,17 +1,28 @@
 // 점검(task) 목표의 결론 (GET /api/tasks/{id}/diagnosis-run 의 goals · goals_unavailable 칸, server diagnosisRunResponse).
-// 달성은 계획자(모델) 판단이고, 미결은 등록 시험 계정이 잠겨 이룰 수 없게 된 목표를 프로그램이 닫은 것이다
-// (docs/contracts/model-login-attempts.md §5-1). 미결은 '시험하지 못함 = 판단 불가'이지 '취약점 없음'이 아니다(절대 규칙 5).
+// 달성은 계획자(모델) 판단이고, 미결은 프로그램이 닫은 목표다: 등록 시험 계정이 잠겨 이룰 수 없게 된 목표
+// (docs/contracts/model-login-attempts.md §5-1)와, 그 밖 유형 목표의 시험 범위 확인이 같은 거절로 이어진 목표
+// (docs/contracts/diagnostic-coverage-record.md §5). 미결은 '시험하지 못함 = 판단 불가'이지 '취약점 없음'이 아니다(절대 규칙 5).
 // 사유 코드는 화면에 그대로 보이지 않는다. 실행 기록 경로는 제품 중계 · 저장 보고서 핸들러가 이미 작업 결속과 함께 연다.
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 /** 미결 사유(server readTaskGoalConclusions 고정 어휘). 어휘 밖은 서버가 unknown 으로 줄여 보낸다. */
-export const GOAL_UNRESOLVED_REASONS = ["test_accounts_unavailable", "unknown"] as const;
+export const GOAL_UNRESOLVED_REASONS = [
+  "test_accounts_unavailable",
+  "coverage_record_incomplete",
+  "coverage_check_unavailable",
+  "unknown",
+] as const;
 export type GoalUnresolvedReason = (typeof GOAL_UNRESOLVED_REASONS)[number];
 
-/** 미결 사유 문구. 인증 가능 계정 수 기준은 server unresolvableGoalClasses(IDOR 2 미만 · 접근통제 0)와 같다. */
+/**
+ * 미결 사유 문구. 인증 가능 계정 수 기준은 server unresolvableGoalClasses(IDOR 2 미만 · 접근통제 0)와 같다.
+ * 시험 범위 사유 문구는 보고서(report goalReasonText)와 같다.
+ */
 export const goalUnresolvedReasonText: Record<GoalUnresolvedReason, string> = {
   test_accounts_unavailable: "인증 가능한 시험 계정 부족(IDOR은 2개, 접근통제는 1개 필요)",
+  coverage_record_incomplete: "시험 범위 기록 미완(같은 거절 반복)",
+  coverage_check_unavailable: "시험 범위 확인 불가(같은 거절 반복)",
   unknown: "사유 확인 불가",
 };
 

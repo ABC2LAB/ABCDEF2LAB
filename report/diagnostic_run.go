@@ -122,13 +122,112 @@ func DiagnosticRunText(run *DiagnosticRun) string {
 type DiagnosticGoals struct {
 	Total, Met, Unresolved, Open int
 	UnresolvedGoals              []DiagnosticUnresolvedGoal
+	// CoverageGaps는 시험 범위 확인이 같은 거절로 이어져 미결로 닫힌 목표의 "시험하지 못한 것" 목록이다(작업 54, 최민준 #1240).
+	CoverageGaps []DiagnosticCoverageGaps
+}
+
+// DiagnosticCoverageGaps는 미결 목표 하나의 시험하지 못한 표면 목록이다. 목록마다 저장 상한까지의 항목과 전체 수다. Cause는
+// 프로그램이 확인하지 못한 거절의 원인이다(그때 목록은 비어 있다).
+type DiagnosticCoverageGaps struct {
+	Class, Reason, Cause string
+	Repeats              int
+	Uncovered            []DiagnosticCoverageGapSurface
+	UncoveredTotal       int
+	Unsent               []DiagnosticCoverageGapSurface
+	UnsentTotal          int
+	Unregistered         []DiagnosticCoverageGapSurface
+	UnregisteredTotal    int
+}
+
+// DiagnosticCoverageGapSurface는 표면(메서드·경로) 하나와 기록이 빠진 유형이다.
+type DiagnosticCoverageGapSurface struct {
+	Method, Path string
+	Missing      []string
+}
+
+// DiagnosticGapSection은 보고서에 싣는 목록 한 묶음이다. Omitted는 저장 상한을 넘어 이름을 남기지 않은 수다.
+type DiagnosticGapSection struct {
+	Title   string
+	Items   []string
+	Omitted int
+}
+
+var coverageKindText = map[string]string{
+	"injection": "주입(SQL·NoSQL·서버 측 코드·OS 명령)", "stored_script": "저장형 스크립트", "ssrf_redirect": "SSRF·열린 리다이렉트",
+	"path_traversal": "경로 조작", "user_enumeration": "사용자 열거", "mass_assignment": "대량 할당",
+	"numeric_and_replay": "수치 경계·반복 실행", "token_handling": "토큰 처리", "known_versions": "알려진 취약 버전",
+}
+
+var coverageCauseText = map[string]string{
+	"unwired": "확인 연결 없음", "endpoints_unreadable": "endpoint 자산 읽기 실패", "endpoints_over_limit": "endpoint 자산 상한 초과",
+	"records_unreadable": "시험 범위 기록 읽기 실패", "records_over_limit": "시험 범위 기록 상한 초과", "requests_unreadable": "진단 요청 기록 읽기 실패",
+}
+
+// DiagnosticCoverageGapSections는 미결 목표의 시험하지 못한 것을 보고서 묶음으로 만든다. 미결은 시험하지 못한 것이지 취약점이
+// 없다는 뜻이 아니다(절대 규칙 5).
+func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
+	if g == nil {
+		return nil
+	}
+	var out []DiagnosticGapSection
+	for _, c := range g.CoverageGaps {
+		class, ok := goalClassText[c.Class]
+		if !ok {
+			class = "알 수 없는 유형"
+		}
+		head := fmt.Sprintf("%s 목표 판단 불가(같은 거절 %d번)", class, c.Repeats)
+		if c.Cause != "" {
+			cause, ok := coverageCauseText[c.Cause]
+			if !ok {
+				cause = "원인 확인 불가"
+			}
+			out = append(out, DiagnosticGapSection{Title: head + ": 시험 범위를 확인하지 못함(" + cause + ")"})
+			continue
+		}
+		surfaces := func(title string, list []DiagnosticCoverageGapSurface, total int) {
+			if total == 0 {
+				return
+			}
+			sec := DiagnosticGapSection{Title: fmt.Sprintf("%s: %s %d개", head, title, total), Omitted: total - len(list)}
+			for _, s := range list {
+				path := s.Path
+				if path == "" {
+					// 보호 값 검사로 경로를 남기지 않은 송신이다.
+					path = "(경로를 남기지 않은 요청)"
+				}
+				item := strings.TrimSpace(s.Method + " " + path)
+				if len(s.Missing) > 0 {
+					kinds := make([]string, 0, len(s.Missing))
+					for _, k := range s.Missing {
+						if t, ok := coverageKindText[k]; ok {
+							kinds = append(kinds, t)
+						} else {
+							kinds = append(kinds, k)
+						}
+					}
+					item += " — 기록 없는 유형: " + strings.Join(kinds, ", ")
+				}
+				sec.Items = append(sec.Items, item)
+			}
+			out = append(out, sec)
+		}
+		surfaces("시험 범위 기록이 빠진 표면", c.Uncovered, c.UncoveredTotal)
+		surfaces("시도함으로 기록했지만 이 회차 진단 요청이 없는 표면", c.Unsent, c.UnsentTotal)
+		surfaces("endpoint 자산 없이 보낸 진단 요청", c.Unregistered, c.UnregisteredTotal)
+	}
+	return out
 }
 
 // DiagnosticUnresolvedGoal은 미결 목표 하나의 유형(idor·access_control·other)과 사유다.
 type DiagnosticUnresolvedGoal struct{ Class, Reason string }
 
 var goalClassText = map[string]string{"idor": "IDOR", "access_control": "접근통제", "other": "그 밖의 유형"}
-var goalReasonText = map[string]string{"test_accounts_unavailable": "인증 가능한 시험 계정 부족"}
+var goalReasonText = map[string]string{
+	"test_accounts_unavailable": "인증 가능한 시험 계정 부족",
+	// 그 밖 유형 목표의 시험 범위 확인이 같은 거절로 이어져 닫힘(agent prove_goal, 작업 54).
+	"coverage_record_incomplete": "시험 범위 기록 미완(같은 거절 반복)",
+	"coverage_check_unavailable": "시험 범위 확인 불가(같은 거절 반복)",
+}
 
 // DiagnosticGoalText는 목표 결론 한 줄이다. 목표가 없으면 빈 값이다. 미결은 시험하지 못한 것이라 '취약점 없음'으로 읽지
 // 않게 문구에 적는다(절대 규칙 5).

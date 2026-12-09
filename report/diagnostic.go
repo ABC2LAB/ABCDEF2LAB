@@ -77,9 +77,11 @@ type DiagnosticReport struct {
 	// Run은 저장된 실행 종료 기록이다(없으면 nil). RunText는 PrepareDiagnostic이 채우는 요약 한 줄이다.
 	Run     *DiagnosticRun
 	RunText string
-	// Goals는 작업 목표의 결론별 수다(없으면 nil). GoalText는 PrepareDiagnostic이 채우는 요약 한 줄이다.
+	// Goals는 작업 목표의 결론별 수다(없으면 nil). GoalText는 PrepareDiagnostic이 채우는 요약 한 줄이고, GoalGaps는 미결 목표의
+	// 시험하지 못한 것 목록이다(DiagnosticCoverageGapSections).
 	Goals                                             *DiagnosticGoals
 	GoalText                                          string
+	GoalGaps                                          []DiagnosticGapSection
 	TaskID                                            int64
 	GeneratedAt                                       time.Time
 	Entries                                           []DiagnosticEntry
@@ -238,6 +240,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 	}
 	in.RunText = DiagnosticRunText(in.Run)
 	in.GoalText = DiagnosticGoalText(in.Goals)
+	in.GoalGaps = DiagnosticCoverageGapSections(in.Goals)
 	records := append([]DiagnosticModelRecord{}, in.ModelRecords...)
 	if len(records) > MaxDiagnosticModelRecords {
 		in.ModelRecordsOmitted += int64(len(records) - MaxDiagnosticModelRecords)
@@ -386,40 +389,32 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 				if latest.State != "analysis_ready" && latest.State != "awaiting_approval" && latest.State != "approved" && latest.State != "rejected" && latest.State != "running" && latest.State != "evidence_ready" && latest.State != "assessing" && latest.State != "completed" && latest.State != "expired" && latest.State != "cancelled" && len(latest.BusinessQuestions) != 0 {
 					return DiagnosticReport{}, ErrExportBlocked
 				}
-				if len(latest.BusinessQuestions) > 4 {
+				if !validSelectedModelReview(&latest, &size, false) {
 					return DiagnosticReport{}, ErrExportBlocked
 				}
-				for i := range latest.BusinessQuestions {
-					q := &latest.BusinessQuestions[i]
-					if q.QuestionIndex != i+1 || q.Question == "" || len(q.Question) > 1024 || len(q.Answer) > 4096 ||
-						(q.Answered && (q.Answer == "" || q.AnsweredAt.IsZero()) || !q.Answered && (q.Answer != "" || !q.AnsweredAt.IsZero())) {
-						return DiagnosticReport{}, ErrExportBlocked
-					}
-					size += len(q.Question) + len(q.Answer)
-					if size > MaxDiagnosticReportBytes {
-						return DiagnosticReport{}, ErrExportBlocked
-					}
+			case "llm/v2":
+				// 범용 검증 세션(계약 selected-candidate-generic-verification). 판정은 모델 권고이고(E③ 확정 아님) 게이트 v3과 결론 출처
+				// 검사를 지나야 결정적 값이 남는다. 프로그램이 끝낸 판단 불가 결론은 고정 사유를 남기고 설명 칸이 비어 있을 수 있다.
+				// 업무 질문은 세션 중 어느 상태에서나 남을 수 있다.
+				if in.Run.VerificationVersion != "selected/llm-v1" || !selectedSessionStates[latest.State] || len(latest.Reason) > 128 ||
+					latest.InitialVerdict != "" || latest.InitialReason != "" {
+					return DiagnosticReport{}, ErrExportBlocked
 				}
-				seenCalls, seenAttempts := map[string]bool{}, map[string]bool{}
-				for _, source := range latest.Sources {
-					if source.CallRef == "" || source.AttemptRef == "" || len(source.ObservationDigest) != 64 ||
-						seenCalls[source.CallRef] || seenAttempts[source.AttemptRef] {
+				if latest.State == "completed" {
+					if latest.Final == nil || latest.Verdict != e.AssessmentStatus || e.AssessmentReason != "selected_model_evidence_checked" ||
+						(latest.Verdict != "model_supported" && latest.Verdict != "model_refuted" && latest.Verdict != "insufficient") ||
+						(latest.Verdict == "model_supported" && (e.Verification != "selected_model_review_v1" || e.Outcome != "model_supported")) ||
+						(latest.Verdict == "model_refuted" && e.Outcome != "model_refuted") ||
+						(latest.Verdict == "insufficient" && e.Outcome != "review") || len(latest.Sources) > 8 {
 						return DiagnosticReport{}, ErrExportBlocked
 					}
-					seenCalls[source.CallRef], seenAttempts[source.AttemptRef] = true, true
+				} else if latest.Final != nil || latest.Verdict != "" || len(latest.Sources) != 0 || e.AssessmentStatus != "insufficient" ||
+					(e.AssessmentReason != "selected_verification_required" && e.AssessmentReason != "source_unavailable") ||
+					(e.Outcome != "review" && e.Outcome != "unknown") {
+					return DiagnosticReport{}, ErrExportBlocked
 				}
-				if latest.Final != nil {
-					fields := []*string{&latest.Final.Claim, &latest.Final.NormalExplanation, &latest.Final.Reason,
-						&latest.Final.Limitations, &latest.Final.Remediation, &latest.Final.VerificationCriteria}
-					for _, field := range fields {
-						if *field == "" || len(*field) > 4096 {
-							return DiagnosticReport{}, ErrExportBlocked
-						}
-						size += len(*field)
-						if size > MaxDiagnosticReportBytes {
-							return DiagnosticReport{}, ErrExportBlocked
-						}
-					}
+				if !validSelectedModelReview(&latest, &size, true) {
+					return DiagnosticReport{}, ErrExportBlocked
 				}
 			case "e3/v1":
 				// 사용자 선택형 접근통제 후속 검토(계약 selected-access-review §2·§5·§6). 완료 판정은 원본 후보 항목의 현재 판정으로
@@ -550,7 +545,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 		case "negative":
 			in.Negative++
 		case "model_supported":
-			if e.Kind != "candidate" || e.LatestVerification == nil || e.LatestVerification.Method != "llm/v1" || e.LatestVerification.State != "completed" || e.Stale {
+			if e.Kind != "candidate" || e.LatestVerification == nil || !selectedModelMethod(e.LatestVerification.Method) || e.LatestVerification.State != "completed" || e.Stale {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
 			sum := sha256.Sum256([]byte(e.Evidence))
@@ -559,7 +554,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 			}
 			in.ModelSupported++
 		case "model_refuted":
-			if e.Kind != "candidate" || e.LatestVerification == nil || e.LatestVerification.Method != "llm/v1" || e.LatestVerification.State != "completed" {
+			if e.Kind != "candidate" || e.LatestVerification == nil || !selectedModelMethod(e.LatestVerification.Method) || e.LatestVerification.State != "completed" {
 				return DiagnosticReport{}, ErrExportBlocked
 			}
 			in.ModelRefuted++
@@ -858,7 +853,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 새 대상 요청·로그인·재현·외부 리소스 조회 없이 저장 자료만 사용했습니다.</p>
 <h2>2장. 진단 방법 및 수행 현황</h2><p>아래 내용은 실제 저장한 실행·탐색 기록입니다. 목록에 없는 검사나 환경·모델은 수행·확인한 것으로 추정하지 않습니다.</p>{{with .Workflow}}<h3>실제 탐색·선택 기록</h3><p>모드 {{.Mode}} · 저장 단계 {{.Stage}} · 마지막 저장 {{.UpdatedAt}}. 이 기록은 재실행 권한 또는 현재 실행 중임의 증거가 아닙니다.</p><p>발견 {{.Counts.Found}} · 응답 관찰 {{.Counts.Visited}} · 요청 쓰기 {{.Counts.Sent}} · 전송 시도 {{.Counts.Attempted}} · 차단 {{.Counts.Blocked}} · 불명 {{.Counts.Unknown}}</p><table><thead><tr><th>메서드</th><th>경로</th><th>실제 방문</th><th>선택</th><th>응답</th><th>증거 call</th></tr></thead><tbody>{{range .Endpoints}}<tr><td>{{.Method}}</td><td>{{.Path}}</td><td>{{.Visited}}</td><td>{{.Selected}}</td><td>{{.Status}}</td><td>{{.CallRef}}</td></tr>{{end}}</tbody></table><p>제한된 정적 탐색입니다. 미방문·미선택 항목을 검사 완료로 표시하지 않습니다. 엔드포인트 선택과 개별 송신 승인은 별개입니다.</p>{{end}}
 {{if .WorkflowApprovals}}<h3>저장된 요청 승인 이력</h3>{{with .WorkflowApprovalSummary}}<p>{{.}}</p>{{end}}<table><thead><tr><th>메서드</th><th>경로</th><th>결정</th><th>전송 결과</th><th>attempt</th></tr></thead><tbody>{{range .WorkflowApprovals}}<tr><td>{{.Method}}</td><td>{{.Path}}</td><td>{{.State}}</td><td>{{.ExecutionState}}</td><td>{{.Attempt}}</td></tr>{{end}}</tbody></table>{{end}}
-<h2>3장. 진단 결과 요약</h2><h3>관리자 요약</h3><p>실행 결과: {{.RunText}}. 실행 결과는 취약점이 없다는 뜻이 아닙니다.</p>{{if .GoalText}}<p>{{.GoalText}}</p>{{end}}{{if .SourceFailures}}<p>근거 불러오기 실패: {{.SourceFailures}}건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.</p>{{end}}
+<h2>3장. 진단 결과 요약</h2><h3>관리자 요약</h3><p>실행 결과: {{.RunText}}. 실행 결과는 취약점이 없다는 뜻이 아닙니다.</p>{{if .GoalText}}<p>{{.GoalText}}</p>{{end}}{{range .GoalGaps}}<p>{{.Title}}</p>{{if .Items}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Omitted}}<p>이 밖에 {{.Omitted}}개는 기록 상한을 넘어 이름을 남기지 않았습니다.</p>{{end}}{{end}}{{if .SourceFailures}}<p>근거 불러오기 실패: {{.SourceFailures}}건. 해당 항목의 재현·캡처·프롬프트는 제공하지 않습니다.</p>{{end}}
 {{with .FollowupOf}}<p>이 작업은 원본 작업 #{{.TaskID}} candidate-{{.CandidateID}}의 사용자가 고른 재현 검증입니다. 판정은 원본 보고서의 그 후보 항목에 한 번만 집계됩니다. 이 보고서의 수치는 근거 확인용이며 원본 보고서와 더하지 않습니다.</p>{{end}}
 <p>원본 발견 항목 {{len .Entries}}건 · 별도 E③ 확정 {{len .ProductConfirmed}}건. 발견 0건은 검사 범위 전체의 안전을 뜻하지 않습니다.</p>
 <table><thead><tr><th>의심</th><th>프로그램 확정</th><th>관찰 확인됨(모델 판정)</th><th>판단 불가</th><th>검증 미지원(의심에 포함)</th><th>미실행</th><th>확인 실패·결과 불명</th><th>프로그램 부정</th><th>아님(모델 판정)</th></tr></thead>
@@ -1085,4 +1080,53 @@ func accessVerdictMatchesReason(verdict, reason string) bool {
 		return reason == "e3_access_denied" || reason == "e3_undecidable"
 	}
 	return false
+}
+
+// selectedSessionStates는 범용 검증 세션(llm/v2) 사건 상태다.
+var selectedSessionStates = map[string]bool{"requested": true, "checking_stored_evidence": true, "analysis_ready": true, "awaiting_approval": true,
+	"approved": true, "rejected": true, "running": true, "evidence_ready": true, "assessing": true, "completed": true, "expired": true, "failed": true,
+	"cancelled": true}
+
+// selectedModelMethod는 모델 권고 판정(model_supported·model_refuted)을 낼 수 있는 선택 검증 방법이다.
+func selectedModelMethod(method string) bool { return method == "llm/v1" || method == "llm/v2" }
+
+// validSelectedModelReview는 모델 권고 검증의 업무 질문·감사 관찰·결론 칸을 본다. finalOptional이면 결론의 주장·근거 말고는 빈
+// 칸을 받는다(세션이 프로그램 사유로 끝낸 판단 불가 결론).
+func validSelectedModelReview(latest *DiagnosticLatestVerification, size *int, finalOptional bool) bool {
+	if len(latest.BusinessQuestions) > 4 {
+		return false
+	}
+	for i := range latest.BusinessQuestions {
+		q := &latest.BusinessQuestions[i]
+		if q.QuestionIndex != i+1 || q.Question == "" || len(q.Question) > 1024 || len(q.Answer) > 4096 ||
+			(q.Answered && (q.Answer == "" || q.AnsweredAt.IsZero()) || !q.Answered && (q.Answer != "" || !q.AnsweredAt.IsZero())) {
+			return false
+		}
+		*size += len(q.Question) + len(q.Answer)
+		if *size > MaxDiagnosticReportBytes {
+			return false
+		}
+	}
+	seenCalls, seenAttempts := map[string]bool{}, map[string]bool{}
+	for _, source := range latest.Sources {
+		if source.CallRef == "" || source.AttemptRef == "" || len(source.ObservationDigest) != 64 ||
+			seenCalls[source.CallRef] || seenAttempts[source.AttemptRef] {
+			return false
+		}
+		seenCalls[source.CallRef], seenAttempts[source.AttemptRef] = true, true
+	}
+	if latest.Final != nil {
+		fields := []*string{&latest.Final.Claim, &latest.Final.Reason, &latest.Final.NormalExplanation,
+			&latest.Final.Limitations, &latest.Final.Remediation, &latest.Final.VerificationCriteria}
+		for i, field := range fields {
+			if *field == "" && (!finalOptional || i < 2) || len(*field) > 4096 {
+				return false
+			}
+			*size += len(*field)
+			if *size > MaxDiagnosticReportBytes {
+				return false
+			}
+		}
+	}
+	return true
 }

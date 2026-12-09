@@ -13,8 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripted_product_llm import (  # noqa: E402
-    DONE_TEXT, EXPLORATION_TOOL, FACT_TOOL, FACTS_TOOL, GOALS_TOOL, NAVIGATE_TOOL, PLAN_FORMAT, PLANNER_TOOL, PROVE_REASON,
-    PROVE_TOOL, WORKER_TOOL, PlanError, Script, fact_ids, load_plan, make_server, open_goal_ids,
+    ASSETS_TOOL, COVERAGE_REASON, COVERAGE_TOOL, DONE_TEXT, EXPLORATION_TOOL, FACT_TOOL, FACTS_TOOL, GOALS_TOOL, NAVIGATE_TOOL,
+    PLAN_FORMAT, PLANNER_TOOL, PROVE_REASON, PROVE_TOOL, WORKER_TOOL, PlanError, Script, command_endpoints, coverage_kinds,
+    fact_ids, inserted_asset_ids, load_plan, make_server, open_goal_ids,
 )
 
 ORIGIN = "http://vampi.eval.test:8080"
@@ -364,6 +365,190 @@ class TestFinishWithGoals(unittest.TestCase):
         self.assertEqual(open_goal_ids("not json"), [])
         self.assertEqual(fact_ids(FACTS), [9, 8])
         self.assertEqual(fact_ids(json.dumps([{"id": 1}])), [])
+
+
+KINDS = ["kind_a", "known_versions", "kind_c"]  # 제품 enum 대신 쓰는 시험 목록(코드는 스키마 enum을 읽는다)
+COVERAGE_SCHEMA = {"entries": {"type": "array", "items": {"type": "object", "properties": {
+    "asset_ids": {"type": "array", "items": {"type": "integer"}},
+    "tried": {"type": "array", "items": {"type": "string", "enum": KINDS}},
+    "not_applicable": {"type": "array", "items": {"type": "object"}}}}}}
+
+
+def call_turn(name: str, arguments: dict, result: str) -> list[dict]:
+    """이 서버처럼 호출 ID가 같은 도구 호출 하나와 그 결과."""
+    return [{"role": "assistant", "content": None, "tool_calls": [{"id": "call_scripted", "type": "function",
+                                                                   "function": {"name": name, "arguments": json.dumps(arguments)}}]},
+            {"role": "tool", "tool_call_id": "call_scripted", "content": result}]
+
+
+class TestCoverageRecord(unittest.TestCase):
+    """#1240 그 밖 유형 목표: Worker가 실제 보낸 끝점을 자산으로 넣고 시험 범위를 기록한 뒤에만 Planner가 증명한다."""
+
+    WORKER = (tool(WORKER_TOOL, {"command": {}}), tool(FACT_TOOL, {"intent_id": {}, "summary": {}}),
+              tool(ASSETS_TOOL, {"assets": {}}), tool(COVERAGE_TOOL, COVERAGE_SCHEMA))
+    PLANNER = TestFinishWithGoals.PLANNER + (tool(COVERAGE_TOOL, COVERAGE_SCHEMA),)
+
+    def script(self, **changes) -> Script:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "p.json"
+            path.write_text(json.dumps(plan(**{"finish": "prove_goals", "coverage_tried": ["known_versions"], **changes})),
+                            encoding="utf-8")
+            loaded = load_plan(path, ORIGIN)
+        script = Script(loaded, ORIGIN)
+        script.intents_sent = len(loaded["intents"])
+        script.commands_sent = len(loaded["commands"])
+        return script
+
+    def worker(self, script: Script, *extra: list[dict], tools=None, intent: int = 12, results=None) -> dict:
+        messages = [{"role": "system", "content": "x"}, {"role": "user", "content": f"Intent id: {intent}"}]
+        for command, result in zip(script.plan["commands"], results or [OK_BASH] * len(script.plan["commands"])):
+            messages += call_turn(WORKER_TOOL, {"command": command}, result)
+        for turn in extra:
+            messages += turn
+        return {"messages": messages, "tools": list(tools or self.WORKER)}
+
+    def test_endpoints_come_from_the_sent_commands(self):
+        o = ORIGIN
+        self.assertEqual(command_endpoints(f"curl -s -o /dev/null {o}/users/v1?x=1#f", o), [("GET", f"{o}/users/v1")])
+        self.assertEqual(command_endpoints(f"curl -s {o}", o), [("GET", f"{o}/")])
+        self.assertEqual(command_endpoints(f"for i in 1 2; do curl -s '{o}/books/v1'; done; curl {o}/books/v1", o),
+                         [("GET", f"{o}/books/v1")])
+        self.assertEqual(command_endpoints(f"curl -X post {o}/a", o), [("POST", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl --request=PUT {o}/a", o), [("PUT", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl -XDELETE {o}/a", o), [("DELETE", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl -I {o}/a", o), [("HEAD", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl -d 'k=v' {o}/a", o), [("POST", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl --json '{{}}' {o}/a", o), [("POST", f"{o}/a")])
+        self.assertEqual(command_endpoints(f"curl -s {o}.evil.test/a http://other.test/b", o), [])  # 다른 호스트는 끝점이 아님
+        self.assertEqual(command_endpoints("echo hi", o), [])
+
+    def test_schema_and_result_parsers(self):
+        self.assertEqual(coverage_kinds(tool(COVERAGE_TOOL, COVERAGE_SCHEMA)["function"]["parameters"]), KINDS)
+        for bad in ({}, {"properties": {"entries": {"items": {}}}}, {"properties": {"entries": "x"}}):
+            self.assertEqual(coverage_kinds(bad), [])
+        ok = json.dumps({"results": [{"index": 1, "id": 8, "type": "endpoint"}, {"index": 0, "id": 7, "type": "endpoint"}],
+                         "errors": None})
+        self.assertEqual(inserted_asset_ids(ok, 2), [7, 8])
+        self.assertIsNone(inserted_asset_ids(ok, 3))  # 번호가 빠짐
+        self.assertIsNone(inserted_asset_ids(json.dumps({"results": [{"index": 0, "id": 7}], "errors": [{"index": 1}]}), 1))
+        self.assertIsNone(inserted_asset_ids(json.dumps({"results": [{"index": 0, "id": 0}]}), 1))
+        self.assertIsNone(inserted_asset_ids("error: x", 1))
+
+    def test_worker_records_coverage_of_its_sent_endpoints_before_the_fact(self):
+        script = self.script()
+        first = script.decide(self.worker(script))
+        self.assertEqual(first, (ASSETS_TOOL, {"assets": [{"type": "endpoint", "url": f"{ORIGIN}/b", "method": "GET"},
+                                                          {"type": "endpoint", "url": f"{ORIGIN}/c", "method": "GET"}]}))
+        self.assertEqual(len(script.coverage_pending), 1)
+        inserted = call_turn(ASSETS_TOOL, first[1], json.dumps({"results": [{"index": 0, "id": 41}, {"index": 1, "id": 42}],
+                                                                "errors": []}))
+        second = script.decide(self.worker(script, inserted))
+        self.assertEqual(second, (COVERAGE_TOOL, {"entries": [{
+            "asset_ids": [41, 42], "tried": ["known_versions"],
+            "not_applicable": [{"kinds": ["kind_a", "kind_c"], "reason": COVERAGE_REASON}]}]}))
+        recorded = call_turn(COVERAGE_TOOL, second[1], "coverage recorded for 2 endpoint assets (fact 9); 0 of 2 ...")
+        self.assertEqual(script.decide(self.worker(script, inserted, recorded))[0], FACT_TOOL)
+        self.assertEqual((len(script.coverage_pending), len(script.coverage_done), script.coverage_failed), (0, 1, set()))
+        fact = call_turn(FACT_TOOL, {}, "ok")
+        self.assertIsNone(script.decide(self.worker(script, inserted, recorded, fact)))  # 대화마다 한 번
+        self.assertEqual(len(script.coverage_done), 1)
+
+    def test_worker_without_the_coverage_tool_only_records_the_fact(self):
+        # 원본·#1240 전 제품: Worker 도구에 record_coverage가 없으면 자산을 넣지 않고 예전처럼 사실만 남긴다
+        script = self.script()
+        tools = [t for t in self.WORKER if t["function"]["name"] != COVERAGE_TOOL]
+        self.assertEqual(script.decide(self.worker(script, tools=tools))[0], FACT_TOOL)
+        self.assertEqual((script.coverage_pending, script.coverage_done, script.coverage_failed), (set(), set(), set()))
+
+    def test_commands_without_target_urls_fail_the_record(self):
+        # Bash는 완료했지만 명령에 대상 URL이 없으면 넣을 끝점이 없다: 빈 자산 목록을 보내지 않고 실패로 둔다
+        script = self.script(commands=["echo one", "echo two"])
+        self.assertEqual(script.decide(self.worker(script))[0], FACT_TOOL)
+        self.assertEqual(len(script.coverage_failed), 1)
+        # origin을 모르는 Script(인자 없이 만든 것)도 끝점을 가리지 못해 실패로 둔다(빈 origin으로 아무 글자나 끝점이 되지 않게)
+        blind = Script(self.script().plan)
+        blind.commands_sent = len(blind.plan["commands"])
+        self.assertEqual(blind.decide(self.worker(blind))[0], FACT_TOOL)
+        self.assertEqual(len(blind.coverage_failed), 1)
+
+    def test_endpoints_are_the_completed_commands_once_each(self):
+        # 한 대화에서 같은 끝점을 두 명령이 보냈으면 자산은 하나. 완료되지 않은 명령의 끝점은 넣지 않는다.
+        script = self.script(commands=["curl -s {origin}/b", "curl -s {origin}/b?page=2"])
+        self.assertEqual(script.decide(self.worker(script))[1], {"assets": [{"type": "endpoint", "url": f"{ORIGIN}/b", "method": "GET"}]})
+        denied = json.dumps({"tool_output": "x", "trusted": {"classification": "policy_not_executed", "exit_code": 0}})
+        mixed = self.script()
+        sent = mixed._sent_endpoints(self.worker(mixed, results=[OK_BASH, denied])["messages"])
+        self.assertEqual(sent, [("GET", f"{ORIGIN}/b")])
+
+    def test_tried_needs_every_kind_in_the_schema(self):
+        # 계획 유형이 제품 enum에 없으면 기록하지 않고 실패로 둔다(목표가 증명되지 않아 합성이 실패로 드러남)
+        script = self.script(coverage_tried=["not_a_kind"])
+        first = script.decide(self.worker(script))
+        inserted = call_turn(ASSETS_TOOL, first[1], json.dumps({"results": [{"index": 0, "id": 1}, {"index": 1, "id": 2}]}))
+        self.assertEqual(script.decide(self.worker(script, inserted))[0], FACT_TOOL)
+        self.assertEqual(len(script.coverage_failed), 1)
+
+    def test_failures_leave_the_goal_unproved(self):
+        cases = {
+            "no_insert_tool": ((), None),
+            "insert_error": ((call_turn(ASSETS_TOOL, {}, json.dumps({"results": [], "errors": [{"index": 0, "error": "x"}]})),), None),
+            "record_refused": ((call_turn(ASSETS_TOOL, {}, json.dumps({"results": [{"index": 0, "id": 1}, {"index": 1, "id": 2}]})),
+                                call_turn(COVERAGE_TOOL, {}, "entries[0]: kind \"x\" appears more than once")), None),
+        }
+        finishing = conversation(*self.PLANNER, turns=[(GOALS_TOOL, GOALS), (FACTS_TOOL, FACTS)])
+        for name, (extra, _) in cases.items():
+            with self.subTest(name=name):
+                script = self.script()
+                tools = [t for t in self.WORKER if t["function"]["name"] != ASSETS_TOOL] if name == "no_insert_tool" else None
+                self.assertEqual(script.decide(self.worker(script, *extra, tools=tools))[0], FACT_TOOL)  # 사실은 남긴다
+                self.assertEqual(len(script.coverage_failed), 1)
+                script.command_results = {("given", i): (c, True) for i, c in enumerate(script.plan["commands"])}
+                self.assertIsNone(script.decide(finishing))  # 기록이 실패한 회차는 목표를 증명하지 않는다
+
+    def test_planner_waits_until_coverage_is_recorded(self):
+        script = self.script()
+        script.command_results = {("given", i): (c, True) for i, c in enumerate(script.plan["commands"])}
+        finishing = conversation(*self.PLANNER, turns=[(GOALS_TOOL, GOALS), (FACTS_TOOL, FACTS)])
+        self.assertIsNone(script.decide(finishing))  # 아직 아무 기록도 없다
+        script.coverage_pending.add("conv-a")
+        script.coverage_done.add("conv-b")
+        self.assertIsNone(script.decide(finishing))  # 한 대화가 아직 기록 중
+        script.coverage_failed.add("conv-c")
+        script.coverage_pending.clear()
+        self.assertIsNone(script.decide(finishing))  # 기록을 마친 대화가 있어도 하나가 실패했으면 증명하지 않는다
+        script.coverage_failed.clear()
+        self.assertEqual(script.decide(finishing)[0], PROVE_TOOL)
+        # 제품이 record_coverage를 주지 않는 Planner(원본·#1240 전)는 예전처럼 증명한다
+        old = self.script()
+        old.command_results = dict(script.command_results)
+        self.assertEqual(old.decide(conversation(*TestFinishWithGoals.PLANNER, turns=[(GOALS_TOOL, GOALS), (FACTS_TOOL, FACTS)]))[0],
+                         PROVE_TOOL)
+        # 계획에 coverage_tried가 없으면 Worker는 기록 없이 사실만, Planner는 기다리지 않는다
+        plain = Script(dict(script.plan, coverage_tried=[]))
+        plain.intents_sent, plain.commands_sent = script.intents_sent, script.commands_sent
+        self.assertEqual(plain.decide(self.worker(plain))[0], FACT_TOOL)
+        plain.command_results = dict(script.command_results)
+        self.assertEqual(plain.decide(finishing)[0], PROVE_TOOL)
+
+    def test_plan_field(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "p.json"
+            for bad in ({"coverage_tried": ["known_versions"]},  # finish 없음
+                        {"finish": "prove_goals", "coverage_tried": []}, {"finish": "prove_goals", "coverage_tried": ["a", "a"]},
+                        {"finish": "prove_goals", "coverage_tried": "known_versions"}, {"finish": "prove_goals", "coverage_tried": [1]}):
+                path.write_text(json.dumps(plan(**bad)), encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaisesRegex(PlanError, "plan_invalid"):
+                    load_plan(path, ORIGIN)
+
+    def test_repository_plans_record_coverage_from_their_own_commands(self):
+        # 계획 파일은 대상 경로를 새로 적지 않는다: 끝점은 계획 명령에서만 꺼낸다(감독 12/9 조건 2)
+        root = Path(__file__).resolve().parents[3]
+        for name in ("vampi.json", "vampi-concurrent.json", "juice-shop.json"):
+            with self.subTest(plan=name):
+                loaded = load_plan(root / "deploy/eval/synthetic" / name, ORIGIN)
+                self.assertTrue(loaded["coverage_tried"])
+                for command in loaded["commands"]:
+                    self.assertTrue(command_endpoints(command, ORIGIN), command)
 
 
 class TestServer(unittest.TestCase):
