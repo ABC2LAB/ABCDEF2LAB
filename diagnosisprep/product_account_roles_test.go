@@ -129,6 +129,10 @@ func TestProductAccountVerificationOnlyValidation(t *testing.T) {
 		"without time":  func(a *ProductAccount) { a.VerificationOnlyStatedAt = nil },
 		"zero time":     func(a *ProductAccount) { a.VerificationOnlyStatedAt = &zero },
 		"without flag":  func(a *ProductAccount) { a.VerificationOnly = false },
+		"actor without flag or time": func(a *ProductAccount) {
+			a.VerificationOnly = false
+			a.VerificationOnlyStatedAt = nil
+		},
 	} {
 		a := stated
 		mutate(&a)
