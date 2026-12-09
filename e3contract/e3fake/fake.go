@@ -86,6 +86,9 @@ type Transport struct {
 	// ByAccount는 열쇠와 계정 라벨이 같은 요청의 동작이다. 있으면 Behaviors·Later보다 먼저 쓴다(같은 역할을 다른 계정이 맡는
 	// 시험 — 읽기 기반 비교의 역할 바꾸기처럼 실제 E²는 역할이 아니라 계정 세션으로 응답이 갈린다).
 	ByAccount map[AccountKey]Behavior
+	// LaterByAccount는 같은 열쇠·계정의 두 번째 요청부터 쓰는 동작이다. 있으면 ByAccount보다 먼저 쓴다(역할 바꾸기가 한 번만
+	// 일어나는지 볼 때 — 바꾸기를 되풀이하는 결함이 무한히 돌지 않고 다른 요청 순서로 드러나게 한다).
+	LaterByAccount map[AccountKey]Behavior
 	// RegisterErr는 RegisterMarker가 돌려줄 오류다(ErrNotImplemented 등).
 	RegisterErr error
 	// Tamper는 돌려줄 관찰을 바꾼다. 저널에는 바꾸기 전 값이 봉인된다(저널 대조 실패를 만든다).
@@ -107,6 +110,7 @@ type Transport struct {
 	base       time.Time
 	sinks      map[string]*bytes.Buffer
 	seen       map[Key]int
+	seenBy     map[AccountKey]int
 }
 
 // New는 빈 가짜 E²다.
@@ -205,8 +209,16 @@ func (t *Transport) do(c Call, b e3contract.RunBinding, create e3contract.CallRe
 	if later, ok := t.Later[c.Key]; ok && t.seen[c.Key] > 1 {
 		be = later
 	}
-	if byAccount, ok := t.ByAccount[AccountKey{c.Key, c.Account}]; ok {
+	account := AccountKey{c.Key, c.Account}
+	if t.seenBy == nil {
+		t.seenBy = map[AccountKey]int{}
+	}
+	t.seenBy[account]++
+	if byAccount, ok := t.ByAccount[account]; ok {
 		be = byAccount
+	}
+	if later, ok := t.LaterByAccount[account]; ok && t.seenBy[account] > 1 {
+		be = later
 	}
 	if be.Err != nil {
 		return e3contract.Observation{}, be.Err
