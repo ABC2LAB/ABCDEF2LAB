@@ -113,6 +113,32 @@ func TestMethodGapsSentKeepsDistinctFunctions(t *testing.T) {
 	}
 }
 
+func TestMethodGapsTemplatedPathKeepsConcreteIDKind(t *testing.T) {
+	endpoints := []db.EndpointAsset{{URL: "https://t.test/api/users/12/%7Bid%7D", Method: "GET"}}
+	suggest := func(string) []string { return []string{"PUT"} }
+	otherKind := []E2HTTPSentRequest{{Method: "PUT", Path: "/api/users/0b6c4f5e-3f1a-4d8c-9f3e-1a2b3c4d5e6f/13"}}
+	rows, _ := methodGaps(endpoints, otherKind, suggest)
+	if len(rows) != 1 || !slices.Equal(rows[0].Untried, []string{"PUT"}) {
+		t.Fatalf("UUID request filled numeric segment: %#v", rows)
+	}
+	rows, _ = methodGaps(endpoints, []E2HTTPSentRequest{{Method: "PUT", Path: "/api/users/14/13"}}, suggest)
+	if len(rows) != 0 {
+		t.Fatalf("same numeric kind did not fill templated path: %#v", rows)
+	}
+}
+
+func TestMethodGapsHeadDiscoveryIsNotWriteOnly(t *testing.T) {
+	endpoints := []db.EndpointAsset{
+		{URL: "https://t.test/a-head", Method: "HEAD"},
+		{URL: "https://t.test/z-write", Method: "POST"},
+		{URL: "https://t.test/b-read", Method: "GET"},
+	}
+	rows, _ := methodGaps(endpoints, nil, func(string) []string { return []string{"GET", "PUT"} })
+	if len(rows) != 3 || rows[0].Path != "/z-write" || rows[1].Path != "/a-head" || rows[2].Path != "/b-read" {
+		t.Fatalf("HEAD was ranked as a write-only discovery: %#v", rows)
+	}
+}
+
 // 명시적 username 틀은 숫자·UUID가 아닌 이름도 같은 자리로 본다. 실제 이름 자산도 그 틀로 묶어
 // 보낸 PUT 뒤에 이미 보낸 쓰기를 다시 untried로 안내하지 않는다.
 func TestMethodGapsUsernameTemplateCountsSentName(t *testing.T) {
@@ -300,5 +326,43 @@ func TestGraphOverviewMethodGapsPostgres(t *testing.T) {
 	fields, _ := overview["unavailable"].(map[string]any)["fields"].([]string)
 	if _, ok := overview["method_gaps"]; ok || !slices.Contains(fields, "method_gaps") {
 		t.Fatalf("송신 기록 못 읽음: method_gaps=%v 빠진 칸=%v", overview["method_gaps"], fields)
+	}
+}
+
+// 잘린 자산 목록의 앞 5000개에 제안할 빈칸이 없어도 목록이 불완전하다는 블록은 남아야 한다.
+func TestGraphOverviewMethodGapsTruncatedWithoutRowsPostgres(t *testing.T) {
+	pg := coveragePG(t)
+	task, err := pg.CreateTask("truncated method gaps", "synthetic only", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets := pg.Assets()
+	domain := fmt.Sprintf("method-gaps-truncated-%d.invalid", task.ID)
+	if _, err := assets.AddAgentScope(task.ID, "root_domain", domain, "test", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pg.DeleteTask(task.ID)
+		_, _ = pg.Exec(`DELETE FROM assets WHERE type='endpoint' AND root_domain=$1`, domain)
+		_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+	})
+	if _, err := pg.Exec(`INSERT INTO assets(type,domain,root_domain,url,method,task_ids)
+		SELECT 'endpoint',$1,$1,'https://' || $1 || '/api/r' || n::text,'GET',ARRAY[$2]::bigint[]
+		FROM generate_series(1,$3) AS n`, domain, task.ID, coverageMaxEndpoints+1); err != nil {
+		t.Fatal(err)
+	}
+	tools := NewToolSet(pg.Exploration(task.ExplorationID), "planner")
+	tools.as = assets
+	tools.taskID = task.ID
+	ctx := WithE2HTTPSentRequests(WithE2HTTPMethodSuggestions(t.Context(), func(string) []string { return []string{"GET"} }),
+		func() ([]E2HTTPSentRequest, bool) { return nil, true })
+	overview := tools.graphOverviewData(ctx)
+	block, ok := overview["method_gaps"].(map[string]any)
+	if !ok || block["endpoints_truncated"] != true || !strings.Contains(block["note"].(string), "does not prove") {
+		t.Fatalf("truncated empty inventory disappeared: %#v", overview["method_gaps"])
+	}
+	paths, ok := block["paths"].([]methodGapPath)
+	if !ok || len(paths) != 0 {
+		t.Fatalf("truncated inventory has unexpected rows: %#v", block["paths"])
 	}
 }
