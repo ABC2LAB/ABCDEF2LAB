@@ -85,7 +85,14 @@ func readDiagnosticRun(ctx context.Context, tx *sql.Tx, task int64) (*report.Dia
 					(row.Result.Reason != "selected_verification_required" && row.Result.Reason != "run_not_completed" && row.Result.Reason != "source_unavailable") || row.StoredReviewUnavailable) {
 				return nil, ErrFirstDiagnosisOutcome
 			}
-			run.CandidateAssessments = append(run.CandidateAssessments, report.CandidateAssessment{StoredReviewUnavailable: row.StoredReviewUnavailable, CandidateID: row.CandidateID, EvidenceDigest: row.EvidenceDigest, Status: row.Result.Status, Reason: row.Result.Reason, AttemptRefs: append([]string(nil), row.Result.Attempts...), Sources: append([]candidateverify.SourceV2(nil), row.Result.Sources...)})
+			// 다른 계정 참조 없음 기록은 선택 검증 회차가 근거를 기다리는(selected_verification_required) 후보에만, 정한 값 하나로
+			// 붙는다. 그 밖의 모양은 기록 손상이다.
+			if row.CrossAccountReference != "" && (row.CrossAccountReference != crossAccountReferenceAbsent ||
+				record.Verification.Version != diagnosisVerificationSelected || row.Result.Reason != "selected_verification_required") {
+				return nil, ErrFirstDiagnosisOutcome
+			}
+			run.CandidateAssessments = append(run.CandidateAssessments, report.CandidateAssessment{StoredReviewUnavailable: row.StoredReviewUnavailable, CandidateID: row.CandidateID, EvidenceDigest: row.EvidenceDigest, Status: row.Result.Status, Reason: row.Result.Reason, AttemptRefs: append([]string(nil), row.Result.Attempts...), Sources: append([]candidateverify.SourceV2(nil), row.Result.Sources...),
+				CrossAccountReferenceAbsent: row.CrossAccountReference == crossAccountReferenceAbsent})
 		}
 	}
 	return run, nil

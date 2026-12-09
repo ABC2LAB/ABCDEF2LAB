@@ -15,6 +15,8 @@ export type AccessPolicyStatus =
   // 객체 · 기능 수준 표기가 함께 있어 판정기를 고를 수 없는 접근통제 후보(종류 없음, 검증 경로 없음 — 확인되지 않음)
   | "kind_ambiguous"
   | "observation_unavailable"
+  // 객체 수준 후보인데 그 호출에 등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음(자동 검증 경로 없음 — 수동 검토)
+  | "cross_account_reference_absent"
   | "policy_needed"
   | "policy_unknown"
   | "policy_available";
@@ -130,6 +132,7 @@ const STATUSES: readonly AccessPolicyStatus[] = [
   "not_access_control",
   "kind_ambiguous",
   "observation_unavailable",
+  "cross_account_reference_absent",
   "policy_needed",
   "policy_unknown",
   "policy_available",
