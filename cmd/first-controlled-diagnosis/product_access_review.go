@@ -22,6 +22,11 @@ const (
 	accessWaitAccountsUnconfirmed = "accounts_unconfirmed"
 	accessWaitWriteConsent        = "write_consent_missing"
 	accessWaitTargetNotApproved   = "target_not_approved"
+	// accessWaitAnonymousOpenPolicy는 선언 재사용 정책으로 돈 후속 검토가 세션 없는 요청에도 열림(object_public_response)으로
+	// 끝나, 선언만으로는 다시 고르지 않고 운영자에게 그 경로의 정책을 다시 묻는 상태다(결정안 unauthenticated-owner-data-decision
+	// §3-4·§5). 운영자가 owner_only라고 답하면 다음 고르기는 운영자 정책으로 돌아 '인증 없이 열림' 확정을 볼 수 있고, public이라고
+	// 답하면 정상 공개다.
+	accessWaitAnonymousOpenPolicy = "anonymous_open_policy_needed"
 	// 기능 수준(BFLA D1) 후속 검토만의 대기 사유다.
 	// function_not_read_only: 운영자가 이 기능을 조회 전용이라고 진술하지 않았다(D1은 읽기 전용 비교만 허용).
 	// policy_not_admin_only: 정책 답이 일반 회원에게 허용(정상 허용 접근)이라 수직 비교가 필요 없다.
@@ -240,6 +245,10 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 		} else {
 			waiting = append(waiting, accessWaitPolicyNotOwnerOnly)
 		}
+	case journal == nil && obs != nil && obs.declarationPublic:
+		// 선언의 소유자 전용 진술만으로 돈 검토가 세션 없는 요청에도 열렸다. 선언이 틀렸을 수 있어(공개 자원) 선언 재사용으로 다시
+		// 고르지 않고 운영자 답을 기다린다(§5 첫째 방어).
+		waiting = append(waiting, accessWaitAnonymousOpenPolicy)
 	}
 	if active {
 		for _, label := range []string{decl.OwnerAccountLabel, decl.CrossAccountLabel} {
