@@ -71,6 +71,8 @@ bash install/prepare_targets.sh            # 처음 한 번: NodeGoat 빌드(고
 
 - VAmPI는 설치 때 저장소 compose가 빌드한다. 같은 VAmPI 이미지로 여러 번 비교하려면 `CHAIN_VAMPI_IMAGE=<이미지 ID>`로 고정한다.
 - 설치는 체인이 올리고 내린다(`install/up.sh`·`install/down.sh`).
+- crAPI 준비 점검에 쿠폰 시드 확인이 있다(`chain/crapi_coupon.py`, 설정 `config/crapi-coupon-check.json`): A로 시드 쿠폰 하나를
+  validate-coupon에 보내 200·같은 코드가 아니면 체인이 멈춘다. 없는 임의 코드는 원본 crAPI가 500으로 답하므로 상태만 기록한다.
 - 설치만 띄워 대상 등록·선언까지 확인하려면(회차 없음, 모델 키 안 넣음):
 
 ```bash
@@ -211,6 +213,7 @@ bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
+bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 ```
 
 ## 8. 같이 쓰는 기계에서
