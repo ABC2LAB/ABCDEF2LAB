@@ -47,6 +47,8 @@ type DiagnosticProductConfirmation struct {
 	VerdictID, ResourceType string
 	EvidenceCalls           int
 	SealUnconfirmedReason   string
+	// OracleReasons는 그 판정의 오라클 사유다. 인증 없이 열림 사유가 있으면 BOLA가 아니라 그 분류로 센다(AccessClassShown).
+	OracleReasons []string
 }
 
 // DiagnosticRemediationFollowup is a current, read-only projection of a later
@@ -667,7 +669,7 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 		if row.ResourceType == ProductFunctionResourceType {
 			class = DiagnosticAccessClass{Class: AccessClassBFLA}
 		}
-		in.ByType["제품 접근통제 "+class.Label()]++
+		in.ByType["제품 접근통제 "+AccessClassShown(&class, row.OracleReasons).Label()]++
 	}
 	if in.FollowupOf != nil && (in.FollowupOf.TaskID <= 0 || in.FollowupOf.TaskID == in.TaskID || in.FollowupOf.CandidateID <= 0) {
 		return DiagnosticReport{}, ErrExportBlocked
@@ -676,10 +678,11 @@ func PrepareDiagnostic(in DiagnosticReport) (DiagnosticReport, error) {
 	counts := map[string]*DiagnosticAccessClassCount{}
 	in.AccessClassCounts = nil
 	for _, e := range in.Entries {
-		if e.Access == nil {
+		shown := e.AccessShown()
+		if shown == nil {
 			continue
 		}
-		label := e.Access.Label()
+		label := shown.Label()
 		c := counts[label]
 		if c == nil {
 			c = &DiagnosticAccessClassCount{Label: label}
@@ -871,7 +874,7 @@ dt{font-weight:700}dd{margin-left:0;margin-bottom:8px;overflow-wrap:anywhere}
 {{if .AccessClassCounts}}<h3>접근통제 분류별 집계</h3><p>원본 후보 하나를 한 번만 셉니다(BOLA와 세부 IDOR를 따로 세지 않음). 확정은 사용자가 고른 재현 검증의 프로그램 판정만 셉니다.</p><ul>{{range .AccessClassCounts}}<li>{{.Label}}: 후보 {{.Total}}건 · 프로그램 확정 {{.Confirmed}}건</li>{{end}}</ul>{{end}}
 <h2>4장. 취약점별 상세 결과</h2><p>확정 항목과 검토 필요·미실행·불명·비취약 항목은 결과 구분을 기준으로 분리해서 검토하세요.</p>
 {{range .Entries}}<article id="{{.ID}}"><h3>{{.ID}} · {{.Title}}</h3>
-<dl><dt>유형</dt><dd>{{.VulnClass}}</dd>{{with .ClaimedRequest}}<dt>후보 주장 요청</dt><dd>{{.}}</dd>{{end}}{{with .OriginalRequest}}<dt>원본 관찰 요청</dt><dd>{{.}}</dd>{{end}}{{with .Access}}<dt>접근통제 분류</dt><dd>{{.Text}}</dd>{{end}}{{if .Access}}<dt>접근통제 검토 상태</dt><dd>{{.AccessStateText}}</dd><dt>재현 요청</dt><dd>{{.AccessSendText}}</dd>{{with .AccessReview}}<dt>적용한 서비스 권한 규칙 (송신 승인·확정 아님)</dt><dd>{{.PolicyText}}</dd>{{with .DirectionText}}<dt>비교한 계정 방향</dt><dd>{{.}}</dd>{{end}}{{end}}{{with .AccessReasonText}}<dt>재현 검증 사유</dt><dd>{{.}}</dd>{{end}}{{with .AccessResultText}}<dt>재현 검증 근거 (E③)</dt><dd>{{.}}</dd>{{end}}{{with .AccessRetryText}}<dt>그 뒤 재현 검증 (현재 판정 안 바꿈)</dt><dd>{{.}}</dd>{{end}}{{with .AccessPreviousText}}<dt>이전 재현 검증 판정</dt><dd>{{.}}</dd>{{end}}{{end}}<dt>현재 판정</dt><dd>{{.VerdictText}}</dd><dt>원본 결과 구분</dt><dd>{{.Outcome}}</dd>
+<dl><dt>유형</dt><dd>{{.VulnClass}}</dd>{{with .ClaimedRequest}}<dt>후보 주장 요청</dt><dd>{{.}}</dd>{{end}}{{with .OriginalRequest}}<dt>원본 관찰 요청</dt><dd>{{.}}</dd>{{end}}{{with .AccessShown}}<dt>접근통제 분류</dt><dd>{{.Text}}</dd>{{end}}{{if .Access}}<dt>접근통제 검토 상태</dt><dd>{{.AccessStateText}}</dd><dt>재현 요청</dt><dd>{{.AccessSendText}}</dd>{{with .AccessReview}}<dt>적용한 서비스 권한 규칙 (송신 승인·확정 아님)</dt><dd>{{.PolicyText}}</dd>{{with .DirectionText}}<dt>비교한 계정 방향</dt><dd>{{.}}</dd>{{end}}{{end}}{{with .AccessReasonText}}<dt>재현 검증 사유</dt><dd>{{.}}</dd>{{end}}{{with .AccessResultText}}<dt>재현 검증 근거 (E③)</dt><dd>{{.}}</dd>{{end}}{{with .AccessRetryText}}<dt>그 뒤 재현 검증 (현재 판정 안 바꿈)</dt><dd>{{.}}</dd>{{end}}{{with .AccessPreviousText}}<dt>이전 재현 검증 판정</dt><dd>{{.}}</dd>{{end}}{{end}}<dt>현재 판정</dt><dd>{{.VerdictText}}</dd><dt>원본 결과 구분</dt><dd>{{.Outcome}}</dd>
 <dt>검증 방법</dt><dd>{{.Verification}}</dd><dt>검증 결과·사유</dt><dd>{{if .AssessmentStatus}}{{.AssessmentStatus}} / {{.AssessmentReason}}{{else}}추가 검증 기록 없음{{end}}</dd><dt>심각도</dt><dd>{{.SeverityText}}</dd>{{if .SeverityRationale}}<dt>예상 심각도 근거 · 모델 제안</dt><dd>{{.SeverityRationale}}</dd>{{end}}<dt>원본 처리/실행 상태</dt><dd>{{.Status}}</dd>
 {{with .LatestVerification}}<dt>{{if eq .Method "e3/v1"}}현재 판정 근거 시도{{else}}최근 선택 검증{{end}}</dt><dd>{{.State}} · {{if .Verdict}}{{.Verdict}}{{else}}판정 없음{{end}} · {{.Reason}} · {{.Method}} · 요청 {{.RequestedAt}}</dd>{{range .BusinessQuestions}}<dt>업무 사실 질문 {{.QuestionIndex}}</dt><dd>{{.Question}}</dd>{{if .Answered}}<dt>사용자 답변 (송신 승인 아님)</dt><dd>{{.Answer}}</dd>{{end}}{{end}}{{with .Final}}<dt>검증 주장</dt><dd>{{.Claim}}</dd><dt>가능한 정상 설명</dt><dd>{{.NormalExplanation}}</dd><dt>판정 근거</dt><dd>{{.Reason}}</dd><dt>판정 한계</dt><dd>{{.Limitations}}</dd><dt>수정 요청</dt><dd>{{.Remediation}}</dd><dt>수정 후 확인</dt><dd>{{.VerificationCriteria}}</dd>{{end}}{{if .InitialVerdict}}<dt>최초 자동 검증</dt><dd>{{.InitialVerdict}} · {{.InitialReason}}</dd>{{end}}{{range .Sources}}<dt>추가 감사 관찰</dt><dd>호출 {{.CallRef}} · 시도 {{.AttemptRef}} · digest {{.ObservationDigest}}</dd>{{end}}{{if .EarlierVerdict}}<dt>이전 유효 추가 검증</dt><dd>{{.EarlierVerdict}} · {{.EarlierReason}} · 요청 {{.EarlierRequestedAt}}{{if .EarlierSuperseded}} · 이후 추가 검증으로 현재 집계에서 제외{{end}}</dd>{{range .EarlierSources}}<dt>이전 감사 관찰</dt><dd>호출 {{.CallRef}} · 시도 {{.AttemptRef}} · digest {{.ObservationDigest}}</dd>{{end}}{{end}}{{end}}
 <dt>회차 / intent</dt><dd>{{if .Run}}{{.Run}}{{else}}회차 미기록{{end}} / {{if .IntentID}}{{.IntentID}}{{else}}intent 미기록{{end}}</dd><dt>관찰 시각</dt><dd>{{if .ObservedAt.IsZero}}미기록{{else}}{{.ObservedAt}}{{end}}</dd>

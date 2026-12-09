@@ -96,6 +96,7 @@ func (s *diagnosticProductSnapshot) addToReport(ctx context.Context, out *report
 		case oracle.Confirmed:
 			confirmation := report.DiagnosticProductConfirmation{
 				VerdictID: *row.VerdictID, ResourceType: *row.ResourceType, EvidenceCalls: *row.EvidenceCalls,
+				OracleReasons: append([]string(nil), row.OracleReasonCodes...),
 			}
 			if seal := row.EvidenceSeal; seal != nil && seal.Status == productEvidenceSealUnconfirmed && seal.Reason != nil {
 				confirmation.SealUnconfirmedReason = *seal.Reason

@@ -240,7 +240,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			rows = append(rows, []string{"원본 관찰 요청", e.OriginalRequest})
 		}
 		if e.Access != nil {
-			rows = append(rows, []string{"접근통제 분류", e.Access.Text()}, []string{"접근통제 검토 상태", e.AccessStateText()},
+			rows = append(rows, []string{"접근통제 분류", e.AccessShown().Text()}, []string{"접근통제 검토 상태", e.AccessStateText()},
 				[]string{"재현 요청", e.AccessSendText()})
 			if e.AccessReview != nil {
 				rows = append(rows, []string{"적용한 서비스 권한 규칙 (송신 승인·확정 아님)", e.AccessReview.PolicyText()})
