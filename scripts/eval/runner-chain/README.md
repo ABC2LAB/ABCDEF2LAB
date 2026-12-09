@@ -204,6 +204,11 @@ bash b/after.sh <vampi|crapi|nodegoat>
 - 시작 시각
 - 목적
 - 시작 전 검사 결과: 메모리·디스크를 어느 방식(`wsl_powershell_*` / `linux_*`)으로 읽었는지 포함
+- 우리(O) 이미지에만 있는 자원(`o_only_resources`): 원본(B) 이미지에는 없는 자원을 빌드 커밋 트리에서 읽어 적는다.
+  - 지금은 공개 JWT 서명 비밀 목록 하나다(`jwt_public_secret_list@<출처 고정 커밋 앞 8자>`).
+  - 근거는 `e2sandbox/reference_lists.go`가 있거나 `deploy/product/Dockerfile`이 그 목록을 받는 것이다. Dockerfile에 고정 커밋이 없으면 `@unpinned`로 적는다.
+  - 근거는 `o_only_resources_evidence`에 남는다. 둘 다 없으면 빈 목록이고, 빌드 커밋을 못 읽으면 시작하지 않는다.
+  - 원본(B) 회차는 `b/run.sh`가 세션 폴더에 `run-meta.json`을 쓴다. `side`는 `B`이고, 목록은 짝인 O 커밋 기준이다. `o_only_resources_in_run: false`라서 B 쪽엔 없다는 게 보인다.
 
 결과 폴더에는 대상 응답과 모델 기록이 들어 있다. 저장소에 올리지 않는다.
 
@@ -223,6 +228,7 @@ bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실�
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
+bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): 목록 파일·Dockerfile 고정 커밋별 값, 없으면 빈 목록, 못 읽는 커밋·잘못된 --side면 멈추고 파일 없음, B는 in_run false
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 
