@@ -10,8 +10,8 @@
       "assessment_reason": "e3_confirmed",
       "oracle_reasons": ["policy_deny_resolved", "read_subjects_member_verified", "object_anonymous_owner_data_exposed"],
       "shown": {"class": "anonymous_open", "direct_object_reference": false, "source": "program"},
-      "label": "소유자 전용 자원이 인증 없이 열림",
-      "text": "소유자 전용 자원이 인증 없이 열림 — 재현 검증 판정"
+      "label": "인증 없이 열림",
+      "text": "인증 없이 열림 — 재현 검증 판정"
     },
     {
       "name": "인증 없이 열림 의심(정책 내용 모름)",
@@ -20,8 +20,8 @@
       "assessment_reason": "e3_undecidable",
       "oracle_reasons": ["expected_access_unknown", "read_subjects_member_verified", "object_anonymous_owner_data_exposed"],
       "shown": {"class": "anonymous_open", "direct_object_reference": false, "source": "program"},
-      "label": "소유자 전용 자원이 인증 없이 열림",
-      "text": "소유자 전용 자원이 인증 없이 열림 — 재현 검증 판정"
+      "label": "인증 없이 열림",
+      "text": "인증 없이 열림 — 재현 검증 판정"
     },
     {
       "name": "교차 계정 확정은 BOLA 그대로",

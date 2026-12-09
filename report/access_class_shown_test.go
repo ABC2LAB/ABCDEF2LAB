@@ -144,6 +144,13 @@ func TestAccessClassShownTable(t *testing.T) {
 				if anonymous && strings.Contains(got, "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이") {
 					t.Errorf("%s가 인증 없이 열림 확정을 BOLA 딱지로 보임", name)
 				}
+				// 비교 방향 줄: 인증 없이 열림은 그리지 않고(#1218 재상님 확정), BOLA 결속(방향 기록 있음)은 그대로 그린다.
+				if want := base.Class == AccessClassBOLA && !anonymous; strings.Contains(got, "비교한 계정 방향") != want {
+					t.Errorf("%s의 비교한 계정 방향 줄: 있음=%t 기대=%t", name, !want, want)
+				}
+			}
+			if anonymous && (e.AccessDirectionText() != "" || e.AccessReview.DirectionText() == "") {
+				t.Fatal("인증 없이 열림 항목의 방향 기록을 지웠거나 줄을 그림")
 			}
 			// 제품 E③ 확정 집계(유형별)
 			product := accessReportFixture()
