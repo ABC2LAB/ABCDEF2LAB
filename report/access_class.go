@@ -96,6 +96,9 @@ type DiagnosticAccessReview struct {
 	// 객체 수준(bola)만: 비교 방향과 소유·교차 계정 라벨(결정안 §1). 이 칸이 생기기 전 실행·기능 수준은 셋 다 비어 있다.
 	ReadDirection                        string
 	OwnerAccountLabel, CrossAccountLabel string
+	// RolesSwapped는 읽기 기반 비교가 대상 응답의 소유자 칸을 보고 소유·교차 역할을 바꿨는지다(후보 162). 참이면 두 라벨은 바꾼
+	// 뒤 짝(실제로 비교한 짝)이다.
+	RolesSwapped bool
 }
 
 // 비교 방향(결정안 §1, e3contract.ReadDirection과 같은 닫힌 값).
@@ -110,7 +113,7 @@ var accessAccountLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 // directionValid는 비교 방향 칸이 분류에 맞는지다. 셋 다 비었거나(옛 행·기능 수준), 객체 수준에서 닫힌 방향과 서로 다른 두 라벨이다.
 func (r DiagnosticAccessReview) directionValid(class string) bool {
 	if r.ReadDirection == "" && r.OwnerAccountLabel == "" && r.CrossAccountLabel == "" {
-		return true
+		return !r.RolesSwapped
 	}
 	return r.Recorded && class == AccessClassBOLA &&
 		(r.ReadDirection == AccessReadDirectionDeclaration || r.ReadDirection == AccessReadDirectionObservation) &&
@@ -121,6 +124,16 @@ func (r DiagnosticAccessReview) directionValid(class string) bool {
 // DirectionText는 후속 검토가 비교한 계정 방향 한 줄이다(기록이 없으면 빈 문자열). 값 주인 기록은 역할을 고르는 데만 썼고 소유
 // 근거가 아니라는 점을 같이 적는다.
 func (r DiagnosticAccessReview) DirectionText() string {
+	if r.RolesSwapped {
+		// 바꾼 뒤에는 '원본 요청 URL 값의 주인' 같은 역할 고른 까닭이 거꾸로 되므로 적지 않는다. 소유는 바꾼 뒤 소유 계정의 응답
+		// 소유자 칸으로 다시 확인했다.
+		start := map[string]string{AccessReadDirectionDeclaration: "선언 방향", AccessReadDirectionObservation: "원본 관찰 방향"}[r.ReadDirection]
+		if start == "" {
+			return ""
+		}
+		return start + "에서 역할을 바꿈 · 소유 계정 " + r.OwnerAccountLabel + " · 교차 계정 " + r.CrossAccountLabel +
+			" · 처음 소유로 고른 계정의 응답 소유자 칸이 다른 계정이라 두 역할을 바꿔 다시 비교"
+	}
 	switch r.ReadDirection {
 	case AccessReadDirectionDeclaration:
 		return "선언 방향 · 소유 계정 " + r.OwnerAccountLabel + " · 교차 계정 " + r.CrossAccountLabel
