@@ -12,6 +12,14 @@ import (
 func TestFollowupAnonymousReadSendsOnlyWithoutCredentials(t *testing.T) {
 	e, origin, seen := followupProgramFixture(t)
 	e.cfg.TargetCredentialHeader = "X-Api-Key"
+	// 자격 헤더 이름 밖의 헤더로도 계정이 정해지는 설치가 있을 수 있다(대상별 세션 헤더). 그 계정으로 귀속되면 세션 없는 조회가 아니다.
+	resolve := e.cfg.ResolveSentAccount
+	e.cfg.ResolveSentAccount = func(h http.Header) string {
+		if h.Get("X-Session-Ref") == "synthetic" {
+			return "account-a"
+		}
+		return resolve(h)
+	}
 	if _, err := e.BeginProgramCall(t.Context(), ProgramFollowupAnonymousRead, "old-program"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("일반 프로그램 호출이 세션 없는 후속 조회를 엶: %v", err)
 	}
@@ -32,6 +40,7 @@ func TestFollowupAnonymousReadSendsOnlyWithoutCredentials(t *testing.T) {
 		"unbound cookie":    with("GET", "/allowed/item", "Cookie", "sid=other"),
 		"authorization":     with("GET", "/allowed/item", "Authorization", "Bearer synthetic"),
 		"target credential": with("GET", "/allowed/item", "X-Api-Key", "synthetic"),
+		"account header":    with("GET", "/allowed/item", "X-Session-Ref", "synthetic"),
 		"other path":        with("GET", "/allowed/other", "", ""),
 		"post":              with("POST", "/allowed/item", "", ""),
 	} {
