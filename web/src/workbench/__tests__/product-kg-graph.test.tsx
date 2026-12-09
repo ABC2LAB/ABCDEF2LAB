@@ -15,6 +15,7 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import {
+  PRODUCT_MAP_ANONYMOUS_OPEN_REASON,
   PRODUCT_MAP_ERROR_TEXT,
   type ProductAccessMap,
   type ProductMapCell,
@@ -149,6 +150,17 @@ describe("productKgGraph — 투영", () => {
     expect(g.edges[5].label).toBe("공유 선언");
     expect(g.edges.map((e) => e.label).join(" ")).not.toMatch(/성공|정상|통과|미검사/);
     expect(productKgGraph(parse(withRecordInvalid())).edges[1].label).toBe(PRODUCT_MAP_ERROR_TEXT.record_invalid);
+  });
+
+  it("인증 없이 열림 확정 칸은 판정 간선 그대로, 글만 '인증 없이 열림'(격자 딱지와 같음)", () => {
+    const map = parse(cases.completed);
+    const v = map.cells[1].verdict;
+    if (!v) throw new Error("golden completed cells[1] 판정 없음");
+    map.cells[1] = { ...map.cells[1], verdict: { ...v, oracleReasonCodes: [PRODUCT_MAP_ANONYMOUS_OPEN_REASON] } };
+    const g = productKgGraph(map);
+    expect(g.edges[1].kind).toBe("judged");
+    expect(g.edges[1].label).toBe("인증 없이 열림");
+    expect(productKgGraph(parse(cases.completed)).edges[1].label).toBe("취약 확정");
   });
 });
 

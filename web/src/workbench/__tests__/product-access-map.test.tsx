@@ -29,11 +29,16 @@ import { buildCellResolver, checkAccessMapResponse, mapApiAccessMap } from "@/li
 
 import {
   isProductAccessMapShapeError,
+  PRODUCT_MAP_ANONYMOUS_OPEN_REASON,
+  type ProductAccessMap,
   parseProductAccessMap,
   parseProductAccessMapFollowups,
+  productMapCellLabel,
+  productMapTally,
 } from "../live/productAccessMap";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { ProductAccessMapSection } from "../views/live/productAccessMapSection";
+import { ProductMapGrid } from "../views/live/productAccessMapView";
 import { AccessMapPanel } from "../views/live/UrlAccessMapLive";
 import golden from "./product-access-map.server-golden.json";
 
@@ -459,6 +464,56 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     render(<ProductAccessMapSection taskId="2" active={false} />);
     render(<ProductAccessMapSection taskId={null} active />);
     expect(apiFetch).not.toHaveBeenCalled();
+  });
+});
+
+// 인증 없이 열림(결정안 unauthenticated-owner-data-decision §3, 민준 결정 2026-12-09): B 칸은 확정(빨강) 그대로, 딱지만
+// '인증 없이 열림', 교차 확정 합계에서 빼고 따로 센다. 파서가 이 사유를 받는 건 #1226 몫이라 여기선 파싱한 지도를 고쳐 쓴다.
+describe("인증 없이 열림 확정 칸", () => {
+  /** completed 지도의 document B 칸(확정)을 인증 없이 열림 판정으로 바꾼 것. note B 칸(판정 불가)도 같은 사유를 달아 확정만 바뀌는지 본다. */
+  function anonymousMap(): ProductAccessMap {
+    const map = parse(cases.completed);
+    const reasons = ["policy_deny_resolved", "read_subjects_member_verified", PRODUCT_MAP_ANONYMOUS_OPEN_REASON];
+    for (const i of [1, 3]) {
+      const v = map.cells[i].verdict;
+      if (!v) throw new Error(`golden completed cells[${i}] 판정 없음`);
+      map.cells[i] = { ...map.cells[i], verdict: { ...v, oracleReasonCodes: reasons } };
+    }
+    return map;
+  }
+
+  it("합계: 교차 확정에서 빼고 '인증 없이 열림'으로 따로 세고, 확정이 아닌 칸·소유 칸은 그대로", () => {
+    const map = anonymousMap();
+    expect(map.cells.map(productMapTally)).toEqual([null, "anonymous_open", null, "undecidable", null, "na"]);
+    expect(map.cells.map(productMapCellLabel)).toEqual([
+      "소유 계정(선언) · 판정 대상 아님",
+      "인증 없이 열림",
+      "소유 계정(선언) · 판정 대상 아님",
+      "판정 불가",
+      "소유 계정(선언) · 판정 대상 아님",
+      "— (공유 선언)",
+    ]);
+    // 같은 사유 없는 확정은 취약 확정 그대로
+    const plain = parse(cases.completed);
+    expect(productMapTally(plain.cells[1])).toBe("confirmed");
+    expect(productMapCellLabel(plain.cells[1])).toBe("취약 확정");
+  });
+
+  it("격자: 칸은 확정 색 · 딱지 '인증 없이 열림', 합계 칩은 확정 대신 인증 없이 열림 1", () => {
+    render(<ProductMapGrid map={anonymousMap()} reload={null} />);
+    const table = screen.getByRole("table", { name: /제품 접근통제 격자/ });
+    const doc = within(table).getByRole("row", { name: /document/ });
+    const cell = doc.querySelector("[data-state='confirmed']");
+    expect(cell).toHaveTextContent("인증 없이 열림");
+    expect(cell).not.toHaveTextContent("취약 확정");
+    const counts = screen.getByTestId("product-map-counts");
+    expect([...counts.querySelectorAll("[data-tally]")].map((el) => el.getAttribute("data-tally"))).toEqual([
+      "anonymous_open",
+      "undecidable",
+      "na",
+    ]);
+    expect(counts.querySelector("[data-tally='anonymous_open']")).toHaveTextContent("인증 없이 열림 1");
+    expect(counts.querySelector("[data-tally='confirmed']")).toBeNull();
   });
 });
 
