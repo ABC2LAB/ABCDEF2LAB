@@ -3032,6 +3032,31 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(withStep).not.toContain("저장된 실행 관찰");
   });
 
+  it("취약점 상세: 요청 시도 · 응답 관찰은 상태 칸 바로 밑, 선택 검증 · 심각도 근거 · AI 분석은 그 아래 (사용자 12/09)", () => {
+    const view = render(
+      <FindingDetail e={{ ...candidate(1), severity: "high" }} host={null} taskId="42" onReload={noop} />,
+    );
+    const det = view.container.querySelector(`.${s.fdet}`) as HTMLElement;
+    const firstHead = (el: Element | undefined) => el?.querySelector("h3")?.textContent ?? null;
+    expect([...det.children].slice(0, 2).map(firstHead)).toEqual(["상태", "① 요청 시도 · 응답 관찰"]);
+    expect([...det.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "상태",
+      "① 요청 시도 · 응답 관찰",
+      "심각도 근거 · 모델 제안",
+      "② AI 분석",
+    ]);
+    // 다른 발견으로 바꿔 그리면 칸을 새로 그린다 — 옛 발견의 칸이 남아 쌓이지 않는다
+    view.rerender(<FindingDetail e={candidate(2)} host={null} taskId="42" onReload={noop} />);
+    view.rerender(<FindingDetail e={candidate(3)} host={null} taskId="42" onReload={noop} />);
+    expect([...det.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "상태",
+      "① 요청 시도 · 응답 관찰",
+      "② AI 분석",
+    ]);
+    expect(within(det).getAllByText("다른 계정 응답 후보")).toHaveLength(1);
+    view.unmount();
+  });
+
   it("PoC 문서: 코드 상자 울타리는 본문의 ` 줄보다 길게, 목록 줄 글의 줄바꿈은 띄어쓰기로", () => {
     const md = buildPocMarkdown([{ ...candidate(1), title: "줄\n바꿈", evidence: "a ```` b" }], {
       targetUrl: "https://target.example/",

@@ -11,7 +11,12 @@ import {
 } from "@/lib/diagnosis/remediation";
 
 import { clockOf } from "../live/map";
-import { DiagnosticEntrySections, pocCopyText, stepHeading } from "../views/live/DiagnosticEntrySections";
+import {
+  DiagnosticEntryRequests,
+  DiagnosticEntrySections,
+  pocCopyText,
+  stepHeading,
+} from "../views/live/DiagnosticEntrySections";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
@@ -97,9 +102,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(URL, "createObjectURL");
 });
+/** 오른쪽 패널(FindingDetail)처럼: 요청 칸(상태 칸 바로 밑에 따로 그림, 사용자 12/09) + 나머지 칸 */
+const renderPanel = (entry: RemediationEntry) =>
+  render(
+    <>
+      <DiagnosticEntryRequests task="42" entry={entry} />
+      <DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />
+    </>,
+  );
 it("shows two sections in order and never offers remediation generation or prompt copy (사용자 11/19)", () => {
   const e = fixture();
-  render(<DiagnosticEntrySections task="42" entry={e} onReload={vi.fn()} />);
+  renderPanel(e);
   expect(screen.getAllByRole("heading", { level: 3 }).map((x) => x.textContent?.[0])).toEqual(["①", "②"]);
   // 검증 방식 · 실행 · 단계별 근거 ID 같은 기록 값('기술 정보')은 화면에 두지 않는다(사용자 11/19 — 내부 사본에 남음)
   expect(screen.queryByText("기술 정보")).toBeNull();
@@ -135,7 +148,7 @@ it("fetches images only on explicit view and rejects a mismatched image hash", a
   const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
   Object.defineProperty(png, "arrayBuffer", { value: async () => new Uint8Array([137, 80, 78, 71]).buffer });
   vi.mocked(apiFetchBlob).mockResolvedValue(png);
-  render(<DiagnosticEntrySections task="42" entry={e} onReload={vi.fn()} />);
+  renderPanel(e);
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   expect(apiFetchBlob).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "검증된 증적 이미지 보기" }));
@@ -153,7 +166,7 @@ it("상세 보고는 Markdown 으로 그리되 원문 HTML · 링크 이동 · �
     report:
       "## 재현 요약\n\n- 계정 B로 [주문](https://outside.example/x) 조회\n\n![캡처](https://outside.example/a.png)\n\n<script>alert(1)</script><b>굵게</b>\n\nAuthorization: Bearer synthetic-private-token",
   };
-  render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
+  renderPanel(entry);
   const card = screen.getByRole("region", { name: "상세 보고" });
   expect(within(card).getByRole("heading", { name: "재현 요약" })).toBeInTheDocument();
   expect(within(card).getByRole("listitem")).toHaveTextContent("계정 B로 주문 조회");
@@ -177,7 +190,7 @@ it.each(
 )("상세 보고 복사는 파서가 푼 글도 가린다 — %s (#677 · #709 리뷰, #975)", async (_, report, secret) => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), report }} onReload={vi.fn()} />);
+  renderPanel({ ...fixture(), report });
   const card = screen.getByRole("region", { name: "상세 보고" });
   // 화면에는 그대로 보이고(DLP 폐기), 복사는 블록 · 표 줄 단위로 모아 가려 원문(엔티티)도 값도 클립보드로 나가지 않는다
   expect(card).toHaveTextContent(secret);
@@ -192,7 +205,7 @@ it("상세 보고 복사: 하위 목록이 있는 항목의 서식으로 나뉜 
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
   const report = "- **pass**word=synthetic-nested-report\n  - 하위 항목 token=synthetic-nested-child\n- 다음 항목";
-  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), report }} onReload={vi.fn()} />);
+  renderPanel({ ...fixture(), report });
   const card = screen.getByRole("region", { name: "상세 보고" });
   expect(card).toHaveTextContent("synthetic-nested-report");
   expect(card).toHaveTextContent("synthetic-nested-child");
@@ -237,10 +250,10 @@ it.each([
     report: "저장된 owner-read → cross-read 단계; Authorization: Bearer synthetic-private-token",
     truncated: true,
   };
-  render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
-  expect(screen.getByRole("heading", { name: "① AI 분석" })).toBeVisible();
-  // ② 는 E②가 기록한 시도와 관찰이며 미송신·응답 없음도 포함할 수 있다.
-  expect(screen.getByRole("heading", { name: "② 요청 시도 · 응답 관찰" })).toBeVisible();
+  renderPanel(entry);
+  expect(screen.getByRole("heading", { name: "② AI 분석" })).toBeVisible();
+  // ① 은 E②가 기록한 시도와 관찰이며 미송신·응답 없음도 포함할 수 있다.
+  expect(screen.getByRole("heading", { name: "① 요청 시도 · 응답 관찰" })).toBeVisible();
   expect(screen.queryByText(/① 확인된 취약점/)).not.toBeInTheDocument();
   // 상세 보고는 ARTEX 발견 상세처럼 카드에 펼쳐 둔다(높이를 묶은 상자) — 저장된 글 그대로 보인다
   expect(
@@ -256,8 +269,8 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   if (!step) throw new Error("fixture step");
   entry.outcome = "review";
   entry.steps = [{ ...step, path: "/api/me", observation: "전송 시도=false, HTTP 상태=0, 응답 완료=false" }];
-  const panel = render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
-  expect(screen.getByRole("heading", { name: "② 요청 시도 · 응답 관찰" })).toBeVisible();
+  const panel = renderPanel(entry);
+  expect(screen.getByRole("heading", { name: "① 요청 시도 · 응답 관찰" })).toBeVisible();
   expect(screen.getByRole("list", { name: "결과별 수" })).toHaveTextContent(/^결과 모름1$/);
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   const dialog = screen.getByRole("dialog", { name: "요청 보기" });
@@ -275,11 +288,11 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
 
 it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {
   const e = fixture();
-  const panel = render(<DiagnosticEntrySections task="42" entry={e} onReload={vi.fn()} />);
+  const panel = renderPanel(e);
   expect(screen.queryByRole("region", { name: "증거" })).toBeNull();
   expect(screen.queryByText("stored receipt")).toBeNull();
   panel.unmount();
-  render(<DiagnosticEntrySections task="42" entry={{ ...e, steps: [] }} onReload={vi.fn()} />);
+  renderPanel({ ...e, steps: [] });
   expect(within(screen.getByRole("region", { name: "증거" })).getByText("stored receipt")).toBeVisible();
   expect(screen.queryByRole("button", { name: "요청 보기" })).toBeNull();
 });
@@ -293,7 +306,7 @@ it("reports source load failure without presenting generated steps", () => {
     record: undefined,
     steps: [],
   };
-  render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
+  renderPanel(entry);
   expect(screen.getByRole("alert")).toHaveTextContent("근거 불러오기 실패");
   expect(screen.queryByRole("heading", { name: /요청 1/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /생성·저장/ })).toBeNull();
@@ -304,7 +317,7 @@ it("distinguishes missing current images from integrity failures", async () => {
   if (!entry.steps?.[0]) throw Error("fixture step");
   entry.steps[0].capture = { status: "captured", digest: "c".repeat(64), width: 4, height: 4 };
   vi.mocked(apiFetchBlob).mockRejectedValue(new ApiError(404, "missing"));
-  render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} />);
+  renderPanel(entry);
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   fireEvent.click(screen.getByRole("button", { name: "검증된 증적 이미지 보기" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("현재 회차에서 이미지를 찾지 못했습니다");
@@ -319,13 +332,7 @@ it("실행 단계 제목은 '요청 n' — 서버 기본 제목('저장된 실�
   const e = fixture();
   const step = e.steps?.[0];
   if (!step) throw new Error("fixture");
-  render(
-    <DiagnosticEntrySections
-      task="42"
-      entry={{ ...e, steps: [{ ...step, title: "저장된 실행 관찰 1" }] }}
-      onReload={vi.fn()}
-    />,
-  );
+  renderPanel({ ...e, steps: [{ ...step, title: "저장된 실행 관찰 1" }] });
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   const rows = within(screen.getByRole("navigation", { name: "요청 1개" })).getAllByRole("button");
   expect(rows).toHaveLength(1);

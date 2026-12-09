@@ -206,6 +206,59 @@ function BusinessRuleReviewBox({ task, entryId }: { task: string; entryId: strin
   );
 }
 
+/** 요청 단계 몸통: 근거 실패 · 잘림 안내 + 요청 요약([요청 보기]) 또는 단계 없음 안내. 오른쪽 패널의 요청 칸과 상세 페이지가 같이 쓴다 */
+function RequestSteps({ task, entry }: { task: string; entry: RemediationEntry }) {
+  // 요청 보기 창의 스크린샷 칸: 단계 · 캡처가 바뀌면 새로 그린다(앞 요청의 이미지 · 읽기 상태가 남지 않게)
+  const shot = (step: ReproductionStep) => (
+    <StoredScreenshot
+      key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
+      task={task}
+      entry={entry.entry_id}
+      step={step}
+    />
+  );
+  return (
+    <>
+      {entry.source_load_failed ? (
+        <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
+      ) : null}
+      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
+      {entry.steps?.length ? (
+        <FindingRequests task={task} entry={entry} shot={shot} />
+      ) : (
+        <p className={s.help}>구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.</p>
+      )}
+    </>
+  );
+}
+
+/** 증거 원문: 요청 단계가 없을 때만 칸에 둔다. 단계가 있으면 요청 보기 창이 요청마다 명령 · 응답(또는 원문)을 보인다 */
+function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
+  if (entry.steps?.length) return null;
+  return <pre className={cx(s.code, s.dbox)}>{entry.evidence || "저장된 증거 본문 없음"}</pre>;
+}
+
+/**
+ * 오른쪽 취약점 상세의 '① 요청 시도 · 응답 관찰' 칸. 부르는 쪽(FindingDetail)이 상태 칸 바로 밑에 둔다(사용자 12/09 — 보낸 요청 ·
+ * 받은 응답을 먼저 보게). E②의 요청 시도에는 거부된 미송신 시도도 포함된다. 응답이 없을 수 있으므로 송신·응답 완료를 단정하지 않는다
+ */
+export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
+  return (
+    <Isec>
+      <h3>① 요청 시도 · 응답 관찰</h3>
+      <RequestSteps task={task} entry={entry} />
+      {entry.steps?.length ? null : (
+        <section className={s.dcard} aria-label="증거">
+          <div className={s["dcard-h"]}>
+            <h4>증거 · 전송 통제 기록</h4>
+          </div>
+          <EvidenceRaw entry={entry} />
+        </section>
+      )}
+    </Isec>
+  );
+}
+
 export function DiagnosticEntrySections({
   task,
   entry,
@@ -216,7 +269,8 @@ export function DiagnosticEntrySections({
   /** 상세를 다시 읽기. 보안 조치 · AI 프롬프트 생성을 뺀 뒤로 이 부품은 쓰지 않는다(부르는 쪽 모양 유지) */
   onReload: () => void;
   /**
-   * panel = 오른쪽 취약점 상세(① AI 분석 · ② 요청 시도 · 응답 관찰).
+   * panel = 오른쪽 취약점 상세의 업무 규칙 검토 · ② AI 분석. '① 요청 시도 · 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
+   * 부르는 쪽이 상태 칸 바로 밑에 둔다(사용자 12/09).
    * page = 상세 보기 페이지, ARTEX 발견 상세 순서와 이름(요약 · 증거 / PoC · 상세 보고서, 사용자 11/17).
    * 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다(사용자 11/19 — AI 가 권고를 비워 두고 생성 버튼을 눌러야만 채워져 빈 칸만
    * 보였다). 서버 API(조치 생성 · 프롬프트 복사)와 내려받기 보고서는 그대로다
@@ -259,32 +313,6 @@ export function DiagnosticEntrySections({
       HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.
     </p>
   );
-  // 요청 보기 창의 스크린샷 칸: 단계 · 캡처가 바뀌면 새로 그린다(앞 요청의 이미지 · 읽기 상태가 남지 않게)
-  const shot = (step: ReproductionStep) => (
-    <StoredScreenshot
-      key={`${task}:${entry.entry_id}:${step.id}:${step.capture.digest ?? step.capture.status}`}
-      task={task}
-      entry={entry.entry_id}
-      step={step}
-    />
-  );
-  // 증거 원문: 요청 단계가 없을 때만 칸에 둔다. 단계가 있으면 요청 보기 창이 요청마다 명령 · 응답(또는 원문)을 보인다
-  const evidenceRaw = entry.steps?.length ? null : (
-    <pre className={cx(s.code, s.dbox)}>{entry.evidence || "저장된 증거 본문 없음"}</pre>
-  );
-  const steps = (
-    <>
-      {entry.source_load_failed ? (
-        <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
-      ) : null}
-      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
-      {entry.steps?.length ? (
-        <FindingRequests task={task} entry={entry} shot={shot} />
-      ) : (
-        <p className={s.help}>구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.</p>
-      )}
-    </>
-  );
   const reportCopy = (
     <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyReport()}>
       복사
@@ -307,8 +335,8 @@ export function DiagnosticEntrySections({
           <p className={s.help}>
             E②에 기록된 요청 시도와 응답 관찰입니다. 전송되지 않았거나 응답이 없는 시도도 포함될 수 있습니다.
           </p>
-          {steps}
-          {evidenceRaw}
+          <RequestSteps task={task} entry={entry} />
+          <EvidenceRaw entry={entry} />
           {/* 칸 맨 밑: 이 칸 내용(단계 · 요청 · 응답 증거)을 글로 복사 (사용자 11/18) */}
           <div className={s["poc-a"]}>
             <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyPoc()}>
@@ -346,7 +374,7 @@ export function DiagnosticEntrySections({
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
-        <h3>① AI 분석</h3>
+        <h3>② AI 분석</h3>
         <p>{entry.summary}</p>
         {entry.report ? (
           <section className={s.dcard} aria-label="상세 보고">
@@ -362,19 +390,6 @@ export function DiagnosticEntrySections({
         ) : null}
         {truncNote}
         {e3Help}
-      </Isec>
-      <Isec>
-        {/* E②의 요청 시도에는 거부된 미송신 시도도 포함된다. 응답이 없을 수 있으므로 송신·응답 완료를 단정하지 않는다. */}
-        <h3>② 요청 시도 · 응답 관찰</h3>
-        {steps}
-        {evidenceRaw ? (
-          <section className={s.dcard} aria-label="증거">
-            <div className={s["dcard-h"]}>
-              <h4>증거 · 전송 통제 기록</h4>
-            </div>
-            {evidenceRaw}
-          </section>
-        ) : null}
       </Isec>
     </>
   );
