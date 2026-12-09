@@ -132,7 +132,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 		long := strings.Repeat("가", coverageMaxReasonBytes)
 		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]}]}`)
-		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable reasons were longer than 300 bytes and were cut") {
+		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes and were cut") {
 			t.Fatalf("long reason: err=%v %s", isErr, text)
 		}
 		got := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0].NotApplicable
@@ -640,8 +640,13 @@ func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
 	open("no coverage", "2 of 2 endpoint assets")
 	open("no coverage again", "asset "+strconv.FormatInt(f.read, 10)+" GET /api/items/42 (missing: injection")
 	f.record(t, []map[string]any{
-		{"asset_ids": []int64{f.read}, "tried": []string{"injection"}, "not_applicable": allKindsExcept("injection")},
+		{"asset_ids": []int64{f.read}, "tried": []string{"injection"}, "not_applicable": allKindsExcept("injection", "mass_assignment"),
+			"untested": []coverageNotApplicable{{Kinds: []string{"mass_assignment"}, Reason: "not yet tried"}}},
 		{"asset_ids": []int64{f.static}, "tried": []string{}, "not_applicable": allKindsExcept()},
+	})
+	open("untested does not close", "missing: mass_assignment")
+	f.record(t, []map[string]any{
+		{"asset_ids": []int64{f.read}, "tried": []string{"mass_assignment"}, "not_applicable": allKindsExcept("mass_assignment")},
 	})
 	open("tried without request", "recorded as tried, but this run's request records show no diagnostic request")
 	open("tried without request again", "recorded as tried")

@@ -371,7 +371,8 @@ KINDS = ["kind_a", "known_versions", "kind_c"]  # 제품 enum 대신 쓰는 시�
 COVERAGE_SCHEMA = {"entries": {"type": "array", "items": {"type": "object", "properties": {
     "asset_ids": {"type": "array", "items": {"type": "integer"}},
     "tried": {"type": "array", "items": {"type": "string", "enum": KINDS}},
-    "not_applicable": {"type": "array", "items": {"type": "object"}}}}}}
+    "not_applicable": {"type": "array", "items": {"type": "object"}},
+    "untested": {"type": "array", "items": {"type": "object"}}}}}}
 
 
 def call_turn(name: str, arguments: dict, result: str) -> list[dict]:
@@ -445,13 +446,35 @@ class TestCoverageRecord(unittest.TestCase):
         second = script.decide(self.worker(script, inserted))
         self.assertEqual(second, (COVERAGE_TOOL, {"entries": [{
             "asset_ids": [41, 42], "tried": ["known_versions"],
-            "not_applicable": [{"kinds": ["kind_a", "kind_c"], "reason": COVERAGE_REASON}]}]}))
-        recorded = call_turn(COVERAGE_TOOL, second[1], "coverage recorded for 2 endpoint assets (fact 9); 0 of 2 ...")
+            "untested": [{"kinds": ["kind_a", "kind_c"], "reason": COVERAGE_REASON}]}]}))
+        recorded = call_turn(COVERAGE_TOOL, second[1], "coverage recorded for 2 endpoint assets (fact 9); 2 of 2 ...")
         self.assertEqual(script.decide(self.worker(script, inserted, recorded))[0], FACT_TOOL)
         self.assertEqual((len(script.coverage_pending), len(script.coverage_done), script.coverage_failed), (0, 1, set()))
         fact = call_turn(FACT_TOOL, {}, "ok")
         self.assertIsNone(script.decide(self.worker(script, inserted, recorded, fact)))  # 대화마다 한 번
         self.assertEqual(len(script.coverage_done), 1)
+
+    def test_planner_retries_coverage_refusal_until_unresolved(self):
+        script = self.script()
+        script.coverage_done.add("worker")
+        script.command_results = {("given", i): (command, True) for i, command in enumerate(script.plan["commands"])}
+        body = conversation(*self.PLANNER, turns=[(GOALS_TOOL, GOALS), (FACTS_TOOL, FACTS)])
+        name, args = script.decide(body)
+        self.assertEqual((name, args["goal_id"]), (PROVE_TOOL, 3))
+        for attempt in range(1, 4):
+            result = "prove_goal refused for the other-vulnerability-types goal: missing kinds"
+            if attempt == 3:
+                result += "; closed goal 3 as unresolved"
+            body["messages"].extend(call_turn(PROVE_TOOL, args, result))
+            self.assertEqual(script.decide(body), (GOALS_TOOL, {}))
+            body["messages"].extend(call_turn(GOALS_TOOL, {}, GOALS))
+            self.assertEqual(script.decide(body), (FACTS_TOOL, {"limit": 1}))
+            body["messages"].extend(call_turn(FACTS_TOOL, {}, FACTS))
+            name, args = script.decide(body)
+            if attempt < 3:
+                self.assertEqual((name, args["goal_id"]), (PROVE_TOOL, 3))
+            else:
+                self.assertEqual((name, args["goal_id"]), (PROVE_TOOL, 5))
 
     def test_worker_without_the_coverage_tool_only_records_the_fact(self):
         # 원본·#1240 전 제품: Worker 도구에 record_coverage가 없으면 자산을 넣지 않고 예전처럼 사실만 남긴다
