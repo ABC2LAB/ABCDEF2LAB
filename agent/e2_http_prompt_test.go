@@ -211,10 +211,14 @@ func TestE2HTTPGuidanceSubmitsSignalsWithoutFullTrigger(t *testing.T) {
 		"responses revealed whether a user name exists",
 		"what was not shown and a plausible normal explanation",
 		"with no such signal in any response, is not a candidate",
+		"A version or fingerprint match alone is not evidence of exploitation",
 	} {
 		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
 			t.Fatalf("진단 지침에 %q 없음", want)
 		}
+	}
+	if strings.Contains(e2HTTPDiagnosticPrompt, "or the application revealed a component version with a known vulnerability") {
+		t.Fatal("버전 일치만으로 후보를 내는 문장이 남음")
 	}
 	if strings.Contains(e2HTTPDiagnosticPrompt, "If you suspect an issue but could not trigger it, record an inferred fact instead") {
 		t.Fatal("못 터뜨린 신호를 후보에서 빼는 옛 문장이 남음")
