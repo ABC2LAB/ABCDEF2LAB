@@ -182,3 +182,17 @@ func TestAccessClassAnonymousOpenNotABinding(t *testing.T) {
 		t.Fatal("보이는 분류로 적용 정책 검사가 통과함")
 	}
 }
+
+// e3/v1이 아닌 판정 근거 시도에 붙은 결과 사유로는 보이는 분류를 바꾸지 않는다(Prepare가 그런 입력을 거부하지만, AccessShown은
+// 준비 전 항목에도 불린다).
+func TestAccessShownOnlyFromAccessReviewResult(t *testing.T) {
+	base := DiagnosticAccessClass{Class: AccessClassBOLA, DirectObjectReference: true, Source: AccessClassFromProgram}
+	result := &DiagnosticAccessResult{OracleValue: "confirmed", TargetObserved: true, TargetSent: true,
+		OracleReasons: []string{AccessAnonymousOpenReason}, ProductReasons: []string{}}
+	for method, want := range map[string]string{"e3/v1": AccessClassAnonymousOpen, "selected/llm-v1": AccessClassBOLA} {
+		e := DiagnosticEntry{Access: &base, LatestVerification: &DiagnosticLatestVerification{Method: method, AccessResult: result}}
+		if got := e.AccessShown(); got == nil || got.Class != want {
+			t.Fatalf("%s: 보이는 분류 = %+v, 기대 %s", method, got, want)
+		}
+	}
+}
