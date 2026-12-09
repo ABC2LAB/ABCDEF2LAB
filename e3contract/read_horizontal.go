@@ -258,6 +258,8 @@ type readHorizontal struct {
 	run
 	rin   ReadInput
 	rdeps ReadDeps
+	// swapped는 소유 조회 응답의 소유자 칸이 교차 계정 신원이라 두 역할을 바꿨는지다. 한 번만 바꾼다(swapRoles).
+	swapped bool
 }
 
 // RunReadHorizontal은 읽기 기반 비교 한 회를 돈다. 순서: 조건 → 정책 동결본 대조(종류·소유자 칸·조회 틀) → 표식 등록(E² 결속
@@ -416,21 +418,10 @@ func (h *readHorizontal) compare(ctx context.Context) Verdict {
 	if reason != "" {
 		return h.verdict(subjects, oracle.StateUnknown, facts, evidence, reason)
 	}
-	owner, reason := h.objectRead(ctx, RoleOwner, h.rin.Owner.Label)
-	if h.integrity != "" {
-		return Verdict{}
+	owner, stop, done := h.ownerRead(ctx, &subjects, &facts, &evidence)
+	if done {
+		return stop
 	}
-	if owner.Ref.valid() {
-		evidence = append(evidence, owner.Ref)
-	}
-	if reason != "" {
-		if reason == ReasonRequestResultUnknown {
-			reason = ReasonOwnerObjectUnusable
-		}
-		return h.verdict(subjects, oracle.StateUnknown, facts, evidence, reason)
-	}
-	facts.OwnerNormal = adminNormal(owner)
-	facts.Ownership = ownerIs(owner, subjects.owner)
 	if facts.OwnerNormal != oracle.StateYes || facts.Ownership != oracle.StateYes {
 		// A 정상 관찰·소유 근거가 없으면 B 조회를 보내지 않는다(요청 최소화, A 소유가 아닌 객체를 A·B 수평으로 비교하지 않는다).
 		return h.verdict(subjects, oracle.StateUnknown, facts, evidence, "")
@@ -503,6 +494,57 @@ func (h *readHorizontal) compare(ctx context.Context) Verdict {
 	}
 	facts.AuditComplete = oracle.StateYes
 	return h.verdict(subjects, bound, facts, evidence, reason)
+}
+
+// ownerRead는 소유 조회를 보내고 소유 사실을 채운다. 대상이 적은 소유자가 교차 계정이면 역할을 바꿔(swapRoles) 새 소유
+// 계정으로 한 번 더 읽는다. 다시 읽기는 역할을 바꾸지 못하는 readOwnerOnce로만 해서, 바꾸기는 구조상 한 번이고 소유 조회는 많아야
+// 두 번이다(대상이 읽을 때마다 소유자 칸을 상대 계정으로 적어도 끝난다). done이 참이면 그 판정(무결성 실패면 빈 판정)으로 끝낸다.
+func (h *readHorizontal) ownerRead(ctx context.Context, s *readSubjects, facts *oracle.ReadFacts, evidence *[]CallRef) (Observation, Verdict, bool) {
+	owner, stop, done := h.readOwnerOnce(ctx, *s, facts, evidence)
+	if done || !h.swapRoles(owner, s) {
+		return owner, stop, done
+	}
+	return h.readOwnerOnce(ctx, *s, facts, evidence)
+}
+
+// readOwnerOnce는 지금 소유 계정으로 객체를 한 번 읽는다. 역할은 바꾸지 않는다.
+func (h *readHorizontal) readOwnerOnce(ctx context.Context, s readSubjects, facts *oracle.ReadFacts, evidence *[]CallRef) (Observation, Verdict, bool) {
+	owner, reason := h.objectRead(ctx, RoleOwner, h.rin.Owner.Label)
+	if h.integrity != "" {
+		return owner, Verdict{}, true
+	}
+	if owner.Ref.valid() {
+		*evidence = append(*evidence, owner.Ref)
+	}
+	if reason != "" {
+		if reason == ReasonRequestResultUnknown {
+			reason = ReasonOwnerObjectUnusable
+		}
+		return owner, h.verdict(s, oracle.StateUnknown, *facts, *evidence, reason), true
+	}
+	facts.OwnerNormal = adminNormal(owner)
+	facts.Ownership = ownerIs(owner, s.owner)
+	return owner, Verdict{}, false
+}
+
+// swapRoles는 소유 조회 응답의 소유자 칸이 교차 계정 신원과 같으면 두 역할을 바꾼다(후보 162, 민준 2026-12-09). 원본 관찰을
+// 고를 때 객체가 누구 것인지 모르면(값 주인 기록 없는 claimed_request 등) 선언 방향대로 A를 소유로 두는데, 대상이 적은 소유자가 B면
+// 그 객체는 B 것이고 A 조회는 교차 조회였다. 그때 B로 소유 조회를 다시 보내고 A를 교차로 비교한다(A 조회를 교차 근거로 다시 쓰지
+// 않는다 — 소유 근거가 먼저 확인돼야 교차 비교를 보낸다는 순서를 지킨다). 확정 조건(소유자 칸·같은 소유자 전용 데이터·세션 없음
+// 대조)은 그대로다. 한 번만 바꾼다(ownerRead가 구조로 지킨다). 소유자 전용 데이터가 든 정상 응답이 아니거나 소유자 칸이 교차
+// 신원과 같지 않으면 바꾸지 않는다(지금처럼 판단 불가). 두 신원은 신원 단계에서 서로 다르다고 확인됐으므로(같으면
+// subjects_identical로 이미 끝남) 소유자 칸이 교차 신원과 같으면 소유 신원과는 다르다.
+func (h *readHorizontal) swapRoles(owner Observation, s *readSubjects) bool {
+	if adminNormal(owner) != oracle.StateYes || ownerIs(owner, s.cross) != oracle.StateYes {
+		return false
+	}
+	h.swapped = true
+	h.rin.Owner, h.rin.Cross = h.rin.Cross, h.rin.Owner
+	s.owner, s.cross = s.cross, s.owner
+	if h.rdeps.Logger != nil {
+		h.rdeps.Logger.Info("E③ 읽기 기반 비교: 대상 응답의 소유자 칸이 교차 계정이라 역할을 바꿈", "candidate", h.rin.Candidate.Ref)
+	}
+	return true
 }
 
 // identities는 A·B 신원을 확인한다. 실패하면 객체 조회를 보내지 않는다.
@@ -656,7 +698,7 @@ func (h *readHorizontal) verdict(s readSubjects, bound oracle.CheckState, facts 
 	}
 	out := oracle.EvaluateRead(c, observedAt)
 	verdict := Verdict{ResourceType: h.rin.Object.ResourceType, Value: out.Value, PolicyCheck: out.PolicyCheck,
-		TargetObserved: h.targetObserved, TargetSent: h.sentIn(evidence),
+		TargetObserved: h.targetObserved, TargetSent: h.sentIn(evidence), ReadRolesSwapped: h.swapped,
 		IdentityCheck: out.IdentityCheck, DataCheck: out.DataCheck, OracleReasons: out.ReasonCodes,
 		ProductReasons: []ProductReason{}, CandidateRefs: []string{h.rin.Candidate.Ref}, Evidence: evidence,
 		ObservedAt: observedAt.UTC()}

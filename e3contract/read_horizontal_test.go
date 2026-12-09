@@ -130,8 +130,9 @@ func TestReadHorizontalCounterexamples(t *testing.T) {
 		// B가 거부되면 접근 거부 관찰이다(취약점 없음 확정 아님). 세션 없음 대조는 보내지 않는다.
 		"cross denied": {func(f *readFixture) { f.fake.Behaviors[cross] = e3fake.Behavior{Status: 403, Normal: oracle.StateNo} },
 			oracle.ReasonObjectAccessDenied, false, true},
-		// 대상이 적은 소유자가 B다: A 소유 객체가 아니므로 B 조회를 보내지 않는다.
-		"object owned by cross": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Data: "addr-b", OwnerID: "user-b"} },
+		// 대상이 적은 소유자가 A도 B도 아니다: 비교할 수 있는 계정의 객체가 아니므로 B 조회를 보내지 않는다(소유자 칸이 B면 역할을
+		// 바꿔 다시 비교한다 — read_horizontal_swap_test.go).
+		"object owned by third account": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Data: "addr-c", OwnerID: "user-c"} },
 			oracle.ReasonObjectOwnershipUnverified, true, true},
 		// 소유자 칸을 읽지 못하면 소유를 추측하지 않는다.
 		"owner field missing": {func(f *readFixture) { f.fake.Behaviors[owner] = e3fake.Behavior{Data: "addr-a"} },
@@ -220,8 +221,8 @@ func TestReadHorizontalTargetSentFromEvidence(t *testing.T) {
 		reason         oracle.JudgeReason
 	}{
 		{"cross_observed", nil, true, true, oracle.ReasonObjectOwnerDataExposed},
-		// 소유 계정 조회는 보냈지만 대상이 적은 소유자가 소유 계정이 아니다: 교차 조회 없이 멈춘다.
-		{"stopped_at_ownership", map[e3fake.Key]e3fake.Behavior{owner: {Data: "addr-b", OwnerID: "user-b"}}, false, true,
+		// 소유 계정 조회는 보냈지만 대상이 적은 소유자가 어느 계정도 아니다: 교차 조회 없이 멈춘다.
+		{"stopped_at_ownership", map[e3fake.Key]e3fake.Behavior{owner: {Data: "addr-c", OwnerID: "user-c"}}, false, true,
 			oracle.ReasonObjectOwnershipUnverified},
 		{"nothing_sent", map[e3fake.Key]e3fake.Behavior{idOwner: denied, idCross: denied}, false, false, ""},
 	} {
