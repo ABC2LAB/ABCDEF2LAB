@@ -1334,7 +1334,7 @@ func e2HTTPSessionLines(sessions map[string]http.Header) string {
 	}
 	sort.Strings(labels)
 	var b strings.Builder
-	b.WriteString("\n\nTest account sessions (owned, disposable test accounts already logged in by the host). To act as an account, send its header yourself on requests to the approved origin; switch headers to compare what each account can access. Never send these headers to any other host, and do not try to log in or change passwords yourself. If an account's session stops working, call refresh_session with its label.\n")
+	b.WriteString("\n\nTest account sessions (owned, disposable test accounts already logged in by the host). To act as an account, send its header yourself on requests to the approved origin; switch headers to compare what each account can access. " + e2HTTPSelfCreatedAccounts + "Never send these headers to any other host, and do not try to log in or change passwords yourself. If an account's session stops working, call refresh_session with its label.\n")
 	for _, label := range labels {
 		names := make([]string, 0, len(sessions[label]))
 		for name := range sessions[label] {
@@ -1352,6 +1352,12 @@ func e2HTTPSessionLines(sessions map[string]http.Header) string {
 
 // e2HTTPCredentialLines는 등록 계정 자격 줄이다(사용자 결정 2026-11-26: 모델이 직접 로그인한다). 계정마다 라벨·아이디·
 // 비밀번호를 준다. 대상의 로그인 방식(경로·칸 이름·세션 자리)은 모델이 대상에서 찾는다(앱별 값을 코드에 넣지 않는다).
+// e2HTTPSelfCreatedAccounts는 Worker 계정 안내에 붙는 문장이다. E②는 등록 계정 세션만 그 계정으로 귀속하고, 모델이 회차
+// 중에 직접 가입한 계정의 세션은 세션 없는 요청으로 기록한다(e2proxy diagnostic.go: RequestAccountRef가 비면 anonymous). 그
+// 응답에 처음 나온 값은 근거 아님으로 굳어 교차 계정 근거가 되지 못한다. 12/9 흐름 확인 체인 NodeGoat: Worker가 새 계정을
+// 만들어 그 계정을 값 주인으로 IDOR 증명을 두 번 시도했고 둘 다 거절됐다(그 회차 등록 계정에 묶이지 않은 쿠키 요청 30건).
+const e2HTTPSelfCreatedAccounts = "Only these accounts count as test accounts in this run's records: requests with the session of an account you sign up yourself are recorded as requests without a session, so compare accounts with these, not self-created ones. Values first seen in responses to the session of an account signed up during the run never count as evidence, even if a registered account sees them later. "
+
 // 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다(CLAUDE.md 절대규칙 1·3). 라벨 순서로 고정한다. 없으면 빈 문자열이다.
 func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	if len(credentials) == 0 {
@@ -1360,7 +1366,7 @@ func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	sorted := append([]E2HTTPAccountCredential(nil), credentials...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Label < sorted[j].Label })
 	var b strings.Builder
-	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
+	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. " + e2HTTPSelfCreatedAccounts + "If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
 	if accountRolesStated(sorted) {
 		b.WriteString(e2HTTPAccountRoles + "\n")
 	}
