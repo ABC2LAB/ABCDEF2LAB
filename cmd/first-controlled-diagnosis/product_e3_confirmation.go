@@ -22,6 +22,7 @@ import (
 	"github.com/Autumn-27/artex/e3contract"
 	"github.com/Autumn-27/artex/e3contract/e3v3"
 	"github.com/Autumn-27/artex/e3contract/e3v3/e2live"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -262,6 +263,21 @@ func readPlanAccounts(declOwner, declCross e3contract.Account, plan *accessRevie
 	return e3contract.Account{}, e3contract.Account{}
 }
 
+// readReviewInput은 읽기 기반 비교 입력이다. 결속·정책 기간·시간 상한은 회차 입력에서, 계정 방향·객체·후보·적용 정책은 계획에서 온다.
+func readReviewInput(base e3contract.Input, plan *accessReviewPlan) e3contract.ReadInput {
+	owner, cross := readPlanAccounts(base.Owner, base.Cross, plan)
+	in := e3contract.ReadInput{Binding: base.Binding, TargetRef: base.TargetRef, Owner: owner, Cross: cross, Direction: plan.direction,
+		Object: plan.object, Candidate: plan.candidate, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil,
+		RequestTimeout: base.RequestTimeout,
+		// "인증 없이 열림" 확정은 운영자가 그 경로에 직접 소유자 전용이라고 답했을 때만이다(선언 재사용이면 거짓, 결정안 §3-4).
+		PolicyOperatorStated: plan.applied.PolicyOrigin == report.AccessPolicyOriginOperator && plan.applied.PolicyChoice == "owner_only"}
+	if base.AdmittedTypes < 1 {
+		// 확정 몫을 받지 못했다(confirmation_share_unavailable로 요청 없이 꺼진다).
+		in.RequestTimeout = 0
+	}
+	return in
+}
+
 // confirmRead는 객체 수준 후보 하나의 읽기 기반 수평 비교(R1, 계약 selected-access-review §4-1)를 한 번 돌고 결과를 돌려준다.
 // 결속·정책 기간·확정 몫·A·B 계정(동결 선언의 라벨, 결속 역할, 인증·학습 로그인 결과)은 표식 수평 확정과 같은 회차 기록에서 읽는다.
 // 표식 생성·쓰기가 없으므로 쓰기 기록을 남기지 않는다. 결과 파일·판정 저장은 confirm과 같다.
@@ -270,14 +286,7 @@ func (c *productE3Confirmation) confirmRead(ctx context.Context, taskID string, 
 		return e3contract.RunResult{}, errors.New("e3_read_plan_invalid")
 	}
 	base, share := c.input(taskID)
-	owner, cross := readPlanAccounts(base.Owner, base.Cross, plan)
-	in := e3contract.ReadInput{Binding: base.Binding, TargetRef: base.TargetRef, Owner: owner, Cross: cross, Direction: plan.direction,
-		Object: plan.object, Candidate: plan.candidate, PolicyValidFrom: base.PolicyValidFrom, PolicyValidUntil: base.PolicyValidUntil,
-		RequestTimeout: base.RequestTimeout}
-	if base.AdmittedTypes < 1 {
-		// 확정 몫을 받지 못했다(confirmation_share_unavailable로 요청 없이 꺼진다).
-		in.RequestTimeout = 0
-	}
+	in := readReviewInput(base, plan)
 	confirmCtx := ctx
 	if share > 0 {
 		var cancel context.CancelFunc
