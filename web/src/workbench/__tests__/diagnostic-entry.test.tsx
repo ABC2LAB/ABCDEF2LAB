@@ -220,6 +220,17 @@ it("숫자 상태코드·영문 뒤의 해석 문장은 패널에서 제외하�
   expect(sec).not.toHaveTextContent("이는 접근통제 부재를 뜻한다.");
 });
 
+it("번호 목록의 번호는 관찰 문장에서 떼지 않는다", () => {
+  const summary = "1. 로그인했다. 2. 조회했다. 이는 문제다.";
+  expect(summarySentences(summary)).toEqual(["1. 로그인했다.", "2. 조회했다.", "이는 문제다."]);
+  renderPanel({ ...fixture(), summary });
+  const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
+  expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
+    "1. 로그인했다.",
+    "2. 조회했다.",
+  ]);
+});
+
 it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, E③ 안내는 제목 옆 (?) 안에 (사용자 12/09)", () => {
   const summary =
     "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";

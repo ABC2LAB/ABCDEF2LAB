@@ -270,6 +270,8 @@ export function summarySentences(text: string): string[] {
     const before = text.slice(start, boundary.index).trim();
     if (boundary[0][0] !== "\n") {
       if (!/[가-힣)\]"'’”0-9A-Za-z]\.$/.test(before)) continue;
+      // 문장 첫머리의 번호 목록(1. 내용)은 번호만 따로 떼지 않는다.
+      if (/^\d{1,2}\.$/.test(before)) continue;
       // 3.11.15 · Python/3.11.15 · v1. 같은 판본 표기는 다음 글과 한 문장으로 둔다.
       const token = /([^\s]+)\.$/.exec(before)?.[1] ?? "";
       if (/^(?:v\d+|\d+(?:\.\d+)+|[^\s]+\/\d+(?:\.\d+)+)$/i.test(token)) continue;
