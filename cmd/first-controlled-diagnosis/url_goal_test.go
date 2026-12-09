@@ -304,9 +304,9 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 		accounts []string
 		classes  []string
 	}{
-		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", ""}},
-		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", ""}},
-		{"no-accounts", nil, []string{""}},
+		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes}},
+		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes}},
+		{"no-accounts", nil, []string{agent.GoalClassOtherTypes}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goals := urlDiagnosisGoalSpecs(tc.accounts)
@@ -345,7 +345,7 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalAccessControlTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalIDORTested) {
 						t.Fatalf("access control goal lost its tested condition: %q", g.Text)
 					}
-				default:
+				case agent.GoalClassOtherTypes:
 					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
 						t.Fatalf("other-type goal: %q", g.Text)
@@ -354,10 +354,14 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalOtherTypesCoverage+" "+goalMetWithoutFinding) || strings.Contains(common, goalOtherTypesCoverage) {
 						t.Fatalf("other-type goal coverage list: %q", g.Text)
 					}
-					// 이 목표는 모델 판단으로 닫히므로, 표면별 유형 시도·해당 없음 이유를 적은 fact로만 증명하게 한다(최민준 리뷰 2026-12-09).
-					if !strings.Contains(g.Text, "Prove this goal only with a fact that lists each discovered input and endpoint with the kinds tried on it and, for each kind not tried, why it does not apply") {
+					// prove_goal은 이 목표를 시험 범위 기록·E② 전송 기록으로 확인한 뒤에만 받는다(최민준 리뷰 2026-12-09, 작업 54).
+					// 목표 문장은 그 확인과 같은 조건을 말해야 한다.
+					if !strings.Contains(g.Text, goalOtherTypesClosure) || !strings.Contains(g.Text, "record_coverage covers every endpoint asset") ||
+						!strings.Contains(g.Text, "an endpoint recorded as tried needs a request in this run") {
 						t.Fatalf("other-type goal closure: %q", g.Text)
 					}
+				default:
+					t.Fatalf("unexpected goal class %q", g.VulnClass)
 				}
 			}
 			if !slices.Equal(classes, tc.classes) {
