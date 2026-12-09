@@ -76,8 +76,9 @@ func TestLateAttributionBoundedUnderLargeResponses(t *testing.T) {
 			accounts.install(&cfg)
 			e, call := coreOpen(t, cfg)
 			baseHeap, baseRoutines := heapInUse(), runtime.NumGoroutine()
+			attempts := make([]string, tc.sent+1)
 			for i := 1; i <= tc.sent; i++ {
-				lateSend(t, call, fmt.Sprintf("%s/allowed/big?n=%d", target.URL, 5500+i), "token-a")
+				attempts[i] = lateSend(t, call, fmt.Sprintf("%s/allowed/big?n=%d", target.URL, 5500+i), "token-a")
 			}
 			deferred, keys, _ := lateDeferredState(e)
 			// 기다리는 요청마다 URL·응답 값 키를 든다(키 수가 크기 상한에 들어감).
@@ -95,6 +96,36 @@ func TestLateAttributionBoundedUnderLargeResponses(t *testing.T) {
 				accounts.set("token-a", tc.resolve)
 			}
 			waitDeferredDrained(t, e)
+			// 관찰의 계정 칸: 확인되면 남아 있던 요청만 A로 고쳐지고, 밀려난 요청은 미귀속 그대로다(#1230 이동찬 P2).
+			wantLast := ""
+			if tc.resolve == "confirmed" {
+				wantLast = refA
+			}
+			// 호출 관찰은 앞쪽 일부만 남으므로(ObservationsTruncated) 남은 관찰마다 밀려났는지(앞 sent−64건)로 기대를 정한다.
+			index := map[string]int{}
+			for i, a := range attempts {
+				index[a] = i
+			}
+			evictedSeen, keptSeen := 0, 0
+			for _, o := range call.Result().Observations {
+				i, ok := index[o.AttemptRef]
+				if !ok || i == 0 {
+					continue
+				}
+				want := wantLast
+				if i <= tc.sent-MaxDeferredAttributions {
+					want = ""
+					evictedSeen++
+				} else {
+					keptSeen++
+				}
+				if o.RequestAccountRef != want {
+					t.Fatalf("요청 %d의 관찰 계정 %q, 기대 %q(앞 %d건은 밀려남)", i, o.RequestAccountRef, want, tc.sent-MaxDeferredAttributions)
+				}
+			}
+			if tc.resolve != "" && (evictedSeen == 0 || keptSeen == 0) {
+				t.Fatalf("시험 전제: 밀려난 관찰 %d·남은 관찰 %d", evictedSeen, keptSeen)
+			}
 			next := coreNextCall(t, e)
 			bRefs := func(n int) []string {
 				b := lateSend(t, next, fmt.Sprintf("%s/allowed/items/it-%d", target.URL, 5500+n), "token-b")

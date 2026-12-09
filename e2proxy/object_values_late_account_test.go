@@ -410,7 +410,8 @@ func TestEvictedDeferralStaysUnattributedAfterConfirm(t *testing.T) {
 	if _, ok := m.refsForAttempt("attempt-old"); !ok {
 		t.Fatal("밀려난 요청을 그 자리에서 기억하지 않음")
 	}
-	if m.settleDeferred(d, "ref-a") {
+	recorded := m.nextID
+	if m.settleDeferred(d, "ref-a") || m.nextID != recorded {
 		t.Fatal("밀려난 요청을 확인 뒤 다시 기억함")
 	}
 	if refs := m.crossAccountRefs(testDeferOrigin, []string{"it-1"}, "ref-b"); len(refs) != 0 {
@@ -424,6 +425,29 @@ func TestEvictedDeferralStaysUnattributedAfterConfirm(t *testing.T) {
 	}
 	if len(m.inflight) != 0 || len(m.deferred) != 0 {
 		t.Fatalf("놓지 않은 것: %v %d", m.inflight, len(m.deferred))
+	}
+}
+
+// stuckPending은 끝내 확인도 실패도 안 되는 미확인 세션 손잡이다.
+type stuckPending struct{}
+
+func (stuckPending) Resolve() (string, bool) { return "", true }
+
+// 밀려난 늦은 귀속은 확인을 더 기다리지 않고 곧바로 끝난다(밀려난 고루틴이 호출 상한 시간까지 남지 않음).
+func TestAwaitSentAccountStopsWhenEvicted(t *testing.T) {
+	e := &Execution{ctx: context.Background()}
+	e.cfg.Limits.CallTimeout = time.Minute
+	evicted := make(chan struct{})
+	close(evicted)
+	done := make(chan string, 1)
+	go func() { done <- e.awaitSentAccount(stuckPending{}, evicted) }()
+	select {
+	case ref := <-done:
+		if ref != "" {
+			t.Fatalf("밀려난 기다림이 계정 %q를 줌", ref)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("밀려난 뒤에도 확인을 기다림")
 	}
 }
 
