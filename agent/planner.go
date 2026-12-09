@@ -157,6 +157,8 @@ func renderPlannerTodos(items []actool.Todo) string {
 //	            single call (Goals = 本次新增的目标文本，1+ 条；set_goals 支持批量).
 //	"goal_deleted" — the human deleted a goal from 总览的目标管理 (Detail = 被删目标文本).
 //	"goal_edited"  — the human edited a goal from 总览的目标管理 (OldGoal→NewGoal 文本).
+//	"goal_refused" — 진단 Planner의 prove_goal이 그 밖 유형 목표 GoalID를 시험 범위로 거절해 엔진이 다시 깨웠다
+//	            (Detail = 모델에 돌려준 거절 문장, docs/contracts/diagnostic-coverage-record.md §5-1).
 //	"cancelled" — the human deleted intent IntentID (Detail = 删除原因). The intent is
 //	            stopped (not deleted) and the reason is attached to it as a fact.
 type TriggerEvent struct {
