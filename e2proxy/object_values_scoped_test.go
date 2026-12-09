@@ -47,6 +47,16 @@ func TestScopedNumericValueSurvivesUnrelatedNumber(t *testing.T) {
 	}
 }
 
+// A의 수량 2는 주문 ID의 범위 출처가 아니다. B가 만든 주문 2를 B가 조회해도 A 값을 실은 요청이 아니다.
+func TestScopedNumericQuantityDoesNotOwnOrderID(t *testing.T) {
+	var m objectValues
+	observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/all", `{"orders":[{"quantity":2}]}`))
+	observeScoped(&m, scopedTraffic(t, "B", "POST", scopedOrigin+"/api/orders", `{"id":2}`))
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/2", "")); len(got) != 0 {
+		t.Fatalf("A's quantity became order 2's owner: %v", got)
+	}
+}
+
 // 날짜·시각 글 안의 숫자(분 12)는 범위 값을 만들지 않는다. 같은 컬렉션 목록에 그런 글이 있어도 B가 만든 주문 12는 B 값이다.
 func TestScopedNumericValueIgnoresWordsInsideText(t *testing.T) {
 	var m objectValues
@@ -156,17 +166,17 @@ func TestScopedNumericValueKeyBudget(t *testing.T) {
 }
 
 func TestWholeNumericValues(t *testing.T) {
-	got := wholeNumericValues([]byte(`{"id":12,"n":"34","t":"2026-12-09T13:12:44","f":1.5,"neg":-3,"s":"a12","list":[56,12]}`), "application/json")
-	if !slices.Equal(got, []string{"12", "34", "56"}) {
-		t.Fatalf("json = %v", got)
+	got := wholeNumericValues([]byte(`{"id":12,"quantity":34,"price":56,"orders":[{"order_id":"78"},{"orderId":90},{"orderID":[91,92]},{"paid":93},{"PAID":94},{"orderid":96}],"nested":{"id":95},"idObject":{"quantity":96}}`), "application/json")
+	if !slices.Equal(got, []string{"12", "78", "90", "91", "92", "95"}) {
+		t.Fatalf("json ID fields = %v", got)
 	}
-	got = wholeNumericValues([]byte(`a=12&b=x1&c=56`), "application/x-www-form-urlencoded")
-	if !slices.Equal(got, []string{"12", "56"}) {
-		t.Fatalf("form = %v", got)
+	got = wholeNumericValues([]byte(`id=12&quantity=56&order_id=34&paid=99`), "application/x-www-form-urlencoded")
+	if !slices.Equal(got, []string{"12", "34"}) {
+		t.Fatalf("form ID fields = %v", got)
 	}
-	got = wholeNumericValues([]byte(`a=%31%32&b=56&c=12%`), "application/x-www-form-urlencoded")
+	got = wholeNumericValues([]byte(`order%5Fid=%31%32&id=56&quantity=12%`), "application/x-www-form-urlencoded")
 	if !slices.Equal(got, []string{"12", "56"}) {
-		t.Fatalf("decoded form = %v", got)
+		t.Fatalf("decoded form ID fields = %v", got)
 	}
 	cutForm := strings.Repeat("x", MaxObjectValueScanBytes-len("&id=12")) + "&id=123"
 	if got := wholeNumericValues([]byte(cutForm), "application/x-www-form-urlencoded"); len(got) != 0 {

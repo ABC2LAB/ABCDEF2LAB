@@ -30,7 +30,7 @@ import (
 // 숫자 값의 컬렉션 범위(2026-12-09 흐름 확인 체인): 값은 origin과 글자로만 묶여서, 짧은 숫자 객체 ID(주문 8·12)가 그 전에 다른
 // 자리(사용자 번호·수량·가격·타임스탬프의 분)에서 먼저 나오면 엉뚱한 계정이 처음 출처가 되거나 근거 아님으로 굳었다(crAPI 숫자 ID
 // 교차 조회 4건 모두 값 주인 없음, 긴 문자열 ID는 2건 모두 있음). 그래서 숫자로만 된 값은 전역 키에 더해 '범위 키'로도 기억한다:
-// 요청 본문·응답에 통째로(JSON 수, 숫자만 든 JSON 문자열, 폼 값) 나온 숫자를 그 요청 경로와 한 단계 위 경로 범위에 묶는다. URL의
+// 요청 본문·응답의 ID류 칸(JSON id·*_id·*Id·*ID, 폼 같은 이름)에 통째로 나온 숫자를 그 요청 경로와 한 단계 위 경로 범위에 묶는다. URL의
 // 숫자 조각은 그 조각 앞 경로(컬렉션, 질의 값은 경로 전체) 범위 키로 찾고, 그 범위에서 처음 출처를 정했으면 그것을, 아니면 지금처럼
 // 전역 키를 쓴다. 거르기 규칙(처음 출처·세션 없음·요청 URL·같은 페이지)은 범위 키에도 그대로 건다. 글 안 낱말(날짜의 숫자 등)은
 // 범위 키를 만들지 않는다.
@@ -738,7 +738,7 @@ func urlObjectComponentsScoped(u *url.URL) (out, scoped []string) {
 	return out, scoped
 }
 
-// requestScopes는 요청 본문·응답의 숫자 값을 묶는 범위다: 요청 경로와 한 단계 위 경로. 만들기(POST /orders → id)와 목록
+// requestScopes는 요청 본문·응답의 ID류 숫자 값을 묶는 범위다: 요청 경로와 한 단계 위 경로. 만들기(POST /orders → id)와 목록
 // (GET /orders/all → id들)이 그 객체 URL(/orders/{id})의 컬렉션과 맞는다.
 func requestScopes(u *url.URL) []string {
 	segments := scopeSegments(u)
@@ -813,8 +813,21 @@ func digitsOnly(v string) bool {
 	return true
 }
 
-// wholeNumericValues는 본문에 통째로 나온 숫자 값이다: JSON의 정수 수와 숫자로만 된 JSON 문자열, 폼 값. 글 안 낱말(날짜·문장의
-// 숫자)은 내지 않는다. 범위 키에만 쓴다(objectValuesFrom의 전역 값은 그대로).
+// numericIDField는 수량·가격처럼 우연히 id로 끝나는 일반 단어를 빼기 위해 ID 경계가 보이는 키만 받는다.
+func numericIDField(key string) bool {
+	if strings.EqualFold(key, "id") || strings.HasSuffix(strings.ToLower(key), "_id") ||
+		strings.HasSuffix(strings.ToLower(key), "-id") {
+		return true
+	}
+	if strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "ID") {
+		prefix := key[len(key)-3]
+		return prefix >= 'a' && prefix <= 'z' || prefix >= '0' && prefix <= '9'
+	}
+	return false
+}
+
+// wholeNumericValues는 ID류 칸에 통째로 나온 숫자만 범위 키에 쓴다. JSON은 id·*_id·*Id·*ID 칸과 그 배열 원소,
+// 폼은 같은 이름의 칸을 본다. 일반 수량·가격과 글 안 낱말은 제외한다(전역 값 추출은 그대로).
 func wholeNumericValues(body []byte, contentType string) []string {
 	if len(body) == 0 {
 		return nil
@@ -833,7 +846,12 @@ func wholeNumericValues(body []byte, contentType string) []string {
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
-		jsonObjectValues(trimmed, add, nil) // 훑기 경계에서 잘린 문자열의 낱말은 통째 값이 아니라 뺀다.
+		jsonObjectValuesAt(trimmed, func(v []byte, idField bool) bool {
+			if !idField {
+				return true
+			}
+			return add(v)
+		}, nil, true) // 훑기 경계에서 잘린 값은 뺀다.
 		return out
 	}
 	if strings.EqualFold(mediaTypeOf(contentType), "application/x-www-form-urlencoded") {
@@ -846,7 +864,17 @@ func wholeNumericValues(body []byte, contentType string) []string {
 			if truncated && !complete {
 				break
 			}
-			_, value, _ := bytes.Cut(pair, []byte("="))
+			key, value, _ := bytes.Cut(pair, []byte("="))
+			if bytes.ContainsAny(key, "%+") {
+				decoded, err := url.QueryUnescape(string(key))
+				if err != nil {
+					continue
+				}
+				key = []byte(decoded)
+			}
+			if !numericIDField(string(key)) {
+				continue
+			}
 			if bytes.ContainsAny(value, "%+") {
 				decoded, err := url.QueryUnescape(string(value))
 				if err != nil {
@@ -1236,19 +1264,32 @@ func objectValueByte(c byte) bool {
 // 걸친 문자열은 경계까지). add가 false면 멈춘다.
 // cut은 훑기 경계에서 잘린 문자열의 앞부분을 받는다(nil이면 버린다).
 func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
-	type frame struct{ object, expectKey bool }
+	jsonObjectValuesAt(body, func(v []byte, _ bool) bool { return add(v) }, cut, false)
+}
+
+// jsonObjectValuesAt은 값이 ID류 칸에 직접 있거나 그 칸의 배열 원소인지도 넘긴다. 중첩 객체는 자기 키로 다시 판정한다.
+func jsonObjectValuesAt(body []byte, add func([]byte, bool) bool, cut func([]byte), trackID bool) {
+	type frame struct{ object, expectKey, keyID, arrayID bool }
 	var stack []frame
 	valueDone := func() {
 		if n := len(stack); n > 0 && stack[n-1].object {
 			stack[n-1].expectKey = true
 		}
 	}
+	atID := func() bool {
+		if !trackID || len(stack) == 0 {
+			return false
+		}
+		p := stack[len(stack)-1]
+		return p.object && p.keyID || !p.object && p.arrayID
+	}
 	limit := min(len(body), MaxObjectValueScanBytes)
 	for i := 0; i < limit; {
 		switch c := body[i]; {
 		case c == '{' || c == '[':
+			parentID := atID()
 			valueDone()
-			stack = append(stack, frame{object: c == '{', expectKey: c == '{'})
+			stack = append(stack, frame{object: c == '{', expectKey: c == '{', arrayID: c == '[' && parentID})
 			i++
 		case c == '}' || c == ']':
 			if len(stack) > 0 {
@@ -1265,10 +1306,22 @@ func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
 				end++
 			}
 			if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].expectKey {
+				stack[n-1].keyID = false
+				if trackID && end < limit && end-i <= MaxObjectValueBytes+1 {
+					key := string(body[i+1 : end])
+					if escaped {
+						var decoded string
+						if json.Unmarshal(body[i:end+1], &decoded) == nil {
+							key = decoded
+						}
+					}
+					stack[n-1].keyID = numericIDField(key)
+				}
 				stack[n-1].expectKey = false
 				i = end + 1
 				continue
 			}
+			idPosition := atID()
 			valueDone()
 			// The full JSON string is incomplete. Its complete words can still be used,
 			// but a word cut by the boundary cannot become an object ID.
@@ -1295,7 +1348,7 @@ func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
 					value = []byte(text)
 				}
 			}
-			if !add(value) {
+			if !add(value, idPosition) {
 				return
 			}
 			i = end + 1
@@ -1307,8 +1360,9 @@ func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
 			if end == limit && len(body) > limit {
 				return // 경계에서 끊긴 수는 전체 표기인지 알 수 없다.
 			}
+			idPosition := atID()
 			valueDone()
-			if !add(body[i:end]) {
+			if !add(body[i:end], idPosition) {
 				return
 			}
 			i = end
