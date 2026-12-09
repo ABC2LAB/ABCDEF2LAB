@@ -2771,14 +2771,6 @@ select.inp {
   color: var(--accent-ink);
   border-bottom-color: var(--accent);
 }
-.rqv-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11.5px;
-}
 .rqv-pa {
   margin-left: auto;
   flex: none;

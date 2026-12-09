@@ -322,7 +322,7 @@ type PaneTab = {
   lines: ViewLine[];
   /** 본문이 JSON 이라 키 · 값을 칠한다 */
   json: boolean;
-  /** 칸 머리의 출처 · 한계 글 */
+  /** 이 보기의 한계 글 — 칸 머리엔 두지 않고 (?) 안 첫 줄로(사용자 12/09) */
   note: string;
   /** (?) 안의 자세한 출처 설명 */
   tip?: ReactNode;
@@ -410,12 +410,19 @@ function MsgPane({
             ))}
           </div>
         ) : null}
-        {cur?.note ? (
-          <span className={cx(s.help, s["rqv-note"])} title={cur.note}>
-            {cur.note}
-          </span>
+        {cur && (cur.note || cur.tip) ? (
+          <HelpTip label={`${name} 글은 어디서 왔나`}>
+            {cur.note ? (
+              <>
+                <b>
+                  이 {name}: {cur.note}
+                </b>
+                {cur.tip ? <br /> : null}
+              </>
+            ) : null}
+            {cur.tip}
+          </HelpTip>
         ) : null}
-        {cur?.tip ? <HelpTip label={`${name} 글은 어디서 왔나`}>{cur.tip}</HelpTip> : null}
         <span className={s["rqv-pa"]}>
           {msg ? <span role="status">{msg}</span> : null}
           <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copy()} disabled={!lines}>
@@ -472,11 +479,9 @@ const RESPONSE_TIP = (
   </>
 );
 
-/** 응답 칸 머리 글: 출처와 한계(헤더 없음 · 넘겨받은 명령 · 섞임 · 잘림) */
+/** 응답 (?) 첫 줄: 이 요청 몫의 한계(넘겨받은 명령 · 섞임 · 파일로 받음 · 잘림) — 출처 · 헤더 없음은 (?) 설명이 말한다 */
 function cutNote(cut: ResponseCut, truncated: boolean): string {
   return [
-    "출력에서 자름",
-    cut.statusLine ? "" : "헤더 기록 없음",
     cut.pipe.length ? `${cut.pipe.join(" · ")} 거침` : "",
     cut.shared > 1 ? `요청 ${cut.shared}개 출력 섞임` : "",
     cut.body === null ? "본문은 파일로 받음" : "",
@@ -551,7 +556,6 @@ function RequestViewer({
   const call = r && calls && r.callIndex >= 0 ? calls[r.callIndex] : undefined;
   const read = r && r.callIndex >= 0 ? reads[r.callIndex] : undefined;
   const curl = read && pair && pair.curl >= 0 ? read.shell.curls[pair.curl] : undefined;
-  const callName = (r && names.get(r.callIndex)) ?? "";
   const path = sh?.path ?? "";
   const status = sh?.status ?? null;
   const siblings = useMemo(
@@ -569,29 +573,31 @@ function RequestViewer({
       label: "명령",
       lines: plainLines(call.command, marks),
       json: false,
-      note: curl ? `${callName} 전체` : "명령에서 이 요청을 찾지 못해 명령 전체",
+      note: curl ? "" : "명령에서 찾지 못해 명령 전체",
     };
     if (!curl) return [whole];
     const msg = requestMsgOf(curl, r.step.method, path);
     const json = msg.body !== null && prettyOutput(msg.body).json;
-    const base = { json, note: "명령에서 다시 그림", tip: REQUEST_TIP };
+    const base = { json, note: "", tip: REQUEST_TIP };
     return [
       { ...base, key: "pretty", label: "정리", lines: requestLines(msg, true) },
       { ...base, key: "raw", label: "원문", lines: requestLines(msg, false) },
       whole,
     ];
-  }, [call, r, curl, path, siblings, callName]);
+  }, [call, r, curl, path, siblings]);
   const resTabs = useMemo((): PaneTab[] => {
     if (!call || !r) return [];
     const cut = read && pair && pair.curl >= 0 ? responseCutOf(read, pair.curl, pair.occ) : null;
     const out = call.output.replace(/\r(?=\n|$)/g, "");
     const outLines = out.split("\n");
     let marks: readonly boolean[] = outLines.map((_, i) => !!cut && i >= cut.start && i < cut.end);
-    let note = [`${callName} 출력 전체`, call.truncated ? "잘림" : ""].filter(Boolean).join(" · ");
+    let note = call.truncated ? "잘림" : "";
     if (!cut) {
       // 출력에 안 찍힌 요청(변수 · 파일로 받음)이면 칠하지 않고, 짝을 못 찾았으면 그 경로가 나오는 줄을 칠한다
       marks = curl ? [] : markedLines(outLines, path, siblings, true);
-      note = curl ? "이 요청의 응답은 출력에 찍히지 않음(변수 · 파일로 받음)" : `${note} · 이 요청 몫을 찾지 못함`;
+      note = curl
+        ? "출력에 찍히지 않음(변수 · 파일로 받음)"
+        : [note, "이 요청 몫을 찾지 못함"].filter(Boolean).join(" · ");
     }
     const whole: PaneTab = { key: "out", label: "출력 전체", lines: plainLines(out, marks), json: false, note };
     if (!cut) return [whole];
@@ -602,7 +608,7 @@ function RequestViewer({
       { ...base, key: "raw", label: "원문", lines: plainLines(cut.raw), json: false },
       whole,
     ];
-  }, [call, r, read, pair, curl, path, siblings, callName, status]);
+  }, [call, r, read, pair, curl, path, siblings, status]);
   // 창 안에서만 Tab 이 돈다(창 뒤 화면으로 초점이 빠지지 않게)
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key !== "Tab" || !dialog.current) return;

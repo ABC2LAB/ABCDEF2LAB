@@ -213,6 +213,21 @@ function openViewer(e = entry(), shot: (st: ReproductionStep) => ReactNode = () 
 const pane = (dialog: HTMLElement, name: string) => within(dialog).getByRole("region", { name });
 const tab = (p: HTMLElement, name: string) =>
   fireEvent.click(within(within(p).getByRole("group")).getByRole("button", { name }));
+/** 칸 머리에 보이는 글 — (?) 메모 안 글은 뺀다 */
+const headText = (p: HTMLElement) => {
+  const head = p.querySelector(`.${s["rqv-ph"]}`)?.cloneNode(true);
+  if (!(head instanceof HTMLElement)) return "";
+  for (const n of head.querySelectorAll("[role=note]")) n.remove();
+  return head.textContent ?? "";
+};
+/** (?) 를 열어(열려 있으면 그대로) 첫 줄 — 이 보기의 한계 글 — 을 읽는다 */
+const tipHead = (p: HTMLElement, name: string) => {
+  const btn = within(p).getByRole("button", { name: `${name} 글은 어디서 왔나` });
+  if (btn.getAttribute("aria-expanded") !== "true") fireEvent.click(btn);
+  const note = within(p).getByRole("note");
+  expect(note).toBeVisible();
+  return note.querySelector("b")?.textContent ?? null;
+};
 
 it("패널엔 요청 수 · 호출 수 · 결과별 수와 [요청 보기]만 — 요청 상세는 창을 열 때만 읽는다 (사용자 12/09)", () => {
   render(<FindingRequests task="42" entry={entry()} shot={() => null} />);
@@ -269,12 +284,15 @@ it("요청 칸: 명령의 curl 을 다시 그린 요청 글 — 경로는 E② �
     "Authorization: Bearer synthetic-cmd-token",
   ]);
   expect(pressed(req)).toEqual(["정리"]);
-  expect(req).toHaveTextContent("명령에서 다시 그림");
+  // 칸 머리엔 이름 · 보기 · (?) · 복사뿐 — 출처 · 한계 글은 (?) 안에(사용자 12/09)
+  expect(headText(req)).toBe("요청정리원문명령?복사");
+  expect(req).not.toHaveTextContent("명령에서 다시 그림");
   // 칠하기: 메서드 · 헤더 이름
   expect(req.querySelector(`.${s["rqv-tm"]}`)).toHaveTextContent("GET");
   expect([...req.querySelectorAll(`.${s["rqv-hn"]}`)].map((x) => x.textContent)).toEqual(["Host", "Authorization"]);
   tab(req, "명령");
-  expect(req).toHaveTextContent("호출 1 전체");
+  expect(headText(req)).toBe("요청정리원문명령복사");
+  expect(req).not.toHaveTextContent("호출 1 전체");
   expect(hits(req)).toEqual([
     'curl -sk https://target.test/users/v1/_debug -H "Authorization: Bearer $TOKEN" -w "\\nHTTP_STATUS:%{http_code}\\n"',
   ]);
@@ -295,14 +313,16 @@ it("응답 칸: 받은 출력에서 그 요청 몫(구분 줄 사이)을 잘라 
     "  ]",
     "}",
   ]);
-  expect(res).toHaveTextContent("출력에서 자름 · 헤더 기록 없음");
+  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(res).not.toHaveTextContent(/출력에서 자름|헤더 기록 없음/);
   expect(res.querySelector(`.${s.sc}.${s.s2}`)).toHaveTextContent("200");
   expect([...res.querySelectorAll(`.${s["rqv-jk"]}`)].map((x) => x.textContent)).toEqual(['"users"', '"username"']);
   expect(res.querySelector(`.${s["rqv-js"]}`)).toHaveTextContent('"a"');
   tab(res, "원문");
   expect(textLines(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
   tab(res, "출력 전체");
-  expect(res).toHaveTextContent("호출 1 출력 전체");
+  expect(headText(res)).toBe("응답정리원문출력 전체복사");
+  expect(res).not.toHaveTextContent("호출 1 출력 전체");
   expect(hits(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
 });
 
@@ -337,7 +357,12 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
   expect(textLines(req).slice(-1)).toEqual(['{"book_title":"x","secret":"s"}']);
   // 막은 시도는 대상이 답하지 않아 상태 줄을 지어내지 않는다
   expect(textLines(res)).toEqual(["{", '  "status": "fail"', "}"]);
-  expect(res).toHaveTextContent("출력에서 자름 · 헤더 기록 없음 · 잘림");
+  // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [출력 전체]도 같다
+  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
+  tab(res, "출력 전체");
+  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/결정거부/);
 });
 
@@ -404,7 +429,8 @@ it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 
   await waitFor(() => expect(textLines(req)[0]).toBe("POST /users/v1/login"));
   expect(textLines(req)).toContain("Content-Type: application/x-www-form-urlencoded");
   expect(within(res).queryByRole("group")).toBeNull();
-  expect(res).toHaveTextContent("이 요청의 응답은 출력에 찍히지 않음(변수 · 파일로 받음)");
+  expect(headText(res)).toBe("응답?복사");
+  expect(tipHead(res, "응답")).toBe("이 응답: 출력에 찍히지 않음(변수 · 파일로 받음)");
   expect(hits(res)).toEqual([]);
   // 값을 모르는 변수는 이름 그대로, 따로 칠한다
   fireEvent.click(rows()[1] as HTMLElement);
@@ -413,10 +439,12 @@ it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 
   // curl 이 아닌 도구로 보낸 요청은 다시 그리지 않는다 → 명령 전체에서 그 경로가 나오는 줄 · 출력 전체
   fireEvent.click(rows()[2] as HTMLElement);
   expect(within(req).queryByRole("group")).toBeNull();
-  expect(req).toHaveTextContent("명령에서 이 요청을 찾지 못해 명령 전체");
+  expect(headText(req)).toBe("요청?복사");
+  expect(tipHead(req, "요청")).toBe("이 요청: 명령에서 찾지 못해 명령 전체");
   expect(hits(req)).toEqual(["python3 -c 'import requests; requests.post(\"https://target.test/books/v1\")'"]);
   expect(within(res).queryByRole("group")).toBeNull();
-  expect(res).toHaveTextContent("호출 2 출력 전체 · 잘림 · 이 요청 몫을 찾지 못함");
+  expect(headText(res)).toBe("응답?복사");
+  expect(tipHead(res, "응답")).toBe("이 응답: 잘림 · 이 요청 몫을 찾지 못함");
 });
 
 it("Esc · 바깥 누르기 · ✕ 로 닫고 [요청 보기]로 초점을 돌린다 — Esc 는 작업대 전역 Esc(상세 서랍 닫기)로 가지 않는다", () => {
@@ -473,6 +501,8 @@ it("Tab 은 창 안에서만 돈다", () => {
 it("도구 호출 기록이 아닌 증거: 요청 상세를 묻지 않고(시도 ID 를 모름) 원문을 그대로 보인다", () => {
   const { dialog, rows } = openViewer({ ...entry(), evidence: "stored receipt" });
   expect(pane(dialog, "저장된 증거")).toHaveTextContent("stored receipt");
+  expect(headText(pane(dialog, "저장된 증거"))).toBe("저장된 증거?복사");
+  expect(tipHead(pane(dialog, "저장된 증거"), "저장된 증거")).toBe("이 저장된 증거: 보낸 명령을 찾지 못해 원문 그대로");
   expect(readE2RequestDetail).not.toHaveBeenCalled();
   // 경로는 저장 항목의 일반화 틀 그대로({…} 자리는 강조), 호스트는 모름
   expect(cells(rows()[0] as HTMLElement).slice(2, 5)).toEqual(["—", "GET", "/{segment}/{resource}"]);
