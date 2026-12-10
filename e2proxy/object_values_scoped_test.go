@@ -171,10 +171,11 @@ func TestScopedNumericValueKeyBudget(t *testing.T) {
 	}
 	withNumber := scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/12", `{"id":12}`)
 	p, ok = prepareObjectValues(&obs, withNumber)
-	if !ok || len(p.request.urlKeys) != len(p.request.urlScopedKeys) || p.keyCount() !=
-		len(p.request.urlKeys)+len(p.request.urlScopedKeys)+len(p.response.responseKeys) {
-		t.Fatalf("numeric URL key budget = %d, URL keys = %d, scoped keys = %d, response keys = %d",
-			p.keyCount(), len(p.request.urlKeys), len(p.request.urlScopedKeys), len(p.response.responseKeys))
+	// 늦은 귀속 기다림 상한은 응답 노출 키(작업 73 D1)도 센다: 기다리는 동안 그 키도 메모리에 남는다.
+	if !ok || len(p.request.urlKeys) != len(p.request.urlScopedKeys) || len(p.response.exposureKeys) == 0 || p.keyCount() !=
+		len(p.request.urlKeys)+len(p.request.urlScopedKeys)+len(p.response.responseKeys)+len(p.response.exposureKeys) {
+		t.Fatalf("numeric URL key budget = %d, URL keys = %d, scoped keys = %d, response keys = %d, exposure keys = %d",
+			p.keyCount(), len(p.request.urlKeys), len(p.request.urlScopedKeys), len(p.response.responseKeys), len(p.response.exposureKeys))
 	}
 }
 

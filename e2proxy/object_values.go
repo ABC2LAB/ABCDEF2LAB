@@ -58,6 +58,11 @@ const (
 	MaxObjectValueScanBytes = 1 << 20
 	// MaxURLValueAccountRefs는 관찰 하나에 싣는 다른 계정 판 수 상한이다.
 	MaxURLValueAccountRefs = 4
+	// MaxResponseValueAccountRefs는 관찰 하나에 싣는 응답 값의 다른 계정 판 수 상한이다(ResponseValueAccountRefs).
+	MaxResponseValueAccountRefs = 4
+	// MinExposureValueBytes는 응답 노출 신호에 쓰는 문자열 값의 최소 길이(바이트)다. 짧은 값(상태 낱말·코드·작은 버전 표기)은
+	// 계정과 상관없이 여러 화면에 나와서, 처음 본 계정이 우연히 A라는 것만으로 A의 데이터라고 할 수 없다.
+	MinExposureValueBytes = 8
 	// MaxDeferredAttributions는 로그인 확인을 기다리는 미확인 세션 요청(늦은 귀속) 수 상한이고, MaxDeferredKeys는 그 요청들이 든
 	// 값 키 수 합의 상한이다(키 하나 32바이트라 2 MiB). 기다리는 요청 하나는 본문·자격 값 원문을 들지 않고 뽑은 값 키와 보낸 헤더
 	// 값의 digest만 든다. 새 요청이 들어와 어느 상한이든 넘거나, 기다림이 쥔 순번 때문에 굳지 못한 기록의 본문 값 칸
@@ -120,11 +125,15 @@ type objectValues struct {
 	events []objectValueEvent
 	// pendingKeys는 events가 든 본문 값 수다. MaxObjectValues를 넘기면 새 기록의 본문 값은 기억하지 않는다(계약 §2 실행당 상한).
 	pendingKeys int
-	refs        map[uint64][]string
-	attempts    map[string]uint64
-	nextID      uint64
-	nextOrder   uint64
-	lastOrder   uint64
+	// refs는 기록 번호별 판정이다: 요청 기록은 URL 값의 다른 계정 판, 응답 기록은 응답 값 노출의 다른 계정 판(기록 번호는 둘이
+	// 겹치지 않는다).
+	refs     map[uint64][]string
+	attempts map[string]uint64
+	// responseAttempts는 시도 번호별 응답 기록 번호다(노출 판정을 남긴 응답만).
+	responseAttempts map[string]uint64
+	nextID           uint64
+	nextOrder        uint64
+	lastOrder        uint64
 	// inflight는 받아 두었지만 아직 기록이 안 들어온 순번과 그 순번을 쥔 수다(reserveOrder·deferOrder·releaseOrder).
 	inflight map[uint64]int
 	// deferred는 로그인 확인을 기다리는 늦은 귀속이다(오래된 순, deferOrder·endDefer). deferredKeys는 그들이 든 값 키 수 합이다.
@@ -152,6 +161,12 @@ type objectValueEvent struct {
 	anonymous, includeRefs bool
 	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL·요청 본문 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
 	publicURL bool
+	// exposureKeys는 응답 기록에서 다른 계정 값 노출을 볼 값 키다(responseExposureKeys). 판정에만 쓰고 기억하지 않는다(기억은
+	// responseKeys가 한다). includeExposure는 이 기록의 노출 판정을 refs에 남길지다(계정에 귀속된 응답만).
+	exposureKeys    [][sha256.Size]byte
+	includeExposure bool
+	// responseOf는 응답 기록이 속한 시도 번호(AttemptRef)다. 노출 판정을 시도별로 다시 읽는 데 쓴다(responseRefsForAttempt).
+	responseOf string
 	// htmlLinks는 responseKeys[htmlLinkStart:]가 HTML 링크의 숫자 범위 키인지다(처음 출처의 공통 숫자 메뉴 거르기에 쓴다). 기록
 	// 상한은 뒤에서 자르므로 잘린 뒤에도 시작 자리는 그대로 맞다.
 	htmlLinks     bool
@@ -418,6 +433,10 @@ func (m *objectValues) processEventLocked(event *objectValueEvent) {
 	if event.includeRefs {
 		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.urlScopedKeys, event.account, event.page)
 	}
+	// 응답 값 노출은 이 응답 값을 기억하기 전에 본다(이 응답이 그 계정을 seenBy에 넣기 전).
+	if event.includeExposure {
+		m.refs[event.id] = m.responseExposureRefsLocked(event)
+	}
 	// URL 기억은 출처·계정 목록 판정을 바꾸므로 판정을 먼저 구해 두 키에 같이 적는다.
 	var counted []bool
 	if event.account != "" && len(event.urlKeys) > 0 {
@@ -461,6 +480,12 @@ func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
 		}
 		m.attempts[event.attempt] = event.id
 	}
+	if event.responseOf != "" && event.includeExposure {
+		if m.responseAttempts == nil {
+			m.responseAttempts = map[string]uint64{}
+		}
+		m.responseAttempts[event.responseOf] = event.id
+	}
 	// 끼어들 자리: order 순으로 둔다. 뒤에 있는 기록은 되돌렸다가 끼어든 기록 다음에 다시 적용한다.
 	at := sort.Search(len(m.events), func(i int) bool {
 		if m.events[i].order != event.order {
@@ -487,6 +512,30 @@ func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
 		room -= len(e.requestKeys)
 		e.responseKeys = e.responseKeys[:min(len(e.responseKeys), max(room, 0))]
 		room -= len(e.responseKeys)
+		// 노출 판정에 쓰는 값도 이 응답에서 기억할 수 있어야 한다. 본문 키 상한으로 잘린 값을 판정만 하면
+		// 받은 계정의 seenBy가 남지 않아 같은 값이 뒤 응답에서 다시 "첫 노출"로 잡힌다.
+		if len(e.exposureKeys) > 0 {
+			kept := make(map[[sha256.Size]byte]bool, len(e.exposureKeys))
+			for _, key := range e.exposureKeys {
+				kept[key] = false
+			}
+			for _, key := range e.responseKeys {
+				if _, ok := kept[key]; ok {
+					kept[key] = true
+				}
+			}
+			filtered := e.exposureKeys[:0]
+			for _, key := range e.exposureKeys {
+				if kept[key] {
+					filtered = append(filtered, key)
+				}
+			}
+			if len(filtered) == 0 {
+				e.exposureKeys = nil
+			} else {
+				e.exposureKeys = filtered
+			}
+		}
 	}
 	m.pendingKeys = MaxObjectValues - max(room, 0)
 	for i := at; i < len(m.events); i++ {
@@ -601,6 +650,45 @@ func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 	return append([]string(nil), m.refs[id]...), ok
 }
 
+// responseRefsForAttempt는 그 시도 응답의 노출 판정이다. 앞선 순번 기록이 늦게 끼어들면 판정이 바뀌므로 호출을 닫을 때 다시 읽는다.
+func (m *objectValues) responseRefsForAttempt(attempt string) ([]string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.responseAttempts[attempt]
+	return append([]string(nil), m.refs[id]...), ok
+}
+
+// responseExposureRefsLocked는 응답 기록의 노출 키 가운데 다른 계정이 처음 출처인 값의 계정 판을 고른다(exposedTo).
+func (m *objectValues) responseExposureRefsLocked(event *objectValueEvent) []string {
+	refs := map[string]bool{}
+	for _, key := range event.exposureKeys {
+		if src := m.seen[key]; src.exposedTo(event.account, event.page, event.shape) {
+			refs[src.first] = true
+		}
+	}
+	out := make([]string, 0, len(refs))
+	for a := range refs {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	if len(out) > MaxResponseValueAccountRefs {
+		out = out[:MaxResponseValueAccountRefs]
+	}
+	return out
+}
+
+// exposedTo는 이 값이 page 응답을 받은 account에게 처음 보는 다른 계정 값인지다(nil이면 아님). 아래는 뺀다.
+//   - 처음 출처가 없거나(세션 없는 공개 값·자기 링크) account 자신이거나, 계정 목록이 넘친 값.
+//   - account가 앞서 요청 URL에 실었거나(requestedBy) 자기 요청 본문·받은 응답에서 이미 본 값(seenBy). 같은 값은 처음 본 응답에만
+//     싣는다: 공용 목록(상품·게시판)에 한 번 나온 값이 그 계정의 뒤 화면마다 다시 잡히지 않게.
+//   - 처음 출처 계정이 그 값을 처음 본 요청과 같은 요청이거나 숫자 ID만 다른 같은 경로 틀(samePage·firstPage·firstShape): 계정마다 같은
+//     화면에 붙는 장식 값.
+func (src *objectValueSources) exposedTo(account string, page, shape [sha256.Size]byte) bool {
+	return src != nil && src.first != "" && src.first != account && !src.saturated &&
+		!containsString(src.samePage, account) && !containsString(src.seenBy, account) && !containsString(src.requestedBy, account) &&
+		page != src.firstPage && (shape == ([sha256.Size]byte{}) || shape != src.firstShape)
+}
+
 // observe는 관찰 하나에 URL 값의 다른 계정 판을 싣고, 이 요청이 주고받은 값을 기억한다. URL 값은 이 요청의 값을 기억하기
 // 전에 본다(같은 요청 안의 값은 '먼저 나온' 값이 아니다). URL을 본문보다 먼저 기억하므로, 요청 URL과 받은 응답에 같이 처음
 // 나온 값(자기 링크)은 그 계정이 URL에 먼저 실은 값이라 근거 아님으로 정한다.
@@ -609,7 +697,7 @@ func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 // 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
 func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 	if p, ok := prepareObjectValues(obs, t); ok {
-		obs.URLValueAccountRefs = m.commit(p, t.accountRef, t.anonymous)
+		obs.URLValueAccountRefs, obs.ResponseValueAccountRefs = m.commit(p, t.accountRef, t.anonymous)
 	}
 }
 
@@ -625,7 +713,8 @@ type preparedObjectValues struct {
 
 // keyCount는 든 값 키 수다(기다림 크기 상한에 쓴다).
 func (p preparedObjectValues) keyCount() int {
-	return len(p.request.urlKeys) + len(p.request.urlScopedKeys) + len(p.request.requestKeys) + len(p.response.responseKeys)
+	return len(p.request.urlKeys) + len(p.request.urlScopedKeys) + len(p.request.requestKeys) + len(p.response.responseKeys) +
+		len(p.response.exposureKeys)
 }
 
 // prepareObjectValues는 기억할 요청이면 값 키를 뽑는다. 계정 귀속과 상관없는 부분만 한다.
@@ -643,42 +732,105 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		p.hasResponse = true
-		var itemIDs, linkIDs []string
+		var ids, itemIDs, linkIDs []string
 		if textObjectBody(t.response, mediaTypeOf(t.responseType)) { // responseObjectValues와 같은 바이너리 판별
-			itemIDs = scopedValues(t.scopes, wholeNumericValues(t.response, t.responseType))
+			ids = wholeNumericValues(t.response, t.responseType)
+			itemIDs = scopedValues(t.scopes, ids)
 			linkIDs = htmlLinkScopedValues(t.response, t.responseType, t.base)
 		}
 		keys := append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
 			scopedValueKeys(t.origin, itemIDs)...)
 		// HTML 링크의 숫자 범위 키는 맨 뒤에 두고 그 시작 자리를 적는다(공통 숫자 메뉴 거르기는 이 키에만 건다).
-		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
+		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape, responseOf: obs.AttemptRef,
 			htmlLinks: len(linkIDs) > 0, htmlLinkStart: len(keys),
-			responseKeys: append(keys, scopedValueKeys(t.origin, linkIDs)...)}
+			responseKeys: append(keys, scopedValueKeys(t.origin, linkIDs)...),
+			exposureKeys: responseExposureKeys(t, ids)}
 	}
 	return p, true
 }
 
 // commit은 뽑은 값 키를 그 계정(또는 세션 없음)으로 기억하고 요청 URL의 다른 계정 판을 준다. 귀속도 세션 없음도 아니면 기억하지
 // 않는다.
-func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) []string {
+// 응답 값 노출의 다른 계정 판(responseRefs)도 같이 준다.
+func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) (urlRefs, responseRefs []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.commitLocked(p, account, anonymous)
 }
 
-func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) []string {
+func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) (urlRefs, responseRefs []string) {
 	if account == "" && !anonymous {
-		return nil
+		return nil, nil
 	}
 	p.request.account, p.request.anonymous = account, anonymous
 	p.request.includeRefs = p.urlDigest && account != ""
 	p.request.publicURL = anonymous && p.status >= 200 && p.status < 300
-	refs := m.appendEventLocked(p.request)
+	urlRefs = m.appendEventLocked(p.request)
 	if p.hasResponse {
 		p.response.account, p.response.anonymous = account, anonymous
-		m.appendEventLocked(p.response)
+		p.response.includeExposure = account != "" && !anonymous && len(p.response.exposureKeys) > 0
+		responseRefs = m.appendEventLocked(p.response)
+		if !p.response.includeExposure {
+			responseRefs = nil
+		}
 	}
-	return refs
+	return urlRefs, responseRefs
+}
+
+// responseExposureKeys는 응답 값 노출을 볼 값 키다(계약 docs/contracts/response-value-account-refs.md). JSON 응답만 본다.
+//   - 통째 문자열 값 가운데 식별자 모양(exposureValue): 이메일, 글자와 숫자가 섞인 낱말(UUID·토큰·주문 번호). 글 속 낱말은
+//     보지 않는다: 시각의 "2026-12-09T13" 같은 조각이 계정과 상관없이 겹친다.
+//   - 항목 자신의 id 칸 숫자(ids)를 이 요청 경로 범위에 묶은 키. 한 단계 위 범위는 쓰지 않는다: /api/products 목록의 상품 8이
+//     /api/orders 만들기의 범위 키(/api, 8)와 겹친다.
+//
+// HTML·글·폼 응답은 보지 않는다: HTML은 링크·폼 값만 뽑아 화면 장식(메뉴·자원 경로)이 대부분이고, 본문 글은 값을 뽑지 않는다.
+func responseExposureKeys(t objectTraffic, ids []string) [][sha256.Size]byte {
+	trimmed := bytes.TrimSpace(t.response)
+	if len(trimmed) == 0 || trimmed[0] != '{' && trimmed[0] != '[' || !json.Valid(trimmed) {
+		return nil
+	}
+	var values []string
+	seen := map[string]bool{}
+	jsonObjectValues(trimmed, func(v []byte) bool {
+		if len(values) >= MaxObjectValuesPerMessage {
+			return false
+		}
+		if s := string(v); exposureValue(s) && !seen[s] {
+			seen[s] = true
+			values = append(values, s)
+		}
+		return true
+	}, nil)
+	keys := objectValueKeys(t.origin, values)
+	if len(t.scopes) > 0 {
+		for _, k := range scopedValueKeys(t.origin, scopedValues(t.scopes[:1], ids)) {
+			if k != ([sha256.Size]byte{}) {
+				keys = append(keys, k)
+			}
+		}
+	}
+	return keys
+}
+
+// exposureValue는 응답 노출 신호에 쓸 식별자 모양 값인지다: MinExposureValueBytes 이상이고, 낱말 글자(영숫자와 . _ @ -)로만 되고,
+// 이메일 모양(@ 뒤에 .)이거나 글자와 숫자가 섞였다. 숫자로만 된 값은 수량·가격·시각과 겹쳐 전역 값으로 보지 않는다(항목 id만 범위 키로).
+func exposureValue(v string) bool {
+	if len(v) < MinExposureValueBytes || len(v) > MaxObjectValueBytes {
+		return false
+	}
+	letter, digit := false, false
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !objectValueByte(c) {
+			return false
+		}
+		letter = letter || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		digit = digit || c >= '0' && c <= '9'
+	}
+	if at := strings.IndexByte(v, '@'); at > 0 && strings.Contains(v[at+1:], ".") {
+		return true
+	}
+	return letter && digit
 }
 
 // objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.

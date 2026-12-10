@@ -141,6 +141,7 @@
 
 - `request_url_digest`: 실제로 보낸 origin(§1 정규화) + `EscapedPath` + `?` + `RawQuery`의 SHA-256. 승인 origin이 여럿이면 경로가 같아도 origin이 다르면 다른 값이다. 우리 제어 비밀·E③ 표식이 든 URL이면 비운다.
 - `url_value_account_refs`: 이 요청 URL 값 가운데 §1 조건을 만족하는 값의 처음 출처 계정 판(오름차순). 값은 싣지 않는다.
+- `response_value_account_refs`: 같은 기억으로 본 응답 쪽 신호다(받은 JSON 응답에 다른 계정 값이 처음 나옴). 이 판정(§4)에는 쓰지 않는다. 규칙은 [response-value-account-refs.md](response-value-account-refs.md).
 
 ## 4. 판정 (`server/e2_http_goal_evidence.go`)
 

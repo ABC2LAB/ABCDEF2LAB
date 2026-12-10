@@ -88,6 +88,10 @@ type HTTPObservation struct {
 	// URLValueAccountRefs는 이 요청 URL의 경로 조각·질의 값에 다른 시험 계정의 트래픽(그 계정의 요청 본문, 그 계정이 받은 응답
 	// 본문)에서 먼저 나온 값이 들어 있을 때 그 계정 판이다(object_values.go). 값은 싣지 않는다.
 	URLValueAccountRefs []string `json:"url_value_account_refs,omitempty"`
+	// ResponseValueAccountRefs는 이 계정이 받은 JSON 응답에 다른 시험 계정의 트래픽에서 먼저 나온 식별자 모양 값(이메일·글자와
+	// 숫자가 섞인 낱말·같은 컬렉션 항목 id)이 이 계정에게 처음 나왔을 때 그 계정 판이다(object_values.go responseExposureKeys).
+	// 객체 ID를 바꾸지 않은 목록·검색의 다른 계정 데이터 노출 후보 신호다. 값은 싣지 않는다. E③ 확정 근거로 쓰지 않는다.
+	ResponseValueAccountRefs []string `json:"response_value_account_refs,omitempty"`
 }
 
 // LoginAttemptObservation은 Worker에게 돌려주는 로그인 시도 판정이다(사용자 결정 2026-12-01).
@@ -217,6 +221,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
 		out[i].RequestQueryKeys = append([]string(nil), out[i].RequestQueryKeys...)
 		out[i].URLValueAccountRefs = append([]string(nil), out[i].URLValueAccountRefs...)
+		out[i].ResponseValueAccountRefs = append([]string(nil), out[i].ResponseValueAccountRefs...)
 		if login := out[i].LoginAttempt; login != nil {
 			copied := *login
 			out[i].LoginAttempt = &copied
@@ -338,7 +343,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			if waiting != nil {
 				defer c.attributeLater(obs.AttemptRef, pending, waiting)
 			} else {
-				obs.URLValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
+				obs.URLValueAccountRefs, obs.ResponseValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
 			}
 		}
 	}

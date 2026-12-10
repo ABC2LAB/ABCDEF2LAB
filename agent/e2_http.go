@@ -312,6 +312,13 @@ The JSON tool result has these fields:
   is true, facts for some attempts were omitted. Otherwise, an attempt not listed
   has no recorded header facts. For omitted facts, inspect headers in tool_output
   when available (for example, from curl -i).
+- response_value_account_refs (in a trusted call observation, when present): other
+  test accounts whose earlier traffic first carried an identifier-like value (an
+  email, a token mixing letters and digits, or an item id of the same collection)
+  that this account had not sent or received before and that appeared in this JSON
+  response. The values are not listed; inspect tool_output when available. It is
+  a lead for data exposure or broken access control, not proof: shared data such
+  as catalog entries can also reach another account first.
 A final trusted classification not_sent with admission_not_sent means the command
 waited for admission but never started a process or target request. Waiting uses
 its command time limit. This is a known unsent result; retry only while execution
