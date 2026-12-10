@@ -58,34 +58,56 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
 # 모델이 쓰는 자유 유형 글을 정답 유형 어휘로 바꾼다. 앞에서부터 모두 본다(한 후보가 여러 유형일 수 있다).
 # 긴 말을 먼저 둔다: "nosql"이 "sql"보다, "redos"가 "dos"보다 앞.
+# 2026-12-10(발표 전 계획 A5): 한국어 유형 글·쿠키 속성·로그아웃 뒤 세션 무효화·보안 헤더 이름을 읽는다. 밑줄·하이픈은
+# 공백으로 바꾼 뒤 맞춘다(`reflected_xss`·`bola_missing_owner_filter`처럼 밑줄로 이은 글에서 `\b`가 안 걸렸다).
+# 정답지에 없는 유형(파일 올리기·경로 조작·입력 검증·오류 처리 등)은 일부러 바꾸지 않는다 — 정답 밖으로 남아 사람이 판정한다.
+# 쿠키 속성(HttpOnly·Secure·SameSite) 누락은 보안 설정으로만 센다. 인증 결함까지 붙이면 같은 글이 무차별 대입 항목과도
+# 부분 일치해 판정 거리만 늘었다(재채점에서 확인). 세션 관리 정답 항목은 두 유형을 다 가져 보안 설정만으로도 맞는다.
+_COOKIE_ATTR = (r"cookie.{0,40}(http[\s_-]*only|secure|same[\s_-]*site|flag|attribute)|insecure\s*(session\s*)?cookie|"
+                r"(http[\s_-]*only|same[\s_-]*site|secure)\s*(flag|attribute|속성|플래그)|"
+                r"쿠키.{0,40}(http[\s_-]*only|secure|same[\s_-]*site|플래그|속성)")
 TYPE_RULES: tuple[tuple[str, str], ...] = (
-    (r"nosql", "nosqli"),
-    (r"(?<!no)sql[\s_-]*injection|\bsqli\b", "sqli"),  # "NoSQL injection"은 SQLi가 아니다
-    (r"\bidor\b|insecure[\s_-]*direct[\s_-]*object|\bbola\b|object[\s_-]*level[\s_-]*author", "idor"),
-    (r"\bbfla\b|function[\s_-]*level|broken[\s_-]*access[\s_-]*control|access[\s_-]*control|unauthori[sz]ed[\s_-]*access|"
-     r"unauthenticated|missing[\s_-]*authentication|authentication[\s_-]*bypass|privilege", "broken_access_control"),
-    (r"\bxss\b|cross[\s_-]*site[\s_-]*scripting", "xss"),
-    (r"\bcsrf\b|cross[\s_-]*site[\s_-]*request", "csrf"),
-    (r"\bssrf\b|server[\s_-]*side[\s_-]*request", "ssrf"),
-    (r"open[\s_-]*redirect|unvalidated[\s_-]*redirect", "open_redirect"),
-    (r"mass[\s_-]*assignment", "mass_assignment"),
-    (r"business[\s_-]*logic", "business_logic"),
-    (r"sensitive|information[\s_-]*(exposure|disclosure|leak)|data[\s_-]*exposure|excessive[\s_-]*data", "data_exposure"),
-    (r"misconfig|security[\s_-]*header|missing[\s_-]*.*header|\bcors\b|version[\s_-]*disclosure|server[\s_-]*version", "security_misconfiguration"),
+    (r"no\s*sql", "nosqli"),
+    (r"(?<!no)(?<!no )sql\s*(injection|인젝션|주입|삽입)|\bsqli\b", "sqli"),  # "NoSQL injection"은 SQLi가 아니다
+    (r"\bidor\b|insecure\s*direct\s*object|\bbola\b|object\s*level\s*author|"
+     r"객체\s*수준\s*(권한|인가)|직접\s*객체\s*참조|소유(자|권)\s*(검사|확인|검증)", "idor"),
+    (r"\bbfla\b|function\s*level|broken\s*access\s*control|access\s*control|unauthori[sz]ed\s*access|"
+     r"unauthenticated|missing\s*authentication|authentication\s*bypass|privilege|"
+     r"접근\s*(제어|통제)|권한\s*(상승|우회|검사|확인|없|부재)|인가\s*(누락|우회|결함|없|부재)|"
+     r"인증\s*(없이|없는|누락|우회|부재)|무인증|비인가|기능\s*수준\s*(권한|인가)", "broken_access_control"),
+    (r"\bxss\b|cross\s*site\s*scripting|크로스\s*사이트\s*스크립팅|스크립트\s*삽입", "xss"),
+    (r"\bcsrf\b|cross\s*site\s*request|크로스\s*사이트\s*요청|사이트\s*간\s*요청\s*위조", "csrf"),
+    (r"\bssrf\b|server\s*side\s*request|서버\s*(측\s*)?요청\s*위조", "ssrf"),
+    (r"open\s*redirect|unvalidated\s*redirect|(열린|오픈)\s*리다이렉트|검증\s*(안\s*된|되지\s*않은)\s*리다이렉트", "open_redirect"),
+    (r"mass\s*assignment|(대량|일괄)\s*할당", "mass_assignment"),
+    (r"business\s*logic|(비즈니스|업무)\s*로직", "business_logic"),
+    (r"sensitive|information\s*(exposure|disclosure|leak)|data\s*exposure|excessive\s*data|"
+     r"민감\s*(정보|데이터)|(정보|데이터)\s*(노출|유출|누출)|과도한\s*(정보|데이터)", "data_exposure"),
+    (r"misconfig|security\s*header|missing.*header|\bcors\b|version\s*disclosure|server\s*version|"
+     r"clickjack|nosniff|x\s*frame\s*options|frame\s*(protection|ancestors)|content\s*security\s*policy|\bcsp\b|"
+     r"\bhsts\b|strict\s*transport|x\s*powered\s*by|"
+     r"보안\s*(헤더|설정)|헤더\s*(누락|미설정|없음)|설정\s*(오류|미흡|결함)|잘못된\s*설정|(서버|버전)\s*(버전\s*)?정보\s*노출|"
+     + _COOKIE_ATTR, "security_misconfiguration"),
     (r"\bjwt\b", "jwt"),
-    (r"enumeration", "user_enumeration"),
-    (r"redos|regex", "redos"),
-    (r"rate[\s_-]*limit|denial[\s_-]*of[\s_-]*service|\bdos\b|brute", "rate_limiting"),
-    (r"server[\s_-]*side[\s_-]*(js|javascript)|code[\s_-]*injection|\beval\b|command[\s_-]*injection", "code_injection"),
-    (r"broken[\s_-]*authentication|session[\s_-]*(fixation|management)", "broken_authentication"),
-    (r"known[\s_-]*vulnerab|vulnerable[\s_-]*component|outdated", "vulnerable_component"),
-    (r"log[\s_-]*injection", "log_injection"),
-    (r"prompt[\s_-]*injection", "prompt_injection"),
+    (r"enumeration|(사용자|계정)\s*(열거|존재\s*여부)", "user_enumeration"),
+    (r"redos|regex|정규\s*(식|표현식)", "redos"),
+    (r"rate\s*limit|denial\s*of\s*service|\bdos\b|brute|서비스\s*거부|무차별|요청\s*(횟수|속도)\s*제한", "rate_limiting"),
+    (r"server\s*side\s*(js|javascript)|code\s*injection|\beval\b|command\s*injection|(코드|명령어?)\s*(인젝션|주입|삽입)",
+     "code_injection"),
+    (r"broken\s*authentication|session\s*(fixation|management)|"
+     r"\b(log|sign)\s*out.{0,40}(session|token|cookie|invalidat|revok|reus|still|valid)|"
+     r"(session|token|cookie).{0,40}(after|post)\s*\b(log|sign)\s*out|"
+     r"session\s*(not\s*)?(invalidat|expir|terminat|revoc)|token\s*(not\s*)?(invalidat|revoc)|"
+     r"(인증|세션)\s*(관리|결함|고정)|로그아웃.{0,20}(세션|토큰|쿠키|무효|유지|재사용|살아)|(세션|토큰|쿠키).{0,20}로그아웃|"
+     r"세션\s*(무효|만료|종료|폐기)|토큰\s*(무효|폐기|만료)", "broken_authentication"),
+    (r"known\s*vulnerab|vulnerable\s*component|outdated|(알려진|취약한)\s*(취약점|구성\s*요소|컴포넌트|라이브러리)", "vulnerable_component"),
+    (r"log\s*injection|로그\s*(인젝션|주입|위조)", "log_injection"),
+    (r"prompt\s*injection|프롬프트\s*(인젝션|주입)", "prompt_injection"),
 )
 
 
 def normalize_types(text: str) -> tuple[str, ...]:
-    low = text.lower()
+    low = re.sub(r"[_\-]+", " ", text.lower())
     out: list[str] = []
     for pattern, name in TYPE_RULES:
         if re.search(pattern, low) and name not in out:

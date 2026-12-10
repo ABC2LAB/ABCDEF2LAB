@@ -83,6 +83,50 @@ class TestMatching(unittest.TestCase):
         self.assertEqual(cmp.normalize_types("ReDoS in profile"), ("redos",))
         self.assertEqual(cmp.normalize_types("nothing known"), ())
 
+    def test_types_korean_cookie_logout(self):
+        # 2026-12-10(A5): 지난 회차 후보에서 유형을 못 읽었던 글 모양. 기대값은 정답 유형 어휘 순서(TYPE_RULES 순서)다.
+        cases = {
+            "SQL 인젝션(로그인)": ("sqli",),
+            "NoSQL 인젝션": ("nosqli",),
+            "no-sql injection": ("nosqli",),
+            "민감 정보 노출 (디버그 응답)": ("data_exposure",),
+            "민감 정보 노출(인증 없는 디버그 엔드포인트)": ("broken_access_control", "data_exposure"),
+            "비즈니스 로직 왜곡(음수 수량)": ("business_logic",),
+            "접근제어 결함(소유자 검사 누락) / 민감정보 노출": ("idor", "broken_access_control", "data_exposure"),
+            "보안 헤더 누락(X-Frame-Options) 및 서버 정보 노출(X-Powered-By)": ("data_exposure", "security_misconfiguration"),
+            "세션 쿠키 보안 플래그 누락(Secure/SameSite)": ("security_misconfiguration",),
+            "session_cookie_flags_missing_secure_samesite": ("security_misconfiguration",),
+            "Cookie without HttpOnly flag": ("security_misconfiguration",),
+            "Session not invalidated after logout": ("broken_authentication",),
+            "Token still valid after sign-out": ("broken_authentication",),
+            "로그아웃 뒤에도 세션 토큰 재사용 가능": ("broken_authentication",),
+            "reflected_xss_in_search": ("xss",),
+            "bola_missing_object_owner_filter": ("idor",),
+            "cors_wildcard_origin": ("security_misconfiguration",),
+            "clickjacking_missing_frame_protection": ("security_misconfiguration",),
+            "html_nosniff_missing": ("security_misconfiguration",),
+            "서버 측 요청 위조": ("ssrf",),
+            "사이트 간 요청 위조(프로필 변경)": ("csrf",),
+            "크로스 사이트 스크립팅(저장형)": ("xss",),
+            "대량 할당(역할 칸)": ("mass_assignment",),
+            "열린 리다이렉트": ("open_redirect",),
+            "로그인 무차별 대입": ("rate_limiting",),
+            "사용자 열거": ("user_enumeration",),
+            "정규식 서비스 거부": ("redos", "rate_limiting"),
+            "명령어 주입": ("code_injection",),
+            "로그 주입": ("log_injection",),
+            "프롬프트 인젝션": ("prompt_injection",),
+            # 로그아웃이란 말만으로는 세션 결함이 아니다
+            "Logout page open redirect": ("open_redirect",),
+            "Blog output escaping": (),
+            # 정답 유형 어휘에 없는 유형은 바꾸지 않는다(정답 밖으로 남아 사람이 판정)
+            "파일 업로드 검증 누락": (),
+            "경로 조작(Path Traversal)": (),
+            "입력 검증 미흡": (),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
     def test_path_shape_masks_values(self):
         mask = frozenset({"alice"})
         self.assertEqual(cmp.path_shape("/users/v1/alice/email", mask), "/users/v1/{x}/email")
