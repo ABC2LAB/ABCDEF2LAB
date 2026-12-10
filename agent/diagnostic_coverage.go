@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -47,15 +49,15 @@ const (
 	coveragePayloadKey = "coverage"
 	// 한 번에 받는 항목 수. 자산 수는 fact 앵커 상한(db.MaxTaskAssetMutationCount)을 따른다.
 	coverageMaxEntries = 50
-	// 해당 없음 이유 하나의 바이트 상한.
+	// 해당 없음 이유 하나의 바이트 상한. 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(clampCoverageReason).
 	coverageMaxReasonBytes = 300
 	// 목표 확인이 읽는 endpoint 자산·기록 fact 상한. 넘으면 확인할 수 없어 거절한다(시험 범위를 말할 수 없음).
 	coverageMaxEndpoints = 5000
 	coverageMaxRecords   = 2000
 	// 거절 문장에 이름을 적는 자산 수.
 	coverageRefusalListed = 10
-	// coverageRefusalRepeatLimit은 목표를 미결로 닫는 연속 같은 거절 수다. 첫 거절로 빠진 것을 알린 뒤, 그 사이 새 시험 범위
-	// 기록도 새 E② 전송도 없이 두 번 더 같은 거절이면 모델이 이 회차에 고칠 수 없거나 고치지 않는 것으로 본다. 목표를 계속
+	// coverageRefusalRepeatLimit은 목표를 미결로 닫는 연속 같은 거절 수다. 첫 거절로 빠진 것을 알린 뒤, 그 사이
+	// 빠진 목록 변화도 새 E② 전송도 없이 두 번 더 같은 거절이면 모델이 이 회차에 고칠 수 없거나 고치지 않는 것으로 본다. 목표를 계속
 	// 붙잡고 시간 상한까지 도는 것(12/5 공회전 53분)을 막는다. 같은 아이디 연속 실패 로그인 상한(회차당 3번)과 같은 크기다.
 	coverageRefusalRepeatLimit = 3
 	// coverageGapRecordLimit는 미결로 닫을 때 목표에 남기는 표면(·요청) 목록 하나의 상한이다. 넘는 것은 잘린 수(*_total)로
@@ -85,7 +87,7 @@ type CoverageGapRecord struct {
 	UnregisteredTotal int                  `json:"unregistered_requests_total"`
 }
 
-// CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없는 유형이다(요청 없는 시도함이면 비어 있다).
+// CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없거나 untested로 남은 유형이다(요청 없는 시도함이면 비어 있다).
 type CoverageGapSurface struct {
 	AssetID int64    `json:"asset_id"`
 	Method  string   `json:"method,omitempty"`
@@ -113,10 +115,15 @@ type coverageNotApplicable struct {
 	Reason string   `json:"reason"`
 }
 
+// coverageEntry는 기록 항목 하나다. 유형마다 tried·not_applicable·untested 가운데 정확히 한 곳에 있다. untested는 그 표면에
+// 적용되고 승인 메서드로 닿지만 이 기록에서 시험하지 않은 유형이다(다른 의도로 넘김·아직 안 함·승인 메서드 안에서 E② 차단). 목표 확인에서 빠진 유형으로 남는다
+// (작업 63 R8: 12/9 흐름 확인 체인 세 대상 모두 "다른 인텐트에서 다룸"·"직접 요청 안 함"·"고의 미실행"·정책 차단을
+// not_applicable에 넣어 시험하지 않은 유형으로 그 밖 유형 목표가 닫혔다). 옛 기록(칸 없음)은 빈 값이다.
 type coverageEntry struct {
 	AssetIDs      []int64                 `json:"asset_ids"`
 	Tried         []string                `json:"tried"`
 	NotApplicable []coverageNotApplicable `json:"not_applicable,omitempty"`
+	Untested      []coverageNotApplicable `json:"untested,omitempty"`
 }
 
 type coverageRecord struct {
@@ -160,15 +167,27 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 	return coverageDBStore{ts: ts, as: as}
 }
 
-const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind does not apply. " +
+const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
 	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records.\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
-	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that appear only in the read response), " +
+	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
-	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested, " +
-	"not_applicable gives the remaining kinds with a short reason. Every kind must appear exactly once in tried or not_applicable. Record only what was actually tested."
+	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested; " +
+	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
+	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
+	"Every kind must appear exactly once in tried, not_applicable or untested. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
+	"until a record marks it tried or not_applicable."
+
+// coverageReasonDescription은 해당 없음 이유 칸 설명이다. 상한을 스키마에 적어 모델이 거절을 받기 전에 알게 한다(12/9 체인
+// VAmPI: 상한이 설명에 없어 한국어 이유가 301~711바이트로 넘어 record_coverage 16번 중 5번 거절됐다).
+var coverageReasonDescription = fmt.Sprintf("Why these kinds need no test on these endpoints (the kind does not occur there or the approved methods cannot reach it), at most %d bytes (about %d Korean characters); longer text is cut at that limit",
+	coverageMaxReasonBytes, coverageMaxReasonBytes/3)
+
+// coverageUntestedReasonDescription은 미시험 이유 칸 설명이다. 상한은 해당 없음 이유와 같다.
+var coverageUntestedReasonDescription = fmt.Sprintf("Why these applicable kinds were not tested in this record, at most %d bytes (about %d Korean characters); longer text is cut at that limit",
+	coverageMaxReasonBytes, coverageMaxReasonBytes/3)
 
 // newCoverageTool은 진단 Worker·Planner의 record_coverage다. intentID가 0보다 크면(Worker) 그 의도에서 나온 fact로 잇는다.
 func newCoverageTool(store coverageStore, taskID, intentID int64, origin string) actool.CoreTool {
@@ -182,7 +201,11 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			"tried":     kindSchema,
 			"not_applicable": map[string]any{"type": "array", "items": obj(map[string]any{
 				"kinds":  kindSchema,
-				"reason": str("Why these kinds do not apply to these endpoints"),
+				"reason": str(coverageReasonDescription),
+			}, "kinds", "reason")},
+			"untested": map[string]any{"type": "array", "items": obj(map[string]any{
+				"kinds":  kindSchema,
+				"reason": str(coverageUntestedReasonDescription),
 			}, "kinds", "reason")},
 		}, "asset_ids", "tried")},
 	}, "entries")
@@ -192,10 +215,11 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 				AssetIDs      []json.RawMessage       `json:"asset_ids"`
 				Tried         []string                `json:"tried"`
 				NotApplicable []coverageNotApplicable `json:"not_applicable"`
+				Untested      []coverageNotApplicable `json:"untested"`
 			} `json:"entries"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
-			return actool.Errorf("entries must be an array of {asset_ids, tried, not_applicable}"), nil
+			return actool.Errorf("entries must be an array of {asset_ids, tried, not_applicable, untested}"), nil
 		}
 		endpoints, truncated, err := store.TaskEndpointAssets(taskID, coverageMaxEndpoints)
 		if err != nil {
@@ -210,16 +234,19 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			known[e.ID] = true
 		}
 		entries := make([]coverageEntry, 0, len(a.Entries))
+		shortened := 0
 		for i, raw := range a.Entries {
 			ids := pidList(raw.AssetIDs)
 			if len(ids) != len(raw.AssetIDs) {
 				return actool.Errorf(fmt.Sprintf("entries[%d].asset_ids must be positive integer asset ids", i)), nil
 			}
-			entry := coverageEntry{AssetIDs: ids, Tried: raw.Tried, NotApplicable: raw.NotApplicable}
+			entry := coverageEntry{AssetIDs: ids, Tried: raw.Tried, NotApplicable: raw.NotApplicable, Untested: raw.Untested}
 			if problem := checkCoverageEntry(entry, known); problem != "" {
 				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
 			}
-			entries = append(entries, normalizeCoverageEntry(entry))
+			normalized, cut := normalizeCoverageEntry(entry)
+			shortened += cut
+			entries = append(entries, normalized)
 		}
 		if len(entries) == 0 || len(entries) > coverageMaxEntries {
 			return actool.Errorf(fmt.Sprintf("entries must have 1 to %d items", coverageMaxEntries)), nil
@@ -256,15 +283,20 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 		if records, recordsTruncated, err := readCoverageRecords(store); err == nil && !recordsTruncated {
 			remaining = len(uncoveredEndpoints(endpoints, records))
 		}
-		if remaining < 0 {
-			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)", len(anchors), id)), nil
+		note := ""
+		if shortened > 0 {
+			note = fmt.Sprintf("; %d not_applicable or untested reasons were longer than %d bytes and were cut at that limit", shortened, coverageMaxReasonBytes)
 		}
-		return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d); %d of %d endpoint assets of this task still lack a complete coverage record",
-			len(anchors), id, remaining, len(endpoints))), nil
+		if remaining < 0 {
+			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)%s", len(anchors), id, note)), nil
+		}
+		return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d); %d of %d endpoint assets of this task still lack a complete coverage record%s",
+			len(anchors), id, remaining, len(endpoints), note)), nil
 	})
 }
 
-// checkCoverageEntry는 항목 하나가 유형 목록을 빠짐없이 한 번씩 적었는지, 자산이 작업 범위의 endpoint인지 본다.
+// checkCoverageEntry는 항목 하나가 유형 목록을 빠짐없이 한 번씩(tried·not_applicable·untested 가운데 한 곳) 적었는지, 자산이 작업
+// 범위의 endpoint인지 본다.
 func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 	if len(e.AssetIDs) == 0 || len(e.AssetIDs) > db.MaxTaskAssetMutationCount {
 		return fmt.Sprintf("asset_ids must have 1 to %d endpoint asset ids", db.MaxTaskAssetMutationCount)
@@ -290,17 +322,22 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			return problem
 		}
 	}
-	for _, n := range e.NotApplicable {
-		reason := strings.TrimSpace(n.Reason)
-		if reason == "" || len(reason) > coverageMaxReasonBytes {
-			return fmt.Sprintf("each not_applicable reason must be 1 to %d bytes", coverageMaxReasonBytes)
-		}
-		if len(n.Kinds) == 0 {
-			return "each not_applicable item needs kinds"
-		}
-		for _, kind := range n.Kinds {
-			if problem := mark(kind); problem != "" {
-				return problem
+	for _, group := range []struct {
+		name  string
+		items []coverageNotApplicable
+	}{{"not_applicable", e.NotApplicable}, {"untested", e.Untested}} {
+		for _, n := range group.items {
+			// 긴 이유는 거절하지 않고 normalizeCoverageEntry가 줄인다. 이유는 사람이 읽는 설명이고 판정·목표 확인에 쓰이지 않는다.
+			if strings.TrimSpace(n.Reason) == "" {
+				return "each " + group.name + " item needs a non-empty reason"
+			}
+			if len(n.Kinds) == 0 {
+				return "each " + group.name + " item needs kinds"
+			}
+			for _, kind := range n.Kinds {
+				if problem := mark(kind); problem != "" {
+					return problem
+				}
 			}
 		}
 	}
@@ -311,22 +348,48 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 		}
 	}
 	if len(missing) > 0 {
-		return "every kind must be in tried or not_applicable; missing: " + strings.Join(missing, ", ")
+		return "every kind must be in tried, not_applicable or untested; missing: " + strings.Join(missing, ", ")
 	}
 	return ""
 }
 
-func normalizeCoverageEntry(e coverageEntry) coverageEntry {
+// normalizeCoverageEntry는 저장할 모양으로 정리하고, 상한을 넘어 줄인 이유 수를 같이 낸다.
+func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 	out := coverageEntry{AssetIDs: slices.Clone(e.AssetIDs), Tried: slices.Clone(e.Tried)}
 	slices.Sort(out.AssetIDs)
 	out.AssetIDs = slices.Compact(out.AssetIDs)
 	if out.Tried == nil {
 		out.Tried = []string{}
 	}
-	for _, n := range e.NotApplicable {
-		out.NotApplicable = append(out.NotApplicable, coverageNotApplicable{Kinds: slices.Clone(n.Kinds), Reason: strings.TrimSpace(n.Reason)})
+	shortened := 0
+	clamp := func(items []coverageNotApplicable) []coverageNotApplicable {
+		var kept []coverageNotApplicable
+		for _, n := range items {
+			reason, cut := clampCoverageReason(strings.TrimSpace(n.Reason))
+			if cut {
+				shortened++
+			}
+			kept = append(kept, coverageNotApplicable{Kinds: slices.Clone(n.Kinds), Reason: reason})
+		}
+		return kept
 	}
-	return out
+	out.NotApplicable = clamp(e.NotApplicable)
+	out.Untested = clamp(e.Untested)
+	return out, shortened
+}
+
+// clampCoverageReason은 이유를 coverageMaxReasonBytes 안으로 줄인다. 글자(UTF-8) 중간에서 자르지 않고, 줄였다는 표시(…)를 상한
+// 안에 붙인다. 모델이 고칠 상한을 모른 채 같은 거절을 되풀이하지 않게 거절 대신 줄여 받는다(#1219 Bash timeout과 같은 방식).
+func clampCoverageReason(reason string) (string, bool) {
+	if len(reason) <= coverageMaxReasonBytes {
+		return reason, false
+	}
+	const mark = "…"
+	limit := coverageMaxReasonBytes - len(mark)
+	for limit > 0 && !utf8.RuneStart(reason[limit]) {
+		limit--
+	}
+	return strings.TrimRightFunc(reason[:limit], unicode.IsSpace) + mark, true
 }
 
 // readCoverageRecords는 이 탐색의 시험 범위 기록을 읽는다. 판이 다르거나 모양이 깨진 기록은 버린다(프로그램이 쓴 칸이라 생기지
@@ -379,6 +442,7 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 						c.accounted[kind] = true
 					}
 				}
+				// untested는 채우지 않는다: 다른 기록이 tried·not_applicable로 적기 전까지 빠진 유형이다.
 			}
 		}
 	}
@@ -418,8 +482,8 @@ func uncoveredEndpoints(endpoints []db.EndpointAsset, records []coverageRecord) 
 }
 
 // coverageVerdict는 그 밖 유형 목표 확인 한 번의 결과다. refusal이 비면 받는다. signature는 같은 거절을 가르는 결정적 값이다:
-// 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 자산 목록(거절 문장처럼 앞 10개로 자르지 않음)과 이 회차 시험 범위 기록 수·E②
-// 전송 요청 수로 만든다. 그래서 그 사이 새 기록이나 새 전송이 있으면 같은 거절이 아니다. unavailable은 프로그램이 확인하지
+// 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 자산 목록(거절 문장처럼 앞 10개로 자르지 않음)과 E② 전송 요청 수로
+// 만든다. 그래서 그 사이 빠진 목록이 변하거나 새 전송이 있으면 같은 거절이 아니다. unavailable은 프로그램이 확인하지
 // 못한 거절이다(모델이 고칠 수 없음).
 type coverageVerdict struct {
 	refusal, signature string
@@ -455,6 +519,9 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		recordCount = &n
 	}
 	endpoints, truncated, err := store.TaskEndpointAssets(taskID, coverageMaxEndpoints)
+	if errors.Is(err, errCoverageInventoryIncomplete) {
+		return coverageUnavailable("inventory_incomplete", recordCount, sentCount, prefix+"some endpoints that discovery selected for this task could not be added to its endpoint assets yet, so coverage cannot be checked; try again later.")
+	}
 	if err != nil {
 		log.Printf("[prove_goal] 작업=%d endpoint 자산 읽기 실패 오류 유형=%T", taskID, err)
 		return coverageUnavailable("endpoints_unreadable", recordCount, sentCount, prefix+"the endpoint assets of this task could not be read; try again later.")
@@ -498,7 +565,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		return coverageVerdict{}
 	}
 	sig := sha256.New()
-	fmt.Fprintf(sig, "gap|records=%d|requests=%d|uncovered=", len(records), len(requests))
+	fmt.Fprintf(sig, "gap|requests=%d|uncovered=", len(requests))
 	for _, u := range uncovered {
 		fmt.Fprintf(sig, "%d:%s;", u.asset.ID, strings.Join(u.missing, ","))
 	}
@@ -530,7 +597,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		}
 		b.WriteString(" ")
 	}
-	b.WriteString("Test the applicable kinds on them (or record with record_coverage why a kind does not apply), then call prove_goal again.")
+	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
 	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: unsent}
 }
 

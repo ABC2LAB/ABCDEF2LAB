@@ -70,6 +70,13 @@ func TestPrepareReadBasedUsesReviewExecutionRecord(t *testing.T) {
 			t.Errorf("%s: %q %+v", name, reason, plan)
 		}
 	}
+	// 선언 방향으로 시작해 대상 응답의 소유자 칸을 보고 역할을 바꾼 실행(후보 162)은 실제로 비교한 뒤집은 짝으로 다시 읽는다.
+	swapped := readSource(t, "book", DirectionDeclaration, "acct-b", "acct-a", "/books/v1/plain")
+	swapped.ReadBased.RolesSwapped = true
+	if plan, reason := Prepare(swapped, readCurrent()); reason != "" || plan.OwnerLabel != "acct-b" || plan.CrossLabel != "acct-a" ||
+		plan.OwnerRevision != "rev-b1" || plan.CrossRevision != "rev-a1" {
+		t.Errorf("역할을 바꾼 선언 방향: %q %+v", reason, plan)
+	}
 }
 
 // 시험 5·9: 실행 기록이 없거나 동결 선언과 어긋나면 보내지 않고 original_request_unavailable이다. 계정 판·승인 범위는 지금과
@@ -89,6 +96,12 @@ func TestPrepareReadBasedRefusals(t *testing.T) {
 			return readSource(t, "book", DirectionDeclaration, "acct-b", "acct-a", book)
 		}, nil,
 			ReasonOriginalRequestUnavailable},
+		// 역할을 바꿨다는 선언 방향 기록이 선언 짝 그대로면 기록이 어긋난 것이다(바꾼 짝은 늘 뒤집은 짝).
+		"declared pair marked swapped": {func(t *testing.T) Source {
+			src := readSource(t, "book", DirectionDeclaration, "acct-a", "acct-b", book)
+			src.ReadBased.RolesSwapped = true
+			return src
+		}, nil, ReasonOriginalRequestUnavailable},
 		"label outside declared pair": {func(t *testing.T) Source {
 			return readSource(t, "book", DirectionObservation, "acct-c", "acct-a", book)
 		}, nil,
@@ -214,6 +227,7 @@ var readRefusalSteps = map[string]string{
 	"unknown direction":                      StepReadDirectionMissing,
 	"no labels":                              StepReadDirectionPairMismatch,
 	"reversed pair in declaration direction": StepReadDirectionPairMismatch,
+	"declared pair marked swapped":           StepReadDirectionPairMismatch,
 	"label outside declared pair":            StepReadDirectionPairMismatch,
 	"same label twice":                       StepReadDirectionPairMismatch,
 	"no object path":                         StepReadObjectPathCount,

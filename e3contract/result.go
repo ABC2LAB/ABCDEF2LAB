@@ -164,14 +164,17 @@ type Verdict struct {
 	// TargetSent는 이 판정의 근거 관찰(Evidence) 가운데 E²가 대상에 실제로 보냈다고 기록하고(Sent) 봉인 대조까지 마친 것이
 	// 있는지다. 요청을 하나도 보내지 못한 확정 단계(조건·몫·E² 거부)와 요청을 보냈지만 B 비교까지 가지 못한 판단 불가(소유
 	// 확인 안 됨 등)를 가른다(결정안 access-review-followup-decision §5). 대상 응답을 받았다는 뜻은 아니다.
-	TargetSent     bool                 `json:"target_sent,omitempty"`
-	PolicyCheck    oracle.CheckState    `json:"policy_check"`
-	IdentityCheck  oracle.CheckState    `json:"identity_check"`
-	DataCheck      oracle.CheckState    `json:"data_check"`
-	OracleReasons  []oracle.JudgeReason `json:"oracle_reason_codes"`
-	ProductReasons []ProductReason      `json:"product_reason_codes"`
-	CandidateRefs  []string             `json:"candidate_refs"`
-	Evidence       []CallRef            `json:"evidence"`
+	TargetSent bool `json:"target_sent,omitempty"`
+	// ReadRolesSwapped는 읽기 기반 비교가 대상 응답의 소유자 칸(교차 계정 신원)을 보고 소유·교차 역할을 바꿔 판정했는지다
+	// (RunReadHorizontal swapRoles). 판정 행의 소유·교차 계정은 실행 기록 방향을 뒤집은 것이다.
+	ReadRolesSwapped bool                 `json:"read_roles_swapped,omitempty"`
+	PolicyCheck      oracle.CheckState    `json:"policy_check"`
+	IdentityCheck    oracle.CheckState    `json:"identity_check"`
+	DataCheck        oracle.CheckState    `json:"data_check"`
+	OracleReasons    []oracle.JudgeReason `json:"oracle_reason_codes"`
+	ProductReasons   []ProductReason      `json:"product_reason_codes"`
+	CandidateRefs    []string             `json:"candidate_refs"`
+	Evidence         []CallRef            `json:"evidence"`
 	// ObjectIDDigest는 이 종류의 생성 요청이 만든 객체 ID의 실행별 키 digest다(생성이 정상일 때만). 저장 판정의 자원 참조
 	// (<종류>:<digest>)가 된다(E1). 객체 ID 원문은 싣지 않는다.
 	ObjectIDDigest string           `json:"object_id_digest,omitempty"`

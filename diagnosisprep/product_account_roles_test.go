@@ -95,3 +95,49 @@ func TestProductAccountRoleReconfirmResponseValidation(t *testing.T) {
 		}
 	}
 }
+
+// 검증 전용 진술(계약 §2-2)의 요청은 라벨만 담고, 응답은 표시·주체·시각이 함께 있거나 함께 없다.
+func TestProductAccountVerificationOnlyValidation(t *testing.T) {
+	id := "target-abc"
+	for _, op := range []string{"account_verification_only_set", "account_verification_only_clear"} {
+		r := ProductRequest{Operation: op, TargetID: id, Account: &AccountRequest{Label: "svc-admin"}}
+		if !validProductRequest(&r) {
+			t.Errorf("valid %s rejected", op)
+		}
+		cred := AccountCredential{Username: "u", Password: "p"}
+		for name, bad := range map[string]ProductRequest{
+			"with role":       {Operation: op, TargetID: id, Account: &AccountRequest{Label: "svc-admin", Role: AccountRoleAdmin}},
+			"with credential": {Operation: op, TargetID: id, Account: &AccountRequest{Label: "svc-admin"}, Credential: &cred},
+			"without account": {Operation: op, TargetID: id},
+			"bad label":       {Operation: op, TargetID: id, Account: &AccountRequest{Label: "Admin"}},
+			"with job":        {Operation: op, TargetID: id, JobID: "job-1", Account: &AccountRequest{Label: "svc-admin"}},
+		} {
+			bad := bad
+			if validProductRequest(&bad) {
+				t.Errorf("%s %s accepted", op, name)
+			}
+		}
+	}
+	at := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	stated := ProductAccount{Label: "svc-admin", RegisteredBy: "ARTEX", RegisteredAt: at, VerificationOnly: true, VerificationOnlyStatedBy: "ARTEX", VerificationOnlyStatedAt: &at}
+	if !validProductAccount(stated) {
+		t.Fatal("stated verification-only rejected")
+	}
+	zero := time.Time{}
+	for name, mutate := range map[string]func(*ProductAccount){
+		"without actor": func(a *ProductAccount) { a.VerificationOnlyStatedBy = "" },
+		"without time":  func(a *ProductAccount) { a.VerificationOnlyStatedAt = nil },
+		"zero time":     func(a *ProductAccount) { a.VerificationOnlyStatedAt = &zero },
+		"without flag":  func(a *ProductAccount) { a.VerificationOnly = false },
+		"actor without flag or time": func(a *ProductAccount) {
+			a.VerificationOnly = false
+			a.VerificationOnlyStatedAt = nil
+		},
+	} {
+		a := stated
+		mutate(&a)
+		if validProductAccount(a) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

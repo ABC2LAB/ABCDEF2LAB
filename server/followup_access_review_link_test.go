@@ -160,6 +160,12 @@ func reviewReadVerdict(t *testing.T, value oracle.VerdictValue) oracle.OracleVer
 // 판정기 출력 그대로).
 func (c confirmedAccessReview) recordReviewVerdictKind(t *testing.T, kind string, value oracle.VerdictValue, candidateRefs []string) db.ProductVerdictResult {
 	t.Helper()
+	return c.recordReviewVerdictRoles(t, kind, value, candidateRefs, false)
+}
+
+// recordReviewVerdictRoles는 recordReviewVerdictKind와 같되 읽기 기반 비교가 역할을 바꿨는지(read_roles_swapped)를 받는다.
+func (c confirmedAccessReview) recordReviewVerdictRoles(t *testing.T, kind string, value oracle.VerdictValue, candidateRefs []string, swapped bool) db.ProductVerdictResult {
+	t.Helper()
 	judged := reviewReadVerdict(t, value)
 	v := db.ProductVerdict{TaskID: c.followupTaskID,
 		Binding: db.ProductBinding{JobRef: c.jobID, RunRef: c.runRef, E2PolicyRef: "e2-policy-synthetic", GenerationRef: "generation-synthetic",
@@ -171,7 +177,7 @@ func (c confirmedAccessReview) recordReviewVerdictKind(t *testing.T, kind string
 		OracleReasons:  judged.ReasonCodes,
 		ProductReasons: []string{}, CandidateRefs: candidateRefs,
 		Evidence:   []db.ProductEvidence{{CallRef: "call-" + kind, AttemptID: "attempt-" + kind, Sequence: 1}},
-		ObservedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
+		ObservedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), ReadRolesSwapped: swapped}
 	out, err := c.server.m.pg.RecordProductVerdict(t.Context(), v)
 	if err != nil || !out.Created {
 		t.Fatal("follow-up product verdict:", err)

@@ -114,6 +114,7 @@ func (e *Engine) retryableWorkerModelError(reason harness.TerminalReason, err er
 type Engine struct {
 	m                       *Manager
 	debounce                time.Duration
+	refusalWakeClock        refusalWakeClock       // 거절 깨움 시계(nil = 실제 시계, 시험만 넣음)
 	controlledReads         *controlledReadRuntime // installed by Server before any task starts
 	e2HTTP                  *E2HTTPRuntime         // 일반 HTTP는 등록 GET의 상태·승인과 분리한다.
 	firstDiagnosis          bool
@@ -967,9 +968,16 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	// 触发第一轮规划。之后每次唤醒(边沿/心跳)都重臂 = 距上次任意规划触发的时长。
 	heartbeat := time.NewTimer(interval)
 	defer heartbeat.Stop()
+	// prove_goal 거절 깨움(그 밖 유형 목표의 시험 범위 거절만). 정기 깨움 타이머와 하한은 그대로다.
+	refusals := newPlannerRefusalWaker(e.refusalWakeClock, plannerRefusalWakeSpacing, t, func() bool { return refusalWakeIntentsActive(t) })
+	defer refusals.stop()
+	// 진단 Planner 멈춤(planner_stall.go): 의도 0개 라운드 뒤 바로 다시 보고, '멈춤' 라운드도 0개면 열린 목표를 미결로 닫는다.
+	var stall plannerStall
+	recheckSoon := false
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。
 	runRound := func(src string) {
+		recheckSoon = false
 		// debounce: coalesce a burst of changes into one planning round
 		timer := time.NewTimer(e.debounce)
 	drain:
@@ -1030,6 +1038,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		e.touch(t.ID)
 		emit := func(r db.Activity) { e.emitActivity(t, r) }
 		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
+		ectx = agent.WithGoalRefusalHook(ectx, refusals)
 		if ectx.Err() != nil || e.IsDeleting(t.ID) {
 			return
 		}
@@ -1059,20 +1068,28 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// what fired this round (worker done / finding; may be several — debounce
 		// coalesces a burst; empty for time/heartbeat wakes).
 		triggers := t.drainTriggers()
+		// '멈춤' 머리말 라운드인지(agent planner.go와 같은 식). 진단 회차에서만 멈춤 셈에 쓴다.
+		stalledLead := false
+		if e.e2HTTP != nil && len(triggers) == 0 {
+			active, activeErr := t.Store.HasActiveIntent()
+			stalledLead = activeErr == nil && !active
+		}
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		lastIntent, observed := e.plannerLogStart(ectx, t)
 		planStarted := time.Now()
 		e.BeginLLMCall(t.ID)
 		goal := t.Goal
 		targetData := ""
+		planCtx := ectx
 		if e.e2HTTP != nil && e.e2HTTP.options.Workflow != nil {
 			var instructions string
 			instructions, targetData = e.e2HTTP.plannerWorkflowInput(t.ID, e.e2HTTP.options.Workflow)
 			goal += instructions
+			planCtx = e.workflowPlanContext(ectx, t.ID, taskIDInt)
 		}
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
+		met, reason, err := planner.Plan(planCtx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
 		e.EndLLMCall(t.ID)
-		e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
+		newIntents, intentsCounted := e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
 		if err != nil {
 			// 이 라운드는 끝내지 못했다(모델 오류, 일시정지로 끊김 등). 비운 트리거를 되돌려 다음 라운드가 다시 본다. 원본은
 			// 버려서 다음 라운드가 어떤 의도가 끝났는지, 사람이 무엇을 바꿨는지 모른 채 계획했다. 라운드가 중간까지 그 트리거를
@@ -1106,6 +1123,13 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			log.Printf("[planner] task %s 계획 완료", t.ID)
 		}
 		e.touch(t.ID)
+		if e.e2HTTP != nil {
+			if intentsCounted {
+				recheckSoon = e.settlePlannerStall(ectx, t, refusals, &stall, plannerRoundResult{err: err, met: met, stalledLead: stalledLead, produced: newIntents > 0})
+			} else {
+				log.Printf("[planner] task %s 의도 수를 읽지 못해 멈춤 판정을 건너뜀", t.ID)
+			}
+		}
 	}
 
 	for {
@@ -1118,8 +1142,13 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			// 周期兜底:死锁兜底 + 唤醒去监督飞行中的 worker(steer/kill) + 周期复查。
 			runRound("heartbeat")
 		}
-		// 每次唤醒(边沿或心跳)后重臂心跳:任意规划触发都重算这段静置计时。
-		resetPlannerTimer(heartbeat, interval)
+		// 每次唤醒(边沿或心跳)后重臂心跳:任意规划触发都重算这段静置计时。진단 Planner가 의도 0개로 멈췄으면 정기 깨움을
+		// 기다리지 않고 바로 다시 본다(planner_stall.go).
+		next := interval
+		if recheckSoon {
+			next = plannerStallRecheckDelay
+		}
+		resetPlannerTimer(heartbeat, next)
 	}
 }
 

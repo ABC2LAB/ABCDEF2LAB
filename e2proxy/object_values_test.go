@@ -230,10 +230,11 @@ func TestURLValueAccountRefsFirstSource(t *testing.T) {
 	if o := send("GET", "/allowed/memos/42", "synthetic-b", ""); refs(o) != "" {
 		t.Fatalf("own id counted: %+v", o)
 	}
-	// 다른 페이지(/feed)에서 B가 A의 id를 본 것은 장식이 아니다: A가 처음 본 /home과 다른 요청이라 인정.
+	// HTML 링크의 숫자 51을 B도 자기 /feed에서 봤으면 공통 메뉴와 구별할 수 없어 근거로 세지 않는다.
+	// A 화면에만 나온 객체 링크는 TestScopedHTMLLinkCommonMenuAndPrivateObject에서 계속 센다.
 	send("GET", "/allowed/feed", "synthetic-b", "")
-	if o := send("GET", "/allowed/notes/51", "synthetic-b", ""); refs(o) != refA {
-		t.Fatalf("A's id seen by B on another page not counted: %+v", o)
+	if o := send("GET", "/allowed/notes/51", "synthetic-b", ""); refs(o) != "" {
+		t.Fatalf("HTML link value seen in B's own page counted: %+v", o)
 	}
 	// B가 앞서 보낸 요청 URL 단어는 B의 다음 요청 근거가 아니다(정적 경로 단어 거르기): A 응답에 처음 나온 "catalog"를
 	// B가 한 번 요청 URL에 실은 뒤, B 자기 객체 /catalog/77은 거절.

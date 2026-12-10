@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
@@ -97,8 +98,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 		"unknown kind":     {`{"entries":[{"asset_ids":[13],"tried":["xss"],` + allNA + `}]}`, `unknown kind "xss"`},
 		"kind twice":       {`{"entries":[{"asset_ids":[13],"tried":["injection"],` + allNA + `}]}`, `kind "injection" appears more than once`},
 		"kind missing":     {`{"entries":[{"asset_ids":[11],"tried":["injection"],"not_applicable":[{"kinds":["stored_script"],"reason":"no stored value"}]}]}`, "missing: ssrf_redirect, path_traversal"},
-		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"  "}]}]}`, "reason must be 1 to"},
-		"long reason":      {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"` + strings.Repeat("x", coverageMaxReasonBytes+1) + `"}]}]}`, "reason must be 1 to"},
+		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"  "}]}]}`, "needs a non-empty reason"},
 		"not endpoint":     {`{"entries":[{"asset_ids":[99],"tried":[],` + allNA + `}]}`, "asset 99 is not an endpoint asset of this task"},
 		"bad id":           {`{"entries":[{"asset_ids":["x"],"tried":[],` + allNA + `}]}`, "positive integer asset ids"},
 		"no assets":        {`{"entries":[{"asset_ids":[],"tried":[],` + allNA + `}]}`, "asset_ids must have 1 to"},
@@ -127,6 +127,19 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 			t.Fatalf("record %+v", record)
 		}
 	})
+	// 상한을 넘는 이유는 거절하지 않고 줄여 저장하고, 결과에 줄였다고 알린다(12/9 VAmPI: 한국어 이유 301~711바이트로 5번 거절).
+	t.Run("long reason is shortened", func(t *testing.T) {
+		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
+		long := strings.Repeat("가", coverageMaxReasonBytes)
+		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]}]}`)
+		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes and were cut") {
+			t.Fatalf("long reason: err=%v %s", isErr, text)
+		}
+		got := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0].NotApplicable
+		if len(got[0].Reason) > coverageMaxReasonBytes || !utf8.ValidString(got[0].Reason) || !strings.HasSuffix(got[0].Reason, "…") || got[1].Reason != "static file" {
+			t.Fatalf("stored reasons %q", got)
+		}
+	})
 	t.Run("planner without intent", func(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 		if isErr, text := callCoverageTool(t, store, 0, `{"entries":[{"asset_ids":[13],"tried":[],`+allNA+`}]}`); isErr || store.intents[0] != 0 {
@@ -145,6 +158,32 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 			}
 		}
 	})
+}
+
+// clampCoverageReason은 상한 안이면 그대로 두고, 넘으면 글자 중간을 자르지 않고 표시를 붙여 상한 안으로 줄인다.
+func TestClampCoverageReason(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in      string
+		cut     bool
+		wantLen int
+	}{
+		"short":         {"static file", false, len("static file")},
+		"exact limit":   {strings.Repeat("x", coverageMaxReasonBytes), false, coverageMaxReasonBytes},
+		"ascii over":    {strings.Repeat("x", coverageMaxReasonBytes+1), true, coverageMaxReasonBytes},
+		"korean over":   {strings.Repeat("가", 120), true, 99*3 + len("…")},
+		"mixed width":   {"a" + strings.Repeat("가", 120), true, 1 + 98*3 + len("…")},
+		"space at edge": {strings.Repeat("x", coverageMaxReasonBytes-len("…")-1) + "  tail", true, coverageMaxReasonBytes - 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, cut := clampCoverageReason(tc.in)
+			if cut != tc.cut || len(got) != tc.wantLen || len(got) > coverageMaxReasonBytes || !utf8.ValidString(got) {
+				t.Fatalf("clamp(%d bytes) = %d bytes cut=%v %q", len(tc.in), len(got), cut, got)
+			}
+			if cut && !strings.HasSuffix(got, "…") {
+				t.Fatalf("cut reason lacks mark: %q", got)
+			}
+		})
+	}
 }
 
 func coverageFact(t *testing.T, record coverageRecord) *db.Node {
@@ -266,8 +305,8 @@ func TestCoverageGoalRefusal(t *testing.T) {
 	})
 }
 
-// 같은 거절은 결정적으로 센다: 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 목록·기록 수·전송 수가 같아야 같은 거절이다.
-// 그 사이 새 기록이나 전송이 있으면, 또는 받으면 다시 1부터 센다. 상한(3번째)에서 사유를 정하고, 확인하지 못한 거절은 사유가 다르다.
+// 같은 거절은 결정적으로 센다: 빠진 (자산, 유형) 전체 목록·요청 없는 시도함 목록·전송 수가 같아야 같은 거절이다.
+// 그 사이 빠진 목록을 줄이는 기록이나 새 전송이 있으면, 또는 받으면 다시 1부터 센다. 빠진 목록을 그대로 두는 기록은 진전이 아니다. 상한(3번째)에서 사유를 정하고, 확인하지 못한 거절은 사유가 다르다.
 func TestCoverageRefusalStreaks(t *testing.T) {
 	store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 	var requests []E2HTTPSentRequest
@@ -285,12 +324,16 @@ func TestCoverageRefusalStreaks(t *testing.T) {
 	expect("first", decide(1), 1, "")
 	expect("same", decide(1), 2, "")
 	expect("other goal counted apart", decide(2), 1, "")
-	// 기록이 하나 늘면(빠진 목록이 같아도) 같은 거절이 아니다.
+	// 빠진 목록을 줄이는 기록이 생기면 같은 거절이 아니다.
+	store.facts = append(store.facts, coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{11}, Tried: []string{}, NotApplicable: allKindsExcept()},
+	}}))
+	expect("progress record resets", decide(1), 1, "")
+	// 빠진 목록을 그대로 두는 기록(모양이 틀려 버려지는 기록 포함)은 기록 수가 늘어도 같은 거절이다(#1268 리뷰).
 	store.facts = append(store.facts, coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: []coverageNotApplicable{{Kinds: []string{"stored_script"}, Reason: "x"}}},
 	}}))
-	expect("new record resets", decide(1), 1, "")
-	expect("again", decide(1), 2, "")
+	expect("record without progress counts on", decide(1), 2, "")
 	requests = append(requests, E2HTTPSentRequest{Method: "GET", Path: "/unrelated"})
 	expect("new request resets", decide(1), 1, "")
 	expect("again", decide(1), 2, "")
@@ -567,7 +610,7 @@ func coveragePG(t *testing.T) *db.DB {
 }
 
 // 실제 PostgreSQL에서: 시험 범위 기록이 없으면 거절하고(빠진 자산·유형을 돌려줌), 기록해도 시도함 자산에 요청이 없으면
-// 거절하고, 요청이 생기면 받는다. 그 사이 새 기록·새 전송이 있으면 같은 거절 수가 다시 1부터라 미결로 닫지 않는다. record_fact로
+// 거절하고, 요청이 생기면 받는다. 그 사이 빠진 목록이 줄거나 새 전송이 있으면 같은 거절 수가 다시 1부터라 미결로 닫지 않는다. record_fact로
 // coverage 칸을 흉내 내도 기록이 아니다. IDOR 목표와 확인 함수 없는 Planner(원본 경로)는 그대로다.
 func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
 	pg := coveragePG(t)
@@ -601,8 +644,13 @@ func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
 	open("no coverage", "2 of 2 endpoint assets")
 	open("no coverage again", "asset "+strconv.FormatInt(f.read, 10)+" GET /api/items/42 (missing: injection")
 	f.record(t, []map[string]any{
-		{"asset_ids": []int64{f.read}, "tried": []string{"injection"}, "not_applicable": allKindsExcept("injection")},
+		{"asset_ids": []int64{f.read}, "tried": []string{"injection"}, "not_applicable": allKindsExcept("injection", "mass_assignment"),
+			"untested": []coverageNotApplicable{{Kinds: []string{"mass_assignment"}, Reason: "not yet tried"}}},
 		{"asset_ids": []int64{f.static}, "tried": []string{}, "not_applicable": allKindsExcept()},
+	})
+	open("untested does not close", "missing: mass_assignment")
+	f.record(t, []map[string]any{
+		{"asset_ids": []int64{f.read}, "tried": []string{"mass_assignment"}, "not_applicable": allKindsExcept("mass_assignment")},
 	})
 	open("tried without request", "recorded as tried, but this run's request records show no diagnostic request")
 	open("tried without request again", "recorded as tried")
@@ -628,7 +676,7 @@ func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
 	}
 }
 
-// 같은 거절이 그 사이 새 기록·새 전송 없이 상한만큼 이어지면 그 밖 유형 목표를 미결(abandoned)로 닫는다. 사유 코드가
+// 같은 거절이 그 사이 빠진 목록 변화·새 전송 없이 상한만큼 이어지면 그 밖 유형 목표를 미결(abandoned)로 닫는다. 사유 코드가
 // blocked_reason과 진단 로그 goal_closed에 남고, 다른 목표가 다 결론이면 작업을 끝낸다. 닫힌 목표는 다시 증명하지 않는다.
 func TestProveGoalClosesOtherTypesGoalAfterRepeatedRefusal(t *testing.T) {
 	pg := coveragePG(t)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create private, disposable inputs for the selected candidate Compose fixture.
 
-`--scenario <ID>` derives the install conditions a scenario needs, so a run cannot forget them: S03·S04 approve the
+`--scenario <ID>` derives the install conditions a scenario needs, so a run cannot forget them: S03·S04·V07 approve the
 owned target's login POST, S07B uses a single-run installation (`max_runs=1`) to exhaust the installation budget.
 Every install carries the exploration flow (`target_policy.workflow`) because the product only installs with it
 (fixed flow: exploration → diagnosis → reproduction). Without login POST it is the product default
@@ -31,7 +31,7 @@ LLM_RECORDS = "--llm-records"
 # budget_unavailable로 실패하는지 본다(수용 문서 S07B).
 DEFAULT_MAX_RUNS = 8
 SINGLE_RUN_MAX_RUNS = 1
-LOGIN_POST_SCENARIOS = frozenset({"S03", "S04"})
+LOGIN_POST_SCENARIOS = frozenset({"S03", "S04", "V07"})
 SINGLE_RUN_SCENARIOS = frozenset({"S07B"})
 # 탐색 흐름 기본값 정본. 제품은 탐색 흐름 없는 새 설치를 받지 않는다(사용자 결정 2026-12-07: 실배포와 로컬 시험의 흐름을 같게).
 WORKFLOW_DEFAULTS = pathlib.Path(__file__).resolve().parents[2] / "deploy" / "product" / "workflow-defaults.json"

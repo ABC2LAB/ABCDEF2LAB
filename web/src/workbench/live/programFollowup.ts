@@ -238,6 +238,11 @@ export const PROGRAM_OUTCOME_TEXT: Readonly<Record<ProgramOutcome, string>> = {
 const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   cross_read_denied: "다른 계정으로 원래 객체를 다시 조회하니 막혔어요",
   cross_read_exposed: "다른 계정으로 원래 객체를 다시 조회하니 여전히 보여요",
+  // 인증 없이 열림 확정의 이행점검(결정안 unauthenticated-owner-data-decision §3-6). 분류 이름(인증 없이 열림)에 맞춰 '로그인 없이'
+  // 한 가지로 쓰고, 다른 계정 문구(cross_read_exposed · cross_response_ambiguous)와 같은 모양으로 둔다(재상 확인 12/10)
+  anonymous_read_exposed: "로그인 없이 원래 객체를 다시 조회하니 여전히 보여요",
+  cross_read_exposed_after_anonymous_denied: "로그인 없이는 막혔지만 다른 계정으로 다시 조회하니 여전히 보여요",
+  anonymous_response_ambiguous: "로그인 없는 조회 응답으로 판단할 수 없어요",
   // 2026-12-08 결정(remediation-followup-read-based-decision): 읽기 기반(객체 조회) 확정도 자동 재현한다. 기능 비교 확정은
   // 팀 결정 6B(2026-12-02)대로 발표 뒤라 이 사유로 남는다
   original_request_unavailable:

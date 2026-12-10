@@ -140,11 +140,14 @@ describe("목표 결론 파서(#1139, diagnosis-run goals 칸)", () => {
     expect(closure).toMatch(/reason = "unknown"/);
     expect(closure).toMatch(/agent\.GoalUnresolvedCoverageIncomplete: +true/);
     expect(closure).toMatch(/agent\.GoalUnresolvedCoverageUnavailable: +true/);
+    expect(closure).toMatch(/unresolvedReasonPlannerNoDirection: +true/);
+    const stall = readFileSync(join(root, "server", "planner_stall.go"), "utf8");
+    expect(stall).toMatch(/unresolvedReasonPlannerNoDirection = "planner_no_direction"/);
     const coverage = readFileSync(join(root, "agent", "diagnostic_coverage.go"), "utf8");
     expect(coverage).toMatch(/GoalUnresolvedCoverageIncomplete = "coverage_record_incomplete"/);
     expect(coverage).toMatch(/GoalUnresolvedCoverageUnavailable = "coverage_check_unavailable"/);
     const report = readFileSync(join(root, "report", "diagnostic_run.go"), "utf8");
-    for (const r of ["coverage_record_incomplete", "coverage_check_unavailable"] as const) {
+    for (const r of ["coverage_record_incomplete", "coverage_check_unavailable", "planner_no_direction"] as const) {
       expect(report).toContain(`"${r}": "${goalUnresolvedReasonText[r]}"`);
     }
     const run = readFileSync(join(root, "server", "first_diagnosis_run.go"), "utf8");

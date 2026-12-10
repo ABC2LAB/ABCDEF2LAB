@@ -170,3 +170,20 @@ func TestProductE3StoreFailureCode(t *testing.T) {
 		}
 	}
 }
+
+// 역할을 바꾼 읽기 판정(후보 162)은 그 표시를 판정 정본에 그대로 싣는다(지도·이행점검·보고서가 그 값으로 짝을 뒤집는다).
+// 바꾸지 않은 판정은 거짓 그대로다.
+func TestProductE3StoreKeepsReadRolesSwapped(t *testing.T) {
+	res := storeTestResult(e3contract.StatusCompleted)
+	res.Verdicts[0].ReadRolesSwapped = true
+	spy := &storeSpy{}
+	c := &productE3Confirmation{jobID: "job-store", store: spy.store, modelTag: "openrouter:qwen:qwen3.6-35b-a3b"}
+	c.storeVerdicts(t.Context(), "9", res, nil)
+	got := map[string]bool{}
+	for _, v := range spy.stored {
+		got[v.ResourceType] = v.ReadRolesSwapped
+	}
+	if len(got) != 2 || !got["note"] || got["secret"] {
+		t.Fatalf("저장한 바꿈 표시: %v", got)
+	}
+}

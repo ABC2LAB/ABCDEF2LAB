@@ -187,9 +187,9 @@ func productFollowupRunAccounts(runsDir string) productFollowupAccountsReader {
 }
 
 // productFollowupCurrentAccounts는 지금 대상에 결속할 계정 라벨 → 자격 보호 파일 sha256이다(followup.Current.Accounts).
-// 실행 결속과 같은 규칙(runAccounts: 보호 파일이 저널 해시와 같은 등록 계정만)이다.
+// 이행점검은 모델 없는 프로그램 실행이라 그 결속 규칙(programRunAccounts: 보호 파일이 저널 해시와 같은 등록 계정, 검증 전용 포함)이다.
 func (r *productTargetRegistry) productFollowupCurrentAccounts(rec productTargetRecord) (map[string]string, error) {
-	run, _, err := r.runAccounts(rec)
+	run, _, err := r.programRunAccounts(rec)
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +249,7 @@ func productFollowupRunReadBased(runsDir string, direction productFollowupDirect
 				return nil, errPreparation
 			}
 			record.Direction, record.OwnerLabel, record.CrossLabel = recorded.Direction, recorded.OwnerLabel, recorded.CrossLabel
+			record.RolesSwapped = recorded.RolesSwapped
 		}
 		return record, nil
 	}

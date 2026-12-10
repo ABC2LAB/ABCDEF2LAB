@@ -621,6 +621,12 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 			}
 		}
 	}
+	// 발견한 경로에 아직 안 보낸 승인 메서드(B 12번). 진단 Planner 문맥에만 제안 함수가 있다.
+	if block, err := t.methodGapsBlock(ctx); err != nil {
+		gaps.miss("메서드 시도 내역", err, "method_gaps")
+	} else if block != nil {
+		out["method_gaps"] = block
+	}
 	gaps.attach(out)
 	return out
 }
@@ -1339,6 +1345,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if t.coverageGoal != nil && goalVulnClass(goalNode.Payload) == GoalClassOtherTypes {
 				if d := t.coverageGoal(goal); d.refusal != "" {
 					if d.unresolved == "" {
+						goalRefused(ctx, goal, d.refusal)
 						return actool.Errorf(d.refusal), nil
 					}
 					return t.closeCoverageGoalUnresolved(ctx, goal, d), nil
@@ -1357,6 +1364,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				}
 				return actool.Errorf(fmt.Sprintf("saving the proof for goal %d could not be confirmed; check list_goals and call prove_goal again if needed", goal)), nil
 			}
+			goalConcluded(ctx, goal)
 			// 목표 하나를 met으로 닫을 때마다 모든 목표가 결론(met 또는 프로그램이 닫은 abandoned)인지 본다. 그러면 작업을
 			// 끝낸다(GoalMet). 원본은 모두 met일 때만 끝냈다. abandoned는 원본에 만드는 곳이 없어 원본 동작은 같다(제품 진단이
 			// 시험 계정이 모자라 이룰 수 없는 목표를 닫는다, 계약 docs/contracts/model-login-attempts.md §5-1).
@@ -1410,6 +1418,7 @@ func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d
 	if !won {
 		return actool.Errorf(d.refusal)
 	}
+	goalConcluded(ctx, goal) // 닫힌 목표의 남은 거절 깨움은 쓸모가 없다
 	log.Printf("[prove_goal] 회차=%d 그 밖 유형 목표 %d를 미결로 닫음: 같은 거절 %d번, 사유=%s", t.ts.ID(), goal, d.repeats, d.unresolved)
 	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: d.unresolved, GoalClass: "other", Count: d.repeats})
 	text := fmt.Sprintf("%s The same refusal came %d times in a row with no new coverage record and no new diagnostic request in between, so the host closed goal %d as unresolved: "+
