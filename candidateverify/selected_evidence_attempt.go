@@ -168,6 +168,13 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 		if duplicateRefs[ref] || len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
 			continue
 		}
+		if own[0].ClaimedAttemptRef != "" {
+			// 후보가 시도 하나를 지목했으면 그 시도만 본다(작업 72). 짝이나 같은 경로의 다른 요청을 빌려 붙이지 않는다.
+			if attempt, by := claimedAttemptObjectPick(results[ref], pairs[ref], own[0], declaredObject); by != "" {
+				picks[ref] = EvidencePick{AttemptRef: attempt, By: by, CandidateID: own[0].ID}
+			}
+			continue
+		}
 		var matched []CrossAccountRequest
 		for _, p := range pairs[ref] {
 			if p.Method == own[0].ClaimedMethod && p.Path == own[0].ClaimedPath {
@@ -194,6 +201,12 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 	for ref, own := range functionOwners {
 		// 객체 수준 후보가 있는 호출은 위 규칙의 몫이다(고르지 못했어도 기능 수준 후보로 넘기지 않는다).
 		if len(owners[ref]) != 0 || duplicateRefs[ref] || truncated[ref] || len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
+			continue
+		}
+		if own[0].ClaimedAttemptRef != "" {
+			if o, ok := claimedAttemptObservation(results[ref], own[0]); ok && crossAccountEligible(o) {
+				picks[ref] = EvidencePick{AttemptRef: o.AttemptRef, By: EvidencePickFunctionClaim, CandidateID: own[0].ID}
+			}
 			continue
 		}
 		if attempt := claimedRequestAttempt(results[ref], own[0].ClaimedMethod, own[0].ClaimedPath); attempt != "" {
@@ -241,6 +254,48 @@ func claimedRequestAttempt(call e2runner.TrustedResult, method, path string) str
 		}
 	}
 	return attempt
+}
+
+// claimedAttemptObservation은 후보가 지목한 시도(ClaimedAttemptRef)의 관찰이다. 호출에 그 시도가 정확히 하나 있고 메서드·경로가
+// 후보의 주장과 같을 때만 준다(후보 도구가 주장을 그 시도에서 옮겼으므로 다르면 기록이 어긋난 것이다). 경로는 실제 경로(RequestPath)
+// 이고, 질의가 붙어 그 칸이 비었으면 질의 뺀 비교용 경로(RequestComparePath)다.
+func claimedAttemptObservation(call e2runner.TrustedResult, c db.DiagnosticCandidate) (e2proxy.HTTPObservation, bool) {
+	var out e2proxy.HTTPObservation
+	found := 0
+	for _, o := range call.Call.Observations {
+		if o.AttemptRef != c.ClaimedAttemptRef {
+			continue
+		}
+		found++
+		out = o
+	}
+	path := out.RequestPath
+	if path == "" {
+		path = out.RequestComparePath
+	}
+	if found != 1 || out.Method != c.ClaimedMethod || path == "" || path != c.ClaimedPath {
+		return e2proxy.HTTPObservation{}, false
+	}
+	return out, true
+}
+
+// claimedAttemptObjectPick은 시도를 지목한 객체 수준 후보의 근거 시도다(작업 72). 그 시도가 E② 교차 계정 짝의 B 쪽 요청이면
+// EvidencePickPair, 아니면 지금처럼 주장 경로가 선언한 객체 조회 틀에 맞고 귀속 2xx일 때만 EvidencePickClaim이다(최민준 리뷰
+// 2026-12-09 조건 그대로). 시도를 정확히 알므로 같은 경로의 URL이 여럿이어도 고른다. 그 밖에는 고르지 않는다.
+func claimedAttemptObjectPick(call e2runner.TrustedResult, pairs []CrossAccountRequest, c db.DiagnosticCandidate, declaredObject func(string) bool) (string, string) {
+	o, ok := claimedAttemptObservation(call, c)
+	if !ok {
+		return "", ""
+	}
+	for _, p := range pairs {
+		if p.AttemptRef == o.AttemptRef {
+			return o.AttemptRef, EvidencePickPair
+		}
+	}
+	if declaredObject != nil && declaredObject(c.ClaimedPath) && crossAccountEligible(o) {
+		return o.AttemptRef, EvidencePickClaim
+	}
+	return "", ""
 }
 
 // selectedObservation은 호출에서 저장할 관찰 하나와 (여러 건 중 골랐으면) 고른 근거를 낸다.
