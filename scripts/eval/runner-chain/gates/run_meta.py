@@ -3,7 +3,9 @@
 비밀 값은 넣지 않는다. 돌린 사람은 git user.name, 없으면 OS 사용자 이름이다.
 O만 가진 자원(민준 12/10): 원본(B) 이미지에는 없고 우리(O) 제품 이미지에만 들어가는 자원을 빌드 커밋의 제품 Dockerfile에서 읽어 적는다.
 B 회차(--side B, 빌드 커밋 = 짝인 O 커밋)는 같은 목록을 적되 o_only_resources_in_run이 false라 B 쪽엔 없다는 게 보인다.
-사용: run_meta.py <결과 폴더> <빌드 커밋> <목적: compare|flowcheck|synth|other> [--side O|B] [검사 결과 JSONL 파일 ...]"""
+정책 질문 대본 답(--declared-policy-answer, 결정안 unauthenticated-owner-data-decision §6): 러너 대본이 선언에 있는 종류의 정책 질문에
+선언과 같은 답을 넣는 회차라는 표시(declared_policy_answer: true). 민준 12/10: 비교 회차는 답하지 않으므로 목적 flowcheck에서만 받는다.
+사용: run_meta.py <결과 폴더> <빌드 커밋> <목적: compare|flowcheck|synth|other> [--side O|B] [--declared-policy-answer] [검사 결과 JSONL 파일 ...]"""
 import datetime
 import getpass
 import json
@@ -28,6 +30,11 @@ if "--side" in rest:
         raise SystemExit("--side는 O 또는 B")
     side = rest[i + 1]
     del rest[i:i + 2]
+declared_policy_answer = "--declared-policy-answer" in rest
+if declared_policy_answer:
+    rest.remove("--declared-policy-answer")
+    if purpose != "flowcheck":
+        raise SystemExit("--declared-policy-answer는 목적 flowcheck에서만(비교 회차는 정책 질문에 답하지 않음, 민준 12/10)")
 
 # 공개 JWT 서명 비밀 목록(#1261, wallarm/jwt-secrets, MIT). 목록을 이미지에 넣는 건 제품 Dockerfile뿐이다.
 # e2sandbox/reference_lists.go는 격리 쪽 경로 상수일 뿐이다(동찬 #1267 리뷰).
@@ -183,10 +190,12 @@ meta = {
     "o_only_resources_in_run": side == "O",
     "o_only_resources_unverified": unverified,
     "o_only_resources_evidence": evidence,
+    "declared_policy_answer": declared_policy_answer,
     "gates": gates,
 }
 old = os.umask(0o077)
 with open(os.path.join(folder, "run-meta.json"), "w", encoding="utf-8") as f:
     json.dump(meta, f, ensure_ascii=False, indent=1)
 os.umask(old)
-print(json.dumps({k: meta[k] for k in ("purpose", "build_commit", "machine", "operator", "side", "o_only_resources")}, ensure_ascii=False))
+print(json.dumps({k: meta[k] for k in ("purpose", "build_commit", "machine", "operator", "side", "o_only_resources",
+                                       "declared_policy_answer")}, ensure_ascii=False))

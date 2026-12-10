@@ -42,4 +42,34 @@ expect 0 marker_ok
 expect 13 marker_absent
 expect 0 no_confirmation
 expect 13 mixed_read_broken
+# 인증 없이 열림(결정안 §3-1·§6): 후보 폴더 이름 candidate-7, 대본 답 기록은 그 위 answers.json(--answered)
+expect_anon() {  # expect_anon <기대 종료> <경우> [후보 폴더 이름, 기본 candidate-7]
+  local d=$T/$2/${3:-candidate-7}; mkdir -p "$d"
+  python3 -I "$H/tests/crapi_confirm_fixture.py" "$d" "$2" || { echo "FAIL $2: 입력 만들기 실패"; FAIL=1; return; }
+  local extra=(--declaration "$d/declaration.out"); [ -f "$T/$2/answers.json" ] && extra+=(--answered "$T/$2/answers.json")
+  python3 -I -B "$H/chain/crapi_confirm_check.py" "$d" "${extra[@]}" > "$d/out" 2>&1; local got=$?
+  local v; v=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["verdict"], d["rule_per_confirmation"])' "$d/out" 2>/dev/null || echo unreadable)
+  if [ "$got" = "$1" ]; then echo "ok   $2 (종료 $got, $v)"; else echo "FAIL $2: 기대 $1, 실제 $got ($v) — $(head -c 200 "$d/out")"; FAIL=1; fi
+}
+expect_anon 0 anon_ok
+expect_anon 0 anon_ok candidate-7-answered  # 대본 답 뒤 다시 고른 검토 폴더(real_multi3.sh)
+expect_anon 13 anon_ok candidate-17  # 다른 후보 번호면 대본이 답한 후보가 아님(h)
+expect_anon 13 anon_not_answered
+expect_anon 13 anon_no_answers_file
+expect_anon 13 anon_owner_is_cross
+expect_anon 13 anon_data_differs
+expect_anon 13 anon_data_absent
+expect_anon 13 anon_reflected
+expect_anon 13 anon_labelled
+expect_anon 13 anon_body_incomplete
+expect_anon 13 anon_status_401
+expect_anon 13 anon_status_302
+expect_anon 13 anon_missing
+expect_anon 13 anon_cross_missing
+expect_anon 13 anon_not_declared
+expect_anon 13 anon_write
+expect_anon 13 anon_reason_absent
+expect_anon 13 anon_rows_missing
+expect_anon 13 anon_row_not_confirmed
+expect_anon 0 read_ok_with_answers
 [ $FAIL = 0 ] && echo "test_crapi_confirm_check: 전부 통과" || { echo "test_crapi_confirm_check: 실패 있음"; exit 1; }

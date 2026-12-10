@@ -109,11 +109,76 @@ def case(name):
     return items, es, (types if decl else None)
 
 
+ANON_REASON = "object_anonymous_owner_data_exposed"
+CANDIDATE = 7  # 시험이 후보 폴더 이름을 candidate-7로 준다
+
+
+def anon_case(name):
+    """인증 없이 열림 경우들. 기본(anon_ok)은 a~e·f'·g·h가 다 맞는 확정 하나: 판정 행에 사유, 익명 읽기 200이 소유자 데이터를 그대로 받음,
+    러너 대본이 이 후보에 답함. 경우마다 조건 하나만 깨뜨린다. (items, events, types, verdict rows 또는 None, answered ids 또는 None)"""
+    items, es, types = case("read_ok")
+    anon = find(es, "e3_object_read", "anonymous")
+    anon.update(status_code=200, data_digest="d-data", data_present=True, owner_digest=OWNER_ID)
+    rows = [{"oracle_value": "confirmed", "resource_type": T,
+             "oracle_reason_codes": ["policy_deny_resolved", "read_subjects_member_verified", ANON_REASON]}]
+    answered = [CANDIDATE]
+    if name == "anon_ok":
+        pass
+    elif name == "anon_not_answered":
+        answered = [CANDIDATE + 1]
+    elif name == "anon_no_answers_file":
+        answered = None
+    elif name == "anon_owner_is_cross":
+        anon["owner_digest"] = CROSS_ID
+    elif name == "anon_data_differs":
+        anon["data_digest"] = "d-data-other"
+    elif name == "anon_data_absent":
+        anon["data_present"] = False
+    elif name == "anon_reflected":
+        anon["data_reflected"] = True
+    elif name == "anon_labelled":
+        anon["account_label"] = "a"
+    elif name == "anon_body_incomplete":
+        anon["body_complete"] = False
+    elif name == "anon_status_401":  # 판정은 인증 없이 열림인데 저널은 익명 거부 — 읽기 기반으로 대신 통과시키지 않는다
+        anon.update(status_code=401)
+    elif name == "anon_status_302":
+        anon["status_code"] = 302
+    elif name == "anon_missing":
+        es.remove(anon)
+    elif name == "anon_cross_missing":
+        es.remove(find(es, "e3_object_read", "cross"))
+    elif name == "anon_not_declared":
+        types = ["other"]
+    elif name == "anon_write":
+        es.append(ev("result", "e3_marker_write", "POST", role="owner", status_code=201))
+    elif name == "anon_reason_absent":  # 판정 행에 사유가 없으면 읽기 기반 규칙(f 익명 거부)이라 익명 200은 의심
+        rows[0]["oracle_reason_codes"] = rows[0]["oracle_reason_codes"][:2]
+    elif name == "anon_rows_missing":  # 판정 행 파일이 없으면 읽기 기반 규칙(옛 동작)
+        rows = None
+    elif name == "anon_row_not_confirmed":  # 사유가 확정이 아닌 행에만 있으면 쓰지 않는다
+        rows[0]["oracle_value"] = "inconclusive"
+    elif name == "read_ok_with_answers":  # 대본이 답한 후보라도 사유 없는 읽기 기반 확정은 그대로 읽기 기반 규칙
+        anon.update(status_code=401)
+        rows[0]["oracle_reason_codes"] = rows[0]["oracle_reason_codes"][:2]
+    else:
+        raise SystemExit(f"모르는 경우 {name}")
+    return items, es, types, rows, answered
+
+
 def main():
     out, name = sys.argv[1], sys.argv[2]
-    items, es, types = case(name)
+    rows = answered = None
+    if name.startswith("anon_") or name == "read_ok_with_answers":
+        items, es, types, rows, answered = anon_case(name)
+    else:
+        items, es, types = case(name)
     os.makedirs(f"{out}/host-journal", exist_ok=True)
     json.dump({"body": {"items": items}}, open(f"{out}/api-product-verdicts.json", "w"))
+    if rows is not None:
+        json.dump({"rows": rows}, open(f"{out}/verdict-rows.json", "w"))
+    if answered is not None:
+        json.dump({"summary": {"answered_ids": answered}}, open(f"{out}/../answers.json", "w"))
     with open(f"{out}/host-journal/events.jsonl", "w") as f:
         for e in es:
             f.write(json.dumps({"Record": {"Event": e}}) + "\n")
