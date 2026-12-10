@@ -307,9 +307,10 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
   echo "review$N $T select_rc=$SEL $(date -u +%TZ)"; cut -c1-500 $V/select.out
   # 결정안 §6(흐름 확인용에서 켰을 때만, crAPI만): 첫 고르기 뒤 제품이 '인증 없이 열림'으로 다시 연 정책 질문 중 선언에 있는 종류의 것에
   # 선언과 같은 답을 넣고 그 후보를 다시 고른다. 다시 고른 검토도 아래 실행 목록에 같이 잡힌다(후보 폴더 candidate-N-answered).
+  # 첫 고르기가 0으로 안 끝났으면(--select-rc) 대본은 API를 하나도 안 부르고 9 — 아래에서 자료를 받은 뒤 select rc로 멈춘다(동찬 #1275).
   local DA=0
   if [ "$ANSWER_POLICY" = 1 ] && [ $T = crapi ]; then
-    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/crapi-declaration.out > $V/declared-policy-answer.out 2>&1; DA=$?
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/crapi-declaration.out --select-rc "$SEL" > $V/declared-policy-answer.out 2>&1; DA=$?
     echo "review$N declared_policy_answer rc=$DA $(date -u +%TZ) $(tail -1 $V/declared-policy-answer.out | cut -c1-500)"
   fi
   # 검토가 끝난 뒤에만 컨테이너에서 읽는다: 후속 작업 번호·진단 로그·Host 저널·후속 작업 판정

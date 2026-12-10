@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(H, "chain"))
 import declared_policy_answer as dpa  # noqa: E402
 
 TASK = 5
+REOPEN_NAME = "anonymous_open_policy_needed"
 TYPES = [
     {"type": "mechanic_report", "sharing": "owner_only", "read": {"path_template": "/w/mechanic_report", "id_query": "report_id"}},
     {"type": "order", "sharing": "owner_only", "read": {"path_template": "/w/orders/{id}"}},
@@ -34,9 +35,10 @@ class Fake:
                  verdict="confirmed", list_status=200):
         self.policies, self.answer_status, self.answer_choice = policies, answer_status, answer_choice
         self.reselect_status, self.final_state, self.verdict, self.list_status = reselect_status, final_state, verdict, list_status
-        self.answers, self.reselects = [], []
+        self.answers, self.reselects, self.calls = [], [], []
 
     def __call__(self, method, path, body=None, tok=None):
+        self.calls.append((method, path))
         if path.startswith("/api/report/diagnostic/remediation"):
             return self.list_status, {"entries": [{"entry_id": f"candidate-{c}"} for c in self.policies] + [{"entry_id": "other-1"}]}
         cid = int(path.split("/candidates/")[1].split("/")[0])
@@ -56,7 +58,7 @@ class Fake:
         raise AssertionError(f"모르는 호출 {method} {path}")
 
 
-def run(fake, types=TYPES, decl=True, clock=None):
+def run(fake, types=TYPES, decl=True, clock=None, select_rc=0):
     d = tempfile.mkdtemp()
     dp = os.path.join(d, "decl.out")
     if decl:
@@ -64,7 +66,7 @@ def run(fake, types=TYPES, decl=True, clock=None):
             f.write("앞 줄\n" + json.dumps({"structure": {"types": types}}) + "\n")
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = dpa.run(TASK, os.path.join(d, "v"), dp, call=fake, tok="t", clock=clock, sleep=lambda s: None)
+        rc = dpa.run(TASK, os.path.join(d, "v"), dp, call=fake, tok="t", clock=clock, sleep=lambda s: None, select_rc=select_rc)
     summary = json.load(open(os.path.join(d, "v", "declared-policy-answers.json")))["summary"] if rc in (0, 9) and fake.list_status == 200 else None
     return rc, summary, buf.getvalue()
 
@@ -169,6 +171,36 @@ ticks = iter(range(0, 100000, 400))
 f = Fake({3: reopen("/w/orders/{id}")}, final_state="running", verdict=None)
 rc, s, _ = run(f, clock=lambda: next(ticks))
 check("review timeout → 9", rc == 9 and any(o.startswith("timeout:3:") for o in s["odd"]), s)
+# 동찬 #1275 리뷰 1: 다시 고른 검토가 정책 대기(requested + missing)로 돌아오면 끝난 게 아니다 → 9
+ticks = iter(range(0, 100000, 400))
+f = Fake({3: reopen("/w/orders/{id}")}, final_state="requested", verdict=None)
+rc, s, _ = run(f, clock=lambda: next(ticks))
+check("reselect held on policy (requested + missing) → 9", rc == 9 and s["reselected"] == 1
+      and any(o.startswith("reselect_not_completed:3:requested:") and REOPEN_NAME in o for o in s["odd"]), s)
+for state in dpa.TERMINAL_STATES:
+    if state == "completed":
+        continue
+    ticks = iter(range(0, 100000, 400))
+    f = Fake({3: reopen("/w/orders/{id}")}, final_state=state, verdict=None)
+    rc, s, _ = run(f, clock=lambda: next(ticks))
+    check(f"reselect ended {state} → 9", rc == 9 and any(o.startswith(f"reselect_not_completed:3:{state}") for o in s["odd"]), s)
+# 동찬 #1275 리뷰 2: 첫 고르기가 0으로 안 끝났으면 제품 API를 하나도 안 부른다(정책 POST·재검증 POST 0건) → 9
+for src in (9, 1):
+    f = Fake({3: reopen("/w/orders/{id}")})
+    rc, s, _ = run(f, select_rc=src)
+    check(f"first select rc={src} → 9, no API call", rc == 9 and f.calls == [] and not f.answers and not f.reselects
+          and s["skipped"] == "first_select_failed" and s["answered_ids"] == [], (rc, f.calls, s))
+# 명령 줄: --select-rc 없거나 숫자가 아니면 쓰는 법만 찍고 1(API 안 부름), 체인은 첫 고르기 종료 코드를 넘긴다
+import subprocess  # noqa: E402
+for argv in (["5", "/nonexistent", "--declaration", "x"], ["5", "/nonexistent", "--declaration", "x", "--select-rc", "nine"]):
+    p = subprocess.run([sys.executable, "-I", "-B", os.path.join(H, "chain", "declared_policy_answer.py"), *argv],
+                       capture_output=True, text=True, timeout=30)
+    check(f"cli usage {' '.join(argv[4:]) or 'no --select-rc'} → 1", p.returncode == 1 and "Traceback" not in p.stderr
+          and "--select-rc <첫 고르기 종료 코드>" in p.stdout, (p.returncode, p.stderr[-200:]))
+chain = open(os.path.join(H, "chain", "real_multi3.sh"), encoding="utf-8").read()
+check("real_multi3 passes first select rc", '--declaration $S/crapi-declaration.out --select-rc "$SEL"' in chain
+      and chain.index('$RR/select_candidates.py "$TASK" $V') < chain.index("$RR/declared_policy_answer.py"))
+
 f = Fake({3: reopen("/w/orders/{id}")}, list_status=500)
 rc, _, _ = run(f)
 check("list failed → 9", rc == 9 and not f.answers)

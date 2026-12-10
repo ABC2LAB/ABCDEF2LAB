@@ -14,8 +14,13 @@
 다시 고르기: 답한 후보마다 새 요청 키 rh-e3a-<작업>-<후보 4자리>로 e3/v1을 보내 끝까지 기다린다(select_candidates.wait, 시한 같음).
 기록: <폴더>/declared-policy-answers.json(후보별 답 여부·까닭·다시 고른 판정, 값 없음) + 후보별 원래 응답 *.json(0600).
 값(비밀번호·토큰·객체 ID·경로 원문·응답 원문)은 출력하지 않는다.
-사용(LOGIN_TXT=로그인 파일, PRODUCT_PORT 기본 48787): declared_policy_answer.py <작업> <폴더> --declaration <crapi-declaration.out>
-종료: 0 끝(답할 것이 없어도) · 9 이상(목록·정책 조회 실패, 답 저장 거절, 다시 고르기 거절·시한 초과)"""
+첫 고르기(select_candidates.py)가 0으로 안 끝났으면(--select-rc) 제품 API를 하나도 부르지 않고 9로 끝낸다 — 한 번에 후속 검토
+하나만 연다는 조건이 깨지지 않게(동찬 #1275 리뷰).
+다시 고른 검토는 process_state=completed까지 가야 한다. 시한 초과는 물론, 정책 대기(requested + missing)로 돌아와도 끝나지 않은
+것이라 9다(동찬 #1275 리뷰 — 미완료 검토를 지나 이행점검으로 넘어가지 않게).
+사용(LOGIN_TXT=로그인 파일, PRODUCT_PORT 기본 48787):
+  declared_policy_answer.py <작업> <폴더> --declaration <crapi-declaration.out> --select-rc <첫 고르기 종료 코드>
+종료: 0 끝(답할 것이 없어도) · 9 이상(첫 고르기 실패, 목록·정책 조회 실패, 답 저장 거절, 다시 고르기 거절·미완료·시한 초과)"""
 import json
 import os
 import re
@@ -23,7 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from followup_run import api, err, keep, out, token  # 같은 설치의 API 도우미
-from select_candidates import candidate_ids, wait
+from select_candidates import TERMINAL as TERMINAL_STATES, candidate_ids, wait
 
 ANSWER_CAP = int(os.environ.get("DECLARED_POLICY_ANSWER_CAP", "3"))
 REOPEN = "anonymous_open_policy_needed"
@@ -93,7 +98,13 @@ def decide(body, types):
     return str(matched[0].get("type") or ""), "declared_owner_only"
 
 
-def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None):
+def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None, select_rc=0):
+    if select_rc != 0:  # 첫 고르기가 안 끝난 검토를 남겼을 수 있다 — 답·다시 고르기를 보내지 않는다
+        summary = {"skipped": "first_select_failed", "select_rc": select_rc, "answered": 0, "answered_ids": [],
+                   "reselected": 0, "confirmed_after_script_answer": 0, "odd": [f"first_select_rc:{select_rc}"]}
+        keep(folder, "declared-policy-answers.json", {"task": int(task), "rows": [], "summary": summary})
+        out(summary=summary)
+        return 9
     tok = tok or token()
     types = load_types(decl_path)
     st, report = call("GET", f"/api/report/diagnostic/remediation?task={task}&audience=internal", tok=tok)
@@ -151,6 +162,8 @@ def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None):
                    reason=latest.get("reason"), execution_ref=latest.get("execution_ref"), missing=missing)
         if timed_out:
             odd.append(f"timeout:{cid}:{latest.get('process_state')}")
+        elif latest.get("process_state") != "completed":  # 정책 대기로 돌아옴·실패·거절 등 — 끝난 검토가 아니다
+            odd.append(f"reselect_not_completed:{cid}:{latest.get('process_state')}:{','.join(map(str, missing or []))}")
         rows.append(row)
         out(**row)
     summary = {"candidates": len(ids), "declaration_read": types is not None, "by_reason": dict(sorted(by_reason.items())),
@@ -164,7 +177,7 @@ def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if len(args) != 4 or args[2] != "--declaration":
+    if len(args) != 6 or args[2] != "--declaration" or args[4] != "--select-rc" or not re.fullmatch(r"[0-9]+", args[5]):
         print(__doc__)
         sys.exit(1)
-    sys.exit(run(args[0], args[1], args[3]))
+    sys.exit(run(args[0], args[1], args[3], select_rc=int(args[5])))

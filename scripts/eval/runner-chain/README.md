@@ -174,7 +174,11 @@ CHAIN_PURPOSE=flowcheck CHAIN_ANSWER_DECLARED_POLICY=1 E3F_TARGETS=crapi CHAIN_F
   - 정책 상태가 `policy_needed`, 객체 수준, 대기 사유에 `anonymous_open_policy_needed`(제품이 '인증 없이 열림'으로 정책 질문을 다시 엶), 관찰 메서드 GET.
   - 관찰 경로가 동결 선언(`crapi-declaration.out`)의 종류 **하나에만** 맞고, 그 종류의 공유 방식이 `owner_only`.
 - 답은 선언과 같은 `owner_only` 하나다. 메모에 "러너 대본 답"이라고 적는다. 그 후보를 다시 고른다(새 요청 키 `rh-e3a-<작업>-<후보>`). 한 회차 상한은 `DECLARED_POLICY_ANSWER_CAP`(기본 3)이다.
-- 답이 거절되거나, 저장된 답이 다르거나, 다시 고르기가 거절되거나 시한을 넘기면 종료 9다. 체인은 거기서 멈춘다(설치는 둔다).
+- 다음이면 종료 9다. 체인은 자료를 받은 뒤 멈춘다(설치는 둔다).
+  - 첫 고르기(`select_candidates.py`)가 0으로 안 끝남(`--select-rc`). 이때는 제품 API를 하나도 부르지 않는다. 한 번에 후속 검토 하나만 연다는 조건을 지키려는 것이다.
+  - 답이 거절되거나 저장된 답이 다름.
+  - 다시 고르기가 거절됨.
+  - 다시 고른 검토가 `completed`로 안 끝남(정책 대기로 돌아옴·실패·시한 초과). 미완료 검토로 이행점검에 넘어가지 않게 한다.
 - 결과는 `review<N>-crapi/declared-policy-answers.json`에 남는다: 후보별 사유·답·다시 고른 판정. 요약에는 `answered_ids`·`confirmed_after_script_answer`(대본이 답한 정책으로 난 확정, 결정안 §6대로 따로 센다)가 있다. 값(경로·digest)은 표준 출력에 안 찍는다.
 - 다시 고른 검토는 후보 폴더 `candidate-<N>-answered`(첫 검토가 이미 있을 때)에 받는다. crAPI 확정 검사는 판정 행에 `object_anonymous_owner_data_exposed`가 있는 확정에만 인증 없이 열림 규칙을 쓴다. 규칙은 읽기 기반 a~e·g에 다음 둘을 더한다.
   - f': 익명 읽기 2xx·본문 끝까지·계정 없음, 소유자 칸 = 소유 신원, 데이터 = 소유·교차와 같음, 데이터 있음·되돌림 아님.
