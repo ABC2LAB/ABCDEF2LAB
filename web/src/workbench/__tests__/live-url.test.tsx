@@ -587,7 +587,7 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(box).toHaveTextContent(
       "계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다",
     );
-    expect(box).not.toHaveTextContent("진행 중인 선택 후보 검증의 로그인");
+    expect(box).not.toHaveTextContent("진행 중인 선택 검증의 로그인");
     const accounts = screen.getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/);
     expect(accounts).toHaveLength(6);
     for (const el of accounts) {

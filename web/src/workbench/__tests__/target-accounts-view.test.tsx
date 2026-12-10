@@ -480,7 +480,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     render(<QuickTestAccount target={{ id: "t1", origin: "https://a.example", state: "approved" }} />);
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
     expect(await box.findByText(/변경은 다음 점검부터 반영됩니다/)).toHaveTextContent(
-      "진행 중인 선택 후보 검증의 로그인은 즉시 멈출 수 있습니다",
+      "진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다",
     );
     fireEvent.click(box.getByRole("button", { name: "검증 전용으로 설정" }));
     expect(await box.findByText("검증 전용으로 설정했습니다")).toBeInTheDocument();

@@ -331,7 +331,7 @@ export function AccountManager({
             {others && others.length > 0 ? (
               <p className={s.help}>
                 검증 전용 계정은 모델 점검에서 제외하고 프로그램 검증에만 씁니다. 변경은 다음 점검부터 반영되지만, 진행
-                중인 선택 후보 검증의 로그인은 즉시 멈출 수 있습니다.
+                중인 선택 검증의 로그인은 즉시 멈출 수 있습니다.
               </p>
             ) : null}
           </>

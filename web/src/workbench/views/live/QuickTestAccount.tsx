@@ -358,7 +358,7 @@ export function QuickTestAccount({
       <p className={s.help}>
         계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
         {adminAccount
-          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 후보 검증의 로그인은 즉시 멈출 수 있습니다."
+          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
           : null}
       </p>
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
