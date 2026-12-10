@@ -63,6 +63,11 @@ type Execution struct {
 	e3Admitted uint64
 	// modelClosed는 모델 단계가 마감됐는지다(CloseModelStage). 그 뒤로는 확정 단계 요청만 받는다.
 	modelClosed bool
+	// unansweredCalls는 대상 무응답 판정의 지금 연속 구간이다: 마지막으로 응답을 받은 뒤, 대상에 전달했는데 응답을 받지
+	// 못한 요청이 나온 call들이다. 응답을 하나라도 받으면 비운다(Limits.MaxUnansweredCalls).
+	unansweredCalls map[*Call]struct{}
+	// targetUnresponsive는 대상 무응답으로 새 송신을 멈췄는지다. 켜지면 실행이 끝날 때까지 그대로다.
+	targetUnresponsive bool
 	// selectedLoginOpened는 이 실행이 선택 후보 학습 로그인 호출(BeginSelectedLoginCall)을 이미 열었는지다. 실행 하나에 한 번만
 	// 연다(로그인 POST·준비 GET 횟수 상한을 호출을 여러 번 열어 우회하지 못함).
 	selectedLoginOpened bool
@@ -1080,7 +1085,7 @@ func (e *Execution) snapshotLocked(id int64) ExecutionView {
 		intentCounts = *counts
 	}
 	return ExecutionView{ApprovalMode: e.cfg.ApprovalMode, Evaluation: cloneEvaluationCallerContext(e.cfg.Evaluation), HeaderMode: e.cfg.HeaderMode, Version: Version, Scope: e.cfg.Scope, IntentID: id, IntentIDs: ids, OwnerRef: e.cfg.OwnerRef, PolicyRevision: e.cfg.PolicyRevision,
-		State: state, ExpiresAt: e.cfg.ExpiresAt, Counts: e.counts, IntentCounts: intentCounts, ProgramCounts: e.programCounts, Reason: reason, AuditComplete: !e.auditFailed && e.cfg.Recorder != nil}
+		State: state, ExpiresAt: e.cfg.ExpiresAt, Counts: e.counts, IntentCounts: intentCounts, ProgramCounts: e.programCounts, Reason: reason, AuditComplete: !e.auditFailed && e.cfg.Recorder != nil, TargetUnresponsive: e.targetUnresponsive}
 }
 func (e *Execution) Policy() PolicyView {
 	e.mu.Lock()
@@ -1337,6 +1342,44 @@ func (c *Call) finish(ctx context.Context, r Receipt, observe ...func(Receipt)) 
 	}
 	c.fenceLocked()
 	return r, err
+}
+
+// observeTargetReply는 대상 무응답 판정(Limits.MaxUnansweredCalls)에 요청 결과 하나를 반영한다. 응답을 받으면 연속 구간을
+// 비우고, 전달했는데 응답을 못 받은 요청이면 그 call을 구간에 더한다. 구간의 서로 다른 call 수가 상한에 닿으면 새 송신을
+// 멈춘다(TargetUnresponsive). 한 call 안의 거듭된 무응답은 한 번만 센다: Worker 명령 하나가 같은 느린 경로를 되풀이한
+// 것만으로 회차를 멈추지 않는다. 보내지 않은 거부·송신 실패는 판정에 넣지 않는다.
+func (e *Execution) observeTargetReply(c *Call, r Receipt, unanswered bool) {
+	limit := e.cfg.Limits.MaxUnansweredCalls
+	if limit == 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case e.targetUnresponsive:
+	case r.ResponseReceived:
+		e.unansweredCalls = nil
+	case unanswered:
+		if e.unansweredCalls == nil {
+			e.unansweredCalls = make(map[*Call]struct{})
+		}
+		e.unansweredCalls[c] = struct{}{}
+		if uint64(len(e.unansweredCalls)) >= limit {
+			e.targetUnresponsive = true
+			e.unansweredCalls = nil
+			log.Printf("[e2proxy] 대상 무응답으로 새 송신을 멈춤 task=%s 무응답_call=%d", e.cfg.Scope.TaskRef, limit)
+		}
+	}
+}
+
+// TargetUnresponsive는 대상 무응답으로 새 송신을 멈췄는지다.
+func (e *Execution) TargetUnresponsive() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.targetUnresponsive
 }
 
 // fenceLocked는 요청 단위 실패(거부·미지원·결과 불명·송신 실패)가 이 call의 상한에 닿으면 이 call의
@@ -1737,6 +1780,8 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		wrote.Unlock()
 		c.e.objectValues.releaseOrder(order)
 	}()
+	// unanswered는 이 요청이 대상에 전달됐는데 대상이 응답하지 않은 것인지다(우리 쪽 취소 제외). 대상 무응답 판정에 쓴다.
+	var unanswered bool
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if traffic.modelRequest && r.ForwardAttempted && r.ResponseComplete {
 			traffic.responseOrder = c.e.objectValues.reserveOrder()
@@ -1759,6 +1804,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 				boundaryErr = c.e.cfg.RequestBoundary.After(context.WithoutCancel(ctx), RequestView{Method: req.Method, URL: req.URL.String(), BodyPresent: req.ContentLength != 0}, rr)
 			}
 		})
+		if aerr == nil {
+			c.e.observeTargetReply(c, rr, unanswered)
+		}
 		if boundaryErr != nil && !errors.Is(boundaryErr, ErrBoundaryProjection) {
 			c.e.mu.Lock()
 			c.e.auditFailed = true
@@ -2083,6 +2131,11 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	if reason == Complete && e.admitted >= e.cfg.Limits.MaxAttempts {
 		reason = AttemptLimit
 	}
+	// 대상이 응답을 멈췄다고 본 뒤에는 확정 단계를 포함해 새 요청을 보내지 않는다(2026-12-10 사용자 결정). 이미 송신 중인
+	// 요청은 끊지 않고, 결과 불명 요청을 다시 보내지도 않는다.
+	if reason == Complete && e.targetUnresponsive {
+		reason = TargetUnresponsive
+	}
 	// 확정 몫은 확정 단계 요청(E③ 프로그램 요청·확정 단계가 연 다시 로그인)만 쓴다. 그 밖의 요청(모델 단계 Worker·인증
 	// 준비·Worker refresh_session)은 확정 단계 전이든 뒤든 예산의 마지막 확정 몫만큼을 쓰지 못한다(계약 §7.1).
 	shareConsumer := e3 != nil || c.e3Share
@@ -2261,6 +2314,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		// 검증 실패는 요청을 전달하지 않은 송신 실패다. 연결 시도 사실은 ForwardAttempted로 남긴다(C02).
 		if r.ForwardAttempted && ob.connected.Load() {
 			r.Reason = Unknown
+			// 요청 시간 상한에 닿았거나 연결이 끊긴 것만 대상 무응답 근거다. 호출자 취소·call 마감·모델 단계 마감처럼 우리가
+			// 끊은 요청은 세지 않는다. 호출자 기한은 보낸 뒤에는 요청을 끊지 않는다(위 AfterFunc).
+			callerCut := ctx.Err() != nil && (e3 != nil || !errors.Is(ctx.Err(), context.DeadlineExceeded))
+			unanswered = !callerCut && c.ctx.Err() == nil
 		} else if !r.ForwardAttempted {
 			e.mu.Lock()
 			authorityRevoked := e.cfg.CheckAuthority != nil && e.stopReason == Revoked

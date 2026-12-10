@@ -194,6 +194,8 @@ type E2HTTPFileLimits struct {
 	MaxDenials           uint64 `json:"max_denials"`
 	MaxTransient         uint64 `json:"max_transient"`
 	MaxUnknown           uint64 `json:"max_unknown"`
+	// 대상 무응답 판정 기준(e2proxy.Limits.MaxUnansweredCalls). 없으면 0(판정 안 함)이고 정책 지문도 그대로다.
+	MaxUnansweredCalls uint64 `json:"max_unanswered_calls,omitempty"`
 	// E③ 확정 단계 몫(사용자 결정 2026-11-18 ②): 실행 하나에서 모델 단계와 따로 떼어 둔 대상 요청 수와 시간.
 	// 제품 실행 정책은 늘 둘 다 적는다(확정 단계가 꺼진 회차는 0). 칸이 없는 정책(설치 템플릿·이전 회차·평가 정책)은
 	// 몫을 정하지 않은 것이고 지문에서도 0과 구분된다. 실행 정책(run)에서만 받는다.
@@ -560,7 +562,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 	if policy.HeaderMode == "" {
 		policy.HeaderMode = e2proxy.HeaderPreserve
 	}
-	limits := e2proxy.Limits{MaxAttempts: policy.Limits.MaxAttempts, MaxCalls: policy.Limits.MaxCalls, MaxConcurrent: policy.Limits.MaxConcurrent, MaxBodyBytes: policy.Limits.MaxBodyBytes, MaxResponseBodyBytes: policy.Limits.MaxResponseBodyBytes, MaxResponseScanBytes: policy.Limits.MaxResponseScanBytes, RequestTimeout: requestTimeout, CallTimeout: callTimeout, MaxDenials: policy.Limits.MaxDenials, MaxTransient: policy.Limits.MaxTransient, MaxUnknown: policy.Limits.MaxUnknown}
+	limits := e2proxy.Limits{MaxAttempts: policy.Limits.MaxAttempts, MaxCalls: policy.Limits.MaxCalls, MaxConcurrent: policy.Limits.MaxConcurrent, MaxBodyBytes: policy.Limits.MaxBodyBytes, MaxResponseBodyBytes: policy.Limits.MaxResponseBodyBytes, MaxResponseScanBytes: policy.Limits.MaxResponseScanBytes, RequestTimeout: requestTimeout, CallTimeout: callTimeout, MaxDenials: policy.Limits.MaxDenials, MaxTransient: policy.Limits.MaxTransient, MaxUnknown: policy.Limits.MaxUnknown, MaxUnansweredCalls: policy.Limits.MaxUnansweredCalls}
 	if e2proxy.ValidatePolicyTemplate(e2proxy.Config{ApprovalMode: policy.ApprovalMode, Scope: transmit.Scope{RunRef: policy.RunRef}, Rules: rules, ExcludedPaths: policy.excludedPaths(), Limits: limits, HeaderMode: policy.HeaderMode, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Evaluation: policy.Evaluation}) != nil {
 		clear(auditKey)
 		return empty, ErrE2HTTPHost

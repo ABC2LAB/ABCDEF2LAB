@@ -1219,6 +1219,34 @@ func (r *E2HTTPRuntime) CloseModelStage(taskID string) {
 	exec.CloseModelStage()
 }
 
+// TargetUnresponsive는 이 작업의 E② 실행이 대상 무응답으로 새 송신을 멈췄는지 본다(e2proxy.Limits.MaxUnansweredCalls,
+// 2026-12-10 사용자 결정). 감독자가 이 표시로 회차를 target_unresponsive로 마감한다. 실행을 잡지 않았거나 다른 작업이면
+// false다. 로컬 실행은 스냅숏을 만들지 않고 표시만 읽는다(감독자가 짧은 주기로 부름).
+func (r *E2HTTPRuntime) TargetUnresponsive(taskID string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	t := r.task
+	r.mu.Unlock()
+	if t == nil || t.id != taskID {
+		return false
+	}
+	t.mu.Lock()
+	var runner E2HTTPLeaseRunner
+	if t.lease != nil {
+		runner = t.lease.Runner
+	}
+	t.mu.Unlock()
+	if runner == nil {
+		return false
+	}
+	if local, ok := runner.(localE2HTTPRun); ok {
+		return local.runner.Execution().TargetUnresponsive()
+	}
+	return runner.Snapshot().TargetUnresponsive
+}
+
 // SettleModelStage는 모델 단계를 마감하고(CloseModelStage), 끊은 모델 단계 호출과 로그인 대조 요청이 결과 기록까지 끝나기를
 // 기다린다(시한 DrainTimeout). 확정 단계는 이 뒤에 시작한다(2026-12-01 사용자: 마감 직전 나간 대조 요청이나 끊기는 중인 늦은
 // 모델 단계 요청이 결과 없이 남은 순간에 확정 조회가 오던 틈). 시한이 넘으면 ErrE2HTTPClosure다. 그때 남은 시도는 결과

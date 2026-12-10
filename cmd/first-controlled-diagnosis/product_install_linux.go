@@ -311,6 +311,10 @@ const (
 	productMaxDenials   = 16
 	productMaxTransient = 4
 	productMaxUnknown   = 1
+	// productMaxUnansweredCalls는 대상 무응답 판정 기준이다: 응답 하나 없이 서로 다른 Bash 호출 이만큼에서 연달아
+	// 응답을 못 받으면 E②가 회차의 새 송신을 멈추고 회차를 target_unresponsive로 마감한다(2026-12-10 사용자 결정).
+	// 12/10까지 체인 8회차는 전달 뒤 무응답이 0건이었고, 대상이 멈춘 12/10 NodeGoat 3차는 17개 호출에서 35건이었다.
+	productMaxUnansweredCalls = 3
 	// productLocalModelRequests는 로컬 모델 설치의 회차 모델 요청 상한이다(OpenRouter는 승인 manifest가 정한다).
 	productLocalModelRequests = 200
 )
@@ -338,7 +342,7 @@ func productPolicyBounds(c productInstallInput) (server.E2HTTPFilePolicy, bool) 
 	// 요청 예산보다 먼저 걸리지 않는다(C32 결정안 §8).
 	requests := productTargetRequestLimit(c.TargetPolicy)
 	policy := server.E2HTTPFilePolicy{MaxRequests: uint64(requests), HeaderMode: e2proxy.HeaderPreserve, ApprovalMode: e2proxy.ApprovalPreauthorizedScope,
-		Limits:  server.E2HTTPFileLimits{MaxAttempts: uint64(requests), MaxCalls: productMaxCalls, MaxConcurrent: productMaxConcurrent, MaxBodyBytes: productMaxBodyBytes, RequestTimeoutMS: productRequestTimeoutMS, CallTimeoutMS: productCallTimeoutMS, MaxDenials: productMaxDenials, MaxTransient: productMaxTransient, MaxUnknown: productMaxUnknown},
+		Limits:  server.E2HTTPFileLimits{MaxAttempts: uint64(requests), MaxCalls: productMaxCalls, MaxConcurrent: productMaxConcurrent, MaxBodyBytes: productMaxBodyBytes, RequestTimeoutMS: productRequestTimeoutMS, CallTimeoutMS: productCallTimeoutMS, MaxDenials: productMaxDenials, MaxTransient: productMaxTransient, MaxUnknown: productMaxUnknown, MaxUnansweredCalls: productMaxUnansweredCalls},
 		Proxy:   server.E2HTTPFileProxy{HeaderTimeoutMS: 1000, RequestTimeoutMS: productRequestTimeoutMS, MaxHeaderBytes: 32768, MaxConnections: productMaxConcurrent},
 		Runtime: server.E2HTTPFileRuntime{MaxWorkerTurns: productWorkerTurns, MaxToolCalls: productMaxCalls, WorkerTimeoutMS: productWorkerTimeoutMS, MaxPlannerRounds: productPlannerRounds, MaxIntentRuns: 1, DrainTimeoutMS: 10000, OutputLimit: 32768}}
 	// 워크플로 모드는 응답 크기만 대상 정책의 워크플로 칸을 따른다. 나머지 상한은 제품 모드와 같다(§8).

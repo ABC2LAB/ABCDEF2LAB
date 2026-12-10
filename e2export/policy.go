@@ -134,6 +134,10 @@ func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) (
 	if l.MaxResponseBodyBytes > 0 {
 		limits["max_response_body_bytes"] = l.MaxResponseBodyBytes
 	}
+	// 대상 무응답 판정도 정한 정책에만 넣는다. 없으면 지금 지문 그대로다(2026-12-10).
+	if l.MaxUnansweredCalls > 0 {
+		limits["max_unanswered_calls"] = l.MaxUnansweredCalls
+	}
 	if share := b.E3Confirmation; share != nil {
 		if (share.Requests == 0) != (share.Timeout == 0) || share.Timeout < 0 || share.Requests > maxRequests {
 			return nil, ErrConfig
