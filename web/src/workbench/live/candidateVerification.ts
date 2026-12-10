@@ -844,6 +844,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
  */
 export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
   learned_login_none: "학습한 로그인 방법이 없음",
+  learned_login_sibling_ambiguous: "같은 대상 다른 계정의 검증된 로그인 방법이 서로 달라 고르지 못함",
   learned_login_record_invalid: "로그인 방법 기록을 확인하지 못함",
   learned_login_target_changed: "대상 승인이 바뀜",
   learned_login_credential_changed: "시험 계정 자격이 바뀜",

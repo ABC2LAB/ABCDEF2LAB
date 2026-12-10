@@ -155,6 +155,9 @@ type Row struct {
 	ConsecutiveFailures  int              `json:"consecutive_failures"`
 	// EndpointRejected는 로그인 응답이 404·405였다는 뜻이다. failed로 남기되 연속 실패에 세지 않는다(§4·§5).
 	EndpointRejected bool `json:"endpoint_rejected"`
+	// MethodFrom은 프로그램 확정 단계 로그인이 형제 검증 방법을 빌렸을 때 그 방법의 계정 라벨이다(learnedlogin.Row와 같은 칸,
+	// 계약 model-login-attempts §6-2). 모델 로그인 행에는 없다. 같은 파일을 읽는 엄격한 판독기가 이 칸을 모르는 칸으로 거부하지 않게 둔다.
+	MethodFrom string `json:"method_from,omitempty"`
 }
 
 // RowFieldSource는 동적 로그인 필드의 관찰 위치만 기록하고 값은 기록하지 않는다.

@@ -157,7 +157,7 @@ func TestRemediationFollowupRejectsMissingHostV3Postgres(t *testing.T) {
 		Host: cfg, SkillDir: skillDir, DataDir: dataDir, KeyDir: keyDir,
 		LocalLLMManifestPath: manifest, Supervisor: supervisor, CleanupTimeout: 5 * time.Second,
 	}, mustFirstDiagnosisTaskNumber(task.ID), target.URL, []followup.Plan{plan},
-		map[string]learnedlogin.Method{"acct-a": method, "acct-b": method})
+		map[string]learnedlogin.Method{"acct-a": method, "acct-b": method}, nil)
 	mu.Lock()
 	observed := append([]string(nil), seen...)
 	mu.Unlock()
