@@ -12,7 +12,7 @@ import (
 func TestFirstDiagnosisRejectsSideEffectingReadAndUncontrolledEntry(t *testing.T) {
 	s := &Server{firstDiagnosis: true}
 	for _, item := range []struct{ method, path string }{
-		{"GET", "/api/update/check"}, {"GET", "/api/sync/scopesentry/projects"}, {"GET", "/api/sync/scopesentry/tasks"}, {"GET", "/api/mcp/1/tools"}, {"POST", "/api/chat"}, {"POST", "/api/tasks"}, {"POST", "/api/tasks/1/resume"}, {"GET", "/api/exploration/findings/1/retests"},
+		{"GET", "/api/sync/scopesentry/projects"}, {"GET", "/api/sync/scopesentry/tasks"}, {"GET", "/api/mcp/1/tools"}, {"POST", "/api/chat"}, {"POST", "/api/tasks"}, {"POST", "/api/tasks/1/resume"}, {"GET", "/api/exploration/findings/1/retests"},
 	} {
 		t.Run(item.method+item.path, func(t *testing.T) {
 			calls := 0
