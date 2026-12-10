@@ -305,9 +305,46 @@ func TestModelInputPathTemplatesYieldToEndpoints(t *testing.T) {
 	}
 }
 
+// 구체 끝점 행이 하나라도 빠졌다면 남는 바이트가 있어도 틀 행을 싣지 않는다.
+func TestModelInputOmitsTemplatesAfterEndpointTruncation(t *testing.T) {
+	c := diagnosingWithTemplates(t, Auto)
+	c.mu.Lock()
+	for i := range MaxWorkflowEndpoints - countSelected(c) {
+		path := "/read/large/" + strconv.Itoa(i) + "/" + strings.Repeat("x", 100)
+		c.record.Snapshot.Endpoints = append(c.record.Snapshot.Endpoints, Endpoint{
+			ID: endpointID(c.origin, "GET", path), Method: "GET", Path: path, Kind: "api",
+			Source: SourceAPIReconRuntime, InScope: true, Change: "possible", Selected: true,
+		})
+	}
+	wantEndpoints := countSelected(c)
+	c.mu.Unlock()
+	_, data := c.ModelInput(func(b []byte) []byte { return b })
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(data), &rows); err != nil {
+		t.Fatal(err)
+	}
+	endpointRows := 0
+	for _, row := range rows {
+		if _, ok := row["endpoint_ref"]; ok {
+			endpointRows++
+		} else {
+			t.Fatalf("구체 끝점이 빠졌는데 틀 행이 실림: %v", row)
+		}
+	}
+	if endpointRows >= wantEndpoints {
+		t.Fatalf("시험 전제: 구체 끝점이 빠지지 않음 (%d/%d)", endpointRows, wantEndpoints)
+	}
+}
+
 // 자동 모드 진단의 시험 범위 자산에 틀이 들어간다: 프로그램 소유 ID, origin+틀 URL, 값 조각 이름. HTTP 아닌 틀은 뺀다.
 func TestCoverageEndpointsIncludePathTemplates(t *testing.T) {
 	c := diagnosingWithTemplates(t, Auto)
+	c.mu.Lock()
+	c.record.DiscoveryInventory = append(c.record.DiscoveryInventory, DiscoveryEvidence{
+		Method: "GET", Path: "/read/static/{file}/main.css", Kind: discoveryKind,
+		Source: SourceAPIReconStatic, Confidence: "inferred", InScope: true,
+	})
+	c.mu.Unlock()
 	got := map[string]CoverageEndpoint{}
 	for _, e := range c.CoverageEndpoints() {
 		got[e.Method+" "+e.URL] = e
@@ -322,6 +359,9 @@ func TestCoverageEndpointsIncludePathTemplates(t *testing.T) {
 	}
 	if _, ok := got["GET https://owned.test/read/ws/{room}"]; ok {
 		t.Fatal("non-HTTP template must not become a coverage asset")
+	}
+	if _, ok := got["GET https://owned.test/read/static/{file}/main.css"]; ok {
+		t.Fatal("static resource template must not become a coverage asset")
 	}
 	if concrete, ok := got["GET https://owned.test/read/items/42"]; !ok || concrete.PathParams != nil {
 		t.Fatalf("concrete endpoints carry no template params: %+v (%v)", concrete, ok)

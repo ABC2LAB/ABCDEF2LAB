@@ -475,7 +475,7 @@ func endpointInputs(ep db.EndpointAsset) []string {
 			add("path value {" + p.Name + "}")
 		case "":
 			add("parameter " + p.Name)
-		case "query", "body":
+		default:
 			add(p.Location + " " + p.Name)
 		}
 	}

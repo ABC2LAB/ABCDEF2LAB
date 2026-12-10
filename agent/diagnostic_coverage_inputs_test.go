@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// 입력이 있는 자산(틀 조각·객체 ID 조각인 경로 값, URL 질의, params의 본문·질의·경로 이름)은 주입을 해당 없음으로 적을 수 없다
+// 입력이 있는 자산(틀 조각·객체 ID 조각인 경로 값, URL 질의, 헤더·쿠키 외 위치의 params 이름)은 주입을 해당 없음으로 적을 수 없다
 // (작업 74). 4차 체인 VAmPI에서 /users/v1/<이름> 자산의 주입이 "파라미터 없는 읽기 출력"으로 해당 없음이 되어 목표가 닫혔다.
 // 시도함·미시험은 받고, 입력이 없는 자산과 헤더·쿠키 params만 있는 자산의 해당 없음도 받는다.
 func TestRecordCoverageRefusesInjectionNotApplicableOnInputs(t *testing.T) {
@@ -23,6 +23,10 @@ func TestRecordCoverageRefusesInjectionNotApplicableOnInputs(t *testing.T) {
 		{ID: 31, URL: "http://target.invalid/api/me", Method: "GET"},
 		{ID: 32, URL: "http://target.invalid/api/profile", Method: "GET", Params: []db.EndpointAssetParam{{Location: "header", Name: "Authorization"}, {Location: "cookie", Name: "session"}}},
 		{ID: 33, URL: "http://target.invalid/api/report", Method: "GET", Params: []db.EndpointAssetParam{{Location: "metadata", Name: "source"}}},
+		{ID: 34, URL: "http://target.invalid/api/search", Method: "POST", Params: []db.EndpointAssetParam{{Location: "json", Name: "q"}}},
+		{ID: 35, URL: "http://target.invalid/api/forms", Method: "POST", Params: []db.EndpointAssetParam{{Location: "form", Name: "title"}}},
+		{ID: 36, URL: "http://target.invalid/api/upload", Method: "POST", Params: []db.EndpointAssetParam{{Location: "formdata", Name: "file"}}},
+		{ID: 37, URL: "http://target.invalid/api/attachments", Method: "POST", Params: []db.EndpointAssetParam{{Location: "multipart", Name: "attachment"}}},
 	}
 	record := func(ids []int64, injection string) string {
 		entry := map[string]any{"asset_ids": ids, "tried": []string{}}
@@ -50,6 +54,11 @@ func TestRecordCoverageRefusesInjectionNotApplicableOnInputs(t *testing.T) {
 		"path param":               {[]int64{25}, []string{"asset 25", "path value {username}"}},
 		"colon template":           {[]int64{26}, []string{"asset 26", "path value :orderId"}},
 		"encoded email object id":  {[]int64{27}, []string{"asset 27", "path value alice@example.com (object ID)"}},
+		"other param location":     {[]int64{33}, []string{"asset 33", "metadata source"}},
+		"json param":               {[]int64{34}, []string{"asset 34", "json q"}},
+		"form param":               {[]int64{35}, []string{"asset 35", "form title"}},
+		"formdata param":           {[]int64{36}, []string{"asset 36", "formdata file"}},
+		"multipart param":          {[]int64{37}, []string{"asset 37", "multipart attachment"}},
 		"grouped with no-input":    {[]int64{31, 22}, []string{"asset 22"}},
 		"names the inputs to test": {[]int64{21}, []string{"record injection as tried after sending injection variants in those inputs, or as untested"}},
 	} {
@@ -72,7 +81,6 @@ func TestRecordCoverageRefusesInjectionNotApplicableOnInputs(t *testing.T) {
 	}{
 		"no input":               {[]int64{31}, "not_applicable"},
 		"header and cookie only": {[]int64{32}, "not_applicable"},
-		"metadata only":          {[]int64{33}, "not_applicable"},
 		"input untested":         {[]int64{21, 22, 23, 24, 25, 26, 27}, "untested"},
 		"input tried":            {[]int64{21, 22, 23, 24, 25, 26, 27}, "tried"},
 	} {
