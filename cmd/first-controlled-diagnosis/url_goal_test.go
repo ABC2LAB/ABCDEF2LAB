@@ -304,9 +304,9 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 		accounts []string
 		classes  []string
 	}{
-		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes}},
-		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes}},
-		{"no-accounts", nil, []string{agent.GoalClassOtherTypes}},
+		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
+		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
+		{"no-accounts", nil, []string{agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goals := urlDiagnosisGoalSpecs(tc.accounts)
@@ -372,6 +372,20 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, "mass assignment of fields that only reads show, checked in every read of that record, not just one") ||
 						strings.Contains(g.Text, "matching read response") {
 						t.Fatalf("other-type goal mass assignment check: %q", g.Text)
+					}
+				case agent.GoalClassSessionConfig:
+					// 세션 처리·요청 위조·보안 설정·데이터 노출(작업 73 A4). 장부 네 유형을 표면별로 적고, 같은 장부로 닫힌다는
+					// 조건을 그 밖 유형 목표와 같은 문장으로 말한다. 작업 목표 문장(원본(B)과 같은 본문)에는 없다. 계정 없는 회차에도
+					// 남으므로 로그인이 필요한 시험은 로그인할 수 있을 때로 한정한다. 응답 헤더 사실 칸(A4b)을 가리킨다.
+					if !strings.Contains(g.Text, goalSessionConfig) || !strings.Contains(g.Text, goalSessionConfigCoverage+" "+goalOtherTypesClosure+" "+goalMetWithoutFinding) ||
+						strings.Contains(common, goalSessionConfigCoverage) || strings.Contains(g.Text, "IDOR") {
+						t.Fatalf("session and configuration goal: %q", g.Text)
+					}
+					for _, piece := range []string{"(session handling)", "(request forgery)", "(security configuration)", "(data exposure)",
+						"where this run can log in", "response_headers in each Bash result"} {
+						if !strings.Contains(g.Text, piece) {
+							t.Fatalf("session and configuration goal lacks %q: %q", piece, g.Text)
+						}
 					}
 				default:
 					t.Fatalf("unexpected goal class %q", g.VulnClass)

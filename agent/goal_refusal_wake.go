@@ -2,11 +2,11 @@ package agent
 
 import "context"
 
-// GoalRefusalHook은 진단 Planner의 prove_goal이 그 밖 유형 목표를 시험 범위 기록으로 거절했을 때(GoalRefused)와 그 목표에
+// GoalRefusalHook은 진단 Planner의 prove_goal이 시험 범위 목표를 기록으로 거절했을 때(GoalRefused)와 그 목표에
 // 결론이 났을 때(GoalConcluded: met 또는 미결로 닫힘) 엔진에 알린다. 엔진은 거절 뒤 Planner를 다시 깨워, 정기 깨움
 // (db.MinPlanHeartbeatSeconds)까지 쉬지 않게 한다(12/9 #1253 합성: 거절 뒤 600.9초 쉼). 결론이 나면 남은 지연 깨움을 거둔다.
 //
-// 그 밖 유형 목표의 시험 범위 거절만 알린다: 같은 거절이 이어지면 목표가 미결로 닫혀(coverageRefusalRepeatLimit) 깨움 수에
+// 시험 범위 목표의 거절만 알린다: 같은 거절이 이어지면 목표가 미결로 닫혀(coverageRefusalRepeatLimit) 깨움 수에
 // 끝이 있다. IDOR 근거 거절·인자 오류·이미 닫힌 목표 거절은 닫히는 장치가 없어, 깨우면 정기 깨움 하한이 막는 과호출이 생긴다.
 type GoalRefusalHook interface {
 	// GoalRefused는 거절을 알린다. refusal은 모델에 돌려준 거절 문장 그대로다(영어, 프로그램이 만든 글).

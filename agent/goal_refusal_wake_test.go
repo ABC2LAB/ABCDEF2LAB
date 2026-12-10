@@ -79,7 +79,7 @@ func TestProveGoalReportsCoverageRefusals(t *testing.T) {
 		isErr, text := f.prove(t, ctx, f.other)
 		got := hook.take()
 		if !isErr || len(got) != 1 || got[0].kind != "refused" || got[0].goal != f.other || !strings.Contains(text, got[0].refusal) ||
-			!strings.HasPrefix(got[0].refusal, "prove_goal refused for the other-vulnerability-types goal: ") {
+			!strings.HasPrefix(got[0].refusal, "prove_goal refused for this coverage goal: ") {
 			t.Fatalf("refusal %d: %v %+v %s", i, isErr, got, text)
 		}
 	}

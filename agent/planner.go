@@ -380,7 +380,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	tsx.goalEvidence = E2HTTPGoalEvidenceFrom(ctx)
 	var coverage coverageStore
 	if isE2HTTPPlanning(ctx) {
-		// 그 밖 유형 목표는 시험 범위 기록과 E② 전송 기록으로만 닫는다(작업 54). 자산 저장소나 전송 기록이 없는 문맥이면
+		// 두 시험 범위 목표는 같은 기록과 E② 전송 기록으로만 닫는다(작업 54·73). 자산 저장소나 전송 기록이 없는 문맥이면
 		// 확인 함수가 늘 거절한다.
 		coverage = newCoverageDBStore(ts, as)
 		sent := E2HTTPSentRequestsFrom(ctx)

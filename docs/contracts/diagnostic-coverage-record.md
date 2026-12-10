@@ -24,9 +24,16 @@
 4곳, VAmPI 3곳 중 2곳). 형식 거절만 받은 시험은 노린 처리에 닿지 않았다. 그래서 Worker 지침에 고쳐 다시 보내라고 적었다. 시도함 확인(§4의 2)도
 형식 거절이 아닌 응답을 받은 요청을 요구한다.
 
+12/10 작업 73 A4: 앞의 아홉 유형은 입력 처리 계열뿐이었다. 표준 점검 범주(OWASP WSTG 세션 관리·설정·정보 노출) 가운데 세션 처리,
+요청 위조(CSRF), 보안 설정, 데이터 노출은 장부에 칸이 없었다. 그래서 3회차까지 세 대상에서 시도도 기록도 없었다. 정답 항목을
+겨냥한 게 아니라 처음 보는 웹앱 기준으로 빈 범주를 채운 것이다(사용자 12/10). 장부에 네 유형을 더하고, 이 범주를 다루는 고정
+목표를 하나 더 둔다(§4). 그 밖 유형 목표 문장이 2048바이트 상한에 거의 차서 따로 둔다. 응답 헤더 사실은 Worker 도구 결과의
+`response_headers`(A4b, `selected-candidate-response-evidence.md` 2항 예외)가 준다.
+
 ## 2. 유형 목록
 
-고정 목표 문장(`goalOtherTypesCoverage`)의 표면 종류별 시험 목록과 같은 순서의 9개다. 대상과 무관하다.
+고정 목표 문장(`goalOtherTypesCoverage`, 뒤 넷은 `goalSessionConfigCoverage`)의 표면 종류별 시험 목록과 같은 순서의 13개다.
+대상과 무관하다.
 
 | 유형 | 뜻 |
 |---|---|
@@ -39,6 +46,10 @@
 | `numeric_and_replay` | 음수·0·아주 큰 값, 한 번만 되는 동작 반복 |
 | `token_handling` | 서명·알고리즘·만료, 약한 서명 비밀 |
 | `known_versions` | 드러난 라이브러리·프레임워크 판의 알려진 취약점 |
+| `session_handling` | 로그인·상태 유지 쿠키의 Secure·HttpOnly·SameSite, 로그인 때 값 바뀜·로그아웃 뒤 무효 |
+| `request_forgery` | 쿠키 인증 상태 변경 요청이 다른 사이트에서 위조한 요청으로 성공하는지 |
+| `security_config` | 보안 헤더, 서버·프레임워크 배너, 오류·디버그 정보, 기본·예제 파일, 디렉터리 목록 |
+| `data_exposure` | 기능에 필요 없는 개인·비밀·내부 칸, 객체 ID를 바꾸지 않고 보이는 다른 사용자 자료 |
 
 ## 3. `record_coverage` 도구
 
@@ -51,7 +62,7 @@
   - 예외는 합성 모델 회차 하나다. 보내지 않은 탐색 끝점을 고정 이유의 해당 없음으로 적고, 실제 모델 회차·제품 판정에는 적용하지 않으며, 채점·비교에 쓰지 않는다([평가 프로토콜 §4.1](../evaluation/evaluation-protocol.md#41-합성-모델-회차의-시험-범위-기록-예외)).
   - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
-  - 항목마다 9유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
+  - 항목마다 13유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
   - `not_applicable`·`untested` 이유는 비어 있으면 안 된다. 300바이트를 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(#1256).
   - `untested` 칸이 없는 옛 기록(같은 판 `coverage/v1`)은 빈 칸으로 읽는다.
   - `asset_ids`는 이 작업 범위(`list_untested_assets`와 같은 정의)의 endpoint 자산이다. 한 번에 최대 100개(fact 앵커 상한)이고, 항목은 최대 50개다.
@@ -81,11 +92,16 @@
 - 요청을 보내지 않는다. E② 허용 판정과 탐색 경계는 그대로다. 흐름 모드가 아닌 실행(원본 경로)도 그대로다.
 - 그래서 §4의 확인 분모는 Worker가 올린 자산에 고른 탐색 끝점을 더한 것이다. `list_untested_assets`도 같은 정의라 Planner가 그 자산을 본다.
 
-## 4. 그 밖 유형 목표 확인
+## 4. 시험 범위 목표 확인
 
 - 고정 목표에 유형 값 `Other Web Vulnerabilities`(`agent.GoalClassOtherTypes`)를 붙인다.
-- 진단 Planner의 `prove_goal`은 이 목표를 닫기 전에 회차 전체를 본다. IDOR 확인처럼 인용한 근거 노드와는 무관하다(모델 인용이 부정확하다).
-  1. 작업 범위의 endpoint 자산마다 9유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
+- 세션·설정 고정 목표(작업 73 A4)에는 유형 값 `Session, Request Forgery, Configuration and Data Exposure`(`agent.GoalClassSessionConfig`)를 붙인다.
+  - 계정 수와 무관하게 늘 있다. 계정 없는 회차에도 남으므로 로그인이 필요한 시험은 "이 회차가 로그인할 수 있을 때"로 한정한다.
+  - 두 목표는 같은 장부(13유형 전체)와 아래 확인을 쓴다. 한 목표가 장부를 채워 닫히면 다른 목표도 같은 확인을 통과한다. 목표마다 장부를 나누지 않은 것은
+    record_coverage 한 번에 모든 유형을 적게 해서 기록 부담을 늘리지 않으려는 것이다.
+  - 거절 머리말은 두 목표에 같이 맞게 `prove_goal refused for this coverage goal: `이다.
+- 진단 Planner의 `prove_goal`은 두 목표를 닫기 전에 회차 전체를 본다. IDOR 확인처럼 인용한 근거 노드와는 무관하다(모델 인용이 부정확하다).
+  1. 작업 범위의 endpoint 자산마다 13유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
      - 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
      - `untested`는 채우지 않는다. 다른 기록(다른 의도)이 그 유형을 `tried`나 `not_applicable`로 적기 전까지 빠진 유형으로 남고, 거절 글과 미결 목록(`missing`)에 나온다.
   2. `tried`가 하나라도 있는 자산에 이 회차 Worker 진단 요청이 닿았는가.
@@ -100,7 +116,7 @@
   - 이 회차 E② 진단 요청도 실제로 0이면 확인할 대상이 없어서 받는다.
   - 요청이 있으면 거절한다. 시험한 표면을 기록할 endpoint 자산이 없기 때문이다. 거절 글에 보낸 요청(메서드·경로 앞 10개)을 적고, insert_assets로 끝점을 등록한 뒤 record_coverage를 쓰라고 알린다. 보호 값 검사 등으로 비교 경로를 남길 수 없는 송신도 세되, 경로는 고정 표시(`[path unavailable]`)만 쓴다.
   - 전송 기록을 읽지 못하면(훅 없음·기록 잃음) 0인지 알 수 없어서 거절한다(확인 불가).
-- 목표 문장(`goalOtherTypesClosure`)은 이 확인과 같은 조건을 말한다. 목표 2048바이트 상한 안이다.
+- 목표 문장(`goalOtherTypesClosure`)은 이 확인과 같은 조건을 말한다. 두 고정 목표 모두 이 문장을 쓰고 2048바이트 상한 안이다.
 
 ## 5. 같은 거절 반복 → 미결
 
@@ -188,7 +204,7 @@ GET으로만 본 객체의 PUT·PATCH)를 아직 안 보냈으면 알려서, 숨
 
 ## 8. 바꾸지 않는 것
 
-- 목표 문장(`goalOtherTypesCoverage`·`goalOtherTypesClosure`)은 그대로다. 닫는 조건이 "시도함 또는 해당 없음 이유"라서 `untested`가 목표를 닫지 않는 것과 맞고, 해당 없음의 두 경우(§3)도 목표 문장 그대로다. 그 밖 유형 목표는 2048바이트 상한에 가깝다.
+- 기존 그 밖 유형 목표 문장(`goalOtherTypesCoverage`·`goalOtherTypesClosure`)은 그대로다. 새 세션·설정 목표도 같은 닫는 문장을 쓴다. 닫는 조건이 "시도함 또는 해당 없음 이유"라서 `untested`가 목표를 닫지 않는 것과 맞고, 해당 없음의 두 경우(§3)도 목표 문장 그대로다. 그 밖 유형 목표는 2048바이트 상한에 가깝다.
 - 합성 모델(`scripts/eval/scripted_product_llm.py`)과 제품 fixture(`cmd/product-fixture/coverage.go`)는 바꾸지 않는다. 둘은 배선 확인용이라 나머지 유형을 해당 없음으로 적어 목표를 met으로 닫는다. 합성 기준선(`goal_states`)도 그대로다(#1268 민준 리뷰).
 - 미결 목록(`missing`)과 보고서는 유형 이름만 싣고 `untested` 이유는 싣지 않는다(한계). 보고서는 기록 없는 유형과 `untested` 유형을 같이 "시험하지 않은 유형"으로 적는다.
 - 칸 이름 `untested`는 `list_untested_assets`와 같은 낱말이다. 둘 다 "아직 시험하지 않음"이라는 같은 뜻이라 그대로 둔다.

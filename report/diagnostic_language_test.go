@@ -28,3 +28,19 @@ func TestDiagnosticLanguageMixedNote(t *testing.T) {
 		}
 	}
 }
+
+// 시험 범위 장부의 세션·설정 유형(작업 73 A4)도 보고서에 한국어 이름으로 나온다(영어 유형 이름이 그대로 새지 않게).
+func TestCoverageKindTextCoversSessionAndConfiguration(t *testing.T) {
+	for _, kind := range []string{"session_handling", "request_forgery", "security_config", "data_exposure"} {
+		if text, ok := coverageKindText[kind]; !ok || text == "" || text == kind {
+			t.Fatalf("coverage kind %q has no Korean text", kind)
+		}
+	}
+}
+
+// 세션·설정 목표의 미결 유형(작업 73 A4)은 그 밖 유형 목표와 다른 한국어 이름으로 나온다.
+func TestGoalClassTextSeparatesSessionConfig(t *testing.T) {
+	if text, ok := goalClassText["session_config"]; !ok || text == "" || text == goalClassText["other"] {
+		t.Fatalf("session_config goal class text = %q", text)
+	}
+}

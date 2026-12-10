@@ -33,13 +33,39 @@ import (
 // GoalClassOtherTypes는 제품 진단 고정 목표 가운데 그 밖 유형 목표의 유형 값이다(준비 단계 urlDiagnosisGoalSpecs).
 const GoalClassOtherTypes = "Other Web Vulnerabilities"
 
+// GoalClassSessionConfig는 세션 처리·요청 위조·보안 설정·데이터 노출 고정 목표의 유형 값이다(작업 73 A4). 그 밖 유형 목표 문장이
+// 목표 상한(2048바이트)에 거의 차서 따로 둔다. 두 목표는 같은 시험 범위 장부(coverageKinds 전체)로 확인한다.
+const GoalClassSessionConfig = "Session, Request Forgery, Configuration and Data Exposure"
+
+// coverageGoalClass는 prove_goal 전에 시험 범위 장부 확인을 받는 목표 유형인지다.
+func coverageGoalClass(vulnClass string) bool {
+	return vulnClass == GoalClassOtherTypes || vulnClass == GoalClassSessionConfig
+}
+
+// 진단 로그 goal_class 값(diagnosticlog 목표 유형 어휘, server goalLogClass와 같다). 세션·설정 목표를 "other"로 줄이면 두 목표가
+// 같은 이름으로 미결 목록·보고서에 겹쳐 보인다.
+const (
+	GoalLogClassOther         = "other"
+	GoalLogClassSessionConfig = "session_config"
+)
+
+// coverageGoalLogClass는 장부 확인 목표의 진단 로그 유형 값이다.
+func coverageGoalLogClass(vulnClass string) string {
+	if vulnClass == GoalClassSessionConfig {
+		return GoalLogClassSessionConfig
+	}
+	return GoalLogClassOther
+}
+
 const coverageToolName = "record_coverage"
 
-// coverageKinds는 그 밖 유형 목표 문장(goalOtherTypesCoverage)의 표면 종류별 시험 목록과 같은 순서의 고정 유형이다. 대상과
-// 무관하다.
+// coverageKinds는 그 밖 유형 목표 문장(goalOtherTypesCoverage)과 세션·설정 목표 문장(goalSessionConfigCoverage)의 표면 종류별 시험
+// 목록과 같은 순서의 고정 유형이다. 대상과 무관하다. 뒤 넷(작업 73 A4)은 표준 점검 범주(OWASP WSTG 세션 관리·설정·정보 노출)
+// 가운데 앞 아홉이 다루지 않던 것이다. 3회차까지 이 범주는 장부에 칸이 없어 시도·기록 자체가 없었다.
 var coverageKinds = []string{
 	"injection", "stored_script", "ssrf_redirect", "path_traversal", "user_enumeration",
 	"mass_assignment", "numeric_and_replay", "token_handling", "known_versions",
+	"session_handling", "request_forgery", "security_config", "data_exposure",
 }
 
 const (
@@ -168,12 +194,16 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 }
 
 const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
-	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
+	"The other-vulnerability-types goal and the session, request forgery, configuration and data exposure goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
 	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
-	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
+	"known_versions (revealed library and framework versions against known vulnerabilities), " +
+	"session_handling (Secure, HttpOnly and SameSite on cookies that keep a login or other state; the value changing at login and failing after logout), " +
+	"request_forgery (whether a forged cross-site request can make a cookie-authenticated state-changing request succeed), " +
+	"security_config (security headers, banners, error or debug detail, default or sample files, directory listings), " +
+	"data_exposure (personal, secret or internal fields a response does not need; other users' data shown without changing an object ID).\n" +
 	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested " +
 	"(a request the endpoint rejected as malformed did not reach what it targets, so it does not count: fix the request and send it again, or put the kind in untested); " +
 	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
@@ -497,10 +527,11 @@ type coverageVerdict struct {
 	unregistered []E2HTTPSentRequest
 }
 
-// coverageGoalCheck는 그 밖 유형 목표 prove_goal의 확인이다(회차 전체 기준, 인용 노드 무관). 작업 범위에 endpoint 자산이
+// coverageGoalCheck는 두 시험 범위 목표 prove_goal의 공통 확인이다(회차 전체 기준, 인용 노드 무관). 작업 범위에 endpoint 자산이
 // 없고 이 회차 E② 진단 요청도 없으면 확인할 대상이 없어 받는다.
 func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequests) coverageVerdict {
-	const prefix = "prove_goal refused for the other-vulnerability-types goal: "
+	// 그 밖 유형 목표와 세션·설정 목표가 같은 장부로 확인하므로 거절 머리말은 두 목표에 같이 맞게 쓴다(작업 73 A4).
+	const prefix = "prove_goal refused for this coverage goal: "
 	if store == nil || taskID <= 0 {
 		return coverageUnavailable("unwired", nil, nil, prefix+"this run's coverage records could not be read, so coverage cannot be checked.")
 	}
@@ -680,7 +711,7 @@ func coverageUnavailable(cause string, records, requests *int, refusal string) c
 	return coverageVerdict{refusal: refusal, signature: "unavailable|" + cause + "|records=" + count(records) + "|requests=" + count(requests), unavailable: true, cause: cause}
 }
 
-// coverageRefusalStreaks는 그 밖 유형 목표마다 연속 같은 거절 수를 센다. Planner가 라운드를 넘어 가진다(목표 id는 노드 id라
+// coverageRefusalStreaks는 시험 범위 목표마다 연속 같은 거절 수를 센다. Planner가 라운드를 넘어 가진다(목표 id는 노드 id라
 // 작업 사이에 겹치지 않는다).
 type coverageRefusalStreaks struct {
 	mu     sync.Mutex
