@@ -275,7 +275,14 @@ func pidList(raw []json.RawMessage) []int64 {
 func obj(props map[string]any, required ...string) map[string]any {
 	m := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
-		m["required"] = required
+		// required는 []any로 넣는다. SDK 스키마 검사기(norma tool.ValidateInput)는 JSON을 디코딩한 모양([]any)만 읽어서,
+		// []string으로 넣으면 필수 칸 검사를 건너뛴다. 그러면 OpenRouter가 아닌 경로(로컬·합성 모델)에서 필수 칸이 빠진
+		// 도구 호출이 실행 전에 막히지 않는다(#1279). 모델에 보내는 스키마 JSON은 두 모양이 같다.
+		names := make([]any, len(required))
+		for i, name := range required {
+			names[i] = name
+		}
+		m["required"] = names
 	}
 	return m
 }
