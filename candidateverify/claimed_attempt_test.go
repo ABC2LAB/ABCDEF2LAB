@@ -41,6 +41,12 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 	if got, ok := pick(c, call, nil); ok {
 		t.Fatalf("선언 틀 없이 짝 아닌 지목 시도를 고름: %+v", got)
 	}
+	duplicate := call
+	duplicate.Call = e2proxy.CloneCallResult(call.Call)
+	duplicate.Call.Observations = append(duplicate.Call.Observations, duplicate.Call.Observations[2])
+	if got, ok := pick(c, duplicate, evidenceDeclaredObject); ok {
+		t.Fatalf("한 호출에 같은 시도 참조가 둘인데 고름: %+v", got)
+	}
 	for name, change := range map[string]func(*e2proxy.HTTPObservation){
 		"응답 403":   func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden },
 		"계정 귀속 없음": func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "" },
@@ -150,10 +156,22 @@ func TestFunctionClaimedAttempt(t *testing.T) {
 	if len(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
 		t.Fatalf("지목한 거절 시도의 까닭: picks=%+v reasons=%+v", picks, reasons)
 	}
+	// 실제 경로가 기록된 요청에서는 옛 경로 고르기가 다른 2xx를 찾을 수 있다. 지목한 403을 대신해서는 안 된다.
+	denied, allowed := req("a1", http.StatusForbidden, "rev-b"), req("a2", http.StatusOK, "rev-b")
+	denied.RequestPath, allowed.RequestPath = claimPath, claimPath
+	picks, reasons = run("a1", denied, allowed)
+	if len(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
+		t.Fatalf("지목한 403 대신 같은 경로의 다른 2xx를 빌림: picks=%+v reasons=%+v", picks, reasons)
+	}
 	// 지목한 시도가 귀속 없는 2xx면 고르지 않고 까닭도 모름이다.
 	picks, reasons = run("a1", req("a1", http.StatusOK, ""), req("a2", http.StatusNotFound, "rev-b"))
 	if len(picks) != 0 || reasons[7] != "" {
 		t.Fatalf("귀속 없는 지목 시도: picks=%+v reasons=%+v", picks, reasons)
+	}
+	// 지목한 시도가 호출에 없으면 다른 4xx 요청으로 미시험 사유를 대신 정하지 않는다.
+	picks, reasons = run("missing", req("a1", http.StatusForbidden, "rev-b"), req("a2", http.StatusNotFound, "rev-b"))
+	if len(picks) != 0 || reasons[7] != "" {
+		t.Fatalf("없는 지목 시도에 다른 요청의 사유를 빌림: picks=%+v reasons=%+v", picks, reasons)
 	}
 }
 
