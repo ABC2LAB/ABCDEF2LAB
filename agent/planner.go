@@ -147,6 +147,10 @@ func renderPlannerTodos(items []actool.Todo) string {
 	return b.String()
 }
 
+// TriggerResultUnknown은 진단 Worker가 결과 불명으로 멈춘 의도를 Planner에 알리는 깨움 종류다. 결과 불명 의도는 끝(done)이
+// 아니라 막힘이라 따로 둔다.
+const TriggerResultUnknown = "result_unknown"
+
 // TriggerEvent describes what concretely caused this planning round to fire, so
 // the planner looks first at the actual change instead of re-scanning the whole
 // overview. Kind:
@@ -161,6 +165,7 @@ func renderPlannerTodos(items []actool.Todo) string {
 //	            (Detail = 모델에 돌려준 거절 문장, docs/contracts/diagnostic-coverage-record.md §5-1).
 //	"cancelled" — the human deleted intent IntentID (Detail = 删除原因). The intent is
 //	            stopped (not deleted) and the reason is attached to it as a fact.
+//	"result_unknown" — 진단 Worker가 결과 불명 요청으로 멈춰 의도 IntentID가 막혔다(TriggerResultUnknown).
 type TriggerEvent struct {
 	Kind     string
 	IntentID int64
@@ -213,6 +218,8 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 				sm = intentSummary(ts, ev.IntentID)
 			}
 			b.WriteString(fmt.Sprintf("\n- The user deleted intent #%d. Intent content: %s. Reason for deletion: %s. The intent is deleted (it won't run); replan accordingly.", ev.IntentID, sm, ev.Detail))
+		case TriggerResultUnknown:
+			b.WriteString(resultUnknownTriggerLine(ev.IntentID, intentSummary(ts, ev.IntentID), factIDsYielded(ts, ev.IntentID)))
 		default: // "done"
 			b.WriteString(fmt.Sprintf("\n- The worker of intent #%d (%s) finished. Output conclusion: %s", ev.IntentID, intentSummary(ts, ev.IntentID), workerOutput(ts, ev.IntentID)))
 			if fids := factIDsYielded(ts, ev.IntentID); fids != "" {
@@ -237,6 +244,16 @@ func factIDsYielded(ts *db.ExplorationStore, id int64) string {
 		parts[i] = fmt.Sprintf("#%d", fid)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// resultUnknownTriggerLine은 진단 Worker가 결과 불명으로 멈춰 의도가 막혔다는 깨움 한 줄이다(12/10 NodeGoat 3차: 이 깨움이
+// 없어 heartbeat까지 7~8분씩 비었고, Planner는 대상이 응답을 멈춘 것을 몰랐다). facts는 factIDsYielded 결과다.
+func resultUnknownTriggerLine(intentID int64, summary, facts string) string {
+	line := fmt.Sprintf("\n- The worker of intent #%d (%s) stopped because one of its requests has an unknown result (no response or no confirmed outcome). The intent is blocked. Never resend that request, including through a new intent. Several intents stopping this way in a row suggests the target has stopped answering.", intentID, summary)
+	if facts != "" {
+		line += " Fact ids it produced before stopping: " + facts
+	}
+	return line
 }
 
 // intentSummary reads an intent node's one-line summary (best-effort, "?" on miss).

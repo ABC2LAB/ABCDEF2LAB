@@ -141,6 +141,9 @@ func TestResponseHeaderListMatchesPrompt(t *testing.T) {
 	if !strings.Contains(e2HTTPSystemPrompt, "- response_headers (when present)") || !strings.Contains(e2HTTPSystemPrompt, e2HTTPSecurityHeaderList) {
 		t.Fatal("시스템 프롬프트에 response_headers 설명이 없음")
 	}
+	if !strings.Contains(e2HTTPSystemPrompt, "- not_run (when present)") {
+		t.Fatal("시스템 프롬프트에 not_run 설명이 없음")
+	}
 	if !strings.Contains(e2HTTPSystemPrompt, "If response_headers_limited\n  is true, facts for some attempts were omitted") {
 		t.Fatal("시스템 프롬프트에 상한 때문에 빠진 시도 설명이 없음")
 	}

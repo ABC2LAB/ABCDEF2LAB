@@ -449,16 +449,36 @@ func TestE2HTTPUnknownAndIncompleteCallsStopFurtherRuns(t *testing.T) {
 				}
 				return result, nil
 			}, time.Second, state)
+			var last actool.Result
 			for range 2 {
-				if _, err := tool.Call(context.Background(), json.RawMessage(`{"command":"echo fixture"}`), nil); err != nil {
+				result, err := tool.Call(context.Background(), json.RawMessage(`{"command":"echo fixture"}`), nil)
+				if err != nil {
 					t.Fatal(err)
 				}
+				last = result
 			}
 			state.mu.Lock()
 			halted, unknown, incomplete := state.halted, state.unknown, state.incomplete
 			state.mu.Unlock()
 			if calls != 1 || !halted || unknown != (classification == "result_unknown") || incomplete != (classification == "incomplete") {
 				t.Fatalf("calls=%d halt=%v unknown=%v incomplete=%v", calls, halted, unknown, incomplete)
+			}
+			// 실행하지 않은 두 번째 명령은 까닭을 모델에게 알린다(12/10 NodeGoat 3차: 빈 결과를 "실행 슬롯 고갈"로 읽음).
+			// 신뢰 결과 값과 분류는 그대로다.
+			want := e2HTTPNotRunIncomplete
+			if classification == "result_unknown" {
+				want = e2HTTPNotRunUnknown
+			}
+			var decoded struct {
+				NotRun string `json:"not_run"`
+				e2runner.Result
+			}
+			if !last.IsError || json.Unmarshal([]byte(last.Flatten()), &decoded) != nil || decoded.NotRun != want ||
+				decoded.Trusted.Classification != "policy_not_executed" || decoded.ToolOutput != "" {
+				t.Fatalf("not-run result: %s", last.Flatten())
+			}
+			if !strings.Contains(want, "not a shortage of execution slots") || !strings.Contains(want, "end this intent") {
+				t.Fatalf("not-run note: %q", want)
 			}
 		})
 	}
