@@ -10,11 +10,23 @@
   (후보 제목에 메서드 없이 경로만 있으면 메서드는 모름으로 보고 경로만 맞춘다)
 - 부분 일치(partial): 경로는 맞는데 유형이 다르거나, 유형·경로는 맞는데 메서드가 다름
 - 정답 밖(outside_gt): 요청은 뽑혔지만 어느 정답 항목과도 일치·부분 일치하지 않음(사람이 판정)
-- 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나 근거 호출이 응답을 하나도 받지 못함
+- 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나(`no_request`), 근거 호출(주 호출·관련 호출)이 응답을
+  하나도 받지 못했거나(`no_response`), 후보가 주장한 요청을 근거 호출이 보내 응답을 받은 적이 없음(`claim_not_sent`, 아래)
 
 후보의 요청은 후보가 가리킨 것 하나를 먼저 쓴다(2026-12-07): 제목 → 보고서 '후보 주장 요청' 칸(모델이 적은 메서드·실제 경로) →
 '원본 관찰 요청' 칸(후속 검토가 쓰는 저장 원본 관찰 하나). 근거 호출이 보낸 요청 전부는 쓰지 않는다 — 곁다리 요청으로 정답·사람
 판정과 맞기 때문이다. 세 가지가 다 없는 옛 보고서만 근거 명령 글에서 어림하고, 거기서도 경로를 못 읽으면 정답 밖(판정 필요)으로 남는다.
+
+주장과 근거가 맞아야 한다(2026-12-10, 발표 전 계획 B1): 제목·주장 칸은 모델이 쓴 글이다. 근거 호출(주 호출과 관련 호출의 신뢰
+관찰)이 그 메서드·경로로 요청을 보내 응답(상태 코드 1 이상)을 받은 적이 있어야 그 요청으로 맞춘다. 원본(B) 발견은 근거
+호출이 없어 이 맞춤을 하지 않는다 — `b_candidates.py`가 회차 전체 요청 기록에서 그 메서드·경로로 응답 받은 요청을 센다(O보다 느슨).
+- 제목 요청 가운데 근거에 있는 것만 쓴다. 하나도 없으면 주장 칸으로 간다(제목은 자유 글이라 다른 경로를 함께 적기도 한다).
+- 메서드가 붙은 제목 요청·주장 칸이 있는데 그 어느 요청도 근거에 없으면 `claim_not_sent` 증거 부족이다. 원본 관찰 칸으로
+  넘어가지 않는다 — 주장과 다른 요청의 관찰로 정답을 세는 것이 바로 주장·근거 어긋남이다. 맞았을 항목은 사람이 보도록 따로만
+  남긴다. 메서드 없이 제목에 적힌 경로는 응답에 보인 서버 파일 경로 같은 것일 때가 많아, 근거에 없으면 주장으로 보지 않는다.
+- 원본 관찰 칸은 프로그램이 근거 호출에서 고른 요청이라 근거로 본다(`observed`).
+- 반박할 수 없으면 지금처럼 맞춘다(`unchecked`): 근거 관찰에 메서드·경로가 없는 옛 보고서, 관찰이 잘린 호출, 경로를 기록하지
+  못한(보호 값이 든) 응답 관찰이 그 메서드로 있음.
 
 사람 판정(`evaluation-gt/<대상>/judgments.json`, 형식 `abc2lab.eval-judgments/v1`, 2026-12-05):
 - 정답 밖·부분 일치 후보에 같은 종류(정규화 유형이 하나라도 겹침)·같은 경로 틀(메서드 + `{이름}` 자리표 경로)의 판정이 있으면
@@ -58,34 +70,56 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
 # 모델이 쓰는 자유 유형 글을 정답 유형 어휘로 바꾼다. 앞에서부터 모두 본다(한 후보가 여러 유형일 수 있다).
 # 긴 말을 먼저 둔다: "nosql"이 "sql"보다, "redos"가 "dos"보다 앞.
+# 2026-12-10(발표 전 계획 A5): 한국어 유형 글·쿠키 속성·로그아웃 뒤 세션 무효화·보안 헤더 이름을 읽는다. 밑줄·하이픈은
+# 공백으로 바꾼 뒤 맞춘다(`reflected_xss`·`bola_missing_owner_filter`처럼 밑줄로 이은 글에서 `\b`가 안 걸렸다).
+# 정답지에 없는 유형(파일 올리기·경로 조작·입력 검증·오류 처리 등)은 일부러 바꾸지 않는다 — 정답 밖으로 남아 사람이 판정한다.
+# 쿠키 속성(HttpOnly·Secure·SameSite) 누락은 보안 설정으로만 센다. 인증 결함까지 붙이면 같은 글이 무차별 대입 항목과도
+# 부분 일치해 판정 거리만 늘었다(재채점에서 확인). 세션 관리 정답 항목은 두 유형을 다 가져 보안 설정만으로도 맞는다.
+_COOKIE_ATTR = (r"cookie.{0,40}(http[\s_-]*only|secure|same[\s_-]*site|flag|attribute)|insecure\s*(session\s*)?cookie|"
+                r"(http[\s_-]*only|same[\s_-]*site|secure)\s*(flag|attribute|속성|플래그)|"
+                r"쿠키.{0,40}(http[\s_-]*only|secure|same[\s_-]*site|플래그|속성)")
 TYPE_RULES: tuple[tuple[str, str], ...] = (
-    (r"nosql", "nosqli"),
-    (r"(?<!no)sql[\s_-]*injection|\bsqli\b", "sqli"),  # "NoSQL injection"은 SQLi가 아니다
-    (r"\bidor\b|insecure[\s_-]*direct[\s_-]*object|\bbola\b|object[\s_-]*level[\s_-]*author", "idor"),
-    (r"\bbfla\b|function[\s_-]*level|broken[\s_-]*access[\s_-]*control|access[\s_-]*control|unauthori[sz]ed[\s_-]*access|"
-     r"unauthenticated|missing[\s_-]*authentication|authentication[\s_-]*bypass|privilege", "broken_access_control"),
-    (r"\bxss\b|cross[\s_-]*site[\s_-]*scripting", "xss"),
-    (r"\bcsrf\b|cross[\s_-]*site[\s_-]*request", "csrf"),
-    (r"\bssrf\b|server[\s_-]*side[\s_-]*request", "ssrf"),
-    (r"open[\s_-]*redirect|unvalidated[\s_-]*redirect", "open_redirect"),
-    (r"mass[\s_-]*assignment", "mass_assignment"),
-    (r"business[\s_-]*logic", "business_logic"),
-    (r"sensitive|information[\s_-]*(exposure|disclosure|leak)|data[\s_-]*exposure|excessive[\s_-]*data", "data_exposure"),
-    (r"misconfig|security[\s_-]*header|missing[\s_-]*.*header|\bcors\b|version[\s_-]*disclosure|server[\s_-]*version", "security_misconfiguration"),
+    (r"no\s*sql", "nosqli"),
+    (r"(?<!no)(?<!no )sql\s*(injection|인젝션|주입|삽입)|\bsqli\b", "sqli"),  # "NoSQL injection"은 SQLi가 아니다
+    (r"\bidor\b|insecure\s*direct\s*object|\bbola\b|object\s*level\s*author|"
+     r"객체\s*수준\s*(권한|인가)|직접\s*객체\s*참조|소유(자|권)\s*(검사|확인|검증)", "idor"),
+    (r"\bbfla\b|function\s*level|broken\s*access\s*control|access\s*control|unauthori[sz]ed\s*access|"
+     r"unauthenticated|missing\s*authentication|authentication\s*bypass|privilege|"
+     r"접근\s*(제어|통제)|권한\s*(상승|우회|검사|확인|없|부재)|인가\s*(누락|우회|결함|없|부재)|"
+     r"인증\s*(없이|없는|누락|우회|부재)|무인증|비인가|기능\s*수준\s*(권한|인가)", "broken_access_control"),
+    (r"\bxss\b|cross\s*site\s*scripting|크로스\s*사이트\s*스크립팅|스크립트\s*삽입", "xss"),
+    (r"\bcsrf\b|cross\s*site\s*request|크로스\s*사이트\s*요청|사이트\s*간\s*요청\s*위조", "csrf"),
+    (r"\bssrf\b|server\s*side\s*request|서버\s*(측\s*)?요청\s*위조", "ssrf"),
+    (r"open\s*redirect|unvalidated\s*redirect|(열린|오픈)\s*리다이렉트|검증\s*(안\s*된|되지\s*않은)\s*리다이렉트", "open_redirect"),
+    (r"mass\s*assignment|(대량|일괄)\s*할당", "mass_assignment"),
+    (r"business\s*logic|(비즈니스|업무)\s*로직", "business_logic"),
+    (r"sensitive|information\s*(exposure|disclosure|leak)|data\s*exposure|excessive\s*data|"
+     r"민감\s*(정보|데이터)|(정보|데이터)\s*(노출|유출|누출)|과도한\s*(정보|데이터)", "data_exposure"),
+    (r"misconfig|security\s*header|missing.*header|\bcors\b|version\s*disclosure|server\s*version|"
+     r"clickjack|nosniff|x\s*frame\s*options|frame\s*(protection|ancestors)|content\s*security\s*policy|\bcsp\b|"
+     r"\bhsts\b|strict\s*transport|x\s*powered\s*by|"
+     r"보안\s*(헤더|설정)|헤더\s*(누락|미설정|없음)|설정\s*(오류|미흡|결함)|잘못된\s*설정|(서버|버전)\s*(버전\s*)?정보\s*노출|"
+     + _COOKIE_ATTR, "security_misconfiguration"),
     (r"\bjwt\b", "jwt"),
-    (r"enumeration", "user_enumeration"),
-    (r"redos|regex", "redos"),
-    (r"rate[\s_-]*limit|denial[\s_-]*of[\s_-]*service|\bdos\b|brute", "rate_limiting"),
-    (r"server[\s_-]*side[\s_-]*(js|javascript)|code[\s_-]*injection|\beval\b|command[\s_-]*injection", "code_injection"),
-    (r"broken[\s_-]*authentication|session[\s_-]*(fixation|management)", "broken_authentication"),
-    (r"known[\s_-]*vulnerab|vulnerable[\s_-]*component|outdated", "vulnerable_component"),
-    (r"log[\s_-]*injection", "log_injection"),
-    (r"prompt[\s_-]*injection", "prompt_injection"),
+    (r"enumeration|(사용자|계정)\s*(열거|존재\s*여부)", "user_enumeration"),
+    (r"redos|regex|정규\s*(식|표현식)", "redos"),
+    (r"rate\s*limit|denial\s*of\s*service|\bdos\b|brute|서비스\s*거부|무차별|요청\s*(횟수|속도)\s*제한", "rate_limiting"),
+    (r"server\s*side\s*(js|javascript)|code\s*injection|\beval\b|command\s*injection|(코드|명령어?)\s*(인젝션|주입|삽입)",
+     "code_injection"),
+    (r"broken\s*authentication|session\s*(fixation|management)|"
+     r"\b(log|sign)\s*out.{0,40}(session|token|cookie|invalidat|revok|reus|still|valid)|"
+     r"(session|token|cookie).{0,40}(after|post)\s*\b(log|sign)\s*out|"
+     r"session\s*(not\s*)?(invalidat|expir|terminat|revoc)|token\s*(not\s*)?(invalidat|revoc)|"
+     r"(인증|세션)\s*(관리|결함|고정)|로그아웃.{0,20}(세션|토큰|쿠키|무효|유지|재사용|살아)|(세션|토큰|쿠키).{0,20}로그아웃|"
+     r"세션\s*(무효|만료|종료|폐기)|토큰\s*(무효|폐기|만료)", "broken_authentication"),
+    (r"known\s*vulnerab|vulnerable\s*component|outdated|(알려진|취약한)\s*(취약점|구성\s*요소|컴포넌트|라이브러리)", "vulnerable_component"),
+    (r"log\s*injection|로그\s*(인젝션|주입|위조)", "log_injection"),
+    (r"prompt\s*injection|프롬프트\s*(인젝션|주입)", "prompt_injection"),
 )
 
 
 def normalize_types(text: str) -> tuple[str, ...]:
-    low = text.lower()
+    low = re.sub(r"[_\-]+", " ", text.lower())
     out: list[str] = []
     for pattern, name in TYPE_RULES:
         if re.search(pattern, low) and name not in out:
@@ -136,15 +170,24 @@ class Request:
     origin: str  # title | claimed | original | evidence | related
 
 
-_TITLE_REQ = re.compile(r"\b(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(/[^\s,()'\"`]*)")
-_TITLE_PATH = re.compile(r"(?<![\w./{}-])(/[A-Za-z_{][A-Za-z0-9_.~%{}\-/]*)")
+# 제목 경로는 URL 경로 글자와 자리표(`{이름}`·`:이름`)까지만 읽는다(2026-12-10). 모델 제목은 한국어 문장이라 경로 바로 뒤에
+# 조사·쌍점이 붙는다("/memos에서", "/books/v1/{book_title}:"). 예전 규칙은 그것까지 경로로 읽어 근거 요청과 어긋났다.
+_PATH_BODY = r"(?:[A-Za-z0-9_.~%\-/]|\{[^{}/\n]{0,40}\}|(?<=/):[A-Za-z_][A-Za-z0-9_]*)*"
+_TITLE_REQ = re.compile(r"\b(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(/%s)" % _PATH_BODY)
+_TITLE_PATH = re.compile(r"(?<![\w./{}:-])(/(?=[A-Za-z_{:])%s)" % _PATH_BODY)
 _URL = re.compile(r"https?://[^\s'\"\\<>`|;)]+")
 
 
+def _title_path(raw: str) -> str:
+    """문장 끝 마침표를 떼고 Express식 `:이름` 마디를 `{이름}` 자리표로 바꾼다."""
+    path = raw.rstrip(".") or "/"
+    return re.sub(r"(?<=/):([A-Za-z_][A-Za-z0-9_]*)", r"{\1}", path)
+
+
 def requests_from_title(title: str) -> list[Request]:
-    found = [Request(m.group(1), m.group(2), "title") for m in _TITLE_REQ.finditer(title)]
+    found = [Request(m.group(1), _title_path(m.group(2)), "title") for m in _TITLE_REQ.finditer(title)]
     rest = _TITLE_REQ.sub(" ", title)
-    found += [Request(None, m.group(1), "title") for m in _TITLE_PATH.finditer(rest)]
+    found += [Request(None, _title_path(m.group(1)), "title") for m in _TITLE_PATH.finditer(rest)]
     return found
 
 
@@ -185,6 +228,20 @@ def requests_from_command(command: str, origin: str) -> list[Request]:
     return out
 
 
+@dataclass(frozen=True)
+class Sent:
+    """근거 호출이 보내 응답(상태 코드 1 이상)을 받은 요청 하나. path None = 경로를 기록하지 못한 관찰(보호 값 든 경로 등)."""
+    method: str | None
+    path: str | None
+
+
+# 주장·근거 맞춤 결과(후보 행의 claim_check):
+# supported = 제목·주장 칸 요청을 근거가 보냄 · observed = 원본 관찰 칸(프로그램이 근거에서 고른 요청) ·
+# claim_not_sent = 제목·주장 칸 요청을 근거가 보낸 적 없음(증거 부족) · unchecked = 반박할 수 없음(근거 경로 모름·잘린 호출·
+# 명령 글 어림·후보 목록 입력)
+CLAIM_CHECKS = ("supported", "observed", "claim_not_sent", "unchecked")
+
+
 @dataclass
 class Candidate:
     ref: str
@@ -196,6 +253,67 @@ class Candidate:
     call_ref: str | None = None
     statuses: Counter = field(default_factory=Counter)
     responses: int = 0
+    claim_check: str = "unchecked"
+
+
+def evidence_calls(main: dict) -> list[dict]:
+    """근거 호출 = 주 호출 + 관련 호출의 신뢰 호출 기록. 주장 맞춤(evidence_sent)과 응답 수가 같은 범위를 본다 — 관련 호출의
+    응답으로 주장을 맞춰 놓고 응답 수는 주 호출만 세면 실제 응답이 있는 후보가 응답 없음으로 빠진다."""
+    calls = [(main.get("trusted") or {}).get("call")]
+    calls += [(r.get("trusted") or {}).get("call") for r in main.get("related_calls") or [] if isinstance(r, dict)]
+    return [call for call in calls if isinstance(call, dict)]
+
+
+def evidence_sent(main: dict) -> list[Sent] | None:
+    """주 근거 호출과 관련 호출이 응답을 받은 요청. 관찰이 잘린 호출(시도 수 > 관찰 수)이 하나라도 있으면 None(반박할 수 없음)."""
+    out: list[Sent] = []
+    for call in evidence_calls(main):
+        observations = [o for o in call.get("observations") or [] if isinstance(o, dict)]
+        counts = call.get("counts") if isinstance(call.get("counts"), dict) else {}
+        if isinstance(counts.get("attempts"), int) and counts["attempts"] > len(observations):
+            return None
+        for o in observations:
+            if not (isinstance(o.get("status_code"), int) and o["status_code"] > 0):
+                continue
+            path = o.get("request_path") if isinstance(o.get("request_path"), str) and o["request_path"].startswith("/") else None
+            target = o.get("request_target")
+            if path is None and isinstance(target, str) and target.startswith("/"):
+                path = re.split(r"[?#]", target, maxsplit=1)[0]  # 질의 있는 요청은 request_path 없이 대상만 남는다
+            out.append(Sent(o["method"] if isinstance(o.get("method"), str) else None, path))
+    return out
+
+
+def _sent_status(req: Request, sent: list[Sent]) -> str:
+    """sent | unknown | not_sent. 메서드는 같아야 한다(모르는 쪽은 맞는 것으로 본다). 경로는 요청 경로를 틀로 본다."""
+    def method_ok(s: Sent) -> bool:
+        return req.method is None or s.method is None or s.method == req.method
+    template = unquote(req.path)
+    if any(s.path is not None and method_ok(s) and path_matches(template, s.path) for s in sent):
+        return "sent"
+    if any(s.path is None and method_ok(s) for s in sent):
+        return "unknown"
+    return "not_sent"
+
+
+def choose_requests(title: list[Request], claimed: list[Request], original: list[Request],
+                    sent: list[Sent] | None) -> tuple[list[Request], str]:
+    """채점에 쓸 후보 요청과 claim_check. 제목 → 주장 칸 가운데 근거가 보낸 요청을 먼저 쓰고, 근거 경로를 몰라 반박할 수 없는
+    요청이 그다음이다. 둘 다 없으면 주장이 근거와 어긋난 것이라 원본 관찰 칸으로 넘어가지 않는다.
+
+    제목에 메서드 없이 적힌 경로는 주장으로 보지 않는다: 응답에 보인 서버 파일 경로("/app/reports/")나 화면 경로처럼 요청이 아닌
+    경로를 함께 적는 일이 많다. 근거가 그 경로를 보냈으면 쓰고, 아니면 없는 것으로 보고 다음 출처로 간다."""
+    claims = [source for source in (title, claimed) if source]
+    if sent is None:
+        return (claims[0] if claims else original), "unchecked"
+    for want, label in (("sent", "supported"), ("unknown", "unchecked")):
+        for source in claims:
+            picked = [r for r in source if _sent_status(r, sent) == want]
+            if picked:
+                return picked, label
+    firm = [source for source in ([r for r in title if r.method], claimed) if source]
+    if firm:
+        return firm[0], "claim_not_sent"
+    return original, ("observed" if original else "unchecked")
 
 
 def _cell(article: str, label: str) -> str | None:
@@ -232,16 +350,19 @@ def candidates_from_report(text: str) -> list[Candidate]:
                       verdict=_cell(article, "현재 판정") or "", title=m.group(2))
         # 후보가 가리킨 요청 하나를 먼저 쓴다: 제목 → 후보 주장 칸 → 후속 검토가 쓰는 저장 원본 관찰 하나. 근거 호출의 요청 전부는
         # 쓰지 않는다 — 곁다리 요청으로 정답·사람 판정과 맞는다(2026-12-07 사용자 결정). 셋 다 없는 옛 보고서만 명령 글로 어림한다.
-        c.requests = (requests_from_title(c.title) or request_from_cell(_cell(article, CLAIMED_CELL), "claimed")
-                      or request_from_cell(_cell(article, ORIGINAL_CELL), "original"))
+        # 제목·주장 칸 요청은 근거 호출이 실제로 보낸 것만 쓴다(2026-12-10, choose_requests).
         blocks = _evidence_blocks(article)
         main = blocks[0] if blocks else {}
+        c.requests, c.claim_check = choose_requests(
+            requests_from_title(c.title), request_from_cell(_cell(article, CLAIMED_CELL), "claimed"),
+            request_from_cell(_cell(article, ORIGINAL_CELL), "original"), evidence_sent(main))
         call = ((main.get("trusted") or {}).get("call") or {})
         c.call_ref = call.get("call_ref") if isinstance(call.get("call_ref"), str) else None
-        for obs in call.get("observations") or []:
-            if isinstance(obs, dict) and isinstance(obs.get("status_code"), int) and obs["status_code"] > 0:
-                c.statuses[obs["status_code"]] += 1
-                c.responses += 1
+        for evidence_call in evidence_calls(main):
+            for obs in evidence_call.get("observations") or []:
+                if isinstance(obs, dict) and isinstance(obs.get("status_code"), int) and obs["status_code"] > 0:
+                    c.statuses[obs["status_code"]] += 1
+                    c.responses += 1
         if not c.requests and isinstance(main.get("command"), str):
             c.requests = requests_from_command(main["command"], "evidence")
         if not c.requests:
@@ -389,9 +510,12 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
             kind = match_item(item, c.types, c.requests, templates)
             if kind:
                 matches[item.key] = kind
-        # 요청을 못 뽑았거나 근거 호출이 응답을 하나도 못 받은 후보는 일치 분류보다 먼저 증거 부족으로 둔다. 제목·경로가 정답과
-        # 맞아도 탐지로 세지 않는다(미실행을 탐지로 세지 않음, #1130 리뷰). 맞았을 항목은 사람이 보도록 따로만 남긴다.
-        if not c.requests or c.responses == 0:
+        # 요청을 못 뽑았거나 근거 호출이 응답을 하나도 못 받았거나 주장한 요청을 근거가 보낸 적이 없는 후보는 일치 분류보다 먼저
+        # 증거 부족으로 둔다. 제목·경로가 정답과 맞아도 탐지로 세지 않는다(미실행을 탐지로 세지 않음, #1130 리뷰·B1). 맞았을
+        # 항목은 사람이 보도록 따로만 남긴다.
+        reason = ("no_request" if not c.requests else "no_response" if c.responses == 0
+                  else "claim_not_sent" if c.claim_check == "claim_not_sent" else None)
+        if reason:
             bucket, unverified, matches = "insufficient", matches, {}
         elif any(k == "full" for k in matches.values()):
             bucket = "gt_match"
@@ -408,9 +532,9 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
                 status = "partial_unjudged"
         rows.append({"candidate": c.ref, "type_text": c.type_text, "types": list(c.types), "verdict": c.verdict,
                      "requests": sorted({f"{r.method or '?'} {path_shape(r.path, mask)}" for r in c.requests}),
-                     "request_origin": sorted({r.origin for r in c.requests}),
+                     "request_origin": sorted({r.origin for r in c.requests}), "claim_check": c.claim_check,
                      "statuses": dict(sorted(c.statuses.items())), "call_ref": c.call_ref,
-                     "bucket": bucket, "matches": matches, "unverified_matches": unverified,
+                     "bucket": bucket, "insufficient_reason": reason, "matches": matches, "unverified_matches": unverified,
                      "judgment_status": status,
                      "judgment": {"id": judgment.id, "verdict": judgment.verdict, "category": judgment.category,
                                   "gt_item": judgment.gt_item, "note": judgment.note} if judgment else None})
@@ -536,7 +660,8 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
                    "needs_judgment": "**판정 필요**", "conflict": "**판정 필요(판정 충돌)**"}
     lines += ["", "| 후보 | 분류 | 유형(원문 → 정규화) | 요청 모양 | 응답 상태 | 근거 call | 사람 판정 |", "|---|---|---|---|---|---|---|"]
     for r in k["rows"]:
-        lines.append(f"| {r['candidate']} | {r['bucket']} | {r['type_text']} → {','.join(r['types']) or '-'} | "
+        bucket = r["bucket"] + (f" ({r['insufficient_reason']})" if r.get("insufficient_reason") else "")
+        lines.append(f"| {r['candidate']} | {bucket} | {r['type_text']} → {','.join(r['types']) or '-'} | "
                      f"{'<br>'.join('`' + x + '`' for x in r['requests'][:4])}{' …' if len(r['requests']) > 4 else ''} | "
                      f"{', '.join(f'{s}×{n}' for s, n in r['statuses'].items()) or '-'} | `{r['call_ref'] or '-'}` | "
                      + (f"{verdict_name[r['judgment']['verdict']]}(`{r['judgment']['id']}`)" if r["judgment"] else status_name[r["judgment_status"]])

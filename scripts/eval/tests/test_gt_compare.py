@@ -83,6 +83,57 @@ class TestMatching(unittest.TestCase):
         self.assertEqual(cmp.normalize_types("ReDoS in profile"), ("redos",))
         self.assertEqual(cmp.normalize_types("nothing known"), ())
 
+    def test_types_korean_cookie_logout(self):
+        # 2026-12-10(A5): 지난 회차 후보에서 유형을 못 읽었던 글 모양. 기대값은 정답 유형 어휘 순서(TYPE_RULES 순서)다.
+        cases = {
+            "SQL 인젝션(로그인)": ("sqli",),
+            "NoSQL 인젝션": ("nosqli",),
+            "no-sql injection": ("nosqli",),
+            "민감 정보 노출 (디버그 응답)": ("data_exposure",),
+            "민감 정보 노출(인증 없는 디버그 엔드포인트)": ("broken_access_control", "data_exposure"),
+            "비즈니스 로직 왜곡(음수 수량)": ("business_logic",),
+            "접근제어 결함(소유자 검사 누락) / 민감정보 노출": ("idor", "broken_access_control", "data_exposure"),
+            "보안 헤더 누락(X-Frame-Options) 및 서버 정보 노출(X-Powered-By)": ("data_exposure", "security_misconfiguration"),
+            "세션 쿠키 보안 플래그 누락(Secure/SameSite)": ("security_misconfiguration",),
+            "session_cookie_flags_missing_secure_samesite": ("security_misconfiguration",),
+            "Cookie without HttpOnly flag": ("security_misconfiguration",),
+            "Session not invalidated after logout": ("broken_authentication",),
+            "Token still valid after sign-out": ("broken_authentication",),
+            "로그아웃 뒤에도 세션 토큰 재사용 가능": ("broken_authentication",),
+            "Logout does not revoke the server-side session": ("broken_authentication",),
+            "Sign out keeps the refresh token usable": ("broken_authentication",),
+            "reflected_xss_in_search": ("xss",),
+            "bola_missing_object_owner_filter": ("idor",),
+            "cors_wildcard_origin": ("security_misconfiguration",),
+            "clickjacking_missing_frame_protection": ("security_misconfiguration",),
+            "html_nosniff_missing": ("security_misconfiguration",),
+            "Missing HSTS header": ("security_misconfiguration",),
+            "X-Powered-By header reveals framework": ("security_misconfiguration",),
+            "보안 헤더 누락": ("security_misconfiguration",),
+            "잘못된 설정(디렉터리 목록)": ("security_misconfiguration",),
+            "서버 버전 정보 노출": ("data_exposure", "security_misconfiguration"),
+            "서버 측 요청 위조": ("ssrf",),
+            "사이트 간 요청 위조(프로필 변경)": ("csrf",),
+            "크로스 사이트 스크립팅(저장형)": ("xss",),
+            "대량 할당(역할 칸)": ("mass_assignment",),
+            "열린 리다이렉트": ("open_redirect",),
+            "로그인 무차별 대입": ("rate_limiting",),
+            "사용자 열거": ("user_enumeration",),
+            "정규식 서비스 거부": ("redos", "rate_limiting"),
+            "명령어 주입": ("code_injection",),
+            "로그 주입": ("log_injection",),
+            "프롬프트 인젝션": ("prompt_injection",),
+            # 로그아웃이란 말만으로는 세션 결함이 아니다
+            "Logout page open redirect": ("open_redirect",),
+            "Blog output escaping": (),
+            # 정답 유형 어휘에 없는 유형은 바꾸지 않는다(정답 밖으로 남아 사람이 판정)
+            "파일 업로드 검증 누락": (),
+            "경로 조작(Path Traversal)": (),
+            "입력 검증 미흡": (),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
     def test_path_shape_masks_values(self):
         mask = frozenset({"alice"})
         self.assertEqual(cmp.path_shape("/users/v1/alice/email", mask), "/users/v1/{x}/email")
@@ -194,6 +245,7 @@ class TestCompare(unittest.TestCase):
 CELLS = """<article><h3>candidate-4 · {title}</h3><dl><dt>유형</dt><dd>IDOR</dd>{cells}</dl>
 <pre>{{"command": "{command}", "trusted": {{"call": {{"call_ref": "call_o", "observations": [
  {{"method": "GET", "request_path": "/things/5", "status_code": 200}},
+ {{"method": "GET", "request_path": "/things/quartz-atlas", "status_code": 200}},
  {{"method": "GET", "request_path": "/notes", "status_code": 200}}]}}}}}}</pre></article>"""
 CLAIMED = "<dt>후보 주장 요청</dt><dd>{}</dd>"
 ORIGINAL = "<dt>원본 관찰 요청</dt><dd>{}</dd>"
@@ -232,10 +284,11 @@ class TestCandidateRequestCells(unittest.TestCase):
 
     def test_other_requests_of_the_call_are_not_used(self):
         # 근거 호출은 /things/5와 /notes도 읽었지만 후보가 가리킨 요청이 아니다. 주장이 다른 경로면 정답과 맞추지 않는다.
+        # 주장한 /users/someone은 근거 호출이 보낸 적이 없으니 증거 부족이다(2026-12-10, 전에는 정답 밖).
         cand = self.parse(CLAIMED.format("GET /users/someone"))
         self.assertEqual(self.requests(cand), [("GET", "/users/someone", "claimed")])
         row = self.row(cand)
-        self.assertEqual((row["bucket"], row["matches"]), ("outside_gt", {}))
+        self.assertEqual((row["bucket"], row["insufficient_reason"], row["matches"]), ("insufficient", "claim_not_sent", {}))
 
     def test_title_requests_still_win(self):
         cand = self.parse(CLAIMED.format("GET /things/5"), title="IDOR GET /notes")
@@ -286,6 +339,153 @@ class TestCandidateRequestCells(unittest.TestCase):
                      "GET\n  /things/quartz-atlas"):
             cand = self.parse(CLAIMED.format(cell))
             self.assertEqual(self.requests(cand), [("GET", "/things/quartz-atlas", "claimed")], cell)
+
+
+EVIDENCE = """<article><h3>candidate-7 · {title}</h3><dl><dt>유형</dt><dd>IDOR</dd>{cells}</dl>
+<pre>{block}</pre></article>"""
+
+
+def obs(method, path=None, status=200, target=None):
+    o = {"method": method, "status_code": status}
+    if path is not None:
+        o["request_path"] = path
+    if target is not None:
+        o["request_target"] = target
+    return o
+
+
+class TestClaimEvidence(unittest.TestCase):
+    """B1(2026-12-10): 제목·주장 칸 요청은 근거 호출(주·관련)이 실제로 보내 응답 받은 것만 정답과 맞춘다."""
+
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc([item(), item("t-other", ("idor",), (("GET", "/notes"),))])), encoding="utf-8")
+            self.target = gt.load_target(path)
+
+    def cand(self, title="다른 계정 물건이 보임", cells="", observations=(), related=(), attempts=None):
+        call = {"call_ref": "call_e", "observations": list(observations)}
+        if attempts is not None:
+            call["counts"] = {"attempts": attempts}
+        block = {"command": BASE_VAR, "trusted": {"call": call},
+                 "related_calls": [{"trusted": {"call": {"observations": list(r)}}} for r in related]}
+        return cmp.candidates_from_report(EVIDENCE.format(title=title, cells=cells, block=json.dumps(block)))[0]
+
+    def row(self, cand):
+        return cmp.compare(self.target, [cand], [], {}, frozenset())["candidates"]["rows"][0]
+
+    def summary(self, cand):
+        row = self.row(cand)
+        return ([(r.method, r.path, r.origin) for r in cand.requests], row["claim_check"], row["bucket"],
+                row["insufficient_reason"], row["matches"])
+
+    def test_title_requests_not_sent_are_dropped(self):
+        # 제목이 두 경로를 말해도 근거가 보낸 것만 쓴다. /notes를 보낸 적이 없으니 t-other와 맞추지 않는다.
+        c = self.cand("IDOR GET /things/5, /notes 도 의심", observations=[obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c), ([("GET", "/things/5", "title")], "supported", "gt_match", None, {"t-idor": "full"}))
+
+    def test_title_not_sent_falls_to_claimed(self):
+        c = self.cand("IDOR GET /notes", CLAIMED.format("GET /things/5"), [obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c), ([("GET", "/things/5", "claimed")], "supported", "gt_match", None, {"t-idor": "full"}))
+
+    def test_claim_not_sent_does_not_use_original(self):
+        # 핵심 경우: 주장은 /things/9인데 근거는 /notes만 보냈다. 원본 관찰 칸(/notes)으로 정답을 세지 않는다.
+        for title, cells in (("다른 계정 물건이 보임", CLAIMED.format("GET /things/9") + ORIGINAL.format("GET /notes")),
+                             ("IDOR GET /things/9", ORIGINAL.format("GET /notes"))):
+            c = self.cand(title, cells, [obs("GET", "/notes")])
+            row = self.row(c)
+            self.assertEqual((row["claim_check"], row["bucket"], row["insufficient_reason"], row["matches"], row["unverified_matches"]),
+                             ("claim_not_sent", "insufficient", "claim_not_sent", {}, {"t-idor": "full"}), title)
+            out = cmp.compare(self.target, [c], [], {}, frozenset())["candidates"]
+            self.assertEqual((out["all"]["detected"], out["precision"]["insufficient"]), (0, 1), title)
+
+    def test_original_only_is_observed(self):
+        c = self.cand(cells=ORIGINAL.format("GET /notes"), observations=[obs("GET", "/notes")])
+        self.assertEqual(self.summary(c), ([("GET", "/notes", "original")], "observed", "gt_match", None, {"t-other": "full"}))
+
+    def test_bare_title_path_not_sent_is_not_a_claim(self):
+        # 메서드 없이 제목에 적힌 경로는 응답에 보인 서버 파일 경로일 수 있다(지난 crAPI "server-path-leak /app/reports/").
+        # 근거가 보내지 않았으면 없는 것으로 보고 원본 관찰 칸, 그것도 없으면 명령 글로 간다.
+        c = self.cand("정보 노출 /app/reports/ 경로", ORIGINAL.format("GET /notes"), [obs("GET", "/notes")])
+        self.assertEqual(self.summary(c), ([("GET", "/notes", "original")], "observed", "gt_match", None, {"t-other": "full"}))
+        c = self.cand("정보 노출 /app/reports/ 경로", observations=[obs("GET", "/notes")])
+        self.assertEqual(self.summary(c)[:3], ([(None, "/", "evidence")], "unchecked", "outside_gt"))
+        # 메서드가 붙은 제목 요청은 주장이다: 보내지 않았으면 원본 관찰 칸으로 넘어가지 않는다
+        c = self.cand("정보 노출 GET /app/reports/", ORIGINAL.format("GET /notes"), [obs("GET", "/notes")])
+        self.assertEqual(self.summary(c)[:4], ([("GET", "/app/reports/", "title")], "claim_not_sent", "insufficient", "claim_not_sent"))
+
+    def test_method_must_match(self):
+        c = self.cand(cells=CLAIMED.format("POST /things/5"), observations=[obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c)[1:4], ("claim_not_sent", "insufficient", "claim_not_sent"))
+        # 제목에 메서드 없이 경로만 있으면 메서드는 모름으로 본다
+        c = self.cand("IDOR on /things/5", observations=[obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c), ([(None, "/things/5", "title")], "supported", "gt_match", None, {"t-idor": "full"}))
+
+    def test_unknown_path_cannot_refute(self):
+        # 경로를 기록하지 못한(보호 값 든) 관찰이 같은 메서드로 있으면 반박할 수 없어 지금처럼 맞춘다. 메서드가 다르면 반박된다.
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET")])
+        self.assertEqual(self.summary(c), ([("GET", "/things/9", "claimed")], "unchecked", "gt_match", None, {"t-idor": "full"}))
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("POST")])
+        self.assertEqual(self.summary(c)[1:4], ("claim_not_sent", "insufficient", "claim_not_sent"))
+        # 근거가 보낸 요청이 있으면 경로 모르는 관찰보다 먼저 쓴다(제목은 모름, 주장 칸은 보냄)
+        c = self.cand("IDOR GET /notes", CLAIMED.format("GET /things/5"), [obs("GET"), obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c)[:2], ([("GET", "/things/5", "claimed")], "supported"))
+
+    def test_truncated_call_cannot_refute(self):
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", "/notes")], attempts=2)
+        self.assertEqual(self.summary(c), ([("GET", "/things/9", "claimed")], "unchecked", "gt_match", None, {"t-idor": "full"}))
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", "/notes")], attempts=1)
+        self.assertEqual(self.summary(c)[1], "claim_not_sent")
+
+    def test_related_call_supports(self):
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", "/notes")], related=[[obs("GET", "/things/9")]])
+        self.assertEqual(self.summary(c)[1:3], ("supported", "gt_match"))
+
+    def test_related_call_response_counts(self):
+        # 동찬 리뷰(#1297 P2): 주 호출 응답이 0건이어도 관련 호출이 200을 받았으면 응답 있음이다. 주장 맞춤과 응답 수가 같은 범위를 본다.
+        c = self.cand("IDOR GET /things/5", related=[[obs("GET", "/things/5")]])
+        self.assertEqual((c.responses, dict(c.statuses)), (1, {200: 1}))
+        self.assertEqual(self.summary(c), ([("GET", "/things/5", "title")], "supported", "gt_match", None, {"t-idor": "full"}))
+        # 어느 호출도 응답이 없으면 그대로 응답 없음
+        c = self.cand("IDOR GET /things/5", observations=[obs("GET", "/things/5", 0)], related=[[obs("GET", "/things/5", None)]])
+        self.assertEqual((c.responses, self.summary(c)[2:4]), (0, ("insufficient", "no_response")))
+
+    def test_query_request_uses_target_path(self):
+        # 질의가 있는 요청은 관찰에 request_path가 없고 request_target(경로+질의)만 있다
+        c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", target="/things/9?view=full")])
+        self.assertEqual(self.summary(c)[1:3], ("supported", "gt_match"))
+
+    def test_unanswered_request_is_not_sent(self):
+        for bad in (0, None):
+            c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", "/things/9", bad), obs("GET", "/notes")])
+            self.assertEqual(self.summary(c)[1], "claim_not_sent", bad)
+
+    def test_encoded_and_template_paths(self):
+        c = self.cand(cells=CLAIMED.format("GET /things/a%20b"), observations=[obs("GET", "/things/a%20b")])
+        self.assertEqual(self.summary(c)[1:3], ("supported", "gt_match"))
+        # 제목의 자리표 경로는 틀로 본다. 한국어 조사는 경로에 붙지 않는다.
+        c = self.cand("BOLA GET /things/{thing_id}에서 다른 계정 물건", observations=[obs("GET", "/things/5")])
+        self.assertEqual(self.summary(c), ([("GET", "/things/{thing_id}", "title")], "supported", "gt_match", None, {"t-idor": "full"}))
+
+    def test_candidates_json_is_unchecked(self):
+        # 원본(B) 발견은 근거 호출이 없다. b_candidates.py가 회차 요청 기록으로 응답 수를 따로 센다.
+        body = {"format": cmp.CANDIDATES_FORMAT, "candidates": [{"ref": "b-1", "type_text": "IDOR", "title": "t",
+                "requests": [{"method": "GET", "path": "/things/9", "origin": "title"}], "statuses": {"200": 1}, "responses": 1}]}
+        row = self.row(cmp.candidates_from_json(body)[0])
+        self.assertEqual((row["claim_check"], row["bucket"]), ("unchecked", "gt_match"))
+
+    def test_title_path_text(self):
+        cases = {
+            "GET /memos에서 저장형 스크립트": [("GET", "/memos")],
+            "IDOR: /books/v1/{book_title}: 다른 계정": [(None, "/books/v1/{book_title}")],
+            "/allocations/:userId의 소유자 확인 없음": [(None, "/allocations/{userId}")],
+            "GET /allocations/{숫자 ID}로 다른 계정 조회": [("GET", "/allocations/{숫자 ID}")],
+            "디버그 노출 at /users/v1.": [(None, "/users/v1")],
+            "GET /openapi.json에서 내부 경로 노출": [("GET", "/openapi.json")],
+            "IDOR/소유자 검사 누락": [],
+        }
+        for title, want in cases.items():
+            self.assertEqual([(r.method, r.path) for r in cmp.requests_from_title(title)], want, title)
 
 
 def judgment(jid="j1", kinds=("xss",), endpoints=(("POST", "/elsewhere"),), verdict="false_positive", category="concrete", gt_item=None):
