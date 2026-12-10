@@ -246,7 +246,6 @@ func factIDsYielded(ts *db.ExplorationStore, id int64) string {
 	return strings.Join(parts, ", ")
 }
 
-// intentSummary reads an intent node's one-line summary (best-effort, "?" on miss).
 // resultUnknownTriggerLine은 진단 Worker가 결과 불명으로 멈춰 의도가 막혔다는 깨움 한 줄이다(12/10 NodeGoat 3차: 이 깨움이
 // 없어 heartbeat까지 7~8분씩 비었고, Planner는 대상이 응답을 멈춘 것을 몰랐다). facts는 factIDsYielded 결과다.
 func resultUnknownTriggerLine(intentID int64, summary, facts string) string {
@@ -257,6 +256,7 @@ func resultUnknownTriggerLine(intentID int64, summary, facts string) string {
 	return line
 }
 
+// intentSummary reads an intent node's one-line summary (best-effort, "?" on miss).
 func intentSummary(ts *db.ExplorationStore, id int64) string {
 	n, err := ts.GetNode(id)
 	if err != nil || n == nil {
