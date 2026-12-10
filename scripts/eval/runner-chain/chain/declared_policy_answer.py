@@ -114,7 +114,12 @@ def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None, sel
     ids = candidate_ids((report or {}).get("entries"))
     rows, by_reason, odd = [], {}, []
     answered = 0
+    # 이상이 하나라도 나면(조회 실패·답 거절·다시 고르기 거절·다시 고른 검토가 completed로 안 끝남) 거기서 멈춘다 — 열린 검토가 남았을 수
+    # 있으니 뒤 후보에는 정책 POST도 재검증 POST도 보내지 않는다(동찬·jsang #1275 재검토: 한 번에 후속 검토 하나). 이상이면 어차피 9다.
     for cid in ids:
+        if odd:
+            by_reason["stopped_after_odd"] = by_reason.get("stopped_after_odd", 0) + 1
+            continue
         pst, body = call("GET", f"/api/tasks/{task}/candidates/{cid}/access-policy", tok=tok)
         if pst != 200 or not isinstance(body, dict):
             odd.append(f"policy_get:{cid}:{pst}")
@@ -162,7 +167,7 @@ def run(task, folder, decl_path, call=api, tok=None, clock=None, sleep=None, sel
                    reason=latest.get("reason"), execution_ref=latest.get("execution_ref"), missing=missing)
         if timed_out:
             odd.append(f"timeout:{cid}:{latest.get('process_state')}")
-        elif latest.get("process_state") != "completed":  # 정책 대기로 돌아옴·실패·거절 등 — 끝난 검토가 아니다
+        elif latest.get("process_state") != "completed":  # 정책 대기로 돌아옴·실패 등 — 끝나지 않았거나 실패한 검토(뒤 후보는 위에서 멈춤)
             odd.append(f"reselect_not_completed:{cid}:{latest.get('process_state')}:{','.join(map(str, missing or []))}")
         rows.append(row)
         out(**row)

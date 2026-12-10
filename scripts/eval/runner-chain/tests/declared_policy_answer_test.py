@@ -190,6 +190,31 @@ for src in (9, 1):
     rc, s, _ = run(f, select_rc=src)
     check(f"first select rc={src} → 9, no API call", rc == 9 and f.calls == [] and not f.answers and not f.reselects
           and s["skipped"] == "first_select_failed" and s["answered_ids"] == [], (rc, f.calls, s))
+# 동찬·jsang #1275 재검토: 이상이 나면 거기서 멈춘다 — 두 번째 후보(4)엔 어떤 호출도(정책 GET·POST, 재검증 GET·POST) 안 간다
+def touched(fake, cid):
+    return [c for c in fake.calls if f"/candidates/{cid}/" in c[1]]
+
+
+two = {3: reopen("/w/orders/{id}"), 4: reopen("/w/orders/{id}")}
+stop_cases = [("reselect held (requested + missing)", dict(final_state="requested", verdict=None), "reselect_not_completed:3:requested"),
+              ("reselect timed out", dict(final_state="running", verdict=None), "timeout:3:running"),
+              ("reselect failed", dict(final_state="failed", verdict=None), "reselect_not_completed:3:failed"),
+              ("answer refused", dict(answer_status=409), "answer:3:409"),
+              ("reselect refused", dict(reselect_status=409), "reselect:3:409")]
+for label, kw, mark in stop_cases:
+    ticks = iter(range(0, 100000, 400))
+    f = Fake(dict(two), **kw)
+    rc, s, _ = run(f, clock=lambda: next(ticks))
+    check(f"stop after {label}: candidate 4 untouched", rc == 9 and touched(f, 4) == [] and [c for c, _ in f.answers] in ([3], [])
+          and [c for c, _ in f.reselects] in ([3], []) and any(o.startswith(mark) for o in s["odd"])
+          and s["by_reason"].get("stopped_after_odd") == 1, (rc, touched(f, 4), s))
+f = PolicyGetFails(dict(two))
+rc, s, _ = run(f)
+check("stop after policy read failed: candidate 4 untouched", rc == 9 and touched(f, 4) == [] and not f.answers, (rc, touched(f, 4), s))
+f = Fake(dict(two))
+rc, s, _ = run(f)
+check("no odd: both candidates answered", rc == 0 and s["answered_ids"] == [3, 4] and [c for c, _ in f.reselects] == [3, 4], s)
+
 # 명령 줄: --select-rc 없거나 숫자가 아니면 쓰는 법만 찍고 1(API 안 부름), 체인은 첫 고르기 종료 코드를 넘긴다
 import subprocess  # noqa: E402
 for argv in (["5", "/nonexistent", "--declaration", "x"], ["5", "/nonexistent", "--declaration", "x", "--select-rc", "nine"]):
