@@ -71,6 +71,15 @@ func FunctionClaimUnavailable(candidates []db.DiagnosticCandidate, calls []e2run
 		if _, picked := picks[ref]; picked {
 			continue
 		}
+		if c.ClaimedAttemptRef != "" {
+			// 지목한 시도가 있으면 그 시도만 본다(작업 72). 시도가 호출에 없거나 주장과 어긋나면 모름이다.
+			if o, ok := claimedAttemptObservation(call, c); ok {
+				if reason := functionClaimReason([]e2proxy.HTTPObservation{o}, c.ClaimedMethod, c.ClaimedPath); reason != "" {
+					out[c.ID] = reason
+				}
+			}
+			continue
+		}
 		if reason := functionClaimReason(call.Call.Observations, c.ClaimedMethod, c.ClaimedPath); reason != "" {
 			out[c.ID] = reason
 		}

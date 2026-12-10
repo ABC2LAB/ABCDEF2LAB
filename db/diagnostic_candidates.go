@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -48,6 +49,12 @@ type DiagnosticCandidate struct {
 	// 맞는 짝이 없으면 귀속 2xx 주장 요청을 고른다(candidateverify.SelectedEvidenceAttempts, 2026-12-07·12-09 결정).
 	ClaimedMethod string `json:"claimed_method,omitempty"`
 	ClaimedPath   string `json:"claimed_path,omitempty"`
+	// ClaimedAttemptRef는 후보를 낸 모델이 근거 호출의 신뢰 결과에서 지목한 요청 하나의 E② 시도 참조다(observations[].attempt_ref,
+	// 2026-12-10 작업 72). 있으면 ClaimedMethod·ClaimedPath는 모델이 적은 글이 아니라 후보 도구가 그 시도에서 옮긴 값이고, 회차 끝
+	// 근거 고르기는 경로 글자 맞추기 대신 이 시도를 그대로 본다. 12/10 3회차에 주장 경로와 실제 요청이 어긋나거나(자리표시·다른
+	// 객체) 같은 경로의 URL이 여럿이라 근거를 못 고른 후보가 있었다. 주장일 뿐 판정 근거가 아니다. 이 칸이 있으면 주장 메서드·경로도
+	// 있고, 그 셋이 근거 호출의 관찰 하나와 같아야 한다(Validate).
+	ClaimedAttemptRef string `json:"claimed_attempt_ref,omitempty"`
 	// AccessKind는 후보를 낸 모델이 후보 도구의 닫힌 칸에 적은 접근통제 종류다(결정안 docs/access-review-followup-decision.md §2):
 	// object_level·function_level·none. 칸이 없었거나 값이 목록 밖이면 비어 있다(칸 없는 후보 — 종류는 지금처럼 유형 낱말로 고른다).
 	// 종류(어느 검토 경로인지)만 고르고 정책 답·판정에는 쓰지 않는다.
@@ -124,8 +131,9 @@ func (c DiagnosticCandidate) Validate() error {
 				IntentID int64 `json:"intent_id"`
 			} `json:"execution"`
 			Call struct {
-				CallRef  string `json:"call_ref"`
-				IntentID int64  `json:"intent_id"`
+				CallRef      string                      `json:"call_ref"`
+				IntentID     int64                       `json:"intent_id"`
+				Observations []candidateClaimObservation `json:"observations"`
 			} `json:"call"`
 			OutputTruncated bool `json:"output_truncated"`
 		} `json:"trusted"`
@@ -144,6 +152,9 @@ func (c DiagnosticCandidate) Validate() error {
 		return ErrDiagnosticCandidate
 	}
 	if (c.ClaimedMethod != "" || c.ClaimedPath != "") && !ValidCandidateClaim(c.ClaimedMethod, c.ClaimedPath) {
+		return ErrDiagnosticCandidate
+	}
+	if c.ClaimedAttemptRef != "" && !candidateClaimMatchesAttempt(evidence.Trusted.Call.Observations, c.ClaimedAttemptRef, c.ClaimedMethod, c.ClaimedPath) {
 		return ErrDiagnosticCandidate
 	}
 	if c.AccessKind != "" && !ValidCandidateAccessKind(c.AccessKind) {
@@ -172,7 +183,7 @@ func (c DiagnosticCandidate) Validate() error {
 		copy.Classification = other.Trusted.Classification
 		copy.OutputTruncated = other.Trusted.OutputTruncated
 		// 주장 자원은 후보 자신의 것이다(관련 호출 근거의 형식 검사에는 쓰지 않는다).
-		copy.ClaimedMethod, copy.ClaimedPath = "", ""
+		copy.ClaimedMethod, copy.ClaimedPath, copy.ClaimedAttemptRef = "", "", ""
 		if copy.Validate() != nil {
 			return ErrDiagnosticCandidate
 		}
@@ -472,18 +483,18 @@ func readDiagnosticCandidateRows(rows *sql.Rows, err error, taskID int64, runRef
 	return out, rows.Err()
 }
 
-// DiagnosticCandidateClaim은 저장된 후보의 주장 자원(메서드·실제 경로)을 읽는다. 후보 저장 도구가 저장 뒤에 실제 보관된 기록과
+// DiagnosticCandidateClaim은 저장된 후보의 주장 자원(메서드·실제 경로·시도 참조)을 읽는다. 후보 저장 도구가 저장 뒤에 실제 보관된 기록과
 // 방금 낸 제출을 견주는 데 쓴다: 같은 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려주므로(중복 검사), 다른 Worker가
 // 저장한 후보여도 응답이 실제 보관 상태를 알릴 수 있다(#1155 이동찬 리뷰).
-func (s *ExplorationStore) DiagnosticCandidateClaim(ctx context.Context, taskID, id int64) (method, path string, err error) {
+func (s *ExplorationStore) DiagnosticCandidateClaim(ctx context.Context, taskID, id int64) (method, path, attemptRef string, err error) {
 	c, found, err := ReadDiagnosticCandidate(ctx, s.db, s.expID, taskID, id)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if !found {
-		return "", "", ErrDiagnosticCandidate
+		return "", "", "", ErrDiagnosticCandidate
 	}
-	return c.ClaimedMethod, c.ClaimedPath, nil
+	return c.ClaimedMethod, c.ClaimedPath, c.ClaimedAttemptRef, nil
 }
 
 // 후보 도구의 접근통제 종류 칸 값(닫힌 목록). 빈 값은 칸 없는 후보다.
@@ -505,6 +516,42 @@ func ValidCandidateAccessKind(kind string) bool {
 
 // MaxCandidateClaimPathBytes는 후보가 주장하는 경로 길이 상한이다.
 const MaxCandidateClaimPathBytes = 2048
+
+// MaxCandidateClaimAttemptRefBytes는 후보가 지목하는 E② 시도 참조 길이 상한이다(저장 관찰 attempt_ref 칸 상한과 같음).
+const MaxCandidateClaimAttemptRefBytes = 128
+
+// candidateClaimObservation은 후보 근거(그 호출의 신뢰 결과)의 관찰 가운데 주장 시도 확인에 쓰는 칸이다.
+type candidateClaimObservation struct {
+	AttemptRef  string `json:"attempt_ref"`
+	Method      string `json:"method"`
+	RequestPath string `json:"request_path"`
+}
+
+// candidateClaimMatchesAttempt는 지목한 시도가 근거 호출의 관찰 가운데 정확히 하나이고, 그 메서드·실제 경로가 주장과 글자 그대로
+// 같은지다. 질의가 붙어 근거에 request_path가 없는 시도는 경로를 여기서 볼 수 없어 메서드만 본다(경로는 후보 도구가 숨긴 비교용
+// 경로에서 옮겼고, 회차 끝 근거 고르기가 신뢰 결과의 비교용 경로로 다시 본다). 같은 시도 참조가 둘이면 어느 요청인지 몰라
+// 거짓이다. 형식이 틀린 참조·주장도 거짓이다.
+func candidateClaimMatchesAttempt(observations []candidateClaimObservation, attemptRef, method, path string) bool {
+	if attemptRef == "" || len(attemptRef) > MaxCandidateClaimAttemptRefBytes || !ValidCandidateClaim(method, path) {
+		return false
+	}
+	for _, r := range attemptRef {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	found := 0
+	for _, o := range observations {
+		if o.AttemptRef != attemptRef {
+			continue
+		}
+		found++
+		if found > 1 || o.Method != method || o.RequestPath != "" && o.RequestPath != path {
+			return false
+		}
+	}
+	return found == 1
+}
 
 // ValidCandidateClaim은 후보의 주장 메서드·경로 형식을 본다. 메서드는 영문 대문자 낱말, 경로는 "/"로 시작하고 질의·조각·공백·제어
 // 문자가 없는 실제 경로다. 내용이 맞는지는 보지 않는다(짝 기록과의 비교는 회차 마감이 한다).
