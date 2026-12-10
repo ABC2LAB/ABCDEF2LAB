@@ -550,6 +550,22 @@ func TestContrastSignals(t *testing.T) {
 	if !Open(200, "", paths) || !Open(302, "/dashboard", paths) || Open(302, "/login", paths) || Open(500, "", paths) || Open(0, "", paths) {
 		t.Fatal("열림 판정")
 	}
+	// 세션 없는 404와 세션 200의 짝도 대조다(자원을 404로 숨기는 API). 404 짝은 세션 응답이 정확히 200일 때만이고, 다른 4xx·5xx는
+	// 막힘이 아니다.
+	for _, tc := range []struct {
+		anon     int
+		redirect string
+		session  int
+		want     bool
+	}{
+		{401, "", 200, true}, {403, "", 204, true}, {302, "/login", 200, true},
+		{404, "", 200, true}, {404, "", 204, false}, {404, "", 302, false}, {404, "", 0, false},
+		{200, "", 200, false}, {405, "", 200, false}, {410, "", 200, false}, {500, "", 200, false}, {302, "/home", 200, false},
+	} {
+		if got := Contrasts(tc.anon, tc.redirect, tc.session, paths); got != tc.want {
+			t.Fatalf("대조 판정 %d %q / %d: %v", tc.anon, tc.redirect, tc.session, got)
+		}
+	}
 }
 
 func TestDigestIgnoresSource(t *testing.T) {
