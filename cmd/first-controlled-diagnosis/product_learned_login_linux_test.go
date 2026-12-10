@@ -560,17 +560,19 @@ func TestLearnedLoginVerifiedRequiresContrast(t *testing.T) {
 		"hidden-404-not-sent":    {server.E2HTTPLoginContrastResult{Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
 		"hidden-404-unconfirmed": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404, Reason: learnedlogin.ReasonAuthUnconfirmed}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
 		// 404가 아닌 4xx·5xx는 막힘이 아니다.
-		"contrast-server-error": {server.E2HTTPLoginContrastResult{Sent: true, Status: 500}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
-		"public-identity":       {server.E2HTTPLoginContrastResult{Sent: true, Status: 200}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
-		"contrast-not-sent":     {server.E2HTTPLoginContrastResult{Reason: learnedlogin.ReasonBudgetExhausted}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
-		"same-subject":          {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
+		"contrast-server-error":   {server.E2HTTPLoginContrastResult{Sent: true, Status: 500}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"public-identity":         {server.E2HTTPLoginContrastResult{Sent: true, Status: 200}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"contrast-not-sent":       {server.E2HTTPLoginContrastResult{Reason: learnedlogin.ReasonBudgetExhausted}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"same-subject":            {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
+		"hidden-404-same-subject": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
 		"identity-not-normal": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": func() e3contract.Observation {
 			o := identityObs("tester-a", "")
 			o.Normal, o.StatusCode = oracle.StateNo, 401
 			return o
 		}(), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
 		// 상대 계정 신원 관찰이 없으면 A 값이 하나뿐이어도 두 신원이 다르다는 근거가 아니다(Codex 리뷰 지적).
-		"other-identity-missing": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
+		"other-identity-missing":            {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
+		"hidden-404-other-identity-missing": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
 		"other-identity-not-normal": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": func() e3contract.Observation {
 			o := identityObs("tester-b", strings.Repeat("b", 64))
 			o.Normal = oracle.StateNo
