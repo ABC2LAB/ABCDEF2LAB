@@ -276,7 +276,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				flusher.Flush()
 			}
 		}
-		if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || mode == "planner-kill-mid-response" {
+		if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || mode == "target-unresponsive" || mode == "planner-kill-mid-response" {
 			select {
 			case targetEntered <- struct{}{}:
 				targetEnteredAt.CompareAndSwap(0, time.Now().UnixNano())
@@ -359,6 +359,15 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	policy.Runtime.WorkerTimeoutMS = 15000
 	policy.Runtime.MaxWorkerTurns = 4
 	policy.Runtime.MaxPlannerRounds = 4
+	if mode == "target-unresponsive" {
+		// 이 시험은 E②의 마감 연결을 한 호출로 확인한다. 서로 다른 호출 수·연속성은 e2proxy 단위 시험이 본다.
+		policy.Limits.MaxUnansweredCalls = 1
+		policy.Limits.MaxUnknown = 4
+		policy.Limits.MaxDenials = 4
+		policy.Limits.RequestTimeoutMS = 400
+		policy.MaxRequests = 4
+		policy.Proxy.RequestTimeoutMS = 5000
+	}
 	if mode == "planner-limit" {
 		// 도구 호출 하나만 허용한다. 작업 뒤 Planner 준비가 실행 상한에 닿는다(실행 결과 상태 값 계약 budget_limited).
 		policy.Runtime.MaxToolCalls = 1
@@ -488,6 +497,10 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		path = "/forbidden"
 	}
 	provider := &firstDiagnosisE2Provider{command: "curl --silent --show-error --max-time 5 " + target.URL + path}
+	if mode == "target-unresponsive" {
+		// 첫 요청은 대상이 응답 없이 붙잡고, 둘째 요청은 E②가 target_unresponsive로 미송신 거부한다.
+		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + path
+	}
 	if mode == "partial-denied" {
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + "/allowed"
 	}
@@ -926,6 +939,12 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		case <-ctx.Done():
 			t.Fatal("목표 달성 뒤 Supervisor Run이 반환하지 않음")
 		}
+	} else if mode == "target-unresponsive" {
+		// 시간 상한은 훨씬 뒤에 둔다. 대상 무응답이 먼저 마감을 시작하고 유예 뒤 완료해야 한다.
+		if err := supervisor.SetTimeBudget(time.Now().Add(15*time.Second), time.Second); err != nil {
+			t.Fatal("대상 무응답 시험 시간 상한 설정 실패", err)
+		}
+		runErr = supervisor.Run(ctx, task.ID, 0, "")
 	} else if mode == "time-budget" {
 		// 회차 실행 시간 상한(계약 §3.4): 마감 시작 시각이 오면 새 계획·새 intent 없이, 대상에 붙잡힌 작업은 유예 뒤
 		// 멈추고 실행을 budget_limited로 마감한다. 시작 시각은 Worker 요청이 대상에 붙잡힌 뒤에 오도록 둔다.
@@ -1214,6 +1233,35 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		}
 		if ready, got, err := supervisor.generalCompletion(ctx, runtime.server, task); err != nil || !ready || got.IntentOutcomes != (diagnosis.IntentOutcomes{Unknown: 1}) {
 			t.Fatalf("되돌린 결과 불명 intent를 다시 마감하지 않음 ready=%v result=%+v err=%v", ready, got, err)
+		}
+		return
+	}
+	if mode == "target-unresponsive" {
+		result := supervisor.RunResult()
+		execution, ok := runtime.host.Runtime().Execution(task.ID)
+		if !ok || execution == nil {
+			t.Fatal("대상 무응답 뒤 E② 실행 조회 실패")
+		}
+		var unknown, refused int
+		for _, attempts := range firstDiagnosisCallAttempts(execution) {
+			for _, attempt := range attempts {
+				switch attempt.Reason {
+				case e2proxy.Unknown:
+					if attempt.ForwardAttempted && !attempt.ResponseReceived {
+						unknown++
+					}
+				case e2proxy.TargetUnresponsive:
+					if attempt.Decision == "denied" && attempt.NotSent && !attempt.ForwardAttempted {
+						refused++
+					}
+				}
+			}
+		}
+		if runErr != nil || result == nil || !result.Valid() || result.ClosingReason != diagnosis.ClosingTargetUnresponsive ||
+			result.Outcome != diagnosis.OutcomePartial || hits.Load() != 1 || unknown != 1 || refused != 1 ||
+			!execution.TargetUnresponsive() || task.lifecycleSnapshot().Status != "done" || !runtime.server.engine.isSettling(task.ID) {
+			t.Fatalf("대상 무응답 마감 실패 err=%v result=%+v hits=%d unknown=%d refused=%d stopped=%v status=%s",
+				runErr, result, hits.Load(), unknown, refused, execution.TargetUnresponsive(), task.lifecycleSnapshot().Status)
 		}
 		return
 	}

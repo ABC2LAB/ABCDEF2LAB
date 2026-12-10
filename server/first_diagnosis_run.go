@@ -159,7 +159,7 @@ func (s *FirstDiagnosisSupervisor) PersistRunOutcomeStoredStop(ctx context.Conte
 	stored := err == nil
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "result_save_finished", TaskID: mustFirstDiagnosisTaskNumber(task), RunRef: state.RunRef, Stage: "result_storage", Status: status, ReasonCode: reason, DurationMS: time.Since(startedAt).Milliseconds(), ResultStored: &stored})
 	budgetCause := ""
-	if result != nil && result.ClosingReason == diagnosis.ClosingBudgetLimited {
+	if result != nil && (result.ClosingReason == diagnosis.ClosingBudgetLimited || result.ClosingReason == diagnosis.ClosingTargetUnresponsive) {
 		s.mu.Lock()
 		budgetCause = s.budgetCause
 		s.mu.Unlock()

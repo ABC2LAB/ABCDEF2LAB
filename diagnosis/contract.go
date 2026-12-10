@@ -138,7 +138,15 @@ const (
 	OutcomePartial       = "partial"
 	OutcomeNoIntents     = "no_intents"
 	ClosingBudgetLimited = "budget_limited"
+	// ClosingTargetUnresponsive는 대상이 응답을 멈춰 E②가 새 송신을 멈추고 마감한 실행이다(2026-12-10 사용자 결정). 실행
+	// 상한처럼 진행 중 작업을 정리하고 마감하며, 그때까지 낸 후보는 그대로 남는다. 취약점 없음이 아니다.
+	ClosingTargetUnresponsive = "target_unresponsive"
 )
+
+// ValidClosingReason은 실행 결과의 마감 사유 값인지 본다. 빈 값은 사유 없는 마감이다.
+func ValidClosingReason(reason string) bool {
+	return reason == "" || reason == ClosingBudgetLimited || reason == ClosingTargetUnresponsive
+}
 
 // IntentOutcomes는 intent 결과 개수다(계약 §2의 그래프 상태 투영).
 type IntentOutcomes struct {
@@ -182,7 +190,7 @@ type RunResult struct {
 }
 
 func (r RunResult) Valid() bool {
-	return r.IntentOutcomes.Valid() && r.Outcome == r.IntentOutcomes.Outcome() && (r.ClosingReason == "" || r.ClosingReason == ClosingBudgetLimited)
+	return r.IntentOutcomes.Valid() && r.Outcome == r.IntentOutcomes.Outcome() && ValidClosingReason(r.ClosingReason)
 }
 
 // StoppedValid는 중지된 실행(cancelled)에 싣는 결과 규칙이다. intent 결과 개수만 있고 outcome·closing_reason은 없다.

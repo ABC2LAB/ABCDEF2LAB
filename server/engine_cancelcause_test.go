@@ -130,6 +130,7 @@ func TestSettleDrainAndGoalMetCausesAreDistinct(t *testing.T) {
 	}{
 		{agent.AbortSettleDrainTimeout, "settle_drain_timeout"},
 		{agent.AbortTimeBudgetDrain, "time_budget_drain_timeout"},
+		{agent.AbortTargetUnresponsiveDrain, "target_unresponsive_drain_timeout"},
 		{agent.AbortGoalMet, "goal_met"},
 	} {
 		e := NewEngine(nil)
@@ -222,7 +223,7 @@ func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
 // (#809 목표 달성, 2026-11-20 실제 모델 VAmPI 회차 시간 상한 마감).
 func TestCancelExecClosesOnlyModelStage(t *testing.T) {
 	for _, cause := range []*agent.AbortCause{
-		agent.AbortGoalMet, agent.AbortTimeBudgetDrain, agent.AbortSettleDrainTimeout, agent.AbortPausedByUser,
+		agent.AbortGoalMet, agent.AbortTimeBudgetDrain, agent.AbortTargetUnresponsiveDrain, agent.AbortSettleDrainTimeout, agent.AbortPausedByUser,
 		agent.AbortTaskDeleted, agent.AbortPausedRaceGuard, agent.AbortShutdown, agent.AbortRunHardTimeout,
 	} {
 		cancelled := false

@@ -116,6 +116,10 @@ func DiagnosticRunText(run *DiagnosticRun) string {
 		if r.ClosingReason == diagnosis.ClosingBudgetLimited {
 			parts = append(parts, "예산 상한에서 마감 · 찾은 후보는 보존")
 		}
+		// 대상이 응답을 멈춰 E②가 송신을 멈춘 마감이다. 취약점이 없다는 뜻이 아니다.
+		if r.ClosingReason == diagnosis.ClosingTargetUnresponsive {
+			parts = append(parts, "대상 무응답으로 마감 · 찾은 후보는 보존")
+		}
 		return strings.Join(parts, " · ")
 	}
 	return "실행 결과를 확인할 수 없음"
