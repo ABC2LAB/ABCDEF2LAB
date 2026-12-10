@@ -9,7 +9,12 @@
 ## 흐름
 
 1. **추출** — E② 프록시(`e2proxy`)가 **완결·비보류** 응답(본문을 끝까지 받았고, 자격 반사·쿠키 응답 등으로 표현을 보류하지 않은 응답)에서만 `responseevidence.Extract`를 부른다. 결과는 `CallResult.response_evidence[]`에 `attempt_ref`·`sequence`로 그 시도의 관찰에 묶인다. 근거 하나는 `Fit`으로 1024바이트 이하, 한 실행 전체는 2 MiB 이하다(원격 실행 조회 봉투 8 MiB 보호). 넘으면 근거를 붙이지 않는다.
-2. **워커 모델과 분리** — 원본 진단 워커 모델의 도구 결과(`encodeE2HTTPResult`)와 후보 근거 원문(`observeDiagnostic`)에서는 `response_evidence`를 뺀다. 원본 ARTEX 진단의 모델 입력·토큰은 바뀌지 않는다.
+2. **워커 모델과 분리** — 원본 진단 워커 모델의 도구 결과(`encodeE2HTTPResult`)와 후보 근거 원문(`observeDiagnostic`)에서는 `response_evidence`를 뺀다.
+   - 예외(2026-12-10 작업 73 A4b): 워커 도구 결과에는 이 근거 가운데 **헤더 사실(`headers`)만** `response_headers`로 싣는다.
+     - 같은 사실을 가진 시도끼리 `attempt_refs`로 묶고, 묶음은 도구 결과 하나에 8개까지다. 넘으면 `response_headers_limited`로 알린다.
+     - 본문 구조(JSON·HTML·글)·`limits`·`signals`는 싣지 않는다. 헤더 값·쿠키 이름·쿠키 값은 원래 근거에 없다.
+     - 왜: 보안 설정·세션 쿠키·CORS 시험의 재료를 모델이 `curl -i`를 쓴 때에만 봤다. 이 사실은 E²가 이미 모으고 있었다.
+     - 후보 근거 원문·저장 관찰·이 문서의 비교·게이트는 바뀌지 않는다.
 3. **저장** — 진단 종료·후속 실행 종료 때 `ProjectTrustedSelected`가 같은 시도의 근거를 **정확히 하나** 찾아 저장 관찰 행의 `response_evidence` 봉투로 옮긴다. 없거나 둘 이상이거나 상태 코드·미디어 범주가 모순되면 `state=not_recorded`를 명시한다(소급 생성 없음). 기존 관찰이 `+json`·XHTML을 `other`로 묶는 차이는 허용한다.
 4. **비교·게이트** — 최종 모델 단계(새 E② 실행·저장 관찰 평가 공통)에서 `reviewCandidateEvidence`가 원본↔재현, 원본↔정상 대조, 재현↔정상 대조를 비교하고 결정적 권고 허용 여부를 정한다. 결과는 모델 입력 `program_evidence_review`와 판정 게이트에 같이 쓴다.
 5. **재조회** — 이력·보고서는 저장 문맥으로 게이트를 다시 계산한다. API에는 선택 필드 `verifications[].evidence_review`로 나간다.

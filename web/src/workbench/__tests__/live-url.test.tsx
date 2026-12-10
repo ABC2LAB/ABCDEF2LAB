@@ -584,6 +584,10 @@ describe("서버 방식 확인 (catalog)", () => {
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
     expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
+    expect(box).toHaveTextContent(
+      "계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다",
+    );
+    expect(box).not.toHaveTextContent("진행 중인 선택 검증의 로그인");
     const accounts = screen.getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/);
     expect(accounts).toHaveLength(6);
     for (const el of accounts) {
@@ -4376,6 +4380,26 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
         sent.push(String(init?.body ?? ""));
         const label = p.split("/accounts/")[1]?.split("/")[0];
         if (m === "POST" && p.endsWith("/accounts")) rows.push({ label: JSON.parse(String(init?.body)).label });
+        if (p.endsWith("/verification-only")) {
+          rows = rows.map((r) =>
+            r.label === label
+              ? {
+                  ...r,
+                  verification_only: true,
+                  verification_only_stated_by: "ARTEX",
+                  verification_only_stated_at: "2026-12-10T00:00:00Z",
+                }
+              : r,
+          );
+          return {
+            account: {
+              label,
+              verification_only: true,
+              verification_only_stated_by: "ARTEX",
+              verification_only_stated_at: "2026-12-10T00:00:00Z",
+            },
+          } as never;
+        }
         if (p.endsWith("/credential")) {
           rows = rows.map((r) => (r.label === label ? { ...r, credential_configured: true } : r));
           return { account: { label, credential_configured: true } } as never;
@@ -4473,6 +4497,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
       "POST /accounts",
       "PUT /accounts/tester-a/credential",
       "POST /accounts",
+      "PUT /accounts/tester-c/verification-only",
       "PUT /accounts/tester-c/credential",
       "PUT /accounts/tester-a/role",
       "PUT /accounts/tester-c/role",
@@ -4483,6 +4508,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     expect(row("A")).toHaveTextContent("저장됨");
     expect(row("C")).toHaveTextContent("저장됨");
     expect(row("B")).not.toHaveTextContent("저장됨");
+    expect(within(box).getByRole("button", { name: "계정 C 검증 전용 해제" })).toBeInTheDocument();
     // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다(상태 줄 · 요약)
     await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));
     expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);

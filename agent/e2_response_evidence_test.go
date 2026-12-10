@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/responseevidence"
 )
 
-// 응답 구조 근거는 선택 후보 저장 관찰에만 간다. 원본 진단 워커 모델 입력과 후보 근거 원문은 바뀌지 않아야 한다.
+// 응답 구조 근거 원문은 선택 후보 저장 관찰에만 간다. 진단 워커에는 헤더 사실만 따로 싣고 후보 근거 원문에는 싣지 않는다.
 func TestResponseEvidenceStaysOutOfWorkerModelAndCandidateEvidence(t *testing.T) {
 	execution, _, binding := e2WorkerFixture(t)
 	obs := e2proxy.HTTPObservation{Sequence: 1, AttemptRef: "evidence-attempt", Method: "GET", Endpoint: "/documents", Decision: "allowed",

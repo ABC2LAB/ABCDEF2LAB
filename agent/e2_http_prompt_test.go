@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"net/http"
@@ -225,6 +226,27 @@ func TestE2HTTPGuidanceSubmitsSignalsWithoutFullTrigger(t *testing.T) {
 	}
 }
 
+// 정상 대조까지 실패해도 그 실패를 기준선으로 형·구조 변형을 시도하고, 일부 변형에만 생긴 오류 차이는 미확정 후보로 낸다
+// (12/10 crAPI 3차: 쿠폰 확인이 아는 값마다 500이라 "같은 500이라 신호 없음"으로 닫았고 숫자형 값의 500도 후보 없이 지나감).
+// 형식 거절만 받은 변형은 신호가 아니다(작업 68 R7 형식 거절 규칙과 같은 뜻).
+func TestDiagnosisGuidanceKeepsErrorDifferenceSignals(t *testing.T) {
+	for _, want := range []string{
+		"If the normal control itself fails",
+		"treat that failure as the baseline; it does not prove that the input is unreachable or safe",
+		"Look for a valid value the application issues or shows elsewhere and use it to build a working control if possible",
+		"try other input types and structures (for example a number, an object carrying a query operator, or an array)",
+		"A difference in status, error, or body between a variant and the baseline or another variant is a signal",
+		"unless the variant is merely rejected as malformed (see 2)",
+		"compared with a normal control or other variants of the same input",
+		"only some variants caused a server error or a different error, even when the normal control also fails and the cause is unclear",
+		"A variant rejected only as malformed (such as HTTP 400, 415, or 422, or a parse or format validation error) is not by itself a signal",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 Worker 지침에 %q 없음", want)
+		}
+	}
+}
+
 // 진단 지침·마무리 지시가 부르는 도구는 진단 Worker 프로필 안에 있어야 한다. 프로필 밖 도구를 부르라고 하면
 // 모델이 없는 도구를 찾거나 Bash로 우회하려 한다.
 func TestE2HTTPGuidanceNamesOnlyProfileTools(t *testing.T) {
@@ -343,5 +365,46 @@ func TestDiagnosisGuidanceKeepsUnseenWriteEffectsOpen(t *testing.T) {
 	}
 	if !strings.Contains(plannerDefaultTmpl, "refutes that negative fact: dispatch an intent to preserve the candidate from the later observation") {
 		t.Fatal("Planner 지침에 앞선 부정 사실을 뒤집는 관찰 처리 없음")
+	}
+}
+
+// 대상 가용성을 해치는 시험은 Worker·Planner 지침 둘 다에서 막는다(12/10 NodeGoat 3차: 시간 신호를 이미 본 ReDoS를 Planner가
+// "길이를 늘려 확정 측정"하라고 했고 Worker가 50자를 보내 대상이 회차 끝까지 응답하지 않았다). 가용성 결함은 짧은 입력의
+// 시간 신호로 후보를 내고 멈춘다(놓침보다 과탐 원칙은 그대로).
+func TestDiagnosisGuidanceForbidsAvailabilityHarm(t *testing.T) {
+	for _, want := range []string{
+		"Do not run availability stress probes",
+		"catastrophic regular-expression backtracking",
+		"unpacking expansion",
+		"Legitimate uploads, realistically sized request bodies",
+		"brief, bounded delay to distinguish time-based injection",
+		"submit an unconfirmed candidate with the observed timings",
+		"Do not increase the input length or delay to confirm or measure it after that signal",
+		"do not retry it under another intent",
+		"including disproportionate response time while the target remained responsive",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 Worker 지침에 %q 없음", want)
+		}
+	}
+	for _, want := range []string{
+		"Do not plan availability stress probes",
+		"catastrophic regular-expression backtracking",
+		"Legitimate uploads, realistically sized",
+		"brief, bounded delays for time-based injection",
+		"Treat an availability flaw signalled by a short input as an unconfirmed candidate",
+		"do not dispatch another intent to increase its input length or delay",
+		"do not dispatch another intent to retry that kind of probe",
+	} {
+		if !strings.Contains(e2HTTPPlannerSystemPrompt, want) {
+			t.Fatalf("진단 Planner 지침에 %q 없음", want)
+		}
+	}
+	opts := agentcore.Options{SystemPrompt: []string{"existing planner guidance"}}
+	if err := constrainE2HTTPPlannerOptions(context.Background(), &opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.SystemPrompt) != 2 || opts.SystemPrompt[0] != "existing planner guidance" || opts.SystemPrompt[1] != e2HTTPPlannerSystemPrompt {
+		t.Fatal("진단 Planner 실행 옵션에 가용성 지침이 붙지 않음")
 	}
 }

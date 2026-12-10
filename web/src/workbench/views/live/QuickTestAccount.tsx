@@ -31,6 +31,7 @@ import {
   registerAccount,
   setAccountCredential,
   setAccountRole,
+  setAccountVerificationOnly,
   type TargetAccount,
   validAccountCredential,
 } from "../../live/accounts";
@@ -172,6 +173,7 @@ export function QuickTestAccount({
     { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
   ];
   const find = (label: string) => rows?.find((a) => a.ref === label);
+  const adminAccount = find(labelC);
 
   function save() {
     // 값은 여기서 한 번 읽고 바로 비운다(보내지 않는 경우도)
@@ -203,6 +205,11 @@ export function QuickTestAccount({
       for (const x of filled) {
         const existing = find(x.label);
         if (!existing) await registerAccount(id, x.label);
+        // 관리자 C는 자격을 넣기 전에 모델 실행에서 제외한다. 뒤 단계가 실패해도 자격이 먼저 노출되지 않는다.
+        if (x.role === "admin" && existing?.verificationOnly !== true) {
+          if (!(await setAccountVerificationOnly(id, x.label, true)))
+            throw new Error("verification_only_not_confirmed");
+        }
         if (!(await setAccountCredential(id, x.label, x.username, x.password)))
           throw new Error("credential_not_confirmed");
       }
@@ -247,6 +254,30 @@ export function QuickTestAccount({
         if (current.current !== id) return;
         setRows(r.accounts);
         setDone("자격을 지웠습니다");
+        onAdded?.();
+      })
+      .catch((e: unknown) => {
+        if (current.current === id) setError(accountWriteFailureText(e));
+      })
+      .finally(() => setBusy(false));
+  }
+
+  // 검증 전용 진술은 자격 입력 없이도 바꿀 수 있다. 보통 다음 회차 결속부터 반영되며 학습 로그인 재현은 예외다.
+  function changeVerificationOnly(label: string, enabled: boolean) {
+    if (busy || !rows || !targetId) return;
+    const id = targetId;
+    setError("");
+    setDone("");
+    setBusy(true);
+    setAccountVerificationOnly(id, label, enabled)
+      .then((confirmed) => {
+        if (!confirmed) throw new Error("verification_only_not_confirmed");
+        return getAccounts({ id, origin: "", state: "approved" });
+      })
+      .then((r) => {
+        if (current.current !== id) return;
+        setRows(r.accounts);
+        setDone(enabled ? "검증 전용으로 설정했습니다" : "검증 전용을 해제했습니다");
         onAdded?.();
       })
       .catch((e: unknown) => {
@@ -324,6 +355,12 @@ export function QuickTestAccount({
     !!a?.roleReconfirmRequired || (!!a?.role && a.role !== x.role);
   const foot = (
     <>
+      <p className={s.help}>
+        계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
+        {adminAccount
+          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
+          : null}
+      </p>
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
         {busy ? "저장하는 중…" : "저장"}
@@ -361,7 +398,19 @@ export function QuickTestAccount({
             </div>
           );
         })}
-        <div className={s["acct-rows-foot"]}>{foot}</div>
+        <div className={s["acct-rows-foot"]}>
+          {rows && adminAccount && adminAccount.verificationOnly !== null ? (
+            <button
+              className={cx(s.btn, s.sm)}
+              type="button"
+              disabled={busy}
+              onClick={() => changeVerificationOnly(labelC, !adminAccount.verificationOnly)}
+            >
+              {adminAccount.verificationOnly ? "계정 C 검증 전용 해제" : "계정 C 검증 전용으로 설정"}
+            </button>
+          ) : null}
+          {foot}
+        </div>
       </section>
     );
 
@@ -395,6 +444,22 @@ export function QuickTestAccount({
               {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
               <LoginMethodTag account={a} />
               {roleWarnings(x, a)}
+              {a?.verificationOnly === true ? (
+                <span className={cx(s.tag, s.in)} title="모델 점검에는 싣지 않고 프로그램 검증에만 씁니다.">
+                  검증 전용
+                </span>
+              ) : null}
+              {a?.verificationOnly === null ? <span className={cx(s.tag, s.out)}>검증 전용 확인 못 함</span> : null}
+              {a && a.verificationOnly !== null ? (
+                <button
+                  className={cx(s.btn, s.sm)}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => changeVerificationOnly(x.label, !a.verificationOnly)}
+                >
+                  {a.verificationOnly ? "검증 전용 해제" : "검증 전용으로 설정"}
+                </button>
+              ) : null}
               {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}
               {state === "자격 등록됨" ? (
                 <button

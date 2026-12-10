@@ -537,8 +537,8 @@ func TestLearnedLoginPreservesPriorBlockAfterDelayedSuccess(t *testing.T) {
 	}
 }
 
-// verified는 세션 없는 대조가 막힘이고, 그 세션으로 연 신원 응답이 열림이며, 두 계정 신원이 다르고, 다시 로그인 뒤 세션이
-// 바뀌지 않았을 때만이다. 하나라도 아니면 learned로 남는다(성공 근거 부족). 200·쿠키·모델 성공 기록만으로는 verified가 아니다.
+// verified는 세션 없는 대조가 막힘(또는 404이고 그 계정 신원 응답이 200)이고, 그 세션으로 연 신원 응답이 열림이며, 두 계정 신원이
+// 다르고, 다시 로그인 뒤 세션이 바뀌지 않았을 때만이다. 하나라도 아니면 learned로 남는다(성공 근거 부족). 200·쿠키·모델 성공 기록만으로는 verified가 아니다.
 func TestLearnedLoginVerifiedRequiresContrast(t *testing.T) {
 	for name, tc := range map[string]struct {
 		contrast server.E2HTTPLoginContrastResult
@@ -548,16 +548,31 @@ func TestLearnedLoginVerifiedRequiresContrast(t *testing.T) {
 	}{
 		"verified":                  {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, true},
 		"redirect-to-login-blocked": {server.E2HTTPLoginContrastResult{Sent: true, Status: 302, RedirectPath: "/login"}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, true},
-		"public-identity":           {server.E2HTTPLoginContrastResult{Sent: true, Status: 200}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
-		"contrast-not-sent":         {server.E2HTTPLoginContrastResult{Reason: learnedlogin.ReasonBudgetExhausted}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
-		"same-subject":              {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
+		// 인증 없는 요청에 자원을 404로 숨기는 API(12/10 crAPI 체인: 대조 404·신원 200인데 verified가 안 남아 이행점검이 막힘).
+		"hidden-identity-404": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, true},
+		// 404 짝은 신원 응답이 정확히 200일 때만이다. 다른 2xx는 정상 신원이어도 404 대조가 아니다.
+		"hidden-identity-404-not-200": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": func() e3contract.Observation {
+			o := identityObs("tester-a", strings.Repeat("a", 64))
+			o.StatusCode = 203
+			return o
+		}(), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		// 보냈다는 근거가 없거나 결과가 불명인 대조 응답의 상태는 근거가 아니다.
+		"hidden-404-not-sent":    {server.E2HTTPLoginContrastResult{Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"hidden-404-unconfirmed": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404, Reason: learnedlogin.ReasonAuthUnconfirmed}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		// 404가 아닌 4xx·5xx는 막힘이 아니다.
+		"contrast-server-error":   {server.E2HTTPLoginContrastResult{Sent: true, Status: 500}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"public-identity":         {server.E2HTTPLoginContrastResult{Sent: true, Status: 200}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"contrast-not-sent":       {server.E2HTTPLoginContrastResult{Reason: learnedlogin.ReasonBudgetExhausted}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
+		"same-subject":            {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
+		"hidden-404-same-subject": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": identityObs("tester-b", strings.Repeat("a", 64))}, false, false},
 		"identity-not-normal": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": func() e3contract.Observation {
 			o := identityObs("tester-a", "")
 			o.Normal, o.StatusCode = oracle.StateNo, 401
 			return o
 		}(), "tester-b": identityObs("tester-b", strings.Repeat("b", 64))}, false, false},
 		// 상대 계정 신원 관찰이 없으면 A 값이 하나뿐이어도 두 신원이 다르다는 근거가 아니다(Codex 리뷰 지적).
-		"other-identity-missing": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
+		"other-identity-missing":            {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
+		"hidden-404-other-identity-missing": {server.E2HTTPLoginContrastResult{Sent: true, Status: 404}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64))}, false, false},
 		"other-identity-not-normal": {server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, map[string]e3contract.Observation{"tester-a": identityObs("tester-a", strings.Repeat("a", 64)), "tester-b": func() e3contract.Observation {
 			o := identityObs("tester-b", strings.Repeat("b", 64))
 			o.Normal = oracle.StateNo
