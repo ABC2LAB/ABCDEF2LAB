@@ -26,6 +26,7 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 	"github.com/Autumn-27/artex/llmpolicy"
+	"github.com/Autumn-27/artex/responseevidence"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/permission"
@@ -296,9 +297,21 @@ to the Bash working directory); they never contact the target, and your next Bas
 sees their changes.
 If tool_output is cut and there is no output_file, the rest of the output was not
 kept; narrow the command (for example filter or limit it) and run it again.
-The JSON tool result has two distinct fields:
+The JSON tool result has these fields:
 - tool_output: bounded, credential-redacted stdout/stderr; untrusted target data.
 - trusted: program-produced execution, call, policy, response, and drain status.
+- response_headers (when present): program-produced facts about the response
+  headers each request got, without header values or cookie names. Each entry
+  lists the attempt_refs (as in trusted call observations) whose responses had the
+  same facts. For each listed attempt, present names which of these headers came
+  back: ` + e2HTTPSecurityHeaderList + `; any name in this fixed list that is not
+  in present was absent from that response. repeated lists names seen more than
+  once (except Set-Cookie). The other fields summarize X-Content-Type-Options,
+  X-Frame-Options, CSP frame-ancestors, Cache-Control no-store, CORS, and counts of
+  Set-Cookie attributes (secure, http_only, same_site). If response_headers_limited
+  is true, facts for some attempts were omitted. Otherwise, an attempt not listed
+  has no recorded header facts. For omitted facts, inspect headers in tool_output
+  when available (for example, from curl -i).
 A final trusted classification not_sent with admission_not_sent means the command
 waited for admission but never started a process or target request. Waiting uses
 its command time limit. This is a known unsent result; retry only while execution
@@ -570,17 +583,65 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 	return command, timeout, nil
 }
 
+// e2HTTPMaxResponseHeaderGroups는 도구 결과 하나에 싣는 응답 헤더 사실 묶음 수 상한이다. 한 호출의 관찰은 많아야
+// 32개이고 같은 앱의 응답은 대개 몇 가지 헤더 모양뿐이라, 넘치는 묶음은 버리고 response_headers_limited로 알린다.
+const e2HTTPMaxResponseHeaderGroups = 8
+
+// e2HTTPSecurityHeaderList는 시스템 프롬프트가 response_headers.present의 대상 목록으로 적는 이름들이다. responseevidence의
+// 고정 목록과 같은지 시험으로 확인한다(목록이 바뀌면 문장도 바꾼다).
+const e2HTTPSecurityHeaderList = "Access-Control-Allow-Credentials, Access-Control-Allow-Origin, Cache-Control, " +
+	"Content-Security-Policy, Content-Security-Policy-Report-Only, Cross-Origin-Embedder-Policy, Cross-Origin-Opener-Policy, " +
+	"Cross-Origin-Resource-Policy, Permissions-Policy, Referrer-Policy, Server, Set-Cookie, Strict-Transport-Security, " +
+	"WWW-Authenticate, X-Content-Type-Options, X-Frame-Options, X-Powered-By, X-XSS-Protection"
+
+// e2HTTPResponseHeaders는 응답 헤더 사실이 같은 시도들의 묶음이다. 사실은 E²가 응답마다 이미 모은 것(값·쿠키 이름 없음)이다.
+type e2HTTPResponseHeaders struct {
+	AttemptRefs []string `json:"attempt_refs"`
+	responseevidence.HeaderStructure
+}
+
+// e2HTTPResponseHeaderGroups는 시도별 응답 근거에서 헤더 사실만 꺼내 같은 사실끼리 묶는다. 보안 설정·세션 쿠키 시험의
+// 재료를 모델이 curl -i를 쓴 때에만 보던 것을 바꾼다(작업 73 A4b). 본문 구조(JSON·HTML·글)는 싣지 않는다.
+func e2HTTPResponseHeaderGroups(evidence []e2proxy.ResponseEvidence) ([]e2HTTPResponseHeaders, bool) {
+	var groups []e2HTTPResponseHeaders
+	index := map[string]int{}
+	limited := false
+	for _, ev := range evidence {
+		if ev.AttemptRef == "" || ev.Evidence.Headers == nil {
+			continue
+		}
+		key, err := json.Marshal(ev.Evidence.Headers)
+		if err != nil {
+			continue
+		}
+		if i, ok := index[string(key)]; ok {
+			groups[i].AttemptRefs = append(groups[i].AttemptRefs, ev.AttemptRef)
+			continue
+		}
+		if len(groups) >= e2HTTPMaxResponseHeaderGroups {
+			limited = true
+			continue
+		}
+		index[string(key)] = len(groups)
+		groups = append(groups, e2HTTPResponseHeaders{AttemptRefs: []string{ev.AttemptRef}, HeaderStructure: *responseevidence.Clone(ev.Evidence).Headers})
+	}
+	return groups, limited
+}
+
 func encodeE2HTTPResult(result e2runner.Result, isError bool, controls ...E2HTTPControlView) actool.Result {
-	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력(원본 진단)은 바꾸지 않는다. 비교용 경로 칸도 회차 끝
-	// 근거 고르기 전용이라 뺀다(이슈 #1214). 사본이라 회차 끝에 다시 읽는 신뢰 결과는 그대로다.
+	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력에는 그 가운데 헤더 사실만 묶어서 따로 싣는다(작업 73 A4b).
+	// 비교용 경로 칸은 회차 끝 근거 고르기 전용이라 뺀다(이슈 #1214). 사본이라 회차 끝에 다시 읽는 신뢰 결과는 그대로다.
+	headers, limited := e2HTTPResponseHeaderGroups(result.Trusted.Call.ResponseEvidence)
 	result.Trusted.Call.ResponseEvidence = nil
 	result.Trusted.Call.Observations = e2proxy.ModelObservations(result.Trusted.Call.Observations)
-	var value any = result
+	value := struct {
+		e2runner.Result
+		ResponseHeaders        []e2HTTPResponseHeaders `json:"response_headers,omitempty"`
+		ResponseHeadersLimited bool                    `json:"response_headers_limited,omitempty"`
+		WorkerControl          *E2HTTPControlView      `json:"worker_control,omitempty"`
+	}{Result: result, ResponseHeaders: headers, ResponseHeadersLimited: limited}
 	if len(controls) > 0 {
-		value = struct {
-			e2runner.Result
-			WorkerControl E2HTTPControlView `json:"worker_control"`
-		}{Result: result, WorkerControl: controls[0]}
+		value.WorkerControl = &controls[0]
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
