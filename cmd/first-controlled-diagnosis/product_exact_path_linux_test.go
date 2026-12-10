@@ -18,6 +18,8 @@ import (
 func TestProductExactPathProtectedApprovalAndRuntime(t *testing.T) {
 	f := newURLNegativeFixture(t)
 	completeProductTemplateForTest(f)
+	// 새 설치의 productPolicyBounds 값도 실행 정책 문서 검사기가 받아야 한다(#1290 P1).
+	f.policy.Limits.MaxUnansweredCalls = 3
 	f.policy.RunRef = "template-run"
 	f.policy.ResetRef = "template-reset"
 	f.policy.CaseRef = "template-case"

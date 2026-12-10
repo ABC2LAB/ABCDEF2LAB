@@ -1257,11 +1257,12 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				}
 			}
 		}
+		// 목표 달성 전 엔진 작업 상태는 created일 수 있다. 감독자의 마감은 결과와 정리 상태로 확인한다.
 		if runErr != nil || result == nil || !result.Valid() || result.ClosingReason != diagnosis.ClosingTargetUnresponsive ||
 			result.Outcome != diagnosis.OutcomePartial || hits.Load() != 1 || unknown != 1 || refused != 1 ||
-			!execution.TargetUnresponsive() || task.lifecycleSnapshot().Status != "done" || !runtime.server.engine.isSettling(task.ID) {
-			t.Fatalf("대상 무응답 마감 실패 err=%v result=%+v hits=%d unknown=%d refused=%d stopped=%v status=%s",
-				runErr, result, hits.Load(), unknown, refused, execution.TargetUnresponsive(), task.lifecycleSnapshot().Status)
+			!execution.TargetUnresponsive() || !task.lifecycleSnapshot().Paused || !runtime.server.engine.isSettling(task.ID) {
+			t.Fatalf("대상 무응답 마감 실패 err=%v result=%+v hits=%d unknown=%d refused=%d stopped=%v status=%s paused=%v",
+				runErr, result, hits.Load(), unknown, refused, execution.TargetUnresponsive(), task.lifecycleSnapshot().Status, task.lifecycleSnapshot().Paused)
 		}
 		return
 	}

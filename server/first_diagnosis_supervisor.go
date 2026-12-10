@@ -816,7 +816,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 			}
 		}
 		if !registered && !unresponsiveClosing && !timeClosing && server.engine.e2HTTP.TargetUnresponsive(taskID) {
-			// 대상 무응답(계약 §3.2, 2026-12-10 사용자 결정): E②가 이미 새 송신을 멈췄다. 시간 상한과 같은 정리 순서로 새 계획·
+			// 대상 무응답(계약 §3.2, 2026-12-10 검토안): E②가 이미 새 송신을 멈췄다. 시간 상한과 같은 정리 순서로 새 계획·
 			// 새 intent를 멈추고, 진행 중 작업은 유예 안에 마무리(후보 제출)하게 둔 뒤 target_unresponsive로 마감한다. 이미
 			// 시간 상한 마감 중이면 그 마감(budget_limited)을 그대로 둔다. E②는 그때도 새 송신을 받지 않는다.
 			grace := timeDrain
