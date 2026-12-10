@@ -20,6 +20,8 @@ export type AccessPolicyStatus =
   // 기능 수준 후보인데 그 호출에 주장한 요청이 없음 / 있지만 하나도 2xx가 아님(성공 근거 없음 — 수동 검토)
   | "function_claim_absent"
   | "function_claim_unsuccessful"
+  // 원본 관찰이 조회(GET)가 아님 — 후속 검토는 조회만 비교해 정책을 답해도 열리지 않음(#1190, 질문 없이 수동 검토)
+  | "outside_read_scope"
   | "policy_needed"
   | "policy_unknown"
   | "policy_available";
@@ -27,6 +29,8 @@ export type AccessPolicyMissing =
   | "policy_unresolved"
   | "account_role_unconfirmed"
   | "followup_review_not_available"
+  // 원본 관찰은 있지만 조회(GET)가 아니어서 후속 검토가 다루지 않음(outside_read_scope에만)
+  | "followup_read_only"
   // 사용자 선택형 후속 검토(e3/v1) 대기 사유(계약 selected-access-review §2). 대기는 판정이 아니다
   | "policy_not_owner_only"
   | "policy_conflict"
@@ -112,6 +116,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   policy_unresolved: "정책이 확인되지 않았거나 범위가 정해지지 않음",
   account_role_unconfirmed: "요청 계정의 역할이 확인되지 않음",
   followup_review_not_available: "원본 관찰이 없어 재현 검증을 할 수 없음",
+  followup_read_only: "조회(GET)가 아닌 요청이라 재현 검증(조회 한정)을 할 수 없음",
   policy_not_owner_only: "확인한 정책이 '소유자만'이 아니라 수평 확정 대상이 아님",
   policy_conflict: "확인한 정책과 정책 선언의 공유 규칙이 다름",
   declaration_missing: "이 대상에 유효한 정책 선언이 없음",
@@ -141,6 +146,7 @@ const STATUSES: readonly AccessPolicyStatus[] = [
   "cross_account_reference_absent",
   "function_claim_absent",
   "function_claim_unsuccessful",
+  "outside_read_scope",
   "policy_needed",
   "policy_unknown",
   "policy_available",
@@ -149,6 +155,7 @@ const MISSING: readonly AccessPolicyMissing[] = [
   "policy_unresolved",
   "account_role_unconfirmed",
   "followup_review_not_available",
+  "followup_read_only",
   "policy_not_owner_only",
   "policy_conflict",
   "declaration_missing",
@@ -301,6 +308,8 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
   if ((status === "policy_available" || status === "policy_unknown") !== (policy !== null))
     return fail("policy_presence");
   const observed = observation(raw.observation);
+  // 조회 한정 범위 밖은 서버가 원본 관찰(조회가 아닌 메서드)을 실어야만 낸다(#1190)
+  if (status === "outside_read_scope" && (!observed || observed.method === "GET")) return fail("read_scope");
   // 준비 완료는 수평(소유자만 객체) 또는 수직(관리자만 · 조회 전용 기능)일 때만이다. 기능은 관찰한 구체 경로 그대로 비교한다(R4)
   const readyPolicy =
     kind === "object" ? policy?.choice === "owner_only" : policy?.choice === "admin_only" && policy.readOnly;
