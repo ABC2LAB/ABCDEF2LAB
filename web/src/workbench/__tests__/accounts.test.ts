@@ -14,6 +14,7 @@ import {
   parseLoginMethod,
   registerAccount,
   setAccountRole,
+  setAccountVerificationOnly,
 } from "../live/accounts";
 
 const api = vi.mocked(apiFetch);
@@ -21,7 +22,7 @@ afterEach(() => api.mockReset());
 
 const target: ProductTargetRef = { id: "t1", origin: "https://a.example", state: "approved" };
 
-const NO_ROLE = { role: null, roleReconfirmRequired: false, previousRole: null };
+const NO_ROLE = { role: null, roleReconfirmRequired: false, previousRole: null, verificationOnly: false };
 
 describe("getProductTargets", () => {
   it("id·origin 있는 대상만 받고 형식 깨진 건 버린다", async () => {
@@ -400,6 +401,60 @@ describe("계정 역할", () => {
       ["a4", null, false, null],
       ["a5", null, false, null],
     ]);
+  });
+
+  it("검증 전용은 표시·주체·시각이 함께 있을 때만 읽고, 깨진 응답은 미진술로 보지 않는다", async () => {
+    api.mockResolvedValueOnce({
+      accounts: [
+        {
+          label: "a1",
+          verification_only: true,
+          verification_only_stated_by: "ARTEX",
+          verification_only_stated_at: "2026-12-10T00:00:00Z",
+        },
+        { label: "a2" },
+        { label: "a3", verification_only: true },
+        { label: "a4", verification_only_stated_by: "ARTEX" },
+        {
+          label: "a5",
+          verification_only: true,
+          verification_only_stated_by: "ARTEX",
+          verification_only_stated_at: "yesterday",
+        },
+      ],
+    });
+    expect((await getAccounts(target)).accounts.map((a) => a.verificationOnly)).toEqual([
+      true,
+      false,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("검증 전용 PUT·DELETE는 본문 없이 보내고 응답 짝이 맞을 때만 성공한다", async () => {
+    api.mockResolvedValueOnce({
+      account: {
+        verification_only: true,
+        verification_only_stated_by: "ARTEX",
+        verification_only_stated_at: "2026-12-10T00:00:00Z",
+      },
+    });
+    expect(await setAccountVerificationOnly("t1", "a1", true)).toBe(true);
+    expect(api).toHaveBeenCalledWith(
+      "/api/product/targets/t1/accounts/a1/verification-only",
+      expect.objectContaining({ method: "PUT", redirect: "error" }),
+    );
+    expect(api.mock.calls[0][1]).not.toHaveProperty("body");
+    api.mockResolvedValueOnce({ account: { label: "a1" } });
+    expect(await setAccountVerificationOnly("t1", "a1", false)).toBe(true);
+    expect(api.mock.calls[1][1]).toMatchObject({ method: "DELETE" });
+    expect(api.mock.calls[1][1]).not.toHaveProperty("body");
+    api.mockResolvedValueOnce({ account: { verification_only: true } });
+    expect(await setAccountVerificationOnly("t1", "a1", true)).toBe(false);
+    api.mockClear();
+    await expect(setAccountVerificationOnly("t1", "Bad Label", true)).rejects.toThrow("invalid_account_label");
+    expect(api).not.toHaveBeenCalled();
   });
 
   it("setAccountRole: PUT 은 역할 하나만, null 은 본문 없는 DELETE, 응답 역할이 같을 때만 참", async () => {
