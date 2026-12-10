@@ -52,7 +52,6 @@ func TestFirstDiagnosisReportRouteScope(t *testing.T) {
 		{"GET", "/api/report/diagnostic/remediation/anything?task=17", false},
 		{"POST", "/api/tasks/17/resume", false},
 		{"POST", "/api/chat?task=17", false},
-		{"GET", "/api/update/check", false},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			calls := 0

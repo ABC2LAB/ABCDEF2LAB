@@ -304,9 +304,9 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 		accounts []string
 		classes  []string
 	}{
-		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes}},
-		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes}},
-		{"no-accounts", nil, []string{agent.GoalClassOtherTypes}},
+		{"two-accounts", []string{"tester-a", "tester-b"}, []string{"IDOR", "Broken Access Control", agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
+		{"one-account", []string{"tester-a"}, []string{"Broken Access Control", agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
+		{"no-accounts", nil, []string{agent.GoalClassOtherTypes, agent.GoalClassSessionConfig}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goals := urlDiagnosisGoalSpecs(tc.accounts)
@@ -353,6 +353,26 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalAccessControlTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalIDORTested) {
 						t.Fatalf("access control goal lost its tested condition: %q", g.Text)
 					}
+					// 같은 역할 계정끼리 같은 응답·관리자 경로 없음만으로 '다른 역할 기능 없음'을 닫지 않게, 기능이 하는 일로 판단한다
+					// (12/10 NodeGoat 3차). 접근통제 목표 끝에만 붙고 원본(B)과 같은 작업 목표 문장에는 없다.
+					if !strings.HasSuffix(g.Text, " "+goalAccessControlRoleJudgement) || strings.Contains(common, goalAccessControlRoleJudgement) {
+						t.Fatalf("access control goal role judgement: %q", g.Text)
+					}
+					for _, want := range []string{
+						"Matching responses from test accounts with the same role do not show that a function is meant for that role",
+						"the absence of an admin path does not show that no function for another role exists",
+						"Judge each discovered function by its normal purpose",
+						"intended to list or manage records across accounts, edit another account's records, or change application-wide settings",
+						"include any such function used by a test account in this run",
+						"solely by changing an object ID in an own-record endpoint is an object-level IDOR observation",
+						"not by itself evidence that the function is meant for another role",
+						"Test a suspected function for another role with a session lacking that role and with no session",
+						"If a required write is denied by policy, record that function and denial as untested, then move to another function instead of retrying",
+					} {
+						if !strings.Contains(goalAccessControlRoleJudgement, want) {
+							t.Fatalf("access control role judgement lacks %q", want)
+						}
+					}
 				case agent.GoalClassOtherTypes:
 					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {
@@ -372,6 +392,22 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, "mass assignment of fields that only reads show, checked in every read of that record, not just one") ||
 						strings.Contains(g.Text, "matching read response") {
 						t.Fatalf("other-type goal mass assignment check: %q", g.Text)
+					}
+				case agent.GoalClassSessionConfig:
+					// 세션 처리·요청 위조·보안 설정·데이터 노출(작업 73 A4). 장부 네 유형을 표면별로 적고, 같은 장부로 닫힌다는
+					// 조건을 그 밖 유형 목표와 같은 문장으로 말한다. 작업 목표 문장(원본(B)과 같은 본문)에는 없다. 세션 처리는 받은
+					// 응답의 쿠키 속성만 보고 로그아웃·새 로그인을 보내지 말라고 한다(공유 세션, 윤재상 #1298 P2). 응답 헤더 사실 칸(A4b)을
+					// 가리킨다.
+					if !strings.Contains(g.Text, goalSessionConfig) || !strings.Contains(g.Text, goalSessionConfigCoverage+" "+goalOtherTypesClosure+" "+goalMetWithoutFinding) ||
+						strings.Contains(common, goalSessionConfigCoverage) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "after logout") ||
+						strings.Contains(g.Text, "changes at login") {
+						t.Fatalf("session and configuration goal: %q", g.Text)
+					}
+					for _, piece := range []string{"(session handling;", "(request forgery)", "(security configuration)", "(data exposure)",
+						"do not send logout or extra login requests", "response_headers in each Bash result"} {
+						if !strings.Contains(g.Text, piece) {
+							t.Fatalf("session and configuration goal lacks %q: %q", piece, g.Text)
+						}
 					}
 				default:
 					t.Fatalf("unexpected goal class %q", g.VulnClass)

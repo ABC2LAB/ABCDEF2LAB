@@ -532,6 +532,48 @@ class TestTaskRequest(unittest.TestCase):
         with self.assertRaises(EngineAPIError):
             task_request(task(description="대상 http://eval-meter:99999 진단", goal="권한"), "http://eval-meter:99999")
 
+    # 12/10 감독 결정: 설정 task_account_ids에 든 등록 시험 계정 아이디만 작업 글 대상 검사에서 글자 그대로 뺀다.
+    ACCOUNT = "rh.crapi.a@example.com"
+
+    def account_task(self, tail: str = "") -> dict:
+        return task(description=f"대상 {TARGET} 진단. Registered test accounts: a (username {self.ACCOUNT}, password pw1){tail}.",
+                    goal="권한")
+
+    def test_registered_account_email_passes_only_when_listed(self):
+        request = task_request(self.account_task(), TARGET, (self.ACCOUNT,))
+        self.assertIsInstance(request, TaskRequest)
+        # 본문은 그대로다(엔진에 가는 작업 글을 바꾸지 않는다).
+        self.assertEqual(request.body, json.dumps(self.account_task(), sort_keys=True, separators=(",", ":"),
+                                                  ensure_ascii=True).encode("ascii"))
+        self.assertIn(self.ACCOUNT.encode(), request.body)
+        # 목록에 없으면 예전처럼 거부한다.
+        for ids in ((), ("rh.crapi.b@example.com",)):
+            with self.subTest(ids=ids), self.assertRaises(EngineAPIError) as caught:
+                task_request(self.account_task(), TARGET, ids)
+            self.assertEqual(str(caught.exception), "task_target_mismatch")
+
+    def test_same_domain_other_address_is_refused(self):
+        # 앞이 경계가 아닌 꼴(x.<계정>)은 뒤가 경계(쉼표)여도 거부한다 — 앞뒤 경계를 따로 본다.
+        for tail in ("; admin@example.com", "; x.rh.crapi.a@example.com", "; x.rh.crapi.a@example.com, ok",
+                     f"; {self.ACCOUNT}.evil.org", f"; {self.ACCOUNT}.evil.org, ok", f"; mail {self.ACCOUNT}x"):
+            with self.subTest(tail=tail), self.assertRaises(EngineAPIError) as caught:
+                task_request(self.account_task(tail), TARGET, (self.ACCOUNT,))
+            self.assertEqual(str(caught.exception), "task_target_mismatch")
+
+    def test_domain_outside_accounts_is_refused(self):
+        for tail in ("; see docs.evil.example", "; 10.0.0.5:8080", "; openapi.json"):
+            with self.subTest(tail=tail), self.assertRaises(EngineAPIError) as caught:
+                task_request(self.account_task(tail), TARGET, (self.ACCOUNT,))
+            self.assertEqual(str(caught.exception), "task_target_mismatch")
+
+    def test_account_id_shape(self):
+        for good in (self.ACCOUNT, "rh_tester_a", "user1", "a+b@mail.example.org"):
+            with self.subTest(good=good):
+                self.assertTrue(runner_engine.account_id_ok(good))
+        for bad in ("evil.example.com", "10.0.0.5", "a b", "http://x", "a/b", "", "x" * 255, 5, None):
+            with self.subTest(bad=bad):
+                self.assertFalse(runner_engine.account_id_ok(bad))
+
     def test_patterns_match_like_go_ascii_classes(self):
         # Go regexp의 \b·\s는 ASCII다. 한글 사이에 붙은 대상도 엔진과 같이 본다.
         self.assertEqual(_TARGET_URL.findall(f"대상{TARGET}을"), [f"{TARGET}을"])

@@ -438,6 +438,35 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
   });
 
+  it.each([
+    ["object", needed],
+    ["function", fnNeeded],
+  ] as const)("조회가 아닌 원본 관찰의 %s 수준 후보는 질문 없이 '조회 한정 범위 밖'으로 보인다(#1190, 사용자 결정 12/08)", async (_kind, base) => {
+    const outside = {
+      ...base(),
+      status: "outside_read_scope",
+      observation: { ...base().observation, method: "POST" },
+      missing: ["followup_read_only"],
+    };
+    expect(parseCandidateAccessPolicy(outside).status).toBe("outside_read_scope");
+    // 서버는 조회가 아닌 원본 관찰이 있을 때만 이 상태를 낸다: 관찰 없음 · GET 관찰이면 받지 않는다
+    expect(() => parseCandidateAccessPolicy({ ...outside, observation: null })).toThrow(AccessPolicyShapeError);
+    expect(() => parseCandidateAccessPolicy({ ...outside, observation: base().observation })).toThrow(
+      AccessPolicyShapeError,
+    );
+    api.mockResolvedValueOnce(outside as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-31" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("조회 한정 범위 밖")).toBeInTheDocument();
+    expect(within(box).queryByText("정책 확인 필요")).toBeNull();
+    // 왜 범위 밖인지 보이도록 실제 관찰(메서드)은 그대로 보인다
+    expect(within(box).getByText("실제 관찰")).toBeInTheDocument();
+    expect(box.textContent).toContain(`POST ${base().observation.path}`);
+    expect(box.textContent).toContain("조회(GET)가 아닌 요청이라 재현 검증(조회 한정)을 할 수 없음");
+    expect(within(box).queryAllByRole("button")).toHaveLength(0);
+    expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
+  });
+
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {
     api.mockResolvedValueOnce({
       ...needed(),

@@ -105,17 +105,15 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 }
 
 // 질의가 붙은 요청은 request_path가 비어 경로 글자 맞추기로는 늘 못 골랐다(12/10 crAPI 정비 보고서 후보 모양). 시도를 지목하면
-// 질의 뺀 비교용 경로로 주장과 맞추고, 짝 요청이면 짝 고르기다.
+// 질의 뺀 비교용 경로로 주장과 맞추고, 짝 요청이면 짝 고르기다. 지목하지 않아도 짝 고르기가 같은 비교용 경로를 본다(이슈 #1214).
 func TestSelectedEvidenceClaimedQueryAttempt(t *testing.T) {
 	requests := []evidenceRequest{
 		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceReport1URL, queryKeys: []string{"report_id"}},
 		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceReport1URL, valueOwner: evidenceAccountA, queryKeys: []string{"report_id"}},
 		{sequence: 3, method: "GET", status: 200, account: evidenceAccountB, url: evidenceReport2URL, queryKeys: []string{"report_id"}},
 	}
+	// evidenceCall은 E②처럼 질의 요청의 실제 경로를 비우고 비교용 경로만 남긴다.
 	c, call := evidenceCall(t, "call-reports", "IDOR/BOLA (Broken Object Level Authorization)", requests)
-	for i := range call.Call.Observations {
-		call.Call.Observations[i].RequestComparePath, call.Call.Observations[i].RequestPath = call.Call.Observations[i].RequestPath, ""
-	}
 	c.ClaimedPath, c.ClaimedAttemptRef = evidenceReportPath, "attempt-2"
 	got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef)
 	if !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
@@ -126,9 +124,10 @@ func TestSelectedEvidenceClaimedQueryAttempt(t *testing.T) {
 	if got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{wrong}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef); ok {
 		t.Fatalf("질의 요청의 비교용 경로와 다른 주장을 고름: %+v", got)
 	}
+	// 지목하지 않으면 주장과 비교용 경로가 같은 B 쪽 짝(정확히 하나, report1)을 고른다. 짝이 아닌 report2 요청은 빌리지 않는다.
 	c.ClaimedAttemptRef = ""
-	if got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef); ok {
-		t.Fatalf("지목 없이 질의 요청을 고름(전과 달라짐): %+v", got)
+	if got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef); !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
+		t.Fatalf("지목 없이 질의 요청 짝을 고르지 않음: %+v %v", got, ok)
 	}
 }
 

@@ -32,7 +32,16 @@ want = {"vampi": None, "crapi": 7, "nodegoat": 1}[t]
 assert (stack is None) if want is None else len(stack["services"]) == want, stack
 assert (d["state"] is not None) == (t == "vampi")
 EOF
+  # 작업 생성 검사(plan_task → task_request)까지 거친다 — 12/10 밤 B crAPI가 이메일 계정 아이디로 task_target_mismatch에
+  # 멈춘 것을 설정 검사만으로는 못 잡았다(회귀 시험). 계정 아이디는 task_account_ids에 있어야 하고 작업 글에 그대로 있다.
+  out=$(python3 -I -B "$H/tests/b_task_check.py" "$REPO" "$S/$t/runner.json" 2>&1)
+  [ "$out" = task-ok ] && ok "$t 작업 생성 검사 통과" || bad "$t 작업 생성 검사: $out"
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["task_account_ids"] and all(a in d["task"]["description"] for a in d["task_account_ids"])' \
+    "$S/$t/runner.json" && ok "$t 계정 아이디 목록이 작업 글과 맞음" || bad "$t task_account_ids"
 done
+# 이메일 계정(crAPI)은 계정 아이디 목록이 없으면 거부된다 — 이 시험이 그 경우를 실제로 잡는다는 확인
+out=$(python3 -I -B "$H/tests/b_task_check.py" "$REPO" "$S/crapi/runner.json" --without-account-ids 2>&1)
+[ "$out" = task-refused:task_target_mismatch ] && ok "crapi 계정 아이디 목록 없으면 작업 생성 거부" || bad "crapi 목록 없음: $out"
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["environment"]["llm"]["model"]=="test/model"' "$S/vampi/profile.local.json" \
   && ok "프로파일 사본 모델만 바뀜" || bad "프로파일 모델"
 # 입력이 모자라면 멈춘다(설정 파일을 만들지 않음)

@@ -33,6 +33,8 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   // 주장한 기능 요청이 없거나 성공하지 않아 자동 검증 경로가 없는 기능 수준 후보(같은 수동 검토 딱지)
   function_claim_absent: "수동 검토",
   function_claim_unsuccessful: "수동 검토",
+  // 원본 관찰이 조회가 아니어서 정책을 답해도 후속 검토가 열리지 않는 후보(#1190, 사용자 결정 12/08)
+  outside_read_scope: "조회 한정 범위 밖",
   policy_needed: "정책 확인 필요",
   policy_unknown: "정책 미확인 · 취약 의심",
   policy_available: "정책 확인됨",

@@ -23,6 +23,28 @@ import (
 
 var ErrRemediationFollowupExecution = errors.New("remediation followup E2 execution unavailable")
 
+// RemediationFollowupStageError는 이행점검 실행이 결과 없이 끝난 단계 이름을 싣는다. errors.Is로는 여전히
+// ErrRemediationFollowupExecution이다. 단계 이름은 이 파일·remediation_followup_run.go의 고정 낱말뿐이고 대상 값·세션·비밀은
+// 싣지 않는다(준비 서비스 로그에 그대로 남는다). 12/10 crAPI 흐름 확인에서 실패 자리를 로그로 못 가른 뒤 넣었다.
+type RemediationFollowupStageError struct{ Stage string }
+
+func (e RemediationFollowupStageError) Error() string {
+	return ErrRemediationFollowupExecution.Error() + ": " + e.Stage
+}
+
+func (e RemediationFollowupStageError) Unwrap() error { return ErrRemediationFollowupExecution }
+
+func followupStageFailed(stage string) error { return RemediationFollowupStageError{Stage: stage} }
+
+// RemediationFollowupFailedStage는 오류에 실린 이행점검 실행 단계 이름이다. 실리지 않았으면 빈 문자열이다.
+func RemediationFollowupFailedStage(err error) string {
+	var staged RemediationFollowupStageError
+	if errors.As(err, &staged) {
+		return staged.Stage
+	}
+	return ""
+}
+
 // RunRemediationFollowup uses one already admitted, fresh E② task. The caller
 // must have rechecked the exact approved plan and the current target and must
 // close/seal the runtime before storing these results. methodFrom은 계정별로 빌린 형제 검증 방법의 출처 계정 라벨이다(자기
@@ -31,15 +53,15 @@ func (r *FirstDiagnosisHTTPRuntime) RunRemediationFollowup(ctx context.Context, 
 	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) ([]db.FollowupResult, error) {
 	if r == nil || r.server == nil || r.server.m == nil || r.host == nil || r.closing.Load() || r.closed.Load() ||
 		intentID <= 0 || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun || !candidateVerificationOrigin.MatchString(origin) || r.host.CheckRoot(ctx) != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_unavailable")
 	}
 	task := r.server.m.ResolveTask(strconv.FormatInt(r.TaskID(), 10))
 	if task == nil || task.Store == nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_task_missing")
 	}
 	intent, err := task.Store.GetNode(intentID)
 	if err != nil || intent == nil || intent.Kind != db.KindIntent {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_intent_missing")
 	}
 	return r.host.runtime.runRemediationFollowup(ctx, task, intent, origin, plans, methods, methodFrom)
 }
@@ -48,31 +70,30 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) (out []db.FollowupResult, resultErr error) {
 	if r == nil || ctx == nil || task == nil || intent == nil || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun ||
 		!candidateVerificationOrigin.MatchString(origin) {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("run_input_invalid")
 	}
 	for _, p := range plans {
 		if p.OwnerLabel == "" || p.CrossLabel == "" || p.OwnerLabel == p.CrossLabel || p.MaxRequests != followup.MaxRequestsPerItem ||
 			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || !followupPlanComparable(p) {
-			return nil, ErrRemediationFollowupExecution
+			return nil, followupStageFailed("plan_invalid")
 		}
-		if p.OwnerLabel != plans[0].OwnerLabel || p.CrossLabel != plans[0].CrossLabel ||
-			p.OwnerRevision != plans[0].OwnerRevision || p.CrossRevision != plans[0].CrossRevision {
-			return nil, ErrRemediationFollowupExecution
-		}
+	}
+	if !followupSameAccountPair(plans) {
+		return nil, followupStageFailed("plan_accounts_mismatch")
 	}
 	bound, finish, err := r.PrepareWork(ctx, task, intent)
 	if err != nil || finish == nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("prepare_work")
 	}
 	defer func() {
 		if finish() != nil {
-			resultErr = ErrRemediationFollowupExecution
+			resultErr = followupStageFailed("finish_work")
 			out = nil
 		}
 	}()
 	t, err := r.taskFor(task)
 	if err != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("lease_task_missing")
 	}
 	t.mu.Lock()
 	lease := t.lease
@@ -81,23 +102,30 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	t.mu.Unlock()
 	if !usable || !strings.HasPrefix(lease.Execution.Snapshot().Scope.CaseRef, "followup-") ||
 		lease.Execution.Snapshot().Scope.RunRef != r.options.Expected.RunRef {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("lease_unusable")
 	}
 	key := make([]byte, sha256.Size)
 	if _, err := rand.Read(key); err != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("key_unavailable")
 	}
 	defer clear(key)
 	// The E② refresh counter is per execution. Log in each registered account
 	// once, then verify identity separately for every selected object. Repeating
 	// LearnedRelogin per item hits the cooldown and may resend an unknown POST.
 	auth := prepareRemediationFollowupAuth(bound, lease, plans[0], methods, methodFrom, key)
-	out = make([]db.FollowupResult, 0, len(plans))
+	return runRemediationFollowupItems(bound, lease, origin, plans, auth, key, func() bool { return ctx.Err() != nil })
+}
+
+// runRemediationFollowupItems는 같은 두 계정의 조치들을 차례로 실행한다. 로그인은 첫 조치 방향으로 한 번 했고(auth), 조치마다
+// 그 조치의 소유·교차 방향에 맞춰 쓴다. ctx(E② 실행 결속)나 stopped(호출자 문맥)가 끝나면 결과 없이 멈춘다.
+func runRemediationFollowupItems(ctx context.Context, lease *E2HTTPRunOptions, origin string, plans []followup.Plan,
+	auth remediationFollowupAuth, key []byte, stopped func() bool) ([]db.FollowupResult, error) {
+	out := make([]db.FollowupResult, 0, len(plans))
 	for i, p := range plans {
-		if bound.Err() != nil || ctx.Err() != nil {
-			return nil, ErrRemediationFollowupExecution
+		if ctx.Err() != nil || stopped() {
+			return nil, followupStageFailed("items_stopped")
 		}
-		result := runRemediationFollowupItem(bound, lease, origin, p, auth, key)
+		result := runRemediationFollowupItem(ctx, lease, origin, p, auth.forPlan(plans[0], p), key)
 		result.Position = i + 1
 		out = append(out, result)
 	}
@@ -112,6 +140,41 @@ type remediationFollowupAuth struct {
 	unknown                      bool
 	// budget는 E②가 예산·시도 상한으로 로그인을 보내지 않았다는 뜻이다(④ 근거 칸 BudgetExhausted).
 	budget bool
+}
+
+// followupSameAccountPair는 한 실행의 조치들이 모두 같은 두 계정을 쓰는지다. 소유·교차 방향은 조치마다 다를 수 있다: 읽기
+// 기반 확정은 원본 관찰로 방향을 고르거나(observation) 역할을 바꿔(read_roles_swapped) 선언과 뒤집힌 짝이 될 수 있다. 같은 계정은
+// 조치 사이에 판(revision)도 같아야 한다. 로그인은 실행에 계정마다 한 번이고, 예산(조치당 10건)도 두 계정 로그인만 셈한다.
+func followupSameAccountPair(plans []followup.Plan) bool {
+	if len(plans) == 0 {
+		return false
+	}
+	first := plans[0]
+	if first.OwnerLabel == "" || first.CrossLabel == "" || first.OwnerLabel == first.CrossLabel {
+		return false
+	}
+	revision := map[string]string{first.OwnerLabel: first.OwnerRevision, first.CrossLabel: first.CrossRevision}
+	for _, p := range plans {
+		same := p.OwnerLabel == first.OwnerLabel && p.CrossLabel == first.CrossLabel
+		reversed := p.OwnerLabel == first.CrossLabel && p.CrossLabel == first.OwnerLabel
+		if !same && !reversed || p.OwnerRevision != revision[p.OwnerLabel] || p.CrossRevision != revision[p.CrossLabel] {
+			return false
+		}
+	}
+	return true
+}
+
+// forPlan은 첫 조치(first) 방향으로 한 로그인 결과를 조치 p의 소유·교차 방향에 맞춘다. p가 첫 조치와 뒤집힌 짝이면 두 계정의
+// 로그인·결속·기대 신원을 맞바꾼다. 같은 짝인지는 followupSameAccountPair가 먼저 확인한다. 감사 참조·결과 불명·예산 소진은
+// 실행에 하나라 그대로 둔다.
+func (a remediationFollowupAuth) forPlan(first, p followup.Plan) remediationFollowupAuth {
+	if p.OwnerLabel == first.OwnerLabel {
+		return a
+	}
+	a.ownerLogin, a.crossLogin = a.crossLogin, a.ownerLogin
+	a.ownerBinding, a.crossBinding = a.crossBinding, a.ownerBinding
+	a.ownerExpected, a.crossExpected = a.crossExpected, a.ownerExpected
+	return a
 }
 
 func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions, p followup.Plan,

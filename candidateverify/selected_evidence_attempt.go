@@ -51,8 +51,8 @@ type EvidencePick struct {
 }
 
 // CrossAccountRequest는 교차 계정 객체 요청 짝에서 B 쪽(다른 계정의 값을 URL에 실은) 요청이다. Method·Path는 그 요청의 메서드와
-// E②가 기록한 실제 경로(EscapedPath, 우리 보호 값이 든 경로면 빈 값)다. 나머지는 같은 요청을 다시 보낸 것인지 가르는 데 쓴다:
-// 순번, 요청 URL digest(경로·질의), 요청 계정 판, URL 값 주인 계정 판(정렬).
+// E②가 기록한 경로(observationPath: 실제 경로, 질의가 붙었으면 질의를 뺀 비교용 경로, 우리 보호 값이 든 경로면 빈 값)다. 나머지는
+// 같은 요청을 다시 보낸 것인지 가르는 데 쓴다: 순번, 요청 URL digest(경로·질의), 요청 계정 판, URL 값 주인 계정 판(정렬).
 type CrossAccountRequest struct {
 	CallRef     string
 	AttemptRef  string
@@ -91,7 +91,7 @@ func CrossAccountObjectRequests(results []e2runner.TrustedResult) []CrossAccount
 			for _, owner := range o.URLValueAccountRefs {
 				if owner != "" && owner != o.RequestAccountRef {
 					claims = append(claims, claim{request{o.Method, o.RequestURLDigest, owner},
-						CrossAccountRequest{CallRef: result.Call.CallRef, AttemptRef: o.AttemptRef, Method: o.Method, Path: o.RequestPath,
+						CrossAccountRequest{CallRef: result.Call.CallRef, AttemptRef: o.AttemptRef, Method: o.Method, Path: observationPath(o),
 							Sequence: o.Sequence, URLDigest: o.RequestURLDigest, AccountRef: o.RequestAccountRef, ValueOwners: owners}})
 				}
 			}
@@ -108,6 +108,17 @@ func CrossAccountObjectRequests(results []e2runner.TrustedResult) []CrossAccount
 		}
 	}
 	return out
+}
+
+// observationPath는 근거 고르기가 주장 경로(claimed_path, 질의 없음)와 맞춰 보는 관찰 경로다. E②가 남긴 실제 경로(RequestPath)이고,
+// 질의가 붙어 그 칸이 비었으면 질의를 뺀 비교용 경로(RequestComparePath, 이슈 #1214)다. 비교용 경로는 실제 경로와 같은 상한·보호
+// 값 검사를 거친 값이고 회차 끝 고르기·기록에만 쓴다(모델 입력에 싣지 않음). 질의가 다른 요청은 경로가 같아도 URL digest가 달라
+// 아래 규칙(정확히 하나·같은 URL만)이 다른 객체를 묶지 않는다. 둘 다 없으면(보호 값이 든 경로·길이 초과·보내지 않음) 빈 값이다.
+func observationPath(o e2proxy.HTTPObservation) string {
+	if o.RequestPath != "" {
+		return o.RequestPath
+	}
+	return o.RequestComparePath
 }
 
 func crossAccountEligible(o e2proxy.HTTPObservation) bool {
@@ -139,8 +150,9 @@ func (p EvidencePicks) For(c db.DiagnosticCandidate) (EvidencePick, bool) {
 // 적용하고(같은 호출의 다른 후보와 상관없이), 같은 호출에서 두 후보 이상이 같은 시도를 고르면 그 후보들은 고르지 않은 것으로 하고
 // Shared에 넣는다.
 //   - 접근통제 후보(객체 수준 objectLevel, 기능 수준 functionLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장 자원
-//     (ClaimedMethod·ClaimedPath)과 메서드·실제 경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은
-//     X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음).
+//     (ClaimedMethod·ClaimedPath)과 메서드·경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은
+//     X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음). 경로는 observationPath(질의가 붙은 요청은 질의를 뺀 비교용 경로, 이슈
+//     #1214)다.
 //   - 객체 수준: 먼저 프로그램이 E② 기록으로 찾은 교차 계정 짝의 B 쪽 요청 가운데 주장과 같은 것이 정확히 하나면 그 시도다
 //     (EvidencePickPair, 사용자 결정 2026-12-07). 둘 이상이어도 모두 같은 요청 반복이면 순번이 가장 앞선 시도다
 //     (EvidencePickPairRepeat, 2026-12-09 감독 결정). URL digest·요청 계정·값 주인 집합이 같고 순번이 달라야 하며 관찰이 잘리지
@@ -286,13 +298,13 @@ func sameRequestRepeated(matched []CrossAccountRequest) bool {
 	return true
 }
 
-// claimedRequestAttempt는 호출에서 주장 자원과 메서드·실제 경로가 글자 그대로 같은 귀속 2xx 요청의 가장 앞 시도다. 그런 요청이
-// 없거나 URL(RequestURLDigest)이 둘 이상이면 빈 값이다. 세션 없거나 귀속 안 된 요청은 시험 계정이 객체를 읽은 근거가 아니다.
-// method·path는 비지 않은 주장이다(호출하는 쪽이 본다).
+// claimedRequestAttempt는 호출에서 주장 자원과 메서드·경로(observationPath)가 글자 그대로 같은 귀속 2xx 요청의 가장 앞 시도다.
+// 그런 요청이 없거나 URL(RequestURLDigest, 질의 포함)이 둘 이상이면 빈 값이다. 세션 없거나 귀속 안 된 요청은 시험 계정이 객체를
+// 읽은 근거가 아니다. method·path는 비지 않은 주장이다(호출하는 쪽이 본다).
 func claimedRequestAttempt(call e2runner.TrustedResult, method, path string) string {
 	attempt, url := "", ""
 	for _, o := range call.Call.Observations {
-		if !crossAccountEligible(o) || o.Method != method || o.RequestPath != path {
+		if !crossAccountEligible(o) || o.Method != method || observationPath(o) != path {
 			continue
 		}
 		if url != "" && o.RequestURLDigest != url {
@@ -306,8 +318,7 @@ func claimedRequestAttempt(call e2runner.TrustedResult, method, path string) str
 }
 
 // claimedAttemptObservation은 후보가 지목한 시도(ClaimedAttemptRef)의 관찰이다. 호출에 그 시도가 정확히 하나 있고 메서드·경로가
-// 후보의 주장과 같을 때만 준다(후보 도구가 주장을 그 시도에서 옮겼으므로 다르면 기록이 어긋난 것이다). 경로는 실제 경로(RequestPath)
-// 이고, 질의가 붙어 그 칸이 비었으면 질의 뺀 비교용 경로(RequestComparePath)다.
+// 후보의 주장과 같을 때만 준다(후보 도구가 주장을 그 시도에서 옮겼으므로 다르면 기록이 어긋난 것이다). 경로는 observationPath다.
 func claimedAttemptObservation(call e2runner.TrustedResult, c db.DiagnosticCandidate) (e2proxy.HTTPObservation, bool) {
 	var out e2proxy.HTTPObservation
 	found := 0
@@ -318,10 +329,7 @@ func claimedAttemptObservation(call e2runner.TrustedResult, c db.DiagnosticCandi
 		found++
 		out = o
 	}
-	path := out.RequestPath
-	if path == "" {
-		path = out.RequestComparePath
-	}
+	path := observationPath(out)
 	if found != 1 || out.Method != c.ClaimedMethod || path == "" || path != c.ClaimedPath {
 		return e2proxy.HTTPObservation{}, false
 	}

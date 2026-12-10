@@ -160,7 +160,7 @@ func TestCoverageGoalTreatsUntestedAsMissing(t *testing.T) {
 	}
 
 	old := &db.Node{Kind: db.KindFact, Payload: json.RawMessage(`{"summary":"coverage","coverage":{"version":"coverage/v1","entries":[{"asset_ids":[11],"tried":["injection"],` +
-		`"not_applicable":[{"kinds":["stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"read-only lookup"}]}]}}`)}
+		`"not_applicable":[{"kinds":["stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"read-only lookup"}]}]}}`)}
 	if v := coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints, facts: []*db.Node{old}}, 7, sent); v.refusal != "" {
 		t.Fatalf("record without untested field not read: %q", v.refusal)
 	}

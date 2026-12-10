@@ -1788,6 +1788,17 @@ func (t *Task) Notify() {
 	}
 }
 
+// NotifyResultUnknown은 진단 Worker가 결과 불명으로 멈춰 intentID가 막혔다는 깨움을 남기고 Planner를 깨운다. 이 깨움이 없으면
+// 다른 Worker가 없을 때 Planner가 heartbeat까지 쉰다(12/10 NodeGoat 3차: 7~8분 공백 4번).
+func (t *Task) NotifyResultUnknown(intentID int64) {
+	if intentID > 0 {
+		t.trigMu.Lock()
+		t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: agent.TriggerResultUnknown, IntentID: intentID})
+		t.trigMu.Unlock()
+	}
+	t.Notify()
+}
+
 // NotifyDone is Notify plus a hint: a worker just finished intentID and that is
 // what triggered this wake-up. The planner reads the accumulated triggers next
 // round so it can spell out which intent finished (+ its output). Events pile up

@@ -28,6 +28,15 @@
   `ProjectTrustedSelectedPicked`). 한 호출에 후보별 행이 여럿일 수 있다(DB 고유 키는 (호출, 결속 후보)와 시도).
   고른 요청은 늘 후보의 주장 자원과 메서드·실제 경로가 글자 그대로 같은 요청이다. 짝 고르기(아래)를 먼저 보고, 맞는 짝이 없으면
   주장 요청 고르기(2026-12-09, 아래 '짝이 없을 때')로 간다.
+  - 실제 경로는 E② 관찰의 `request_path`다. 질의가 붙어 그 칸이 비었으면 질의를 뺀 비교용 경로(`request_compare_path`)로 맞춘다
+    (이슈 #1214, 2026-12-10). 시도 지목 칸이 없는 후보에도 같다(`candidateverify.observationPath`).
+    - 비교용 경로는 `request_path`와 같은 상한·보호 값 검사를 거친 값이고, 회차 끝 고르기·기록에만 쓴다(모델 입력 아님).
+    - 질의가 다른 요청은 경로가 같아도 URL(`request_url_digest`)이 다르다. 그래서 아래 '정확히 하나'·'같은 요청 반복'·'같은 URL만'
+      규칙이 서로 다른 객체(예: 같은 경로의 다른 `report_id`)를 한 근거로 묶지 않는다.
+    - 왜: 질의 ID 객체(12/8 crAPI 정비 보고서)는 교차 계정 짝이 있어도 `request_path`가 비어 주장과 맞출 수 없었다.
+    - 한계: 경로 ID 객체인데 모델이 질의를 덧붙인 요청(12/9 crAPI 주문 모양)은 이제 고를 수 있지만, 후속 검토 준비가 "질의 없이
+      다시 읽으면 같은 요청이라고 증명할 수 없다"며 읽기 기반 객체로 묶지 않는다(`readComparableObject`, 쓰기 동의가 없으면
+      `write_consent_missing` 대기). 그 갈래는 이 칸으로 풀리지 않는다.
   - 짝 고르기(`evidence_pick: cross_account_pair`): 두 출처가 같은 요청을 가리켜야 한다.
     - 프로그램: E② 교차 계정 짝 기록의 B 쪽 요청([idor-goal-evidence](idor-goal-evidence.md) §2와 같은 규칙,
       `candidateverify.CrossAccountObjectRequests` — URL 값이 다른 계정 트래픽에서 먼저 나왔고, 그 계정도 같은 메서드·URL을
@@ -70,7 +79,7 @@
     - 이미 저장한 후보를 다시 내면 저장소는 처음 기록을 그대로 돌려준다(주장을 바꿔 내도 바뀌지 않음). 도구 응답은 그 사실을
       알린다("저장된 기록은 바뀌지 않았다"). 그대로 또 낸 경우에는 덧붙이지 않는다. 저장 후 보관된 주장 재조회에 실패하면
       후보 ID는 반환하되 주장 값의 보관 상태는 확인 불가라고 응답하고, 최초 기록은 바꾸지 않는다.
-    - 그 후보의 호출에 주장과 메서드·실제 경로(E② 관찰의 `request_path`)가 **글자 그대로 같은** B 쪽 요청이 정확히 하나일 때 그
+    - 그 후보의 호출에 주장과 메서드·실제 경로(E② 관찰의 `request_path`, 질의가 있으면 `request_compare_path`)가 **글자 그대로 같은** B 쪽 요청이 정확히 하나일 때 그
       시도를 저장한다.
     - 주장과 맞는 B 쪽 요청이 둘 이상이어도, 그 모두가 **같은 요청을 다시 보낸 것**이면 한 요청으로 보고 순번이 가장 앞선 시도를
       저장한다(감독 결정 2026-12-09, E②가 다시 보낸 B 요청에도 처음 판정을 싣는 #1211과 짝). 같은 요청 = 요청 URL digest
@@ -107,8 +116,8 @@
     - 왜: 12/9 세 대상 체인 기능 수준 후보 5개 중 4개가 요청 여러 건 호출이라 원본이 없어 늘 `observation_unavailable`이었다. 그중
       crAPI 후보 97(일반 회원 세션으로 관리자 계열 기능 조회 200)은 주장과 같은 귀속 200 요청이 호출에 정확히 하나 있었다.
   - 못 고르면 추측하지 않고 지금처럼 저장하지 않는다(`observation_unavailable`): 그 밖 유형 후보, 주장 없음, 주장과 같은 B 쪽
-    짝 요청이 둘 이상인데 같은 요청 반복이 아님, 짝도 주장 요청도 없음(선언 틀에 맞지 않음·선언 없음·귀속 2xx 없음·URL 둘 이상), E②가 실제 경로를 기록하지 못한
-    요청(질의가 있거나 보호 값이 든 경로), 고른 시도의 전송·감사·응답이 안 끝남.
+    짝 요청이 둘 이상인데 같은 요청 반복이 아님, 짝도 주장 요청도 없음(선언 틀에 맞지 않음·선언 없음·귀속 2xx 없음·URL 둘 이상), E②가 경로를 기록하지 못한
+    요청(보호 값이 든 경로·길이 초과, 비교용 경로 칸이 생기기 전 회차의 질의 요청), 고른 시도의 전송·감사·응답이 안 끝남.
   - 못 고른 까닭 하나는 따로 남긴다(사용자 결정 2026-12-09, crAPI 후보 49): 객체 수준 후보의 그 호출(요청 둘 이상, 관찰이
     잘리지 않음)에서 로그인이 아닌 요청이 하나 이상이고, 그 모두가 **다른 계정 객체를 가리켰다고 볼 근거가 없으면** 회차 끝
     기록의 후보 평가에 `cross_account_reference: absent`를 싣고, 정책 확인 상태는 `cross_account_reference_absent`다.
@@ -200,7 +209,8 @@
 `GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
 `jindo.candidate-access-policy/v1`) → `status`:
 `not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
-`function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
+`outside_read_scope`(원본 관찰이 조회(GET)가 아님 — 객체·기능 수준 후속 검토 모두 조회만 비교해 정책을 답해도 열리지 않으므로 질문 없이 수동 검토, 관찰은 싣고 범위가 없어 `POST`는 `409 access_policy_not_applicable`, `missing`은 `followup_read_only` 하나, #1190) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `observation_gap`(관찰 없음일 때 못 고른 까닭, 위 그 밖 까닭 참고, 모르면 없음), `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
@@ -210,7 +220,7 @@
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
 `admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
 기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.
-`followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다.
+`followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다. `followup_read_only`는 `outside_read_scope` 후보에만 남는다.
 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
 `POST` 같은 경로 `{"evidence_digest","choice","note"?,"read_only"?,"data_path"?,"supersedes"?}` → 저장 후 같은 모양(`read_only`·`data_path`는 기능 수준만, 객체 수준이면 400.
 `data_path`가 그 후보의 `data_paths`에 없으면 `400 function_data_path_unobserved`). 조회·답변은 대상 송신·모델 호출이 없다.

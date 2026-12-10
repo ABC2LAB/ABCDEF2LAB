@@ -91,14 +91,14 @@ func callCoverageTool(t *testing.T, store coverageStore, intent int64, input str
 
 // record_coverage는 고정 유형 목록을 항목마다 빠짐없이 한 번씩, 해당 없음에는 이유를, 자산은 작업 범위 endpoint만 받는다.
 func TestRecordCoverageValidatesEntries(t *testing.T) {
-	allNA := `"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]`
+	allNA := `"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"static file"}]`
 	for name, tc := range map[string]struct {
 		input, want string
 	}{
 		"unknown kind":     {`{"entries":[{"asset_ids":[13],"tried":["xss"],` + allNA + `}]}`, `unknown kind "xss"`},
 		"kind twice":       {`{"entries":[{"asset_ids":[13],"tried":["injection"],` + allNA + `}]}`, `kind "injection" appears more than once`},
 		"kind missing":     {`{"entries":[{"asset_ids":[11],"tried":["injection"],"not_applicable":[{"kinds":["stored_script"],"reason":"no stored value"}]}]}`, "missing: ssrf_redirect, path_traversal"},
-		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"  "}]}]}`, "needs a non-empty reason"},
+		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"  "}]}]}`, "needs a non-empty reason"},
 		"not endpoint":     {`{"entries":[{"asset_ids":[99],"tried":[],` + allNA + `}]}`, "asset 99 is not an endpoint asset of this task"},
 		"bad id":           {`{"entries":[{"asset_ids":["x"],"tried":[],` + allNA + `}]}`, "positive integer asset ids"},
 		"no assets":        {`{"entries":[{"asset_ids":[],"tried":[],` + allNA + `}]}`, "asset_ids must have 1 to"},
@@ -115,7 +115,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 	}
 	t.Run("stored", func(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
-		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],`+allNA+`},{"asset_ids":[11,11],"tried":["injection","mass_assignment"],"not_applicable":[{"kinds":["stored_script","ssrf_redirect","path_traversal","user_enumeration","numeric_and_replay","token_handling","known_versions"],"reason":"read-only JSON lookup"}]}]}`)
+		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],`+allNA+`},{"asset_ids":[11,11],"tried":["injection","mass_assignment"],"not_applicable":[{"kinds":["stored_script","ssrf_redirect","path_traversal","user_enumeration","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"read-only JSON lookup"}]}]}`)
 		if isErr || len(store.added) != 1 || !strings.Contains(text, "coverage recorded for 2 endpoint assets") || !strings.Contains(text, "1 of 3 endpoint assets of this task still lack") {
 			t.Fatalf("stored: err=%v %s", isErr, text)
 		}
@@ -131,7 +131,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 	t.Run("long reason is shortened", func(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 		long := strings.Repeat("가", coverageMaxReasonBytes)
-		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]}]}`)
+		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"static file"}]}]}`)
 		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes and were cut") {
 			t.Fatalf("long reason: err=%v %s", isErr, text)
 		}
@@ -289,7 +289,7 @@ func TestCoverageGoalRefusal(t *testing.T) {
 				}
 				return
 			}
-			if !strings.HasPrefix(got, "prove_goal refused for the other-vulnerability-types goal: ") || v.signature == "" || v.unavailable != tc.unavailable {
+			if !strings.HasPrefix(got, "prove_goal refused for this coverage goal: ") || v.signature == "" || v.unavailable != tc.unavailable {
 				t.Fatalf("not refused as expected: %q unavailable=%v", got, v.unavailable)
 			}
 			for _, w := range tc.want {
@@ -525,20 +525,20 @@ func TestCoverageGoalNoEndpointsAndSafeRefusalLabel(t *testing.T) {
 // coverageGoalFixture는 실제 PostgreSQL 작업 하나에 endpoint 자산 둘(읽기·정적 파일)과 IDOR·그 밖 유형 고정 목표를 만들고,
 // 진단 Planner처럼 확인 함수를 단 ToolSet을 준다. requests는 E② 전송 요청 목록이다.
 type coverageGoalFixture struct {
-	pg           *db.DB
-	assets       *db.AssetStore
-	store        *db.ExplorationStore
-	taskID       int64
-	read, static int64
-	idor, other  int64
-	fact         int64
-	tools        *ToolSet
-	coverage     coverageStore
-	requests     []E2HTTPSentRequest
-	streaks      coverageRefusalStreaks
+	pg                   *db.DB
+	assets               *db.AssetStore
+	store                *db.ExplorationStore
+	taskID               int64
+	read, static         int64
+	idor, other, session int64
+	fact                 int64
+	tools                *ToolSet
+	coverage             coverageStore
+	requests             []E2HTTPSentRequest
+	streaks              coverageRefusalStreaks
 }
 
-func newCoverageGoalFixture(t *testing.T, pg *db.DB, ctx context.Context) *coverageGoalFixture {
+func newCoverageGoalFixture(t *testing.T, pg *db.DB, ctx context.Context, extra ...GoalSpec) *coverageGoalFixture {
 	t.Helper()
 	task, err := pg.CreateTask("coverage goal", "synthetic only", nil, 0, 0)
 	if err != nil {
@@ -560,11 +560,12 @@ func newCoverageGoalFixture(t *testing.T, pg *db.DB, ctx context.Context) *cover
 		_, _ = f.assets.DeleteByIDs([]int64{f.read, f.static})
 		_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
 	})
-	goals := DecomposeWithFixedGoals(ctx, nil, "", "synthetic task goal", "", nil, f.store, task.ID, false, 0, nil, []GoalSpec{
+	specs := append([]GoalSpec{
 		{VulnClass: GoalClassIDOR, Text: "Test IDOR with the test accounts."},
 		{VulnClass: GoalClassOtherTypes, Text: "Test other web vulnerability types."},
-	})
-	if len(goals) != 2 {
+	}, extra...)
+	goals := DecomposeWithFixedGoals(ctx, nil, "", "synthetic task goal", "", nil, f.store, task.ID, false, 0, nil, specs)
+	if len(goals) != len(specs) {
 		t.Fatalf("fixed goals stored %d", len(goals))
 	}
 	nodes, _ := f.store.ListByKind(db.KindGoal, 10)
@@ -574,6 +575,8 @@ func newCoverageGoalFixture(t *testing.T, pg *db.DB, ctx context.Context) *cover
 			f.idor = n.ID
 		case GoalClassOtherTypes:
 			f.other = n.ID
+		case GoalClassSessionConfig:
+			f.session = n.ID
 		}
 	}
 	if f.fact, err = f.store.AddNode(db.KindFact, map[string]any{"summary": "other types tested"}, 5, "confirmed", "worker", nil); err != nil {

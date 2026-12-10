@@ -69,7 +69,11 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 		o := base
 		o.Sequence, o.AttemptRef = r.sequence, "attempt-"+strconv.FormatUint(r.sequence, 10)
 		o.Method, o.StatusCode, o.RequestAccountRef, o.RequestURLDigest = r.method, r.status, r.account, r.url
-		o.RequestPath = evidencePaths[r.url]
+		// E②처럼 비교용 경로는 늘 남기고, 질의가 있는 요청(queryKeys)은 실제 경로 칸을 비운다(e2proxy/diagnostic.go, 이슈 #1214).
+		o.RequestPath, o.RequestComparePath = evidencePaths[r.url], evidencePaths[r.url]
+		if r.queryKeys != nil {
+			o.RequestPath = ""
+		}
 		if r.valueOwner != "" {
 			o.URLValueAccountRefs = append([]string{r.valueOwner}, r.moreOwners...)
 		}
@@ -452,16 +456,16 @@ func TestSelectedEvidenceClaimMustMatchPairRequest(t *testing.T) {
 	if got := stored(twiceOther, "GET", evidenceBookPath); got != "" {
 		t.Fatalf("값 주인이 다른 짝 요청 둘인데 %q가 저장됨", got)
 	}
-	// E②가 실제 경로를 기록하지 못한 짝 요청(질의가 있거나 보호 값이 든 경로)은 주장과 맞춰 볼 수 없다. 경로를 비운 주장과도
-	// 맞지 않는다(빈 값끼리 같다고 보지 않는다).
+	// E②가 경로를 기록하지 못한 짝 요청(보호 값이 든 경로·길이 초과 — 실제 경로도 비교용 경로도 없음)은 주장과 맞춰 볼 수 없다.
+	// 경로를 비운 주장과도 맞지 않는다(빈 값끼리 같다고 보지 않는다). 질의만 붙은 요청은 비교용 경로가 있어 맞춘다(compare_path_pick_test).
 	// (실제 경로가 기록된 다른 요청이 주장과 같으면 그 요청은 주장 요청으로 고를 수 있다 — 경로 없는 짝 요청은 아니다.)
 	candidate, call := evidenceCall(t, "call-two-resources", "bola", pairOnX)
-	call.Call.Observations[1].RequestPath = ""
+	call.Call.Observations[1].RequestPath, call.Call.Observations[1].RequestComparePath = "", ""
 	if row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)["call-two-resources"]; ok &&
 		(row.EvidencePick == EvidencePickPair || row.Source.Observation.AttemptRef == "attempt-2") {
 		t.Fatalf("실제 경로 없는 짝 요청이 저장됨: %+v", row)
 	}
-	call.Call.Observations[0].RequestPath = ""
+	call.Call.Observations[0].RequestPath, call.Call.Observations[0].RequestComparePath = "", ""
 	if rows := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate); len(rows) != 0 {
 		t.Fatalf("실제 경로 없는 요청만 남았는데 저장됨: %+v", rows)
 	}
@@ -651,8 +655,8 @@ func TestSelectedEvidenceSameRequestRepeat(t *testing.T) {
 	if row, ok := stored(repeat(), evidenceBookPath, func(c *e2runner.TrustedResult) { c.Call.ObservationsTruncated = true }); ok {
 		t.Fatalf("잘린 호출에서 %+v가 저장됨", row)
 	}
-	// 같은 경로인데 URL이 다른 짝 둘(질의 값이 다른 객체)은 어느 객체인지 몰라 고르지 않는다. E②가 질의 있는 요청의 실제 경로를
-	// 비우므로 지금은 주장 경로와도 맞지 않지만, 실제 경로가 같다고 가정한 모양(합성)으로 묶지 않음을 본다.
+	// 같은 경로인데 URL이 다른 짝 둘(질의 값이 다른 객체)은 어느 객체인지 몰라 고르지 않는다. E②는 질의 있는 요청의 실제 경로를
+	// 비우고 비교용 경로만 남기며, 근거 고르기는 그 비교용 경로로 주장과 맞춘다(이슈 #1214) — 둘 다 주장과 맞지만 묶지 않는다.
 	keys := []string{"report_id"}
 	twoObjects := []evidenceRequest{
 		{sequence: 2, method: "GET", status: 200, account: evidenceAccountA, url: evidenceReport1URL, queryKeys: keys},

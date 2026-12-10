@@ -247,7 +247,7 @@ func TestFirstDiagnosisStoredReportCompletedTaskOwnedPostgres(t *testing.T) {
 	if w := request("GET", fmt.Sprintf("/api/report/diagnostic?task=%d", foreign.ID), ""); w.Code != 403 {
 		t.Fatal("foreign task GET admitted")
 	}
-	for _, path := range []string{"/api/tasks", "/api/chat", "/api/update/check", "/api/auth/init", "/api/auth/change-password"} {
+	for _, path := range []string{"/api/tasks", "/api/chat", "/api/auth/init", "/api/auth/change-password"} {
 		if w := request("POST", path, "{}"); w.Code != 403 {
 			t.Fatalf("unrelated report-only route status=%d", w.Code)
 		}

@@ -89,8 +89,8 @@ func e2HTTPWebFetchURL(raw string) (string, bool) {
 	return u.String(), true
 }
 
-// e2HTTPWebFetchRender는 Bash 결과 JSON의 tool_output(가려진 curl 출력: 헤더 + 본문)만 바꾼다. trusted 관찰과
-// worker_control은 그대로 둔다. 바꿀 수 없으면 원래 결과를 돌려준다.
+// e2HTTPWebFetchRender는 Bash 결과 JSON의 tool_output(가려진 curl 출력: 헤더 + 본문)만 바꾼다. trusted 관찰·
+// response_headers·worker_control은 그대로 둔다. 바꿀 수 없으면 원래 결과를 돌려준다.
 func e2HTTPWebFetchRender(result actool.Result, extract bool, redact func([]byte) []byte) actool.Result {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(result.Flatten()), &fields) != nil {

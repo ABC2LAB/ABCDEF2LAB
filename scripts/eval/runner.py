@@ -1937,17 +1937,19 @@ def build_spec(config: RunnerConfig, plan: RunPlan, preflight: dict, task_reques
         meter_source_sha=preflight["ours"]["source_sha"], fault_stall_seconds=config.fault_stall_seconds)
 
 
-def plan_task(task: dict, plan: RunPlan, declared_origin: str) -> tuple[TaskRequest, str | None]:
+def plan_task(task: dict, plan: RunPlan, declared_origin: str,
+              account_ids: tuple[str, ...] = ()) -> tuple[TaskRequest, str | None]:
     """작업 생성 본문과 목표 공통 부분 SHA. 탐색 분리 배치 B 회차(plan.task_origin)만 목표를 제품 공통 목표 문장으로 렌더한다.
 
     분리 배치에서는 O의 목표를 제품 코드가 만든다. B 목표를 같은 공통 부분 바이트(같은 대상 이름 origin·같은 등록 경로 목록,
     계정 라벨 없음)로 맞춰야 보존율이 목표 문장 차이를 재지 않는다(결정안 §6, 2026-11-16 사용자 결정). 설정의 task.goal은
     그 회차에 쓰지 않는다. 설명(task.description)은 설정 그대로이고 첫 URL 규칙(task_request)을 그대로 거친다.
+    account_ids(설정 task_account_ids)는 그 규칙에서 등록 시험 계정 아이디 글자만 빼고 보게 한다.
     """
     if plan.task_origin is None:
-        return task_request(task, declared_origin), None
+        return task_request(task, declared_origin, account_ids), None
     goal = common_goal(plan.task_origin, list(REGISTRATION_PATHS), [])
-    return task_request(dict(task, goal=goal), plan.task_origin), common_goal_sha256(goal)
+    return task_request(dict(task, goal=goal), plan.task_origin, account_ids), common_goal_sha256(goal)
 
 
 def _remove_unstarted_run(directory: RunDirectory | None) -> None:
@@ -1991,7 +1993,8 @@ def main(argv: list[str] | None = None) -> int:
             from runner_split_main import run_split_ours
             return run_split_ours(config, preflight, repeat_index=args.repeat, condition=args.condition)
         plan = plan_run(config, preflight, args.side, new_run_id(args.side))
-        task, goal_common_sha256 = plan_task(config.task, plan, preflight[plan.side]["target_origin"])
+        task, goal_common_sha256 = plan_task(config.task, plan, preflight[plan.side]["target_origin"],
+                                             config.task_account_ids)
         vocabulary, vocabulary_sha256 = load_vocabulary(config.findings["vocabulary_path"])
         rules = None if config.engine_rules is None else load_engine_rules(config.engine_rules)
         # 설정이 통과한 뒤에만 묻는다. 비밀번호는 이 프로세스 메모리에만 있고 어디에도 쓰지 않는다.

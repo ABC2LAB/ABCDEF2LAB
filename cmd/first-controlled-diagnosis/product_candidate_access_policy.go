@@ -46,9 +46,13 @@ const (
 	// 수동 검토 대상이다.
 	accessStatusFunctionClaimAbsent       = "function_claim_absent"
 	accessStatusFunctionClaimUnsuccessful = "function_claim_unsuccessful"
-	accessStatusNeeded                    = "policy_needed"
-	accessStatusUnknown                   = "policy_unknown"
-	accessStatusAvailable                 = "policy_available"
+	// accessStatusOutsideReadScope는 원본 관찰이 조회(GET)가 아닌 접근통제 후보다(#1190, 사용자 결정 2026-12-08). 후속 검토는 객체
+	// 수준(수평 확정)도 기능 수준(D1 수직 비교)도 조회만 비교하므로 운영자가 정책을 답해도 열리지 않는다. 그래서 정책을 묻지 않고
+	// (저장도 받지 않음) 검증 경로도 열지 않는다 — 수동 검토 대상이다. 왜 범위 밖인지 보이도록 관찰은 그대로 싣는다.
+	accessStatusOutsideReadScope = "outside_read_scope"
+	accessStatusNeeded           = "policy_needed"
+	accessStatusUnknown          = "policy_unknown"
+	accessStatusAvailable        = "policy_available"
 )
 
 // 확정 검토 준비가 안 된 사유(닫힌 목록). 정책 답만으로는 E③ 수평·BFLA 확정 입력이 다 차지 않는다(계약 §5·§6).
@@ -56,6 +60,9 @@ const (
 	accessMissingPolicy   = "policy_unresolved"
 	accessMissingRole     = "account_role_unconfirmed"
 	accessMissingFollowup = "followup_review_not_available"
+	// accessMissingReadOnly는 후속 검토가 조회(GET) 요청만 다뤄 이 후보를 열 수 없다는 사유다(outside_read_scope에만 붙음).
+	// 원본 관찰은 있으므로 followup_review_not_available(관찰 없음)과 다르다.
+	accessMissingReadOnly = "followup_read_only"
 )
 
 // candidateAccessPolicyRoute는 경로가 이 API인지와 후보 번호다(작업 번호 검사는 ServeHTTP가 이미 했다).
@@ -285,6 +292,13 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		return out, nil
 	}
 	out.Observation = obs
+	if obs.Method != "GET" {
+		// 객체 수준은 선언 조회 틀(GET)로만 종류를 맞추고(declaration_type_unmatched), 기능 수준은 GET 기능만 비교한다
+		// (function_path_unsupported). 정책 범위(scope)를 내지 않으므로 POST 저장도 access_policy_not_applicable로 막힌다.
+		out.Status = accessStatusOutsideReadScope
+		out.Missing = append(out.Missing, accessMissingReadOnly)
+		return out, nil
+	}
 	if out.Kind == accessPolicyFunction {
 		out.DataPaths = obs.dataPaths
 	}
