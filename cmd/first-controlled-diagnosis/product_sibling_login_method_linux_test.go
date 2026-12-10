@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e3contract"
+	"github.com/Autumn-27/artex/followup"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/server"
 )
@@ -111,6 +112,32 @@ func TestSiblingVerifiedLoginMethodSelection(t *testing.T) {
 	}
 }
 
+// verified 줄만 새 대상 판에 묶여도 learned가 옛 판이면 형제 방법은 빌리지 않는다. verified의 판 검사만으로는
+// learned의 판 검사를 대신할 수 없다(민준 #1270 P3).
+func TestSiblingVerifiedLoginMethodRejectsStaleLearnedRevision(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job1", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	admin := credentialOf(r, id, "admin-v")
+	if m, from, reason := r.siblingVerifiedLoginMethod(id, "admin-v", revision, admin); m.Method.Path != "/login" || from != "tester-a" || reason != "" {
+		t.Fatalf("initial verified sibling: %q %q %q", m.Method.Path, from, reason)
+	}
+	r.mu.Lock()
+	current := r.records[id]
+	current.Target.Revision++
+	r.records[id] = current
+	st := r.accounts[id]["tester-a"]
+	st.loginVerified[learnedMethod("/login").Digest()].targetRevision = current.Target.Revision
+	verifiedIsCurrent := loginMethodVerifiedFor(current, st, st.loginLearned.methodSHA256, st.loginLearned.since) != nil
+	r.mu.Unlock()
+	if !verifiedIsCurrent {
+		t.Fatal("fixture must have a verified row at the new target revision")
+	}
+	if m, from, reason := r.siblingVerifiedLoginMethod(id, "admin-v", current.Target.Revision, admin); m.Method.Path != "" || from != "" || reason != learnedlogin.ReasonNone {
+		t.Fatalf("borrowed stale learned method: %q %q %q", m.Method.Path, from, reason)
+	}
+}
+
 // 후속 검토의 확정 단계 다시 로그인: 검증 전용 계정은 형제 verified 방법으로 다시 로그인하고, 그 성공은 verified 줄로 남기지
 // 않는다(그 계정에는 learned가 없다). 검증 전용이 아닌 계정은 빌리지 않는다.
 func TestSiblingLoginMethodInConfirmation(t *testing.T) {
@@ -182,6 +209,23 @@ func TestVerifiedFollowupLoginMethodBorrowsSibling(t *testing.T) {
 	verifySibling(t, r, id, revision, "tester-b", "/signin", "run-job2", when.Add(time.Hour))
 	if path, reason := selectMethod("admin-v"); path != "" || reason != "login_method_unverified" {
 		t.Fatalf("ambiguous siblings: %q %q", path, reason)
+	}
+}
+
+// 계획 준비에서 고른 형제 방법의 출처를 함께 모아야 실행의 진단 로그까지 전달된다(재상 #1270 P3).
+func TestPrepareProductFollowupMethodsCarriesBorrowedSource(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job1", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	accounts := map[string]string{"admin-v": credentialOf(r, id, "admin-v"), "tester-a": credentialOf(r, id, "tester-a")}
+	selected, reason, step := prepareProductFollowupMethods(r, id, revision, accounts,
+		[]followup.Plan{{OwnerLabel: "admin-v", CrossLabel: "tester-a"}}, func(string, string) bool { return true })
+	if reason != "" || step != "" {
+		t.Fatalf("method preparation: %q %q", reason, step)
+	}
+	if selected.methodFrom["admin-v"] != "tester-a" || selected.methodFrom["tester-a"] != "" ||
+		selected.methods["admin-v"].Path != "/login" || selected.digests["admin-v"] != learnedMethod("/login").Digest() {
+		t.Fatalf("borrowed source lost during preparation: %+v", selected)
 	}
 }
 
