@@ -55,10 +55,9 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || !followupPlanComparable(p) {
 			return nil, ErrRemediationFollowupExecution
 		}
-		if p.OwnerLabel != plans[0].OwnerLabel || p.CrossLabel != plans[0].CrossLabel ||
-			p.OwnerRevision != plans[0].OwnerRevision || p.CrossRevision != plans[0].CrossRevision {
-			return nil, ErrRemediationFollowupExecution
-		}
+	}
+	if !followupSameAccountPair(plans) {
+		return nil, ErrRemediationFollowupExecution
 	}
 	bound, finish, err := r.PrepareWork(ctx, task, intent)
 	if err != nil || finish == nil {
@@ -92,12 +91,19 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	// once, then verify identity separately for every selected object. Repeating
 	// LearnedRelogin per item hits the cooldown and may resend an unknown POST.
 	auth := prepareRemediationFollowupAuth(bound, lease, plans[0], methods, methodFrom, key)
-	out = make([]db.FollowupResult, 0, len(plans))
+	return runRemediationFollowupItems(bound, lease, origin, plans, auth, key, func() bool { return ctx.Err() != nil })
+}
+
+// runRemediationFollowupItems는 같은 두 계정의 조치들을 차례로 실행한다. 로그인은 첫 조치 방향으로 한 번 했고(auth), 조치마다
+// 그 조치의 소유·교차 방향에 맞춰 쓴다. ctx(E② 실행 결속)나 stopped(호출자 문맥)가 끝나면 결과 없이 멈춘다.
+func runRemediationFollowupItems(ctx context.Context, lease *E2HTTPRunOptions, origin string, plans []followup.Plan,
+	auth remediationFollowupAuth, key []byte, stopped func() bool) ([]db.FollowupResult, error) {
+	out := make([]db.FollowupResult, 0, len(plans))
 	for i, p := range plans {
-		if bound.Err() != nil || ctx.Err() != nil {
+		if ctx.Err() != nil || stopped() {
 			return nil, ErrRemediationFollowupExecution
 		}
-		result := runRemediationFollowupItem(bound, lease, origin, p, auth, key)
+		result := runRemediationFollowupItem(ctx, lease, origin, p, auth.forPlan(plans[0], p), key)
 		result.Position = i + 1
 		out = append(out, result)
 	}
@@ -112,6 +118,41 @@ type remediationFollowupAuth struct {
 	unknown                      bool
 	// budget는 E②가 예산·시도 상한으로 로그인을 보내지 않았다는 뜻이다(④ 근거 칸 BudgetExhausted).
 	budget bool
+}
+
+// followupSameAccountPair는 한 실행의 조치들이 모두 같은 두 계정을 쓰는지다. 소유·교차 방향은 조치마다 다를 수 있다: 읽기
+// 기반 확정은 원본 관찰로 방향을 고르거나(observation) 역할을 바꿔(read_roles_swapped) 선언과 뒤집힌 짝이 될 수 있다. 같은 계정은
+// 조치 사이에 판(revision)도 같아야 한다. 로그인은 실행에 계정마다 한 번이고, 예산(조치당 10건)도 두 계정 로그인만 셈한다.
+func followupSameAccountPair(plans []followup.Plan) bool {
+	if len(plans) == 0 {
+		return false
+	}
+	first := plans[0]
+	if first.OwnerLabel == "" || first.CrossLabel == "" || first.OwnerLabel == first.CrossLabel {
+		return false
+	}
+	revision := map[string]string{first.OwnerLabel: first.OwnerRevision, first.CrossLabel: first.CrossRevision}
+	for _, p := range plans {
+		same := p.OwnerLabel == first.OwnerLabel && p.CrossLabel == first.CrossLabel
+		reversed := p.OwnerLabel == first.CrossLabel && p.CrossLabel == first.OwnerLabel
+		if !same && !reversed || p.OwnerRevision != revision[p.OwnerLabel] || p.CrossRevision != revision[p.CrossLabel] {
+			return false
+		}
+	}
+	return true
+}
+
+// forPlan은 첫 조치(first) 방향으로 한 로그인 결과를 조치 p의 소유·교차 방향에 맞춘다. p가 첫 조치와 뒤집힌 짝이면 두 계정의
+// 로그인·결속·기대 신원을 맞바꾼다. 같은 짝인지는 followupSameAccountPair가 먼저 확인한다. 감사 참조·결과 불명·예산 소진은
+// 실행에 하나라 그대로 둔다.
+func (a remediationFollowupAuth) forPlan(first, p followup.Plan) remediationFollowupAuth {
+	if p.OwnerLabel == first.OwnerLabel {
+		return a
+	}
+	a.ownerLogin, a.crossLogin = a.crossLogin, a.ownerLogin
+	a.ownerBinding, a.crossBinding = a.crossBinding, a.ownerBinding
+	a.ownerExpected, a.crossExpected = a.crossExpected, a.ownerExpected
+	return a
 }
 
 func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions, p followup.Plan,
