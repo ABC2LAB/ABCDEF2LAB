@@ -2,6 +2,7 @@ package responseevidence
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -36,6 +37,10 @@ var securityHeaders = []string{"Access-Control-Allow-Credentials", "Access-Contr
 	"Content-Security-Policy", "Content-Security-Policy-Report-Only", "Cross-Origin-Embedder-Policy", "Cross-Origin-Opener-Policy",
 	"Cross-Origin-Resource-Policy", "Permissions-Policy", "Referrer-Policy", "Server", "Set-Cookie", "Strict-Transport-Security",
 	"WWW-Authenticate", "X-Content-Type-Options", "X-Frame-Options", "X-Powered-By", "X-XSS-Protection"}
+
+// SecurityHeaderNames는 HeaderStructure.Present가 보는 고정 헤더 목록의 사본이다. 진단 Worker에게 이 목록 중 Present에 없는
+// 이름은 응답에 없었다고 설명할 때 쓴다(agent e2HTTPSystemPrompt와 시험으로 맞춤).
+func SecurityHeaderNames() []string { return slices.Clone(securityHeaders) }
 
 var securityHeaderSet = func() map[string]bool {
 	m := map[string]bool{}
