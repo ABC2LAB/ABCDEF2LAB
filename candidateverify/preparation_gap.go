@@ -18,7 +18,8 @@ const (
 	PreparationGapCallShared = "call_shared"
 	// PreparationGapClaimAbsent는 주장한 메서드·경로와 같은 요청이 그 호출에 없다는 뜻이다.
 	PreparationGapClaimAbsent = "claim_absent"
-	// PreparationGapResponseFailed는 주장 요청을 보냈지만 모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였다는 뜻이다.
+	// PreparationGapResponseFailed는 주장 요청을 보냈지만 모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였다는 뜻이다. 2xx인데
+	// E②가 본문을 보류한 요청은 여기에 넣지 않는다(모름, claimedRequestGap).
 	PreparationGapResponseFailed = "response_failed"
 	// PreparationGapAccountUnattributed는 주장 요청이 2xx를 받았지만 그 어느 것도 등록 시험 계정 세션에 귀속되지 않았다는
 	// 뜻이다(세션 없음·시험 계정으로 풀리지 않는 토큰). 그 계정이 그 자원·기능에 닿았다는 근거가 없다.
@@ -43,6 +44,7 @@ func ValidPreparationGap(v string) bool {
 //   - 지목한 시도가 없을 때, 주장 메서드인데 E②가 경로를 기록하지 못한 요청이 있음: 주장 요청이었을 수 있다.
 //   - 주장과 같은 요청 가운데 로그인 시도가 있거나, 계정에 귀속된 2xx가 있음(고르지 못한 까닭이 선언 틀·URL 여럿·짝 여럿 등
 //     다른 곳에 있다), 보내지 않은 요청만 있거나 3xx·4xx와 실패가 섞여 위 네 가지로 말할 수 없음.
+//   - 주장과 같은 요청 가운데 2xx인데 E②가 본문을 보류한(응답 완료 거짓) 요청이 있음: 대상은 성공으로 답했고 못 쓴 까닭은 보류다.
 //
 // 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservation) 여기서 다루지 않는다. 근거 시도를 고른 호출도 마찬가지다.
 func PreparationGaps(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks map[string]EvidencePick,
@@ -134,7 +136,14 @@ func claimedRequestGap(matched []e2proxy.HTTPObservation) string {
 		if o.LoginAttempt != nil {
 			return ""
 		}
-		success := o.ForwardAttempted && o.ResponseComplete && o.StatusCode >= http.StatusOK && o.StatusCode < http.StatusMultipleChoices
+		ok2xx := o.StatusCode >= http.StatusOK && o.StatusCode < http.StatusMultipleChoices
+		if o.ForwardAttempted && ok2xx && !o.ResponseComplete {
+			// E②는 대상이 2xx로 답해도 본문을 보류하면(크기 상한·보호 값 가림) 응답 완료를 거짓으로 둔다. 대상은 성공으로 답했으니
+			// 응답 실패가 아니고, 근거로 못 쓴 까닭은 보류라 네 가지 어디에도 맞지 않는다(2026-12-11 결정). 화면에 "응답 못 받음"으로
+			// 잘못 보이지 않게 모름으로 둔다.
+			return ""
+		}
+		success := o.ForwardAttempted && ok2xx
 		switch {
 		case success && o.RequestAccountRef != "":
 			return ""
