@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,13 @@ func TestVerifiedFollowupLoginMethodBorrowsSibling(t *testing.T) {
 	if path, reason := selectMethod("admin-v"); path != "/login" || reason != "" {
 		t.Fatalf("sibling borrowed: %q %q", path, reason)
 	}
+	// 계획은 빌린 출처 계정을 함께 넘겨 이행점검 로그인 진단 로그에 빌린 방법으로 남긴다(민준 #1270 조건 3). 자기 방법은 비어 있다.
+	if _, from, reason, err := r.followupLoginMethod(id, "admin-v", revision, credentialOf(r, id, "admin-v")); err != nil || reason != "" || from != "tester-a" {
+		t.Fatalf("borrowed followup source: %q %q %v", from, reason, err)
+	}
+	if _, from, reason, err := r.followupLoginMethod(id, "tester-a", revision, credentialOf(r, id, "tester-a")); err != nil || reason != "" || from != "" {
+		t.Fatalf("own followup method source: %q %q %v", from, reason, err)
+	}
 	if path, reason := selectMethod("tester-b"); path != "" || reason != "login_method_unverified" {
 		t.Fatalf("non verification-only borrowed: %q %q", path, reason)
 	}
@@ -268,5 +276,174 @@ func TestSiblingRetryGuardOnlyForFailedBorrowedMethod(t *testing.T) {
 	restarted := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
 	if sent := restarted.relogin(t.Context(), "tester-a", failed, nil); sent == 0 || len(failed.requests) != 3 {
 		t.Fatalf("own method retry after restart: sent %d, requests %d", sent, len(failed.requests))
+	}
+}
+
+// 민준 #1270 조건 2: 형제 검증 방법은 같은 대상의 계정에서만 빌린다. 다른 대상에서 verified된 방법은 확정 단계·이행점검
+// 어느 쪽에서도 후보가 아니다.
+func TestSiblingLoginMethodOnlyFromSameTarget(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	other, err := r.register("ARTEX", targetTestSpec("b.example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.lookupTXT = func(_ context.Context, name string) ([]string, error) {
+		if name == other.ChallengeName {
+			return []string{other.ChallengeValue}, nil
+		}
+		return nil, nil
+	}
+	if other, err = r.approve(t.Context(), "ARTEX", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.registerAccount("ARTEX", other.ID, "tester-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.setAccountCredential("ARTEX", other.ID, "tester-a", diagnosisprep.AccountCredential{Username: "other-user", Password: "other-pass-1"}); err != nil {
+		t.Fatal(err)
+	}
+	verifySibling(t, r, other.ID, other.Revision, "tester-a", "/login", "run-other1", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	if m, from, reason := r.siblingVerifiedLoginMethod(id, "admin-v", revision, credentialOf(r, id, "admin-v")); m.Method.Path != "" || from != "" || reason != learnedlogin.ReasonNone {
+		t.Fatalf("borrowed from another target: %q %q %q", m.Method.Path, from, reason)
+	}
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v")}
+	runs, job := learnedRunDir(t, nil)
+	if ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me"); ll.usable("admin-v") {
+		t.Fatal("confirmation login borrowed another target's method")
+	}
+	if m, reason, err := r.verifiedFollowupLoginMethod(id, "admin-v", revision, credentialOf(r, id, "admin-v")); err != nil || m.Method.Path != "" || reason != "login_method_unverified" {
+		t.Fatalf("followup borrowed another target's method: %q %q %v", m.Method.Path, reason, err)
+	}
+}
+
+// 민준 #1270 조건 2: 빌린 다시 로그인은 형제 verified 방법의 메서드·경로·칸을 그대로 보낸다(프로그램이 고치지 않음). 형제
+// 방법이 바뀌면(새로 배웠지만 verified 전, 저장된 방법이 해시와 어긋남) 옛 방법도 새 방법도 빌리지 않고, 이행점검은 계획과
+// 실행 사이 형제 방법이 바뀌면 계획 해시가 달라 실행 전에 멈춘다.
+func TestSiblingLoginMethodSentAsVerifiedOnly(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	when := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	verifySibling(t, r, id, revision, "tester-a", "/member/signin", "run-job0", when)
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v")}
+	runs, job := learnedRunDir(t, nil)
+	fake := &fakeLearnedAccounts{result: authenticatedResult(), contrast: server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, refs: map[string]string{"admin-v": "acct-1"}}
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := ll.relogin(t.Context(), "admin-v", fake, nil); sent == 0 || len(fake.requests) != 1 {
+		t.Fatalf("borrowed login: sent %d, requests %d", sent, len(fake.requests))
+	}
+	want := learnedMethod("/member/signin")
+	if req := fake.requests[0]; req.Label != "admin-v" || req.Method.Method != want.Method || req.Method.Path != want.Path || req.Method.Digest() != want.Digest() {
+		t.Fatalf("borrowed login request %+v", req)
+	}
+	rows := readLearnedRows(t, runs)
+	if last := rows[len(rows)-1]; last.AccountLabel != "admin-v" || last.Method != want.Method || last.Path != want.Path || !rowLoginShape(last, want) {
+		t.Fatalf("borrowed login row %+v", last)
+	}
+
+	admin := credentialOf(r, id, "admin-v")
+	planDigest := func(m learnedlogin.Learned) string {
+		return productFollowupPlanDigest(1, 2, nil, nil, map[string]string{"admin-v": m.Method.Digest()}, "scope")
+	}
+	planned, err := func() (learnedlogin.Learned, error) {
+		m, _, err := r.verifiedFollowupLoginMethod(id, "admin-v", revision, admin)
+		return m, err
+	}()
+	if err != nil || planned.Method.Path != "/member/signin" {
+		t.Fatalf("followup plan method %q %v", planned.Method.Path, err)
+	}
+	// 형제가 새 방법을 배웠지만 아직 verified가 아니면 옛 방법도 새 방법도 빌리지 않는다.
+	if ok, err := r.recordLoginMethodLearned(id, "tester-a", revision, credentialOf(r, id, "tester-a"), learnedAt("/signin", "run-job2", when.Add(time.Hour)), productLoginEvidenceObserved); !ok || err != nil {
+		t.Fatalf("relearn: %v", err)
+	}
+	if m, _, reason := r.siblingVerifiedLoginMethod(id, "admin-v", revision, admin); m.Method.Path != "" || reason != learnedlogin.ReasonNone {
+		t.Fatalf("changed sibling method borrowed before verified: %q %q", m.Method.Path, reason)
+	}
+	next := auditedLearnedLogin(r, runs, job, rec, "run-job2", creds, "/api/me")
+	if sent := next.relogin(t.Context(), "admin-v", fake, nil); sent != 0 || len(fake.requests) != 1 {
+		t.Fatalf("changed sibling method sent: sent %d, requests %d", sent, len(fake.requests))
+	}
+	// 형제의 새 방법이 verified되면 그 방법을 빌리지만, 이행점검 계획 해시는 달라져 계획 때 방법으로는 실행하지 않는다.
+	if ok, err := r.recordLoginMethodVerified(id, "tester-a", revision, credentialOf(r, id, "tester-a"), learnedMethod("/signin").Digest(), "run-job2", "confirmation-1", when.Add(2*time.Hour)); !ok || err != nil {
+		t.Fatalf("verify relearned: %v", err)
+	}
+	fresh, _, err := r.verifiedFollowupLoginMethod(id, "admin-v", revision, admin)
+	if err != nil || fresh.Method.Path != "/signin" || planDigest(fresh) == planDigest(planned) {
+		t.Fatalf("followup plan digest did not change with sibling method: %q %v", fresh.Method.Path, err)
+	}
+	// 저장된 형제 방법이 그 해시와 어긋나면(바뀐 경로) 빌리지 않는다.
+	r.mu.Lock()
+	r.accounts[id]["tester-a"].loginLearned.method.Path = "/elsewhere"
+	r.mu.Unlock()
+	if m, _, reason := r.siblingVerifiedLoginMethod(id, "admin-v", revision, admin); m.Method.Path != "" || reason != learnedlogin.ReasonNone {
+		t.Fatalf("tampered sibling method borrowed: %q %q", m.Method.Path, reason)
+	}
+}
+
+// 재시작 뒤 빌린 방법 실패 판단은 실패한 그 모양(경로 포함)에만 걸린다. 앞서 실패한 형제 방법과 경로만 다른 새 형제 방법은
+// 다시 보낼 수 있다(jsang01 #1270 P3).
+func TestSiblingRetryGuardMatchesFailedPath(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	when := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	verifySibling(t, r, id, revision, "tester-b", "/signin", "run-job0", when)
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v")}
+	runs, job := learnedRunDir(t, nil)
+	failed := &fakeLearnedAccounts{result: server.E2HTTPLearnedLoginResult{Result: server.E2HTTPAuthLoginFailed, Requests: 1, Transport: learnedlogin.TransportSent,
+		TransportRef: "call_x/attempt_y", Status: 401, At: time.Now().UTC(), LoginPaths: []string{"/signin"}}, refs: map[string]string{"admin-v": "acct-1"}}
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := ll.relogin(t.Context(), "admin-v", failed, nil); sent == 0 || len(failed.requests) != 1 || failed.requests[0].Method.Path != "/signin" {
+		t.Fatalf("first borrowed login: sent %d, requests %+v", sent, failed.requests)
+	}
+	// tester-b 방법은 자격이 바뀌어 낡고, tester-a가 경로만 다른 방법을 verified로 세운다.
+	if _, err := r.setAccountCredential("ARTEX", id, "tester-b", diagnosisprep.AccountCredential{Username: "rotated", Password: "rotated-pass-1"}); err != nil {
+		t.Fatal(err)
+	}
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job0b", when.Add(time.Hour))
+	ok := &fakeLearnedAccounts{result: authenticatedResult(), contrast: server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, refs: map[string]string{"admin-v": "acct-1"}}
+	restarted := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	if sent := restarted.relogin(t.Context(), "admin-v", ok, nil); sent == 0 || len(ok.requests) != 1 || ok.requests[0].Method.Path != "/login" {
+		t.Fatalf("other-path borrowed method blocked after restart: sent %d, requests %+v", sent, ok.requests)
+	}
+}
+
+// 민준 #1270 조건 3: 빌린 방법으로 한 확정 단계 로그인은 성공·실패 모두 시도 행 method_from과 송신 요청(진단 로그
+// login_method_from)에 출처 계정이 남아 자기 방법 로그인과 구별된다. 자기 방법 로그인은 비어 있다. 계정별 로그인 수의
+// 빌린 방법 수(url_account_split)는 이 행으로 센다.
+func TestBorrowedLoginMarkedSeparately(t *testing.T) {
+	r, _, rec := siblingTarget(t)
+	id, revision := rec.Target.ID, rec.Target.Revision
+	verifySibling(t, r, id, revision, "tester-a", "/login", "run-job0", time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	creds := map[string]string{"admin-v": credentialOf(r, id, "admin-v"), "tester-a": credentialOf(r, id, "tester-a")}
+	runs, job := learnedRunDir(t, nil)
+	ok := &fakeLearnedAccounts{result: authenticatedResult(), contrast: server.E2HTTPLoginContrastResult{Sent: true, Status: 401}, refs: map[string]string{"admin-v": "acct-1", "tester-a": "acct-2"}}
+	ll := auditedLearnedLogin(r, runs, job, rec, "run-job1", creds, "/api/me")
+	for _, label := range []string{"admin-v", "tester-a"} {
+		if sent := ll.relogin(t.Context(), label, ok, nil); sent == 0 {
+			t.Fatalf("%s login not sent", label)
+		}
+	}
+	if len(ok.requests) != 2 || ok.requests[0].MethodFrom != "tester-a" || ok.requests[1].MethodFrom != "" {
+		t.Fatalf("login requests %+v", ok.requests)
+	}
+	failed := &fakeLearnedAccounts{result: server.E2HTTPLearnedLoginResult{Result: server.E2HTTPAuthLoginFailed, Requests: 1, Transport: learnedlogin.TransportSent,
+		TransportRef: "call_x/attempt_y", Status: 401, At: time.Now().UTC(), LoginPaths: []string{"/login"}}, refs: map[string]string{"admin-v": "acct-1"}}
+	next := auditedLearnedLogin(r, runs, job, rec, "run-job2", creds, "/api/me")
+	if sent := next.relogin(t.Context(), "admin-v", failed, nil); sent == 0 || len(failed.requests) != 1 || failed.requests[0].MethodFrom != "tester-a" {
+		t.Fatalf("failed borrowed login: sent %d, requests %+v", sent, failed.requests)
+	}
+	seen := map[string]int{}
+	for _, row := range readLearnedRows(t, runs) {
+		want := ""
+		if row.AccountLabel == "admin-v" {
+			want = "tester-a"
+		}
+		if row.MethodFrom != want {
+			t.Fatalf("row %s %s %s method_from %q, want %q", row.RunRef, row.AccountLabel, row.Outcome, row.MethodFrom, want)
+		}
+		seen[row.AccountLabel+"/"+string(row.Outcome)]++
+	}
+	if seen["admin-v/"+string(learnedlogin.OutcomeFailed)] == 0 || seen["tester-a/"+string(learnedlogin.OutcomeUnconfirmed)]+seen["tester-a/"+string(learnedlogin.OutcomeSucceeded)] == 0 {
+		t.Fatalf("rows by label/outcome %v", seen)
 	}
 }
