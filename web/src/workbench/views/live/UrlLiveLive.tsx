@@ -70,15 +70,7 @@ import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import {
-  HelpTip,
-  InspHead,
-  InspOpenButton,
-  Isec,
-  PaneToggle,
-  useScrollTopOnChange,
-  vulnClassParts,
-} from "../../ui/parts";
+import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
@@ -1376,8 +1368,13 @@ export function Download({ taskId }: { taskId: string }) {
   );
 }
 
-/** 모델이 매긴 위험도는 제안일 뿐 — 패널은 '심각도 근거' 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 근거 밑 */
-const SEVERITY_HELP = "이 등급은 검토 우선순위 제안이며 취약점 확정이나 CVSS 점수가 아닙니다.";
+/**
+ * 심각도 근거 패널엔 CVSS 를 말하는 문장을 두지 않는다(사용자 12/10): 위험도는 모델의 검토 우선순위 제안이지 계산한 CVSS 점수가
+ * 아니다. 전체 근거는 상세 보기 페이지 · 내려받는 보고서에 그대로 남는다
+ */
+function severityPanelSentences(rationale: string): string[] {
+  return summarySentences(rationale).filter((p) => !/CVSS/i.test(p));
+}
 
 /** 발견 상세 (오른쪽). 대시보드도 같이 쓴다. */
 export function FindingDetail({
@@ -1446,13 +1443,9 @@ export function FindingDetail({
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec>
-            {/* AI 분석과 같게: 근거는 문장마다 · 안내 문장은 제목 옆 (?) 안에(사용자 12/09) */}
-            <div className={cx(s["ai-h"], s.tipline)}>
-              <h3>심각도 근거 · 모델 제안</h3>
-              <HelpTip label="심각도 근거 설명">{SEVERITY_HELP}</HelpTip>
-            </div>
-            <ModelSentences parts={summarySentences(e.severity_rationale ?? "")} />
+          <Isec t="심각도 근거 · 모델 제안">
+            {/* AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10) */}
+            <ModelSentences parts={severityPanelSentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}
         {!e.available ? (
@@ -1681,7 +1674,6 @@ export function FindingPage({
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
             <Isec t="심각도 근거 · 모델 제안">
               <p>{e.severity_rationale ?? ""}</p>
-              <p className={s.help}>{SEVERITY_HELP}</p>
             </Isec>
           ) : null}
         </aside>

@@ -190,6 +190,9 @@ it("observedSentences: 둘째 문장부터 해석 · 영향 · 정상 동작 설
     "정상 동작 가정: 책은 비공개다.",
     "정당한 정상 동작이라면 403 이어야 한다.",
     "일반적인 JSON API라면 실행은 제한된다.",
+    // 용도 추정 · 영향도 해석(사용자 12/10)
+    "이 엔드포인트는 개발/디버깅 용도로 남겨둔 것으로 보인다.",
+    "이 엔드포인트는 인증 없이 열려 있어 구조를 미리 알 수 있다.",
   ])
     expect(observedSentences([...seen, tail, "또한 /x 도 같다."])).toEqual(seen);
   // 첫 문장은 늘 둔다 · 본 것을 잇는 말('이로 인해 …') · '정상적으로 200' 은 관찰이라 그대로
@@ -231,34 +234,30 @@ it("번호 목록의 번호는 관찰 문장에서 떼지 않는다", () => {
   ]);
 });
 
-it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, E③ 안내는 제목 옆 (?) 안에 (사용자 12/09)", () => {
+it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, 판정 안내 문장 · (?) 는 없다 (사용자 12/09 · 12/10)", () => {
   const summary =
-    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";
+    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이 엔드포인트는 개발/디버깅 용도로 남겨둔 것으로 보인다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";
   renderPanel({ ...fixture(), summary });
   const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
   expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
     "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다.",
     "예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다.",
   ]);
-  // '이는' 부터 끝까지(해석 · 정상 동작 설명)는 패널에 두지 않는다
-  expect(sec).not.toHaveTextContent(/이는|정상적인 설명/);
+  // '이 엔드포인트는' · '이는' 부터 끝까지(해석 · 정상 동작 설명)는 패널에 두지 않는다
+  expect(sec).not.toHaveTextContent(/이 엔드포인트는|이는|정상적인 설명/);
   // 경로만 고정폭 — 낱말 사이 /(admin/user · 개발/디버깅) · 태그는 경로가 아니다
   expect([...sec.querySelectorAll("code")].map((x) => x.textContent)).toEqual(["GET /users/v1/_debug"]);
   expect(sec.querySelector(`.${s["ai-lb"]}`)).toHaveTextContent(/^예:$/);
-  // 판정 안내는 늘 펼쳐 두지 않고 (?) 안에 — 누르면 보인다
-  expect(within(sec).getByText(/취약점 확정이 아닙니다/)).not.toBeVisible();
-  fireEvent.click(within(sec).getByRole("button", { name: "AI 분석 설명" }));
-  expect(within(sec).getByRole("note")).toHaveTextContent(
-    "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.",
-  );
-  expect(within(sec).getByRole("note")).toBeVisible();
+  // 판정 안내 문장은 (?) 안에도 두지 않는다(사용자 12/10) — 판정은 상태 칸 딱지
+  expect(sec).not.toHaveTextContent(/취약점 확정이 아닙니다/);
+  expect(within(sec).queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
 });
 
-it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내도 요약 밑에 늘 보인다", () => {
+it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내 문장은 없다(사용자 12/10)", () => {
   const summary = "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 정상적인 설명: 공개 목록일 수 있다.";
   render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), summary }} onReload={vi.fn()} layout="page" />);
   expect(screen.getByText(summary)).toBeVisible();
-  expect(screen.getByText(/취약점 확정이 아닙니다/)).toBeVisible();
+  expect(screen.queryByText(/취약점 확정이 아닙니다/)).toBeNull();
   expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
 });
 
