@@ -341,7 +341,12 @@ describe("프로그램 재현 파서 · 조회", () => {
     ]) {
       expect(programReasonText(code)).not.toBe(code);
     }
-    expect(programReasonText("cross_read_exposed_after_anonymous_denied")).toContain("다른 계정은 여전히");
+    // 문구는 '로그인 없이' 한 가지로, 다른 계정 문구와 같은 모양(재상 확인 12/10)
+    expect(programReasonText("anonymous_read_exposed")).toBe("로그인 없이 원래 객체를 다시 조회하니 여전히 보여요");
+    expect(programReasonText("cross_read_exposed_after_anonymous_denied")).toBe(
+      "로그인 없이는 막혔지만 다른 계정으로 다시 조회하니 여전히 보여요",
+    );
+    expect(programReasonText("anonymous_response_ambiguous")).toBe("로그인 없는 조회 응답으로 판단할 수 없어요");
     expect(programErrorText(new ApiError(409, "followup_plan_changed"))).toContain("계획이 바뀌어");
     expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toContain("다시 읽어 확인");
     expect(programErrorText(new ApiError(503, "brand_new_code"))).toBe(

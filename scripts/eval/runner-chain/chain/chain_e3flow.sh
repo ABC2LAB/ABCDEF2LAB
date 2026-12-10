@@ -8,7 +8,8 @@
 # 환경(선택): E3F_TARGETS(기본 "vampi crapi nodegoat") · E3F_MAX_REQUESTS(기본 800) · E3F_INITIAL_ONLY=1(고르기·후속 검토 뺌) ·
 #   E3F_D_MIN(디스크 여유 GB 기준, 기본 50) · MIN_COMMIT_GB(메모리 기준 GB, 기본 4 — 낮추려면 사용자 결정이 있어야 한다) ·
 #   CHAIN_PURPOSE(compare = 비교 회차, 기본 · flowcheck = 흐름 확인용) · CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1(README) ·
-#   E3F_SYNTH_PASSED(합성 대본이 없을 때만) · CHAIN_VAMPI_IMAGE(VAmPI 이미지 ID 고정, 비우면 저장소에서 빌드)
+#   E3F_SYNTH_PASSED(합성 대본이 없을 때만) · CHAIN_VAMPI_IMAGE(VAmPI 이미지 ID 고정, 비우면 저장소에서 빌드) ·
+#   CHAIN_ANSWER_DECLARED_POLICY=1(crAPI '인증 없이 열림' 정책 질문에 대본이 선언과 같은 답, flowcheck에서만 — README)
 # 시작 전 검사(하나라도 걸리면 돈 드는 호출 전에 멈춘다): 디스크 여유 · 호스트 시계 어긋남(70초에 0.5초 이하) · 키·계정 한도 $6 이상 ·
 #   메모리(30초마다 최대 60분 기다림) · 다른 컨테이너 없음 · dev 합성 둘 통과(이미 통과한 커밋이면 다시 안 돌림).
 # 측정 구간 시작·끝 알림은 돌리는 사람이 같은 기계를 쓰는 사람에게 한다(그 사이 Docker·빌드·무거운 시험을 쉬게). 도는 동안 $JINDO_RUNS/MEASURING 파일을 둔다.
@@ -22,7 +23,10 @@ touch $JINDO_RUNS/MEASURING; trap 'rm -f $JINDO_RUNS/MEASURING' EXIT
 SHA=$(git -C "$JINDO_REPO" rev-parse --verify "${1:?dev 커밋}^{commit}") || { echo "bad_sha"; exit 2; }
 S8=${SHA:0:8}; OUT=$JINDO_RUNS/synth/dev_synth-$S8.out
 TG=${E3F_TARGETS:-vampi crapi nodegoat}; MR=${E3F_MAX_REQUESTS:-800}; IO=${E3F_INITIAL_ONLY:-0}
-echo "chain_start $(date -u +%FT%TZ) sha=$S8 targets=$TG requests=$MR initial_only=$IO purpose=${CHAIN_PURPOSE:-compare}"
+echo "chain_start $(date -u +%FT%TZ) sha=$S8 targets=$TG requests=$MR initial_only=$IO purpose=${CHAIN_PURPOSE:-compare} declared_policy_answer=${CHAIN_ANSWER_DECLARED_POLICY:-0}"
+# 민준 12/10: 비교 회차는 정책 질문에 답하지 않는다. 합성을 돌리기 전에 막는다(real_multi3.sh·run_meta.py도 같은 조건으로 막음).
+[ "${CHAIN_ANSWER_DECLARED_POLICY:-0}" = 1 ] && [ "${CHAIN_PURPOSE:-compare}" != flowcheck ] &&
+  { echo "declared_policy_answer_needs_flowcheck — 비교 회차는 정책 질문에 답하지 않는다(민준 12/10)"; exit 2; }
 # 시작 전 검사 결과(어느 방식으로 읽었는지 포함)를 한 줄 JSON으로 모아 결과 폴더 run-meta.json에 넘긴다.
 GATES=$(mktemp); export CHAIN_GATES_FILE=$GATES
 # 디스크: WSL이면 Windows 드라이브(JINDO_WIN_DRIVE, 기본 D), 아니면 Docker 데이터 폴더 df. 기준 E3F_D_MIN(기본 50GB). 못 읽으면 시작 안 함.
