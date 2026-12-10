@@ -26,9 +26,10 @@ func newExploreSwitchTool(labels []string, switchBrowser func(context.Context, s
 		Description: "Close the current browser context and open a fresh one without cookies, to use another registered account (or none). " +
 			"Give the account label to use next, or an empty string to browse without login. This tool sends no request to the target. " +
 			"After switching, log in again in the new context if you need the account.",
+		// required는 []any로 적는다. SDK 스키마 검사기는 []any만 읽어서 []string이면 필수 칸 검사를 건너뛴다(#1279).
 		Schema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"account": map[string]any{"type": "string", "enum": enum},
-		}, "required": []string{"account"}},
+		}, "required": []any{"account"}},
 		Concurrent: func(json.RawMessage) bool { return false },
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var in struct {
