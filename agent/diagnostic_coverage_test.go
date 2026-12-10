@@ -251,6 +251,17 @@ func TestCoverageGoalRefusal(t *testing.T) {
 		"tried without request": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}},
 			sent: sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}), want: []string{"1 endpoint assets are recorded as tried", "asset 12 POST /api/login"},
 			notContains: []string{"asset 11", "asset 13", "lack a coverage record"}},
+		// 형식 거절(400·415·422)만 받은 시도함 자산은 시험이 닿지 않았다(작업 68 R7). 거절 글은 요청 없음과 따로 알리고 고쳐
+		// 다시 보내거나 untested로 적으라고 한다.
+		"tried but every request rejected as malformed": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}},
+			sent:        sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 422}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 400}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 415}),
+			want:        []string{"1 endpoint assets are recorded as tried, but every diagnostic request to them in this run was rejected as malformed", "asset 12 POST /api/login", "send it again, or record those kinds as untested"},
+			notContains: []string{"show no diagnostic request", "asset 11", "lack a coverage record"}},
+		"rejected then accepted": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}},
+			sent: sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 422}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 500}), wantAccept: true},
+		// 401·403은 시험 결과일 수 있고(토큰 처리), 상태를 모르는 요청은 닿은 것으로 친다.
+		"auth rejection counts as reached": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}},
+			sent: sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 401}, E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 403}), wantAccept: true},
 		"method differs": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, full)}},
 			sent: sentRequests(E2HTTPSentRequest{Method: "DELETE", Path: "/api/items/7"}, E2HTTPSentRequest{Method: "POST", Path: "/api/login"}), want: []string{"asset 11 GET /api/items/42"}},
 		"wrong version ignored": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()[2:], facts: []*db.Node{coverageFact(t, coverageRecord{Version: "coverage/v0", Entries: full.Entries})}},
@@ -477,11 +488,22 @@ func TestCoveragePathMatches(t *testing.T) {
 			t.Fatalf("coveragePathMatches(%q, %q) = %v", tc.asset, tc.sent, got)
 		}
 	}
-	if !endpointRequested(db.EndpointAsset{URL: "http://target.invalid/a/1?x=1"}, []E2HTTPSentRequest{{Method: "PUT", Path: "/a/2"}}) {
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1?x=1"}, []E2HTTPSentRequest{{Method: "PUT", Path: "/a/2"}}) != reachReached {
 		t.Fatal("asset without method should match any method, query ignored")
 	}
-	if endpointRequested(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "GET"}, []E2HTTPSentRequest{{Method: "PUT", Path: "/a/2"}}) {
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "GET"}, []E2HTTPSentRequest{{Method: "PUT", Path: "/a/2"}}) != reachNone {
 		t.Fatal("method must match")
+	}
+	// 형식 거절만 받았으면 닿지 않았고, 하나라도 다른 응답(상태 모름 포함)이면 닿았다(작업 68 R7).
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/a/1", Status: 400}, {Method: "POST", Path: "/a/2", Status: 422}}) != reachRejected {
+		t.Fatal("malformed-only requests must not count as reached")
+	}
+	// 같은 경로의 다른 메서드 응답은 POST 자산의 형식 거절을 뒤집지 않는다(jsang01 #1274 P3).
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/coupon/validate", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/coupon/validate", Status: 422}, {Method: "GET", Path: "/coupon/validate", Status: 405}}) != reachRejected {
+		t.Fatal("different-method 405 must not mark rejected POST asset as reached")
+	}
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/a/1", Status: 415}, {Method: "POST", Path: "/a/1"}}) != reachReached {
+		t.Fatal("a request with an unknown status counts as reached")
 	}
 }
 
