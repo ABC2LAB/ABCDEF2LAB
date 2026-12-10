@@ -35,14 +35,30 @@ type claimFixture struct {
 }
 
 func newClaimFixture(t *testing.T) *claimFixture {
+	return newClaimFixtureWithLog(t, true)
+}
+
+func newClaimFixtureWithoutLog(t *testing.T) *claimFixture {
+	return newClaimFixtureWithLog(t, false)
+}
+
+func newClaimFixtureWithLog(t *testing.T, withLog bool) *claimFixture {
 	t.Helper()
 	execution, _, binding := e2WorkerFixture(t)
-	log, err := diagnosticlog.Create(t.TempDir(), "run", binding.TaskID, binding.RunRef)
-	if err != nil {
-		t.Fatal(err)
+	var log *diagnosticlog.Logger
+	if withLog {
+		var err error
+		log, err = diagnosticlog.Create(t.TempDir(), "run", binding.TaskID, binding.RunRef)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	f := &claimFixture{t: t, log: log, store: &candidateMemoryStore{}, state: &e2HTTPToolState{}, execution: execution, binding: binding}
-	f.ctx = WithRunInfo(diagnosticlog.With(t.Context(), log), RunInfo{TaskID: binding.TaskID, IntentID: binding.IntentID})
+	ctx := t.Context()
+	if log != nil {
+		ctx = diagnosticlog.With(ctx, log)
+	}
+	f.ctx = WithRunInfo(ctx, RunInfo{TaskID: binding.TaskID, IntentID: binding.IntentID})
 	// multi-call은 요청 2건, single-call은 요청 1건인 Bash 호출이다.
 	request := func(sequence uint64, path string) e2proxy.HTTPObservation {
 		return e2proxy.HTTPObservation{Sequence: sequence, AttemptRef: "attempt-" + path, Method: "GET", Endpoint: "/books/{resource}", RuleRef: "approved-rule",
@@ -217,8 +233,8 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 	schema := f.tool.InputSchema()
 	for _, key := range []string{"claimed_method", "claimed_path"} {
 		property, ok := schema["properties"].(map[string]any)[key].(map[string]any)
-		if !ok || property["type"] != "string" || !strings.Contains(property["description"].(string), "Always fill this in for IDOR/BOLA") ||
-			!strings.Contains(property["description"].(string), "follow-up review") {
+		if !ok || property["type"] != "string" || !strings.Contains(property["description"].(string), "For IDOR/BOLA candidates") ||
+			!strings.Contains(property["description"].(string), "claimed_attempt_ref instead") {
 			t.Fatalf("스키마에 %s 칸이 없거나 안내가 없음: %+v", key, property)
 		}
 	}
@@ -227,7 +243,7 @@ func TestCandidateClaimHeldOnceThenSaved(t *testing.T) {
 			t.Fatalf("주장 자원 칸이 스키마 필수 목록에 들어감: %v", schema["required"])
 		}
 	}
-	if description := f.tool.Description(); !strings.Contains(description, "For IDOR/BOLA candidates always fill both in") {
+	if description := f.tool.Description(); !strings.Contains(description, "For IDOR/BOLA candidates, name the object request") {
 		t.Fatalf("도구 설명에 안내가 없음: %s", description)
 	}
 	// 진단 로그: 붙잡음(held_*)·다시 냄(refilled·still_*)·늦게 채움(late)을 사유 코드로 나눠 남긴다.
@@ -267,12 +283,12 @@ func (s *dedupingCandidateStore) RecordDiagnosticCandidate(_ context.Context, c 
 	return int64(len(s.candidates)), nil
 }
 
-func (s *dedupingCandidateStore) DiagnosticCandidateClaim(_ context.Context, _, id int64) (string, string, error) {
+func (s *dedupingCandidateStore) DiagnosticCandidateClaim(_ context.Context, _, id int64) (string, string, string, error) {
 	if id < 1 || id > int64(len(s.candidates)) {
-		return "", "", db.ErrDiagnosticCandidate
+		return "", "", "", db.ErrDiagnosticCandidate
 	}
 	c := s.candidates[id-1]
-	return c.ClaimedMethod, c.ClaimedPath, nil
+	return c.ClaimedMethod, c.ClaimedPath, c.ClaimedAttemptRef, nil
 }
 
 // Worker 경계를 넘는 중복 제출(#1155 이동찬 리뷰): 앞선 도구 인스턴스가 저장한 후보를 새 도구 인스턴스가 주장만 바꿔 내면
@@ -326,8 +342,8 @@ func TestCandidateClaimDuplicateAcrossToolInstances(t *testing.T) {
 // failingClaimStore는 저장은 되지만 보관된 주장을 다시 읽지 못하는 저장소다.
 type failingClaimStore struct{ dedupingCandidateStore }
 
-func (s *failingClaimStore) DiagnosticCandidateClaim(context.Context, int64, int64) (string, string, error) {
-	return "", "", errors.New("synthetic read failure")
+func (s *failingClaimStore) DiagnosticCandidateClaim(context.Context, int64, int64) (string, string, string, error) {
+	return "", "", "", errors.New("synthetic read failure")
 }
 
 // 한 도구 인스턴스에서 '다른 주장 → 보관된 주장' 순서로 내는 경우(#1155 이동찬 리뷰): 보관된 주장을 다시 읽었으면 그 실제 값과의
@@ -656,10 +672,10 @@ func TestCandidateClaimDuplicateAcrossToolInstancesPostgres(t *testing.T) {
 	if err != nil || len(candidates) != 1 || candidates[0].ClaimedMethod != "" || candidates[0].ClaimedPath != "" {
 		t.Fatalf("처음 기록이 바뀌었거나 기록이 늘어남: %v %+v", err, candidates)
 	}
-	if method, path, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID); err != nil || method != "" || path != "" {
-		t.Fatalf("보관된 주장 읽기: %q %q %v", method, path, err)
+	if method, path, attemptRef, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID); err != nil || method != "" || path != "" || attemptRef != "" {
+		t.Fatalf("보관된 주장 읽기: %q %q %q %v", method, path, attemptRef, err)
 	}
-	if _, _, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID+1000); err == nil {
+	if _, _, _, err := store.DiagnosticCandidateClaim(t.Context(), task.ID, candidates[0].ID+1000); err == nil {
 		t.Fatal("없는 후보의 주장을 읽음")
 	}
 }
