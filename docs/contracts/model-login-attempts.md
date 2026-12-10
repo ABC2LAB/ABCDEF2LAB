@@ -160,6 +160,7 @@
 | `outcome` | `succeeded`·`unconfirmed`·`failed`·`not_sent`·`result_unknown`(§4) |
 | `consecutive_failures` | 이 시도까지 같은 아이디의 연속 실패 수(§5) |
 | `endpoint_rejected` | 로그인 응답이 404·405였는지(§4). 참이면 `outcome: failed`지만 연속 실패에 세지 않는다(§5). 이 칸이 없는 옛 행은 거짓으로 읽는다 |
+| `method_from` | 검증 전용 계정이 형제 검증 방법(§6-2)을 빌려 한 프로그램 확정 단계 로그인일 때 그 방법을 `verified`로 세운 같은 대상 다른 계정 라벨. 자기 방법·모델 로그인에는 없다(칸을 싣지 않음). `actor: program`·`stage: confirmation`이 아니거나 자기 라벨이면 그 행을 읽지 않는다. 한 시도 안에서 바뀌지 않는 칸이다 |
 
 - 세션 값은 회차 메모리에서만 들고 뒤 요청과 대조한다. 회차가 끝나면 버린다. 이 대조로 `session_sent_as`·`followup`·`session_ended`를 채운다.
 - `json_field`·`header` 후보는 토큰 모양 값만 본다: 설정 하한(기본 16바이트) 이상이고 영문·숫자와 `-_.=+/~:`만 든 값이다. 공백이 든 안내 문장·`@`가 든 메일 주소·`/`로 시작하는 경로는 세션이 아니다(실패 응답 `{"message":"Password is not correct…"}`가 세션으로 잡히지 않게). 뒤 요청이 실제로 실어 보낸 후보가 있으면 `session_source`·`session_names`를 그것으로 좁힌다.
@@ -428,6 +429,10 @@
   써 본 적이 없고, 같은 모양·같은 자격이면 결과도 같아 다시 보내도 근거는 늘지 않고 같은 아이디 연속 실패만 쌓인다(관리자 계정을 잠그는 대상이면 시험 계정이
   잠길 수 있음, jsang01 #1270). 다시 뜬 실행도 회차 시도 기록(메서드·경로·형식·칸 이름)으로 지킨다. 그 뒤 신원 확인은 남은 세션으로 판정하므로 보통 신원 미확인
   UNDECIDABLE이다. 성공한 빌린 방법과 자기 방법은 지금처럼 다시 로그인할 수 있다(자기 방법은 연속 실패 상한까지). 다른 회차는 다시 시도할 수 있다.
+- 빌린 방법으로 한 로그인은 성공·실패 모두 자기 방법 로그인과 구별해 남긴다(민준 #1270 조건 3): 시도 행 `method_from`(§3),
+  진단 로그 `account_auth_checked`의 `login_method_from`(확정 단계·이행점검 모두), 계정별 로그인 수의 `confirmation_borrowed`
+  (multi-account-authorization §7, 화면 '빌린 방법 N'). 출처 라벨은 송신에 쓰지 않는다. 이행점검 결과 화면(이행점검 탭)에는 아직
+  싣지 않는다(결과 저장 칸이 없음).
 - 빌린 방법의 재현 성공은 `login_method_verified`로 남기지 않는다. 그 계정에는 `learned`가 없고, 그 방법의 `verified`를 세운 자격은 형제 계정의 것이다.
   회차 기록 행은 다른 프로그램 로그인처럼 `actor: program`이라 다음 회차 학습 대상이 아니다. 계정 목록 API(§6-1-3)는 바뀌지 않는다.
 - 이행점검(remediation-followup-runtime)도 같은 조건으로 빌린다(그 계정의 verified 방법이 없을 때). 계획과 실행이 같은 선택을 다시 하므로 그 사이

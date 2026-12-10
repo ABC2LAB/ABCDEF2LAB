@@ -251,13 +251,16 @@ v3 감사 칸(`function_ref`·`data_digest`·`data_present`)에 남겨 비교해
 |---|---|---|
 | 익명·계정별 탐색 요청 수, 계정별 발견 경로 수, 미탐색·일부 탐색 | `anonymous.exploration`·`accounts[].exploration`(`requests`·`paths`·`state`) | 탐색 요약 v2(기존 칸, 다시 세지 않음) |
 | 계정별 진단 요청 수·경로 수 | `anonymous.diagnosis`·`accounts[].diagnosis` | 검증한 E② 저널 + 시도 기록(기존 칸) |
-| 계정별 로그인 요청 수와 대조 시도 수 | `split.login.{라벨}`(`exploration`·`diagnosis`·`confirmation`·`contrast_probes`), `split.login_unmatched` | 로그인 시도 기록 `login-attempts.jsonl`(시도마다 마지막 행, 본 요청은 `sent`·`result_unknown`만, 대조 시도는 별도 표시) |
+| 계정별 로그인 요청 수와 대조 시도 수 | `split.login.{라벨}`(`exploration`·`diagnosis`·`confirmation`·`contrast_probes`, 빌린 방법이 있으면 `confirmation_borrowed`), `split.login_unmatched` | 로그인 시도 기록 `login-attempts.jsonl`(시도마다 마지막 행, 본 요청은 `sent`·`result_unknown`만, 대조 시도는 별도 표시) |
 | 전체 예산 대비 사용 | `split.requests`(`run_requests`·`confirmation_cap`·`exploration_cap`·`exploration_requests`·`diagnosis_requests`·`confirmation_requests`) | 진단 로그 `run_summary` `request_split`과 같은 계산(`requestSplitOf`) |
 | 예산 부족으로 확인하지 못한 영역 | `split.budget_blocked`(E②가 `budget_exhausted`로 보내지 않은 시도, 프로그램 호출 포함), 탐색 `exploration.reason=cap_exhausted`, 계정 `state=not_explored_budget` | 검증한 E② 저널, 탐색 요약 |
 | 모델 호출 수·토큰 | `split.model`(`requests`·`input_tokens`·`output_tokens`·`usage_known`·`unknown_usage_calls`·`budget_*`) | 작업 상태 `model_usage`·범위 예산. 한 호출이 여러 계정을 다루므로 계정별로 나누지 않는다 |
 
 - `contrast_probes`는 판정기가 대조 요청을 꺼낸 시도 수다. 경계가 보낸 실제 요청 수와 다를 수 있으므로 화면에서 본 로그인 요청 수와
   분리해 '대조 시도'로 적는다. 회차 요청 사용량은 검증한 E② 저널·탐색 기록의 실제 요청 수를 따른다.
+- `confirmation_borrowed`는 `confirmation` 가운데 형제 검증 방법을 빌려 보낸 확정 단계 로그인 수다(시도 행 `method_from`,
+  model-login-attempts §6-2). 0이면 칸을 싣지 않는다. 화면은 로그인 수 옆에 '빌린 방법 N'으로 따로 적는다(민준 #1270 조건 3, 문구는
+  재상·경준 확인 대상).
 - 로그인 수는 로그인 시도 판정기가 아이디로 정한 계정이다. 진단 칸의 계정 귀속(그 계정 세션을 실은 요청)과 기준이 달라, 세션 없이
   보낸 로그인 요청은 진단 칸에서는 '비로그인'에 들어가고 로그인 수에서는 그 계정에 들어간다.
 - 탐색 로그인 기록 인계 실패 표지(`login-attempts.unavailable`)가 남았거나, 읽지 못한 줄·모르는 칸·모르는 단계 행이 있거나, 파일이 상한을
