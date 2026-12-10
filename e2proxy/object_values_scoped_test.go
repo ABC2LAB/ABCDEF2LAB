@@ -165,22 +165,42 @@ func TestScopedNumericValueKeyBudget(t *testing.T) {
 	}
 }
 
+// 범위 처음 출처는 항목 자신의 id 칸뿐이다(민준 2026-12-10). 외래 키 칸(product_id·userId·order_id), 이름에 컬렉션이 붙은 항목 칸
+// (orderId — 계약 한계), 항목이 품은 객체·배열의 id는 범위 값을 만들지 않는다.
 func TestWholeNumericValues(t *testing.T) {
-	got := wholeNumericValues([]byte(`{"id":12,"quantity":34,"price":56,"orders":[{"order_id":"78"},{"orderId":90},{"orderID":[91,92]},{"paid":93},{"PAID":94},{"orderid":96}],"nested":{"id":95},"idObject":{"quantity":96}}`), "application/json")
-	if !slices.Equal(got, []string{"12", "78", "90", "91", "92", "95"}) {
-		t.Fatalf("json ID fields = %v", got)
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"root item and its embedded objects", `{"id":12,"quantity":34,"price":56,"product_id":2,"userId":3,"items":[{"id":78},{"id":"79"}],"nested":{"id":95},"id2":{"id":96}}`, []string{"12"}},
+		{"root array items", `[{"id":1,"product_id":2,"product":{"id":3}},{"ID":"4","owner":{"id":5}},{"orderId":6},[{"id":7}]]`, []string{"1", "4"}},
+		{"wrapped list items", `{"orders":[{"id":7,"product_id":2,"product":{"id":3},"lines":[{"id":4}]},{"Id":8}],"count":2,"user":{"id":9}}`, []string{"7", "8"}},
+		{"wrapped list behind root id", `{"orders":[{"id":7}],"id":12}`, []string{"12"}},
+		{"id array", `{"id":[21,22],"tags":[{"id":23}]}`, []string{"21", "22"}},
+		{"escaped id key", `[{"\u0069d":31}]`, []string{"31"}},
+		{"wrapper object is not a list", `{"order":{"id":41,"product":{"id":42}}}`, nil},
+		{"foreign key only", `{"orders":[{"order_id":"51","orderId":52,"userId":53,"paid":54}]}`, nil},
+	} {
+		if got := wholeNumericValues([]byte(tc.body), "application/json"); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: json item IDs = %v, want %v", tc.name, got, tc.want)
+		}
 	}
-	got = wholeNumericValues([]byte(`id=12&quantity=56&order_id=34&paid=99`), "application/x-www-form-urlencoded")
-	if !slices.Equal(got, []string{"12", "34"}) {
+	got := wholeNumericValues([]byte(`id=12&quantity=56&order_id=34&productId=78&paid=99`), "application/x-www-form-urlencoded")
+	if !slices.Equal(got, []string{"12"}) {
 		t.Fatalf("form ID fields = %v", got)
 	}
-	got = wholeNumericValues([]byte(`order%5Fid=%31%32&id=56&quantity=12%`), "application/x-www-form-urlencoded")
-	if !slices.Equal(got, []string{"12", "56"}) {
+	got = wholeNumericValues([]byte(`order%5Fid=%31%32&i%64=%35%36&quantity=12%`), "application/x-www-form-urlencoded")
+	if !slices.Equal(got, []string{"56"}) {
 		t.Fatalf("decoded form ID fields = %v", got)
 	}
 	cutForm := strings.Repeat("x", MaxObjectValueScanBytes-len("&id=12")) + "&id=123"
 	if got := wholeNumericValues([]byte(cutForm), "application/x-www-form-urlencoded"); len(got) != 0 {
 		t.Fatalf("cut form value counted: %v", got)
+	}
+	// 앞 1 MiB만 훑은 최상위 객체는 뒤에 자기 id 칸이 있을 수 있어 바로 아래 배열을 감싼 목록으로 보지 않는다.
+	cutWrapper := []byte(`{"items":[{"id":61}],"t":"` + strings.Repeat("x", MaxObjectValueScanBytes) + `","id":62}`)
+	if got := wholeNumericValues(cutWrapper, "application/json"); len(got) != 0 {
+		t.Fatalf("list under a cut root object counted: %v", got)
 	}
 	if got := wholeNumericValues([]byte(`order 12 sent`), "text/plain"); len(got) != 0 {
 		t.Fatalf("text words = %v", got)
@@ -270,4 +290,38 @@ func TestScopedNumericValueRepeatKeepsFirstJudgment(t *testing.T) {
 			t.Fatalf("repeat counted though the first send was not: %v", got)
 		}
 	})
+}
+
+// 민준 2026-12-10: A의 주문 목록에 나온 외래 키 product_id 2와 품은 상품 객체의 id 3은 주문 컬렉션의 범위 출처가 아니다. B가 만든
+// 주문 2·3을 B가 읽어도 A 값이 붙지 않고, A가 읽으면 B 값이다. 목록 항목 자신의 id 7은 그대로 A 값이다.
+func TestScopedNumericValueIgnoresForeignKeyFields(t *testing.T) {
+	var m objectValues
+	observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/all",
+		`{"orders":[{"id":7,"product_id":2,"userId":2,"product":{"id":3,"name":"seat"}}]}`))
+	observeScoped(&m, scopedTraffic(t, "B", "POST", scopedOrigin+"/api/orders", `{"id":2}`))
+	observeScoped(&m, scopedTraffic(t, "B", "POST", scopedOrigin+"/api/orders", `{"id":3}`))
+	for _, id := range []string{"2", "3"} {
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/"+id, "")); len(got) != 0 {
+			t.Fatalf("A's foreign key value owned B's order %s: %v", id, got)
+		}
+		if got := observeScoped(&m, scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/"+id+"?view=1", "")); strings.Join(got, ",") != "B" {
+			t.Fatalf("B's order %s not counted for A: %v", id, got)
+		}
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/7", "")); strings.Join(got, ",") != "A" {
+		t.Fatalf("A's list item id lost its scoped source: %v", got)
+	}
+}
+
+// A가 만든 주문 응답(최상위 항목)의 자기 id는 범위 출처지만, 그 항목이 품은 줄 항목 배열의 id는 아니다.
+func TestScopedNumericValueIgnoresEmbeddedItemsOfOneObject(t *testing.T) {
+	var m objectValues
+	observeScoped(&m, scopedTraffic(t, "A", "POST", scopedOrigin+"/api/orders", `{"id":7,"items":[{"id":4,"qty":1}]}`))
+	observeScoped(&m, scopedTraffic(t, "B", "POST", scopedOrigin+"/api/orders", `{"id":4}`))
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/4", "")); len(got) != 0 {
+		t.Fatalf("A's embedded line item id owned B's order: %v", got)
+	}
+	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/7", "")); strings.Join(got, ",") != "A" {
+		t.Fatalf("A's created order id lost its scoped source: %v", got)
+	}
 }
