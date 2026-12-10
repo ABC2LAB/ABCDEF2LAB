@@ -24,6 +24,7 @@ func TestPreparationGaps(t *testing.T) {
 	// E②가 응답 완료를 거짓으로 두는 두 경우: 본문 보류(withheld)와 본문을 읽다 끊김(unknown).
 	withheld := func(o *e2proxy.HTTPObservation) { o.Reason, o.ResponseComplete = e2proxy.Withheld, false }
 	interrupted := func(o *e2proxy.HTTPObservation) { o.Reason, o.ResponseComplete = e2proxy.Unknown, false }
+	unsent := func(o *e2proxy.HTTPObservation) { o.ForwardAttempted = false }
 	withClaim := func(c db.DiagnosticCandidate, method, path string) db.DiagnosticCandidate {
 		c.ClaimedMethod, c.ClaimedPath = method, path
 		return c
@@ -95,6 +96,11 @@ func TestPreparationGaps(t *testing.T) {
 			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
 		"withheld unattributed success is unknown": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), withheld), unattributed), req("a2", "GET", claimPath, 503)},
 			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{}},
+		// 보내지 않은 요청 기록은 상태·사유 칸이 차 있어도 성공·보류로 세지 않는다(방어: E②는 응답을 받은 뒤에만 상태·보류를 적는다).
+		"unsent record with success status is not a success": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), unattributed), unsent)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"unsent withheld record does not hide an unattributed success": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), withheld), unsent), edit(req("a2", "GET", claimPath, 200), unattributed)},
+			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{1: PreparationGapAccountUnattributed}},
 		// 보류는 2xx에만 모름이다. 본문이 보류된 5xx는 대상이 서버 오류로 답한 것이라 지금처럼 응답 실패다.
 		"withheld server error is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 503), withheld)},
 			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
