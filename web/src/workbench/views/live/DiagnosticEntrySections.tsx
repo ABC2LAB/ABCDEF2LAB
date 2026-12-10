@@ -14,7 +14,7 @@ import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } 
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
 import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
-import { HelpTip, Isec } from "../../ui/parts";
+import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { FindingRequests } from "./FindingRequests";
 
@@ -259,9 +259,6 @@ export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: 
   );
 }
 
-/** 판정은 E③ 근거만 따른다 — AI 분석 글을 확정으로 읽지 않게. 패널은 제목 옆 (?) 안에(사용자 12/09), 상세 보기 페이지는 요약 밑 */
-const E3_HELP = "HTTP 성공·AI 주장·정상 종료는 취약점 확정이 아닙니다. 판정은 현재 저장된 E③ 근거만 따릅니다.";
-
 /** 모델 요약을 문장으로 끊는다. 버전 뒤의 마침표는 문장 끝으로 보지 않는다. */
 export function summarySentences(text: string): string[] {
   const parts: string[] = [];
@@ -294,8 +291,9 @@ const SUMMARY_PATH =
  * 해석 · 영향 · 정상 동작 설명으로 여는 문장. '이로 인해 B 가 A 의 서적을 읽었다'처럼 본 것을 잇는 말과 '정상적으로 200'은
  * 관찰이라 넣지 않는다(저장본 요약 56건으로 맞춤, 12/09)
  */
+// '이 엔드포인트는 …'(용도 추정 · 영향)도 해석이다(사용자 12/10)
 const SUMMARY_EXPLAIN =
-  /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 )/;
+  /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 |이 엔드포인트[는은] )/;
 
 /**
  * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09
@@ -399,7 +397,6 @@ export function DiagnosticEntrySections({
   const truncNote = entry.truncated ? (
     <p role="status">실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.</p>
   ) : null;
-  const e3Help = <p className={s.help}>{E3_HELP}</p>;
   const reportCopy = (
     <button className={cx(s.btn, s.sm)} type="button" onClick={() => void copyReport()}>
       복사
@@ -414,7 +411,6 @@ export function DiagnosticEntrySections({
           <h3>요약</h3>
           <p>{entry.summary}</p>
           {truncNote}
-          {e3Help}
         </Isec>
         <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
         <Isec>
@@ -461,10 +457,8 @@ export function DiagnosticEntrySections({
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
-        <div className={cx(s["ai-h"], s.tipline)}>
-          <h3>② AI 분석</h3>
-          <HelpTip label="AI 분석 설명">{E3_HELP}</HelpTip>
-        </div>
+        {/* 판정 안내 문장((?) · 요약 밑)은 뺐다(사용자 12/10) — 판정은 상태 칸 딱지 */}
+        <h3>② AI 분석</h3>
         <AiSummary text={entry.summary} />
         {entry.report ? (
           <section className={s.dcard} aria-label="상세 보고">

@@ -66,6 +66,9 @@ type Row struct {
 	ConsecutiveFailures  int              `json:"consecutive_failures"`
 	// EndpointRejected는 로그인 응답이 404·405였다는 뜻이다(판정기 loginattempt). failed여도 연속 실패에 세지 않는다.
 	EndpointRejected bool `json:"endpoint_rejected"`
+	// MethodFrom은 검증 전용 계정이 형제 검증 방법(§6-2)을 빌려 한 프로그램 확정 단계 로그인일 때 그 방법을 verified로 세운
+	// 같은 대상 다른 계정 라벨이다. 자기 방법이면 비어 있다(칸 없음). 빌린 로그인을 자기 방법과 구별해 보이려는 칸이다.
+	MethodFrom string `json:"method_from,omitempty"`
 }
 
 type RowFieldSource struct {
@@ -157,6 +160,10 @@ func validHistoryRow(row Row) bool {
 	if row.Actor != ActorModel && row.Actor != ActorProgram {
 		return false
 	}
+	// 빌린 방법 표시는 프로그램 확정 단계 로그인에만 있고, 자기 라벨을 가리킬 수 없다.
+	if row.MethodFrom != "" && (row.Actor != ActorProgram || row.Stage != StageConfirmation || row.MethodFrom == row.AccountLabel) {
+		return false
+	}
 	switch row.Transport {
 	case TransportSent:
 		return row.Outcome == OutcomeSucceeded || row.Outcome == OutcomeUnconfirmed || row.Outcome == OutcomeFailed
@@ -226,7 +233,8 @@ func fixedFieldsEqual(a, b Row) bool {
 		a.Identifier == b.Identifier && a.PasswordRegistered == b.PasswordRegistered && a.Method == b.Method && a.Path == b.Path &&
 		slices.Equal(a.QueryKeys, b.QueryKeys) && a.Format == b.Format && a.WriteException == b.WriteException &&
 		a.IdentifierField == b.IdentifierField && a.PasswordField == b.PasswordField && slices.Equal(a.OtherFields, b.OtherFields) &&
-		slices.Equal(a.FieldsFromResponse, b.FieldsFromResponse) && slices.Equal(a.FieldSources, b.FieldSources) && a.SourceUnresolved == b.SourceUnresolved && (a.TransportRef == "" || b.TransportRef == a.TransportRef)
+		slices.Equal(a.FieldsFromResponse, b.FieldsFromResponse) && slices.Equal(a.FieldSources, b.FieldSources) && a.SourceUnresolved == b.SourceUnresolved && a.MethodFrom == b.MethodFrom &&
+		(a.TransportRef == "" || b.TransportRef == a.TransportRef)
 }
 
 // attempts는 행을 시도로 묶는다. 순서는 attempt_ref가 처음 나온 순서이고, 지금 값은 마지막 행이다.

@@ -52,6 +52,27 @@ func TestAccountAuthEventRejectsUnboundedLabels(t *testing.T) {
 		}
 	}
 }
+
+// 빌린 로그인 방법의 출처 라벨(민준 #1270 조건 3)은 계정 인증 이벤트에만, 그 계정과 다른 고정 라벨로만 싣는다.
+func TestAccountAuthEventLoginMethodFrom(t *testing.T) {
+	e := Event{Component: "server", Event: "account_auth_checked", Stage: "e3_confirmation", Status: "succeeded",
+		AccountLabel: "admin-v", LoginMethodFrom: "tester-a"}
+	if !valid(e) {
+		t.Fatal("borrowed login event rejected")
+	}
+	for _, from := range []string{"admin-v", "Tester", "tester\nvalue", strings.Repeat("a", 33)} {
+		e.LoginMethodFrom = from
+		if valid(e) {
+			t.Fatalf("login method source %q accepted", from)
+		}
+	}
+	other := testEvent()
+	other.LoginMethodFrom = "tester-a"
+	if valid(other) {
+		t.Fatal("login method source accepted outside account_auth_checked")
+	}
+}
+
 func TestConcurrentJSONLAndCorrelation(t *testing.T) {
 	w := &memoryWriter{}
 	l := &Logger{writer: w, task: 42, run: "raw-private-run"}

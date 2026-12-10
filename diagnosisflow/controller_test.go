@@ -562,6 +562,40 @@ func TestWorkflowInstructionsFollowMode(t *testing.T) {
 		t.Fatal("manual instructions widened")
 	}
 }
+
+// 지시 문장의 끝점 참조(endpoint-<16진>)는 자산 번호가 아니라는 문장이 두 모드 갈래에 똑같이 한 번씩 들어간다. 모델이 그
+// 참조를 asset_ids에 넣어 record_coverage·add_intent가 입력 검사에서 거절됐다(2026-12-10 중간 점검). 참조 목록 자체와
+// 데이터 행의 endpoint_ref는 그대로다(대상 경로를 시스템 지시에 넣지 않는 장치, #366).
+func TestWorkflowInstructionsSayEndpointRefsAreNotAssetIDs(t *testing.T) {
+	const notice = "Endpoint references below are opaque program-owned IDs. They are not asset ids: never put them in a tool argument that takes asset ids, such as asset_ids."
+	if endpointRefsNotice != notice {
+		t.Fatalf("notice changed: %q", endpointRefsNotice)
+	}
+	for _, mode := range []string{Auto, Manual} {
+		c, _ := flowFixture(t, mode)
+		syntheticCrawl(t, c)
+		text := c.Instructions()
+		if strings.Count(text, notice) != 1 || strings.Count(text, "opaque program-owned IDs.") != 1 {
+			t.Fatalf("%s instructions must carry the notice exactly once: %q", mode, text)
+		}
+		// 문장은 참조 목록보다 앞에 온다("below").
+		// 수동 모드는 범위 선택 전이라 목록이 비어 있다(null). 목록 자리는 그대로 있어야 한다.
+		before, _, found := strings.Cut(text, " Selected endpoint references (JSON): ")
+		if !found || !strings.Contains(before, notice) {
+			t.Fatalf("%s instructions lost the reference list or put the notice after it: %q", mode, text)
+		}
+		// Planner에 가는 지시(ModelInput)도 같은 글이다.
+		if planner, _ := c.ModelInput(nil); planner != text {
+			t.Fatalf("%s ModelInput instructions differ from Instructions", mode)
+		}
+	}
+	// 자동 모드는 고른 끝점이 있으면 참조가 목록에 실리고, 데이터 행은 endpoint_ref를 그대로 싣는다.
+	auto, _ := flowFixture(t, Auto)
+	syntheticCrawl(t, auto)
+	if text := auto.Instructions(); !strings.Contains(text, `["endpoint-`) || !strings.Contains(auto.SelectedData(), `"endpoint_ref":"endpoint-`) {
+		t.Fatalf("endpoint references must stay in the model input: %q", text)
+	}
+}
 func TestPauseWaitAndFailedStorageDenyNewSideEffects(t *testing.T) {
 	c, store := flowFixture(t, Auto)
 	syntheticCrawl(t, c)

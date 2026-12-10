@@ -725,15 +725,21 @@ func (c *Controller) ModelInput(redact func([]byte) []byte) (instructions, data 
 	return c.instructionsLocked(rows, omitted), string(out)
 }
 
+// endpointRefsNotice는 지시 문장의 끝점 참조(endpoint-<16진>)가 무엇인지 알리는 문장이다. 두 모드 갈래에 같은 글이 들어간다.
+// 참조는 대상 경로를 시스템 지시에 넣지 않으려고 둔 프로그램 소유 ID이고(#366) 그대로 둔다. 다만 이 ID를 받는 도구가 없는데
+// 모델이 자산 번호 자리에 넣어 record_coverage·add_intent가 입력 검사에서 거절됐다(2026-12-10 중간 점검 1427e2cb: crAPI
+// 9건·NodeGoat 1건). 그래서 자산 번호가 아니라는 것과 도구 인자에 넣지 말라는 것을 덧붙인다(민준 2026-12-10).
+const endpointRefsNotice = "Endpoint references below are opaque program-owned IDs. They are not asset ids: never put them in a tool argument that takes asset ids, such as asset_ids."
+
 func (c *Controller) instructionsLocked(rows []map[string]any, omitted int) string {
 	var selected []string
 	for _, row := range rows {
 		selected = append(selected, row["endpoint_ref"].(string))
 	}
 	data, _ := json.Marshal(selected)
-	scope := "Only selected endpoints may be tested after initial discovery. Endpoint references below are opaque program-owned IDs. Do not expand scope for newly found endpoints. A selected endpoint also covers the same method on a path that differs only in object ID segments of the same kind (number, UUID, long hex or email), so other object IDs may be requested there."
+	scope := "Only selected endpoints may be tested after initial discovery. " + endpointRefsNotice + " Do not expand scope for newly found endpoints. A selected endpoint also covers the same method on a path that differs only in object ID segments of the same kind (number, UUID, long hex or email), so other object IDs may be requested there."
 	if c.binding.Mode == Auto {
-		scope = "In automatic mode you may test any path and method within the approved target scope, including endpoints that discovery did not find; the selected endpoints below are discovered starting points, not a limit. Requests outside the approved origin, paths or methods, excluded paths and destructive actions are blocked by the transfer control. Endpoint references below are opaque program-owned IDs."
+		scope = "In automatic mode you may test any path and method within the approved target scope, including endpoints that discovery did not find; the selected endpoints below are discovered starting points, not a limit. Requests outside the approved origin, paths or methods, excluded paths and destructive actions are blocked by the transfer control. " + endpointRefsNotice
 	}
 	more := ""
 	if omitted > 0 {

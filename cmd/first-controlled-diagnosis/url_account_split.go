@@ -50,6 +50,9 @@ type accountLoginRequests struct {
 	Diagnosis      uint64 `json:"diagnosis"`
 	Confirmation   uint64 `json:"confirmation"`
 	ContrastProbes uint64 `json:"contrast_probes"`
+	// ConfirmationBorrowed는 Confirmation 가운데 형제 검증 방법을 빌려 보낸 로그인 수다(시도 행 method_from, 계약
+	// model-login-attempts §6-2). 자기 방법 로그인과 구별해 보이려는 수이고, 없으면 칸을 싣지 않는다.
+	ConfirmationBorrowed uint64 `json:"confirmation_borrowed,omitempty"`
 }
 
 // accountSplitModel은 모델 요청 수·토큰과 범위 예산이다. UsageKnown이 거짓이면 UnknownUsageCalls 호출은 예약 상한으로 정산한
@@ -168,6 +171,9 @@ func runLoginRequests(b *runBinding, labels []string) (map[string]accountLoginRe
 				counts.Diagnosis++
 			case loginattempt.StageConfirmation:
 				counts.Confirmation++
+				if row.MethodFrom != "" {
+					counts.ConfirmationBorrowed++
+				}
 			}
 		}
 		if row.ContrastProbes > 0 {

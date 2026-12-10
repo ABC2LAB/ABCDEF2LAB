@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +30,8 @@ import (
 //   - 재사용: 확정 단계 직전 다시 로그인은 이 회차 성공 방법을 먼저, 없으면 저장된 방법(⑤-B가 productLearnedMethodReader를
 //     구현해야 쓸 수 있음)을 쓴다. 둘 다 없으면 지금 로그인 설정(9칸)으로 다시 로그인한다(전환 기간 호환). 배운 방법이 있는데
 //     실패하면 로그인 설정으로 대신하지 않는다.
+//   - 형제 검증 방법: 자기 방법이 없거나 낡은 검증 전용 계정은 같은 대상 다른 계정의 verified 방법 모양을 빌린다
+//     (product_sibling_login_method.go). 빌린 방법의 성공은 verified 줄로 남기지 않는다.
 //   - 검증: 프로그램 로그인 세션으로 연 확정 단계 신원 응답이 열림이고 같은 경로의 세션 없는 대조 응답이 막힘이며, 두 계정의
 //     신원이 다르고, 그 사이 세션이 바뀌지 않았고, 확정 단계가 끝까지 돌았을 때만 succeeded이고 verified 줄을 남긴다.
 
@@ -261,6 +265,8 @@ type productLearnedLogin struct {
 	failures    map[string]int
 	// failureGuard는 기록 집계가 바뀌어도 줄여서는 안 되는 재로그인 차단용 수다.
 	failureGuard map[string]int
+	// borrowFailed는 이 회차에 실패한 빌린 방법(계정·방법 해시)이다. 같은 회차에서 다시 빌리지 않는다.
+	borrowFailed map[string]bool
 	nextAttempt  int
 	// identityPath는 동결 선언의 신원 경로다. 세션 없는 대조 요청을 이 경로로 한 번 보낸다.
 	identityPath string
@@ -287,6 +293,9 @@ type productProgramLogin struct {
 	row     learnedlogin.Row
 	// contrastProbes는 이 시도 동안 보낸 대조 요청 수다.
 	contrastProbes int
+	// from은 형제 계정의 verified 방법을 빌린 시도일 때 그 계정 라벨이다(자기 방법이면 빈 값). 빌린 시도는 성공해도
+	// verified 줄을 쓰지 않고, 시도 행(method_from)과 진단 로그(login_method_from)에 빌린 방법으로 따로 남는다.
+	from string
 }
 
 // newProductLearnedLogin은 회차 기록과 실행 정책에서 다시 로그인할 때 필요한 제한을 모은다.
@@ -347,10 +356,21 @@ func (ll *productLearnedLogin) plan(label string) (learnedlogin.Learned, string,
 		return learnedlogin.Learned{}, "", learnedlogin.ReasonNone
 	}
 	stored, reason := ll.stored.learnedLoginMethod(ll.targetID, label, ll.revision, credential)
-	if reason != "" {
-		return learnedlogin.Learned{}, "", reason
+	if reason == "" {
+		return stored, "stored", ""
 	}
-	return stored, "stored", ""
+	// 자기 방법이 없거나 낡은 검증 전용 계정은 같은 대상 다른 계정의 verified 방법 모양을 빌린다(§6-2 형제 검증 방법).
+	// 검증 전용이 아니면 형제 쪽은 learned_login_none이라 원래 사유를 그대로 돌려준다.
+	if sibling, ok := ll.stored.(productSiblingMethodReader); ok && siblingFallback(reason) {
+		borrowed, from, siblingReason := sibling.siblingVerifiedLoginMethod(ll.targetID, label, ll.revision, credential)
+		switch {
+		case siblingReason == "":
+			return borrowed, productSiblingLoginSource + ":" + from, ""
+		case siblingReason != learnedlogin.ReasonNone:
+			return learnedlogin.Learned{}, "", siblingReason
+		}
+	}
+	return learnedlogin.Learned{}, "", reason
 }
 
 // usable은 그 계정에 확정 단계에서 쓸 배운 방법(이 회차 성공 또는 저장된 방법)이 있는지다.
@@ -365,7 +385,8 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 	plan, source, reason := ll.plan(label)
 	if reason != "" {
 		log.Printf("[e3-confirmation] 회차 %s 배운 로그인 방법 없음: %s", ll.jobID, reason)
-		if reason != learnedlogin.ReasonNone || legacy == nil {
+		// 형제 방법이 모호해 못 고른 것은 배운 방법이 없는 것과 같아 로그인 설정을 검토한다.
+		if reason != learnedlogin.ReasonNone && reason != learnedlogin.ReasonSiblingAmbiguous || legacy == nil {
 			return 0
 		}
 		if refusal := ll.reloginRefusal(label, true); refusal != "" {
@@ -386,6 +407,14 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 		log.Printf("[e3-confirmation] 회차 %s 배운 방법으로 다시 로그인 차단: %s", ll.jobID, refusal)
 		return 0
 	}
+	from, borrowed := strings.CutPrefix(source, productSiblingLoginSource+":")
+	if !borrowed {
+		from = ""
+	}
+	if borrowed && ll.borrowedFailed(label, plan.Method) {
+		log.Printf("[e3-confirmation] 회차 %s 빌린 로그인 방법이 이 회차에 이미 실패해 다시 보내지 않음", ll.jobID)
+		return 0
+	}
 	requests, probes := 0, 0
 	ll.mu.Lock()
 	tryContrast := ll.contrast == nil && ll.identityPath != ""
@@ -401,13 +430,19 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 		}
 	}
 	res := learned.LearnedRelogin(ctx, server.E2HTTPLearnedLoginRequest{Label: label, Method: plan.Method, PriorFailures: ll.failureGuardCopy(),
-		MaxFailures: productLearnedLoginMaxFailures})
+		MaxFailures: productLearnedLoginMaxFailures, MethodFrom: from})
 	requests += res.Requests
 	log.Printf("[e3-confirmation] 회차 %s 확정 전 다시 로그인(배운 방법·%s): %s %s 요청 %d", ll.jobID, source, res.Result, res.Reason, res.Requests)
-	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes}
+	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes, from: from}
 	attempt.row = ll.programRow(label, attempt)
 	ll.mu.Lock()
 	ll.attempts[label] = attempt
+	if borrowed && attempt.row.Outcome == learnedlogin.OutcomeFailed {
+		if ll.borrowFailed == nil {
+			ll.borrowFailed = map[string]bool{}
+		}
+		ll.borrowFailed[label+"\x00"+plan.Method.Digest()] = true
+	}
 	if attempt.row.Outcome == learnedlogin.OutcomeFailed && !attempt.row.EndpointRejected && res.Identifier != "" {
 		ll.failures[res.Identifier]++
 		ll.failureGuard[res.Identifier]++
@@ -415,6 +450,31 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 	ll.mu.Unlock()
 	ll.appendRow(attempt.row)
 	return requests
+}
+
+// borrowedFailed는 이 회차에서 이 계정이 같은 모양의 빌린 방법으로 이미 실패했는지다. 빌린 방법은 그 계정이 써 본 적이 없는
+// 모양이고, 같은 모양·같은 자격이면 결과도 같아 다시 보내도 근거는 늘지 않고 같은 아이디 연속 실패만 쌓인다(관리자 계정을
+// 잠그는 대상이면 시험 계정이 잠길 수 있음, jsang01 #1270). 경로·메서드 거절(404·405)도 모양이 맞지 않는다는 뜻이라 같이 본다.
+// 프로세스가 다시 떠도 지키도록 회차 시도 기록(ll.rows)도 본다.
+func (ll *productLearnedLogin) borrowedFailed(label string, m learnedlogin.Method) bool {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	if ll.borrowFailed[label+"\x00"+m.Digest()] {
+		return true
+	}
+	for _, row := range ll.rows {
+		if row.RunRef == ll.runRef && row.Stage == learnedlogin.StageConfirmation && row.Actor == learnedlogin.ActorProgram &&
+			row.AccountLabel == label && row.Outcome == learnedlogin.OutcomeFailed && rowLoginShape(row, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// rowLoginShape는 시도 행이 방법 m의 요청 모양(메서드·경로·형식·칸 이름)으로 보낸 것인지다. 행에는 방법 해시가 없어 칸으로 맞춘다.
+func rowLoginShape(row learnedlogin.Row, m learnedlogin.Method) bool {
+	return row.Method == m.Method && row.Path == m.Path && row.Format == m.Format && row.IdentifierField == m.IdentifierField &&
+		row.PasswordField == m.PasswordField && slices.Equal(row.OtherFields, m.OtherFields) && slices.Equal(row.FieldsFromResponse, m.FieldsFromResponse)
 }
 
 // reloginRefusal은 결과 불명 시도를 다시 보내지 않는다. 기존 설정 경로에는 아이디별 상한 전달 경계가
@@ -467,7 +527,7 @@ func (ll *productLearnedLogin) programRow(label string, a *productProgramLogin) 
 		OtherFields: append([]string{}, m.OtherFields...), FieldsFromResponse: append([]string{}, m.FieldsFromResponse...),
 		Status: res.Status, RedirectPath: res.RedirectPath, LoginFormReturned: res.LoginFormReturned, SessionSource: learnedlogin.SourceNone,
 		SessionNames: []string{}, SessionSeenAnonymous: []string{}, Followup: learnedlogin.FollowupNone, ContrastProbes: a.contrastProbes,
-		ConsecutiveFailures: prior}
+		ConsecutiveFailures: prior, MethodFrom: a.from}
 	switch res.Transport {
 	case learnedlogin.TransportSent:
 		row.Transport, row.TransportRef = learnedlogin.TransportSent, res.TransportRef
@@ -579,6 +639,11 @@ func (ll *productLearnedLogin) finish(bindingRef func(label string) string, acce
 	// verified 줄의 at은 성공을 판정한 시각이다(계약 §6-1-2). 행의 at(로그인을 보낸 시각)과 다르다.
 	judged := time.Now().UTC()
 	for label, a := range verified {
+		if a.from != "" {
+			// 빌린 방법은 이 계정의 learned가 아니고, 그 verified를 세운 자격은 형제 계정의 것이라 남기지 않는다.
+			log.Printf("[e3-confirmation] 회차 %s 형제 방법 로그인 성공은 검증 기록으로 남기지 않음", ll.jobID)
+			continue
+		}
 		if _, err := ll.registry.recordLoginMethodVerified(ll.targetID, label, ll.revision, ll.credentials[label], a.learned.Method.Digest(), ll.runRef,
 			a.row.AttemptRef, judged); err != nil {
 			log.Printf("[e3-confirmation] 회차 %s 로그인 방법 검증 저장 실패", ll.jobID)

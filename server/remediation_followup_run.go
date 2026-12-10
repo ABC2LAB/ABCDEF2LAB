@@ -15,7 +15,7 @@ import (
 // policy have already been bound to one approved request by the supervisor.
 // Results become durable only after the Host closes and verifies its seal.
 func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options FirstDiagnosisHTTPStartOptions,
-	taskID int64, origin string, plans []followup.Plan, methods map[string]learnedlogin.Method) ([]db.FollowupResult, error) {
+	taskID int64, origin string, plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) ([]db.FollowupResult, error) {
 	if ctx == nil || ctx.Err() != nil || manager == nil || taskID <= 0 || len(plans) == 0 ||
 		len(plans) > followup.MaxItemsPerRun || !candidateVerificationOrigin.MatchString(origin) {
 		return nil, ErrRemediationFollowupExecution
@@ -85,7 +85,7 @@ func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options F
 		manager.SetTaskStatus(id, "running") != nil {
 		return nil, ErrRemediationFollowupExecution
 	}
-	results, runErr := runtime.RunRemediationFollowup(ctx, intentID, origin, plans, methods)
+	results, runErr := runtime.RunRemediationFollowup(ctx, intentID, origin, plans, methods, methodFrom)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), options.CleanupTimeout)
 	defer cancel()
 	pauseErr := manager.SetTaskPaused(id, true)

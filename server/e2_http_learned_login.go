@@ -35,6 +35,9 @@ type E2HTTPLearnedLoginRequest struct {
 	// 보내지 않는다(login_attempts_exhausted).
 	PriorFailures map[string]int
 	MaxFailures   int
+	// MethodFrom은 Method가 형제 검증 방법을 빌린 것일 때 그 방법의 계정 라벨이다(계약 model-login-attempts §6-2). 송신에는
+	// 쓰지 않고 진단 로그(account_auth_checked login_method_from)에만 남긴다.
+	MethodFrom string
 }
 
 // E2HTTPLearnedLoginResult는 학습 로그인 재사용 결과다. 값(아이디 말고 자격·세션·CSRF)은 없다. Identifier는 로그인 시도
@@ -170,7 +173,7 @@ func e2HTTPLearnedLoginVia(ctx context.Context, execution *e2proxy.Execution, di
 	if execution == nil || ctx == nil || ctx.Err() != nil || account == nil || counter == nil || parseErr != nil || originURL.Host == "" {
 		return out, nil
 	}
-	defer func() { logLearnedLogin(ctx, route.stage, req.Label, out) }()
+	defer func() { logLearnedLogin(ctx, route.stage, req.Label, req.MethodFrom, out) }()
 	if reason := m.Validate(); reason != "" {
 		out.Reason = reason
 		return out, nil
@@ -435,8 +438,9 @@ func contrastStatus(out E2HTTPLoginContrastResult) string {
 	return "not_sent"
 }
 
-// logLearnedLogin은 계정별 학습 로그인 결과를 고정 코드로 남긴다(값 없음).
-func logLearnedLogin(ctx context.Context, stage, label string, out E2HTTPLearnedLoginResult) {
+// logLearnedLogin은 계정별 학습 로그인 결과를 고정 코드로 남긴다(값 없음). from은 빌린 형제 검증 방법의 계정 라벨이다(자기
+// 방법이면 빈 값).
+func logLearnedLogin(ctx context.Context, stage, label, from string, out E2HTTPLearnedLoginResult) {
 	status := "failed"
 	switch out.Result {
 	case E2HTTPAuthAuthenticated:
@@ -447,7 +451,7 @@ func logLearnedLogin(ctx context.Context, stage, label string, out E2HTTPLearned
 		status = "not_sent"
 	}
 	_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "server", Event: "account_auth_checked", Stage: stage,
-		Status: status, ReasonCode: learnedLogReason(out.Reason), AccountLabel: label})
+		Status: status, ReasonCode: learnedLogReason(out.Reason), AccountLabel: label, LoginMethodFrom: from})
 }
 
 // learnedLogReason은 진단 로그 사유 어휘로 바꾼다. 연속 실패 상한은 기록 칸(§5 login_attempts_exhausted)과 따로 학습 로그인

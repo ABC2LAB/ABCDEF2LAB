@@ -25,9 +25,10 @@ var ErrRemediationFollowupExecution = errors.New("remediation followup E2 execut
 
 // RunRemediationFollowup uses one already admitted, fresh E② task. The caller
 // must have rechecked the exact approved plan and the current target and must
-// close/seal the runtime before storing these results.
+// close/seal the runtime before storing these results. methodFrom은 계정별로 빌린 형제 검증 방법의 출처 계정 라벨이다(자기
+// 방법이면 없음). 송신에는 쓰지 않고 진단 로그에 빌린 방법으로 구별해 남기는 데만 쓴다(계약 model-login-attempts §6-2).
 func (r *FirstDiagnosisHTTPRuntime) RunRemediationFollowup(ctx context.Context, intentID int64, origin string,
-	plans []followup.Plan, methods map[string]learnedlogin.Method) ([]db.FollowupResult, error) {
+	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) ([]db.FollowupResult, error) {
 	if r == nil || r.server == nil || r.server.m == nil || r.host == nil || r.closing.Load() || r.closed.Load() ||
 		intentID <= 0 || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun || !candidateVerificationOrigin.MatchString(origin) || r.host.CheckRoot(ctx) != nil {
 		return nil, ErrRemediationFollowupExecution
@@ -40,11 +41,11 @@ func (r *FirstDiagnosisHTTPRuntime) RunRemediationFollowup(ctx context.Context, 
 	if err != nil || intent == nil || intent.Kind != db.KindIntent {
 		return nil, ErrRemediationFollowupExecution
 	}
-	return r.host.runtime.runRemediationFollowup(ctx, task, intent, origin, plans, methods)
+	return r.host.runtime.runRemediationFollowup(ctx, task, intent, origin, plans, methods, methodFrom)
 }
 
 func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, intent *db.Node, origin string,
-	plans []followup.Plan, methods map[string]learnedlogin.Method) (out []db.FollowupResult, resultErr error) {
+	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) (out []db.FollowupResult, resultErr error) {
 	if r == nil || ctx == nil || task == nil || intent == nil || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun ||
 		!candidateVerificationOrigin.MatchString(origin) {
 		return nil, ErrRemediationFollowupExecution
@@ -90,7 +91,7 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	// The E② refresh counter is per execution. Log in each registered account
 	// once, then verify identity separately for every selected object. Repeating
 	// LearnedRelogin per item hits the cooldown and may resend an unknown POST.
-	auth := prepareRemediationFollowupAuth(bound, lease, plans[0], methods, key)
+	auth := prepareRemediationFollowupAuth(bound, lease, plans[0], methods, methodFrom, key)
 	out = make([]db.FollowupResult, 0, len(plans))
 	for i, p := range plans {
 		if bound.Err() != nil || ctx.Err() != nil {
@@ -114,7 +115,7 @@ type remediationFollowupAuth struct {
 }
 
 func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions, p followup.Plan,
-	methods map[string]learnedlogin.Method, key []byte) remediationFollowupAuth {
+	methods map[string]learnedlogin.Method, methodFrom map[string]string, key []byte) remediationFollowupAuth {
 	auth := remediationFollowupAuth{refs: make([]db.FollowupAuditRef, 0, 4)}
 	ownerMethod, ownerOK := methods[p.OwnerLabel]
 	crossMethod, crossOK := methods[p.CrossLabel]
@@ -123,7 +124,7 @@ func prepareRemediationFollowupAuth(ctx context.Context, lease *E2HTTPRunOptions
 		return auth
 	}
 	login := func(label string, method learnedlogin.Method) (followup.Login, string, string, bool) {
-		result := lease.sessionStore.LearnedRelogin(ctx, E2HTTPLearnedLoginRequest{Label: label, Method: method, MaxFailures: 3})
+		result := lease.sessionStore.LearnedRelogin(ctx, E2HTTPLearnedLoginRequest{Label: label, Method: method, MaxFailures: 3, MethodFrom: methodFrom[label]})
 		if result.Reason == learnedlogin.ReasonBudgetExhausted {
 			auth.budget = true
 		}

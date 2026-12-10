@@ -24,6 +24,14 @@ type productFollowupPrepared struct {
 	methods     map[string]learnedlogin.Method
 	allowMethod func(string, string) bool
 	stored      db.FollowupPlan
+	// methodFrom은 형제 검증 방법을 빌린 계정의 출처 계정 라벨이다(진단 로그 표시용, 계획 해시에는 방법 해시만 들어간다).
+	methodFrom map[string]string
+}
+
+type productFollowupMethodSelection struct {
+	methods    map[string]learnedlogin.Method
+	digests    map[string]string
+	methodFrom map[string]string
 }
 
 // 계획 단계 거절 단계(서버 로그용). 같은 사유를 내는 검사가 여럿이라 어느 검사에서 거절했는지 이 이름으로 가른다. 원본 읽기·
@@ -133,27 +141,9 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		}
 		plans = append(plans, plan)
 	}
-	methods := make(map[string]learnedlogin.Method)
-	methodDigests := make(map[string]string)
-	for _, plan := range plans {
-		for _, label := range []string{plan.OwnerLabel, plan.CrossLabel} {
-			if _, already := methods[label]; already {
-				continue
-			}
-			learned, reason, err := l.productRegistry.verifiedFollowupLoginMethod(target.ID, label, target.Revision, accounts[label])
-			if err != nil || reason != "" || learned.Method.Validate() != "" {
-				if reason == "" {
-					reason = followup.ReasonLoginMethodUnverified
-				}
-				return failed(reason, productFollowupStepLoginMethod)
-			}
-			method := learned.Method
-			if !allows("POST", method.Path) || method.NeedsPrep() && !allows("GET", method.PrepPath()) {
-				return failed(followup.ReasonScopeChanged, productFollowupStepLoginPath)
-			}
-			methods[label] = method
-			methodDigests[label] = method.Digest()
-		}
+	selected, reason, step := prepareProductFollowupMethods(l.productRegistry, target.ID, target.Revision, accounts, plans, allows)
+	if reason != "" {
+		return failed(reason, step)
 	}
 	now := time.Now().UTC()
 	expires := now.Add(10 * time.Minute)
@@ -171,12 +161,44 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		Scope  diagnosisprep.Scope
 		Input  diagnosisprep.Input
 	}{*target, *l.inspection.Scope, auth.Job.Input})
-	planDigest := productFollowupPlanDigest(request.ID, request.SourceTask, request.Items, plans, methodDigests, scopeDigest)
+	planDigest := productFollowupPlanDigest(request.ID, request.SourceTask, request.Items, plans, selected.digests, scopeDigest)
 	if planDigest == "" || scopeDigest == "" {
 		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepPlanDigest)
 	}
-	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
+	return productFollowupPrepared{plans: plans, methods: selected.methods, methodFrom: selected.methodFrom, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
 		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
+}
+
+// prepareProductFollowupMethods는 이행점검 계획에 쓸 계정별 로그인 방법과 빌린 출처를 함께 고른다. 출처는 계획 해시에
+// 넣지 않지만 실행의 진단 로그로 전달하므로 방법을 고르는 자리에서 잃으면 안 된다.
+func prepareProductFollowupMethods(registry *productTargetRegistry, targetID string, revision uint64, accounts map[string]string,
+	plans []followup.Plan, allows func(string, string) bool) (productFollowupMethodSelection, string, string) {
+	selected := productFollowupMethodSelection{methods: make(map[string]learnedlogin.Method), digests: make(map[string]string),
+		methodFrom: make(map[string]string)}
+	for _, plan := range plans {
+		for _, label := range []string{plan.OwnerLabel, plan.CrossLabel} {
+			if _, already := selected.methods[label]; already {
+				continue
+			}
+			learned, from, reason, err := registry.followupLoginMethod(targetID, label, revision, accounts[label])
+			if err != nil || reason != "" || learned.Method.Validate() != "" {
+				if reason == "" {
+					reason = followup.ReasonLoginMethodUnverified
+				}
+				return productFollowupMethodSelection{}, reason, productFollowupStepLoginMethod
+			}
+			method := learned.Method
+			if !allows("POST", method.Path) || method.NeedsPrep() && !allows("GET", method.PrepPath()) {
+				return productFollowupMethodSelection{}, followup.ReasonScopeChanged, productFollowupStepLoginPath
+			}
+			selected.methods[label] = method
+			selected.digests[label] = method.Digest()
+			if from != "" {
+				selected.methodFrom[label] = from
+			}
+		}
+	}
+	return selected, "", ""
 }
 
 // productFollowupPlanDigest는 운영자 승인에 묶는 계획 digest다. 칸 이름·순서·followup.Plan의 직렬화가 그대로 들어가므로, 이

@@ -66,6 +66,9 @@ type Reason string
 const (
 	// ReasonNone: 이 계정에 쓸 학습 방법이 없다(이 회차 성공 기록도 저장된 방법도 없음).
 	ReasonNone Reason = "learned_login_none"
+	// ReasonSiblingAmbiguous: 검증 전용 계정에 자기 방법이 없고, 같은 대상 다른 계정의 verified 방법이 서로 달라 하나를 고르지
+	// 못했다(model-login-attempts §6-2 형제 검증 방법).
+	ReasonSiblingAmbiguous Reason = "learned_login_sibling_ambiguous"
 	// ReasonRecordInvalid: 로그인 시도 기록을 읽지 못했거나 출처·결속 검증에 실패했다(형식·회차·시도 칸 불일치).
 	ReasonRecordInvalid Reason = "learned_login_record_invalid"
 	// ReasonTargetChanged: 저장된 방법의 대상 승인 판이 지금 실행의 판과 다르다(재승인).
