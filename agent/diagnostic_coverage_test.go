@@ -498,6 +498,10 @@ func TestCoveragePathMatches(t *testing.T) {
 	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/a/1", Status: 400}, {Method: "POST", Path: "/a/2", Status: 422}}) != reachRejected {
 		t.Fatal("malformed-only requests must not count as reached")
 	}
+	// 같은 경로의 다른 메서드 응답은 POST 자산의 형식 거절을 뒤집지 않는다(jsang01 #1274 P3).
+	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/coupon/validate", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/coupon/validate", Status: 422}, {Method: "GET", Path: "/coupon/validate", Status: 405}}) != reachRejected {
+		t.Fatal("different-method 405 must not mark rejected POST asset as reached")
+	}
 	if endpointReachOf(db.EndpointAsset{URL: "http://target.invalid/a/1", Method: "POST"}, []E2HTTPSentRequest{{Method: "POST", Path: "/a/1", Status: 415}, {Method: "POST", Path: "/a/1"}}) != reachReached {
 		t.Fatal("a request with an unknown status counts as reached")
 	}
