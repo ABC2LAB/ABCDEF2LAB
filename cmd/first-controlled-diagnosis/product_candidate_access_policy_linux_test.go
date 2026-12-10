@@ -93,6 +93,24 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v, scope := b.candidateAccessView(job, withKind("idor", "none")); v.Status != accessStatusNotAccessControl || scope != nil {
 		t.Fatalf("칸이 그 밖인 후보에 정책을 물음: %+v", v)
 	}
+	// 원본 관찰이 조회(GET)가 아니면 객체·기능 수준 모두 조회 한정 범위 밖이다(#1190, 사용자 결정 2026-12-08). 후속 검토가 조회만
+	// 비교해 정책을 답해도 열리지 않으므로 묻지 않고(범위 없음 → 저장도 거절) 검증 경로도 열지 않는다. 관찰은 왜 밖인지 보이게 싣는다.
+	write := *original
+	write.Source.Observation.Method = "POST"
+	for _, class := range []string{"idor", "bfla"} {
+		read := server.CandidateAccessObservation{Candidate: candidate(1, class), Original: &write}
+		v, scope := b.candidateAccessView(job, read)
+		if v.Status != accessStatusOutsideReadScope || v.Kind == "" || scope != nil || v.Policy != nil || v.VerificationReady ||
+			v.Observation == nil || v.Observation.Method != "POST" || v.Observation.Path != "/api/Orders/5" ||
+			strings.Join(v.Missing, ",") != accessMissingReadOnly || len(v.DataPaths) != 0 {
+			t.Fatalf("%s 조회 한정 범위 밖: %+v %+v", class, v, scope)
+		}
+		w := httptest.NewRecorder()
+		if !rejectCandidateAccessPolicyPost(w, read.Candidate.EvidenceDigest, "", read, v, scope) || w.Code != http.StatusConflict ||
+			!strings.Contains(w.Body.String(), "access_policy_not_applicable") {
+			t.Fatalf("%s 조회 한정 범위 밖 정책 저장이 거절되지 않음: %d %s", class, w.Code, w.Body.String())
+		}
+	}
 	v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original})
 	if v.Status != accessStatusNeeded || v.Kind != accessPolicyObject || scope == nil || *scope != (accessPolicyScope{Kind: accessPolicyObject, Method: "GET", PathTemplate: "/api/Orders/{id}"}) {
 		t.Fatalf("policy needed: %+v %+v", v, scope)
