@@ -22,8 +22,8 @@ import (
 // 요청"만으로는 받지 않는다 — 객체 ID 없는 경로(/dashboard·/me·목록)도 짝이 되기 때문이다(12/3 최종 체인 crAPI). 그래서 E②가
 // 이 회차에 모델 요청이 주고받은 값마다 처음 나온 출처를 기억하고, B 계정 요청의 URL 경로 조각·질의 값에 A 계정 트래픽(A의
 // 요청 본문, A가 받은 응답 본문)에서 처음 나온 값이 들어 있으면 그 관찰에 A의 계정 판을 싣는다(URLValueAccountRefs). 처음
-// 출처만 보므로 A가 만든 객체가 나중에 B의 목록이나 세션 없는 목록에 나와도 A의 값이다. 세션 없는 트래픽·요청 URL에 처음 나온
-// 값, B가 앞서 보낸 URL의 값, B가 A와 같은 요청에서 본 값(페이지 장식)은 세지 않는다.
+// 출처만 보므로 A가 만든 객체가 나중에 B의 목록이나 세션 없는 목록에 나와도 A의 값이다(HTML 링크의 숫자 범위 값만 예외, 아래).
+// 세션 없는 트래픽·요청 URL에 처음 나온 값, B가 앞서 보낸 URL의 값, B가 A와 같은 요청에서 본 값(페이지 장식)은 세지 않는다.
 //
 // 값 원문은 어디에도 남기지 않는다: 회차 메모리에는 값의 SHA-256만 두고, 관찰에는 계정 판만 싣는다.
 //
@@ -35,7 +35,10 @@ import (
 // 범위 출처가 되면 B가 만든 주문 2를 B가 읽어도 A 값이 된다). URL의
 // 숫자 조각은 그 조각 앞 경로(컬렉션, 질의 값은 경로 전체) 범위 키로 찾고, 그 범위에서 처음 출처를 정했으면 그것을, 아니면 지금처럼
 // 전역 키를 쓴다. 거르기 규칙(처음 출처·세션 없음·요청 URL·같은 페이지)은 범위 키에도 그대로 건다. 글 안 낱말(날짜의 숫자 등)은
-// 범위 키를 만들지 않는다.
+// 범위 키를 만들지 않는다. 받은 HTML의 같은 origin 링크는 요청 URL과 같은 규칙으로 링크 경로 범위 키를 만든다(NodeGoat
+// /allocations/2). 이 링크 범위 키만은 B가 교차 요청 전에 자기 화면에서 같은 값을 봤으면 세지 않는다(fromHTML): 두 계정의 다른
+// 페이지에 붙은 공통 숫자 메뉴 링크 때문이다. 전역 키·JSON 항목 id 범위 키는 HTML에서 처음 나와도 이 거르기를 받지 않는다(민준
+// 2026-12-10).
 //
 // 값과 URL digest는 요청 origin(scheme·host·port)에 묶는다(#1111 이동찬 P2). 승인 origin이 여럿이면 origin A의 /books/1과
 // origin B의 /books/1은 다른 객체라 짝이 되지 않고, 한 origin 트래픽에 나온 값이 다른 origin 요청의 근거가 되지도 않는다.
@@ -81,6 +84,10 @@ type objectValueSources struct {
 	// 본 값이면 그 계정 요청의 근거에서 뺀다(seenBy). 세션 없이 넣어 본 메뉴 경로 낱말(/memos)이 A 메뉴에서 A 값이 된 뒤, B가
 	// 자기 메뉴에서 같은 낱말을 보고 요청하면 짝이 되는 것을 막는다(A의 객체 id는 B 화면에 나오지 않아 남는다).
 	deferred bool
+	// fromHTML은 처음 출처가 HTML 링크의 숫자 범위 값(htmlLinkScopedValues)인 범위 키다. 두 계정의 다른 페이지에 붙은 공통
+	// 숫자 메뉴 링크(/pages/1)가 객체처럼 잡히지 않게, 자기 화면에서 그 값을 본 계정의 근거로 세지 않는다. 전역 키(문자열 ID·
+	// 링크·폼 값)와 JSON 항목 id의 범위 키는 HTML에서 처음 나와도 12/3 규칙대로 B 목록에 뒤늦게 나와도 A 값이다(민준 2026-12-10).
+	fromHTML bool
 	// seenBy는 출처를 정한 뒤 자기 요청 본문·받은 응답에서 그 값을 본 계정이다(처음 출처 계정 빼고).
 	seenBy []string
 	// firstPage는 first 계정이 값을 처음 본 요청(메서드·origin·경로·질의)의 키다.
@@ -145,6 +152,10 @@ type objectValueEvent struct {
 	anonymous, includeRefs bool
 	// publicURL은 2xx를 받은 세션 없는 요청이다. 그 URL·요청 본문 값은 공개 자원이라 처음 출처를 근거 아님으로 정한다.
 	publicURL bool
+	// htmlLinks는 responseKeys[htmlLinkStart:]가 HTML 링크의 숫자 범위 키인지다(처음 출처의 공통 숫자 메뉴 거르기에 쓴다). 기록
+	// 상한은 뒤에서 자르므로 잘린 뒤에도 시작 자리는 그대로 맞다.
+	htmlLinks     bool
+	htmlLinkStart int
 	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
 	undo []objectValueUndo
 }
@@ -197,6 +208,8 @@ type objectTraffic struct {
 	// 범위(요청 경로와 한 단계 위)다. 둘 다 비면 범위 키를 만들지 않는다(지금 동작).
 	urlScoped []string
 	scopes    []string
+	// base는 요청 URL이다. HTML 응답 링크를 이 페이지 기준으로 풀어 범위 값을 만든다(htmlLinkScopedValues). nil이면 안 만든다.
+	base *url.URL
 }
 
 // crossAccountRefs는 URL 조각 가운데 다른 계정 트래픽(요청 본문·받은 응답)에서 처음 나온 값의 계정 판을 고른다. 아래는 뺀다.
@@ -254,10 +267,11 @@ func (src *objectValueSources) countsAt(account string, page [sha256.Size]byte) 
 	return src != nil && src.countsFor(account) && !src.requestedElsewhere(account, page)
 }
 
-// countsFor는 requestedBy를 빼고 이 값이 account 요청에서 다른 계정 값으로 셀 수 있는지다.
+// countsFor는 요청 URL의 앞선 사용을 빼고 이 값이 account 요청에서 다른 계정 값인지다. HTML 링크의 숫자 범위 값에서 처음
+// 나온 범위 키는 자기 응답에서 같은 값을 본 계정을 뺀다(두 계정의 공통 숫자 메뉴 링크가 객체처럼 잡히지 않게).
 func (src *objectValueSources) countsFor(account string) bool {
 	return src.first != "" && src.first != account && !src.saturated && !containsString(src.samePage, account) &&
-		!(src.deferred && containsString(src.seenBy, account))
+		!((src.deferred || src.fromHTML) && containsString(src.seenBy, account))
 }
 
 // requestedElsewhere는 account가 앞서 그 값을 요청 URL에 실었는데, 그게 page와 같은 요청을 다른 계정 값으로 센 것이 아닌지다.
@@ -321,6 +335,7 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 			src.decided = true
 			if !event.anonymous && !url && !containsString(src.requestedBy, event.account) {
 				src.first, src.firstPage, src.firstShape, src.deferred = event.account, event.page, event.shape, !created
+				src.fromHTML = site == valueInResponse && event.htmlLinks && i >= event.htmlLinkStart
 			}
 			event.undo = append(event.undo, objectValueUndo{key, undoDecided})
 		} else if !url && !event.anonymous && src.decided && src.first != "" && event.account != src.first &&
@@ -380,7 +395,7 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 		case undoSamePage:
 			src.samePage = src.samePage[:len(src.samePage)-1]
 		case undoDecided:
-			src.decided, src.first, src.firstPage, src.firstShape, src.deferred = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}, false
+			src.decided, src.first, src.firstPage, src.firstShape, src.deferred, src.fromHTML = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}, false, false
 		case undoSeenBy:
 			src.seenBy = src.seenBy[:len(src.seenBy)-1]
 		case undoSaturated:
@@ -628,13 +643,17 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		p.hasResponse = true
-		var numeric []string
+		var itemIDs, linkIDs []string
 		if textObjectBody(t.response, mediaTypeOf(t.responseType)) { // responseObjectValues와 같은 바이너리 판별
-			numeric = wholeNumericValues(t.response, t.responseType)
+			itemIDs = scopedValues(t.scopes, wholeNumericValues(t.response, t.responseType))
+			linkIDs = htmlLinkScopedValues(t.response, t.responseType, t.base)
 		}
+		keys := append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
+			scopedValueKeys(t.origin, itemIDs)...)
+		// HTML 링크의 숫자 범위 키는 맨 뒤에 두고 그 시작 자리를 적는다(공통 숫자 메뉴 거르기는 이 키에만 건다).
 		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
-			responseKeys: append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
-				scopedValueKeys(t.origin, scopedValues(t.scopes, numeric))...)}
+			htmlLinks: len(linkIDs) > 0, htmlLinkStart: len(keys),
+			responseKeys: append(keys, scopedValueKeys(t.origin, linkIDs)...)}
 	}
 	return p, true
 }
@@ -901,6 +920,76 @@ func wholeNumericValues(body []byte, contentType string) []string {
 	return form.out
 }
 
+// htmlLinkScopedValues는 HTML 응답의 링크(href·src·action)를 요청 URL(base) 또는 첫 base href 기준으로 풀어, 같은 origin 링크의 숫자 경로
+// 조각·질의 값을 요청 URL과 같은 규칙(urlObjectComponentsScoped)의 범위 값으로 낸다. 링크 경로 자체가 컬렉션을 알려 준다:
+// 계정 페이지의 /allocations/2 링크는 (/allocations, 2)다. 폼 값·본문 글자는 범위 값을 만들지 않는다(어느 컬렉션인지 모름).
+// 12/9 흐름 확인 체인 NodeGoat: 세션 없는 JS·CSS 글 낱말의 2·3이 전역 값을 근거 아님으로 굳혀, A 대시보드 링크의
+// /allocations/2를 B가 처음 요청해도 값 주인이 없었다(요청 526건 중 0).
+func htmlLinkScopedValues(body []byte, contentType string, base *url.URL) []string {
+	if base == nil || len(body) == 0 || !htmlMediaType(mediaTypeOf(contentType)) {
+		return nil
+	}
+	origin := requestOrigin(base)
+	scan := body[:min(len(body), MaxObjectValueScanBytes)]
+	// 첫 base href는 문서 전체의 상대 링크에 적용된다. 뒤에 나온 링크도 같은 기준으로 풀기 위해 원문만 먼저 모은다.
+	var baseHref string
+	hasBaseHref := false
+	var links []string
+	htmlObjectValues(scan, func(raw string, baseLink bool) bool {
+		if baseLink {
+			if !hasBaseHref {
+				baseHref, hasBaseHref = raw, true
+			}
+		} else {
+			links = append(links, raw)
+		}
+		return true
+	}, func([]byte) bool { return true }, true)
+	documentBase := base
+	if hasBaseHref {
+		ref, err := url.Parse(strings.TrimSpace(baseHref))
+		if err != nil {
+			documentBase = nil // 잘못된 기준 URL이면 상대 링크는 버린다.
+		} else {
+			documentBase = base.ResolveReference(ref)
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range links {
+		ref, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		if documentBase == nil && !ref.IsAbs() {
+			continue
+		}
+		u := ref
+		if documentBase != nil {
+			u = documentBase.ResolveReference(ref)
+		}
+		if requestOrigin(u) != origin { // 다른 origin·mailto·javascript 링크는 빠진다
+			continue
+		}
+		_, scoped := urlObjectComponentsScoped(u)
+		for _, s := range scoped {
+			if s == "" || seen[s] {
+				continue
+			}
+			if len(out) >= MaxObjectValuesPerMessage {
+				return out
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func htmlMediaType(mediaType string) bool {
+	return strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml")
+}
+
 func mediaTypeOf(contentType string) string {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	return mediaType
@@ -971,8 +1060,8 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		}
 		return out
 	}
-	if strings.EqualFold(mediaType, "text/html") || strings.EqualFold(mediaType, "application/xhtml+xml") {
-		htmlObjectValues(scan, add, addText)
+	if htmlMediaType(mediaType) {
+		htmlObjectValues(scan, func(raw string, _ bool) bool { return htmlURLObjectValues(raw, add, addText) }, addText, false)
 		return out
 	}
 	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
@@ -1040,10 +1129,12 @@ func textObjectBody(body []byte, mediaType string) bool {
 //
 // 메모리(#1111 이동찬 P2와 같은 기준): 글자는 건너뛰기만 하고 토큰을 만들지 않는다(html.Tokenizer는 긴 텍스트 노드를 통째로 버퍼에
 // 모은다). 고른 속성 값만 할당한다.
-func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
+// link는 링크 속성 값(엔티티를 푼 원문)과 base href 여부를, values는 폼 값을 받는다. 둘 중 하나가 false면 멈춘다.
+// scanBaseHref는 속성 상한 뒤에도 base href만 찾는다. 전역 값 경로는 기존 상한 동작을 유지한다.
+func htmlObjectValues(scan []byte, link func(string, bool) bool, values func([]byte) bool, scanBaseHref bool) {
 	type pick struct {
-		url bool
-		raw []byte
+		url, baseHref bool
+		raw           []byte
 	}
 	// 고른 속성은 태그를 닫는 '>'를 볼 때까지 이 고정 버퍼에만 둔다(#1123 이동찬 P2: 속성 수만큼 늘던 임시 목록이 긴 태그 하나에
 	// 할당 8.7 MB). 태그 하나에서 htmlMaxTagPicks개 뒤의 고른 속성은 버린다(놓치는 쪽).
@@ -1123,7 +1214,7 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			case len(picks) == cap(picks):
 				// 상한을 넘은 속성은 읽고 지나가기만 한다. 태그가 닫히는지는 끝까지 본다.
 			case bytes.EqualFold(name, []byte("href")) || bytes.EqualFold(name, []byte("src")) || bytes.EqualFold(name, []byte("action")):
-				picks = append(picks, pick{url: true, raw: value})
+				picks = append(picks, pick{url: true, baseHref: bytes.EqualFold(tag, []byte("base")) && bytes.EqualFold(name, []byte("href")), raw: value})
 			case bytes.EqualFold(name, []byte("value")) && (bytes.EqualFold(tag, []byte("input")) || bytes.EqualFold(tag, []byte("option"))):
 				picks = append(picks, pick{raw: value})
 			}
@@ -1138,11 +1229,16 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			if p.url {
 				seen = seenURL
 			}
-			if seen[string(v)] { // 맵 조회의 변환은 할당하지 않는다.
+			if seen[string(v)] && !(scanBaseHref && p.baseHref) { // 링크 범위에서는 앞선 링크와 값이 같은 base href도 본다.
 				continue
 			}
 			if len(seenURL)+len(seenValue) >= MaxObjectValuesPerMessage {
-				return
+				if !scanBaseHref {
+					return
+				}
+				if !p.baseHref {
+					continue // 링크 범위에서는 뒤의 base href까지 확인하되 일반 값은 더 모으지 않는다.
+				}
 			}
 			seen[string(v)] = true
 			if bytes.IndexByte(v, '&') >= 0 {
@@ -1150,7 +1246,7 @@ func htmlObjectValues(scan []byte, words, values func([]byte) bool) {
 			}
 			ok := false
 			if p.url {
-				ok = htmlURLObjectValues(string(v), words, values)
+				ok = link(string(v), p.baseHref)
 			} else {
 				ok = values(v)
 			}

@@ -311,6 +311,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		traffic.anonymous = obs.RequestAccountRef == ""
 		traffic.urlComponents, traffic.urlScoped = urlObjectComponentsScoped(req.URL)
 		traffic.scopes = requestScopes(req.URL)
+		traffic.base = req.URL
 		traffic.origin = requestOrigin(req.URL)
 		traffic.page = requestPageKey(method, req.URL)
 		traffic.shape = requestPageShapeKey(method, req.URL)
