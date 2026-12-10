@@ -160,6 +160,7 @@ var coverageKindText = map[string]string{
 	"injection": "주입(SQL·NoSQL·서버 측 코드·OS 명령)", "stored_script": "저장형 스크립트", "ssrf_redirect": "SSRF·열린 리다이렉트",
 	"path_traversal": "경로 조작", "user_enumeration": "사용자 열거", "mass_assignment": "대량 할당",
 	"numeric_and_replay": "수치 경계·반복 실행", "token_handling": "토큰 처리", "known_versions": "알려진 취약 버전",
+	"session_handling": "세션 처리", "request_forgery": "요청 위조(CSRF)", "security_config": "보안 설정", "data_exposure": "데이터 노출",
 }
 
 var coverageCauseText = map[string]string{
@@ -223,10 +224,10 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 	return out
 }
 
-// DiagnosticUnresolvedGoal은 미결 목표 하나의 유형(idor·access_control·other)과 사유다.
+// DiagnosticUnresolvedGoal은 미결 목표 하나의 유형(idor·access_control·other·session_config)과 사유다.
 type DiagnosticUnresolvedGoal struct{ Class, Reason string }
 
-var goalClassText = map[string]string{"idor": "IDOR", "access_control": "접근통제", "other": "그 밖의 유형"}
+var goalClassText = map[string]string{"idor": "IDOR", "access_control": "접근통제", "other": "그 밖의 유형", "session_config": "세션·요청 위조·설정·데이터 노출"}
 var goalReasonText = map[string]string{
 	"test_accounts_unavailable": "인증 가능한 시험 계정 부족",
 	// 그 밖 유형 목표의 시험 범위 확인이 같은 거절로 이어져 닫힘(agent prove_goal, 작업 54).

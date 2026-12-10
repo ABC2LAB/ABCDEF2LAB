@@ -88,7 +88,7 @@ func (s *countingCoverageStore) TaskEndpointAssets(taskID int64, limit int) ([]d
 	return s.fakeCoverageStore.TaskEndpointAssets(taskID, limit)
 }
 
-const coverageAllNotApplicable = `"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions"],"reason":"static file"}]`
+const coverageAllNotApplicable = `"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"static file"}]`
 
 // 로컬·합성 모델 경로(OpenRouter 아님)에서 필수 칸이 빠진 도구 입력은 실행 전에 막힌다(#1279). 도구 본문은 불리지 않고,
 // 모델에는 빠진 칸 이름이 든 오류 결과가 돌아간다. 고치기 전에는 obj()가 required를 []string으로 넣어 SDK 검사기

@@ -100,7 +100,7 @@ type Event struct {
 	ResponseCheck string `json:"response_check,omitempty"`
 	// FinishReason은 제공자가 돌려준 finish_reason을 고정 어휘로 줄인 값이다(없으면 none, 어휘 밖이면 other).
 	FinishReason string `json:"finish_reason,omitempty"`
-	// GoalClass는 프로그램이 닫은 목표의 유형이다(goal_closed: server 계정 부족 idor·access_control, agent 시험 범위 반복 거절 other).
+	// GoalClass는 프로그램이 닫은 목표의 유형이다(goal_closed: server 계정 부족 idor·access_control, agent 시험 범위 반복 거절 other·session_config).
 	GoalClass string `json:"goal_class,omitempty"`
 	// Goals는 회차 목표의 결론별 수다(supervisor run_summary). 목표를 못 읽었으면 싣지 않는다.
 	Goals *GoalSummary `json:"goals,omitempty"`

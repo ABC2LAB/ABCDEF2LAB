@@ -377,14 +377,16 @@ func TestGoalFieldsBounded(t *testing.T) {
 	if !valid(stalled) || !validGoalSummary(&GoalSummary{Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{Class: "idor", Reason: "planner_no_direction"}}}) {
 		t.Fatal("planner_no_direction goal_closed event or summary rejected")
 	}
-	// 그 밖 유형 목표의 시험 범위 반복 거절(agent prove_goal, 작업 54)과 그 사유가 든 회차 요약.
-	for _, reason := range []string{"coverage_record_incomplete", "coverage_check_unavailable"} {
-		e := Event{Component: "agent", Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: reason, GoalClass: "other", Count: 3}
-		if !valid(e) {
-			t.Fatalf("%s goal_closed event rejected", reason)
-		}
-		if !validGoalSummary(&GoalSummary{Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{Class: "other", Reason: reason}}}) {
-			t.Fatalf("%s goal summary rejected", reason)
+	// 그 밖 유형 목표·세션·설정 목표(작업 73 A4)의 시험 범위 반복 거절(agent prove_goal, 작업 54)과 그 사유가 든 회차 요약.
+	for _, class := range []string{"other", "session_config"} {
+		for _, reason := range []string{"coverage_record_incomplete", "coverage_check_unavailable"} {
+			e := Event{Component: "agent", Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: reason, GoalClass: class, Count: 3}
+			if !valid(e) {
+				t.Fatalf("%s %s goal_closed event rejected", class, reason)
+			}
+			if !validGoalSummary(&GoalSummary{Total: 1, Unresolved: 1, UnresolvedGoals: []UnresolvedGoal{{Class: class, Reason: reason}}}) {
+				t.Fatalf("%s %s goal summary rejected", class, reason)
+			}
 		}
 	}
 	for _, class := range []string{"IDOR", "Broken Access Control", "sqli"} {

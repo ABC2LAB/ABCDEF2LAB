@@ -1618,6 +1618,19 @@ const (
 // 실제로 저장됐는데(다른 조회에 참으로 나옴), Worker가 그 칸을 보여 주지 않는 같은 경로 조회만 보고 "효과 없음"으로 닫았다.
 const goalOtherTypesCoverage = "Cover each discovered input and endpoint by kind, choosing what applies: every parameter, form field, JSON field, header and path segment with injection suited to its context (SQL, NoSQL operators, server-side code or template evaluation, OS command); every value the application stores and shows again with script injection where it is rendered, including other pages, other users' views and markdown or rich text; every URL- or host-like value with server-side request forgery and open redirect; every file- or path-like value with path traversal; login, registration and password reset with user name enumeration through response differences; every write endpoint with mass assignment of fields that only reads show, checked in every read of that record, not just one; numeric and quantity fields with negative, zero and very large values, and one-time actions repeated; every authentication token with its signature, algorithm and expiry handling, checking for a weak signing secret offline against a captured token; library and framework versions the application reveals, against known vulnerabilities. A kind that does not occur on the discovered surface, or that the approved methods cannot reach, needs no test. " + goalOtherTypesClosure
 
+// goalSessionConfig·goalSessionConfigCoverage는 세션 처리·요청 위조·보안 설정·데이터 노출 고정 목표다(작업 73 A4, 사용자 12/10:
+// 정답 항목이 아니라 처음 보는 웹앱 기준의 빈 범주). 시험 범위 장부의 아홉 유형은 입력 처리 계열뿐이라, 표준 점검 범주(OWASP WSTG
+// 세션 관리·설정·정보 노출) 가운데 이 넷은 3회차까지 시도도 기록도 없었다. 그 밖 유형 목표 문장이 상한에 거의 차서 목표를 따로
+// 둔다. 닫는 조건은 같은 장부라 goalOtherTypesClosure를 같이 쓴다. 대상과 무관하고 특정 앱의 경로·칸·쿠키 이름을 넣지 않는다.
+// 세션 처리는 받은 응답의 쿠키 속성만 본다. 로그아웃 뒤 무효·로그인 때 값 바뀜 확인은 넣지 않는다: 한 실행 안에서 계정 세션
+// 하나를 여러 Worker가 같이 써서(e2HTTPSessionStore), 로그아웃이나 새 로그인(한 사용자 한 세션인 앱)이 다른 Worker의 세션을
+// 끊으면 재로그인 몫을 쓰고 401이 '막힘'으로 읽힐 수 있다(윤재상 #1298 P2). 응답 헤더 사실은 Bash 결과의
+// response_headers(A4b)에 있다.
+const (
+	goalSessionConfig         = "session handling, cross-site request forgery, security configuration and sensitive data exposure"
+	goalSessionConfigCoverage = "Cover each discovered endpoint for these kinds as well, choosing what applies: every cookie the application sets to keep a login or other state, for its Secure, HttpOnly and SameSite attributes, read from the responses this run gets (session handling; do not send logout or extra login requests for it, because other workers share this run's account sessions); every state-changing request a browser would send with such cookies, for whether a forged request from another site could succeed, considering unpredictable anti-CSRF values, SameSite, and browser restrictions on required custom headers (request forgery); every response for missing or weak security headers, server and framework banners, error or debug detail, default or sample files and directory listings (security configuration); every response that returns records, profiles or lists, for personal, secret or internal fields the feature does not need and for other users' data it shows without changing an object ID (data exposure). response_headers in each Bash result summarizes each request's security-relevant response headers."
+)
+
 // 고정 목표에만 붙는 끝 문장이다(작업 목표 문장에는 없다). 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다.
 // goalOtherTypesClosure는 그 밖 유형 목표를 닫는 조건이다(최민준 리뷰 2026-12-09, 작업 54). 12/9 체인에서 시도조차 안 한
 // 유형(사용자 이름 열거, 서버 측 코드 평가 등)이 있었는데도 목표가 닫혔다. 그래서 prove_goal은 이 목표를 시험 범위 기록
@@ -1677,6 +1690,8 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	}
 	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassOtherTypes,
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalOtherTypesCoverage + " " + goalMetWithoutFinding})
+	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassSessionConfig,
+		Text: "Test " + goalSessionConfig + " on the discovered attack surface, and back each potential vulnerability with actual request evidence. " + goalSessionConfigCoverage + " " + goalOtherTypesClosure + " " + goalMetWithoutFinding})
 	return goals
 }
 

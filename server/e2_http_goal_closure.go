@@ -32,7 +32,9 @@ const unresolvedReasonTestAccounts = "test_accounts_unavailable"
 const (
 	goalLogClassIDOR          = "idor"
 	goalLogClassAccessControl = "access_control"
-	goalLogClassOther         = "other"
+	goalLogClassOther         = agent.GoalLogClassOther
+	// 세션·설정 고정 목표(작업 73 A4). other로 줄이면 그 밖 유형 목표와 같은 이름으로 겹친다.
+	goalLogClassSessionConfig = agent.GoalLogClassSessionConfig
 )
 
 func goalLogClass(vulnClass string) string {
@@ -41,6 +43,8 @@ func goalLogClass(vulnClass string) string {
 		return goalLogClassIDOR
 	case agent.GoalClassAccessControl:
 		return goalLogClassAccessControl
+	case agent.GoalClassSessionConfig:
+		return goalLogClassSessionConfig
 	}
 	return goalLogClassOther
 }

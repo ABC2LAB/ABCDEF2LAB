@@ -83,8 +83,8 @@ type ToolSet struct {
 	steerWork func(intentID int64, msg string) error
 	// goalEvidence, if set, is asked before prove_goal marks a goal met (E2 diagnosis planner only).
 	goalEvidence E2HTTPGoalEvidence
-	// coverageGoal, if set, is asked before prove_goal marks the other-vulnerability-types goal met (E2 diagnosis planner only,
-	// 작업 54). refusal이 비면 받고, 아니면 모델에 돌려줄 거절 문장이다. unresolved가 있으면 같은 거절이 상한만큼 이어져
+	// coverageGoal, if set, is asked before prove_goal marks a coverage goal met: the other-vulnerability-types goal (E2 diagnosis
+	// planner only, 작업 54) and the session and configuration goal that shares its records (작업 73 A4). refusal이 비면 받고, 아니면 모델에 돌려줄 거절 문장이다. unresolved가 있으면 같은 거절이 상한만큼 이어져
 	// 목표를 그 사유로 미결로 닫는다.
 	coverageGoal func(goalID int64) coverageGoalDecision
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
@@ -1349,13 +1349,13 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(refusal), nil
 				}
 			}
-			if t.coverageGoal != nil && goalVulnClass(goalNode.Payload) == GoalClassOtherTypes {
+			if t.coverageGoal != nil && coverageGoalClass(goalVulnClass(goalNode.Payload)) {
 				if d := t.coverageGoal(goal); d.refusal != "" {
 					if d.unresolved == "" {
 						goalRefused(ctx, goal, d.refusal)
 						return actool.Errorf(d.refusal), nil
 					}
-					return t.closeCoverageGoalUnresolved(ctx, goal, d), nil
+					return t.closeCoverageGoalUnresolved(ctx, goal, goalVulnClass(goalNode.Payload), d), nil
 				}
 			}
 			// 근거 연결과 met 변경을 한 트랜잭션으로 저장한다. 저장하지 못했으면 met이라고 답하지 않는다.
@@ -1408,9 +1408,9 @@ func (t *ToolSet) settleGoals(trigger int64) (total, abandoned int) {
 	return len(goals), abandoned
 }
 
-// closeCoverageGoalUnresolved는 같은 거절이 상한만큼 이어진 그 밖 유형 목표를 미결(abandoned)로 닫는다(작업 54). 판단
+// closeCoverageGoalUnresolved는 같은 거절이 상한만큼 이어진 시험 범위 목표를 미결(abandoned)로 닫는다(작업 54·73). 판단
 // 불가이지 '취약점 없음'이 아니다(절대 규칙 5). 닫지 못했거나 이미 결론이 난 목표면 거절만 돌려준다.
-func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d coverageGoalDecision) actool.Result {
+func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, vulnClass string, d coverageGoalDecision) actool.Result {
 	gaps, err := json.Marshal(d.gaps)
 	if err != nil || d.gaps == nil {
 		log.Printf("[prove_goal] 회차=%d 목표=%d 미결 목록을 만들지 못함", t.ts.ID(), goal)
@@ -1426,8 +1426,9 @@ func (t *ToolSet) closeCoverageGoalUnresolved(ctx context.Context, goal int64, d
 		return actool.Errorf(d.refusal)
 	}
 	goalConcluded(ctx, goal) // 닫힌 목표의 남은 거절 깨움은 쓸모가 없다
-	log.Printf("[prove_goal] 회차=%d 그 밖 유형 목표 %d를 미결로 닫음: 같은 거절 %d번, 사유=%s", t.ts.ID(), goal, d.repeats, d.unresolved)
-	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: d.unresolved, GoalClass: "other", Count: d.repeats})
+	logClass := coverageGoalLogClass(vulnClass)
+	log.Printf("[prove_goal] 회차=%d 시험 범위 목표 %d(%s)를 미결로 닫음: 같은 거절 %d번, 사유=%s", t.ts.ID(), goal, logClass, d.repeats, d.unresolved)
+	diagnosticAgentEvent(ctx, diagnosticlog.Event{Event: "goal_closed", Stage: "planning", Status: "blocked", ReasonCode: d.unresolved, GoalClass: logClass, Count: d.repeats})
 	text := fmt.Sprintf("%s The same refusal came %d times in a row with no new coverage record and no new diagnostic request in between, so the host closed goal %d as unresolved: "+
 		"its coverage could not be shown in this run, which is not a no-vulnerability result. Don't call prove_goal for it again.", d.refusal, d.repeats, goal)
 	if total, _ := t.settleGoals(goal); total > 0 {
