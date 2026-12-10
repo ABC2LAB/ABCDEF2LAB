@@ -30,7 +30,9 @@ import (
 // 숫자 값의 컬렉션 범위(2026-12-09 흐름 확인 체인): 값은 origin과 글자로만 묶여서, 짧은 숫자 객체 ID(주문 8·12)가 그 전에 다른
 // 자리(사용자 번호·수량·가격·타임스탬프의 분)에서 먼저 나오면 엉뚱한 계정이 처음 출처가 되거나 근거 아님으로 굳었다(crAPI 숫자 ID
 // 교차 조회 4건 모두 값 주인 없음, 긴 문자열 ID는 2건 모두 있음). 그래서 숫자로만 된 값은 전역 키에 더해 '범위 키'로도 기억한다:
-// 요청 본문·응답의 ID류 칸(JSON id·*_id·*Id·*ID, 폼 같은 이름)에 통째로 나온 숫자를 그 요청 경로와 한 단계 위 경로 범위에 묶는다. URL의
+// 요청 본문·응답의 항목 자신의 id 칸(jsonIDPosition, 폼은 id 칸)에 통째로 나온 숫자를 그 요청 경로와 한 단계 위 경로 범위에 묶는다.
+// product_id·userId 같은 외래 키 칸과 항목이 품은 다른 객체의 id는 범위 출처가 아니다(민준 2026-12-10: A 주문 목록의 product_id 2가
+// 범위 출처가 되면 B가 만든 주문 2를 B가 읽어도 A 값이 된다). URL의
 // 숫자 조각은 그 조각 앞 경로(컬렉션, 질의 값은 경로 전체) 범위 키로 찾고, 그 범위에서 처음 출처를 정했으면 그것을, 아니면 지금처럼
 // 전역 키를 쓴다. 거르기 규칙(처음 출처·세션 없음·요청 URL·같은 페이지)은 범위 키에도 그대로 건다. 글 안 낱말(날짜의 숫자 등)은
 // 범위 키를 만들지 않는다.
@@ -750,7 +752,7 @@ func urlObjectComponentsScoped(u *url.URL) (out, scoped []string) {
 	return out, scoped
 }
 
-// requestScopes는 요청 본문·응답의 ID류 숫자 값을 묶는 범위다: 요청 경로와 한 단계 위 경로. 만들기(POST /orders → id)와 목록
+// requestScopes는 요청 본문·응답의 항목 id 숫자 값을 묶는 범위다: 요청 경로와 한 단계 위 경로. 만들기(POST /orders → id)와 목록
 // (GET /orders/all → id들)이 그 객체 URL(/orders/{id})의 컬렉션과 맞는다.
 func requestScopes(u *url.URL) []string {
 	segments := scopeSegments(u)
@@ -825,47 +827,56 @@ func digitsOnly(v string) bool {
 	return true
 }
 
-// numericIDField는 수량·가격처럼 우연히 id로 끝나는 일반 단어를 빼기 위해 ID 경계가 보이는 키만 받는다.
-func numericIDField(key string) bool {
-	if strings.EqualFold(key, "id") || strings.HasSuffix(strings.ToLower(key), "_id") ||
-		strings.HasSuffix(strings.ToLower(key), "-id") {
-		return true
-	}
-	if strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "ID") {
-		prefix := key[len(key)-3]
-		return prefix >= 'a' && prefix <= 'z' || prefix >= '0' && prefix <= '9'
-	}
-	return false
+// ownIDField는 항목 자신을 가리키는 id 칸 이름이다(대소문자 무관). product_id·userId처럼 다른 객체를 가리키는 칸과 orderId처럼
+// 이름에 컬렉션이 붙은 칸은 가를 수 없어 함께 뺀다(민준 2026-12-10, 계약 한계).
+func ownIDField(key string) bool { return strings.EqualFold(key, "id") }
+
+// numericValueSet은 본문 하나의 통째 숫자 값을 겹침 없이 MaxObjectValuesPerMessage까지 모은다.
+type numericValueSet struct {
+	seen map[string]bool
+	out  []string
 }
 
-// wholeNumericValues는 ID류 칸에 통째로 나온 숫자만 범위 키에 쓴다. JSON은 id·*_id·*Id·*ID 칸과 그 배열 원소,
-// 폼은 같은 이름의 칸을 본다. 일반 수량·가격과 글 안 낱말은 제외한다(전역 값 추출은 그대로).
+func (s *numericValueSet) add(v []byte) bool {
+	if len(s.out) >= MaxObjectValuesPerMessage {
+		return false
+	}
+	if digitsOnly(string(v)) && !s.seen[string(v)] {
+		if s.seen == nil {
+			s.seen = map[string]bool{}
+		}
+		s.seen[string(v)] = true
+		s.out = append(s.out, string(v))
+	}
+	return true
+}
+
+// wholeNumericValues는 항목 자신의 id 칸에 통째로 나온 숫자만 범위 키에 쓴다. JSON은 항목 자리(jsonIDPosition)의 id 칸과 그 배열
+// 원소, 폼은 id 칸을 본다. 외래 키 칸·품은 객체의 id·일반 수량·가격과 글 안 낱말은 제외한다(전역 값 추출은 그대로).
 func wholeNumericValues(body []byte, contentType string) []string {
 	if len(body) == 0 {
 		return nil
 	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(v []byte) bool {
-		if len(out) >= MaxObjectValuesPerMessage {
-			return false
-		}
-		if digitsOnly(string(v)) && !seen[string(v)] {
-			seen[string(v)] = true
-			out = append(out, string(v))
-		}
-		return true
-	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
-		jsonObjectValuesAt(trimmed, func(v []byte, idField bool) bool {
-			if !idField {
-				return true
+		var own, wrapped numericValueSet
+		rootID := jsonObjectValuesAt(trimmed, func(v []byte, pos jsonIDPosition) bool {
+			switch pos {
+			case jsonOwnID:
+				return own.add(v)
+			case jsonWrappedID:
+				return wrapped.add(v)
 			}
-			return add(v)
+			return true
 		}, nil, true) // 훑기 경계에서 잘린 값은 뺀다.
-		return out
+		// 최상위 객체에 id 칸이 있으면 그 객체가 항목이고 바로 아래 배열은 품은 다른 객체다. 앞 1 MiB만 훑었으면 뒤에 id 칸이
+		// 있을 수 있어 감싼 목록으로 보지 않는다(근거를 놓치는 쪽).
+		if rootID || len(trimmed) > MaxObjectValueScanBytes {
+			return own.out
+		}
+		return append(own.out, wrapped.out...)
 	}
+	var form numericValueSet
 	if strings.EqualFold(mediaTypeOf(contentType), "application/x-www-form-urlencoded") {
 		scan := body[:min(len(body), MaxObjectValueScanBytes)]
 		truncated := len(scan) < len(body)
@@ -884,7 +895,7 @@ func wholeNumericValues(body []byte, contentType string) []string {
 				}
 				key = []byte(decoded)
 			}
-			if !numericIDField(string(key)) {
+			if !ownIDField(string(key)) {
 				continue
 			}
 			if bytes.ContainsAny(value, "%+") {
@@ -894,12 +905,12 @@ func wholeNumericValues(body []byte, contentType string) []string {
 				}
 				value = []byte(decoded)
 			}
-			if !add(value) {
+			if !form.add(value) {
 				break
 			}
 		}
 	}
-	return out
+	return form.out
 }
 
 // htmlLinkScopedValues는 HTML 응답의 링크(href·src·action)를 요청 URL(base) 또는 첫 base href 기준으로 풀어, 같은 origin 링크의 숫자 경로
@@ -1353,32 +1364,92 @@ func objectValueByte(c byte) bool {
 // 걸친 문자열은 경계까지). add가 false면 멈춘다.
 // cut은 훑기 경계에서 잘린 문자열의 앞부분을 받는다(nil이면 버린다).
 func jsonObjectValues(body []byte, add func([]byte) bool, cut func([]byte)) {
-	jsonObjectValuesAt(body, func(v []byte, _ bool) bool { return add(v) }, cut, false)
+	jsonObjectValuesAt(body, func(v []byte, _ jsonIDPosition) bool { return add(v) }, cut, false)
 }
 
-// jsonObjectValuesAt은 값이 ID류 칸에 직접 있거나 그 칸의 배열 원소인지도 넘긴다. 중첩 객체는 자기 키로 다시 판정한다.
-func jsonObjectValuesAt(body []byte, add func([]byte, bool) bool, cut func([]byte), trackID bool) {
-	type frame struct{ object, expectKey, keyID, arrayID bool }
+// jsonIDPosition은 JSON 값이 항목 자신의 id 칸(그 칸의 배열 원소 포함)에 있는지다. 항목 자리는 최상위 객체 자신, 최상위 배열의
+// 원소 객체, 최상위 객체 바로 아래 배열의 원소 객체({"orders":[{"id":7}]})뿐이다. 항목이 품은 객체·배열({"product":{"id":2}},
+// {"id":7,"items":[{"id":3}]})의 id는 다른 객체를 가리키므로 항목 자리가 아니다(민준 2026-12-10의 외래 키 칸과 같은 까닭).
+type jsonIDPosition uint8
+
+const (
+	jsonNotID jsonIDPosition = iota
+	// jsonOwnID는 최상위 객체 자신이나 최상위 배열 원소 객체의 id 칸이다.
+	jsonOwnID
+	// jsonWrappedID는 최상위 객체 바로 아래 배열의 원소 객체 id 칸이다. 최상위 객체에 id 칸이 없을 때(감싼 목록)만 항목 자리다.
+	jsonWrappedID
+)
+
+// jsonRole은 객체·배열이 항목 자리를 정하는 데서 맡는 역할이다.
+type jsonRole uint8
+
+const (
+	jsonOtherRole jsonRole = iota
+	jsonRootObject
+	jsonRootArray
+	jsonWrapperArray
+	jsonOwnItem
+	jsonWrappedItem
+)
+
+// jsonObjectValuesAt은 값이 항목 자신의 id 칸에 있는지(jsonIDPosition)도 넘기고, 최상위 객체에 id 칸이 있었는지 돌려준다.
+func jsonObjectValuesAt(body []byte, add func([]byte, jsonIDPosition) bool, cut func([]byte), trackID bool) (rootID bool) {
+	type frame struct {
+		object, expectKey bool
+		role              jsonRole
+		// keyPos는 객체의 지금 키 자리, arrayPos는 id 칸 값인 배열의 원소 자리다.
+		keyPos, arrayPos jsonIDPosition
+	}
 	var stack []frame
 	valueDone := func() {
 		if n := len(stack); n > 0 && stack[n-1].object {
 			stack[n-1].expectKey = true
 		}
 	}
-	atID := func() bool {
+	atID := func() jsonIDPosition {
 		if !trackID || len(stack) == 0 {
-			return false
+			return jsonNotID
 		}
 		p := stack[len(stack)-1]
-		return p.object && p.keyID || !p.object && p.arrayID
+		if p.object {
+			return p.keyPos
+		}
+		return p.arrayPos
+	}
+	// childRole은 새로 여는 객체·배열의 역할이다. id 칸 값으로 연 것은 항목 자리를 만들지 않는다.
+	childRole := func(open byte, parentPos jsonIDPosition) jsonRole {
+		n := len(stack)
+		if n == 0 {
+			if open == '{' {
+				return jsonRootObject
+			}
+			return jsonRootArray
+		}
+		if parentPos != jsonNotID {
+			return jsonOtherRole
+		}
+		switch p := stack[n-1].role; {
+		case p == jsonRootObject && open == '[':
+			return jsonWrapperArray
+		case p == jsonRootArray && open == '{':
+			return jsonOwnItem
+		case p == jsonWrapperArray && open == '{':
+			return jsonWrappedItem
+		}
+		return jsonOtherRole
 	}
 	limit := min(len(body), MaxObjectValueScanBytes)
 	for i := 0; i < limit; {
 		switch c := body[i]; {
 		case c == '{' || c == '[':
-			parentID := atID()
+			parentPos := atID()
+			role := childRole(c, parentPos)
 			valueDone()
-			stack = append(stack, frame{object: c == '{', expectKey: c == '{', arrayID: c == '[' && parentID})
+			f := frame{object: c == '{', expectKey: c == '{', role: role}
+			if c == '[' {
+				f.arrayPos = parentPos
+			}
+			stack = append(stack, f)
 			i++
 		case c == '}' || c == ']':
 			if len(stack) > 0 {
@@ -1395,7 +1466,7 @@ func jsonObjectValuesAt(body []byte, add func([]byte, bool) bool, cut func([]byt
 				end++
 			}
 			if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].expectKey {
-				stack[n-1].keyID = false
+				stack[n-1].keyPos = jsonNotID
 				if trackID && end < limit && end-i <= MaxObjectValueBytes+1 {
 					key := string(body[i+1 : end])
 					if escaped {
@@ -1404,7 +1475,16 @@ func jsonObjectValuesAt(body []byte, add func([]byte, bool) bool, cut func([]byt
 							key = decoded
 						}
 					}
-					stack[n-1].keyID = numericIDField(key)
+					if ownIDField(key) {
+						switch stack[n-1].role {
+						case jsonRootObject:
+							stack[n-1].keyPos, rootID = jsonOwnID, true
+						case jsonOwnItem:
+							stack[n-1].keyPos = jsonOwnID
+						case jsonWrappedItem:
+							stack[n-1].keyPos = jsonWrappedID
+						}
+					}
 				}
 				stack[n-1].expectKey = false
 				i = end + 1
@@ -1464,6 +1544,7 @@ func jsonObjectValuesAt(body []byte, add func([]byte, bool) bool, cut func([]byt
 			i++
 		}
 	}
+	return rootID
 }
 
 func containsString(list []string, s string) bool {
