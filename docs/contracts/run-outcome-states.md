@@ -70,7 +70,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 | 칸 | 있는 `state` | 값 | 규칙 |
 |---|---|---|---|
 | `outcome` | `completed` | `complete` · `partial` · `no_intents` | 아래 대조식. |
-| `closing_reason` | `completed` (없을 수 있음) | `budget_limited` | Planner 라운드·도구 호출·intent 재실행 상한, 승인 모델 예산, E② 승인 요청 예산 또는 회차 실행 시간(3.5)에 닿아 새 작업 없이 마감했다. 찾은 후보·근거는 보존한다. |
+| `closing_reason` | `completed` (없을 수 있음) | `budget_limited` · `target_unresponsive` | `budget_limited`: Planner 라운드·도구 호출·intent 재실행 상한, 승인 모델 예산, E② 승인 요청 예산 또는 회차 실행 시간(3.5)에 닿아 새 작업 없이 마감했다. `target_unresponsive`: 대상이 응답을 멈춰 E②가 새 송신을 멈추고 마감했다(3.7). 둘 다 찾은 후보·근거는 보존하고, 취약점 없음이 아니다. |
 | `intent_outcomes` | `completed` · `cancelled` | `{done, policy_limited, incomplete, unknown, stopped, goal_met}` 정수 | 위 2절 투영의 개수. 모두 0 이상. `goal_met`은 이 칸이 생기기 전 기록에는 없고 0으로 읽는다. `cancelled`에서는 "끝난 것·끊긴 것"을 보이는 데 쓴다(#429 이경준 제안). |
 | `diagnostic_log_incomplete` | `completed` | 참·거짓 | 진단 로그 기록 실패·관찰 불완전(C10). `reason_code`에 넣던 경고를 여기로 옮긴다(#418 이경준 지적: 다른 사유가 있으면 경고가 덮였다). |
 | `account_auth` | 인증 준비가 끝난 뒤의 `running` · `stopping`, 그리고 `completed` · `cancelled` · `failed` (시험 계정을 결속한 실행만, 2026-11-25부터 실행 중에도) | 라벨 → `authenticated` · `login_failed` · `session_not_found` · `result_unknown` · `not_sent` | 계정별 인증 상태(C14 결정 3, S08). 실행 중에는 확정 단계와 같은 기준(인증 준비 결과에 지금 회차 세션 결속을 덮은 값, 3.4)으로 바뀌고, 끝난 상태는 마지막으로 실은 값이다. 계정별 마지막 변경 시각은 `account_auth_updated_at`(라벨 → UTC 시각, 키가 같음)이다. 라벨은 계정 등록 라벨(소문자·숫자·`_`·`-`, 사용자명 원문 아님), 값은 결과뿐이고 자격·세션 값은 없다. 1…16개. 인증 준비가 없던 실행(계정 미결속, 그리고 지금은 외부 API 실행 — 사전 공지·승인 동의 칸이 생기기 전까지 결속하지 않음)에는 칸이 없다. 받는 쪽은 모드로 거부하지 않는다(동의 칸이 생기면 외부 API 실행에도 실림). 아래 3.4. |
@@ -86,7 +86,7 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 
 - `no_intents`는 실행이 끝날 때(3.6의 끝나는 길: 실행 상한·목표 달성 선언) 그때까지 intent가 0이면 판정한다. 빈 계획 한 번으로는 판정하지 않는다. 그래서 보통 `no_intents` + `budget_limited`다(시간 상한까지 계획한 작업이 없었음, 또는 첫 계획을 세우기 전에 모델 예산에 닿음). 뜻은 "상한까지 계획한 작업이 없음, 검사 안 함"이다. Planner가 작업 없이 목표 달성을 선언한 경우만 `closing_reason` 없이 `no_intents`다.
 
-- 결정안은 `no_intents`를 마감 사유로 적었다. intent가 없으면 `complete`·`partial` 어느 쪽도 맞지 않아서 `outcome` 값으로 둔다. `closing_reason`은 `budget_limited` 하나로 시작한다.
+- 결정안은 `no_intents`를 마감 사유로 적었다. intent가 없으면 `complete`·`partial` 어느 쪽도 맞지 않아서 `outcome` 값으로 둔다. `closing_reason`은 `budget_limited` 하나로 시작했고, 2026-12-10에 `target_unresponsive`를 더했다(3.7).
 - `budget_limited`와 `outcome`은 따로다. 상한에 닿았어도 시작한 intent가 모두 `done`이면 `complete` + `budget_limited`다(상한 때문에 더 못 했다는 뜻은 `closing_reason`이 말한다).
 - 회차 실행 시간(`Budget.DurationSeconds`)도 실행 상한이다. 시간에 닿으면 `budget_limited`로 마감한다(3.5, 열린 항목 1 결정).
 - 위 표의 "있는 `state`" 밖에서 새 칸이 오면 받는 쪽은 거부한다.
@@ -127,16 +127,28 @@ intent 결과는 **그래프의 지금 상태에서 계산하는 투영**이다.
 - **목표 달성 선언**(Planner `prove_goal`로 모든 목표 달성·`goal_met`, C26): `closing_reason` 없음. 엔진이 아는 `open`·`running` intent가 남아 있으면 목표가 다 met이어도 작업을 끝내지 않고 그 intent를 취소하지 않는다. 다 끝나면 목표 없음 분기가 작업을 `done`으로 마감한다(사용자 결정 2026-12-03, 12/3 최종 체인에서 세 대상 모두 약한 근거로 열린 intent를 남긴 채 complete). Planner 할 일 메모(TodoWrite)는 보지 않는다.
 - **목표 결론**(사용자 결정 2026-12-06): 목표가 모두 `met` 또는 `abandoned`(미결)이면 목표 달성 선언과 같이 끝낸다. `abandoned`는 모델 직접 로그인 회차에서 등록 계정이 잠겨 이룰 수 없게 된 인가 목표를 프로그램이 닫은 것이다(model-login-attempts.md §5-1). 미결은 판단 불가이지 "취약점 없음"이 아니다. 실행 결과(`outcome`·`intent_outcomes`)는 바뀌지 않는다. 목표 결론은 진단 로그 `run_summary` `goals`와 보고서 목표 줄에 따로 싣는다.
 - **실행 상한**: Planner 라운드·도구 호출 상한, 승인 모델 예산, E② 승인 요청 예산, 회차 실행 시간(3.5). `closing_reason: budget_limited`.
+- **대상 무응답**: E②가 대상이 응답을 멈췄다고 보고 새 송신을 멈춤(3.7). `closing_reason: target_unresponsive`.
 
 Planner가 새 작업 없이 계획을 끝내도(빈 계획) 실행을 마감하지 않는다. Planner는 원본처럼 다음 알림(Worker 완료·발견)이나 심장박동(원본 최소 600초) 때 다시 계획한다. 운영자 중지·실패는 지금과 같다.
 
 - 이유: 원본 ARTEX와 같은 끝 규칙이다(보존 원칙). "마지막 작업 뒤 Planner가 한 번 계획했는데 남은 작업이 없으면 마감"하던 규칙(#304, 2026-11-07)은 근거 없이 들어갔고, O 회차 8번 중 2번 미완 의도를 남긴 이른 마감의 유력 후보였다.
 - 결과 판정(`outcome`·`intent_outcomes`)과 근거 대조는 바뀌지 않는다. 바뀌는 것은 마감하는 때뿐이다.
 
+### 3.7 대상 무응답 마감 (2026-12-10 사용자 결정)
+
+12/10 NodeGoat 3차에서 Worker의 긴 입력(파국적 정규식 역추적)으로 대상이 06:40부터 응답을 멈췄는데, 회차는 45분 동안 요청 35건을 더 보내며 헛돌았다. 대상이 멈춘 뒤의 송신은 탐지 성능에 보탬이 없고 실배포에서는 고객 서비스를 더 누른다. 그래서 대상이 연달아 응답하지 않으면 E②가 새 송신을 멈추고 회차를 마감한다.
+
+- **판정(E②)**: 대상에 전달했는데 응답을 받지 못한 요청(연결 뒤 요청 시간 상한·연결 끊김, 결과 불명)이, 사이에 받은 응답 하나 없이 서로 다른 Bash 호출 `max_unanswered_calls`개에 걸쳐 이어지면 멈춘다. 한 호출 안의 거듭된 무응답은 한 번만 센다. 응답을 하나라도 받으면(부분 응답 포함) 처음부터 다시 센다. 우리가 끊은 요청(호출자 취소·호출 기한·모델 단계 마감)과 보내지 않은 거부·연결 전 송신 실패는 세지 않는다. 정책 칸이 없거나 0이면 판정하지 않는다(이 칸 전 정책과 같은 지문). 제품 설치 기본값은 3이다(12/10까지 체인 8회차의 전달 뒤 무응답은 0건, NodeGoat 3차는 17개 호출에서 35건).
+- **멈춤(E②)**: 그 뒤 새 요청은 확정 단계를 포함해 보내지 않고 `target_unresponsive`로 거부해 감사에 남긴다. 이미 송신 중인 요청은 끊지 않고, 결과 불명 요청은 다시 보내지 않는다. 실행 자체는 감사·마감을 위해 열려 있다(`state: active`, 실행 보기의 `target_unresponsive: true`).
+- **마감(감독자)**: 실행 보기의 표시를 보면 시간 상한(3.5)과 같은 정리 순서를 켠다. 새 계획·새 intent를 멈추고, 진행 중 작업은 같은 유예 안에 마무리(후보 제출)하게 둔 뒤 끝나지 않으면 취소한다(`target_unresponsive_drain_timeout`). 결과는 `completed` + `closing_reason: target_unresponsive`이고 `outcome`은 intent 결과대로다(보통 `partial`). 진단 로그는 `stage_started`·`drain`·`target_unresponsive`, `run_summary` 사유 `target_unresponsive`다.
+- 시간 상한 마감이 먼저 시작됐으면 그 마감(`budget_limited`)을 그대로 두고, E②는 그때도 새 송신을 받지 않는다. 먼저 닿은 원인이 마감 사유다.
+- 대상이 죽어서 연결 자체가 거부되는 경우(연결 전 송신 실패)는 이 판정에 넣지 않는다. 그 경우는 지금처럼 호출 단위 송신 실패 상한(`max_transient`)이 그 호출만 막는다.
+
 ## 4. 화면 표시 원칙 (이경준, #411 리뷰)
 
 - `partial`: "일부 완료". 실패 색을 쓰지 않고, 남은 intent 수(`incomplete`·`unknown`·`stopped`)를 같이 보인다.
 - `budget_limited`: "예산 상한에서 마감". 찾은 후보는 보존된다고 보인다. 실패가 아니라 정상 종료 사유다(3.5·3.6: 빈 계획으로 마감하지 않으므로 시간 상한 마감이 흔하다). 실패·오류 색을 쓰지 않는다.
+- `target_unresponsive`: "대상 무응답으로 마감". 찾은 후보는 보존된다고 보인다. 취약점 없음이 아니다(2026-12-10, 문구는 이경준 확인 대기).
 - `no_intents`: "시도한 계획 없음(검사 안 함)". "발견 없음"과 다른 문구·색.
 - `complete`에 `policy_limited`가 있으면 "정책상 검증 안 됨" 건수를 따로 보인다(완료가 "전부 검사됨"으로 읽히지 않게).
 - `cancelled`: "중지됨". `intent_outcomes`가 있으면 "중지됨 · 끝난 n / 끊긴 m"을 보인다(없으면 개수 없이).

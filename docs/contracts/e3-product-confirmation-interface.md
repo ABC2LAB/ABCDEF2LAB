@@ -214,6 +214,7 @@ E②를 닫는 순서는 이렇다(사유별로 E②를 닫지 않는다).
 | 시간 상한(유예 안에 끝남) | completed, budget_limited | 감독자 마감 판정 | 확정 단계 뒤 감독자 | 돈다 |
 | 시간 상한 유예 초과 | completed, budget_limited | 유예 끝 취소(`time_budget_drain_timeout`) — 진행 중 모델 요청 끊김 | 확정 단계 뒤 감독자 | 돈다 |
 | 예산 소진·실행 상한(요청·도구·계획 라운드·모델 예산) | completed, budget_limited | 감독자 마감 판정 | 확정 단계 뒤 감독자 | 돈다 |
+| 대상 무응답(E②가 새 송신 멈춤, 2026-12-10) | completed, target_unresponsive | 감독자 마감 판정, 유예 끝 취소면 `target_unresponsive_drain_timeout` | 확정 단계 뒤 감독자 | 돈다. 단 E②가 확정 요청도 `target_unresponsive`로 보내지 않아 확정 근거 없이 끝난다 |
 | 자연 마감인데 E② 실행이 한 번도 없음(no_intents 등). 흐름 모드도 마지막 계획이 오류 없이 끝났고 의도가 0이면 이 줄이다(2026-11-22) | completed, no_intents 등 | — | — | 요청 없이 기록: 꺼진 회차는 실제 사유, 켜진 회차는 후보와 관계없이 `start_refused`/`e2_execution_unavailable`(2026-11-22 F12. 인증 준비를 하지 않았으니 계정 인증 결과 없음으로 끄지 않는다. `no_confirmation_candidates`는 어휘에 남아 있지만 지금 만들지 않는다) |
 | 흐름 모드에서 계획 호출이 실패해 의도가 0(진단 Worker가 한 번도 없음) | failed(감독 실패, 진단 로그 사유 `closure_workflow_not_ready`) | 취소 | 마감 정리 | 중지 기록(E② 실행이 없으면 `start_refused`/`e2_execution_unavailable`). 모델 고장을 '시도한 계획 없음'으로 숨기지 않는다 |
 | 운영자 중지(요청 승인 중지 API) | cancelled | 중지 | 중지 경로 | 중지 기록 `interrupted`. 단 첫 E② 실행 전에 중지됐으면(lease_missing) `start_refused`/`e2_execution_unavailable`이다. 회차가 운영자 중지라는 것은 회차 상태(cancelled)에 남는다 |
