@@ -24,6 +24,8 @@ type productFollowupPrepared struct {
 	methods     map[string]learnedlogin.Method
 	allowMethod func(string, string) bool
 	stored      db.FollowupPlan
+	// methodFrom은 형제 검증 방법을 빌린 계정의 출처 계정 라벨이다(진단 로그 표시용, 계획 해시에는 방법 해시만 들어간다).
+	methodFrom map[string]string
 }
 
 // 계획 단계 거절 단계(서버 로그용). 같은 사유를 내는 검사가 여럿이라 어느 검사에서 거절했는지 이 이름으로 가른다. 원본 읽기·
@@ -135,12 +137,13 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	}
 	methods := make(map[string]learnedlogin.Method)
 	methodDigests := make(map[string]string)
+	methodFrom := make(map[string]string)
 	for _, plan := range plans {
 		for _, label := range []string{plan.OwnerLabel, plan.CrossLabel} {
 			if _, already := methods[label]; already {
 				continue
 			}
-			learned, reason, err := l.productRegistry.verifiedFollowupLoginMethod(target.ID, label, target.Revision, accounts[label])
+			learned, from, reason, err := l.productRegistry.followupLoginMethod(target.ID, label, target.Revision, accounts[label])
 			if err != nil || reason != "" || learned.Method.Validate() != "" {
 				if reason == "" {
 					reason = followup.ReasonLoginMethodUnverified
@@ -153,6 +156,9 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 			}
 			methods[label] = method
 			methodDigests[label] = method.Digest()
+			if from != "" {
+				methodFrom[label] = from
+			}
 		}
 	}
 	now := time.Now().UTC()
@@ -175,7 +181,7 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 	if planDigest == "" || scopeDigest == "" {
 		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepPlanDigest)
 	}
-	return productFollowupPrepared{plans: plans, methods: methods, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
+	return productFollowupPrepared{plans: plans, methods: methods, methodFrom: methodFrom, allowMethod: allows, stored: db.FollowupPlan{Digest: planDigest, ScopeDigest: scopeDigest,
 		MaxRequests: budget.MaxRequests, RequestTimeoutMS: 10000, ExpiresAt: expires}}, ""
 }
 

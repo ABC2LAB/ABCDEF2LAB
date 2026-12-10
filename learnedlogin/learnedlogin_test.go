@@ -158,6 +158,50 @@ func TestSelectRejectsTamperedOrUnreproducibleAttempts(t *testing.T) {
 	}
 }
 
+// method_from(빌린 형제 검증 방법의 출처 라벨, 민준 #1270 조건 3)은 프로그램 확정 단계 로그인에만, 자기와 다른 라벨로만 읽는다.
+// 같은 시도의 다음 행이 출처를 바꾸면 섞인 기록이다(고정 칸).
+func TestParseRowsMethodFromOnlyOnProgramConfirmation(t *testing.T) {
+	borrowed := succeededRow("confirmation-1", "admin-v")
+	borrowed.Stage, borrowed.Actor, borrowed.MethodFrom = StageConfirmation, ActorProgram, "tester-a"
+	parse := func(rows ...Row) error {
+		var raw []byte
+		for _, r := range rows {
+			line, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = append(append(raw, line...), '\n')
+		}
+		_, _, err := ParseRows(raw)
+		return err
+	}
+	if err := parse(borrowed); err != nil {
+		t.Fatalf("borrowed program confirmation row rejected: %v", err)
+	}
+	// 옛 기록에는 method_from 칸이 없다. 새 판독기도 그 행을 그대로 받아야 한다.
+	old := succeededRow("diagnosis-1", "tester-a")
+	oldJSON, err := json.Marshal(old)
+	if err != nil || strings.Contains(string(oldJSON), `"method_from"`) || parse(old) != nil {
+		t.Fatalf("old login row rejected or method_from written: %v %s", err, oldJSON)
+	}
+	for name, mutate := range map[string]func(*Row){
+		"model":       func(r *Row) { r.Actor = ActorModel },
+		"diagnosis":   func(r *Row) { r.Stage = StageDiagnosis },
+		"self source": func(r *Row) { r.MethodFrom = r.AccountLabel },
+	} {
+		bad := borrowed
+		mutate(&bad)
+		if parse(bad) == nil {
+			t.Fatalf("%s: method_from accepted", name)
+		}
+	}
+	changed := borrowed
+	changed.MethodFrom = "tester-b"
+	if fixedFieldsEqual(borrowed, changed) || !fixedFieldsEqual(borrowed, borrowed) {
+		t.Fatal("method_from is not a fixed field of one attempt")
+	}
+}
+
 func TestParseRowsRejectsMalformedAndOversizedLines(t *testing.T) {
 	good, _ := json.Marshal(succeededRow("diagnosis-1", "acct-a"))
 	raw := strings.Join([]string{"not json", `{"schema":"jindo.login-attempt/v1","attempt_ref":"x"} trailing`, string(good), ""}, "\n")

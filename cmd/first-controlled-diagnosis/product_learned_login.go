@@ -293,8 +293,9 @@ type productProgramLogin struct {
 	row     learnedlogin.Row
 	// contrastProbes는 이 시도 동안 보낸 대조 요청 수다.
 	contrastProbes int
-	// borrowed는 형제 계정의 verified 방법을 빌린 시도다. 성공해도 verified 줄을 쓰지 않는다.
-	borrowed bool
+	// from은 형제 계정의 verified 방법을 빌린 시도일 때 그 계정 라벨이다(자기 방법이면 빈 값). 빌린 시도는 성공해도
+	// verified 줄을 쓰지 않고, 시도 행(method_from)과 진단 로그(login_method_from)에 빌린 방법으로 따로 남는다.
+	from string
 }
 
 // newProductLearnedLogin은 회차 기록과 실행 정책에서 다시 로그인할 때 필요한 제한을 모은다.
@@ -406,7 +407,10 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 		log.Printf("[e3-confirmation] 회차 %s 배운 방법으로 다시 로그인 차단: %s", ll.jobID, refusal)
 		return 0
 	}
-	borrowed := strings.HasPrefix(source, productSiblingLoginSource+":")
+	from, borrowed := strings.CutPrefix(source, productSiblingLoginSource+":")
+	if !borrowed {
+		from = ""
+	}
 	if borrowed && ll.borrowedFailed(label, plan.Method) {
 		log.Printf("[e3-confirmation] 회차 %s 빌린 로그인 방법이 이 회차에 이미 실패해 다시 보내지 않음", ll.jobID)
 		return 0
@@ -426,10 +430,10 @@ func (ll *productLearnedLogin) relogin(ctx context.Context, label string, learne
 		}
 	}
 	res := learned.LearnedRelogin(ctx, server.E2HTTPLearnedLoginRequest{Label: label, Method: plan.Method, PriorFailures: ll.failureGuardCopy(),
-		MaxFailures: productLearnedLoginMaxFailures})
+		MaxFailures: productLearnedLoginMaxFailures, MethodFrom: from})
 	requests += res.Requests
 	log.Printf("[e3-confirmation] 회차 %s 확정 전 다시 로그인(배운 방법·%s): %s %s 요청 %d", ll.jobID, source, res.Result, res.Reason, res.Requests)
-	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes, borrowed: borrowed}
+	attempt := &productProgramLogin{learned: plan, result: res, contrastProbes: probes, from: from}
 	attempt.row = ll.programRow(label, attempt)
 	ll.mu.Lock()
 	ll.attempts[label] = attempt
@@ -523,7 +527,7 @@ func (ll *productLearnedLogin) programRow(label string, a *productProgramLogin) 
 		OtherFields: append([]string{}, m.OtherFields...), FieldsFromResponse: append([]string{}, m.FieldsFromResponse...),
 		Status: res.Status, RedirectPath: res.RedirectPath, LoginFormReturned: res.LoginFormReturned, SessionSource: learnedlogin.SourceNone,
 		SessionNames: []string{}, SessionSeenAnonymous: []string{}, Followup: learnedlogin.FollowupNone, ContrastProbes: a.contrastProbes,
-		ConsecutiveFailures: prior}
+		ConsecutiveFailures: prior, MethodFrom: a.from}
 	switch res.Transport {
 	case learnedlogin.TransportSent:
 		row.Transport, row.TransportRef = learnedlogin.TransportSent, res.TransportRef
@@ -635,7 +639,7 @@ func (ll *productLearnedLogin) finish(bindingRef func(label string) string, acce
 	// verified 줄의 at은 성공을 판정한 시각이다(계약 §6-1-2). 행의 at(로그인을 보낸 시각)과 다르다.
 	judged := time.Now().UTC()
 	for label, a := range verified {
-		if a.borrowed {
+		if a.from != "" {
 			// 빌린 방법은 이 계정의 learned가 아니고, 그 verified를 세운 자격은 형제 계정의 것이라 남기지 않는다.
 			log.Printf("[e3-confirmation] 회차 %s 형제 방법 로그인 성공은 검증 기록으로 남기지 않음", ll.jobID)
 			continue

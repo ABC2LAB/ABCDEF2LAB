@@ -104,6 +104,9 @@ type Event struct {
 	GoalClass string `json:"goal_class,omitempty"`
 	// Goals는 회차 목표의 결론별 수다(supervisor run_summary). 목표를 못 읽었으면 싣지 않는다.
 	Goals *GoalSummary `json:"goals,omitempty"`
+	// LoginMethodFrom은 account_auth_checked가 형제 검증 방법을 빌린 로그인일 때 그 방법을 verified로 세운 계정 라벨이다
+	// (계약 model-login-attempts §6-2). 다른 이벤트에는 없다.
+	LoginMethodFrom string `json:"login_method_from,omitempty"`
 }
 
 // GoalSummary는 회차 목표를 결론별로 센 것이다. 달성(met)은 계획자(모델) 판단이고, 미결(unresolved)은 프로그램이 이룰 수
@@ -392,7 +395,8 @@ func (l *Logger) Close() error {
 	return l.err
 }
 func valid(e Event) bool {
-	return allowed(responseChecks, e.ResponseCheck, true) && allowed(finishReasons, e.FinishReason, true) && allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.CacheReadInputTokens >= 0 && e.UncachedInputTokens >= 0 &&
+	return allowed(responseChecks, e.ResponseCheck, true) && allowed(finishReasons, e.FinishReason, true) && allowed(components, e.Component, false) && allowed(events, e.Event, false) && allowed(stages, e.Stage, true) && allowed(statuses, e.Status, true) && allowed(reasons, e.ReasonCode, true) && allowed(tools, e.Tool, true) && allowed(roles, e.Role, true) && allowed(models, e.Model, true) && allowed(providers, e.Provider, true) && allowed(protectedKinds, e.ProtectedKind, true) && allowed(levels, e.Level, true) && e.CandidateID >= 0 && len(e.AttemptRef) <= maxReferenceBytes && validAccountLabel(e.AccountLabel) && (e.AccountLabel == "") == (e.Event != "account_auth_checked") &&
+		validAccountLabel(e.LoginMethodFrom) && (e.LoginMethodFrom == "" || e.Event == "account_auth_checked" && e.LoginMethodFrom != e.AccountLabel) && e.TaskID >= 0 && e.IntentID >= 0 && e.DurationMS >= 0 && e.Count >= 0 && e.HTTPStatus >= 0 && e.HTTPStatus <= 599 && e.RetryAfterMS >= 0 && ProviderNameText(e.ProviderName) == e.ProviderName && ProviderErrorText(e.ProviderError) == e.ProviderError && e.InputTokens >= 0 && e.OutputTokens >= 0 && e.CacheReadInputTokens >= 0 && e.UncachedInputTokens >= 0 &&
 		(e.CacheReadInputTokens == 0 && e.UncachedInputTokens == 0 || e.CacheReadInputTokens+e.UncachedInputTokens == e.InputTokens) && e.ReservedTokens >= 0 && finite(e.ReservedCostUSD) && finite(e.ReportedCostUSD) && e.TargetRequests >= 0 && e.Approved >= 0 && e.Denied >= 0 && e.Blocked >= 0 && e.Candidates >= 0 && e.ReservedInputTokens >= 0 && e.ReservedOutputTokens >= 0 && e.ReservedCostMicros >= 0 && e.CostMicros >= 0 && len(e.ModelRef) <= maxReferenceBytes && len(e.ProviderRef) <= maxReferenceBytes && len(e.RunRef) <= maxReferenceBytes && len(e.CallRef) <= maxReferenceBytes && validResponseShape(e.ResponseShape) && allowed(goalClasses, e.GoalClass, true) && validGoalSummary(e.Goals)
 }
 func validAccountLabel(label string) bool                    { return label == "" || accountLabel.MatchString(label) }

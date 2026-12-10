@@ -104,6 +104,25 @@ func TestFollowupReadStepMarksE2BudgetDenial(t *testing.T) {
 	})
 }
 
+// 이행점검 로그인은 빌린 형제 검증 방법의 출처 라벨을 그 계정 요청에만 실어 진단 로그에 빌린 방법으로 남긴다(민준 #1270 조건 3).
+func TestFollowupLoginCarriesBorrowedMethodSource(t *testing.T) {
+	store := newE2HTTPSessionStore(nil, "run", nil)
+	var got []E2HTTPLearnedLoginRequest
+	store.learned = func(_ context.Context, req E2HTTPLearnedLoginRequest) (E2HTTPLearnedLoginResult, http.Header) {
+		got = append(got, req)
+		return E2HTTPLearnedLoginResult{Result: E2HTTPAuthLoginFailed, Reason: learnedlogin.ReasonRejected, Transport: learnedlogin.TransportSent}, nil
+	}
+	p := budgetPlan()
+	method := budgetLearnedMethod(t)
+	methods := map[string]learnedlogin.Method{p.OwnerLabel: method, p.CrossLabel: method}
+	auth := prepareRemediationFollowupAuth(t.Context(), &E2HTTPRunOptions{sessionStore: store}, p, methods,
+		map[string]string{p.OwnerLabel: "acct-z"}, []byte("followup-key"))
+	if auth.ownerLogin == followup.LoginOK || len(got) != 1 || got[0].Label != p.OwnerLabel || got[0].MethodFrom != "acct-z" ||
+		got[0].Method.Digest() != method.Digest() {
+		t.Fatalf("borrowed followup login request %+v (auth %+v)", got, auth)
+	}
+}
+
 // 학습 로그인 다시 로그인이 E② 예산·시도 상한으로 거부되면 그 조치는 계정 로그인 실패가 아니라 예산 소진이다.
 func TestFollowupLoginBudgetDenialJudgedBudgetExhausted(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -122,7 +141,7 @@ func TestFollowupLoginBudgetDenialJudgedBudgetExhausted(t *testing.T) {
 			p := budgetPlan()
 			method := budgetLearnedMethod(t)
 			methods := map[string]learnedlogin.Method{p.OwnerLabel: method, p.CrossLabel: method}
-			auth := prepareRemediationFollowupAuth(t.Context(), lease, p, methods, []byte("followup-key"))
+			auth := prepareRemediationFollowupAuth(t.Context(), lease, p, methods, nil, []byte("followup-key"))
 			if auth.unknown || auth.ownerLogin == followup.LoginOK {
 				t.Fatalf("로그인 %+v", auth)
 			}

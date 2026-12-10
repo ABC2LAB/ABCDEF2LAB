@@ -205,7 +205,7 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	options := candidateLLMStartOptions(launch)
 	options.Supervisor = guard
 	options.Hooks = server.FirstDiagnosisHTTPHooks{HostSocket: launch.E2HostSocket, CheckAuthority: func() error { return checkCurrent(hard) }}
-	results, err := server.ExecuteRemediationFollowup(hard, manager, options, actual.TaskID, l.productTarget.Target.Origin, prepared.plans, prepared.methods)
+	results, err := server.ExecuteRemediationFollowup(hard, manager, options, actual.TaskID, l.productTarget.Target.Origin, prepared.plans, prepared.methods, prepared.methodFrom)
 	if err != nil {
 		return errPreparation
 	}
