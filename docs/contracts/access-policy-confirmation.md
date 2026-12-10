@@ -104,6 +104,21 @@
     - 한계: 이 사유는 "등록된 시험 계정 세션으로 다른 계정 값을 실은 요청이 없음"까지만 말한다. 세션 없는 요청이나 등록 계정이
       아닌 토큰 요청의 URL에 등록 계정의 객체 값이 실려 있어도 E②가 대조하지 않으므로 이 사유가 붙는다.
     - 이 칸이 생기기 전 회차는 지금처럼 `observation_unavailable`로 남는다.
+  - 기능 수준 후보도 못 고른 까닭 두 가지를 따로 남긴다(2026-12-09, 12/9 crAPI 후보 47·106 모양): 위 기능 수준 고르기를 할 수
+    있었던 호출(요청 둘 이상, 관찰이 잘리지 않음, 호출 참조 중복 없음, 객체 수준 후보 없음, 기능 수준 후보 정확히 하나, 주장 있음)에서
+    근거 시도를 못 고르면 회차 끝 기록의 후보 평가에 `function_claim`을 싣는다. 주장과 같은 요청은 메서드가 같고 E②가 기록한 실제
+    경로(`request_path`)나 질의를 뺀 비교용 경로(`request_compare_path`)가 주장 경로와 글자 그대로 같은 요청이다.
+    - `absent` → 상태 `function_claim_absent`: 주장 메서드인 요청이 모두 경로를 기록했고 그 어느 것도 주장 경로가 아니다(주장한
+      요청이 그 호출에 없음).
+    - `unsuccessful` → 상태 `function_claim_unsuccessful`: 주장과 같은 요청이 있고, 그 모두가 등록 시험 계정에 귀속되고 로그인
+      시도가 아니며 전송·응답이 끝난 **4xx**다(401·403·404 등 — 그 계정의 거부 응답을 관찰함).
+    - 모르면 지금처럼 `observation_unavailable`: 주장 메서드인데 E②가 경로를 기록하지 못한 요청(보내지 않음·보호 값이 든 경로·
+      길이 초과)이 있음, 주장과 같은 요청 가운데 로그인 시도·보내지 않은 것·응답이 안 끝난 것·3xx·5xx·계정에 귀속되지 않은
+      요청이 하나라도 있음, 주장과 같은 2xx가 있는데 못 고름(귀속 없음·URL 둘 이상 — 성공은 했으므로 위 두 까닭이 아님).
+    - 둘 다 정책을 묻지 않고 검증 경로도 열지 않는 수동 검토다(`missing`: `policy_unresolved`, `followup_review_not_available`).
+      '오탐'·'취약점 없음'이 아니다: 모델이 주장한 성공 근거가 그 호출 기록에 없다는 것까지만 말한다.
+    - `cross_account_reference`와 함께 붙지 않는다(둘이 함께 있으면 기록 손상). 원본 관찰이 있으면 쓰지 않는다. 이 칸이 생기기
+      전 회차는 지금처럼 `observation_unavailable`로 남는다.
   - 짝 기록만으로 고르지 않는다: 한 호출이 자원 X·Y를 읽고 짝이 X에만 있는데 후보가 Y를 말하면 X의 결과가 Y 후보에 붙는다(Y는
     Y 자기 요청을 주장 요청으로 고를 수 있다). 주장과 글자 그대로 같은 요청이 없으면 주장만으로 고르지 않는다.
   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장하지 않는다(저장 관찰은 호출당
@@ -150,7 +165,8 @@
 
 `GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
 `jindo.candidate-access-policy/v1`) → `status`:
-`not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
+`function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과

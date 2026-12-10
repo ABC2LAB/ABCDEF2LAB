@@ -29,10 +29,20 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   observation_unavailable: "검토 필요",
   // 다른 계정 참조 근거가 없어 자동 검증 경로가 없는 객체 수준 후보(재상 문구 확정 12/09)
   cross_account_reference_absent: "수동 검토",
+  // 주장한 기능 요청이 없거나 성공하지 않아 자동 검증 경로가 없는 기능 수준 후보(같은 수동 검토 딱지)
+  function_claim_absent: "수동 검토",
+  function_claim_unsuccessful: "수동 검토",
   policy_needed: "정책 확인 필요",
   policy_unknown: "정책 미확인 · 취약 의심",
   policy_available: "정책 확인됨",
 };
+
+// 자동 검증 경로가 없어 질문 없이 수동 검토로 두는 상태(원본 관찰 없음이 정상이라 '실제 관찰' 줄을 그리지 않음)
+const MANUAL_REVIEW_STATUSES: ReadonlySet<CandidateAccessPolicy["status"]> = new Set([
+  "cross_account_reference_absent",
+  "function_claim_absent",
+  "function_claim_unsuccessful",
+]);
 
 const ROLE_TEXT = { member: "일반 회원", admin: "관리자" } as const;
 
@@ -142,8 +152,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
 
   const chosen = v.policy ? ACCESS_POLICY_CHOICES[kind].find(([c]) => c === v.policy?.choice)?.[1] : null;
   // 다른 계정 참조 없음(수동 검토)은 원본 관찰이 없어도 '실제 관찰' 줄을 그리지 않고 머리줄 딱지만 보인다(재상 문구 확정 12/09).
-  // 한계(등록된 시험 계정 세션으로 실은 다른 계정 값만 대조)는 계약 문서에 둔다.
-  const showObservation = o != null || v.status !== "cross_account_reference_absent";
+  // 한계(등록된 시험 계정 세션으로 실은 다른 계정 값만 대조)는 계약 문서에 둔다. 기능 수준 후보의 주장 요청 없음·성공 안 함도 같다.
+  const showObservation = o != null || !MANUAL_REVIEW_STATUSES.has(v.status);
   return (
     <Isec>
       <section className={s.brr} aria-label="권한 정책 확인">

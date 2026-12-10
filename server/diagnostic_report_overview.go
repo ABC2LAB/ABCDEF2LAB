@@ -91,8 +91,13 @@ func readDiagnosticRun(ctx context.Context, tx *sql.Tx, task int64) (*report.Dia
 				record.Verification.Version != diagnosisVerificationSelected || row.Result.Reason != "selected_verification_required") {
 				return nil, ErrFirstDiagnosisOutcome
 			}
+			// 주장 요청 까닭 기록도 같은 자리에만, 정한 값 가운데 하나로 붙는다. 다른 계정 참조 없음과 함께 붙으면 기록 손상이다.
+			if row.FunctionClaim != "" && (!validFunctionClaimRecord(row.FunctionClaim) || row.CrossAccountReference != "" ||
+				record.Verification.Version != diagnosisVerificationSelected || row.Result.Reason != "selected_verification_required") {
+				return nil, ErrFirstDiagnosisOutcome
+			}
 			run.CandidateAssessments = append(run.CandidateAssessments, report.CandidateAssessment{StoredReviewUnavailable: row.StoredReviewUnavailable, CandidateID: row.CandidateID, EvidenceDigest: row.EvidenceDigest, Status: row.Result.Status, Reason: row.Result.Reason, AttemptRefs: append([]string(nil), row.Result.Attempts...), Sources: append([]candidateverify.SourceV2(nil), row.Result.Sources...),
-				CrossAccountReferenceAbsent: row.CrossAccountReference == crossAccountReferenceAbsent})
+				CrossAccountReferenceAbsent: row.CrossAccountReference == crossAccountReferenceAbsent, FunctionClaimUnavailable: row.FunctionClaim})
 		}
 	}
 	return run, nil

@@ -165,6 +165,13 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			{Sequence: 110, AttemptRef: "attempt-110", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
 			{Sequence: 111, AttemptRef: "attempt-111", Method: "GET", StatusCode: 404, RequestAccountRef: accountB, RequestURLDigest: adminURL},
 		})
+	// crAPI 후보 47 모양(합성): 기능 수준 후보가 주장한 기능 요청이 그 호출에 없다(로그인과 다른 조회뿐). 원본이 없고 까닭은
+	// '주장 요청 없음'이다.
+	functionAbsentID, functionAbsentCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindFunction, "call-admin-absent",
+		"BFLA (Broken Function Level Authorization)", adminPath, paths, []e2proxy.HTTPObservation{
+			{Sequence: 115, AttemptRef: "attempt-115", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
+			{Sequence: 116, AttemptRef: "attempt-116", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+		})
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
 	// 시험 대상의 선언 객체 조회 틀(책 하나 조회): 짝 없는 책 경로 주장만 주장 요청으로 고른다(/me 등 틀 밖 주장은 고르지 않음).
@@ -174,7 +181,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := supervisor.saveRunRecord(t.Context(), s.m.pg.DB, taskID, state, nil, nil,
-		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall, functionCall, functionFailedCall}); err != nil {
+		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall, functionCall, functionFailedCall, functionAbsentCall}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(id int64) CandidateAccessObservation {
@@ -195,9 +202,24 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	}
 	for name, id := range map[string]int64{"pair": pairID, "same call other type": sameCallID, "no pair (unattributed POST)": noPairID,
 		"two object candidates": sharedFirstID, "wrong resource": wrongResourceID, "unclaimed": unclaimedID, "other type": otherID,
-		"function level": functionID, "function level failed": functionFailedID} {
+		"function level": functionID, "function level failed": functionFailedID, "function level absent": functionAbsentID} {
 		if read(id).CrossAccountReferenceAbsent {
 			t.Errorf("%s: 다른 계정 참조 없음이 붙음", name)
+		}
+	}
+	// 기능 수준 후보의 '주장 요청' 까닭은 후보 106 모양(404뿐)에 unsuccessful, 후보 47 모양(주장 요청 없음)에 absent로만 붙는다.
+	// 원본을 고른 기능 수준 후보, 객체 수준·그 밖 유형 후보에는 붙지 않는다.
+	if got := read(functionFailedID); got.Original != nil || got.FunctionClaimUnavailable != candidateverify.FunctionClaimUnsuccessful {
+		t.Fatalf("후보 106 모양: 원본 %+v, 까닭 %q", got.Original, got.FunctionClaimUnavailable)
+	}
+	if got := read(functionAbsentID); got.Original != nil || got.FunctionClaimUnavailable != candidateverify.FunctionClaimAbsent {
+		t.Fatalf("후보 47 모양: 원본 %+v, 까닭 %q", got.Original, got.FunctionClaimUnavailable)
+	}
+	for name, id := range map[string]int64{"pair": pairID, "same call other type": sameCallID, "no pair (unattributed POST)": noPairID,
+		"two object candidates": sharedFirstID, "wrong resource": wrongResourceID, "unclaimed": unclaimedID, "other type": otherID,
+		"no cross reference": noReferenceID, "function level picked": functionID} {
+		if got := read(id).FunctionClaimUnavailable; got != "" {
+			t.Errorf("%s: 주장 요청 까닭 %q가 붙음", name, got)
 		}
 	}
 	if o := original(pairID); o == nil || o.Source.Observation.AttemptRef != "attempt-128" || o.EvidencePick != candidateverify.EvidencePickPair || o.EvidenceCandidateID != pairID ||
@@ -296,6 +318,28 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Errorf("원본 관찰이 있는 후보에 까닭 기록을 씀: 원본 %v, 없음 %v", got.Original != nil, got.CrossAccountReferenceAbsent)
 	}
 	write(saved)
+	// 기록 손상: '주장 요청' 칸도 정한 값으로, 근거를 기다리는 후보 행에만, 다른 계정 참조 없음과 따로 붙는다.
+	for name, edit := range map[string]func(row map[string]any){
+		"function claim unknown value":     func(row map[string]any) { row["function_claim"] = "maybe" },
+		"function claim not awaiting":      func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
+		"function claim beside cross mark": func(row map[string]any) { row["cross_account_reference"] = "absent" },
+	} {
+		editRow(name, functionFailedID, func(row map[string]any) {
+			if row["function_claim"] != candidateverify.FunctionClaimUnsuccessful {
+				t.Fatalf("회차 기록의 후보 106 모양 행: %+v", row)
+			}
+			edit(row)
+		})
+		if _, _, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, functionFailedID); err == nil {
+			t.Errorf("%s: 손상된 회차 기록을 받음", name)
+		}
+		write(saved)
+	}
+	editRow("function claim beside an original", functionID, func(row map[string]any) { row["function_claim"] = candidateverify.FunctionClaimAbsent })
+	if got := read(functionID); got.Original == nil || got.FunctionClaimUnavailable != "" {
+		t.Errorf("원본 관찰이 있는 기능 수준 후보에 까닭 기록을 씀: 원본 %v, 까닭 %q", got.Original != nil, got.FunctionClaimUnavailable)
+	}
+	write(saved)
 }
 
 // 회차가 '완료'여도 마감이 실패했으면 후보 평가는 run_not_completed다. 그 행에는 '다른 계정 참조 없음'을 붙이지 않는다 — 붙이면
@@ -316,13 +360,24 @@ func TestCrossAccountReferenceNotMarkedWhenClosureFailedPostgres(t *testing.T) {
 			{Sequence: 71, AttemptRef: "attempt-71", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
 			{Sequence: 72, AttemptRef: "attempt-72", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
 		})
+	// 기능 수준 후보 106 모양(주장 요청 404뿐)도 마감 실패 회차에는 '주장 요청' 까닭을 붙이지 않는다.
+	adminURL := strings.Repeat("7", 64)
+	functionID, functionCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindFunction, "call-admin-missing",
+		"BFLA (Broken Function Level Authorization)", "/admin/reports", map[string]string{meURL: "/me", adminURL: "/admin/reports"}, []e2proxy.HTTPObservation{
+			{Sequence: 110, AttemptRef: "attempt-110", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+			{Sequence: 111, AttemptRef: "attempt-111", Method: "GET", StatusCode: 404, RequestAccountRef: accountB, RequestURLDigest: adminURL},
+		})
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "failed", Outcome: "completed", ClosureFailed: true}
-	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, []e2runner.TrustedResult{call}); err != nil {
+	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID, state, nil, nil, nil, []e2runner.TrustedResult{call, functionCall}); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, id)
 	if err != nil || !found || got.CrossAccountReferenceAbsent {
 		t.Fatalf("마감 실패 회차: found=%v 없음=%v err=%v", found, got.CrossAccountReferenceAbsent, err)
+	}
+	got, found, err = ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, functionID)
+	if err != nil || !found || got.FunctionClaimUnavailable != "" {
+		t.Fatalf("마감 실패 회차 기능 수준 후보: found=%v 까닭=%q err=%v", found, got.FunctionClaimUnavailable, err)
 	}
 }
 
