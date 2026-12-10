@@ -166,7 +166,8 @@
 `GET /api/tasks/{task}/candidates/{candidate}/access-policy`(관리 중계 허용 경로, 준비 서비스가 작업 결속 확인 뒤 처리, 형식
 `jindo.candidate-access-policy/v1`) → `status`:
 `not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
-`function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
+`function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
+`outside_read_scope`(원본 관찰이 조회(GET)가 아님 — 객체·기능 수준 후속 검토 모두 조회만 비교해 정책을 답해도 열리지 않으므로 질문 없이 수동 검토, 관찰은 싣고 범위가 없어 `POST`는 `409 access_policy_not_applicable`, `missing`은 `followup_read_only` 하나, #1190) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
@@ -176,7 +177,7 @@
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
 `admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
 기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.
-`followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다.
+`followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다. `followup_read_only`는 `outside_read_scope` 후보에만 남는다.
 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
 `POST` 같은 경로 `{"evidence_digest","choice","note"?,"read_only"?,"data_path"?,"supersedes"?}` → 저장 후 같은 모양(`read_only`·`data_path`는 기능 수준만, 객체 수준이면 400.
 `data_path`가 그 후보의 `data_paths`에 없으면 `400 function_data_path_unobserved`). 조회·답변은 대상 송신·모델 호출이 없다.
