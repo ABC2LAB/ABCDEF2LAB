@@ -47,6 +47,8 @@ func TestAccountSplitMeasuresRecordedRequests(t *testing.T) {
 		return loginattempt.Row{Schema: loginattempt.Schema, AttemptRef: ref, RunRef: "run-live", Stage: stage, Actor: loginattempt.ActorModel, AccountLabel: label,
 			Method: http.MethodPost, Path: "/login", Transport: transport, ContrastProbes: probes}
 	}
+	borrowedRow := row("x7", loginattempt.StageConfirmation, "tester-b", loginattempt.TransportSent, 0)
+	borrowedRow.Actor, borrowedRow.MethodFrom = loginattempt.ActorProgram, "tester-a"
 	writeLoginRows(t, state,
 		row("x1", loginattempt.StageExploration, "tester-a", loginattempt.TransportUnknown, 0),
 		row("x1", loginattempt.StageExploration, "tester-a", loginattempt.TransportSent, 0), // 같은 시도의 다음 행: 한 번만 센다
@@ -55,6 +57,7 @@ func TestAccountSplitMeasuresRecordedRequests(t *testing.T) {
 		row("x4", loginattempt.StageDiagnosis, "", loginattempt.TransportSent, 0),
 		row("x5", loginattempt.StageConfirmation, "ghost", loginattempt.TransportSent, 0),
 		row("x6", loginattempt.StageConfirmation, "tester-b", loginattempt.TransportSent, 0),
+		borrowedRow, // 빌린 형제 검증 방법으로 한 확정 로그인(민준 #1270 조건 3)
 	)
 	job := &diagnosisprep.Job{ModelUsage: &diagnosisprep.ModelUsage{Requests: 41, InputTokens: 120000, OutputTokens: 9000, UnknownUsageCalls: 1},
 		Scope: &diagnosisprep.Scope{Budget: diagnosisprep.Budget{ModelRequests: 60, InputTokens: 200000, OutputTokens: 20000}}}
@@ -70,7 +73,7 @@ func TestAccountSplitMeasuresRecordedRequests(t *testing.T) {
 	}
 	if !split.LoginKnown || split.LoginUnmatched != 2 || len(split.Login) != 2 ||
 		split.Login["tester-a"] != (accountLoginRequests{Exploration: 1, Diagnosis: 1, ContrastProbes: 2}) ||
-		split.Login["tester-b"] != (accountLoginRequests{Confirmation: 1}) {
+		split.Login["tester-b"] != (accountLoginRequests{Confirmation: 2, ConfirmationBorrowed: 1}) {
 		t.Fatalf("login: known=%v unmatched=%d %+v", split.LoginKnown, split.LoginUnmatched, split.Login)
 	}
 	m := split.Model

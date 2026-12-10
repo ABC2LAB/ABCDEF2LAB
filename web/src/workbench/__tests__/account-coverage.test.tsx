@@ -146,7 +146,13 @@ function withSplit() {
 describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측정만)", () => {
   it("측정 칸을 읽어 회차 몫 · 계정별 요청 · 예산 · 모델 사용을 수로만 적는다", () => {
     const c = parseAccountCoverage(withSplit());
-    expect(c.split?.login["tester-a"]).toEqual({ exploration: 1, diagnosis: 1, confirmation: 0, contrastProbes: 2 });
+    expect(c.split?.login["tester-a"]).toEqual({
+      exploration: 1,
+      diagnosis: 1,
+      confirmation: 0,
+      contrastProbes: 2,
+      confirmationBorrowed: 0,
+    });
     expect(accountSplitLines(c)).toEqual([
       "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 20/24건 · 진단 5건 · 확정 0/16건",
       "계정별 요청 · 비로그인 탐색 5 · 진단 1 / svc-admin 탐색 0 · 진단 1 · 로그인 3 / tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2 / tester-b 탐색 0 · 진단 2 · 로그인 0",
@@ -154,6 +160,16 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     ]);
     // 이 칸이 없는 옛 서버 응답은 측정 글을 내지 않는다.
     expect(accountSplitLines(parseAccountCoverage(sample()))).toEqual([]);
+  });
+
+  // 민준 #1270 조건 3: 형제 검증 방법을 빌린 확정 로그인은 자기 방법 로그인과 구별해 보인다(문구는 재상 · 경준 확인 대상).
+  it("빌린 방법으로 한 확정 로그인 수를 로그인 수 옆에 따로 적는다", () => {
+    const x = withSplit();
+    Object.assign(x.split.login["svc-admin"], { confirmation: 2, confirmation_borrowed: 2 });
+    const c = parseAccountCoverage(x);
+    expect(c.split?.login["svc-admin"]).toMatchObject({ confirmation: 2, confirmationBorrowed: 2 });
+    expect(accountSplitLines(c)[1]).toContain("svc-admin 탐색 0 · 진단 1 · 로그인 5(빌린 방법 2) / tester-a");
+    expect(accountSplitLines(c)[1]).toContain("tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2");
   });
 
   it("모르는 수는 0으로 바꾸지 않고 '모름'으로 적는다", () => {
@@ -225,6 +241,9 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
       },
       (x) => Object.assign(x.split, { login_known: false }), // 모를 때는 비어 있어야 함
       (x) => Object.assign(x.split.login["tester-a"], { biased: 1 }),
+      // 빌린 방법 수는 확정 로그인 수를 넘을 수 없다
+      (x) => Object.assign(x.split.login["tester-a"], { confirmation: 1, confirmation_borrowed: 2 }),
+      (x) => Object.assign(x.split.login["tester-a"], { confirmation_borrowed: -1 }),
       (x) => ((x.split.model as Record<string, unknown>).usage_known = "no"),
       (x) => delete (x.split.model as Record<string, unknown>).budget_requests,
     ];

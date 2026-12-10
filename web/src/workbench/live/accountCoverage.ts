@@ -71,7 +71,14 @@ export type AccountCoverage = {
   split: RequestSplit | null;
 };
 
-export type LoginRequests = { exploration: number; diagnosis: number; confirmation: number; contrastProbes: number };
+/** confirmationBorrowed: 확정 로그인 가운데 같은 대상 다른 계정의 검증된 방법을 빌려 보낸 수(서버는 0이면 칸을 싣지 않음). */
+export type LoginRequests = {
+  exploration: number;
+  diagnosis: number;
+  confirmation: number;
+  contrastProbes: number;
+  confirmationBorrowed: number;
+};
 export type RequestSplit = {
   requests: {
     runRequests: number;
@@ -193,13 +200,21 @@ function split(v: unknown, labels: Set<string>): RequestSplit {
   if (typeof v.login_known !== "boolean" || !obj(v.login)) return fail("split_login");
   const login: Record<string, LoginRequests> = {};
   for (const [label, n] of Object.entries(v.login)) {
-    if (!labels.has(label) || !obj(n) || !closed(n, ["exploration", "diagnosis", "confirmation", "contrast_probes"]))
+    if (
+      !labels.has(label) ||
+      !obj(n) ||
+      !closed(n, ["exploration", "diagnosis", "confirmation", "contrast_probes"], ["confirmation_borrowed"])
+    )
       return fail("split_login_row");
+    const confirmation = count(n.confirmation);
+    const borrowed = n.confirmation_borrowed === undefined ? 0 : count(n.confirmation_borrowed);
+    if (borrowed > confirmation) return fail("split_login_borrowed");
     login[label] = {
       exploration: count(n.exploration),
       diagnosis: count(n.diagnosis),
-      confirmation: count(n.confirmation),
+      confirmation,
       contrastProbes: count(n.contrast_probes),
+      confirmationBorrowed: borrowed,
     };
   }
   const unmatched = count(v.login_unmatched);
@@ -420,7 +435,7 @@ export function accountSplitLines(c: AccountCoverage): string[] {
   const accounts = c.accounts.map((a) => {
     const login = sp.loginKnown ? sp.login[a.label] : undefined;
     const loginText = login
-      ? `로그인 ${loginTotal(login)}${login.contrastProbes ? ` · 대조 시도 ${login.contrastProbes}` : ""}`
+      ? `로그인 ${loginTotal(login)}${login.confirmationBorrowed ? `(빌린 방법 ${login.confirmationBorrowed})` : ""}${login.contrastProbes ? ` · 대조 시도 ${login.contrastProbes}` : ""}`
       : "로그인 모름";
     return `${a.label} 탐색 ${a.exploration ? a.exploration.requests : "모름"} · 진단 ${diagnosis(a.diagnosis.requests)} · ${loginText}`;
   });
