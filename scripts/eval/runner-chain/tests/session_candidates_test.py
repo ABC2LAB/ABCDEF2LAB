@@ -18,6 +18,7 @@ import session_candidates as sc  # noqa: E402
 TASK = 7
 FAILS = []
 SUPPORTED = [("analysis_ready", "plan_round", "rev-a"), ("completed", "model_supported")]
+ACCOUNT = [("completed", "insufficient", "candidate_account_verification_unavailable")]  # 계정 붙은 원본(서버 실제 모양)
 USAGE = {"rounds": 1, "target_requests": 1, "model_calls": 2, "input_tokens": 900, "output_tokens": 120, "cost_usd_micros": 1500,
          "elapsed_seconds": 40}
 
@@ -39,15 +40,24 @@ class Fake:
         stage = s["stages"][min(s["i"], len(s["stages"]) - 1)]
         state = stage[0]
         if state == "completed":
+            # 셋째 칸이 있으면 프로그램이 세션을 끝낸 고정 사유다(계정 붙은 원본: 서버 candidate_session_round_test.go account-bound —
+            # 생성 2xx → 모델 한 번 → completed·insufficient·candidate_account_verification_unavailable, final_verdict.blocked_reason 같은 값).
+            reason = stage[2] if len(stage) > 2 else "session_concluded"
+            final = {"verdict": stage[1], "model_verdict": stage[1], "evidence_gate": "passed",
+                     "claim": "secret claim text /api/secret-path", "sources": [{}, {}]}
+            if len(stage) > 2:
+                final = {"verdict": stage[1], "model_verdict": stage[1], "blocked_reason": reason, "sources": []}
             return {"id": s["id"], "request_id": s["key"], "method": "llm/v2",
-                    "latest": {"process_state": "completed", "verdict": stage[1], "reason": "session_concluded"},
-                    "session": {"usage": USAGE, "review_digest": "rev-final",
-                                "final_verdict": {"verdict": stage[1], "model_verdict": stage[1], "evidence_gate": "passed",
-                                                  "claim": "secret claim text /api/secret-path", "sources": [{}, {}]}}}
+                    "latest": {"process_state": "completed", "verdict": stage[1], "reason": reason},
+                    "session": {"usage": dict(USAGE, rounds=s["i"], model_calls=1) if len(stage) > 2 else USAGE,
+                                "review_digest": "rev-final", "final_verdict": final}}
         session = {"usage": dict(USAGE, rounds=s["i"])}
         if state == "analysis_ready":
             session.update(next=stage[1], review_digest=stage[2], business_questions=["q?"] if stage[1] == "await_operator" else [])
-        return {"id": s["id"], "request_id": s["key"], "method": "llm/v2", "latest": {"process_state": state}, "session": session}
+        latest = {"process_state": state}
+        if state in sc.TERMINAL and len(stage) > 2:
+            latest["reason"] = stage[2]
+        return {"id": s["id"], "request_id": s["key"], "method": "llm/v2", "latest": latest, "session": session}
 
     def __call__(self, method, path, body=None, tok=None):
         self.calls.append((method, path))
@@ -125,15 +135,17 @@ with tempfile.TemporaryDirectory() as directory:
     files = [os.path.join(directory, "s", name) for name in os.listdir(os.path.join(directory, "s"))]
     check("response files mode 0600", bool(files) and all(stat.S_IMODE(os.stat(path).st_mode) == 0o600 for path in files), files)
 
-# 2. 고르기: 선택 검증 대기가 아닌 후보는 보내지 않고 사유별로 세며, 거절은 사유별로 세고 다음으로 넘어가고, 받은 것만 상한까지
-f = Fake({1: ("access_review_required", SUPPORTED), 2: (sc.SELECTION_REASON, SUPPORTED), 4: (sc.SELECTION_REASON, SUPPORTED),
+# 2. 고르기: 선택 검증 대기가 아닌 후보는 보내지 않고 사유별로 세며, 거절은 사유별로 세고 다음으로 넘어가고, 받은 것만 상한까지.
+#    계정 붙은 원본(2)은 409가 아니라 2xx로 열려 completed·insufficient로 끝나고, 상한에 세지 않고 blocked_by_reason에 센다.
+f = Fake({1: ("access_review_required", SUPPORTED), 2: (sc.SELECTION_REASON, ACCOUNT), 4: (sc.SELECTION_REASON, SUPPORTED),
           5: (sc.SELECTION_REASON, SUPPORTED), 6: (sc.SELECTION_REASON, SUPPORTED), 8: (sc.SELECTION_REASON, SUPPORTED),
           9: (sc.SELECTION_REASON, SUPPORTED), 10: (None, SUPPORTED)},
-         post_errors={2: "candidate_account_verification_unavailable", 5: "candidate_session_disabled"})
+         post_errors={5: "candidate_session_disabled"})
 rc, s, rows, _ = run(f)
 check("select rc", rc == 0, rc)
 check("select order and cap", [c for c, _ in f.posts] == [2, 4, 5, 6, 8] and s["accepted"] == 3 and s["cap_hit"], f.posts)
-check("select refused by reason", s["refused_by_reason"] == {"candidate_account_verification_unavailable": 1, "candidate_session_disabled": 1}, s)
+check("select refused by reason", s["refused_by_reason"] == {"candidate_session_disabled": 1}, s)
+check("select blocked by reason", s["blocked_by_reason"] == {sc.BLOCKED_REASON: 1} and not s["blocked_cap_hit"], s)
 check("select not selected by reason", s["not_selected_by_reason"] == {"access_review_required": 1}, s)
 check("select never posts unselected", all(c not in (1, 9, 10) for c, _ in f.posts), f.posts)
 
@@ -289,6 +301,52 @@ rc, s, rows, _ = run(f)
 check("other pending stops", rc == 9 and [c for c, _ in f.posts] == [3]
       and s["refused_by_reason"] == {"verification_already_pending": 1}
       and s["odd"] == ["other_verification_pending:3"], (rc, s, f.posts))
+
+# 16. 계정 붙은 원본으로 끝난 세션(completed·insufficient·candidate_account_verification_unavailable·승인 0)은 상한에 세지 않는다:
+#     막힌 셋을 지나 받은 셋까지 연다. 모델 권고 집계(verdicts)에는 안 넣고 blocked_by_reason에 세며, 사용량에는 모델 호출을 센다.
+f = Fake({2: (sc.SELECTION_REASON, ACCOUNT), 3: (sc.SELECTION_REASON, ACCOUNT), 4: (sc.SELECTION_REASON, ACCOUNT),
+          5: (sc.SELECTION_REASON, SUPPORTED), 6: (sc.SELECTION_REASON, SUPPORTED), 7: (sc.SELECTION_REASON, SUPPORTED),
+          8: (sc.SELECTION_REASON, SUPPORTED)})
+rc, s, rows, out = run(f)
+check("blocked not counted rc", rc == 0 and s["odd"] == [], (rc, s))
+check("blocked not counted opens past blocked", [c for c, _ in f.posts] == [2, 3, 4, 5, 6, 7] and s["accepted"] == 3 and s["cap_hit"], f.posts)
+check("blocked not counted summary", s["blocked_by_reason"] == {sc.BLOCKED_REASON: 3} and not s["blocked_cap_hit"]
+      and s["verdicts"] == {"model_supported": 3} and s["usage_total"]["model_calls"] == 3 * 2 + 3 * 1, s)
+check("blocked rows marked", [r.get("blocked", False) for r in rows] == [True, True, True, False, False, False]
+      and all(c not in (2, 3, 4) for c, _ in f.plans) and not f.cancels, (rows, f.plans))
+no_values("blocked", out)
+
+check("blocked cap default 10", "SESSION_BLOCKED_CAP" in os.environ or sc.BLOCKED_CAP == 10, sc.BLOCKED_CAP)
+
+# 17. 막힌 세션 수가 SESSION_BLOCKED_CAP에 닿으면 그 대상은 멈춘다(이상 아님, 종료 0).
+old = sc.BLOCKED_CAP
+sc.BLOCKED_CAP = 2
+f = Fake({2: (sc.SELECTION_REASON, ACCOUNT), 3: (sc.SELECTION_REASON, ACCOUNT), 4: (sc.SELECTION_REASON, ACCOUNT),
+          5: (sc.SELECTION_REASON, SUPPORTED)})
+rc, s, rows, _ = run(f)
+sc.BLOCKED_CAP = old
+check("blocked cap stops", rc == 0 and [c for c, _ in f.posts] == [2, 3] and s["blocked_cap_hit"]
+      and s["blocked_by_reason"] == {sc.BLOCKED_REASON: 2} and s["accepted"] == 0 and not s["cap_hit"] and s["odd"] == [], (rc, s, f.posts))
+
+# 18. 막힘으로 보는 조건 셋은 다 맞아야 한다: 라운드를 승인한 뒤 같은 사유로 끝남·다른 끝 상태(failed)·다른 사유로 승인 0 끝남은 상한에 센다.
+f = Fake({2: (sc.SELECTION_REASON, [("analysis_ready", "plan_round", "rev-a"), ACCOUNT[0]]),
+          3: (sc.SELECTION_REASON, [("failed", None, sc.BLOCKED_REASON)]),
+          4: (sc.SELECTION_REASON, [("completed", "insufficient", "candidate_session_budget_exhausted")]),
+          5: (sc.SELECTION_REASON, SUPPORTED)})
+rc, s, rows, _ = run(f)
+check("blocked needs all three", [c for c, _ in f.posts] == [2, 3, 4] and s["accepted"] == 3 and s["blocked_by_reason"] == {}
+      and not any(r.get("blocked") for r in rows), (s, rows))
+check("blocked needs all three rows", rows[0]["rounds_approved"] == 1 and rows[0]["reason"] == sc.BLOCKED_REASON
+      and rows[1]["final_state"] == "failed" and rows[1]["reason"] == sc.BLOCKED_REASON
+      and rows[2]["final_state"] == "completed" and rows[2]["rounds_approved"] == 0, rows)
+
+# 19. 따로 둔 상한이 0이면 첫 막힌 세션에서 멈추지만, 막히지 않은 세션 뒤에는 멈추지 않는다.
+old = sc.BLOCKED_CAP
+sc.BLOCKED_CAP = 0
+f = Fake({2: (sc.SELECTION_REASON, SUPPORTED), 3: (sc.SELECTION_REASON, ACCOUNT), 4: (sc.SELECTION_REASON, SUPPORTED)})
+rc, s, rows, _ = run(f)
+sc.BLOCKED_CAP = old
+check("blocked cap zero", rc == 0 and [c for c, _ in f.posts] == [2, 3] and s["blocked_cap_hit"] and s["accepted"] == 1, (rc, s, f.posts))
 
 print("FAIL", len(FAILS)) if FAILS else print("all ok")
 sys.exit(1 if FAILS else 0)

@@ -6,7 +6,11 @@
 
 고르는 규칙은 기계 규칙이고 정답지를 보지 않는다(select_candidates.py와 같다): 원본 작업 조치 목록의 후보(candidate-N)를 id 오름차순으로
 보며, 이력 조회의 automatic.reason이 selected_verification_required인 후보에만 llm/v2를 보낸다. 제품이 받은(2xx) 것만 세서 대상마다
-최대 SESSION_CAP개(기본 3). 거절은 사유(error)별로 센다(접근통제 후보는 e3/v1 쪽이라 409, 계정 붙은 원본은 계획 단계 409 등).
+최대 SESSION_CAP개(기본 3). 거절은 사유(error)별로 센다(접근통제 후보는 e3/v1 쪽이라 409 등).
+계정 붙은 원본은 생성 단계에서 거절되지 않는다: 2xx로 열리고 분석 모델을 한 번 부른 뒤 completed·insufficient·사유
+candidate_account_verification_unavailable로 끝난다(계정 검사는 계획·승인 처리에만 있다). 이렇게 끝난 세션(승인 라운드 0)은
+SESSION_CAP에서 빼고 요약 blocked_by_reason에 따로 센다. 모델 호출이 한 번씩 들므로 그 수에 따로 상한 SESSION_BLOCKED_CAP(기본 10)을
+두고, 닿으면 그 대상은 멈춘다(요약 blocked_cap_hit, 이상이 아닌 정상 종료).
 세션 하나가 끝날 때까지 기다린 뒤 다음 후보로 간다(E② Host는 실행 하나만 연다).
 
 세션 진행(scripts/eval/selected_session_product_acceptance.py의 wait_session·plan_round·approve_and_conclude와 같은 순서):
@@ -35,6 +39,9 @@ from select_candidates import candidate_ids  # 후보 목록 규칙은 e3/v1 고
 
 METHOD = "llm/v2"
 CAP = min(3, max(0, int(os.environ.get("SESSION_CAP", "3"))))
+# 계정 붙은 원본이라 계획 없이 끝난 세션 수의 상한(감독 D-7). 이런 세션은 재현 라운드가 없어 CAP에서 빼지만 모델 호출은 한 번씩 든다.
+BLOCKED_CAP = max(0, int(os.environ.get("SESSION_BLOCKED_CAP", "10")))
+BLOCKED_REASON = "candidate_account_verification_unavailable"
 MAX_ROUNDS = min(3, max(0, int(os.environ.get("SESSION_MAX_ROUNDS", "3"))))
 WAIT_SECONDS = int(os.environ.get("SESSION_WAIT_SECONDS", "900"))  # 한 번 기다리는 시한(세션 기본 상한 900초와 같다)
 POLL_SECONDS = 3
@@ -167,6 +174,11 @@ def drive(task, cid, vid, folder, tok, call, clock, sleep):
         return row
 
 
+def account_blocked(row):
+    """계정 붙은 원본이라 계획 없이 끝난 세션인가: completed + 사유 candidate_account_verification_unavailable + 승인 라운드 0."""
+    return row.get("final_state") == "completed" and row.get("reason") == BLOCKED_REASON and row.get("rounds_approved") == 0
+
+
 def run(task, folder, call=api, tok=None, clock=time.monotonic, sleep=time.sleep):
     if not re.fullmatch(r"[1-9][0-9]*", str(task)):
         out(sessions="invalid_task")
@@ -179,6 +191,7 @@ def run(task, folder, call=api, tok=None, clock=time.monotonic, sleep=time.sleep
         return 9
     ids = candidate_ids((body or {}).get("entries"))
     rows, not_selected, refused, odd, accepted = [], {}, {}, [], 0
+    blocked, blocked_cap_hit = {}, False
     for cid in ids:
         if accepted >= CAP:
             break
@@ -232,8 +245,14 @@ def run(task, folder, call=api, tok=None, clock=time.monotonic, sleep=time.sleep
             rows.append(row)
             out(**row)
             break  # 연 세션을 못 찾으면 진행 중일 수 있어 더 열지 않는다
-        accepted += 1
         row.update(request_id=key, **drive(task, cid, item["id"], folder, tok, call, clock, sleep))
+        if account_blocked(row):
+            row["blocked"] = True  # 재현 라운드 없이 끝남: 상한(CAP)에 세지 않는다
+            blocked[BLOCKED_REASON] = blocked.get(BLOCKED_REASON, 0) + 1
+            # 모델 호출만 쓰고 라운드가 없는 세션이 따로 둔 상한에 닿으면 이 대상은 여기서 멈춘다(이상 아닌 정상 종료).
+            blocked_cap_hit = sum(blocked.values()) >= BLOCKED_CAP
+        else:
+            accepted += 1
         rows.append(row)
         out(**row)
         if row.get("odd"):
@@ -244,7 +263,10 @@ def run(task, folder, call=api, tok=None, clock=time.monotonic, sleep=time.sleep
             if not row.get("timeout"):
                 odd.append(f"cancel_unconfirmed:{cid}")
             break  # 취소 또는 종료가 확인되지 않은 세션이 남았으면 더 열지 않는다
-    sessions = [r for r in rows if r.get("request_id")]
+        if blocked_cap_hit:
+            break
+    opened = [r for r in rows if r.get("request_id")]
+    sessions = [r for r in opened if not r.get("blocked")]
     verdicts, stopped = {}, {}
     for r in sessions:
         k = r.get("verdict") or f"{r.get('final_state')}:{r.get('reason') or ''}"
@@ -252,12 +274,13 @@ def run(task, folder, call=api, tok=None, clock=time.monotonic, sleep=time.sleep
         if r.get("stopped_at"):
             stopped[r["stopped_at"]] = stopped.get(r["stopped_at"], 0) + 1
     total = {}
-    for r in sessions:
+    for r in opened:  # 사용량은 막힌 세션의 모델 호출까지 센다
         for k, v in (r.get("usage") or {}).items():
             if isinstance(v, int):
                 total[k] = total.get(k, 0) + v
     summary = {"candidates": len(ids), "not_selected_by_reason": dict(sorted(not_selected.items())), "accepted": accepted,
-               "cap_hit": accepted >= CAP, "refused_by_reason": dict(sorted(refused.items())), "verdicts": verdicts,
+               "cap_hit": accepted >= CAP, "refused_by_reason": dict(sorted(refused.items())),
+               "blocked_by_reason": dict(sorted(blocked.items())), "blocked_cap_hit": blocked_cap_hit, "verdicts": verdicts,
                "stopped_by_reason": stopped, "model_supported": sum(1 for r in sessions if r.get("verdict") == "model_supported"),
                "model_refuted": sum(1 for r in sessions if r.get("verdict") == "model_refuted"), "usage_total": total, "odd": odd}
     keep(folder, "sessions.json", {"task": int(task), "rows": rows, "summary": summary})
