@@ -41,6 +41,18 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 	if got, ok := pick(c, call, nil); ok {
 		t.Fatalf("선언 틀 없이 짝 아닌 지목 시도를 고름: %+v", got)
 	}
+	for name, change := range map[string]func(*e2proxy.HTTPObservation){
+		"응답 403":   func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden },
+		"계정 귀속 없음": func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "" },
+		"응답 미완료":   func(o *e2proxy.HTTPObservation) { o.ResponseComplete = false },
+	} {
+		badCall := call
+		badCall.Call = e2proxy.CloneCallResult(call.Call)
+		change(&badCall.Call.Observations[2])
+		if got, ok := pick(c, badCall, evidenceDeclaredObject); ok {
+			t.Errorf("%s: 선언 틀만으로 귀속 2xx가 아닌 지목 시도를 고름: %+v", name, got)
+		}
+	}
 	rows := storedAttempts(t, c, []e2runner.TrustedResult{call}, c)
 	if row, ok := rows["call-two-urls"]; !ok || row.Source.Observation.AttemptRef != "attempt-44" || !CandidateOwnsStoredObservation(c, row, true) {
 		t.Fatalf("지목한 시도가 저장되지 않음: %+v %v", row, ok)
@@ -62,6 +74,14 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 	pair.ClaimedPath, pair.ClaimedAttemptRef = evidenceBookPath, "attempt-2"
 	if got, ok := pick(pair, guessedCall, nil); !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
 		t.Fatalf("짝 요청 지목을 짝 고르기로 고르지 않음: %+v %v", got, ok)
+	}
+	owner := pair
+	owner.ClaimedAttemptRef = "attempt-1"
+	if got, ok := pick(owner, guessedCall, nil); ok {
+		t.Fatalf("짝의 A 쪽 요청을 B 쪽 짝으로 고름: %+v", got)
+	}
+	if got, ok := pick(owner, guessedCall, evidenceDeclaredObject); !ok || got.By != EvidencePickClaim || got.AttemptRef != "attempt-1" {
+		t.Fatalf("짝의 A 쪽 요청은 선언 틀을 만족할 때만 주장 요청으로 골라야 함: %+v %v", got, ok)
 	}
 
 	// 지목 기록이 어긋나면(시도 없음, 메서드·경로 다름) 고르지 않는다.
