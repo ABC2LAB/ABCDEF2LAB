@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""chain/declared_policy_answer.py 시험(가짜 제품 API, 합성 값 — 실제 설치·대상 없음).
+답하는 조건 하나하나(정책 상태·종류·다시 연 사유·메서드·선언 종류 맞춤 0/1/2·공유 방식·선언 못 읽음), 답·다시 고르기 요청 모양,
+대본 표시(note), 상한, 거절·시한 초과 때 종료 9, 출력에 값(경로·digest)이 안 나오는지 본다.
+사용: python3 -I -B tests/declared_policy_answer_test.py"""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+
+H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(H, "chain"))
+import declared_policy_answer as dpa  # noqa: E402
+
+TASK = 5
+TYPES = [
+    {"type": "mechanic_report", "sharing": "owner_only", "read": {"path_template": "/w/mechanic_report", "id_query": "report_id"}},
+    {"type": "order", "sharing": "owner_only", "read": {"path_template": "/w/orders/{id}"}},
+    {"type": "location", "sharing": "owner_only", "read": {"path_template": "/i/vehicle/{id}/location"}},
+]
+FAILS = []
+
+
+def reopen(template, path=None, method="GET", status="policy_needed", kind="object", missing=None):
+    return {"status": status, "kind": kind, "evidence_digest": "ev-secret-digest",
+            "missing": ["policy_unresolved", "anonymous_open_policy_needed"] if missing is None else missing,
+            "observation": {"method": method, "template": template, "path": path or template.replace("{id}", "obj-value-77")}}
+
+
+class Fake:
+    def __init__(self, policies, answer_status=200, answer_choice="owner_only", reselect_status=201, final_state="completed",
+                 verdict="confirmed", list_status=200):
+        self.policies, self.answer_status, self.answer_choice = policies, answer_status, answer_choice
+        self.reselect_status, self.final_state, self.verdict, self.list_status = reselect_status, final_state, verdict, list_status
+        self.answers, self.reselects = [], []
+
+    def __call__(self, method, path, body=None, tok=None):
+        if path.startswith("/api/report/diagnostic/remediation"):
+            return self.list_status, {"entries": [{"entry_id": f"candidate-{c}"} for c in self.policies] + [{"entry_id": "other-1"}]}
+        cid = int(path.split("/candidates/")[1].split("/")[0])
+        if path.endswith("/access-policy") and method == "GET":
+            return 200, self.policies[cid]
+        if path.endswith("/access-policy") and method == "POST":
+            self.answers.append((cid, body))
+            return self.answer_status, {"policy": {"choice": self.answer_choice}} if self.answer_status == 200 else {"error": "access_policy_conflict"}
+        if path.endswith("/verifications") and method == "GET":
+            vs = [{"request_id": k, "latest": {"process_state": self.final_state, "verdict": self.verdict, "reason": "e3_confirmed"}}
+                  for (c, k) in self.reselects if c == cid]
+            return 200, {"evidence_digest": f"cand-ev-{cid}", "verifications": vs}
+        if path.endswith("/verifications") and method == "POST":
+            self.reselects.append((cid, body["request_id"]))
+            self.last_reselect_body = body
+            return self.reselect_status, {} if self.reselect_status < 300 else {"error": "verification_already_pending"}
+        raise AssertionError(f"모르는 호출 {method} {path}")
+
+
+def run(fake, types=TYPES, decl=True, clock=None):
+    d = tempfile.mkdtemp()
+    dp = os.path.join(d, "decl.out")
+    if decl:
+        with open(dp, "w") as f:
+            f.write("앞 줄\n" + json.dumps({"structure": {"types": types}}) + "\n")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = dpa.run(TASK, os.path.join(d, "v"), dp, call=fake, tok="t", clock=clock, sleep=lambda s: None)
+    summary = json.load(open(os.path.join(d, "v", "declared-policy-answers.json")))["summary"] if rc in (0, 9) and fake.list_status == 200 else None
+    return rc, summary, buf.getvalue()
+
+
+def check(name, cond, detail=""):
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond else f" — {detail}"))
+    if not cond:
+        FAILS.append(name)
+
+
+# 1. 답함: 경로 ID 틀 맞춤, 답·다시 고르기 요청 모양, 대본 표시, 값이 출력에 없음
+f = Fake({3: reopen("/w/orders/{id}")})
+rc, s, out = run(f)
+check("answer_ok rc", rc == 0, rc)
+check("answer_ok answered", s["answered"] == 1 and s["answered_ids"] == [3] and s["confirmed_after_script_answer"] == 1, s)
+check("answer_ok body", f.answers and f.answers[0][1]["choice"] == "owner_only" and f.answers[0][1]["evidence_digest"] == "ev-secret-digest", f.answers)
+check("answer_ok note marks script", "러너 대본" in f.answers[0][1]["note"] and "order" in f.answers[0][1]["note"] and len(f.answers[0][1]["note"]) <= 500)
+check("answer_ok reselect key", f.reselects == [(3, f"rh-e3a-{TASK}-0003")] and f.last_reselect_body["method"] == "e3/v1"
+      and f.last_reselect_body["evidence_digest"] == "cand-ev-3", f.reselects)
+check("answer_ok no values in stdout", "obj-value-77" not in out and "ev-secret-digest" not in out and "/w/orders" not in out, out[:300])
+
+# 2. 답하지 않음: 조건 하나씩
+cases = {
+    "not_policy_needed": reopen("/w/orders/{id}", status="policy_available"),
+    "not_object": reopen("/w/orders/{id}", kind="function"),
+    "not_anonymous_open_reopen": reopen("/w/orders/{id}", missing=["policy_unresolved"]),
+    "not_get": reopen("/w/orders/{id}", method="POST"),
+    "declared_type_matches_0": reopen("/w/products/{id}"),
+    "declared_type_matches_0 (extra segment)": reopen("/w/orders/{id}/items"),
+    "declared_type_matches_0 (literal mismatch)": reopen("/w/order/{id}"),
+}
+for why, body in cases.items():
+    f = Fake({4: body})
+    rc, s, out = run(f)
+    key = why.split(" ")[0]
+    check(f"skip {why}", rc == 0 and s["answered"] == 0 and not f.answers and not f.reselects and s["by_reason"].get(key) == 1, s)
+
+f = Fake({4: dict(reopen("/w/orders/{id}"), evidence_digest="")})
+rc, s, _ = run(f)
+check("skip evidence_digest_missing", rc == 0 and not f.answers and s["by_reason"].get("evidence_digest_missing") == 1, s)
+f = Fake({4: reopen("/w/orders/{id}")})
+rc, s, _ = run(f, decl=False)
+check("skip declaration_unreadable", rc == 0 and not f.answers and s["by_reason"].get("declaration_unreadable") == 1 and s["declaration_read"] is False, s)
+two = TYPES + [{"type": "order_copy", "sharing": "owner_only", "read": {"path_template": "/w/orders/{oid}"}}]
+f = Fake({4: reopen("/w/orders/{id}")})
+rc, s, _ = run(f, types=two)
+check("skip declared_type_matches_2", rc == 0 and not f.answers and s["by_reason"].get("declared_type_matches_2") == 1, s)
+shared = [dict(TYPES[1], sharing="public")]
+f = Fake({4: reopen("/w/orders/{id}")})
+rc, s, _ = run(f, types=shared)
+check("skip declared_not_owner_only", rc == 0 and not f.answers and s["by_reason"].get("declared_not_owner_only") == 1, s)
+
+# 3. 다른 맞춤: 질의 ID 종류(고정 경로), 관찰 경로로 맞춤(틀 추정이 낱말 ID를 못 바꾼 경우), 자리표시 둘 이상 틀은 경로 맞춤 안 함
+f = Fake({6: reopen("/w/mechanic_report", path="/w/mechanic_report?report_id=9")})
+rc, s, _ = run(f)
+check("match query-id type", rc == 0 and s["answered_ids"] == [6] and "mechanic_report" in f.answers[0][1]["note"], s)
+f = Fake({7: reopen("/i/vehicle/word-id/location", path="/i/vehicle/word-id/location")})
+rc, s, _ = run(f)
+check("match by observed path", rc == 0 and s["answered_ids"] == [7] and "location" in f.answers[0][1]["note"], s)
+f = Fake({9: dict(reopen("/x"), observation={"method": "GET", "template": "", "path": "/w/mechanic_report?report_id=9"})})
+rc, s, _ = run(f)
+check("match query-id type by path without query", rc == 0 and s["answered_ids"] == [9], s)
+f = Fake({9: dict(reopen("/x"), observation={"method": "GET", "template": "", "path": "/w/mechanic_report?report_id=9"})})
+rc, s, _ = run(f, types=TYPES + [{"type": "no_read_path", "sharing": "owner_only"}])
+check("type without read path never matches", rc == 0 and s["answered_ids"] == [9] and "mechanic_report" in f.answers[0][1]["note"], s)
+f = Fake({10: dict(reopen("/x"), observation={"method": "GET", "template": "", "path": "/i/vehicle//location"})})
+rc, s, _ = run(f)
+check("no path match with empty id segment", rc == 0 and not f.answers and s["by_reason"].get("declared_type_matches_0") == 1, s)
+two_holes = [{"type": "nested", "sharing": "owner_only", "read": {"path_template": "/n/{a}/x/{b}"}}]
+f = Fake({8: reopen("/n/p/x/q", path="/n/p/x/q")})
+rc, s, _ = run(f, types=two_holes)
+check("no path match with two holes", rc == 0 and not f.answers and s["by_reason"].get("declared_type_matches_0") == 1, s)
+
+# 4. 상한
+f = Fake({c: reopen("/w/orders/{id}") for c in (11, 12, 13, 14)})
+rc, s, _ = run(f)
+check("answer cap 3", rc == 0 and s["answered"] == 3 and len(f.answers) == 3 and s["by_reason"].get("answer_cap") == 1, s)
+
+# 5. 이상 → 9
+f = Fake({3: reopen("/w/orders/{id}")}, answer_status=409)
+rc, s, _ = run(f)
+check("answer refused → 9, no reselect", rc == 9 and not f.reselects and s["odd"] and s["answered"] == 0, s)
+f = Fake({3: reopen("/w/orders/{id}")}, answer_choice="public")
+rc, s, _ = run(f)
+check("saved choice differs → 9, not counted as answered", rc == 9 and not f.reselects and s["answered_ids"] == [] and s["answered"] == 0, s)
+f = Fake({3: reopen("/w/orders/{id}")}, reselect_status=409)
+rc, s, _ = run(f)
+check("reselect refused → 9, answer still recorded", rc == 9 and s["answered"] == 1 and s["answered_ids"] == [3] and s["reselected"] == 0, s)
+
+
+class PolicyGetFails(Fake):
+    def __call__(self, method, path, body=None, tok=None):
+        if path.endswith("/access-policy") and method == "GET":
+            return 500, {"error": "internal"}
+        return super().__call__(method, path, body, tok)
+
+
+f = PolicyGetFails({3: reopen("/w/orders/{id}")})
+rc, s, _ = run(f)
+check("policy read failed → 9, no answer", rc == 9 and not f.answers and any(o.startswith("policy_get:3:") for o in s["odd"]), s)
+ticks = iter(range(0, 100000, 400))
+f = Fake({3: reopen("/w/orders/{id}")}, final_state="running", verdict=None)
+rc, s, _ = run(f, clock=lambda: next(ticks))
+check("review timeout → 9", rc == 9 and any(o.startswith("timeout:3:") for o in s["odd"]), s)
+f = Fake({3: reopen("/w/orders/{id}")}, list_status=500)
+rc, _, _ = run(f)
+check("list failed → 9", rc == 9 and not f.answers)
+f = Fake({3: reopen("/w/orders/{id}")}, verdict="insufficient")
+rc, s, _ = run(f)
+check("reselected undecidable counted apart", rc == 0 and s["reselected"] == 1 and s["confirmed_after_script_answer"] == 0, s)
+
+print("declared_policy_answer_test: " + ("전부 통과" if not FAILS else f"실패 {len(FAILS)}"))
+sys.exit(1 if FAILS else 0)

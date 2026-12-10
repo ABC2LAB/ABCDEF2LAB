@@ -160,6 +160,27 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 - 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
   `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다(시계가 기준 안이라 넘길 필요가 없었어도 이유는 남는다, `override: false`). 비교 회차는 넘길 수 없다.
 
+### 5-0. 정책 질문 대본 답 — crAPI '인증 없이 열림' 확인 회차
+
+결정안 `docs/unauthenticated-owner-data-decision.md` §6의 러너 몫이다. 비교 회차는 정책 질문에 답하지 않는다(최민준 12/10). 그래서 흐름 확인용에서만 켠다.
+
+```bash
+CHAIN_PURPOSE=flowcheck CHAIN_ANSWER_DECLARED_POLICY=1 E3F_TARGETS=crapi CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1 \
+  bash chain/chain_e3flow.sh <dev 커밋>
+```
+
+- 비교 회차(`CHAIN_PURPOSE=compare`)에 켜면 합성 전에 멈춘다(`declared_policy_answer_needs_flowcheck`, 종료 2). `real_multi3.sh`·`run_meta.py`도 같은 조건으로 막는다.
+- crAPI 후속 검토의 첫 고르기 뒤 `chain/declared_policy_answer.py`가 돈다. 답하는 건 다음이 다 맞는 후보뿐이다.
+  - 정책 상태가 `policy_needed`, 객체 수준, 대기 사유에 `anonymous_open_policy_needed`(제품이 '인증 없이 열림'으로 정책 질문을 다시 엶), 관찰 메서드 GET.
+  - 관찰 경로가 동결 선언(`crapi-declaration.out`)의 종류 **하나에만** 맞고, 그 종류의 공유 방식이 `owner_only`.
+- 답은 선언과 같은 `owner_only` 하나다. 메모에 "러너 대본 답"이라고 적는다. 그 후보를 다시 고른다(새 요청 키 `rh-e3a-<작업>-<후보>`). 한 회차 상한은 `DECLARED_POLICY_ANSWER_CAP`(기본 3)이다.
+- 답이 거절되거나, 저장된 답이 다르거나, 다시 고르기가 거절되거나 시한을 넘기면 종료 9다. 체인은 거기서 멈춘다(설치는 둔다).
+- 결과는 `review<N>-crapi/declared-policy-answers.json`에 남는다: 후보별 사유·답·다시 고른 판정. 요약에는 `answered_ids`·`confirmed_after_script_answer`(대본이 답한 정책으로 난 확정, 결정안 §6대로 따로 센다)가 있다. 값(경로·digest)은 표준 출력에 안 찍는다.
+- 다시 고른 검토는 후보 폴더 `candidate-<N>-answered`(첫 검토가 이미 있을 때)에 받는다. crAPI 확정 검사는 판정 행에 `object_anonymous_owner_data_exposed`가 있는 확정에만 인증 없이 열림 규칙을 쓴다. 규칙은 읽기 기반 a~e·g에 다음 둘을 더한다.
+  - f': 익명 읽기 2xx·본문 끝까지·계정 없음, 소유자 칸 = 소유 신원, 데이터 = 소유·교차와 같음, 데이터 있음·되돌림 아님.
+  - h: 대본이 답한 후보.
+- `run-meta.json`에 `declared_policy_answer: true`, `PURPOSE.txt`에 대본 답 회차라는 줄이 남는다.
+
 ## 5-1. 원본(B) 회차 — 원본 대 우리 비교
 
 원본 ARTEX(B)를 같은 대상·같은 모델로 한 번 돌려 우리 쪽(체인) 숫자와 나란히 본다. 공식 회차 절차(`docs/evaluation/official-run.md` 4절)를
@@ -227,13 +248,14 @@ bash tests/test_run_checks.sh   # 역할 진술·키 한도 검사가 실패·�
 bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록 줄이 늘 JSON인지(넘김 이유에 따옴표·역슬래시·줄바꿈)
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
-bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g) 규칙, 조건 하나만 깨져도 의심(13)
+bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g)·인증 없이 열림(a~e·f'·g·h) 규칙, 조건 하나만 깨져도 의심(13)
+python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
-bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side면 멈춤, B는 in_run false
+bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·비교 회차의 대본 답이면 멈춤, B는 in_run false
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 

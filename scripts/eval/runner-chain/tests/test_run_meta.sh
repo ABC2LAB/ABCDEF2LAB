@@ -215,8 +215,14 @@ run gates "$C_NONE" compare "$T/g1.jsonl" --side B "$T/g2.jsonl"
 expect "검사 결과 두 파일 읽음(--side 사이)" "$(field gates '[g["gate"] for g in m["gates"]]')" '["clock", "disk"]'
 expect "검사 결과 사이 --side B" "$(field gates 'm["side"]')" '"B"'
 
-# 멈춤: 못 읽는 커밋·잘못된 --side는 종료 0이 아니고 run-meta.json을 안 쓴다
-for c in "bad_commit|0000000000000000000000000000000000000000 compare" "bad_side|$C_NONE compare --side X" "no_side_value|$C_NONE compare --side"; do
+# 정책 질문 대본 답 표시(결정안 §6): 흐름 확인용에서만 받고 칸이 참, 기본은 거짓, 비교 회차면 멈춤(아래)
+run answer "$C_NONE" flowcheck "$T/g1.jsonl" --declared-policy-answer
+expect "flowcheck + --declared-policy-answer = 표시 참, 검사 결과 그대로" "$(field answer '[m["declared_policy_answer"], m["purpose"], [g["gate"] for g in m["gates"]]]')" '[true, "flowcheck", ["clock"]]'
+expect "표시 없으면 거짓" "$(field none 'm["declared_policy_answer"]')" 'false'
+
+# 멈춤: 못 읽는 커밋·잘못된 --side·비교 회차의 대본 답은 종료 0이 아니고 run-meta.json을 안 쓴다
+for c in "bad_commit|0000000000000000000000000000000000000000 compare" "bad_side|$C_NONE compare --side X" "no_side_value|$C_NONE compare --side" \
+         "answer_compare|$C_NONE compare --declared-policy-answer" "answer_synth|$C_NONE synth --declared-policy-answer"; do
   name=${c%%|*}; args=${c#*|}
   # shellcheck disable=SC2086
   run "$name" $args; rc=$?
@@ -228,6 +234,15 @@ if grep -q 'run_meta.py" "$SESSION" "$OURS" compare --side B' "$H/b/run.sh" && g
   echo "ok   b/run.sh가 --side B run-meta를 쓰고 실패면 멈춤"
 else
   echo "FAIL b/run.sh에 --side B run-meta 호출·실패 멈춤 없음"; FAIL=1
+fi
+
+# 체인 두 대본이 비교 회차의 대본 답을 합성·설치 전에 막는지(정적 확인 — 체인은 Docker·모델 호출이 있어 여기서 못 돌림)
+if grep -qF '[ "${CHAIN_ANSWER_DECLARED_POLICY:-0}" = 1 ] && [ "${CHAIN_PURPOSE:-compare}" != flowcheck ] &&' "$H/chain/chain_e3flow.sh" &&
+   grep -qF '[ "$ANSWER_POLICY" = 1 ] && [ "$PURPOSE" != flowcheck ] && { echo "declared_policy_answer_needs_flowcheck' "$H/chain/real_multi3.sh" &&
+   grep -qF 'run_meta.py $S "$SHA" "$PURPOSE" $GATES "${MFLAGS[@]}"' "$H/chain/real_multi3.sh"; then
+  echo "ok   chain_e3flow.sh·real_multi3.sh가 비교 회차의 대본 답을 막고 run-meta에 표시를 넘김"
+else
+  echo "FAIL 체인 대본에 비교 회차 대본 답 막기·run-meta 표시 없음"; FAIL=1
 fi
 
 [ $FAIL = 0 ] && echo "test_run_meta: 전부 통과" || { echo "test_run_meta: 실패 있음"; exit 1; }
