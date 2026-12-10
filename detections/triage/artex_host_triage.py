@@ -35,8 +35,10 @@
 #                               adversary-in-the-middle traffic recorder (ATT&CK
 #                               T1557).
 #   3. Log markers            the enrichment prober UA `artex-enrich/1.0`
-#                               (enrich/enrich.go), the self-update egress UA
-#                               `artex-selfupdate` (selfupdate/github.go), and the
+#                               (enrich/enrich.go), the historical self-update
+#                               egress UA `artex-selfupdate` (upstream ARTEX and
+#                               earlier builds; see
+#                               detections/indicators/legacy_selfupdate_user_agent.md), and the
 #                               platform-guard audit marker (guard/guard.go) in the
 #                               log file(s) you point it at. Rotated logs that
 #                               logrotate compressed as .gz/.bz2/.xz are read
@@ -118,8 +120,8 @@ LOG_MARKERS = [
     },
     {
         "value": "artex-selfupdate",
-        "title": "self-update egress User-Agent",
-        "source": "selfupdate/github.go",
+        "title": "historical self-update egress User-Agent",
+        "source": "detections/indicators/legacy_selfupdate_user_agent.md",
         "severity": "medium",
         "caveat": "Seen in outbound logs from a host running ARTEX; the string is configurable.",
     },

@@ -21,8 +21,9 @@ SIEM·EDR 질의 언어로 변환해 씁니다. 모든 지표는 추정이 아�
   User-Agent*. 자산 보강(`enrich/enrich.go`)이 보내는 인바운드 `artex-enrich/1.0` User-Agent 입니다.
   대상 측에서 관측하는 보조 지표입니다. `level: high`.
 - **[`artex_selfupdate_egress.yml`](artex_selfupdate_egress.yml)**: *ARTEX Self-Update Egress
-  User-Agent*. 자가 업데이트 루틴(`selfupdate/github.go`)이 내보내는 아웃바운드 `artex-selfupdate`
-  User-Agent 입니다. 호스트·포렌식 egress 지표입니다. `level: medium`.
+  User-Agent*. 원본 ARTEX·이전 빌드의 자가 업데이트 루틴이 내보내던 아웃바운드 `artex-selfupdate`
+  User-Agent 입니다([과거 출처](../indicators/legacy_selfupdate_user_agent.md)). 현재 엔진에는 자가 업데이트가
+  없습니다. 호스트·포렌식 egress 지표입니다. `level: medium`.
 - **[`artex_guard_audit_framing.yml`](artex_guard_audit_framing.yml)**: *ARTEX Platform Guard
   Audit-Log Framing*. 차단 결과·세션 기록에 있는 현재 영어 표식과 과거 중국어 표식을 모두 찾습니다.
   현재 감사 행은 표시용 사유를 별도로 저장하므로 표식이 없을 수 있습니다. 호스트·포렌식 지표입니다.

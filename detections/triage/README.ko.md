@@ -29,8 +29,8 @@ ARTEX 가 돌았는가"를 빠르고 근거 있게 답해야 하는 사람을 �
   `data/` 입니다). 이 CA 는 오가는 HTTP(S) 를 복호화해 기록하는 중간자 트래픽 기록기의 신뢰 앵커입니다
   (MITRE ATT&CK T1557).
 - **로그 마커**: 로그 파일에서 보강 프로브의 User-Agent `artex-enrich/1.0`
-  ([`enrich/enrich.go`](../../enrich/enrich.go)), 자체 업데이트 송신의 User-Agent `artex-selfupdate`
-  ([`selfupdate/github.go`](../../selfupdate/github.go)), 플랫폼 가드의 현재 영어 표식과 과거 중국어 표식을
+  ([`enrich/enrich.go`](../../enrich/enrich.go)), 원본 ARTEX·이전 빌드의 자체 업데이트 송신 User-Agent
+  `artex-selfupdate`([과거 출처](../indicators/legacy_selfupdate_user_agent.md)), 플랫폼 가드의 현재 영어 표식과 과거 중국어 표식을
   모두 찾습니다([현재 코드](../../guard/guard.go), [과거 출처](../indicators/legacy_guard_marker.md)).
   현재 감사 행에는 표시용 사유만 저장되므로 표식이 없을 수 있습니다. `.gz`·`.bz2`·`.xz` 로 압축된 과거 로그도 풀어서
   함께 검사하므로 호스트의 로그 이력까지 포괄합니다. 다만 파이썬 표준 라이브러리에 코덱이 없는 형식
