@@ -1879,12 +1879,7 @@ a.ph:hover {
 .fdet > .note {
   margin: 0;
 }
-/* 취약점 상세 ② AI 분석: 제목 옆 (?), 모델 요약은 문장마다 끊고 첫 문장(무엇을 봤나)만 진하게 · 경로는 고정폭(사용자 12/09) */
-.ai-h {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+/* 취약점 상세 ② AI 분석: 모델 요약은 문장마다 끊고 첫 문장(무엇을 봤나)만 진하게 · 경로는 고정폭(사용자 12/09) */
 .ai-sum {
   display: flex;
   flex-direction: column;
