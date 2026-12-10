@@ -30,8 +30,36 @@ def plan(**changes) -> dict:
     return value
 
 
-def tool(name: str, properties: dict | None = None) -> dict:
-    return {"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": properties or {}}}}
+def tool(name: str, properties: dict | None = None, required: list[str] | None = None) -> dict:
+    parameters = {"type": "object", "properties": properties or {}}
+    if required:
+        parameters["required"] = list(required)
+    return {"type": "function", "function": {"name": name, "parameters": parameters}}
+
+
+def schema_problems(schema: dict, value: object, path: str = "$") -> list[str]:
+    """제품이 도구를 실행하기 전 입력 검사(agent validOpenRouterSchemaInput → actool.ValidateInput)처럼 required·type·enum을
+    본다. 합성 모델이 낸 인자가 제품에서 실제로 실행되는지 시험에서 가린다(#1277 리뷰: tried 빠진 기록이 실행 안 됨)."""
+    kind = schema.get("type")
+    if kind == "object":
+        if not isinstance(value, dict):
+            return [f"{path}: not an object"]
+        problems = [f"{path}.{key}: required" for key in schema.get("required", []) if key not in value]
+        for key, sub in schema.get("properties", {}).items():
+            if key in value:
+                problems += schema_problems(sub, value[key], f"{path}.{key}")
+        return problems
+    if kind == "array":
+        if not isinstance(value, list):
+            return [f"{path}: not an array"]
+        return [p for index, item in enumerate(value) for p in schema_problems(schema.get("items", {}), item, f"{path}[{index}]")]
+    if kind == "integer":
+        return [] if type(value) is int else [f"{path}: not an integer"]
+    if kind == "string":
+        if not isinstance(value, str):
+            return [f"{path}: not a string"]
+        return [] if "enum" not in schema or value in schema["enum"] else [f"{path}: not in enum"]
+    return []
 
 
 def body(*tools: dict, results: int = 0, last_tool: bool | None = None) -> dict:
@@ -369,10 +397,14 @@ class TestFinishWithGoals(unittest.TestCase):
 
 
 KINDS = ["kind_a", "known_versions", "kind_c"]  # 제품 enum 대신 쓰는 시험 목록(코드는 스키마 enum을 읽는다)
+# 제품 record_coverage 스키마(agent/diagnostic_coverage.go newCoverageTool)와 같은 모양·필수 칸. 유형 목록만 시험용이다.
+_KIND_LIST = {"type": "array", "items": {"type": "string", "enum": KINDS}}
+_REASONED = {"type": "array", "items": {"type": "object", "properties": {"kinds": _KIND_LIST, "reason": {"type": "string"}},
+                                        "required": ["kinds", "reason"]}}
 COVERAGE_SCHEMA = {"entries": {"type": "array", "items": {"type": "object", "properties": {
-    "asset_ids": {"type": "array", "items": {"type": "integer"}},
-    "tried": {"type": "array", "items": {"type": "string", "enum": KINDS}},
-    "not_applicable": {"type": "array", "items": {"type": "object"}}}}}}
+    "asset_ids": {"type": "array", "items": {"type": "integer"}}, "tried": _KIND_LIST,
+    "not_applicable": _REASONED, "untested": _REASONED}, "required": ["asset_ids", "tried"]}}}
+COVERAGE_PARAMETERS = {"type": "object", "properties": COVERAGE_SCHEMA, "required": ["entries"]}
 
 
 def call_turn(name: str, arguments: dict, result: str) -> list[dict]:
@@ -386,8 +418,8 @@ class TestCoverageRecord(unittest.TestCase):
     """#1240 그 밖 유형 목표: Worker가 실제 보낸 끝점을 자산으로 넣고 시험 범위를 기록한 뒤에만 Planner가 증명한다."""
 
     WORKER = (tool(WORKER_TOOL, {"command": {}}), tool(FACT_TOOL, {"intent_id": {}, "summary": {}}),
-              tool(ASSETS_TOOL, {"assets": {}}), tool(COVERAGE_TOOL, COVERAGE_SCHEMA))
-    PLANNER = TestFinishWithGoals.PLANNER + (tool(COVERAGE_TOOL, COVERAGE_SCHEMA),)
+              tool(ASSETS_TOOL, {"assets": {}}), tool(COVERAGE_TOOL, COVERAGE_SCHEMA, ["entries"]))
+    PLANNER = TestFinishWithGoals.PLANNER + (tool(COVERAGE_TOOL, COVERAGE_SCHEMA, ["entries"]),)
 
     def script(self, **changes) -> Script:
         with tempfile.TemporaryDirectory() as root:
@@ -425,6 +457,15 @@ class TestCoverageRecord(unittest.TestCase):
 
     def test_schema_and_result_parsers(self):
         self.assertEqual(coverage_kinds(tool(COVERAGE_TOOL, COVERAGE_SCHEMA)["function"]["parameters"]), KINDS)
+        # 시험의 입력 검사가 제품처럼 필수 칸을 잡는지(#1277 P2: tried 없는 기록은 제품이 실행하지 않는다)
+        entry = {"asset_ids": [1], "not_applicable": [{"kinds": KINDS, "reason": "r"}]}
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, {"entries": [entry]}), ["$.entries[0].tried: required"])
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, {"entries": [dict(entry, tried=[])]}), [])
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, {}), ["$.entries: required"])
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, {"entries": [{"asset_ids": ["1"], "tried": ["x"],
+                                                                            "untested": [{"kinds": KINDS}]}]}),
+                         ["$.entries[0].asset_ids[0]: not an integer", "$.entries[0].tried[0]: not in enum",
+                          "$.entries[0].untested[0].reason: required"])
         for bad in ({}, {"properties": {"entries": {"items": {}}}}, {"properties": {"entries": "x"}}):
             self.assertEqual(coverage_kinds(bad), [])
         ok = json.dumps({"results": [{"index": 1, "id": 8, "type": "endpoint"}, {"index": 0, "id": 7, "type": "endpoint"}],
@@ -447,6 +488,7 @@ class TestCoverageRecord(unittest.TestCase):
         self.assertEqual(second, (COVERAGE_TOOL, {"entries": [{
             "asset_ids": [41, 42], "tried": ["known_versions"],
             "not_applicable": [{"kinds": ["kind_a", "kind_c"], "reason": COVERAGE_REASON}]}]}))
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, second[1]), [])  # 제품 입력 검사를 통과하는 모양
         recorded = call_turn(COVERAGE_TOOL, second[1], "coverage recorded for 2 endpoint assets (fact 9); 0 of 2 ...")
         self.assertEqual(script.decide(self.worker(script, inserted, recorded))[0], FACT_TOOL)
         self.assertEqual((len(script.coverage_pending), len(script.coverage_done), script.coverage_failed), (0, 1, set()))
@@ -594,7 +636,8 @@ class TestDiscoveryInventory(unittest.TestCase):
         fill = script.decide(self.planner(goals, listed))
         # Worker가 기록한 41·42는 다시 적지 않는다. endpoint가 아닌 행(7)은 목표 확인 분모가 아니다.
         self.assertEqual(fill, (COVERAGE_TOOL, {"entries": [{
-            "asset_ids": [43, 44], "not_applicable": [{"kinds": KINDS, "reason": INVENTORY_REASON}]}]}))
+            "asset_ids": [43, 44], "tried": [], "not_applicable": [{"kinds": KINDS, "reason": INVENTORY_REASON}]}]}))
+        self.assertEqual(schema_problems(COVERAGE_PARAMETERS, fill[1]), [])  # 제품 입력 검사를 통과하는 모양
         recorded = (COVERAGE_TOOL, fill[1], "coverage recorded for 2 endpoint assets (fact 11)")
         self.assertEqual(script.decide(self.planner(goals, listed, recorded)), (LIST_ASSETS_TOOL, INVENTORY_QUERY))
         self.assertEqual(script.coverage_assets, {41, 42, 43, 44})
@@ -625,6 +668,8 @@ class TestDiscoveryInventory(unittest.TestCase):
         self.assertEqual(script.decide(self.planner(self.GOALS_TURN, listed, done))[0], LIST_ASSETS_TOOL)
         second = script.decide(self.planner(self.GOALS_TURN, listed, done, listed))
         self.assertEqual(second[1]["entries"][0]["asset_ids"], ids[COVERAGE_CHUNK:])
+        for call in (first, second):
+            self.assertEqual(schema_problems(COVERAGE_PARAMETERS, call[1]), [])
 
     def test_failures_leave_the_goal_unproved(self):
         bad_lists = {

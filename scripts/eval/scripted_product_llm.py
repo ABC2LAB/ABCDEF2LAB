@@ -510,7 +510,8 @@ class Script:
         kinds = coverage_kinds(tools[COVERAGE_TOOL])
         if not kinds:
             return None
-        return COVERAGE_TOOL, {"entries": [{"asset_ids": missing[:COVERAGE_CHUNK],
+        # tried는 제품 스키마의 필수 칸이다(빈 목록이어도 넣어야 호출이 실행된다, 동찬 #1277 리뷰).
+        return COVERAGE_TOOL, {"entries": [{"asset_ids": missing[:COVERAGE_CHUNK], "tried": [],
                                             "not_applicable": [{"kinds": kinds, "reason": INVENTORY_REASON}]}]}
 
     def _finish_worker(self, tools: dict, messages: list[dict]) -> tuple[str, dict] | None:
