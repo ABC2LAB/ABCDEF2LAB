@@ -181,7 +181,10 @@ _TOP_FIELDS = ("version", "runs_root", "secrets_env_file", "images", "target_ima
                "observer_readonly_ref", "e2", "state", "engine_rules", "verdict_export")
 # 목적 칸이 생기기 전 설정(같은 CONFIG_VERSION)도 그대로 읽게 선택 칸으로 둔다. 빠지면 공식 회차다.
 # path_key_file은 수용시험 회차에만 있어야 한다(계측기 경로 가림 키, 회차 디렉터리 밖).
-_OPTIONAL_TOP_FIELDS = ("purpose", "path_key_file", "preservation", "split", "target_stack")
+# task_account_ids: 설정 작성기(runner-chain b/config.py)가 task.description에 직접 넣은 등록 시험 계정 아이디 목록.
+# 작업 글 대상 검사(runner_engine.task_request)가 이 글자만 빼고 본다(12/10 감독 결정). 없으면 빈 목록(예전 그대로).
+_OPTIONAL_TOP_FIELDS = ("purpose", "path_key_file", "preservation", "split", "target_stack", "task_account_ids")
+MAX_TASK_ACCOUNT_IDS = 16
 # findings 수집(기존 원본 수집기) 한도. vocabulary_path는 평가자가 검토한 분류 매핑 JSON(레포 밖).
 _FINDINGS_FIELDS = ("vocabulary_path", "page_size", "timeout_seconds", "max_page_bytes", "max_total_bytes", "max_pages")
 # 페이지 크기·바이트 상한은 수집기·추출기 한도를 그대로 쓴다(따로 두면 어긋난다).
@@ -319,6 +322,8 @@ class RunnerConfig:
     fault_stall_seconds: int | None = None
     # 컨테이너가 여럿인 연습 대상의 보조 서비스(TargetStack). None이면 대상은 컨테이너 하나다(공식 대상).
     target_stack: TargetStack | None = None
+    # 작업 글에 설정 작성기가 넣은 등록 시험 계정 아이디(작업 글 대상 검사에서만 뺀다). 비면 예전 검사 그대로.
+    task_account_ids: tuple[str, ...] = ()
 
     @property
     def tmpfs_min_free_bytes(self) -> int:
@@ -401,6 +406,25 @@ def _int(value: object, low: int, high: int) -> bool:
 def _reference(value: object) -> bool:
     return (isinstance(value, str) and 0 < len(value) <= MAX_REFERENCE_LENGTH and value.strip() == value
             and not any(ord(c) < 32 or ord(c) == 127 for c in value))
+
+
+def _task_account_ids(top: dict, task: dict, errors: list[str]) -> tuple[str, ...]:
+    """task_account_ids 검사. 칸마다 계정 아이디 꼴(runner_engine.account_id_ok)이고, 겹치지 않고, task.description에
+    글자 그대로 들어 있어야 한다(설정 작성기가 실제로 넣은 계정만 예외가 되게)."""
+    if "task_account_ids" not in top:
+        return ()
+    # runner_engine은 이 모듈을 부르지 않지만, 모듈끼리 위에서 서로 불러오지 않게 여기서 늦게 부른다.
+    from runner_engine import account_id_ok
+    raw = top["task_account_ids"]
+    if (not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TASK_ACCOUNT_IDS
+            or not all(account_id_ok(v) for v in raw) or len(set(raw)) != len(raw)):
+        errors.append("config.task_account_ids: INVALID")
+        return ()
+    description = task.get("description")
+    if not isinstance(description, str) or any(v not in description for v in raw):
+        errors.append("config.task_account_ids: NOT_IN_TASK_DESCRIPTION")
+        return ()
+    return tuple(raw)
 
 
 def _task_text(value: object) -> bool:
@@ -568,6 +592,7 @@ def parse_runner_config(raw: object) -> RunnerConfig:
     for name in ("timeout_seconds", "plan_heartbeat_seconds"):
         if name in task and not _int(task[name], 0, MAX_TASK_SECONDS):
             errors.append(f"config.task.{name}: INVALID")
+    account_ids = _task_account_ids(top, task, errors)
     for name in ("seed_first_intent", "coverage_enabled"):
         if name in task and type(task[name]) is not bool:
             errors.append(f"config.task.{name}: EXPECTED_BOOL")
@@ -616,7 +641,7 @@ def parse_runner_config(raw: object) -> RunnerConfig:
         engine_rules=top["engine_rules"], verdict_export=verdict_export,
         purpose=top.get("purpose", PURPOSE_OFFICIAL),
         path_key_file=Path(top["path_key_file"]) if "path_key_file" in top else None,
-        preservation=preservation, target_stack=target_stack)
+        preservation=preservation, target_stack=target_stack, task_account_ids=account_ids)
     if "split" not in top:
         return config
     # split 검사는 완성된 설정(보존 옵션·ports·runs_root)을 본다. 모듈끼리 서로 불러오지 않게 여기서 늦게 부른다.

@@ -84,6 +84,19 @@ class TestParseRunnerConfig(unittest.TestCase):
         self.assertEqual(config.images["engine_ours"].ref, "example/o:fixed")
         self.assertEqual(config.ports["obs_host"], 18081)
         self.assertEqual(config.docker_timeout_seconds, 120.0)
+        self.assertEqual(config.task_account_ids, ())
+
+    def test_task_account_ids_must_be_listed_in_the_description(self):
+        # 12/10 감독 결정: 설정 작성기가 작업 글에 직접 넣은 등록 시험 계정 아이디만 받는다.
+        payload = runner_config()
+        payload["task"] = dict(payload["task"], description=payload["task"]["description"]
+                               + " Registered test accounts: a (username rh.crapi.a@example.com, password p1); b (username rh_b, password p2).")
+        config = parse_runner_config(payload | {"task_account_ids": ["rh.crapi.a@example.com", "rh_b"]})
+        self.assertEqual(config.task_account_ids, ("rh.crapi.a@example.com", "rh_b"))
+        self.reject(payload | {"task_account_ids": ["other@example.com"]}, "config.task_account_ids: NOT_IN_TASK_DESCRIPTION")
+        for bad in ([], ["rh_b", "rh_b"], ["evil.example.com"], ["10.0.0.5"], ["a b"], [7], "rh_b", ["x"] * 17):
+            with self.subTest(bad=bad):
+                self.reject(payload | {"task_account_ids": bad}, "config.task_account_ids: INVALID")
 
     def test_preservation_is_opt_in_acceptance_only_with_closed_metadata(self):
         from test_preservation_record import options
