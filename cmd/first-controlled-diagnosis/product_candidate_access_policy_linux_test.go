@@ -74,6 +74,24 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "bfla"), Original: original, FunctionClaimUnavailable: candidateverify.FunctionClaimUnsuccessful}); v.Status != accessStatusNeeded {
 		t.Fatalf("원본 관찰이 있는데 주장 요청 까닭: %+v", v)
 	}
+	// 그 밖 까닭(작업 73 A3)은 상태를 바꾸지 않고 관찰 없음 상태에 observation_gap으로만 붙는다. 객체·기능 수준 모두, 정한 값만.
+	for _, class := range []string{"idor", "bfla"} {
+		for _, gap := range []string{candidateverify.PreparationGapCallShared, candidateverify.PreparationGapClaimAbsent,
+			candidateverify.PreparationGapResponseFailed, candidateverify.PreparationGapAccountUnattributed, "other"} {
+			v, scope := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, class), PreparationGap: gap})
+			want := gap
+			if gap == "other" {
+				want = ""
+			}
+			if v.Status != accessStatusObservation || v.ObservationGap != want || scope != nil || v.Observation != nil || v.VerificationReady ||
+				!containsAll(v.Missing, accessMissingPolicy, accessMissingFollowup) {
+				t.Fatalf("%s 그 밖 까닭 %q: %+v", class, gap, v)
+			}
+		}
+	}
+	if v, _ := b.candidateAccessView(job, server.CandidateAccessObservation{Candidate: candidate(1, "idor"), Original: original, PreparationGap: candidateverify.PreparationGapCallShared}); v.Status != accessStatusNeeded || v.ObservationGap != "" {
+		t.Fatalf("원본 관찰이 있는데 그 밖 까닭: %+v", v)
+	}
 	// 후보 도구의 종류 칸이 있으면 그 값이 종류다(결정안 access-review-followup-decision §2): 유형에 두 표기가 함께 있어도 모호가
 	// 아니고, 유형 이름이 한국어여도 접근통제 후보이며, 유형이 idor여도 칸이 그 밖이면 접근통제 후보가 아니다.
 	withKind := func(class, kind string) server.CandidateAccessObservation {

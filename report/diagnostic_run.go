@@ -51,6 +51,9 @@ type CandidateAssessment struct {
 	// '주장 요청이 성공하지 않음'(unsuccessful)이라는 회차 끝 기록이다(candidateverify.FunctionClaimUnavailable). 그 밖과 이 기록 전
 	// 회차는 비어 있다.
 	FunctionClaimUnavailable string
+	// PreparationGap은 선택 검증 회차에서 접근통제 후보의 근거 시도를 고르지 못한 그 밖 까닭(호출 공유·주장 요청 없음·응답 실패·
+	// 계정 귀속 없음, candidateverify.PreparationGaps)이라는 회차 끝 기록이다. 그 밖과 이 기록 전 회차는 비어 있다.
+	PreparationGap string
 }
 
 // DiagnosticRunText는 실행 결과 한 줄이다. 화면(web urlOutcomeText)과 같은 문구를 쓴다. 기록이 없거나 형식이 맞지

@@ -110,6 +110,9 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	})
 	// 같은 호출을 근거로 낸 그 밖 유형 후보: 짝으로 고른 관찰을 물려받지 않는다.
 	sameCallID, _ := storeMultiRequestCandidate(t, s, taskID, pairCall.Call.IntentID, "call-book-45", "information_disclosure", bookPath, paths, pairCall.Call.Observations)
+	// 객체 후보가 근거 시도를 골라도 같은 호출의 기능 후보는 저장 관찰을 받지 못한다. 이 후보에는 호출 공유 까닭이 남아야 한다.
+	sharedFunctionID, _ := storeMultiRequestCandidateKind(t, s, taskID, pairCall.Call.IntentID, passiveRunRef, db.CandidateAccessKindFunction,
+		"call-book-45", "BFLA (Broken Function Level Authorization)", bookPath, paths, pairCall.Call.Observations)
 	// 후보 19 모양: A의 생성·조회에 계정 귀속이 없어 E② 짝 기록이 없다. 주장한 책 조회를 B가 2xx로 받은 요청을 고른다.
 	noPairID, noPairCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-book-19", "IDOR/BOLA (Broken Object Level Authorization)", bookPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 39, AttemptRef: "attempt-39", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
@@ -172,6 +175,22 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 			{Sequence: 115, AttemptRef: "attempt-115", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
 			{Sequence: 116, AttemptRef: "attempt-116", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
 		})
+	// 그 밖 까닭(작업 73 A3, 합성): 객체 수준 후보의 주장 요청이 서버 오류뿐(응답 실패), 주장 요청이 그 호출에 없음, 기능 수준
+	// 후보의 주장 요청이 세션 없이만 성공(계정 귀속 없음). 쓰기 요청을 하나 섞어 '다른 계정 참조 없음'이 먼저 붙지 않게 한다.
+	objectFailedID, objectFailedCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-object-failed", "IDOR/BOLA (Broken Object Level Authorization)", otherPath, paths, []e2proxy.HTTPObservation{
+		{Sequence: 130, AttemptRef: "attempt-130", Method: "POST", StatusCode: 201, RequestAccountRef: accountA, RequestURLDigest: listURL},
+		{Sequence: 131, AttemptRef: "attempt-131", Method: "GET", StatusCode: 502, RequestAccountRef: accountB, RequestURLDigest: otherURL},
+	})
+	objectAbsentID, objectAbsentCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-object-absent", "IDOR/BOLA (Broken Object Level Authorization)", otherPath, paths, []e2proxy.HTTPObservation{
+		{Sequence: 135, AttemptRef: "attempt-135", Method: "POST", StatusCode: 201, RequestAccountRef: accountA, RequestURLDigest: listURL},
+		{Sequence: 136, AttemptRef: "attempt-136", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+	})
+	functionUnattributedID, functionUnattributedCall := storeMultiRequestCandidateKind(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindFunction, "call-admin-unattributed",
+		"BFLA (Broken Function Level Authorization)", adminPath, paths, []e2proxy.HTTPObservation{
+			{Sequence: 140, AttemptRef: "attempt-140", Method: "POST", StatusCode: 200, RequestURLDigest: loginURL, LoginAttempt: login},
+			{Sequence: 141, AttemptRef: "attempt-141", Method: "GET", StatusCode: 200, RequestURLDigest: adminURL},
+			{Sequence: 142, AttemptRef: "attempt-142", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: meURL},
+		})
 
 	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
 	// 시험 대상의 선언 객체 조회 틀(책 하나 조회): 짝 없는 책 경로 주장만 주장 요청으로 고른다(/me 등 틀 밖 주장은 고르지 않음).
@@ -181,7 +200,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := supervisor.saveRunRecord(t.Context(), s.m.pg.DB, taskID, state, nil, nil,
-		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall, functionCall, functionFailedCall, functionAbsentCall}); err != nil {
+		[]e2runner.TrustedResult{pairCall, noPairCall, sharedCall, wrongResourceCall, unclaimedCall, otherCall, noReferenceCall, functionCall, functionFailedCall, functionAbsentCall,
+			objectFailedCall, objectAbsentCall, functionUnattributedCall}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(id int64) CandidateAccessObservation {
@@ -228,6 +248,9 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	}
 	if o := original(sameCallID); o != nil {
 		t.Fatalf("그 밖 유형 후보가 같은 호출의 짝 관찰을 받음: %+v", o)
+	}
+	if o := original(sharedFunctionID); o != nil {
+		t.Fatalf("객체 후보가 고른 관찰을 같은 호출의 기능 후보가 받음: %+v", o)
 	}
 	for _, id := range []int64{sharedFirstID, sharedSecondID} {
 		if o := original(id); o != nil {
@@ -338,6 +361,51 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	editRow("function claim beside an original", functionID, func(row map[string]any) { row["function_claim"] = candidateverify.FunctionClaimAbsent })
 	if got := read(functionID); got.Original == nil || got.FunctionClaimUnavailable != "" {
 		t.Errorf("원본 관찰이 있는 기능 수준 후보에 까닭 기록을 씀: 원본 %v, 까닭 %q", got.Original != nil, got.FunctionClaimUnavailable)
+	}
+	write(saved)
+	// 그 밖 까닭(작업 73 A3): 호출 공유·응답 실패·주장 요청 없음·계정 귀속 없음은 원본 없는 후보에 그 값으로만 붙는다. 원본을 고른
+	// 후보, 앞 두 까닭이 붙은 후보, 주장이 없거나 접근통제가 아닌 후보에는 붙지 않는다.
+	for name, tc := range map[string]struct {
+		id   int64
+		want string
+	}{
+		"two object candidates (first)":  {sharedFirstID, candidateverify.PreparationGapCallShared},
+		"two object candidates (second)": {sharedSecondID, candidateverify.PreparationGapCallShared},
+		"function beside picked object":  {sharedFunctionID, candidateverify.PreparationGapCallShared},
+		"object claim server error":      {objectFailedID, candidateverify.PreparationGapResponseFailed},
+		"object claim absent":            {objectAbsentID, candidateverify.PreparationGapClaimAbsent},
+		"function claim without account": {functionUnattributedID, candidateverify.PreparationGapAccountUnattributed},
+		"pair":                           {pairID, ""}, "same call other type": {sameCallID, ""}, "no pair (unattributed POST)": {noPairID, ""},
+		"wrong resource": {wrongResourceID, ""}, "unclaimed": {unclaimedID, ""}, "other type": {otherID, ""},
+		"no cross reference": {noReferenceID, ""}, "function level picked": {functionID, ""},
+		"function level failed": {functionFailedID, ""}, "function level absent": {functionAbsentID, ""},
+	} {
+		got := read(tc.id)
+		if got.PreparationGap != tc.want || tc.want != "" && (got.Original != nil || got.CrossAccountReferenceAbsent || got.FunctionClaimUnavailable != "") {
+			t.Errorf("%s: 까닭 %q, want %q (원본 %v)", name, got.PreparationGap, tc.want, got.Original != nil)
+		}
+	}
+	// 기록 손상: 그 밖 까닭 칸도 정한 값으로, 근거를 기다리는 후보 행에만, 앞 두 까닭과 따로 붙는다.
+	for name, edit := range map[string]func(row map[string]any){
+		"gap unknown value":         func(row map[string]any) { row["preparation_gap"] = "maybe" },
+		"gap not awaiting":          func(row map[string]any) { row["result"].(map[string]any)["reason"] = "run_not_completed" },
+		"gap beside cross mark":     func(row map[string]any) { row["cross_account_reference"] = "absent" },
+		"gap beside function claim": func(row map[string]any) { row["function_claim"] = candidateverify.FunctionClaimAbsent },
+	} {
+		editRow(name, objectFailedID, func(row map[string]any) {
+			if row["preparation_gap"] != candidateverify.PreparationGapResponseFailed {
+				t.Fatalf("회차 기록의 응답 실패 행: %+v", row)
+			}
+			edit(row)
+		})
+		if _, _, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, objectFailedID); err == nil {
+			t.Errorf("%s: 손상된 회차 기록을 받음", name)
+		}
+		write(saved)
+	}
+	editRow("gap beside an original", pairID, func(row map[string]any) { row["preparation_gap"] = candidateverify.PreparationGapCallShared })
+	if got := read(pairID); got.Original == nil || got.PreparationGap != "" {
+		t.Errorf("원본 관찰이 있는 후보에 그 밖 까닭을 씀: 원본 %v, 까닭 %q", got.Original != nil, got.PreparationGap)
 	}
 	write(saved)
 }
