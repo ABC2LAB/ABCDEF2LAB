@@ -535,7 +535,10 @@ func (ll *productLearnedLogin) finish(bindingRef func(label string) string, acce
 	for p := range loginPaths {
 		paths = append(paths, p)
 	}
-	blocked := contrast != nil && contrast.Sent && contrast.Reason == "" && learnedlogin.Blocked(contrast.Status, contrast.RedirectPath, paths)
+	// 세션 없는 대조 요청은 동결 선언의 신원 경로로 나가므로 신원 관찰과 같은 URL이다. 막힘이거나, 404이고 그 계정의 신원 응답이
+	// 200이면 대조다(learnedlogin.Contrasts, 모델 로그인 판정과 같은 §4 규칙). 404 짝을 빼면 자원을 404로 숨기는 API는 확정이 나도
+	// verified가 남지 않아 이행점검이 login_method_unverified로 막힌다(12/10 crAPI 체인).
+	contrastSent := contrast != nil && contrast.Sent && contrast.Reason == ""
 	// 두 계정(A·B) 신원이 다르다는 근거는 정상 신원 관찰이 둘 이상 있고 그 값이 서로 다를 때만이다. 상대 계정 관찰이 없으면
 	// 값이 "하나뿐"이어도 다르다는 근거가 아니다(Codex 리뷰).
 	normalIdentity := func(label string, obs e3contract.Observation) bool {
@@ -559,7 +562,8 @@ func (ll *productLearnedLogin) finish(bindingRef func(label string) string, acce
 		open := ok && normalIdentity(label, obs) && subjects >= 2 && digests[obs.SubjectDigest] == 1
 		same := bindingRef != nil && a.result.BindingRef != "" && bindingRef(label) == a.result.BindingRef
 		row := a.row
-		if open && blocked && same {
+		contrasted := contrastSent && learnedlogin.Contrasts(contrast.Status, contrast.RedirectPath, obs.StatusCode, paths)
+		if open && contrasted && same {
 			row.Outcome, row.Followup, row.ContrastSource, row.ConsecutiveFailures = learnedlogin.OutcomeSucceeded, learnedlogin.FollowupContrast, learnedlogin.ContrastProbe, 0
 			verified[label] = a
 		} else {

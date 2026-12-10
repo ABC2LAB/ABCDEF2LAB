@@ -189,10 +189,19 @@ func containsPath(paths []string, p string) bool {
 //   - 막힘: 401·403이거나 3xx이고 Location 경로가 로그인 화면 경로다.
 //   - 열림: 400 미만이고 로그인 화면 경로로 리다이렉트되지 않았다.
 //
-// 세션 없는 응답이 막힘이고 세션 응답이 열림이면 authenticated_contrast다. 둘 중 하나라도 없으면 대조가 아니다.
+// 세션 없는 응답이 막힘이고 세션 응답이 열림이면 authenticated_contrast다. 둘 중 하나라도 없으면 대조가 아니다. 세션 없는 404와
+// 세션 200의 짝도 대조다(Contrasts).
 func Blocked(status int, redirect string, loginPaths []string) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden ||
 		status >= 300 && status <= 399 && redirect != "" && containsPath(loginPaths, redirect)
+}
+
+// Contrasts는 같은 URL의 세션 없는 응답(anon)과 세션 응답 상태(sessionStatus)가 §4 authenticated_contrast의 세션 없는 쪽
+// 조건을 채우는지 본다: 세션 없는 응답이 막힘이거나, 세션 없는 응답이 404이고 세션 응답이 200이다. 인증 없는 요청에 자원을
+// 404로 숨기는 API도 세션이 유효하다는 근거다(사용자 결정 2026-12-03). 모델 로그인 판정(loginattempt Tracker.contrasts)과 같은
+// 규칙이어야 진단에서 배운 방법을 확정 단계가 같은 근거로 검증한다. 세션 응답이 열림인지는 부르는 쪽이 따로 본다.
+func Contrasts(anonStatus int, anonRedirect string, sessionStatus int, loginPaths []string) bool {
+	return Blocked(anonStatus, anonRedirect, loginPaths) || anonStatus == http.StatusNotFound && sessionStatus == http.StatusOK
 }
 
 // Open은 §4의 열림이다.
