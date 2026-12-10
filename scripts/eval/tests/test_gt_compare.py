@@ -441,6 +441,15 @@ class TestClaimEvidence(unittest.TestCase):
         c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", "/notes")], related=[[obs("GET", "/things/9")]])
         self.assertEqual(self.summary(c)[1:3], ("supported", "gt_match"))
 
+    def test_related_call_response_counts(self):
+        # 동찬 리뷰(#1297 P2): 주 호출 응답이 0건이어도 관련 호출이 200을 받았으면 응답 있음이다. 주장 맞춤과 응답 수가 같은 범위를 본다.
+        c = self.cand("IDOR GET /things/5", related=[[obs("GET", "/things/5")]])
+        self.assertEqual((c.responses, dict(c.statuses)), (1, {200: 1}))
+        self.assertEqual(self.summary(c), ([("GET", "/things/5", "title")], "supported", "gt_match", None, {"t-idor": "full"}))
+        # 어느 호출도 응답이 없으면 그대로 응답 없음
+        c = self.cand("IDOR GET /things/5", observations=[obs("GET", "/things/5", 0)], related=[[obs("GET", "/things/5", None)]])
+        self.assertEqual((c.responses, self.summary(c)[2:4]), (0, ("insufficient", "no_response")))
+
     def test_query_request_uses_target_path(self):
         # 질의가 있는 요청은 관찰에 request_path가 없고 request_target(경로+질의)만 있다
         c = self.cand(cells=CLAIMED.format("GET /things/9"), observations=[obs("GET", target="/things/9?view=full")])

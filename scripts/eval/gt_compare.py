@@ -10,8 +10,8 @@
   (후보 제목에 메서드 없이 경로만 있으면 메서드는 모름으로 보고 경로만 맞춘다)
 - 부분 일치(partial): 경로는 맞는데 유형이 다르거나, 유형·경로는 맞는데 메서드가 다름
 - 정답 밖(outside_gt): 요청은 뽑혔지만 어느 정답 항목과도 일치·부분 일치하지 않음(사람이 판정)
-- 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나(`no_request`), 근거 호출이 응답을 하나도 받지
-  못했거나(`no_response`), 후보가 주장한 요청을 근거 호출이 보내 응답을 받은 적이 없음(`claim_not_sent`, 아래)
+- 증거 부족(insufficient): 제목·근거 호출에서 요청을 뽑지 못했거나(`no_request`), 근거 호출(주 호출·관련 호출)이 응답을
+  하나도 받지 못했거나(`no_response`), 후보가 주장한 요청을 근거 호출이 보내 응답을 받은 적이 없음(`claim_not_sent`, 아래)
 
 후보의 요청은 후보가 가리킨 것 하나를 먼저 쓴다(2026-12-07): 제목 → 보고서 '후보 주장 요청' 칸(모델이 적은 메서드·실제 경로) →
 '원본 관찰 요청' 칸(후속 검토가 쓰는 저장 원본 관찰 하나). 근거 호출이 보낸 요청 전부는 쓰지 않는다 — 곁다리 요청으로 정답·사람
@@ -256,14 +256,18 @@ class Candidate:
     claim_check: str = "unchecked"
 
 
-def evidence_sent(main: dict) -> list[Sent] | None:
-    """주 근거 호출과 관련 호출이 응답을 받은 요청. 관찰이 잘린 호출(시도 수 > 관찰 수)이 하나라도 있으면 None(반박할 수 없음)."""
+def evidence_calls(main: dict) -> list[dict]:
+    """근거 호출 = 주 호출 + 관련 호출의 신뢰 호출 기록. 주장 맞춤(evidence_sent)과 응답 수가 같은 범위를 본다 — 관련 호출의
+    응답으로 주장을 맞춰 놓고 응답 수는 주 호출만 세면 실제 응답이 있는 후보가 응답 없음으로 빠진다."""
     calls = [(main.get("trusted") or {}).get("call")]
     calls += [(r.get("trusted") or {}).get("call") for r in main.get("related_calls") or [] if isinstance(r, dict)]
+    return [call for call in calls if isinstance(call, dict)]
+
+
+def evidence_sent(main: dict) -> list[Sent] | None:
+    """주 근거 호출과 관련 호출이 응답을 받은 요청. 관찰이 잘린 호출(시도 수 > 관찰 수)이 하나라도 있으면 None(반박할 수 없음)."""
     out: list[Sent] = []
-    for call in calls:
-        if not isinstance(call, dict):
-            continue
+    for call in evidence_calls(main):
         observations = [o for o in call.get("observations") or [] if isinstance(o, dict)]
         counts = call.get("counts") if isinstance(call.get("counts"), dict) else {}
         if isinstance(counts.get("attempts"), int) and counts["attempts"] > len(observations):
@@ -354,10 +358,11 @@ def candidates_from_report(text: str) -> list[Candidate]:
             request_from_cell(_cell(article, ORIGINAL_CELL), "original"), evidence_sent(main))
         call = ((main.get("trusted") or {}).get("call") or {})
         c.call_ref = call.get("call_ref") if isinstance(call.get("call_ref"), str) else None
-        for obs in call.get("observations") or []:
-            if isinstance(obs, dict) and isinstance(obs.get("status_code"), int) and obs["status_code"] > 0:
-                c.statuses[obs["status_code"]] += 1
-                c.responses += 1
+        for evidence_call in evidence_calls(main):
+            for obs in evidence_call.get("observations") or []:
+                if isinstance(obs, dict) and isinstance(obs.get("status_code"), int) and obs["status_code"] > 0:
+                    c.statuses[obs["status_code"]] += 1
+                    c.responses += 1
         if not c.requests and isinstance(main.get("command"), str):
             c.requests = requests_from_command(main["command"], "evidence")
         if not c.requests:
