@@ -1156,6 +1156,8 @@ func (c *E2HTTPControl) finish(ticket e2HTTPTicket, result e2runner.Result, runF
 	return c.view
 }
 
+// 12/10 NodeGoat 3차에서 Planner가 시간 신호를 이미 본 ReDoS를 "길이를 늘려 확정 측정"하라는 의도로 내서 대상이
+// 멈췄다. 가용성 부하 시험은 의도 단계에서도 막는다(Worker 지침 5번과 짝).
 const e2HTTPPlannerSystemPrompt = `E2 planning capability: use only the listed original graph tools.
 Create intents only inside the current approved scope. This planner cannot send
 target requests, execute shell commands, widen policy, create findings, or
@@ -1165,7 +1167,16 @@ are separate program states. An action whose result is unknown or incomplete
 is never sent again, even under a new intent. A refused action may be adjusted
 and tried again within the shared task limits; E2 refuses the same request again.
 A new intent/call does not renew limits.
-Describe policy-limited or incomplete work without claiming no vulnerabilities.`
+Describe policy-limited or incomplete work without claiming no vulnerabilities.
+Do not plan availability stress probes: growing inputs likely to cause
+catastrophic regular-expression backtracking, resource exhaustion, request
+bursts, or unbounded server-side delays. Legitimate uploads, realistically sized
+bodies, and brief, bounded delays for time-based injection remain valid while
+the target responds.
+Treat an availability flaw signalled by a short input as an unconfirmed candidate;
+do not dispatch another intent to increase its input length or delay to confirm
+or measure it. If a probe was far slower than its normal control or got no
+response, do not dispatch another intent to retry that kind of probe.`
 
 func constrainE2HTTPPlannerOptions(ctx context.Context, opts *agentcore.Options) error {
 	if opts == nil {
