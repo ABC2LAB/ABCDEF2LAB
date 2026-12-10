@@ -200,7 +200,7 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities), " +
-	"session_handling (Secure, HttpOnly and SameSite on cookies that keep a login or other state; value change at login; test logout invalidation only with a fresh login session for an isolated disposable account in one Bash call, never a host-provided session), " +
+	"session_handling (Secure, HttpOnly and SameSite on cookies that keep a login or other state, read from responses without sending logout or extra login requests), " +
 	"request_forgery (whether a forged cross-site request can make a cookie-authenticated state-changing request succeed), " +
 	"security_config (security headers, banners, error or debug detail, default or sample files, directory listings), " +
 	"data_exposure (personal, secret or internal fields a response does not need; other users' data shown without changing an object ID).\n" +

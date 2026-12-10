@@ -28,8 +28,13 @@ func TestCoverageKindsIncludeSessionAndConfiguration(t *testing.T) {
 	if !strings.Contains(coverageToolDescription, "the session, request forgery, configuration and data exposure goal can be proved only after") {
 		t.Fatal("record_coverage description does not name the session and configuration goal")
 	}
-	if !strings.Contains(coverageToolDescription, "only with a fresh login session for an isolated disposable account in one Bash call, never a host-provided session") {
-		t.Fatal("record_coverage description permits logging out a shared test-account session")
+	// 세션 처리는 받은 응답으로만 본다: 계정 세션을 여러 Worker가 같이 써서 로그아웃·새 로그인이 다른 Worker를 끊을 수 있다
+	// (윤재상 #1298 P2).
+	if !strings.Contains(coverageToolDescription, "without sending logout or extra login requests") ||
+		strings.Contains(coverageToolDescription, "after logout") ||
+		strings.Contains(coverageToolDescription, "value change at login") ||
+		strings.Contains(coverageToolDescription, "value changing at login") {
+		t.Fatal("record_coverage description asks for extra session-changing tests")
 	}
 }
 

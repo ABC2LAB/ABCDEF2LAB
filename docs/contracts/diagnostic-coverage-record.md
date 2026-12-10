@@ -46,7 +46,7 @@
 | `numeric_and_replay` | 음수·0·아주 큰 값, 한 번만 되는 동작 반복 |
 | `token_handling` | 서명·알고리즘·만료, 약한 서명 비밀 |
 | `known_versions` | 드러난 라이브러리·프레임워크 판의 알려진 취약점 |
-| `session_handling` | 로그인·상태 유지 쿠키의 Secure·HttpOnly·SameSite, 로그인 때 값 바뀜. 로그아웃 뒤 무효 확인은 같은 Bash 호출에서 만든 격리된 임시 계정 세션으로만 하고, host가 제공한 공유 시험 계정 세션은 로그아웃하지 않음 |
+| `session_handling` | 로그인·상태 유지 쿠키의 Secure·HttpOnly·SameSite(받은 응답으로만, 로그아웃·새 로그인 요청 없이) |
 | `request_forgery` | 쿠키 인증 상태 변경 요청이 다른 사이트에서 위조한 요청으로 성공하는지 |
 | `security_config` | 보안 헤더, 서버·프레임워크 배너, 오류·디버그 정보, 기본·예제 파일, 디렉터리 목록 |
 | `data_exposure` | 기능에 필요 없는 개인·비밀·내부 칸, 객체 ID를 바꾸지 않고 보이는 다른 사용자 자료 |
@@ -96,7 +96,9 @@
 
 - 고정 목표에 유형 값 `Other Web Vulnerabilities`(`agent.GoalClassOtherTypes`)를 붙인다.
 - 세션·설정 고정 목표(작업 73 A4)에는 유형 값 `Session, Request Forgery, Configuration and Data Exposure`(`agent.GoalClassSessionConfig`)를 붙인다.
-  - 계정 수와 무관하게 늘 있다. 계정 없는 회차에도 남으므로 로그인이 필요한 시험은 "이 회차가 로그인할 수 있을 때"로 한정한다.
+  - 계정 수와 무관하게 늘 있다. 세션 처리는 받은 응답의 쿠키 속성만 보고, 로그아웃 뒤 무효·로그인 때 값 바뀜은 시험하지 않는다.
+    한 실행 안에서 계정 세션 하나를 여러 Worker가 같이 써서(`e2HTTPSessionStore`), 로그아웃이나 새 로그인(한 사용자 한 세션인 앱)이
+    다른 Worker의 세션을 끊으면 재로그인 몫을 쓰고 401이 '막힘'으로 읽힐 수 있기 때문이다(윤재상 #1298 P2). 계정 없는 회차에도 그대로 닫힌다.
   - 두 목표는 같은 장부(13유형 전체)와 아래 확인을 쓴다. 한 목표가 장부를 채워 닫히면 다른 목표도 같은 확인을 통과한다. 목표마다 장부를 나누지 않은 것은
     record_coverage 한 번에 모든 유형을 적게 해서 기록 부담을 늘리지 않으려는 것이다.
   - 거절 머리말은 두 목표에 같이 맞게 `prove_goal refused for this coverage goal: `이다.

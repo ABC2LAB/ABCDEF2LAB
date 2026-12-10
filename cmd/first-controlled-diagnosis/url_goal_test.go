@@ -395,15 +395,16 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					}
 				case agent.GoalClassSessionConfig:
 					// 세션 처리·요청 위조·보안 설정·데이터 노출(작업 73 A4). 장부 네 유형을 표면별로 적고, 같은 장부로 닫힌다는
-					// 조건을 그 밖 유형 목표와 같은 문장으로 말한다. 작업 목표 문장(원본(B)과 같은 본문)에는 없다. 계정 없는 회차에도
-					// 남으므로 로그인이 필요한 시험은 로그인할 수 있을 때로 한정한다. 응답 헤더 사실 칸(A4b)을 가리킨다.
+					// 조건을 그 밖 유형 목표와 같은 문장으로 말한다. 작업 목표 문장(원본(B)과 같은 본문)에는 없다. 세션 처리는 받은
+					// 응답의 쿠키 속성만 보고 로그아웃·새 로그인을 보내지 말라고 한다(공유 세션, 윤재상 #1298 P2). 응답 헤더 사실 칸(A4b)을
+					// 가리킨다.
 					if !strings.Contains(g.Text, goalSessionConfig) || !strings.Contains(g.Text, goalSessionConfigCoverage+" "+goalOtherTypesClosure+" "+goalMetWithoutFinding) ||
-						strings.Contains(common, goalSessionConfigCoverage) || strings.Contains(g.Text, "IDOR") {
+						strings.Contains(common, goalSessionConfigCoverage) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "after logout") ||
+						strings.Contains(g.Text, "changes at login") {
 						t.Fatalf("session and configuration goal: %q", g.Text)
 					}
-					for _, piece := range []string{"(session handling)", "(request forgery)", "(security configuration)", "(data exposure)",
-						"where this run can log in", "response_headers in each Bash result",
-						"only with a fresh login session for an isolated disposable account in one Bash call", "never log out a host-provided session"} {
+					for _, piece := range []string{"(session handling;", "(request forgery)", "(security configuration)", "(data exposure)",
+						"do not send logout or extra login requests", "response_headers in each Bash result"} {
 						if !strings.Contains(g.Text, piece) {
 							t.Fatalf("session and configuration goal lacks %q: %q", piece, g.Text)
 						}
