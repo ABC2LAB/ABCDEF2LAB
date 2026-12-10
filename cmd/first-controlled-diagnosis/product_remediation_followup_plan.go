@@ -66,7 +66,8 @@ func (b *urlPreparationRuntime) prepareProductFollowup(ctx context.Context, pool
 		!*auth.Authorized || auth.Job == nil || auth.Job.Scope == nil || auth.Job.TaskID != ownerRequest.TaskID {
 		return failed(followup.ReasonOriginalRequestUnavailable, productFollowupStepSourceTaskUnauthorized)
 	}
-	l, err := b.load("ARTEX", auth.Job.Input)
+	// 이행점검은 모델 없는 프로그램 실행이라 검증 전용 계정까지 결속한다(multi-account-authorization §2-2).
+	l, err := b.loadProgram("ARTEX", auth.Job.Input)
 	if err != nil || l == nil {
 		return failed(followup.ReasonScopeChanged, productFollowupStepJobInput)
 	}

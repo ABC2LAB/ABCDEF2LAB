@@ -9,6 +9,16 @@
 렌더링을 한 번도 시도하지 않고도 "유형별 커버리지 종결" fact로 목표가 닫혔다. 자유 글 fact는 프로그램이 모양을 확인할 수 없어서,
 시험 범위를 구조화된 기록으로 받고 목표를 닫을 때 그 기록과 E② 전송 기록을 프로그램이 확인한다.
 
+12/10 작업 63(R8): 12/9 흐름 확인 체인(e612e872) 세 대상 모두 `not_applicable`에 진짜 비적용이 아닌 것이 들어갔다.
+"다른 인텐트에서 다룸", "이 인텐트에서 직접 요청 안 함", "고의 미실행", 전송 전에 정책으로 막힌 요청이 그 예다. 그렇게 시험하지
+않은 유형으로 목표가 닫혔다. 칸이 둘뿐이라 이번 기록에서 안 한 유형을 적을 곳이 `not_applicable`밖에 없었다. 그래서 적용되지만
+시험하지 않은 유형을 적는 `untested` 칸을 따로 두고, 목표 확인은 그 유형을 빠진 유형으로 본다.
+
+12/10 작업 68: 같은 체인 crAPI에서 확인 분모인 작업 범위 endpoint 자산이 25개였다. 탐색이 찾아 모델에게 준 고른 API는 55개였다.
+그 25개는 Worker가 insert_assets로 직접 올린 것뿐이다. 그래서 회원 가입·쿠폰·주문·반품·보고서 내려받기처럼 입력이 있는 표면
+11개가 시험 기록 없이 남았는데도 목표가 닫혔다. 그래서 흐름 모드에서는 탐색이 찾아 고른 끝점을 프로그램이 작업 자산으로 올린다
+(§3-1).
+
 ## 2. 유형 목록
 
 고정 목표 문장(`goalOtherTypesCoverage`)의 표면 종류별 시험 목록과 같은 순서의 9개다. 대상과 무관하다.
@@ -28,20 +38,50 @@
 ## 3. `record_coverage` 도구
 
 - 진단 Worker·Planner 프로필의 bound 도구다. 자산 저장소가 있는 실행에서만 붙는다. 원본(B) 도구 목록에는 없다.
-- 입력: `entries[]`. 항목 하나는 `asset_ids`(같은 결과의 endpoint 자산 묶음), `tried`(실제 시험한 유형), `not_applicable[]`(`kinds` + `reason`)이다.
+- 입력: `entries[]`. 항목 하나는 다음으로 이뤄진다.
+  - `asset_ids`: 같은 결과의 endpoint 자산 묶음
+  - `tried`: 실제 시험한 유형
+  - `not_applicable[]`(`kinds` + `reason`): 시험이 필요 없는 유형. 그 끝점에 그 유형이 없거나, 승인된 메서드로 닿을 수 없는 경우다. 목표 문장(`goalOtherTypesCoverage` 끝, "does not occur on the discovered surface, or that the approved methods cannot reach, needs no test")과 같은 두 경우다.
+  - `untested[]`(`kinds` + `reason`): 적용되고 승인된 메서드로 닿지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나 손대지 못한 경우다. 승인된 메서드 안에서 보낸 요청을 E②가 막은 경우도 여기다.
+  - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
-  - 항목마다 9유형이 `tried`나 `not_applicable`에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
-  - `not_applicable` 이유는 1~300바이트다.
+  - 항목마다 9유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
+  - `not_applicable`·`untested` 이유는 비어 있으면 안 된다. 300바이트를 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(#1256).
+  - `untested` 칸이 없는 옛 기록(같은 판 `coverage/v1`)은 빈 칸으로 읽는다.
   - `asset_ids`는 이 작업 범위(`list_untested_assets`와 같은 정의)의 endpoint 자산이다. 한 번에 최대 100개(fact 앵커 상한)이고, 항목은 최대 50개다.
 - 저장: fact 하나. `payload.coverage = {version: "coverage/v1", entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). Worker는 자기 의도에서 나온 fact로 잇는다.
   - `coverage` 칸은 프로그램만 쓴다. `record_fact`는 summary·detail·evidence·confidence만 써서 이 칸을 만들 수 없다(시험으로 확인).
 - 돌려주는 글에 "아직 기록이 완전하지 않은 endpoint 수"를 붙인다.
 
+## 3-1. 탐색 끝점을 시험 범위 자산으로 올림(흐름 모드, 작업 68)
+
+- 진단 계획 라운드마다 고른 끝점 데이터를 Planner 입력에 붙이는 곳(`server/engine.go`)에서 `registerWorkflowCoverageAssets`가 돈다.
+  흐름(`diagnosisflow.Controller`)과 자산 저장소가 있을 때만 돈다.
+- 올리는 끝점(`Controller.CoverageEndpoints`)의 조건은 다음과 같다.
+  - 진단 단계(`diagnosing`)일 때만 올린다. 범위 선택을 기다리는 동안에는 선택이 바뀔 수 있다.
+  - 고른(`selected`) 범위 안(`in_scope`) 끝점이고, 모델에게 주는 고른 끝점 목록과 같은 선택 기준이다.
+  - 종류는 `page`·`api`·`form`이다. 서버가 그리는 페이지는 그 자체가 입력 표면이라 넣는다. 스크립트 번들은 빼고, 새 종류는 정하기 전까지 넣지 않는다.
+  - 정적 자원 확장자(스타일·이미지·글꼴·미디어·스크립트, 진단 WebFetch 거부 목록과 같음)는 뺀다. 브라우저가 받은 스타일·이미지도 `api` 종류로 들어와서 종류만으로는 가를 수 없다.
+- 등록 방식은 Worker의 insert_assets와 같다. 등록(`UpsertEndpoint`, 같은 URL·메서드면 한 자산)과 범위 추가(`AddAutoScope`)를 쓴다.
+  - URL은 승인 origin + 끝점 경로다. 탐색이 본 질의·본문 이름은 값 없이 파라미터로 옮긴다.
+  - IP 주소 대상은 범위가 자산 IP로 맞춰지므로 주소를 IP 칸에도 넣는다.
+  - 출처는 자산 트리거가 만드는 일반 연결(`system`) 그대로다. Worker가 먼저 올린 같은 자산의 출처(`agent`)를 덮어쓰지 않는다.
+  - 기존 `task_scope`의 subdomain/IP 단위 분모를 따른다. 그 호스트 범위가 이미 있으면 범위 행은 추가되지 않는다. 처음 범위를 만드는 작업에서는 같은 호스트의 다른 작업 자산도 분모에 잡힐 수 있다.
+- 작업마다 올린 끝점 ID를 기억해 다시 쓰지 않는다. 실패한 끝점만 다시 올린다(서버 로그에 오류 유형만).
+- 그 밖 유형 목표 확인 직전에도 한 번 더 올린다(`agent.WithE2HTTPCoverageInventory`, 엔진이 계획 문맥에 싣는다). 다 올리지 못하면 분모를
+  읽지 못한 것으로 보고 확인하지 못한 거절(`cause=inventory_incomplete`)을 돌려준다. 빠진 끝점을 모른 채 받으면 목표가 거짓으로 닫히기 때문이다.
+  - 계획은 막지 않는다. 끝점 하나가 계속 실패해도 진단은 이어지고, 같은 거절이 이어지면 §5대로 미결(`coverage_check_unavailable`)로 닫힌다.
+  - `record_coverage`의 자산 확인은 이 채우기를 거치지 않는다.
+- 요청을 보내지 않는다. E② 허용 판정과 탐색 경계는 그대로다. 흐름 모드가 아닌 실행(원본 경로)도 그대로다.
+- 그래서 §4의 확인 분모는 Worker가 올린 자산에 고른 탐색 끝점을 더한 것이다. `list_untested_assets`도 같은 정의라 Planner가 그 자산을 본다.
+
 ## 4. 그 밖 유형 목표 확인
 
 - 고정 목표에 유형 값 `Other Web Vulnerabilities`(`agent.GoalClassOtherTypes`)를 붙인다.
 - 진단 Planner의 `prove_goal`은 이 목표를 닫기 전에 회차 전체를 본다. IDOR 확인처럼 인용한 근거 노드와는 무관하다(모델 인용이 부정확하다).
-  1. 작업 범위의 endpoint 자산마다 9유형이 모두 기록됐는가. 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
+  1. 작업 범위의 endpoint 자산마다 9유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
+     - 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
+     - `untested`는 채우지 않는다. 다른 기록(다른 의도)이 그 유형을 `tried`나 `not_applicable`로 적기 전까지 빠진 유형으로 남고, 거절 글과 미결 목록(`missing`)에 나온다.
   2. `tried`가 하나라도 있는 자산에 이 회차 Worker 진단 요청이 있는가.
      - 요청은 E② 관찰 가운데 보낸 시도(`forward_attempted`)의 메서드와 `request_compare_path`(#1231, 질의 뺀 경로)를 쓴다.
      - 같다고 보는 경우: 메서드가 같고(자산 메서드가 비면 아무 메서드), 경로가 같거나, 조각 수가 같으면서 다른 조각이 모두 ID 모양(숫자·UUID·16자 이상 16진수)이거나 자산 쪽이 틀 조각(`{id}`, `:id`)일 때.
@@ -60,8 +100,9 @@
 
 - 같은 거절의 기준은 결정적이다. 아래 값으로 만든 signature가 같으면 같은 거절이다.
   - 빠진 (자산, 유형) 전체 목록과 요청 없는 시도함 자산 전체 목록. 거절 글처럼 앞 10개로 자르지 않는다.
-  - 이 회차 시험 범위 기록 수와 E② 전송 요청 수.
-  - 그래서 그 사이 새 `record_coverage`나 새 E② 전송이 있으면 다시 1부터 센다. 받으면 지운다.
+  - 이 회차 E② 전송 요청 수.
+  - 그래서 그 사이 빠진 목록을 줄이는 `record_coverage`나 새 E② 전송이 있으면 다시 1부터 센다. 받으면 지운다.
+  - 기록 수는 넣지 않는다. 빠진 목록을 그대로 두는 기록(`untested`만 적은 기록 등)은 진전이 아니다. 처음 판은 기록 수를 넣어서, 거절 → 바로 깨움(§5-1) → Worker가 또 `untested`로 적음 → 셈 1이 시간 상한까지 돌 수 있었다(#1268 민준 리뷰).
 - 확인하지 못한 거절(읽기 실패·상한 초과·전송 기록 없음)도 같은 방식으로 센다. 원인 + 읽은 기록 수·전송 수로 signature를 만든다.
 - `coverageRefusalRepeatLimit = 3`번째 같은 거절에서 목표를 `abandoned`로 닫는다(`AbandonOpenGoal`). 사유:
   - `coverage_record_incomplete`: 빠진 유형·자산이나 요청 없는 시도함이 그대로다.
@@ -137,6 +178,13 @@ GET으로만 본 객체의 PUT·PATCH)를 아직 안 보냈으면 알려서, 숨
 - 모델 입력 변경이다(Planner 상황 요약). Worker 목표 문장·원본(B) 본문은 바꾸지 않는다.
 
 ## 8. 바꾸지 않는 것
+
+- 목표 문장(`goalOtherTypesCoverage`·`goalOtherTypesClosure`)은 그대로다. 닫는 조건이 "시도함 또는 해당 없음 이유"라서 `untested`가 목표를 닫지 않는 것과 맞고, 해당 없음의 두 경우(§3)도 목표 문장 그대로다. 그 밖 유형 목표는 2048바이트 상한에 가깝다.
+- 합성 모델(`scripts/eval/scripted_product_llm.py`)과 제품 fixture(`cmd/product-fixture/coverage.go`)는 바꾸지 않는다. 둘은 배선 확인용이라 나머지 유형을 해당 없음으로 적어 목표를 met으로 닫는다. 합성 기준선(`goal_states`)도 그대로다(#1268 민준 리뷰).
+- 미결 목록(`missing`)과 보고서는 유형 이름만 싣고 `untested` 이유는 싣지 않는다(한계). 보고서는 기록 없는 유형과 `untested` 유형을 같이 "시험하지 않은 유형"으로 적는다.
+- 칸 이름 `untested`는 `list_untested_assets`와 같은 낱말이다. 둘 다 "아직 시험하지 않음"이라는 같은 뜻이라 그대로 둔다.
+- `untested`만 남은 자산도 기록 fact에 앵커가 달려 `list_untested_assets`에서는 빠진다(전과 같다). 남은 유형은 이 확인의 거절 글이 자산별로 알린다.
+- `tried`의 유형별 시도 결속(유형·입력 위치·페이로드와 E② 요청을 잇기)은 이번 범위 밖이다. `tried`는 지금처럼 같은 메서드·경로 요청 하나로 확인한다.
 
 - E②(전송 통제)와 E③(확정 판정), 후보 저장은 바꾸지 않는다.
 - IDOR·접근통제 목표 확인도 그대로다.

@@ -103,6 +103,18 @@ func (b *urlPreparationRuntime) Profiles(ctx context.Context, principal string) 
 func (b *urlPreparationRuntime) load(principal string, input diagnosisprep.Input) (*urlLoadedProfile, error) {
 	return b.loadForReport(principal, input, false)
 }
+
+// loadProgram은 모델 없는 프로그램 실행(접근통제 후속 검토·이행점검)의 결속을 읽는다. 제품 설치면 검증 전용 계정까지 결속한다
+// (multi-account-authorization §2-2). 제품이 아닌 설치에는 검증 전용 진술이 없어 load와 같다.
+func (b *urlPreparationRuntime) loadProgram(principal string, input diagnosisprep.Input) (*urlLoadedProfile, error) {
+	if b.product == nil {
+		return b.load(principal, input)
+	}
+	if _, _, err := b.installation(); err != nil {
+		return nil, err
+	}
+	return b.product.loadProgram(principal, input)
+}
 func (b *urlPreparationRuntime) loadForReport(principal string, input diagnosisprep.Input, reportOnly bool, reportTarget ...string) (*urlLoadedProfile, error) {
 	c, pin, err := b.installation()
 	if err != nil {
