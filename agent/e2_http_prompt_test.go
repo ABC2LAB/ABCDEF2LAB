@@ -226,6 +226,27 @@ func TestE2HTTPGuidanceSubmitsSignalsWithoutFullTrigger(t *testing.T) {
 	}
 }
 
+// 정상 대조까지 실패해도 그 실패를 기준선으로 형·구조 변형을 시도하고, 일부 변형에만 생긴 오류 차이는 미확정 후보로 낸다
+// (12/10 crAPI 3차: 쿠폰 확인이 아는 값마다 500이라 "같은 500이라 신호 없음"으로 닫았고 숫자형 값의 500도 후보 없이 지나감).
+// 형식 거절만 받은 변형은 신호가 아니다(작업 68 R7 형식 거절 규칙과 같은 뜻).
+func TestDiagnosisGuidanceKeepsErrorDifferenceSignals(t *testing.T) {
+	for _, want := range []string{
+		"If the normal control itself fails",
+		"treat that failure as the baseline; it does not prove that the input is unreachable or safe",
+		"Look for a valid value the application issues or shows elsewhere and use it to build a working control if possible",
+		"try other input types and structures (for example a number, an object carrying a query operator, or an array)",
+		"A difference in status, error, or body between a variant and the baseline or another variant is a signal",
+		"unless the variant is merely rejected as malformed (see 2)",
+		"compared with a normal control or other variants of the same input",
+		"only some variants caused a server error or a different error, even when the normal control also fails and the cause is unclear",
+		"A variant rejected only as malformed (such as HTTP 400, 415, or 422, or a parse or format validation error) is not by itself a signal",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 Worker 지침에 %q 없음", want)
+		}
+	}
+}
+
 // 진단 지침·마무리 지시가 부르는 도구는 진단 Worker 프로필 안에 있어야 한다. 프로필 밖 도구를 부르라고 하면
 // 모델이 없는 도구를 찾거나 Bash로 우회하려 한다.
 func TestE2HTTPGuidanceNamesOnlyProfileTools(t *testing.T) {
