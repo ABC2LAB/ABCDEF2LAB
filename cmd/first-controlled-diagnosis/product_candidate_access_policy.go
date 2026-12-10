@@ -40,9 +40,15 @@ const (
 	// accessStatusNoCrossReference는 객체 수준 후보인데 그 호출에 다른 계정 객체를 가리킨 요청이 없어 근거 관찰이 없는 후보다
 	// (사용자 결정 2026-12-09, crAPI 후보 49). 관찰 없음과 같이 정책을 묻지 않고 검증 경로도 열지 않는다 — 수동 검토 대상이다.
 	accessStatusNoCrossReference = "cross_account_reference_absent"
-	accessStatusNeeded           = "policy_needed"
-	accessStatusUnknown          = "policy_unknown"
-	accessStatusAvailable        = "policy_available"
+	// accessStatusFunctionClaimAbsent·accessStatusFunctionClaimUnsuccessful은 기능 수준 후보인데 그 호출에 주장한 요청이 없거나,
+	// 있지만 하나도 2xx가 아니어서 근거 관찰이 없는 후보다(candidateverify.FunctionClaimUnavailable, 12/9 crAPI 후보 47·106 모양).
+	// 그 계정이 그 기능을 불러 성공했다는 근거가 없으므로 다른 계정 참조 없음과 같이 정책을 묻지 않고 검증 경로도 열지 않는다 —
+	// 수동 검토 대상이다.
+	accessStatusFunctionClaimAbsent       = "function_claim_absent"
+	accessStatusFunctionClaimUnsuccessful = "function_claim_unsuccessful"
+	accessStatusNeeded                    = "policy_needed"
+	accessStatusUnknown                   = "policy_unknown"
+	accessStatusAvailable                 = "policy_available"
 )
 
 // 확정 검토 준비가 안 된 사유(닫힌 목록). 정책 답만으로는 E③ 수평·BFLA 확정 입력이 다 차지 않는다(계약 §5·§6).
@@ -253,6 +259,18 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		out.Status = accessStatusNoCrossReference
 		out.Missing = append(out.Missing, accessMissingPolicy, accessMissingFollowup)
 		return out, nil
+	}
+	if obs == nil && out.Kind == accessPolicyFunction {
+		switch read.FunctionClaimUnavailable {
+		case candidateverify.FunctionClaimAbsent:
+			out.Status = accessStatusFunctionClaimAbsent
+		case candidateverify.FunctionClaimUnsuccessful:
+			out.Status = accessStatusFunctionClaimUnsuccessful
+		}
+		if out.Status != "" {
+			out.Missing = append(out.Missing, accessMissingPolicy, accessMissingFollowup)
+			return out, nil
+		}
 	}
 	if obs == nil || obs.Template == "" {
 		out.Status, out.Observation = accessStatusObservation, obs
