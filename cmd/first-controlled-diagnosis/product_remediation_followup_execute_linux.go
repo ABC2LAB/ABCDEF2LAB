@@ -52,7 +52,7 @@ func (b *urlPreparationRuntime) scheduleRemediationFollowup(ctx context.Context,
 		defer func() { b.mu.Lock(); delete(b.followupWorkers, id); b.mu.Unlock() }()
 		defer cancel()
 		if err := b.executeRemediationFollowup(bounded, id, digest); err != nil {
-			log.Printf("[remediation-followup] request %d ended without a sealed result", id)
+			log.Printf("[이행점검] 요청 %d 실행이 봉인된 결과 없이 끝남: 단계 %s", id, remediationFollowupFailedStage(err))
 		}
 	}()
 	return "scheduled", nil
@@ -84,7 +84,7 @@ func (b *urlPreparationRuntime) cancelRemediationFollowup(ctx context.Context, i
 func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, id int64, digest string) (resultErr error) {
 	pool, err := b.candidateDatabase(ctx)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("candidate_database")
 	}
 	defer pool.Close()
 	store := &db.DB{DB: pool}
@@ -107,16 +107,16 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	request, err := store.RemediationFollowupRequestByID(ctx, id)
 	if err != nil || request.Plan == nil || request.Plan.Digest != digest || request.Latest.State != "approved" ||
 		!time.Now().Before(request.Plan.ExpiresAt) {
-		return errPreparation
+		return remediationFollowupStage("request_not_approved")
 	}
 	accepted = true
 	prepared, reason := b.prepareProductFollowup(ctx, pool, request)
 	if reason != "" || prepared.stored.Digest != digest || prepared.stored.ScopeDigest != request.Plan.ScopeDigest {
-		return errPreparation
+		return remediationFollowupStage("plan_changed")
 	}
 	l, err := b.loadProductFollowupExecution(ctx, request.SourceTask)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("source_load")
 	}
 	defer l.clearMaterials()
 	jobID := fmt.Sprintf("remediation-followup-%d-%s", id, digest[:12])
@@ -125,35 +125,35 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	defer cancel()
 	release, err := b.product.attach(*l.productTarget, jobID, cancel)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("target_attach")
 	}
 	defer release()
 	if l.prepareTargetConnection(hard, b.resolver, jobID) != nil || l.current() != nil {
-		return errPreparation
+		return remediationFollowupStage("target_connection")
 	}
 	seconds, err := shapeProductFollowupPolicy(l, prepared, *request.Plan)
 	if err != nil || seconds < 1 {
-		return errPreparation
+		return remediationFollowupStage("policy_shape")
 	}
 	if l.hold() != nil {
-		return errPreparation
+		return remediationFollowupStage("inputs_hold")
 	}
 	defer l.releaseInputs()
 	dsnPin, err := l.databasePin()
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("database_pin")
 	}
 	runtimePool, err := urlOpenDatabase(hard, b.config, dsnPin)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("database_open")
 	}
 	defer runtimePool.Close()
 	if checkLaunchDatabaseRole(hard, runtimePool, l.launch) != nil {
-		return errPreparation
+		return remediationFollowupStage("database_role")
 	}
 	actual, err := server.PrepareFirstDiagnosisTask(hard, runtimePool, "선택 조치 이행점검", "승인된 계정과 읽기 경로만 실행", l.launch.ModelProfileID, int(seconds))
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("task_prepare")
 	}
 	completed := false
 	defer func() {
@@ -164,23 +164,23 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 		}
 	}()
 	if err := store.AppendRemediationFollowupEvent(hard, id, "running", "execution_started", request.Latest.ApprovalRef, actual.TaskID, runRef); err != nil {
-		return errPreparation
+		return remediationFollowupStage("event_running")
 	}
 	launch, err := b.issueRemediationFollowup(l, jobID, actual)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("policy_issue")
 	}
 	raw, _, err := urlReadPin(launch.HTTP.PolicyFile, 256<<10, false)
 	var issued server.E2HTTPFilePolicy
 	if err != nil || e2config.StrictJSON(raw, &issued) != nil || !issued.FollowupOnly || issued.CaseRef != "followup-"+digest ||
 		issued.RunRef != runRef || issued.E3WriteConsent || issued.E3Resettable || issued.MaxRequests != uint64(request.Plan.MaxRequests) {
 		clear(raw)
-		return errPreparation
+		return remediationFollowupStage("policy_issued_mismatch")
 	}
 	clear(raw)
 	manager, err := server.NewFirstDiagnosisManager(hard, launch.DataDir, runtimePool)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("manager_open")
 	}
 	defer manager.Close()
 	checkCurrent := func(checkCtx context.Context) error {
@@ -200,19 +200,19 @@ func (b *urlPreparationRuntime) executeRemediationFollowup(ctx context.Context, 
 	}
 	guard, err := server.NewRemediationFollowupSupervisor(hard, runtimePool, id, actual.TaskID, digest, runRef, checkCurrent)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("supervisor")
 	}
 	options := candidateLLMStartOptions(launch)
 	options.Supervisor = guard
 	options.Hooks = server.FirstDiagnosisHTTPHooks{HostSocket: launch.E2HostSocket, CheckAuthority: func() error { return checkCurrent(hard) }}
 	results, err := server.ExecuteRemediationFollowup(hard, manager, options, actual.TaskID, l.productTarget.Target.Origin, prepared.plans, prepared.methods, prepared.methodFrom)
 	if err != nil {
-		return errPreparation
+		return remediationFollowupStage("execute/" + remediationFollowupServerStage(err))
 	}
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
 	if err := store.CompleteRemediationFollowup(finish, id, results); err != nil {
-		return errPreparation
+		return remediationFollowupStage("results_store")
 	}
 	completed = true
 	return nil

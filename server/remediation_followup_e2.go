@@ -23,6 +23,28 @@ import (
 
 var ErrRemediationFollowupExecution = errors.New("remediation followup E2 execution unavailable")
 
+// RemediationFollowupStageError는 이행점검 실행이 결과 없이 끝난 단계 이름을 싣는다. errors.Is로는 여전히
+// ErrRemediationFollowupExecution이다. 단계 이름은 이 파일·remediation_followup_run.go의 고정 낱말뿐이고 대상 값·세션·비밀은
+// 싣지 않는다(준비 서비스 로그에 그대로 남는다). 12/10 crAPI 흐름 확인에서 실패 자리를 로그로 못 가른 뒤 넣었다.
+type RemediationFollowupStageError struct{ Stage string }
+
+func (e RemediationFollowupStageError) Error() string {
+	return ErrRemediationFollowupExecution.Error() + ": " + e.Stage
+}
+
+func (e RemediationFollowupStageError) Unwrap() error { return ErrRemediationFollowupExecution }
+
+func followupStageFailed(stage string) error { return RemediationFollowupStageError{Stage: stage} }
+
+// RemediationFollowupFailedStage는 오류에 실린 이행점검 실행 단계 이름이다. 실리지 않았으면 빈 문자열이다.
+func RemediationFollowupFailedStage(err error) string {
+	var staged RemediationFollowupStageError
+	if errors.As(err, &staged) {
+		return staged.Stage
+	}
+	return ""
+}
+
 // RunRemediationFollowup uses one already admitted, fresh E② task. The caller
 // must have rechecked the exact approved plan and the current target and must
 // close/seal the runtime before storing these results. methodFrom은 계정별로 빌린 형제 검증 방법의 출처 계정 라벨이다(자기
@@ -31,15 +53,15 @@ func (r *FirstDiagnosisHTTPRuntime) RunRemediationFollowup(ctx context.Context, 
 	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) ([]db.FollowupResult, error) {
 	if r == nil || r.server == nil || r.server.m == nil || r.host == nil || r.closing.Load() || r.closed.Load() ||
 		intentID <= 0 || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun || !candidateVerificationOrigin.MatchString(origin) || r.host.CheckRoot(ctx) != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_unavailable")
 	}
 	task := r.server.m.ResolveTask(strconv.FormatInt(r.TaskID(), 10))
 	if task == nil || task.Store == nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_task_missing")
 	}
 	intent, err := task.Store.GetNode(intentID)
 	if err != nil || intent == nil || intent.Kind != db.KindIntent {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_intent_missing")
 	}
 	return r.host.runtime.runRemediationFollowup(ctx, task, intent, origin, plans, methods, methodFrom)
 }
@@ -48,30 +70,30 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) (out []db.FollowupResult, resultErr error) {
 	if r == nil || ctx == nil || task == nil || intent == nil || len(plans) < 1 || len(plans) > followup.MaxItemsPerRun ||
 		!candidateVerificationOrigin.MatchString(origin) {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("run_input_invalid")
 	}
 	for _, p := range plans {
 		if p.OwnerLabel == "" || p.CrossLabel == "" || p.OwnerLabel == p.CrossLabel || p.MaxRequests != followup.MaxRequestsPerItem ||
 			!validSelectedExactPath(p.Path) || !validSelectedExactPath(p.Identity.Path) || p.Read.PathTemplate == "" || !followupPlanComparable(p) {
-			return nil, ErrRemediationFollowupExecution
+			return nil, followupStageFailed("plan_invalid")
 		}
 	}
 	if !followupSameAccountPair(plans) {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("plan_accounts_mismatch")
 	}
 	bound, finish, err := r.PrepareWork(ctx, task, intent)
 	if err != nil || finish == nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("prepare_work")
 	}
 	defer func() {
 		if finish() != nil {
-			resultErr = ErrRemediationFollowupExecution
+			resultErr = followupStageFailed("finish_work")
 			out = nil
 		}
 	}()
 	t, err := r.taskFor(task)
 	if err != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("lease_task_missing")
 	}
 	t.mu.Lock()
 	lease := t.lease
@@ -80,11 +102,11 @@ func (r *E2HTTPRuntime) runRemediationFollowup(ctx context.Context, task *Task, 
 	t.mu.Unlock()
 	if !usable || !strings.HasPrefix(lease.Execution.Snapshot().Scope.CaseRef, "followup-") ||
 		lease.Execution.Snapshot().Scope.RunRef != r.options.Expected.RunRef {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("lease_unusable")
 	}
 	key := make([]byte, sha256.Size)
 	if _, err := rand.Read(key); err != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("key_unavailable")
 	}
 	defer clear(key)
 	// The E② refresh counter is per execution. Log in each registered account
@@ -101,7 +123,7 @@ func runRemediationFollowupItems(ctx context.Context, lease *E2HTTPRunOptions, o
 	out := make([]db.FollowupResult, 0, len(plans))
 	for i, p := range plans {
 		if ctx.Err() != nil || stopped() {
-			return nil, ErrRemediationFollowupExecution
+			return nil, followupStageFailed("items_stopped")
 		}
 		result := runRemediationFollowupItem(ctx, lease, origin, p, auth.forPlan(plans[0], p), key)
 		result.Position = i + 1

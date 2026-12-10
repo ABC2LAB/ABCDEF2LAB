@@ -1,10 +1,12 @@
 package server
 
 import (
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/followup"
 )
 
@@ -104,6 +106,55 @@ func TestRemediationFollowupItemsMixedDirections(t *testing.T) {
 	}
 	if _, err := runRemediationFollowupItems(t.Context(), lease, target.URL, plans, auth, key, func() bool { return true }); err == nil {
 		t.Fatal("호출자 문맥이 끝났는데 조치를 실행함")
+	}
+}
+
+// 실행은 계획 검사에서 멈춘 자리를 단계 이름으로 돌려준다. 같은 두 계정이면 방향이 섞여도 계획 검사를 지나 E② 실행 열기
+// (PrepareWork)까지 가고, 다른 계정이 끼면 그 전에 멈춘다. 빈 런타임이라 PrepareWork는 늘 실패하고 대상에 아무것도 안 보낸다.
+func TestRunRemediationFollowupStageBeforeWork(t *testing.T) {
+	third := readFollowupPlan()
+	third.CrossLabel = "acct-c"
+	invalid := readFollowupPlan()
+	invalid.MaxRequests = 11
+	for name, tc := range map[string]struct {
+		plans []followup.Plan
+		stage string
+	}{
+		"mixed directions reach work": {[]followup.Plan{readFollowupPlan(), reversedFollowupPlan()}, "prepare_work"},
+		"third account":               {[]followup.Plan{readFollowupPlan(), third}, "plan_accounts_mismatch"},
+		"invalid plan":                {[]followup.Plan{invalid}, "plan_invalid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := (&E2HTTPRuntime{}).runRemediationFollowup(t.Context(), &Task{}, &db.Node{}, "http://127.0.0.1:1", tc.plans, nil, nil)
+			if !errors.Is(err, ErrRemediationFollowupExecution) || RemediationFollowupFailedStage(err) != tc.stage {
+				t.Fatalf("오류 %v 단계 %q, 기대 %q", err, RemediationFollowupFailedStage(err), tc.stage)
+			}
+		})
+	}
+}
+
+// 실행 뒤 정리에서 결과를 못 남기면, 실행 안에서 정한 단계가 있을 때 그 이름을 쓰고 없으면 정리 단계 이름을 쓴다. 단계 이름을
+// 실은 오류도 errors.Is로는 ErrRemediationFollowupExecution이다.
+func TestRemediationFollowupRunEndStage(t *testing.T) {
+	other := errors.New("other")
+	for name, tc := range map[string]struct {
+		run, pause, close error
+		want              string
+	}{
+		"run stage":  {followupStageFailed("plan_accounts_mismatch"), other, other, "plan_accounts_mismatch"},
+		"run plain":  {other, nil, other, "run"},
+		"close":      {nil, other, other, "runtime_close"},
+		"pause":      {nil, other, nil, "task_pause"},
+		"no results": {nil, nil, nil, "results_count"},
+	} {
+		got := followupRunEndStage(tc.run, tc.pause, tc.close)
+		joined := errors.Join(followupStageFailed(got), tc.run, tc.pause, tc.close)
+		if got != tc.want || RemediationFollowupFailedStage(joined) != tc.want || !errors.Is(joined, ErrRemediationFollowupExecution) {
+			t.Errorf("%s: %q, 기대 %q", name, got, tc.want)
+		}
+	}
+	if RemediationFollowupFailedStage(ErrRemediationFollowupExecution) != "" || RemediationFollowupFailedStage(nil) != "" {
+		t.Fatal("단계 없는 오류에 단계 이름이 생김")
 	}
 }
 
