@@ -13,6 +13,7 @@ import { cx } from "../../lib/cx";
 import {
   ACCESS_POLICY_CHOICES,
   ACCESS_POLICY_FAILURE_TEXT,
+  ACCESS_POLICY_GAP_TEXT,
   ACCESS_POLICY_MISSING_TEXT,
   accessPolicyQuestion,
   answerCandidateAccessPolicy,
@@ -156,6 +157,9 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   // 다른 계정 참조 없음(수동 검토)은 원본 관찰이 없어도 '실제 관찰' 줄을 그리지 않고 머리줄 딱지만 보인다(재상 문구 확정 12/09).
   // 한계(등록된 시험 계정 세션으로 실은 다른 계정 값만 대조)는 계약 문서에 둔다. 기능 수준 후보의 주장 요청 없음·성공 안 함도 같다.
   const showObservation = o != null || !MANUAL_REVIEW_STATUSES.has(v.status);
+  // 원본 관찰을 못 고른 까닭이 기록에 있으면 그 까닭을 보인다(작업 73 A3). 상태 · 질문은 그대로 검토 필요다.
+  // 칸 머리 '검토 필요' 딱지와 겹치는 뒷말은 붙이지 않는다(재상 확인·민준 12/11)
+  const unobservedText = v.observationGap ? ACCESS_POLICY_GAP_TEXT[v.observationGap] : "원본 관찰 못 찾음";
   return (
     <Isec>
       <section className={s.brr} aria-label="권한 정책 확인">
@@ -175,7 +179,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     {sessionText(o)}
                   </>
                 ) : (
-                  "원본 관찰을 찾지 못했어요(정책 범위를 정할 수 없어 검토 필요로 둬요)."
+                  unobservedText
                 )}
               </dd>
             </div>
