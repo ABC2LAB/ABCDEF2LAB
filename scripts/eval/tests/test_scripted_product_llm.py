@@ -13,9 +13,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripted_product_llm import (  # noqa: E402
-    ASSETS_TOOL, COVERAGE_REASON, COVERAGE_TOOL, DONE_TEXT, EXPLORATION_TOOL, FACT_TOOL, FACTS_TOOL, GOALS_TOOL, NAVIGATE_TOOL,
-    PLAN_FORMAT, PLANNER_TOOL, PROVE_REASON, PROVE_TOOL, WORKER_TOOL, PlanError, Script, command_endpoints, coverage_kinds,
-    fact_ids, inserted_asset_ids, load_plan, make_server, open_goal_ids,
+    ASSETS_TOOL, COVERAGE_CHUNK, COVERAGE_REASON, COVERAGE_TOOL, DONE_TEXT, EXPLORATION_TOOL, FACT_TOOL, FACTS_TOOL, GOALS_TOOL,
+    INVENTORY_LIST_LIMIT, INVENTORY_QUERY, INVENTORY_REASON, LIST_ASSETS_TOOL, NAVIGATE_TOOL, PLAN_FORMAT, PLANNER_TOOL,
+    PROVE_REASON, PROVE_TOOL, WORKER_TOOL, PlanError, Script, command_endpoints, coverage_kinds, fact_ids, inserted_asset_ids,
+    listed_endpoint_ids, load_plan, make_server, open_goal_ids, recorded_asset_ids,
 )
 
 ORIGIN = "http://vampi.eval.test:8080"
@@ -449,9 +450,16 @@ class TestCoverageRecord(unittest.TestCase):
         recorded = call_turn(COVERAGE_TOOL, second[1], "coverage recorded for 2 endpoint assets (fact 9); 0 of 2 ...")
         self.assertEqual(script.decide(self.worker(script, inserted, recorded))[0], FACT_TOOL)
         self.assertEqual((len(script.coverage_pending), len(script.coverage_done), script.coverage_failed), (0, 1, set()))
+        self.assertEqual(script.coverage_assets, {41, 42})  # Planner가 덮지 않을 Worker 기록
         fact = call_turn(FACT_TOOL, {}, "ok")
         self.assertIsNone(script.decide(self.worker(script, inserted, recorded, fact)))  # 대화마다 한 번
         self.assertEqual(len(script.coverage_done), 1)
+        # 기록이 거절된 대화의 자산은 기록을 마친 자산으로 세지 않는다
+        refused = self.script()
+        refused.decide(self.worker(refused))
+        refused.decide(self.worker(refused, inserted))
+        refused.decide(self.worker(refused, inserted, call_turn(COVERAGE_TOOL, second[1], "entries[0]: kind \"x\" appears more than once")))
+        self.assertEqual((refused.coverage_assets, len(refused.coverage_failed)), (set(), 1))
 
     def test_worker_without_the_coverage_tool_only_records_the_fact(self):
         # 원본·#1240 전 제품: Worker 도구에 record_coverage가 없으면 자산을 넣지 않고 예전처럼 사실만 남긴다
@@ -549,6 +557,121 @@ class TestCoverageRecord(unittest.TestCase):
                 self.assertTrue(loaded["coverage_tried"])
                 for command in loaded["commands"]:
                     self.assertTrue(command_endpoints(command, ORIGIN), command)
+
+
+def assets_result(*ids: int, extra=()) -> str:
+    """list_assets 결과 모양({count, assets})."""
+    rows = [{"id": i, "type": "endpoint", "url": f"{ORIGIN}/p{i}", "method": "GET"} for i in ids] + list(extra)
+    return json.dumps({"count": len(rows), "assets": rows})
+
+
+class TestDiscoveryInventory(unittest.TestCase):
+    """#1273: 흐름 모드 제품은 탐색이 고른 끝점도 작업 endpoint 자산(목표 확인의 분모)에 올린다. Planner는 증명 전에 자산을
+    읽어 Worker가 기록하지 않은 것만 모든 유형 해당 없음으로 채운다(Worker 기록은 덮지 않고, E② 송신은 늘지 않음)."""
+
+    LIST = tool(LIST_ASSETS_TOOL, {"dsl": {}, "type": {}, "id": {}, "ids": {}, "limit": {}, "offset": {}})
+    PLANNER = TestCoverageRecord.PLANNER + (LIST,)
+    GOALS_TURN = (GOALS_TOOL, {}, GOALS)
+
+    def script(self, covered=(41, 42), **changes) -> Script:
+        script = TestCoverageRecord.script(self, **changes)
+        script.command_results = {("given", i): (c, True) for i, c in enumerate(script.plan["commands"])}
+        script.coverage_done.add("conv-worker")  # Worker 기록은 끝났다
+        script.coverage_assets.update(covered)
+        return script
+
+    def planner(self, *turns, tools=None) -> dict:
+        messages = [{"role": "system", "content": "x"}, {"role": "user", "content": "go"}]
+        for name, arguments, result in turns:
+            messages += call_turn(name, arguments, result)
+        return {"messages": messages, "tools": list(tools or self.PLANNER)}
+
+    def test_planner_fills_only_unrecorded_endpoints_then_proves(self):
+        script = self.script()
+        goals = self.GOALS_TURN
+        self.assertEqual(script.decide(self.planner(goals)), (LIST_ASSETS_TOOL, INVENTORY_QUERY))
+        listed = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(41, 43, 42, 44, extra=[{"id": 7, "type": "site"}]))
+        fill = script.decide(self.planner(goals, listed))
+        # Worker가 기록한 41·42는 다시 적지 않는다. endpoint가 아닌 행(7)은 목표 확인 분모가 아니다.
+        self.assertEqual(fill, (COVERAGE_TOOL, {"entries": [{
+            "asset_ids": [43, 44], "not_applicable": [{"kinds": KINDS, "reason": INVENTORY_REASON}]}]}))
+        recorded = (COVERAGE_TOOL, fill[1], "coverage recorded for 2 endpoint assets (fact 11)")
+        self.assertEqual(script.decide(self.planner(goals, listed, recorded)), (LIST_ASSETS_TOOL, INVENTORY_QUERY))
+        self.assertEqual(script.coverage_assets, {41, 42, 43, 44})
+        again = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(41, 42, 43, 44))
+        self.assertEqual(script.decide(self.planner(goals, listed, recorded, again)), (FACTS_TOOL, {"limit": 1}))
+        facts = (FACTS_TOOL, {"limit": 1}, FACTS)
+        self.assertEqual(script.decide(self.planner(goals, listed, recorded, again, facts)),
+                         (PROVE_TOOL, {"goal_id": 3, "evidence_id": 9, "reason": PROVE_REASON}))
+        self.assertEqual(script.counts["finish"], 5)  # 읽기·기록·다시 읽기·사실·증명
+
+    def test_nothing_to_fill_goes_straight_to_the_facts(self):
+        script = self.script()
+        listed = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(41, 42))
+        self.assertEqual(script.decide(self.planner(self.GOALS_TURN, listed)), (FACTS_TOOL, {"limit": 1}))
+        self.assertEqual(script.decide(self.planner(self.GOALS_TURN, (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result()))),
+                         (FACTS_TOOL, {"limit": 1}))
+        # 열린 목표가 없으면 자산을 읽지 않는다
+        self.assertIsNone(script.decide(self.planner((GOALS_TOOL, {}, json.dumps([{"id": 3, "state": "met"}])))))
+        self.assertIsNone(script.decide(self.planner((GOALS_TOOL, {}, json.dumps([{"id": 3, "state": "met"}])), listed)))
+
+    def test_large_inventories_are_recorded_in_chunks(self):
+        script = self.script(covered=())
+        ids = list(range(1, COVERAGE_CHUNK + 51))
+        listed = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(*ids))
+        first = script.decide(self.planner(self.GOALS_TURN, listed))
+        self.assertEqual(first[1]["entries"][0]["asset_ids"], ids[:COVERAGE_CHUNK])
+        done = (COVERAGE_TOOL, first[1], "coverage recorded for 100 endpoint assets (fact 1); 50 of 150 ...")
+        self.assertEqual(script.decide(self.planner(self.GOALS_TURN, listed, done))[0], LIST_ASSETS_TOOL)
+        second = script.decide(self.planner(self.GOALS_TURN, listed, done, listed))
+        self.assertEqual(second[1]["entries"][0]["asset_ids"], ids[COVERAGE_CHUNK:])
+
+    def test_failures_leave_the_goal_unproved(self):
+        bad_lists = {
+            "error_text": "DSL error: x",
+            "not_an_object": "[]",
+            "string_id": assets_result(43, extra=[{"id": "44", "type": "endpoint"}]),
+            "zero_id": json.dumps({"assets": [{"id": 0, "type": "endpoint"}]}),
+            "at_the_limit": assets_result(*range(1, INVENTORY_LIST_LIMIT + 1)),  # 다 읽었는지 모른다
+        }
+        for name, text in bad_lists.items():
+            with self.subTest(name=name):
+                self.assertIsNone(self.script().decide(self.planner(self.GOALS_TURN, (LIST_ASSETS_TOOL, INVENTORY_QUERY, text))))
+        listed = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(43))
+        script = self.script()
+        fill = script.decide(self.planner(self.GOALS_TURN, listed))
+        refused = (COVERAGE_TOOL, fill[1], "asset 43 is not an endpoint asset of this task (use list_assets with type endpoint)")
+        self.assertIsNone(script.decide(self.planner(self.GOALS_TURN, listed, refused)))
+        self.assertEqual(script.coverage_assets, {41, 42})
+        # 받아졌다는 글이어도 적은 자산을 인자에서 읽지 못하면 증명하지 않는다
+        unread = (COVERAGE_TOOL, {"entries": []}, "coverage recorded for 0 endpoint assets (fact 1)")
+        self.assertIsNone(script.decide(self.planner(self.GOALS_TURN, listed, unread)))
+        # 제품 스키마에서 유형 목록을 읽지 못하면 기록하지 않는다
+        tools = [t for t in self.PLANNER if t["function"]["name"] != COVERAGE_TOOL] + [tool(COVERAGE_TOOL, {})]
+        self.assertIsNone(self.script().decide(self.planner(self.GOALS_TURN, listed, tools=tools)))
+
+    def test_old_products_and_plans_without_coverage_skip_the_inventory(self):
+        # Planner에 list_assets가 없으면(#1273 전 제품·원본) 예전처럼 바로 사실을 읽는다
+        self.assertEqual(self.script().decide(self.planner(self.GOALS_TURN, tools=TestCoverageRecord.PLANNER)),
+                         (FACTS_TOOL, {"limit": 1}))
+        plain = self.script()
+        plain.plan = dict(plain.plan, coverage_tried=[])  # 시험 범위를 기록하지 않는 계획
+        self.assertEqual(plain.decide(self.planner(self.GOALS_TURN)), (FACTS_TOOL, {"limit": 1}))
+        # 채우기 도구가 없는 요청에 자산 읽기 결과가 있으면 증명으로 넘어가지 않고 라운드를 끝낸다
+        listed = (LIST_ASSETS_TOOL, INVENTORY_QUERY, assets_result(43))
+        self.assertIsNone(self.script().decide(self.planner(self.GOALS_TURN, listed, tools=TestCoverageRecord.PLANNER)))
+
+    def test_parsers(self):
+        self.assertEqual(listed_endpoint_ids(assets_result(5, 3, 5, extra=[{"id": 9, "type": "site"}])), [3, 5])
+        self.assertEqual(listed_endpoint_ids(assets_result()), [])
+        self.assertIsNone(listed_endpoint_ids(assets_result(1, 2), limit=2))
+        self.assertIsNone(listed_endpoint_ids(None))
+        self.assertIsNone(listed_endpoint_ids(json.dumps({"assets": [{"id": True, "type": "endpoint"}]})))
+        self.assertEqual(recorded_asset_ids({"entries": [{"asset_ids": [4, 2]}, {"asset_ids": [7]}]}), [4, 2, 7])
+        for bad in (None, {}, {"entries": []}, {"entries": [{"asset_ids": []}]}, {"entries": [{"asset_ids": [0]}]},
+                    {"entries": ["x"]}, {"entries": [{"asset_ids": [1, True]}]}):
+            with self.subTest(bad=bad):
+                self.assertIsNone(recorded_asset_ids(bad))
 
 
 class TestServer(unittest.TestCase):
