@@ -13,6 +13,8 @@ export const REASON_LABEL = {
   denial_limit: "호출 상한",
   transient_limit: "호출 상한",
   unknown_limit: "호출 상한",
+  // 대상이 연달아 응답하지 않아 E②가 회차의 새 송신을 멈춘 뒤의 거부다(보내지 않음, 2026-12-10).
+  target_unresponsive: "대상 무응답으로 송신 멈춤",
   closed: "실행 닫힘",
   expired: "승인 만료",
   revoked: "승인 철회",
@@ -362,6 +364,7 @@ const BLOCKED = new Set<E2Reason>([
   "denial_limit",
   "transient_limit",
   "unknown_limit",
+  "target_unresponsive",
   "closed",
   "expired",
   "revoked",

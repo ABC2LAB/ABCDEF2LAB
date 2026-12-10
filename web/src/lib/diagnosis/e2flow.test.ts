@@ -16,7 +16,7 @@ import { e2Attempt, e2Flow } from "./e2flow-fixtures";
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiFetch: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
 describe("계약 §4 사유·단계와 송신 관측", () => {
-  it("17개 정본 사유를 정확히 유지한다", () => expect(Object.keys(REASON_LABEL)).toHaveLength(17));
+  it("18개 정본 사유를 정확히 유지한다", () => expect(Object.keys(REASON_LABEL)).toHaveLength(18));
   it.each<E2Reason>([
     "policy_denied",
     "workflow_paused",
@@ -27,6 +27,7 @@ describe("계약 §4 사유·단계와 송신 관측", () => {
     "denial_limit",
     "transient_limit",
     "unknown_limit",
+    "target_unresponsive",
     "closed",
     "expired",
     "revoked",
