@@ -22,6 +22,7 @@ func TestCrossAccountReferenceAbsent(t *testing.T) {
 	for name, tc := range map[string]struct {
 		observations []e2proxy.HTTPObservation
 		edit         func(*e2runner.TrustedResult, *db.DiagnosticCandidate, *map[string]EvidencePick, *func(db.DiagnosticCandidate) bool)
+		shared       bool
 		want         bool
 	}{
 		"plain gets with own session": {observations: []e2proxy.HTTPObservation{get("a1"), get("a2")}, want: true},
@@ -44,6 +45,7 @@ func TestCrossAccountReferenceAbsent(t *testing.T) {
 			edit: func(_ *e2runner.TrustedResult, _ *db.DiagnosticCandidate, picks *map[string]EvidencePick, _ *func(db.DiagnosticCandidate) bool) {
 				*picks = map[string]EvidencePick{"call-1": {AttemptRef: "a1", By: EvidencePickPair, CandidateID: 49}}
 			}, want: false},
+		"same request shared": {observations: []e2proxy.HTTPObservation{get("a1"), get("a2")}, shared: true, want: false},
 		"observations truncated": {observations: []e2proxy.HTTPObservation{get("a1"), get("a2")},
 			edit: func(r *e2runner.TrustedResult, _ *db.DiagnosticCandidate, _ *map[string]EvidencePick, _ *func(db.DiagnosticCandidate) bool) {
 				r.Call.ObservationsTruncated = true
@@ -63,7 +65,11 @@ func TestCrossAccountReferenceAbsent(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(&call, &c, &picks, &level)
 			}
-			got := CrossAccountReferenceAbsent([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, picks, level)
+			all := picksOf(picks)
+			if tc.shared {
+				all.Shared[c.ID] = true
+			}
+			got := CrossAccountReferenceAbsent([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, all, level)
 			if got[c.ID] != tc.want || len(got) > 1 {
 				t.Fatalf("결과 %v, 기대 후보 %d=%v", got, c.ID, tc.want)
 			}

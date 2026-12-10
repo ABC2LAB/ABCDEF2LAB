@@ -1,6 +1,7 @@
 package candidateverify
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 
@@ -114,27 +115,45 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 		o.StatusCode >= http.StatusOK && o.StatusCode < http.StatusMultipleChoices
 }
 
-// SelectedEvidenceAttempts는 호출마다 저장할 근거 시도를 정한다(요청이 여러 건인 호출에만 쓰인다).
-//   - 접근통제 후보(객체 수준 objectLevel, 아래 경우의 기능 수준 functionLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장
-//     자원(ClaimedMethod·ClaimedPath)과 메서드·실제 경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가
-//     있고 짝은 X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음).
-//   - 먼저 프로그램이 E② 기록으로 찾은 교차 계정 짝의 B 쪽 요청 가운데 주장과 같은 것이 정확히 하나면 그 시도다(EvidencePickPair,
-//     사용자 결정 2026-12-07). 둘 이상이어도 모두 같은 요청 반복이면 순번이 가장 앞선 시도다(EvidencePickPairRepeat,
-//     2026-12-09 감독 결정). URL digest·요청 계정·값 주인 집합이 같고 순번이 달라야 하며 관찰이 잘리지 않아야 한다.
-//     조건이 다른 짝 요청이 둘 이상이면 고르지 않는다.
+// EvidencePicks는 SelectedEvidenceAttempts의 결과다. 요청이 여러 건인 호출에서 후보마다 근거 시도를 하나씩 고르고(작업 73 D5: 저장
+// 관찰은 호출당 하나가 아니라 후보당 하나), 같은 호출 안에서 두 후보가 같은 시도로 모이면 그 후보들은 어느 쪽에도 결속하지 않는다.
+type EvidencePicks struct {
+	// ByCall은 호출 → 그 호출에서 고른 근거 시도들이다(후보 ID 순, 시도는 서로 다름).
+	ByCall map[string][]EvidencePick
+	// Shared는 따로 고른 근거 시도가 같은 호출의 다른 후보와 같아 결속하지 못한 후보다(PreparationGapCallShared). 한 관찰을 두
+	// 후보의 원본으로 주지 않는다(#1155 이동찬 P1).
+	Shared map[int64]bool
+}
+
+// For는 후보 c에 결속된 근거 시도다.
+func (p EvidencePicks) For(c db.DiagnosticCandidate) (EvidencePick, bool) {
+	for _, pick := range p.ByCall[c.CallRef] {
+		if pick.CandidateID == c.ID {
+			return pick, true
+		}
+	}
+	return EvidencePick{}, false
+}
+
+// SelectedEvidenceAttempts는 요청이 여러 건인 호출에서 접근통제 후보마다 저장할 근거 시도를 정한다. 후보마다 아래 규칙을 따로
+// 적용하고(같은 호출의 다른 후보와 상관없이), 같은 호출에서 두 후보 이상이 같은 시도를 고르면 그 후보들은 고르지 않은 것으로 하고
+// Shared에 넣는다.
+//   - 접근통제 후보(객체 수준 objectLevel, 기능 수준 functionLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장 자원
+//     (ClaimedMethod·ClaimedPath)과 메서드·실제 경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은
+//     X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음).
+//   - 객체 수준: 먼저 프로그램이 E② 기록으로 찾은 교차 계정 짝의 B 쪽 요청 가운데 주장과 같은 것이 정확히 하나면 그 시도다
+//     (EvidencePickPair, 사용자 결정 2026-12-07). 둘 이상이어도 모두 같은 요청 반복이면 순번이 가장 앞선 시도다
+//     (EvidencePickPairRepeat, 2026-12-09 감독 결정). URL digest·요청 계정·값 주인 집합이 같고 순번이 달라야 하며 관찰이 잘리지
+//     않아야 한다. 조건이 다른 짝 요청이 둘 이상이면 고르지 않는다.
 //   - 맞는 짝이 없으면, 주장 경로가 선언한 객체 조회 틀의 객체 경로(declaredObject가 참, ID가 뽑힘)일 때만 그 호출에서 주장과
 //     같은 귀속 2xx 요청(로그인 아님, 전송·응답 완료)이 모두 같은 URL이면 가장 앞 시도다(EvidencePickClaim, 2026-12-09).
 //     URL이 둘 이상이면 어느 객체인지 몰라 고르지 않는다. declaredObject가 nil(선언 없음·옛 회차)이면 주장 요청을 고르지 않는다.
 //     소유는 후속 검토가 따로 확인한다.
-//   - 주장이 없거나 맞는 요청이 없으면 고르지 않는다.
-//   - 기능 수준 접근통제 후보(functionLevel): 그 호출에 객체 수준 후보가 없고 기능 수준 후보가 정확히 하나일 때, 위 주장 요청과
-//     같은 규칙으로 고른다(EvidencePickFunctionClaim). 선언 객체 틀은 묻지 않는다. 관찰이 잘린 호출은 보지 못한 요청에 다른
-//     URL이 있을 수 있어 고르지 않는다. 객체 수준 후보가 있는 호출은 지금처럼 객체 수준 규칙만 본다(저장 관찰은 호출당 하나).
-//     functionLevel이 nil이면 기능 수준 후보를 고르지 않는다.
-//   - 그 밖 후보: 고르지 않는다(지금처럼 저장하지 않음).
-//   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장 관찰이 호출당 하나라서
-//     고르지 않는다(#1155 이동찬 P1: 서로 다른 후보가 같은 관찰을 각자의 원본으로 받음). 기능 수준 후보가 둘 이상이어도 같다.
-func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel, functionLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) map[string]EvidencePick {
+//   - 기능 수준(functionLevel): 위 주장 요청과 같은 규칙으로 고른다(EvidencePickFunctionClaim). 선언 객체 틀은 묻지 않는다. 관찰이
+//     잘린 호출은 보지 못한 요청에 다른 URL이 있을 수 있어 고르지 않는다. functionLevel이 nil이면 기능 수준 후보를 고르지 않는다.
+//   - 후보가 시도를 지목했으면(ClaimedAttemptRef) 그 시도만 본다(작업 72).
+//   - 주장이 없거나 맞는 요청이 없으면 고르지 않는다. 그 밖 후보, 후보 ID가 없는 후보, 같은 호출 참조가 둘인 호출도 고르지 않는다.
+func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel, functionLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) EvidencePicks {
 	pairs := map[string][]CrossAccountRequest{}
 	for _, p := range CrossAccountObjectRequests(calls) {
 		pairs[p.CallRef] = append(pairs[p.CallRef], p)
@@ -153,67 +172,97 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 		}
 		results[call.Call.CallRef] = call
 	}
-	owners, functionOwners := map[string][]db.DiagnosticCandidate{}, map[string][]db.DiagnosticCandidate{}
+	byCall, seenCandidates := map[string][]EvidencePick{}, map[int64]bool{}
 	for _, c := range candidates {
+		ref := c.CallRef
+		// 후보 ID가 없는 후보는 결속할 수 없다: 저장 쪽(selectedObservations)이 후보 없는 고르기를 버린다. 같은 ID가 두 번
+		// 나오면(기록 어긋남) 처음 것만 본다.
+		if c.ID <= 0 || seenCandidates[c.ID] || duplicateRefs[ref] || c.ClaimedMethod == "" || c.ClaimedPath == "" {
+			continue
+		}
+		var pick EvidencePick
 		switch {
 		case objectLevel != nil && objectLevel(c):
-			owners[c.CallRef] = append(owners[c.CallRef], c)
-		case functionLevel != nil && functionLevel(c):
-			functionOwners[c.CallRef] = append(functionOwners[c.CallRef], c)
+			pick = objectEvidencePick(results[ref], pairs[ref], truncated[ref], c, declaredObject)
+		case functionLevel != nil && functionLevel(c) && !truncated[ref]:
+			pick = functionEvidencePick(results[ref], c)
+		default:
+			continue
+		}
+		seenCandidates[c.ID] = true
+		if pick.AttemptRef != "" {
+			pick.CandidateID = c.ID
+			byCall[ref] = append(byCall[ref], pick)
 		}
 	}
-	picks := map[string]EvidencePick{}
-	for ref, own := range owners {
-		// 후보 ID가 없는 후보는 결속할 수 없다: 저장 쪽(selectedObservation)이 후보 없는 고르기를 버린다.
-		if duplicateRefs[ref] || len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
-			continue
+	out := EvidencePicks{ByCall: map[string][]EvidencePick{}, Shared: map[int64]bool{}}
+	for ref, picks := range byCall {
+		attempts := map[string]int{}
+		for _, p := range picks {
+			attempts[p.AttemptRef]++
 		}
-		if own[0].ClaimedAttemptRef != "" {
-			// 후보가 시도 하나를 지목했으면 그 시도만 본다(작업 72). 짝이나 같은 경로의 다른 요청을 빌려 붙이지 않는다.
-			if attempt, by := claimedAttemptObjectPick(results[ref], pairs[ref], own[0], declaredObject); by != "" {
-				picks[ref] = EvidencePick{AttemptRef: attempt, By: by, CandidateID: own[0].ID}
+		var kept []EvidencePick
+		for _, p := range picks {
+			if attempts[p.AttemptRef] > 1 {
+				out.Shared[p.CandidateID] = true
+				continue
 			}
-			continue
+			kept = append(kept, p)
 		}
-		var matched []CrossAccountRequest
-		for _, p := range pairs[ref] {
-			if p.Method == own[0].ClaimedMethod && p.Path == own[0].ClaimedPath {
-				matched = append(matched, p)
-			}
-		}
-		switch {
-		case len(matched) == 1:
-			picks[ref] = EvidencePick{AttemptRef: matched[0].AttemptRef, By: EvidencePickPair, CandidateID: own[0].ID}
-		case len(matched) > 1 && !truncated[ref] && sameRequestRepeated(matched):
-			first := matched[0]
-			for _, p := range matched[1:] {
-				if p.Sequence < first.Sequence {
-					first = p
-				}
-			}
-			picks[ref] = EvidencePick{AttemptRef: first.AttemptRef, By: EvidencePickPairRepeat, CandidateID: own[0].ID, GroupSize: len(matched)}
-		case len(matched) == 0 && declaredObject != nil && declaredObject(own[0].ClaimedPath):
-			if attempt := claimedRequestAttempt(results[ref], own[0].ClaimedMethod, own[0].ClaimedPath); attempt != "" {
-				picks[ref] = EvidencePick{AttemptRef: attempt, By: EvidencePickClaim, CandidateID: own[0].ID}
-			}
+		if len(kept) > 0 {
+			slices.SortFunc(kept, func(a, b EvidencePick) int { return cmp.Compare(a.CandidateID, b.CandidateID) })
+			out.ByCall[ref] = kept
 		}
 	}
-	for ref, own := range functionOwners {
-		// 객체 수준 후보가 있는 호출은 위 규칙의 몫이다(고르지 못했어도 기능 수준 후보로 넘기지 않는다).
-		if len(owners[ref]) != 0 || duplicateRefs[ref] || truncated[ref] || len(own) != 1 || own[0].ClaimedMethod == "" || own[0].ClaimedPath == "" {
-			continue
+	return out
+}
+
+// objectEvidencePick은 객체 수준 후보 하나의 근거 시도다(SelectedEvidenceAttempts의 객체 수준 규칙). 못 고르면 빈 값이다.
+func objectEvidencePick(call e2runner.TrustedResult, pairs []CrossAccountRequest, truncated bool, c db.DiagnosticCandidate, declaredObject func(string) bool) EvidencePick {
+	if c.ClaimedAttemptRef != "" {
+		// 후보가 시도 하나를 지목했으면 그 시도만 본다(작업 72). 짝이나 같은 경로의 다른 요청을 빌려 붙이지 않는다.
+		if attempt, by := claimedAttemptObjectPick(call, pairs, c, declaredObject); by != "" {
+			return EvidencePick{AttemptRef: attempt, By: by}
 		}
-		if own[0].ClaimedAttemptRef != "" {
-			if o, ok := claimedAttemptObservation(results[ref], own[0]); ok && crossAccountEligible(o) {
-				picks[ref] = EvidencePick{AttemptRef: o.AttemptRef, By: EvidencePickFunctionClaim, CandidateID: own[0].ID}
-			}
-			continue
-		}
-		if attempt := claimedRequestAttempt(results[ref], own[0].ClaimedMethod, own[0].ClaimedPath); attempt != "" {
-			picks[ref] = EvidencePick{AttemptRef: attempt, By: EvidencePickFunctionClaim, CandidateID: own[0].ID}
+		return EvidencePick{}
+	}
+	var matched []CrossAccountRequest
+	for _, p := range pairs {
+		if p.Method == c.ClaimedMethod && p.Path == c.ClaimedPath {
+			matched = append(matched, p)
 		}
 	}
-	return picks
+	switch {
+	case len(matched) == 1:
+		return EvidencePick{AttemptRef: matched[0].AttemptRef, By: EvidencePickPair}
+	case len(matched) > 1 && !truncated && sameRequestRepeated(matched):
+		first := matched[0]
+		for _, p := range matched[1:] {
+			if p.Sequence < first.Sequence {
+				first = p
+			}
+		}
+		return EvidencePick{AttemptRef: first.AttemptRef, By: EvidencePickPairRepeat, GroupSize: len(matched)}
+	case len(matched) == 0 && declaredObject != nil && declaredObject(c.ClaimedPath):
+		if attempt := claimedRequestAttempt(call, c.ClaimedMethod, c.ClaimedPath); attempt != "" {
+			return EvidencePick{AttemptRef: attempt, By: EvidencePickClaim}
+		}
+	}
+	return EvidencePick{}
+}
+
+// functionEvidencePick은 기능 수준 후보 하나의 근거 시도다(EvidencePickFunctionClaim). 못 고르면 빈 값이다.
+func functionEvidencePick(call e2runner.TrustedResult, c db.DiagnosticCandidate) EvidencePick {
+	if c.ClaimedAttemptRef != "" {
+		if o, ok := claimedAttemptObservation(call, c); ok && crossAccountEligible(o) {
+			return EvidencePick{AttemptRef: o.AttemptRef, By: EvidencePickFunctionClaim}
+		}
+		return EvidencePick{}
+	}
+	if attempt := claimedRequestAttempt(call, c.ClaimedMethod, c.ClaimedPath); attempt != "" {
+		return EvidencePick{AttemptRef: attempt, By: EvidencePickFunctionClaim}
+	}
+	return EvidencePick{}
 }
 
 // validEvidencePick은 고른 근거와 같은 요청 건수의 모양이다. 같은 요청 반복만 건수가 둘 이상이다.
@@ -298,30 +347,40 @@ func claimedAttemptObjectPick(call e2runner.TrustedResult, pairs []CrossAccountR
 	return "", ""
 }
 
-// selectedObservation은 호출에서 저장할 관찰 하나와 (여러 건 중 골랐으면) 고른 근거를 낸다.
-func selectedObservation(call e2runner.TrustedResult, picks map[string]EvidencePick) (e2proxy.HTTPObservation, EvidencePick, bool) {
+// pickedObservation은 저장할 관찰 하나와 (여러 건 중 골랐으면) 고른 근거다.
+type pickedObservation struct {
+	observation e2proxy.HTTPObservation
+	pick        EvidencePick
+}
+
+// selectedObservations는 호출에서 저장할 관찰들이다. 요청이 1건인 호출은 그 관찰 하나(고른 근거 없음)이고, 여러 건인 호출은
+// 고른 근거 시도마다 그 관찰이다(후보당 하나). 시도 참조가 호출에 정확히 하나 있지 않은 고르기는 버린다.
+func selectedObservations(call e2runner.TrustedResult, picks EvidencePicks) []pickedObservation {
 	observations := call.Call.Observations
 	if len(observations) == 1 {
-		return observations[0], EvidencePick{}, true
+		return []pickedObservation{{observation: observations[0]}}
 	}
-	pick, ok := picks[call.Call.CallRef]
-	if !ok || pick.AttemptRef == "" || pick.CandidateID <= 0 || !validEvidencePick(pick.By, pick.GroupSize) {
-		return e2proxy.HTTPObservation{}, EvidencePick{}, false
-	}
-	found := -1
-	for i := range observations {
-		if observations[i].AttemptRef == pick.AttemptRef {
-			if found >= 0 {
-				// 같은 시도 참조가 둘이면 어느 쪽인지 모른다.
-				return e2proxy.HTTPObservation{}, EvidencePick{}, false
+	var out []pickedObservation
+	for _, pick := range picks.ByCall[call.Call.CallRef] {
+		if pick.AttemptRef == "" || pick.CandidateID <= 0 || !validEvidencePick(pick.By, pick.GroupSize) {
+			continue
+		}
+		found := -1
+		for i := range observations {
+			if observations[i].AttemptRef == pick.AttemptRef {
+				if found >= 0 {
+					// 같은 시도 참조가 둘이면 어느 쪽인지 모른다.
+					found = -2
+					break
+				}
+				found = i
 			}
-			found = i
+		}
+		if found >= 0 {
+			out = append(out, pickedObservation{observation: observations[found], pick: pick})
 		}
 	}
-	if found < 0 {
-		return e2proxy.HTTPObservation{}, EvidencePick{}, false
-	}
-	return observations[found], pick, true
+	return out
 }
 
 // CandidateOwnsStoredObservation은 저장 관찰이 이 후보의 근거로 고른 것인지 본다. 요청이 1건인 호출의 행(EvidencePick 없음)은

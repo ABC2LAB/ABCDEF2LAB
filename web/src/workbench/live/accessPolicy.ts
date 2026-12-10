@@ -73,7 +73,7 @@ export type AccessPolicy = {
 export type AccessPolicyObservationGap = "call_shared" | "claim_absent" | "response_failed" | "account_unattributed";
 
 export const ACCESS_POLICY_GAP_TEXT: Record<AccessPolicyObservationGap, string> = {
-  call_shared: "같은 요청 묶음을 근거로 낸 접근통제 후보가 여럿이라 이 후보의 원본 요청을 정하지 못했어요",
+  call_shared: "같은 요청 묶음의 다른 접근통제 후보가 같은 요청을 근거로 골라 이 후보의 원본 요청을 정하지 못했어요",
   claim_absent: "후보가 말한 요청이 그 요청 묶음에 없어요",
   response_failed: "후보가 말한 요청은 모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였어요",
   account_unattributed: "후보가 말한 요청은 성공했지만 어떤 등록 시험 계정의 요청인지는 확인되지 않았어요",

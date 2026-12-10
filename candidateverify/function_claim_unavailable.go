@@ -24,9 +24,9 @@ const (
 // 기능 수준 후보 5개 가운데 2개가 이 모양이었는데 '관찰 없음'으로만 보였다). 객체 수준 후보의 CrossAccountReferenceAbsent와 같은
 // 자리의 기록이다.
 //
-// SelectedEvidenceAttempts가 기능 수준 후보를 고를 수 있었던 호출만 본다: 호출 참조가 하나이고 관찰이 잘리지 않았으며, 그 호출에
-// 객체 수준 후보가 없고 기능 수준 후보가 정확히 하나이며 주장(ClaimedMethod·ClaimedPath)이 있는 호출이다. 그 밖(고를 수 있는지
-// 자체를 모르거나 결속할 후보를 못 정함)은 지금처럼 관찰 없음으로 남긴다.
+// SelectedEvidenceAttempts가 기능 수준 후보를 고를 수 있었던 후보만 본다: 호출 참조가 하나이고 관찰이 잘리지 않았으며 주장
+// (ClaimedMethod·ClaimedPath)이 있는 후보다. 같은 호출의 다른 후보와는 상관없다(작업 73 D5: 후보마다 따로 고른다). 그 밖(고를 수
+// 있는지 자체를 모름)은 지금처럼 관찰 없음으로 남긴다.
 //
 // 주장과 같은 요청은 메서드가 같고 E②가 기록한 실제 경로(RequestPath)나 질의를 뺀 비교용 경로(RequestComparePath)가 주장 경로와
 // 글자 그대로 같은 요청이다. 다음은 모르므로 '없음'·'성공 안 함'이라 하지 않는다(모름은 '없음'이 아니다):
@@ -34,8 +34,9 @@ const (
 //   - 주장과 같은 요청 가운데 로그인 시도, 보내지 않은 것, 응답이 끝나지 않은 것: 결과를 모른다.
 //   - 주장과 같은 요청 가운데 2xx가 있는데 고르지 못한 것(귀속 없음, URL 둘 이상): 성공은 했으므로 위 두 까닭이 아니다.
 //
-// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservation) 여기서 다루지 않는다. 근거 시도를 고른 호출도 마찬가지다.
-func FunctionClaimUnavailable(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks map[string]EvidencePick,
+// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservations) 여기서 다루지 않는다. 근거 시도가 결속된 후보도
+// 마찬가지다.
+func FunctionClaimUnavailable(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks EvidencePicks,
 	objectLevel, functionLevel func(db.DiagnosticCandidate) bool) map[int64]string {
 	out := map[int64]string{}
 	if functionLevel == nil {
@@ -50,25 +51,18 @@ func FunctionClaimUnavailable(candidates []db.DiagnosticCandidate, calls []e2run
 		}
 		byCall[call.Call.CallRef] = call
 	}
-	objectCalls, functionOwners := map[string]bool{}, map[string][]db.DiagnosticCandidate{}
 	for _, c := range candidates {
-		switch {
-		case objectLevel != nil && objectLevel(c):
-			objectCalls[c.CallRef] = true
-		case functionLevel(c):
-			functionOwners[c.CallRef] = append(functionOwners[c.CallRef], c)
-		}
-	}
-	for ref, own := range functionOwners {
-		c := own[0]
-		if len(own) != 1 || c.ID <= 0 || objectCalls[ref] || duplicateRefs[ref] || c.ClaimedMethod == "" || c.ClaimedPath == "" {
+		if objectLevel != nil && objectLevel(c) || !functionLevel(c) {
 			continue
 		}
-		call, ok := byCall[ref]
+		if c.ID <= 0 || duplicateRefs[c.CallRef] || c.ClaimedMethod == "" || c.ClaimedPath == "" {
+			continue
+		}
+		call, ok := byCall[c.CallRef]
 		if !ok || len(call.Call.Observations) <= 1 || call.Call.ObservationsTruncated {
 			continue
 		}
-		if _, picked := picks[ref]; picked {
+		if _, picked := picks.For(c); picked {
 			continue
 		}
 		if c.ClaimedAttemptRef != "" {

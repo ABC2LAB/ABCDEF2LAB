@@ -21,8 +21,9 @@ import (
 // 계정이 귀속되지 않은 요청(세션 없음, 시험 계정으로 풀리지 않는 토큰)은 다른 계정 참조가 될 수 없으므로 URL 값을 묻지 않는다.
 // 인증 헤더·쿠키의 토큰 값은 세지 않는다(사용자 2026-12-09). 로그인 시도는 객체 조회가 아니라 뺀다.
 //
-// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservation) 여기서 다루지 않는다. 근거 시도를 고른 호출도 마찬가지다.
-func CrossAccountReferenceAbsent(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks map[string]EvidencePick,
+// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservations) 여기서 다루지 않는다. 근거 시도가 결속된 후보도
+// 마찬가지다(같은 호출의 다른 후보가 고른 것은 이 후보의 관찰이 아니다).
+func CrossAccountReferenceAbsent(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks EvidencePicks,
 	objectLevel func(db.DiagnosticCandidate) bool) map[int64]bool {
 	byCall := make(map[string]e2runner.TrustedResult, len(calls))
 	for _, call := range calls {
@@ -33,11 +34,15 @@ func CrossAccountReferenceAbsent(candidates []db.DiagnosticCandidate, calls []e2
 		if c.ID <= 0 || objectLevel == nil || !objectLevel(c) {
 			continue
 		}
+		// 같은 시도를 고른 후보는 '참조 없음'이 아니라 그 시도의 결속이 겹친 것이다.
+		if picks.Shared[c.ID] {
+			continue
+		}
 		call, ok := byCall[c.CallRef]
 		if !ok || len(call.Call.Observations) <= 1 || call.Call.ObservationsTruncated {
 			continue
 		}
-		if _, picked := picks[c.CallRef]; picked {
+		if _, picked := picks.For(c); picked {
 			continue
 		}
 		if callWithoutCrossAccountReference(call) {

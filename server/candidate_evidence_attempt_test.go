@@ -82,7 +82,7 @@ func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int6
 // 12/7 체인(d15dae17) VAmPI 책 BOLA 후보 45·19의 호출 모양(합성)을 실제 저장소·회차 마감·원본 관찰 읽기로 돌린다. 요청이 여러 건인
 // 호출은 회차 마감이 저장하지 않아 후속 검토가 observation_unavailable이었다(#1064 새 흐름에서 생긴 구멍). 이제 객체 수준 후보는
 // E② 짝 기록의 B 쪽 요청이 원본 관찰로 저장된다. 짝이 없으면 주장 자원과 같은 귀속 2xx 요청이 저장된다(2026-12-09, 소유는
-// 후속 검토가 확인). 주장이 없거나, 같은 호출의 객체 수준 후보가 둘이거나, 그 밖 유형이면 지금처럼 없다. 기능 수준 후보는 주장과
+// 후속 검토가 확인). 주장이 없거나, 같은 시도를 고른 객체 수준 후보가 둘이거나, 그 밖 유형이면 지금처럼 없다. 기능 수준 후보는 주장과
 // 같은 귀속 2xx 요청이 원본이다(12/9 체인 crAPI 후보 97 모양, 역할 정책은 후속 검토가 확인).
 func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	s, finding, _ := trafficEvidenceServer(t)
@@ -110,7 +110,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	})
 	// 같은 호출을 근거로 낸 그 밖 유형 후보: 짝으로 고른 관찰을 물려받지 않는다.
 	sameCallID, _ := storeMultiRequestCandidate(t, s, taskID, pairCall.Call.IntentID, "call-book-45", "information_disclosure", bookPath, paths, pairCall.Call.Observations)
-	// 객체 후보가 근거 시도를 골라도 같은 호출의 기능 후보는 저장 관찰을 받지 못한다. 이 후보에는 호출 공유 까닭이 남아야 한다.
+	// 같은 호출의 기능 후보는 객체 후보와 따로 자기 주장 요청을 고른다(작업 73 D5: 저장 관찰은 후보당 하나). 같은 책 조회를
+	// 주장했으므로 주장과 같은 귀속 2xx 가운데 가장 앞 시도(A 조회 125)이고, 객체 후보의 짝 관찰(B 조회 128)과 다른 행이다.
 	sharedFunctionID, _ := storeMultiRequestCandidateKind(t, s, taskID, pairCall.Call.IntentID, passiveRunRef, db.CandidateAccessKindFunction,
 		"call-book-45", "BFLA (Broken Function Level Authorization)", bookPath, paths, pairCall.Call.Observations)
 	// 후보 19 모양: A의 생성·조회에 계정 귀속이 없어 E② 짝 기록이 없다. 주장한 책 조회를 B가 2xx로 받은 요청을 고른다.
@@ -249,8 +250,9 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	if o := original(sameCallID); o != nil {
 		t.Fatalf("그 밖 유형 후보가 같은 호출의 짝 관찰을 받음: %+v", o)
 	}
-	if o := original(sharedFunctionID); o != nil {
-		t.Fatalf("객체 후보가 고른 관찰을 같은 호출의 기능 후보가 받음: %+v", o)
+	if o := original(sharedFunctionID); o == nil || o.Source.Observation.AttemptRef != "attempt-125" || o.EvidencePick != candidateverify.EvidencePickFunctionClaim ||
+		o.EvidenceCandidateID != sharedFunctionID || o.Source.CallRef != "call-book-45" {
+		t.Fatalf("객체 후보와 같은 호출의 기능 후보가 자기 관찰을 받지 못함: %+v", o)
 	}
 	for _, id := range []int64{sharedFirstID, sharedSecondID} {
 		if o := original(id); o != nil {
@@ -279,8 +281,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Fatalf("주장 기능 요청이 성공하지 않은 기능 수준 후보에 원본 관찰이 생김: %+v", o)
 	}
 	var count int
-	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 4 {
-		t.Fatalf("저장 관찰 수=%d err=%v, 기대 4(짝으로 고른 B 조회, 주장 요청 둘, 기능 수준 주장 요청)", count, err)
+	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("저장 관찰 수=%d err=%v, 기대 5(짝으로 고른 B 조회, 같은 호출 기능 후보의 A 조회, 주장 요청 둘, 기능 수준 주장 요청)", count, err)
 	}
 	// 기록 손상: '다른 계정 참조 없음' 칸은 정한 값 하나로, 근거를 기다리는 후보 행에만 붙는다. 어긋나면 회차 기록을 믿지 않는다.
 	var saved []byte
@@ -364,14 +366,15 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	}
 	write(saved)
 	// 그 밖 까닭(작업 73 A3): 호출 공유·응답 실패·주장 요청 없음·계정 귀속 없음은 원본 없는 후보에 그 값으로만 붙는다. 원본을 고른
-	// 후보, 앞 두 까닭이 붙은 후보, 주장이 없거나 접근통제가 아닌 후보에는 붙지 않는다.
+	// 후보, 앞 두 까닭이 붙은 후보, 주장이 없거나 접근통제가 아닌 후보에는 붙지 않는다. 호출 공유는 같은 요청을 고른 후보끼리뿐이다
+	// (작업 73 D5): 객체 후보 옆 기능 후보는 자기 관찰을 받아 까닭이 없다.
 	for name, tc := range map[string]struct {
 		id   int64
 		want string
 	}{
 		"two object candidates (first)":  {sharedFirstID, candidateverify.PreparationGapCallShared},
 		"two object candidates (second)": {sharedSecondID, candidateverify.PreparationGapCallShared},
-		"function beside picked object":  {sharedFunctionID, candidateverify.PreparationGapCallShared},
+		"function beside picked object":  {sharedFunctionID, ""},
 		"object claim server error":      {objectFailedID, candidateverify.PreparationGapResponseFailed},
 		"object claim absent":            {objectAbsentID, candidateverify.PreparationGapClaimAbsent},
 		"function claim without account": {functionUnattributedID, candidateverify.PreparationGapAccountUnattributed},

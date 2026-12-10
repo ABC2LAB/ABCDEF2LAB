@@ -47,7 +47,7 @@ func readCandidateObservations(ctx context.Context, tx *sql.Tx, taskID int64, ru
 	}
 	defer rows.Close()
 	out := make([]candidateverify.StoredObservationV2, 0)
-	seenCalls, seenAttempts := map[string]bool{}, map[string]bool{}
+	calls, seenAttempts := observationCallGroups{}, map[string]bool{}
 	for rows.Next() {
 		if len(out) >= candidateverify.MaxStoredObservationsV2 {
 			return nil, errCandidateStoredObservations
@@ -59,7 +59,10 @@ func readCandidateObservations(ctx context.Context, tx *sql.Tx, taskID int64, ru
 		}
 		var observation candidateverify.StoredObservationV2
 		if json.Unmarshal(raw, &observation) != nil || observation.Source.CallRef != callRef || observation.Source.Observation.AttemptRef != attemptRef ||
-			observation.Source.TaskRef != strconv.FormatInt(taskID, 10) || observation.Source.RunRef != runRef || seenCalls[callRef] || seenAttempts[attemptRef] {
+			observation.Source.TaskRef != strconv.FormatInt(taskID, 10) || observation.Source.RunRef != runRef || seenAttempts[attemptRef] {
+			return nil, errCandidateStoredObservations
+		}
+		if !calls.add(observation) {
 			return nil, errCandidateStoredObservations
 		}
 		if observation.Revision == 2 && !candidateverify.ValidSelectedStoredObservation(taskID, runRef, observation) {
@@ -70,11 +73,41 @@ func readCandidateObservations(ctx context.Context, tx *sql.Tx, taskID int64, ru
 		if hex.EncodeToString(sum[:]) != digest {
 			return nil, errCandidateStoredObservations
 		}
-		seenCalls[callRef], seenAttempts[attemptRef] = true, true
+		seenAttempts[attemptRef] = true
 		out = append(out, observation)
 	}
 	if rows.Err() != nil {
 		return nil, errCandidateStoredObservations
 	}
 	return out, nil
+}
+
+// observationCallGroups는 읽은 저장 행의 호출별 모양을 본다(작업 73 D5: 저장 관찰은 호출당 하나가 아니라 후보당 하나). 호출 하나에는
+// 고르지 않은 행(EvidencePick 없음) 하나만 있거나, 서로 다른 후보에 결속된 고른 행(선택 후보 행, revision 2)들만 있다. 둘이 섞이거나
+// 같은 후보에 행이 둘이면 어느 행이 그 후보의 원본인지 모르므로 기록을 믿지 않는다.
+type observationCallGroups map[string]*observationCallRows
+
+type observationCallRows struct {
+	unpicked   bool
+	candidates map[int64]bool
+}
+
+// add는 행 하나를 더하고, 위 모양을 지키면 참이다.
+func (g observationCallGroups) add(row candidateverify.StoredObservationV2) bool {
+	group := g[row.Source.CallRef]
+	if group == nil {
+		group = &observationCallRows{candidates: map[int64]bool{}}
+		g[row.Source.CallRef] = group
+	}
+	picked := row.EvidencePick != ""
+	if group.unpicked || !picked && len(group.candidates) > 0 ||
+		picked && (row.Revision != 2 || row.EvidenceCandidateID <= 0 || group.candidates[row.EvidenceCandidateID]) {
+		return false
+	}
+	if picked {
+		group.candidates[row.EvidenceCandidateID] = true
+	} else {
+		group.unpicked = true
+	}
+	return true
 }

@@ -25,6 +25,11 @@ func attachCandidateOriginalRequests(ctx context.Context, tx *sql.Tx, taskID int
 		log.Printf("diagnostic report original requests unavailable: task=%d reason=stored_observations_unreadable", taskID)
 		return
 	}
+	digest, err := candidateObservationsDigest(observations)
+	if err != nil || digest != run.VerificationObservationsDigest {
+		log.Printf("diagnostic report original requests unavailable: task=%d reason=stored_observations_digest_mismatch", taskID)
+		return
+	}
 	requests := make(map[string]string, len(candidates))
 	for _, row := range candidates {
 		c := row.Candidate

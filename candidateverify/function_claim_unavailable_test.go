@@ -35,6 +35,8 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 		observations []e2proxy.HTTPObservation
 		edit         func(fixture)
 		want         string
+		// others는 이 후보 말고 까닭을 받는 후보 수다(같은 호출에 더한 후보, 작업 73 D5).
+		others int
 	}{
 		"claimed requests all 404":        {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404), req("a2", "GET", claimPath, 404)}, want: FunctionClaimUnsuccessful},
 		"unrelated login and claimed 403": {observations: []e2proxy.HTTPObservation{login, req("a1", "GET", claimPath, 403)}, want: FunctionClaimUnsuccessful},
@@ -78,14 +80,18 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 		"candidate without id": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404)}, edit: func(f fixture) {
 			(*f.candidates)[0].ID = 0
 		}, want: ""},
+		// 후보마다 따로 본다(작업 73 D5): 같은 호출의 다른 기능·객체 수준 후보가 있어도 이 후보의 까닭은 그대로다.
 		"two function candidates on the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404)}, edit: func(f fixture) {
 			*f.candidates = append(*f.candidates, db.DiagnosticCandidate{ID: 107, CallRef: "call-1", ClaimedMethod: "GET", ClaimedPath: claimPath})
-		}, want: ""},
+		}, want: FunctionClaimUnsuccessful, others: 1},
 		"object candidate on the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404)}, edit: func(f fixture) {
 			*f.candidates = append(*f.candidates, db.DiagnosticCandidate{ID: 50, CallRef: "call-1"})
 			*f.object = func(c db.DiagnosticCandidate) bool { return c.ID == 50 }
 			*f.function = func(c db.DiagnosticCandidate) bool { return c.ID != 50 }
-		}, want: ""},
+		}, want: FunctionClaimUnsuccessful},
+		"other candidate picked on the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404)}, edit: func(f fixture) {
+			*f.picks = map[string]EvidencePick{"call-1": {AttemptRef: "o1", By: EvidencePickFunctionClaim, CandidateID: 108}}
+		}, want: FunctionClaimUnsuccessful},
 		"not function level": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404)}, edit: func(f fixture) {
 			*f.function = func(db.DiagnosticCandidate) bool { return false }
 		}, want: ""},
@@ -108,8 +114,12 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(fixture{call: &call, candidates: &candidates, picks: &picks, object: &object, function: &function})
 			}
-			got := FunctionClaimUnavailable(candidates, []e2runner.TrustedResult{call}, picks, object, function)
-			if got[candidate.ID] != tc.want || len(got) > 1 || tc.want == "" && len(got) != 0 {
+			got := FunctionClaimUnavailable(candidates, []e2runner.TrustedResult{call}, picksOf(picks), object, function)
+			others := len(got)
+			if _, ok := got[candidate.ID]; ok {
+				others--
+			}
+			if got[candidate.ID] != tc.want || others != tc.others {
 				t.Fatalf("결과 %v, 기대 후보 %d=%q", got, candidate.ID, tc.want)
 			}
 		})
@@ -125,10 +135,10 @@ func TestFunctionClaimUnavailableDuplicateCallRef(t *testing.T) {
 	call := e2runner.TrustedResult{Call: e2proxy.CallResult{CallRef: "call-1", Observations: obs}}
 	c := db.DiagnosticCandidate{ID: 106, CallRef: "call-1", ClaimedMethod: "GET", ClaimedPath: "/b"}
 	function := func(db.DiagnosticCandidate) bool { return true }
-	if got := FunctionClaimUnavailable([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, nil, nil, function); got[106] != FunctionClaimUnsuccessful {
+	if got := FunctionClaimUnavailable([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, EvidencePicks{}, nil, function); got[106] != FunctionClaimUnsuccessful {
 		t.Fatalf("호출 하나 기준 결과 %v", got)
 	}
-	if got := FunctionClaimUnavailable([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call, call}, nil, nil, function); len(got) != 0 {
+	if got := FunctionClaimUnavailable([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call, call}, EvidencePicks{}, nil, function); len(got) != 0 {
 		t.Fatalf("호출 참조 중복인데 까닭 %v", got)
 	}
 }
@@ -145,7 +155,7 @@ func TestFunctionClaimUnavailableDisjointFromPick(t *testing.T) {
 	object := func(db.DiagnosticCandidate) bool { return false }
 	function := func(db.DiagnosticCandidate) bool { return true }
 	picks := SelectedEvidenceAttempts(candidates, calls, object, function, nil)
-	if picks["call-1"].By != EvidencePickFunctionClaim {
+	if pickOf(picks, "call-1").By != EvidencePickFunctionClaim {
 		t.Fatalf("고르기 전제가 깨짐: %+v", picks)
 	}
 	if got := FunctionClaimUnavailable(candidates, calls, picks, object, function); len(got) != 0 {

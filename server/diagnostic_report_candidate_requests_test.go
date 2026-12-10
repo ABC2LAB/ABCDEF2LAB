@@ -1,11 +1,17 @@
 package server
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/candidateverify"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/e3contract"
@@ -38,6 +44,9 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	})
 	// 같은 호출의 그 밖 유형 후보: 주장은 보이지만 다른 후보가 고른 관찰을 원본으로 받지 않는다.
 	sameCallID, _ := storeMultiRequestCandidate(t, s, taskID, pairCall.Call.IntentID, "call-pair", "information_disclosure", userPath, paths, pairCall.Call.Observations)
+	// 같은 호출의 기능 후보는 객체 후보와 다른 시도를 고른다. 보고서와 상세 조회가 각 후보의 행만 읽어야 한다.
+	functionID, _ := storeMultiRequestCandidateKind(t, s, taskID, pairCall.Call.IntentID, passiveRunRef, db.CandidateAccessKindFunction,
+		"call-pair", "BFLA (Broken Function Level Authorization)", userPath, paths, pairCall.Call.Observations)
 	// 짝이 다른 자원에만 있는 후보: 자기 주장과 같은 요청을 원본으로 고른다. 다른 자원의 짝은 붙이지 않는다.
 	wrongID, wrongCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-wrong", "IDOR/BOLA (Broken Object Level Authorization)", otherPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 20, AttemptRef: "attempt-20", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: bookURL},
@@ -66,6 +75,10 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	if got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, queryID); err != nil || !found || got.Original == nil {
 		t.Fatalf("질의 요청 한 건 호출의 원본 관찰이 저장되지 않음(시험 전제): found=%v err=%v", found, err)
 	}
+	if got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, functionID); err != nil || !found || got.Original == nil ||
+		got.Original.Source.Observation.AttemptRef != "attempt-12" || got.Original.EvidenceCandidateID != functionID {
+		t.Fatalf("같은 호출의 기능 후보가 자기 관찰을 읽지 못함: found=%v original=%+v err=%v", found, got.Original, err)
+	}
 	data, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +92,7 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	want := map[int64][2]string{
 		pairID:     {"GET " + bookPath, "GET " + bookPath},
 		sameCallID: {"GET " + userPath, ""},
+		functionID: {"GET " + userPath, "GET " + userPath},
 		wrongID:    {"GET " + otherPath, "GET " + otherPath},
 		noneID:     {"", ""},
 		singleID:   {"", "GET " + singlePath},
@@ -96,9 +110,48 @@ func TestReportShowsClaimedAndOriginalRequestsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(page), "<dt>원본 관찰 요청</dt>"); n != 3 {
-		t.Errorf("HTML 원본 관찰 요청 칸 %d개, 기대 3", n)
+	if n := strings.Count(string(page), "<dt>원본 관찰 요청</dt>"); n != 4 {
+		t.Errorf("HTML 원본 관찰 요청 칸 %d개, 기대 4", n)
 	}
+	// 행 자체의 digest와 건수만 맞춰 다른 후보에 다시 결속해도 종료 기록의 행 집합 digest가 달라진다.
+	var savedRaw []byte
+	var savedDigest string
+	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT source,source_digest FROM diagnostic_candidate_observations_v2
+WHERE task_id=$1 AND run_ref=$2 AND attempt_ref='attempt-12'`, taskID, passiveRunRef).Scan(&savedRaw, &savedDigest); err != nil {
+		t.Fatal(err)
+	}
+	var changedRow candidateverify.StoredObservationV2
+	if err := json.Unmarshal(savedRaw, &changedRow); err != nil {
+		t.Fatal(err)
+	}
+	changedRow.EvidenceCandidateID = sameCallID
+	changedRaw, err := json.Marshal(changedRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedSum := sha256.Sum256(changedRaw)
+	setObservation := func(raw []byte, digest string) {
+		t.Helper()
+		if _, err := s.m.pg.DB.ExecContext(context.Background(), `UPDATE diagnostic_candidate_observations_v2 SET source=$3::jsonb,source_digest=$4
+WHERE task_id=$1 AND run_ref=$2 AND attempt_ref='attempt-12'`, taskID, passiveRunRef, raw, digest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setObservation(changedRaw, hex.EncodeToString(changedSum[:]))
+	t.Cleanup(func() { setObservation(savedRaw, savedDigest) })
+	if _, _, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, functionID); err == nil {
+		t.Fatal("종료 기록과 다른 후보 결속 행을 상세 조회가 받음")
+	}
+	changedReport, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range changedReport.Entries {
+		if e.OriginalRequest != "" {
+			t.Fatalf("종료 기록과 다른 행이 보고서 원본 요청에 쓰임: %s %q", e.ID, e.OriginalRequest)
+		}
+	}
+	setObservation(savedRaw, savedDigest)
 	// 후속 검토(ReadCandidateAccessObservation)와 같은 규칙이어야 하는 두 경우.
 	// (가) 고른 관찰이 결속된 후보가 지금 규칙으로는 객체 수준이 아니다(종류 판정 규칙이 바뀐 뒤 옛 회차를 읽을 때): 원본을 붙이지 않는다.
 	// 저장된 유형만 바꿔 만들고, 아래 손상 검사가 짝 원본을 다시 쓰도록 확인 뒤 되돌린다.
