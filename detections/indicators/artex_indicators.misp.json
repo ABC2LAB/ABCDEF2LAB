@@ -32,7 +32,7 @@
         "to_ids": true,
         "disable_correlation": false,
         "value": "artex-selfupdate",
-        "comment": "ARTEX self-update egress User-Agent to the release host (selfupdate/github.go, selfupdate/stage.go). Seen in outbound logs from an ARTEX host. Sigma: artex_selfupdate_egress.yml."
+        "comment": "Historical ARTEX self-update egress User-Agent to the release host, retained for upstream ARTEX and earlier builds; the current engine has no self-update. Provenance: selfupdate/github.go and selfupdate/stage.go at 9e28b30734d3f5002885562ee5f8a8b54106badd. Seen in outbound logs from a host that ran one. Sigma: artex_selfupdate_egress.yml."
       },
       {
         "uuid": "053cbbbd-c345-49f0-b6e3-1b6f6075a218",

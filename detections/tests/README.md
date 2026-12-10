@@ -343,8 +343,8 @@ Override the image with `PYTHON_IMAGE` if you mirror it internally.
 
 ## Indicator source-of-truth — [`indicators/`](indicators/)
 
-[`indicators/run.sh`](indicators/run.sh) proves the one thing the three tests above do not: that each rule's
-pinned indicator is still the string ARTEX's own source actually emits. The Sigma test proves an indicator
+[`indicators/run.sh`](indicators/run.sh) checks what the three tests above do not: that each rule's
+pinned current indicator remains in ARTEX's source, and each historical indicator remains in its provenance note. The Sigma test proves an indicator
 survives rule→query *compilation*; the ATT&CK test proves the layer matches the rules' tags; the Suricata
 test proves the network rule *fires* on a synthesized capture. None of them look back at the source file the
 indicator claims to come from. The rot they all miss is an upstream re-sync that bumps the prober User-Agent
@@ -352,9 +352,10 @@ to `artex-enrich/2.0` or rewrites the guard marker: every rule still compiles, t
 pcap test still fires — and the deployed rule silently stops matching real ARTEX traffic. It asserts, for
 each indicator, bidirectionally:
 
-- **Source still emits it** — the value is present in the upstream source file(s) that produce it
-  (`artex-enrich/1.0` in `enrich/enrich.go`, `artex-selfupdate` in `selfupdate/`, the guard marker in
-  `guard/guard.go`). A missing value means an upstream change the rule has not caught up with.
+- **Current source and historical provenance** — current values remain in their emitters
+  (`artex-enrich/1.0` in `enrich/enrich.go`, the English guard marker in `guard/guard.go`). Historical
+  `artex-selfupdate` and the Chinese guard marker remain in their provenance notes under `detections/indicators/`.
+  The test fails if a current emitter changes or a historical provenance note loses its value.
 - **Rule still pins it** — the value is present in the rule built on it, so a rule edit cannot quietly move
   the indicator away from its source. The Suricata rule is checked by its `startswith` prefix, matching how
   it actually matches the wire.

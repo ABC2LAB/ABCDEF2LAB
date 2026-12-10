@@ -296,7 +296,6 @@ func checkFirstDiagnosisStoredReportFlow(t *testing.T, runtime *FirstDiagnosisHT
 		{"GET", base + "&task=" + task.ID, "", 403},
 		{"POST", "/api/tasks/" + task.ID + "/resume", "{}", 403},
 		{"POST", "/api/chat?task=" + task.ID, "{}", 403},
-		{"GET", "/api/update/check", "", 403},
 	} {
 		if got := request(tc.method, tc.path, tc.body); got.Code != tc.code {
 			t.Fatalf("boundary status=%d want=%d path=%s", got.Code, tc.code, tc.path)

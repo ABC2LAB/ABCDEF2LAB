@@ -1367,14 +1367,18 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	var controlErr error
 	defer func() { completeWork(controlErr) }()
 	// 전송 불명은 재개 가능한 open/paused가 아니다. 감사 상태와 함께 그래프에도 고정한다.
+	// 막힌 뒤에도 Planner를 깨운다: 다른 Worker가 없으면 Planner가 heartbeat까지 쉬었다(12/10 NodeGoat 3차: 7~8분 공백 4번).
+	// 막힘 저장에 실패하면 의도가 running으로 남으므로 정상 끝의 저장 실패처럼 막힘 알림 없이 깨우기만 한다.
 	if e.e2HTTP != nil && errors.Is(err, agent.ErrE2HTTPUnknown) {
 		controlErr = t.Store.SetIntentBlockedReason(intent.ID, "e2_http_result_unknown")
+		e.touch(t.ID)
 		if controlErr != nil {
 			log.Printf("[E2] task %s 의도 #%d 전송 불명 상태 저장 실패", t.ID, intent.ID)
-		} else {
-			log.Printf("[E2] task %s 의도 #%d 전송 결과 불명으로 차단", t.ID, intent.ID)
+			t.Notify()
+			return true
 		}
-		e.touch(t.ID)
+		log.Printf("[E2] task %s 의도 #%d 전송 결과 불명으로 차단", t.ID, intent.ID)
+		t.NotifyResultUnknown(intent.ID)
 		return true
 	}
 	if action == "pause" {

@@ -37,7 +37,7 @@ var reasons = vocabulary(`auth_credential_unavailable auth_password_unprotectabl
 var tools = vocabulary("graph_overview list_findings list_facts node_detail expand_digest get_worker_output get_worker_trace search_all_worker_traces list_goals add_intent list_companies list_assets list_untested_assets record_fact Bash bash submit_diagnostic_candidate WebFetch insert_assets prove_goal goal_met kill_work steer_work add_task_scope TodoWrite Read Write Edit LS refresh_session web_search record_coverage")
 
 // 진단 로그에 싣는 목표 유형(목표 payload vulnclass를 줄인 값, server goalLogClass).
-var goalClasses = vocabulary("idor access_control other")
+var goalClasses = vocabulary("idor access_control other session_config")
 var roles = vocabulary("goals planner worker mainagent judge reporter unknown")
 
 // models는 진단 기록의 모델 칸이다. llmpolicy.OpenRouterRecordModels(보낼 수 있는 모델 + 기록 전용 3.5)와 같아야 한다(llmpolicy

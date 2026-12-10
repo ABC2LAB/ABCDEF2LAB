@@ -1618,6 +1618,19 @@ const (
 // 실제로 저장됐는데(다른 조회에 참으로 나옴), Worker가 그 칸을 보여 주지 않는 같은 경로 조회만 보고 "효과 없음"으로 닫았다.
 const goalOtherTypesCoverage = "Cover each discovered input and endpoint by kind, choosing what applies: every parameter, form field, JSON field, header and path segment with injection suited to its context (SQL, NoSQL operators, server-side code or template evaluation, OS command); every value the application stores and shows again with script injection where it is rendered, including other pages, other users' views and markdown or rich text; every URL- or host-like value with server-side request forgery and open redirect; every file- or path-like value with path traversal; login, registration and password reset with user name enumeration through response differences; every write endpoint with mass assignment of fields that only reads show, checked in every read of that record, not just one; numeric and quantity fields with negative, zero and very large values, and one-time actions repeated; every authentication token with its signature, algorithm and expiry handling, checking for a weak signing secret offline against a captured token; library and framework versions the application reveals, against known vulnerabilities. A kind that does not occur on the discovered surface, or that the approved methods cannot reach, needs no test. " + goalOtherTypesClosure
 
+// goalSessionConfig·goalSessionConfigCoverage는 세션 처리·요청 위조·보안 설정·데이터 노출 고정 목표다(작업 73 A4, 사용자 12/10:
+// 정답 항목이 아니라 처음 보는 웹앱 기준의 빈 범주). 시험 범위 장부의 아홉 유형은 입력 처리 계열뿐이라, 표준 점검 범주(OWASP WSTG
+// 세션 관리·설정·정보 노출) 가운데 이 넷은 3회차까지 시도도 기록도 없었다. 그 밖 유형 목표 문장이 상한에 거의 차서 목표를 따로
+// 둔다. 닫는 조건은 같은 장부라 goalOtherTypesClosure를 같이 쓴다. 대상과 무관하고 특정 앱의 경로·칸·쿠키 이름을 넣지 않는다.
+// 세션 처리는 받은 응답의 쿠키 속성만 본다. 로그아웃 뒤 무효·로그인 때 값 바뀜 확인은 넣지 않는다: 한 실행 안에서 계정 세션
+// 하나를 여러 Worker가 같이 써서(e2HTTPSessionStore), 로그아웃이나 새 로그인(한 사용자 한 세션인 앱)이 다른 Worker의 세션을
+// 끊으면 재로그인 몫을 쓰고 401이 '막힘'으로 읽힐 수 있다(윤재상 #1298 P2). 응답 헤더 사실은 Bash 결과의
+// response_headers(A4b)에 있다.
+const (
+	goalSessionConfig         = "session handling, cross-site request forgery, security configuration and sensitive data exposure"
+	goalSessionConfigCoverage = "Cover each discovered endpoint for these kinds as well, choosing what applies: every cookie the application sets to keep a login or other state, for its Secure, HttpOnly and SameSite attributes, read from the responses this run gets (session handling; do not send logout or extra login requests for it, because other workers share this run's account sessions); every state-changing request a browser would send with such cookies, for whether a forged request from another site could succeed, considering unpredictable anti-CSRF values, SameSite, and browser restrictions on required custom headers (request forgery); every response for missing or weak security headers, server and framework banners, error or debug detail, default or sample files and directory listings (security configuration); every response that returns records, profiles or lists, for personal, secret or internal fields the feature does not need and for other users' data it shows without changing an object ID (data exposure). response_headers in each Bash result summarizes each request's security-relevant response headers."
+)
+
 // 고정 목표에만 붙는 끝 문장이다(작업 목표 문장에는 없다). 목표는 '시험했다'가 조건이지 '취약점을 찾았다'가 아니다.
 // goalOtherTypesClosure는 그 밖 유형 목표를 닫는 조건이다(최민준 리뷰 2026-12-09, 작업 54). 12/9 체인에서 시도조차 안 한
 // 유형(사용자 이름 열거, 서버 측 코드 평가 등)이 있었는데도 목표가 닫혔다. 그래서 prove_goal은 이 목표를 시험 범위 기록
@@ -1633,6 +1646,14 @@ const goalMetWithoutFinding = "This goal is met once that testing has been done,
 func goalAuthzNotApplicable(what string) string {
 	return "The only other way to meet it: if the endpoints discovered in this run were actually requested with the test account sessions and their responses show that none of them " + what + ", a recorded fact that lists those requests and what each response showed meets this goal. Not having explored or tested yet, or the results of the first discovery intent alone, never meet it."
 }
+
+// goalAccessControlRoleJudgement는 접근통제 목표의 '해당 없음' 길을 더 좁힌다(접근통제 목표에만 붙고 원본(B) 본문에는 없다).
+// 12/10 흐름 확인 3회차 NodeGoat: 시험 계정 둘이 모두 같은 역할(member)이었다. 모델은 `/admin` 404와 회원 둘의 같은 응답만으로
+// "다른 역할 기능 없음"이라 적고 목표를 met으로 닫았다. 그때 이미 탐색된 다른 사용자 기록 관리 기능에는 4분 전 '다른 사용자
+// 기록 쓰기' 후보가 있었다. 그 기능은 역할 비교 없이 남았다(2회차에는 같은 기능의 기능 권한 후보가 나왔다). 같은 역할 계정끼리는 응답이 같아도 역할을 가를 수 없다.
+// 그래서 기능의 정상 동작으로 역할을 판단한다. 객체 ID만 바꿔 남의 기록에 닿은 경우는 IDOR이지 역할 기능의 근거가 아니다.
+// 역할 정보가 없어 프로그램이 가를 수 없는 부분이라 지침으로 둔다(운영자 관리자 전용 경로 목록은 발표 뒤 D1).
+const goalAccessControlRoleJudgement = "Matching responses from test accounts with the same role do not show that a function is meant for that role; the absence of an admin path does not show that no function for another role exists. Judge each discovered function by its normal purpose. Unless the application shows that every account may use it, treat a function intended to list or manage records across accounts, edit another account's records, or change application-wide settings as meant for another role; include any such function used by a test account in this run. Reaching another account's record solely by changing an object ID in an own-record endpoint is an object-level IDOR observation, not by itself evidence that the function is meant for another role. Test a suspected function for another role with a session lacking that role and with no session before meeting this goal. If a required write is denied by policy, record that function and denial as untested, then move to another function instead of retrying."
 
 // goalIDORRecordedProof는 IDOR 목표의 닫는 조건을 프로그램 검사와 맞춘다. 진단 Planner의 prove_goal은 IDOR 목표를 이 회차 E②
 // 요청 기록에 교차 계정 객체 요청(B의 URL에 A 트래픽에서 먼저 나온 값, A도 같은 URL 요청)이 있을 때만 받는다(server
@@ -1665,10 +1686,12 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	}
 	if len(accountLabels) >= goalAccessControlMinAccounts {
 		goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassAccessControl,
-			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role")})
+			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role") + " " + goalAccessControlRoleJudgement})
 	}
 	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassOtherTypes,
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalOtherTypesCoverage + " " + goalMetWithoutFinding})
+	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassSessionConfig,
+		Text: "Test " + goalSessionConfig + " on the discovered attack surface, and back each potential vulnerability with actual request evidence. " + goalSessionConfigCoverage + " " + goalOtherTypesClosure + " " + goalMetWithoutFinding})
 	return goals
 }
 

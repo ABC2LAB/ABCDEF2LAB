@@ -25,8 +25,9 @@ One rule, one observable fact. Convert them individually or as part of the whole
   User-Agent*. Inbound `artex-enrich/1.0` User-Agent from asset enrichment (`enrich/enrich.go`).
   Target-side, supporting indicator. `level: high`.
 - **[`artex_selfupdate_egress.yml`](artex_selfupdate_egress.yml)** — *ARTEX Self-Update Egress
-  User-Agent*. Outbound `artex-selfupdate` User-Agent from the self-update routine
-  (`selfupdate/github.go`). Host/forensic egress indicator. `level: medium`.
+  User-Agent*. Outbound `artex-selfupdate` User-Agent from the self-update routine of upstream ARTEX
+  and earlier builds ([historical provenance](../indicators/legacy_selfupdate_user_agent.md)); the
+  current engine has no self-update. Host/forensic egress indicator. `level: medium`.
 - **[`artex_guard_audit_framing.yml`](artex_guard_audit_framing.yml)** — *ARTEX Platform Guard
   Audit-Log Framing*. Current and historical platform-control markers in blocked tool-result/session
   artifacts (`guard/guard.go`). Current audit rows need not contain either marker.

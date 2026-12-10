@@ -73,10 +73,11 @@ INDICATORS = [
         "prefix_rules": [("detections/suricata/artex.rules", "artex-enrich/")],
     },
     {
-        "label": "self-update egress User-Agent",
+        "label": "historical self-update egress User-Agent",
         "value": "artex-selfupdate",
-        "sources": ["selfupdate/github.go", "selfupdate/stage.go"],
+        "sources": ["detections/indicators/legacy_selfupdate_user_agent.md"],
         "rules": ["detections/sigma/artex_selfupdate_egress.yml"],
+        "historical": True,
     },
     {
         "label": "platform-guard model-result framing marker",
@@ -137,7 +138,7 @@ def contains(rel, needle):
     return needle in text
 
 
-print("== 1/5  exact fingerprints are still emitted by the upstream source ==")
+print("== 1/5  current fingerprints and historical provenance retain their values ==")
 for ind in INDICATORS:
     value, label = ind["value"], ind["label"]
     present = [s for s in ind["sources"] if contains(s, value) is True]

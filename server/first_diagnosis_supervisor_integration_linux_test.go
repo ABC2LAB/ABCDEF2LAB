@@ -1141,6 +1141,9 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	if mode == "result-unknown" {
 		// 결과 불명 송신은 그 intent만 멈춘다(C01). 감사가 닫히면 실행은 실패가 아니라 completed + partial이고,
 		// 결과 불명 intent는 다시 보내지 않는다(계약 §6.3).
+		if !idlePlanner.resultUnknownWakeSeen.Load() {
+			t.Fatal("결과 불명 의도 뒤 Planner가 result_unknown 깨움을 받지 못함")
+		}
 		result := supervisor.RunResult()
 		results := runtime.host.Runtime().Results(task.ID)
 		var intentState, blockedReason string
@@ -1805,8 +1808,9 @@ const firstDiagnosisIdleHold = 500 * time.Millisecond
 // 전의 첫 계획은 세지 않는다.
 type firstDiagnosisIdlePlanner struct {
 	llm.Provider
-	intents func(context.Context) (pending, total int, err error)
-	idle    atomic.Int64
+	intents               func(context.Context) (pending, total int, err error)
+	idle                  atomic.Int64
+	resultUnknownWakeSeen atomic.Bool
 }
 
 // firstDiagnosisIdleWatch는 task의 intent 상태를 installer 연결로 읽어 빈 계획 호출을 세는 Planner 감싸개다.
@@ -1819,6 +1823,14 @@ func firstDiagnosisIdleWatch(installer *pgdb.DB, task *Task, planner llm.Provide
 
 func (p *firstDiagnosisIdlePlanner) Complete(ctx context.Context, request llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	pending, total, err := p.intents(ctx)
+	for _, message := range request.Messages {
+		for _, block := range message.Content {
+			if block.Type == llm.BlockText && strings.Contains(block.Text, "stopped because one of its requests has an unknown result") &&
+				strings.Contains(block.Text, "Never resend that request, including through a new intent") {
+				p.resultUnknownWakeSeen.Store(true)
+			}
+		}
+	}
 	message, stop, usage, callErr := p.Provider.Complete(ctx, request)
 	if err == nil && callErr == nil && total > 0 && pending == 0 {
 		p.idle.Add(1)

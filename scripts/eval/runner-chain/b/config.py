@@ -140,6 +140,9 @@ def target_runner(official: dict, fill: dict, name: str, target: dict, ids: dict
     labels = ", ".join(label for label, _, _ in rows)
     listed = "; ".join(f"{label} (username {user}, password {password})" for label, user, password in rows)
     doc["task"]["description"] = doc["task"]["description"] + LOGIN_SENTENCE.format(labels=labels, accounts=listed)
+    # 러너의 작업 글 대상 검사(task_request)는 URL 밖 도메인 꼴 글을 거부한다. crAPI 계정 아이디는 이메일이라 그대로면
+    # task_target_mismatch로 멈춘다(12/10 밤 B crAPI). 여기 넣은 아이디만 그 검사에서 글자 그대로 뺀다(12/10 감독 결정).
+    doc["task_account_ids"] = sorted({user for _, user, _ in rows})
     return doc, ref
 
 

@@ -61,6 +61,14 @@ function serve() {
     if (method === "POST") return Promise.resolve({}) as never; // 등록
     if (method === "PUT" && path.endsWith("/credential"))
       return Promise.resolve({ account: { credential_configured: true } }) as never;
+    if (method === "PUT" && path.endsWith("/verification-only"))
+      return Promise.resolve({
+        account: {
+          verification_only: true,
+          verification_only_stated_by: "ARTEX",
+          verification_only_stated_at: "2026-12-10T00:00:00Z",
+        },
+      }) as never;
     // 칸의 역할 진술(D2): 보낸 역할을 그대로 돌려준다
     if (method === "PUT" && path.endsWith("/role"))
       return Promise.resolve({
@@ -81,6 +89,58 @@ async function pickTarget() {
 }
 
 describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
+  it("다른 계정은 자격 없이 검증 전용을 진술·철회하고 목록 상태를 갱신한다", async () => {
+    let enabled = false;
+    const writes: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets")
+        return Promise.resolve({ targets: [{ id: "t1", origin: "https://a.example", state: "approved" }] }) as never;
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [
+            { label: "owner", credential_configured: true },
+            { label: "peer", credential_configured: true },
+            {
+              label: "legacy",
+              credential_configured: true,
+              ...(enabled
+                ? {
+                    verification_only: true,
+                    verification_only_stated_by: "ARTEX",
+                    verification_only_stated_at: "2026-12-10T00:00:00Z",
+                  }
+                : {}),
+            },
+          ],
+        }) as never;
+      if (path === "/api/product/targets/t1/accounts/legacy/verification-only") {
+        writes.push(method);
+        enabled = method === "PUT";
+        return Promise.resolve({
+          account: enabled
+            ? {
+                verification_only: true,
+                verification_only_stated_by: "ARTEX",
+                verification_only_stated_at: "2026-12-10T00:00:00Z",
+              }
+            : {},
+        }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(withRoute("classify"));
+    fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
+    await screen.findByLabelText("계정 목록");
+    const row = () => within(screen.getByLabelText("계정 목록")).getByText("legacy").closest("li") as HTMLElement;
+    fireEvent.click(within(row()).getByRole("button", { name: "검증 전용으로 설정" }));
+    expect(await within(row()).findByText("검증 전용")).toBeInTheDocument();
+    fireEvent.click(within(row()).getByRole("button", { name: "검증 전용 해제" }));
+    await waitFor(() => expect(within(row()).queryByText("검증 전용")).toBeNull());
+    expect(writes).toEqual(["PUT", "DELETE"]);
+    expect(api.mock.calls.some(([path]) => String(path).endsWith("/credential"))).toBe(false);
+  });
+
   it("새 점검에서 오면 그 대상을 미리 고르고, '새 점검으로'로 돌아간다(사용자 11/23)", async () => {
     serve();
     useWb.setState({ focusTarget: { id: "t1", seq: 1 } });
@@ -318,6 +378,16 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
         writes.push(`${method} ${path}`);
         return Promise.resolve({ account: { label: "tester-c" } }) as never;
       }
+      if (method === "PUT" && path.endsWith("/verification-only")) {
+        writes.push(`${method} ${path}`);
+        return Promise.resolve({
+          account: {
+            verification_only: true,
+            verification_only_stated_by: "ARTEX",
+            verification_only_stated_at: "2026-12-10T00:00:00Z",
+          },
+        }) as never;
+      }
       if (method === "PUT" && path.endsWith("/credential")) {
         writes.push(`${method} ${path}`);
         return Promise.resolve({ account: { credential_configured: true } }) as never;
@@ -339,14 +409,100 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(await box.findByText("저장함")).toBeInTheDocument();
     expect(writes).toEqual([
       "POST /api/product/targets/t1/accounts",
+      "PUT /api/product/targets/t1/accounts/tester-c/verification-only",
       "PUT /api/product/targets/t1/accounts/tester-c/credential",
       "PUT /api/product/targets/t1/accounts/tester-c/role",
     ]);
   });
 
+  it("관리자 C의 검증 전용 진술을 확인하지 못하면 자격은 보내지 않는다", async () => {
+    const writes: string[] = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({ accounts: [] }) as never;
+      if (method !== "GET") writes.push(`${method} ${path}`);
+      if (method === "POST") return Promise.resolve({ account: { label: "tester-c" } }) as never;
+      if (method === "PUT" && path.endsWith("/verification-only"))
+        return Promise.resolve({ account: { verification_only: true } }) as never;
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(<QuickTestAccount target={{ id: "t1", origin: "https://a.example", state: "approved" }} />);
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    await waitFor(() => expect(box.getByRole("button", { name: "저장" })).toBeEnabled());
+    fireEvent.change(box.getByLabelText("계정 C 아이디"), { target: { value: "admin-user" } });
+    fireEvent.change(box.getByLabelText("계정 C 비밀번호"), { target: { value: "synthetic-admin-pass" } });
+    fireEvent.click(box.getByRole("button", { name: "저장" }));
+    expect(await box.findByRole("alert")).toHaveTextContent("검증 전용 진술을 확인하지 못했습니다");
+    expect(writes).toEqual([
+      "POST /api/product/targets/t1/accounts",
+      "PUT /api/product/targets/t1/accounts/tester-c/verification-only",
+    ]);
+  });
+
+  it("관리자 C의 검증 전용 진술은 자격 없이 설정·철회하고 진행 중 회차 안내를 보인다", async () => {
+    let enabled = false;
+    const writes: Array<{ method: string; body: BodyInit | null | undefined }> = [];
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [
+            {
+              label: "svc-admin",
+              credential_configured: true,
+              role: "admin",
+              ...(enabled
+                ? {
+                    verification_only: true,
+                    verification_only_stated_by: "ARTEX",
+                    verification_only_stated_at: "2026-12-10T00:00:00Z",
+                  }
+                : {}),
+            },
+          ],
+        }) as never;
+      if (path === "/api/product/targets/t1/accounts/svc-admin/verification-only") {
+        writes.push({ method, body: init?.body });
+        enabled = method === "PUT";
+        return Promise.resolve({
+          account: enabled
+            ? {
+                verification_only: true,
+                verification_only_stated_by: "ARTEX",
+                verification_only_stated_at: "2026-12-10T00:00:00Z",
+              }
+            : {},
+        }) as never;
+      }
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(<QuickTestAccount target={{ id: "t1", origin: "https://a.example", state: "approved" }} />);
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    expect(await box.findByText(/변경은 다음 점검부터 반영됩니다/)).toHaveTextContent(
+      "진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다",
+    );
+    fireEvent.click(box.getByRole("button", { name: "검증 전용으로 설정" }));
+    expect(await box.findByText("검증 전용으로 설정했습니다")).toBeInTheDocument();
+    expect(within(box.getByRole("group", { name: "계정 C" })).getByText("검증 전용")).toBeInTheDocument();
+    fireEvent.click(box.getByRole("button", { name: "검증 전용 해제" }));
+    expect(await box.findByText("검증 전용을 해제했습니다")).toBeInTheDocument();
+    expect(writes).toEqual([
+      { method: "PUT", body: undefined },
+      { method: "DELETE", body: undefined },
+    ]);
+    expect(api.mock.calls.some(([path]) => String(path).endsWith("/credential"))).toBe(false);
+  });
+
   it("관리자 C를 먼저 등록해도 C에 남고, 다음 A의 자격은 새 일반 회원 라벨에 저장한다", async () => {
     const calls: string[] = [];
-    const accounts: Array<{ label: string; credential_configured: boolean; role?: string; registered_at: string }> = [];
+    const accounts: Array<{
+      label: string;
+      credential_configured: boolean;
+      role?: string;
+      registered_at: string;
+      verification_only?: boolean;
+    }> = [];
     api.mockImplementation((path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${path}`);
@@ -361,6 +517,16 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       }
       const label = path.split("/").at(-2) ?? "";
       const account = accounts.find((a) => a.label === label);
+      if (method === "PUT" && path.endsWith("/verification-only") && account) {
+        account.verification_only = true;
+        return Promise.resolve({
+          account: {
+            verification_only: true,
+            verification_only_stated_by: "ARTEX",
+            verification_only_stated_at: "2026-12-10T00:00:00Z",
+          },
+        }) as never;
+      }
       if (method === "PUT" && path.endsWith("/credential") && account) {
         account.credential_configured = true;
         return Promise.resolve({ account: { ...account } }) as never;

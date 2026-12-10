@@ -4,7 +4,7 @@ import "encoding/json"
 
 // 선택 후보 시나리오 진단 Worker의 시험 범위 기록(#1240 뒤).
 //
-// 제품 진단 회차의 그 밖 유형 고정 목표는 record_coverage 기록이 작업 범위의 endpoint 자산을 모두 덮어야 prove_goal을
+// 제품 진단 회차의 두 시험 범위 고정 목표는 record_coverage 기록이 작업 범위의 endpoint 자산을 모두 덮어야 prove_goal을
 // 받는다. 자산이 하나도 없는데 이 회차 E② 진단 요청이 있으면 거절된다(계약 docs/contracts/diagnostic-coverage-record.md §4).
 // 이 fixture는 자산을 만들지 않으므로 기록이 없으면 그 목표가 거절되고, 목표마다 한 번만 증명하는 fixture Planner는 다시
 // 깨지 않아 회차가 시간 상한까지 running에 머문다(2026-12-09 dev ed5fab3d 합성 모델이 같은 기전으로 실패, #1253).

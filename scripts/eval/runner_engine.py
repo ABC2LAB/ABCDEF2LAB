@@ -86,6 +86,13 @@ _TASK_ID = re.compile(r"[1-9][0-9]{0,18}\Z")
 _TARGET_URL = re.compile(r"""https?://[^\s'"]+""", re.ASCII)
 _TARGET_IP = re.compile(r"""\b((?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?""", re.ASCII)
 _TARGET_DOMAIN = re.compile(r"""\b((?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,})(?::(\d{1,5}))?""", re.ASCII)
+# 작업 글에 러너가 넣은 등록 시험 계정 아이디(설정 task_account_ids)의 꼴. 이메일 아이디(crAPI)를 받되, 아이디 하나가
+# 통째로 도메인·IP 꼴이면 받지 않는다(그건 계정이 아니라 대상처럼 보인다).
+MAX_ACCOUNT_ID_LENGTH = 254
+_ACCOUNT_ID = re.compile(r"[A-Za-z0-9._%+@_-]{1," + str(MAX_ACCOUNT_ID_LENGTH) + r"}\Z", re.ASCII)
+# 계정 아이디 앞뒤에 올 수 있는 글자. 러너 계정 문장 꼴 "label (username <아이디>, password <비밀번호>)"에 맞춘다.
+# 그 밖의 글자가 붙어 있으면(예: 앞에 'x.' — 같은 도메인의 다른 주소) 아이디로 보지 않고 그대로 남겨 거부한다.
+_ACCOUNT_EDGE = r"\s(),;:"
 
 
 class EngineAPIError(RuntimeError):
@@ -311,7 +318,25 @@ def _origin_key(url: str) -> tuple[str, str, int] | None:
     return scheme, match.group(1).lower(), port
 
 
-def task_request(task: dict, target_origin: str) -> TaskRequest:
+def account_id_ok(value: object) -> bool:
+    """설정 task_account_ids 한 칸이 계정 아이디 꼴인지. 통째로 도메인·IP 꼴인 값은 거부한다."""
+    return (isinstance(value, str) and _ACCOUNT_ID.match(value) is not None
+            and _TARGET_DOMAIN.fullmatch(value) is None and _TARGET_IP.fullmatch(value) is None)
+
+
+def strip_account_ids(text: str, account_ids: tuple[str, ...]) -> str:
+    """러너가 작업 글에 넣은 등록 시험 계정 아이디를 글자 그대로, 앞뒤가 계정 문장 경계(_ACCOUNT_EDGE)일 때만 지운다.
+
+    11/16 규칙('작업 글에 보이는 대상은 회차 origin 하나뿐')은 그대로다. 계정 식별자는 대상이 아니라는 것만 분명히 한다
+    (12/10 감독 결정 — B crAPI 계정이 이메일이라 task_target_mismatch로 멈춘 일). 같은 도메인의 다른 주소나 계정 밖
+    도메인 꼴 글은 남아서 task_request 검사가 그대로 거부한다.
+    """
+    for account in account_ids:
+        text = re.sub(rf"(?<![^{_ACCOUNT_EDGE}]){re.escape(account)}(?![^{_ACCOUNT_EDGE}])", " ", text)
+    return text
+
+
+def task_request(task: dict, target_origin: str, account_ids: tuple[str, ...] = ()) -> TaskRequest:
     """러너 설정의 작업 내용을 생성 요청 본문으로 만든다.
 
     엔진은 설명+" "+목표에서 parseTarget으로 대상을 뽑아 자산으로 심는다(첫 URL의 scheme·host·port). 그 규칙으로
@@ -319,7 +344,8 @@ def task_request(task: dict, target_origin: str) -> TaskRequest:
     1. 첫 URL은 점검 주소(origin, 끝 '/' 허용)와 정확히 같다.
     2. 나머지 URL은 같은 origin이면 경로를 받는다(B 본문의 승인 경로 목록). 호스트 대소문자·기본 포트 명시 여부는 같은
        origin으로 보고, userinfo·호스트 꼬리·포트만 다른 URL은 거부한다.
-    3. 다른 origin URL과 URL 밖 IP·도메인 꼴 글은 거부한다.
+    3. 다른 origin URL과 URL 밖 IP·도메인 꼴 글은 거부한다. 단 설정 task_account_ids에 든 등록 시험 계정 아이디는
+       글자 그대로만 빼고 본다(strip_account_ids). 생성 요청 본문(task)은 바꾸지 않는다.
     """
     origin = target_origin.rstrip("/")
     text = task["description"] + " " + task["goal"]  # 엔진 createTask가 seed에 넘기는 문자열과 같은 꼴
@@ -328,7 +354,7 @@ def task_request(task: dict, target_origin: str) -> TaskRequest:
     if (not urls or urls[0] not in (origin, origin + "/") or want is None
             or any(_origin_key(url) != want for url in urls)):
         raise EngineAPIError("task_target_mismatch")
-    rest = _TARGET_URL.sub(" ", text)
+    rest = strip_account_ids(_TARGET_URL.sub(" ", text), account_ids)
     if _TARGET_IP.search(rest) or _TARGET_DOMAIN.search(rest):
         raise EngineAPIError("task_target_mismatch")
     body = json.dumps(task, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")

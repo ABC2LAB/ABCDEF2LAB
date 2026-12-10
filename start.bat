@@ -10,11 +10,9 @@ rem
 rem 이 스크립트는 한 가지만 합니다. artex.exe 를 실행하고, 프로세스가 종료되면 종료 코드를 보고 다시 띄울지 결정합니다.
 rem
 rem   0      사용자가 정상 중지  -> 루프 종료
-rem   75     프로그램이 재시작 요청 -> 즉시 다시 실행(화면에서 "원클릭 업데이트" 또는 "롤백"을 누름)
 rem   그 외  비정상 종료       -> 백오프 후 다시 실행(1->2->4…최대 60초)
 rem
-rem 다운로드·SHA256 체크섬 검증·버전 교체는 여기서 하지 않고, 전부 artex 가 기동할 때 스스로 처리합니다
-rem (selfupdate 패키지). 스크립트는 단순하게 유지합니다. 자세한 내용은 start.sh 상단 설명을 참고하세요.
+rem 원본 ARTEX의 자가 업데이트(실행 파일 교체 뒤 재시작 요청)는 제거했습니다. 실행 파일은 검토한 소스로 다시 빌드해 바꿉니다.
 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -25,7 +23,6 @@ if not exist "%BIN%" (
 	exit /b 1
 )
 
-set "RESTART_CODE=75"
 set "MAX_DELAY=60"
 set /a delay=1
 
@@ -36,13 +33,6 @@ set "code=!ERRORLEVEL!"
 if "!code!"=="0" (
 	echo [artex] 정상 종료
 	exit /b 0
-)
-
-if "!code!"=="%RESTART_CODE%" (
-	rem 업데이트/롤백이 준비되었습니다. 다시 실행하면 artex 가 기동 시 버전 교체를 완료합니다.
-	echo [artex] 재시작 요청: 새 버전 적용…
-	set /a delay=1
-	goto loop
 )
 
 echo [artex] 비정상 종료 ^(code=!code!^), !delay!s 후 재시작 1>&2
