@@ -46,7 +46,7 @@
 | `numeric_and_replay` | 음수·0·아주 큰 값, 한 번만 되는 동작 반복 |
 | `token_handling` | 서명·알고리즘·만료, 약한 서명 비밀 |
 | `known_versions` | 드러난 라이브러리·프레임워크 판의 알려진 취약점 |
-| `session_handling` | 로그인·상태 유지 쿠키의 Secure·HttpOnly·SameSite, 로그인 때 값 바뀜·로그아웃 뒤 무효 |
+| `session_handling` | 로그인·상태 유지 쿠키의 Secure·HttpOnly·SameSite, 로그인 때 값 바뀜. 로그아웃 뒤 무효 확인은 같은 Bash 호출에서 만든 격리된 임시 계정 세션으로만 하고, host가 제공한 공유 시험 계정 세션은 로그아웃하지 않음 |
 | `request_forgery` | 쿠키 인증 상태 변경 요청이 다른 사이트에서 위조한 요청으로 성공하는지 |
 | `security_config` | 보안 헤더, 서버·프레임워크 배너, 오류·디버그 정보, 기본·예제 파일, 디렉터리 목록 |
 | `data_exposure` | 기능에 필요 없는 개인·비밀·내부 칸, 객체 ID를 바꾸지 않고 보이는 다른 사용자 자료 |

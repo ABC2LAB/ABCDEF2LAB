@@ -382,7 +382,8 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 						t.Fatalf("session and configuration goal: %q", g.Text)
 					}
 					for _, piece := range []string{"(session handling)", "(request forgery)", "(security configuration)", "(data exposure)",
-						"where this run can log in", "response_headers in each Bash result"} {
+						"where this run can log in", "response_headers in each Bash result",
+						"only with a fresh login session for an isolated disposable account in one Bash call", "never log out a host-provided session"} {
 						if !strings.Contains(g.Text, piece) {
 							t.Fatalf("session and configuration goal lacks %q: %q", piece, g.Text)
 						}

@@ -28,6 +28,9 @@ func TestCoverageKindsIncludeSessionAndConfiguration(t *testing.T) {
 	if !strings.Contains(coverageToolDescription, "the session, request forgery, configuration and data exposure goal can be proved only after") {
 		t.Fatal("record_coverage description does not name the session and configuration goal")
 	}
+	if !strings.Contains(coverageToolDescription, "only with a fresh login session for an isolated disposable account in one Bash call, never a host-provided session") {
+		t.Fatal("record_coverage description permits logging out a shared test-account session")
+	}
 }
 
 // prove_goal의 장부 확인은 그 밖 유형 목표와 세션·설정 목표 둘에만 걸린다(IDOR·접근통제는 다른 확인).
