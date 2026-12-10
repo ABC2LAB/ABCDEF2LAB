@@ -30,8 +30,11 @@ func TestFollowupSameAccountPair(t *testing.T) {
 	ownerRevision.OwnerRevision = strings.Repeat("3", 64)
 	reversedRevision := reversedFollowupPlan()
 	reversedRevision.CrossRevision = strings.Repeat("3", 64)
+	// 한 계정이 소유·교차를 다 맡으면 개정 값도 같다. 개정이 달라 버전 검사에서 걸리는 모양이면 첫 조치의 같은 계정 검사를
+	// 지워도 시험이 통과한다(변이 first_self_pair_allowed).
 	self := readFollowupPlan()
 	self.CrossLabel = self.OwnerLabel
+	self.CrossRevision = self.OwnerRevision
 	for name, tc := range map[string]struct {
 		plans []followup.Plan
 		want  bool
