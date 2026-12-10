@@ -38,6 +38,12 @@
   제품이 `record_coverage`를 주지 않으면(원본·#1240 전 제품) 예전처럼 사실만 남긴다.
   Planner는 기록을 시작한 대화가 모두 기록을 마칠 때까지(그리고 하나 이상 성공할 때까지) 목표 증명을 시작하지 않는다. 자산을
   넣지 못했거나 기록이 거절되면 그 회차는 목표를 증명하지 않아 open으로 남는다(배선 고장이 합성 실패로 드러나게).
+  #1273부터 흐름 모드 제품은 탐색이 고른 끝점도 작업 endpoint 자산(목표 확인의 분모)에 올린다. 이 끝점은 Worker가 보내지
+  않으면 Worker 기록에 없다. 그래서 Planner는 `list_goals`에서 열린 목표를 본 뒤 `list_assets`(endpoint)로 작업 자산을 읽고,
+  Worker가 기록한 자산을 뺀 나머지만 `record_coverage`에 모든 유형 해당 없음(고정 이유)으로 적는다. 한 번에 제품 한 호출
+  상한만큼 적고 다시 읽어, 남은 것이 없을 때 `list_facts` → `prove_goal`로 간다. Worker 기록은 덮지 않고 E② 송신도 늘지
+  않는다(합성은 배선 확인용, 감독 12/10). 자산을 읽지 못했거나 기록이 거절되면 증명하지 않는다. Planner에 `list_assets`가
+  없으면 예전처럼 바로 사실을 읽는다.
 
 계획 `planner_error_status`(선택, 429·500·502·503 중 하나)면 진단 Planner 요청(`add_intent`가 있고 `Bash`는 없음)에 도구 호출 대신 그
 HTTP 상태와 OpenAI 모양 오류 본문을 돌려준다. 제공자 오류로 계획이 실패해 제품이 러너 상한 전에 일찍 끝나는 회차(평가 프로토콜 §5.1
@@ -80,9 +86,15 @@ NAVIGATE_TOOL = "mcp__explore_browser__browser_navigate"
 PLANNER_TOOL = "add_intent"
 WORKER_TOOL = "Bash"
 GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL = "list_goals", "list_facts", "prove_goal", "record_fact"
-ASSETS_TOOL, COVERAGE_TOOL = "insert_assets", "record_coverage"
-FINISH_TOOLS = frozenset({GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL, ASSETS_TOOL, COVERAGE_TOOL})
+ASSETS_TOOL, COVERAGE_TOOL, LIST_ASSETS_TOOL = "insert_assets", "record_coverage", "list_assets"
+FINISH_TOOLS = frozenset({GOALS_TOOL, FACTS_TOOL, PROVE_TOOL, FACT_TOOL, ASSETS_TOOL, COVERAGE_TOOL, LIST_ASSETS_TOOL})
 COVERAGE_REASON = "scripted fixture: this synthetic run only reads the endpoint, so no other kind is tested"
+INVENTORY_REASON = "scripted fixture: discovery selected this endpoint, but this synthetic run sends no diagnostic request to it"
+# Planner가 읽는 작업 endpoint 자산 수 상한. 합성 계획의 탐색 끝점은 몇 개뿐이다. 이 수만큼 오면 다 읽었는지 몰라 증명하지 않는다.
+INVENTORY_LIST_LIMIT = 500
+# url은 늘 '/'를 담으므로 'url=/'(부분 일치)는 범위 안 endpoint 자산 전부다. list_assets는 조건 없는 조회를 받지 않는다.
+INVENTORY_QUERY = {"dsl": "url=/", "type": "endpoint", "limit": INVENTORY_LIST_LIMIT}
+COVERAGE_CHUNK = 100  # record_coverage 한 호출에 적을 수 있는 자산 수(제품 db.MaxTaskAssetMutationCount)
 COVERAGE_RECORDED = "coverage recorded"  # record_coverage 성공 결과의 앞부분(agent/diagnostic_coverage.go)
 _CURL_METHOD = re.compile(r"(?:^|\s)(?:-X|--request)(?:\s+|=)?['\"]?([A-Za-z]+)")
 _CURL_HEAD = re.compile(r"(?:^|\s)(?:-I|--head)(?=\s|$)")
@@ -215,6 +227,20 @@ def _last_result(messages: list[dict], name: str) -> str | None:
     return found
 
 
+def _last_arguments(messages: list[dict], name: str) -> object:
+    """그 이름의 가장 최근 도구 호출 인자(JSON). 읽지 못하면 None."""
+    found = None
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") if isinstance(call, dict) else None
+            if isinstance(function, dict) and function.get("name") == name:
+                arguments = function.get("arguments")
+                found = _json(arguments) if isinstance(arguments, str) else None
+    return found
+
+
 def _json(text: str | None) -> object:
     try:
         return json.loads(text) if text else None
@@ -327,6 +353,37 @@ def inserted_asset_ids(text: str | None, count: int) -> list[int] | None:
     return [by_index[i] for i in range(count)] if len(by_index) == count else None
 
 
+def listed_endpoint_ids(text: str | None, limit: int = INVENTORY_LIST_LIMIT) -> list[int] | None:
+    """list_assets 결과({count, assets: [...]})의 endpoint 자산 번호(작은 순). 모양이 다르거나, 번호가 이상한 endpoint 행이
+    있거나, 상한만큼 와서 다 읽었는지 모르면 None."""
+    value = _json(text)
+    assets = value.get("assets") if isinstance(value, dict) else None
+    if not isinstance(assets, list) or len(assets) >= limit:
+        return None
+    ids = set()
+    for row in assets:
+        if not isinstance(row, dict) or row.get("type") != "endpoint":
+            continue  # 유형 조건을 넘겼으므로 오지 않는다. 와도 목표 확인 분모(endpoint)가 아니다
+        if type(row.get("id")) is not int or row["id"] <= 0:
+            return None
+        ids.add(row["id"])
+    return sorted(ids)
+
+
+def recorded_asset_ids(arguments: object) -> list[int] | None:
+    """record_coverage 호출 인자의 자산 번호 전부. 모양이 다르면 None."""
+    entries = arguments.get("entries") if isinstance(arguments, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return None
+    ids = []
+    for entry in entries:
+        asset_ids = entry.get("asset_ids") if isinstance(entry, dict) else None
+        if not isinstance(asset_ids, list) or not asset_ids or not all(type(i) is int and i > 0 for i in asset_ids):
+            return None
+        ids.extend(asset_ids)
+    return ids
+
+
 class Script:
     """프로세스 전체 진행 상태(의도·명령 순번). 요청이 여러 스레드로 와도 한 번씩만 낸다."""
 
@@ -347,6 +404,9 @@ class Script:
         self.coverage_pending: set[str] = set()
         self.coverage_done: set[str] = set()
         self.coverage_failed: set[str] = set()
+        # 기록을 마친 자산 번호(Worker 기록과 Planner가 채운 것). Planner는 이 밖의 작업 endpoint 자산만 채운다(Worker 기록을
+        # 덮지 않게).
+        self.coverage_assets: set[int] = set()
         self.counts = {"requests": 0, "exploration": 0, "planner": 0, "worker": 0, "finish": 0, "done": 0, "skipped": 0,
                        "provider_error": 0}
 
@@ -411,8 +471,15 @@ class Script:
         if not last_is_result or last == PROVE_TOOL:
             return GOALS_TOOL, {}
         goals = [goal for goal in open_goal_ids(_last_result(messages, GOALS_TOOL)) if goal not in self.proved]
+        read_facts = (FACTS_TOOL, {"limit": 1} if "limit" in _properties(tools[FACTS_TOOL]) else {})
+        # 탐색 끝점 채우기(#1273): 시험 범위를 기록하는 계획이고 Planner에 자산 읽기·기록 도구가 둘 다 있을 때만
+        inventory = bool(self.plan.get("coverage_tried")) and {LIST_ASSETS_TOOL, COVERAGE_TOOL} <= set(tools)
         if last == GOALS_TOOL:
-            return (FACTS_TOOL, {"limit": 1} if "limit" in _properties(tools[FACTS_TOOL]) else {}) if goals else None
+            if not goals:
+                return None
+            return (LIST_ASSETS_TOOL, dict(INVENTORY_QUERY)) if inventory else read_facts
+        if last in (LIST_ASSETS_TOOL, COVERAGE_TOOL):
+            return self._inventory_step(tools, messages, last, read_facts) if inventory and goals else None
         if last == FACTS_TOOL:
             facts = fact_ids(_last_result(messages, FACTS_TOOL))
             if not goals or not facts:
@@ -423,6 +490,29 @@ class Script:
                 arguments["reason"] = PROVE_REASON
             return PROVE_TOOL, arguments
         return None
+
+    def _inventory_step(self, tools: dict, messages: list[dict], last: str,
+                        read_facts: tuple[str, dict]) -> tuple[str, dict] | None:
+        """Planner의 탐색 끝점 채우기 다음 호출. list_assets 뒤면 기록 안 된 자산을 record_coverage로(없으면 사실 읽기로),
+        record_coverage 뒤면 적은 자산을 기억하고 다시 읽는다. 읽지 못했거나 기록이 거절되면 None(목표를 증명하지 않음)."""
+        if last == COVERAGE_TOOL:
+            recorded = recorded_asset_ids(_last_arguments(messages, COVERAGE_TOOL))
+            if recorded is None or not (_last_result(messages, COVERAGE_TOOL) or "").lstrip().startswith(COVERAGE_RECORDED):
+                return None
+            self.coverage_assets.update(recorded)
+            return LIST_ASSETS_TOOL, dict(INVENTORY_QUERY)  # 상한을 넘겨 남은 것이 있을 수 있어 다시 읽는다
+        listed = listed_endpoint_ids(_last_result(messages, LIST_ASSETS_TOOL))
+        if listed is None:
+            return None
+        missing = [asset for asset in listed if asset not in self.coverage_assets]
+        if not missing:
+            return read_facts
+        kinds = coverage_kinds(tools[COVERAGE_TOOL])
+        if not kinds:
+            return None
+        # tried는 제품 스키마의 필수 칸이다(빈 목록이어도 넣어야 호출이 실행된다, 동찬 #1277 리뷰).
+        return COVERAGE_TOOL, {"entries": [{"asset_ids": missing[:COVERAGE_CHUNK], "tried": [],
+                                            "not_applicable": [{"kinds": kinds, "reason": INVENTORY_REASON}]}]}
 
     def _finish_worker(self, tools: dict, messages: list[dict]) -> tuple[str, dict] | None:
         """명령을 다 낸 Worker가 (계획 coverage_tried면 시험 범위를 먼저 기록하고) 그 의도로 고정 관찰 사실 하나를 남긴다(대화마다
@@ -479,7 +569,10 @@ class Script:
             if rest:
                 entry["not_applicable"] = [{"kinds": rest, "reason": COVERAGE_REASON}]
             return COVERAGE_TOOL, {"entries": [entry]}
-        self._coverage_finished(key, (_last_result(messages, COVERAGE_TOOL) or "").lstrip().startswith(COVERAGE_RECORDED))
+        ok = (_last_result(messages, COVERAGE_TOOL) or "").lstrip().startswith(COVERAGE_RECORDED)
+        if ok:
+            self.coverage_assets.update(recorded_asset_ids(_last_arguments(messages, COVERAGE_TOOL)) or [])
+        self._coverage_finished(key, ok)
         return None
 
     def _exploration(self, tools: dict, results: int) -> tuple[str, dict] | None:

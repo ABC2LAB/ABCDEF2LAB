@@ -261,6 +261,14 @@
 | pre 누락, GT key 누락, 다른 reset/model 회차의 자료 혼입 | 채점 중단, 표 미출력 |
 | pre=true→post=false 또는 요청 종료 확인 없이 post 수집 | 채점 중단, 표 미출력 |
 
+### 4.1 합성 모델 회차의 시험 범위 기록 예외
+
+dev 합성 회차(`scripts/eval/scripted_product_llm.py`, 무료 배선 확인)는 실제 모델 대신 계획에 적힌 요청만 보낸다. #1273부터 흐름 모드 제품은 탐색이 고른 끝점도 그 밖 유형 목표 확인의 분모(작업 endpoint 자산)에 올리는데, 합성 모델은 그 끝점에 진단 요청을 보내지 않는다. 계약([진단 시험 범위 기록](../contracts/diagnostic-coverage-record.md) §3)대로면 보내지 않은 끝점은 `untested`다. 그러면 합성에서 목표 달성(`prove_goal` → 자동 완료) 경로를 확인하지 못한다. 그래서 아래 예외를 둔다(2026-12-10 최민준 결정, #1277 이동찬 조건).
+
+- **합성 모델만** 보내지 않은 탐색 끝점을 고정 이유의 "해당 없음"(`not_applicable`)으로 적는다. 이유 글은 합성 기록임을 드러낸다(`scripted fixture: discovery selected this endpoint, but this synthetic run sends no diagnostic request to it`).
+- **실제 모델 회차와 제품 판정에는 적용하지 않는다.** 제품의 기록 검사와 목표 확인(계약 §3·§4)은 그대로다.
+- **그 기록은 채점·비교에 쓰지 않는다.** 합성 회차는 합성 기준선과 같은지만 본다.
+
 ## 5. 측정 매트릭스 (값은 비움, 틀만)
 - 각 조건은 LLM 비결정성 때문에 **N회 반복(권장 3~5회)**, 각 셀은 **평균 ± 표본 표준편차(SD, n−1)**. 1회 숫자로 결론 금지.
 - **확정 수는 (a) 코어 GT(인가 9개) 기준과 (b) BAC category 전체(10개) 기준을 둘 다 기록**한다(cherry-pick 방지).

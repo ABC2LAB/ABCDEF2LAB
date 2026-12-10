@@ -48,6 +48,7 @@
   - `tried`: 실제 시험한 유형
   - `not_applicable[]`(`kinds` + `reason`): 시험이 필요 없는 유형. 그 끝점에 그 유형이 없거나, 승인된 메서드로 닿을 수 없는 경우다. 목표 문장(`goalOtherTypesCoverage` 끝, "does not occur on the discovered surface, or that the approved methods cannot reach, needs no test")과 같은 두 경우다.
   - `untested[]`(`kinds` + `reason`): 적용되고 승인된 메서드로 닿지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나 손대지 못한 경우다. 승인된 메서드 안에서 보낸 요청을 E②가 막은 경우도 여기다.
+  - 예외는 합성 모델 회차 하나다. 보내지 않은 탐색 끝점을 고정 이유의 해당 없음으로 적고, 실제 모델 회차·제품 판정에는 적용하지 않으며, 채점·비교에 쓰지 않는다([평가 프로토콜 §4.1](../evaluation/evaluation-protocol.md#41-합성-모델-회차의-시험-범위-기록-예외)).
   - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
   - 항목마다 9유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
