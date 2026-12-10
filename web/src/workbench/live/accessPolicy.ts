@@ -69,6 +69,17 @@ export type AccessPolicy = {
   /** 운영자가 확인한 관리자 전용 데이터 위치(기능 수준, R4). 빈 값이면 응답 본문 전체를 비교 */
   dataPath: string;
 };
+/** 원본 관찰을 못 고른 까닭(서버 candidateverify.PreparationGaps, 작업 73 A3). 상태 observation_unavailable 에만 붙는다 */
+export type AccessPolicyObservationGap = "call_shared" | "claim_absent" | "response_failed" | "account_unattributed";
+
+export const ACCESS_POLICY_GAP_TEXT: Record<AccessPolicyObservationGap, string> = {
+  call_shared: "같은 요청 묶음을 근거로 낸 접근통제 후보가 여럿이라 이 후보의 원본 요청을 정하지 못했어요",
+  claim_absent: "후보가 말한 요청이 그 요청 묶음에 없어요",
+  response_failed: "후보가 말한 요청은 모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였어요",
+  account_unattributed: "후보가 말한 요청은 성공했지만 어떤 등록 시험 계정의 요청인지는 확인되지 않았어요",
+};
+const OBSERVATION_GAPS = Object.keys(ACCESS_POLICY_GAP_TEXT) as AccessPolicyObservationGap[];
+
 export type CandidateAccessPolicy = {
   candidateId: number;
   evidenceDigest: string;
@@ -80,6 +91,8 @@ export type CandidateAccessPolicy = {
   missing: AccessPolicyMissing[];
   /** 기능 수준 후보의 관리자 전용 데이터 위치 후보(R4, 원본 응답 구조에서 서버가 고름, 값 없음) */
   dataPaths: string[];
+  /** 원본 관찰을 못 고른 까닭(관찰 없음일 때만, 모르면 null) */
+  observationGap: AccessPolicyObservationGap | null;
 };
 
 /** 선택지(계약 §3). 서버가 종류별로 같은 목록을 검사한다 */
@@ -232,6 +245,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     "verification_ready",
     "missing",
     "data_paths",
+    "observation_gap",
   ];
   if (!obj(raw) || !keysWithin(raw, keys) || raw.format !== ACCESS_POLICY_FORMAT) return fail("envelope");
   if (typeof raw.candidate_id !== "number" || !Number.isSafeInteger(raw.candidate_id) || raw.candidate_id <= 0)
@@ -323,6 +337,16 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
       raw.missing.some((m) => m !== "account_role_unconfirmed"))
   )
     return fail("ready_scope");
+  // 까닭은 원본 관찰이 없는 '관찰 없음' 상태에만, 정한 값 가운데 하나로 붙는다
+  const gap = raw.observation_gap ?? null;
+  if (
+    raw.observation_gap === null ||
+    (gap !== null &&
+      (!OBSERVATION_GAPS.includes(gap as AccessPolicyObservationGap) ||
+        status !== "observation_unavailable" ||
+        observed !== null))
+  )
+    return fail("observation_gap");
   return {
     candidateId: raw.candidate_id,
     evidenceDigest: raw.evidence_digest,
@@ -333,6 +357,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     verificationReady: raw.verification_ready,
     missing: [...(raw.missing as AccessPolicyMissing[])],
     dataPaths: [...(dataPaths as string[])],
+    observationGap: gap as AccessPolicyObservationGap | null,
   };
 }
 

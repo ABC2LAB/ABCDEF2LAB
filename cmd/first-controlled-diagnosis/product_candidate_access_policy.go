@@ -130,6 +130,10 @@ type candidateAccessPolicyBody struct {
 	// DataPaths는 기능 수준 후보의 관리자 전용 데이터 위치 후보다(R4). 원본 응답 구조 근거에서 프로그램이 고른 JSON 객체 칸 경로이며
 	// 값은 없다. 운영자가 그중 하나를 고르면 정책 답(data_path)으로 남는다. 근거가 없으면 비어 있다(본문 전체 비교만).
 	DataPaths []string `json:"data_paths,omitempty"`
+	// ObservationGap은 상태가 observation_unavailable이고 원본 관찰이 없을 때, 근거 시도를 못 고른 까닭이 회차 끝 기록에 있으면 그
+	// 값이다(호출 공유·주장 요청 없음·응답 실패·계정 귀속 없음, candidateverify.PreparationGaps, 작업 73 A3). 상태와 질문·준비
+	// 조건은 바꾸지 않는다: 운영자가 다음에 무엇을 볼지 알게 하는 설명이다. 모르면 빠진다.
+	ObservationGap string `json:"observation_gap,omitempty"`
 }
 
 func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter, r *http.Request, job *diagnosisprep.Job, candidateID int64) {
@@ -274,6 +278,9 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 	}
 	if obs == nil || obs.Template == "" {
 		out.Status, out.Observation = accessStatusObservation, obs
+		if obs == nil && candidateverify.ValidPreparationGap(read.PreparationGap) {
+			out.ObservationGap = read.PreparationGap
+		}
 		out.Missing = append(out.Missing, accessMissingPolicy, accessMissingFollowup)
 		return out, nil
 	}

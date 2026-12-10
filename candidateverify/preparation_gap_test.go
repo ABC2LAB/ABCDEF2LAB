@@ -1,0 +1,126 @@
+package candidateverify
+
+import (
+	"testing"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/e2runner"
+)
+
+// 근거 시도를 못 고른 접근통제 후보의 까닭 네 가지(작업 73 A3)를 E② 기록·후보 목록으로만 가르고, 모르는 경우는 까닭을 붙이지
+// 않는다(지금처럼 '관찰 없음'). 합성 경로·계정만 쓴다.
+func TestPreparationGaps(t *testing.T) {
+	const claimPath = "/synthetic/api/records/7"
+	req := func(attempt, method, path string, status int) e2proxy.HTTPObservation {
+		return e2proxy.HTTPObservation{AttemptRef: attempt, Method: method, RequestPath: path, RequestComparePath: path, RequestAccountRef: "acct-b",
+			RequestURLDigest: "digest-" + attempt, ForwardAttempted: true, ResponseComplete: true, StatusCode: status}
+	}
+	edit := func(o e2proxy.HTTPObservation, f func(*e2proxy.HTTPObservation)) e2proxy.HTTPObservation {
+		f(&o)
+		return o
+	}
+	unattributed := func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "" }
+	other := req("o1", "GET", "/synthetic/api/catalog", 200)
+	object := func(c db.DiagnosticCandidate) bool { return c.VulnClass == "object" }
+	function := func(c db.DiagnosticCandidate) bool { return c.VulnClass == "function" }
+	cand := func(id int64, class string) db.DiagnosticCandidate {
+		return db.DiagnosticCandidate{ID: id, CallRef: "call-1", VulnClass: class, ClaimedMethod: "GET", ClaimedPath: claimPath}
+	}
+	for name, tc := range map[string]struct {
+		observations []e2proxy.HTTPObservation
+		candidates   []db.DiagnosticCandidate
+		truncated    bool
+		picked       bool
+		want         map[int64]string
+	}{
+		"two object candidates share the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+		"function candidate beside an object candidate": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "function")}, want: map[int64]string{2: PreparationGapCallShared}},
+		"object picked but function candidate still shares call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "function")}, picked: true,
+			want: map[int64]string{2: PreparationGapCallShared}},
+		"two function candidates share the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "function"), cand(2, "function")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+		"shared call stays shared when truncated": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)}, truncated: true,
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+		"non-access candidate does not share": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "injection")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		"claimed request absent": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/synthetic/api/records", 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapClaimAbsent}},
+		"claimed method path not recorded": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", "", 200), func(o *e2proxy.HTTPObservation) { o.RequestComparePath = "" })},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"claimed requests failed or server error": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 0), func(o *e2proxy.HTTPObservation) { o.ResponseComplete = false }), req("a2", "GET", claimPath, 503)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		"claimed request not sent is unknown": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 0), func(o *e2proxy.HTTPObservation) { o.ForwardAttempted, o.ResponseComplete = false, false })},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"failed and denied mixed is unknown": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 502), req("a2", "GET", claimPath, 403)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"success without account": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 200), unattributed), req("a2", "GET", claimPath, 500)},
+			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{1: PreparationGapAccountUnattributed}},
+		"attributed success not picked is unknown": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200), edit(req("a2", "GET", claimPath, 200), unattributed)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"claimed login attempt is unknown": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 500), func(o *e2proxy.HTTPObservation) {
+			o.LoginAttempt = &e2proxy.LoginAttemptObservation{Outcome: "failure"}
+		})}, candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"truncated call is unknown": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/synthetic/api/records", 200)}, truncated: true,
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"picked call has no gap": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/synthetic/api/records", 200)}, picked: true,
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"single request call has no gap": {observations: []e2proxy.HTTPObservation{req("a1", "GET", "/synthetic/api/records", 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"query request matched by compare path": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 504), func(o *e2proxy.HTTPObservation) { o.RequestPath = "" })},
+			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call := e2runner.TrustedResult{}
+			call.Call.CallRef, call.Call.Observations, call.Call.ObservationsTruncated = "call-1", tc.observations, tc.truncated
+			picks := map[string]EvidencePick{}
+			if tc.picked {
+				picks["call-1"] = EvidencePick{AttemptRef: "a1", By: EvidencePickClaim, CandidateID: 1}
+			}
+			got := PreparationGaps(tc.candidates, []e2runner.TrustedResult{call}, picks, object, function)
+			if len(got) != len(tc.want) {
+				t.Fatalf("gaps %v, want %v", got, tc.want)
+			}
+			for id, reason := range tc.want {
+				if got[id] != reason || !ValidPreparationGap(got[id]) {
+					t.Fatalf("gaps %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// 지목한 시도(작업 72)가 있으면 그 시도 하나만 본다. 같은 경로의 다른 요청 결과를 빌려 까닭을 정하지 않고, 지목이 기록과
+// 어긋나면 모른다.
+func TestPreparationGapUsesClaimedAttempt(t *testing.T) {
+	const claimPath = "/synthetic/api/records/7"
+	ok := e2proxy.HTTPObservation{AttemptRef: "a1", Method: "GET", RequestPath: claimPath, RequestComparePath: claimPath, RequestAccountRef: "acct-b",
+		RequestURLDigest: "d1", ForwardAttempted: true, ResponseComplete: true, StatusCode: 200}
+	failed := ok
+	failed.AttemptRef, failed.StatusCode = "a2", 500
+	unattributed := ok
+	unattributed.AttemptRef, unattributed.RequestAccountRef = "a3", ""
+	function := func(c db.DiagnosticCandidate) bool { return true }
+	for name, tc := range map[string]struct {
+		attempt string
+		want    string
+	}{
+		"named failed attempt beside a success":          {attempt: "a2", want: PreparationGapResponseFailed},
+		"named unattributed attempt beside a success":    {attempt: "a3", want: PreparationGapAccountUnattributed},
+		"named attempt missing from the call":            {attempt: "a9", want: ""},
+		"named attributed success not picked is unknown": {attempt: "a1", want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call := e2runner.TrustedResult{}
+			call.Call.CallRef, call.Call.Observations = "call-1", []e2proxy.HTTPObservation{ok, failed, unattributed}
+			c := db.DiagnosticCandidate{ID: 5, CallRef: "call-1", ClaimedMethod: "GET", ClaimedPath: claimPath, ClaimedAttemptRef: tc.attempt}
+			got := PreparationGaps([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, nil, nil, function)
+			if got[5] != tc.want {
+				t.Fatalf("gap %q, want %q", got[5], tc.want)
+			}
+		})
+	}
+}

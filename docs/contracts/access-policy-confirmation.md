@@ -135,6 +135,22 @@
       '오탐'·'취약점 없음'이 아니다: 모델이 주장한 성공 근거가 그 호출 기록에 없다는 것까지만 말한다.
     - `cross_account_reference`와 함께 붙지 않는다(둘이 함께 있으면 기록 손상). 원본 관찰이 있으면 쓰지 않는다. 이 칸이 생기기
       전 회차는 지금처럼 `observation_unavailable`로 남는다.
+  - 그 밖 까닭(2026-12-10, 작업 73 A3): 위 두 까닭이 붙지 않은 접근통제 후보(객체·기능 수준)가 요청 여러 건인 호출에서 근거 시도를
+    못 고르면, 프로그램이 후보 목록·E② 기록으로 확인한 까닭을 회차 끝 기록의 후보 평가 `preparation_gap`에 싣는다
+    (`candidateverify.PreparationGaps`). 3회차 체인에서 기능 수준 후보 6개 중 5개가 까닭 없이 '관찰 없음'으로만 보였다.
+    - `call_shared`: 같은 호출을 근거로 낸 접근통제 후보가 여럿이라 저장 관찰(호출당 하나)을 한 후보에 결속하지 못함(객체 수준
+      후보 둘 이상, 또는 기능 수준 후보 옆에 객체 수준 후보가 있거나 기능 수준 후보 둘 이상 — 위 고르기가 그 호출을 고르지 않는
+      조건 그대로). 관찰이 잘린 호출에도 붙는다(후보 목록만으로 정해진다).
+    - `claim_absent`: 주장 메서드·경로와 같은 요청(실제 경로나 질의 뺀 비교용 경로가 글자 그대로 같음)이 그 호출에 없음.
+    - `response_failed`: 주장과 같은 요청을 모두 보냈지만 응답을 끝까지 받지 못했거나 5xx였음.
+    - `account_unattributed`: 주장과 같은 요청이 2xx를 받았지만 그 어느 것도 등록 시험 계정 세션에 귀속되지 않음.
+    - 시도를 지목한 후보(`claimed_attempt_ref`)는 그 시도 하나만 본다. 지목이 그 호출 기록과 어긋나면 모른다.
+    - 모르면 붙이지 않고 지금처럼 `observation_unavailable`만 남는다: 호출 공유가 아니면서 관찰이 잘림, 주장 메서드인데 경로를 기록하지
+      못한 요청이 있음, 주장과 같은 요청에 로그인 시도·귀속된 2xx가 있음(고르지 못한 까닭이 선언 틀·URL 여럿·짝 여럿 등 다른 곳),
+      보내지 않은 요청만 있거나 3xx·4xx와 실패가 섞임.
+    - `cross_account_reference`·`function_claim`과 함께 붙지 않는다(함께 있으면 기록 손상, 그 둘이 먼저). 원본 관찰이 있으면 쓰지 않는다.
+    - 상태·질문·준비 조건은 바꾸지 않는다. 조회 API는 상태가 `observation_unavailable`이고 원본 관찰이 없을 때만 `observation_gap`으로
+      그 값을 함께 준다. '오탐'·'취약점 없음'이 아니다: 근거 요청을 왜 못 정했는지까지만 말한다.
   - 짝 기록만으로 고르지 않는다: 한 호출이 자원 X·Y를 읽고 짝이 X에만 있는데 후보가 Y를 말하면 X의 결과가 Y 후보에 붙는다(Y는
     Y 자기 요청을 주장 요청으로 고를 수 있다). 주장과 글자 그대로 같은 요청이 없으면 주장만으로 고르지 않는다.
   - 고른 관찰은 후보 하나에 결속한다. 같은 호출을 근거로 낸 객체 수준 후보가 둘 이상이면 저장하지 않는다(저장 관찰은 호출당
@@ -184,7 +200,7 @@
 `not_access_control` · `observation_unavailable` · `cross_account_reference_absent`(객체 수준인데 다른 계정 참조 근거 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) ·
 `function_claim_absent`·`function_claim_unsuccessful`(기능 수준인데 주장한 요청이 없음·있지만 2xx 없음 — 질문 없이 수동 검토, 위 근거 시도 고르기 참고) · `policy_needed`(질문 표시) · `policy_unknown`(운영자가 모름 — 취약 의심 유지) ·
 `policy_available`(정책 재사용 또는 답변됨, `policy{id, digest, choice, structured, stated_by, stated_at, reused}`).
-함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `question`(policy_needed·unknown일 때),
+함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `observation_gap`(관찰 없음일 때 못 고른 까닭, 위 그 밖 까닭 참고, 모르면 없음), `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
 `declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
