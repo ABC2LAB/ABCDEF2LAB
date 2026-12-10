@@ -1,0 +1,100 @@
+package agent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/Autumn-27/artex/db"
+)
+
+// 입력이 있는 자산(틀 조각·객체 ID 조각인 경로 값, URL 질의, params의 본문·질의·경로 이름)은 주입을 해당 없음으로 적을 수 없다
+// (작업 74). 4차 체인 VAmPI에서 /users/v1/<이름> 자산의 주입이 "파라미터 없는 읽기 출력"으로 해당 없음이 되어 목표가 닫혔다.
+// 시도함·미시험은 받고, 입력이 없는 자산과 헤더·쿠키 params만 있는 자산의 해당 없음도 받는다.
+func TestRecordCoverageRefusesInjectionNotApplicableOnInputs(t *testing.T) {
+	endpoints := []db.EndpointAsset{
+		{ID: 21, URL: "http://target.invalid/api/users/%7Busername%7D", Method: "GET"},
+		{ID: 22, URL: "http://target.invalid/api/allocations/42", Method: "GET"},
+		{ID: 23, URL: "http://target.invalid/api/search?q=1&page=2", Method: "GET"},
+		{ID: 24, URL: "http://target.invalid/api/books", Method: "POST", Params: []db.EndpointAssetParam{{Location: "body", Name: "title"}}},
+		{ID: 25, URL: "http://target.invalid/api/users/alice", Method: "GET", Params: []db.EndpointAssetParam{{Location: "path", Name: "username"}}},
+		{ID: 26, URL: "http://target.invalid/api/orders/:orderId", Method: "GET"},
+		{ID: 27, URL: "http://target.invalid/api/users/alice%40example.com", Method: "GET"},
+		{ID: 31, URL: "http://target.invalid/api/me", Method: "GET"},
+		{ID: 32, URL: "http://target.invalid/api/profile", Method: "GET", Params: []db.EndpointAssetParam{{Location: "header", Name: "Authorization"}, {Location: "cookie", Name: "session"}}},
+		{ID: 33, URL: "http://target.invalid/api/report", Method: "GET", Params: []db.EndpointAssetParam{{Location: "metadata", Name: "source"}}},
+	}
+	record := func(ids []int64, injection string) string {
+		entry := map[string]any{"asset_ids": ids, "tried": []string{}}
+		others := allKindsExcept(coverageInputKind)
+		switch injection {
+		case "not_applicable":
+			others = append(others, coverageNotApplicable{Kinds: []string{coverageInputKind}, Reason: "read-only output without parameters"})
+		case "untested":
+			entry["untested"] = []coverageNotApplicable{{Kinds: []string{coverageInputKind}, Reason: "left to the injection intent"}}
+		case "tried":
+			entry["tried"] = []string{coverageInputKind}
+		}
+		entry["not_applicable"] = others
+		raw, _ := json.Marshal(map[string]any{"entries": []any{entry}})
+		return string(raw)
+	}
+	for name, tc := range map[string]struct {
+		ids  []int64
+		want []string
+	}{
+		"template segment":         {[]int64{21}, []string{"asset 21 GET /api/users/%7Busername%7D", "path value {username}"}},
+		"object id segment":        {[]int64{22}, []string{"asset 22", "path value 42 (object ID)"}},
+		"url query":                {[]int64{23}, []string{"asset 23", "query page; query q"}},
+		"body param":               {[]int64{24}, []string{"asset 24", "body title"}},
+		"path param":               {[]int64{25}, []string{"asset 25", "path value {username}"}},
+		"colon template":           {[]int64{26}, []string{"asset 26", "path value :orderId"}},
+		"encoded email object id":  {[]int64{27}, []string{"asset 27", "path value alice@example.com (object ID)"}},
+		"grouped with no-input":    {[]int64{31, 22}, []string{"asset 22"}},
+		"names the inputs to test": {[]int64{21}, []string{"record injection as tried after sending injection variants in those inputs, or as untested"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeCoverageStore{endpoints: endpoints}
+			isErr, text := callCoverageTool(t, store, 5, record(tc.ids, "not_applicable"))
+			if !isErr || len(store.added) != 0 || !strings.Contains(text, "injection cannot be not_applicable") {
+				t.Fatalf("want refusal, got err=%v %s (stored %d)", isErr, text, len(store.added))
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Fatalf("refusal must contain %q: %s", want, text)
+				}
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		ids       []int64
+		injection string
+	}{
+		"no input":               {[]int64{31}, "not_applicable"},
+		"header and cookie only": {[]int64{32}, "not_applicable"},
+		"metadata only":          {[]int64{33}, "not_applicable"},
+		"input untested":         {[]int64{21, 22, 23, 24, 25, 26, 27}, "untested"},
+		"input tried":            {[]int64{21, 22, 23, 24, 25, 26, 27}, "tried"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeCoverageStore{endpoints: endpoints}
+			if isErr, text := callCoverageTool(t, store, 5, record(tc.ids, tc.injection)); isErr || len(store.added) != 1 {
+				t.Fatalf("want stored, got err=%v %s", isErr, text)
+			}
+		})
+	}
+}
+
+// 입력 목록은 경로·질의·params 순이고 같은 입력은 한 번만 적는다. 경로 틀 자산은 URL 틀 조각과 params의 path 이름이 같은 입력이다.
+func TestEndpointInputsDeduplicatesAndOrders(t *testing.T) {
+	got := endpointInputs(db.EndpointAsset{URL: "http://target.invalid/api/users/%7Busername%7D/books/7?sort=asc", Params: []db.EndpointAssetParam{
+		{Location: "path", Name: "username"}, {Location: "query", Name: "sort"}, {Location: "body", Name: "title"}, {Location: "", Name: "x"}, {Location: "header", Name: "X-Token"},
+	}})
+	want := []string{"path value {username}", "path value 7 (object ID)", "query sort", "body title", "parameter x"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("inputs = %q, want %q", got, want)
+	}
+	if got := endpointInputs(db.EndpointAsset{URL: "http://target.invalid/api/me"}); len(got) != 0 {
+		t.Fatalf("no inputs expected: %q", got)
+	}
+}

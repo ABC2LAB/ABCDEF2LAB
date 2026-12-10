@@ -505,7 +505,9 @@ func (c *Controller) unrepresentableObservedPath(raw string) bool {
 	}
 	return u.RawPath == raw || len(raw) > maxPathBytes
 }
-func (c *Controller) inventoryLocked(fact DiscoveryEvidence) {
+
+// inventoryLocked는 발견 근거 하나를 보호 발견 목록에 넣거나 같은 근거와 합친다. 상한 때문에 못 넣었으면 거짓이다.
+func (c *Controller) inventoryLocked(fact DiscoveryEvidence) bool {
 	fact.QueryKeys = mergeDiscoveryKeys(nil, fact.QueryKeys)
 	fact.BodyKeys = mergeDiscoveryKeys(nil, fact.BodyKeys)
 	old := c.record.DiscoveryInventory
@@ -536,10 +538,10 @@ func (c *Controller) inventoryLocked(fact DiscoveryEvidence) {
 			if len(raw) > maxDiscoveryInventoryBytes {
 				c.record.Snapshot.ExplorationPartial = true
 				c.record.Snapshot.Counts.InventoryOmitted++
-				return
+				return false
 			}
 			c.record.DiscoveryInventory = old
-			return
+			return true
 		}
 	}
 	next := append(append([]DiscoveryEvidence(nil), old...), fact)
@@ -547,10 +549,11 @@ func (c *Controller) inventoryLocked(fact DiscoveryEvidence) {
 	if len(next) > maxDiscoveryInventory || len(raw) > maxDiscoveryInventoryBytes {
 		c.record.Snapshot.ExplorationPartial = true
 		c.record.Snapshot.Counts.InventoryOmitted++
-		return
+		return false
 	}
 	c.record.DiscoveryInventory = next
 	c.record.Snapshot.Counts.InventoryStored = len(next)
+	return true
 }
 
 // DiscoveryInventory는 공개 Snapshot과 구분한 보호 자료다. 반환 배열은 저장 상태에서 분리한다.

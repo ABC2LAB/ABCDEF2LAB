@@ -1,0 +1,329 @@
+package diagnosisflow
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// 경로 틀은 {name}·:name·<name>·<conv:name> 조각을 {name}으로 바꾸고, 검사용 경로에는 값 자리 표시를 넣는다. 값 자리가 없거나
+// 리터럴 조각에 틀 글자가 섞였거나 경로 모양이 아니면 받지 않는다(작업 74).
+func TestParsePathTemplate(t *testing.T) {
+	for raw, want := range map[string][2]string{
+		"/read/users/{username}":          {"/read/users/{username}", "/read/users/x"},
+		"/read/orders/:orderId/items":     {"/read/orders/{orderId}/items", "/read/orders/x/items"},
+		"/read/books/<int:id>":            {"/read/books/{id}", "/read/books/x"},
+		"/read/books/<title>/{book.part}": {"/read/books/{title}/{book.part}", "/read/books/x/x"},
+	} {
+		canonical, probe, ok := parsePathTemplate(raw)
+		if !ok || canonical != want[0] || probe != want[1] {
+			t.Fatalf("%s → %q %q %v, want %v", raw, canonical, probe, ok, want)
+		}
+		if !canonicalPathTemplate(canonical) || !pathHasTemplateSyntax(raw) {
+			t.Fatalf("%s must be recognized as a template", raw)
+		}
+	}
+	for _, raw := range []string{
+		"/read/users",                 // 값 자리 없음
+		"/read/{}",                    // 빈 이름
+		"/read/{a b}",                 // 이름 형식
+		"/read/x{id}",                 // 리터럴과 섞임
+		"/read/:",                     // 이름 없음
+		"/read/{id}}",                 // 괄호 짝
+		"read/{id}",                   // 상대 경로
+		"//evil.test/{id}",            // 다른 host
+		"/read/{id}?q=1",              // 질의
+		"/read/{id}#f",                // 조각
+		"/read/" + longTemplatePath(), // 경로 상한
+	} {
+		if _, _, ok := parsePathTemplate(raw); ok {
+			t.Fatalf("%s must be rejected", raw)
+		}
+	}
+	if canonicalPathTemplate("/read/users/x") || canonicalPathTemplate("/read/orders/:id") {
+		t.Fatal("only the canonical {name} form counts as a stored template")
+	}
+}
+
+func longTemplatePath() string { return "{" + strings.Repeat("a", 60) + "}/" + strings.Repeat("b", 80) }
+
+func inventoryByRoute(c *Controller) map[string]DiscoveryEvidence {
+	out := map[string]DiscoveryEvidence{}
+	for _, f := range c.DiscoveryInventory() {
+		out[f.Method+" "+f.Path] = f
+	}
+	return out
+}
+
+// 틀 보고는 요청 끝점을 만들지 않고 보호 발견 목록에 추정 근거로 남는다. 같은 틀을 다시 보고하면 이름을 합친다. 리터럴 조각이
+// 승인 범위 밖·제외 경로·승인 메서드 밖·인코딩·점 조각이면 구체 경로처럼 버린다(작업 74).
+func TestReportStaticStoresPathTemplatesAsInputEvidence(t *testing.T) {
+	c, store := flowFixture(t, Auto)
+	ctx := context.Background()
+	before, _ := c.Snapshot()
+	n, err := c.ReportStatic(ctx, []Discovery{
+		{Method: "GET", Path: "/read/users/{username}"},
+		{Method: "POST", Path: "/read/orders/:orderId/items", BodyKeys: []string{"qty"}, ContentType: "application/json"},
+		{Method: "GET", Path: "/read/books/<int:id>", QueryKeys: []string{"fields"}},
+	})
+	if err != nil || n != 3 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	if n, err := c.ReportStatic(ctx, []Discovery{{Method: "GET", Path: "/read/users/{username}", QueryKeys: []string{"expand"}}}); err != nil || n != 1 {
+		t.Fatalf("second report accepted=%d err=%v", n, err)
+	}
+	after, _ := c.Snapshot()
+	if len(after.Endpoints) != len(before.Endpoints) || after.Counts.DiscoveriesDropped != 0 {
+		t.Fatalf("templates must not become request endpoints: endpoints %d→%d dropped %d", len(before.Endpoints), len(after.Endpoints), after.Counts.DiscoveriesDropped)
+	}
+	inv := inventoryByRoute(c)
+	if f, ok := inv["POST /read/orders/{orderId}/items"]; !ok || f.Confidence != "inferred" || !f.InScope || f.Kind != discoveryKind || strings.Join(f.BodyKeys, ",") != "qty" || f.ContentType != "application/json" {
+		t.Fatalf("stored template: %+v (%v)", f, ok)
+	}
+	if f, ok := inv["GET /read/users/{username}"]; !ok || strings.Join(f.QueryKeys, ",") != "expand" {
+		t.Fatalf("a repeated template report must merge: %+v (%v)", f, ok)
+	}
+	if _, ok := inv["GET /read/books/{id}"]; !ok {
+		t.Fatalf("angle template must be stored canonically: %v", inv)
+	}
+	if len(store.records["prep-owned"].DiscoveryInventory) != len(inv) {
+		t.Fatal("templates must be persisted with the record")
+	}
+
+	bad := []Discovery{
+		{Method: "GET", Path: "/other/{id}"},                           // 승인 경로 밖
+		{Method: "GET", Path: "/read/excluded/{id}"},                   // 제외 경로
+		{Method: "DELETE", Path: "/read/items/{id}"},                   // 승인 메서드 밖
+		{Method: "GET", Path: "/read/%2e%2e/{id}"},                     // 인코딩
+		{Method: "GET", Path: "/read/../admin/{id}"},                   // 점 조각
+		{Method: "GET", Path: "/read/x{id}"},                           // 틀 모양 아님
+		{Method: "GET", Path: "/read/{a b}"},                           // 이름 형식
+		{Method: "GET", Path: "/read/{id}", BodyKeys: []string{`"q"`}}, // 키 형식
+	}
+	n, err = c.ReportStatic(ctx, bad)
+	if err != nil || n != 0 {
+		t.Fatalf("bad templates accepted=%d err=%v", n, err)
+	}
+	if s, _ := c.Snapshot(); s.Counts.DiscoveriesDropped != uint64(len(bad)) {
+		t.Fatalf("dropped=%d want %d", s.Counts.DiscoveriesDropped, len(bad))
+	}
+	if got := inventoryByRoute(c); len(got) != len(inv) {
+		t.Fatalf("rejected templates stored: %v", got)
+	}
+}
+
+func diagnosingWithTemplates(t *testing.T, mode string) *Controller {
+	t.Helper()
+	c, _ := flowFixture(t, mode)
+	if n, err := c.ReportStatic(context.Background(), []Discovery{
+		{Method: "GET", Path: "/read/users/{username}", QueryKeys: []string{"expand"}},
+		{Method: "GET", Path: "/read/users/{username}", Source: SourceAPIReconRuntime, QueryKeys: []string{"fields"}},
+		{Method: "POST", Path: "/read/orders/:orderId/items", BodyKeys: []string{"qty"}},
+		{Method: "GET", Path: "/read/ws/{room}", Transport: "websocket"},
+		{Method: "GET", Path: "/read/files/{name}"},
+	}); err != nil || n != 5 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	c.mu.Lock()
+	c.record.Snapshot.Stage = "diagnosing"
+	c.record.Snapshot.Endpoints = append(c.record.Snapshot.Endpoints,
+		Endpoint{ID: endpointID(c.origin, "GET", "/read/items/42"), Method: "GET", Path: "/read/items/42", Kind: "api", Source: SourceAPIReconRuntime, InScope: true, Change: "possible", Selected: true},
+		Endpoint{ID: endpointID(c.origin, "GET", "/read/users/alice"), Method: "GET", Path: "/read/users/alice", Kind: "api", Source: SourceAPIReconRuntime, InScope: true, Change: "possible", Selected: true})
+	c.mu.Unlock()
+	return c
+}
+
+func countSelected(c *Controller) int {
+	n := 0
+	for _, e := range c.record.Snapshot.Endpoints {
+		if e.Selected {
+			n++
+		}
+	}
+	return n
+}
+
+// 자동 모드 진단의 모델 끝점 데이터는 끝점 행 뒤에 틀 행(끝점 참조 없음, 같은 틀의 보고는 합침, HTTP 아닌 틀 뺌)을 싣고, 객체
+// ID 모양 조각이 있는 끝점 행에 path_template을 붙인다. 지시 문장은 틀 행을 고른 끝점 참조에 넣지 않고 path_template이
+// 입력이라는 것을 알린다(작업 74).
+func TestModelInputShowsPathTemplatesInAutoMode(t *testing.T) {
+	c := diagnosingWithTemplates(t, Auto)
+	instructions, data := c.ModelInput(func(b []byte) []byte { return b })
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(data), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var templates []string
+	for i, row := range rows {
+		if _, ok := row["endpoint_ref"]; ok {
+			if len(templates) > 0 {
+				t.Fatalf("endpoint row %d after template rows", i)
+			}
+			if row["path"] == "/read/items/42" && row["path_template"] != "/read/items/{number}" {
+				t.Fatalf("object ID segment must be marked: %v", row)
+			}
+			if _, ok := row["path_template"]; ok && row["path"] == "/read/users/alice" {
+				t.Fatalf("a name segment is not an object ID shape; the template row carries it: %v", row)
+			}
+			continue
+		}
+		templates = append(templates, row["method"].(string)+" "+row["path_template"].(string))
+		if row["path_template"] == "/read/users/{username}" && !reflect.DeepEqual(row["query_keys"], []any{"expand", "fields"}) {
+			t.Fatalf("reports of the same template must merge: %v", row)
+		}
+	}
+	want := []string{"GET /read/files/{name}", "POST /read/orders/{orderId}/items", "GET /read/users/{username}"}
+	if !reflect.DeepEqual(templates, want) {
+		t.Fatalf("template rows = %v, want %v", templates, want)
+	}
+	if !strings.Contains(instructions, "path_template marks path segments that take a value") || !strings.Contains(instructions, "Rows with path_template but no endpoint_ref are route shapes") {
+		t.Fatalf("instructions must explain path_template: %s", instructions)
+	}
+	refs := instructions[strings.Index(instructions, "Selected endpoint references (JSON): "):]
+	if strings.Count(refs, "endpoint-") != countSelected(c) {
+		t.Fatalf("template rows must not be listed as selected endpoints: %s", refs)
+	}
+}
+
+// 수동 모드는 고른 끝점만 시험하므로 틀 행·틀 자산을 싣지 않는다. 객체 ID 조각 표시는 같은 범위 규칙(같은 종류의 ID 조각)이라
+// 싣는다.
+func TestModelInputOmitsPathTemplatesInManualMode(t *testing.T) {
+	c := diagnosingWithTemplates(t, Manual)
+	instructions, data := c.ModelInput(func(b []byte) []byte { return b })
+	if strings.Contains(data, "{username}") || strings.Contains(instructions, "Rows with path_template but no endpoint_ref") {
+		t.Fatalf("manual mode must not carry template rows: %s", data)
+	}
+	if !strings.Contains(data, `"path_template":"/read/items/{number}"`) || !strings.Contains(instructions, "path_template marks path segments") {
+		t.Fatalf("object ID marking stays in manual mode: %s", data)
+	}
+	for _, e := range c.CoverageEndpoints() {
+		if strings.Contains(e.URL, "{") {
+			t.Fatalf("manual mode must not add template coverage assets: %+v", e)
+		}
+	}
+}
+
+// path_template 칸이 실린 행이 없으면 지시 문장에 설명을 붙이지 않는다.
+func TestInstructionsOmitPathTemplateNoticeWithoutMarkedRows(t *testing.T) {
+	c, _ := flowFixture(t, Manual)
+	if strings.Contains(c.Instructions(), "path_template") {
+		t.Fatal("no marked rows, no notice")
+	}
+}
+
+// 탐색 중 보호 목록에 쌓인 틀은 진단 단계 전에는 모델 목록과 시험 범위에 나타나지 않는다.
+func TestPathTemplatesAppearOnlyDuringDiagnosis(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	if n, err := c.ReportStatic(context.Background(), []Discovery{{Method: "GET", Path: "/read/items/{id}"}}); err != nil || n != 1 {
+		t.Fatalf("report: %d %v", n, err)
+	}
+	if strings.Contains(c.SelectedData(), "path_template") || len(c.CoverageEndpoints()) != 0 {
+		t.Fatal("template exposed before diagnosis")
+	}
+	c.mu.Lock()
+	c.record.Snapshot.Stage = "diagnosing"
+	c.mu.Unlock()
+	if !strings.Contains(c.SelectedData(), "path_template") || len(c.CoverageEndpoints()) != 1 {
+		t.Fatal("template missing during diagnosis")
+	}
+}
+
+// 틀 보고가 보호 목록의 수·바이트 상한에 닿으면 저장 수와 빠진 수를 각각 세고 형식 오류로 취급하지 않는다.
+func TestReportPathTemplateInventoryCaps(t *testing.T) {
+	longKeys := make([]string, maxDiscoveryKeys)
+	for i := range longKeys {
+		longKeys[i] = "q" + strconv.Itoa(i) + strings.Repeat("x", 56)
+	}
+	for _, tc := range []struct {
+		name, suffix string
+		keys         []string
+		wantCountCap bool
+	}{
+		{name: "count", suffix: "", wantCountCap: true},
+		{name: "bytes", suffix: "/" + strings.Repeat("a", 20), keys: longKeys},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := flowFixture(t, Auto)
+			accepted := 0
+			for batch := 0; batch < 10; batch++ {
+				items := make([]Discovery, 32)
+				for i := range items {
+					items[i] = Discovery{Method: "GET", Path: "/read/t" + strconv.Itoa(batch*32+i) + tc.suffix + "/{id}", QueryKeys: tc.keys}
+				}
+				n, err := c.ReportStatic(context.Background(), items)
+				if err != nil {
+					t.Fatal(err)
+				}
+				accepted += n
+			}
+			s, _ := c.Snapshot()
+			inv := c.DiscoveryInventory()
+			raw, _ := json.Marshal(inv)
+			if accepted != len(inv) || s.Counts.InventoryStored != len(inv) || s.Counts.InventoryOmitted != uint64(320-accepted) || s.Counts.DiscoveriesDropped != 0 || len(raw) > maxDiscoveryInventoryBytes {
+				t.Fatalf("accepted=%d stored=%d omitted=%d dropped=%d bytes=%d", accepted, s.Counts.InventoryStored, s.Counts.InventoryOmitted, s.Counts.DiscoveriesDropped, len(raw))
+			}
+			if tc.wantCountCap && len(inv) != maxDiscoveryInventory || !tc.wantCountCap && (len(inv) >= maxDiscoveryInventory || s.Counts.InventoryOmitted == 0) {
+				t.Fatalf("unexpected cap: stored=%d omitted=%d", len(inv), s.Counts.InventoryOmitted)
+			}
+		})
+	}
+}
+
+// 틀 행은 끝점 행을 다 넣고 남는 자리에만 싣는다. 자리가 모자라면 틀부터 빠지고 끝점 빠짐 수는 늘지 않는다.
+func TestModelInputPathTemplatesYieldToEndpoints(t *testing.T) {
+	c := diagnosingWithTemplates(t, Auto)
+	c.mu.Lock()
+	for i := range 400 {
+		path := "/read/doc/" + strconv.Itoa(i) + "/" + strings.Repeat("s", 60) + "/{item}"
+		c.record.DiscoveryInventory = append(c.record.DiscoveryInventory, DiscoveryEvidence{Method: "GET", Path: path, Kind: discoveryKind, Source: SourceAPIReconStatic, Confidence: "inferred", InScope: true, QueryKeys: []string{"a", "b"}})
+	}
+	endpoints := countSelected(c)
+	c.recordModelOmittedLocked()
+	omitted := c.record.Snapshot.Counts.ModelOmitted
+	c.mu.Unlock()
+	_, data := c.ModelInput(func(b []byte) []byte { return b })
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(data), &rows); err != nil || len(data) > MaxSelectedDataBytes {
+		t.Fatalf("data over limit (%d bytes) or invalid: %v", len(data), err)
+	}
+	refs, templates := 0, 0
+	for _, row := range rows {
+		if _, ok := row["endpoint_ref"]; ok {
+			refs++
+		} else {
+			templates++
+		}
+	}
+	if refs != endpoints || templates == 0 || templates >= 400 {
+		t.Fatalf("endpoint rows %d/%d, template rows %d", refs, endpoints, templates)
+	}
+	if omitted != 0 {
+		t.Fatalf("dropped templates must not count as omitted endpoints: %d", omitted)
+	}
+}
+
+// 자동 모드 진단의 시험 범위 자산에 틀이 들어간다: 프로그램 소유 ID, origin+틀 URL, 값 조각 이름. HTTP 아닌 틀은 뺀다.
+func TestCoverageEndpointsIncludePathTemplates(t *testing.T) {
+	c := diagnosingWithTemplates(t, Auto)
+	got := map[string]CoverageEndpoint{}
+	for _, e := range c.CoverageEndpoints() {
+		got[e.Method+" "+e.URL] = e
+	}
+	users, ok := got["GET https://owned.test/read/users/{username}"]
+	if !ok || users.ID != endpointID(c.origin, "GET", "/read/users/{username}") || !reflect.DeepEqual(users.PathParams, []string{"username"}) || !reflect.DeepEqual(users.QueryKeys, []string{"expand", "fields"}) {
+		t.Fatalf("template coverage asset: %+v (%v)", users, ok)
+	}
+	orders := got["POST https://owned.test/read/orders/{orderId}/items"]
+	if !reflect.DeepEqual(orders.PathParams, []string{"orderId"}) || !reflect.DeepEqual(orders.BodyKeys, []string{"qty"}) {
+		t.Fatalf("template body keys: %+v", orders)
+	}
+	if _, ok := got["GET https://owned.test/read/ws/{room}"]; ok {
+		t.Fatal("non-HTTP template must not become a coverage asset")
+	}
+	if concrete, ok := got["GET https://owned.test/read/items/42"]; !ok || concrete.PathParams != nil {
+		t.Fatalf("concrete endpoints carry no template params: %+v (%v)", concrete, ok)
+	}
+}
