@@ -506,10 +506,12 @@ func (c *Controller) unrepresentableObservedPath(raw string) bool {
 	return u.RawPath == raw || len(raw) > maxPathBytes
 }
 
-// inventoryLocked는 발견 근거 하나를 보호 발견 목록에 넣거나 같은 근거와 합친다. 상한 때문에 못 넣었으면 거짓이다.
+// inventoryLocked는 발견 근거 하나를 보호 발견 목록에 넣거나 같은 근거와 합친다. 상한 때문에 못 넣었으면 거짓이다. 경로 틀은
+// 전체 상한에 더해 틀 몫(pathTemplateShareFits) 안에서만 들어간다.
 func (c *Controller) inventoryLocked(fact DiscoveryEvidence) bool {
 	fact.QueryKeys = mergeDiscoveryKeys(nil, fact.QueryKeys)
 	fact.BodyKeys = mergeDiscoveryKeys(nil, fact.BodyKeys)
+	template := inventoryPathTemplate(fact)
 	old := c.record.DiscoveryInventory
 	for i, entry := range old {
 		if entry.Confidence == fact.Confidence && entry.Method == fact.Method && entry.Path == fact.Path && entry.Source == fact.Source && entry.Kind == fact.Kind && entry.Transport == fact.Transport && (fact.Confidence == "inferred" || fact.Confidence == "observed" && entry.SessionRef == fact.SessionRef && entry.ContentType == fact.ContentType) {
@@ -534,26 +536,34 @@ func (c *Controller) inventoryLocked(fact DiscoveryEvidence) bool {
 			}
 			old = append([]DiscoveryEvidence(nil), old...)
 			old[i] = fact
-			raw, _ := json.Marshal(old)
-			if len(raw) > maxDiscoveryInventoryBytes {
-				c.record.Snapshot.ExplorationPartial = true
-				c.record.Snapshot.Counts.InventoryOmitted++
-				return false
+			raw, err := json.Marshal(old)
+			if err != nil || len(raw) > maxDiscoveryInventoryBytes || template && !pathTemplateShareFits(old) {
+				return c.inventoryOmitLocked(template)
 			}
 			c.record.DiscoveryInventory = old
 			return true
 		}
 	}
 	next := append(append([]DiscoveryEvidence(nil), old...), fact)
-	raw, _ := json.Marshal(next)
-	if len(next) > maxDiscoveryInventory || len(raw) > maxDiscoveryInventoryBytes {
-		c.record.Snapshot.ExplorationPartial = true
-		c.record.Snapshot.Counts.InventoryOmitted++
-		return false
+	raw, err := json.Marshal(next)
+	if err != nil || len(next) > maxDiscoveryInventory || len(raw) > maxDiscoveryInventoryBytes || template && !pathTemplateShareFits(next) {
+		return c.inventoryOmitLocked(template)
 	}
 	c.record.DiscoveryInventory = next
 	c.record.Snapshot.Counts.InventoryStored = len(next)
 	return true
+}
+
+// inventoryOmitLocked는 보호 목록에 못 넣은 근거 하나를 센다. 늘 거짓이다. 경로 틀은 탐색 경계가 기록한 관찰이 아니라 진단에
+// 쓸 입력 위치 힌트라, 못 넣어도 탐색 기록을 부분(ExplorationPartial)으로 만들지 않고 따로 센다(작업 74, #1303 감독 리뷰 P3).
+func (c *Controller) inventoryOmitLocked(template bool) bool {
+	if template {
+		c.record.Snapshot.Counts.PathTemplatesOmitted++
+		return false
+	}
+	c.record.Snapshot.ExplorationPartial = true
+	c.record.Snapshot.Counts.InventoryOmitted++
+	return false
 }
 
 // DiscoveryInventory는 공개 Snapshot과 구분한 보호 자료다. 반환 배열은 저장 상태에서 분리한다.

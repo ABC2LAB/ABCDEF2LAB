@@ -1,6 +1,7 @@
 package diagnosisflow
 
 import (
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -84,6 +85,36 @@ func canonicalPathTemplate(path string) bool {
 	return ok && canonical == path && strings.Contains(path, "{")
 }
 
+// 보호 발견 목록에서 경로 틀이 쓸 수 있는 몫(#1303 감독 리뷰 P3). 틀과 탐색 경계의 관찰(observed)은 같은 목록(수·바이트 상한)을
+// 쓴다. 문서·스크립트에 틀이 많은 대상에서 틀 보고가 먼저 오면 뒤에 오는 관찰이 상한에 밀려 빠지고 탐색이 부분으로 끝난다. 관찰은
+// 진단 끝점과 증거의 근거라 틀보다 먼저 지킨다. 그래서 틀은 수·바이트 모두 목록의 4분의 1까지만 쓰고, 나머지 4분의 3은
+// 관찰·구체 추정 근거 몫으로 남긴다. 12/10 4차 체인의 틀 보고(crAPI 38건, 그때 버려짐)와 그 회차 보호 목록(최대 130칸)은 이 몫과
+// 남는 몫 안에 함께 든다.
+const (
+	maxPathTemplateInventory      = maxDiscoveryInventory / 4
+	maxPathTemplateInventoryBytes = maxDiscoveryInventoryBytes / 4
+)
+
+// inventoryPathTemplate은 보호 목록 근거가 경로 틀인지다. 틀은 탐색 모델의 추정 보고로만 들어온다(reportPathTemplateLocked).
+func inventoryPathTemplate(e DiscoveryEvidence) bool {
+	return e.Confidence == "inferred" && canonicalPathTemplate(e.Path)
+}
+
+// pathTemplateShareFits는 목록의 경로 틀 근거가 틀 몫(수·바이트) 안인지다.
+func pathTemplateShareFits(entries []DiscoveryEvidence) bool {
+	var templates []DiscoveryEvidence
+	for _, e := range entries {
+		if inventoryPathTemplate(e) {
+			templates = append(templates, e)
+		}
+	}
+	if len(templates) > maxPathTemplateInventory {
+		return false
+	}
+	raw, err := json.Marshal(templates)
+	return err == nil && len(raw) <= maxPathTemplateInventoryBytes
+}
+
 // reportPathTemplateLocked는 틀 발견 하나를 검사해 보호 발견 목록에 넣는다. 끝점은 만들지 않는다.
 func (c *Controller) reportPathTemplateLocked(item Discovery, method, source string, query, body []string, contentType string) discoveryResult {
 	canonical, probe, ok := parsePathTemplate(item.Path)
@@ -119,7 +150,7 @@ func (c *Controller) diagnosisPathTemplatesLocked() []pathTemplateRow {
 	byKey := map[string]*pathTemplateRow{}
 	var keys []string
 	for _, fact := range c.record.DiscoveryInventory {
-		if fact.Confidence != "inferred" || !fact.InScope || fact.Kind != discoveryKind || fact.Transport != "" && fact.Transport != "http" || !canonicalPathTemplate(fact.Path) {
+		if !inventoryPathTemplate(fact) || !fact.InScope || fact.Kind != discoveryKind || fact.Transport != "" && fact.Transport != "http" {
 			continue
 		}
 		key := fact.Method + " " + fact.Path

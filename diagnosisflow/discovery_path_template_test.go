@@ -231,8 +231,9 @@ func TestPathTemplatesAppearOnlyDuringDiagnosis(t *testing.T) {
 	}
 }
 
-// 틀 보고가 보호 목록의 수·바이트 상한에 닿으면 저장 수와 빠진 수를 각각 세고 형식 오류로 취급하지 않는다.
-func TestReportPathTemplateInventoryCaps(t *testing.T) {
+// 틀 보고는 보호 목록의 틀 몫(수·바이트 4분의 1)까지만 들어간다. 넘친 틀은 틀 빠짐으로 따로 세고, 형식 오류나 목록 빠짐으로
+// 세지 않으며 탐색을 부분으로 만들지 않는다.
+func TestReportPathTemplateInventoryShare(t *testing.T) {
 	longKeys := make([]string, maxDiscoveryKeys)
 	for i := range longKeys {
 		longKeys[i] = "q" + strconv.Itoa(i) + strings.Repeat("x", 56)
@@ -247,29 +248,126 @@ func TestReportPathTemplateInventoryCaps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := flowFixture(t, Auto)
-			accepted := 0
-			for batch := 0; batch < 10; batch++ {
-				items := make([]Discovery, 32)
-				for i := range items {
-					items[i] = Discovery{Method: "GET", Path: "/read/t" + strconv.Itoa(batch*32+i) + tc.suffix + "/{id}", QueryKeys: tc.keys}
-				}
-				n, err := c.ReportStatic(context.Background(), items)
-				if err != nil {
-					t.Fatal(err)
-				}
-				accepted += n
-			}
+			accepted := reportTemplates(t, c, 320, tc.suffix, tc.keys)
 			s, _ := c.Snapshot()
 			inv := c.DiscoveryInventory()
 			raw, _ := json.Marshal(inv)
-			if accepted != len(inv) || s.Counts.InventoryStored != len(inv) || s.Counts.InventoryOmitted != uint64(320-accepted) || s.Counts.DiscoveriesDropped != 0 || len(raw) > maxDiscoveryInventoryBytes {
-				t.Fatalf("accepted=%d stored=%d omitted=%d dropped=%d bytes=%d", accepted, s.Counts.InventoryStored, s.Counts.InventoryOmitted, s.Counts.DiscoveriesDropped, len(raw))
+			if accepted != len(inv) || s.Counts.InventoryStored != len(inv) || s.Counts.PathTemplatesOmitted != uint64(320-accepted) || s.Counts.InventoryOmitted != 0 || s.Counts.DiscoveriesDropped != 0 || s.ExplorationPartial || len(raw) > maxPathTemplateInventoryBytes {
+				t.Fatalf("accepted=%d stored=%d template_omitted=%d omitted=%d dropped=%d partial=%v bytes=%d", accepted, s.Counts.InventoryStored, s.Counts.PathTemplatesOmitted, s.Counts.InventoryOmitted, s.Counts.DiscoveriesDropped, s.ExplorationPartial, len(raw))
 			}
-			if tc.wantCountCap && len(inv) != maxDiscoveryInventory || !tc.wantCountCap && (len(inv) >= maxDiscoveryInventory || s.Counts.InventoryOmitted == 0) {
-				t.Fatalf("unexpected cap: stored=%d omitted=%d", len(inv), s.Counts.InventoryOmitted)
+			if tc.wantCountCap && len(inv) != maxPathTemplateInventory || !tc.wantCountCap && (len(inv) >= maxPathTemplateInventory || s.Counts.PathTemplatesOmitted == 0) {
+				t.Fatalf("unexpected share: stored=%d template_omitted=%d", len(inv), s.Counts.PathTemplatesOmitted)
 			}
 		})
 	}
+}
+
+// 틀 보고가 먼저 와도 관찰(observed) 근거는 틀 몫을 뺀 나머지 수만큼 빠짐 없이 들어간다(#1303 감독 리뷰 P3). 목록이 관찰로 찬
+// 뒤 온 틀은 틀 빠짐으로만 센다.
+func TestPathTemplatesLeaveInventoryRoomForObservations(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	reportTemplates(t, c, 320, "", nil)
+	rest := maxDiscoveryInventory - maxPathTemplateInventory
+	c.mu.Lock()
+	for i := range rest {
+		ev := observedEvidence(i)
+		if i == 0 {
+			// 관찰 경로가 틀 모양이어도 틀 몫으로 세지 않는다(틀은 추정 보고로만 들어온다).
+			ev.Path = "/seen/{id}"
+		}
+		if !c.inventoryLocked(ev) {
+			c.mu.Unlock()
+			t.Fatalf("observation %d omitted after templates", i)
+		}
+	}
+	extra := c.inventoryLocked(observedEvidence(rest))
+	c.mu.Unlock()
+	s, _ := c.Snapshot()
+	if extra || len(c.DiscoveryInventory()) != maxDiscoveryInventory || s.Counts.InventoryOmitted != 1 || !s.ExplorationPartial {
+		t.Fatalf("total cap not kept: extra=%v stored=%d omitted=%d partial=%v", extra, len(c.DiscoveryInventory()), s.Counts.InventoryOmitted, s.ExplorationPartial)
+	}
+
+	// 관찰이 목록을 다 채운 뒤 온 틀은 탐색 부분 표시를 바꾸지 않고 틀 빠짐으로만 센다.
+	full, _ := flowFixture(t, Auto)
+	full.mu.Lock()
+	for i := range maxDiscoveryInventory {
+		full.inventoryLocked(observedEvidence(i))
+	}
+	full.mu.Unlock()
+	if reportTemplates(t, full, 1, "", nil) != 0 {
+		t.Fatal("template stored over the total cap")
+	}
+	s, _ = full.Snapshot()
+	if s.Counts.PathTemplatesOmitted != 1 || s.Counts.InventoryOmitted != 0 || s.ExplorationPartial {
+		t.Fatalf("template over total cap counted as observation loss: template_omitted=%d omitted=%d partial=%v", s.Counts.PathTemplatesOmitted, s.Counts.InventoryOmitted, s.ExplorationPartial)
+	}
+}
+
+// 틀 몫 초과만 있었고 실제 탐색 관찰이 저장되었다면 완료 마감은 그대로 COMPLETED다.
+func TestPathTemplateOmissionKeepsCompletedExploration(t *testing.T) {
+	c, _, reader, binding := explorationFixture(t, Auto)
+	if reportTemplates(t, c, 320, "", nil) == 0 {
+		t.Fatal("no path templates stored")
+	}
+	reader.rows[1] = observationFor(binding, 1, "/read")
+	if _, err := c.ReportObserved(t.Context(), binding, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.FinishExploration(t.Context(), binding, "completed"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := c.Snapshot()
+	if s.Counts.PathTemplatesOmitted == 0 || s.Counts.InventoryOmitted != 0 || s.ExplorationPartial || s.ExplorationStatus != "COMPLETED" {
+		t.Fatalf("template omission changed exploration closure: status=%s partial=%v template_omitted=%d inventory_omitted=%d", s.ExplorationStatus, s.ExplorationPartial, s.Counts.PathTemplatesOmitted, s.Counts.InventoryOmitted)
+	}
+}
+
+// 이미 있는 틀에 키를 합쳐 틀 몫 바이트를 넘으면 합치지 않고 틀 빠짐으로 센다.
+func TestPathTemplateMergeKeepsShareBytes(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	keys := make([]string, maxDiscoveryKeys)
+	for i := range keys {
+		keys[i] = "k" + strconv.Itoa(i) + strings.Repeat("y", 56)
+	}
+	stored := reportTemplates(t, c, maxPathTemplateInventory, "", nil)
+	before := c.DiscoveryInventory()
+	grown := 0
+	for i := range stored {
+		n, err := c.ReportStatic(context.Background(), []Discovery{{Method: "GET", Path: "/read/t" + strconv.Itoa(i) + "/{id}", QueryKeys: keys}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		grown += n
+	}
+	s, _ := c.Snapshot()
+	inv := c.DiscoveryInventory()
+	raw, _ := json.Marshal(inv)
+	if grown == 0 || grown == stored || len(inv) != len(before) || s.Counts.PathTemplatesOmitted != uint64(stored-grown) || s.Counts.InventoryOmitted != 0 || s.ExplorationPartial || len(raw) > maxPathTemplateInventoryBytes {
+		t.Fatalf("merge share: stored=%d grown=%d len=%d template_omitted=%d omitted=%d partial=%v bytes=%d", stored, grown, len(inv), s.Counts.PathTemplatesOmitted, s.Counts.InventoryOmitted, s.ExplorationPartial, len(raw))
+	}
+}
+
+// reportTemplates는 서로 다른 틀 n개를 32개씩 보고하고 받은 수를 돌려준다.
+func reportTemplates(t *testing.T, c *Controller, n int, suffix string, keys []string) int {
+	t.Helper()
+	accepted := 0
+	for start := 0; start < n; start += 32 {
+		items := make([]Discovery, 0, 32)
+		for i := start; i < n && i < start+32; i++ {
+			items = append(items, Discovery{Method: "GET", Path: "/read/t" + strconv.Itoa(i) + suffix + "/{id}", QueryKeys: keys})
+		}
+		got, err := c.ReportStatic(context.Background(), items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accepted += got
+	}
+	return accepted
+}
+
+// observedEvidence는 탐색 경계가 기록한 관찰 근거 하나다(서로 다른 경로).
+func observedEvidence(i int) DiscoveryEvidence {
+	return DiscoveryEvidence{Method: "GET", Path: "/seen/" + strconv.Itoa(i), Kind: discoveryKind, Source: "browser_xhr", Confidence: "observed", InScope: true, SessionRef: "session-1", Seq: uint64(i + 1)}
 }
 
 // 틀 행은 끝점 행을 다 넣고 남는 자리에만 싣는다. 자리가 모자라면 틀부터 빠지고 끝점 빠짐 수는 늘지 않는다.
