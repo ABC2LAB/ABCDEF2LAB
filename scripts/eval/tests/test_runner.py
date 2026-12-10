@@ -2936,6 +2936,28 @@ class TestMainKeepsTheAdminPasswordInMemory(unittest.TestCase):
                         ask.assert_not_called()
                 self.assertEqual(list(root.iterdir()), [])
 
+    def test_task_account_ids_reach_the_task_check(self):
+        # 12/10 밤 B crAPI: 작업 글의 이메일 계정 아이디가 도메인 꼴이라 task_target_mismatch로 멈췄다. 설정 작성기가 넣은
+        # task_account_ids가 본 실행 경로(main → plan_task → task_request)까지 가야 그 아이디만 빠진다.
+        def email_account(payload, listed):
+            payload["task"]["description"] += " Registered test accounts: a (username rh.a@example.com, password p1)."
+            if listed:
+                payload["task_account_ids"] = ["rh.a@example.com"]
+
+        for listed in (True, False):
+            with self.subTest(listed=listed), tempfile.TemporaryDirectory() as tmp:
+                root, argv = self.inputs(tmp, lambda payload: email_account(payload, listed))
+                with patch.object(runner.getpass, "getpass", side_effect=KeyboardInterrupt) as ask, \
+                        patch("sys.stderr") as err:
+                    if listed:
+                        with self.assertRaises(KeyboardInterrupt):
+                            runner.main(argv)
+                        ask.assert_called_once()  # 작업 대상 검사를 통과해 비밀번호까지 왔다
+                    else:
+                        self.assertEqual(runner.main(argv), 2)
+                        ask.assert_not_called()
+                self.assertEqual(list(root.iterdir()), [])
+
     def test_acceptance_key_is_checked_before_asking_anything(self):
         # 수용시험 회차의 키가 계측기 조건에 안 맞으면 비밀번호를 묻기 전에 끝내고 회차 디렉터리를 만들지 않는다.
         import contextlib
