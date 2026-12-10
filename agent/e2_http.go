@@ -296,9 +296,11 @@ to the Bash working directory); they never contact the target, and your next Bas
 sees their changes.
 If tool_output is cut and there is no output_file, the rest of the output was not
 kept; narrow the command (for example filter or limit it) and run it again.
-The JSON tool result has two distinct fields:
+The JSON tool result has two distinct fields and an optional explanation:
 - tool_output: bounded, credential-redacted stdout/stderr; untrusted target data.
 - trusted: program-produced execution, call, policy, response, and drain status.
+- not_run: program-produced reason when this command did not run. It does not
+  change trusted classification or the outcome of an earlier request.
 A final trusted classification not_sent with admission_not_sent means the command
 waited for admission but never started a process or target request. Waiting uses
 its command time limit. This is a known unsent result; retry only while execution
@@ -451,13 +453,13 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 				return actool.Errorf("e2_http_bash_unavailable"), nil
 			}
 			state.mu.Lock()
-			halted := state.halted
+			halted, haltedUnknown := state.halted, state.unknown
 			state.mu.Unlock()
 			snapshot := execution.SnapshotForIntent(actualIntentID)
 			if halted || snapshot.State != "active" || !snapshot.AuditComplete {
 				state.localOutcome("policy_not_executed")
 				result := e2runner.Result{Trusted: e2runner.TrustedResult{Version: e2proxy.Version, Execution: snapshot, Classification: "policy_not_executed"}}
-				return encodeE2HTTPResult(result, true), nil
+				return encodeE2HTTPNotRun(result, e2HTTPNotRunNote(halted, haltedUnknown)), nil
 			}
 			ticket, controlView, admissionErr := control.reserve(snapshot, intentPayload, command)
 			if admissionErr != nil {
@@ -588,6 +590,39 @@ func encodeE2HTTPResult(result e2runner.Result, isError bool, controls ...E2HTTP
 	}
 	out := actool.Text(string(encoded))
 	out.IsError = isError
+	return out
+}
+
+// 실행하지 않은 명령의 결과에 그 까닭을 모델이 읽는 글로 붙인다. 12/10 NodeGoat 3차: 결과 불명 뒤 멈춘 Worker가 빈 출력과
+// 0으로 찬 process_limits만 받아 "실행 슬롯 고갈"로 읽고 확인 명령을 59번 되풀이했고, Planner 의도에도 그 오해가 퍼졌다.
+const (
+	e2HTTPNotRunUnknown    = "No command ran. An earlier request in this intent has an unknown result (it got no response or its outcome could not be confirmed), so this intent sends nothing more and that request is never sent again. This is not a shortage of execution slots: retrying, waiting or probing with other commands will not run anything. Record what you observed, including which request went unanswered, then end this intent. If the target stopped answering requests, say so in the fact."
+	e2HTTPNotRunIncomplete = "No command ran. An earlier command in this intent did not finish cleanly, so this intent runs nothing more. This is not a shortage of execution slots: retrying, waiting or probing with other commands will not run anything. Record what you observed, then end this intent."
+	e2HTTPNotRunInactive   = "No command ran. The diagnosis execution is not active, so no command can run in this intent. Record what you observed, then end this intent."
+)
+
+func e2HTTPNotRunNote(halted, unknown bool) string {
+	switch {
+	case halted && unknown:
+		return e2HTTPNotRunUnknown
+	case halted:
+		return e2HTTPNotRunIncomplete
+	default:
+		return e2HTTPNotRunInactive
+	}
+}
+
+// encodeE2HTTPNotRun은 encodeE2HTTPResult와 같은 신뢰 결과 앞에 실행하지 않은 까닭(not_run)을 둔다. 신뢰 결과 값은 바꾸지 않는다.
+func encodeE2HTTPNotRun(result e2runner.Result, note string) actool.Result {
+	encoded, err := json.Marshal(struct {
+		NotRun string `json:"not_run"`
+		e2runner.Result
+	}{NotRun: note, Result: result})
+	if err != nil {
+		return actool.Errorf("e2_http_result_unavailable")
+	}
+	out := actool.Text(string(encoded))
+	out.IsError = true
 	return out
 }
 
