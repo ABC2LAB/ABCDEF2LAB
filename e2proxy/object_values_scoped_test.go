@@ -348,11 +348,13 @@ func TestScopedHTMLLinkNodeGoatOrder(t *testing.T) {
 	}
 }
 
-// 두 계정의 서로 다른 페이지에 나온 같은 숫자 메뉴 링크는 B의 자기 화면 값이므로 A 값 근거가 아니다.
-// A 화면에만 나온 객체 링크는 B의 첫 요청에서 여전히 A 값으로 센다.
+// 두 계정의 서로 다른 페이지에 나온 같은 숫자 메뉴 링크의 숫자(범위 키)는 B의 자기 화면 값이므로 A 값 근거가 아니다.
+// A 화면에만 나온 객체 링크는 B의 첫 요청에서 여전히 A 값으로 센다. 링크 경로 낱말(pages·feed)은 전역 키라 HTML 거르기를
+// 받지 않으므로(민준 2026-12-10), 숫자 자리만 보도록 세션 없는 스크립트가 그 낱말을 먼저 근거 아님으로 정한다.
 func TestScopedHTMLLinkCommonMenuAndPrivateObject(t *testing.T) {
 	t.Run("common menu", func(t *testing.T) {
 		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var nav="pages";`))
 		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/pages/1">menu</a>`))
 		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-home", "text/html", `<a href="/pages/1">menu</a>`))
 		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/pages/1", "")); len(got) != 0 {
@@ -361,6 +363,7 @@ func TestScopedHTMLLinkCommonMenuAndPrivateObject(t *testing.T) {
 	})
 	t.Run("common page query", func(t *testing.T) {
 		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var nav="feed";`))
 		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/feed?page=2">menu</a>`))
 		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-home", "text/html", `<a href="/feed?page=2">menu</a>`))
 		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/feed?page=2", "")); len(got) != 0 {
@@ -578,4 +581,45 @@ func TestScopedNumericValueIgnoresEmbeddedItemsOfOneObject(t *testing.T) {
 	if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/api/orders/7", "")); strings.Join(got, ",") != "A" {
 		t.Fatalf("A's created order id lost its scoped source: %v", got)
 	}
+}
+
+// 민준 2026-12-10: HTML 거르기는 링크의 숫자 범위 키에만 건다. HTML에서 처음 나온 전역 값(링크의 문자열 ID, 폼 값)은 B가 뒤에
+// 자기 목록에서 봐도 12/3 규칙대로 A 값이다. 경로 낱말은 세션 없는 스크립트가 먼저 근거 아님으로 정해 값 자리만 본다.
+func TestScopedHTMLFilterOnlyForNumericLinkScope(t *testing.T) {
+	t.Run("string ID in a link", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var nav="memos";`))
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/memos/m7xq2">my memo</a>`))
+		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-list", "text/html", `<a href="/memos/m7xq2">shared</a>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/memos/m7xq2", "")); !slices.Equal(got, []string{"A"}) {
+			t.Fatalf("A's HTML string ID seen later in B's list lost its owner: %v", got)
+		}
+	})
+	t.Run("numeric form value", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var nav="users";`))
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-profile", "text/html", `<input type="hidden" name="userId" value="4">`))
+		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-team", "text/html", `<option value="4">tester a</option>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/users/4", "")); !slices.Equal(got, []string{"A"}) {
+			t.Fatalf("A's HTML form value seen later by B lost its owner: %v", got)
+		}
+	})
+	t.Run("numeric link scope", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "", "GET", scopedOrigin+"/app.js", "application/javascript", `var nav="allocations";`))
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/allocations/2">mine</a>`))
+		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-list", "text/html", `<a href="/allocations/2">seen</a>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/allocations/2", "")); len(got) != 0 {
+			t.Fatalf("numeric HTML link B saw on its own page counted: %v", got)
+		}
+	})
+	// 경로 낱말은 전역 키라 다른 페이지 공통 메뉴에서도 12/3 규칙대로 센다(같은 페이지·경로 틀 거르기만 받는다, 계약 한계).
+	t.Run("menu word on different pages", func(t *testing.T) {
+		var m objectValues
+		observeScoped(&m, scopedTrafficAs(t, "A", "GET", scopedOrigin+"/a-home", "text/html", `<a href="/pages/1">menu</a>`))
+		observeScoped(&m, scopedTrafficAs(t, "B", "GET", scopedOrigin+"/b-home", "text/html", `<a href="/pages/1">menu</a>`))
+		if got := observeScoped(&m, scopedTraffic(t, "B", "GET", scopedOrigin+"/pages/1", "")); !slices.Equal(got, []string{"A"}) {
+			t.Fatalf("menu path word judgment changed: %v", got)
+		}
+	})
 }
