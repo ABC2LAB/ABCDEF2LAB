@@ -553,8 +553,9 @@ class TestTaskRequest(unittest.TestCase):
             self.assertEqual(str(caught.exception), "task_target_mismatch")
 
     def test_same_domain_other_address_is_refused(self):
-        for tail in ("; admin@example.com", "; x.rh.crapi.a@example.com", f"; {self.ACCOUNT}.evil.org",
-                     f"; mail {self.ACCOUNT}x"):
+        # 앞이 경계가 아닌 꼴(x.<계정>)은 뒤가 경계(쉼표)여도 거부한다 — 앞뒤 경계를 따로 본다.
+        for tail in ("; admin@example.com", "; x.rh.crapi.a@example.com", "; x.rh.crapi.a@example.com, ok",
+                     f"; {self.ACCOUNT}.evil.org", f"; {self.ACCOUNT}.evil.org, ok", f"; mail {self.ACCOUNT}x"):
             with self.subTest(tail=tail), self.assertRaises(EngineAPIError) as caught:
                 task_request(self.account_task(tail), TARGET, (self.ACCOUNT,))
             self.assertEqual(str(caught.exception), "task_target_mismatch")
