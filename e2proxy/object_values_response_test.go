@@ -62,6 +62,28 @@ func TestResponseValueRefsFirstExposure(t *testing.T) {
 	}
 }
 
+// 한 응답에 서로 다른 다섯 계정의 값이 처음 나타나도 계정 판은 정렬한 앞 네 개까지만 싣는다.
+func TestResponseValueRefsCapPerObservation(t *testing.T) {
+	var m objectValues
+	values := make([]string, 0, 5)
+	for i := range 5 {
+		suffix := strconv.Itoa(i)
+		value := "owner" + suffix + "@example.test"
+		values = append(values, value)
+		observeExposure(&m, "a"+suffix, exposureTraffic(t, "A"+suffix, "GET", "/api/accounts/"+suffix, "", "application/json",
+			`{"email":"`+value+`"}`))
+	}
+	b := observeExposure(&m, "b1", exposureTraffic(t, "B", "GET", "/api/community/posts", "", "application/json",
+		`{"owners":["`+strings.Join(values, `","`)+`"]}`))
+	const want = "A0,A1,A2,A3"
+	if got := exposureRefs(b); got != want {
+		t.Fatalf("한 관찰의 계정 판 상한: got %q, want %q", got, want)
+	}
+	if stored, ok := m.responseRefsForAttempt("b1"); !ok || strings.Join(stored, ",") != want {
+		t.Fatalf("저장된 계정 판 상한: refs=%v ok=%v", stored, ok)
+	}
+}
+
 // 짧은 값·상태 낱말·숫자로만 된 값·시각·글 속 낱말은 계정과 상관없이 여러 화면에 나와 세지 않는다.
 func TestResponseValueRefsIgnoreCommonValues(t *testing.T) {
 	var m objectValues
