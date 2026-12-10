@@ -88,6 +88,52 @@ const fnAvailable = (readOnly: boolean) => ({
 });
 
 describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
+  it.each([
+    ["call_shared", "같은 요청 묶음을 근거로 낸 접근통제 후보가 여럿이라"],
+    ["claim_absent", "후보가 말한 요청이 그 요청 묶음에 없어요"],
+    ["response_failed", "모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였어요"],
+    ["account_unattributed", "어떤 등록 시험 계정의 요청인지는 확인되지 않았어요"],
+  ])("원본 관찰을 못 고른 까닭(%s)이 있으면 '실제 관찰' 줄에 그 까닭을 보이고 상태는 검토 필요 그대로다(작업 73 A3)", async (gap, text) => {
+    const unavailable = {
+      ...needed(),
+      status: "observation_unavailable",
+      observation: null,
+      missing: ["policy_unresolved", "followup_review_not_available"],
+      observation_gap: gap,
+    };
+    expect(parseCandidateAccessPolicy(unavailable).observationGap).toBe(gap);
+    // 까닭은 관찰 없음 상태에만, 정한 값으로만 붙는다
+    expect(() => parseCandidateAccessPolicy({ ...unavailable, observation_gap: "other" })).toThrow(
+      AccessPolicyShapeError,
+    );
+    expect(() => parseCandidateAccessPolicy({ ...unavailable, observation_gap: null })).toThrow(AccessPolicyShapeError);
+    expect(() => parseCandidateAccessPolicy({ ...needed(), observation_gap: gap })).toThrow(AccessPolicyShapeError);
+    expect(() => parseCandidateAccessPolicy({ ...unavailable, status: "cross_account_reference_absent" })).toThrow(
+      AccessPolicyShapeError,
+    );
+    api.mockResolvedValueOnce(unavailable as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-113" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("검토 필요")).toBeInTheDocument();
+    expect(within(box).getByText("실제 관찰")).toBeInTheDocument();
+    expect(box.textContent).toContain(text);
+    expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
+    expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
+  });
+
+  it("까닭이 없는 관찰 없음은 지금 문구 그대로다", async () => {
+    const unavailable = {
+      ...needed(),
+      status: "observation_unavailable",
+      observation: null,
+      missing: ["policy_unresolved", "followup_review_not_available"],
+    };
+    expect(parseCandidateAccessPolicy(unavailable).observationGap).toBeNull();
+    api.mockResolvedValueOnce(unavailable as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-114" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(box.textContent).toContain("원본 관찰을 찾지 못했어요");
+  });
   it("서버 모양을 읽고 어긋나면 받지 않는다", () => {
     expect(parseCandidateAccessPolicy(needed()).observation?.template).toBe("/api/Orders/{id}");
     expect(parseCandidateAccessPolicy(available()).policy?.choice).toBe("owner_only");
@@ -390,53 +436,6 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(within(box).queryAllByRole("button")).toHaveLength(0);
     expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
     expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
-  });
-
-  it.each([
-    ["call_shared", "같은 요청 묶음을 근거로 낸 접근통제 후보가 여럿이라"],
-    ["claim_absent", "후보가 말한 요청이 그 요청 묶음에 없어요"],
-    ["response_failed", "모두 응답을 끝까지 받지 못했거나 서버 오류(5xx)였어요"],
-    ["account_unattributed", "어떤 등록 시험 계정의 요청인지는 확인되지 않았어요"],
-  ])("원본 관찰을 못 고른 까닭(%s)이 있으면 '실제 관찰' 줄에 그 까닭을 보이고 상태는 검토 필요 그대로다(작업 73 A3)", async (gap, text) => {
-    const unavailable = {
-      ...needed(),
-      status: "observation_unavailable",
-      observation: null,
-      missing: ["policy_unresolved", "followup_review_not_available"],
-      observation_gap: gap,
-    };
-    expect(parseCandidateAccessPolicy(unavailable).observationGap).toBe(gap);
-    // 까닭은 관찰 없음 상태에만, 정한 값으로만 붙는다
-    expect(() => parseCandidateAccessPolicy({ ...unavailable, observation_gap: "other" })).toThrow(
-      AccessPolicyShapeError,
-    );
-    expect(() => parseCandidateAccessPolicy({ ...unavailable, observation_gap: null })).toThrow(AccessPolicyShapeError);
-    expect(() => parseCandidateAccessPolicy({ ...needed(), observation_gap: gap })).toThrow(AccessPolicyShapeError);
-    expect(() => parseCandidateAccessPolicy({ ...unavailable, status: "cross_account_reference_absent" })).toThrow(
-      AccessPolicyShapeError,
-    );
-    api.mockResolvedValueOnce(unavailable as never);
-    render(<AccessPolicyBox task="9" entryId="candidate-113" />);
-    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
-    expect(within(box).getByText("검토 필요")).toBeInTheDocument();
-    expect(within(box).getByText("실제 관찰")).toBeInTheDocument();
-    expect(box.textContent).toContain(text);
-    expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
-    expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
-  });
-
-  it("까닭이 없는 관찰 없음은 지금 문구 그대로다", async () => {
-    const unavailable = {
-      ...needed(),
-      status: "observation_unavailable",
-      observation: null,
-      missing: ["policy_unresolved", "followup_review_not_available"],
-    };
-    expect(parseCandidateAccessPolicy(unavailable).observationGap).toBeNull();
-    api.mockResolvedValueOnce(unavailable as never);
-    render(<AccessPolicyBox task="9" entryId="candidate-114" />);
-    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
-    expect(box.textContent).toContain("원본 관찰을 찾지 못했어요");
   });
 
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {
