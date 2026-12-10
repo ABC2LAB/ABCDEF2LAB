@@ -38,8 +38,11 @@ func TestFunctionClaimUnavailable(t *testing.T) {
 	}{
 		"claimed requests all 404":        {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 404), req("a2", "GET", claimPath, 404)}, want: FunctionClaimUnsuccessful},
 		"unrelated login and claimed 403": {observations: []e2proxy.HTTPObservation{login, req("a1", "GET", claimPath, 403)}, want: FunctionClaimUnsuccessful},
-		"claimed request redirected":      {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 302)}, want: ""},
-		"claimed request server error":    {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)}, want: ""},
+		"same-method login on another path and claimed 403": {observations: []e2proxy.HTTPObservation{login, req("a1", "POST", claimPath, 403)}, edit: func(f fixture) {
+			(*f.candidates)[0].ClaimedMethod = "POST"
+		}, want: FunctionClaimUnsuccessful},
+		"claimed request redirected":   {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 302)}, want: ""},
+		"claimed request server error": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)}, want: ""},
 		"denied and unknown claimed requests": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 403), edit(req("a2", "GET", claimPath, 401), func(o *e2proxy.HTTPObservation) {
 			o.RequestAccountRef = ""
 		})}, want: ""},

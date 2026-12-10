@@ -389,6 +389,7 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(within(box).queryByText("실제 관찰")).toBeNull();
     expect(within(box).queryAllByRole("button")).toHaveLength(0);
     expect(box.textContent).not.toMatch(/원본 관찰을 찾지 못했어요/);
+    expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
   });
 
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {

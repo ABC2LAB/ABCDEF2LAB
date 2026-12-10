@@ -8,6 +8,8 @@ import "context"
 // E2HTTPSentRequest는 이 회차 E② 전송 요청 하나의 메서드와 질의를 뺀 경로다(E② 관찰 request_compare_path).
 type E2HTTPSentRequest struct {
 	Method, Path string
+	// Status는 받은 HTTP 상태다. 0은 응답을 모른다는 뜻이다. 시험 범위 확인이 형식 거절만 받은 시험을 가르는 데 쓴다(작업 68).
+	Status int
 }
 
 // E2HTTPSentRequests는 이 회차 E② 전송 요청 목록을 읽는다. 읽지 못하면 ok가 거짓이다.

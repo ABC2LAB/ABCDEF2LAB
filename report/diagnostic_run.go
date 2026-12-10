@@ -217,7 +217,7 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 			out = append(out, sec)
 		}
 		surfaces("시험하지 않은 유형이 남은 표면", c.Uncovered, c.UncoveredTotal)
-		surfaces("시도함으로 기록했지만 이 회차 진단 요청이 없는 표면", c.Unsent, c.UnsentTotal)
+		surfaces("시도함으로 기록했지만 이 회차에 닿은 진단 요청이 없는 표면(보내지 않았거나 모두 형식 거절)", c.Unsent, c.UnsentTotal)
 		surfaces("endpoint 자산 없이 보낸 진단 요청", c.Unregistered, c.UnregisteredTotal)
 	}
 	return out

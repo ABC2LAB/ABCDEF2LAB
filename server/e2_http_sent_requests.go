@@ -15,7 +15,7 @@ func (r *E2HTTPRuntime) sentRequests(taskID string) agent.E2HTTPSentRequests {
 		for _, result := range results {
 			for _, o := range result.Call.Observations {
 				if o.ForwardAttempted {
-					out = append(out, agent.E2HTTPSentRequest{Method: o.Method, Path: o.RequestComparePath})
+					out = append(out, agent.E2HTTPSentRequest{Method: o.Method, Path: o.RequestComparePath, Status: o.StatusCode})
 				}
 			}
 		}

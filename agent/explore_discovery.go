@@ -32,6 +32,8 @@ func newExploreDiscoveryTool(reporter exploreDiscoveryReporter) actool.CoreTool 
 			"Use source api_recon_static for static analysis or api_recon_runtime for page hooks. Runtime reports are still inferred; only host-owned boundary records establish observed requests. " +
 			"The program re-checks the approved scope and drops anything outside it or malformed. Reported endpoints are unverified discoveries, not vulnerabilities. This tool sends no request. " +
 			"Each call accepts at most 32 discoveries; when you found more, report the rest in further calls.",
+		// required는 []any로 적는다. SDK 스키마 검사기는 []any만 읽어서 []string이면 필수 칸 검사를 건너뛴다(#1279).
+		// 원소의 method·path가 빠진 보고는 OpenRouter 경로와 같게 호출 전체가 실행 전에 거절된다.
 		Schema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 			"discoveries": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": map[string]any{
 				"type": "object", "additionalProperties": false, "properties": map[string]any{
@@ -42,8 +44,8 @@ func newExploreDiscoveryTool(reporter exploreDiscoveryReporter) actool.CoreTool 
 					"content_type": map[string]any{"type": "string", "maxLength": 129},
 					"source":       map[string]any{"type": "string", "enum": []string{diagnosisflow.SourceAPIReconStatic, diagnosisflow.SourceAPIReconRuntime}},
 					"transport":    map[string]any{"type": "string", "enum": []string{"http", "sse", "websocket"}},
-				}, "required": []string{"method", "path"}}},
-		}, "required": []string{"discoveries"}},
+				}, "required": []any{"method", "path"}}},
+		}, "required": []any{"discoveries"}},
 		Concurrent: func(json.RawMessage) bool { return false },
 		Run: func(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			if reporter == nil {

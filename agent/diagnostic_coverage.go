@@ -168,13 +168,14 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 }
 
 const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
-	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records.\n" +
+	"The other-vulnerability-types goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
 	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
 	"numeric_and_replay (negative, zero and very large values, repeated one-time actions), token_handling (signature, algorithm, expiry, weak signing secret), " +
 	"known_versions (revealed library and framework versions against known vulnerabilities).\n" +
-	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested; " +
+	"Each entry groups endpoint asset ids (from list_assets or list_untested_assets, type endpoint) that share the same result: tried lists the kinds actually tested " +
+	"(a request the endpoint rejected as malformed did not reach what it targets, so it does not count: fix the request and send it again, or put the kind in untested); " +
 	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
 	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
 	"Every kind must appear exactly once in tried, not_applicable or untested. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
@@ -489,8 +490,9 @@ type coverageVerdict struct {
 	refusal, signature string
 	unavailable        bool
 	// 미결로 닫을 때 남길 목록(전체). cause는 확인하지 못한 거절의 원인이다.
-	cause        string
-	uncovered    []uncoveredEndpoint
+	cause     string
+	uncovered []uncoveredEndpoint
+	// unsent는 닿은 진단 요청이 없는 시도함 자산이다: 요청이 없거나 모두 형식 거절(400·415·422)을 받았다.
 	unsent       []db.EndpointAsset
 	unregistered []E2HTTPSentRequest
 }
@@ -555,13 +557,20 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 	}
 	uncovered := uncoveredEndpoints(endpoints, records)
 	byID := coverageByEndpoint(records)
-	var unsent []db.EndpointAsset
+	var unsent, rejected []db.EndpointAsset
 	for _, ep := range endpoints {
-		if c := byID[ep.ID]; c != nil && c.tried && !endpointRequested(ep, requests) {
+		c := byID[ep.ID]
+		if c == nil || !c.tried {
+			continue
+		}
+		switch endpointReachOf(ep, requests) {
+		case reachNone:
 			unsent = append(unsent, ep)
+		case reachRejected:
+			rejected = append(rejected, ep)
 		}
 	}
-	if len(uncovered) == 0 && len(unsent) == 0 {
+	if len(uncovered) == 0 && len(unsent) == 0 && len(rejected) == 0 {
 		return coverageVerdict{}
 	}
 	sig := sha256.New()
@@ -571,6 +580,10 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 	}
 	sig.Write([]byte("|unsent="))
 	for _, ep := range unsent {
+		fmt.Fprintf(sig, "%d;", ep.ID)
+	}
+	sig.Write([]byte("|rejected="))
+	for _, ep := range rejected {
 		fmt.Fprintf(sig, "%d;", ep.ID)
 	}
 	var b strings.Builder
@@ -597,8 +610,20 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		}
 		b.WriteString(" ")
 	}
+	if len(rejected) > 0 {
+		fmt.Fprintf(&b, "%d endpoint assets are recorded as tried, but every diagnostic request to them in this run was rejected as malformed (HTTP 400, 415 or 422), so the tests did not reach what they target:", len(rejected))
+		for i, ep := range rejected {
+			if i == coverageRefusalListed {
+				fmt.Fprintf(&b, " and %d more", len(rejected)-i)
+				break
+			}
+			fmt.Fprintf(&b, " asset %d %s;", ep.ID, endpointLabel(ep))
+		}
+		b.WriteString(" Fix the request so the endpoint accepts it for processing and send it again, or record those kinds as untested. ")
+	}
 	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
-	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: unsent}
+	// 미결 기록에는 형식 거절만 받은 표면도 '닿은 요청 없는 시도함 표면'으로 함께 남긴다(사람용 목록, 거절 글은 둘을 나눠 알림).
+	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: append(unsent, rejected...)}
 }
 
 // unregisteredRequestsVerdict는 작업 범위에 endpoint 자산이 없는데 이 회차에 진단 요청이 있는 거절이다. 요청은 메서드·경로로
@@ -780,24 +805,48 @@ func endpointPath(ep db.EndpointAsset) string {
 
 // endpointRequested는 endpoint 자산에 이 회차 E② 전송 요청이 있었는지다. 메서드가 같고(자산 메서드가 비면 아무 메서드)
 // 질의를 뺀 경로가 같거나, 조각 수가 같고 다른 조각이 모두 ID 모양(숫자·UUID·긴 16진수)이거나 자산 쪽이 틀 조각이면 같다고 본다.
-func endpointRequested(ep db.EndpointAsset, sent []E2HTTPSentRequest) bool {
+// coverageRejectedStatuses는 요청 자체를 형식 오류로 거절한 응답이다(400 잘못된 요청, 415 지원하지 않는 형식, 422 처리할 수 없는
+// 본문). 이 응답만 받은 시험은 노린 처리에 닿지 않았다(작업 68 R7). 12/9 crAPI 2차에서 Worker가 연산자 페이로드를 JSON 문자열
+// 안에 넣어 깨진 본문의 422 뒤 주입 없음으로 결론 냈고, 형식 거절을 받은 쓰기 표면 8곳 중 4곳(VAmPI 3곳 중 2곳)이 받아들여진
+// 요청 없이 끝났다. 401·403은 넣지 않는다: 토큰 처리 시험처럼 그 거절 자체가 시험 결과인 유형이 있다. 상태를 모르는 요청(0)은
+// 닿은 것으로 친다(거절을 늘리지 않는 쪽).
+var coverageRejectedStatuses = map[int]bool{400: true, 415: true, 422: true}
+
+// endpointReach는 자산 하나에 간 이 회차 진단 요청의 모양이다.
+type endpointReach int
+
+const (
+	// reachNone은 맞는 요청이 하나도 없다.
+	reachNone endpointReach = iota
+	// reachRejected는 맞는 요청이 모두 형식 거절을 받았다.
+	reachRejected
+	// reachReached는 형식 거절이 아닌 응답을 받은(또는 응답을 모르는) 요청이 있다.
+	reachReached
+)
+
+func endpointReachOf(ep db.EndpointAsset, sent []E2HTTPSentRequest) endpointReach {
 	u, err := url.Parse(ep.URL)
 	if err != nil {
-		return false
+		return reachNone
 	}
 	path := u.EscapedPath()
 	if path == "" {
 		path = "/"
 	}
+	reach := reachNone
 	for _, s := range sent {
 		if ep.Method != "" && !strings.EqualFold(ep.Method, s.Method) {
 			continue
 		}
-		if coveragePathMatches(path, s.Path) {
-			return true
+		if !coveragePathMatches(path, s.Path) {
+			continue
 		}
+		if !coverageRejectedStatuses[s.Status] {
+			return reachReached
+		}
+		reach = reachRejected
 	}
-	return false
+	return reach
 }
 
 var (
