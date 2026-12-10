@@ -367,6 +367,7 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 						"solely by changing an object ID in an own-record endpoint is an object-level IDOR observation",
 						"not by itself evidence that the function is meant for another role",
 						"Test a suspected function for another role with a session lacking that role and with no session",
+						"If a required write is denied by policy, record that function and denial as untested, then move to another function instead of retrying",
 					} {
 						if !strings.Contains(goalAccessControlRoleJudgement, want) {
 							t.Fatalf("access control role judgement lacks %q", want)
