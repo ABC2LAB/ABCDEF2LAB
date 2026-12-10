@@ -94,7 +94,7 @@ class TestParseRunnerConfig(unittest.TestCase):
         config = parse_runner_config(payload | {"task_account_ids": ["rh.crapi.a@example.com", "rh_b"]})
         self.assertEqual(config.task_account_ids, ("rh.crapi.a@example.com", "rh_b"))
         self.reject(payload | {"task_account_ids": ["other@example.com"]}, "config.task_account_ids: NOT_IN_TASK_DESCRIPTION")
-        for bad in ([], ["rh_b", "rh_b"], ["evil.example.com"], ["10.0.0.5"], ["a b"], [7], "rh_b", ["x"] * 17):
+        for bad in ([], ["rh_b", "rh_b"], ["evil.example.com"], ["10.0.0.5"], ["a b"], [7], "rh_b", [f"u{i}" for i in range(17)]):
             with self.subTest(bad=bad):
                 self.reject(payload | {"task_account_ids": bad}, "config.task_account_ids: INVALID")
 
