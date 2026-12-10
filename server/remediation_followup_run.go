@@ -18,7 +18,7 @@ func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options F
 	taskID int64, origin string, plans []followup.Plan, methods map[string]learnedlogin.Method, methodFrom map[string]string) ([]db.FollowupResult, error) {
 	if ctx == nil || ctx.Err() != nil || manager == nil || taskID <= 0 || len(plans) == 0 ||
 		len(plans) > followup.MaxItemsPerRun || !candidateVerificationOrigin.MatchString(origin) {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("execute_input_invalid")
 	}
 	if options.CleanupTimeout <= 0 {
 		options.CleanupTimeout = 30 * time.Second
@@ -51,7 +51,7 @@ func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options F
 			_ = runtime.Close(cleanup)
 			cancel()
 		}
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_start")
 	}
 	id := strconv.FormatInt(taskID, 10)
 	completed := false
@@ -71,19 +71,19 @@ func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options F
 		}
 	}()
 	if runtime.TaskID() != taskID {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("runtime_task_mismatch")
 	}
 	task := manager.ResolveTask(id)
 	if task == nil || task.Store == nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("task_missing")
 	}
 	intentID, err := task.Store.AddIntent(map[string]any{"summary": "approved remediation followup"}, 0, nil, "remediation_followup_v1")
 	if err != nil || intentID <= 0 {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("intent_add")
 	}
 	if _, err := manager.StampTaskFirstRun(id); err != nil || manager.SetTaskPaused(id, false) != nil ||
 		manager.SetTaskStatus(id, "running") != nil {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("task_start")
 	}
 	results, runErr := runtime.RunRemediationFollowup(ctx, intentID, origin, plans, methods, methodFrom)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), options.CleanupTimeout)
@@ -91,11 +91,28 @@ func ExecuteRemediationFollowup(ctx context.Context, manager *Manager, options F
 	pauseErr := manager.SetTaskPaused(id, true)
 	closeErr := runtime.Close(cleanup)
 	if runErr != nil || pauseErr != nil || closeErr != nil || len(results) != len(plans) {
-		return nil, errors.Join(ErrRemediationFollowupExecution, runErr, pauseErr, closeErr)
+		return nil, errors.Join(followupStageFailed(followupRunEndStage(runErr, pauseErr, closeErr)), runErr, pauseErr, closeErr)
 	}
 	if won, err := manager.SetTaskStatusGuarded(id, "done"); err != nil || !won {
-		return nil, ErrRemediationFollowupExecution
+		return nil, followupStageFailed("task_done")
 	}
 	completed = true
 	return results, nil
+}
+
+// followupRunEndStage는 실행 뒤 정리에서 결과를 못 남긴 단계 이름이다. 실행 안에서 정한 단계가 있으면 그것을 쓴다(봉인은 정리
+// 단계의 runtime.Close가 한다).
+func followupRunEndStage(runErr, pauseErr, closeErr error) string {
+	switch {
+	case RemediationFollowupFailedStage(runErr) != "":
+		return RemediationFollowupFailedStage(runErr)
+	case runErr != nil:
+		return "run"
+	case closeErr != nil:
+		return "runtime_close"
+	case pauseErr != nil:
+		return "task_pause"
+	default:
+		return "results_count"
+	}
 }
