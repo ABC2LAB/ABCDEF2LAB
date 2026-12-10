@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"net/http"
@@ -343,5 +344,46 @@ func TestDiagnosisGuidanceKeepsUnseenWriteEffectsOpen(t *testing.T) {
 	}
 	if !strings.Contains(plannerDefaultTmpl, "refutes that negative fact: dispatch an intent to preserve the candidate from the later observation") {
 		t.Fatal("Planner 지침에 앞선 부정 사실을 뒤집는 관찰 처리 없음")
+	}
+}
+
+// 대상 가용성을 해치는 시험은 Worker·Planner 지침 둘 다에서 막는다(12/10 NodeGoat 3차: 시간 신호를 이미 본 ReDoS를 Planner가
+// "길이를 늘려 확정 측정"하라고 했고 Worker가 50자를 보내 대상이 회차 끝까지 응답하지 않았다). 가용성 결함은 짧은 입력의
+// 시간 신호로 후보를 내고 멈춘다(놓침보다 과탐 원칙은 그대로).
+func TestDiagnosisGuidanceForbidsAvailabilityHarm(t *testing.T) {
+	for _, want := range []string{
+		"Do not run availability stress probes",
+		"catastrophic regular-expression backtracking",
+		"unpacking expansion",
+		"Legitimate uploads, realistically sized request bodies",
+		"brief, bounded delay to distinguish time-based injection",
+		"submit an unconfirmed candidate with the observed timings",
+		"Do not increase the input length or delay to confirm or measure it after that signal",
+		"do not retry it under another intent",
+		"including disproportionate response time while the target remained responsive",
+	} {
+		if !strings.Contains(e2HTTPDiagnosticPrompt, want) {
+			t.Fatalf("진단 Worker 지침에 %q 없음", want)
+		}
+	}
+	for _, want := range []string{
+		"Do not plan availability stress probes",
+		"catastrophic regular-expression backtracking",
+		"Legitimate uploads, realistically sized",
+		"brief, bounded delays for time-based injection",
+		"Treat an availability flaw signalled by a short input as an unconfirmed candidate",
+		"do not dispatch another intent to increase its input length or delay",
+		"do not dispatch another intent to retry that kind of probe",
+	} {
+		if !strings.Contains(e2HTTPPlannerSystemPrompt, want) {
+			t.Fatalf("진단 Planner 지침에 %q 없음", want)
+		}
+	}
+	opts := agentcore.Options{SystemPrompt: []string{"existing planner guidance"}}
+	if err := constrainE2HTTPPlannerOptions(context.Background(), &opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.SystemPrompt) != 2 || opts.SystemPrompt[0] != "existing planner guidance" || opts.SystemPrompt[1] != e2HTTPPlannerSystemPrompt {
+		t.Fatal("진단 Planner 실행 옵션에 가용성 지침이 붙지 않음")
 	}
 }
