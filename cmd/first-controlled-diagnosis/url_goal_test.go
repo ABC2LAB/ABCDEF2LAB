@@ -353,6 +353,25 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					if !strings.Contains(g.Text, goalTestedOnlyWhen+": "+goalAccessControlTested+". "+goalPublicReadNotTested) || strings.Contains(g.Text, goalIDORTested) {
 						t.Fatalf("access control goal lost its tested condition: %q", g.Text)
 					}
+					// 같은 역할 계정끼리 같은 응답·관리자 경로 없음만으로 '다른 역할 기능 없음'을 닫지 않게, 기능이 하는 일로 판단한다
+					// (12/10 NodeGoat 3차). 접근통제 목표 끝에만 붙고 원본(B)과 같은 작업 목표 문장에는 없다.
+					if !strings.HasSuffix(g.Text, " "+goalAccessControlRoleJudgement) || strings.Contains(common, goalAccessControlRoleJudgement) {
+						t.Fatalf("access control goal role judgement: %q", g.Text)
+					}
+					for _, want := range []string{
+						"Matching responses from test accounts with the same role do not show that a function is meant for that role",
+						"the absence of an admin path does not show that no function for another role exists",
+						"Judge each discovered function by its normal purpose",
+						"intended to list or manage records across accounts, edit another account's records, or change application-wide settings",
+						"include any such function used by a test account in this run",
+						"solely by changing an object ID in an own-record endpoint is an object-level IDOR observation",
+						"not by itself evidence that the function is meant for another role",
+						"Test a suspected function for another role with a session lacking that role and with no session",
+					} {
+						if !strings.Contains(goalAccessControlRoleJudgement, want) {
+							t.Fatalf("access control role judgement lacks %q", want)
+						}
+					}
 				case agent.GoalClassOtherTypes:
 					// 계정 없는 회차(평가 포함)에도 남는 목표라 계정·세션이 있어야 닫히는 조건이 없다.
 					if !strings.Contains(g.Text, goalOtherTypes) || strings.Contains(g.Text, "IDOR") || strings.Contains(g.Text, "session") || strings.Contains(g.Text, "account") {

@@ -1634,6 +1634,14 @@ func goalAuthzNotApplicable(what string) string {
 	return "The only other way to meet it: if the endpoints discovered in this run were actually requested with the test account sessions and their responses show that none of them " + what + ", a recorded fact that lists those requests and what each response showed meets this goal. Not having explored or tested yet, or the results of the first discovery intent alone, never meet it."
 }
 
+// goalAccessControlRoleJudgement는 접근통제 목표의 '해당 없음' 길을 더 좁힌다(접근통제 목표에만 붙고 원본(B) 본문에는 없다).
+// 12/10 흐름 확인 3회차 NodeGoat: 시험 계정 둘이 모두 같은 역할(member)이었다. 모델은 `/admin` 404와 회원 둘의 같은 응답만으로
+// "다른 역할 기능 없음"이라 적고 목표를 met으로 닫았다. 그때 이미 탐색된 다른 사용자 기록 관리 기능에는 4분 전 '다른 사용자
+// 기록 쓰기' 후보가 있었다. 그 기능은 역할 비교 없이 남았다(2회차에는 같은 기능의 기능 권한 후보가 나왔다). 같은 역할 계정끼리는 응답이 같아도 역할을 가를 수 없다.
+// 그래서 기능의 정상 동작으로 역할을 판단한다. 객체 ID만 바꿔 남의 기록에 닿은 경우는 IDOR이지 역할 기능의 근거가 아니다.
+// 역할 정보가 없어 프로그램이 가를 수 없는 부분이라 지침으로 둔다(운영자 관리자 전용 경로 목록은 발표 뒤 D1).
+const goalAccessControlRoleJudgement = "Matching responses from test accounts with the same role do not show that a function is meant for that role; the absence of an admin path does not show that no function for another role exists. Judge each discovered function by its normal purpose. Unless the application shows that every account may use it, treat a function intended to list or manage records across accounts, edit another account's records, or change application-wide settings as meant for another role; include any such function used by a test account in this run. Reaching another account's record solely by changing an object ID in an own-record endpoint is an object-level IDOR observation, not by itself evidence that the function is meant for another role. Test a suspected function for another role with a session lacking that role and with no session before meeting this goal."
+
 // goalIDORRecordedProof는 IDOR 목표의 닫는 조건을 프로그램 검사와 맞춘다. 진단 Planner의 prove_goal은 IDOR 목표를 이 회차 E②
 // 요청 기록에 교차 계정 객체 요청(B의 URL에 A 트래픽에서 먼저 나온 값, A도 같은 URL 요청)이 있을 때만 받는다(server
 // goalEvidence, 사용자 결정 2026-12-03). 그래서 IDOR 목표에는 '해당 없음' 길(goalAuthzNotApplicable)을 두지 않는다 — 프로그램이 늘 거절할 길을 안내하지 않는다.
@@ -1665,7 +1673,7 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	}
 	if len(accountLabels) >= goalAccessControlMinAccounts {
 		goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassAccessControl,
-			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role")})
+			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role") + " " + goalAccessControlRoleJudgement})
 	}
 	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassOtherTypes,
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalOtherTypesCoverage + " " + goalMetWithoutFinding})
