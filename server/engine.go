@@ -1080,12 +1080,14 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		e.BeginLLMCall(t.ID)
 		goal := t.Goal
 		targetData := ""
+		planCtx := ectx
 		if e.e2HTTP != nil && e.e2HTTP.options.Workflow != nil {
 			var instructions string
 			instructions, targetData = e.e2HTTP.plannerWorkflowInput(t.ID, e.e2HTTP.options.Workflow)
 			goal += instructions
+			planCtx = e.workflowPlanContext(ectx, t.ID, taskIDInt)
 		}
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
+		met, reason, err := planner.Plan(planCtx, taskIDInt, e.m.assets, t.Store, goal, triggers, emit, targetData)
 		e.EndLLMCall(t.ID)
 		newIntents, intentsCounted := e.plannerLogFinish(ectx, t, lastIntent, observed, err, planStarted)
 		if err != nil {

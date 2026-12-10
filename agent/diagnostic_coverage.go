@@ -519,6 +519,9 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		recordCount = &n
 	}
 	endpoints, truncated, err := store.TaskEndpointAssets(taskID, coverageMaxEndpoints)
+	if errors.Is(err, errCoverageInventoryIncomplete) {
+		return coverageUnavailable("inventory_incomplete", recordCount, sentCount, prefix+"some endpoints that discovery selected for this task could not be added to its endpoint assets yet, so coverage cannot be checked; try again later.")
+	}
 	if err != nil {
 		log.Printf("[prove_goal] 작업=%d endpoint 자산 읽기 실패 오류 유형=%T", taskID, err)
 		return coverageUnavailable("endpoints_unreadable", recordCount, sentCount, prefix+"the endpoint assets of this task could not be read; try again later.")
