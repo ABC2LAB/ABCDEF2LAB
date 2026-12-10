@@ -95,6 +95,9 @@ func TestPreparationGaps(t *testing.T) {
 			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
 		"withheld unattributed success is unknown": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), withheld), unattributed), req("a2", "GET", claimPath, 503)},
 			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{}},
+		// 보류는 2xx에만 모름이다. 본문이 보류된 5xx는 대상이 서버 오류로 답한 것이라 지금처럼 응답 실패다.
+		"withheld server error is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 503), withheld)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
 		// 상태 줄을 받은 뒤 본문을 읽다 끊긴 2xx(사유 unknown)는 보류가 아니다. 응답을 끝까지 못 받았으니 응답 실패다.
 		"interrupted success is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 200), interrupted)},
 			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
