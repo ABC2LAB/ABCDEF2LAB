@@ -185,6 +185,34 @@ CHAIN_PURPOSE=flowcheck CHAIN_ANSWER_DECLARED_POLICY=1 E3F_TARGETS=crapi CHAIN_F
   - h: 대본이 답한 후보.
 - `run-meta.json`에 `declared_policy_answer: true`, `PURPOSE.txt`에 대본 답 회차라는 줄이 남는다.
 
+### 5-0-1. B2 재현 층(llm/v2) 세션 — 선택 검증 대기 후보
+
+선택 검증 회차가 끝나 설치가 떠 있을 때 손으로 한 번 돌린다(체인 단계에는 아직 안 붙였다). 모델 호출이 생긴다(세션당 최대 6번, 대상마다 최대 3세션).
+제품 기본은 꺼짐이라 설치 때 api 컨테이너 환경에 `JINDO_SELECTED_VERIFY_SESSION: '1'`을 넣어야 한다(커밋된 compose는 그대로 두고 overlay 하나로).
+꺼져 있으면 세션 요청이 409 `candidate_session_disabled`로 거절되고 사유별 집계에 남는다.
+
+```bash
+LOGIN_TXT=$JINDO_STATE/private/login.txt python3 -I chain/session_candidates.py <작업> <결과 폴더>/sessions-<대상>
+```
+
+- 고르기는 기계 규칙이고 정답지를 안 본다. 원본 작업 조치 목록의 후보를 id 오름차순으로 보고, 이력 조회의 `automatic.reason`이 `selected_verification_required`인 후보에만 `llm/v2`를 보낸다.
+  새 요청의 2xx 응답 또는 이력에 기록된 세션만 세서 대상마다 `SESSION_CAP`(기본·최대 3)개다. 명시적 거절은 사유(`error`)별로 센다(`refused_by_reason`).
+  같은 요청 키의 세션이 이력에 있으면 새 생성 요청 없이 그 세션을 이어서 본다. 이력이 잘려 기존 세션을 확인할 수 없으면 멈춘다.
+  - 접근통제 후보는 e3/v1 쪽이라 409다.
+  - 계정이 붙은 원본은 생성에서 거절되지 않는다(계정 검사는 계획·승인 처리에만 있다). 2xx로 열리고 분석 모델을 한 번 부른 뒤
+    `completed`·`insufficient`·사유 `candidate_account_verification_unavailable`로 끝난다. 이렇게 끝난 세션(승인 라운드 0)은
+    `SESSION_CAP`에 세지 않고 `blocked_by_reason`에 따로 센다. 모델 권고 집계(`verdicts`)에도 넣지 않는다. 사용량(`usage_total`)에는 그 모델 호출을 센다.
+    모델 호출이 한 번씩 들어서 이런 세션 수에 따로 상한 `SESSION_BLOCKED_CAP`(기본 10)을 둔다. 닿으면 그 대상은 멈추고 `blocked_cap_hit`가 참이다(이상이 아니라 정상 종료, 종료 0).
+  - 그 밖 대기 사유는 `not_selected_by_reason`에 들어간다.
+- 세션은 하나씩 끝까지 본다. 분석 준비(새 검토)마다 다음을 따른다.
+  - `plan_round`: 라운드 계획 → 승인을 되풀이한다. `SESSION_MAX_ROUNDS`(기본 3, 제품 `JINDO_SELECTED_VERIFY_MAX_ROUNDS`와 같게)번 승인한 뒤 또 물으면 취소한다(`round_guard`).
+  - `await_operator`(업무 질문): 답을 꾸미지 않고 취소한다(`operator_question`, 운영자 질문에서 멈춤).
+  - 계획 거절(예산 등): 사유를 적고 취소한다.
+- 끝나면 `latest.verdict`와 `session.final_verdict` 요약, 사용량(`usage`)을 남긴다. `model_supported`·`model_refuted`는 모델 권고 표시다. E③ 확정이 아니다.
+- 한 번 기다리는 시한은 `SESSION_WAIT_SECONDS`(기본 900)다. 송신 전 상태에서 넘기면 닫고 다음 후보로 간다. 송신 단계(승인 뒤)에서 넘기면 결과 불명일 수 있어 더 열지 않는다.
+  생성 응답이 불명확하거나 취소 완료를 확인하지 못해도 더 열지 않는다. 이상(목록 못 읽음·시한 초과·예상 밖 거절)이 하나라도 있으면 종료 9다.
+- 결과: `<폴더>/sessions.json`(후보별 행·요약)과 단계별 원래 응답(0600)이다. 표준 출력과 요약에는 값(경로·질의·digest·응답 원문·토큰 수)을 안 찍는다. 토큰 수는 보호된 원래 응답에만 남는다.
+
 ## 5-1. 원본(B) 회차 — 원본 대 우리 비교
 
 원본 ARTEX(B)를 같은 대상·같은 모델로 한 번 돌려 우리 쪽(체인) 숫자와 나란히 본다. 공식 회차 절차(`docs/evaluation/official-run.md` 4절)를
@@ -254,6 +282,7 @@ bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장�
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g)·인증 없이 열림(a~e·f'·g·h) 규칙, 조건 하나만 깨져도 의심(13)
 python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음
+python3 -I -B tests/session_candidates_test.py # B2 재현 층 세션(가짜 제품 API): 선택 검증 대기 후보만·id 순서·받은 것만 상한·거절 사유별 집계, 계정 붙은 원본(2xx → completed·insufficient)은 상한에서 빼고 따로 둔 상한에 닿으면 멈춤, 계획·승인 반복, 업무 질문·라운드 상한·계획 거절이면 취소, 시한 초과(송신 전이면 닫고 넘어감·송신 단계면 멈춤), 출력에 값 없음
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
