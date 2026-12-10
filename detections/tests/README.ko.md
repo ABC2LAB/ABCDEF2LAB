@@ -340,8 +340,8 @@ RESULT: PASS
 
 ## 지표 근거(source-of-truth): [`indicators/`](indicators/)
 
-[`indicators/run.sh`](indicators/run.sh) 는 위 세 테스트가 하지 못하는 한 가지를 증명합니다. 각 규칙이
-고정한 지표가 여전히 ARTEX 자신의 소스가 실제로 내보내는 문자열인지입니다. Sigma 테스트는 지표가
+[`indicators/run.sh`](indicators/run.sh) 는 위 세 테스트가 하지 못하는 한 가지를 확인합니다. 각 규칙이
+고정한 현재 지표는 ARTEX 소스에, 과거 지표는 출처 기록에 남아 있는지입니다. Sigma 테스트는 지표가
 규칙→질의 *컴파일*을 거쳐 살아남음을 증명하고, ATT&CK 테스트는 레이어가 규칙 태그와 일치함을
 증명하며, Suricata 테스트는 네트워크 규칙이 생성한 캡처에서 *발화*함을 증명합니다. 어느 것도 지표가
 유래했다고 주장하는 소스 파일을 되짚어 보지는 않습니다. 이들이 모두 놓치는 부패는, 프로버 User-Agent
@@ -349,9 +349,10 @@ RESULT: PASS
 컴파일되고, 레이어는 여전히 일치하고, pcap 테스트도 여전히 발화합니다. 그런데 배포된 규칙은 실제
 ARTEX 트래픽에 조용히 매칭을 멈춥니다. 각 지표에 대해 양방향으로 단언합니다:
 
-- **소스가 여전히 내보냄**: 값이 그것을 만들어 내는 상류 소스 파일에 존재합니다(`enrich/enrich.go`
-  의 `artex-enrich/1.0`, `selfupdate/` 의 `artex-selfupdate`, `guard/guard.go` 의 가드 마커). 값이
-  없다는 것은 규칙이 아직 따라잡지 못한 상류 변경을 뜻합니다.
+- **현재 소스·과거 출처**: 현재 지표 값은 소스 파일에 존재합니다(`enrich/enrich.go`의
+  `artex-enrich/1.0`, `guard/guard.go`의 영어 가드 마커). 과거 지표 `artex-selfupdate`와 중국어 가드
+  마커는 `detections/indicators/`의 출처 기록에 존재합니다. 현재 소스의 값이 바뀌거나 과거 출처 기록이
+  사라지면 시험이 실패합니다.
 - **규칙이 여전히 고정함**: 값이 그것을 기반으로 세운 규칙에 존재하므로, 규칙 편집이 지표를 소스에서
   조용히 떼어 놓을 수 없습니다. Suricata 규칙은 `startswith` 접두어로 확인하는데, 이는 그 규칙이
   실제로 와이어를 매칭하는 방식과 같습니다.

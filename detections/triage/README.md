@@ -35,7 +35,8 @@ carries the same honest caveat as the matching Sigma rule or indicator row.
   ([`traffic/traffic.go`](../../traffic/traffic.go); the data directory default is `data/` next to the binary).
   The CA is the trust anchor of an adversary-in-the-middle traffic recorder (ATT&CK T1557).
 - **Log markers** — the enrichment prober UA `artex-enrich/1.0` ([`enrich/enrich.go`](../../enrich/enrich.go)),
-  the self-update egress UA `artex-selfupdate` ([`selfupdate/github.go`](../../selfupdate/github.go)), and
+  the historical self-update egress UA `artex-selfupdate` of upstream ARTEX and earlier builds
+  ([historical provenance](../indicators/legacy_selfupdate_user_agent.md)), and
   current and historical platform-control markers ([current emitter](../../guard/guard.go),
   [historical provenance](../indicators/legacy_guard_marker.md)) in the log file(s) you point it at.
   Current audit rows store display reasons separately and need not contain either marker. Rotated logs compressed as
