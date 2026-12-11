@@ -20,9 +20,11 @@ import (
 var ErrCandidateFinalVerdict = errors.New("candidate final verdict invalid")
 
 const (
-	candidateFinalMaxTokens     = 2048
-	candidateFinalEvidenceBytes = 12 << 10
-	candidateFinalPromptBytes   = 48 << 10
+	// candidateContextCheckMaxTokens는 출력을 해석하기 전에 같은 문맥으로 요청을 다시 만들어 검사만 할 때 넘기는 자리값이다
+	// (그 요청은 보내지 않는다). 실제 호출의 출력 상한은 설치 프로필 값이다.
+	candidateContextCheckMaxTokens = 1
+	candidateFinalEvidenceBytes    = 12 << 10
+	candidateFinalPromptBytes      = 48 << 10
 )
 
 var candidateAccountRevision = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -130,7 +132,7 @@ func modelObservation(row candidateverify.StoredObservationV2, withEvidence ...b
 }
 
 func BuildCandidateFinalRequest(c CandidateAssessmentContext, maxTokens int) (llm.CompletionRequest, error) {
-	if maxTokens <= 0 || maxTokens > candidateFinalMaxTokens || c.Original.RequestID <= 0 || len(c.Followup) < 1 || len(c.Followup) > 3 ||
+	if maxTokens <= 0 || c.Original.RequestID <= 0 || len(c.Followup) < 1 || len(c.Followup) > 3 ||
 		ownershipIDORCandidate(c.Original.Candidate) {
 		return llm.CompletionRequest{}, ErrCandidateFinalVerdict
 	}
@@ -210,7 +212,7 @@ func ParseCandidateFinalVerdict(raw []byte, c CandidateAssessmentContext) (Candi
 	if len(raw) == 0 || len(raw) > 16<<10 || !utf8.Valid(raw) {
 		return out, ErrCandidateFinalVerdict
 	}
-	if _, err := BuildCandidateFinalRequest(c, candidateFinalMaxTokens); err != nil {
+	if _, err := BuildCandidateFinalRequest(c, candidateContextCheckMaxTokens); err != nil {
 		return out, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -340,7 +342,9 @@ func (m *SelectedCandidateModel) Assess(ctx context.Context, selected CandidateA
 	if m == nil || m.provider == nil || m.budget == nil || admit == nil || ctx == nil || ctx.Err() != nil {
 		return CandidateFinalVerdict{}, ErrCandidateModelUnavailable
 	}
-	request, err := BuildCandidateFinalRequest(selected, min(m.config.MaxTokens, 2048))
+	// 출력 상한은 본 흐름(Planner·Worker)과 같은 설치 프로필 값이다(만들 때 예산 checkConfig가 0보다 크고 호출당 상한 안인지
+	// 봄). 따로 낮춘 값이면 추론 모델이 답 글 없이 끝나 호출이 실패한다(12/11 B2 다시 돌리기 세션 호출, 감독 D-56).
+	request, err := BuildCandidateFinalRequest(selected, m.config.MaxTokens)
 	if err != nil {
 		return CandidateFinalVerdict{}, err
 	}

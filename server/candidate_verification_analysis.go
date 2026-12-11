@@ -93,8 +93,10 @@ func marshalCandidateAnalysisInput(input *candidateAnalysisInput, limit int) ([]
 // the verified stored context. It does not call a model or a target. The
 // provider's installation budget still checks the serialized request before
 // any actual model transport.
+//
+// maxTokens는 설치 프로필 값이다. 호출당 출력 상한은 모델 예산(checkConfig·reserve)이 지킨다.
 func BuildCandidateAnalysisRequest(c CandidateSelectedContext, maxTokens int) (llm.CompletionRequest, error) {
-	if maxTokens <= 0 || maxTokens > 2048 || c.RequestID <= 0 || c.TaskID <= 0 || c.Candidate.ID <= 0 || c.Candidate.TaskID != c.TaskID ||
+	if maxTokens <= 0 || c.RequestID <= 0 || c.TaskID <= 0 || c.Candidate.ID <= 0 || c.Candidate.TaskID != c.TaskID ||
 		c.Candidate.Validate() != nil || c.RunRef != c.Candidate.RunRef || len(c.Observations) > candidateverify.MaxStoredObservationsV2 {
 		return llm.CompletionRequest{}, ErrCandidateAnalysis
 	}
@@ -160,7 +162,7 @@ func ParseCandidateAnalysisProposal(raw []byte, c CandidateSelectedContext) (Can
 	if len(raw) == 0 || len(raw) > 16<<10 || !utf8.Valid(raw) {
 		return out, ErrCandidateAnalysis
 	}
-	if _, err := BuildCandidateAnalysisRequest(c, 2048); err != nil {
+	if _, err := BuildCandidateAnalysisRequest(c, candidateContextCheckMaxTokens); err != nil {
 		return out, ErrCandidateAnalysis
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))

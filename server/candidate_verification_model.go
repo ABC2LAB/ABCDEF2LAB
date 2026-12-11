@@ -98,7 +98,8 @@ func (m *SelectedCandidateModel) Analyze(ctx context.Context, selected Candidate
 	if m == nil || m.provider == nil || m.budget == nil || admit == nil || ctx == nil || ctx.Err() != nil {
 		return CandidateAnalysisProposal{}, ErrCandidateModelUnavailable
 	}
-	request, err := BuildCandidateAnalysisRequest(selected, min(m.config.MaxTokens, 2048))
+	// 출력 상한은 본 흐름과 같은 설치 프로필 값이다(Assess와 같은 까닭, 감독 D-56).
+	request, err := BuildCandidateAnalysisRequest(selected, m.config.MaxTokens)
 	if err != nil {
 		return CandidateAnalysisProposal{}, err
 	}
