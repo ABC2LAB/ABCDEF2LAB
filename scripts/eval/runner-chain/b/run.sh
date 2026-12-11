@@ -52,7 +52,10 @@ echo "session=$SESSION run_sh_sha256=$(sha256sum "$0" | cut -c1-64)"
 # 세션 폴더에 run-meta.json(민준 12/10): 짝인 O 커밋의 'O만 가진 자원'(공개 JWT 비밀 목록 등)을 적되 side B·o_only_resources_in_run
 # false라 이 회차(B)엔 없다는 게 보인다. official_session은 있는 세션 폴더를 그대로 쓴다(세션 기록 파일이 있을 때만 거절).
 OURS=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["ours"])' "$S/current.json")
-mkdir -p -m 0700 "$SESSION" && python3 -I "$G/run_meta.py" "$SESSION" "$OURS" compare --side B \
+# D2(감독 D-29): 준비 때 작업 글에 선언 정책 문장을 붙였으면(declared-policy.json in_task) run-meta에도 표시한다. 파일이 없으면(옛 준비) 안 붙인 것.
+DPFLAG=(); python3 -I -c 'import json,sys;sys.exit(0 if json.load(open(sys.argv[1])).get("in_task") is True else 1)' "$S/declared-policy.json" 2>/dev/null \
+  && DPFLAG=(--declared-policy-in-task)
+mkdir -p -m 0700 "$SESSION" && python3 -I "$G/run_meta.py" "$SESSION" "$OURS" compare --side B "${DPFLAG[@]}" \
   || { echo "run_meta_failed — 시작 안 함"; exit 2; }
 # 끝나면(정상·SIGINT·SIGTERM 모두) 비밀 파일을 지우고, 메모리 기록을 끝내고, 남은 러너 프로세스 수를 적는다
 cleanup() {

@@ -4,6 +4,7 @@
 # 사용: b/prepare.sh <커밋> [대상 ...]        (대상 기본: vampi crapi nodegoat)
 # 환경(선택): B_DATE(YYYYMMDD, 같은 날 두 번째 준비 때) · B_MODEL(기본 qwen/qwen4-35b-a3b) · B_REQUESTS(800) · B_SECONDS(3600)
 #   · B_BASELINE_SHA(원본 엔진 커밋, 기본 docs/evaluation/preflight.md의 pins.baseline_source_sha)
+#   · B_DECLARED_POLICY(on|off, 기본 off — on이면 작업 글 끝에 O 선언과 같은 소유자 전용 조회 틀 문장, D2·감독 D-29: D 회차에서만 켠다)
 #   · JINDO_B_VOCABULARY(평가자가 검토한 분류 매핑, 기본 $JINDO_SECRETS/eval/vocabulary.json)
 # 입력(저장소 밖): $JINDO_SECRETS/b-accounts/{vampi,crapi}.json·nodegoat-accounts.json(b/targets.json), 대상 이미지(b/images.json).
 # 만드는 것: $JINDO_RUNS/b/b-<날짜>/{fill.json, image-ids.txt, tool-surface.json, manifest-template.json, vocabulary.json,
@@ -82,7 +83,7 @@ for t in $TARGETS; do
   echo "== $t" | tee -a "$LOG"
   python3 -I -B "$B/config.py" --tree "$T" --fill "$SESSION/fill.json" --image-ids "$SESSION/image-ids.txt" --secrets "$JINDO_SECRETS" \
     --target "$t" --out "$SESSION/$t" --model "$MODEL" \
-    --request-budget "${B_REQUESTS:-800}" --time-budget-seconds "${B_SECONDS:-3600}" | cut -c1-900 | tee -a "$LOG"
+    --request-budget "${B_REQUESTS:-800}" --time-budget-seconds "${B_SECONDS:-3600}" --declared-policy "${B_DECLARED_POLICY:-off}" | cut -c1-900 | tee -a "$LOG"
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "config_failed:$t"; exit 3; }
   printf '{\n "ours": "%s",\n "base": "%s",\n "tree": "%s",\n "session": "%s",\n "target": "%s",\n "model": "%s"\n}\n' \
     "$OURS" "$BASE" "$T" "$SESSION/$t" "$t" "$MODEL" > "$SESSION/$t/current.json"
