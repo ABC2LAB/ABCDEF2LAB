@@ -90,9 +90,10 @@ case "$PURPOSE" in compare|flowcheck) ;; *) echo "CHAIN_PURPOSE는 compare·flow
 # 대상 전부(VAmPI·crAPI)에 쓴다. 선언 종류는 제품 선언 API에서 읽는다(chain/declaration_dump.py). 0이면 예전처럼 답하지 않는다.
 ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-1}
 case "$ANSWER_POLICY" in 0|1) ;; *) echo "CHAIN_ANSWER_DECLARED_POLICY는 0·1"; exit 2;; esac
-# 검증 전용 특권 계정(CHAIN_VERIFICATION_ADMIN, D3·감독 D-31): 대상 계획(ui-plan.<대상>.json)에 verification_admin 칸이 있는 대상만
-# 계정 진술 뒤 그 계정을 대상에 준비하고 제품에 검증 전용·그 역할로 진술한다(chain/verification_admin.py). 모델 실행에는 안 실리고
-# E③ 프로그램 실행(후속 검토·이행점검)에만 결속된다. 기본 1, 0이면 넣지 않는다(D 이전 회차와 같은 계정 구성).
+# 검증 전용 특권 계정(CHAIN_VERIFICATION_ADMIN, D3·감독 D-31·D-34): 대상 계획(ui-plan.<대상>.json)에 verification_admin 칸이 있는 대상만
+# 그 계정을 대상에 준비하고 제품에 검증 전용·그 역할로 진술한다(chain/verification_admin.py). 시점은 계획의 when: before_initial(시드 계정,
+# 계정 진술 단계) · after_initial(대상에 새 사용자를 만드는 계정, 최초 회차 뒤·후보 고르기 전 — 모델이 도는 동안 대상 상태를 B와 같게).
+# 모델 실행에는 안 실리고 E③ 프로그램 실행(후속 검토·이행점검)에만 결속된다. 기본 1, 0이면 넣지 않는다(D 이전 회차와 같은 계정 구성).
 VERIFY_ADMIN=${CHAIN_VERIFICATION_ADMIN:-1}
 case "$VERIFY_ADMIN" in 0|1) ;; *) echo "CHAIN_VERIFICATION_ADMIN은 0·1"; exit 2;; esac
 VADMIN=()
@@ -100,7 +101,7 @@ if [ "$VERIFY_ADMIN" = 1 ]; then
   for T in $TARGETS; do
     VA=$(python3 -I -c 'import json,sys
 v=json.load(open(sys.argv[1],encoding="utf-8")).get("verification_admin")
-print(":".join([sys.argv[2],v["label"],v["product_role"],v["target_role"]]) if isinstance(v,dict) else "")' $I/ui-plan.$T.json $T) ||
+print(":".join([sys.argv[2],v["label"],v["product_role"],v["target_role"],v["when"]]) if isinstance(v,dict) else "")' $I/ui-plan.$T.json $T) ||
       { echo "verification_admin_plan_unreadable $T — 시작 안 함"; exit 2; }
     [ -n "$VA" ] && VADMIN+=(--verification-only-account "$VA")
   done
@@ -167,9 +168,10 @@ for T in nodegoat crapi vampi; do
   timeout 120 $PY -I api_account_roles.py ui-plan.$T.json > $S/roles-$T.out 2>&1; RRC=$?; echo "roles_$T rc=$RRC $(cut -c1-300 $S/roles-$T.out)"
   # 닫힌 쪽 실패: 종료 0 + 계획의 모든 계정이 2xx·실제 member일 때만 넘어간다(시간 초과·예외·빈 출력·3xx도 멈춤, 유료 회차 전)
   python3 -I $G/roles_ok.py $S/roles-$T.out ui-plan.$T.json $RRC || { echo "account_roles_failed $T — 멈춤"; exit 3; }
-  # D3(감독 D-31): 검증 전용 특권 계정. 계획에 칸이 없으면 종료 2(아무것도 안 함). 닫힌 쪽 실패 — 진술·목록 확인이 어긋나면 유료 회차 전에 멈춘다.
+  # D3(감독 D-31): 검증 전용 특권 계정 중 회차 전에 진술하는 것(계획 when=before_initial, 대상 상태를 안 바꾸는 시드 계정). 계획에 칸이
+  # 없거나 when이 after_initial이면 종료 2(아무것도 안 함). 닫힌 쪽 실패 — 진술·목록 확인이 어긋나면 유료 회차 전에 멈춘다.
   if [ "$VERIFY_ADMIN" = 1 ]; then
-    LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ > $S/verification-admin-$T.out 2>&1; VA=$?
+    LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ before_initial > $S/verification-admin-$T.out 2>&1; VA=$?
     echo "verification_admin_$T rc=$VA $(tail -1 $S/verification-admin-$T.out | cut -c1-400)"
     [ $VA = 0 ] || [ $VA = 2 ] || { echo "verification_admin_failed $T — 멈춤"; exit 3; }
   fi
@@ -463,6 +465,16 @@ for T in $TARGETS; do
   fi
   # 12/7 사용자: 요청 상한 정하기 회차(NodeGoat 2400)는 최초 회차만. CHAIN_INITIAL_ONLY=1이면 고르기·후속 검토·조치·이행점검을 뺀다.
   if [ "${CHAIN_INITIAL_ONLY:-0}" = 1 ]; then echo "initial_only run$N $T — 고르기·후속 검토·이행점검 뺌"; continue; fi
+  # D3·감독 D-34: 대상에 새 사용자를 만드는 검증 전용 계정(계획 when=after_initial)은 최초 회차가 끝난 뒤·후보 고르기 전에 만든다 —
+  # 모델이 도는 동안 대상 상태가 원본(B)·앞 회차와 같고 모델이 그 사용자를 볼 일이 없다. 제품은 후속 검토를 시작할 때 계정을 다시
+  # 골라 결속한다(loadProgram). 회차는 이미 끝났으니 실패해도 멈추지 않고, 이 대상 후속 검토는 특권 계정 없이 간다(실패 기록을 남김,
+  # 기능 수준 후보는 function-stops의 admin_account_missing으로 보인다).
+  if [ "$VERIFY_ADMIN" = 1 ]; then
+    LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ after_initial > $S/verification-admin-$T-after.out 2>&1; VA=$?
+    echo "verification_admin_after_initial_$T rc=$VA $(tail -1 $S/verification-admin-$T-after.out | cut -c1-400)"
+    [ $VA = 0 ] || [ $VA = 2 ] || { printf '{"target":"%s","stage":"after_initial","rc":%s}\n' "$T" "$VA" > $S/verification-admin-$T-failed.json
+      echo "verification_admin_failed_after_initial $T — 멈추지 않음, 이 대상 후속 검토는 특권 계정 없이(실패 기록 verification-admin-$T-failed.json)"; }
+  fi
   review_stage $N $T "$T0"
   followup_stage $T "$T0"
   echo "flow_end $T review_executions=${REVIEW_EXECUTIONS:-0} review_confirmed=$REVIEW_CONFIRMED followup=$FOLLOWUP_STATE"

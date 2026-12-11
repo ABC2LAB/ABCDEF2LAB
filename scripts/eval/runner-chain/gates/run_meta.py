@@ -10,10 +10,11 @@ B 작업 글의 선언 정책 문장(--declared-policy-in-task, D2): 원본(B) �
 표시. B 회차(--side B)만 받는다.
 같은 선언 정책을 받는 경로(감독 D-29·민준 확인, 평가 프로토콜 §2 '선언된 차이'): O는 정책 질문 답으로 받아 E③ 확인(후속 검토)에 쓰고
 모델은 보지 않는다. B는 선언 정책 문장을 켠 회차에 같은 내용을 작업 글로 미리 받아 모델이 읽는다. declaration_in_model_input·declaration_use 칸.
-검증 전용 특권 계정(--verification-only-account <대상>:<라벨>:<제품 역할>:<대상 쪽 역할>, D3·감독 D-31, 대상마다 하나): O 회차가
-E③ 프로그램 실행에만 쓰는 계정. 대상 쪽 역할 이름(예: 정비사)과 제품 역할 진술 값(admin)의 대응을 같이 남긴다. O 회차만 받는다.
+검증 전용 특권 계정(--verification-only-account <대상>:<라벨>:<제품 역할>:<대상 쪽 역할>:<시점>, D3·감독 D-31·D-34, 대상마다 하나): O 회차가
+E③ 프로그램 실행에만 쓰는 계정. 대상 쪽 역할 이름(예: 정비사)과 제품 역할 진술 값(admin)의 대응, 진술 시점(before_initial = 최초 회차
+전, 대상 상태를 안 바꾸는 시드 계정 · after_initial = 최초 회차 뒤·후보 고르기 전에 대상에 새로 만듦)을 같이 남긴다. O 회차만 받는다.
 사용: run_meta.py <결과 폴더> <빌드 커밋> <목적: compare|flowcheck|synth|other> [--side O|B] [--declared-policy-answer]
-      [--declared-policy-in-task] [--verification-only-account <대상>:<라벨>:<제품 역할>:<대상 쪽 역할> ...] [검사 결과 JSONL 파일 ...]"""
+      [--declared-policy-in-task] [--verification-only-account <대상>:<라벨>:<제품 역할>:<대상 쪽 역할>:<시점> ...] [검사 결과 JSONL 파일 ...]"""
 import datetime
 import getpass
 import json
@@ -56,14 +57,14 @@ verification_only_accounts = []
 while "--verification-only-account" in rest:
     i = rest.index("--verification-only-account")
     parts = rest[i + 1].split(":") if i + 1 < len(rest) else []
-    if len(parts) != 4 or not all(re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", p) for p in parts):
-        raise SystemExit("--verification-only-account는 <대상>:<라벨>:<제품 역할>:<대상 쪽 역할>")
+    if len(parts) != 5 or not all(re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", p) for p in parts) or parts[4] not in ("before_initial", "after_initial"):
+        raise SystemExit("--verification-only-account는 <대상>:<라벨>:<제품 역할>:<대상 쪽 역할>:<before_initial|after_initial>")
     if side != "O":
         raise SystemExit("--verification-only-account는 O 회차에서만(B에는 E③가 없다)")
     if any(a["target"] == parts[0] for a in verification_only_accounts):
         raise SystemExit("--verification-only-account는 대상마다 하나")
     verification_only_accounts.append({"target": parts[0], "label": parts[1], "product_role": parts[2], "target_role": parts[3],
-                                       "model_input": False, "use": "e3_program_runs"})
+                                       "declared": parts[4], "model_input": False, "use": "e3_program_runs"})
     del rest[i:i + 2]
 # 감독 D-29: 선언이 모델 입력에 들어가는지와 어디에 쓰이는지(평가 프로토콜 §2 '선언된 차이').
 if side == "O":

@@ -6,7 +6,11 @@
 (접근통제 후속 검토·이행점검)에만 결속된다(docs/contracts/multi-account-authorization.md §2-2). 그래서 O 모델 입력은 그대로다.
 
 무엇을 쓸지는 대상 계획(ui-plan.<대상>.json)의 verification_admin 칸이 정한다. 계정 값·대상 쪽 역할 이름·대상 경로는 대본에 두지 않는다.
-  label·product_role(제품 역할 진술 값)·target_role(대상 쪽 역할 이름, run-meta·기록용)·source
+  label·product_role(제품 역할 진술 값)·target_role(대상 쪽 역할 이름, run-meta·기록용)·when·source
+  when = before_initial: 최초 회차 전(계정 진술 단계)에 진술한다 — 대상에 이미 있는 시드 계정처럼 대상 상태를 바꾸지 않는 계정.
+         after_initial:  최초 회차가 끝난 뒤·후보 고르기 전에 만든다(감독 D-34) — 대상에 새 사용자를 만드는 계정. 그래야 모델이 도는
+                         동안 대상 상태가 원본(B)·앞 회차와 같고, 모델이 대상 응답으로 그 사용자를 볼 일이 없다. 제품은 후속 검토를
+                         시작할 때 계정을 다시 골라 결속하므로(loadProgram·programRunAccounts) 회차 뒤 진술도 후속 검토에 들어간다.
   source.kind = container_register: 대상 컨테이너 안에서 가입 요청으로 새 사용자를 만든다(긴 무작위 비밀번호, rh_accounts.py와 같은 길).
                 가입 본문에 extra_body를 더하고, role_check가 있으면 컨테이너 안 목록 응답에서 그 사용자의 역할 칸이 참인지 본다.
                 만든 자격은 로그인 파일에 '검증 전용 계정 …' 줄로 남긴다(시험 계정 줄과 머리말이 달라 시험 계정을 읽는 대본은 안 읽는다).
@@ -16,8 +20,8 @@
 끝에 계정 목록을 다시 읽어 닫힌 쪽으로 본다: 이 계정이 자격 있음·검증 전용·그 역할이고, 모델 실행에 실릴 계정(자격 있고 검증 전용
 아님)이 계획의 시험 계정과 정확히 같아야 한다.
 값(아이디·비밀번호·토큰)은 출력하지 않는다.
-사용(LOGIN_TXT=로그인 파일, PRODUCT_PORT 기본 48787): verification_admin.py <ui-plan.json> <compose 프로젝트 이름>
-종료: 0 진술까지 끝 · 2 계획에 verification_admin이 없음(아무것도 안 함) · 3 멈춤(이유는 출력 reason)"""
+사용(LOGIN_TXT=로그인 파일, PRODUCT_PORT 기본 48787): verification_admin.py <ui-plan.json> <compose 프로젝트 이름> <before_initial|after_initial>
+종료: 0 진술까지 끝 · 2 계획에 verification_admin이 없거나 계획의 when이 이 시점이 아님(아무것도 안 함) · 3 멈춤(이유는 출력 reason)"""
 import json
 import os
 import re
@@ -34,6 +38,7 @@ from target_origin import matching_targets, origin_key  # noqa: E402 대상 orig
 
 PASSWORD_LENGTH = 24  # rh_accounts.py와 같은 길이·글자(영문·숫자)
 LABEL = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
+WHEN = ("before_initial", "after_initial")
 # 컨테이너 안에서 도는 요청 하나. 본문은 표준 입력, 출력은 상태 코드와 'exists'|'ok' 또는 그 사용자의 역할 칸 참/거짓뿐이다.
 _IN_CONTAINER = ("import json,sys,urllib.request,urllib.error\n"
                  "mode,base,path=sys.argv[1:4]; b=sys.stdin.read().encode() or None\n"
@@ -69,6 +74,8 @@ def _entry(plan):
             raise Stop(f"plan_{k}_missing")
     if not LABEL.match(v["label"]) or v["label"] in (plan.get("accounts") or []):
         raise Stop("plan_label_invalid")
+    if v.get("when") not in WHEN:
+        raise Stop("plan_when_invalid")
     return v
 
 
@@ -186,8 +193,10 @@ def keep_login_line(label, cred, login_txt):
         f.write(f"검증 전용 계정 {label}: 아이디 {cred['username']} / 비밀번호 {cred['password']}\n")
 
 
-def run(plan, project, call=api, docker=docker_exec, tok=None, secrets_dir=None, login_txt=None):
-    """(종료 코드, 출력 사전). 출력에는 값이 없다."""
+def run(plan, project, when=None, call=api, docker=docker_exec, tok=None, secrets_dir=None, login_txt=None):
+    """(종료 코드, 출력 사전). 출력에는 값이 없다. when을 주면 계획의 when이 그 시점일 때만 한다(아니면 2, 아무것도 안 함)."""
+    if when is not None and when not in WHEN:
+        return 3, {"verification_admin_ok": False, "reason": "stage_invalid"}
     try:
         entry = _entry(plan)
     except Stop as e:
@@ -195,7 +204,9 @@ def run(plan, project, call=api, docker=docker_exec, tok=None, secrets_dir=None,
     if entry is None:
         return 2, {"verification_admin_ok": False, "reason": "plan_has_no_verification_admin"}
     head = {"label": entry["label"], "product_role": entry["product_role"], "target_role": entry["target_role"],
-            "source": entry["source"].get("kind")}
+            "when": entry["when"], "source": entry["source"].get("kind")}
+    if when is not None and entry["when"] != when:
+        return 2, {"verification_admin_ok": False, **head, "reason": f"plan_stage_is_{entry['when']}"}
     if not isinstance(plan.get("accounts"), list) or not plan["accounts"]:
         return 3, {"verification_admin_ok": False, **head, "reason": "plan_accounts_invalid"}
     try:
@@ -220,15 +231,15 @@ def run(plan, project, call=api, docker=docker_exec, tok=None, secrets_dir=None,
 
 
 def main(argv):
-    if len(argv) != 3:
-        print("사용: verification_admin.py <ui-plan.json> <compose 프로젝트 이름>")
+    if len(argv) != 4 or argv[3] not in WHEN:
+        print("사용: verification_admin.py <ui-plan.json> <compose 프로젝트 이름> <before_initial|after_initial>")
         return 1
     try:
         plan = json.load(open(argv[1], encoding="utf-8"))
     except (OSError, ValueError):
         out(verification_admin_ok=False, reason="plan_unreadable")
         return 3
-    rc, doc = run(plan if isinstance(plan, dict) else {}, argv[2])
+    rc, doc = run(plan if isinstance(plan, dict) else {}, argv[2], when=argv[3])
     out(**doc)
     return rc
 

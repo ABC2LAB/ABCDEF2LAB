@@ -116,12 +116,12 @@ def login_file():
     return p
 
 
-def run(target, api=None, docker=None, sdir=None, login=None, plan=None):
+def run(target, api=None, docker=None, sdir=None, login=None, plan=None, when=None):
     plan = plan or PLANS[target]
     api = api or Api(plan)
     docker = docker or Docker()
     login = login or login_file()
-    rc, doc = va.run(plan, "proj", call=api, docker=docker, tok="tok", secrets_dir=sdir or secrets_dir(), login_txt=login)
+    rc, doc = va.run(plan, "proj", when=when, call=api, docker=docker, tok="tok", secrets_dir=sdir or secrets_dir(), login_txt=login)
     return rc, doc, api, docker, login
 
 
@@ -233,27 +233,53 @@ for name, mutate, reason in (("label missing", lambda v: v.pop("label"), "plan_l
                              ("label bad chars", lambda v: v.update(label="Bad-Label"), "plan_label_invalid"),
                              ("target_role empty", lambda v: v.update(target_role=""), "plan_target_role_missing"),
                              ("source kind unknown", lambda v: v["source"].update(kind="http"), "source_kind_unknown"),
-                             ("source not object", lambda v: v.update(source="x"), "plan_entry_invalid")):
+                             ("source not object", lambda v: v.update(source="x"), "plan_entry_invalid"),
+                             ("when missing", lambda v: v.pop("when"), "plan_when_invalid"),
+                             ("when unknown", lambda v: v.update(when="during_run"), "plan_when_invalid")):
     plan = copy.deepcopy(PLANS["vampi"])
     mutate(plan["verification_admin"])
     rc, doc, _, _, _ = run("vampi", plan=plan)
     check(f"plan stop: {name} → 3 {reason}", rc == 3 and doc["reason"] == reason, (rc, doc))
 
-# 체인 연결(정적): 역할 진술 검사 뒤 대상마다 돌고 0·2가 아니면 멈춤, run-meta에 계획의 대응을 넘김, 끄는 설정(기본 1)
+# 시점(감독 D-34): 계획의 when과 다른 시점이면 2, 아무것도 안 함. VAmPI(새 사용자)는 after_initial, crAPI(시드)는 before_initial.
+check("plans: vampi after_initial, crapi before_initial",
+      [PLANS[t]["verification_admin"]["when"] for t in ("vampi", "crapi")] == ["after_initial", "before_initial"])
+for target, when in (("vampi", "before_initial"), ("crapi", "after_initial")):
+    rc, doc, api, docker, login = run(target, when=when)
+    check(f"{target} at {when} → 2, nothing called", rc == 2 and doc["reason"] == f"plan_stage_is_{PLANS[target]['verification_admin']['when']}"
+          and not api.calls and not docker.calls and "검증 전용" not in open(login, encoding="utf-8").read(), (rc, doc))
+for target in ("vampi", "crapi"):
+    when = PLANS[target]["verification_admin"]["when"]
+    rc, doc, api, _, _ = run(target, when=when)
+    check(f"{target} at its own stage {when} → 0", rc == 0 and doc["when"] == when and any("/accounts" in c[1] for c in api.calls), (rc, doc))
+rc, doc, api, docker, _ = run("vampi", when="during_run")
+check("unknown stage → 3 before any call", rc == 3 and doc["reason"] == "stage_invalid" and not api.calls and not docker.calls, (rc, doc))
+
+# 체인 연결(정적): 회차 전 진술(before_initial)은 역할 진술 검사 뒤 대상마다, 0·2가 아니면 유료 회차 전에 멈춤.
+# 회차 뒤 생성(after_initial)은 최초 회차·안전 검사·최초 회차만 모드 뒤, 후보 고르기(review_stage) 앞 — 실패해도 멈추지 않고 기록.
 chain = open(os.path.join(H, "chain", "real_multi3.sh"), encoding="utf-8").read()
 loop = chain[chain.index("for T in nodegoat crapi vampi; do"):]
-check("chain runs verification_admin after roles_ok, stops unless 0 or 2",
-      loop.index("$G/roles_ok.py") < loop.index("$RR/verification_admin.py ui-plan.$T.json $PROJ")
+check("chain runs before_initial stage after roles_ok, stops unless 0 or 2",
+      loop.index("$G/roles_ok.py") < loop.index("$RR/verification_admin.py ui-plan.$T.json $PROJ before_initial")
       and '[ $VA = 0 ] || [ $VA = 2 ] || { echo "verification_admin_failed $T — 멈춤"; exit 3; }' in loop
       and loop.index("$RR/verification_admin.py") < loop.index("done"))
-check("chain passes plan mapping to run-meta, default on",
+main = chain[chain.index("  run_one $N $T initial"):]
+after = main.index("$RR/verification_admin.py ui-plan.$T.json $PROJ after_initial")
+check("chain runs after_initial stage after the initial run, before candidate selection",
+      main.index("safety_check.py") < after and main.index('CHAIN_INITIAL_ONLY:-0}" = 1') < after and after < main.index('review_stage $N $T "$T0"')
+      and "$PROJ after_initial" not in chain[:chain.index("  run_one $N $T initial")])
+block = main[after:main.index('review_stage $N $T "$T0"')]
+check("after_initial failure records and continues (no exit)", "exit" not in block and "verification-admin-$T-failed.json" in block)
+check("chain passes plan mapping with stage to run-meta, default on",
       "VERIFY_ADMIN=${CHAIN_VERIFICATION_ADMIN:-1}" in chain and 'VADMIN+=(--verification-only-account "$VA")' in chain
+      and 'v["target_role"],v["when"]' in chain
       and 'MFLAGS+=("${VADMIN[@]}")' in chain and chain.index('MFLAGS+=("${VADMIN[@]}")') < chain.index("$G/run_meta.py $S"))
 
 # 명령 줄: 인자가 모자라면 쓰는 법과 1
 import subprocess  # noqa: E402
-p = subprocess.run([sys.executable, "-I", "-B", os.path.join(H, "chain", "verification_admin.py"), "x"], capture_output=True, text=True, timeout=30)
-check("cli usage → 1", p.returncode == 1 and "Traceback" not in p.stderr and "verification_admin.py <ui-plan.json>" in p.stdout, p.stderr[-200:])
+for argv in (["x"], ["x", "proj"], ["x", "proj", "during_run"]):
+    p = subprocess.run([sys.executable, "-I", "-B", os.path.join(H, "chain", "verification_admin.py"), *argv], capture_output=True, text=True, timeout=30)
+    check(f"cli usage {argv} → 1", p.returncode == 1 and "Traceback" not in p.stderr and "<before_initial|after_initial>" in p.stdout, p.stderr[-200:])
 
 print("verification_admin_test: " + ("전부 통과" if not FAILS else f"실패 {len(FAILS)}"))
 sys.exit(1 if FAILS else 0)

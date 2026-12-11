@@ -43,6 +43,7 @@
   "label": "crapi_mechanic",
   "product_role": "admin",
   "target_role": "mechanic",
+  "when": "before_initial",
   "source": {
    "kind": "secret_file",
    "file": "crapi-verification-admin.json",
