@@ -40,6 +40,10 @@ func TestIDORSessionlessContrast(t *testing.T) {
 		{"304 is not a refusal", pair, []e2proxy.HTTPObservation{anon(http.StatusNotModified)}, false},
 		{"404 while the session got 200", pair, []e2proxy.HTTPObservation{anon(http.StatusNotFound)}, true},
 		{"404 while the session got 204", pair204, []e2proxy.HTTPObservation{anon(http.StatusNotFound)}, false},
+		// 404 짝의 '세션 200'은 등록 계정으로 귀속된 요청만 센다. 인증 헤더는 실었지만 계정 판이 없는 200(직접 가입한 계정·위조
+		// 토큰 등)은 시험 계정의 세션 응답이 아니다(감독 #1322 변이 G19).
+		{"404 while only an unattributed session got 200", pair204, []e2proxy.HTTPObservation{anon(http.StatusNotFound),
+			goalEvidenceWith(goalEvidenceObs("GET", book, ""), func(o *e2proxy.HTTPObservation) { o.RequestAuthContext = "authorization" })}, false},
 		{"204 pair, 401", pair204, []e2proxy.HTTPObservation{anon(http.StatusUnauthorized)}, true},
 		// 12/11 gemma4 VAmPI 모양: 세션 없이도 같은 200이면 공개 조회라 근거가 아니다.
 		{"public: 200 with no session", pair, []e2proxy.HTTPObservation{anon(http.StatusOK)}, false},
