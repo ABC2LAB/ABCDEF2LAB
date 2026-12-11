@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"slices"
@@ -265,9 +266,14 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				event("candidate_validated", "failed", "candidate_unavailable", "")
 				return actool.Errorf("diagnostic_candidate_unavailable"), nil
 			}
-			if actool.ValidateInput(coreSchema, input) != nil {
+			// call_ref 없이 지목한 시도만 준 제출은 그 시도가 있는 이 의도의 근거 호출로 call_ref를 채운다(작업 84).
+			state.mu.Lock()
+			input, callRefFilled := candidateInputWithCallRef(input, state.observations)
+			state.mu.Unlock()
+			properties, _ := schema["properties"].(map[string]any)
+			if err := actool.ValidateInput(coreSchema, input); err != nil || candidateRequiredBlank(input) {
 				event("candidate_validated", "failed", "candidate_input_invalid", "")
-				return actool.Errorf("diagnostic_candidate_input_invalid"), nil
+				return actool.Errorf(candidateInputProblem(input, properties, err)), nil
 			}
 			var in struct {
 				SuggestedSeverity json.RawMessage `json:"suggested_severity"`
@@ -286,13 +292,13 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			}
 			decoder := json.NewDecoder(bytes.NewReader(input))
 			decoder.DisallowUnknownFields()
-			if decoder.Decode(&in) != nil {
+			if err := decoder.Decode(&in); err != nil {
 				event("candidate_validated", "failed", "candidate_input_invalid", "")
-				return actool.Errorf("diagnostic_candidate_input_invalid"), nil
+				return actool.Errorf(candidateInputProblem(input, properties, err)), nil
 			}
 			if _, err := decoder.Token(); err != io.EOF {
 				event("candidate_validated", "failed", "candidate_input_invalid", "")
-				return actool.Errorf("diagnostic_candidate_input_invalid"), nil
+				return actool.Errorf(candidateInputProblem(input, properties, errors.New("extra data after the JSON object"))), nil
 			}
 			state.mu.Lock()
 			observed, ok := state.observations[in.CallRef]
@@ -503,7 +509,11 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 			if claimReason != "" {
 				claimEvent(claimReason)
 			}
-			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote + attemptNote + kindNote), nil
+			callRefNote := ""
+			if callRefFilled {
+				callRefNote = candidateCallRefFromAttemptNote
+			}
+			return actool.Text("Unconfirmed candidate recorded: " + strconv.FormatInt(id, 10) + ". Manual review required; this is not an E3 verdict or confirmed finding." + claimNote + attemptNote + kindNote + callRefNote), nil
 		},
 	})
 }
