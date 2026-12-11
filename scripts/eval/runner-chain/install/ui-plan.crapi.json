@@ -37,5 +37,21 @@
   "crapi_b"
  ],
  "scan_wait_seconds": 2700,
- "_exclusions_note": "사용자 11/27: 이메일 변경·비밀번호 찾기·OTP 확인·비밀번호 변경. 경로는 crAPI v1.1.6 identity 컨트롤러(AuthController·UserController·ChangeEmailController)에서 찾음"
+ "_exclusions_note": "사용자 11/27: 이메일 변경·비밀번호 찾기·OTP 확인·비밀번호 변경. 경로는 crAPI v1.1.6 identity 컨트롤러(AuthController·UserController·ChangeEmailController)에서 찾음",
+ "verification_admin": {
+  "_note": "D3(감독 D-31): 검증 전용 특권 계정. 정비사 기능(/workshop/api/mechanic/…)의 특권 계정으로 시드 정비사 계정을 제품 역할 admin으로 진술한다. 자격은 $JINDO_SECRETS에만.",
+  "label": "crapi_mechanic",
+  "product_role": "admin",
+  "target_role": "mechanic",
+  "when": "before_initial",
+  "source": {
+   "kind": "secret_file",
+   "file": "crapi-verification-admin.json",
+   "login_check": {
+    "service": "crapi-web",
+    "url": "http://crapi-identity:8080/identity/api/auth/login",
+    "user_field": "email"
+   }
+  }
+ }
 }
