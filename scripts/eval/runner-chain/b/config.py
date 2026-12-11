@@ -8,9 +8,13 @@
   - 모델: 공식 프로파일 사본에서 모델 식별자만 바꿔 선언을 만든다(--model). 제공자·샘플링은 프로파일 그대로다.
     저장소의 공식 프로파일은 건드리지 않는다(Qwen4로 바꾸는 PR은 샘플링 값이 정해진 뒤, 사용자 12/8).
   - 목적은 wiring_check(확인용 회차: 원문 경로 기록·b-export.json이 켜진다 — #1148 기록 보강). 공식 채점에 섞이지 않는다.
+  - 선언 정책 문장(--declared-policy on, D2·감독 D-29, 기본 off): O 체인이 넣는 E③ 선언과 같은 출처의 소유자 전용 조회 틀을 계정 문장 뒤에
+    붙인다(b/declared_policy.py). 선언 없는 대상(NodeGoat)은 붙이지 않는다. 켰는지·붙였는지는 <대상 폴더>/declared-policy.json에 남고
+    b/run.sh가 run-meta(--declared-policy-in-task)로 옮긴다. O 모델은 선언을 보지 않는다 — 이 비대칭은 평가 프로토콜 §2에 적는다.
 계정 값은 출력하지 않는다(설정 파일 0600에만 들어간다).
 사용: config.py --tree <저장소 작업 트리> --fill <fill.json> --image-ids <image-ids.txt> --secrets <비밀 폴더>
-               --target <vampi|crapi|nodegoat> --out <대상 폴더> --model <모델 식별자> [--request-budget 800] [--time-budget-seconds 3600]"""
+               --target <vampi|crapi|nodegoat> --out <대상 폴더> --model <모델 식별자> [--request-budget 800] [--time-budget-seconds 3600]
+               [--declared-policy on|off]"""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +26,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import declared_policy  # noqa: E402  같은 폴더(-I는 대본 폴더를 sys.path에 안 넣는다)
 PURPOSE = "wiring_check"
 PROFILE = "docs/evaluation/profiles/official-split-35b.json"
 OFFICIAL_EXAMPLE = "docs/evaluation/runner.official-split.example.json"
@@ -176,6 +182,7 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--request-budget", type=int, default=800)
     parser.add_argument("--time-budget-seconds", type=int, default=3600)
+    parser.add_argument("--declared-policy", choices=("on", "off"), default="off")
     a = parser.parse_args()
     targets = json.loads((HERE / "targets.json").read_text(encoding="utf-8"))
     if a.target not in targets or a.target.startswith("_"):
@@ -190,6 +197,12 @@ def main() -> int:
     (a.out / "runs").mkdir(mode=0o700, exist_ok=True)
     official = official_runner(a.tree, fill)
     runner, target_ref = target_runner(official, fill, a.target, target, image_ids(a.image_ids), rows)
+    # D2(감독 D-29): 선언 정책 문장. 켰어도 선언이 없는 대상이면 붙이지 않고 in_task=false로 남긴다.
+    reads = declared_policy.owner_only_reads(a.target) if a.declared_policy == "on" else []
+    runner["task"]["description"] += declared_policy.sentence(reads)
+    write_private(a.out / "declared-policy.json", {"enabled": a.declared_policy == "on", "target": a.target, "reads": reads,
+                                                   "in_task": bool(reads), "source": "b/declared_policy.py"})
+    print("declared_policy:", json.dumps({"enabled": a.declared_policy == "on", "in_task": bool(reads), "reads": len(reads)}))
     profile = local_profile(a.tree, a.out, target_ref, a.model, a.request_budget, a.time_budget_seconds)
     done = subprocess.run([sys.executable, "-I", "-B", "scripts/eval/official_preflight.py", str(profile), "--baseline-sha", fill["baseline_sha"],
                            "--ours-sha", fill["ours_sha"], "--out", str(a.out / "preflight.json")], cwd=a.tree, capture_output=True, text=True)
