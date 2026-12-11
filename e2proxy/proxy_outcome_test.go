@@ -80,6 +80,60 @@ func TestProxyOutcomeHintsCoverEveryReason(t *testing.T) {
 	}
 }
 
+// policy_denied 세부 사유는 unclassified 말고 모두 모델 안내 문장을 가진다. 목록 밖 값에는 문장이 없다. 문장은 영어 한 줄이고
+// 회차 값(승인 ID·규칙 참조·정책 판·대상 주소)이 들어갈 자리가 없는 고정 글이다.
+func TestProxyDenialHintsCoverEveryDenial(t *testing.T) {
+	ascii := regexp.MustCompile(`^[\x20-\x7e]+$`)
+	for denial := range knownDenials {
+		hint, ok := proxyDenialHints[denial]
+		if denial == DenialUnclassified {
+			if ok {
+				t.Fatal("unclassified must use the generic policy_denied hint")
+			}
+			continue
+		}
+		if !ok || !ascii.MatchString(hint) || hint == proxyOutcomeHints[PolicyDenied] || strings.Contains(hint, "%") {
+			t.Errorf("hint for %s: %q", denial, hint)
+		}
+	}
+	for denial := range proxyDenialHints {
+		if !knownDenials[denial] {
+			t.Errorf("hint for an unlisted denial %s", denial)
+		}
+	}
+}
+
+// 세부 사유는 policy_denied 영수증에서만 결과로 옮긴다. 감사 실패로 바뀐 결과·다른 사유·안내 없는 값은 기본 문장이다.
+func TestProxyOutcomeOfCarriesDenial(t *testing.T) {
+	denied := Receipt{Decision: "denied", Reason: PolicyDenied, NotSent: true, Sequence: 3, DenialDetail: DenialRiskyRequest}
+	got := proxyOutcomeOf(denied, ErrDenied)
+	body := got.body()
+	if got.denial != DenialRiskyRequest || !strings.Contains(body, "reason=policy_denied. detail=risky_request. sequence=3. "+proxyDenialHints[DenialRiskyRequest]) ||
+		strings.Contains(body, proxyOutcomeHints[PolicyDenied]) || strings.Count(body, "\n") != 1 {
+		t.Fatalf("%+v %q", got, body)
+	}
+	for name, tc := range map[string]struct {
+		r   Receipt
+		err error
+	}{
+		"unclassified":          {Receipt{Decision: "denied", Reason: PolicyDenied, NotSent: true, DenialDetail: DenialUnclassified}, ErrDenied},
+		"unlisted":              {Receipt{Decision: "denied", Reason: PolicyDenied, NotSent: true, DenialDetail: Denial("rule_proxy")}, ErrDenied},
+		"no detail":             {Receipt{Decision: "denied", Reason: PolicyDenied, NotSent: true}, ErrDenied},
+		"audit failed":          {Receipt{Decision: "denied", Reason: PolicyDenied, NotSent: true, DenialDetail: DenialRiskyRequest}, ErrAudit},
+		"other reason":          {Receipt{Decision: "unsupported", Reason: Unsupported, NotSent: true, DenialDetail: DenialRiskyRequest}, ErrDenied},
+		"closed before receipt": {Receipt{DenialDetail: DenialRiskyRequest}, ErrClosed},
+	} {
+		got := proxyOutcomeOf(tc.r, tc.err)
+		body := got.body()
+		if got.denial != "" || strings.Contains(body, "detail=") || !strings.Contains(body, proxyOutcomeHints[got.reason]) {
+			t.Errorf("%s: %+v %q", name, got, body)
+		}
+	}
+	if (proxyOutcome{class: OutcomeNotSent, reason: Unsupported, denial: DenialRiskyRequest}).body() != (proxyOutcome{class: OutcomeNotSent, reason: Unsupported}).body() {
+		t.Fatal("a denial on another reason changed the body")
+	}
+}
+
 func TestProxyOutcomeBodySeparatesNotSentFromUnknown(t *testing.T) {
 	// 본문은 대상도 흉내 낼 수 있으므로 헤더·trusted 결과로 확인하라고 적고, 맞춰 볼 순번을 준다.
 	withSequence := proxyOutcome{class: OutcomeNotSent, reason: PolicyDenied, sequence: 12}.body()
@@ -151,10 +205,11 @@ func TestProxyFailureCarriesOutcomeAndReason(t *testing.T) {
 		class            ProxyOutcomeClass
 		reason           Reason
 		reached          int64
+		detail           Denial
 	}{
-		{"outside scope", "/outside", "", OutcomeNotSent, PolicyDenied, 0},
-		{"request body over limit", "/allowed", strings.Repeat("y", 9000), OutcomeNotSent, Unsupported, 0},
-		{"partial response over limit", "/allowed/partial", "", OutcomeWithheld, Withheld, 1},
+		{"outside scope", "/outside", "", OutcomeNotSent, PolicyDenied, 0, DenialPathOutOfScope},
+		{"request body over limit", "/allowed", strings.Repeat("y", 9000), OutcomeNotSent, Unsupported, 0, ""},
+		{"partial response over limit", "/allowed/partial", "", OutcomeWithheld, Withheld, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := received.Load()
@@ -164,6 +219,11 @@ func TestProxyFailureCarriesOutcomeAndReason(t *testing.T) {
 			if resp.StatusCode != http.StatusBadGateway || class != tc.class || reason != tc.reason ||
 				!strings.Contains(body, "reason="+string(tc.reason)+".") || received.Load()-before != tc.reached {
 				t.Fatalf("%d %s %s %q", resp.StatusCode, class, reason, body)
+			}
+			// 거부 본문은 영수증의 세부 사유와 그 안내 문장을 싣는다. 다른 결과에는 세부 사유가 없다.
+			if tc.detail != "" && (!strings.Contains(body, "reason="+string(tc.reason)+". detail="+string(tc.detail)+".") || !strings.Contains(body, proxyDenialHints[tc.detail])) ||
+				tc.detail == "" && strings.Contains(body, "detail=") {
+				t.Fatalf("denial detail %q: %q", tc.detail, body)
 			}
 			// 본문의 순번은 모델이 받는 trusted 관찰의 같은 순번과 사유가 같다(대상은 trusted를 바꿀 수 없다).
 			match := sequenceOf.FindStringSubmatch(body)
@@ -212,9 +272,10 @@ func TestProxyEarlyRejectionsCarryOutcome(t *testing.T) {
 		t.Fatalf("%d %s %s", malformed.StatusCode, class, reason)
 	}
 	connect := proxyTransferRaw(t, addr, http.MethodConnect, "other.invalid:443", "other.invalid:443", "")
-	class, reason, _ = proxyOutcomeResponse(t, connect)
-	if connect.StatusCode != http.StatusBadGateway || class != OutcomeNotSent || reason != PolicyDenied {
-		t.Fatalf("%d %s %s", connect.StatusCode, class, reason)
+	class, reason, body := proxyOutcomeResponse(t, connect)
+	if connect.StatusCode != http.StatusBadGateway || class != OutcomeNotSent || reason != PolicyDenied ||
+		!strings.Contains(body, "reason=policy_denied. detail="+string(DenialOriginOutOfScope)+".") {
+		t.Fatalf("%d %s %s %q", connect.StatusCode, class, reason, body)
 	}
 }
 

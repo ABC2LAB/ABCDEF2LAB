@@ -9,7 +9,7 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 - 값: 아래 닫힌 목록 중 하나다. 갈래를 정하지 못한 `policy_denied`는 `unclassified`로 남긴다. 그래서 칸이 생긴 뒤의 `policy_denied` 거부 결과 행 수와 세부 사유 수의 합이 같다.
 - 바꾸지 않는 것:
   - 사유 값(`reason`)은 `policy_denied` 그대로다.
-  - 모델에 돌려주는 결과 문구(`proxyOutcomeOf`)는 사유만 보므로 바뀌지 않는다. 세부 사유는 모델 입력에 넣지 않는다.
+  - 신뢰 관찰(`HTTPObservation`)에는 세부 사유를 싣지 않는다. 모델에는 아래 "모델 안내"대로 프록시 결과 본문으로만 알린다.
   - 다음은 모두 그대로다: 시도 대조, 반복 차단 집계(`e2AttemptPatternLine`은 명시한 칸만 씀), 작업대 e2-flow 어휘, 진단 로그 어휘.
   - 흐름 일시정지(`workflow_paused`)는 감사 행에서 따로 남고 세부 사유가 없다.
 - 칸이 생기기 전 저널: `policy_denied` 행에 칸이 없다. 검증은 그대로 통과하고, 평가 내보내기는 이런 행을 `not_recorded`로 센다.
@@ -48,6 +48,16 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 
 "위험한 요청 막기"에는 범위 밖·위험 요청·세션 출처·관리 기능 쓰기·로그인 상한·프로그램 요청 조건 묶음을 넣고, 운영상 멈춤과 표시 묶음은 따로 보인다(최민준 확인 12/08). `flow_boundary`·`unclassified`가 0이 아니면 빠진 갈래가 있다는 뜻이므로 숫자에 넣지 말고 고친다.
 
+## 모델 안내
+
+12/11부터 모델은 막힌 까닭을 프록시 결과 본문으로 안다. 12/11 gpt-oss 회차에서 모든 거부가 "범위(origin·경로·메서드) 밖" 한 문장으로만 돌아갔다. 그래서 모델이 위험 요청·쓰기 미승인으로 막힌 DELETE와 같은 요청을 메서드·경로를 바꿔 가며 되풀이했다.
+
+- 실리는 곳: 프록시 결과 본문(curl 출력의 E2 설명 글)뿐이다. 모양은 `reason=policy_denied. detail=<값>. sequence=<순번>. <고정 안내 문장>`이다. 결과 헤더(`X-ABC2LAB-E2-Outcome`·`-Reason`)와 신뢰 관찰은 그대로다.
+- 문장: `e2proxy/proxy_outcome.go` `proxyDenialHints`가 값마다 고정 영어 한 문장을 둔다. 닫힌 목록의 고정 글이라 승인 ID, 규칙 참조, 정책 판, 시도 ID, 대상 주소, E③ 판정 표식이 들어갈 자리가 없다.
+- 기본 문장을 쓰는 경우: `unclassified`, 세부 사유가 없는 거부, 흐름 일시정지(모델에는 `policy_denied`로 감)는 `detail=` 없이 예전 기본 문장을 쓴다.
+- 모델이 할 일: Worker 지침은 같은 순번의 신뢰 관찰이 `policy_denied`이면 안내 문장이 있을 때 참고하고, 막힌 동작을 모양만 바꿔 다시 보내지 말라고 한다. 본문은 대상이 흉내 낼 수 있으므로 판단 근거는 여전히 신뢰 관찰이다.
+- 집행은 그대로다. 안내 문장은 막을지 정하지 않고, 다시 보낸 요청도 E②가 심사한다.
+
 ## 평가 내보내기
 
 - `scripts/eval/e2_export.py`는 `denial_detail`을 선택 칸으로 받는다. 값은 `E2_DENIAL_DETAILS`로 검사하고, 요약에 `denied_by_detail`(policy_denied 거부 시도의 세부 사유별 수)을 더한다. `denied_by_reason`은 그대로다.
@@ -56,4 +66,4 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 
 ## 목록을 바꿀 때
 
-`e2proxy/denial.go`(상수·`knownDenials`), `scripts/eval/e2_export.py`(`E2_DENIAL_DETAILS`), 이 문서를 같이 바꾼다. 진단 흐름 경계의 새 거부는 `e2proxy.DenyWith`로 세부 사유를 붙인다. 붙이지 않으면 `flow_boundary`로 남는다.
+`e2proxy/denial.go`(상수·`knownDenials`), `e2proxy/proxy_outcome.go`(`proxyDenialHints`, 시험이 목록과 대조), `scripts/eval/e2_export.py`(`E2_DENIAL_DETAILS`), 이 문서를 같이 바꾼다. 진단 흐름 경계의 새 거부는 `e2proxy.DenyWith`로 세부 사유를 붙인다. 붙이지 않으면 `flow_boundary`로 남는다.

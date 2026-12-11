@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -182,6 +183,10 @@ func TestPausedRequestHasDistinctAuditReasonWithoutSending(t *testing.T) {
 	_, receipt, err := call.Do(t.Context(), coreRequest(t, "GET", origin+"/allowed"))
 	if !errors.Is(err, ErrDenied) || receipt.Decision != "denied" || receipt.ForwardAttempted || !receipt.AuditComplete || receipt.Reason != PolicyDenied {
 		t.Fatalf("unexpected blocked request receipt: %+v (%v)", receipt, err)
+	}
+	body := proxyOutcomeOf(receipt, err).body()
+	if receipt.DenialDetail != "" || !strings.Contains(body, proxyOutcomeHints[PolicyDenied]) || strings.Contains(body, "detail=") {
+		t.Fatalf("paused request must use the generic model hint: %+v %q", receipt, body)
 	}
 	if observed.Reason != WorkflowPaused || observed.ForwardAttempted {
 		t.Fatalf("unexpected audit projection: %+v", observed)
