@@ -21,6 +21,14 @@ func TestPreparationGaps(t *testing.T) {
 		return o
 	}
 	unattributed := func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "" }
+	// E②가 응답 완료를 거짓으로 두는 두 경우: 본문 보류(withheld)와 본문을 읽다 끊김(unknown).
+	withheld := func(o *e2proxy.HTTPObservation) { o.Reason, o.ResponseComplete = e2proxy.Withheld, false }
+	interrupted := func(o *e2proxy.HTTPObservation) { o.Reason, o.ResponseComplete = e2proxy.Unknown, false }
+	unsent := func(o *e2proxy.HTTPObservation) { o.ForwardAttempted = false }
+	withClaim := func(c db.DiagnosticCandidate, method, path string) db.DiagnosticCandidate {
+		c.ClaimedMethod, c.ClaimedPath = method, path
+		return c
+	}
 	other := req("o1", "GET", "/synthetic/api/catalog", 200)
 	object := func(c db.DiagnosticCandidate) bool { return c.VulnClass == "object" }
 	function := func(c db.DiagnosticCandidate) bool { return c.VulnClass == "function" }
@@ -76,6 +84,36 @@ func TestPreparationGaps(t *testing.T) {
 			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
 		"query request matched by compare path": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 504), func(o *e2proxy.HTTPObservation) { o.RequestPath = "" })},
 			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		// 주장 칸은 후보 도구에서 선택 칸이다. 주장이 없으면 무엇이 주장 요청인지 모르므로 '주장 요청 없음'이 아니다.
+		"candidate without claim is unknown": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)},
+			candidates: []db.DiagnosticCandidate{withClaim(cand(1, "object"), "", "")}, want: map[int64]string{}},
+		"candidate without claimed path is unknown": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)},
+			candidates: []db.DiagnosticCandidate{withClaim(cand(1, "object"), "GET", "")}, want: map[int64]string{}},
+		// 같은 경로라도 메서드가 다르면 주장 요청이 아니다. 귀속된 POST 2xx가 GET 5xx의 실패를 가리지 않는다.
+		"other method on claimed path is not the claim": {observations: []e2proxy.HTTPObservation{other, req("a1", "POST", claimPath, 200), req("a2", "GET", claimPath, 500)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		// 3xx(로그인 리다이렉트 등)는 성공이 아니다. 귀속 없는 3xx만으로 '성공했지만 계정 확인 못 함'이라 하지 않는다.
+		"unattributed redirect is unknown": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 302), unattributed)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		// E②가 본문을 보류한 2xx(사유 withheld)는 대상이 성공으로 답한 것이다. 응답 실패·계정 귀속 없음 어느 쪽도 아니다(2026-12-11 결정).
+		"withheld success is unknown": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 200), withheld), req("a2", "GET", claimPath, 503)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"withheld unattributed success is unknown": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), withheld), unattributed), req("a2", "GET", claimPath, 503)},
+			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{}},
+		// 보내지 않은 요청 기록은 상태·사유 칸이 차 있어도 성공·보류로 세지 않는다(방어: E②는 응답을 받은 뒤에만 상태·보류를 적는다).
+		"unsent record with success status is not a success": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), unattributed), unsent)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{}},
+		"unsent withheld record does not hide an unattributed success": {observations: []e2proxy.HTTPObservation{other, edit(edit(req("a1", "GET", claimPath, 200), withheld), unsent), edit(req("a2", "GET", claimPath, 200), unattributed)},
+			candidates: []db.DiagnosticCandidate{cand(1, "function")}, want: map[int64]string{1: PreparationGapAccountUnattributed}},
+		// 보류는 2xx에만 모름이다. 본문이 보류된 5xx는 대상이 서버 오류로 답한 것이라 지금처럼 응답 실패다.
+		"withheld server error is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 503), withheld)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		// 상태 줄을 받은 뒤 본문을 읽다 끊긴 2xx(사유 unknown)는 보류가 아니다. 응답을 끝까지 못 받았으니 응답 실패다.
+		"interrupted success is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 200), interrupted)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
+		// 2xx가 아닌 응답을 끝까지 받지 못한 요청은 지금처럼 응답 실패로 센다.
+		"incomplete non-success response is failed": {observations: []e2proxy.HTTPObservation{other, edit(req("a1", "GET", claimPath, 404), interrupted)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object")}, want: map[int64]string{1: PreparationGapResponseFailed}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			call := e2runner.TrustedResult{}
