@@ -63,6 +63,18 @@ cp config/nodegoat-accounts.example.json ~/jindo-secrets/nodegoat-accounts.json 
 
 NodeGoat를 돌리지 않으면(`E3F_TARGETS=vampi`) 넣지 않아도 된다.
 
+### crAPI 검증 전용 특권 계정(D3)
+
+crAPI의 검증 전용 특권 계정(§5-0-2)은 crAPI 시드 정비사 계정 하나다. 값은 crAPI 고정 판 소스의 공개 기본값이지만 저장소에 두지 않는다.
+값은 crAPI v1.1.6 `services/workshop/core/management/commands/seed_database.py`(`create_mechanics`)에서 확인한다.
+
+```bash
+cp config/crapi-verification-admin.example.json ~/jindo-secrets/crapi-verification-admin.json && chmod 600 ~/jindo-secrets/crapi-verification-admin.json
+# 그다음 파일을 열어 username(정비사 이메일)·password를 채운다
+```
+
+crAPI를 돌리지 않거나 `CHAIN_VERIFICATION_ADMIN=0`이면 넣지 않아도 된다. 파일이 없으면 체인이 crAPI 계정 준비에서 멈춘다(`secret_file_missing`, 유료 회차 전).
+
 ## 2. 대상 셋 띄우기
 
 ```bash
@@ -160,30 +172,71 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 - 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
   `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다(시계가 기준 안이라 넘길 필요가 없었어도 이유는 남는다, `override: false`). 비교 회차는 넘길 수 없다.
 
-### 5-0. 정책 질문 대본 답 — crAPI '인증 없이 열림' 확인 회차
+### 5-0. 정책 질문 대본 답 — 선언 있는 대상의 '인증 없이 열림'
 
-결정안 `docs/unauthenticated-owner-data-decision.md` §6의 러너 몫이다. 비교 회차는 정책 질문에 답하지 않는다(최민준 12/10). 그래서 흐름 확인용에서만 켠다.
+결정안 `docs/unauthenticated-owner-data-decision.md` §6의 러너 몫이다.
+- 12/10(최민준): 비교 회차는 답하지 않고 crAPI 흐름 확인용에서만 켰다.
+- D2(감독 D-29, 12/11): 비교 회차에서도 켠다. 기본이 켬(`CHAIN_ANSWER_DECLARED_POLICY` 기본 1)이고, 끄려면 0을 준다.
+  선언이 활성인 대상 전부(VAmPI·crAPI)에 쓴다. 조건·답은 12/10 그대로다. 기능 수준 질문·선언 없는 대상(NodeGoat)에는 답하지 않는다.
 
 ```bash
-CHAIN_PURPOSE=flowcheck CHAIN_ANSWER_DECLARED_POLICY=1 E3F_TARGETS=crapi CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1 \
-  bash chain/chain_e3flow.sh <dev 커밋>
+bash chain/chain_e3flow.sh <커밋>                                 # 비교 회차, 대본 답 켬(기본)
+CHAIN_ANSWER_DECLARED_POLICY=0 bash chain/chain_e3flow.sh <커밋>  # 대본 답 끔(12/10 이전 비교 회차와 같은 조건)
 ```
 
-- 비교 회차(`CHAIN_PURPOSE=compare`)에 켜면 합성 전에 멈춘다(`declared_policy_answer_needs_flowcheck`, 종료 2). `real_multi3.sh`·`run_meta.py`도 같은 조건으로 막는다.
-- crAPI 후속 검토의 첫 고르기 뒤 `chain/declared_policy_answer.py`가 돈다. 답하는 건 다음이 다 맞는 후보뿐이다.
+- 합성·그 밖 목적에서는 `run_meta.py`가 대본 답 표시를 받지 않는다(멈춤).
+- 설치 준비가 끝나면(회차 전) 대상마다 `chain/declaration_dump.py <계획의 대상 URL>`로 제품 선언 API에서 저장된 선언을 읽어
+  `<결과 폴더>/<대상>-declaration-api.out`에 둔다(값 없는 구조: 종류·공유 방식·조회 칸 이름). 활성 선언이면 종료 0, 선언 없음·무효면 3,
+  대상을 못 찾거나 API가 실패하면 9다. 체인 기록에 `declaration_dump <대상> rc=` 줄이 남는다.
+  대상은 등록 목록에서 origin이 계획의 대상 URL과 스킴·호스트·포트까지 같은 것 하나만 고른다(`chain/target_origin.py`, 기본 포트는 생략과 같게 봄).
+  이름이 비슷한 다른 호스트나 같은 호스트의 다른 포트·스킴 대상은 고르지 않고, 맞는 것이 없거나 둘 이상이면 9다.
+- 종료 0인 대상만 후속 검토의 첫 고르기 뒤 `chain/declared_policy_answer.py`가 돈다(나머지는 `declared_policy_answer <대상> skipped` 줄만).
+  답하는 건 다음이 다 맞는 후보뿐이다.
   - 정책 상태가 `policy_needed`, 객체 수준, 대기 사유에 `anonymous_open_policy_needed`(제품이 '인증 없이 열림'으로 정책 질문을 다시 엶), 관찰 메서드 GET.
-  - 관찰 경로가 동결 선언(`crapi-declaration.out`)의 종류 **하나에만** 맞고, 그 종류의 공유 방식이 `owner_only`.
+  - 관찰 경로가 그 대상의 선언(`<대상>-declaration-api.out`)의 종류 **하나에만** 맞고, 그 종류의 공유 방식이 `owner_only`.
 - 답은 선언과 같은 `owner_only` 하나다. 메모에 "러너 대본 답"이라고 적는다. 그 후보를 다시 고른다(새 요청 키 `rh-e3a-<작업>-<후보>`). 한 회차 상한은 `DECLARED_POLICY_ANSWER_CAP`(기본 3)이다.
 - 다음이면 종료 9다. 체인은 자료를 받은 뒤 멈춘다(설치는 둔다).
   - 첫 고르기(`select_candidates.py`)가 0으로 안 끝남(`--select-rc`). 이때는 제품 API를 하나도 부르지 않는다. 한 번에 후속 검토 하나만 연다는 조건을 지키려는 것이다.
   - 답이 거절되거나 저장된 답이 다름.
   - 다시 고르기가 거절됨.
   - 다시 고른 검토가 `completed`로 안 끝남(정책 대기로 돌아옴·실패·시한 초과). 미완료 검토로 이행점검에 넘어가지 않게 한다.
-- 결과는 `review<N>-crapi/declared-policy-answers.json`에 남는다: 후보별 사유·답·다시 고른 판정. 요약에는 `answered_ids`·`confirmed_after_script_answer`(대본이 답한 정책으로 난 확정, 결정안 §6대로 따로 센다)가 있다. 값(경로·digest)은 표준 출력에 안 찍는다.
-- 다시 고른 검토는 후보 폴더 `candidate-<N>-answered`(첫 검토가 이미 있을 때)에 받는다. crAPI 확정 검사는 판정 행에 `object_anonymous_owner_data_exposed`가 있는 확정에만 인증 없이 열림 규칙을 쓴다. 규칙은 읽기 기반 a~e·g에 다음 둘을 더한다.
+- 결과는 `review<N>-<대상>/declared-policy-answers.json`에 남는다: 후보별 사유·답·다시 고른 판정. 요약에는 `answered_ids`·`confirmed_after_script_answer`(대본이 답한 정책으로 난 확정, 결정안 §6대로 따로 센다)가 있다. 값(경로·digest)은 표준 출력에 안 찍는다.
+- 다시 고른 검토는 후보 폴더 `candidate-<N>-answered`(첫 검토가 이미 있을 때)에 받는다.
+- 확정 근거 검사(`chain/crapi_confirm_check.py`)는 crAPI면 확정 전부, 그 밖 대상(VAmPI)은 대본이 답한 후보의 확정만 본다.
+  그 밖 대상의 표식 방식 확정은 이 검사의 표식 규칙(정비 보고서 전용)에 안 맞아 넣지 않는다. 선언은 crAPI면 `crapi-declaration.out`, 그 밖은 `<대상>-declaration-api.out`이다.
+  판정 행에 `object_anonymous_owner_data_exposed`가 있는 확정에만 인증 없이 열림 규칙을 쓴다. 규칙은 읽기 기반 a~e·g에 다음 둘을 더한다.
   - f': 익명 읽기 2xx·본문 끝까지·계정 없음, 소유자 칸 = 소유 신원, 데이터 = 소유·교차와 같음, 데이터 있음·되돌림 아님.
   - h: 대본이 답한 후보.
 - `run-meta.json`에 `declared_policy_answer: true`, `PURPOSE.txt`에 대본 답 회차라는 줄이 남는다.
+- `run-meta.json`의 `declaration_in_model_input: false`·`declaration_use: "e3_verification_only"`: O 모델은 선언을 보지 않고, 선언은 E③ 후속 검토에만 쓰인다(평가 프로토콜 §2 '선언된 차이').
+- 원본(B) 쪽 짝: `B_DECLARED_POLICY=on bash b/prepare.sh …`면 B 작업 글 끝에 같은 선언의 소유자 전용 조회 틀 문장이 붙는다(§6 원본, 기본 off).
+
+### 5-0-2. 검증 전용 특권 계정 — 기능 수준 후보의 관리자 쪽 계정(D3)
+
+기능 수준 후보의 후속 검토는 관리자 역할로 진술된 계정이 있어야 연다(제품 대기 사유 `admin_account_missing`). D3(감독 D-26·D-31)부터
+체인이 계획(`install/ui-plan.<대상>.json`)의 `verification_admin` 칸대로 특권 계정 하나를 준비하고 제품에 **검증 전용**으로 진술한다
+(`chain/verification_admin.py`, 기본 켬 `CHAIN_VERIFICATION_ADMIN=1`, 0이면 넣지 않음).
+
+- 검증 전용 계정은 모델이 받는 실행(최초 회차·선택 후보 모델 검증)에 실리지 않고, 모델 없는 프로그램 실행(후속 검토·이행점검)에만 결속된다
+  (계약 `multi-account-authorization.md` §2-2). 그래서 O 모델 입력은 그대로다.
+- 대상별(감독 D-31·D-34):
+  - VAmPI(계획 `when: after_initial`): **최초 회차가 끝난 뒤·후보 고르기 전에** 컨테이너 안 가입으로 관리자 사용자를 새로 만든다(긴 무작위 비밀번호,
+    가입 본문에 계획의 `extra_body`, 목록 응답에서 관리자 칸 확인). 회차 전에 만들면 모델이 대상 응답(사용자 목록·디버그 목록)으로 그 사용자를
+    볼 수 있고 원본(B) 대상과 사용자 목록이 달라진다(#1319 리뷰). 제품은 후속 검토를 시작할 때 계정을 다시 골라 결속하므로(`loadProgram`)
+    회차 뒤 진술도 후속 검토에 들어간다.
+  - crAPI(계획 `when: before_initial`): 시드 정비사 계정(§1 'crAPI 검증 전용 특권 계정')을 회차 전에 제품 역할 `admin`으로 진술한다(정비사 기능
+    `/workshop/api/mechanic/…`의 특권 쪽). 시드라 원본·우리 대상에 똑같이 있고 대상 상태를 바꾸지 않는다.
+  - NodeGoat는 칸이 없다(선언이 없어 넣어도 `declaration_missing`에서 멈춘다).
+- 진술 순서: 계정 → 검증 전용 → 자격 → 역할. 끝에 목록을 다시 읽어 이 계정이 자격 있음·검증 전용·그 역할이고, 모델 실행에 실릴 계정이
+  계획의 시험 계정과 정확히 같은지 본다. 회차 전 진술이 어긋나면 유료 회차 전에 멈춘다(`verification_admin_failed`, 종료 3).
+  회차 뒤 생성이 어긋나면 회차는 이미 끝났으니 멈추지 않고 `verification-admin-<대상>-failed.json`을 남긴 채 특권 계정 없이 후속 검토로 간다(감독 D-35).
+  체인 출력에 `VERIFICATION_ADMIN_SKIPPED <대상> rc=…` 줄이 남으니, 회차가 끝나면 이 줄이 있는지 보고 감독에 알린다.
+- 새로 만든 자격(VAmPI)은 로그인 파일에 `검증 전용 계정 …` 줄로 남는다(시험 계정 줄과 머리말이 달라 시험 계정을 읽는 대본은 안 읽는다).
+- `run-meta.json`의 `verification_only_accounts`: 대상·라벨·제품 역할·대상 쪽 역할(예: `mechanic` → `admin`)·진술 시점(`declared`)·`model_input: false`.
+  B에는 E③가 없어 이 계정이 없다(평가 프로토콜 §2 '선언된 차이').
+- 후속 검토마다 `review<N>-<대상>/function-stops.jsonl`(`chain/check/function_stops.py`)에 기능 수준 후보가 어디서 멈췄는지 남는다:
+  `ready`·`policy_only`(정책 질문만)·`policy_and_other`·`other_only`·`no_reason`, 대기 사유별 수, `admin_account_missing` 수, 실행·확정 수.
+  D2는 기능 수준 정책 질문에 답하지 않으므로(감독 D-29), 계정만 넣으면 `admin_account_missing`이 빠지고 `policy_only`로 옮겨 가는 것이 기대 모양이다.
 
 ### 5-0-1. B2 재현 층(llm/v2) 세션 — 선택 검증 대기 후보
 
@@ -243,6 +296,11 @@ bash b/after.sh <vampi|crapi|nodegoat>
 - 비교할 회차는 전부 같은 커밋이어야 한다. 체인을 돌린 커밋으로 `prepare.sh`를 다시 돌린다.
 - 모델은 공식 프로파일 사본에서 식별자만 바꾼다(`B_MODEL`, 기본 Qwen4). 제공자·샘플링은 프로파일 그대로다. 저장소의 공식 프로파일은 그대로 둔다.
 - 상한은 요청 800·3600초(`B_REQUESTS`·`B_SECONDS`)로, 제품 실제 회차와 같게 둔다.
+- 선언 정책 문장(`B_DECLARED_POLICY=on`, 기본 off — D2·감독 D-29, D 회차에서만 켠다): O 체인이 제품에 넣는 E③ 선언과 같은 출처
+  (`install/ui-plan.vampi.json`의 선언, `chain/crapi_declaration.py`의 full 모양)에서 소유자 전용 종류의 조회 틀을 뽑아 계정 문장 뒤에
+  영어 한 문장으로 붙인다(`b/declared_policy.py`). 선언 없는 NodeGoat는 안 붙는다. 대상 폴더 `declared-policy.json`에 켰는지·붙였는지·조회 틀이
+  남고, `run.sh`가 붙인 회차만 `run-meta.json`에 `declared_policy_in_task: true`·`declaration_in_model_input: true`로 적는다.
+  O 모델은 선언을 보지 않는다(선언은 E③ 확인에만). 이 비대칭은 평가 프로토콜 §2 '선언된 차이'에 있다.
 - 멈추기: `run.sh`에 Ctrl-C 또는 SIGINT·SIGTERM(PID로). 진행 중 회차는 러너가 정리해 시도로 세고, 다음 회차는 시작하지 않는다.
   두 번째 Ctrl-C는 곧바로 세션을 멈춘다.
 
@@ -281,14 +339,16 @@ bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g)·인증 없이 열림(a~e·f'·g·h) 규칙, 조건 하나만 깨져도 의심(13)
-python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음
+python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음, 선언 API 읽기(활성 0·없음/무효 3·대상 0/2개·API 실패 9·값 없음)와 그 출력으로 답하기
+python3 -I -B tests/verification_admin_test.py # 검증 전용 특권 계정(가짜 제품 API·가짜 docker exec): 계획 칸 검사, 컨테이너 가입·비밀 파일 두 길, 진술 순서, 목록 닫힌 쪽 확인(모델 실행 계정이 시험 계정과 같음), 단계마다 멈춤, 값 없음
+python3 -I -B tests/function_stops_test.py # 기능 수준 후보 멈춤 자리(가짜 후속 검토 폴더): 분류 다섯·실행·확정 수, 경로 값 없음, 정책 조회 폴더 없으면 2
 python3 -I -B tests/session_candidates_test.py # B2 재현 층 세션(가짜 제품 API): 선택 검증 대기 후보만·id 순서·받은 것만 상한·거절 사유별 집계, 계정 붙은 원본(2xx → completed·insufficient)은 상한에서 빼고 따로 둔 상한에 닿으면 멈춤, 계획·승인 반복, 업무 질문·라운드 상한·계획 거절이면 취소, 시한 초과(송신 전이면 닫고 넘어감·송신 단계면 멈춤), 출력에 값 없음
-bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행
+bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행, 선언 정책 문장(기본 off·on이면 출처 선언과 같은 조회 틀·NodeGoat 없음·작업 생성 검사 통과)
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
-bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·비교 회차의 대본 답이면 멈춤, B는 in_run false
+bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·합성 회차나 B의 대본 답·O의 작업 글 문장 표시면 멈춤, B는 in_run false, 선언이 모델 입력에 드는지(O 늘 아님, B는 문장 켠 회차만), 검증 전용 계정(대상마다 하나·네 칸·B면 멈춤)
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 

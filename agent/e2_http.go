@@ -96,6 +96,16 @@ const e2HTTPBashTimeoutHint = "timeout_ms is in milliseconds and must be at leas
 // e2HTTPBashTimeoutRule은 진단·탐색 Bash 도구 설명의 timeout_ms 규칙이다(parseE2HTTPBash와 같은 규칙).
 const e2HTTPBashTimeoutRule = "timeout_ms is in milliseconds (minimum 1000; 120000 is two minutes). A value above the host limit (the schema maximum) runs with the host limit."
 
+// e2HTTPBashQuotedBodyRule은 진단 Bash 도구 설명의 따옴표 든 본문 안내다. 명령은 도구 호출 인수 안의 문자열이라, JSON 본문을
+// 쉘 작은따옴표로 감싸면 도구 호출·쉘·JSON 따옴표 층이 겹친다. 작은 로컬 모델은 이 겹을 자주 깨뜨려 SQL 작은따옴표 같은
+// 페이로드가 망가진 채 나가고(2026-12-11 합성 탐침: 안내 없이 gemma4·gpt-oss 0~2/5, 같은 모델도 평문 명령은 대체로 맞음),
+// 대상이 돌려준 400을 취약하지 않음으로 읽을 수 있다. 따옴표 친 heredoc 안은 쉘이 아무것도 바꾸지 않아 본문이 그대로 나간다
+// (같은 탐침에서 안내를 주면 gemma4·gpt-oss·Qwen4 모두 5/5). 마지막 줄이 EOF라 도구 설명 맨 끝에 붙인다.
+const e2HTTPBashQuotedBodyRule = `When a request body contains quote characters, do not escape them inside shell quotes; pass the body verbatim on standard input with a quoted heredoc, for example:
+curl -s -X POST URL -H 'Content-Type: application/json' --data-binary @- <<'EOF'
+{"field": "value with ' and \" inside"}
+EOF`
+
 // 남은 실행 시간이 1초 미만일 때는 timeout_ms에 유효한 값이 없으므로 도구 스키마에서 뺀다.
 func e2HTTPBashSchema(hostTimeout time.Duration) map[string]any {
 	properties := map[string]any{
@@ -435,7 +445,7 @@ func newE2HTTPBashTool(execution E2HTTPScope, run e2HTTPRunFunc, hostTimeout tim
 	return actool.Build(actool.Spec{
 		Name:        "Bash",
 		Description: "Execute a shell command in the bound E2 call scope and return separate tool output and trusted execution status.",
-		Prompt:      e2HTTPBashPrompt(hostTimeout) + " Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable." + e2HTTPReferenceListPrompt(os.Stat),
+		Prompt:      e2HTTPBashPrompt(hostTimeout) + " Time a request spends waiting for operator approval does not count against timeout_ms. Background mode and direct host filesystem tools are unavailable." + e2HTTPReferenceListPrompt(os.Stat) + "\n\n" + e2HTTPBashQuotedBodyRule,
 		Schema:      e2HTTPBashSchema(hostTimeout),
 		Concurrent:  func(json.RawMessage) bool { return false },
 		Permissions: func(ctx context.Context, input json.RawMessage, pc permission.Context) permission.Decision {

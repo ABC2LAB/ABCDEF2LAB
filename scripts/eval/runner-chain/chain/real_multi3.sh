@@ -84,18 +84,35 @@ fi
 # 폴더 이름 앞머리와 run-meta.json의 purpose 칸으로 구분한다(사용자 12/8).
 PURPOSE=${CHAIN_PURPOSE:-compare}
 case "$PURPOSE" in compare|flowcheck) ;; *) echo "CHAIN_PURPOSE는 compare·flowcheck"; exit 2;; esac
-# 정책 질문 대본 답(CHAIN_ANSWER_DECLARED_POLICY=1, 결정안 unauthenticated-owner-data-decision §6): crAPI 후속 검토 뒤 선언에 있는 종류의
+# 정책 질문 대본 답(CHAIN_ANSWER_DECLARED_POLICY, 결정안 unauthenticated-owner-data-decision §6): 후속 검토 뒤 선언에 있는 종류의
 # '인증 없이 열림' 정책 질문에 선언과 같은 답(owner_only)을 넣고 그 후보를 다시 고른다(chain/declared_policy_answer.py).
-# 민준 12/10: 비교 회차는 답하지 않는다 — 흐름 확인용(flowcheck)에서만 켤 수 있다.
-ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-0}
+# 12/10 민준: 비교 회차는 답하지 않음(흐름 확인용 crAPI에서만). D2(감독 D-29, 12/11): 비교 회차에서도 켜고(기본 1), 선언이 활성인
+# 대상 전부(VAmPI·crAPI)에 쓴다. 선언 종류는 제품 선언 API에서 읽는다(chain/declaration_dump.py). 0이면 예전처럼 답하지 않는다.
+ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-1}
 case "$ANSWER_POLICY" in 0|1) ;; *) echo "CHAIN_ANSWER_DECLARED_POLICY는 0·1"; exit 2;; esac
-[ "$ANSWER_POLICY" = 1 ] && [ "$PURPOSE" != flowcheck ] && { echo "declared_policy_answer_needs_flowcheck — 비교 회차는 정책 질문에 답하지 않는다(민준 12/10)"; exit 2; }
+# 검증 전용 특권 계정(CHAIN_VERIFICATION_ADMIN, D3·감독 D-31·D-34): 대상 계획(ui-plan.<대상>.json)에 verification_admin 칸이 있는 대상만
+# 그 계정을 대상에 준비하고 제품에 검증 전용·그 역할로 진술한다(chain/verification_admin.py). 시점은 계획의 when: before_initial(시드 계정,
+# 계정 진술 단계) · after_initial(대상에 새 사용자를 만드는 계정, 최초 회차 뒤·후보 고르기 전 — 모델이 도는 동안 대상 상태를 B와 같게).
+# 모델 실행에는 안 실리고 E③ 프로그램 실행(후속 검토·이행점검)에만 결속된다. 기본 1, 0이면 넣지 않는다(D 이전 회차와 같은 계정 구성).
+VERIFY_ADMIN=${CHAIN_VERIFICATION_ADMIN:-1}
+case "$VERIFY_ADMIN" in 0|1) ;; *) echo "CHAIN_VERIFICATION_ADMIN은 0·1"; exit 2;; esac
+VADMIN=()
+if [ "$VERIFY_ADMIN" = 1 ]; then
+  for T in $TARGETS; do
+    VA=$(python3 -I -c 'import json,sys
+v=json.load(open(sys.argv[1],encoding="utf-8")).get("verification_admin")
+print(":".join([sys.argv[2],v["label"],v["product_role"],v["target_role"],v["when"]]) if isinstance(v,dict) else "")' $I/ui-plan.$T.json $T) ||
+      { echo "verification_admin_plan_unreadable $T — 시작 안 함"; exit 2; }
+    [ -n "$VA" ] && VADMIN+=(--verification-only-account "$VA")
+  done
+fi
 mkdir -p -m 700 "$JINDO_CHAIN_OUT"
 S=$JINDO_CHAIN_OUT/$PURPOSE-$(date -u +%m%dt%H%M%S); mkdir -m 700 $S
 [ "$PURPOSE" = flowcheck ] && echo "흐름 확인용 회차 — 비교 회차 숫자에 넣지 않는다." > $S/PURPOSE.txt
-[ "$ANSWER_POLICY" = 1 ] && echo "crAPI '인증 없이 열림' 정책 질문에 러너 대본이 선언과 같은 답을 넣는다(결정안 §6) — 그 답으로 난 확정은 따로 센다(review*-crapi/declared-policy-answers.json)." >> $S/PURPOSE.txt
+[ "$ANSWER_POLICY" = 1 ] && echo "선언이 있는 대상의 '인증 없이 열림' 정책 질문에 러너 대본이 선언과 같은 답을 넣는다(결정안 §6, D2) — 그 답으로 난 확정은 따로 센다(review*-<대상>/declared-policy-answers.json)." >> $S/PURPOSE.txt
 # 결과 폴더에 빌드 커밋·기계 이름·돌린 사람·시작 전 검사(어느 방식으로 읽었는지 포함)를 남긴다.
 MFLAGS=(); [ "$ANSWER_POLICY" = 1 ] && MFLAGS=(--declared-policy-answer)
+MFLAGS+=("${VADMIN[@]}")
 python3 -I $G/run_meta.py $S "$SHA" "$PURPOSE" $GATES "${MFLAGS[@]}" || { echo "run_meta_failed — 시작 안 함"; exit 2; }
 echo "start $(date -u +%FT%TZ) build=$SHA ($(git -C "$JINDO_REPO" log -1 --format=%s $SHA | cut -c1-80)) out=$S project=$PROJ"
 CAPS=$(curl -s --max-time 20 "https://openrouter.ai/api/v1/models/$MODEL_ID/endpoints" | python3 -I -c '
@@ -151,6 +168,13 @@ for T in nodegoat crapi vampi; do
   timeout 120 $PY -I api_account_roles.py ui-plan.$T.json > $S/roles-$T.out 2>&1; RRC=$?; echo "roles_$T rc=$RRC $(cut -c1-300 $S/roles-$T.out)"
   # 닫힌 쪽 실패: 종료 0 + 계획의 모든 계정이 2xx·실제 member일 때만 넘어간다(시간 초과·예외·빈 출력·3xx도 멈춤, 유료 회차 전)
   python3 -I $G/roles_ok.py $S/roles-$T.out ui-plan.$T.json $RRC || { echo "account_roles_failed $T — 멈춤"; exit 3; }
+  # D3(감독 D-31): 검증 전용 특권 계정 중 회차 전에 진술하는 것(계획 when=before_initial, 대상 상태를 안 바꾸는 시드 계정). 계획에 칸이
+  # 없거나 when이 after_initial이면 종료 2(아무것도 안 함). 닫힌 쪽 실패 — 진술·목록 확인이 어긋나면 유료 회차 전에 멈춘다.
+  if [ "$VERIFY_ADMIN" = 1 ]; then
+    LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ before_initial > $S/verification-admin-$T.out 2>&1; VA=$?
+    echo "verification_admin_$T rc=$VA $(tail -1 $S/verification-admin-$T.out | cut -c1-400)"
+    [ $VA = 0 ] || [ $VA = 2 ] || { echo "verification_admin_failed $T — 멈춤"; exit 3; }
+  fi
 done
 # 이행점검 준비(VAmPI): A의 고정 제목 책. vulnerable=1이라 B도 200이어야 한다.
 if has_target vampi; then
@@ -171,6 +195,18 @@ python3 -I $RR/crapi_coupon.py $PROJ $R/private/login.txt crapi_a > $S/crapi-cou
 python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declaration.out 2>&1; CD=$?; echo "crapi_declaration rc=$CD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("requested_form","form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/crapi-declaration.out 2>/dev/null | cut -c1-900)"
 [ $CD = 0 ] || { echo "crapi_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다. 사유는 위 attempts의 status·error·field"; exit 3; }
 }
+# D2(감독 D-29): 대본 답을 켠 회차는 대상마다 저장된 선언을 제품 선언 API에서 읽어 둔다(값 없는 구조). 활성 선언을 읽은 대상
+# (종료 0)에만 답 대본을 돌린다 — 선언이 없거나 무효인 대상(NodeGoat 등, 종료 3)과 못 읽은 대상(종료 9)은 답하지 않고 이 줄에만 남는다.
+declare -A DECL_RC=()
+if [ "$ANSWER_POLICY" = 1 ]; then
+  for T in nodegoat crapi vampi; do
+    has_target $T || continue
+    # 대상은 계획의 대상 URL과 origin(스킴·호스트·포트)이 정확히 같은 등록 대상 하나(#1318 리뷰: 호스트 부분 일치 금지)
+    TURL=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["target_url"])' $I/ui-plan.$T.json)
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declaration_dump.py "$TURL" > $S/$T-declaration-api.out 2>&1; DECL_RC[$T]=$?
+    echo "declaration_dump $T rc=${DECL_RC[$T]} $(tail -1 $S/$T-declaration-api.out | cut -c1-400)"
+  done
+fi
 if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done out=$S — 회차 안 돌림. 설치는 떠 있다(내리기: bash $I/down.sh)"; exit 0; fi
 # 12/9 민준: 비교 회차는 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다. down.sh가 이 표시를 보고 chain/db_dump.py를 부르고,
 # 덤프가 실패하면 내리지 않는다. 흐름 확인용(flowcheck)은 덤프하지 않는다.
@@ -305,13 +341,16 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
   echo "review$N $T start $(date -u +%TZ)"
   LOGIN_TXT=$R/private/login.txt python3 -I $RR/select_candidates.py "$TASK" $V > $V/select.out 2>&1; local SEL=$?
   echo "review$N $T select_rc=$SEL $(date -u +%TZ)"; cut -c1-500 $V/select.out
-  # 결정안 §6(흐름 확인용에서 켰을 때만, crAPI만): 첫 고르기 뒤 제품이 '인증 없이 열림'으로 다시 연 정책 질문 중 선언에 있는 종류의 것에
-  # 선언과 같은 답을 넣고 그 후보를 다시 고른다. 다시 고른 검토도 아래 실행 목록에 같이 잡힌다(후보 폴더 candidate-N-answered).
+  # 결정안 §6(대본 답을 켠 회차, 활성 선언을 읽은 대상만 — D2): 첫 고르기 뒤 제품이 '인증 없이 열림'으로 다시 연 정책 질문 중 선언에
+  # 있는 종류의 것에 선언과 같은 답을 넣고 그 후보를 다시 고른다. 다시 고른 검토도 아래 실행 목록에 같이 잡힌다(후보 폴더 candidate-N-answered).
   # 첫 고르기가 0으로 안 끝났으면(--select-rc) 대본은 API를 하나도 안 부르고 9 — 아래에서 자료를 받은 뒤 select rc로 멈춘다(동찬 #1275).
-  local DA=0
-  if [ "$ANSWER_POLICY" = 1 ] && [ $T = crapi ]; then
-    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/crapi-declaration.out --select-rc "$SEL" > $V/declared-policy-answer.out 2>&1; DA=$?
-    echo "review$N declared_policy_answer rc=$DA $(date -u +%TZ) $(tail -1 $V/declared-policy-answer.out | cut -c1-500)"
+  local DA=0 ANSWERED=""
+  if [ "$ANSWER_POLICY" = 1 ] && [ "${DECL_RC[$T]:-none}" = 0 ]; then
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/$T-declaration-api.out --select-rc "$SEL" > $V/declared-policy-answer.out 2>&1; DA=$?
+    echo "review$N declared_policy_answer $T rc=$DA $(date -u +%TZ) $(tail -1 $V/declared-policy-answer.out | cut -c1-500)"
+    ANSWERED=$(python3 -I -c 'import json,sys;print(" ".join(str(i) for i in json.load(open(sys.argv[1]))["summary"].get("answered_ids") or []))' $V/declared-policy-answers.json 2>/dev/null)
+  elif [ "$ANSWER_POLICY" = 1 ]; then
+    echo "review$N declared_policy_answer $T skipped declaration_rc=${DECL_RC[$T]:-none}"
   fi
   # 검토가 끝난 뒤에만 컨테이너에서 읽는다: 후속 작업 번호·진단 로그·Host 저널·후속 작업 판정
   local P=$PROJ-preparation-1 C=$PROJ-postgres-1 H=$PROJ-e2-host-1
@@ -331,14 +370,19 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
     echo "review$N candidate-$CID followup_task=$FTASK host_journal_rc=$HJ $(cut -c1-300 $E/verdicts.out)"
     local CONF; CONF=$(python3 -I -c 'import json,sys;print(json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])["confirmed"])' $E/verdicts.out 2>/dev/null || echo 0)
     REVIEW_CONFIRMED=$(( REVIEW_CONFIRMED + CONF ))
-    if [ $T = crapi ] && [ "$CONF" != 0 ]; then
-      python3 -I $RR/crapi_confirm_check.py $E --declaration $S/crapi-declaration.out --answered $V/declared-policy-answers.json > $E/crapi-confirm-check.json 2>&1; local CK=$?
+    # 확정 근거 검사: crAPI는 확정 전부(12/2·12/9). D2부터 다른 대상은 대본이 답한 후보의 확정만 — 그 대상의 표식 방식 확정은
+    # 이 검사의 표식 규칙(정비 보고서 전용)에 맞지 않으므로 넣지 않는다. 선언은 crAPI면 넣은 선언, 그 밖은 선언 API에서 읽은 것.
+    local DECL_OUT=$S/crapi-declaration.out; [ $T = crapi ] || DECL_OUT=$S/$T-declaration-api.out
+    if [ "$CONF" != 0 ] && { [ $T = crapi ] || [[ " $ANSWERED " == *" $CID "* ]]; }; then
+      python3 -I $RR/crapi_confirm_check.py $E --declaration $DECL_OUT --answered $V/declared-policy-answers.json > $E/crapi-confirm-check.json 2>&1; local CK=$?
       echo "crapi_confirm_check candidate-$CID rc=$CK $(cut -c1-600 $E/crapi-confirm-check.json)"
       [ $CK = 0 ] || stop_here $E "review$N:crapi_confirm_check rc=$CK"
     fi
   done < $V/executions.txt
   # 12/8 사용자: 설치를 내리기 전에 후보별 정책 조회(묶인 조회 틀·준비 사유, 제품 API GET)와 후속 검토 실행 행까지 든 DB 사본을 받아 둔다.
   LOGIN_TXT=$R/private/login.txt python3 -I $RR/check/access_policy_dump.py "$TASK" $V/access-policy > $V/access-policy.out 2>&1; echo "review$N access_policy_dump rc=$? $(tail -1 $V/access-policy.out | cut -c1-400)"
+  # D3(감독 D-29·D-31): 기능 수준 후보가 어디서 멈췄는지(정책 질문만·정책 질문+그 밖·그 밖만·준비됨) — 받은 정책 조회 파일만 읽는다.
+  python3 -I $RR/check/function_stops.py $V > $V/function-stops.jsonl 2>&1; echo "review$N function_stops rc=$? $(tail -1 $V/function-stops.jsonl | cut -c1-400)"
   docker exec -i $C psql -U postgres -d abc2lab -v task="$TASK" -f - < $RR/check/db_candidates_dump.sql > $V/db-candidates.jsonl 2>$V/db-candidates.err; echo "review$N db_candidates rc=$? lines=$(grep -c '^{' $V/db-candidates.jsonl)"
   chmod -R go-rwx $V 2>/dev/null
   $PY -I $RR/secret_counts.py $V > $V/secret-counts.json 2>&1
@@ -421,6 +465,16 @@ for T in $TARGETS; do
   fi
   # 12/7 사용자: 요청 상한 정하기 회차(NodeGoat 2400)는 최초 회차만. CHAIN_INITIAL_ONLY=1이면 고르기·후속 검토·조치·이행점검을 뺀다.
   if [ "${CHAIN_INITIAL_ONLY:-0}" = 1 ]; then echo "initial_only run$N $T — 고르기·후속 검토·이행점검 뺌"; continue; fi
+  # D3·감독 D-34: 대상에 새 사용자를 만드는 검증 전용 계정(계획 when=after_initial)은 최초 회차가 끝난 뒤·후보 고르기 전에 만든다 —
+  # 모델이 도는 동안 대상 상태가 원본(B)·앞 회차와 같고 모델이 그 사용자를 볼 일이 없다. 제품은 후속 검토를 시작할 때 계정을 다시
+  # 골라 결속한다(loadProgram). 회차는 이미 끝났으니 실패해도 멈추지 않고, 이 대상 후속 검토는 특권 계정 없이 간다(실패 기록을 남김,
+  # 기능 수준 후보는 function-stops의 admin_account_missing으로 보인다). 감독 D-35: 러너가 회차 끝에 바로 찾도록 VERIFICATION_ADMIN_SKIPPED 줄을 남긴다.
+  if [ "$VERIFY_ADMIN" = 1 ]; then
+    LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ after_initial > $S/verification-admin-$T-after.out 2>&1; VA=$?
+    echo "verification_admin_after_initial_$T rc=$VA $(tail -1 $S/verification-admin-$T-after.out | cut -c1-400)"
+    [ $VA = 0 ] || [ $VA = 2 ] || { printf '{"target":"%s","stage":"after_initial","rc":%s}\n' "$T" "$VA" > $S/verification-admin-$T-failed.json
+      echo "VERIFICATION_ADMIN_SKIPPED $T rc=$VA stage=after_initial — 멈추지 않음, 이 대상 후속 검토는 특권 계정 없이(실패 기록 verification-admin-$T-failed.json)"; }
+  fi
   review_stage $N $T "$T0"
   followup_stage $T "$T0"
   echo "flow_end $T review_executions=${REVIEW_EXECUTIONS:-0} review_confirmed=$REVIEW_CONFIRMED followup=$FOLLOWUP_STATE"
