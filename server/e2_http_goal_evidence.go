@@ -31,7 +31,7 @@ const (
 		e2HTTPSessionlessRule + " " +
 		"Request the function you judged to be meant for another role with such a test account session and with no session (Bash through the approved route), then prove the goal with the fact that records the comparison."
 	// e2HTTPSessionlessRule은 두 거절 문장이 같이 쓰는 세션 없는 대조 규칙이다(sessionlessOutcome.refused와 같은 내용).
-	e2HTTPSessionlessRule = "A request with no session carries no Authorization or Cookie header and is not a login. It is refused when it gets 401 or 403, a redirect, or 404 while the session's response to that URL was 200. " +
+	e2HTTPSessionlessRule = "A request with no session carries no Authorization, Cookie or other nonstandard header (X-Requested-With is fine) and is not a login. It is refused when it gets 401 or 403, a redirect, or 404 while the session's response to that URL was 200. " +
 		"A URL that answers 2xx with no session is public: it does not count, even if it was also refused another time."
 )
 

@@ -56,6 +56,7 @@ func TestIDORSessionlessContrast(t *testing.T) {
 		{"cookie sent", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) { o.RequestAuthContext = "cookie" })}, false},
 		{"auth context not recorded", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) { o.RequestAuthContext = "" })}, false},
 		{"unknown credential header", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) { o.RequestAuthContext = "unknown" })}, false},
+		{"target credential header", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) { o.RequestAuthContext = "custom" })}, false},
 		{"attributed to an account", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "acct-a" })}, false},
 		{"login request", pair, []e2proxy.HTTPObservation{goalEvidenceWith(anon(http.StatusUnauthorized), func(o *e2proxy.HTTPObservation) {
 			o.LoginAttempt = &e2proxy.LoginAttemptObservation{Outcome: "failed"}
@@ -133,7 +134,7 @@ func TestAccessControlContrast(t *testing.T) {
 // 거절 문장은 세션 없는 대조 규칙(막힘 상태·공개 빼기)을 알린다. 모르면 모델이 같은 모양으로 거절을 되풀이한다.
 func TestAuthorizationGoalRefusalsStateSessionlessRule(t *testing.T) {
 	for name, text := range map[string]string{"idor": e2HTTPIDORGoalNoSessionless, "access control": e2HTTPAccessControlGoalNoContrast} {
-		for _, want := range []string{"no Authorization or Cookie header", "401 or 403, a redirect, or 404 while the session's response to that URL was 200", "answers 2xx with no session is public"} {
+		for _, want := range []string{"no Authorization, Cookie or other nonstandard header", "401 or 403, a redirect, or 404 while the session's response to that URL was 200", "answers 2xx with no session is public"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s refusal misses %q: %q", name, want, text)
 			}
