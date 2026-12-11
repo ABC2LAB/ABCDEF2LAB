@@ -1099,6 +1099,25 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 			t.Fatalf("out-of-scope asset %d leaked into scoped query", id)
 		}
 	}
+	// A top-level OR must not bind the scope condition only to its final arm.
+	// The first arm matches a real out-of-scope row; the second matches one row
+	// inside the task's declared root.
+	orDSL := fmt.Sprintf(`domain=="x.%s" OR domain=="api.%s"`, out, root)
+	orRows, err := assets.QueryDSLInScope(orDSL, "", task.ID, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orRows) != 1 || orRows[0].ID != inScopeIDs[0] {
+		t.Fatalf("top-level OR escaped task scope: %+v, want only %d", orRows, inScopeIDs[0])
+	}
+	// The same grouped expression also keeps the plain API's type filter on
+	// both OR arms. Both matching domains are subdomains, not endpoints.
+	if typed, err := assets.QueryDSL(orDSL, "endpoint", 0, 50, 0); err != nil || len(typed) != 0 {
+		t.Fatalf("top-level OR escaped QueryDSL type filter: %+v %v", typed, err)
+	}
+	if count, err := assets.CountDSL(orDSL, "endpoint", 0); err != nil || count != 0 {
+		t.Fatalf("top-level OR escaped CountDSL type filter: %d %v", count, err)
+	}
 
 	// GetByIDsInScope: in-scope id returns, out-of-scope id is dropped.
 	mixed := append(append([]int64{}, inScopeIDs[0]), outIDs[0])

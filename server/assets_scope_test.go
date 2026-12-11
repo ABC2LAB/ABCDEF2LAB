@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,20 @@ func TestListAssetsClassifiesValidationAndDatabaseErrors(t *testing.T) {
 	s.listAssets(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid DSL status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/assets?dsl="+url.QueryEscape(`url == '/a'`), nil)
+	rec = httptest.NewRecorder()
+	s.listAssets(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("spaced DSL status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/assets?dsl="+url.QueryEscape(`path == '/a'`), nil)
+	rec = httptest.NewRecorder()
+	s.listAssets(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `unknown field \"path\"`) {
+		t.Fatalf("unknown field status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	if err := m.pg.Close(); err != nil {

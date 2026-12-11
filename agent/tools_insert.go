@@ -531,10 +531,10 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 	return readTool(
 		"list_assets",
 		"Query the asset store: search with a DSL expression, or fetch directly by id/ids; paging is supported. Returns only assets within the test scope of [this task and directly linked tasks].\n"+
-			"DSL: field=value fuzzy (ILIKE) | field==value exact | field!=value exclude | numeric fields support > >= < <= | bare word = full-text fuzzy; combine with AND/OR (AND has higher precedence), and group with parentheses. Asset type uses the separate type parameter and doesn't go in the DSL.\n"+
+			"DSL: field=value fuzzy (ILIKE) | field==value exact | field!=value exclude | numeric fields support > >= < <= | bare word = full-text fuzzy; combine with AND/OR (AND has higher precedence), and group with parentheses. Spaces around operators are allowed (url == \"/a\"), values may be double- or single-quoted, and CONTAINS or ~ means the same as = (fuzzy). Asset type uses the separate type parameter and doesn't go in the DSL. url holds the whole URL and there is no path field, so match a path fuzzily: url=/users/v1. An unknown field is an error, not an empty result.\n"+
 			"When id/ids aren't passed, dsl must not be empty (unconditional full queries aren't allowed).\n"+
 			"Available fields: domain (root, sub or service domain), root_domain, ip, url, page_title, icp, service_name, app_name, method (such as GET/POST), service_type (http|other), record_type (such as A/CNAME), technology (array, = fuzzy, == exact), port/status_code/company_id (integers).\n"+
-			"Examples: status_code>=400 AND technology=shiro; (port==80 OR port==443) AND technology=nginx",
+			"Examples: status_code>=400 AND technology=shiro; (port==80 OR port==443) AND technology=nginx; url=\"/login\" OR url=\"/register\"",
 		obj(map[string]any{
 			"dsl":    str(`DSL query expression (see the tool description for syntax and fields). Must not be empty when id/ids aren't passed.`),
 			"type":   str("Asset type filter: root_domain|ip|subdomain|app|service|endpoint (a separate field that can combine with dsl; type alone isn't enough to query, dsl is still required)"),
