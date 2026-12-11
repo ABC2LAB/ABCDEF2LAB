@@ -1015,6 +1015,9 @@ func (c *Call) Close(ctx context.Context) (CallResult, error) {
 			if refs, ok := c.e.objectValues.refsForAttempt(c.diagnostics[i].AttemptRef); ok {
 				c.diagnostics[i].URLValueAccountRefs = refs
 			}
+			if refs, ok := c.e.objectValues.responseRefsForAttempt(c.diagnostics[i].AttemptRef); ok {
+				c.diagnostics[i].ResponseValueAccountRefs = refs
+			}
 		}
 		c.finalized = true
 		clear(c.ingressToken[:])
@@ -1036,6 +1039,9 @@ func (c *Call) resultLocked() CallResult {
 		for i := range observations {
 			if refs, ok := c.e.objectValues.refsForAttempt(observations[i].AttemptRef); ok {
 				observations[i].URLValueAccountRefs = refs
+			}
+			if refs, ok := c.e.objectValues.responseRefsForAttempt(observations[i].AttemptRef); ok {
+				observations[i].ResponseValueAccountRefs = refs
 			}
 		}
 	}

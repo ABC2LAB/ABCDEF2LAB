@@ -61,6 +61,22 @@ type E2HTTPFileAuthAccount struct {
 	Credential            E2HTTPFilePin `json:"credential"`
 }
 
+// e2HTTPAccountIdentities는 읽은 등록 계정 자격의 로그인 아이디를 관찰의 계정 판(CandidateAccountRevision)에 묶는다(응답 속 다른
+// 계정 값 신호). 라벨이 정책 계정에 없거나 판을 못 만들거나 아이디가 비면 뺀다. 비밀번호는 넘기지 않는다.
+func e2HTTPAccountIdentities(accounts []E2HTTPFileAuthAccount, credentials []agent.E2HTTPAccountCredential) []e2proxy.AccountIdentity {
+	refs := make(map[string]string, len(accounts))
+	for _, account := range accounts {
+		refs[account.Label] = CandidateAccountRevision(account.Label, account.Credential.SHA256)
+	}
+	out := make([]e2proxy.AccountIdentity, 0, len(credentials))
+	for _, credential := range credentials {
+		if ref := refs[credential.Label]; ref != "" && credential.Username != "" {
+			out = append(out, e2proxy.AccountIdentity{AccountRef: ref, Identifier: credential.Username})
+		}
+	}
+	return out
+}
+
 // CandidateAccountRevision is a non-secret stable reference for one marked
 // test account and one credential-file revision. The credential file includes
 // a random nonce, so its SHA-256 is not an unsalted password verifier.

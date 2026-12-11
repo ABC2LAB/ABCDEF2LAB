@@ -42,6 +42,13 @@ import (
 //
 // 값과 URL digest는 요청 origin(scheme·host·port)에 묶는다(#1111 이동찬 P2). 승인 origin이 여럿이면 origin A의 /books/1과
 // origin B의 /books/1은 다른 객체라 짝이 되지 않고, 한 origin 트래픽에 나온 값이 다른 origin 요청의 근거가 되지도 않는다.
+//
+// 응답 속 다른 계정 값 신호(d-confirm-boost D1, 2026-12-11): 위 판정은 요청 URL 쪽만 본다. 그래서 B가 URL에 A 값 없이 목록·검색·
+// 디버그 응답으로 A의 자료를 받는 모양은 E② 기록이 없었다(12/11 gemma4 VAmPI 회차 등). 받은 응답 본문에 다른 계정의 값이 통째로
+// 나오면 그 관찰에 그 계정 판을 싣는다(ResponseValueAccountRefs). 그 계정의 값은 둘이다: 등록 계정 로그인 아이디(attachIdentities),
+// 그 계정이 자기 요청 본문(로그인 아님)에 처음 통째로 쓴 MinAuthoredValueBytes 이상 값(authoredBy). 같은 요청 URL·본문에 실은
+// 값(되울림), 자격 헤더 없이 받은 값(public), 요청한 계정 자신의 값은 세지 않는다. 목표 증명·E③ 판정·URL 판정은 이 칸을 쓰지 않는다
+// (신호이지 증명이 아니다). 세션을 실었지만 등록 계정으로 풀리지 않은 요청도 요청한 쪽(계정 판 없음)으로 판정한다.
 const (
 	// MaxObjectValueBytes는 기억하는 값 하나의 길이 상한(바이트)이다. 넘는 값은 객체 ID로 보지 않는다.
 	MaxObjectValueBytes = 128
@@ -56,8 +63,14 @@ const (
 	// MaxObjectValueScanBytes는 본문 하나에서 값을 찾는 앞부분 길이 상한(바이트)이다. 뒷부분 값은 기억하지 않는다(근거를 놓치는
 	// 쪽은 목표가 안 닫히는 쪽이다).
 	MaxObjectValueScanBytes = 1 << 20
-	// MaxURLValueAccountRefs는 관찰 하나에 싣는 다른 계정 판 수 상한이다.
+	// MaxURLValueAccountRefs는 URL 관찰 하나에 싣는 다른 계정 판 수 상한이다.
 	MaxURLValueAccountRefs = 4
+	// MaxResponseValueAccountRefs는 응답 관찰 하나에 싣는 다른 계정 판 수 상한이다.
+	MaxResponseValueAccountRefs = MaxURLValueAccountRefs
+	// MinAuthoredValueBytes는 계정이 자기 요청 본문에 쓴 값을 그 계정의 값(응답 속 다른 계정 값 신호)으로 칠 최소 길이(바이트)다.
+	// 짧은 값(수량·상태·참거짓 같은 칸 값)은 계정과 상관없이 여러 응답에 겹쳐 나와 신호가 되지 못한다. 계정이 쓰는 식별 값(전자우편·
+	// 사용자 이름·제목·전화번호)은 보통 이보다 길다.
+	MinAuthoredValueBytes = 6
 	// MaxDeferredAttributions는 로그인 확인을 기다리는 미확인 세션 요청(늦은 귀속) 수 상한이고, MaxDeferredKeys는 그 요청들이 든
 	// 값 키 수 합의 상한이다(키 하나 32바이트라 2 MiB). 기다리는 요청 하나는 본문·자격 값 원문을 들지 않고 뽑은 값 키와 보낸 헤더
 	// 값의 digest만 든다. 새 요청이 들어와 어느 상한이든 넘거나, 기다림이 쥔 순번 때문에 굳지 못한 기록의 본문 값 칸
@@ -108,6 +121,12 @@ type objectValueSources struct {
 	// saturated는 위 계정 목록 하나라도 상한에 닿아 계정을 더 못 넣은 값이다. 어느 계정이 걸러졌어야 하는지 모르므로 이 값은
 	// 누구의 근거도 되지 않는다(놓치는 쪽).
 	saturated bool
+	// authoredBy는 이 값을 처음 자기 요청 본문(로그인 아님)에 통째로 실은 계정 판이다(응답 속 다른 계정 값 신호). 처음 출처를 그
+	// 요청 본문에서 정했고 MinAuthoredValueBytes 이상인 통째 값일 때만 둔다. 그 계정이 쓴(만든·고친) 자료라는 표시다.
+	authoredBy string
+	// public은 자격 헤더 없이 보낸 요청이 받은 응답, 또는 그런 요청이 2xx를 받은 URL·본문에 이 값이 나왔는지다. 누구나 받는 값이라
+	// 응답 속 다른 계정 값으로 세지 않는다. 처음 출처와 상관없이 나올 때마다 표시한다.
+	public bool
 }
 
 type objectValues struct {
@@ -130,6 +149,13 @@ type objectValues struct {
 	// deferred는 로그인 확인을 기다리는 늦은 귀속이다(오래된 순, deferOrder·endDefer). deferredKeys는 그들이 든 값 키 수 합이다.
 	deferred     []*deferredAttribution
 	deferredKeys int
+	// responseRefs는 응답 기록 id마다 그 응답에 나온 다른 계정 값의 계정 판이다(응답 속 다른 계정 값 신호). responseAttempts는
+	// 시도 참조에서 그 응답 기록 id로 간다(늦은 귀속·호출 마감 때 관찰을 다시 채운다).
+	responseRefs     map[uint64][]string
+	responseAttempts map[string]uint64
+	// identities는 등록 시험 계정 로그인 아이디의 키(승인 origin마다 objectValueKey)와 그 계정 판이다(attachIdentities). 두 계정의
+	// 키가 겹치면 빈 값(누구 것인지 모름)이다. 아이디 원문은 두지 않는다.
+	identities map[[sha256.Size]byte]string
 }
 
 // deferredAttribution은 기다리는 늦은 귀속 하나다. 밀려나면 그 자리에서 귀속 없이 기억되고 evicted가 닫힌다.
@@ -156,6 +182,16 @@ type objectValueEvent struct {
 	// 상한은 뒤에서 자르므로 잘린 뒤에도 시작 자리는 그대로 맞다.
 	htmlLinks     bool
 	htmlLinkStart int
+	// authoredKeys는 요청 본문에서 통째로 나온 MinAuthoredValueBytes 이상 값의 키다(응답 속 다른 계정 값 신호). 기록 상한으로 잘린
+	// requestKeys 밖의 키는 쓰지 않는다.
+	authoredKeys [][sha256.Size]byte
+	// 응답 기록 전용(응답 속 다른 계정 값 신호): wholeKeys는 응답 본문에서 통째로 나온 값의 키, echoKeys는 같은 요청의 URL·본문
+	// 값 키(되울림 거르기)다. responseAttempt는 응답 기록의 시도 참조, includeResponseRefs는 판정할지다.
+	wholeKeys, echoKeys [][sha256.Size]byte
+	responseAttempt     string
+	includeResponseRefs bool
+	// sessionless는 자격 헤더 없이 보낸 요청의 기록이다. 그 응답 값과 2xx를 받은 URL·본문 값을 공개(public)로 표시한다.
+	sessionless bool
 	// undo는 이 기록이 seen에 한 변경이다. 꼬리를 다시 계산할 때 거꾸로 되돌린다.
 	undo []objectValueUndo
 }
@@ -183,6 +219,8 @@ const (
 	undoSeenBy
 	// undoSaturated는 이 기록이 값을 saturated로 바꾼 것이다(되돌리면 false).
 	undoSaturated
+	// undoPublic은 이 기록이 값을 public으로 바꾼 것이다(되돌리면 false).
+	undoPublic
 )
 
 // objectTraffic은 요청 하나가 주고받은 본문이다. 관찰 기록 뒤 바로 버린다.
@@ -196,6 +234,9 @@ type objectTraffic struct {
 	modelRequest   bool
 	anonymous      bool
 	accountRef     string
+	// sessionless는 자격 헤더(인증 헤더·쿠키·대상 자격 헤더) 없이 보낸 요청이다(관찰의 request_auth_context none). 세션을 실었지만
+	// 등록 계정으로 풀리지 않은 요청(anonymous)과 달리 누구나 보낼 수 있는 요청이라, 받은 값을 공개로 본다.
+	sessionless bool
 	// origin은 요청 URL의 정규화한 origin이다(requestOrigin). 값 기억과 판정을 이 origin 안으로 묶는다.
 	origin string
 	// page는 이 요청의 메서드·origin·경로·질의 키다(requestPageKey). 같은 페이지 장식을 거르는 데 쓴다.
@@ -315,6 +356,15 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 	// 요청 URL 값과 세션 없는 요청의 본문 값은 Worker가 보낸 것일 뿐이라 처음 출처를 정하지 않는다. 그 요청이 세션 없이 2xx를
 	// 받았을 때만(공개 자원) 근거 아님으로 정한다.
 	sentOnly := url || event.anonymous && site == valueInRequestBody
+	// 공개 표시(응답 속 다른 계정 값 신호): 자격 없이 보낸 요청이 받은 응답 값, 그런 요청이 2xx를 받은 URL·본문 값.
+	public := event.sessionless && (site == valueInResponse || event.publicURL)
+	var authored map[[sha256.Size]byte]bool
+	if site == valueInRequestBody && !event.anonymous && len(event.authoredKeys) > 0 {
+		authored = make(map[[sha256.Size]byte]bool, len(event.authoredKeys))
+		for _, k := range event.authoredKeys {
+			authored[k] = true
+		}
+	}
 	for i, key := range keys {
 		if key == ([sha256.Size]byte{}) {
 			continue
@@ -336,11 +386,18 @@ func (m *objectValues) rememberKeysLocked(keys [][sha256.Size]byte, event *objec
 			if !event.anonymous && !url && !containsString(src.requestedBy, event.account) {
 				src.first, src.firstPage, src.firstShape, src.deferred = event.account, event.page, event.shape, !created
 				src.fromHTML = site == valueInResponse && event.htmlLinks && i >= event.htmlLinkStart
+				if authored[key] {
+					src.authoredBy = event.account
+				}
 			}
 			event.undo = append(event.undo, objectValueUndo{key, undoDecided})
 		} else if !url && !event.anonymous && src.decided && src.first != "" && event.account != src.first &&
 			!containsString(src.seenBy, event.account) {
 			m.addAccountLocked(src, key, &src.seenBy, event, undoSeenBy)
+		}
+		if public && !src.public {
+			src.public = true
+			event.undo = append(event.undo, objectValueUndo{key, undoPublic})
 		}
 		switch {
 		case event.anonymous:
@@ -396,14 +453,18 @@ func (m *objectValues) undoEventLocked(event *objectValueEvent) {
 			src.samePage = src.samePage[:len(src.samePage)-1]
 		case undoDecided:
 			src.decided, src.first, src.firstPage, src.firstShape, src.deferred, src.fromHTML = false, "", [sha256.Size]byte{}, [sha256.Size]byte{}, false, false
+			src.authoredBy = ""
 		case undoSeenBy:
 			src.seenBy = src.seenBy[:len(src.seenBy)-1]
 		case undoSaturated:
 			src.saturated = false
+		case undoPublic:
+			src.public = false
 		}
 	}
 	event.undo = event.undo[:0]
 	delete(m.refs, event.id)
+	delete(m.responseRefs, event.id)
 }
 
 func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
@@ -415,6 +476,10 @@ func objectValueKeys(origin string, values []string) [][sha256.Size]byte {
 }
 
 func (m *objectValues) processEventLocked(event *objectValueEvent) {
+	// 응답 값은 이 응답을 기억하기 전에 본다(이 응답이 정하는 처음 출처·공개 표시는 이 판정에 들지 않는다).
+	if event.includeResponseRefs {
+		m.responseRefs[event.id] = m.responseAccountRefsLocked(event)
+	}
 	if event.includeRefs {
 		m.refs[event.id] = m.crossAccountRefsLocked(event.urlKeys, event.urlScopedKeys, event.account, event.page)
 	}
@@ -435,10 +500,11 @@ func (m *objectValues) processEventLocked(event *objectValueEvent) {
 func (m *objectValues) appendEvent(event objectValueEvent) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.appendEventLocked(event)
+	return append([]string(nil), m.refs[m.appendEventLocked(event)]...)
 }
 
-func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
+// appendEventLocked는 기록 하나를 순번 자리에 끼우고 그 기록 id를 준다(판정은 m.refs·m.responseRefs에서 읽는다).
+func (m *objectValues) appendEventLocked(event objectValueEvent) uint64 {
 	// 기다리는 늦은 귀속이 순번을 쥐어 뒤 기록이 굳지 못하는 동안 본문 값 칸이 차면, 가장 오래 기다린 것부터 밀어내 굳힘을 푼다.
 	// 밀어내지 않으면 그 동안 다른 요청이 받은 값이 칸에서 잘려 영영 기억되지 않는다(#1230 윤재상 P2).
 	for len(m.deferred) > 0 && m.pendingKeys+len(event.requestKeys)+len(event.responseKeys) > MaxObjectValues {
@@ -455,11 +521,20 @@ func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
 	if m.refs == nil {
 		m.refs = map[uint64][]string{}
 	}
+	if m.responseRefs == nil {
+		m.responseRefs = map[uint64][]string{}
+	}
 	if event.attempt != "" {
 		if m.attempts == nil {
 			m.attempts = map[string]uint64{}
 		}
 		m.attempts[event.attempt] = event.id
+	}
+	if event.responseAttempt != "" {
+		if m.responseAttempts == nil {
+			m.responseAttempts = map[string]uint64{}
+		}
+		m.responseAttempts[event.responseAttempt] = event.id
 	}
 	// 끼어들 자리: order 순으로 둔다. 뒤에 있는 기록은 되돌렸다가 끼어든 기록 다음에 다시 적용한다.
 	at := sort.Search(len(m.events), func(i int) bool {
@@ -495,7 +570,67 @@ func (m *objectValues) appendEventLocked(event objectValueEvent) []string {
 	if event.order > m.lastOrder {
 		m.lastOrder = event.order
 	}
-	return append([]string(nil), m.refs[event.id]...)
+	return event.id
+}
+
+// responseAccountRefsLocked는 응답 기록의 통째 값 가운데 다른 계정의 값인 것의 계정 판을 고른다(응답 속 다른 계정 값 신호). 다른
+// 계정의 값: 그 계정이 자기 요청 본문에 처음 쓴 값(authoredBy), 그 계정의 등록 로그인 아이디(identities). 빼는 것: 같은 요청의
+// URL·본문에 실은 값(되울림), 공개 값(public), 요청한 계정 자신의 값.
+func (m *objectValues) responseAccountRefsLocked(event *objectValueEvent) []string {
+	if len(event.wholeKeys) == 0 {
+		return nil
+	}
+	echo := make(map[[sha256.Size]byte]bool, len(event.echoKeys))
+	for _, key := range event.echoKeys {
+		echo[key] = true
+	}
+	refs := map[string]bool{}
+	for _, key := range event.wholeKeys {
+		src := m.seen[key]
+		if echo[key] || src != nil && src.public {
+			continue
+		}
+		if src != nil && src.authoredBy != "" && src.authoredBy != event.account {
+			refs[src.authoredBy] = true
+		}
+		if owner := m.identities[key]; owner != "" && owner != event.account {
+			refs[owner] = true
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(refs))
+	for a := range refs {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	if len(out) > MaxResponseValueAccountRefs {
+		out = out[:MaxResponseValueAccountRefs]
+	}
+	return out
+}
+
+// attachIdentities는 등록 시험 계정의 로그인 아이디를 승인 origin마다 값 키로 바꿔 둔다(응답 속 다른 계정 값 신호). 아이디 원문은
+// 두지 않는다. 다시 부르면 바꾼다.
+func (m *objectValues) attachIdentities(origins []string, ids []AccountIdentity) {
+	keys := map[[sha256.Size]byte]string{}
+	for _, id := range ids {
+		if id.AccountRef == "" || !validObjectValue(id.Identifier) {
+			continue
+		}
+		for _, origin := range origins {
+			key := objectValueKey(origin, id.Identifier)
+			if owner, ok := keys[key]; ok && owner != id.AccountRef {
+				keys[key] = ""
+				continue
+			}
+			keys[key] = id.AccountRef
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.identities = keys
 }
 
 // reserveOrder는 다음 순번을 받고 기록이 들어올 때까지 진행 중으로 둔다. 진행 중 순번보다 뒤 기록만 다시 계산 대상이다.
@@ -594,6 +729,14 @@ func (m *objectValues) compactLocked() {
 	m.events = append(m.events[:0], m.events[n:]...)
 }
 
+// responseRefsForAttempt는 그 시도 응답의 다른 계정 판이다(응답 기록이 없으면 거짓).
+func (m *objectValues) responseRefsForAttempt(attempt string) ([]string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.responseAttempts[attempt]
+	return append([]string(nil), m.responseRefs[id]...), ok
+}
+
 func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -609,7 +752,7 @@ func (m *objectValues) refsForAttempt(attempt string) ([]string, bool) {
 // 아이디가 들어 있어 그 아이디가 늘 '세션 없는 값'이 되기 때문이다(아이디로 객체를 고르는 /users/{username} 모양을 못 셈).
 func (m *objectValues) observe(obs *HTTPObservation, t objectTraffic) {
 	if p, ok := prepareObjectValues(obs, t); ok {
-		obs.URLValueAccountRefs = m.commit(p, t.accountRef, t.anonymous)
+		obs.URLValueAccountRefs, obs.ResponseValueAccountRefs = m.commit(p, t.accountRef, t.anonymous)
 	}
 }
 
@@ -621,11 +764,14 @@ type preparedObjectValues struct {
 	// urlDigest·status는 귀속이 정해진 뒤 기록 모양을 정하는 데 쓰는 관찰 값이다(includeRefs·publicURL).
 	urlDigest bool
 	status    int
+	// sessionless는 자격 헤더 없이 보낸 요청이다(objectTraffic.sessionless). 귀속 없이 기억할 때만 공개 표시에 쓴다.
+	sessionless bool
 }
 
 // keyCount는 든 값 키 수다(기다림 크기 상한에 쓴다).
 func (p preparedObjectValues) keyCount() int {
-	return len(p.request.urlKeys) + len(p.request.urlScopedKeys) + len(p.request.requestKeys) + len(p.response.responseKeys)
+	return len(p.request.urlKeys) + len(p.request.urlScopedKeys) + len(p.request.requestKeys) + len(p.request.authoredKeys) +
+		len(p.response.responseKeys) + len(p.response.wholeKeys) + len(p.response.echoKeys)
 }
 
 // prepareObjectValues는 기억할 요청이면 값 키를 뽑는다. 계정 귀속과 상관없는 부분만 한다.
@@ -635,50 +781,60 @@ func prepareObjectValues(obs *HTTPObservation, t objectTraffic) (preparedObjectV
 	}
 	p := preparedObjectValues{request: objectValueEvent{order: t.order, attempt: obs.AttemptRef, page: t.page, shape: t.shape,
 		urlKeys: objectValueKeys(t.origin, t.urlComponents), urlScopedKeys: scopedValueKeys(t.origin, t.urlScoped)},
-		urlDigest: obs.RequestURLDigest != "", status: obs.StatusCode}
+		urlDigest: obs.RequestURLDigest != "", status: obs.StatusCode, sessionless: t.sessionless}
 	if t.requestUsable {
-		p.request.requestKeys = append(objectValueKeys(t.origin, objectValuesFrom(t.request, t.requestType)),
+		values, whole := objectValuesAndWhole(t.request, t.requestType)
+		p.request.requestKeys = append(objectValueKeys(t.origin, values),
 			scopedValueKeys(t.origin, scopedValues(t.scopes, wholeNumericValues(t.request, t.requestType)))...)
+		p.request.authoredKeys = objectValueKeys(t.origin, authoredValues(whole))
 	}
 	if t.responseUsable {
 		// 응답 값은 요청을 보낸 때가 아니라 완결 응답을 받은 때 처음 보인다.
 		p.hasResponse = true
-		var itemIDs, linkIDs []string
+		var itemIDs, linkIDs, values, whole []string
 		if textObjectBody(t.response, mediaTypeOf(t.responseType)) { // responseObjectValues와 같은 바이너리 판별
 			itemIDs = scopedValues(t.scopes, wholeNumericValues(t.response, t.responseType))
 			linkIDs = htmlLinkScopedValues(t.response, t.responseType, t.base)
+			values, whole = objectValuesAndWhole(t.response, t.responseType)
 		}
-		keys := append(objectValueKeys(t.origin, responseObjectValues(t.response, t.responseType)),
+		keys := append(objectValueKeys(t.origin, values),
 			scopedValueKeys(t.origin, itemIDs)...)
 		// HTML 링크의 숫자 범위 키는 맨 뒤에 두고 그 시작 자리를 적는다(공통 숫자 메뉴 거르기는 이 키에만 건다).
 		p.response = objectValueEvent{order: t.responseOrder, page: t.page, shape: t.shape,
 			htmlLinks: len(linkIDs) > 0, htmlLinkStart: len(keys),
 			responseKeys: append(keys, scopedValueKeys(t.origin, linkIDs)...)}
+		// 응답 속 다른 계정 값 신호: 통째 값과, 같은 요청 URL·본문 값(되울림 거르기). 기록 상한으로 자르기 전 키다.
+		p.response.responseAttempt = obs.AttemptRef
+		p.response.wholeKeys = objectValueKeys(t.origin, whole)
+		p.response.echoKeys = append(slices.Clone(p.request.urlKeys), p.request.requestKeys...)
 	}
 	return p, true
 }
 
-// commit은 뽑은 값 키를 그 계정(또는 세션 없음)으로 기억하고 요청 URL의 다른 계정 판을 준다. 귀속도 세션 없음도 아니면 기억하지
-// 않는다.
-func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) []string {
+// commit은 뽑은 값 키를 그 계정(또는 세션 없음)으로 기억하고 요청 URL의 다른 계정 판과 받은 응답 속 다른 계정 판을 준다. 귀속도
+// 세션 없음도 아니면 기억하지 않는다.
+func (m *objectValues) commit(p preparedObjectValues, account string, anonymous bool) (urlRefs, responseRefs []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.commitLocked(p, account, anonymous)
 }
 
-func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) []string {
+func (m *objectValues) commitLocked(p preparedObjectValues, account string, anonymous bool) (urlRefs, responseRefs []string) {
 	if account == "" && !anonymous {
-		return nil
+		return nil, nil
 	}
-	p.request.account, p.request.anonymous = account, anonymous
+	// 늦은 귀속에서 밀려나 귀속 없이 기억하는 요청은 세션을 실었으므로(sessionless 거짓) 공개로 표시하지 않는다.
+	sessionless := anonymous && p.sessionless
+	p.request.account, p.request.anonymous, p.request.sessionless = account, anonymous, sessionless
 	p.request.includeRefs = p.urlDigest && account != ""
 	p.request.publicURL = anonymous && p.status >= 200 && p.status < 300
-	refs := m.appendEventLocked(p.request)
+	urlRefs = append([]string(nil), m.refs[m.appendEventLocked(p.request)]...)
 	if p.hasResponse {
-		p.response.account, p.response.anonymous = account, anonymous
-		m.appendEventLocked(p.response)
+		p.response.account, p.response.anonymous, p.response.sessionless = account, anonymous, sessionless
+		p.response.includeResponseRefs = true
+		responseRefs = append([]string(nil), m.responseRefs[m.appendEventLocked(p.response)]...)
 	}
-	return refs
+	return urlRefs, responseRefs
 }
 
 // objectValueKey는 origin에 묶은 값의 키다(값 원문은 두지 않는다). 0 바이트로 나눠 origin·값 경계가 섞이지 않게 한다.
@@ -1006,6 +1162,48 @@ func validObjectValue(v string) bool {
 // 메모리(#1111 이동찬 P2): 본문 앞 MaxObjectValueScanBytes만 보고, 매치를 한꺼번에 모으지 않고 차례로 훑으며 상한을 건다.
 // 같은 낱말이 많이 반복되는 큰 응답도 고른 값 수만큼만 할당한다. JSON은 트리로 풀지 않고 토큰으로 읽는다.
 func objectValuesFrom(body []byte, contentType string) []string {
+	return bodyObjectValues(body, contentType, true)
+}
+
+// objectValuesAndWhole은 한 본문에서 기존 값과 통째 값을 뽑을 때 JSON 유효성 검사 결과를 공유한다. 큰 JSON에서 통째 값 신호가
+// 전체 본문을 한 번 더 검사하지 않게 하고, 두 값 추출은 각자 앞 MaxObjectValueScanBytes까지만 훑는다.
+func objectValuesAndWhole(body []byte, contentType string) (values, whole []string) {
+	jsonBody := validObjectJSON(body)
+	return bodyObjectValuesKnownJSON(body, contentType, true, jsonBody), bodyObjectValuesKnownJSON(body, contentType, false, jsonBody)
+}
+
+// wholeObjectValues는 본문에서 통째 값만 뽑는다(응답 속 다른 계정 값 신호): JSON 문자열·수 값, 폼 값, HTML 폼 값(input·option의
+// value). 낱말로 쪼개지 않고 HTML 링크·그 밖의 글 응답은 보지 않는다. 낱말까지 보면 긴 글 속 흔한 낱말이 다른 계정 값으로 잡힌다.
+func wholeObjectValues(body []byte, contentType string) []string {
+	return bodyObjectValues(body, contentType, false)
+}
+
+// authoredObjectValues는 요청 본문의 통째 값 가운데 MinAuthoredValueBytes 이상인 값이다(그 계정이 쓴 값 후보).
+func authoredObjectValues(body []byte, contentType string) []string {
+	return authoredValues(wholeObjectValues(body, contentType))
+}
+
+func authoredValues(whole []string) []string {
+	var out []string
+	for _, v := range whole {
+		if len(v) >= MinAuthoredValueBytes {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// bodyObjectValues는 objectValuesFrom(words 참)과 wholeObjectValues(words 거짓)의 공통 몸체다.
+func bodyObjectValues(body []byte, contentType string, words bool) []string {
+	return bodyObjectValuesKnownJSON(body, contentType, words, validObjectJSON(body))
+}
+
+func validObjectJSON(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed)
+}
+
+func bodyObjectValuesKnownJSON(body []byte, contentType string, words, jsonBody bool) []string {
 	if len(body) == 0 {
 		return nil
 	}
@@ -1023,13 +1221,17 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		out = append(out, value)
 		return true
 	}
-	addText := func(s []byte) bool {
-		return add(s) && eachObjectValueRun(s, add)
+	addText := add
+	var cut func([]byte)
+	if words {
+		addText = func(s []byte) bool {
+			return add(s) && eachObjectValueRun(s, add)
+		}
+		cut = func(prefix []byte) { eachObjectValueRun(prefix, add) }
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
-		jsonObjectValues(trimmed, addText, func(prefix []byte) { eachObjectValueRun(prefix, add) })
+	if jsonBody {
+		jsonObjectValues(bytes.TrimSpace(body), addText, cut)
 		return out
 	}
 	scan := body
@@ -1061,7 +1263,14 @@ func objectValuesFrom(body []byte, contentType string) []string {
 		return out
 	}
 	if htmlMediaType(mediaType) {
-		htmlObjectValues(scan, func(raw string, _ bool) bool { return htmlURLObjectValues(raw, add, addText) }, addText, false)
+		var link func(string, bool) bool
+		if words {
+			link = func(raw string, _ bool) bool { return htmlURLObjectValues(raw, add, addText) }
+		}
+		htmlObjectValues(scan, link, addText, false)
+		return out
+	}
+	if !words {
 		return out
 	}
 	if truncated && len(scan) > 0 && objectValueByte(scan[len(scan)-1]) && objectValueByte(body[len(scan)]) {
@@ -1129,7 +1338,8 @@ func textObjectBody(body []byte, mediaType string) bool {
 //
 // 메모리(#1111 이동찬 P2와 같은 기준): 글자는 건너뛰기만 하고 토큰을 만들지 않는다(html.Tokenizer는 긴 텍스트 노드를 통째로 버퍼에
 // 모은다). 고른 속성 값만 할당한다.
-// link는 링크 속성 값(엔티티를 푼 원문)과 base href 여부를, values는 폼 값을 받는다. 둘 중 하나가 false면 멈춘다.
+// link는 링크 속성 값(엔티티를 푼 원문)과 base href 여부를, values는 폼 값을 받는다. link가 nil이면 링크는 값 상한에도
+// 넣지 않고 건너뛴다. 둘 중 하나가 false면 멈춘다.
 // scanBaseHref는 속성 상한 뒤에도 base href만 찾는다. 전역 값 경로는 기존 상한 동작을 유지한다.
 func htmlObjectValues(scan []byte, link func(string, bool) bool, values func([]byte) bool, scanBaseHref bool) {
 	type pick struct {
@@ -1224,6 +1434,9 @@ func htmlObjectValues(scan []byte, link func(string, bool) bool, values func([]b
 		}
 		i += j
 		for _, p := range picks {
+			if p.url && link == nil {
+				continue
+			}
 			v := p.raw
 			seen := seenValue
 			if p.url {
