@@ -1,6 +1,7 @@
 package candidateverify
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
@@ -158,6 +159,49 @@ func TestPreparationGapUsesClaimedAttempt(t *testing.T) {
 			got := PreparationGaps([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, nil, nil, function)
 			if got[5] != tc.want {
 				t.Fatalf("gap %q, want %q", got[5], tc.want)
+			}
+		})
+	}
+}
+
+// 호출 참조가 둘 이상인 호출과 후보 ID가 없는 후보는 모른다(까닭을 붙이지 않는다). 같은 참조의 호출 둘 가운데 어느 것이 후보의
+// 호출인지 모르고, ID 없는 후보는 까닭을 붙일 자리가 없다. 두 경우 모두 방어가 없으면 '주장 요청 없음'이 붙는 모양으로 만든다.
+func TestPreparationGapsSkipUnknownCallsAndCandidates(t *testing.T) {
+	const claimPath = "/synthetic/api/records/7"
+	obs := func(attempt, path string) e2proxy.HTTPObservation {
+		return e2proxy.HTTPObservation{AttemptRef: attempt, Method: "GET", RequestPath: path, RequestComparePath: path, RequestAccountRef: "acct-b",
+			RequestURLDigest: "digest-" + attempt, ForwardAttempted: true, ResponseComplete: true, StatusCode: 200}
+	}
+	call := func(paths ...string) e2runner.TrustedResult {
+		c := e2runner.TrustedResult{}
+		c.Call.CallRef = "call-1"
+		for i, p := range paths {
+			c.Call.Observations = append(c.Call.Observations, obs(fmt.Sprintf("a%d", i+1), p))
+		}
+		return c
+	}
+	object := func(c db.DiagnosticCandidate) bool { return c.VulnClass == "object" }
+	cand := func(id int64) db.DiagnosticCandidate {
+		return db.DiagnosticCandidate{ID: id, CallRef: "call-1", VulnClass: "object", ClaimedMethod: "GET", ClaimedPath: claimPath}
+	}
+	absent := call("/synthetic/api/catalog", "/synthetic/api/records")
+	// 기준: 참조가 하나이고 ID가 있으면 '주장 요청 없음'이다. 아래 두 경우가 이 모양에서 방어 줄 하나만 다르다는 확인.
+	if got := PreparationGaps([]db.DiagnosticCandidate{cand(1)}, []e2runner.TrustedResult{absent}, nil, object, nil); got[1] != PreparationGapClaimAbsent || len(got) != 1 {
+		t.Fatalf("baseline gaps %v, want claim absent", got)
+	}
+	for name, tc := range map[string]struct {
+		candidates []db.DiagnosticCandidate
+		calls      []e2runner.TrustedResult
+	}{
+		// 두 번째 호출은 주장 요청을 담고 있어 어느 호출이냐에 따라 답이 갈린다.
+		"duplicate call refs":                  {candidates: []db.DiagnosticCandidate{cand(1)}, calls: []e2runner.TrustedResult{absent, call("/synthetic/api/catalog", claimPath)}},
+		"duplicate call refs in reverse order": {candidates: []db.DiagnosticCandidate{cand(1)}, calls: []e2runner.TrustedResult{call("/synthetic/api/catalog", claimPath), absent}},
+		"candidate id zero":                    {candidates: []db.DiagnosticCandidate{cand(0)}, calls: []e2runner.TrustedResult{absent}},
+		"candidate id negative":                {candidates: []db.DiagnosticCandidate{cand(-1)}, calls: []e2runner.TrustedResult{absent}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := PreparationGaps(tc.candidates, tc.calls, nil, object, nil); len(got) != 0 {
+				t.Fatalf("gaps %v, want none", got)
 			}
 		})
 	}
