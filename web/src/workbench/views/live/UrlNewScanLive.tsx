@@ -124,6 +124,8 @@ function Unwired({ why }: { why: string }) {
   );
 }
 const NO_INPUT = "서버 진단 입력에 칸이 없습니다";
+/** 주소 칸에서 손을 멈춘 지 이만큼 지나야 주소 밑 안내를 띄우고 그 주소로 대상 승인 · 시험 계정 유무를 묻는다(ms). */
+const URL_TYPING_PAUSE_MS = 700;
 /** 로컬 모델 서버는 설치가 정한다(사용자 12/07 실배포 기준 — 화면은 주소를 받지도 보이지도 않는다) */
 export const LOCAL_MODEL_NOTE = "설치 때 정한 로컬 모델 서버로만 보냄 · 바꾸려면 다시 설치";
 /** 로그인 칸의 상태 줄(사용자 12/07): 고른 로그인 여부로 서버가 이 회차에 실제로 하는 일 */
@@ -327,6 +329,18 @@ export function UrlNewScanLive() {
   const [startConfirm, setStartConfirm] = useState({ key: "", exclusions: false, backup: false });
   // 주소 칸을 한 번이라도 고쳤는가: 처음 들어온 빈 칸에는 빨간 안내를 띄우지 않고, 지웠을 때만 띄운다 (시안 #nHost)
   const [touched, setTouched] = useState(false);
+  // 주소를 치는 중인가: 치는 동안은 주소 밑 안내 줄을 띄우지 않고, 주소로 서버에 묻는 일(대상 승인 · 시험 계정 유무)도 치기
+  // 전 주소(heldUrl)의 답을 그대로 둔다. 'https://' · 'vampi.' · 'vampi.test:' 처럼 치는 중간 모양마다 안내 줄 · 대상 승인 칸 ·
+  // 로그인 상태 줄이 생겼다 사라지며 밑 칸 전체가 위아래로 흔들렸다(사용자 12/11). 손을 멈추거나 칸을 떠나면 그 주소로 보이고
+  // 묻는다. 버튼 막힘(canSend) · 바닥 줄 이유 · 시작 확인 진술은 그대로 지금 주소를 바로 따른다
+  const [urlTyping, setUrlTyping] = useState(false);
+  const [heldUrl, setHeldUrl] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: target 은 한 글자 칠 때마다 멈춤 시계를 다시 거는 트리거
+  useEffect(() => {
+    if (!urlTyping) return;
+    const timer = window.setTimeout(() => setUrlTyping(false), URL_TYPING_PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [urlTyping, target]);
   // 새 점검에 들어올 때마다 대상의 시험 계정 유무·정책 선언을 다시 읽는다. 처음 한 번만 읽으면 그 뒤 시험 계정·정책 선언
   // 화면에서 더한 계정·선언이 반영되지 않아 "로그인 없이 진행"·확정 단계 안내 없음으로 남았다(1차 리허설 F2와 같은 종류,
   // 2026-11-22 합친 빌드 자동화에서 재현)
@@ -404,7 +418,9 @@ export function UrlNewScanLive() {
   const ev = shown ? (shown.excluded_paths ?? "") : excludedLines(excluded);
   const evShown = shown ? excludedOneLine(shown.excluded_paths ?? "") : excluded;
   const external = profile?.model?.external_transfer === true;
-  const consentKey = `${tv}\u0000${pv}\u0000${resetSeq}\u0000${accountRevision}`;
+  // 대상 승인 · 시험 계정 유무를 묻는 주소: 치는 동안은 치기 전 주소, 멈추면 지금 주소
+  const lookupUrl = urlTyping && !shown ? heldUrl : tv;
+  const consentKey = `${lookupUrl}\u0000${pv}\u0000${resetSeq}\u0000${accountRevision}`;
   // 시작 확인은 대상 · 모델 · 진단 모드 · 제외 경로를 보고 한 진술이라, 그중 하나라도 바뀌면 다시 받는다.
   const confirmKey = `${tv}\u0000${pv}\u0000${mv}\u0000${ev}\u0000${resetSeq}`;
   if (startConfirm.key !== confirmKey) setStartConfirm({ key: confirmKey, exclusions: false, backup: false });
@@ -458,10 +474,10 @@ export function UrlNewScanLive() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: accountsGen 은 로그인 칸에서 계정을 저장한 뒤 다시 읽는 트리거
   useEffect(() => {
     // 로컬·외부 모두, 새 초안·결속 회차 모두 대상의 시험 계정 유무를 조회한다 (결속 회차는 정규화된 저장 주소로 다시 확인된다).
-    if (!tv || urlTargetHint(tv)) return;
+    if (!lookupUrl || urlTargetHint(lookupUrl)) return;
     const controller = new AbortController();
     let current = true;
-    void readTargetAccountPresence(tv, controller.signal)
+    void readTargetAccountPresence(lookupUrl, controller.signal)
       .then((value) => {
         if (current)
           setAccountPresence({
@@ -478,7 +494,7 @@ export function UrlNewScanLive() {
       current = false;
       controller.abort();
     };
-  }, [tv, consentKey, accountsGen]);
+  }, [lookupUrl, consentKey, accountsGen]);
   // 외부 모델을 고르면 이 설치의 외부 전송 동의를 읽는다(초안이 없을 때만 — 초안 뒤에는 서버가 검토 사유로 알린다)
   const needsConsent = external && !shown;
   // biome-ignore lint/correctness/useExhaustiveDependencies: consentSeq 는 [다시 확인]으로 같은 동의를 다시 읽는 트리거
@@ -611,7 +627,8 @@ export function UrlNewScanLive() {
         </a>
       </>
     );
-  } else if (hint) hostLine = <span className={s.err}>{hint}</span>;
+  } else if (urlTyping) hostLine = null;
+  else if (hint) hostLine = <span className={s.err}>{hint}</span>;
   else if (invalid) hostLine = <span className={s.err}>주소 형식을 확인하세요.</span>;
   else if (!shown && touched && !target.trim())
     hostLine = <span className={s.err}>점검할 사이트 주소를 입력하세요.</span>;
@@ -914,9 +931,12 @@ export function UrlNewScanLive() {
                           aria-describedby="luHost"
                           aria-invalid={invalid ? "true" : "false"}
                           onChange={(e) => {
+                            if (!urlTyping) setHeldUrl(tv);
                             setTarget(e.target.value);
                             setTouched(true);
+                            setUrlTyping(true);
                           }}
+                          onBlur={() => setUrlTyping(false)}
                         />
                         {urlAuthSlot}
                       </div>
@@ -927,7 +947,7 @@ export function UrlNewScanLive() {
                     <TargetApprovalPanel
                       requestLimit={profile?.workflow_request_limit}
                       allowStateChanges={profile?.workflow?.allow_reversible_writes}
-                      url={tv}
+                      url={lookupUrl}
                       disabled={busy}
                       onTarget={onProductTarget}
                       openSignal={urlAuthOpen}
