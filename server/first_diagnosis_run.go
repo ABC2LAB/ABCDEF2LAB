@@ -266,10 +266,10 @@ func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int6
 	var preparationGap map[int64]string
 	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
-			// 요청이 여러 건인 호출은 접근통제 후보의 근거 시도 하나만 남긴다. 객체 수준: 주장 자원과 같은 E② 짝의 B 쪽 요청(사용자
+			// 요청이 여러 건인 호출은 접근통제 후보마다 근거 시도 하나를 고른다. 객체 수준: 주장 자원과 같은 E② 짝의 B 쪽 요청(사용자
 			// 결정 2026-12-07), 짝이 없으면 주장 자원이 선언한 객체 조회 틀에 맞을 때 그와 같은 귀속 2xx 요청(2026-12-09, 소유는 후속
-			// 검토가 확인). 기능 수준: 객체 수준 후보가 없는 호출에서 주장과 같은 귀속 2xx 요청(역할 정책은 후속 검토가 확인). 못 고르면
-			// 그 호출은 지금처럼 저장하지 않는다.
+			// 검토가 확인). 기능 수준: 주장과 같은 귀속 2xx 요청(역할 정책은 후속 검토가 확인). 같은 시도를 고른 후보들은 결속하지 않고,
+			// 다른 시도를 고른 후보들은 각자 원본 관찰을 받는다.
 			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel, candidateverify.FunctionLevelCandidate,
 				candidateverify.DeclaredObjectPath(objectPaths))
 			noCrossReference = candidateverify.CrossAccountReferenceAbsent(candidates, trusted[0], picks, candidateObjectLevel)

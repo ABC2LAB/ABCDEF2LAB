@@ -12,9 +12,9 @@ import (
 // 작업 73 A3). 3회차 체인에서 기능 수준 후보 6개 중 5개가 까닭 없이 '관찰 없음'으로만 보였다. 운영자가 다음에 무엇을 할지
 // (후보를 나눠 다시 낼지, 계정 세션을 확인할지, 대상 상태를 볼지) 알 수 있게 가른다.
 const (
-	// PreparationGapCallShared는 같은 호출을 근거로 낸 접근통제 후보가 여럿이라 저장 관찰(호출당 하나)을 한 후보에 결속하지
-	// 못했다는 뜻이다. 객체 수준 후보는 같은 호출의 객체 수준 후보가 둘 이상일 때, 기능 수준 후보는 같은 호출에 객체 수준 후보가
-	// 있거나 기능 수준 후보가 둘 이상일 때다(SelectedEvidenceAttempts가 그 호출을 고르지 않는 조건 그대로).
+	// PreparationGapCallShared는 같은 호출의 다른 접근통제 후보가 같은 요청을 근거로 골라, 한 관찰을 두 후보의 원본으로 줄 수
+	// 없어 결속하지 못했다는 뜻이다(EvidencePicks.Shared, 작업 73 D5: 저장 관찰은 후보당 하나라 다른 요청을 고른 후보끼리는 서로
+	// 막지 않는다).
 	PreparationGapCallShared = "call_shared"
 	// PreparationGapClaimAbsent는 주장한 메서드·경로와 같은 요청이 그 호출에 없다는 뜻이다.
 	PreparationGapClaimAbsent = "claim_absent"
@@ -46,8 +46,8 @@ func ValidPreparationGap(v string) bool {
 //     다른 곳에 있다), 보내지 않은 요청만 있거나 3xx·4xx와 실패가 섞여 위 네 가지로 말할 수 없음.
 //   - 주장과 같은 요청 가운데 2xx인데 E②가 본문을 보류한(사유 withheld) 요청이 있음: 대상은 성공으로 답했고 못 쓴 까닭은 보류다.
 //
-// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservation) 여기서 다루지 않는다. 근거 시도를 고른 호출도 마찬가지다.
-func PreparationGaps(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks map[string]EvidencePick,
+// 요청이 하나뿐인 호출은 그 관찰을 그대로 저장하므로(selectedObservations) 여기서 다루지 않는다. 근거 시도가 결속된 후보도 마찬가지다.
+func PreparationGaps(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, picks EvidencePicks,
 	objectLevel, functionLevel func(db.DiagnosticCandidate) bool) map[int64]string {
 	out := map[int64]string{}
 	byCall := make(map[string]e2runner.TrustedResult, len(calls))
@@ -59,17 +59,8 @@ func PreparationGaps(candidates []db.DiagnosticCandidate, calls []e2runner.Trust
 		}
 		byCall[call.Call.CallRef] = call
 	}
-	objectOwners, functionOwners := map[string]int{}, map[string]int{}
 	isObject := func(c db.DiagnosticCandidate) bool { return objectLevel != nil && objectLevel(c) }
 	isFunction := func(c db.DiagnosticCandidate) bool { return !isObject(c) && functionLevel != nil && functionLevel(c) }
-	for _, c := range candidates {
-		switch {
-		case isObject(c):
-			objectOwners[c.CallRef]++
-		case isFunction(c):
-			functionOwners[c.CallRef]++
-		}
-	}
 	for _, c := range candidates {
 		object, function := isObject(c), isFunction(c)
 		if c.ID <= 0 || c.CallRef == "" || !object && !function || duplicateRefs[c.CallRef] {
@@ -79,10 +70,10 @@ func PreparationGaps(candidates []db.DiagnosticCandidate, calls []e2runner.Trust
 		if !ok || len(call.Call.Observations) <= 1 {
 			continue
 		}
-		if pick, picked := picks[c.CallRef]; picked && pick.CandidateID == c.ID {
+		if _, picked := picks.For(c); picked {
 			continue
 		}
-		if object && objectOwners[c.CallRef] >= 2 || function && (objectOwners[c.CallRef] >= 1 || functionOwners[c.CallRef] >= 2) {
+		if picks.Shared[c.ID] {
 			out[c.ID] = PreparationGapCallShared
 			continue
 		}

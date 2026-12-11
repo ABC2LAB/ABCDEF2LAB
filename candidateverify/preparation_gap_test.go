@@ -40,19 +40,23 @@ func TestPreparationGaps(t *testing.T) {
 		candidates   []db.DiagnosticCandidate
 		truncated    bool
 		picked       bool
-		want         map[int64]string
+		// shared는 SelectedEvidenceAttempts가 같은 시도로 모여 결속하지 못한 후보다(EvidencePicks.Shared, 작업 73 D5).
+		shared []int64
+		want   map[int64]string
 	}{
-		"two object candidates share the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
-			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
-		"function candidate beside an object candidate": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
-			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "function")}, want: map[int64]string{2: PreparationGapCallShared}},
-		"object picked but function candidate still shares call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+		"candidates that picked the same request share it": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "function")}, shared: []int64{1, 2},
+			want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+		"shared candidate stays shared when truncated": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)}, truncated: true,
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object")}, shared: []int64{1, 2},
+			want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+		// 후보마다 따로 본다: 같은 호출의 다른 후보가 있거나 골랐다는 것만으로 공유가 아니다.
+		"candidates on one call get their own reasons": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 502)},
+			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object"), cand(3, "function")},
+			want:       map[int64]string{1: PreparationGapResponseFailed, 2: PreparationGapResponseFailed, 3: PreparationGapResponseFailed}},
+		"other candidate picked is not shared": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/synthetic/api/records", 200)},
 			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "function")}, picked: true,
-			want: map[int64]string{2: PreparationGapCallShared}},
-		"two function candidates share the call": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)},
-			candidates: []db.DiagnosticCandidate{cand(1, "function"), cand(2, "function")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
-		"shared call stays shared when truncated": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 200)}, truncated: true,
-			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "object")}, want: map[int64]string{1: PreparationGapCallShared, 2: PreparationGapCallShared}},
+			want: map[int64]string{2: PreparationGapClaimAbsent}},
 		"non-access candidate does not share": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", claimPath, 500)},
 			candidates: []db.DiagnosticCandidate{cand(1, "object"), cand(2, "injection")}, want: map[int64]string{1: PreparationGapResponseFailed}},
 		"claimed request absent": {observations: []e2proxy.HTTPObservation{other, req("a1", "GET", "/synthetic/api/records", 200)},
@@ -118,7 +122,11 @@ func TestPreparationGaps(t *testing.T) {
 			if tc.picked {
 				picks["call-1"] = EvidencePick{AttemptRef: "a1", By: EvidencePickClaim, CandidateID: 1}
 			}
-			got := PreparationGaps(tc.candidates, []e2runner.TrustedResult{call}, picks, object, function)
+			all := picksOf(picks)
+			for _, id := range tc.shared {
+				all.Shared[id] = true
+			}
+			got := PreparationGaps(tc.candidates, []e2runner.TrustedResult{call}, all, object, function)
 			if len(got) != len(tc.want) {
 				t.Fatalf("gaps %v, want %v", got, tc.want)
 			}
@@ -155,7 +163,7 @@ func TestPreparationGapUsesClaimedAttempt(t *testing.T) {
 			call := e2runner.TrustedResult{}
 			call.Call.CallRef, call.Call.Observations = "call-1", []e2proxy.HTTPObservation{ok, failed, unattributed}
 			c := db.DiagnosticCandidate{ID: 5, CallRef: "call-1", ClaimedMethod: "GET", ClaimedPath: claimPath, ClaimedAttemptRef: tc.attempt}
-			got := PreparationGaps([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, nil, nil, function)
+			got := PreparationGaps([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, EvidencePicks{}, nil, function)
 			if got[5] != tc.want {
 				t.Fatalf("gap %q, want %q", got[5], tc.want)
 			}

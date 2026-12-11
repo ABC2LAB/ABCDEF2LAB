@@ -367,11 +367,25 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_observations_v2 (
     source jsonb NOT NULL CHECK (jsonb_typeof(source) = 'object' AND octet_length(source::text) <= 4096),
     source_digest text NOT NULL CHECK (source_digest ~ '^[0-9a-f]{64}$'),
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (task_id, run_ref, call_ref),
     UNIQUE (task_id, run_ref, attempt_ref)
 );
 CREATE INDEX IF NOT EXISTS diagnostic_candidate_observations_task_idx
     ON diagnostic_candidate_observations_v2(task_id, run_ref, id);
+-- 저장 관찰은 호출당 하나가 아니라 (호출, 결속 후보)당 하나다(작업 73 D5): 요청이 여러 건인 호출에서 후보마다 자기 근거 시도를
+-- 고른 행을 둔다. 고르지 않은 행(evidence_candidate_id 없음)은 호출당 하나다. 시도 하나는 여전히 한 행에만 쓴다(위 UNIQUE).
+-- 옛 UNIQUE(task_id, run_ref, call_ref)는 자동 이름이 63자 상한에서 잘려 이름으로 찾지 않고 정의로 찾는다.
+DO $observationcall$
+DECLARE
+    c record;
+BEGIN
+    FOR c IN SELECT conname FROM pg_constraint WHERE conrelid='diagnostic_candidate_observations_v2'::regclass
+        AND contype='u' AND pg_get_constraintdef(oid)='UNIQUE (task_id, run_ref, call_ref)' LOOP
+        EXECUTE format('ALTER TABLE diagnostic_candidate_observations_v2 DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+END
+$observationcall$;
+CREATE UNIQUE INDEX IF NOT EXISTS diagnostic_candidate_observations_call_candidate_key
+    ON diagnostic_candidate_observations_v2(task_id, run_ref, call_ref, (COALESCE(source->>'evidence_candidate_id', '0')));
 
 -- A plan is an immutable proposal. Only a separate decision on its exact
 -- digest may lead the protected runtime to create a new, bounded task.

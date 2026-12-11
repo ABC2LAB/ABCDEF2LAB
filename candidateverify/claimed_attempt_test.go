@@ -17,7 +17,7 @@ import (
 //   - 지목한 시도와 주장 메서드·경로가 어긋난 기록은 고르지 않는다.
 func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 	pick := func(c db.DiagnosticCandidate, call e2runner.TrustedResult, declared func(string) bool) (EvidencePick, bool) {
-		got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, declared)[call.Call.CallRef]
+		got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, declared), call.Call.CallRef)
 		return got, ok
 	}
 	// 같은 경로·다른 URL의 귀속 2xx 요청 둘(42는 A, 44는 B). 시도를 지목하지 않으면 어느 객체인지 몰라 고르지 않는다.
@@ -115,18 +115,18 @@ func TestSelectedEvidenceClaimedQueryAttempt(t *testing.T) {
 	// evidenceCall은 E②처럼 질의 요청의 실제 경로를 비우고 비교용 경로만 남긴다.
 	c, call := evidenceCall(t, "call-reports", "IDOR/BOLA (Broken Object Level Authorization)", requests)
 	c.ClaimedPath, c.ClaimedAttemptRef = evidenceReportPath, "attempt-2"
-	got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)[call.Call.CallRef]
+	got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef)
 	if !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
 		t.Fatalf("질의 요청 짝 지목을 고르지 않음: %+v %v", got, ok)
 	}
 	wrong := c
 	wrong.ClaimedPath = "/app/not-the-request"
-	if got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{wrong}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)[call.Call.CallRef]; ok {
+	if got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{wrong}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef); ok {
 		t.Fatalf("질의 요청의 비교용 경로와 다른 주장을 고름: %+v", got)
 	}
 	// 지목하지 않으면 주장과 비교용 경로가 같은 B 쪽 짝(정확히 하나, report1)을 고른다. 짝이 아닌 report2 요청은 빌리지 않는다.
 	c.ClaimedAttemptRef = ""
-	if got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)[call.Call.CallRef]; !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
+	if got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), call.Call.CallRef); !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
 		t.Fatalf("지목 없이 질의 요청 짝을 고르지 않음: %+v %v", got, ok)
 	}
 }
@@ -139,7 +139,7 @@ func TestFunctionClaimedAttempt(t *testing.T) {
 			RequestURLDigest: "digest-" + attempt, ForwardAttempted: true, ResponseComplete: true, StatusCode: status}
 	}
 	function := func(c db.DiagnosticCandidate) bool { return true }
-	run := func(attempt string, observations ...e2proxy.HTTPObservation) (map[string]EvidencePick, map[int64]string) {
+	run := func(attempt string, observations ...e2proxy.HTTPObservation) (EvidencePicks, map[int64]string) {
 		c := db.DiagnosticCandidate{ID: 7, CallRef: "call-f", ClaimedMethod: "GET", ClaimedPath: claimPath, ClaimedAttemptRef: attempt}
 		calls := []e2runner.TrustedResult{{Call: e2proxy.CallResult{CallRef: "call-f", Observations: observations}}}
 		picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, calls, nil, function, nil)
@@ -147,29 +147,29 @@ func TestFunctionClaimedAttempt(t *testing.T) {
 	}
 	// 같은 경로 다른 URL의 귀속 2xx 둘: 지목하면 그 시도를 고른다.
 	picks, _ := run("a2", req("a1", http.StatusOK, "rev-b"), req("a2", http.StatusOK, "rev-b"))
-	if got := picks["call-f"]; got.By != EvidencePickFunctionClaim || got.AttemptRef != "a2" {
+	if got := pickOf(picks, "call-f"); got.By != EvidencePickFunctionClaim || got.AttemptRef != "a2" {
 		t.Fatalf("기능 후보 지목 시도를 고르지 않음: %+v", picks)
 	}
 	// 지목한 시도가 귀속 403이면 같은 경로에 다른 2xx가 있어도 '주장 요청이 성공하지 않음'이다.
 	picks, reasons := run("a1", req("a1", http.StatusForbidden, "rev-b"), req("a2", http.StatusOK, "rev-b"))
-	if len(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
+	if pickCount(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
 		t.Fatalf("지목한 거절 시도의 까닭: picks=%+v reasons=%+v", picks, reasons)
 	}
 	// 실제 경로가 기록된 요청에서는 옛 경로 고르기가 다른 2xx를 찾을 수 있다. 지목한 403을 대신해서는 안 된다.
 	denied, allowed := req("a1", http.StatusForbidden, "rev-b"), req("a2", http.StatusOK, "rev-b")
 	denied.RequestPath, allowed.RequestPath = claimPath, claimPath
 	picks, reasons = run("a1", denied, allowed)
-	if len(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
+	if pickCount(picks) != 0 || reasons[7] != FunctionClaimUnsuccessful {
 		t.Fatalf("지목한 403 대신 같은 경로의 다른 2xx를 빌림: picks=%+v reasons=%+v", picks, reasons)
 	}
 	// 지목한 시도가 귀속 없는 2xx면 고르지 않고 까닭도 모름이다.
 	picks, reasons = run("a1", req("a1", http.StatusOK, ""), req("a2", http.StatusNotFound, "rev-b"))
-	if len(picks) != 0 || reasons[7] != "" {
+	if pickCount(picks) != 0 || reasons[7] != "" {
 		t.Fatalf("귀속 없는 지목 시도: picks=%+v reasons=%+v", picks, reasons)
 	}
 	// 지목한 시도가 호출에 없으면 다른 4xx 요청으로 미시험 사유를 대신 정하지 않는다.
 	picks, reasons = run("missing", req("a1", http.StatusForbidden, "rev-b"), req("a2", http.StatusNotFound, "rev-b"))
-	if len(picks) != 0 || reasons[7] != "" {
+	if pickCount(picks) != 0 || reasons[7] != "" {
 		t.Fatalf("없는 지목 시도에 다른 요청의 사유를 빌림: picks=%+v reasons=%+v", picks, reasons)
 	}
 }

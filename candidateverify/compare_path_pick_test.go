@@ -117,7 +117,7 @@ func TestSelectedEvidenceRequestPathWithoutComparePath(t *testing.T) {
 	for i := range call.Call.Observations {
 		call.Call.Observations[i].RequestComparePath = ""
 	}
-	got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)["call-old"]
+	got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), "call-old")
 	if !ok || got.By != EvidencePickPair || got.AttemptRef != "attempt-2" {
 		t.Fatalf("옛 기록의 실제 경로 짝을 고르지 않음: %+v %v", got, ok)
 	}
@@ -141,7 +141,7 @@ func TestFunctionEvidenceComparePathWithoutAttemptRef(t *testing.T) {
 	pick := func(observations ...e2proxy.HTTPObservation) (EvidencePick, bool) {
 		c := db.DiagnosticCandidate{ID: 7, CallRef: "call-f", ClaimedMethod: "GET", ClaimedPath: claimPath}
 		calls := []e2runner.TrustedResult{{Call: e2proxy.CallResult{CallRef: "call-f", Observations: observations}}}
-		got, ok := SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, calls, nil, function, nil)["call-f"]
+		got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, calls, nil, function, nil), "call-f")
 		return got, ok
 	}
 	if got, ok := pick(other, req("a1", "digest-a", http.StatusOK)); !ok || got.By != EvidencePickFunctionClaim || got.AttemptRef != "a1" {
