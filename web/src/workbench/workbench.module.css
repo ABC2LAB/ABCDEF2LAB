@@ -1879,7 +1879,7 @@ a.ph:hover {
 .fdet > .note {
   margin: 0;
 }
-/* 취약점 상세 ② AI 분석: 모델 요약은 문장마다 끊고 첫 문장(무엇을 봤나)만 진하게 · 경로는 고정폭(사용자 12/09) */
+/* 취약점 상세 ② AI 분석 · 심각도 근거: 모델 글은 문장마다 끊고 경로는 고정폭(사용자 12/09), 글 색은 모든 문장 같게(12/11) */
 .ai-sum {
   display: flex;
   flex-direction: column;
@@ -1887,10 +1887,6 @@ a.ph:hover {
 }
 .isec .ai-sum p {
   line-height: 1.6;
-  color: var(--ink-2);
-}
-.isec .ai-sum p:first-child {
-  color: var(--ink);
 }
 .ai-sum code {
   font-family: var(--mono);
