@@ -9,13 +9,8 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-const (
-	// candidateSessionRecordWorker는 범용 검증 세션 모델 호출의 llm_records 일꾼 이름이다.
-	candidateSessionRecordWorker = "candidate_session"
-	// candidateSessionOutputTokens는 세션 호출 출력 토큰 상한이다(라운드 제안은 32 KiB까지라 분석 호출보다 크다). 설치
-	// 프로필 상한이 더 작으면 그 값을 쓴다.
-	candidateSessionOutputTokens = 4096
-)
+// candidateSessionRecordWorker는 범용 검증 세션 모델 호출의 llm_records 일꾼 이름이다.
+const candidateSessionRecordWorker = "candidate_session"
 
 // Round는 범용 검증 세션의 모델 호출 하나다: 예약 하나·제공자 호출 하나·정산이고 다시 보내지 않는다(Analyze와 같은 틀).
 // 입력은 claimverify.BuildRoundInput이 만든 JSON, 지시는 모든 후보에 같은 claimverify.SystemPrompt다. 돌려주는 값은 모델 출력
@@ -25,11 +20,10 @@ func (m *SelectedCandidateModel) Round(ctx context.Context, taskID, requestID in
 		taskID <= 0 || requestID <= 0 || len(input) == 0 || len(input) > claimverify.MaxInputBytes || !utf8.Valid(input) {
 		return nil, ErrCandidateModelUnavailable
 	}
-	maxTokens := candidateSessionOutputTokens
-	if m.config.MaxTokens > 0 {
-		maxTokens = min(m.config.MaxTokens, maxTokens)
-	}
-	request := llm.CompletionRequest{System: []string{claimverify.SystemPrompt}, Messages: []llm.Message{llm.UserText(string(input))}, MaxTokens: maxTokens}
+	// 출력 상한은 본 흐름(Planner·Worker)과 같은 설치 프로필 값이다(만들 때 예산 checkConfig가 0보다 크고 호출당 상한 안인지
+	// 봄). 따로 낮춰 두면 추론 모델이 추론만 하다 상한에 닿아 답 글 없이 끝나고(OpenRouter 감싸기 response_empty), 세션 호출은
+	// 다시 보내지 않으므로 그 단계가 실패로 끝난다(12/11 B2 다시 돌리기: 4096 상한에서 세션 호출 6건 중 4건).
+	request := llm.CompletionRequest{System: []string{claimverify.SystemPrompt}, Messages: []llm.Message{llm.UserText(string(input))}, MaxTokens: m.config.MaxTokens}
 	release, err := m.budget.acquireCall(ctx)
 	if err != nil {
 		return nil, err
