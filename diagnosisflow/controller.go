@@ -733,8 +733,17 @@ const endpointRefsNotice = "Endpoint references below are opaque program-owned I
 
 func (c *Controller) instructionsLocked(rows []map[string]any, omitted int) string {
 	var selected []string
+	marked, templates := false, false
 	for _, row := range rows {
-		selected = append(selected, row["endpoint_ref"].(string))
+		if _, ok := row["path_template"]; ok {
+			marked = true
+		}
+		ref, ok := row["endpoint_ref"].(string)
+		if !ok {
+			templates = true
+			continue
+		}
+		selected = append(selected, ref)
 	}
 	data, _ := json.Marshal(selected)
 	scope := "Only selected endpoints may be tested after initial discovery. " + endpointRefsNotice + " Do not expand scope for newly found endpoints. A selected endpoint also covers the same method on a path that differs only in object ID segments of the same kind (number, UUID, long hex or email), so other object IDs may be requested there."
@@ -745,7 +754,21 @@ func (c *Controller) instructionsLocked(rows []map[string]any, omitted int) stri
 	if omitted > 0 {
 		more = " " + strconv.Itoa(omitted) + " more selected endpoints were left out of this list for length; the same scope rules apply to them."
 	}
-	return "\nWorkbench workflow mode: " + c.record.Snapshot.Mode + ". Workbench workflow phase: " + c.record.Snapshot.Stage + ". " + scope + " Selected endpoint references (JSON): " + string(data) + more
+	return "\nWorkbench workflow mode: " + c.record.Snapshot.Mode + ". Workbench workflow phase: " + c.record.Snapshot.Stage + ". " + scope + " Selected endpoint references (JSON): " + string(data) + more + pathTemplateNotice(marked, templates)
+}
+
+// pathTemplateNotice는 끝점 데이터의 path_template 칸이 무엇인지 알리는 문장이다(작업 74). 4차 체인에서 모델이 경로 값을
+// 받는 끝점을 "입력 없는 조회"로 보고 주입 시험을 해당 없음으로 닫았다. 칸이 실린 행이 없으면 붙이지 않는다. 틀 행(끝점 참조
+// 없음)이 있으면 그 행이 끝점이 아니라는 것도 알린다.
+func pathTemplateNotice(marked, templateRows bool) string {
+	if !marked {
+		return ""
+	}
+	notice := " In the endpoint data, path_template marks path segments that take a value: each {name} segment is an input the server processes, like a query key or body field, so test it as an input."
+	if templateRows {
+		notice += " Rows with path_template but no endpoint_ref are route shapes that discovery read from API documents or scripts, not selected endpoints; a request built from one by filling its segments is judged by the transfer control like any other request."
+	}
+	return notice
 }
 func (c *Controller) Command(ctx context.Context, owner, op, key string, revision uint64, ids []string) (Snapshot, error) {
 	c.mu.Lock()
@@ -1208,6 +1231,10 @@ func (c *Controller) modelEndpointsLocked(redact func([]byte) []byte) ([]map[str
 			continue
 		}
 		row := map[string]any{"endpoint_ref": e.ID, "method": e.Method, "path": e.Path}
+		// 객체 ID 모양 조각이 있으면 그 자리가 값 입력이라는 것을 틀로 알린다(작업 74). 값은 경로에 이미 있다.
+		if template := PathTemplate(e.Path); template != e.Path {
+			row["path_template"] = template
+		}
 		// 보고된 요청 모양은 이름뿐이고 대상에서 온 데이터다(값 없음).
 		if len(e.QueryKeys) > 0 {
 			row["query_keys"] = e.QueryKeys
@@ -1233,14 +1260,49 @@ func (c *Controller) modelEndpointsLocked(redact func([]byte) []byte) ([]map[str
 		return len(raw) <= MaxSelectedDataBytes
 	}
 	for i := len(rows) - 1; i >= 0 && !fits(); i-- {
-		delete(rows[i], "query_keys")
-		delete(rows[i], "body_keys")
-		delete(rows[i], "content_type")
+		dropRowShape(rows[i])
+	}
+	for i := len(rows) - 1; i >= 0 && !fits(); i-- {
+		delete(rows[i], "path_template")
 	}
 	omitted := 0
 	for len(rows) > 0 && !fits() {
 		rows = rows[:len(rows)-1]
 		omitted++
 	}
+	// 경로 틀 행(작업 74)은 끝점이 아니라 입력 위치 근거라, 끝점 행을 다 넣고 남는 자리에만 싣는다. 자리가 없어 빠진 틀은
+	// 끝점 빠짐 수에 세지 않는다(같은 끝점 범위 규칙과 무관하다).
+	if omitted == 0 {
+		for _, t := range c.diagnosisPathTemplatesLocked() {
+			row := map[string]any{"method": t.Method, "path_template": t.Path}
+			if len(t.QueryKeys) > 0 {
+				row["query_keys"] = t.QueryKeys
+			}
+			if len(t.BodyKeys) > 0 {
+				row["body_keys"] = t.BodyKeys
+			}
+			if t.ContentType != "" {
+				row["content_type"] = t.ContentType
+			}
+			rows = append(rows, row)
+			if fits() {
+				continue
+			}
+			delete(row, "query_keys")
+			delete(row, "body_keys")
+			delete(row, "content_type")
+			if !fits() {
+				rows = rows[:len(rows)-1]
+				break
+			}
+		}
+	}
 	return rows, omitted
+}
+
+// dropRowShape는 길이 상한을 맞추려고 끝점 행의 요청 모양을 뺀다. 경로 틀은 다음 단계까지 남겨 입력 위치를 우선 보존한다.
+func dropRowShape(row map[string]any) {
+	delete(row, "query_keys")
+	delete(row, "body_keys")
+	delete(row, "content_type")
 }

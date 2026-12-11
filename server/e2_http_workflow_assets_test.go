@@ -82,6 +82,12 @@ func TestRegisterWorkflowEndpointsOncePerTask(t *testing.T) {
 		t.Fatalf("other task upsert = %+v", store.upserts[4])
 	}
 
+	// 경로 틀 자산(작업 74)은 값 조각 이름을 path 위치로 먼저 싣는다.
+	r.registerWorkflowEndpoints("8", 8, store, []diagnosisflow.CoverageEndpoint{{ID: "endpoint-t", Method: "PUT", URL: "https://app.example.test/api/users/{username}/email", PathParams: []string{"username"}, BodyKeys: []string{"email"}}})
+	if want := []map[string]any{{"location": "path", "name": "username"}, {"location": "body", "name": "email"}}; len(store.upserts) != 6 || !reflect.DeepEqual(store.upserts[5].Params, want) {
+		t.Fatalf("template upsert = %+v", store.upserts[len(store.upserts)-1])
+	}
+
 	// 작업 번호·저장소·끝점이 없으면 하지 않는다.
 	if r.registerWorkflowEndpoints("9", 0, store, endpoints) || r.registerWorkflowEndpoints("9", 9, nil, endpoints) {
 		t.Fatal("missing task number or store must withhold the planner round")
@@ -89,8 +95,8 @@ func TestRegisterWorkflowEndpointsOncePerTask(t *testing.T) {
 	r.registerWorkflowEndpoints("9", 9, store, nil)
 	var none *E2HTTPRuntime
 	none.registerWorkflowEndpoints("9", 9, store, endpoints)
-	if len(store.upserts) != 5 {
-		t.Fatalf("no-op calls wrote %d upserts", len(store.upserts)-5)
+	if len(store.upserts) != 6 {
+		t.Fatalf("no-op calls wrote %d upserts", len(store.upserts)-6)
 	}
 }
 
@@ -138,6 +144,7 @@ func TestRegisterWorkflowEndpointsJoinsCoverageInventoryPG(t *testing.T) {
 		{ID: "endpoint-orders", Method: "GET", URL: workerURL},
 		{ID: "endpoint-coupon", Method: "POST", URL: "https://" + host + "/api/coupon", BodyKeys: []string{"coupon_code"}},
 		{ID: "endpoint-ip", Method: "GET", URL: "http://" + ip + ":8888/api/report"},
+		{ID: "endpoint-template", Method: "GET", URL: "https://" + host + "/api/users/{username}", PathParams: []string{"username"}, QueryKeys: []string{"expand"}},
 	})
 	after, _, err := as.TaskEndpointAssets(task.ID, 100)
 	if err != nil {
@@ -147,12 +154,25 @@ func TestRegisterWorkflowEndpointsJoinsCoverageInventoryPG(t *testing.T) {
 	for _, e := range after {
 		got[e.Method+" "+e.URL] = e.ID
 	}
-	for _, want := range []string{"GET " + workerURL, "POST https://" + host + "/api/coupon", "GET http://" + ip + ":8888/api/report"} {
+	for _, want := range []string{"GET " + workerURL, "POST https://" + host + "/api/coupon", "GET http://" + ip + ":8888/api/report", "GET https://" + host + "/api/users/%7Busername%7D"} {
 		if got[want] == 0 {
 			t.Fatalf("coverage inventory misses %q: %+v", want, after)
 		}
 	}
-	if len(after) != 3 || got["GET "+workerURL] != workerID {
+	// 시험 범위가 입력 있는 표면을 가리도록 자산 params의 위치·이름이 그대로 읽힌다(작업 74).
+	for _, e := range after {
+		var want []db.EndpointAssetParam
+		switch e.Method + " " + e.URL {
+		case "POST https://" + host + "/api/coupon":
+			want = []db.EndpointAssetParam{{Location: "body", Name: "coupon_code"}}
+		case "GET https://" + host + "/api/users/%7Busername%7D": // 자산 URL은 틀 괄호를 이스케이프해 저장한다
+			want = []db.EndpointAssetParam{{Location: "path", Name: "username"}, {Location: "query", Name: "expand"}}
+		}
+		if !reflect.DeepEqual(e.Params, want) {
+			t.Fatalf("params of %s %s = %+v, want %+v", e.Method, e.URL, e.Params, want)
+		}
+	}
+	if len(after) != 4 || got["GET "+workerURL] != workerID {
 		t.Fatalf("same endpoint must stay one asset: %+v", after)
 	}
 	var source string

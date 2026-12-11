@@ -19,6 +19,8 @@
 
 `ReportStatic(ctx, []Discovery)`는 기존 호출자와의 호환 이름이다. `source` 생략 또는 `api_recon_static`은 정적 분석, `api_recon_runtime`은 페이지 hook·동적 보고를 뜻한다. 둘 다 **inferred**다. 선택적인 `transport`는 `http`, `sse`, `websocket`만 받는다. 모델이 runtime이라고 쓰거나 seq를 자유텍스트에 붙여도 observed로 바뀌지 않는다. 도구 입력의 seq·confidence·응답 본문·모르는 필드는 거부한다.
 
+경로에 값 조각(`{name}`·`:name`·`<name>`)이 있는 보고는 경로 틀로 받아 보호 발견 목록에만 `{name}` 모양의 추정 근거로 남긴다. 요청 끝점·자동 방문·선택으로 올리지 않고, 자동 모드 진단의 모델 입력과 시험 범위 자산에 입력 모양으로만 쓴다([시험 범위 기록 §3-2](diagnostic-coverage-record.md#3-2-경로-틀작업-74)).
+
 실제 관측의 입력은 모델·MCP 응답과 분리한 호스트 소유 `ExplorationReader`다.
 
 ```go

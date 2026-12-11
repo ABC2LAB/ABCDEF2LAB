@@ -29,6 +29,7 @@ func newExploreDiscoveryTool(reporter exploreDiscoveryReporter) actool.CoreTool 
 		Name: "report_discovery",
 		Description: "Report endpoint metadata of the approved target from scripts, pages, API documents or page runtime hooks. " +
 			"Give only the method, the absolute path on this origin, and the names of query parameters and JSON body fields; never values. " +
+			"When a path segment takes a value (a route such as /api/users/:username or /api/users/{username} in a script or API document), report the route with that segment written as {name} or :name; the program keeps it as an input shape for diagnosis, not as an address to visit. " +
 			"Use source api_recon_static for static analysis or api_recon_runtime for page hooks. Runtime reports are still inferred; only host-owned boundary records establish observed requests. " +
 			"The program re-checks the approved scope and drops anything outside it or malformed. Reported endpoints are unverified discoveries, not vulnerabilities. This tool sends no request. " +
 			"Each call accepts at most 32 discoveries; when you found more, report the rest in further calls.",
