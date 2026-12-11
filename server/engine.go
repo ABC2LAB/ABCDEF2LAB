@@ -654,8 +654,11 @@ const defaultEmptyTurnNudges = 2
 // 的 SEThinkingDelta)，所以 thinking-only 不算空。何况那层是原样重发整个 prompt，
 // 对这种由上下文形状决定的空转，重发只会让模型再想一遍。这里换成追加一条指令，让它
 // 带着已经产出的思考继续，输入变了才有理由给出不同的行为。
-const emptyTurnNudge = "[Empty-turn reminder] Your last turn output only your thinking, with no text reply and no tool call, " +
-	"so that turn produced nothing. Go straight to the next step you just worked out: either call a tool or give your conclusion as text. Don't repeat your thinking."
+//
+// 12/11 gpt-oss 회차: 모델 서버 5xx 두 번 뒤 사고조차 없는 완전히 빈 응답(내용 블록 0개, end_turn)이 왔다. 그래서 문구를 사고만
+// 있는 턴과 완전히 빈 턴에 다 맞게 쓴다.
+const emptyTurnNudge = "[Empty-turn reminder] Your last turn had no text reply and no tool call (at most some thinking), " +
+	"so that turn produced nothing. Go straight to the next step: either call a tool or give your conclusion as text. Don't repeat your thinking."
 
 // isThinkingOnlyTurn reports whether the latest assistant turn produced neither
 // text nor a tool call — i.e. the model spent the whole round thinking.
@@ -701,17 +704,47 @@ func (h steerHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []s
 		prevent, blocking, msg = h.inner.Stop(ctx, messages)
 	}
 	// inner 已经决定硬停、或已经要注入自己的续跑消息 → 尊重它，不再叠加。
-	// limit<=0 = 用户把「空响应重试次数」配成了 -1，即显式关掉这层。
-	if prevent || len(blocking) > 0 || h.nudges == nil || h.limit <= 0 || !isThinkingOnlyTurn(messages) {
+	if prevent || len(blocking) > 0 {
 		return prevent, blocking, msg
 	}
-	n := h.nudges.Add(1)
-	if n > int64(h.limit) {
-		log.Printf("[work %s] 빈 턴(사고만 있고 본문·도구 호출 없음)이 재개 상한 %d 에 도달해 종료를 허용한다", h.label, h.limit)
-		return prevent, blocking, msg
+	if nudge := emptyTurnStop(h.nudges, h.limit, "work "+h.label, messages); nudge != nil {
+		return false, nudge, ""
 	}
-	log.Printf("[work %s] 빈 턴(사고만 있고 본문·도구 호출 없음), 재개 지시 주입 (%d/%d)", h.label, n, h.limit)
-	return false, []string{emptyTurnNudge}, ""
+	return prevent, blocking, msg
+}
+
+// emptyTurnStop은 빈 턴이면 재개 지시를 돌려준다. 상한을 넘었거나 빈 턴이 아니면 nil이다. Worker(steerHooks)와
+// 탐색(explorationHooks)이 같은 판단·같은 상한 설정을 쓴다. limit<=0은 사용자가 「空响应重试次数」를 -1로 둔 것(끔)이다.
+func emptyTurnStop(nudges *atomic.Int64, limit int, label string, messages []llm.Message) []string {
+	if nudges == nil || limit <= 0 || !isThinkingOnlyTurn(messages) {
+		return nil
+	}
+	n := nudges.Add(1)
+	if n > int64(limit) {
+		log.Printf("[%s] 빈 턴(본문·도구 호출 없음)이 재개 상한 %d 에 도달해 종료를 허용한다", label, limit)
+		return nil
+	}
+	log.Printf("[%s] 빈 턴(본문·도구 호출 없음), 재개 지시 주입 (%d/%d)", label, n, limit)
+	return []string{emptyTurnNudge}
+}
+
+// explorationHooks는 탐색 세션의 훅이다. 탐색 세션에는 Worker의 감시 훅(Guard)·Planner 조정이 없고, 빈 턴 재개만 한다.
+// 12/11 gpt-oss 회차: 탐색 모델이 브라우저 3걸음 뒤 빈 응답을 내자 원본 루프가 이를 탐색 완료로 받아, 진단이 관찰 2개만
+// 가지고 경로를 추측했다. 상한은 Worker와 같은 「空响应重试次数」 설정이고, 이 탐색 실행 전체의 총량이다.
+type explorationHooks struct {
+	nudges *atomic.Int64
+	limit  int
+	label  string
+}
+
+func (explorationHooks) PreToolUse(context.Context, string, []byte) (bool, string, []byte) {
+	return false, "", nil
+}
+
+func (explorationHooks) PostToolUse(context.Context, string, []byte, []byte, bool) {}
+
+func (h explorationHooks) Stop(_ context.Context, messages []llm.Message) (bool, []string, string) {
+	return false, emptyTurnStop(h.nudges, h.limit, h.label, messages), ""
 }
 
 // KillWork cancels the in-flight work running intentID (planner's kill_work tool).

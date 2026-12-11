@@ -59,6 +59,9 @@ type ExplorationRunOptions struct {
 	// SwitchBrowser는 브라우저 문맥을 닫고 새 문맥을 연다(한 번에 한 계정 문맥, 사용자 결정 2026-11-26 (나)). 등록 계정이
 	// 있고 이 값이 있으면 switch_browser_account 도구를 준다.
 	SwitchBrowser func(ctx context.Context, account string) error
+	// Hooks는 호스트가 탐색 세션에 거는 훅이다(제품: 빈 턴 재개, server explorationHooks). nil이면 없다. 탐색 실행기는 그 위에
+	// 일찍 끝냄 점검(explorationStopHooks)을 얹는다.
+	Hooks harness.HookRunner
 }
 
 type ExplorationRunResult struct {
@@ -290,7 +293,7 @@ func (w *Worker) ExecuteExploration(ctx context.Context, o ExplorationRunOptions
 		targetData["approved_paths"], targetData["start_points"] = o.ApprovedPaths, starts
 	}
 	target, _ := json.Marshal(targetData)
-	opts := agentcore.Options{Provider: w.prov, SystemPrompt: []string{explorationSystemPrompt(o.DirectBash != nil, o.DirectBash.HasSeed(), o.Credentials, o.SwitchBrowser != nil)}, Tools: tools, PermissionMode: permission.ModeBypass, DisableBackgroundTasks: true, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration, Compaction: compactionConfig(w.compactionWindow()), NonStreaming: w.nonStreaming(), MaxTokens: w.maxTokens(), SessionID: "explore-" + o.Binding.SessionRef, Settlement: &harness.Settlement{Prompt: "Report only discovered endpoint metadata through report_discovery, then stop. Do not navigate or send more requests.", MaxTurns: 1, DisabledTools: explorationSettlementDisabled(tools)}}
+	opts := agentcore.Options{Provider: w.prov, SystemPrompt: []string{explorationSystemPrompt(o.DirectBash != nil, o.DirectBash.HasSeed(), o.Credentials, o.SwitchBrowser != nil)}, Tools: tools, PermissionMode: permission.ModeBypass, DisableBackgroundTasks: true, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration, Compaction: compactionConfig(w.compactionWindow()), NonStreaming: w.nonStreaming(), MaxTokens: w.maxTokens(), SessionID: "explore-" + o.Binding.SessionRef, Settlement: &harness.Settlement{Prompt: "Report only discovered endpoint metadata through report_discovery, then stop. Do not navigate or send more requests.", MaxTurns: 1, DisabledTools: explorationSettlementDisabled(tools)}, Hooks: newExplorationStopHooks(o.Hooks, o.MaxTurns)}
 	record := func(b []byte) []byte {
 		out := o.Redact(b)
 		if o.RedactRecord != nil {

@@ -420,7 +420,8 @@ func (s *Server) RunExplorationPipeline(ctx context.Context, task *Task, o Explo
 			return out, e
 		}
 	} else {
-		_, e = session.Run(ctx, worker, agent.ExplorationRunOptions{TargetURL: o.TargetURL, ApprovedPaths: o.ApprovedPaths, Credentials: append([]agent.E2HTTPAccountCredential(nil), o.Credentials...), Reporter: o.Workflow, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration}, func(a db.Activity) {
+		_, e = session.Run(ctx, worker, agent.ExplorationRunOptions{TargetURL: o.TargetURL, ApprovedPaths: o.ApprovedPaths, Credentials: append([]agent.E2HTTPAccountCredential(nil), o.Credentials...), Reporter: o.Workflow, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration,
+			Hooks: explorationHooks{nudges: &atomic.Int64{}, limit: s.engine.emptyTurnNudgeLimit(), label: "exploration task " + task.ID}}, func(a db.Activity) {
 			if s.engine != nil && s.engine.m != nil {
 				a.Worker = "exploration"
 				s.engine.emitActivity(task, a)
