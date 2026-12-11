@@ -61,7 +61,7 @@ func TestProveGoalChecksCoverageForSessionConfigGoal(t *testing.T) {
 		t.Fatalf("uncovered session goal: %v %s %s", isErr, state, text)
 	}
 	f.record(t, []map[string]any{
-		{"asset_ids": []int64{f.read}, "tried": []string{"session_handling", "injection"}, "not_applicable": allKindsExcept("session_handling", "injection")},
+		{"asset_ids": []int64{f.read}, "tried": []string{"session_handling"}, "not_applicable": allKindsExcept("session_handling")},
 		{"asset_ids": []int64{f.static}, "tried": []string{}, "not_applicable": allKindsExcept()},
 	})
 	f.requests = []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/42"}}

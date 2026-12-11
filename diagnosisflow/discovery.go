@@ -91,15 +91,8 @@ func (c *Controller) reportStaticLocked(item Discovery) discoveryResult {
 	if source != SourceAPIReconStatic && source != SourceAPIReconRuntime || item.Transport != "" && item.Transport != "http" && item.Transport != "sse" && item.Transport != "websocket" {
 		return discoveryRejected
 	}
-	if method == "UNKNOWN" || !okQuery || !okBody || !okType {
-		return discoveryRejected
-	}
-	// 값 조각을 {name}·:name·<name>으로 적은 경로 틀은 요청 끝점이 아니라 입력 위치 근거로만 받는다(작업 74, path_template.go).
-	if pathHasTemplateSyntax(item.Path) {
-		return c.reportPathTemplateLocked(item, method, source, query, body, contentType)
-	}
 	// 경로는 이 origin의 절대 경로만 받는다. query·fragment는 키 이름 칸으로만 받는다.
-	if !strings.HasPrefix(item.Path, "/") || strings.HasPrefix(item.Path, "//") || strings.ContainsAny(item.Path, "?#") {
+	if method == "UNKNOWN" || !okQuery || !okBody || !okType || !strings.HasPrefix(item.Path, "/") || strings.HasPrefix(item.Path, "//") || strings.ContainsAny(item.Path, "?#") {
 		return discoveryRejected
 	}
 	path, ok := c.resolve(item.Path, "/")
