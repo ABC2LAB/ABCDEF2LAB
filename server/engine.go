@@ -714,7 +714,8 @@ func (h steerHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []s
 }
 
 // emptyTurnStop은 빈 턴이면 재개 지시를 돌려준다. 상한을 넘었거나 빈 턴이 아니면 nil이다. Worker(steerHooks)와
-// 탐색(explorationHooks)이 같은 판단·같은 상한 설정을 쓴다. limit<=0은 사용자가 「空响应重试次数」를 -1로 둔 것(끔)이다.
+// 탐색(explorationHooks)이 같은 판단·같은 상한 설정을 쓴다. limit<=0은 사용자가
+// LLMRetryPolicy().Empty.Attempts(빈 응답 재시도 횟수)를 -1로 둔 것(끔)이다.
 func emptyTurnStop(nudges *atomic.Int64, limit int, label string, messages []llm.Message) []string {
 	if nudges == nil || limit <= 0 || !isThinkingOnlyTurn(messages) {
 		return nil
@@ -730,7 +731,7 @@ func emptyTurnStop(nudges *atomic.Int64, limit int, label string, messages []llm
 
 // explorationHooks는 탐색 세션의 훅이다. 탐색 세션에는 Worker의 감시 훅(Guard)·Planner 조정이 없고, 빈 턴 재개만 한다.
 // 12/11 gpt-oss 회차: 탐색 모델이 브라우저 3걸음 뒤 빈 응답을 내자 원본 루프가 이를 탐색 완료로 받아, 진단이 관찰 2개만
-// 가지고 경로를 추측했다. 상한은 Worker와 같은 「空响应重试次数」 설정이고, 이 탐색 실행 전체의 총량이다.
+// 가지고 경로를 추측했다. 상한은 Worker와 같은 빈 응답 재시도 횟수 설정이고, 이 탐색 실행 전체의 총량이다.
 type explorationHooks struct {
 	nudges *atomic.Int64
 	limit  int
