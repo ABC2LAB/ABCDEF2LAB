@@ -20,8 +20,9 @@ type FirstDiagnosisPreparedTask struct {
 // 실제 DB ID를 발급받되 intent, 모델 호출, 엔진 실행은 시작하지 않는다.
 // 생성과 paused 표시는 같은 트랜잭션이며 부분 task가 admission에 노출되지 않는다.
 // MaxFirstDiagnosisTaskSeconds는 첫 진단 task 시간(회차 실행 시간)의 코드 상한이다. 설치 runtime_limits.run_seconds가
-// 이보다 크면 설치를 거부한다(C32, 2026-11-14 900초에서 올림).
-const MaxFirstDiagnosisTaskSeconds = 3600
+// 이보다 크면 설치를 거부한다(C32, 2026-11-14 900초에서 3600초로, 2026-12-11 7200초로 올림: 넓은 대상(crAPI)이 3600초
+// 시간 상한으로 먼저 닫혀 진단을 끝내지 못했다. 권한 구간·E③ 확정 몫은 이 값에서 계산되므로 같이 따라간다).
+const MaxFirstDiagnosisTaskSeconds = 7200
 
 // MaxFirstDiagnosisShutdownSeconds는 launch 정리 시간(shutdown_timeout_seconds)의 상한이다.
 const MaxFirstDiagnosisShutdownSeconds = 60
