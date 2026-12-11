@@ -10,8 +10,6 @@ import (
 type CoverageEndpoint struct {
 	ID, Method, URL     string
 	QueryKeys, BodyKeys []string
-	// PathParams는 경로 틀 자산(작업 74)의 값 조각 이름이다. 구체 끝점은 비어 있다.
-	PathParams []string
 }
 
 // coverageEndpointKinds는 시험 범위에 올리는 끝점 종류다. 서버가 그리는 페이지는 그 자체가 입력 표면이라 넣는다. 스크립트
@@ -55,19 +53,6 @@ func (c *Controller) CoverageEndpoints() []CoverageEndpoint {
 			ID: e.ID, Method: e.Method, URL: c.origin + e.Path,
 			QueryKeys: append([]string(nil), e.QueryKeys...),
 			BodyKeys:  append([]string(nil), e.BodyKeys...),
-		})
-	}
-	// 자동 모드는 발견한 경로 틀도 시험 범위에 올린다(작업 74). 틀의 값 조각에 넣은 요청은 그 틀 자산의 요청으로 맞춰진다
-	// (agent coveragePathMatches의 틀 조각). 구체 끝점 하나만 자산이면 그 이름 조각 자리를 시험하지 않아도 범위가 닫힌다.
-	for _, t := range c.diagnosisPathTemplatesLocked() {
-		if coverageStaticPath(t.Path) {
-			continue
-		}
-		out = append(out, CoverageEndpoint{
-			ID: endpointID(c.origin, t.Method, t.Path), Method: t.Method, URL: c.origin + t.Path,
-			QueryKeys:  append([]string(nil), t.QueryKeys...),
-			BodyKeys:   append([]string(nil), t.BodyKeys...),
-			PathParams: pathTemplateParamNames(t.Path),
 		})
 	}
 	return out
