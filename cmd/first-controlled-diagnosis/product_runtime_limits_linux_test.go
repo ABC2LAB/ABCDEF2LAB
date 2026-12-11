@@ -264,9 +264,9 @@ func TestProductPlannerLimitsFor(t *testing.T) {
 		{"set", set(ptr(40), ptr(int64(300))), false, 40, 300, true},
 		{"turns-only", set(ptr(40), nil), false, 40, 0, true},
 		{"workflow-ignores-product", set(ptr(40), ptr(int64(300))), true, 0, 0, true},
-		{"at-limit", set(ptr(1000), ptr(int64(7200))), false, 1000, 7200, true},
+		{"at-limit", set(ptr(1000), ptr(int64(3600))), false, 1000, 3600, true},
 		{"turns-over", set(ptr(1001), nil), false, 0, 0, false},
-		{"seconds-over", set(nil, ptr(int64(7201))), false, 0, 0, false},
+		{"seconds-over", set(nil, ptr(int64(3601))), false, 0, 0, false},
 		{"turns-zero", set(ptr(0), nil), false, 0, 0, false},
 		{"seconds-zero", set(nil, ptr(int64(0))), false, 0, 0, false},
 	} {
