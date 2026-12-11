@@ -134,7 +134,7 @@ func endpointMatchPath(ep db.EndpointAsset) (string, bool) {
 
 // objectSessionRequests는 자산에 간 요청 가운데 시험 계정 세션으로 보내 형식 거절(400·415·422)이 아닌 응답을 받은(또는 응답을
 // 모르는) 요청의 계정 판과 비교 경로(질의를 뺀 경로) 모음이다. 질의만 다른 요청(같은 객체의 정렬·필터 등)은 한 경로로 센다
-// (동찬 #1330 P2). 자산 경로의 고정 조각은 같아야 맞으므로 경로가 다르면 경로의 틀·ID 자리 값이 다르다. 질의로만 객체를 받는
+// (동찬 #1330 P2), 인코딩·경로 매개변수만 다른 요청도 한 경로다(objectPathKey). 자산 경로의 고정 조각은 같아야 맞으므로 경로가 다르면 경로의 틀·ID 자리 값이 다르다. 질의로만 객체를 받는
 // 자산은 경로가 늘 하나라 계정 둘로만 채운다(질의 속 ID 값은 비교하지 않음).
 func objectSessionRequests(ep db.EndpointAsset, sent []E2HTTPSentRequest) (accounts, paths map[string]bool) {
 	accounts, paths = map[string]bool{}, map[string]bool{}
@@ -147,9 +147,58 @@ func objectSessionRequests(ep db.EndpointAsset, sent []E2HTTPSentRequest) (accou
 			continue
 		}
 		accounts[s.Account] = true
-		paths[s.Path] = true
+		paths[objectPathKey(s.Path)] = true
 	}
 	return accounts, paths
+}
+
+// objectPathKey는 같은 객체 경로를 한 값으로 모은다. 조각마다 퍼센트 인코딩을 풀고 ';' 뒤(경로 매개변수)를 뺀다. /api/items/7,
+// /api/items/%37, /api/items/7;x=1은 한 객체다(jsang01 #1330 P3, diagnosisPath 정규화와 같은 방향).
+func objectPathKey(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if decoded, err := url.PathUnescape(segment); err == nil {
+			segment = decoded
+		}
+		if cut := strings.IndexByte(segment, ';'); cut >= 0 {
+			segment = segment[:cut]
+		}
+		segments[i] = segment
+	}
+	return strings.Join(segments, "/")
+}
+
+// withMissingKind는 assets의 kind를 빠진 유형으로 더한 목록이다(자산 순서는 endpoints, 유형 순서는 coverageKinds).
+func withMissingKind(uncovered []uncoveredEndpoint, endpoints, assets []db.EndpointAsset, kind string) []uncoveredEndpoint {
+	if len(assets) == 0 {
+		return uncovered
+	}
+	missing := map[int64]map[string]bool{}
+	for _, u := range uncovered {
+		missing[u.asset.ID] = map[string]bool{}
+		for _, k := range u.missing {
+			missing[u.asset.ID][k] = true
+		}
+	}
+	for _, ep := range assets {
+		if missing[ep.ID] == nil {
+			missing[ep.ID] = map[string]bool{}
+		}
+		missing[ep.ID][kind] = true
+	}
+	var out []uncoveredEndpoint
+	for _, ep := range endpoints {
+		if m := missing[ep.ID]; m != nil {
+			u := uncoveredEndpoint{asset: ep}
+			for _, k := range coverageKinds {
+				if m[k] {
+					u.missing = append(u.missing, k)
+				}
+			}
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // sentWithSession은 이 회차에 시험 계정 세션으로 보낸 진단 요청이 하나라도 있는지다. 없으면(계정 없는 회차) 객체 하한은 볼
@@ -200,6 +249,10 @@ type coverageFloorGaps struct {
 	objectSingleProbe []db.EndpointAsset
 	// injectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 자산이다(깊이 하한 ②).
 	injectionNoBaseline []db.EndpointAsset
+	// injectionWithdrawn은 ②에 걸릴 자산 가운데 주입의 마지막 기록이 untested인 것이다. 시도함은 기록 전체의 합이라 뒤
+	// untested로 지워지지 않으므로(§4), ② 목록에서 빼고 목표 확인이 주입을 빠진 유형으로 더한다(동찬·jsang01 #1330 P2, 감독
+	// (가)). 대조를 받은 자산은 뒤 기록이 untested여도 그대로 둔다(다른 의도의 'untested'가 앞 시험을 지우지 않게).
+	injectionWithdrawn []db.EndpointAsset
 }
 
 func (g coverageFloorGaps) empty() bool {
@@ -222,7 +275,11 @@ func coverageFloorCheck(f coverageFloors, endpoints []db.EndpointAsset, sent []E
 		}
 		if f.depth {
 			if c := byID[ep.ID]; c != nil && c.triedKinds[coverageInputKind] && len(endpointInputs(ep)) > 0 && !injectionBaselined(ep, sent, sessions) {
-				g.injectionNoBaseline = append(g.injectionNoBaseline, ep)
+				if c.injectionUntestedLast {
+					g.injectionWithdrawn = append(g.injectionWithdrawn, ep)
+				} else {
+					g.injectionNoBaseline = append(g.injectionNoBaseline, ep)
+				}
 			}
 		}
 	}
@@ -257,7 +314,7 @@ func (g coverageFloorGaps) writeRefusal(b *strings.Builder) {
 	if len(g.injectionNoBaseline) > 0 {
 		fmt.Fprintf(b, "%d endpoint assets that take input have injection recorded as tried, but no diagnostic request to them in this run got a response showing the endpoint processed it (a 2xx, 3xx or 409, or a 401, 403, 404 or 405 to a test account session), so the injection results have nothing to compare against:", len(g.injectionNoBaseline))
 		writeAssetList(b, g.injectionNoBaseline)
-		b.WriteString(" Send a request each endpoint processes normally (valid values, as a test account) as the baseline, or record injection as untested on them. ")
+		b.WriteString(" Send a request each endpoint processes normally (valid values, as a test account) as the baseline, or, if none can be processed normally, record injection as untested on them (it is then listed as a missing kind). ")
 	}
 }
 

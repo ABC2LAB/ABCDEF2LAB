@@ -168,9 +168,11 @@ func TestCoverageDepthFloor(t *testing.T) {
 		"another object id in the path":     {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p8, 404)}, nil, nil, nil},
 		"another object id rejected":        {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p8, 422)}, nil, []int64{11}, nil},
 		"another object id without session": {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("", p8, 200)}, nil, []int64{11}, nil},
-		"no session request: breadth only":  {both, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, []int64{11}, nil, nil},
-		"no session request, breadth off":   {coverageFloors{depth: true}, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, nil, []int64{11}, nil},
-		"depth off":                         {coverageFloors{objectSession: true}, []E2HTTPSentRequest{session, get("acct-a", p7, 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}, nil, nil, nil},
+		// 인코딩만 다른 같은 객체(jsang01 #1330 P3). 경로 매개변수(;x=1)는 아래 틀 자산에서 본다(ID 글자 자산과는 안 맞음).
+		"same object percent-encoded":      {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", "/api/items/%37", 200)}, nil, []int64{11}, nil},
+		"no session request: breadth only": {both, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, []int64{11}, nil, nil},
+		"no session request, breadth off":  {coverageFloors{depth: true}, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, nil, []int64{11}, nil},
+		"depth off":                        {coverageFloors{objectSession: true}, []E2HTTPSentRequest{session, get("acct-a", p7, 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}, nil, nil, nil},
 		// 주입 대조(②): 쿠폰 확인 끝점.
 		"injection errors only": {both, []E2HTTPSentRequest{session, get("acct-a", p7, 200), get("acct-b", p7, 200),
 			{Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}, {Method: "POST", Path: "/api/coupon/validate", Status: 401}, {Method: "POST", Path: "/api/login", Status: 500}}, nil, nil, []int64{14}},
@@ -213,6 +215,26 @@ func TestCoverageDepthFloor(t *testing.T) {
 		}
 	}
 
+	// 경로 틀 자산: 틀 조각은 아무 값과 맞으므로 인코딩·경로 매개변수만 다른 같은 객체를 한 경로로 모아야 한다(jsang01 #1330 P3).
+	book := db.EndpointAsset{ID: 17, URL: "http://target.invalid/api/books/{id}", Method: "GET"}
+	bookGet := func(path string) E2HTTPSentRequest {
+		return E2HTTPSentRequest{Method: "GET", Path: path, Status: 200, Account: "acct-a"}
+	}
+	for name, tc := range map[string]struct {
+		second string
+		single bool
+	}{
+		"template, percent-encoded same id": {"/api/books/%37", true},
+		"template, path parameter same id":  {"/api/books/7;x=1", true},
+		"template, encoded path parameter":  {"/api/books/7%3Bx=1", true},
+		"template, another id":              {"/api/books/8;x=1", false},
+	} {
+		g := coverageFloorCheck(both, []db.EndpointAsset{book}, []E2HTTPSentRequest{bookGet("/api/books/7"), bookGet(tc.second)}, nil)
+		if got := slices.Equal(ids(g.objectSingleProbe), []int64{17}); got != tc.single || len(g.objectNoSession) != 0 {
+			t.Errorf("%s: single %v no session %v", name, ids(g.objectSingleProbe), ids(g.objectNoSession))
+		}
+	}
+
 	// 목록이 다르면 요청 수가 같아도 다른 거절이다: 같은 자산이 다른 목록에 있어도, 같은 목록에 다른 자산이 있어도.
 	sig := func(floors coverageFloors, sent ...E2HTTPSentRequest) string {
 		h := sha256.New()
@@ -250,7 +272,7 @@ func TestCoverageDepthFloor(t *testing.T) {
 		"1 GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one path (requests that differ only in the query are one path): asset 11 GET /api/items/42;",
 		"Request each one again as another test account for the same object, or, when the object ID is in the path, for another object ID in the path",
 		"1 endpoint assets that take input have injection recorded as tried, but no diagnostic request to them in this run got a response showing the endpoint processed it",
-		"asset 14 POST /api/coupon/validate;", "record injection as untested on them",
+		"asset 14 POST /api/coupon/validate;", "record injection as untested on them (it is then listed as a missing kind)",
 	} {
 		if !strings.Contains(v.refusal, want) {
 			t.Fatalf("refusal lacks %q: %s", want, v.refusal)
@@ -262,6 +284,34 @@ func TestCoverageDepthFloor(t *testing.T) {
 	gaps := coverageGapRecordOf(v, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit)
 	if gaps.ObjectSingleProbeTotal != 1 || gaps.ObjectSingleProbe[0].AssetID != 11 || gaps.InjectionNoBaselineTotal != 1 || gaps.InjectionNoBaseline[0].Path != "/api/coupon/validate" || gaps.ObjectNoSessionTotal != 0 {
 		t.Fatalf("unresolved lists: %+v", gaps)
+	}
+	// 뒤 기록이 주입을 untested로 고치면 ② 목록에서 빠지고 주입이 빠진 유형으로 보인다(동찬·jsang01 #1330 P2, 감독 (가)).
+	later := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{14}, NotApplicable: allKindsExcept("injection"), Untested: []coverageNotApplicable{{Kinds: []string{"injection"}, Reason: "no valid coupon"}}},
+	}}
+	retried := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{{AssetIDs: []int64{14}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")}}}
+	withLater := func(records ...coverageRecord) coverageVerdict {
+		facts := []*db.Node{}
+		for _, r := range records {
+			facts = append(facts, coverageFact(t, r))
+		}
+		return coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints[:3], facts: facts}, 7, sentRequests(errorsOnly...))
+	}
+	withdrawn := withLater(record, later)
+	if strings.Contains(withdrawn.refusal, "injection recorded as tried") || !strings.Contains(withdrawn.refusal, "asset 14 POST /api/coupon/validate (missing: injection)") || withdrawn.signature == v.signature {
+		t.Fatalf("later untested record must move the asset to missing kinds: %s", withdrawn.refusal)
+	}
+	if g := coverageGapRecordOf(withdrawn, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit); g.InjectionNoBaselineTotal != 0 || g.UncoveredTotal != 1 || g.Uncovered[0].AssetID != 14 || !slices.Equal(g.Uncovered[0].Missing, []string{"injection"}) {
+		t.Fatalf("withdrawn gaps: %+v", g)
+	}
+	if again := withLater(record, later, retried); again.signature != v.signature || !strings.Contains(again.refusal, "injection recorded as tried") {
+		t.Fatalf("tried again after untested must come back to the baseline list: %s", again.refusal)
+	}
+	// 대조를 받은 자산은 뒤 untested가 있어도 빠진 유형이 아니다(다른 의도의 untested가 앞 시험을 지우지 않음).
+	baselinedLater := coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints[:3], facts: []*db.Node{coverageFact(t, record), coverageFact(t, later)}}, 7,
+		sentRequests(append(errorsOnly, ok, get("acct-b", p7, 403))...))
+	if baselinedLater.refusal != "" {
+		t.Fatalf("baselined injection must stay accounted: %s", baselinedLater.refusal)
 	}
 	baselined := coverageGoalCheck(store, 7, sentRequests(append(errorsOnly, ok)...))
 	if baselined.refusal == "" || strings.Contains(baselined.refusal, "asset 14") || baselined.signature == v.signature {

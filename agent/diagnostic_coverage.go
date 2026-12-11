@@ -558,6 +558,9 @@ type endpointCoverage struct {
 	tried     bool
 	// triedKinds는 어느 기록에서든 tried로 적힌 유형이다(D11 깊이 하한이 주입 시도함을 본다).
 	triedKinds map[string]bool
+	// injectionUntestedLast는 이 자산의 주입을 마지막으로 적은 항목이 untested인지다(기록 순서 = 사실 id 순, 항목 순). 깊이
+	// 하한 ②만 쓴다: 대조 없는 주입 시도를 모델이 뒤에 untested로 고치면 ② 목록 대신 빠진 유형으로 본다(#1330 P2).
+	injectionUntestedLast bool
 }
 
 func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
@@ -577,10 +580,21 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 					c.accounted[kind] = true
 					c.triedKinds[kind] = true
 					c.tried = true
+					if kind == coverageInputKind {
+						c.injectionUntestedLast = false
+					}
 				}
 				for _, n := range e.NotApplicable {
 					for _, kind := range n.Kinds {
 						c.accounted[kind] = true
+						if kind == coverageInputKind {
+							c.injectionUntestedLast = false
+						}
+					}
+				}
+				for _, n := range e.Untested {
+					if slices.Contains(n.Kinds, coverageInputKind) {
+						c.injectionUntestedLast = true
 					}
 				}
 				// untested는 채우지 않는다: 다른 기록이 tried·not_applicable로 적기 전까지 빠진 유형이다.
@@ -714,6 +728,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		}
 	}
 	floors := coverageFloorCheck(coverageFloorsFromEnv(), endpoints, requests, byID)
+	uncovered = withMissingKind(uncovered, endpoints, floors.injectionWithdrawn, coverageInputKind)
 	if len(uncovered) == 0 && len(unsent) == 0 && len(rejected) == 0 && floors.empty() {
 		return coverageVerdict{}
 	}
