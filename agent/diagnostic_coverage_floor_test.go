@@ -307,6 +307,23 @@ func TestCoverageDepthFloor(t *testing.T) {
 	if again := withLater(record, later, retried); again.signature != v.signature || !strings.Contains(again.refusal, "injection recorded as tried") {
 		t.Fatalf("tried again after untested must come back to the baseline list: %s", again.refusal)
 	}
+	// 마지막 주입 기록이 해당 없음이어도 거둠이 풀린다(감독 #1330 변이 C12). 입력 자산의 주입 해당 없음은 record_coverage가
+	// 막지만(작업 74), 저장된 기록 순서 규칙은 tried·not_applicable·untested를 같은 방식으로 따른다.
+	naLater := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{14}, NotApplicable: allKindsExcept()},
+	}}
+	if na := withLater(record, later, naLater); na.signature != v.signature || !strings.Contains(na.refusal, "injection recorded as tried") {
+		t.Fatalf("not_applicable after untested must come back to the baseline list: %s", na.refusal)
+	}
+	// 다른 유형만 untested로 적은 뒤 기록은 주입을 거두지 않는다(감독 #1330 변이 C14). 항목은 13유형을 다 적어야 하므로 주입은
+	// 다시 tried로 적었다(untested 묶음이 가장 뒤에 읽혀도 주입이 없으면 거두지 않아야 한다).
+	otherLater := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{14}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection", "ssrf_redirect"),
+			Untested: []coverageNotApplicable{{Kinds: []string{"ssrf_redirect"}, Reason: "left to another intent"}}},
+	}}
+	if other := withLater(record, later, otherLater); !strings.Contains(other.refusal, "injection recorded as tried") || strings.Contains(other.refusal, "(missing: injection)") {
+		t.Fatalf("untested of another kind must not withdraw injection: %s", other.refusal)
+	}
 	// 대조를 받은 자산은 뒤 untested가 있어도 빠진 유형이 아니다(다른 의도의 untested가 앞 시험을 지우지 않음).
 	baselinedLater := coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints[:3], facts: []*db.Node{coverageFact(t, record), coverageFact(t, later)}}, 7,
 		sentRequests(append(errorsOnly, ok, get("acct-b", p7, 403))...))
