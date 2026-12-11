@@ -1,10 +1,50 @@
 package agent
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
+
+// 진단 Planner가 문맥의 남은 요청 수를 실제 모델 라운드 입력에 싣는다.
+func TestPlannerRoundInputCarriesRunBudget(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("owned synthetic PostgreSQL required")
+	}
+	pool, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := pool.CreateTask("run budget planner input", "Observe only approved owned scope.", nil, 0, 0)
+	if err != nil {
+		_ = pool.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pool.DeleteTask(task.ID)
+		_, _ = pool.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+		_ = pool.Close()
+	})
+	probe := &workflowPlannerProbe{}
+	planner := NewPlanner(probe, "owned-probe", t.TempDir(), nil, 8192, 1)
+	ctx := WithE2HTTPRequestsLeft(WithE2HTTPPlanning(t.Context()), func() (uint64, bool) { return 37, true })
+	if _, _, err := planner.Plan(ctx, task.ID, nil, pool.Exploration(task.ExplorationID),
+		"Observe only approved owned scope.", nil, nil); err != nil || probe.calls == 0 {
+		t.Fatalf("actual Planner round did not run: %v calls=%d", err, probe.calls)
+	}
+	for _, message := range probe.request.Messages {
+		if message.Role == llm.RoleUser && strings.Contains(message.Text(), "[Run budget]") &&
+			strings.Contains(message.Text(), "requests left in this run's shared request budget: 37") {
+			return
+		}
+	}
+	t.Fatal("actual Planner model request omitted the run budget")
+}
 
 // Planner 상황 입력의 회차 예산 안내(작업 84): 남은 요청과 남은 시간을 아는 만큼만 적고, 둘 다 모르면 입력을 바꾸지 않는다.
 func TestRenderE2HTTPRunBudget(t *testing.T) {

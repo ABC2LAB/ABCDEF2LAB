@@ -1,9 +1,42 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"testing"
+
+	"github.com/Autumn-27/artex/agent"
 )
+
+// 실행 Runtime의 계획 준비가 남은 요청 수 조회를 Planner 문맥에 싣는다.
+func TestE2HTTPRuntimeCarriesRequestsLeftToPlanner(t *testing.T) {
+	runtime, task := e2HTTPRuntimeFixture(t, nil)
+	if err := runtime.AdmitTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	planning, err := runtime.PreparePlanning(context.Background(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := agent.E2HTTPRequestsLeftFrom(planning)
+	if read == nil {
+		t.Fatal("planning context omitted the request-budget reader")
+	}
+	if _, known := read(); known {
+		t.Fatal("budget known before an E2 lease exists")
+	}
+	runtime.task.mu.Lock()
+	runtime.task.lease = &E2HTTPRunOptions{Runner: &plannerBudgetLease{remaining: 37}}
+	runtime.task.mu.Unlock()
+	defer func() {
+		runtime.task.mu.Lock()
+		runtime.task.lease = nil
+		runtime.task.mu.Unlock()
+	}()
+	if left, known := read(); !known || left != 37 {
+		t.Fatalf("planning context request budget=%d known=%v", left, known)
+	}
+}
 
 type plannerBudgetLease struct {
 	E2HTTPLeaseRunner
