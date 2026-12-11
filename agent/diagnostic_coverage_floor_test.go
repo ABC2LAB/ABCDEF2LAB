@@ -50,7 +50,7 @@ func TestCoverageObjectSessionFloor(t *testing.T) {
 	}}
 	store := &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, record)}}
 	login := E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 200, Account: "acct-a"}
-	anonItem := E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200, URLDigest: "u7"}
+	anonItem := E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200}
 	check := func(sent ...E2HTTPSentRequest) coverageVerdict {
 		return coverageGoalCheck(store, 7, sentRequests(sent...))
 	}
@@ -120,7 +120,8 @@ func TestCoverageObjectSessionFloor(t *testing.T) {
 	}
 }
 
-// 깊이 하한(D11): ① 객체 조회 자산은 시험 계정 둘 이상이나 서로 다른 URL 둘 이상으로 요청해야 한다(형식 거절 제외). 폭 하한을
+// 깊이 하한(D11): ① 객체 조회 자산은 시험 계정 둘 이상이나 서로 다른 경로(질의 뺀 비교 경로) 둘 이상으로 요청해야 한다(형식
+// 거절 제외). 질의만 다른 요청은 한 경로다(동찬 #1330 P2). 폭 하한을
 // 켰으면 세션 요청이 없는 자산은 폭 목록에만 있다. ② 입력이 있고 주입을 tried로 적은 자산은 정상 처리 응답이 하나 이상 있어야
 // 한다(2xx·3xx·409는 누구에게든, 401·403·404·405는 시험 계정 세션에, 세션 없는 회차면 누구에게든). 오류만 받은 주입 시험은
 // 대조가 없다.
@@ -139,10 +140,12 @@ func TestCoverageDepthFloor(t *testing.T) {
 	}
 	session := E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 200, Account: "acct-a"}
 	ok := E2HTTPSentRequest{Method: "POST", Path: "/api/coupon/validate", Status: 200, Account: "acct-a"}
-	get := func(account, digest string, status int) E2HTTPSentRequest {
-		return E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: status, Account: account, URLDigest: digest}
+	// path는 E②의 질의 뺀 비교 경로다(request_compare_path). /api/items/7?sort=asc·?sort=desc는 둘 다 /api/items/7로 온다.
+	get := func(account, path string, status int) E2HTTPSentRequest {
+		return E2HTTPSentRequest{Method: "GET", Path: path, Status: status, Account: account}
 	}
-	itemA, itemB := get("acct-a", "u1", 200), get("acct-b", "u1", 200) // 자산 11의 두 하한을 채움
+	const p7, p8 = "/api/items/7", "/api/items/8"
+	itemA, itemB := get("acct-a", p7, 200), get("acct-b", p7, 200) // 자산 11의 두 하한을 채움
 	both := coverageFloors{objectSession: true, depth: true}
 	ids := func(list []db.EndpointAsset) []int64 {
 		var out []int64
@@ -157,19 +160,19 @@ func TestCoverageDepthFloor(t *testing.T) {
 		noSession, single   []int64
 		injectionNoBaseline []int64
 	}{
-		"one account one url":           {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200)}, nil, []int64{11}, nil},
-		"same url twice":                {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200), get("acct-a", "u1", 403)}, nil, []int64{11}, nil},
-		"two accounts":                  {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200), get("acct-b", "u1", 403)}, nil, nil, nil},
-		"two urls":                      {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200), get("acct-a", "u2", 404)}, nil, nil, nil},
-		"second url rejected":           {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200), get("acct-a", "u2", 422)}, nil, []int64{11}, nil},
-		"second account without digest": {both, []E2HTTPSentRequest{session, ok, get("acct-a", "", 200), get("acct-b", "", 200)}, nil, nil, nil},
-		// 보호 값이 든 URL(빈 digest)은 다른 URL로 세지 않는다.
-		"one account, second url without digest": {both, []E2HTTPSentRequest{session, ok, get("acct-a", "u1", 200), get("acct-a", "", 200)}, nil, []int64{11}, nil},
-		"no session request: breadth only":       {both, []E2HTTPSentRequest{session, ok, get("", "u1", 200)}, []int64{11}, nil, nil},
-		"no session request, breadth off":        {coverageFloors{depth: true}, []E2HTTPSentRequest{session, ok, get("", "u1", 200)}, nil, []int64{11}, nil},
-		"depth off":                              {coverageFloors{objectSession: true}, []E2HTTPSentRequest{session, get("acct-a", "u1", 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}, nil, nil, nil},
+		"one account one path": {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200)}, nil, []int64{11}, nil},
+		"same path twice":      {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p7, 403)}, nil, []int64{11}, nil},
+		// 한 계정이 같은 객체에 질의만 바꿔 보냄(?sort=asc·?sort=desc): 비교 경로가 같아 한 객체다.
+		"query only differs":                {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p7, 200)}, nil, []int64{11}, nil},
+		"two accounts":                      {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-b", p7, 403)}, nil, nil, nil},
+		"another object id in the path":     {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p8, 404)}, nil, nil, nil},
+		"another object id rejected":        {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("acct-a", p8, 422)}, nil, []int64{11}, nil},
+		"another object id without session": {both, []E2HTTPSentRequest{session, ok, get("acct-a", p7, 200), get("", p8, 200)}, nil, []int64{11}, nil},
+		"no session request: breadth only":  {both, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, []int64{11}, nil, nil},
+		"no session request, breadth off":   {coverageFloors{depth: true}, []E2HTTPSentRequest{session, ok, get("", p7, 200)}, nil, []int64{11}, nil},
+		"depth off":                         {coverageFloors{objectSession: true}, []E2HTTPSentRequest{session, get("acct-a", p7, 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}, nil, nil, nil},
 		// 주입 대조(②): 쿠폰 확인 끝점.
-		"injection errors only": {both, []E2HTTPSentRequest{session, get("acct-a", "u1", 200), get("acct-b", "u1", 200),
+		"injection errors only": {both, []E2HTTPSentRequest{session, get("acct-a", p7, 200), get("acct-b", p7, 200),
 			{Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}, {Method: "POST", Path: "/api/coupon/validate", Status: 401}, {Method: "POST", Path: "/api/login", Status: 500}}, nil, nil, []int64{14}},
 		"injection malformed only":            {both, []E2HTTPSentRequest{session, itemA, itemB, {Method: "POST", Path: "/api/coupon/validate", Status: 400, Account: "acct-a"}}, nil, nil, []int64{14}},
 		"injection anonymous 2xx":             {both, []E2HTTPSentRequest{session, itemA, itemB, {Method: "POST", Path: "/api/coupon/validate", Status: 204}}, nil, nil, nil},
@@ -183,12 +186,30 @@ func TestCoverageDepthFloor(t *testing.T) {
 		"injection 404 to a test account":     {both, []E2HTTPSentRequest{session, itemA, itemB, {Method: "POST", Path: "/api/coupon/validate", Status: 404, Account: "acct-a"}}, nil, nil, nil},
 		"injection 401 without session":       {both, []E2HTTPSentRequest{session, itemA, itemB, {Method: "POST", Path: "/api/coupon/validate", Status: 401}}, nil, nil, []int64{14}},
 		"injection other method only":         {both, []E2HTTPSentRequest{session, itemA, itemB, {Method: "GET", Path: "/api/coupon/validate", Status: 200, Account: "acct-a"}}, nil, nil, []int64{14}},
-		"run without sessions: 401 counts":    {both, []E2HTTPSentRequest{{Method: "POST", Path: "/api/coupon/validate", Status: 401}, get("", "u1", 200)}, nil, nil, nil},
-		"run without sessions: 5xx still not": {both, []E2HTTPSentRequest{{Method: "POST", Path: "/api/coupon/validate", Status: 502}, get("", "u1", 200)}, nil, nil, []int64{14}},
+		"run without sessions: 401 counts":    {both, []E2HTTPSentRequest{{Method: "POST", Path: "/api/coupon/validate", Status: 401}, get("", p7, 200)}, nil, nil, nil},
+		"run without sessions: 5xx still not": {both, []E2HTTPSentRequest{{Method: "POST", Path: "/api/coupon/validate", Status: 502}, get("", p7, 200)}, nil, nil, []int64{14}},
 	} {
 		g := coverageFloorCheck(tc.floors, endpoints, tc.sent, tried)
 		if !slices.Equal(ids(g.objectNoSession), tc.noSession) || !slices.Equal(ids(g.objectSingleProbe), tc.single) || !slices.Equal(ids(g.injectionNoBaseline), tc.injectionNoBaseline) {
 			t.Errorf("%s: no session %v single %v injection %v", name, ids(g.objectNoSession), ids(g.objectSingleProbe), ids(g.injectionNoBaseline))
+		}
+	}
+
+	// 질의로만 객체 ID를 받는 자산: 비교 경로가 늘 하나라 다른 ID 값을 질의에 넣어도 계정 둘이어야 채운다(질의 속 ID는 비교 안 함).
+	report := db.EndpointAsset{ID: 16, URL: "http://target.invalid/api/report?report_id=1", Method: "GET"}
+	reportGet := func(account string) E2HTTPSentRequest {
+		return E2HTTPSentRequest{Method: "GET", Path: "/api/report", Status: 200, Account: account}
+	}
+	for name, tc := range map[string]struct {
+		sent   []E2HTTPSentRequest
+		single bool
+	}{
+		"query id, one account, two ids": {[]E2HTTPSentRequest{reportGet("acct-a"), reportGet("acct-a")}, true},
+		"query id, two accounts":         {[]E2HTTPSentRequest{reportGet("acct-a"), reportGet("acct-b")}, false},
+	} {
+		g := coverageFloorCheck(both, []db.EndpointAsset{report}, tc.sent, nil)
+		if got := slices.Equal(ids(g.objectSingleProbe), []int64{16}); got != tc.single || len(g.objectNoSession) != 0 {
+			t.Errorf("%s: single %v no session %v", name, ids(g.objectSingleProbe), ids(g.objectNoSession))
 		}
 	}
 
@@ -199,10 +220,10 @@ func TestCoverageDepthFloor(t *testing.T) {
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	coupon500 := E2HTTPSentRequest{Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}
-	if a, b := sig(both, session, get("", "u1", 200), coupon500), sig(both, session, get("acct-a", "u1", 200), coupon500); a == b {
+	if a, b := sig(both, session, get("", p7, 200), coupon500), sig(both, session, get("acct-a", p7, 200), coupon500); a == b {
 		t.Fatal("same asset in another floor list must change the signature")
 	}
-	if a, b := sig(both, session, itemA, get("acct-a", "u1", 200), coupon500), sig(both, session, itemA, itemB, coupon500); a == b {
+	if a, b := sig(both, session, itemA, get("acct-a", p7, 200), coupon500), sig(both, session, itemA, itemB, coupon500); a == b {
 		t.Fatal("single-probe list must drive the signature")
 	}
 
@@ -223,11 +244,11 @@ func TestCoverageDepthFloor(t *testing.T) {
 		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},
 	}}
 	store := &fakeCoverageStore{endpoints: endpoints[:3], facts: []*db.Node{coverageFact(t, record)}}
-	errorsOnly := []E2HTTPSentRequest{session, get("acct-a", "u1", 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}
+	errorsOnly := []E2HTTPSentRequest{session, get("acct-a", p7, 200), {Method: "POST", Path: "/api/coupon/validate", Status: 500, Account: "acct-a"}}
 	v := coverageGoalCheck(store, 7, sentRequests(errorsOnly...))
 	for _, want := range []string{
-		"1 GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one URL: asset 11 GET /api/items/42;",
-		"Request each one again as another test account for the same object, or for another object ID",
+		"1 GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one path (requests that differ only in the query are one path): asset 11 GET /api/items/42;",
+		"Request each one again as another test account for the same object, or, when the object ID is in the path, for another object ID in the path",
 		"1 endpoint assets that take input have injection recorded as tried, but no diagnostic request to them in this run got a response showing the endpoint processed it",
 		"asset 14 POST /api/coupon/validate;", "record injection as untested on them",
 	} {
@@ -246,7 +267,7 @@ func TestCoverageDepthFloor(t *testing.T) {
 	if baselined.refusal == "" || strings.Contains(baselined.refusal, "asset 14") || baselined.signature == v.signature {
 		t.Fatalf("baseline must clear the injection list and change the signature: %s", baselined.refusal)
 	}
-	if done := coverageGoalCheck(store, 7, sentRequests(append(errorsOnly, ok, get("acct-b", "u1", 403))...)); done.refusal != "" {
+	if done := coverageGoalCheck(store, 7, sentRequests(append(errorsOnly, ok, get("acct-b", p7, 403))...)); done.refusal != "" {
 		t.Fatalf("both floors met: %s", done.refusal)
 	}
 	if !strings.Contains(coverageToolDescriptionFor(coverageFloorsFromEnv()), coverageDepthFloorNote) ||
@@ -258,7 +279,7 @@ func TestCoverageDepthFloor(t *testing.T) {
 	if v := coverageGoalCheck(store, 7, sentRequests(errorsOnly...)); v.refusal != "" {
 		t.Fatalf("depth off: %s", v.refusal)
 	}
-	if v := coverageGoalCheck(store, 7, sentRequests(session, get("", "u1", 200), errorsOnly[2])); !strings.Contains(v.refusal, "sent with a test account session") {
+	if v := coverageGoalCheck(store, 7, sentRequests(session, get("", p7, 200), errorsOnly[2])); !strings.Contains(v.refusal, "sent with a test account session") {
 		t.Fatalf("breadth must stay on: %s", v.refusal)
 	}
 	if strings.Contains(coverageToolDescriptionFor(coverageFloorsFromEnv()), coverageDepthFloorNote) {
@@ -276,8 +297,8 @@ func TestCoverageGoalSignatureFollowsFloorLists(t *testing.T) {
 	}}
 	store := &fakeCoverageStore{endpoints: []db.EndpointAsset{item, book}, facts: []*db.Node{coverageFact(t, record)}}
 	sent := sentRequests(
-		E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200, Account: "acct-a", URLDigest: "u1"},
-		E2HTTPSentRequest{Method: "GET", Path: "/api/books/9", Status: 200, URLDigest: "b9"},
+		E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200, Account: "acct-a"},
+		E2HTTPSentRequest{Method: "GET", Path: "/api/books/9", Status: 200},
 	)
 	t.Setenv(CoverageObjectSessionFloorEnv, "")
 	t.Setenv(CoverageDepthFloorEnv, "")

@@ -232,7 +232,7 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 		surfaces("시도함으로 기록했지만 이 회차에 닿은 진단 요청이 없는 표면(보내지 않았거나 모두 형식 거절)", c.Unsent, c.UnsentTotal)
 		surfaces("endpoint 자산 없이 보낸 진단 요청", c.Unregistered, c.UnregisteredTotal)
 		surfaces("객체 ID를 받는데 시험 계정 세션으로 보낸 진단 요청이 없는 표면", c.ObjectNoSession, c.ObjectNoSessionTotal)
-		surfaces("객체 ID를 받는데 시험 계정 하나·URL 하나로만 요청한 표면", c.ObjectSingleProbe, c.ObjectSingleProbeTotal)
+		surfaces("객체 ID를 받는데 시험 계정 하나·경로 하나로만 요청한 표면", c.ObjectSingleProbe, c.ObjectSingleProbeTotal)
 		surfaces("주입을 시도함으로 적었지만 정상 처리 응답(대조)이 없는 입력 표면", c.InjectionNoBaseline, c.InjectionNoBaselineTotal)
 	}
 	return out

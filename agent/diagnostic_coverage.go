@@ -114,7 +114,7 @@ type CoverageGapRecord struct {
 	// ObjectNoSession은 객체 ID를 받는데 이 회차 시험 계정 세션 요청이 닿지 않은 표면이다(D11 폭 하한, 켰을 때만).
 	ObjectNoSession      []CoverageGapSurface `json:"object_no_session,omitempty"`
 	ObjectNoSessionTotal int                  `json:"object_no_session_total,omitempty"`
-	// ObjectSingleProbe는 객체 ID를 받는데 시험 계정 하나·URL 하나로만 요청한 표면이다(D11 깊이 하한, 켰을 때만).
+	// ObjectSingleProbe는 객체 ID를 받는데 시험 계정 하나·경로 하나로만 요청한 표면이다(D11 깊이 하한, 켰을 때만).
 	ObjectSingleProbe      []CoverageGapSurface `json:"object_single_probe,omitempty"`
 	ObjectSingleProbeTotal int                  `json:"object_single_probe_total,omitempty"`
 	// InjectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 표면이다(D11 깊이 하한, 켰을 때만).

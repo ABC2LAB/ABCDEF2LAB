@@ -55,7 +55,7 @@ func coverageFloorsFromEnv() coverageFloors {
 const coverageObjectSessionFloorNote = " When this run uses test account sessions, every GET or HEAD endpoint asset that takes an object ID (a path value such as {id}, an object ID in the path, or an ID query or parameter) also needs a diagnostic request sent with a test account session before these goals can be proved."
 
 // coverageDepthFloorNote는 깊이 하한을 켰을 때 record_coverage 설명에 붙이는 문장이다.
-const coverageDepthFloorNote = " Each such GET or HEAD object endpoint asset also needs test account requests from two test accounts or for two different URLs (another object ID)," +
+const coverageDepthFloorNote = " Each such GET or HEAD object endpoint asset also needs test account requests from two test accounts, or for two different paths (another object ID in the path; requests that differ only in the query count as one)," +
 	" and an endpoint asset that takes input with injection recorded as tried needs at least one request the endpoint processed normally to compare against" +
 	" (a 2xx, 3xx or 409, or a 401, 403, 404 or 405 to a test account session); error responses alone do not count."
 
@@ -133,23 +133,23 @@ func endpointMatchPath(ep db.EndpointAsset) (string, bool) {
 }
 
 // objectSessionRequests는 자산에 간 요청 가운데 시험 계정 세션으로 보내 형식 거절(400·415·422)이 아닌 응답을 받은(또는 응답을
-// 모르는) 요청의 계정 판과 URL digest 모음이다.
-func objectSessionRequests(ep db.EndpointAsset, sent []E2HTTPSentRequest) (accounts, urls map[string]bool) {
-	accounts, urls = map[string]bool{}, map[string]bool{}
+// 모르는) 요청의 계정 판과 비교 경로(질의를 뺀 경로) 모음이다. 질의만 다른 요청(같은 객체의 정렬·필터 등)은 한 경로로 센다
+// (동찬 #1330 P2). 자산 경로의 고정 조각은 같아야 맞으므로 경로가 다르면 경로의 틀·ID 자리 값이 다르다. 질의로만 객체를 받는
+// 자산은 경로가 늘 하나라 계정 둘로만 채운다(질의 속 ID 값은 비교하지 않음).
+func objectSessionRequests(ep db.EndpointAsset, sent []E2HTTPSentRequest) (accounts, paths map[string]bool) {
+	accounts, paths = map[string]bool{}, map[string]bool{}
 	path, ok := endpointMatchPath(ep)
 	if !ok {
-		return accounts, urls
+		return accounts, paths
 	}
 	for _, s := range sent {
 		if s.Account == "" || coverageRejectedStatuses[s.Status] || !endpointSentMatches(ep, path, s) {
 			continue
 		}
 		accounts[s.Account] = true
-		if s.URLDigest != "" {
-			urls[s.URLDigest] = true
-		}
+		paths[s.Path] = true
 	}
-	return accounts, urls
+	return accounts, paths
 }
 
 // sentWithSession은 이 회차에 시험 계정 세션으로 보낸 진단 요청이 하나라도 있는지다. 없으면(계정 없는 회차) 객체 하한은 볼
@@ -195,7 +195,7 @@ func injectionBaselined(ep db.EndpointAsset, sent []E2HTTPSentRequest, runHasSes
 type coverageFloorGaps struct {
 	// objectNoSession은 객체 ID를 받는데 시험 계정 세션 요청이 닿지 않은 자산이다(폭 하한).
 	objectNoSession []db.EndpointAsset
-	// objectSingleProbe는 객체 ID를 받는데 계정 하나·URL 하나로만 요청한 자산이다(깊이 하한 ①). 폭 하한을 켰으면 세션 요청이
+	// objectSingleProbe는 객체 ID를 받는데 계정 하나·경로 하나로만 요청한 자산이다(깊이 하한 ①). 폭 하한을 켰으면 세션 요청이
 	// 없는 자산은 폭 목록에만 있다.
 	objectSingleProbe []db.EndpointAsset
 	// injectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 자산이다(깊이 하한 ②).
@@ -212,11 +212,11 @@ func coverageFloorCheck(f coverageFloors, endpoints []db.EndpointAsset, sent []E
 	sessions := sentWithSession(sent)
 	for _, ep := range endpoints {
 		if sessions && (f.objectSession || f.depth) && coverageReadMethod(ep.Method) && endpointObjectInput(ep) {
-			accounts, urls := objectSessionRequests(ep, sent)
+			accounts, paths := objectSessionRequests(ep, sent)
 			switch {
 			case len(accounts) == 0 && f.objectSession:
 				g.objectNoSession = append(g.objectNoSession, ep)
-			case f.depth && len(accounts) < 2 && len(urls) < 2:
+			case f.depth && len(accounts) < 2 && len(paths) < 2:
 				g.objectSingleProbe = append(g.objectSingleProbe, ep)
 			}
 		}
@@ -250,9 +250,9 @@ func (g coverageFloorGaps) writeRefusal(b *strings.Builder) {
 		b.WriteString(" Request each one as a test account, with object IDs that account or another test account received. ")
 	}
 	if len(g.objectSingleProbe) > 0 {
-		fmt.Fprintf(b, "%d GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one URL:", len(g.objectSingleProbe))
+		fmt.Fprintf(b, "%d GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one path (requests that differ only in the query are one path):", len(g.objectSingleProbe))
 		writeAssetList(b, g.objectSingleProbe)
-		b.WriteString(" Request each one again as another test account for the same object, or for another object ID (one that another test account received). ")
+		b.WriteString(" Request each one again as another test account for the same object, or, when the object ID is in the path, for another object ID in the path (one that another test account received). ")
 	}
 	if len(g.injectionNoBaseline) > 0 {
 		fmt.Fprintf(b, "%d endpoint assets that take input have injection recorded as tried, but no diagnostic request to them in this run got a response showing the endpoint processed it (a 2xx, 3xx or 409, or a 401, 403, 404 or 405 to a test account session), so the injection results have nothing to compare against:", len(g.injectionNoBaseline))

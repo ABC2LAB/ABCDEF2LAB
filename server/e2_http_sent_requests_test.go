@@ -27,7 +27,7 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{sent, notSent}, []e2proxy.HTTPObservation{noPath})
 	runtime.task.mu.Unlock()
 	got, ok := read()
-	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 422, Account: "acct-a", URLDigest: "url-items-7"}) ||
+	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 422, Account: "acct-a"}) ||
 		got[1] != (agent.E2HTTPSentRequest{Method: "PUT"}) {
 		t.Fatalf("sent requests: %+v %v", got, ok)
 	}
