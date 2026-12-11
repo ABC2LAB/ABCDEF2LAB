@@ -111,6 +111,16 @@ var (
 	// 정책에서 보조로 막는다(팀 합의, docs/contracts/model-login-attempts.md §2-2 남는 위험). 탐색 경계의 위험 단어
 	// (DestructiveWords, 부분 문자열 맞춤)에는 넣지 않는다: /closet·/disclose 같은 탐색 GET을 막게 된다.
 	accountClosureWords = []string{"close", "deactivate", "withdraw", "unregister", "terminate", "erase"}
+	// adminFunctionWords는 관리·권한 기능 단어다. 쓰기 메서드의 경로에서만 막는다(adminFunctionWrite, 민준 D8 2026-12-11). 관리 기능의
+	// 상태 변경(역할·권한 변경, 사용자 관리, 대리 로그인)은 어느 계정으로도 보내지 않는다. 관리 기능을 읽는 GET·HEAD는 기능 권한
+	// 비교(BFLA)의 진단 범위라 막지 않는다. 확정 단계 학습 로그인이 같이 쓰는 riskyRequest에는 넣지 않는다: 관리자 로그인 경로
+	// (/admin/login)를 막게 된다.
+	adminFunctionWords = []string{"admin", "admins", "administrator", "administrators", "administration", "superuser", "superusers",
+		"role", "roles", "permission", "permissions", "privilege", "privileges", "grant", "grants", "revoke", "promote", "demote",
+		"impersonate", "impersonation"}
+	// 등록 계정 로그인은 관리 경로라도 허용하되, 끝 조각이 로그인 기능을 가리킬 때만 예외로 둔다.
+	loginEndpointWords      = []string{"login", "signin", "auth", "session", "token"}
+	loginEndpointExtensions = []string{"php", "jsp", "jspx", "asp", "aspx", "do", "action", "html", "htm", "cgi", "pl"}
 )
 
 // riskTokens는 경로 조각·query 이름·값을 영문자·숫자 단어로 나눈다. camelCase 경계와 글자·숫자 경계(reset2fa)도 나눈다.
@@ -230,6 +240,41 @@ func riskyRequest(method, path string, query url.Values) bool {
 			if anyToken(v, destructiveWords) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// adminFunctionWrite는 쓰기 메서드로 관리·권한 기능 경로를 부르는 요청인지다. 적힌 경로와 풀린 경로를 모두 본다.
+func adminFunctionWrite(method string, paths ...string) bool {
+	if !writeMethod(method) {
+		return false
+	}
+	for _, p := range paths {
+		for _, segment := range strings.Split(p, "/") {
+			if anyToken(segment, adminFunctionWords) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// registeredLoginEndpoint는 등록 자격을 본문에 실은 요청이 실제 로그인 경로를 부르는지다. 로그인 분류기는 본문만
+// 보므로, 관리 기능 경로에 등록 자격을 함께 싣는 것으로 쓰기 차단을 우회하지 못하게 끝 조각을 따로 본다.
+func registeredLoginEndpoint(paths ...string) bool {
+	for _, path := range paths {
+		path = strings.TrimRight(path, "/")
+		last := path[strings.LastIndexByte(path, '/')+1:]
+		// 흔한 서버 확장자는 로그인 기능 이름의 일부가 아니다. 정확히 한 확장자만
+		// 허용하므로 login-roles.php 같은 관리 기능 이름은 여전히 차단된다.
+		if dot := strings.LastIndexByte(last, '.'); dot > 0 && has(loginEndpointExtensions, strings.ToLower(last[dot+1:])) {
+			last = last[:dot]
+		}
+		tokens := riskTokens(last)
+		if len(tokens) == 1 && has(loginEndpointWords, tokens[0]) ||
+			len(tokens) == 2 && has(loginEndpointWords, tokens[0]+tokens[1]) {
+			return true
 		}
 	}
 	return false
@@ -946,6 +991,13 @@ func (c *Controller) Before(ctx context.Context, v e2proxy.RequestView) error {
 	// 승인 없이 돈다). 범위·메서드·위험 요청·예산 검사는 그대로다.
 	if change != "attested_read" && !c.binding.ReversibleWrites {
 		return e2proxy.DenyWith(e2proxy.DenialWriteNotApproved, ErrDenied)
+	}
+	// 관리·권한 기능의 상태 변경은 쓰기 승인이 있어도 어느 계정으로도 보내지 않는다(민준 D8 2026-12-11). 운영자가 비변경을 확인한
+	// 경로(attested_read)와 로그인 경로에서의 등록 계정 로그인은 뺀다. 본문만 보고 분류한 로그인은 관리 기능 쓰기를
+	// 우회하지 못한다.
+	if change != "attested_read" && adminFunctionWrite(normalizedMethod(v.Method), path, decoded) &&
+		!(v.RegisteredLogin && registeredLoginEndpoint(path, decoded)) {
+		return e2proxy.DenyWith(e2proxy.DenialWriteAdminFunction, ErrDenied)
 	}
 	return nil
 }

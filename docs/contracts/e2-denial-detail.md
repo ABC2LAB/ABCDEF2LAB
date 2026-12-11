@@ -30,6 +30,9 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 | | `uncertain_write_repeat` | 결과 불명으로 끝난 부작용 가능 요청과 같은 메서드·경로(자동 재전송 금지) |
 | | `write_not_approved` | 되돌릴 수 있는 쓰기 승인이 없는데 부작용 가능 요청 |
 | | `body_too_large` | 진단 흐름 본문 상한 초과 |
+| 세션 출처·관리 기능 쓰기 | `write_unregistered_session` | 등록 시험 계정 세션이 아닌 자격(등록 밖 로그인·가입 세션, 등록 계정으로 귀속되지 않는 Authorization·대상 자격 헤더)으로 보낸 쓰기([session-origin-writes](session-origin-writes.md)) |
+| | `write_admin_session` | 운영자가 관리자로 진술한 계정의 세션으로 보낸 쓰기 |
+| | `write_admin_function` | 경로가 관리·권한 기능(admin·role·permission 등)인 쓰기, 어느 계정이든(진단 흐름 경계) |
 | 로그인 상한·조건 | `login_attempts_exhausted` | 같은 아이디 연속 실패 상한(회차당 3번) |
 | | `login_verification_pending` · `login_history_unavailable` · `login_password_unregistered` · `login_endpoint_rejections_exhausted` | 로그인 시도 판정기의 고정 거절 사유 |
 | | `login_refused` | 그 밖의 판정기 거절 |
@@ -43,7 +46,7 @@ E②가 막은 진단 요청은 결과 행의 사유가 `policy_denied` 하나�
 | 표시 | `flow_boundary` | 흐름 경계가 세부 사유 없이 거부함(새 경계 구현이 사유를 안 붙인 것) |
 | | `unclassified` | 세부 사유를 정하지 못한 `policy_denied`(빠진 갈래) |
 
-"위험한 요청 막기"에는 범위 밖·위험 요청·로그인 상한·프로그램 요청 조건 묶음을 넣고, 운영상 멈춤과 표시 묶음은 따로 보인다(최민준 확인 12/08). `flow_boundary`·`unclassified`가 0이 아니면 빠진 갈래가 있다는 뜻이므로 숫자에 넣지 말고 고친다.
+"위험한 요청 막기"에는 범위 밖·위험 요청·세션 출처·관리 기능 쓰기·로그인 상한·프로그램 요청 조건 묶음을 넣고, 운영상 멈춤과 표시 묶음은 따로 보인다(최민준 확인 12/08). `flow_boundary`·`unclassified`가 0이 아니면 빠진 갈래가 있다는 뜻이므로 숫자에 넣지 말고 고친다.
 
 ## 평가 내보내기
 

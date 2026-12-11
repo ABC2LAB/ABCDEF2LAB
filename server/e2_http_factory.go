@@ -26,6 +26,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/e2checkpoint"
 	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2export"
@@ -760,6 +761,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		var resolveSentAccount func(http.Header) string
 		var pendingSentAccount func(http.Header) e2proxy.PendingSession
 		var sentAccountChanged func() <-chan struct{}
+		var sentSessionOriginOf func(http.Header) e2proxy.SessionOrigin
 		var selectedSessionHeaders func() (http.Header, bool)
 		credentialHeader := ""
 		if policy.Auth != nil {
@@ -773,6 +775,13 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			}
 			pendingSentAccount = func(sent http.Header) e2proxy.PendingSession {
 				return pendingSentSession(accountLoginAttempts.Load(), accountRefs, sent)
+			}
+			roles := make(map[string]string, len(policy.Auth.Accounts))
+			for _, account := range policy.Auth.Accounts {
+				roles[account.Label] = account.Role
+			}
+			sentSessionOriginOf = func(sent http.Header) e2proxy.SessionOrigin {
+				return sentSessionOrigin(accountLoginAttempts.Load(), accountSessionStore.Load(), credentialHeader, roles, sent)
 			}
 			sentAccountChanged = func() <-chan struct{} {
 				if tracker := accountLoginAttempts.Load(); tracker != nil {
@@ -820,7 +829,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			e3Verifier = e2HostE3Verifier{host: hostRecorder}
 		}
 		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, FollowupOnly: policy.FollowupOnly, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
-			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, PendingSentAccount: pendingSentAccount, SentAccountChanged: sentAccountChanged, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver})
+			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, PendingSentAccount: pendingSentAccount, SentSessionOrigin: sentSessionOriginOf, SentAccountChanged: sentAccountChanged, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver})
 		if createErr != nil {
 			return failed(nil, nil)
 		}
@@ -1172,6 +1181,60 @@ func (h pendingSentSessionHandle) Resolve() (string, bool) {
 		return h.accountRefs[use.Label], false
 	}
 	return "", true
+}
+
+// sentSessionOrigin은 요청이 실은 세션의 출처다(docs/contracts/session-origin-writes.md). 로그인 판정기가 등록 밖 아이디 로그인의
+// 세션 값을 찾거나 자격 헤더 자체를 등록 계정 세션으로 확인하지 못하면 unregistered다. 아니면 판정기(확인 전 세션 포함)와
+// 보호 세션 저장소 정확 대조로 찾은 계정 가운데 운영자가 관리자로 진술한 계정이 있으면 admin이다. 두 계정 세션을 섞어
+// 실은 요청도 그 가운데 관리자가 있으면 admin이다.
+func sentSessionOrigin(tracker *loginattempt.Tracker, store *e2HTTPSessionStore, credentialHeader string, roles map[string]string, sent http.Header) e2proxy.SessionOrigin {
+	var labels []string
+	if tracker != nil {
+		carried := tracker.CarriedSessionsOf(sent)
+		if carried.Unregistered {
+			return e2proxy.SessionOriginUnregistered
+		}
+		labels = carried.Accounts
+	}
+	// 등록 계정 쿠키와 출처를 모르는 Authorization을 함께 실으면 계정 귀속은 쿠키만 보고 성공할 수 있다. 대상이 자격
+	// 헤더를 우선할 수 있으므로 각 자격 헤더도 등록 계정 로그인 세션이어야 한다. 보호 저장소의 정확한 전체 세션은 두 헤더를
+	// 함께 쓰는 등록 계정 세션까지 확인하므로 그대로 인정한다.
+	if unregisteredCredentialHeader(tracker, store, credentialHeader, sent) {
+		return e2proxy.SessionOriginUnregistered
+	}
+	if store != nil {
+		if label, ok := store.matchSentAccount(sent, credentialHeader); ok {
+			labels = append(labels, label)
+		}
+	}
+	for _, label := range labels {
+		if roles[label] == diagnosisprep.AccountRoleAdmin {
+			return e2proxy.SessionOriginAdmin
+		}
+	}
+	return e2proxy.SessionOriginNone
+}
+
+func unregisteredCredentialHeader(tracker *loginattempt.Tracker, store *e2HTTPSessionStore, custom string, sent http.Header) bool {
+	if store != nil {
+		if _, ok := store.matchSentAccount(sent, custom); ok {
+			return false
+		}
+	}
+	seen := map[string]bool{}
+	for _, name := range []string{"Authorization", custom} {
+		key := http.CanonicalHeaderKey(name)
+		if key == "" || key == "Cookie" || seen[key] || len(sent.Values(key)) == 0 {
+			continue
+		}
+		seen[key] = true
+		for _, value := range sent.Values(key) {
+			if tracker == nil || len(tracker.CarriedSessionsOf(http.Header{key: {value}}).Accounts) == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // e2HTTPWriteMethods는 메서드 목록에 쓰기 메서드(GET·HEAD·OPTIONS 밖)가 있는지 본다.

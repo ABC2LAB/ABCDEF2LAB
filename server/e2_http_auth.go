@@ -51,7 +51,8 @@ type E2HTTPFileAuth struct {
 type E2HTTPFileAuthAccount struct {
 	Label string `json:"label"`
 	// Role은 결속 때 동결한 운영자 역할 진술(member·admin)이다(docs/contracts/multi-account-authorization.md §2). 없으면 역할을
-	// 모른다. 역할은 전송 권한을 바꾸지 않고, 모델 지침·확정 단계 역할 검사에만 쓴다. 진술이 없는 정책의 JSON은 바뀌지 않는다.
+	// 모른다. 역할은 전송 권한을 늘리지 않고 모델 지침·확정 단계 역할 검사에 쓴다. 관리자(admin) 진술 계정의 세션으로는 E②가
+	// 모델 쓰기 요청을 막는다(docs/contracts/session-origin-writes.md). 진술이 없는 정책의 JSON은 바뀌지 않는다.
 	Role string `json:"role,omitempty"`
 	// RoleRevision은 결속 때의 역할 진술 순서다. 같은 역할을 다시 진술해도 확정 단계가 변경을 감지한다.
 	RoleRevision uint64 `json:"role_revision,omitempty"`

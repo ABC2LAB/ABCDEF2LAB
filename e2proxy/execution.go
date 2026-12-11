@@ -1943,6 +1943,17 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			}
 		}
 	}
+	// 세션 출처별 쓰기 권한(민준 D8 2026-12-11, docs/contracts/session-origin-writes.md): 모델 진단 쓰기 요청은 등록 밖 자격
+	// 세션이나 관리자로 진술한 계정 세션으로 보내지 않는다. 등록 계정 아이디·등록 비밀번호 로그인은 세션을 바꾸는 요청이라 빼고,
+	// 등록 밖 아이디 본문(가입·사용자 만들기)은 비밀번호 칸이 있어도 쓰기로 본다. 프로그램 요청(인증 준비·E③·대조·후속 읽기)은
+	// 각자 결속한 세션만 쓰므로 보지 않는다. 운영자 제외 경로처럼 흐름 경계보다 먼저 보고 사유 하나로 끝낸다.
+	view.RegisteredLogin = loginPlan.RegisteredLogin()
+	if purpose == "" && e3 == nil && c.program == "" && !view.RegisteredLogin && writeMethod(method) {
+		if denial := e.writeSessionDenial(requestHeaders); denial != "" {
+			r.Decision, r.Reason, r.DenialDetail = "denied", PolicyDenied, denial
+			return finish(nil, ErrDenied)
+		}
+	}
 	if boundary != nil {
 		if err := boundary.Before(ctx, view); err != nil {
 			r.Decision, r.Reason, r.DenialDetail = "denied", boundaryDenialReason(err), boundaryDenial(err)
