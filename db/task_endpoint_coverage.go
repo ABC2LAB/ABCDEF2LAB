@@ -12,19 +12,11 @@ import (
 // ErrCoverageQueryLimit는 상한이 0 이하일 때다.
 var ErrCoverageQueryLimit = errors.New("coverage_query_limit")
 
-// EndpointAsset은 작업 범위(이 작업과 직접 연결된 원천 작업)의 endpoint 자산이다. Params는 자산의 입력 위치·이름이다(값은 읽지
-// 않는다). 시험 범위 기록이 입력 있는 표면을 가리는 데 쓴다(작업 74).
+// EndpointAsset은 작업 범위(이 작업과 직접 연결된 원천 작업)의 endpoint 자산이다.
 type EndpointAsset struct {
 	ID     int64
 	URL    string
 	Method string
-	Params []EndpointAssetParam
-}
-
-// EndpointAssetParam은 자산 입력 하나의 위치(path·query·body 등)와 이름이다.
-type EndpointAssetParam struct {
-	Location string
-	Name     string
 }
 
 // TaskEndpointAssets는 작업 범위의 endpoint 자산을 id 순으로 최대 limit개 돌려준다. 더 있으면 truncated가 참이다.
@@ -34,7 +26,7 @@ func (s *AssetStore) TaskEndpointAssets(taskID int64, limit int) (out []Endpoint
 		return nil, false, ErrCoverageQueryLimit
 	}
 	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
-SELECT a.id, COALESCE(a.url,''), COALESCE(a.method,''), COALESCE(array_to_json(a.params)::text,'[]') FROM target JOIN assets a ON a.id=target.id
+SELECT a.id, COALESCE(a.url,''), COALESCE(a.method,'') FROM target JOIN assets a ON a.id=target.id
 WHERE target.type='endpoint' ORDER BY a.id LIMIT $2`, taskID, limit+1)
 	if err != nil {
 		return nil, false, err
@@ -42,14 +34,10 @@ WHERE target.type='endpoint' ORDER BY a.id LIMIT $2`, taskID, limit+1)
 	defer rows.Close()
 	for rows.Next() {
 		var e EndpointAsset
-		var params string
-		if err := rows.Scan(&e.ID, &e.URL, &e.Method, &params); err != nil {
+		if err := rows.Scan(&e.ID, &e.URL, &e.Method); err != nil {
 			return nil, false, err
 		}
 		e.Method = strings.ToUpper(strings.TrimSpace(e.Method))
-		if e.Params, err = endpointAssetParams(params); err != nil {
-			return nil, false, err
-		}
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -59,30 +47,6 @@ WHERE target.type='endpoint' ORDER BY a.id LIMIT $2`, taskID, limit+1)
 		return out[:limit], true, nil
 	}
 	return out, false, nil
-}
-
-// endpointAssetParams는 params 배열(JSON)에서 위치·이름만 읽는다. 항목은 Worker insert_assets가 쓴 자유 모양일 수 있어,
-// 객체가 아니거나 이름이 문자열이 아니거나 비면 그 항목만 뺀다(입력 이름을 모름). 배열 자체가 깨졌으면 오류다: 입력 위치를 모른 채 표면을
-// 판정하지 않는다.
-func endpointAssetParams(raw string) ([]EndpointAssetParam, error) {
-	var items []json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &items); err != nil {
-		return nil, err
-	}
-	var out []EndpointAssetParam
-	for _, rawItem := range items {
-		var item map[string]any
-		if json.Unmarshal(rawItem, &item) != nil {
-			continue
-		}
-		name, _ := item["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		location, _ := item["location"].(string)
-		out = append(out, EndpointAssetParam{Location: strings.ToLower(strings.TrimSpace(location)), Name: name})
-	}
-	return out, nil
 }
 
 // ListFactsWithPayloadKey는 이 탐색의 fact 가운데 payload에 key 칸이 있는 것을 오래된 순으로 최대 limit개 돌려준다. 더 있으면

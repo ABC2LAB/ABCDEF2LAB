@@ -76,13 +76,9 @@ func (r *E2HTTPRuntime) registerWorkflowEndpoints(taskID string, taskNum int64, 
 	return failed == 0
 }
 
-// workflowEndpointParams는 탐색이 본 요청 모양(이름만)을 자산 파라미터로 옮긴다. 값은 없다. 경로 틀 자산은 값 조각 이름을
-// path 위치로 싣는다(작업 74: 시험 범위 기록이 그 자산을 입력 있는 표면으로 본다).
+// workflowEndpointParams는 탐색이 본 요청 모양(이름만)을 자산 파라미터로 옮긴다. 값은 없다.
 func workflowEndpointParams(ep diagnosisflow.CoverageEndpoint) []map[string]any {
 	var params []map[string]any
-	for _, name := range ep.PathParams {
-		params = append(params, map[string]any{"location": "path", "name": name})
-	}
 	for _, name := range ep.QueryKeys {
 		params = append(params, map[string]any{"location": "query", "name": name})
 	}

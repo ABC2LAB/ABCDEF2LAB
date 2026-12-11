@@ -209,9 +209,7 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
 	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
 	"Every kind must appear exactly once in tried, not_applicable or untested. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
-	"until a record marks it tried or not_applicable. " +
-	"An endpoint that takes input (a path value segment such as {id} or {name} or an object ID in its path, query keys, or body fields in its params) is an injection surface: " +
-	"injection cannot be not_applicable there."
+	"until a record marks it tried or not_applicable."
 
 // coverageReasonDescription은 해당 없음 이유 칸 설명이다. 상한을 스키마에 적어 모델이 거절을 받기 전에 알게 한다(12/9 체인
 // VAmPI: 상한이 설명에 없어 한국어 이유가 301~711바이트로 넘어 record_coverage 16번 중 5번 거절됐다).
@@ -263,10 +261,8 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			return actool.Errorf(fmt.Sprintf("this task has more than %d endpoint assets, so coverage cannot be recorded", coverageMaxEndpoints)), nil
 		}
 		known := make(map[int64]bool, len(endpoints))
-		byID := make(map[int64]db.EndpointAsset, len(endpoints))
 		for _, e := range endpoints {
 			known[e.ID] = true
-			byID[e.ID] = e
 		}
 		entries := make([]coverageEntry, 0, len(a.Entries))
 		shortened := 0
@@ -277,9 +273,6 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			}
 			entry := coverageEntry{AssetIDs: ids, Tried: raw.Tried, NotApplicable: raw.NotApplicable, Untested: raw.Untested}
 			if problem := checkCoverageEntry(entry, known); problem != "" {
-				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
-			}
-			if problem := coverageInputProblem(entry, byID); problem != "" {
 				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
 			}
 			normalized, cut := normalizeCoverageEntry(entry)
@@ -389,97 +382,6 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 		return "every kind must be in tried, not_applicable or untested; missing: " + strings.Join(missing, ", ")
 	}
 	return ""
-}
-
-// coverageInputKind는 입력이 있는 표면에서 해당 없음으로 받지 않는 유형이다(작업 74). 주입은 서버가 처리하는 입력 값 하나만
-// 있어도 성립할 수 있어, 입력이 있는 표면에서 "적용되지 않는다"는 판단은 시험 없이는 나오지 않는다. 4차 체인(12/10) VAmPI에서
-// Planner가 /users/v1/<이름> 자산을 "파라미터 없는 읽기 전용 출력"으로 해당 없음에 넣어 목표가 닫혔고, 3차에 그 경로로 잡은
-// 주입 후보를 놓쳤다. 다른 유형(경로 조작·SSRF 등)은 입력의 뜻에 따라 정말 해당 없을 수 있어 막지 않는다.
-const coverageInputKind = "injection"
-
-// coverageInputLabelLimit는 거절 글에 적는 입력 수 상한이다.
-const coverageInputLabelLimit = 6
-
-// coverageInputProblem은 항목이 입력 있는 자산의 주입을 해당 없음으로 적었으면 거절 글을, 아니면 빈 글을 돌려준다.
-func coverageInputProblem(e coverageEntry, byID map[int64]db.EndpointAsset) string {
-	notApplicable := false
-	for _, n := range e.NotApplicable {
-		if slices.Contains(n.Kinds, coverageInputKind) {
-			notApplicable = true
-		}
-	}
-	if !notApplicable {
-		return ""
-	}
-	for _, id := range e.AssetIDs {
-		ep, ok := byID[id]
-		if !ok {
-			continue
-		}
-		inputs := endpointInputs(ep)
-		if len(inputs) == 0 {
-			continue
-		}
-		listed := inputs
-		more := ""
-		if len(listed) > coverageInputLabelLimit {
-			more = fmt.Sprintf(" and %d more", len(listed)-coverageInputLabelLimit)
-			listed = listed[:coverageInputLabelLimit]
-		}
-		return fmt.Sprintf("injection cannot be not_applicable for asset %d %s because it takes input (%s%s). A value the server processes can carry injection, so record injection as tried after sending injection variants in those inputs, or as untested.",
-			id, endpointLabel(ep), strings.Join(listed, "; "), more)
-	}
-	return ""
-}
-
-// endpointInputs는 자산이 받는 입력이다: 틀 조각({id}, :name)·객체 ID 모양 조각(숫자·UUID·긴 16진수)인 경로 값, URL 질의 이름,
-// 자산 params의 이름(헤더·쿠키 위치 제외: 인증·세션 값이라 이 판단의 입력으로 치지 않는다). 순서는 경로·질의·params 순이고
-// 같은 것은 한 번만 적는다.
-func endpointInputs(ep db.EndpointAsset) []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(label string) {
-		if !seen[label] {
-			seen[label] = true
-			out = append(out, label)
-		}
-	}
-	if u, err := url.Parse(ep.URL); err == nil {
-		for _, segment := range strings.Split(u.EscapedPath(), "/") {
-			decoded := segment
-			if unescaped, err := url.PathUnescape(segment); err == nil {
-				decoded = unescaped
-			}
-			if coverageTemplateSegment(segment) {
-				add("path value " + decoded)
-			} else if coverageIDSegment(decoded) {
-				add("path value " + decoded + " (object ID)")
-			}
-		}
-		if q, err := url.ParseQuery(u.RawQuery); err == nil {
-			names := make([]string, 0, len(q))
-			for name := range q {
-				names = append(names, name)
-			}
-			slices.Sort(names)
-			for _, name := range names {
-				add("query " + name)
-			}
-		}
-	}
-	for _, p := range ep.Params {
-		switch p.Location {
-		case "header", "cookie":
-			continue
-		case "path":
-			add("path value {" + p.Name + "}")
-		case "":
-			add("parameter " + p.Name)
-		default:
-			add(p.Location + " " + p.Name)
-		}
-	}
-	return out
 }
 
 // normalizeCoverageEntry는 저장할 모양으로 정리하고, 상한을 넘어 줄인 이유 수를 같이 낸다.
@@ -933,7 +835,7 @@ func endpointPath(ep db.EndpointAsset) string {
 }
 
 // endpointRequested는 endpoint 자산에 이 회차 E② 전송 요청이 있었는지다. 메서드가 같고(자산 메서드가 비면 아무 메서드)
-// 질의를 뺀 경로가 같거나, 조각 수가 같고 다른 조각이 모두 ID 모양(숫자·UUID·긴 16진수·이메일)이거나 자산 쪽이 틀 조각이면 같다고 본다.
+// 질의를 뺀 경로가 같거나, 조각 수가 같고 다른 조각이 모두 ID 모양(숫자·UUID·긴 16진수)이거나 자산 쪽이 틀 조각이면 같다고 본다.
 // coverageRejectedStatuses는 요청 자체를 형식 오류로 거절한 응답이다(400 잘못된 요청, 415 지원하지 않는 형식, 422 처리할 수 없는
 // 본문). 이 응답만 받은 시험은 노린 처리에 닿지 않았다(작업 68 R7). 12/9 crAPI 2차에서 Worker가 연산자 페이로드를 JSON 문자열
 // 안에 넣어 깨진 본문의 422 뒤 주입 없음으로 결론 냈고, 형식 거절을 받은 쓰기 표면 8곳 중 4곳(VAmPI 3곳 중 2곳)이 받아들여진
@@ -979,10 +881,9 @@ func endpointReachOf(ep db.EndpointAsset, sent []E2HTTPSentRequest) endpointReac
 }
 
 var (
-	coverageUUIDSegment  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	coverageHexSegment   = regexp.MustCompile(`^[0-9a-fA-F]{16,}$`)
-	coverageNumSegment   = regexp.MustCompile(`^[0-9]+$`)
-	coverageEmailSegment = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$`)
+	coverageUUIDSegment = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	coverageHexSegment  = regexp.MustCompile(`^[0-9a-fA-F]{16,}$`)
+	coverageNumSegment  = regexp.MustCompile(`^[0-9]+$`)
 )
 
 func coveragePathMatches(assetPath, sentPath string) bool {
@@ -1003,10 +904,7 @@ func coveragePathMatches(assetPath, sentPath string) bool {
 }
 
 func coverageIDSegment(seg string) bool {
-	if decoded, err := url.PathUnescape(seg); err == nil {
-		seg = decoded
-	}
-	return coverageNumSegment.MatchString(seg) || coverageUUIDSegment.MatchString(seg) || coverageHexSegment.MatchString(seg) || coverageEmailSegment.MatchString(seg)
+	return coverageNumSegment.MatchString(seg) || coverageUUIDSegment.MatchString(seg) || coverageHexSegment.MatchString(seg)
 }
 
 // coverageTemplateSegment는 자산 경로의 틀 조각({id}, :id)이다. EscapedPath는 중괄호를 %7B·%7D로 쓴다.
