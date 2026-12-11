@@ -320,7 +320,10 @@ function withPaths(text: string): ReactNode[] {
   return out;
 }
 
-/** 모델이 쓴 글을 문장마다 그린다: 첫 문장만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거) */
+/**
+ * 모델이 쓴 글을 문장마다 그린다: 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거). 첫 문장만 진하게 하고
+ * 나머지를 회색으로 두던 것은 따로 붙은 설명처럼 보여 모든 문장을 같은 색으로(사용자 12/11)
+ */
 export function ModelSentences({ parts }: { parts: readonly string[] }) {
   if (!parts.length) return null;
   return (
