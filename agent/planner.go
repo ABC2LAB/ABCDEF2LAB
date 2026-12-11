@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -454,6 +455,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 결속 시험 계정이 있는 진단 회차만 계정 요약을 싣는다(계정 없음이면 입력 바이트 불변, 계약 multi-account-authorization §6).
 	if isE2HTTPPlanning(ctx) {
 		situational += renderE2HTTPPlannerAccounts(e2HTTPPlannerAccountsFrom(ctx))
+		// 남은 요청·시간을 알린다(작업 84). 모르면 아무것도 붙이지 않는다.
+		situational += renderE2HTTPRunBudget(E2HTTPRequestsLeftFrom(ctx), taskClockFrom(ctx).DeadlineUnix, time.Now())
 	}
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
