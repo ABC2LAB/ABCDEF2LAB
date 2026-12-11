@@ -1433,18 +1433,28 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 		if t.notSentCommands == nil {
 			t.notSentCommands = make(map[string]bool)
 		}
-		if !valid || t.notSentCommands[trusted.AdmissionNotSent.CommandRef] || len(t.notSentCommands) >= r.options.MaxToolCalls {
+		reason := ""
+		switch {
+		case !valid:
+			reason = reasonResultNotSentUnverified
+		case t.notSentCommands[trusted.AdmissionNotSent.CommandRef]:
+			reason = reasonResultNotSentDuplicate
+		case len(t.notSentCommands) >= r.options.MaxToolCalls:
+			reason = reasonResultNotSentLimit
+		}
+		if reason != "" {
+			first := !t.resultsFailed
 			t.resultsFailed = true
 			t.mu.Unlock()
+			r.resultsFailedBy(ctx, t, intentID, "", reason, first)
 			return ErrE2HTTPHost
 		}
 		t.notSentCommands[trusted.AdmissionNotSent.CommandRef] = true
 		t.mu.Unlock()
 		if lease.ObserveResult != nil {
 			if err := lease.ObserveResult(ctx, result); err != nil {
-				t.mu.Lock()
-				t.resultsFailed = true
-				t.mu.Unlock()
+				first := markResultsFailed(t)
+				r.resultsFailedBy(ctx, t, intentID, "", reasonResultObserverFailed, first)
 				return err
 			}
 		}
@@ -1453,8 +1463,9 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 		return nil
 	}
 	var recordErr, intentErr error
+	recordReason := ""
 	if lease == nil || lease.Runner == nil {
-		recordErr = ErrE2HTTPHost
+		recordErr, recordReason = ErrE2HTTPHost, reasonResultLeaseMissing
 	} else if trusted.Call.CallRef != "" {
 		execution := lease.Runner
 		{
@@ -1493,7 +1504,7 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 			}
 			switch {
 			case seen:
-				recordErr = ErrE2HTTPHost
+				recordErr, recordReason = ErrE2HTTPHost, reasonResultDuplicate
 			case valid && !found && sameCall && closed:
 				// 같은 호출의 최종 신뢰 결과가 E② 실행 기록과 다르다. 그 intent만 결과 불명으로 두고 실행은 계속한다(C09).
 				// 감사 기록은 E② 실행 쪽이 정본이고 마감은 그 기록으로 대조한다. 모르는 호출·실행 범위 불일치·
@@ -1505,30 +1516,68 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 				t.untrusted[intentID] = true
 				t.untrustedCalls[trusted.Call.CallRef] = true
 				intentErr = agent.ErrE2HTTPResultUntrusted
-			case !valid || !found:
-				recordErr = ErrE2HTTPHost
+			case !valid:
+				recordErr, recordReason = ErrE2HTTPHost, reasonResultScopeInvalid
+			case !found:
+				recordErr, recordReason = ErrE2HTTPHost, reasonResultCallNotFound
 			case len(t.results) >= r.options.MaxToolCalls:
-				recordErr = ErrE2HTTPHost
+				recordErr, recordReason = ErrE2HTTPHost, reasonResultLimit
 			default:
 				t.results = append(t.results, e2HTTPCloneTrusted(trusted))
 			}
 			t.mu.Unlock()
 		}
 	} else if !e2proxy.EqualCallResults(trusted.Call, e2proxy.CallResult{}) || trusted.Final || trusted.ProcessBashExited || trusted.ProcessDrained || trusted.ProxyDrained {
-		recordErr = ErrE2HTTPHost
+		recordErr, recordReason = ErrE2HTTPHost, reasonResultWithoutCall
 	}
 	var observerErr error
 	if lease != nil && lease.ObserveResult != nil {
 		observerErr = lease.ObserveResult(ctx, result)
 	}
 	if recordErr != nil || observerErr != nil {
-		t.mu.Lock()
-		t.resultsFailed = true
-		t.mu.Unlock()
+		if recordReason == "" {
+			recordReason = reasonResultObserverFailed
+		}
+		first := markResultsFailed(t)
+		r.resultsFailedBy(ctx, t, intentID, trusted.Call.CallRef, recordReason, first)
 		return errors.Join(recordErr, observerErr, intentErr)
 	}
 	// 대조 실패만 있으면 같은 값을 돌려준다. Worker는 이 값일 때만 intent 단위 결과 불명으로 처리한다.
 	return intentErr
+}
+
+// 회차 결과 기록 실패를 켠 분기(진단 로그 result_record_failed 사유, 어휘에 있어야 한다).
+const (
+	reasonResultNotSentUnverified = "result_not_sent_unverified" // 미송신 영수증이 E② 감사 ACK·실행 범위와 맞지 않음
+	reasonResultNotSentDuplicate  = "result_not_sent_duplicate"  // 같은 미송신 명령을 두 번 관찰
+	reasonResultNotSentLimit      = "result_not_sent_limit"      // 미송신 명령 수가 도구 호출 상한에 닿음
+	reasonResultObserverFailed    = "result_observer_failed"     // 결과 기록 콜백 실패
+	reasonResultLeaseMissing      = "result_lease_missing"       // 실행 자원 없이 결과가 옴
+	reasonResultDuplicate         = "result_duplicate"           // 같은 호출을 두 번 최종 관찰
+	reasonResultScopeInvalid      = "result_scope_invalid"       // 판·실행 범위·정책 판·헤더 방식이 실행과 다름
+	reasonResultCallNotFound      = "result_call_not_found"      // 같은 호출 결과가 E② 실행 기록에 없음
+	reasonResultLimit             = "result_limit"               // 저장 결과 수가 도구 호출 상한에 닿음
+	reasonResultWithoutCall       = "result_without_call"        // 호출 참조 없이 실행 표시만 있는 결과
+)
+
+// markResultsFailed는 mu로 보호되는 실패 표시를 세우고, 이 호출이 처음인지 반환한다.
+func markResultsFailed(t *e2HTTPRuntimeTask) bool {
+	t.mu.Lock()
+	first := !t.resultsFailed
+	t.resultsFailed = true
+	t.mu.Unlock()
+	return first
+}
+
+// resultsFailedBy는 결과 기록 실패를 켠 분기를 남긴다. 호출 전 mu 안에서 실패 표시를 세워야 한다. 켜지면 Results()가 nil이라 마감(closure_results_
+// unavailable)과 Planner의 method_gaps(sent_requests_unreadable)가 이유 없이 빠진다(2026-12-12 gemma4 VAmPI 회차: Worker 시한
+// 뒤 미송신 직후 켜졌는데 분기를 기록이 말하지 못했다). 처음 켜질 때만 서버 로그에 남기고, 진단 로그에는 매번 남긴다. 값·원문은 싣지 않는다.
+func (r *E2HTTPRuntime) resultsFailedBy(ctx context.Context, t *e2HTTPRuntimeTask, intentID int64, callRef, reason string, first bool) {
+	if first {
+		log.Printf("[E2] task %s 의도 #%d 실행 결과 기록 실패, 이후 결과 조회 불가(사유=%s)", t.id, intentID, reason)
+	}
+	_ = diagnosticlog.Emit(r.logContext(ctx), diagnosticlog.Event{Component: "server", Event: "result_record_failed", Stage: "result_storage",
+		Status: "failed", ReasonCode: reason, IntentID: intentID, CallRef: callRef})
 }
 
 // ProgramCalls는 서버가 연 E② 호출(인증 준비 등)의 CallRef 사본이다. Worker Bash 결과가 없는 호출이다. 다른 task면 nil이다.
