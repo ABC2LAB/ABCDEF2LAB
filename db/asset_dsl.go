@@ -411,7 +411,9 @@ func buildDSLWhereBase(node *astNode, base int) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return clause, b.args, nil
+	// Callers append task/type constraints with AND. Keep the entire DSL expression
+	// grouped so a top-level OR cannot escape those constraints.
+	return "(" + clause + ")", b.args, nil
 }
 
 // ── helpers (shared with parser) ─────────────────────────────────────────────
