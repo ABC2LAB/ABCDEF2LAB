@@ -54,3 +54,24 @@ func TestCandidateVerificationCallsUseProfileMaxTokens(t *testing.T) {
 		}
 	}
 }
+
+// 요청 함수 둘은 0 이하 출력 상한을 거부한다(위 상한 검사를 뺀 뒤 남은 아래 상한, 감독 #1333 변이: 이 줄이 시험에 안 닿았음).
+// 같은 문맥에 양수를 넘기면 만들어져서, 거부가 출력 상한 때문임을 가른다.
+func TestCandidateVerificationRequestsRejectNonPositiveMaxTokens(t *testing.T) {
+	analysis := analysisContext(t, "information_disclosure", analysisRowSpec{call: "orig", attempt: "a-orig", sequence: 5})
+	final := syntheticCandidateAssessmentContext(t)
+	if _, err := BuildCandidateAnalysisRequest(analysis, 1); err != nil {
+		t.Fatal("analysis request with a positive cap", err)
+	}
+	if _, err := BuildCandidateFinalRequest(final, 1); err != nil {
+		t.Fatal("final request with a positive cap", err)
+	}
+	for _, maxTokens := range []int{0, -1} {
+		if _, err := BuildCandidateAnalysisRequest(analysis, maxTokens); err == nil {
+			t.Fatalf("analysis request accepted max_tokens %d", maxTokens)
+		}
+		if _, err := BuildCandidateFinalRequest(final, maxTokens); err == nil {
+			t.Fatalf("final request accepted max_tokens %d", maxTokens)
+		}
+	}
+}
