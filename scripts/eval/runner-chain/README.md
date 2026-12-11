@@ -63,6 +63,18 @@ cp config/nodegoat-accounts.example.json ~/jindo-secrets/nodegoat-accounts.json 
 
 NodeGoat를 돌리지 않으면(`E3F_TARGETS=vampi`) 넣지 않아도 된다.
 
+### crAPI 검증 전용 특권 계정(D3)
+
+crAPI의 검증 전용 특권 계정(§5-0-2)은 crAPI 시드 정비사 계정 하나다. 값은 crAPI 고정 판 소스의 공개 기본값이지만 저장소에 두지 않는다.
+값은 crAPI v1.1.6 `services/workshop/core/management/commands/seed_database.py`(`create_mechanics`)에서 확인한다.
+
+```bash
+cp config/crapi-verification-admin.example.json ~/jindo-secrets/crapi-verification-admin.json && chmod 600 ~/jindo-secrets/crapi-verification-admin.json
+# 그다음 파일을 열어 username(정비사 이메일)·password를 채운다
+```
+
+crAPI를 돌리지 않거나 `CHAIN_VERIFICATION_ADMIN=0`이면 넣지 않아도 된다. 파일이 없으면 체인이 crAPI 계정 준비에서 멈춘다(`secret_file_missing`, 유료 회차 전).
+
 ## 2. 대상 셋 띄우기
 
 ```bash
@@ -197,6 +209,26 @@ CHAIN_ANSWER_DECLARED_POLICY=0 bash chain/chain_e3flow.sh <커밋>  # 대본 답
 - `run-meta.json`의 `declaration_in_model_input: false`·`declaration_use: "e3_verification_only"`: O 모델은 선언을 보지 않고, 선언은 E③ 후속 검토에만 쓰인다(평가 프로토콜 §2 '선언된 차이').
 - 원본(B) 쪽 짝: `B_DECLARED_POLICY=on bash b/prepare.sh …`면 B 작업 글 끝에 같은 선언의 소유자 전용 조회 틀 문장이 붙는다(§6 원본, 기본 off).
 
+### 5-0-2. 검증 전용 특권 계정 — 기능 수준 후보의 관리자 쪽 계정(D3)
+
+기능 수준 후보의 후속 검토는 관리자 역할로 진술된 계정이 있어야 연다(제품 대기 사유 `admin_account_missing`). D3(감독 D-26·D-31)부터
+체인이 계획(`install/ui-plan.<대상>.json`)의 `verification_admin` 칸대로 특권 계정 하나를 준비하고 제품에 **검증 전용**으로 진술한다
+(`chain/verification_admin.py`, 기본 켬 `CHAIN_VERIFICATION_ADMIN=1`, 0이면 넣지 않음).
+
+- 검증 전용 계정은 모델이 받는 실행(최초 회차·선택 후보 모델 검증)에 실리지 않고, 모델 없는 프로그램 실행(후속 검토·이행점검)에만 결속된다
+  (계약 `multi-account-authorization.md` §2-2). 그래서 O 모델 입력은 그대로다.
+- 대상별(감독 D-31): VAmPI는 회차 전 준비에서 컨테이너 안 가입으로 관리자 사용자를 새로 만든다(긴 무작위 비밀번호, 가입 본문에 계획의 `extra_body`,
+  목록 응답에서 관리자 칸 확인). crAPI는 시드 정비사 계정(§1 'crAPI 검증 전용 특권 계정')을 제품 역할 `admin`으로 진술한다(정비사 기능
+  `/workshop/api/mechanic/…`의 특권 쪽). NodeGoat는 칸이 없다(선언이 없어 넣어도 `declaration_missing`에서 멈춘다).
+- 진술 순서: 계정 → 검증 전용 → 자격 → 역할. 끝에 목록을 다시 읽어 이 계정이 자격 있음·검증 전용·그 역할이고, 모델 실행에 실릴 계정이
+  계획의 시험 계정과 정확히 같은지 본다. 하나라도 어긋나면 유료 회차 전에 멈춘다(`verification_admin_failed`, 종료 3).
+- 새로 만든 자격(VAmPI)은 로그인 파일에 `검증 전용 계정 …` 줄로 남는다(시험 계정 줄과 머리말이 달라 시험 계정을 읽는 대본은 안 읽는다).
+- `run-meta.json`의 `verification_only_accounts`: 대상·라벨·제품 역할·대상 쪽 역할(예: `mechanic` → `admin`)·`model_input: false`.
+  B에는 E③가 없어 이 계정이 없다(평가 프로토콜 §2 '선언된 차이').
+- 후속 검토마다 `review<N>-<대상>/function-stops.jsonl`(`chain/check/function_stops.py`)에 기능 수준 후보가 어디서 멈췄는지 남는다:
+  `ready`·`policy_only`(정책 질문만)·`policy_and_other`·`other_only`·`no_reason`, 대기 사유별 수, `admin_account_missing` 수, 실행·확정 수.
+  D2는 기능 수준 정책 질문에 답하지 않으므로(감독 D-29), 계정만 넣으면 `admin_account_missing`이 빠지고 `policy_only`로 옮겨 가는 것이 기대 모양이다.
+
 ### 5-0-1. B2 재현 층(llm/v2) 세션 — 선택 검증 대기 후보
 
 선택 검증 회차가 끝나 설치가 떠 있을 때 손으로 한 번 돌린다(체인 단계에는 아직 안 붙였다). 모델 호출이 생긴다(세션당 최대 6번, 대상마다 최대 3세션).
@@ -299,13 +331,15 @@ bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장�
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g)·인증 없이 열림(a~e·f'·g·h) 규칙, 조건 하나만 깨져도 의심(13)
 python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음, 선언 API 읽기(활성 0·없음/무효 3·대상 0/2개·API 실패 9·값 없음)와 그 출력으로 답하기
+python3 -I -B tests/verification_admin_test.py # 검증 전용 특권 계정(가짜 제품 API·가짜 docker exec): 계획 칸 검사, 컨테이너 가입·비밀 파일 두 길, 진술 순서, 목록 닫힌 쪽 확인(모델 실행 계정이 시험 계정과 같음), 단계마다 멈춤, 값 없음
+python3 -I -B tests/function_stops_test.py # 기능 수준 후보 멈춤 자리(가짜 후속 검토 폴더): 분류 다섯·실행·확정 수, 경로 값 없음, 정책 조회 폴더 없으면 2
 python3 -I -B tests/session_candidates_test.py # B2 재현 층 세션(가짜 제품 API): 선택 검증 대기 후보만·id 순서·받은 것만 상한·거절 사유별 집계, 계정 붙은 원본(2xx → completed·insufficient)은 상한에서 빼고 따로 둔 상한에 닿으면 멈춤, 계획·승인 반복, 업무 질문·라운드 상한·계획 거절이면 취소, 시한 초과(송신 전이면 닫고 넘어감·송신 단계면 멈춤), 출력에 값 없음
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행, 선언 정책 문장(기본 off·on이면 출처 선언과 같은 조회 틀·NodeGoat 없음·작업 생성 검사 통과)
 bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
-bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·합성 회차나 B의 대본 답·O의 작업 글 문장 표시면 멈춤, B는 in_run false, 선언이 모델 입력에 드는지(O 늘 아님, B는 문장 켠 회차만)
+bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·합성 회차나 B의 대본 답·O의 작업 글 문장 표시면 멈춤, B는 in_run false, 선언이 모델 입력에 드는지(O 늘 아님, B는 문장 켠 회차만), 검증 전용 계정(대상마다 하나·네 칸·B면 멈춤)
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 
