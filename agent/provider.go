@@ -270,8 +270,18 @@ var (
 	ErrLocalProviderProxy   = errors.New("llm: local provider does not allow a proxy")
 	ErrLocalProviderBaseURL = errors.New("llm: local provider requires a base URL")
 	ErrLocalProvider        = errors.New("llm: local provider request failed")
-	ErrLocalProviderQuota   = errors.New("llm: quota exhausted")
+	// ErrLocalProviderTimeout은 로컬 응답 대기 상한에 끊긴 호출의 고정 분류다.
+	// 일반 로컬 제공자 오류와 같이 다시 보낼 수 있고 기록기는 시간 초과로 남긴다.
+	ErrLocalProviderTimeout error = localProviderTimeoutError{}
+	ErrLocalProviderQuota         = errors.New("llm: quota exhausted")
 )
+
+type localProviderTimeoutError struct{}
+
+func (localProviderTimeoutError) Error() string        { return ErrLocalProvider.Error() }
+func (localProviderTimeoutError) Timeout() bool        { return true }
+func (localProviderTimeoutError) Temporary() bool      { return true }
+func (localProviderTimeoutError) Is(target error) bool { return target == ErrLocalProvider }
 
 // NewLocalProvider builds a provider whose HTTP client enforces the immutable
 // host-owned local LLM policy. Server/profile wiring belongs to the caller;
@@ -359,6 +369,9 @@ func localProviderError(ctx context.Context, err error) error {
 	}
 	if errors.Is(err, llmpolicy.ErrRequestBlocked) {
 		return ErrLocalProviderPolicy
+	}
+	if errors.Is(err, llmpolicy.ErrResponseTimeout) {
+		return ErrLocalProviderTimeout
 	}
 	if errors.Is(err, llmpolicy.ErrTransport) || errors.Is(err, llmpolicy.ErrBodyClose) {
 		return ErrLocalProvider

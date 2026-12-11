@@ -560,3 +560,38 @@ func TestLocalHTTPRejectClosesBodyWithoutErrorSource(t *testing.T) {
 		t.Fatal("nil request was accepted")
 	}
 }
+
+// 응답 헤더 대기 상한은 생성이 끝나지 않는(헤더가 오지 않는) 호출을 끊는다. 끊긴 오류는 시간 초과(net.Error)지만 호출자
+// 문맥의 context.DeadlineExceeded가 아니어야 한다: 로컬 제공자가 이를 회차·Worker 시한으로 오인하지 않고 일시 오류처럼 다시
+// 보낸다(2026-12-12 gemma4 VAmPI 1953초 매달림).
+func TestLocalHTTPResponseHeaderTimeoutCutsAStalledCall(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	originURL := localHTTPOrigin(t, srv)
+	if _, err := NewClient(localHTTPPolicy(t, originURL), ClientOptions{LookupIP: localHTTPLookup, ResponseHeaderTimeout: -time.Second}); err == nil {
+		t.Fatal("negative response header timeout accepted")
+	}
+	client, err := NewClient(localHTTPPolicy(t, originURL), ClientOptions{LookupIP: localHTTPLookup, ResponseHeaderTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal("client creation failed")
+	}
+	defer client.CloseIdleConnections()
+	start := time.Now()
+	resp, err := client.Get(originURL + "/v1/chat/completions")
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("stalled call was not cut")
+	}
+	var timeout net.Error
+	if !errors.Is(err, ErrResponseTimeout) || !errors.Is(err, ErrTransport) || !errors.As(err, &timeout) || !timeout.Timeout() ||
+		errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("cut error kind wrong or late: %v after=%s", err, time.Since(start))
+	}
+}
