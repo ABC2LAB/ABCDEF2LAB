@@ -38,6 +38,12 @@ func TestParsePathTemplate(t *testing.T) {
 		"/read/{id}?q=1",              // 질의
 		"/read/{id}#f",                // 조각
 		"/read/" + longTemplatePath(), // 경로 상한
+		// 값 자리가 있어도 리터럴 조각에 틀 글자가 섞이면 뒤의 resolve에 기대지 않고 버린다.
+		"/read/x{id}/{name}",
+		"/read/a}/{id}",
+		"/read/<b/{id}",
+		"/read/b>/{id}",
+		"/read/:a-b/{id}",
 	} {
 		if _, _, ok := parsePathTemplate(raw); ok {
 			t.Fatalf("%s must be rejected", raw)
@@ -463,5 +469,116 @@ func TestCoverageEndpointsIncludePathTemplates(t *testing.T) {
 	}
 	if concrete, ok := got["GET https://owned.test/read/items/42"]; !ok || concrete.PathParams != nil {
 		t.Fatalf("concrete endpoints carry no template params: %+v (%v)", concrete, ok)
+	}
+}
+
+// 고른 끝점이 길이 상한을 넘으면 요청 모양을 덜어도 넘칠 때 뒤쪽 행의 path_template부터 빼서 끝점 행을 지킨다.
+// path_template은 경로에서 다시 읽을 수 있는 보조 칸이라 끝점보다 먼저 덜어도 된다.
+func TestModelInputDropsEndpointPathTemplatesBeforeRows(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.binding.Limits.MaxEndpoints = MaxWorkflowEndpoints
+	c.record.Snapshot.Endpoints = nil
+	var want []map[string]any
+	size := func(withTemplate bool) int {
+		rows := make([]map[string]any, 0, len(want))
+		for _, row := range want {
+			copied := map[string]any{}
+			for k, v := range row {
+				if k != "path_template" || withTemplate {
+					copied[k] = v
+				}
+			}
+			rows = append(rows, copied)
+		}
+		raw, _ := json.Marshal(rows)
+		return len(raw)
+	}
+	for i := 0; size(true) <= MaxSelectedDataBytes; i++ {
+		if i >= MaxWorkflowEndpoints {
+			t.Fatal("시험 전제: 끝점 상한 안에서 길이 상한을 넘겨야 함")
+		}
+		path := "/read/" + strings.Repeat("s", 90) + "/" + strconv.Itoa(100000+i)
+		e := Endpoint{ID: endpointID(c.origin, "GET", path), Method: "GET", Path: path, Kind: "api", Source: SourceAPIReconRuntime, InScope: true, Change: "possible", Selected: true}
+		c.record.Snapshot.Endpoints = append(c.record.Snapshot.Endpoints, e)
+		want = append(want, map[string]any{"endpoint_ref": e.ID, "method": e.Method, "path": e.Path, "path_template": PathTemplate(e.Path)})
+	}
+	if size(false) > MaxSelectedDataBytes || want[0]["path_template"] == want[0]["path"] {
+		t.Fatal("시험 전제: path_template을 빼면 들어가야 하고 끝점 행에 path_template이 있어야 함")
+	}
+	rows, omitted := c.modelEndpointsLocked(nil)
+	if omitted != 0 || len(rows) != len(want) {
+		t.Fatalf("끝점 행이 빠짐: omitted=%d rows=%d/%d", omitted, len(rows), len(want))
+	}
+	if _, ok := rows[0]["path_template"]; !ok {
+		t.Fatal("앞쪽 행의 path_template까지 뺌")
+	}
+	if _, ok := rows[len(rows)-1]["path_template"]; ok {
+		t.Fatal("뒤쪽 행의 path_template을 빼지 않음")
+	}
+}
+
+// 탐색이 보고한 구체 경로(틀 아님)는 추정·범위 안이어도 틀 행·틀 자산이 되지 않는다. 틀 행이면 틀 안내
+// 문장과 location: path 자산 쪽으로 섞인다.
+func TestConcreteInferredDiscoveryIsNotPathTemplate(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	if n, err := c.ReportStatic(context.Background(), []Discovery{
+		{Method: "GET", Path: "/read/plain", QueryKeys: []string{"q"}},
+		{Method: "GET", Path: "/read/users/{username}"},
+	}); err != nil || n != 2 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	if f, ok := inventoryByRoute(c)["GET /read/plain"]; !ok || f.Confidence != "inferred" || !f.InScope {
+		t.Fatalf("시험 전제: 구체 경로가 범위 안 추정 근거로 저장돼야 함: %+v", f)
+	}
+	c.mu.Lock()
+	c.record.Snapshot.Stage = "diagnosing"
+	selectedConcrete := false
+	for i := range c.record.Snapshot.Endpoints {
+		if c.record.Snapshot.Endpoints[i].Path == "/read/plain" {
+			c.record.Snapshot.Endpoints[i].Selected = true
+			selectedConcrete = true
+		}
+	}
+	templates := c.diagnosisPathTemplatesLocked()
+	c.mu.Unlock()
+	if !selectedConcrete {
+		t.Fatal("시험 전제: 구체 보고가 요청 끝점을 만들어야 함")
+	}
+	if len(templates) != 1 || templates[0].Path != "/read/users/{username}" {
+		t.Fatalf("틀 행은 틀만이어야 함: %+v", templates)
+	}
+	_, data := c.ModelInput(func(b []byte) []byte { return b })
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(data), &rows); err != nil {
+		t.Fatal(err)
+	}
+	modelTemplate, modelConcrete := false, false
+	for _, row := range rows {
+		if row["path_template"] == "/read/users/{username}" {
+			modelTemplate = true
+		}
+		if row["path"] == "/read/plain" && row["endpoint_ref"] != nil {
+			modelConcrete = true
+		}
+		if _, ref := row["endpoint_ref"]; !ref && row["path_template"] == "/read/plain" {
+			t.Fatalf("구체 경로가 틀 행으로 실림: %v", row)
+		}
+	}
+	if !modelTemplate || !modelConcrete {
+		t.Fatalf("시험 전제: 모델에 틀 행과 구체 끝점 행이 있어야 함: template=%v concrete=%v rows=%v", modelTemplate, modelConcrete, rows)
+	}
+	concreteAsset := false
+	for _, e := range c.CoverageEndpoints() {
+		if strings.HasSuffix(e.URL, "/read/plain") {
+			concreteAsset = true
+			if len(e.PathParams) != 0 {
+				t.Fatalf("구체 경로가 틀 자산으로 오름: %+v", e)
+			}
+		}
+	}
+	if !concreteAsset {
+		t.Fatal("시험 전제: 구체 경로가 시험 범위 자산이어야 함")
 	}
 }

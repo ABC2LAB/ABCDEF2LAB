@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -104,5 +105,40 @@ func TestEndpointInputsDeduplicatesAndOrders(t *testing.T) {
 	}
 	if got := endpointInputs(db.EndpointAsset{URL: "http://target.invalid/api/me"}); len(got) != 0 {
 		t.Fatalf("no inputs expected: %q", got)
+	}
+}
+
+// 입력이 거절 글 상한(coverageInputLabelLimit)보다 많으면 앞의 것만 적고 남은 수를 붙인다. 안내가 길어지지 않으면서도
+// 시험할 입력과 생략한 수를 알려야 한다.
+func TestRecordCoverageRefusalShortensManyInputs(t *testing.T) {
+	extra := 2
+	var params []db.EndpointAssetParam
+	for i := range coverageInputLabelLimit + extra {
+		params = append(params, db.EndpointAssetParam{Location: "body", Name: "field" + strconv.Itoa(i)})
+	}
+	store := &fakeCoverageStore{endpoints: []db.EndpointAsset{{ID: 41, URL: "http://target.invalid/api/bulk", Method: "POST", Params: params}}}
+	others := append(allKindsExcept(coverageInputKind), coverageNotApplicable{Kinds: []string{coverageInputKind}, Reason: "bulk write without query"})
+	raw, _ := json.Marshal(map[string]any{"entries": []any{map[string]any{"asset_ids": []int64{41}, "tried": []string{}, "not_applicable": others}}})
+	isErr, text := callCoverageTool(t, store, 5, string(raw))
+	for i := range coverageInputLabelLimit {
+		label := "body field" + strconv.Itoa(i)
+		if !strings.Contains(text, label) {
+			t.Fatalf("거절 글에 %q 입력이 없음: %s", label, text)
+		}
+	}
+	last := "body field" + strconv.Itoa(coverageInputLabelLimit-1)
+	cut := "body field" + strconv.Itoa(coverageInputLabelLimit)
+	if !isErr || len(store.added) != 0 || !strings.Contains(text, last+" and "+strconv.Itoa(extra)+" more") || strings.Contains(text, cut) {
+		t.Fatalf("want refusal listing %d inputs and %d more, got err=%v %s", coverageInputLabelLimit, extra, isErr, text)
+	}
+}
+
+// 도구 설명은 입력 있는 표면의 주입을 해당 없음으로 적을 수 없다고 미리 알린다. 모델이 거절을 받기 전에 규칙을 알게 하려는
+// 것이다.
+func TestCoverageToolDescriptionStatesInjectionInputRule(t *testing.T) {
+	for _, want := range []string{"is an injection surface", "injection cannot be not_applicable there."} {
+		if !strings.Contains(coverageToolDescription, want) {
+			t.Fatalf("coverage tool description must contain %q", want)
+		}
 	}
 }
