@@ -337,7 +337,7 @@ type closedCollisionOuter struct {
 }
 
 type closedTagWinnerA struct {
-	Same string
+	Same closedProbeLeaf
 }
 
 type closedTagWinnerB struct {
