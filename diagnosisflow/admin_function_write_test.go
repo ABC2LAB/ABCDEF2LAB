@@ -44,6 +44,7 @@ func TestBeforeRefusesAdminFunctionWrites(t *testing.T) {
 		{view("POST", "/read/admin/login/roles", true), true},
 		{view("POST", "/read/admin/login-roles", true), true},
 		{view("POST", "/read/admin/login-roles.php", true), true},
+		{view("POST", "/read/admin/session.grant", true), true},
 		{view("POST", "/read/admin/promote-login", true), true},
 		{view("GET", "/read/admin/users", false), false},
 		{view("HEAD", "/read/roles", false), false},
