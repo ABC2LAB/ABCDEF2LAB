@@ -534,3 +534,38 @@ func TestAuthorizationGoalTextsWithinPreparationLimit(t *testing.T) {
 		}
 	}
 }
+
+// 세션 없는 대조 문장을 넣은 IDOR 목표가 정확히 상한(2048바이트)이면 준비 서버가 받으므로 문장을 넣는다(감독 #1322 변이 G23:
+// 경계 사례가 없어 `<=`를 `<`로 바꿔도 안 잡혔다). 32자 라벨 여덟에 라벨 하나를 더해, 문장을 넣은 목표가 정확히 상한이 되게 맞춘다.
+func TestIDORGoalSessionlessSentenceAtExactLimit(t *testing.T) {
+	labels := make([]string, 8)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("%c%031d", 'a'+i, i)
+	}
+	eight := idorGoalText(labels)
+	if !strings.Contains(eight, goalIDORSessionlessProof) {
+		t.Fatalf("eight 32-byte labels lost the session-less sentence (%d bytes)", len(eight))
+	}
+	// 라벨 하나를 더하면 ", " + 라벨만큼 늘어난다.
+	need := server.MaxFirstDiagnosisGoalTextBytes - len(eight) - len(", ")
+	if need < 1 || need > 32 {
+		t.Fatalf("cannot reach the limit with one more label: need %d bytes (goal text changed; adjust the label count)", need)
+	}
+	last := "z" + strings.Repeat("9", need-1)
+	if !diagnosisprep.ValidAccountLabel(last) {
+		t.Fatalf("label %q is not valid", last)
+	}
+	labels = append(labels, last)
+	text := idorGoalText(labels)
+	if len(text) != server.MaxFirstDiagnosisGoalTextBytes || !strings.Contains(text, goalIDORSessionlessProof+" "+goalIDORValueRules) {
+		t.Fatalf("goal at the limit: %d bytes, sentence=%t", len(text), strings.Contains(text, goalIDORSessionlessProof))
+	}
+	if !server.ValidFirstDiagnosisGoals(urlDiagnosisGoalSpecs(labels)) {
+		t.Fatal("preparation server refuses the goal at exactly the limit")
+	}
+	// 한 바이트 넘으면 문장을 뺀다.
+	labels[len(labels)-1] += "9"
+	if over := idorGoalText(labels); strings.Contains(over, goalIDORSessionlessProof) || len(over) > server.MaxFirstDiagnosisGoalTextBytes {
+		t.Fatalf("goal one byte over the limit kept the sentence: %d bytes", len(over))
+	}
+}
