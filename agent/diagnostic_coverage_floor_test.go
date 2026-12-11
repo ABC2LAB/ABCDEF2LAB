@@ -304,6 +304,14 @@ func TestCoverageDepthFloor(t *testing.T) {
 	if g := coverageGapRecordOf(withdrawn, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit); g.InjectionNoBaselineTotal != 0 || g.UncoveredTotal != 1 || g.Uncovered[0].AssetID != 14 || !slices.Equal(g.Uncovered[0].Missing, []string{"injection"}) {
 		t.Fatalf("withdrawn gaps: %+v", g)
 	}
+	// 거둔 자산을 빠진 유형에 더해도 다른 미결 자산의 빠진 유형은 그대로다(감독 #1330 변이 C6). 자산 15(검색)는 기록이 없어
+	// 13유형이 다 빠졌고, 목록 순서는 자산 순서(14 → 15)다.
+	mixed := coverageGoalCheck(&fakeCoverageStore{endpoints: endpoints, facts: []*db.Node{coverageFact(t, record), coverageFact(t, later)}}, 7, sentRequests(errorsOnly...))
+	if g := coverageGapRecordOf(mixed, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit); g.UncoveredTotal != 2 ||
+		g.Uncovered[0].AssetID != 14 || !slices.Equal(g.Uncovered[0].Missing, []string{"injection"}) ||
+		g.Uncovered[1].AssetID != 15 || !slices.Equal(g.Uncovered[1].Missing, coverageKinds) {
+		t.Fatalf("other uncovered asset must keep its missing kinds: %+v", g)
+	}
 	if again := withLater(record, later, retried); again.signature != v.signature || !strings.Contains(again.refusal, "injection recorded as tried") {
 		t.Fatalf("tried again after untested must come back to the baseline list: %s", again.refusal)
 	}
