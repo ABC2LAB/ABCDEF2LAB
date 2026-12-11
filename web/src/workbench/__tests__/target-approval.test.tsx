@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
@@ -234,17 +234,24 @@ it("새 origin에는 이전 대상의 쓰기 동의가 넘어가지 않는다", 
   const view = render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} allowStateChanges />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
-  const write = () => screen.getByRole("checkbox", { name: /복구 가능한 소유 시험환경/ });
-  // 쓰기 동의는 AI 자동 모드가 건별 확인 없이 보낸다는 뜻까지 보인다(C21, #525 이경준 리뷰)
-  expect(write().closest("label")).toHaveTextContent(/AI 자동 모드는 건별 확인 없이 보냄/);
+  const write = () => screen.getByRole("checkbox", { name: /복구 가능한 시험 환경이라 쓰기/ });
+  // 쓰기 동의는 한 줄(동의하는 뜻)만 보이고 실제 집행 설명은 (?) 메모에 둔다(사용자 12/11 '말 좀 줄이자')
+  const label = write().closest("label") as HTMLElement;
+  const note = within(label).getByRole("note", { hidden: true });
+  expect(note).not.toBeVisible();
+  // 쓰기 동의는 AI 자동 모드가 건마다 묻지 않고 보낸다는 뜻까지 담는다(C21, #525 이경준 리뷰). 이 체크가 실제로 허락하는
+  // 핵심이라 (?)를 열지 않아도 보이는 한 줄에 둔다(#1314 민준 리뷰 P2) — 숨은 메모가 아니라 한 줄에서 나온 이름이어야 한다
+  expect(write()).toHaveAccessibleName(/AI 자동 모드는 건마다 묻지 않고 보냅니다/);
+  expect(note).not.toHaveTextContent(/AI 자동 모드/);
+  fireEvent.click(within(label).getByRole("button", { name: "쓰기 승인 설명 보기" }));
+  expect(note).toBeVisible();
+  expect(note).toHaveTextContent("사용자 승인 모드는 요청마다 전송 전에 확인합니다");
   // 실제 집행대로 적는다: DELETE만 보내지 않고, 초기화·결제 같은 경로는 운영자가 제외 경로에 넣어야 막힌다(2026-11-21,
   // 서버 동의 판 auto_without_confirmation_v2). 이전 문구 "삭제·초기화·결제는 제외"는 지키지 못하는 약속이었다.
-  expect(write().closest("label")).toHaveTextContent(/DELETE 요청은 보내지 않음/);
-  expect(write().closest("label")).toHaveTextContent(/제외 경로에\s*넣어야 막힘/);
-  expect(write().closest("label")).not.toHaveTextContent(/삭제·초기화·결제는 제외/);
-  expect(write().closest("label")).toHaveTextContent(
-    "어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있음",
-  );
+  expect(note).toHaveTextContent(/DELETE 요청은 보내지 않습니다/);
+  expect(note).toHaveTextContent(/제외 경로에\s*넣어야 막힙니다/);
+  expect(label).not.toHaveTextContent(/삭제·초기화·결제는 제외/);
+  expect(note).toHaveTextContent("어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다");
   fireEvent.click(write());
   expect(write()).toBeChecked();
   view.rerender(

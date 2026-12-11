@@ -42,6 +42,9 @@ export const TARGET_APPROVAL_HOURS = 4;
  */
 export const TARGET_READONLY_STATEMENT =
   "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET · HEAD)해도 데이터가 바뀌지 않습니다";
+/** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
+export const TARGET_WRITE_STATEMENT =
+  "복구 가능한 시험 환경이라 쓰기(POST · PUT · PATCH)로 데이터가 바뀌어도 됩니다 · AI 자동 모드는 건마다 묻지 않고 보냅니다";
 const reasons: Record<string, string> = {
   dns_ownership_required: "IP 주소 직접 등록은 지원하지 않습니다. DNS 소유 확인이 가능한 호스트를 사용하세요.",
   target_approval_expired: "TLS 확인 중 승인 시간이 지났습니다. 현재 승인 상태를 다시 조회하세요.",
@@ -438,7 +441,9 @@ export function TargetApprovalPanel({
               </p>
             ) : null}
             {allowStateChanges ? (
-              <label className={s.ckline}>
+              // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경 · 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
+              // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로
+              <label className={cx(s.ckline, s.tipline)}>
                 <input
                   id="targetReversible"
                   type="checkbox"
@@ -447,11 +452,16 @@ export function TargetApprovalPanel({
                   onChange={(e) => setReversible(e.target.checked)}
                 />
                 <span>
-                  복구 가능한 소유 시험환경이고 POST/PUT/PATCH 검사 권한이 있음 · 사용자 승인 모드는 요청마다 전송 전에
-                  확인, AI 자동 모드는 건별 확인 없이 보냄 · 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나
-                  상태가 바뀔 수 있음 · 정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를
-                  만듦 · DELETE 요청은 보내지 않음 · 초기화·결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에
-                  넣어야 막힘
+                  {TARGET_WRITE_STATEMENT}{" "}
+                  <HelpTip label="쓰기 승인 설명 보기">
+                    POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인 모드는 요청마다 전송 전에
+                    확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
+                    <br />
+                    <br />
+                    정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 · DELETE
+                    요청은 보내지 않습니다 · 초기화·결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야
+                    막힙니다
+                  </HelpTip>
                 </span>
               </label>
             ) : null}
