@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,5 +105,33 @@ func TestEndpointInputsDeduplicatesAndOrders(t *testing.T) {
 	}
 	if got := endpointInputs(db.EndpointAsset{URL: "http://target.invalid/api/me"}); len(got) != 0 {
 		t.Fatalf("no inputs expected: %q", got)
+	}
+}
+
+// 거절 글은 입력을 coverageInputLabelLimit개까지만 적고 나머지는 수로 줄인다(#1303 변이 A6). 입력이 많은 자산에서도 거절 글이
+// 한 줄 안내로 끝나야 모델이 다시 보낼 때 읽는다.
+func TestRecordCoverageInputRefusalListsAtMostLimit(t *testing.T) {
+	var query []string
+	for i := range coverageInputLabelLimit + 2 {
+		query = append(query, fmt.Sprintf("q%02d=1", i))
+	}
+	store := &fakeCoverageStore{endpoints: []db.EndpointAsset{{ID: 41, URL: "http://target.invalid/api/search?" + strings.Join(query, "&"), Method: "GET"}}}
+	raw, _ := json.Marshal(map[string]any{"entries": []any{map[string]any{"asset_ids": []int64{41}, "tried": []string{}, "not_applicable": allKindsExcept()}}})
+	isErr, text := callCoverageTool(t, store, 5, string(raw))
+	if !isErr || len(store.added) != 0 {
+		t.Fatalf("want refusal, got err=%v %s (stored %d)", isErr, text, len(store.added))
+	}
+	last := fmt.Sprintf("query q%02d", coverageInputLabelLimit-1)
+	hidden := fmt.Sprintf("query q%02d", coverageInputLabelLimit)
+	if !strings.Contains(text, "(query q00; ") || !strings.Contains(text, last+" and 2 more)") || strings.Contains(text, hidden) {
+		t.Fatalf("refusal must list %d inputs then the rest as a count: %s", coverageInputLabelLimit, text)
+	}
+}
+
+// 도구 설명이 입력 있는 자산의 주입은 해당 없음으로 적을 수 없다고 미리 알린다(#1303 변이 A16). 설명에 없으면 모델은 거절을 받은
+// 뒤에야 알게 된다.
+func TestCoverageToolDescriptionSaysInputsCannotSkipInjection(t *testing.T) {
+	if !strings.Contains(coverageToolDescription, "is an injection surface: injection cannot be not_applicable there.") {
+		t.Fatalf("record_coverage 설명에 입력 있는 자산의 주입 규칙이 없음: %q", coverageToolDescription)
 	}
 }
