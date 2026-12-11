@@ -11,10 +11,10 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// 비교용 요약은 대소문자·문장부호·공백만 다른 요약을 같게 보고, 글자·숫자가 다르면 다르게 본다(한글 포함).
+// 비교용 요약은 대소문자·일반 문장부호·공백만 다른 요약을 같게 보고, 경로 구분자와 글자·숫자가 다르면 다르게 본다(한글 포함).
 func TestIntentSummaryKey(t *testing.T) {
 	same := [][2]string{
-		{"Enumerate /users/v1 endpoints for IDOR", "  enumerate users v1 ENDPOINTS, for idor!"},
+		{"Enumerate /users/v1 endpoints for IDOR", "  enumerate /USERS/v1 ENDPOINTS, for idor!"},
 		{"로그인 API 응답 확인", "로그인  API 응답 확인."},
 	}
 	for _, c := range same {
@@ -22,7 +22,14 @@ func TestIntentSummaryKey(t *testing.T) {
 			t.Errorf("%q and %q differ", c[0], c[1])
 		}
 	}
-	for _, c := range [][2]string{{"Test user 1 orders", "Test user 2 orders"}, {"로그인 응답", "가입 응답"}, {"Read the userlist", "Read the user list"}} {
+	for _, c := range [][2]string{
+		{"Test user 1 orders", "Test user 2 orders"},
+		{"로그인 응답", "가입 응답"},
+		{"Read the userlist", "Read the user list"},
+		{"Test IDOR on /api/user-profile", "Test IDOR on /api/user/profile"},
+		{"Test IDOR on /api/v1/orders", "Test IDOR on /api/v1-orders"},
+		{"Test IDOR on /api/user_profile", "Test IDOR on /api/user/profile"},
+	} {
 		if intentSummaryKey(c[0]) == intentSummaryKey(c[1]) {
 			t.Errorf("%q and %q are the same", c[0], c[1])
 		}
@@ -103,9 +110,15 @@ func TestAddIntentRejectsActiveDuplicate(t *testing.T) {
 	if out, isErr := call(map[string]any{"summary": "Check the order API for IDOR"}); isErr || !strings.HasPrefix(out, "intent created: ") {
 		t.Fatalf("finished intent blocked a new one: %s", out)
 	}
+	// 자산 id 없이 경로만 적은 의도도 다른 경로라면 진행 중 중복으로 묶지 않는다.
+	for _, summary := range []string{"Test IDOR on /api/user-profile", "Test IDOR on /api/user/profile"} {
+		if out, isErr := call(map[string]any{"summary": summary}); isErr || !strings.HasPrefix(out, "intent created: ") {
+			t.Fatalf("distinct path %q was blocked: %s", summary, out)
+		}
+	}
 	intents, _ := store.ListByKind(db.KindIntent, 20)
-	if len(intents) != 4 {
-		t.Fatalf("intents stored = %d, want 4", len(intents))
+	if len(intents) != 6 {
+		t.Fatalf("intents stored = %d, want 6", len(intents))
 	}
 }
 

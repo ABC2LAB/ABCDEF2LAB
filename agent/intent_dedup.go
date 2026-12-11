@@ -11,15 +11,18 @@ import (
 )
 
 // 같은 의도 막기(E④의 첫 단계). 12/11 gpt-oss 회차: Planner가 라운드마다 같은 의도 묶음을 다시 넣어 의도 28개 중 고유한 것이
-// 11개뿐이었고, 앞의 같은 의도는 모두 아직 open·running이었다. 요약(대소문자·문장부호·공백을 뺀 낱말)과 자산 id 집합이 같은
+// 11개뿐이었고, 앞의 같은 의도는 모두 아직 open·running이었다. 요약(대소문자·일반 문장부호·공백을 접되 경로 구분자는 유지)과 자산 id 집합이 같은
 // 의도가 아직 진행 중이면 새로 만들지 않는다. 끝난 의도(done 등)와 같은 요약은 다시 시험일 수 있어 막지 않는다.
 
 // intentDedupScan은 같은 의도를 찾을 때 읽는 최근 진행 중 의도 수 상한이다.
 const intentDedupScan = 500
 
-// intentSummaryKey는 비교용 요약이다. 글자·숫자 낱말만 소문자로 남긴다(한글도 글자다).
+// intentSummaryKey는 비교용 요약이다. 글자·숫자는 소문자로 남기고 공백·일반 문장부호는 접는다.
+// 경로 구분자(/·-·_)는 서로 다른 URL 경로를 같은 의도로 막지 않도록 남긴다.
 func intentSummaryKey(summary string) string {
-	words := strings.FieldsFunc(strings.ToLower(summary), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	words := strings.FieldsFunc(strings.ToLower(summary), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '/' && r != '-' && r != '_'
+	})
 	return strings.Join(words, " ")
 }
 
