@@ -119,7 +119,8 @@ var (
 		"role", "roles", "permission", "permissions", "privilege", "privileges", "grant", "grants", "revoke", "promote", "demote",
 		"impersonate", "impersonation"}
 	// 등록 계정 로그인은 관리 경로라도 허용하되, 끝 조각이 로그인 기능을 가리킬 때만 예외로 둔다.
-	loginEndpointWords = []string{"login", "signin", "auth", "session", "token"}
+	loginEndpointWords      = []string{"login", "signin", "auth", "session", "token"}
+	loginEndpointExtensions = []string{"php", "jsp", "jspx", "asp", "aspx", "do", "action", "html", "htm", "cgi", "pl"}
 )
 
 // riskTokens는 경로 조각·query 이름·값을 영문자·숫자 단어로 나눈다. camelCase 경계와 글자·숫자 경계(reset2fa)도 나눈다.
@@ -265,6 +266,11 @@ func registeredLoginEndpoint(paths ...string) bool {
 	for _, path := range paths {
 		path = strings.TrimRight(path, "/")
 		last := path[strings.LastIndexByte(path, '/')+1:]
+		// 흔한 서버 확장자는 로그인 기능 이름의 일부가 아니다. 정확히 한 확장자만
+		// 허용하므로 login-roles.php 같은 관리 기능 이름은 여전히 차단된다.
+		if dot := strings.LastIndexByte(last, '.'); dot > 0 && has(loginEndpointExtensions, strings.ToLower(last[dot+1:])) {
+			last = last[:dot]
+		}
 		tokens := riskTokens(last)
 		if len(tokens) == 1 && has(loginEndpointWords, tokens[0]) ||
 			len(tokens) == 2 && has(loginEndpointWords, tokens[0]+tokens[1]) {

@@ -33,7 +33,8 @@
 
 - 진단 단계에서 쓰기 승인 검사를 통과한 쓰기 메서드 요청의 경로 조각(적힌 경로와 풀린 경로)에 관리·권한 단어가 단어 단위로 있으면 `write_admin_function`. 단어: admin·admins·administrator·administrators·administration·superuser·superusers·role·roles·permission·permissions·privilege·privileges·grant·grants·revoke·promote·demote·impersonate·impersonation. 위험 단어와 같은 단어 나누기(camelCase·구분자, 이웃 두 단어 붙임)를 쓴다.
 - 운영자가 비변경을 확인한 끝점(`attested_read`)은 뺀다. 등록 계정 로그인(`RequestView.RegisteredLogin`)은 경로의 마지막 조각이
-  login·signin·auth·session·token 자체(또는 sign-in처럼 나눈 표기)일 때만 뺀다. 관리자 로그인 화면 경로에 admin이 흔하지만,
+  login·signin·auth·session·token 자체(또는 sign-in처럼 나눈 표기)일 때만 뺀다. 이 이름 뒤에
+  `.php`·`.jsp`·`.jspx`·`.asp`·`.aspx`·`.do`·`.action`·`.html`·`.htm`·`.cgi`·`.pl` 확장자 하나가 붙은 경로도 받는다. 관리자 로그인 화면 경로에 admin이 흔하지만,
   등록 아이디·비밀번호를 관리 기능 본문에 같이 넣는 것으로 차단을 우회하지 못하게 한다.
 - 쓰기 승인이 없으면 지금처럼 `write_not_approved`가 먼저다.
 - 확정 단계 학습 로그인이 같이 쓰는 위험 요청 검사(`RiskyRequest`)에는 넣지 않는다. 관리자 계정 학습 로그인(`/admin/login`)을 막게 된다.
@@ -55,3 +56,5 @@
 - 등록 계정 아이디·등록 비밀번호를 그대로 실은 본문은 세션 출처 검사에서 로그인으로 보고 뺀다. 관리 기능 쓰기 검사는
   §3의 로그인 경로가 아닌 곳에서 그대로 받는다. 관리 단어가 없는 다른 기능은 위험 단어·탈퇴 단어 검사를 받는다.
 - 관리 기능 경로는 단어로만 가린다. 관리 단어가 없는 관리 기능 경로는 관리자 세션 검사(2-2)만 받는다.
+- `/administrator/index.php`처럼 로그인 기능 이름이 경로에 없는 관리자 로그인은 등록 계정 로그인 본문이어도 §3의
+  관리 기능 쓰기 검사에서 막힌다. URL만으로 로그인 기능임을 확인할 수 없는 경로는 아직 구분하지 못한다.
