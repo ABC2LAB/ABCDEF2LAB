@@ -1,6 +1,10 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
+)
 
 // 이 회차 E② 전송 요청 목록 훅(작업 54). 서버(E2HTTPRuntime)가 계획 문맥에 싣는다. 특정 목표에 묶지 않는다: 그 밖 유형 목표
 // 확인(diagnostic_coverage.go)이 처음 쓰고, 다른 목표 확인도 같은 훅으로 메서드·경로를 읽을 수 있다.
@@ -29,4 +33,40 @@ func WithE2HTTPSentRequests(ctx context.Context, read E2HTTPSentRequests) contex
 func E2HTTPSentRequestsFrom(ctx context.Context) E2HTTPSentRequests {
 	read, _ := ctx.Value(e2HTTPSentRequestsKey{}).(E2HTTPSentRequests)
 	return read
+}
+
+// E2HTTPExcludedPaths는 이 회차 E② 정책의 운영자 제외 경로 목록을 읽는다(작업 84). 시험 범위 목표가 E②가 늘 거부하는 끝점을
+// 분모에서 빼고, Planner 상황 입력이 그 경로에 계획하지 않게 알리는 데만 쓴다. 송신 허용·거부는 E②가 따로 집행하고, 이
+// 목록으로 바뀌지 않는다. 비어 있으면 제외 경로가 없거나 아직 모른다.
+type E2HTTPExcludedPaths func() []string
+
+type e2HTTPExcludedPathsKey struct{}
+
+// WithE2HTTPExcludedPaths는 진단 Planner 문맥에 운영자 제외 경로 목록 함수를 싣는다.
+func WithE2HTTPExcludedPaths(ctx context.Context, read E2HTTPExcludedPaths) context.Context {
+	return context.WithValue(ctx, e2HTTPExcludedPathsKey{}, read)
+}
+
+// E2HTTPExcludedPathsFrom은 진단 Planner 문맥의 운영자 제외 경로 목록 함수다. 없으면 nil이다(모든 endpoint 자산을 센다).
+func E2HTTPExcludedPathsFrom(ctx context.Context) E2HTTPExcludedPaths {
+	read, _ := ctx.Value(e2HTTPExcludedPathsKey{}).(E2HTTPExcludedPaths)
+	return read
+}
+
+// e2HTTPExcludedPathsShown은 Planner 상황 입력에 싣는 제외 경로 수 상한이다(정책 상한보다 작게 잘라 입력을 키우지 않음).
+const e2HTTPExcludedPathsShown = 20
+
+// renderE2HTTPExcludedPaths는 Planner 상황 입력의 운영자 제외 경로 안내다. 목록이 비면 빈 문자열이다(입력 바이트 불변).
+func renderE2HTTPExcludedPaths(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	shown := paths
+	more := ""
+	if len(shown) > e2HTTPExcludedPathsShown {
+		shown = shown[:e2HTTPExcludedPathsShown]
+		more = fmt.Sprintf(" and %d more", len(paths)-e2HTTPExcludedPathsShown)
+	}
+	return "\n\n[Operator-excluded paths] E2 refuses every request to these paths and their descendants (* matches one path segment), so do not plan tests on them; endpoint assets under them are not counted for the coverage goals: " +
+		strings.Join(shown, ", ") + more
 }

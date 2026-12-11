@@ -207,3 +207,26 @@ func TestExcludedPathDenialMatchesPreviousBoundaryDenial(t *testing.T) {
 		t.Fatalf("감사 기록 모양이 다름: now=%v before=%v", nowStages, beforeStages)
 	}
 }
+
+// ExcludedPaths는 집행 중인 운영자 제외 경로의 사본이다(작업 84, 진단 Planner 시험 범위 목표가 분모에서 빼는 데 씀). 사본을
+// 바꿔도 E②의 거부는 그대로다.
+func TestExecutionExcludedPathsIsACopy(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 1000)
+	cfg.Rules[0].PathPrefix = "/read"
+	cfg.ExcludedPaths = []string{"/read/admin", "/read/*/secret"}
+	cfg.Limits.MaxDenials = 1000
+	e, c := coreOpen(t, cfg)
+	got := e.ExcludedPaths()
+	if strings.Join(got, ",") != "/read/admin,/read/*/secret" {
+		t.Fatalf("제외 경로 사본이 다름: %v", got)
+	}
+	got[0] = "/read/other"
+	if again := e.ExcludedPaths(); again[0] != "/read/admin" {
+		t.Fatalf("사본을 바꾸자 실행의 제외 경로가 바뀜: %v", again)
+	}
+	if _, r, err := c.Do(t.Context(), coreRequest(t, "GET", target.URL+"/read/admin")); err == nil || !r.NotSent || r.Reason != PolicyDenied {
+		t.Fatalf("사본을 바꾼 뒤 제외 경로가 나감: err=%v reason=%s", err, r.Reason)
+	}
+}

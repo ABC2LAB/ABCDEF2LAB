@@ -23,3 +23,17 @@ func (r *E2HTTPRuntime) sentRequests(taskID string) agent.E2HTTPSentRequests {
 		return out, true
 	}
 }
+
+// e2HTTPExcludedPaths는 계획 문맥에 싣는 운영자 제외 경로 목록이다(작업 84). E② 실행을 잡기 전 라운드에는 실행이 없어 빈
+// 목록이다(그때는 지금처럼 모든 자산을 센다). 읽을 때마다 실행의 사본을 준다.
+func e2HTTPExcludedPaths(t *e2HTTPRuntimeTask) agent.E2HTTPExcludedPaths {
+	return func() []string {
+		t.mu.Lock()
+		lease := t.lease
+		t.mu.Unlock()
+		if lease == nil || lease.Execution == nil {
+			return nil
+		}
+		return lease.Execution.ExcludedPaths()
+	}
+}
