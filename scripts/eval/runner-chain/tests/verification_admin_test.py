@@ -191,6 +191,9 @@ for name, kw, reason in (("secret missing", {"sdir": tempfile.mkdtemp()}, "secre
 # 멈춤(3): 제품 쪽 — 실패 단계와 그 뒤 단계를 부르지 않는다
 for name, kw, reason, last in (("target not approved", {"origin_state": "pending"}, "approved_target_not_found", None),
                                ("two approved targets", {"targets": "two"}, "approved_target_not_found", None),
+                               ("similar host only", {"targets": [{"id": "t-9", "origin": "https://vampi.test-old:9443", "state": "approved"}]}, "approved_target_not_found", None),
+                               ("other port only", {"targets": [{"id": "t-9", "origin": "https://vampi.test:8443", "state": "approved"}]}, "approved_target_not_found", None),
+                               ("other scheme only", {"targets": [{"id": "t-9", "origin": "http://vampi.test:9443", "state": "approved"}]}, "approved_target_not_found", None),
                                ("account 500", {"fail": {"account": 500}}, "product_account_failed", "accounts"),
                                ("verification-only 400", {"fail": {"verification_only": 400}}, "product_verification_only_failed", "verification-only"),
                                ("verification-only not stored", {"drop": {"verification_only": "verification_only"}}, "product_verification_only_failed", "verification-only"),
@@ -212,6 +215,14 @@ for name, kw, reason, last in (("target not approved", {"origin_state": "pending
     rc, doc, api, _, _ = run("vampi", api=api)
     tail = api.calls[-1][1].rsplit("/", 1)[-1] if api.calls else None
     check(f"product stop: {name} → 3 {reason}", rc == 3 and doc["reason"] == reason and (last is None or tail == last), (rc, doc, api.calls[-1:]))
+# 비슷한 대상들 사이에서 origin이 정확히 같은 승인 대상만 고른다(호스트 대소문자·끝 / 무시, target_origin.py)
+rc, doc, api, _, _ = run("vampi", api=Api(PLANS["vampi"], targets=[{"id": "wrong", "origin": "https://vampi.test-old:9443", "state": "approved"},
+                                                                    {"id": "t-9", "origin": "https://VAMPI.test:9443/", "state": "approved"},
+                                                                    {"id": "wrong2", "origin": "https://vampi.test:8443", "state": "approved"}]))
+check("exact origin picked among similar approved targets", rc == 0 and all("/targets/t-9/" in c[1] for c in api.calls if "/accounts" in c[1]), (rc, doc))
+plan = copy.deepcopy(PLANS["vampi"]); plan["target_url"] = "vampi.test:9443"
+rc, doc, api, docker, _ = run("vampi", plan=plan)
+check("plan target url unreadable → 3 before any call", rc == 3 and doc["reason"] == "plan_target_url_invalid" and not api.calls and not docker.calls, (rc, doc))
 # 대상이 승인 전이면 대상 쪽 준비도 하지 않는다(가입 안 함)
 rc, doc, api, docker, _ = run("vampi", api=Api(PLANS["vampi"], origin_state="pending"))
 check("unapproved target: no container register", rc == 3 and not docker.calls)

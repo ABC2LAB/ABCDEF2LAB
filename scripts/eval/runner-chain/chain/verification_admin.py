@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from followup_run import api, out, token  # noqa: E402 같은 설치의 API 도우미
 import jindo_paths as jp  # noqa: E402
+from target_origin import matching_targets, origin_key  # noqa: E402 대상 origin 정확히 비교
 
 PASSWORD_LENGTH = 24  # rh_accounts.py와 같은 길이·글자(영문·숫자)
 LABEL = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
@@ -198,13 +199,13 @@ def run(plan, project, call=api, docker=docker_exec, tok=None, secrets_dir=None,
     if not isinstance(plan.get("accounts"), list) or not plan["accounts"]:
         return 3, {"verification_admin_ok": False, **head, "reason": "plan_accounts_invalid"}
     try:
-        origin = re.match(r"https?://[^/]+", plan.get("target_url") or "")
-        if not origin:
+        # 계획의 대상 URL과 origin(스킴·호스트·포트)이 정확히 같은 승인 대상 하나(#1318 리뷰와 같은 규칙, target_origin.py)
+        if origin_key(plan.get("target_url")) is None:
             raise Stop("plan_target_url_invalid")
         tok = tok or token()
         st, body = call("GET", "/api/product/targets", tok=tok)
-        found = [t for t in (body.get("targets") or []) if isinstance(t, dict) and t.get("origin") == origin.group(0)
-                 and t.get("state") == "approved"] if st == 200 and isinstance(body, dict) else []
+        found = [t for t in matching_targets(body.get("targets"), plan["target_url"])
+                 if t.get("state") == "approved"] if st == 200 and isinstance(body, dict) else []
         if len(found) != 1:
             raise Stop("approved_target_not_found", {"status": st, "matches": len(found)})
         cred, target_facts, created = prepare(entry, project, docker, secrets_dir)
