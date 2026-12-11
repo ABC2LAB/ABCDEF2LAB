@@ -185,10 +185,10 @@ describe("parseControlPolicyView (fail-closed)", () => {
       wire({
         valid_from: "2026-11-13T00:00:00Z",
         valid_until: "2026-11-13T04:00:00Z",
-        limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 3_600_000 },
+        limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 7_200_000 },
       }),
     );
-    expect(max).toMatchObject({ limits: { e3Confirmation: { requests: 1, timeoutMs: 3_600_000 } } });
+    expect(max).toMatchObject({ limits: { e3Confirmation: { requests: 1, timeoutMs: 7_200_000 } } });
   });
   it("path_match exact 는 =/… 로 보이고, 생략은 접두", () => {
     const p = parseControlPolicyView(wire({ rules: rule0({ path_match: "exact", path_prefix: "/rest/basket/1" }) }));
@@ -243,7 +243,7 @@ describe("parseControlPolicyView (fail-closed)", () => {
       {
         valid_from: "2026-11-13T00:00:00Z",
         valid_until: "2026-11-13T05:00:00Z",
-        limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 3_600_001 },
+        limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 7_200_001 },
       },
     ],
     [

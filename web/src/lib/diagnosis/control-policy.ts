@@ -382,7 +382,7 @@ function parseRule(raw: unknown): PolicyRule | null {
 
 const E3_SHARE_KEYS = ["e3_confirmation_requests", "e3_confirmation_timeout_ms"] as const;
 /** 확정 시간 몫 상한(ms) — 서버 e3ConfirmationBehavior 의 MaxFirstDiagnosisTaskSeconds×1000 과 같다. */
-const MAX_E3_SHARE_TIMEOUT_MS = 3_600_000;
+const MAX_E3_SHARE_TIMEOUT_MS = 7_200_000;
 // BigInt 리터럴은 ES2020 미만 대상에서 못 쓴다.
 const NS_PER_MS = BigInt(1_000_000);
 const NS_PER_SEC = BigInt(1_000_000_000);

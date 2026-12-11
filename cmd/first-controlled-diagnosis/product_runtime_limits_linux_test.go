@@ -196,9 +196,11 @@ func TestProductRunSecondsFor(t *testing.T) {
 		{"workflow-set", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(120))}}, true, 120, true},
 		{"at-limit", &productRuntimeLimits{Product: &productRuntimeLimitSet{RunSeconds: ptr(int64(urlMaxRunSeconds))}}, false, urlMaxRunSeconds, true},
 		{"over-limit", &productRuntimeLimits{Product: &productRuntimeLimitSet{RunSeconds: ptr(int64(urlMaxRunSeconds + 1))}}, false, 0, false},
-		// 코드 상한 값 자체를 고정한다(C32, 2026-11-14 600초에서 3600초로 올림).
+		// 코드 상한 값 자체를 고정한다(C32, 2026-11-14 600초에서 3600초로, 2026-12-11 7200초로 올림).
 		{"hour", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(3600))}}, true, 3600, true},
-		{"over-hour", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(3601))}}, true, 0, false},
+		{"over-hour", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(3601))}}, true, 3601, true},
+		{"two-hours", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(7200))}}, true, 7200, true},
+		{"over-two-hours", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(7201))}}, true, 0, false},
 		{"zero", &productRuntimeLimits{Workflow: &productRuntimeLimitSet{RunSeconds: ptr(int64(0))}}, true, 0, false},
 		{"negative", &productRuntimeLimits{Product: &productRuntimeLimitSet{RunSeconds: ptr(int64(-1))}}, false, 0, false},
 	} {
@@ -262,9 +264,9 @@ func TestProductPlannerLimitsFor(t *testing.T) {
 		{"set", set(ptr(40), ptr(int64(300))), false, 40, 300, true},
 		{"turns-only", set(ptr(40), nil), false, 40, 0, true},
 		{"workflow-ignores-product", set(ptr(40), ptr(int64(300))), true, 0, 0, true},
-		{"at-limit", set(ptr(1000), ptr(int64(3600))), false, 1000, 3600, true},
+		{"at-limit", set(ptr(1000), ptr(int64(7200))), false, 1000, 7200, true},
 		{"turns-over", set(ptr(1001), nil), false, 0, 0, false},
-		{"seconds-over", set(nil, ptr(int64(3601))), false, 0, 0, false},
+		{"seconds-over", set(nil, ptr(int64(7201))), false, 0, 0, false},
 		{"turns-zero", set(ptr(0), nil), false, 0, 0, false},
 		{"seconds-zero", set(nil, ptr(int64(0))), false, 0, 0, false},
 	} {
