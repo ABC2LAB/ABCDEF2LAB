@@ -140,6 +140,7 @@ func firstDiagnosisExpectedE2() E2HTTPExpectedBinding {
 
 type firstDiagnosisE2Provider struct {
 	command         string
+	timeoutMS       int
 	calls           int
 	result          *e2runner.Result
 	leaked          bool
@@ -195,7 +196,11 @@ func (p *firstDiagnosisE2Provider) Complete(_ context.Context, request llm.Compl
 	}
 	if !p.bashSent {
 		p.bashSent = true
-		input, err := json.Marshal(map[string]any{"command": p.command, "timeout_ms": 5000})
+		timeoutMS := p.timeoutMS
+		if timeoutMS == 0 {
+			timeoutMS = 5000
+		}
+		input, err := json.Marshal(map[string]any{"command": p.command, "timeout_ms": timeoutMS})
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, err
 		}

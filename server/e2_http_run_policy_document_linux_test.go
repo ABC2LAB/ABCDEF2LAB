@@ -14,6 +14,28 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 )
 
+// 대상 무응답 상한은 실행 정책의 일부다. 다른 상한만 지정한 정책을 같은 감사 지문으로 묶지 않는다.
+func TestE2HTTPRunPolicyDocumentFingerprintIncludesUnansweredLimit(t *testing.T) {
+	_, _, base := e2HostPolicyFixture(t)
+	fingerprint := func(limit uint64) string {
+		t.Helper()
+		policy := base
+		policy.Limits.MaxUnansweredCalls = limit
+		raw, err := json.Marshal(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, fp, err := ValidateE2HTTPRunPolicyDocument(raw)
+		if err != nil || fp == "" {
+			t.Fatalf("무응답 상한 %d 정책 검증 실패: %v", limit, err)
+		}
+		return fp
+	}
+	if disabled, one, two := fingerprint(0), fingerprint(1), fingerprint(2); disabled == one || one == two || disabled == two {
+		t.Fatal("무응답 상한만 다른 실행 정책의 감사 지문이 같음")
+	}
+}
+
 func TestE2HTTPFileRulePurposeFailsClosed(t *testing.T) {
 	host, _, policy := e2HostPolicyFixture(t)
 	ordinary, err := json.Marshal(policy)

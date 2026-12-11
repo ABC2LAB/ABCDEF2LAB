@@ -165,6 +165,7 @@ func firstDiagnosisSupervisorConstructorClose(t *testing.T, manager *Manager, in
 func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer *pgdb.DB, task *Task, mode string) {
 	t.Helper()
 	helper := firstDiagnosisNativeHelper(t)
+	targetUnresponsive := mode == "target-unresponsive" || mode == "target-unresponsive-drain"
 	// 작업 뒤 목표 달성 순서를 쓰는 모드다. goal-met-unmatched-limit는 같은 순서에 E② 근거 없는 정책 제한 intent를 하나
 	// 더 둬서, 목표 달성 마감에서도 근거 대조 실패는 마감 실패이고 그 사유 코드가 진단 로그에 남는지 본다.
 	goalAfterWork := mode == "goal-met-after-work" || mode == "goal-met-unmatched-limit" || mode == "goal-met-auth-unknown"
@@ -174,7 +175,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	e3Logged := mode == "e3-baseline" || mode == "e3-hook" || mode == "e3-hook-disabled"
-	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || goalAfterWork || goalConcurrent || e3Logged {
+	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || mode == "target-unresponsive-drain" || goalAfterWork || goalConcurrent || e3Logged {
 		logger, err := diagnosticlog.Create(firstDiagnosisPrivateTemp(t), "run", mustFirstDiagnosisTaskNumber(task.ID), "")
 		if err != nil {
 			t.Fatal(err)
@@ -187,6 +188,10 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 			}
 			if mode == "plan-turns" {
 				verifyPlannerTodoLog(t, logger.Path())
+				return
+			}
+			if mode == "target-unresponsive-drain" {
+				verifyTargetUnresponsiveDrainLog(t, logger.Path())
 				return
 			}
 			if e3Logged {
@@ -276,7 +281,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				flusher.Flush()
 			}
 		}
-		if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || mode == "target-unresponsive" || mode == "planner-kill-mid-response" {
+		if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "planner-kill" || mode == "time-budget" || targetUnresponsive || mode == "planner-kill-mid-response" {
 			select {
 			case targetEntered <- struct{}{}:
 				targetEnteredAt.CompareAndSwap(0, time.Now().UnixNano())
@@ -359,7 +364,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	policy.Runtime.WorkerTimeoutMS = 15000
 	policy.Runtime.MaxWorkerTurns = 4
 	policy.Runtime.MaxPlannerRounds = 4
-	if mode == "target-unresponsive" {
+	if targetUnresponsive {
 		// 이 시험은 E②의 마감 연결을 한 호출로 확인한다. 서로 다른 호출 수·연속성은 e2proxy 단위 시험이 본다.
 		policy.Limits.MaxUnansweredCalls = 1
 		policy.Limits.MaxUnknown = 4
@@ -497,9 +502,14 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		path = "/forbidden"
 	}
 	provider := &firstDiagnosisE2Provider{command: "curl --silent --show-error --max-time 5 " + target.URL + path}
-	if mode == "target-unresponsive" {
+	if targetUnresponsive {
 		// 첫 요청은 대상이 응답 없이 붙잡고, 둘째 요청은 E②가 target_unresponsive로 미송신 거부한다.
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + path
+	}
+	if mode == "target-unresponsive-drain" {
+		// 무응답 뒤에도 Worker를 실행 상태로 남겨 감독자가 유예 끝에 실제로 취소하도록 한다.
+		provider.command += "; sleep 12"
+		provider.timeoutMS = 15000
 	}
 	if mode == "partial-denied" {
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + "/allowed"
@@ -804,6 +814,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		return
 	}
 	var runErr error
+	var unresponsiveTimeCloseAt time.Time
 	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" {
 		runCtx, stopRunCause := context.WithCancelCause(ctx)
 		stopRun := func() { stopRunCause(context.Canceled) }
@@ -939,9 +950,15 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		case <-ctx.Done():
 			t.Fatal("목표 달성 뒤 Supervisor Run이 반환하지 않음")
 		}
-	} else if mode == "target-unresponsive" {
-		// 시간 상한은 훨씬 뒤에 둔다. 대상 무응답이 먼저 마감을 시작하고 유예 뒤 완료해야 한다.
-		if err := supervisor.SetTimeBudget(time.Now().Add(15*time.Second), time.Second); err != nil {
+	} else if targetUnresponsive {
+		// 대상 무응답이 시간 상한보다 먼저 마감을 시작하도록 한다.
+		closeAfter, grace := 15*time.Second, time.Second
+		if mode == "target-unresponsive-drain" {
+			// 무응답 마감이 시작된 뒤 시간 상한 시각이 지나도 먼저 시작한 사유가 유지돼야 한다.
+			closeAfter, grace = 5*time.Second, 6*time.Second
+		}
+		unresponsiveTimeCloseAt = time.Now().Add(closeAfter)
+		if err := supervisor.SetTimeBudget(unresponsiveTimeCloseAt, grace); err != nil {
 			t.Fatal("대상 무응답 시험 시간 상한 설정 실패", err)
 		}
 		runErr = supervisor.Run(ctx, task.ID, 0, "")
@@ -1236,7 +1253,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		}
 		return
 	}
-	if mode == "target-unresponsive" {
+	if targetUnresponsive {
 		result := supervisor.RunResult()
 		execution, ok := runtime.host.Runtime().Execution(task.ID)
 		if !ok || execution == nil {
@@ -1263,6 +1280,18 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 			!execution.TargetUnresponsive() || !task.lifecycleSnapshot().Paused || !runtime.server.engine.isSettling(task.ID) {
 			t.Fatalf("대상 무응답 마감 실패 err=%v result=%+v hits=%d unknown=%d refused=%d stopped=%v status=%s paused=%v",
 				runErr, result, hits.Load(), unknown, refused, execution.TargetUnresponsive(), task.lifecycleSnapshot().Status, task.lifecycleSnapshot().Paused)
+		}
+		if mode == "target-unresponsive-drain" {
+			// 유예를 넘긴 Worker는 12초 sleep을 마치기 전에 취소된다. 취소를 지우면 Bash는 정상 종료한다.
+			// 시간 상한 시각도 실제로 지나야 겹침 사례가 된다.
+			results := runtime.host.Runtime().Results(task.ID)
+			if time.Now().Before(unresponsiveTimeCloseAt) || len(results) != 1 || results[0].ProcessBashExited || results[0].ExitCode != -1 {
+				if len(results) != 1 {
+					t.Fatalf("대상 무응답 유예 끝 Worker 결과 %d건", len(results))
+				}
+				t.Fatalf("대상 무응답 유예 끝 Worker 강제 취소 실패: 시간 상한 도달=%v Bash 종료=%v exit=%d",
+					!time.Now().Before(unresponsiveTimeCloseAt), results[0].ProcessBashExited, results[0].ExitCode)
+			}
 		}
 		return
 	}
@@ -2226,6 +2255,38 @@ func firstDiagnosisCheckGoalConcurrent(t *testing.T, ctx context.Context, mode s
 		check, _ := diagnosisCheckReason(runErr)
 		t.Fatalf("%s: 진행 중 명령이 있는 목표 달성 마감이 시도 단위 결과와 다름 err=%v check=%q result=%+v proved=%v status=%s hits=%d slots=%v results=%d completed=%d states=%v slow=%s/%s class=%s bash=%v termination=%q reason=%s counts=%+v",
 			mode, runErr, check, result, planner.proved, task.lifecycleSnapshot().Status, hits, slots, len(results), completed, states, slowState, slowReason, slow.Classification, slow.ProcessBashExited, slow.Termination, slow.Call.Reason, c)
+	}
+}
+
+// 무응답 정리 중 시간 상한 시각이 지나도 두 번째 마감은 시작하지 않는다.
+func verifyTargetUnresponsiveDrainLog(t *testing.T, path string) {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	started := 0
+	for {
+		var event diagnosticlog.Event
+		if err := decoder.Decode(&event); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal("무응답 마감 진단 로그 손상", err)
+		}
+		if event.Event != "stage_started" || event.Stage != "drain" {
+			continue
+		}
+		if event.ReasonCode == "time_budget_reached" {
+			t.Fatal("무응답 정리 중 시간 상한 마감이 새로 시작됨")
+		}
+		if event.ReasonCode == firstDiagnosisTargetUnresponsiveCause {
+			started++
+		}
+	}
+	if started != 1 {
+		t.Fatalf("대상 무응답 정리 시작 사건 %d건", started)
 	}
 }
 
