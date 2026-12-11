@@ -23,10 +23,12 @@ func (p *sessionMaxTokensProvider) Complete(_ context.Context, req llm.Completio
 }
 
 // 세션 호출 출력 상한은 본 흐름과 같은 설치 프로필 값이다. 4096 같은 따로 낮춘 값으로 자르지 않는다(12/11 B2 다시 돌리기:
-// 추론 모델이 4096에서 답 글 없이 끝나 세션 호출 6건 중 4건 실패, 같은 회차 본 흐름은 8192).
+// 추론 모델이 4096에서 답 글 없이 끝나 세션 호출 6건 중 4건 실패, 같은 회차 본 흐름은 8192). 예산의 호출당 상한은 프로필 값보다
+// 크게 둬서, 상한을 비워 보내 예산이 호출당 상한으로 채우는 경우와 가른다.
 func TestCandidateSessionRoundUsesProfileMaxTokens(t *testing.T) {
 	for _, maxTokens := range []int{512, 8192, 16384} {
-		budget, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 1, InputTokens: 65536, OutputTokens: int64(maxTokens)}, 65536, int64(maxTokens),
+		perCall := int64(maxTokens) * 2
+		budget, err := NewFirstDiagnosisModelBudget(diagnosisprep.Budget{ModelRequests: 1, InputTokens: 65536, OutputTokens: perCall}, 65536, perCall,
 			func(diagnosisprep.ModelUsage) error { return nil })
 		if err != nil {
 			t.Fatal(err)
