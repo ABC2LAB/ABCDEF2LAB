@@ -1220,6 +1220,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("%s", b.String())
 		}
 	}
+	if dup, ok := t.activeDuplicateIntent(it.Summary, anchors); ok {
+		return 0, fmt.Errorf("intent %d with the same summary and asset_ids is still %s, so this one was not added; wait for its result instead of queueing it again, or add a direction that differs in what it tests", dup.ID, dup.State)
+	}
 	payload := map[string]any{"summary": it.Summary}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
