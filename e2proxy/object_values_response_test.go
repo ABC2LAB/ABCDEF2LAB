@@ -361,3 +361,25 @@ func TestResponseValueAccountRefsLateAttribution(t *testing.T) {
 		t.Fatalf("B read not refilled after A confirmed: %v", o.ResponseValueAccountRefs)
 	}
 }
+
+// 관찰 하나에 싣는 계정 판은 MaxResponseValueAccountRefs개까지다(정렬한 앞쪽). 다섯 계정이 각자 쓴 값이 한 응답에 같이 나와도 넷만
+// 싣고, 시도 참조로 다시 읽는 판도 같다(#1301 재상 리뷰 P3와 같은 경계).
+func TestResponseValueAccountRefsCapPerObservation(t *testing.T) {
+	var m objectValues
+	accounts := []string{"A0", "A1", "A2", "A3", "A4"}
+	var items []string
+	for i, account := range accounts {
+		value := "written-by-" + account + "-value"
+		observeResponse(&m, "w"+itoa(i), responseTraffic(account, false, false, []string{"notes"}, `{"note":"`+value+`"}`, `{"ok":true}`))
+		items = append(items, `{"note":"`+value+`"}`)
+	}
+	list := `{"notes":[` + strings.Join(items, ",") + `]}`
+	// 계약(idor-goal-evidence.md §3)이 4개라고 적었으므로 기대값은 상수에서 끌어오지 않는다.
+	want := "A0,A1,A2,A3"
+	if got := joinedResponseRefs(observeResponse(&m, "b1", responseTraffic("B", false, false, []string{"notes"}, "", list))); got != want {
+		t.Fatalf("refs = %q, want %q", got, want)
+	}
+	if refs, ok := m.responseRefsForAttempt("b1"); !ok || strings.Join(refs, ",") != want {
+		t.Fatalf("attempt refs = %v %v, want %q", refs, ok, want)
+	}
+}
