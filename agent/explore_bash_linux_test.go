@@ -187,7 +187,8 @@ func TestExplorationRunsTypedDirectBashThroughTheBoundary(t *testing.T) {
 			}})
 	}
 	result, err := w.ExecuteExploration(t.Context(), o, nil)
-	if err != nil || provider.calls != 2 || observed != 1 {
+	// 5턴 상한 중 2턴째에 끝내려 하면 점검 지시를 한 번 받고(explorationStopHooks) 셋째 호출에서 끝난다.
+	if err != nil || provider.calls != 3 || observed != 1 {
 		t.Fatalf("bash exploration: %v calls=%d observed=%d", err, provider.calls, observed)
 	}
 	hasBash := false

@@ -156,12 +156,22 @@ type pipelineProvider struct {
 	flow    *diagnosisflow.Controller
 	t       *testing.T
 	failure error
+	// empty는 이 순번의 호출에 내용 블록 없는 end_turn을 돌려준다(12/11 gpt-oss 회차의 빈 응답). 0이면 없다.
+	empty int32
+	mu    sync.Mutex
+	seen  [][]llm.Message
 }
 
-func (p *pipelineProvider) Complete(_ context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+func (p *pipelineProvider) Complete(_ context.Context, r llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	n := p.calls.Add(1)
+	p.mu.Lock()
+	p.seen = append(p.seen, r.Messages)
+	p.mu.Unlock()
 	if p.failure != nil {
 		return llm.Message{}, "", llm.Usage{}, p.failure
+	}
+	if n == p.empty {
+		return llm.Message{Role: llm.RoleAssistant}, "end_turn", llm.Usage{InputTokens: 1, OutputTokens: 1}, nil
 	}
 	if n == 2 {
 		snapshot, _ := p.flow.Snapshot()
