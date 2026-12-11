@@ -165,7 +165,7 @@ func firstDiagnosisSupervisorConstructorClose(t *testing.T, manager *Manager, in
 func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer *pgdb.DB, task *Task, mode string) {
 	t.Helper()
 	helper := firstDiagnosisNativeHelper(t)
-	targetUnresponsive := mode == "target-unresponsive" || mode == "target-unresponsive-drain"
+	targetUnresponsive := mode == "target-unresponsive" || mode == "target-unresponsive-drain" || mode == "target-unresponsive-time-overlap"
 	// 작업 뒤 목표 달성 순서를 쓰는 모드다. goal-met-unmatched-limit는 같은 순서에 E② 근거 없는 정책 제한 intent를 하나
 	// 더 둬서, 목표 달성 마감에서도 근거 대조 실패는 마감 실패이고 그 사유 코드가 진단 로그에 남는지 본다.
 	goalAfterWork := mode == "goal-met-after-work" || mode == "goal-met-unmatched-limit" || mode == "goal-met-auth-unknown"
@@ -175,7 +175,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	e3Logged := mode == "e3-baseline" || mode == "e3-hook" || mode == "e3-hook-disabled"
-	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || mode == "target-unresponsive-drain" || goalAfterWork || goalConcurrent || e3Logged {
+	if mode == "cancel" || mode == "target-ended" || mode == "user-stop" || mode == "pause" || mode == "engine-pause" || mode == "close-fail" || mode == "plan-turns" || mode == "target-unresponsive-time-overlap" || goalAfterWork || goalConcurrent || e3Logged {
 		logger, err := diagnosticlog.Create(firstDiagnosisPrivateTemp(t), "run", mustFirstDiagnosisTaskNumber(task.ID), "")
 		if err != nil {
 			t.Fatal(err)
@@ -190,7 +190,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				verifyPlannerTodoLog(t, logger.Path())
 				return
 			}
-			if mode == "target-unresponsive-drain" {
+			if mode == "target-unresponsive-time-overlap" {
 				verifyTargetUnresponsiveDrainLog(t, logger.Path())
 				return
 			}
@@ -362,6 +362,10 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	policy.Limits.RequestTimeoutMS = 5000
 	policy.Proxy.RequestTimeoutMS = 5000
 	policy.Runtime.WorkerTimeoutMS = 15000
+	if mode == "target-unresponsive-drain" || mode == "target-unresponsive-time-overlap" {
+		// curl 자체 상한(5초)과 뒤의 sleep(12초)보다 길어야 감독자 취소 외 시간 상한이 먼저 끊지 않는다.
+		policy.Runtime.WorkerTimeoutMS = 25000
+	}
 	policy.Runtime.MaxWorkerTurns = 4
 	policy.Runtime.MaxPlannerRounds = 4
 	if targetUnresponsive {
@@ -506,10 +510,10 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 		// 첫 요청은 대상이 응답 없이 붙잡고, 둘째 요청은 E②가 target_unresponsive로 미송신 거부한다.
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + path
 	}
-	if mode == "target-unresponsive-drain" {
+	if mode == "target-unresponsive-drain" || mode == "target-unresponsive-time-overlap" {
 		// 무응답 뒤에도 Worker를 실행 상태로 남겨 감독자가 유예 끝에 실제로 취소하도록 한다.
 		provider.command += "; sleep 12"
-		provider.timeoutMS = 15000
+		provider.timeoutMS = 25000
 	}
 	if mode == "partial-denied" {
 		provider.command += "; curl --silent --show-error --max-time 5 " + target.URL + "/allowed"
@@ -953,7 +957,7 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 	} else if targetUnresponsive {
 		// 대상 무응답이 시간 상한보다 먼저 마감을 시작하도록 한다.
 		closeAfter, grace := 15*time.Second, time.Second
-		if mode == "target-unresponsive-drain" {
+		if mode == "target-unresponsive-time-overlap" {
 			// 무응답 마감이 시작된 뒤 시간 상한 시각이 지나도 먼저 시작한 사유가 유지돼야 한다.
 			closeAfter, grace = 5*time.Second, 6*time.Second
 		}
@@ -1282,16 +1286,17 @@ func firstDiagnosisSupervisorEngineRun(t *testing.T, manager *Manager, installer
 				runErr, result, hits.Load(), unknown, refused, execution.TargetUnresponsive(), task.lifecycleSnapshot().Status, task.lifecycleSnapshot().Paused)
 		}
 		if mode == "target-unresponsive-drain" {
-			// 유예를 넘긴 Worker는 12초 sleep을 마치기 전에 취소된다. 취소를 지우면 Bash는 정상 종료한다.
-			// 시간 상한 시각도 실제로 지나야 겹침 사례가 된다.
-			results := runtime.host.Runtime().Results(task.ID)
-			if time.Now().Before(unresponsiveTimeCloseAt) || len(results) != 1 || results[0].ProcessBashExited || results[0].ExitCode != -1 {
-				if len(results) != 1 {
-					t.Fatalf("대상 무응답 유예 끝 Worker 결과 %d건", len(results))
-				}
-				t.Fatalf("대상 무응답 유예 끝 Worker 강제 취소 실패: 시간 상한 도달=%v Bash 종료=%v exit=%d",
-					!time.Now().Before(unresponsiveTimeCloseAt), results[0].ProcessBashExited, results[0].ExitCode)
+			// 시간 상한(15초)·호출 상한(10초)·도구 상한(25초)은 8초보다 뒤다. 감독자가 유예(1초) 뒤
+			// 끊지 않으면 그 안에 끝나지 않으므로, 첫 대상 요청부터 8초 안에 마감되는지 본다. 종료 코드 -1은 다른
+			// 종료 경로에서도 나와 취소 근거로 쓰지 않는다.
+			enteredAt := targetEnteredAt.Load()
+			if enteredAt == 0 || !time.Now().Before(unresponsiveTimeCloseAt) || time.Since(time.Unix(0, enteredAt)) >= 8*time.Second {
+				t.Fatalf("대상 무응답 유예 끝 Worker가 제때 취소되지 않음: 대상 요청 시각=%d 시간 상한 도달=%v 경과=%s",
+					enteredAt, !time.Now().Before(unresponsiveTimeCloseAt), time.Since(time.Unix(0, enteredAt)))
 			}
+		}
+		if mode == "target-unresponsive-time-overlap" && time.Now().Before(unresponsiveTimeCloseAt) {
+			t.Fatal("시간 상한 시각 전에 회차가 끝나 겹침을 검증하지 못함")
 		}
 		return
 	}

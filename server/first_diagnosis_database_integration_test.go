@@ -545,7 +545,7 @@ func TestFirstDiagnosisRuntimeDatabaseOwnedPostgres(t *testing.T) {
 			}
 			firstDiagnosisSupervisorEngineRun(t, manager, installer, timed, "time-budget")
 		})
-		for _, mode := range []string{"target-unresponsive", "target-unresponsive-drain"} {
+		for _, mode := range []string{"target-unresponsive", "target-unresponsive-drain", "target-unresponsive-time-overlap"} {
 			t.Run("actual-engine-"+mode+"-stops-and-closes", func(t *testing.T) {
 				owned, err := manager.CreateTask("Owned unresponsive target fixture", "Close when the owned target stops responding", nil, 60, 60)
 				if err != nil || owned == nil {
