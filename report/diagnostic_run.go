@@ -144,6 +144,14 @@ type DiagnosticCoverageGaps struct {
 	UnsentTotal          int
 	Unregistered         []DiagnosticCoverageGapSurface
 	UnregisteredTotal    int
+	// ObjectNoSession은 객체 ID를 받는데 시험 계정 세션 요청이 닿지 않은 표면이다(D11 폭 하한).
+	ObjectNoSession      []DiagnosticCoverageGapSurface
+	ObjectNoSessionTotal int
+	// ObjectSingleProbe·InjectionNoBaseline은 D11 깊이 하한을 못 채운 표면이다.
+	ObjectSingleProbe        []DiagnosticCoverageGapSurface
+	ObjectSingleProbeTotal   int
+	InjectionNoBaseline      []DiagnosticCoverageGapSurface
+	InjectionNoBaselineTotal int
 }
 
 // DiagnosticCoverageGapSurface는 표면(메서드·경로) 하나와 시험하지 않은 유형이다. 기록이 없는 유형과 untested로 적힌 유형을 같이 담는다.
@@ -223,6 +231,9 @@ func DiagnosticCoverageGapSections(g *DiagnosticGoals) []DiagnosticGapSection {
 		surfaces("시험하지 않은 유형이 남은 표면", c.Uncovered, c.UncoveredTotal)
 		surfaces("시도함으로 기록했지만 이 회차에 닿은 진단 요청이 없는 표면(보내지 않았거나 모두 형식 거절)", c.Unsent, c.UnsentTotal)
 		surfaces("endpoint 자산 없이 보낸 진단 요청", c.Unregistered, c.UnregisteredTotal)
+		surfaces("객체 ID를 받는데 시험 계정 세션으로 보낸 진단 요청이 없는 표면", c.ObjectNoSession, c.ObjectNoSessionTotal)
+		surfaces("객체 ID를 받는데 시험 계정 하나·경로 하나로만 요청한 표면", c.ObjectSingleProbe, c.ObjectSingleProbeTotal)
+		surfaces("주입을 시도함으로 적었지만 정상 처리 응답(대조)이 없는 입력 표면", c.InjectionNoBaseline, c.InjectionNoBaselineTotal)
 	}
 	return out
 }

@@ -111,6 +111,15 @@ type CoverageGapRecord struct {
 	UnsentTotal       int                  `json:"unsent_total"`
 	Unregistered      []CoverageGapRequest `json:"unregistered_requests"`
 	UnregisteredTotal int                  `json:"unregistered_requests_total"`
+	// ObjectNoSession은 객체 ID를 받는데 이 회차 시험 계정 세션 요청이 닿지 않은 표면이다(D11 폭 하한, 켰을 때만).
+	ObjectNoSession      []CoverageGapSurface `json:"object_no_session,omitempty"`
+	ObjectNoSessionTotal int                  `json:"object_no_session_total,omitempty"`
+	// ObjectSingleProbe는 객체 ID를 받는데 시험 계정 하나·경로 하나로만 요청한 표면이다(D11 깊이 하한, 켰을 때만).
+	ObjectSingleProbe      []CoverageGapSurface `json:"object_single_probe,omitempty"`
+	ObjectSingleProbeTotal int                  `json:"object_single_probe_total,omitempty"`
+	// InjectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 표면이다(D11 깊이 하한, 켰을 때만).
+	InjectionNoBaseline      []CoverageGapSurface `json:"injection_no_baseline,omitempty"`
+	InjectionNoBaselineTotal int                  `json:"injection_no_baseline_total,omitempty"`
 }
 
 // CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없거나 untested로 남은 유형이다(요청 없는 시도함이면 비어 있다).
@@ -242,7 +251,7 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			}, "kinds", "reason")},
 		}, "asset_ids", "tried")},
 	}, "entries")
-	return writeTool(coverageToolName, coverageToolDescription, schema, func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+	return writeTool(coverageToolName, coverageToolDescriptionFor(coverageFloorsFromEnv()), schema, func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			Entries []struct {
 				AssetIDs      []json.RawMessage       `json:"asset_ids"`
@@ -547,6 +556,11 @@ func readCoverageRecords(store coverageStore) ([]coverageRecord, bool, error) {
 type endpointCoverage struct {
 	accounted map[string]bool
 	tried     bool
+	// triedKinds는 어느 기록에서든 tried로 적힌 유형이다(D11 깊이 하한이 주입 시도함을 본다).
+	triedKinds map[string]bool
+	// injectionUntestedLast는 이 자산의 주입을 마지막으로 적은 항목이 untested인지다(기록 순서 = 사실 id 순, 항목 순). 깊이
+	// 하한 ②만 쓴다: 대조 없는 주입 시도를 모델이 뒤에 untested로 고치면 ② 목록 대신 빠진 유형으로 본다(#1330 P2).
+	injectionUntestedLast bool
 }
 
 func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
@@ -559,16 +573,28 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 			for _, id := range e.AssetIDs {
 				c := out[id]
 				if c == nil {
-					c = &endpointCoverage{accounted: map[string]bool{}}
+					c = &endpointCoverage{accounted: map[string]bool{}, triedKinds: map[string]bool{}}
 					out[id] = c
 				}
 				for _, kind := range e.Tried {
 					c.accounted[kind] = true
+					c.triedKinds[kind] = true
 					c.tried = true
+					if kind == coverageInputKind {
+						c.injectionUntestedLast = false
+					}
 				}
 				for _, n := range e.NotApplicable {
 					for _, kind := range n.Kinds {
 						c.accounted[kind] = true
+						if kind == coverageInputKind {
+							c.injectionUntestedLast = false
+						}
+					}
+				}
+				for _, n := range e.Untested {
+					if slices.Contains(n.Kinds, coverageInputKind) {
+						c.injectionUntestedLast = true
 					}
 				}
 				// untested는 채우지 않는다: 다른 기록이 tried·not_applicable로 적기 전까지 빠진 유형이다.
@@ -623,6 +649,8 @@ type coverageVerdict struct {
 	// unsent는 닿은 진단 요청이 없는 시도함 자산이다: 요청이 없거나 모두 형식 거절(400·415·422)을 받았다.
 	unsent       []db.EndpointAsset
 	unregistered []E2HTTPSentRequest
+	// floors는 D11 하한을 채우지 못한 자산이다(diagnostic_coverage_floor.go).
+	floors coverageFloorGaps
 }
 
 // coverageGoalCheck는 두 시험 범위 목표 prove_goal의 공통 확인이다(회차 전체 기준, 인용 노드 무관). 작업 범위에 endpoint 자산이
@@ -699,7 +727,9 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 			rejected = append(rejected, ep)
 		}
 	}
-	if len(uncovered) == 0 && len(unsent) == 0 && len(rejected) == 0 {
+	floors := coverageFloorCheck(coverageFloorsFromEnv(), endpoints, requests, byID)
+	uncovered = withMissingKind(uncovered, endpoints, floors.injectionWithdrawn, coverageInputKind)
+	if len(uncovered) == 0 && len(unsent) == 0 && len(rejected) == 0 && floors.empty() {
 		return coverageVerdict{}
 	}
 	sig := sha256.New()
@@ -715,6 +745,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 	for _, ep := range rejected {
 		fmt.Fprintf(sig, "%d;", ep.ID)
 	}
+	floors.writeSignature(sig)
 	var b strings.Builder
 	b.WriteString(prefix)
 	if len(uncovered) > 0 {
@@ -750,9 +781,10 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 		}
 		b.WriteString(" Fix the request so the endpoint accepts it for processing and send it again, or record those kinds as untested. ")
 	}
+	floors.writeRefusal(&b)
 	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
 	// 미결 기록에는 형식 거절만 받은 표면도 '닿은 요청 없는 시도함 표면'으로 함께 남긴다(사람용 목록, 거절 글은 둘을 나눠 알림).
-	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: append(unsent, rejected...)}
+	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: append(unsent, rejected...), floors: floors}
 }
 
 // unregisteredRequestsVerdict는 작업 범위에 endpoint 자산이 없는데 이 회차에 진단 요청이 있는 거절이다. 요청은 메서드·경로로
@@ -878,6 +910,9 @@ func coverageGapRecordOf(v coverageVerdict, reason string, repeats int) *Coverag
 	for _, q := range v.unregistered[:min(len(v.unregistered), coverageGapRecordLimit)] {
 		r.Unregistered = append(r.Unregistered, CoverageGapRequest{Method: q.Method, Path: q.Path})
 	}
+	r.ObjectNoSession, r.ObjectNoSessionTotal = gapSurfaces(v.floors.objectNoSession)
+	r.ObjectSingleProbe, r.ObjectSingleProbeTotal = gapSurfaces(v.floors.objectSingleProbe)
+	r.InjectionNoBaseline, r.InjectionNoBaselineTotal = gapSurfaces(v.floors.injectionNoBaseline)
 	return r
 }
 
