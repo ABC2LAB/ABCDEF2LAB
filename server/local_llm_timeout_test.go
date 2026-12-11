@@ -18,6 +18,15 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
+// 제품 인스턴스의 주입값은 0이다. 여기서 기본값이 빠지면 두 제품 경로 모두 상한 없이 호출한다.
+func TestEffectiveLocalModelResponseTimeoutUsesDefault(t *testing.T) {
+	for _, override := range []time.Duration{0, -time.Second} {
+		if got := effectiveLocalModelResponseTimeout(override); got != localModelResponseTimeout {
+			t.Fatalf("override=%v: timeout=%v, want=%v", override, got, localModelResponseTimeout)
+		}
+	}
+}
+
 // 응답 헤더를 늦게 주는 실제 로컬 제공자를 통해 서버의 제품 연결에 상한이 실렸는지 본다.
 func TestProfileProviderUsesLocalResponseTimeout(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
