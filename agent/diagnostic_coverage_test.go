@@ -474,6 +474,7 @@ func TestCoveragePathMatches(t *testing.T) {
 		{"/api/items/42", "/api/items/7", true},
 		{"/api/users/0b9c0f2e-5a1d-4c7e-9f00-1a2b3c4d5e6f", "/api/users/7d1f0000-0000-4000-8000-000000000001", true},
 		{"/orders/5f8d0d55b54764421b7156c3", "/orders/5f8d0d55b54764421b7156c9", true},
+		{"/api/users/alice%40example.com", "/api/users/bob%40example.com", true},
 		{"/api/items/%7Bid%7D", "/api/items/abc", true},
 		{"/api/items/:id", "/api/items/abc", true},
 		{"/api/items/42", "/api/items/abc", false},
@@ -675,7 +676,9 @@ func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
 	})
 	open("untested does not close", "missing: mass_assignment")
 	f.record(t, []map[string]any{
-		{"asset_ids": []int64{f.read}, "tried": []string{"mass_assignment"}, "not_applicable": allKindsExcept("mass_assignment")},
+		// 입력이 있는 자산이라 주입을 해당 없음으로 적을 수 없다(작업 74). 앞 기록의 시도함은 미시험으로 지워지지 않는다.
+		{"asset_ids": []int64{f.read}, "tried": []string{"mass_assignment"}, "not_applicable": allKindsExcept("injection", "mass_assignment"),
+			"untested": []coverageNotApplicable{{Kinds: []string{"injection"}, Reason: "recorded in the earlier entry"}}},
 	})
 	open("tried without request", "recorded as tried, but this run's request records show no diagnostic request")
 	open("tried without request again", "recorded as tried")
