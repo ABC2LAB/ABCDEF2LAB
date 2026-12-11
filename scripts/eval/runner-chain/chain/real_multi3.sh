@@ -177,8 +177,9 @@ declare -A DECL_RC=()
 if [ "$ANSWER_POLICY" = 1 ]; then
   for T in nodegoat crapi vampi; do
     has_target $T || continue
-    HOST=$(python3 -I -c 'import json,sys,urllib.parse;print(urllib.parse.urlsplit(json.load(open(sys.argv[1]))["target_url"]).hostname)' $I/ui-plan.$T.json)
-    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declaration_dump.py "$HOST" > $S/$T-declaration-api.out 2>&1; DECL_RC[$T]=$?
+    # 대상은 계획의 대상 URL과 origin(스킴·호스트·포트)이 정확히 같은 등록 대상 하나(#1318 리뷰: 호스트 부분 일치 금지)
+    TURL=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["target_url"])' $I/ui-plan.$T.json)
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declaration_dump.py "$TURL" > $S/$T-declaration-api.out 2>&1; DECL_RC[$T]=$?
     echo "declaration_dump $T rc=${DECL_RC[$T]} $(tail -1 $S/$T-declaration-api.out | cut -c1-400)"
   done
 fi
