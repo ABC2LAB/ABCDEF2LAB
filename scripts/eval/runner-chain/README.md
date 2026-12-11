@@ -219,13 +219,19 @@ CHAIN_ANSWER_DECLARED_POLICY=0 bash chain/chain_e3flow.sh <커밋>  # 대본 답
 
 - 검증 전용 계정은 모델이 받는 실행(최초 회차·선택 후보 모델 검증)에 실리지 않고, 모델 없는 프로그램 실행(후속 검토·이행점검)에만 결속된다
   (계약 `multi-account-authorization.md` §2-2). 그래서 O 모델 입력은 그대로다.
-- 대상별(감독 D-31): VAmPI는 회차 전 준비에서 컨테이너 안 가입으로 관리자 사용자를 새로 만든다(긴 무작위 비밀번호, 가입 본문에 계획의 `extra_body`,
-  목록 응답에서 관리자 칸 확인). crAPI는 시드 정비사 계정(§1 'crAPI 검증 전용 특권 계정')을 제품 역할 `admin`으로 진술한다(정비사 기능
-  `/workshop/api/mechanic/…`의 특권 쪽). NodeGoat는 칸이 없다(선언이 없어 넣어도 `declaration_missing`에서 멈춘다).
+- 대상별(감독 D-31·D-34):
+  - VAmPI(계획 `when: after_initial`): **최초 회차가 끝난 뒤·후보 고르기 전에** 컨테이너 안 가입으로 관리자 사용자를 새로 만든다(긴 무작위 비밀번호,
+    가입 본문에 계획의 `extra_body`, 목록 응답에서 관리자 칸 확인). 회차 전에 만들면 모델이 대상 응답(사용자 목록·디버그 목록)으로 그 사용자를
+    볼 수 있고 원본(B) 대상과 사용자 목록이 달라진다(#1319 리뷰). 제품은 후속 검토를 시작할 때 계정을 다시 골라 결속하므로(`loadProgram`)
+    회차 뒤 진술도 후속 검토에 들어간다.
+  - crAPI(계획 `when: before_initial`): 시드 정비사 계정(§1 'crAPI 검증 전용 특권 계정')을 회차 전에 제품 역할 `admin`으로 진술한다(정비사 기능
+    `/workshop/api/mechanic/…`의 특권 쪽). 시드라 원본·우리 대상에 똑같이 있고 대상 상태를 바꾸지 않는다.
+  - NodeGoat는 칸이 없다(선언이 없어 넣어도 `declaration_missing`에서 멈춘다).
 - 진술 순서: 계정 → 검증 전용 → 자격 → 역할. 끝에 목록을 다시 읽어 이 계정이 자격 있음·검증 전용·그 역할이고, 모델 실행에 실릴 계정이
-  계획의 시험 계정과 정확히 같은지 본다. 하나라도 어긋나면 유료 회차 전에 멈춘다(`verification_admin_failed`, 종료 3).
+  계획의 시험 계정과 정확히 같은지 본다. 회차 전 진술이 어긋나면 유료 회차 전에 멈춘다(`verification_admin_failed`, 종료 3).
+  회차 뒤 생성이 어긋나면 회차는 이미 끝났으니 멈추지 않고 `verification-admin-<대상>-failed.json`을 남긴 채 특권 계정 없이 후속 검토로 간다.
 - 새로 만든 자격(VAmPI)은 로그인 파일에 `검증 전용 계정 …` 줄로 남는다(시험 계정 줄과 머리말이 달라 시험 계정을 읽는 대본은 안 읽는다).
-- `run-meta.json`의 `verification_only_accounts`: 대상·라벨·제품 역할·대상 쪽 역할(예: `mechanic` → `admin`)·`model_input: false`.
+- `run-meta.json`의 `verification_only_accounts`: 대상·라벨·제품 역할·대상 쪽 역할(예: `mechanic` → `admin`)·진술 시점(`declared`)·`model_input: false`.
   B에는 E③가 없어 이 계정이 없다(평가 프로토콜 §2 '선언된 차이').
 - 후속 검토마다 `review<N>-<대상>/function-stops.jsonl`(`chain/check/function_stops.py`)에 기능 수준 후보가 어디서 멈췄는지 남는다:
   `ready`·`policy_only`(정책 질문만)·`policy_and_other`·`other_only`·`no_reason`, 대기 사유별 수, `admin_account_missing` 수, 실행·확정 수.
