@@ -171,10 +171,12 @@ func TestScopedNumericValueKeyBudget(t *testing.T) {
 	}
 	withNumber := scopedTraffic(t, "A", "GET", scopedOrigin+"/api/orders/12", `{"id":12}`)
 	p, ok = prepareObjectValues(&obs, withNumber)
+	// 늦은 귀속 키 예산은 응답 속 다른 계정 값 신호의 통째 값·되울림 키도 센다(기다리는 동안 같이 든다).
 	if !ok || len(p.request.urlKeys) != len(p.request.urlScopedKeys) || p.keyCount() !=
-		len(p.request.urlKeys)+len(p.request.urlScopedKeys)+len(p.response.responseKeys) {
-		t.Fatalf("numeric URL key budget = %d, URL keys = %d, scoped keys = %d, response keys = %d",
-			p.keyCount(), len(p.request.urlKeys), len(p.request.urlScopedKeys), len(p.response.responseKeys))
+		len(p.request.urlKeys)+len(p.request.urlScopedKeys)+len(p.response.responseKeys)+len(p.response.wholeKeys)+len(p.response.echoKeys) ||
+		len(p.response.wholeKeys) == 0 || len(p.response.echoKeys) != len(p.request.urlKeys) {
+		t.Fatalf("numeric URL key budget = %d, URL keys = %d, scoped keys = %d, response keys = %d, whole = %d, echo = %d",
+			p.keyCount(), len(p.request.urlKeys), len(p.request.urlScopedKeys), len(p.response.responseKeys), len(p.response.wholeKeys), len(p.response.echoKeys))
 	}
 }
 
