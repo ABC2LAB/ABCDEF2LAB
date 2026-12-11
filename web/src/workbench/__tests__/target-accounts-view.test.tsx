@@ -403,6 +403,10 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     render(<QuickTestAccount target={{ id: "t1", origin: "https://a.example", state: "approved" }} />);
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
     await waitFor(() => expect(box.getByRole("button", { name: "저장" })).toBeEnabled());
+    // 시험 계정 화면은 검증 전용 안내를 그대로 보인다(새 점검 로그인 칸에서만 뺐다, 사용자 12/11)
+    expect(screen.getByRole("region", { name: "시험 계정" })).toHaveTextContent(
+      "계정 C를 저장하면 검증 전용으로 설정해",
+    );
     fireEvent.change(box.getByLabelText("계정 C 아이디"), { target: { value: "admin-user" } });
     fireEvent.change(box.getByLabelText("계정 C 비밀번호"), { target: { value: "synthetic-admin-pass" } });
     fireEvent.click(box.getByRole("button", { name: "저장" }));
