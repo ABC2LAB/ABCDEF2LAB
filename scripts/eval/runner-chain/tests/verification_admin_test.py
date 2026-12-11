@@ -269,7 +269,9 @@ check("chain runs after_initial stage after the initial run, before candidate se
       main.index("safety_check.py") < after and main.index('CHAIN_INITIAL_ONLY:-0}" = 1') < after and after < main.index('review_stage $N $T "$T0"')
       and "$PROJ after_initial" not in chain[:chain.index("  run_one $N $T initial")])
 block = main[after:main.index('review_stage $N $T "$T0"')]
-check("after_initial failure records and continues (no exit)", "exit" not in block and "verification-admin-$T-failed.json" in block)
+check("after_initial failure records, prints a VERIFICATION_ADMIN_SKIPPED line and continues (no exit)",
+      "exit" not in block and "verification-admin-$T-failed.json" in block
+      and '[ $VA = 0 ] || [ $VA = 2 ] || {' in block and 'echo "VERIFICATION_ADMIN_SKIPPED $T rc=$VA stage=after_initial' in block)
 check("chain passes plan mapping with stage to run-meta, default on",
       "VERIFY_ADMIN=${CHAIN_VERIFICATION_ADMIN:-1}" in chain and 'VADMIN+=(--verification-only-account "$VA")' in chain
       and 'v["target_role"],v["when"]' in chain

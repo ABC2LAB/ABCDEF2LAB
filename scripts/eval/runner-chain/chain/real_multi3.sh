@@ -468,12 +468,12 @@ for T in $TARGETS; do
   # D3·감독 D-34: 대상에 새 사용자를 만드는 검증 전용 계정(계획 when=after_initial)은 최초 회차가 끝난 뒤·후보 고르기 전에 만든다 —
   # 모델이 도는 동안 대상 상태가 원본(B)·앞 회차와 같고 모델이 그 사용자를 볼 일이 없다. 제품은 후속 검토를 시작할 때 계정을 다시
   # 골라 결속한다(loadProgram). 회차는 이미 끝났으니 실패해도 멈추지 않고, 이 대상 후속 검토는 특권 계정 없이 간다(실패 기록을 남김,
-  # 기능 수준 후보는 function-stops의 admin_account_missing으로 보인다).
+  # 기능 수준 후보는 function-stops의 admin_account_missing으로 보인다). 감독 D-35: 러너가 회차 끝에 바로 찾도록 VERIFICATION_ADMIN_SKIPPED 줄을 남긴다.
   if [ "$VERIFY_ADMIN" = 1 ]; then
     LOGIN_TXT=$R/private/login.txt timeout 300 python3 -I $RR/verification_admin.py ui-plan.$T.json $PROJ after_initial > $S/verification-admin-$T-after.out 2>&1; VA=$?
     echo "verification_admin_after_initial_$T rc=$VA $(tail -1 $S/verification-admin-$T-after.out | cut -c1-400)"
     [ $VA = 0 ] || [ $VA = 2 ] || { printf '{"target":"%s","stage":"after_initial","rc":%s}\n' "$T" "$VA" > $S/verification-admin-$T-failed.json
-      echo "verification_admin_failed_after_initial $T — 멈추지 않음, 이 대상 후속 검토는 특권 계정 없이(실패 기록 verification-admin-$T-failed.json)"; }
+      echo "VERIFICATION_ADMIN_SKIPPED $T rc=$VA stage=after_initial — 멈추지 않음, 이 대상 후속 검토는 특권 계정 없이(실패 기록 verification-admin-$T-failed.json)"; }
   fi
   review_stage $N $T "$T0"
   followup_stage $T "$T0"

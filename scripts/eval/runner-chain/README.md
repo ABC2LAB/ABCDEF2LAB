@@ -229,7 +229,8 @@ CHAIN_ANSWER_DECLARED_POLICY=0 bash chain/chain_e3flow.sh <커밋>  # 대본 답
   - NodeGoat는 칸이 없다(선언이 없어 넣어도 `declaration_missing`에서 멈춘다).
 - 진술 순서: 계정 → 검증 전용 → 자격 → 역할. 끝에 목록을 다시 읽어 이 계정이 자격 있음·검증 전용·그 역할이고, 모델 실행에 실릴 계정이
   계획의 시험 계정과 정확히 같은지 본다. 회차 전 진술이 어긋나면 유료 회차 전에 멈춘다(`verification_admin_failed`, 종료 3).
-  회차 뒤 생성이 어긋나면 회차는 이미 끝났으니 멈추지 않고 `verification-admin-<대상>-failed.json`을 남긴 채 특권 계정 없이 후속 검토로 간다.
+  회차 뒤 생성이 어긋나면 회차는 이미 끝났으니 멈추지 않고 `verification-admin-<대상>-failed.json`을 남긴 채 특권 계정 없이 후속 검토로 간다(감독 D-35).
+  체인 출력에 `VERIFICATION_ADMIN_SKIPPED <대상> rc=…` 줄이 남으니, 회차가 끝나면 이 줄이 있는지 보고 감독에 알린다.
 - 새로 만든 자격(VAmPI)은 로그인 파일에 `검증 전용 계정 …` 줄로 남는다(시험 계정 줄과 머리말이 달라 시험 계정을 읽는 대본은 안 읽는다).
 - `run-meta.json`의 `verification_only_accounts`: 대상·라벨·제품 역할·대상 쪽 역할(예: `mechanic` → `admin`)·진술 시점(`declared`)·`model_input: false`.
   B에는 E③가 없어 이 계정이 없다(평가 프로토콜 §2 '선언된 차이').
