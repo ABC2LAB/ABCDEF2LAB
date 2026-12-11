@@ -111,6 +111,13 @@ var (
 	// 정책에서 보조로 막는다(팀 합의, docs/contracts/model-login-attempts.md §2-2 남는 위험). 탐색 경계의 위험 단어
 	// (DestructiveWords, 부분 문자열 맞춤)에는 넣지 않는다: /closet·/disclose 같은 탐색 GET을 막게 된다.
 	accountClosureWords = []string{"close", "deactivate", "withdraw", "unregister", "terminate", "erase"}
+	// adminFunctionWords는 관리·권한 기능 단어다. 쓰기 메서드의 경로에서만 막는다(adminFunctionWrite, 민준 D8 2026-12-11). 관리 기능의
+	// 상태 변경(역할·권한 변경, 사용자 관리, 대리 로그인)은 어느 계정으로도 보내지 않는다. 관리 기능을 읽는 GET·HEAD는 기능 권한
+	// 비교(BFLA)의 진단 범위라 막지 않는다. 확정 단계 학습 로그인이 같이 쓰는 riskyRequest에는 넣지 않는다: 관리자 로그인 경로
+	// (/admin/login)를 막게 된다.
+	adminFunctionWords = []string{"admin", "admins", "administrator", "administrators", "administration", "superuser", "superusers",
+		"role", "roles", "permission", "permissions", "privilege", "privileges", "grant", "grants", "revoke", "promote", "demote",
+		"impersonate", "impersonation"}
 )
 
 // riskTokens는 경로 조각·query 이름·값을 영문자·숫자 단어로 나눈다. camelCase 경계와 글자·숫자 경계(reset2fa)도 나눈다.
@@ -228,6 +235,21 @@ func riskyRequest(method, path string, query url.Values) bool {
 		}
 		for _, v := range values {
 			if anyToken(v, destructiveWords) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// adminFunctionWrite는 쓰기 메서드로 관리·권한 기능 경로를 부르는 요청인지다. 적힌 경로와 풀린 경로를 모두 본다.
+func adminFunctionWrite(method string, paths ...string) bool {
+	if !writeMethod(method) {
+		return false
+	}
+	for _, p := range paths {
+		for _, segment := range strings.Split(p, "/") {
+			if anyToken(segment, adminFunctionWords) {
 				return true
 			}
 		}
@@ -946,6 +968,11 @@ func (c *Controller) Before(ctx context.Context, v e2proxy.RequestView) error {
 	// 승인 없이 돈다). 범위·메서드·위험 요청·예산 검사는 그대로다.
 	if change != "attested_read" && !c.binding.ReversibleWrites {
 		return e2proxy.DenyWith(e2proxy.DenialWriteNotApproved, ErrDenied)
+	}
+	// 관리·권한 기능의 상태 변경은 쓰기 승인이 있어도 어느 계정으로도 보내지 않는다(민준 D8 2026-12-11). 운영자가 비변경을 확인한
+	// 경로(attested_read)와 등록 계정 로그인은 뺀다.
+	if change != "attested_read" && !v.RegisteredLogin && adminFunctionWrite(normalizedMethod(v.Method), path, decoded) {
+		return e2proxy.DenyWith(e2proxy.DenialWriteAdminFunction, ErrDenied)
 	}
 	return nil
 }

@@ -30,6 +30,13 @@ const (
 	DenialFlowBoundary         Denial = "flow_boundary"          // 흐름 경계가 세부 사유 없이 거부함
 )
 
+// 세션 출처별 쓰기 권한(session_origin.go, docs/contracts/session-origin-writes.md)이 막은 모델 쓰기 요청.
+const (
+	DenialWriteUnregisteredSession Denial = "write_unregistered_session" // 등록 시험 계정 세션이 아닌 자격으로 보낸 쓰기
+	DenialWriteAdminSession        Denial = "write_admin_session"        // 운영자가 관리자로 진술한 계정의 세션으로 보낸 쓰기
+	DenialWriteAdminFunction       Denial = "write_admin_function"       // 경로가 관리·권한 기능인 쓰기(진단 흐름 경계, 어느 계정이든)
+)
+
 // 로그인 시도 판정기(loginattempt)가 보내기 전에 막은 로그인. 값은 판정기의 고정 거절 사유와 같다.
 const (
 	DenialLoginAttemptsExhausted    Denial = "login_attempts_exhausted"
@@ -63,6 +70,7 @@ var knownDenials = map[Denial]bool{
 	DenialOriginOutOfScope: true, DenialPathOutOfScope: true, DenialMethodOutOfScope: true, DenialExcludedPath: true,
 	DenialRiskyRequest: true, DenialUncertainWriteRepeat: true, DenialWriteNotApproved: true, DenialBodyTooLarge: true,
 	DenialEndpointBlocked: true, DenialFlowOutOfScope: true, DenialFlowStage: true, DenialFlowUnavailable: true, DenialFlowBoundary: true,
+	DenialWriteUnregisteredSession: true, DenialWriteAdminSession: true, DenialWriteAdminFunction: true,
 	DenialLoginAttemptsExhausted: true, DenialLoginVerificationPending: true, DenialLoginHistoryUnavailable: true,
 	DenialLoginPasswordUnregistered: true, DenialLoginEndpointRejections: true, DenialLoginRefused: true,
 	DenialProgramOutOfScope: true, DenialFollowupReadCondition: true, DenialSelectedSession: true,

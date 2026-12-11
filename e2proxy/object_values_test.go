@@ -337,8 +337,9 @@ func TestURLValueAccountRefsAnonymousRequestBody(t *testing.T) {
 	}))
 	defer target.Close()
 	refA, refB := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	// 세션 없는 요청 두 모양: 자격 헤더 없음, 계정을 정하지 못한 자격(빈·틀린 토큰).
-	for _, anonymous := range []struct{ name, credential string }{{"no_credential", ""}, {"unresolved_credential", "synthetic-unknown"}} {
+	// 세션 없는 요청 두 모양: 자격 헤더 없음, 계정을 정하지 못한 자격. 계정을 정하지 못한 Authorization 쓰기는 E②가 보내지 않으므로
+	// (docs/contracts/session-origin-writes.md), 계정을 정하지 못한 자격은 판정기가 모르는 쿠키로 싣는다.
+	for _, anonymous := range []struct{ name, credential string }{{"no_credential", ""}, {"unresolved_credential", "cookie:sid=synthetic-unknown"}} {
 		t.Run(anonymous.name, func(t *testing.T) {
 			cfg := coreConfig(t, target.URL, &coreRecorder{}, 40)
 			cfg.HeaderMode = HeaderTestAccountPassthrough
@@ -360,7 +361,9 @@ func TestURLValueAccountRefsAnonymousRequestBody(t *testing.T) {
 				if body != "" {
 					req.Header.Set("Content-Type", "application/json")
 				}
-				if account != "" {
+				if cookie, ok := strings.CutPrefix(account, "cookie:"); ok {
+					req.Header.Set("Cookie", cookie)
+				} else if account != "" {
 					req.Header.Set("Authorization", "Bearer "+account)
 				}
 				resp, r, err := call.Do(context.Background(), req)

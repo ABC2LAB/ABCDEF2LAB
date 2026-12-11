@@ -232,6 +232,10 @@ type Config struct {
 	// SentAccountChanged는 로그인 확인 상태가 바뀔 때 닫히는 채널을 준다(loginattempt.Tracker.Changed). nil 채널이면 상한
 	// 시간까지 기다린다.
 	SentAccountChanged func() <-chan struct{} `json:"-"`
+	// SentSessionOrigin은 요청이 실은 세션의 출처 가운데 호스트(로그인 판정기·보호 세션 저장소·운영자 역할 진술)만 아는 것을
+	// 준다(docs/contracts/session-origin-writes.md). E②는 모델 진단 쓰기 요청에서 이 값으로 거부한다. nil이면 이 갈래는 보지
+	// 않는다. 자격 헤더의 등록 계정 귀속 검사는 이 훅과 따로 ResolveSentAccount·PendingSentAccount로 한다.
+	SentSessionOrigin func(http.Header) SessionOrigin `json:"-"`
 	// SelectedSessionHeaders is only for a separately approved candidate
 	// execution. It injects one protected test session after path admission;
 	// the credential never appears in a Bash command or model input.

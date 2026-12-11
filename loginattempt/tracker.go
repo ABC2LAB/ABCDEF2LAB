@@ -777,6 +777,20 @@ func (t *Tracker) SessionOfDigest(d SentDigest) SessionUse {
 }
 
 func (t *Tracker) sessionOfLocked(h sentView) SessionUse {
+	labels := t.carriedLabelsLocked(h)
+	switch len(labels) {
+	case 0:
+		return SessionUse{}
+	case 1:
+		for label := range labels {
+			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h) == label}
+		}
+	}
+	return SessionUse{Mixed: true}
+}
+
+// carriedLabelsLocked는 요청이 고유 세션 표지를 실은 등록 계정 라벨이다. 실패하지 않고 보낸 로그인(성공·미확인)만 본다.
+func (t *Tracker) carriedLabelsLocked(h sentView) map[string]bool {
 	// 같은 값을 두 계정의 로그인 응답이 함께 준 경우(예: 공통 CSRF/테마 쿠키), 그 값만으로는 어느 계정 세션인지
 	// 알 수 없다. 계정별 고유 표지만 귀속에 쓴다.
 	markers := map[string]map[string]bool{}
@@ -803,15 +817,7 @@ func (t *Tracker) sessionOfLocked(h sentView) SessionUse {
 			labels[label] = true
 		}
 	}
-	switch len(labels) {
-	case 0:
-		return SessionUse{}
-	case 1:
-		for label := range labels {
-			return SessionUse{Label: label, Confirmed: t.accountOfLocked(h) == label}
-		}
-	}
-	return SessionUse{Mixed: true}
+	return labels
 }
 
 // sessionMarkersLocked는 요청이 정확하게 실은 세션 표지들이다. 성공한 로그인은 대조 때 확인한 전송 방식만 받고, 미확인

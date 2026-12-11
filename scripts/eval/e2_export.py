@@ -44,6 +44,7 @@ E2_REASONS = frozenset({"complete", "unsupported", "policy_denied", "workflow_pa
 E2_DENIAL_DETAILS = frozenset({
     "origin_out_of_scope", "path_out_of_scope", "method_out_of_scope", "excluded_path",
     "risky_request", "uncertain_write_repeat", "write_not_approved", "body_too_large", "endpoint_blocked", "flow_out_of_scope",
+    "write_unregistered_session", "write_admin_session", "write_admin_function",
     "flow_stage", "flow_unavailable", "flow_boundary",
     "login_attempts_exhausted", "login_verification_pending", "login_history_unavailable", "login_password_unregistered",
     "login_endpoint_rejections_exhausted", "login_refused",

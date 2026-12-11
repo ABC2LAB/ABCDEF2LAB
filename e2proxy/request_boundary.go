@@ -29,6 +29,9 @@ type RequestView struct {
 	URL         string `json:"-"`
 	BodyBytes   int    `json:"-"`
 	BodyPresent bool   `json:"-"`
+	// RegisteredLogin은 로그인 시도 판정기가 등록 계정의 아이디·등록 비밀번호 로그인으로 분류한 요청이다. 관리 기능 쓰기 검사
+	// (docs/contracts/session-origin-writes.md)는 이런 로그인을 빼고 본다(관리자 로그인 화면 경로에 admin이 흔하다).
+	RegisteredLogin bool `json:"-"`
 }
 
 func (RequestView) String() string { return "e2proxy.RequestView[protected]" }
