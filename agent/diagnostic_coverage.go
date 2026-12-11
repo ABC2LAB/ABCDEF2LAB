@@ -114,6 +114,12 @@ type CoverageGapRecord struct {
 	// ObjectNoSession은 객체 ID를 받는데 이 회차 시험 계정 세션 요청이 닿지 않은 표면이다(D11 폭 하한, 켰을 때만).
 	ObjectNoSession      []CoverageGapSurface `json:"object_no_session,omitempty"`
 	ObjectNoSessionTotal int                  `json:"object_no_session_total,omitempty"`
+	// ObjectSingleProbe는 객체 ID를 받는데 시험 계정 하나·URL 하나로만 요청한 표면이다(D11 깊이 하한, 켰을 때만).
+	ObjectSingleProbe      []CoverageGapSurface `json:"object_single_probe,omitempty"`
+	ObjectSingleProbeTotal int                  `json:"object_single_probe_total,omitempty"`
+	// InjectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 표면이다(D11 깊이 하한, 켰을 때만).
+	InjectionNoBaseline      []CoverageGapSurface `json:"injection_no_baseline,omitempty"`
+	InjectionNoBaselineTotal int                  `json:"injection_no_baseline_total,omitempty"`
 }
 
 // CoverageGapSurface는 시험 범위가 모자란 endpoint 자산 하나다. Missing은 기록이 없거나 untested로 남은 유형이다(요청 없는 시도함이면 비어 있다).
@@ -550,6 +556,8 @@ func readCoverageRecords(store coverageStore) ([]coverageRecord, bool, error) {
 type endpointCoverage struct {
 	accounted map[string]bool
 	tried     bool
+	// triedKinds는 어느 기록에서든 tried로 적힌 유형이다(D11 깊이 하한이 주입 시도함을 본다).
+	triedKinds map[string]bool
 }
 
 func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
@@ -562,11 +570,12 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 			for _, id := range e.AssetIDs {
 				c := out[id]
 				if c == nil {
-					c = &endpointCoverage{accounted: map[string]bool{}}
+					c = &endpointCoverage{accounted: map[string]bool{}, triedKinds: map[string]bool{}}
 					out[id] = c
 				}
 				for _, kind := range e.Tried {
 					c.accounted[kind] = true
+					c.triedKinds[kind] = true
 					c.tried = true
 				}
 				for _, n := range e.NotApplicable {
@@ -704,7 +713,7 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 			rejected = append(rejected, ep)
 		}
 	}
-	floors := coverageFloorCheck(coverageFloorsFromEnv(), endpoints, requests)
+	floors := coverageFloorCheck(coverageFloorsFromEnv(), endpoints, requests, byID)
 	if len(uncovered) == 0 && len(unsent) == 0 && len(rejected) == 0 && floors.empty() {
 		return coverageVerdict{}
 	}
@@ -887,6 +896,8 @@ func coverageGapRecordOf(v coverageVerdict, reason string, repeats int) *Coverag
 		r.Unregistered = append(r.Unregistered, CoverageGapRequest{Method: q.Method, Path: q.Path})
 	}
 	r.ObjectNoSession, r.ObjectNoSessionTotal = gapSurfaces(v.floors.objectNoSession)
+	r.ObjectSingleProbe, r.ObjectSingleProbeTotal = gapSurfaces(v.floors.objectSingleProbe)
+	r.InjectionNoBaseline, r.InjectionNoBaselineTotal = gapSurfaces(v.floors.injectionNoBaseline)
 	return r
 }
 

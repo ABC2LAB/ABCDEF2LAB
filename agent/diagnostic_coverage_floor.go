@@ -20,10 +20,18 @@ import (
 //     계정 세션으로 보내 형식 거절이 아닌 응답을 받은 진단 요청이 있다. 쓰기 메서드 자산은 보지 않는다: 회차의 쓰기 승인 범위가
 //     E②에서 막으면 채울 수 없는 하한이 되어 목표가 미결로만 닫힌다. 이 회차에 시험 계정 세션 요청이 하나도 없으면(계정 없는
 //     대상) 보지 않는다.
-// 설정으로 따로 끈다(감독 D-49: 미리 돌린 회차에서 걸리면 깊이 하한만 뺀다).
+//   - 깊이 하한(CoverageDepthFloorEnv): ① 같은 객체 조회 자산에 시험 계정 둘 이상, 또는 서로 다른 URL 둘 이상(다른 객체 ID)으로
+//     보낸 계정 세션 요청이 있다(한 계정으로 한 객체만 읽고 끝내지 않게). ② 입력이 있는 자산(작업 74 endpointInputs)에 주입을
+//     tried로 적었으면 그 자산이 요청을 정상 처리했다는 응답(2xx·3xx·409, 또는 시험 계정 세션에 401·403·404·405)이 하나 이상
+//     있다. 정상 대조 없이 오류 응답만 받은 주입 시험은 결과를 견줄 수 없다. 입력을 바꾼 요청인지는 E② 기록에 본문 digest가 없어
+//     가르지 못한다(한계).
+// 두 하한은 설정으로 따로 끈다(감독 D-49: 미리 돌린 회차에서 걸리면 깊이 하한만 뺀다).
 
 // CoverageObjectSessionFloorEnv는 폭 하한 설정이다. off·0·false·no면 끈다. 비어 있거나 다른 값이면 켠다.
 const CoverageObjectSessionFloorEnv = "ARTEX_COVERAGE_OBJECT_SESSION_FLOOR"
+
+// CoverageDepthFloorEnv는 깊이 하한 설정이다. 값 규칙은 폭 하한과 같다.
+const CoverageDepthFloorEnv = "ARTEX_COVERAGE_DEPTH_FLOOR"
 
 // coverageFloorOn은 하한 설정 값이 켬인지다. 확인할 때마다 읽어서 서버를 다시 띄우지 않아도 다음 확인부터 바뀐다.
 func coverageFloorOn(name string) bool {
@@ -36,21 +44,29 @@ func coverageFloorOn(name string) bool {
 
 // coverageFloors는 이번 확인에 켠 하한이다.
 type coverageFloors struct {
-	objectSession bool
+	objectSession, depth bool
 }
 
 func coverageFloorsFromEnv() coverageFloors {
-	return coverageFloors{objectSession: coverageFloorOn(CoverageObjectSessionFloorEnv)}
+	return coverageFloors{objectSession: coverageFloorOn(CoverageObjectSessionFloorEnv), depth: coverageFloorOn(CoverageDepthFloorEnv)}
 }
 
 // coverageObjectSessionFloorNote는 폭 하한을 켰을 때 record_coverage 설명에 붙이는 문장이다. 거절을 받기 전에 알게 한다.
 const coverageObjectSessionFloorNote = " When this run uses test account sessions, every GET or HEAD endpoint asset that takes an object ID (a path value such as {id}, an object ID in the path, or an ID query or parameter) also needs a diagnostic request sent with a test account session before these goals can be proved."
 
+// coverageDepthFloorNote는 깊이 하한을 켰을 때 record_coverage 설명에 붙이는 문장이다.
+const coverageDepthFloorNote = " Each such GET or HEAD object endpoint asset also needs test account requests from two test accounts or for two different URLs (another object ID)," +
+	" and an endpoint asset that takes input with injection recorded as tried needs at least one request the endpoint processed normally to compare against" +
+	" (a 2xx, 3xx or 409, or a 401, 403, 404 or 405 to a test account session); error responses alone do not count."
+
 // coverageToolDescriptionFor는 켠 하한을 적은 record_coverage 설명이다.
 func coverageToolDescriptionFor(f coverageFloors) string {
 	d := coverageToolDescription
-	if f.objectSession {
+	if f.objectSession || f.depth {
 		d += coverageObjectSessionFloorNote
+	}
+	if f.depth {
+		d += coverageDepthFloorNote
 	}
 	return d
 }
@@ -147,26 +163,66 @@ func sentWithSession(sent []E2HTTPSentRequest) bool {
 	return false
 }
 
+// coverageBaselineStatus는 자산이 요청을 정상 처리했다고 보는 응답인지다(깊이 하한 ②). 상태 모름(0)은 그렇다고 친다(§4와
+// 같다). 2xx·3xx·409(현재 상태와 부딪힘 = 처리함)는 누구에게든, 401·403·404·405는 시험 계정 세션 요청이거나 이 회차에 세션
+// 요청이 없을 때만 친다: 시험 계정에게 끝점이 내린 확정 답이다. 세션 없는 401은 세션 있는 회차에서는 처리 전에 막힌 것이다.
+// 형식 거절(400·415·422)과 5xx는 치지 않는다.
+func coverageBaselineStatus(s E2HTTPSentRequest, runHasSessions bool) bool {
+	switch {
+	case s.Status == 0, s.Status >= 200 && s.Status < 400, s.Status == 409:
+		return true
+	case s.Status == 401, s.Status == 403, s.Status == 404, s.Status == 405:
+		return s.Account != "" || !runHasSessions
+	}
+	return false
+}
+
+// injectionBaselined는 자산에 간 요청 가운데 정상 처리 응답이 있는지다.
+func injectionBaselined(ep db.EndpointAsset, sent []E2HTTPSentRequest, runHasSessions bool) bool {
+	path, ok := endpointMatchPath(ep)
+	if !ok {
+		return false
+	}
+	for _, s := range sent {
+		if endpointSentMatches(ep, path, s) && coverageBaselineStatus(s, runHasSessions) {
+			return true
+		}
+	}
+	return false
+}
+
 // coverageFloorGaps는 하한을 채우지 못한 자산 목록이다.
 type coverageFloorGaps struct {
 	// objectNoSession은 객체 ID를 받는데 시험 계정 세션 요청이 닿지 않은 자산이다(폭 하한).
 	objectNoSession []db.EndpointAsset
+	// objectSingleProbe는 객체 ID를 받는데 계정 하나·URL 하나로만 요청한 자산이다(깊이 하한 ①). 폭 하한을 켰으면 세션 요청이
+	// 없는 자산은 폭 목록에만 있다.
+	objectSingleProbe []db.EndpointAsset
+	// injectionNoBaseline은 입력이 있고 주입을 tried로 적었는데 정상 처리 응답이 없는 자산이다(깊이 하한 ②).
+	injectionNoBaseline []db.EndpointAsset
 }
 
 func (g coverageFloorGaps) empty() bool {
-	return len(g.objectNoSession) == 0
+	return len(g.objectNoSession) == 0 && len(g.objectSingleProbe) == 0 && len(g.injectionNoBaseline) == 0
 }
 
-// coverageFloorCheck는 켠 하한을 본다. 자산 순서는 endpoints 순서다.
-func coverageFloorCheck(f coverageFloors, endpoints []db.EndpointAsset, sent []E2HTTPSentRequest) coverageFloorGaps {
+// coverageFloorCheck는 켠 하한을 본다. 자산 순서는 endpoints 순서다. byID는 자산별 기록 합(주입 시도함을 본다)이다.
+func coverageFloorCheck(f coverageFloors, endpoints []db.EndpointAsset, sent []E2HTTPSentRequest, byID map[int64]*endpointCoverage) coverageFloorGaps {
 	var g coverageFloorGaps
-	if f.objectSession && sentWithSession(sent) {
-		for _, ep := range endpoints {
-			if !coverageReadMethod(ep.Method) || !endpointObjectInput(ep) {
-				continue
-			}
-			if accounts, _ := objectSessionRequests(ep, sent); len(accounts) == 0 {
+	sessions := sentWithSession(sent)
+	for _, ep := range endpoints {
+		if sessions && (f.objectSession || f.depth) && coverageReadMethod(ep.Method) && endpointObjectInput(ep) {
+			accounts, urls := objectSessionRequests(ep, sent)
+			switch {
+			case len(accounts) == 0 && f.objectSession:
 				g.objectNoSession = append(g.objectNoSession, ep)
+			case f.depth && len(accounts) < 2 && len(urls) < 2:
+				g.objectSingleProbe = append(g.objectSingleProbe, ep)
+			}
+		}
+		if f.depth {
+			if c := byID[ep.ID]; c != nil && c.triedKinds[coverageInputKind] && len(endpointInputs(ep)) > 0 && !injectionBaselined(ep, sent, sessions) {
+				g.injectionNoBaseline = append(g.injectionNoBaseline, ep)
 			}
 		}
 	}
@@ -175,9 +231,14 @@ func coverageFloorCheck(f coverageFloors, endpoints []db.EndpointAsset, sent []E
 
 // writeSignature는 같은 거절 셈에 하한 목록을 넣는다(전체, 앞 10개로 자르지 않음).
 func (g coverageFloorGaps) writeSignature(sig hash.Hash) {
-	sig.Write([]byte("|object_no_session="))
-	for _, ep := range g.objectNoSession {
-		fmt.Fprintf(sig, "%d;", ep.ID)
+	for _, list := range []struct {
+		name   string
+		assets []db.EndpointAsset
+	}{{"object_no_session", g.objectNoSession}, {"object_single_probe", g.objectSingleProbe}, {"injection_no_baseline", g.injectionNoBaseline}} {
+		fmt.Fprintf(sig, "|%s=", list.name)
+		for _, ep := range list.assets {
+			fmt.Fprintf(sig, "%d;", ep.ID)
+		}
 	}
 }
 
@@ -187,6 +248,16 @@ func (g coverageFloorGaps) writeRefusal(b *strings.Builder) {
 		fmt.Fprintf(b, "%d GET or HEAD endpoint assets take an object ID (a path value such as {id}, an object ID in the path, or an ID query or parameter), but this run has no diagnostic request to them sent with a test account session:", len(g.objectNoSession))
 		writeAssetList(b, g.objectNoSession)
 		b.WriteString(" Request each one as a test account, with object IDs that account or another test account received. ")
+	}
+	if len(g.objectSingleProbe) > 0 {
+		fmt.Fprintf(b, "%d GET or HEAD endpoint assets take an object ID, but this run requested each of them with at most one test account for one URL:", len(g.objectSingleProbe))
+		writeAssetList(b, g.objectSingleProbe)
+		b.WriteString(" Request each one again as another test account for the same object, or for another object ID (one that another test account received). ")
+	}
+	if len(g.injectionNoBaseline) > 0 {
+		fmt.Fprintf(b, "%d endpoint assets that take input have injection recorded as tried, but no diagnostic request to them in this run got a response showing the endpoint processed it (a 2xx, 3xx or 409, or a 401, 403, 404 or 405 to a test account session), so the injection results have nothing to compare against:", len(g.injectionNoBaseline))
+		writeAssetList(b, g.injectionNoBaseline)
+		b.WriteString(" Send a request each endpoint processes normally (valid values, as a test account) as the baseline, or record injection as untested on them. ")
 	}
 }
 

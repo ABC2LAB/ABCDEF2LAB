@@ -233,6 +233,8 @@ func reportCoverageGaps(class, reason string, g *agent.CoverageGapRecord) report
 		out.Unregistered = append(out.Unregistered, report.DiagnosticCoverageGapSurface{Method: r.Method, Path: r.Path})
 	}
 	out.ObjectNoSession, out.ObjectNoSessionTotal = reportGapSurfaces(g.ObjectNoSession), g.ObjectNoSessionTotal
+	out.ObjectSingleProbe, out.ObjectSingleProbeTotal = reportGapSurfaces(g.ObjectSingleProbe), g.ObjectSingleProbeTotal
+	out.InjectionNoBaseline, out.InjectionNoBaselineTotal = reportGapSurfaces(g.InjectionNoBaseline), g.InjectionNoBaselineTotal
 	return out
 }
 
