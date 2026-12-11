@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -82,6 +83,8 @@ const (
 type tok struct {
 	kind string
 	expr *Expr // set for tkField and tkBare
+	// text는 오류 문장에 싣는 원문 조각이다. 모델이 어느 부분이 틀렸는지 알 수 있게 한다.
+	text string
 }
 
 func tokenize(s string) ([]tok, error) {
@@ -96,30 +99,44 @@ func tokenize(s string) ([]tok, error) {
 		}
 		switch s[i] {
 		case '(':
-			tokens = append(tokens, tok{kind: tkLP})
+			tokens = append(tokens, tok{kind: tkLP, text: "("})
 			i++
 		case ')':
-			tokens = append(tokens, tok{kind: tkRP})
+			tokens = append(tokens, tok{kind: tkRP, text: ")"})
 			i++
 		default:
-			if expr, end, ok := tryParseFieldExpr(s, i); ok {
-				tokens = append(tokens, tok{kind: tkField, expr: &expr})
+			expr, end, ok, err := tryParseFieldExpr(s, i)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				tokens = append(tokens, tok{kind: tkField, expr: &expr, text: s[i:end]})
 				i = end
 				continue
 			}
-			word, end := readToken(s, i)
+			word, end, quoted, err := readToken(s, i)
+			if err != nil {
+				return nil, err
+			}
 			if word == "" {
+				if quoted {
+					return nil, fmt.Errorf("DSL syntax error: empty quoted value; %s", dslSyntaxHint)
+				}
 				i++
 				continue
 			}
-			switch strings.ToUpper(word) {
+			keyword := strings.ToUpper(word)
+			if quoted {
+				keyword = ""
+			}
+			switch keyword {
 			case "AND":
-				tokens = append(tokens, tok{kind: tkAnd})
+				tokens = append(tokens, tok{kind: tkAnd, text: word})
 			case "OR":
-				tokens = append(tokens, tok{kind: tkOr})
+				tokens = append(tokens, tok{kind: tkOr, text: word})
 			default:
 				e := Expr{Field: "", Op: "=", Value: word}
-				tokens = append(tokens, tok{kind: tkBare, expr: &e})
+				tokens = append(tokens, tok{kind: tkBare, expr: &e, text: s[i:end]})
 			}
 			i = end
 		}
@@ -214,7 +231,7 @@ func (p *dslParser) parseAtom() (*astNode, error) {
 	case tkEOF:
 		return nil, fmt.Errorf("DSL syntax error: incomplete expression")
 	default:
-		return nil, fmt.Errorf("DSL syntax error: unexpected token '%s'", t.kind)
+		return nil, fmt.Errorf("DSL syntax error: unexpected %q where a clause should start; %s", t.text, dslSyntaxHint)
 	}
 }
 
@@ -244,7 +261,7 @@ func ParseDSL(s string) (*astNode, error) {
 		return nil, err
 	}
 	if p.peek().kind != tkEOF {
-		return nil, fmt.Errorf("DSL syntax error: unexpected content '%s'", p.peek().kind)
+		return nil, fmt.Errorf("DSL syntax error: unexpected %q after a complete clause; %s", p.peek().text, dslSyntaxHint)
 	}
 	return node, nil
 }
@@ -399,61 +416,125 @@ func buildDSLWhereBase(node *astNode, base int) (string, []any, error) {
 
 // ── helpers (shared with parser) ─────────────────────────────────────────────
 
-// tryParseFieldExpr tries to parse "field op value" at pos.
-func tryParseFieldExpr(s string, pos int) (Expr, int, bool) {
+// dslSyntaxHint는 문법 오류 문장 끝에 붙는 짧은 문법 안내다(모델이 읽는 도구 오류라 영어). 12/11 gpt-oss 회차에서 모델이
+// "unexpected content 'BARE'"만 받고 같은 모양으로 20번쯤 다시 틀렸다.
+const dslSyntaxHint = `write each clause as field=value (fuzzy), field==value (exact) or field!=value, quote values with spaces ("..." or '...'), and join clauses with AND or OR, for example: url="/login" OR url="/register"`
+
+// tryParseFieldExpr tries to parse "field op value" at pos. 연산자 양옆 공백을 받는다(url == "/a"). 사람과 모델이 둘 다 그렇게
+// 쓰는데, 붙여 쓴 모양만 받던 때는 공백 모양이 낱말 셋(url·==·"/a")으로 갈라져 문법 오류가 났다. 연산자가 있는데 필드를 모르거나
+// 값이 비면 낱말 검색으로 넘기지 않고 오류를 준다: 넘기면 path=='/a' 같은 식이 오류 없이 0건을 돌려줘 모델이 자산이 없다고 읽는다.
+func tryParseFieldExpr(s string, pos int) (Expr, int, bool, error) {
 	i := pos
 	if i >= len(s) || !isIdentStart(s[i]) {
-		return Expr{}, pos, false
+		return Expr{}, pos, false, nil
 	}
 	for i < len(s) && isIdentChar(s[i]) {
 		i++
 	}
-	field := strings.ToLower(s[pos:i])
+	ident := s[pos:i]
+	op, j, ok := readOperator(s, skipSpaces(s, i))
+	if !ok {
+		return Expr{}, pos, false, nil
+	}
+	field := strings.ToLower(ident)
 	if !isKnownField(field) {
-		return Expr{}, pos, false
+		return Expr{}, pos, false, unknownFieldError(ident)
 	}
-	if i >= len(s) {
-		return Expr{}, pos, false
+	j = skipSpaces(s, j)
+	value, end, quoted, err := readToken(s, j)
+	if err != nil {
+		return Expr{}, pos, false, err
 	}
-	var op string
-	switch {
-	case i+1 < len(s) && (s[i] == '=' || s[i] == '!' || s[i] == '>' || s[i] == '<') && s[i+1] == '=':
-		op = s[i : i+2]
-		i += 2
-	case s[i] == '>' || s[i] == '<' || s[i] == '=':
-		op = string(s[i])
-		i++
-	default:
-		return Expr{}, pos, false
+	if end == j || value == "" {
+		return Expr{}, pos, false, fmt.Errorf("DSL syntax error: missing value after %q; %s", strings.TrimSpace(s[pos:j]), dslSyntaxHint)
 	}
-	value, end := readToken(s, i)
-	if end == i {
-		return Expr{}, pos, false
+	if !quoted && (strings.EqualFold(value, "AND") || strings.EqualFold(value, "OR")) {
+		return Expr{}, pos, false, fmt.Errorf("DSL syntax error: %q is a clause operator, not a value after %q; quote it to search for that text; %s", value, strings.TrimSpace(s[pos:j]), dslSyntaxHint)
 	}
-	return Expr{Field: field, Op: op, Value: value}, end, true
+	return Expr{Field: field, Op: op, Value: value}, end, true, nil
 }
 
-// readToken reads a quoted or unquoted token starting at pos.
-func readToken(s string, pos int) (string, int) {
-	if pos >= len(s) {
-		return "", pos
+// readOperator는 pos의 비교 연산자를 읽는다. CONTAINS와 ~는 퍼지 일치(=), !~는 퍼지 제외(!=)와 같다. 모델이 자주 쓰는 모양이라
+// 따로 받는다. CONTAINS는 뒤에 공백·따옴표가 와야 연산자다.
+func readOperator(s string, pos int) (string, int, bool) {
+	rest := s[pos:]
+	for _, op := range []string{"==", "!=", ">=", "<="} {
+		if strings.HasPrefix(rest, op) {
+			return op, pos + len(op), true
+		}
 	}
-	if s[pos] == '"' {
+	if strings.HasPrefix(rest, "!~") {
+		return "!=", pos + 2, true
+	}
+	if rest != "" {
+		switch rest[0] {
+		case '=', '>', '<':
+			return rest[:1], pos + 1, true
+		case '~':
+			return "=", pos + 1, true
+		}
+	}
+	const word = "contains"
+	if len(rest) > len(word) && strings.EqualFold(rest[:len(word)], word) {
+		if c := rest[len(word)]; unicode.IsSpace(rune(c)) || c == '"' || c == '\'' {
+			return "=", pos + len(word), true
+		}
+	}
+	return "", pos, false
+}
+
+func skipSpaces(s string, pos int) int {
+	for pos < len(s) && unicode.IsSpace(rune(s[pos])) {
+		pos++
+	}
+	return pos
+}
+
+// unknownFieldError는 모르는 필드에 연산자를 쓴 식의 오류다. 자주 헷갈리는 이름(type·path)은 어디에 써야 하는지 덧붙인다.
+func unknownFieldError(ident string) error {
+	hint := ""
+	switch strings.ToLower(ident) {
+	case "type":
+		hint = "; the asset type goes in the separate type parameter, not in dsl"
+	case "path":
+		hint = `; there is no path field: url holds the whole URL, so match a path fuzzily with url="/users/v1"`
+	}
+	return fmt.Errorf(`DSL syntax error: unknown field %q%s; known fields: %s; to search text that contains an operator, quote it as a bare word ("a=b")`,
+		ident, hint, strings.Join(knownFieldNames(), ", "))
+}
+
+// knownFieldNames는 DSL이 받는 필드 이름(별칭 포함)을 정렬해 준다.
+func knownFieldNames() []string {
+	names := []string{"company_id", "task_id"}
+	for _, m := range []map[string]string{knownStringFields, knownArrayFields, knownNumericFields} {
+		for name := range m {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// readToken reads a quoted or unquoted token starting at pos. 닫히지 않은 따옴표는 값으로 해석하지 않는다.
+func readToken(s string, pos int) (string, int, bool, error) {
+	if pos >= len(s) {
+		return "", pos, false, nil
+	}
+	if quote := s[pos]; quote == '"' || quote == '\'' {
 		i := pos + 1
-		for i < len(s) && s[i] != '"' {
+		for i < len(s) && s[i] != quote {
 			i++
 		}
-		val := s[pos+1 : i]
-		if i < len(s) {
-			i++
+		if i == len(s) {
+			return "", pos, true, fmt.Errorf("DSL syntax error: unterminated quoted value starting at %q; %s", s[pos:], dslSyntaxHint)
 		}
-		return val, i
+		return s[pos+1 : i], i + 1, true, nil
 	}
 	i := pos
 	for i < len(s) && !unicode.IsSpace(rune(s[i])) && s[i] != '(' && s[i] != ')' {
 		i++
 	}
-	return s[pos:i], i
+	return s[pos:i], i, false, nil
 }
 
 func isIdentStart(c byte) bool {
