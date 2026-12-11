@@ -293,6 +293,40 @@ func TestLocalProviderBlockedErrorWinsOverQuotaText(t *testing.T) {
 	}
 }
 
+func TestLocalProviderResponseTimeoutKeepsRetryAndRecordClassification(t *testing.T) {
+	got := localProviderError(context.Background(), &url.Error{Op: "Post", URL: "http://fixture-secret.invalid/v1", Err: llmpolicy.ErrResponseTimeout})
+	var timeout net.Error
+	if got != ErrLocalProviderTimeout || !errors.Is(got, ErrLocalProvider) || !errors.As(got, &timeout) || !timeout.Timeout() ||
+		errors.Is(got, context.DeadlineExceeded) || strings.Contains(got.Error(), "fixture-secret") {
+		t.Fatalf("local response timeout classification = %v", got)
+	}
+}
+
+func TestLocalProviderCompleteTimesOutWaitingForHeaders(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	provider, err := (Config{
+		Format: llm.FormatOpenAI, BaseURL: srv.URL + "/v1", APIKey: "fixture-key", Model: "fixture-model",
+		Retry: RetryConfig{ConnectAttempts: -1},
+	}).NewLocalProvider(localProviderPolicy(t, srv.URL), llmpolicy.ClientOptions{ResponseHeaderTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, _, _, err = provider.Complete(ctx, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("fixture")}, MaxTokens: 8})
+	if err != ErrLocalProviderTimeout || ctx.Err() != nil {
+		t.Fatalf("stalled completion = %v, context = %v", err, ctx.Err())
+	}
+}
+
 func newIPv4LocalProviderServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(handler)

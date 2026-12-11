@@ -128,6 +128,7 @@ func TestRecordErrorCodeIsFixedVocabulary(t *testing.T) {
 		{secret, false, 401, "http_unauthorized"}, {secret, false, 429, "http_rate_limited"}, {secret, false, 503, "http_server_error"},
 		{secret, false, 404, "http_client_error"}, {secret, false, 200, "model_error"},
 		{fmt.Errorf("wrapped: %w", context.DeadlineExceeded), false, 429, "timeout"},
+		{fmt.Errorf("wrapped: %w", llmpolicy.ErrResponseTimeout), false, 0, "timeout"},
 	} {
 		if got := recordErrorCode(t.Context(), tc.err, tc.answered, tc.status); got != tc.want {
 			t.Fatalf("err=%v answered=%v status=%d code=%q want %q", tc.err, tc.answered, tc.status, got, tc.want)

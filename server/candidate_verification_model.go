@@ -75,7 +75,7 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 	} else {
 		resolved, resolveErr := local.Resolve(target)
 		if resolveErr == nil {
-			provider, err = config.NewLocalProvider(resolved, llmpolicy.ClientOptions{DisableRedirects: true})
+			provider, err = config.NewLocalProvider(resolved, llmpolicy.ClientOptions{DisableRedirects: true, ResponseHeaderTimeout: localModelResponseTimeout})
 		} else {
 			err = resolveErr
 		}

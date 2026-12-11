@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -68,6 +69,27 @@ func TestFirstDiagnosisModelBudgetRetryable(t *testing.T) {
 	b.blocked = true
 	if b.retryable() || (*FirstDiagnosisModelBudget)(nil).retryable() {
 		t.Fatal("blocked budget retryable")
+	}
+}
+
+func TestFirstDiagnosisLocalResponseTimeoutSettlesAndRetries(t *testing.T) {
+	b, cfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	req := llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText("synthetic input")}}
+	if err := b.before(t.Context(), cfg, &req); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.after(llm.Usage{}, 128, agent.ErrLocalProviderTimeout); !errors.Is(err, ErrFirstDiagnosisModelBudget) {
+		t.Fatalf("timeout settlement = %v", err)
+	}
+	u := b.Snapshot()
+	if u.Requests != 1 || u.UnknownUsageCalls != 1 || u.InputTokens != reservedInputFor(t, req) || u.OutputTokens != 128 || !u.UsageKnown || !b.retryable() {
+		t.Fatalf("timeout settlement = %+v retryable=%v", u, b.retryable())
+	}
+	if err := b.before(t.Context(), cfg, &req); err != nil {
+		t.Fatalf("retry reservation rejected: %v", err)
+	}
+	if err := b.after(llm.Usage{InputTokens: 10, OutputTokens: 2}, 128, nil); err != nil {
+		t.Fatalf("retry settlement = %v", err)
 	}
 }
 

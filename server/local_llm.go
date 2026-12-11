@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/norma/llm"
 )
+
+// localModelResponseTimeout는 로컬 모델 호출 하나가 응답 헤더를 기다리는 상한이다. 로컬 호출은 스트리밍하지 않아 생성이 끝나야
+// 헤더가 오므로 이 값이 생성 한 번의 상한이 된다. 없으면 서버가 멈췄을 때 호출 하나가 회차 끝까지 매달리고, 로컬 모델 칸이 하나라
+// Planner·Worker가 모두 선다(2026-12-12 gemma4 VAmPI: 1953초 매달림, 회차 절반 정지). 같은 서버에서 출력 상한(16384 토큰)까지
+// 쓴 가장 긴 정상 호출이 196초였고, 로컬 모델 호환 점검(local-model-check)의 호출 상한 기본값은 5분이다. 느린 장비의 정상 생성을
+// 끊지 않도록 그 두 배로 둔다. 끊긴 호출은 다른 일시 오류처럼 다시 보낸다(firstDiagnosisRetryModelCallImmediate).
+const localModelResponseTimeout = 10 * time.Minute
 
 var (
 	ErrLocalLLMPolicy  = errors.New("server: local LLM policy unavailable")
@@ -49,7 +57,7 @@ func (s *Server) newProfileProvider(id int64, cfg agent.Config) (llm.Provider, e
 	if err != nil {
 		return nil, ErrLocalLLMProfile
 	}
-	provider, err := cfg.NewLocalProvider(policy, llmpolicy.ClientOptions{DisableRedirects: s.firstModelBudget != nil})
+	provider, err := cfg.NewLocalProvider(policy, llmpolicy.ClientOptions{DisableRedirects: s.firstModelBudget != nil, ResponseHeaderTimeout: localModelResponseTimeout})
 	if err != nil {
 		return nil, ErrLocalLLMProfile
 	}

@@ -19,7 +19,18 @@ var (
 	ErrRequestBlocked = errors.New("llmpolicy: HTTP request blocked")
 	ErrTransport      = errors.New("llmpolicy: HTTP transport failed")
 	ErrBodyClose      = errors.New("llmpolicy: request body close failed")
+	// ErrResponseTimeout은 응답 헤더 대기 상한에 끊긴 호출의 고정 분류다. net.Error의 시간 초과이고
+	// ErrTransport에도 해당하므로 호출자 문맥의 종료와 구별해 기록하고 다시 보낸다. 감싸지 않고
+	// 돌려줘야 바깥의 url.Error도 Timeout()을 참으로 보고한다.
+	ErrResponseTimeout error = responseTimeoutError{}
 )
+
+type responseTimeoutError struct{}
+
+func (responseTimeoutError) Error() string        { return "llmpolicy: response header timeout" }
+func (responseTimeoutError) Timeout() bool        { return true }
+func (responseTimeoutError) Temporary() bool      { return true }
+func (responseTimeoutError) Is(target error) bool { return target == ErrTransport }
 
 const (
 	localDialTimeout         = 30 * time.Second
@@ -40,6 +51,10 @@ type ClientOptions struct {
 	// Zero preserves streaming without an overall deadline; caller contexts
 	// still cancel both resolution/dial and the HTTP request.
 	Timeout time.Duration
+	// ResponseHeaderTimeout은 요청을 쓴 뒤 응답 헤더를 기다리는 상한이다. 비스트리밍 호출은
+	// 생성이 끝나야 헤더가 오므로 생성 한 번을 제한하고, 이미 흐르는 스트림은 끊지 않는다.
+	// 0이면 상한을 두지 않는다.
+	ResponseHeaderTimeout time.Duration
 }
 
 type dialPlan struct {
@@ -71,7 +86,7 @@ func NewClient(policy *Policy, options ClientOptions) (*http.Client, error) {
 	if policy == nil || len(policy.origins) == 0 {
 		return nil, ErrInvalidPolicy
 	}
-	if options.Timeout < 0 {
+	if options.Timeout < 0 || options.ResponseHeaderTimeout < 0 {
 		return nil, ErrClientOptions
 	}
 	lookup := options.LookupIP
@@ -92,7 +107,7 @@ func NewClient(policy *Policy, options ClientOptions) (*http.Client, error) {
 	t.base = &http.Transport{
 		Proxy: nil, DialContext: t.dialContext, DisableKeepAlives: true, Protocols: protocols,
 		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout: localTLSHandshakeTimeout,
+		TLSHandshakeTimeout: localTLSHandshakeTimeout, ResponseHeaderTimeout: options.ResponseHeaderTimeout,
 	}
 	return &http.Client{Transport: t, Timeout: options.Timeout, CheckRedirect: t.checkRedirect}, nil
 }
@@ -172,6 +187,10 @@ func (t *httpAdapter) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if errors.Is(err, ErrRequestBlocked) {
 			return nil, ErrRequestBlocked
+		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return nil, ErrResponseTimeout
 		}
 		return nil, ErrTransport
 	}
