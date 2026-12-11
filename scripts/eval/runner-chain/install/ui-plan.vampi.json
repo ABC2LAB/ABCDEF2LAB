@@ -77,5 +77,28 @@
   ],
   "create_path": "/books/v1",
   "create_wait_seconds": 30,
-  "scan_wait_seconds": 2700
+  "scan_wait_seconds": 2700,
+  "verification_admin": {
+    "_note": "D3(감독 D-31): 검증 전용 특권 계정. 회차 전 준비에서 컨테이너 안 가입으로 관리자 사용자를 새로 만든다(긴 무작위 비밀번호). 모델 실행에는 안 실림(검증 전용).",
+    "label": "rh_verifier",
+    "product_role": "admin",
+    "target_role": "admin",
+    "source": {
+      "kind": "container_register",
+      "service": "vampi",
+      "base_url": "http://127.0.0.1:5000",
+      "register_path": "/users/v1/register",
+      "login_path": "/users/v1/login",
+      "extra_body": {
+        "admin": true
+      },
+      "email_domain": "rehearsal.test",
+      "role_check": {
+        "path": "/users/v1/_debug",
+        "list_field": "users",
+        "name_field": "username",
+        "flag_field": "admin"
+      }
+    }
+  }
 }

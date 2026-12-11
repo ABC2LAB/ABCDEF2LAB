@@ -226,11 +226,23 @@ expect "O: 선언은 모델 입력 아님, E③ 확인에만" "$(field answer_co
 run b_policy "$C_NONE" compare --side B --declared-policy-in-task
 expect "B + --declared-policy-in-task = 작업 글로 모델이 봄" "$(field b_policy '[m["side"], m["declared_policy_in_task"], m["declaration_in_model_input"], m["declaration_use"], m["declared_policy_answer"]]')" '["B", true, true, "task_text", false]'
 expect "B 표시 없으면 모델 입력 아님" "$(field bside '[m["declared_policy_in_task"], m["declaration_in_model_input"], m["declaration_use"]]')" '[false, false, "none"]'
+# 검증 전용 특권 계정(D3, 감독 D-31): 대상마다 하나, 대상 쪽 역할 이름과 제품 역할 대응, 모델 입력 아님. 없으면 빈 목록(B도).
+run vadmin "$C_NONE" compare --verification-only-account vampi:rh_verifier:admin:admin "$T/g1.jsonl" --verification-only-account crapi:crapi_mechanic:admin:mechanic
+expect "검증 전용 계정 두 대상(사이에 검사 결과 파일)" "$(field vadmin '[[a["target"], a["label"], a["product_role"], a["target_role"], a["model_input"], a["use"]] for a in m["verification_only_accounts"]] + [[g["gate"] for g in m["gates"]]]')" \
+  '[["vampi", "rh_verifier", "admin", "admin", false, "e3_program_runs"], ["crapi", "crapi_mechanic", "admin", "mechanic", false, "e3_program_runs"], ["clock"]]'
+expect "검증 전용 계정 없으면 빈 목록(O·B)" "$(field none 'm["verification_only_accounts"]')$(field bside 'm["verification_only_accounts"]')" '[][]'
 
 # 멈춤: 못 읽는 커밋·잘못된 --side·합성 회차의 대본 답·B의 대본 답·O의 작업 글 문장 표시는 종료 0이 아니고 run-meta.json을 안 쓴다
+# 검증 전용 계정: B 회차·칸 수가 넷이 아님·빈 칸·허용 밖 글자·같은 대상 둘·값 없음도 멈춘다
 for c in "bad_commit|0000000000000000000000000000000000000000 compare" "bad_side|$C_NONE compare --side X" "no_side_value|$C_NONE compare --side" \
          "answer_synth|$C_NONE synth --declared-policy-answer" "answer_other|$C_NONE other --declared-policy-answer" \
-         "answer_b|$C_NONE compare --side B --declared-policy-answer" "in_task_o|$C_NONE compare --declared-policy-in-task"; do
+         "answer_b|$C_NONE compare --side B --declared-policy-answer" "in_task_o|$C_NONE compare --declared-policy-in-task" \
+         "vadmin_b|$C_NONE compare --side B --verification-only-account vampi:rh_verifier:admin:admin" \
+         "vadmin_three|$C_NONE compare --verification-only-account vampi:rh_verifier:admin" \
+         "vadmin_empty|$C_NONE compare --verification-only-account vampi::admin:admin" \
+         "vadmin_chars|$C_NONE compare --verification-only-account vampi:rh/verifier:admin:admin" \
+         "vadmin_dup|$C_NONE compare --verification-only-account vampi:a1:admin:admin --verification-only-account vampi:a2:admin:admin" \
+         "vadmin_novalue|$C_NONE compare --verification-only-account"; do
   name=${c%%|*}; args=${c#*|}
   # shellcheck disable=SC2086
   run "$name" $args; rc=$?
