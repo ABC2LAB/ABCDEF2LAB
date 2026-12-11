@@ -85,19 +85,21 @@ type Event struct {
 	Seq uint64 `json:"seq,omitempty"`
 }
 type Counts struct {
-	InventoryStored     int    `json:"inventory_stored,omitempty"`
-	InventoryOmitted    uint64 `json:"inventory_omitted,omitempty"`
-	ExplorationRequests uint64 `json:"exploration_requests,omitempty"`
-	Found               int    `json:"found"`
-	Visited             int    `json:"visited"`
-	Queued              int    `json:"queued"`
-	Sent                uint64 `json:"sent"`
-	Attempted           uint64 `json:"attempted"`
-	Unknown             uint64 `json:"unknown"`
-	Blocked             uint64 `json:"blocked"`
-	Held                uint64 `json:"held,omitempty"`
-	Omitted             uint64 `json:"omitted,omitempty"`
-	InvalidPaths        uint64 `json:"invalid_paths,omitempty"`
+	InventoryStored  int    `json:"inventory_stored,omitempty"`
+	InventoryOmitted uint64 `json:"inventory_omitted,omitempty"`
+	// 보호 목록의 틀 몫·전체 상한 때문에 못 넣은 경로 틀 수(작업 74). 틀은 관찰이 아니라 탐색을 부분으로 만들지 않는다.
+	PathTemplatesOmitted uint64 `json:"path_templates_omitted,omitempty"`
+	ExplorationRequests  uint64 `json:"exploration_requests,omitempty"`
+	Found                int    `json:"found"`
+	Visited              int    `json:"visited"`
+	Queued               int    `json:"queued"`
+	Sent                 uint64 `json:"sent"`
+	Attempted            uint64 `json:"attempted"`
+	Unknown              uint64 `json:"unknown"`
+	Blocked              uint64 `json:"blocked"`
+	Held                 uint64 `json:"held,omitempty"`
+	Omitted              uint64 `json:"omitted,omitempty"`
+	InvalidPaths         uint64 `json:"invalid_paths,omitempty"`
 	// 탐색 실행기 보고 중 형식 오류·범위 밖이라 버린 수(탐색 실행기 결정안 §2-3).
 	DiscoveriesDropped uint64 `json:"discoveries_dropped,omitempty"`
 	// 고른 끝점 중 모델 지시 목록의 바이트 상한(MaxSelectedDataBytes) 때문에 빠진 수다. 회차 결과에 늘 남긴다
