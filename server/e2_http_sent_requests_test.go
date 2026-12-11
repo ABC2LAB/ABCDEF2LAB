@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/e2proxy"
 )
 
-// 계획 문맥의 전송 요청 목록(작업 54): 보낸 시도의 메서드와 질의 뺀 경로만 넘기고, 보내지 않았거나 비교용 경로가
+// 계획 문맥의 전송 요청 목록(작업 54): 보낸 시도의 메서드와 질의 뺀 경로, 상태, 귀속 계정 판·URL digest(D11)를 넘기고, 보내지 않았거나 비교용 경로가
 // 없는(보호 값 검사 탈락 등) 송신도 빈 경로로 센다. 보내지 않은 관찰은 뺀다. 다른 task·기록을 잃은 실행은 읽지 못함이다.
 func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	runtime, task := e2HTTPRuntimeFixture(t, nil)
@@ -19,14 +19,15 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 	if got, ok := read(); !ok || len(got) != 0 {
 		t.Fatalf("empty run: %v %v", got, ok)
 	}
-	sent := e2proxy.HTTPObservation{Method: "GET", ForwardAttempted: true, RequestComparePath: "/api/items/7", StatusCode: 422}
+	sent := e2proxy.HTTPObservation{Method: "GET", ForwardAttempted: true, RequestComparePath: "/api/items/7", StatusCode: 422,
+		RequestAccountRef: "acct-a", RequestURLDigest: "url-items-7"}
 	notSent := e2proxy.HTTPObservation{Method: "POST", ForwardAttempted: false, RequestComparePath: "/api/items"}
 	noPath := e2proxy.HTTPObservation{Method: "PUT", ForwardAttempted: true}
 	runtime.task.mu.Lock()
 	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{sent, notSent}, []e2proxy.HTTPObservation{noPath})
 	runtime.task.mu.Unlock()
 	got, ok := read()
-	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 422}) ||
+	if !ok || len(got) != 2 || got[0] != (agent.E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 422, Account: "acct-a", URLDigest: "url-items-7"}) ||
 		got[1] != (agent.E2HTTPSentRequest{Method: "PUT"}) {
 		t.Fatalf("sent requests: %+v %v", got, ok)
 	}

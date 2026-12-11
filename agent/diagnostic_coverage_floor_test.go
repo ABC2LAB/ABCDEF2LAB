@@ -1,0 +1,116 @@
+package agent
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Autumn-27/artex/db"
+)
+
+// 객체 ID를 받는 끝점: 경로 틀·객체 ID 모양 조각·객체 ID 이름의 질의·경로·질의 파라미터. 대상 이름이 아니라 모양만 본다.
+func TestEndpointObjectInput(t *testing.T) {
+	for _, tc := range []struct {
+		ep   db.EndpointAsset
+		want bool
+	}{
+		{db.EndpointAsset{URL: "http://t.invalid/api/items/%7Bid%7D"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/items/:itemId/comment"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/items/42"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/v2/vehicle/0b9c1a2e-3f4d-4e5f-8a6b-7c8d9e0f1a2b/location"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report?report_id=3"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report?orderId=3"}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report", Params: []db.EndpointAssetParam{{Name: "report_id", Location: "query"}}}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report", Params: []db.EndpointAssetParam{{Name: "ID", Location: "path"}}}, true},
+		{db.EndpointAsset{URL: "http://t.invalid/api/login"}, false},
+		{db.EndpointAsset{URL: "http://t.invalid/api/v2/users"}, false},
+		{db.EndpointAsset{URL: "http://t.invalid/api/search?q=x&valid=1"}, false},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report", Params: []db.EndpointAssetParam{{Name: "report_id", Location: "body"}}}, false},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report", Params: []db.EndpointAssetParam{{Name: "X-Request-Id", Location: "header"}}}, false},
+		{db.EndpointAsset{URL: "http://t.invalid/api/report", Params: []db.EndpointAssetParam{{Name: "paid", Location: "query"}}}, false},
+	} {
+		if got := endpointObjectInput(tc.ep); got != tc.want {
+			t.Errorf("%s %+v: object input %v, want %v", tc.ep.URL, tc.ep.Params, got, tc.want)
+		}
+	}
+}
+
+// 폭 하한(D11): 이 회차에 시험 계정 세션 요청이 있으면, 객체 ID를 받는 끝점 자산마다 시험 계정 세션으로 보내 형식 거절이
+// 아닌 응답을 받은 요청이 있어야 시험 범위 목표를 받는다. 세션 없이만 보낸 객체 끝점은 거절 글·미결 목록에 남는다.
+func TestCoverageObjectSessionFloor(t *testing.T) {
+	t.Setenv(CoverageObjectSessionFloorEnv, "")
+	record := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")},
+		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},
+		{AssetIDs: []int64{13}, NotApplicable: allKindsExcept()},
+	}}
+	store := &fakeCoverageStore{endpoints: coverageTestEndpoints(), facts: []*db.Node{coverageFact(t, record)}}
+	login := E2HTTPSentRequest{Method: "POST", Path: "/api/login", Status: 200, Account: "acct-a"}
+	anonItem := E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200, URLDigest: "u7"}
+	check := func(sent ...E2HTTPSentRequest) coverageVerdict {
+		return coverageGoalCheck(store, 7, sentRequests(sent...))
+	}
+
+	refused := check(login, anonItem)
+	for _, want := range []string{"1 GET or HEAD endpoint assets take an object ID", "no diagnostic request to them sent with a test account session: asset 11 GET /api/items/42;", "Request each one as a test account"} {
+		if !strings.Contains(refused.refusal, want) {
+			t.Fatalf("refusal lacks %q: %s", want, refused.refusal)
+		}
+	}
+	if strings.Contains(refused.refusal, "asset 12") || strings.Contains(refused.refusal, "asset 13") {
+		t.Fatalf("non-object endpoints listed: %s", refused.refusal)
+	}
+	gaps := coverageGapRecordOf(refused, GoalUnresolvedCoverageIncomplete, coverageRefusalRepeatLimit)
+	if gaps.ObjectNoSessionTotal != 1 || len(gaps.ObjectNoSession) != 1 || gaps.ObjectNoSession[0].AssetID != 11 || gaps.ObjectNoSession[0].Path != "/api/items/42" {
+		t.Fatalf("unresolved list: %+v", gaps)
+	}
+
+	for name, tc := range map[string]struct {
+		sent   []E2HTTPSentRequest
+		accept bool
+	}{
+		"session request to the object":         {[]E2HTTPSentRequest{login, anonItem, {Method: "GET", Path: "/api/items/9", Status: 403, Account: "acct-b"}}, true},
+		"session request with unknown status":   {[]E2HTTPSentRequest{login, {Method: "GET", Path: "/api/items/9", Account: "acct-a"}}, true},
+		"session request rejected as malformed": {[]E2HTTPSentRequest{login, anonItem, {Method: "GET", Path: "/api/items/9", Status: 422, Account: "acct-a"}}, false},
+		"session request with another method":   {[]E2HTTPSentRequest{login, anonItem, {Method: "PUT", Path: "/api/items/9", Status: 200, Account: "acct-a"}}, false},
+		"session request to another path":       {[]E2HTTPSentRequest{login, anonItem, {Method: "GET", Path: "/api/items/9/comments", Status: 200, Account: "acct-a"}}, false},
+		// 계정 세션 요청이 하나도 없는 회차(계정 없는 대상)에는 볼 수 없어 건너뛴다.
+		"run without sessions": {[]E2HTTPSentRequest{{Method: "POST", Path: "/api/login", Status: 200}, anonItem}, true},
+	} {
+		v := check(tc.sent...)
+		if (v.refusal == "") != tc.accept || !tc.accept && !strings.Contains(v.refusal, "asset 11 GET /api/items/42;") {
+			t.Errorf("%s: accept=%v refusal=%s", name, v.refusal == "", v.refusal)
+		}
+	}
+
+	// 목록이 바뀌면 같은 거절이 아니다(같은 요청 수여도).
+	other := coverageGoalCheck(&fakeCoverageStore{endpoints: append(coverageTestEndpoints(), db.EndpointAsset{ID: 14, URL: "http://target.invalid/api/items/%7Bid%7D/notes", Method: "GET"}),
+		facts: []*db.Node{coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: append(record.Entries, coverageEntry{AssetIDs: []int64{14}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")})})}},
+		7, sentRequests(login, anonItem, E2HTTPSentRequest{Method: "GET", Path: "/api/items/7/notes", Status: 200}))
+	if other.refusal == "" || other.signature == refused.signature || !strings.Contains(other.refusal, "2 GET or HEAD endpoint assets take an object ID") {
+		t.Fatalf("signature must follow the object list: %s", other.refusal)
+	}
+
+	// 쓰기 메서드 객체 자산은 보지 않는다(쓰기 승인 범위가 막으면 채울 수 없다). 메서드 없는 자산·HEAD는 본다.
+	writes := []db.EndpointAsset{{ID: 21, URL: "http://t.invalid/api/items/%7Bid%7D", Method: "PUT"}, {ID: 22, URL: "http://t.invalid/api/items/42", Method: "delete"},
+		{ID: 23, URL: "http://t.invalid/api/items/42"}, {ID: 24, URL: "http://t.invalid/api/items/42", Method: "head"}}
+	if g := coverageFloorCheck(coverageFloors{objectSession: true}, writes, []E2HTTPSentRequest{login}); len(g.objectNoSession) != 2 || g.objectNoSession[0].ID != 23 || g.objectNoSession[1].ID != 24 {
+		t.Fatalf("read-method object assets only: %+v", g.objectNoSession)
+	}
+	if !strings.Contains(coverageToolDescriptionFor(coverageFloorsFromEnv()), coverageObjectSessionFloorNote) {
+		t.Fatal("record_coverage 설명에 폭 하한 문장 없음")
+	}
+	// 설정으로 끄면 보지 않고 설명에서도 뺀다.
+	for _, off := range []string{"off", "0", "false", "NO"} {
+		t.Setenv(CoverageObjectSessionFloorEnv, off)
+		if v := check(login, anonItem); v.refusal != "" {
+			t.Fatalf("%s: floor not switched off: %s", off, v.refusal)
+		}
+		if strings.Contains(coverageToolDescriptionFor(coverageFloorsFromEnv()), coverageObjectSessionFloorNote) {
+			t.Fatalf("%s: description still states the floor", off)
+		}
+	}
+	t.Setenv(CoverageObjectSessionFloorEnv, "on")
+	if v := check(login, anonItem); v.refusal == "" {
+		t.Fatal("floor must be on for any other value")
+	}
+}

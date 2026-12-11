@@ -232,5 +232,15 @@ func reportCoverageGaps(class, reason string, g *agent.CoverageGapRecord) report
 	for _, r := range g.Unregistered {
 		out.Unregistered = append(out.Unregistered, report.DiagnosticCoverageGapSurface{Method: r.Method, Path: r.Path})
 	}
+	out.ObjectNoSession, out.ObjectNoSessionTotal = reportGapSurfaces(g.ObjectNoSession), g.ObjectNoSessionTotal
+	return out
+}
+
+// reportGapSurfaces는 시험 범위 하한(D11) 목록을 보고서 모양으로 옮긴다(메서드·경로만).
+func reportGapSurfaces(list []agent.CoverageGapSurface) []report.DiagnosticCoverageGapSurface {
+	var out []report.DiagnosticCoverageGapSurface
+	for _, s := range list {
+		out = append(out, report.DiagnosticCoverageGapSurface{Method: s.Method, Path: s.Path})
+	}
 	return out
 }
