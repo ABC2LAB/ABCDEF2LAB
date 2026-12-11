@@ -3065,16 +3065,17 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     view.unmount();
   });
 
-  it("심각도 근거 · 모델 제안: 패널은 근거를 문장마다(첫 문장 진하게 · 경로 고정폭) · CVSS 문장 없이, 'CVSS 점수가 아님' 안내 문장은 패널 · 상세 보기 페이지 둘 다 없다 (사용자 12/09 · 12/10)", () => {
+  it("심각도 근거 · 모델 제안: 패널은 CVSS 문장을 뺀 첫 문장만(경로 고정폭), 'CVSS 점수가 아님' 안내 문장은 패널 · 상세 보기 페이지 둘 다 없다 (사용자 12/09 · 12/10 · 12/11)", () => {
     const rationale =
-      "GET /orders/{id} 응답에 다른 계정 주문이 보였다. CVSS 3.x Base Score 기준 매우 높다. 금융 정보라 높음으로 제안한다.";
+      "CVSS 3.x Base Score 기준 매우 높다. GET /orders/{id} 응답에 다른 계정 주문이 보였다. 금융 정보라 높음으로 제안한다.";
     const e = { ...candidate(1), severity: "high", severity_rationale: rationale };
     const view = render(<FindingDetail e={e} host={null} taskId="42" onReload={noop} />);
     const sec = screen.getByRole("heading", { name: "심각도 근거 · 모델 제안" }).closest(`.${s.isec}`) as HTMLElement;
+    // 첫 문장 밑에 회색으로 이어지던 문장은 두지 않는다(사용자 12/11)
     expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
       "GET /orders/{id} 응답에 다른 계정 주문이 보였다.",
-      "금융 정보라 높음으로 제안한다.",
     ]);
+    expect(sec).not.toHaveTextContent("금융 정보라");
     expect([...sec.querySelectorAll("code")].map((x) => x.textContent)).toEqual(["GET /orders/{id}"]);
     // 모델의 CVSS 문장도, 'CVSS 점수가 아님' 안내 문장 · (?) 도 패널에 없다
     expect(sec).not.toHaveTextContent(/CVSS/);

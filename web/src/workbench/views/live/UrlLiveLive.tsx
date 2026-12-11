@@ -1369,11 +1369,14 @@ export function Download({ taskId }: { taskId: string }) {
 }
 
 /**
- * 심각도 근거 패널엔 CVSS 를 말하는 문장을 두지 않는다(사용자 12/10): 위험도는 모델의 검토 우선순위 제안이지 계산한 CVSS 점수가
- * 아니다. 전체 근거는 상세 보기 페이지 · 내려받는 보고서에 그대로 남는다
+ * 심각도 근거 패널엔 CVSS 를 말하는 문장을 빼고(사용자 12/10 — 위험도는 모델의 검토 우선순위 제안이지 계산한 CVSS 점수가
+ * 아니다) 남은 첫 문장만 둔다(사용자 12/11 — 첫 문장 밑에 회색으로 이어지던 문장을 뺌). 전체 근거는 상세 보기 페이지 ·
+ * 내려받는 보고서에 그대로 남는다
  */
 function severityPanelSentences(rationale: string): string[] {
-  return summarySentences(rationale).filter((p) => !/CVSS/i.test(p));
+  return summarySentences(rationale)
+    .filter((p) => !/CVSS/i.test(p))
+    .slice(0, 1);
 }
 
 /** 발견 상세 (오른쪽). 대시보드도 같이 쓴다. */
@@ -1444,7 +1447,7 @@ export function FindingDetail({
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
           <Isec t="심각도 근거 · 모델 제안">
-            {/* AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10) */}
+            {/* 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10), 첫 문장만(12/11) */}
             <ModelSentences parts={severityPanelSentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}

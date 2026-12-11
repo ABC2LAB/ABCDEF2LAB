@@ -287,23 +287,6 @@ export function summarySentences(text: string): string[] {
  */
 const SUMMARY_PATH =
   /(?<![\w가-힣/:<;&])(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?\/[\w\-.~%{}/:@!$&*+,;=?#]*[\w}/]/g;
-/**
- * 해석 · 영향 · 정상 동작 설명으로 여는 문장. '이로 인해 B 가 A 의 서적을 읽었다'처럼 본 것을 잇는 말과 '정상적으로 200'은
- * 관찰이라 넣지 않는다(저장본 요약 56건으로 맞춤, 12/09)
- */
-// '이 엔드포인트는 …'(용도 추정 · 영향)도 해석이다(사용자 12/10)
-const SUMMARY_EXPLAIN =
-  /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 |이 엔드포인트[는은] )/;
-
-/**
- * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09
- * '이는 부터 밑까지 다'). 첫 문장은 늘 둔다. 전체 글은 상세 보기 페이지 요약 · 내려받는 보고서에 그대로 남는다
- */
-export function observedSentences(parts: readonly string[]): string[] {
-  const cut = parts.findIndex((p, i) => i > 0 && SUMMARY_EXPLAIN.test(p));
-  return cut < 0 ? [...parts] : parts.slice(0, cut);
-}
-
 /** 문장 앞 짧은 머리말("예:", "확인된 사용자 목록:") */
 const SUMMARY_LABEL = /^([가-힣A-Za-z ]{1,14})\s*[:：]\s+/;
 
@@ -320,7 +303,7 @@ function withPaths(text: string): ReactNode[] {
   return out;
 }
 
-/** 모델이 쓴 글을 문장마다 그린다: 첫 문장만 진하게 · 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거) */
+/** 모델이 쓴 글을 문장마다 그린다: 경로는 고정폭 · 머리말은 굵게(사용자 12/09 — ② AI 분석 · 심각도 근거) */
 export function ModelSentences({ parts }: { parts: readonly string[] }) {
   if (!parts.length) return null;
   return (
@@ -343,9 +326,12 @@ export function ModelSentences({ parts }: { parts: readonly string[] }) {
   );
 }
 
-/** ② AI 분석 요약: 관찰 문장만(사용자 12/09) */
+/**
+ * ② AI 분석 요약: 첫 문장만(사용자 12/11 — 첫 문장 밑에 회색으로 이어지던 문장을 뺌). 전체 글은 상세 보기 페이지 요약 ·
+ * 내려받는 보고서에 그대로 남는다
+ */
 function AiSummary({ text }: { text: string }) {
-  return <ModelSentences parts={observedSentences(summarySentences(text))} />;
+  return <ModelSentences parts={summarySentences(text).slice(0, 1)} />;
 }
 
 export function DiagnosticEntrySections({
