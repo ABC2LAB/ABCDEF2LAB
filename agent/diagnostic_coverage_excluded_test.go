@@ -1,11 +1,89 @@
 package agent
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
+
+type excludedPlannerProof struct {
+	goalProofOnce
+	sawExcluded bool
+}
+
+func (p *excludedPlannerProof) Complete(ctx context.Context, request llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	for _, message := range request.Messages {
+		if message.Role == llm.RoleUser && strings.Contains(message.Text(), "[Operator-excluded paths]") &&
+			strings.Contains(message.Text(), "/api/users/*/password") {
+			p.sawExcluded = true
+		}
+	}
+	return p.goalProofOnce.Complete(ctx, request)
+}
+
+// 실제 진단 Planner가 문맥의 제외 경로를 목표 판정과 모델 입력 두 곳에 전달한다.
+func TestPlannerProveGoalUsesExcludedPathsAndShowsThem(t *testing.T) {
+	dsn := os.Getenv("ARTEX_PG_DSN")
+	if dsn == "" {
+		t.Skip("owned synthetic PostgreSQL required")
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := pg.CreateTask("excluded coverage planner", "synthetic only", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets := pg.Assets()
+	domain := fmt.Sprintf("excluded-coverage-%d.invalid", task.ID)
+	if _, err := assets.AddAgentScope(task.ID, "root_domain", domain, "test", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := assets.UpsertEndpoint(db.UpsertEndpointReq{URL: "http://" + domain + "/api/users/alice/password", Method: "PUT", TaskID: task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pg.DeleteTask(task.ID)
+		_, _ = assets.DeleteByIDs([]int64{endpoint})
+		_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
+		_ = pg.Close()
+	})
+	store := pg.Exploration(task.ExplorationID)
+	DecomposeWithFixedGoals(t.Context(), nil, "", "synthetic task goal", "", nil, store, task.ID, false, 0, nil,
+		[]GoalSpec{{VulnClass: GoalClassOtherTypes, Text: "Test other web vulnerability types."}})
+	goals, err := store.ListByKind(db.KindGoal, 10)
+	if err != nil || len(goals) != 1 {
+		t.Fatalf("goal setup: %v goals=%d", err, len(goals))
+	}
+	fact, err := store.AddNode(db.KindFact, map[string]any{"summary": "outside excluded path tested"}, 5, "confirmed", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := json.Marshal(map[string]any{"goal_id": goals[0].ID, "evidence_id": fact, "reason": "tested"})
+	provider := &excludedPlannerProof{goalProofOnce: goalProofOnce{input: input}}
+	planner := NewPlanner(provider, "owned-probe", t.TempDir(), nil, 8192, 4)
+	planner.SetNonStreaming(func() bool { return true })
+	ctx := WithE2HTTPPlanning(t.Context())
+	ctx = WithE2HTTPGoalEvidence(ctx, func(string) string { return "" })
+	ctx = WithE2HTTPSentRequests(ctx, func() ([]E2HTTPSentRequest, bool) { return nil, true })
+	ctx = WithE2HTTPExcludedPaths(ctx, func() []string { return []string{"/api/users/*/password"} })
+	met, _, err := planner.Plan(ctx, task.ID, assets, store, "synthetic task goal", nil, nil)
+	goal, readErr := store.GetNode(goals[0].ID)
+	if err != nil || readErr != nil || !met || goal.State != "met" || provider.calls < 2 {
+		t.Fatalf("excluded coverage goal not met: plan=%v read=%v met=%v goal=%+v calls=%d", err, readErr, met, goal, provider.calls)
+	}
+	if !provider.sawExcluded {
+		t.Fatal("actual Planner model request omitted operator-excluded paths")
+	}
+}
 
 // 운영자 제외 경로에 걸리는 endpoint 자산은 시험 범위 목표의 분모에서 뺀다(작업 84). 12/12 VAmPI 회차에서 제외 경로의 입력 있는
 // 자산 하나(PUT 비밀번호 변경)는 E②가 거부해 '시도함'이 될 수 없고 주입 '해당 없음'도 거절돼, 두 목표가 미결로 끝났다.
