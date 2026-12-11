@@ -215,14 +215,22 @@ run gates "$C_NONE" compare "$T/g1.jsonl" --side B "$T/g2.jsonl"
 expect "검사 결과 두 파일 읽음(--side 사이)" "$(field gates '[g["gate"] for g in m["gates"]]')" '["clock", "disk"]'
 expect "검사 결과 사이 --side B" "$(field gates 'm["side"]')" '"B"'
 
-# 정책 질문 대본 답 표시(결정안 §6): 흐름 확인용에서만 받고 칸이 참, 기본은 거짓, 비교 회차면 멈춤(아래)
+# 정책 질문 대본 답 표시(결정안 §6): 흐름 확인용·비교 회차(D2, 감독 D-29)에서 받고 칸이 참, 기본은 거짓, 합성·B면 멈춤(아래)
 run answer "$C_NONE" flowcheck "$T/g1.jsonl" --declared-policy-answer
 expect "flowcheck + --declared-policy-answer = 표시 참, 검사 결과 그대로" "$(field answer '[m["declared_policy_answer"], m["purpose"], [g["gate"] for g in m["gates"]]]')" '[true, "flowcheck", ["clock"]]'
+run answer_compare "$C_NONE" compare --declared-policy-answer
+expect "compare + --declared-policy-answer = 표시 참(D2)" "$(field answer_compare '[m["declared_policy_answer"], m["purpose"], m["side"]]')" '[true, "compare", "O"]'
 expect "표시 없으면 거짓" "$(field none 'm["declared_policy_answer"]')" 'false'
+# 선언이 모델에 들어가는지(감독 D-29, 프로토콜 §2): O는 늘 안 들어감·E③ 확인에만, B는 작업 글 문장을 켠 회차에만
+expect "O: 선언은 모델 입력 아님, E③ 확인에만" "$(field answer_compare '[m["declaration_in_model_input"], m["declaration_use"], m["declared_policy_in_task"]]')" '[false, "e3_verification_only", false]'
+run b_policy "$C_NONE" compare --side B --declared-policy-in-task
+expect "B + --declared-policy-in-task = 작업 글로 모델이 봄" "$(field b_policy '[m["side"], m["declared_policy_in_task"], m["declaration_in_model_input"], m["declaration_use"], m["declared_policy_answer"]]')" '["B", true, true, "task_text", false]'
+expect "B 표시 없으면 모델 입력 아님" "$(field bside '[m["declared_policy_in_task"], m["declaration_in_model_input"], m["declaration_use"]]')" '[false, false, "none"]'
 
-# 멈춤: 못 읽는 커밋·잘못된 --side·비교 회차의 대본 답은 종료 0이 아니고 run-meta.json을 안 쓴다
+# 멈춤: 못 읽는 커밋·잘못된 --side·합성 회차의 대본 답·B의 대본 답·O의 작업 글 문장 표시는 종료 0이 아니고 run-meta.json을 안 쓴다
 for c in "bad_commit|0000000000000000000000000000000000000000 compare" "bad_side|$C_NONE compare --side X" "no_side_value|$C_NONE compare --side" \
-         "answer_compare|$C_NONE compare --declared-policy-answer" "answer_synth|$C_NONE synth --declared-policy-answer"; do
+         "answer_synth|$C_NONE synth --declared-policy-answer" "answer_other|$C_NONE other --declared-policy-answer" \
+         "answer_b|$C_NONE compare --side B --declared-policy-answer" "in_task_o|$C_NONE compare --declared-policy-in-task"; do
   name=${c%%|*}; args=${c#*|}
   # shellcheck disable=SC2086
   run "$name" $args; rc=$?
@@ -236,13 +244,22 @@ else
   echo "FAIL b/run.sh에 --side B run-meta 호출·실패 멈춤 없음"; FAIL=1
 fi
 
-# 체인 두 대본이 비교 회차의 대본 답을 합성·설치 전에 막는지(정적 확인 — 체인은 Docker·모델 호출이 있어 여기서 못 돌림)
-if grep -qF '[ "${CHAIN_ANSWER_DECLARED_POLICY:-0}" = 1 ] && [ "${CHAIN_PURPOSE:-compare}" != flowcheck ] &&' "$H/chain/chain_e3flow.sh" &&
-   grep -qF '[ "$ANSWER_POLICY" = 1 ] && [ "$PURPOSE" != flowcheck ] && { echo "declared_policy_answer_needs_flowcheck' "$H/chain/real_multi3.sh" &&
-   grep -qF 'run_meta.py $S "$SHA" "$PURPOSE" $GATES "${MFLAGS[@]}"' "$H/chain/real_multi3.sh"; then
-  echo "ok   chain_e3flow.sh·real_multi3.sh가 비교 회차의 대본 답을 막고 run-meta에 표시를 넘김"
+# B 대본이 준비 때 붙인 선언 정책 문장(declared-policy.json in_task)을 run-meta 표시로 넘기는지(정적 확인)
+if grep -qF '"$S/declared-policy.json"' "$H/b/run.sh" && grep -qF 'DPFLAG=(--declared-policy-in-task)' "$H/b/run.sh" &&
+   grep -qF 'compare --side B "${DPFLAG[@]}"' "$H/b/run.sh" && grep -qF -- '--declared-policy "${B_DECLARED_POLICY:-off}"' "$H/b/prepare.sh"; then
+  echo "ok   b/prepare.sh가 B_DECLARED_POLICY(기본 off)를 넘기고 b/run.sh가 붙인 회차만 run-meta에 표시"
 else
-  echo "FAIL 체인 대본에 비교 회차 대본 답 막기·run-meta 표시 없음"; FAIL=1
+  echo "FAIL b 대본에 선언 정책 문장 설정·run-meta 표시 없음"; FAIL=1
+fi
+
+# 체인 두 대본: D2(감독 D-29)부터 비교 회차도 대본 답을 막지 않고(기본 1) run-meta에 표시를 넘긴다(정적 확인)
+if ! grep -qF 'declared_policy_answer_needs_flowcheck' "$H/chain/chain_e3flow.sh" "$H/chain/real_multi3.sh" &&
+   grep -qF 'ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-1}' "$H/chain/real_multi3.sh" &&
+   grep -qF 'declared_policy_answer=${CHAIN_ANSWER_DECLARED_POLICY:-1}' "$H/chain/chain_e3flow.sh" &&
+   grep -qF 'run_meta.py $S "$SHA" "$PURPOSE" $GATES "${MFLAGS[@]}"' "$H/chain/real_multi3.sh"; then
+  echo "ok   chain_e3flow.sh·real_multi3.sh가 비교 회차도 대본 답(기본 켬)·run-meta에 표시를 넘김"
+else
+  echo "FAIL 체인 대본에 비교 회차 막음이 남았거나 기본값·run-meta 표시가 다름"; FAIL=1
 fi
 
 [ $FAIL = 0 ] && echo "test_run_meta: 전부 통과" || { echo "test_run_meta: 실패 있음"; exit 1; }

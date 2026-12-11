@@ -4,8 +4,14 @@
 O만 가진 자원(민준 12/10): 원본(B) 이미지에는 없고 우리(O) 제품 이미지에만 들어가는 자원을 빌드 커밋의 제품 Dockerfile에서 읽어 적는다.
 B 회차(--side B, 빌드 커밋 = 짝인 O 커밋)는 같은 목록을 적되 o_only_resources_in_run이 false라 B 쪽엔 없다는 게 보인다.
 정책 질문 대본 답(--declared-policy-answer, 결정안 unauthenticated-owner-data-decision §6): 러너 대본이 선언에 있는 종류의 정책 질문에
-선언과 같은 답을 넣는 회차라는 표시(declared_policy_answer: true). 민준 12/10: 비교 회차는 답하지 않으므로 목적 flowcheck에서만 받는다.
-사용: run_meta.py <결과 폴더> <빌드 커밋> <목적: compare|flowcheck|synth|other> [--side O|B] [--declared-policy-answer] [검사 결과 JSONL 파일 ...]"""
+선언과 같은 답을 넣는 회차라는 표시(declared_policy_answer: true). 12/10 민준은 흐름 확인용에서만 받았고, D2(감독 D-29, 12/11)부터
+비교 회차(compare)에서도 받는다(합성·그 밖 목적에서는 여전히 멈춘다). O 회차만 받는다.
+B 작업 글의 선언 정책 문장(--declared-policy-in-task, D2): 원본(B) 작업 글 끝에 O 선언과 같은 소유자 전용 종류의 조회 틀을 붙인 회차라는
+표시. B 회차(--side B)만 받는다.
+같은 선언 정책을 받는 경로(감독 D-29·민준 확인, 평가 프로토콜 §2 '선언된 차이'): O는 정책 질문 답으로 받아 E③ 확인(후속 검토)에 쓰고
+모델은 보지 않는다. B는 선언 정책 문장을 켠 회차에 같은 내용을 작업 글로 미리 받아 모델이 읽는다. declaration_in_model_input·declaration_use 칸.
+사용: run_meta.py <결과 폴더> <빌드 커밋> <목적: compare|flowcheck|synth|other> [--side O|B] [--declared-policy-answer]
+      [--declared-policy-in-task] [검사 결과 JSONL 파일 ...]"""
 import datetime
 import getpass
 import json
@@ -33,8 +39,21 @@ if "--side" in rest:
 declared_policy_answer = "--declared-policy-answer" in rest
 if declared_policy_answer:
     rest.remove("--declared-policy-answer")
-    if purpose != "flowcheck":
-        raise SystemExit("--declared-policy-answer는 목적 flowcheck에서만(비교 회차는 정책 질문에 답하지 않음, 민준 12/10)")
+    if purpose not in ("compare", "flowcheck"):
+        raise SystemExit("--declared-policy-answer는 목적 compare·flowcheck에서만(D2, 감독 D-29)")
+    if side != "O":
+        raise SystemExit("--declared-policy-answer는 O 회차에서만(B에는 정책 질문이 없다)")
+declared_policy_in_task = "--declared-policy-in-task" in rest
+if declared_policy_in_task:
+    rest.remove("--declared-policy-in-task")
+    if side != "B":
+        raise SystemExit("--declared-policy-in-task는 B 회차(--side B)에서만(O 모델은 선언을 보지 않음)")
+# 감독 D-29: 선언이 모델 입력에 들어가는지와 어디에 쓰이는지(평가 프로토콜 §2 '선언된 차이').
+if side == "O":
+    declaration_in_model_input, declaration_use = False, "e3_verification_only"
+else:
+    declaration_in_model_input = declared_policy_in_task
+    declaration_use = "task_text" if declared_policy_in_task else "none"
 
 # 공개 JWT 서명 비밀 목록(#1261, wallarm/jwt-secrets, MIT). 목록을 이미지에 넣는 건 제품 Dockerfile뿐이다.
 # e2sandbox/reference_lists.go는 격리 쪽 경로 상수일 뿐이다(동찬 #1267 리뷰).
@@ -191,6 +210,9 @@ meta = {
     "o_only_resources_unverified": unverified,
     "o_only_resources_evidence": evidence,
     "declared_policy_answer": declared_policy_answer,
+    "declared_policy_in_task": declared_policy_in_task,
+    "declaration_in_model_input": declaration_in_model_input,
+    "declaration_use": declaration_use,
     "gates": gates,
 }
 old = os.umask(0o077)
@@ -198,4 +220,5 @@ with open(os.path.join(folder, "run-meta.json"), "w", encoding="utf-8") as f:
     json.dump(meta, f, ensure_ascii=False, indent=1)
 os.umask(old)
 print(json.dumps({k: meta[k] for k in ("purpose", "build_commit", "machine", "operator", "side", "o_only_resources",
-                                       "declared_policy_answer")}, ensure_ascii=False))
+                                       "declared_policy_answer", "declared_policy_in_task", "declaration_in_model_input")},
+                 ensure_ascii=False))

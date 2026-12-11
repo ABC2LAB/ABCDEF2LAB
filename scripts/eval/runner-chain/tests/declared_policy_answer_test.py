@@ -223,8 +223,15 @@ for argv in (["5", "/nonexistent", "--declaration", "x"], ["5", "/nonexistent", 
     check(f"cli usage {' '.join(argv[4:]) or 'no --select-rc'} → 1", p.returncode == 1 and "Traceback" not in p.stderr
           and "--select-rc <첫 고르기 종료 코드>" in p.stdout, (p.returncode, p.stderr[-200:]))
 chain = open(os.path.join(H, "chain", "real_multi3.sh"), encoding="utf-8").read()
-check("real_multi3 passes first select rc", '--declaration $S/crapi-declaration.out --select-rc "$SEL"' in chain
+check("real_multi3 passes first select rc", '--declaration $S/$T-declaration-api.out --select-rc "$SEL"' in chain
       and chain.index('$RR/select_candidates.py "$TASK" $V') < chain.index("$RR/declared_policy_answer.py"))
+# D2(감독 D-29): 답 대본은 대상 이름을 보지 않고, 선언 API에서 활성 선언을 읽은(종료 0) 대상에만 돈다. 선언 읽기는 회차 전(설치 준비 뒤).
+check("real_multi3 answers any target whose declaration dump rc=0",
+      '[ "$ANSWER_POLICY" = 1 ] && [ "${DECL_RC[$T]:-none}" = 0 ]' in chain and "[ $T = crapi ]; then\n    LOGIN_TXT" not in chain
+      and chain.index("$RR/declaration_dump.py") < chain.index('if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done'))
+# 확정 근거 검사: crAPI는 확정 전부, 그 밖 대상은 대본이 답한 후보의 확정만(표식 규칙이 정비 보고서 전용이라)
+check("real_multi3 checks answered confirmations of other targets",
+      '{ [ $T = crapi ] || [[ " $ANSWERED " == *" $CID "* ]]; }' in chain and "DECL_OUT=$S/$T-declaration-api.out" in chain)
 
 f = Fake({3: reopen("/w/orders/{id}")}, list_status=500)
 rc, _, _ = run(f)
@@ -232,6 +239,66 @@ check("list failed → 9", rc == 9 and not f.answers)
 f = Fake({3: reopen("/w/orders/{id}")}, verdict="insufficient")
 rc, s, _ = run(f)
 check("reselected undecidable counted apart", rc == 0 and s["reselected"] == 1 and s["confirmed_after_script_answer"] == 0, s)
+
+# declaration_dump.py(D2): 제품 선언 API에서 그 대상의 활성 선언만 값 없는 구조로 — 답 대본이 그 출력을 그대로 읽는다
+import declaration_dump as dd  # noqa: E402
+
+STORED = {"identity": {"path": "/me", "subject_id_path": "data.username"}, "owner_account_label": "acct-a-label",
+          "types": [{"type": "book", "sharing": "owner_only", "owner_only_fields": ["secret"],
+                     "create": {"path": "/books/v1", "body_template": "{\"secret\":\"marker-value-91\"}"},
+                     "read": {"path_template": "/books/v1/{id}", "data_path": ".", "owner_path": "owner", "id_query": ""}},
+                    {"type": "post", "sharing": "shared", "read": {"path_template": "/posts/{id}"}}]}
+
+
+class DeclApi:
+    def __init__(self, targets=None, state="active", decl=STORED, list_status=200, get_status=200):
+        self.targets = [{"id": 7, "origin": "https://vampi.test:9443"}, {"id": 8, "origin": "https://crapi.test:9443"}] if targets is None else targets
+        self.state, self.decl, self.list_status, self.get_status, self.calls = state, decl, list_status, get_status, []
+
+    def __call__(self, method, path, body=None, tok=None):
+        self.calls.append((method, path))
+        if path == "/api/product/targets":
+            return self.list_status, {"targets": self.targets}
+        if path.endswith("/declaration") and method == "GET":
+            return self.get_status, {"state": self.state, "declaration": self.decl if self.state != "none" else None}
+        raise AssertionError(f"모르는 호출 {method} {path}")
+
+
+api = DeclApi()
+rc, doc = dd.dump("vampi.test", call=api, tok="t")
+types = doc["structure"]["types"]
+check("dump active → 0, picks the one target by host", rc == 0 and api.calls[-1] == ("GET", "/api/product/targets/7/declaration"), (rc, api.calls))
+check("dump keeps type·sharing·read names only (no values, empty read keys dropped)",
+      types == [{"type": "book", "sharing": "owner_only", "read": {"path_template": "/books/v1/{id}", "data_path": ".", "owner_path": "owner"}},
+                {"type": "post", "sharing": "shared", "read": {"path_template": "/posts/{id}"}}]
+      and "marker-value-91" not in json.dumps(doc) and "acct-a-label" not in json.dumps(doc) and "data.username" not in json.dumps(doc), doc)
+for state in ("none", "invalid"):
+    rc, doc = dd.dump("vampi.test", call=DeclApi(state=state), tok="t")
+    check(f"dump state {state} → 3, structure null", rc == 3 and doc["structure"] is None and doc["state"] == state, (rc, doc))
+for label, api in (("no target", DeclApi(targets=[{"id": 8, "origin": "https://crapi.test:9443"}])),
+                   ("two targets", DeclApi(targets=[{"id": 7, "origin": "https://vampi.test:9443"}, {"id": 9, "origin": "http://vampi.test:5000"}])),
+                   ("list 500", DeclApi(list_status=500)), ("get 403", DeclApi(get_status=403))):
+    rc, doc = dd.dump("vampi.test", call=api, tok="t")
+    check(f"dump {label} → 9, no structure", rc == 9 and "structure" not in doc and doc.get("error"), (rc, doc))
+check("dump host must be part of origin after scheme", dd.dump("pi.test", call=DeclApi(), tok="t")[0] == 9)
+# 답 대본이 덤프 출력(마지막 줄)을 그대로 읽어 같은 판단을 하는지: 활성이면 맞는 owner_only 종류에 답하고, 무효면 답하지 않는다
+d = tempfile.mkdtemp()
+for state, want in (("active", ["book"]), ("invalid", None)):
+    rc, doc = dd.dump("vampi.test", call=DeclApi(state=state), tok="t")
+    path = os.path.join(d, f"decl-{state}.out")
+    with open(path, "w") as fh:
+        fh.write(json.dumps(doc) + "\n")
+    got = dpa.load_types(path)
+    check(f"answer script reads dump output ({state})", (got is None) if want is None else [t["type"] for t in got if t["sharing"] == "owner_only"] == want, got)
+f = Fake({3: reopen("/books/v1/{id}")})
+rc, s, _ = run(f, types=dd.dump("vampi.test", call=DeclApi(), tok="t")[1]["structure"]["types"])
+check("dump types → answers matching owner_only type", rc == 0 and s["answered_ids"] == [3] and "book" in f.answers[0][1]["note"], s)
+f = Fake({3: reopen("/posts/{id}")})
+rc, s, _ = run(f, types=dd.dump("vampi.test", call=DeclApi(), tok="t")[1]["structure"]["types"])
+check("dump types → shared type not answered", rc == 0 and not f.answers and s["by_reason"].get("declared_not_owner_only") == 1, s)
+for argv in ([], ["a", "b"], ["https://vampi.test/"]):
+    p = subprocess.run([sys.executable, "-I", "-B", os.path.join(H, "chain", "declaration_dump.py"), *argv], capture_output=True, text=True, timeout=30)
+    check(f"dump cli usage {argv} → 1", p.returncode == 1 and "Traceback" not in p.stderr and "declaration_dump.py <대상 호스트" in p.stdout, (p.returncode, p.stderr[-200:]))
 
 print("declared_policy_answer_test: " + ("전부 통과" if not FAILS else f"실패 {len(FAILS)}"))
 sys.exit(1 if FAILS else 0)

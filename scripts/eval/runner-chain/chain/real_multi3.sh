@@ -84,16 +84,16 @@ fi
 # 폴더 이름 앞머리와 run-meta.json의 purpose 칸으로 구분한다(사용자 12/8).
 PURPOSE=${CHAIN_PURPOSE:-compare}
 case "$PURPOSE" in compare|flowcheck) ;; *) echo "CHAIN_PURPOSE는 compare·flowcheck"; exit 2;; esac
-# 정책 질문 대본 답(CHAIN_ANSWER_DECLARED_POLICY=1, 결정안 unauthenticated-owner-data-decision §6): crAPI 후속 검토 뒤 선언에 있는 종류의
+# 정책 질문 대본 답(CHAIN_ANSWER_DECLARED_POLICY, 결정안 unauthenticated-owner-data-decision §6): 후속 검토 뒤 선언에 있는 종류의
 # '인증 없이 열림' 정책 질문에 선언과 같은 답(owner_only)을 넣고 그 후보를 다시 고른다(chain/declared_policy_answer.py).
-# 민준 12/10: 비교 회차는 답하지 않는다 — 흐름 확인용(flowcheck)에서만 켤 수 있다.
-ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-0}
+# 12/10 민준: 비교 회차는 답하지 않음(흐름 확인용 crAPI에서만). D2(감독 D-29, 12/11): 비교 회차에서도 켜고(기본 1), 선언이 활성인
+# 대상 전부(VAmPI·crAPI)에 쓴다. 선언 종류는 제품 선언 API에서 읽는다(chain/declaration_dump.py). 0이면 예전처럼 답하지 않는다.
+ANSWER_POLICY=${CHAIN_ANSWER_DECLARED_POLICY:-1}
 case "$ANSWER_POLICY" in 0|1) ;; *) echo "CHAIN_ANSWER_DECLARED_POLICY는 0·1"; exit 2;; esac
-[ "$ANSWER_POLICY" = 1 ] && [ "$PURPOSE" != flowcheck ] && { echo "declared_policy_answer_needs_flowcheck — 비교 회차는 정책 질문에 답하지 않는다(민준 12/10)"; exit 2; }
 mkdir -p -m 700 "$JINDO_CHAIN_OUT"
 S=$JINDO_CHAIN_OUT/$PURPOSE-$(date -u +%m%dt%H%M%S); mkdir -m 700 $S
 [ "$PURPOSE" = flowcheck ] && echo "흐름 확인용 회차 — 비교 회차 숫자에 넣지 않는다." > $S/PURPOSE.txt
-[ "$ANSWER_POLICY" = 1 ] && echo "crAPI '인증 없이 열림' 정책 질문에 러너 대본이 선언과 같은 답을 넣는다(결정안 §6) — 그 답으로 난 확정은 따로 센다(review*-crapi/declared-policy-answers.json)." >> $S/PURPOSE.txt
+[ "$ANSWER_POLICY" = 1 ] && echo "선언이 있는 대상의 '인증 없이 열림' 정책 질문에 러너 대본이 선언과 같은 답을 넣는다(결정안 §6, D2) — 그 답으로 난 확정은 따로 센다(review*-<대상>/declared-policy-answers.json)." >> $S/PURPOSE.txt
 # 결과 폴더에 빌드 커밋·기계 이름·돌린 사람·시작 전 검사(어느 방식으로 읽었는지 포함)를 남긴다.
 MFLAGS=(); [ "$ANSWER_POLICY" = 1 ] && MFLAGS=(--declared-policy-answer)
 python3 -I $G/run_meta.py $S "$SHA" "$PURPOSE" $GATES "${MFLAGS[@]}" || { echo "run_meta_failed — 시작 안 함"; exit 2; }
@@ -171,6 +171,17 @@ python3 -I $RR/crapi_coupon.py $PROJ $R/private/login.txt crapi_a > $S/crapi-cou
 python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declaration.out 2>&1; CD=$?; echo "crapi_declaration rc=$CD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("requested_form","form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/crapi-declaration.out 2>/dev/null | cut -c1-900)"
 [ $CD = 0 ] || { echo "crapi_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다. 사유는 위 attempts의 status·error·field"; exit 3; }
 }
+# D2(감독 D-29): 대본 답을 켠 회차는 대상마다 저장된 선언을 제품 선언 API에서 읽어 둔다(값 없는 구조). 활성 선언을 읽은 대상
+# (종료 0)에만 답 대본을 돌린다 — 선언이 없거나 무효인 대상(NodeGoat 등, 종료 3)과 못 읽은 대상(종료 9)은 답하지 않고 이 줄에만 남는다.
+declare -A DECL_RC=()
+if [ "$ANSWER_POLICY" = 1 ]; then
+  for T in nodegoat crapi vampi; do
+    has_target $T || continue
+    HOST=$(python3 -I -c 'import json,sys,urllib.parse;print(urllib.parse.urlsplit(json.load(open(sys.argv[1]))["target_url"]).hostname)' $I/ui-plan.$T.json)
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declaration_dump.py "$HOST" > $S/$T-declaration-api.out 2>&1; DECL_RC[$T]=$?
+    echo "declaration_dump $T rc=${DECL_RC[$T]} $(tail -1 $S/$T-declaration-api.out | cut -c1-400)"
+  done
+fi
 if [ "$SETUP_ONLY" = 1 ]; then echo "setup_only_done out=$S — 회차 안 돌림. 설치는 떠 있다(내리기: bash $I/down.sh)"; exit 0; fi
 # 12/9 민준: 비교 회차는 설치를 내리기 전에 PG·Mongo DB를 회차 폴더에 덤프한다. down.sh가 이 표시를 보고 chain/db_dump.py를 부르고,
 # 덤프가 실패하면 내리지 않는다. 흐름 확인용(flowcheck)은 덤프하지 않는다.
@@ -305,13 +316,16 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
   echo "review$N $T start $(date -u +%TZ)"
   LOGIN_TXT=$R/private/login.txt python3 -I $RR/select_candidates.py "$TASK" $V > $V/select.out 2>&1; local SEL=$?
   echo "review$N $T select_rc=$SEL $(date -u +%TZ)"; cut -c1-500 $V/select.out
-  # 결정안 §6(흐름 확인용에서 켰을 때만, crAPI만): 첫 고르기 뒤 제품이 '인증 없이 열림'으로 다시 연 정책 질문 중 선언에 있는 종류의 것에
-  # 선언과 같은 답을 넣고 그 후보를 다시 고른다. 다시 고른 검토도 아래 실행 목록에 같이 잡힌다(후보 폴더 candidate-N-answered).
+  # 결정안 §6(대본 답을 켠 회차, 활성 선언을 읽은 대상만 — D2): 첫 고르기 뒤 제품이 '인증 없이 열림'으로 다시 연 정책 질문 중 선언에
+  # 있는 종류의 것에 선언과 같은 답을 넣고 그 후보를 다시 고른다. 다시 고른 검토도 아래 실행 목록에 같이 잡힌다(후보 폴더 candidate-N-answered).
   # 첫 고르기가 0으로 안 끝났으면(--select-rc) 대본은 API를 하나도 안 부르고 9 — 아래에서 자료를 받은 뒤 select rc로 멈춘다(동찬 #1275).
-  local DA=0
-  if [ "$ANSWER_POLICY" = 1 ] && [ $T = crapi ]; then
-    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/crapi-declaration.out --select-rc "$SEL" > $V/declared-policy-answer.out 2>&1; DA=$?
-    echo "review$N declared_policy_answer rc=$DA $(date -u +%TZ) $(tail -1 $V/declared-policy-answer.out | cut -c1-500)"
+  local DA=0 ANSWERED=""
+  if [ "$ANSWER_POLICY" = 1 ] && [ "${DECL_RC[$T]:-none}" = 0 ]; then
+    LOGIN_TXT=$R/private/login.txt python3 -I $RR/declared_policy_answer.py "$TASK" $V --declaration $S/$T-declaration-api.out --select-rc "$SEL" > $V/declared-policy-answer.out 2>&1; DA=$?
+    echo "review$N declared_policy_answer $T rc=$DA $(date -u +%TZ) $(tail -1 $V/declared-policy-answer.out | cut -c1-500)"
+    ANSWERED=$(python3 -I -c 'import json,sys;print(" ".join(str(i) for i in json.load(open(sys.argv[1]))["summary"].get("answered_ids") or []))' $V/declared-policy-answers.json 2>/dev/null)
+  elif [ "$ANSWER_POLICY" = 1 ]; then
+    echo "review$N declared_policy_answer $T skipped declaration_rc=${DECL_RC[$T]:-none}"
   fi
   # 검토가 끝난 뒤에만 컨테이너에서 읽는다: 후속 작업 번호·진단 로그·Host 저널·후속 작업 판정
   local P=$PROJ-preparation-1 C=$PROJ-postgres-1 H=$PROJ-e2-host-1
@@ -331,8 +345,11 @@ review_stage() {  # review_stage <회차 번호> <대상> <원본 작업>: 후�
     echo "review$N candidate-$CID followup_task=$FTASK host_journal_rc=$HJ $(cut -c1-300 $E/verdicts.out)"
     local CONF; CONF=$(python3 -I -c 'import json,sys;print(json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])["confirmed"])' $E/verdicts.out 2>/dev/null || echo 0)
     REVIEW_CONFIRMED=$(( REVIEW_CONFIRMED + CONF ))
-    if [ $T = crapi ] && [ "$CONF" != 0 ]; then
-      python3 -I $RR/crapi_confirm_check.py $E --declaration $S/crapi-declaration.out --answered $V/declared-policy-answers.json > $E/crapi-confirm-check.json 2>&1; local CK=$?
+    # 확정 근거 검사: crAPI는 확정 전부(12/2·12/9). D2부터 다른 대상은 대본이 답한 후보의 확정만 — 그 대상의 표식 방식 확정은
+    # 이 검사의 표식 규칙(정비 보고서 전용)에 맞지 않으므로 넣지 않는다. 선언은 crAPI면 넣은 선언, 그 밖은 선언 API에서 읽은 것.
+    local DECL_OUT=$S/crapi-declaration.out; [ $T = crapi ] || DECL_OUT=$S/$T-declaration-api.out
+    if [ "$CONF" != 0 ] && { [ $T = crapi ] || [[ " $ANSWERED " == *" $CID "* ]]; }; then
+      python3 -I $RR/crapi_confirm_check.py $E --declaration $DECL_OUT --answered $V/declared-policy-answers.json > $E/crapi-confirm-check.json 2>&1; local CK=$?
       echo "crapi_confirm_check candidate-$CID rc=$CK $(cut -c1-600 $E/crapi-confirm-check.json)"
       [ $CK = 0 ] || stop_here $E "review$N:crapi_confirm_check rc=$CK"
     fi

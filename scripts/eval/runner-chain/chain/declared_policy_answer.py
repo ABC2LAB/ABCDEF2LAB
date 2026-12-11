@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""흐름 확인용 회차에서만: 선언에 있는 종류의 '인증 없이 열림' 정책 질문에 선언과 같은 답을 넣고 그 후보를 다시 고른다.
-근거: docs/unauthenticated-owner-data-decision.md §6(대본이 답해도 되는 것은 "선언에 있는 종류의 질문에, 선언과 같은 답"뿐),
-민준 12/10(비교 회차는 답하지 않음, #1232 이행점검 실물 확인은 이 답을 켠 crAPI 흐름 확인용으로 따로).
+"""선언에 있는 종류의 '인증 없이 열림' 정책 질문에 선언과 같은 답을 넣고 그 후보를 다시 고른다.
+근거: docs/unauthenticated-owner-data-decision.md §6(대본이 답해도 되는 것은 "선언에 있는 종류의 질문에, 선언과 같은 답"뿐).
+범위: 처음(12/10)에는 crAPI 흐름 확인용 회차에서만 켰다. D2(감독 D-29, 12/11)부터는 비교 회차에서도 켜고, 선언이 있는 대상 전부
+(VAmPI·crAPI)에 쓴다. 선언 없는 대상(NodeGoat)·선언에 없는 종류·기능 수준 질문에는 답하지 않는다(조건·답은 12/10 그대로).
 
 답하는 조건(전부 참일 때만, 하나라도 아니면 넣지 않고 까닭만 센다):
   1. 정책 조회 status=policy_needed · kind=object · missing에 anonymous_open_policy_needed(선언 재사용으로 돈 검토가 세션 없는
      요청에도 열려 제품이 운영자 답을 다시 묻는 경우, 계약 access-policy-confirmation §6)
   2. 관찰 메서드 GET
-  3. 관찰 틀(또는 관찰 경로)이 이 회차 선언(--declaration, crapi_declaration.py 출력 마지막 줄 structure.types)의 종류 하나에만 맞고,
+  3. 관찰 틀(또는 관찰 경로)이 이 회차 선언(--declaration, declaration_dump.py가 제품 선언 API에서 읽은 출력의 마지막 줄
+     structure.types — crapi_declaration.py 출력도 같은 꼴)의 종류 하나에만 맞고,
      그 종류의 sharing이 owner_only
 답: choice=owner_only(선언과 같은 답), note=대본이 답했다는 표시(NOTE). 선언에 없는 종류·기능 수준 질문·선언과 다른 답은 넣지 않는다.
 정답지(evaluation-gt)를 보지 않는다. 정책 메모는 모델 입력에 들어가지 않는다(정책 저널·화면·API만).
@@ -19,7 +21,7 @@
 다시 고른 검토는 process_state=completed까지 가야 한다. 시한 초과는 물론, 정책 대기(requested + missing)로 돌아와도 끝나지 않은
 것이라 9다(동찬 #1275 리뷰 — 미완료 검토를 지나 이행점검으로 넘어가지 않게).
 사용(LOGIN_TXT=로그인 파일, PRODUCT_PORT 기본 48787):
-  declared_policy_answer.py <작업> <폴더> --declaration <crapi-declaration.out> --select-rc <첫 고르기 종료 코드>
+  declared_policy_answer.py <작업> <폴더> --declaration <declaration_dump.py 출력> --select-rc <첫 고르기 종료 코드>
 종료: 0 끝(답할 것이 없어도) · 9 이상(첫 고르기 실패, 목록·정책 조회 실패, 답 저장 거절, 다시 고르기 거절·미완료·시한 초과)"""
 import json
 import os
@@ -33,7 +35,7 @@ from select_candidates import TERMINAL as TERMINAL_STATES, candidate_ids, wait
 ANSWER_CAP = int(os.environ.get("DECLARED_POLICY_ANSWER_CAP", "3"))
 REOPEN = "anonymous_open_policy_needed"
 NOTE = ("러너 대본 답(결정안 unauthenticated-owner-data-decision §6): 선언 종류 {type}의 선언과 같은 답 owner_only. "
-        "사람이 이 경로를 따져 답한 것이 아니다(흐름 확인용 회차).")
+        "사람이 이 경로를 따져 답한 것이 아니다(평가 회차 러너 대본).")
 PLACEHOLDER = re.compile(r"\{[^{}/]+\}")
 
 
