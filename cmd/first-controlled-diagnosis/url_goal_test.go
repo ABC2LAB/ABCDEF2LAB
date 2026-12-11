@@ -328,6 +328,12 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					t.Fatalf("IDOR goal does not state the recorded-proof condition: %q", g.Text)
 				}
 				// E② 값 주인 규칙(직접 가입 계정 = 세션 없음, 앞서 URL에 넣은 값)을 목표에도 알린다(12/9 NodeGoat 거절 10번).
+				// 세션 없는 대조(D9, 2026-12-11): 짝의 URL이 세션 없이 막혀야 받는다는 조건을 값 주인 규칙 앞에 둔다.
+				if g.VulnClass == agent.GoalClassIDOR && (!strings.Contains(g.Text, goalIDORSessionlessProof+" "+goalIDORValueRules) || strings.Contains(common, goalIDORSessionlessProof) ||
+					!strings.Contains(goalIDORSessionlessProof, "refused with no session (401, 403, a redirect, or 404 while the account got 200)") ||
+					!strings.Contains(goalIDORSessionlessProof, "a 2xx with no session means the object is public")) {
+					t.Fatalf("IDOR goal does not state the session-less contrast: %q", g.Text)
+				}
 				if g.VulnClass == agent.GoalClassIDOR && (!strings.HasSuffix(g.Text, goalIDORValueRules) ||
 					!strings.Contains(goalIDORValueRules, "has no registered account reference") ||
 					!strings.Contains(goalIDORValueRules, "never count as evidence, even if a registered account sees them later") ||
@@ -357,6 +363,12 @@ func TestURLDiagnosisGoalSpecsCarryTaskGoalConditions(t *testing.T) {
 					// (12/10 NodeGoat 3차). 접근통제 목표 끝에만 붙고 원본(B)과 같은 작업 목표 문장에는 없다.
 					if !strings.HasSuffix(g.Text, " "+goalAccessControlRoleJudgement) || strings.Contains(common, goalAccessControlRoleJudgement) {
 						t.Fatalf("access control goal role judgement: %q", g.Text)
+					}
+					// prove_goal은 이 목표를 admin 아닌 시험 계정 세션과 세션 없는(막힌) 요청이 같은 URL에 있을 때만 받는다(server
+					// goalEvidence, D9 2026-12-11). 목표 문장도 그 조건을 말하고, 작업 목표 문장(원본(B)과 같은 본문)에는 없다.
+					if !strings.Contains(g.Text, " "+goalAccessControlRecordedProof+" "+goalAccessControlRoleJudgement) || strings.Contains(common, goalAccessControlRecordedProof) ||
+						!strings.Contains(goalAccessControlRecordedProof, "non-admin test session") || !strings.Contains(goalAccessControlRecordedProof, "refused with no session") {
+						t.Fatalf("access control goal recorded proof: %q", g.Text)
 					}
 					for _, want := range []string{
 						"Matching responses from test accounts with the same role do not show that a function is meant for that role",
@@ -454,4 +466,22 @@ func TestDeclaredObjectReadPaths(t *testing.T) {
 	if got := urlDeclaredObjectPaths(l); got != nil {
 		t.Fatalf("만료된 대상의 선언 틀 = %v", got)
 	}
+}
+
+// 인가 목표 문장은 준비 서버 상한(server.MaxFirstDiagnosisGoalTextBytes) 안이어야 한다(넘으면 실행이 거절된다). 접근통제 목표는
+// 계정 라벨을 싣지 않아 라벨과 무관하고, IDOR 목표는 라벨을 싣는다. D9(2026-12-11)로 두 목표에 기록 근거 문장이 붙어 길어졌으니,
+// 라벨 최대 길이(32자) 계정 넷까지 상한 안인지 고정한다. 그보다 많은 긴 라벨은 D9 전에도 상한을 넘을 수 있었다.
+func TestAuthorizationGoalTextsWithinPreparationLimit(t *testing.T) {
+	labels := []string{strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)}
+	seen := map[string]int{}
+	for _, g := range urlDiagnosisGoalSpecs(labels) {
+		seen[g.VulnClass] = len(g.Text)
+		if len(g.Text) > server.MaxFirstDiagnosisGoalTextBytes {
+			t.Errorf("%q goal is %d bytes, over the preparation limit %d", g.VulnClass, len(g.Text), server.MaxFirstDiagnosisGoalTextBytes)
+		}
+	}
+	if seen[agent.GoalClassIDOR] == 0 || seen[agent.GoalClassAccessControl] == 0 {
+		t.Fatalf("authorization goals missing: %v", seen)
+	}
+	t.Logf("goal bytes: %v", seen)
 }

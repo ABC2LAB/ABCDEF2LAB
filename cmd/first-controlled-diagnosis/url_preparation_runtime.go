@@ -1661,7 +1661,17 @@ const goalAccessControlRoleJudgement = "Matching responses from test accounts wi
 // 끝의 두 규칙은 E② 값 주인 판정을 그대로 옮긴 것이다(docs/contracts/idor-goal-evidence.md §1). 12/9 흐름 확인 체인 NodeGoat에서
 // 모델이 몰라 증명이 막혔다: 직접 가입한 계정을 값 주인으로 댐(그 세션은 세션 없는 요청으로 기록), 다른 계정 링크를 보기 전에
 // ID를 넣어 본 값을 그 계정으로 다시 씀. 요청 계정은 그 값을 처음 실은 URL에서만 센다(e2proxy requestedElsewhere: 첫 URL 기억만 둠). 거절 10번 뒤 '검증 요건이 구조적으로 불가능'이라 판단하고 24분 의도 0개였다.
-const goalIDORRecordedProof = "Proof of this goal is accepted only when this run's request records show a cross-account object request: one test account requested a URL carrying an object ID or name that first appeared in another test account's traffic (its request body or a response it received), and that other account requested the same URL too. Pages without an object ID (dashboard, profile, lists) do not count. " + goalIDORValueRules
+// 세션 없는 대조 문장(D9, 2026-12-11)은 server goalEvidence의 막힘 판정(sessionlessOutcome.refused)과 같은 규칙이다. 12/11 gemma4 VAmPI
+// 흐름 확인에서 공개일 가능성이 높은 사용자 조회 짝으로 IDOR 목표가 met이 됐다.
+const goalIDORRecordedProof = "Proof of this goal is accepted only when this run's request records show a cross-account object request: one test account requested a URL carrying an object ID or name that first appeared in another test account's traffic (its request body or a response it received), and that other account requested the same URL too. Pages without an object ID (dashboard, profile, lists) do not count. " + goalIDORSessionlessProof + " " + goalIDORValueRules
+
+// goalIDORSessionlessProof는 IDOR 목표의 세션 없는 대조 조건이다(위 주석).
+const goalIDORSessionlessProof = "That URL must also be refused with no session (401, 403, a redirect, or 404 while the account got 200); a 2xx with no session means the object is public."
+
+// goalAccessControlRecordedProof는 접근통제 목표의 닫는 조건을 프로그램 검사(server goalEvidence, D9 2026-12-11)와 맞춘다: 같은 URL을
+// admin이 아닌 시험 계정 세션과 세션 없이 보내 세션 없는 쪽이 막혀야 받는다. 목표 문장이 상한(MaxFirstDiagnosisGoalTextBytes)에
+// 가까워 짧게 두고, 자세한 막힘 규칙은 거절 문장이 알린다. 12/11 같은 회차에서 세션 있음·없음이 같은 200인 공개 조회로 met이 됐다.
+const goalAccessControlRecordedProof = "Proof is accepted only when one URL was sent with a non-admin test session and was refused with no session."
 
 // goalIDORValueRules는 IDOR 목표 문장과 prove_goal 거절 문장이 같이 알리는 값 주인 규칙이다(위 주석).
 const goalIDORValueRules = "Only registered test accounts count: a session issued to an account signed up during the run has no registered account reference. Values first seen in responses to the session of an account signed up during the run never count as evidence, even if a registered account sees them later. A value counts for a requesting account only on its first exact request (method and URL) using that value, or repeats of that request, and only if the first request followed the value's appearance in another registered account's traffic. An ID tried earlier, for example by guessing it, cannot count as proof for that account later; probing other IDs is still useful for finding candidates."
@@ -1686,7 +1696,7 @@ func urlDiagnosisGoalSpecs(accountLabels []string) []agent.GoalSpec {
 	}
 	if len(accountLabels) >= goalAccessControlMinAccounts {
 		goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassAccessControl,
-			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role") + " " + goalAccessControlRoleJudgement})
+			Text: "Test " + goalAccessControlDefinition + ". " + goalTestedOnlyWhen + ": " + goalAccessControlTested + ". " + goalPublicReadNotTested + " " + goalMetWithoutFinding + " " + goalAuthzNotApplicable("is a function meant for a role other than the test accounts' role") + " " + goalAccessControlRecordedProof + " " + goalAccessControlRoleJudgement})
 	}
 	goals = append(goals, agent.GoalSpec{VulnClass: agent.GoalClassOtherTypes,
 		Text: "Test other " + goalOtherTypes + ", and back each potential vulnerability with actual request evidence. Endpoint discovery and mapping are a means, not the objective: this goal is met only when the discovered attack surface has been tested for these vulnerability types, not when it has been mapped. " + goalOtherTypesCoverage + " " + goalMetWithoutFinding})

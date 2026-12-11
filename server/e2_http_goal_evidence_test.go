@@ -11,9 +11,16 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 )
 
-// goalEvidenceObs는 E② 관찰 하나다. url은 실제 URL 대신 쓰는 digest 자리, owners는 E②가 실은 URL 값의 다른 계정 판이다.
+// goalEvidenceObs는 E② 관찰 하나다. url은 실제 URL 대신 쓰는 digest 자리, owners는 E②가 실은 URL 값의 다른 계정 판이다. 시도
+// 판(AttemptRef)은 칸 값으로 만든다: 실제 관찰은 시도마다 다르고, CrossAccountObjectRequests는 같은 호출·시도·경로의 짝을 하나로 센다.
 func goalEvidenceObs(method, url, account string, owners ...string) e2proxy.HTTPObservation {
-	return e2proxy.HTTPObservation{Method: method, RequestURLDigest: url, RequestAccountRef: account, URLValueAccountRefs: owners, ForwardAttempted: true, ResponseComplete: true, StatusCode: http.StatusOK}
+	return e2proxy.HTTPObservation{Method: method, RequestURLDigest: url, RequestAccountRef: account, URLValueAccountRefs: owners, ForwardAttempted: true, ResponseComplete: true, StatusCode: http.StatusOK,
+		AttemptRef: strings.Join(append([]string{method, url, account}, owners...), "|")}
+}
+
+// goalEvidenceAnon은 세션 없이 보낸 요청 관찰이다(인증 헤더 없음·계정 판 없음).
+func goalEvidenceAnon(method, url string, status int) e2proxy.HTTPObservation {
+	return e2proxy.HTTPObservation{Method: method, RequestURLDigest: url, RequestAuthContext: "none", ForwardAttempted: true, ResponseComplete: true, StatusCode: status}
 }
 
 func goalEvidenceResults(calls ...[]e2proxy.HTTPObservation) []e2runner.TrustedResult {
@@ -78,40 +85,101 @@ func TestIDORCrossAccountRequests(t *testing.T) {
 	}
 }
 
-// 런타임 연결: 진단 Planner 문맥의 근거 확인은 이 task의 Worker 신뢰 결과만 읽고, IDOR가 아닌 목표는 묻지 않으며, 기록을
-// 잃은 실행·다른 task는 거절한다. 계획 준비가 싣는 문맥에도 같은 함수가 실린다.
+// 런타임 연결: 진단 Planner 문맥의 근거 확인은 이 task의 Worker 신뢰 결과만 읽고, IDOR·접근통제가 아닌 목표는 묻지 않으며,
+// 기록을 잃은 실행·다른 task는 거절한다. 계획 준비가 싣는 문맥에도 같은 함수가 실린다.
 func TestE2HTTPRuntimeGoalEvidence(t *testing.T) {
-	runtime, task := e2HTTPRuntimeFixture(t, nil)
+	runtime, task := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) {
+		o.Accounts = []E2HTTPPlannerAccountBinding{{Label: "tester-a", Role: "member", Ref: "acct-a"}, {Label: "tester-b", Role: "member", Ref: "acct-b"}}
+	})
 	if err := runtime.AdmitTask(context.Background(), task); err != nil {
 		t.Fatal(err)
 	}
 	check := runtime.goalEvidence(task.ID)
-	if got := check("Broken Access Control"); got != "" {
-		t.Fatalf("IDOR가 아닌 목표를 거절함: %s", got)
+	for _, class := range []string{agent.GoalClassOtherTypes, agent.GoalClassSessionConfig, ""} {
+		if got := check(class); got != "" {
+			t.Fatalf("인가 목표가 아닌 %q를 거절함: %s", class, got)
+		}
 	}
-	if got := check(agent.GoalClassIDOR); got == "" {
-		t.Fatal("기록 없이 IDOR 목표를 받음")
+	if got := check(agent.GoalClassIDOR); got != e2HTTPIDORGoalNoCrossAccount {
+		t.Fatalf("기록 없이 IDOR 목표를 받음: %q", got)
 	}
-	runtime.task.mu.Lock()
-	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-b")})
-	runtime.task.mu.Unlock()
+	if got := check(agent.GoalClassAccessControl); got != e2HTTPAccessControlGoalNoContrast {
+		t.Fatalf("기록 없이 접근통제 목표를 받음: %q", got)
+	}
+	add := func(obs ...e2proxy.HTTPObservation) {
+		runtime.task.mu.Lock()
+		runtime.task.results = append(runtime.task.results, goalEvidenceResults(obs)...)
+		runtime.task.mu.Unlock()
+	}
+	add(goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-a"), goalEvidenceObs("GET", "url-dashboard", "acct-b"))
 	if got := check(agent.GoalClassIDOR); got != e2HTTPIDORGoalNoCrossAccount {
 		t.Fatalf("객체 값 없는 두 계정 기록으로 IDOR 목표를 받음: %q", got)
 	}
-	runtime.task.mu.Lock()
-	runtime.task.results = append(runtime.task.results, goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a")})...)
-	runtime.task.mu.Unlock()
+	add(goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a"))
+	if got := check(agent.GoalClassIDOR); got != e2HTTPIDORGoalNoSessionless {
+		t.Fatalf("세션 없는 대조 없이 IDOR 목표를 받음: %q", got)
+	}
+	// 12/11 gemma4 VAmPI 모양: 세션 없는 조회도 같은 200(공개) — 접근통제·IDOR 둘 다 근거가 아니다.
+	add(goalEvidenceAnon("GET", "url-book-a", http.StatusOK))
+	if got := check(agent.GoalClassIDOR); got != e2HTTPIDORGoalNoSessionless {
+		t.Fatalf("세션 없이 열리는 객체로 IDOR 목표를 받음: %q", got)
+	}
+	if got := check(agent.GoalClassAccessControl); got != e2HTTPAccessControlGoalNoContrast {
+		t.Fatalf("세션 없이 열리는 조회로 접근통제 목표를 받음: %q", got)
+	}
+	add(goalEvidenceObs("GET", "url-book-b", "acct-a", "acct-b"), goalEvidenceObs("GET", "url-book-b", "acct-b"), goalEvidenceAnon("GET", "url-book-b", http.StatusUnauthorized))
 	if got := check(agent.GoalClassIDOR); got != "" {
-		t.Fatalf("교차 계정 기록이 있는데 거절함: %s", got)
+		t.Fatalf("교차 계정 짝과 세션 없는 막힘이 있는데 IDOR 목표를 거절함: %s", got)
+	}
+	if got := check(agent.GoalClassAccessControl); got != "" {
+		t.Fatalf("회원 세션 200과 세션 없는 401이 있는데 접근통제 목표를 거절함: %s", got)
 	}
 	if got := runtime.goalEvidence("8")(agent.GoalClassIDOR); got != agent.E2HTTPIDORGoalRecordsUnavailable {
 		t.Fatalf("다른 task 기록으로 받음: %q", got)
+	}
+	if got := runtime.goalEvidence("8")(agent.GoalClassAccessControl); got != agent.E2HTTPAccessControlGoalRecordsUnavailable {
+		t.Fatalf("다른 task 기록으로 접근통제 목표를 받음: %q", got)
 	}
 	runtime.task.mu.Lock()
 	runtime.task.resultsFailed = true
 	runtime.task.mu.Unlock()
 	if got := check(agent.GoalClassIDOR); got != agent.E2HTTPIDORGoalRecordsUnavailable {
 		t.Fatalf("기록을 잃은 실행에서 받음: %q", got)
+	}
+	if got := check(agent.GoalClassAccessControl); got != agent.E2HTTPAccessControlGoalRecordsUnavailable {
+		t.Fatalf("기록을 잃은 실행에서 접근통제 목표를 받음: %q", got)
+	}
+}
+
+// 접근통제 목표의 세션 쪽은 admin이 아닌 결속 계정만 센다(진술 없음은 admin이 아님으로 본다). 결속 계정이 없거나 모두
+// admin이면 늘 거절한다.
+func TestE2HTTPRuntimeAccessControlAccountRoles(t *testing.T) {
+	contrast := []e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-users", "acct-a"), goalEvidenceAnon("GET", "url-users", http.StatusUnauthorized)}
+	for _, tc := range []struct {
+		name     string
+		accounts []E2HTTPPlannerAccountBinding
+		want     string
+	}{
+		{"member", []E2HTTPPlannerAccountBinding{{Label: "tester-a", Role: "member", Ref: "acct-a"}}, ""},
+		{"role not stated", []E2HTTPPlannerAccountBinding{{Label: "tester-a", Ref: "acct-a"}}, ""},
+		{"role reconfirm required", []E2HTTPPlannerAccountBinding{{Label: "tester-a", RoleReconfirmRequired: true, Ref: "acct-a"}}, ""},
+		{"admin", []E2HTTPPlannerAccountBinding{{Label: "tester-a", Role: "admin", Ref: "acct-a"}}, e2HTTPAccessControlGoalNoContrast},
+		{"member is another account", []E2HTTPPlannerAccountBinding{{Label: "tester-a", Role: "admin", Ref: "acct-a"}, {Label: "tester-b", Role: "member", Ref: "acct-b"}}, e2HTTPAccessControlGoalNoContrast},
+		{"account without ref", []E2HTTPPlannerAccountBinding{{Label: "tester-a", Role: "member"}}, e2HTTPAccessControlGoalNoContrast},
+		{"no accounts", nil, e2HTTPAccessControlGoalNoContrast},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, task := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) { o.Accounts = tc.accounts })
+			if err := runtime.AdmitTask(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
+			runtime.task.mu.Lock()
+			runtime.task.results = goalEvidenceResults(contrast)
+			runtime.task.mu.Unlock()
+			if got := runtime.goalEvidence(task.ID)(agent.GoalClassAccessControl); got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -123,7 +191,7 @@ func TestE2HTTPPreparePlanningCarriesGoalEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.task.mu.Lock()
-	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a")})
+	runtime.task.results = goalEvidenceResults([]e2proxy.HTTPObservation{goalEvidenceObs("GET", "url-book-a", "acct-a"), goalEvidenceObs("GET", "url-book-a", "acct-b", "acct-a"), goalEvidenceAnon("GET", "url-book-a", http.StatusForbidden)})
 	runtime.task.mu.Unlock()
 	planning, err := runtime.PreparePlanning(context.Background(), task)
 	if err != nil {
@@ -135,6 +203,12 @@ func TestE2HTTPPreparePlanningCarriesGoalEvidence(t *testing.T) {
 	}
 	if agent.E2HTTPGoalEvidenceFrom(context.Background()) != nil {
 		t.Fatal("진단 Planner가 아닌 문맥에도 근거 확인이 실림")
+	}
+	if got := agent.E2HTTPGoalEvidenceFrom(agent.WithE2HTTPPlanning(context.Background()))(agent.GoalClassAccessControl); got != agent.E2HTTPAccessControlGoalRecordsUnavailable {
+		t.Fatalf("확인 함수 없는 진단 Planner 문맥이 접근통제 목표를 받음: %q", got)
+	}
+	if got := agent.E2HTTPGoalEvidenceFrom(agent.WithE2HTTPPlanning(context.Background()))(agent.GoalClassOtherTypes); got != "" {
+		t.Fatalf("확인 함수 없는 진단 Planner 문맥이 인가 목표가 아닌 목표를 거절함: %q", got)
 	}
 	if got := agent.E2HTTPGoalEvidenceFrom(agent.WithE2HTTPPlanning(context.Background()))(agent.GoalClassIDOR); got != agent.E2HTTPIDORGoalRecordsUnavailable {
 		t.Fatalf("확인 함수 없는 진단 Planner 문맥이 IDOR를 받음: %q", got)
