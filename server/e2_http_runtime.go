@@ -817,9 +817,10 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	// 마감 검사에서 계획 성공처럼 보인다(#964 윤재상 리뷰). 계획 결과 기록 때 지우지 않는 것은, 시간 상한 마감 때 함께 취소된
 	// 다른 계획이 실패로 기록되며 표시를 지워 원래 결함(범위 대기 회차의 failed)으로 돌아가지 않게 하려는 것이다.
 	r.planTimeBudget.Delete(task.ID)
+	// 남은 요청 수는 계획 문맥에서 읽는다(작업 84, Planner 상황 입력의 회차 예산 안내).
+	ctx = agent.WithE2HTTPRequestsLeft(ctx, e2HTTPRequestsLeft(t))
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
 	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
-	planning = agent.WithE2HTTPRequestsLeft(planning, e2HTTPRequestsLeft(t))
 	return agent.WithE2HTTPPlannerAccounts(r.planningRecords(planning, task.ID), r.plannerAccountsLocked(t, accountAuth)), nil
 }
 
