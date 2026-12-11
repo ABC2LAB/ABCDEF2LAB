@@ -586,9 +586,8 @@ describe("서버 방식 확인 (catalog)", () => {
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
     expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
-    expect(box).toHaveTextContent(
-      "계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다",
-    );
+    // 검증 전용 안내 문장은 새 점검에서 뺐다(사용자 12/11 — 시험 계정 화면에만)
+    expect(box).not.toHaveTextContent("검증 전용으로 설정해");
     expect(box).not.toHaveTextContent("진행 중인 선택 검증의 로그인");
     const accounts = screen.getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/);
     expect(accounts).toHaveLength(6);

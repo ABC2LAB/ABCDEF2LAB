@@ -355,12 +355,16 @@ export function QuickTestAccount({
     !!a?.roleReconfirmRequired || (!!a?.role && a.role !== x.role);
   const foot = (
     <>
-      <p className={s.help}>
-        계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
-        {adminAccount
-          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
-          : null}
-      </p>
+      {/* 새 점검 로그인 칸에서는 검증 전용 안내 문장을 두지 않는다(사용자 12/11 '그냥 지우면?'). 저장 때 C를 검증 전용으로 두는
+          동작과 [계정 C 검증 전용 해제] 버튼은 그대로다. 시험 계정 화면은 그대로 보인다 */}
+      {compact ? null : (
+        <p className={s.help}>
+          계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
+          {adminAccount
+            ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
+            : null}
+        </p>
+      )}
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
         {busy ? "저장하는 중…" : "저장"}
