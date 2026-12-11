@@ -528,6 +528,95 @@ func ValidateResponse(r Request, response Response) error {
 var rawType = reflect.TypeFor[json.RawMessage]()
 var timeType = reflect.TypeFor[time.Time]()
 
+// closedFields는 encoding/json의 익명 구조체 탐색·이름 충돌 규칙으로 닫힌 칸 목록을 만든다.
+// LogEntry.Event처럼 태그 이름 없는 구조체를 품으면 그 칸이 바깥 JSON 객체에 나타난다.
+func closedFields(t reflect.Type) map[string]reflect.Type {
+	type candidate struct {
+		typ       reflect.Type
+		depth     int
+		tagged    bool
+		ambiguous bool
+	}
+	type node struct {
+		typ  reflect.Type
+		path []reflect.Type
+	}
+	chosen := map[string]candidate{}
+	level := []node{{typ: t, path: []reflect.Type{t}}}
+	for depth := 0; len(level) > 0; depth++ {
+		var next []node
+		for _, n := range level {
+			for i := 0; i < n.typ.NumField(); i++ {
+				f := n.typ.Field(i)
+				inner := f.Type
+				if f.Anonymous && inner.Kind() == reflect.Pointer {
+					inner = inner.Elem()
+				}
+				if !f.IsExported() && (!f.Anonymous || inner.Kind() != reflect.Struct) {
+					continue
+				}
+				tag := f.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name := strings.Split(tag, ",")[0]
+				if !validJSONFieldName(name) {
+					name = ""
+				}
+				if name == "" && f.Anonymous && inner.Kind() == reflect.Struct {
+					cycle := false
+					for _, ancestor := range n.path {
+						if ancestor == inner {
+							cycle = true
+							break
+						}
+					}
+					if !cycle {
+						path := append(append([]reflect.Type(nil), n.path...), inner)
+						next = append(next, node{typ: inner, path: path})
+					}
+					continue
+				}
+				tagged := name != ""
+				if !tagged {
+					name = f.Name
+				}
+				old, exists := chosen[name]
+				switch {
+				case !exists || depth < old.depth || depth == old.depth && tagged && !old.tagged:
+					chosen[name] = candidate{typ: f.Type, depth: depth, tagged: tagged}
+				case depth == old.depth && tagged == old.tagged:
+					old.ambiguous = true
+					chosen[name] = old
+				}
+			}
+		}
+		level = next
+	}
+	fields := make(map[string]reflect.Type, len(chosen))
+	for name, field := range chosen {
+		if !field.ambiguous {
+			fields[name] = field.typ
+		}
+	}
+	return fields
+}
+
+func validJSONFieldName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, c := range name {
+		if strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) {
+			continue
+		}
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			return false
+		}
+	}
+	return true
+}
+
 func strictDecode(raw []byte, dst any) error {
 	if len(raw) == 0 || !utf8.Valid(raw) || !closedShape(raw, reflect.TypeOf(dst).Elem()) {
 		return ErrProtocol
@@ -562,17 +651,7 @@ func closedShape(raw []byte, t reflect.Type) bool {
 		if e != nil || token != json.Delim('{') {
 			return false
 		}
-		fields := map[string]reflect.Type{}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			name := strings.Split(f.Tag.Get("json"), ",")[0]
-			if name == "" {
-				name = f.Name
-			}
-			if name != "-" {
-				fields[name] = f.Type
-			}
-		}
+		fields := closedFields(t)
 		seen := map[string]bool{}
 		for d.More() {
 			token, e = d.Token()
