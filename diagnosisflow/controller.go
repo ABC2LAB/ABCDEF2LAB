@@ -118,6 +118,8 @@ var (
 	adminFunctionWords = []string{"admin", "admins", "administrator", "administrators", "administration", "superuser", "superusers",
 		"role", "roles", "permission", "permissions", "privilege", "privileges", "grant", "grants", "revoke", "promote", "demote",
 		"impersonate", "impersonation"}
+	// 등록 계정 로그인은 관리 경로라도 허용하되, 끝 조각이 로그인 기능을 가리킬 때만 예외로 둔다.
+	loginEndpointWords = []string{"login", "signin", "auth", "session", "token"}
 )
 
 // riskTokens는 경로 조각·query 이름·값을 영문자·숫자 단어로 나눈다. camelCase 경계와 글자·숫자 경계(reset2fa)도 나눈다.
@@ -252,6 +254,21 @@ func adminFunctionWrite(method string, paths ...string) bool {
 			if anyToken(segment, adminFunctionWords) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// registeredLoginEndpoint는 등록 자격을 본문에 실은 요청이 실제 로그인 경로를 부르는지다. 로그인 분류기는 본문만
+// 보므로, 관리 기능 경로에 등록 자격을 함께 싣는 것으로 쓰기 차단을 우회하지 못하게 끝 조각을 따로 본다.
+func registeredLoginEndpoint(paths ...string) bool {
+	for _, path := range paths {
+		path = strings.TrimRight(path, "/")
+		last := path[strings.LastIndexByte(path, '/')+1:]
+		tokens := riskTokens(last)
+		if len(tokens) == 1 && has(loginEndpointWords, tokens[0]) ||
+			len(tokens) == 2 && has(loginEndpointWords, tokens[0]+tokens[1]) {
+			return true
 		}
 	}
 	return false
@@ -970,8 +987,10 @@ func (c *Controller) Before(ctx context.Context, v e2proxy.RequestView) error {
 		return e2proxy.DenyWith(e2proxy.DenialWriteNotApproved, ErrDenied)
 	}
 	// 관리·권한 기능의 상태 변경은 쓰기 승인이 있어도 어느 계정으로도 보내지 않는다(민준 D8 2026-12-11). 운영자가 비변경을 확인한
-	// 경로(attested_read)와 등록 계정 로그인은 뺀다.
-	if change != "attested_read" && !v.RegisteredLogin && adminFunctionWrite(normalizedMethod(v.Method), path, decoded) {
+	// 경로(attested_read)와 로그인 경로에서의 등록 계정 로그인은 뺀다. 본문만 보고 분류한 로그인은 관리 기능 쓰기를
+	// 우회하지 못한다.
+	if change != "attested_read" && adminFunctionWrite(normalizedMethod(v.Method), path, decoded) &&
+		!(v.RegisteredLogin && registeredLoginEndpoint(path, decoded)) {
 		return e2proxy.DenyWith(e2proxy.DenialWriteAdminFunction, ErrDenied)
 	}
 	return nil

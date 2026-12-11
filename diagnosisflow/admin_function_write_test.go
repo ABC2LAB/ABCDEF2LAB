@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/loginattempt"
 )
 
 // 관리·권한 기능 경로의 쓰기는 되돌릴 수 있는 쓰기 승인이 있어도 어느 계정으로도 보내지 않는다(docs/contracts/session-origin-writes.md).
@@ -35,6 +36,10 @@ func TestBeforeRefusesAdminFunctionWrites(t *testing.T) {
 		{view("POST", "/read/admin/login", false), true},
 		{view("post", "/read/admin/users", false), true},
 		{view("POST", "/read/admin/login", true), false},
+		{view("POST", "/read/admin/auth", true), false},
+		{view("POST", "/read/admin/users/promote", true), true},
+		{view("POST", "/read/admin/login/roles", true), true},
+		{view("POST", "/read/admin/promote-login", true), true},
 		{view("GET", "/read/admin/users", false), false},
 		{view("HEAD", "/read/roles", false), false},
 		{view("POST", "/read/administrative-notes", false), false},
@@ -49,6 +54,26 @@ func TestBeforeRefusesAdminFunctionWrites(t *testing.T) {
 		}
 		if !errors.Is(err, ErrDenied) || e2proxy.DenialOf(err) != e2proxy.DenialWriteAdminFunction {
 			t.Errorf("%s %s: err=%v 세부 사유 %q", tc.view.Method, tc.view.URL, err, e2proxy.DenialOf(err))
+		}
+	}
+}
+
+// 로그인 분류기는 본문만 보므로 등록 아이디·비밀번호를 관리 기능 본문에 섞어도 송신을 허용하지 않는다.
+func TestRegisteredLoginBodyCannotBypassAdminFunctionWrite(t *testing.T) {
+	c := diagnosingFlow(t)
+	accounts := []loginattempt.Account{{Label: "tester-a", Username: "alice", Password: "pass-a-1234"}}
+	for _, body := range []string{
+		`{"username":"alice","password":"pass-a-1234","role":"admin"}`,
+		`{"user":"alice","password":"pass-a-1234","new_role":"admin","target_user":"bob"}`,
+	} {
+		candidate, ok := loginattempt.Classify("POST", "application/json", []byte(body), accounts, nil)
+		if !ok || !candidate.Pair {
+			t.Fatal("재현 본문을 등록 계정 로그인으로 분류하지 않음")
+		}
+		view := e2proxy.RequestView{Method: "POST", URL: "https://owned.test/read/admin/users/promote", BodyPresent: true,
+			BodyBytes: len(body), RegisteredLogin: candidate.Pair}
+		if denial := e2proxy.DenialOf(c.Before(t.Context(), view)); denial != e2proxy.DenialWriteAdminFunction {
+			t.Fatalf("관리 기능 쓰기가 등록 자격 본문으로 우회됨: %q", denial)
 		}
 	}
 }

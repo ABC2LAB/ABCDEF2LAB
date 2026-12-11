@@ -32,7 +32,9 @@
 ## 3. 관리·권한 기능 쓰기(진단 흐름 경계)
 
 - 진단 단계에서 쓰기 승인 검사를 통과한 쓰기 메서드 요청의 경로 조각(적힌 경로와 풀린 경로)에 관리·권한 단어가 단어 단위로 있으면 `write_admin_function`. 단어: admin·admins·administrator·administrators·administration·superuser·superusers·role·roles·permission·permissions·privilege·privileges·grant·grants·revoke·promote·demote·impersonate·impersonation. 위험 단어와 같은 단어 나누기(camelCase·구분자, 이웃 두 단어 붙임)를 쓴다.
-- 운영자가 비변경을 확인한 끝점(`attested_read`)과 등록 계정 로그인(`RequestView.RegisteredLogin`)은 뺀다. 관리자 로그인 화면 경로에 admin이 흔하기 때문이다.
+- 운영자가 비변경을 확인한 끝점(`attested_read`)은 뺀다. 등록 계정 로그인(`RequestView.RegisteredLogin`)은 경로의 마지막 조각이
+  login·signin·auth·session·token 자체(또는 sign-in처럼 나눈 표기)일 때만 뺀다. 관리자 로그인 화면 경로에 admin이 흔하지만,
+  등록 아이디·비밀번호를 관리 기능 본문에 같이 넣는 것으로 차단을 우회하지 못하게 한다.
 - 쓰기 승인이 없으면 지금처럼 `write_not_approved`가 먼저다.
 - 확정 단계 학습 로그인이 같이 쓰는 위험 요청 검사(`RiskyRequest`)에는 넣지 않는다. 관리자 계정 학습 로그인(`/admin/login`)을 막게 된다.
 - 관리 기능을 읽는 GET·HEAD는 기능 권한 비교(BFLA)의 진단 범위라 막지 않는다.
@@ -45,7 +47,11 @@
 
 ## 5. 남는 한계
 
+- 등록 계정이 없는 제품 회차는 `preserve` 헤더 모드다. 이 모드의 E②는 송신 경계의 세션 출처 훅보다 먼저
+  호출자가 실은 `Cookie`·`Authorization`을 `unsupported`로 거절한다(`e2proxy.callerCredentialsAllowed`). 로그인
+  판정기가 붙어도 그 세션으로 모델 쓰기나 읽기를 보내지 못하므로, 이 회차에는 2-1의 쿠키 출처 훅이 필요하지 않다.
 - 판정기가 모르는 경로로 얻은 쿠키 세션(로그인 응답이 아닌 다른 응답 본문에서 찾은 세션 값을 모델이 Cookie로 실음)은 쿠키만으로는 세션 없는 방문자 쿠키와 가를 수 없어 막지 않는다. 같은 값을 Authorization이나 대상 자격 헤더로 실으면 2-3으로 막힌다.
 - 등록 계정 세션이라도 판정기·저장소가 모르는 값(대상이 갱신 API로 새로 준 토큰, HTTP Basic 자격)을 Authorization에 실은 쓰기는 2-3으로 막힌다. 로그인 응답이 준 세션으로 다시 보내면 된다.
-- 등록 계정 아이디·등록 비밀번호를 그대로 실은 본문은 로그인으로 보고 빼므로, 그런 본문으로 다른 기능을 부르는 쓰기는 이 검사를 지난다(위험 단어·탈퇴 단어 검사는 그대로 받는다).
+- 등록 계정 아이디·등록 비밀번호를 그대로 실은 본문은 세션 출처 검사에서 로그인으로 보고 뺀다. 관리 기능 쓰기 검사는
+  §3의 로그인 경로가 아닌 곳에서 그대로 받는다. 관리 단어가 없는 다른 기능은 위험 단어·탈퇴 단어 검사를 받는다.
 - 관리 기능 경로는 단어로만 가린다. 관리 단어가 없는 관리 기능 경로는 관리자 세션 검사(2-2)만 받는다.
