@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -14,12 +15,15 @@ import { clockOf } from "../live/map";
 import {
   DiagnosticEntryRequests,
   DiagnosticEntrySections,
+  observedSentences,
   pocCopyText,
   stepHeading,
   summarySentences,
 } from "../views/live/DiagnosticEntrySections";
 import s from "../workbench.module.css";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
@@ -175,7 +179,33 @@ it("summarySentences: 한글 · 닫는 괄호 · 따옴표 뒤 마침표와 줄�
   expect(summarySentences("  ")).toEqual([]);
 });
 
-it("숫자 상태코드·영문 뒤에서도 문장을 나누고 판본 표기는 보존한다 — 패널엔 첫 문장만", () => {
+it("observedSentences: 둘째 문장부터 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다 — 첫 문장 · 본 것을 잇는 말은 둔다 (사용자 12/09)", () => {
+  const seen = ["A 는 B 의 책을 읽었다.", "예: B 의 secret 이 보였다."];
+  for (const tail of [
+    "이는 소유자 검사가 없음을 의미한다.",
+    "즉 접근통제가 없다.",
+    "따라서 누구나 읽는다.",
+    "결과적으로 노출된다.",
+    "공격자는 모든 책을 읽을 수 있다.",
+    "공격자가 계정을 사칭할 수 있다.",
+    "이를 통해 공격자는 표적 공격을 할 수 있다.",
+    "정상적인 설명: 공개 목록일 수 있다.",
+    "정상 동작 가정: 책은 비공개다.",
+    "정당한 정상 동작이라면 403 이어야 한다.",
+    "일반적인 JSON API라면 실행은 제한된다.",
+    // 용도 추정 · 영향도 해석(사용자 12/10)
+    "이 엔드포인트는 개발/디버깅 용도로 남겨둔 것으로 보인다.",
+    "이 엔드포인트는 인증 없이 열려 있어 구조를 미리 알 수 있다.",
+  ])
+    expect(observedSentences([...seen, tail, "또한 /x 도 같다."])).toEqual(seen);
+  // 첫 문장은 늘 둔다 · 본 것을 잇는 말('이로 인해 …') · '정상적으로 200' 은 관찰이라 그대로
+  expect(
+    observedSentences(["이는 첫 문장이다.", "이로 인해 B 가 A 의 서적을 읽었다.", "정상적으로 200 을 받았다."]),
+  ).toEqual(["이는 첫 문장이다.", "이로 인해 B 가 A 의 서적을 읽었다.", "정상적으로 200 을 받았다."]);
+  expect(observedSentences([])).toEqual([]);
+});
+
+it("숫자 상태코드·영문 뒤의 해석 문장은 패널에서 제외하고 판본 표기는 보존한다", () => {
   for (const [seen, explanation] of [
     ["B 계정 요청은 HTTP 200.", "이는 접근통제 부재를 뜻한다."],
     ["B 계정 요청은 HTTP 403.", "따라서 접근은 거부됐다."],
@@ -183,6 +213,7 @@ it("숫자 상태코드·영문 뒤에서도 문장을 나누고 판본 표기�
   ]) {
     const parts = summarySentences(`${seen} ${explanation}`);
     expect(parts).toEqual([seen, explanation]);
+    expect(observedSentences(parts)).toEqual([seen]);
   }
   expect(summarySentences("Python/3.11.15 를 쓴다. v1. 다음 3.11 버전")).toEqual([
     "Python/3.11.15 를 쓴다.",
@@ -195,40 +226,41 @@ it("숫자 상태코드·영문 뒤에서도 문장을 나누고 판본 표기�
   expect(sec).not.toHaveTextContent("이는 접근통제 부재를 뜻한다.");
 });
 
-it("번호 목록의 번호는 문장에서 떼지 않는다", () => {
+it("번호 목록의 번호는 관찰 문장에서 떼지 않는다", () => {
   const summary = "1. 로그인했다. 2. 조회했다. 이는 문제다.";
   expect(summarySentences(summary)).toEqual(["1. 로그인했다.", "2. 조회했다.", "이는 문제다."]);
   renderPanel({ ...fixture(), summary });
   const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
-  expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual(["1. 로그인했다."]);
+  expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
+    "1. 로그인했다.",
+    "2. 조회했다.",
+  ]);
 });
 
-it("② AI 분석: 첫 문장만 두고 그 밑 문장은 빼며 경로는 고정폭, 판정 안내 문장 · (?) 는 없다 (사용자 12/09 · 12/10 · 12/11)", () => {
+it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · 머리말은 굵게, 판정 안내 문장 · (?) 는 없다 (사용자 12/09 · 12/10)", () => {
   const summary =
-    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이로 인해 B 가 A 의 계정을 읽었다. 이 엔드포인트는 개발/디버깅 용도로 남겨둔 것으로 보인다.";
+    "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다. 예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 이 엔드포인트는 개발/디버깅 용도로 남겨둔 것으로 보인다. 이는 /books/v1 도 같은 문제임을 의미한다. 정상적인 설명: 디버그용일 수 있다.";
   renderPanel({ ...fixture(), summary });
   const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
   expect([...sec.querySelectorAll(`.${s["ai-sum"]} > p`)].map((x) => x.textContent)).toEqual([
     "GET /users/v1/_debug 엔드포인트는 인증 없이 모든 계정을 반환한다.",
+    "예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다.",
   ]);
-  // 첫 문장 밑에 회색으로 이어지던 문장(본 것을 잇는 말 · 해석 모두)은 패널에 두지 않는다(사용자 12/11)
-  expect(sec).not.toHaveTextContent(/예:|이로 인해|이 엔드포인트는/);
-  // 경로만 고정폭
+  // '이 엔드포인트는' · '이는' 부터 끝까지(해석 · 정상 동작 설명)는 패널에 두지 않는다
+  expect(sec).not.toHaveTextContent(/이 엔드포인트는|이는|정상적인 설명/);
+  // 경로만 고정폭 — 낱말 사이 /(admin/user · 개발/디버깅) · 태그는 경로가 아니다
   expect([...sec.querySelectorAll("code")].map((x) => x.textContent)).toEqual(["GET /users/v1/_debug"]);
+  expect(sec.querySelector(`.${s["ai-lb"]}`)).toHaveTextContent(/^예:$/);
   // 판정 안내 문장은 (?) 안에도 두지 않는다(사용자 12/10) — 판정은 상태 칸 딱지
   expect(sec).not.toHaveTextContent(/취약점 확정이 아닙니다/);
   expect(within(sec).queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
 });
 
-it("② AI 분석: 첫 문장 앞 머리말은 굵게, 낱말 사이 / · 태그는 경로로 보지 않는다", () => {
-  renderPanel({
-    ...fixture(),
-    summary: "예: admin/user 역할과 개발/디버깅 계정이 보이고 </script> 도 그대로다. 둘째 문장.",
-  });
-  const sec = screen.getByRole("heading", { name: "② AI 분석" }).closest(`.${s.isec}`) as HTMLElement;
-  expect(sec.querySelector(`.${s["ai-lb"]}`)).toHaveTextContent(/^예:$/);
-  expect(sec.querySelector("code")).toBeNull();
-  expect(sec).not.toHaveTextContent("둘째 문장.");
+it("② AI 분석 · 심각도 근거 문장은 모두 같은 색이다 — 둘째 문장부터 회색으로 두지 않는다 (사용자 12/11)", () => {
+  const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.ai-sum\s+p\b/.test(sel));
+  expect(rules.length).toBeGreaterThan(0);
+  for (const [, , body] of rules) expect(body).not.toMatch(/(^|[;\s])color\s*:/);
 });
 
 it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내 문장은 없다(사용자 12/10)", () => {
