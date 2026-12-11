@@ -265,3 +265,29 @@ func TestCoverageDepthFloor(t *testing.T) {
 		t.Fatal("depth off: description still states the depth floor")
 	}
 }
+
+// 목표 확인의 같은 거절 셈: 요청·기록·빠진 유형이 같아도 하한 목록이 다르면 다른 거절이다(감독 #1330 변이 F22). 그래야 하한
+// 목록을 줄이는 요청(다른 계정으로 같은 객체 읽기 등)이 셈을 1로 되돌리고, 목록이 그대로인 거절만 미결 닫기까지 센다.
+func TestCoverageGoalSignatureFollowsFloorLists(t *testing.T) {
+	item := db.EndpointAsset{ID: 11, URL: "http://target.invalid/api/items/42", Method: "GET"}
+	book := db.EndpointAsset{ID: 17, URL: "http://target.invalid/api/books/9", Method: "GET"}
+	record := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{11, 17}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")},
+	}}
+	store := &fakeCoverageStore{endpoints: []db.EndpointAsset{item, book}, facts: []*db.Node{coverageFact(t, record)}}
+	sent := sentRequests(
+		E2HTTPSentRequest{Method: "GET", Path: "/api/items/7", Status: 200, Account: "acct-a", URLDigest: "u1"},
+		E2HTTPSentRequest{Method: "GET", Path: "/api/books/9", Status: 200, URLDigest: "b9"},
+	)
+	t.Setenv(CoverageObjectSessionFloorEnv, "")
+	t.Setenv(CoverageDepthFloorEnv, "")
+	on := coverageGoalCheck(store, 7, sent) // 폭 목록 [17] + 깊이 목록 [11]
+	t.Setenv(CoverageDepthFloorEnv, "off")
+	off := coverageGoalCheck(store, 7, sent) // 폭 목록 [17]만
+	if on.refusal == "" || off.refusal == "" || !strings.Contains(on.refusal, "asset 11 GET /api/items/42;") || strings.Contains(off.refusal, "asset 11") {
+		t.Fatalf("refusals: on=%s off=%s", on.refusal, off.refusal)
+	}
+	if on.signature == "" || on.signature == off.signature {
+		t.Fatal("floor lists must change the refusal signature when requests and records are the same")
+	}
+}
