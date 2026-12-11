@@ -172,7 +172,7 @@ def synthetic_local_model(model: str, context_window_k: int, max_tokens: int) ->
 # 그대로 두면 러너 시간 예산(1800초, 고정 초안 §10)보다 O가 먼저 닫힌다(2026-11-25 사용자 결정: 설치 run_seconds 2100).
 PRODUCT_RUN_MARGIN_SECONDS = 300
 # 제품 설치가 받는 회차 실행 시간 상한(server.MaxFirstDiagnosisTaskSeconds와 같다). 넘으면 설치가 거부하므로 여기서 먼저 막는다.
-PRODUCT_MAX_RUN_SECONDS = 3600
+PRODUCT_MAX_RUN_SECONDS = 7200
 
 
 def product_run_seconds(time_budget_seconds: int) -> int:

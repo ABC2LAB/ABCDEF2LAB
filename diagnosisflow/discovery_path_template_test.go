@@ -38,6 +38,11 @@ func TestParsePathTemplate(t *testing.T) {
 		"/read/{id}?q=1",              // 질의
 		"/read/{id}#f",                // 조각
 		"/read/" + longTemplatePath(), // 경로 상한
+		// 값 자리가 있어도 리터럴 조각에 틀 글자가 섞이면 버린다(#1303 변이 F3). 위 사례는 값 자리가 없어 이 줄 없이도 버려진다.
+		"/read/x{a}/{id}", // 중괄호 섞인 리터럴
+		"/read/a<b/{id}",  // 꺾쇠 섞인 리터럴
+		"/read/:1x/{id}",  // 콜론으로 시작하지만 이름 모양이 아닌 리터럴
+		"/read/:/{id}",    // 이름 없는 콜론 리터럴
 	} {
 		if _, _, ok := parsePathTemplate(raw); ok {
 			t.Fatalf("%s must be rejected", raw)
@@ -102,6 +107,8 @@ func TestReportStaticStoresPathTemplatesAsInputEvidence(t *testing.T) {
 		{Method: "GET", Path: "/read/x{id}"},                           // 틀 모양 아님
 		{Method: "GET", Path: "/read/{a b}"},                           // 이름 형식
 		{Method: "GET", Path: "/read/{id}", BodyKeys: []string{`"q"`}}, // 키 형식
+		// 콜론으로 시작하는 리터럴은 resolve가 그대로 두어(인코딩 안 됨) 틀 파싱의 리터럴 거르기만 막는다(#1303 변이 F3).
+		{Method: "GET", Path: "/read/:1x/{id}"},
 	}
 	n, err = c.ReportStatic(ctx, bad)
 	if err != nil || n != 0 {
@@ -463,5 +470,75 @@ func TestCoverageEndpointsIncludePathTemplates(t *testing.T) {
 	}
 	if concrete, ok := got["GET https://owned.test/read/items/42"]; !ok || concrete.PathParams != nil {
 		t.Fatalf("concrete endpoints carry no template params: %+v (%v)", concrete, ok)
+	}
+}
+
+// 진단 틀 행은 경로 틀 근거만 고른다. report_discovery의 구체 경로도 보호 목록에 추정·범위 안 근거로 남지만(discovery.go) 그것은
+// 끝점으로 실리고 틀 행·틀 자산이 되지 않는다(#1303 변이 N8).
+func TestDiagnosisPathTemplatesSkipConcreteInferredEvidence(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	if n, err := c.ReportStatic(context.Background(), []Discovery{
+		{Method: "GET", Path: "/read/users/{username}"},
+		{Method: "GET", Path: "/read/plain/list", QueryKeys: []string{"page"}},
+	}); err != nil || n != 2 {
+		t.Fatalf("accepted=%d err=%v", n, err)
+	}
+	c.mu.Lock()
+	c.record.Snapshot.Stage = "diagnosing"
+	concrete := false
+	for _, f := range c.record.DiscoveryInventory {
+		if f.Method == "GET" && f.Path == "/read/plain/list" && f.Confidence == "inferred" && f.InScope && f.Kind == discoveryKind {
+			concrete = true
+		}
+	}
+	var got []string
+	for _, row := range c.diagnosisPathTemplatesLocked() {
+		got = append(got, row.Method+" "+row.Path)
+	}
+	c.mu.Unlock()
+	if !concrete {
+		t.Fatal("시험 전제: 구체 경로가 보호 목록에 추정·범위 안 근거로 남아야 함")
+	}
+	if want := []string{"GET /read/users/{username}"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("template rows = %v, want %v", got, want)
+	}
+}
+
+// 끝점 행이 상한을 넘으면 행을 빼기 전에 뒤쪽 행의 path_template부터 덜어 낸다(#1303 변이 C3). 객체 ID 조각 표시는 보조
+// 정보라 끝점 행 자체보다 먼저 뺀다.
+func TestModelInputDropsPathTemplateBeforeEndpoints(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	const endpoints = 200
+	c.mu.Lock()
+	for i := range endpoints {
+		path := "/read/marked/" + strconv.Itoa(1000+i) + "/" + strings.Repeat("s", 100)
+		c.record.Snapshot.Endpoints = append(c.record.Snapshot.Endpoints, Endpoint{
+			ID: endpointID(c.origin, "GET", path), Method: "GET", Path: path, Kind: "api",
+			Source: SourceAPIReconRuntime, InScope: true, Change: "possible", Selected: true,
+		})
+	}
+	rows, omitted := c.modelEndpointsLocked(nil)
+	c.mu.Unlock()
+	raw, err := json.Marshal(rows)
+	if err != nil || len(raw) > MaxSelectedDataBytes {
+		t.Fatalf("data over limit (%d bytes): %v", len(raw), err)
+	}
+	if omitted != 0 || len(rows) != endpoints {
+		t.Fatalf("endpoint rows must stay while path_template can go: rows %d/%d, omitted %d", len(rows), endpoints, omitted)
+	}
+	marked := 0
+	for _, row := range rows {
+		if _, ok := row["path_template"]; ok {
+			marked++
+		}
+	}
+	if marked == 0 || marked == endpoints {
+		t.Fatalf("시험 전제: 일부 행만 path_template을 덜어야 함 (남은 표시 %d/%d)", marked, endpoints)
+	}
+	if _, ok := rows[0]["path_template"]; !ok {
+		t.Fatalf("앞쪽 행의 표시는 남아야 함: %v", rows[0])
+	}
+	if _, ok := rows[len(rows)-1]["path_template"]; ok {
+		t.Fatalf("뒤쪽 행의 표시부터 빼야 함: %v", rows[len(rows)-1])
 	}
 }

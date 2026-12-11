@@ -141,16 +141,16 @@ class TestInstallInput(unittest.TestCase):
         for change in ({"admin_password": "short"}, {"manifest": dict(MANIFEST, version=2)}, {"manifest": []},
                        {"meter_port": 0}, {"meter_port": True}, {"wide_writes": 1}, {"valid_for_hours": 0}, {"max_runs": 0},
                        {"workflow_defaults": dict(self.defaults, extra=1)},
-                       {"run_seconds": 0}, {"run_seconds": 3601}, {"run_seconds": True}, {"run_seconds": 2100.0}):
+                       {"run_seconds": 0}, {"run_seconds": 7201}, {"run_seconds": True}, {"run_seconds": 2100.0}):
             with self.subTest(change=change), self.assertRaises(SplitInputError):
                 self.build(**change)
-        self.assertEqual(self.build(run_seconds=3600)["runtime_limits"], {"workflow": {"run_seconds": 3600}})
+        self.assertEqual(self.build(run_seconds=7200)["runtime_limits"], {"workflow": {"run_seconds": 7200}})
 
     def test_product_run_seconds_is_the_time_budget_plus_margin(self):
-        # 러너 시간 예산 1800초(고정 초안 §10) → O 설치 2100초. 제품 상한 3600을 넘으면 설정 오류다.
+        # 러너 시간 예산 1800초(고정 초안 §10) → O 설치 2100초. 제품 상한 7200을 넘으면 설정 오류다.
         self.assertEqual(product_run_seconds(1800), 2100)
-        self.assertEqual(product_run_seconds(3300), 3600)
-        for budget in (3301, 0, -1, True, 1800.0):
+        self.assertEqual(product_run_seconds(6900), 7200)
+        for budget in (6901, 0, -1, True, 1800.0):
             with self.subTest(budget=budget), self.assertRaises(SplitInputError) as caught:
                 product_run_seconds(budget)
             self.assertEqual(str(caught.exception), "split_run_seconds_invalid")

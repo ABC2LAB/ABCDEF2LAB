@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -21,6 +22,8 @@ import {
 } from "../views/live/DiagnosticEntrySections";
 import s from "../workbench.module.css";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
@@ -251,6 +254,13 @@ it("② AI 분석: 관찰 문장만 문장마다 끊고 경로는 고정폭 · �
   // 판정 안내 문장은 (?) 안에도 두지 않는다(사용자 12/10) — 판정은 상태 칸 딱지
   expect(sec).not.toHaveTextContent(/취약점 확정이 아닙니다/);
   expect(within(sec).queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
+});
+
+it("② AI 분석 · 심각도 근거 문장은 모두 같은 색이다 — 둘째 문장부터 회색으로 두지 않는다 (사용자 12/11)", () => {
+  const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.ai-sum\s+p\b/.test(sel));
+  expect(rules.length).toBeGreaterThan(0);
+  for (const [, , body] of rules) expect(body).not.toMatch(/(^|[;\s])color\s*:/);
 });
 
 it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내 문장은 없다(사용자 12/10)", () => {
