@@ -43,7 +43,8 @@ export const TARGET_APPROVAL_HOURS = 4;
 export const TARGET_READONLY_STATEMENT =
   "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET · HEAD)해도 데이터가 바뀌지 않습니다";
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
-export const TARGET_WRITE_STATEMENT = "복구 가능한 시험 환경이라 쓰기(POST · PUT · PATCH)로 데이터가 바뀌어도 됩니다";
+export const TARGET_WRITE_STATEMENT =
+  "복구 가능한 시험 환경이라 쓰기(POST · PUT · PATCH)로 데이터가 바뀌어도 됩니다 · AI 자동 모드는 건마다 묻지 않고 보냅니다";
 const reasons: Record<string, string> = {
   dns_ownership_required: "IP 주소 직접 등록은 지원하지 않습니다. DNS 소유 확인이 가능한 호스트를 사용하세요.",
   target_approval_expired: "TLS 확인 중 승인 시간이 지났습니다. 현재 승인 상태를 다시 조회하세요.",
@@ -454,7 +455,7 @@ export function TargetApprovalPanel({
                   {TARGET_WRITE_STATEMENT}{" "}
                   <HelpTip label="쓰기 승인 설명 보기">
                     POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인 모드는 요청마다 전송 전에
-                    확인하고, AI 자동 모드는 건별 확인 없이 보냅니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상
+                    확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상
                     데이터나 상태가 바뀔 수 있습니다.
                     <br />
                     <br />
