@@ -29,6 +29,9 @@ func TestIntentSummaryKey(t *testing.T) {
 		{"Test IDOR on /api/user-profile", "Test IDOR on /api/user/profile"},
 		{"Test IDOR on /api/v1/orders", "Test IDOR on /api/v1-orders"},
 		{"Test IDOR on /api/user_profile", "Test IDOR on /api/user/profile"},
+		{"Test IDOR on /api/user-profile", "Test IDOR on /api/user.profile"},
+		{"Test IDOR on /api/user_profile", "Test IDOR on /api/user.profile"},
+		{"Test IDOR on /api/user/profile", "Test IDOR on /api/user.profile"},
 	} {
 		if intentSummaryKey(c[0]) == intentSummaryKey(c[1]) {
 			t.Errorf("%q and %q are the same", c[0], c[1])
