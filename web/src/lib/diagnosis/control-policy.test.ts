@@ -172,7 +172,7 @@ describe("parseControlPolicyView (fail-closed)", () => {
     );
     expect(on).toMatchObject({ limits: { e3Confirmation: { requests: 16, timeoutMs: 160000 } } });
   });
-  it("확정 시간 몫 경계: 정확히 1/4 와 정확히 3,600,000ms 는 받는다", () => {
+  it("확정 시간 몫 경계: 정확히 1/4 와 정확히 7,200,000ms 는 받는다", () => {
     const quarter = parseControlPolicyView(
       wire({
         valid_from: "2026-11-13T00:00:00Z",
@@ -184,7 +184,8 @@ describe("parseControlPolicyView (fail-closed)", () => {
     const max = parseControlPolicyView(
       wire({
         valid_from: "2026-11-13T00:00:00Z",
-        valid_until: "2026-11-13T04:00:00Z",
+        // 창 8시간의 1/4 = 7,200,000ms — 상한과 1/4 경계가 같은 값이다.
+        valid_until: "2026-11-13T08:00:00Z",
         limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 7_200_000 },
       }),
     );
@@ -239,10 +240,10 @@ describe("parseControlPolicyView (fail-closed)", () => {
       { limits: { ...(wire().limits as object), e3_confirmation_requests: 17, e3_confirmation_timeout_ms: 1000 } },
     ],
     [
-      "확정 시간 몫이 3,600,000ms 초과(창 5시간이라 1/4 검사는 통과)",
+      "확정 시간 몫이 7,200,000ms 초과(창 9시간이라 1/4 검사는 통과)",
       {
         valid_from: "2026-11-13T00:00:00Z",
-        valid_until: "2026-11-13T05:00:00Z",
+        valid_until: "2026-11-13T09:00:00Z",
         limits: { ...(wire().limits as object), e3_confirmation_requests: 1, e3_confirmation_timeout_ms: 7_200_001 },
       },
     ],
