@@ -2,11 +2,12 @@ package e2proxy
 
 import "errors"
 
-// Denial은 policy_denied로 끝난 시도의 고정 세부 사유다. 결과 행(감사 기록)의 denial_detail 칸에만 싣는다. 사유 값(Reason)은
-// policy_denied 그대로라서 모델에 돌려주는 결과 문구·평가 내보내기·시도 대조·작업대의 사유 어휘는 바뀌지 않는다. 위험하거나
+// Denial은 policy_denied로 끝난 시도의 고정 세부 사유다. 결과 행(감사 기록)의 denial_detail 칸에 싣는다. 사유 값(Reason)은
+// policy_denied 그대로라서 평가 내보내기·시도 대조·작업대의 사유 어휘는 바뀌지 않는다. 모델에 돌려주는 프록시 결과 본문은
+// 세부 사유 값과 고정 안내 문장(proxy_outcome.go proxyDenialHints)을 싣는다. 위험하거나
 // 범위 밖인 요청을 막은 갈래와 운영상 멈춘 갈래를 나눠 셀 수 있게 한다(최민준 요청 2026-12-08, 발표 "위험한 요청 막기" 숫자).
-// 목록은 닫혀 있다. 바꾸면 scripts/eval/e2_export.py의 E2_DENIAL_DETAILS와 docs/contracts/e2-denial-detail.md도 같이 바꾼다
-// (평가 시험이 이 파일과 대조한다).
+// 목록은 닫혀 있다. 바꾸면 scripts/eval/e2_export.py의 E2_DENIAL_DETAILS와 docs/contracts/e2-denial-detail.md, 모델 안내
+// proxyDenialHints도 같이 바꾼다(평가 시험과 e2proxy 시험이 대조한다).
 type Denial string
 
 // 승인 규칙(E②) 밖의 모델 요청.
