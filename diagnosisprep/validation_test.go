@@ -3,6 +3,7 @@ package diagnosisprep
 import (
 	"encoding/json"
 	"github.com/Autumn-27/artex/diagnosis"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -295,4 +296,126 @@ func authAt(labels ...string) map[string]time.Time {
 		out[label] = time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
 	}
 	return out
+}
+
+type closedProbeLeaf struct {
+	P string `json:"p"`
+}
+
+type closedProbeInner struct {
+	A string          `json:"a"`
+	B int             `json:"b"`
+	S closedProbeLeaf `json:"s"`
+}
+
+// ClosedProbePointerInner는 포인터로 품는 경우다. encoding/json은 내보내지 않은 구조체의 포인터를 품으면 채우지 못하므로
+// 이름을 내보낸다.
+type ClosedProbePointerInner struct {
+	D string `json:"d"`
+}
+
+type closedProbeOuter struct {
+	closedProbeInner `json:",omitempty"`
+	*ClosedProbePointerInner
+	B string `json:"b"`
+	C string `json:"c"`
+	// S는 품은 구조체의 객체 칸 s를 글자 칸으로 가린다. 바깥 칸이 이겨야 글자 값을 받는다.
+	S string `json:"s"`
+}
+
+type closedCollisionA struct {
+	Same string
+}
+
+type closedCollisionB struct {
+	Same int
+}
+
+type closedCollisionOuter struct {
+	closedCollisionA
+	closedCollisionB
+}
+
+type closedTagWinnerA struct {
+	Same string
+}
+
+type closedTagWinnerB struct {
+	Value int `json:"Same"`
+}
+
+type closedTagWinnerOuter struct {
+	closedTagWinnerA
+	closedTagWinnerB
+}
+
+type closedTagOptions struct {
+	Visible  string `json:"-,omitempty"`
+	Ignored  string `json:"-"`
+	hidden   string
+	Original string `json:"bad\\name"`
+}
+
+type closedProbeTagged struct {
+	closedProbeInner `json:"in"`
+}
+
+// 엄격 해독은 encoding/json과 같은 칸 이름을 안다: 태그 없이 품은 구조체(값·포인터)는 펼치고, 같은 이름은 바깥 칸이 이기며,
+// 태그 이름을 단 품은 구조체는 그 이름의 객체 칸 하나다. 모르는 칸은 펼친 뒤에도 거절한다.
+func TestStrictDecodePromotesEmbeddedStructFields(t *testing.T) {
+	var outer closedProbeOuter
+	if err := strictDecode([]byte(`{"a":"x","b":"바깥","c":"z","d":"w","s":"가림"}`), &outer); err != nil {
+		t.Fatalf("품은 칸을 펼친 객체를 거절: %v", err)
+	}
+	if outer.A != "x" || outer.B != "바깥" || outer.C != "z" || outer.ClosedProbePointerInner == nil || outer.D != "w" || outer.S != "가림" {
+		t.Fatalf("해독 값이 다름: %+v", outer)
+	}
+	for name, raw := range map[string]string{
+		"모르는 칸":       `{"a":"x","e":1}`,
+		"품은 타입 이름 칸":  `{"closedProbeInner":{"a":"x"}}`,
+		"바깥 칸 타입 어긋남": `{"b":1}`,
+		"가려진 품은 칸 모양": `{"s":{"p":"x"}}`,
+	} {
+		if strictDecode([]byte(raw), new(closedProbeOuter)) == nil {
+			t.Fatalf("%s: 받음", name)
+		}
+	}
+	var tagged closedProbeTagged
+	if err := strictDecode([]byte(`{"in":{"a":"x","b":2}}`), &tagged); err != nil || tagged.A != "x" || tagged.closedProbeInner.B != 2 {
+		t.Fatalf("태그 이름을 단 품은 구조체를 해독하지 못함: %v %+v", err, tagged)
+	}
+	if strictDecode([]byte(`{"a":"x"}`), new(closedProbeTagged)) == nil {
+		t.Fatal("태그 이름을 단 품은 구조체의 칸을 펼쳐 받음")
+	}
+}
+
+func TestStrictDecodeEmbeddedFieldSelectionMatchesJSON(t *testing.T) {
+	if _, ok := closedFields(reflect.TypeFor[closedCollisionOuter]())["Same"]; ok {
+		t.Fatal("같은 깊이에서 충돌한 칸을 닫힌 목록에 넣음")
+	}
+	if strictDecode([]byte(`{"Same":"x"}`), new(closedCollisionOuter)) == nil {
+		t.Fatal("같은 깊이에서 충돌한 칸을 받음")
+	}
+	var winner closedTagWinnerOuter
+	if err := strictDecode([]byte(`{"Same":7}`), &winner); err != nil || winner.closedTagWinnerB.Value != 7 {
+		t.Fatalf("같은 깊이에서 태그 붙은 칸의 우선순위가 다름: %+v, %v", winner, err)
+	}
+	if strictDecode([]byte(`{"Same":"x"}`), new(closedTagWinnerOuter)) == nil {
+		t.Fatal("태그 없는 동명 칸의 타입을 받음")
+	}
+	fields := closedFields(reflect.TypeFor[closedTagOptions]())
+	for _, name := range []string{"-", "Original"} {
+		if _, ok := fields[name]; !ok {
+			t.Fatalf("encoding/json이 받는 %q 칸을 모름", name)
+		}
+	}
+	for _, name := range []string{"Ignored", "hidden", "bad\\name"} {
+		if _, ok := fields[name]; ok {
+			t.Fatalf("encoding/json이 받지 않는 %q 칸을 넣음", name)
+		}
+	}
+	var options closedTagOptions
+	if err := strictDecode([]byte(`{"-":"x","Original":"y"}`), &options); err != nil || options.Visible != "x" || options.Original != "y" {
+		t.Fatalf("태그·내보내기 규칙과 다름: %+v, %v", options, err)
+	}
 }
