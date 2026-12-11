@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -75,7 +76,7 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 	} else {
 		resolved, resolveErr := local.Resolve(target)
 		if resolveErr == nil {
-			provider, err = config.NewLocalProvider(resolved, llmpolicy.ClientOptions{DisableRedirects: true, ResponseHeaderTimeout: localModelResponseTimeout})
+			provider, err = newSelectedCandidateLocalProvider(config, resolved, options.localResponseHeaderTimeout)
 		} else {
 			err = resolveErr
 		}
@@ -90,6 +91,12 @@ func NewSelectedCandidateModel(ctx context.Context, pool *sql.DB, profileID int6
 			config.ThinkingType, config.ReasoningEffort)
 	}
 	return &SelectedCandidateModel{provider: provider, config: config, budget: options.Budget, records: options.LLMRecords}, nil
+}
+
+// 선택 후보의 로컬 제공자는 회차 안 제공자와 독립적으로 만들어져 같은 응답 상한을 따로 실어야 한다.
+func newSelectedCandidateLocalProvider(config agent.Config, policy *llmpolicy.Policy, responseHeaderTimeout time.Duration) (llm.Provider, error) {
+	return config.NewLocalProvider(policy, llmpolicy.ClientOptions{
+		DisableRedirects: true, ResponseHeaderTimeout: effectiveLocalModelResponseTimeout(responseHeaderTimeout)})
 }
 
 // Analyze uses one reservation and one provider call. A transport failure is

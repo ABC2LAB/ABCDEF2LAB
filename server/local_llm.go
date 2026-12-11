@@ -18,6 +18,14 @@ import (
 // 끊지 않도록 그 두 배로 둔다. 끊긴 호출은 다른 일시 오류처럼 다시 보낸다(firstDiagnosisRetryModelCallImmediate).
 const localModelResponseTimeout = 10 * time.Minute
 
+// 시험용 인스턴스는 짧은 상한을 줄 수 있다. 제품 인스턴스의 0값은 위 기본 상한이다.
+func effectiveLocalModelResponseTimeout(override time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	return localModelResponseTimeout
+}
+
 var (
 	ErrLocalLLMPolicy  = errors.New("server: local LLM policy unavailable")
 	ErrLocalLLMProfile = errors.New("server: local LLM profile unavailable")
@@ -57,7 +65,8 @@ func (s *Server) newProfileProvider(id int64, cfg agent.Config) (llm.Provider, e
 	if err != nil {
 		return nil, ErrLocalLLMProfile
 	}
-	provider, err := cfg.NewLocalProvider(policy, llmpolicy.ClientOptions{DisableRedirects: s.firstModelBudget != nil, ResponseHeaderTimeout: localModelResponseTimeout})
+	provider, err := cfg.NewLocalProvider(policy, llmpolicy.ClientOptions{
+		DisableRedirects: s.firstModelBudget != nil, ResponseHeaderTimeout: effectiveLocalModelResponseTimeout(s.localResponseHeaderTimeout)})
 	if err != nil {
 		return nil, ErrLocalLLMProfile
 	}

@@ -128,6 +128,7 @@ type Server struct {
 	openRouterPolicy               *llmpolicy.OpenRouterPolicy
 	openRouterBaseline             llmpolicy.OpenRouterUsage
 	firstModelBudget               *FirstDiagnosisModelBudget
+	localResponseHeaderTimeout     time.Duration             // 시험 주입점. 제품의 0값은 로컬 호출당 10분이다.
 	firstPlannerLimits             agent.E2HTTPPlannerLimits // 준비 서버의 Plan당 상한(C26·C32). 실행 서버는 E② Runtime 값
 	firstWebSearch                 agent.E2HTTPWebSearch     // 준비 Planner의 검색 도구 설정(루프 복원 결정안 §2-1). 실행 서버는 E② Runtime 값
 	firstGoals                     []agent.GoalSpec          // 제품 진단 회차의 고정 목표(작업 목표 문장의 조건 그대로). 비면 원본 목표 분해

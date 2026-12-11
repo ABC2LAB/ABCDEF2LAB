@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/agent"
@@ -11,10 +12,11 @@ import (
 
 // 신뢰된 설치자 입력이다. 웹 요청·모델 출력에서 이 설정을 만들지 않는다.
 type FirstDiagnosisModelOptions struct {
-	Mode                   string
-	LocalManifestPath      string
-	OpenRouterManifestPath string
-	Budget                 *FirstDiagnosisModelBudget
+	Mode                       string
+	LocalManifestPath          string
+	OpenRouterManifestPath     string
+	Budget                     *FirstDiagnosisModelBudget
+	localResponseHeaderTimeout time.Duration // 시험 주입점. 제품에서는 0값으로 기본 상한을 쓴다.
 	// PlannerLimits는 준비 계획의 Plan당 상한이다(C26·C32). 실행 서버는 host 설정의 값을 쓴다. 0이면 기본값이다.
 	PlannerLimits agent.E2HTTPPlannerLimits
 	// WebSearch는 준비 Planner의 원본 검색 도구 설정이다(루프 복원 결정안 §2-1). 외부 API(openrouter) 모드에서만 켤 수 있다.
