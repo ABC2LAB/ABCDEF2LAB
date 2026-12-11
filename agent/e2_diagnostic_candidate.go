@@ -229,7 +229,7 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 		"vulnclass":           map[string]any{"type": "string", "maxLength": 128},
 		"access_kind":         map[string]any{"type": "string", "enum": db.CandidateAccessKinds(), "description": "Which kind of access control problem this candidate is about. Always set it and choose exactly one. object_level: the account may call this endpoint, but the object it reached belongs to another account (IDOR/BOLA). function_level: the account's role must not be able to use this function or endpoint at all (BFLA, for example a normal member using an admin function). none: every other vulnerability type (for example injection, XSS, misconfiguration). This value alone selects which follow-up review the candidate goes to; the vulnclass wording does not override it. Without it the review is chosen from the vulnclass wording, and a candidate whose wording mentions both kinds or uses no standard English term cannot continue to follow-up review. It does not confirm anything."},
 		"verification_claim":  map[string]any{"type": "string", "enum": []string{"html_nosniff_missing", "server_version_banner"}, "description": "Optional legacy metadata for historical passive/v2 records. It does not confirm a new candidate and does not require additional target calls."},
-		"name":                map[string]any{"type": "string", "maxLength": 512},
+		"name":                map[string]any{"type": "string", "maxLength": 512, "description": "A short title for the reviewer, written in Korean. If it names the request path, write the actual path of the request this candidate is about (the same value as claimed_path, real values filled in), never a documented placeholder such as {id}, :id or <id>."},
 		"summary":             map[string]any{"type": "string", "maxLength": 8192},
 		"remediation":         map[string]any{"type": "string", "maxLength": 8192},
 	}, "required": []string{"call_ref", "vulnclass", "name", "summary"}}
@@ -387,6 +387,13 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				} else if claimGiven {
 					claimState = "invalid" // 칸은 있는데 형식이 틀림
 				}
+			}
+			// 화면 제목 속 문서 경로 틀({id}·:id·<id>)을 주장 경로나 근거 호출이 보낸 실제 요청 경로로 바꾼다. 바꾼 제목이 저장
+			// 검사를 못 넘으면(길이 상한 등) 원래 제목을 둔다 — 제목 때문에 후보를 잃지 않는다.
+			named := candidate
+			named.Name = candidateNameWithActualPaths(named.Name, named.ClaimedPath, candidateObservedPaths(observed.Evidence, redact))
+			if named.Validate() == nil {
+				candidate = named
 			}
 			// 한국어 칸 언어 섞임은 저장될 글(가린 뒤)로 본다. 섞이면 붙잡아 두고 섞인 칸·조각을 짚어 다시 쓰게 하며(최대
 			// db.MaxDiagnosticLanguageRewrites번), 그래도 섞이면 표시를 붙여 저장한다(회차·후보를 막지 않는다).
