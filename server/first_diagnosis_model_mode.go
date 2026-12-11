@@ -177,6 +177,10 @@ const (
 	MaxFirstDiagnosisGoalTextBytes = 2048
 )
 
+// ValidFirstDiagnosisGoals는 준비 서버(NewFirstDiagnosisPreparationServerWithModel)가 이 고정 목표를 받는지 DB 없이 본다. 목표 문장을
+// 만드는 쪽이 상한 회귀를 시험하는 데 쓴다(#1322 이동찬 P2: 계정 라벨이 많으면 목표가 상한을 넘어 실행 시작이 실패).
+func ValidFirstDiagnosisGoals(goals []agent.GoalSpec) bool { return validFirstDiagnosisGoals(goals) }
+
 // validFirstDiagnosisGoals는 호출자가 준 고정 목표를 다시 검사한다(빈 목록은 원본 분해라 허용).
 func validFirstDiagnosisGoals(goals []agent.GoalSpec) bool {
 	if len(goals) > maxFirstDiagnosisGoals {

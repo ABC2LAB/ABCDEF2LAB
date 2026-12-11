@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -468,20 +469,68 @@ func TestDeclaredObjectReadPaths(t *testing.T) {
 	}
 }
 
-// 인가 목표 문장은 준비 서버 상한(server.MaxFirstDiagnosisGoalTextBytes) 안이어야 한다(넘으면 실행이 거절된다). 접근통제 목표는
-// 계정 라벨을 싣지 않아 라벨과 무관하고, IDOR 목표는 라벨을 싣는다. D9(2026-12-11)로 두 목표에 기록 근거 문장이 붙어 길어졌으니,
-// 라벨 최대 길이(32자) 계정 넷까지 상한 안인지 고정한다. 그보다 많은 긴 라벨은 D9 전에도 상한을 넘을 수 있었다.
+// 인가 목표 문장은 준비 서버가 받는 크기여야 한다(server.ValidFirstDiagnosisGoals — 넘으면 실행 시작이 실패한다). IDOR 목표는 계정
+// 라벨을 실어 계정이 많을수록 길어진다. D9(2026-12-11) 세션 없는 대조 문장은 넣어도 상한 안일 때만 넣으므로, D9 전에 시작되던
+// 계정 구성(32자 라벨 13개까지)은 그대로 시작돼야 한다(#1322 이동찬 P2: 늘 넣으면 9개부터 막힘). 평가 회차처럼 짧은 라벨 둘이면
+// 문장이 들어간다. 접근통제 목표는 라벨을 싣지 않아 계정 수와 무관하게 상한 안이다.
 func TestAuthorizationGoalTextsWithinPreparationLimit(t *testing.T) {
-	labels := []string{strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)}
-	seen := map[string]int{}
-	for _, g := range urlDiagnosisGoalSpecs(labels) {
-		seen[g.VulnClass] = len(g.Text)
-		if len(g.Text) > server.MaxFirstDiagnosisGoalTextBytes {
-			t.Errorf("%q goal is %d bytes, over the preparation limit %d", g.VulnClass, len(g.Text), server.MaxFirstDiagnosisGoalTextBytes)
+	sessionless := goalIDORSessionlessProof + " "
+	accepted := 0
+	var sizes []string
+	for n := 1; n <= diagnosisprep.MaxTargetAccounts; n++ {
+		labels := make([]string, n)
+		for i := range labels {
+			labels[i] = fmt.Sprintf("%c%031d", 'a'+i, i)
+			if !diagnosisprep.ValidAccountLabel(labels[i]) || len(labels[i]) != 32 {
+				t.Fatalf("label %q is not a valid 32-byte label", labels[i])
+			}
+		}
+		var idor, access string
+		goals := urlDiagnosisGoalSpecs(labels)
+		for _, g := range goals {
+			switch g.VulnClass {
+			case agent.GoalClassIDOR:
+				idor = g.Text
+			case agent.GoalClassAccessControl:
+				access = g.Text
+			}
+		}
+		if access == "" || len(access) > server.MaxFirstDiagnosisGoalTextBytes {
+			t.Fatalf("%d labels: access control goal is %d bytes", n, len(access))
+		}
+		if n < goalIDORMinAccounts {
+			if idor != "" {
+				t.Fatalf("IDOR goal with %d account", n)
+			}
+			continue
+		}
+		// D9 전 IDOR 목표 = 세션 없는 대조 문장이 없는 문장.
+		before := strings.Replace(idor, sessionless, "", 1)
+		with := strings.Contains(idor, sessionless)
+		if !with && len(before)+len(sessionless) <= server.MaxFirstDiagnosisGoalTextBytes {
+			t.Fatalf("%d labels: session-less sentence dropped although it fits (%d bytes)", n, len(before)+len(sessionless))
+		}
+		if len(before) <= server.MaxFirstDiagnosisGoalTextBytes {
+			// D9 전에 받던 구성은 지금도 받아야 한다.
+			if !server.ValidFirstDiagnosisGoals(goals) {
+				t.Fatalf("%d labels: preparation server refuses goals it accepted before D9 (IDOR %d bytes)", n, len(idor))
+			}
+			accepted = n
+		}
+		if with && len(idor) > server.MaxFirstDiagnosisGoalTextBytes {
+			t.Fatalf("%d labels: IDOR goal with the session-less sentence is %d bytes", n, len(idor))
+		}
+		sizes = append(sizes, fmt.Sprintf("%d:%d/%d/%t", n, len(before), len(idor), with))
+	}
+	t.Logf("labels:before/now/sentence %s; access control %d bytes", strings.Join(sizes, " "), len(urlDiagnosisGoalSpecs([]string{"a"})[0].Text))
+	// 32자 라벨 13개까지 D9 전에도 받았다(이동찬 P2 재현: 9개부터 2066바이트로 막힘).
+	if accepted != 13 {
+		t.Fatalf("accepted up to %d labels of 32 bytes, want 13", accepted)
+	}
+	for _, labels := range [][]string{{"rh_tester_a", "rh_tester_b"}, {"crapi_a", "crapi_b"}, {"user1", "user2"}} {
+		goals := urlDiagnosisGoalSpecs(labels)
+		if !server.ValidFirstDiagnosisGoals(goals) || !strings.Contains(goals[0].Text, sessionless+goalIDORValueRules) {
+			t.Fatalf("labels %v: IDOR goal lacks the session-less sentence: %q", labels, goals[0].Text)
 		}
 	}
-	if seen[agent.GoalClassIDOR] == 0 || seen[agent.GoalClassAccessControl] == 0 {
-		t.Fatalf("authorization goals missing: %v", seen)
-	}
-	t.Logf("goal bytes: %v", seen)
 }

@@ -177,6 +177,7 @@
 
 ### 5-3. 모델 안내
 
-- 목표 문장: IDOR 목표 `goalIDORSessionlessProof`(값 주인 규칙 앞), 접근통제 목표 `goalAccessControlRecordedProof`(역할 판단 규칙 앞). 두 목표 모두 준비 서버 상한(2048바이트) 안이다(접근통제 2020바이트, IDOR는 32자 라벨 넷에서 1896바이트).
+- 목표 문장: IDOR 목표 `goalIDORSessionlessProof`(값 주인 규칙 앞), 접근통제 목표 `goalAccessControlRecordedProof`(역할 판단 규칙 앞).
+- 상한: 준비 서버는 2048바이트(`MaxFirstDiagnosisGoalTextBytes`)를 넘는 목표를 받지 않는다(실행 시작 실패). 접근통제 목표는 라벨을 싣지 않아 2020바이트로 늘 같다. IDOR 목표는 계정 라벨을 실어 계정이 많을수록 길어지므로, 세션 없는 대조 문장(154바이트)은 넣어도 상한 안일 때만 넣는다(`idorGoalText`, #1322 이동찬 P2). 못 넣으면 IDOR 목표 문장은 D9 전과 같고, 조건은 거절 문장이 알린다. 32자 라벨이면 8개까지 들어가고 9~13개는 빠진다. D9 전에 시작되던 구성(13개까지)은 그대로 시작된다. 평가 회차(짧은 라벨 둘)에는 들어간다.
 - 거절 문장: `e2HTTPIDORGoalNoSessionless`, `e2HTTPAccessControlGoalNoContrast`(둘 다 §5-1 규칙 문장 `e2HTTPSessionlessRule`을 같이 씀), `E2HTTPAccessControlGoalRecordsUnavailable`.
 - 원본(B)과 같은 작업 목표 문장은 바꾸지 않는다.
