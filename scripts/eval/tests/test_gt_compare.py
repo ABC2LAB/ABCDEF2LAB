@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -626,6 +629,162 @@ class TestJudgments(unittest.TestCase):
         md = cmp.markdown(a, self.target.items)
         self.assertIn("구체 취약점 1/3 (33%)", md)
         self.assertIn("오탐(`j1`)", md)
+
+
+def times_doc(times, side="O", basis="task_created_at", source="db_dump"):
+    return {"format": cmp.TIMES_FORMAT, "side": side, "task": 1, "basis": basis, "source": source, "base_at": "x",
+            "items": [{"ref": ref, "seconds": sec, "basis": basis} for ref, sec in times.items()]}
+
+
+def select_doc(rows, ready=()):
+    return {"task": 1, "rows": rows, "summary": {"readiness": {"ready_ids": list(ready)}}}
+
+
+class TestTimeCut(unittest.TestCase):
+    """1시간 시점(작업 생성 뒤 N초까지 생긴 후보·확정만) 자르기. 옵션이 없으면 결과가 예전과 같아야 한다."""
+
+    VERDICTS = [{"resource_type": "thing", "oracle_value": "confirmed", "record_status": "verified", "candidate_ref": "candidate-1"},
+                {"resource_type": "other", "oracle_value": "undecidable", "record_status": "verified", "candidate_ref": "candidate-2"}]
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.root))
+        self.gt = self.root / "challenges.json"
+        self.gt.write_text(json.dumps(doc([item(), item("t-xss", ("xss",), (("POST", "/comments"),))])), encoding="utf-8")
+        self.report = self.root / "report.html"
+        self.report.write_text(REPORT, encoding="utf-8")
+        self.n = 0
+
+    def write(self, value):
+        self.n += 1
+        path = self.root / f"in{self.n}.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def run_main(self, *extra, verdicts=None):
+        out = self.root / f"out{self.n}-{len(extra)}.json"
+        self.n += 1
+        argv = ["--gt", str(self.gt), "--report", str(self.report), "--e3-read", "thing=GET:/things/{id}",
+                "--json", str(out), "--markdown"]
+        if verdicts is not None:
+            argv += ["--verdicts", str(self.write({"body": {"items": verdicts}}))]
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            code = cmp.main(argv + [str(x) for x in extra])
+        self.stderr = err.getvalue()
+        return code, (json.loads(out.read_text(encoding="utf-8")) if code == 0 else None), buf.getvalue()
+
+    def test_without_options_result_is_unchanged(self):
+        # 옵션이 없으면 compare()를 바로 부른 결과와 같고 time_cut 칸도 없다. 판정 행의 candidate_ref는 결과에 안 들어간다.
+        code, plain, md = self.run_main(verdicts=self.VERDICTS)
+        self.assertEqual(code, 0)
+        confirmed = [{k: v[k] for k in ("resource_type", "oracle_value", "record_status")} for v in self.VERDICTS]
+        direct = cmp.compare(gt.load_target(self.gt), cmp.candidates_from_report(REPORT), confirmed,
+                             {"thing": cmp.Request("GET", "/things/{id}", "e3_declaration")}, frozenset())
+        self.assertEqual(plain, json.loads(json.dumps(direct)))
+        self.assertNotIn("time_cut", plain)
+        self.assertNotIn("1시간 시점", md)
+        # 모든 후보가 시간 안이면 자른 결과도 time_cut 칸만 더해진다.
+        times = self.write(times_doc({"candidate-1": 10, "candidate-2": 20, "candidate-3": 30}))
+        code, cut, _ = self.run_main("--candidate-times", times, "--until-seconds", 3600, verdicts=self.VERDICTS)
+        self.assertEqual(code, 0)
+        self.assertEqual(cut.pop("time_cut")["candidates_dropped"], [])
+        self.assertEqual(cut, plain)
+
+    def test_boundary_3600_kept_3601_dropped_with_its_confirmation(self):
+        cases = {3600: (["candidate-1", "candidate-2", "candidate-3"], 1, []),
+                 3601: (["candidate-2", "candidate-3"], 0, ["candidate-1"]),
+                 3600.001: (["candidate-2", "candidate-3"], 0, ["candidate-1"])}
+        for at, (kept, confirmed, dropped) in cases.items():
+            with self.subTest(at=at):
+                times = self.write(times_doc({"candidate-1": at, "candidate-2": 3599, "candidate-3": 0}))
+                code, out, md = self.run_main("--candidate-times", times, "--until-seconds", 3600, verdicts=self.VERDICTS)
+                self.assertEqual(code, 0)
+                self.assertEqual([r["candidate"] for r in out["candidates"]["rows"]], kept)
+                # candidate-1의 확정(thing → t-idor)은 그 후보와 같이 빠진다. candidate-2의 판정 행은 남는다.
+                self.assertEqual(out["confirmed"]["all"]["detected"], confirmed)
+                self.assertEqual([r["resource_type"] for r in out["confirmed"]["rows"]], (["thing"] if confirmed else []) + ["other"])
+                self.assertEqual(out["candidates"]["all"]["detected"], confirmed)  # candidate-1이 유일한 t-idor 탐지
+                cut = out["time_cut"]
+                self.assertEqual((cut["candidates_dropped"], cut["verdicts_dropped"], cut["confirmed_dropped"]),
+                                 (dropped, len(dropped), len(dropped)))
+                self.assertIn("1시간 시점", md)
+                self.assertIn("밀려남은 모름", md)  # 판정 행은 있는데 고르기 기록을 안 줌
+                self.assertIsNone(cut["confirmed_lower_bound"])
+
+    def test_unknown_times_stop(self):
+        # 시각을 모르는 후보·후보 번호 없는 판정 행은 시간 안으로 셈하지 않고 멈춘다.
+        partial = self.write(times_doc({"candidate-1": 1, "candidate-2": 2}))
+        full = self.write(times_doc({"candidate-1": 1, "candidate-2": 2, "candidate-3": 3}))
+        no_ref = [dict(self.VERDICTS[0], candidate_ref=None)]
+        other = [dict(self.VERDICTS[0], candidate_ref="candidate-99")]
+        bad_item = self.write(dict(times_doc({}), items=[{"ref": "candidate-1", "seconds": True}]))
+        dup = self.write(dict(times_doc({}), items=[{"ref": "candidate-1", "seconds": 1}, {"ref": "candidate-1", "seconds": 9000}]))
+        for times, verdicts, code in ((partial, None, "candidate_time_missing"), (full, no_ref, "verdict_candidate_unknown"),
+                                      (full, other, "verdict_candidate_unknown"),
+                                      (self.write({"format": "x", "items": []}), None, "candidate_times_format"),
+                                      (bad_item, None, "candidate_times_item_invalid"), (dup, None, "candidate_times_item_invalid")):
+            with self.subTest(code=code):
+                self.assertEqual(self.run_main("--candidate-times", times, "--until-seconds", 3600, verdicts=verdicts)[0], 2)
+                self.assertEqual(self.stderr, f"gt_compare: {code}\n")
+        for argv in (("--until-seconds", 3600), ("--candidate-times", full),
+                     ("--selection", self.write(select_doc([])))):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.run_main(*argv)
+
+    def test_selection_displacement(self):
+        # 대상당 3자리. 늦은 후보(candidate-1)가 받은 자리가 있고 시도 안 된 시간 안 후보가 있으면 확정은 하한이다.
+        # candidate-6은 늦고 시도도 안 됐다 — 시간 안 후보로 세지 않는다.
+        times = {"candidate-1": 4000, "candidate-2": 100, "candidate-3": 200, "candidate-4": 300, "candidate-5": 400,
+                 "candidate-6": 5000}
+        accepted = lambda cid: {"id": cid, "ready": True, "post_status": 200, "request_id": f"rh-e3-1-{cid:04d}"}  # noqa: E731
+        refused = lambda cid: {"id": cid, "ready": False, "post_status": 409, "error": "access_review_not_applicable"}  # noqa: E731
+        sel = select_doc([accepted(1), accepted(2), refused(3), accepted(4)], ready=[1, 2, 5])
+        out = cmp.selection_displacement(sel, list(times), times, 3600)
+        self.assertEqual(out, {"slots": 3, "late_slots": ["candidate-1"], "within_untried": ["candidate-5"],
+                               "within_untried_ready": ["candidate-5"], "displaced": 1})
+        # 늦은 후보가 거절(409)되면 자리를 차지하지 않아 밀려남이 없다.
+        sel2 = select_doc([refused(1), accepted(2), refused(3), accepted(4), accepted(5)], ready=[2])
+        self.assertEqual(cmp.selection_displacement(sel2, list(times), times, 3600)["displaced"], 0)
+        # 늦은 후보가 자리를 받았어도 시간 안 후보가 모두 시도됐으면 밀려남이 없다.
+        sel3 = select_doc([accepted(1), accepted(2), refused(3), refused(4), refused(5)])
+        self.assertEqual(cmp.selection_displacement(sel3, list(times), times, 3600)["displaced"], 0)
+        with self.assertRaises(cmp.CutError):
+            cmp.selection_displacement(select_doc([accepted(9)]), list(times), times, 3600)
+        with self.assertRaises(cmp.CutError):
+            cmp.selection_displacement({"rows": "x"}, list(times), times, 3600)
+        # main에서: 하한 표시가 확정 줄에 붙는다.
+        self.report.write_text(REPORT + outside(4, "XSS", "POST", "/elsewhere") + outside(5, "XSS", "POST", "/elsewhere"),
+                               encoding="utf-8")
+        code, res, md = self.run_main("--candidate-times", self.write(times_doc(times)), "--until-seconds", 3600,
+                                      "--selection", self.write(sel), verdicts=self.VERDICTS)
+        self.assertEqual(code, 0)
+        self.assertTrue(res["time_cut"]["confirmed_lower_bound"])
+        self.assertIn("| 확정(E③, 하한) |", md)
+        self.assertIn("1시간 시점 확정은 하한", md)
+        code, res, md = self.run_main("--candidate-times", self.write(times_doc(times)), "--until-seconds", 3600,
+                                      "--selection", self.write(sel2), verdicts=self.VERDICTS)
+        self.assertFalse(res["time_cut"]["confirmed_lower_bound"])
+        self.assertIn("| 확정(E③) |", md)
+        self.assertIn("밀려남 없음", md)
+
+    def test_b_candidates_cut(self):
+        # 원본(B) 후보 목록도 같은 시각표로 자른다. 판정 행이 없으면 밀려남 문장을 쓰지 않는다.
+        b = {"format": cmp.CANDIDATES_FORMAT, "candidates": [
+            {"ref": f"b-finding-{i}", "type_text": "IDOR", "verdict": "", "title": "t",
+             "requests": [{"method": "GET", "path": "/things/5", "origin": "title"}], "statuses": {"200": 1}, "responses": 1}
+            for i in (1, 2)]}
+        times = self.write(times_doc({"b-finding-1": 500, "b-finding-2": 4000}, side="B", source="b_export_ts"))
+        argv = ["--gt", str(self.gt), "--candidates-json", str(self.write(b)), "--json", str(self.root / "b.json"),
+                "--candidate-times", str(times), "--until-seconds", "3600", "--markdown"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(cmp.main(argv), 0)
+        out = json.loads((self.root / "b.json").read_text(encoding="utf-8"))
+        self.assertEqual([r["candidate"] for r in out["candidates"]["rows"]], ["b-finding-1"])
+        self.assertEqual(out["time_cut"]["candidates_dropped"], ["b-finding-2"])
+        self.assertNotIn("밀려남", buf.getvalue())
 
 
 if __name__ == "__main__":

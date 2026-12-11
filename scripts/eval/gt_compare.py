@@ -39,6 +39,18 @@
 - 후보 정밀도: 구체 취약점 = 진짜 / (진짜 + 오탐), 진짜에는 정답 일치(gt_match) 후보와 진짜인 gt_duplicate를 넣는다. 일반 설정
   문제는 따로 센다. 정보·판정 필요·사람 판정 전 부분 일치(gt_partial)·증거 부족은 분모에서 뺀다.
 
+1시간 시점(2026-12-11, 최종 비교표): `--candidate-times <candidate_times.py 출력> --until-seconds N`을 주면, 작업 생성 뒤
+N초를 넘겨 생긴 후보를 빼고 셈한다. 그 후보의 E③ 판정 행도 같이 뺀다.
+- 판정 행이 어느 후보 것인지는 `--verdicts` 항목의 `candidate_ref`(`candidate-<n>`)로 안다. 제품 판정 API 본문에는 후보 번호가
+  없어서, 후속 검토 폴더 이름에서 붙여 넘겨야 한다. 자를 때 `candidate_ref`가 없거나 시각표에 없는 행이 있으면 멈춘다.
+- 시각표에 없는 후보가 있어도 멈춘다. 모르는 후보를 시간 안으로 셈하지 않는다.
+- `--selection <후속 검토 고르기 기록 select.json>`을 주면 밀려남을 센다. 고르기 규칙은 대상당 3자리, 준비된 후보 먼저, 그다음
+  id 오름차순이다. 두 수를 낸다.
+  - N초 뒤 후보가 받아 간 자리 수
+  - 고르기에서 한 번도 시도되지 않은 N초 안 후보 수
+  - 둘 다 0이 아니면 N초 안 후보가 그 자리를 받았을 수 있다. 그래서 1시간 시점 확정을 '하한'으로 표시한다.
+- 옵션이 없으면 결과는 예전과 같다.
+
 출력에는 경로 모양만 쓴다. 숫자·UUID·긴 16진·이메일·계정 이름표 마디는 `{x}`로 가리고, 질의·본문·헤더·응답은 쓰지 않는다.
 평가 정답은 채점에만 쓴다. 이 스크립트 출력을 엔진 입력에 넣지 않는다.
 
@@ -627,11 +639,15 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
     c, k = result["confirmed"], result["candidates"]
     p = k["precision"]
     lines = [f"### {result['target']} (정답 {result['gt']['total']}개, 적용 {result['gt']['applicable']} · 적용 밖 {result['gt']['out_of_scope']})", ""]
+    cut = result.get("time_cut")
+    if cut:
+        lines += cut_markdown(cut)
+    conf_label = "확정(E③, 하한)" if cut and cut["confirmed_lower_bound"] else "확정(E③)"
     if c["gt_mismatch"]:
         lines += [f"> **⚠ 정답과 맞지 않는 확정 {len(c['gt_mismatch'])}건**: " +
                   ", ".join(f"{r['resource_type']}({r['read']})" for r in c["gt_mismatch"]), ""]
     lines += ["| | 전체 기준 | 적용 기준 |", "|---|---|---|",
-              f"| 확정(E③) | {c['all']['detected']}/{c['all']['total']} | {c['applicable']['detected']}/{c['applicable']['total']} |",
+              f"| {conf_label} | {c['all']['detected']}/{c['all']['total']} | {c['applicable']['detected']}/{c['applicable']['total']} |",
               f"| 후보 | {k['all']['detected']}/{k['all']['total']} | {k['applicable']['detected']}/{k['applicable']['total']} |", ""]
     if k["partial_only"]:
         lines += ["- 후보 부분 일치만 있는 정답: " + ", ".join(f"`{x}`" for x in k["partial_only"])]
@@ -669,6 +685,103 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---- 1시간 시점 자르기 ----------------------------------------------------------------------------------------
+
+TIMES_FORMAT = "abc2lab.eval-candidate-times/v1"
+
+
+class CutError(ValueError):
+    """자르기 입력 오류. 고정 코드만 담는다."""
+
+
+def load_candidate_times(body: dict) -> dict:
+    """candidate_times.py 출력 → {"side", "basis", "source", "times": {ref: 초}}."""
+    if not isinstance(body, dict) or body.get("format") != TIMES_FORMAT or not isinstance(body.get("items"), list):
+        raise CutError("candidate_times_format")
+    times: dict[str, float] = {}
+    for it in body["items"]:
+        ref, sec = (it.get("ref"), it.get("seconds")) if isinstance(it, dict) else (None, None)
+        if not isinstance(ref, str) or isinstance(sec, bool) or not isinstance(sec, (int, float)) or ref in times:
+            raise CutError("candidate_times_item_invalid")
+        times[ref] = float(sec)
+    return {"side": body.get("side"), "basis": body.get("basis"), "source": body.get("source"), "times": times}
+
+
+def _candidate_id(ref: str) -> int | None:
+    m = re.fullmatch(r"candidate-(\d+)", ref)
+    return int(m.group(1)) if m else None
+
+
+def selection_displacement(selection: dict, refs: list[str], times: dict[str, float], until: float) -> dict:
+    """후속 검토 고르기(select_candidates.py의 select.json)에서 늦은 후보가 받아 간 자리와 시도되지 않은 시간 안 후보.
+
+    자리는 제품이 받은(2xx, request_id 있음) 행이다. 409 등으로 거절된 행은 자리를 차지하지 않는다. 시도되지 않은 후보가 받아들여
+    졌을지는 모른다. 그래서 밀려난 수는 '늦은 후보 자리'와 '시도 안 된 시간 안 후보' 가운데 작은 쪽이다. 0보다 크면 확정은 하한이다."""
+    rows = selection.get("rows") if isinstance(selection, dict) else None
+    if not isinstance(rows, list):
+        raise CutError("selection_format")
+    ready = ((selection.get("summary") or {}).get("readiness") or {}).get("ready_ids") or []
+    tried, accepted = set(), []
+    for row in rows:
+        cid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(cid, int) or isinstance(cid, bool):
+            raise CutError("selection_row_invalid")
+        tried.add(cid)
+        if row.get("request_id"):
+            accepted.append(cid)
+
+    def late(cid: int) -> bool:
+        ref = f"candidate-{cid}"
+        if ref not in times:
+            raise CutError("selection_candidate_time_missing")
+        return times[ref] > until
+
+    late_slots = sorted(f"candidate-{c}" for c in accepted if late(c))
+    untried = sorted((ref for ref in refs if _candidate_id(ref) is not None and _candidate_id(ref) not in tried
+                      and times[ref] <= until), key=_candidate_id)
+    displaced = min(len(late_slots), len(untried))
+    return {"slots": len(accepted), "late_slots": late_slots, "within_untried": untried,
+            "within_untried_ready": [r for r in untried if _candidate_id(r) in ready], "displaced": displaced}
+
+
+def time_cut(candidates: list[Candidate], verdicts: list[tuple[str | None, dict]], times_doc: dict, until: float,
+             selection: dict | None = None) -> tuple[list[Candidate], list[dict], dict]:
+    """until초를 넘겨 생긴 후보와 그 후보의 판정 행을 뺀다. 시각을 모르는 후보·판정 행이 있으면 멈춘다."""
+    times = times_doc["times"]
+    if any(c.ref not in times for c in candidates):
+        raise CutError("candidate_time_missing")
+    if any(ref is None or ref not in times for ref, _ in verdicts):
+        raise CutError("verdict_candidate_unknown")
+    kept = [c for c in candidates if times[c.ref] <= until]
+    dropped = [c.ref for c in candidates if times[c.ref] > until]
+    kept_verdicts = [v for ref, v in verdicts if times[ref] <= until]
+    dropped_verdicts = [v for ref, v in verdicts if times[ref] > until]
+    shift = selection_displacement(selection, [c.ref for c in candidates], times, until) if selection is not None else None
+    summary = {"until_seconds": until, "side": times_doc["side"], "basis": times_doc["basis"], "source": times_doc["source"],
+               "candidates_before": len(candidates), "candidates_dropped": dropped,
+               "verdicts_before": len(verdicts), "verdicts_dropped": len(dropped_verdicts),
+               "confirmed_dropped": sum(1 for v in dropped_verdicts if v.get("oracle_value") == "confirmed"),
+               "selection": shift,
+               # 고르기 기록이 없으면 밀려남을 모른다(None). 판정 행이 없는 쪽(원본 B)은 확정 자체가 없다.
+               "confirmed_lower_bound": (shift["displaced"] > 0) if shift is not None else None}
+    return kept, kept_verdicts, summary
+
+
+def cut_markdown(cut: dict) -> list[str]:
+    label = "1시간 시점" if cut["until_seconds"] == 3600 else f"{cut['until_seconds']:g}초 시점"
+    lines = [f"> **{label}**: 작업 생성 뒤 {cut['until_seconds']:g}초까지 생긴 후보만 셈(기준 `{cut['basis']}`, "
+             f"`{cut['source']}`). 뺀 후보 {len(cut['candidates_dropped'])}/{cut['candidates_before']}건, "
+             f"뺀 판정 행 {cut['verdicts_dropped']}/{cut['verdicts_before']}건(그중 확정 {cut['confirmed_dropped']})."]
+    shift = cut["selection"]
+    if shift is not None:
+        lines.append(f"> 후속 검토 고르기 밀려남: 늦은 후보가 받은 자리 {len(shift['late_slots'])}/{shift['slots']}, "
+                     f"시도 안 된 시간 안 후보 {len(shift['within_untried'])}(준비됨 {len(shift['within_untried_ready'])})"
+                     + (f" → **{label} 확정은 하한**" if cut["confirmed_lower_bound"] else " → 밀려남 없음"))
+    elif cut["verdicts_before"]:
+        lines.append("> 후속 검토 고르기 기록을 받지 않아 밀려남은 모름(확정이 하한인지 모름).")
+    return lines + [""]
+
+
 def _parse_e3_read(values: list[str]) -> dict[str, Request]:
     out = {}
     for value in values:
@@ -691,7 +804,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mask", action="append", default=[], help="출력 경로에서 가릴 마디(계정 이름표 등)")
     ap.add_argument("--json", type=Path)
     ap.add_argument("--markdown", action="store_true")
+    ap.add_argument("--candidate-times", type=Path, help="candidate_times.py 출력(1시간 시점 자르기, --until-seconds와 같이)")
+    ap.add_argument("--until-seconds", type=float, help="작업 생성 뒤 이 초까지 생긴 후보·확정만 셈")
+    ap.add_argument("--selection", type=Path, help="후속 검토 고르기 기록(select.json) — 자를 때 밀려남 수")
     args = ap.parse_args(argv)
+    if (args.candidate_times is None) != (args.until_seconds is None):
+        ap.error("--candidate-times and --until-seconds go together")
+    if args.selection and args.until_seconds is None:
+        ap.error("--selection needs --until-seconds")
     if args.combine:
         total = combine([json.loads(p.read_text(encoding="utf-8")) for p in args.combine])
         sys.stdout.write(json.dumps(total, ensure_ascii=False) + "\n")
@@ -704,15 +824,28 @@ def main(argv: list[str] | None = None) -> int:
         candidates = candidates_from_report(args.report.read_text(encoding="utf-8"))
     else:
         candidates = candidates_from_json(json.loads(args.candidates_json.read_text(encoding="utf-8")))
-    confirmed = []
+    verdicts: list[tuple[str | None, dict]] = []
     if args.verdicts:
         body = json.loads(args.verdicts.read_text(encoding="utf-8"))
         body = body.get("body", body) if isinstance(body, dict) else {}
         for v in body.get("items") or []:
             if isinstance(v, dict) and isinstance(v.get("resource_type"), str):
-                confirmed.append({"resource_type": v["resource_type"], "oracle_value": v.get("oracle_value"),
-                                  "record_status": v.get("record_status")})
+                ref = v.get("candidate_ref") if isinstance(v.get("candidate_ref"), str) else None
+                verdicts.append((ref, {"resource_type": v["resource_type"], "oracle_value": v.get("oracle_value"),
+                                       "record_status": v.get("record_status")}))
+    confirmed = [v for _, v in verdicts]
+    cut = None
+    if args.until_seconds is not None:
+        try:
+            times = load_candidate_times(json.loads(args.candidate_times.read_text(encoding="utf-8")))
+            selection = json.loads(args.selection.read_text(encoding="utf-8")) if args.selection else None
+            candidates, confirmed, cut = time_cut(candidates, verdicts, times, args.until_seconds, selection)
+        except CutError as exc:
+            sys.stderr.write(f"gt_compare: {exc}\n")
+            return 2
     result = compare(target, candidates, confirmed, _parse_e3_read(args.e3_read), frozenset(args.mask), judgments)
+    if cut is not None:
+        result["time_cut"] = cut
     if args.json:
         args.json.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if args.markdown:
