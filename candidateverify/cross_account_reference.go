@@ -17,6 +17,8 @@ import (
 //   - 계정이 귀속된 요청인데 E②가 URL 값을 대조하지 못한 것: 보내지 않음, URL 기록 없음(보호 값이 든 URL), 관찰이 잘림.
 //   - 질의 값이 있는 요청: 질의 ID 객체일 수 있다(URL 값 대조와 따로 본다).
 //   - 본문이 있을 수 있는 요청(GET·HEAD가 아니고 로그인이 아닌 것): 본문에 실린 값은 E② 관찰에 없다.
+//   - 받은 응답에 다른 계정의 값이 나온 요청(E② ResponseValueAccountRefs, 응답 속 다른 계정 값 신호): URL에 그 값이 없어도 다른
+//     계정 자료를 받은 근거라 '없음'이 아니다. 요청한 쪽이 계정에 귀속되지 않아도(세션 없음 포함) 같다.
 //
 // 계정이 귀속되지 않은 요청(세션 없음, 시험 계정으로 풀리지 않는 토큰)은 다른 계정 참조가 될 수 없으므로 URL 값을 묻지 않는다.
 // 인증 헤더·쿠키의 토큰 값은 세지 않는다(사용자 2026-12-09). 로그인 시도는 객체 조회가 아니라 뺀다.
@@ -59,7 +61,7 @@ func callWithoutCrossAccountReference(call e2runner.TrustedResult) bool {
 		if o.Method != http.MethodGet && o.Method != http.MethodHead {
 			return false
 		}
-		if len(o.RequestQueryKeys) != 0 || len(o.URLValueAccountRefs) != 0 {
+		if len(o.RequestQueryKeys) != 0 || len(o.URLValueAccountRefs) != 0 || len(o.ResponseValueAccountRefs) != 0 {
 			return false
 		}
 		// 계정이 귀속된 요청은 E②가 URL 값을 실제로 대조했을 때만 '다른 계정 값 없음'으로 본다.

@@ -251,7 +251,10 @@ func TestDiagnosisGuidanceKeepsErrorDifferenceSignals(t *testing.T) {
 // 모델이 없는 도구를 찾거나 Bash로 우회하려 한다.
 func TestE2HTTPGuidanceNamesOnlyProfileTools(t *testing.T) {
 	// 도구 이름 말고는 프로필 도구의 실제 인자 이름만 쓴다(related_call_refs는 submit_diagnostic_candidate 인자).
-	allowed := map[string]bool{"intent_id": true, "call_ref": true, "related_call_refs": true}
+	allowed := map[string]bool{"intent_id": true, "call_ref": true, "related_call_refs": true,
+		// Bash 결과 관찰의 계정 칸 이름(도구가 아니라 결과 칸, d-confirm-boost D1). 실제 칸과 맞는지는
+		// TestE2HTTPDiagnosticPromptExplainsAccountRefFields가 본다.
+		"request_account_ref": true, "url_value_account_refs": true, "response_value_account_refs": true}
 	for _, entry := range diagnosisWorkerProfile.entries {
 		allowed[entry.name] = true
 	}

@@ -890,6 +890,11 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 				return failed(execution, runner)
 			}
 		}
+		// 응답 속 다른 계정 값 신호: 등록 계정 로그인 아이디를 Worker 첫 요청 전에 E②에 붙인다(값 키만 둔다). 모델 직접 로그인
+		// 회차에서만 자격을 읽으므로 그 회차에서만 붙는다.
+		if policy.Auth != nil && len(credentials) > 0 {
+			execution.AttachAccountIdentities(e2HTTPAccountIdentities(policy.Auth.Accounts, credentials))
+		}
 		// 쓸 계정이 없으면(자격을 못 읽었거나 선택 검증 로그인이 안 됨) 이 실행은 계정 없이 진행한다. 첫 요청 전에 E②를
 		// preserve처럼 묶는다(C14 결정 5·6).
 		if policy.HeaderMode == e2proxy.HeaderTestAccountPassthrough && !policy.FollowupOnly && len(credentials) == 0 && len(auth.Sessions) == 0 {

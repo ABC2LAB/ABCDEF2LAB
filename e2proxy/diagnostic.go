@@ -88,6 +88,10 @@ type HTTPObservation struct {
 	// URLValueAccountRefs는 이 요청 URL의 경로 조각·질의 값에 다른 시험 계정의 트래픽(그 계정의 요청 본문, 그 계정이 받은 응답
 	// 본문)에서 먼저 나온 값이 들어 있을 때 그 계정 판이다(object_values.go). 값은 싣지 않는다.
 	URLValueAccountRefs []string `json:"url_value_account_refs,omitempty"`
+	// ResponseValueAccountRefs는 이 요청이 받은 응답 본문에 다른 시험 계정의 값이 통째로 나왔을 때 그 계정 판이다(응답 속 다른
+	// 계정 값 신호, object_values.go). 그 계정의 값은 등록 로그인 아이디와 그 계정이 자기 요청 본문에 처음 쓴 값이다. 같은 요청에
+	// 실은 값과 자격 없이 받은 값(공개)은 세지 않는다. 증명이 아니라 신호라 목표 증명·E③ 판정에 쓰지 않는다. 값은 싣지 않는다.
+	ResponseValueAccountRefs []string `json:"response_value_account_refs,omitempty"`
 }
 
 // LoginAttemptObservation은 Worker에게 돌려주는 로그인 시도 판정이다(사용자 결정 2026-12-01).
@@ -217,6 +221,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 		out[i].Technologies = append([]HTTPTechnology(nil), out[i].Technologies...)
 		out[i].RequestQueryKeys = append([]string(nil), out[i].RequestQueryKeys...)
 		out[i].URLValueAccountRefs = append([]string(nil), out[i].URLValueAccountRefs...)
+		out[i].ResponseValueAccountRefs = append([]string(nil), out[i].ResponseValueAccountRefs...)
 		if login := out[i].LoginAttempt; login != nil {
 			copied := *login
 			out[i].LoginAttempt = &copied
@@ -309,6 +314,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 		// 귀속할 수 없는 요청도 값의 첫 출처는 비워 둔 채 기억한다. 완전히 건너뛰면 그 값이 나중에
 		// 다른 계정에서 다시 나왔을 때 그 계정을 첫 출처로 잘못 기록한다. 관찰의 unknown 분류는 유지한다.
 		traffic.anonymous = obs.RequestAccountRef == ""
+		traffic.sessionless = obs.RequestAuthContext == "none"
 		traffic.urlComponents, traffic.urlScoped = urlObjectComponentsScoped(req.URL)
 		traffic.scopes = requestScopes(req.URL)
 		traffic.base = req.URL
@@ -338,7 +344,7 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 			if waiting != nil {
 				defer c.attributeLater(obs.AttemptRef, pending, waiting)
 			} else {
-				obs.URLValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
+				obs.URLValueAccountRefs, obs.ResponseValueAccountRefs = c.e.objectValues.commit(prepared, traffic.accountRef, traffic.anonymous)
 			}
 		}
 	}

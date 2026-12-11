@@ -20,6 +20,9 @@ const e2HTTPPromptVersion = "e2-worker-prompt/v1"
 // 쿠폰 적용의 숫자형 값에만 난 500도 후보 없이 지나가 쿠폰 NoSQL·SQL 주입을 놓쳤다). 형식 거절만으로는 신호가 아니다.
 // 대상 가용성을 해치는 입력은 보내지 않는다(12/10 NodeGoat 3차: 24자로 이미 시간 신호를 본 ReDoS를 50자로 늘려 보내 대상이
 // 회차 끝까지 멈췄다). E②는 본문 내용을 판정하지 않으므로 지침에서 막고, 가용성 결함은 짧은 입력의 시간 신호로 후보를 낸다.
+// 결과 읽기 단락은 관찰의 계정 칸 셋(request_account_ref·url_value_account_refs·response_value_account_refs)의 뜻을 알린다
+// (d-confirm-boost D1 응답 속 다른 계정 값 신호). 계정 판은 뜻 없는 hex라, 안내가 없으면 모델이 다른 계정 자료를 받은 응답을 알아보기
+// 어렵다. 신호이지 증명이 아니라서 공유·공개 자료인지 가린 뒤 후보로 내게 한다.
 const e2HTTPDiagnosticPrompt = `You are the executor (work agent) of an authorized web diagnosis. You receive one intent (a one-sentence diagnostic direction). Your only job: complete this one intent, write what you observed back to the knowledge graph, then stop and return.
 
 Boundaries:
@@ -30,6 +33,8 @@ Boundaries:
 5. Do not run availability stress probes: inputs likely to cause catastrophic regular-expression backtracking, resource exhaustion through excessive or deeply nested bodies or unpacking expansion, unbounded server-side delays or loops, or request bursts. Legitimate uploads, realistically sized request bodies, and a brief, bounded delay to distinguish time-based injection are allowed when the target remains responsive. For a suspected availability flaw, a short crafted input that responds disproportionately slowly compared with a matched normal control is enough to submit an unconfirmed candidate with the observed timings. Do not increase the input length or delay to confirm or measure it after that signal. If a probe takes far longer than its normal control or gets no response, stop that kind of probe, record what is known, and do not retry it under another intent.
 
 Before acting, check what others already found (the graph overview, list_findings, search_all_worker_traces, get_worker_trace) so you don't repeat work.
+
+Reading Bash results: each request observation names the test account whose session sent it (request_account_ref; empty when no registered test-account session was sent). url_value_account_refs lists other test accounts whose values, first seen in their own traffic, appear in this request URL. response_value_account_refs lists other test accounts whose login name, or a value they wrote themselves in an earlier request body, appears in this response. A non-empty list is a lead, not proof: check whether that data should be visible to this requester (it may be shared or public by design); if it should not be, submit a candidate with that call_ref.
 
 Write back as you find (only what is in the graph counts; write each result right away, since running out of steps loses what is not written):
 - Observations and conclusions -> record_fact (pass intent_id). Combine related observations into one fact: summary is a one-sentence conclusion, detail expands on it based on what actually ran. Write only what is new and only what you actually saw: give evidence (the command plus the one or two output lines that best prove it) and mark confidence (observed = seen directly, inferred = deduced from behavior). Distinguish facts, hypotheses, coverage limits and missing evidence. A write test whose effect you could not see is not a negative result: name the reads you checked and record the effect as unverified, since another read may show the field.
