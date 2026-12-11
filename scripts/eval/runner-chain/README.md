@@ -185,9 +185,11 @@ CHAIN_ANSWER_DECLARED_POLICY=0 bash chain/chain_e3flow.sh <커밋>  # 대본 답
 ```
 
 - 합성·그 밖 목적에서는 `run_meta.py`가 대본 답 표시를 받지 않는다(멈춤).
-- 설치 준비가 끝나면(회차 전) 대상마다 `chain/declaration_dump.py <대상 호스트>`로 제품 선언 API에서 저장된 선언을 읽어
+- 설치 준비가 끝나면(회차 전) 대상마다 `chain/declaration_dump.py <계획의 대상 URL>`로 제품 선언 API에서 저장된 선언을 읽어
   `<결과 폴더>/<대상>-declaration-api.out`에 둔다(값 없는 구조: 종류·공유 방식·조회 칸 이름). 활성 선언이면 종료 0, 선언 없음·무효면 3,
   대상을 못 찾거나 API가 실패하면 9다. 체인 기록에 `declaration_dump <대상> rc=` 줄이 남는다.
+  대상은 등록 목록에서 origin이 계획의 대상 URL과 스킴·호스트·포트까지 같은 것 하나만 고른다(`chain/target_origin.py`, 기본 포트는 생략과 같게 봄).
+  이름이 비슷한 다른 호스트나 같은 호스트의 다른 포트·스킴 대상은 고르지 않고, 맞는 것이 없거나 둘 이상이면 9다.
 - 종료 0인 대상만 후속 검토의 첫 고르기 뒤 `chain/declared_policy_answer.py`가 돈다(나머지는 `declared_policy_answer <대상> skipped` 줄만).
   답하는 건 다음이 다 맞는 후보뿐이다.
   - 정책 상태가 `policy_needed`, 객체 수준, 대기 사유에 `anonymous_open_policy_needed`(제품이 '인증 없이 열림'으로 정책 질문을 다시 엶), 관찰 메서드 GET.
