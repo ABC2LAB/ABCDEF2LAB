@@ -188,12 +188,14 @@ class TestMatching(unittest.TestCase):
             "업로드 크기 제한 우회": ("file_upload",),
             "Improper input validation (zero rating)": ("input_validation",),
             "입력값 검증 누락": ("input_validation",),
+            "Improper validation of order quantity": ("input_validation",),  # 'input' 없이 improper validation 갈래로만 맞음
             "Verbose error with stack trace": ("error_handling",),
             "Unhandled exception page": ("error_handling",),
             "스택 트레이스 노출": ("error_handling",),
             "Weak hashing (MD5)": ("weak_crypto",),
             "unsalted_md5_password_hashes": ("weak_crypto",),
             "약한 해시 알고리즘": ("weak_crypto",),
+            "Password hashes use MD5": ("weak_crypto",),  # weak·unsalted 없이 md5 낱말로만 맞음
             "Race condition in like counter": ("race_condition",),
             "경쟁 상태(동시 요청)": ("race_condition",),
             "CAPTCHA bypass": ("anti_automation",),
@@ -262,9 +264,9 @@ class TestMatching(unittest.TestCase):
             return {"ref": ref, "type_text": type_text, "title": "t", "requests": [{"method": method, "path": p, "origin": "title"}],
                     "statuses": {"200": responses} if responses else {}, "responses": responses}
 
-        def run(rows, confirmed=(), reads=None):
+        def run(rows, confirmed=(), reads=None, judgments=()):
             body = {"format": cmp.CANDIDATES_FORMAT, "candidates": rows}
-            return cmp.compare(target, cmp.candidates_from_json(body), list(confirmed), reads or {}, frozenset())
+            return cmp.compare(target, cmp.candidates_from_json(body), list(confirmed), reads or {}, frozenset(), judgments)
 
         out = run([cand("c1", "SQL injection", "POST", "/login"), cand("c2", "IDOR", "GET", "/things/3"),
                    cand("c3", "SQL injection", "POST", "/login", responses=0)])
@@ -283,10 +285,20 @@ class TestMatching(unittest.TestCase):
         # 하나만 맞히는 행이 없으면 0이다.
         out = run([cand("c4", "XSS", "POST", "/comments")])
         self.assertEqual(out["candidates"]["multi_match"], {"rows": 0, "items": [], "only_via_multi": [], "only_via_multi_applicable": []})
+        # 사람 판정이 정답 밖 후보를 그 항목 탐지로 본 경우(규칙 1)도 '그런 행으로만 맞음'에서 빠진다.
+        judged = (cmp.Judgment("j1", ("csrf",), (cmp.Request("POST", "/elsewhere", "judgment"),), "true", "gt_duplicate", "s-d", "n"),)
+        out = run([cand("c1", "IDOR", "GET", "/things/3"), cand("c5", "CSRF", "POST", "/elsewhere")], judgments=judged)
+        self.assertEqual(out["candidates"]["judged_gt_items"], ["s-d"])
+        m = out["candidates"]["multi_match"]
+        self.assertEqual((m["rows"], m["items"], m["only_via_multi"]), (1, ["s-d", "s-e"], ["s-e"]))
         # 확정도 같은 칸을 낸다(조회 경로가 두 항목과 맞음).
         conf = [{"resource_type": "thing", "oracle_value": "confirmed", "record_status": "verified"}]
         out = run([], conf, {"thing": cmp.Request("GET", "/things/{id}", "e3")})
         self.assertEqual((out["confirmed"]["multi_match"]["rows"], out["confirmed"]["multi_match"]["items"]), (1, ["s-d", "s-e"]))
+        # 판정값이 confirmed가 아닌 행은 조회 경로가 두 항목과 맞아도 세지 않는다(확정 탐지와 같은 거르기).
+        undecided = [{"resource_type": "thing", "oracle_value": "undecidable", "record_status": "verified"}]
+        later = run([], undecided, {"thing": cmp.Request("GET", "/things/{id}", "e3")})
+        self.assertEqual((later["confirmed"]["multi_match"]["rows"], later["confirmed"]["all"]["detected"]), (0, 0))
         self.assertIn("후보 하나가 정답 2개 이상을 맞힘: 후보 0건", cmp.markdown(out, target.items))
         self.assertIn("확정 하나가 정답 2개 이상을 맞힘: 확정 1건 · 맞힌 정답 2개(그런 확정으로만 맞은 정답 2개, 적용 2개)",
                       cmp.markdown(out, target.items))
