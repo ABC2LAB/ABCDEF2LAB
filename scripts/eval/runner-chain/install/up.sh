@@ -79,6 +79,10 @@ print("provider=" + json.dumps({"model": m["model"], "provider_slug": m["provide
 # install26b.json(120초)은 다른 대본도 읽으므로 건드리지 않고 여기서 덮는다.
 m["timeout_seconds"] = int(os.environ.get("REHEARSAL_TIMEOUT_SECONDS") or 170)
 assert 1 <= m["timeout_seconds"] <= 300, "timeout_seconds는 1~300"
+# 12/12 사용자: 모델 호출 하나의 출력 상한은 16384(설치 입력 틀 값, 예전 8192). 5바퀴에 Qwen4가 답 없이 생각만 하다 8192에 닿아
+# 잘린 호출(finish_reason=length)이 VAmPI 28·NodeGoat 7건이었다. 제품은 회차 출력 예산을 모델 요청 수 × 호출 상한으로 잡으므로
+# 틀의 회차 총 출력 상한(max_output_tokens)도 같이 올렸다. 공식 측정 manifest(config/b-manifest-template.json)는 그대로 둔다.
+print("model_output_per_call=" + json.dumps({"max_output_tokens_per_call": m["max_output_tokens_per_call"], "max_output_tokens": m["max_output_tokens"]}))
 # 12/8 사용자: 샘플링 비교 회차(presence_penalty 1.5 대 Qwen4 카드 권장 0.0). 샘플링은 설치 입력 manifest 값이라 빌드는 같고
 # 이 칸만 바꾼다. 변수를 주지 않으면 설치 입력 그대로(1.5). 다른 여섯 칸은 건드리지 않는다.
 if os.environ.get("REHEARSAL_PRESENCE_PENALTY", "") != "":
