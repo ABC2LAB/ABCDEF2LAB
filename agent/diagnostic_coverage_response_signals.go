@@ -102,14 +102,17 @@ func recordProgramResponseSignals(store coverageStore, taskID, intentID int64, o
 	defer coverageProgramSignalMu.Unlock()
 	endpoints, truncated, err := store.TaskEndpointAssets(taskID, coverageMaxEndpoints)
 	if err != nil || truncated {
+		log.Printf("[response_signals] 작업=%d 의도=%d 자산 읽기 실패·초과로 프로그램 신호 기록 생략 잘림=%t 오류 유형=%T", taskID, intentID, truncated, err)
 		return
 	}
 	records, truncated, err := readCoverageRecords(store)
 	if err != nil || truncated {
+		log.Printf("[response_signals] 작업=%d 의도=%d 장부 읽기 실패·초과로 프로그램 신호 기록 생략 잘림=%t 오류 유형=%T", taskID, intentID, truncated, err)
 		return
 	}
 	requests, ok := sent()
 	if !ok {
+		log.Printf("[response_signals] 작업=%d 의도=%d 송신 기록을 읽지 못해 프로그램 신호 기록 생략", taskID, intentID)
 		return
 	}
 	if candidateReader != nil {
@@ -254,6 +257,7 @@ func resolveProgramSignalsForCandidate(store coverageStore, taskID int64, c db.D
 	defer coverageProgramSignalMu.Unlock()
 	endpoints, truncated, err := store.TaskEndpointAssets(taskID, coverageMaxEndpoints)
 	if err != nil || truncated {
+		log.Printf("[response_signals] 작업=%d 후보 신호 해소용 자산 읽기 실패·초과 잘림=%t 오류 유형=%T", taskID, truncated, err)
 		return nil
 	}
 	ids := candidateSignalAssets(endpoints, c, calls)
@@ -262,6 +266,7 @@ func resolveProgramSignalsForCandidate(store coverageStore, taskID int64, c db.D
 	}
 	records, truncated, err := readCoverageRecords(store)
 	if err != nil || truncated {
+		log.Printf("[response_signals] 작업=%d 후보 신호 해소용 장부 읽기 실패·초과 잘림=%t 오류 유형=%T", taskID, truncated, err)
 		return ids
 	}
 	open := map[int64]bool{}
