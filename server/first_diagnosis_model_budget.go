@@ -460,6 +460,20 @@ func modelBudgetLimitReason(requests, input, output, cost bool) string {
 	return ""
 }
 
+// CallsLeft는 이 회차 모델 호출 상한에서 남은 호출 수다(예약한 호출도 쓴 것으로 센다). 진단 Planner 상황 입력의 회차 예산
+// 안내에만 쓴다(작업 84 2바퀴). 예산이 없거나 상한이 없으면 모른다.
+func (b *FirstDiagnosisModelBudget) CallsLeft() (uint64, bool) {
+	if b == nil {
+		return 0, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limits.ModelRequests <= 0 {
+		return 0, false
+	}
+	return uint64(max(b.limits.ModelRequests-b.usage.Requests, 0)), true
+}
+
 func (b *FirstDiagnosisModelBudget) Snapshot() diagnosisprep.ModelUsage {
 	if b == nil {
 		return diagnosisprep.ModelUsage{}
