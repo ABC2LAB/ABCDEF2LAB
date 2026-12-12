@@ -452,9 +452,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
 	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData(ctx))
-	// 진단 회차는 남은 요청·시간을 알린다(작업 84). 모르면 아무것도 붙이지 않는다.
+	// 진단 회차는 남은 요청·모델 호출·시간을 알린다(작업 84). 모르면 아무것도 붙이지 않는다.
 	if isE2HTTPPlanning(ctx) {
-		situational += renderE2HTTPRunBudget(E2HTTPRequestsLeftFrom(ctx), taskClockFrom(ctx).DeadlineUnix, time.Now())
+		situational += renderE2HTTPRunBudget(E2HTTPRequestsLeftFrom(ctx), E2HTTPModelCallsLeftFrom(ctx), taskClockFrom(ctx).DeadlineUnix, time.Now())
 	}
 	// 결속 시험 계정이 있는 진단 회차만 계정 요약을 싣는다(계정 없음이면 입력 바이트 불변, 계약 multi-account-authorization §6).
 	if isE2HTTPPlanning(ctx) {

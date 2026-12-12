@@ -50,22 +50,26 @@ func TestPlannerRoundInputCarriesRunBudget(t *testing.T) {
 func TestRenderE2HTTPRunBudget(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	left := func(n uint64, ok bool) E2HTTPRequestsLeft { return func() (uint64, bool) { return n, ok } }
-	if got := renderE2HTTPRunBudget(nil, 0, now); got != "" {
+	calls := func(n uint64, ok bool) E2HTTPModelCallsLeft { return func() (uint64, bool) { return n, ok } }
+	if got := renderE2HTTPRunBudget(nil, nil, 0, now); got != "" {
 		t.Fatalf("모르는데 안내를 붙임: %q", got)
 	}
-	if got := renderE2HTTPRunBudget(left(0, false), 0, now); got != "" {
+	if got := renderE2HTTPRunBudget(left(0, false), calls(0, false), 0, now); got != "" {
 		t.Fatalf("읽지 못한 예산으로 안내를 붙임: %q", got)
 	}
-	got := renderE2HTTPRunBudget(left(122, true), now.Add(37*time.Minute+20*time.Second).Unix(), now)
-	for _, w := range []string{"[Run budget] requests left in this run's shared request budget: 122", "time left before this run closes: about 37 minutes", "first finish intents that follow up a signal already observed"} {
+	got := renderE2HTTPRunBudget(left(122, true), calls(57, true), now.Add(37*time.Minute+20*time.Second).Unix(), now)
+	for _, w := range []string{"[Run budget] requests left in this run's shared request budget: 122", "time left before this run closes: about 37 minutes", "model calls left in this run: 57 (", "each model request during exploration or a Planner or Worker turn uses one", "next model request is denied", "first finish intents that follow up a signal already observed"} {
 		if !strings.Contains(got, w) {
 			t.Fatalf("안내에 %q 없음: %q", w, got)
 		}
 	}
-	if got := renderE2HTTPRunBudget(nil, now.Add(-time.Minute).Unix(), now); !strings.Contains(got, "about 0 minutes") || strings.Contains(got, "requests left") {
+	if got := renderE2HTTPRunBudget(nil, nil, now.Add(-time.Minute).Unix(), now); !strings.Contains(got, "about 0 minutes") || strings.Contains(got, "requests left") {
 		t.Fatalf("지난 마감·모르는 요청 처리 틀림: %q", got)
 	}
-	if got := renderE2HTTPRunBudget(left(0, true), 0, now); !strings.Contains(got, "budget: 0 (") || strings.Contains(got, "time left") {
+	if got := renderE2HTTPRunBudget(left(0, true), nil, 0, now); !strings.Contains(got, "budget: 0 (") || strings.Contains(got, "time left") {
 		t.Fatalf("바닥난 예산 안내 틀림: %q", got)
+	}
+	if got := renderE2HTTPRunBudget(nil, calls(3, true), 0, now); !strings.Contains(got, "model calls left in this run: 3 (") || strings.Contains(got, "requests left") {
+		t.Fatalf("모델 호출만 아는 안내 틀림: %q", got)
 	}
 }

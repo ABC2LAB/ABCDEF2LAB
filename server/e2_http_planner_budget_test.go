@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // 실행 Runtime의 계획 준비가 남은 요청 수 조회를 Planner 문맥에 싣는다.
@@ -79,5 +81,50 @@ func TestE2HTTPRequestsLeftFromRunner(t *testing.T) {
 	runner.err = errors.New("budget unavailable")
 	if left, ok := read(); ok || left != 0 {
 		t.Fatalf("조회 실패 뒤 남은 요청 = %d, %v", left, ok)
+	}
+}
+
+// 남은 모델 호출 수는 예약한 호출까지 뺀 값이고, 예산이 없으면 모른다(작업 84 2바퀴).
+func TestFirstDiagnosisModelBudgetCallsLeft(t *testing.T) {
+	var none *FirstDiagnosisModelBudget
+	if _, ok := none.CallsLeft(); ok {
+		t.Fatal("예산 없이 남은 모델 호출 수를 앎")
+	}
+	b := &FirstDiagnosisModelBudget{}
+	if _, ok := b.CallsLeft(); ok {
+		t.Fatal("상한 없이 남은 모델 호출 수를 앎")
+	}
+	b.limits.ModelRequests = 10
+	b.usage.Requests = 4
+	if left, ok := b.CallsLeft(); !ok || left != 6 {
+		t.Fatalf("남은 모델 호출 수 틀림: %d %v", left, ok)
+	}
+	b.usage.Requests = 12
+	if left, ok := b.CallsLeft(); !ok || left != 0 {
+		t.Fatalf("넘친 사용량에서 남은 수 틀림: %d %v", left, ok)
+	}
+
+	budget, cfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
+	request := llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText("owned synthetic input")}}
+	for remaining := uint64(1); ; remaining-- {
+		call, err := budget.reserve(context.Background(), cfg, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left, ok := budget.CallsLeft(); !ok || left != remaining {
+			t.Fatalf("예약 중 남은 호출 수 = %d, %v; 기대 %d", left, ok, remaining)
+		}
+		if err := budget.settle(call, llm.Usage{InputTokens: 10, OutputTokens: 20}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if remaining == 0 {
+			break
+		}
+	}
+	if _, err := budget.reserve(context.Background(), cfg, &request); !errors.Is(err, ErrFirstDiagnosisModelBudget) {
+		t.Fatalf("소진 후 모델 요청을 허용함: %v", err)
+	}
+	if reason, _ := budget.LimitCause(); reason != "request_limit" {
+		t.Fatalf("남은 호출 수와 마감 사유 불일치: %q", reason)
 	}
 }

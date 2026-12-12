@@ -1093,6 +1093,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				e.cancelExec(t.ID, bindingErr)
 				return
 			}
+			// 남은 모델 호출 수도 Planner 회차 예산 안내에 싣는다(작업 84 2바퀴). 모델 예산이 없으면 안내에서 빠진다.
+			ectx = agent.WithE2HTTPModelCallsLeft(ectx, e.firstModelBudget.CallsLeft)
 		}
 		log.Printf("[planner] task %s 계획 중...(%s 트리거)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
