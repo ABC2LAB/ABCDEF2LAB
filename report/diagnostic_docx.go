@@ -248,6 +248,9 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 		if e.OriginalRequest != "" {
 			rows = append(rows, []string{"원본 관찰 요청", e.OriginalRequest})
 		}
+		if e.OriginalPickReason != "" {
+			rows = append(rows, []string{"원본 선택 근거", e.OriginalPickReason})
+		}
 		if e.Access != nil {
 			rows = append(rows, []string{"접근통제 분류", e.AccessShown().Text()}, []string{"접근통제 검토 상태", e.AccessStateText()},
 				[]string{"재현 요청", e.AccessSendText()})

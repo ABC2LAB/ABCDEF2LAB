@@ -30,6 +30,10 @@ func storeMultiRequestCandidateInRun(t *testing.T, s *Server, taskID, intent int
 
 // storeMultiRequestCandidateKind는 storeMultiRequestCandidateInRun과 같고 후보 도구의 종류 칸(access_kind)을 kind로 둔다(빈 값은 칸 없음).
 func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int64, runRef, kind, callRef, vulnClass, claimPath string, paths map[string]string, observations []e2proxy.HTTPObservation) (int64, e2runner.TrustedResult) {
+	return storeMultiRequestCandidateKindWithAttempt(t, s, taskID, intent, runRef, kind, callRef, vulnClass, claimPath, "", paths, observations)
+}
+
+func storeMultiRequestCandidateKindWithAttempt(t *testing.T, s *Server, taskID, intent int64, runRef, kind, callRef, vulnClass, claimPath, claimedAttemptRef string, paths map[string]string, observations []e2proxy.HTTPObservation) (int64, e2runner.TrustedResult) {
 	t.Helper()
 	task := s.m.ResolveTask(fmt.Sprint(taskID))
 	if intent == 0 {
@@ -58,6 +62,7 @@ func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int6
 	if claimPath != "" {
 		c.ClaimedMethod, c.ClaimedPath = "GET", claimPath
 	}
+	c.ClaimedAttemptRef = claimedAttemptRef
 	var envelope struct {
 		Trusted e2runner.TrustedResult `json:"trusted"`
 	}
@@ -77,6 +82,52 @@ func storeMultiRequestCandidateKind(t *testing.T, s *Server, taskID, intent int6
 	trusted := envelope.Trusted
 	trusted.ProcessDrained, trusted.ProxyDrained, trusted.Execution.AuditComplete = true, true, true
 	return id, trusted
+}
+
+// 회차 마감 저장과 정책 조회가 세션 없는 지목의 별도 표시를 유효한 후보 원본으로 받아야 한다.
+func TestCandidateAnonymousClaimOriginalForPolicyPostgres(t *testing.T) {
+	s, finding, _ := trafficEvidenceServer(t)
+	stored, err := s.m.pg.GetFinding(finding.FindingID)
+	if err != nil || stored.TaskID == nil {
+		t.Fatal(err)
+	}
+	taskID := *stored.TaskID
+	if err := saveDiagnosisSelectedVerificationPolicy(t.Context(), s.m.pg.DB, taskID, passiveRunRef); err != nil {
+		t.Fatal(err)
+	}
+	accountA, accountB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	bookURL := strings.Repeat("3", 64)
+	const bookPath = "/books/v1/quartz-atlas"
+	id, call := storeMultiRequestCandidateKindWithAttempt(t, s, taskID, 0, passiveRunRef, db.CandidateAccessKindObject,
+		"call-anonymous-book", "IDOR/BOLA", bookPath, "attempt-anonymous", map[string]string{bookURL: bookPath}, []e2proxy.HTTPObservation{
+			{Sequence: 1, AttemptRef: "attempt-owner", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: bookURL},
+			{Sequence: 2, AttemptRef: "attempt-cross", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: bookURL, URLValueAccountRefs: []string{accountA}},
+			{Sequence: 3, AttemptRef: "attempt-anonymous", Method: "GET", StatusCode: 200, RequestURLDigest: bookURL},
+		})
+	state := requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}
+	supervisor := &FirstDiagnosisSupervisor{}
+	if err := supervisor.saveRunRecord(t.Context(), s.m.pg.DB, taskID, state, nil, nil, []e2runner.TrustedResult{call}); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := ReadCandidateAccessObservation(t.Context(), s.m.pg.DB, taskID, id)
+	if err != nil || !found || !got.RunCompleted || got.Original == nil ||
+		got.Original.Source.Observation.AttemptRef != "attempt-cross" ||
+		got.Original.EvidencePick != candidateverify.EvidencePickAnonymousClaimPair || got.Original.EvidenceCandidateID != id {
+		t.Fatalf("정책 조회 원본: found=%v err=%v got=%+v", found, err, got)
+	}
+	data, err := loadDiagnosticReport(t.Context(), s.m.pg, taskID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range data.Entries {
+		if e.ID == fmt.Sprintf("candidate-%d", id) {
+			if e.OriginalRequest != "GET "+bookPath || !strings.Contains(e.OriginalPickReason, "세션 없는 시도를 지목한 후보라 같은 호출의 교차 계정 짝") {
+				t.Fatalf("보고서 원본 선택 근거: %+v", e)
+			}
+			return
+		}
+	}
+	t.Fatal("보고서에 후보 항목이 없음")
 }
 
 // 12/7 체인(d15dae17) VAmPI 책 BOLA 후보 45·19의 호출 모양(합성)을 실제 저장소·회차 마감·원본 관찰 읽기로 돌린다. 요청이 여러 건인
