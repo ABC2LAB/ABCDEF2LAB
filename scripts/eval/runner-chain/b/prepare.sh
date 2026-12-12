@@ -42,8 +42,7 @@ done
 grep -q "target_stack" "$T/scripts/eval/runner_config.py" || { echo "ref_lacks:target_stack(#1173)"; exit 2; }
 # 정답지 폴더는 대상 설정의 gt_dir(없으면 대상 이름) — 있는지만 본다(내용은 안 읽는다, 채점에만 쓴다)
 for t in $TARGETS; do
-  g=$(python3 -I -c 'import json,sys;t=json.load(open(sys.argv[1],encoding="utf-8")).get(sys.argv[2]);print(((t or {}).get("gt_dir") or sys.argv[2]) if isinstance(t,dict) else "")' "$B/targets.json" "$t")
-  [ -n "$g" ] || { echo "unknown_target:$t"; exit 2; }
+  g=$(python3 -I "$B/gt_dir.py" "$t") || { echo "$g"; exit 2; }
   [ -f "$T/evaluation-gt/$g/challenges.json" ] || { echo "ref_lacks:evaluation-gt/$g"; exit 2; }
 done
 install -d -m 700 "$ROOT" "$KEYS" "$SESSION"

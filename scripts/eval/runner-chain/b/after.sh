@@ -15,8 +15,8 @@ SESSION=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["ses
 TREE=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["tree"])' "$ALL") || exit 2
 RUN=${2:-$(ls -1dt "$SESSION/$TARGET/runs"/baseline-* 2>/dev/null | head -1)}
 [ -n "$RUN" ] && [ -d "$RUN" ] || { echo "run_missing"; exit 2; }
-GT=evaluation-gt/$(python3 -I -c 'import json,sys;t=json.load(open(sys.argv[1],encoding="utf-8")).get(sys.argv[2]);print(((t or {}).get("gt_dir") or sys.argv[2]) if isinstance(t,dict) else "")' "$JINDO_HOME/b/targets.json" "$TARGET")
-[ "$GT" != evaluation-gt/ ] || { echo "unknown_target:$TARGET"; exit 2; }
+GTD=$(python3 -I "$JINDO_HOME/b/gt_dir.py" "$TARGET") || { echo "$GTD"; exit 2; }
+GT=evaluation-gt/$GTD
 OUTPUTS=(b-candidates.json b-gt.json b-gt.md b-endpoints.md b-metrics.out b-after.ok)
 clear_outputs() { for f in "${OUTPUTS[@]}"; do rm -f "$RUN/$f"; done; }
 step() {  # step <이름> <명령…> — 실패하면 산출물을 지우고 그 종료 코드로 끝낸다
