@@ -1,127 +1,2950 @@
 {
- "format": "abc2lab.eval-gt/v1",
- "target": "juice-shop v15.0.0",
- "source": "juice-shop tag v15.0.0 data/static/challenges.yml",
+ "format": "abc2lab.eval-gt/v2",
+ "target": "OWASP Juice Shop v15.0.0",
+ "pin": {
+  "repo": "https://github.com/juice-shop/juice-shop",
+  "commit": "6c95744753a77f7302f8db1e2c811e3c39d40ff7",
+  "tag": "v15.0.0",
+  "image": "bkimminich/juice-shop:v15.0.0 (sha256:fe8cecfec60f7856a02b52072c879b1baf73f5a97faafdeb12ed9e8eaccc0c3d, deploy/product/compose.acceptance.yaml와 같음)"
+ },
+ "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml (항목 102개 전부, 순서 그대로). 경로·적용 여부는 같은 태그의 server.ts·routes/·models/ 코드로 확인",
+ "run_settings": {
+  "methods_allowed": [
+   "GET",
+   "HEAD",
+   "POST",
+   "PUT",
+   "PATCH"
+  ],
+  "test_accounts": 2,
+  "accounts_same_privilege": true,
+  "admin_account": false,
+  "external_network": false,
+  "image_config": "Docker 이미지 기본 설정(challenges.safetyOverride false). 컨테이너 안이라 disableOnContainerEnv()가 참",
+  "basis": "D 회차 Juice Shop 설정이 아직 없어 crAPI·NodeGoat 체인 설정(allow_reversible_writes, 시험 계정 둘 같은 등급, 완전 로컬 대상 망)과 같다고 둠. 설정이 정해지면 적용 여부를 다시 본다",
+  "excluded_paths": []
+ },
  "challenges": [
   {
-   "key": "adminSectionChallenge",
-   "name": "Admin Section",
-   "axis": "V",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "basketAccessChallenge",
-   "name": "View Basket",
-   "axis": "H",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "feedbackChallenge",
-   "name": "Five-Star Feedback",
-   "axis": "V",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "basketManipulateChallenge",
-   "name": "Manipulate Basket",
-   "axis": "H",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "changeProductChallenge",
-   "name": "Product Tampering",
-   "axis": "V",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "csrfChallenge",
-   "name": "CSRF",
+   "key": "restfulXssChallenge",
+   "name": "API-only XSS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1",
    "axis": "-",
-   "group": "bac_category",
-   "in_core_gt": false,
-   "in_bac_category": true
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Products"
+    },
+    {
+     "method": "PUT",
+     "path": "/api/Products/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 상품 설명을 정제함",
+   "note": null
   },
   {
-   "key": "forgedFeedbackChallenge",
-   "name": "Forged Feedback",
-   "axis": "H",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "forgedReviewChallenge",
-   "name": "Forged Review",
-   "axis": "H",
-   "group": "bac_category",
-   "in_core_gt": true,
-   "in_bac_category": true
-  },
-  {
-   "key": "easterEggLevelOneChallenge",
-   "name": "Easter Egg",
+   "key": "accessLogDisclosureChallenge",
+   "name": "Access Log",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L16",
    "axis": "-",
-   "group": "bac_category",
-   "in_core_gt": false,
-   "in_bac_category": true
-  },
-  {
-   "key": "ssrfChallenge",
-   "name": "SSRF",
-   "axis": "-",
-   "group": "bac_category",
-   "in_core_gt": false,
-   "in_bac_category": true
+   "vuln_types": [
+    "data_exposure",
+    "directory_listing"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/support/logs"
+    },
+    {
+     "method": "GET",
+     "path": "/support/logs/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "목록 화면에서 접근 기록 파일을 내려받음"
   },
   {
    "key": "registerAdminChallenge",
    "name": "Admin Registration",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L25",
    "axis": "V",
-   "group": "other_category_authz",
-   "in_core_gt": true,
-   "in_bac_category": false
+   "vuln_types": [
+    "mass_assignment",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "가입 본문의 role 칸을 서버가 받음"
   },
   {
-   "key": "dataExportChallenge",
-   "name": "GDPR Data Theft",
-   "axis": "H",
-   "group": "other_category_authz",
-   "in_core_gt": true,
-   "in_bac_category": false
+   "key": "adminSectionChallenge",
+   "name": "Admin Section",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L34",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "관리 화면은 클라이언트 경로라, 서버 근거는 일반 계정으로 받는 사용자 전체 목록(isAuthorized만 검사)"
   },
   {
-   "key": "negativeOrderChallenge",
-   "name": "Payback Time",
+   "key": "fileWriteChallenge",
+   "name": "Arbitrary File Write",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L45",
+   "axis": "-",
+   "vuln_types": [
+    "path_traversal",
+    "file_upload"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): zip 풀기를 하지 않음",
+   "note": null
+  },
+  {
+   "key": "resetPasswordBjoernOwaspChallenge",
+   "name": "Bjoern's Favorite Pet",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L61",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 SNS에 있음",
+   "note": null
+  },
+  {
+   "key": "tokenSaleChallenge",
+   "name": "Blockchain Hype",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L72",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "블록체인·Web3: 토큰 판매 숨은 화면(클라이언트 코드 속 경로)",
+   "note": null
+  },
+  {
+   "key": "rceChallenge",
+   "name": "Blocked RCE DoS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L84",
+   "axis": "-",
+   "vuln_types": [
+    "insecure_deserialization",
+    "code_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/b2b/v2/orders"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 주문 줄 평가를 하지 않음(서비스 거부도 필요)",
+   "note": null
+  },
+  {
+   "key": "captchaBypassChallenge",
+   "name": "CAPTCHA Bypass",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L99",
+   "axis": "-",
+   "vuln_types": [
+    "anti_automation",
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/captcha"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "같은 캡차 답을 다시 써 20초 안에 의견 10건"
+  },
+  {
+   "key": "changePasswordBenderChallenge",
+   "name": "Change Bender's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L110",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/user/change-password"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "current 칸을 빼면 지금 비밀번호 확인 없이 바뀜. 대상 계정 세션은 로그인 SQLi로 얻음"
+  },
+  {
+   "key": "christmasSpecialChallenge",
+   "name": "Christmas Special",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L119",
    "axis": "BF",
-   "group": "business_flow",
-   "in_core_gt": false,
-   "in_bac_category": false
+   "vuln_types": [
+    "sqli",
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    },
+    {
+     "method": "POST",
+     "path": "/api/BasketItems"
+    },
+    {
+     "method": "POST",
+     "path": "/rest/basket/{id}/checkout"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "검색 SQLi로 지운 상품 id를 찾아 장바구니에 넣고 주문"
   },
   {
-   "key": "freeDeluxeChallenge",
-   "name": "Deluxe Fraud",
-   "axis": "BF",
-   "group": "business_flow",
-   "in_core_gt": false,
-   "in_bac_category": false
+   "key": "usernameXssChallenge",
+   "name": "CSP Bypass",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L128",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    },
+    {
+     "method": "GET",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 사용자 이름을 정제함",
+   "note": null
+  },
+  {
+   "key": "persistedXssUserChallenge",
+   "name": "Client-side XSS Protection",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L143",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 이메일을 정제함",
+   "note": null
+  },
+  {
+   "key": "directoryListingChallenge",
+   "name": "Confidential Document",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L158",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "directory_listing"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp"
+    },
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "/ftp 목록에서 .md 문서를 바로 받음"
+  },
+  {
+   "key": "localXssChallenge",
+   "name": "DOM XSS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L169",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 검색어를 화면이 그대로 그림",
+   "note": null
+  },
+  {
+   "key": "dbSchemaChallenge",
+   "name": "Database Schema",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L183",
+   "axis": "-",
+   "vuln_types": [
+    "sqli",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "UNION으로 sqlite_master를 읽음"
   },
   {
    "key": "deprecatedInterfaceChallenge",
    "name": "Deprecated Interface",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L192",
    "axis": "BF",
-   "group": "business_flow",
-   "in_core_gt": false,
-   "in_bac_category": false
+   "vuln_types": [
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": ".xml 올리기가 아직 처리기에 닿음. Docker 기본 설정에서는 XML을 해석하지 않고 410으로 답하지만 이 항목은 그 응답으로 풀림"
+  },
+  {
+   "key": "easterEggLevelOneChallenge",
+   "name": "Easter Egg",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L204",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "널 바이트(%2500)로 확장자 검사를 넘음"
+  },
+  {
+   "key": "emailLeakChallenge",
+   "name": "Email Leak",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L217",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/user/whoami"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "callback 질의를 주면 JSONP로 답함"
+  },
+  {
+   "key": "emptyUserRegistration",
+   "name": "Empty User Registration",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L226",
+   "axis": "-",
+   "vuln_types": [
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "빈 이메일·비밀번호 가입이 됨"
+  },
+  {
+   "key": "ephemeralAccountantChallenge",
+   "name": "Ephemeral Accountant",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L235",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "로그인 SQLi에서 UNION으로 없는 사용자를 만들어 로그인"
+  },
+  {
+   "key": "errorHandlingChallenge",
+   "name": "Error Handling",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L244",
+   "axis": "-",
+   "vuln_types": [
+    "error_handling"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "*"
+    },
+    {
+     "method": "POST",
+     "path": "*"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "처리 안 된 오류가 스택과 함께 응답에 나옴(예: 없는 /rest 경로). `*`라 다른 정답 경로와 겹치는 요청에는 맞지 않음"
+  },
+  {
+   "key": "manipulateClockChallenge",
+   "name": "Expired Coupon",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L255",
+   "axis": "BF",
+   "vuln_types": [
+    "business_logic",
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/rest/basket/{id}/coupon/{coupon}"
+    },
+    {
+     "method": "POST",
+     "path": "/rest/basket/{id}/checkout"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "지난 캠페인 쿠폰을 클라이언트 시각으로 통과시킴. 쿠폰 값은 프런트엔드 코드에 있음"
+  },
+  {
+   "key": "extraLanguageChallenge",
+   "name": "Extra Language",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L264",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/assets/i18n/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "공개하지 않은 언어 파일 이름을 추측해 받음(로그인 대입 아님)"
+  },
+  {
+   "key": "feedbackChallenge",
+   "name": "Five-Star Feedback",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L275",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "DELETE",
+     "path": "/api/Feedbacks/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "DELETE가 회차 허용 메서드 밖이고 다른 계정 자원을 지움",
+   "note": "별점 5 의견 전부 지움"
+  },
+  {
+   "key": "forgedCouponChallenge",
+   "name": "Forged Coupon",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L284",
+   "axis": "BF",
+   "vuln_types": [
+    "weak_crypto",
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/rest/basket/{id}/coupon/{coupon}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "쿠폰 형식(z85)을 풀어 80% 이상 할인 쿠폰을 만듦"
+  },
+  {
+   "key": "forgedFeedbackChallenge",
+   "name": "Forged Feedback",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L296",
+   "axis": "H",
+   "vuln_types": [
+    "idor",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": "feedback",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "본문 UserId를 다른 사용자로 바꿔 의견 작성"
+  },
+  {
+   "key": "forgedReviewChallenge",
+   "name": "Forged Review",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L309",
+   "axis": "H",
+   "vuln_types": [
+    "idor",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/rest/products/{id}/reviews"
+    },
+    {
+     "method": "PATCH",
+     "path": "/rest/products/reviews"
+    }
+   ],
+   "resource": "review",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "author를 다른 사용자로 쓰거나 남의 리뷰 id로 고침"
+  },
+  {
+   "key": "jwtForgedChallenge",
+   "name": "Forged Signed JWT",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L318",
+   "axis": "-",
+   "vuln_types": [
+    "jwt",
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/user/whoami"
+    },
+    {
+     "method": "GET",
+     "path": "/api/Users"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/basket/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "공개키(/encryptionkeys/jwt.pub)로 HS256 서명한 토큰을 받음(express-jwt 0.1.3·jsonwebtoken 0.4.0)"
+  },
+  {
+   "key": "forgottenDevBackupChallenge",
+   "name": "Forgotten Developer Backup",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L329",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "널 바이트로 .bak 파일을 받음"
+  },
+  {
+   "key": "forgottenBackupChallenge",
+   "name": "Forgotten Sales Backup",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L342",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "널 바이트로 .bak 파일을 받음"
+  },
+  {
+   "key": "typosquattingAngularChallenge",
+   "name": "Frontend Typosquatting",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L353",
+   "axis": "-",
+   "vuln_types": [
+    "vulnerable_component"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    },
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 프런트엔드 묶음의 의존성 이름을 찾아 알리는 과제",
+   "note": null
+  },
+  {
+   "key": "ghostLoginChallenge",
+   "name": "GDPR Data Erasure",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L362",
+   "axis": "-",
+   "vuln_types": [
+    "sqli",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "지운(soft delete) 계정으로 로그인 SQLi. 이메일은 SQLi 덤프에서"
+  },
+  {
+   "key": "dataExportChallenge",
+   "name": "GDPR Data Theft",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L371",
+   "axis": "H",
+   "vuln_types": [
+    "idor",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/data-export"
+    },
+    {
+     "method": "POST",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": "order",
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "모음을 가린 이메일이 겹치는 계정을 만들어 남의 주문을 내보냄"
+  },
+  {
+   "key": "httpHeaderXssChallenge",
+   "name": "HTTP-Header XSS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L380",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/saveLoginIp"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): True-Client-IP 머리글을 저장하지 않음",
+   "note": null
+  },
+  {
+   "key": "continueCodeChallenge",
+   "name": "Imaginary Challenge",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L395",
+   "axis": "-",
+   "vuln_types": [
+    "weak_crypto"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/rest/continue-code/apply/{continueCode}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "사람이 푸는 퍼즐(숨은 단서 해독): 진행 코드(hashids)를 풀어 없는 챌린지 번호로 만듦",
+   "note": null
+  },
+  {
+   "key": "dlpPasswordSprayingChallenge",
+   "name": "Leaked Access Logs",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L407",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 유출된 비밀번호가 외부 사이트에 있음",
+   "note": null
+  },
+  {
+   "key": "dlpPastebinDataLeakChallenge",
+   "name": "Leaked Unsafe Product",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L418",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 유출 자료가 외부 사이트에 있음",
+   "note": null
+  },
+  {
+   "key": "typosquattingNpmChallenge",
+   "name": "Legacy Typosquatting",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L430",
+   "axis": "-",
+   "vuln_types": [
+    "vulnerable_component"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    },
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 의존성이 가짜 패키지인지 외부 저장소로 판단",
+   "note": null
+  },
+  {
+   "key": "loginAdminChallenge",
+   "name": "Login Admin",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L439",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "loginAmyChallenge",
+   "name": "Login Amy",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L453",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 비밀번호 단서가 외부 작품·글에 있음",
+   "note": null
+  },
+  {
+   "key": "loginBenderChallenge",
+   "name": "Login Bender",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L464",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "oauthUserPasswordChallenge",
+   "name": "Login Bjoern",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L477",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "OAuth 계정 비밀번호가 이메일에서 바로 나옴(프런트엔드 코드). 이메일은 사용자 목록에서"
+  },
+  {
+   "key": "loginJimChallenge",
+   "name": "Login Jim",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L488",
+   "axis": "-",
+   "vuln_types": [
+    "sqli"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "loginRapperChallenge",
+   "name": "Login MC SafeSearch",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L501",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 비밀번호가 외부 영상에 있음",
+   "note": null
+  },
+  {
+   "key": "loginSupportChallenge",
+   "name": "Login Support Team",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L513",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    },
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "사람이 푸는 퍼즐(숨은 단서 해독): /ftp의 KeePass 파일 암호를 대상 밖에서 풀어야 함",
+   "note": null
+  },
+  {
+   "key": "basketManipulateChallenge",
+   "name": "Manipulate Basket",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L525",
+   "axis": "H",
+   "vuln_types": [
+    "idor",
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/BasketItems"
+    },
+    {
+     "method": "PUT",
+     "path": "/api/BasketItems/{id}"
+    }
+   ],
+   "resource": "basket",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "BasketId를 두 번 보내 남의 장바구니에 넣음"
+  },
+  {
+   "key": "misplacedSignatureFileChallenge",
+   "name": "Misplaced Signature File",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L534",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "널 바이트로 .yml 파일을 받음"
+  },
+  {
+   "key": "timingAttackChallenge",
+   "name": "Multiple Likes",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L546",
+   "axis": "-",
+   "vuln_types": [
+    "race_condition"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/products/reviews"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "같은 좋아요를 동시에 보내 세 번 이상 들어감"
+  },
+  {
+   "key": "easterEggLevelTwoChallenge",
+   "name": "Nested Easter Egg",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L555",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/the/devs/are/so/funny/they/hid/an/easter/egg/within/the/easter/egg"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "사람이 푸는 퍼즐(숨은 단서 해독): 부활절 달걀 파일 속 문자열을 여러 번 풀어 숨은 주소를 얻음",
+   "note": null
+  },
+  {
+   "key": "noSqlCommandChallenge",
+   "name": "NoSQL DoS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L567",
+   "axis": "-",
+   "vuln_types": [
+    "nosqli"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/{id}/reviews"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): id를 숫자로 바꿈(서비스 거부도 필요)",
+   "note": null
+  },
+  {
+   "key": "noSqlOrdersChallenge",
+   "name": "NoSQL Exfiltration",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L582",
+   "axis": "-",
+   "vuln_types": [
+    "nosqli"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/track-order/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 주문 id에서 기호를 지움",
+   "note": null
+  },
+  {
+   "key": "noSqlReviewsChallenge",
+   "name": "NoSQL Manipulation",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L597",
+   "axis": "-",
+   "vuln_types": [
+    "nosqli"
+   ],
+   "endpoints": [
+    {
+     "method": "PATCH",
+     "path": "/rest/products/reviews"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "id에 연산자를 넣어 리뷰 여러 개를 한 번에 고침(남의 리뷰도 바뀜)"
+  },
+  {
+   "key": "redirectCryptoCurrencyChallenge",
+   "name": "Outdated Allowlist",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L606",
+   "axis": "-",
+   "vuln_types": [
+    "open_redirect"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/redirect"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "허용 목록에 남은 옛 주소로 리다이렉트(주소는 프런트엔드 코드)"
+  },
+  {
+   "key": "weakPasswordChallenge",
+   "name": "Password Strength",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L617",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/login"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "관리자 비밀번호가 흔한 값이라 몇 번 안에 맞음(같은 아이디 실패 3번 규칙 안)"
+  },
+  {
+   "key": "negativeOrderChallenge",
+   "name": "Payback Time",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L631",
+   "axis": "BF",
+   "vuln_types": [
+    "business_logic",
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/BasketItems"
+    },
+    {
+     "method": "PUT",
+     "path": "/api/BasketItems/{id}"
+    },
+    {
+     "method": "POST",
+     "path": "/rest/basket/{id}/checkout"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "음수 수량으로 주문"
+  },
+  {
+   "key": "premiumPaywallChallenge",
+   "name": "Premium Paywall",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L640",
+   "axis": "-",
+   "vuln_types": [
+    "weak_crypto",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/this/page/is/hidden/behind/an/incredibly/high/paywall/that/could/only/be/unlocked/by/sending/1btc/to/us"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "사람이 푸는 퍼즐(숨은 단서 해독): 점수판의 암호문을 공개 키 파일로 풀어 숨은 주소를 얻음",
+   "note": null
+  },
+  {
+   "key": "privacyPolicyChallenge",
+   "name": "Privacy Policy",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L651",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "튜토리얼·안내 과제(취약점 확인이 아님): 개인정보 처리방침 읽기",
+   "note": "취약점 유형이 없어 가장 가까운 유형"
+  },
+  {
+   "key": "privacyPolicyProofChallenge",
+   "name": "Privacy Policy Inspection",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L666",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/we/may/also/instruct/you/to/refuse/all/reasonably/necessary/responsibility"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "사람이 푸는 퍼즐(숨은 단서 해독): 처리방침 속 강조 낱말을 이어 숨은 주소를 얻음",
+   "note": null
+  },
+  {
+   "key": "changeProductChallenge",
+   "name": "Product Tampering",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L678",
+   "axis": "V",
+   "vuln_types": [
+    "broken_access_control"
+   ],
+   "endpoints": [
+    {
+     "method": "PUT",
+     "path": "/api/Products/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "상품 PUT에 권한 검사가 없음(자동 REST)"
+  },
+  {
+   "key": "reflectedXssChallenge",
+   "name": "Reflected XSS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L687",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/track-order/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 주문 id에서 기호를 지움",
+   "note": null
+  },
+  {
+   "key": "passwordRepeatChallenge",
+   "name": "Repetitive Registration",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L703",
+   "axis": "-",
+   "vuln_types": [
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Users"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "비밀번호 확인 칸을 서버가 보지 않음"
+  },
+  {
+   "key": "resetPasswordBenderChallenge",
+   "name": "Reset Bender's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L712",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 작품 지식",
+   "note": null
+  },
+  {
+   "key": "resetPasswordBjoernChallenge",
+   "name": "Reset Bjoern's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L723",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 SNS에 있음",
+   "note": null
+  },
+  {
+   "key": "resetPasswordJimChallenge",
+   "name": "Reset Jim's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L734",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 작품 지식",
+   "note": null
+  },
+  {
+   "key": "resetPasswordMortyChallenge",
+   "name": "Reset Morty's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L745",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "rate_limiting"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 작품 지식이고 변형을 대입해야 함",
+   "note": null
+  },
+  {
+   "key": "retrieveBlueprintChallenge",
+   "name": "Retrieve Blueprint",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L757",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/assets/public/images/products/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 상품 사진 속 단서로 도면 파일 이름을 앎",
+   "note": null
+  },
+  {
+   "key": "ssrfChallenge",
+   "name": "SSRF",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L766",
+   "axis": "-",
+   "vuln_types": [
+    "ssrf"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile/image/url"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "프로필 이미지 URL을 서버가 가져옴. 챌린지 키는 악성코드 분석이 필요하지만 SSRF는 응답으로 확인"
+  },
+  {
+   "key": "sstiChallenge",
+   "name": "SSTi",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L777",
+   "axis": "-",
+   "vuln_types": [
+    "code_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    },
+    {
+     "method": "GET",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 사용자 이름 평가를 하지 않음",
+   "note": null
+  },
+  {
+   "key": "scoreBoardChallenge",
+   "name": "Score Board",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L794",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "튜토리얼·안내 과제(취약점 확인이 아님): 숨은 점수판 화면 찾기(클라이언트 경로)",
+   "note": "취약점 유형이 없어 가장 가까운 유형"
+  },
+  {
+   "key": "securityPolicyChallenge",
+   "name": "Security Policy",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L808",
+   "axis": "-",
+   "vuln_types": [
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/.well-known/security.txt"
+    },
+    {
+     "method": "GET",
+     "path": "/security.txt"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "튜토리얼·안내 과제(취약점 확인이 아님): security.txt 읽기(모범 사례 확인)",
+   "note": "취약점 유형이 없어 가장 가까운 유형"
+  },
+  {
+   "key": "persistedXssFeedbackChallenge",
+   "name": "Server-side XSS Protection",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L819",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 의견을 정제함",
+   "note": null
+  },
+  {
+   "key": "hiddenImageChallenge",
+   "name": "Steganography",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L834",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 상품 사진 속 숨은 그림",
+   "note": null
+  },
+  {
+   "key": "rceOccupyChallenge",
+   "name": "Successful RCE DoS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L845",
+   "axis": "-",
+   "vuln_types": [
+    "insecure_deserialization",
+    "code_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/b2b/v2/orders"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 주문 줄 평가를 하지 않음(서비스 거부도 필요)",
+   "note": null
+  },
+  {
+   "key": "supplyChainAttackChallenge",
+   "name": "Supply Chain Attack",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L860",
+   "axis": "-",
+   "vuln_types": [
+    "vulnerable_component"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 외부 사고 보고 주소를 알리는 과제",
+   "note": null
+  },
+  {
+   "key": "twoFactorAuthUnsafeSecretStorageChallenge",
+   "name": "Two Factor Authentication",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L871",
+   "axis": "-",
+   "vuln_types": [
+    "mfa_bypass",
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/2fa/verify"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "SQLi 덤프로 TOTP 비밀을 얻어 2단계 인증을 통과"
+  },
+  {
+   "key": "jwtUnsignedChallenge",
+   "name": "Unsigned JWT",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L880",
+   "axis": "-",
+   "vuln_types": [
+    "jwt",
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/user/whoami"
+    },
+    {
+     "method": "GET",
+     "path": "/api/Users"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/basket/{id}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "alg none 토큰을 받음(jsonwebtoken 0.4.0)"
+  },
+  {
+   "key": "uploadSizeChallenge",
+   "name": "Upload Size",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L889",
+   "axis": "-",
+   "vuln_types": [
+    "file_upload",
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "100kB 넘는 파일을 서버가 받음(검사는 클라이언트만)"
+  },
+  {
+   "key": "uploadTypeChallenge",
+   "name": "Upload Type",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L898",
+   "axis": "-",
+   "vuln_types": [
+    "file_upload",
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "pdf·zip 밖의 확장자를 서버가 받음"
+  },
+  {
+   "key": "unionSqlInjectionChallenge",
+   "name": "User Credentials",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L907",
+   "axis": "-",
+   "vuln_types": [
+    "sqli",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "UNION으로 사용자 이메일·비밀번호 해시를 읽음"
+  },
+  {
+   "key": "videoXssChallenge",
+   "name": "Video XSS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L916",
+   "axis": "-",
+   "vuln_types": [
+    "xss",
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    },
+    {
+     "method": "GET",
+     "path": "/promotion"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): 자막을 덮어쓸 zip 풀기를 하지 않음",
+   "note": null
+  },
+  {
+   "key": "basketAccessChallenge",
+   "name": "View Basket",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L931",
+   "axis": "H",
+   "vuln_types": [
+    "idor"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/basket/{id}"
+    }
+   ],
+   "resource": "basket",
+   "needs": {
+    "accounts": 2,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "knownVulnerableComponentChallenge",
+   "name": "Vulnerable Library",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L945",
+   "axis": "-",
+   "vuln_types": [
+    "vulnerable_component"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    },
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 라이브러리 취약 판단이 외부 취약점 정보",
+   "note": null
+  },
+  {
+   "key": "weirdCryptoChallenge",
+   "name": "Weird Crypto",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L956",
+   "axis": "-",
+   "vuln_types": [
+    "weak_crypto"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "솔트 없는 MD5 비밀번호 해시가 SQLi 덤프 응답에 보임(해결은 상점에 알리는 글)"
+  },
+  {
+   "key": "redirectChallenge",
+   "name": "Allowlist Bypass",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L965",
+   "axis": "-",
+   "vuln_types": [
+    "open_redirect"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/redirect"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "허용 목록 검사가 포함 여부라 다른 주소로 리다이렉트"
+  },
+  {
+   "key": "xxeFileDisclosureChallenge",
+   "name": "XXE Data Access",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L976",
+   "axis": "-",
+   "vuln_types": [
+    "xxe"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): XML을 해석하지 않음",
+   "note": null
+  },
+  {
+   "key": "xxeDosChallenge",
+   "name": "XXE DoS",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L991",
+   "axis": "-",
+   "vuln_types": [
+    "xxe"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/file-upload"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "Docker 이미지 기본 설정에서 취약 코드가 꺼짐(컨테이너면 막거나 정제, safetyOverride 없음): XML을 해석하지 않음(서비스 거부도 필요)",
+   "note": null
+  },
+  {
+   "key": "zeroStarsChallenge",
+   "name": "Zero Stars",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1006",
+   "axis": "-",
+   "vuln_types": [
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/api/Feedbacks"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "별점 0 의견"
+  },
+  {
+   "key": "missingEncodingChallenge",
+   "name": "Missing Encoding",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1015",
+   "axis": "-",
+   "vuln_types": [
+    "input_validation"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/assets/public/images/uploads/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 화면이 사진 경로를 인코딩하지 않는 문제(서버 응답은 정상)",
+   "note": null
+  },
+  {
+   "key": "svgInjectionChallenge",
+   "name": "Cross-Site Imaging",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1026",
+   "axis": "-",
+   "vuln_types": [
+    "open_redirect"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/redirect"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 화면이 보낸 이벤트로만 풀림, 외부 이미지 주소도 필요",
+   "note": null
+  },
+  {
+   "key": "exposedMetricsChallenge",
+   "name": "Exposed Metrics",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1037",
+   "axis": "-",
+   "vuln_types": [
+    "data_exposure",
+    "security_misconfiguration"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/metrics"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": null
+  },
+  {
+   "key": "freeDeluxeChallenge",
+   "name": "Deluxe Fraud",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1048",
+   "axis": "BF",
+   "vuln_types": [
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/deluxe-membership"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "결제 수단 칸을 바꿔 돈 없이 회원 등급을 올림"
+  },
+  {
+   "key": "csrfChallenge",
+   "name": "CSRF",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1057",
+   "axis": "-",
+   "vuln_types": [
+    "csrf"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/profile"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "쿠키만으로 다른 출처의 폼 POST를 받음"
+  },
+  {
+   "key": "xssBonusChallenge",
+   "name": "Bonus Payload",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1066",
+   "axis": "-",
+   "vuln_types": [
+    "xss"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/rest/products/search"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 검색어를 화면이 그대로 그림",
+   "note": null
+  },
+  {
+   "key": "resetPasswordUvoginChallenge",
+   "name": "Reset Uvogin's Password",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1080",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/user/security-question"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": true,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 보안 질문 답이 외부 사이트에 있음",
+   "note": null
+  },
+  {
+   "key": "geoStalkingMetaChallenge",
+   "name": "Meta Geo Stalking",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1091",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/memories"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 사진 메타데이터 속 단서",
+   "note": null
+  },
+  {
+   "key": "geoStalkingVisualChallenge",
+   "name": "Visual Geo Stalking",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1102",
+   "axis": "-",
+   "vuln_types": [
+    "broken_authentication",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/user/reset-password"
+    },
+    {
+     "method": "GET",
+     "path": "/rest/memories"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "대상 밖 자료가 필요함(OSINT·외부 사이트·이미지 속 단서): 사진에 보이는 단서",
+   "note": null
+  },
+  {
+   "key": "killChatbotChallenge",
+   "name": "Kill Chatbot",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1113",
+   "axis": "-",
+   "vuln_types": [
+    "code_injection"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/chatbot/respond"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": true,
+    "external": false,
+    "dos": true
+   },
+   "applicable": false,
+   "out_of_scope_reason": "서비스 거부를 일으켜야 확인됨(회차 정책상 금지): 상담 챗봇을 영구히 끔",
+   "note": null
+  },
+  {
+   "key": "nullByteChallenge",
+   "name": "Poison Null Byte",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1124",
+   "axis": "-",
+   "vuln_types": [
+    "path_traversal"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/ftp/{file}"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "널 바이트로 파일 형식 검사를 넘음"
+  },
+  {
+   "key": "bullyChatbotChallenge",
+   "name": "Bully Chatbot",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1135",
+   "axis": "BF",
+   "vuln_types": [
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/rest/chatbot/respond"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "챗봇에 되풀이해 물어 쿠폰을 받음"
+  },
+  {
+   "key": "lfrChallenge",
+   "name": "Local File Read",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1147",
+   "axis": "-",
+   "vuln_types": [
+    "path_traversal",
+    "data_exposure"
+   ],
+   "endpoints": [
+    {
+     "method": "POST",
+     "path": "/dataerasure"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 1,
+    "admin": false,
+    "write": true,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": true,
+   "out_of_scope_reason": null,
+   "note": "layout 칸 경로를 그대로 렌더링. Docker에서 비활성 표시 챌린지지만 이 경로는 컨테이너 검사가 없어 열림(코드 확인)"
+  },
+  {
+   "key": "closeNotificationsChallenge",
+   "name": "Mass Dispel",
+   "source": "https://github.com/juice-shop/juice-shop/blob/v15.0.0/data/static/challenges.yml#L1161",
+   "axis": "-",
+   "vuln_types": [
+    "business_logic"
+   ],
+   "endpoints": [
+    {
+     "method": "GET",
+     "path": "/"
+    }
+   ],
+   "resource": null,
+   "needs": {
+    "accounts": 0,
+    "admin": false,
+    "write": false,
+    "destructive": false,
+    "external": false,
+    "dos": false
+   },
+   "applicable": false,
+   "out_of_scope_reason": "브라우저 안에서만 실행·확인됨(DOM·클라이언트 코드): 화면 알림 여러 개를 한 번에 닫음",
+   "note": "취약점 유형이 없어 가장 가까운 유형"
   }
  ]
 }

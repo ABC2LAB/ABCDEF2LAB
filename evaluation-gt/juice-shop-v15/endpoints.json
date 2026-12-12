@@ -1,0 +1,446 @@
+{
+ "format": "abc2lab.eval-endpoints/v1",
+ "target": "OWASP Juice Shop v15.0.0",
+ "source": {
+  "kind": "express",
+  "origin": "https://github.com/juice-shop/juice-shop/tree/6c95744753a77f7302f8db1e2c811e3c39d40ff7 (태그 v15.0.0, 이미지 bkimminich/juice-shop:v15.0.0)의 server.ts",
+  "files": [
+   {
+    "name": "server.ts",
+    "sha256": "e2eb2dc8d898d822c97ae2409fe31c416f6e4080c0e3d922bbb11bd6bd2c34e3"
+   },
+   {
+    "name": "routes/dataErasure.ts",
+    "sha256": "9b80d08a980b03518f307eda3a5d7a8466e7db563c60d2143f3ad3ffda4ba854"
+   }
+  ]
+ },
+ "script": "scripts/eval/extract_endpoints.py",
+ "note": "채점 전용(제품 입력 아님). 손으로 고치지 말고 스크립트로 다시 만든다.",
+ "endpoints": [
+  {
+   "method": "OPTIONS",
+   "path": "*"
+  },
+  {
+   "method": "GET",
+   "path": "/.well-known/security.txt"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Addresss"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Addresss"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/Addresss/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Addresss/{id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/Addresss/{id}"
+  },
+  {
+   "method": "POST",
+   "path": "/api/BasketItems"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/BasketItems/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Cards"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Cards"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/Cards/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Cards/{id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/Cards/{id}"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Challenges"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Complaints"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Complaints"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Deliverys"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Deliverys/{id}"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Feedbacks"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/Feedbacks/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/PrivacyRequests"
+  },
+  {
+   "method": "POST",
+   "path": "/api/PrivacyRequests"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Products"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/Products/{id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/Products/{id}"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Quantitys"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/Quantitys/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Recycles"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Recycles"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/Recycles/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Recycles/{id}"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/Recycles/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/api/SecurityAnswers"
+  },
+  {
+   "method": "POST",
+   "path": "/api/SecurityQuestions"
+  },
+  {
+   "method": "GET",
+   "path": "/api/Users"
+  },
+  {
+   "method": "POST",
+   "path": "/api/Users"
+  },
+  {
+   "method": "POST",
+   "path": "/b2b/v2/orders"
+  },
+  {
+   "method": "GET",
+   "path": "/dataerasure"
+  },
+  {
+   "method": "POST",
+   "path": "/dataerasure"
+  },
+  {
+   "method": "GET",
+   "path": "/encryptionkeys"
+  },
+  {
+   "method": "POST",
+   "path": "/file-upload"
+  },
+  {
+   "method": "GET",
+   "path": "/ftp"
+  },
+  {
+   "method": "GET",
+   "path": "/metrics"
+  },
+  {
+   "method": "GET",
+   "path": "/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/profile/image/file"
+  },
+  {
+   "method": "POST",
+   "path": "/profile/image/url"
+  },
+  {
+   "method": "GET",
+   "path": "/promotion"
+  },
+  {
+   "method": "GET",
+   "path": "/redirect"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/2fa/disable"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/2fa/setup"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/2fa/status"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/2fa/verify"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/admin/application-configuration"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/admin/application-version"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/basket/{id}"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/basket/{id}/checkout"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/basket/{id}/coupon/{coupon}"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/captcha"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/chatbot/respond"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/chatbot/status"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/continue-code"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/continue-code-findIt"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/continue-code-findIt/apply/{continueCode}"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/continue-code-fixIt"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/continue-code-fixIt/apply/{continueCode}"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/continue-code/apply/{continueCode}"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/country-mapping"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/deluxe-membership"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/deluxe-membership"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/image-captcha"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/languages"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/memories"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/memories"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/order-history"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/order-history/orders"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/order-history/{id}/delivery-status"
+  },
+  {
+   "method": "PATCH",
+   "path": "/rest/products/reviews"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/products/reviews"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/products/search"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/products/{id}/reviews"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/products/{id}/reviews"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/repeat-notification"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/saveLoginIp"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/track-order/{id}"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/user/authentication-details"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/user/change-password"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/user/data-export"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/user/login"
+  },
+  {
+   "method": "POST",
+   "path": "/rest/user/reset-password"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/user/security-question"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/user/whoami"
+  },
+  {
+   "method": "GET",
+   "path": "/rest/wallet/balance"
+  },
+  {
+   "method": "PUT",
+   "path": "/rest/wallet/balance"
+  },
+  {
+   "method": "GET",
+   "path": "/security.txt"
+  },
+  {
+   "method": "GET",
+   "path": "/snippets"
+  },
+  {
+   "method": "POST",
+   "path": "/snippets/fixes"
+  },
+  {
+   "method": "GET",
+   "path": "/snippets/fixes/{key}"
+  },
+  {
+   "method": "POST",
+   "path": "/snippets/verdict"
+  },
+  {
+   "method": "GET",
+   "path": "/snippets/{challenge}"
+  },
+  {
+   "method": "GET",
+   "path": "/support/logs"
+  },
+  {
+   "method": "GET",
+   "path": "/the/devs/are/so/funny/they/hid/an/easter/egg/within/the/easter/egg"
+  },
+  {
+   "method": "GET",
+   "path": "/this/page/is/hidden/behind/an/incredibly/high/paywall/that/could/only/be/unlocked/by/sending/1btc/to/us"
+  },
+  {
+   "method": "GET",
+   "path": "/video"
+  },
+  {
+   "method": "GET",
+   "path": "/we/may/also/instruct/you/to/refuse/all/reasonably/necessary/responsibility"
+  }
+ ]
+}
