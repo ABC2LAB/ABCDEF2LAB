@@ -43,7 +43,7 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[11],"tried":["injection"],"untested":[{"kinds":["mass_assignment","numeric_and_replay"],"reason":"`+long+`"}],"not_applicable":`+restNA("injection", "mass_assignment", "numeric_and_replay")+`}]}`)
 		// 저장은 되지만 untested 유형이 남아 그 endpoint는 아직 완전하지 않다.
 		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 of 1 endpoint assets of this task still lack") ||
-			!strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes") {
+			!strings.Contains(text, "1 reasons or signal notes were longer than 300 bytes") {
 			t.Fatalf("stored: err=%v %s", isErr, text)
 		}
 		entry := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
@@ -105,6 +105,11 @@ func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
 	if reason := untested.Items.Properties["reason"].Description; reason != coverageUntestedReasonDescription ||
 		!strings.Contains(reason, "Why these applicable kinds were not tested in this record") {
 		t.Fatalf("untested reason description %q", reason)
+	}
+	signals, ok := schema.Properties.Entries.Items.Properties["signals"]
+	if !ok || !slices.Equal(signals.Items.Required, []string{"kinds", "note"}) ||
+		signals.Items.Properties["note"].Description != coverageSignalNoteDescription {
+		t.Fatalf("signals schema: %s", raw)
 	}
 	// 해당 없음은 목표 문장(goalOtherTypesCoverage: "does not occur on the discovered surface, or that the approved methods
 	// cannot reach, needs no test")과 같은 두 경우다. 승인 범위가 막는 유형을 untested로 보내면 목표 문장과 어긋난다(#1268 리뷰).

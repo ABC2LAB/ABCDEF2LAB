@@ -37,7 +37,7 @@ var coverageResponseKinds = map[string]bool{"known_versions": true, "session_han
 // coverageProvenanceNote는 출처 하한을 켰을 때 record_coverage 설명에 붙이는 문장이다. 거절을 받기 전에 알게 한다.
 const coverageProvenanceNote = " tried counts for the goals only when the intent that writes the record sent its own diagnostic requests to that endpoint asset in this run:" +
 	" at least as many requests as active tried kinds; known_versions, session_handling, security_config and data_exposure (read from any response) need one request total." +
-	" A Planner record sends no requests, so tried in it does not count; record in each Worker intent the kinds that intent tested."
+	" Signals have the same request floor. A Planner record sends no requests, so tried or signals in it do not count; record in each Worker intent the kinds that intent tested."
 
 // coverageProvenanceKey는 출처를 묶는 단위(기록한 의도, 자산)다.
 type coverageProvenanceKey struct {
@@ -68,7 +68,7 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	claimed := map[coverageProvenanceKey]map[string]bool{}
 	for _, r := range records {
 		for _, e := range r.Entries {
-			if !coverageEntryShapeOK(e) || len(e.Tried) == 0 {
+			if !coverageEntryShapeOK(e) || len(e.Tried)+len(e.Signals) == 0 {
 				continue
 			}
 			for _, id := range e.AssetIDs {
@@ -81,6 +81,11 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 				}
 				for _, kind := range e.Tried {
 					claimed[k][kind] = true
+				}
+				for _, signal := range e.Signals {
+					for _, kind := range signal.Kinds {
+						claimed[k][kind] = true
+					}
 				}
 			}
 		}
@@ -138,7 +143,7 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	for _, r := range records {
 		nr := coverageRecord{Version: r.Version, IntentID: r.IntentID}
 		for _, e := range r.Entries {
-			if !coverageEntryShapeOK(e) || len(e.Tried) == 0 {
+			if !coverageEntryShapeOK(e) || len(e.Tried)+len(e.Signals) == 0 {
 				nr.Entries = append(nr.Entries, e)
 				continue
 			}
@@ -163,9 +168,15 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	return out, drops
 }
 
-// withoutTried는 항목 e에서 자산 id 하나만 떼어, set에 든 tried 유형을 untested로 옮긴 항목이다.
+// withoutTried는 항목 e에서 자산 id 하나만 떼어, set에 든 tried·signals 유형을 untested로 옮긴 항목이다.
 func withoutTried(e coverageEntry, id int64, set map[string]bool) coverageEntry {
 	out := coverageEntry{AssetIDs: []int64{id}, NotApplicable: e.NotApplicable, Untested: slices.Clone(e.Untested)}
+	if e.SignalSent != nil {
+		out.SignalSent = map[int64]int{id: e.SignalSent[id]}
+	}
+	if e.TriedSent != nil {
+		out.TriedSent = map[int64]int{id: e.TriedSent[id]}
+	}
 	var moved []string
 	for _, kind := range e.Tried {
 		if set[kind] {
@@ -173,6 +184,19 @@ func withoutTried(e coverageEntry, id int64, set map[string]bool) coverageEntry 
 			continue
 		}
 		out.Tried = append(out.Tried, kind)
+	}
+	for _, signal := range e.Signals {
+		kept := coverageSignal{Note: signal.Note}
+		for _, kind := range signal.Kinds {
+			if set[kind] {
+				moved = append(moved, kind)
+			} else {
+				kept.Kinds = append(kept.Kinds, kind)
+			}
+		}
+		if len(kept.Kinds) > 0 {
+			out.Signals = append(out.Signals, kept)
+		}
 	}
 	if len(moved) > 0 {
 		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: moved, Reason: coverageProvenanceUntestedReason})
@@ -225,7 +249,7 @@ func writeProvenanceRefusal(b *strings.Builder, drops []coverageProvenanceDrop) 
 		}
 		fmt.Fprintf(b, " asset %d %s (by %s, %d of its own requests; not counted: %s);", d.asset.ID, endpointLabel(d.asset), who, d.sent, strings.Join(d.kinds, ", "))
 	}
-	b.WriteString(" Send enough requests from each recording intent, or have the testing Worker intent record its own tried kinds; otherwise record those kinds as untested. ")
+	b.WriteString(" This request floor also applies to signals. Send enough requests from each recording intent, or have the testing Worker intent record its own kinds; otherwise record those kinds as untested. ")
 }
 
 // coverageProvenanceWriteNote는 저장 후 누적 기록에서 이 의도의 tried가 세어지지 않을 자산을 알린다.
@@ -249,10 +273,10 @@ func coverageProvenanceWriteNote(intentID int64, drops []coverageProvenanceDrop)
 		ids = append(ids, fmt.Sprintf("%d (%s)", d.asset.ID, strings.Join(d.kinds, ", ")))
 	}
 	if intentID <= 0 {
-		return "; tried in this Planner record does not count for the coverage goals (the Planner sends no requests): assets " + strings.Join(ids, "; ") +
+		return "; tried or signals in this Planner record do not count for the coverage goals (the Planner sends no requests): assets " + strings.Join(ids, "; ") +
 			". The Worker intent that tests a kind records it as tried"
 	}
-	return "; this intent has tried kinds that do not count for the coverage goals because it did not send enough of its own requests to those assets (" +
+	return "; this intent has tried or signal kinds that do not count for the coverage goals because it did not send enough of its own requests to those assets (" +
 		"at least as many requests as active tried kinds; known_versions, session_handling, security_config and data_exposure need one request total): assets " + strings.Join(ids, "; ") +
 		". Send enough requests from this intent before proving the goals, or record those kinds as untested. A different testing intent must write its own coverage record"
 }

@@ -469,6 +469,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		if read := E2HTTPModelMethodsFrom(ctx); read != nil {
 			situational += renderE2HTTPModelMethods(read())
 		}
+		situational += plannerOpenCoverageSignals(coverage, taskID, E2HTTPSentRequestsFrom(ctx), E2HTTPExcludedPathsFrom(ctx), E2HTTPModelMethodsFrom(ctx))
 	}
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后

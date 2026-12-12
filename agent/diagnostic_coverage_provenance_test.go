@@ -242,11 +242,11 @@ func TestCoverageToolNotesProvenance(t *testing.T) {
 		t.Fatalf("record intent: %+v", rec)
 	}
 	text, store := call(9, input("path_traversal"))
-	if !strings.Contains(text, "this intent has tried kinds that do not count") || !strings.Contains(text, "assets 21 (path_traversal)") || len(store.added) != 1 {
+	if !strings.Contains(text, "this intent has tried or signal kinds that do not count") || !strings.Contains(text, "assets 21 (path_traversal)") || len(store.added) != 1 {
 		t.Fatalf("missing note or not saved: %s", text)
 	}
 	text, store = call(0, input("data_exposure"))
-	if !strings.Contains(text, "tried in this Planner record does not count") || store.added[0][coveragePayloadKey].(coverageRecord).IntentID != 0 {
+	if !strings.Contains(text, "tried or signals in this Planner record do not count") || store.added[0][coveragePayloadKey].(coverageRecord).IntentID != 0 {
 		t.Fatalf("planner note: %s", text)
 	}
 	if !strings.Contains(newCoverageTool(&fakeCoverageStore{}, 7, 5, "worker-1", nil).Description(), "tried counts for the goals only when the intent that writes the record sent its own diagnostic requests") {
@@ -286,7 +286,7 @@ func TestCoverageToolNotesCumulativeProvenance(t *testing.T) {
 		t.Fatalf("first record: %s", first)
 	}
 	if second := call("stored_script"); !strings.Contains(second, "1 of 1 endpoint assets") ||
-		!strings.Contains(second, "this intent has tried kinds that do not count") ||
+		!strings.Contains(second, "this intent has tried or signal kinds that do not count") ||
 		!strings.Contains(second, "stored_script, path_traversal") {
 		t.Fatalf("cumulative record: %s", second)
 	}

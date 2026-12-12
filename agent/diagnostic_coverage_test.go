@@ -131,7 +131,7 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 		store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
 		long := strings.Repeat("가", coverageMaxReasonBytes)
 		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration"],"reason":"`+long+`"},{"kinds":["mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"static file"}]}]}`)
-		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes and were cut") {
+		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 reasons or signal notes were longer than 300 bytes and were cut") {
 			t.Fatalf("long reason: err=%v %s", isErr, text)
 		}
 		got := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0].NotApplicable
@@ -240,10 +240,10 @@ func TestCoverageGoalRefusal(t *testing.T) {
 		"no endpoints, no request hook": {store: &fakeCoverageStore{}, want: []string{"request records could not be read"}, unavailable: true},
 		"no record": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()}, sent: sent,
 			want: []string{"3 of 3 endpoint assets", "asset 11 GET /api/items/42 (missing: injection, stored_script"}},
-		// record_coverage는 항목마다 모든 유형을 받으므로 저장된 불완전 항목은 깨진 기록이다. 일부만 세지 않고 버린다.
-		"incomplete stored entry ignored": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()[:1], facts: []*db.Node{coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		// 옛 부분 기록도 적힌 유형만 세고 빠진 유형은 그대로 목표에 남긴다.
+		"incomplete stored entry remains incomplete": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()[:1], facts: []*db.Node{coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 			{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: []coverageNotApplicable{{Kinds: []string{"stored_script"}, Reason: "x"}}},
-		}})}}, sent: sent, want: []string{"1 of 1 endpoint assets", "missing: injection, stored_script, ssrf_redirect"}},
+		}})}}, sent: sent, want: []string{"1 of 1 endpoint assets", "missing: ssrf_redirect, path_traversal"}},
 		"union of records covers": {store: &fakeCoverageStore{endpoints: coverageTestEndpoints()[:1], facts: []*db.Node{
 			coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")}}}),
 			coverageFact(t, coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{{AssetIDs: []int64{11}, Tried: []string{"mass_assignment"}, NotApplicable: allKindsExcept("mass_assignment")}}}),
