@@ -67,6 +67,9 @@ type urlProcessFixture struct {
 	// echoProtected면 대상 /allowed 응답에 설치의 관리 API 토큰 서명 원본(jwt.key)을 싣는다. Worker 다음 모델 요청에 그 값이
 	// 들어가 보내기 전 검사가 회차를 멈춘다(계약 model-input-presend-check.md §7과 같은 길).
 	echoProtected bool
+	// transientLimit가 양수면 외부 승인 manifest를 v2로 쓰고 연속 일시 오류 상한(max_consecutive_transient_errors)을 이 값으로
+	// 고정한다. 0이면 지금처럼 v1(상한 1)이다.
+	transientLimit int64
 }
 
 // urlFixtureJWTKey는 이 fixture 설치의 jwt.key 내용이다(서버가 서명 원본으로 읽고 보내기 전 검사 목록에 넣는 값).
@@ -115,7 +118,9 @@ func newURLProcessFixture(t *testing.T) *urlProcessFixture {
 func newURLProcessFixtureModel(t *testing.T, multi *urlMultiIntentModel) *urlProcessFixture {
 	return newURLProcessFixtureMode(t, multi, false)
 }
-func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external bool) *urlProcessFixture {
+
+// opts는 설치 파일(manifest 등)을 쓰기 전에 fixture 칸을 정한다.
+func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external bool, opts ...func(*urlProcessFixture)) *urlProcessFixture {
 	t.Helper()
 	helper := firstDiagnosisNativeHelper(t)
 	database := newControlledLocalDatabaseFixture(t)
@@ -123,6 +128,9 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 	t.Cleanup(cancel)
 	f := &urlProcessFixture{t: t, ctx: ctx, root: firstDiagnosisPrivateTemp(t), installer: &db.DB{DB: database.Installer}, plannerEntered: make(chan struct{}), releasePlanner: make(chan struct{})}
 	f.multi, f.external = multi, external
+	for _, opt := range opts {
+		opt(f)
+	}
 	if multi != nil {
 		t.Cleanup(multi.release)
 		if f.installer.SetSetting(settingWorkers, "2") != nil {
@@ -190,13 +198,17 @@ func newURLProcessFixtureMode(t *testing.T, multi *urlMultiIntentModel, external
 	manifest := filepath.Join(f.root, "models.json")
 	manifestHash := urlTestWrite(t, manifest, map[string]any{"version": 1, "profiles": []any{map[string]any{"profile_id": profileID, "format": "openai", "model": "local:synthetic", "base_url": profile.BaseURL, "addresses": []string{"127.0.0.1"}}}})
 	if external {
-		manifestHash = urlTestWrite(t, manifest, map[string]any{
+		approval := map[string]any{
 			"version": 1, "profile_id": profileID, "format": "openai", "base_url": llmpolicy.OpenRouterBaseURL, "model": llmpolicy.OpenRouterDefaultModel,
 			"provider_slug": "fixture/endpoint", "expected_provider_name": "Fixture", "approval_id": "url-owned-approval", "expires_at": validUntil,
 			"strict_privacy_ack": true, "account_spend_cap_ack": true, "max_requests": 20, "max_input_tokens": 20 * 262144, "max_output_tokens": 20 * 2048, "max_cost_usd_micros": 6000000,
 			"max_input_tokens_per_call": 262144, "max_output_tokens_per_call": 2048, "timeout_seconds": 10, "max_concurrent": 1,
 			"max_input_price_usd_micros_per_million": 1000000, "max_output_price_usd_micros_per_million": 1000000,
-		})
+		}
+		if f.transientLimit > 0 {
+			approval["version"], approval["max_consecutive_transient_errors"] = 2, f.transientLimit
+		}
+		manifestHash = urlTestWrite(t, manifest, approval)
 	}
 	cfg, _, policy := e2HostPolicyFixture(t, 9*time.Minute)
 	// 이 파일은 기존 설치 템플릿일 뿐이다. 실제 ID 결속과 marker는 제품이 새 runs 디렉터리에 발급한다.
@@ -451,6 +463,12 @@ func (f *urlProcessFixture) model(w http.ResponseWriter, r *http.Request) {
 		}
 		<-r.Context().Done()
 		return
+	case names["Bash"] && f.externalFailure == "length":
+		// D 회차(2026-12-12 VAmPI)처럼 Worker 호출마다 출력 상한에서 잘린 글만 돌려준다(finish_reason length). transport는 이
+		// 200 응답을 response_invalid로 버리고 연속 일시 오류로 센다.
+		f.workerCalls.Add(1)
+		message = map[string]any{"role": "assistant", "content": "The owned synthetic answer was cut at the output limit"}
+		finish = "length"
 	case names["Bash"]:
 		call := f.workerCalls.Add(1)
 		if f.multi != nil {
@@ -495,6 +513,10 @@ func (f *urlProcessFixture) model(w http.ResponseWriter, r *http.Request) {
 		modelName = llmpolicy.OpenRouterDefaultModel
 	}
 	response := map[string]any{"id": "owned-url-model", "object": "chat.completion", "created": time.Now().Unix(), "model": modelName, "provider": "Fixture", "choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}, "usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20, "cost": 0.000001}}
+	if finish == "length" {
+		// 잘린 응답은 출력 상한만큼 청구된다.
+		response["usage"] = map[string]any{"prompt_tokens": 10, "completion_tokens": input.MaxTokens, "total_tokens": 10 + input.MaxTokens, "cost": 0.000001}
+	}
 	if f.external && callNumber == 1 {
 		switch f.externalFailure {
 		case "usage":
