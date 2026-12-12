@@ -15,6 +15,7 @@ import (
 type excludedPlannerProof struct {
 	goalProofOnce
 	sawExcluded bool
+	sawMethods  bool
 }
 
 func (p *excludedPlannerProof) Complete(ctx context.Context, request llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
@@ -22,6 +23,10 @@ func (p *excludedPlannerProof) Complete(ctx context.Context, request llm.Complet
 		if message.Role == llm.RoleUser && strings.Contains(message.Text(), "[Operator-excluded paths]") &&
 			strings.Contains(message.Text(), "/api/users/*/password") {
 			p.sawExcluded = true
+		}
+		if message.Role == llm.RoleUser && strings.Contains(message.Text(), "[Approved methods]") &&
+			strings.Contains(message.Text(), "only these HTTP methods: GET, PUT") {
+			p.sawMethods = true
 		}
 	}
 	return p.goalProofOnce.Complete(ctx, request)
@@ -50,9 +55,13 @@ func TestPlannerProveGoalUsesExcludedPathsAndShowsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	deleteEndpoint, err := assets.UpsertEndpoint(db.UpsertEndpointReq{URL: "http://" + domain + "/api/users/alice", Method: "DELETE", TaskID: task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_ = pg.DeleteTask(task.ID)
-		_, _ = assets.DeleteByIDs([]int64{endpoint})
+		_, _ = assets.DeleteByIDs([]int64{endpoint, deleteEndpoint})
 		_, _ = pg.Exec("DELETE FROM explorations WHERE id=$1", task.ExplorationID)
 		_ = pg.Close()
 	})
@@ -75,6 +84,7 @@ func TestPlannerProveGoalUsesExcludedPathsAndShowsThem(t *testing.T) {
 	ctx = WithE2HTTPGoalEvidence(ctx, func(string) string { return "" })
 	ctx = WithE2HTTPSentRequests(ctx, func() ([]E2HTTPSentRequest, bool) { return nil, true })
 	ctx = WithE2HTTPExcludedPaths(ctx, func() []string { return []string{"/api/users/*/password"} })
+	ctx = WithE2HTTPModelMethods(ctx, func() []string { return []string{"GET", "PUT"} })
 	met, _, err := planner.Plan(ctx, task.ID, assets, store, "synthetic task goal", nil, nil)
 	goal, readErr := store.GetNode(goals[0].ID)
 	if err != nil || readErr != nil || !met || goal.State != "met" || provider.calls < 2 {
@@ -82,6 +92,9 @@ func TestPlannerProveGoalUsesExcludedPathsAndShowsThem(t *testing.T) {
 	}
 	if !provider.sawExcluded {
 		t.Fatal("actual Planner model request omitted operator-excluded paths")
+	}
+	if !provider.sawMethods {
+		t.Fatal("actual Planner model request omitted approved methods")
 	}
 }
 
@@ -212,6 +225,12 @@ func TestCoverageGoalSkipsUnapprovedMethodAssets(t *testing.T) {
 		if !strings.Contains(v.refusal, w) {
 			t.Fatalf("거절 글에 %q 없음: %q", w, v.refusal)
 		}
+	}
+	// 남은 자산이 0이어도 등록되지 않은 송신이 있으면 제외 수를 함께 알려야 한다.
+	allExcluded := &fakeCoverageStore{endpoints: []db.EndpointAsset{{ID: 16, URL: "http://target.invalid/api/users/alice", Method: "DELETE"}}}
+	v = coverageGoalCheckReach(allExcluded, 7, sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/other", Status: 200}), nil, methods("GET"))
+	if !strings.Contains(v.refusal, "not counted: 1") || !strings.Contains(v.refusal, "allowed: GET") {
+		t.Fatalf("남은 자산이 0일 때 메서드 제외 수 누락: %q", v.refusal)
 	}
 }
 
