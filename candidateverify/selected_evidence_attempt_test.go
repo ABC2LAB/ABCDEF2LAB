@@ -146,8 +146,14 @@ func TestSelectedEvidenceAnonymousClaimPicksAttributedOriginal(t *testing.T) {
 		evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA}))
 	candidate.ClaimedAttemptRef = "attempt-3"
 	row, ok = storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)[candidate.CallRef]
-	if !ok || row.Source.Observation.AttemptRef != "attempt-2" || row.EvidencePick != EvidencePickAnonymousClaimPairRepeat || row.EvidenceGroupSize != 2 {
+	if !ok || row.Source.Observation.AttemptRef != "attempt-2" || row.EvidencePick != EvidencePickAnonymousClaimPairRepeat || row.EvidenceGroupSize != 2 ||
+		row.EvidenceCandidateID != candidate.ID || !CandidateOwnsStoredObservation(candidate, row, true) || CandidateOwnsStoredObservation(candidate, row, false) {
 		t.Fatalf("세션 없는 지목의 반복 짝 원본: ok=%v row=%+v", ok, row)
+	}
+	sibling = candidate
+	sibling.ID++
+	if CandidateOwnsStoredObservation(sibling, row, true) {
+		t.Fatalf("반복 짝 원본을 다른 후보가 읽음: %+v", row)
 	}
 }
 
