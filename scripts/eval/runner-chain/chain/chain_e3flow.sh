@@ -2,7 +2,7 @@
 # E③ 새 흐름 체인(12/7 사용자, 12/8 마무리): dev 합성 둘 → VAmPI → crAPI → NodeGoat
 # (최초 회차 → 후보 고르기 → 후속 검토 → 원본 보고서 투영 → 조치·이행점검). NodeGoat는 E③ 선언이 JSON 응답만 받아 후속 검토가
 # 안 되면 결과로 적고 넘어간다. 후속 검토가 두 번째부터 거절돼도 리셋하지 않는다. 막히면 거기서 멈춘다(설치는 둔다).
-# 조건: Qwen4(primeintellect/fp8 고정), 시험 계정 둘, 요청 800 · 3600초 · 회차 $4 · 체인 $10.
+# 조건: Qwen4(primeintellect/fp8, 기본 — E3F_MODEL_ID로 바꿈), 시험 계정 둘, 요청 800 · 3600초 · 회차 $4 · 체인 $10.
 #
 # 사용: chain_e3flow.sh <dev 커밋>
 # 환경(선택): E3F_TARGETS(기본 "vampi crapi nodegoat") · E3F_MAX_REQUESTS(기본 800) · E3F_INITIAL_ONLY=1(고르기·후속 검토 뺌) ·
@@ -10,7 +10,9 @@
 #   CHAIN_PURPOSE(compare = 비교 회차, 기본 · flowcheck = 흐름 확인용) · CHAIN_FOLLOWUP_PLAN_UNAVAILABLE_OK=1(README) ·
 #   E3F_SYNTH_PASSED(합성 대본이 없을 때만) · CHAIN_VAMPI_IMAGE(VAmPI 이미지 ID 고정, 비우면 저장소에서 빌드) ·
 #   CHAIN_ANSWER_DECLARED_POLICY(기본 1 — 선언이 활성인 대상의 '인증 없이 열림' 정책 질문에 대본이 선언과 같은 답, 비교 회차에서도.
-#   D2·감독 D-29. 0이면 답하지 않음 — README)
+#   D2·감독 D-29. 0이면 답하지 않음 — README) ·
+#   E3F_MODEL_ID·E3F_PROVIDER_SLUG·E3F_PROVIDER_NAME(기본 Qwen4·primeintellect/fp8·PrimeIntellect. 같은 빌드로 모델만 바꿔 제품 결함과
+#   모델 한계를 가르는 확인 회차용 — AGENTS.md 기준 모델 절. 제공자 tag와 이름은 같이 주거나 같이 비운다)
 # 시작 전 검사(하나라도 걸리면 돈 드는 호출 전에 멈춘다): 디스크 여유 · 호스트 시계 어긋남(70초에 0.5초 이하) · 키·계정 한도 $6 이상 ·
 #   메모리(30초마다 최대 60분 기다림) · 다른 컨테이너 없음 · dev 합성 둘 통과(이미 통과한 커밋이면 다시 안 돌림).
 # 측정 구간 시작·끝 알림은 돌리는 사람이 같은 기계를 쓰는 사람에게 한다(그 사이 Docker·빌드·무거운 시험을 쉬게). 도는 동안 $JINDO_RUNS/MEASURING 파일을 둔다.
@@ -18,6 +20,12 @@
 #   둘이 어긋날 때만 멈춘다(12/7 사용자).
 set -u
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/paths.sh"
+MODEL_ID=${E3F_MODEL_ID:-qwen/qwen4-35b-a3b}
+PROVIDER_SLUG=${E3F_PROVIDER_SLUG:-}; PROVIDER_NAME=${E3F_PROVIDER_NAME:-}
+if { [ -z "$PROVIDER_SLUG" ] && [ -n "$PROVIDER_NAME" ]; } || { [ -n "$PROVIDER_SLUG" ] && [ -z "$PROVIDER_NAME" ]; }; then
+  echo "provider_slug_name_pair — 제공자 tag와 이름은 같이 준다. 시작 안 함"; exit 2
+fi
+PROVIDER_SLUG=${PROVIDER_SLUG:-primeintellect/fp8}; PROVIDER_NAME=${PROVIDER_NAME:-PrimeIntellect}
 RR=$JINDO_HOME/chain; I=$JINDO_HOME/install; G=$JINDO_HOME/gates
 mkdir -p -m 700 "$JINDO_RUNS" "$JINDO_CHAIN_OUT"
 touch $JINDO_RUNS/MEASURING; trap 'rm -f $JINDO_RUNS/MEASURING' EXIT
@@ -70,10 +78,10 @@ else
   gate || { echo "heavy_not_ok 60분 — 실제 회차 시작 안 함"; exit 9; }
   [ "$(docker ps -q | wc -l)" = 0 ] || { echo "containers_running — 실제 회차 시작 안 함"; exit 9; }
 fi
-echo "real_start $(date -u +%TZ) targets=$TG model=qwen/qwen4-35b-a3b requests=$MR initial_only=$IO run_seconds=3600 run_cost_cap=4 chain_cap=10"
+echo "real_start $(date -u +%TZ) targets=$TG model=$MODEL_ID provider=$PROVIDER_SLUG requests=$MR initial_only=$IO run_seconds=3600 run_cost_cap=4 chain_cap=10"
 # 12/8 사용자: VAmPI가 이행점검까지 못 가면 crAPI로 넘어가지 않고 멈춘다(E3F_VAMPI_MUST_FINISH=0이면 예전처럼 넘어감).
 CHAIN_VAMPI_MUST_FINISH=${E3F_VAMPI_MUST_FINISH:-1} \
-CHAIN_TARGETS="$TG" CHAIN_INITIAL_ONLY=$IO CHAIN_MODEL_ID=qwen/qwen4-35b-a3b CHAIN_PROVIDER_ROUTING=pinned4 CHAIN_MAX_REQUESTS=$MR CHAIN_RUN_SECONDS=3600 \
+CHAIN_TARGETS="$TG" CHAIN_INITIAL_ONLY=$IO CHAIN_MODEL_ID="$MODEL_ID" CHAIN_PROVIDER_SLUG="$PROVIDER_SLUG" CHAIN_PROVIDER_NAME="$PROVIDER_NAME" CHAIN_PROVIDER_ROUTING=pinned4 CHAIN_MAX_REQUESTS=$MR CHAIN_RUN_SECONDS=3600 \
   CHAIN_RUN_COST_CAP_USD=4 COST_CAP_USD=10 bash $RR/real_multi3.sh "$SHA" 65
 RC=$?
 echo "real_exit=$RC $(date -u +%TZ)"

@@ -180,7 +180,7 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
   - 메모리: `/proc/meminfo` MemAvailable
   - 디스크: Docker 데이터 폴더의 df
 - 둘 다 못 읽으면 시작하지 않는다.
-- 조건: Qwen4(PrimeIntellect 고정), 요청 800, 3600초, 회차 비용 상한 $4, 체인 상한 $10.
+- 조건: 기본 Qwen4(PrimeIntellect fp8), 요청 800, 3600초, 회차 비용 상한 $4, 체인 상한 $10. 확인 회차는 `E3F_MODEL_ID`·`E3F_PROVIDER_SLUG`·`E3F_PROVIDER_NAME`으로 모델·제공자를 바꾼다(제공자 두 값은 함께 지정).
 - VAmPI가 이행점검까지 못 가면 다른 대상으로 넘어가지 않고 멈춘다. 설치는 남겨 두니, 원인을 본 뒤 `install/down.sh`로 내린다.
 - 끝난 뒤 정답 비교·보고서: `bash chain/after_chain.sh <결과 폴더> <dev 커밋>`. 설치가 떠 있을 때만 된다.
 - 세 대상을 다 돌리려면 `E3F_TARGETS`를 빼면 된다(VAmPI → crAPI → NodeGoat, 2시간 안팎).
