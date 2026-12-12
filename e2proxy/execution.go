@@ -1088,6 +1088,15 @@ func (e *Execution) snapshotLocked(id int64) ExecutionView {
 	return ExecutionView{ApprovalMode: e.cfg.ApprovalMode, Evaluation: cloneEvaluationCallerContext(e.cfg.Evaluation), HeaderMode: e.cfg.HeaderMode, Version: Version, Scope: e.cfg.Scope, IntentID: id, IntentIDs: ids, OwnerRef: e.cfg.OwnerRef, PolicyRevision: e.cfg.PolicyRevision,
 		State: state, ExpiresAt: e.cfg.ExpiresAt, Counts: e.counts, IntentCounts: intentCounts, ProgramCounts: e.programCounts, Reason: reason, AuditComplete: !e.auditFailed && e.cfg.Recorder != nil}
 }
+
+// ExcludedPaths는 이 실행이 집행하는 운영자 제외 경로의 사본이다. 진단 Planner의 시험 범위 목표가 E②가 늘 거부하는 끝점을
+// 분모에서 빼는 데 쓴다(작업 84). 송신 판정은 이 사본이 아니라 실행 안의 설정으로 한다.
+func (e *Execution) ExcludedPaths() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.cfg.ExcludedPaths...)
+}
+
 func (e *Execution) Policy() PolicyView {
 	e.mu.Lock()
 	defer e.mu.Unlock()

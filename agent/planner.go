@@ -401,10 +401,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		// 확인 함수가 늘 거절한다.
 		coverage = newCoverageDBStore(ts, as)
 		sent := E2HTTPSentRequestsFrom(ctx)
+		excluded := E2HTTPExcludedPathsFrom(ctx)
 		// 흐름 모드면 확인 직전에 고른 탐색 끝점을 분모(작업 endpoint 자산)에 채운다(작업 68). record_coverage는 그대로 쓴다.
 		goalStore := withCoverageInventory(coverage, E2HTTPCoverageInventoryFrom(ctx))
 		tsx.coverageGoal = func(goalID int64) coverageGoalDecision {
-			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheck(goalStore, taskID, sent))
+			return decideCoverageGoal(&p.coverageStreaks, goalID, coverageGoalCheckExcluding(goalStore, taskID, sent, excluded))
 		}
 	}
 	if origin, _ := ts.OriginFactID(); origin > 0 {
@@ -454,6 +455,10 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 결속 시험 계정이 있는 진단 회차만 계정 요약을 싣는다(계정 없음이면 입력 바이트 불변, 계약 multi-account-authorization §6).
 	if isE2HTTPPlanning(ctx) {
 		situational += renderE2HTTPPlannerAccounts(e2HTTPPlannerAccountsFrom(ctx))
+		// 운영자 제외 경로가 있으면 알린다(작업 84). 모르면 Planner가 그 경로에 의도를 내고 E② 거부로만 알게 된다(12/12 crAPI 15건).
+		if read := E2HTTPExcludedPathsFrom(ctx); read != nil {
+			situational += renderE2HTTPExcludedPaths(read())
+		}
 	}
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
