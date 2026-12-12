@@ -129,7 +129,7 @@
   1a. 출처 하한을 켰으면 각 `tried`를 기록한 Worker 의도가 그 자산으로 직접 보낸 이 회차 E② 진단 요청에 묶는가.
      - 같은 `(의도, 자산)`의 여러 기록에서 능동 유형을 합쳐, 그 수 이상의 자기 요청을 요구한다. 응답에서 읽는 `known_versions`·`session_handling`·`security_config`·`data_exposure`는 요청 하나면 된다. 다른 의도의 요청은 세지 않는다.
      - Planner 기록과 `intent_id`가 없는 옛 기록은 의도 0이라 `tried`가 세어지지 않는다. 요청이 모자라면 해당 `tried`를 프로그램이 `untested`로 옮겨 빠진 유형으로 보고, `record_coverage` 응답과 목표 거절 글에 알린다. 다른 의도의 유효한 `tried`와 `not_applicable`은 유지한다.
-     - `ARTEX_COVERAGE_TRIED_PROVENANCE`가 `off`·`0`·`false`·`no`(대소문자 무관)이면 이 출처 하한을 끈다. 비었거나 다른 값이면 켜고, 확인할 때마다 읽는다. 제품 설치에서 끄려면 준비 서비스가 이 환경 변수를 엔진에 전달해야 한다.
+     - `ARTEX_COVERAGE_TRIED_PROVENANCE`가 `off`·`0`·`false`·`no`(대소문자 무관)이면 이 출처 하한을 끈다. 비었거나 다른 값이면 켜고, 확인할 때마다 읽는다. 제품 Docker는 `deploy/product/compose.yaml` 준비 서비스(`preparation`, 엔진이 도는 곳)가 호스트 환경의 같은 이름 값을 넘긴다(#1342, 폭·깊이 하한과 같은 방식). 설치 때 정하고, 바꾸려면 준비 서비스를 다시 띄운다.
      - E② 기록에는 본문 digest가 없어 요청이 실제로 어떤 유형의 변형을 실었는지는 가르지 못한다. 의도별·자산별 요청 수의 하한이다.
   2. `tried`가 하나라도 있는 자산에 이 회차 Worker 진단 요청이 닿았는가.
      - 요청은 E② 관찰 가운데 보낸 시도(`forward_attempted`)의 메서드와 `request_compare_path`(#1231, 질의 뺀 경로), 응답 상태(`status_code`)를 쓴다.
