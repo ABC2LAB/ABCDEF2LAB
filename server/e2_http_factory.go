@@ -1086,7 +1086,7 @@ const e2HTTPProofReserve = E3ConfirmationFixedRequests + E3ConfirmationRequestsP
 
 // e2HTTPProofLimit은 실행 하나의 Host 근거 체크포인트 상한 = 실행 요청 수 N + E③ 확정 단계 최대치다(2026-12-04). 일반
 // 관찰 근거(모델 단계 호출 마감·후보 검증·후속 실행)는 송신을 마친 시도마다 많아야 하나라 N을 넘지 않는다. 상한이 Host
-// 최대치를 넘으면 오류다(제품 대상 요청 상한 1000에서는 닿지 않는다).
+// 최대치를 넘으면 오류다(제품 대상 요청 코드 상한 4000이면 4072라 닿지 않는다).
 func e2HTTPProofLimit(runRequests uint64) (int, error) {
 	if runRequests == 0 || runRequests > uint64(e2host.MaxProofLimit-e2HTTPProofReserve) {
 		return 0, ErrE2HTTPHost

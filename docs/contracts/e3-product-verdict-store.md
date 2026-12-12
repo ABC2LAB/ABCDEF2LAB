@@ -63,6 +63,7 @@
 
 - **상한 = 실행 요청 수 N + E③ 확정 단계 최대치 72.** 72 = 다시 로그인 5 + 신원 2 + 종류 16 × 4(생성·소유 조회·교차 조회·신원 재확인) + 첫 송신 전 head 1. 서버가 실행을 열 때(`open`의 `proof_limit`) Host에 넘기고, Host는 1~4096만 받는다.
   - 일반 근거(모델 단계 호출 마감·후보 검증·이행점검)는 보낸 시도마다 많아야 한 번이라 N 안이다. E③ 근거는 확정 단계의 서로 다른 head라 72 안이다. 그래서 정상 회차는 상한에 닿지 않는다.
+  - N은 설치 정책 `target_policy.max_requests` 이하이고, 그 코드 최대치(`diagnosisprep.MaxTargetRequests`)는 2026-12-12부터 4000이다(1000에서 올림, D-74). 4000 + 72 = 4072라 Host·DB 최대치 4096은 그대로다. 근거 4072개·저널 약 9.4 MB 봉인 대조가 0.2초 안팎이었다(임시 측정, [설치 상한 결정 §11](../install-limits-decision.md)).
   - 예전 상한 128은 #810(b16fec81)에서 E③ 확정 단계만 근거를 쓸 때 잡은 값이다. #950(af9ca122, 동찬님)이 모델 단계 호출마다 같은 목록에서 근거를 받게 한 뒤 크기를 다시 잡지 않아, 12/4 VAmPI 회차에서 일반 근거 125 + 로그인 대조 3이 다 써 E③ 몫이 0이 됐다(`product_journal_proof_limit`).
   - 상한에 닿아 근거를 못 받으면 서버가 진단 로그 `proof_limit_reached`(단계 `worker`·`candidate_verification`·`remediation_followup`, `count` = 상한)를 남긴다. 예전에는 일반 근거 쪽이 아무 기록 없이 버렸다.
 - **발급 목록**: Host 볼륨 `evidence-checkpoints.jsonl`(머리 줄 `{"version":"jindo.e2host-evidence-checkpoints/v2","limit":L}` + 근거 한 줄씩 덧붙임·fsync). 덧붙이다 끊긴 끝 줄은 내주지 않은 근거라 버린다. 쓰기 실패면 그 줄을 잘라 되돌리고, 되돌리지도 못하면 그 실행은 근거를 더 내주지 않는다. 예전 실행의 v1 `evidence-checkpoints.json`(128 이하)은 상한 128로 그대로 읽는다. interrupted 복구도 이 목록과 상한으로 대조한다.

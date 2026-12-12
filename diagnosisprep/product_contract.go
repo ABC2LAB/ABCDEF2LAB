@@ -13,9 +13,12 @@ import (
 )
 
 // MaxTargetRequests는 대상 하나·회차 하나에 승인할 수 있는 E② 요청 수의 코드 상한이다. 설치 정책(target_policy.max_requests)·
-// 대상 등록(requests)·워크플로 프로파일이 같은 값을 쓴다. 기본값이 아니라 설치 조직이 고를 수 있는 최대치다(C32). 100이던
-// 상한을 2026-11-14에 올렸다: 느린 모델·넓은 대상에서 진단이 승인 요청 수에 먼저 막혀 성능을 깎았다.
-const MaxTargetRequests = 1000
+// 대상 등록(requests)·워크플로 프로파일이 같은 값을 쓴다. 기본값이 아니라 설치 조직이 고를 수 있는 최대치다(C32). 회차의
+// 실제 상한은 설치 정책 값이다(비우면 400, 대상 등록은 그 값 이하만 받는다). 100이던 상한을 2026-11-14에 1000으로 올렸다:
+// 느린 모델·넓은 대상에서 진단이 승인 요청 수에 먼저 막혀 성능을 깎았다. 2026-12-12에 4000으로 올렸다(D-74): 7200초 회차가
+// 요청 1000에 먼저 닿아, 비교 회차가 설치 값 2000을 쓸 수 있어야 했다. 4000은 실행 하나의 근거 상한(N + E③ 확정 몫 72,
+// 서버 e2HTTPProofLimit)이 Host 최대치 e2host.MaxProofLimit(4096) 안에 드는 가장 큰 천 단위다. 그래서 Host·DB 상한은 그대로다.
+const MaxTargetRequests = 4000
 
 // MaxTargetApprovalHours is shared by HTTP/IPC validation and the registry.
 // It is an upper bound; the Workbench default remains four hours.

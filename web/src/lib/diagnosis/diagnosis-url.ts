@@ -35,8 +35,9 @@ export type URLDiagnosisInput = {
   workflow_mode?: WorkflowMode;
   excluded_paths?: string;
 };
-// 대상 하나·회차 하나의 E② 승인 요청 수 코드 상한이다(서버 diagnosisprep.MaxTargetRequests와 같음, C32 2026-11-14 100에서 올림).
-export const MAX_TARGET_REQUESTS = 1000;
+// 대상 하나·회차 하나의 E② 승인 요청 수 코드 상한이다(서버 diagnosisprep.MaxTargetRequests와 같음, C32 2026-11-14 100에서 1000,
+// 2026-12-12 D-74 4000으로 올림). 회차의 실제 상한은 설치 정책 값이고 화면은 프로필 workflow_request_limit으로 등록한다.
+export const MAX_TARGET_REQUESTS = 4000;
 // 워크플로 크롤 페이지·공개 끝점 목록의 코드 상한이다(서버 diagnosisflow.MaxWorkflowPages·MaxWorkflowEndpoints와 같음,
 // VAmPI 실제 회차 24b 뒤 32에서 올림). 한도 스냅숏(parseWorkflowLimits)과 실제 스냅숏(parseWorkflow)이 같이 쓴다.
 // 끝점 목록 개수는 탐색 인벤토리와 같은 256이고, 서버는 실제로 공개 투영 바이트(48KiB)에서 먼저 자른다(끝점 바이트 절단).
