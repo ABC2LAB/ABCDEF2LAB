@@ -121,13 +121,24 @@ ORDER BY CASE WHEN ts.task_id=$1 THEN 0 ELSE 1 END, ts.id`, taskID)
 // current task and its direct sources: source scopes and anchored assets extend
 // the denominator, while fact anchors count as tested. No row is copied.
 func (s *AssetStore) TaskCoverageWithSources(taskID int64) (*Coverage, error) {
+	return s.TaskCoverageWithSourcesExcluding(taskID, nil)
+}
+
+// TaskCoverageWithSourcesExcluding은 회차 장부 분모에서 뺀 자산 ID를 참고용 자산 커버리지에서도 뺀다.
+func (s *AssetStore) TaskCoverageWithSourcesExcluding(taskID int64, excluded []int64) (*Coverage, error) {
 	cov := &Coverage{ByType: []CoverageByType{}}
 	_ = s.db.QueryRow(`WITH `+directTaskContextCTE+`
 SELECT count(*) FROM task_scope ts JOIN context_tasks ctx ON ctx.task_id=ts.task_id`, taskID).Scan(&cov.ScopeRows)
+	filter := ""
+	args := []any{taskID}
+	if len(excluded) > 0 {
+		filter = " WHERE NOT (target.id = ANY($2::bigint[]))"
+		args = append(args, excluded)
+	}
 	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
 SELECT target.type, count(*) AS total,
        count(*) FILTER (WHERE target.id IN (SELECT asset_id FROM tested)) AS tested
-FROM target GROUP BY target.type ORDER BY target.type`, taskID)
+FROM target`+filter+` GROUP BY target.type ORDER BY target.type`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +165,11 @@ FROM target GROUP BY target.type ORDER BY target.type`, taskID)
 // ListUntestedAssetsWithSources is the direct-source-aware backlog query used
 // by inherited tasks. Source fact anchors remove assets from the backlog.
 func (s *AssetStore) ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
+	return s.ListUntestedAssetsWithSourcesExcluding(taskID, typ, limit, offset, nil)
+}
+
+// ListUntestedAssetsWithSourcesExcluding은 제외 ID를 페이지와 전체 수를 구하기 전에 걸러낸다.
+func (s *AssetStore) ListUntestedAssetsWithSourcesExcluding(taskID int64, typ string, limit, offset int, excluded []int64) ([]CoverageAsset, int, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -161,14 +177,19 @@ func (s *AssetStore) ListUntestedAssetsWithSources(taskID int64, typ string, lim
 		offset = 0
 	}
 	typeFilter := ""
+	excludeFilter := ""
 	args := []any{taskID}
+	if len(excluded) > 0 {
+		excludeFilter = " AND NOT (target.id = ANY($2::bigint[]))"
+		args = append(args, excluded)
+	}
 	if typ != "" {
-		typeFilter = " AND target.type = $2"
+		typeFilter = " AND target.type = $" + strconv.Itoa(len(args)+1)
 		args = append(args, typ)
 	}
 	var total int
 	if err := s.db.QueryRow(`WITH `+contextCoverageCTE+`
-SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested)`+typeFilter, args...).Scan(&total); err != nil {
+SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested)`+excludeFilter+typeFilter, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	pageArgs := append(append([]any{}, args...), limit, offset)
@@ -176,7 +197,7 @@ SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested)
 	offsetPosition := strconv.Itoa(len(args) + 2)
 	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
 SELECT target.id, target.type, target.label FROM target
-WHERE target.id NOT IN (SELECT asset_id FROM tested)`+typeFilter+`
+WHERE target.id NOT IN (SELECT asset_id FROM tested)`+excludeFilter+typeFilter+`
 ORDER BY target.id LIMIT $`+limitPosition+` OFFSET $`+offsetPosition, pageArgs...)
 	if err != nil {
 		return nil, total, err

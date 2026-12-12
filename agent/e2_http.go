@@ -210,6 +210,9 @@ type E2HTTPExecution struct {
 	// SentRequests는 이 회차 E② 전송 요청 목록이다(작업 84 3바퀴). Worker의 record_coverage가 받은 tried가 이 의도의 요청으로
 	// 뒷받침되지 않을 때 바로 알리는 데만 쓴다. 송신 허용·거부와는 무관하다. nil이면 알리지 않는다.
 	SentRequests E2HTTPSentRequests
+	// 아래 정책 읽기 훅은 record_coverage 저장 응답의 분모에만 쓴다. 송신 판정은 Runner가 한다.
+	ExcludedPaths E2HTTPExcludedPaths
+	ModelMethods  E2HTTPModelMethods
 }
 
 // E2HTTPLearnedLogin은 탐색에서 성공한 로그인 요청 하나의 모양이다. 아이디·비밀번호·세션 값은 담지 않는다.
@@ -901,7 +904,9 @@ func (w *Worker) executeE2HTTP(ctx context.Context, name string, taskID int64, a
 		base = append(toolset.WorkerTools(), base...)
 		bindings["submit_diagnostic_candidate"] = newE2DiagnosticCandidateTool(ts, binding, state, func() { toolset.writes.Facts++ })
 		// 시험 범위 기록(작업 54). 그 밖 유형 목표는 이 기록으로만 닫힌다.
-		if record := newCoverageTool(newCoverageDBStore(ts, as), taskID, intent.ID, name, binding.SentRequests); record != nil {
+		if record := newCoverageTool(newCoverageDBStore(ts, as), taskID, intent.ID, name, binding.SentRequests, coverageToolScope{
+			excluded: binding.ExcludedPaths, methods: binding.ModelMethods,
+		}); record != nil {
 			bindings[coverageToolName] = record
 		}
 		if refresh := e2RefreshSessionBinding(binding); refresh != nil {

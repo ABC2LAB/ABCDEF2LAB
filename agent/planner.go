@@ -432,7 +432,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		if search != nil {
 			bound[e2HTTPWebSearchToolName] = search
 		}
-		if record := newCoverageTool(coverage, taskID, 0, "planner", E2HTTPSentRequestsFrom(ctx)); record != nil {
+		if record := newCoverageTool(coverage, taskID, 0, "planner", E2HTTPSentRequestsFrom(ctx), coverageToolScope{
+			excluded: E2HTTPExcludedPathsFrom(ctx), methods: E2HTTPModelMethodsFrom(ctx),
+		}); record != nil {
 			bound[coverageToolName] = record
 		}
 		selected, selectErr := diagnosisPlannerProfile.selectTools(base, bound, nil)
