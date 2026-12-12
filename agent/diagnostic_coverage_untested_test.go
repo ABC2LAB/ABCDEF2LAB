@@ -27,8 +27,6 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 			"each untested item needs a non-empty reason"},
 		"untested without kinds": {`{"entries":[{"asset_ids":[11],"tried":["injection"],"untested":[{"kinds":[],"reason":"later"}],"not_applicable":` + restNA("injection") + `}]}`,
 			"each untested item needs kinds"},
-		"missing names all three": {`{"entries":[{"asset_ids":[11],"tried":["injection"]}]}`,
-			"every kind must be in tried, not_applicable or untested; missing: stored_script"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
@@ -45,7 +43,7 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 		isErr, text := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[11],"tried":["injection"],"untested":[{"kinds":["mass_assignment","numeric_and_replay"],"reason":"`+long+`"}],"not_applicable":`+restNA("injection", "mass_assignment", "numeric_and_replay")+`}]}`)
 		// 저장은 되지만 untested 유형이 남아 그 endpoint는 아직 완전하지 않다.
 		if isErr || len(store.added) != 1 || !strings.Contains(text, "1 of 1 endpoint assets of this task still lack") ||
-			!strings.Contains(text, "1 not_applicable or untested reasons were longer than 300 bytes") {
+			!strings.Contains(text, "1 reasons or signal notes were longer than 300 bytes") {
 			t.Fatalf("stored: err=%v %s", isErr, text)
 		}
 		entry := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
@@ -54,6 +52,23 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 			t.Fatalf("stored untested %+v", entry.Untested)
 		}
 	})
+}
+
+func TestRecordCoverageFillsOmittedKindsAsUntested(t *testing.T) {
+	store := &fakeCoverageStore{endpoints: coverageTestEndpoints()[2:]}
+	na, _ := json.Marshal(allKindsExcept("mass_assignment"))
+	isErr, reply := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":`+string(na)+`}]}`)
+	if isErr || !strings.Contains(reply, "entries[0]: mass_assignment") || len(store.added) != 1 {
+		t.Fatalf("omitted kind: err=%v reply=%s stored=%d", isErr, reply, len(store.added))
+	}
+	entry := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
+	if len(entry.Untested) != 1 || !slices.Equal(entry.Untested[0].Kinds, []string{"mass_assignment"}) || entry.Untested[0].Reason != "not listed in this entry" {
+		t.Fatalf("stored omission: %+v", entry)
+	}
+	v := coverageGoalCheck(store, 7, sentRequests())
+	if len(v.uncovered) != 1 || !slices.Equal(v.uncovered[0].missing, []string{"mass_assignment"}) {
+		t.Fatalf("omission closed goal: %+v", v)
+	}
 }
 
 // 스키마가 untested 칸과 이유 상한을 모델에 보인다. 도구 설명은 not_applicable을 진짜 비적용으로 좁히고 untested를 빠진 유형으로 말한다.
@@ -90,6 +105,11 @@ func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
 	if reason := untested.Items.Properties["reason"].Description; reason != coverageUntestedReasonDescription ||
 		!strings.Contains(reason, "Why these applicable kinds were not tested in this record") {
 		t.Fatalf("untested reason description %q", reason)
+	}
+	signals, ok := schema.Properties.Entries.Items.Properties["signals"]
+	if !ok || !slices.Equal(signals.Items.Required, []string{"kinds", "note"}) ||
+		signals.Items.Properties["note"].Description != coverageSignalNoteDescription {
+		t.Fatalf("signals schema: %s", raw)
 	}
 	// 해당 없음은 목표 문장(goalOtherTypesCoverage: "does not occur on the discovered surface, or that the approved methods
 	// cannot reach, needs no test")과 같은 두 경우다. 승인 범위가 막는 유형을 untested로 보내면 목표 문장과 어긋난다(#1268 리뷰).
@@ -176,5 +196,31 @@ func TestCoverageStoredUntestedInvalidShapeIgnored(t *testing.T) {
 	}}, 7, sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}))
 	if len(v.uncovered) != 1 || !slices.Equal(v.uncovered[0].missing, coverageKinds) {
 		t.Fatalf("invalid stored entry counted toward coverage: %+v", v.uncovered)
+	}
+}
+
+// 다른 유형만 덧붙인 뒤 기록에서 빠진 주입은 모델의 명시적 철회가 아니다.
+func TestCoverageOmittedInjectionDoesNotWithdrawPreviousTry(t *testing.T) {
+	first, _ := normalizeCoverageEntry(coverageEntry{AssetIDs: []int64{11}, Tried: slices.Clone(coverageKinds)})
+	later, _ := normalizeCoverageEntry(coverageEntry{AssetIDs: []int64{11}, Tried: []string{"stored_script"}})
+	if len(later.Untested) != 1 || later.Untested[0].Reason != coverageOmittedReason ||
+		!slices.Contains(later.Untested[0].Kinds, coverageInputKind) {
+		t.Fatalf("omitted injection not recorded: %+v", later)
+	}
+	records := []coverageRecord{
+		{Version: coverageRecordVersion, Entries: []coverageEntry{first}},
+		{Version: coverageRecordVersion, Entries: []coverageEntry{later}},
+	}
+	if got := coverageByEndpoint(records)[11]; got == nil || got.injectionUntestedLast {
+		t.Fatalf("omitted injection withdrew previous try: %+v", got)
+	}
+
+	explicit, _ := normalizeCoverageEntry(coverageEntry{
+		AssetIDs: []int64{11}, Tried: []string{"stored_script"},
+		Untested: []coverageNotApplicable{{Kinds: []string{coverageInputKind}, Reason: "deferred by model"}},
+	})
+	records[1].Entries[0] = explicit
+	if got := coverageByEndpoint(records)[11]; got == nil || !got.injectionUntestedLast {
+		t.Fatalf("explicit untested injection did not withdraw previous try: %+v", got)
 	}
 }
