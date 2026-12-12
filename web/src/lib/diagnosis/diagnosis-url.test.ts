@@ -310,6 +310,7 @@ describe("실행 결과 칸(docs/contracts/run-outcome-states.md §3.2)", () => 
     { outcome: "complete", intent_outcomes: counts({ done: 2, policy_limited: 1 }) },
     { outcome: "partial", closing_reason: "budget_limited", intent_outcomes: counts({ done: 1, incomplete: 2 }) },
     { outcome: "no_intents", closing_reason: "budget_limited", intent_outcomes: counts({}) },
+    { outcome: "partial", closing_reason: "target_unresponsive", intent_outcomes: counts({ done: 1, incomplete: 1 }) },
   ])("completed는 대조식에 맞는 결과를 받는다: %o", (result) => {
     expect(parseURLJob(envelope({ ...completed, ...result }), owner)).toMatchObject(result);
   });

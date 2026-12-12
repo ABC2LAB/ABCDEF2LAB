@@ -167,6 +167,7 @@
 | `invalid` | 차단 | 잘못된 요청 |
 | `budget_exhausted` | 차단 | 예산 소진 |
 | `attempt_limit` · `denial_limit` · `transient_limit` · `unknown_limit` | 차단 | 호출 상한 |
+| `target_unresponsive` | 차단 | 대상 무응답으로 송신 멈춤(보내지 않음, 실행 결과 계약 §3.7) |
 | `closed` | 차단 | 실행 닫힘 |
 | `expired` | 차단 | 승인 만료 |
 | `revoked` | 차단 | 승인 철회 |

@@ -135,6 +135,19 @@ func firstDiagnosisBudgetCause(task *Task, budget *FirstDiagnosisModelBudget) st
 	return model
 }
 
+// firstDiagnosisTargetUnresponsiveCause는 대상 무응답 마감의 실행 상한 원인(진단 로그 사유)이다. 마감 사유
+// target_unresponsive와 같은 값이다.
+const firstDiagnosisTargetUnresponsiveCause = diagnosis.ClosingTargetUnresponsive
+
+// firstDiagnosisClosingReason은 실행 상한으로 마감한 결과의 마감 사유다. 먼저 닿은 원인이 대상 무응답이면
+// target_unresponsive, 그 밖(예산·시간·Planner 라운드·도구 호출·모델 예산)은 budget_limited다.
+func firstDiagnosisClosingReason(cause string) string {
+	if cause == firstDiagnosisTargetUnresponsiveCause {
+		return diagnosis.ClosingTargetUnresponsive
+	}
+	return diagnosis.ClosingBudgetLimited
+}
+
 // firstDiagnosisGoalMet은 Planner가 목표 달성으로 작업을 끝냈는지 본다(prove_goal로 모든 목표 달성·goal_met, C26).
 // 그때 남은 open intent는 시작하지 않고 마감하므로 incomplete로 센다(계약 §2).
 func firstDiagnosisGoalMet(task *Task) bool {

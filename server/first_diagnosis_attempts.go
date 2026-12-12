@@ -40,7 +40,8 @@ func firstDiagnosisCallAttempts(execution *e2proxy.Execution) map[string][]e2pro
 func firstDiagnosisAttemptReason(reason e2proxy.Reason) bool {
 	switch reason {
 	case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.Unknown,
-		e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.Closed, e2proxy.DenialLimit, e2proxy.TransientLimit, e2proxy.UnknownLimit:
+		e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.Closed, e2proxy.DenialLimit, e2proxy.TransientLimit, e2proxy.UnknownLimit,
+		e2proxy.TargetUnresponsive:
 		return true
 	}
 	return false

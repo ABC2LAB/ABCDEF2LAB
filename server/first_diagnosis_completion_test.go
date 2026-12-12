@@ -50,6 +50,26 @@ func TestFirstDiagnosisClosedToolOutcome(t *testing.T) {
 			r.Call.Counts.Denied, r.Call.Counts.ForwardAttempted = 1, 1
 			r.Call.Reason = e2proxy.BudgetExhausted
 		}, true},
+		// 대상 무응답으로 E②가 멈춘 뒤의 거부(target_unresponsive)도 예산 소진처럼 그 요청을 보내지 않은 거부다. 거부 수가
+		// 있어야 마감하고, 결과 불명이 앞섰으면 결과 불명 분류로 마감한다(2026-12-10).
+		{"tool-failure-after-target-unresponsive", func(r *e2runner.TrustedResult) {
+			r.Classification, r.ExitCode = "tool_failure", 1
+			r.Call.Counts.Denied, r.Call.Counts.ForwardAttempted = 1, 1
+			r.Call.Reason = e2proxy.TargetUnresponsive
+		}, true},
+		{"policy-not-executed-target-unresponsive", func(r *e2runner.TrustedResult) {
+			r.Classification = "policy_not_executed"
+			r.Call.Counts.Denied = 1
+			r.Call.Reason = e2proxy.TargetUnresponsive
+		}, true},
+		{"result-unknown-then-target-unresponsive", func(r *e2runner.TrustedResult) {
+			r.Classification = "result_unknown"
+			r.Call.Counts.Unknown, r.Call.Counts.ForwardAttempted, r.Call.Counts.Denied = 1, 1, 1
+			r.Call.Reason = e2proxy.TargetUnresponsive
+		}, true},
+		{"target-unresponsive-without-denial", func(r *e2runner.TrustedResult) {
+			r.Call.Reason = e2proxy.TargetUnresponsive
+		}, false},
 		{"tool-failure-denial-reason-without-count", func(r *e2runner.TrustedResult) {
 			r.Classification, r.ExitCode = "tool_failure", 1
 			r.Call.Reason = e2proxy.PolicyDenied

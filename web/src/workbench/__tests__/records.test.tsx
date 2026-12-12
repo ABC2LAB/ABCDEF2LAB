@@ -344,6 +344,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     [0, undefined, "검사 안 함 · 정책상 검증 안 됨 2"],
     [0, "budget_limited", "검사 안 함 · 정책상 검증 안 됨 2 · 예산 상한에서 마감"],
     [1, "budget_limited", "점검 완료 · 정책상 검증 안 됨 2 · 예산 상한에서 마감"],
+    [1, "target_unresponsive", "점검 완료 · 정책상 검증 안 됨 2 · 대상 무응답으로 마감"],
   ] as const)("완료 회차의 검증 %d건과 마감 사유 %s를 함께 표시한다", (done, closing_reason, result) => {
     selectSaved({
       ...completed,

@@ -144,7 +144,7 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 	}
 	// 응답 전달·검사 상한(C16 결정안 3)은 선택 칸이다. 없으면 요청 본문 상한을 같이 쓴다. E③ 확정 단계 몫은 실행 정책에서만
 	// 받는다(둘 다 있거나 둘 다 없음, 몫은 실행 요청 상한의 1/4 이하).
-	limitOptional := []string{"max_response_body_bytes", "max_response_scan_bytes"}
+	limitOptional := []string{"max_response_body_bytes", "max_response_scan_bytes", "max_unanswered_calls"}
 	if run {
 		limitOptional = append(limitOptional, "e3_confirmation_requests", "e3_confirmation_timeout_ms")
 	}
@@ -213,7 +213,8 @@ func validateE2HTTPPolicyDocumentMode(raw []byte, prepared, run bool) (E2HTTPFil
 		Evaluation: policy.Evaluation, Rules: rules, ExcludedPaths: policy.excludedPaths(), Limits: e2proxy.Limits{MaxAttempts: policy.Limits.MaxAttempts, MaxCalls: policy.Limits.MaxCalls,
 			MaxConcurrent: policy.Limits.MaxConcurrent, MaxBodyBytes: policy.Limits.MaxBodyBytes, MaxResponseBodyBytes: policy.Limits.MaxResponseBodyBytes,
 			MaxResponseScanBytes: policy.Limits.MaxResponseScanBytes, RequestTimeout: requestTimeout, CallTimeout: callTimeout,
-			MaxDenials: policy.Limits.MaxDenials, MaxTransient: policy.Limits.MaxTransient, MaxUnknown: policy.Limits.MaxUnknown}}
+			MaxDenials: policy.Limits.MaxDenials, MaxTransient: policy.Limits.MaxTransient, MaxUnknown: policy.Limits.MaxUnknown,
+			MaxUnansweredCalls: policy.Limits.MaxUnansweredCalls}}
 	fingerprint, err := e2export.PolicyFingerprint(cfg, policy.MaxRequests, e2export.PolicyBehavior{
 		MaxWorkerTurns: policy.Runtime.MaxWorkerTurns, MaxToolCalls: policy.Runtime.MaxToolCalls, WorkerTimeout: workerTimeout,
 		MaxPlannerRounds: policy.Runtime.MaxPlannerRounds, MaxIntentRuns: policy.Runtime.MaxIntentRuns, DrainTimeout: drainTimeout,

@@ -108,6 +108,9 @@ export function urlOutcomeText(
   if (goalMet > 0) parts.push(`${goalStop} ${goalMet}`);
   if (job.closing_reason === "budget_limited")
     parts.push(compact ? "예산 상한에서 마감" : "예산 상한에서 마감 · 찾은 취약점은 보존");
+  // 대상이 응답을 멈춰 E②가 송신을 멈춘 마감이다. 취약점이 없다는 뜻이 아니다.
+  if (job.closing_reason === "target_unresponsive")
+    parts.push(compact ? "대상 무응답으로 마감" : "대상 무응답으로 마감 · 찾은 취약점은 보존");
   return parts.join(" · ");
 }
 

@@ -45,6 +45,9 @@ const (
 	TransientLimit Reason = "transient_limit"
 	UnknownLimit   Reason = "unknown_limit"
 	Invalid        Reason = "invalid"
+	// TargetUnresponsive는 대상이 응답을 멈췄다고 보고 새 송신을 멈춘 것이다(Limits.MaxUnansweredCalls,
+	// 2026-12-10 사용자 결정). 확정 단계 요청도 이 사유로 막는다.
+	TargetUnresponsive Reason = "target_unresponsive"
 )
 
 var (
@@ -177,6 +180,10 @@ type Limits struct {
 	MaxDenials   uint64
 	MaxTransient uint64
 	MaxUnknown   uint64
+	// MaxUnansweredCalls는 대상 무응답 판정 기준이다: 대상에 전달했는데 응답을 받지 못한 요청이, 사이에 받은 응답 하나 없이
+	// 서로 다른 call 이만큼에 걸쳐 이어지면 새 송신을 모두 멈춘다(TargetUnresponsive). 0이면 판정하지 않는다
+	// (이 칸이 생기기 전 정책). 2026-12-10 사용자 결정: 12/10 NodeGoat 3차에서 대상이 멈춘 뒤 45분 동안 요청 35건을 더 보냈다.
+	MaxUnansweredCalls uint64
 }
 
 // PendingSession은 미확인 로그인 세션을 실은 요청의 귀속을 나중에 다시 묻는 손잡이다(Config.PendingSentAccount). 자격 값 원문을
@@ -385,6 +392,9 @@ type ExecutionView struct {
 	ProgramCounts Counts `json:"program_counts"`
 	Reason        Reason `json:"reason"`
 	AuditComplete bool   `json:"audit_complete"`
+	// TargetUnresponsive는 대상 무응답으로 새 송신을 멈췄다는 표시다. 실행은 감사·확정 단계 마감을 위해 active로 남으므로
+	// State·Reason과 따로 싣는다. 감독자는 이 표시로 회차를 target_unresponsive로 마감한다.
+	TargetUnresponsive bool `json:"target_unresponsive,omitempty"`
 }
 type RuleView struct {
 	Ref          string   `json:"ref"`

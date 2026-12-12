@@ -39,7 +39,7 @@ ALLOWED, DENIED, POLICY_DENIED = "allowed", "denied", "policy_denied"
 E2_DECISIONS = frozenset({ALLOWED, DENIED, "unsupported"})
 E2_REASONS = frozenset({"complete", "unsupported", "policy_denied", "workflow_paused", "closed", "audit_failed", "expired", "revoked", "budget_exhausted",
                         "transport_failed", "unknown", "attempt_limit", "denial_limit", "transient_limit", "unknown_limit", "invalid",
-                        WITHHELD})
+                        WITHHELD, "target_unresponsive"})
 # Go e2proxy.Denial 닫힌 목록(e2proxy/denial.go). 시험이 Go 원문과 대조한다.
 E2_DENIAL_DETAILS = frozenset({
     "origin_out_of_scope", "path_out_of_scope", "method_out_of_scope", "excluded_path",

@@ -768,6 +768,9 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 	defer ticker.Stop()
 	var timeClosing, timeStopped bool
 	var drainUntil time.Time
+	// unresponsiveClosing·unresponsiveStopped·unresponsiveUntil은 대상 무응답 마감의 시작·유예 끝 취소·유예 끝 시각이다.
+	var unresponsiveClosing, unresponsiveStopped bool
+	var unresponsiveUntil time.Time
 	for {
 		if !registered && server.requestApprovals.userStopped(number) {
 			return firstDiagnosisFailure(context.Canceled)
@@ -797,7 +800,7 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 		}
 		if !registered && !timeCloseAt.IsZero() {
 			now := time.Now()
-			if !timeClosing && !now.Before(timeCloseAt) {
+			if !timeClosing && !unresponsiveClosing && !now.Before(timeCloseAt) {
 				// 시간 상한(계약 §3.4): 엔진의 원래 정리 순서를 켜서 새 계획·새 intent를 시작하지 않고, 실행 상한으로
 				// 표시해 진행 중 작업이 끝나면 budget_limited로 마감한다. 엔진 자체 기한의 정리는 이미 켜져 있으면 하지 않는다.
 				timeClosing, drainUntil = true, now.Add(timeDrain)
@@ -811,6 +814,24 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 				// E②는 여기서 닫지 않는다(AbortTimeBudgetDrain): 아래 마감에서 E③ 확정 단계 뒤에 닫는다.
 				server.engine.cancelExec(taskID, agent.AbortTimeBudgetDrain)
 			}
+		}
+		if !registered && !unresponsiveClosing && !timeClosing && server.engine.e2HTTP.TargetUnresponsive(taskID) {
+			// 대상 무응답(계약 §3.2, 2026-12-10 검토안): E②가 이미 새 송신을 멈췄다. 시간 상한과 같은 정리 순서로 새 계획·
+			// 새 intent를 멈추고, 진행 중 작업은 유예 안에 마무리(후보 제출)하게 둔 뒤 target_unresponsive로 마감한다. 이미
+			// 시간 상한 마감 중이면 그 마감(budget_limited)을 그대로 둔다. E②는 그때도 새 송신을 받지 않는다.
+			grace := timeDrain
+			if grace <= 0 {
+				grace = FirstDiagnosisTimeBudgetDrain
+			}
+			unresponsiveClosing, unresponsiveUntil = true, time.Now().Add(grace)
+			server.engine.markSettling(taskID)
+			task.markFirstDiagnosisBudgetLimited(firstDiagnosisTargetUnresponsiveCause)
+			_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "stage_started", TaskID: mustFirstDiagnosisTaskNumber(taskID), Stage: "drain", Status: "started", ReasonCode: firstDiagnosisTargetUnresponsiveCause})
+		}
+		if unresponsiveClosing && !unresponsiveStopped && !time.Now().Before(unresponsiveUntil) && server.engine.inflightCount(taskID) > 0 {
+			// 유예 안에 끝나지 않은 작업은 시간 상한처럼 멈춘다. E②는 여기서 닫지 않고 아래 마감에서 닫는다.
+			unresponsiveStopped = true
+			server.engine.cancelExec(taskID, agent.AbortTargetUnresponsiveDrain)
 		}
 		intentState := ""
 		if intentID > 0 {
@@ -949,8 +970,10 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 		return fail(reasonClosureIntentReadFailed)
 	}
 	budgetLimited := firstDiagnosisBudgetLimited(task, server.firstModelBudget)
+	closingReason := ""
 	if budgetLimited {
 		cause := firstDiagnosisBudgetCause(task, server.firstModelBudget)
+		closingReason = firstDiagnosisClosingReason(cause)
 		s.mu.Lock()
 		s.budgetCause = cause
 		s.mu.Unlock()
@@ -1003,7 +1026,7 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 			if ok, reason := programCallsOnly(); !ok {
 				return fail(reason)
 			}
-			return true, diagnosis.RunResult{Outcome: outcomes.Outcome(), IntentOutcomes: outcomes, ClosingReason: diagnosis.ClosingBudgetLimited}, nil
+			return true, diagnosis.RunResult{Outcome: outcomes.Outcome(), IntentOutcomes: outcomes, ClosingReason: closingReason}, nil
 		}
 		if firstDiagnosisWorkflowNotReady(flow.DeepReady(), flow.NoDeepRuns(), settled, server.engine.e2HTTP.lastPlanSucceeded(task.ID)) {
 			return failOutcome(reasonClosureWorkflowNotReady)
@@ -1015,10 +1038,7 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 		if ok, reason := programCallsOnly(); !ok {
 			return fail(reason)
 		}
-		result := diagnosis.RunResult{Outcome: diagnosis.OutcomeNoIntents}
-		if budgetLimited {
-			result.ClosingReason = diagnosis.ClosingBudgetLimited
-		}
+		result := diagnosis.RunResult{Outcome: diagnosis.OutcomeNoIntents, ClosingReason: closingReason}
 		return true, result, nil
 	}
 	execution, ok := server.engine.e2HTTP.Execution(task.ID)
@@ -1163,10 +1183,7 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 	if matched != outcomes.PolicyLimited {
 		return fail(reasonClosurePolicyLimitedUnmatched)
 	}
-	result := diagnosis.RunResult{Outcome: outcomes.Outcome(), IntentOutcomes: outcomes}
-	if budgetLimited {
-		result.ClosingReason = diagnosis.ClosingBudgetLimited
-	}
+	result := diagnosis.RunResult{Outcome: outcomes.Outcome(), IntentOutcomes: outcomes, ClosingReason: closingReason}
 	return true, result, nil
 }
 
@@ -1183,7 +1200,7 @@ func firstDiagnosisClosedToolOutcome(result e2runner.TrustedResult) bool {
 	if result.Classification == "result_unknown" {
 		// 최종 호출의 결과 불명 분류는 결과 불명 송신 수로만 생긴다. 사유는 마지막 요청의 것이다.
 		switch result.Call.Reason {
-		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.Unknown, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit:
+		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.Unknown, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.TargetUnresponsive:
 			return c.Unknown > 0
 		}
 		return false
@@ -1195,7 +1212,7 @@ func firstDiagnosisClosedToolOutcome(result e2runner.TrustedResult) bool {
 		// 호스트가 명령을 멈췄다(Planner의 kill_work 등). bash가 끝나기 전에 끊겼지만 프로세스·프록시 드레인과 감사는
 		// 위·호출자가 확인한다. 결과 불명 송신은 없으므로 그 intent의 미완료다(C27).
 		switch result.Call.Reason {
-		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit:
+		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.TargetUnresponsive:
 			return !result.ProcessBashExited
 		}
 		return false
@@ -1205,7 +1222,7 @@ func firstDiagnosisClosedToolOutcome(result e2runner.TrustedResult) bool {
 		// 드레인과 감사는 위·호출자가 확인하므로 그 intent의 미완료다. 프록시 장애(proxy_unavailable)는 집행 장애라
 		// 그대로 마감 실패다.
 		switch result.Call.Reason {
-		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit:
+		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.TargetUnresponsive:
 			return true
 		}
 		return false
@@ -1220,14 +1237,14 @@ func firstDiagnosisClosedToolOutcome(result e2runner.TrustedResult) bool {
 		// 대상 연결을 맺지 못한 송신 실패만 받는다. 송신 실패 수가 없는 transient_failure(프록시 장애·명령 시간 초과)는
 		// 신뢰 결과에서 원인을 나눌 수 없어 마감 실패로 둔다.
 		switch result.Call.Reason {
-		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit:
+		case e2proxy.Complete, e2proxy.Withheld, e2proxy.PolicyDenied, e2proxy.Unsupported, e2proxy.TransportFailed, e2proxy.BudgetExhausted, e2proxy.AttemptLimit, e2proxy.TargetUnresponsive:
 			return c.Transient > 0
 		}
 		return false
 	}
-	// 예산 소진·송신 시도 상한은 그 요청만 보내지 않은 거부다(C01 뒤 실행을 멈추지 않음). 마지막 요청의 사유가 이것이면
-	// 거부 수가 있어야 하고, 아래 정책 제한 분류로만 받는다.
-	requestLimit := result.Call.Reason == e2proxy.BudgetExhausted || result.Call.Reason == e2proxy.AttemptLimit
+	// 예산 소진·송신 시도 상한·대상 무응답 멈춤은 그 요청을 보내지 않은 거부다(C01 뒤 실행을 멈추지 않음). 마지막 요청의
+	// 사유가 이것이면 거부 수가 있어야 하고, 아래 정책 제한 분류로만 받는다.
+	requestLimit := result.Call.Reason == e2proxy.BudgetExhausted || result.Call.Reason == e2proxy.AttemptLimit || result.Call.Reason == e2proxy.TargetUnresponsive
 	// 보류(withheld)는 대상이 답한 응답이고 표현만 주지 않은 것이라 완료와 같이 본다(C16).
 	answered := result.Call.Reason == e2proxy.Complete || result.Call.Reason == e2proxy.Withheld
 	if requestLimit && c.Denied == 0 || !requestLimit && !answered && result.Call.Reason != e2proxy.PolicyDenied && result.Call.Reason != e2proxy.Unsupported {

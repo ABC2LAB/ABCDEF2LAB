@@ -152,7 +152,8 @@ export type URLDiagnosisJob = {
   model_usage?: URLDiagnosisUsage;
   /** 실행 결과(docs/contracts/run-outcome-states.md §3.2). completed에만 있다. 실행 마감은 취약점 없음이 아니다. */
   outcome?: "complete" | "partial" | "no_intents";
-  closing_reason?: "budget_limited";
+  /** 마감 사유. target_unresponsive는 대상이 응답을 멈춰 E②가 송신을 멈춘 마감이다(취약점 없음 아님, 2026-12-10). */
+  closing_reason?: URLClosingReason;
   /** intent 결과 개수. completed·cancelled에만 있다. */
   intent_outcomes?: URLIntentOutcomes;
   /** 진단 로그(운영 기록) 일부가 남지 않았다는 경고. completed에만 있고 reason_code와 따로다. */
@@ -697,7 +698,7 @@ export function parseURLJob(raw: unknown, owner: string): URLDiagnosisJob {
     ...(d.task_id ? { task_id: String(d.task_id) } : {}),
     ...(d.model_usage === undefined ? {} : { model_usage: usage(d.model_usage) }),
     ...(d.outcome === undefined ? {} : { outcome: d.outcome as URLDiagnosisJob["outcome"] }),
-    ...(d.closing_reason === undefined ? {} : { closing_reason: "budget_limited" as const }),
+    ...(d.closing_reason === undefined ? {} : { closing_reason: d.closing_reason as URLClosingReason }),
     ...(outcomes ? { intent_outcomes: outcomes } : {}),
     ...(d.diagnostic_log_incomplete === true ? { diagnostic_log_incomplete: true as const } : {}),
     ...(auth ? { account_auth: auth } : {}),
@@ -773,6 +774,9 @@ export function runOutcome(c: URLIntentOutcomes): "complete" | "partial" | "no_i
   if (c.done + c.policy_limited + (c.goal_met ?? 0) > 0) return "complete";
   return "no_intents";
 }
+/** 실행 결과 마감 사유(docs/contracts/run-outcome-states.md §3.2). 이 밖의 값은 회차 응답 거부다. */
+export const URL_CLOSING_REASONS = ["budget_limited", "target_unresponsive"] as const;
+export type URLClosingReason = (typeof URL_CLOSING_REASONS)[number];
 function validRunResult(
   state: string,
   outcome: unknown,
@@ -786,7 +790,7 @@ function validRunResult(
   }
   if (state !== "completed" || !counts || !["complete", "partial", "no_intents"].includes(String(outcome)))
     return false;
-  if (closing !== undefined && closing !== "budget_limited") return false;
+  if (closing !== undefined && !URL_CLOSING_REASONS.includes(closing as URLClosingReason)) return false;
   return runOutcome(counts) === outcome;
 }
 export async function readURLCatalog(): Promise<URLDiagnosisCatalog> {

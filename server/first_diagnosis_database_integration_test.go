@@ -193,7 +193,7 @@ func TestFirstDiagnosisRuntimeDatabaseOwnedPostgres(t *testing.T) {
 		manager, err := NewFirstDiagnosisManager(ctx, t.TempDir(), taskPool)
 		if err != nil {
 			taskPool.Close()
-			t.Fatal("실제 runtime pool로 무DDL Manager 조립 실패")
+			t.Fatal("실제 runtime pool로 무DDL Manager 조립 실패", err)
 		}
 		defer manager.Close()
 		if _, err := manager.interceptor.CheckToolEnabled("Bash"); err != nil {
@@ -545,6 +545,22 @@ func TestFirstDiagnosisRuntimeDatabaseOwnedPostgres(t *testing.T) {
 			}
 			firstDiagnosisSupervisorEngineRun(t, manager, installer, timed, "time-budget")
 		})
+		for _, mode := range []string{"target-unresponsive", "target-unresponsive-drain", "target-unresponsive-time-overlap"} {
+			t.Run("actual-engine-"+mode+"-stops-and-closes", func(t *testing.T) {
+				owned, err := manager.CreateTask("Owned unresponsive target fixture", "Close when the owned target stops responding", nil, 60, 60)
+				if err != nil || owned == nil {
+					t.Fatal("대상 무응답 task 생성 실패")
+				}
+				if _, err := runtimePool.ExecContext(ctx, "UPDATE tasks SET paused=true WHERE id=$1", owned.ID); err != nil {
+					t.Fatal("대상 무응답 task 준비 상태 저장 실패", err)
+				}
+				owned.updateLifecycle(func(state *taskLifecycleState) { state.Paused = true })
+				if id, err := owned.Store.AddIntent(map[string]any{"summary": "Read the owned unresponsive fixture"}, 1, nil, "system"); err != nil || id <= 0 {
+					t.Fatal("대상 무응답 intent 생성 실패")
+				}
+				firstDiagnosisSupervisorEngineRun(t, manager, installer, owned, mode)
+			})
+		}
 		for _, mode := range []string{"request-budget", "request-budget-overflow"} {
 			t.Run("actual-engine-"+mode+"-is-budget-limited", func(t *testing.T) {
 				spent, err := manager.CreateTask("Owned request budget fixture", "Close when the approved request budget is spent", nil, 60, 60)

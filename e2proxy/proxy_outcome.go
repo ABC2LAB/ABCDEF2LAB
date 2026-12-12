@@ -56,6 +56,8 @@ var proxyOutcomeHints = map[Reason]string{
 	TransportFailed: "E2 could not open a connection to the target.",
 	Unknown:         "The target may have received the request, but E2 could not confirm a complete response (for example the connection broke before the response ended).",
 	Invalid:         "E2 could not process the request.",
+	TargetUnresponsive: "The target stopped responding to several separate requests in a row, so E2 sends no more requests in this run." +
+		" Do not retry; the run is closing.",
 	Withheld: "The target answered (see status_code in the trusted observation), but E2 withheld the response because it carried credential headers," +
 		" reflected a protected value, used a compressed encoding or was a partial (206) response over the size limit. The request was delivered; do not resend it only to see the response." +
 		" Other responses over the size limit are delivered truncated (trusted observation response_truncated).",
