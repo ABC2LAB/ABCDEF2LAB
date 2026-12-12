@@ -60,6 +60,8 @@ func coverageGoalLogClass(vulnClass string) string {
 
 const coverageToolName = "record_coverage"
 
+const coverageAbsentRoutesNote = "%d endpoint assets answered only 404/410 to this run's test-account requests (absent routes) and are not counted; a non-404 response makes them count again."
+
 // coverageKinds는 그 밖 유형 목표 문장(goalOtherTypesCoverage)과 세션·설정 목표 문장(goalSessionConfigCoverage)의 표면 종류별 시험
 // 목록과 같은 순서의 고정 유형이다. 대상과 무관하다. 뒤 넷(작업 73 A4)은 표준 점검 범주(OWASP WSTG 세션 관리·설정·정보 노출)
 // 가운데 앞 아홉이 다루지 않던 것이다. 3회차까지 이 범주는 장부에 칸이 없어 시도·기록 자체가 없었다.
@@ -236,7 +238,7 @@ var coverageUntestedReasonDescription = fmt.Sprintf("Why these applicable kinds 
 
 // newCoverageTool은 진단 Worker·Planner의 record_coverage다. intentID가 0보다 크면(Worker) 그 의도에서 나온 fact로 잇는다.
 // sent는 이 회차 E② 전송 요청이다. 받은 tried가 목표에 세어지지 않을 때 바로 알리는 데만 쓴다(nil이면 알리지 않음).
-func newCoverageTool(store coverageStore, taskID, intentID int64, origin string, sent E2HTTPSentRequests) actool.CoreTool {
+func newCoverageTool(store coverageStore, taskID, intentID int64, origin string, sent E2HTTPSentRequests, scope ...coverageToolScope) actool.CoreTool {
 	if store == nil || taskID <= 0 || origin == "" {
 		return nil
 	}
@@ -337,32 +339,52 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 		remaining := -1
 		records, recordsTruncated, recordsErr := readCoverageRecords(store)
 		recordsOK := recordsErr == nil && !recordsTruncated
-		if recordsOK {
-			remaining = len(uncoveredEndpoints(endpoints, records))
-		}
 		note := ""
 		if shortened > 0 {
 			note = fmt.Sprintf("; %d not_applicable or untested reasons were longer than %d bytes and were cut at that limit", shortened, coverageMaxReasonBytes)
 		}
-		if coverageProvenanceOn() && sent != nil {
-			if requests, ok := sent(); ok {
-				checked := records
-				if !recordsOK {
-					checked = []coverageRecord{{Version: coverageRecordVersion, IntentID: max(intentID, 0), Entries: entries}}
-				}
-				filtered, drops := coverageWithProvenance(checked, endpoints, requests)
-				if recordsOK {
-					remaining = len(uncoveredEndpoints(endpoints, filtered))
-				}
-				note += coverageProvenanceWriteNote(intentID, drops)
+		counted := endpoints
+		var requests []E2HTTPSentRequest
+		var sentOK bool
+		if sent != nil {
+			requests, sentOK = sent()
+		}
+		if sentOK {
+			if len(scope) > 0 {
+				counted, _ = coverageWithoutExcluded(counted, scope[0].excluded)
+				counted, _, _ = coverageWithoutUnapprovedMethods(counted, scope[0].methods)
 			}
+			var absent []db.EndpointAsset
+			counted, absent = coverageWithoutAbsentRoutes(counted, requests)
+			if len(absent) > 0 {
+				note += "; " + fmt.Sprintf(coverageAbsentRoutesNote, len(absent))
+			}
+		}
+		if recordsOK {
+			remaining = len(uncoveredEndpoints(counted, records))
+		}
+		if coverageProvenanceOn() && sentOK {
+			checked := records
+			if !recordsOK {
+				checked = []coverageRecord{{Version: coverageRecordVersion, IntentID: max(intentID, 0), Entries: entries}}
+			}
+			filtered, drops := coverageWithProvenance(checked, counted, requests)
+			if recordsOK {
+				remaining = len(uncoveredEndpoints(counted, filtered))
+			}
+			note += coverageProvenanceWriteNote(intentID, drops)
 		}
 		if remaining < 0 {
 			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)%s", len(anchors), id, note)), nil
 		}
 		return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d); %d of %d endpoint assets of this task still lack a complete coverage record%s",
-			len(anchors), id, remaining, len(endpoints), note)), nil
+			len(anchors), id, remaining, len(counted), note)), nil
 	})
+}
+
+type coverageToolScope struct {
+	excluded E2HTTPExcludedPaths
+	methods  E2HTTPModelMethods
 }
 
 // checkCoverageEntry는 항목 하나가 유형 목록을 빠짐없이 한 번씩(tried·not_applicable·untested 가운데 한 곳) 적었는지, 자산이 작업
@@ -729,21 +751,29 @@ func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRe
 	}
 	endpoints, policyExcluded := coverageWithoutExcluded(endpoints, excluded)
 	endpoints, methodExcluded, allowedMethods := coverageWithoutUnapprovedMethods(endpoints, methods)
+	var absent []db.EndpointAsset
+	if sentOK {
+		endpoints, absent = coverageWithoutAbsentRoutes(endpoints, requests)
+	}
 	if len(endpoints) == 0 {
 		// 제외 경로 자산을 뺀 뒤에도 같은 규칙이다. 남은 자산은 0인데 다른 진단 요청이 있으면 시험한 표면을 기록할 수 없으므로
 		// 거절한다(최민준 #1240 조건 2). 요청을 읽지 못하면 0인지 알 수 없어 거절한다.
 		if !sentOK {
 			return coverageUnavailable("requests_unreadable", recordCount, nil, prefix+"this run's E2 request records could not be read, so it cannot be confirmed that nothing was tested.")
 		}
-		if len(requests) == 0 {
+		unregistered := coverageRequestsWithoutAssets(requests, absent)
+		if len(unregistered) == 0 {
 			return coverageVerdict{}
 		}
-		v := unregisteredRequestsVerdict(prefix, requests, recordCount)
+		v := unregisteredRequestsVerdict(prefix, unregistered, recordCount)
 		if policyExcluded > 0 {
 			v.refusal += fmt.Sprintf(" Operator-excluded endpoint assets not counted: %d.", policyExcluded)
 		}
 		if methodExcluded > 0 {
 			v.refusal += fmt.Sprintf(" Endpoint assets with a method E2 does not allow (allowed: %s) not counted: %d.", strings.Join(allowedMethods, ", "), methodExcluded)
+		}
+		if len(absent) > 0 {
+			v.refusal += " " + fmt.Sprintf(coverageAbsentRoutesNote, len(absent))
 		}
 		return v
 	}
@@ -840,9 +870,130 @@ func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRe
 	if methodExcluded > 0 {
 		fmt.Fprintf(&b, "Endpoint assets with a method E2 does not allow in this run (allowed: %s) not counted: %d; they need no coverage record. ", strings.Join(allowedMethods, ", "), methodExcluded)
 	}
+	if len(absent) > 0 {
+		fmt.Fprintf(&b, coverageAbsentRoutesNote+" ", len(absent))
+	}
 	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
 	// 미결 기록에는 형식 거절만 받은 표면도 '닿은 요청 없는 시도함 표면'으로 함께 남긴다(사람용 목록, 거절 글은 둘을 나눠 알림).
 	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: append(unsent, rejected...), floors: floors}
+}
+
+// coverageWithoutAbsentRoutes는 시험 계정에 귀속된 요청을 포함해 맞는 요청 모두가 404·410인
+// 구체 경로만 분모에서 뺀다. 상태를 모르는 요청이나 객체 ID·틀 경로는 보수적으로 남긴다.
+func coverageWithoutAbsentRoutes(endpoints []db.EndpointAsset, requests []E2HTTPSentRequest) ([]db.EndpointAsset, []db.EndpointAsset) {
+	if len(requests) == 0 {
+		return endpoints, nil
+	}
+	// ID·틀 경로를 아래에서 제외하므로 후보의 경로 맞춤은 정확한 경로 문자열에 한정된다.
+	byPath := make(map[string][]E2HTTPSentRequest)
+	for _, request := range requests {
+		byPath[request.Path] = append(byPath[request.Path], request)
+	}
+	kept := make([]db.EndpointAsset, 0, len(endpoints))
+	var absent []db.EndpointAsset
+	for _, ep := range endpoints {
+		path, ok := endpointMatchPath(ep)
+		if !ok {
+			kept = append(kept, ep)
+			continue
+		}
+		concrete := true
+		for _, segment := range strings.Split(path, "/") {
+			if coverageIDSegment(segment) || coverageTemplateSegment(segment) {
+				concrete = false
+				break
+			}
+		}
+		if !concrete {
+			kept = append(kept, ep)
+			continue
+		}
+		matched, account, absentOnly := false, false, true
+		for _, request := range byPath[path] {
+			if !endpointSentMatches(ep, path, request) {
+				continue
+			}
+			matched = true
+			account = account || request.Account != ""
+			if request.Status != 404 && request.Status != 410 {
+				absentOnly = false
+				break
+			}
+		}
+		if matched && account && absentOnly {
+			absent = append(absent, ep)
+		} else {
+			kept = append(kept, ep)
+		}
+	}
+	return kept, absent
+}
+
+// 분모에서 뺀 경로에 보낸 404·410 요청은 등록되지 않은 표면 요청으로 다시 세지 않는다.
+func coverageRequestsWithoutAssets(requests []E2HTTPSentRequest, absent []db.EndpointAsset) []E2HTTPSentRequest {
+	if len(absent) == 0 {
+		return requests
+	}
+	byPath := make(map[string][]db.EndpointAsset, len(absent))
+	for _, ep := range absent {
+		if path, ok := endpointMatchPath(ep); ok {
+			byPath[path] = append(byPath[path], ep)
+		}
+	}
+	var kept []E2HTTPSentRequest
+	for _, request := range requests {
+		found := false
+		for _, ep := range byPath[request.Path] {
+			path, ok := endpointMatchPath(ep)
+			if ok && endpointSentMatches(ep, path, request) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			kept = append(kept, request)
+		}
+	}
+	return kept
+}
+
+// 진단 Planner의 참고용 자산 커버리지와 미기록 목록도 목표와 같은 회차 분모를 쓴다.
+// 전송 기록이나 자산 목록이 불완전하면 제외를 추측하지 않는다.
+func coverageRunExcludedIDs(ctx context.Context, as *db.AssetStore, taskID int64) ([]int64, int, error) {
+	read := E2HTTPSentRequestsFrom(ctx)
+	if !isE2HTTPPlanning(ctx) || as == nil || read == nil {
+		return nil, 0, nil
+	}
+	requests, ok := read()
+	if !ok {
+		return nil, 0, errors.New("sent_requests_unreadable")
+	}
+	endpoints, truncated, err := as.TaskEndpointAssets(taskID, coverageMaxEndpoints)
+	if err != nil {
+		return nil, 0, err
+	}
+	if truncated {
+		return nil, 0, errors.New("endpoint_assets_over_limit")
+	}
+	excluded, absent := coverageExcludedIDs(endpoints, requests, E2HTTPExcludedPathsFrom(ctx), E2HTTPModelMethodsFrom(ctx))
+	return excluded, absent, nil
+}
+
+func coverageExcludedIDs(endpoints []db.EndpointAsset, requests []E2HTTPSentRequest, paths E2HTTPExcludedPaths, methods E2HTTPModelMethods) ([]int64, int) {
+	counted, _ := coverageWithoutExcluded(endpoints, paths)
+	counted, _, _ = coverageWithoutUnapprovedMethods(counted, methods)
+	counted, absent := coverageWithoutAbsentRoutes(counted, requests)
+	keep := make(map[int64]bool, len(counted))
+	for _, ep := range counted {
+		keep[ep.ID] = true
+	}
+	var excluded []int64
+	for _, ep := range endpoints {
+		if !keep[ep.ID] {
+			excluded = append(excluded, ep.ID)
+		}
+	}
+	return excluded, len(absent)
 }
 
 // coverageWithoutUnapprovedMethods는 승인 메서드 밖 메서드의 endpoint 자산을 빼고, 뺀 수와 승인 메서드 목록을 준다. 목록을

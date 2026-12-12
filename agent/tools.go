@@ -601,13 +601,24 @@ func (t *ToolSet) graphOverviewData(ctx context.Context) map[string]any {
 		{
 			m := map[string]any{}
 			if !t.coverageDisabled {
-				if cov, err := t.as.TaskCoverageWithSources(t.taskID); err != nil {
+				excluded, absent, scopeErr := coverageRunExcludedIDs(ctx, t.as, t.taskID)
+				var cov *db.Coverage
+				var err error
+				if scopeErr == nil {
+					cov, err = t.as.TaskCoverageWithSourcesExcluding(t.taskID, excluded)
+				} else {
+					err = scopeErr
+				}
+				if err != nil {
 					gaps.miss("자산 커버리지", err, "coverage.denominator", "coverage.tested", "coverage.by_type", "coverage.pct", "coverage.status", "coverage.note")
 				} else {
 					m["denominator"] = cov.Denominator
 					m["tested"] = cov.Tested
 					m["by_type"] = cov.ByType
 					m["note"] = "coverage is asset test coverage (including endpoints and other related assets), a rough estimate for reference only: it includes the scope and fact anchors of the current task and directly linked tasks; linked scope is read-only. Container-type assets and large enumerations push it low, so don't conclude from it that testing is finished. Use add_task_scope to extend this task's scope and list_untested_assets to see untested assets [usually don't call list_untested_assets; just advance according to the task]."
+					if absent > 0 {
+						m["note"] = m["note"].(string) + " " + fmt.Sprintf(coverageAbsentRoutesNote, absent)
+					}
 					if cov.Denominator == 0 {
 						m["pct"] = nil
 						m["status"] = "scope not anchored"
