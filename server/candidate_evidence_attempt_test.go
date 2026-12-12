@@ -133,8 +133,8 @@ func TestCandidateAnonymousClaimOriginalForPolicyPostgres(t *testing.T) {
 // 12/7 체인(d15dae17) VAmPI 책 BOLA 후보 45·19의 호출 모양(합성)을 실제 저장소·회차 마감·원본 관찰 읽기로 돌린다. 요청이 여러 건인
 // 호출은 회차 마감이 저장하지 않아 후속 검토가 observation_unavailable이었다(#1064 새 흐름에서 생긴 구멍). 이제 객체 수준 후보는
 // E② 짝 기록의 B 쪽 요청이 원본 관찰로 저장된다. 짝이 없으면 주장 자원과 같은 귀속 2xx 요청이 저장된다(2026-12-09, 소유는
-// 후속 검토가 확인). 주장이 없거나, 같은 시도를 고른 객체 수준 후보가 둘이거나, 그 밖 유형이면 지금처럼 없다. 기능 수준 후보는 주장과
-// 같은 귀속 2xx 요청이 원본이다(12/9 체인 crAPI 후보 97 모양, 역할 정책은 후속 검토가 확인).
+// 후속 검토가 확인). 주장이 없거나 그 밖 유형이면 원본이 없다. 같은 주장의 객체 수준 후보 둘은 첫 후보만 원본을 받는다.
+// 기능 수준 후보는 주장과 같은 귀속 2xx 요청이 원본이다(12/9 체인 crAPI 후보 97 모양, 역할 정책은 후속 검토가 확인).
 func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 	s, finding, _ := trafficEvidenceServer(t)
 	stored, err := s.m.pg.GetFinding(finding.FindingID)
@@ -173,7 +173,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		{Sequence: 44, AttemptRef: "attempt-44", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: bookURL},
 		{Sequence: 45, AttemptRef: "attempt-45", Method: "GET", StatusCode: 401, RequestURLDigest: bookURL},
 	})
-	// 같은 호출을 근거로 낸 객체 수준 후보가 둘이면 어느 후보의 근거인지 정할 수 없어 저장하지 않는다(#1155 이동찬 P1).
+	// 같은 호출에서 같은 주장을 낸 객체 수준 후보가 둘이면 가장 작은 ID에만 원본을 저장한다.
 	sharedFirstID, sharedCall := storeMultiRequestCandidate(t, s, taskID, 0, "call-book-shared", "IDOR/BOLA (Broken Object Level Authorization)", sharedPath, paths, []e2proxy.HTTPObservation{
 		{Sequence: 80, AttemptRef: "attempt-80", Method: "GET", StatusCode: 200, RequestAccountRef: accountA, RequestURLDigest: sharedURL},
 		{Sequence: 81, AttemptRef: "attempt-81", Method: "GET", StatusCode: 200, RequestAccountRef: accountB, RequestURLDigest: sharedURL, URLValueAccountRefs: []string{accountA}},
@@ -305,10 +305,11 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		o.EvidenceCandidateID != sharedFunctionID || o.Source.CallRef != "call-book-45" {
 		t.Fatalf("객체 후보와 같은 호출의 기능 후보가 자기 관찰을 받지 못함: %+v", o)
 	}
-	for _, id := range []int64{sharedFirstID, sharedSecondID} {
-		if o := original(id); o != nil {
-			t.Fatalf("객체 수준 후보가 둘인 호출의 후보 %d에 원본 관찰이 생김: %+v", id, o)
-		}
+	if o := original(sharedFirstID); o == nil || o.Source.Observation.AttemptRef != "attempt-81" || o.EvidencePick != candidateverify.EvidencePickPair || o.EvidenceCandidateID != sharedFirstID {
+		t.Fatalf("같은 주장 첫 후보의 원본 관찰이 B 조회가 아님: %+v", o)
+	}
+	if o := original(sharedSecondID); o != nil {
+		t.Fatalf("같은 주장 두 번째 후보에 원본 관찰이 생김: %+v", o)
 	}
 	if o := original(wrongResourceID); o == nil || o.Source.Observation.AttemptRef != "attempt-92" || o.EvidencePick != candidateverify.EvidencePickClaim ||
 		o.EvidenceCandidateID != wrongResourceID {
@@ -332,8 +333,8 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		t.Fatalf("주장 기능 요청이 성공하지 않은 기능 수준 후보에 원본 관찰이 생김: %+v", o)
 	}
 	var count int
-	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 5 {
-		t.Fatalf("저장 관찰 수=%d err=%v, 기대 5(짝으로 고른 B 조회, 같은 호출 기능 후보의 A 조회, 주장 요청 둘, 기능 수준 주장 요청)", count, err)
+	if err := s.m.pg.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM diagnostic_candidate_observations_v2 WHERE task_id=$1`, taskID).Scan(&count); err != nil || count != 6 {
+		t.Fatalf("저장 관찰 수=%d err=%v, 기대 6(짝으로 고른 B 조회 둘, 같은 호출 기능 후보의 A 조회, 주장 요청 둘, 기능 수준 주장 요청)", count, err)
 	}
 	// 기록 손상: '다른 계정 참조 없음' 칸은 정한 값 하나로, 근거를 기다리는 후보 행에만 붙는다. 어긋나면 회차 기록을 믿지 않는다.
 	var saved []byte
@@ -423,7 +424,7 @@ func TestCandidateEvidenceAttemptStoredAtRunClosePostgres(t *testing.T) {
 		id   int64
 		want string
 	}{
-		"two object candidates (first)":  {sharedFirstID, candidateverify.PreparationGapCallShared},
+		"two object candidates (first)":  {sharedFirstID, ""},
 		"two object candidates (second)": {sharedSecondID, candidateverify.PreparationGapCallShared},
 		"function beside picked object":  {sharedFunctionID, ""},
 		"object claim server error":      {objectFailedID, candidateverify.PreparationGapResponseFailed},

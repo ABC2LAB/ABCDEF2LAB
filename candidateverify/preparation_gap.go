@@ -12,9 +12,8 @@ import (
 // 작업 73 A3). 3회차 체인에서 기능 수준 후보 6개 중 5개가 까닭 없이 '관찰 없음'으로만 보였다. 운영자가 다음에 무엇을 할지
 // (후보를 나눠 다시 낼지, 계정 세션을 확인할지, 대상 상태를 볼지) 알 수 있게 가른다.
 const (
-	// PreparationGapCallShared는 같은 호출의 다른 접근통제 후보가 같은 요청을 근거로 골라, 한 관찰을 두 후보의 원본으로 줄 수
-	// 없어 결속하지 못했다는 뜻이다(EvidencePicks.Shared, 작업 73 D5: 저장 관찰은 후보당 하나라 다른 요청을 고른 후보끼리는 서로
-	// 막지 않는다).
+	// PreparationGapCallShared는 같은 호출의 다른 접근통제 후보가 같은 요청을 근거로 골라 결속하지 못했다는 뜻이다. 같은
+	// 주장이면 가장 작은 ID 이외의 후보, 주장이 다르면 모든 후보에 붙는다(EvidencePicks.Shared). 한 관찰은 한 후보에게만 간다.
 	PreparationGapCallShared = "call_shared"
 	// PreparationGapClaimAbsent는 주장한 메서드·경로와 같은 요청이 그 호출에 없다는 뜻이다.
 	PreparationGapClaimAbsent = "claim_absent"

@@ -135,12 +135,12 @@ func crossAccountEligible(o e2proxy.HTTPObservation) bool {
 }
 
 // EvidencePicks는 SelectedEvidenceAttempts의 결과다. 요청이 여러 건인 호출에서 후보마다 근거 시도를 하나씩 고르고(작업 73 D5: 저장
-// 관찰은 호출당 하나가 아니라 후보당 하나), 같은 호출 안에서 두 후보가 같은 시도로 모이면 그 후보들은 어느 쪽에도 결속하지 않는다.
+// 관찰은 호출당 하나가 아니라 후보당 하나), 같은 호출 안에서 같은 시도로 모인 후보의 주장이 모두 같으면 가장 작은 ID에만 결속한다.
 type EvidencePicks struct {
 	// ByCall은 호출 → 그 호출에서 고른 근거 시도들이다(후보 ID 순, 시도는 서로 다름).
 	ByCall map[string][]EvidencePick
-	// Shared는 따로 고른 근거 시도가 같은 호출의 다른 후보와 같아 결속하지 못한 후보다(PreparationGapCallShared). 한 관찰을 두
-	// 후보의 원본으로 주지 않는다(#1155 이동찬 P1).
+	// Shared는 같은 시도를 고른 후보 중 결속하지 못한 후보다(PreparationGapCallShared). 주장이 같으면 가장 작은 ID를 뺀
+	// 후보들이고, 주장이 다르면 모두다. 한 관찰을 두 후보의 원본으로 주지 않는다(#1155 이동찬 P1).
 	Shared map[int64]bool
 }
 
@@ -155,8 +155,8 @@ func (p EvidencePicks) For(c db.DiagnosticCandidate) (EvidencePick, bool) {
 }
 
 // SelectedEvidenceAttempts는 요청이 여러 건인 호출에서 접근통제 후보마다 저장할 근거 시도를 정한다. 후보마다 아래 규칙을 따로
-// 적용하고(같은 호출의 다른 후보와 상관없이), 같은 호출에서 두 후보 이상이 같은 시도를 고르면 그 후보들은 고르지 않은 것으로 하고
-// Shared에 넣는다.
+// 적용하고(같은 호출의 다른 후보와 상관없이), 같은 호출에서 두 후보 이상이 같은 시도를 고르면 접근 수준·주장 메서드·경로·
+// 지목 시도까지 모두 같을 때만 가장 작은 후보 ID에 결속한다. 나머지는 Shared에 넣고, 주장이 다르면 모두 Shared에 넣는다.
 //   - 접근통제 후보(객체 수준 objectLevel, 기능 수준 functionLevel)만 고른다. 고른 요청은 늘 후보가 적은 주장 자원
 //     (ClaimedMethod·ClaimedPath)과 메서드·경로가 글자 그대로 같은 요청이다(#1155 이동찬 P1: 한 호출에 자원 X·Y가 있고 짝은
 //     X에만 있는데 후보는 Y를 말하는 경우 X의 관찰이 붙음). 경로는 observationPath(질의가 붙은 요청은 질의를 뺀 비교용 경로, 이슈
@@ -194,7 +194,14 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 		}
 		results[call.Call.CallRef] = call
 	}
+	type claim struct {
+		object     bool
+		method     string
+		path       string
+		attemptRef string
+	}
 	byCall, seenCandidates := map[string][]EvidencePick{}, map[int64]bool{}
+	claims := map[int64]claim{}
 	for _, c := range candidates {
 		ref := c.CallRef
 		// 후보 ID가 없는 후보는 결속할 수 없다: 저장 쪽(selectedObservations)이 후보 없는 고르기를 버린다. 같은 ID가 두 번
@@ -203,8 +210,10 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 			continue
 		}
 		var pick EvidencePick
+		isObject := false
 		switch {
 		case objectLevel != nil && objectLevel(c):
+			isObject = true
 			pick = objectEvidencePick(results[ref], pairs[ref], truncated[ref], c, declaredObject)
 		case functionLevel != nil && functionLevel(c) && !truncated[ref]:
 			pick = functionEvidencePick(results[ref], c)
@@ -215,21 +224,38 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 		if pick.AttemptRef != "" {
 			pick.CandidateID = c.ID
 			byCall[ref] = append(byCall[ref], pick)
+			claims[c.ID] = claim{object: isObject, method: c.ClaimedMethod, path: c.ClaimedPath, attemptRef: c.ClaimedAttemptRef}
 		}
 	}
 	out := EvidencePicks{ByCall: map[string][]EvidencePick{}, Shared: map[int64]bool{}}
 	for ref, picks := range byCall {
-		attempts := map[string]int{}
+		attempts := map[string][]EvidencePick{}
 		for _, p := range picks {
-			attempts[p.AttemptRef]++
+			attempts[p.AttemptRef] = append(attempts[p.AttemptRef], p)
 		}
 		var kept []EvidencePick
-		for _, p := range picks {
-			if attempts[p.AttemptRef] > 1 {
-				out.Shared[p.CandidateID] = true
+		for _, group := range attempts {
+			if len(group) == 1 {
+				kept = append(kept, group[0])
 				continue
 			}
-			kept = append(kept, p)
+			winner, sameClaim := group[0], true
+			firstClaim := claims[winner.CandidateID]
+			for _, p := range group[1:] {
+				if claims[p.CandidateID] != firstClaim {
+					sameClaim = false
+				}
+				if p.CandidateID < winner.CandidateID {
+					winner = p
+				}
+			}
+			for _, p := range group {
+				if sameClaim && p.CandidateID == winner.CandidateID {
+					kept = append(kept, p)
+				} else {
+					out.Shared[p.CandidateID] = true
+				}
+			}
 		}
 		if len(kept) > 0 {
 			slices.SortFunc(kept, func(a, b EvidencePick) int { return cmp.Compare(a.CandidateID, b.CandidateID) })

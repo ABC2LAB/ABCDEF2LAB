@@ -278,14 +278,13 @@ func TestSelectedEvidenceObjectLevelPairStoresCrossAccountRequest(t *testing.T) 
 	if CandidateOwnsStoredObservation(unsaved, row, true) {
 		t.Fatal("후보 ID 없는 후보가 관찰을 받음")
 	}
-	// 같은 호출의 객체 수준 후보 둘이 같은 요청을 고르면 한 관찰을 두 후보의 원본으로 줄 수 없어 저장하지 않고 둘 다 공유로
-	// 남긴다(순서·같은 후보 중복과 상관없이, 작업 73 D5).
+	// 같은 주장의 두 후보가 같은 요청을 고르면 작은 ID에만 저장하고 다른 후보는 공유로 남긴다.
 	for _, both := range [][]db.DiagnosticCandidate{{candidate, sibling}, {sibling, candidate}, {candidate, sibling, sibling}} {
-		if rows := storedAttempts(t, candidate, calls, both...); len(rows) != 0 {
-			t.Fatalf("같은 요청을 고른 후보 둘에 관찰이 저장됨: %+v", rows)
+		if rows := storedAttempts(t, candidate, calls, both...); len(rows) != 1 || rows[candidate.CallRef].EvidenceCandidateID != candidate.ID {
+			t.Fatalf("같은 주장 중 첫 후보의 관찰이 저장되지 않음: %+v", rows)
 		}
-		if picks := SelectedEvidenceAttempts(both, calls, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject); !picks.Shared[candidate.ID] || !picks.Shared[sibling.ID] {
-			t.Fatalf("같은 요청을 고른 후보 둘이 공유로 남지 않음: %+v", picks)
+		if picks := SelectedEvidenceAttempts(both, calls, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject); picks.Shared[candidate.ID] || !picks.Shared[sibling.ID] {
+			t.Fatalf("같은 주장 중 남은 후보만 공유로 남지 않음: %+v", picks)
 		}
 	}
 	// 후보 ID가 없으면 결속할 수 없어 저장하지 않는다.
@@ -301,6 +300,73 @@ func TestSelectedEvidenceObjectLevelPairStoresCrossAccountRequest(t *testing.T) 
 	// 같은 호출에 객체 수준 후보와 그 밖 후보가 함께 있어도 객체 수준 후보의 짝 관찰은 저장된다.
 	if rows := storedAttempts(t, candidate, calls, other, candidate); len(rows) != 1 {
 		t.Fatalf("그 밖 후보가 같이 있어 짝 관찰이 빠짐: %+v", rows)
+	}
+}
+
+// 같은 시도를 고른 후보라도 접근 수준이나 지목 시도가 다르면 어느 주장의 원본인지 정하지 않는다.
+func TestSelectedEvidenceDuplicateClaimFirstOnlyWhenAllClaimsAgree(t *testing.T) {
+	small, call := evidenceCall(t, "call-duplicate-claim", "IDOR/BOLA", []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 3, method: "GET", status: 200, url: evidenceBookURL},
+	})
+	small.ID = 13
+	large := small
+	large.ID = 24
+	claimed := small
+	claimed.ID, claimed.ClaimedAttemptRef = 25, "attempt-3"
+	function := small
+	function.ID, function.VulnClass, function.ClaimedAttemptRef = 26, "BFLA", "attempt-2"
+	calls := []e2runner.TrustedResult{call}
+
+	for _, tc := range []struct {
+		name       string
+		candidates []db.DiagnosticCandidate
+		winner     int64
+		shared     []int64
+	}{
+		{"same claim, larger ID first", []db.DiagnosticCandidate{large, small}, small.ID, []int64{large.ID}},
+		{"different claimed attempt", []db.DiagnosticCandidate{small, claimed}, 0, []int64{small.ID, claimed.ID}},
+		{"different access level", []db.DiagnosticCandidate{small, function}, 0, []int64{small.ID, function.ID}},
+		{"two matching claims and one different", []db.DiagnosticCandidate{large, claimed, small}, 0, []int64{small.ID, large.ID, claimed.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantRows := 0
+			if tc.winner != 0 {
+				wantRows = 1
+			}
+			picks := SelectedEvidenceAttempts(tc.candidates, calls, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)
+			if pickCount(picks) != wantRows || len(picks.Shared) != len(tc.shared) {
+				t.Fatalf("고르기·공유 수: %+v", picks)
+			}
+			for _, id := range tc.shared {
+				if !picks.Shared[id] {
+					t.Fatalf("후보 %d가 공유로 남지 않음: %+v", id, picks)
+				}
+			}
+			if tc.winner != 0 {
+				pick, ok := picks.For(small)
+				if !ok || pick.CandidateID != tc.winner || pick.AttemptRef != "attempt-2" || picks.Shared[tc.winner] {
+					t.Fatalf("작은 ID 결속: %+v", picks)
+				}
+			}
+			gaps := PreparationGaps(tc.candidates, calls, picks, evidenceObjectLevel, FunctionLevelCandidate)
+			if len(gaps) != len(tc.shared) {
+				t.Fatalf("공유 까닭 수: %+v", gaps)
+			}
+			for _, id := range tc.shared {
+				if gaps[id] != PreparationGapCallShared {
+					t.Fatalf("후보 %d의 공유 까닭: %+v", id, gaps)
+				}
+			}
+			rows, err := ProjectTrustedSelectedPicked(small.TaskID, small.RunRef, calls, picks)
+			if err != nil || len(rows) != wantRows {
+				t.Fatalf("저장 행: %v %+v", err, rows)
+			}
+			if tc.winner != 0 && (rows[0].EvidenceCandidateID != small.ID || !CandidateOwnsStoredObservation(small, rows[0], true) || CandidateOwnsStoredObservation(large, rows[0], true)) {
+				t.Fatalf("저장 행의 후보 귀속: %+v", rows[0])
+			}
+		})
 	}
 }
 
@@ -330,13 +396,13 @@ func TestSelectedEvidenceObjectLevelWithoutPairStoresClaimedRequest(t *testing.T
 	if CandidateOwnsStoredObservation(sibling, row, true) {
 		t.Fatal("같은 호출의 다른 후보가 주장으로 고른 관찰을 받음")
 	}
-	stored := func(change func([]evidenceRequest) []evidenceRequest, edit func(*db.DiagnosticCandidate), others ...db.DiagnosticCandidate) string {
+	stored := func(change func([]evidenceRequest) []evidenceRequest, edit func(*db.DiagnosticCandidate)) string {
 		t.Helper()
 		c, call := evidenceCall(t, "call-book-19", "bola", change(append([]evidenceRequest(nil), requests...)))
 		if edit != nil {
 			edit(&c)
 		}
-		rows := storedAttempts(t, c, []e2runner.TrustedResult{call}, append([]db.DiagnosticCandidate{c}, others...)...)
+		rows := storedAttempts(t, c, []e2runner.TrustedResult{call}, c)
 		return rows["call-book-19"].Source.Observation.AttemptRef
 	}
 	same := func(r []evidenceRequest) []evidenceRequest { return r }
@@ -347,7 +413,6 @@ func TestSelectedEvidenceObjectLevelWithoutPairStoresClaimedRequest(t *testing.T
 	for name, tc := range map[string]struct {
 		change func([]evidenceRequest) []evidenceRequest
 		edit   func(*db.DiagnosticCandidate)
-		others []db.DiagnosticCandidate
 	}{
 		// 귀속 안 된(세션 없거나 모르는 자격) 요청은 시험 계정이 객체를 읽은 근거가 아니다.
 		"주장 요청 귀속 없음": {change: func(r []evidenceRequest) []evidenceRequest { r[4].account = ""; return r }},
@@ -359,13 +424,12 @@ func TestSelectedEvidenceObjectLevelWithoutPairStoresClaimedRequest(t *testing.T
 			evidencePathOverride(t, evidenceOtherURL, evidenceBookPath)
 			return r
 		}},
-		"주장 없음":         {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod, c.ClaimedPath = "", "" }},
-		"주장 메서드 다름":     {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod = "POST" }},
-		"주장 경로 없음 요청":   {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedPath = "/books/v1/unseen" }},
-		"그 밖 유형 후보":     {change: same, edit: func(c *db.DiagnosticCandidate) { c.VulnClass = "sql_injection" }},
-		"같은 호출 객체 후보 둘": {change: same, others: []db.DiagnosticCandidate{sibling}},
+		"주장 없음":       {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod, c.ClaimedPath = "", "" }},
+		"주장 메서드 다름":   {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedMethod = "POST" }},
+		"주장 경로 없음 요청": {change: same, edit: func(c *db.DiagnosticCandidate) { c.ClaimedPath = "/books/v1/unseen" }},
+		"그 밖 유형 후보":   {change: same, edit: func(c *db.DiagnosticCandidate) { c.VulnClass = "sql_injection" }},
 	} {
-		if got := stored(tc.change, tc.edit, tc.others...); got != "" {
+		if got := stored(tc.change, tc.edit); got != "" {
 			t.Fatalf("%s: 주장 요청으로 고르면 안 되는데 %q가 저장됨", name, got)
 		}
 	}
