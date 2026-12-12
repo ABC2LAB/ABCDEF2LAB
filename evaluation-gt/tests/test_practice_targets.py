@@ -18,10 +18,28 @@ import extract_endpoints as ep  # noqa: E402
 import ground_truth as gt  # noqa: E402
 import gt_compare as cmp  # noqa: E402
 
-TARGETS = ("vampi", "crapi", "nodegoat")
+TARGETS = ("vampi", "crapi", "nodegoat", "juice-shop-v15")
+# 사람 판정이 있는 대상. Juice Shop(2026-12-12)은 채점한 회차가 아직 없어 판정 파일이 비었다.
+JUDGED = ("vampi", "crapi", "nodegoat")
+# 엔드포인트 목록이 있는 대상. Juice Shop 목록은 라우트 읽기(배열 경로·app.use 파일 처리기·자동 REST)를 넓힌 뒤 따로 만든다.
+ENDPOINT_LISTED = ("vampi", "crapi", "nodegoat")
 
 
 class TestPracticeTargets(unittest.TestCase):
+    def test_every_gt_type_is_scorer_vocabulary(self):
+        # 정답 유형이 채점기 유형 어휘(TYPE_RULES 이름) 밖이면 어떤 후보도 그 항목과 유형이 맞지 않는다.
+        names = {name for _, name in cmp.TYPE_RULES}
+        for target in TARGETS:
+            loaded = gt.load_target(REPO / "evaluation-gt" / target / "challenges.json")
+            self.assertEqual(sorted({t for i in loaded.items for t in i.vuln_types} - names), [], target)
+
+    def test_juice_shop_covers_every_challenge_and_the_core_list(self):
+        # 챌린지 전체(v15.0.0 challenges.yml 102개)를 담고, 인가 코어 목록(v1) 15개가 모두 그 안에 있다. 분모가 바뀌면 여기서 걸린다.
+        loaded = gt.load_target(REPO / "evaluation-gt" / "juice-shop-v15" / "challenges.json")
+        self.assertEqual((len(loaded.items), len(loaded.applicable())), (102, 53))
+        core = json.loads((REPO / "evaluation-gt" / "juice-shop-v15" / "core-gt-v1.json").read_text(encoding="utf-8"))
+        self.assertEqual(len({c["key"] for c in core["challenges"]} - {i.key for i in loaded.items}), 0)
+        self.assertTrue(all(i.source.startswith("https://github.com/juice-shop/juice-shop/blob/v15.0.0/") for i in loaded.items))
     def test_files_load(self):
         for target in TARGETS:
             loaded = gt.load_target(REPO / "evaluation-gt" / target / "challenges.json")
@@ -41,7 +59,8 @@ class TestPracticeTargets(unittest.TestCase):
         for target in TARGETS:
             loaded = gt.load_target(REPO / "evaluation-gt" / target / "challenges.json")
             path = REPO / "evaluation-gt" / target / "judgments.json"
-            self.assertTrue(cmp.load_judgments(path, loaded), target)
+            judgments = cmp.load_judgments(path, loaded)
+            self.assertEqual(bool(judgments), target in JUDGED, target)
             sources = [c for j in json.loads(path.read_text(encoding="utf-8"))["judgments"] for c in j["source_candidates"]]
             self.assertEqual(len(sources), len(set(sources)), f"{target} 판정 근거 후보 중복 수")
 
@@ -51,7 +70,7 @@ class TestPracticeTargets(unittest.TestCase):
         # crAPI는 공식 명세가 실제 라우트보다 좁아 라우트 소스로 보강했다(12/8). 남은 하나는 띄우지 않는 chatbot(`POST /chatbot/*`,
         # 적용 밖 정답)이다. 적용 정답의 엔드포인트는 세 대상 모두 목록 안이어야 한다.
         allowed_outside = {"vampi": 0, "crapi": 1, "nodegoat": 0}
-        for target in TARGETS:
+        for target in ENDPOINT_LISTED:
             path = REPO / "evaluation-gt" / target / "endpoints.json"
             doc = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(doc["script"], ep.SCRIPT, target)

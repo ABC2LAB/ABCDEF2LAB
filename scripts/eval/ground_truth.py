@@ -1,6 +1,7 @@
 """평가 정답(GT) 단일 원본 — OWASP Juice Shop v15.0.0 인가 챌린지.
 
-평가 정답 파일(evaluation-gt/juice-shop-v15/challenges.json, 사람용 표는 같은 디렉터리 challenges.md)을 읽는다.
+평가 정답 파일(evaluation-gt/juice-shop-v15/core-gt-v1.json, 사람용 표는 같은 디렉터리 core-gt-v1.md)을 읽는다.
+같은 디렉터리의 challenges.json은 챌린지 전체(형식 v2, 2026-12-12)이고 아래 load_target이 읽는다.
 선정 기준은 평가 프로토콜 §3이다. 목록을 바꾸면 두 파일을 같이 고친다(시험이 대조한다).
 
 이 목록은 **평가에만** 쓴다 — 스캐너·탐색·판정·시나리오 입력에 넣지 않는다
@@ -36,9 +37,9 @@ class Challenge:
     in_bac_category: bool  # Broken Access Control category 전체(10) 부차지표에 드는가
 
 
-# 데이터는 평가 정답 파일(evaluation-gt/juice-shop-v15/challenges.json)에 있다. 저장소 루트 `.ignore`로 세션·에이전트의
+# 데이터는 평가 정답 파일(evaluation-gt/juice-shop-v15/core-gt-v1.json)에 있다. 저장소 루트 `.ignore`로 세션·에이전트의
 # 검색에서 빠지는 경로라, 챌린지 키·이름을 이 코드에 적지 않는다(2026-11-18, 정답표 노출 방지).
-GT_FILE = Path(__file__).resolve().parents[2] / "evaluation-gt" / "juice-shop-v15" / "challenges.json"
+GT_FILE = Path(__file__).resolve().parents[2] / "evaluation-gt" / "juice-shop-v15" / "core-gt-v1.json"
 GT_FORMAT = "abc2lab.eval-gt/v1"
 _ITEM_FIELDS = frozenset({"key", "name", "axis", "group", "in_core_gt", "in_bac_category"})
 _GROUPS = ("bac_category", "other_category_authz", "business_flow")
@@ -146,6 +147,8 @@ def axis_counts(challenges: tuple[Challenge, ...]) -> dict[Axis, int]:
 # Juice Shop 정답(v1)은 인가 챌린지 선정만 담아 경로·유형이 없다. 연습 대상(VAmPI·crAPI·NodeGoat)은 후보·확정과
 # 유형+메서드+경로로 맞춰 보려고 v2로 늘렸다: 고정 버전(pin), 항목별 출처 링크, 유형, 메서드·경로 모양, IDOR 자원,
 # 회차 설정상 적용 여부와 이유. v1 파일과 위 함수들은 그대로다.
+# 2026-12-12(D-62): Juice Shop도 원본 대 우리 비교표에 넣으려고 챌린지 전체를 v2로 만들었다(juice-shop-v15/challenges.json).
+# 인가 코어 v1 목록은 core-gt-v1.json으로 이름만 바꿨다.
 
 GT_FORMAT_V2 = "abc2lab.eval-gt/v2"
 _V2_ITEM_FIELDS = frozenset({"key", "name", "source", "axis", "vuln_types", "endpoints", "resource", "needs",
