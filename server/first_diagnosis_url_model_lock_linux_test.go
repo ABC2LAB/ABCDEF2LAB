@@ -17,15 +17,21 @@ import (
 )
 
 // D 회차(2026-12-12 VAmPI)를 가짜 제공자로 다시 만든다. Worker 호출이 출력 상한에서 잘린 응답(finish_reason length)으로
-// 8번 연달아 실패하면 외부 승인이 연속 일시 오류 상한(manifest v2, 8)으로 잠긴다. 잠긴 승인으로는 모델을 더 부를 수
-// 없으므로, 회차는 시간 상한(60초 회차의 끝 무렵)까지 서 있지 않고 진행 중 Worker가 끝나는 대로 budget_limited로 마감한다.
+// 연달아 실패해 외부 승인이 연속 일시 오류 상한(manifest v2)에 닿으면 잠긴다. 잠긴 승인으로는 모델을 더 부를 수 없으므로,
+// 회차는 시간 상한(60초 회차의 끝 무렵)까지 서 있지 않고 진행 중 Worker가 끝나는 대로 budget_limited로 마감한다.
 // 원인은 run_summary reason_code의 model_transient_limit이고, 감독자가 잠김으로 마감을 시작한 사건을 진단 로그에 남긴다.
 // 잠긴 뒤에는 모델 호출이 하나도 없다(Planner 새 라운드·Worker intent 다시 돌리기 없음). '취약점 없음'이 아니라 partial이다.
+//
+// 상한은 Worker 모델 호출 하나의 시도 수(처음 보냄 + 다시 보냄 둘 = 3)로 둔다. 이 fixture에서는 Worker 첫 세션이 모델 오류로
+// 끝나면 Planner 라운드 호출 하나가 성공하고, 그 성공이 transport의 연속 실패 수를 0으로 되돌린다(transport 규칙대로). 그래서
+// D 회차의 8(intent 재실행까지 3+3+2, 그 사이 Planner 성공 없음)은 여기서 연속으로 안 이어진다. 8번 연달아 실패한 뒤 잠기는
+// 셈은 TestFirstDiagnosisModelTransientLockIsRunLimit가 본다. 여기서는 실제 transport가 잠근 뒤 회차가 끝나는 길을 본다
+// (jsang01 #1350 리뷰).
 func TestFirstDiagnosisURLModelTransientLockClosesRunOwnedPostgres(t *testing.T) {
 	if os.Getenv("ARTEX_URL_DIAGNOSIS_TEST") != "1" {
 		t.Skip("NOT_RUN: 소유 로컬 URL 프로세스 수용 시험 opt-in 필요")
 	}
-	const lockAt = 8
+	const lockAt = 3
 	f := newURLProcessFixtureMode(t, nil, true, func(f *urlProcessFixture) { f.externalFailure, f.transientLimit = "length", lockAt })
 	f.startPreparation()
 	f.startAPI()
