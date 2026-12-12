@@ -68,9 +68,11 @@ services:
     # 정상 종료하고 아래 restart 정책으로 다시 뜬다. api·workbench는 netns를 잃으면 스스로 종료해 새 netns에 다시 붙는다.
     environment:
       PRODUCT_RELEASE_QUIET_SECONDS: ${PRODUCT_RELEASE_QUIET_SECONDS:-1200}
-      # 시험 범위 하한(D11, docs/contracts/diagnostic-coverage-record.md §4-1). 비우면 켬, off·0·false·no면 끔. 폭·깊이를 따로 끈다.
+      # 시험 범위 하한(D11, docs/contracts/diagnostic-coverage-record.md §4-1)과 tried 출처 하한(§4 1a). 비우면 켬,
+      # off·0·false·no면 끔. 셋을 따로 끈다.
       ARTEX_COVERAGE_OBJECT_SESSION_FLOOR: ${ARTEX_COVERAGE_OBJECT_SESSION_FLOOR:-}
       ARTEX_COVERAGE_DEPTH_FLOOR: ${ARTEX_COVERAGE_DEPTH_FLOOR:-}
+      ARTEX_COVERAGE_TRIED_PROVENANCE: ${ARTEX_COVERAGE_TRIED_PROVENANCE:-}
     depends_on:
       install: {condition: service_completed_successfully}
     # explore-control은 탐색 경계 제어 소켓 디렉터리다(경계가 소켓 소유자를 엔진 uid로 넘긴다). 탐색을 안 켜면 비어 있다.
