@@ -110,7 +110,7 @@ class TestMatching(unittest.TestCase):
             "Missing HSTS header": ("security_misconfiguration",),
             "X-Powered-By header reveals framework": ("security_misconfiguration",),
             "보안 헤더 누락": ("security_misconfiguration",),
-            "잘못된 설정(디렉터리 목록)": ("security_misconfiguration",),
+            "잘못된 설정(디렉터리 목록)": ("security_misconfiguration", "directory_listing"),
             "서버 버전 정보 노출": ("data_exposure", "security_misconfiguration"),
             "서버 측 요청 위조": ("ssrf",),
             "사이트 간 요청 위조(프로필 변경)": ("csrf",),
@@ -127,9 +127,11 @@ class TestMatching(unittest.TestCase):
             "Logout page open redirect": ("open_redirect",),
             "Blog output escaping": (),
             # 정답 유형 어휘에 없는 유형은 바꾸지 않는다(정답 밖으로 남아 사람이 판정)
-            "파일 업로드 검증 누락": (),
-            "경로 조작(Path Traversal)": (),
-            "입력 검증 미흡": (),
+            "HTML 주석 속 개발 메모": (),
+            # 아래 셋은 12/10엔 어휘 밖이었다. Juice Shop 정답(2026-12-12)에 들어와 새 이름으로 읽는다.
+            "파일 업로드 검증 누락": ("file_upload",),
+            "경로 조작(Path Traversal)": ("path_traversal",),
+            "입력 검증 미흡": ("input_validation",),
         }
         for text, want in cases.items():
             self.assertEqual(cmp.normalize_types(text), want, text)
@@ -153,8 +155,8 @@ class TestMatching(unittest.TestCase):
             "user_enumeration": ("user_enumeration",),
             "mass_assignment": ("mass_assignment",),
             "data_exposure": ("data_exposure",),
-            # 정답 어휘에 없는 제품 유형은 그대로 둔다(사람 판정)
-            "path_traversal": (),
+            # path_traversal은 Juice Shop 정답(2026-12-12)으로 어휘에 들어와 자유 글 규칙이 그 이름으로 읽는다
+            "path_traversal": ("path_traversal",),
             # 앞에 말이 붙은 주입·서버 측 요청 위조는 위 규칙만 읽는다
             "server-side request forgery": ("ssrf",),
             "server-side   request forgery": ("ssrf",),
@@ -166,6 +168,85 @@ class TestMatching(unittest.TestCase):
         }
         for text, want in cases.items():
             self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_types_added_for_juice_shop(self):
+        # 2026-12-12(D-62): Juice Shop 정답에 들어온 유형. 영어·한국어·밑줄 글과 비슷하지만 아닌 글. 기대값은 TYPE_RULES 순서다.
+        cases = {
+            "XXE in XML upload": ("xxe",),
+            "XML External Entity injection": ("xxe",),
+            "XML 외부 엔티티 주입": ("xxe",),
+            "Directory traversal (../)": ("path_traversal",),
+            "Poison null byte bypasses extension check": ("path_traversal",),
+            "Local file read via layout parameter": ("path_traversal",),
+            "zip_slip_archive_extraction": ("path_traversal",),
+            "널 바이트로 확장자 검사 우회": ("path_traversal",),
+            "Directory listing enabled": ("directory_listing",),
+            "directory_indexing_exposes_files": ("directory_listing",),
+            "디렉터리 목록 노출": ("directory_listing",),
+            "Unrestricted file upload": ("file_upload",),
+            "upload_size_not_checked_server_side": ("file_upload",),
+            "업로드 크기 제한 우회": ("file_upload",),
+            "Improper input validation (zero rating)": ("input_validation",),
+            "입력값 검증 누락": ("input_validation",),
+            "Verbose error with stack trace": ("error_handling",),
+            "Unhandled exception page": ("error_handling",),
+            "스택 트레이스 노출": ("error_handling",),
+            "Weak hashing (MD5)": ("weak_crypto",),
+            "unsalted_md5_password_hashes": ("weak_crypto",),
+            "약한 해시 알고리즘": ("weak_crypto",),
+            "Race condition in like counter": ("race_condition",),
+            "경쟁 상태(동시 요청)": ("race_condition",),
+            "CAPTCHA bypass": ("anti_automation",),
+            "캡차 재사용": ("anti_automation",),
+            "2FA bypass with leaked TOTP secret": ("mfa_bypass",),
+            "two_factor_authentication_bypass": ("broken_access_control", "mfa_bypass"),
+            "2단계 인증 우회": ("broken_access_control", "mfa_bypass"),  # '인증 우회'는 기존 규칙대로 접근 통제로도 읽는다
+            "Insecure deserialization": ("insecure_deserialization",),
+            # 비슷하지만 아닌 글: 오류 기반 SQLi는 오류 처리 결함이 아니고, JWT 약한 비밀은 약한 암호 알고리즘이 아니다
+            "Error-based SQL injection": ("sqli",),
+            "JWT signed with weak secret": ("jwt",),
+            "XML parsing": (),
+            "Upload page": (),
+            "Validation": (),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_juice_shop_types_match_by_surface_and_both_denominators(self):
+        # 새 유형마다 맞는 유형·경로면 일치, 다른 유형이면 같은 경로라도 부분 일치. 적용 밖 항목을 맞히면 전체 분모에만 든다.
+        new = ("xxe", "path_traversal", "directory_listing", "file_upload", "input_validation", "error_handling",
+               "weak_crypto", "race_condition", "anti_automation", "mfa_bypass", "insecure_deserialization")
+        text = {"xxe": "XXE", "path_traversal": "Path traversal", "directory_listing": "Directory listing",
+                "file_upload": "Unrestricted file upload", "input_validation": "Improper input validation",
+                "error_handling": "Stack trace disclosure", "weak_crypto": "Weak crypto (MD5)",
+                "race_condition": "Race condition", "anti_automation": "CAPTCHA bypass", "mfa_bypass": "2FA bypass",
+                "insecure_deserialization": "Insecure deserialization"}
+        self.assertEqual(set(new), set(text))
+        self.assertTrue(set(new) <= {name for _, name in cmp.TYPE_RULES})
+        items = [item(f"s-{n}", (n,), (("POST", f"/s/{n}"),)) for n in new]
+        items.append(item("s-out", ("path_traversal",), (("GET", "/s/out/{file}"),), False, "browser only"))
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc(items)), encoding="utf-8")
+            target = gt.load_target(path)
+
+        def cand(ref, type_text, method, p):
+            return {"ref": ref, "type_text": type_text, "title": "t", "requests": [{"method": method, "path": p, "origin": "title"}],
+                    "statuses": {"200": 1}, "responses": 1}
+        rows = [cand(f"ok-{n}", text[n], "POST", f"/s/{n}") for n in new]
+        rows += [cand(f"other-{n}", "IDOR", "POST", f"/s/{n}") for n in new]
+        rows.append(cand("out", "Path traversal", "GET", "/s/out/x.md"))
+        body = {"format": cmp.CANDIDATES_FORMAT, "candidates": rows}
+        out = cmp.compare(target, cmp.candidates_from_json(body), [], {}, frozenset())
+        got = {r["candidate"]: (r["bucket"], r["matches"]) for r in out["candidates"]["rows"]}
+        for n in new:
+            self.assertEqual(got[f"ok-{n}"], ("gt_match", {f"s-{n}": "full"}), n)
+            self.assertEqual(got[f"other-{n}"], ("gt_partial", {f"s-{n}": "partial_type"}), n)
+        self.assertEqual(got["out"], ("gt_match", {"s-out": "full"}))
+        self.assertEqual(out["gt"], {"total": len(new) + 1, "applicable": len(new), "out_of_scope": 1})
+        self.assertEqual((out["candidates"]["all"]["detected"], out["candidates"]["all"]["total"]), (len(new) + 1, len(new) + 1))
+        self.assertEqual((out["candidates"]["applicable"]["detected"], out["candidates"]["applicable"]["total"]), (len(new), len(new)))
+        self.assertNotIn("s-out", out["candidates"]["applicable"]["keys"])
 
     def test_product_kind_needs_surface_for_full_match(self):
         # 제품 유형 이름을 읽어 유형이 맞아도 경로·메서드가 달라야 할 곳에서는 부분 일치에 머문다(표면이 일치를 가른다).
