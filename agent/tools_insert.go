@@ -495,7 +495,7 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 			"page":      intp("Page number, starting at 1 (default 1)"),
 			"page_size": intp("Items per page (default 10)"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("list_untested_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -515,13 +515,21 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 				a.PageSize = 10
 			}
 			offset := (a.Page - 1) * a.PageSize
-			assets, total, err := t.as.ListUntestedAssetsWithSources(t.taskID, strings.TrimSpace(a.Type), a.PageSize, offset)
+			excluded, absent, err := coverageRunExcludedIDs(ctx, t.as, t.taskID)
+			if err != nil {
+				return actool.Errorf("the endpoint assets or this run's request records could not be read; try again later"), nil
+			}
+			assets, total, err := t.as.ListUntestedAssetsWithSourcesExcluding(t.taskID, strings.TrimSpace(a.Type), a.PageSize, offset, excluded)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return jsonResult(map[string]any{
+			out := map[string]any{
 				"assets": assets, "total": total, "page": a.Page, "page_size": a.PageSize,
-			})
+			}
+			if absent > 0 {
+				out["note"] = fmt.Sprintf(coverageAbsentRoutesNote, absent)
+			}
+			return jsonResult(out)
 		},
 	)
 }
