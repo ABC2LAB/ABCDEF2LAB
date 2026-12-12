@@ -68,13 +68,20 @@ func TestCoverageSignalsGoalClosure(t *testing.T) {
 			}
 		})
 	}
-	// 같은 빠진 유형·송신 수라도 signal의 생성과 note 변경은 거절 연속 셈을 리셋한다.
+	// 신호 생성은 거절 연속 셈을 리셋하지만, 새 송신 없는 note 변경은 리셋하지 않는다.
 	missing := provenanceRecord(5, coverageEntry{AssetIDs: []int64{21}, Tried: []string{}, Untested: []coverageNotApplicable{{Kinds: []string{"data_exposure"}, Reason: "later"}}, NotApplicable: allKindsExcept("data_exposure")})
 	a := signalTestVerdict(t, one, missing)
 	b := signalTestVerdict(t, one, base)
 	c := signalTestVerdict(t, one, provenanceRecord(5, signalTestEntry("data_exposure", "Check another field", 1)))
-	if a.signature == b.signature || b.signature == c.signature {
-		t.Fatalf("signal signature unchanged: %s %s %s", a.signature, b.signature, c.signature)
+	if a.signature == b.signature || b.signature != c.signature {
+		t.Fatalf("signal signature changed without progress: %s %s %s", a.signature, b.signature, c.signature)
+	}
+	var streaks coverageRefusalStreaks
+	if first := decideCoverageGoal(&streaks, 1, b); first.repeats != 1 {
+		t.Fatalf("first signal refusal count=%d", first.repeats)
+	}
+	if repeat := decideCoverageGoal(&streaks, 1, c); repeat.repeats != 2 {
+		t.Fatalf("note-only change reset refusal count=%d", repeat.repeats)
 	}
 	withSnapshot := signalTestEntry("data_exposure", "Check whether the internal URL is needed", 1)
 	withSnapshot.SignalSentBy = map[int64]map[int64]int{21: {5: 1}}

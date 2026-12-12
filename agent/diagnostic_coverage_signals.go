@@ -96,7 +96,7 @@ func signalTargetsAsset(signal coverageSignal, id int64) bool {
 func writeOpenSignalsSignature(sig hash.Hash, open []openCoverageSignal) {
 	sig.Write([]byte("|signals="))
 	for _, s := range open {
-		fmt.Fprintf(sig, "%d:%s:%d:%d:%q;", s.asset.ID, s.kind, s.intent, s.sent, s.note)
+		fmt.Fprintf(sig, "%d:%s:%d;", s.asset.ID, s.kind, s.sent)
 		if s.sentBy != nil {
 			sig.Write([]byte("snapshot:"))
 		}

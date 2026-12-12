@@ -212,7 +212,7 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 }
 
 const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
-	"The other-vulnerability-types goal and the session, request forgery, configuration and data exposure goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds. Kinds left out of an entry are stored as untested and still count as missing. An endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
+	"The other-vulnerability-types goal and the session, request forgery, configuration and data exposure goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds. An endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
 	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
