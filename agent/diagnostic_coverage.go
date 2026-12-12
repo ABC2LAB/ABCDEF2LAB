@@ -162,6 +162,7 @@ type coverageEntry struct {
 	Untested      []coverageNotApplicable `json:"untested,omitempty"`
 	Signals       []coverageSignal        `json:"signals,omitempty"`
 	SignalSent    map[int64]int           `json:"signal_sent,omitempty"`
+	SignalSentBy  map[int64]map[int64]int `json:"signal_sent_by,omitempty"`
 	TriedSent     map[int64]int           `json:"tried_sent,omitempty"`
 }
 
@@ -223,7 +224,7 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"(a request the endpoint rejected as malformed did not reach what it targets, so it does not count: fix the request and send it again, or put the kind in untested); " +
 	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
 	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
-	"If a kind was tested and its response showed an anomaly (an error, reflection, unexpected success, unneeded internal value or accepted write with unconfirmed effect) but no candidate or exclusion was concluded, record it in signals with a note saying what to check next. Once a candidate is recorded, mark that kind tried in a later record; the same intent needs another request to that asset after the signal. " +
+	"If a kind was tested and its response showed an anomaly (an error, reflection, unexpected success, unneeded internal value or accepted write with unconfirmed effect) but no candidate or exclusion was concluded, record it in signals with a note and asset_ids naming only the assets where you saw it (required when the entry has multiple assets). Close it with tried in a later record only after that intent sends another request to the asset. " +
 	"Each listed kind must appear exactly once in tried, not_applicable, untested or signals. Kinds left out of an entry are stored as untested and still count as missing. Record only what was actually tested: a kind in untested or signals still counts as missing for the goal " +
 	"until a later record marks it tried; untested can also be resolved as not_applicable when no test is needed, but not_applicable never closes a signal. " +
 	"An endpoint that takes input (a path value segment such as {id} or {name} or an object ID in its path, query keys, or body fields in its params) is an injection surface: " +
@@ -258,8 +259,9 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 				"reason": str(coverageUntestedReasonDescription),
 			}, "kinds", "reason")},
 			"signals": map[string]any{"type": "array", "items": obj(map[string]any{
-				"kinds": kindSchema,
-				"note":  str(coverageSignalNoteDescription),
+				"kinds":     kindSchema,
+				"note":      str(coverageSignalNoteDescription),
+				"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "Only entry asset ids where this signal was observed; required for multi-asset entries"},
 			}, "kinds", "note")},
 		}, "asset_ids", "tried")},
 	}, "entries")
@@ -311,6 +313,9 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 			if problem := checkCoverageEntry(entry, known); problem != "" {
 				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
 			}
+			if problem := checkCoverageSignalTargets(entry); problem != "" {
+				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
+			}
 			if problem := coverageInputProblem(entry, byID); problem != "" {
 				return actool.Errorf(fmt.Sprintf("entries[%d]: %s", i, problem)), nil
 			}
@@ -325,6 +330,17 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 				}
 				if len(normalized.Signals) > 0 {
 					normalized.SignalSent = counts
+					if !recordSentOK {
+						return actool.Errorf("signals need readable sent requests to save signal_sent_by; try again later"), nil
+					}
+					normalized.SignalSentBy = make(map[int64]map[int64]int)
+					for _, group := range normalized.Signals {
+						for _, assetID := range normalized.AssetIDs {
+							if signalTargetsAsset(group, assetID) {
+								normalized.SignalSentBy[assetID] = sentByIntentTo(byID[assetID], recordRequests)
+							}
+						}
+					}
 				}
 				if len(normalized.Tried) > 0 {
 					normalized.TriedSent = counts
@@ -457,6 +473,26 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			if problem := mark(kind); problem != "" {
 				return problem
 			}
+		}
+	}
+	return ""
+}
+
+// 입력에서만 신호 자산 범위를 요구한다. 저장된 옛 다자산 기록은 asset_ids 없이도 읽는다.
+func checkCoverageSignalTargets(e coverageEntry) string {
+	for i, signal := range e.Signals {
+		if len(signal.AssetIDs) == 0 {
+			if len(e.AssetIDs) > 1 {
+				return fmt.Sprintf("signals[%d].asset_ids is required: list only entry assets where the anomaly was observed", i)
+			}
+			continue
+		}
+		seen := map[int64]bool{}
+		for _, id := range signal.AssetIDs {
+			if id <= 0 || !slices.Contains(e.AssetIDs, id) || seen[id] {
+				return fmt.Sprintf("signals[%d].asset_ids must contain only distinct ids from entry asset_ids where the anomaly was observed", i)
+			}
+			seen[id] = true
 		}
 	}
 	return ""
@@ -609,9 +645,10 @@ func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 		if cut {
 			shortened++
 		}
-		out.Signals = append(out.Signals, coverageSignal{Kinds: slices.Clone(signal.Kinds), Note: note})
+		out.Signals = append(out.Signals, coverageSignal{Kinds: slices.Clone(signal.Kinds), Note: note, AssetIDs: slices.Clone(signal.AssetIDs)})
 	}
 	out.SignalSent = e.SignalSent
+	out.SignalSentBy = e.SignalSentBy
 	out.TriedSent = e.TriedSent
 	if missing := coverageMissingKinds(e); len(missing) > 0 {
 		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: missing, Reason: coverageOmittedReason})

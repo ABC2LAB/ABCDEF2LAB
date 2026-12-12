@@ -59,12 +59,13 @@
   - `tried`: 실제 시험한 유형. 출처 하한이 켜져 있으면 그 유형을 시험한 Worker 의도가 자기 기록에 적어야 센다(§4). Planner가 적은 `tried`는 세지 않는다.
   - `not_applicable[]`(`kinds` + `reason`): 시험이 필요 없는 유형. 그 끝점에 그 유형이 없거나, 승인된 메서드로 닿을 수 없는 경우다. 목표 문장(`goalOtherTypesCoverage` 끝, "does not occur on the discovered surface, or that the approved methods cannot reach, needs no test")과 같은 두 경우다.
   - `untested[]`(`kinds` + `reason`): 적용되고 승인된 메서드로 닿지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나 손대지 못한 경우다. 승인된 메서드 안에서 보낸 요청을 E②가 막은 경우도 여기다.
-  - `signals[]`(`kinds` + `note`): 해당 유형을 시험해 오류·반사·예상 밖 성공·불필요한 내부 값·쓰기 200 뒤 효과 미확인 같은 이상을 봤지만 후보를 내지도 배제하지도 못한 유형. `note`는 다음에 확인할 일을 적는다. 후보를 냈으면 `tried`, 결론 없이 이상만 봤으면 `signals`다.
+  - `signals[]`(`kinds` + `note` + 선택 `asset_ids`): 해당 유형을 시험해 오류·반사·예상 밖 성공·불필요한 내부 값·쓰기 200 뒤 효과 미확인 같은 이상을 봤지만 후보를 내지도 배제하지도 못한 유형. `note`는 다음에 확인할 일을 적는다. `asset_ids`는 그 이상을 본 자산만 항목의 자산 중에서 고른다. 단일 자산 항목은 생략하면 그 자산이다. 후보를 냈으면 `tried`, 결론 없이 이상만 봤으면 `signals`다.
   - 예외는 합성 모델 회차 하나다. 보내지 않은 탐색 끝점을 고정 이유의 해당 없음으로 적고, 실제 모델 회차·제품 판정에는 적용하지 않으며, 채점·비교에 쓰지 않는다([평가 프로토콜 §4.1](../evaluation/evaluation-protocol.md#41-합성-모델-회차의-시험-범위-기록-예외)).
   - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
   - 항목에 적은 유형은 `tried`·`not_applicable`·`untested`·`signals` 가운데 정확히 한 곳에 있다. 빠진 유형은 프로그램이 이유 `not listed in this entry`로 `untested` 한 묶음에 채워 저장하고, 응답에 항목 번호와 유형을 알린다. 목표에서는 여전히 빠진 유형이다. 중복·모르는 유형 이름은 받지 않는다.
   - `not_applicable`·`untested` 이유와 `signals` note는 비어 있으면 안 된다. 300바이트를 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(#1256).
+  - 다자산 항목의 각 신호에는 `signals[].asset_ids`가 꼭 있어야 한다. 항목 `asset_ids`의 비어 있지 않은 부분집합만 받으며, 프로그램이 저장 전에 확인한다. 저장된 옛 다자산 신호에 이 칸이 없으면 예전처럼 항목 전체 자산의 신호로 읽는다.
   - `untested`·`signals` 칸이 없는 옛 기록(같은 판 `coverage/v1`)은 빈 칸으로 읽는다.
   - 입력이 있는 자산은 `injection`을 `not_applicable`로 적을 수 없다(작업 74). 입력은 경로 틀 조각(`{name}`·`:name`, 이스케이프된 `%7B..%7D` 포함)·객체 ID 모양 경로 조각(숫자·UUID·hex·이메일)·URL 질의 이름·자산 params의 이름이다. params의 위치는 `path`·`query`·`body`·`json`·`form`·`formdata`·`multipart`·빈 값 등도 입력으로 세고, `header`·`cookie`만 제외한다.
     - 거절 글은 자산 번호·메서드·경로와 입력 이름(최대 6개)을 돌려주고 `tried`(주입 변형을 그 입력에 보낸 뒤)나 `untested`로 적으라고 한다.
@@ -72,7 +73,7 @@
     - 장부는 합집합이라 앞 기록의 `tried`는 뒤 기록의 `untested`로 지워지지 않는다. 이미 시험한 유형을 다시 적을 때는 `untested`로 적어도 된다.
     - 다른 유형의 해당 없음 판단은 그대로 모델 몫이다.
   - `asset_ids`는 이 작업 범위(`list_untested_assets`와 같은 정의)의 endpoint 자산이다. 한 번에 최대 100개(fact 앵커 상한)이고, 항목은 최대 50개다.
-- 저장: fact 하나. `payload.coverage = {version: "coverage/v1", intent_id, entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). `intent_id`는 프로그램이 기록한 Worker 의도 ID다. Planner 기록과 옛 기록은 0으로 읽는다. Worker는 자기 의도에서 나온 fact로 잇는다. `signals`가 있는 항목의 `signal_sent`와 `tried`가 있는 항목의 `tried_sent`는 프로그램이 기록 시점의 의도별 자산 송신 수를 적는 칸이다(모델 입력으로 받지 않는다).
+- 저장: fact 하나. `payload.coverage = {version: "coverage/v1", intent_id, entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). `intent_id`는 프로그램이 기록한 Worker 의도 ID다. Planner 기록과 옛 기록은 0으로 읽는다. Worker는 자기 의도에서 나온 fact로 잇는다. `signals`가 있는 항목의 `signal_sent`(기록 의도 송신 수)·`signal_sent_by`(자산별 모든 의도의 송신 수 스냅샷)와 `tried`가 있는 항목의 `tried_sent`(기록 의도 송신 수)는 프로그램이 적는 칸이다(모델 입력으로 받지 않는다). 신호 송신 기록을 읽을 수 없으면 저장을 거절한다.
   - `coverage` 칸은 프로그램만 쓴다. `record_fact`는 summary·detail·evidence·confidence만 써서 이 칸을 만들 수 없다(시험으로 확인).
 - 돌려주는 글에 "아직 기록이 완전하지 않은 endpoint 수"를 붙인다.
 
@@ -127,9 +128,9 @@
   1. 작업 범위의 endpoint 자산마다 13유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
      - 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
      - `untested`는 채우지 않는다. 다른 기록(다른 의도)이 그 유형을 `tried`나 `not_applicable`로 적기 전까지 빠진 유형으로 남고, 거절 글과 미결 목록(`missing`)에 나온다.
-     - `signals`도 열린 동안 빠진 유형이다. 같은 자산·유형의 **뒤 기록**(사실 id 순·항목 순)에 `tried`가 있어야 닫힌다. 같은 의도라면 뒤 `tried` 기록 시점의 자산별 자기 송신 수(`tried_sent`)가 신호 기록 시점(`signal_sent`)보다 커야 한다. 다른 의도의 뒤 `tried`는 출처 하한(1a)을 통과하면 닫힌다. `not_applicable`·`untested`는 신호를 닫지 않는다. 신호 note와 적은 의도는 거절 글에 빠진 목록과 따로 나온다.
+     - `signals`도 열린 동안 빠진 유형이다. 같은 자산·유형의 **뒤 기록**(사실 id 순·항목 순)에 `tried`가 있고, 그 tried를 적은 의도가 신호 뒤 그 자산에 요청을 한 건 이상 더 보냈을 때만 닫힌다(`tried_sent` > `signal_sent_by`의 그 의도 수, 없으면 0). 의도가 같아도 이 규칙을 쓴다. 스냅샷이 없는 옛 신호는 기존 규칙(같은 의도는 `signal_sent`보다 증가, 다른 의도는 뒤 tried)으로 읽는다. `not_applicable`·`untested`는 신호를 닫지 않는다. 신호 note와 적은 의도는 거절 글에 빠진 목록과 따로 나온다.
   1a. 출처 하한을 켰으면 각 `tried`와 `signals`를 기록한 Worker 의도가 그 자산으로 직접 보낸 이 회차 E② 진단 요청에 묶는가.
-     - 같은 `(의도, 자산)`의 여러 기록에서 능동 유형을 합쳐, 그 수 이상의 자기 요청을 요구한다. 응답에서 읽는 `known_versions`·`session_handling`·`security_config`·`data_exposure`는 요청 하나면 된다. 다른 의도의 요청은 세지 않는다.
+     - `tried`는 같은 `(의도, 자산)`의 여러 기록에서 능동 유형을 합쳐, 그 수 이상의 자기 요청을 요구한다. 응답에서 읽는 `known_versions`·`session_handling`·`security_config`·`data_exposure`는 요청 하나면 된다. 신호는 유형 수와 무관하게 기록 의도가 그 자산에 보낸 자기 요청 1건이면 된다. 신호 유형은 `tried`의 능동 유형 수에 더하지 않는다. 다른 의도의 요청은 세지 않는다.
      - Planner 기록과 `intent_id`가 없는 옛 기록은 의도 0이라 `tried`·`signals`가 세어지지 않는다. 요청이 모자라면 해당 유형을 프로그램이 `untested`로 옮겨 빠진 유형으로 보고, `record_coverage` 응답과 목표 거절 글에 알린다. 다른 의도의 유효한 `tried`·`signals`와 `not_applicable`은 유지한다.
      - `ARTEX_COVERAGE_TRIED_PROVENANCE`가 `off`·`0`·`false`·`no`(대소문자 무관)이면 이 출처 하한을 끈다. 비었거나 다른 값이면 켜고, 확인할 때마다 읽는다. 제품 Docker는 `deploy/product/compose.yaml` 준비 서비스(`preparation`, 엔진이 도는 곳)가 호스트 환경의 같은 이름 값을 넘긴다(#1342, 폭·깊이 하한과 같은 방식). 설치 때 정하고, 바꾸려면 준비 서비스를 다시 띄운다.
      - E② 기록에는 본문 digest가 없어 요청이 실제로 어떤 유형의 변형을 실었는지는 가르지 못한다. 의도별·자산별 요청 수의 하한이다.
@@ -147,7 +148,7 @@
   - 요청이 있으면 거절한다. 시험한 표면을 기록할 endpoint 자산이 없기 때문이다. 거절 글에 보낸 요청(메서드·경로 앞 10개)을 적고, insert_assets로 끝점을 등록한 뒤 record_coverage를 쓰라고 알린다. 보호 값 검사 등으로 비교 경로를 남길 수 없는 송신도 세되, 경로는 고정 표시(`[path unavailable]`)만 쓴다.
   - 전송 기록을 읽지 못하면(훅 없음·기록 잃음) 0인지 알 수 없어서 거절한다(확인 불가).
 - 목표 문장(`goalOtherTypesClosure`)은 이 확인과 같은 조건을 말한다. 두 고정 목표 모두 이 문장을 쓰고 2048바이트 상한 안이다.
-- 진단 Planner는 계획 라운드마다 장부·E② 송신을 한 번 읽고 열린 신호가 있으면 상황 입력에 `[Open signals]`(자산 라벨·유형·note·의도, 앞 10개와 나머지 수)을 붙인다. 후속 의도를 내거나 후보를 낸 뒤 다음 장부 기록의 `tried`로 닫으라고 안내한다. 읽을 수 없으면 추측한 신호를 붙이지 않는다.
+- 진단 Planner는 계획 라운드마다 장부·E② 송신을 한 번 읽고 열린 신호가 있으면 상황 입력에 `[Open signals]`(자산 라벨·유형·note·의도, 앞 10개와 나머지 수)을 붙인다. 신호 뒤 그 자산에 요청을 보낸 의도가 다음 장부 기록의 `tried`로 닫으라고 안내한다. 읽을 수 없으면 추측한 신호를 붙이지 않는다.
 
 ## 4-1. 시험 범위 하한(D11, 2026-12-12)
 

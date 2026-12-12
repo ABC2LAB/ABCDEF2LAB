@@ -76,6 +76,12 @@ func TestCoverageSignalsGoalClosure(t *testing.T) {
 	if a.signature == b.signature || b.signature == c.signature {
 		t.Fatalf("signal signature unchanged: %s %s %s", a.signature, b.signature, c.signature)
 	}
+	withSnapshot := signalTestEntry("data_exposure", "Check whether the internal URL is needed", 1)
+	withSnapshot.SignalSentBy = map[int64]map[int64]int{21: {5: 1}}
+	d := signalTestVerdict(t, one, provenanceRecord(5, withSnapshot))
+	if b.signature == d.signature {
+		t.Fatalf("new snapshot did not change signal signature: %s", d.signature)
+	}
 }
 
 func TestCoverageSignalsProvenanceAndLegacy(t *testing.T) {
@@ -85,10 +91,85 @@ func TestCoverageSignalsProvenanceAndLegacy(t *testing.T) {
 	if !strings.Contains(v.refusal, "missing: mass_assignment") || strings.Contains(v.refusal, "open signals still need follow-up") {
 		t.Fatalf("signal below provenance floor was not moved to untested: %s", v.refusal)
 	}
+	one := []E2HTTPSentRequest{{Method: "GET", Path: "/api/profile", IntentID: 5}}
+	active := signalTestEntry("mass_assignment", "Check accepted write effect", 1)
+	active.Signals[0].Kinds = []string{"mass_assignment", "stored_script"}
+	active.NotApplicable = allKindsExcept("mass_assignment", "stored_script")
+	filtered, drops := coverageWithProvenance([]coverageRecord{provenanceRecord(5, active)}, provenanceEndpoints()[:1], one)
+	if len(drops) != 0 || len(filtered[0].Entries[0].Signals) != 1 || len(filtered[0].Entries[0].Signals[0].Kinds) != 2 {
+		t.Fatalf("one request should support both observed signal kinds: %+v %+v", filtered, drops)
+	}
+	active = signalTestEntry("mass_assignment", "Check accepted write effect", 1)
+	active.Tried = []string{"path_traversal"}
+	active.NotApplicable = allKindsExcept("mass_assignment", "path_traversal")
+	filtered, drops = coverageWithProvenance([]coverageRecord{provenanceRecord(5, active)}, provenanceEndpoints()[:1], one)
+	if len(drops) != 0 || !slices.Equal(filtered[0].Entries[0].Tried, []string{"path_traversal"}) || len(filtered[0].Entries[0].Signals) != 1 {
+		t.Fatalf("signal raised tried request floor: %+v %+v", filtered, drops)
+	}
+	// 같은 유형의 뒤 tried가 출처 하한으로 빠져도 앞 신호는 요청 1건으로 살아야 한다.
+	base := signalTestEntry("mass_assignment", "Check accepted write effect", 1)
+	later := provenanceEntry(21, "mass_assignment", "path_traversal")
+	filtered, drops = coverageWithProvenance([]coverageRecord{provenanceRecord(5, base), provenanceRecord(5, later)}, provenanceEndpoints()[:1], one)
+	if len(drops) != 1 || len(openCoverageSignals(filtered, provenanceEndpoints()[:1])) != 1 || len(filtered[0].Entries[0].Signals) != 1 {
+		t.Fatalf("tried provenance drop erased valid signal: %+v %+v", filtered, drops)
+	}
 	// 기존 coverage/v1 항목에는 signals와 signal_sent가 없다.
 	legacy := provenanceRecord(5, provenanceEntry(21, "data_exposure"))
 	if v := signalTestVerdict(t, []E2HTTPSentRequest{{Method: "GET", Path: "/api/profile", IntentID: 5}}, legacy); v.refusal != "" {
 		t.Fatalf("legacy record refused: %s", v.refusal)
+	}
+}
+
+func TestCoverageSignalSentByClosesOnlyAfterRequest(t *testing.T) {
+	t.Setenv(CoverageTriedProvenanceEnv, "on")
+	t.Setenv(CoverageObjectSessionFloorEnv, "off")
+	t.Setenv(CoverageDepthFloorEnv, "off")
+	request := func(intent int64) E2HTTPSentRequest {
+		return E2HTTPSentRequest{Method: "GET", Path: "/api/profile", IntentID: intent}
+	}
+	for _, tc := range []struct {
+		name      string
+		intent    int64
+		before    int
+		triedSent int
+		open      bool
+	}{
+		{"other intent only before", 6, 1, 1, true},
+		{"other intent after", 6, 1, 2, false},
+		{"other intent absent at signal", 6, 0, 1, false},
+		{"same intent only before", 5, 1, 1, true},
+		{"same intent after", 5, 1, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := signalTestEntry("data_exposure", "Check internal field", 1)
+			base.SignalSentBy = map[int64]map[int64]int{21: {5: 1}}
+			if tc.intent != 5 && tc.before > 0 {
+				base.SignalSentBy[21][tc.intent] = tc.before
+			}
+			tried := provenanceEntry(21, "data_exposure")
+			tried.TriedSent = map[int64]int{21: tc.triedSent}
+			requests := []E2HTTPSentRequest{request(5), request(6)}
+			if tc.triedSent > tc.before && tc.before > 0 {
+				requests = append(requests, request(tc.intent))
+			}
+			v := signalTestVerdict(t, requests, provenanceRecord(5, base), provenanceRecord(tc.intent, tried))
+			if got := strings.Contains(v.refusal, "open signals still need follow-up"); got != tc.open {
+				t.Fatalf("open=%v, want %v: %s", got, tc.open, v.refusal)
+			}
+		})
+	}
+}
+
+func TestCoverageSignalAssetScopeAndLegacy(t *testing.T) {
+	endpoints := provenanceEndpoints()
+	entry := coverageEntry{AssetIDs: []int64{21, 22}, Tried: []string{}, NotApplicable: allKindsExcept("security_config"),
+		Signals: []coverageSignal{{Kinds: []string{"security_config"}, Note: "Check header", AssetIDs: []int64{21}}}}
+	if got := openCoverageSignals([]coverageRecord{provenanceRecord(5, entry)}, endpoints); len(got) != 1 || got[0].asset.ID != 21 {
+		t.Fatalf("signal leaked to another asset: %+v", got)
+	}
+	entry.Signals[0].AssetIDs = nil // 옛 다자산 기록은 원래처럼 모든 자산에서 읽는다.
+	if got := openCoverageSignals([]coverageRecord{provenanceRecord(5, entry)}, endpoints); len(got) != 2 {
+		t.Fatalf("legacy signal asset scope changed: %+v", got)
 	}
 }
 
@@ -119,7 +200,7 @@ func TestRecordCoverageSignalsValidationAndSnapshot(t *testing.T) {
 		t.Fatalf("signal not saved: %v %s", bad, reply)
 	}
 	entry := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
-	if entry.SignalSent[21] != 1 || len(entry.Signals[0].Note) > coverageMaxReasonBytes || !strings.HasSuffix(entry.Signals[0].Note, "…") {
+	if entry.SignalSent[21] != 1 || entry.SignalSentBy[21][5] != 1 || len(entry.Signals[0].Note) > coverageMaxReasonBytes || !strings.HasSuffix(entry.Signals[0].Note, "…") {
 		t.Fatalf("snapshot or note: %+v", entry)
 	}
 	triedInput := `{"entries":[{"asset_ids":[21],"tried":["data_exposure"],"not_applicable":` + string(na) + `}]}`
@@ -139,6 +220,55 @@ func TestRecordCoverageSignalsValidationAndSnapshot(t *testing.T) {
 	}
 	if v := coverageGoalCheck(store, 7, two); v.refusal != "" {
 		t.Fatalf("later tried did not close signal: %s", v.refusal)
+	}
+}
+
+func TestRecordCoverageSignalAssetIDs(t *testing.T) {
+	store := &fakeCoverageStore{endpoints: provenanceEndpoints()}
+	sent := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/profile", IntentID: 5},
+		E2HTTPSentRequest{Method: "GET", Path: "/api/profile", IntentID: 6},
+		E2HTTPSentRequest{Method: "POST", Path: "/api/orders", IntentID: 5})
+	tool := newCoverageTool(store, 7, 5, "worker-1", sent)
+	call := func(entry coverageEntry) (bool, string) {
+		t.Helper()
+		input, _ := json.Marshal(map[string]any{"entries": []coverageEntry{entry}})
+		res, err := tool.Call(context.Background(), input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.IsError, fmt.Sprint(res.Content)
+	}
+	entry := coverageEntry{AssetIDs: []int64{21, 22}, Tried: []string{}, NotApplicable: allKindsExcept("security_config"),
+		Signals: []coverageSignal{{Kinds: []string{"security_config"}, Note: "Check header"}}}
+	for _, tc := range []struct {
+		name string
+		ids  []int64
+	}{
+		{"missing", nil}, {"outside entry", []int64{21, 99}}, {"duplicate", []int64{21, 21}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry.Signals[0].AssetIDs = tc.ids
+			if bad, msg := call(entry); !bad || !strings.Contains(msg, "signals[0].asset_ids") || len(store.added) != 0 {
+				t.Fatalf("invalid signal targets accepted: %v %s", bad, msg)
+			}
+		})
+	}
+	entry.Signals[0].AssetIDs = []int64{21}
+	if bad, msg := call(entry); bad {
+		t.Fatalf("valid subset rejected: %s", msg)
+	}
+	saved := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
+	if !slices.Equal(saved.Signals[0].AssetIDs, []int64{21}) || saved.SignalSentBy[21][5] != 1 || saved.SignalSentBy[21][6] != 1 || saved.SignalSentBy[22] != nil {
+		t.Fatalf("signal target or per-intent snapshot: %+v", saved)
+	}
+	entry.AssetIDs = []int64{21}
+	entry.Signals[0].AssetIDs = nil
+	if bad, msg := call(entry); bad {
+		t.Fatalf("single-asset omission rejected: %s", msg)
+	}
+	saved = store.added[1][coveragePayloadKey].(coverageRecord).Entries[0]
+	if got := openCoverageSignals([]coverageRecord{provenanceRecord(5, saved)}, provenanceEndpoints()); len(got) != 1 || got[0].asset.ID != 21 {
+		t.Fatalf("single-asset omission mapped incorrectly: %+v", got)
 	}
 }
 

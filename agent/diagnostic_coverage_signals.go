@@ -3,14 +3,16 @@ package agent
 import (
 	"fmt"
 	"hash"
+	"sort"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
 )
 
 type coverageSignal struct {
-	Kinds []string `json:"kinds"`
-	Note  string   `json:"note"`
+	Kinds    []string `json:"kinds"`
+	Note     string   `json:"note"`
+	AssetIDs []int64  `json:"asset_ids,omitempty"`
 }
 
 var coverageSignalNoteDescription = fmt.Sprintf("What to check next after an anomalous response without a candidate or exclusion, at most %d bytes (about %d Korean characters); longer text is cut at that limit", coverageMaxReasonBytes, coverageMaxReasonBytes/3)
@@ -21,6 +23,7 @@ type openCoverageSignal struct {
 	note   string
 	intent int64
 	sent   int
+	sentBy map[int64]int
 }
 
 type coverageSignalKey struct {
@@ -28,7 +31,8 @@ type coverageSignalKey struct {
 	kind  string
 }
 
-// 기록 순서는 사실 id 순이다. 뒤의 tried만 신호를 닫는다. 같은 의도의 뒤 기록은 신호를 적은 뒤 자기 송신이 늘어야 한다.
+// 기록 순서는 사실 id 순이다. 새 신호는 뒤 tried 의도의 자산 송신 수가 신호 시점보다 늘어야 닫힌다.
+// 옛 신호(의도별 스냅샷 없음)는 이전 닫힘 규칙을 유지한다.
 func openCoverageSignals(records []coverageRecord, endpoints []db.EndpointAsset) []openCoverageSignal {
 	assets := make(map[int64]db.EndpointAsset, len(endpoints))
 	for _, ep := range endpoints {
@@ -47,13 +51,19 @@ func openCoverageSignals(records []coverageRecord, endpoints []db.EndpointAsset)
 				}
 				for _, kind := range entry.Tried {
 					key := coverageSignalKey{id, kind}
-					if signal, ok := open[key]; ok && (signal.intent != record.IntentID || entry.TriedSent[id] > signal.sent) {
-						delete(open, key)
+					if signal, ok := open[key]; ok {
+						if (signal.sentBy != nil && entry.TriedSent[id] > signal.sentBy[record.IntentID]) ||
+							(signal.sentBy == nil && (signal.intent != record.IntentID || entry.TriedSent[id] > signal.sent)) {
+							delete(open, key)
+						}
 					}
 				}
 				for _, group := range entry.Signals {
+					if !signalTargetsAsset(group, id) {
+						continue
+					}
 					for _, kind := range group.Kinds {
-						open[coverageSignalKey{id, kind}] = openCoverageSignal{asset: ep, kind: kind, note: group.Note, intent: record.IntentID, sent: entry.SignalSent[id]}
+						open[coverageSignalKey{id, kind}] = openCoverageSignal{asset: ep, kind: kind, note: group.Note, intent: record.IntentID, sent: entry.SignalSent[id], sentBy: entry.SignalSentBy[id]}
 					}
 				}
 			}
@@ -70,10 +80,35 @@ func openCoverageSignals(records []coverageRecord, endpoints []db.EndpointAsset)
 	return result
 }
 
+// asset_ids가 없는 옛 신호는 항목 전체 자산에 적용한다.
+func signalTargetsAsset(signal coverageSignal, id int64) bool {
+	if len(signal.AssetIDs) == 0 {
+		return true
+	}
+	for _, target := range signal.AssetIDs {
+		if target == id {
+			return true
+		}
+	}
+	return false
+}
+
 func writeOpenSignalsSignature(sig hash.Hash, open []openCoverageSignal) {
 	sig.Write([]byte("|signals="))
 	for _, s := range open {
 		fmt.Fprintf(sig, "%d:%s:%d:%d:%q;", s.asset.ID, s.kind, s.intent, s.sent, s.note)
+		if s.sentBy != nil {
+			sig.Write([]byte("snapshot:"))
+		}
+		intents := make([]int64, 0, len(s.sentBy))
+		for intent := range s.sentBy {
+			intents = append(intents, intent)
+		}
+		sort.Slice(intents, func(i, j int) bool { return intents[i] < intents[j] })
+		for _, intent := range intents {
+			fmt.Fprintf(sig, "%d=%d,", intent, s.sentBy[intent])
+		}
+		sig.Write([]byte("|"))
 	}
 }
 
@@ -89,7 +124,7 @@ func writeOpenSignalsRefusal(b *strings.Builder, open []openCoverageSignal) {
 		}
 		fmt.Fprintf(b, " asset %d %s, %s (note: %s; recorded by intent %d);", s.asset.ID, endpointLabel(s.asset), s.kind, s.note, s.intent)
 	}
-	b.WriteString(" Record a candidate and then tried in a later record, or run a follow-up test and record tried after resolving the signal. ")
+	b.WriteString(" Send a request to that asset after the signal, then record tried in a later record from the requesting intent. ")
 }
 
 const coveragePlannerSignalsShown = 10
@@ -99,7 +134,7 @@ func renderOpenCoverageSignals(open []openCoverageSignal) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n[Open signals] Follow up each signal with a new intent, or record a candidate and then close it with tried in a later coverage record. The same intent needs another request to the asset after the signal:")
+	b.WriteString("\n\n[Open signals] Follow up each signal with a request to its asset after the signal, then record tried from that intent in a later coverage record:")
 	for i, s := range open {
 		if i == coveragePlannerSignalsShown {
 			fmt.Fprintf(&b, " and %d more", len(open)-i)

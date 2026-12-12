@@ -63,7 +63,7 @@ func TestCoverageProvenanceSettlementIntentDoesNotCount(t *testing.T) {
 	for _, want := range []string{
 		"asset 21 GET /api/profile (missing: injection)",
 		"asset 22 POST /api/orders (missing: stored_script)",
-		"2 intent-and-asset tried groups do not count",
+		"2 intent-and-asset coverage groups do not count",
 		"asset 21 GET /api/profile (by intent 9, 0 of its own requests; not counted: injection)",
 		"asset 22 POST /api/orders (by intent 9, 0 of its own requests; not counted: stored_script)",
 	} {
