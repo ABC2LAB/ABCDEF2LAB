@@ -26,8 +26,11 @@ MIN_NAME = 6
 
 
 def _gt_words() -> set[str]:
-    data = json.loads((GT_DIR / "challenges.json").read_text(encoding="utf-8"))
-    return {c["key"] for c in data["challenges"]} | {c["name"] for c in data["challenges"] if len(c["name"]) >= MIN_NAME}
+    # 인가 코어 목록(v1)은 키·이름을 다 본다. 챌린지 전체 목록(v2, 2026-12-12)은 키만 본다: 전체에는 'Error Handling'처럼
+    # 일반 영어 낱말인 이름이 있어 저장소의 다른 글(외부 도구 문서 등)과 우연히 겹친다. 키는 챌린지 고유 식별자라 다 본다.
+    core = json.loads((GT_DIR / "core-gt-v1.json").read_text(encoding="utf-8"))["challenges"]
+    every = json.loads((GT_DIR / "challenges.json").read_text(encoding="utf-8"))["challenges"]
+    return {c["key"] for c in core} | {c["name"] for c in core if len(c["name"]) >= MIN_NAME} | {c["key"] for c in every}
 
 
 class TestRealGroundTruth(unittest.TestCase):
@@ -35,7 +38,7 @@ class TestRealGroundTruth(unittest.TestCase):
         gt.use_ground_truth_file(gt.GT_FILE)  # 같은 프로세스에서 다른 시험이 바꿔 두었어도 실제 목록으로 본다
 
     def test_scorer_reads_the_gt_directory(self):
-        self.assertEqual(gt.GT_FILE, GT_DIR / "challenges.json")
+        self.assertEqual(gt.GT_FILE, GT_DIR / "core-gt-v1.json")
         self.assertEqual(Path(correlation.DEFAULT_PATH), GT_DIR / "gt_correlation.json")
         self.assertEqual((len(gt.ALL_CHALLENGES), len(gt.core_gt()), len(gt.bac_category())), (15, 9, 10))
         self.assertEqual(gt.axis_counts(gt.core_gt()), {gt.Axis.HORIZONTAL: 5, gt.Axis.VERTICAL: 4})
@@ -45,7 +48,7 @@ class TestRealGroundTruth(unittest.TestCase):
         self.assertTrue(rules == {c.key for c in gt.core_gt()}, "상관 규칙과 코어 목록이 다름")
 
     def test_human_table_and_machine_list_agree(self):
-        table = (GT_DIR / "challenges.md").read_text(encoding="utf-8")
+        table = (GT_DIR / "core-gt-v1.md").read_text(encoding="utf-8")
         rows = {line.split("|")[1].strip() for line in table.splitlines() if line.startswith("| ") and line.count("|") > 2}
         missing = [index for index, challenge in enumerate(gt.ALL_CHALLENGES) if challenge.key not in rows]
         self.assertEqual(missing, [], "표에 없는 정답 순번")

@@ -11,6 +11,7 @@ import (
 func TestCandidateRequestsShownOnlyWhenPresent(t *testing.T) {
 	in := accessReportFixture()
 	in.Entries[0].ClaimedRequest, in.Entries[0].OriginalRequest = "GET /things/quartz-atlas", "GET /things/quartz-atlas"
+	in.Entries[0].OriginalPickReason = "세션 없는 시도를 지목한 후보라 같은 호출의 교차 계정 짝을 원본으로 골랐습니다."
 	in.Entries[1].ClaimedRequest = "GET /things/<b>&other"
 	html, err := DiagnosticHTML(in)
 	if err != nil {
@@ -36,7 +37,13 @@ func TestCandidateRequestsShownOnlyWhenPresent(t *testing.T) {
 	if got := strings.Count(page, "<dt>원본 관찰 요청</dt>"); got != 1 {
 		t.Errorf("원본 관찰 요청 칸 %d개, 기대 1(원본 관찰 없는 후보에는 칸 없음)", got)
 	}
+	if got := strings.Count(page, "<dt>원본 선택 근거</dt>"); got != 1 || !strings.Contains(page, in.Entries[0].OriginalPickReason) {
+		t.Errorf("HTML 원본 선택 근거: 건수 %d", got)
+	}
 	if strings.Count(word, "후보 주장 요청") != 2 || strings.Count(word, "원본 관찰 요청") != 1 || !strings.Contains(word, "GET /things/quartz-atlas") {
 		t.Errorf("DOCX 칸 수가 다름: 주장 %d 원본 %d", strings.Count(word, "후보 주장 요청"), strings.Count(word, "원본 관찰 요청"))
+	}
+	if strings.Count(word, "원본 선택 근거") != 1 || !strings.Contains(word, in.Entries[0].OriginalPickReason) {
+		t.Error("DOCX 원본 선택 근거 누락")
 	}
 }

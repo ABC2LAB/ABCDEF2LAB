@@ -2,8 +2,10 @@
 """E③ 새 흐름 2·3단계(e3-new-flow-runner.md — 러너 개인 메모, 저장소에 없음, 12/7 사용자): 최초 회차가 끝난 작업에서 후보를 골라 후속 검토(e3/v1)를 보내고 기다린다.
 
 고르는 규칙은 기계 규칙이고 정답지를 보지 않는다(12/7 사용자): 먼저 후보마다 정책 조회(access-policy)를 읽어 제품이 운영자에게
-보이는 verification_ready가 참인 후보부터, 그다음 나머지를 id 오름차순으로 e3/v1을 보내서 제품이 받은(2xx) 것만, 대상마다 최대 3개.
-준비 안 된 후보 수는 상태·사유별로 세어 summary.readiness에 따로 남긴다(제품이 고칠 거리라 가리지 않는다).
+보이는 verification_ready가 참인 후보만 id 오름차순으로 e3/v1을 보내서 제품이 받은(2xx) 것만, 대상마다 최대 3개.
+준비 안 된 후보는 보내지 않고 수를 상태·사유별로 세어 summary.readiness에 따로 남긴다(제품이 고칠 거리라 가리지 않는다).
+준비 안 된 후보를 보내면 제품은 requested로 받아 두고 운영자 답을 기다릴 뿐 실행하지 않는다. 1~3바퀴(12/12) 미준비 접수 14건이
+모두 requested에 머물렀고, 후보마다 HELD_SECONDS를 기다려 회차만 늘었다. 예전처럼 미준비도 보내려면 SELECT_INCLUDE_UNREADY=1.
 하나를 받으면 그 요청이 끝날 때까지 기다린 뒤 다음 후보로 간다(E② Host는 실행 하나만 연다).
 
 값(비밀번호·토큰·객체 ID·응답 원문)은 출력하지 않는다. 원래 응답은 <폴더>/*.json(0600).
@@ -23,6 +25,8 @@ CAP = int(os.environ.get("SELECT_CAP", "3"))
 WAIT_SECONDS = int(os.environ.get("SELECT_WAIT_SECONDS", "600"))
 HELD_SECONDS = int(os.environ.get("SELECT_HELD_SECONDS", "120"))  # step 1(선택 기록)에 이만큼 머물고 대기 사유가 있으면 다음 후보로
 POLL_SECONDS = 3
+# 1이면 준비된 후보 뒤에 미준비 후보도 id 순으로 보낸다(12/12 전 동작, 제품의 대기 상태를 일부러 볼 때).
+INCLUDE_UNREADY = os.environ.get("SELECT_INCLUDE_UNREADY", "0") == "1"
 TERMINAL = ("completed", "failed", "cancelled", "expired")
 # 제품이 E③ 대상으로 받지 않는 후보(기록이 남지 않음). 그 밖의 거절은 이상으로 적는다.
 SKIP_ERRORS = ("access_review_not_applicable", "access_kind_ambiguous", "selected_verification_method_required")
@@ -98,7 +102,7 @@ def select(task, folder, call=api, tok=None, clock=time.time, sleep=time.sleep):
     ids = candidate_ids((body or {}).get("entries"))
     ready, ready_summary = readiness(task, ids, folder, tok, call=call)
     out(readiness=ready_summary)
-    order = ready + [c for c in ids if c not in ready]  # 준비된 후보 먼저, 나머지는 id 오름차순
+    order = ready + ([c for c in ids if c not in ready] if INCLUDE_UNREADY else [])  # 준비된 후보만(설정 시 나머지도 id 오름차순)
     rows, skipped, accepted, odd = [], {}, 0, []
     for cid in order:
         if accepted >= CAP:
@@ -144,6 +148,7 @@ def select(task, folder, call=api, tok=None, clock=time.time, sleep=time.sleep):
             verdicts[k] = verdicts.get(k, 0) + 1
     summary = {"candidates": len(ids), "readiness": ready_summary, "tried": len(rows), "accepted": accepted,
                "accepted_ready": sum(1 for r in rows if r.get("request_id") and r.get("ready")), "cap_hit": accepted >= CAP,
+               "include_unready": INCLUDE_UNREADY,
                "skipped_by_reason": skipped, "verdicts": verdicts,
                "confirmed": sum(1 for r in rows if r.get("verdict") == "confirmed"), "odd": odd}
     keep(folder, "select.json", {"task": int(task), "rows": rows, "summary": summary})

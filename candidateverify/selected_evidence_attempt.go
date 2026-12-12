@@ -23,6 +23,14 @@ const EvidencePickPair = "cross_account_pair"
 // 같은 요청 건수).
 const EvidencePickPairRepeat = "cross_account_pair_repeat"
 
+// 세션 없는 2xx 시도를 지목한 객체 후보에서 같은 호출의 귀속 요청을 고른 표시다. 세 값은 각각 짝 하나, 같은 요청을 반복한
+// 짝, 선언 객체 경로의 주장 요청에 대응한다. 저장 관찰의 evidence_pick만으로 지목한 세션 없는 시도 대신 귀속 원본을 골랐음을 알린다.
+const (
+	EvidencePickAnonymousClaimPair       = "anonymous_claim_cross_account_pair"
+	EvidencePickAnonymousClaimPairRepeat = "anonymous_claim_cross_account_pair_repeat"
+	EvidencePickAnonymousClaimRequest    = "anonymous_claim_request"
+)
+
 // EvidencePickClaim은 요청이 여러 건인 호출에서 교차 계정 짝은 없지만, 그 호출에 후보의 주장 자원(메서드·실제 경로)과 글자 그대로
 // 같은 요청이 있어 그 요청을 골랐다는 표시다(객체 수준 접근통제 후보). 고른 요청은 시험 계정으로 귀속되고 2xx를 받은 것이며,
 // 같은 주장 자원 요청이 여럿이면 모두 같은 URL(메서드·경로·질의)일 때만 고른다(어느 요청이든 같은 객체). 이 관찰은 소유 근거가
@@ -42,7 +50,7 @@ const EvidencePickClaim = "claimed_request"
 const EvidencePickFunctionClaim = "function_claimed_request"
 
 // EvidencePick은 호출 하나에서 고른 근거 시도, 고른 근거, 그 관찰이 결속되는 후보 하나다. GroupSize는 같은 요청 반복에서 첫째를 고른
-// 경우(EvidencePickPairRepeat)의 같은 요청 건수이고, 그 밖에는 0이다.
+// 경우(EvidencePickPairRepeat 또는 EvidencePickAnonymousClaimPairRepeat)의 같은 요청 건수이고, 그 밖에는 0이다.
 type EvidencePick struct {
 	AttemptRef  string
 	By          string
@@ -161,9 +169,11 @@ func (p EvidencePicks) For(c db.DiagnosticCandidate) (EvidencePick, bool) {
 //     같은 귀속 2xx 요청(로그인 아님, 전송·응답 완료)이 모두 같은 URL이면 가장 앞 시도다(EvidencePickClaim, 2026-12-09).
 //     URL이 둘 이상이면 어느 객체인지 몰라 고르지 않는다. declaredObject가 nil(선언 없음·옛 회차)이면 주장 요청을 고르지 않는다.
 //     소유는 후속 검토가 따로 확인한다.
+//   - 객체 후보가 세션 없는 2xx 시도를 지목하면 같은 호출의 위 규칙으로 귀속 원본을 고른다. 고른 행에는 세션 없는 지목에서
+//     왔다는 별도 표시를 남긴다. 지목 시도가 귀속 시도거나 2xx가 아니면 그 시도 하나만 본다.
 //   - 기능 수준(functionLevel): 위 주장 요청과 같은 규칙으로 고른다(EvidencePickFunctionClaim). 선언 객체 틀은 묻지 않는다. 관찰이
 //     잘린 호출은 보지 못한 요청에 다른 URL이 있을 수 있어 고르지 않는다. functionLevel이 nil이면 기능 수준 후보를 고르지 않는다.
-//   - 후보가 시도를 지목했으면(ClaimedAttemptRef) 그 시도만 본다(작업 72).
+//   - 위 세션 없는 객체 시도 예외 밖에서는 후보가 지목한 시도(ClaimedAttemptRef)만 본다(작업 72).
 //   - 주장이 없거나 맞는 요청이 없으면 고르지 않는다. 그 밖 후보, 후보 ID가 없는 후보, 같은 호출 참조가 둘인 호출도 고르지 않는다.
 func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2runner.TrustedResult, objectLevel, functionLevel func(db.DiagnosticCandidate) bool, declaredObject func(path string) bool) EvidencePicks {
 	pairs := map[string][]CrossAccountRequest{}
@@ -232,12 +242,34 @@ func SelectedEvidenceAttempts(candidates []db.DiagnosticCandidate, calls []e2run
 // objectEvidencePick은 객체 수준 후보 하나의 근거 시도다(SelectedEvidenceAttempts의 객체 수준 규칙). 못 고르면 빈 값이다.
 func objectEvidencePick(call e2runner.TrustedResult, pairs []CrossAccountRequest, truncated bool, c db.DiagnosticCandidate, declaredObject func(string) bool) EvidencePick {
 	if c.ClaimedAttemptRef != "" {
-		// 후보가 시도 하나를 지목했으면 그 시도만 본다(작업 72). 짝이나 같은 경로의 다른 요청을 빌려 붙이지 않는다.
+		// 세션 없는 성공 시도는 그 자체로 귀속 원본이 아니므로 같은 호출의 기존 짝·선언 경로 규칙을 적용한다.
+		if o, ok := claimedAttemptObservation(call, c); ok && anonymousSuccessfulAttempt(o) {
+			pick := unclaimedObjectEvidencePick(call, pairs, truncated, c, declaredObject)
+			switch pick.By {
+			case EvidencePickPair:
+				pick.By = EvidencePickAnonymousClaimPair
+			case EvidencePickPairRepeat:
+				pick.By = EvidencePickAnonymousClaimPairRepeat
+			case EvidencePickClaim:
+				pick.By = EvidencePickAnonymousClaimRequest
+			}
+			return pick
+		}
+		// 그 밖의 지목은 기존처럼 그 시도 하나만 본다(작업 72).
 		if attempt, by := claimedAttemptObjectPick(call, pairs, c, declaredObject); by != "" {
 			return EvidencePick{AttemptRef: attempt, By: by}
 		}
 		return EvidencePick{}
 	}
+	return unclaimedObjectEvidencePick(call, pairs, truncated, c, declaredObject)
+}
+
+func anonymousSuccessfulAttempt(o e2proxy.HTTPObservation) bool {
+	return o.RequestAccountRef == "" && o.LoginAttempt == nil && o.ForwardAttempted && o.ResponseComplete &&
+		o.StatusCode >= http.StatusOK && o.StatusCode < http.StatusMultipleChoices
+}
+
+func unclaimedObjectEvidencePick(call e2runner.TrustedResult, pairs []CrossAccountRequest, truncated bool, c db.DiagnosticCandidate, declaredObject func(string) bool) EvidencePick {
 	var matched []CrossAccountRequest
 	for _, p := range pairs {
 		if p.Method == c.ClaimedMethod && p.Path == c.ClaimedPath {
@@ -279,8 +311,9 @@ func functionEvidencePick(call e2runner.TrustedResult, c db.DiagnosticCandidate)
 
 // validEvidencePick은 고른 근거와 같은 요청 건수의 모양이다. 같은 요청 반복만 건수가 둘 이상이다.
 func validEvidencePick(by string, groupSize int) bool {
-	return (by == EvidencePickPair || by == EvidencePickClaim || by == EvidencePickFunctionClaim) && groupSize == 0 ||
-		by == EvidencePickPairRepeat && groupSize >= 2
+	return (by == EvidencePickPair || by == EvidencePickClaim || by == EvidencePickFunctionClaim ||
+		by == EvidencePickAnonymousClaimPair || by == EvidencePickAnonymousClaimRequest) && groupSize == 0 ||
+		(by == EvidencePickPairRepeat || by == EvidencePickAnonymousClaimPairRepeat) && groupSize >= 2
 }
 
 // sameRequestRepeated는 주장과 맞는 B 쪽 요청들이 같은 요청을 다시 보낸 것인지다: 요청 URL digest(빈 값 아님)·요청 계정·값 주인
@@ -401,7 +434,8 @@ func CandidateOwnsStoredObservation(c db.DiagnosticCandidate, row StoredObservat
 	switch row.EvidencePick {
 	case "":
 		return true
-	case EvidencePickPair, EvidencePickPairRepeat, EvidencePickClaim:
+	case EvidencePickPair, EvidencePickPairRepeat, EvidencePickClaim,
+		EvidencePickAnonymousClaimPair, EvidencePickAnonymousClaimPairRepeat, EvidencePickAnonymousClaimRequest:
 		// 유효한 고른 행의 결속 후보는 늘 0보다 크다(ValidSelectedStoredObservation).
 		return objectLevel && row.EvidenceCandidateID == c.ID
 	case EvidencePickFunctionClaim:

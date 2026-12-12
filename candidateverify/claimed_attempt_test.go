@@ -9,12 +9,13 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 )
 
-// 후보가 시도 하나를 지목하면(ClaimedAttemptRef, 작업 72) 회차 끝 근거 고르기는 경로 글자 맞추기 대신 그 시도만 본다.
+// 후보가 시도 하나를 지목하면(ClaimedAttemptRef, 작업 72) 회차 끝 근거 고르기는 대체로 그 시도만 본다.
 //   - 같은 경로에 URL이 여럿이라 어느 객체인지 몰라 못 고르던 호출도 지목한 시도를 고른다(선언 틀 조건은 그대로).
 //   - 지목한 시도가 E② 교차 계정 짝의 B 쪽 요청이면 짝 고르기다.
 //   - 지목한 시도가 짝이 아니고 선언 틀에도 안 맞으면 같은 호출의 다른 짝을 빌려 붙이지 않는다(12/10 NodeGoat 후보 23 모양:
 //     주장은 추측한 다른 ID, 짝은 다른 요청).
 //   - 지목한 시도와 주장 메서드·경로가 어긋난 기록은 고르지 않는다.
+//   - 세션 없는 완료 2xx를 지목한 객체 후보만 같은 호출의 기존 짝·선언 경로 규칙으로 귀속 원본을 고른다.
 func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 	pick := func(c db.DiagnosticCandidate, call e2runner.TrustedResult, declared func(string) bool) (EvidencePick, bool) {
 		got, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, declared), call.Call.CallRef)
@@ -48,9 +49,8 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 		t.Fatalf("한 호출에 같은 시도 참조가 둘인데 고름: %+v", got)
 	}
 	for name, change := range map[string]func(*e2proxy.HTTPObservation){
-		"응답 403":   func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden },
-		"계정 귀속 없음": func(o *e2proxy.HTTPObservation) { o.RequestAccountRef = "" },
-		"응답 미완료":   func(o *e2proxy.HTTPObservation) { o.ResponseComplete = false },
+		"응답 403": func(o *e2proxy.HTTPObservation) { o.StatusCode = http.StatusForbidden },
+		"응답 미완료": func(o *e2proxy.HTTPObservation) { o.ResponseComplete = false },
 	} {
 		badCall := call
 		badCall.Call = e2proxy.CloneCallResult(call.Call)
@@ -58,6 +58,12 @@ func TestSelectedEvidenceClaimedAttempt(t *testing.T) {
 		if got, ok := pick(c, badCall, evidenceDeclaredObject); ok {
 			t.Errorf("%s: 선언 틀만으로 귀속 2xx가 아닌 지목 시도를 고름: %+v", name, got)
 		}
+	}
+	noSession := call
+	noSession.Call = e2proxy.CloneCallResult(call.Call)
+	noSession.Call.Observations[2].RequestAccountRef = ""
+	if got, ok := pick(c, noSession, evidenceDeclaredObject); !ok || got.AttemptRef != "attempt-42" || got.By != EvidencePickAnonymousClaimRequest {
+		t.Fatalf("세션 없는 2xx 지목의 귀속 원본: %+v %v", got, ok)
 	}
 	rows := storedAttempts(t, c, []e2runner.TrustedResult{call}, c)
 	if row, ok := rows["call-two-urls"]; !ok || row.Source.Observation.AttemptRef != "attempt-44" || !CandidateOwnsStoredObservation(c, row, true) {

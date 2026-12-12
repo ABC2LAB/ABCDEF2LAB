@@ -69,3 +69,39 @@ def nodegoat_seed_passwords() -> dict:
     if not isinstance(seeds, dict) or not all(isinstance(seeds.get(u), str) and seeds[u] for u in NODEGOAT_SEEDS):
         raise SystemExit(f"{NODEGOAT_ACCOUNTS_FILE}에 user1·user2 비밀번호가 다 있어야 한다")
     return {u: seeds[u] for u in NODEGOAT_SEEDS}
+
+
+# Juice Shop 시험 계정(감독 D-62): 가입 API로 만드는 계정 둘. Juice Shop은 시작마다 DB를 새로 채워 가입 계정이 사라지므로, 같은 자격으로
+# 설치·리셋마다 다시 가입한다. 자격은 $JINDO_SECRETS/juiceshop-accounts.json(0600) 하나 — 제품 회차(O)와 원본(B)이 같은 파일을 읽는다.
+# 모양: {"juiceshop_a": {"email": …, "password": …, "security_answer": …}, "juiceshop_b": {…}}. 값은 출력하지 않는다.
+JUICESHOP_ACCOUNTS_FILE = os.path.join(SECRETS, "juiceshop-accounts.json")
+JUICESHOP_LABELS = ("juiceshop_a", "juiceshop_b")
+
+
+def juiceshop_accounts(create: bool = False) -> dict:
+    """Juice Shop 시험 계정 자격. 파일이 없고 create면 새로 만든다(난수 비밀번호·답, 이메일은 라벨 + 난수 꼬리, 0600)."""
+    if not os.path.isfile(JUICESHOP_ACCOUNTS_FILE):
+        if not create:
+            raise SystemExit(f"Juice Shop 시험 계정 파일이 없음: {JUICESHOP_ACCOUNTS_FILE} (install/prep_juiceshop.py가 처음에 만든다)")
+        import secrets
+        import string
+        pool = string.ascii_letters + string.digits
+        made = {}
+        for i, label in enumerate(JUICESHOP_LABELS):
+            pw = [secrets.choice(string.ascii_lowercase), secrets.choice(string.ascii_uppercase), secrets.choice(string.digits),
+                  secrets.choice("!@#")] + [secrets.choice(pool) for _ in range(12)]
+            secrets.SystemRandom().shuffle(pw)
+            made[label] = {"email": f"jindo.tester.{chr(97 + i)}.{secrets.token_hex(3)}@example.com", "password": "".join(pw),
+                           "security_answer": secrets.token_hex(6)}
+        os.makedirs(SECRETS, mode=0o700, exist_ok=True)
+        fd = os.open(JUICESHOP_ACCOUNTS_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(made, f)
+    if os.stat(JUICESHOP_ACCOUNTS_FILE).st_mode & 0o077:
+        raise SystemExit(f"{JUICESHOP_ACCOUNTS_FILE} 권한은 600이어야 한다")
+    got = json.load(open(JUICESHOP_ACCOUNTS_FILE, encoding="utf-8"))
+    keys = ("email", "password", "security_answer")
+    if not isinstance(got, dict) or not all(isinstance(got.get(l), dict) and all(isinstance(got[l].get(k), str) and got[l][k] for k in keys)
+                                            for l in JUICESHOP_LABELS):
+        raise SystemExit(f"{JUICESHOP_ACCOUNTS_FILE}에 juiceshop_a·juiceshop_b의 email·password·security_answer가 다 있어야 한다")
+    return {l: {k: got[l][k] for k in keys} for l in JUICESHOP_LABELS}

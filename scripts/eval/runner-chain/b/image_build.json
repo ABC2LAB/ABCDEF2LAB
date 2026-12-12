@@ -27,5 +27,16 @@
   "fields": ["name", "email", "number", "password"],
   "labels": ["crapi_a", "crapi_b"],
   "client_service": "crapi-workshop"
+ },
+ "juiceshop": {
+  "_note": "감독 D-62·D-64: 고정 이미지(수용시험과 같은 digest)의 users.yml 끝에 시험 계정 둘을 덧붙여 굽는다. 자격은 O와 같은 파일($JINDO_SECRETS/juiceshop-accounts.json). keys는 대상 안 사용자 목록의 키 이름(겹치지 않게), security_question_id는 O 가입 대본이 고르는 질문과 같은 번호(1).",
+  "from": "bkimminich/juice-shop@sha256:fe8cecfec60f7856a02b52072c879b1baf73f5a97faafdeb12ed9e8eaccc0c3d",
+  "out": "target(juiceshop)",
+  "users_path": "/juice-shop/data/static/users.yml",
+  "accounts": "juiceshop-accounts.json",
+  "labels": ["juiceshop_a", "juiceshop_b"],
+  "keys": ["jindoTesterA", "jindoTesterB"],
+  "security_question_id": 1,
+  "wait_seconds": 240
  }
 }

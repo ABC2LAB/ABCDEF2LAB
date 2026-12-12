@@ -72,7 +72,8 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 # 긴 말을 먼저 둔다: "nosql"이 "sql"보다, "redos"가 "dos"보다 앞.
 # 2026-12-10(발표 전 계획 A5): 한국어 유형 글·쿠키 속성·로그아웃 뒤 세션 무효화·보안 헤더 이름을 읽는다. 밑줄·하이픈은
 # 공백으로 바꾼 뒤 맞춘다(`reflected_xss`·`bola_missing_owner_filter`처럼 밑줄로 이은 글에서 `\b`가 안 걸렸다).
-# 정답지에 없는 유형(파일 올리기·경로 조작·입력 검증·오류 처리 등)은 일부러 바꾸지 않는다 — 정답 밖으로 남아 사람이 판정한다.
+# 정답지에 없는 유형은 일부러 바꾸지 않는다 — 정답 밖으로 남아 사람이 판정한다. 파일 올리기·경로 조작·입력 검증·오류 처리 등은
+# Juice Shop 정답(2026-12-12, D-62)에 들어와 맨 끝 새 이름으로 읽는다. 새 규칙은 기존 이름에 말을 더하지 않아 다른 대상 맞춤은 그대로다.
 # 쿠키 속성(HttpOnly·Secure·SameSite) 누락은 보안 설정으로만 센다. 인증 결함까지 붙이면 같은 글이 무차별 대입 항목과도
 # 부분 일치해 판정 거리만 늘었다(재채점에서 확인). 세션 관리 정답 항목은 두 유형을 다 가져 보안 설정만으로도 맞는다.
 _COOKIE_ATTR = (r"cookie.{0,40}(http[\s_-]*only|secure|same[\s_-]*site|flag|attribute)|insecure\s*(session\s*)?cookie|"
@@ -115,15 +116,59 @@ TYPE_RULES: tuple[tuple[str, str], ...] = (
     (r"known\s*vulnerab|vulnerable\s*component|outdated|(알려진|취약한)\s*(취약점|구성\s*요소|컴포넌트|라이브러리)", "vulnerable_component"),
     (r"log\s*injection|로그\s*(인젝션|주입|위조)", "log_injection"),
     (r"prompt\s*injection|프롬프트\s*(인젝션|주입)", "prompt_injection"),
+    # ---- Juice Shop 정답 유형(2026-12-12, D-62). 정답 항목 이름이 아니라 일반 취약점 분류 이름만 읽는다 ----
+    (r"\bxxe\b|xml\s*external\s*entit|(xml\s*)?외부\s*(개체|엔티티)", "xxe"),
+    (r"path\s*traversal|directory\s*traversal|dot\s*dot\s*slash|\blfi\b|local\s*file\s*(inclusion|read|disclosure)|"
+     r"arbitrary\s*file\s*(read|write)|null\s*byte|zip\s*slip|경로\s*(조작|순회|탐색|우회)|디렉(터|토)리\s*(순회|탐색|조작)|널\s*바이트",
+     "path_traversal"),
+    (r"directory\s*(listing|index(ing)?|browsing)|autoindex|디렉(터|토)리\s*(목록|리스팅|인덱싱|노출)", "directory_listing"),
+    (r"file\s*upload|(unrestricted|arbitrary|malicious|unvalidated|insecure)\s*upload|"
+     r"upload\s*(size|type|extension|restriction|validation|bypass)|파일\s*업로드|업로드\s*(검증|제한|우회|크기|형식)", "file_upload"),
+    (r"input\s*validation|improper\s*validation|missing\s*validation|validation\s*(bypass|missing|flaw)|"
+     r"입력\s*(값\s*)?검증", "input_validation"),
+    (r"stack\s*trace|error\s*handling|verbose\s*error|(unhandled|uncaught)\s*(error|exception)|"
+     r"error\s*(message|page)s?\s*(disclos|leak|expos|reveal)|스택\s*트레이스|(오류|에러)\s*(처리|메시지\s*노출|노출)", "error_handling"),
+    (r"weak\s*(crypto|cipher|encryption|hash|hashing|algorithm)|insecure\s*(crypto|cipher|hash|hashing|encryption|algorithm)|"
+     r"broken\s*crypto|cryptographic\s*(failure|issue|weakness)|\bmd5\b|unsalted|"
+     r"암호화\s*(취약|약함|미흡)|(약한|취약한)\s*(암호|해시)", "weak_crypto"),
+    (r"race\s*condition|\btoctou\b|time\s*of\s*check|경(쟁|합)\s*(상태|조건)", "race_condition"),
+    (r"captcha|anti\s*automation|캡(차|챠)|자동화\s*방지", "anti_automation"),
+    (r"\b2fa\b|two\s*factor|\btotp\b|\bmfa\b|multi\s*factor|(2단계|이중|다중|2차)\s*인증", "mfa_bypass"),
+    (r"deserializ|역직렬화", "insecure_deserialization"),
+)
+
+
+# 제품 시험 범위 장부의 고정 유형 이름(agent/diagnostic_coverage.go coverageKinds, 대상과 무관)을 정답 유형 어휘로 읽는다
+# (2026-12-12, 작업 84). 모델이 후보 유형 칸에 이 이름을 그대로 쓰면(밑줄 → 공백) 위 자유 글 규칙에 안 걸려 유형 없음(`→ -`)으로
+# 떨어졌다(1~3바퀴: injection·token_handling·security_config·stored_script·numeric_and_replay·request forgery). 옮기는 범위는
+# 제품이 그 유형에 적어 둔 정의(record_coverage 설명)뿐이고 정답 항목을 보고 고르지 않았다. path_traversal은 Juice Shop 정답에서
+# 어휘에 들어와(2026-12-12) 위 자유 글 규칙이 그 이름 그대로 읽는다. 유형만 맞는다고 일치가 아니다: 정답 일치는 경로·메서드도 맞아야 한다(match_item).
+PRODUCT_KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    # 수식어 없는 'injection'만(제품 정의: SQL·NoSQL 연산자·서버 측 코드/템플릿 평가·OS 명령).
+    # SQL·로그·프롬프트·스크립트 주입처럼 앞에 말이 붙은 글에는 위 자유 글 규칙만 적용한다.
+    (r"(?:^|[/,;:(\[])\s*injection\b", ("sqli", "nosqli", "code_injection")),
+    (r"\bstored script\b", ("xss",)),
+    (r"\bssrf redirect\b", ("ssrf", "open_redirect")),
+    (r"\bnumeric and replay\b", ("business_logic",)),
+    (r"\btoken handling\b", ("jwt",)),
+    (r"\bknown versions?\b", ("vulnerable_component",)),
+    # 제품 정의가 쿠키 Secure·HttpOnly·SameSite 속성이라 위 쿠키 속성 규칙처럼 보안 설정으로만 센다.
+    (r"\bsession handling\b", ("security_misconfiguration",)),
+    # "server-side request forgery"는 SSRF다.
+    (r"(?<!side )\brequest forgery\b", ("csrf",)),
+    (r"\bsecurity config\b", ("security_misconfiguration",)),
 )
 
 
 def normalize_types(text: str) -> tuple[str, ...]:
-    low = re.sub(r"[_\-]+", " ", text.lower())
+    low = re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", text.lower()))
     out: list[str] = []
     for pattern, name in TYPE_RULES:
         if re.search(pattern, low) and name not in out:
             out.append(name)
+    for pattern, names in PRODUCT_KIND_RULES:
+        if re.search(pattern, low):
+            out.extend(n for n in names if n not in out)
     return tuple(out)
 
 
@@ -577,14 +622,29 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
         "gt": {"total": len(keys_all), "applicable": len(keys_app), "out_of_scope": len(keys_all) - len(keys_app)},
         "confirmed": {"all": rate(conf_full, keys_all), "applicable": rate(conf_full, keys_app),
                       "partial_only": sorted(conf_partial), "rows": conf_rows,
-                      "gt_mismatch": [r for r in conf_rows if r["gt_mismatch"]]},
+                      "gt_mismatch": [r for r in conf_rows if r["gt_mismatch"]],
+                      "multi_match": multi_match([r for r in conf_rows if r["oracle_value"] == "confirmed"], keys_app)},
         "candidates": {"count": len(rows), "buckets": dict(Counter(r["bucket"] for r in rows)),
                        "all": rate(cand_full, keys_all), "applicable": rate(cand_full, keys_app),
                        "partial_only": sorted(cand_partial),
                        "judged_gt_items": sorted(judged_items & set(keys_all)),
+                       "multi_match": multi_match(rows, keys_app, judged_items),
                        "precision": precision(rows),
                        "rows": rows},
     }
+
+
+def multi_match(rows: list[dict], keys_app: list[str], judged: set[str] = frozenset()) -> dict:
+    """한 행(후보·확정)이 정답 항목 둘 이상과 full로 맞은 건수(2026-12-12 감독 D-66). 채점 규칙은 그대로 두고, 같은 요청 모양·유형을
+    여러 항목이 나눈 정답지에서 크레딧이 얼마나 후하게 잡혔는지 표 각주로 보이려고 낸다.
+    `only_via_multi`는 그런 행으로만 맞은 항목이다(다른 행이 하나만 맞혔거나 사람 판정이 진짜로 그 항목을 가리켰으면 빠진다)."""
+    multi = [r for r in rows if sum(1 for kind in r["matches"].values() if kind == "full") >= 2]
+    items = {k for r in multi for k, kind in r["matches"].items() if kind == "full"}
+    multi_ids = {id(r) for r in multi}
+    single = {k for r in rows if id(r) not in multi_ids for k, kind in r["matches"].items() if kind == "full"} | set(judged)
+    only = items - single
+    return {"rows": len(multi), "items": sorted(items), "only_via_multi": sorted(only),
+            "only_via_multi_applicable": [k for k in keys_app if k in only]}
 
 
 def precision(rows: list[dict]) -> dict:
@@ -641,6 +701,9 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
               f" · 분모 밖: 정보 {p['info']}, 판정 필요 {p['needs_judgment']}, 부분 일치(판정 전) {p['partial_unjudged']}, 증거 부족 {p['insufficient']}"]
     if k["judged_gt_items"]:
         lines += ["- 사람 판정으로 탐지에 더한 정답: " + ", ".join(f"`{x}`" for x in k["judged_gt_items"])]
+    for label, by, m in (("후보", "후보로만", k["multi_match"]), ("확정", "확정으로만", c["multi_match"])):
+        lines += [f"- {label} 하나가 정답 2개 이상을 맞힘: {label} {m['rows']}건 · 맞힌 정답 {len(m['items'])}개"
+                  f"(그런 {by} 맞은 정답 {len(m['only_via_multi'])}개, 적용 {len(m['only_via_multi_applicable'])}개)"]
     lines += [""]
     lines += ["| 확정 자원 | 판정 | 조회 요청 | 정답 |", "|---|---|---|---|"]
     for r in c["rows"]:

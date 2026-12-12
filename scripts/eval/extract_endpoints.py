@@ -7,6 +7,9 @@
   (`{이름}` 자리표 유지), servers의 경로 앞부분이 있으면 붙인다.
 - express: `app.METHOD("경로", …)`·`router.METHOD(…)`와 `app.use("앞부분", 이름)`으로 붙인 라우터 파일(같은 폴더의
   require("./파일"))을 읽는다. 주석 안 줄은 빼고, `:이름`은 `{이름}`, 템플릿 문자열의 `${이름}`도 `{이름}`으로 바꾼다.
+  2026-12-12(Juice Shop): 경로 배열(`app.get(["/a", "/b"], …)`), TS·ES `import 이름 from "./파일"` 라우터(.js 없으면 .ts),
+  경로에 붙인 이름 정해진 정적 미들웨어(serve-index → GET 경로, express.static·serve-static → GET 경로/{file})도 읽는다.
+  앱이 만든 파일 처리기·ORM 자동 REST는 읽지 않는다(목록 밖).
 
 - spring: 컨트롤러 폴더의 `*.java`. 클래스의 `@RequestMapping("앞부분")`과 메서드의 `@GetMapping("경로")`류를 잇는다.
 - gorilla: Go gorilla/mux의 `HandleFunc("경로", …).Methods("GET", …)`.
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import json
 import re
 import sys
@@ -138,8 +142,19 @@ def openapi_endpoints(spec: Path) -> tuple[list[dict], dict]:
 # ---- Express --------------------------------------------------------------------------------------------------
 
 _ROUTE = re.compile(r"\b(app|router)\s*\.\s*(get|head|post|put|patch|delete|options|all)\s*\(\s*(['\"`])((?:(?!\3).)*)\3", re.S)
+# 경로 배열(`app.get(['/a', '/b'], …)`, 2026-12-12 Juice Shop). 배열 안 문자열 하나하나가 같은 메서드의 경로다.
+_ROUTE_ARRAY = re.compile(r"\b(app|router)\s*\.\s*(get|head|post|put|patch|delete|options|all)\s*\(\s*\[([^\]]*)\]", re.S)
+_STRING = re.compile(r"(['\"`])((?:(?!\1).)*)\1")
 _USE = re.compile(r"\b(?:app|router)\s*\.\s*use\s*\(\s*(['\"`])((?:(?!\1).)*)\1\s*,\s*([A-Za-z_$][\w$]*)\s*\)")
+# 경로에 붙인 이름 정해진 정적 미들웨어(2026-12-12 감독 D-66 (가)). serve-index는 그 경로의 디렉터리 목록(GET 경로),
+# express.static·serve-static은 그 경로 아래 파일(GET 경로/{file})이다. 앱이 직접 만든 파일 처리기(`fileServer()` 같은 호출)는
+# 무엇을 내는지 이름만으로 알 수 없어 읽지 않는다(목록 밖으로 남고, 정답 쪽 시험이 그 수를 고정한다).
+_USE_ARGS = re.compile(r"\b(?:app|router)\s*\.\s*use\s*\(\s*(['\"`])((?:(?!\1).)*)\1\s*,([^\n]*)")
+STATIC_LISTING = (re.compile(r"\bserveIndex\s*\("),)
+STATIC_FILES = (re.compile(r"\bexpress\s*\.\s*static\s*\("), re.compile(r"\bserveStatic\s*\("))
 _REQUIRE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['\"](\.{1,2}/[^'\"]+)['\"]\s*\)")
+# TS·ES 모듈 기본 가져오기(`import name from './routes/x'`, 2026-12-12 Juice Shop). require와 같이 라우터 파일로 따라간다.
+_IMPORT = re.compile(r"^\s*import\s+([A-Za-z_$][\w$]*)\s+from\s+['\"](\.{1,2}/[^'\"]+)['\"]", re.M)
 
 
 def strip_js_comments(text: str) -> str:
@@ -186,28 +201,53 @@ def _join(prefix: str, path: str) -> str:
     return joined or "/"
 
 
-def express_endpoints(index: Path, prefix: str = "", seen: frozenset[Path] = frozenset()) -> tuple[list[dict], list[str]]:
-    """(엔드포인트, 읽은 파일 목록). 같은 파일을 두 번 따라가지 않는다."""
+def _route_methods(word: str) -> list[str]:
+    return [x.upper() for x in METHODS if x not in ("head", "options")] if word == "all" else [word.upper()]
+
+
+def _module_file(base: Path, rel: str) -> Path:
+    """확장자 없는 상대 경로는 .js, 없으면 .ts(TS 라우터). .js를 먼저 봐서 예전 대상의 결과가 그대로다."""
+    target = base / rel
+    if target.suffix:
+        return target
+    for suffix in (".js", ".ts"):
+        if target.with_suffix(suffix).is_file():
+            return target.with_suffix(suffix)
+    return target.with_suffix(".js")
+
+
+def express_endpoints(index: Path, prefix: str = "", seen: frozenset[Path] = frozenset(),
+                      root: Path | None = None) -> tuple[list[dict], list[str]]:
+    """(엔드포인트, 읽은 파일 목록 = 처음 파일 폴더 기준 상대 경로). 같은 파일을 두 번 따라가지 않는다."""
     index = index.resolve()
+    root = index.parent if root is None else root
     if index in seen:
         raise ExtractError("express_router_cycle")
     text = strip_js_comments(index.read_text(encoding="utf-8"))
     out: list[dict] = []
-    files = [index.name]
+    files = [Path(os.path.relpath(index, root)).as_posix()]
     for m in _ROUTE.finditer(text):
-        methods = [x.upper() for x in METHODS if x not in ("head", "options")] if m.group(2) == "all" else [m.group(2).upper()]
-        for method in methods:
+        for method in _route_methods(m.group(2)):
             out.append({"method": method, "path": _join(prefix, _express_path(m.group(4)))})
-    requires = {name: rel for name, rel in _REQUIRE.findall(text)}
+    for m in _ROUTE_ARRAY.finditer(text):
+        for path in (s.group(2) for s in _STRING.finditer(m.group(3))):
+            for method in _route_methods(m.group(2)):
+                out.append({"method": method, "path": _join(prefix, _express_path(path))})
+    for m in _USE_ARGS.finditer(text):
+        mount, args = _join(prefix, _express_path(m.group(2))), m.group(3)
+        if any(p.search(args) for p in STATIC_LISTING):
+            out.append({"method": "GET", "path": mount})
+        if any(p.search(args) for p in STATIC_FILES):
+            out.append({"method": "GET", "path": _join(mount, "/{file}")})
+    modules = {name: rel for name, rel in _REQUIRE.findall(text)} | {name: rel for name, rel in _IMPORT.findall(text)}
     for _, mount, name in _USE.findall(text):
-        rel = requires.get(name)
+        rel = modules.get(name)
         if rel is None:
             continue  # 미들웨어(오류 처리기 등)
-        target = (index.parent / rel)
-        target = target if target.suffix else target.with_suffix(".js")
+        target = _module_file(index.parent, rel)
         if not target.is_file():
             raise ExtractError("express_router_file_missing")
-        sub, sub_files = express_endpoints(target, _join(prefix, mount), seen | {index})
+        sub, sub_files = express_endpoints(target, _join(prefix, mount), seen | {index}, root)
         out += sub
         files += sub_files
     return out, files

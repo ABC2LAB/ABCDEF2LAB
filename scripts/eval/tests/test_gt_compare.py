@@ -110,7 +110,7 @@ class TestMatching(unittest.TestCase):
             "Missing HSTS header": ("security_misconfiguration",),
             "X-Powered-By header reveals framework": ("security_misconfiguration",),
             "보안 헤더 누락": ("security_misconfiguration",),
-            "잘못된 설정(디렉터리 목록)": ("security_misconfiguration",),
+            "잘못된 설정(디렉터리 목록)": ("security_misconfiguration", "directory_listing"),
             "서버 버전 정보 노출": ("data_exposure", "security_misconfiguration"),
             "서버 측 요청 위조": ("ssrf",),
             "사이트 간 요청 위조(프로필 변경)": ("csrf",),
@@ -127,12 +127,186 @@ class TestMatching(unittest.TestCase):
             "Logout page open redirect": ("open_redirect",),
             "Blog output escaping": (),
             # 정답 유형 어휘에 없는 유형은 바꾸지 않는다(정답 밖으로 남아 사람이 판정)
-            "파일 업로드 검증 누락": (),
-            "경로 조작(Path Traversal)": (),
-            "입력 검증 미흡": (),
+            "HTML 주석 속 개발 메모": (),
+            # 아래 셋은 12/10엔 어휘 밖이었다. Juice Shop 정답(2026-12-12)에 들어와 새 이름으로 읽는다.
+            "파일 업로드 검증 누락": ("file_upload",),
+            "경로 조작(Path Traversal)": ("path_traversal",),
+            "입력 검증 미흡": ("input_validation",),
         }
         for text, want in cases.items():
             self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_types_product_kinds(self):
+        # 2026-12-12(작업 84): 제품 시험 범위 장부의 고정 유형 이름을 그대로 쓴 후보 유형 글. 앞 자유 글 규칙 뒤에 붙는다.
+        cases = {
+            "injection": ("sqli", "nosqli", "code_injection"),
+            "Injection (input reflected in error)": ("sqli", "nosqli", "code_injection"),
+            "token_handling": ("jwt",),
+            "security_config": ("security_misconfiguration",),
+            "stored_script": ("xss",),
+            "Stored Script (미 이스케이프 저장/재노출)": ("xss",),
+            "stored_script/reflected script injection (unencoded HTML attribute reflection)": ("xss",),
+            "numeric_and_replay (negative/zero/huge quantity accepted, repeated orders allowed)": ("business_logic",),
+            "request forgery": ("csrf",),
+            "request_forgery": ("csrf",),
+            "known_versions": ("vulnerable_component",),
+            "session_handling": ("security_misconfiguration",),
+            "ssrf_redirect": ("ssrf", "open_redirect"),
+            "user_enumeration": ("user_enumeration",),
+            "mass_assignment": ("mass_assignment",),
+            "data_exposure": ("data_exposure",),
+            # path_traversal은 Juice Shop 정답(2026-12-12)으로 어휘에 들어와 자유 글 규칙이 그 이름으로 읽는다
+            "path_traversal": ("path_traversal",),
+            # 앞에 말이 붙은 주입·서버 측 요청 위조는 위 규칙만 읽는다
+            "server-side request forgery": ("ssrf",),
+            "server-side   request forgery": ("ssrf",),
+            "SQL injection": ("sqli",),
+            "log injection": ("log_injection",),
+            "prompt injection": ("prompt_injection",),
+            "script injection": (),
+            "Cross-site request forgery (missing anti-CSRF token)": ("csrf",),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_types_added_for_juice_shop(self):
+        # 2026-12-12(D-62): Juice Shop 정답에 들어온 유형. 영어·한국어·밑줄 글과 비슷하지만 아닌 글. 기대값은 TYPE_RULES 순서다.
+        cases = {
+            "XXE in XML upload": ("xxe",),
+            "XML External Entity injection": ("xxe",),
+            "XML 외부 엔티티 주입": ("xxe",),
+            "Directory traversal (../)": ("path_traversal",),
+            "Poison null byte bypasses extension check": ("path_traversal",),
+            "Local file read via layout parameter": ("path_traversal",),
+            "zip_slip_archive_extraction": ("path_traversal",),
+            "널 바이트로 확장자 검사 우회": ("path_traversal",),
+            "Directory listing enabled": ("directory_listing",),
+            "directory_indexing_exposes_files": ("directory_listing",),
+            "디렉터리 목록 노출": ("directory_listing",),
+            "Unrestricted file upload": ("file_upload",),
+            "upload_size_not_checked_server_side": ("file_upload",),
+            "업로드 크기 제한 우회": ("file_upload",),
+            "Improper input validation (zero rating)": ("input_validation",),
+            "입력값 검증 누락": ("input_validation",),
+            "Verbose error with stack trace": ("error_handling",),
+            "Unhandled exception page": ("error_handling",),
+            "스택 트레이스 노출": ("error_handling",),
+            "Weak hashing (MD5)": ("weak_crypto",),
+            "unsalted_md5_password_hashes": ("weak_crypto",),
+            "약한 해시 알고리즘": ("weak_crypto",),
+            "Race condition in like counter": ("race_condition",),
+            "경쟁 상태(동시 요청)": ("race_condition",),
+            "CAPTCHA bypass": ("anti_automation",),
+            "캡차 재사용": ("anti_automation",),
+            "2FA bypass with leaked TOTP secret": ("mfa_bypass",),
+            "two_factor_authentication_bypass": ("broken_access_control", "mfa_bypass"),
+            "2단계 인증 우회": ("broken_access_control", "mfa_bypass"),  # '인증 우회'는 기존 규칙대로 접근 통제로도 읽는다
+            "Insecure deserialization": ("insecure_deserialization",),
+            # 비슷하지만 아닌 글: 오류 기반 SQLi는 오류 처리 결함이 아니고, JWT 약한 비밀은 약한 암호 알고리즘이 아니다
+            "Error-based SQL injection": ("sqli",),
+            "JWT signed with weak secret": ("jwt",),
+            "XML parsing": (),
+            "Upload page": (),
+            "Validation": (),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_juice_shop_types_match_by_surface_and_both_denominators(self):
+        # 새 유형마다 맞는 유형·경로면 일치, 다른 유형이면 같은 경로라도 부분 일치. 적용 밖 항목을 맞히면 전체 분모에만 든다.
+        new = ("xxe", "path_traversal", "directory_listing", "file_upload", "input_validation", "error_handling",
+               "weak_crypto", "race_condition", "anti_automation", "mfa_bypass", "insecure_deserialization")
+        text = {"xxe": "XXE", "path_traversal": "Path traversal", "directory_listing": "Directory listing",
+                "file_upload": "Unrestricted file upload", "input_validation": "Improper input validation",
+                "error_handling": "Stack trace disclosure", "weak_crypto": "Weak crypto (MD5)",
+                "race_condition": "Race condition", "anti_automation": "CAPTCHA bypass", "mfa_bypass": "2FA bypass",
+                "insecure_deserialization": "Insecure deserialization"}
+        self.assertEqual(set(new), set(text))
+        self.assertTrue(set(new) <= {name for _, name in cmp.TYPE_RULES})
+        items = [item(f"s-{n}", (n,), (("POST", f"/s/{n}"),)) for n in new]
+        items.append(item("s-out", ("path_traversal",), (("GET", "/s/out/{file}"),), False, "browser only"))
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc(items)), encoding="utf-8")
+            target = gt.load_target(path)
+
+        def cand(ref, type_text, method, p):
+            return {"ref": ref, "type_text": type_text, "title": "t", "requests": [{"method": method, "path": p, "origin": "title"}],
+                    "statuses": {"200": 1}, "responses": 1}
+        rows = [cand(f"ok-{n}", text[n], "POST", f"/s/{n}") for n in new]
+        rows += [cand(f"other-{n}", "IDOR", "POST", f"/s/{n}") for n in new]
+        rows.append(cand("out", "Path traversal", "GET", "/s/out/x.md"))
+        body = {"format": cmp.CANDIDATES_FORMAT, "candidates": rows}
+        out = cmp.compare(target, cmp.candidates_from_json(body), [], {}, frozenset())
+        got = {r["candidate"]: (r["bucket"], r["matches"]) for r in out["candidates"]["rows"]}
+        for n in new:
+            self.assertEqual(got[f"ok-{n}"], ("gt_match", {f"s-{n}": "full"}), n)
+            self.assertEqual(got[f"other-{n}"], ("gt_partial", {f"s-{n}": "partial_type"}), n)
+        self.assertEqual(got["out"], ("gt_match", {"s-out": "full"}))
+        self.assertEqual(out["gt"], {"total": len(new) + 1, "applicable": len(new), "out_of_scope": 1})
+        self.assertEqual((out["candidates"]["all"]["detected"], out["candidates"]["all"]["total"]), (len(new) + 1, len(new) + 1))
+        self.assertEqual((out["candidates"]["applicable"]["detected"], out["candidates"]["applicable"]["total"]), (len(new), len(new)))
+        self.assertNotIn("s-out", out["candidates"]["applicable"]["keys"])
+
+    def test_multi_match_counts_rows_that_hit_two_or_more_items(self):
+        # 감독 D-66: 같은 요청 모양·유형을 나눈 정답 항목을 후보 하나가 함께 맞힌 건수. 채점 규칙(탐지 수)은 그대로다.
+        items = [item("s-a", ("sqli",), (("POST", "/login"),)), item("s-b", ("sqli",), (("POST", "/login"),)),
+                 item("s-c", ("sqli",), (("POST", "/login"),), False, "needs outside data"),
+                 item("s-d", ("idor",), (("GET", "/things/{id}"),)), item("s-e", ("idor",), (("GET", "/things/{id}"),))]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc(items)), encoding="utf-8")
+            target = gt.load_target(path)
+
+        def cand(ref, type_text, method, p, responses=1):
+            return {"ref": ref, "type_text": type_text, "title": "t", "requests": [{"method": method, "path": p, "origin": "title"}],
+                    "statuses": {"200": responses} if responses else {}, "responses": responses}
+
+        def run(rows, confirmed=(), reads=None):
+            body = {"format": cmp.CANDIDATES_FORMAT, "candidates": rows}
+            return cmp.compare(target, cmp.candidates_from_json(body), list(confirmed), reads or {}, frozenset())
+
+        out = run([cand("c1", "SQL injection", "POST", "/login"), cand("c2", "IDOR", "GET", "/things/3"),
+                   cand("c3", "SQL injection", "POST", "/login", responses=0)])
+        m = out["candidates"]["multi_match"]
+        # c1 하나가 s-a·s-b·s-c를, c2 하나가 s-d·s-e를 맞힌다. 응답 없는 c3은 증거 부족이라 세지 않는다.
+        self.assertEqual((m["rows"], m["items"]), (2, ["s-a", "s-b", "s-c", "s-d", "s-e"]))
+        self.assertEqual(m["only_via_multi"], ["s-a", "s-b", "s-c", "s-d", "s-e"])
+        self.assertEqual(m["only_via_multi_applicable"], ["s-a", "s-b", "s-d", "s-e"])
+        self.assertEqual(out["candidates"]["applicable"]["detected"], 4)  # 탐지 수는 그대로
+        # 한 항목만 맞히는 다른 행이 있으면 그 항목은 '그런 행으로만 맞음'에서 빠진다(여기선 유형이 다른 정답을 하나 더 둠).
+        lone = gt.TargetItem("s-f", "n", "https://x", gt.Axis("H"), ("xss",), (gt.Endpoint("POST", "/comments"),), None, True, None)
+        target = gt.TargetGroundTruth(target.target, target.pin, target.items + (lone,))
+        out = run([cand("c1", "IDOR", "GET", "/things/3"), cand("c4", "XSS", "POST", "/comments")])
+        m = out["candidates"]["multi_match"]
+        self.assertEqual((m["rows"], m["items"], m["only_via_multi"]), (1, ["s-d", "s-e"], ["s-d", "s-e"]))
+        # 하나만 맞히는 행이 없으면 0이다.
+        out = run([cand("c4", "XSS", "POST", "/comments")])
+        self.assertEqual(out["candidates"]["multi_match"], {"rows": 0, "items": [], "only_via_multi": [], "only_via_multi_applicable": []})
+        # 확정도 같은 칸을 낸다(조회 경로가 두 항목과 맞음).
+        conf = [{"resource_type": "thing", "oracle_value": "confirmed", "record_status": "verified"}]
+        out = run([], conf, {"thing": cmp.Request("GET", "/things/{id}", "e3")})
+        self.assertEqual((out["confirmed"]["multi_match"]["rows"], out["confirmed"]["multi_match"]["items"]), (1, ["s-d", "s-e"]))
+        self.assertIn("후보 하나가 정답 2개 이상을 맞힘: 후보 0건", cmp.markdown(out, target.items))
+        self.assertIn("확정 하나가 정답 2개 이상을 맞힘: 확정 1건 · 맞힌 정답 2개(그런 확정으로만 맞은 정답 2개, 적용 2개)",
+                      cmp.markdown(out, target.items))
+
+    def test_multi_match_judged_item_is_not_only_via_multi(self):
+        rows = [{"matches": {"a": "full", "b": "full"}}, {"matches": {"c": "partial_type"}}]
+        self.assertEqual(cmp.multi_match(rows, ["a", "b"], {"a"})["only_via_multi"], ["b"])
+        self.assertEqual(cmp.multi_match(rows, ["b"], set())["only_via_multi_applicable"], ["b"])
+        self.assertEqual(cmp.multi_match([{"matches": {"a": "full", "b": "partial_type"}}], ["a"])["rows"], 0)
+
+    def test_product_kind_needs_surface_for_full_match(self):
+        # 제품 유형 이름을 읽어 유형이 맞아도 경로·메서드가 달라야 할 곳에서는 부분 일치에 머문다(표면이 일치를 가른다).
+        req = lambda m, p: cmp.Request(m, p, "claimed")  # noqa: E731
+        item = gt.TargetItem("k", "n", "https://x", gt.Axis("H"), ("sqli",), (gt.Endpoint("GET", "/things/{id}"),),
+                             None, True, None)
+        kinds = cmp.normalize_types("injection")
+        self.assertEqual(cmp.match_item(item, kinds, [req("GET", "/things/1")]), "full")
+        self.assertEqual(cmp.match_item(item, kinds, [req("POST", "/things/1")]), "partial_method")
+        self.assertIsNone(cmp.match_item(item, kinds, [req("GET", "/other/1")]))
+        self.assertEqual(cmp.match_item(item, cmp.normalize_types("path_traversal"), [req("GET", "/things/1")]), "partial_type")
 
     def test_path_shape_masks_values(self):
         mask = frozenset({"alice"})

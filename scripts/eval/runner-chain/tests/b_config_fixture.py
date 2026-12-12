@@ -9,7 +9,7 @@ out = sys.argv[1]
 case = sys.argv[2] if len(sys.argv) > 2 else "ok"
 OURS, BASE = "a" * 40, "e53a79fe4df0c95a5b09274de8db321fa038b00b"
 # 일부러 눈에 띄는 가짜 비밀번호: 시험이 표준 출력에 안 나오는지 본다
-PASSWORDS = {"vampi": "fake-vampi-pw-%d", "crapi": "fake-crapi-pw-%d", "nodegoat": "fake-ng-pw-%d"}
+PASSWORDS = {"vampi": "fake-vampi-pw-%d", "crapi": "fake-crapi-pw-%d", "nodegoat": "fake-ng-pw-%d", "juiceshop": "fake-js-pw-%d!"}
 
 
 def sha(n: int) -> str:
@@ -36,7 +36,7 @@ fill = {"ours_sha": OURS, "baseline_sha": BASE, "session_name": "b-20990101", "s
                   "split.manifest_path": f"{session}/manifest.json", "path_key_file": f"{keys}/path-b-20990101/path.key"}}
 json.dump(fill, open(f"{session}/fill.json", "w"))
 names = ["target(vampi)", "target(crapi-web)", "crapi-postgres", "crapi-mongo", "crapi-mailhog", "crapi-gateway", "crapi-identity",
-         "crapi-community", "crapi-workshop", "target(nodegoat)", "nodegoat-mongo"]
+         "crapi-community", "crapi-workshop", "target(nodegoat)", "nodegoat-mongo", "target(juiceshop)"]
 with open(f"{session}/image-ids.txt", "w") as f:
     for i, name in enumerate(names):
         missing = {"crapi_image_missing": "crapi-mongo", "vampi_image_missing": "target(vampi)"}.get(case)
@@ -52,4 +52,8 @@ private(f"{secrets}/b-accounts/vampi.json", vampi)
 private(f"{secrets}/b-accounts/crapi.json", {"crapi_a": {"email": "a@example.test", "password": PASSWORDS["crapi"] % 1, "name": "a"},
                                              "crapi_b": {"email": "b@example.test", "password": PASSWORDS["crapi"] % 2, "name": "b"}})
 private(f"{secrets}/nodegoat-accounts.json", {"user1": PASSWORDS["nodegoat"] % 1, "user2": PASSWORDS["nodegoat"] % 2})
+# Juice Shop: O 가입 대본과 같은 파일 모양(이메일·비밀번호·보안 답). B 설정은 이메일·비밀번호만 읽는다.
+private(f"{secrets}/juiceshop-accounts.json",
+        {f"juiceshop_{c}": {"email": f"jindo.tester.{c}.0f0f0f@example.com", "password": PASSWORDS["juiceshop"] % i, "security_answer": f"fake-answer-{c}"}
+         for i, c in ((1, "a"), (2, "b"))})
 print(session)

@@ -19,6 +19,8 @@ open(os.environ["CALLS"], "a").write("$s\n")
 if os.environ.get("FAIL_STEP") == "$s":
     sys.exit(2)
 args = sys.argv[1:]
+if "--gt" in args and os.environ.get("GTLOG"):
+    open(os.environ["GTLOG"], "a").write(args[args.index("--gt") + 1] + "\n")
 for flag in ("--out", "--json"):
     if flag in args:
         open(args[args.index(flag) + 1], "w").write("{}")
@@ -50,4 +52,17 @@ for s in b_candidates gt_compare endpoint_coverage run_metrics; do
   if [ $rc = 2 ] && [ "$last" = "$s" ] && [ -z "$left" ] && grep -q "after_failed step=$s rc=2" "$T/out"; then ok "$s 실패 → 2·뒤 단계 없음·산출물 없음"
   else bad "$s 실패 rc=$rc last=$last left=[$left]"; fi
 done
+# 4) 정답 비교·엔드포인트 집계가 받는 정답지 폴더(둘 다)는 대상 설정의 gt_dir(없으면 대상 이름) — Juice Shop은 juice-shop-v15, 모르는 대상은 2·단계 안 부름(감독 D-64)
+JRUN=$T/session/juiceshop/runs/baseline-x; mkdir -p "$JRUN"; echo '{}' > "$JRUN/b-export.json"
+gt_of() {  # gt_of <대상> → 종료 코드, gt_compare가 받은 --gt는 $T/gt.log
+  : > "$T/calls.log"; : > "$T/gt.log"
+  CALLS=$T/calls.log GTLOG=$T/gt.log FAIL_STEP= JINDO_RUNS=$T/runs B_CURRENT=$T/current.json bash "$H/b/after.sh" "$1" > "$T/out" 2>&1
+}
+gt_of vampi; rc=$?
+[ $rc = 0 ] && [ "$(sort -u "$T/gt.log")" = evaluation-gt/vampi/challenges.json ] && [ "$(wc -l < "$T/gt.log")" = 2 ] && ok "vampi 정답지 폴더 = 대상 이름" || bad "vampi 정답지 rc=$rc $(cat "$T/gt.log")"
+gt_of juiceshop; rc=$?
+[ $rc = 0 ] && [ "$(sort -u "$T/gt.log")" = evaluation-gt/juice-shop-v15/challenges.json ] && [ "$(wc -l < "$T/gt.log")" = 2 ] && ok "juiceshop 정답지 폴더 = gt_dir" || bad "juiceshop 정답지 rc=$rc $(cat "$T/gt.log")"
+mkdir -p "$T/session/dvwa/runs/baseline-x"; echo '{}' > "$T/session/dvwa/runs/baseline-x/b-export.json"
+gt_of dvwa; rc=$?
+[ $rc = 2 ] && grep -q unknown_target:dvwa "$T/out" && [ ! -s "$T/calls.log" ] && ok "모르는 대상 → 2·단계 안 부름" || bad "모르는 대상 rc=$rc"
 [ $FAIL = 0 ] && echo "test_b_after: 전부 통과" || { echo "test_b_after: 실패 있음"; exit 1; }

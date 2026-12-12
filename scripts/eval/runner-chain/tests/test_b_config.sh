@@ -14,7 +14,7 @@ config() {  # config <폴더> <대상> → 종료 코드, 출력은 <폴더>/<�
     --target "$3" --out "$2/$3" --model test/model > "$2/$3.out" 2>&1
 }
 D=$T/ok; S=$(python3 -I "$H/tests/b_config_fixture.py" "$D")
-for t in vampi crapi nodegoat; do
+for t in vampi crapi nodegoat juiceshop; do
   config "$D" "$S" "$t"; rc=$?
   if [ $rc = 0 ] && grep -q '^config-ok' "$S/$t.out"; then ok "$t 설정·검사 통과"; else bad "$t 설정 rc=$rc $(tail -c 300 "$S/$t.out")"; fi
   grep -q 'fake-.*-pw' "$S/$t.out" && bad "$t 계정 비밀번호가 표준 출력에 나옴" || ok "$t 비밀번호 출력 없음"
@@ -28,9 +28,9 @@ assert "Registered test accounts:" in desc and desc.count("(username ") == 2
 assert "observer_password_file" not in d["split"]
 assert d["preservation"]["series_ref"] == f"b3-{t}-20990101"
 stack = d.get("target_stack")
-want = {"vampi": None, "crapi": 7, "nodegoat": 1}[t]
+want = {"vampi": None, "crapi": 7, "nodegoat": 1, "juiceshop": None}[t]
 assert (stack is None) if want is None else len(stack["services"]) == want, stack
-assert (d["state"] is not None) == (t == "vampi")
+assert (d["state"] is not None) == (t in ("vampi", "juiceshop"))
 EOF
   # 작업 생성 검사(plan_task → task_request)까지 거친다 — 12/10 밤 B crAPI가 이메일 계정 아이디로 task_target_mismatch에
   # 멈춘 것을 설정 검사만으로는 못 잡았다(회귀 시험). 계정 아이디는 task_account_ids에 있어야 하고 작업 글에 그대로 있다.
@@ -47,12 +47,13 @@ done
 # nodegoat는 안 붙는다. 기대값은 b/declared_policy.py를 거치지 않고 출처(화면 계획 파일·crapi_declaration.py --forms)에서 따로 읽는다.
 # 붙인 작업 글도 작업 생성 검사(task_request)를 지나야 한다(경로 틀의 {id}·질의가 대상 검사에 걸리지 않는지).
 python3 -I -B "$H/chain/crapi_declaration.py" --forms > "$T/crapi-forms.json" || bad "crapi_declaration --forms"
+python3 -I -B "$H/chain/juiceshop_declaration.py" --forms > "$T/juiceshop-forms.json" || bad "juiceshop_declaration --forms"
 DP=$T/policy; SP=$(python3 -I "$H/tests/b_config_fixture.py" "$DP")
-for t in vampi crapi nodegoat; do
+for t in vampi crapi nodegoat juiceshop; do
   python3 -I -B "$H/b/config.py" --tree "$REPO" --fill "$SP/fill.json" --image-ids "$SP/image-ids.txt" --secrets "$DP/secrets" \
     --target "$t" --out "$SP/$t" --model test/model --declared-policy on > "$SP/$t.out" 2>&1; rc=$?
   [ $rc = 0 ] && grep -q '^config-ok' "$SP/$t.out" && ok "$t 선언 정책 on 설정·검사 통과" || bad "$t 선언 정책 on rc=$rc $(tail -c 300 "$SP/$t.out")"
-  python3 -I - "$SP/$t/runner.json" "$SP/$t/declared-policy.json" "$t" "$H/install/ui-plan.vampi.json" "$T/crapi-forms.json" <<'EOF' \
+  python3 -I - "$SP/$t/runner.json" "$SP/$t/declared-policy.json" "$t" "$H/install/ui-plan.vampi.json" "$T/crapi-forms.json" "$T/juiceshop-forms.json" <<'EOF' \
     && ok "$t 선언 정책 문장이 출처 선언과 같음" || bad "$t 선언 정책 문장"
 import json, sys
 d, p, t = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
@@ -64,6 +65,9 @@ elif t == "crapi":
     full = [f for f in json.load(open(sys.argv[5])) if f["form"] == "full"][0]["declaration"]["types"]
     want = sorted("GET " + x["read"]["path_template"] + (f"?{x['read']['id_query']}={{id}}" if x["read"].get("id_query") else "")
                   for x in full if x["sharing"] == "owner_only")
+elif t == "juiceshop":
+    users = json.load(open(sys.argv[6]))[0]["declaration"]["types"]
+    want = sorted("GET " + x["read"]["path_template"] for x in users if x["sharing"] == "owner_only")
 else:
     want = []
 assert p["enabled"] is True and p["reads"] == want and p["in_task"] == bool(want), (p, want)
@@ -95,8 +99,8 @@ for case in crapi_image_missing:crapi:image_missing vampi_image_missing:vampi:im
   if [ $rc != 0 ] && grep -q "$want" "$S/$t.out" && [ ! -f "$S/$t/runner.json" ]; then ok "$name → 멈춤($want)"; else bad "$name rc=$rc $(tail -c 200 "$S/$t.out")"; fi
 done
 D=$T/ok; S=$D/b-20990101
-config "$D" "$S" juiceshop; rc=$?
-[ $rc != 0 ] && grep -q unknown_target "$S/juiceshop.out" && ok "모르는 대상 → 멈춤" || bad "모르는 대상 rc=$rc"
+config "$D" "$S" dvwa; rc=$?
+[ $rc != 0 ] && grep -q unknown_target "$S/dvwa.out" && ok "모르는 대상 → 멈춤" || bad "모르는 대상 rc=$rc"
 # 모의 진행: 준비된 세션을 가리키는 current.json으로 run.sh DRY=1 → 세션 요약이 B 한 번
 printf '{"ours":"x","base":"y","tree":"%s","session":"%s","target":"vampi","model":"m"}' "$REPO" "$S/vampi" > "$S/vampi/current.json"
 printf '{"session":"%s","tree":"%s"}' "$S" "$REPO" > "$D/current.json"

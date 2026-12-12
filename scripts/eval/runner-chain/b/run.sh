@@ -1,6 +1,6 @@
 #!/bin/bash
 # 원본(B) 한 회차 — 대상 하나. **유료(모델 호출). 사용자 지시 뒤에만 돌린다.** 준비는 b/prepare.sh.
-# 사용: b/run.sh <vampi|crapi|nodegoat> [official_session 인자 …]     점검만(모델 호출 없음): DRY=1 b/run.sh <대상>
+# 사용: b/run.sh <vampi|crapi|nodegoat|juiceshop> [official_session 인자 …]     점검만(모델 호출 없음): DRY=1 b/run.sh <대상>
 # 환경(선택): B_CURRENT(기본 $JINDO_RUNS/b/current.json) · B_USAGE_CAP_USD(기본 4) · B_RUN_TIMEOUT(회차 대기 시한 초, 기본 4800 —
 #   시간 예산 3600 + 대상 기동·끝 처리. crAPI는 기동만 1분 30초쯤) · MIN_COMMIT_GB(gates/heavy_ok.sh가 읽음)
 # 하는 일: 시작 전 검사(호스트 시계 70초에 0.5초 이하 · 키 한도 · 다른 컨테이너 없음) → official_session(B만 1회, b/b_only.py)
@@ -37,6 +37,11 @@ NEED=$(python3 -I -c 'import sys;print(float(sys.argv[1])+1)' "$CAP")
 CREDIT=$(python3 -I "$G/credit_check.py" "$NEED"); CRC=$?
 echo "credit $CREDIT"; [ $CRC = 0 ] || { echo "credit_below_need_or_unknown — 시작 안 함"; exit 3; }
 [ "$(docker ps -q | wc -l)" = 0 ] || { echo "containers_running — 시작 안 함(다른 세션 컨테이너면 확인)"; exit 9; }
+# Juice Shop: 준비 뒤 자격 파일이 바뀌었으면 B 이미지 계정과 O 계정이 어긋난다 → 회차 직전에 한 번 더(일치 여부만, 감독 D-64)
+if [ "$TARGET" = juiceshop ]; then
+  JS_ID=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["target_image_id"])' "$S/runner.json")
+  python3 -I "$B/juiceshop_accounts_match.py" "$JS_ID" || { echo "juiceshop_accounts_mismatch — 시작 안 함"; exit 3; }
+fi
 echo "b_start $(date -u +%FT%TZ) target=$TARGET session=$S cap_usd=$CAP $(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print("model="+d["model"],"ours="+d["ours"][:8],"base="+d["base"][:8])' "$S/current.json")"
 OUT=$S/run-b-$STAMP.out
 # 기록 사본: tee는 INT·TERM을 무시하게 띄운다(Ctrl-C가 tee를 먼저 죽여 이 셸이 SIGPIPE로 정리 없이 끝나지 않게).

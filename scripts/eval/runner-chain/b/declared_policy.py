@@ -4,6 +4,7 @@
 O 체인이 제품에 넣는 E③ 선언과 같은 출처에서 소유자 전용(owner_only) 종류의 조회 틀만 뽑는다. 정답지(evaluation-gt)는 보지 않는다.
   - vampi: install/ui-plan.vampi.json의 declaration.kind(화면 단계 7이 이 값으로 선언을 넣는다)
   - crapi: chain/crapi_declaration.py의 declarations(...)[CRAPI_DECL_FORM, 기본 full](체인이 넣는 모양과 같은 함수)
+  - juiceshop: chain/juiceshop_declaration.py의 declaration()(체인이 넣는 선언과 같은 함수, 감독 D-62)
   - 그 밖(nodegoat): 선언이 없다 → 문장을 붙이지 않는다
 문장은 모델이 읽는 글이라 영어다(엔진 언어 규칙). 계정 문장처럼 작업 글 끝에 붙는다.
 담는 범위는 O 대본(chain/declared_policy_answer.py)이 답하는 범위와 같다: 선언의 owner_only 종류만(기능 수준·선언 없는 대상은 없음).
@@ -54,7 +55,17 @@ def crapi_reads(home: Path = HOME) -> list[str]:
     return [line for line in lines if line]
 
 
-READERS = {"vampi": vampi_reads, "crapi": crapi_reads}
+def juiceshop_reads(home: Path = HOME) -> list[str]:
+    sys.path.insert(0, str(home / "chain"))
+    try:
+        import juiceshop_declaration as jd  # 체인이 넣는 선언과 같은 함수
+    finally:
+        sys.path.pop(0)
+    lines = [_read_line("GET", t.get("read") or {}) for t in jd.declaration()["types"] if t.get("sharing") == "owner_only"]
+    return [line for line in lines if line]
+
+
+READERS = {"vampi": vampi_reads, "crapi": crapi_reads, "juiceshop": juiceshop_reads}
 
 
 def owner_only_reads(target: str, home: Path = HOME) -> list[str]:

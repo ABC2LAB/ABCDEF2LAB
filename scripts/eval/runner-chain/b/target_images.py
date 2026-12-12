@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """원본(B) 회차가 쓰는 '계정이 미리 든' 대상 이미지를 만든다(12/6 VAmPI·12/8 crAPI를 손으로 만든 과정을 옮김). 모델 호출 없음.
 Docker 빌드·컨테이너를 쓰므로 b/target_images.sh로 부른다(측정 구간이 아닐 때, heavy_ok 통과 뒤).
-사용: target_images.py <vampi|crapi> [--rebuild]
+사용: target_images.py <vampi|crapi|juiceshop> [--rebuild]
 
 vampi: 기준 이미지를 망 없이(--network none) 띄우고 컨테이너 안에서 127.0.0.1로 시험 계정 둘을 가입·로그인 → docker commit
        → 새 이미지를 다시 망 없이 띄워 두 계정 로그인을 재확인(실패하면 새 태그를 지운다).
@@ -11,6 +11,8 @@ crapi: 1) 환경 이미지: 리허설 overlay(체인 설치용)의 환경 중 �
           (chain/crapi_vehicle.py) → PostgreSQL·MongoDB 덤프 → 내림.
        3) 덤프를 초기화 때 복원하는 DB 이미지.
        4) 확인 스택: 만든 이미지 + 레포 overlay 환경만으로 다시 띄워 두 계정 로그인·A 차량을 확인 → 내림(실패하면 DB 이미지 태그를 지운다).
+juiceshop: 고정 이미지의 data/static/users.yml(시작 때 읽는 사용자 목록)에 시험 계정 둘을 덧붙여 구운 파생 이미지 → 망 없이 띄워
+       로그인·신원 이메일·토큰 역할을 확인(O와 같은 대본 install/juiceshop_js.py)하고 이미지 라벨의 계정 지문을 확인(실패하면 새 태그를 지운다).
 만들 이미지 참조는 b/images.json, 만드는 법은 b/image_build.json. 다 있으면 건너뛴다(--rebuild면 다시 만든다).
 비밀번호·토큰·VIN 같은 값은 출력하지 않는다(상태 코드·건수·이름만). Docker 오류 글은 $JINDO_RUNS/b/target-images/<대상>.log(0600)에만.
 작업 폴더($JINDO_RUNS/b/target-images/work-<대상>-<시각>, 0700: 덤프·로그인 파일·빌드 문맥)는 끝나면 지운다(B_IMAGES_KEEP_WORK=1이면 남김).
@@ -503,8 +505,124 @@ def build_crapi(docker: Docker, images: dict, spec: dict, targets: dict, rebuild
     return 0
 
 
+# ---------------------------------------------------------------- Juice Shop(감독 D-62·D-64)
+# Juice Shop은 시작할 때마다 DB를 새로 채운다(server.ts sync force + data/static/*.yml) → 계정을 가입시킨 뒤 commit해도 다음 시작에 사라진다.
+# 그래서 고정 이미지의 data/static/users.yml(시작 때 읽는 사용자 목록) 끝에 시험 계정 둘을 덧붙여 구운 파생 이미지를 만든다. 원래 파일은
+# 실행하지 않은 컨테이너(docker create)에서 cp로 꺼내고 내용은 출력하지 않는다(목록 모양·겹침만 본다). 제품 회차(O)는 같은 자격 파일로
+# 가입 API를 쓴다 → 두 쪽이 같은 이메일·역할·비밀번호인지는 같은 확인 대본(install/juiceshop_js.py)과 이미지 라벨의 계정 지문으로 본다.
+JUICE_NAME = "jindo-bimg-juiceshop"
+JUICE_REGISTERED_LOGIN_IP = "0.0.0.0"   # models/user.ts lastLoginIp 기본값(가입 API 계정이 갖는 값)
+sys.path.insert(0, str(HOME / "install"))
+import juiceshop_js  # noqa: E402
+
+
+def yaml_text(value: str) -> str:
+    """YAML 큰따옴표 글(JSON 글은 YAML 큰따옴표 글로도 같은 값이다)."""
+    return json.dumps(value, ensure_ascii=True)
+
+
+def juiceshop_users(original: bytes, accounts: dict, spec: dict) -> bytes:
+    """원래 users.yml 끝에 시험 계정을 덧붙인 바이트. 원래 목록이 아니거나 이메일·키가 겹치면 멈춘다. 덧붙인 뒤 다시 읽어 마지막 항목들이
+    넣으려던 값과 같은지 본다(값은 출력하지 않는다)."""
+    try:
+        before = yaml.safe_load(original.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        raise Stop("juiceshop_users_unreadable") from None
+    if not isinstance(before, list) or not all(isinstance(u, dict) for u in before):
+        raise Stop("juiceshop_users_not_list")
+    keys = {u.get("key") for u in before}
+    emails = {str(u.get("email", "")).lower() for u in before}
+    want, lines = [], []
+    for label, key in zip(spec["labels"], spec["keys"]):
+        a = accounts[label]
+        if key in keys or a["email"].lower() in emails or "@" not in a["email"]:
+            raise Stop(f"juiceshop_user_overlap:{label}")
+        # lastLoginIp: 사용자 목록에서 읽은 계정은 빈 글이 기본이고 가입 API 계정은 모델 기본 0.0.0.0이다 → 가입 계정과 같게 적는다.
+        row = {"email": a["email"], "customDomain": True, "key": key, "password": a["password"], "role": juiceshop_js.EXPECTED_ROLE,
+               "lastLoginIp": JUICE_REGISTERED_LOGIN_IP,
+               "securityQuestion": {"id": spec["security_question_id"], "answer": a["security_answer"]}}
+        want.append(row)
+        lines += [f"- email: {yaml_text(row['email'])}", "  customDomain: true", f"  key: {yaml_text(key)}",
+                  f"  password: {yaml_text(row['password'])}", f"  role: {yaml_text(row['role'])}",
+                  f"  lastLoginIp: {yaml_text(row['lastLoginIp'])}",
+                  "  securityQuestion:", f"    id: {int(spec['security_question_id'])}", f"    answer: {yaml_text(a['security_answer'])}"]
+    text = original.decode("utf-8")
+    out = text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n"
+    after = yaml.safe_load(out)
+    if not isinstance(after, list) or len(after) != len(before) + len(want) or after[len(before):] != want or after[:len(before)] != before:
+        raise Stop("juiceshop_users_append_mismatch")
+    return out.encode("utf-8")
+
+
+def tar_member(data: bytes) -> bytes:
+    """docker cp … - 의 tar 묶음에서 파일 하나를 꺼낸다."""
+    import io
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        files = [m for m in tar.getmembers() if m.isfile()]
+        if len(files) != 1:
+            raise Stop("juiceshop_users_copy_unexpected")
+        return tar.extractfile(files[0]).read()
+
+
+def build_juiceshop(docker: Docker, images: dict, spec: dict, rebuild: bool):
+    out_ref = images[spec["out"]]
+    have = docker.image_id(out_ref)
+    if have and not rebuild:
+        say(step="exists", target="juiceshop", ref=out_ref, id=have)
+        return 0
+    base_ref = spec["from"]
+    base_id = docker.image_id(base_ref)
+    if not base_id:
+        raise Stop(f"base_image_missing:{base_ref}")
+    accounts = read_accounts(spec["accounts"], ["email", "password", "security_answer"], spec["labels"])
+    labels = list(spec["labels"])
+    fp = juiceshop_js.fingerprint(accounts)
+    for name in (JUICE_NAME, JUICE_NAME + "-check"):
+        if docker("ps", "-aq", "--filter", f"name=^{name}$").stdout.strip():
+            raise Stop(f"container_exists:{name}")
+    work = work_dir("juiceshop")
+    built, checked = False, None
+    try:
+        docker("create", "--name", JUICE_NAME, "--network", "none", base_ref)
+        original = tar_member(docker("cp", f"{JUICE_NAME}:{spec['users_path']}", "-", binary=True).stdout)
+        docker("rm", "-f", JUICE_NAME, check=False)
+        write_private(work / "users.yml", juiceshop_users(original, accounts, spec))
+        original = None
+        write_private(work / "Dockerfile", (f"FROM {base_ref}\nCOPY --chown=65532:0 users.yml {spec['users_path']}\n"
+                                            f"LABEL {juiceshop_js.LABEL}=\"{fp}\"\n").encode())
+        docker.build(work, out_ref)
+        built = True
+        docker("run", "-d", "--name", JUICE_NAME + "-check", "--network", "none", out_ref)
+        checked = last_json(docker("exec", "-i", JUICE_NAME + "-check", juiceshop_js.NODE, "-e", juiceshop_js.SCRIPT,
+                                   stdin=json.dumps({"wait_seconds": spec["wait_seconds"], "register": False,
+                                                     "role": juiceshop_js.EXPECTED_ROLE, "accounts": accounts}).encode(),
+                                   timeout=spec["wait_seconds"] + 120).stdout)
+        say(step="check", target="juiceshop", result=checked)
+        if not juiceshop_js.ok(checked, labels, register=False):
+            raise Stop("juiceshop_check_login_failed")
+        label = docker("image", "inspect", "--format", "{{index .Config.Labels \"%s\"}}" % juiceshop_js.LABEL, out_ref).stdout.strip()
+        if label != fp:
+            raise Stop("juiceshop_label_mismatch")
+        built = False   # 확인까지 끝났으니 지우지 않는다
+    finally:
+        accounts = None
+        docker("rm", "-f", JUICE_NAME, check=False)
+        docker("rm", "-f", JUICE_NAME + "-check", check=False)
+        if built:
+            docker("image", "rm", out_ref, check=False)
+        if os.environ.get("B_IMAGES_KEEP_WORK") != "1":
+            shutil.rmtree(work, ignore_errors=True)
+    made = docker.image_id(out_ref)
+    write_record("juiceshop", {"made_at": utc(), "images": {spec["out"]: {"ref": out_ref, "id": made}},
+                               "from": {"ref": base_ref, "id": base_id}, "labels": labels, "role": juiceshop_js.EXPECTED_ROLE,
+                               "accounts_fingerprint_label": True, "checks": {"check": checked}})
+    say(step="done", target="juiceshop", ref=out_ref, id=made)
+    return 0
+
+
 def main(argv):
-    if not argv or argv[0] not in ("vampi", "crapi") or any(a != "--rebuild" for a in argv[1:]):
+    if not argv or argv[0] not in ("vampi", "crapi", "juiceshop") or any(a != "--rebuild" for a in argv[1:]):
         print(__doc__.split("\n")[2])
         return 2
     target, rebuild = argv[0], "--rebuild" in argv[1:]
@@ -518,6 +636,8 @@ def main(argv):
     try:
         if target == "vampi":
             return build_vampi(docker, images, spec, rebuild)
+        if target == "juiceshop":
+            return build_juiceshop(docker, images, spec, rebuild)
         return build_crapi(docker, images, spec, load_json(HOME / "b" / "targets.json"), rebuild)
     except Stop as e:
         say(step="stop", target=target, reason=str(e))
