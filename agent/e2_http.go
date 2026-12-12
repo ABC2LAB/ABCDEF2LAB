@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,14 +184,16 @@ type E2HTTPExecution struct {
 	CaptureSelectedProof bool
 	ObservePrompt        func(context.Context, string, []byte) error
 	ObserveResult        func(context.Context, e2runner.Result) error
-	Runner               E2HTTPRunner
-	Control              *E2HTTPControl
-	TaskID               int64
-	IntentID             int64
-	TaskRef              string
-	RunRef               string
-	MaxTurns             int
-	MaxDuration          time.Duration
+	// 후보 저장 뒤 신뢰 관찰로 귀속한 자산의 미결 응답 신호를 닫는 프로그램 콜백이다.
+	OnCandidateSaved func(db.DiagnosticCandidate)
+	Runner           E2HTTPRunner
+	Control          *E2HTTPControl
+	TaskID           int64
+	IntentID         int64
+	TaskRef          string
+	RunRef           string
+	MaxTurns         int
+	MaxDuration      time.Duration
 	// ApprovedOrigins는 이 실행의 E② 승인 규칙 origin이다(신뢰한 정책에서만 채운다). 비어 있으면 insert_assets를
 	// 붙이지 않는다(C24).
 	ApprovedOrigins []string
@@ -606,6 +609,48 @@ func parseE2HTTPBash(input json.RawMessage, hostTimeout time.Duration) (string, 
 // 32개이고 같은 앱의 응답은 대개 몇 가지 헤더 모양뿐이라, 넘치는 묶음은 버리고 response_headers_limited로 알린다.
 const e2HTTPMaxResponseHeaderGroups = 8
 
+const e2HTTPMaxResponseSignals = 16
+
+const e2HTTPResponseSignalNote = "Response signals are pattern matches, not a vulnerability verdict. If they appeared only after changing an input, compare with a normal request and submit a candidate when the effect reproduces."
+
+type e2HTTPResponseSignal struct {
+	Sequence   uint64   `json:"sequence"`
+	StatusCode int      `json:"status_code"`
+	Signals    []string `json:"signals"`
+}
+
+func e2HTTPResponseSignals(call e2proxy.CallResult) ([]e2HTTPResponseSignal, bool) {
+	evidence := make(map[string]e2proxy.ResponseEvidence, len(call.ResponseEvidence))
+	for _, ev := range call.ResponseEvidence {
+		evidence[fmt.Sprintf("%d:%s", ev.Sequence, ev.AttemptRef)] = ev
+	}
+	var out []e2HTTPResponseSignal
+	seen := map[uint64]bool{}
+	limited := false
+	for _, obs := range call.Observations {
+		if !obs.ForwardAttempted || (!obs.ResponseComplete && obs.StatusCode < 500) || seen[obs.Sequence] {
+			continue
+		}
+		seen[obs.Sequence] = true
+		ev := evidence[fmt.Sprintf("%d:%s", obs.Sequence, obs.AttemptRef)]
+		signals := make([]string, 0)
+		for _, code := range ev.Evidence.Signals {
+			if responseSignalKind(code) != nil && !slices.Contains(signals, code) {
+				signals = append(signals, code)
+			}
+		}
+		if len(signals) == 0 && obs.StatusCode < 500 {
+			continue
+		}
+		if len(out) == e2HTTPMaxResponseSignals {
+			limited = true
+			continue
+		}
+		out = append(out, e2HTTPResponseSignal{Sequence: obs.Sequence, StatusCode: obs.StatusCode, Signals: signals})
+	}
+	return out, limited
+}
+
 // e2HTTPSecurityHeaderList는 시스템 프롬프트가 response_headers.present의 대상 목록으로 적는 이름들이다. responseevidence의
 // 고정 목록과 같은지 시험으로 확인한다(목록이 바뀌면 문장도 바꾼다).
 const e2HTTPSecurityHeaderList = "Access-Control-Allow-Credentials, Access-Control-Allow-Origin, Cache-Control, " +
@@ -648,17 +693,24 @@ func e2HTTPResponseHeaderGroups(evidence []e2proxy.ResponseEvidence) ([]e2HTTPRe
 }
 
 func encodeE2HTTPResult(result e2runner.Result, isError bool, controls ...E2HTTPControlView) actool.Result {
-	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델 입력에는 그 가운데 헤더 사실만 묶어서 따로 싣는다(작업 73 A4b).
+	// 응답 구조 근거는 선택 후보 검증의 저장 관찰용이다. 워커 모델에는 헤더 사실과 고정 코드의 오류 신호 요약만 싣는다.
 	// 비교용 경로 칸은 회차 끝 근거 고르기 전용이라 뺀다(이슈 #1214). 사본이라 회차 끝에 다시 읽는 신뢰 결과는 그대로다.
 	headers, limited := e2HTTPResponseHeaderGroups(result.Trusted.Call.ResponseEvidence)
+	signals, signalsLimited := e2HTTPResponseSignals(result.Trusted.Call)
 	result.Trusted.Call.ResponseEvidence = nil
 	result.Trusted.Call.Observations = e2proxy.ModelObservations(result.Trusted.Call.Observations)
 	value := struct {
 		e2runner.Result
 		ResponseHeaders        []e2HTTPResponseHeaders `json:"response_headers,omitempty"`
 		ResponseHeadersLimited bool                    `json:"response_headers_limited,omitempty"`
+		ResponseSignals        []e2HTTPResponseSignal  `json:"response_signals,omitempty"`
+		ResponseSignalsLimited bool                    `json:"response_signals_limited,omitempty"`
+		ResponseSignalNote     string                  `json:"response_signal_note,omitempty"`
 		WorkerControl          *E2HTTPControlView      `json:"worker_control,omitempty"`
-	}{Result: result, ResponseHeaders: headers, ResponseHeadersLimited: limited}
+	}{Result: result, ResponseHeaders: headers, ResponseHeadersLimited: limited, ResponseSignals: signals, ResponseSignalsLimited: signalsLimited}
+	if len(signals) > 0 {
+		value.ResponseSignalNote = e2HTTPResponseSignalNote
+	}
 	if len(controls) > 0 {
 		value.WorkerControl = &controls[0]
 	}
@@ -843,6 +895,37 @@ func (w *Worker) executeE2HTTP(ctx context.Context, name string, taskID int64, a
 	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
 	state := &e2HTTPToolState{}
+	trustedCalls := func() []e2proxy.CallResult {
+		if reader, ok := binding.Runner.(interface{ Calls() []e2proxy.CallResult }); ok {
+			return reader.Calls()
+		}
+		return nil
+	}
+	if ts != nil && as != nil {
+		store := newCoverageDBStore(ts, as)
+		var candidateMu sync.Mutex
+		candidateAssets := map[int64]bool{}
+		binding.OnCandidateSaved = func(c db.DiagnosticCandidate) {
+			ids := resolveProgramSignalsForCandidate(store, taskID, c, trustedCalls())
+			candidateMu.Lock()
+			for _, id := range ids {
+				candidateAssets[id] = true
+			}
+			candidateMu.Unlock()
+		}
+		defer func() {
+			candidateMu.Lock()
+			copyAssets := make(map[int64]bool, len(candidateAssets))
+			for id := range candidateAssets {
+				copyAssets[id] = true
+			}
+			candidateMu.Unlock()
+			recordProgramResponseSignals(store, taskID, intent.ID, name, trustedCalls(), binding.SentRequests, copyAssets,
+				func() ([]db.DiagnosticCandidate, error) {
+					return ts.ListDiagnosticCandidates(taskID, binding.RunRef, db.MaxDiagnosticCandidates+1)
+				})
+		}()
+	}
 	runForIntent := func(runCtx context.Context, command string) (e2runner.Result, error) {
 		result, runErr := binding.Runner.RunForIntent(runCtx, binding.IntentID, command)
 		return observeE2HTTPBoundResult(runCtx, binding.ObserveResult, result, runErr)

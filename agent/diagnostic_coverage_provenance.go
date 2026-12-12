@@ -37,7 +37,7 @@ var coverageResponseKinds = map[string]bool{"known_versions": true, "session_han
 // coverageProvenanceNote는 출처 하한을 켰을 때 record_coverage 설명에 붙이는 문장이다. 거절을 받기 전에 알게 한다.
 const coverageProvenanceNote = " tried counts for the goals only when the intent that writes the record sent its own diagnostic requests to that endpoint asset in this run:" +
 	" at least as many requests as active tried kinds; known_versions, session_handling, security_config and data_exposure (read from any response) need one request total." +
-	" A Planner record sends no requests, so tried in it does not count; record in each Worker intent the kinds that intent tested."
+	" A signal needs one request from its recording intent to that asset, regardless of signal kinds, and does not raise the tried floor. A Planner record sends no requests, so tried or signals in it do not count; record in each Worker intent the kinds that intent tested."
 
 // coverageProvenanceKey는 출처를 묶는 단위(기록한 의도, 자산)다.
 type coverageProvenanceKey struct {
@@ -45,7 +45,7 @@ type coverageProvenanceKey struct {
 	asset  int64
 }
 
-// coverageProvenanceDrop은 세지 않은 tried 하나(의도·자산)다. sent는 그 의도가 그 자산으로 보낸 요청 수다.
+// coverageProvenanceDrop은 세지 않은 tried·signal 유형의 의도·자산 묶음이다. sent는 그 의도가 그 자산으로 보낸 요청 수다.
 type coverageProvenanceDrop struct {
 	asset  db.EndpointAsset
 	intent int64
@@ -53,8 +53,13 @@ type coverageProvenanceDrop struct {
 	kinds  []string
 }
 
-// coverageProvenanceUntestedReason은 세지 않은 tried를 옮길 때 붙이는 이유다(프로그램이 씀).
-const coverageProvenanceUntestedReason = "recorded as tried without enough of the recording intent's own requests to this endpoint"
+type coverageDroppedKinds struct {
+	tried   map[string]bool
+	signals map[string]bool
+}
+
+// coverageProvenanceUntestedReason은 세지 않은 tried·signal을 옮길 때 붙이는 이유다(프로그램이 씀).
+const coverageProvenanceUntestedReason = "recorded without enough of the recording intent's own requests to this endpoint"
 
 // coverageWithProvenance는 기록마다 tried를 그 기록을 쓴 의도의 요청에 맞춰 거른 기록과, 세지 않은 tried 목록을 돌려준다.
 // endpoints 밖 자산(제외 경로·승인 밖 메서드·endpoint 아닌 자산)은 손대지 않는다. 옛 기록(의도 칸 없음)은 Planner 기록처럼
@@ -66,9 +71,11 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	}
 	// 의도·자산마다 tried로 적은 유형(여러 기록의 합)을 모은다. 같은 의도가 기록을 나눠 써도 같은 요청을 두 번 세지 않게 한다.
 	claimed := map[coverageProvenanceKey]map[string]bool{}
+	signaled := map[coverageProvenanceKey]map[string]bool{}
+	keySet := map[coverageProvenanceKey]bool{}
 	for _, r := range records {
 		for _, e := range r.Entries {
-			if !coverageEntryShapeOK(e) || len(e.Tried) == 0 {
+			if !coverageEntryShapeOK(e) || len(e.Tried)+len(e.Signals) == 0 {
 				continue
 			}
 			for _, id := range e.AssetIDs {
@@ -76,23 +83,35 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 					continue
 				}
 				k := coverageProvenanceKey{r.IntentID, id}
+				keySet[k] = true
 				if claimed[k] == nil {
 					claimed[k] = map[string]bool{}
 				}
 				for _, kind := range e.Tried {
 					claimed[k][kind] = true
 				}
+				for _, signal := range e.Signals {
+					if !signalTargetsAsset(signal, id) {
+						continue
+					}
+					if signaled[k] == nil {
+						signaled[k] = map[string]bool{}
+					}
+					for _, kind := range signal.Kinds {
+						signaled[k][kind] = true
+					}
+				}
 			}
 		}
 	}
-	if len(claimed) == 0 {
+	if len(keySet) == 0 {
 		return records, nil
 	}
 	// 세지 않을 유형을 의도·자산마다 정한다.
-	dropped := map[coverageProvenanceKey]map[string]bool{}
+	dropped := map[coverageProvenanceKey]coverageDroppedKinds{}
 	var drops []coverageProvenanceDrop
-	keys := make([]coverageProvenanceKey, 0, len(claimed))
-	for k := range claimed {
+	keys := make([]coverageProvenanceKey, 0, len(keySet))
+	for k := range keySet {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -110,25 +129,26 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 				active = append(active, kind)
 			}
 		}
-		var drop []string
+		var lost coverageDroppedKinds
 		switch {
 		case n == 0:
-			for _, kind := range coverageKinds {
-				if claimed[k][kind] {
-					drop = append(drop, kind)
-				}
-			}
+			lost = coverageDroppedKinds{tried: claimed[k], signals: signaled[k]}
 		case n < len(active):
-			drop = active
+			lost.tried = map[string]bool{}
+			for _, kind := range active {
+				lost.tried[kind] = true
+			}
+		}
+		var drop []string
+		for _, kind := range coverageKinds {
+			if lost.tried[kind] || lost.signals[kind] {
+				drop = append(drop, kind)
+			}
 		}
 		if len(drop) == 0 {
 			continue
 		}
-		set := make(map[string]bool, len(drop))
-		for _, kind := range drop {
-			set[kind] = true
-		}
-		dropped[k] = set
+		dropped[k] = lost
 		drops = append(drops, coverageProvenanceDrop{asset: ep, intent: k.intent, sent: n, kinds: drop})
 	}
 	if len(drops) == 0 {
@@ -136,21 +156,21 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	}
 	out := make([]coverageRecord, 0, len(records))
 	for _, r := range records {
-		nr := coverageRecord{Version: r.Version, IntentID: r.IntentID}
+		nr := coverageRecord{Version: r.Version, IntentID: r.IntentID, ResolvedAssets: r.ResolvedAssets}
 		for _, e := range r.Entries {
-			if !coverageEntryShapeOK(e) || len(e.Tried) == 0 {
+			if !coverageEntryShapeOK(e) || len(e.Tried)+len(e.Signals) == 0 {
 				nr.Entries = append(nr.Entries, e)
 				continue
 			}
 			// 세지 않을 유형이 있는 자산만 떼어 따로 항목을 만든다. 나머지 자산은 원래 항목 그대로다.
 			var keep []int64
 			for _, id := range e.AssetIDs {
-				set := dropped[coverageProvenanceKey{r.IntentID, id}]
-				if len(set) == 0 {
+				lost := dropped[coverageProvenanceKey{r.IntentID, id}]
+				if len(lost.tried)+len(lost.signals) == 0 {
 					keep = append(keep, id)
 					continue
 				}
-				nr.Entries = append(nr.Entries, withoutTried(e, id, set))
+				nr.Entries = append(nr.Entries, withoutTried(e, id, lost))
 			}
 			if len(keep) > 0 {
 				kept := e
@@ -163,16 +183,41 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	return out, drops
 }
 
-// withoutTried는 항목 e에서 자산 id 하나만 떼어, set에 든 tried 유형을 untested로 옮긴 항목이다.
-func withoutTried(e coverageEntry, id int64, set map[string]bool) coverageEntry {
+// withoutTried는 항목 e에서 자산 id 하나만 떼어, 출처가 없는 유형을 untested로 옮긴 항목이다.
+func withoutTried(e coverageEntry, id int64, lost coverageDroppedKinds) coverageEntry {
 	out := coverageEntry{AssetIDs: []int64{id}, NotApplicable: e.NotApplicable, Untested: slices.Clone(e.Untested)}
+	if e.SignalSent != nil {
+		out.SignalSent = map[int64]int{id: e.SignalSent[id]}
+	}
+	if by := e.SignalSentBy[id]; by != nil {
+		out.SignalSentBy = map[int64]map[int64]int{id: by}
+	}
+	if e.TriedSent != nil {
+		out.TriedSent = map[int64]int{id: e.TriedSent[id]}
+	}
 	var moved []string
 	for _, kind := range e.Tried {
-		if set[kind] {
+		if lost.tried[kind] {
 			moved = append(moved, kind)
 			continue
 		}
 		out.Tried = append(out.Tried, kind)
+	}
+	for _, signal := range e.Signals {
+		if !signalTargetsAsset(signal, id) {
+			continue
+		}
+		kept := coverageSignal{Note: signal.Note, AssetIDs: []int64{id}, Program: signal.Program}
+		for _, kind := range signal.Kinds {
+			if lost.signals[kind] {
+				moved = append(moved, kind)
+			} else {
+				kept.Kinds = append(kept.Kinds, kind)
+			}
+		}
+		if len(kept.Kinds) > 0 {
+			out.Signals = append(out.Signals, kept)
+		}
 	}
 	if len(moved) > 0 {
 		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: moved, Reason: coverageProvenanceUntestedReason})
@@ -199,7 +244,22 @@ func intentRequestsTo(ep db.EndpointAsset, intent int64, sent []E2HTTPSentReques
 	return n
 }
 
-// writeProvenanceSignature는 같은 거절 셈에 세지 않은 tried 목록을 넣는다(전체).
+// sentByIntentTo는 신호를 적는 순간 그 자산으로 보낸 의도별 요청 수다. 0건 의도는 저장하지 않는다.
+func sentByIntentTo(ep db.EndpointAsset, sent []E2HTTPSentRequest) map[int64]int {
+	counts := map[int64]int{}
+	path, ok := endpointMatchPath(ep)
+	if !ok {
+		return counts
+	}
+	for _, request := range sent {
+		if request.IntentID > 0 && endpointSentMatches(ep, path, request) {
+			counts[request.IntentID]++
+		}
+	}
+	return counts
+}
+
+// writeProvenanceSignature는 같은 거절 셈에 세지 않은 유형 목록을 넣는다(전체).
 func writeProvenanceSignature(sig hash.Hash, drops []coverageProvenanceDrop) {
 	sig.Write([]byte("|provenance="))
 	for _, d := range drops {
@@ -212,8 +272,8 @@ func writeProvenanceRefusal(b *strings.Builder, drops []coverageProvenanceDrop) 
 	if len(drops) == 0 {
 		return
 	}
-	fmt.Fprintf(b, "%d intent-and-asset tried groups do not count, because the recording intent did not send enough of its own diagnostic requests to that endpoint asset in this run "+
-		"(at least as many requests as active tried kinds; known_versions, session_handling, security_config and data_exposure need one request total; a Planner record sends none):", len(drops))
+	fmt.Fprintf(b, "%d intent-and-asset coverage groups do not count, because the recording intent did not send enough of its own diagnostic requests to that endpoint asset in this run "+
+		"(at least as many requests as active tried kinds; response-read tried kinds need one request; signals need one request and do not raise the tried floor; a Planner record sends none):", len(drops))
 	for i, d := range drops {
 		if i == coverageRefusalListed {
 			fmt.Fprintf(b, " and %d more", len(drops)-i)
@@ -225,7 +285,7 @@ func writeProvenanceRefusal(b *strings.Builder, drops []coverageProvenanceDrop) 
 		}
 		fmt.Fprintf(b, " asset %d %s (by %s, %d of its own requests; not counted: %s);", d.asset.ID, endpointLabel(d.asset), who, d.sent, strings.Join(d.kinds, ", "))
 	}
-	b.WriteString(" Send enough requests from each recording intent, or have the testing Worker intent record its own tried kinds; otherwise record those kinds as untested. ")
+	b.WriteString(" Send enough requests from each recording intent, or have the testing Worker intent record its own kinds; otherwise record those kinds as untested. ")
 }
 
 // coverageProvenanceWriteNote는 저장 후 누적 기록에서 이 의도의 tried가 세어지지 않을 자산을 알린다.
@@ -249,11 +309,11 @@ func coverageProvenanceWriteNote(intentID int64, drops []coverageProvenanceDrop)
 		ids = append(ids, fmt.Sprintf("%d (%s)", d.asset.ID, strings.Join(d.kinds, ", ")))
 	}
 	if intentID <= 0 {
-		return "; tried in this Planner record does not count for the coverage goals (the Planner sends no requests): assets " + strings.Join(ids, "; ") +
+		return "; tried or signals in this Planner record do not count for the coverage goals (the Planner sends no requests): assets " + strings.Join(ids, "; ") +
 			". The Worker intent that tests a kind records it as tried"
 	}
-	return "; this intent has tried kinds that do not count for the coverage goals because it did not send enough of its own requests to those assets (" +
-		"at least as many requests as active tried kinds; known_versions, session_handling, security_config and data_exposure need one request total): assets " + strings.Join(ids, "; ") +
+	return "; this intent has tried or signal kinds that do not count for the coverage goals because it did not send enough of its own requests to those assets (" +
+		"at least as many requests as active tried kinds; response-read tried kinds and signals need one request; signals do not raise the tried floor): assets " + strings.Join(ids, "; ") +
 		". Send enough requests from this intent before proving the goals, or record those kinds as untested. A different testing intent must write its own coverage record"
 }
 

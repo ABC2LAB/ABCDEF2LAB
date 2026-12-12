@@ -66,7 +66,10 @@ type HTTPObservation struct {
 	// (인코딩을 푼 모양까지) 우리 제어 비밀·E③ 표식이 들었거나, MaxRequestTargetBytes를 넘거나, 표시할 수 없는 문자가 있으면
 	// 비운다(ValidRequestTarget). 허용 판정·비교·결속·IDOR 대조에는 쓰지 않는다(그 키는 RequestPath와 digest들이다).
 	// 관찰의 한 칸이라 워커 도구 결과·후보 근거에도 그대로 실린다. 대상 값은 가리지 않는다(절대규칙 2, 2026-11-26 DLP 폐기).
-	RequestTarget       string `json:"request_target,omitempty"`
+	RequestTarget string `json:"request_target,omitempty"`
+	// 입력 유무만 남긴다. 값·본문은 저장하지 않는다. 응답 오류의 후속 시험 유형을 가르는 데 쓴다.
+	RequestQueryPresent bool   `json:"request_query_present,omitempty"`
+	RequestBodyPresent  bool   `json:"request_body_present,omitempty"`
 	RequestQueryDigest  string `json:"request_query_digest,omitempty"`
 	RequestHeaderDigest string `json:"request_header_digest,omitempty"`
 	// RequestQueryKeys는 실제로 보낸 요청의 쿼리 키 이름이다(값·digest 없음, 오름차순·중복 없음). E③ 쿼리 ID 조회 종류의
@@ -159,7 +162,7 @@ const maxRedirectPathBytes = maxRequestPathBytes
 // maxRequestPathBytes는 관찰에 남기는 실제 요청 경로(RequestPath·RequestComparePath) 상한이다.
 const maxRequestPathBytes = 1024
 
-// ModelObservations는 관찰을 모델 입력에 실을 사본이다. 회차 끝 근거 고르기·기록 전용 칸(RequestComparePath)을 비운다. 원본
+// ModelObservations는 관찰을 모델 입력에 실을 사본이다. 회차 끝 근거 고르기·프로그램 신호 전용 칸을 비운다. 원본
 // 슬라이스는 바꾸지 않는다(같은 신뢰 결과를 회차 끝 근거 고르기가 다시 읽는다).
 func ModelObservations(in []HTTPObservation) []HTTPObservation {
 	if in == nil {
@@ -168,6 +171,8 @@ func ModelObservations(in []HTTPObservation) []HTTPObservation {
 	out := slices.Clone(in)
 	for i := range out {
 		out[i].RequestComparePath = ""
+		out[i].RequestQueryPresent = false
+		out[i].RequestBodyPresent = false
 	}
 	return out
 }
@@ -233,7 +238,7 @@ func cloneHTTPObservations(in []HTTPObservation) []HTTPObservation {
 
 // observeHTTP는 진단 관찰 한 건을 남기고, 그 관찰의 계정 귀속(RequestAuthContext·RequestAccountRef)을 돌려준다. 화면용
 // 시도 기록(AttemptObserver)이 같은 값을 쓴다. 관찰을 남기지 않으면 둘 다 빈 값이다.
-func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic) (authContext, accountRef string) {
+func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *http.Response, r Receipt, evidence *responseevidence.Evidence, login *LoginAttemptObservation, traffic objectTraffic, bodyPresent bool) (authContext, accountRef string) {
 	if req == nil || req.URL == nil {
 		return "", ""
 	}
@@ -282,6 +287,8 @@ func (c *Call) observeHTTP(req *http.Request, sentHeaders http.Header, resp *htt
 	exactInput := req.URL.RawQuery == "" || exactQuery != "" && req.URL.RawQuery == exactQuery
 	obs := HTTPObservation{Sequence: r.Sequence, AttemptRef: r.AttemptID, Method: method, Endpoint: endpoint, ExactFunction: prefix != "" && req.URL.EscapedPath() == prefix && exactInput && !strings.Contains(endpoint, "{"), RuleRef: r.RuleRef, Decision: r.Decision, Reason: r.Reason, StatusCode: r.StatusCode, ResponseComplete: r.ResponseComplete, ResponseTruncated: r.ResponseTruncated, ForwardAttempted: r.ForwardAttempted, AuditComplete: r.AuditComplete, ObservedAt: r.At, LoginAttempt: login}
 	obs.RequestTarget = c.requestTarget(req.URL, approvedOrigin)
+	obs.RequestQueryPresent = req.URL.RawQuery != ""
+	obs.RequestBodyPresent = bodyPresent
 	if r.ForwardAttempted {
 		path := req.URL.EscapedPath()
 		if strings.HasPrefix(path, "/") && len(path) <= maxRequestPathBytes && c.diagnosticPathUnprotected(path) {
