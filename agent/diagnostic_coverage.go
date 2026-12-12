@@ -165,6 +165,8 @@ type coverageEntry struct {
 type coverageRecord struct {
 	Version string          `json:"version"`
 	Entries []coverageEntry `json:"entries"`
+	// IntentID는 기록을 쓴 Worker 의도다(프로그램이 씀, 작업 84 3바퀴 tried 출처). Planner 기록과 옛 기록은 0이다.
+	IntentID int64 `json:"intent_id,omitempty"`
 }
 
 // coverageStore는 record_coverage와 목표 확인이 쓰는 저장소다(시험에서 바꿔 끼운다).
@@ -233,7 +235,8 @@ var coverageUntestedReasonDescription = fmt.Sprintf("Why these applicable kinds 
 	coverageMaxReasonBytes, coverageMaxReasonBytes/3)
 
 // newCoverageTool은 진단 Worker·Planner의 record_coverage다. intentID가 0보다 크면(Worker) 그 의도에서 나온 fact로 잇는다.
-func newCoverageTool(store coverageStore, taskID, intentID int64, origin string) actool.CoreTool {
+// sent는 이 회차 E② 전송 요청이다. 받은 tried가 목표에 세어지지 않을 때 바로 알리는 데만 쓴다(nil이면 알리지 않음).
+func newCoverageTool(store coverageStore, taskID, intentID int64, origin string, sent E2HTTPSentRequests) actool.CoreTool {
 	if store == nil || taskID <= 0 || origin == "" {
 		return nil
 	}
@@ -252,7 +255,11 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			}, "kinds", "reason")},
 		}, "asset_ids", "tried")},
 	}, "entries")
-	return writeTool(coverageToolName, coverageToolDescriptionFor(coverageFloorsFromEnv()), schema, func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+	description := coverageToolDescriptionFor(coverageFloorsFromEnv())
+	if coverageProvenanceOn() {
+		description += coverageProvenanceNote
+	}
+	return writeTool(coverageToolName, description, schema, func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			Entries []struct {
 				AssetIDs      []json.RawMessage       `json:"asset_ids"`
@@ -312,7 +319,7 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 		}
 		payload := map[string]any{
 			"summary":          fmt.Sprintf("Coverage record for %d endpoint assets", len(anchors)),
-			coveragePayloadKey: coverageRecord{Version: coverageRecordVersion, Entries: entries},
+			coveragePayloadKey: coverageRecord{Version: coverageRecordVersion, Entries: entries, IntentID: max(intentID, 0)},
 		}
 		var id int64
 		if intentID > 0 {
@@ -328,12 +335,27 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string)
 			return actool.Errorf("saving the coverage record could not be confirmed; call record_coverage again"), nil
 		}
 		remaining := -1
-		if records, recordsTruncated, err := readCoverageRecords(store); err == nil && !recordsTruncated {
+		records, recordsTruncated, recordsErr := readCoverageRecords(store)
+		recordsOK := recordsErr == nil && !recordsTruncated
+		if recordsOK {
 			remaining = len(uncoveredEndpoints(endpoints, records))
 		}
 		note := ""
 		if shortened > 0 {
 			note = fmt.Sprintf("; %d not_applicable or untested reasons were longer than %d bytes and were cut at that limit", shortened, coverageMaxReasonBytes)
+		}
+		if coverageProvenanceOn() && sent != nil {
+			if requests, ok := sent(); ok {
+				checked := records
+				if !recordsOK {
+					checked = []coverageRecord{{Version: coverageRecordVersion, IntentID: max(intentID, 0), Entries: entries}}
+				}
+				filtered, drops := coverageWithProvenance(checked, endpoints, requests)
+				if recordsOK {
+					remaining = len(uncoveredEndpoints(endpoints, filtered))
+				}
+				note += coverageProvenanceWriteNote(intentID, drops)
+			}
 		}
 		if remaining < 0 {
 			return actool.Text(fmt.Sprintf("coverage recorded for %d endpoint assets (fact %d)%s", len(anchors), id, note)), nil
@@ -559,8 +581,8 @@ type endpointCoverage struct {
 	tried     bool
 	// triedKinds는 어느 기록에서든 tried로 적힌 유형이다(D11 깊이 하한이 주입 시도함을 본다).
 	triedKinds map[string]bool
-	// injectionUntestedLast는 이 자산의 주입을 마지막으로 적은 항목이 untested인지다(기록 순서 = 사실 id 순, 항목 순). 깊이
-	// 하한 ②만 쓴다: 대조 없는 주입 시도를 모델이 뒤에 untested로 고치면 ② 목록 대신 빠진 유형으로 본다(#1330 P2).
+	// injectionUntestedLast는 이 자산의 주입을 모델이 마지막으로 untested로 적었는지다(기록 순서 = 사실 id 순, 항목 순).
+	// 출처 부족으로 프로그램이 옮긴 untested는 모델의 철회가 아니므로 깊이 하한 ②에서 세지 않는다.
 	injectionUntestedLast bool
 }
 
@@ -594,7 +616,7 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 					}
 				}
 				for _, n := range e.Untested {
-					if slices.Contains(n.Kinds, coverageInputKind) {
+					if n.Reason != coverageProvenanceUntestedReason && slices.Contains(n.Kinds, coverageInputKind) {
 						c.injectionUntestedLast = true
 					}
 				}
@@ -735,7 +757,12 @@ func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRe
 	if !sentOK {
 		return coverageUnavailable("requests_unreadable", recordCount, nil, prefix+"this run's E2 request records could not be read, so tried endpoints cannot be checked.")
 	}
+	var drops []coverageProvenanceDrop
+	if coverageProvenanceOn() {
+		records, drops = coverageWithProvenance(records, endpoints, requests)
+	}
 	uncovered := uncoveredEndpoints(endpoints, records)
+	drops = provenanceDropsMissing(drops, uncovered)
 	byID := coverageByEndpoint(records)
 	var unsent, rejected []db.EndpointAsset
 	for _, ep := range endpoints {
@@ -769,6 +796,7 @@ func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRe
 		fmt.Fprintf(sig, "%d;", ep.ID)
 	}
 	floors.writeSignature(sig)
+	writeProvenanceSignature(sig, drops)
 	var b strings.Builder
 	b.WriteString(prefix)
 	if len(uncovered) > 0 {
@@ -805,6 +833,7 @@ func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRe
 		b.WriteString(" Fix the request so the endpoint accepts it for processing and send it again, or record those kinds as untested. ")
 	}
 	floors.writeRefusal(&b)
+	writeProvenanceRefusal(&b, drops)
 	if policyExcluded > 0 {
 		fmt.Fprintf(&b, "Operator-excluded endpoint assets not counted: %d. E2 refuses every request to them, so they need no coverage record. ", policyExcluded)
 	}

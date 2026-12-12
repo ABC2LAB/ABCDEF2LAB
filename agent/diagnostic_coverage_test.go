@@ -78,7 +78,7 @@ func coverageTestEndpoints() []db.EndpointAsset {
 
 func callCoverageTool(t *testing.T, store coverageStore, intent int64, input string) (bool, string) {
 	t.Helper()
-	tool := newCoverageTool(store, 7, intent, "worker-1")
+	tool := newCoverageTool(store, 7, intent, "worker-1", nil)
 	if tool == nil || tool.Name() != coverageToolName {
 		t.Fatal("record_coverage tool not built")
 	}
@@ -214,6 +214,7 @@ func sentRequests(requests ...E2HTTPSentRequest) E2HTTPSentRequests {
 
 // prove_goal의 그 밖 유형 목표 확인: endpoint마다 유형이 다 기록됐는지, 시도함 endpoint에 이 회차 요청이 있는지 본다.
 func TestCoverageGoalRefusal(t *testing.T) {
+	withoutCoverageProvenance(t)
 	full := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection", "mass_assignment"}, NotApplicable: allKindsExcept("injection", "mass_assignment")},
 		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},
@@ -614,9 +615,17 @@ func (f *coverageGoalFixture) goal(t *testing.T, id int64) (state, reason string
 }
 
 func (f *coverageGoalFixture) record(t *testing.T, entries []map[string]any) {
+	f.recordFromIntent(t, 0, entries)
+}
+
+func (f *coverageGoalFixture) recordFromIntent(t *testing.T, intentID int64, entries []map[string]any) {
 	t.Helper()
 	input, _ := json.Marshal(map[string]any{"entries": entries})
-	if result, err := newCoverageTool(f.coverage, f.taskID, 0, "planner").Call(context.Background(), input, nil); err != nil || result.IsError {
+	origin := "planner"
+	if intentID > 0 {
+		origin = "worker-1"
+	}
+	if result, err := newCoverageTool(f.coverage, f.taskID, intentID, origin, nil).Call(context.Background(), input, nil); err != nil || result.IsError {
 		t.Fatalf("record_coverage: %v %+v", err, result)
 	}
 }
@@ -639,6 +648,7 @@ func coveragePG(t *testing.T) *db.DB {
 // 거절하고, 요청이 생기면 받는다. 그 사이 빠진 목록이 줄거나 새 전송이 있으면 같은 거절 수가 다시 1부터라 미결로 닫지 않는다. record_fact로
 // coverage 칸을 흉내 내도 기록이 아니다. IDOR 목표와 확인 함수 없는 Planner(원본 경로)는 그대로다.
 func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
+	withoutCoverageProvenance(t)
 	pg := coveragePG(t)
 	ctx := context.Background()
 	f := newCoverageGoalFixture(t, pg, ctx)
@@ -944,10 +954,10 @@ func TestPlannerCountsCoverageRefusalsAcrossRounds(t *testing.T) {
 // 두 진단 프로필은 record_coverage를 bound 판으로만 채운다. Worker는 후보 도구 다음, Planner는 prove_goal 다음이다. 저장소가
 // 없으면 도구를 만들지 않는다.
 func TestDiagnosisProfilesPlaceRecordCoverage(t *testing.T) {
-	if newCoverageTool(nil, 7, 0, "planner") != nil || newCoverageTool(&fakeCoverageStore{}, 0, 0, "planner") != nil || newCoverageTool(&fakeCoverageStore{}, 7, 0, "") != nil {
+	if newCoverageTool(nil, 7, 0, "planner", nil) != nil || newCoverageTool(&fakeCoverageStore{}, 0, 0, "planner", nil) != nil || newCoverageTool(&fakeCoverageStore{}, 7, 0, "", nil) != nil {
 		t.Fatal("record_coverage built without store, task or origin")
 	}
-	record := newCoverageTool(&fakeCoverageStore{}, 7, 0, "planner")
+	record := newCoverageTool(&fakeCoverageStore{}, 7, 0, "planner", nil)
 	for _, tc := range []struct {
 		profile toolProfile
 		bound   map[string]actool.CoreTool
@@ -982,4 +992,11 @@ func TestDiagnosisProfilesPlaceRecordCoverage(t *testing.T) {
 			}
 		}
 	}
+}
+
+// withoutCoverageProvenance는 tried 출처 하한(작업 84 3바퀴)을 끈다. 이 묶음을 쓰는 시험은 출처와 무관한 규칙(하한·제외·거절
+// 글)을 보고, 기록·요청에 의도를 싣지 않는다. 출처 하한은 diagnostic_coverage_provenance_test.go가 본다.
+func withoutCoverageProvenance(t *testing.T) {
+	t.Helper()
+	t.Setenv(CoverageTriedProvenanceEnv, "off")
 }

@@ -14,6 +14,7 @@ import (
 // 목표 확인은 분모를 읽기 직전에 고른 탐색 끝점을 채운다. 다 채우지 못하면 확인하지 못한 거절(inventory_incomplete)이고, 같은
 // 거절이 이어지면 §5대로 확인 불가 미결로 닫힌다(거짓 met 없음). 다 채웠으면 원래 확인이다(작업 68).
 func TestCoverageGoalCheckFillsInventoryFirst(t *testing.T) {
+	withoutCoverageProvenance(t)
 	full := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")},
 		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},

@@ -17,6 +17,9 @@ type E2HTTPSentRequest struct {
 	// Account는 E②가 이 요청을 귀속한 시험 계정 판(E② request_account_ref, 비밀 아닌 값)이다. 세션 없이 보냈거나 귀속하지
 	// 못한 요청은 비어 있다. 시험 범위 하한(D11, 2026-12-12)이 객체 끝점을 시험 계정·다른 객체(Path)로 요청했는지 보는 데 쓴다.
 	Account string
+	// IntentID는 이 요청을 보낸 Worker 의도다(E② 호출 기록의 intent). 시험 범위 tried 출처(작업 84 3바퀴)가 기록을 쓴 의도의
+	// 요청만 세는 데 쓴다. 모르면 0이다.
+	IntentID int64
 }
 
 // E2HTTPSentRequests는 이 회차 E② 전송 요청 목록을 읽는다. 읽지 못하면 ok가 거짓이다.
