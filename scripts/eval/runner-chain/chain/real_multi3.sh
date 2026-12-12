@@ -43,7 +43,7 @@
 #   - 시간 상한은 제품이 설치 전체 값 하나(runtime_limits.workflow.run_seconds)라 대상별로 못 준다. 러너 대기 분 CHAIN_MIN_<대상>은 줄 수 있지만
 #     제품 시간 상한보다 짧으면 러너가 먼저 끊으므로 run_seconds/60+3분보다 짧으면 시작하지 않는다.
 # 12/7 E③ 새 흐름(e3-new-flow-runner.md — 러너 개인 메모, 저장소에 없음): 최초 회차는 E③ 없음(initial_run_no_e3 정상) → 대상마다
-#   select_candidates.py(후보 id 순서로 e3/v1, 제품이 받은 것만 최대 3개) → 후속 검토 자료(후속 작업 판정·Host 저널) → 원본 보고서
+#   select_candidates.py(정책 조회로 준비된 후보만 id 순서로 e3/v1, 제품이 받은 것만 최대 3개 — 미준비는 사유만 셈) → 후속 검토 자료(후속 작업 판정·Host 저널) → 원본 보고서
 #   candidate-N 확정 항목 조치 저장 → 이행점검. VAmPI는 저장 뒤 vulnerable=0(기대 fixed), crAPI는 되돌리지 않음(기대 reproduced).
 #   확정 검사(crapi_confirm_check)는 후속 작업 기준. 최초 회차에 확정이 나오면 이상(멈춤). 리셋 없이 리셋 확인만 누르지 않으므로
 #   첫 후속 검토가 쓰기를 남기면 다음 검토는 reset_confirmation_missing으로 거절될 수 있다(제품 동작, 그대로 보고).

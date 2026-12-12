@@ -172,6 +172,8 @@ E3F_TARGETS=vampi bash chain/chain_e3flow.sh <dev 커밋>
 - 시계 어긋남이 0.5초를 넘으면 시작하지 않는다. 흐름 확인용에서만, 사람이 이유를 적어 넘길 수 있다:
   `CHAIN_CLOCK_OVERRIDE_NOTE="<이유>"`(앞서 잰 값은 `CHAIN_CLOCK_PRIOR`). 잰 값·이유가 `run-meta.json`에 남는다(시계가 기준 안이라 넘길 필요가 없었어도 이유는 남는다, `override: false`). 비교 회차는 넘길 수 없다.
 
+후속 검토의 첫 고르기(`chain/select_candidates.py`)는 정답지를 보지 않고 후보마다 정책 조회를 읽는다. 기본값은 `verification_ready`가 참인 후보만 id 오름차순으로 `e3/v1`에 보내며, 제품이 받은 요청만 대상마다 `SELECT_CAP`(기본 3)개까지 센다. 미준비 후보는 보내지 않고 `select.json`의 `summary.readiness`에 상태·대기 사유별 수로 남긴다. 이전처럼 준비된 후보 뒤에 미준비 후보도 id 순으로 보내려면 `SELECT_INCLUDE_UNREADY=1`을 준다. 선언 정책 답 단계는 후보 목록과 정책 상태를 다시 조회하므로, 첫 고르기에서 미준비 후보의 요청 기록이 없어도 답할 조건을 검사한다.
+
 ### 5-0. 정책 질문 대본 답 — 선언 있는 대상의 '인증 없이 열림'
 
 결정안 `docs/unauthenticated-owner-data-decision.md` §6의 러너 몫이다.
@@ -339,6 +341,7 @@ bash tests/test_clock_gate.sh   # 시계 검사 통과·넘김·멈춤과 기록
 bash tests/test_synth_config.sh  # 합성 설정 틀이 다 채워지고 저장소 사전검사를 지나는지
 bash tests/test_synth_compare.sh # 합성 비교기가 판정 칸이 하나라도 다르면 DIFF(1), 오류면 2인지, e3-traces v1·v2를 섞을 때 v1 키에만 다섯째 칸을 맞추는지
 bash tests/test_crapi_confirm_check.sh # crAPI 확정 검사: 표식 방식·읽기 기반(a~g)·인증 없이 열림(a~e·f'·g·h) 규칙, 조건 하나만 깨져도 의심(13)
+python3 -I -B tests/select_candidates_test.py # 첫 고르기(가짜 제품 API): 준비 후보만·id 순·상한, 미준비 사유 집계, 예전 동작 설정, 출력에 값 없음
 python3 -I -B tests/declared_policy_answer_test.py # 정책 질문 대본 답(가짜 제품 API): 답하는 조건 하나씩·선언 종류 맞춤 0/1/2·상한·거절·시한 초과면 9·출력에 값 없음, 선언 API 읽기(활성 0·없음/무효 3·대상 0/2개·API 실패 9·값 없음)와 그 출력으로 답하기
 python3 -I -B tests/verification_admin_test.py # 검증 전용 특권 계정(가짜 제품 API·가짜 docker exec): 계획 칸 검사, 컨테이너 가입·비밀 파일 두 길, 진술 순서, 목록 닫힌 쪽 확인(모델 실행 계정이 시험 계정과 같음), 단계마다 멈춤, 값 없음
 python3 -I -B tests/function_stops_test.py # 기능 수준 후보 멈춤 자리(가짜 후속 검토 폴더): 분류 다섯·실행·확정 수, 경로 값 없음, 정책 조회 폴더 없으면 2
