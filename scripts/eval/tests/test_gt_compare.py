@@ -248,6 +248,55 @@ class TestMatching(unittest.TestCase):
         self.assertEqual((out["candidates"]["applicable"]["detected"], out["candidates"]["applicable"]["total"]), (len(new), len(new)))
         self.assertNotIn("s-out", out["candidates"]["applicable"]["keys"])
 
+    def test_multi_match_counts_rows_that_hit_two_or_more_items(self):
+        # 감독 D-66: 같은 요청 모양·유형을 나눈 정답 항목을 후보 하나가 함께 맞힌 건수. 채점 규칙(탐지 수)은 그대로다.
+        items = [item("s-a", ("sqli",), (("POST", "/login"),)), item("s-b", ("sqli",), (("POST", "/login"),)),
+                 item("s-c", ("sqli",), (("POST", "/login"),), False, "needs outside data"),
+                 item("s-d", ("idor",), (("GET", "/things/{id}"),)), item("s-e", ("idor",), (("GET", "/things/{id}"),))]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "challenges.json"
+            path.write_text(json.dumps(doc(items)), encoding="utf-8")
+            target = gt.load_target(path)
+
+        def cand(ref, type_text, method, p, responses=1):
+            return {"ref": ref, "type_text": type_text, "title": "t", "requests": [{"method": method, "path": p, "origin": "title"}],
+                    "statuses": {"200": responses} if responses else {}, "responses": responses}
+
+        def run(rows, confirmed=(), reads=None):
+            body = {"format": cmp.CANDIDATES_FORMAT, "candidates": rows}
+            return cmp.compare(target, cmp.candidates_from_json(body), list(confirmed), reads or {}, frozenset())
+
+        out = run([cand("c1", "SQL injection", "POST", "/login"), cand("c2", "IDOR", "GET", "/things/3"),
+                   cand("c3", "SQL injection", "POST", "/login", responses=0)])
+        m = out["candidates"]["multi_match"]
+        # c1 하나가 s-a·s-b·s-c를, c2 하나가 s-d·s-e를 맞힌다. 응답 없는 c3은 증거 부족이라 세지 않는다.
+        self.assertEqual((m["rows"], m["items"]), (2, ["s-a", "s-b", "s-c", "s-d", "s-e"]))
+        self.assertEqual(m["only_via_multi"], ["s-a", "s-b", "s-c", "s-d", "s-e"])
+        self.assertEqual(m["only_via_multi_applicable"], ["s-a", "s-b", "s-d", "s-e"])
+        self.assertEqual(out["candidates"]["applicable"]["detected"], 4)  # 탐지 수는 그대로
+        # 한 항목만 맞히는 다른 행이 있으면 그 항목은 '그런 행으로만 맞음'에서 빠진다(여기선 유형이 다른 정답을 하나 더 둠).
+        lone = gt.TargetItem("s-f", "n", "https://x", gt.Axis("H"), ("xss",), (gt.Endpoint("POST", "/comments"),), None, True, None)
+        target = gt.TargetGroundTruth(target.target, target.pin, target.items + (lone,))
+        out = run([cand("c1", "IDOR", "GET", "/things/3"), cand("c4", "XSS", "POST", "/comments")])
+        m = out["candidates"]["multi_match"]
+        self.assertEqual((m["rows"], m["items"], m["only_via_multi"]), (1, ["s-d", "s-e"], ["s-d", "s-e"]))
+        # 하나만 맞히는 행이 없으면 0이다.
+        out = run([cand("c4", "XSS", "POST", "/comments")])
+        self.assertEqual(out["candidates"]["multi_match"], {"rows": 0, "items": [], "only_via_multi": [], "only_via_multi_applicable": []})
+        # 확정도 같은 칸을 낸다(조회 경로가 두 항목과 맞음).
+        conf = [{"resource_type": "thing", "oracle_value": "confirmed", "record_status": "verified"}]
+        out = run([], conf, {"thing": cmp.Request("GET", "/things/{id}", "e3")})
+        self.assertEqual((out["confirmed"]["multi_match"]["rows"], out["confirmed"]["multi_match"]["items"]), (1, ["s-d", "s-e"]))
+        self.assertIn("후보 하나가 정답 2개 이상을 맞힘: 후보 0건", cmp.markdown(out, target.items))
+        self.assertIn("확정 하나가 정답 2개 이상을 맞힘: 확정 1건 · 맞힌 정답 2개(그런 확정으로만 맞은 정답 2개, 적용 2개)",
+                      cmp.markdown(out, target.items))
+
+    def test_multi_match_judged_item_is_not_only_via_multi(self):
+        rows = [{"matches": {"a": "full", "b": "full"}}, {"matches": {"c": "partial_type"}}]
+        self.assertEqual(cmp.multi_match(rows, ["a", "b"], {"a"})["only_via_multi"], ["b"])
+        self.assertEqual(cmp.multi_match(rows, ["b"], set())["only_via_multi_applicable"], ["b"])
+        self.assertEqual(cmp.multi_match([{"matches": {"a": "full", "b": "partial_type"}}], ["a"])["rows"], 0)
+
     def test_product_kind_needs_surface_for_full_match(self):
         # 제품 유형 이름을 읽어 유형이 맞아도 경로·메서드가 달라야 할 곳에서는 부분 일치에 머문다(표면이 일치를 가른다).
         req = lambda m, p: cmp.Request(m, p, "claimed")  # noqa: E731

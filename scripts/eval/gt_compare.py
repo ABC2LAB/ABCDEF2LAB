@@ -622,14 +622,29 @@ def compare(target: gt.TargetGroundTruth, candidates: list[Candidate], confirmed
         "gt": {"total": len(keys_all), "applicable": len(keys_app), "out_of_scope": len(keys_all) - len(keys_app)},
         "confirmed": {"all": rate(conf_full, keys_all), "applicable": rate(conf_full, keys_app),
                       "partial_only": sorted(conf_partial), "rows": conf_rows,
-                      "gt_mismatch": [r for r in conf_rows if r["gt_mismatch"]]},
+                      "gt_mismatch": [r for r in conf_rows if r["gt_mismatch"]],
+                      "multi_match": multi_match([r for r in conf_rows if r["oracle_value"] == "confirmed"], keys_app)},
         "candidates": {"count": len(rows), "buckets": dict(Counter(r["bucket"] for r in rows)),
                        "all": rate(cand_full, keys_all), "applicable": rate(cand_full, keys_app),
                        "partial_only": sorted(cand_partial),
                        "judged_gt_items": sorted(judged_items & set(keys_all)),
+                       "multi_match": multi_match(rows, keys_app, judged_items),
                        "precision": precision(rows),
                        "rows": rows},
     }
+
+
+def multi_match(rows: list[dict], keys_app: list[str], judged: set[str] = frozenset()) -> dict:
+    """한 행(후보·확정)이 정답 항목 둘 이상과 full로 맞은 건수(2026-12-12 감독 D-66). 채점 규칙은 그대로 두고, 같은 요청 모양·유형을
+    여러 항목이 나눈 정답지에서 크레딧이 얼마나 후하게 잡혔는지 표 각주로 보이려고 낸다.
+    `only_via_multi`는 그런 행으로만 맞은 항목이다(다른 행이 하나만 맞혔거나 사람 판정이 진짜로 그 항목을 가리켰으면 빠진다)."""
+    multi = [r for r in rows if sum(1 for kind in r["matches"].values() if kind == "full") >= 2]
+    items = {k for r in multi for k, kind in r["matches"].items() if kind == "full"}
+    multi_ids = {id(r) for r in multi}
+    single = {k for r in rows if id(r) not in multi_ids for k, kind in r["matches"].items() if kind == "full"} | set(judged)
+    only = items - single
+    return {"rows": len(multi), "items": sorted(items), "only_via_multi": sorted(only),
+            "only_via_multi_applicable": [k for k in keys_app if k in only]}
 
 
 def precision(rows: list[dict]) -> dict:
@@ -686,6 +701,9 @@ def markdown(result: dict, items: tuple[gt.TargetItem, ...]) -> str:
               f" · 분모 밖: 정보 {p['info']}, 판정 필요 {p['needs_judgment']}, 부분 일치(판정 전) {p['partial_unjudged']}, 증거 부족 {p['insufficient']}"]
     if k["judged_gt_items"]:
         lines += ["- 사람 판정으로 탐지에 더한 정답: " + ", ".join(f"`{x}`" for x in k["judged_gt_items"])]
+    for label, by, m in (("후보", "후보로만", k["multi_match"]), ("확정", "확정으로만", c["multi_match"])):
+        lines += [f"- {label} 하나가 정답 2개 이상을 맞힘: {label} {m['rows']}건 · 맞힌 정답 {len(m['items'])}개"
+                  f"(그런 {by} 맞은 정답 {len(m['only_via_multi'])}개, 적용 {len(m['only_via_multi_applicable'])}개)"]
     lines += [""]
     lines += ["| 확정 자원 | 판정 | 조회 요청 | 정답 |", "|---|---|---|---|"]
     for r in c["rows"]:
