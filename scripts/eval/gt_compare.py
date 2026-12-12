@@ -118,12 +118,37 @@ TYPE_RULES: tuple[tuple[str, str], ...] = (
 )
 
 
+# 제품 시험 범위 장부의 고정 유형 이름(agent/diagnostic_coverage.go coverageKinds, 대상과 무관)을 정답 유형 어휘로 읽는다
+# (2026-12-12, 작업 84). 모델이 후보 유형 칸에 이 이름을 그대로 쓰면(밑줄 → 공백) 위 자유 글 규칙에 안 걸려 유형 없음(`→ -`)으로
+# 떨어졌다(1~3바퀴: injection·token_handling·security_config·stored_script·numeric_and_replay·request forgery). 옮기는 범위는
+# 제품이 그 유형에 적어 둔 정의(record_coverage 설명)뿐이고 정답 항목을 보고 고르지 않았다. 정답 어휘에 없는 유형(path_traversal)은
+# 위 원칙대로 바꾸지 않는다. 유형만 맞는다고 일치가 아니다: 정답 일치는 경로·메서드도 맞아야 한다(match_item).
+PRODUCT_KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    # 수식어 없는 'injection'만(제품 정의: SQL·NoSQL 연산자·서버 측 코드/템플릿 평가·OS 명령).
+    # SQL·로그·프롬프트·스크립트 주입처럼 앞에 말이 붙은 글에는 위 자유 글 규칙만 적용한다.
+    (r"(?:^|[/,;:(\[])\s*injection\b", ("sqli", "nosqli", "code_injection")),
+    (r"\bstored script\b", ("xss",)),
+    (r"\bssrf redirect\b", ("ssrf", "open_redirect")),
+    (r"\bnumeric and replay\b", ("business_logic",)),
+    (r"\btoken handling\b", ("jwt",)),
+    (r"\bknown versions?\b", ("vulnerable_component",)),
+    # 제품 정의가 쿠키 Secure·HttpOnly·SameSite 속성이라 위 쿠키 속성 규칙처럼 보안 설정으로만 센다.
+    (r"\bsession handling\b", ("security_misconfiguration",)),
+    # "server-side request forgery"는 SSRF다.
+    (r"(?<!side )\brequest forgery\b", ("csrf",)),
+    (r"\bsecurity config\b", ("security_misconfiguration",)),
+)
+
+
 def normalize_types(text: str) -> tuple[str, ...]:
-    low = re.sub(r"[_\-]+", " ", text.lower())
+    low = re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", text.lower()))
     out: list[str] = []
     for pattern, name in TYPE_RULES:
         if re.search(pattern, low) and name not in out:
             out.append(name)
+    for pattern, names in PRODUCT_KIND_RULES:
+        if re.search(pattern, low):
+            out.extend(n for n in names if n not in out)
     return tuple(out)
 
 
