@@ -209,6 +209,32 @@ func TestFirstDiagnosisModelTransientLockCauses(t *testing.T) {
 			t.Fatalf("blocked budget refusal: %v", err)
 		}
 	})
+	// transport가 일시 오류가 아닌 원인(설정 오류·401·크기 초과 등)으로 승인을 막았고 이 예산의 회계는 아직 막히지 않은 때의
+	// 예약이다. 연속 일시 오류 상한이 아니므로 실행 상한으로 바꾸지 않는다(그러면 실패가 budget_limited 마감 사유로 숨는다).
+	// 예약은 지금처럼 받고, 막힘은 보내는 때 transport가 거부해 정산에서 막힘으로 남는다(jsang01 #1350 리뷰).
+	t.Run("transport-other-block-is-not-a-limit", func(t *testing.T) {
+		logger, err := diagnosticlog.Create(t.TempDir(), "run", 1, "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = logger.Close() })
+		ctx := diagnosticlog.WithRole(diagnosticlog.With(t.Context(), logger), "worker")
+		b, cfg, _ := transientLockFixture(t, 0, false)
+		b.externalUsage = func() llmpolicy.OpenRouterUsage {
+			u := b.externalBase
+			u.Blocked, u.TransientLimited = true, false
+			return u
+		}
+		if _, err := b.reserve(ctx, cfg, &req); errors.Is(err, agent.ErrE2HTTPModelBudgetLimited) {
+			t.Fatalf("transport block read as run limit: %v", err)
+		}
+		if cause, _ := b.LimitCause(); b.LimitReached() || cause != "" || b.closesExploration() {
+			t.Fatalf("transport block marked as run limit: limit=%v cause=%q", b.LimitReached(), cause)
+		}
+		if reasons := modelDenialReasons(t, logger); len(reasons) != 0 {
+			t.Fatalf("denials %v", reasons)
+		}
+	})
 	t.Run("no-external-approval", func(t *testing.T) {
 		count, countCfg := modelBudgetFixture(t, func(diagnosisprep.ModelUsage) error { return nil })
 		if count.LimitReached() {
