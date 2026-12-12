@@ -179,6 +179,7 @@ func plannerOpenCoverageSignals(store coverageStore, taskID int64, sent E2HTTPSe
 	if !ok {
 		return ""
 	}
+	endpoints, _ = coverageWithoutAbsentRoutes(endpoints, requests)
 	if coverageProvenanceOn() {
 		records, _ = coverageWithProvenance(records, endpoints, requests)
 	}
