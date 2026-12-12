@@ -6,6 +6,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/e2proxy"
+	"github.com/Autumn-27/artex/e2runner"
 )
 
 // 계획 문맥의 전송 요청 목록(작업 54): 보낸 시도의 메서드와 질의 뺀 경로, 상태, 귀속 계정 판·URL digest(D11)를 넘기고, 보내지 않았거나 비교용 경로가
@@ -42,6 +43,13 @@ func TestE2HTTPRuntimeSentRequests(t *testing.T) {
 		t.Fatal("계획 문맥에 전송 요청 목록이 없음")
 	} else if got, ok := hook(); !ok || len(got) != 2 {
 		t.Fatalf("계획 문맥 전송 요청: %+v %v", got, ok)
+	}
+	// 보낸 의도(E② 호출 기록의 intent)를 같이 넘긴다(작업 84 3바퀴 tried 출처).
+	runtime.task.mu.Lock()
+	runtime.task.results = []e2runner.TrustedResult{{Call: e2proxy.CallResult{IntentID: 41, Observations: []e2proxy.HTTPObservation{sent}}}}
+	runtime.task.mu.Unlock()
+	if got, ok := read(); !ok || len(got) != 1 || got[0].IntentID != 41 {
+		t.Fatalf("intent not carried: %+v %v", got, ok)
 	}
 	runtime.task.mu.Lock()
 	runtime.task.resultsFailed = true

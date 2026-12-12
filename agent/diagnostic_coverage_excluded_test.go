@@ -101,6 +101,7 @@ func TestPlannerProveGoalUsesExcludedPathsAndShowsThem(t *testing.T) {
 // 운영자 제외 경로에 걸리는 endpoint 자산은 시험 범위 목표의 분모에서 뺀다(작업 84). 12/12 VAmPI 회차에서 제외 경로의 입력 있는
 // 자산 하나(PUT 비밀번호 변경)는 E②가 거부해 '시도함'이 될 수 없고 주입 '해당 없음'도 거절돼, 두 목표가 미결로 끝났다.
 func TestCoverageGoalSkipsOperatorExcludedAssets(t *testing.T) {
+	withoutCoverageProvenance(t)
 	full := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection", "mass_assignment"}, NotApplicable: allKindsExcept("injection", "mass_assignment")},
 		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},
@@ -195,6 +196,7 @@ func TestCoverageGoalAllAssetsExcludedWithUnregisteredRequest(t *testing.T) {
 // 승인 메서드 밖 메서드의 endpoint 자산도 분모에서 뺀다(작업 84 2바퀴). 12/12 VAmPI 2바퀴에서 쓰기 승인이 POST/PUT/PATCH라
 // E②가 보내지 않는 DELETE 자산 하나가 'tried'(요청 없음)도 주입 'not_applicable'(입력 있음)도 될 수 없어 두 목표를 막았다.
 func TestCoverageGoalSkipsUnapprovedMethodAssets(t *testing.T) {
+	withoutCoverageProvenance(t)
 	full := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection", "mass_assignment"}, NotApplicable: allKindsExcept("injection", "mass_assignment")},
 		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},

@@ -58,7 +58,7 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 
 // 스키마가 untested 칸과 이유 상한을 모델에 보인다. 도구 설명은 not_applicable을 진짜 비적용으로 좁히고 untested를 빠진 유형으로 말한다.
 func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
-	tool := newCoverageTool(&fakeCoverageStore{endpoints: coverageTestEndpoints()}, 7, 5, "worker-1")
+	tool := newCoverageTool(&fakeCoverageStore{endpoints: coverageTestEndpoints()}, 7, 5, "worker-1", nil)
 	raw, err := json.Marshal(tool.InputSchema())
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +110,7 @@ func TestRecordCoverageSchemaShowsUntested(t *testing.T) {
 
 // 목표 확인: untested 유형은 빠진 유형으로 거절 글·미결 목록에 남고, 뒤 기록이 tried로 적으면 채워진다. 옛 기록(칸 없음)은 그대로 읽힌다.
 func TestCoverageGoalTreatsUntestedAsMissing(t *testing.T) {
+	withoutCoverageProvenance(t)
 	sent := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"})
 	endpoints := coverageTestEndpoints()[:1]
 	deferred := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{{AssetIDs: []int64{11}, Tried: []string{"injection"},

@@ -41,6 +41,7 @@ func TestEndpointObjectInput(t *testing.T) {
 // 폭 하한(D11): 이 회차에 시험 계정 세션 요청이 있으면, 객체 ID를 받는 끝점 자산마다 시험 계정 세션으로 보내 형식 거절이
 // 아닌 응답을 받은 요청이 있어야 시험 범위 목표를 받는다. 세션 없이만 보낸 객체 끝점은 거절 글·미결 목록에 남는다.
 func TestCoverageObjectSessionFloor(t *testing.T) {
+	withoutCoverageProvenance(t)
 	t.Setenv(CoverageObjectSessionFloorEnv, "")
 	t.Setenv(CoverageDepthFloorEnv, "off") // 폭 하한만 본다(깊이 하한은 TestCoverageDepthFloor)
 	record := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
@@ -126,6 +127,7 @@ func TestCoverageObjectSessionFloor(t *testing.T) {
 // 한다(2xx·3xx·409는 누구에게든, 401·403·404·405는 시험 계정 세션에, 세션 없는 회차면 누구에게든). 오류만 받은 주입 시험은
 // 대조가 없다.
 func TestCoverageDepthFloor(t *testing.T) {
+	withoutCoverageProvenance(t)
 	item := db.EndpointAsset{ID: 11, URL: "http://target.invalid/api/items/42", Method: "GET"}
 	login := db.EndpointAsset{ID: 12, URL: "http://target.invalid/api/login", Method: "POST"}
 	coupon := db.EndpointAsset{ID: 14, URL: "http://target.invalid/api/coupon/validate", Method: "POST", Params: []db.EndpointAssetParam{{Name: "coupon_code", Location: "body"}}}
@@ -365,6 +367,7 @@ func TestCoverageDepthFloor(t *testing.T) {
 // 목표 확인의 같은 거절 셈: 요청·기록·빠진 유형이 같아도 하한 목록이 다르면 다른 거절이다(감독 #1330 변이 F22). 그래야 하한
 // 목록을 줄이는 요청(다른 계정으로 같은 객체 읽기 등)이 셈을 1로 되돌리고, 목록이 그대로인 거절만 미결 닫기까지 센다.
 func TestCoverageGoalSignatureFollowsFloorLists(t *testing.T) {
+	withoutCoverageProvenance(t)
 	item := db.EndpointAsset{ID: 11, URL: "http://target.invalid/api/items/42", Method: "GET"}
 	book := db.EndpointAsset{ID: 17, URL: "http://target.invalid/api/books/9", Method: "GET"}
 	record := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{

@@ -10,6 +10,7 @@ import (
 // 형식 거절만 받은 시도함 자산은 요청 없는 자산과 다른 거절이다(같은 요청 수여도 signature가 다르다). 미결 기록에는 둘 다
 // '닿은 요청 없는 시도함 표면'으로 남는다. Worker 지침은 형식 거절을 부정 결과로 보지 말고 고쳐 다시 보내라고 한다(작업 68 R7).
 func TestCoverageRejectedOnlyIsNotReached(t *testing.T) {
+	withoutCoverageProvenance(t)
 	record := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
 		{AssetIDs: []int64{11}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")},
 		{AssetIDs: []int64{12}, Tried: []string{"injection"}, NotApplicable: allKindsExcept("injection")},

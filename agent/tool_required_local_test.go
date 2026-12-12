@@ -107,7 +107,7 @@ func TestLocalPathRejectsMissingRequiredBeforeToolRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &countingCoverageStore{fakeCoverageStore: &fakeCoverageStore{endpoints: coverageTestEndpoints()}}
-			tool := newCoverageTool(store, 7, 3, "worker-1")
+			tool := newCoverageTool(store, 7, 3, "worker-1", nil)
 			provider := &requiredLocalProvider{tool: coverageToolName, input: tc.input}
 			session := agentcore.NewSession(agentcore.Options{
 				Provider: provider, Tools: []actool.CoreTool{&diagnosticTool{CoreTool: tool}},
@@ -140,7 +140,7 @@ func TestDiagnosticSchemaEventFailsOnMissingRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := WithRunInfo(diagnosticlog.With(context.Background(), l), RunInfo{TaskID: 42, IntentID: 7})
-	tool := newCoverageTool(&fakeCoverageStore{endpoints: coverageTestEndpoints()}, 42, 7, "worker-1")
+	tool := newCoverageTool(&fakeCoverageStore{endpoints: coverageTestEndpoints()}, 42, 7, "worker-1", nil)
 	ctx, _ = withDiagnosticTools(ctx, []actool.CoreTool{tool}, "planner")
 	observeDiagnosticToolUse(ctx, coverageToolName, json.RawMessage(`{"entries":[{"asset_ids":[13],`+coverageAllNotApplicable+`}]}`))
 	observeDiagnosticToolUse(ctx, coverageToolName, json.RawMessage(`{"entries":[{"asset_ids":[13],"tried":[],`+coverageAllNotApplicable+`}]}`))
