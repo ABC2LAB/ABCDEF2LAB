@@ -8,6 +8,7 @@ install/down.sh가 부른다(real_multi3.sh가 비교 회차 준비를 마치면
   실행 중인 것만 보면 앞 대상 DB가 빠진다(12/9 중간 점검에서 crAPI가 빠짐). 멈춘 것은 잠깐 켜서 준비될 때까지
   기다린 뒤 뜨고 다시 멈춘다. 켜지 못하거나 준비가 안 되면 그 DB는 실패로 적는다(→ down.sh가 내리지 않음).
 - PG: DB마다 pg_dump -Fc, 역할·설정은 pg_dumpall --globals-only --no-role-passwords. Mongo: mongodump --archive --gzip.
+- SQLite 파일 DB(Juice Shop, 감독 D-62): 켜면 DB가 새로 채워지므로 켜지 않고 docker cp로 DB 파일을 tar 묶음으로 받는다(SQLITE_FILES).
 - 비밀 값: 접속 자격은 컨테이너 안 환경변수 이름으로만 넘긴다(sh -c 안에서 펼침). 그래서 값이 이 기계의 명령 줄·로그에 안 나온다.
   도구 오류 글도 남기지 않고 줄 수만 센다. 덤프 파일 자체에는 DB 내용(자격·대상 응답 포함)이 그대로 들어가므로
   폴더는 0700·파일은 0600으로 두고, 덤프 밖 파일(manifest.json·출력)에는 서비스·DB 이름·크기·sha256·종료 코드만 쓴다.
@@ -63,20 +64,31 @@ def in_container(name, script, *params, timeout=60):
     return docker("exec", name, "sh", "-c", script, "sh", *params, timeout=timeout)
 
 
+# 컨테이너 안 SQLite 파일 DB(감독 D-62): 이미지 이름 → DB 파일 경로. Juice Shop은 시작할 때마다 DB를 새로 채우므로 멈춘 컨테이너를
+# 켜면 회차 상태가 지워진다 → 켜지 않고 docker cp로 파일만 받는다(멈춘 컨테이너에서도 된다). 받은 것은 tar 묶음 그대로다.
+SQLITE_FILES = {"juice-shop": "/juice-shop/data/juiceshop.sqlite"}
+
+
 def kind_of(image):
     base = image.split("@")[0].split(":")[0].rsplit("/", 1)[-1]
+    if base in SQLITE_FILES:
+        return "sqlite"
     return {"postgres": "pg", "mongo": "mongo"}.get(base)
 
 
 def dump_to(path, name, script, *params):
     """컨테이너 표준 출력을 path에 바로 쓴다(0600). 성공이면 크기·sha256, 실패면 반쯤 쓴 파일을 지운다."""
+    return stream_to(path, ["exec", name, "sh", "-c", script, "sh", *params])
+
+
+def stream_to(path, args):
+    """docker <args>의 표준 출력을 path에 바로 쓴다(0600). 성공이면 크기·sha256, 실패면 반쯤 쓴 파일을 지운다."""
     part = path + ".partial"
     fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     rc, err_lines = None, 0
     try:
         with os.fdopen(fd, "wb") as out:
-            done = subprocess.run(DOCKER + ["exec", name, "sh", "-c", script, "sh", *params],
-                                  stdout=out, stderr=subprocess.PIPE, timeout=TIMEOUT)
+            done = subprocess.run(DOCKER + list(args), stdout=out, stderr=subprocess.PIPE, timeout=TIMEOUT)
         rc, err_lines = done.returncode, len(done.stderr.splitlines())
     except subprocess.TimeoutExpired:
         rc = "timeout"
@@ -133,6 +145,13 @@ def dump_mongo(name, service, out_dir, items):
         return
     item = dump_to(os.path.join(out_dir, "%s.mongo.archive.gz" % service), name, MONGO_DUMP)
     items.append({"service": service, "kind": "mongo", **item})
+
+
+def dump_sqlite(name, service, image, out_dir, items):
+    """SQLite 파일 DB: 컨테이너를 켜지 않고(멈춰 있어도) 파일을 tar로 받는다."""
+    base = image.split("@")[0].split(":")[0].rsplit("/", 1)[-1]
+    item = stream_to(os.path.join(out_dir, "%s.sqlite.tar" % service), ["cp", "%s:%s" % (name, SQLITE_FILES[base]), "-"])
+    items.append({"service": service, "kind": "sqlite", **item})
 
 
 def wait_ready(name, kind):
@@ -196,9 +215,12 @@ def main():
             if not name:
                 continue
             img = docker("inspect", "-f", "{{.Config.Image}}", name)
-            kind = kind_of(img.stdout.decode().strip()) if img.returncode == 0 else None
+            image = img.stdout.decode().strip() if img.returncode == 0 else ""
+            kind = kind_of(image) if image else None
             if kind in ("pg", "mongo"):
                 dump_one(name, service or name, kind, state, out_dir, items)
+            elif kind == "sqlite":
+                dump_sqlite(name, service or name, image, out_dir, items)
         if not any(i.get("service") == "postgres" and i.get("kind") == "pg" for i in items):
             error = "product_postgres_missing"
     ok = error is None and bool(items) and all(i.get("ok") for i in items)

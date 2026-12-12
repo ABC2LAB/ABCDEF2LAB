@@ -28,7 +28,7 @@ state() {  # state <제품 PG env 덧붙임> <crAPI mongo tools> [제품 PG 서�
  {"name": "jindo-dumptest-mongodb-1", "service": "mongodb", "image": "mongo@sha256:4be7", "tools": $2, "state": "${CRAPI_STATE:-running}",
   "env": {"MONGO_INITDB_ROOT_USERNAME": "admin", "MONGO_INITDB_ROOT_PASSWORD": "$SECRET", "FAKE_DATA_SECRET": "$DATA"}},
  {"name": "jindo-dumptest-nodegoat-mongo-1", "service": "nodegoat-mongo", "image": "mongo@sha256:4be7", "tools": ["mongodump"], "env": {}},
- {"name": "jindo-dumptest-vampi-1", "service": "vampi", "image": "abc2lab-practice-vampi:x", "tools": ["psql"], "state": "exited", "env": {}}
+ {"name": "jindo-dumptest-vampi-1", "service": "vampi", "image": "abc2lab-practice-vampi:x", "tools": ["psql"], "state": "exited", "env": {}}${EXTRA_CONTAINERS:-}
 ]}
 EOF
   rm -f "$T/state.json.down" "$T/state.json.running" "$T/docker.log" "$T/tools.log"
@@ -147,6 +147,23 @@ r=$(dump); [ "$r" = 1 ] && grep -q '\["stop", "jindo-dumptest-postgresdb-1"\]' "
 # 11e) 다시 멈추지 못하면 경고 줄(덤프 결과는 그대로)
 CRAPI_STATE=exited CRAPI_PG_FIELDS=', "stop_fails": true' state "" '["mongodump"]'; newrun n
 r=$(dump); [ "$r" = 0 ] && grep -q '^db_dump_warn .*service=postgresdb' "$T/out" && [ "$(M '[i.get("restopped") for i in d["items"] if i.get("db")=="crapi"][0]')" = False ] && ok "다시 멈추기 실패 → 경고·restopped false" || bad "멈추기 실패 $r"
+
+# 12) SQLite 파일 DB(Juice Shop, 감독 D-62): 멈췄든 실행 중이든 켜지 않고 docker cp로 tar만 받음(켜면 Juice Shop이 DB를 새로 채운다)
+JS='"image": "bkimminich/juice-shop:v15.0.0@sha256:fe8c", "tools": [], "files": {"/juice-shop/data/juiceshop.sqlite": "SQLite format 3 '"$DATA"'"}'
+for st in exited running; do
+  EXTRA_CONTAINERS=",
+ {\"name\": \"jindo-dumptest-juiceshop-1\", \"service\": \"juiceshop\", $JS, \"state\": \"$st\", \"env\": {}}" state "" '["mongodump"]'; newrun "o-$st"
+  r=$(dump)
+  [ "$r" = 0 ] && [ "$(M '[(i["kind"],i["ok"]) for i in d["items"] if i["service"]=="juiceshop"]')" = "[('sqlite', True)]" ] &&
+    python3 -I -c 'import sys,tarfile; t=tarfile.open(sys.argv[1]); m=t.getmembers(); sys.exit(0 if [x.name for x in m]==["juiceshop.sqlite"] and sys.argv[2].encode() in t.extractfile(m[0]).read() else 1)' "$RUN/db-dump/juiceshop.sqlite.tar" "$DATA" &&
+    [ "$(stat -c %a "$RUN/db-dump/juiceshop.sqlite.tar")" = 600 ] && ok "Juice Shop($st): sqlite tar(파일 하나·0600·내용 그대로)" || bad "Juice Shop($st) $r $(cat $T/out)"
+  ! grep -q -e '\["start", "jindo-dumptest-juiceshop-1"\]' -e '\["exec", "jindo-dumptest-juiceshop-1"' "$T/docker.log" && ok "Juice Shop($st): start·exec 안 함" || bad "Juice Shop($st) start·exec"
+  ! grep -q "$DATA" "$RUN/db-dump/manifest.json" "$T/out" && ok "Juice Shop($st): DB 내용이 manifest·출력에 안 나옴" || bad "Juice Shop($st) 값 나옴"
+done
+# 12b) 파일이 없으면(경로 다름) → 1·그 항목 실패·반쯤 쓴 파일 없음
+EXTRA_CONTAINERS=',
+ {"name": "jindo-dumptest-juiceshop-1", "service": "juiceshop", "image": "bkimminich/juice-shop:v15.0.0", "tools": [], "files": {}, "state": "exited", "env": {}}' state "" '["mongodump"]'; newrun p
+r=$(dump); [ "$r" = 1 ] && [ "$(M '[i["ok"] for i in d["items"] if i["service"]=="juiceshop"]')" = "[False]" ] && [ -z "$(find "$RUN/db-dump" -name '*.partial' -o -name 'juiceshop*')" ] && ok "Juice Shop DB 파일 없음 → 1·파일 안 남음" || bad "Juice Shop 파일 없음 $r"
 
 # 10) 체인 자리: 비교 회차만 표시, 준비만 하는 실행(SETUP_ONLY) 뒤·회차 앞
 python3 -I -c '

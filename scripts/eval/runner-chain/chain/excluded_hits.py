@@ -6,7 +6,7 @@
   3) 대상 수신(대상 앱 컨테이너 로그, 회차 시간 창): 접근 로그 줄 수와 제외 패턴에 맞는 줄 수(앱이 접근 로그를 안 남기면 parsed 0)
 제외 판정은 workbench-workflow-transport.cjs excludedBy와 같게(조각 단위·"*" 한 조각·";" 앞 이름·대소문자 무시).
 값(토큰·응답·로그 원문)은 출력하지 않는다. 건수·패턴·상태 코드만.
-사용: excluded_hits.py <대상 nodegoat|crapi|vampi> <task> <draft id> <since ISO> <until ISO>"""
+사용: excluded_hits.py <대상 nodegoat|crapi|vampi|juiceshop> <task> <draft id> <since ISO> <until ISO>"""
 import collections
 import json
 import os
@@ -23,7 +23,9 @@ import jindo_paths as jp  # noqa: E402
 R = jp.STATE
 PLAN = json.load(open(f"{jp.INSTALL}/ui-plan.{T}.json", encoding="utf-8"))
 PATTERNS = list(PLAN.get("exclusions") or [])
-APP = {"nodegoat": f"{jp.PROJECT}-nodegoat-1", "crapi": f"{jp.PROJECT}-crapi-web-1", "vampi": f"{jp.PROJECT}-vampi-1"}[T]
+# Juice Shop(감독 D-62)은 접근 로그를 컨테이너 안 파일(logs/access.log.*)에 쓰고 표준 출력에는 안 남긴다 → 3)은 parsed 0이 정상이다.
+APP = {"nodegoat": f"{jp.PROJECT}-nodegoat-1", "crapi": f"{jp.PROJECT}-crapi-web-1", "vampi": f"{jp.PROJECT}-vampi-1",
+       "juiceshop": f"{jp.PROJECT}-juiceshop-1"}[T]
 ADMIN = re.search(r"관리자 비밀번호: (\S+)", open(f"{R}/private/login.txt", encoding="utf-8").read()).group(1)
 
 
