@@ -821,7 +821,7 @@ func (r *E2HTTPRuntime) PreparePlanning(ctx context.Context, task *Task) (contex
 	ctx = agent.WithE2HTTPRequestsLeft(ctx, e2HTTPRequestsLeft(t))
 	// 실제 intent가 생기기 전 Planner의 Bash/probe는 허용하지 않는다.
 	planning := agent.WithE2HTTPWebSearch(agent.WithE2HTTPPlannerLimits(agent.WithE2HTTPPlanning(e2HTTPTaskContext(ctx, t.ctx)), r.options.PlannerLimits), r.options.WebSearch)
-	planning = agent.WithE2HTTPExcludedPaths(planning, e2HTTPExcludedPaths(t))
+	planning = agent.WithE2HTTPModelMethods(agent.WithE2HTTPExcludedPaths(planning, e2HTTPExcludedPaths(t)), e2HTTPModelMethods(t))
 	return agent.WithE2HTTPPlannerAccounts(r.planningRecords(planning, task.ID), r.plannerAccountsLocked(t, accountAuth)), nil
 }
 

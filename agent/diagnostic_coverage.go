@@ -665,6 +665,11 @@ func coverageGoalCheck(store coverageStore, taskID int64, sent E2HTTPSentRequest
 // 닫히지 않았다(12/12 VAmPI: 제외 경로 PUT 비밀번호 변경 자산 하나 때문에 두 목표가 미결, Planner가 의도 0건으로 확인만
 // 되풀이). 판정은 E② 정책으로만 하고 모델의 말은 쓰지 않는다. excluded가 nil이거나 빈 목록이면 모든 자산을 센다.
 func coverageGoalCheckExcluding(store coverageStore, taskID int64, sent E2HTTPSentRequests, excluded E2HTTPExcludedPaths) coverageVerdict {
+	return coverageGoalCheckReach(store, taskID, sent, excluded, nil)
+}
+
+// coverageGoalCheckReach는 E②가 보내지 않는 끝점(운영자 제외 경로, 승인 메서드 밖)을 분모에서 빼고 확인한다(작업 84).
+func coverageGoalCheckReach(store coverageStore, taskID int64, sent E2HTTPSentRequests, excluded E2HTTPExcludedPaths, methods E2HTTPModelMethods) coverageVerdict {
 	// 그 밖 유형 목표와 세션·설정 목표가 같은 장부로 확인하므로 거절 머리말은 두 목표에 같이 맞게 쓴다(작업 73 A4).
 	const prefix = "prove_goal refused for this coverage goal: "
 	if store == nil || taskID <= 0 {
@@ -701,6 +706,7 @@ func coverageGoalCheckExcluding(store coverageStore, taskID int64, sent E2HTTPSe
 		return coverageUnavailable("unwired", recordCount, nil, prefix+"this run's E2 request records could not be read, so tried endpoints cannot be checked.")
 	}
 	endpoints, policyExcluded := coverageWithoutExcluded(endpoints, excluded)
+	endpoints, methodExcluded, allowedMethods := coverageWithoutUnapprovedMethods(endpoints, methods)
 	if len(endpoints) == 0 {
 		// 제외 경로 자산을 뺀 뒤에도 같은 규칙이다. 남은 자산은 0인데 다른 진단 요청이 있으면 시험한 표면을 기록할 수 없으므로
 		// 거절한다(최민준 #1240 조건 2). 요청을 읽지 못하면 0인지 알 수 없어 거절한다.
@@ -713,6 +719,9 @@ func coverageGoalCheckExcluding(store coverageStore, taskID int64, sent E2HTTPSe
 		v := unregisteredRequestsVerdict(prefix, requests, recordCount)
 		if policyExcluded > 0 {
 			v.refusal += fmt.Sprintf(" Operator-excluded endpoint assets not counted: %d.", policyExcluded)
+		}
+		if methodExcluded > 0 {
+			v.refusal += fmt.Sprintf(" Endpoint assets with a method E2 does not allow (allowed: %s) not counted: %d.", strings.Join(allowedMethods, ", "), methodExcluded)
 		}
 		return v
 	}
@@ -799,9 +808,46 @@ func coverageGoalCheckExcluding(store coverageStore, taskID int64, sent E2HTTPSe
 	if policyExcluded > 0 {
 		fmt.Fprintf(&b, "Operator-excluded endpoint assets not counted: %d. E2 refuses every request to them, so they need no coverage record. ", policyExcluded)
 	}
+	if methodExcluded > 0 {
+		fmt.Fprintf(&b, "Endpoint assets with a method E2 does not allow in this run (allowed: %s) not counted: %d; they need no coverage record. ", strings.Join(allowedMethods, ", "), methodExcluded)
+	}
 	b.WriteString("Kinds recorded as untested are listed as missing. Test the applicable kinds on them (or record with record_coverage why a kind needs no test there), then call prove_goal again.")
 	// 미결 기록에는 형식 거절만 받은 표면도 '닿은 요청 없는 시도함 표면'으로 함께 남긴다(사람용 목록, 거절 글은 둘을 나눠 알림).
 	return coverageVerdict{refusal: b.String(), signature: hex.EncodeToString(sig.Sum(nil)), uncovered: uncovered, unsent: append(unsent, rejected...), floors: floors}
+}
+
+// coverageWithoutUnapprovedMethods는 승인 메서드 밖 메서드의 endpoint 자산을 빼고, 뺀 수와 승인 메서드 목록을 준다. 목록을
+// 모르거나 비면 아무것도 빼지 않는다. 메서드가 비었거나 알 수 없는 자산('*' 등)은 그대로 센다(보낼 수 없다고 확신할 때만 뺀다).
+func coverageWithoutUnapprovedMethods(endpoints []db.EndpointAsset, methods E2HTTPModelMethods) ([]db.EndpointAsset, int, []string) {
+	var allowed []string
+	if methods != nil {
+		allowed = methods()
+	}
+	if len(allowed) == 0 {
+		return endpoints, 0, nil
+	}
+	ok := make(map[string]bool, len(allowed))
+	for _, m := range allowed {
+		ok[strings.ToUpper(m)] = true
+	}
+	kept := make([]db.EndpointAsset, 0, len(endpoints))
+	for _, ep := range endpoints {
+		m := strings.ToUpper(strings.TrimSpace(ep.Method))
+		if coverageConcreteMethod(m) && !ok[m] {
+			continue
+		}
+		kept = append(kept, ep)
+	}
+	return kept, len(endpoints) - len(kept), allowed
+}
+
+// coverageConcreteMethod는 자산 메서드가 E②가 판정하는 구체 메서드인지다. 그 밖(빈 값·'*'·모르는 이름)은 빼지 않는다.
+func coverageConcreteMethod(m string) bool {
+	switch m {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		return true
+	}
+	return false
 }
 
 // coverageWithoutExcluded는 운영자 제외 경로에 걸리는 endpoint 자산을 빼고, 뺀 수를 준다. 경로는 풀린 경로로 맞춘다(E②가

@@ -5,9 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // countingBoundary는 Before에 닿은 경로를 센다. 모든 요청을 허용한다.
@@ -229,4 +231,57 @@ func TestExecutionExcludedPathsIsACopy(t *testing.T) {
 	if _, r, err := c.Do(t.Context(), coreRequest(t, "GET", target.URL+"/read/admin")); err == nil || !r.NotSent || r.Reason != PolicyDenied {
 		t.Fatalf("사본을 바꾼 뒤 제외 경로가 나감: err=%v reason=%s", err, r.Reason)
 	}
+}
+
+// 승인 메서드 목록은 목적 규칙을 빼고 현재 모델 규칙의 메서드 합이다(작업 84 2바퀴). Restrict 뒤에도 송신 판정과 맞는다.
+func TestExecutionModelMethodsUnionOfModelRules(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 1000)
+	cfg.Limits.MaxDenials = 1000
+	cfg.Rules[0].Methods = []string{"GET", "HEAD"}
+	second := cfg.Rules[0]
+	second.Ref, second.PathScopeRef, second.PathPrefix, second.Methods = "second", "second-prefix", "/second", []string{"PATCH", "POST"}
+	purpose := cfg.Rules[0]
+	purpose.Ref, purpose.PathScopeRef, purpose.PathPrefix, purpose.Methods, purpose.Purpose = "purpose", "purpose-path", "/purpose", []string{"POST"}, PurposeAuthPrep
+	cfg.Rules = append(cfg.Rules, second, purpose)
+	e, c := coreOpen(t, cfg)
+	check := func(want []string) {
+		t.Helper()
+		got := e.ModelMethods()
+		if !slices.Equal(got, want) {
+			t.Fatalf("승인 메서드 목록이 규칙과 다름: got=%v want=%v", got, want)
+		}
+		for _, m := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+			matched := false
+			for _, path := range []string{"/allowed/a", "/second/a", "/purpose"} {
+				e.mu.Lock()
+				_, ok := e.matchLocked(coreRequest(t, m, target.URL+path))
+				e.mu.Unlock()
+				matched = matched || ok
+			}
+			if slices.Contains(got, m) != matched {
+				t.Fatalf("%s: 목록=%v matchLocked=%v", m, got, matched)
+			}
+		}
+	}
+	check([]string{"GET", "HEAD", "PATCH", "POST"})
+	got := e.ModelMethods()
+	got[0] = "DELETE"
+	if again := e.ModelMethods(); slices.Contains(again, "DELETE") {
+		t.Fatalf("사본을 바꾸자 목록이 바뀜: %v", again)
+	}
+	for _, m := range []string{"DELETE", "OPTIONS"} {
+		if _, r, err := c.Do(t.Context(), coreRequest(t, m, target.URL+"/")); err == nil || !r.NotSent {
+			t.Fatalf("승인 밖 메서드 %s가 나감: err=%v", m, err)
+		}
+	}
+	if err := e.Restrict(t.Context(), Restriction{PolicyRevision: "revision2", ExpiresAt: cfg.ExpiresAt.Add(-time.Minute), RuleRefs: []string{"rule", "second", "purpose"}, Methods: []string{"GET", "POST"}}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"GET", "POST"})
+	if err := e.Restrict(t.Context(), Restriction{PolicyRevision: "revision3", ExpiresAt: cfg.ExpiresAt.Add(-2 * time.Minute), RuleRefs: []string{"purpose"}, Methods: []string{"POST"}}); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
 }

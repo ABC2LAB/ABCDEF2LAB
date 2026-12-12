@@ -53,6 +53,33 @@ func E2HTTPExcludedPathsFrom(ctx context.Context) E2HTTPExcludedPaths {
 	return read
 }
 
+// E2HTTPModelMethods는 이 회차 E② 승인 규칙이 모델 진단 요청에 허용하는 메서드 목록을 읽는다(작업 84 2바퀴). 12/12 VAmPI
+// 2바퀴에서 쓰기 승인이 POST/PUT/PATCH라 E②가 보내지 않는 DELETE 끝점 하나가 'tried'도(요청 없음), 주입 'not_applicable'도
+// (입력 있는 끝점, #1303) 될 수 없어 시험 범위 목표 두 개를 35분 동안 막았다. 빈 목록이면 메서드로는 아무 자산도 빼지 않는다.
+type E2HTTPModelMethods func() []string
+
+type e2HTTPModelMethodsKey struct{}
+
+// WithE2HTTPModelMethods는 진단 Planner 문맥에 승인 메서드 목록 함수를 싣는다.
+func WithE2HTTPModelMethods(ctx context.Context, read E2HTTPModelMethods) context.Context {
+	return context.WithValue(ctx, e2HTTPModelMethodsKey{}, read)
+}
+
+// E2HTTPModelMethodsFrom은 진단 Planner 문맥의 승인 메서드 목록 함수다. 없으면 nil이다(메서드로는 자산을 빼지 않음).
+func E2HTTPModelMethodsFrom(ctx context.Context) E2HTTPModelMethods {
+	read, _ := ctx.Value(e2HTTPModelMethodsKey{}).(E2HTTPModelMethods)
+	return read
+}
+
+// renderE2HTTPModelMethods는 Planner 상황 입력의 승인 메서드 안내다. 목록이 비면 빈 문자열이다(입력 바이트 불변).
+func renderE2HTTPModelMethods(methods []string) string {
+	if len(methods) == 0 {
+		return ""
+	}
+	return "\n\n[Approved methods] Worker requests in this run can use only these HTTP methods: " + strings.Join(methods, ", ") +
+		". E2 refuses any other method, so do not plan tests that need one; endpoint assets with another method are not counted for the coverage goals."
+}
+
 // e2HTTPExcludedPathsShown은 Planner 상황 입력에 싣는 제외 경로 수 상한이다(정책 상한보다 작게 잘라 입력을 키우지 않음).
 const e2HTTPExcludedPathsShown = 20
 
