@@ -97,7 +97,6 @@ func TestRecordCoverageValidatesEntries(t *testing.T) {
 	}{
 		"unknown kind":     {`{"entries":[{"asset_ids":[13],"tried":["xss"],` + allNA + `}]}`, `unknown kind "xss"`},
 		"kind twice":       {`{"entries":[{"asset_ids":[13],"tried":["injection"],` + allNA + `}]}`, `kind "injection" appears more than once`},
-		"kind missing":     {`{"entries":[{"asset_ids":[11],"tried":["injection"],"not_applicable":[{"kinds":["stored_script"],"reason":"no stored value"}]}]}`, "missing: ssrf_redirect, path_traversal"},
 		"empty reason":     {`{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":[{"kinds":["injection","stored_script","ssrf_redirect","path_traversal","user_enumeration","mass_assignment","numeric_and_replay","token_handling","known_versions","session_handling","request_forgery","security_config","data_exposure"],"reason":"  "}]}]}`, "needs a non-empty reason"},
 		"not endpoint":     {`{"entries":[{"asset_ids":[99],"tried":[],` + allNA + `}]}`, "asset 99 is not an endpoint asset of this task"},
 		"bad id":           {`{"entries":[{"asset_ids":["x"],"tried":[],` + allNA + `}]}`, "positive integer asset ids"},

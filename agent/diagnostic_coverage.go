@@ -206,7 +206,7 @@ func newCoverageDBStore(ts *db.ExplorationStore, as *db.AssetStore) coverageStor
 }
 
 const coverageToolDescription = "Record which vulnerability kinds were tested on discovered endpoint assets of this task, and why each other kind needs no test or was not tested. " +
-	"The other-vulnerability-types goal and the session, request forgery, configuration and data exposure goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds, and an endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
+	"The other-vulnerability-types goal and the session, request forgery, configuration and data exposure goal can be proved only after every endpoint asset of this task has a record that accounts for all kinds. Kinds left out of an entry are stored as untested and still count as missing. An endpoint recorded as tried must have a diagnostic request in this run's request records that was not rejected as malformed (HTTP 400, 415 or 422).\n" +
 	"kinds: injection (SQL, NoSQL operators, server-side code or template evaluation, OS command), stored_script (script injection where a stored value is shown again), " +
 	"ssrf_redirect (server-side request forgery and open redirect on URL- or host-like values), path_traversal (file- or path-like values), " +
 	"user_enumeration (login, registration and password reset response differences), mass_assignment (write fields that only reads show, checked in every read of that record, not just one), " +
@@ -220,7 +220,7 @@ const coverageToolDescription = "Record which vulnerability kinds were tested on
 	"(a request the endpoint rejected as malformed did not reach what it targets, so it does not count: fix the request and send it again, or put the kind in untested); " +
 	"not_applicable gives kinds that need no test on these endpoints, with a short reason: the kind does not occur there, or the approved methods cannot reach it; " +
 	"untested gives kinds that apply and the approved methods can reach but that this record did not test (left to another intent or not gotten to), with a short reason. " +
-	"Every kind must appear exactly once in tried, not_applicable or untested. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
+	"Each listed kind must appear exactly once. Kinds left out of an entry are stored as untested and still count as missing. Record only what was actually tested: a kind in untested still counts as missing for the goal " +
 	"until a record marks it tried or not_applicable. " +
 	"An endpoint that takes input (a path value segment such as {id} or {name} or an object ID in its path, query keys, or body fields in its params) is an injection surface: " +
 	"injection cannot be not_applicable there."
@@ -287,6 +287,7 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 		}
 		entries := make([]coverageEntry, 0, len(a.Entries))
 		shortened := 0
+		var filled []string
 		for i, raw := range a.Entries {
 			ids := pidList(raw.AssetIDs)
 			if len(ids) != len(raw.AssetIDs) {
@@ -301,6 +302,9 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 			}
 			normalized, cut := normalizeCoverageEntry(entry)
 			shortened += cut
+			if missing := coverageMissingKinds(entry); len(missing) > 0 {
+				filled = append(filled, fmt.Sprintf("entries[%d]: %s", i, strings.Join(missing, ", ")))
+			}
 			entries = append(entries, normalized)
 		}
 		if len(entries) == 0 || len(entries) > coverageMaxEntries {
@@ -343,6 +347,9 @@ func newCoverageTool(store coverageStore, taskID, intentID int64, origin string,
 		note := ""
 		if shortened > 0 {
 			note = fmt.Sprintf("; %d not_applicable or untested reasons were longer than %d bytes and were cut at that limit", shortened, coverageMaxReasonBytes)
+		}
+		if len(filled) > 0 {
+			note += "; omitted kinds stored as untested (" + strings.Join(filled, "; ") + ")"
 		}
 		if coverageProvenanceOn() && sent != nil {
 			if requests, ok := sent(); ok {
@@ -411,16 +418,28 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			}
 		}
 	}
+	return ""
+}
+
+func coverageMissingKinds(e coverageEntry) []string {
+	seen := map[string]bool{}
+	for _, kind := range e.Tried {
+		seen[kind] = true
+	}
+	for _, items := range [][]coverageNotApplicable{e.NotApplicable, e.Untested} {
+		for _, item := range items {
+			for _, kind := range item.Kinds {
+				seen[kind] = true
+			}
+		}
+	}
 	var missing []string
 	for _, kind := range coverageKinds {
 		if !seen[kind] {
 			missing = append(missing, kind)
 		}
 	}
-	if len(missing) > 0 {
-		return "every kind must be in tried, not_applicable or untested; missing: " + strings.Join(missing, ", ")
-	}
-	return ""
+	return missing
 }
 
 // coverageInputKind는 입력이 있는 표면에서 해당 없음으로 받지 않는 유형이다(작업 74). 주입은 서버가 처리하는 입력 값 하나만
@@ -536,6 +555,9 @@ func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 	}
 	out.NotApplicable = clamp(e.NotApplicable)
 	out.Untested = clamp(e.Untested)
+	if missing := coverageMissingKinds(e); len(missing) > 0 {
+		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: missing, Reason: "not listed in this entry"})
+	}
 	return out, shortened
 }
 

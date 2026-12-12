@@ -62,7 +62,7 @@
   - 예외는 합성 모델 회차 하나다. 보내지 않은 탐색 끝점을 고정 이유의 해당 없음으로 적고, 실제 모델 회차·제품 판정에는 적용하지 않으며, 채점·비교에 쓰지 않는다([평가 프로토콜 §4.1](../evaluation/evaluation-protocol.md#41-합성-모델-회차의-시험-범위-기록-예외)).
   - 처음 판(e99cc2b9)은 해당 없음을 "그 유형의 입력을 받지 않음"으로 좁히고 승인·정책으로 막힌 유형을 `untested`로 보냈다. 목표 문장과 어긋나 모델이 어느 쪽을 따르느냐에 따라 met과 미결로 갈렸고, `known_versions`·`user_enumeration`에는 "입력" 정의가 맞지 않았다(#1268 민준 리뷰). 그래서 도구 설명·이유 칸 설명을 목표 문장에 맞췄다.
 - 프로그램이 확인하는 것(하나라도 어기면 저장하지 않고 이유를 돌려줌)
-  - 항목마다 13유형이 `tried`·`not_applicable`·`untested` 가운데 한 곳에 정확히 한 번씩 있다. 모르는 유형 이름은 받지 않는다.
+  - 항목에 적은 유형은 `tried`·`not_applicable`·`untested` 가운데 정확히 한 곳에 있다. 빠진 유형은 프로그램이 이유 `not listed in this entry`로 `untested` 한 묶음에 채워 저장하고, 응답에 항목 번호와 유형을 알린다. 목표에서는 여전히 빠진 유형이다. 중복·모르는 유형 이름은 받지 않는다.
   - `not_applicable`·`untested` 이유는 비어 있으면 안 된다. 300바이트를 넘으면 거절하지 않고 글자 경계에서 줄여 받는다(#1256).
   - `untested` 칸이 없는 옛 기록(같은 판 `coverage/v1`)은 빈 칸으로 읽는다.
   - 입력이 있는 자산은 `injection`을 `not_applicable`로 적을 수 없다(작업 74). 입력은 경로 틀 조각(`{name}`·`:name`, 이스케이프된 `%7B..%7D` 포함)·객체 ID 모양 경로 조각(숫자·UUID·hex·이메일)·URL 질의 이름·자산 params의 이름이다. params의 위치는 `path`·`query`·`body`·`json`·`form`·`formdata`·`multipart`·빈 값 등도 입력으로 세고, `header`·`cookie`만 제외한다.

@@ -27,8 +27,6 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 			"each untested item needs a non-empty reason"},
 		"untested without kinds": {`{"entries":[{"asset_ids":[11],"tried":["injection"],"untested":[{"kinds":[],"reason":"later"}],"not_applicable":` + restNA("injection") + `}]}`,
 			"each untested item needs kinds"},
-		"missing names all three": {`{"entries":[{"asset_ids":[11],"tried":["injection"]}]}`,
-			"every kind must be in tried, not_applicable or untested; missing: stored_script"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &fakeCoverageStore{endpoints: coverageTestEndpoints()}
@@ -54,6 +52,23 @@ func TestRecordCoverageUntestedEntries(t *testing.T) {
 			t.Fatalf("stored untested %+v", entry.Untested)
 		}
 	})
+}
+
+func TestRecordCoverageFillsOmittedKindsAsUntested(t *testing.T) {
+	store := &fakeCoverageStore{endpoints: coverageTestEndpoints()[2:]}
+	na, _ := json.Marshal(allKindsExcept("mass_assignment"))
+	isErr, reply := callCoverageTool(t, store, 5, `{"entries":[{"asset_ids":[13],"tried":[],"not_applicable":`+string(na)+`}]}`)
+	if isErr || !strings.Contains(reply, "entries[0]: mass_assignment") || len(store.added) != 1 {
+		t.Fatalf("omitted kind: err=%v reply=%s stored=%d", isErr, reply, len(store.added))
+	}
+	entry := store.added[0][coveragePayloadKey].(coverageRecord).Entries[0]
+	if len(entry.Untested) != 1 || !slices.Equal(entry.Untested[0].Kinds, []string{"mass_assignment"}) || entry.Untested[0].Reason != "not listed in this entry" {
+		t.Fatalf("stored omission: %+v", entry)
+	}
+	v := coverageGoalCheck(store, 7, sentRequests())
+	if len(v.uncovered) != 1 || !slices.Equal(v.uncovered[0].missing, []string{"mass_assignment"}) {
+		t.Fatalf("omission closed goal: %+v", v)
+	}
 }
 
 // 스키마가 untested 칸과 이유 상한을 모델에 보인다. 도구 설명은 not_applicable을 진짜 비적용으로 좁히고 untested를 빠진 유형으로 말한다.
