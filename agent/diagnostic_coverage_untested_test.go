@@ -198,3 +198,29 @@ func TestCoverageStoredUntestedInvalidShapeIgnored(t *testing.T) {
 		t.Fatalf("invalid stored entry counted toward coverage: %+v", v.uncovered)
 	}
 }
+
+// 다른 유형만 덧붙인 뒤 기록에서 빠진 주입은 모델의 명시적 철회가 아니다.
+func TestCoverageOmittedInjectionDoesNotWithdrawPreviousTry(t *testing.T) {
+	first, _ := normalizeCoverageEntry(coverageEntry{AssetIDs: []int64{11}, Tried: slices.Clone(coverageKinds)})
+	later, _ := normalizeCoverageEntry(coverageEntry{AssetIDs: []int64{11}, Tried: []string{"stored_script"}})
+	if len(later.Untested) != 1 || later.Untested[0].Reason != coverageOmittedReason ||
+		!slices.Contains(later.Untested[0].Kinds, coverageInputKind) {
+		t.Fatalf("omitted injection not recorded: %+v", later)
+	}
+	records := []coverageRecord{
+		{Version: coverageRecordVersion, Entries: []coverageEntry{first}},
+		{Version: coverageRecordVersion, Entries: []coverageEntry{later}},
+	}
+	if got := coverageByEndpoint(records)[11]; got == nil || got.injectionUntestedLast {
+		t.Fatalf("omitted injection withdrew previous try: %+v", got)
+	}
+
+	explicit, _ := normalizeCoverageEntry(coverageEntry{
+		AssetIDs: []int64{11}, Tried: []string{"stored_script"},
+		Untested: []coverageNotApplicable{{Kinds: []string{coverageInputKind}, Reason: "deferred by model"}},
+	})
+	records[1].Entries[0] = explicit
+	if got := coverageByEndpoint(records)[11]; got == nil || !got.injectionUntestedLast {
+		t.Fatalf("explicit untested injection did not withdraw previous try: %+v", got)
+	}
+}
