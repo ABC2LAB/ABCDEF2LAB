@@ -122,7 +122,8 @@ CHAIN_SETUP_ONLY=1 CHAIN_TARGETS=juiceshop bash chain/real_multi3.sh <커밋> 65
   원본(B)의 계정이 든 이미지도 같은 파일·같은 확인 대본을 쓴다(§5-1).
 - **선언**(`chain/juiceshop_declaration.py`, 대상 문서·라우트·실제 응답 기준 — 정답지는 안 봄): 신원 `GET /rest/2fa/status`(헤더 토큰으로
   사용자를 읽음, email) + 종류 `users` 하나(`GET /api/Users/{id}`, 소유자 칸 `data.email`, 소유자 전용 칸 `createdAt`·`lastLoginIp`, 조회 전용).
-  거절되면 되돌려 넣지 않고 멈춘다.
+  거절되면 되돌려 넣지 않고 멈춘다. 넣은 뒤 `chain/juiceshop_shapes.py`가 계정 A·B·세션 없음으로 선언 경로를 한 번씩 읽어 모양만 본다
+  (상태·Content-Type·소유자 칸 일치·소유자 전용 칸이 비었는지, 값 없음 → `juiceshop-shapes.json`). 어긋나면 `JUICESHOP_SHAPES_MISMATCH` 줄만 남기고 계속한다.
 - **한계(감독 D-64)**: 장바구니(`/rest/basket/{id}`)·카드·주소·장바구니 항목·재활용 같은 자원은 응답의 소유자 칸이 숫자 `UserId`인데,
   헤더 토큰으로 그 숫자 id를 돌려주는 고정 신원 경로가 없다(`/rest/user/whoami`는 쿠키 토큰만 읽어 헤더 세션에선 빈 사용자). 신원 값은
   email 하나라 숫자 소유자 칸과 맞출 수 없어 선언에 넣지 않는다. 그래서 **E③ 확정 길은 `users` 종류뿐**이고, 장바구니 IDOR 등은 후보로만 센다

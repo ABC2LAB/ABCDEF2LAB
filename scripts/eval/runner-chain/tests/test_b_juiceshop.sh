@@ -188,4 +188,29 @@ assert fp != js.fingerprint({"a": {"email": "e2", "password": "p", "security_ans
 assert fp != js.fingerprint({"a": {"email": "e", "password": "p", "security_answer": "x"}}, role="admin")
 assert fp == js.fingerprint({"a": {"email": "e", "password": "p", "security_answer": "other"}})  # 보안 답은 견주지 않음
 PY
+# ---- 응답 모양 판정(chain/juiceshop_shapes.judge): 선언대로 읽히는지만, 하나만 어긋나도 이름이 남음
+python3 -I - "$H/chain" "$H" <<'PY' && ok "응답 모양 판정: 신원·익명 막힘·소유자 칸·소유자 전용 칸 비었는지·비밀번호 칸 하나만 틀려도 어긋남" || bad "응답 모양 판정"
+import copy, sys
+sys.path.insert(0, sys.argv[1])
+import juiceshop_shapes as s
+acc = {"login": 200, "identity": 200, "identity_content_type": "application/json", "identity_email_matches": True, "user_id_in_token": True}
+read = {"status": 200, "content_type": "application/json", "data": True, "owner_matches": True, "createdAt": True, "lastLoginIp": True,
+        "password_field": False}
+good = {"accounts": {"a": dict(acc), "b": dict(acc)}, "identity_anonymous": 401, "owner_read": dict(read),
+        "cross_read": dict(read, owner_matches=True), "anonymous_read": 401}
+assert s.judge(good) == []
+assert s.judge(dict(good, cross_read=dict(read, status=403))) == []   # 교차 읽기 열림 여부는 판정 안 함
+cases = [(("accounts", "b", "identity_email_matches"), False, "identity:b"), (("accounts", "a", "identity_content_type"), "text/html", "identity:a"),
+         (("accounts", "a", "user_id_in_token"), False, "identity:a"), (("identity_anonymous",), 200, "identity_anonymous_not_blocked"),
+         (("owner_read", "lastLoginIp"), False, "owner_read"), (("owner_read", "createdAt"), False, "owner_read"),
+         (("owner_read", "owner_matches"), False, "owner_read"), (("owner_read", "content_type"), "text/html", "owner_read"),
+         (("owner_read", "password_field"), True, "owner_read_has_password_field")]
+for path, value, want in cases:
+    r = copy.deepcopy(good); node = r
+    for k in path[:-1]:
+        node = node[k]
+    node[path[-1]] = value
+    assert s.judge(r) == [want], (path, s.judge(r))
+assert "owner_read" in s.judge({k: v for k, v in good.items() if k != "owner_read"})
+PY
 [ $FAIL_N = 0 ] && echo "test_b_juiceshop: 전부 통과" || { echo "test_b_juiceshop: 실패 있음"; exit 1; }

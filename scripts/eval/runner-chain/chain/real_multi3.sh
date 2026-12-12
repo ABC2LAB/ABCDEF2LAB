@@ -203,6 +203,11 @@ python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declar
 has_target juiceshop && {
 python3 -I $RR/juiceshop_declaration.py $R/private/login.txt > $S/juiceshop-declaration.out 2>&1; JD=$?; echo "juiceshop_declaration rc=$JD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/juiceshop-declaration.out 2>/dev/null | cut -c1-900)"
 [ $JD = 0 ] || { echo "juiceshop_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다"; exit 3; }
+# 선언 경로가 실제 응답과 맞는지 모양만(상태·Content-Type·칸 유무·소유자 일치 참거짓, 값 없음). 어긋나도 멈추지 않고 기록만 —
+# 그러면 E③ 확정 길(users)이 판단 불가로 끝날 수 있다는 뜻이라 줄을 남긴다(후보 탐색은 그대로).
+python3 -I $RR/juiceshop_shapes.py --out $S/juiceshop-shapes.json > /dev/null 2>&1; JSH=$?
+echo "juiceshop_shapes rc=$JSH $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("mismatches"))' $S/juiceshop-shapes.json 2>/dev/null)"
+[ $JSH = 0 ] || echo "JUICESHOP_SHAPES_MISMATCH — 선언 경로 모양이 다름, 기록만(멈추지 않음)"
 }
 # D2(감독 D-29): 대본 답을 켠 회차는 대상마다 저장된 선언을 제품 선언 API에서 읽어 둔다(값 없는 구조). 활성 선언을 읽은 대상
 # (종료 0)에만 답 대본을 돌린다 — 선언이 없거나 무효인 대상(NodeGoat 등, 종료 3)과 못 읽은 대상(종료 9)은 답하지 않고 이 줄에만 남는다.
