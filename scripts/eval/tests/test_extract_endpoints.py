@@ -122,6 +122,72 @@ class TestExpress(unittest.TestCase):
         self.assertEqual(ep.main(["express", str(root / "index.js"), "--target", "T", "--origin", "o", "--out", str(out)]), 2)
 
 
+SERVER_TS = """import erasure from './routes/erasure'
+import logger from './lib/logger'
+const helper = require('./lib/helper')
+app.get(['/.well-known/info.txt', "/info.txt"], verify.x())
+app.post([`/multi/:id`], h.m)
+app.use('/files', listingGuard, serveIndex('files', { icons: true }))
+app.use('/files/:file', fileServer())
+app.use('/assets', express.static('dist/assets'))
+app.use('/vendor', serveStatic('vendor'))
+app.use('/api/Things/:id', security.isAuthorized())
+app.use('/erase', erasure)
+app.use(express.static('dist'))
+// app.use('/commented', serveIndex('x'))
+"""
+
+ERASURE_TS = """const router = express.Router()
+router.get('/', async (req: Request, res: Response) => {})
+router.post('/', async (req: Request, res: Response) => {})
+export default router
+"""
+
+
+class TestExpressJuiceShopShapes(unittest.TestCase):
+    """2026-12-12(감독 D-66 (가)): 경로 배열, TS import 라우터, 이름 정해진 정적 미들웨어만. 앱이 만든 파일 처리기는 안 읽는다."""
+
+    def _server(self, js_too=False):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "routes").mkdir()
+        (root / "lib").mkdir()
+        (root / "server.ts").write_text(SERVER_TS)
+        (root / "routes" / "erasure.ts").write_text(ERASURE_TS)
+        if js_too:
+            (root / "routes" / "erasure.js").write_text("router.get('/from-js', h)\n")
+        return root
+
+    def test_arrays_imports_and_named_static_middleware(self):
+        endpoints, files = ep.express_endpoints(self._server() / "server.ts")
+        got = sorted((e["method"], e["path"]) for e in endpoints)
+        self.assertEqual(got, [("GET", "/.well-known/info.txt"), ("GET", "/assets/{file}"), ("GET", "/erase"), ("GET", "/files"),
+                               ("GET", "/info.txt"), ("GET", "/vendor/{file}"), ("POST", "/erase"), ("POST", "/multi/{id}")])
+        # 경로 없는 express.static·앱이 만든 파일 처리기·인가 미들웨어·가져왔지만 붙이지 않은 모듈은 엔드포인트가 아니다.
+        self.assertNotIn(("GET", "/files/{file}"), got)
+        self.assertEqual(files, ["server.ts", "routes/erasure.ts"])
+
+    def test_js_router_is_preferred_over_ts(self):
+        endpoints, files = ep.express_endpoints(self._server(js_too=True) / "server.ts")
+        self.assertIn(("GET", "/erase/from-js"), [(e["method"], e["path"]) for e in endpoints])
+        self.assertEqual(files, ["server.ts", "routes/erasure.js"])
+
+    def test_missing_imported_router_is_an_error(self):
+        root = self._server()
+        (root / "routes" / "erasure.ts").unlink()
+        with self.assertRaises(ep.ExtractError):
+            ep.express_endpoints(root / "server.ts")
+
+    def test_build_hashes_files_in_subfolders(self):
+        root = self._server()
+        out = root / "endpoints.json"
+        self.assertEqual(ep.main(["express", str(root / "server.ts"), "--target", "T", "--origin", "o", "--out", str(out)]), 0)
+        doc = json.loads(out.read_text())
+        self.assertEqual([f["name"] for f in doc["source"]["files"]], ["server.ts", "routes/erasure.ts"])
+        self.assertEqual(doc["source"]["files"][1]["sha256"], ep._sha256(root / "routes" / "erasure.ts"))
+
+
 JAVA_AUTH = """package x;
 // @GetMapping("/commented-out")
 @RestController
