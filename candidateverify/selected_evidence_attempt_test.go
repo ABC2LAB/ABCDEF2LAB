@@ -167,6 +167,10 @@ func TestSelectedEvidenceAnonymousClaimKeepsClaimBoundary(t *testing.T) {
 		"세션 없는 4xx": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
 			call.Call.Observations[2].StatusCode = 403
 		},
+		// 로그인 리다이렉트는 성공 2xx가 아니므로 다른 계정의 짝을 원본으로 빌리지 않는다.
+		"세션 없는 302": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
+			call.Call.Observations[2].StatusCode = http.StatusFound
+		},
 		"지목 경로 다름": func(c *db.DiagnosticCandidate, _ *e2runner.TrustedResult) { c.ClaimedPath = evidenceOtherPath },
 		"지목 시도 없음": func(c *db.DiagnosticCandidate, _ *e2runner.TrustedResult) { c.ClaimedAttemptRef = "attempt-99" },
 		"지목 로그인": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
