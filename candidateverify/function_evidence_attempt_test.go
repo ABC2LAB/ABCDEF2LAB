@@ -126,7 +126,6 @@ func TestSelectedEvidenceFunctionLevelNoPick(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func([]evidenceRequest) []evidenceRequest
 		edit   func(*db.DiagnosticCandidate, *e2runner.TrustedResult)
-		others func(*testing.T, db.DiagnosticCandidate, e2runner.TrustedResult) []db.DiagnosticCandidate
 		level  func(db.DiagnosticCandidate) bool
 	}{
 		// 세션 없거나 시험 계정으로 풀리지 않는 요청은 그 계정이 기능을 부른 근거가 아니다(crAPI 후보 99의 무인증 요청).
@@ -143,12 +142,7 @@ func TestSelectedEvidenceFunctionLevelNoPick(t *testing.T) {
 		// VAmPI 후보 47: 주장 요청이 그 호출에 없다.
 		"주장 요청이 호출에 없음": {edit: func(c *db.DiagnosticCandidate, _ *e2runner.TrustedResult) { c.ClaimedPath = "/admin/unseen" }},
 		"관찰이 잘린 호출":     {edit: func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) { call.Call.ObservationsTruncated = true }},
-		// 같은 주장의 기능 후보 둘은 같은 시도로 모여 어느 쪽에도 결속하지 않는다(한 관찰을 두 후보의 원본으로 주지 않음).
-		"같은 호출 같은 주장 기능 후보 둘": {others: func(_ *testing.T, c db.DiagnosticCandidate, _ e2runner.TrustedResult) []db.DiagnosticCandidate {
-			c.ID++
-			return []db.DiagnosticCandidate{c}
-		}},
-		"기능 수준 판정 없음": {level: func(db.DiagnosticCandidate) bool { return false }},
+		"기능 수준 판정 없음":   {level: func(db.DiagnosticCandidate) bool { return false }},
 	} {
 		requests := functionEvidenceRequests()
 		if tc.change != nil {
@@ -158,15 +152,11 @@ func TestSelectedEvidenceFunctionLevelNoPick(t *testing.T) {
 		if tc.edit != nil {
 			tc.edit(&c, &call)
 		}
-		candidates := []db.DiagnosticCandidate{c}
-		if tc.others != nil {
-			candidates = append(candidates, tc.others(t, c, call)...)
-		}
 		level := FunctionLevelCandidate
 		if tc.level != nil {
 			level = tc.level
 		}
-		if pick, ok := pickAt(SelectedEvidenceAttempts(candidates, []e2runner.TrustedResult{call}, evidenceObjectLevel, level, evidenceDeclaredObject), "call-admin"); ok {
+		if pick, ok := pickAt(SelectedEvidenceAttempts([]db.DiagnosticCandidate{c}, []e2runner.TrustedResult{call}, evidenceObjectLevel, level, evidenceDeclaredObject), "call-admin"); ok {
 			t.Fatalf("%s: 고르면 안 되는데 %+v", name, pick)
 		}
 	}
@@ -210,22 +200,25 @@ func TestSelectedEvidenceObjectAndFunctionPickSeparately(t *testing.T) {
 			t.Fatalf("섞인 호출의 행 결속: %+v", row)
 		}
 	}
-	// 세 기능 후보가 같은 시도로 모여도 각자 공유로 남고, 다른 시도를 고른 객체 후보의 행은 유지한다.
+	// 세 기능 후보가 같은 시도로 모이면 작은 ID만 고르고, 다른 시도를 고른 객체 후보의 행도 유지한다.
 	function2, function3 := function, function
 	function2.ID, function3.ID = function.ID+1, function.ID+2
 	picks = functionPicks([]db.DiagnosticCandidate{function, object, function2, function3}, call)
-	if len(picks.Shared) != 3 || !picks.Shared[function.ID] || !picks.Shared[function2.ID] || !picks.Shared[function3.ID] || picks.Shared[object.ID] {
-		t.Fatalf("세 후보의 공유가 독립 객체 후보를 막음: %+v", picks)
+	if len(picks.Shared) != 2 || picks.Shared[function.ID] || !picks.Shared[function2.ID] || !picks.Shared[function3.ID] || picks.Shared[object.ID] {
+		t.Fatalf("같은 주장 중 남은 후보가 독립 객체 후보를 막음: %+v", picks)
 	}
-	if _, ok := picks.For(function); ok {
-		t.Fatalf("공유 기능 후보가 근거 시도를 받음: %+v", picks)
+	if pick, ok := picks.For(function); !ok || pick.AttemptRef != "attempt-13" {
+		t.Fatalf("첫 기능 후보가 근거 시도를 잃음: %+v", picks)
 	}
 	if pick, ok := picks.For(object); !ok || pick.AttemptRef != "attempt-21" {
 		t.Fatalf("독립 객체 후보가 근거 시도를 잃음: %+v", picks)
 	}
 	rows, err = ProjectTrustedSelectedPicked(object.TaskID, object.RunRef, []e2runner.TrustedResult{call}, picks)
-	if err != nil || len(rows) != 1 || rows[0].EvidenceCandidateID != object.ID {
-		t.Fatalf("세 후보 공유 뒤 독립 행: err=%v rows=%+v", err, rows)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("중복 주장과 독립 후보의 행: err=%v rows=%+v", err, rows)
+	}
+	if rows[0].EvidenceCandidateID != function.ID || rows[1].EvidenceCandidateID != object.ID {
+		t.Fatalf("중복 주장과 독립 후보의 결속 ID: %+v", rows)
 	}
 	unseen := object
 	unseen.ClaimedPath = "/books/v1/unseen"
