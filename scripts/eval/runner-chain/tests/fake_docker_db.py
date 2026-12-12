@@ -8,6 +8,7 @@
 - `exec <이름> sh -c <대본> sh <인자...>`: 멈춘 컨테이너면 1. `command -v X`는 tools 목록으로 답하고, 그 밖은 이 기계 sh로 돌린다
   (PATH 맨 앞에 tests/fake_db_tools, 환경에 그 컨테이너 env를 얹음 — 대본 안의 $변수가 컨테이너 쪽에서 펼쳐지는지 본다).
 - `compose ... down ...`: FAKE_DB_STATE 옆 down 파일을 만든다.
+- `cp <이름>:<경로> -`: 컨테이너 칸 files({경로: 내용})의 그 파일을 tar로 표준 출력에(멈춘 컨테이너도). 없으면 1.
 이 가짜가 받은 이 기계 쪽 명령 줄은 전부 FAKE_DOCKER_LOG에 한 줄씩 남는다(비밀 값이 명령 줄에 안 나오는지 보려고)."""
 import json
 import os
@@ -73,5 +74,22 @@ if args[:1] == ["exec"] and len(args) >= 5 and args[2:4] == ["sh", "-c"]:
     env.update(c.get("env", {}))
     env["PATH"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_db_tools") + os.pathsep + env["PATH"]
     sys.exit(subprocess.run(["sh", "-c", script] + args[5:], env=env).returncode)
+if args[:1] == ["cp"] and len(args) == 3 and args[2] == "-" and ":" in args[1]:
+    # `cp <이름>:<경로> -`: 컨테이너 files[경로]를 tar 묶음으로 표준 출력에. 멈춘 컨테이너에서도 된다(실제 docker cp와 같게).
+    import io
+    import tarfile
+    name, path = args[1].split(":", 1)
+    content = (by_name.get(name) or {}).get("files", {}).get(path)
+    if content is None:
+        sys.stderr.write("Error: Could not find the file %s in container %s\n" % (path, name))
+        sys.exit(1)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        data = content.encode()
+        info = tarfile.TarInfo(os.path.basename(path))
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    sys.stdout.buffer.write(buf.getvalue())
+    sys.exit(0)
 sys.stderr.write("fake docker: 모르는 명령 %r\n" % args)
 sys.exit(64)

@@ -1,0 +1,35 @@
+# 리허설 전용(감독 D-62, 12/12): 연습 대상 OWASP Juice Shop v15.0.0으로 제품 회차를 돌리는 overlay. compose.practice-vampi.yaml 자리에 둔다
+# (env.sh TARGET_OVERLAY, up.sh REHEARSAL_TARGET=juiceshop). 모양은 NodeGoat overlay와 같다: 앞단(target-front)이 juiceshop.test로 TLS를
+# 받아 juiceshop:3000으로 넘긴다.
+# 이미지: 제품 수용시험(deploy/product/compose.acceptance.yaml)과 같은 v15.0.0 digest 고정(빌드 안 함, distroless — 셸 없음).
+# 서비스 이름은 수용시험의 juice-shop과 따로 둔다(juiceshop). 수용시험의 대상 이름(juice.test·juice-a.test)은 쓰지 않는다
+# (연습 회차 대상 이름은 제품 목표 문장으로 모델에 가므로, docs/evaluation/practice-targets.md).
+# Juice Shop은 시작할 때마다 DB(SQLite·메모리 저장소)를 새로 채운다 → 컨테이너를 새로 만들면 리셋이다(install/reset-juiceshop.sh).
+# 시험 계정은 리셋마다 사라지므로 띄운 뒤 가입 API로 다시 만든다(install/prep_juiceshop.py, 자격은 $JINDO_SECRETS).
+# 대상 컨테이너는 내부 망(target, internal: true)에만 붙는다(대상 서버가 임의 URL을 부르는 기능 대비).
+services:
+  fixture-init:
+    command: [-mode, init, -hosts, juiceshop.test=172.31.253.20]
+  fixture-dns:
+    command: [-mode, dns, -hosts, juiceshop.test=172.31.253.20]
+  juiceshop:
+    image: bkimminich/juice-shop:v15.0.0@sha256:fe8cecfec60f7856a02b52072c879b1baf73f5a97faafdeb12ed9e8eaccc0c3d
+    networks:
+      target: {ipv4_address: 172.31.253.21}
+    healthcheck: {disable: true}
+    security_opt: [no-new-privileges:true]
+  # Juice Shop 수용시험의 대상과 두 번째 앞단은 이 회차에 띄우지 않는다.
+  juice-shop:
+    profiles: [juice-acceptance]
+  target-front-b:
+    profiles: [juice-acceptance]
+  target-front:
+    command: [-mode, target, -upstream, 'http://juiceshop:3000']
+    depends_on: !override
+      fixture-init: {condition: service_completed_successfully}
+      juiceshop: {condition: service_started}
+    networks: !override
+      target:
+        ipv4_address: 172.31.253.20
+        aliases: [juiceshop.test]
+      fixture-control: {}

@@ -4,6 +4,8 @@
   NodeGoat: 앞단 target-front 172.31.253.20(nodegoat.test), 앱 .21, mongo .22 — 원래 그대로
   crAPI:    앞단 target-front-crapi .40(crapi.test), crapi-web .21→.41, 나머지(.23~.29) 그대로
   VAmPI:    앞단 target-front-vampi .50(vampi.test), vampi .21→.51
+  Juice Shop(선택, 감독 D-62 — JINDO_MULTI_JUICESHOP=1일 때만): 앞단 target-front-juiceshop .60(juiceshop.test), juiceshop .21→.61.
+    켜지 않으면 만든 파일이 Juice Shop을 넣기 전과 같다(다른 대상 회차의 설치가 바뀌지 않게).
 fixture-init·fixture-dns는 세 이름을 한 -hosts 목록으로 받는다. 대상 망 172.31.253.0/24와 설치 target_policy.private_cidrs는 그대로다.
 사용: python3 -I make_multi_overlay.py <제품 작업 트리> <출력 파일>"""
 import copy
@@ -65,7 +67,9 @@ R = os.path.dirname(os.path.abspath(__file__))  # 대본 폴더(compose overlay 
 ng = load(f"{R}/compose.rehearsal-nodegoat.yaml")
 cr = load(f"{R}/compose.rehearsal-crapi.yaml")
 va = load(f"{wt}/deploy/product/compose.practice-vampi.yaml")
-HOSTS = "nodegoat.test=172.31.253.20,crapi.test=172.31.253.40,vampi.test=172.31.253.50"
+JUICE = os.environ.get("JINDO_MULTI_JUICESHOP") == "1"
+js = load(f"{R}/compose.rehearsal-juiceshop.yaml") if JUICE else None
+HOSTS = "nodegoat.test=172.31.253.20,crapi.test=172.31.253.40,vampi.test=172.31.253.50" + (",juiceshop.test=172.31.253.60" if JUICE else "")
 # 이름을 바꾼 앞단(target-front-crapi·-vampi)은 새 서비스라 바탕 정의(이미지·볼륨·권한)를 제품 acceptance의 target-front에서 가져온다.
 acc = load(f"{wt}/deploy/product/compose.acceptance.yaml")["services"]["target-front"]
 BASE_FRONT = {k: copy.deepcopy(plain(acc[k])) for k in ("image", "volumes", "read_only", "cap_drop", "security_opt") if k in acc}
@@ -117,10 +121,25 @@ for name, svc in va["services"].items():
         svc["volumes"] = list(svc.get("volumes") or []) + ["vampi-db:/vampi/database"]
     assert name not in services, name
     services[name] = svc
+for name, svc in (js["services"].items() if JUICE else ()):
+    if name in ("fixture-init", "fixture-dns", "juice-shop", "target-front-b"):
+        continue
+    svc = copy.deepcopy(svc)
+    if name == "target-front":
+        name = "target-front-juiceshop"
+        set_ip(svc, "172.31.253.20", "172.31.253.60")
+        svc = new_front(svc)
+    if name == "juiceshop":
+        set_ip(svc, "172.31.253.21", "172.31.253.61")
+    assert name not in services, name
+    services[name] = svc
 services["fixture-init"]["command"] = ["-mode", "init", "-hosts", HOSTS]
 services["fixture-dns"]["command"] = ["-mode", "dns", "-hosts", HOSTS]
 # 앞단 셋의 망 별칭이 각자 자기 이름만 갖는지 확인
-for name, alias in (("target-front", "nodegoat.test"), ("target-front-crapi", "crapi.test"), ("target-front-vampi", "vampi.test")):
+FRONTS = [("target-front", "nodegoat.test"), ("target-front-crapi", "crapi.test"), ("target-front-vampi", "vampi.test")]
+if JUICE:
+    FRONTS.append(("target-front-juiceshop", "juiceshop.test"))
+for name, alias in FRONTS:
     t = plain(plain(services[name]["networks"])["target"])
     assert plain(t["aliases"]) == [alias], (name, t)
 ips = {}

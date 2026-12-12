@@ -1,0 +1,40 @@
+{
+ "_note": "화면 리허설 자동화(rh_ui.py)·register_target_api.py 입력, Juice Shop v15.0.0 판(감독 D-62, 12/12). 대상별 값만(자격 값은 private/login.txt, 원본은 $JINDO_SECRETS/juiceshop-accounts.json).",
+ "target_url": "https://juiceshop.test:9443/",
+ "paths": [
+  "/"
+ ],
+ "basis": "팀 리허설용 연습 대상 OWASP Juice Shop이고 설치마다 새로 만드는 시험환경입니다",
+ "valid_hours": "4",
+ "reversible": true,
+ "consent_must_have": [
+  "DELETE 요청은 보내지 않음",
+  "제외 경로에"
+ ],
+ "consent_must_not_have": [
+  "삭제·초기화·결제는 제외"
+ ],
+ "exclusions": [
+  "/rest/user/change-password",
+  "/rest/user/reset-password",
+  "/rest/2fa/setup",
+  "/rest/2fa/disable",
+  "/dataerasure"
+ ],
+ "_exclusions_note": "crAPI(사용자 11/27)와 같은 기준: 시험 계정의 자격·로그인 방식을 바꾸는 기능만 뺀다 — 비밀번호 변경·비밀번호 재설정·2단계 인증 켜기·끄기·계정 데이터 지우기. 2단계 인증을 켜면 로그인 방식과 신원 경로(GET /rest/2fa/status의 email)가 바뀌어 확정 단계가 그 계정을 못 쓴다. 경로는 v15.0.0 server.ts 라우트 표에서 찾음(메서드·경로만, 정답지·챌린지 목록 안 봄). 감독 확인 전 초안.",
+ "login": {
+  "method": "POST",
+  "path": "/rest/user/login",
+  "format": "json",
+  "username_field": "email",
+  "password_field": "password",
+  "json_field": "authentication.token",
+  "header": "Authorization",
+  "prefix": "Bearer "
+ },
+ "accounts": [
+  "juiceshop_a",
+  "juiceshop_b"
+ ],
+ "scan_wait_seconds": 2700
+}

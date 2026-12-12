@@ -10,5 +10,6 @@
  "crapi-community": "abc2lab-practice-crapi-community:b3-1208-env",
  "crapi-workshop": "abc2lab-practice-crapi-workshop:b3-1208-env",
  "target(nodegoat)": "abc2lab-practice-nodegoat:c5cb68a7084e",
- "nodegoat-mongo": "mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef"
+ "nodegoat-mongo": "mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef",
+ "target(juiceshop)": "abc2lab-practice-juiceshop:b-accts-v15.0.0"
 }

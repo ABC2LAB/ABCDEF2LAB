@@ -61,5 +61,32 @@
    "file": "nodegoat-accounts.json",
    "kind": "label_passwords"
   }
+ },
+ "juiceshop": {
+  "_note": "감독 D-62·D-64: Juice Shop v15.0.0. 포트·상태는 docs/evaluation/practice-targets.md 공식(Juice Shop) 열과 docs/evaluation/runner.md state 줄 값(SQLite 경로, 해결 기록 표 Challenges는 상태 차이에서 빼고 따로 셈, 런타임 디렉터리 = 주문 PDF가 쌓이는 ftp와 불만 업로드 디렉터리 — v15.0.0 Dockerfile이 둘 다 복사함을 소스로 확인). observer는 다른 연습 대상처럼 opaque(점수판 읽기 안 함). memory는 비움(부작용 없는 GET 확인을 안 했음 — VAmPI B와 같음). 이미지는 시험 계정이 users.yml에 든 파생 이미지(b/target_images.sh juiceshop). gt_dir은 정답지 폴더 이름(내용은 채점에만 — [기존]이 v2 판으로 다시 만듦).",
+  "image": "target(juiceshop)",
+  "ports_target": 3000,
+  "observer_path": "/",
+  "observer_readonly_ref": "docs/evaluation/practice-targets.md#juice-shop",
+  "stack": null,
+  "state": {
+   "sqlite_path": "/juice-shop/data/juiceshop.sqlite",
+   "signal_tables": [
+    "Challenges"
+   ],
+   "max_copy_bytes": 16777216,
+   "runtime_roots": [
+    "/juice-shop/ftp",
+    "/juice-shop/uploads/complaints"
+   ],
+   "memory": null
+  },
+  "accounts": {
+   "file": "juiceshop-accounts.json",
+   "kind": "label_objects",
+   "username_field": "email",
+   "password_field": "password"
+  },
+  "gt_dir": "juice-shop-v15"
  }
 }

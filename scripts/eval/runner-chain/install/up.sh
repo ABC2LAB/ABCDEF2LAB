@@ -15,6 +15,10 @@ WT=$JINDO_WORKTREES/rehearsal-${SHA:0:12}
 umask 077
 # REHEARSAL_TARGET(11/26): vampi(기본, 레포 overlay) 또는 nodegoat(리허설 overlay compose.rehearsal-nodegoat.yaml, 이미지 미리 고정 빌드).
 TARGET=${REHEARSAL_TARGET:-vampi}
+# Juice Shop 이미지는 digest 고정(compose.rehearsal-juiceshop.yaml과 같은 값). 설치 중에 내려받지 않게 미리 받아 둬야 한다
+# (docker pull은 측정 구간 밖에서 사람이 한다 — README 'Juice Shop').
+JUICESHOP_IMAGE=bkimminich/juice-shop@sha256:fe8cecfec60f7856a02b52072c879b1baf73f5a97faafdeb12ed9e8eaccc0c3d
+juiceshop_image_ok() { docker image inspect "$JUICESHOP_IMAGE" >/dev/null 2>&1 || { echo "Juice Shop 이미지 없음(digest 고정, 먼저 docker pull)"; return 1; }; }
 case "$TARGET" in
   vampi) TARGET_OVERLAY="$WT/deploy/product/compose.practice-vampi.yaml" ;;
   nodegoat) TARGET_OVERLAY="$I/compose.rehearsal-nodegoat.yaml"
@@ -28,10 +32,15 @@ case "$TARGET" in
          for img in crapi-identity crapi-community crapi-workshop crapi-web mailhog gateway-service; do
            docker image inspect "abc2lab-practice-crapi-$img:20250922" >/dev/null 2>&1 || { echo "crAPI 이미지 없음: $img"; exit 2; }
          done
+         # 감독 D-62: JINDO_MULTI_JUICESHOP=1이면 Juice Shop도 같은 설치에 넣는다(켜지 않으면 overlay가 넣기 전과 같다).
+         [ "${JINDO_MULTI_JUICESHOP:-0}" = 1 ] && { juiceshop_image_ok || exit 2; }
          python3 -I "$I/make_multi_overlay.py" "$WT" "$TARGET_OVERLAY" > /dev/null || { echo "합친 overlay 만들기 실패"; exit 2; } ;;
-  *) echo "REHEARSAL_TARGET는 vampi·nodegoat·crapi·multi"; exit 2 ;;
+  juiceshop) TARGET_OVERLAY="$I/compose.rehearsal-juiceshop.yaml"   # 감독 D-62: Juice Shop v15.0.0 하나(화면 리허설용)
+             juiceshop_image_ok || exit 2 ;;
+  *) echo "REHEARSAL_TARGET는 vampi·nodegoat·crapi·juiceshop·multi"; exit 2 ;;
 esac
 printf 'SHA=%s\nWT=%s\nTARGET=%s\nexport PRODUCT_SOURCE_SHA=%s PRODUCT_TAG=rh-%s TARGET_OVERLAY=%s\n' "$SHA" "$WT" "$TARGET" "$SHA" "${SHA:0:12}" "$TARGET_OVERLAY" > "$R/current.env"
+[ "$TARGET" = multi ] && [ "${JINDO_MULTI_JUICESHOP:-0}" = 1 ] && echo "MULTI_JUICESHOP=1" >> "$R/current.env"
 [ "${REHEARSAL_LEARNED:-0}" = 1 ] && echo "LEARNED=1" >> "$R/current.env"
 [ -n "${REHEARSAL_EXTRA_OVERLAY:-}" ] && echo "export EXTRA_OVERLAY=$REHEARSAL_EXTRA_OVERLAY" >> "$R/current.env"   # 11/28 #987 CSRF 합성
 . "$I/env.sh"
@@ -187,11 +196,13 @@ for svc in api preparation e2-host postgres; do  # postgres: 11/25 권한 오류
   echo $! > "$LOGD/$svc.pid"
 done
 case "$TARGET" in nodegoat) python3 -I -B "$I/prep_nodegoat.py" ;; crapi) python3 -I -B "$I/prep_crapi.py" ;;
+  juiceshop) python3 -I -B "$I/prep_juiceshop.py" ;;
   multi)  # 대상마다 준비하고 로그인 파일(각자 새로 만듦)을 대상별로 옮긴 뒤 관리자 줄 하나 + 시험 계정 줄 전부로 합친다(값은 출력 안 함)
-    for pp in prep_nodegoat prep_crapi prep; do python3 -I -B "$I/$pp.py"; mv "$PRIV/login.txt" "$PRIV/login-$pp.txt"; done
-    python3 -I - "$PRIV" <<'MERGE'
+    PREPS="prep_nodegoat prep_crapi prep"; [ "${JINDO_MULTI_JUICESHOP:-0}" = 1 ] && PREPS="$PREPS prep_juiceshop"
+    for pp in $PREPS; do python3 -I -B "$I/$pp.py"; mv "$PRIV/login.txt" "$PRIV/login-$pp.txt"; done
+    python3 -I - "$PRIV" $PREPS <<'MERGE'
 import os, re, sys
-priv = sys.argv[1]; texts = [open(os.path.join(priv, f"login-{n}.txt"), encoding="utf-8").read() for n in ("prep_nodegoat", "prep_crapi", "prep")]
+priv = sys.argv[1]; texts = [open(os.path.join(priv, f"login-{n}.txt"), encoding="utf-8").read() for n in sys.argv[2:]]
 head = [l for l in texts[0].splitlines() if not l.startswith("시험 계정 ")]
 accts = [l for t in texts for l in t.splitlines() if l.startswith("시험 계정 ")]
 labels = [re.match(r"시험 계정 (\S+):", l).group(1) for l in accts]

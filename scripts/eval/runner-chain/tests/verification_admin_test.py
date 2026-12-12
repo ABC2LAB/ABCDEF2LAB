@@ -23,7 +23,7 @@ def check(name, ok, detail=None):
         FAILS.append(name)
 
 
-PLANS = {t: json.load(open(os.path.join(H, "install", f"ui-plan.{t}.json"), encoding="utf-8")) for t in ("vampi", "crapi", "nodegoat")}
+PLANS = {t: json.load(open(os.path.join(H, "install", f"ui-plan.{t}.json"), encoding="utf-8")) for t in ("vampi", "crapi", "nodegoat", "juiceshop")}
 SECRET_PW = "seed-pw-Zx81!"  # 일부러 눈에 띄는 가짜 값 — 출력에 안 나오는지 본다
 
 
@@ -126,8 +126,9 @@ def run(target, api=None, docker=None, sdir=None, login=None, plan=None, when=No
 
 
 # 계획 칸: VAmPI·crAPI에만 있고 NodeGoat에는 없다(감독 D-31). 값·역할 이름은 계획에 있고 대본에는 없다.
-check("plans: vampi·crapi have verification_admin, nodegoat not",
-      "verification_admin" in PLANS["vampi"] and "verification_admin" in PLANS["crapi"] and "verification_admin" not in PLANS["nodegoat"])
+check("plans: vampi·crapi have verification_admin, nodegoat·juiceshop not",
+      "verification_admin" in PLANS["vampi"] and "verification_admin" in PLANS["crapi"] and "verification_admin" not in PLANS["nodegoat"]
+      and "verification_admin" not in PLANS["juiceshop"])
 check("plans: product role admin, target roles admin·mechanic",
       [PLANS[t]["verification_admin"]["product_role"] for t in ("vampi", "crapi")] == ["admin", "admin"]
       and [PLANS[t]["verification_admin"]["target_role"] for t in ("vampi", "crapi")] == ["admin", "mechanic"])
@@ -258,7 +259,7 @@ check("unknown stage → 3 before any call", rc == 3 and doc["reason"] == "stage
 # 체인 연결(정적): 회차 전 진술(before_initial)은 역할 진술 검사 뒤 대상마다, 0·2가 아니면 유료 회차 전에 멈춤.
 # 회차 뒤 생성(after_initial)은 최초 회차·안전 검사·최초 회차만 모드 뒤, 후보 고르기(review_stage) 앞 — 실패해도 멈추지 않고 기록.
 chain = open(os.path.join(H, "chain", "real_multi3.sh"), encoding="utf-8").read()
-loop = chain[chain.index("for T in nodegoat crapi vampi; do"):]
+loop = chain[chain.index("FIRST=1\nfor T in $ALL_T; do"):]
 check("chain runs before_initial stage after roles_ok, stops unless 0 or 2",
       loop.index("$G/roles_ok.py") < loop.index("$RR/verification_admin.py ui-plan.$T.json $PROJ before_initial")
       and '[ $VA = 0 ] || [ $VA = 2 ] || { echo "verification_admin_failed $T — 멈춤"; exit 3; }' in loop

@@ -37,8 +37,12 @@ json.dump({"body":{"items":items}},open(sys.argv[3],"w"))' $S $T $A/$T-verdicts.
   E3=""
   [ $T = vampi ] && E3="--e3-read book=GET:/books/v1/{id}"
   # 12/8: crAPI 선언이 full(종류 다섯)이라 선언의 조회 경로를 종류마다 넘긴다(경로는 crapi_declaration.py의 선언 그대로, 정답지 아님).
+  # Juice Shop(감독 D-62): 선언 종류 users 하나(chain/juiceshop_declaration.py 그대로, 정답지 아님)
+  [ $T = juiceshop ] && E3="--e3-read users=GET:/api/Users/{id}"
   [ $T = crapi ] && E3="--e3-read mechanic_report=GET:/workshop/api/mechanic/mechanic_report --e3-read order=GET:/workshop/api/shop/orders/{id} --e3-read service_request=GET:/workshop/api/mechanic/service_request/{id} --e3-read vehicle_location=GET:/identity/api/v2/vehicle/{id}/location --e3-read vehicle_service_requests=GET:/workshop/api/merchant/service_requests/{id}"
-  python3 -I -B $G/scripts/eval/gt_compare.py --gt $G/evaluation-gt/$T/challenges.json --judgments $G/evaluation-gt/$T/judgments.json \
+  # 정답지 폴더 이름은 대상 설정 gt_dir(Juice Shop juice-shop-v15, 그 밖 대상 이름) — b/gt_dir.py
+  GTD=$(python3 -I $JINDO_HOME/b/gt_dir.py $T) || { echo "  gt $GTD"; continue; }
+  python3 -I -B $G/scripts/eval/gt_compare.py --gt $G/evaluation-gt/$GTD/challenges.json --judgments $G/evaluation-gt/$GTD/judgments.json \
     --report $A/report-check/task$TASK.html --verdicts $A/$T-verdicts.json $E3 --json $A/$T-gt.json --markdown > $A/$T-gt.md 2>&1
   echo "  gt rc=$? $A/$T-gt.md"
 done

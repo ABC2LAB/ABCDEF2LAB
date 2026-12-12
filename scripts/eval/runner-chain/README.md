@@ -103,6 +103,35 @@ bash install/down.sh                       # 끝나면 내린다(볼륨·보호 
 - 화면: `http://localhost:48787`, 관리자 아이디 `ABC2LAB`, 비밀번호는 `~/jindo-secrets/admin-password`.
 - 시험 계정 값은 `$JINDO_RUNS/install/private/login.txt`(0600)에 있다.
 
+### Juice Shop(넷째 대상, 감독 D-62·D-64 — 고를 때만 들어감)
+
+`CHAIN_TARGETS`·`E3F_TARGETS`에 `juiceshop`을 넣을 때만 설치에 들어간다(`up.sh`에 `JINDO_MULTI_JUICESHOP=1`). 안 넣으면 합친 overlay가
+넣기 전과 바이트까지 같다(VAmPI·crAPI·NodeGoat 경로 그대로).
+
+```bash
+docker pull bkimminich/juice-shop:v15.0.0@sha256:fe8cecfec60f7856a02b52072c879b1baf73f5a97faafdeb12ed9e8eaccc0c3d   # 처음 한 번
+CHAIN_SETUP_ONLY=1 CHAIN_TARGETS=juiceshop bash chain/real_multi3.sh <커밋> 65   # 설치만(등록·계정·선언 확인, 모델 키 없음)
+```
+
+- 이미지는 digest로 고정(`install/compose.rehearsal-juiceshop.yaml`, 수용시험과 같은 값). 앞단 `juiceshop.test`(합친 설치 172.31.253.60)·앱 .61, 대상 망은 내부 망.
+- **리셋**: Juice Shop은 시작할 때마다 DB를 새로 채운다(가입 계정도 사라짐). 체인은 대상 회차 직전에 컨테이너를 새로 만들고
+  (`install/reset-juiceshop.sh`) 계정을 다시 가입시킨다. 실패하면 대상 송신 0에서 멈춘다.
+- **시험 계정**: `$JINDO_SECRETS/juiceshop-accounts.json`(0600, `juiceshop_a`·`juiceshop_b`의 email·password·security_answer). 없으면
+  `install/prep_juiceshop.py`가 처음에 난수로 만든다. 가입은 화면 가입과 같은 두 요청(`POST /api/Users` → `POST /api/SecurityAnswers`),
+  확인은 `install/juiceshop_js.py`(로그인 200·토큰 → 비밀번호, `GET /rest/2fa/status`·토큰의 email → 이메일, 토큰 role → `customer`).
+  원본(B)의 계정이 든 이미지도 같은 파일·같은 확인 대본을 쓴다(§5-1).
+- **선언**(`chain/juiceshop_declaration.py`, 대상 문서·라우트·실제 응답 기준 — 정답지는 안 봄): 신원 `GET /rest/2fa/status`(헤더 토큰으로
+  사용자를 읽음, email) + 종류 `users` 하나(`GET /api/Users/{id}`, 소유자 칸 `data.email`, 소유자 전용 칸 `createdAt`·`lastLoginIp`, 조회 전용).
+  거절되면 되돌려 넣지 않고 멈춘다. 넣은 뒤 `chain/juiceshop_shapes.py`가 계정 A·B·세션 없음으로 선언 경로를 한 번씩 읽어 모양만 본다
+  (상태·Content-Type·소유자 칸 일치·소유자 전용 칸이 비었는지, 값 없음 → `juiceshop-shapes.json`). 어긋나면 `JUICESHOP_SHAPES_MISMATCH` 줄만 남기고 계속한다.
+- **한계(감독 D-64)**: 장바구니(`/rest/basket/{id}`)·카드·주소·장바구니 항목·재활용 같은 자원은 응답의 소유자 칸이 숫자 `UserId`인데,
+  헤더 토큰으로 그 숫자 id를 돌려주는 고정 신원 경로가 없다(`/rest/user/whoami`는 쿠키 토큰만 읽어 헤더 세션에선 빈 사용자). 신원 값은
+  email 하나라 숫자 소유자 칸과 맞출 수 없어 선언에 넣지 않는다. 그래서 **E③ 확정 길은 `users` 종류뿐**이고, 장바구니 IDOR 등은 후보로만 센다
+  (비교표 Juice Shop 행 각주). 준비 객체(주소·카드)도 만들지 않는다. 검증 전용 관리자 계정은 없다.
+- 대상 범위는 `install/ui-plan.juiceshop.json`(`https://juiceshop.test:9443/`, 경로 `/`). 제외 경로는 계정·로그인 상태를 바꿔 회차가
+  스스로 막히는 것들(비밀번호 바꾸기·재설정, 2FA 켜기·끄기, 데이터 지우기 요청)이고 근거는 그 파일 `_exclusions_note`.
+- 비교 회차 DB 덤프는 SQLite 파일을 `docker cp`로 받는다(`chain/db_dump.py` — 켜면 DB가 새로 채워져 회차 상태가 지워지므로 켜지도 exec하지도 않는다).
+
 ## 3. 합성 회차
 
 유료 회차는 dev 합성(기본·동시 두 회차)을 통과한 커밋에서만 돈다. 합성은 무료다(스크립트 모델, 모델 키·외부 송신 없음).
@@ -280,19 +309,29 @@ LOGIN_TXT=$JINDO_STATE/private/login.txt python3 -I chain/session_candidates.py 
 - 대상 이미지(`b/images.json`): 계정이 미리 든 VAmPI 이미지와 계정·A 차량·정비 보고서를 넣은 crAPI 이미지는 0)의 `b/target_images.sh`로
   만든다(12/6·12/8 손작업을 옮김, 만드는 법 `b/image_build.json`). 이미지가 없으면 `prepare.sh`가 `target_image_missing`으로 멈춘다.
   crAPI 계정 파일에는 가입에 쓰는 `name`·`number`도 있어야 하고, 서명 키 폴더 `$JINDO_CRAPI_KEYS`(1절)를 identity 이미지에 넣는다.
+- Juice Shop(감독 D-62·D-64): 원본 러너에는 회차 전 계정 준비 단계가 없고 Juice Shop은 시작마다 DB를 다시 채우므로, 고정 이미지의
+  `data/static/users.yml`(시작 때 읽는 사용자 목록) 끝에 시험 계정 둘을 덧붙여 구운 파생 이미지를 쓴다(`b/target_images.sh juiceshop`).
+  원래 파일은 실행하지 않은 컨테이너에서 꺼내고(내용 출력 없음, 원래 항목과 이메일·키가 겹치면 멈춤), 자격은 O와 같은
+  `$JINDO_SECRETS/juiceshop-accounts.json`, 역할 `customer`, `lastLoginIp`는 가입 계정과 같은 `0.0.0.0`. 구운 뒤 망 없이 띄워 O와 같은
+  확인 대본으로 로그인·이메일·역할을 보고, 이미지 라벨 `jindo.juiceshop.accounts`에 계정 지문(이메일·역할·비밀번호를 묶은 sha256)을 남긴다.
+  O(가입 API)와 B(구움)는 만드는 길이 달라서 `prepare.sh`와 `run.sh`(회차 직전)가 `b/juiceshop_accounts_match.py`로 그 지문이 지금 자격 파일과
+  같은지 본다 — 일치 여부만 남기고(`<대상 폴더>/accounts-match.json`), 어긋나면 멈춘다(`--rebuild`로 다시 구움).
+  정답지 폴더는 `b/targets.json`의 `gt_dir`(Juice Shop `juice-shop-v15`, 그 밖 대상 이름) — 채점에만 쓴다.
+- `prepare.sh`는 고른 대상이 쓰는 이미지만 있는지 본다(`b/needed_images.py`) — Juice Shop 이미지를 아직 안 만든 기계에서도 VAmPI·crAPI만 준비할 수 있다.
 
 ```bash
 # 0) 대상 이미지(모델 호출 없음, Docker 빌드·컨테이너 있음 — 측정 구간이 아닐 때, 다른 세션에 Docker 사용을 알리고). 이미 있으면 건너뜀(--rebuild)
 bash b/target_images.sh vampi            # 기준 이미지를 망 없이 띄워 계정 둘 가입 → commit → 다시 띄워 로그인 확인
 bash b/target_images.sh crapi            # 환경 이미지(리허설 overlay에만 있는 내부 자격·서명 키) → 내부 망 스택에서 계정·A 차량·보고서
                                          # → DB 덤프 이미지 → 레포 overlay 환경으로 다시 띄워 로그인·A 차량 확인. 기록 $JINDO_RUNS/b/target-images/
+bash b/target_images.sh juiceshop        # users.yml에 계정 둘 덧붙여 구움 → 망 없이 띄워 로그인·이메일·역할·라벨 지문 확인
 # 1) 준비(모델 호출 없음, Docker 빌드 있음 — 측정 구간이 아닐 때): 이미지 빌드·도구 면·키·대상별 runner.json·선언
 bash b/prepare.sh <커밋>                 # 결과 $JINDO_RUNS/b/b-<날짜>/, 같은 날 두 번째면 B_DATE=<YYYYMMDD>
 DRY=1 bash b/run.sh vampi                # 모의 진행(모델 호출 없음)
 # 2) 회차(유료, 사용자 지시 뒤에만): 시계 70초 0.5초 안 · 키 한도 · 다른 컨테이너 없음을 보고 시작. 사용 상한 B_USAGE_CAP_USD(기본 4)
-bash b/run.sh <vampi|crapi|nodegoat>
+bash b/run.sh <vampi|crapi|nodegoat|juiceshop>
 # 3) 뒤처리(회차 파일만 읽음): B 후보 → 정답 비교 → 엔드포인트 집계 → 요청 지표. 한 단계라도 실패하면 멈추고 산출물을 지운다(다 끝나면 b-after.ok)
-bash b/after.sh <vampi|crapi|nodegoat>
+bash b/after.sh <vampi|crapi|nodegoat|juiceshop>
 ```
 
 - 비교할 회차는 전부 같은 커밋이어야 한다. 체인을 돌린 커밋으로 `prepare.sh`를 다시 돌린다.
@@ -347,11 +386,13 @@ python3 -I -B tests/verification_admin_test.py # 검증 전용 특권 계정(가
 python3 -I -B tests/function_stops_test.py # 기능 수준 후보 멈춤 자리(가짜 후속 검토 폴더): 분류 다섯·실행·확정 수, 경로 값 없음, 정책 조회 폴더 없으면 2
 python3 -I -B tests/session_candidates_test.py # B2 재현 층 세션(가짜 제품 API): 선택 검증 대기 후보만·id 순서·받은 것만 상한·거절 사유별 집계, 계정 붙은 원본(2xx → completed·insufficient)은 상한에서 빼고 따로 둔 상한에 닿으면 멈춤, 계획·승인 반복, 업무 질문·라운드 상한·계획 거절이면 취소, 시한 초과(송신 전이면 닫고 넘어감·송신 단계면 멈춤), 출력에 값 없음
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행, 선언 정책 문장(기본 off·on이면 출처 선언과 같은 조회 틀·NodeGoat 없음·작업 생성 검사 통과)
-bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
+bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지, 정답지 폴더가 대상 설정 gt_dir(Juice Shop juice-shop-v15)인지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
+bash tests/test_b_juiceshop.sh     # Juice Shop 계정(가짜 docker): B 파생 이미지(원래 목록 그대로 + 계정 둘·겹치면 멈춤·확인·라벨 지문, 실패면 태그 지움), O·B 계정 일치(바뀌면 1), 고른 대상 이미지만 검사, O 가입 대본(자격 파일 0600·실패면 1), 확인 판정, 값 출력 없음
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
 bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·합성 회차나 B의 대본 답·O의 작업 글 문장 표시면 멈춤, B는 in_run false, 선언이 모델 입력에 드는지(O 늘 아님, B는 문장 켠 회차만), 검증 전용 계정(대상마다 하나·네 칸·B면 멈춤)
+bash tests/test_multi_overlay.sh  # 합친 overlay: Juice Shop을 끄면 juiceshop이 한 글자도 없고 끈 값끼리 바이트가 같음, 켜면 앞단 .60·앱 .61·이름 풀이·digest 이미지만 늘고 나머지 서비스 그대로
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 

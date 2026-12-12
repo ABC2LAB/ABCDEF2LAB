@@ -63,13 +63,16 @@ TARGETS=${CHAIN_TARGETS:-vampi crapi}; RUNSEC=${CHAIN_RUN_SECONDS:-3600}
 # 12/2 밤 사용자: NodeGoat 최종 점검은 NodeGoat 하나만(CHAIN_TARGETS=nodegoat). VAmPI가 들어 있으면 맨 앞이어야 한다(조치·후속 실행 순서).
 case " $TARGETS " in *" vampi "*) [ "${TARGETS%% *}" = vampi ] || { echo "chain_targets_vampi_not_first — 시작 안 함"; exit 2; };; esac
 for T in $TARGETS; do
-  case $T in vampi|crapi|nodegoat) ;; *) echo "unknown_target $T — 시작 안 함"; exit 2;; esac
+  case $T in vampi|crapi|nodegoat|juiceshop) ;; *) echo "unknown_target $T — 시작 안 함"; exit 2;; esac
   RQ=$(eval echo "\${CHAIN_REQ_$T:-}"); MN=$(eval echo "\${CHAIN_MIN_$T:-$MAXMIN}")
   [ -z "$RQ" ] || { [ "$RQ" -ge 1 ] && [ "$RQ" -le "${CHAIN_MAX_REQUESTS:-800}" ]; } || { echo "bad_requests $T=$RQ — 시작 안 함"; exit 2; }
   [ "$MN" -ge $(( RUNSEC / 60 + 3 )) ] || { echo "runner_minutes_below_product_time $T=$MN (run_seconds $RUNSEC) — 시작 안 함"; exit 2; }
   echo "target $T requests=${RQ:-install_max} runner_min=$MN"
 done
 has_target() { case " $TARGETS " in *" $1 "*) return 0;; esac; return 1; }
+# 감독 D-62: Juice Shop은 대상 목록에 있을 때만 설치에 넣는다(없으면 설치·준비가 넣기 전과 같다). ALL_T = 설치에 들어 있는 대상 앱.
+ALL_T="nodegoat crapi vampi"; JUICE=0
+has_target juiceshop && { ALL_T="$ALL_T juiceshop"; JUICE=1; }
 # 12/8: 호스트 벽시계가 뒤로 가는 동안에는 탐색 관찰의 '1초 넘게 미래' 검사에 걸려 회차가 깨진다(A/B 6번째 회차). 설치를 올리기 전에
 # 70초 재서 0.5초 넘게 어긋나면 시작하지 않는다(ab_sampling.sh와 같은 기준). 돈 드는 호출 전이라 멈춰도 비용이 없다.
 # 12/8 CHAIN_SETUP_ONLY=1: 설치만 띄워 대상 등록·준비·선언 저장까지만 하고 끝낸다(회차 없음). 모델 키를 넣지 않아 제품이 외부 모델을
@@ -126,7 +129,7 @@ ADMIN_PW_FILE=$JINDO_SECRETS/admin-password
 # 12/3: 시험 계정이 관리자 비밀번호를 같이 쓰지 않게(rh_accounts.py는 이 변수가 있으면 시험 계정에도 씀)
 unset REHEARSAL_SIMPLE_PASSWORD
 cd $I
-REHEARSAL_SKIP_MODEL_KEY=$SETUP_ONLY REHEARSAL_PROVIDER_SLUG="$PROVIDER_SLUG" REHEARSAL_PROVIDER_NAME="$PROVIDER_NAME" \
+JINDO_MULTI_JUICESHOP=$JUICE REHEARSAL_SKIP_MODEL_KEY=$SETUP_ONLY REHEARSAL_PROVIDER_SLUG="$PROVIDER_SLUG" REHEARSAL_PROVIDER_NAME="$PROVIDER_NAME" \
 REHEARSAL_ADMIN_PASSWORD_FILE="$ADMIN_PW_FILE" REHEARSAL_MODEL_ID="$MODEL_ID" REHEARSAL_TARGET=multi REHEARSAL_VAMPI_IMAGE="${CHAIN_VAMPI_IMAGE:-}" REHEARSAL_PROVIDER_ROUTING=${CHAIN_PROVIDER_ROUTING:-pinned4} REHEARSAL_TIMEOUT_SECONDS=${CHAIN_TIMEOUT_SECONDS:-170} \
   REHEARSAL_PRICE_CAPS=$CAPS REHEARSAL_COST_CAP_USD=${CHAIN_RUN_COST_CAP_USD:-4} REHEARSAL_LLM_RECORDS=1 REHEARSAL_TARGET_MAX_REQUESTS=${CHAIN_MAX_REQUESTS:-800} REHEARSAL_RUN_SECONDS=$RUNSEC bash ./up.sh "$SHA" > $S/up.out 2>&1; UPRC=$?; echo "up_rc=$UPRC"
 grep -E '"install"|login_file|VAmPI 이미지' $S/up.out | cut -c1-300
@@ -146,7 +149,7 @@ echo "vampi_vulnerable_env=$(docker inspect --format '{{range .Config.Env}}{{pri
 { $G/heavy_ok.sh || { sleep 10; $G/heavy_ok.sh; } || { sleep 10; $G/heavy_ok.sh; }; } || { echo "heavy_not_ok after up — 멈춤(설치는 둠)"; exit 4; }
 has_target nodegoat && { bash ./ng_login_check.sh $S/ng-login-check.json > $S/ng-login-check.out 2>&1; echo "nodegoat_seed_login_rc=$?"; }
 FIRST=1
-for T in nodegoat crapi vampi; do
+for T in $ALL_T; do
   has_target $T || continue
   STEPS=2,3,4; [ $T = vampi ] && STEPS=2,3,4,7
   RQ=$(eval echo "\${CHAIN_REQ_$T:-}")
@@ -195,11 +198,22 @@ python3 -I $RR/crapi_coupon.py $PROJ $R/private/login.txt crapi_a > $S/crapi-cou
 python3 -I $RR/crapi_declaration.py $PROJ $R/private/login.txt > $S/crapi-declaration.out 2>&1; CD=$?; echo "crapi_declaration rc=$CD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("requested_form","form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/crapi-declaration.out 2>/dev/null | cut -c1-900)"
 [ $CD = 0 ] || { echo "crapi_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다. 사유는 위 attempts의 status·error·field"; exit 3; }
 }
+# Juice Shop 선언(감독 D-62): 경로에 ID가 있는 소유자 전용 자원 중 읽기 기반 비교가 되는 것(users, chain/juiceshop_declaration.py 머리말).
+# crAPI와 같이 거절되거나 넣은 것과 다르게 저장되면 멈춘다(설치는 둠). 대상 준비 객체는 만들지 않는다(사용자 객체 자체가 시험 계정).
+has_target juiceshop && {
+python3 -I $RR/juiceshop_declaration.py $R/private/login.txt > $S/juiceshop-declaration.out 2>&1; JD=$?; echo "juiceshop_declaration rc=$JD $(python3 -I -c 'import json,sys;d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]);print(json.dumps({k:d.get(k) for k in ("form","attempts","get_after","stored_matches","error")},ensure_ascii=False))' $S/juiceshop-declaration.out 2>/dev/null | cut -c1-900)"
+[ $JD = 0 ] || { echo "juiceshop_declaration_not_stored_as_requested — 멈춤(설치는 둠). 다른 모양으로 되돌려 넣지 않았다"; exit 3; }
+# 선언 경로가 실제 응답과 맞는지 모양만(상태·Content-Type·칸 유무·소유자 일치 참거짓, 값 없음). 어긋나도 멈추지 않고 기록만 —
+# 그러면 E③ 확정 길(users)이 판단 불가로 끝날 수 있다는 뜻이라 줄을 남긴다(후보 탐색은 그대로).
+python3 -I $RR/juiceshop_shapes.py --out $S/juiceshop-shapes.json > /dev/null 2>&1; JSH=$?
+echo "juiceshop_shapes rc=$JSH $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("mismatches"))' $S/juiceshop-shapes.json 2>/dev/null)"
+[ $JSH = 0 ] || echo "JUICESHOP_SHAPES_MISMATCH — 선언 경로 모양이 다름, 기록만(멈추지 않음)"
+}
 # D2(감독 D-29): 대본 답을 켠 회차는 대상마다 저장된 선언을 제품 선언 API에서 읽어 둔다(값 없는 구조). 활성 선언을 읽은 대상
 # (종료 0)에만 답 대본을 돌린다 — 선언이 없거나 무효인 대상(NodeGoat 등, 종료 3)과 못 읽은 대상(종료 9)은 답하지 않고 이 줄에만 남는다.
 declare -A DECL_RC=()
 if [ "$ANSWER_POLICY" = 1 ]; then
-  for T in nodegoat crapi vampi; do
+  for T in $ALL_T; do
     has_target $T || continue
     # 대상은 계획의 대상 URL과 origin(스킴·호스트·포트)이 정확히 같은 등록 대상 하나(#1318 리뷰: 호스트 부분 일치 금지)
     TURL=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["target_url"])' $I/ui-plan.$T.json)
@@ -220,11 +234,19 @@ key_check
 
 declare -A TSVC=([nodegoat]="nodegoat nodegoat-mongo target-front"
                  [crapi]="crapi-postgres crapi-mongo crapi-mailhog crapi-gateway crapi-identity crapi-community crapi-workshop crapi-web target-front-crapi"
-                 [vampi]="vampi target-front-vampi")
+                 [vampi]="vampi target-front-vampi"
+                 [juiceshop]="juiceshop target-front-juiceshop")
 only_target() {  # only_target <대상>: 그 대상 앱만 켜고 나머지 대상 앱은 멈춘다(지우지 않음, 오전과 같음)
   . $I/env.sh
-  for t in nodegoat crapi vampi; do [ $t = $1 ] || dc stop ${TSVC[$t]} > /dev/null 2>&1; done
+  for t in $ALL_T; do [ $t = $1 ] || dc stop ${TSVC[$t]} > /dev/null 2>&1; done
   dc up -d --no-build --no-recreate --wait ${TSVC[$1]} > $S/only-$1.out 2>&1; echo "only_target $1 rc=$? $($G/heavy_ok.sh)"
+  # Juice Shop은 시작할 때마다 DB를 새로 채운다(멈췄다 켜면 가입 계정이 사라짐). 감독 D-62: 회차 전에는 컨테이너를 새로 띄워 리셋하고
+  # 같은 자격으로 계정을 다시 가입시킨다(install/reset-juiceshop.sh — 로그인·신원 확인까지). 실패하면 회차 전에 멈춘다(대상 송신 0).
+  if [ $1 = juiceshop ]; then
+    bash $I/reset-juiceshop.sh > $S/reset-juiceshop.out 2>&1; local RJ=$?
+    echo "juiceshop_reset rc=$RJ $(tail -1 $S/reset-juiceshop.out | cut -c1-400)"
+    [ $RJ = 0 ] || { echo "juiceshop_reset_failed — 회차 시작 안 함(설치는 둠)"; exit 3; }
+  fi
 }
 
 stop_here() {  # stop_here <회차 폴더> <까닭>: 해제·복구 없이 자료만 더 남기고 멈춘다
