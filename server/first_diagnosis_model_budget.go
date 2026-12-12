@@ -64,10 +64,12 @@ type FirstDiagnosisModelBudget struct {
 	inflightInput, inflightOutput, inflightCost int64
 	targetDrain                                 *firstDiagnosisTargetDrain
 	admission                                   func(context.Context) error
-	// limitReached는 승인 예산이 남지 않아 새 호출을 받지 못한 적이 있다는 뜻이다(budget_limited).
+	// limitReached는 승인 예산이 남지 않아 새 호출을 받지 못한 적이 있거나 외부 승인이 연속 일시 오류 상한으로 잠겨 더 받을 수
+	// 없게 됐다는 뜻이다(budget_limited).
 	limitReached bool
-	// limitReason·limitAt은 처음 닿은 승인 예산 칸(진단 로그 사유 request_limit·token_limit·output_limit·cost_limit)과 그
-	// 시각이다. 실행 마감 기록이 budget_limited의 원인을 E② 요청 예산·시간 상한과 가를 때 쓴다(12/2 NodeGoat).
+	// limitReason·limitAt은 처음 닿은 승인 예산 칸(진단 로그 사유 request_limit·token_limit·output_limit·cost_limit, 외부
+	// 승인의 연속 일시 오류 상한 model_transient_limit)과 그 시각이다. 실행 마감 기록이 budget_limited의 원인을 E② 요청
+	// 예산·시간 상한과 가를 때 쓴다(12/2 NodeGoat).
 	limitReason string
 	limitAt     time.Time
 	// retryDelays는 실패한 모델 호출을 다시 보내기 전 기다리는 간격이다(기본 firstDiagnosisModelRetryDelays). 비어 있으면
@@ -398,8 +400,6 @@ func (*FirstDiagnosisModelBudget) String() string {
 	return "server.FirstDiagnosisModelBudget[protected]"
 }
 
-// LimitReached는 승인 모델 예산이 다음 호출을 받을 만큼 남지 않아 거부한 적이 있는지 본다. 막힘(사용량 불명·
-// 정책 차단)은 여기에 들지 않는다.
 // retryable은 실패한 호출을 새 예약으로 다시 보내도 되는지다: 이 예산과 외부 승인 정책이 막히지 않았다(일시 오류는
 // 정산 뒤에도 막히지 않고, 설정 오류·회계 불일치·연속 일시 오류 상한은 막힌다).
 func (b *FirstDiagnosisModelBudget) retryable() bool {
@@ -407,9 +407,9 @@ func (b *FirstDiagnosisModelBudget) retryable() bool {
 		return false
 	}
 	b.mu.Lock()
-	blocked := b.blocked
-	b.mu.Unlock()
-	return !blocked && (b.external == nil || !b.external.Snapshot().Blocked)
+	defer b.mu.Unlock()
+	// transport 상태는 예약·대조와 같은 출처로 읽는다(externalSnapshot).
+	return !b.blocked && (b.external == nil || !b.externalSnapshot().Blocked)
 }
 
 // closesExploration은 탐색의 모델 호출 실패를 예산 종료로 다룰지 본다: 승인 예산 한도에 닿았거나 회계가 막혔다.
@@ -423,6 +423,8 @@ func (b *FirstDiagnosisModelBudget) closesExploration() bool {
 	return b.limitReached || b.blocked
 }
 
+// LimitReached는 이 회차에서 승인 모델 예산으로 다음 호출을 더 받을 수 없게 됐는지 본다: 승인 예산 칸이 모자라 예약을 거부한
+// 적이 있거나, 외부 승인이 연속 일시 오류 상한으로 잠겼다(noteTransientLockLocked). 막힘(사용량 불명·정책 차단)은 들지 않는다.
 func (b *FirstDiagnosisModelBudget) LimitReached() bool {
 	if b == nil {
 		return false
@@ -443,6 +445,30 @@ func (b *FirstDiagnosisModelBudget) LimitCause() (string, time.Time) {
 		return "", time.Time{}
 	}
 	return b.limitReason, b.limitAt
+}
+
+// firstDiagnosisModelTransientLimitCause는 외부 모델 승인이 연속 일시 오류 상한(C06, 설치 승인 max_consecutive_transient_errors)
+// 으로 잠겨 이 회차에서 모델을 더 부를 수 없게 된 실행 상한의 원인(진단 로그 사유)이다. 마감 사유는 다른 승인 예산 칸처럼
+// budget_limited다. 취약점 없음이 아니고, 끝내지 못한 intent·목표는 미완료·미결로 남는다.
+const firstDiagnosisModelTransientLimitCause = "model_transient_limit"
+
+// noteTransientLockLocked는 외부 승인이 연속 일시 오류 상한만으로 잠겼는지 본다(b.mu를 쥔 채). 잠겼으면 참이다. 잠김은 풀리지
+// 않으므로(잠긴 뒤 새 호출은 예약 전에 거절되어 정상 응답이 올 길이 없다) 처음 본 때 승인 예산 한도처럼 실행 상한으로
+// 표시한다. 이미 다른 칸에 닿았으면 먼저 닿은 원인을 그대로 둔다. 다른 원인의 막힘(회계·정책)은 실행 상한이 아니다.
+//
+// 왜(D 회차 2026-12-12 VAmPI): 잠긴 뒤 Planner가 심장박동마다 깨어 예약 전에 사건 없이 거절됐고, 실행 상한이 아니라서 마감
+// 길이 없어 시간 상한(7200초)까지 100분 서 있었다.
+func (b *FirstDiagnosisModelBudget) noteTransientLockLocked() bool {
+	if b.external == nil {
+		return false
+	}
+	if snap := b.externalSnapshot(); !snap.Blocked || !snap.TransientLimited {
+		return false
+	}
+	if !b.limitReached {
+		b.limitReached, b.limitReason, b.limitAt = true, firstDiagnosisModelTransientLimitCause, time.Now()
+	}
+	return true
 }
 
 // modelBudgetLimitReason은 예약을 받지 못한 승인 예산 칸이다. 여러 칸이 함께 모자라면 요청 수 → 입력 → 출력 → 비용 순으로 하나다.
@@ -560,12 +586,12 @@ func (b *FirstDiagnosisModelBudget) reserve(ctx context.Context, cfg agent.Confi
 	if b.blocked {
 		return nil, ErrFirstDiagnosisModelBudget
 	}
-	if b.external != nil {
-		// 연속 일시 오류 상한으로 잠긴 승인은 새 호출을 보내지 않는다. 예약하지 않고 거절하므로 회계는 그대로 알고 있다.
-		// 그대로 보내면 transport가 정책 거부로 돌려주고 그 호출이 회계 막힘으로 남아 실행 전체가 결과 불명이 된다.
-		if snap := b.externalSnapshot(); snap.Blocked && snap.TransientLimited {
-			return nil, ErrFirstDiagnosisModelBudget
-		}
+	// 연속 일시 오류 상한으로 잠긴 승인은 새 호출을 보내지 않는다. 예약하지 않고 거절하므로 회계는 그대로 알고 있다.
+	// 그대로 보내면 transport가 정책 거부로 돌려주고 그 호출이 회계 막힘으로 남아 실행 전체가 결과 불명이 된다.
+	// 잠김은 풀리지 않으므로 승인 예산 한도처럼 실행 상한으로 다룬다(noteTransientLockLocked).
+	if b.noteTransientLockLocked() {
+		denied = firstDiagnosisModelTransientLimitCause
+		return nil, fmt.Errorf("%w: %w", ErrFirstDiagnosisModelBudget, agent.ErrE2HTTPModelBudgetLimited)
 	}
 	if reason := modelBudgetLimitReason(b.usage.Requests >= b.limits.ModelRequests,
 		reserveInput > b.limits.InputTokens-uncachedInput(b.usage)-b.inflightInput,
@@ -761,6 +787,12 @@ func (b *FirstDiagnosisModelBudget) settle(call *firstDiagnosisModelCall, usage 
 	// 회계가 있으면 예산 보장이 깨진 것이라 이 승인으로 새 호출을 막는다(C28 결정 2).
 	if b.external != nil && b.inflight == 0 && !b.externalReconciled() {
 		b.blocked = true
+	}
+	// 이 호출로 외부 승인이 연속 일시 오류 상한에 잠겼으면 다음 예약을 기다리지 않고 지금 실행 상한으로 표시한다. 그래야 Worker가
+	// 같은 intent를 모델 오류 재시도로 다시 돌리지 않고, Planner가 새 라운드를 시작하지 않으며, 감독자가 진행 중 작업이 끝나는
+	// 대로 budget_limited로 마감한다.
+	if !b.blocked {
+		b.noteTransientLockLocked()
 	}
 	// 모든 예약이 정산됐고 막힘이 없을 때만 사용량을 안다. 진행 중 호출이 남아 있으면 아직 모른다.
 	b.usage.UsageKnown = !b.blocked && b.inflight == 0

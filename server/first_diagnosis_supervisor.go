@@ -771,6 +771,8 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 	// unresponsiveClosing·unresponsiveStopped·unresponsiveUntil은 대상 무응답 마감의 시작·유예 끝 취소·유예 끝 시각이다.
 	var unresponsiveClosing, unresponsiveStopped bool
 	var unresponsiveUntil time.Time
+	// modelLockLogged는 외부 모델 승인 잠김(연속 일시 오류 상한)으로 마감을 시작한 사건을 남겼는지다.
+	var modelLockLogged bool
 	for {
 		if !registered && server.requestApprovals.userStopped(number) {
 			return firstDiagnosisFailure(context.Canceled)
@@ -832,6 +834,15 @@ func (s *FirstDiagnosisSupervisor) Run(ctx context.Context, taskID string, inten
 			// 유예 안에 끝나지 않은 작업은 시간 상한처럼 멈춘다. E②는 여기서 닫지 않고 아래 마감에서 닫는다.
 			unresponsiveStopped = true
 			server.engine.cancelExec(taskID, agent.AbortTargetUnresponsiveDrain)
+		}
+		if !registered && !modelLockLogged && !timeClosing && !unresponsiveClosing {
+			if cause, _ := server.firstModelBudget.LimitCause(); cause == firstDiagnosisModelTransientLimitCause {
+				// 외부 모델 승인이 연속 일시 오류 상한으로 잠겼다. 모델 예산 한도처럼 Planner·Worker는 새 작업을 시작하지 않고
+				// (LimitReached), 진행 중 작업이 끝나면 아래 마감 판정이 budget_limited로 마감한다. 잠겨서 마감을 시작한 때를
+				// 진단 로그에 남긴다(D 회차 2026-12-12 VAmPI: 잠김이 사건 없이 지나가 회차 중에 원인을 못 봄).
+				modelLockLogged = true
+				_ = diagnosticlog.Emit(ctx, diagnosticlog.Event{Component: "supervisor", Event: "stage_started", TaskID: mustFirstDiagnosisTaskNumber(taskID), Stage: "drain", Status: "started", ReasonCode: cause})
+			}
 		}
 		intentState := ""
 		if intentID > 0 {
