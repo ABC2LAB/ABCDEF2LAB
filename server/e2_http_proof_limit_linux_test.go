@@ -15,7 +15,8 @@ import (
 	"github.com/Autumn-27/artex/internal/diagnosticlog"
 )
 
-// 근거 상한 = 실행 요청 수 N + E③ 확정 단계 최대치(2026-12-04). N=800이면 872. 제품 대상 요청 상한(1000)은 Host 최대치 안이다.
+// 근거 상한 = 실행 요청 수 N + E③ 확정 단계 최대치(2026-12-04). N=800이면 872. 제품 대상 요청 코드 상한(4000, 2026-12-12)도
+// Host 최대치 안이다(4072 ≤ 4096).
 func TestE2HTTPProofLimitFollowsRunRequests(t *testing.T) {
 	// E③ 확정 단계 최대치: 확정 몫 요청 최대치(다시 로그인 5 + 신원 2 + 종류 16 × 4) + 첫 송신 전 head 1.
 	if e2HTTPProofReserve != 72 || e2HTTPProofReserve < E3ConfirmationIdentityRequests+3*e3contract.MaxDeclarationTypes {

@@ -92,8 +92,9 @@ type run struct {
 // 단계의 검증은 서로 다른 head마다 하나라 확정 몫 요청(다시 로그인 5 + 신원 2 + 종류(최대 16)×4) + 첫 head 1을 넘지 않는다. 처음 상한 128(#810)은 E③만 근거를 쓸 때 잡은 값이었는데 #950부터
 // 모델 단계 호출 마감마다 같은 목록에서 근거를 받아, 긴 회차에서 E③ 몫이 남지 않았다(12/4 VAmPI product_journal_proof_limit).
 const (
-	// MaxProofLimit은 실행을 열 때 받을 수 있는 상한의 최대치다. 제품 대상 요청 상한(diagnosisprep.MaxTargetRequests 1000)에
-	// E③ 최대치를 더한 값보다 넉넉히 둔다. 봉인 확인 시간·메모리가 이 수에 비례한다.
+	// MaxProofLimit은 실행을 열 때 받을 수 있는 상한의 최대치다. 제품 대상 요청 코드 상한(diagnosisprep.MaxTargetRequests 4000,
+	// 2026-12-12)에 E③ 최대치 72를 더한 4072보다 크게 둔다. 봉인 확인 시간·메모리가 이 수에 비례한다(근거 4072개·저널 약
+	// 9 MB를 한 번 훑는 대조가 0.2초 안팎, 2026-12-12 측정).
 	MaxProofLimit = 4096
 	// legacyProofLimit은 상한을 남기지 않던 v1 발급 목록(실행마다 128)의 상한이다. 예전 기록을 읽을 때만 쓴다.
 	legacyProofLimit = 128
