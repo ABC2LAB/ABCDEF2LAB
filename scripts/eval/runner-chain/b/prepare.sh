@@ -1,7 +1,7 @@
 #!/bin/bash
 # 원본(B) 세 대상 준비 — 공식 회차 절차 4절(이미지 빌드·도구 면·키·선언·runner.json)을 세 대상용으로 고친 것.
 # 회차는 돌리지 않는다(모델 호출 없음). Docker 빌드는 한다 → 측정 구간이 아닐 때, heavy_ok 통과 뒤에만.
-# 사용: b/prepare.sh <커밋> [대상 ...]        (대상 기본: vampi crapi nodegoat)
+# 사용: b/prepare.sh <커밋> [대상 ...]        (대상 기본: vampi crapi nodegoat, 그 밖 juiceshop — 감독 D-62)
 # 환경(선택): B_DATE(YYYYMMDD, 같은 날 두 번째 준비 때) · B_MODEL(기본 qwen/qwen4-35b-a3b) · B_REQUESTS(800) · B_SECONDS(3600)
 #   · B_BASELINE_SHA(원본 엔진 커밋, 기본 docs/evaluation/preflight.md의 pins.baseline_source_sha)
 #   · B_DECLARED_POLICY(on|off, 기본 off — on이면 작업 글 끝에 O 선언과 같은 소유자 전용 조회 틀 문장, D2·감독 D-29: D 회차에서만 켠다)
@@ -40,7 +40,12 @@ for f in scripts/eval/official_session.py scripts/eval/b_candidates.py scripts/e
   [ -f "$T/$f" ] || { echo "ref_lacks:$f"; exit 2; }
 done
 grep -q "target_stack" "$T/scripts/eval/runner_config.py" || { echo "ref_lacks:target_stack(#1173)"; exit 2; }
-for t in $TARGETS; do [ -f "$T/evaluation-gt/$t/challenges.json" ] || { echo "ref_lacks:evaluation-gt/$t"; exit 2; }; done
+# 정답지 폴더는 대상 설정의 gt_dir(없으면 대상 이름) — 있는지만 본다(내용은 안 읽는다, 채점에만 쓴다)
+for t in $TARGETS; do
+  g=$(python3 -I -c 'import json,sys;t=json.load(open(sys.argv[1],encoding="utf-8")).get(sys.argv[2]);print(((t or {}).get("gt_dir") or sys.argv[2]) if isinstance(t,dict) else "")' "$B/targets.json" "$t")
+  [ -n "$g" ] || { echo "unknown_target:$t"; exit 2; }
+  [ -f "$T/evaluation-gt/$g/challenges.json" ] || { echo "ref_lacks:evaluation-gt/$g"; exit 2; }
+done
 install -d -m 700 "$ROOT" "$KEYS" "$SESSION"
 LOG=$SESSION/prepare.log
 : > "$LOG"
@@ -73,7 +78,8 @@ PATH_KEY_DIR=$KEYS/path-$(basename "$SESSION")
 ( umask 077 && mkdir "$PATH_KEY_DIR" && set -C && head -c 32 /dev/urandom > "$PATH_KEY_DIR/path.key" )
 # 5. 대상 이미지 참조·내용 ID(없는 게 있으면 멈춘다 — 계정이 든 대상 이미지는 b/target_images.sh로 먼저 만든다)
 bash "$B/image_ids.sh" > "$SESSION/image-ids.txt"
-! grep -q MISSING "$SESSION/image-ids.txt" || { echo "target_image_missing:"; grep MISSING "$SESSION/image-ids.txt"; exit 2; }
+# 고른 대상이 쓰는 이미지(대상 이미지 + 보조 서비스)만 본다 — 안 고른 대상(예: Juice Shop) 이미지가 없어도 다른 대상 준비는 된다(감독 D-62).
+python3 -I "$B/needed_images.py" "$B/targets.json" "$SESSION/image-ids.txt" $TARGETS || { echo "target_image_missing"; exit 2; }
 # 6·7. fill.json → 대상마다 선언·runner.json
 VOCAB=$SESSION/vocabulary.json
 install -m 600 "$VOCAB_SRC" "$VOCAB"
@@ -85,6 +91,12 @@ for t in $TARGETS; do
     --target "$t" --out "$SESSION/$t" --model "$MODEL" \
     --request-budget "${B_REQUESTS:-800}" --time-budget-seconds "${B_SECONDS:-3600}" --declared-policy "${B_DECLARED_POLICY:-off}" | cut -c1-900 | tee -a "$LOG"
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "config_failed:$t"; exit 3; }
+  # Juice Shop: B 이미지에 구운 계정이 O가 가입시키는 계정(같은 자격 파일)과 같은지 — 일치 여부만 남긴다(감독 D-64)
+  if [ "$t" = juiceshop ]; then
+    JS_REF=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["target(juiceshop)"])' "$B/images.json")
+    python3 -I "$B/juiceshop_accounts_match.py" "$JS_REF" --out "$SESSION/$t/accounts-match.json" | tee -a "$LOG"
+    [ "${PIPESTATUS[0]}" = 0 ] || { echo "juiceshop_accounts_mismatch — b/target_images.sh juiceshop --rebuild"; exit 3; }
+  fi
   printf '{\n "ours": "%s",\n "base": "%s",\n "tree": "%s",\n "session": "%s",\n "target": "%s",\n "model": "%s"\n}\n' \
     "$OURS" "$BASE" "$T" "$SESSION/$t" "$t" "$MODEL" > "$SESSION/$t/current.json"
 done
