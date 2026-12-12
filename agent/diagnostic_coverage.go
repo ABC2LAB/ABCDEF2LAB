@@ -581,8 +581,8 @@ type endpointCoverage struct {
 	tried     bool
 	// triedKinds는 어느 기록에서든 tried로 적힌 유형이다(D11 깊이 하한이 주입 시도함을 본다).
 	triedKinds map[string]bool
-	// injectionUntestedLast는 이 자산의 주입을 마지막으로 적은 항목이 untested인지다(기록 순서 = 사실 id 순, 항목 순). 깊이
-	// 하한 ②만 쓴다: 대조 없는 주입 시도를 모델이 뒤에 untested로 고치면 ② 목록 대신 빠진 유형으로 본다(#1330 P2).
+	// injectionUntestedLast는 이 자산의 주입을 모델이 마지막으로 untested로 적었는지다(기록 순서 = 사실 id 순, 항목 순).
+	// 출처 부족으로 프로그램이 옮긴 untested는 모델의 철회가 아니므로 깊이 하한 ②에서 세지 않는다.
 	injectionUntestedLast bool
 }
 
@@ -616,7 +616,7 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 					}
 				}
 				for _, n := range e.Untested {
-					if slices.Contains(n.Kinds, coverageInputKind) {
+					if n.Reason != coverageProvenanceUntestedReason && slices.Contains(n.Kinds, coverageInputKind) {
 						c.injectionUntestedLast = true
 					}
 				}

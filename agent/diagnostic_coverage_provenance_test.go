@@ -159,7 +159,7 @@ func TestCoverageProvenanceSignature(t *testing.T) {
 }
 
 // 한 항목을 자산별로 나눌 때 not_applicable·기존 untested를 보존하고, 같은 자산의 기록 순서도 유지한다.
-// D11은 앞의 injection tried 뒤 마지막 untested를 보고 대조 없는 주입을 빠진 유형으로 돌린다.
+// D11은 모델이 적은 마지막 untested만 철회로 본다. 출처 부족으로 프로그램이 옮긴 항목은 철회가 아니다.
 func TestCoverageProvenanceSplitPreservesKindsAndInjectionOrder(t *testing.T) {
 	untested := coverageNotApplicable{Kinds: []string{"token_handling"}, Reason: "later intent"}
 	grouped := coverageEntry{
@@ -193,8 +193,29 @@ func TestCoverageProvenanceSplitPreservesKindsAndInjectionOrder(t *testing.T) {
 		t.Fatalf("split lost a kind or reason: %+v", split)
 	}
 	byID := coverageByEndpoint(filtered)
-	if !byID[21].injectionUntestedLast || byID[22].injectionUntestedLast {
-		t.Fatalf("D11 injection order changed: %+v", byID)
+	if byID[21].injectionUntestedLast || byID[22].injectionUntestedLast {
+		t.Fatalf("program-moved untested withdrew injection: %+v", byID)
+	}
+}
+
+// 뒤의 정산 의도가 출처 부족으로 옮긴 untested는 앞 Worker의 주입 시도를 철회하지 않는다.
+// 정상 처리 응답이 0건이면 깊이 하한 ②의 대조 요청 안내가 그대로 나와야 한다.
+func TestCoverageProvenanceDropKeepsInjectionBaselineInstruction(t *testing.T) {
+	t.Setenv(CoverageTriedProvenanceEnv, "on")
+	t.Setenv(CoverageDepthFloorEnv, "on")
+	t.Setenv(CoverageObjectSessionFloorEnv, "off")
+	coupon := db.EndpointAsset{ID: 14, URL: "http://target.invalid/api/coupon/validate", Method: "POST", Params: []db.EndpointAssetParam{{Name: "coupon_code", Location: "body"}}}
+	entry := provenanceEntry(14, "injection")
+	store := &fakeCoverageStore{endpoints: []db.EndpointAsset{coupon}, facts: []*db.Node{
+		coverageFact(t, provenanceRecord(5, entry)),
+		coverageFact(t, provenanceRecord(9, entry)),
+	}}
+	sent := sentRequests(E2HTTPSentRequest{Method: "POST", Path: "/api/coupon/validate", Status: 500, IntentID: 5})
+	v := coverageGoalCheck(store, 7, sent)
+	if !strings.Contains(v.refusal, "injection recorded as tried, but no diagnostic request") ||
+		!strings.Contains(v.refusal, "asset 14 POST /api/coupon/validate") ||
+		strings.Contains(v.refusal, "(missing: injection)") {
+		t.Fatalf("program-moved untested hid the baseline instruction: %s", v.refusal)
 	}
 }
 

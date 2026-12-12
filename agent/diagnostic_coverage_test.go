@@ -615,9 +615,17 @@ func (f *coverageGoalFixture) goal(t *testing.T, id int64) (state, reason string
 }
 
 func (f *coverageGoalFixture) record(t *testing.T, entries []map[string]any) {
+	f.recordFromIntent(t, 0, entries)
+}
+
+func (f *coverageGoalFixture) recordFromIntent(t *testing.T, intentID int64, entries []map[string]any) {
 	t.Helper()
 	input, _ := json.Marshal(map[string]any{"entries": entries})
-	if result, err := newCoverageTool(f.coverage, f.taskID, 0, "planner", nil).Call(context.Background(), input, nil); err != nil || result.IsError {
+	origin := "planner"
+	if intentID > 0 {
+		origin = "worker-1"
+	}
+	if result, err := newCoverageTool(f.coverage, f.taskID, intentID, origin, nil).Call(context.Background(), input, nil); err != nil || result.IsError {
 		t.Fatalf("record_coverage: %v %+v", err, result)
 	}
 }
@@ -640,6 +648,7 @@ func coveragePG(t *testing.T) *db.DB {
 // 거절하고, 요청이 생기면 받는다. 그 사이 빠진 목록이 줄거나 새 전송이 있으면 같은 거절 수가 다시 1부터라 미결로 닫지 않는다. record_fact로
 // coverage 칸을 흉내 내도 기록이 아니다. IDOR 목표와 확인 함수 없는 Planner(원본 경로)는 그대로다.
 func TestProveGoalChecksCoverageForOtherTypesGoal(t *testing.T) {
+	withoutCoverageProvenance(t)
 	pg := coveragePG(t)
 	ctx := context.Background()
 	f := newCoverageGoalFixture(t, pg, ctx)

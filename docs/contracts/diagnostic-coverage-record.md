@@ -56,7 +56,7 @@
 - 진단 Worker·Planner 프로필의 bound 도구다. 자산 저장소가 있는 실행에서만 붙는다. 원본(B) 도구 목록에는 없다.
 - 입력: `entries[]`. 항목 하나는 다음으로 이뤄진다.
   - `asset_ids`: 같은 결과의 endpoint 자산 묶음
-  - `tried`: 실제 시험한 유형
+  - `tried`: 실제 시험한 유형. 출처 하한이 켜져 있으면 그 유형을 시험한 Worker 의도가 자기 기록에 적어야 센다(§4). Planner가 적은 `tried`는 세지 않는다.
   - `not_applicable[]`(`kinds` + `reason`): 시험이 필요 없는 유형. 그 끝점에 그 유형이 없거나, 승인된 메서드로 닿을 수 없는 경우다. 목표 문장(`goalOtherTypesCoverage` 끝, "does not occur on the discovered surface, or that the approved methods cannot reach, needs no test")과 같은 두 경우다.
   - `untested[]`(`kinds` + `reason`): 적용되고 승인된 메서드로 닿지만 이 기록에서 시험하지 않은 유형. 다른 의도로 넘겼거나 손대지 못한 경우다. 승인된 메서드 안에서 보낸 요청을 E②가 막은 경우도 여기다.
   - 예외는 합성 모델 회차 하나다. 보내지 않은 탐색 끝점을 고정 이유의 해당 없음으로 적고, 실제 모델 회차·제품 판정에는 적용하지 않으며, 채점·비교에 쓰지 않는다([평가 프로토콜 §4.1](../evaluation/evaluation-protocol.md#41-합성-모델-회차의-시험-범위-기록-예외)).
@@ -71,7 +71,7 @@
     - 장부는 합집합이라 앞 기록의 `tried`는 뒤 기록의 `untested`로 지워지지 않는다. 이미 시험한 유형을 다시 적을 때는 `untested`로 적어도 된다.
     - 다른 유형의 해당 없음 판단은 그대로 모델 몫이다.
   - `asset_ids`는 이 작업 범위(`list_untested_assets`와 같은 정의)의 endpoint 자산이다. 한 번에 최대 100개(fact 앵커 상한)이고, 항목은 최대 50개다.
-- 저장: fact 하나. `payload.coverage = {version: "coverage/v1", entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). Worker는 자기 의도에서 나온 fact로 잇는다.
+- 저장: fact 하나. `payload.coverage = {version: "coverage/v1", intent_id, entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). `intent_id`는 프로그램이 기록한 Worker 의도 ID다. Planner 기록과 옛 기록은 0으로 읽는다. Worker는 자기 의도에서 나온 fact로 잇는다.
   - `coverage` 칸은 프로그램만 쓴다. `record_fact`는 summary·detail·evidence·confidence만 써서 이 칸을 만들 수 없다(시험으로 확인).
 - 돌려주는 글에 "아직 기록이 완전하지 않은 endpoint 수"를 붙인다.
 
@@ -126,6 +126,11 @@
   1. 작업 범위의 endpoint 자산마다 13유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
      - 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
      - `untested`는 채우지 않는다. 다른 기록(다른 의도)이 그 유형을 `tried`나 `not_applicable`로 적기 전까지 빠진 유형으로 남고, 거절 글과 미결 목록(`missing`)에 나온다.
+  1a. 출처 하한을 켰으면 각 `tried`를 기록한 Worker 의도가 그 자산으로 직접 보낸 이 회차 E② 진단 요청에 묶는가.
+     - 같은 `(의도, 자산)`의 여러 기록에서 능동 유형을 합쳐, 그 수 이상의 자기 요청을 요구한다. 응답에서 읽는 `known_versions`·`session_handling`·`security_config`·`data_exposure`는 요청 하나면 된다. 다른 의도의 요청은 세지 않는다.
+     - Planner 기록과 `intent_id`가 없는 옛 기록은 의도 0이라 `tried`가 세어지지 않는다. 요청이 모자라면 해당 `tried`를 프로그램이 `untested`로 옮겨 빠진 유형으로 보고, `record_coverage` 응답과 목표 거절 글에 알린다. 다른 의도의 유효한 `tried`와 `not_applicable`은 유지한다.
+     - `ARTEX_COVERAGE_TRIED_PROVENANCE`가 `off`·`0`·`false`·`no`(대소문자 무관)이면 이 출처 하한을 끈다. 비었거나 다른 값이면 켜고, 확인할 때마다 읽는다. 제품 설치에서 끄려면 준비 서비스가 이 환경 변수를 엔진에 전달해야 한다.
+     - E② 기록에는 본문 digest가 없어 요청이 실제로 어떤 유형의 변형을 실었는지는 가르지 못한다. 의도별·자산별 요청 수의 하한이다.
   2. `tried`가 하나라도 있는 자산에 이 회차 Worker 진단 요청이 닿았는가.
      - 요청은 E② 관찰 가운데 보낸 시도(`forward_attempted`)의 메서드와 `request_compare_path`(#1231, 질의 뺀 경로), 응답 상태(`status_code`)를 쓴다.
      - 같다고 보는 경우: 메서드가 같고(자산 메서드가 비면 아무 메서드), 경로가 같거나, 조각 수가 같으면서 다른 조각이 모두 ID 모양(숫자·UUID·16자 이상 16진수)이거나 자산 쪽이 틀 조각(`{id}`, `:id`)일 때.
@@ -177,7 +182,7 @@
    - 까닭: 26baa656 crAPI 3회차는 쿠폰 확인 끝점에 주입을 `tried`로 적었는데 계정 요청은 모두 500, 세션 없는 요청은 401이었다(1회차는 같은 끝점에 200 셋). 정상 대조 없이 오류만 받은 주입 시험은 결과를 견줄 수 없다(E③ 정상 대조와 같은 생각).
    - 한계: '입력을 바꾼 요청'인지는 가르지 못한다. E② 관찰에 본문 digest가 없다. 그래서 정상 처리 응답(대조) 하나만 요구한다.
    - 주입을 `untested`로 적으면 이 하한은 보지 않지만, 그 유형이 빠진 유형으로 남아 §4의 1에 걸린다(작업 74 가드로 입력 자산의 주입은 해당 없음이 안 된다).
-   - 시도함은 기록 전체의 합이라(§4) 한 번 `tried`로 적은 주입은 뒤 `untested`로 지워지지 않는다. 그래서 이 하한만 따로 본다: 대조가 없는 자산의 주입을 마지막으로 적은 항목(사실 id 순·항목 순)이 `untested`면 ② 목록에서 빼고 그 자산의 빠진 유형에 `injection`을 더한다(목표 확인·미결 기록 `uncovered`). 다시 `tried`로 적으면 ② 목록으로 돌아온다(동찬·jsang01 #1330 P2, 감독 (가)).
+   - 시도함은 기록 전체의 합이라(§4) 한 번 `tried`로 적은 주입은 뒤 `untested`로 지워지지 않는다. 그래서 이 하한만 따로 본다: 대조가 없는 자산의 주입을 모델이 마지막으로 `untested`로 적은 항목(사실 id 순·항목 순)이 있으면 ② 목록에서 빼고 그 자산의 빠진 유형에 `injection`을 더한다(목표 확인·미결 기록 `uncovered`). 출처 하한이 프로그램에서 옮긴 `untested`는 모델의 철회가 아니므로 이 판정에서 제외한다. 다시 `tried`로 적으면 ② 목록으로 돌아온다(동찬·jsang01 #1330 P2, 감독 (가)).
    - 대조를 받은 자산은 뒤 기록이 `untested`여도 그대로 시도함이다. 다른 의도가 '다른 의도에 맡김'으로 적은 `untested`가 앞 시험을 지우지 않게 하려는 것이다.
    - 한계: `record_coverage` 결과의 남은 자산 수는 E② 요청을 보지 않아 이 이동을 세지 않는다. 목표 확인에서만 보인다.
 - 거절 글은 목록마다 자산(앞 10개)을 적고, ①은 다른 시험 계정으로 같은 객체를 또는 (경로에 ID가 있으면) 경로의 다른 객체 ID를, ②는 정상 처리되는 요청(올바른 값, 시험 계정)을 기준으로 보내거나, 정상 처리되는 요청이 없으면 주입을 `untested`로 적으라고 한다(그러면 빠진 유형으로 보인다). `record_coverage` 설명에 켰을 때만 같은 조건을 적는다(모델 입력).
@@ -258,7 +263,7 @@
 
 - `agent.WithE2HTTPSentRequests` / `agent.E2HTTPSentRequestsFrom`(`agent/e2_http_sent_requests.go`)과 서버 `E2HTTPRuntime.sentRequests`(`server/e2_http_sent_requests.go`)다.
 - 계획 문맥에 늘 싣고, 특정 목표에 묶지 않는다. 다른 목표 확인(예: 다른 메서드 시도, 작업 55)도 같은 훅을 쓴다.
-- 값: 보낸 시도(`forward_attempted`)의 메서드와 `request_compare_path`, 응답 상태, 귀속 계정 판(`request_account_ref`, §4-1 하한용). 기록을 잃은 실행이나 다른 task면 `ok=false`다.
+- 값: 보낸 시도(`forward_attempted`)의 메서드와 `request_compare_path`, 응답 상태, 귀속 계정 판(`request_account_ref`, §4-1 하한용), 실제 Worker 의도 ID(`IntentID`, §4의 출처 하한용). 기록을 잃은 실행이나 다른 task면 `ok=false`다.
 
 ## 7. 발견 경로의 다른 메서드(`method_gaps`, B 12번, 2026-12-09)
 

@@ -56,15 +56,19 @@ func TestProveGoalChecksCoverageForSessionConfigGoal(t *testing.T) {
 	if f.session == 0 {
 		t.Fatal("session and configuration goal not stored")
 	}
+	intentID, err := f.store.AddIntent(map[string]any{"summary": "Test session handling and input"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
 	isErr, text := f.prove(t, ctx, f.session)
 	if state, _ := f.goal(t, f.session); !isErr || !strings.Contains(text, "prove_goal refused for this coverage goal: ") || !strings.Contains(text, "session_handling") || state != "open" {
 		t.Fatalf("uncovered session goal: %v %s %s", isErr, state, text)
 	}
-	f.record(t, []map[string]any{
+	f.recordFromIntent(t, intentID, []map[string]any{
 		{"asset_ids": []int64{f.read}, "tried": []string{"session_handling", "injection"}, "not_applicable": allKindsExcept("session_handling", "injection")},
 		{"asset_ids": []int64{f.static}, "tried": []string{}, "not_applicable": allKindsExcept()},
 	})
-	f.requests = []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/42"}}
+	f.requests = []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/42", Status: 200, IntentID: intentID}}
 	if isErr, text := f.prove(t, ctx, f.session); isErr {
 		t.Fatalf("covered session goal refused: %s", text)
 	}
