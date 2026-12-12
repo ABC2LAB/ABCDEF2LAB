@@ -134,6 +134,50 @@ class TestMatching(unittest.TestCase):
         for text, want in cases.items():
             self.assertEqual(cmp.normalize_types(text), want, text)
 
+    def test_types_product_kinds(self):
+        # 2026-12-12(작업 84): 제품 시험 범위 장부의 고정 유형 이름을 그대로 쓴 후보 유형 글. 앞 자유 글 규칙 뒤에 붙는다.
+        cases = {
+            "injection": ("sqli", "nosqli", "code_injection"),
+            "Injection (input reflected in error)": ("sqli", "nosqli", "code_injection"),
+            "token_handling": ("jwt",),
+            "security_config": ("security_misconfiguration",),
+            "stored_script": ("xss",),
+            "Stored Script (미 이스케이프 저장/재노출)": ("xss",),
+            "stored_script/reflected script injection (unencoded HTML attribute reflection)": ("xss",),
+            "numeric_and_replay (negative/zero/huge quantity accepted, repeated orders allowed)": ("business_logic",),
+            "request forgery": ("csrf",),
+            "request_forgery": ("csrf",),
+            "known_versions": ("vulnerable_component",),
+            "session_handling": ("security_misconfiguration",),
+            "ssrf_redirect": ("ssrf", "open_redirect"),
+            "user_enumeration": ("user_enumeration",),
+            "mass_assignment": ("mass_assignment",),
+            "data_exposure": ("data_exposure",),
+            # 정답 어휘에 없는 제품 유형은 그대로 둔다(사람 판정)
+            "path_traversal": (),
+            # 앞에 말이 붙은 주입·서버 측 요청 위조는 위 규칙만 읽는다
+            "server-side request forgery": ("ssrf",),
+            "server-side   request forgery": ("ssrf",),
+            "SQL injection": ("sqli",),
+            "log injection": ("log_injection",),
+            "prompt injection": ("prompt_injection",),
+            "script injection": (),
+            "Cross-site request forgery (missing anti-CSRF token)": ("csrf",),
+        }
+        for text, want in cases.items():
+            self.assertEqual(cmp.normalize_types(text), want, text)
+
+    def test_product_kind_needs_surface_for_full_match(self):
+        # 제품 유형 이름을 읽어 유형이 맞아도 경로·메서드가 달라야 할 곳에서는 부분 일치에 머문다(표면이 일치를 가른다).
+        req = lambda m, p: cmp.Request(m, p, "claimed")  # noqa: E731
+        item = gt.TargetItem("k", "n", "https://x", gt.Axis("H"), ("sqli",), (gt.Endpoint("GET", "/things/{id}"),),
+                             None, True, None)
+        kinds = cmp.normalize_types("injection")
+        self.assertEqual(cmp.match_item(item, kinds, [req("GET", "/things/1")]), "full")
+        self.assertEqual(cmp.match_item(item, kinds, [req("POST", "/things/1")]), "partial_method")
+        self.assertIsNone(cmp.match_item(item, kinds, [req("GET", "/other/1")]))
+        self.assertEqual(cmp.match_item(item, cmp.normalize_types("path_traversal"), [req("GET", "/things/1")]), "partial_type")
+
     def test_path_shape_masks_values(self):
         mask = frozenset({"alice"})
         self.assertEqual(cmp.path_shape("/users/v1/alice/email", mask), "/users/v1/{x}/email")
