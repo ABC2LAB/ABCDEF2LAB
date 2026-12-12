@@ -579,6 +579,9 @@ func endpointInputs(ep db.EndpointAsset) []string {
 	return out
 }
 
+// coverageOmittedReason은 모델이 이 기록에서 적지 않은 유형에 프로그램이 붙이는 이유다.
+const coverageOmittedReason = "not listed in this entry"
+
 // normalizeCoverageEntry는 저장할 모양으로 정리하고, 상한을 넘어 줄인 이유 수를 같이 낸다.
 func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 	out := coverageEntry{AssetIDs: slices.Clone(e.AssetIDs), Tried: slices.Clone(e.Tried)}
@@ -611,7 +614,7 @@ func normalizeCoverageEntry(e coverageEntry) (coverageEntry, int) {
 	out.SignalSent = e.SignalSent
 	out.TriedSent = e.TriedSent
 	if missing := coverageMissingKinds(e); len(missing) > 0 {
-		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: missing, Reason: "not listed in this entry"})
+		out.Untested = append(out.Untested, coverageNotApplicable{Kinds: missing, Reason: coverageOmittedReason})
 	}
 	return out, shortened
 }
@@ -693,7 +696,7 @@ func coverageByEndpoint(records []coverageRecord) map[int64]*endpointCoverage {
 					}
 				}
 				for _, n := range e.Untested {
-					if n.Reason != coverageProvenanceUntestedReason && slices.Contains(n.Kinds, coverageInputKind) {
+					if n.Reason != coverageProvenanceUntestedReason && n.Reason != coverageOmittedReason && slices.Contains(n.Kinds, coverageInputKind) {
 						c.injectionUntestedLast = true
 					}
 				}
