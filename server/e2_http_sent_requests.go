@@ -37,3 +37,17 @@ func e2HTTPExcludedPaths(t *e2HTTPRuntimeTask) agent.E2HTTPExcludedPaths {
 		return lease.Execution.ExcludedPaths()
 	}
 }
+
+// e2HTTPModelMethods는 계획 문맥에 싣는 승인 메서드 목록이다(작업 84 2바퀴). E② 실행을 잡기 전 라운드에는 빈 목록이다(메서드로는
+// 자산을 빼지 않음).
+func e2HTTPModelMethods(t *e2HTTPRuntimeTask) agent.E2HTTPModelMethods {
+	return func() []string {
+		t.mu.Lock()
+		lease := t.lease
+		t.mu.Unlock()
+		if lease == nil || lease.Execution == nil {
+			return nil
+		}
+		return lease.Execution.ModelMethods()
+	}
+}

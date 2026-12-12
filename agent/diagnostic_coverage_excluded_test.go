@@ -178,3 +178,61 @@ func TestCoverageGoalAllAssetsExcludedWithUnregisteredRequest(t *testing.T) {
 		t.Fatalf("등록되지 않은 요청을 놓침: %+v", v)
 	}
 }
+
+// 승인 메서드 밖 메서드의 endpoint 자산도 분모에서 뺀다(작업 84 2바퀴). 12/12 VAmPI 2바퀴에서 쓰기 승인이 POST/PUT/PATCH라
+// E②가 보내지 않는 DELETE 자산 하나가 'tried'(요청 없음)도 주입 'not_applicable'(입력 있음)도 될 수 없어 두 목표를 막았다.
+func TestCoverageGoalSkipsUnapprovedMethodAssets(t *testing.T) {
+	full := coverageRecord{Version: coverageRecordVersion, Entries: []coverageEntry{
+		{AssetIDs: []int64{11}, Tried: []string{"injection", "mass_assignment"}, NotApplicable: allKindsExcept("injection", "mass_assignment")},
+		{AssetIDs: []int64{12}, Tried: []string{"user_enumeration"}, NotApplicable: allKindsExcept("user_enumeration")},
+		{AssetIDs: []int64{13}, Tried: []string{}, NotApplicable: allKindsExcept()},
+	}}
+	endpoints := append(coverageTestEndpoints(), db.EndpointAsset{ID: 15, URL: "http://target.invalid/api/users/%7Busername%7D", Method: "DELETE"})
+	store := &fakeCoverageStore{endpoints: endpoints, facts: []*db.Node{coverageFact(t, full)}}
+	sent := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/items/7"}, E2HTTPSentRequest{Method: "POST", Path: "/api/login"})
+	methods := func(m ...string) E2HTTPModelMethods { return func() []string { return m } }
+
+	// 승인 메서드를 모르면(실행 전·연결 없음) 지금처럼 센다.
+	for _, read := range []E2HTTPModelMethods{nil, methods()} {
+		if v := coverageGoalCheckReach(store, 7, sent, nil, read); !strings.Contains(v.refusal, "asset 15 DELETE /api/users/%7Busername%7D") {
+			t.Fatalf("승인 메서드를 모르는데 DELETE 자산을 뺌: %q", v.refusal)
+		}
+	}
+	// DELETE가 승인 밖이면 빼고 받는다.
+	if v := coverageGoalCheckReach(store, 7, sent, nil, methods("GET", "HEAD", "PATCH", "POST", "PUT")); v.refusal != "" || v.signature != "" {
+		t.Fatalf("승인 밖 메서드 자산 때문에 거절함: %q", v.refusal)
+	}
+	// DELETE가 승인이면 센다.
+	if v := coverageGoalCheckReach(store, 7, sent, nil, methods("DELETE", "GET", "POST")); !strings.Contains(v.refusal, "asset 15") {
+		t.Fatalf("승인 메서드 자산을 뺌: %q", v.refusal)
+	}
+	// 다른 빈칸이 남아 거절할 때는 뺀 수와 승인 메서드를 알린다.
+	v := coverageGoalCheckReach(&fakeCoverageStore{endpoints: endpoints}, 7, sent, nil, methods("GET", "POST"))
+	for _, w := range []string{"3 of 3 endpoint assets", "a method E2 does not allow in this run (allowed: GET, POST) not counted: 1"} {
+		if !strings.Contains(v.refusal, w) {
+			t.Fatalf("거절 글에 %q 없음: %q", w, v.refusal)
+		}
+	}
+}
+
+// 메서드가 비었거나 구체 메서드가 아닌 자산은 보낼 수 없다고 확신할 수 없어 그대로 센다.
+func TestCoverageWithoutUnapprovedMethodsKeepsUnknownMethods(t *testing.T) {
+	endpoints := []db.EndpointAsset{{ID: 1, Method: "delete"}, {ID: 2, Method: ""}, {ID: 3, Method: "*"}, {ID: 4, Method: "GET"}, {ID: 5, Method: "PROPFIND"}}
+	kept, n, allowed := coverageWithoutUnapprovedMethods(endpoints, func() []string { return []string{"GET", "POST"} })
+	if n != 1 || len(kept) != 4 || kept[0].ID != 2 || strings.Join(allowed, ",") != "GET,POST" {
+		t.Fatalf("메서드 거르기 틀림: n=%d kept=%v allowed=%v", n, kept, allowed)
+	}
+}
+
+// Planner 상황 입력은 승인 메서드를 알린다. 목록이 없으면 입력 바이트를 바꾸지 않는다.
+func TestRenderE2HTTPModelMethods(t *testing.T) {
+	if got := renderE2HTTPModelMethods(nil); got != "" {
+		t.Fatalf("빈 목록에 안내를 붙임: %q", got)
+	}
+	got := renderE2HTTPModelMethods([]string{"GET", "HEAD", "POST"})
+	for _, w := range []string{"[Approved methods]", "only these HTTP methods: GET, HEAD, POST", "E2 refuses any other method", "not counted for the coverage goals"} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("안내에 %q 없음: %q", w, got)
+		}
+	}
+}

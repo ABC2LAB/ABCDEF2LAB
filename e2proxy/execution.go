@@ -1097,6 +1097,29 @@ func (e *Execution) ExcludedPaths() []string {
 	return append([]string(nil), e.cfg.ExcludedPaths...)
 }
 
+// ModelMethods는 모델 진단 요청이 쓸 수 있는 메서드다: 목적 규칙이 아닌 승인 규칙의 메서드 합(정렬, 중복 없음). 진단
+// Planner가 승인 메서드로 보낼 수 없는 끝점을 시험 범위 목표 분모에서 빼고 계획에 알리는 데 쓴다(작업 84 2바퀴). 송신 판정은
+// 이 목록이 아니라 matchLocked가 한다.
+func (e *Execution) ModelMethods() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range e.rules {
+		if r.Purpose != "" {
+			continue
+		}
+		for _, m := range r.Methods {
+			if !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (e *Execution) Policy() PolicyView {
 	e.mu.Lock()
 	defer e.mu.Unlock()

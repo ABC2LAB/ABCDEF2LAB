@@ -13,7 +13,7 @@ import (
 	"github.com/Autumn-27/artex/transmit/budget"
 )
 
-// 준비된 계획 문맥의 훅은 이 실행이 실제 집행하는 제외 경로를 읽는다. 실행을 잡기 전에는 빈 목록이다.
+// 준비된 계획 문맥의 훅은 이 실행이 실제 집행하는 제외 경로와 모델 메서드를 읽는다. 실행을 잡기 전에는 빈 목록이다.
 func TestE2HTTPRuntimeCarriesExcludedPathsToPlanner(t *testing.T) {
 	runtime, task := e2HTTPRuntimeFixture(t, nil)
 	if err := runtime.AdmitTask(t.Context(), task); err != nil {
@@ -26,6 +26,10 @@ func TestE2HTTPRuntimeCarriesExcludedPathsToPlanner(t *testing.T) {
 	read := agent.E2HTTPExcludedPathsFrom(planning)
 	if read == nil || len(read()) != 0 {
 		t.Fatal("planning context lacked the initial excluded-path reader")
+	}
+	methods := agent.E2HTTPModelMethodsFrom(planning)
+	if methods == nil || len(methods()) != 0 {
+		t.Fatal("planning context lacked the initial model-method reader")
 	}
 	now := time.Now()
 	ledger, err := budget.New(budget.Limits{MaxApprovals: 1, MaxRequestsPerApproval: 10})
@@ -66,6 +70,9 @@ func TestE2HTTPRuntimeCarriesExcludedPathsToPlanner(t *testing.T) {
 	if got := read(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("planner excluded paths were not copied: %v", got)
 	}
+	if got := methods(); !reflect.DeepEqual(got, []string{"GET"}) {
+		t.Fatalf("planner approved methods=%v, want GET", got)
+	}
 }
 
 // 계획 문맥의 운영자 제외 경로 목록은 E② 실행을 잡기 전에는 비어 있다(작업 84). 그때 시험 범위 목표는 지금처럼 모든
@@ -76,5 +83,11 @@ func TestE2HTTPExcludedPathsWithoutLease(t *testing.T) {
 	}
 	if got := e2HTTPExcludedPaths(&e2HTTPRuntimeTask{lease: &E2HTTPRunOptions{}})(); len(got) != 0 {
 		t.Fatalf("실행 없는 lease로 제외 경로를 줌: %v", got)
+	}
+	if got := e2HTTPModelMethods(&e2HTTPRuntimeTask{})(); len(got) != 0 {
+		t.Fatalf("E② 실행 없이 승인 메서드를 줌: %v", got)
+	}
+	if got := e2HTTPModelMethods(&e2HTTPRuntimeTask{lease: &E2HTTPRunOptions{}})(); len(got) != 0 {
+		t.Fatalf("실행 없는 lease로 승인 메서드를 줌: %v", got)
 	}
 }
