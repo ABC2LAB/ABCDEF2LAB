@@ -102,6 +102,104 @@ func evidenceCall(t *testing.T, callRef, vulnClass string, requests []evidenceRe
 // evidenceDeclaredObject는 시험 대상의 선언 객체 조회 틀(책 하나 조회)이다. 책 경로 주장만 주장 요청 고르기에 들어간다.
 var evidenceDeclaredObject = DeclaredObjectPath([]string{"/books/v1/" + e3contract.IDPlaceholder})
 
+// 세션 없는 성공 시도를 지목한 후보는 같은 호출의 귀속 원본을 기존 우선순위로 고른다. 저장 표시와 후보 결속도 이어서 본다.
+func TestSelectedEvidenceAnonymousClaimPicksAttributedOriginal(t *testing.T) {
+	paired := []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 3, method: "GET", status: 200, url: evidenceBookURL},
+	}
+	candidate, call := evidenceCall(t, "call-anonymous-pair", "bola", paired)
+	candidate.ClaimedAttemptRef = "attempt-3"
+	row, ok := storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)[candidate.CallRef]
+	if !ok || row.Source.Observation.AttemptRef != "attempt-2" || row.EvidencePick != EvidencePickAnonymousClaimPair ||
+		row.EvidenceCandidateID != candidate.ID || !CandidateOwnsStoredObservation(candidate, row, true) || CandidateOwnsStoredObservation(candidate, row, false) {
+		t.Fatalf("세션 없는 지목의 짝 원본: ok=%v row=%+v", ok, row)
+	}
+	withoutPair := []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, url: evidenceBookURL},
+	}
+	candidate, call = evidenceCall(t, "call-anonymous-claim", "bola", withoutPair)
+	candidate.ClaimedAttemptRef = "attempt-2"
+	row, ok = storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)[candidate.CallRef]
+	if !ok || row.Source.Observation.AttemptRef != "attempt-1" || row.EvidencePick != EvidencePickAnonymousClaimRequest ||
+		!CandidateOwnsStoredObservation(candidate, row, true) {
+		t.Fatalf("세션 없는 지목의 선언 객체 원본: ok=%v row=%+v", ok, row)
+	}
+	// 두 후보가 같은 짝 B 요청을 골라도 원본을 함께 받지 않는다.
+	candidate, call = evidenceCall(t, "call-anonymous-shared", "bola", paired)
+	candidate.ClaimedAttemptRef = "attempt-3"
+	sibling := candidate
+	sibling.ID++
+	sibling.ClaimedAttemptRef = ""
+	picks := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate, sibling}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject)
+	if !picks.Shared[candidate.ID] || !picks.Shared[sibling.ID] || pickCount(picks) != 0 {
+		t.Fatalf("공유 짝이 후보 둘에 결속됨: %+v", picks)
+	}
+	rows, err := ProjectTrustedSelectedPicked(candidate.TaskID, candidate.RunRef, []e2runner.TrustedResult{call}, picks)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("공유 짝이 저장됨: %+v %v", rows, err)
+	}
+	// 같은 B 요청 반복은 기존 묶음 조건과 건수를 유지한다.
+	candidate, call = evidenceCall(t, "call-anonymous-repeat", "bola", append(append([]evidenceRequest(nil), paired...),
+		evidenceRequest{sequence: 4, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA}))
+	candidate.ClaimedAttemptRef = "attempt-3"
+	row, ok = storedAttempts(t, candidate, []e2runner.TrustedResult{call}, candidate)[candidate.CallRef]
+	if !ok || row.Source.Observation.AttemptRef != "attempt-2" || row.EvidencePick != EvidencePickAnonymousClaimPairRepeat || row.EvidenceGroupSize != 2 {
+		t.Fatalf("세션 없는 지목의 반복 짝 원본: ok=%v row=%+v", ok, row)
+	}
+}
+
+func TestSelectedEvidenceAnonymousClaimKeepsClaimBoundary(t *testing.T) {
+	paired := []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceBookURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceBookURL, valueOwner: evidenceAccountA},
+		{sequence: 3, method: "GET", status: 200, url: evidenceBookURL},
+	}
+	for name, edit := range map[string]func(*db.DiagnosticCandidate, *e2runner.TrustedResult){
+		"세션 없는 4xx": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
+			call.Call.Observations[2].StatusCode = 403
+		},
+		"지목 경로 다름": func(c *db.DiagnosticCandidate, _ *e2runner.TrustedResult) { c.ClaimedPath = evidenceOtherPath },
+		"지목 시도 없음": func(c *db.DiagnosticCandidate, _ *e2runner.TrustedResult) { c.ClaimedAttemptRef = "attempt-99" },
+		"지목 로그인": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
+			call.Call.Observations[2].LoginAttempt = &e2proxy.LoginAttemptObservation{}
+		},
+		"지목 미전송": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
+			call.Call.Observations[2].ForwardAttempted = false
+		},
+		"지목 미완료": func(_ *db.DiagnosticCandidate, call *e2runner.TrustedResult) {
+			call.Call.Observations[2].ResponseComplete = false
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate, call := evidenceCall(t, "call-anonymous-boundary", "bola", paired)
+			candidate.ClaimedAttemptRef = "attempt-3"
+			edit(&candidate, &call)
+			if got := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject); pickCount(got) != 0 {
+				t.Fatalf("지목 경계 밖에서 원본을 고름: %+v", got)
+			}
+		})
+	}
+	// 지목 시도가 귀속돼 있으면 다른 B 요청을 빌리지 않고 기존 시도 하나만 본다.
+	candidate, call := evidenceCall(t, "call-attributed-claim", "bola", paired)
+	candidate.ClaimedAttemptRef = "attempt-1"
+	if pick := pickOf(SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject), candidate.CallRef); pick.AttemptRef != "attempt-1" || pick.By != EvidencePickClaim {
+		t.Fatalf("귀속 지목 회귀: %+v", pick)
+	}
+	// 짝이 다른 경로에만 있으면 그 짝은 후보의 원본이 아니다.
+	candidate, call = evidenceCall(t, "call-other-pair", "bola", []evidenceRequest{
+		{sequence: 1, method: "GET", status: 200, account: evidenceAccountA, url: evidenceOtherURL},
+		{sequence: 2, method: "GET", status: 200, account: evidenceAccountB, url: evidenceOtherURL, valueOwner: evidenceAccountA},
+		{sequence: 3, method: "GET", status: 200, url: evidenceBookURL},
+	})
+	candidate.ClaimedAttemptRef = "attempt-3"
+	if got := SelectedEvidenceAttempts([]db.DiagnosticCandidate{candidate}, []e2runner.TrustedResult{call}, evidenceObjectLevel, FunctionLevelCandidate, evidenceDeclaredObject); pickCount(got) != 0 {
+		t.Fatalf("다른 경로 짝이 결속됨: %+v", got)
+	}
+}
+
 func evidenceObjectLevel(c db.DiagnosticCandidate) bool {
 	return strings.Contains(strings.ToLower(c.VulnClass), "bola")
 }
@@ -697,15 +795,24 @@ func TestStoredEvidenceGroupSizeShape(t *testing.T) {
 		},
 		"반복에 후보 없음": func(r StoredObservationV2) StoredObservationV2 { r.EvidenceCandidateID = 0; return r },
 		"모르는 표시":    func(r StoredObservationV2) StoredObservationV2 { r.EvidencePick = "cross_account_pair_group"; return r },
+		"세션 없는 짝에 건수": func(r StoredObservationV2) StoredObservationV2 {
+			r.EvidencePick = EvidencePickAnonymousClaimPair
+			return r
+		},
+		"세션 없는 요청에 건수": func(r StoredObservationV2) StoredObservationV2 {
+			r.EvidencePick = EvidencePickAnonymousClaimRequest
+			return r
+		},
 	} {
 		if ValidSelectedStoredObservation(candidate.TaskID, candidate.RunRef, bad(row)) {
 			t.Fatalf("%s: 무효 모양이 유효로 읽힘", name)
 		}
 	}
 	for name, pick := range map[string]EvidencePick{
-		"반복에 건수 1":   {AttemptRef: "attempt-5", By: EvidencePickPairRepeat, CandidateID: candidate.ID, GroupSize: 1},
-		"하나뿐인 짝에 건수": {AttemptRef: "attempt-5", By: EvidencePickPair, CandidateID: candidate.ID, GroupSize: 2},
-		"모르는 표시":     {AttemptRef: "attempt-5", By: "cross_account_pair_group", CandidateID: candidate.ID, GroupSize: 2},
+		"반복에 건수 1":       {AttemptRef: "attempt-5", By: EvidencePickPairRepeat, CandidateID: candidate.ID, GroupSize: 1},
+		"하나뿐인 짝에 건수":     {AttemptRef: "attempt-5", By: EvidencePickPair, CandidateID: candidate.ID, GroupSize: 2},
+		"모르는 표시":         {AttemptRef: "attempt-5", By: "cross_account_pair_group", CandidateID: candidate.ID, GroupSize: 2},
+		"세션 없는 반복에 건수 1": {AttemptRef: "attempt-5", By: EvidencePickAnonymousClaimPairRepeat, CandidateID: candidate.ID, GroupSize: 1},
 	} {
 		rows, err := ProjectTrustedSelectedPicked(candidate.TaskID, candidate.RunRef, []e2runner.TrustedResult{call}, picksOf(map[string]EvidencePick{"call-repeat": pick}))
 		if err != nil || len(rows) != 0 {

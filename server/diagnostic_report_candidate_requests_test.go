@@ -18,6 +18,21 @@ import (
 	"github.com/Autumn-27/artex/report"
 )
 
+func TestAnonymousClaimPickReason(t *testing.T) {
+	for by, want := range map[string]string{
+		candidateverify.EvidencePickAnonymousClaimPair:       "교차 계정 짝",
+		candidateverify.EvidencePickAnonymousClaimPairRepeat: "반복된 교차 계정 짝",
+		candidateverify.EvidencePickAnonymousClaimRequest:    "선언 객체 경로에 맞는 귀속 요청",
+	} {
+		if got := anonymousClaimPickReason(by); !strings.Contains(got, "세션 없는 시도를 지목한 후보라 같은 호출") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q", by, got)
+		}
+	}
+	if got := anonymousClaimPickReason(candidateverify.EvidencePickPair); got != "" {
+		t.Fatalf("기존 짝에 새 이유를 표시함: %q", got)
+	}
+}
+
 // 보고서 후보 항목의 '후보 주장 요청'은 후보에 저장된 주장 칸 그대로이고, '원본 관찰 요청'은 후속 검토가 쓰는 저장 원본 관찰 하나의
 // 요청이다. 요청이 여러 건인 호출에서 원본 관찰이 없는 후보는 그 호출의 다른 요청으로 채우지 않는다(채점이 곁다리 요청으로 정답과
 // 맞추지 않게, 2026-12-07 사용자 결정).
