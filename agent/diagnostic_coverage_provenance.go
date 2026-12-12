@@ -156,7 +156,7 @@ func coverageWithProvenance(records []coverageRecord, endpoints []db.EndpointAss
 	}
 	out := make([]coverageRecord, 0, len(records))
 	for _, r := range records {
-		nr := coverageRecord{Version: r.Version, IntentID: r.IntentID}
+		nr := coverageRecord{Version: r.Version, IntentID: r.IntentID, ResolvedAssets: r.ResolvedAssets}
 		for _, e := range r.Entries {
 			if !coverageEntryShapeOK(e) || len(e.Tried)+len(e.Signals) == 0 {
 				nr.Entries = append(nr.Entries, e)
@@ -207,7 +207,7 @@ func withoutTried(e coverageEntry, id int64, lost coverageDroppedKinds) coverage
 		if !signalTargetsAsset(signal, id) {
 			continue
 		}
-		kept := coverageSignal{Note: signal.Note, AssetIDs: []int64{id}}
+		kept := coverageSignal{Note: signal.Note, AssetIDs: []int64{id}, Program: signal.Program}
 		for _, kind := range signal.Kinds {
 			if lost.signals[kind] {
 				moved = append(moved, kind)

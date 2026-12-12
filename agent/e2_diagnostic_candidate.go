@@ -192,6 +192,9 @@ func newE2DiagnosticCandidateTool(store diagnosticCandidateStore, binding E2HTTP
 				done()
 			}
 		}
+		if binding.OnCandidateSaved != nil {
+			binding.OnCandidateSaved(c)
+		}
 		return id, true
 	}
 	if state != nil && store != nil {

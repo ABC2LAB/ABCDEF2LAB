@@ -169,6 +169,8 @@ type coverageEntry struct {
 type coverageRecord struct {
 	Version string          `json:"version"`
 	Entries []coverageEntry `json:"entries"`
+	// 후보 저장 경로가 신뢰 관찰로 귀속한 자산의 신호 해소다. record_coverage 입력에는 없는 프로그램 전용 칸이다.
+	ResolvedAssets []int64 `json:"resolved_assets,omitempty"`
 	// IntentID는 기록을 쓴 Worker 의도다(프로그램이 씀, 작업 84 3바퀴 tried 출처). Planner 기록과 옛 기록은 0이다.
 	IntentID int64 `json:"intent_id,omitempty"`
 }

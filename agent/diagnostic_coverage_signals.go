@@ -13,6 +13,7 @@ type coverageSignal struct {
 	Kinds    []string `json:"kinds"`
 	Note     string   `json:"note"`
 	AssetIDs []int64  `json:"asset_ids,omitempty"`
+	Program  bool     `json:"program,omitempty"`
 }
 
 var coverageSignalNoteDescription = fmt.Sprintf("What to check next after an anomalous response without a candidate or exclusion, at most %d bytes (about %d Korean characters); longer text is cut at that limit", coverageMaxReasonBytes, coverageMaxReasonBytes/3)
@@ -65,6 +66,13 @@ func openCoverageSignals(records []coverageRecord, endpoints []db.EndpointAsset)
 					for _, kind := range group.Kinds {
 						open[coverageSignalKey{id, kind}] = openCoverageSignal{asset: ep, kind: kind, note: group.Note, intent: record.IntentID, sent: entry.SignalSent[id], sentBy: entry.SignalSentBy[id]}
 					}
+				}
+			}
+		}
+		for _, id := range record.ResolvedAssets {
+			for key := range open {
+				if key.asset == id {
+					delete(open, key)
 				}
 			}
 		}

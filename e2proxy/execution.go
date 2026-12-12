@@ -1820,6 +1820,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	}()
 	// unanswered는 이 요청이 대상에 전달됐는데 대상이 응답하지 않은 것인지다(우리 쪽 취소 제외). 대상 무응답 판정에 쓴다.
 	var unanswered bool
+	var body []byte
 	finish := func(resp *http.Response, cause error) (*http.Response, http.Header, Receipt, error) {
 		if traffic.modelRequest && r.ForwardAttempted && r.ResponseComplete {
 			traffic.responseOrder = c.e.objectValues.reserveOrder()
@@ -1833,7 +1834,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			// 로그인 판정을 관찰 기록보다 먼저 한다. 로그인 성공을 세운 요청도 그 계정으로 귀속된다(ResolveSentAccount).
 			finishLoginAttempt(loginTracker, loginPlan, loginReq, loginResp, rr)
 			// 판정 결과를 이 요청의 관찰에 실어 Worker 도구 결과로 돌려준다(계약 §6-4, 사용자 결정 2026-12-01).
-			authContext, accountRef := c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic)
+			authContext, accountRef := c.observeHTTP(req, requestHeaders, resp, rr, bodyEvidence, loginAttemptObservation(loginTracker, loginPlan), traffic, len(body) > 0)
 			attempt := rr
 			attempt.Reason = r.Reason
 			c.observeAttemptPath(req, attempt, authContext, accountRef)
@@ -1956,7 +1957,6 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	// 승인 제안·송신이 모두 실제로 보낼 값을 보도록 규칙 제약 검사 뒤, 승인 전에 바꾼다.
 	identityAcceptEncoding(requestHeaders)
 	// Consume the caller's bounded body before admission; it never reaches audit.
-	var body []byte
 	if req.Body != nil {
 		body, err = io.ReadAll(io.LimitReader(req.Body, e.cfg.Limits.MaxBodyBytes+1))
 		// 학습 로그인 본문에는 등록 자격이 들어 있다. 보낸 뒤 이 사본도 지운다.

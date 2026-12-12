@@ -74,6 +74,8 @@
     - 다른 유형의 해당 없음 판단은 그대로 모델 몫이다.
   - `asset_ids`는 이 작업 범위(`list_untested_assets`와 같은 정의)의 endpoint 자산이다. 한 번에 최대 100개(fact 앵커 상한)이고, 항목은 최대 50개다.
 - 저장: fact 하나. `payload.coverage = {version: "coverage/v1", intent_id, entries}`이고, 자산에 앵커를 단다(그래서 `list_untested_assets`에서도 빠진다). `intent_id`는 프로그램이 기록한 Worker 의도 ID다. Planner 기록과 옛 기록은 0으로 읽는다. Worker는 자기 의도에서 나온 fact로 잇는다. `signals`가 있는 항목의 `signal_sent`(기록 의도 송신 수)·`signal_sent_by`(자산별 모든 의도의 송신 수 스냅샷)와 `tried`가 있는 항목의 `tried_sent`(기록 의도 송신 수)는 프로그램이 적는 칸이다(모델 입력으로 받지 않는다). 신호 송신 기록을 읽을 수 없으면 저장을 거절한다.
+  - Worker 의도가 끝나면 프로그램은 신뢰된 E② 응답 근거의 고정 오류 코드와 상태 ≥500을 그 의도가 보낸 요청의 endpoint 자산에 귀속해 같은 `coverage/v1`의 `signals`로 기록한다. `signals[].program: true`와 note의 `Program observed`가 출처다. 모델의 `record_coverage` 입력으로 이 표식을 만들 수 없다. `sql_error`는 `injection`, `stack_trace`·`stack_trace_field`·`exception_name`·`server_error_text`는 `injection`과 `security_config`, `debug_page`·`server_path`는 `security_config`다. 다른 코드가 없는 5xx는 해당 요청에 쿼리 또는 본문 입력이 있을 때만 `injection`이다. 원문·입력 값은 이 기록에 넣지 않는다. 회차당 프로그램 신호는 자산×유형 40개까지만 쓰고 중복을 제거한다.
+  - 후보가 저장되고 그 후보의 신뢰 호출 관찰이 자산에 귀속되면, 프로그램은 같은 판의 별도 fact에 `resolved_assets`를 써 그 자산의 앞선 열린 신호를 닫는다. `resolved_assets`도 모델 입력으로 만들 수 없다. 후보가 없는 자산에 해소 fact를 쌓지 않는다.
   - `coverage` 칸은 프로그램만 쓴다. `record_fact`는 summary·detail·evidence·confidence만 써서 이 칸을 만들 수 없다(시험으로 확인).
 - 돌려주는 글에 "아직 기록이 완전하지 않은 endpoint 수"를 붙인다.
 
@@ -128,7 +130,7 @@
   1. 작업 범위의 endpoint 자산마다 13유형이 모두 `tried`나 `not_applicable`로 기록됐는가.
      - 여러 기록에 나뉘어 있으면 합쳐서 본다. 판이 다르거나 모양이 깨진 기록 항목은 버린다.
      - `untested`는 채우지 않는다. 다른 기록(다른 의도)이 그 유형을 `tried`나 `not_applicable`로 적기 전까지 빠진 유형으로 남고, 거절 글과 미결 목록(`missing`)에 나온다.
-     - `signals`도 열린 동안 빠진 유형이다. 같은 자산·유형의 **뒤 기록**(사실 id 순·항목 순)에 `tried`가 있고, 그 tried를 적은 의도가 신호 뒤 그 자산에 요청을 한 건 이상 더 보냈을 때만 닫힌다(`tried_sent` > `signal_sent_by`의 그 의도 수, 없으면 0). 의도가 같아도 이 규칙을 쓴다. 스냅샷이 없는 옛 신호는 기존 규칙(같은 의도는 `signal_sent`보다 증가, 다른 의도는 뒤 tried)으로 읽는다. `not_applicable`·`untested`는 신호를 닫지 않는다. 신호 note와 적은 의도는 거절 글에 빠진 목록과 따로 나온다.
+     - `signals`도 열린 동안 빠진 유형이다. 같은 자산·유형의 **뒤 기록**(사실 id 순·항목 순)에 `tried`가 있고, 그 tried를 적은 의도가 신호 뒤 그 자산에 요청을 한 건 이상 더 보냈을 때만 닫힌다(`tried_sent` > `signal_sent_by`의 그 의도 수, 없으면 0). 의도가 같아도 이 규칙을 쓴다. 스냅샷이 없는 옛 신호는 기존 규칙(같은 의도는 `signal_sent`보다 증가, 다른 의도는 뒤 tried)으로 읽는다. 신뢰 호출에 귀속된 후보 저장 뒤 `resolved_assets`가 나오면 해당 자산의 앞선 신호도 닫힌다. `not_applicable`·`untested`는 신호를 닫지 않는다. 신호 note와 적은 의도는 거절 글에 빠진 목록과 따로 나온다.
   1a. 출처 하한을 켰으면 각 `tried`와 `signals`를 기록한 Worker 의도가 그 자산으로 직접 보낸 이 회차 E② 진단 요청에 묶는가.
      - `tried`는 같은 `(의도, 자산)`의 여러 기록에서 능동 유형을 합쳐, 그 수 이상의 자기 요청을 요구한다. 응답에서 읽는 `known_versions`·`session_handling`·`security_config`·`data_exposure`는 요청 하나면 된다. 신호는 유형 수와 무관하게 기록 의도가 그 자산에 보낸 자기 요청 1건이면 된다. 신호 유형은 `tried`의 능동 유형 수에 더하지 않는다. 다른 의도의 요청은 세지 않는다.
      - Planner 기록과 `intent_id`가 없는 옛 기록은 의도 0이라 `tried`·`signals`가 세어지지 않는다. 요청이 모자라면 해당 유형을 프로그램이 `untested`로 옮겨 빠진 유형으로 보고, `record_coverage` 응답과 목표 거절 글에 알린다. 다른 의도의 유효한 `tried`·`signals`와 `not_applicable`은 유지한다.

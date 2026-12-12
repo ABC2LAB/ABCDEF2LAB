@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +66,38 @@ func TestResponseEvidenceBindsCompleteResponse(t *testing.T) {
 		result.ResponseEvidence[0].Evidence.Headers.FrameOptions == "changed" || result.ResponseEvidence[0].Evidence.Headers.Present[0] == "changed" ||
 		!EqualCallResults(result, CloneCallResult(result)) {
 		t.Fatal("clone must not alias nested response evidence")
+	}
+}
+
+func TestResponseErrorSignalAndInputPresence(t *testing.T) {
+	result := evidenceCall(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("SQLSTATE[42000]: synthetic error"))
+	}, "GET", "/allowed?value=changed")
+	if len(result.ResponseEvidence) != 1 || !result.Observations[0].RequestQueryPresent || result.Observations[0].RequestBodyPresent ||
+		!slices.Contains(result.ResponseEvidence[0].Evidence.Signals, responseevidence.SignalSQLError) {
+		t.Fatalf("query/error signal missing: %+v", result)
+	}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer target.Close()
+	cfg := coreConfig(t, target.URL, &coreRecorder{}, 2)
+	cfg.Rules[0].Methods = []string{"POST"}
+	_, call := coreOpen(t, cfg)
+	req := coreRequest(t, "POST", target.URL+"/allowed")
+	req.Body = io.NopCloser(strings.NewReader("synthetic-input"))
+	req.ContentLength = int64(len("synthetic-input"))
+	resp, _, err := call.Do(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	posted, err := call.Close(context.Background())
+	if err != nil || len(posted.Observations) != 1 || !posted.Observations[0].RequestBodyPresent || posted.Observations[0].RequestQueryPresent {
+		t.Fatalf("body input presence: %+v %v", posted, err)
+	}
+	raw, _ := json.Marshal(posted.Observations[0])
+	if strings.Contains(string(raw), "synthetic-input") {
+		t.Fatal("request body leaked into observation")
 	}
 }
 

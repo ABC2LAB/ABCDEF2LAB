@@ -12,6 +12,9 @@ import (
 // E2HTTPSentRequest는 이 회차 E② 전송 요청 하나의 메서드와 질의를 뺀 경로다(E② 관찰 request_compare_path).
 type E2HTTPSentRequest struct {
 	Method, Path string
+	// 프로그램 응답 신호가 저장된 신뢰 관찰과 같은 송신인지 확인할 때만 쓴다.
+	AttemptRef string
+	Sequence   uint64
 	// Status는 받은 HTTP 상태다. 0은 응답을 모른다는 뜻이다. 시험 범위 확인이 형식 거절만 받은 시험을 가르는 데 쓴다(작업 68).
 	Status int
 	// Account는 E②가 이 요청을 귀속한 시험 계정 판(E② request_account_ref, 비밀 아닌 값)이다. 세션 없이 보냈거나 귀속하지
