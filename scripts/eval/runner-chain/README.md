@@ -382,12 +382,13 @@ python3 -I -B tests/verification_admin_test.py # 검증 전용 특권 계정(가
 python3 -I -B tests/function_stops_test.py # 기능 수준 후보 멈춤 자리(가짜 후속 검토 폴더): 분류 다섯·실행·확정 수, 경로 값 없음, 정책 조회 폴더 없으면 2
 python3 -I -B tests/session_candidates_test.py # B2 재현 층 세션(가짜 제품 API): 선택 검증 대기 후보만·id 순서·받은 것만 상한·거절 사유별 집계, 계정 붙은 원본(2xx → completed·insufficient)은 상한에서 빼고 따로 둔 상한에 닿으면 멈춤, 계획·승인 반복, 업무 질문·라운드 상한·계획 거절이면 취소, 시한 초과(송신 전이면 닫고 넘어감·송신 단계면 멈춤), 출력에 값 없음
 bash tests/test_b_config.sh      # 원본(B) 설정이 세 대상 모두 서고 계정 값이 출력되지 않는지, 입력이 모자라면 멈추는지, 모의 진행, 선언 정책 문장(기본 off·on이면 출처 선언과 같은 조회 틀·NodeGoat 없음·작업 생성 검사 통과)
-bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지
+bash tests/test_b_after.sh       # 원본(B) 뒤처리가 한 단계라도 실패하면 곧바로 멈추고 앞선 산출물을 남기지 않는지, 정답지 폴더가 대상 설정 gt_dir(Juice Shop juice-shop-v15)인지
 bash tests/test_b_target_images.sh # 원본(B) 대상 이미지 대본(가짜 docker): 실패하면 태그·DB 이미지가 안 남고 스택을 내리는지, 구울 환경·내부 망, 값이 안 나오는지
 bash tests/test_b_juiceshop.sh     # Juice Shop 계정(가짜 docker): B 파생 이미지(원래 목록 그대로 + 계정 둘·겹치면 멈춤·확인·라벨 지문, 실패면 태그 지움), O·B 계정 일치(바뀌면 1), 고른 대상 이미지만 검사, O 가입 대본(자격 파일 0600·실패면 1), 확인 판정, 값 출력 없음
 bash tests/test_crapi_coupon.sh  # crAPI 쿠폰 시드 점검(가짜 crAPI·가짜 exec): 시드 200·같은 코드일 때만 통과, 임의 코드는 판정에 안 씀, 자격·토큰 안 나옴
 bash tests/test_subnet_overlap.sh  # 설치 전 서브넷 겹침 검사(가짜 docker): 겹치면 3·못 읽으면 2로 멈추는지, 같은 설치 망은 통과, docker는 읽기 명령만
 bash tests/test_run_meta.sh  # run-meta의 O만 가진 자원(가짜 저장소): Dockerfile 한 명령에서 받은 목록 경로가 고정 해시 sha256 -c 검사·설치 경로로 이어질 때만 목록(LICENSE만 검사 등은 unverified), 경로 상수 파일만이면 빈 목록, 못 읽는 커밋·잘못된 --side·합성 회차나 B의 대본 답·O의 작업 글 문장 표시면 멈춤, B는 in_run false, 선언이 모델 입력에 드는지(O 늘 아님, B는 문장 켠 회차만), 검증 전용 계정(대상마다 하나·네 칸·B면 멈춤)
+bash tests/test_multi_overlay.sh  # 합친 overlay: Juice Shop을 끄면 juiceshop이 한 글자도 없고 끈 값끼리 바이트가 같음, 켜면 앞단 .60·앱 .61·이름 풀이·digest 이미지만 늘고 나머지 서비스 그대로
 bash tests/test_db_dump.sh  # 비교 회차 DB 덤프(가짜 docker·가짜 DB 도구): 서비스·DB별 파일·권한·크기, 실패면 내리지 않음, 비밀·DB 값이 덤프 밖에 안 나옴, 멈춘 DB는 켜서 뜨고 다시 멈춤
 ```
 
