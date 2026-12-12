@@ -995,6 +995,15 @@ func (e *Engine) activeIntentsBlockCompletion(t *Task) bool {
 	return active
 }
 
+// prepareE2HTTPPlanningContext는 E② 계획 준비 뒤 회차의 남은 모델 호출 수도 Planner 문맥에 싣는다.
+func (e *Engine) prepareE2HTTPPlanningContext(ctx context.Context, task *Task) (context.Context, error) {
+	planning, err := e.e2HTTP.PreparePlanning(ctx, task)
+	if err != nil {
+		return planning, err
+	}
+	return agent.WithE2HTTPModelCallsLeft(planning, e.firstModelBudget.CallsLeft), nil
+}
+
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -1078,7 +1087,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		if e.e2HTTP != nil {
 			var bindingErr error
-			ectx, bindingErr = e.e2HTTP.PreparePlanning(ectx, t)
+			ectx, bindingErr = e.prepareE2HTTPPlanningContext(ectx, t)
 			if errors.Is(bindingErr, ErrE2HTTPBusy) {
 				return
 			}
@@ -1093,8 +1102,6 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				e.cancelExec(t.ID, bindingErr)
 				return
 			}
-			// 남은 모델 호출 수도 Planner 회차 예산 안내에 싣는다(작업 84 2바퀴). 모델 예산이 없으면 안내에서 빠진다.
-			ectx = agent.WithE2HTTPModelCallsLeft(ectx, e.firstModelBudget.CallsLeft)
 		}
 		log.Printf("[planner] task %s 계획 중...(%s 트리거)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the

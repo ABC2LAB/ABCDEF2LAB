@@ -33,13 +33,15 @@ func TestPlannerRoundInputCarriesRunBudget(t *testing.T) {
 	probe := &workflowPlannerProbe{}
 	planner := NewPlanner(probe, "owned-probe", t.TempDir(), nil, 8192, 1)
 	ctx := WithE2HTTPRequestsLeft(WithE2HTTPPlanning(t.Context()), func() (uint64, bool) { return 37, true })
+	ctx = WithE2HTTPModelCallsLeft(ctx, func() (uint64, bool) { return 12, true })
 	if _, _, err := planner.Plan(ctx, task.ID, nil, pool.Exploration(task.ExplorationID),
 		"Observe only approved owned scope.", nil, nil); err != nil || probe.calls == 0 {
 		t.Fatalf("actual Planner round did not run: %v calls=%d", err, probe.calls)
 	}
 	for _, message := range probe.request.Messages {
 		if message.Role == llm.RoleUser && strings.Contains(message.Text(), "[Run budget]") &&
-			strings.Contains(message.Text(), "requests left in this run's shared request budget: 37") {
+			strings.Contains(message.Text(), "requests left in this run's shared request budget: 37") &&
+			strings.Contains(message.Text(), "model calls left in this run: 12") {
 			return
 		}
 	}

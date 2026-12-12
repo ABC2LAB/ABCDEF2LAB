@@ -40,6 +40,29 @@ func TestE2HTTPRuntimeCarriesRequestsLeftToPlanner(t *testing.T) {
 	}
 }
 
+// 엔진이 E② 계획 준비 뒤 모델 호출 예산 조회를 실제 Planner 문맥에 배선한다.
+func TestEngineCarriesModelCallsLeftToPlanner(t *testing.T) {
+	runtime, task := e2HTTPRuntimeFixture(t, nil)
+	if err := runtime.AdmitTask(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	budget := &FirstDiagnosisModelBudget{}
+	budget.limits.ModelRequests = 20
+	budget.usage.Requests = 8
+	engine := &Engine{e2HTTP: runtime, firstModelBudget: budget}
+	planning, err := engine.prepareE2HTTPPlanningContext(t.Context(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := agent.E2HTTPModelCallsLeftFrom(planning)
+	if read == nil {
+		t.Fatal("engine planning context omitted the model-call-budget reader")
+	}
+	if left, known := read(); !known || left != 12 {
+		t.Fatalf("planning context model calls left=%d known=%v", left, known)
+	}
+}
+
 type plannerBudgetLease struct {
 	E2HTTPLeaseRunner
 	remaining uint64
