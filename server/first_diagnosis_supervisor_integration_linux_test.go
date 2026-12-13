@@ -2462,6 +2462,52 @@ func firstDiagnosisUntrustedClosure(t *testing.T, ctx context.Context, superviso
 	// 같은 결과가 두 번 저장되면 마감하지 않는다.
 	setRuntime(append(append([]e2runner.TrustedResult{}, saved...), saved...), untrusted)
 	expect("duplicate-result", false, diagnosis.IntentOutcomes{}, reasonClosureResultMismatch)
+	// D-101(#1359): 다른 intent가 보내지 않았다는 영수증을 확인하지 못해도 그 intent만 결과 불명이고, 실제 호출 결과는 마감 대조에
+	// 그대로 읽혀 부분 완료로 닫힌다. 바꾸기 전에는 회차 결과 기록 전체가 꺼져 closure_results_unavailable로 실패했다(12/13 비교표
+	// Juice Shop 1회차).
+	setRuntime(saved, nil)
+	setIntent(oldState, oldReason)
+	baseReady, base, baseErr := supervisor.generalCompletion(ctx, runtime.server, task)
+	if baseErr != nil || !baseReady {
+		t.Fatal("미송신 fixture 앞 기준 마감 실패", baseErr)
+	}
+	notSentIntent, addErr := task.Store.AddIntent(map[string]any{"summary": "Owned unverified not-sent fixture"}, 1, nil, "system")
+	if addErr != nil {
+		t.Fatal("미송신 fixture intent 생성 실패")
+	}
+	owned.mu.Lock()
+	lease := owned.lease
+	owned.mu.Unlock()
+	if lease == nil || lease.Runner == nil || lease.Execution == nil {
+		t.Fatalf("미송신 fixture lease 없음 lease=%v", lease != nil)
+	}
+	// 이 시점엔 실행이 이미 새 intent를 받지 않아(admission closed) 실제 미송신 기록은 못 남긴다. 모양은 맞지만 E② 감사 ACK에 없는
+	// 영수증(확인 실패 producer_ack)을 실제 runtime 관찰 경로에 넣는다.
+	view := lease.Execution.SnapshotForIntent(notSentIntent)
+	view.AuditComplete = true
+	receipt := e2proxy.Receipt{Version: e2proxy.Version, Scope: view.Scope, IntentID: notSentIntent, CommandRef: "command_d101_unverified", PolicyRevision: view.PolicyRevision, NotSent: true, AuditComplete: true, At: time.Now()}
+	notSent := e2runner.Result{Trusted: e2runner.TrustedResult{Version: e2proxy.Version, Execution: view, AdmissionNotSent: &receipt, Final: true, ProcessDrained: true, ProxyDrained: true, Classification: "not_sent"}}
+	if !e2runner.AdmissionNotSent(notSent) || view.IntentID != notSentIntent || view.Scope.TaskRef != task.ID {
+		t.Fatal("미송신 fixture 모양이 영수증 검사 앞에서 걸림")
+	}
+	observeErr := rt.observeResult(ctx, owned, lease, notSentIntent, notSent)
+	// 엔진은 그 intent를 결과 불명으로 막는다(engine.go: e2_http_result_unknown).
+	if _, err := installer.ExecContext(ctx, "UPDATE exploration_nodes SET state='blocked', blocked_reason='e2_http_result_unknown' WHERE exploration_id=$1 AND id=$2", task.ExpID, notSentIntent); err != nil {
+		t.Fatal("미송신 fixture intent 상태 설정 실패", err)
+	}
+	// 바꾸기 전에는 여기서 closure_results_unavailable로 마감하지 못했다.
+	want := base.IntentOutcomes
+	want.Unknown++
+	expect("unverified-not-sent-other-intent", true, want, "")
+	owned.mu.Lock()
+	failed, kept := owned.resultsFailed, len(owned.results)
+	owned.mu.Unlock()
+	if observeErr != agent.ErrE2HTTPResultUntrusted || failed || kept != len(saved) || !rt.UntrustedIntents(task.ID)[notSentIntent] {
+		t.Fatalf("미송신 확인 실패가 그 intent만의 결과 불명이 아님 err=%v failed=%v results=%d/%d", observeErr, failed, kept, len(saved))
+	}
+	if _, err := installer.ExecContext(ctx, "DELETE FROM exploration_nodes WHERE exploration_id=$1 AND id=$2", task.ExpID, notSentIntent); err != nil {
+		t.Fatal("미송신 fixture intent 정리 실패")
+	}
 	// 결과 기록 자체가 실패했으면(nil) 대조 실패 표시로 덮지 않는다.
 	setRuntime(nil, untrusted)
 	owned.mu.Lock()
