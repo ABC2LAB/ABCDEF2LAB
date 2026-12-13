@@ -1108,8 +1108,8 @@ func (s *FirstDiagnosisSupervisor) generalCompletion(ctx context.Context, server
 			limited[result.Call.IntentID][reason] = true
 		}
 	}
-	// 결과 불명 송신을 E②가 기록한 intent와 신뢰 결과 대조가 깨진 intent다. 그 intent는 결과 불명으로 끝나야 하고
-	// (다시 보내지 않음, C01·C09), 결과 불명 intent는 모두 여기 있어야 한다.
+	// 결과 불명 송신을 E②가 기록한 intent와 신뢰 결과 대조가 깨진 intent(미송신 영수증을 확인하지 못한 intent 포함, D-101)다.
+	// 그 intent는 결과 불명으로 끝나야 하고(다시 보내지 않음, C01·C09), 결과 불명 intent는 모두 여기 있어야 한다.
 	unknownIntents := make(map[int64]bool)
 	for id := range untrusted {
 		intent, err := task.Store.GetNode(id)

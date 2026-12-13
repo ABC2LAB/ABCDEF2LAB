@@ -3,17 +3,27 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
+	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 )
 
 func TestE2HTTPRuntimeAdmissionNotSentMatchesActualAudit(t *testing.T) {
+	// 그 intent만 결과 불명으로 남는 경우 서버 로그에 남는 거짓 조건(D-101, #1359).
+	wantCheck := map[string]string{"duplicate": notSentCheckSeen, "forged-command": notSentCheckProducer, "wrong-intent": notSentCheckReceipt}
 	for _, mode := range []string{"valid", "duplicate", "forged-command", "wrong-intent", "observer-error"} {
 		t.Run(mode, func(t *testing.T) {
+			var serverLog bytes.Buffer
+			log.SetOutput(&serverLog)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
 			cfg, _, _ := e2HostPolicyFixture(t)
 			opts, err := LoadE2HTTPRuntimeOptions(t.Context(), E2HTTPFileOptions{PolicyFile: cfg.PolicyFile, Authority: &e2HTTPPolicyAuthorityFixture{ctx: t.Context()}, Supervisor: &e2HTTPSupervisorFixture{}})
 			if err != nil {
@@ -73,8 +83,16 @@ func TestE2HTTPRuntimeAdmissionNotSentMatchesActualAudit(t *testing.T) {
 			if mode == "valid" && (observed != 1 || r.task.resultsFailed) {
 				t.Fatal("유효 미전송이 실행 기록 실패로 표시됨")
 			}
-			if mode != "valid" && !r.task.resultsFailed {
-				t.Fatal("위조·중복·관찰 실패가 마감 실패로 보존되지 않음")
+			// 관찰(기록) 실패는 회차 결과 기록 실패로 남는다. 위조·중복·다른 intent 영수증은 그 intent만 결과 불명이다(D-101, #1359).
+			switch {
+			case mode == "observer-error" && !r.task.resultsFailed:
+				t.Fatal("관찰 실패가 마감 실패로 보존되지 않음")
+			case mode != "valid" && mode != "observer-error" && (err != agent.ErrE2HTTPResultUntrusted || r.task.resultsFailed || !r.UntrustedIntents(task.ID)[1]):
+				t.Fatal("위조·중복 미전송이 그 intent만의 결과 불명이 아님", mode, err)
+			case wantCheck[mode] != "" && !strings.Contains(serverLog.String(), "조건="+wantCheck[mode]+")"):
+				t.Fatalf("거짓 조건 로그 없음(%s): %q", wantCheck[mode], serverLog.String())
+			case (mode == "valid" || mode == "observer-error") && strings.Contains(serverLog.String(), "미송신 영수증 확인 실패"):
+				t.Fatalf("확인된 미송신에 확인 실패 로그: %q", serverLog.String())
 			}
 		})
 	}
