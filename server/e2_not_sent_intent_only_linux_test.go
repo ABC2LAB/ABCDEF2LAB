@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 )
 
@@ -70,12 +71,60 @@ func TestE2RemoteUnverifiedNotSentKeepsOtherIntentResults(t *testing.T) {
 	if !strings.Contains(logged, "의도 #18 미송신 영수증 확인 실패(사유=result_not_sent_unverified, 조건=producer_ack)") || strings.Contains(logged, "이후 결과 조회 불가") {
 		t.Fatalf("서버 로그: %q", logged)
 	}
-	// 그 뒤 intent 17의 다음 결과도 그대로 저장된다.
-	next, err := run.RunForIntent(t.Context(), 17, "printf next")
+	// 같은 task에서 미송신 확인 실패 뒤 C09(같은 호출 내용 불일치)가 와도 그 intent만 결과 불명이고 회차 결과 기록은 켜지지 않는다.
+	// 미송신 갈래가 대조 실패 맵을 하나만 만들면 여기서 패닉이 난다(C09 갈래는 untrusted가 nil일 때만 두 맵을 만든다).
+	// 원격 fixture는 lease 하나에 실제 명령을 셋까지만 받으므로, 다음 명령 하나로 이 경우를 본다.
+	mismatch, err := run.RunForIntent(t.Context(), 17, "printf mismatch")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.observeResult(t.Context(), r.task, lease, 17, next); err != nil || len(r.Results(task.ID)) != 2 {
-		t.Fatal("결과 불명 intent 뒤 다른 intent 결과가 저장되지 않음", err)
+	mismatch.Trusted.Call = e2proxy.CloneCallResult(mismatch.Trusted.Call)
+	mismatch.Trusted.Call.Counts.Unknown++
+	if err := r.observeResult(t.Context(), r.task, lease, 17, mismatch); err != agent.ErrE2HTTPResultUntrusted || r.task.resultsFailed || len(r.Results(task.ID)) != 1 {
+		t.Fatal("미송신 확인 실패 뒤 C09가 그 intent만의 결과 불명이 아님", err)
+	}
+	if untrusted := r.UntrustedIntents(task.ID); len(untrusted) != 2 || !untrusted[17] || !untrusted[18] {
+		t.Fatalf("결과 불명 intent 표시 %v", untrusted)
+	}
+}
+
+// 다른 intent의 미송신 영수증(모양은 맞음)은 범위 검사(scope)에서 그 intent만 결과 불명으로 거절된다. 원격 영수증은 한 번만
+// 꺼내지므로(takeAdmissionNotSent) 범위가 다르면 꺼내지 않아야, 영수증 주인 intent가 그 영수증을 그대로 확인받는다(#1360 변이 N13).
+func TestE2RemoteNotSentOtherIntentReceiptRejectedByScope(t *testing.T) {
+	f := startE2RemoteFixture(t)
+	run := f.acquire(t)
+	if err := run.RegisterIntent(t.Context(), 18); err != nil {
+		t.Fatal(err)
+	}
+	r, task := e2HTTPRuntimeFixture(t, nil)
+	task.ID = "11"
+	task.ExpID = 23
+	task.Store = (&db.DB{}).Exploration(23)
+	if r.AdmitTask(t.Context(), task) != nil {
+		t.Fatal("owned admission failed")
+	}
+	var serverLog bytes.Buffer
+	log.SetOutput(&serverLog)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	lease := &E2HTTPRunOptions{Runner: run}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	notSent, _ := run.RunForIntent(cancelled, 18, "printf must-not-start")
+	if !e2runner.AdmissionNotSent(notSent) || notSent.Trusted.Execution.IntentID != 18 {
+		t.Fatal("intent 18 미송신 영수증이 아님")
+	}
+	// intent 17이 intent 18의 영수증을 내민다.
+	if err := r.observeResult(t.Context(), r.task, lease, 17, notSent); err != agent.ErrE2HTTPResultUntrusted {
+		t.Fatalf("다른 intent의 영수증이 받아짐: %v", err)
+	}
+	if !strings.Contains(serverLog.String(), "의도 #17 미송신 영수증 확인 실패(사유=result_not_sent_unverified, 조건=scope)") {
+		t.Fatalf("서버 로그: %q", serverLog.String())
+	}
+	// 영수증 주인 intent 18은 그 영수증을 그대로 확인받는다(앞 거절이 원격 영수증을 꺼내 쓰지 않았다).
+	if err := r.observeResult(t.Context(), r.task, lease, 18, notSent); err != nil {
+		t.Fatal("범위 거절이 원격 영수증을 꺼내 써 버림", err)
+	}
+	if untrusted := r.UntrustedIntents(task.ID); len(untrusted) != 1 || !untrusted[17] || r.task.resultsFailed {
+		t.Fatalf("결과 불명 intent 표시 %v resultsFailed=%v", untrusted, r.task.resultsFailed)
 	}
 }
