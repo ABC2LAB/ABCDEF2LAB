@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2runner"
 )
@@ -55,8 +56,12 @@ func TestE2RemoteAdmissionNotSentMatchesProducerAck(t *testing.T) {
 			if len(r.Results(task.ID)) != 0 || len(f.backend.acquired.Execution.Calls()) != 0 {
 				t.Fatal("원격 미전송이 닫힌 호출 계수로 섞임")
 			}
-			if mode == "actual" && r.task.resultsFailed {
+			if mode == "actual" && (r.task.resultsFailed || len(r.UntrustedIntents(task.ID)) != 0) {
 				t.Fatal("원격 감사된 미전송을 결과 불명/기록 실패로 처리")
+			}
+			// 확인하지 못한 영수증은 그 intent만 결과 불명이다(D-101, #1359).
+			if mode != "actual" && (err != agent.ErrE2HTTPResultUntrusted || r.task.resultsFailed || !r.UntrustedIntents(task.ID)[17]) {
+				t.Fatal("확인 못 한 원격 미전송이 그 intent만의 결과 불명이 아님", mode, err)
 			}
 		})
 	}

@@ -495,8 +495,8 @@ type e2HTTPRuntimeTask struct {
 	control       *agent.E2HTTPControl
 	results       []e2runner.TrustedResult
 	resultsFailed bool
-	// untrusted는 최종 신뢰 결과가 같은 호출의 E② 실행 기록과 내용이 달랐던 intent다(C09). 그 호출의 결과는
-	// 저장하지 않고, intent는 결과 불명으로 끝나야 마감된다. mu로 보호한다.
+	// untrusted는 최종 신뢰 결과가 같은 호출의 E② 실행 기록과 내용이 달랐던 intent(C09)와, 미송신 영수증을 확인하지
+	// 못한 intent(D-101)다. 그 결과는 저장하지 않고, intent는 결과 불명으로 끝나야 마감된다. mu로 보호한다.
 	untrusted map[int64]bool
 	// untrustedCalls는 대조 실패로 표시한 호출이다. 같은 호출을 다시 관찰하면 중복 기록 실패로 본다. mu로 보호한다.
 	untrustedCalls map[string]bool
@@ -1447,31 +1447,33 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 	result.ToolOutput = ""
 	trusted := result.Trusted
 	if trusted.AdmissionNotSent != nil {
-		valid := lease != nil && lease.Runner != nil && e2runner.AdmissionNotSent(result) &&
-			trusted.Execution.Scope.TaskRef == t.id && trusted.Execution.IntentID == intentID
-		if valid {
-			if lease.Execution != nil {
-				valid = lease.Execution.HasAdmissionNotSent(*trusted.AdmissionNotSent)
-			} else if remote, ok := lease.Runner.(interface{ takeAdmissionNotSent(e2proxy.Receipt) bool }); ok {
-				valid = remote.takeAdmissionNotSent(*trusted.AdmissionNotSent)
-			} else {
-				valid = false
-			}
-			view := lease.Runner.SnapshotForIntent(intentID)
-			valid = valid && view.Scope == trusted.Execution.Scope && view.PolicyRevision == trusted.Execution.PolicyRevision && view.HeaderMode == trusted.Execution.HeaderMode
-		}
+		check := e2HTTPNotSentCheck(t, lease, intentID, result)
 		t.mu.Lock()
 		if t.notSentCommands == nil {
 			t.notSentCommands = make(map[string]bool)
 		}
 		reason := ""
 		switch {
-		case !valid:
+		case check != "":
 			reason = reasonResultNotSentUnverified
 		case t.notSentCommands[trusted.AdmissionNotSent.CommandRef]:
-			reason = reasonResultNotSentDuplicate
+			reason, check = reasonResultNotSentDuplicate, notSentCheckSeen
 		case len(t.notSentCommands) >= r.options.MaxToolCalls:
 			reason = reasonResultNotSentLimit
+		}
+		if reason == reasonResultNotSentUnverified || reason == reasonResultNotSentDuplicate {
+			// 보내지 않았다는 영수증 하나를 확인하지 못한 것은 그 intent 하나의 결과 불명이다(D-101, #1359). 회차 결과 기록 전체를
+			// 끄면 다른 intent의 결과까지 마감에서 못 읽어 회차가 closure_results_unavailable로 끝났다(12/12 gemma4 VAmPI·12/13 비교표
+			// Juice Shop 1회차: Worker 시한 직후 미송신 하나). 영수증에는 호출이 없고, 그 intent가 실제로 보낸 호출은 E② 실행 기록이
+			// 정본이라 마감이 그대로 대조한다(C09 대조 실패와 같은 길: 그 intent는 결과 불명으로 끝나야 마감된다).
+			if t.untrusted == nil {
+				t.untrusted = make(map[int64]bool)
+				t.untrustedCalls = make(map[string]bool)
+			}
+			t.untrusted[intentID] = true
+			t.mu.Unlock()
+			r.notSentRejected(ctx, t, intentID, reason, check)
+			return agent.ErrE2HTTPResultUntrusted
 		}
 		if reason != "" {
 			first := !t.resultsFailed
@@ -1577,10 +1579,11 @@ func (r *E2HTTPRuntime) observeResult(ctx context.Context, t *e2HTTPRuntimeTask,
 	return intentErr
 }
 
-// 회차 결과 기록 실패를 켠 분기(진단 로그 result_record_failed 사유, 어휘에 있어야 한다).
+// 결과 기록 실패 분기(진단 로그 result_record_failed 사유, 어휘에 있어야 한다). 미송신 확인 실패·중복 둘은 그 intent만 결과 불명이고
+// (notSentRejected), 나머지는 회차 결과 기록 실패를 켠다(resultsFailedBy).
 const (
-	reasonResultNotSentUnverified = "result_not_sent_unverified" // 미송신 영수증이 E② 감사 ACK·실행 범위와 맞지 않음
-	reasonResultNotSentDuplicate  = "result_not_sent_duplicate"  // 같은 미송신 명령을 두 번 관찰
+	reasonResultNotSentUnverified = "result_not_sent_unverified" // 미송신 영수증이 E② 감사 ACK·실행 범위와 맞지 않음(그 intent만)
+	reasonResultNotSentDuplicate  = "result_not_sent_duplicate"  // 같은 미송신 명령을 두 번 관찰(그 intent만)
 	reasonResultNotSentLimit      = "result_not_sent_limit"      // 미송신 명령 수가 도구 호출 상한에 닿음
 	reasonResultObserverFailed    = "result_observer_failed"     // 결과 기록 콜백 실패
 	reasonResultLeaseMissing      = "result_lease_missing"       // 실행 자원 없이 결과가 옴
@@ -1603,12 +1606,60 @@ func markResultsFailed(t *e2HTTPRuntimeTask) bool {
 // resultsFailedBy는 결과 기록 실패를 켠 분기를 남긴다. 호출 전 mu 안에서 실패 표시를 세워야 한다. 켜지면 Results()가 nil이라 마감(closure_results_
 // unavailable)과 Planner의 method_gaps(sent_requests_unreadable)가 이유 없이 빠진다(2026-12-12 gemma4 VAmPI 회차: Worker 시한
 // 뒤 미송신 직후 켜졌는데 분기를 기록이 말하지 못했다). 처음 켜질 때만 서버 로그에 남기고, 진단 로그에는 매번 남긴다. 값·원문은 싣지 않는다.
+// 그 미송신 확인 실패는 D-101부터 여기로 오지 않고 그 intent만 결과 불명이다(notSentRejected).
 func (r *E2HTTPRuntime) resultsFailedBy(ctx context.Context, t *e2HTTPRuntimeTask, intentID int64, callRef, reason string, first bool) {
 	if first {
 		log.Printf("[E2] task %s 의도 #%d 실행 결과 기록 실패, 이후 결과 조회 불가(사유=%s)", t.id, intentID, reason)
 	}
 	_ = diagnosticlog.Emit(r.logContext(ctx), diagnosticlog.Event{Component: "server", Event: "result_record_failed", Stage: "result_storage",
 		Status: "failed", ReasonCode: reason, IntentID: intentID, CallRef: callRef})
+}
+
+// 미송신 영수증 확인에서 처음 거짓이 된 조건 이름이다(서버 로그용, 값 없음). 12/12·12/13 회차는 사유 하나만 남아 어느 조건인지
+// 가를 수 없었다(#1359).
+const (
+	notSentCheckLease    = "lease_missing"  // 실행 자원(lease·Runner)이 없음
+	notSentCheckReceipt  = "receipt_shape"  // e2runner.AdmissionNotSent 모양이 아님
+	notSentCheckScope    = "scope"          // 영수증 실행 보기의 task·intent가 이 intent와 다름
+	notSentCheckProducer = "producer_ack"   // E② 쪽 감사 ACK(로컬 HasAdmissionNotSent, 원격 takeAdmissionNotSent)와 맞지 않음
+	notSentCheckView     = "execution_view" // 지금 실행 보기의 범위·정책 판·헤더 방식이 영수증과 다름
+	notSentCheckSeen     = "command_seen"   // 같은 미송신 명령을 이미 받음(중복)
+)
+
+// e2HTTPNotSentCheck는 미송신 영수증 확인에서 처음 거짓이 된 조건이다. 모두 참이면 빈 값이다. 확인 순서와 부르는 곳은 바꾸기 전과
+// 같다: 원격 영수증은 한 번만 쓰이므로(takeAdmissionNotSent) 앞 조건이 참일 때만 꺼내고, 실행 보기도 그때 조회한다.
+func e2HTTPNotSentCheck(t *e2HTTPRuntimeTask, lease *E2HTTPRunOptions, intentID int64, result e2runner.Result) string {
+	trusted := result.Trusted
+	switch {
+	case lease == nil || lease.Runner == nil:
+		return notSentCheckLease
+	case !e2runner.AdmissionNotSent(result):
+		return notSentCheckReceipt
+	case trusted.Execution.Scope.TaskRef != t.id || trusted.Execution.IntentID != intentID:
+		return notSentCheckScope
+	}
+	acked := false
+	if lease.Execution != nil {
+		acked = lease.Execution.HasAdmissionNotSent(*trusted.AdmissionNotSent)
+	} else if remote, ok := lease.Runner.(interface{ takeAdmissionNotSent(e2proxy.Receipt) bool }); ok {
+		acked = remote.takeAdmissionNotSent(*trusted.AdmissionNotSent)
+	}
+	view := lease.Runner.SnapshotForIntent(intentID)
+	switch {
+	case !acked:
+		return notSentCheckProducer
+	case view.Scope != trusted.Execution.Scope || view.PolicyRevision != trusted.Execution.PolicyRevision || view.HeaderMode != trusted.Execution.HeaderMode:
+		return notSentCheckView
+	}
+	return ""
+}
+
+// notSentRejected는 확인하지 못한 미송신 영수증을 그 intent 하나의 결과 불명으로 남긴다. 회차 결과 기록은 켜 두지 않는다(Results()가
+// 계속 읽힌다). 진단 로그는 지금처럼 result_record_failed 사유로, 서버 로그는 매번 거짓이 된 조건 이름과 함께 남긴다. 값·원문은 싣지 않는다.
+func (r *E2HTTPRuntime) notSentRejected(ctx context.Context, t *e2HTTPRuntimeTask, intentID int64, reason, check string) {
+	log.Printf("[E2] task %s 의도 #%d 미송신 영수증 확인 실패(사유=%s, 조건=%s), 그 의도만 결과 불명", t.id, intentID, reason, check)
+	_ = diagnosticlog.Emit(r.logContext(ctx), diagnosticlog.Event{Component: "server", Event: "result_record_failed", Stage: "result_storage",
+		Status: "failed", ReasonCode: reason, IntentID: intentID})
 }
 
 // ProgramCalls는 서버가 연 E② 호출(인증 준비 등)의 CallRef 사본이다. Worker Bash 결과가 없는 호출이다. 다른 task면 nil이다.
@@ -1633,7 +1684,8 @@ func (r *E2HTTPRuntime) ProgramCalls(taskID string) map[string]bool {
 	return t.lease.programCalls.snapshot()
 }
 
-// UntrustedIntents는 최종 신뢰 결과가 E② 실행 기록과 맞지 않았던 intent의 사본이다(C09). 다른 task면 nil이다.
+// UntrustedIntents는 최종 신뢰 결과가 E② 실행 기록과 맞지 않았던 intent(C09)와 미송신 영수증을 확인하지 못한 intent(D-101)의
+// 사본이다. 다른 task면 nil이다.
 func (r *E2HTTPRuntime) UntrustedIntents(taskID string) map[int64]bool {
 	if r == nil {
 		return nil
