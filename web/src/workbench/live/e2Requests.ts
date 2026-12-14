@@ -24,15 +24,19 @@ const ATTEMPT_ID = /^[0-9a-f]{32}$/;
 export const validCallRef = (v: unknown): v is string => typeof v === "string" && CALL_REF.test(v);
 export const validAttemptId = (v: unknown): v is string => typeof v === "string" && ATTEMPT_ID.test(v);
 
-/** 요청 줄의 종류(누가 보낸 요청인가). 모르는 종류는 코드 그대로 보인다 */
+/**
+ * 요청 줄의 종류(무슨 요청인가). 모르는 종류는 코드 그대로 보인다. 쉬운 말로(사용자 12/15 — '확정 단계', '프로그램 다시 로그인'
+ * 같은 말 대신): 진단 요청은 탐색 기록의 흐름 줄과 같은 이름, 확정 단계는 화면에서 쓰는 '재현 검증'
+ */
 export const REQUEST_KIND_TEXT: Readonly<Record<string, string>> = {
-  request: "모델 진단 요청",
-  auth_prep: "프로그램 로그인",
-  refresh_session: "프로그램 다시 로그인",
-  confirmation: "확정 단계",
-  unclassified: "분류 안 된 프로그램 요청",
-  // 모델 로그인 시도 기록 계약(#963, 11/26 열림): 로그인 대조 요청은 프로그램 요청으로 따로 보인다
-  login_contrast: "프로그램 대조 요청",
+  request: "진단 요청",
+  auth_prep: "로그인",
+  // 세션이 끊긴 계정을 다시 로그인시킨 요청(사용자 12/15 '재로그인' — '세션 만료 후 로그인'은 길어서)
+  refresh_session: "재로그인",
+  confirmation: "재현 검증",
+  unclassified: "기타 요청",
+  // 모델 로그인 시도 기록 계약(#963, 11/26 열림): 로그인 대조 요청은 따로 보인다
+  login_contrast: "대조 요청",
 };
 export const requestKindText = (kind: string) => REQUEST_KIND_TEXT[kind] ?? kind;
 

@@ -1112,7 +1112,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(전송 통제 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1133,11 +1133,12 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
-    expect(within(box).getByText("응답 받음")).toBeInTheDocument();
-    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와
-    // 사유 코드는 두지 않는다. 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
+    // 보내고 응답을 받은 요청은 '사유 응답 받음' 줄이 없다 — 응답 줄의 코드가 그 결과(사용자 12/15)
+    expect(within(box).queryByText("응답 받음")).toBeNull();
+    // 전송 결과 칸은 전송 통제 / 응답 두 줄뿐('결정' → '전송 통제', 사용자 12/15): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류,
+    // 기록 번호와 사유 코드는 두지 않는다(사용자 12/14). 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
     const result = within(box).getByRole("heading", { name: "전송 결과" }).parentElement as HTMLElement;
-    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["결정", "사유", "응답"]);
+    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["전송 통제", "응답"]);
     for (const gone of [
       "보냄",
       "받은 응답",
@@ -1223,7 +1224,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(aside).queryByText("거부")).toBeNull();
     fireEvent.click(later);
     expect(await within(aside).findByText("거부")).toBeInTheDocument();
+    // 막은 요청은 사유를 그대로 보인다
     expect(within(aside).getByText(/정책 밖/)).toBeInTheDocument();
+    expect(within(aside).getByText("사유")).toBeInTheDocument();
     expect(within(aside).queryByText("허용")).toBeNull();
   });
 
@@ -1302,7 +1305,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(screen.queryByRole("radiogroup", { name: "기록 보기" })).toBeNull();
     expect(screen.queryByText(/진단 요청 전체/)).toBeNull();
     // 저널을 끝까지 이어 읽는다(더 보기 없음)
-    await within(log).findByText("프로그램 로그인");
+    await within(log).findByText("로그인");
     expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
     expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
     // 한 목록에 최근 것이 위: 5번(흐름 기록 줄 — 저널의 같은 시도는 겹쳐 싣지 않음) → 4 → 3 → 2 → 1 → 탐색 방문
@@ -1318,7 +1321,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     ]);
     expect(within(log).getAllByText("/api/items/500")).toHaveLength(1);
     // 진단 요청 줄: 기록 칸은 요청 종류. 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로(#963 계약)
-    expect(within(log).getByText("프로그램 대조 요청")).toBeInTheDocument();
+    expect(within(log).getByText("대조 요청")).toBeInTheDocument();
+    // 종류 이름은 쉬운 말(사용자 12/15) — '프로그램 …', '확정 단계', '모델 진단 요청'은 없다
+    expect(log).not.toHaveTextContent(/프로그램|확정 단계|모델 진단 요청/);
     expect(within(log).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
       "title",
       "경로가 너무 길어 원문을 남기지 않았어요",
@@ -1417,16 +1422,19 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(screen.queryByText("탐색 기록을 읽지 못했습니다.")).toBeNull();
   });
 
+  // 130줄을 두 번 그려 여러 시험이 같이 돌아 바쁠 때 5초를 넘긴 적이 있다(12/15) — 시간 상한을 넉넉히 두고, 기다리는 동안
+  // 줄 수는 역할 검색(줄마다 접근성 이름을 셈) 대신 버튼 수로 센다
   it("탐색 기록: 오래된 줄은 '이전 기록 더 보기'로 서버에서 이어 읽는다(몇 줄 중 몇 줄인지 보인다)", async () => {
     serveFixed({ entries: ledgerEntries(Array.from({ length: 130 }, (_, i) => visitN(i + 1))) });
     const { log } = await mount([]);
-    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(100));
+    const rows = () => log.querySelectorAll("button");
+    await waitFor(() => expect(rows()).toHaveLength(100), { timeout: 5000 });
     expect(screen.getByText("탐색 기록 100 / 전체 130줄")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "이전 기록 더 보기" }));
-    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(130));
-    expect(within(log).getAllByRole("button").at(-1)).toHaveTextContent("/p1");
+    await waitFor(() => expect(rows()).toHaveLength(130), { timeout: 5000 });
+    expect(rows()[129]).toHaveTextContent("/p1");
     expect(screen.queryByRole("button", { name: "이전 기록 더 보기" })).toBeNull();
-  });
+  }, 20000);
 
   it("탐색 기록: 원장 전 점검(부분 이력) · 빈 순번(불완전 이력)은 서버에 없는 줄이라고 따로 알린다", async () => {
     serveFixed({ entries: ledgerEntries([visitN(1)], { stage: null }), state: "partial", reason: "legacy_run" });
