@@ -327,6 +327,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
     // '아직 판정하지 않음'은 결과 칸 '판정 전'과 같은 말이라 근거 칸에 다시 쓰지 않는다
     expect(within(table).queryByText("아직 판정하지 않음")).toBeNull();
+    // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
+    expect(within(table).getByText("판정")).toBeInTheDocument();
+    expect(within(table).queryByText("원래 판정")).toBeNull();
     expect(screen.getByText("추가 발견 0건")).toBeInTheDocument();
   });
 

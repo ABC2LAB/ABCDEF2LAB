@@ -167,7 +167,7 @@ export function ProgramSection({
           <span>취약점</span>
           <span>처리 상태</span>
           <span>까닭</span>
-          <span>원래 판정</span>
+          <span>판정</span>
         </div>
         {!hasRemediation ? (
           // 읽는 중은 '—', 읽지 못했으면 까닭을 말한다(#1107 경준 리뷰). 대상 여부는 조치 자료를 읽은 뒤에만 정한다

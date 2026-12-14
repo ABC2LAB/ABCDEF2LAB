@@ -430,6 +430,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
     expect(within(table).getByRole("button")).toHaveTextContent("E③ 확정");
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
+    // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
+    expect(within(table).getByText("판정")).toBeInTheDocument();
+    expect(within(table).queryByText("원래 판정")).toBeNull();
   });
 
   it("제품 확정 행이 조치 자료에 없으면 product-verdict 줄을 두지 않는다", async () => {

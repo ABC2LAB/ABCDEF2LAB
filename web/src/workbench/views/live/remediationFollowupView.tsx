@@ -521,7 +521,7 @@ export function useReportFollowup(
                 <span>취약점</span>
                 <span>이행점검 결과</span>
                 <span>판정 근거</span>
-                <span>원래 판정</span>
+                <span>판정</span>
               </div>
               {rows.length ? (
                 <ul className={s["fu-rows"]}>
