@@ -1096,7 +1096,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)만 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 '저장 안 함'이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1118,8 +1118,8 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
     expect(within(box).getByText("응답 받음")).toBeInTheDocument();
-    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호,
-    // 헤더/본문 '저장 안 함' 칸과 사유 코드는 두지 않는다
+    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와
+    // 사유 코드는 두지 않는다. 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
     const result = within(box).getByRole("heading", { name: "전송 결과" }).parentElement as HTMLElement;
     expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["결정", "사유", "응답"]);
     for (const gone of [
@@ -1133,8 +1133,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       "/api/products/{id}",
     ])
       expect(result).not.toHaveTextContent(gone);
-    expect(box).not.toHaveTextContent("저장 안 함");
-    expect(box).not.toHaveTextContent("not_stored");
+    expect(within(box).getAllByText(/헤더 \/ 본문 저장 안 함/)).toHaveLength(2);
+    expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
+    expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-1", A1]);
