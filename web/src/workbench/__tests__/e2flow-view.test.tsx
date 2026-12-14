@@ -52,19 +52,24 @@ it("실제 task·16사유·10누계·시도와 (이전 기록의) 가린 경로�
   vi.mocked(apiFetch).mockResolvedValue(
     e2Flow({ omitted_calls: 7, model_writes: { responded_2xx: 2, unverified: 1 } }),
   );
-  render(at());
+  const { container } = render(at());
   expect(await screen.findByText("a".repeat(32))).toBeInTheDocument();
   expect(screen.getByText("GET /orders/{id}")).toBeInTheDocument();
-  expect(screen.getByText(/이전 호출 7개 생략/)).toBeInTheDocument();
-  expect(screen.getByText(/E③ 확정 단계의 호출\/시도는 저장된 실행 기록에 포함됩니다/)).toBeInTheDocument();
-  expect(screen.getByText(/2xx 응답 2건 \/ 결과 확인 필요 1건/)).toBeInTheDocument();
+  expect(screen.getByText(/오래된 호출 7개는 목록에서 뺐습니다/)).toBeInTheDocument();
+  expect(screen.getByText(/데이터를 바꾸는 요청 2xx 응답 2건 \/ 결과 확인 필요 1건/)).toBeInTheDocument();
   expect(screen.queryByText(/예시 데이터/)).toBeNull();
-  // 오른쪽 패널(첫 시도): 이름 · 값 줄(사용자 12/14)
-  const panel = screen.getByRole("complementary", { name: "시도 상세" });
+  // 위 안내 상자 / 설명 문장 / 마지막 사건 번호는 뺐다(사용자 12/15 가독성)
+  expect(container.textContent).not.toMatch(/명령 원문|화면용 저널 누계|마지막 사건 번호|E③ 확정 단계/);
+  // 오른쪽 패널(맨 위 요청): 한 문장 → 보낸 과정(정책 검사 / 연결 / 요청 / 응답) → 기록, 기록 번호는 접어 둔다
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
   const kv = (k: string) => within(panel).getByText(k, { selector: "dt" }).nextElementSibling;
-  expect(kv("완전 수신")).toHaveTextContent(/^확인$/);
-  expect(kv("사유")).toHaveTextContent(/^응답 받음$/);
-  expect(kv("호출 상태")).toHaveTextContent("미완결(중간 상태) / 최종 집계가 아닙니다");
+  expect(within(panel).getByText("보냈고 대상이 응답했습니다.")).toBeInTheDocument();
+  expect(kv("정책 검사")).toHaveTextContent(/^통과$/);
+  expect(kv("응답")).toHaveTextContent(/^200끝까지 받음$/);
+  expect(kv("적용 규칙")).toHaveTextContent(/^read$/);
+  expect(within(panel).getByText("아직 끝나지 않은 호출이라 결과가 바뀔 수 있습니다.")).toBeInTheDocument();
+  expect(kv("호출 상태")).toHaveTextContent(/^진행 중$/);
+  expect(kv("호출 상태")?.closest("details")).not.toHaveAttribute("open");
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/42/e2-flow");
 });
 it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로를 가른다 — 원문이 없으면 까닭만", async () => {
@@ -90,8 +95,8 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
   ];
   vi.mocked(apiFetch).mockResolvedValue(f);
   const { container } = render(at());
-  // 시도마다 한 줄(사용자 12/14): 경로 칸에 원문, 원문이 없으면 까닭만
-  const list = await screen.findByRole("region", { name: "호출 / 시도" });
+  // 요청마다 한 줄(사용자 12/14): 경로 칸에 원문, 원문이 없으면 까닭만
+  const list = await screen.findByRole("region", { name: "요청 기록" });
   const row = (text: string) => within(list).getByText(text).closest("button") as HTMLElement;
   for (const p of ["/users/123", "/users/456", "/api/orders/789/items"]) expect(row(p)).toHaveTextContent(`GET${p}`);
   expect(row("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
@@ -99,27 +104,85 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
   expect(screen.queryByText(/\{protected\}/)).toBeNull();
   // 차단된 시도는 경로가 보여도 보낸 요청으로 분류하지 않는다
   expect(row("/api/orders/789/items").getAttribute("data-class")).toBe("deny");
-  expect(row("/api/orders/789/items")).toHaveTextContent("송신 전 차단");
-  // 오른쪽 패널은 처음엔 첫 시도, 줄을 누르면 그 시도의 자세한 내용
-  const panel = screen.getByRole("complementary", { name: "시도 상세" });
-  expect(within(panel).getByText("GET /users/123")).toBeInTheDocument();
+  // 판정과 사유는 '결과' 한 칸: 딱지 '막음' + 까닭(사용자 12/15)
+  expect(row("/api/orders/789/items")).toHaveTextContent("막음정책 밖(범위/메서드/위험 요청)");
+  expect(within(row("/users/123")).getByText("보냄")).toBeInTheDocument();
+  // 보내고 다 받은 줄은 까닭을 비운다(응답 칸 상태 코드로 충분)
+  expect(row("/users/123")).not.toHaveTextContent("응답 받음");
+  // 최근 것이 위(같은 시간이면 사건 번호가 큰 것이 위), 오른쪽 패널은 처음엔 맨 위 요청
+  expect([...list.querySelectorAll("button[data-class]")].map((b) => b.children[2]?.textContent)).toEqual([
+    "경로가 너무 김(원문 미기록)",
+    "경로 표시 안 함(보호 값 포함)",
+    "/api/orders/789/items",
+    "/users/456",
+    "/users/123",
+  ]);
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
+  expect(within(panel).getByText("GET 경로가 너무 김(원문 미기록)")).toBeInTheDocument();
   fireEvent.click(row("/api/orders/789/items"));
   expect(within(panel).getByText("GET /api/orders/789/items")).toBeInTheDocument();
+  expect(within(panel).getByText("보내기 전에 막았습니다. 대상에는 나가지 않았습니다.")).toBeInTheDocument();
   expect(within(panel).getByText("3".repeat(32))).toBeInTheDocument();
-  expect(within(panel).queryByText("GET /users/123")).toBeNull();
+  expect(within(panel).queryByText("GET 경로가 너무 김(원문 미기록)")).toBeNull();
   expect(row("/api/orders/789/items")).toHaveAttribute("aria-current", "true");
   expect(row("/users/123")).not.toHaveAttribute("aria-current");
-  expect(container.textContent).toMatch(/이전 회차\s*기록은 값을 가린 경로 틀\(\{id\}\)로 보일 수 있습니다/);
+  // 경로 틀 안내는 '요청 기록' 제목 옆 (?) 안으로
+  expect(container.textContent).toMatch(/이전 회차 기록은 경로의 값을 가린 틀\(\/users\/\{id\}\)로 보일 수 있습니다/);
 });
-it("호출 · 시도 목록은 칸 안에서 스크롤하고(.log), 시도 없는 호출도 한 줄로 남긴다", async () => {
+it("위 숫자 칸 넷은 서버 누계로 센다: 보낸 요청 = 전체 − 막음 − 결과 불명 / 실패, 맞지 않으면 '—'(사용자 12/15)", async () => {
+  const f = e2Flow();
+  f.counts = { ...f.counts, attempts: 10, allowed: 7, denied: 2, unsupported: 1, unknown: 1, transient: 1 };
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  const { container, unmount } = render(at());
+  await screen.findByText("a".repeat(32));
+  const cell = (id: string) => container.querySelector(`#${id}`)?.textContent;
+  expect([cell("efTotal"), cell("efSent"), cell("efBlocked"), cell("efUnsure")]).toEqual(["10", "5", "3", "2"]);
+  expect(screen.queryByText("수가 맞지 않음")).toBeNull();
+  unmount();
+  f.counts = { ...f.counts, attempts: 2 };
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  const again = render(at());
+  await screen.findByText("a".repeat(32));
+  expect(again.container.querySelector("#efSent")?.textContent).toBe("—");
+  expect(screen.getByText("수가 맞지 않음")).toBeInTheDocument();
+});
+it("결과로 거르기: 보냄 / 막음은 늘 두고 나머지는 있을 때만, 다시 누르면 전체(사용자 12/15)", async () => {
+  const f = e2Flow({ last_index: 4 });
+  f.calls[0].attempts = [
+    e2Attempt({ attempt_id: "1".repeat(32), index: 1, path_pattern: "/a" }),
+    e2Attempt({ attempt_id: "2".repeat(32), index: 2, path_pattern: "/b", reason: "unknown" }),
+    e2Attempt({ attempt_id: "3".repeat(32), index: 3, path_pattern: "/c" }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  render(at());
+  const list = await screen.findByRole("region", { name: "요청 기록" });
+  const fil = within(list).getByRole("group", { name: "결과로 거르기" });
+  expect(
+    within(fil)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["보냄", "막음", "결과 불명"]);
+  const paths = () => [...list.querySelectorAll("button[data-class]")].map((b) => b.children[2]?.textContent);
+  expect(paths()).toEqual(["/c", "/b", "/a"]);
+  fireEvent.click(within(fil).getByRole("button", { name: "결과 불명" }));
+  expect(paths()).toEqual(["/b"]);
+  // 오른쪽 패널도 거른 목록의 맨 위로
+  expect(within(screen.getByRole("complementary", { name: "요청 상세" })).getByText("GET /b")).toBeInTheDocument();
+  fireEvent.click(within(fil).getByRole("button", { name: "막음" }));
+  expect(within(list).getByText("막은 요청이 없습니다.")).toBeInTheDocument();
+  expect(within(fil).getByRole("button", { name: "막음" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(within(fil).getByRole("button", { name: "막음" }));
+  expect(paths()).toEqual(["/c", "/b", "/a"]);
+});
+it("요청 기록 목록은 칸 안에서 스크롤하고(.log), 요청 없이 끝난 호출도 한 줄로 남긴다", async () => {
   const f = e2Flow();
   f.calls = [...f.calls, { call_ref: "call-2", intent_id: 11, closed: true, closed_index: 2, attempts: [] }];
   vi.mocked(apiFetch).mockResolvedValue(f);
   render(at());
-  const list = await screen.findByRole("region", { name: "호출 / 시도" });
+  const list = await screen.findByRole("region", { name: "요청 기록" });
   const box = list.querySelector("button[data-class]")?.parentElement as HTMLElement;
   expect(box).toHaveClass(s.log);
-  expect(within(box).getByText("call-2").parentElement).toHaveTextContent("호출 call-2 / 의도 11 / 시도 없음");
+  expect(within(box).getByText("call-2").parentElement).toHaveTextContent("요청 없이 끝난 AI 호출 call-2");
 });
 it("more=true는 즉시 다음 index를 읽고 같은 시도를 교체한다", async () => {
   const first = e2Flow({ last_index: 10, more: true });
@@ -154,9 +217,9 @@ it("저널 검증 실패는 이미 보인 사건도 제거한다", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
-  expect(screen.getByRole("alert")).toHaveTextContent("감사 저널 검증 실패");
+  expect(screen.getByRole("alert")).toHaveTextContent("전송 기록 검증 실패");
   expect(screen.queryByText("a".repeat(32))).toBeNull();
-  expect(screen.queryByRole("heading", { name: "전송 통제 요약" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "전송 통제 요약" })).toBeNull();
 });
 it("task 변경은 사건·커서를 초기화하고 늦은 이전 task 응답을 버린다", async () => {
   let release: (value: unknown) => void = () => {
@@ -172,9 +235,9 @@ it("task 변경은 사건·커서를 초기화하고 늦은 이전 task 응답�
   render(at());
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   act(() => useUrl.setState({ job: { task_id: "43" } as never }));
-  await screen.findByText(/기록된 호출이 없습니다/);
+  await screen.findByText(/기록된 요청이 없습니다/);
   await act(async () => release(e2Flow()));
-  expect(screen.getByText(/기록된 호출이 없습니다/)).toBeInTheDocument();
+  expect(screen.getByText(/기록된 요청이 없습니다/)).toBeInTheDocument();
   expect(screen.queryByText("a".repeat(32))).toBeNull();
   expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/api/tasks/43/e2-flow");
 });
@@ -214,10 +277,11 @@ it("실제 allowed+complete intent는 응답 받음이나 송신 없음으로 �
   vi.mocked(apiFetch).mockResolvedValue(f);
   const { container } = render(at());
   await screen.findByText("a".repeat(32));
-  expect(screen.getByText(/송신 전 감사\(intent\)만 있습니다/)).toBeInTheDocument();
-  // 결정 · 사유 · 송신 줄은 두지 않는다(응답 받음 · 송신 없음으로 읽히지 않게)
-  const panel = screen.getByRole("complementary", { name: "시도 상세" });
-  for (const k of ["결정", "사유", "송신 시도(연결 포함)", "요청 쓰기"])
+  expect(screen.getByText("보내기 전 판정만 기록됐습니다. 보냈는지, 응답이 왔는지는 모릅니다.")).toBeInTheDocument();
+  expect(screen.getByText("보내기 전 판정만 있음")).toBeInTheDocument();
+  // 보낸 과정 줄은 두지 않는다(응답 받음 / 송신 없음으로 읽히지 않게)
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
+  for (const k of ["정책 검사", "연결", "요청", "응답", "까닭"])
     expect(within(panel).queryByText(k, { selector: "dt" })).toBeNull();
   expect(container.querySelector('[data-class="allow"]')).toBeNull();
   expect(screen.queryByText(/사유 응답 받음/)).toBeNull();
