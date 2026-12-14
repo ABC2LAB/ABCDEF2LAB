@@ -105,3 +105,12 @@ it("'사이트 주소' 이름 옆 [대상 등록]은 인증됨 딱지와 같은 
   expect(height(rule(".lblrow .btn"))).toBe(height(rule(".pill")));
   expect(rule(".lblrow")).toMatch(/min-height:\s*22px/);
 });
+
+it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 — 미인증 줄은 그대로 붙어 있다(사용자 12/15 '살짝 아래로')", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  const gap = (body: string) => Number(/(?:^|;)\s*gap:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const top = (body: string) => Number(/(?:^|;)\s*margin-top:\s*(-?\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const groupGap = gap(rule(".fgrp.fgrid .fsec-b"));
+  expect(groupGap + top(rule(".tgt.tgt-ok"))).toBe(8);
+  expect(groupGap + top(rule(".tgt"))).toBe(0);
+});

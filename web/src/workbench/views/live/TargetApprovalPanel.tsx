@@ -319,7 +319,8 @@ export function TargetApprovalPanel({
   // 오른쪽 안전 장치에 다시 나온다
   if (selected?.state === "approved") {
     return (
-      <div className={cx(s.tgt, s.field)} id="targetApproval">
+      // [승인 철회]는 주소 칸에 붙지 않게 살짝 띄운다(tgt-ok, 사용자 12/15)
+      <div className={cx(s.tgt, s.field, s["tgt-ok"])} id="targetApproval">
         <div className={s.hostline}>
           {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
           <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>

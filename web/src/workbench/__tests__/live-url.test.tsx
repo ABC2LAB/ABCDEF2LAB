@@ -4432,6 +4432,8 @@ it("주소 밑 인증 줄: [URL 인증] 없이 답이 오면 주소 바로 밑�
   expect(screen.getByLabelText(/^사이트 주소$/).parentElement).not.toContainElement(tag);
   expect(screen.queryByText("아직 인증되지 않은 대상입니다")).toBeNull();
   expect(screen.getByRole("button", { name: "승인 철회" })).toBeInTheDocument();
+  // [승인 철회] 줄은 주소 칸에서 살짝 띄운다(사용자 12/15)
+  expect(document.getElementById("targetApproval")).toHaveClass(s["tgt-ok"] as string);
   // 서버가 답하지 않으면(형 서버 꺼짐 / 503) 주소 밑 줄이 '인증 상태를 확인하지 못했습니다'와 [대상 승인 다시 조회]를
   // 같이 두고, 등록은 확인될 때까지 꺼짐
   cleanup();
