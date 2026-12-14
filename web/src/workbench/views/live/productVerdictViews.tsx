@@ -31,6 +31,9 @@ import { verdictReasonText } from "../../live/verdictReasons";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
 
+/** 보고서 칸 제목(사용자 12/15 시연 영상: '제품 확정 단계 판정'은 내부 말이라 '재현 검증 결과'로). 서버 응답 title 은 그대로 */
+export const REPORT_SECTION_TITLE = "재현 검증 결과";
+
 /** 판정 딱지 모양: 확정 = 기본, 의심 = sus, 판단 불가 = und, 정책상 허용 = neg(보고서 정상 대조와 같은 모양, 글은 '정책상 허용'). */
 const VALUE_CLASS: Record<OracleValue, string | undefined> = {
   confirmed: undefined,
@@ -223,25 +226,43 @@ const CHECK_NAME: Readonly<Record<keyof ProductVerdictShown["checks"], string>> 
   data: "데이터",
 };
 
+/** 확정 단계 계정 짝(정책 선언 동결본): 소유 계정(A)과 교차 조회 계정(B). 동결본을 못 읽었으면 둘 다 없다 */
+type Accounts = { owner: string | null; cross: string | null };
+
+/** 줄 제목: 'B 계정으로 A 계정의 book 조회'. 계정 이름이 없으면 '다른 계정으로'(사용자 12/15: 'book / 교차 계정 조회'가 안 읽힘) */
+function SubjectLine({ resource, accounts }: { resource: string; accounts: Accounts }) {
+  return (
+    <>
+      {accounts.cross ? `${accounts.cross} 계정으로 ` : "다른 계정으로 "}
+      {accounts.owner ? `${accounts.owner} 계정의 ` : null}
+      <b className={s.mono}>{resource}</b> 조회
+    </>
+  );
+}
+
+/** 관찰 시각 'MM/DD HH:MM'(시각만으로는 어느 날인지 몰라 날짜를 붙임, 사용자 12/15) */
+const shortAt = (iso: string) => dateTimeOf(iso).slice(5, 16).replace("-", "/");
+
 /**
- * 보고서 목록의 판정 한 줄(사용자 11/25 '글만 있어 지저분'): 취약점 목록처럼 상자 안 줄 — 왼쪽 판정 딱지, 가운데 자원 종류 ·
- * 판정 사유 칩(검사가 다 '예'면 ✓ 칩) · 연결된 취약점, 오른쪽 관찰 시각. 판정 상세(VerdictBody)는 그대로 다 보인다.
+ * 보고서 목록의 판정 한 줄(사용자 11/25 '글만 있어 지저분'): 취약점 목록처럼 상자 안 줄 — 왼쪽 판정 딱지, 가운데 어느 계정으로 무엇을
+ * 조회했는지 / 판정 사유(검사가 다 '예'면 ✓) / 연결된 취약점, 오른쪽 관찰 시각. 판정 상세(VerdictBody)는 그대로 다 보인다.
  */
-function ShownRow({ r }: { r: ProductVerdictShown }) {
+function ShownRow({ r, accounts }: { r: ProductVerdictShown; accounts: Accounts }) {
   const allYes = r.checks.policy === "yes" && r.checks.identity === "yes" && r.checks.data === "yes";
   const failed = (Object.keys(CHECK_NAME) as (keyof ProductVerdictShown["checks"])[]).filter(
     (k) => r.checks[k] !== "yes",
   );
   const n = r.candidateRefs.length;
-  // 확정도 finding 이 아니라 계약 §3 그대로 '검토 대상'. 연결이 없으면 '0건'이 확정이 없다는 말처럼 읽혀 따로 쓴다(사용자 11/25)
-  let link = "위 취약점 목록과 연결된 항목 없음";
+  // 확정도 finding 이 아니라 계약 §3 그대로 '검토 대상'. 연결이 없으면 줄을 두지 않는다('0건'은 확정이 없다는 말처럼 읽히고(11/25),
+  // '연결된 항목 없음' 문장은 고장처럼 읽힘 — 사용자 12/15 시연 영상)
+  let link: string | null = null;
   if (n) link = r.oracleValue === "confirmed" ? `확정 판정 / 검토 대상 취약점 ${n}건` : `연결된 취약점 ${n}건`;
   return (
     <li className={s["pv-row"]} data-verdict={r.verdictId}>
       <Value v={r.oracleValue} />
       <div className={s["pv-main"]}>
         <div className={s["pv-t"]}>
-          <b className={s.mono}>{r.resourceType}</b> / 교차 계정 조회
+          <SubjectLine resource={r.resourceType} accounts={accounts} />
         </div>
         {r.oracleReasonCodes.length || failed.length || r.productReasonCodes.length ? (
           <div className={s["pv-chips"]}>
@@ -265,7 +286,7 @@ function ShownRow({ r }: { r: ProductVerdictShown }) {
             ))}
           </div>
         ) : null}
-        <div className={s["pv-link"]}>{link}</div>
+        {link ? <div className={s["pv-link"]}>{link}</div> : null}
         {r.recordStatus === "policy_source_unavailable" ? (
           <div className={cx(s.note, s.warn)} role="note">
             <Icon name="alert" />
@@ -279,7 +300,7 @@ function ShownRow({ r }: { r: ProductVerdictShown }) {
         ) : null}
       </div>
       <time className={s["pv-at"]} dateTime={r.observedAt} title={`관찰 ${dateTimeOf(r.observedAt) || r.observedAt}`}>
-        {clockOf(r.observedAt) || r.observedAt}
+        {shortAt(r.observedAt) || r.observedAt}
       </time>
     </li>
   );
@@ -308,11 +329,11 @@ function HiddenRow({ id, seal }: { id: string | null; seal: EvidenceSeal | null 
   );
 }
 
-function Row({ r }: { r: ProductVerdictRow }) {
+function Row({ r, accounts }: { r: ProductVerdictRow; accounts: Accounts }) {
   return r.recordStatus === "record_integrity_failed" ? (
     <HiddenRow id={r.verdictId} seal={r.evidenceSeal} />
   ) : (
-    <ShownRow r={r} />
+    <ShownRow r={r} accounts={accounts} />
   );
 }
 
@@ -333,9 +354,9 @@ export function ProductVerdictReport({
   if (state === "hide") return null;
   const list = poll.data;
   return (
-    <section className={s.sec} aria-label="제품 확정 단계 판정">
+    <section className={s.sec} aria-label={REPORT_SECTION_TITLE}>
       <div className={s.sh}>
-        <h2>제품 확정 단계 판정</h2>
+        <h2>{REPORT_SECTION_TITLE}</h2>
         {list && !state ? (
           <span className={s.n}>
             {`${list.items.length}건 / `}
@@ -349,6 +370,10 @@ export function ProductVerdictReport({
 }
 
 function ReportBody({ list }: { list: ProductVerdictList }) {
+  const accounts: Accounts = {
+    owner: list.policySource?.ownerAccountLabel ?? null,
+    cross: list.policySource?.crossAccountLabel ?? null,
+  };
   return (
     <>
       {/* 덧붙인 안내 문장('위 목록과 섞지 않습니다 …')은 뺐다(사용자 11/23: 글이 이상함). 섞지 않는 건 구획을 따로 둔 것으로 보인다.
@@ -362,7 +387,7 @@ function ReportBody({ list }: { list: ProductVerdictList }) {
       {list.items.length ? (
         <ul className={cx(s["verdict-list"], s["pv-box"])}>
           {list.items.map((r, i) => (
-            <Row key={r.verdictId ?? `hidden-${i}`} r={r} />
+            <Row key={r.verdictId ?? `hidden-${i}`} r={r} accounts={accounts} />
           ))}
         </ul>
       ) : (

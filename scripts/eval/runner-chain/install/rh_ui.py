@@ -330,11 +330,11 @@ def read_candidates(page: Page, state: dict, tag: str) -> None:
 
 
 def verdict_text(page: Page, scan_name: str | None = None) -> dict:
-    """보고서의 '제품 확정 단계 판정'과 지도의 '제품 확정 단계 표' 글. 이 브라우저가 이어 보는 점검이 없으면(다른 실행·
+    """보고서의 '재현 검증 결과'(전 이름 '제품 확정 단계 판정')와 지도의 '제품 확정 단계 표' 글. 이 브라우저가 이어 보는 점검이 없으면(다른 실행,
     브라우저 재시작 뒤) 끝난 점검 목록에서 그 점검 이름 줄을 눌러 다시 연다."""
     out = {"reopened": False}
     goto(page, "#report", 5000)
-    if scan_name and page.get_by_role("region", name="제품 확정 단계 판정").count() == 0:
+    if scan_name and page.get_by_role("region", name="재현 검증 결과").count() == 0:
         # F14b(#853): 이어 보는 점검이 없으면 레일 '끝난 점검'에 서버 끝난 점검 수와 목록 안내가 보여야 한다
         rail = page.get_by_role("complementary", name="주 메뉴")
         out["rail_unfollowed_ended"] = re.sub(r"\s+", " ", rail.inner_text()) if rail.count() else ""
@@ -345,7 +345,7 @@ def verdict_text(page: Page, scan_name: str | None = None) -> dict:
             page.wait_for_timeout(3000)
             out["reopened"] = True
         goto(page, "#report", 5000)
-    sec = page.get_by_role("region", name="제품 확정 단계 판정")
+    sec = page.get_by_role("region", name="재현 검증 결과")
     out["report"] = re.sub(r"\s+", " ", sec.inner_text()) if sec.count() else ""
     goto(page, "#accessmap", 5000)
     sec = page.get_by_role("region", name="제품 확정 단계 표")
