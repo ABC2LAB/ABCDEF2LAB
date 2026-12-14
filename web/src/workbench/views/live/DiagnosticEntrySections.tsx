@@ -10,7 +10,6 @@ import { DIAGNOSTIC_CAPTURE_LIMITS, type RemediationEntry, type ReproductionStep
 import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
-import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } from "../../live/businessRuleReview";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
 import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
@@ -147,63 +146,6 @@ export function pocCopyText(entry: RemediationEntry): string {
   if (entry.truncated) out.push("", "실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.");
   // 이어 붙인 뒤 한 번 더 가린다(칸 경계에 걸친 값). 클립보드용이라 엔티티 · 역슬래시로 숨긴 키까지 풀어 본다(#709 리뷰)
   return out.join("\n");
-}
-
-/**
- * 업무 규칙 검토 칸(#914 인계): 서버가 이 후보에 관찰 · 검토 질문을 줬을 때만 보인다. 관찰을 먼저, 질문은 '확인할 질문(선택)'.
- * '업무 규칙 미확인' 딱지는 서버 status deferred · reason business_rule_unverified 그대로다 — 후보의 검토 상태 · 판정은 바꾸지
- * 않는다(규칙 5). 옛 서버(형식 없음)면 칸을 두지 않고, 그 밖의 실패는 한 줄로 알린다(없음으로 단정하지 않음).
- */
-function BusinessRuleReviewBox({ task, entryId }: { task: string; entryId: string }) {
-  const key = `${task}:${entryId}`;
-  const [got, setGot] = useState<{ key: string; review: BusinessRuleReview | null; failed: boolean } | null>(null);
-  useEffect(() => {
-    if (!entryId.startsWith("candidate-")) return;
-    let live = true;
-    fetchBusinessRuleReviews(task)
-      .then((m) => {
-        if (live) setGot({ key, review: m.get(entryId) ?? null, failed: false });
-      })
-      .catch((error: unknown) => {
-        if (!live) return;
-        const unsupported = reviewUnsupported(error);
-        if (!unsupported) console.warn("업무 규칙 검토 읽기 실패", error);
-        setGot({ key, review: null, failed: !unsupported });
-      });
-    return () => {
-      live = false;
-    };
-  }, [task, entryId, key]);
-  if (got?.key !== key) return null;
-  if (got.failed)
-    return (
-      <Isec>
-        <p className={s.help}>업무 규칙 검토를 읽지 못했습니다.</p>
-      </Isec>
-    );
-  if (!got.review) return null;
-  return (
-    <Isec>
-      <section className={s.brr} aria-label="업무 규칙 검토">
-        <div className={s["dcard-h"]}>
-          <h3>업무 규칙 검토</h3>
-          <span className={cx(s.tag, s.ap)}>업무 규칙 미확인</span>
-        </div>
-        {/* 이름 위 · 글 아래로 쌓는다. 전엔 두 칸 표(.kv — dt · dd 가 바로 아래 자식이어야 함)에 묶음 div 를 넣어, 관찰이
-            92px 칸에 끼고 질문이 그 옆 칸으로 가 깨져 보였다(사용자 12/03) */}
-        <dl className={s["brr-kv"]}>
-          <div>
-            <dt>관찰</dt>
-            <dd>{got.review.observation}</dd>
-          </div>
-          <div>
-            <dt>확인할 질문(선택)</dt>
-            <dd>{got.review.question}</dd>
-          </div>
-        </dl>
-      </section>
-    </Isec>
-  );
 }
 
 /** 요청 단계 몸통: 근거 실패 · 잘림 안내 + 요청 요약([요청 보기]) 또는 단계 없음 안내. 오른쪽 패널의 요청 칸과 상세 페이지가 같이 쓴다 */
@@ -361,7 +303,7 @@ export function DiagnosticEntrySections({
   /** 상세를 다시 읽기. 보안 조치 · AI 프롬프트 생성을 뺀 뒤로 이 부품은 쓰지 않는다(부르는 쪽 모양 유지) */
   onReload: () => void;
   /**
-   * panel = 오른쪽 취약점 상세의 업무 규칙 검토 · ② AI 분석. '① 요청 시도 · 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
+   * panel = 오른쪽 취약점 상세의 ② AI 분석. '① 요청 시도 / 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
    * 부르는 쪽이 상태 칸 바로 밑에 둔다(사용자 12/09).
    * page = 상세 보기 페이지, ARTEX 발견 상세 순서와 이름(요약 · 증거 / PoC · 상세 보고서, 사용자 11/17).
    * 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다(사용자 11/19 — AI 가 권고를 비워 두고 생성 버튼을 눌러야만 채워져 빈 칸만
@@ -415,7 +357,6 @@ export function DiagnosticEntrySections({
           <p>{entry.summary}</p>
           {truncNote}
         </Isec>
-        <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
         <Isec>
           <h3>증거 / PoC</h3>
           <p className={s.help}>
@@ -455,8 +396,6 @@ export function DiagnosticEntrySections({
       {/* ARTEX 발견 상세처럼(사용자 11/17): 판정 · 유형 · 위험도 · 시각은 위 상태 칸이 말하고, 상세 보고(Markdown) · 증거는
           칸 안 카드로 펼쳐 두되 높이를 묶은 상자에서 스크롤한다. 검증 방식 · 실행 · 증거 버전 · 단계별 호출/근거 ID · digest
           같은 기록 값('기술 정보')은 보는 사람에게 필요 없어 뺐다(사용자 11/19) — HTML · Word 보고서(내려받기)에는 남는다 */}
-      {/* 업무 규칙 검토(#914): 사람이 확인할 일이라 맨 위에 둔다. 서버가 준 후보에만 */}
-      <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}
