@@ -712,9 +712,9 @@ describe("자산 탐색", () => {
     // 방문 1 / 페이지 상한 4 → 25%
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.getByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeInTheDocument();
-    // 보낸 요청 밑 '조회만' 글은 뺐다(사용자 12/14 — '심화 점검 포함'과 함께)
-    expect(document.getElementById("cSent")?.nextElementSibling).toHaveTextContent(/^$/);
+    // 숫자 칸 밑 설명 글(조회 / 데이터 변경 / 제외, '조회만')은 뺐다(사용자 12/14)
+    expect(screen.queryByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeNull();
+    expect(document.getElementById("cSent")?.nextElementSibling).toBeNull();
     // 첫 탐색 단계가 끝나면 막대는 끝까지 채우되(사용자 11/18 — 상한 대비 25% 로 멈춘 것처럼 보이지 않게), 서버가 탐색
     // 완료라고 하지 않았으니 다 돈 것으로 적지 않는다(리뷰 #479): 글이 '완료 확인 안 됨'과 실제 방문 수를 말한다.
     // '첫 탐색 단계 끝남' 글은 위 '탐색을 마쳤습니다'와 겹쳐 적지 않는다
@@ -1566,14 +1566,12 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     // 추정한 경로에도 딱지는 없고, 본문 칸도 없다(사용자 11/25)
     expect(e).toHaveTextContent(/\/api\/users\/2관찰함api_recon_static—$/);
     expect(e).not.toHaveTextContent(/secret-value/);
-    // 숫자 칸 상자 (이름 · 수 · 설명): 발견한 API 설명은 종류별 합이 발견 수와 맞는다(읽기 1 + 쓰기 1 + 범위 밖 1 = 3)
-    expect(document.getElementById("cFound")?.parentElement).toHaveTextContent(
-      /^발견한 API3조회 1 \/ 데이터 변경 1 \/ 제외 1$/,
-    );
+    // 숫자 칸 상자는 이름과 수만(사용자 12/14 — '발견한 API' 는 'API', 밑 설명 글 없음)
+    expect(document.getElementById("cFound")?.parentElement).toHaveTextContent(/^API3$/);
     // '승인 후 전송'은 데이터 변경과 같은 수라 칸이 없고, 막은 요청은 전송 통제가 막은 요청 수
     expect(document.getElementById("cAp")).toBeNull();
     expect(screen.queryByText(/^승인 후 전송/)).toBeNull();
-    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0범위 밖 \/ 안전 규칙$/);
+    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0$/);
     // 위 줄에 '알려진 링크'(방문 + 방문 대기)는 없다
     expect(screen.queryByText(/알려진 링크/)).toBeNull();
     expect(document.getElementById("cKnown")).toBeNull();
