@@ -260,7 +260,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
         more: false,
         runs: [
           summary("40"), // 원래보다 앞 회차 — 묻지 않음
-          summary("50", { display_name: "주문 API 다시 점검" }),
+          summary("50", { display_name: "주문 API 다시 점검(지난 회차)" }),
           summary("55", { state: "running", result_ready: false, report_available: false }), // 진행 중 — 묻지 않음
           summary("60"), // 다른 대상 — 서버가 409
         ],
@@ -292,9 +292,12 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     });
     render(<Harness />);
     const close = await screen.findByRole("region", { name: "종결 현황" });
-    // 고르는 칸 없이 비교한다: #60 은 다른 대상(409)이라 빠지고 #50 과 비교, 막대 위엔 그 점검 이름만(사용자 12/15)
+    // 고르는 칸 없이 비교한다: #60 은 다른 대상(409)이라 빠지고 #50 과 비교(사용자 12/15)
     expect(screen.queryByRole("combobox", { name: "비교할 회차" })).toBeNull();
-    expect(close).toHaveTextContent("주문 API 다시 점검");
+    // 막대 위엔 비교한 점검의 주소만: 괄호 붙은 점검 이름, 회차 번호는 쓰지 않는다(사용자 12/15)
+    expect(close).toHaveTextContent("app.test");
+    expect(close).not.toHaveTextContent("주문 API 다시 점검");
+    expect(close).not.toHaveTextContent("(");
     expect(close).not.toHaveTextContent("비교 회차");
     const asked = vi.mocked(fu.readFollowup).mock.calls.map((c) => c[1] ?? null);
     expect(asked.sort()).toEqual(["50", "60", null]);
@@ -327,38 +330,29 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(screen.getByText("추가 발견 0건")).toBeInTheDocument();
   });
 
-  it("뒤 끝난 점검이 여럿이면 고르지 않고 가장 최근 회차와 비교하고, 막대 위에 그 점검 이름을 둔다(사용자 12/15)", async () => {
+  it("뒤 끝난 점검이 여럿이면 고르지 않고 가장 최근 회차와 비교한다(사용자 12/15)", async () => {
     useUrlRuns.setState({
       owner: "o",
-      page: {
-        snapshot: D("c"),
-        limit: 25,
-        more: false,
-        runs: [summary("50", { display_name: "첫 다시 점검" }), summary("60", { display_name: "둘째 다시 점검" })],
-      },
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50"), summary("60")] },
     });
+    // #60(가장 최근)에서만 첫 조치가 수정 확인 — 그 회차와 비교하면 범례 '수정 확인 1'
     vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
-      parseFollowup(current ? page(current) : page(), source),
+      parseFollowup(
+        current === "60"
+          ? page(current, {
+              items: [
+                item({ result: "fixed", reason: undefined }),
+                item({ entry_id: "entry-2", record_id: "12", title: "관리자 화면 열람", original_requests: [] }),
+              ],
+            })
+          : page(current),
+        source,
+      ),
     );
     render(<Harness />);
     const close = await screen.findByRole("region", { name: "종결 현황" });
-    expect(close).toHaveTextContent("둘째 다시 점검");
-    expect(close).not.toHaveTextContent("첫 다시 점검");
+    await waitFor(() => expect(within(close).getByText("수정 확인").closest("li")).toHaveTextContent("수정 확인1"));
     expect(screen.queryByRole("combobox")).toBeNull();
-  });
-
-  it("이름 없이 시작한 뒤 점검은 막대 위에 그 점검 시간을 둔다(사용자 12/15)", async () => {
-    useUrlRuns.setState({
-      owner: "o",
-      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
-    });
-    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
-      parseFollowup(current ? page(current) : page(), source),
-    );
-    render(<Harness />);
-    const close = await screen.findByRole("region", { name: "종결 현황" });
-    expect(close).toHaveTextContent(/\d{2}\/\d{2} \d{2}:\d{2} 점검/);
-    expect(close).not.toHaveTextContent("#50");
   });
 
   it("결과 칩으로 거르고 취약점 이름 · 경로로 찾는다(사용자 11/30)", async () => {
