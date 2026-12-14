@@ -109,7 +109,11 @@ function PathText({ p }: { p: string }) {
 function receivedText(x: E2RequestDetail): string {
   if (!x.forward_attempted) return "";
   if (!x.response_received) return "응답 없음";
-  return `${x.response_complete ? "응답 다 받음" : "응답 일부만 받음"}${x.response_truncated ? " / 잘림" : ""}`;
+  // 받은 응답은 상태 코드로(응답 칸 첫 줄 'HTTP 200'과 같게, 사용자 12/15: '응답 다 받음'은 말이 안 됨). 덜 받았거나 잘렸을 때만 덧붙인다
+  const head = x.status_code ? `HTTP ${x.status_code}` : "응답 받음";
+  return [head, x.response_complete ? "" : "일부만 받음", x.response_truncated ? "잘림" : ""]
+    .filter(Boolean)
+    .join(", ");
 }
 /** 허용 안 한 까닭(허용이면 빈 글). 모르는 사유는 서버 코드 그대로 */
 function refusalText(x: E2RequestDetail): string {
@@ -746,10 +750,7 @@ function RequestViewer({
                   <dd>{v}</dd>
                 </div>
               ))}
-              <div>
-                <dt>기록 시간</dt>
-                <dd>{sh.clock || "—"}</dd>
-              </div>
+              {/* 시간 줄은 뺐다(사용자 12/15) — 위 표의 시간 칸에 있다 */}
             </dl>
             {title || prereq || !r.obs || r.step.truncated ? (
               <>

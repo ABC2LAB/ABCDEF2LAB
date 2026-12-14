@@ -271,9 +271,21 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   // 서버 기본 제목 · '미확인' 사전 조건 · 기록 값(trusted · workspace)은 되풀이하지 않는다
   expect(dialog.textContent).not.toMatch(/저장된 실행 관찰|사전 조건: 미확인|trusted|workspace|capture_truncated/);
   // 자세히: 전송 기록(요청 상세)
-  expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(
-    `전송 통제허용결과응답 다 받음기록 시간${at}`,
-  );
+  // 결과는 상태 코드로, 시간 줄은 없다(위 표에 있음, 사용자 12/15)
+  const side = within(dialog).getByRole("complementary", { name: "자세히" });
+  expect(side).toHaveTextContent("전송 통제허용결과HTTP 200");
+  expect(side).not.toHaveTextContent(/응답 다 받음|시간/);
+});
+
+it("전송 기록 결과: 받은 응답은 상태 코드로, 덜 받았거나 잘렸을 때만 덧붙인다 (사용자 12/15)", async () => {
+  vi.mocked(readE2RequestDetail).mockImplementation(async (_task, _call, attempt) => {
+    const r = detail(attempt, "/users/v1/_debug", 200);
+    if (!r.ok || attempt !== A1) return { ok: false, why: "not_found", status: 404 };
+    return { ok: true, detail: { ...r.detail, response_complete: false, response_truncated: true } };
+  });
+  const { dialog } = openViewer();
+  const side = within(dialog).getByRole("complementary", { name: "자세히" });
+  await waitFor(() => expect(side).toHaveTextContent("결과HTTP 200, 일부만 받음, 잘림"));
 });
 
 it("관측 행의 실제 경로에 질의가 있으면 그 질의 한 번만 — 요청 상세를 못 읽은 요청의 표 · 요청 줄 (#1242 리뷰)", async () => {
