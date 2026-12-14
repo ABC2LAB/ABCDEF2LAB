@@ -685,9 +685,8 @@ type FlowEvent = WorkflowSnapshot["events"][number];
 const LOG_SYSTEM_KINDS: ReadonlySet<string> = new Set(["created", "completed", "stopped", "failed"]);
 
 /**
- * 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청). 자산 탐색 화면과 보고서가 같이 쓴다(사용자 11/25 — 보고서에도).
- * 보고서 판정 집계 · 점검 진행 전송 통제와 같은 모양: 이름 · 수 · 설명. 발견한 API 설명은 경로 종류(조회 · 데이터 변경 · 제외)로
- * 나눠 합이 발견 수와 맞게 적는다. '승인 후 전송'은 데이터 변경과 같은 경로를 다시 센 수라 두지 않는다
+ * 자산 탐색 숫자 칸 3개(API / 보낸 요청 / 막은 요청). 자산 탐색 화면과 보고서가 같이 쓴다(사용자 11/25, 보고서에도).
+ * 이름과 수만 둔다. 칸 밑 설명 글은 뺐다(사용자 12/14). 결과 불명 요청이 있을 때만 보낸 요청 밑에 그 수를 적는다
  */
 export function CrawlMeters({
   flow,
@@ -699,28 +698,20 @@ export function CrawlMeters({
   /** e2-flow 조회 실패(보낸 요청 칸이 '0건'이 아니라 '읽기 실패') */
   e2Failed?: boolean;
 }) {
-  const count = (k: Kind) => flow.endpoints.filter((e) => kindOf(e) === k).length;
-  // 탐색 단계에서는 GET 만 보낸다(서버 Controller.Before). 심화 점검이 시작되면 보낸 요청에 그 요청도 들어간다
-  const readOnly = flow.deep_runs === 0 && (flow.stage === "crawling" || flow.stage === "awaiting_selection");
   return (
     <div className={cx(s.meters, s.m3)}>
       {(
         [
-          [
-            "cFound",
-            "발견한 API",
-            flow.counts.found,
-            `조회 ${count("get")} / 데이터 변경 ${count("ap")} / 제외 ${count("ex")}`,
-          ],
+          ["cFound", "API", flow.counts.found, ""],
           [
             "cSent",
             "보낸 요청",
             // 대상에 나간 요청 총계(탐색 경계 + E② 모델 · 로그인 · 확정), 마우스 올리면 내역(사용자 11/25)
             <SentRequestsValue key="sent" flow={e2} failed={e2Failed} />,
-            `${readOnly ? "조회만" : "심화 점검 포함"}${flow.counts.unknown ? ` / 결과 불명 ${flow.counts.unknown}` : ""}`,
+            flow.counts.unknown ? `결과 불명 ${flow.counts.unknown}` : "",
           ],
           // 서버 counts.blocked 는 경로 수가 아니라 전송 통제가 거부 · 미지원으로 막은 요청 수
-          ["cSkip", "막은 요청", flow.counts.blocked, "범위 밖 / 안전 규칙"],
+          ["cSkip", "막은 요청", flow.counts.blocked, ""],
         ] as const
       ).map(([id, label, value, sub]) => (
         <div className={s.cell} key={id}>
@@ -728,7 +719,7 @@ export function CrawlMeters({
           <div className={s.v} id={id}>
             {value}
           </div>
-          <div className={s.sub}>{sub}</div>
+          {sub ? <div className={s.sub}>{sub}</div> : null}
         </div>
       ))}
     </div>
