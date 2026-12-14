@@ -713,8 +713,8 @@ describe("자산 탐색", () => {
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "25");
     expect(screen.getByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeInTheDocument();
-    // 탐색 단계에서는 GET 만 보낸다 (서버 Controller.Before)
-    expect(document.getElementById("cSent")?.nextElementSibling).toHaveTextContent(/^조회만$/);
+    // 보낸 요청 밑 '조회만' 글은 뺐다(사용자 12/14 — '심화 점검 포함'과 함께)
+    expect(document.getElementById("cSent")?.nextElementSibling).toHaveTextContent(/^$/);
     // 첫 탐색 단계가 끝나면 막대는 끝까지 채우되(사용자 11/18 — 상한 대비 25% 로 멈춘 것처럼 보이지 않게), 서버가 탐색
     // 완료라고 하지 않았으니 다 돈 것으로 적지 않는다(리뷰 #479): 글이 '완료 확인 안 됨'과 실제 방문 수를 말한다.
     // '첫 탐색 단계 끝남' 글은 위 '탐색을 마쳤습니다'와 겹쳐 적지 않는다

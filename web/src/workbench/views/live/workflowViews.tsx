@@ -700,8 +700,6 @@ export function CrawlMeters({
   e2Failed?: boolean;
 }) {
   const count = (k: Kind) => flow.endpoints.filter((e) => kindOf(e) === k).length;
-  // 탐색 단계에서는 GET 만 보낸다(서버 Controller.Before). 심화 점검이 시작되면 보낸 요청에 그 요청도 들어간다
-  const readOnly = flow.deep_runs === 0 && (flow.stage === "crawling" || flow.stage === "awaiting_selection");
   return (
     <div className={cx(s.meters, s.m3)}>
       {(
@@ -717,7 +715,8 @@ export function CrawlMeters({
             "보낸 요청",
             // 대상에 나간 요청 총계(탐색 경계 + E② 모델 · 로그인 · 확정), 마우스 올리면 내역(사용자 11/25)
             <SentRequestsValue key="sent" flow={e2} failed={e2Failed} />,
-            `${readOnly ? "조회만" : "심화 점검 포함"}${flow.counts.unknown ? ` / 결과 불명 ${flow.counts.unknown}` : ""}`,
+            // '조회만' / '심화 점검 포함' 글은 뺐다(사용자 12/14). 결과 불명 수만 있을 때 남긴다
+            flow.counts.unknown ? `결과 불명 ${flow.counts.unknown}` : "",
           ],
           // 서버 counts.blocked 는 경로 수가 아니라 전송 통제가 거부 · 미지원으로 막은 요청 수
           ["cSkip", "막은 요청", flow.counts.blocked, "범위 밖 / 안전 규칙"],
