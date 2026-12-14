@@ -168,9 +168,9 @@ export type AccessReadDirection = {
 /** 보고서(report/access_class.go DirectionText)와 같은 문구 */
 export function accessDirectionText(d: AccessReadDirection): string {
   if (d.rolesSwapped)
-    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"} · 소유 계정 ${d.owner} · 교차 계정 ${d.cross} · 역할 바꿈(처음 소유로 본 ${d.cross} 응답의 소유자가 ${d.owner})`;
-  if (d.direction === "declaration") return `선언 방향 · 소유 계정 ${d.owner} · 교차 계정 ${d.cross}`;
-  return `원본 관찰 방향 · 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) · 교차 계정 ${d.cross}(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
+    return `${d.direction === "declaration" ? "선언 방향" : "원본 관찰 방향"} / 소유 계정 ${d.owner} / 교차 계정 ${d.cross} / 역할 바꿈(처음 소유로 본 ${d.cross} 응답의 소유자가 ${d.owner})`;
+  if (d.direction === "declaration") return `선언 방향 / 소유 계정 ${d.owner} / 교차 계정 ${d.cross}`;
+  return `원본 관찰 방향 / 소유 계정 ${d.owner}(원본 요청 URL 값의 주인) / 교차 계정 ${d.cross}(원본 요청 계정) / 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인`;
 }
 
 /**
@@ -188,7 +188,7 @@ export function accessClassText(c: AccessClass): string {
   let label = "BFLA(기능 수준 권한 위반)";
   if (c.class === "bola")
     label = c.directObjectReference
-      ? "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조)"
+      ? "BOLA(객체 수준 권한 위반) / 세부 IDOR(직접 객체 참조)"
       : "BOLA(객체 수준 권한 위반)";
   if (c.source === "program") return `${label} — 재현 검증이 실제로 비교한 종류`;
   // 최초 후보 표기(미검증)는 '위반'을 단정하지 않는다(#1074 리뷰)
@@ -423,7 +423,7 @@ export function accessResultText(r: AccessResult): string {
   if (r.targetObserved) sent = "비교 조회까지 관찰함";
   else if (r.targetSent) sent = "요청을 보냈지만 비교 조회까지 가지 못함";
   const reasons = [...r.productReasons, ...r.oracleReasons].map((c) => `${verdictReasonText(c)} (${c})`);
-  return reasons.length ? `${sent} · ${reasons.join(" · ")}` : sent;
+  return reasons.length ? `${sent} / ${reasons.join(" / ")}` : sent;
 }
 function analysisOf(v: unknown): Analysis | null {
   if (v === undefined || v === null) return null;
@@ -645,9 +645,9 @@ export async function requestVerification(
 
 /** 후속 검토 판정 요약(프로그램 E③) — 모델 판정 딱지와 다른 글 */
 export const ACCESS_REVIEW_VERDICT_TEXT: Readonly<Record<string, string>> = {
-  confirmed: "확정 · 프로그램(E③)",
-  negative: "정책상 허용 · 프로그램(E③)",
-  insufficient: "판단 불가 · 근거 부족",
+  confirmed: "확정 / 프로그램(E③)",
+  negative: "정책상 허용 / 프로그램(E③)",
+  insufficient: "판단 불가 / 근거 부족",
 };
 /** 업무 질문 답(질문 번호는 1부터) */
 export async function answerQuestion(
@@ -728,9 +728,9 @@ export const STATE_TEXT: Readonly<Record<ProcessState, string>> = {
 };
 /** 모델 판정 딱지(계약: 관찰 확인됨 · 모델 판정 / 아님 · 모델 판정) — 프로그램 확정과 다른 글 */
 export const VERDICT_TEXT: Readonly<Record<ModelVerdict, string>> = {
-  model_supported: "관찰 확인됨 · 모델 판정",
-  model_refuted: "아님 · 모델 판정",
-  insufficient: "판단 불가 · 근거 부족",
+  model_supported: "관찰 확인됨 / 모델 판정",
+  model_refuted: "아님 / 모델 판정",
+  insufficient: "판단 불가 / 근거 부족",
 };
 export const REASON_TEXT: Readonly<Record<string, string>> = {
   selected_by_user: "운영자가 검증을 요청함",
@@ -759,14 +759,14 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   candidate_execution_timeout: "검증 실행 시간이 지남",
   // 시험 계정 붙은 후보의 실행 단계(6) 실패 사유(서버 candidateLLMExecutionFailureReason · 계약 selected-candidate-learned-login.md §7).
   // 로그인 결과 불명 · 미해결은 자동으로 다시 보내지 않는다(규칙: 결과 불명 쓰기 재송신 금지)
-  candidate_auth_preparation_changed: "승인 뒤 로그인 준비(방법 · 자격 판)가 바뀌어 보내지 않음",
+  candidate_auth_preparation_changed: "승인 뒤 로그인 준비(방법 / 자격 판)가 바뀌어 보내지 않음",
   candidate_auth_failed: "시험 계정 로그인이 실패함",
-  candidate_auth_endpoint_rejected: "로그인 경로가 없거나 그 메서드를 받지 않음(404 · 405, 연속 실패에 세지 않음)",
+  candidate_auth_endpoint_rejected: "로그인 경로가 없거나 그 메서드를 받지 않음(404 / 405, 연속 실패에 세지 않음)",
   candidate_auth_result_unknown: "시험 계정 로그인 결과를 알 수 없음(자동으로 다시 보내지 않음)",
   candidate_auth_not_sent: "시험 계정 로그인 요청을 보내지 못함",
   candidate_login_in_progress: "같은 계정의 다른 검증 로그인이 진행 중이라 보내지 않음",
   candidate_login_unresolved: "앞선 검증 로그인의 결과를 남기지 못해 이 계정으로 보내지 않음",
-  candidate_first_read_denied: "로그인 뒤 첫 읽기가 막혀(401 · 403) 남은 요청을 보내지 않음",
+  candidate_first_read_denied: "로그인 뒤 첫 읽기가 막혀(401 / 403) 남은 요청을 보내지 않음",
   candidate_first_read_login_page: "로그인 뒤 첫 읽기가 로그인 화면으로 돌아가 남은 요청을 보내지 않음",
   candidate_first_read_login_redirect:
     "로그인 뒤 첫 읽기가 로그인 화면 경로로 리다이렉트돼 남은 요청을 보내지 않음(이번 시도에서 로그인 실패 신호 관찰)",
@@ -782,7 +782,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   e3_allowed: "프로그램 확정 단계에서 그 접근이 정책상 허용된 범위로 확인됨",
   e3_access_denied: "프로그램 비교에서 일반 회원 접근이 거부로 관찰됨(취약점 없음 확정은 아님)",
   e3_undecidable: "프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람",
-  e3_not_run: "확정 단계가 돌지 못함(조건 · 계정 · 대상 상태)",
+  e3_not_run: "확정 단계가 돌지 못함(조건 / 계정 / 대상 상태)",
   e3_candidate_unlinked: "후보가 정책 선언 종류와 이어지지 않아 이 후보 판정이 없음",
   // B 거부 뒤 신원 재확인 실패는 거부 원인을 몰라 판정을 바꾸지 않는다(#1103 리뷰 2026-12-05)
   e3_recheck_session_expired: "비교 계정 접근 거부 뒤 신원 재확인이 세션 만료로 실패해 앞선 판정 유지",
@@ -806,7 +806,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   candidate_session_not_applicable: "이 후보는 재현 검증 세션 대상이 아니에요(선택 검증이 필요한 후보만 받아요).",
   access_kind_ambiguous: "객체 수준과 기능 수준 표기가 함께 있어 검증 경로를 정할 수 없어요(확인되지 않음).",
   access_review_not_applicable:
-    "이 후보는 접근통제(객체 · 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
+    "이 후보는 접근통제(객체 / 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
   selected_verification_method_required: "이 점검은 선택 검증 대상 회차가 아니에요.",
   diagnosis_not_completed: "점검이 정상 종료된 뒤에 검증할 수 있어요.",
   analysis_changed: "모델 분석 판본이 바뀌었어요. 다시 읽어 주세요.",
@@ -818,14 +818,14 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   verification_already_decided: "이미 결정된 계획이에요.",
   verification_cancel_unavailable: "지금 상태에서는 취소할 수 없어요.",
   verification_scope_denied: "이 점검의 검증 권한이 없어요.",
-  analysis_schedule_unavailable: "모델 분석을 예약하지 못했어요(설치 예산 · 모델 설정을 확인해 주세요).",
+  analysis_schedule_unavailable: "모델 분석을 예약하지 못했어요(설치 예산 / 모델 설정을 확인해 주세요).",
   // 계획 만들기 · 승인 · 실행 다시 시작의 409 다. 이 버튼은 모델 분석이 끝난 뒤에만 보이고 원래 점검의 대상 요청도 이미 있으므로,
   // 막은 범위를 이 동작이 새로 만들 대상 요청 · 모델 판정으로 좁혀 적는다(#1028 동찬 리뷰 P2)
   candidate_account_verification_unavailable:
     "시험 계정이 붙은 후보는 모델 로그인이 연결되기 전까지 실행 계획을 만들거나 승인할 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요. 이미 끝난 모델 분석과 원래 점검 기록은 그대로예요.",
   // 아래 넷은 계획 만들기(분석 뒤)에서 받는다. 계획 API 는 대상 · 모델에 보내지 않으므로 이 동작의 송신만 없다고 적는다(#1028 P2)
   candidate_action_method_unsupported:
-    "모델 분석이 읽기(GET · HEAD) 밖의 요청을 제안해서 실행 계획을 만들지 않았어요. 이 검증은 지금 읽기 요청만 보내요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
+    "모델 분석이 읽기(GET / HEAD) 밖의 요청을 제안해서 실행 계획을 만들지 않았어요. 이 검증은 지금 읽기 요청만 보내요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
   candidate_action_plan_unavailable:
     "모델 분석의 제안을 지금 대상 승인 범위 안의 실행 계획으로 만들 수 없어요. 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.",
   candidate_original_observation_unavailable:
@@ -858,7 +858,7 @@ export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
   // #1135 탐색 · 진단 규칙과 같이 계정마다 센다. 선택 실행은 실행마다 회차가 새로 서므로 실행을 넘어 쌓고, 고정된 학습 로그인
   // 경로가 바뀌면 새로 센다(계약 selected-candidate-learned-login §2)
   login_endpoint_rejections_exhausted:
-    "같은 계정 로그인이 이 로그인 경로에서 404 · 405(경로 없음 · 메서드 거절)를 10번 받아 새 계획을 만들지 않음(로그인 경로가 바뀌면 다시 셈)",
+    "같은 계정 로그인이 이 로그인 경로에서 404 / 405(경로 없음 / 메서드 거절)를 10번 받아 새 계획을 만들지 않음(로그인 경로가 바뀌면 다시 셈)",
   learned_login_result_unknown: "앞선 학습 로그인 결과를 알 수 없음",
   learned_login_rejected: "앞선 학습 로그인이 거절됨",
   learned_login_session_not_found: "앞선 학습 로그인에서 세션을 찾지 못함",
@@ -867,7 +867,7 @@ export const LEARNED_LOGIN_REASON_TEXT: Readonly<Record<string, string>> = {
   learned_login_not_sent: "앞선 학습 로그인 요청을 보내지 못함",
   learned_login_credential_unavailable: "시험 계정 자격을 읽지 못함",
   learned_login_transport_unverified: "학습한 방법의 전송 방식을 검증하지 못함",
-  learned_login_unverified: "학습한 방법이 아직 검증되지 않음 · 검증된 방법만 씀",
+  learned_login_unverified: "학습한 방법이 아직 검증되지 않음 / 검증된 방법만 씀",
   learned_login_verification_unavailable: "방법이 검증된 시점을 확인하지 못함",
   candidate_login_in_progress: "같은 계정의 다른 검증 로그인이 진행 중",
   candidate_login_unresolved: "앞선 검증 로그인의 결과를 남기지 못함",
@@ -876,5 +876,5 @@ export const errorText = (e: unknown): string => {
   if (!(e instanceof ApiError)) return "요청을 보내지 못했어요(연결 실패).";
   if (e.message === "candidate_learned_login_unusable" && e.reason && LEARNED_LOGIN_REASON_TEXT[e.reason])
     return `학습한 로그인 방법을 이번 검증에 쓸 수 없어 실행 계획을 만들지 않았어요(사유: ${LEARNED_LOGIN_REASON_TEXT[e.reason]}). 이 동작으로 대상에 새로 보낸 요청이나 모델 판정은 없어요.`;
-  return ERROR_TEXT[e.message] ?? `요청이 거절됐어요 (HTTP ${e.status} · ${e.message})`;
+  return ERROR_TEXT[e.message] ?? `요청이 거절됐어요 (HTTP ${e.status} / ${e.message})`;
 };

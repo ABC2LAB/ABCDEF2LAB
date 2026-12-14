@@ -89,10 +89,10 @@ const fnAvailable = (readOnly: boolean) => ({
 
 describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
   it.each([
-    ["call_shared", "같은 요청 근거 후보 여럿 · 원본 요청 못 정함"],
+    ["call_shared", "같은 요청 근거 후보 여럿 / 원본 요청 못 정함"],
     ["claim_absent", "근거로 든 요청 없음"],
     ["response_failed", "응답 못 받음 또는 5xx"],
-    ["account_unattributed", "성공(2xx) · 시험 계정 확인 못 함"],
+    ["account_unattributed", "성공(2xx) / 시험 계정 확인 못 함"],
   ])("원본 관찰을 못 고른 까닭(%s)이 있으면 '실제 관찰' 줄에 그 까닭을 보이고 상태는 검토 필요 그대로다(작업 73 A3)", async (gap, text) => {
     const unavailable = {
       ...needed(),

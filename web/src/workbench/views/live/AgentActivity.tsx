@@ -264,7 +264,7 @@ function SessionLog({ sess, freshFrom, live }: { sess: ActivitySession; freshFro
         <span>
           {[sess.intent ? `의도 #${sess.intent}` : null, sess.who, stateText(sess.state, live) || null]
             .filter(Boolean)
-            .join(" · ")}
+            .join(" / ")}
         </span>
       </div>
       <ul
@@ -343,7 +343,7 @@ function ActivityBody({ taskId, enabled, titleOf, noOf, live }: ActivityProps & 
   if (activity.error) {
     // 끝난 점검의 저장 활동 조회가 없는 서버(이 기능 전 판)는 403 으로 닫혀 있다 — 권한 문제처럼 보이지 않게 따로 말한다
     if (!live && activity.error instanceof ApiError && activity.error.status === 403)
-      return <p className={s.empty}>이 서버는 끝난 점검의 활동 기록을 주지 않습니다.</p>;
+      return <p className={s.empty}>이 서버는 완료된 점검의 활동 기록을 주지 않습니다.</p>;
     return <RunReadError resource="활동" error={activity.error} onRetry={activity.reload} />;
   }
   if (!activity.data) return <LoadingRow />;

@@ -67,7 +67,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabin
 const AUTH_TEXT: Readonly<Record<AuthContext, string>> = {
   authorization: "Authorization",
   cookie: "쿠키",
-  authorization_and_cookie: "Authorization · 쿠키",
+  authorization_and_cookie: "Authorization / 쿠키",
   custom: "지정 헤더",
   none: "없음",
   unknown: "모름",
@@ -109,7 +109,7 @@ function PathText({ p }: { p: string }) {
 function receivedText(x: E2RequestDetail): string {
   if (!x.forward_attempted) return "";
   if (!x.response_received) return "응답 없음";
-  return `${x.response_complete ? "응답 다 받음" : "응답 일부만 받음"}${x.response_truncated ? " · 잘림" : ""}`;
+  return `${x.response_complete ? "응답 다 받음" : "응답 일부만 받음"}${x.response_truncated ? " / 잘림" : ""}`;
 }
 /** 허용 안 한 까닭(허용이면 빈 글). 모르는 사유는 서버 코드 그대로 */
 function refusalText(x: E2RequestDetail): string {
@@ -133,7 +133,7 @@ function shownOf(r: FindingRequest, d: Detail | undefined): Shown {
     const exact = x.path_detail_state === "exact" && x.path_pattern ? x.path_pattern : null;
     const refusal = refusalText(x);
     const facts: Array<readonly [string, string]> = [
-      ["결정", refusal ? `${DECISION_TEXT[x.decision]} · ${refusal}` : DECISION_TEXT[x.decision]],
+      ["결정", refusal ? `${DECISION_TEXT[x.decision]} / ${refusal}` : DECISION_TEXT[x.decision]],
       ["응답", receivedText(x) || "보내지 않음"],
     ];
     if (x.kind !== "request") facts.push(["종류", requestKindText(x.kind)]);
@@ -467,8 +467,8 @@ function MsgPane({
 /** 요청 글 출처 설명((?) 안) */
 const REQUEST_TIP = (
   <>
-    E②는 요청 헤더 · 본문을 저장하지 않아요. 모델이 보낸 명령의 curl 을 메서드 · 경로로 이어 다시 그렸어요(같은 경로가
-    여럿이면 보낸 순서대로 — 추정). 경로는 전송 기록의 실제 경로예요. curl 이 스스로 붙이는 헤더(User-Agent · Accept
+    E②는 요청 헤더 / 본문을 저장하지 않아요. 모델이 보낸 명령의 curl 을 메서드 / 경로로 이어 다시 그렸어요(같은 경로가
+    여럿이면 보낸 순서대로 — 추정). 경로는 전송 기록의 실제 경로예요. curl 이 스스로 붙이는 헤더(User-Agent / Accept
     등)는 명령에 없어 빠져 있고, 값을 모르는 변수($TOKEN 등)는 이름 그대로 둬요.
   </>
 );
@@ -483,13 +483,13 @@ const RESPONSE_TIP = (
 /** 응답 (?) 첫 줄: 이 요청 몫의 한계(넘겨받은 명령 · 섞임 · 파일로 받음 · 잘림) — 출처 · 헤더 없음은 (?) 설명이 말한다 */
 function cutNote(cut: ResponseCut, truncated: boolean): string {
   return [
-    cut.pipe.length ? `${cut.pipe.join(" · ")} 거침` : "",
+    cut.pipe.length ? `${cut.pipe.join(" / ")} 거침` : "",
     cut.shared > 1 ? `요청 ${cut.shared}개 출력 섞임` : "",
     cut.body === null ? "본문은 파일로 받음" : "",
     truncated ? "잘림" : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
 }
 
 function RequestViewer({
@@ -597,8 +597,8 @@ function RequestViewer({
       // 출력에 안 찍힌 요청(변수 · 파일로 받음)이면 칠하지 않고, 짝을 못 찾았으면 그 경로가 나오는 줄을 칠한다
       marks = curl ? [] : markedLines(outLines, path, siblings, true);
       note = curl
-        ? "출력에 찍히지 않음(변수 · 파일로 받음)"
-        : [note, "이 요청 몫을 찾지 못함"].filter(Boolean).join(" · ");
+        ? "출력에 찍히지 않음(변수 / 파일로 받음)"
+        : [note, "이 요청 몫을 찾지 못함"].filter(Boolean).join(" / ");
     }
     const whole: PaneTab = { key: "out", label: "출력 전체", lines: plainLines(out, marks), json: false, note };
     if (!cut) return [whole];
@@ -669,7 +669,7 @@ function RequestViewer({
         resetKey={resetKey}
       />
     );
-  else lower = <p className={cx(s.help, s["rqv-none"])}>저장된 명령 · 응답이 없어요.</p>;
+  else lower = <p className={cx(s.help, s["rqv-none"])}>저장된 명령 / 응답이 없어요.</p>;
   return createPortal(
     <>
       <div ref={scrim} className={s["rqv-scrim"]} aria-hidden="true" />
@@ -693,7 +693,7 @@ function RequestViewer({
             <span>상태</span>
             <span>형식</span>
             <span>인증</span>
-            <span>시각</span>
+            <span>시간</span>
           </div>
           <nav ref={list} aria-label={`요청 ${reqs.length}개`} onKeyDown={onListKey}>
             {reqs.map((q, i) => {
@@ -743,7 +743,7 @@ function RequestViewer({
                 </div>
               ))}
               <div>
-                <dt>시각</dt>
+                <dt>시간</dt>
                 <dd>{sh.clock || "—"}</dd>
               </div>
             </dl>

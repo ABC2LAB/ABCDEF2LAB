@@ -391,7 +391,7 @@ export type DraftIssue = { field: string; message: string };
 
 function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
   const bad = (field: string, message: string) => issues.push({ field: `${at}.${field}`, message });
-  if (!isTypeName(t.type)) bad("type", "자원 종류 이름은 영문 소문자로 시작하고 소문자·숫자·_ 만 씁니다(64자 이하).");
+  if (!isTypeName(t.type)) bad("type", "자원 종류 이름은 영문 소문자로 시작하고 소문자/숫자/_ 만 씁니다(64자 이하).");
   if (t.sharing !== "shared" && t.sharing !== "owner_only") bad("sharing", "공유 방식을 고르세요.");
   if (t.sharing === "shared") return; // 공유 종류는 시험하지 않아 요청 칸을 보내지 않는다(normalizeDraft 가 비움)
 
@@ -399,7 +399,7 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
   const fields = new Set<string>();
   t.ownerOnlyFields.forEach((f, j) => {
     if (!isFieldPath(f))
-      bad("ownerOnlyFields", `소유자 전용 필드 ${j + 1}번째 이름이 형식 밖입니다(영문 · 숫자 · _ . - , 128자 이하).`);
+      bad("ownerOnlyFields", `소유자 전용 필드 ${j + 1}번째 이름이 형식 밖입니다(영문 / 숫자 / _ . - , 128자 이하).`);
     else if (fields.has(f)) bad("ownerOnlyFields", `소유자 전용 필드 ${j + 1}번째가 앞의 필드와 겹칩니다.`);
     fields.add(f);
   });
@@ -408,7 +408,7 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
   if (ownerPath !== "") {
     // 소유자 칸이 소유자 전용 필드와 겹치면 소유자 일치만으로 데이터 일치가 된다(서버 Validate read.owner_path와 같음).
     if (!isFieldPath(ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, ownerPath)))
-      bad("read.ownerPath", "소유자 ID 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 · 아래 칸이면 안 됩니다.");
+      bad("read.ownerPath", "소유자 ID 칸은 칸 이름 형식이고 소유자 전용 필드와 같거나 그 위 / 아래 칸이면 안 됩니다.");
   }
   // 배열 원소 선택 칸(서버 Validate read.item_path · read.item_id_field와 같음)
   const itemPath = t.read.itemPath ?? "";
@@ -420,7 +420,7 @@ function validateType(t: TypeDraft, at: string, issues: DraftIssue[]): void {
     itemId !== "" &&
     (!isFieldPath(itemId) || pathsOverlap(itemId, ownerPath) || t.ownerOnlyFields.some((f) => pathsOverlap(f, itemId)))
   )
-    bad("read.itemIdField", "원소 ID 칸은 칸 이름 형식이고 소유자 ID 칸 · 소유자 전용 필드와 겹치면 안 됩니다.");
+    bad("read.itemIdField", "원소 ID 칸은 칸 이름 형식이고 소유자 ID 칸 / 소유자 전용 필드와 겹치면 안 됩니다.");
   if (!readOnlyType(t)) validateCreate(t, bad);
   validateRead(t, bad);
 }
@@ -434,7 +434,7 @@ function validateCreate(t: TypeDraft, bad: (field: string, message: string) => v
 
   const c = t.create;
   if (!isPlainPath(c.path))
-    bad("create.path", "생성 경로는 {id} 없는 절대 경로입니다(query · # · 공백 · 점 조각 불가).");
+    bad("create.path", "생성 경로는 {id} 없는 절대 경로입니다(query / # / 공백 / 점 조각 불가).");
   if (c.method !== "POST" && c.method !== "PUT") bad("create.method", "생성 메서드는 POST 또는 PUT 입니다.");
   // 객체 ID 출처는 둘 중 하나만이다(서버 Validate: 둘 다면 create.id_field, 둘 다 없으면 create.id_path).
   if (c.idPath !== "" && c.idField !== "")
@@ -447,7 +447,7 @@ function validateCreate(t: TypeDraft, bad: (field: string, message: string) => v
     const m = c.markerField;
     const f = c.idField;
     if (!isFieldPath(f) || f === m || f.startsWith(`${m}.`) || m.startsWith(`${f}.`))
-      bad("create.idField", "요청 본문 ID 칸은 칸 이름 형식이고 표식 칸과 같거나 그 위·아래 칸이면 안 됩니다.");
+      bad("create.idField", "요청 본문 ID 칸은 칸 이름 형식이고 표식 칸과 같거나 그 위/아래 칸이면 안 됩니다.");
   }
   // 크기 상한을 먼저 본다(서버 Validate create.body_template). 넘는 틀은 풀어 보지 않는다 — 아래 모양 검사가 재귀라
   // 편집 중인 아주 깊은 틀에서 스택이 넘치지 않게(#754 리뷰)
@@ -490,7 +490,7 @@ function validateRead(t: TypeDraft, bad: (field: string, message: string) => voi
   const queryRead = r.idQuery !== undefined;
   if (queryRead && r.idQuery === "") bad("read.idQuery", "쿼리 ID 키 이름을 적으세요(예: report_id).");
   else if (queryRead && !isQueryKey(r.idQuery ?? ""))
-    bad("read.idQuery", "쿼리 ID 키는 영문·숫자·_ . - 로 된 64자 이하 이름입니다.");
+    bad("read.idQuery", "쿼리 ID 키는 영문/숫자/_ . - 로 된 64자 이하 이름입니다.");
   // 경로 {id} 하나, 또는 쿼리 ID 키(id_query) + {id} 없는 경로(서버 Validate와 같음)
   if (queryRead ? !isPlainPath(r.pathTemplate) : !isReadTemplate(r.pathTemplate))
     bad(
@@ -529,7 +529,7 @@ export function validateDraft(d: DeclarationDraft): DraftIssue[] {
     issues.push({
       field,
       message:
-        "자격 값 모양(인증 · 쿠키 헤더, 비밀번호 · 토큰 키=값, Bearer · Basic, JWT, 개인키)이 있어 저장하지 않습니다. 세션은 시험 계정 로그인이 따로 붙입니다.",
+        "자격 값 모양(인증 / 쿠키 헤더, 비밀번호 / 토큰 키=값, Bearer / Basic, JWT, 개인키)이 있어 저장하지 않습니다. 세션은 시험 계정 로그인이 따로 붙입니다.",
     });
   return issues;
 }
@@ -542,13 +542,13 @@ export function validateDraft(d: DeclarationDraft): DraftIssue[] {
 function validateRoles(roles: AccountRoles | undefined, issues: DraftIssue[]): void {
   if (!roles) return;
   const { ownerAccountLabel: owner, crossAccountLabel: cross, accountsSamePrivilege: privilege } = roles;
-  const shape = "계정 라벨은 영문 · 숫자로 시작하고 영문 · 숫자 · _ . : / - 만 씁니다(128자 이하).";
+  const shape = "계정 라벨은 영문 / 숫자로 시작하고 영문 / 숫자 / _ . : / - 만 씁니다(128자 이하).";
   if (owner !== "" && !REF_PATTERN.test(owner)) issues.push({ field: "ownerAccountLabel", message: shape });
   if (cross !== "" && !REF_PATTERN.test(cross)) issues.push({ field: "crossAccountLabel", message: shape });
   if ((owner === "") !== (cross === ""))
     issues.push({
       field: owner === "" ? "ownerAccountLabel" : "crossAccountLabel",
-      message: "소유 · 생성 계정과 교차 조회 계정은 둘 다 적거나 둘 다 비웁니다.",
+      message: "소유 / 생성 계정과 교차 조회 계정은 둘 다 적거나 둘 다 비웁니다.",
     });
   else if (owner !== "" && owner === cross)
     issues.push({ field: "crossAccountLabel", message: "두 역할에 같은 계정을 둘 수 없습니다." });
@@ -1008,7 +1008,7 @@ export const SAVE_FAILURE_TEXT: Record<SaveFailure, string> = {
   unavailable: "서버에 선언 저장 기능이 아직 없습니다. 입력은 화면에만 남아 있습니다.",
   not_found: "이 대상을 찾지 못했습니다(삭제됐거나 다른 운영자의 대상). 대상 목록을 다시 읽으세요.",
   forbidden: "이 대상의 승인자만 선언할 수 있습니다.",
-  not_approved: "이 대상은 지금 승인 상태가 아닙니다(철회·만료). 대상 승인부터 확인하세요.",
+  not_approved: "이 대상은 지금 승인 상태가 아닙니다(철회/만료). 대상 승인부터 확인하세요.",
   conflict: "그사이 대상을 다시 승인해 판이 바뀌었습니다. 대상을 다시 읽고 선언을 확인하세요.",
   rejected: "서버가 선언 형식을 받지 않았습니다. 칸을 확인하고 다시 저장하세요.",
   failed: "선언을 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.",

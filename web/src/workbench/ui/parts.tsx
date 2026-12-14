@@ -143,12 +143,12 @@ export function PaneToggle() {
   );
 }
 
-/** 단계: 자산 탐색 → 범위 확인 → 점검 진행 → 보고서 */
+/** 단계: 자산 탐색 → 범위 확인 → 점검 진행 → 결과 보기(사용자 12/14 — 화면 제목 · 안쪽 [보고서] 탭은 '보고서' 그대로) */
 export const PH = [
   ["crawl", "자산 탐색"],
   ["scope", "범위 확인"],
   ["live", "점검 진행"],
-  ["report", "보고서"],
+  ["report", "결과 보기"],
 ] as const;
 export type PhaseKey = (typeof PH)[number][0];
 

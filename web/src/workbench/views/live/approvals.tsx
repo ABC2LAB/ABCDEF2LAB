@@ -182,7 +182,7 @@ export const NOT_SENT_TEXT = {
   unread: "요청 상태를 확인하지 못해 결정을 보내지 않았습니다. 목록을 다시 조회한 뒤 다시 고르세요.",
   changed: "요청 내용이 바뀌어 결정을 보내지 않았습니다. 목록을 다시 조회한 뒤 다시 고르세요.",
   conflict:
-    "서버가 이번 결정을 받지 않았습니다(이미 결정 · 만료 · 취소된 요청이거나 실행 상태가 바뀜). 목록을 다시 조회합니다.",
+    "서버가 이번 결정을 받지 않았습니다(이미 결정 / 만료 / 취소된 요청이거나 실행 상태가 바뀜). 목록을 다시 조회합니다.",
 } as const;
 
 /** 이미 끝난 요청의 안내(서버 상태 그대로). 결정을 보내지 않았다는 말을 붙인다. */
@@ -232,7 +232,7 @@ export function ApprovalRequestCode({ row }: { row: RequestApproval }) {
   const text = [
     `${row.method} ${row.path}`,
     `대상: ${row.target_origin}`,
-    ...(shown.length ? shown.map(([k, v]) => `${k}: ${v}`) : ["(query · body 입력 없음)"]),
+    ...(shown.length ? shown.map(([k, v]) => `${k}: ${v}`) : ["(query / body 입력 없음)"]),
   ].join("\n");
   return (
     <>
@@ -252,9 +252,9 @@ export function ApprovalFacts({ row }: { row: RequestApproval }) {
     <Kv
       rows={[
         ["본문 크기", `${row.body_bytes} bytes`],
-        ["승인 만료", `${clockOf(row.expires_at) || row.expires_at} · 일시정지로 연장하지 않음`],
+        ["승인 만료", `${clockOf(row.expires_at) || row.expires_at} / 일시정지로 연장하지 않음`],
         ["실제 attempt", row.attempt_id],
-        ["상태", `${APPROVAL_STATE_TEXT[row.state]} · ${row.execution_state}`],
+        ["상태", `${APPROVAL_STATE_TEXT[row.state]} / ${row.execution_state}`],
         ...(row.closed_reason ? [["닫힌 까닭", APPROVAL_CLOSED_REASON_TEXT[row.closed_reason]] as const] : []),
       ]}
     />
@@ -285,7 +285,7 @@ export function ApprovalActions({ a, row, size }: { a: Approvals; row: RequestAp
         </button>
       </div>
       {a.message ? <p role="status">{a.message}</p> : null}
-      {a.unresolved ? <p role="alert">결정 결과 불명 · 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
+      {a.unresolved ? <p role="alert">결정 결과 불명 / 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
     </>
   );
 }
@@ -508,7 +508,7 @@ function ApprovalHistoryList({
 export const APPROVAL_CLOSED_REASON_TEXT: Readonly<Record<RequestApprovalClosedReason, string>> = {
   model_stage_closed:
     "모델 단계가 끝나(확정 단계로 넘어감 등) 이 요청을 기다리던 호출이 끊겼습니다. 다른 요청이 취소한 것이 아닙니다.",
-  request_timeout: "요청 · 호출 · 회차 기한에 닿아 닫혔습니다.",
+  request_timeout: "요청 / 호출 / 회차 기한에 닿아 닫혔습니다.",
   operator_stopped: "운영자가 점검을 멈춰 닫혔습니다.",
   run_closed: "실행이 닫히면서 함께 닫혔습니다.",
   approval_expired: "승인 기한이 지나 닫혔습니다.",
@@ -526,7 +526,7 @@ const APPROVAL_CLOSED_REASON_SHORT: Readonly<Record<RequestApprovalClosedReason,
 /** 승인 줄의 상태 글: '취소 · 모델 단계 마감'처럼 까닭이 있으면 붙인다(이전 서버는 상태만). */
 export function approvalTagText(r: RequestApproval): string {
   const short = r.closed_reason ? APPROVAL_CLOSED_REASON_SHORT[r.closed_reason] : "";
-  return short ? `${APPROVAL_STATE_TEXT[r.state]} · ${short}` : APPROVAL_STATE_TEXT[r.state];
+  return short ? `${APPROVAL_STATE_TEXT[r.state]} / ${short}` : APPROVAL_STATE_TEXT[r.state];
 }
 
 /** 결정 결과 글 (지난 요청 목록). */

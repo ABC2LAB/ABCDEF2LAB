@@ -63,7 +63,7 @@ export const RunningByMode = () => {
 export const FinishedByMode = () => {
   const selection = useUrlSelectionKey();
   return (
-    <Supported title="끝난 점검">
+    <Supported title="점검 완료">
       <UrlFinishedLive key={selection} />
     </Supported>
   );

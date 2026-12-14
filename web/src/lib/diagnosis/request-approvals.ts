@@ -258,7 +258,7 @@ function count(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 function invalidResponse(): Error {
-  return new Error("점검 식별자 또는 실행·승인 응답을 확인할 수 없어요.");
+  return new Error("점검 식별자 또는 실행/승인 응답을 확인할 수 없어요.");
 }
 function isRun(value: unknown): value is RequestApprovalRunState {
   if (

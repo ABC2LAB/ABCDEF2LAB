@@ -142,7 +142,7 @@ export function reasonText(code: string): string {
 
 /** 점검 방식 글 (탐색 흐름이 없는 점검은 설치 범위로 바로 진단). */
 const MODE_TEXT: Readonly<Record<NonNullable<URLDiagnosisJob["input"]["workflow_mode"]> | "none", string>> = {
-  ai_auto_v1: "AI 자동",
+  ai_auto_v1: "AI 자동 승인",
   user_approval_v1: "사용자 승인",
   none: "설치 범위",
 };
@@ -151,7 +151,7 @@ const MODE_TEXT: Readonly<Record<NonNullable<URLDiagnosisJob["input"]["workflow_
 export function startConfirmationText(input: URLDiagnosisJob["input"]): string {
   return [input.exclusions_reviewed ? "제외 경로 검토함" : "", input.backup_confirmed ? "복사본/백업 있음" : ""]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
 }
 
 /** 남은 시간을 셀 회차인지: 실행 중(running · stopping)이고 서버 시간 상한(#991 time_limit)이 있을 때만 */
@@ -206,7 +206,7 @@ export function UrlFacts({ job }: { job: URLDiagnosisJob }) {
       {profile ? (
         <div>
           <dt>모델</dt>
-          <dd>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</dd>
+          <dd>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</dd>
         </div>
       ) : null}
       {job.input.excluded_paths ? (
@@ -243,7 +243,7 @@ export function UrlNotices() {
       ) : null}
       {uncertain || (bound && job?.state === "ready") ? (
         <p className={s.help}>
-          시작 · 모델 호출을 자동으로 다시 보내지 않습니다. 같은 진단의 상태를 다시 조회하세요. 미확인은 미실행을 뜻하지
+          시작 / 모델 호출을 자동으로 다시 보내지 않습니다. 같은 진단의 상태를 다시 조회하세요. 미확인은 미실행을 뜻하지
           않습니다.
         </p>
       ) : null}

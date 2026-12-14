@@ -14,7 +14,7 @@
 | 전송 통제 정책 저장 | 결정: 화면에서 실행 정책을 직접 고치지 않는다 | 6절 |
 | 진입 버튼 자리 | 결정 | 7절 |
 
-공통: 3·4절의 새 API는 `GET /api/tasks/{id}/access-map`과 같은 task 경로다. 제품은 이 경로를 작업 결속(`AuthorizeTask`)을 확인한 뒤 그 task의 실행·저장 보고서 서버로 넘기므로(`urlPreparationRuntime.ServeHTTP`), 새 API도 같은 서버(`first_diagnosis_report.go`의 mux)에 둔다. 모든 응답에 명령 원문·URL query·헤더 값·본문·쿠키·토큰·비밀번호·제어 비밀(감사 키·CA 키·권한 토큰)을 넣지 않는다(CLAUDE.md 규칙 2). 승인된 origin·경로·메서드는 비밀이 아니라 운영자가 봐야 하는 승인 범위라 그대로 보인다.
+공통: 3/4절의 새 API는 `GET /api/tasks/{id}/access-map`과 같은 task 경로다. 제품은 이 경로를 작업 결속(`AuthorizeTask`)을 확인한 뒤 그 task의 실행/저장 보고서 서버로 넘기므로(`urlPreparationRuntime.ServeHTTP`), 새 API도 같은 서버(`first_diagnosis_report.go`의 mux)에 둔다. 모든 응답에 명령 원문/URL query/헤더 값/본문/쿠키/토큰/비밀번호/제어 비밀(감사 키/CA 키/권한 토큰)을 넣지 않는다(CLAUDE.md 규칙 2). 예외: §4.1 요청 상세의 헤더/본문 칸은 모델 진단 요청이 대상과 실제로 주고받은 헤더 값/본문(대상 응답, 시험 계정 자격과 세션 값 포함)을 싣는다(2026-11-26 DLP 폐기, 2026-12-14). 제어 비밀과 E③ 표식은 거기에도 넣지 않는다. 승인된 origin/경로/메서드는 비밀이 아니라 운영자가 봐야 하는 승인 범위라 그대로 보인다.
 
 ## 1. 계정 분류 — 지금 연결 가능
 
@@ -181,7 +181,7 @@ intent 행의 `complete`는 송신 전 감사의 초기 값이며 응답 성공�
 
 ### 4.1 요청 전체 기록과 요청 상세 (2026-11-25)
 
-e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽는 두 경로다. 끝난 점검도 회차 디렉터리가 남아 있는 동안 읽힌다(작업 권한 확인은 점검 상태와 무관하다). 그 운영자·그 작업만 받는다(브리지 작업 권한 → 실행 쪽 작업 결속 확인). 저널 형식은 바꾸지 않는다(합성 확인의 저널 대조 기준선·동결, 사용자 결정). 크기·헤더 이름은 측정 뒤 후보다([개발 계획](../development-plan.md) '측정 뒤 다음 단계').
+e2-flow와 같은 결속/정책 확인을 지나, 검증한 E② 저널만 읽는 두 경로다. 끝난 점검도 회차 디렉터리가 남아 있는 동안 읽힌다(작업 권한 확인은 점검 상태와 무관하다). 그 운영자/그 작업만 받는다(브리지 작업 권한 → 실행 쪽 작업 결속 확인). 저널 형식은 바꾸지 않는다(합성 확인의 저널 대조 기준선/동결, 사용자 결정). 헤더/본문은 저널이 아니라 시도별 화면용 요청/응답 기록에서 읽는다(아래, 2026-12-14).
 
 **전체 기록** `GET /api/tasks/{id}/e2-flow/requests?cursor=&limit=` (형식 `abc2lab.e2-flow-requests/v1`)
 
@@ -194,7 +194,9 @@ e2-flow와 같은 결속·정책 확인을 지나, 검증한 E② 저널만 읽�
 
 - 칸: `kind`·`index`·`at`·`method`·`path_pattern`·`path_detail_state`·`rule_ref`·`decision`·`reason`·`status_code`·`forward_attempted`·`request_written`·`response_received`·`response_complete`·`response_truncated`. 그 시도의 마지막 결과 행(없으면 의도 행)이다. 보내지 않은 시도도 저널에 있으면 열린다.
 - `path_detail_state`는 전체 요청 기록의 각 줄과 요청 상세에서 같은 기준으로 실린다. v3 원문 행이면 `"exact"`, 이전 버전 가린 틀이면 `"pattern_only"`, 기록이 없거나 손상·형식 불일치·파일 상한 초과이거나 원문을 싣지 않은 행(`/{protected}`·`/{too_long}`)이면 `"unavailable"`이다. 세 조회(흐름 시도 행·목록·상세)는 같은 시도에 같은 경로를 보인다. 목록의 `path`와 상세의 `path_pattern`은 2048바이트 이하다. 값을 조회 시 계산하며 과거 기록의 원문은 복원하지 않는다. 화면은 상태 필드가 없는 이전 서버 응답도 받는다. 흐름 `GET …/e2-flow`는 기존 엄격 파서를 위해 응답 칸을 유지한다. 화면용 경로는 승인 권한이나 감사 증명의 근거가 아니며, 공식 평가용 경로 가림(`pathmask.Mask`, `E2AttemptPathsFile`, `scripts/eval/path_mask.py`)은 바뀌지 않는다.
-- `request_headers`·`request_body`·`response_headers`·`response_body`: 늘 `{"state":"not_stored"}`다. E② 저널은 헤더·본문·크기·경로 원문을 저장하지 않는다. 경로 원문은 별도 화면용 파일의 검증된 시도 행에서만 읽으며, 이 네 칸에는 값 자체가 없다.
+- `request_headers`/`request_body`/`response_headers`/`response_body`(2026-12-14): E② 저널은 헤더/본문을 저장하지 않는다. 대신 모델 진단 요청(`kind: request`)이 대상에 실제로 쓰이면(`request_written`) E② 경계가 결과 영수증을 감사 기록한 뒤 실행 상태 디렉터리의 표시용 디렉터리 `attempt-exchanges/`(0700)에 시도마다 0600 파일 `<attempt_id>.json`을 새로 만든다(링크를 따라가지 않고, 같은 시도 파일을 덮지 않는다. 형식 `server.E2AttemptExchangeRow` version 1). 요청은 실제로 보낸 헤더(E②가 붙인 시험 계정 세션, 규칙 자격 헤더, `X-ABC2LAB-E2-Attempt` 포함)와 본문, 응답은 도구(모델)에 돌려준 표현(보호 값 가림, 본문 상한 자름 뒤)이다. 대상 응답과 시험 계정 자격/세션 값은 가리지 않는다(2026-11-26 DLP 폐기). 우리 보호 값은 남기지 않는다: 먼저 실행 기록 가림 값(제어 비밀/E③ 표식)을 `[REDACTED]`로 바꾸고, 그래도 회차 모델 입력 보호 목록이나 가림 값에 걸리는 헤더 값은 `[REDACTED]`, 본문은 싣지 않고 `withheld`(`protected`)다. 본문은 앞 32KiB, 헤더는 이름과 값 길이 합 16KiB까지만 싣고 넘으면 `truncated`다. 이 기록은 허용 판단/송신/감사/계수/평가 회차에 쓰지 않고 평가 회차에는 만들지 않는다. 프로그램 요청(인증 준비/갱신/대조/학습 로그인/E③ 확정/후속 읽기)은 남기지 않는다.
+  - 기록이 있는 보낸 시도: 헤더 칸 `{"state":"stored","headers":[{"name","value"}…],"truncated"?}`(이름순, 같은 이름은 보낸 순서), 본문 칸 `{"state":"stored","text":"…","size":n,"truncated"?}`(빈 본문은 `text: ""`/`size: 0`) 또는 `{"state":"withheld","reason":"protected"|"binary","size":n}`(UTF-8 글이 아닌 본문은 `binary`). 응답을 도구에 돌려주지 않은 시도(보류/끊김)는 응답 두 칸이 `not_stored`다. 상세에 `request_host`/`request_target`(경로 + 질의, 2048바이트 이하, 보호 값이 있으면 빠짐)도 붙는다.
+  - 기록이 없는 시도(이전 회차, 프로그램 요청, 보내지 않은 시도, 쓰지 못한 기록)와 다른 시도 ID/모르는 버전/칸이 서로 안 맞는 기록은 네 칸 모두 `{"state":"not_stored"}`다. 화면은 모르는 `state`를 지어내지 않는다.
 
 **못 읽는 경우의 이유 코드** (JSON `{"reason": ...}`)
 

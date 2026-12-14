@@ -422,7 +422,7 @@ describe("취약점 상세 선택 검증 칸", () => {
     ).toBe(true);
     expect(within(card()).getByText("POST /login")).toBeInTheDocument();
     expect(within(card()).getByText(/설정한 로그인/)).toBeInTheDocument();
-    expect(within(card()).getByText("요청 3개 · 90초")).toBeInTheDocument();
+    expect(within(card()).getByText("요청 3개 / 90초")).toBeInTheDocument();
     expect(within(card()).getByText("등록된 시험 계정으로")).toBeInTheDocument();
     fireEvent.click(within(card()).getByRole("button", { name: "승인하고 보내기" }));
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
@@ -475,7 +475,7 @@ describe("취약점 상세 선택 검증 칸", () => {
     });
     serve(page([unconfirmed]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByText("call-followup · attempt-followup")).toBeInTheDocument();
+    expect(await screen.findByText("call-followup / attempt-followup")).toBeInTheDocument();
     expect(within(card()).getByText(/이번 실행에서는 인증을 확인하지 못함/)).toBeInTheDocument();
     expect(within(card()).getByText(/이 관찰로는 판정하지 않았어요/)).toBeInTheDocument();
     expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
@@ -491,7 +491,7 @@ describe("취약점 상세 선택 검증 칸", () => {
   it("완료: 모델 판정 딱지는 프로그램 확정과 다른 글로, 판정 근거와 함께 · 실패 코드는 사람 글로", async () => {
     serve(page([verification("model_supported"), verification("cancelled", { id: "100" })]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByText("관찰 확인됨 · 모델 판정")).toBeInTheDocument();
+    expect(await screen.findByText("관찰 확인됨 / 모델 판정")).toBeInTheDocument();
     expect(within(card()).getByText(/프로그램 확정\(E③\)과 따로 세요/)).toBeInTheDocument();
     expect(within(card()).queryByText("확정")).toBeNull();
     expect(within(card()).getByText("내부 정보 제거")).toBeInTheDocument();
@@ -585,10 +585,10 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
     serve(page(), page([review("requested")]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "선택 검증 / 프로그램 확정" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "권한 정책 확인" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
-    await waitFor(() => expect(within(card()).getByText("조건 확인 · 대기")).toBeInTheDocument());
+    await waitFor(() => expect(within(card()).getByText("조건 확인 / 대기")).toBeInTheDocument());
     const post = calls().findIndex((c) => c[1] === "POST");
     expect(calls()[post][0]).toBe("/api/product/tasks/42/candidates/7/verifications");
     expect(bodyOf(post)).toMatchObject({ evidence_digest: D("9"), method: "e3/v1" });
@@ -625,11 +625,11 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     const bfla = { access_class: { class: "bfla", direct_object_reference: false, source: "candidate" } };
     serve(page([], bfla), page([review("requested")], bfla));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByRole("heading", { name: "선택 검증 · 프로그램 확정" })).toBeInTheDocument();
-    expect(screen.getByText(/관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "선택 검증 / 프로그램 확정" })).toBeInTheDocument();
+    expect(screen.getByText(/관리자 \/ 일반 회원 \/ 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
     // 분류(D4)는 보고서와 같은 문구로 보인다(최초 후보 표기, 미검증)
     expect(
-      within(card()).getByText("접근통제 분류 · BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)"),
+      within(card()).getByText("접근통제 분류 / BFLA(기능 수준 권한 위반 의심) — 최초 후보 표기(미검증)"),
     ).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
     await waitFor(() => expect(calls().some((c) => c[1] === "POST")).toBe(true));
@@ -729,19 +729,19 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(
-      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 / 프로그램(E③)"),
     ).toBeInTheDocument();
     expect(within(card()).getByText("프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.")).toBeInTheDocument();
     expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
     expect(
       within(card()).getByText(
-        "접근통제 분류 · BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
+        "접근통제 분류 / BOLA(객체 수준 권한 위반) / 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
       ),
     ).toBeInTheDocument();
     // 결정안 §1: 객체 수준 후속 검토가 비교한 계정 방향(보고서 '비교한 계정 방향'과 같은 문구)
     expect(
       within(card()).getByText(
-        "비교한 계정 방향 · 원본 관찰 방향 · 소유 계정 tester-b(원본 요청 URL 값의 주인) · 교차 계정 tester-a(원본 요청 계정) · 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인",
+        "비교한 계정 방향 / 원본 관찰 방향 / 소유 계정 tester-b(원본 요청 URL 값의 주인) / 교차 계정 tester-a(원본 요청 계정) / 값 주인 기록은 역할 선택에만 쓰고 소유는 대상 응답의 소유자 칸으로 확인",
       ),
     ).toBeInTheDocument();
   });
@@ -779,11 +779,11 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(
-      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 / 프로그램(E③)"),
     ).toBeInTheDocument();
     expect(
       within(card()).getByText(
-        "비교한 계정 방향 · 선언 방향 · 소유 계정 tester-b · 교차 계정 tester-a · 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)",
+        "비교한 계정 방향 / 선언 방향 / 소유 계정 tester-b / 교차 계정 tester-a / 역할 바꿈(처음 소유로 본 tester-a 응답의 소유자가 tester-b)",
       ),
     ).toBeInTheDocument();
   });
@@ -820,9 +820,9 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     );
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(
-      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 · 프로그램(E③)"),
+      await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 / 프로그램(E③)"),
     ).toBeInTheDocument();
-    expect(within(card()).getByText("접근통제 분류 · 인증 없이 열림 — 재현 검증 판정")).toBeInTheDocument();
+    expect(within(card()).getByText("접근통제 분류 / 인증 없이 열림 — 재현 검증 판정")).toBeInTheDocument();
     expect(within(card()).queryByText(/비교한 계정 방향/)).toBeNull();
     expect(within(card()).queryByText(/BOLA/)).toBeNull();
   });
@@ -923,7 +923,8 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       ).access_class;
       expect(parsed, c.name).not.toBeNull();
       if (parsed) {
-        expect(accessClassText(parsed), c.name).toBe(c.text);
+        // 화면은 가운뎃점 대신 '/'(사용자 12/14), 내려받는 보고서는 그대로라 구분자만 바꿔 같은 글인지 본다
+        expect(accessClassText(parsed), c.name).toBe(c.text.replaceAll("\u00B7", "/"));
         // 비교 방향: 파서는 받되 인증 없이 열림은 화면에 그리지 않는다(#1218 재상님 확정, 보고서 AccessDirectionText 와 같음)
         if (c.shown.class !== "bfla") expect(parsed.readDirection, c.name).toBeDefined();
         expect(accessDirectionShown(parsed) === undefined, c.name).toBe(c.shown.class !== "bola");
@@ -958,14 +959,14 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       const region = await screen.findByRole("region", { name: "선택 검증" });
       expect(
         await within(region).findByText(
-          /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
+          /^현재 판정은 이전 재현 검증\(.* \/ 확정 \/ 프로그램\(E③\)\) 그대로예요 — .*바꾸지 않았어요\.$/,
         ),
       ).toBeInTheDocument();
       expect(within(region).getByText(REASON_TEXT[reason])).toBeInTheDocument();
       // 이력: 후속 검토 줄은 프로그램 판정 글 하나만, 근거 시도에 딱지
       const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
       expect(within(hist).getByText("현재 판정 근거")).toBeInTheDocument();
-      expect(within(hist).getByText("확정 · 프로그램(E③)")).toBeInTheDocument();
+      expect(within(hist).getByText("확정 / 프로그램(E③)")).toBeInTheDocument();
       expect(within(hist).queryByText(VERDICT_TEXT.insufficient)).toBeNull();
       view.unmount();
     }
@@ -979,7 +980,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     let view = render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(
       await screen.findByText(
-        /^이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증\(.* · 정책상 허용 · 프로그램\(E③\)\) 그대로예요\.$/,
+        /^이번 검증이 끝나기 전까지 현재 판정은 이전 재현 검증\(.* \/ 정책상 허용 \/ 프로그램\(E③\)\) 그대로예요\.$/,
       ),
     ).toBeInTheDocument();
     view.unmount();
@@ -1065,12 +1066,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     const region = await screen.findByRole("region", { name: "선택 검증" });
     expect(
       await within(region).findByText(
-        /^현재 판정은 이전 재현 검증\(.* · 확정 · 프로그램\(E③\)\) 그대로예요 — 이번 시도는 비교 조회까지 관찰한 결과가 없어 판정을 바꾸지 않았어요\.$/,
+        /^현재 판정은 이전 재현 검증\(.* \/ 확정 \/ 프로그램\(E③\)\) 그대로예요 — 이번 시도는 비교 조회까지 관찰한 결과가 없어 판정을 바꾸지 않았어요\.$/,
       ),
     ).toBeInTheDocument();
     expect(
       within(region).getByText(
-        "재현 검증 근거: 요청을 보냈지만 비교 조회까지 가지 못함 · 두 일반 회원 신원 확인 · 역할 진술 일치 (read_subjects_member_verified) · 대상 응답으로 소유 회원의 객체임을 확인하지 못함 (object_ownership_unverified)",
+        "재현 검증 근거: 요청을 보냈지만 비교 조회까지 가지 못함 / 두 일반 회원 신원 확인 / 역할 진술 일치 (read_subjects_member_verified) / 대상 응답으로 소유 회원의 객체임을 확인하지 못함 (object_ownership_unverified)",
       ),
     ).toBeInTheDocument();
   });
@@ -1102,12 +1103,12 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     const region = await screen.findByRole("region", { name: "선택 검증" });
     expect(
       await within(region).findByText(
-        "재현 검증 근거: 대상에 요청을 보내지 못함 · 쓰기 기록을 남기지 못해 보내지 않음 (product_write_record_unavailable)",
+        "재현 검증 근거: 대상에 요청을 보내지 못함 / 쓰기 기록을 남기지 못해 보내지 않음 (product_write_record_unavailable)",
       ),
     ).toBeInTheDocument();
     const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
     expect(
-      within(hist).getByText(/— 비교 조회까지 관찰함 · 정책상 교차 계정 접근 금지 \(policy_deny_resolved\)$/),
+      within(hist).getByText(/— 비교 조회까지 관찰함 \/ 정책상 교차 계정 접근 금지 \(policy_deny_resolved\)$/),
     ).toBeInTheDocument();
   });
 

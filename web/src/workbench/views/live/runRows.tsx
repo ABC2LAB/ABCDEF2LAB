@@ -106,8 +106,8 @@ export function RunRow({ row, onPick }: { row: URLRunSummary; onPick?: () => voi
         {/* 점검 완료는 초록(사용자 11/24, 게이지 '점검 완료'와 같은 색). 결과 불명 · 승인 문제는 노랑, 진단 실패는 빨강(11/26) */}
         <span className={cx(s.pill, rowTone(row.state, approvalIssue))}>
           {row.state === "unknown"
-            ? "상태 확인 필요 · 결과 불명"
-            : `${urlStateText(row.state)}${approvalIssue ? ` · ${runApprovalLabels[row.approval_status]}` : ""}`}
+            ? "상태 확인 필요 / 결과 불명"
+            : `${urlStateText(row.state)}${approvalIssue ? ` / ${runApprovalLabels[row.approval_status]}` : ""}`}
         </span>
       </span>
     </button>
@@ -202,7 +202,7 @@ export function RunReadError({ resource, error, onRetry }: ReadErrorProps & { re
   const detail = details[status] ?? `${resource} 응답을 확인하지 못했습니다.`;
   return (
     <div role="alert" className={s.err}>
-      <p>{`${resource} 조회 실패${status ? ` (HTTP ${status})` : ""} · ${detail}`}</p>
+      <p>{`${resource} 조회 실패${status ? ` (HTTP ${status})` : ""} / ${detail}`}</p>
       {onRetry ? (
         <button type="button" className={cx(s.btn, s.sm)} onClick={onRetry}>
           {resource} 다시 조회

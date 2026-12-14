@@ -94,7 +94,7 @@ function DashStrip({
   // 시안 결정 대기 보조 글: 남은 것만 ('승인 1 · 경로 선택 1'), 없으면 '모두 결정함'
   const decideSub = [approvals ? `승인 ${approvals}` : null, selecting ? "경로 선택 1" : null]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
   const check = byOutcome("unknown") + byOutcome("not_executed");
   const notReady = (waiting: string) => (failed ? READ_FAILED_TEXT : waiting);
   const tokText = (n: number) => {
@@ -105,7 +105,7 @@ function DashStrip({
     <section className={s.strip} aria-label="요약">
       {/* 빨간 숫자는 확정이 있을 때만 (검토 필요 · 미실행 · 결과 불명은 취약점이 아님 · 리뷰 #467) */}
       <div className={cx(s.cell, ready && byOutcome("confirmed") > 0 && s.crit)}>
-        <div className={s.k}>발견 · 검토 대상</div>
+        <div className={s.k}>발견 / 검토 대상</div>
         <div className={s.v} id="dSevN">
           {ready ? found.length : "—"}
         </div>
@@ -131,18 +131,18 @@ function DashStrip({
         <div className={s.v}>{ready ? check : "—"}</div>
         <div className={s.sub}>
           {ready
-            ? `결과 불명 ${byOutcome("unknown")} · 미실행 ${byOutcome("not_executed")}`
-            : notReady("판단 불가 · 미검사 영역")}
+            ? `결과 불명 ${byOutcome("unknown")} / 미실행 ${byOutcome("not_executed")}`
+            : notReady("판단 불가 / 미검사 영역")}
         </div>
       </div>
       <div className={s.cell}>
-        <div className={s.k}>토큰 사용량 · 최근 30일</div>
+        <div className={s.k}>토큰 사용량 / 최근 30일</div>
         <div className={s.v}>
           {/* 시안 큰 수는 30일 집계라 서버 값이 없다: '—' 와 딱지만 두고, 이 점검의 서버 기록은 아래 줄에 */}—{" "}
           <NotYet why="서버에 30일 토큰 집계가 없습니다" />
         </div>
         <div className={s.sub}>
-          {tokens ? `이 점검 · 입력 ${tokText(tokens.input)} · 출력 ${tokText(tokens.output)}` : "점검당 평균 —"}
+          {tokens ? `이 점검 / 입력 ${tokText(tokens.input)} / 출력 ${tokText(tokens.output)}` : "점검당 평균 —"}
         </div>
       </div>
     </section>
@@ -192,6 +192,7 @@ function DashRingRow({
   /** 점검할 경로 선택 대기 중인가 */
   selecting: boolean;
 }) {
+  const { goTo } = useShell();
   const by = (o: string) => found.filter((e) => diagnosticOutcome(e) === o).length;
   const total = found.length;
   // ① 위험도: 이 점검의 발견 전부(확정 · 검토 필요 · 판단 불가)를 위험도별로 센다(사용자 12/07 — 확정만 세면 검토 필요 후보가
@@ -233,7 +234,7 @@ function DashRingRow({
       ? [
           { key: "allowed", label: "허용", value: allowedOk, color: "var(--ring-allow)" },
           { key: "blocked", label: "막음", value: blocked, color: "var(--ring-block)" },
-          { key: "unsure", label: "결과 불명 · 실패", value: unsure, color: "var(--ring-gray)" },
+          { key: "unsure", label: "결과 불명 / 실패", value: unsure, color: "var(--ring-gray)" },
         ]
       : [];
   const waiting = [approvals ? `승인 대기 ${approvals}` : null, selecting ? "경로 선택 대기" : null].filter(Boolean);
@@ -247,7 +248,7 @@ function DashRingRow({
    */
   const e2Problem = e2Mismatch || (!e2 && E2_PROBLEM_NOTES.has(e2Note)) ? e2Text : null;
   let e2Shown: ReactNode;
-  if (waiting.length) e2Shown = <span className={s.warn}>{waiting.join(" · ")}</span>;
+  if (waiting.length) e2Shown = <span className={s.warn}>{waiting.join(" / ")}</span>;
   else if (e2Problem) e2Shown = e2Problem;
   return (
     <section className={s.drings} aria-label="분포">
@@ -261,7 +262,7 @@ function DashRingRow({
             caption="발견"
             label={
               ready
-                ? `발견 ${sumOf(sevSegs)}건${sevRows.map((g) => ` · ${g.label} ${g.value}`).join("")}`
+                ? `발견 ${sumOf(sevSegs)}건${sevRows.map((g) => ` / ${g.label} ${g.value}`).join("")}`
                 : notReadyText
             }
           />
@@ -283,7 +284,7 @@ function DashRingRow({
             total={ready ? total : 0}
             center={ready ? `${confirmed}/${total}` : dash}
             caption="확정"
-            label={ready ? `확정 ${confirmed} · 검토 필요 ${review} · 판단 불가 ${undecided}` : notReadyText}
+            label={ready ? `확정 ${confirmed} / 검토 필요 ${review} / 판단 불가 ${undecided}` : notReadyText}
           />
         }
         legend={
@@ -292,8 +293,20 @@ function DashRingRow({
             : []
         }
       />
+      {/* 탐색 결과 · 커버리지 · 전송 통제 흐름 화면은 들어가는 버튼이 없어 주소(#explore 등)로만 열렸다(사용자 12/14, 발견 기록
+          F19). 이어 보는 점검의 화면이라 그 점검을 고른 이 카드에서 연다 */}
       <RingCard
         title="탐색"
+        acts={
+          <>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("explore")}>
+              탐색 결과
+            </button>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("coverage")}>
+              커버리지
+            </button>
+          </>
+        }
         ring={
           <Ring
             segs={
@@ -317,6 +330,11 @@ function DashRingRow({
       <RingCard
         title="전송 통제"
         warn={waiting.length > 0}
+        acts={
+          <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("e2flow")}>
+            흐름 보기
+          </button>
+        }
         ring={
           <Ring
             segs={e2Segs}
@@ -325,7 +343,7 @@ function DashRingRow({
             caption="진단 요청"
             label={
               e2 && !e2Mismatch
-                ? `진단 요청 ${e2.attempts} · 허용 ${allowedOk} · 막음 ${blocked} · 결과 불명 · 실패 ${unsure}`
+                ? `진단 요청 ${e2.attempts} / 허용 ${allowedOk} / 막음 ${blocked} / 결과 불명 / 실패 ${unsure}`
                 : e2Text
             }
           />
@@ -379,7 +397,7 @@ function RunOption({ row, owner }: { row: URLRunSummary; owner: string | null })
         when ? dateTimeOf(when).slice(5, 16).replace("-", "/") : null,
       ]
         .filter(Boolean)
-        .join(" · ")}
+        .join(" / ")}
     </option>
   );
 }
@@ -516,7 +534,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
   else if (!reportTask)
     findBody = (
       <p className={s.empty}>
-        {`점검이 끝나고 결과가 저장되면 여기에 나옵니다 · 지금 ${job ? urlStateText(job.state, verified) : "상태 확인 중"}`}
+        {`점검이 끝나고 결과가 저장되면 여기에 나옵니다 / 지금 ${job ? urlStateText(job.state, verified) : "상태 확인 중"}`}
       </p>
     );
   else if (!remFor && rem.error) findBody = <ReportReadError error={rem.error} onRetry={rem.reload} />;
@@ -581,7 +599,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
         <InspHead
           eyebrow={
             <>
-              승인 요청 · <span className={s.host}>{host}</span>
+              승인 요청 / <span className={s.host}>{host}</span>
             </>
           }
           title={`${chosen.method} ${chosen.path}`}
@@ -669,10 +687,10 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
           <section className={s.sec} aria-labelledby="dTodoH">
             <div className={s.sh}>
               <div className={s["sh-t"]}>
-                <h2 id="dTodoH">발견 · 검토 대상</h2>
+                <h2 id="dTodoH">발견 / 검토 대상</h2>
                 {remFor ? (
                   <span className={s.n} id="dTodoN">
-                    {`${shown.length}건 · 확정 ${shown.filter((e) => diagnosticOutcome(e) === "confirmed").length}`}
+                    {`${shown.length}건 / 확정 ${shown.filter((e) => diagnosticOutcome(e) === "confirmed").length}`}
                   </span>
                 ) : null}
               </div>

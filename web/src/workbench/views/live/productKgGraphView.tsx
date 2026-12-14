@@ -114,7 +114,7 @@ export interface ProductKgLayout {
 }
 
 /** 간선 글: 어느 계정 간선인지 A · B 를 붙인다(같은 자리에 두 글이 있으므로). 상태 · 문구는 간선 글 그대로다. */
-export const productKgEdgeText = (edge: ProductKgEdge) => `${edge.cell.role === "owner" ? "A" : "B"} · ${edge.label}`;
+export const productKgEdgeText = (edge: ProductKgEdge) => `${edge.cell.role === "owner" ? "A" : "B"} / ${edge.label}`;
 
 /** 그래프 배치(순수 함수 — 시험이 글 상자 겹침 · 폭을 잰다). 왼쪽 계정 · 오른쪽 자원 종류(동결본 순서). */
 export function productKgLayout(graph: ProductKgGraph): ProductKgLayout {
@@ -196,7 +196,7 @@ function Graph({ map }: { map: ProductAccessMap }) {
           height={height}
           style={{ display: "block", flex: "none" }}
           role="group"
-          aria-label="계정 × 자원 종류 제품 소유 · 접근 그래프"
+          aria-label="계정 × 자원 종류 제품 소유 / 접근 그래프"
           data-testid="product-kg-graph"
         >
           <defs>
@@ -250,7 +250,7 @@ function Principal({ node, at }: { node: ProductKgPrincipalNode; at: Point | und
   const sub = node.role === "owner" ? "소유(A)" : "교차(B)";
   return (
     <g data-node={node.kind} data-node-id={node.id}>
-      <title>{`${node.label} · ${sub}`}</title>
+      <title>{`${node.label} / ${sub}`}</title>
       <rect x={at.x} y={at.y - NODE_H / 2} width={NODE_W} height={NODE_H} rx={8} style={boxStyle} />
       <text x={at.x + NODE_W / 2} y={at.y - 3} textAnchor="middle" style={nameStyle}>
         {short(node.label)}
@@ -268,7 +268,7 @@ function Resource({ node, at }: { node: ProductKgResourceNode; at: Point | undef
   const sub = node.sharing === "shared" ? "공유 선언" : "소유자 전용 선언";
   return (
     <g data-node={node.kind} data-node-id={node.id}>
-      <title>{`${node.label} · ${sub}`}</title>
+      <title>{`${node.label} / ${sub}`}</title>
       <rect x={at.x} y={at.y} width={RES_W} height={RES_H} rx={8} style={boxStyle} />
       <text x={at.x + INSET} y={at.y + NAME_BASE} style={{ ...nameStyle, fontFamily: "var(--mono, monospace)" }}>
         {short(node.label)}
@@ -379,22 +379,22 @@ function Detail({ edge, map }: { edge: ProductKgEdge | null; map: ProductAccessM
   if (!edge)
     return (
       <p className={s.help} data-testid="product-kg-edge-detail">
-        간선을 고르면(클릭 · 키보드) 그 칸의 판정을 보입니다.
+        간선을 고르면(클릭 / 키보드) 그 칸의 판정을 보입니다.
       </p>
     );
   const c = edge.cell;
   const v = c.verdict;
   const reasons = v ? [...v.oracleReasonCodes, ...v.productReasonCodes] : [];
-  const who = c.role === "owner" ? `${map.owner} · 소유(A)` : `${map.cross} · 교차(B)`;
+  const who = c.role === "owner" ? `${map.owner} / 소유(A)` : `${map.cross} / 교차(B)`;
   return (
     <div className={cx(s.note)} role="status" data-testid="product-kg-edge-detail" data-edge={edge.kind}>
       <span className={s["lv-grow"]}>
         <b>{`${who} → ${c.resourceType}`}</b>
-        {` · ${edge.label}`}
-        {edge.kind === "owner" ? " · 선언이 정한 소유 계정입니다. 소유 계정 조회 결과가 아닙니다." : null}
-        {v ? ` · 판정 ${v.verdictId} · ${dateTimeOf(v.observedAt)}` : null}
-        {reasons.length ? ` · 사유: ${reasons.map(verdictReasonText).join(" · ")}` : null}
-        {v?.evidenceSeal?.status === "unconfirmed" ? ` · ${EVIDENCE_SEAL_TEXT.unconfirmed}` : null}
+        {` / ${edge.label}`}
+        {edge.kind === "owner" ? " / 선언이 정한 소유 계정입니다. 소유 계정 조회 결과가 아닙니다." : null}
+        {v ? ` / 판정 ${v.verdictId} / ${dateTimeOf(v.observedAt)}` : null}
+        {reasons.length ? ` / 사유: ${reasons.map(verdictReasonText).join(" / ")}` : null}
+        {v?.evidenceSeal?.status === "unconfirmed" ? ` / ${EVIDENCE_SEAL_TEXT.unconfirmed}` : null}
       </span>
     </div>
   );

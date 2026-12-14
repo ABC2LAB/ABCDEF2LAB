@@ -285,7 +285,7 @@ describe("sentRequestsOf — '보낸 요청' 칸(사용자 11/25: 총계 + 마�
           total: 56,
         }),
       ),
-    ).toEqual({ value: "56건", detail: "모델 50 · 로그인 6" });
+    ).toEqual({ value: "56건", detail: "모델 50 / 로그인 6" });
     expect(
       sentRequestsOf(
         flowWith({
@@ -298,7 +298,7 @@ describe("sentRequestsOf — '보낸 요청' 칸(사용자 11/25: 총계 + 마�
           total: 88,
         }),
       ),
-    ).toEqual({ value: "88건", detail: "모델 50 · 로그인 6 · 확정 2 · 탐색 30" });
+    ).toEqual({ value: "88건", detail: "모델 50 / 로그인 6 / 확정 2 / 탐색 30" });
   });
 
   it("총계를 모르면 0 · 모델 수로 대신하지 않고 '—'와 까닭", () => {
@@ -314,7 +314,7 @@ describe("sentRequestsOf — '보낸 요청' 칸(사용자 11/25: 총계 + 마�
           total: null,
         }),
       ),
-    ).toEqual({ value: "—", detail: "탐색 요청 수를 확인하지 못해 총계를 모릅니다 · 모델 50 · 로그인 6 · 탐색 모름" });
+    ).toEqual({ value: "—", detail: "탐색 요청 수를 확인하지 못해 총계를 모릅니다 / 모델 50 / 로그인 6 / 탐색 모름" });
     expect(
       sentRequestsOf(
         flowWith({
@@ -327,7 +327,7 @@ describe("sentRequestsOf — '보낸 요청' 칸(사용자 11/25: 총계 + 마�
           total: null,
         }),
       )?.detail,
-    ).toBe("분류 안 된 프로그램 요청이 있어 총계를 모릅니다 · 모델 3 · 분류 안 된 프로그램 요청 1");
+    ).toBe("분류 안 된 프로그램 요청이 있어 총계를 모릅니다 / 모델 3 / 분류 안 된 프로그램 요청 1");
   });
 
   it("검증 실패는 '검증 실패', 내역 칸이 없거나 응답이 없으면 null", () => {
@@ -374,7 +374,7 @@ describe("저널 없음(journal none — 계약 workbench-live-data §4, 2026-11
     const flow = parseE2Flow(none());
     expect(flow.journal).toBe("none");
     expect(flow.calls).toEqual([]);
-    expect(sentRequestsOf(flow)).toEqual({ value: "37건", detail: "모델 0 · 탐색 37" });
+    expect(sentRequestsOf(flow)).toEqual({ value: "37건", detail: "모델 0 / 탐색 37" });
   });
 
   it.each([

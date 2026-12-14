@@ -45,7 +45,7 @@ describe("단가 상한 안내", () => {
     const c = parsed(caps());
     expect(c.source).toBe("requoted");
     expect(priceCapsNotes(c)).toEqual([
-      { tone: "info", text: "단가 상한: 점검 시작 때 다시 읽은 단가 × 1.5 — 입력 $0.255 · 출력 $2.28 (100만 토큰당)." },
+      { tone: "info", text: "단가 상한: 점검 시작 때 다시 읽은 단가 × 1.5 — 입력 $0.255 / 출력 $2.28 (100만 토큰당)." },
     ]);
   });
 
@@ -70,7 +70,7 @@ describe("단가 상한 안내", () => {
     expect(priceCapsNotes(c)).toEqual([
       {
         tone: "warn",
-        text: "단가 상한: 단가 목록을 읽지 못함. 설치 때 승인한 상한 입력 $0.2 · 출력 $1.5 (100만 토큰당)을 썼어요. 이보다 비싼 제공자는 빠져요.",
+        text: "단가 상한: 단가 목록을 읽지 못함. 설치 때 승인한 상한 입력 $0.2 / 출력 $1.5 (100만 토큰당)을 썼어요. 이보다 비싼 제공자는 빠져요.",
       },
     ]);
   });
@@ -190,7 +190,7 @@ describe("단가 상한 한 줄(보고서 머리, 사용자 12/03)", () => {
         }),
       ),
     );
-    expect(b.warn).toBe("설치 때 상한 사용 · 제공자 2곳 빠짐");
+    expect(b.warn).toBe("설치 때 상한 사용 / 제공자 2곳 빠짐");
     // 어느 제공자가 왜 빠졌는지는 마우스 글에 줄마다
     expect(b.detail.split("\n")).toEqual(
       priceCapsNotes(

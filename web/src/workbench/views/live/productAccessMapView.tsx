@@ -124,7 +124,7 @@ export function notInstalled(error: unknown): boolean {
 /** 409 는 오류가 아니라 '이 점검에는 제품 지도를 만들 근거가 없다'는 안내다(§2.4). */
 const CONFLICT_TEXT: Record<string, string> = {
   product_access_map_no_declaration: "이 점검은 정책 선언 없이 시작해 제품 지도를 만들 수 없습니다.",
-  product_access_map_roles_undeclared: "정책 선언에 소유 · 교차 계정 역할이 없어 제품 지도를 만들 수 없습니다.",
+  product_access_map_roles_undeclared: "정책 선언에 소유 / 교차 계정 역할이 없어 제품 지도를 만들 수 없습니다.",
   product_access_map_binding_unavailable: "이 점검에 결속된 회차가 없어 제품 지도를 읽을 수 없습니다.",
 };
 
@@ -150,7 +150,7 @@ export function failText(error: unknown): { text: string; warn: boolean } {
   }
   const text: Record<number, string> = {
     0: "제품 지도를 읽지 못했습니다(연결 실패).",
-    401: "제품 지도를 읽지 못했습니다 · 다시 로그인해 주세요.",
+    401: "제품 지도를 읽지 못했습니다 / 다시 로그인해 주세요.",
     403: "이 점검의 제품 지도를 볼 권한이 없거나 승인이 바뀌었습니다.",
     422: "제품 지도 기록이 서로 맞지 않거나 상한을 넘어 표시하지 않습니다.",
     503: "제품 지도 서비스가 응답하지 않거나 당시 정책 선언을 확인하지 못했습니다.",
@@ -217,12 +217,12 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
   return (
     <>
       <p className={s.help}>
-        <span className={s.pill}>제품</span> {`출처: 정책 선언 ${map.policySource.ref} · 수평(종류 × A/B)`}
+        <span className={s.pill}>제품</span> {`출처: 정책 선언 ${map.policySource.ref} / 수평(종류 × A/B)`}
         {c ? (
           <>
-            {` · ${CONFIRMATION_TEXT[c.status]}`}
+            {` / ${CONFIRMATION_TEXT[c.status]}`}
             {c.reason ? (
-              <span title={c.reason} data-reason={c.reason}>{` · ${verdictReasonText(c.reason)}`}</span>
+              <span title={c.reason} data-reason={c.reason}>{` / ${verdictReasonText(c.reason)}`}</span>
             ) : null}
           </>
         ) : null}
@@ -240,7 +240,7 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
       {map.hiddenRecords ? (
         <p className={cx(s.note, s.warn)} role="note">
           <Icon name="alert" />
-          <span>{`판정 기록 무결성 확인 실패 ${map.hiddenRecords}건 · 값과 자원 종류를 숨겨 칸에 두지 않습니다`}</span>
+          <span>{`판정 기록 무결성 확인 실패 ${map.hiddenRecords}건 / 값과 자원 종류를 숨겨 칸에 두지 않습니다`}</span>
         </p>
       ) : null}
     </>
@@ -251,7 +251,7 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
 export function ProductMapFootnote() {
   return (
     <p className={s.help}>
-      ‘판정 불가’ · ‘관측 근거 없음’은 취약점이 없다는 뜻이 아닙니다. 확정도 검토 대상 후보이며 자동 확정 발견이
+      ‘판정 불가’ / ‘관측 근거 없음’은 취약점이 없다는 뜻이 아닙니다. 확정도 검토 대상 후보이며 자동 확정 발견이
       아닙니다.
     </p>
   );
@@ -263,7 +263,7 @@ export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload:
     <>
       <ProductMapSummary map={map} reload={reload} />
       <div style={wrapStyle}>
-        <table style={tableStyle} aria-label="자원 종류 × 소유 · 교차 계정 제품 접근통제 격자">
+        <table style={tableStyle} aria-label="자원 종류 × 소유 / 교차 계정 제품 접근통제 격자">
           <thead>
             <tr>
               <th scope="col" style={{ ...thCol, textAlign: "left" }}>
@@ -318,11 +318,11 @@ function Cell({ cell }: { cell: ProductMapCell }) {
     >
       <span>{label}</span>
       {cell.projectionError ? <small>{PRODUCT_MAP_ERROR_TEXT[cell.projectionError]}</small> : null}
-      {v && reasons.length ? <small>{reasons.map(verdictReasonText).join(" · ")}</small> : null}
+      {v && reasons.length ? <small>{reasons.map(verdictReasonText).join(" / ")}</small> : null}
       {v?.evidenceSeal?.status === "unconfirmed" ? (
         <small data-seal="unconfirmed">{EVIDENCE_SEAL_TEXT.unconfirmed}</small>
       ) : null}
-      {v ? <small>{`판정 ${v.verdictId} · ${dateTimeOf(v.observedAt)}`}</small> : null}
+      {v ? <small>{`판정 ${v.verdictId} / ${dateTimeOf(v.observedAt)}`}</small> : null}
     </span>
   );
 }

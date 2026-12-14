@@ -104,6 +104,50 @@ it("상세: 결정 · 사유 · 보냄 · 응답 · 헤더 본문 '저장 안 �
   expect(d.fields).toEqual({ request_headers: ns, request_body: ns, response_headers: ns, response_body: ns });
 });
 
+it("상세: 화면용 요청/응답 기록이 있으면 헤더 / 본문 원문과 Host / 요청 대상을 읽는다(12/14)", () => {
+  const d = parseE2RequestDetail(
+    detail({
+      request_host: "target.test",
+      request_target: "/api/users/1?x=1",
+      request_headers: { state: "stored", headers: [{ name: "Cookie", value: "sid=s1" }], truncated: true },
+      request_body: { state: "withheld", reason: "binary", size: 4 },
+      response_headers: { state: "stored" },
+      response_body: { state: "stored", text: "", size: 0 },
+    }),
+    "call-3",
+    A1,
+  );
+  expect(d).toMatchObject({ request_host: "target.test", request_target: "/api/users/1?x=1" });
+  expect(d.fields).toEqual({
+    request_headers: {
+      state: "stored",
+      code: "stored",
+      headers: [{ name: "Cookie", value: "sid=s1" }],
+      truncated: true,
+    },
+    request_body: { state: "withheld", code: "withheld", reason: "binary", size: 4 },
+    response_headers: { state: "stored", code: "stored", headers: [], truncated: false },
+    response_body: { state: "stored", code: "stored", text: "", size: 0, truncated: false },
+  });
+});
+
+it.each([
+  ["본문 글 없음", { response_body: { state: "stored", size: 3 } }],
+  ["본문 크기 없음", { response_body: { state: "stored", text: "abc" } }],
+  ["헤더 칸에 싣지 않음", { request_headers: { state: "withheld", reason: "protected", size: 1 } }],
+  ["싣지 않은 사유 없음", { request_body: { state: "withheld", size: 1 } }],
+  ["헤더 줄 모양 틀림", { request_headers: { state: "stored", headers: [{ name: "", value: "x" }] } }],
+  ["헤더 줄 너무 많음", { request_headers: { state: "stored", headers: Array(1025).fill({ name: "A", value: "b" }) } }],
+  ["본문 너무 김", { response_body: { state: "stored", text: "x".repeat((64 << 10) + 1), size: 1 } }],
+  [
+    "보내지 않은 시도에 원문",
+    { request_written: false, request_body: { state: "stored", text: "a", size: 1 }, forward_attempted: false },
+  ],
+  ["보내지 않은 시도에 요청 대상", { request_written: false, request_target: "/x" }],
+])("상세: %s 이면 받지 않는다", (_name, change) => {
+  expect(() => parseE2RequestDetail(detail(change), "call-3", A1)).toThrow();
+});
+
 it("상세: 물은 호출 · 시도와 다른 줄은 버린다(다른 요청 결과를 이 줄에 붙이지 않음)", () => {
   expect(() => parseE2RequestDetail(detail(), "call-3", A2)).toThrow();
   expect(() => parseE2RequestDetail(detail(), "call-9", A1)).toThrow();
@@ -154,7 +198,7 @@ it("경로 표시: 원문 · 이전 기록의 가린 틀 · 원문 없음(기록
   expect(pathDetailText("exact", "/users/123")).toBe("실제 요청 경로 원문");
   expect(pathDetailText("pattern_only", "/users/{id}")).toMatch(/이전 기록이라 값을 가린 경로 틀/);
   expect(pathDetailText("unavailable", "/{too_long}")).toBe("경로가 너무 길어 원문을 남기지 않았어요");
-  expect(pathDetailText("unavailable", "/{protected}")).toMatch(/보호 값\(제어 비밀 · E③ 표식\)/);
+  expect(pathDetailText("unavailable", "/{protected}")).toMatch(/보호 값\(제어 비밀 \/ E③ 표식\)/);
   expect(pathDetailText("unavailable")).toBe("이 시도의 경로가 기록되지 않았어요");
 });
 

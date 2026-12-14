@@ -3,12 +3,13 @@
 // 기존 workflow snapshot의 관찰 커버리지. 집계·정규화는 lib seam, 기존 표시 구조를 재사용한다.
 
 import type { CSSProperties } from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import {
   attempted,
   type CoverageArea,
   type CoverageData,
+  type CoverageEndpoint,
   type CoverageStatus,
   coverageIssues,
   parseCoverage,
@@ -21,9 +22,12 @@ import {
 
 import { useUrl } from "../../live/urlDiagnosis";
 import { cx } from "../../lib/cx";
+import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
+import { CloseInspButton, InspHead, Isec, Kv, PaneToggle } from "../../ui/parts";
 import s from "../../workbench.module.css";
-import { UrlHead } from "./urlParts";
+import { BackButton, UrlHead } from "./urlParts";
+import { Pth } from "./workflowViews";
 
 /**
  * status → 색(인라인 React.CSSProperties). coverage.ts 의 STATUS_STYLE 은 옛 abc2lab.css 토큰
@@ -165,17 +169,18 @@ function AreaBlock({ a }: { a: CoverageArea }) {
         <span style={areaName}>{a.label}</span>
         <span style={axisChip}>{AXIS_LABEL[a.axis]}</span>
         <small className={s.help}>
-          관찰·시도 기록 {attempted(a)} / 표시 끝점 {total(a)}
+          관찰/시도 기록 {attempted(a)} / 표시 끝점 {total(a)}
         </small>
       </div>
       <CoverageBar a={a} />
-      <p className={s.help}>{shown.map((st) => `${STATUS_LABEL[st]} ${a.counts[st]}`).join(" · ") || "집계 없음"}</p>
+      <p className={s.help}>{shown.map((st) => `${STATUS_LABEL[st]} ${a.counts[st]}`).join(" / ") || "집계 없음"}</p>
     </div>
   );
 }
 
 /** 실제 task/job 결속이 있는 workflow만 표시한다. */
 export function UrlCoverageLive() {
+  const { goTo, openInsp } = useShell();
   const job = useUrl((st) => st.job);
   const available = !!job?.task_id && !!job.input.workflow_mode;
   const flow = useUrl((st) => st.flow);
@@ -196,10 +201,19 @@ export function UrlCoverageLive() {
 
   const sum = data ? summarize(data) : null;
   const issues = data ? coverageIssues(data) : null;
+  // 오른쪽 패널에 보이는 끝점. 고른 적이 없거나 목록에서 사라지면 첫 끝점 — 패널을 빈 채 두지 않는다(사용자 12/14)
+  const [pickId, setPickId] = useState<string | null>(null);
+  const endpoints = data?.endpoints ?? [];
+  const picked = endpoints.find((e) => e.id === pickId) ?? endpoints[0] ?? null;
 
   return (
     <>
-      <UrlHead title="커버리지" crumb="커버리지" />
+      {/* 점검별 대시보드 카드 버튼으로 오므로 돌아가는 버튼을 둔다(사용자 12/14, 접근통제 지도 화면과 같은 방식) */}
+      <UrlHead
+        title="커버리지"
+        crumb="커버리지"
+        acts={<BackButton to="대시보드" onClick={() => goTo("dashboard")} />}
+      />
       <div className={s.vb}>
         <div className={s.vm}>
           {data?.mock ? (
@@ -228,7 +242,7 @@ export function UrlCoverageLive() {
             <section className={s.isec} aria-label="커버리지 요약">
               <h2>검사 커버리지 요약</h2>
               <p className={s.help}>
-                현재 workflow의 방문·선택·응답 관찰입니다. ‘미시도’는 조회 안 함이며 ‘취약 없음·안전’이 아닙니다. 방문과
+                현재 workflow의 방문/선택/응답 관찰입니다. ‘미시도’는 조회 안 함이며 ‘취약 없음/안전’이 아닙니다. 방문과
                 HTTP 응답은 취약점 검사 완료나 E③ 판정을 뜻하지 않습니다.
               </p>
               <div style={chipRow}>
@@ -236,7 +250,7 @@ export function UrlCoverageLive() {
                   표시 끝점 <b>{sum.planned}</b>
                 </span>
                 <span style={neutralChip}>
-                  관찰·시도 기록 <b>{sum.attempted}</b>
+                  관찰/시도 기록 <b>{sum.attempted}</b>
                 </span>
               </div>
               <StatusChips counts={sum.byStatus} />
@@ -248,7 +262,7 @@ export function UrlCoverageLive() {
             <section className={s.isec} aria-label="워크플로 서버 누계">
               <h2>워크플로 서버 누계</h2>
               <p className={s.help}>
-                관찰 갱신판 {data.snapshotRevision} · 상태{" "}
+                관찰 갱신판 {data.snapshotRevision} / 상태{" "}
                 {
                   (
                     {
@@ -262,7 +276,7 @@ export function UrlCoverageLive() {
                     } as Record<string, string>
                   )[data.stage ?? "unknown"]
                 }{" "}
-                · 누계와 표시 끝점 수는 다를 수 있습니다.
+                / 누계와 표시 끝점 수는 다를 수 있습니다.
               </p>
               <div style={chipRow}>
                 {Object.entries(WORKFLOW_COUNT_LABEL).map(([key, label]) => (
@@ -273,28 +287,55 @@ export function UrlCoverageLive() {
               </div>
             </section>
           ) : null}
+          {/* 끝점 하나 = 한 줄 목록을 칸 안에서 스크롤하고, 누르면 오른쪽 패널에 자세한 내용(사용자 12/14 — 전송 통제 흐름 ·
+              탐색 결과와 같은 짜임) */}
           {data?.endpoints ? (
             <section className={s.isec} aria-label="끝점별 관찰">
               <h2>끝점별 관찰</h2>
               {!data.endpoints.length ? (
                 <p className={s.empty}>표시할 끝점이 없습니다. 검사 완료나 안전을 뜻하지 않습니다.</p>
-              ) : null}
-              {data.endpoints.map((e) => (
-                <article key={e.id} style={areaBox}>
-                  <p>
-                    <code>
-                      {e.method} {e.path || "경로 불명"}
-                    </code>{" "}
-                    · {e.source}
-                  </p>
-                  <p>
-                    {e.visited === null ? "방문 불명" : e.visited ? "방문함" : "미방문"} ·{" "}
-                    {e.selected === null ? "선택 불명" : e.selected ? "선택됨" : "미선택"} · 응답{" "}
-                    {e.status ?? "관찰 없음"} · {STATUS_LABEL[e.coverage]}
-                  </p>
-                  {e.observationError ? <p className={s.help}>{e.observationError}</p> : null}
-                </article>
-              ))}
+              ) : (
+                <section className={s.log} aria-label="끝점 목록">
+                  <div className={cx(s.lh, s["cov-cols"])}>
+                    <span>메서드</span>
+                    <span>경로</span>
+                    <span>출처</span>
+                    <span>관찰</span>
+                    <span>응답</span>
+                    <span>커버리지</span>
+                  </div>
+                  {data.endpoints.map((e) => {
+                    const on = picked?.id === e.id;
+                    return (
+                      <button
+                        key={e.id}
+                        className={cx(s.lr, s["cov-cols"], on && s.on)}
+                        type="button"
+                        aria-current={on ? "true" : undefined}
+                        onClick={() => {
+                          setPickId(e.id);
+                          openInsp();
+                        }}
+                      >
+                        <span className={cx(s.m, s[e.method])}>{e.method}</span>
+                        <span className={s.p}>{e.path ? <Pth p={e.path} /> : "경로 불명"}</span>
+                        <span className={s.lk}>{e.source}</span>
+                        <span className={s.lk}>
+                          {[visitText(e.visited), selectText(e.selected), e.observationError]
+                            .filter(Boolean)
+                            .join(" / ")}
+                        </span>
+                        <span className={s.lk}>{e.status ?? "—"}</span>
+                        <span>
+                          <span style={{ ...chipBase, ...STATUS_STYLE[e.coverage], padding: "1px 7px" }}>
+                            {STATUS_LABEL[e.coverage]}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </section>
+              )}
             </section>
           ) : null}
           {data ? (
@@ -307,12 +348,65 @@ export function UrlCoverageLive() {
               )}
               {/* 스코프 표기 — 정책 버전을 변형·절단 없이 그대로(감사 표기와 1:1) */}
               <p className={s.help}>
-                자료 범위: 워크플로 관찰 · E③ 판정 아님 · 정책 판은 이 자료에서 제공하지 않습니다.
+                자료 범위: 워크플로 관찰 / E③ 판정 아님 / 정책 판은 이 자료에서 제공하지 않습니다.
               </p>
             </section>
           ) : null}
         </div>
+        <aside className={s.vi} aria-label="끝점 상세">
+          {picked ? (
+            <EndpointDetail e={picked} />
+          ) : (
+            <>
+              <div className={s["vi-head"]}>
+                <div>
+                  <h2>끝점을 고르세요</h2>
+                </div>
+                <CloseInspButton label="끝점 상세" />
+              </div>
+              <p className={s.empty}>끝점별 관찰 줄을 누르면 그 끝점의 방문 / 선택 / 응답이 여기에 나옵니다.</p>
+            </>
+          )}
+        </aside>
+        <PaneToggle />
       </div>
+    </>
+  );
+}
+
+function visitText(v: boolean | null): string {
+  if (v === null) return "방문 불명";
+  return v ? "방문함" : "미방문";
+}
+function selectText(v: boolean | null): string {
+  if (v === null) return "선택 불명";
+  return v ? "선택됨" : "미선택";
+}
+
+/** 오른쪽 패널: 고른 끝점 하나. 예전 줄의 값을 줄이지 않고 이름 · 값 줄로(사용자 12/14) */
+function EndpointDetail({ e }: { e: CoverageEndpoint }) {
+  return (
+    <>
+      <InspHead
+        eyebrow="끝점 상세"
+        title={
+          <code>
+            {e.method} {e.path || "경로 불명"}
+          </code>
+        }
+        chips={<span style={{ ...chipBase, ...STATUS_STYLE[e.coverage] }}>{STATUS_LABEL[e.coverage]}</span>}
+      />
+      <Isec t="관찰">
+        <Kv
+          rows={[
+            ["출처", e.source],
+            ["방문", visitText(e.visited)],
+            ["선택", selectText(e.selected)],
+            ["응답", e.status ?? "관찰 없음"],
+            ...(e.observationError ? ([["관찰 오류", e.observationError]] as [string, string][]) : []),
+          ]}
+        />
+      </Isec>
     </>
   );
 }

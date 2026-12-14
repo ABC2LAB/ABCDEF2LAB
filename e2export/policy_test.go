@@ -121,6 +121,14 @@ func TestPolicyFingerprintRejectsInvalid(t *testing.T) {
 	if _, err := PolicyFingerprint(c, 20, b); err == nil {
 		t.Fatal("미정 종료 상한을 수용함")
 	}
+	// Planner 라운드는 1 이상 코드 상한 이하만 받는다(설치 기본값 100보다 큰 값도 상한 안이면 받음).
+	for rounds, ok := range map[uint64]bool{0: false, 101: true, MaxPlannerRoundsLimit: true, MaxPlannerRoundsLimit + 1: false} {
+		c, b = policyFixture()
+		b.MaxPlannerRounds = rounds
+		if _, err := PolicyFingerprint(c, 20, b); (err == nil) != ok {
+			t.Fatalf("Planner 라운드 %d: err=%v 기대 수용=%v", rounds, err, ok)
+		}
+	}
 }
 
 func TestPolicyFingerprintEvaluationModeAndRunBinding(t *testing.T) {

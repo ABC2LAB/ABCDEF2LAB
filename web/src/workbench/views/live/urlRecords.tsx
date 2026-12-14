@@ -38,14 +38,14 @@ export const RUN_CHIPS: ReadonlyArray<Chip<RunKind>> = [
   ["scope", "범위 확인 대기", false, "탐색을 마치고 점검할 경로 선택을 기다리는 점검"],
 ];
 export const DONE_CHIPS: ReadonlyArray<Chip<DoneKind>> = [
-  ["all", "전체", true, "끝난 점검 모두"],
+  ["all", "전체", true, "완료된 점검 모두"],
   ["hit", "발견 있음", true, "확정 발견이 있는 점검"],
   ["review", "검토 필요", false, "사람이 검토할 취약점이 있는 점검"],
   [
     "clean",
     "발견 없음",
     true,
-    "계획한 작업을 모두 마쳤고 정상 대조 결과만 있는 점검(확정 · 검토 필요 · 미실행 · 결과 불명 0건) · 발견이 없다고 안전하다는 뜻은 아닙니다",
+    "계획한 작업을 모두 마쳤고 정상 대조 결과만 있는 점검(확정 / 검토 필요 / 미실행 / 결과 불명 0건) / 발견이 없다고 안전하다는 뜻은 아닙니다",
   ],
   ["und", "판단 불가", true, "미실행 또는 결과 불명이 있는 점검"],
 ];
@@ -90,16 +90,16 @@ export function Chips<K extends string>({
 
 /** 목록 행의 저장 상태로만 필터링한다. 판정 집계는 선택한 Job의 보고서를 실제로 읽은 뒤에만 보인다. */
 const RUN_STATES: ReadonlyArray<Chip<string>> = [
-  ["all", "전체", true, "활성·시작 전·결과 불명 회차"],
+  ["all", "전체", true, "활성/시작 전/결과 불명 회차"],
   ["preparing", "진단 준비", true, "진단 준비 중인 회차"],
   ["running", "엔진 실행", true, "저장된 상태가 엔진 실행인 회차"],
-  ["stopping", "중지·마감", false, "중지와 마감을 처리 중인 회차"],
+  ["stopping", "중지/마감", false, "중지와 마감을 처리 중인 회차"],
   ["prestart", "시작 전", true, "승인 대기 또는 실행 전 검증 완료"],
   ["unknown", "상태 확인 필요", true, "실행 또는 결과가 불명인 회차"],
 ];
 const DONE_STATES: ReadonlyArray<Chip<string>> = [
-  ["all", "전체", true, "보존된 마감·중지·실패 회차"],
-  ["completed", "점검 완료", true, "서버가 실행 마감을 기록한 회차 (일부 완료 · 검사 안 함 포함)"],
+  ["all", "전체", true, "보존된 마감/중지/실패 회차"],
+  ["completed", "점검 완료", true, "서버가 실행 마감을 기록한 회차 (일부 완료 / 검사 안 함 포함)"],
   ["cancelled", "중지됨", true, "중지한 회차, 부분 보고서가 있을 수 있음"],
   ["failed", "진단 실패", true, "실패한 회차, 부분 보고서가 있을 수 있음"],
 ];
@@ -136,7 +136,7 @@ function PickLoading({ title, name }: { title: string; name: string }) {
 
 function RecordList({ finished }: { finished: boolean }) {
   const { route, goTo } = useShell();
-  const title = finished ? "끝난 점검" : "진행 중인 점검";
+  const title = finished ? "점검 완료" : "진행 중인 점검";
   const visible = route === (finished ? "finished" : "running");
   const page = useUrlRuns((st) => st.page);
   const owner = useUrlRuns((st) => st.owner);
@@ -183,14 +183,14 @@ function RecordList({ finished }: { finished: boolean }) {
     );
   else if (picking) detail = <PickLoading title={title} name={picking.display_name?.trim() || picking.id} />;
 
-  let emptyText = finished ? "이 상태의 끝난 점검이 없습니다." : "이 상태의 점검이 없습니다.";
+  let emptyText = finished ? "이 상태의 완료된 점검이 없습니다." : "이 상태의 점검이 없습니다.";
   if (showHidden) emptyText = "삭제한 점검이 없습니다.";
   return (
     <>
       <UrlHead title={title} crumb={title} acts={<InspOpenButton>상세</InspOpenButton>} />
       <div className={s.vb}>
         <div className={s.vm}>
-          <section className={s.sec} aria-label={finished ? "끝난 점검 목록" : "진행 중인 점검 목록"}>
+          <section className={s.sec} aria-label={finished ? "완료된 점검 목록" : "진행 중인 점검 목록"}>
             <div className={cx(s.sh, s["rec-sh"])}>
               <Chips
                 label="상태로 거르기"
@@ -206,7 +206,7 @@ function RecordList({ finished }: { finished: boolean }) {
                   <button
                     className={s.aside}
                     type="button"
-                    title="화면에서 삭제한 끝난 점검(기록은 남아 있음)"
+                    title="화면에서 삭제한 완료된 점검(기록은 남아 있음)"
                     aria-pressed={showHidden}
                     onClick={() => {
                       setShowingHiddenRuns(!showHidden);

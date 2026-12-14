@@ -263,7 +263,7 @@ export function endedStatOf(
     })),
     ...pvRows.filter(isShownPv).map((r) => ({
       key: r.verdictId,
-      title: `${r.resourceType} · 교차 계정 조회`,
+      title: `${r.resourceType} / 교차 계정 조회`,
       sev: "none" as const,
       verdict: PV_V[r.oracleValue],
       entry: null,
@@ -458,7 +458,7 @@ const vOf = (x: EndedStat): Record<VKey, number> => ({
   u: x.undecided,
 });
 const vTotal = (v: Record<VKey, number>) => v.c + v.r + v.u;
-const vText = (v: Record<VKey, number>) => VERDICTS.map(([k, l]) => `${l} ${v[k]}`).join(" · ");
+const vText = (v: Record<VKey, number>) => VERDICTS.map(([k, l]) => `${l} ${v[k]}`).join(" / ");
 
 function VerdictLegend({ v, fail, stop }: { v?: Record<VKey, number>; fail?: boolean; stop?: boolean }) {
   return (
@@ -578,7 +578,7 @@ export function TrendChart({ groups, onOpen }: { groups: TrendGroup[]; onOpen: (
           style={{ gridTemplateColumns: groups.map((g) => `${g.cols.length + GROUP_PAD}fr`).join(" ") }}
         >
           {groups.map((g, gi) => (
-            <li key={g.key} className={s["ov-grp"]} aria-label={`${g.host} · 점검 ${g.cols.length}회`}>
+            <li key={g.key} className={s["ov-grp"]} aria-label={`${g.host} / 점검 ${g.cols.length}회`}>
               <ol className={s["ov-cols"]} style={{ gridTemplateColumns: `repeat(${g.cols.length}, minmax(0, 1fr))` }}>
                 {g.cols.map(({ row, run }, ci) => {
                   const i = starts[gi] + ci;
@@ -588,10 +588,10 @@ export function TrendChart({ groups, onOpen }: { groups: TrendGroup[]; onOpen: (
                   const v = st ? vOf(st) : null;
                   const cut = cutOf(row.state);
                   let state = "읽는 중";
-                  if (run && cut) state = `${CUT_TEXT[cut]} · 판정 없음`;
+                  if (run && cut) state = `${CUT_TEXT[cut]} / 판정 없음`;
                   else if (run?.stat === "none") state = "결과 없음";
                   else if (run?.stat === "error") state = "결과 못 읽음";
-                  const partial = v && cut ? `${CUT_TEXT[cut]} · 일부 결과 · ` : "";
+                  const partial = v && cut ? `${CUT_TEXT[cut]} / 일부 결과 / ` : "";
                   const label = `${date ?? "날짜 없음"} ${g.host} — ${v ? `${partial}${vText(v)}` : state}`;
                   return (
                     <li key={row.id}>
@@ -610,11 +610,11 @@ export function TrendChart({ groups, onOpen }: { groups: TrendGroup[]; onOpen: (
                           <span>
                             {[monthDayTime(at), run?.stat === undefined ? null : urlStateText(row.state)]
                               .filter(Boolean)
-                              .join(" · ")}
+                              .join(" / ")}
                           </span>
                           {v && cut ? (
                             <span className={cut === "failed" ? s["ov-tipbad"] : undefined}>
-                              {`${CUT_TEXT[cut]} · 남은 결과만`}
+                              {`${CUT_TEXT[cut]} / 남은 결과만`}
                             </span>
                           ) : null}
                           {v ? (
@@ -950,7 +950,7 @@ export function withFollowup(
 export type TimeSort = "default" | "desc" | "asc";
 const TIME_SORT_NEXT: Readonly<Record<TimeSort, TimeSort>> = { default: "desc", desc: "asc", asc: "default" };
 const TIME_SORT_TEXT: Readonly<Record<TimeSort, string>> = {
-  default: "기본(판정 · 위험도 순)",
+  default: "기본(판정 / 위험도 순)",
   desc: "최근 순",
   asc: "오래된 순",
 };
@@ -1057,8 +1057,8 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           <input
             type="search"
             className={s["ov-vq"]}
-            aria-label="취약점 이름 · 경로 찾기"
-            placeholder="취약점 이름 · 경로"
+            aria-label="취약점 이름 / 경로 찾기"
+            placeholder="취약점 이름 / 경로"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -1096,7 +1096,7 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           type="button"
           className={s["ov-vsort"]}
           aria-pressed={timeSort !== "default"}
-          aria-label={`발견 시각 순서: ${TIME_SORT_TEXT[timeSort]}`}
+          aria-label={`발견 시간 순서: ${TIME_SORT_TEXT[timeSort]}`}
           title={TIME_SORT_TEXT[timeSort]}
           onClick={() => setTimeSort(TIME_SORT_NEXT[timeSort])}
         >
@@ -1155,10 +1155,10 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
  * '허용 n · 막음 n'의 막음은 그 둘의 합이다 — 그래서 둘을 같은 색(채움 · 빗금)으로 그린다.
  */
 export const E2_PARTS: readonly [keyof E2Sum, string, string][] = [
-  ["allowed", "허용 · 응답 받음", "ov-ea"],
+  ["allowed", "허용 / 응답 받음", "ov-ea"],
   ["denied", "정책으로 막음", "ov-ed"],
   ["unsupported", "미지원 경로 막음", "ov-eu"],
-  ["unsure", "결과 불명 · 실패", "ov-ex"],
+  ["unsure", "결과 불명 / 실패", "ov-ex"],
 ];
 const e2Blocked = (e2: E2Sum) => e2.denied + e2.unsupported;
 const e2Sum = (e2: E2Sum) => E2_PARTS.reduce((n, [k]) => n + e2[k], 0);
@@ -1246,7 +1246,7 @@ export function e2CardSubOf(tally: E2Tally): string | null {
     tally.unread ? `못 읽음 ${tally.unread}건 뺌` : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
   return note || null;
 }
 
@@ -1316,7 +1316,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
 
   // ── 머리: 집계 기준 ──
   const scopeText = listReady
-    ? `최근 점검 ${rows.length}건 기준${page?.more ? " · 더 있음 · 그 뒤는 세지 않음" : ""}`
+    ? `최근 점검 ${rows.length}건 기준${page?.more ? " / 더 있음 / 그 뒤는 세지 않음" : ""}`
     : "점검 목록을 읽는 중";
 
   const trendCols: TrendCol[] = doneRows
@@ -1342,10 +1342,10 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
     noResult ? `결과 없이 끝남 ${noResult}건` : null,
     failedReads ? `결과 못 읽음 ${failedReads}건` : null,
     // 주소를 못 읽은 점검은 어느 대상인지 몰라 합계에 넣지 않는다(#978 이경준 P2-4)
-    unknownTargets.length ? `대상 확인 못 함 ${unknownTargets.length}건 · 합계에서 뺌` : null,
+    unknownTargets.length ? `대상 확인 못 함 ${unknownTargets.length}건 / 합계에서 뺌` : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
 
   return (
     <>
@@ -1370,7 +1370,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
             <KpiTile
               k="조치 완료"
               n={loading ? null : fixTally.fixed}
-              sub={fixTally.unread ? `이행점검 확인 중 · 못 읽음 ${fixTally.unread}건` : "이행점검 수정 확인"}
+              sub={fixTally.unread ? `이행점검 확인 중 / 못 읽음 ${fixTally.unread}건` : "이행점검 수정 확인"}
             />
             <KpiTile
               k="수정 미확인"
@@ -1400,7 +1400,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   onOpen={(row) => open(row, row.report_available ? "report" : "live")}
                 />
               ) : null}
-              {!loading && !trendCols.length ? <RunListStatus empty="끝난 점검이 없어요." /> : null}
+              {!loading && !trendCols.length ? <RunListStatus empty="완료된 점검이 없어요." /> : null}
             </Card>
 
             {/* ③-2 발견된 취약점: 대상마다 마지막 점검. 원형 가운데 전체 수, 위험도별(사용자 11/30) */}
@@ -1423,7 +1423,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   label={
                     loading || noVerdict
                       ? "판정할 결과 없음"
-                      : `위험도별 · 전체 ${donutTotal} · ${donutParts.map((p) => `${p.name} ${p.n}`).join(" · ")}`
+                      : `위험도별 / 전체 ${donutTotal} / ${donutParts.map((p) => `${p.name} ${p.n}`).join(" / ")}`
                   }
                 />
                 {loading || noVerdict ? null : <DonutLegend parts={donutParts} />}
@@ -1431,7 +1431,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
               {!loading && !noVerdict && !now4.c ? (
                 <p
                   className={s["ov-note"]}
-                >{`확정 0 · 판단 불가 ${now4.u} — 확정 0은 취약점이 없다는 뜻이 아니에요`}</p>
+                >{`확정 0 / 판단 불가 ${now4.u} — 확정 0은 취약점이 없다는 뜻이 아니에요`}</p>
               ) : null}
             </Card>
 
@@ -1443,7 +1443,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                 <p className={s["ov-note"]}>
                   {loading ? "결과를 읽는 중" : null}
                   {!loading && noVerdict
-                    ? `판정할 결과가 없어요${failedRuns.length ? ` · 진단 실패 ${failedRuns.length}건` : ""}`
+                    ? `판정할 결과가 없어요${failedRuns.length ? ` / 진단 실패 ${failedRuns.length}건` : ""}`
                     : null}
                   {!loading && !noVerdict && latestRows.length ? "위험도가 매겨진 취약점이 없어요" : null}
                   {!loading && !noVerdict && !latestRows.length
@@ -1475,7 +1475,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                     const lastBad = !lastCut && last && !isStat(runOf(last)?.stat);
                     // 마지막 점검이 끝까지 못 갔을 때 이 줄의 판정이 어디서 왔는지
                     let basis: string | null = null;
-                    if (lastCut && g.stat && g.latest === last) basis = `${CUT_TEXT[lastCut]} · 남은 결과만 셈`;
+                    if (lastCut && g.stat && g.latest === last) basis = `${CUT_TEXT[lastCut]} / 남은 결과만 셈`;
                     else if (lastCut && g.stat) basis = `판정은 ${monthDay(g.latest?.finished_at) ?? "이전"} 점검 기준`;
                     const none = targetNoneText(
                       g.rows.map((r) => cutOf(r.state)),
@@ -1507,7 +1507,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                                 basis,
                               ]
                                 .filter(Boolean)
-                                .join(" · ")}
+                                .join(" / ")}
                             </span>
                           </span>
                           {v ? (
@@ -1529,7 +1529,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   })}
                 </ul>
               ) : (
-                <RunListStatus empty="끝난 점검이 없어요." />
+                <RunListStatus empty="완료된 점검이 없어요." />
               )}
             </Card>
 
@@ -1546,7 +1546,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   name,
                   ink: k === "unsure" ? "dark" : undefined,
                 }))}
-                label={E2_PARTS.map(([k, name]) => `${name} ${e2Total(k)}`).join(" · ")}
+                label={E2_PARTS.map(([k, name]) => `${name} ${e2Total(k)}`).join(" / ")}
               />
               <ul className={s["ov-legend"]}>
                 {E2_PARTS.map(([k, name, cls]) => (
@@ -1566,7 +1566,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                         <span className={s["ov-mut"]}>{monthDay(row.finished_at) ?? "—"}</span>
                         <span className={s["ov-en"]}>{runOf(row)?.host ?? (row.display_name?.trim() || row.id)}</span>
                         <ThinBar parts={E2_PARTS.map(([k, , cls]) => ({ cls, n: e2[k] }))} max={e2Max} />
-                        <span className={s["ov-ef"]}>{`허용 ${e2.allowed} · 막음 ${e2Blocked(e2)}`}</span>
+                        <span className={s["ov-ef"]}>{`허용 ${e2.allowed} / 막음 ${e2Blocked(e2)}`}</span>
                       </li>
                     ))}
                   </ul>

@@ -11,13 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/e2config"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/server"
 )
 
 // 작업대 요청 상세와 전체 기록(2026-11-25 사용자 지시, 재상님 요구사항). 검증한 E② 저널만 읽는다. 저널에는 헤더·본문·
-// 크기·경로 원문이 없으므로(저장하지 않음) 그 칸은 이유 코드로 내린다. 경로는 별도 시도별 화면용 기록에서 읽는다.
-// 저널 형식은 바꾸지 않는다(합성 확인 기준선·동결, 사용자 결정). 크기·헤더 이름은 측정 뒤 후보다(개발 계획).
+// 크기/경로 원문이 없다. 경로는 별도 시도별 화면용 기록에서, 모델 진단 요청의 헤더/본문은 시도별 화면용 요청/응답 기록
+// (server.E2AttemptExchangesDir, 2026-12-14)에서 읽고, 그 기록이 없는 시도의 칸은 이유 코드(not_stored)로 내린다.
+// 저널 형식은 바꾸지 않는다(합성 확인 기준선/동결, 사용자 결정).
 
 const (
 	e2RequestsViewFormat = "abc2lab.e2-flow-requests/v1"
@@ -36,8 +38,13 @@ const (
 
 // 상세 칸·조회 실패의 이유 코드.
 const (
-	// e2FieldNotStored는 헤더·본문처럼 E② 저널이 저장하지 않는 칸이다.
+	// e2FieldNotStored는 헤더/본문처럼 E② 저널이 저장하지 않는 칸이다. 화면용 요청/응답 기록이 없는 시도(이전 회차,
+	// 프로그램 요청, 도구에 돌려주지 않은 응답)도 이 값이다.
 	e2FieldNotStored = "not_stored"
+	// e2FieldStored는 화면용 요청/응답 기록에서 읽은 칸이다(헤더 목록 또는 본문 글).
+	e2FieldStored = "stored"
+	// e2FieldWithheld는 기록은 있지만 그 칸을 싣지 않은 것이다(reason: protected 보호 값, binary 이진 본문).
+	e2FieldWithheld = "withheld"
 	// e2RequestNotFound는 이 회차 저널에 그 호출·시도가 없다는 뜻이다.
 	e2RequestNotFound = "not_found"
 	// e2RequestNotJournaled는 이 회차에 E② 저널이 아직 없다는 뜻이다(실행 전이거나 전송 통제를 거치지 않은 회차).
@@ -76,32 +83,55 @@ type e2RequestsPage struct {
 	NextCursor *uint64 `json:"next_cursor,omitempty"`
 }
 
+// e2RequestField는 헤더/본문 칸이다. state가 stored면 헤더 칸은 headers, 본문 칸은 text(빈 본문이면 빈 글)와 size다.
+// truncated는 화면용 상한(또는 도구에 줄 때 E②가)으로 앞부분만 실었다는 뜻이다. withheld면 reason이 사유다.
 type e2RequestField struct {
-	State string `json:"state"`
+	State     string                    `json:"state"`
+	Headers   []server.E2ExchangeHeader `json:"headers,omitempty"`
+	Text      *string                   `json:"text,omitempty"`
+	Size      *int                      `json:"size,omitempty"`
+	Truncated bool                      `json:"truncated,omitempty"`
+	Reason    string                    `json:"reason,omitempty"`
+}
+
+func exchangeHeaderField(h server.E2ExchangeHeaders) e2RequestField {
+	return e2RequestField{State: e2FieldStored, Headers: h.Lines, Truncated: h.Truncated}
+}
+
+func exchangeBodyField(b server.E2ExchangeBody) e2RequestField {
+	size := b.Size
+	if b.Withheld != "" {
+		return e2RequestField{State: e2FieldWithheld, Size: &size, Reason: b.Withheld}
+	}
+	text := b.Text
+	return e2RequestField{State: e2FieldStored, Text: &text, Size: &size, Truncated: b.Truncated}
 }
 
 type e2RequestDetail struct {
-	Format            string         `json:"format"`
-	CallRef           string         `json:"call_ref"`
-	AttemptID         string         `json:"attempt_id"`
-	Kind              string         `json:"kind"`
-	Index             uint64         `json:"index"`
-	At                time.Time      `json:"at"`
-	Method            string         `json:"method,omitempty"`
-	PathPattern       string         `json:"path_pattern,omitempty"`
-	RuleRef           string         `json:"rule_ref,omitempty"`
-	Decision          string         `json:"decision"`
-	Reason            string         `json:"reason"`
-	StatusCode        int            `json:"status_code,omitempty"`
-	ForwardAttempted  bool           `json:"forward_attempted"`
-	RequestWritten    bool           `json:"request_written"`
-	ResponseReceived  bool           `json:"response_received"`
-	ResponseComplete  bool           `json:"response_complete"`
-	ResponseTruncated bool           `json:"response_truncated"`
-	RequestHeaders    e2RequestField `json:"request_headers"`
-	RequestBody       e2RequestField `json:"request_body"`
-	ResponseHeaders   e2RequestField `json:"response_headers"`
-	ResponseBody      e2RequestField `json:"response_body"`
+	Format            string    `json:"format"`
+	CallRef           string    `json:"call_ref"`
+	AttemptID         string    `json:"attempt_id"`
+	Kind              string    `json:"kind"`
+	Index             uint64    `json:"index"`
+	At                time.Time `json:"at"`
+	Method            string    `json:"method,omitempty"`
+	PathPattern       string    `json:"path_pattern,omitempty"`
+	RuleRef           string    `json:"rule_ref,omitempty"`
+	Decision          string    `json:"decision"`
+	Reason            string    `json:"reason"`
+	StatusCode        int       `json:"status_code,omitempty"`
+	ForwardAttempted  bool      `json:"forward_attempted"`
+	RequestWritten    bool      `json:"request_written"`
+	ResponseReceived  bool      `json:"response_received"`
+	ResponseComplete  bool      `json:"response_complete"`
+	ResponseTruncated bool      `json:"response_truncated"`
+	// RequestHost, RequestTarget은 화면용 요청/응답 기록의 Host와 요청 대상(경로 + 질의)이다. 기록이 없거나 싣지 않았으면 없다.
+	RequestHost     string         `json:"request_host,omitempty"`
+	RequestTarget   string         `json:"request_target,omitempty"`
+	RequestHeaders  e2RequestField `json:"request_headers"`
+	RequestBody     e2RequestField `json:"request_body"`
+	ResponseHeaders e2RequestField `json:"response_headers"`
+	ResponseBody    e2RequestField `json:"response_body"`
 	// LoginRefusal은 흐름 시도 행과 같은 로그인 거절 사유다(계약 §4.2). 없으면 생략.
 	LoginRefusal string `json:"login_refusal,omitempty"`
 
@@ -174,7 +204,7 @@ func e2RequestsPageOf(events []e2proxy.Event, patterns map[string]attemptPath, c
 }
 
 // e2RequestDetailOf는 그 호출·시도의 마지막 결과 행(없으면 마지막 의도 행)으로 상세를 만든다.
-func e2RequestDetailOf(events []e2proxy.Event, patterns map[string]attemptPath, refusals map[string]string, call, attempt string) (e2RequestDetail, bool) {
+func e2RequestDetailOf(events []e2proxy.Event, patterns map[string]attemptPath, refusals map[string]string, exchange *server.E2AttemptExchangeRow, call, attempt string) (e2RequestDetail, bool) {
 	var found *e2proxy.Event
 	for i := range events {
 		e := events[i]
@@ -191,7 +221,7 @@ func e2RequestDetailOf(events []e2proxy.Event, patterns map[string]attemptPath, 
 	e := *found
 	notStored := e2RequestField{State: e2FieldNotStored}
 	path := attemptPathFor(patterns, e.AttemptID)
-	return e2RequestDetail{Format: e2RequestViewFormat, CallRef: e.CallRef, AttemptID: e.AttemptID, Kind: requestKind(e), Index: e.Index, At: e.At,
+	detail := e2RequestDetail{Format: e2RequestViewFormat, CallRef: e.CallRef, AttemptID: e.AttemptID, Kind: requestKind(e), Index: e.Index, At: e.At,
 		Method: e.Method, PathPattern: path.Path, PathDetailState: path.State, RuleRef: e.RuleRef, Decision: e.Decision, Reason: string(e.Reason), StatusCode: e.StatusCode,
 		ForwardAttempted: e.ForwardAttempted, RequestWritten: e.RequestWritten, ResponseReceived: e.ResponseReceived, ResponseComplete: e.ResponseComplete,
 		ResponseTruncated: e.ResponseTruncated, RequestHeaders: notStored, RequestBody: notStored, ResponseHeaders: notStored, ResponseBody: notStored,
@@ -200,7 +230,49 @@ func e2RequestDetailOf(events []e2proxy.Event, patterns map[string]attemptPath, 
 				return ""
 			}
 			return loginRefusalFor(refusals, e.CallRef, e.AttemptID, e.Decision, e.Reason, e.ForwardAttempted)
-		}()}, true
+		}()}
+	// 화면용 요청/응답 기록은 그 시도가 실제로 쓰인 결과 행에만 붙인다(의도 행, 보내지 않은 시도에는 원문이 없다).
+	if exchange != nil && exchange.AttemptID == e.AttemptID && e.Stage == "result" && e.RequestWritten {
+		detail.RequestHost, detail.RequestTarget = exchange.Host, exchange.Target
+		detail.RequestHeaders, detail.RequestBody = exchangeHeaderField(exchange.RequestHeaders), exchangeBodyField(exchange.RequestBody)
+		if exchange.ResponseShown && exchange.ResponseHeaders != nil && exchange.ResponseBody != nil {
+			detail.ResponseHeaders, detail.ResponseBody = exchangeHeaderField(*exchange.ResponseHeaders), exchangeBodyField(*exchange.ResponseBody)
+		}
+	}
+	return detail, true
+}
+
+// attemptExchange는 그 시도의 화면용 요청/응답 기록(server.E2AttemptExchangesDir)을 읽는다. 없거나, 상한을 넘거나, 형식이
+// 맞지 않거나, 다른 시도 ID를 담은 기록은 없는 것으로 본다(칸은 not_stored).
+func attemptExchange(b *runBinding, attempt string) *server.E2AttemptExchangeRow {
+	if !server.E2AttemptExchangeIDValid(attempt) {
+		return nil
+	}
+	raw, err := readRunFile(b.root, "state/"+server.E2AttemptExchangesDir+"/"+attempt+".json", server.E2ExchangeFileMaxBytes)
+	if err != nil {
+		return nil
+	}
+	defer clear(raw)
+	var row server.E2AttemptExchangeRow
+	if e2config.StrictJSON(raw, &row) != nil || row.Version != server.E2AttemptExchangeVersion || row.AttemptID != attempt || !exchangeRowValid(row) {
+		return nil
+	}
+	return &row
+}
+
+// exchangeRowValid는 읽은 기록의 칸이 서로 맞는지 본다(본문은 글 또는 사유 하나, 응답 칸은 응답을 돌려줬을 때만).
+func exchangeRowValid(row server.E2AttemptExchangeRow) bool {
+	body := func(b server.E2ExchangeBody) bool {
+		return b.Size >= 0 && (b.Withheld == "" || b.Text == "") &&
+			(b.Withheld == "" || b.Withheld == server.E2ExchangeWithheldProtected || b.Withheld == server.E2ExchangeWithheldBinary)
+	}
+	if !body(row.RequestBody) || row.Target != "" && row.TargetWithheld != "" {
+		return false
+	}
+	if row.ResponseShown != (row.ResponseHeaders != nil) || row.ResponseShown != (row.ResponseBody != nil) {
+		return false
+	}
+	return row.ResponseBody == nil || body(*row.ResponseBody)
 }
 
 // e2RequestsQuery는 전체 기록의 cursor·limit을 읽는다. 다른 키·중복·형식이 틀린 값은 거부한다.
@@ -289,7 +361,7 @@ func serveE2Requests(w http.ResponseWriter, r *http.Request, b *runBinding, view
 	if view == e2RequestsView {
 		out = e2RequestsPageOf(events, patterns, cursor, limit)
 	} else {
-		detail, found := e2RequestDetailOf(events, patterns, loginRefusals(b, events), call, attempt)
+		detail, found := e2RequestDetailOf(events, patterns, loginRefusals(b, events), attemptExchange(b, attempt), call, attempt)
 		if !found {
 			writeE2RequestError(w, http.StatusNotFound, e2RequestNotFound)
 			return

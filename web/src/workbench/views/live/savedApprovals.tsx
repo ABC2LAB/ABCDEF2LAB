@@ -57,9 +57,9 @@ function ApprovalBody({ r, sent, task }: { r: SavedApproval; sent: E2RequestRow 
         rows={[
           ["결과", STATE_TEXT[r.state]],
           ["보냄", EXECUTION_TEXT[r.execution_state]],
-          ["요청 시각", at(r.created_at)],
-          ["결정 시각", at(r.decided_at)],
-          ["만료 시각", at(r.expires_at)],
+          ["요청 시간", at(r.created_at)],
+          ["결정 시간", at(r.decided_at)],
+          ["만료 시간", at(r.expires_at)],
           [
             "승인 ID",
             <span key="id" className={s.mono}>
@@ -73,7 +73,7 @@ function ApprovalBody({ r, sent, task }: { r: SavedApproval; sent: E2RequestRow 
       ) : (
         <p className={s.help}>
           {r.execution_state === "not_sent"
-            ? "보내지 않은 요청이라 경로 · 응답 기록이 없어요(승인 이력에도 경로는 저장하지 않아요)."
+            ? "보내지 않은 요청이라 경로 / 응답 기록이 없어요(승인 이력에도 경로는 저장하지 않아요)."
             : "전송 기록에서 이 요청을 찾지 못해 경로를 잇지 못했어요."}
         </p>
       )}
@@ -142,7 +142,7 @@ export function SavedApprovalSummary({
         <span className={s.n}>
           {GROUPS.filter(([g]) => ALWAYS_COUNTED.includes(g) || count(g) > 0)
             .map(([g, label]) => `${label} ${count(g)}`)
-            .join(" · ")}
+            .join(" / ")}
         </span>
         <button className={cx(s.btn, s.sm, s["apq-done"])} type="button" aria-pressed={shown} onClick={onShow}>
           {`승인 기록 ${rows.length}`}
@@ -220,7 +220,7 @@ export function SavedApprovalHistory({
                 <span className={cx(s.p, !sent?.path && s["sap-nopath"])}>{sent?.path ?? "경로 기록 없음"}</span>
                 <span
                   className={s["sap-sub"]}
-                >{`${EXECUTION_TEXT[r.execution_state]} · 요청 ${at(r.created_at)}`}</span>
+                >{`${EXECUTION_TEXT[r.execution_state]} / 요청 ${at(r.created_at)}`}</span>
               </button>
               {isOpen ? (
                 <div className={s["sap-open"]}>
@@ -299,7 +299,7 @@ export function ReportApprovalDetail({
     <section aria-label={`승인 기록 ${r.method} ${sent?.path ?? ""}`}>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`승인 기록 · 요청 ${at(r.created_at)}`}</div>
+          <div className={s.eyebrow}>{`승인 기록 / 요청 ${at(r.created_at)}`}</div>
           <h2>
             <span className={cx(s.tag, s[STATE_TONE[groupOf(r)]])}>{STATE_TEXT[r.state]}</span>{" "}
             <span className={cx(s.m, s[r.method])}>{r.method}</span>{" "}

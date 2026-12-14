@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/diagnosisflow"
 	"github.com/Autumn-27/artex/diagnosisprep"
+	"github.com/Autumn-27/artex/e2export"
 	"github.com/Autumn-27/artex/server"
 	"time"
 )
@@ -138,11 +139,31 @@ func TestProductPolicyBoundsResponseLimits(t *testing.T) {
 	}
 }
 
+// Planner 라운드는 기본값(100)보다 크게 코드 상한까지 설치 입력으로 올릴 수 있다(2026-12-14, 비교표 crAPI가 실행 시간
+// 7200초 전에 라운드 101로 마감됨). 받은 값은 E② 정책 지문 검사도 통과한다.
+func TestProductPolicyBoundsPlannerRoundsAboveDefault(t *testing.T) {
+	for _, rounds := range []uint64{productPlannerRounds + 1, e2export.MaxPlannerRoundsLimit} {
+		set := &productRuntimeLimitSet{PlannerRounds: ptr(rounds)}
+		// 새 설치는 탐색 흐름(workflow 칸)만 받는다(결정안 §10). 옛 제품 모드 칸도 같은 검사를 지난다.
+		workflow, okWorkflow := productPolicyBounds(productInstallInput{RuntimeLimits: &productRuntimeLimits{Workflow: set},
+			TargetPolicy: productTargetPolicy{Workflow: &diagnosisflow.Limits{MaxResponseBytes: 65536}}})
+		product, okProduct := productPolicyBounds(productInstallInput{RuntimeLimits: &productRuntimeLimits{Product: set}})
+		if !okWorkflow || workflow.Runtime.MaxPlannerRounds != rounds || !okProduct || product.Runtime.MaxPlannerRounds != rounds {
+			t.Fatalf("planner rounds %d rejected or changed: workflow=%v/%d product=%v/%d", rounds, okWorkflow, workflow.Runtime.MaxPlannerRounds, okProduct, product.Runtime.MaxPlannerRounds)
+		}
+	}
+	over := &productRuntimeLimitSet{PlannerRounds: ptr(uint64(e2export.MaxPlannerRoundsLimit + 1))}
+	if _, ok := productPolicyBounds(productInstallInput{RuntimeLimits: &productRuntimeLimits{Workflow: over},
+		TargetPolicy: productTargetPolicy{Workflow: &diagnosisflow.Limits{MaxResponseBytes: 65536}}}); ok {
+		t.Fatal("workflow planner rounds over the code limit accepted")
+	}
+}
+
 // 지금 코드의 검사 상한 밖이거나 0 이하이면 설치를 거부한다(잘라서 받지 않는다).
 func TestProductPolicyBoundsRejectsOutOfRange(t *testing.T) {
 	for name, set := range map[string]*productRuntimeLimitSet{
 		"worker-turns-over":    {WorkerTurns: ptr(1001)},
-		"planner-rounds-over":  {PlannerRounds: ptr(uint64(101))},
+		"planner-rounds-over":  {PlannerRounds: ptr(uint64(e2export.MaxPlannerRoundsLimit + 1))},
 		"intent-runs-over":     {IntentRuns: ptr(uint64(11))},
 		"worker-timeout-over":  {WorkerTimeoutMS: ptr(int64(3600001))},
 		"request-timeout-over": {RequestTimeoutMS: ptr(int64(60001))},

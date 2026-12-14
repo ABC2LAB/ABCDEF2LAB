@@ -94,8 +94,8 @@ describe("UrlControlPolicyLive (실 정책)", () => {
     withTask("42");
     for (const [share, text] of [
       [{ requests: 0, timeoutMs: 0 }, "꺼짐(0)"],
-      [{ requests: 12, timeoutMs: 90_000 }, "12건 · 90초"],
-      [{ requests: 3, timeoutMs: 1_500 }, "3건 · 1.5초"],
+      [{ requests: 12, timeoutMs: 90_000 }, "12건 / 90초"],
+      [{ requests: 3, timeoutMs: 1_500 }, "3건 / 1.5초"],
       [undefined, "정하지 않음(이전 회차)"],
     ] as const) {
       g.mockResolvedValueOnce(
@@ -358,7 +358,7 @@ describe("UrlControlPolicyLive (#689 리뷰 — 결속·진입·시각·계정 �
     render(<UrlControlPolicyLive />);
     expect(await screen.findByText(/자격 헤더\(정책 설정\): 시험 계정 자격 사용/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "이 점검의 시험 계정 인증 결과" })).toBeInTheDocument();
-    expect(screen.getByText("비인증 진행 · 로그인 실패")).toBeInTheDocument();
+    expect(screen.getByText("비인증 진행 / 로그인 실패")).toBeInTheDocument();
     expect(screen.getByText(/이 점검에서 인증된 시험 계정이 없습니다/)).toBeInTheDocument();
   });
 

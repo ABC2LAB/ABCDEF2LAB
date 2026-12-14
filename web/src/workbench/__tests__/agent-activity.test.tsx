@@ -358,7 +358,7 @@ describe("끝난 점검의 저장 활동(보고서 [에이전트 활동] 탭, �
     first.unmount();
     vi.mocked(teamApi.apiFetch).mockRejectedValue(new teamApi.ApiError(403, "닫힘"));
     render(<SavedAgentActivity taskId="43" enabled />);
-    expect(await screen.findByText("이 서버는 끝난 점검의 활동 기록을 주지 않습니다.")).toBeInTheDocument();
+    expect(await screen.findByText("이 서버는 완료된 점검의 활동 기록을 주지 않습니다.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
     // 다른 실패는 실패 줄 + 다시 조회

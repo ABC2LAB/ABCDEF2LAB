@@ -139,7 +139,7 @@ function MapCell({ resolved }: { resolved: ResolvedCell }) {
   const label = DECISION_LABEL[decision];
   const badge = DECISION_BADGE[decision];
   // hover: 라벨 + 오라클 사유(note) + projection 오류 사유. note 는 seam 이 필드명·사유 코드만 담는다(값 없음, 절대규칙 2).
-  const title = [label, note, projectionError].filter(Boolean).join(" · ");
+  const title = [label, note, projectionError].filter(Boolean).join(" / ");
   return (
     <td style={tdStyle}>
       <span data-decision={decision} title={title} style={{ ...cellBase, ...DECISION_STYLE[decision] }}>
@@ -168,7 +168,7 @@ function MapRow({
         {principal.ref}
         <small style={ownerSmall}>
           {principal.role}
-          {preview ? " · 미리보기" : ""}
+          {preview ? " / 미리보기" : ""}
         </small>
       </th>
       {resources.map((r) => (
@@ -207,7 +207,7 @@ function noMapScope(error: unknown): boolean {
 function failureText(error: unknown): string {
   const status = error instanceof ApiError ? error.status : -1;
   if (status === 409)
-    return "이 점검은 접근통제 지도를 만들 수 없습니다 — KG 미등록 · 실행 전 · 세대 무효이거나 조회 중 점검 문맥이 바뀌었습니다. 빈 지도로 대신하지 않습니다.";
+    return "이 점검은 접근통제 지도를 만들 수 없습니다 — KG 미등록 / 실행 전 / 세대 무효이거나 조회 중 점검 문맥이 바뀌었습니다. 빈 지도로 대신하지 않습니다.";
   if (status === 403) return "이 점검의 지도를 볼 권한을 확인하지 못했습니다. 이전 결과는 표시하지 않습니다.";
   if (status === 401) return "로그인이 끝났습니다. 다시 로그인한 뒤 선택한 점검부터 다시 조회합니다.";
   if (status === 404) return "이 점검의 task 를 찾지 못했습니다(삭제됐거나 없음). 점검 선택을 갱신하세요.";
@@ -299,7 +299,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
       {/* §4 운영자 전용 고지 — 내보내기·공유·모델 입력 금지 */}
       <div className={s.note} role="note">
         <Icon name="info" />
-        <span>접근통제 지도는 운영자 전용입니다. 내보내기·공유·모델 입력에 넣지 않습니다.</span>
+        <span>접근통제 지도는 운영자 전용입니다. 내보내기/공유/모델 입력에 넣지 않습니다.</span>
       </div>
       {!taskId ? <p className={s.empty}>실제 진단 작업을 선택하세요.</p> : null}
       {taskId && !now ? <p className={s.empty}>불러오는 중…</p> : null}
@@ -307,7 +307,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
         // 409(현재 등록·실행 범위 없음)는 이 점검에 평가 KG 지도 범위가 없다는 뜻이다. 제품 회차는 controlled-read KG
         // 등록을 하지 않아 늘 이렇다(1차 리허설 F7) — 오류 경고 대신 안내하고, 같은 화면의 제품 접근통제 지도를 보게 한다
         <p className={s.note} role="note">
-          이 점검에는 평가 KG 접근통제 지도 범위가 없습니다(KG 미등록 · 실행 전 · 세대 무효). 교차 계정 확인 결과는 아래
+          이 점검에는 평가 KG 접근통제 지도 범위가 없습니다(KG 미등록 / 실행 전 / 세대 무효). 교차 계정 확인 결과는 아래
           제품 접근통제 지도에 있습니다.
         </p>
       ) : null}
@@ -326,7 +326,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
         <div className={cx(s.note, s.warn)} role="alert">
           <Icon name="alert" />
           <span>
-            지도 데이터 불일치: 격자 밖 {issues.outOfGrid} · 중복 신원 {issues.dupPrincipals} · 중복 자원{" "}
+            지도 데이터 불일치: 격자 밖 {issues.outOfGrid} / 중복 신원 {issues.dupPrincipals} / 중복 자원{" "}
             {issues.dupResources}. 숨기지 않고 표시합니다.
           </span>
         </div>
@@ -336,7 +336,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
         <section className={s.isec} aria-label="판정 요약">
           <h2>수평(교차 계정) 판정</h2>
           <p className={s.help}>
-            판정 축은 수평(같은 역할·교차 계정)입니다. 수직(역할 레벨)은 아래 격자에서 후속 미리보기로만 표시합니다.
+            판정 축은 수평(같은 역할/교차 계정)입니다. 수직(역할 레벨)은 아래 격자에서 후속 미리보기로만 표시합니다.
           </p>
           {DISPLAY_ORDER.some((d) => hCounts[d] > 0) ? (
             <div style={chipRow}>
@@ -355,7 +355,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
       {map && resolve ? (
         <section className={s.isec} aria-label="접근통제 격자">
           <h2>접근통제 격자</h2>
-          <p className={s.help}>신원 × 자원 교차 접근 판정입니다. 색은 판정이며, 격자에는 계정·표식 값이 없습니다.</p>
+          <p className={s.help}>신원 × 자원 교차 접근 판정입니다. 색은 판정이며, 격자에는 계정/표식 값이 없습니다.</p>
           <Legend />
           {/* deny-ok(정상 차단) 보류 안내(§4.2(3) Phase 3) + 미검사 Phase 2 안내 */}
           <p className={s.help}>
@@ -401,7 +401,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
               수직 미리보기 합계:{" "}
               {DISPLAY_ORDER.filter((d) => vCounts[d] > 0)
                 .map((d) => `${DECISION_LABEL[d]} ${vCounts[d]}`)
-                .join(" · ")}
+                .join(" / ")}
             </p>
           ) : null}
           {/* 정책 버전은 변형·절단 없이 그대로 표기(§4.1 헤더 행 — 감사 표기와 1:1) */}

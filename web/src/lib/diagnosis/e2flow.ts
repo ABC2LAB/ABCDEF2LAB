@@ -3,8 +3,8 @@ import { ApiError, apiFetch } from "./api";
 
 export const REASON_LABEL = {
   complete: "응답 받음",
-  withheld: "응답 보류·잘림",
-  policy_denied: "정책 밖(범위·메서드·위험 요청)",
+  withheld: "응답 보류/잘림",
+  policy_denied: "정책 밖(범위/메서드/위험 요청)",
   workflow_paused: "진단 흐름 일시정지",
   unsupported: "지원 안 하는 요청",
   invalid: "잘못된 요청",
@@ -455,10 +455,10 @@ export function sentRequestsOf(flow: E2Flow | null | undefined): SentRequests | 
   if (t.exploration === null) parts.push("탐색 모름");
   else if (t.exploration) parts.push(`탐색 ${t.exploration}`);
   if (t.unclassified) parts.push(`분류 안 된 프로그램 요청 ${t.unclassified}`);
-  const detail = parts.join(" · ");
+  const detail = parts.join(" / ");
   if (t.total === null) {
     const why = t.unclassified ? "분류 안 된 프로그램 요청이 있어" : "탐색 요청 수를 확인하지 못해";
-    return { value: "—", detail: `${why} 총계를 모릅니다 · ${detail}` };
+    return { value: "—", detail: `${why} 총계를 모릅니다 / ${detail}` };
   }
   return { value: `${t.total}건`, detail };
 }

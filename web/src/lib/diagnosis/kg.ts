@@ -280,7 +280,7 @@ function cellNote(c: ApiAccessCell): string | undefined {
   if (c.applicable === false) parts.push("적용 불가 근거 있음");
   else if (c.applicable == null) parts.push("적용 여부 미확인");
   if (c.canary_fields?.length) parts.push(`표식 필드: ${c.canary_fields.join(", ")}`);
-  const s = parts.join(" · ");
+  const s = parts.join(" / ");
   return s.length > 0 ? s : undefined;
 }
 

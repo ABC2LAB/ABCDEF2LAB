@@ -89,10 +89,10 @@ describe("parseLiveCandidates", () => {
     const ids = Array.from({ length: MAX_LIVE_CANDIDATES }, (_, i) => item(String(1000 - i)));
     const p = parseLiveCandidates(page(ids, { candidate_total: null, truncated: true }), "41");
     expect(p).toMatchObject({ returned: 200, total: null, truncated: true });
-    expect(candidateCountText(p)).toBe("최근 200건만 표시 · 전체 수 미상");
+    expect(candidateCountText(p)).toBe("최근 200건만 표시 / 전체 수 미상");
     // 바이트 상한으로 짧아진 쪽도 truncated 다(행 수가 200 보다 적어도)
     const short = parseLiveCandidates(page([item("5")], { candidate_total: null, truncated: true }), "41");
-    expect(candidateCountText(short)).toBe("최근 1건만 표시 · 전체 수 미상");
+    expect(candidateCountText(short)).toBe("최근 1건만 표시 / 전체 수 미상");
     expect(candidateCountText(parseLiveCandidates(page([item("5")]), "41"))).toBe("1건");
   });
 

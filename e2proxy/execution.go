@@ -1804,6 +1804,10 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	var bodyEvidence *responseevidence.Evidence
 	// 모델 요청이 주고받은 본문이다. 관찰 기록 때 값만 SHA-256으로 기억하고 버린다(object_values.go).
 	traffic := objectTraffic{modelRequest: purpose == "" && e3 == nil && c.program == ""}
+	// 모델 진단 요청이 보낸 본문과 도구에 돌려준 응답 본문이다. 결과 기록 때 화면용 요청/응답 원문 훅에만 넘긴다
+	// (attempt_exchange.go). 프로그램 요청은 넘기지 않는다.
+	exchange := purpose == "" && e3 == nil && c.program == ""
+	var sentBody, shownBody []byte
 	// 값 기억 순번(object_values.go): 요청을 다 쓴 순간과 응답을 다 받은 순간에 받는다. 받은 순번은 기록이 들어오거나 이
 	// 함수가 끝날 때 놓는다(놓기 전까지 그보다 뒤 기록은 다시 계산할 수 있게 남는다).
 	var wrote struct {
@@ -1837,6 +1841,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 			attempt := rr
 			attempt.Reason = r.Reason
 			c.observeAttemptPath(req, attempt, authContext, accountRef)
+			if exchange {
+				c.observeAttemptExchange(req, requestHeaders, sentBody, resp, shownBody, attempt)
+			}
 			// 인증 준비는 진단 요청이 아니라 워크플로 요청 경계에 알리지 않는다(진단 쓰기 수와 따로 셈).
 			if purpose == "" && c.program != ProgramLoginContrast && c.e.cfg.RequestBoundary != nil && req != nil && req.URL != nil {
 				boundaryErr = c.e.cfg.RequestBoundary.After(context.WithoutCancel(ctx), RequestView{Method: req.Method, URL: req.URL.String(), BodyPresent: req.ContentLength != 0}, rr)
@@ -1971,6 +1978,9 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	}
 	if traffic.modelRequest {
 		traffic.request, traffic.requestType, traffic.requestUsable = body, requestHeaders.Get("Content-Type"), true
+	}
+	if exchange {
+		sentBody = body
 	}
 	if c.program.isFollowupRead() && len(body) != 0 {
 		r.Decision, r.Reason = "unsupported", Unsupported
@@ -2502,6 +2512,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 		resp.Close = true
 		resp.Request = &http.Request{Method: req.Method}
 		r.Reason, r.ResponseTruncated = Withheld, true
+		shownBody = responseBody
 		return finish(resp, nil)
 	}
 	r.ResponseComplete = true
@@ -2520,6 +2531,7 @@ func (c *Call) doWithE3(ctx context.Context, req *http.Request, purpose string, 
 	} else {
 		bodyEvidence = e.extractResponseEvidence(req.Method, resp, responseBody)
 	}
+	shownBody = responseBody
 	return finish(resp, nil)
 }
 

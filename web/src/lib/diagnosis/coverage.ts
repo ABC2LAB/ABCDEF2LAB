@@ -16,7 +16,7 @@ export const STATUS_LABEL: Record<CoverageStatus, string> = {
   confirmed: "취약 확정",
   suspected: "취약 의심",
   undecidable: "판정 불가",
-  blank: "응답 관찰·진단 미판정",
+  blank: "응답 관찰/진단 미판정",
   in_progress: "진행 중",
   untested: "미시도",
   na: "해당 없음",

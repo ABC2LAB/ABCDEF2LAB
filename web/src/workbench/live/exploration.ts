@@ -52,17 +52,17 @@ export const BOUNDARY_REASON_LABEL: Record<BoundaryReason, string> = {
   external_blocked_local: "외부 차단(완전 로컬)",
   external_direct: "외부 차단(직접 입구)",
   external_navigation: "외부 이동 차단",
-  external_method: "외부 비 GET·HEAD 차단",
+  external_method: "외부 비 GET/HEAD 차단",
   cap_exhausted: "상한 도달",
   session_closed: "세션 마감 뒤",
-  target_ended: "대상 철회·만료",
+  target_ended: "대상 철회/만료",
   ws_read_only: "WebSocket 읽기 전용 차단",
   protocol_unsupported: "지원 안 하는 통신",
   login_attempts_exhausted: "로그인 연속 실패 상한",
   login_verification_pending: "로그인 확인 중(같은 계정)",
   browser_account_in_use: "브라우저에 다른 계정 로그인 중",
   login_password_unregistered: "등록 계정에 등록 안 된 비밀번호",
-  login_endpoint_rejections_exhausted: "로그인 경로·메서드 거절 상한(같은 계정·아이디)",
+  login_endpoint_rejections_exhausted: "로그인 경로/메서드 거절 상한(같은 계정/아이디)",
 };
 
 const KNOWN_REASONS = new Set<string>(Object.keys(BOUNDARY_REASON_LABEL));
@@ -420,7 +420,7 @@ export function mapApiExploration(res: ApiExploration): ExplorationResult {
 export type WorkflowEvidence = "observed" | "observed_detail_omitted" | "inferred" | null;
 export const EVIDENCE_LABEL: Record<Exclude<WorkflowEvidence, null>, string> = {
   observed: "실제 관찰",
-  observed_detail_omitted: "관찰 · 세부 생략",
+  observed_detail_omitted: "관찰 / 세부 생략",
   inferred: "추정",
 };
 

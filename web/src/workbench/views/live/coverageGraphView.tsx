@@ -153,7 +153,7 @@ function failText(error: unknown): string {
   const status = error instanceof ApiError ? error.status : 0;
   const text: Record<number, string> = {
     0: "자산 그래프를 읽지 못했습니다(연결 실패).",
-    401: "자산 그래프를 읽지 못했습니다 · 다시 로그인해 주세요.",
+    401: "자산 그래프를 읽지 못했습니다 / 다시 로그인해 주세요.",
     403: "이 점검의 자산 그래프를 볼 권한이 없거나 승인이 바뀌었습니다.",
     404: "이 점검을 찾지 못해 자산 그래프를 읽지 못했습니다.",
     409: "자산 그래프의 조회 문맥이 바뀌었습니다. 다시 읽어 주세요.",
@@ -224,7 +224,7 @@ function Graph({ graph, onReload, kg }: { graph: CgGraph; onReload: () => void; 
       {graph.dropped.nodes + graph.dropped.edges ? (
         <p className={cx(s.note, s.warn)} role="note">
           <Icon name="alert" />
-          <span>{`응답 형식이 맞지 않는 노드 ${graph.dropped.nodes} · 간선 ${graph.dropped.edges}건은 그리지 않았습니다`}</span>
+          <span>{`응답 형식이 맞지 않는 노드 ${graph.dropped.nodes} / 간선 ${graph.dropped.edges}건은 그리지 않았습니다`}</span>
         </p>
       ) : null}
       {graph.nodes.length === 0 ? (
@@ -454,7 +454,7 @@ function Node({
       <g
         role="button"
         tabIndex={0}
-        aria-label={`${label} · 누르면 ${Math.min(FOLD_STEP, n.hidden)}개 펼침`}
+        aria-label={`${label} / 누르면 ${Math.min(FOLD_STEP, n.hidden)}개 펼침`}
         data-fold={n.kind}
         transform={`translate(${p.x} ${p.y})`}
         style={{ cursor: "pointer" }}
@@ -482,7 +482,7 @@ function Node({
     <g
       role="button"
       tabIndex={0}
-      aria-label={`${title} · ${state}`}
+      aria-label={`${title} / ${state}`}
       aria-pressed={selected}
       data-node={node.kind}
       data-state={status}
@@ -493,7 +493,7 @@ function Node({
       onPointerEnter={() => onHover(true)}
       onPointerLeave={() => onHover(false)}
     >
-      <title>{`${title} · ${state}`}</title>
+      <title>{`${title} / ${state}`}</title>
       {node.tested && node.inScope ? (
         <circle r={r + 3.5} style={{ fill: "none", stroke: "var(--accent)" }} strokeWidth={2.5} />
       ) : null}
@@ -547,7 +547,7 @@ function Legend({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span className={s["lv-grow"]} data-testid="coverage-graph-stats">
-          범위 안 <b>{stats.inScope}</b> · 검사함 <b>{stats.tested}</b>
+          범위 안 <b>{stats.inScope}</b> / 검사함 <b>{stats.tested}</b>
         </span>
         <button className={cx(s.btn, s.sm)} type="button" onClick={() => onZoom(ZOOM_STEP)} aria-label="확대">
           +
@@ -585,7 +585,7 @@ function Legend({
         </span>
       </div>
       <p className={s.help} style={{ margin: 0 }}>
-        노드를 끌어 옮기고, 빈 곳을 끌면 화면이 움직입니다. 확대 · 축소는 +/− 버튼이나 Ctrl(⌘)+휠입니다. 점선 '…'는 접힌
+        노드를 끌어 옮기고, 빈 곳을 끌면 화면이 움직입니다. 확대 / 축소는 +/− 버튼이나 Ctrl(⌘)+휠입니다. 점선 '…'는 접힌
         노드이며 누르면 {FOLD_STEP}개씩 더 펼칩니다.
       </p>
     </div>
@@ -597,8 +597,8 @@ function Detail({ graph, node, kg }: { graph: CgGraph; node: CgNode | null; kg?:
     return (
       <p className={s.help} data-testid="coverage-graph-detail">
         {kg
-          ? "노드를 고르면 종류 · 범위 · 검사 여부와 연결, 포함 근거 · 출처를 봅니다."
-          : "노드를 고르면 종류 · 범위 · 검사 여부와 연결을 봅니다."}
+          ? "노드를 고르면 종류 / 범위 / 검사 여부와 연결, 포함 근거 / 출처를 봅니다."
+          : "노드를 고르면 종류 / 범위 / 검사 여부와 연결을 봅니다."}
       </p>
     );
   }
@@ -611,7 +611,7 @@ function Detail({ graph, node, kg }: { graph: CgGraph; node: CgNode | null; kg?:
       <h3>{coverageNodeTitle(node)}</h3>
       <ul className={s.tml}>
         <li>{node.inScope ? "점검 범위 안" : "범위 밖(연결용)"}</li>
-        <li>{node.tested ? "검사함 — 탐색 · 점검이 다룬 자산입니다(취약점이 없다는 뜻은 아닙니다)" : "미검사"}</li>
+        <li>{node.tested ? "검사함 — 탐색 / 점검이 다룬 자산입니다(취약점이 없다는 뜻은 아닙니다)" : "미검사"}</li>
         {node.assetId ? <li>{`자산 #${node.assetId}`}</li> : null}
         {node.origin ? <li>{`origin ${node.origin}`}</li> : null}
         {pathLine ? <li style={{ overflowWrap: "anywhere" }}>{pathLine}</li> : null}

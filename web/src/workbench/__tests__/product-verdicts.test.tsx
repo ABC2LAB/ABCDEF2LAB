@@ -270,7 +270,7 @@ describe("ProductVerdictReport", () => {
     expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/2/product-verdicts");
     // 목록은 짧게(사용자 11/23): 확정 단계가 정상으로 마쳤으면 그 말은 두지 않는다. 출처는 머리 오른쪽 'n건 · 정책 선언 기준',
     // 긴 참조는 마우스를 올렸을 때만(사용자 11/25)
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 · 정책 선언 기준/);
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 기준/);
     expect(within(sec).getByTitle("정책 선언 declaration-job-synthetic")).toHaveTextContent(/^정책 선언 기준/);
     expect(sec).not.toHaveTextContent("대상 승인 판");
     expect(sec).not.toHaveTextContent("섞지 않습니다");
@@ -283,10 +283,10 @@ describe("ProductVerdictReport", () => {
     expect(ok).not.toHaveTextContent("판정 #");
     expect(ok.querySelector("time")).toHaveTextContent(clockOf("2026-11-18T09:00:00.000000Z"));
     for (const chip of ok.querySelectorAll("[data-reason]")) expect(chip.className).toMatch(/\bok\b|_ok_/);
-    expect(ok).toHaveTextContent("확정 판정 · 검토 대상 취약점 1건");
+    expect(ok).toHaveTextContent("확정 판정 / 검토 대상 취약점 1건");
     expect(ok).not.toHaveTextContent("수동 검토 필요 그대로");
     expect(failed).toHaveTextContent("값 숨김");
-    expect(failed).toHaveTextContent("판정 기록 무결성 확인 실패 · 값 숨김");
+    expect(failed).toHaveTextContent("판정 기록 무결성 확인 실패 / 값 숨김");
     expect(failed).not.toHaveTextContent("note");
   });
 
@@ -306,7 +306,7 @@ describe("ProductVerdictReport", () => {
     sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
-    expect(first).toHaveTextContent("봉인 미확인 · 봉인 확인 기록 없음 · 판정 값은 저장된 그대로");
+    expect(first).toHaveTextContent("봉인 미확인 / 봉인 확인 기록 없음 / 판정 값은 저장된 그대로");
     expect(first).toHaveTextContent("document");
     b.unmount();
     serve(cases.seal_checkpoint_missing);
@@ -314,7 +314,7 @@ describe("ProductVerdictReport", () => {
     sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
-    expect(first).toHaveTextContent("봉인 미확인 · 근거 체크포인트 없음 · 판정 값은 저장된 그대로");
+    expect(first).toHaveTextContent("봉인 미확인 / 근거 체크포인트 없음 / 판정 값은 저장된 그대로");
     c.unmount();
     serve(cases.seal_inclusion_failed);
     render(<ProductVerdictReport taskId="2" active />);
@@ -322,7 +322,7 @@ describe("ProductVerdictReport", () => {
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
     expect(first).toHaveTextContent("값 숨김");
-    expect(first).toHaveTextContent("봉인 포함 실패 · 값 숨김");
+    expect(first).toHaveTextContent("봉인 포함 실패 / 값 숨김");
     expect(first).not.toHaveTextContent("document");
   });
 
@@ -383,7 +383,7 @@ describe("ProductVerdictReport", () => {
     render(<ProductVerdictReport taskId="4" active />);
     const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
     await waitFor(() =>
-      expect(sec).toHaveTextContent("제품 판정 없음 · 확정 단계 결과 미확인 · 취약점이 없다는 뜻이 아닙니다"),
+      expect(sec).toHaveTextContent("제품 판정 없음 / 확정 단계 결과 미확인 / 취약점이 없다는 뜻이 아닙니다"),
     );
     expect(sec).not.toHaveTextContent("꺼짐");
   });
@@ -392,7 +392,7 @@ describe("ProductVerdictReport", () => {
     serve(cases.disabled_no_labels);
     const { unmount } = render(<ProductVerdictReport taskId="2" active />);
     const off = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
-    await waitFor(() => expect(off).toHaveTextContent("확정 단계 꺼짐 · 정책 선언 없음"));
+    await waitFor(() => expect(off).toHaveTextContent("확정 단계 꺼짐 / 정책 선언 없음"));
     // 사유 코드 원문은 글에 두지 않고 마우스를 올렸을 때만(title)
     expect(off).not.toHaveTextContent("declaration_missing");
     expect(within(off).getByTitle("declaration_missing")).toHaveTextContent("정책 선언 없음");
@@ -401,8 +401,8 @@ describe("ProductVerdictReport", () => {
     render(<ProductVerdictReport taskId="2" active />);
     const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 · 정책 선언 동결본 미확인/);
-    expect(within(sec).getAllByText(/당시 원본 미확인 · 당시 정책 동결본을 읽지 못해/)).toHaveLength(2);
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 동결본 미확인/);
+    expect(within(sec).getAllByText(/당시 원본 미확인 \/ 당시 정책 동결본을 읽지 못해/)).toHaveLength(2);
   });
 
   it("제품 관리 중계가 아니면(404) 구획을 두지 않고, 422 · 형식 오류는 '판정 없음'으로 접지 않는다", async () => {

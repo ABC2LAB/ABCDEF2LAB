@@ -450,7 +450,7 @@ export const getProductAccessMapFollowups = fetchProductAccessMapFollowups;
  * owner_control 은 A 조회 성공으로 읽히지 않게 중립 문구다(O1).
  */
 export const PRODUCT_MAP_STATE_TEXT: Record<ProductMapState, string> = {
-  owner_control: "소유 계정(선언) · 판정 대상 아님",
+  owner_control: "소유 계정(선언) / 판정 대상 아님",
   na: "— (공유 선언)",
   confirmed: "취약 확정",
   suspected: "취약 의심",
@@ -475,7 +475,7 @@ export const PRODUCT_MAP_TALLY_TEXT: Record<ProductMapTally, string> = {
   anonymous_open: "인증 없이 열림",
   suspected: "취약 의심",
   undecidable: "판정 불가(저장 판정)",
-  no_verdict: "판정 기록 · 근거 없음",
+  no_verdict: "판정 기록 / 근거 없음",
   na: "— (공유 선언)",
 };
 
@@ -507,7 +507,7 @@ export function productMapTally(cell: ProductMapCell): ProductMapTally | null {
 }
 
 export const PRODUCT_MAP_ERROR_TEXT: Record<ProductMapError, string> = {
-  selection_ambiguous: "판정 둘 이상 · 선택 안 함",
+  selection_ambiguous: "판정 둘 이상 / 선택 안 함",
   record_invalid: "판정 기록이 칸 규칙과 맞지 않음",
   record_hidden: "무결성 실패로 숨긴 판정이 이 종류일 수 있음",
   record_missing_after_attempt: "확정 단계를 마쳤는데 판정 기록 없음",

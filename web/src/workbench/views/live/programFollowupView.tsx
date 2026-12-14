@@ -152,8 +152,8 @@ export function ProgramSection({
     <div>
       <h4 className={s["fu-h"]}>프로그램 재현</h4>
       <p className={s.help}>
-        E③로 확정한 조치를 프로그램이 원래 계정 · 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 담당자 판정 · 종결
-        현황 · 대시보드 &apos;조치 완료&apos;에 넣지 않아요.
+        E③로 확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 담당자 판정 / 종결
+        현황 / 대시보드 &apos;조치 완료&apos;에 넣지 않아요.
       </p>
       <p className={s.help}>
         표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
@@ -339,7 +339,7 @@ export function ProgramPanel({
     <section aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>프로그램 재현 · 담당자 판정과 별도</div>
+          <div className={s.eyebrow}>프로그램 재현 / 담당자 판정과 별도</div>
           <h2>{productEntry?.title ?? item.title}</h2>
         </div>
         <CloseInspButton label="프로그램 재현 상세" />
@@ -376,7 +376,7 @@ export function ProgramPanel({
                 </span>,
               ],
               ["까닭", programReasonText(result.reason)],
-              ["끝난 시각", dateTimeOf(result.completed_at)],
+              ["끝난 시간", dateTimeOf(result.completed_at)],
             ]}
           />
           <p className={s.help}>
@@ -388,7 +388,7 @@ export function ProgramPanel({
         <Isec t="계획 확인">
           <Kv
             rows={[
-              ["대상 요청", `최대 ${plan.max_requests}건 · 다시 보내기 없음`],
+              ["대상 요청", `최대 ${plan.max_requests}건 / 다시 보내기 없음`],
               ["요청당 제한", `${Math.ceil(plan.request_timeout_ms / MS_PER_SECOND)}초`],
               ["승인 기한", dateTimeOf(plan.expires_at)],
             ]}

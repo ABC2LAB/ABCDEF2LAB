@@ -45,14 +45,14 @@ export function NotYet({ why, block = false }: { why: string; block?: boolean })
     return (
       <div className={s.note} role="note">
         <Icon name="info" />
-        <span>{`${NOT_YET} · ${why}`}</span>
+        <span>{`${NOT_YET} / ${why}`}</span>
       </div>
     );
   }
   return (
     <span className={cx(s.tag, s.out)} title={why}>
       {NOT_YET}
-      <span className={s["sr-only"]}>{` · ${why}`}</span>
+      <span className={s["sr-only"]}>{` / ${why}`}</span>
     </span>
   );
 }

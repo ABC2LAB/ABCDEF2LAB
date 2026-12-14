@@ -30,8 +30,8 @@ describe("SentRequestsValue", () => {
     });
     const { container } = render(<SentRequestsValue flow={flow} />);
     const el = container.querySelector("[data-sent]") as HTMLElement;
-    expect(el).toHaveAttribute("title", "모델 50 · 로그인 6");
-    expect(el).toHaveTextContent("56건 (모델 50 · 로그인 6)");
+    expect(el).toHaveAttribute("title", "모델 50 / 로그인 6");
+    expect(el).toHaveTextContent("56건 (모델 50 / 로그인 6)");
     expect(screen.getByText("56건", { exact: false })).toBeInTheDocument();
   });
 
@@ -80,7 +80,7 @@ describe("SentRequestsValue", () => {
 
 // 자산 탐색 숫자 칸 3개는 자산 탐색 화면과 보고서가 같은 부품으로 그린다(사용자 11/25 — 보고서에도)
 describe("CrawlMeters", () => {
-  it("발견한 API · 보낸 요청(탐색 + 모델 · 로그인 총계) · 막은 요청", () => {
+  it("API / 보낸 요청(탐색 + 모델, 로그인 총계) / 막은 요청: 이름과 수만(사용자 12/14)", () => {
     const flow = {
       stage: "completed",
       deep_runs: 1,
@@ -104,11 +104,26 @@ describe("CrawlMeters", () => {
     });
     const { container } = render(<CrawlMeters flow={flow} e2={e2} />);
     const cells = [...container.querySelectorAll("[class*=cell]")].map((c) => c.textContent);
-    expect(cells).toEqual([
-      "발견한 API2조회 1 · 데이터 변경 1 · 제외 0",
-      "보낸 요청158건 (모델 110 · 로그인 10 · 탐색 38)심화 점검 포함",
-      "막은 요청13범위 밖 · 안전 규칙",
-    ]);
+    expect(cells).toEqual(["API2", "보낸 요청158건 (모델 110 / 로그인 10 / 탐색 38)", "막은 요청13"]);
+  });
+
+  it("보낸 요청 밑엔 '조회만' / '심화 점검 포함'을 쓰지 않고, 결과 불명이 있을 때만 그 수를 쓴다(사용자 12/14)", () => {
+    const flow = (stage: string, unknown: number) =>
+      ({
+        stage,
+        deep_runs: 0,
+        counts: { found: 0, visited: 0, queued: 0, sent: 0, attempted: 0, unknown, blocked: 0 },
+        endpoints: [],
+      }) as unknown as WorkflowSnapshot;
+    const sub = (f: WorkflowSnapshot) => {
+      const { container, unmount } = render(<CrawlMeters flow={f} e2={null} />);
+      const text = container.querySelector("#cSent")?.parentElement?.querySelector("[class*=sub]")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(sub(flow("crawling", 0))).toBeNull();
+    expect(sub(flow("diagnosing", 0))).toBeNull();
+    expect(sub(flow("diagnosing", 3))).toBe("결과 불명 3");
   });
 });
 

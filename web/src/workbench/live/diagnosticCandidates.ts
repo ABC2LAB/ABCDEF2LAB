@@ -171,13 +171,13 @@ export function candidateSeverityText(sev: SeverityLevel | null): string {
 
 /** 목록 머리 건수 글. 일부만 왔으면 받은 행 수로 '최근 N건만 표시'(전체 수는 모른다). */
 export function candidateCountText(page: LiveCandidatePage): string {
-  return page.truncated ? `최근 ${page.returned}건만 표시 · 전체 수 미상` : `${page.returned}건`;
+  return page.truncated ? `최근 ${page.returned}건만 표시 / 전체 수 미상` : `${page.returned}건`;
 }
 
 const ERROR_TEXT: Readonly<Record<number, string>> = {
   0: "서버에 연결하지 못했습니다.",
   401: "로그인이 필요합니다.",
-  403: "이 점검의 취약점을 볼 권한을 확인하지 못했습니다(작업 · 대상 승인 변경 · 만료 · 철회).",
+  403: "이 점검의 취약점을 볼 권한을 확인하지 못했습니다(작업 / 대상 승인 변경 / 만료 / 철회).",
   404: "점검을 찾지 못했습니다.",
   502: "서버 내부 응답을 확인하지 못했습니다.",
   503: "취약점 저장 근거를 지금 읽을 수 없습니다.",

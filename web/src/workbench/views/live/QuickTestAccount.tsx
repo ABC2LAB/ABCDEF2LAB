@@ -170,7 +170,8 @@ export function QuickTestAccount({
     // 줄 이름은 '계정 A · 계정 B'만(사용자 11/24: 소유 · 교차 글자는 헷갈려서 뺌 — A 가 만들고 B 가 읽는 역할은 정책 선언이 정함)
     { key: "A", label: labelA, role: "member", title: "계정 A", user: userA, pass: passA },
     { key: "B", label: labelB, role: "member", title: "계정 B", user: userB, pass: passB },
-    { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
+    // '선택' 글자는 뺐다(사용자 12/14) — 관리자 칸은 비워 둬도 점검은 시작된다(위 ※)
+    { key: "C", label: labelC, role: "admin", title: "계정 C", user: userC, pass: passC },
   ];
   const find = (label: string) => rows?.find((a) => a.ref === label);
   const adminAccount = find(labelC);
@@ -190,7 +191,7 @@ export function QuickTestAccount({
     const filled = typed.filter((x) => x.username || x.password);
     // D2: 이 저장에서 자격을 넣은 칸만 운영자의 역할 진술로 본다. 손대지 않은 이전 계정을 자동으로 진술하지 않는다.
     if (!filled.length) {
-      setError("아이디 · 비밀번호를 넣으세요");
+      setError("아이디 / 비밀번호를 넣으세요");
       return;
     }
     for (const x of filled) {
@@ -286,9 +287,8 @@ export function QuickTestAccount({
       .finally(() => setBusy(false));
   }
 
-  let blocked: string | null = null;
-  if (!targetId) blocked = "대상이 승인되면 저장할 수 있습니다";
-  else if (readFailed) blocked = "계정 정보를 읽지 못했습니다";
+  // 대상 승인 전엔 글 없이 [저장]만 꺼 둔다(사용자 12/14 — '대상이 승인되면 저장할 수 있습니다' 뺌)
+  const blocked = targetId && readFailed ? "계정 정보를 읽지 못했습니다" : null;
 
   const stateOf = (a: TargetAccount | undefined): string => {
     if (rows && !a) return "등록 안 됨";
@@ -355,12 +355,16 @@ export function QuickTestAccount({
     !!a?.roleReconfirmRequired || (!!a?.role && a.role !== x.role);
   const foot = (
     <>
-      <p className={s.help}>
-        계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
-        {adminAccount
-          ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
-          : null}
-      </p>
+      {/* 새 점검 로그인 칸에서는 검증 전용 안내 문장을 두지 않는다(사용자 12/11 '그냥 지우면?'). 저장 때 C를 검증 전용으로 두는
+          동작과 [계정 C 검증 전용 해제] 버튼은 그대로다. 시험 계정 화면은 그대로 보인다 */}
+      {compact ? null : (
+        <p className={s.help}>
+          계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
+          {adminAccount
+            ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
+            : null}
+        </p>
+      )}
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
         {busy ? "저장하는 중…" : "저장"}
@@ -388,7 +392,7 @@ export function QuickTestAccount({
                 <span className={s.an} title={`별칭 ${x.label}`}>
                   {`계정 ${x.key}`}
                   <small className={x.role === "admin" ? s.adm : undefined}>
-                    {x.role === "admin" ? "관리자 · 선택" : ACCOUNT_ROLE_TEXT[x.role]}
+                    {x.role === "admin" ? "관리자" : ACCOUNT_ROLE_TEXT[x.role]}
                   </small>
                   {saved ? <small>저장됨</small> : null}
                 </span>

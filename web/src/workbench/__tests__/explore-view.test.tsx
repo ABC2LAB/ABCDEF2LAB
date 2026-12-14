@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiFetch } from "@/lib/diagnosis/api";
@@ -8,6 +8,7 @@ import { coverageJob, coverageSnapshot } from "@/lib/diagnosis/coverage-fixtures
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import type { WorkflowSnapshot } from "../live/workflow";
 import { UrlExploreLive } from "../views/live/UrlExploreLive";
+import s from "../workbench.module.css";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
@@ -78,6 +79,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** 경로 목록 줄(사용자 12/14 — 한 경로 한 줄, 칸 안 스크롤): 칸마다 글 */
+const rowsOf = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("button");
+const cells = (name: string) => rowsOf(name).map((b) => [...b.children].map((c) => c.textContent));
+const panel = () => screen.getByRole("complementary", { name: "경로 상세" });
+const kv = (k: string) => within(panel()).getByText(k, { selector: "dt" }).nextElementSibling;
+
 describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
   it("발견 경로 · 상태 · 출처를 추가 조회 없이 그리고, 예시 · 경계 기록 칸은 없다", () => {
     render(<UrlExploreLive />);
@@ -85,12 +92,23 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     expect(screen.queryByText(/예시/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "경계 기록" })).toBeNull();
     expect(apiFetch).not.toHaveBeenCalled();
-    const items = within(screen.getByRole("list", { name: "발견 목록" })).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual([
-      "GET /rest/products범위 안실제 관찰방문 200 · 브라우저 요청 · 발견 위치 / · 비변경 근거query: q",
-      "POST /api/orders범위 안추정미방문 · API 정적 발견 · 발견 위치 /main.js · 변경 가능",
-      "GET /incomplete범위 밖방문 · 응답 코드 없음 · 응답 본문 불완전 · HTML 링크 · 발견 위치 / · 비변경 근거",
+    expect(cells("발견 목록")).toEqual([
+      ["GET", "/rest/products", "범위 안", "방문 200", "브라우저 요청", "실제 관찰"],
+      ["POST", "/api/orders", "범위 안", "미방문", "API 정적 발견", "추정"],
+      ["GET", "/incomplete", "범위 밖", "방문 / 응답 코드 없음 / 응답 본문 불완전", "HTML 링크", "—"],
     ]);
+    expect(screen.getByRole("region", { name: "발견 목록" })).toHaveClass(s.log);
+    // 오른쪽 패널은 처음엔 첫 경로(발견 위치 · 데이터 변경 · 요청 모양까지), 줄을 누르면 그 경로
+    expect(within(panel()).getByText("GET /rest/products")).toBeInTheDocument();
+    expect(kv("발견 위치")).toHaveTextContent(/^\/$/);
+    expect(kv("데이터 변경")).toHaveTextContent(/^비변경 근거$/);
+    expect(kv("query 키")).toHaveTextContent(/^q$/);
+    fireEvent.click(rowsOf("발견 목록")[1]);
+    expect(within(panel()).getByText("POST /api/orders")).toBeInTheDocument();
+    expect(kv("발견 위치")).toHaveTextContent(/^\/main\.js$/);
+    expect(kv("데이터 변경")).toHaveTextContent(/^변경 가능$/);
+    expect(within(panel()).queryByText("query 키", { selector: "dt" })).toBeNull();
+    expect(rowsOf("발견 목록")[1]).toHaveAttribute("aria-current", "true");
     // 서버 누계 + 목록이 전체가 아닐 수 있음을 알린다
     const sec = screen.getByRole("region", { name: "발견" });
     expect(sec).toHaveTextContent("탐색 발견 3");
@@ -116,10 +134,10 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
       }),
     );
     render(<UrlExploreLive />);
-    const items = within(screen.getByRole("list", { name: "발견 목록" })).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("미방문 · 요청 실패");
-    expect(items[1]).toHaveTextContent("미방문 · HTML 링크");
-    expect(items[1]).not.toHaveTextContent("실패");
+    const rows = cells("발견 목록");
+    expect(rows[0][3]).toBe("미방문 / 요청 실패");
+    expect(rows[1][3]).toBe("미방문");
+    expect(rows[1].join(" ")).not.toContain("실패");
   });
 
   it("관찰로 기록됐지만 seq 가 빠진 행은 추정이 아니라 '관찰 · 세부 생략' (#691 리뷰)", () => {
@@ -139,10 +157,8 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     );
     render(<UrlExploreLive />);
     const sec = screen.getByRole("region", { name: "발견" });
-    expect(within(screen.getByRole("list", { name: "발견 목록" })).getByRole("listitem")).toHaveTextContent(
-      "관찰 · 세부 생략",
-    );
-    expect(sec).toHaveTextContent("관찰 · 세부 생략 1");
+    expect(cells("발견 목록")[0][5]).toBe("관찰 / 세부 생략");
+    expect(sec).toHaveTextContent("관찰 / 세부 생략 1");
     expect(sec).not.toHaveTextContent("추정");
   });
 
@@ -162,10 +178,10 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     expect(sec).toHaveTextContent("이번 점검은 탐색을 실행하지 않았습니다");
     expect(sec).toHaveTextContent("탐색 발견 0");
     expect(sec).toHaveTextContent("사전 등록 경로 1");
-    expect(within(screen.getByRole("list", { name: "사전 등록 경로" })).getByRole("listitem")).toHaveTextContent(
-      "GET /",
-    );
-    expect(screen.queryByRole("list", { name: "발견 목록" })).toBeNull();
+    expect(cells("사전 등록 경로").map((r) => r.slice(0, 2))).toEqual([["GET", "/"]]);
+    expect(screen.queryByRole("region", { name: "발견 목록" })).toBeNull();
+    // 발견이 없으면 사전 등록 경로를 패널에 보이고, 탐색 발견이 아니라고 적는다
+    expect(within(panel()).getByText("사전 등록 경로")).toBeInTheDocument();
     expect(sec).toHaveTextContent("탐색을 실행하지 않아 발견한 경로가 없습니다.");
   });
 
@@ -182,12 +198,12 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     publish(snapshot({ job_id: "job-old", run_ref: "run-job-old" }));
     render(<UrlExploreLive />);
     expect(screen.getByRole("alert")).toHaveTextContent("이전 회차 결과는 표시하지 않습니다");
-    expect(screen.queryByRole("list", { name: "발견 목록" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "발견 목록" })).toBeNull();
   });
 
   it("Job 을 바꾸면(스냅샷이 비워지면) 이전 발견을 바로 지운다", () => {
     render(<UrlExploreLive />);
-    expect(screen.getByRole("list", { name: "발견 목록" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "발견 목록" })).toBeInTheDocument();
     act(() =>
       useUrl.setState({ job: { ...coverageJob, id: "job-2", task_id: "43" }, flow: null, flowVerified: false }),
     );
@@ -203,7 +219,7 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     render(<UrlExploreLive />);
     act(() => useUrl.setState(patch));
     expect(screen.getByRole("alert")).toHaveTextContent("탐색 결과를 확인하지 못했습니다");
-    expect(screen.queryByRole("list", { name: "발견 목록" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "발견 목록" })).toBeNull();
   });
 
   it("Job 이 빠지면(권한 철회 · 재로그인) 예시로 채우지 않는다", () => {

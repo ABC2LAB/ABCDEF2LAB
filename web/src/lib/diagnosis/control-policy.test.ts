@@ -220,11 +220,11 @@ describe("parseControlPolicyView (fail-closed)", () => {
     ["확정 몫 요청만", { limits: { ...(wire().limits as object), e3_confirmation_requests: 0 } }],
     ["확정 몫 시간만", { limits: { ...(wire().limits as object), e3_confirmation_timeout_ms: 0 } }],
     [
-      "확정 몫 요청 0·시간 양수",
+      "확정 몫 요청 0/시간 양수",
       { limits: { ...(wire().limits as object), e3_confirmation_requests: 0, e3_confirmation_timeout_ms: 1000 } },
     ],
     [
-      "확정 몫 요청 양수·시간 0",
+      "확정 몫 요청 양수/시간 0",
       { limits: { ...(wire().limits as object), e3_confirmation_requests: 5, e3_confirmation_timeout_ms: 0 } },
     ],
     [

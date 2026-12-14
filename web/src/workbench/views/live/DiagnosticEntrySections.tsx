@@ -10,7 +10,6 @@ import { DIAGNOSTIC_CAPTURE_LIMITS, type RemediationEntry, type ReproductionStep
 import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
-import { type BusinessRuleReview, fetchBusinessRuleReviews, reviewUnsupported } from "../../live/businessRuleReview";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
 import { stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
@@ -25,7 +24,7 @@ const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string>
   failed: "캡처 실패",
   storage_unavailable: "캡처 저장소 사용 불가",
   capacity_omitted: "용량 초과로 생략",
-  binding_invalid: "현재 결속·이미지 검증 실패",
+  binding_invalid: "현재 결속/이미지 검증 실패",
 };
 
 function StoredScreenshot({ task, entry, step }: { task: string; entry: string; step: ReproductionStep }) {
@@ -71,7 +70,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
         setMessage(
           error instanceof ApiError && (error.status === 404 || error.status === 409)
             ? "현재 회차에서 이미지를 찾지 못했습니다. 현재 증거 버전을 다시 조회하세요."
-            : "현재 증거·권한·이미지 무결성을 확인하지 못했습니다. 이미지 사용을 중지했습니다.",
+            : "현재 증거/권한/이미지 무결성을 확인하지 못했습니다. 이미지 사용을 중지했습니다.",
         );
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -80,7 +79,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
   if (step.capture.status !== "captured")
     return (
       <p className={s.help}>
-        스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요 · 상태{" "}
+        스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요 / 상태{" "}
         {captureStatusLabels[step.capture.status] ?? "상태 미확인"}
       </p>
     );
@@ -101,7 +100,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
         </button>
       )}
       <figcaption className={s.help}>
-        {step.capture.captured_at} · SHA256 {step.capture.digest}
+        {step.capture.captured_at} / SHA256 {step.capture.digest}
       </figcaption>
       {message ? <p role="alert">{message}</p> : null}
     </figure>
@@ -115,7 +114,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
  */
 export function stepHeading(step: Pick<ReproductionStep, "number" | "title">): string {
   const title = stepTitleOf(step);
-  return title ? `요청 ${step.number} · ${title}` : `요청 ${step.number}`;
+  return title ? `요청 ${step.number} / ${title}` : `요청 ${step.number}`;
 }
 
 /**
@@ -127,7 +126,7 @@ export function pocCopyText(entry: RemediationEntry): string {
   const outcome = diagnosticOutcome(entry);
   const out = [
     `${outcome === "confirmed" ? "PoC" : "저장된 근거"} — ${entry.title || entry.entry_id}`,
-    `[${entrySeverityLabel(entry)} · ${diagnosticOutcomeLabels[outcome]}] ID ${entry.entry_id}`,
+    `[${entrySeverityLabel(entry)} / ${diagnosticOutcomeLabels[outcome]}] ID ${entry.entry_id}`,
     "",
   ];
   if (outcome !== "confirmed") out.push("이 기록은 취약점 확정이 아닙니다.", "");
@@ -143,67 +142,10 @@ export function pocCopyText(entry: RemediationEntry): string {
     }
     if (entry.steps_truncated) out.push("실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.", "");
   } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.", "");
-  out.push("요청 시도 · 응답 관찰:", entry.evidence || "저장된 증거 본문 없음");
+  out.push("요청 시도 / 응답 관찰:", entry.evidence || "저장된 증거 본문 없음");
   if (entry.truncated) out.push("", "실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.");
   // 이어 붙인 뒤 한 번 더 가린다(칸 경계에 걸친 값). 클립보드용이라 엔티티 · 역슬래시로 숨긴 키까지 풀어 본다(#709 리뷰)
   return out.join("\n");
-}
-
-/**
- * 업무 규칙 검토 칸(#914 인계): 서버가 이 후보에 관찰 · 검토 질문을 줬을 때만 보인다. 관찰을 먼저, 질문은 '확인할 질문(선택)'.
- * '업무 규칙 미확인' 딱지는 서버 status deferred · reason business_rule_unverified 그대로다 — 후보의 검토 상태 · 판정은 바꾸지
- * 않는다(규칙 5). 옛 서버(형식 없음)면 칸을 두지 않고, 그 밖의 실패는 한 줄로 알린다(없음으로 단정하지 않음).
- */
-function BusinessRuleReviewBox({ task, entryId }: { task: string; entryId: string }) {
-  const key = `${task}:${entryId}`;
-  const [got, setGot] = useState<{ key: string; review: BusinessRuleReview | null; failed: boolean } | null>(null);
-  useEffect(() => {
-    if (!entryId.startsWith("candidate-")) return;
-    let live = true;
-    fetchBusinessRuleReviews(task)
-      .then((m) => {
-        if (live) setGot({ key, review: m.get(entryId) ?? null, failed: false });
-      })
-      .catch((error: unknown) => {
-        if (!live) return;
-        const unsupported = reviewUnsupported(error);
-        if (!unsupported) console.warn("업무 규칙 검토 읽기 실패", error);
-        setGot({ key, review: null, failed: !unsupported });
-      });
-    return () => {
-      live = false;
-    };
-  }, [task, entryId, key]);
-  if (got?.key !== key) return null;
-  if (got.failed)
-    return (
-      <Isec>
-        <p className={s.help}>업무 규칙 검토를 읽지 못했습니다.</p>
-      </Isec>
-    );
-  if (!got.review) return null;
-  return (
-    <Isec>
-      <section className={s.brr} aria-label="업무 규칙 검토">
-        <div className={s["dcard-h"]}>
-          <h3>업무 규칙 검토</h3>
-          <span className={cx(s.tag, s.ap)}>업무 규칙 미확인</span>
-        </div>
-        {/* 이름 위 · 글 아래로 쌓는다. 전엔 두 칸 표(.kv — dt · dd 가 바로 아래 자식이어야 함)에 묶음 div 를 넣어, 관찰이
-            92px 칸에 끼고 질문이 그 옆 칸으로 가 깨져 보였다(사용자 12/03) */}
-        <dl className={s["brr-kv"]}>
-          <div>
-            <dt>관찰</dt>
-            <dd>{got.review.observation}</dd>
-          </div>
-          <div>
-            <dt>확인할 질문(선택)</dt>
-            <dd>{got.review.question}</dd>
-          </div>
-        </dl>
-      </section>
-    </Isec>
-  );
 }
 
 /** 요청 단계 몸통: 근거 실패 · 잘림 안내 + 요청 요약([요청 보기]) 또는 단계 없음 안내. 오른쪽 패널의 요청 칸과 상세 페이지가 같이 쓴다 */
@@ -245,12 +187,12 @@ function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
 export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
   return (
     <Isec>
-      <h3>① 요청 시도 · 응답 관찰</h3>
+      <h3>① 요청 시도 / 응답 관찰</h3>
       <RequestSteps task={task} entry={entry} />
       {entry.steps?.length ? null : (
         <section className={s.dcard} aria-label="증거">
           <div className={s["dcard-h"]}>
-            <h4>증거 · 전송 통제 기록</h4>
+            <h4>증거 / 전송 통제 기록</h4>
           </div>
           <EvidenceRaw entry={entry} />
         </section>
@@ -361,7 +303,7 @@ export function DiagnosticEntrySections({
   /** 상세를 다시 읽기. 보안 조치 · AI 프롬프트 생성을 뺀 뒤로 이 부품은 쓰지 않는다(부르는 쪽 모양 유지) */
   onReload: () => void;
   /**
-   * panel = 오른쪽 취약점 상세의 업무 규칙 검토 · ② AI 분석. '① 요청 시도 · 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
+   * panel = 오른쪽 취약점 상세의 ② AI 분석. '① 요청 시도 / 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
    * 부르는 쪽이 상태 칸 바로 밑에 둔다(사용자 12/09).
    * page = 상세 보기 페이지, ARTEX 발견 상세 순서와 이름(요약 · 증거 / PoC · 상세 보고서, 사용자 11/17).
    * 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다(사용자 11/19 — AI 가 권고를 비워 두고 생성 버튼을 눌러야만 채워져 빈 칸만
@@ -415,7 +357,6 @@ export function DiagnosticEntrySections({
           <p>{entry.summary}</p>
           {truncNote}
         </Isec>
-        <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
         <Isec>
           <h3>증거 / PoC</h3>
           <p className={s.help}>
@@ -455,8 +396,6 @@ export function DiagnosticEntrySections({
       {/* ARTEX 발견 상세처럼(사용자 11/17): 판정 · 유형 · 위험도 · 시각은 위 상태 칸이 말하고, 상세 보고(Markdown) · 증거는
           칸 안 카드로 펼쳐 두되 높이를 묶은 상자에서 스크롤한다. 검증 방식 · 실행 · 증거 버전 · 단계별 호출/근거 ID · digest
           같은 기록 값('기술 정보')은 보는 사람에게 필요 없어 뺐다(사용자 11/19) — HTML · Word 보고서(내려받기)에는 남는다 */}
-      {/* 업무 규칙 검토(#914): 사람이 확인할 일이라 맨 위에 둔다. 서버가 준 후보에만 */}
-      <BusinessRuleReviewBox task={task} entryId={entry.entry_id} />
       {/* 권한 정책 확인은 운영자가 후보를 골라 재현 검증을 요청한 뒤에만 '선택 검증' 칸 안에서 묻는다(selected-access-review §6) */}
       <Isec>
         {/* AI(엔진)가 쓴 요약 · 상세 보고라 '판정'으로 읽히지 않게 이름을 AI 분석으로(사용자 11/19) — 판정은 상태 칸 딱지 */}

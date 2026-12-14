@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
@@ -8,6 +8,7 @@ import { e2Attempt, e2Flow } from "@/lib/diagnosis/e2flow-fixtures";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { type Shell, ShellContext, type View } from "../shell";
 import { UrlE2FlowLive } from "../views/live/UrlE2FlowLive";
+import s from "../workbench.module.css";
 
 /** 전송 통제 흐름 화면은 보일 때(경로 e2flow)만 읽는다(1차 리허설 F5). */
 function at(route: View = "e2flow") {
@@ -55,10 +56,15 @@ it("실제 task·16사유·10누계·시도와 (이전 기록의) 가린 경로�
   expect(await screen.findByText("a".repeat(32))).toBeInTheDocument();
   expect(screen.getByText("GET /orders/{id}")).toBeInTheDocument();
   expect(screen.getByText(/이전 호출 7개 생략/)).toBeInTheDocument();
-  expect(screen.getByText(/E③ 확정 단계의 호출·시도는 저장된 실행 기록에 포함됩니다/)).toBeInTheDocument();
-  expect(screen.getByText(/2xx 응답 2건 · 결과 확인 필요 1건/)).toBeInTheDocument();
+  expect(screen.getByText(/E③ 확정 단계의 호출\/시도는 저장된 실행 기록에 포함됩니다/)).toBeInTheDocument();
+  expect(screen.getByText(/2xx 응답 2건 \/ 결과 확인 필요 1건/)).toBeInTheDocument();
   expect(screen.queryByText(/예시 데이터/)).toBeNull();
-  expect(screen.getByText(/완전 수신 확인/)).toBeInTheDocument();
+  // 오른쪽 패널(첫 시도): 이름 · 값 줄(사용자 12/14)
+  const panel = screen.getByRole("complementary", { name: "시도 상세" });
+  const kv = (k: string) => within(panel).getByText(k, { selector: "dt" }).nextElementSibling;
+  expect(kv("완전 수신")).toHaveTextContent(/^확인$/);
+  expect(kv("사유")).toHaveTextContent(/^응답 받음$/);
+  expect(kv("호출 상태")).toHaveTextContent("미완결(중간 상태) / 최종 집계가 아닙니다");
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/42/e2-flow");
 });
 it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로를 가른다 — 원문이 없으면 까닭만", async () => {
@@ -84,17 +90,36 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
   ];
   vi.mocked(apiFetch).mockResolvedValue(f);
   const { container } = render(at());
-  expect(await screen.findByText("GET /users/123")).toBeInTheDocument();
-  expect(screen.getByText("GET /users/456")).toBeInTheDocument();
-  expect(screen.getByText("GET /api/orders/789/items")).toBeInTheDocument();
-  expect(screen.getByText("GET 경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
-  expect(screen.getByText("GET 경로가 너무 김(원문 미기록)")).toBeInTheDocument();
+  // 시도마다 한 줄(사용자 12/14): 경로 칸에 원문, 원문이 없으면 까닭만
+  const list = await screen.findByRole("region", { name: "호출 / 시도" });
+  const row = (text: string) => within(list).getByText(text).closest("button") as HTMLElement;
+  for (const p of ["/users/123", "/users/456", "/api/orders/789/items"]) expect(row(p)).toHaveTextContent(`GET${p}`);
+  expect(row("경로 표시 안 함(보호 값 포함)")).toBeInTheDocument();
+  expect(row("경로가 너무 김(원문 미기록)")).toBeInTheDocument();
   expect(screen.queryByText(/\{protected\}/)).toBeNull();
   // 차단된 시도는 경로가 보여도 보낸 요청으로 분류하지 않는다
-  expect(screen.getByText("GET /api/orders/789/items").closest("[data-class]")?.getAttribute("data-class")).toBe(
-    "deny",
-  );
+  expect(row("/api/orders/789/items").getAttribute("data-class")).toBe("deny");
+  expect(row("/api/orders/789/items")).toHaveTextContent("송신 전 차단");
+  // 오른쪽 패널은 처음엔 첫 시도, 줄을 누르면 그 시도의 자세한 내용
+  const panel = screen.getByRole("complementary", { name: "시도 상세" });
+  expect(within(panel).getByText("GET /users/123")).toBeInTheDocument();
+  fireEvent.click(row("/api/orders/789/items"));
+  expect(within(panel).getByText("GET /api/orders/789/items")).toBeInTheDocument();
+  expect(within(panel).getByText("3".repeat(32))).toBeInTheDocument();
+  expect(within(panel).queryByText("GET /users/123")).toBeNull();
+  expect(row("/api/orders/789/items")).toHaveAttribute("aria-current", "true");
+  expect(row("/users/123")).not.toHaveAttribute("aria-current");
   expect(container.textContent).toMatch(/이전 회차\s*기록은 값을 가린 경로 틀\(\{id\}\)로 보일 수 있습니다/);
+});
+it("호출 · 시도 목록은 칸 안에서 스크롤하고(.log), 시도 없는 호출도 한 줄로 남긴다", async () => {
+  const f = e2Flow();
+  f.calls = [...f.calls, { call_ref: "call-2", intent_id: 11, closed: true, closed_index: 2, attempts: [] }];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  render(at());
+  const list = await screen.findByRole("region", { name: "호출 / 시도" });
+  const box = list.querySelector("button[data-class]")?.parentElement as HTMLElement;
+  expect(box).toHaveClass(s.log);
+  expect(within(box).getByText("call-2").parentElement).toHaveTextContent("호출 call-2 / 의도 11 / 시도 없음");
 });
 it("more=true는 즉시 다음 index를 읽고 같은 시도를 교체한다", async () => {
   const first = e2Flow({ last_index: 10, more: true });
@@ -190,6 +215,10 @@ it("실제 allowed+complete intent는 응답 받음이나 송신 없음으로 �
   const { container } = render(at());
   await screen.findByText("a".repeat(32));
   expect(screen.getByText(/송신 전 감사\(intent\)만 있습니다/)).toBeInTheDocument();
+  // 결정 · 사유 · 송신 줄은 두지 않는다(응답 받음 · 송신 없음으로 읽히지 않게)
+  const panel = screen.getByRole("complementary", { name: "시도 상세" });
+  for (const k of ["결정", "사유", "송신 시도(연결 포함)", "요청 쓰기"])
+    expect(within(panel).queryByText(k, { selector: "dt" })).toBeNull();
   expect(container.querySelector('[data-class="allow"]')).toBeNull();
   expect(screen.queryByText(/사유 응답 받음/)).toBeNull();
   expect(screen.queryByText(/요청 쓰기 없음/)).toBeNull();
@@ -286,7 +315,7 @@ it("첫 진단 의도 전 404는 실패가 아니라 '진단 요청 전'으로 �
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 · 아직 전송 통제 기록이 없습니다/);
+  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 \/ 아직 전송 통제 기록이 없습니다/);
   expect(screen.queryByRole("alert")).toBeNull();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
@@ -319,7 +348,7 @@ it("저널 없음(none) 응답도 '진단 요청 전'으로 보이고 10초 뒤 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 · 아직 전송 통제 기록이 없습니다/);
+  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 \/ 아직 전송 통제 기록이 없습니다/);
   expect(screen.queryByRole("alert")).toBeNull();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
@@ -408,7 +437,7 @@ it("보는 중에 회차가 끝나면 한 번 더 읽고 멈춘다", async () =>
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 · 아직 전송 통제 기록이 없습니다/);
+  expect(screen.getByRole("status")).toHaveTextContent(/진단 요청 전 \/ 아직 전송 통제 기록이 없습니다/);
   expect(apiFetch).toHaveBeenCalledTimes(1);
   await act(async () => {
     useUrl.setState({ job: { task_id: "42", state: "completed" } as never });

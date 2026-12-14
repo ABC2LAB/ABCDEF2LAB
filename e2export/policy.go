@@ -16,6 +16,12 @@ import (
 
 const PolicyContentFormat = "abc2lab.e2-policy-content/v1"
 
+// MaxPlannerRoundsLimit는 실행 하나의 진단 Planner 라운드 수 코드 상한이다. 설치 입력 runtime_limits.planner_rounds와
+// 평가 정책 max_planner_rounds는 이 안에서만 고른다(밖이면 거부). 라운드는 대상 요청을 보내지 않는 루프 상한이라 실행 시간·
+// 요청·모델 예산보다 먼저 걸리지 않게, 같은 종류 루프 상한(Worker 턴·도구 호출 1000)과 같은 값을 쓴다
+// (docs/install-limits-decision.md §12).
+const MaxPlannerRoundsLimit = 1000
+
 // PolicyBehavior는 실제 서버/러너의 고정 상한이다. 회차 참조·IP·키·경로는 받지 않는다.
 // 내용 지문 v1 계약은 정책 의미만 고정한다. 승인이나 배치 검증을 대신하지 않는다.
 type PolicyBehavior struct {
@@ -56,7 +62,7 @@ func PolicyFingerprint(cfg e2proxy.Config, maxRequests uint64, behavior PolicyBe
 }
 
 func canonicalPolicy(cfg e2proxy.Config, maxRequests uint64, b PolicyBehavior) ([]byte, error) {
-	if e2proxy.ValidatePolicyTemplate(cfg) != nil || maxRequests == 0 || b.MaxWorkerTurns <= 0 || b.MaxWorkerTurns > 1000 || b.MaxToolCalls <= 0 || b.MaxToolCalls > 1000 || b.WorkerTimeout <= 0 || b.WorkerTimeout > time.Hour || b.MaxPlannerRounds == 0 || b.MaxPlannerRounds > 100 || b.MaxIntentRuns == 0 || b.MaxIntentRuns > 10 || b.DrainTimeout <= 0 || b.DrainTimeout > 2*time.Minute || b.OutputLimit <= 0 || b.OutputLimit > 4<<20 || b.ProxyHeaderTimeout <= 0 || b.ProxyHeaderTimeout > time.Minute || b.ProxyRequestTimeout <= 0 || b.ProxyRequestTimeout > time.Minute || b.ProxyMaxHeaderBytes <= 0 || b.ProxyMaxHeaderBytes > 1<<20 || b.ProxyMaxConnections <= 0 || b.ProxyMaxConnections > 128 || b.ProxyHeaderTimeout > b.ProxyRequestTimeout {
+	if e2proxy.ValidatePolicyTemplate(cfg) != nil || maxRequests == 0 || b.MaxWorkerTurns <= 0 || b.MaxWorkerTurns > 1000 || b.MaxToolCalls <= 0 || b.MaxToolCalls > 1000 || b.WorkerTimeout <= 0 || b.WorkerTimeout > time.Hour || b.MaxPlannerRounds == 0 || b.MaxPlannerRounds > MaxPlannerRoundsLimit || b.MaxIntentRuns == 0 || b.MaxIntentRuns > 10 || b.DrainTimeout <= 0 || b.DrainTimeout > 2*time.Minute || b.OutputLimit <= 0 || b.OutputLimit > 4<<20 || b.ProxyHeaderTimeout <= 0 || b.ProxyHeaderTimeout > time.Minute || b.ProxyRequestTimeout <= 0 || b.ProxyRequestTimeout > time.Minute || b.ProxyMaxHeaderBytes <= 0 || b.ProxyMaxHeaderBytes > 1<<20 || b.ProxyMaxConnections <= 0 || b.ProxyMaxConnections > 128 || b.ProxyHeaderTimeout > b.ProxyRequestTimeout {
 		return nil, ErrConfig
 	}
 	mode := cfg.HeaderMode

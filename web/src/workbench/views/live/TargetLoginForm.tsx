@@ -98,7 +98,7 @@ export function TargetLoginForm({ targetId, onSaved }: { targetId: string | null
           {/* 긴 설명은 줄였다(사용자 11/24 '로그인 창처럼'). 로그인 경로가 승인 경로 안인지는 서버가 저장 때 확인한다 */}
           <p className={s.help}>
             {login
-              ? "저장됨 · 바꾸면 다음 점검부터"
+              ? "저장됨 / 바꾸면 다음 점검부터"
               : "저장된 로그인 방식이 없습니다 — 점검이 시험 계정으로 로그인하지 않습니다"}
           </p>
           <div className={s.two}>
@@ -111,7 +111,7 @@ export function TargetLoginForm({ targetId, onSaved }: { targetId: string | null
                 className={s.inp}
                 value={loginDraft.path}
                 onChange={(e) => editLogin({ path: e.target.value })}
-                placeholder="/ 로 시작 · query 없이"
+                placeholder="/ 로 시작 / query 없이"
                 spellCheck={false}
               />
             </div>
@@ -170,7 +170,7 @@ export function TargetLoginForm({ targetId, onSaved }: { targetId: string | null
             {loginDraft.sessionKind === "cookies" ? (
               <div className={s.field}>
                 <label className={s.lbl} htmlFor={`${uid}-loginCookies`}>
-                  세션 쿠키 이름 (쉼표로 구분 · 최대 8개)
+                  세션 쿠키 이름 (쉼표로 구분 / 최대 8개)
                 </label>
                 <input
                   id={`${uid}-loginCookies`}
