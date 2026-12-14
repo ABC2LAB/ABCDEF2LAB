@@ -5,13 +5,14 @@ import (
 	"fmt"
 )
 
-// e53a79f 및 언어 변경 직전 base 6551c59의 기본값을 정확히 대조한다. 원문은 해시로만 보관한다.
+// e53a79f 및 언어 변경 직전 base 6551c59의 기본값을 정확히 대조한다. 원문은 해시로만 보관한다. rm 두 규칙은 패턴을 바꿨지만
+// (upgradeBuiltinRulePatterns) 이름·설명의 옛 기본값은 같아 새 패턴 열쇠로 둔다.
 type legacyRuleTextHash struct{ Name, Message string }
 
 var legacyRuleTextHashes = map[string]legacyRuleTextHash{
-	"(?i)\\brm\\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)": {"7143ae56b7d7da6daf1075604294be15d5d24a8e46e2a860976ee37171794a4f", "1be41e1a54ea8451187ed6ee5cd1562d002b866c7172d122ee30779e5b03b727"},
-	"\\brm\\b[^\"'\\n]{0,60}[\"'\\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)":     {"d3465270f084947f23d16803d644e5a8bcd2e854b59ad83f0b181451ef63bd20", "54f628583c057573ab4f25412d5b3533765e469d4ba2c595311afb6aa4d0940d"},
-	"\\bmkfs\\b": {"4c59c629b9bed4a92afd7905a5276724acc15cb36c5b1e2069bb6715952c5d5a", "a3a7ddb8c3e486b280bab3bfe5a08665caa7ae576e31d629f3a25e8499b55027"},
+	rmRecursivePattern: {"7143ae56b7d7da6daf1075604294be15d5d24a8e46e2a860976ee37171794a4f", "1be41e1a54ea8451187ed6ee5cd1562d002b866c7172d122ee30779e5b03b727"},
+	rmCorePathPattern:  {"d3465270f084947f23d16803d644e5a8bcd2e854b59ad83f0b181451ef63bd20", "54f628583c057573ab4f25412d5b3533765e469d4ba2c595311afb6aa4d0940d"},
+	"\\bmkfs\\b":       {"4c59c629b9bed4a92afd7905a5276724acc15cb36c5b1e2069bb6715952c5d5a", "a3a7ddb8c3e486b280bab3bfe5a08665caa7ae576e31d629f3a25e8499b55027"},
 	"\\bdd\\b[^|\\n]{0,100}\\bof=\\s*/dev/[a-zA-Z]":                               {"60be70ef1b701cd85fd25b9754581bc39483805ef80b051b198ebc6c7ea79d93", "69ccff03b107b9e75e30137330c278c5ac478494408e6e672e6b5cad45e0d9d6"},
 	":\\(\\)\\s*\\{[^}]*:\\|:":                                                    {"1a54f3da4f33c328599541a6a2adf6a980dacd7a8b4de4047d4f128e91ff8d3b", "3f1ddef3f515329f3adbeed89725920bf6c491fecf1d36ade2c755c1c4301ea9"},
 	"\\b(?:shutdown|reboot|halt|poweroff|init\\s+[06])\\b":                        {"93eea2f1b0df37608a67915aff360897058fc050ad0e323db7f101b394fbb2c3", "b57286d3d25c15bb10fd28151a2004f12a88e7c52a81070749e923dde091297b"},

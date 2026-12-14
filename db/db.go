@@ -325,6 +325,10 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV3(); err != nil {
 		return fmt.Errorf("seed intercept rules v3: %w", err)
 	}
+	// 패턴을 먼저 옮겨야 아래 문구 갱신과 모델용 설명이 새 기본 패턴으로 행을 찾는다.
+	if err := d.upgradeBuiltinRulePatterns(); err != nil {
+		return fmt.Errorf("upgrade builtin rule patterns: %w", err)
+	}
 	if err := d.refreshBuiltinRuleText(); err != nil {
 		return fmt.Errorf("refresh builtin rule text: %w", err)
 	}
@@ -403,13 +407,32 @@ type interceptRuleSeed struct {
 	priority int
 }
 
+// 내장 rm 규칙 패턴이다. 규칙은 JSON으로 직렬화한 도구 입력에 대므로 Bash 명령의 줄바꿈은 두 글자 \n이 되고 따옴표는 \"가
+// 된다. 옛 패턴(legacyRmRecursivePattern·legacyRmCorePathPattern)은 rm 뒤 80자를 다음 줄·다음 명령까지 훑고 "-..f..r.." 꼴
+// 단어(-configuration 등)를 플래그로 보았으며, 핵심 경로 규칙은 첫 갈래 "/"가 모든 절대 경로와 맞아 rm -f /tmp/x도 막았다
+// (2026-12-15 qwen4 Juice Shop 진단: "rm -f /tmp/body.$$" 다음 줄의 "/rest/admin/application-configuration"으로 두 규칙이 함께
+// 걸려 정상 BFLA 스크립트가 막힘). 새 패턴은 rm과 같은 명령 조각(; | & 줄바꿈·백슬래시 전까지) 안의 낱말 플래그와, 루트 자체·
+// 핵심 디렉터리와 그 아래 경로만 본다. 옛 패턴이 맞지 않던 입력은 새 패턴도 맞지 않는다(오탐만 덜고 막는 범위를 넓히지 않음).
+const (
+	rmRecursivePattern       = `(?i)\brm\b[^;|&\\\n]{0,79}?[ \t](?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)(?:[\s;|&"'\\]|$)`
+	rmCorePathPattern        = `\brm\b[^"'\n;|&\\]{0,59}(?:["'\s]|\\["'])/(?:\*|(?:etc|bin|usr|boot|var|lib|sys|proc|dev|sbin|root)\b)?(?:[\s"';|&/\\]|$)`
+	legacyRmRecursivePattern = `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`
+	legacyRmCorePathPattern  = `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`
+)
+
+// builtinRulePatternUpgrades는 옛 기본 패턴 → 새 기본 패턴이다. upgradeBuiltinRulePatterns가 한 번 옮긴다.
+var builtinRulePatternUpgrades = []struct{ old, current string }{
+	{legacyRmRecursivePattern, rmRecursivePattern},
+	{legacyRmCorePathPattern, rmCorePathPattern},
+}
+
 var defaultInterceptRules = []interceptRuleSeed{
 	// ── 系统破坏性命令 (priority 100) ──────────────────────────────────
 	{
 		name:     "[내장] 재귀 강제 삭제 rm -rf",
 		target:   "tool_input",
 		typ:      "regex",
-		pattern:  `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`,
+		pattern:  rmRecursivePattern,
 		action:   "deny",
 		message:  "재귀 강제 삭제(rm -rf / rm --recursive)를 금지한다. 시스템이나 대상 환경이 영구히 손상될 수 있다",
 		priority: 100,
@@ -418,7 +441,7 @@ var defaultInterceptRules = []interceptRuleSeed{
 		name:     "[내장] 시스템 핵심 디렉터리 삭제",
 		target:   "tool_input",
 		typ:      "regex",
-		pattern:  `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`,
+		pattern:  rmCorePathPattern,
 		action:   "deny",
 		message:  "시스템 핵심 경로 삭제를 금지한다",
 		priority: 100,
@@ -564,6 +587,44 @@ var defaultInterceptRules = []interceptRuleSeed{
 		message:  "일괄 비우기나 파기 API(/clear /wipe /flush /purge 등) 호출을 금지한다",
 		priority: 80,
 	},
+}
+
+// upgradeBuiltinRulePatterns는 옛 기본 패턴을 그대로 가진 내장 규칙 행만 새 기본 패턴으로 바꾼다. 이름·설명이 현재 또는 알려진
+// 옛 기본값일 때만 바꾸고(문구 갱신과 같은 소유 판단), 활성 여부·우선순위·동작은 두며, 운영자가 고친 행은 그대로 둔다.
+func (d *DB) upgradeBuiltinRulePatterns() error {
+	const flag = "intercept_rm_rule_patterns_v2"
+	v, _, err := d.GetSetting(flag)
+	if err != nil {
+		return err
+	}
+	if v == "done" {
+		return nil
+	}
+	for _, u := range builtinRulePatternUpgrades {
+		seed, ok := builtinRuleSeed(u.current)
+		old, known := legacyRuleTextHashes[u.current]
+		if !ok || !known {
+			return fmt.Errorf("내장 규칙 패턴 이전 대조 누락")
+		}
+		if _, err := d.Exec(`UPDATE intercept_rules SET pattern=$1
+WHERE pattern=$2 AND match_target=$3 AND match_type=$4 AND action=$5
+AND (name=$6 OR encode(sha256(convert_to(name,'UTF8')),'hex')=$7)
+AND (message=$8 OR encode(sha256(convert_to(message,'UTF8')),'hex')=$9)`,
+			u.current, u.old, seed.target, seed.typ, seed.action, seed.name, old.Name, seed.message, old.Message); err != nil {
+			return fmt.Errorf("rule %q: %w", seed.name, err)
+		}
+	}
+	return d.SetSetting(flag, "done")
+}
+
+// builtinRuleSeed는 현재 기본 패턴의 내장 규칙 기본값을 찾는다.
+func builtinRuleSeed(pattern string) (interceptRuleSeed, bool) {
+	for _, seed := range builtinRuleTextSeeds() {
+		if seed.pattern == pattern {
+			return seed, true
+		}
+	}
+	return interceptRuleSeed{}, false
 }
 
 // 알려진 옛 기본값과 현재 기본값만 가진 규칙의 문구를 갱신한다. 사용자 편집이
