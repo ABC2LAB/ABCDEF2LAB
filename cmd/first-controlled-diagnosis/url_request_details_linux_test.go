@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -142,10 +143,11 @@ func TestE2RequestDetailShowsJournalFieldsAndReasons(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil {
 		t.Fatalf("상세 %d: %s", w.Code, w.Body.String())
 	}
-	notStored := e2RequestField{State: e2FieldNotStored}
+	notStored := func(f e2RequestField) bool { return reflect.DeepEqual(f, e2RequestField{State: e2FieldNotStored}) }
 	if detail.Format != e2RequestViewFormat || detail.Kind != e2RequestKindModel || detail.Method != "POST" || detail.PathPattern != "/api/users/123" || detail.PathDetailState != server.PathDetailExact || detail.RuleRef != "target-path-a" ||
 		detail.Decision != "allowed" || detail.Reason != string(e2proxy.Complete) || detail.StatusCode != 200 || !detail.RequestWritten || !detail.ResponseReceived || !detail.ResponseComplete ||
-		detail.RequestHeaders != notStored || detail.RequestBody != notStored || detail.ResponseHeaders != notStored || detail.ResponseBody != notStored {
+		!notStored(detail.RequestHeaders) || !notStored(detail.RequestBody) || !notStored(detail.ResponseHeaders) || !notStored(detail.ResponseBody) ||
+		detail.RequestHost != "" || detail.RequestTarget != "" {
 		t.Fatalf("상세 칸 %+v", detail)
 	}
 	// 거부된 로그인 시도도 저널에 있으면 상세가 열린다(보내지 않았음이 칸에 보인다).
@@ -235,5 +237,68 @@ func TestE2RequestsPagesInterleavedDuplicateResults(t *testing.T) {
 	// 마지막 결과 행 번호: A=3, C=4, B=5.
 	if strings.Join(got, ",") != "call-a,call-c,call-b" {
 		t.Fatalf("쪽을 이은 줄 %v", got)
+	}
+}
+
+// 화면용 요청/응답 기록(server.E2AttemptExchangesDir)이 있는 보낸 시도는 상세의 헤더/본문 칸을 그 기록으로 채운다. 기록이
+// 다른 시도 ID를 담았거나 형식이 틀리면 없는 것으로 보고(not_stored), 보내지 않은 시도에는 기록이 있어도 붙이지 않는다.
+func TestE2RequestDetailFillsStoredExchange(t *testing.T) {
+	runsDir := requestsFixture(t)
+	state := filepath.Join(runsDir, liveJob, "state", server.E2AttemptExchangesDir)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, row server.E2AttemptExchangeRow) {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(state, name+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, c := strings.Repeat("a", 32), strings.Repeat("c", 32)
+	resHeaders := server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{{Name: "Content-Type", Value: "application/json"}}}
+	resBody := server.E2ExchangeBody{Text: `{"id":123}`, Size: 10}
+	write(a, server.E2AttemptExchangeRow{Version: server.E2AttemptExchangeVersion, AttemptID: a, Method: "POST", Host: "target.test", Target: "/api/users/123?x=1",
+		RequestHeaders: server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{{Name: "Authorization", Value: "Bearer synthetic-session"}}, Truncated: true},
+		RequestBody:    server.E2ExchangeBody{Withheld: server.E2ExchangeWithheldBinary, Size: 4},
+		ResponseShown:  true, ResponseHeaders: &resHeaders, ResponseBody: &resBody})
+	// 보내지 않은 시도의 기록은 붙이지 않는다
+	write(c, server.E2AttemptExchangeRow{Version: server.E2AttemptExchangeVersion, AttemptID: c, Method: "GET", RequestHeaders: server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{}}})
+	var detail e2RequestDetail
+	w := requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/call-model-a/"+a)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil {
+		t.Fatalf("상세 %d: %s", w.Code, w.Body.String())
+	}
+	text := `{"id":123}`
+	size, four := 10, 4
+	want := map[string]e2RequestField{
+		"request_headers":  {State: e2FieldStored, Headers: []server.E2ExchangeHeader{{Name: "Authorization", Value: "Bearer synthetic-session"}}, Truncated: true},
+		"request_body":     {State: e2FieldWithheld, Size: &four, Reason: server.E2ExchangeWithheldBinary},
+		"response_headers": {State: e2FieldStored, Headers: resHeaders.Lines},
+		"response_body":    {State: e2FieldStored, Text: &text, Size: &size},
+	}
+	got := map[string]e2RequestField{"request_headers": detail.RequestHeaders, "request_body": detail.RequestBody, "response_headers": detail.ResponseHeaders, "response_body": detail.ResponseBody}
+	if !reflect.DeepEqual(got, want) || detail.RequestHost != "target.test" || detail.RequestTarget != "/api/users/123?x=1" {
+		t.Fatalf("기록 칸 %+v / host %q target %q", got, detail.RequestHost, detail.RequestTarget)
+	}
+	detail = e2RequestDetail{}
+	w = requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/call-model-c/"+c)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.RequestHeaders.State != e2FieldNotStored || detail.RequestTarget != "" {
+		t.Fatalf("보내지 않은 시도 %d %+v", w.Code, detail)
+	}
+	// 다른 시도 ID를 담은 기록, 응답 칸이 응답 표시와 안 맞는 기록은 없는 것으로 본다
+	for _, bad := range []server.E2AttemptExchangeRow{
+		{Version: server.E2AttemptExchangeVersion, AttemptID: c, Method: "POST", RequestHeaders: server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{}}},
+		{Version: server.E2AttemptExchangeVersion, AttemptID: a, Method: "POST", RequestHeaders: server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{}}, ResponseShown: true},
+		{Version: server.E2AttemptExchangeVersion + 1, AttemptID: a, Method: "POST", RequestHeaders: server.E2ExchangeHeaders{Lines: []server.E2ExchangeHeader{}}},
+	} {
+		write(a, bad)
+		detail = e2RequestDetail{}
+		w = requestDetailsGet(t, runsDir, "/api/tasks/9/e2-flow/requests/call-model-a/"+a)
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.RequestHeaders.State != e2FieldNotStored || detail.ResponseBody.State != e2FieldNotStored {
+			t.Fatalf("틀린 기록 %+v 가 붙음: %+v", bad, detail)
+		}
 	}
 }

@@ -21,6 +21,7 @@ import {
   readE2RequestDetail,
   readE2Requests,
   requestKindText,
+  WITHHELD_TEXT,
 } from "../../live/e2Requests";
 import { clockOf } from "../../live/map";
 import { retryWorkflowAction, runUrlAction, runWorkflowAction, useUrl, useUrlGates } from "../../live/urlDiagnosis";
@@ -732,11 +733,59 @@ export function CrawlMeters({
  */
 const logKeyOf = (job: string, ev: Pick<WorkflowLogEntry, "seq">) => `${job}:${ev.seq}`;
 
+const hasRaw = (f: E2Field) => f.state === "stored" || f.state === "withheld";
+
+/** 원문 칸 밑 짧은 알림: 앞부분만 실었거나 본문을 싣지 않은 까닭 */
+function rawNotes(head: E2Field, body: E2Field): string[] {
+  const notes: string[] = [];
+  if (head.truncated) notes.push("헤더는 앞부분만 실었어요");
+  if (body.state === "withheld")
+    notes.push(`본문 ${body.size ?? 0}바이트: ${WITHHELD_TEXT[body.reason ?? ""] ?? body.reason ?? ""}`);
+  else if (body.truncated) notes.push(`본문은 앞부분만 실었어요(전체 ${body.size ?? 0}바이트)`);
+  return notes;
+}
+
+/** 원문 한 덩어리: 첫 줄, 헤더 줄, 빈 줄, 본문(실제 HTTP 모양) */
+function rawText(first: string, host: string | undefined, head: E2Field, body: E2Field): string {
+  const lines = [first];
+  if (host) lines.push(`Host: ${host}`);
+  for (const h of head.headers ?? []) lines.push(`${h.name}: ${h.value}`);
+  if (body.state === "stored" && body.text) lines.push("", body.text);
+  return lines.join("\n");
+}
+
 /**
- * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 보인다(전수조사 11/26).
- * 그 위의 '헤더 / 본문 저장 안 함' 줄은 뺐다(사용자 12/14). 값이 오는 판(DLP 폐기 뒤 헤더 / 본문 저장)이 되면 이 칸을 채운다
+ * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 화면용 요청/응답 기록이 있으면(모델 진단 요청, 12/14) 실제로
+ * 주고받은 원문을 보이고, 없으면 그 이유 글만 보인다(이유 코드는 사용자 12/14 요청으로 숨김)
  */
-function StoredFields({ title, head, body }: { title: string; head: E2Field; body: E2Field }) {
+function StoredFields({
+  title,
+  head,
+  body,
+  first,
+  host,
+  id,
+}: {
+  title: string;
+  head: E2Field;
+  body: E2Field;
+  first: string;
+  host?: string;
+  id: string;
+}) {
+  if (hasRaw(head) || hasRaw(body)) {
+    const notes = rawNotes(head, body);
+    return (
+      <div>
+        <CodeCard title={title} src="실제 요청" text={rawText(first, host, head, body)} id={id} />
+        {notes.map((n) => (
+          <p key={n} className={s.sub}>
+            {n}
+          </p>
+        ))}
+      </div>
+    );
+  }
   const codes = [...new Set([head.code, body.code])];
   const why = codes.map((c) => FIELD_REASON_TEXT[c]).find(Boolean) ?? "서버가 이 화면이 모르는 상태로 보냈어요";
   return (
@@ -747,9 +796,7 @@ function StoredFields({ title, head, body }: { title: string; head: E2Field; bod
       </div>
       <div className={s["cb-none"]}>
         <Icon name="lock" />
-        <span className={s["cb-why"]}>
-          {why} <span className={s.mono}>{codes.join(" / ")}</span>
-        </span>
+        <span className={s["cb-why"]}>{why}</span>
       </div>
     </div>
   );
@@ -810,8 +857,21 @@ export function RequestSendResult({ task, callRef, attemptId }: { task: string; 
         />
       </Isec>
       <div className={s.expanel}>
-        <StoredFields title="요청" head={d.fields.request_headers} body={d.fields.request_body} />
-        <StoredFields title="응답" head={d.fields.response_headers} body={d.fields.response_body} />
+        <StoredFields
+          title="요청"
+          head={d.fields.request_headers}
+          body={d.fields.request_body}
+          first={`${d.method ?? ""} ${d.request_target ?? d.path_pattern ?? ""}`.trim()}
+          host={d.request_host}
+          id={`e2-req-${d.attempt_id}`}
+        />
+        <StoredFields
+          title="응답"
+          head={d.fields.response_headers}
+          body={d.fields.response_body}
+          first={d.status_code ? `HTTP ${d.status_code}` : "HTTP"}
+          id={`e2-res-${d.attempt_id}`}
+        />
       </div>
     </>
   );

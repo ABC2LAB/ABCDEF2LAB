@@ -795,6 +795,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		}
 		observer := input.AttemptPathObserver
 		var productObserver e2proxy.AttemptObserver
+		var exchangeObserver e2proxy.AttemptExchangeObserver
 		if productPatterns {
 			guard := input.ModelGuard
 			productObserver = productAttemptPatterns(policy.StateDir, func(escaped string) bool {
@@ -805,6 +806,18 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 				return observedPathProtected(escaped, guard, func(form string) bool {
 					return string(e.RedactRecord([]byte(form))) != form
 				})
+			})
+			// 모델 진단 요청의 요청/응답 원문(화면용, 계약 workbench-live-data §4.1). 훅이 넘기는 값은 이미 RedactRecord를
+			// 거쳤고, 여기서 모델 입력 보호 목록(제어 비밀)에 걸리는 칸은 싣지 않는다.
+			exchangeObserver = productAttemptExchanges(policy.StateDir, func(value string) bool {
+				e := patternExecution.Load()
+				if e == nil {
+					return true
+				}
+				if _, hit := guard.Find([]byte(value)); hit {
+					return true
+				}
+				return string(e.RedactRecord([]byte(value))) != value
 			})
 		}
 		auditVersion := e2proxy.Version
@@ -820,7 +833,7 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 			e3Verifier = e2HostE3Verifier{host: hostRecorder}
 		}
 		execution, createErr := e2proxy.NewExecution(taskctx, e2proxy.Config{ModelInputGuard: input.ModelGuard, FollowupOnly: policy.FollowupOnly, AuditVersion: auditVersion, E3Verifier: e3Verifier, E3ConfirmationRequests: e3Requests,
-			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, PendingSentAccount: pendingSentAccount, SentAccountChanged: sentAccountChanged, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver})
+			E3WriteConsent: policy.E3WriteConsent, E3Resettable: policy.E3Resettable, RequestBoundary: workflowBoundary(input.Workflow), CheckAuthority: transmissionCheck, ApprovalMode: policy.ApprovalMode, RequestApproval: gate, Evaluation: policy.Evaluation, HeaderMode: policy.HeaderMode, TargetCredentialHeader: credentialHeader, ResolveSentAccount: resolveSentAccount, PendingSentAccount: pendingSentAccount, SentAccountChanged: sentAccountChanged, SelectedSessionHeaders: selectedSessionHeaders, SelectedAccountRef: policy.SelectedAccountRef, PasswordResponse: e2HTTPPasswordResponse(policy.Auth), Scope: scope, IntentID: request.IntentID, OwnerRef: policy.OwnerRef, PolicyRevision: policy.PolicyRevision, AccountRef: policy.AccountRef, SessionRef: policy.SessionRef, ExpiresAt: policy.ValidUntil, Rules: rules, ExcludedPaths: policy.excludedPaths(), Budget: transmit.CumulativeBudget{Ledger: ledger, Key: grantKey, Binding: budgetBinding}, Recorder: recorder, RootCAs: upstreamRoots, Limits: limits, AttemptPathObserver: observer, AttemptObserver: productObserver, AttemptExchangeObserver: exchangeObserver})
 		if createErr != nil {
 			return failed(nil, nil)
 		}
