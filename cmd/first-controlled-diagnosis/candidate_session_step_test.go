@@ -41,6 +41,20 @@ func TestCandidateSessionBudgetClampsToInstalledBudget(t *testing.T) {
 	}
 }
 
+// 단계 하나의 모델 요청 예산은 둘(처음 + 429 뒤 한 번)이고, 세션 예약에 남은 요청이 그보다 적으면 그만큼, 없으면 시작하지 않는다.
+func TestCandidateSessionStepRequestsBoundedByReservation(t *testing.T) {
+	for left, want := range map[int64]int64{1: 1, 2: server.CandidateSessionStepModelRequests, 6: server.CandidateSessionStepModelRequests} {
+		if got, err := candidateSessionStepRequests(left); err != nil || got != want {
+			t.Fatalf("left %d: got %d %v, want %d", left, got, err, want)
+		}
+	}
+	for _, left := range []int64{0, -1} {
+		if _, err := candidateSessionStepRequests(left); !errors.Is(err, diagnosisprep.ErrCandidateBudget) {
+			t.Fatalf("left %d started a step: %v", left, err)
+		}
+	}
+}
+
 func TestCandidateSessionStepFailureReasons(t *testing.T) {
 	wrap := func(err error) error { return fmt.Errorf("step: %w", err) }
 	for _, tc := range []struct {

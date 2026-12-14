@@ -274,6 +274,105 @@ FROM diagnostic_candidate_verification_verdicts v WHERE v.request_id=$1`, id).Sc
 	}
 }
 
+// 429 뒤 다시 보낸 단계는 검토 행 model_requests 2로 남고(D-57 (가)), 세션 예약의 남은 요청 수는 검토 행 합으로 준다. 단계 하나에
+// 요청 0·3은 받지 않고, 예약을 넘는 누적 요청이면 저장하지 않는다.
+func TestCandidateSessionStepStoresRetriedRequestsPostgres(t *testing.T) {
+	s, finding, _ := trafficEvidenceServer(t)
+	stored, err := s.m.pg.GetFinding(finding.FindingID)
+	if err != nil || stored.TaskID == nil {
+		t.Fatal(err)
+	}
+	taskID := *stored.TaskID
+	if err := saveDiagnosisSelectedVerificationPolicy(t.Context(), s.m.pg.DB, taskID, passiveRunRef); err != nil {
+		t.Fatal(err)
+	}
+	storePassiveCandidate(t, s, taskID, "", "", "")
+	if err := saveDiagnosisRunRecordGoal(t.Context(), s.m.pg.DB, taskID,
+		requestApprovalRunState{RunRef: passiveRunRef, Phase: "closed", Outcome: "completed", DrainComplete: true}, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.m.ResolveTask(fmt.Sprint(taskID)).Store.ListDiagnosticCandidates(taskID, passiveRunRef, 2)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err)
+	}
+	candidate := rows[0]
+	pool := s.m.pg.DB
+	question := "Is a stack trace on this endpoint intended?"
+	hypothesis := sessionHypothesis()
+	hypothesis.Questions = []string{question}
+	ask := claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: candidate.ID, Decision: claimverify.DecisionAsk,
+		Reason: "business rule unknown", Hypothesis: hypothesis}
+	conclude := claimverify.RoundProposal{Version: claimverify.ProposalVersion, CandidateID: candidate.ID, Decision: claimverify.DecisionConclude,
+		Reason: "operator says unintended", Conclusion: &claimverify.Conclusion{Verdict: claimverify.VerdictConfirmed, Reason: "r",
+			NormalExplanation: "n", Sources: []claimverify.Ref{}}}
+	model := newSessionModelFixture(t, s, ask, conclude)
+	id := insertSessionRequest(t, pool, taskID, candidate, "session-store-retried-1")
+	left := func() int64 {
+		t.Helper()
+		n, err := CandidateSessionModelRequestsLeft(t.Context(), pool, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := left(); n != 6 {
+		t.Fatalf("requests left before any step: %d", n)
+	}
+	// 예약을 요청 셋으로 줄여, 둘을 쓴 다음 단계가 다시 둘을 쓰면 넘게 한다.
+	if _, err := pool.ExecContext(t.Context(), `UPDATE diagnostic_candidate_budget_reservations SET model_requests=3 WHERE request_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := BeginCandidateSessionStep(t.Context(), pool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, usage := model.call(t, s, first)
+	for _, requests := range []int64{0, CandidateSessionStepModelRequests + 1} {
+		bad := usage
+		bad.Requests = requests
+		if err := CompleteCandidateSessionStep(t.Context(), pool, first, out, model.profileID, bad); !errors.Is(err, ErrCandidateSession) {
+			t.Fatalf("step with %d model requests stored: %v", requests, err)
+		}
+	}
+	retried := usage
+	retried.Requests = CandidateSessionStepModelRequests
+	if err := CompleteCandidateSessionStep(t.Context(), pool, first, out, model.profileID, retried); err != nil {
+		t.Fatalf("retried step not stored: %v", err)
+	}
+	var stepRequests int
+	if err := pool.QueryRowContext(t.Context(), `SELECT model_requests FROM diagnostic_candidate_verification_reviews WHERE request_id=$1 AND seq=1`, id).
+		Scan(&stepRequests); err != nil || stepRequests != CandidateSessionStepModelRequests {
+		t.Fatalf("review model_requests=%d %v", stepRequests, err)
+	}
+	if n := left(); n != 1 {
+		t.Fatalf("requests left after a retried step: %d", n)
+	}
+
+	answer := "No, it must never be shown."
+	if _, err := pool.ExecContext(t.Context(), `INSERT INTO diagnostic_candidate_verification_round_answers
+(request_id,question_index,review_seq,hypothesis_revision,question_digest,answer,answer_digest,answered_by) VALUES($1,1,1,1,$2,$3,$4,'ARTEX')`,
+		id, candidateTextDigest(question), answer, candidateTextDigest(answer)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := BeginCandidateSessionStep(t.Context(), pool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, usage = model.call(t, s, second)
+	over := usage
+	over.Requests = CandidateSessionStepModelRequests
+	if err := CompleteCandidateSessionStep(t.Context(), pool, second, out, model.profileID, over); !errors.Is(err, ErrCandidateSession) {
+		t.Fatalf("step over the session reservation stored: %v", err)
+	}
+	if err := CompleteCandidateSessionStep(t.Context(), pool, second, out, model.profileID, usage); err != nil {
+		t.Fatalf("step within the reservation not stored: %v", err)
+	}
+	if n := left(); n != 0 {
+		t.Fatalf("requests left at the end: %d", n)
+	}
+}
+
 // 모델 호출 뒤 후보가 E③ 발급에 묶이면 늦게 온 모델 결론은 저장하지 않는다. 다음 모델 송신 입구도 같은 결속을 거절한다.
 func TestCandidateSessionRejectsLateE3BindingPostgres(t *testing.T) {
 	s, finding, _ := trafficEvidenceServer(t)

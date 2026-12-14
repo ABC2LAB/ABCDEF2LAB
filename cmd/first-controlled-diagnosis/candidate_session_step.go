@@ -44,6 +44,15 @@ func candidateSessionBudget(installed diagnosisprep.Budget) (claimverify.Budget,
 	return b, nil
 }
 
+// candidateSessionStepRequests는 단계 하나의 모델 요청 예산이다: 제공자 요청 둘까지(처음 + 요청 한도(429) 뒤 한 번, D-57 (가))를
+// 세션 예약에 남은 요청 수로 자른다. 남은 요청이 없으면 단계를 시작하지 않는다.
+func candidateSessionStepRequests(left int64) (int64, error) {
+	if left < 1 {
+		return 0, errors.Join(errPreparation, diagnosisprep.ErrCandidateBudget)
+	}
+	return min(server.CandidateSessionStepModelRequests, left), nil
+}
+
 // candidateSessionTimeLeft는 저장된 활동 시간 상한의 남은 몫이다. 활동 중인 현재 사건의 시간도 센다.
 func candidateSessionTimeLeft(b claimverify.Budget, used claimverify.Usage) time.Duration {
 	if !b.Valid() || used.ElapsedSeconds >= b.MaxDurationSeconds {
@@ -164,7 +173,7 @@ func (b *urlPreparationRuntime) startCandidateWorker(id int64, timeout time.Dura
 }
 
 // stepCandidateSession은 모델 호출 한 단계다: 원본 소유·설치 예산·대상 결속을 확인하고, 모델 호출 상태 사건을 쓰고, 저장 기록에서
-// 세션을 다시 만들어 모델에 한 번 묻고(다시 보내지 않음), 프로그램이 다음 단계를 정해 저장한다. 실패는 고정 사유로 끝낸다.
+// 세션을 다시 만들어 모델에 한 번 묻고(요청 한도(429) 뒤에만 한 번 다시 보냄), 프로그램이 다음 단계를 정해 저장한다. 실패는 고정 사유로 끝낸다.
 func (b *urlPreparationRuntime) stepCandidateSession(ctx context.Context, requestID int64, digest string) (resultErr error) {
 	pool, err := b.candidateDatabase(ctx)
 	if err != nil {
@@ -239,7 +248,14 @@ func (b *urlPreparationRuntime) stepCandidateSession(ctx context.Context, reques
 	}
 	installed := l.profile.Budget
 	limits := installed
-	limits.ModelRequests = 1
+	requestsLeft, err := server.CandidateSessionModelRequestsLeft(ctx, pool, requestID)
+	if err != nil {
+		return errors.Join(errPreparation, diagnosisprep.ErrCandidateBudget)
+	}
+	if limits.ModelRequests, err = candidateSessionStepRequests(requestsLeft); err != nil {
+		return err
+	}
+	// 토큰·비용은 호출 하나 몫 그대로다: 다시 보내는 것은 청구되지 않은 429 뒤뿐이라 처음 요청이 0으로 정산된다.
 	limits.InputTokens = l.profile.InputTokensPerCall
 	limits.OutputTokens = l.profile.OutputTokensPerCall
 	limits.CostUSDMicros = min(limits.CostUSDMicros, candidateSessionCostCapMicros)
