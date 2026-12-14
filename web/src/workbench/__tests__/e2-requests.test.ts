@@ -154,7 +154,7 @@ it("경로 표시: 원문 · 이전 기록의 가린 틀 · 원문 없음(기록
   expect(pathDetailText("exact", "/users/123")).toBe("실제 요청 경로 원문");
   expect(pathDetailText("pattern_only", "/users/{id}")).toMatch(/이전 기록이라 값을 가린 경로 틀/);
   expect(pathDetailText("unavailable", "/{too_long}")).toBe("경로가 너무 길어 원문을 남기지 않았어요");
-  expect(pathDetailText("unavailable", "/{protected}")).toMatch(/보호 값\(제어 비밀 · E③ 표식\)/);
+  expect(pathDetailText("unavailable", "/{protected}")).toMatch(/보호 값\(제어 비밀 \/ E③ 표식\)/);
   expect(pathDetailText("unavailable")).toBe("이 시도의 경로가 기록되지 않았어요");
 });
 

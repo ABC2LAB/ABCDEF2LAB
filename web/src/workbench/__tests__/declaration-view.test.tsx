@@ -550,7 +550,7 @@ describe("PolicyDeclarationLive (확정 단계 계정 역할, 계약 §4)", () =
     await screen.findByText(/아직 선언이 없습니다/);
     fillValid();
     expect(screen.getByText(/계정 역할을 정하지 않았습니다/)).toBeInTheDocument();
-    type("소유 · 생성 계정", "tester-a");
+    type("소유 / 생성 계정", "tester-a");
     type("교차 조회 계정", "tester-b");
     expect(screen.getByText(/같은 권한 등급이라는 확인이 없습니다/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("두 계정이 같은 권한 등급"));
@@ -571,9 +571,9 @@ describe("PolicyDeclarationLive (확정 단계 계정 역할, 계약 §4)", () =
     // 요약: 서버 값 그대로, 등급 확인이 없으니 확정 단계 꺼짐
     await screen.findByText(/선언자/);
     const summary = screen.getByRole("region", { name: "현재 선언" });
-    expect(summary).toHaveTextContent("소유 · 생성 계정 tester-a · 교차 조회 계정 tester-b");
+    expect(summary).toHaveTextContent("소유 / 생성 계정 tester-a / 교차 조회 계정 tester-b");
     expect(summary).toHaveTextContent("같은 권한 등급이라는 확인이 없습니다");
-    expect(screen.getByLabelText("소유 · 생성 계정")).toHaveValue("tester-a");
+    expect(screen.getByLabelText("소유 / 생성 계정")).toHaveValue("tester-a");
     expect(screen.getByLabelText("교차 조회 계정")).toHaveValue("tester-b");
     expect(screen.getByLabelText("두 계정이 같은 권한 등급")).not.toBeChecked();
     type("신원 확인 경로", "/api/whoami");
@@ -589,7 +589,7 @@ describe("PolicyDeclarationLive (확정 단계 계정 역할, 계약 §4)", () =
     await pick("t1");
     await screen.findByText(/아직 선언이 없습니다/);
     fillValid();
-    type("소유 · 생성 계정", "tester-a");
+    type("소유 / 생성 계정", "tester-a");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "선언 저장" })));
     expect(api.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     const alert = screen.getByText(/둘 다 적거나 둘 다 비웁니다/);
@@ -701,8 +701,8 @@ describe("PolicyDeclarationLive (객체 ID 출처, #757 · #766)", () => {
   });
 
   it.each<[string, string, RegExp]>([
-    ["표식 칸과 같음", "body", /표식 칸과 같거나 그 위·아래 칸이면 안 됩니다/],
-    ["표식 칸 아래", "body.id", /표식 칸과 같거나 그 위·아래 칸이면 안 됩니다/],
+    ["표식 칸과 같음", "body", /표식 칸과 같거나 그 위\/아래 칸이면 안 됩니다/],
+    ["표식 칸 아래", "body.id", /표식 칸과 같거나 그 위\/아래 칸이면 안 됩니다/],
     ["본문 틀에 이미 있음", "title", /본문 틀에 표식 칸이나 ID 칸이 이미 있습니다/],
   ])("ID 칸 규칙 위반(%s)은 문제를 보이고 저장하지 않는다", async (_name, value, text) => {
     serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [NONE] });
@@ -783,7 +783,7 @@ describe("승인 범위는 단건 조회로(사용자 2026-11-22, 1차 리허설
     serve({ [GET_T]: [stripped], [GET_ONE("t1")]: [reject(503)], [GET_D("t1")]: [NONE] });
     mount();
     await pick("t1");
-    expect(await screen.findByText(/승인 경로·메서드를 읽지 못했습니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/승인 경로\/메서드를 읽지 못했습니다/)).toBeInTheDocument();
     fillValid();
     expect(screen.queryByText(/POST 가 없습니다/)).toBeNull();
   });

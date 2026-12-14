@@ -110,7 +110,7 @@ function Failure({ kg }: { kg: KgState }) {
   return (
     <div className={cx(s.note, s.warn)} role="alert">
       <Icon name="alert" />
-      <span className={s["lv-grow"]}>{`포함 근거 조회 실패 · ${FAILURE_TEXT[kg.load.failure]}`}</span>
+      <span className={s["lv-grow"]}>{`포함 근거 조회 실패 / ${FAILURE_TEXT[kg.load.failure]}`}</span>
       {kg.load.retryable ? (
         <button className={cx(s.btn, s.sm)} type="button" onClick={kg.retry}>
           다시 읽기
@@ -161,7 +161,7 @@ function IssueItem({ view, x }: { view: KgView; x: KgIssue }) {
     <li>
       <span className={cx(s.tag, x.state === "conflict" ? s.ap : s.out)}>{ISSUE_STATE_TEXT[x.state]}</span>{" "}
       <span>{ISSUE_TEXT[x.code]}</span>
-      {x.refs.length ? <span className={s.help}>{` · ${x.refs.map(view.refLabel).join(", ")}`}</span> : null}
+      {x.refs.length ? <span className={s.help}>{` / ${x.refs.map(view.refLabel).join(", ")}`}</span> : null}
     </li>
   );
 }
@@ -175,7 +175,7 @@ function AssetKg({ view, issues, row }: { view: KgView; issues: KgIssue[]; row: 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }} data-kg="basis">
         <span className={s.help}>포함 근거</span>
         <Bases row={row} />
-        {row.rule ? <span className={s.help}>{`· 포함 관계 ${RULE_TEXT[row.rule]}(저장 필드 파생)`}</span> : null}
+        {row.rule ? <span className={s.help}>{`/ 포함 관계 ${RULE_TEXT[row.rule]}(저장 필드 파생)`}</span> : null}
       </div>
       <div data-kg="provenance">
         <span className={s.help}>{`출처 ${provenance.length}`}</span>
@@ -186,7 +186,7 @@ function AssetKg({ view, issues, row }: { view: KgView; issues: KgIssue[]; row: 
             ))}
           </ul>
         ) : (
-          <span className={s.help}> · 이 자산에 공개된 출처가 없습니다.</span>
+          <span className={s.help}> / 이 자산에 공개된 출처가 없습니다.</span>
         )}
       </div>
       {mine.length ? (
@@ -213,7 +213,7 @@ export function KgAssetDetail({ kg, assetId }: { kg: KgState; assetId: number | 
     // 경고 상자 · 다시 읽기는 그래프 아래 요약(KgOverview) 한 곳에만 둔다 — 여기는 짧게
     body = (
       <p className={s.help}>
-        {kg.load.state === "error" ? `포함 근거 조회 실패 · ${FAILURE_TEXT[kg.load.failure]}` : "포함 근거 조회 실패"}
+        {kg.load.state === "error" ? `포함 근거 조회 실패 / ${FAILURE_TEXT[kg.load.failure]}` : "포함 근거 조회 실패"}
       </p>
     );
   } else if (assetId === null) {
@@ -227,9 +227,9 @@ export function KgAssetDetail({ kg, assetId }: { kg: KgState; assetId: number | 
     );
   }
   return (
-    <section aria-label="포함 근거 · 출처" data-testid="kg-asset-detail">
+    <section aria-label="포함 근거 / 출처" data-testid="kg-asset-detail">
       <h4 style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "8px 0 4px" }}>
-        포함 근거 · 출처
+        포함 근거 / 출처
         {kg.view ? <NotRequested /> : null}
       </h4>
       {body}
@@ -245,7 +245,7 @@ export function KgOverview({ kg, graphAssetIds }: { kg: KgState; graphAssetIds: 
   if (kg.load === null) {
     return (
       <p className={s.help} role="status">
-        포함 근거 · 출처(KG 조회 v1)를 불러오는 중…
+        포함 근거 / 출처(KG 조회 v1)를 불러오는 중…
       </p>
     );
   }
@@ -258,13 +258,13 @@ export function KgOverview({ kg, graphAssetIds }: { kg: KgState; graphAssetIds: 
     <section aria-label="포함 근거 요약" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <span className={s.help}>
-          {`포함 근거 · 출처(KG 조회 v1) · 작업 #${view.currentTaskId} · 포함 자산 ${view.counts.assets} · 출처 ${view.counts.provenance} · 문제 ${view.counts.issues}`}
+          {`포함 근거 / 출처(KG 조회 v1) / 작업 #${view.currentTaskId} / 포함 자산 ${view.counts.assets} / 출처 ${view.counts.provenance} / 문제 ${view.counts.issues}`}
         </span>
         {view.sourceTaskIds.map((t) => (
           <span key={t} style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
             <span
               className={s.help}
-              title="원천 작업의 정책 · 실행 · 리셋 권한을 이 점검에 다시 묶지 않습니다."
+              title="원천 작업의 정책 / 실행 / 리셋 권한을 이 점검에 다시 묶지 않습니다."
             >{`직접 원천 작업 #${t}`}</span>
             <span className={cx(s.tag, s.ex)}>{INHERITED}</span>
           </span>
@@ -273,7 +273,7 @@ export function KgOverview({ kg, graphAssetIds }: { kg: KgState; graphAssetIds: 
       </div>
       {all.length === 0 ? (
         <p className={s.help}>
-          이 작업 문맥에 포함된 자산이 없습니다. 검사 결과가 아니라 연결 · 범위 · 앵커 근거가 없다는 뜻입니다.
+          이 작업 문맥에 포함된 자산이 없습니다. 검사 결과가 아니라 연결 / 범위 / 앵커 근거가 없다는 뜻입니다.
         </p>
       ) : (
         <p className={s.help}>그래프에서 노드를 고르면 그 자산의 포함 근거와 출처를 봅니다.</p>

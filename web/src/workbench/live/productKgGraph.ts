@@ -19,10 +19,10 @@ export type ProductKgEdgeKind = "judged" | "owner" | "undecidable" | "no_verdict
 export const PRODUCT_KG_EDGE_ORDER: ProductKgEdgeKind[] = ["judged", "owner", "undecidable", "no_verdict", "shared"];
 
 /** 범례 문구(§5.2). 첫 줄 + 다섯 갈래. */
-export const PRODUCT_KG_LEGEND_HEAD = "간선 = 검사한 조합 · 실선 화살표만 교차 접근 판정(확정 · 의심)";
+export const PRODUCT_KG_LEGEND_HEAD = "간선 = 검사한 조합 / 실선 화살표만 교차 접근 판정(확정 / 의심)";
 export const PRODUCT_KG_LEGEND_TEXT: Record<ProductKgEdgeKind, string> = {
   judged: "실선 화살표 — 취약 확정 / 취약 의심 판정",
-  owner: "긴 점선 — 소유 계정(선언) · 판정 대상 아님",
+  owner: "긴 점선 — 소유 계정(선언) / 판정 대상 아님",
   undecidable: "짧은 점선 — 판정 불가(저장 판정)",
   no_verdict: "옅은 점선 — 판정 기록 없음(사유 문구)",
   shared: "선 없음 — 공유 선언",
@@ -81,7 +81,7 @@ function edgeLabel(kind: ProductKgEdgeKind, cell: ProductMapCell): string {
     case "owner":
       return "소유 계정(선언)";
     case "undecidable":
-      return cell.verdict ? `판정 불가 · 판정 ${cell.verdict.verdictId}` : PRODUCT_MAP_STATE_TEXT.unknown;
+      return cell.verdict ? `판정 불가 / 판정 ${cell.verdict.verdictId}` : PRODUCT_MAP_STATE_TEXT.unknown;
     case "no_verdict":
       // 원인을 추정하지 않고 지도의 투영 오류 문구를 그대로 쓴다. '미검사'라고 부르지 않는다(§5.2).
       return cell.projectionError ? PRODUCT_MAP_ERROR_TEXT[cell.projectionError] : PRODUCT_MAP_STATE_TEXT.unknown;

@@ -218,7 +218,7 @@ export const PROGRAM_STATE_TEXT: Readonly<Record<ProgramState, string>> = {
   requested: "요청함",
   planned: "계획 세우는 중",
   awaiting_approval: "승인 대기",
-  approved: "승인함 · 곧 실행",
+  approved: "승인함 / 곧 실행",
   rejected: "거절함",
   running: "실행 중",
   completed: "끝남",
@@ -249,7 +249,7 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
     "원래 재현 입력이 없어요 — 표식 기반 확정과 읽기 기반(객체 조회) 확정만 자동 재현해요. 기능 비교로 확정한 항목이나 그 확정의 실행 기록이 없는 항목은 자동 재현하지 않아요.",
   // 기록은 있는데 객체 ID 글자 때문에 못 보내는 경우 — 위 '기록 없음'과 가를 수 있게 따로 말한다
   object_id_not_supported:
-    "원래 객체 ID에 그대로 보낼 수 없는 글자(공백 · 한글처럼 이스케이프가 필요한 글자)가 있어 자동 재현하지 않아요. 원래 기록이 없는 경우와는 달라요.",
+    "원래 객체 ID에 그대로 보낼 수 없는 글자(공백 / 한글처럼 이스케이프가 필요한 글자)가 있어 자동 재현하지 않아요. 원래 기록이 없는 경우와는 달라요.",
   original_not_read_only: "원래 요청이 조회 전용이 아니라 다시 보내지 않아요",
   class_not_supported: "이 유형은 프로그램 재현 대상이 아니에요(v1은 소유자 전용 조회 확정만)",
   account_changed: "원래 점검의 계정이 지금 등록과 달라요",
@@ -262,7 +262,7 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   protected_data_uncomparable: "보호 데이터를 비교할 수 없어요",
   // 팀 결정 8B(2026-12-02): 승인 연장 기능은 두지 않는다. 만료로 막히면 다시 등록하도록 바로 말한다
   scope_changed:
-    "지금 대상 승인 · 범위가 원래 점검과 달라요(대상 승인 만료 포함). 대상 승인을 다시 등록한 뒤 새로 요청해 주세요.",
+    "지금 대상 승인 / 범위가 원래 점검과 달라요(대상 승인 만료 포함). 대상 승인을 다시 등록한 뒤 새로 요청해 주세요.",
   budget_exhausted: "요청 예산을 다 썼어요",
   request_not_sent: "요청을 보내지 못했어요",
   result_unknown: "보낸 요청의 결과를 알 수 없어요(다시 보내지 않아요)",
@@ -284,7 +284,7 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   // ConfirmedEntries 밖의 항목은 서버가 먼저 409 followup_original_unavailable로 거절한다.
   // 이 코드는 요청 JSON 자체가 잘못된 경우(400)의 안내다.
   invalid_followup_request: "서버가 이 조치를 프로그램 재현 요청으로 받지 않았어요(E③ 확정 항목만 돼요)",
-  followup_original_changed: "원래 보고서 · 조치가 바뀌었어요. 다시 읽은 뒤 요청해 주세요",
+  followup_original_changed: "원래 보고서 / 조치가 바뀌었어요. 다시 읽은 뒤 요청해 주세요",
   diagnosis_not_completed: "원래 점검이 아직 끝나지 않았어요",
   followup_request_conflict: "같은 조치의 다른 요청이 진행 중이에요",
   followup_plan_changed: "그 사이 계획이 바뀌어 승인하지 않았어요. 다시 읽은 뒤 새 계획을 확인해 주세요",
@@ -313,7 +313,7 @@ export function programErrorText(e: unknown): string {
     const code = typeof e.message === "string" && CODE.test(e.message) ? e.message : "";
     if (code && PROGRAM_REASON_TEXT[code]) return PROGRAM_REASON_TEXT[code];
     if (code === "invalid_contract") return "서버 응답 모양이 계약과 달라 보이지 않았어요";
-    return `프로그램 재현 요청이 실패했어요 (HTTP ${e.status}${code ? ` · ${code}` : ""})`;
+    return `프로그램 재현 요청이 실패했어요 (HTTP ${e.status}${code ? ` / ${code}` : ""})`;
   }
   return "프로그램 재현 요청이 실패했어요";
 }

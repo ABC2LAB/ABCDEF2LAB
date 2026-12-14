@@ -190,7 +190,7 @@ describe("UrlFindingLive (단독 발견 상세 · 저장 결과)", () => {
       observed_at: "2026-11-09T12:10:00Z",
       method: "GET",
       path: "/api/orders/2",
-      prerequisites: "시험 계정 A · B",
+      prerequisites: "시험 계정 A / B",
       observation: "200 응답에 계정 A 주문",
       truncated: false,
       capture: { status: "not_captured" as const },
@@ -211,12 +211,12 @@ describe("UrlFindingLive (단독 발견 상세 · 저장 결과)", () => {
     fireEvent.click(within(page).getByRole("button", { name: "PoC 복사" }));
     expect(await within(page).findByText("PoC 를 복사했습니다.")).toBeInTheDocument();
     const text = writeText.mock.calls[0][0] as string;
-    expect(text).toMatch(/^저장된 근거 — 후보 1\n\[위험도 미평가 · 검토 필요\] ID candidate-1/);
+    expect(text).toMatch(/^저장된 근거 — 후보 1\n\[위험도 미평가 \/ 검토 필요\] ID candidate-1/);
     expect(text).toContain("이 기록은 취약점 확정이 아닙니다.");
     expect(text).toContain(
-      "요청 1 · 계정 B로 계정 A 주문 조회\nGET /api/orders/2\n사전 조건: 시험 계정 A · B\n관찰: 200 응답에 계정 A 주문",
+      "요청 1 / 계정 B로 계정 A 주문 조회\nGET /api/orders/2\n사전 조건: 시험 계정 A / B\n관찰: 200 응답에 계정 A 주문",
     );
-    expect(text).toContain("요청 시도 · 응답 관찰:");
+    expect(text).toContain("요청 시도 / 응답 관찰:");
     // 클립보드는 화면 밖으로 나가므로 가린다(#975 이동찬 P2) — 토큰 값 · 스크린샷 안내 글은 없다. 화면 증거 칸은 가리지 않는다
     expect(text).not.toContain("synthetic-poc-token");
     expect(text).not.toContain("스크린샷");

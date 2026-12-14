@@ -117,7 +117,7 @@ export function usdPerMillion(m: number): string {
  */
 export function priceCapsNotes(c: PriceCaps): PriceCapsNote[] {
   const notes: PriceCapsNote[] = [];
-  const caps = `입력 ${usdPerMillion(c.input)} · 출력 ${usdPerMillion(c.output)} (100만 토큰당)`;
+  const caps = `입력 ${usdPerMillion(c.input)} / 출력 ${usdPerMillion(c.output)} (100만 토큰당)`;
   if (c.source === "install_fallback") {
     const why = (c.failureReason ? FAILURE_TEXT[c.failureReason] : undefined) ?? "단가를 다시 읽지 못함";
     notes.push({
@@ -166,7 +166,7 @@ export function priceCapsBrief(c: PriceCaps): PriceCapsBrief {
   return {
     input: usdPerMillion(c.input),
     output: usdPerMillion(c.output),
-    warn: warn.length ? warn.join(" · ") : null,
+    warn: warn.length ? warn.join(" / ") : null,
     detail: priceCapsNotes(c)
       .map((n) => n.text)
       .join("\n"),

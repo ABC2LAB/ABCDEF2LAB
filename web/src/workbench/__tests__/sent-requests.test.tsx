@@ -30,8 +30,8 @@ describe("SentRequestsValue", () => {
     });
     const { container } = render(<SentRequestsValue flow={flow} />);
     const el = container.querySelector("[data-sent]") as HTMLElement;
-    expect(el).toHaveAttribute("title", "모델 50 · 로그인 6");
-    expect(el).toHaveTextContent("56건 (모델 50 · 로그인 6)");
+    expect(el).toHaveAttribute("title", "모델 50 / 로그인 6");
+    expect(el).toHaveTextContent("56건 (모델 50 / 로그인 6)");
     expect(screen.getByText("56건", { exact: false })).toBeInTheDocument();
   });
 
@@ -105,9 +105,9 @@ describe("CrawlMeters", () => {
     const { container } = render(<CrawlMeters flow={flow} e2={e2} />);
     const cells = [...container.querySelectorAll("[class*=cell]")].map((c) => c.textContent);
     expect(cells).toEqual([
-      "발견한 API2조회 1 · 데이터 변경 1 · 제외 0",
-      "보낸 요청158건 (모델 110 · 로그인 10 · 탐색 38)심화 점검 포함",
-      "막은 요청13범위 밖 · 안전 규칙",
+      "발견한 API2조회 1 / 데이터 변경 1 / 제외 0",
+      "보낸 요청158건 (모델 110 / 로그인 10 / 탐색 38)심화 점검 포함",
+      "막은 요청13범위 밖 / 안전 규칙",
     ]);
   });
 });

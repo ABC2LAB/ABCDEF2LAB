@@ -45,7 +45,7 @@ export const DONE_CHIPS: ReadonlyArray<Chip<DoneKind>> = [
     "clean",
     "발견 없음",
     true,
-    "계획한 작업을 모두 마쳤고 정상 대조 결과만 있는 점검(확정 · 검토 필요 · 미실행 · 결과 불명 0건) · 발견이 없다고 안전하다는 뜻은 아닙니다",
+    "계획한 작업을 모두 마쳤고 정상 대조 결과만 있는 점검(확정 / 검토 필요 / 미실행 / 결과 불명 0건) / 발견이 없다고 안전하다는 뜻은 아닙니다",
   ],
   ["und", "판단 불가", true, "미실행 또는 결과 불명이 있는 점검"],
 ];
@@ -90,16 +90,16 @@ export function Chips<K extends string>({
 
 /** 목록 행의 저장 상태로만 필터링한다. 판정 집계는 선택한 Job의 보고서를 실제로 읽은 뒤에만 보인다. */
 const RUN_STATES: ReadonlyArray<Chip<string>> = [
-  ["all", "전체", true, "활성·시작 전·결과 불명 회차"],
+  ["all", "전체", true, "활성/시작 전/결과 불명 회차"],
   ["preparing", "진단 준비", true, "진단 준비 중인 회차"],
   ["running", "엔진 실행", true, "저장된 상태가 엔진 실행인 회차"],
-  ["stopping", "중지·마감", false, "중지와 마감을 처리 중인 회차"],
+  ["stopping", "중지/마감", false, "중지와 마감을 처리 중인 회차"],
   ["prestart", "시작 전", true, "승인 대기 또는 실행 전 검증 완료"],
   ["unknown", "상태 확인 필요", true, "실행 또는 결과가 불명인 회차"],
 ];
 const DONE_STATES: ReadonlyArray<Chip<string>> = [
-  ["all", "전체", true, "보존된 마감·중지·실패 회차"],
-  ["completed", "점검 완료", true, "서버가 실행 마감을 기록한 회차 (일부 완료 · 검사 안 함 포함)"],
+  ["all", "전체", true, "보존된 마감/중지/실패 회차"],
+  ["completed", "점검 완료", true, "서버가 실행 마감을 기록한 회차 (일부 완료 / 검사 안 함 포함)"],
   ["cancelled", "중지됨", true, "중지한 회차, 부분 보고서가 있을 수 있음"],
   ["failed", "진단 실패", true, "실패한 회차, 부분 보고서가 있을 수 있음"],
 ];

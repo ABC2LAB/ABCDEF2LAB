@@ -126,7 +126,7 @@ describe("maskForCopy — 클립보드로 나가는 글 (#709 리뷰)", () => {
 
   it.each([
     ["10진 엔티티", `${ENTITY_KEY}=synthetic-entity-secret`, "synthetic-entity-secret"],
-    ["16진 · 세미콜론 없는 엔티티", "&#x70;&#97ssword=synthetic-hex-secret", "synthetic-hex-secret"],
+    ["16진 / 세미콜론 없는 엔티티", "&#x70;&#97ssword=synthetic-hex-secret", "synthetic-hex-secret"],
     ["이름 엔티티 구분자", "password&equals;synthetic-named-secret", "synthetic-named-secret"],
     ["두 겹 엔티티", "&amp;#112;assword=synthetic-double-secret", "synthetic-double-secret"],
     ["Markdown 역슬래시", "api\\_key=synthetic-escape-secret", "synthetic-escape-secret"],
@@ -153,7 +153,7 @@ describe("maskForCopy — 클립보드로 나가는 글 (#709 리뷰)", () => {
   });
 
   it("숨긴 게 없는 줄은 서식 · 태그 · 링크 글자가 있어도 그대로 둔다", () => {
-    const line = "Accept: */* · `GET` <b>ok</b> [문서](/docs) user_id=7";
+    const line = "Accept: */* / `GET` <b>ok</b> [문서](/docs) user_id=7";
     expect(maskForCopy(line)).toBe(line);
   });
 

@@ -243,7 +243,7 @@ export function releaseFailureText(e: unknown, quietSeconds: number): string {
       return "그사이 작업 상태가 바뀌었어요. 다시 읽고 확인해 주세요.";
     if (e.status === 403) return "멈춘 작업 해제는 관리자만 할 수 있어요.";
     if (e.status === 404) return "막던 작업을 찾지 못했어요. 다시 읽어 주세요.";
-    if (e.status === 400) return "사유를 확인해 주세요(빈 칸·줄바꿈 없이 500바이트 이하).";
+    if (e.status === 400) return "사유를 확인해 주세요(빈 칸/줄바꿈 없이 500바이트 이하).";
   }
   return "해제를 요청하지 못했어요. 다시 읽고 확인해 주세요.";
 }

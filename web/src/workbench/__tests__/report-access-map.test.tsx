@@ -121,7 +121,7 @@ describe("보고서 '접근통제 지도' 탭 (AccessMapPanel)", () => {
     f.mockRejectedValue(new ApiError(409, "kg_unregistered"));
     render(<AccessMapPanel active />);
     // 1차 리허설 F7: 제품 회차는 늘 409라 오류 경고 대신 안내(note)로 보인다. 뜻(KG 미등록 · 실행 전 · 세대 무효)은 그대로
-    expect(await screen.findByText(/KG 미등록 · 실행 전 · 세대 무효/)).toBeInTheDocument();
+    expect(await screen.findByText(/KG 미등록 \/ 실행 전 \/ 세대 무효/)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/예시/)).toBeNull();

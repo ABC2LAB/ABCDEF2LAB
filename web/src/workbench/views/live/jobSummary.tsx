@@ -142,7 +142,7 @@ export function pendingRows(on: boolean, a: Approvals): readonly RequestApproval
 const verdictText = (c: Record<DiagnosticOutcome, number>) =>
   (["confirmed", "review", "not_executed", "unknown"] as const)
     .map((k) => `${diagnosticOutcomeLabels[k]} ${c[k]}`)
-    .join(" · ");
+    .join(" / ");
 
 /** 확정 발견의 심각 · 높음 수 (시안 끝난 점검 줄 · 상세의 위험도 딱지). 확정이 아닌 후보는 세지 않는다. */
 function topSev(found: readonly RemediationEntry[]): Array<readonly ["crit" | "hi", number]> {
@@ -260,7 +260,7 @@ export function JobRow({
         <span className={s["r-t"]}>
           <span className={s["r-host"]}>{urlHost(handle.input.target_url)}</span>
         </span>
-        <span className={s["r-s"]}>{meta.filter(Boolean).join(" · ") || "상태 확인 중"}</span>
+        <span className={s["r-s"]}>{meta.filter(Boolean).join(" / ") || "상태 확인 중"}</span>
         {bar ? (
           <span className={cx(s["r-bar"], pending > 0 && s.wait)} aria-hidden="true">
             <i style={{ width: 0 }} />
@@ -307,11 +307,11 @@ function decideText(
   if (job.state === "awaiting_approval" && verified) parts.push("시작 전 범위 승인");
   if (approvals?.length) {
     const soonest = Math.min(...approvals.map((r) => Date.parse(r.expires_at)).filter((t) => !Number.isNaN(t)));
-    const exp = Number.isFinite(soonest) ? ` · 가장 빠른 만료 ${clockOf(soonest)}` : "";
+    const exp = Number.isFinite(soonest) ? ` / 가장 빠른 만료 ${clockOf(soonest)}` : "";
     parts.push(`보낼 요청 ${approvals.length}건${exp}`);
   }
   if (stage === "awaiting_selection") parts.push("점검할 경로 선택");
-  if (parts.length) return parts.join(" · ");
+  if (parts.length) return parts.join(" / ");
   return approvals ? "없음" : null;
 }
 
@@ -472,7 +472,7 @@ export function JobSummary({
   const startMissing = <NotYet key="s" why={runStartMissingWhy(job)} />;
   // 진행 중 시작 칸: 시작 시각 + 경과(실행 중일 때만). 시작 시각이 없으면 '연결 전'
   let runningStart: ReactNode = startMissing;
-  if (startText) runningStart = elapsedSec === null ? startText : `${startText} · 경과 ${fmtDur(elapsedSec)}`;
+  if (startText) runningStart = elapsedSec === null ? startText : `${startText} / 경과 ${fmtDur(elapsedSec)}`;
   const mockRows: Array<readonly [ReactNode, ReactNode]> = ended
     ? [
         // 점검일은 시작 확인 날짜(로컬). 시작 시각이 없는 회차는 마감 시각 등으로 대신하지 않는다
@@ -523,7 +523,7 @@ export function JobSummary({
       <InspHead
         eyebrow={
           <>
-            {head.eyebrow ? `${head.eyebrow} · ` : null}
+            {head.eyebrow ? `${head.eyebrow} / ` : null}
             <span className={s.host}>{host}</span>
           </>
         }

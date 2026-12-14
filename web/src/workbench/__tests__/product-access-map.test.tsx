@@ -349,11 +349,11 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
   it("종류 × A/B 격자: 소유 칸은 중립 문구, 확정 · 판정 불가 · 공유 선언을 서버 상태대로(평가 지도와 같은 글)", async () => {
     serve(cases.completed);
     render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
-    const table = await screen.findByRole("table", { name: "자원 종류 × 소유 · 교차 계정 제품 접근통제 격자" });
+    const table = await screen.findByRole("table", { name: "자원 종류 × 소유 / 교차 계정 제품 접근통제 격자" });
     expect(within(table).getByRole("columnheader", { name: /tester-a\s*소유\(A\)/ })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: /tester-b\s*교차\(B\)/ })).toBeInTheDocument();
     const doc = within(table).getByRole("row", { name: /document/ });
-    expect(doc).toHaveTextContent("소유 계정(선언) · 판정 대상 아님");
+    expect(doc).toHaveTextContent("소유 계정(선언) / 판정 대상 아님");
     expect(doc).toHaveTextContent("취약 확정");
     // 근거 체크포인트는 있는데 봉인 확인 기록이 없으면 봉인 미확인을 칸에 보인다(지운 예전 표 시험이 보던 것)
     expect(doc.querySelector("[data-seal='unconfirmed']")).toHaveTextContent("봉인 미확인");
@@ -386,7 +386,7 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     render(<ProductAccessMapSection taskId={cases.interrupted_suspected.task_id} active />);
     const counts = await screen.findByTestId("product-map-counts");
     expect(counts.querySelector("[data-tally='suspected']")).toHaveTextContent("취약 의심 1");
-    expect(counts.querySelector("[data-tally='no_verdict']")).toHaveTextContent("판정 기록 · 근거 없음 1");
+    expect(counts.querySelector("[data-tally='no_verdict']")).toHaveTextContent("판정 기록 / 근거 없음 1");
     expect(counts.querySelector("[data-tally='undecidable']")).toBeNull();
     // 관측 근거 없음 문구는 원인(확정 단계 미완료)을 추정하지 않는다
     const doc = screen.getByRole("row", { name: /document/ });
@@ -486,11 +486,11 @@ describe("인증 없이 열림 확정 칸", () => {
     const map = anonymousMap();
     expect(map.cells.map(productMapTally)).toEqual([null, "anonymous_open", null, "undecidable", null, "na"]);
     expect(map.cells.map(productMapCellLabel)).toEqual([
-      "소유 계정(선언) · 판정 대상 아님",
+      "소유 계정(선언) / 판정 대상 아님",
       "인증 없이 열림",
-      "소유 계정(선언) · 판정 대상 아님",
+      "소유 계정(선언) / 판정 대상 아님",
       "판정 불가",
-      "소유 계정(선언) · 판정 대상 아님",
+      "소유 계정(선언) / 판정 대상 아님",
       "— (공유 선언)",
     ]);
     // 같은 사유 없는 확정은 취약 확정 그대로
@@ -617,7 +617,7 @@ describe("후속 검토 지도(§2.5)", () => {
     serve(new ApiError(409, "product_access_map_no_declaration"), followups());
     render(<ProductAccessMapSection taskId="9" active />);
     const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
-    expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 · 후속 작업 #4");
+    expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 / 후속 작업 #4");
     // 본 지도 안내(선언 없음)와 후속 지도를 같은 것으로 읽지 않게 묶음 머리말이 한 번 붙는다
     expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도예요.")).toHaveLength(1);
     const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });

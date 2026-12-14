@@ -77,10 +77,10 @@ export type AccessPolicy = {
 export type AccessPolicyObservationGap = "call_shared" | "claim_absent" | "response_failed" | "account_unattributed";
 
 export const ACCESS_POLICY_GAP_TEXT: Record<AccessPolicyObservationGap, string> = {
-  call_shared: "같은 요청 근거 후보 여럿 · 원본 요청 못 정함",
+  call_shared: "같은 요청 근거 후보 여럿 / 원본 요청 못 정함",
   claim_absent: "근거로 든 요청 없음",
   response_failed: "응답 못 받음 또는 5xx",
-  account_unattributed: "성공(2xx) · 시험 계정 확인 못 함",
+  account_unattributed: "성공(2xx) / 시험 계정 확인 못 함",
 };
 const OBSERVATION_GAPS = Object.keys(ACCESS_POLICY_GAP_TEXT) as AccessPolicyObservationGap[];
 
@@ -135,7 +135,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   declaration_missing: "이 대상에 유효한 정책 선언이 없음",
   declaration_type_unmatched: "후보 경로와 맞는 정책 선언 종류가 하나로 정해지지 않음",
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
-  write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 · 초기화 가능 표시가 없음",
+  write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 / 초기화 가능 표시가 없음",
   target_not_approved: "대상 승인이 유효하지 않음",
   anonymous_open_policy_needed: "로그인 없이도 열려요 — 이 경로의 정책을 다시 정해 주세요",
   function_not_read_only: "이 기능이 조회 전용인지 확인되지 않음(조회 전용 기능만 비교함)",

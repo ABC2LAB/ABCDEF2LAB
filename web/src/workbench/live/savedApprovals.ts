@@ -31,7 +31,7 @@ export const EXECUTION_TEXT: Readonly<Record<SavedApproval["execution_state"], s
   not_sent: "보내지 않음",
   awaiting_dispatch: "보내기 전에 점검이 끝남",
   dispatch_pending: "보냈는지 확인 안 됨",
-  completed: "보냄 · 결과 기록됨",
+  completed: "보냄 / 결과 기록됨",
   unknown: "결과 불명(보냈을 수 있음)",
 };
 

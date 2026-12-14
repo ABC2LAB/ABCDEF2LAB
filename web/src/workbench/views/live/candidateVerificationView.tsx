@@ -113,7 +113,7 @@ function Sources({ refs }: { refs: SourceRef[] }) {
     <ul className={s["cv-src"]}>
       {refs.map((r) => (
         <li key={`${r.call_ref}:${r.attempt_ref}`} title={r.observation_digest}>
-          {`${r.call_ref} · ${r.attempt_ref}`}
+          {`${r.call_ref} / ${r.attempt_ref}`}
         </li>
       ))}
     </ul>
@@ -255,16 +255,16 @@ function AuthPreparationText({ a }: { a: AuthPreparation }) {
   if (a.kind === "configured")
     return (
       <>
-        {"설정한 로그인 · "}
+        {"설정한 로그인 / "}
         <span className={s["cv-mono"]}>{login}</span>
       </>
     );
   return (
     <>
-      {"학습해 검증된 방법 · "}
+      {"학습해 검증된 방법 / "}
       <span className={s["cv-mono"]}>{a.prep ? `${a.prep.method} ${a.prep.path} → ${login}` : login}</span>
-      {` · 로그인 요청 ${a.requests ?? 1}개(상한에 포함)`}
-      {a.contrast_requests ? ` · 인증 대조 요청 최대 ${a.contrast_requests}개(세션 없는 GET, 상한에 포함)` : null}
+      {` / 로그인 요청 ${a.requests ?? 1}개(상한에 포함)`}
+      {a.contrast_requests ? ` / 인증 대조 요청 최대 ${a.contrast_requests}개(세션 없는 GET, 상한에 포함)` : null}
     </>
   );
 }
@@ -289,7 +289,7 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
               {x.headers.length ? (
                 <span
                   className={cx(s.help, s["cv-mono"])}
-                >{` ${x.headers.map(([k, val]) => `${k}: ${val}`).join(" · ")}`}</span>
+                >{` ${x.headers.map(([k, val]) => `${k}: ${val}`).join(" / ")}`}</span>
               ) : null}
             </li>
           );
@@ -301,7 +301,7 @@ function PlanStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: bool
             ? ([["로그인 준비", <AuthPreparationText key="auth" a={p.auth_preparation} />]] as [string, ReactNode][])
             : []),
           ["계정", p.account ? "등록된 시험 계정으로" : "로그인 없이"],
-          ["상한", `요청 ${p.max_requests}개 · ${p.duration_seconds}초`],
+          ["상한", `요청 ${p.max_requests}개 / ${p.duration_seconds}초`],
           ...(p.excluded_paths.length ? ([["제외 경로", p.excluded_paths.join(", ")]] as [string, ReactNode][]) : []),
           ["승인 기한", when(p.expires_at)],
         ]}
@@ -350,7 +350,7 @@ function UnconfirmedEnd({ v }: { v: Verification }) {
  */
 /** 후속 검토에서 다르게 읽히는 상태 글(선택 뒤 조건 대기 · 새 실행) */
 const REVIEW_STATE_TEXT: Partial<Record<ProcessState, string>> = {
-  requested: "조건 확인 · 대기",
+  requested: "조건 확인 / 대기",
   running: "후속 실행 중",
 };
 
@@ -427,7 +427,7 @@ function ReviewCurrent({
       {st === "requested" ? (
         <>
           <p className={s.help}>
-            권한 정책 · 정책 선언 · 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
+            권한 정책 / 정책 선언 / 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
             대상에 보내지 않아요.
           </p>
           <AccessPolicyBox task={ids[0]} entryId={`candidate-${ids[1]}`} />
@@ -531,7 +531,7 @@ function DecisiveNote({
   const basis = rows.find((r) => r.id === decisiveId);
   const code = basis?.latest.verdictCode;
   const what = basis
-    ? `이전 재현 검증(${when(basis.latest.at ?? basis.requested_at)} · ${code ? (ACCESS_REVIEW_VERDICT_TEXT[code] ?? `모르는 판정(${code})`) : "—"})`
+    ? `이전 재현 검증(${when(basis.latest.at ?? basis.requested_at)} / ${code ? (ACCESS_REVIEW_VERDICT_TEXT[code] ?? `모르는 판정(${code})`) : "—"})`
     : "이전 재현 검증";
   const text = isOpen(latest.latest.process_state)
     ? `이번 검증이 끝나기 전까지 현재 판정은 ${what} 그대로예요.`
@@ -562,7 +562,7 @@ function History({ rows, decisiveId }: { rows: Verification[]; decisiveId: strin
             ) : null}
             {v.id === decisiveId ? <span className={cx(s.tag, s.in)}>현재 판정 근거</span> : null}
             <span className={s.help}>
-              {` ${when(v.requested_at)} · ${reasonText(v.latest.reason)}${v.latest.accessResult ? ` — ${accessResultText(v.latest.accessResult)}` : ""}`}
+              {` ${when(v.requested_at)} / ${reasonText(v.latest.reason)}${v.latest.accessResult ? ` — ${accessResultText(v.latest.accessResult)}` : ""}`}
             </span>
           </li>
         ))}
@@ -679,16 +679,16 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   let requestHint = "후보 종류를 읽는 중이에요.";
   if (ambiguous)
     requestHint =
-      "객체 수준(IDOR · BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
+      "객체 수준(IDOR / BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
   // 후보 종류를 못 읽었으면 안내 문장 없이 [후보 종류 다시 읽기] 버튼만 둔다(사용자 12/07 — 문장 빼기). 요청 버튼은 그대로 꺼 둔다
   else if (kindFailed) requestHint = "";
   if (accessReview === true) {
-    titleText = "선택 검증 · 프로그램 확정";
+    titleText = "선택 검증 / 프로그램 확정";
     requestHint = functionReview
-      ? "고른 기능 하나를 관리자 · 일반 회원 · 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
+      ? "고른 기능 하나를 관리자 / 일반 회원 / 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
       : "고른 후보만 새 실행으로 확인해요. 소유자 ID 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
   } else if (accessReview === false) {
-    titleText = "선택 검증 · 모델";
+    titleText = "선택 검증 / 모델";
     requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";
   }
   const title = <h3>{titleText}</h3>;
@@ -715,10 +715,10 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
     <section className={s.isec} aria-label="선택 검증">
       {title}
       <p className={s.help}>
-        {`저장 관찰 ${data.stored_evidence.observation_count}건 · ${reasonText(data.automatic.reason)}`}
+        {`저장 관찰 ${data.stored_evidence.observation_count}건 / ${reasonText(data.automatic.reason)}`}
       </p>
-      {data.access_class ? <p className={s.help}>{`접근통제 분류 · ${accessClassText(data.access_class)}`}</p> : null}
-      {shownDirection ? <p className={s.help}>{`비교한 계정 방향 · ${accessDirectionText(shownDirection)}`}</p> : null}
+      {data.access_class ? <p className={s.help}>{`접근통제 분류 / ${accessClassText(data.access_class)}`}</p> : null}
+      {shownDirection ? <p className={s.help}>{`비교한 계정 방향 / ${accessDirectionText(shownDirection)}`}</p> : null}
       {latest ? (
         <Current key={latest.id} v={latest} act={act} busy={busy} ids={ids} evidenceDigest={data.evidence_digest} />
       ) : null}

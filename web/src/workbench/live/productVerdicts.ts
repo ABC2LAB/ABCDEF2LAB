@@ -584,13 +584,13 @@ export const CONFIRMATION_TEXT: Record<ConfirmationStatus, string> = {
 export const RECORD_STATUS_TEXT: Record<RecordStatus, string> = {
   verified: "당시 정책 원본과 대조함",
   policy_source_unavailable: "당시 원본 미확인",
-  record_integrity_failed: "판정 기록 무결성 확인 실패 · 값 숨김",
+  record_integrity_failed: "판정 기록 무결성 확인 실패 / 값 숨김",
 };
 
 export const EVIDENCE_SEAL_TEXT: Record<EvidenceSeal["status"], string> = {
   confirmed: "봉인 확인됨",
   unconfirmed: "봉인 미확인",
-  inclusion_failed: "봉인 포함 실패 · 값 숨김",
+  inclusion_failed: "봉인 포함 실패 / 값 숨김",
 };
 
 /** 봉인 미확인 사유 — 판정 값은 저장된 그대로다(E1 계약 §7). */
@@ -602,5 +602,5 @@ export const EVIDENCE_SEAL_REASON_TEXT: Record<"seal_not_recorded" | "evidence_c
 /** 화면 한 줄 문구. 미확인이면 사유와 '값은 저장된 그대로'를 붙인다. */
 export function evidenceSealText(seal: EvidenceSeal): string {
   if (seal.status !== "unconfirmed") return EVIDENCE_SEAL_TEXT[seal.status];
-  return `${EVIDENCE_SEAL_TEXT.unconfirmed} · ${EVIDENCE_SEAL_REASON_TEXT[seal.reason]} · 판정 값은 저장된 그대로`;
+  return `${EVIDENCE_SEAL_TEXT.unconfirmed} / ${EVIDENCE_SEAL_REASON_TEXT[seal.reason]} / 판정 값은 저장된 그대로`;
 }

@@ -12,11 +12,11 @@ import { join } from "node:path";
 
 it("'승인 필요로 보류' 설명은 실제 보류 요청의 메서드로 쓴다(1차 리허설 F13)", () => {
   expect(heldReason([])).toBe("보내기 전 사람 확인");
-  expect(heldReason([{ method: "POST" }, { method: "PUT" }])).toBe("쓰기 메서드 · 보내기 전 확인");
+  expect(heldReason([{ method: "POST" }, { method: "PUT" }])).toBe("쓰기 메서드 / 보내기 전 확인");
   // 사용자 승인 모드: '승인 후 전송' 경로는 GET도 보류된다 — "쓰기 메서드"라고 쓰지 않는다
-  expect(heldReason([{ method: "GET" }])).toBe("승인 후 전송 경로(읽기) · 보내기 전 확인");
+  expect(heldReason([{ method: "GET" }])).toBe("승인 후 전송 경로(읽기) / 보내기 전 확인");
   expect(heldReason([{ method: "GET" }, { method: "POST" }, { method: "HEAD" }])).toBe(
-    "쓰기 1 · 읽기 2 · 보내기 전 확인",
+    "쓰기 1 / 읽기 2 / 보내기 전 확인",
   );
 });
 

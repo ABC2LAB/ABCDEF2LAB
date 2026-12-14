@@ -455,7 +455,7 @@ it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 
   expect(textLines(req)).toContain("Content-Type: application/x-www-form-urlencoded");
   expect(within(res).queryByRole("group")).toBeNull();
   expect(headText(res)).toBe("응답?복사");
-  expect(tipHead(res, "응답")).toBe("이 응답: 출력에 찍히지 않음(변수 · 파일로 받음)");
+  expect(tipHead(res, "응답")).toBe("이 응답: 출력에 찍히지 않음(변수 / 파일로 받음)");
   expect(hits(res)).toEqual([]);
   // 값을 모르는 변수는 이름 그대로, 따로 칠한다
   fireEvent.click(rows()[1] as HTMLElement);
@@ -469,7 +469,7 @@ it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 
   expect(hits(req)).toEqual(["python3 -c 'import requests; requests.post(\"https://target.test/books/v1\")'"]);
   expect(within(res).queryByRole("group")).toBeNull();
   expect(headText(res)).toBe("응답?복사");
-  expect(tipHead(res, "응답")).toBe("이 응답: 잘림 · 이 요청 몫을 찾지 못함");
+  expect(tipHead(res, "응답")).toBe("이 응답: 잘림 / 이 요청 몫을 찾지 못함");
 });
 
 it("Esc · 바깥 누르기 · ✕ 로 닫고 [요청 보기]로 초점을 돌린다 — Esc 는 작업대 전역 Esc(상세 서랍 닫기)로 가지 않는다", () => {
@@ -503,7 +503,7 @@ it("(?) 메모에서 누른 Esc 는 메모만 닫고 창은 그대로", async ()
   await waitFor(() => expect(textLines(req)[0]).toBe("GET /users/v1/_debug"));
   const tip = within(req).getByRole("button", { name: "요청 글은 어디서 왔나" });
   fireEvent.click(tip);
-  expect(within(req).getByRole("note")).toHaveTextContent(/curl 을 메서드 · 경로로 이어 다시 그렸어요/);
+  expect(within(req).getByRole("note")).toHaveTextContent(/curl 을 메서드 \/ 경로로 이어 다시 그렸어요/);
   fireEvent.keyDown(tip, { key: "Escape" });
   expect(screen.getByRole("dialog", { name: "요청 보기" })).toBeInTheDocument();
 });

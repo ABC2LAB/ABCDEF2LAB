@@ -39,9 +39,9 @@ const kv = (k: string) => within(panel()).getByText(k, { selector: "dt" }).nextE
 it("공유 workflow의 끝점·방문·선택·관찰·출처·누계를 추가 조회 없이 표시한다", () => {
   render(<UrlCoverageLive />);
   expect(rowCells()).toEqual([
-    ["GET", "/observed", "브라우저 요청", "방문함 · 선택됨", "200", "응답 관찰·진단 미판정"],
-    ["POST", "/unvisited", "API 정적 발견", "미방문 · 미선택", "—", "미시도"],
-    ["GET", "/incomplete", "HTML 링크", "방문함 · 미선택 · 응답 본문 불완전", "—", "판정 불가"],
+    ["GET", "/observed", "브라우저 요청", "방문함 / 선택됨", "200", "응답 관찰/진단 미판정"],
+    ["POST", "/unvisited", "API 정적 발견", "미방문 / 미선택", "—", "미시도"],
+    ["GET", "/incomplete", "HTML 링크", "방문함 / 미선택 / 응답 본문 불완전", "—", "판정 불가"],
   ]);
   // 오른쪽 패널은 처음엔 첫 끝점, 줄을 누르면 그 끝점
   expect(within(panel()).getByText("GET /observed")).toBeInTheDocument();
@@ -68,7 +68,7 @@ it("미시도 점선과 관찰 실패를 구분하고 안전·확정으로 올�
   const untested = container.querySelector('[data-status="untested"]') as HTMLElement;
   expect(untested.style.background).toBe("transparent");
   expect(untested.style.borderStyle).toBe("dashed");
-  expect(rowCells()[2][3]).toBe("미방문 · 미선택 · 가져오기 실패");
+  expect(rowCells()[2][3]).toBe("미방문 / 미선택 / 가져오기 실패");
   expect(container.querySelector('[data-status="undecidable"]')).not.toBeNull();
   expect(container.querySelector('[data-status="confirmed"]')).toBeNull();
 });
@@ -86,7 +86,7 @@ it("방문·선택·출처·누계 누락은 불명/미시도로 표시한다", 
   delete (snap as { counts?: unknown }).counts;
   publish(snap);
   render(<UrlCoverageLive />);
-  expect(rowCells()).toEqual([["UNKNOWN", "경로 불명", "출처 불명", "방문 불명 · 선택 불명", "—", "미시도"]]);
+  expect(rowCells()).toEqual([["UNKNOWN", "경로 불명", "출처 불명", "방문 불명 / 선택 불명", "—", "미시도"]]);
   expect(within(panel()).getByText("UNKNOWN 경로 불명")).toBeInTheDocument();
   expect(kv("방문")).toHaveTextContent(/^방문 불명$/);
 });

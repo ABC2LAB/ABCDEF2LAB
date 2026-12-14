@@ -41,25 +41,25 @@ export const TARGET_APPROVAL_HOURS = 4;
  * 체크해야만 진술로 보낸다 — 체크 없이 프로그램이 대신 채우지 않는다.
  */
 export const TARGET_READONLY_STATEMENT =
-  "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET · HEAD)해도 데이터가 바뀌지 않습니다";
+  "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다";
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
 export const TARGET_WRITE_STATEMENT =
-  "복구 가능한 시험 환경이라 쓰기(POST · PUT · PATCH)로 데이터가 바뀌어도 됩니다 · AI 자동 모드는 건마다 묻지 않고 보냅니다";
+  "복구 가능한 시험 환경이라 쓰기(POST / PUT / PATCH)로 데이터가 바뀌어도 됩니다 / AI 자동 모드는 건마다 묻지 않고 보냅니다";
 const reasons: Record<string, string> = {
   dns_ownership_required: "IP 주소 직접 등록은 지원하지 않습니다. DNS 소유 확인이 가능한 호스트를 사용하세요.",
   target_approval_expired: "TLS 확인 중 승인 시간이 지났습니다. 현재 승인 상태를 다시 조회하세요.",
   ownership_not_verified: "DNS TXT 소유 증명이 아직 확인되지 않았습니다. 레코드를 등록한 후 다시 확인하세요.",
   ownership_challenge_expired: "소유 확인 시간이 지났습니다. 새 등록을 준비하세요.",
-  target_address_denied: "사설·메타데이터·보호 주소는 승인할 수 없습니다. 설치된 보안 정책을 확인하세요.",
+  target_address_denied: "사설/메타데이터/보호 주소는 승인할 수 없습니다. 설치된 보안 정책을 확인하세요.",
   target_port_denied: "설치 정책이 허용하지 않는 포트입니다.",
   target_tls_unverified: "대상의 TLS 인증서를 확인하지 못했습니다.",
-  target_unreachable: "대상 주소에 연결하지 못했습니다. 주소·포트와 대상이 켜져 있는지 확인하세요.",
+  target_unreachable: "대상 주소에 연결하지 못했습니다. 주소/포트와 대상이 켜져 있는지 확인하세요.",
   readonly_scope_required: "GET/HEAD 경로와 비변경 승인 근거를 구체적으로 등록하세요.",
-  invalid_path_scope: "허용 경로 형식을 확인하세요. query·fragment·인코딩은 허용하지 않습니다.",
+  invalid_path_scope: "허용 경로 형식을 확인하세요. query/fragment/인코딩은 허용하지 않습니다.",
 };
 /** http 대상(C22) 고지. 평문이라 요청·응답과 시험 계정 세션이 네트워크에서 보이고, 서버 신원을 TLS로 확인하지 않는다. */
 export const PLAIN_TARGET_WARNING =
-  "암호화하지 않는 주소입니다 · 요청·응답(로그인 세션 포함)이 네트워크에서 그대로 보일 수 있습니다 · 서버 신원(TLS)을 확인하지 않습니다";
+  "암호화하지 않는 주소입니다 / 요청/응답(로그인 세션 포함)이 네트워크에서 그대로 보일 수 있습니다 / 서버 신원(TLS)을 확인하지 않습니다";
 
 function originOf(raw: string): string {
   try {
@@ -271,7 +271,7 @@ export function TargetApprovalPanel({
       onChanged?.();
 
       const messages = {
-        approve: "서버가 소유 · 범위 · DNS · TLS 를 확인해 승인했습니다.",
+        approve: "서버가 소유 / 범위 / DNS / TLS 를 확인해 승인했습니다.",
         register: "등록했습니다. 아직 실행 승인이 아닙니다.",
         revoke: "승인을 철회했습니다. 새 실행은 차단됩니다.",
       };
@@ -321,14 +321,14 @@ export function TargetApprovalPanel({
         <div className={s.hostline}>
           {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
           <span className={s.help}>
-            {`${(selected.path_prefixes ?? []).join(", ")} · ${(selected.methods ?? []).join("/")} · 회차당 요청 상한 ${selected.requests} · 만료 ${dateTimeOf(selected.expires_at) || selected.expires_at}`}
+            {`${(selected.path_prefixes ?? []).join(", ")} / ${(selected.methods ?? []).join("/")} / 회차당 요청 상한 ${selected.requests} / 만료 ${dateTimeOf(selected.expires_at) || selected.expires_at}`}
           </span>
           <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>
             승인 철회
           </button>
         </div>
         <span className={s.help}>
-          {`서버가 확인한 연결 · IP ${(selected.addresses ?? []).join(", ") || "—"} · 포트 ${selected.port} · ${
+          {`서버가 확인한 연결 / IP ${(selected.addresses ?? []).join(", ") || "—"} / 포트 ${selected.port} / ${
             selected.origin.startsWith("http://")
               ? "TLS 없음(http)"
               : `TLS 공개키 ${selected.tls_spki_sha256 ? `${selected.tls_spki_sha256.slice(0, 16)}…` : "—"}`
@@ -428,9 +428,9 @@ export function TargetApprovalPanel({
                   상태가 바뀔 수 있는 경로가 있으면 주소를 그보다 좁게 넣으세요. 승인할 때 후보 IP별 연결(https 대상은
                   TLS 확인)을 최대 32회 합니다.
                   <br />
-                  <br />이 확인은 운영자 진술입니다 · 서버는 GET/HEAD 의 무해성을 검증하지 않습니다 · 등록 후 DNS TXT
-                  소유를 확인합니다 · 승인은 {TARGET_APPROVAL_HOURS}시간 동안 유효합니다
-                  {requestLimit ? ` · 회차당 요청 상한 ${requestLimit}` : ""} · 상태 변경 범위는 별도 동의한 설치에서만
+                  <br />이 확인은 운영자 진술입니다 / 서버는 GET/HEAD 의 무해성을 검증하지 않습니다 / 등록 후 DNS TXT
+                  소유를 확인합니다 / 승인은 {TARGET_APPROVAL_HOURS}시간 동안 유효합니다
+                  {requestLimit ? ` / 회차당 요청 상한 ${requestLimit}` : ""} / 상태 변경 범위는 별도 동의한 설치에서만
                   등록할 수 있습니다
                 </HelpTip>
               </span>
@@ -458,8 +458,8 @@ export function TargetApprovalPanel({
                     확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
                     <br />
                     <br />
-                    정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 · DELETE
-                    요청은 보내지 않습니다 · 초기화·결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야
+                    정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 / DELETE
+                    요청은 보내지 않습니다 / 초기화/결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야
                     막힙니다
                   </HelpTip>
                 </span>

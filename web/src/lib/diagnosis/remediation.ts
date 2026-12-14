@@ -224,8 +224,8 @@ export const technologyLabels: Record<string, string> = {
 // 출처와 확인 수준은 별개다. 수동 확인을 프로그램 관측으로 표시하지 않는다.
 export const sourceLabels: Record<string, string> = {
   observed: "실행 관측",
-  inferred: "모델·분석기 추정",
-  user_provided: "사용자 제공·수동 검토",
+  inferred: "모델/분석기 추정",
+  user_provided: "사용자 제공/수동 검토",
   unknown: "미확인",
 };
 export const confidenceLabels: Record<string, string> = {
@@ -490,7 +490,7 @@ export function parseRemediationData(value: unknown, task: string): RemediationD
           step.id !== `step-${step.binding_digest.slice(0, 24)}`,
       )
     )
-      throw new Error("재현 단계의 작업·회차·증거 버전 불일치");
+      throw new Error("재현 단계의 작업/회차/증거 버전 불일치");
     if (
       entry.steps?.some(
         (step) =>
@@ -505,7 +505,7 @@ export function parseRemediationData(value: unknown, task: string): RemediationD
             step.capture.width * step.capture.height > DIAGNOSTIC_CAPTURE_LIMITS.pixels),
       )
     )
-      throw new Error("스크린샷 결속·규격 불일치");
+      throw new Error("스크린샷 결속/규격 불일치");
     const record = entry.record;
     const bundle = record?.bundle;
     if (record && (record.entry_id !== entry.entry_id || (record.stale && bundle)))

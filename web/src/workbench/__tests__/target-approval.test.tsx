@@ -81,7 +81,7 @@ it("https 승인 대상에는 평문 고지가 없고, http 등록 칸에는 있
 it.each([404, 501])("API %s는 패널을 숨긴다", async (status) => {
   vi.mocked(apiFetch).mockRejectedValue(new ApiError(status, "unsupported"));
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
-  await waitFor(() => expect(screen.queryByText("대상 권한 · 운영자 승인")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("대상 권한 / 운영자 승인")).toBeNull());
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않는다는 고지가 보인다", async () => {
@@ -92,7 +92,7 @@ it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않�
   // 진술 체크 한 줄은 늘 보이고, 무해성 미검증 고지 등 원래 고지 문장은 (?) 메모를 열면 보인다(사용자 11/18 · 11/24)
   const note = document.getElementById("targetHarmlessNote") as HTMLElement;
   expect(note).toHaveTextContent(TARGET_READONLY_STATEMENT);
-  expect(note).not.toHaveTextContent("서버는 GET · HEAD · query 의 무해성을 검증하지 않음");
+  expect(note).not.toHaveTextContent("서버는 GET / HEAD / query 의 무해성을 검증하지 않음");
   expect(screen.getByText(/서버는 GET\/HEAD 의 무해성을 검증하지 않습니다/)).not.toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "읽기 승인 설명 보기" }));
   expect(screen.getByText(/서버는 GET\/HEAD 의 무해성을 검증하지 않습니다/)).toBeVisible();
@@ -250,7 +250,7 @@ it("새 origin에는 이전 대상의 쓰기 동의가 넘어가지 않는다", 
   // 서버 동의 판 auto_without_confirmation_v2). 이전 문구 "삭제·초기화·결제는 제외"는 지키지 못하는 약속이었다.
   expect(note).toHaveTextContent(/DELETE 요청은 보내지 않습니다/);
   expect(note).toHaveTextContent(/제외 경로에\s*넣어야 막힙니다/);
-  expect(label).not.toHaveTextContent(/삭제·초기화·결제는 제외/);
+  expect(label).not.toHaveTextContent(/삭제\/초기화\/결제는 제외/);
   expect(note).toHaveTextContent("어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다");
   fireEvent.click(write());
   expect(write()).toBeChecked();
@@ -333,7 +333,7 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400 } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);
-  await screen.findByText(/회차당 요청 상한 400 · 만료/);
+  await screen.findByText(/회차당 요청 상한 400 \/ 만료/);
 });
 
 // 새 점검 주소 옆 인증 칸(사용자 11/24): 상자는 머리 딱지 · 접힌 상자 없이 열리고, 상태는 onStatus 로 부모에 알린다

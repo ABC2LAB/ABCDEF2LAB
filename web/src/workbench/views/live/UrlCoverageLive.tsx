@@ -169,11 +169,11 @@ function AreaBlock({ a }: { a: CoverageArea }) {
         <span style={areaName}>{a.label}</span>
         <span style={axisChip}>{AXIS_LABEL[a.axis]}</span>
         <small className={s.help}>
-          관찰·시도 기록 {attempted(a)} / 표시 끝점 {total(a)}
+          관찰/시도 기록 {attempted(a)} / 표시 끝점 {total(a)}
         </small>
       </div>
       <CoverageBar a={a} />
-      <p className={s.help}>{shown.map((st) => `${STATUS_LABEL[st]} ${a.counts[st]}`).join(" · ") || "집계 없음"}</p>
+      <p className={s.help}>{shown.map((st) => `${STATUS_LABEL[st]} ${a.counts[st]}`).join(" / ") || "집계 없음"}</p>
     </div>
   );
 }
@@ -242,7 +242,7 @@ export function UrlCoverageLive() {
             <section className={s.isec} aria-label="커버리지 요약">
               <h2>검사 커버리지 요약</h2>
               <p className={s.help}>
-                현재 workflow의 방문·선택·응답 관찰입니다. ‘미시도’는 조회 안 함이며 ‘취약 없음·안전’이 아닙니다. 방문과
+                현재 workflow의 방문/선택/응답 관찰입니다. ‘미시도’는 조회 안 함이며 ‘취약 없음/안전’이 아닙니다. 방문과
                 HTTP 응답은 취약점 검사 완료나 E③ 판정을 뜻하지 않습니다.
               </p>
               <div style={chipRow}>
@@ -250,7 +250,7 @@ export function UrlCoverageLive() {
                   표시 끝점 <b>{sum.planned}</b>
                 </span>
                 <span style={neutralChip}>
-                  관찰·시도 기록 <b>{sum.attempted}</b>
+                  관찰/시도 기록 <b>{sum.attempted}</b>
                 </span>
               </div>
               <StatusChips counts={sum.byStatus} />
@@ -262,7 +262,7 @@ export function UrlCoverageLive() {
             <section className={s.isec} aria-label="워크플로 서버 누계">
               <h2>워크플로 서버 누계</h2>
               <p className={s.help}>
-                관찰 갱신판 {data.snapshotRevision} · 상태{" "}
+                관찰 갱신판 {data.snapshotRevision} / 상태{" "}
                 {
                   (
                     {
@@ -276,7 +276,7 @@ export function UrlCoverageLive() {
                     } as Record<string, string>
                   )[data.stage ?? "unknown"]
                 }{" "}
-                · 누계와 표시 끝점 수는 다를 수 있습니다.
+                / 누계와 표시 끝점 수는 다를 수 있습니다.
               </p>
               <div style={chipRow}>
                 {Object.entries(WORKFLOW_COUNT_LABEL).map(([key, label]) => (
@@ -323,7 +323,7 @@ export function UrlCoverageLive() {
                         <span className={s.lk}>
                           {[visitText(e.visited), selectText(e.selected), e.observationError]
                             .filter(Boolean)
-                            .join(" · ")}
+                            .join(" / ")}
                         </span>
                         <span className={s.lk}>{e.status ?? "—"}</span>
                         <span>
@@ -348,7 +348,7 @@ export function UrlCoverageLive() {
               )}
               {/* 스코프 표기 — 정책 버전을 변형·절단 없이 그대로(감사 표기와 1:1) */}
               <p className={s.help}>
-                자료 범위: 워크플로 관찰 · E③ 판정 아님 · 정책 판은 이 자료에서 제공하지 않습니다.
+                자료 범위: 워크플로 관찰 / E③ 판정 아님 / 정책 판은 이 자료에서 제공하지 않습니다.
               </p>
             </section>
           ) : null}
@@ -364,7 +364,7 @@ export function UrlCoverageLive() {
                 </div>
                 <CloseInspButton label="끝점 상세" />
               </div>
-              <p className={s.empty}>끝점별 관찰 줄을 누르면 그 끝점의 방문 · 선택 · 응답이 여기에 나옵니다.</p>
+              <p className={s.empty}>끝점별 관찰 줄을 누르면 그 끝점의 방문 / 선택 / 응답이 여기에 나옵니다.</p>
             </>
           )}
         </aside>

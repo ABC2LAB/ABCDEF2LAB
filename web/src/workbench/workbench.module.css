@@ -1607,7 +1607,7 @@ a.ph:hover {
 }
 /* 상태 낱말 사이 구분(붙어서 '승인 범위 확인승인 재확인 전'처럼 보였다, 사용자 11/23) */
 .r-s > span + span::before {
-  content: " · ";
+  content: " / ";
 }
 .r-side {
   display: flex;

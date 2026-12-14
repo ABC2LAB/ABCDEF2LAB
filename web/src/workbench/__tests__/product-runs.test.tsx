@@ -529,7 +529,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     };
     expect(row).toHaveTextContent(labels[approval]);
     const pill = row.querySelector(`.${s.pill}`);
-    expect(pill).toHaveTextContent(`엔진 실행 중 · ${labels[approval]}`);
+    expect(pill).toHaveTextContent(`엔진 실행 중 / ${labels[approval]}`);
     expect(pill).toHaveClass(s.wait);
     expect(posts()).toEqual([]);
   });
@@ -597,7 +597,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     ];
     route = (url) => (url.pathname.endsWith("/runs") ? json(page(rows)) : undefined);
     render(<Harness initial="running" />);
-    expect(await screen.findByRole("button", { name: /상태 확인 필요 · 결과 불명/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /상태 확인 필요 \/ 결과 불명/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /job-0/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "테스트 이동 finished" }));
     expect(document.querySelectorAll("[data-url-run-id]")).toHaveLength(0);

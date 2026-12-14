@@ -155,9 +155,9 @@ export function useCoverageForbidden(taskId: string | null): {
 export function heldReason(pending: readonly { method: string }[]): string {
   if (!pending.length) return "보내기 전 사람 확인";
   const writes = pending.filter((r) => !["GET", "HEAD"].includes(r.method)).length;
-  if (writes === pending.length) return "쓰기 메서드 · 보내기 전 확인";
-  if (writes === 0) return "승인 후 전송 경로(읽기) · 보내기 전 확인";
-  return `쓰기 ${writes} · 읽기 ${pending.length - writes} · 보내기 전 확인`;
+  if (writes === pending.length) return "쓰기 메서드 / 보내기 전 확인";
+  if (writes === 0) return "승인 후 전송 경로(읽기) / 보내기 전 확인";
+  return `쓰기 ${writes} / 읽기 ${pending.length - writes} / 보내기 전 확인`;
 }
 
 /** 판정 딱지 모양 (확정 = 기본, 검토 필요 = 의심 모양, 정상 = 초록, 그 밖 = 판단 불가 모양). */
@@ -181,7 +181,7 @@ export function UnfollowedActiveRuns() {
         <ul className={s["unf-runs"]}>
           {active.map((row) => (
             <li key={row.id}>
-              <span>{`${row.display_name || row.id}${row.action_required ? " · 확인 필요" : ""}`}</span>
+              <span>{`${row.display_name || row.id}${row.action_required ? " / 확인 필요" : ""}`}</span>
               <button
                 className={cx(s.btn, s.sm)}
                 type="button"
@@ -389,7 +389,7 @@ function LiveCandidates({
       <div className={s.note} role="status" id="lFindsClosed">
         <Icon name="info" />
         <span className={s["lv-grow"]}>
-          {`점검 실행이 닫혀(시작 확인 전 · 마감 · 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 끝난 점검의 결과와 판정은 보고서에서 봅니다.`}
+          {`점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 끝난 점검의 결과와 판정은 보고서에서 봅니다.`}
         </span>
       </div>
     );
@@ -422,7 +422,7 @@ function LiveCandidates({
                   <time dateTime={c.observedAt} title={dateTimeOf(c.observedAt)}>
                     {`관측 ${clockOf(c.observedAt)}`}
                   </time>
-                  {" · 검토 필요"}
+                  {" / 검토 필요"}
                 </span>
               </span>
             </button>
@@ -431,7 +431,7 @@ function LiveCandidates({
       </ul>
     );
   let countText = "";
-  if (page) countText = `${candidateCountText(page)} · ${stale ? "마지막으로 읽은 목록" : "최근 순"}`;
+  if (page) countText = `${candidateCountText(page)} / ${stale ? "마지막으로 읽은 목록" : "최근 순"}`;
   return (
     <section className={s.sec} aria-labelledby="lFindsH">
       <div className={s.sh}>
@@ -485,7 +485,7 @@ function TaskTokens({ u }: { u: URLDiagnosisUsage }) {
   return (
     <p className={s.toks} title={tokenExact(u)}>
       {/* 칸 사이 공백: 화면은 flex 간격으로 띄우고, 글로 읽을 때(화면 읽기 · 복사) 붙지 않게 */}
-      <span>작업 합계 ·</span> <TokenChips u={u} bound={false} />
+      <span>작업 합계 /</span> <TokenChips u={u} bound={false} />
     </p>
   );
 }
@@ -557,7 +557,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
     ["자산 탐색", crawlPct(flow), "run", `방문 ${flow.counts.visited}/${flow.limits.max_pages}`],
     [auto ? "범위 선택 (AI)" : "범위 확인", 0, "hold", "선택 대기"],
     ["심화 점검", Math.round(deepPct), "run", deepSub],
-    ["정리 · 저장", 0, "hold", "결과 저장 확인 중"],
+    ["정리 / 저장", 0, "hold", "결과 저장 확인 중"],
   ];
   const doneSub = ["탐색 완료", auto ? "AI 선택" : "범위 고름", "마감", "결과 저장"];
   return rows.map(([label, pct, tone, sub], i): GaugeSeg => {
@@ -570,8 +570,8 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
 
 /** 지금 단계 글: 진행 중이면 '… 중', 기다림 · 멈춤은 그 값과 같이. */
 function gaugeHeadline(x: GaugeSeg): string {
-  if (x.tone === "run") return `${x.label} 중${x.sub ? ` · ${x.sub}` : ""}`;
-  return x.sub ? `${x.label} · ${x.sub}` : x.label;
+  if (x.tone === "run") return `${x.label} 중${x.sub ? ` / ${x.sub}` : ""}`;
+  return x.sub ? `${x.label} / ${x.sub}` : x.label;
 }
 
 /**
@@ -582,7 +582,7 @@ function StageGauge({ segs }: { segs: GaugeSeg[] }) {
   const at = segs.findIndex((x) => x.tone !== "done");
   const allDone = at < 0;
   const now = allDone ? segs[segs.length - 1] : segs[at];
-  const summary = allDone ? "점검 완료" : `단계 ${at + 1}/${segs.length} ${now.label}${now.sub ? ` · ${now.sub}` : ""}`;
+  const summary = allDone ? "점검 완료" : `단계 ${at + 1}/${segs.length} ${now.label}${now.sub ? ` / ${now.sub}` : ""}`;
   const tone: GaugeTone = allDone ? "done" : now.tone;
   let pct = Math.min(100, Math.max(0, now.pct));
   if (allDone) pct = 100;
@@ -593,7 +593,7 @@ function StageGauge({ segs }: { segs: GaugeSeg[] }) {
       <div className={s.lgtop} aria-hidden="true">
         <ol className={s.lgdots}>
           {segs.map((x) => (
-            <li key={x.label} className={cx(s.lgdot, s[x.tone])} title={`${x.label}${x.sub ? ` · ${x.sub}` : ""}`} />
+            <li key={x.label} className={cx(s.lgdot, s[x.tone])} title={`${x.label}${x.sub ? ` / ${x.sub}` : ""}`} />
           ))}
         </ol>
         <span className={s.lgstep}>{`단계 ${allDone ? segs.length : at + 1}/${segs.length}`}</span>
@@ -881,14 +881,14 @@ export function UrlLiveLive() {
     stateNote = (
       <div className={cx(s.note, s.warn)}>
         <Icon name="alert" />
-        <span>{`점검이 끝났습니다 (${urlStateText(job.state, verified)}) · 결과 저장 ${factText(job.result_ready)}`}</span>
+        <span>{`점검이 끝났습니다 (${urlStateText(job.state, verified)}) / 결과 저장 ${factText(job.result_ready)}`}</span>
       </div>
     );
   } else if (job.state === "unknown") {
     stateNote = (
       <div className={cx(s.note, s.warn)} role="note" id="luUnknown">
         <Icon name="alert" />
-        <span>{`결과 불명 · 끝난 것으로 보지 않고 자동으로 다시 시작하지 않습니다. 엔진 시작 ${factText(job.started)} · 마감 ${factText(job.drain_complete)}`}</span>
+        <span>{`결과 불명 / 끝난 것으로 보지 않고 자동으로 다시 시작하지 않습니다. 엔진 시작 ${factText(job.started)} / 마감 ${factText(job.drain_complete)}`}</span>
       </div>
     );
   } else if (job.state === "ready" || job.state === "awaiting_approval") {
@@ -930,14 +930,14 @@ export function UrlLiveLive() {
     stats.push({
       k: "발견",
       v: String(savedFindings.length),
-      sub: savedConfirmation.notice ? `${summary} · ${savedConfirmation.notice}` : summary,
+      sub: savedConfirmation.notice ? `${summary} / ${savedConfirmation.notice}` : summary,
     });
   } else if (!ended && found)
     // 일부만 왔으면 받은 행 수에 '+' — 전체 수는 모른다(candidate_total null). 받은 수를 전체로 쓰지 않는다
     stats.push({
       k: "발견한 취약점",
       v: found.truncated ? `${found.returned}+` : String(found.returned),
-      sub: found.truncated ? `최근 ${found.returned}건만 받음` : `심각 · 높음 ${highUp}`,
+      sub: found.truncated ? `최근 ${found.returned}건만 받음` : `심각 / 높음 ${highUp}`,
     });
   if (g.runReadable)
     stats.push({ k: "확인 필요", v: String(a.pending.length), sub: "승인 대기", warn: a.pending.length > 0 });
@@ -1045,7 +1045,7 @@ export function UrlLiveLive() {
           {ended && savedTask ? <SavedFindings poll={saved} picked={picked} onPick={pickEntry} /> : null}
           {ended && !savedTask ? <p className={s.empty}>결과 저장이 확인되면 발견 목록이 여기에 나옵니다.</p> : null}
           {a.message ? <p role="status">{a.message}</p> : null}
-          {a.unresolved ? <p role="alert">결정 결과 불명 · 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
+          {a.unresolved ? <p role="alert">결정 결과 불명 / 조회로 확인하기 전에는 다시 결정하지 않습니다.</p> : null}
           {/* 에이전트 활동(사용자 12/01, 이동찬 승인): 점검 중에 계획 · 작업자가 하는 일을 줄로 따라 본다. 서버 공개 활동이
               종류 · 도구 이름 · 한 줄 요약을 준다(계약 public-activity — 11/17 엔 고정 문장뿐이라 뺐던 칸). 작업(task)이
               생긴 뒤 점검 중에만 — 끝나면 제품 서버가 활동 조회를 닫는다(403) */}
@@ -1096,7 +1096,7 @@ export function UrlLiveLive() {
               <InspHead
                 eyebrow={
                   <>
-                    {`${urlStateText(job.state, verified)} · `}
+                    {`${urlStateText(job.state, verified)} / `}
                     <span className={s.host}>{host}</span>
                   </>
                 }
@@ -1118,7 +1118,7 @@ export function UrlLiveLive() {
                     <div className={s.cell}>
                       <div className={s.k}>막은 요청</div>
                       <div className={s.v}>{known(ap.blocked)}</div>
-                      <div className={s.sub}>범위 밖 · 안전 규칙</div>
+                      <div className={s.sub}>범위 밖 / 안전 규칙</div>
                     </div>
                     <div className={s.cell}>
                       <div className={s.k}>승인 필요로 보류</div>
@@ -1361,7 +1361,7 @@ export function Download({ taskId }: { taskId: string }) {
         </p>
       ) : null}
       <p className={s.help}>
-        종합 HTML · Word 보고서를 같은 저장 자료로 만듭니다. 보고서는 대상 응답과 시험 계정 자격 · 세션 값을 가리지
+        종합 HTML / Word 보고서를 같은 저장 자료로 만듭니다. 보고서는 대상 응답과 시험 계정 자격 / 세션 값을 가리지
         않습니다(내부 담당자용). 외부로 보내기 전에 검토하세요.
       </p>
     </section>
@@ -1415,7 +1415,7 @@ export function FindingDetail({
       <InspHead
         eyebrow={
           <>
-            {`${e.vuln_class ? e.vuln_class : diagnosticOutcomeLabels[o]} · `}
+            {`${e.vuln_class ? e.vuln_class : diagnosticOutcomeLabels[o]} / `}
             <span className={s.host}>{host}</span>
           </>
         }
@@ -1443,7 +1443,7 @@ export function FindingDetail({
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec t="심각도 근거 · 모델 제안">
+          <Isec t="심각도 근거 / 모델 제안">
             {/* AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10) */}
             <ModelSentences parts={severityPanelSentences(e.severity_rationale ?? "")} />
           </Isec>
@@ -1672,7 +1672,7 @@ export function FindingPage({
           <VerdictDetailCard taskId={taskId} entryId={e.entry_id} />
           <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} />
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-            <Isec t="심각도 근거 · 모델 제안">
+            <Isec t="심각도 근거 / 모델 제안">
               <p>{e.severity_rationale ?? ""}</p>
             </Isec>
           ) : null}
@@ -1773,17 +1773,17 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   // 확정 전(검토 필요 · 미실행 · 결과 불명)까지 합한 수를 '취약점 n건'으로 쓰면 확정 수처럼 읽혀 합계를 두지 않고 판정별로만
   // 센다. 확정이 맨 앞(절대규칙 5, #773 이동찬 · 이경준 P2)
   out.push(
-    `- 취약점: 확정 ${count("confirmed") + (info.productConfirmed ?? 0)}건 · 검토 필요 ${count("review")}건 · 미실행 ${count("not_executed")}건 · 결과 불명 ${count("unknown")}건`,
+    `- 취약점: 확정 ${count("confirmed") + (info.productConfirmed ?? 0)}건 / 검토 필요 ${count("review")}건 / 미실행 ${count("not_executed")}건 / 결과 불명 ${count("unknown")}건`,
   );
   if (info.productConfirmed) out.push(`- 제품 확정 판정: ${info.productConfirmed}건`);
   if (info.productConfirmationNotice) out.push(`- ${mdInline(info.productConfirmationNotice)}`);
-  if (info.crawl) out.push(`- 탐색: 방문 ${info.crawl.visited} · 발견한 API ${info.crawl.found}`);
+  if (info.crawl) out.push(`- 탐색: 방문 ${info.crawl.visited} / 발견한 API ${info.crawl.found}`);
   out.push("", "**취약점**", "");
   if (!list.length) out.push("저장된 취약점이 없습니다. 결과가 없다고 안전하다는 뜻은 아닙니다.");
   list.forEach((e, i) => {
     const ep = entryEp(e);
     const at = dateTimeOf(e.observed_at);
-    const tag = `[${entrySeverityLabel(e)} · ${diagnosticOutcomeLabels[diagnosticOutcome(e)]}]`;
+    const tag = `[${entrySeverityLabel(e)} / ${diagnosticOutcomeLabels[diagnosticOutcome(e)]}]`;
     // 취약점마다 구분선 + 제목(h2, 진한 띠) — 어디까지가 몇 번 취약점인지 보이게(사용자 11/18)
     if (i > 0) out.push("---", "");
     // 제목 글의 '#'는 이스케이프한다 — 끝의 '###'가 Markdown 제목 닫기로 읽혀 사라지지 않게(#709 리뷰)
@@ -1794,9 +1794,9 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       ep ? `${entryPathLabel(e)} ${ep.m ? `${ep.m} ` : ""}${mdInline(ep.p)}${ep.more ? ` 외 ${ep.more}개` : ""}` : "",
       at ? `발견 시각 ${at}` : "",
     ].filter(Boolean);
-    if (facts.length) out.push(facts.join(" · "), "");
+    if (facts.length) out.push(facts.join(" / "), "");
     if (e.summary) out.push(e.summary, "");
-    out.push("**요청 시도 · 응답 관찰:**", "");
+    out.push("**요청 시도 / 응답 관찰:**", "");
     if (e.source_load_failed)
       out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
     else if (e.steps?.length) {
@@ -2057,7 +2057,7 @@ export function UrlReportLive() {
               <Icon name="info" />
               <span
                 className={s["lv-grow"]}
-              >{`점검이 끝나고 결과가 저장되면 보고서가 나옵니다 · 지금 ${urlStateText(job.state, verified)}`}</span>
+              >{`점검이 끝나고 결과가 저장되면 보고서가 나옵니다 / 지금 ${urlStateText(job.state, verified)}`}</span>
               <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("live")}>
                 점검 진행 보기
               </button>
@@ -2127,7 +2127,7 @@ export function UrlReportLive() {
         info={{
           targetUrl: job.input.target_url,
           mode: modeText,
-          model: profile ? `${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}` : null,
+          model: profile ? `${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}` : null,
           excluded: job.input.excluded_paths?.split("\n").filter(Boolean).join(", ") || null,
           crawl: flow ? { visited: flow.counts.visited, found: flow.counts.found } : null,
           productConfirmed,
@@ -2209,7 +2209,7 @@ export function UrlReportLive() {
       <span className={s["vh-meta-ln"]}>
         {profile ? (
           <span>
-            모델 <b>{`${profile.model_label} · ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
+            모델 <b>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
           </span>
         ) : null}
         {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}

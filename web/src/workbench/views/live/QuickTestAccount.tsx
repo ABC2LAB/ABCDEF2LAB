@@ -190,7 +190,7 @@ export function QuickTestAccount({
     const filled = typed.filter((x) => x.username || x.password);
     // D2: 이 저장에서 자격을 넣은 칸만 운영자의 역할 진술로 본다. 손대지 않은 이전 계정을 자동으로 진술하지 않는다.
     if (!filled.length) {
-      setError("아이디 · 비밀번호를 넣으세요");
+      setError("아이디 / 비밀번호를 넣으세요");
       return;
     }
     for (const x of filled) {
@@ -392,7 +392,7 @@ export function QuickTestAccount({
                 <span className={s.an} title={`별칭 ${x.label}`}>
                   {`계정 ${x.key}`}
                   <small className={x.role === "admin" ? s.adm : undefined}>
-                    {x.role === "admin" ? "관리자 · 선택" : ACCOUNT_ROLE_TEXT[x.role]}
+                    {x.role === "admin" ? "관리자 / 선택" : ACCOUNT_ROLE_TEXT[x.role]}
                   </small>
                   {saved ? <small>저장됨</small> : null}
                 </span>

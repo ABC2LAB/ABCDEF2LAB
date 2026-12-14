@@ -74,7 +74,7 @@ function useRowSub(): string {
   if (!verified) return urlStateText(job.state, false);
   const elapsed = railElapsedText(job, now);
   if (flow && !URL_ENDED_STATES.includes(job.state))
-    return [`${flowStageText[flow.stage]}${flow.paused ? " · 일시정지" : ""}`, elapsed].filter(Boolean).join(" · ");
+    return [`${flowStageText[flow.stage]}${flow.paused ? " / 일시정지" : ""}`, elapsed].filter(Boolean).join(" / ");
   if (URL_ENDED_STATES.includes(job.state))
     return [
       urlStateText(job.state),
@@ -82,9 +82,9 @@ function useRowSub(): string {
       job.started_at ? clockOf(job.started_at).slice(0, 5) : null,
     ]
       .filter(Boolean)
-      .join(" · ");
+      .join(" / ");
   if (URL_PRESTART_STATES.includes(job.state)) return urlStateText(job.state);
-  return [`${urlStateText(job.state)} · ${urlPhaseLabels[job.phase]}`, elapsed].filter(Boolean).join(" · ");
+  return [`${urlStateText(job.state)} / ${urlPhaseLabels[job.phase]}`, elapsed].filter(Boolean).join(" / ");
 }
 
 /** 레일 묶음 하나: 머리를 누르면 아래 목록을 접고 펼친다(이 브라우저에 기억). 접어도 건수는 보인다. */
@@ -166,7 +166,7 @@ function ServerRunRow({ run, list }: { run: URLRunSummary; list: View }) {
     run.action_required && !(endedURLRun(run) && run.approval_status === "expired") ? "확인 필요" : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" / ");
   return (
     <button
       className={s.rs}
@@ -290,7 +290,7 @@ export function LiveAccountModel() {
       <div className={s["am-info"]} id="railModel">
         <Icon name="chip" />
         <div>
-          {profile ? `분석 모델 · ${profile.model?.external_transfer ? "외부" : "로컬"}` : "분석 모델"}
+          {profile ? `분석 모델 / ${profile.model?.external_transfer ? "외부" : "로컬"}` : "분석 모델"}
           <b>{profile ? profile.model_label : "점검마다 설치 프로필"}</b>
         </div>
       </div>

@@ -98,7 +98,7 @@ export function parseCoverageGraph(raw: CoverageGraph): CgGraph {
   // 접힌 노드도 포함해야 펼치거나 접을 때 같은 자산의 이름이 바뀌지 않는다.
   for (const n of nodes) {
     if (n.displayPath && n.assetId && (n.pathDetail !== "exact" || (exactPathCounts.get(n.displayPath) ?? 0) > 1)) {
-      n.pathLabelSuffix = ` · #${n.assetId}`;
+      n.pathLabelSuffix = ` / #${n.assetId}`;
     }
   }
   const edges: CgEdge[] = [];
@@ -182,7 +182,7 @@ export function coverageGraphStats(g: CgGraph): { inScope: number; tested: numbe
 export function coverageNodeLabel(n: CgNode): string {
   if (n.kind === "service") {
     const parts = [n.port ? `:${n.port}` : "", n.statusCode ? String(n.statusCode) : ""].filter(Boolean);
-    return parts.length ? parts.join(" · ") : n.label || assetName(n);
+    return parts.length ? parts.join(" / ") : n.label || assetName(n);
   }
   if (n.kind === "endpoint") {
     return n.displayPath ? n.displayPath + n.pathLabelSuffix : assetName(n);
@@ -204,10 +204,10 @@ export function coveragePathDetailLine(n: CgNode): string | null {
   // (server coverageGraphDisplayPath) — '기록되지 않음'으로 단정하지 않고 응답이 말하는 것만 적는다(#970 이동찬 P3)
   if (n.pathDetail === "unavailable") return "상세 경로 표시 불가 — 이 자산은 표시할 경로가 없습니다";
   if (!n.displayPath) return null;
-  if (n.pathDetail === "exact") return `경로 ${n.displayPath} — 저장된 경로 원문입니다(요청 · 진단 근거 아님)`;
+  if (n.pathDetail === "exact") return `경로 ${n.displayPath} — 저장된 경로 원문입니다(요청 / 진단 근거 아님)`;
   if (n.pathDetail === "pattern_only")
-    return `표시 경로 ${n.displayPath} — 이전 기록이라 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)`;
-  return `표시 경로 ${n.displayPath} — 상세 수준을 확인할 수 없습니다(요청 · 진단 근거 아님)`;
+    return `표시 경로 ${n.displayPath} — 이전 기록이라 경로 조각을 가린 구조입니다(요청 / 진단 근거 아님)`;
+  return `표시 경로 ${n.displayPath} — 상세 수준을 확인할 수 없습니다(요청 / 진단 근거 아님)`;
 }
 
 /** 종류 이름을 붙인 이름(읽기 · 상세용). 이름이 이미 종류로 시작하면('엔드포인트 #100') 두 번 붙이지 않는다. */

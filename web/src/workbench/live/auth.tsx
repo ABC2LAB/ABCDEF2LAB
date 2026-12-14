@@ -334,7 +334,7 @@ export function LiveGate({ title, children }: { title: string; children: ReactNo
       <header className={s.vh}>
         <div className={s["vh-top"]}>
           <MenuButton />
-          <span className={s.crumb}>작업대 · 실제 엔진</span>
+          <span className={s.crumb}>작업대 / 실제 엔진</span>
         </div>
         <div className={s["vh-row"]}>
           <div className={s["vh-title"]}>

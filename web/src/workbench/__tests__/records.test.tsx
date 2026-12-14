@@ -199,7 +199,7 @@ it.each([
     </ShellContext.Provider>,
   );
   const item = screen.getByRole("button", { name: /job-1/ });
-  const pill = within(item).getByText(`${urlStateText(state)} · ${label}`);
+  const pill = within(item).getByText(`${urlStateText(state)} / ${label}`);
   expect(pill.className).toMatch(/wait/);
   expect(pill.className).not.toMatch(/\bok\b|_ok_/);
   expect(item).toHaveTextContent("확인 필요");
@@ -341,9 +341,9 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     expect(within(panel).queryByText("실행 결과")).toBeNull();
   });
   it.each([
-    [0, undefined, "검사 안 함 · 정책상 검증 안 됨 2"],
-    [0, "budget_limited", "검사 안 함 · 정책상 검증 안 됨 2 · 예산 상한에서 마감"],
-    [1, "budget_limited", "점검 완료 · 정책상 검증 안 됨 2 · 예산 상한에서 마감"],
+    [0, undefined, "검사 안 함 / 정책상 검증 안 됨 2"],
+    [0, "budget_limited", "검사 안 함 / 정책상 검증 안 됨 2 / 예산 상한에서 마감"],
+    [1, "budget_limited", "점검 완료 / 정책상 검증 안 됨 2 / 예산 상한에서 마감"],
   ] as const)("완료 회차의 검증 %d건과 마감 사유 %s를 함께 표시한다", (done, closing_reason, result) => {
     selectSaved({
       ...completed,
@@ -407,7 +407,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
       );
       expect(sec).toHaveTextContent("판단 불가는 시험하지 못했다는 뜻이며 취약점이 없다는 뜻이 아닙니다.");
       expect(sec).not.toHaveTextContent("test_accounts_unavailable");
-      expect(outcome()).toHaveTextContent("목표 결론(달성 · 판단 불가)으로 중단 2");
+      expect(outcome()).toHaveTextContent("목표 결론(달성 / 판단 불가)으로 중단 2");
     });
 
     it("열린 목표가 남으면 결론 없음을 보이고 달성이라 하지 않는다", async () => {
@@ -450,7 +450,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     const panel = screen.getByRole("complementary", { name: "선택한 점검" });
     const sec = within(panel).getByRole("heading", { name: "시험 계정 인증" }).parentElement as HTMLElement;
     expect(within(sec).getByText("인증됨")).toBeVisible();
-    expect(within(sec).getByText("비인증 진행 · 로그인 실패")).toBeVisible();
+    expect(within(sec).getByText("비인증 진행 / 로그인 실패")).toBeVisible();
     const accountA = within(sec).getByRole("button", { name: "계정 A 서버 라벨 보기" });
     expect(accountA).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(accountA);

@@ -58,9 +58,9 @@ export function pathDetailText(state: PathDetailState | null, path?: string): st
   // 이전 서버 응답(상태 칸 없음)은 모양을 지어내지 않는다(계약 §4.1 '상태 필드가 없는 이전 응답도 받는다')
   if (state === null) return null;
   if (state === "exact") return "실제 요청 경로 원문";
-  if (state === "pattern_only") return "이전 기록이라 값을 가린 경로 틀(숫자 · ID 자리를 {id} 처럼 바꿈)";
+  if (state === "pattern_only") return "이전 기록이라 값을 가린 경로 틀(숫자 / ID 자리를 {id} 처럼 바꿈)";
   if (path === E2_LONG_PATH) return "경로가 너무 길어 원문을 남기지 않았어요";
-  if (path === E2_PROTECTED_PATH) return "경로에 보호 값(제어 비밀 · E③ 표식)이 있어 원문을 표시하지 않아요";
+  if (path === E2_PROTECTED_PATH) return "경로에 보호 값(제어 비밀 / E③ 표식)이 있어 원문을 표시하지 않아요";
   return "이 시도의 경로가 기록되지 않았어요";
 }
 
@@ -83,7 +83,7 @@ export type E2FieldState = "not_stored" | "unknown";
 export type E2Field = { state: E2FieldState; code: string };
 /** 저장 안 된 이유(이유 코드 → 글). 계약 workbench-live-data §4.1 */
 export const FIELD_REASON_TEXT: Readonly<Record<string, string>> = {
-  not_stored: "전송 기록(E② 저널)은 헤더 · 본문 · 크기를 저장하지 않아요",
+  not_stored: "전송 기록(E② 저널)은 헤더 / 본문 / 크기를 저장하지 않아요",
 };
 export const E2_FIELDS = ["request_headers", "request_body", "response_headers", "response_body"] as const;
 export type E2FieldKey = (typeof E2_FIELDS)[number];

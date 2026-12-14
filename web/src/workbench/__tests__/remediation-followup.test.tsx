@@ -360,7 +360,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(2));
     // 저장된 판정은 근거 칸에 담당자 · 판본 · 시각, 자동으로 정해진 확인 불가는 까닭
     expect(within(table).getByRole("button", { name: /다른 계정 주문 조회/ })).toHaveTextContent(
-      /다시 관찰됨.*op · 판본 1/,
+      /다시 관찰됨.*op \/ 판본 1/,
     );
     expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
     // 종결은 수정 확인만 센다 — 다시 관찰됨 · 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
@@ -370,12 +370,12 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(table).getAllByRole("button")).toHaveLength(1);
     expect(within(table).getByRole("button")).toHaveTextContent("관리자 화면 열람");
     fireEvent.click(within(chips).getByRole("button", { name: /^전체/ }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }), {
       target: { value: "/api/orders" },
     });
     expect(within(table).getAllByRole("button")).toHaveLength(1);
     expect(within(table).getByRole("button")).toHaveTextContent("다른 계정 주문 조회");
-    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }), {
       target: { value: "없는 이름" },
     });
     expect(within(table).queryAllByRole("button")).toHaveLength(0);
@@ -421,7 +421,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     const save = within(side).getByRole("button", { name: "판정 저장" });
     expect(save).toBeDisabled(); // 결과를 미리 고르지 않는다
     fireEvent.click(within(side).getByRole("radio", { name: "수정 확인" }));
-    expect(within(side).getByRole("radio", { name: /#3 GET \/api\/orders\/\{id\} · 200/ })).toBeChecked();
+    expect(within(side).getByRole("radio", { name: /#3 GET \/api\/orders\/\{id\} \/ 200/ })).toBeChecked();
     expect(save).toBeDisabled();
     fireEvent.click(within(side).getByRole("checkbox", { name: /조건이 원래 관찰과 같아요/ }));
     expect(save).toBeDisabled();
@@ -445,7 +445,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
         expected_revision: 0,
       },
     ]);
-    expect(await within(items).findByText(/운영자 · 판본 1/)).toBeInTheDocument();
+    expect(await within(items).findByText(/운영자 \/ 판본 1/)).toBeInTheDocument();
     const close = screen.getByRole("region", { name: "종결 현황" });
     expect(within(close).getByText("수정 확인").closest("li")).toHaveTextContent("수정 확인1");
     // 저장된 쪽은 조치 하나(수정 확인)라 100% 종결

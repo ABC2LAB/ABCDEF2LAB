@@ -35,7 +35,7 @@ export function useConfirmationValue(job: URLDiagnosisJob | null): ReactNode | n
   return (
     <span title={view.title}>
       {view.text}
-      {view.reason ? ` · ${view.reason}` : ""}
+      {view.reason ? ` / ${view.reason}` : ""}
     </span>
   );
 }

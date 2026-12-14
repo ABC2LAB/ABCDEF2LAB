@@ -42,7 +42,7 @@ describe("목표 결론 파서(#1139, diagnosis-run goals 칸)", () => {
         ["사유 확인 불가", 1],
       ],
     });
-    expect(goalUnresolvedText(c as NonNullable<typeof c>)).toBe(`3 — ${ACCOUNTS} 2 · 사유 확인 불가 1`);
+    expect(goalUnresolvedText(c as NonNullable<typeof c>)).toBe(`3 — ${ACCOUNTS} 2 / 사유 확인 불가 1`);
   });
 
   it("사유가 하나면 수 뒤에 사유만 붙인다", () => {
@@ -169,20 +169,20 @@ describe("실행 결과 한 줄: 목표 결론 근거별 '목표로 멈춘 작�
   const counts = { done: 3, policy_limited: 0, incomplete: 0, unknown: 0, stopped: 0, goal_met: 2 };
   const done = { state: "completed", outcome: "complete", intent_outcomes: counts } as const;
   it.each([
-    ["unknown", "계획한 작업 모두 마감 · 목표 결론(확인 전)으로 중단 2"],
-    ["met", "계획한 작업 모두 마감 · 목표 달성(계획자 판단)으로 중단 2"],
-    ["unresolved", "계획한 작업 모두 마감 · 목표 결론(달성 · 판단 불가)으로 중단 2"],
+    ["unknown", "계획한 작업 모두 마감 / 목표 결론(확인 전)으로 중단 2"],
+    ["met", "계획한 작업 모두 마감 / 목표 달성(계획자 판단)으로 중단 2"],
+    ["unresolved", "계획한 작업 모두 마감 / 목표 결론(달성 / 판단 불가)으로 중단 2"],
   ] as const)("%s", (basis, text) => {
     expect(urlOutcomeText(done, "detail", basis)).toBe(text);
   });
 
   it("근거를 주지 않으면 달성이라 하지 않는다", () => {
-    expect(urlOutcomeText(done)).toBe("계획한 작업 모두 마감 · 목표 결론(확인 전)으로 중단 2");
+    expect(urlOutcomeText(done)).toBe("계획한 작업 모두 마감 / 목표 결론(확인 전)으로 중단 2");
   });
 
   it("중지된 회차도 같다", () => {
     expect(urlOutcomeText({ state: "cancelled", intent_outcomes: counts }, "detail", "unresolved")).toBe(
-      "중지됨 · 끝난 3 · 목표 결론(달성 · 판단 불가)으로 중단 2 / 끊긴 0",
+      "중지됨 / 끝난 3 / 목표 결론(달성 / 판단 불가)으로 중단 2 / 끊긴 0",
     );
   });
 

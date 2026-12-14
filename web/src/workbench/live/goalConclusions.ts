@@ -106,7 +106,7 @@ export async function fetchGoalConclusions(taskId: string, signal?: AbortSignal)
 /** 판단 불가 칸 글: 수 + 사유. 사유가 하나면 'N — 사유', 여럿이면 'N — 사유 n · 사유 m'. */
 export function goalUnresolvedText(c: GoalConclusions): string {
   if (c.reasons.length === 1) return `${c.unresolved} — ${c.reasons[0][0]}`;
-  return `${c.unresolved} — ${c.reasons.map(([text, n]) => `${text} ${n}`).join(" · ")}`;
+  return `${c.unresolved} — ${c.reasons.map(([text, n]) => `${text} ${n}`).join(" / ")}`;
 }
 
 /** 실행 결과 줄의 '목표로 멈춘 작업' 문구를 고르는 근거. 읽기 전 · 못 읽음 · 열린 목표가 남음 · 목표 없음은 unknown. */
