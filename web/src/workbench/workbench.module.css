@@ -3897,6 +3897,27 @@ select.inp {
   justify-content: space-between;
   gap: 8px 12px;
 }
+/* 결과 거르기 드롭다운(사용자 12/15, OFFen 이행점검처럼 이름과 고른 값을 한 덩어리로) */
+.fu-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 4px 0 12px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.fu-filter > select {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 .fu-find {
   width: min(260px, 100%);
   height: 30px;

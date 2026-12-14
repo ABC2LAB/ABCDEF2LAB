@@ -358,10 +358,10 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     render(<Harness />);
     const close = await screen.findByRole("region", { name: "종결 현황" });
     await waitFor(() => expect(within(close).getByText("조치 확인").closest("li")).toHaveTextContent("조치 확인1"));
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "비교할 회차" })).toBeNull();
   });
 
-  it("결과 칩으로 거르고 취약점 이름 · 경로로 찾는다(사용자 11/30)", async () => {
+  it("결과 드롭다운으로 거르고 취약점 이름, 경로로 찾는다(사용자 11/30, 12/15 드롭다운)", async () => {
     seedRuns();
     vi.mocked(fu.readFollowup).mockImplementation(async (source, current) => {
       if (!current) return parseFollowup(page(), source);
@@ -403,11 +403,18 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
     // 종결은 조치 확인만 센다 — 여전히 취약, 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
     expect(within(screen.getByRole("region", { name: "종결 현황" })).getByText("0%")).toBeInTheDocument();
-    const chips = screen.getByRole("group", { name: "이행점검 결과 거르기" });
-    fireEvent.click(within(chips).getByRole("button", { name: /^확인 불가/ }));
+    // 결과 거르기는 OFFen 처럼 드롭다운 하나(사용자 12/15), 수는 위 범례에만
+    expect(screen.queryByRole("group", { name: "이행점검 결과 거르기" })).toBeNull();
+    const pick = screen.getByRole("combobox", { name: "이행점검 결과 거르기" });
+    expect(
+      within(pick)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["전체", "조치 확인", "여전히 취약", "확인 불가", "미점검"]);
+    fireEvent.change(pick, { target: { value: "inconclusive" } });
     expect(within(table).getAllByRole("button")).toHaveLength(1);
     expect(within(table).getByRole("button")).toHaveTextContent("관리자 화면 열람");
-    fireEvent.click(within(chips).getByRole("button", { name: /^전체/ }));
+    fireEvent.change(pick, { target: { value: "" } });
     fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }), {
       target: { value: "/api/orders" },
     });

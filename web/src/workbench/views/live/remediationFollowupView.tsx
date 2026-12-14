@@ -475,25 +475,22 @@ export function useReportFollowup(
           <>
             <ClosureBar page={page} name={urlHost(page.target_url)} />
             <div className={s["fu-tools"]}>
-              {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
-              <div className={s.filters} role="group" aria-label="이행점검 결과 거르기">
-                <button type="button" className={s.fchip} aria-pressed={!only} onClick={() => setOnly(null)}>
-                  전체
-                  <span className={s.c}>{page.items.length}</span>
-                </button>
-                {FOLLOWUP_STATES.map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={s.fchip}
-                    aria-pressed={only === st}
-                    onClick={() => setOnly(only === st ? null : st)}
-                  >
-                    {STATE_TEXT[st]}
-                    <span className={s.c}>{stateCount(page, st)}</span>
-                  </button>
-                ))}
-              </div>
+              {/* 결과 거르기는 OFFen 이행점검처럼 드롭다운 하나(사용자 12/15). 수는 위 범례에 있어 다시 적지 않는다 */}
+              <label className={s["fu-filter"]}>
+                <span>이행점검 결과</span>
+                <select
+                  aria-label="이행점검 결과 거르기"
+                  value={only ?? ""}
+                  onChange={(e) => setOnly(FOLLOWUP_STATES.find((st) => st === e.target.value) ?? null)}
+                >
+                  <option value="">전체</option>
+                  {FOLLOWUP_STATES.map((st) => (
+                    <option key={st} value={st}>
+                      {STATE_TEXT[st]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 type="search"
                 className={s["fu-find"]}
