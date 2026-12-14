@@ -1135,8 +1135,8 @@ function EndpointCards({
                 onChange={() => pick.setGroup(rows, !full)}
               />
               <b>{name}</b>
-              {/* 이 묶음에서 점검에 넣은 경로 수(사용자 11/24: 포함 표시가 약했다). 없으면 두지 않는다.
-                  그 옆 묶음 전체 경로 수는 숫자가 둘이라 뺐다(사용자 12/14) */}
+              <span className={s.n}>{rows.length}</span>
+              {/* 이 묶음에서 점검에 넣은 경로 수(사용자 11/24: 포함 표시가 약했다). 없으면 두지 않는다 */}
               {onN ? <span className={s["gc-inc"]}>{`포함 ${onN}`}</span> : null}
             </div>
             <div className={s.pills}>

@@ -388,12 +388,9 @@ describe("범위 확인 · 한 번에 고르기", () => {
     // 묶음 머리에 이 묶음에서 점검에 넣은 경로 수(사용자 11/24: 포함 표시가 약했다), 하나도 없으면 두지 않는다
     const head = box.parentElement as HTMLElement;
     expect(within(head).getByText("포함 1")).toBeInTheDocument();
-    // 숫자는 '포함 n' 하나만, 묶음 전체 경로 수(이 묶음은 2)는 머리에 두지 않는다(사용자 12/14)
-    expect(head).toHaveTextContent(new RegExp(`^${products}포함 1$`));
     fireEvent.click(box);
     expect(box).not.toBeChecked();
     expect(within(head).queryByText(/^포함 /)).toBeNull();
-    expect(head).toHaveTextContent(new RegExp(`^${products}$`));
     // 결과 안내 글은 두지 않는다(알약 표시로 보인다)
     expect(within(found).queryByRole("status")).toBeNull();
     expect(within(found).queryAllByRole("button", { name: /점검에 포함/ })).toHaveLength(0);

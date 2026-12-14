@@ -4334,6 +4334,11 @@ button.lr.on {
   align-self: center;
   accent-color: var(--ink-3);
 }
+.gc-h .n {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-3);
+}
 /* 묶음 머리 '포함 n': 이 묶음에서 점검에 넣은 경로 수(알약의 채운 체크와 같은 색) */
 .gc-h .gc-inc {
   align-self: center;
