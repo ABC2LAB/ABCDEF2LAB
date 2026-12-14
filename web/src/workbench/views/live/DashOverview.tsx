@@ -1400,7 +1400,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   onOpen={(row) => open(row, row.report_available ? "report" : "live")}
                 />
               ) : null}
-              {!loading && !trendCols.length ? <RunListStatus empty="끝난 점검이 없어요." /> : null}
+              {!loading && !trendCols.length ? <RunListStatus empty="완료된 점검이 없어요." /> : null}
             </Card>
 
             {/* ③-2 발견된 취약점: 대상마다 마지막 점검. 원형 가운데 전체 수, 위험도별(사용자 11/30) */}
@@ -1529,7 +1529,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                   })}
                 </ul>
               ) : (
-                <RunListStatus empty="끝난 점검이 없어요." />
+                <RunListStatus empty="완료된 점검이 없어요." />
               )}
             </Card>
 

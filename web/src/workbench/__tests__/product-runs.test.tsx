@@ -890,7 +890,7 @@ describe("브라우저를 다시 띄운 뒤 진행 중 점검 찾기(사용자 2
     expect(within(runList).getAllByRole("button")).toHaveLength(activeCount);
     expect(within(runList).getAllByRole("button")[0]).toHaveTextContent(urlStateText("running"));
     expect(within(doneList).getAllByRole("button")).toHaveLength(ended);
-    expect(screen.queryByText("끝난 점검 없음")).toBeNull();
+    expect(screen.queryByText("완료된 점검 없음")).toBeNull();
     // 줄을 누르면 그 점검을 열고(상태 다시 읽기) 그 목록 화면으로. 여는 건 서버 방식(v2)을 확인한 뒤라 그 상태로 둔다
     act(() => useUrl.setState({ cap: { kind: "v2", catalog } }));
     fireEvent.click(within(runList).getAllByRole("button")[0]);
@@ -930,8 +930,8 @@ describe("브라우저를 다시 띄운 뒤 진행 중 점검 찾기(사용자 2
     await waitFor(() => expect(within(doneList).getAllByRole("button")).toHaveLength(6));
     const all = within(doneList).getByRole("button", { name: /전체 보기/ });
     expect(within(doneList).getAllByRole("button").at(-1)).toBe(all);
-    // 묶음 머리('끝난 점검 6')와 같은 글꼴, 화살표 · 수는 없다(사용자 11/27)
-    const head = screen.getByRole("button", { name: /끝난 점검/ });
+    // 묶음 머리('점검 완료 6')와 같은 글꼴, 화살표 · 수는 없다(사용자 11/27)
+    const head = screen.getByRole("button", { name: /^점검 완료/ });
     expect(all.className).toBe(cx(s.rh, s["rh-more"]));
     expect(all.querySelector("svg")).toBeNull();
     expect(all.querySelector(`.${s.c}`)).toBeNull();

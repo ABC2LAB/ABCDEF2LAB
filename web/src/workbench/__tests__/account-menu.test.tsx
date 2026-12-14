@@ -50,7 +50,7 @@ describe("레일 묶음 (진행 중 · 끝난 점검)", () => {
     render(<LiveRailTasks />);
     expect(screen.queryByText("최근 끝난 점검")).toBeNull();
     const run = screen.getByRole("button", { name: /^진행 중/ });
-    const done = screen.getByRole("button", { name: /^끝난 점검/ });
+    const done = screen.getByRole("button", { name: /^점검 완료/ });
     expect(run).toHaveAttribute("aria-expanded", "true");
     expect(within(run).getByRole("img", { name: "0건" })).toBeInTheDocument();
     expect(screen.getByText("진행 중인 점검 없음")).toBeVisible();
@@ -58,7 +58,7 @@ describe("레일 묶음 (진행 중 · 끝난 점검)", () => {
     fireEvent.click(run);
     expect(run).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("진행 중인 점검 없음")).not.toBeVisible();
-    expect(screen.getByText("끝난 점검 없음")).toBeVisible();
+    expect(screen.getByText("완료된 점검 없음")).toBeVisible();
     expect(localStorage.getItem("abc2lab-rsec-run")).toBe("0");
     expect(done).toHaveAttribute("aria-expanded", "true");
 

@@ -631,7 +631,7 @@ it("이미 열어 둔 점검을 다시 누르면 상태를 다시 읽지 않는�
   records(true);
   const epoch = useUrl.getState().selectionEpoch;
   fireEvent.click(
-    within(screen.getByRole("region", { name: "끝난 점검 목록" })).getByRole("button", { name: /job-1/ }),
+    within(screen.getByRole("region", { name: "완료된 점검 목록" })).getByRole("button", { name: /job-1/ }),
   );
   expect(useUrl.getState().selectionEpoch).toBe(epoch);
   expect(useUrl.getState().job?.id).toBe(completed.id);
@@ -649,7 +649,7 @@ it("점검을 고른 뒤 상태를 읽는 동안 '목록에서 점검을 선택'
 
 describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 2026-11-23 #867)", () => {
   const panel = () => screen.getByRole("complementary", { name: "선택한 점검" });
-  const list = () => screen.getByRole("region", { name: "끝난 점검 목록" });
+  const list = () => screen.getByRole("region", { name: "완료된 점검 목록" });
   const hiddenToggle = () => screen.getByRole("button", { name: /^삭제한 점검/ });
   beforeEach(() => {
     window.localStorage.clear();

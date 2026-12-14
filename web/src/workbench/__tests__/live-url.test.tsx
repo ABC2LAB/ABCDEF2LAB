@@ -1687,7 +1687,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const calls = c.fetchLiveCandidates.mock.calls.length;
     expect(within(finds).queryByRole("alert")).toBeNull();
     expect(within(finds).getByRole("status")).toHaveTextContent(
-      "점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다. 아래는 마지막으로 읽은 목록입니다. 끝난 점검의 결과와 판정은 보고서에서 봅니다.",
+      "점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다. 아래는 마지막으로 읽은 목록입니다. 완료된 점검의 결과와 판정은 보고서에서 봅니다.",
     );
     expect(within(finds).getByText("1건 / 마지막으로 읽은 목록")).toBeInTheDocument();
     expect(within(finds).queryByRole("button", { name: "다시 읽기" })).toBeNull();
@@ -2071,7 +2071,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.getByText(/결과 불명인 점검은 전송 상태를 이어 조회하지 않습니다/)).toBeInTheDocument();
     expect(a.fetchRequestApprovals).not.toHaveBeenCalled();
     // 레일: 최근 끝난 점검이 아니라 위(진행 중) 묶음에
-    expect(screen.getByText("끝난 점검 없음")).toBeInTheDocument();
+    expect(screen.getByText("완료된 점검 없음")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /target\.example/ })).toHaveTextContent("결과 불명");
     // 종료는 보내지 않는다(준비 · 실행 중만)
     expect(screen.queryByRole("button", { name: /종료/ })).toBeNull();
@@ -2451,8 +2451,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("heading", { name: "우선 조치" })).toBeNull();
     // 위치: 끝난 점검 / 주소 (시안: 보고서 이름은 제목에만, "작업대" 뿌리는 뺐다)
     const crumb = screen.getByRole("navigation", { name: "위치" });
-    expect(within(crumb).getByRole("link", { name: "끝난 점검" })).toHaveAttribute("href", "#finished");
-    expect(crumb).toHaveTextContent(/^끝난 점검\/target\.example$/);
+    expect(within(crumb).getByRole("link", { name: "점검 완료" })).toHaveAttribute("href", "#finished");
+    expect(crumb).toHaveTextContent(/^점검 완료\/target\.example$/);
     expect(crumb).not.toHaveTextContent("작업대");
     await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42"));
     // 저장된 실행 기록(diagnosis-run)은 보고서에서 쓰지 않아 부르지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
@@ -3362,7 +3362,7 @@ describe("레일 (URL 진단)", () => {
     // 진행 중 점검의 레일 줄은 진행 중인 점검 화면으로 간다 (시안 v54)
     fireEvent.click(row);
     expect(goTo).toHaveBeenCalledWith("running");
-    expect(screen.getByText("끝난 점검 없음")).toBeInTheDocument();
+    expect(screen.getByText("완료된 점검 없음")).toBeInTheDocument();
     // 대시보드는 이 점검을 오른쪽에 보이므로 빨간 현재 표시를 단다(사용자 11/24)
     expect(row).toHaveAttribute("aria-current", "true");
   });

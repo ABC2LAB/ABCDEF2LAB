@@ -127,7 +127,7 @@ describe("남은 시간 (diagnosis-run-timing.md §시간 상한, #991 화면 �
     expect(runTimeLeftMissingWhy(job("ready_without_times"))).toBe("점검이 시작되면 서버가 시간 상한을 정합니다");
     expect(runTimeLeftMissingWhy(job("running_with_start"))).toMatch(/시간 상한을 주지 않았습니다/);
     expect(runTimeLeftMissingWhy(job("running_with_time_limit"))).toBe("서버 시각을 받으면 셉니다");
-    expect(runTimeLeftMissingWhy(job("cancelled_keeps_time_limit"))).toBe("끝난 점검은 남은 시간을 세지 않습니다");
+    expect(runTimeLeftMissingWhy(job("cancelled_keeps_time_limit"))).toBe("완료된 점검은 남은 시간을 세지 않습니다");
     expect(runTimeLeftMissingWhy({ ...job("running_with_start"), state: "unknown" })).toMatch(/확인하지 못해/);
     expect(runTimeLeftMissingWhy(null)).toBe("점검 상태를 아직 읽지 못했습니다");
   });

@@ -104,7 +104,7 @@ export function runTimeLeftText(left: RunTimeLeft): string {
 export function runTimeLeftMissingWhy(job: Limited | null | undefined): string {
   if (!job) return "점검 상태를 아직 읽지 못했습니다";
   if (job.state === "unknown") return "실행 상태를 확인하지 못해 남은 시간을 세지 않습니다";
-  if (URL_ENDED_STATES.includes(job.state)) return "끝난 점검은 남은 시간을 세지 않습니다";
+  if (URL_ENDED_STATES.includes(job.state)) return "완료된 점검은 남은 시간을 세지 않습니다";
   if (!job.started && !TICKING.includes(job.state)) return "점검이 시작되면 서버가 시간 상한을 정합니다";
   if (!job.time_limit) return "서버가 이 회차의 시간 상한을 주지 않았습니다. 이전 회차이거나 이전 서버입니다";
   return "서버 시각을 받으면 셉니다";

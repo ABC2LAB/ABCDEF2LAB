@@ -115,7 +115,7 @@ import { VerdictDetailCard } from "./VerdictDetailCard";
 import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
-const FINISHED = { href: "#finished", label: "끝난 점검" };
+const FINISHED = { href: "#finished", label: "점검 완료" };
 
 /** 목록 칸에 맞춘 짧은 판정 글. */
 const SHORT: Readonly<Record<DiagnosticOutcome, string>> = {
@@ -389,7 +389,7 @@ function LiveCandidates({
       <div className={s.note} role="status" id="lFindsClosed">
         <Icon name="info" />
         <span className={s["lv-grow"]}>
-          {`점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 끝난 점검의 결과와 판정은 보고서에서 봅니다.`}
+          {`점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 완료된 점검의 결과와 판정은 보고서에서 봅니다.`}
         </span>
       </div>
     );

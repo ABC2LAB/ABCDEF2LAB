@@ -76,7 +76,7 @@ dc up -d --no-build
 | `#dashboard` | 대시보드 |
 | `#new` | 새 점검 |
 | `#running` | 진행 중인 점검 |
-| `#finished` | 끝난 점검 |
+| `#finished` | 점검 완료 |
 | `#live` | 점검 진행 |
 | `#report` | 보고서 |
 | `#classify` | 계정 분류 |

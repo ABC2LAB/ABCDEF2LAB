@@ -496,7 +496,7 @@ export function useReportFollowup(
         </div>
         {!runs.length ? (
           <p className={s.empty}>
-            이 대상으로 뒤에 돌린 점검이 없어요. 끝난 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
+            이 대상으로 뒤에 돌린 점검이 없어요. 완료된 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
           </p>
         ) : null}
         {page && chosen ? (
