@@ -280,9 +280,11 @@ it("시안 v91 모양: 소유 확인 필요 딱지 · 등록 칸은 접혀 있�
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   expect(screen.getByText("소유 확인 필요")).toBeVisible();
-  // 머리는 제목 한 줄 + 설명 한 줄(사용자 12/14) — 주소는 바로 위 주소 칸에 있어 다시 적지 않는다
-  expect(screen.getByText("아직 승인되지 않은 대상입니다")).toBeVisible();
-  expect(screen.getByText(/대상을 등록하면 도메인 DNS에 추가할 TXT 레코드가 나옵니다/)).toBeVisible();
+  // 머리는 제목 한 줄뿐(사용자 12/14) — 주소는 바로 위 주소 칸에 있어 다시 적지 않는다. '승인' 대신 '인증',
+  // 등록 전 설명 줄('대상을 등록하면 …')은 없다
+  expect(screen.getByText("아직 인증되지 않은 대상입니다")).toBeVisible();
+  expect(screen.queryByText(/아직 승인되지 않은 대상/)).toBeNull();
+  expect(screen.queryByText(/대상을 등록하면/)).toBeNull();
   // 접혀 있을 때는 입력칸이 없다 (시안처럼 한 줄 + 버튼)
   expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
@@ -420,7 +422,7 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     // [URL 인증]에서 여는 상자라 '인증 상태'(사용자 12/14)
     expect(screen.getByText("인증 상태를 확인하지 못했습니다")).toBeInTheDocument();
     expect(screen.queryByText(/승인 상태를 확인하지 못했습니다/)).toBeNull();
-    expect(screen.queryByText(/아직 승인되지 않은 대상입니다/)).toBeNull();
+    expect(screen.queryByText(/아직 인증되지 않은 대상입니다/)).toBeNull();
     // 제목 밑 설명 줄은 없다(사용자 12/14)
     expect(screen.queryByText(/다시 조회해 확인되면/)).toBeNull();
     // 펼친 상자에선 머리와 같은 뜻의 실패 글을 밑에 또 적지 않고, 다시 조회는 등록 버튼 옆에 둔다(사용자 12/14)
