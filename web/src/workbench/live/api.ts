@@ -931,11 +931,13 @@ export type Remediation = RemediationData;
 /**
  * GET /api/report/diagnostic/remediation?task=&audience=internal — 우선 조치 자료(내부 상세 하나, 공유용 사본 없음).
  * 첫 진단 모드(결속된 task)에서만 된다. 일반 모드는 보통 403/404/422.
+ * 제품 E③ 확정 행(product_entries)도 넘긴다: 이행점검 탭의 프로그램 재현 칸이 이 행으로 재현할 조치를 고른다. 예전엔 entries 만
+ * 넘겨 그 칸이 늘 '읽는 중(—)'에 멈춰 있었다(12/15)
  */
 export function fetchRemediation(taskId: string): Promise<Remediation> {
   return call(async () => {
     const r = await readRemediation(taskId);
-    return { task_id: num(r?.task_id), entries: arr(r?.entries) };
+    return { task_id: num(r?.task_id), entries: arr(r?.entries), product_entries: arr(r?.product_entries) };
   });
 }
 
