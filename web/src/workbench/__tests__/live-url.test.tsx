@@ -577,16 +577,22 @@ describe("서버 방식 확인 (catalog)", () => {
     // 계정 분류 · 정책 선언 칸은 없다(사용자 11/24 저녁)
     expect(screen.queryByRole("region", { name: "계정 분류" })).toBeNull();
     expect(screen.queryByRole("region", { name: "정책 선언" })).toBeNull();
-    // 로그인 칸(사용자 12/07): 로그인해서 / 로그인 없이 점검을 고르고, 로그인 방법(쿠키 붙여넣기)은 없다. 주소 전에는 대상
-    // 시험 계정 유무를 모르므로 서버 원래 동작(있는 계정 결속)인 '로그인해서'가 기본이고 상태 줄은 없다
+    // 로그인 칸(사용자 12/07): 로그인 없이 / 로그인해서 점검을 고르고, 로그인 방법(쿠키 붙여넣기)은 없다. 처음엔 늘
+    // '로그인 없이'(왼쪽, 사용자 12/15 — 계정 세 줄 없이 깔끔하게)라 계정 상자는 숨어 있고 빠지는 점검을 알린다
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
-    for (const r of within(login).getAllByRole("radio")) expect(r).toBeEnabled();
-    expect(within(login).getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
+    const radios = within(login).getAllByRole("radio");
+    for (const r of radios) expect(r).toBeEnabled();
+    expect(radios.map((r) => r.closest("label")?.textContent)).toEqual(["로그인 없이 점검", "로그인해서 점검"]);
+    expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "로그인 방법" })).toBeNull();
     expect(screen.queryByPlaceholderText("Cookie: session=…")).toBeNull();
-    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     const loginHead = screen.getByRole("heading", { name: "로그인" }).parentElement as HTMLElement;
     expect(loginHead).not.toHaveTextContent("연결 전");
+    // '로그인해서 점검'을 고르면 계정 상자가 보인다. 주소 전에는 대상 시험 계정 유무를 몰라 상태 줄은 없다
+    fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     // 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장한다(대상 승인 전이라 막힘)
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
@@ -603,15 +609,12 @@ describe("서버 방식 확인 (catalog)", () => {
     }
     fireEvent.change(accounts[0], { target: { value: "typed-local-id" } });
     fireEvent.change(accounts[1], { target: { value: "typed-local-secret" } });
-    // 주소를 넣으면 대상 시험 계정 유무를 읽고, 없으면 '로그인 없이 점검'으로 바뀌어 빠지는 점검을 알린다(계정 상자는 숨김)
+    // 주소를 넣으면 대상 시험 계정 유무를 읽는다. 계정이 없는데 로그인해서를 골라 두었으면 계정 상자는 그대로 보이고, 계정을
+    // 저장하거나 로그인 없이를 고르기 전에는 범위 확인을 막는다
     fireEvent.change(target, { target: { value: "https://target.example/" } });
     fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
-    expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
-    // 계정이 없는데 로그인해서를 고르면 계정 상자가 다시 보이고, 계정을 저장하거나 로그인 없이를 고르기 전에는 범위 확인을 막는다
-    fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_NEEDS_ACCOUNTS);
+    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_NEEDS_ACCOUNTS);
+    expect(within(login).getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     expect(screen.getByRole("region", { name: "시험 계정" })).toBeInTheDocument();
     tickStartConfirm();
     const blocked = screen.getAllByRole("button", { name: "승인 범위 확인" })[0];
@@ -660,14 +663,17 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(u.readURLCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it("대상 시험 계정 유무를 읽지 못하면 로그인 상태를 '로그인 없이'로 단정하지 않고, 서버 원래 동작(로그인해서)으로 보낸다 (규칙 5)", async () => {
+  it("대상 시험 계정 유무를 읽지 못해도 '로그인해서'를 고르면 계정이 없다고 단정하지 않고, 서버 원래 동작(로그인해서)으로 보낸다 (규칙 5)", async () => {
     vi.mocked(teamApi.apiFetch).mockRejectedValue(new ApiError(503, "unavailable"));
     mount("new");
     fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/" },
     });
     fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_UNKNOWN);
+    // 처음엔 늘 '로그인 없이'(사용자 12/15)
+    expect(screen.getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_UNKNOWN));
     expect(screen.getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^—$/);
@@ -700,6 +706,8 @@ describe("서버 방식 확인 (catalog)", () => {
     });
     const { goTo } = mount("new");
     const field = await screen.findByLabelText(/^사이트 주소$/);
+    // 계정 상자는 '로그인해서 점검'을 골라야 보인다(처음엔 '로그인 없이', 사용자 12/15)
+    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
     // [계정 관리]는 [저장] 바로 옆 같은 줄에 있다(사용자 12/14 '칸 맞춰')
     expect(screen.getByRole("button", { name: "계정 관리" }).parentElement).toBe(
       screen.getByRole("button", { name: "저장" }).parentElement,
@@ -717,7 +725,7 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(useWb.getState().focusTarget?.id).toBe(approved.id);
   });
 
-  it("대상에 시험 계정이 있어도 '로그인 없이 점검'을 고르면 계정 상자를 숨기고 서버 입력에 without_test_accounts 를 싣는다 (사용자 12/07)", async () => {
+  it("대상에 시험 계정이 있어도 처음엔 '로그인 없이 점검'이고(사용자 12/15), 로그인해서를 골랐다 되돌리면 계정 상자를 숨기고 서버 입력에 without_test_accounts 를 싣는다 (사용자 12/07)", async () => {
     vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
       const p = String(path);
       if (p.includes("targets/resolve"))
@@ -730,11 +738,18 @@ describe("서버 방식 확인 (catalog)", () => {
       target: { value: "https://target.example/app" },
     });
     fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-    // 계정이 있으면 로그인해서가 기본이고 저장된 계정으로 로그인함을 알린다
-    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
+    // 계정이 있어도 처음엔 '로그인 없이'(사용자 12/15 — 전엔 로그인해서가 기본이었다)
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
-    expect(within(login).getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
+    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
+    await waitFor(() => expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/));
+    // 로그인해서를 고르면 저장된 계정으로 로그인함을 알린다
+    fireEvent.click(within(login).getByRole("radio", { name: "로그인해서 점검" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS),
+    );
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
     fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
     expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
@@ -780,6 +795,8 @@ describe("서버 방식 확인 (catalog)", () => {
     await waitFor(() => expect(screen.getByLabelText("모델")).toHaveValue("profile-2"));
     expect(screen.getByRole("radio", { name: /AI 자동 승인/ })).toBeChecked();
     expect(screen.getByLabelText(/^제외 경로/)).toHaveValue("/logout, /delete");
+    // 로그인해서 돈 회차는 '로그인해서'를 골라 둔다(새 점검 기본은 '로그인 없이', 사용자 12/15)
+    expect(screen.getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     // 시작 확인 두 진술은 이번 점검의 진술이라 미리 체크하지 않는다
     expect(exclusionsBox()).not.toBeChecked();
     expect(backupBox()).not.toBeChecked();
@@ -826,10 +843,12 @@ describe("서버 방식 확인 (catalog)", () => {
     await act(async () => {
       fireEvent.click(send);
     });
+    // 로그인 여부를 안 고르면 '로그인 없이'(사용자 12/15)
     expect(u.createURLDraft.mock.calls[0][0]).toEqual({
       target_url: "https://target.example/",
       profile_id: "profile-1",
       workflow_mode: "user_approval_v1",
+      without_test_accounts: true,
       ...START_CONFIRMED,
     });
   });
@@ -1077,6 +1096,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(u.createURLDraft.mock.calls[0][0]).toEqual({
       target_url: "https://target.example/",
       profile_id: "profile-1",
+      without_test_accounts: true,
       ...START_CONFIRMED,
     });
   });
@@ -1196,8 +1216,11 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
   });
 
   it("URL · 프로필로 초안을 한 번 만들고 범위 확인까지 한 뒤 서버가 정한 범위를 오른쪽에 보인다", async () => {
-    // 서버는 받은 입력을 그대로 돌려준다(시작 확인 진술 포함). 입력이 다르면 화면이 응답을 버린다
-    const confirmedDraft = { ...draft, input: { ...draft.input, ...START_CONFIRMED } };
+    // 서버는 받은 입력을 그대로 돌려준다(시작 확인 진술, 기본 '로그인 없이' 포함). 입력이 다르면 화면이 응답을 버린다
+    const confirmedDraft = {
+      ...draft,
+      input: { ...draft.input, without_test_accounts: true as const, ...START_CONFIRMED },
+    };
     const confirmedReady = { ...ready, input: confirmedDraft.input };
     u.createURLDraft.mockResolvedValue(confirmedDraft);
     u.commandURLDiagnosis.mockResolvedValue(confirmedReady);
@@ -1231,7 +1254,13 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     });
     expect(u.createURLDraft).toHaveBeenCalledTimes(1);
     const [input, key, who] = u.createURLDraft.mock.calls[0];
-    expect(input).toEqual({ target_url: "https://target.example/", profile_id: "profile-1", ...START_CONFIRMED });
+    // 로그인 여부를 안 고르면 '로그인 없이'(사용자 12/15)
+    expect(input).toEqual({
+      target_url: "https://target.example/",
+      profile_id: "profile-1",
+      without_test_accounts: true,
+      ...START_CONFIRMED,
+    });
     expect(typeof key).toBe("string");
     expect(who).toBe(owner);
     expect(u.commandURLDiagnosis).toHaveBeenCalledWith(confirmedDraft, "validate", owner);
@@ -4150,8 +4179,11 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
     expect(within(summary()).queryByText(/외부 전송 동의/)).toBeNull();
     expect(within(summary()).queryByText(/설치 때|2026-11-26/)).toBeNull();
     expect(screen.queryByRole("button", { name: "동의 남기기" })).toBeNull();
-    // 시험 계정이 있으면 외부 모델도 시험 계정으로 로그인한다(설치 동의가 다룸)
-    expect(within(summary()).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
+    // 시험 계정이 있으면 외부 모델도 '로그인해서'를 고르면 시험 계정으로 로그인한다(설치 동의가 다룸, 처음엔 '로그인 없이')
+    fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
+    await waitFor(() =>
+      expect(within(summary()).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인"),
+    );
   });
   it("동의 상태를 읽지 못하면 동의 없음으로 보지 않고 막은 채 다시 확인하게 한다", async () => {
     const { recover } = await externalTarget("fail");
@@ -4234,7 +4266,7 @@ it("회차별 동의로 결속된 예전 외부 회차는 정규화·새로고�
   expect(login()).not.toHaveTextContent("로그인 없이 진행");
 });
 
-it("로컬 모델 회차도 대상에 시험 계정이 있으면 '시험 계정 로그인'으로 안내한다 (리뷰 윤재상)", async () => {
+it("로컬 모델 회차도 대상에 시험 계정이 있고 '로그인해서'를 고르면 '시험 계정 로그인'으로 안내한다 (리뷰 윤재상)", async () => {
   // 로컬 모델(external_transfer 없음)은 외부 전송 동의 없이도 시험 계정을 결속한다(서버 runBindsAccounts). 조회해서 있으면 로그인으로 안내한다.
   vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
     const p = String(path);
@@ -4248,6 +4280,8 @@ it("로컬 모델 회차도 대상에 시험 계정이 있으면 '시험 계정 
     target: { value: "https://target.example/app" },
   });
   fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
+  // 처음엔 늘 '로그인 없이'(사용자 12/15)
+  fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
   await waitFor(() => expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인"));
   // 로컬은 외부 전송 동의 칸을 만들지 않는다(동의 없이 결속)
@@ -4928,6 +4962,7 @@ describe("새 점검의 시작 확인 (제외 경로 검토 · 복사본/백업)
       target_url: "https://target.example/",
       profile_id: "profile-1",
       workflow_mode: "user_approval_v1",
+      without_test_accounts: true,
       exclusions_reviewed: true,
       backup_confirmed: true,
     });

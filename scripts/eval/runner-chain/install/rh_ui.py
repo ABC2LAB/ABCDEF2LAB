@@ -241,6 +241,15 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     page.wait_for_timeout(2500)
     page.get_by_role("radio", name=re.compile("^" + scan["mode"])).check()
     page.get_by_role("textbox", name="제외 경로", exact=True).fill("\n".join(plan["exclusions"]))
+    # 로그인 칸 기본은 '로그인 없이 점검'이다(2026-12-15). 시험 계정을 넣은 회차는 '로그인해서 점검'을 직접 고른다
+    # (안 고르면 시험 계정 없이 돈다)
+    if plan.get("accounts"):
+        auth = page.get_by_role("radio", name="로그인해서 점검", exact=True)
+        if auth.count():
+            auth.first.check()
+            st.note("로그인해서 점검 고름" + ("" if auth.first.is_checked() else "(안 골라짐)"))
+        else:
+            st.note("로그인 여부 칸 없음")
     # 외부 모델 회차의 시험 계정 외부 전송 동의(external_test_accounts). 이 칸은 '승인 범위 확인' 전에만 보인다(1차 첫 시도에서
     # 놓쳐 시험 계정 없이 돌았다 — 2026-11-21). 대상에 시험 계정이 있고 서버 진술 문장을 받았을 때만 나온다.
     ext_radio = page.get_by_role("radio", name="외부 API")

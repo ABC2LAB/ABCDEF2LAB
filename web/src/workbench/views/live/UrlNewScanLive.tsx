@@ -370,8 +370,9 @@ export function UrlNewScanLive() {
         setName(rest.display_name ?? "");
         setExcluded(excludedOneLine(rest.excluded_paths ?? ""));
         if (rest.workflow_mode) setWorkflowMode(rest.workflow_mode);
-        // 로그인 없이 돌린 회차를 다시 점검하면 로그인 없이를 고른 채로, 아니면 대상 계정 유무를 따른다
-        setAuthPick(rest.without_test_accounts ? "pub" : null);
+        // 다시 점검은 그 회차의 로그인 여부를 그대로 고른다(사용자 12/07). 새 점검 기본이 '로그인 없이'라(사용자 12/15)
+        // 로그인해서 돈 회차는 '로그인해서'를 직접 골라 둔다
+        setAuthPick(rest.without_test_accounts ? "pub" : "in");
         pendingProfile.current = rest.profile_id || null;
       }
       useWb.getState().nPrefillTaken(prefill.seq);
@@ -425,12 +426,12 @@ export function UrlNewScanLive() {
   // 로그인 방식이 없으면(#914) 이번 초안은 시험 계정으로 로그인하지 못한다 — 익명으로 점검할지 사용자가 직접 고른다
   // 시작 전(초안 · 범위 확인 뒤)까지만 막는다 — 이미 시작한 점검은 서버가 익명으로 돌고 있다(workbench-live-data)
   const notStarted = !job || job.state === "ready" || job.state === "awaiting_approval";
-  // 로그인 여부(사용자 12/07): 초안 전에는 고른 값, 안 골랐으면 대상 시험 계정 유무를 따른다 — 읽었고 없으면 로그인 없이,
-  // 있거나 아직 모르면(주소 전 · 읽는 중 · 조회 실패) 로그인해서(서버가 시작할 때 있는 계정을 결속하는 원래 동작). 초안 뒤에는
-  // 서버 입력 그대로다. '로그인 없이'면 입력 without_test_accounts 로 보내 서버가 시험 계정을 결속하지 않는다
+  // 로그인 여부(사용자 12/07): 초안 전에는 고른 값, 안 골랐으면 늘 '로그인 없이'(사용자 12/15 — 처음 화면을 계정 세 줄 없이
+  // 깔끔하게. 전엔 대상에 시험 계정이 있으면 '로그인해서'였다). 초안 뒤에는 서버 입력 그대로다. '로그인 없이'면 입력
+  // without_test_accounts 로 보내 서버가 시험 계정을 결속하지 않는다
   const presenceRead = accountPresence.key === consentKey;
   const presenceFailed = presenceRead && accountPresence.failed;
-  const pickedAuth = authPick ?? (presenceRead && !presenceFailed && !hasTestAccounts ? "pub" : "in");
+  const pickedAuth = authPick ?? "pub";
   const withoutAccounts = shown ? shown.without_test_accounts === true : pickedAuth === "pub";
   const authShown = withoutAccounts ? "pub" : "in";
   const loginMissing = notStarted && !withoutAccounts && hasTestAccounts && accountPresence.loginMissing;
@@ -1033,17 +1034,7 @@ export function UrlNewScanLive() {
                   </div>
                   <div className={s["fsec-b"]}>
                     <div className={s.seg} role="radiogroup" aria-label="로그인 여부">
-                      <label>
-                        <input
-                          type="radio"
-                          name="nAuth"
-                          value="in"
-                          checked={authShown === "in"}
-                          disabled={g.inputLocked}
-                          onChange={() => setAuthPick("in")}
-                        />
-                        <span>로그인해서 점검</span>
-                      </label>
+                      {/* '로그인 없이 점검'이 먼저(왼쪽), 기본도 이것(사용자 12/15) */}
                       <label>
                         <input
                           type="radio"
@@ -1054,6 +1045,17 @@ export function UrlNewScanLive() {
                           onChange={() => setAuthPick("pub")}
                         />
                         <span>로그인 없이 점검</span>
+                      </label>
+                      <label>
+                        <input
+                          type="radio"
+                          name="nAuth"
+                          value="in"
+                          checked={authShown === "in"}
+                          disabled={g.inputLocked}
+                          onChange={() => setAuthPick("in")}
+                        />
+                        <span>로그인해서 점검</span>
                       </label>
                     </div>
                     {loginLine ? (
