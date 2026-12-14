@@ -4351,7 +4351,7 @@ describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'
   });
 });
 
-it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑에 소유 확인 등록 칸, 승인되면 '인증됨' (사용자 11/24)", async () => {
+it("주소 밑 인증 줄: [URL 인증] 없이 답이 오면 주소 바로 밑에 '아직 인증되지 않은 대상입니다'와 [대상 등록], 승인되면 '사이트 주소' 이름 옆 '인증됨' (사용자 12/15)", async () => {
   const approvedTarget = {
     id: `target-${"b".repeat(32)}`,
     origin: "https://target.example",
@@ -4371,25 +4371,29 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
   });
   mount("new");
   const urlInput = await screen.findByLabelText(/^사이트 주소$/);
-  // 주소 전에는 눌러도 갈 곳이 없어 꺼 둔다
-  expect(screen.getByRole("button", { name: "URL 인증" })).toBeDisabled();
+  // 누를 [URL 인증]은 없다. 주소 전에는 인증 줄도 없다
+  expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
+  expect(document.getElementById("targetApproval")).toBeNull();
   fireEvent.change(urlInput, { target: { value: "https://target.example/app" } });
   fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-  const auth = screen.getByRole("button", { name: "URL 인증" });
-  await waitFor(() => expect(auth).toBeEnabled());
-  // 주소와 같은 줄
-  expect(urlInput.parentElement).toContainElement(auth);
-  expect(screen.queryByRole("button", { name: "대상 등록하기" })).toBeNull();
-  expect(auth).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(auth);
+  const line = await screen.findByText("아직 인증되지 않은 대상입니다");
   const basis = await screen.findByRole("checkbox", { name: /점검 권한이 있고/ });
-  expect(auth).toHaveAttribute("aria-expanded", "true");
+  // 줄이 저절로 나와도 커서는 주소 칸에서 체크 줄로 옮기지 않는다
+  expect(basis).not.toHaveFocus();
+  expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "대상 등록하기" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
+  // 미인증이면 칸 이름 옆 딱지는 없다(줄이 말한다)
+  expect(screen.queryByText("인증됨")).toBeNull();
+  expect(screen.queryByText("TXT 확인 대기")).toBeNull();
   // 점검 이름은 사이트 주소보다 위(사용자 11/25)
   const name = screen.getByLabelText(/점검 이름/);
   expect(name.compareDocumentPosition(urlInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  // 등록 칸(제목 / [대상 등록])은 주소 바로 밑, 동의 체크 줄은 오른쪽 패널 약관 동의 맨 위(사용자 12/15)
+  // 인증 줄(제목 / [대상 등록])은 상자 없이 주소 바로 밑, 동의 체크 줄은 오른쪽 패널 약관 동의 맨 위(사용자 12/15)
   const box = document.getElementById("targetApproval") as HTMLElement;
   expect(urlInput.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(box).toContainElement(line);
+  expect(box.querySelector(`.${s.verify}`)).toBeNull();
   expect(box).not.toContainElement(basis);
   const terms = within(screen.getByRole("complementary", { name: "점검 요약" })).getByRole("group", {
     name: "약관 동의",
@@ -4397,19 +4401,13 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
   expect(terms).toContainElement(basis);
   expect(basis.compareDocumentPosition(exclusionsBox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const register = within(box).getByRole("button", { name: "대상 등록" });
+  expect(register.parentElement).toBe(line.parentElement);
   expect(register).toBeDisabled();
   expect(register).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
   // 체크하면 마우스 글은 사라진다(이 설치 시험 틀엔 회차당 요청 상한이 없어 등록 자체는 꺼진 채)
   fireEvent.click(basis);
   expect(basis).toBeChecked();
   expect(register).not.toHaveAttribute("title");
-  // 다시 누르면 닫히고, 또 누르면 열린다(접기 버튼 없음)
-  expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
-  fireEvent.click(auth);
-  await waitFor(() => expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull());
-  expect(auth).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(auth);
-  expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeInTheDocument();
   cleanup();
   resolveReply = { target: approvedTarget };
   mount("new");
@@ -4417,10 +4415,16 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
     target: { value: "https://target.example/app" },
   });
   fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-  expect(await screen.findByText("인증됨")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
+  // '인증됨'은 주소 칸 오른쪽이 아니라 칸 이름 '사이트 주소' 옆(사용자 12/15). 칸 이름(label) 밖이라 이름은 그대로
+  const tag = await screen.findByText("인증됨");
+  const label = screen.getByText("사이트 주소", { selector: "label" });
+  expect(tag.parentElement).toBe(label.parentElement);
+  expect(label).not.toContainElement(tag);
+  expect(screen.getByLabelText(/^사이트 주소$/).parentElement).not.toContainElement(tag);
+  expect(screen.queryByText("아직 인증되지 않은 대상입니다")).toBeNull();
   expect(screen.getByRole("button", { name: "승인 철회" })).toBeInTheDocument();
-  // 서버가 답하지 않아도(형 서버 꺼짐 · 503) 눌러서 등록 칸을 열 수 있다 · 등록은 확인될 때까지 꺼짐
+  // 서버가 답하지 않으면(형 서버 꺼짐 / 503) 주소 밑 줄이 '인증 상태를 확인하지 못했습니다'와 [대상 승인 다시 조회]를
+  // 같이 두고, 등록은 확인될 때까지 꺼짐
   cleanup();
   resolveReply = new ApiError(503, "mirror_offline_not_saved");
   vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
@@ -4432,16 +4436,12 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
     target: { value: "https://target.example/app" },
   });
   fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
-  // 주소 밑엔 실패 글만 두고 [대상 승인 다시 조회]는 [URL 인증] 상자 안에만 있다(사용자 12/14)
-  expect(await screen.findByText("대상 승인을 확인하지 못했습니다.")).toBeInTheDocument();
+  const failed = await screen.findByText("인증 상태를 확인하지 못했습니다");
+  expect(screen.queryByText("대상 승인을 확인하지 못했습니다.")).toBeNull();
   expect(screen.queryByText(/대상 목록을 다시 조회/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "대상 승인 다시 조회" })).toBeNull();
-  const again = screen.getByRole("button", { name: "URL 인증" });
-  await waitFor(() => expect(again).toBeEnabled());
-  fireEvent.click(again);
-  expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "대상 승인 다시 조회" }).parentElement).toBe(failed.parentElement);
+  expect(screen.getByRole("checkbox", { name: /점검 권한이 있고/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeInTheDocument();
 });
 
 describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () => {

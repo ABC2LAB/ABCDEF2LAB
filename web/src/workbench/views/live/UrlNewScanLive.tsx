@@ -188,40 +188,15 @@ function profileChoiceLabel(p: URLDiagnosisProfile): string {
 }
 
 /** live 새 점검 (URL 진단). */
-/** [URL 인증]이 꺼진 까닭(마우스를 올리면) */
-const URL_AUTH_WAIT: Partial<Record<TargetStatus, string>> = {
-  invalid: "점검할 사이트 주소를 먼저 넣으세요",
-  loading: "이 주소의 승인 상태를 확인하는 중입니다",
-};
-/** 주소 옆 인증 칸(사용자 11/24). 상태는 대상 승인 상자(TargetApprovalPanel onStatus)가 서버 답으로 알린다 */
-function UrlAuthSlot({
-  status,
-  busy,
-  expanded,
-  onOpen,
-}: {
-  status: TargetStatus;
-  busy: boolean;
-  expanded: boolean;
-  onOpen: () => void;
-}) {
-  if (status === "unsupported") return null;
+/**
+ * '사이트 주소' 이름 옆 인증 딱지(사용자 12/15, 전엔 주소 칸 오른쪽 [URL 인증]). 상태는 대상 승인 칸(TargetApprovalPanel
+ * onStatus)이 서버 답으로 알린다. 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 딱지 없이 주소 밑
+ * 인증 줄이 말한다
+ */
+function UrlAuthTag({ status }: { status: TargetStatus }) {
   if (status === "approved") return <span className={cx(s.pill, s.ok)}>인증됨</span>;
   if (status === "pending") return <span className={cx(s.pill, s.wait)}>TXT 확인 대기</span>;
-  // 확인 실패(uncertain)여도 누를 수 있다: 등록 칸을 열고 한 번 더 묻는다(등록 버튼은 확인될 때까지 꺼짐)
-  const ready = status === "none" || status === "revoked" || status === "uncertain";
-  return (
-    <button
-      className={s.btn}
-      type="button"
-      disabled={busy || !ready}
-      title={URL_AUTH_WAIT[status]}
-      aria-expanded={expanded}
-      onClick={onOpen}
-    >
-      URL 인증
-    </button>
-  );
+  return null;
 }
 
 export function UrlNewScanLive() {
@@ -257,10 +232,8 @@ export function UrlNewScanLive() {
   const [entryGen, setEntryGen] = useState(0);
   // E③: 대상 칸이 서버에서 확인한 대상(id · 상태), 그 대상 선언으로 본 확정 단계 계획, 리셋 확인 상태
   const [productTarget, setProductTarget] = useState<{ id: string; state: string } | null>(null);
-  // 주소 옆 인증 칸(사용자 11/24): 대상 승인 상자가 알려 준 상태와, [URL 인증]을 누를 때마다 올리는 펼침 신호
+  // '사이트 주소' 옆 인증 딱지: 대상 승인 칸이 알려 준 상태(사용자 12/15)
   const [urlAuth, setUrlAuth] = useState<TargetStatus>("invalid");
-  const [urlAuthOpen, setUrlAuthOpen] = useState(0);
-  const [urlAuthExpanded, setUrlAuthExpanded] = useState(false);
   const [confirmationPlan, setConfirmationPlan] = useState<ConfirmationPlan | null>(null);
   // 지금 대상 판에 유효한 선언이 있는지. 서버 리셋 게이트는 이때만 시작을 거절한다(e3RunStartRefusal)
   const [declarationActive, setDeclarationActive] = useState(false);
@@ -269,7 +242,7 @@ export function UrlNewScanLive() {
   const resetState = reset.state;
   // 리셋 진술에 동의한 기록 줄 참조. 기록이 바뀌면 참조가 달라 체크가 풀린다
   const [resetAgreedRef, setResetAgreedRef] = useState("");
-  // [URL 인증]의 대상 등록 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 맨 위, 사용자 12/15)
+  // 대상 등록 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 맨 위, 사용자 12/15)
   const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
@@ -524,11 +497,6 @@ export function UrlNewScanLive() {
       controller.abort();
     };
   }, [needsConsent, consentSeq]);
-  // 주소 옆 인증 칸: 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 [URL 인증](누르면 바로 밑 소유 확인
-  // 상자가 펼쳐진다). 서버에 대상 승인이 없으면(404 · 501) 칸을 두지 않는다. 승인 자체는 서버가 DNS TXT 로 확인한다
-  const urlAuthSlot = (
-    <UrlAuthSlot status={urlAuth} busy={busy} expanded={urlAuthExpanded} onOpen={() => setUrlAuthOpen((n) => n + 1)} />
-  );
   // 시험 계정 두 줄(A 소유 · B 교차) 아래 한 줄: 이번 회차가 실제로 로그인하는지(등록 여부와 다름, #874 리뷰)
   // 승인 전엔 로그인 줄을 두지 않는다(상자가 '대상 승인 전'으로 알린다)
   // 로그인 방식 없음(#914 인계): 시작 전에 알리고, '이번에는 익명으로 점검'을 직접 골라야 넘어간다. 고르지 않으면 이 화면에
@@ -939,9 +907,13 @@ export function UrlNewScanLive() {
                     </div>
                     <div className={s.field}>
                       {/* 칸 이름은 '사이트 주소'('점검할' 은 뺐다, 사용자 12/14) */}
-                      <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
-                        사이트 주소
-                      </label>
+                      {/* 인증됨 / TXT 확인 대기 딱지는 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어 이름은 '사이트 주소' 그대로 */}
+                      <div className={s.lblrow}>
+                        <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
+                          사이트 주소
+                        </label>
+                        <UrlAuthTag status={urlAuth} />
+                      </div>
                       <div className={s.urlrow}>
                         <input
                           className={cx(s.inp, s.mono, s["w-url"])}
@@ -964,7 +936,6 @@ export function UrlNewScanLive() {
                           }}
                           onBlur={() => setUrlTyping(false)}
                         />
-                        {urlAuthSlot}
                       </div>
                       <div className={s.hostline} id="luHost" aria-live="polite">
                         {hostLine}
@@ -976,9 +947,8 @@ export function UrlNewScanLive() {
                       url={lookupUrl}
                       disabled={busy}
                       onTarget={onProductTarget}
-                      openSignal={urlAuthOpen}
+                      inline
                       onStatus={setUrlAuth}
-                      onOpenChange={setUrlAuthExpanded}
                       consentHost={urlAuthConsentHost}
                       onChanged={() => {
                         setAccountRevision((value) => value + 1);
@@ -1333,7 +1303,7 @@ export function UrlNewScanLive() {
               </h3>
             </div>
             <fieldset className={s.confirmset} aria-labelledby="nConfirmL">
-              {/* [URL 인증] 동의 체크 줄 자리(등록 칸이 펼쳐졌을 때만 채워진다) */}
+              {/* 대상 등록 동의 체크 줄 자리(주소 밑 인증 줄이 미인증 대상을 알릴 때만 채워진다) */}
               <div ref={setUrlAuthConsentHost} className={s["consent-slot"]} />
               <label className={s.ckline}>
                 <input

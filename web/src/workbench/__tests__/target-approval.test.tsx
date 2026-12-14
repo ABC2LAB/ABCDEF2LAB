@@ -16,6 +16,7 @@ import {
   TARGET_WRITE_STATEMENT,
   TargetApprovalPanel,
 } from "../views/live/TargetApprovalPanel";
+import s from "../workbench.module.css";
 
 const pending = {
   id: `target-${"a".repeat(32)}`,
@@ -366,94 +367,88 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
     expect(box).not.toHaveTextContent(t);
 });
 
-// 새 점검 주소 옆 인증 칸(사용자 11/24): 상자는 머리 딱지 · 접힌 상자 없이 열리고, 상태는 onStatus 로 부모에 알린다
-describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
-  it("등록 전에는 상자 없이 'none' 을 알리고, 신호가 오르면 등록 칸을 펼친다", async () => {
+// 새 점검 주소 밑 인증 줄(사용자 12/15): [URL 인증] 버튼도 상자도 없이 서버 답을 받으면 바로 주소 밑에 두고, 상태는
+// onStatus 로 부모('사이트 주소' 옆 딱지)에 알린다
+describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
+  /** 소유 확인 상자(테두리 칸)가 없는지 */
+  const boxless = () => expect(document.getElementById("targetApproval")?.querySelector(`.${s.verify}`)).toBeNull();
+
+  it("답 전엔 아무것도 없고, '등록 안 됨'이면 누를 것 없이 상자 없는 한 줄에 '아직 인증되지 않은 대상입니다'와 [대상 등록]을 둔다", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({});
     const onStatus = vi.fn();
-    const { rerender } = render(
-      <TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />,
-    );
-    await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("none"));
-    // 서버 답 전에는 '등록 안 됨'이 아니라 '묻는 중'이었다
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
+    // 서버 답 전에는 '등록 안 됨'이 아니라 '묻는 중'이고 줄도 없다
     expect(onStatus.mock.calls[0][0]).toBe("loading");
-    expect(screen.queryByRole("button", { name: "대상 등록하기" })).toBeNull();
-    expect(screen.queryByText("소유 확인 필요")).toBeNull();
     expect(document.getElementById("targetApproval")).toBeNull();
-    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={1} onStatus={onStatus} />);
-    expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeInTheDocument();
-    expect(attest()).toHaveFocus();
-    expect(screen.queryByText("소유 확인 필요")).toBeNull();
-    // 접기 버튼 없이 [URL 인증]을 다시 누르면(신호가 또 오르면) 닫힌다(사용자 11/24)
+    await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("none"));
+    const line = screen.getByText("아직 인증되지 않은 대상입니다");
+    const register = screen.getByRole("button", { name: "대상 등록" });
+    expect(register.parentElement).toBe(line.parentElement);
+    boxless();
+    expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "대상 등록하기" })).toBeNull();
     expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
-    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={2} onStatus={onStatus} />);
-    expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
-    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={3} onStatus={onStatus} />);
-    expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeInTheDocument();
+    expect(screen.queryByText("소유 확인 필요")).toBeNull();
+    // 줄이 저절로 나와도 주소를 치던 커서를 체크 줄로 뺏지 않는다
+    expect(attest()).not.toHaveFocus();
+    expect(register).toBeDisabled();
+    fireEvent.click(attest());
+    expect(register).toBeEnabled();
   });
 
-  it("등록 뒤 TXT 대기 · 승인 상태를 알리고, 상자 안 딱지는 두지 않는다", async () => {
+  it("등록 뒤 TXT 대기 / 승인 상태를 알리고, TXT 레코드도 상자 없이 같은 자리에 둔다", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: pending });
     const onStatus = vi.fn();
-    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("pending"));
     expect(screen.getByRole("button", { name: "TXT 레코드 확인" })).toBeInTheDocument();
+    expect(screen.getByText(pending.challenge_value)).toBeInTheDocument();
+    expect(screen.getByText("아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요.")).toBeInTheDocument();
+    boxless();
     expect(screen.queryByText("소유 확인 필요")).toBeNull();
+    expect(screen.queryByRole("button", { name: "대상 등록" })).toBeNull();
     cleanup();
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
-    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("approved"));
     expect(screen.getByRole("button", { name: "승인 철회" })).toBeInTheDocument();
     expect(screen.queryByText("승인된 대상")).toBeNull();
+    expect(screen.queryByText("아직 인증되지 않은 대상입니다")).toBeNull();
   });
 
-  it("확인 실패 · API 없음 · 쓸 수 없는 주소를 '등록 안 됨'과 나눠 알린다", async () => {
+  it("API 없음 / 쓸 수 없는 주소는 줄 없이 '등록 안 됨'과 나눠 알린다", async () => {
     const onStatus = vi.fn();
-    vi.mocked(apiFetch).mockRejectedValueOnce(new Error("network"));
-    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
-    await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("uncertain"));
-    // 접혀 있으면 실패 글 한 줄만(상자 머리가 없으니). 다시 조회 버튼은 [URL 인증] 상자 안에만 둔다(사용자 12/14)
-    expect(screen.getByText("대상 승인을 확인하지 못했습니다.")).toBeInTheDocument();
-    expect(screen.queryByText(/대상 목록을 다시 조회/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "대상 승인 다시 조회" })).toBeNull();
-    cleanup();
-    vi.mocked(apiFetch).mockReset();
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(404, "unsupported"));
-    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("unsupported"));
+    expect(document.getElementById("targetApproval")).toBeNull();
     cleanup();
-    render(
-      <TargetApprovalPanel requestLimit={4} url="ftp://x.test/" disabled={false} openSignal={0} onStatus={onStatus} />,
-    );
+    render(<TargetApprovalPanel requestLimit={4} url="ftp://x.test/" disabled={false} inline onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("invalid"));
+    expect(document.getElementById("targetApproval")).toBeNull();
   });
 
-  it("확인 실패여도 [URL 인증]으로 등록 칸을 열고 한 번 더 묻는다 · 확인될 때까지 등록은 꺼 두고 '승인 안 됨'으로 단정하지 않는다", async () => {
+  it("확인 실패면 같은 줄에 '인증 상태를 확인하지 못했습니다'와 [대상 승인 다시 조회]를 두고, 확인될 때까지 등록은 꺼 두며 '인증 안 됨'으로 단정하지 않는다", async () => {
     vi.mocked(apiFetch).mockRejectedValue(new ApiError(503, "mirror_offline_not_saved"));
     const onStatus = vi.fn();
-    const { rerender } = render(
-      <TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />,
-    );
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("uncertain"));
-    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={1} onStatus={onStatus} />);
-    expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeDisabled();
-    await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
-    // [URL 인증]에서 여는 상자라 '인증 상태'(사용자 12/14)
-    expect(screen.getByText("인증 상태를 확인하지 못했습니다")).toBeInTheDocument();
-    expect(screen.queryByText(/승인 상태를 확인하지 못했습니다/)).toBeNull();
+    const line = screen.getByText("인증 상태를 확인하지 못했습니다");
     expect(screen.queryByText(/아직 인증되지 않은 대상입니다/)).toBeNull();
-    // 제목 밑 설명 줄은 없다(사용자 12/14)
-    expect(screen.queryByText(/다시 조회해 확인되면/)).toBeNull();
-    // 펼친 상자에선 머리와 같은 뜻의 실패 글을 밑에 또 적지 않고, 다시 조회는 등록 버튼 옆에 둔다(사용자 12/14)
+    expect(screen.queryByText(/승인 상태를 확인하지 못했습니다/)).toBeNull();
+    // 줄과 같은 뜻의 실패 글('대상 승인을 확인하지 못했습니다.')은 밑에 또 적지 않는다
     expect(screen.queryByText(/대상 승인을 확인하지 못했습니다/)).toBeNull();
-    expect(screen.getByRole("button", { name: "대상 승인 다시 조회" }).parentElement).toBe(
-      screen.getByRole("button", { name: "대상 등록" }).parentElement,
-    );
+    expect(screen.queryByText(/대상 목록을 다시 조회/)).toBeNull();
+    boxless();
+    const retry = screen.getByRole("button", { name: "대상 승인 다시 조회" });
+    expect(retry.parentElement).toBe(line.parentElement);
+    expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
+    expect(attest()).toBeDisabled();
     // 다시 물어 답을 받으면 등록할 수 있다
     vi.mocked(apiFetch).mockResolvedValueOnce({});
-    fireEvent.click(screen.getByRole("button", { name: "대상 승인 다시 조회" }));
+    fireEvent.click(retry);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("none"));
     expect(attest()).toBeEnabled();
+    expect(screen.getByText("아직 인증되지 않은 대상입니다")).toBeInTheDocument();
   });
 });

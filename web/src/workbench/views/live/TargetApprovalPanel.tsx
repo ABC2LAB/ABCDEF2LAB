@@ -27,7 +27,7 @@ type Target = {
 };
 type Reply = { targets?: Target[]; target?: Target; reason?: string };
 /**
- * 주소 옆 인증 칸(새 점검 'URL 인증')이 쓰는 이 주소의 대상 승인 상태.
+ * 새 점검 '사이트 주소' 이름 옆 인증 딱지가 쓰는 이 주소의 대상 승인 상태.
  * invalid: 쓸 수 있는 http(s) 주소가 아님 · loading: 서버에 묻는 중 · uncertain: 확인 실패(다시 조회 필요) ·
  * unsupported: 서버에 대상 승인 API 가 없음 · none: 등록 안 됨 · 그 밖은 서버 대상 상태 그대로
  */
@@ -60,7 +60,7 @@ const reasons: Record<string, string> = {
   readonly_scope_required: "GET/HEAD 경로와 비변경 승인 근거를 구체적으로 등록하세요.",
   invalid_path_scope: "허용 경로 형식을 확인하세요. query/fragment/인코딩은 허용하지 않습니다.",
 };
-// http 대상(C22) 노란 고지 상자는 [URL 인증] 칸과 승인된 줄 밑에서 뺐다(사용자 12/14). 평문이라는 사실은 범위 확인 뒤
+// http 대상(C22) 노란 고지 상자는 주소 밑 인증 줄과 승인된 줄 밑에서 뺐다(사용자 12/14). 평문이라는 사실은 범위 확인 뒤
 // 오른쪽 안전 장치 '암호화하지 않는 주소 (http)' 줄에 남는다
 
 function originOf(raw: string): string {
@@ -98,7 +98,7 @@ function targetReply(value: Reply, origin: string): Target {
   return t;
 }
 
-/** 주소 옆 인증 칸에 알릴 상태. 서버 답을 받기 전에는 '등록 안 됨'으로 말하지 않는다 */
+/** '사이트 주소' 옆 인증 딱지에 알릴 상태. 서버 답을 받기 전에는 '등록 안 됨'으로 말하지 않는다 */
 function targetStatus(
   origin: string,
   unsupported: boolean,
@@ -121,9 +121,8 @@ export function TargetApprovalPanel({
   requestLimit,
   allowStateChanges = false,
   onTarget,
-  openSignal,
+  inline = false,
   onStatus,
-  onOpenChange,
   consentHost,
 }: {
   url: string;
@@ -135,20 +134,18 @@ export function TargetApprovalPanel({
   requestLimit?: number;
   allowStateChanges?: boolean;
   /**
-   * 주소 옆 인증 칸에서 여는 모드(새 점검). 값이 있으면 상자 머리 딱지와 접힌 상자([대상 등록하기])를 두지 않고,
-   * 값이 바뀔 때마다 등록 칸을 펼친다. 상태 딱지는 부모가 주소 옆에 onStatus 로 그린다.
+   * 주소 밑 인증 줄 모드(새 점검). 상자 머리 딱지와 접힌 상자([대상 등록하기]) 없이, 서버 답을 받으면 상자 없이 바로
+   * '아직 인증되지 않은 대상입니다' + [대상 등록]을 둔다(누를 버튼 없이, 사용자 12/15). 상태 딱지는 부모가
+   * '사이트 주소' 이름 옆에 onStatus 로 그린다.
    */
-  openSignal?: number;
+  inline?: boolean;
   onStatus?: (status: TargetStatus) => void;
-  /** 등록 칸이 펼쳐졌는지(주소 옆 [URL 인증]의 aria-expanded) */
-  onOpenChange?: (open: boolean) => void;
   /**
    * 대상 등록 동의 체크 줄을 그릴 곳(새 점검 오른쪽 '약관 동의', 사용자 12/15). 없으면(undefined) 상자 안에 그리고,
    * null 이면 자리가 아직 없어 그리지 않는다.
    */
   consentHost?: HTMLElement | null;
 }) {
-  const inline = openSignal !== undefined;
   const generation = useRef(0);
   const mutationLock = useRef(false);
   const [details, setDetails] = useState<Target | null>(null);
@@ -218,23 +215,9 @@ export function TargetApprovalPanel({
   useEffect(() => {
     if (open) firstField.current?.focus();
   }, [open]);
-  // 주소 옆 [URL 인증]: 누를 때마다 등록 칸을 열고 닫는다(접기 버튼 대신, 사용자 11/24). 열 때 승인 상태를 확인하지 못한 채면
-  // 한 번 더 묻는다 — 그동안 등록 칸은 열리되 등록 버튼은 꺼져 있다(off). 모르는 채 등록하면 같은 주소 대상이 겹친다
-  const handledSignal = useRef(0);
-  useEffect(() => {
-    if (!openSignal || openSignal === handledSignal.current) return;
-    handledSignal.current = openSignal;
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    setOpen(true);
-    firstField.current?.focus();
-    if (uncertain) void list();
-  }, [openSignal, open, uncertain, list]);
-  useEffect(() => {
-    onOpenChange?.(open);
-  }, [onOpenChange, open]);
+  // 주소 밑 인증 줄 모드엔 여는 버튼([URL 인증])이 없다(사용자 12/15). 승인 상태를 확인하지 못했으면 줄의
+  // [대상 승인 다시 조회]로 다시 묻고, 그동안 [대상 등록]은 꺼져 있다(off). 모르는 채 등록하면 같은 주소 대상이 겹친다.
+  // 등록 칸을 열어도 첫 체크 줄로 커서를 옮기지 않는다(open 을 쓰지 않음) — 주소를 치던 커서를 뺏지 않게
   const status = targetStatus(origin, unsupported, uncertain, resolved, selected?.state);
   useEffect(() => {
     onStatus?.(status);
@@ -303,9 +286,9 @@ export function TargetApprovalPanel({
   if (!origin) return null;
   const off = disabled || busy || uncertain;
   const pending = selected?.state === "pending" ? selected : null;
-  // 결과 글 · 다시 조회 (승인된 줄 · 접힌 칸은 맨 아래 tail, 소유 확인 상자는 다시 조회를 버튼 줄에 같이 둔다)
-  const boxShown = selected?.state !== "approved" && !(inline && !pending && !open);
-  // 조회 실패 글은 상자 머리('승인 상태를 확인하지 못했습니다')와 겹치면 다시 적지 않는다
+  // 결과 글과 다시 조회 (승인된 줄은 맨 아래 tail, 소유 확인 상자와 주소 밑 인증 줄은 다시 조회를 버튼 줄에 같이 둔다)
+  const boxShown = selected?.state !== "approved";
+  // 조회 실패 글은 상자 머리나 인증 줄('인증 상태를 확인하지 못했습니다')과 겹치면 다시 적지 않는다
   const repeated = boxShown && uncertain && !pending && message === LOOKUP_FAILED;
   const messageLine =
     message && !repeated ? (
@@ -396,23 +379,100 @@ export function TargetApprovalPanel({
     </div>
   );
 
-  // 주소 옆 인증 칸 모드에서 등록 전 / 접힘: 상자 없이 결과 글만(있을 때). [대상 승인 다시 조회]는 여기 두지 않는다 —
-  // [URL 인증]으로 여는 상자의 버튼 줄에 같은 버튼이 있다(사용자 12/14)
-  if (inline && !pending && !open)
-    return messageLine ? (
+  // 소유 확인 대기의 TXT 레코드(이름 / 유형 / 값)와 회차당 요청 상한. 소유 확인 상자와 주소 밑 인증 줄이 같이 쓴다
+  const challenge = pending ? (
+    <>
+      <p className={s["v-kv"]} id="targetPendingRequestLimit">
+        <span>회차당 요청 상한</span> <b>{pending.requests}</b>
+      </p>
+      <div className={s.rec}>
+        <span className={s.k}>이름</span>
+        <code id="targetChallengeName">{pending.challenge_name}</code>
+        <CopyButton text={pending.challenge_name ?? ""} label="이름 복사" />
+        <span className={s.k}>유형</span>
+        <code>TXT</code>
+        <span />
+        <span className={s.k}>값</span>
+        <code id="targetChallengeValue">{pending.challenge_value}</code>
+        <CopyButton text={pending.challenge_value ?? ""} label="값 복사" />
+      </div>
+    </>
+  ) : null;
+  const approveButton = (
+    <button className={cx(s.btn, s.pri, s.sm)} type="button" disabled={off} onClick={() => void change("approve")}>
+      TXT 레코드 확인
+    </button>
+  );
+  const registerButton = (
+    <button
+      className={cx(s.btn, s.pri, s.sm)}
+      type="button"
+      disabled={off || !attested || !requestLimit}
+      // 체크 줄이 오른쪽 약관 동의에 있으면 막힌 까닭을 마우스 글로(사용자 12/15)
+      title={consentHost !== undefined && !attested ? "오른쪽 약관 동의에 체크하세요" : undefined}
+      onClick={() => void change("register")}
+    >
+      대상 등록
+    </button>
+  );
+  // 회차당 요청 상한 줄은 뺐다(사용자 11/18) — 상한을 못 받아 등록할 수 없을 때만 이유를 보인다
+  const limitMissing = requestLimit ? null : (
+    <p className={s.help} id="targetRequestLimit">
+      설치의 회차당 요청 상한을 받지 못해 대상을 등록할 수 없습니다
+    </p>
+  );
+  // 동의 체크 줄: 새 점검은 오른쪽 패널 약관 동의로 옮겨 그린다(사용자 12/15), 그 밖엔 등록 칸 안에
+  const consent = (
+    <>
+      {consentHost === undefined ? checks : null}
+      {consentHost ? createPortal(checks, consentHost) : null}
+    </>
+  );
+
+  // 주소 밑 인증 줄(새 점검, 사용자 12/15): [URL 인증] 버튼도 상자도 없이 주소 바로 밑에 한 줄로 '아직 인증되지 않은
+  // 대상입니다' + [대상 등록]. 서버 답을 받기 전엔 아무것도 두지 않는다('등록 안 됨'으로 단정하지 않게, 규칙 5).
+  // 등록 뒤엔 같은 자리에 TXT 레코드와 [TXT 레코드 확인]
+  if (inline) {
+    if (!pending && !resolved && !uncertain) return null;
+    return (
       <div className={cx(s.tgt, s.field)} id="targetApproval">
+        <div className={s["v-line"]}>
+          <Icon name="alert" />
+          {/* 서버 답을 못 받았으면 '인증 안 됨'으로 단정하지 않는다(규칙 5) */}
+          <b>{uncertain && !pending ? "인증 상태를 확인하지 못했습니다" : "아직 인증되지 않은 대상입니다"}</b>
+          {pending ? null : (
+            <>
+              {registerButton}
+              {retry}
+            </>
+          )}
+        </div>
+        {pending ? (
+          <>
+            <p className={s.help}>아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요.</p>
+            {challenge}
+            <div className={s.acts}>
+              {approveButton}
+              {retry}
+            </div>
+          </>
+        ) : (
+          <>
+            {consent}
+            {limitMissing}
+          </>
+        )}
         {messageLine}
       </div>
-    ) : null;
+    );
+  }
 
   // 미등록 · 소유 확인 대기: 시안 v91 의 '소유 확인 필요' 딱지 + 노란 TXT 상자
   return (
     <div className={s.tgt} id="targetApproval">
-      {inline ? null : (
-        <div className={s.hostline}>
-          <span className={cx(s.pill, s.wait)}>소유 확인 필요</span>
-        </div>
-      )}
+      <div className={s.hostline}>
+        <span className={cx(s.pill, s.wait)}>소유 확인 필요</span>
+      </div>
       <div className={s.verify}>
         {/* 머리: 굵은 제목 한 줄 + 흐린 설명 한 줄(사용자 12/14 '보기 쉽게'). 주소는 바로 위 주소 칸에 있어 다시 적지 않는다 */}
         <div className={s.vt}>
@@ -422,7 +482,7 @@ export function TargetApprovalPanel({
             {uncertain && !pending ? (
               <>
                 {/* 설명 줄('다시 조회해 확인되면 …')은 뺐다(사용자 12/14) — 바로 밑 [대상 승인 다시 조회] 버튼이 말한다.
-                    [URL 인증]에서 여는 상자라 '승인 상태' · '승인 경로' 대신 '인증 상태' · '인증 경로'(사용자 12/14) */}
+                    '승인 상태', '승인 경로' 대신 '인증 상태', '인증 경로'(사용자 12/14) */}
                 <b>인증 상태를 확인하지 못했습니다</b>
               </>
             ) : (
@@ -437,63 +497,24 @@ export function TargetApprovalPanel({
         </div>
         {pending ? (
           <>
-            <p className={s["v-kv"]} id="targetPendingRequestLimit">
-              <span>회차당 요청 상한</span> <b>{pending.requests}</b>
-            </p>
-            <div className={s.rec}>
-              <span className={s.k}>이름</span>
-              <code id="targetChallengeName">{pending.challenge_name}</code>
-              <CopyButton text={pending.challenge_name ?? ""} label="이름 복사" />
-              <span className={s.k}>유형</span>
-              <code>TXT</code>
-              <span />
-              <span className={s.k}>값</span>
-              <code id="targetChallengeValue">{pending.challenge_value}</code>
-              <CopyButton text={pending.challenge_value ?? ""} label="값 복사" />
-            </div>
+            {challenge}
             <div className={cx(s.acts, s["v-foot"])}>
               {retry}
-              <button
-                className={cx(s.btn, s.pri, s.sm)}
-                type="button"
-                disabled={off}
-                onClick={() => void change("approve")}
-              >
-                TXT 레코드 확인
-              </button>
+              {approveButton}
             </div>
           </>
         ) : null}
         {!pending && open ? (
           <div className={s["fsec-b"]} id="targetRegister">
             {/* '인증 경로 … 아래 전체' 줄은 뺐다(사용자 12/14) — 인증 경로는 바로 위 주소 칸의 경로 그대로다 */}
-            {/* 동의 체크 줄: 새 점검은 오른쪽 패널 약관 동의로 옮겨 그린다(사용자 12/15), 그 밖엔 여기 */}
-            {consentHost === undefined ? checks : null}
-            {consentHost ? createPortal(checks, consentHost) : null}
-            {/* 회차당 요청 상한 줄은 뺐다(사용자 11/18) — 상한을 못 받아 등록할 수 없을 때만 이유를 보인다 */}
-            {requestLimit ? null : (
-              <p className={s.help} id="targetRequestLimit">
-                설치의 회차당 요청 상한을 받지 못해 대상을 등록할 수 없습니다
-              </p>
-            )}
+            {consent}
+            {limitMissing}
             <div className={cx(s.acts, s["v-foot"])}>
               {retry}
-              <button
-                className={cx(s.btn, s.pri, s.sm)}
-                type="button"
-                disabled={off || !attested || !requestLimit}
-                // 체크 줄이 오른쪽 약관 동의에 있으면 막힌 까닭을 마우스 글로(사용자 12/15)
-                title={consentHost !== undefined && !attested ? "오른쪽 약관 동의에 체크하세요" : undefined}
-                onClick={() => void change("register")}
-              >
-                대상 등록
+              {registerButton}
+              <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => setOpen(false)}>
+                접기
               </button>
-              {/* 주소 옆 인증 칸 모드는 [URL 인증]을 다시 눌러 닫는다 */}
-              {inline ? null : (
-                <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => setOpen(false)}>
-                  접기
-                </button>
-              )}
             </div>
           </div>
         ) : null}

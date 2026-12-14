@@ -478,10 +478,11 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             goto(page, "#new")
             page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
-            # 11/24 화면 개편(#920·#922): '대상 등록하기' 대신 'URL 인증'을 펼치고, 경로·근거·유효 시간 칸 없이
-            # 동의 두 칸(#targetAttest·#targetReversible)만 있다. 승인 경로는 입력한 주소의 경로다.
-            page.get_by_role("button", name="URL 인증").click()
-            page.wait_for_timeout(1500)
+            # 11/24 화면 개편(#920, #922): 경로, 근거, 유효 시간 칸 없이 동의 두 칸(#targetAttest, #targetReversible)만 있다.
+            # 승인 경로는 입력한 주소의 경로다. 12/15 부터 'URL 인증' 버튼 없이 주소 밑에 바로 나온다(옛 화면이면 누른다).
+            if page.get_by_role("button", name="URL 인증").count():
+                page.get_by_role("button", name="URL 인증").click()
+                page.wait_for_timeout(1500)
             page.locator("#targetAttest").check()
             consent = page.locator("label:has(#targetReversible)").inner_text()
             for text in plan["consent_must_have"]:
