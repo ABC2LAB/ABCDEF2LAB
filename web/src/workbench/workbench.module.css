@@ -3826,8 +3826,8 @@ select.inp {
 }
 .fu-close {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 16px 18px;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--bg);
