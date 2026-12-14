@@ -8,6 +8,7 @@ import {
   pathDetailText,
   readE2RequestDetail,
   readE2Requests,
+  requestKindText,
   validAttemptId,
   validCallRef,
 } from "../live/e2Requests";
@@ -220,4 +221,11 @@ it("경로 상태 칸이 없는 이전 서버 응답도 받고, 모양은 지어
   expect(d.path_detail_state).toBeNull();
   expect(d.path_pattern).toBe("/api/users/{id}");
   expect(pathDetailText(null, "/api/users/{id}")).toBeNull();
+});
+
+it("요청 종류 이름은 쉬운 말이고(사용자 12/15), 모르는 종류는 코드 그대로", () => {
+  expect(
+    ["request", "auth_prep", "refresh_session", "confirmation", "unclassified", "login_contrast"].map(requestKindText),
+  ).toEqual(["진단 요청", "로그인", "재로그인", "재현 검증", "기타 요청", "대조 요청"]);
+  expect(requestKindText("new_kind")).toBe("new_kind");
 });
