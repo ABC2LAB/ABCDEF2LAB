@@ -80,8 +80,10 @@ it("실제 task·16사유·10누계·시도와 (이전 기록의) 가린 경로�
   expect(screen.queryByText(/예시 데이터/)).toBeNull();
   // 위 안내 상자 / 설명 문장 / 마지막 사건 번호는 뺐다(사용자 12/15 가독성)
   expect(container.textContent).not.toMatch(/명령 원문|화면용 저널 누계|마지막 사건 번호|E③ 확정 단계/);
-  // 오른쪽 요청 상세 패널은 뺐다(사용자 12/15)
-  expect(screen.queryByRole("complementary")).toBeNull();
+  // 오른쪽 패널은 맨 위 줄의 실제 기록(사용자 12/15 '실제로 받는 데이터만')
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
+  expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("GET /orders/{id}");
+  expect(panel.textContent).not.toMatch(/고르세요|누르면|여기에 나옵니다/);
   expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/42/e2-flow");
 });
 it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로를 가른다 — 원문이 없으면 까닭만", async () => {
@@ -130,8 +132,13 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
     "/users/456",
     "/users/123",
   ]);
-  // 줄은 눌러 여는 상세가 없다(버튼 아님)
-  expect(within(list).queryAllByRole("button", { name: /\/users/ })).toHaveLength(0);
+  // 줄을 누르면 오른쪽 패널이 그 줄로. 막은 줄도 패널에 '정책 밖(…)' 글을 쓰지 않는다
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
+  fireEvent.click(row("/api/orders/789/items"));
+  expect(row("/api/orders/789/items")).toHaveAttribute("aria-current", "true");
+  expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("GET /api/orders/789/items");
+  expect(panel).toHaveTextContent("판정막음사유정책에 걸림");
+  expect(panel.textContent).not.toMatch(/정책 밖/);
   // 경로 틀 안내는 '요청 기록' 제목 옆 (?) 안으로
   expect(container.textContent).toMatch(/이전 회차 기록은 경로의 값을 가린 틀\(\/users\/\{id\}\)로 보일 수 있습니다/);
 });
@@ -290,6 +297,75 @@ it("끝난 점검은 저장 승인 이력으로 가른다(실시간 승인 목�
   render(at());
   await waitFor(() => expect(attemptRow()?.querySelector("[class*='tag']")?.textContent).toBe("자동 차단"));
 });
+it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승인 / 규칙 / 횟수 / 응답 / 시간, 요청마다 시간 / 응답 / 시도 ID(사용자 12/15)", async () => {
+  const f = e2Flow({ last_index: 9 });
+  f.calls[0].attempts = [
+    e2Attempt({
+      attempt_id: "1".repeat(32),
+      index: 1,
+      method: "POST",
+      path_pattern: "/w",
+      status_code: 201,
+      rule_ref: "write-held",
+      at: "2026-11-13T01:00:00Z",
+    }),
+    e2Attempt({
+      attempt_id: "2".repeat(32),
+      index: 2,
+      method: "POST",
+      path_pattern: "/w",
+      status_code: 400,
+      rule_ref: "write-held",
+      at: "2026-11-13T01:05:00Z",
+      response_truncated: true,
+    }),
+    e2Attempt({ attempt_id: "3".repeat(32), index: 3, path_pattern: "/r", rule_ref: "", at: "2026-11-13T00:59:00Z" }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  vi.mocked(fetchRequestApprovals).mockResolvedValue(
+    liveApprovals([
+      ["1".repeat(32), "allowed"],
+      ["2".repeat(32), "allowed"],
+    ]),
+  );
+  render(at());
+  const panel = screen.getByRole("complementary", { name: "요청 상세" });
+  await waitFor(() => expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("POST /w"));
+  expect(within(panel).getByText("승인 후 보냄")).toBeInTheDocument();
+  const kv = Object.fromEntries(
+    [...panel.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+  );
+  expect(kv).toEqual({
+    판정: "통과",
+    사유: "응답 받음",
+    승인: "승인",
+    규칙: "write-held",
+    횟수: "2회",
+    응답: "201 1회400 1회",
+    처음: expect.any(String),
+    마지막: expect.any(String),
+  });
+  const tries = within(panel).getByRole("list", { name: "묶음 안 요청" });
+  const items = within(tries).getAllByRole("listitem");
+  // 최근 것이 위, 시도 ID 는 앞 12자(마우스 글에 전체와 호출 참조)
+  expect(items.map((li) => li.querySelector("code")?.textContent)).toEqual(["2".repeat(12), "1".repeat(12)]);
+  expect(items[0]).toHaveTextContent("400 잘림");
+  expect(items[0]).toHaveAttribute("title", `호출 call-1, 시도 ${"2".repeat(32)}`);
+  // 규칙이 비고 승인 기록이 없는 줄은 그 칸을 두지 않는다(지어 넣지 않음)
+  fireEvent.click(document.querySelector(`[data-attempt="${"3".repeat(32)}"]`) as HTMLElement);
+  expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
+    "판정",
+    "사유",
+    "횟수",
+    "응답",
+    "시간",
+  ]);
+  // 거르기로 고른 줄이 사라지면 남은 맨 위 줄
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "결과로 거르기" })).getByRole("button", { name: /^막은 요청/ }),
+  );
+  expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("요청 상세");
+});
 it("요청 기록 목록은 칸 안에서 스크롤하고(.log), 요청 없이 끝난 호출도 한 줄로 남긴다", async () => {
   const f = e2Flow();
   f.calls = [...f.calls, { call_ref: "call-2", intent_id: 11, closed: true, closed_index: 2, attempts: [] }];
@@ -396,7 +472,7 @@ it("실제 allowed+complete intent는 응답 받음이나 송신 없음으로 �
   vi.mocked(apiFetch).mockResolvedValue(f);
   const { container } = render(at());
   await shownRow();
-  expect(screen.getByText("보내기 전 판정만 있음")).toBeInTheDocument();
+  expect(attemptRow()).toHaveTextContent("보내기 전 판정만 있음");
   expect(container.querySelector('[data-class="allow"]')).toBeNull();
   expect(screen.queryByText(/사유 응답 받음/)).toBeNull();
   expect(screen.queryByText(/요청 쓰기 없음/)).toBeNull();

@@ -22,7 +22,7 @@ import { clockOf } from "../../live/map";
 import { useUrl } from "../../live/urlDiagnosis";
 import { usePoll } from "../../live/usePoll";
 import { useShell } from "../../shell";
-import { HelpTip } from "../../ui/parts";
+import { HelpTip, InspHead, Isec, Kv, PaneToggle } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { useSavedApprovals } from "./savedApprovals";
 import { BackButton, UrlHead } from "./urlParts";
@@ -89,6 +89,20 @@ const EMPTY_FILTER_TEXT: Record<Bucket, string> = {
   unsure: "결과 불명이거나 보내지 못한 요청이 없습니다.",
 };
 type Mark = "pending" | "allowed" | "denied" | "expired" | "cancelled";
+const MARK_TEXT: Record<Mark, string> = {
+  pending: "대기",
+  allowed: "승인",
+  denied: "거부",
+  expired: "만료",
+  cancelled: "취소",
+};
+/** 전송 통제가 내린 판정(서버 decision) */
+const DECISION_TEXT: Record<E2Attempt["decision"], string> = {
+  allowed: "통과",
+  denied: "막음",
+  unsupported: "지원 안 함",
+  unknown: "불명",
+};
 /** 진행 중 점검의 승인 목록을 다시 읽는 간격(전송 기록은 2초, 승인은 그보다 느리게) */
 const APPROVAL_RETRY_MS = 4000;
 
@@ -112,7 +126,7 @@ function noRecordText(ended: boolean, bound: boolean, flow: E2Flow | null): stri
 }
 
 export function UrlE2FlowLive() {
-  const { goTo, route } = useShell();
+  const { goTo, route, openInsp } = useShell();
   const task = useUrl((st) => st.job?.task_id ?? null);
   // 끝난 회차(completed · cancelled · failed)는 저널이 더 생기지 않는다. 기록 없음(none · 404)을 받으면 다시 읽지 않는다.
   // 보는 중에 회차가 끝나면 effect 가 다시 돌아 한 번 더 읽고 멈춘다(그사이 저널이 생겼을 수 있다).
@@ -175,8 +189,15 @@ export function UrlE2FlowLive() {
   const [filter, setFilter] = useState<{ task: string | null; only: Bucket | null }>({ task: null, only: null });
   const only = filter.task === task ? filter.only : null;
   const pickFilter = (k: Bucket | null) => setFilter({ task, only: k === only ? null : k });
+  // 오른쪽 패널에 보이는 줄. 고른 적이 없거나 거르기로 사라지면 맨 위 줄 — 패널을 빈 채 두지 않는다(탐색 결과 화면과 같이)
+  const [pick, setPick] = useState<{ task: string | null; key: string | null }>({ task: null, key: null });
   const groups = flow?.journal === "verified" ? groupsOf(flow, marks) : [];
   const shown = only ? groups.filter((g) => BUCKET_OF[g.kind] === only) : groups;
+  const picked = shown.find((g) => pick.task === task && g.key === pick.key) ?? shown[0] ?? null;
+  const pickRow = (key: string) => {
+    setPick({ task, key });
+    openInsp();
+  };
   // 요청 없이 끝난 AI 호출은 한 줄로 모아 맨 아래(시간이 없다)
   const idle = flow?.journal === "verified" ? flow.calls.filter((c) => !c.attempts.length) : [];
   return (
@@ -194,8 +215,8 @@ export function UrlE2FlowLive() {
           </>
         }
       />
-      {/* 오른쪽 요청 상세 패널은 뺐다(사용자 12/15 '필요 없는 내용') — 본문만 폭 전체로(.solo) */}
-      <div className={cx(s.vb, s.solo)}>
+      {/* 오른쪽 패널은 고른 줄의 실제 기록만(사용자 12/15 '실제로 받는 데이터만') */}
+      <div className={s.vb}>
         <div className={s.vm}>
           {!task ? <p className={s.empty}>실제 진단 작업을 선택하세요.</p> : null}
           {task && !flow && !failed && !waiting ? <p className={s.empty}>불러오는 중…</p> : null}
@@ -249,7 +270,7 @@ export function UrlE2FlowLive() {
                       <span>응답</span>
                     </div>
                     {shown.map((g) => (
-                      <GroupRow key={g.key} g={g} />
+                      <GroupRow key={g.key} g={g} on={g === picked} onPick={() => pickRow(g.key)} />
                     ))}
                     {!only && idle.length ? (
                       <div className={cx(s.lr, s.sys)} title={idle.map((c) => c.call_ref).join(", ")}>
@@ -268,6 +289,10 @@ export function UrlE2FlowLive() {
             </>
           ) : null}
         </div>
+        <aside className={s.vi} aria-label="요청 상세">
+          {picked ? <GroupDetail g={picked} /> : <InspHead title="요청 상세" />}
+        </aside>
+        <PaneToggle />
       </div>
     </>
   );
@@ -319,6 +344,10 @@ function whyOf(a: E2Attempt, kind: Kind): string {
 type Group = {
   key: string;
   last: E2Attempt;
+  /** 묶음의 요청 전부(최근 것이 위)와 각 요청의 호출 참조 */
+  items: { a: E2Attempt; call: string }[];
+  /** 승인 기록(있을 때만) */
+  mark?: Mark;
   kind: Kind;
   why: string;
   n: number;
@@ -336,16 +365,31 @@ function groupsOf(flow: E2Flow, marks: ReadonlyMap<string, Mark> | null): Group[
   const by = new Map<string, Group>();
   for (const call of flow.calls)
     for (const a of call.attempts) {
-      const kind = kindOf(decisionClass(a), marks?.get(a.attempt_id), marks !== null);
+      const mark = marks?.get(a.attempt_id);
+      const kind = kindOf(decisionClass(a), mark, marks !== null);
       const why = whyOf(a, kind);
       const key = [a.method, a.path_pattern, kind, why].join("\n");
       const at = Date.parse(a.at) || 0;
-      const g = by.get(key) ?? { key, last: a, kind, why, n: 0, codes: new Map(), at, order: a.index };
+      const g: Group = by.get(key) ?? {
+        key,
+        last: a,
+        items: [],
+        kind,
+        why,
+        n: 0,
+        codes: new Map(),
+        at,
+        order: a.index,
+      };
       g.n++;
+      g.items.push({ a, call: call.call_ref });
+      if (mark) g.mark = mark;
       if (a.status_code) g.codes.set(a.status_code, (g.codes.get(a.status_code) ?? 0) + 1);
       if (at > g.at || (at === g.at && a.index > g.order)) Object.assign(g, { last: a, at, order: a.index });
       by.set(key, g);
     }
+  const newest = (x: E2Attempt, y: E2Attempt) => (Date.parse(y.at) || 0) - (Date.parse(x.at) || 0) || y.index - x.index;
+  for (const g of by.values()) g.items.sort((x, y) => newest(x.a, y.a));
   return [...by.values()].sort((x, y) => y.at - x.at || y.order - x.order);
 }
 
@@ -432,12 +476,15 @@ function Codes({ codes }: { codes: Map<number, number> }) {
   );
 }
 
-function GroupRow({ g }: { g: Group }) {
+function GroupRow({ g, on, onPick }: { g: Group; on: boolean; onPick: () => void }) {
   const a = g.last;
   const hidden = e2PathPlaceholderText(a.path_pattern);
   return (
-    <div
-      className={cx(s.lr, s["ef-cols"])}
+    <button
+      className={cx(s.lr, s["ef-cols"], on && s.on)}
+      type="button"
+      aria-current={on ? "true" : undefined}
+      onClick={onPick}
       data-class={decisionClass(a)}
       data-kind={g.kind}
       data-attempt={a.attempt_id}
@@ -453,6 +500,84 @@ function GroupRow({ g }: { g: Group }) {
       <span>
         <Codes codes={g.codes} />
       </span>
-    </div>
+    </button>
+  );
+}
+
+/** 사유(서버 reason). 정책에 걸린 요청은 '정책에 걸림'만 — 목록에서 뺀 '정책 밖(…)' 글을 패널에서도 쓰지 않는다 */
+function reasonText(a: E2Attempt): string {
+  if (a.stage === "intent") return "보내기 전 판정만 있음";
+  if (a.reason === "complete") return a.response_received ? "응답 받음" : "응답 미확인";
+  if (a.reason === "policy_denied") return "정책에 걸림";
+  return REASON_LABEL[a.reason];
+}
+
+/** 묶음 안 요청 하나의 응답 칸: 상태 코드(없으면 '응답 없음'), 잘렸으면 '잘림' */
+function responseText(a: E2Attempt): ReactNode {
+  if (!a.status_code) return a.response_received ? "코드 없음" : "응답 없음";
+  return (
+    <>
+      <StatusCode code={a.status_code} />
+      {a.response_truncated ? <span className={s["ef-why"]}> 잘림</span> : null}
+    </>
+  );
+}
+
+/**
+ * 오른쪽 패널: 고른 줄(묶음)의 실제 기록만(사용자 12/15). 전송 통제 판정 / 사유 / 승인 / 규칙 / 응답 코드, 그리고 묶음 안 요청
+ * 하나하나의 시간 / 응답 / 시도 ID. 설명 문장은 두지 않는다
+ */
+function GroupDetail({ g }: { g: Group }) {
+  const a = g.last;
+  const first = g.items[g.items.length - 1]?.a ?? a;
+  const codes = [...g.codes.entries()].sort((x, y) => y[1] - x[1] || x[0] - y[0]);
+  const rows: [string, ReactNode][] = [
+    ["판정", DECISION_TEXT[a.decision]],
+    ["사유", reasonText(a)],
+  ];
+  if (g.mark) rows.push(["승인", MARK_TEXT[g.mark]]);
+  if (a.rule_ref) rows.push(["규칙", <code key="rule">{a.rule_ref}</code>]);
+  rows.push(["횟수", `${g.n}회`]);
+  rows.push([
+    "응답",
+    codes.length ? (
+      <span key="codes" className={s["ef-codes"]}>
+        {codes.map(([c, n]) => (
+          <span key={c}>
+            <StatusCode code={c} /> {n}회
+          </span>
+        ))}
+      </span>
+    ) : (
+      "없음"
+    ),
+  ]);
+  if (g.n > 1) rows.push(["처음", clockOf(first.at) || "—"], ["마지막", clockOf(a.at) || "—"]);
+  else rows.push(["시간", clockOf(a.at) || "—"]);
+  return (
+    <>
+      <InspHead
+        title={
+          <code>
+            {a.method} {e2PathPlaceholderText(a.path_pattern) ?? a.path_pattern}
+          </code>
+        }
+        chips={<span className={cx(s.tag, s[KIND_TONE[g.kind]])}>{KIND_LABEL[g.kind]}</span>}
+      />
+      <Isec>
+        <Kv rows={rows} />
+      </Isec>
+      <Isec t={`요청 ${g.n}회`}>
+        <ol className={s["ef-tries"]} aria-label="묶음 안 요청">
+          {g.items.map(({ a: t, call }) => (
+            <li key={t.attempt_id} title={`호출 ${call}, 시도 ${t.attempt_id}`}>
+              <span className={s.t}>{clockOf(t.at) || "—"}</span>
+              <span>{responseText(t)}</span>
+              <code>{t.attempt_id.slice(0, 12)}</code>
+            </li>
+          ))}
+        </ol>
+      </Isec>
+    </>
   );
 }
