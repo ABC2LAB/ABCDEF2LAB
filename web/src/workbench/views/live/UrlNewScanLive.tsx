@@ -543,10 +543,8 @@ export function UrlNewScanLive() {
   // 두 진술(+ 리셋이 필요하면 리셋 진술)이 다 있어야 초안을 만든다. 서버는 두 진술로 막지 않으므로(CLI, 평가 러너는 보내지
   // 않는다) 화면이 받는다.
   const startConfirmed = exclusionsReviewed && backupConfirmed && (!!shown || !resetNeeded || resetAgreed);
-  let termsHelp = "두 확인은 점검 기록에 남습니다. 둘 다 체크해야 승인 범위 확인으로 넘어갑니다.";
-  if (shown) termsHelp = "이 점검을 만들 때 기록된 확인입니다.";
-  else if (resetNeeded) termsHelp = "모두 체크해야 승인 범위 확인으로 넘어갑니다.";
-  // 막힌 이유: 주소 이유(why1) 다음에 모델 · 키 · 약관 동의 이유(why2). 바닥 줄 [승인 범위 확인] 옆에 함께 보인다
+  // 약관 동의 밑 안내 글('두 확인은 … 둘 다 체크해야 …', '모두 체크해야 …', '… 기록된 확인입니다')은 뺐다(사용자 12/15)
+  // 막힌 이유: 주소 이유(why1) 다음에 모델 / 키 / 로그인 이유(why2). 바닥 줄 [승인 범위 확인] 옆에 함께 보인다
   const why1: string[] = [];
   const why2: string[] = [];
   if (!shown) {
@@ -558,14 +556,10 @@ export function UrlNewScanLive() {
       why2.push(kind === "external" ? "설치된 외부 모델 프로필이 없습니다" : "설치된 로컬 모델 프로필이 없습니다");
     else if (!profile) why2.push("모델을 고르세요");
     if (external && !credentialReady) why2.push("외부 API 키를 등록하세요");
-    if (external && !transferConsented)
-      why2.push(
-        transferConsent.state === "failed"
-          ? "외부 전송 동의 상태를 확인하지 못했습니다"
-          : "오른쪽 약관 동의에서 이 설치의 외부 전송에 한 번 동의하세요",
-      );
-    if (!startConfirmed)
-      why2.push(resetNeeded ? "오른쪽 약관 동의 세 가지에 체크하세요" : "오른쪽 약관 동의 두 가지에 체크하세요");
+    // '오른쪽 약관 동의 …' 글(두 가지 / 세 가지에 체크하세요, 외부 전송에 한 번 동의하세요)은 바닥 줄에서 뺐다(사용자 12/15).
+    // 약관 동의 칸은 오른쪽에 그대로 보이고, 다 체크하기 전엔 [승인 범위 확인]이 꺼져 있다
+    if (external && !transferConsented && transferConsent.state === "failed")
+      why2.push("외부 전송 동의 상태를 확인하지 못했습니다");
     if (loginMissing && !anonChosen)
       why2.push("로그인 방식이 없습니다 — 로그인 방식을 저장하거나 '이번에는 익명으로 점검'을 고르세요");
     if (needsAccounts) why2.push("시험 계정을 저장하거나 '로그인 없이 점검'을 고르세요");
@@ -1348,7 +1342,6 @@ export function UrlNewScanLive() {
                 />
               ) : null}
             </fieldset>
-            <p className={s.help}>{termsHelp}</p>
             {transferConsentBox}
             <ApprovedWriteNotice scope={scope} />
             <UrlNotices />

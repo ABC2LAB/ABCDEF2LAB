@@ -1216,7 +1216,9 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(screen.queryByText("승인된 사이트 및 경로에만 요청")).toBeNull();
     // 시작 확인 두 진술(오른쪽 약관 동의)이 다 있어야 범위 확인을 보낼 수 있다: 하나만으로는 꺼져 있고, 눌러도 초안을 만들지 않는다
     expect(send()[0]).toBeDisabled();
-    expect(send()[0].parentElement).toHaveTextContent("오른쪽 약관 동의 두 가지에 체크하세요");
+    // 바닥 줄 '오른쪽 약관 동의 두 가지에 체크하세요'와 약관 동의 밑 안내 글은 뺐다(사용자 12/15) — 버튼만 꺼져 있다
+    expect(send()[0].parentElement).not.toHaveTextContent(/약관 동의/);
+    expect(screen.queryByText(/두 확인은|둘 다 체크해야|모두 체크해야/)).toBeNull();
     fireEvent.click(exclusionsBox());
     expect(send()[0]).toBeDisabled();
     fireEvent.submit(target.closest("form") as HTMLFormElement);
@@ -4119,7 +4121,8 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
     const box = await within(summary()).findByRole("checkbox", { name: TRANSFER_STATEMENT });
     expect(screen.getByText(/이 설치에서 한 번만 받습니다/)).toBeInTheDocument();
     expect(rangeButton()).toBeDisabled();
-    expect(screen.getByText(/이 설치의 외부 전송에 한 번 동의하세요/)).toBeInTheDocument();
+    // 바닥 줄 '오른쪽 약관 동의에서 이 설치의 외부 전송에 한 번 동의하세요'는 뺐다(사용자 12/15)
+    expect(screen.queryByText(/이 설치의 외부 전송에 한 번 동의하세요/)).toBeNull();
     const save = screen.getByRole("button", { name: "동의 남기기" });
     expect(save).toBeDisabled();
     fireEvent.click(box);
@@ -4590,7 +4593,9 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     tickStartConfirm();
     const scope = screen.getAllByRole("button", { name: "승인 범위 확인" })[0];
     expect(scope).toBeDisabled();
-    expect(scope.parentElement).toHaveTextContent("오른쪽 약관 동의 세 가지에 체크하세요");
+    // 바닥 줄 '오른쪽 약관 동의 세 가지에 체크하세요'와 약관 동의 밑 '모두 체크해야 …'는 뺐다(사용자 12/15)
+    expect(scope.parentElement).not.toHaveTextContent(/약관 동의/);
+    expect(screen.queryByText(/모두 체크해야/)).toBeNull();
     fireEvent.click(box);
     await waitFor(() => expect(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]).toBeEnabled());
     expect(resetPosts()).toHaveLength(0);
@@ -4953,7 +4958,8 @@ describe("새 점검의 시작 확인 (제외 경로 검토 · 복사본/백업)
     expect(exclusionsBox()).toBeDisabled();
     expect(backupBox()).toBeChecked();
     expect(backupBox()).toBeDisabled();
-    expect(screen.getByText("이 점검을 만들 때 기록된 확인입니다.")).toBeVisible();
+    // 밑 안내 글('이 점검을 만들 때 기록된 확인입니다.')은 뺐다(사용자 12/15)
+    expect(screen.queryByText(/기록된 확인입니다/)).toBeNull();
   });
 
   it("진술이 없는 초안(이 칸이 생기기 전 · CLI)은 체크된 것처럼 보이지 않는다", async () => {
