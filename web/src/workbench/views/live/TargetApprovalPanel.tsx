@@ -334,9 +334,10 @@ export function TargetApprovalPanel({
       setDetails(target);
       onChanged?.();
 
+      // 등록 뒤엔 글을 두지 않는다('등록했습니다' 문장 뺌, 사용자 12/15) — 칸 이름 옆 'TXT 확인 대기'와 TXT 레코드가 보인다
       const messages = {
         approve: "서버가 소유 / 범위 / DNS / TLS 를 확인해 승인했습니다.",
-        register: "등록했습니다. 아직 실행 승인이 아닙니다.",
+        register: "",
         revoke: "승인을 철회했습니다. 새 실행은 차단됩니다.",
       };
       setMessage(messages[action]);

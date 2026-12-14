@@ -132,6 +132,8 @@ it("등록의 읽기 범위와 TLS 사전 접촉을 안내한다", async () => {
     valid_hours: 4,
   });
   expect(screen.queryByText(/승인된 대상:/)).toBeNull();
+  // 등록 뒤 '등록했습니다 …' 글은 없다(사용자 12/15) — 칸 이름 옆 딱지와 TXT 레코드만
+  expect(screen.queryByText(/등록했습니다/)).toBeNull();
 });
 it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를 계약 기본 4시간으로 등록한다 (사용자 11/24)", async () => {
   // 서버 상한(diagnosisprep.MaxTargetApprovalHours 720) 안, 대상 승인 계약의 UI 기본값

@@ -150,11 +150,9 @@ import {
   EXCLUDE_EXAMPLE,
   excludedLines,
   excludedOneLine,
-  LOCAL_MODEL_NOTE,
   LOGIN_NEEDS_ACCOUNTS,
   LOGIN_UNKNOWN,
   LOGIN_WITH_ACCOUNTS,
-  LOGIN_WITHOUT_ACCOUNTS,
 } from "../views/live/UrlNewScanLive";
 import { UrlFacts, UrlNotices } from "../views/live/urlParts";
 import { WorkflowCrawlLive } from "../views/live/workflowViews";
@@ -601,13 +599,15 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(screen.queryByRole("region", { name: "계정 분류" })).toBeNull();
     expect(screen.queryByRole("region", { name: "정책 선언" })).toBeNull();
     // 로그인 칸(사용자 12/07): 로그인 없이 / 로그인해서 점검을 고르고, 로그인 방법(쿠키 붙여넣기)은 없다. 처음엔 늘
-    // '로그인 없이'(왼쪽, 사용자 12/15 — 계정 세 줄 없이 깔끔하게)라 계정 상자는 숨어 있고 빠지는 점검을 알린다
+    // '로그인 없이'(왼쪽, 사용자 12/15 — 계정 세 줄 없이 깔끔하게)라 계정 상자는 숨어 있고 상태 줄도 없다
+    // ('IDOR / 관리자 기능 점검은 빠집니다' 문장 뺌, 사용자 12/15)
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
     const radios = within(login).getAllByRole("radio");
     for (const r of radios) expect(r).toBeEnabled();
     expect(radios.map((r) => r.closest("label")?.textContent)).toEqual(["로그인 없이 점검", "로그인해서 점검"]);
     expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
+    expect(screen.queryByText(/IDOR/)).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "로그인 방법" })).toBeNull();
     expect(screen.queryByPlaceholderText("Cookie: session=…")).toBeNull();
@@ -644,9 +644,10 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(blocked).toBeDisabled();
     expect(blocked.parentElement).toHaveTextContent("시험 계정을 저장하거나 '로그인 없이 점검'을 고르세요");
     fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
-    // 모델: LLM 서버 주소 칸 대신 설치가 정한 서버로만 보낸다는 안내 한 줄(사용자 12/07 Q4). 연결 상태는 지어내지 않는다
+    // 모델: LLM 서버 주소 칸(사용자 12/07 Q4)도, 그 자리의 '설치 때 정한 로컬 모델 …' 안내 줄(사용자 12/15)도 없다.
+    // 연결 상태는 지어내지 않는다
     expect(screen.queryByLabelText("LLM 서버 주소")).toBeNull();
-    expect(screen.getByText(LOCAL_MODEL_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(/설치 때 정한/)).toBeNull();
     expect(screen.queryByText(/연결됨/)).toBeNull();
     // 점검 목표 · '기타'는 없다(사용자 12/07 Q3)
     expect(screen.queryByRole("group", { name: "점검 목표" })).toBeNull();
@@ -765,7 +766,7 @@ describe("서버 방식 확인 (catalog)", () => {
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
     expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     await waitFor(() => expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/));
     // 로그인해서를 고르면 저장된 계정으로 로그인함을 알린다
@@ -775,7 +776,7 @@ describe("서버 방식 확인 (catalog)", () => {
     );
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
     fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/);
     tickStartConfirm();
@@ -4857,7 +4858,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     fireEvent.click(anon);
     expect(anon).toBeChecked();
     expect(screen.queryByText(/이번에는 익명으로 점검'을 고르면 시작할 수 있습니다/)).toBeNull();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
   });
 
@@ -4866,9 +4867,11 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     mount("new");
-    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
-    const summary = screen.getByRole("complementary", { name: "점검 요약" });
-    expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
+    const summary = await screen.findByRole("complementary", { name: "점검 요약" });
+    await waitFor(() =>
+      expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이"),
+    );
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("note", { name: "로그인 방식 없음" })).toBeNull();
   });
 

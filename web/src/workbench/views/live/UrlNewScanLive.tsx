@@ -12,7 +12,7 @@
 // 실배포 화면 기준 정리(사용자 12/07, 흐름은 탐색 → 진단 → 재현 · 검증 고정): 서버로 가지 않던 시안 칸을 뺐다 — 로그인
 // 방법(쿠키 붙여넣기)은 없앴고, 로그인 여부(로그인해서 / 로그인 없이 점검)는 서버 입력 without_test_accounts 로 실제로 보내며
 // (사용자 12/07 화면 확인 뒤), 점검 목표 · '기타'와 요약의 점검 목표 줄은 없앴고,
-// LLM 서버 주소 칸은 '설치 때 정한 서버로만 보냄' 안내 한 줄로 바꿨다. 진단 모드 · 제외 경로(점검 설정)는 탐색 흐름이 있는
+// LLM 서버 주소 칸과 그 자리의 안내 줄은 뺐다(사용자 12/07, 12/15). 진단 모드 / 제외 경로(점검 설정)는 탐색 흐름이 있는
 // 설치에서만 그린다(새 설치는 탐색 흐름 필수, 옛 설치는 받지 않음). 서버가 정하는 값(점검 범위 · 워커 수 · LLM 연결 상태 ·
 // 최근 주소)은 지어내지 않는다.
 
@@ -123,11 +123,8 @@ function Unwired({ why }: { why: string }) {
 const NO_INPUT = "서버 진단 입력에 칸이 없습니다";
 /** 주소 칸에서 손을 멈춘 지 이만큼 지나야 주소 밑 안내를 띄우고 그 주소로 대상 승인 · 시험 계정 유무를 묻는다(ms). */
 const URL_TYPING_PAUSE_MS = 700;
-/** 로컬 모델 서버는 설치가 정한다(사용자 12/07 실배포 기준 — 화면은 주소를 받지도 보이지도 않는다) */
-export const LOCAL_MODEL_NOTE = "설치 때 정한 로컬 모델 서버로만 보냄 / 바꾸려면 다시 설치";
 /** 로그인 칸의 상태 줄(사용자 12/07): 고른 로그인 여부로 서버가 이 회차에 실제로 하는 일 */
 export const LOGIN_WITH_ACCOUNTS = "저장된 시험 계정으로 로그인해서 점검합니다";
-export const LOGIN_WITHOUT_ACCOUNTS = "IDOR / 관리자 기능 점검은 빠집니다 (계정이 있어야 함)";
 export const LOGIN_NEEDS_ACCOUNTS = "저장된 시험 계정이 없습니다 / 아래에 저장하거나 '로그인 없이 점검'을 고르세요";
 export const LOGIN_NONE_SAVED = "저장된 시험 계정이 없어 로그인 없이 점검합니다";
 export const LOGIN_UNKNOWN = "시험 계정 유무를 확인하지 못했습니다";
@@ -139,7 +136,8 @@ function loginLineOf(o: {
   failed: boolean;
   locked: boolean;
 }): string | null {
-  if (o.without) return LOGIN_WITHOUT_ACCOUNTS;
+  // 로그인 없이는 줄을 두지 않는다('IDOR / 관리자 기능 점검은 빠집니다' 문장 뺌, 사용자 12/15)
+  if (o.without) return null;
   if (o.withAccounts) return LOGIN_WITH_ACCOUNTS;
   if (o.failed) return LOGIN_UNKNOWN;
   if (o.read) return o.locked ? LOGIN_NONE_SAVED : LOGIN_NEEDS_ACCOUNTS;
@@ -706,12 +704,10 @@ export function UrlNewScanLive() {
     </>
   );
 
-  // 모델 칸 아래: 로컬은 설치가 정한 서버로만 보낸다는 안내 한 줄(사용자 12/07 Q4 — 주소 칸은 뺐다), 외부 API 는 API 키
-  // (범위 확인 뒤에는 입력이 잠겨 그리지 않는다)
+  // 모델 칸 아래: 외부 API 는 API 키(범위 확인 뒤에는 입력이 잠겨 그리지 않는다). 로컬은 아무것도 두지 않는다('설치 때 정한
+  // 로컬 모델 서버로만 보냄' 줄 뺌, 사용자 12/15 — 서버 주소 칸은 12/07 에 이미 뺐다)
   let modelSide: ReactNode = null;
-  if (!extView) {
-    modelSide = <p className={s.help}>{LOCAL_MODEL_NOTE}</p>;
-  } else if (!shown) {
+  if (extView && !shown) {
     // 외부 전송 동의는 오른쪽 요약 '약관 동의'(transferConsentBox)
     modelSide = (
       <ExternalModelSettings
