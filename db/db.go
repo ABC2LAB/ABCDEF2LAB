@@ -407,15 +407,35 @@ type interceptRuleSeed struct {
 	priority int
 }
 
-// 내장 rm 규칙 패턴이다. 규칙은 JSON으로 직렬화한 도구 입력에 대므로 Bash 명령의 줄바꿈은 두 글자 \n이 되고 따옴표는 \"가
-// 된다. 옛 패턴(legacyRmRecursivePattern·legacyRmCorePathPattern)은 rm 뒤 80자를 다음 줄·다음 명령까지 훑고 "-..f..r.." 꼴
-// 단어(-configuration 등)를 플래그로 보았으며, 핵심 경로 규칙은 첫 갈래 "/"가 모든 절대 경로와 맞아 rm -f /tmp/x도 막았다
-// (2026-12-15 qwen4 Juice Shop 진단: "rm -f /tmp/body.$$" 다음 줄의 "/rest/admin/application-configuration"으로 두 규칙이 함께
-// 걸려 정상 BFLA 스크립트가 막힘). 새 패턴은 rm과 같은 명령 조각(; | & 줄바꿈·백슬래시 전까지) 안의 낱말 플래그와, 루트 자체·
-// 핵심 디렉터리와 그 아래 경로만 본다. 옛 패턴이 맞지 않던 입력은 새 패턴도 맞지 않는다(오탐만 덜고 막는 범위를 넓히지 않음).
+// 내장 rm 규칙 패턴이다. 규칙은 JSON으로 직렬화한 도구 입력에 대므로 Bash 명령의 줄바꿈은 두 글자 \n, 탭은 \t, 따옴표는 \"가
+// 된다. 옛 패턴(legacyRmRecursivePattern·legacyRmCorePathPattern)은 rm 뒤 80자를 다음 줄·다음 명령·다른 입력 칸까지 훑고
+// "-..f..r.." 꼴 낱말(-configuration 등)을 플래그로 보았으며, 핵심 경로 규칙은 첫 갈래 "/"가 모든 절대 경로와 맞아
+// rm -f /tmp/x도 막았다(2026-12-15 qwen4 Juice Shop 진단: "rm -f /tmp/body.$$" 다음 줄의 "/rest/admin/application-configuration"
+// 으로 두 규칙이 함께 걸려 정상 BFLA 스크립트가 막힘).
+//
+// 새 패턴은 rm과 같은 명령 조각(; | & 와 줄바꿈에서 끊고, 탭·이스케이프·줄 이어쓰기는 넘음) 안의 낱말만 본다. 두 규칙을 합친
+// 범위로는 옛 규칙이 막던 위험한 삭제를 계속 막는다: 재귀 강제 삭제(-rf·-fr·--recursive·--no-preserve-root), 재귀 플래그
+// (-r·-R·--recursive, -f와 따로 써도)로 절대 경로를 지우는 것, 루트·핵심 디렉터리와 그 아래·그 이름의 글롭을 지우는 것.
+// 빼는 것은 다른 명령·입력 칸의 낱말과, 재귀 없이 보통 절대 경로(/tmp/x 등) 파일을 지우는 것이다(Codex 리뷰 12/15 반영).
 const (
-	rmRecursivePattern       = `(?i)\brm\b[^;|&\\\n]{0,79}?[ \t](?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)(?:[\s;|&"'\\]|$)`
-	rmCorePathPattern        = `\brm\b[^"'\n;|&\\]{0,59}(?:["'\s]|\\["'])/(?:\*|(?:etc|bin|usr|boot|var|lib|sys|proc|dev|sbin|root)\b)?(?:[\s"';|&/\\]|$)`
+	// rmSpanUnit은 같은 명령 조각 안의 글자 하나 또는 JSON 이스케이프 하나다. 줄바꿈(\n)·&(\u0026 포함)·JSON 문자열 끝(")에서
+	// 끊고, 줄 이어쓰기(\\ 다음 \n)는 넘는다.
+	rmSpanUnit = `(?:[^;|&"\\\n]|\\["/bfrt\\]|\\u(?:[1-9a-fA-F][0-9a-fA-F]{3}|0[1-9a-fA-F][0-9a-fA-F]{2}|00[013-9a-fA-F][0-9a-fA-F]|002[0-57-9a-fA-F])|\\\\\\n)`
+	// rmGap은 낱말 사이 공백(공백·탭·JSON 탭·줄 이어쓰기)이다.
+	rmGap = `(?:[ \t]|\\t|\\\\\\n)`
+	// rmTokenEnd는 플래그 낱말의 끝이다.
+	rmTokenEnd = `(?:[\s;|&"'\\]|$)`
+	// rmAbsPath는 (따옴표로 감쌀 수 있는) 절대 경로 낱말의 시작이다.
+	rmAbsPath            = `(?:["']|\\["'])?/`
+	rmRecursiveFlag      = `(?:-[a-z]*r[a-z]*|--recursive)`
+	rmRecursiveForceFlag = `(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`
+
+	rmRecursivePattern = `(?i)\brm\b(?:` +
+		rmSpanUnit + `{0,80}?` + rmGap + rmRecursiveForceFlag + rmTokenEnd +
+		`|` + rmSpanUnit + `{0,60}?` + rmGap + rmRecursiveFlag + `(?:` + rmGap + rmSpanUnit + `{0,60}?)?` + rmGap + rmAbsPath +
+		`|` + rmSpanUnit + `{0,60}?` + rmGap + rmAbsPath + rmSpanUnit + `{0,60}?` + rmGap + rmRecursiveFlag + rmTokenEnd + `)`
+	rmCorePathPattern = `\brm\b` + rmSpanUnit + `{0,60}?` + rmGap + `(?:["']|\\["'])?/(?:\*|(?:etc|bin|usr|boot|var|lib|sys|proc|dev|sbin|root)\b)?(?:[\s"';|&/\\*?\[]|$)`
+
 	legacyRmRecursivePattern = `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`
 	legacyRmCorePathPattern  = `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`
 )
