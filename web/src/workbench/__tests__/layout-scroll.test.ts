@@ -81,3 +81,9 @@ it("URL 인증 상자의 동의 체크 줄 묶음(.v-checks)은 줄 사이를 �
   const gap = (body: string) => Number(/(?:^|;)\s*gap:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
   expect(gap(rule(".v-checks"))).toBeLessThan(gap(rule(".verify .fsec-b")));
 });
+
+it("헤더 / 본문 칸의 이유 글이 칸 첫 줄이면 위 여백이 없다 — 자물쇠 아이콘과 높이가 맞는다(사용자 12/14)", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  expect(rule(".cb-why")).toMatch(/margin-top:\s*4px/);
+  expect(rule(".cb-none > .cb-why")).toMatch(/margin-top:\s*0(px)?\s*;/);
+});
