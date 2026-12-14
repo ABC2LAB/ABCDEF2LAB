@@ -901,8 +901,8 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     fireEvent.click(rows()[0]);
     expect(rows()[0]).toHaveAttribute("aria-current", "true");
     expect(rows()[0]).not.toHaveAttribute("aria-expanded");
-    expect(within(screen.getByRole("list", { name: "승인 기록" })).queryByText("결정 시각")).toBeNull();
-    expect(within(side).getByText("결정 시각")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "승인 기록" })).queryByText("결정 시간")).toBeNull();
+    expect(within(side).getByText("결정 시간")).toBeInTheDocument();
     // 머리 딱지와 '결과' 칸 둘 다 허용
     expect(within(side).getAllByText("허용")).toHaveLength(2);
     fireEvent.click(rows()[1]);
@@ -1472,7 +1472,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(eventText("page_failed")).toBe("관찰 실패");
     // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록도 코드가 아니라 글로 보인다
     expect(eventText("exploration_observed_time_ahead")).toBe("관찰함 / 시계 어긋남");
-    expect(eventText("exploration_observed_skipped_time_missing")).toBe("시각 없는 기록이라 목록에 안 올림");
+    expect(eventText("exploration_observed_skipped_time_missing")).toBe("시간 없는 기록이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_not_forwarded")).toBe("보내지 않은 요청이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_shape_invalid")).toBe("형식이 틀린 기록이라 목록에 안 올림");
     expect(eventText("awaiting_selection")).toBe("탐색 완료 / 범위 확인 대기");
@@ -1548,7 +1548,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(within(log).queryByText(/심화 점검/)).toBeNull();
     // 같은 경로의 서버 값(출처 칸)을 줄마다, 결과는 맨 끝(사용자 11/25). 요청 · 응답 원문 · 근거 · 찾은 곳 ·
     // 데이터 변경 칸은 없다(서버 원문이 한 줄뿐 · 값 없음 · 모두 '/' · 범위 확인 딱지와 같은 분류)
-    expect(log.firstElementChild).toHaveTextContent(/^시각메서드경로기록출처결과$/);
+    expect(log.firstElementChild).toHaveTextContent(/^시간메서드경로기록출처결과$/);
     // 최근 기록이 맨 위(사용자 12/02 — 탐색 중 방금 찾은 줄이 위에 보이게): 서버가 준 순서(a → e)의 거꾸로 그린다.
     // 끝 줄(점검 완료)이 시작 줄(점검 시작)보다 위다
     expect(

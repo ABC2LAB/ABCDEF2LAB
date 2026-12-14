@@ -307,7 +307,7 @@ const EVENT_TEXT: Readonly<Record<string, readonly [string, "in" | "ex" | "out" 
   exploration_observed_skipped: ["형식 밖 경로라 목록에 안 올림", ""],
   // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록(diagnosisflow, 2026-12-08). 탐색은 계속된다
   exploration_observed_time_ahead: ["관찰함 / 시계 어긋남", "in"],
-  exploration_observed_skipped_time_missing: ["시각 없는 기록이라 목록에 안 올림", ""],
+  exploration_observed_skipped_time_missing: ["시간 없는 기록이라 목록에 안 올림", ""],
   exploration_observed_skipped_not_forwarded: ["보내지 않은 요청이라 목록에 안 올림", ""],
   exploration_observed_skipped_shape_invalid: ["형식이 틀린 기록이라 목록에 안 올림", ""],
   exploration_partial: ["탐색 일부만 끝남", ""],
@@ -1488,7 +1488,7 @@ export function WorkflowCrawlLive() {
                       칸(사용자 11/25): 같은 경로의 서버 출처를 줄마다, 결과는 맨 끝. 진단 요청 줄의 기록 칸은 요청 종류,
                       출처 칸은 없다(—). 응답 · 요청 원문 칸은 서버가 저장하지 않아 두지 않는다(오른쪽 패널에 이유) */}
                   <div className={s.lh}>
-                    <span>시각</span>
+                    <span>시간</span>
                     <span>메서드</span>
                     <span>경로</span>
                     <span>기록</span>

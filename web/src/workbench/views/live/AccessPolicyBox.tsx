@@ -237,7 +237,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     onChange={(ev) => setDataPath(ev.target.value)}
                   >
                     <option value="">
-                      응답 본문 전체(시각 / 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
+                      응답 본문 전체(시간 / 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
                     </option>
                     {v.dataPaths.map((d) => (
                       <option key={d} value={d}>{`관리자 전용 데이터 위치: ${d}`}</option>

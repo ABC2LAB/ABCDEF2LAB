@@ -1096,7 +1096,7 @@ export function VulnTable({ rows, onOpen }: { rows: readonly VulnRow[]; onOpen: 
           type="button"
           className={s["ov-vsort"]}
           aria-pressed={timeSort !== "default"}
-          aria-label={`발견 시각 순서: ${TIME_SORT_TEXT[timeSort]}`}
+          aria-label={`발견 시간 순서: ${TIME_SORT_TEXT[timeSort]}`}
           title={TIME_SORT_TEXT[timeSort]}
           onClick={() => setTimeSort(TIME_SORT_NEXT[timeSort])}
         >

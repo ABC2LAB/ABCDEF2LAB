@@ -1601,7 +1601,7 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
           </div>
         ) : null}
         <div>
-          <dt>발견 시각</dt>
+          <dt>발견 시간</dt>
           <dd>{dateTimeOf(e.observed_at) || "—"}</dd>
         </div>
         {save ? <FixSaveRow key={e.entry_id} e={e} save={save} /> : null}
@@ -1792,7 +1792,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     const facts = [
       e.vuln_class ? `유형 ${mdInline(e.vuln_class)}` : "",
       ep ? `${entryPathLabel(e)} ${ep.m ? `${ep.m} ` : ""}${mdInline(ep.p)}${ep.more ? ` 외 ${ep.more}개` : ""}` : "",
-      at ? `발견 시각 ${at}` : "",
+      at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
     if (e.summary) out.push(e.summary, "");
@@ -2175,8 +2175,8 @@ export function UrlReportLive() {
             <select className={s.inp} value={order} onChange={(ev) => setOrder(ev.target.value as EntryOrder)}>
               <option value="verdict">판정 순</option>
               <option value="sev">위험도 순</option>
-              <option value="new">발견 시각 최신 순</option>
-              <option value="old">발견 시각 오래된 순</option>
+              <option value="new">발견 시간 최신 순</option>
+              <option value="old">발견 시간 오래된 순</option>
             </select>
           </label>
           <span className={s.n}>{`${shown.length} / ${sorted.length}건`}</span>

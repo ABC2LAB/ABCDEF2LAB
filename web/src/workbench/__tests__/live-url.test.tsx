@@ -2506,7 +2506,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
     const state = within(insp).getByRole("heading", { name: "상태" }).parentElement as HTMLElement;
     expect(state).toHaveTextContent(
-      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시각\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검대상에 넣기$/,
+      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검대상에 넣기$/,
     );
     expect(within(state).queryByRole("combobox")).toBeNull();
     // 상세는 정리했다(사용자 11/17): '연결 전' 자리(계정별 응답 비교 · 다음 단계)와 머리와 겹치는 분류는 두지 않는다
@@ -2767,7 +2767,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     mount("live");
     fireEvent.click(await screen.findByRole("button", { name: /다른 계정 책 조회 1/ }));
     const insp = await screen.findByRole("complementary", { name: /취약점 상세|진행 요약/ });
-    await waitFor(() => expect(within(insp).getByText("발견 시각")).toBeInTheDocument());
+    await waitFor(() => expect(within(insp).getByText("발견 시간")).toBeInTheDocument());
     expect(within(insp).queryByText("이행점검")).toBeNull();
     expect(within(insp).queryByRole("button", { name: /대상에 넣기|다시 넣기/ })).toBeNull();
   });
@@ -3131,7 +3131,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(view.container).queryByText("취약한 경로")).toBeNull();
     view.unmount();
     // 문서도 오른쪽 상세와 같은 이름: 발견 시각, 내부 ID 없음, 서버 기본 단계 제목은 '요청 n'(사용자 11/19 · 11/20)
-    expect(md).toMatch(/발견 시각 \d{4}-/);
+    expect(md).toMatch(/발견 시간 \d{4}-/);
     expect(md).not.toMatch(/ID candidate-|저장된 실행 관찰/);
     const withStep = buildPocMarkdown(
       [

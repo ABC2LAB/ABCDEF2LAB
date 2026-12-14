@@ -49,7 +49,7 @@ export function runStartMissingWhy(job: Timing | null | undefined): string {
     if (job.state === "unknown") return "엔진 실행 시작이 확인되지 않았습니다";
     return "아직 엔진 실행이 시작되지 않았습니다";
   }
-  return "서버가 시작 시각을 남기지 않은 이전 회차입니다";
+  return "서버가 시작 시간을 남기지 않은 이전 회차입니다";
 }
 
 /**
@@ -60,9 +60,9 @@ export function runDurationMissingWhy(job: Timing | null | undefined): string {
   if (!job) return "점검 상태를 아직 읽지 못했습니다";
   if (job.started_at && !job.finished_at)
     return TICKING.includes(job.state)
-      ? "마감 시각이 아직 없습니다. 시작/마감 시각이 둘 다 있을 때만 셉니다"
-      : "서버가 마감 시각을 남기지 않았습니다. 시작/마감 시각이 둘 다 있을 때만 셉니다";
-  return "시작/마감 시각이 둘 다 있을 때만 셉니다";
+      ? "마감 시간이 아직 없습니다. 시작/마감 시간이 둘 다 있을 때만 셉니다"
+      : "서버가 마감 시간을 남기지 않았습니다. 시작/마감 시간이 둘 다 있을 때만 셉니다";
+  return "시작/마감 시간이 둘 다 있을 때만 셉니다";
 }
 
 type Limited = Pick<URLDiagnosisJob, "state" | "started" | "time_limit">;
@@ -107,9 +107,9 @@ export function runTimeLeftMissingWhy(job: Limited | null | undefined): string {
   if (URL_ENDED_STATES.includes(job.state)) return "완료된 점검은 남은 시간을 세지 않습니다";
   if (!job.started && !TICKING.includes(job.state)) return "점검이 시작되면 서버가 시간 상한을 정합니다";
   if (!job.time_limit) return "서버가 이 회차의 시간 상한을 주지 않았습니다. 이전 회차이거나 이전 서버입니다";
-  return "서버 시각을 받으면 셉니다";
+  return "서버 시간을 받으면 셉니다";
 }
 
 /** 남은 시간 칸 설명(마우스): 일시정지해도 상한은 흐른다는 것 */
 export const RUN_TIME_LEFT_TITLE =
-  "서버가 정한 회차 시간 상한까지 남은 시간입니다. 일시정지해도 상한 시각은 그대로입니다. 모델 호출이 먼저 마감되고, 남은 시간에 진행 중 요청 정리 / 확정 단계 / 마감을 합니다";
+  "서버가 정한 회차 시간 상한까지 남은 시간입니다. 일시정지해도 상한 시간은 그대로입니다. 모델 호출이 먼저 마감되고, 남은 시간에 진행 중 요청 정리 / 확정 단계 / 마감을 합니다";

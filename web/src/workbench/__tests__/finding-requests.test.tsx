@@ -271,7 +271,7 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   expect(dialog.textContent).not.toMatch(/저장된 실행 관찰|사전 조건: 미확인|trusted|workspace|capture_truncated/);
   // 자세히: 전송 기록(요청 상세)
   expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(
-    `결정허용응답응답 다 받음시각${at}`,
+    `결정허용응답응답 다 받음시간${at}`,
   );
 });
 
