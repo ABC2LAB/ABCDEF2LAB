@@ -542,6 +542,8 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(panel).toHaveTextContent("여전히 보여요");
     expect(panel).toHaveTextContent("#77");
     expect(panel).toHaveTextContent("담당자 판정을 바꾸지 않아요");
+    // 비교할 회차 고르기는 없앴다(사용자 12/15) — 없는 칸을 고르라고 하지 않는다
+    expect(panel).not.toHaveTextContent("비교할 회차");
     // 끝난 요청 뒤에는 새로 요청할 수 있고, 표 줄도 결과로 바뀐다
     expect(within(panel).getByRole("button", { name: "새로 요청" })).toBeEnabled();
     expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 다시 재현됨");

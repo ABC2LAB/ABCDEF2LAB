@@ -379,9 +379,7 @@ export function ProgramPanel({
               ["끝난 시간", dateTimeOf(result.completed_at)],
             ]}
           />
-          <p className={s.help}>
-            이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 비교할 회차를 골라 저장해요.
-          </p>
+          <p className={s.help}>이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 저장해요.</p>
         </Isec>
       ) : null}
       {st === "awaiting_approval" && plan ? (
