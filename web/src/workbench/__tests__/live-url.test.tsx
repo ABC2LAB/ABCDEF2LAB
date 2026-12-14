@@ -2050,6 +2050,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const cell = container.querySelector("#luAllowed")?.parentElement as HTMLElement;
     expect(within(cell).getByText("허용 범위 안 전송")).toBeInTheDocument();
     expect(within(cell).getByText("허용 판정 1")).toBeInTheDocument();
+    // 막은 요청 칸은 이름과 수만, 밑 설명 글 '범위 밖 / 안전 규칙'은 없다(사용자 12/14)
+    const blocked = within(cell.parentElement as HTMLElement).getByText("막은 요청").parentElement as HTMLElement;
+    expect(blocked).toHaveTextContent(/^막은 요청0$/);
+    expect(screen.queryByText("범위 밖 / 안전 규칙")).toBeNull();
   });
 
   it("결과 불명(unknown · 마감 미확인)을 끝난 진단으로 안내하지 않는다 — 화면 · 레일", async () => {

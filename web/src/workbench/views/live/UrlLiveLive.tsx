@@ -1117,8 +1117,8 @@ export function UrlLiveLive() {
                     </div>
                     <div className={s.cell}>
                       <div className={s.k}>막은 요청</div>
+                      {/* 밑 설명 글 '범위 밖 / 안전 규칙'은 뺐다(사용자 12/14, 자산 탐색 숫자 칸과 같이) */}
                       <div className={s.v}>{known(ap.blocked)}</div>
-                      <div className={s.sub}>범위 밖 / 안전 규칙</div>
                     </div>
                     <div className={s.cell}>
                       <div className={s.k}>승인 필요로 보류</div>

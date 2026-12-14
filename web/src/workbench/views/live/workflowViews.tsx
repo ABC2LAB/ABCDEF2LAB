@@ -42,16 +42,12 @@ import s from "../../workbench.module.css";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { reasonText, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from "./urlParts";
 
-/** 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + 정적 자원). */
-export const GROUPS = [
-  "공개 페이지/API",
-  "상품/리뷰",
-  "계정/인증",
-  "장바구니/주문",
-  "결제/쿠폰",
-  "관리자",
-  "정적 자원",
-] as const;
+/**
+ * 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + JS 파일).
+ * JS 파일 = 화면이 불러오는 스크립트 파일(예전 이름 '정적 자원' → '스크립트' → 'JS 파일', 사용자 12/14).
+ * 이름은 한 낱말로 쓴다(사용자 12/14 — '공개 페이지/API' 처럼 둘을 붙이지 않음)
+ */
+export const GROUPS = ["API", "상품", "계정", "주문", "결제", "관리자", "JS 파일"] as const;
 /** 찾은 경로가 아직 없는 묶음. */
 export const missingGroups = (endpoints: readonly WorkflowEndpoint[]) =>
   GROUPS.filter((g) => !endpoints.some((e) => group(e) === g));
@@ -78,12 +74,12 @@ function treeEmpty(filter: string, total: number): string {
 export function group(e: WorkflowEndpoint): string {
   // 관리자 · 결제를 먼저 본다: /admin/users 는 관리자, /checkout 은 주문보다 결제 (시안 묶음과 같게)
   if (/admin/i.test(e.path)) return "관리자";
-  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제/쿠폰";
-  if (/user|account|auth|login/i.test(e.path)) return "계정/인증";
-  if (/cart|basket|order/i.test(e.path)) return "장바구니/주문";
-  if (/product|review/i.test(e.path)) return "상품/리뷰";
-  if (e.kind === "script") return "정적 자원";
-  return "공개 페이지/API";
+  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제";
+  if (/user|account|auth|login/i.test(e.path)) return "계정";
+  if (/cart|basket|order/i.test(e.path)) return "주문";
+  if (/product|review/i.test(e.path)) return "상품";
+  if (e.kind === "script") return "JS 파일";
+  return "API";
 }
 /** 보이는 묶음을 정해진 순서로 (목록에 없는 이름은 뒤에). */
 function orderGroups(names: Iterable<string>, order: readonly string[]): string[] {
@@ -574,7 +570,8 @@ function EndpointDetail({
     <>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`발견한 API / ${group(e)}`}</div>
+          {/* 머리 위 작은 글은 묶음 이름만('발견한 API /' 앞말은 뺐다, 사용자 12/14) */}
+          <div className={s.eyebrow}>{group(e)}</div>
           <h2>
             <span className={cx(s.m, s[e.method])}>{e.method}</span>{" "}
             <span className={s.p}>
