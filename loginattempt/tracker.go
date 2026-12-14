@@ -687,7 +687,14 @@ func (t *Tracker) setOutcomeLocked(a *attempt, outcome string) {
 			t.failures[a.cand.Identifier]++
 		}
 		if t.cfg.Exception && a.cand.AccountLabel != "" {
-			t.state[a.cand.AccountLabel] = StateLoggedOut
+			// 로그인됨이던 계정의 브라우저 재로그인(세션 없는 문맥의 예외)이 실패해도 앞 로그인은 그대로다. 그 세션을 다른 입구
+			// (Bash)가 들고 있을 수 있으므로 로그인됨으로 둔다(Codex Blue 리뷰 P1: 실패가 Bash 로그인의 상태를 지워 세션 없는
+			// Bash 로그인이 다시 예외를 받음). 그 사이 문맥을 닫았으면(detached) 문맥 초기화대로 로그인 안 됨이다.
+			if a.exception && a.priorState == StateLoggedIn && !a.detached {
+				t.state[a.cand.AccountLabel] = StateLoggedIn
+			} else {
+				t.state[a.cand.AccountLabel] = StateLoggedOut
+			}
 		}
 	case OutcomeSucceeded:
 		t.failures[a.cand.Identifier] = 0

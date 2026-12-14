@@ -696,6 +696,55 @@ func TestBrowserReloginWithoutSession(t *testing.T) {
 	}
 }
 
+// 직접 입구(Bash)로 로그인됨인 계정의 브라우저 재로그인이 실패해도 Bash 로그인의 상태를 지우지 않는다(Codex Blue 리뷰 P1).
+// 결과 불명 뒤에도 세션 없는 브라우저 문맥의 재로그인은 같은 규칙을 받고, 직접 입구 재로그인은 막는다(계약 §2-2).
+func TestBrowserReloginFailureKeepsDirectLogin(t *testing.T) {
+	tr, _ := newTracker(t, true)
+	inBrowser := func(r Request) Request { r.Context = "browser"; return r }
+	direct := formLogin("user2", "bravo-pass-2")
+	p := tr.Prepare(direct, false)
+	tr.Complete(p, "1", direct, redirect("/home", "Set-Cookie", "sid=user-session-b1"))
+	if tr.ExceptionState("tester-b") != StateLoggedIn {
+		t.Fatal("직접 로그인 뒤 상태")
+	}
+	browser := inBrowser(formLogin("user2", "bravo-pass-2"))
+	q := tr.Prepare(browser, false)
+	if !q.Exception {
+		t.Fatalf("세션 없는 브라우저 재로그인: %+v", q)
+	}
+	tr.Complete(q, "2", browser, html(200, loginPage))
+	if tr.ExceptionState("tester-b") != StateLoggedIn {
+		t.Fatal("브라우저 재로그인 실패가 직접 로그인 상태를 지움")
+	}
+	if q := tr.Prepare(formLogin("user2", "bravo-pass-2"), false); q.Exception || q.Refusal != RefusalLoggedIn {
+		t.Fatalf("브라우저 재로그인 실패 뒤 직접 입구 재로그인: %+v", q)
+	}
+	// 그 사이 문맥을 닫으면 문맥 초기화대로 로그인 안 됨이다.
+	q = tr.Prepare(inBrowser(formLogin("user2", "bravo-pass-2")), false)
+	if !q.Exception {
+		t.Fatalf("두 번째 브라우저 재로그인: %+v", q)
+	}
+	tr.ResetContext("browser")
+	tr.Complete(q, "4", browser, html(200, loginPage))
+	if tr.ExceptionState("tester-b") != StateLoggedOut {
+		t.Fatal("닫힌 문맥의 실패 뒤 상태")
+	}
+
+	tr2, _ := newTracker(t, true)
+	first := inBrowser(formLogin("user2", "bravo-pass-2"))
+	p = tr2.Prepare(first, false)
+	tr2.Unknown(p, "1")
+	if tr2.ExceptionState("tester-b") != StateLoggedIn {
+		t.Fatal("결과 불명 뒤 상태")
+	}
+	if q := tr2.Prepare(formLogin("user2", "bravo-pass-2"), false); q.Exception || q.Refusal != RefusalLoggedIn {
+		t.Fatalf("결과 불명 뒤 직접 입구 재로그인: %+v", q)
+	}
+	if q := tr2.Prepare(inBrowser(formLogin("user2", "bravo-pass-2")), false); !q.Exception {
+		t.Fatalf("결과 불명 뒤 세션 없는 브라우저 재로그인: %+v", q)
+	}
+}
+
 // 앞 로그인이 대조를 기다리는 사이 뒤 로그인이 실패하고, 그 뒤 앞 로그인의 성공이 확인되면 실시간 실패 수는 0이다. 진단
 // 단계가 탐색 기록으로 이어받은 수도 같아야 한다(#969 동찬 리뷰 P2).
 func TestSeedFollowsTransitionOrder(t *testing.T) {
