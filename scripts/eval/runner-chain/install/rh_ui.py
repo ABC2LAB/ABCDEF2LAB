@@ -517,8 +517,9 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             page.get_by_role("button", name="TXT 레코드 확인").click()
             page.wait_for_timeout(8000)
             text = main_text(page)
-            # 11/30 화면 문구: 승인 뒤 '서버가 소유 / 범위 / DNS / TLS 를 확인해 승인했습니다.'와 '승인 철회' 버튼(옛 '승인된 대상' 줄은 없어짐)
-            st.check("승인 완료 문구 보임", "확인해 승인했습니다" in text)
+            # 12/14 화면: 승인 뒤 안내 글('…확인해 승인했습니다.')은 없고 승인된 대상 줄(경로 / 메서드 / 상한 / 만료) ·
+            # '서버가 확인한 연결' 줄(승인된 대상에서만 보임)과 '승인 철회' 버튼이 남는다
+            st.check("승인된 대상 줄 보임", "서버가 확인한 연결" in text)
             st.check("'승인 철회' 버튼 보임", page.get_by_role("button", name="승인 철회").count() > 0)
             st.check("쓰기 메서드(POST) 승인됨", "POST" in text)
 
