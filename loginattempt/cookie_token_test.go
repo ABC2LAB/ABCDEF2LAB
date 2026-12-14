@@ -165,6 +165,26 @@ func TestTokenCarrierPrefersHeaderAcrossTokens(t *testing.T) {
 	}
 }
 
+// 쿠키로 실은 토큰도 공통 쿠키(세션 없는 응답이 여러 번 준 같은 이름·값)면 계정 표지로 쓰지 않는다(계약 §3, Codex Blue P2).
+func TestSharedTokenCookieIsNotAttributed(t *testing.T) {
+	tr, rec := newCookieTokenTracker(t, nil)
+	jsonTokenLogin(tr, "1")
+	tr.Observe(get("/rest/basket/1", "Cookie", "token="+cookieTok), Response{Status: 200, Header: http.Header{}})
+	if r := rec.last("exploration-1"); r.Outcome != OutcomeSucceeded || r.SessionSentAs != "Cookie:token=" {
+		t.Fatalf("대조: %+v", r)
+	}
+	h := hdr("Cookie", "token="+cookieTok)
+	if got := tr.SessionOf(h); !got.Confirmed {
+		t.Fatalf("공통 되기 전: %+v", got)
+	}
+	for i := 0; i < 2; i++ {
+		tr.Observe(get("/"), html(200, "<p>home</p>", "Set-Cookie", "token="+cookieTok+"; Path=/"))
+	}
+	if got := tr.SessionOf(h); got.Confirmed {
+		t.Fatalf("공통 토큰 쿠키를 확인 귀속: %+v", got)
+	}
+}
+
 // 토큰이 같은 이름 쿠키의 여러 값 가운데 하나로만 실린 요청으로는 대조를 세우지 않는다. Cookie 헤더 접두가 `Cookie:<이름>=`
 // 모양이 되어 깨끗한 쿠키 전달 방식으로 오인되면, 대상이 다른 값을 쓴 요청으로 성공을 세운다.
 func TestAmbiguousTokenCookieDoesNotConfirm(t *testing.T) {

@@ -742,6 +742,15 @@ func tokenCookieOf(sentAs string) (string, bool) {
 	return name, true
 }
 
+// sentTokenAsLocked는 sentTokenAs에 더해, 쿠키로 실은 토큰이면 그 이름·값이 공통 쿠키(sharedCookieLocked: 다른 계정 로그인도
+// 받았거나 세션 없는 응답이 여러 번 준 값)가 아니어야 한다(계약 §3 공통 쿠키는 귀속에 쓰지 않음, Codex Blue P2).
+func (t *Tracker) sentTokenAsLocked(a *attempt, h sentView, sentAs, value string) bool {
+	if name, ok := tokenCookieOf(sentAs); ok && t.sharedCookieLocked(a, name, value) {
+		return false
+	}
+	return sentTokenAs(h, sentAs, value)
+}
+
 // sentTokenAs는 토큰 값 value가 전달 방식 sentAs로 정확히 실렸는지 본다. 쿠키로 실은 토큰은 그 이름 쿠키의 값만 본다:
 // Cookie 헤더 전체는 다른 쿠키가 붙거나 순서가 바뀌면 달라진다(qwen4 3차 탐색에서 B 세션 요청이 하나도 귀속되지 않음, 12/15).
 // 헤더로 실은 토큰은 그 헤더 값이 접두+토큰과 정확히 같아야 한다.
@@ -866,7 +875,7 @@ func (t *Tracker) sessionMarkersLocked(a *attempt, h sentView) []string {
 	var out []string
 	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
 		value, ok := sessionToken(a)
-		if !ok || !sentTokenAs(h, a.row.SessionSentAs, value) {
+		if !ok || !t.sentTokenAsLocked(a, h, a.row.SessionSentAs, value) {
 			return nil
 		}
 		header, prefix, _ := strings.Cut(a.row.SessionSentAs, ":")
@@ -938,7 +947,7 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 		if tk.source != a.row.SessionSource || tk.name != names[0] {
 			continue
 		}
-		if sentTokenAs(h, sentAs, tk.value) {
+		if t.sentTokenAsLocked(a, h, sentAs, tk.value) {
 			return true
 		}
 	}
@@ -971,7 +980,7 @@ func (t *Tracker) carriesSessionLocked(a *attempt, h sentView) bool {
 		return false
 	}
 	value, ok := sessionToken(a)
-	return ok && sentTokenAs(h, a.row.SessionSentAs, value)
+	return ok && t.sentTokenAsLocked(a, h, a.row.SessionSentAs, value)
 }
 
 // cookieValue는 쿠키 이름·값 한 쌍이다.
