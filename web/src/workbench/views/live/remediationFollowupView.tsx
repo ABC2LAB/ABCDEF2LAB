@@ -112,18 +112,25 @@ function basisText(i: FollowupItem): string {
   return parts.length ? parts.join(" / ") : "—";
 }
 
+/** 비교에 쓴 뒤 점검의 이름(사용자 12/15 — 회차 번호 대신). 이름 없이 시작한 점검은 그 점검 시간으로 */
+const laterName = (row: URLRunSummary) => {
+  const at = row.finished_at ?? row.started_at;
+  return row.display_name?.trim() || (at ? `${when(at)} 점검` : "다시 한 점검");
+};
+
 /**
- * 종결 현황(사용자 11/30): 조치 n건 기준으로 수정 확인 / 다시 관찰됨 / 확인 불가 / 판정 전을 쌓은 막대 하나와 '%'.
- * % = 수정 확인 / 전체 — 다시 관찰됨, 확인 불가는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐다(사용자 12/15)
+ * 종결 현황(사용자 11/30): 조치마다 수정 확인 / 다시 관찰됨 / 확인 불가 / 판정 전을 쌓은 막대 하나와 '%'.
+ * % = 수정 확인 / 전체 — 다시 관찰됨, 확인 불가는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐고,
+ * '조치 n건 기준 / 비교 회차 #n' 줄 대신 비교한 점검 이름만 둔다(사용자 12/15 — 조치 수는 아래 '전체 n'과 같다)
  */
-function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
+function ClosureBar({ page, name }: { page: FollowupPage; name: string }) {
   const total = page.items.length;
   const fixed = stateCount(page, "fixed");
   const pct = total ? Math.round((fixed / total) * 100) : 0;
   return (
     <section className={s["fu-close"]} aria-label="종결 현황">
       <div className={s["fu-close-h"]}>
-        <span className={s.help}>{`조치 ${total}건 기준 / 비교 회차 #${run}`}</span>
+        <span className={s.help}>{name}</span>
         <span className={s["fu-pct"]}>
           <b>{`${pct}%`}</b>
         </span>
@@ -482,7 +489,7 @@ export function useReportFollowup(
         ) : null}
         {page && chosen ? (
           <>
-            <ClosureBar page={page} run={chosen.row.task_id as string} />
+            <ClosureBar page={page} name={laterName(chosen.row)} />
             <div className={s["fu-tools"]}>
               {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
               <div className={s.filters} role="group" aria-label="이행점검 결과 거르기">
