@@ -2455,9 +2455,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(header).not.toHaveTextContent("자산 커버리지");
     expect(within(header).getByText(/^토큰/)).toHaveTextContent(/^토큰 —$/);
     expect(header).toHaveTextContent("모델 합성 모델 / 로컬");
-    // 단계 줄: 보고서가 지금 단계이고, 앞 단계(자산 탐색 · 범위 확인 · 점검 진행)로 눌러서 돌아간다 (사용자 11/17)
+    // 단계 줄: 결과 보기가 지금 단계이고, 앞 단계(자산 탐색 · 범위 확인 · 점검 진행)로 눌러서 돌아간다 (사용자 11/17).
+    // 마지막 단계 이름은 '결과 보기'(사용자 12/14) — 화면 제목 · 안쪽 [보고서] 탭은 '보고서' 그대로
     const steps = within(header).getByRole("navigation", { name: "점검 단계" });
-    expect(within(steps).getByRole("link", { name: /보고서/ })).toHaveAttribute("aria-current", "step");
+    expect(within(steps).getByRole("link", { name: /결과 보기/ })).toHaveAttribute("aria-current", "step");
+    expect(steps).not.toHaveTextContent("보고서");
     expect(within(steps).getByRole("link", { name: /자산 탐색/ })).toHaveAttribute("href", "#crawl");
     expect(within(steps).getByRole("link", { name: /범위 확인/ })).toHaveAttribute("href", "#scope");
     expect(within(steps).getByRole("link", { name: /점검 진행/ })).toHaveAttribute("href", "#live");
@@ -2616,7 +2618,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(back).getByRole("button", { name: /다른 계정 책 조회 2/ })).toHaveAttribute("aria-current", "true");
   });
 
-  it("발견 상세 페이지에서 머리 단계 줄의 '보고서'를 눌러도 ← 처럼 발견 목록으로 돌아간다", async () => {
+  it("발견 상세 페이지에서 머리 단계 줄의 '결과 보기'를 눌러도 ← 처럼 발견 목록으로 돌아간다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
@@ -2628,7 +2630,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     expect(screen.getByRole("region", { name: "취약점 상세 페이지" })).toBeInTheDocument();
     const steps = screen.getByRole("navigation", { name: "점검 단계" });
-    fireEvent.click(within(steps).getByRole("link", { name: /보고서/ }));
+    fireEvent.click(within(steps).getByRole("link", { name: /결과 보기/ }));
     expect(screen.queryByRole("region", { name: "취약점 상세 페이지" })).toBeNull();
     const back = screen.getByRole("tabpanel", { name: "취약점 목록" });
     expect(within(back).getByRole("button", { name: /다른 계정 책 조회 2/ })).toHaveAttribute("aria-current", "true");
