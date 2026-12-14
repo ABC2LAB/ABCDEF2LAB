@@ -4194,6 +4194,212 @@ select.inp {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+/* 프로그램 재현 패널 단계 줄(시연 화면용, 12/15): 요청 → 계획 → 승인 → 실행 → 결과. 지난 단계 초록 ✓, 지금 단계 강조색, 멈춘 단계 빨강 ✕ */
+.fu-steps {
+  display: flex;
+  margin: 4px 0 6px;
+  padding: 12px 0 0;
+  list-style: none;
+}
+.fu-steps > li {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.fu-steps > li + li::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: calc(50% + 17px);
+  left: calc(-50% + 17px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--rule);
+}
+.fu-steps > li.fu-step-done::before,
+.fu-steps > li.fu-step-cur::before,
+.fu-steps > li.fu-step-stop::before {
+  background: var(--ok);
+}
+.fu-step-dot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--rule-2);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.fu-step-dot > .ic {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.8;
+}
+.fu-step-n {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.fu-step-t {
+  min-height: 15px;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.fu-step-done .fu-step-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg);
+}
+.fu-step-done .fu-step-n {
+  color: var(--ink);
+}
+.fu-step-cur .fu-step-dot {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.fu-step-cur .fu-step-n {
+  color: var(--accent-ink);
+}
+.fu-step-live .fu-step-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-step-stop .fu-step-dot {
+  border-color: var(--hi);
+  background: var(--hi);
+  color: var(--bg);
+}
+.fu-step-stop .fu-step-n {
+  color: var(--hi);
+}
+/* 프로그램 결과 카드: 결과 색 바탕에 둥근 아이콘, 결과 이름 크게, 밑에 까닭과 끝난 시각 */
+.fu-out {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-out-ic {
+  display: grid;
+  grid-row: span 3;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  color: var(--bg);
+}
+.fu-out-ic > .ic {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.6;
+}
+.fu-out-t {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fu-out-why {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.fu-out-at {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fu-out-fixed {
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--ok-bg);
+}
+.fu-out-fixed .fu-out-ic {
+  background: var(--ok);
+}
+.fu-out-reproduced {
+  border-color: color-mix(in srgb, var(--hi) 35%, transparent);
+  background: var(--hi-bg);
+}
+.fu-out-reproduced .fu-out-ic {
+  background: var(--hi);
+}
+/* 계획 확인 카드: 강조색 테두리, 계획 값 네 칸(2 x 2), 밑에 안내와 승인 단추 */
+.fu-plan {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-bg);
+}
+.fu-plan > p {
+  margin: 0;
+}
+.fu-plan-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-plan-facts > li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.fu-plan-facts > li > span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fu-plan-facts > li > b {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+/* 실행 중 표시: 도는 고리 + 한 줄 */
+.fu-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fu-spin {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-step-live .fu-step-dot,
+  .fu-spin {
+    animation: none;
+  }
+}
 /* 근거 관찰 고르기: 줄마다 테두리 칸, 고른 줄은 강조색(12/15) */
 .fu-ev {
   padding: 8px 10px;

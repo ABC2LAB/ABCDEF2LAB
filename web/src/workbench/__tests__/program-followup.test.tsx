@@ -548,12 +548,37 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
 
     const plan = await within(panel).findByRole("heading", { name: "계획 확인" });
     const planBox = plan.parentElement as HTMLElement;
-    expect(planBox).toHaveTextContent(/최대 10건 \/ 다시 보내기 없음/);
-    expect(planBox).toHaveTextContent("10초");
+    // 계획 카드(시연 화면용, 12/15): 대상 요청 / 다시 보내기 / 요청당 제한 / 승인 기한 네 칸
+    const fact = (k: string) => within(planBox).getByText(k).closest("li");
+    expect(fact("대상 요청")).toHaveTextContent("최대 10건");
+    expect(fact("다시 보내기")).toHaveTextContent("없음");
+    expect(fact("요청당 제한")).toHaveTextContent("10초");
+    expect(fact("승인 기한")).toHaveTextContent(/^승인 기한\d\d\/\d\d \d\d:\d\d$/);
+    // 단계 줄: 요청, 계획은 지난 단계(✓), 지금은 승인
+    const steps = within(panel).getByRole("list", { name: "프로그램 재현 단계" });
+    const step = (k: string) => within(steps).getByText(k).closest("li");
+    expect(step("요청")).toHaveClass(s["fu-step-done"]);
+    expect(step("계획")).toHaveClass(s["fu-step-done"]);
+    expect(step("승인")).toHaveAttribute("aria-current", "step");
+    expect(step("결과")).toHaveClass(s["fu-step-todo"]);
     expect(within(row.closest("section") as HTMLElement).getByText("승인 대기")).toBeInTheDocument();
     fireEvent.click(within(planBox).getByRole("button", { name: "승인하고 실행" }));
     expect(await within(panel).findByText("프로그램: 다시 재현됨")).toBeInTheDocument();
     expect(within(panel).getByText("끝남")).toBeInTheDocument();
+    // 결과 카드는 결과 색(다시 재현됨 = 빨강)과 아이콘, 단계 줄은 다 지남. 지난 '승인했어요' 안내는 접는다
+    expect(within(panel).getByText("프로그램: 다시 재현됨").closest(`.${s["fu-out"]}`)).toHaveClass(
+      s["fu-out-reproduced"],
+    );
+    expect(
+      within(panel).getByText("프로그램: 다시 재현됨").closest(`.${s["fu-out"]}`)?.querySelector("svg"),
+    ).not.toBeNull();
+    for (const k of ["요청", "계획", "승인", "실행", "결과"])
+      expect(
+        within(within(panel).getByRole("list", { name: "프로그램 재현 단계" }))
+          .getByText(k)
+          .closest("li"),
+      ).toHaveClass(s["fu-step-done"]);
+    expect(panel).not.toHaveTextContent("승인했어요");
     expect(JSON.parse(String(posts("/approve")[0]?.[1]?.body))).toEqual({ plan_digest: D("e") });
     expect(panel).toHaveTextContent("여전히 보여요");
     expect(panel).toHaveTextContent("#77");

@@ -42,7 +42,7 @@ import { Icon } from "../../ui/icons";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { ProgramPanel, ProgramRunLine, ProgramSection, useProgramFollowups } from "./programFollowupView";
-import { VerdictTag } from "./verdictTag";
+import { StateIcon, VerdictTag } from "./verdictTag";
 
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
@@ -54,16 +54,6 @@ const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
   inconclusive: "ap",
   pending: "ex",
 };
-/** 결과마다 아이콘(상태는 색만으로 말하지 않는다 — 요약 칸, 표 딱지, 판정 단추가 같은 모양, 12/15). 미점검은 가로줄 */
-const STATE_ICON = { fixed: "check", reproduced: "x", inconclusive: "alert" } as const;
-function StateIcon({ st }: { st: FollowupState }) {
-  if (st !== "pending") return <Icon name={STATE_ICON[st]} />;
-  return (
-    <svg className={s.ic} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M7 12h10" />
-    </svg>
-  );
-}
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");
 const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) => followupState(i) === st).length;
 /** 표 위험도 순서(높은 것부터, 위험도 없는 조치는 맨 뒤) */

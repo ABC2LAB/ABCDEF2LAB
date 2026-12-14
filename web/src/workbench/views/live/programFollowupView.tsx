@@ -36,7 +36,7 @@ import { type Poll, usePoll } from "../../live/usePoll";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, HelpTip, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
-import { VerdictTag } from "./verdictTag";
+import { StateIcon, VerdictTag } from "./verdictTag";
 
 /** 서버가 혼자 다음 단계로 넘기는 동안(계획 · 실행) 다시 읽는 간격. 후보 재현 검증 카드와 같다 */
 const ACTIVE_POLL_MS = 4000;
@@ -91,7 +91,12 @@ function StateTag({ request, entryId }: { request: ProgramRequest | null; entryI
   if (!request) return <span className={s.help}>요청 전</span>;
   const result = programResultFor(request, entryId);
   if (result)
-    return <span className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>{PROGRAM_OUTCOME_TEXT[result.outcome]}</span>;
+    return (
+      <span className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>
+        <StateIcon st={result.outcome} />
+        {PROGRAM_OUTCOME_TEXT[result.outcome]}
+      </span>
+    );
   const st = request.latest.state;
   return <span className={cx(s.tag, stateTone(st))}>{PROGRAM_STATE_TEXT[st]}</span>;
 }
@@ -295,7 +300,86 @@ export function ProgramSection({
   );
 }
 
-/** 조치 하나의 오른쪽 패널: 지금 상태 · 계획 확인과 승인 · 중지 · 결과 */
+/** 패널 단계 줄(시연 화면용, 12/15): 요청 → 계획 → 승인 → 실행 → 결과. 서버가 준 상태만 옮기고 지어내지 않는다 */
+const STEP_NAMES = ["요청", "계획", "승인", "실행", "결과"] as const;
+/** 상태 → 지금 단계(0부터, 다 끝났으면 5)와 그 단계에서 멈췄는지. 요청 전이면 -1 */
+function stepOf(st: ProgramState | null, planExpired: boolean): { at: number; stopped: boolean } {
+  switch (st) {
+    case null:
+      return { at: -1, stopped: false };
+    case "requested":
+    case "planned":
+      return { at: 1, stopped: false };
+    case "awaiting_approval":
+      return { at: 2, stopped: planExpired };
+    case "rejected":
+    case "expired":
+      return { at: 2, stopped: true };
+    case "approved":
+    case "running":
+      return { at: 3, stopped: false };
+    case "failed":
+    case "cancelled":
+      return { at: 3, stopped: true };
+    case "completed":
+      return { at: STEP_NAMES.length, stopped: false };
+  }
+}
+/** 단계마다 그 단계에 닿은 시각(시:분). 사건 기록이 없으면 비운다 */
+const STEP_REACHED: ReadonlyArray<ReadonlySet<ProgramState>> = [
+  new Set(["requested"]),
+  new Set(["awaiting_approval"]),
+  new Set(["approved", "rejected", "expired"]),
+  new Set(["running", "failed", "cancelled"]),
+  new Set(["completed"]),
+];
+function stepTime(request: ProgramRequest, i: number): string {
+  if (i === 0) return dateTimeOf(request.requested_at).slice(11, 16);
+  const events = request.events?.length ? request.events : [request.latest];
+  const hit = events.find((e) => STEP_REACHED[i]?.has(e.state));
+  return hit ? dateTimeOf(hit.at).slice(11, 16) : "";
+}
+type StepTone = "done" | "cur" | "stop" | "todo";
+function stepToneOf(i: number, at: number, stopped: boolean): StepTone {
+  if (i < at) return "done";
+  if (i > at) return "todo";
+  return stopped ? "stop" : "cur";
+}
+function StepMark({ tone, n }: { tone: StepTone; n: number }) {
+  if (tone === "done") return <Icon name="check" />;
+  if (tone === "stop") return <Icon name="x" />;
+  return <>{n}</>;
+}
+function ProgramSteps({ request, planExpired }: { request: ProgramRequest | null; planExpired: boolean }) {
+  const st = request?.latest.state ?? null;
+  const { at, stopped } = stepOf(st, planExpired);
+  const moving = !!st && MOVING.has(st);
+  return (
+    <ol className={s["fu-steps"]} aria-label="프로그램 재현 단계">
+      {STEP_NAMES.map((name, i) => {
+        const tone = stepToneOf(i, at, stopped);
+        const time = request && i <= at ? stepTime(request, i) : "";
+        return (
+          <li
+            key={name}
+            className={cx(s[`fu-step-${tone}`], tone === "cur" && moving && s["fu-step-live"])}
+            aria-current={tone === "cur" ? "step" : undefined}
+          >
+            <span className={s["fu-step-dot"]} aria-hidden="true">
+              <StepMark tone={tone} n={i + 1} />
+            </span>
+            <span className={s["fu-step-n"]}>{name}</span>
+            <span className={s["fu-step-t"]}>{time}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+/** 승인 기한 같은 짧은 시각(월/일 시:분) */
+const shortAt = (iso: string) => dateTimeOf(iso).slice(5, 16).replace("-", "/");
+
+/** 조치 하나의 오른쪽 패널: 단계 줄, 결과, 계획 확인과 승인, 중지, 지금 상태 */
 export function ProgramPanel({
   task,
   item,
@@ -393,6 +477,14 @@ export function ProgramPanel({
   const ended = !st || PROGRAM_ENDED.has(st) || (st === "awaiting_approval" && planExpired);
   const recordOk =
     /^[1-9][0-9]*$/.test(item.record_id) && Number.isSafeInteger(Number(item.record_id)) && !!item.original_digest;
+  const showMsg = !!msg && (msg.err || !result);
+  const showRun =
+    ended ||
+    st === "requested" ||
+    (!!st && MOVING.has(st)) ||
+    ((st === "approved" || st === "running") && !!plan) ||
+    !recordOk ||
+    showMsg;
   return (
     <section className={s["fu-panel"]} aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
       <div className={s["vi-head"]}>
@@ -402,6 +494,109 @@ export function ProgramPanel({
         </div>
         <CloseInspButton label="프로그램 재현 상세" />
       </div>
+      <ProgramSteps request={request} planExpired={planExpired} />
+      {result ? (
+        <Isec t="프로그램 결과">
+          {/* 결과는 한눈에 읽히는 카드(시연 화면용, 12/15): 아이콘, 결과 이름, 까닭, 끝난 시각 */}
+          <div className={cx(s["fu-out"], s[`fu-out-${result.outcome}`])}>
+            <span className={s["fu-out-ic"]} aria-hidden="true">
+              <StateIcon st={result.outcome} />
+            </span>
+            <b className={s["fu-out-t"]}>{PROGRAM_OUTCOME_TEXT[result.outcome]}</b>
+            <span className={s["fu-out-why"]}>{programReasonText(result.reason)}</span>
+            <span className={s["fu-out-at"]}>{`${shortAt(result.completed_at)} 끝남`}</span>
+          </div>
+          <p className={s.help}>이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 저장해요.</p>
+        </Isec>
+      ) : null}
+      {st === "awaiting_approval" && plan ? (
+        <Isec t="계획 확인">
+          <div className={s["fu-plan"]}>
+            <ul className={s["fu-plan-facts"]}>
+              <li>
+                <span>대상 요청</span>
+                <b>{`최대 ${plan.max_requests}건`}</b>
+              </li>
+              <li>
+                <span>다시 보내기</span>
+                <b>없음</b>
+              </li>
+              <li>
+                <span>요청당 제한</span>
+                <b>{`${Math.ceil(plan.request_timeout_ms / MS_PER_SECOND)}초`}</b>
+              </li>
+              <li>
+                <span>승인 기한</span>
+                <b>{shortAt(plan.expires_at)}</b>
+              </li>
+            </ul>
+            {planExpired ? (
+              <p className={s.err}>계획 승인 기한이 지났어요. 새로 요청해 주세요.</p>
+            ) : (
+              <>
+                <p className={s.help}>
+                  승인하면 이 계획 범위 안에서만 대상에 요청을 보내요. 범위 밖 요청은 E②가 막고, 결과를 모르는 요청은
+                  다시 보내지 않아요.
+                </p>
+                <div className={s.acts}>
+                  <button
+                    className={cx(s.btn, s.pri)}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => decide("approve", "승인했어요. 계획 범위 안에서 실행해요.")}
+                  >
+                    승인하고 실행
+                  </button>
+                  <button
+                    className={s.btn}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => decide("reject", "거절했어요. 대상에 보내지 않았어요.")}
+                  >
+                    거절
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </Isec>
+      ) : null}
+      {/* 실행 칸은 보일 것이 있을 때만(승인 대기 중엔 버튼이 위 계획 카드에 있어 빈 제목만 남던 것, 12/15) */}
+      {showRun ? (
+        <Isec t="실행">
+          {st && MOVING.has(st) ? (
+            <p className={s["fu-busy"]}>
+              <span className={s["fu-spin"]} aria-hidden="true" />
+              {st === "planned" ? "계획을 세우는 중이에요." : "후속 실행이 진행 중이에요."}
+            </p>
+          ) : null}
+          <div className={s.acts}>
+            {ended ? (
+              <button
+                className={cx(s.btn, st === "awaiting_approval" || !st ? s.pri : undefined)}
+                type="button"
+                disabled={busy || !loaded || !recordOk}
+                onClick={start}
+              >
+                {request ? "새로 요청" : "프로그램으로 다시 확인"}
+              </button>
+            ) : null}
+            {st === "requested" ? (
+              <button className={cx(s.btn, s.pri)} type="button" disabled={busy} onClick={replan}>
+                계획 다시 세우기
+              </button>
+            ) : null}
+            {(st === "approved" || st === "running") && plan ? cancelControl : null}
+          </div>
+          {!recordOk ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 요청할 수 없어요.</p> : null}
+          {/* 결과가 나오면 결과 카드가 말하므로 지난 '승인했어요' 같은 안내는 접는다(오류는 그대로 보인다) */}
+          {msg && showMsg ? (
+            <p className={msg.err ? s.err : s.help} role={msg.err ? "alert" : "status"}>
+              {msg.text}
+            </p>
+          ) : null}
+        </Isec>
+      ) : null}
       <Isec t="지금 상태">
         <Kv
           rows={[
@@ -422,91 +617,6 @@ export function ProgramPanel({
               : []),
           ]}
         />
-      </Isec>
-      {result ? (
-        <Isec t="프로그램 결과">
-          <Kv
-            rows={[
-              [
-                "결과",
-                <span key="r" className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>
-                  {PROGRAM_OUTCOME_TEXT[result.outcome]}
-                </span>,
-              ],
-              ["까닭", programReasonText(result.reason)],
-              ["끝난 시간", dateTimeOf(result.completed_at)],
-            ]}
-          />
-          <p className={s.help}>이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 저장해요.</p>
-        </Isec>
-      ) : null}
-      {st === "awaiting_approval" && plan ? (
-        <Isec t="계획 확인">
-          <Kv
-            rows={[
-              ["대상 요청", `최대 ${plan.max_requests}건 / 다시 보내기 없음`],
-              ["요청당 제한", `${Math.ceil(plan.request_timeout_ms / MS_PER_SECOND)}초`],
-              ["승인 기한", dateTimeOf(plan.expires_at)],
-            ]}
-          />
-          {planExpired ? (
-            <p className={s.err}>계획 승인 기한이 지났어요. 새로 요청해 주세요.</p>
-          ) : (
-            <>
-              <p className={s.help}>
-                승인하면 이 계획 범위 안에서만 대상에 요청을 보내요. 범위 밖 요청은 E②가 막고, 결과를 모르는 요청은 다시
-                보내지 않아요.
-              </p>
-              <div className={s.acts}>
-                <button
-                  className={cx(s.btn, s.pri)}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => decide("approve", "승인했어요. 계획 범위 안에서 실행해요.")}
-                >
-                  승인하고 실행
-                </button>
-                <button
-                  className={s.btn}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => decide("reject", "거절했어요. 대상에 보내지 않았어요.")}
-                >
-                  거절
-                </button>
-              </div>
-            </>
-          )}
-        </Isec>
-      ) : null}
-      <Isec t="실행">
-        {st && MOVING.has(st) ? (
-          <p className={s.help}>{st === "planned" ? "계획을 세우는 중이에요." : "후속 실행이 진행 중이에요."}</p>
-        ) : null}
-        <div className={s.acts}>
-          {ended ? (
-            <button
-              className={cx(s.btn, st === "awaiting_approval" || !st ? s.pri : undefined)}
-              type="button"
-              disabled={busy || !loaded || !recordOk}
-              onClick={start}
-            >
-              {request ? "새로 요청" : "프로그램으로 다시 확인"}
-            </button>
-          ) : null}
-          {st === "requested" ? (
-            <button className={cx(s.btn, s.pri)} type="button" disabled={busy} onClick={replan}>
-              계획 다시 세우기
-            </button>
-          ) : null}
-          {(st === "approved" || st === "running") && plan ? cancelControl : null}
-        </div>
-        {!recordOk ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 요청할 수 없어요.</p> : null}
-        {msg ? (
-          <p className={msg.err ? s.err : s.help} role={msg.err ? "alert" : "status"}>
-            {msg.text}
-          </p>
-        ) : null}
       </Isec>
       <Isec t="원래 조치">
         <Kv
