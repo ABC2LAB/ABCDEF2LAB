@@ -744,7 +744,7 @@ export function UrlLiveLive() {
   const liveInspRef = useScrollTopOnChange<HTMLElement>(picked ?? (apShown ? "approvals" : null));
   let inspLabel = "진행 요약";
   if (picked) inspLabel = "취약점 상세";
-  else if (apShown) inspLabel = "처리된 승인 요청";
+  else if (apShown) inspLabel = "승인 요청 완료";
   const runEnded = !job || URL_ENDED_STATES.includes(job.state);
   // 같은 자료로 후보 줄에 취약점 이름도 붙인다(사용자 11/24). 그래서 고른 동안만이 아니라 후보가 있으면 읽고, 새 후보가
   // 오면 바로 다시 읽는다(그 사이엔 쉬었다가)
@@ -1081,7 +1081,7 @@ export function UrlLiveLive() {
                 title={
                   ended
                     ? `승인 기록 ${savedAp.data?.approvals.length ?? 0}`
-                    : `처리된 요청 ${a.rows.filter((r) => r.state !== "pending").length}`
+                    : `요청 완료 ${a.rows.filter((r) => r.state !== "pending").length}`
                 }
               />
               {ended && job.task_id ? (

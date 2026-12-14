@@ -1948,14 +1948,14 @@ describe("점검 진행", () => {
     expect(within(queue).getAllByRole("button", { expanded: true })).toHaveLength(1);
     expect(within(queue).getByText("/api/items/3")).toBeInTheDocument();
     expect(within(queue).queryByText("/api/items/1")).toBeNull();
-    const doneBtn = within(queue).getByRole("button", { name: "처리된 요청 2" });
+    const doneBtn = within(queue).getByRole("button", { name: "요청 완료 2" });
     expect(doneBtn).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(doneBtn);
-    const side = screen.getByRole("complementary", { name: "처리된 승인 요청" });
-    expect(within(side).getByRole("heading", { level: 2, name: "처리된 요청 2" })).toBeInTheDocument();
+    const side = screen.getByRole("complementary", { name: "승인 요청 완료" });
+    expect(within(side).getByRole("heading", { level: 2, name: "요청 완료 2" })).toBeInTheDocument();
     expect(doneBtn).toHaveAttribute("aria-pressed", "true");
     // 최근 것부터: 거부(01:00:02) → 허용(01:00:01). 줄을 펼쳐도 승인 · 거부 버튼은 없다
-    const rows = within(within(side).getByRole("list", { name: "처리된 요청" })).getAllByRole("button");
+    const rows = within(within(side).getByRole("list", { name: "요청 완료" })).getAllByRole("button");
     expect(rows.map((r) => r.textContent?.match(/\/api\/items\/\d/)?.[0])).toEqual(["/api/items/2", "/api/items/1"]);
     expect(rows[0]).toHaveTextContent("거부");
     expect(rows[1]).toHaveTextContent("허용");
@@ -1971,14 +1971,14 @@ describe("점검 진행", () => {
     ).toEqual(["허용 1", "거부 1"]);
     fireEvent.click(within(fil).getByRole("button", { name: "거부 1" }));
     const only = () =>
-      within(within(side).getByRole("list", { name: "처리된 요청" }))
+      within(within(side).getByRole("list", { name: "요청 완료" }))
         .getAllByRole("button")
         .map((r) => r.textContent?.match(/\/api\/items\/\d/)?.[0]);
     expect(only()).toEqual(["/api/items/2"]);
     fireEvent.click(within(fil).getByRole("button", { name: "거부 1" }));
     expect(only()).toEqual(["/api/items/2", "/api/items/1"]);
     // 거르기로 줄이 다시 그려졌으니 다시 찾는다
-    const allowedRow = within(within(side).getByRole("list", { name: "처리된 요청" })).getByRole("button", {
+    const allowedRow = within(within(side).getByRole("list", { name: "요청 완료" })).getByRole("button", {
       name: /\/api\/items\/1/,
     });
     fireEvent.click(allowedRow);
@@ -2050,7 +2050,7 @@ describe("점검 진행", () => {
     expect(vi.mocked(api.fetchRequestApprovals)).not.toHaveBeenCalled();
     expect(vi.mocked(saved.readSavedApprovals).mock.calls[0][0]).toBe("42");
     fireEvent.click(within(queue).getByRole("button", { name: "승인 기록 3" }));
-    const side = screen.getByRole("complementary", { name: "처리된 승인 요청" });
+    const side = screen.getByRole("complementary", { name: "승인 요청 완료" });
     expect(within(side).getByRole("heading", { level: 2, name: "승인 기록 3" })).toBeInTheDocument();
     const list = within(side).getByRole("list", { name: "승인 기록" });
     await within(list).findByText("/api/items/{id}");
@@ -2217,9 +2217,9 @@ describe("점검 진행", () => {
     // 승인 요청 줄 = 메서드 · 경로 · 계획 제목 · 상태 · 받은 시각(사용자 11/24). 대기 요청은 처음부터 펼쳐 미리보기 · 승인/거부가
     // 바로 보이고, 여러 개여도 먼저 온 하나만 그 자리에(사용자 11/25) — 남은 수는 머리 '대기 n'. 줄을 누르면 접힌다
     const decide = await screen.findByRole("region", { name: "승인 요청" });
-    // 머리엔 대기 수만(처리된 요청이 없으면 [처리된 요청] 버튼도 없다, 사용자 11/25)
+    // 머리엔 대기 수만(처리된 요청이 없으면 [요청 완료] 버튼도 없다, 사용자 11/25)
     expect(within(decide).getByText("대기 2")).toBeInTheDocument();
-    expect(within(decide).queryByRole("button", { name: /처리된 요청/ })).toBeNull();
+    expect(within(decide).queryByRole("button", { name: /요청 완료/ })).toBeNull();
     // 받은 시각이 같아 먼저 온(목록 앞) /api/users/1 하나만 보인다
     expect(within(decide).getByText("/api/users/1")).toBeInTheDocument();
     expect(within(decide).queryByText("/api/users/2")).toBeNull();

@@ -1,5 +1,5 @@
 // 점검 진행 승인 요청 칸(사용자 11/25): 대기 요청은 먼저 온 하나만 펼쳐 보이고, 승인 · 거부하면 다음 요청이 같은 자리에 뜬다.
-// 처리된 요청은 가운데에 남지 않고 머리 [처리된 요청 n]으로 넘어간다.
+// 처리된 요청은 가운데에 남지 않고 머리 [요청 완료 n]으로 넘어간다.
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -59,13 +59,13 @@ it("대기 요청은 먼저 온 하나만 펼쳐 보이고, 처리하면 다음 
   expect(within(sec()).getByText("/api/items/1")).toBeInTheDocument();
   expect(within(sec()).getByRole("button", { name: /\/api\/items\/1/ })).toHaveAttribute("aria-expanded", "true");
   expect(within(sec()).getByRole("button", { name: "승인" })).toBeInTheDocument();
-  // 첫 요청을 승인하면 다음(/api/items/2)이 같은 자리에, 처리된 것은 [처리된 요청 1]로
+  // 첫 요청을 승인하면 다음(/api/items/2)이 같은 자리에, 처리된 것은 [요청 완료 1]로
   rerender(queue([row(3), row(1, "allowed"), row(2)]));
   expect(within(sec()).getByText("대기 2")).toBeInTheDocument();
   expect(within(sec()).getAllByRole("listitem")).toHaveLength(1);
   expect(within(sec()).getByText("/api/items/2")).toBeInTheDocument();
   expect(within(sec()).queryByText("/api/items/1")).toBeNull();
-  expect(within(sec()).getByRole("button", { name: "처리된 요청 1" })).toBeInTheDocument();
+  expect(within(sec()).getByRole("button", { name: "요청 완료 1" })).toBeInTheDocument();
   // 다음도 처음부터 펼쳐져 있다
   expect(within(sec()).getByRole("button", { name: /\/api\/items\/2/ })).toHaveAttribute("aria-expanded", "true");
 });

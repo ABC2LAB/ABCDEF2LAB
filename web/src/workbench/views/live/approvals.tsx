@@ -369,7 +369,7 @@ export const doneApprovals = (rows: readonly RequestApproval[]) =>
 
 /**
  * 점검 진행 가운데의 승인 요청 칸(사용자 11/24 목록, 11/25): 승인 대기 요청만 목록으로 둔다 — 처리된 요청이 계속 쌓여 대기
- * 요청이 묻혔다. 처리된 요청(허용 · 거부 · 만료 · 취소)은 머리의 [처리된 요청 n]을 누르면 오른쪽 패널에 목록으로 뜨고, 패널의
+ * 요청이 묻혔다. 처리된 요청(허용 / 거부 / 만료 / 취소)은 머리의 [요청 완료 n]을 누르면 오른쪽 패널에 목록으로 뜨고, 패널의
  * [← 진행 요약]으로 돌아온다(발견 목록에서 취약점을 누를 때와 같은 방식).
  */
 export function ApprovalQueue({
@@ -403,7 +403,7 @@ export function ApprovalQueue({
             aria-pressed={doneShown}
             onClick={onShowDone}
           >
-            {`처리된 요청 ${doneN}`}
+            {`요청 완료 ${doneN}`}
           </button>
         ) : null}
       </div>
@@ -456,7 +456,7 @@ export function ApprovalHistory({
   const [open, setOpen] = useState<string | null>(null);
   const [only, setOnly] = useState<DoneFilter | null>(null);
   const done = doneApprovals(a.rows);
-  if (!done.length) return <p className={s.empty}>처리된 요청이 없습니다.</p>;
+  if (!done.length) return <p className={s.empty}>완료된 요청이 없습니다.</p>;
   const countOf = (k: DoneFilter) => done.filter((r) => doneGroup(r) === k).length;
   const chips = DONE_FILTERS.filter(([k]) => countOf(k) > 0);
   const shown = only ? done.filter((r) => doneGroup(r) === only) : done;
@@ -489,7 +489,7 @@ function ApprovalHistoryList({
   planTitle: (intentId: RequestApproval["intent_id"]) => string | undefined;
 }) {
   return (
-    <ul className={cx(s.apq, s["apq-side"])} aria-label="처리된 요청">
+    <ul className={cx(s.apq, s["apq-side"])} aria-label="요청 완료">
       {rows.map((r) => (
         <ApprovalRow
           key={r.id}
