@@ -80,8 +80,8 @@ function draftInput(
 
 // 진단 모드 고르기: 이름만(사용자 12/14 — 두 모드 밑 설명 문장 뺌)
 const MODES = [
-  ["user_approval_v1", "사용자 승인"],
-  ["ai_auto_v1", "AI 자동"],
+  ["user_approval_v1", "확인하며 점검"],
+  ["ai_auto_v1", "AI 자동 승인"],
 ] as const;
 
 // 요약 '쓰기 요청' 줄의 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐

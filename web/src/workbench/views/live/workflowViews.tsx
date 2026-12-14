@@ -1913,7 +1913,7 @@ export function WorkflowReport() {
         {/* 탐색 수(발견한 API · 방문)는 보고서 머리 줄이 길어 여기 옆 글로(사용자 11/19) */}
         <span
           className={s.aside}
-        >{`${flow.mode === "ai_auto_v1" ? "AI 자동" : "사용자 승인"} / ${flowStageText[flow.stage]} / 발견한 API ${flow.counts.found} / 방문 ${flow.counts.visited} / 고른 경로 ${picked.length}`}</span>
+        >{`${flow.mode === "ai_auto_v1" ? "AI 자동 승인" : "확인하며 점검"} / ${flowStageText[flow.stage]} / 발견한 API ${flow.counts.found} / 방문 ${flow.counts.visited} / 고른 경로 ${picked.length}`}</span>
       </div>
       <div className={s.list} id="rWorkflowList">
         {shown.map((e) => (

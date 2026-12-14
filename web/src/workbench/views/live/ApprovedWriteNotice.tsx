@@ -28,8 +28,8 @@ export function ApprovedWriteNotice({ scope }: { scope: URLDiagnosisScope | unde
       </p>
       <p>
         {scope.approval_mode === "preauthorized_scope"
-          ? `자동 모드: 사전 승인된 쓰기 메서드(${writes.join(" / ")})는 요청마다 수동 확인하지 않고 보냅니다.`
-          : "사용자 승인 모드: 쓰기 요청은 요청마다 사람이 내용을 확인하고 승인한 뒤 보냅니다."}
+          ? `AI 자동 승인: 사전 승인된 쓰기 메서드(${writes.join(" / ")})는 요청마다 수동 확인하지 않고 보냅니다.`
+          : "확인하며 점검: 쓰기 요청은 요청마다 사람이 내용을 확인하고 승인한 뒤 보냅니다."}
       </p>
     </section>
   );
