@@ -89,6 +89,35 @@ func TestCoverageSignalsGoalClosure(t *testing.T) {
 	if b.signature == d.signature {
 		t.Fatalf("new snapshot did not change signal signature: %s", d.signature)
 	}
+	// 스냅샷이 있는 두 기록도 의도별 송신 수가 다르면 다른 진행이다(있고 없음만 보지 않는다).
+	otherSnapshot := signalTestEntry("data_exposure", "Check whether the internal URL is needed", 1)
+	otherSnapshot.SignalSentBy = map[int64]map[int64]int{21: {5: 2}}
+	if e := signalTestVerdict(t, one, provenanceRecord(5, otherSnapshot)); d.signature == e.signature {
+		t.Fatalf("snapshot values did not change signal signature: %s", e.signature)
+	}
+}
+
+// 출처 하한이 유형 일부를 untested로 옮기려고 자산을 떼어 낸 항목도 tried 송신 수를 지닌다. 남은 tried가 신호 뒤 새 송신을
+// 가리키면 신호를 닫는다.
+func TestCoverageSignalsClosedByProvenanceSplitTried(t *testing.T) {
+	t.Setenv(CoverageTriedProvenanceEnv, "on")
+	t.Setenv(CoverageObjectSessionFloorEnv, "off")
+	t.Setenv(CoverageDepthFloorEnv, "off")
+	two := []E2HTTPSentRequest{{Method: "GET", Path: "/api/profile", IntentID: 5}, {Method: "GET", Path: "/api/profile", IntentID: 5}}
+	signal := signalTestEntry("data_exposure", "Check whether the internal URL is needed", 1)
+	signal.SignalSentBy = map[int64]map[int64]int{21: {5: 1}}
+	// 송신 2번에 능동 유형 셋이라 셋은 하한에 걸려 떼어지고, 응답 유형 data_exposure만 tried로 남는다.
+	tried := provenanceEntry(21, "data_exposure", "injection", "mass_assignment", "path_traversal")
+	tried.TriedSent = map[int64]int{21: 2}
+	filtered, drops := coverageWithProvenance([]coverageRecord{provenanceRecord(5, tried)}, provenanceEndpoints()[:1], two)
+	if len(drops) != 1 || len(filtered[0].Entries) != 1 || !slices.Equal(filtered[0].Entries[0].Tried, []string{"data_exposure"}) ||
+		filtered[0].Entries[0].TriedSent[21] != 2 {
+		t.Fatalf("provenance split lost the kept tried or its send count: %+v %+v", filtered, drops)
+	}
+	v := signalTestVerdict(t, two, provenanceRecord(5, signal), provenanceRecord(5, tried))
+	if strings.Contains(v.refusal, "open signals still need follow-up") {
+		t.Fatalf("tried kept after the provenance split did not close the signal: %s", v.refusal)
+	}
 }
 
 func TestCoverageSignalsProvenanceAndLegacy(t *testing.T) {
@@ -296,5 +325,69 @@ func TestPlannerOpenSignalsLimit(t *testing.T) {
 	}
 	if input := plannerRoundInput(true, true, false, actual, ""); !strings.Contains(input, "[Open signals]") || !strings.Contains(input, "Check internal URL") {
 		t.Fatalf("planning round input omitted signal: %s", input)
+	}
+}
+
+// Planner의 [Open signals]도 목표 확인과 같은 거르기(출처 하한·운영자 제외 경로·송신 기록 못 읽음)를 거친다.
+func TestPlannerOpenSignalsFilters(t *testing.T) {
+	t.Setenv(CoverageObjectSessionFloorEnv, "off")
+	t.Setenv(CoverageDepthFloorEnv, "off")
+	const note = "Check internal URL"
+	shown := func(sent E2HTTPSentRequests, excluded E2HTTPExcludedPaths) bool {
+		t.Helper()
+		store := &fakeCoverageStore{endpoints: provenanceEndpoints()[:1], facts: []*db.Node{coverageFact(t, provenanceRecord(5, signalTestEntry("data_exposure", note, 1)))}}
+		return strings.Contains(plannerOpenCoverageSignals(store, 7, sent, excluded, nil), note)
+	}
+	own := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/profile", Status: 200, Account: "tester", IntentID: 5})
+	other := sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/profile", Status: 200, Account: "tester", IntentID: 6})
+	unreadable := E2HTTPSentRequests(func() ([]E2HTTPSentRequest, bool) { return nil, false })
+	profile := E2HTTPExcludedPaths(func() []string { return []string{"/api/profile"} })
+
+	t.Setenv(CoverageTriedProvenanceEnv, "on")
+	if !shown(own, nil) {
+		t.Fatal("signal backed by its own request was hidden")
+	}
+	// 기록한 의도가 그 자산에 보낸 요청이 없으면 출처 하한이 신호를 untested로 옮긴다.
+	if shown(other, nil) {
+		t.Fatal("Planner showed a signal below the provenance floor")
+	}
+	// 운영자 제외 경로의 자산 신호는 Planner에도 보이지 않는다.
+	if shown(own, profile) {
+		t.Fatal("Planner showed a signal on an operator-excluded asset")
+	}
+	t.Setenv(CoverageTriedProvenanceEnv, "off")
+	if !shown(other, nil) {
+		t.Fatal("signal hidden without the provenance floor")
+	}
+	// 송신 기록을 못 읽으면 출처 하한과 상관없이 아무것도 싣지 않는다.
+	if shown(unreadable, nil) {
+		t.Fatal("Planner showed signals without readable request records")
+	}
+}
+
+// record_coverage 응답의 남은 endpoint 수는 열린 신호가 남은 자산도 센다(목표 확인과 같은 기준). 신호 뒤 새 송신 없이
+// 같은 의도가 tried를 적으면 유형은 다 적혔지만 신호가 열려 있어 남은 자산이다.
+func TestRecordCoverageRemainingCountsOpenSignals(t *testing.T) {
+	t.Setenv(CoverageObjectSessionFloorEnv, "off")
+	t.Setenv(CoverageDepthFloorEnv, "off")
+	na, _ := json.Marshal(allKindsExcept("data_exposure"))
+	signal := json.RawMessage(`{"entries":[{"asset_ids":[21],"tried":[],"signals":[{"kinds":["data_exposure"],"note":"Check internal URL"}],"not_applicable":` + string(na) + `}]}`)
+	tried := json.RawMessage(`{"entries":[{"asset_ids":[21],"tried":["data_exposure"],"not_applicable":` + string(na) + `}]}`)
+	const remaining = "1 of 1 endpoint assets of this task still lack a complete coverage record"
+	for _, provenance := range []string{"off", "on"} {
+		t.Run("provenance "+provenance, func(t *testing.T) {
+			t.Setenv(CoverageTriedProvenanceEnv, provenance)
+			store := &fakeCoverageStore{endpoints: provenanceEndpoints()[:1]}
+			tool := newCoverageTool(store, 7, 5, "worker-1", sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/profile", Status: 200, Account: "tester", IntentID: 5}))
+			for _, input := range []json.RawMessage{signal, tried} {
+				res, err := tool.Call(context.Background(), input, nil)
+				if err != nil || res.IsError || !strings.Contains(fmt.Sprint(res.Content), remaining) {
+					t.Fatalf("open signal not counted as remaining: %v %+v", err, res)
+				}
+			}
+			if v := coverageGoalCheck(store, 7, sentRequests(E2HTTPSentRequest{Method: "GET", Path: "/api/profile", Status: 200, Account: "tester", IntentID: 5})); !strings.Contains(v.refusal, "open signals still need follow-up") {
+				t.Fatalf("goal check and tool count disagree: %s", v.refusal)
+			}
+		})
 	}
 }

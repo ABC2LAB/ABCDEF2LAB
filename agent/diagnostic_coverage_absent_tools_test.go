@@ -74,4 +74,12 @@ func TestCoverageAbsentRoutesPlannerToolCountsPostgres(t *testing.T) {
 		t.Fatalf("absent route not excluded from both tools: present=%d/%d absent=%d/%d",
 			presentDenominator, presentTotal, absentDenominator, absentTotal)
 	}
+	// 이 회차 송신 기록을 못 읽으면 부재 경로를 추측하지 않는다: 목록은 오류로 돌려주고 상황 수치는 비운다.
+	unreadable := WithE2HTTPSentRequests(WithE2HTTPPlanning(t.Context()), func() ([]E2HTTPSentRequest, bool) { return nil, false })
+	if result, err := tools.listUntestedAssets().Call(unreadable, json.RawMessage(`{"type":"endpoint","page":1,"page_size":10}`), nil); err != nil || !result.IsError {
+		t.Fatalf("list_untested_assets counted without request records: %v %+v", err, result)
+	}
+	if coverage, _ := tools.graphOverviewData(unreadable)["coverage"].(map[string]any); coverage["denominator"] != nil {
+		t.Fatalf("Planner coverage counted without request records: %+v", coverage)
+	}
 }
