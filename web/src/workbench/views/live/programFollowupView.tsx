@@ -213,10 +213,10 @@ export function ProgramSection({
         <p className={s.err}>{`프로그램 재현 기록을 읽지 못했어요 — ${programErrorText(poll.error)}`}</p>
       ) : null}
       <section className={s["fu-table"]} aria-label="프로그램 재현 조치">
-        <div className={cx(s["fu-th"], s["fu-prog-grid"])} aria-hidden="true">
-          <span>위험도</span>
+        <div className={s["fu-th"]} aria-hidden="true">
+          <span className={s["fu-thc"]}>위험도</span>
           <span>취약점</span>
-          <span>처리 상태</span>
+          <span className={s["fu-thc"]}>처리 상태</span>
           <span>까닭</span>
           <span className={s["fu-thc"]}>판정</span>
           <span />
@@ -246,7 +246,7 @@ export function ProgramSection({
                 <li key={i.entry_id}>
                   <button
                     type="button"
-                    className={cx(s["fu-row"], s["fu-prog-grid"])}
+                    className={s["fu-row"]}
                     aria-current={picked === i.entry_id ? "true" : undefined}
                     onClick={() => onPick(i.entry_id)}
                   >
@@ -264,7 +264,7 @@ export function ProgramSection({
                         <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
                       ) : null}
                     </span>
-                    <span>
+                    <span className={s["fu-cc"]}>
                       {poll.data ? (
                         <StateTag request={latest} entryId={i.entry_id} />
                       ) : (

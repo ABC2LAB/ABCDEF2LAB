@@ -165,6 +165,22 @@ it("위험도 딱지 칸은 가장 긴 딱지('위험도 미평가', 점 포함 
   }
 });
 
+it("이행점검 담당자 표와 프로그램 재현 표는 같은 칸 격자 — 셋째 칸은 '프로그램: 다시 재현됨'이 드는 128px(사용자 12/15 '칸 맞춰')", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const grids = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+    ([sel, , body]) => /grid-template-columns/.test(body) && /\.fu-(row|th)\b/.test(sel),
+  );
+  // 표마다 따로 둔 격자(.fu-row.무엇)가 없다: 넓은 폭 하나, 좁은 폭 하나
+  expect(grids).toHaveLength(2);
+  for (const [, sel, body] of grids) {
+    expect(sel.split(",").map((one) => one.trim())).toEqual([".fu-th", ".fu-row"]);
+    const cols = (/grid-template-columns:\s*([^;]+);/.exec(body)?.[1] ?? "")
+      .replace(/minmax\([^)]*\)/g, "M")
+      .split(/\s+/);
+    expect(cols[2]).toBe("128px");
+  }
+});
+
 it("위험도 딱지는 보고서 목록 · 이행점검 표 · 전체 취약점 표에서 칸을 채우고 글자 가운데 — 높음 · 위험도 미평가가 같은 자리(사용자 11/30)", () => {
   // 주석이 선택자 앞에 붙어 있어 지우고 본다
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");

@@ -522,7 +522,7 @@ export function useReportFollowup(
             </div>
             <section className={s["fu-table"]} aria-label="조치별 이행점검 결과">
               <div className={s["fu-th"]} aria-hidden="true">
-                <span>위험도</span>
+                <span className={s["fu-thc"]}>위험도</span>
                 <span>취약점</span>
                 <span className={s["fu-thc"]}>이행점검 결과</span>
                 <span>판정 근거</span>

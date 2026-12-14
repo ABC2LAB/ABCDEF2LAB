@@ -519,6 +519,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(row).not.toHaveTextContent("bola");
     expect(row).toHaveTextContent("E③ 확정");
     expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
+    // 두 표 칸 맞춤(사용자 12/15): 처리 상태도 위 표 결과 칸처럼 칸 가운데, 위험도 '—'도 칸 가운데
+    expect(within(row).getByText("요청 전").parentElement).toHaveClass(s["fu-cc"]);
+    expect(within(row).getAllByText("—")[0]?.parentElement).toHaveClass(s["fu-sevc"]);
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
     // 설명 글은 (?) 안(사용자 12/15 — 화면 글 줄이기). 누르면 보인다
     const how = screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/);

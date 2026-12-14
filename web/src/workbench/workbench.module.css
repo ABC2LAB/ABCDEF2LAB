@@ -3946,18 +3946,14 @@ select.inp {
   overflow: hidden;
 }
 /* 위험도 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 다음 칸 제목을 덮지 않게 보고서 목록과 같은 104px(사용자 11/30) */
+/* 담당자 표와 프로그램 재현 표는 같은 칸 격자(사용자 12/15 '칸 맞춰') — 셋째 칸은 '프로그램: 다시 재현됨'까지 한 줄에 드는 128px */
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 2fr) 96px minmax(0, 1.4fr) 84px 16px;
+  grid-template-columns: 104px minmax(0, 2fr) 128px minmax(0, 1.4fr) 84px 16px;
   align-items: center;
   gap: 14px;
   padding: 12px 16px;
-}
-/* 프로그램 재현 표: 처리 상태 칸이 '프로그램: 다시 재현됨'까지 한 줄에 들게 넓힌다(12/15) */
-.fu-th.fu-prog-grid,
-.fu-row.fu-prog-grid {
-  grid-template-columns: 104px minmax(0, 2fr) 128px minmax(0, 1.3fr) 84px 16px;
 }
 /* 머리 줄은 OFFen 이행점검처럼 옅은 바탕(사용자 12/15) */
 .fu-th {
@@ -3969,9 +3965,11 @@ select.inp {
   font-weight: 600;
   color: var(--ink-3);
 }
-/* 이행점검 결과, 판정 칸: 딱지가 칸을 채우고 글자 가운데(보고서 취약점 목록, 대시보드 표와 같게, 12/15) */
+/* 위험도, 결과(처리 상태), 판정 칸: 딱지가 칸을 채우고 글자 가운데(보고서 취약점 목록, 대시보드 표와 같게, 12/15).
+   딱지 없는 '—', '미점검'과 머리 글도 칸 가운데 */
 .fu-thc,
-.fu-cc {
+.fu-cc,
+.fu-sevc {
   text-align: center;
 }
 .fu-cc > .tag,
@@ -4044,10 +4042,6 @@ select.inp {
 @media (max-width: 900px) {
   .fu-th,
   .fu-row {
-    grid-template-columns: 104px minmax(0, 1fr) 90px;
-  }
-  .fu-th.fu-prog-grid,
-  .fu-row.fu-prog-grid {
     grid-template-columns: 104px minmax(0, 1fr) 128px;
   }
   .fu-th > :nth-child(n + 4),
