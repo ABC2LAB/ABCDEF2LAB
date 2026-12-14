@@ -78,6 +78,8 @@ func TestExplorationPipelineCapCloseObservationAheadOfHostClockIsLogged(t *testi
 		host, err := factory(ctx, binding, w)
 		// 상태 조회가 먼저 닫힘을 보는 길과 섞이지 않게 조회 간격을 늘린다.
 		host.Session.StatusInterval = time.Second
+		// 경쟁 상태 검증과 무관한 정리 단계가 CI race 부하로 시간 초과되지 않게 한다.
+		host.Session.CloseTimeout = 5 * time.Second
 		reader := host.Reader.(*pipelinePrivateReader)
 		sequences := host.Sequences
 		stopped := false
