@@ -45,8 +45,8 @@ export const TARGET_READONLY_STATEMENT = "이 대상의 점검 권한이 있고,
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
 export const TARGET_WRITE_STATEMENT =
   "복구 가능한 시험 환경이라 쓰기로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
-// 대상 승인 조회(resolve)가 실패했을 때 글
-const LOOKUP_FAILED = "대상 승인을 확인하지 못했습니다. 대상 목록을 다시 조회해 주세요.";
+// 대상 승인 조회(resolve)가 실패했을 때 글('대상 목록을 다시 조회해 주세요'는 뺐다, 사용자 12/14)
+const LOOKUP_FAILED = "대상 승인을 확인하지 못했습니다.";
 const reasons: Record<string, string> = {
   dns_ownership_required: "IP 주소 직접 등록은 지원하지 않습니다. DNS 소유 확인이 가능한 호스트를 사용하세요.",
   target_approval_expired: "TLS 확인 중 승인 시간이 지났습니다. 현재 승인 상태를 다시 조회하세요.",
@@ -349,11 +349,12 @@ export function TargetApprovalPanel({
     );
   }
 
-  // 주소 옆 인증 칸 모드에서 등록 전 · 접힘: 상자 없이 결과 글 · 다시 조회만(있을 때)
+  // 주소 옆 인증 칸 모드에서 등록 전 / 접힘: 상자 없이 결과 글만(있을 때). [대상 승인 다시 조회]는 여기 두지 않는다 —
+  // [URL 인증]으로 여는 상자의 버튼 줄에 같은 버튼이 있다(사용자 12/14)
   if (inline && !pending && !open)
-    return message || uncertain ? (
+    return messageLine ? (
       <div className={cx(s.tgt, s.field)} id="targetApproval">
-        {tail}
+        {messageLine}
       </div>
     ) : null;
 

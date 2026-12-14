@@ -234,7 +234,7 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     if page.get_by_role("button", name="새로 입력").count():
         page.get_by_role("button", name="새로 입력").click()
         page.wait_for_timeout(1500)
-    page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+    page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
     page.get_by_role("textbox", name="점검 이름 (선택)").fill(scan["name"])
     page.wait_for_timeout(3000)
     page.get_by_role("button", name="다음", exact=True).click()
@@ -476,7 +476,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
     if want("2"):
         with Step(rec, "2", "대상 등록(화면)", "등록되고 소유 확인 TXT 이름·값이 보인다. 쓰기 동의 문구가 실제 집행과 같다") as st:
             goto(page, "#new")
-            page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+            page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
             # 11/24 화면 개편(#920·#922): '대상 등록하기' 대신 'URL 인증'을 펼치고, 경로·근거·유효 시간 칸 없이
             # 동의 두 칸(#targetAttest·#targetReversible)만 있다. 승인 경로는 입력한 주소의 경로다.
@@ -509,7 +509,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
     if want("4"):
         with Step(rec, "4", "대상 승인(화면 'TXT 레코드 확인')", "승인됨, 승인된 대상 줄에 경로·메서드·상한") as st:
             goto(page, "#new")
-            page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+            page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
             if not page.get_by_role("button", name="TXT 레코드 확인").count() and page.get_by_role("button", name="URL 인증").count():
                 page.get_by_role("button", name="URL 인증").click()
@@ -790,7 +790,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
                 if page.get_by_role("button", name="새로 입력").count():
                     page.get_by_role("button", name="새로 입력").click()
                     page.wait_for_timeout(1500)
-                page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+                page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
                 page.wait_for_timeout(3500)
                 box = page.get_by_role("region", name="대상 리셋 확인")
                 st.note("리셋 상자: " + re.sub(r"\s+", " ", box.inner_text())[:300])

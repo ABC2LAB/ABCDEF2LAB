@@ -396,9 +396,10 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new Error("network"));
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("uncertain"));
-    // 접혀 있어도 다시 조회는 보인다(상자 머리가 없으니 실패 글도 같이)
-    expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeInTheDocument();
-    expect(screen.getByText(/대상 승인을 확인하지 못했습니다/)).toBeInTheDocument();
+    // 접혀 있으면 실패 글 한 줄만(상자 머리가 없으니). 다시 조회 버튼은 [URL 인증] 상자 안에만 둔다(사용자 12/14)
+    expect(screen.getByText("대상 승인을 확인하지 못했습니다.")).toBeInTheDocument();
+    expect(screen.queryByText(/대상 목록을 다시 조회/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "대상 승인 다시 조회" })).toBeNull();
     cleanup();
     vi.mocked(apiFetch).mockReset();
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(404, "unsupported"));

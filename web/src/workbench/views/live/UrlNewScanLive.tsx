@@ -914,8 +914,9 @@ export function UrlNewScanLive() {
                       />
                     </div>
                     <div className={s.field}>
+                      {/* 칸 이름은 '사이트 주소'('점검할' 은 뺐다, 사용자 12/14) */}
                       <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
-                        점검할 사이트 주소
+                        사이트 주소
                       </label>
                       <div className={s.urlrow}>
                         <input

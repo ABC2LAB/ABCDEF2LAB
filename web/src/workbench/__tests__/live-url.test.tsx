@@ -229,7 +229,7 @@ it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조�
     return (String(path).includes("targets/resolve") ? {} : { configured: true }) as never;
   });
   mount("new");
-  const target = await screen.findByLabelText(/점검할 사이트 주소/);
+  const target = await screen.findByLabelText(/^사이트 주소$/);
   fireEvent.change(target, { target: { value: "https://target.example/app" } });
   // 칸을 떠나야 그 주소로 대상 승인 · 시험 계정 유무를 묻는다(치는 동안은 묻지 않음, 사용자 12/11)
   fireEvent.blur(target);
@@ -546,7 +546,7 @@ describe("서버 방식 확인 (catalog)", () => {
     // 끝난 점검 오른쪽 패널의 [이 주소로 다시 점검]은 주소를 넘긴 뒤 새 점검 화면으로 간다 — 화면은 그 뒤에 열린다
     act(() => useWb.getState().nPrefill("https://shop.example/app"));
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     await waitFor(() => expect(target).toHaveValue("https://shop.example/app"));
     // 주소가 채워지면 대상 승인 칸이 그 주소로 서버에 묻는다(승인이 살아 있으면 URL 인증을 다시 하지 않는다)
     await waitFor(() =>
@@ -562,14 +562,14 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(useWb.getState().prefill).toBeNull();
     cleanup();
     mount("new");
-    expect(await screen.findByLabelText(/점검할 사이트 주소/)).toHaveValue("");
+    expect(await screen.findByLabelText(/^사이트 주소$/)).toHaveValue("");
   });
 
   it("catalog 가 오면 URL 진단 폼, 서버로 가지 않던 시안 칸(쿠키 · 점검 목표 · LLM 서버 주소)은 없고 로그인 여부는 서버로 간다 (사용자 12/07)", async () => {
     // 대상 판 조회는 '등록된 대상 없음'(시험 계정 없음)
     vi.mocked(teamApi.apiFetch).mockResolvedValue({} as never);
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     // 1쪽: 최근 점검한 주소는 줄 없이 빈 안내. '기존 점검 다시 열기' 칸은 두지 않는다(사용자 11/18)
     expect(screen.queryByText("기존 점검 다시 열기")).toBeNull();
     expect(screen.queryByRole("link", { name: "진행/시작 전 점검 목록" })).toBeNull();
@@ -605,7 +605,7 @@ describe("서버 방식 확인 (catalog)", () => {
     fireEvent.change(accounts[1], { target: { value: "typed-local-secret" } });
     // 주소를 넣으면 대상 시험 계정 유무를 읽고, 없으면 '로그인 없이 점검'으로 바뀌어 빠지는 점검을 알린다(계정 상자는 숨김)
     fireEvent.change(target, { target: { value: "https://target.example/" } });
-    fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+    fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
     expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
     expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
@@ -663,10 +663,10 @@ describe("서버 방식 확인 (catalog)", () => {
   it("대상 시험 계정 유무를 읽지 못하면 로그인 상태를 '로그인 없이'로 단정하지 않고, 서버 원래 동작(로그인해서)으로 보낸다 (규칙 5)", async () => {
     vi.mocked(teamApi.apiFetch).mockRejectedValue(new ApiError(503, "unavailable"));
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/" },
     });
-    fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+    fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
     expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_UNKNOWN);
     expect(screen.getByRole("radio", { name: "로그인해서 점검" })).toBeChecked();
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
@@ -699,7 +699,7 @@ describe("서버 방식 확인 (catalog)", () => {
       return { configured: true } as never;
     });
     const { goTo } = mount("new");
-    const field = await screen.findByLabelText(/점검할 사이트 주소/);
+    const field = await screen.findByLabelText(/^사이트 주소$/);
     // 주소 전(대상 모름): 화면만 연다 — 고른 대상은 그대로
     const before = useWb.getState().focusTarget;
     fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));
@@ -722,10 +722,10 @@ describe("서버 방식 확인 (catalog)", () => {
       return { configured: true } as never;
     });
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/app" },
     });
-    fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+    fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
     // 계정이 있으면 로그인해서가 기본이고 저장된 계정으로 로그인함을 알린다
     expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
@@ -770,7 +770,7 @@ describe("서버 방식 확인 (catalog)", () => {
       }),
     );
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     await waitFor(() => expect(target).toHaveValue("https://target.example/app"));
     expect(screen.getByLabelText("점검 이름 (선택)")).toHaveValue("쇼핑몰 정기 점검");
     await waitFor(() => expect(screen.getByLabelText("모델")).toHaveValue("profile-2"));
@@ -803,7 +803,7 @@ describe("서버 방식 확인 (catalog)", () => {
     };
     u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     // 점검 이름은 선택 칸(사용자 11/18)
     expect(screen.getByLabelText("점검 이름 (선택)")).toHaveValue("");
     // 칸 아래 안내 문장은 두지 않는다(사용자 11/23)
@@ -839,7 +839,7 @@ describe("서버 방식 확인 (catalog)", () => {
     };
     u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/" },
     });
     const excl = screen.getByLabelText(/^제외 경로/);
@@ -864,7 +864,7 @@ describe("서버 방식 확인 (catalog)", () => {
   it("점검 이름을 쓰면 앞뒤 공백을 뺀 이름이 display_name 으로 가고, 제어 문자는 칸에 남지 않는다", async () => {
     u.readURLCatalog.mockResolvedValue(catalog);
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/" },
     });
     const name = screen.getByLabelText("점검 이름 (선택)");
@@ -892,7 +892,7 @@ describe("서버 방식 확인 (catalog)", () => {
     };
     u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/" },
     });
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
@@ -922,7 +922,7 @@ describe("서버 방식 확인 (catalog)", () => {
 
   it("탐색 흐름이 없는 옛 설치 프로필은 '점검 설정'(진단 모드 · 제외 경로)이 없고 시작 확인은 요약에 있다 (사용자 12/07)", async () => {
     mount("new");
-    await screen.findByLabelText(/점검할 사이트 주소/);
+    await screen.findByLabelText(/^사이트 주소$/);
     expect(screen.queryByRole("heading", { name: "점검 설정" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "진단 모드" })).toBeNull();
     expect(exclusionsBox()).toBeInTheDocument();
@@ -934,7 +934,7 @@ describe("서버 방식 확인 (catalog)", () => {
     u.readURLCatalog.mockRejectedValue(new ApiError(status, "unsupported"));
     mount("new");
     expect(await screen.findByRole("alert")).toHaveTextContent("설치");
-    expect(screen.queryByLabelText(/점검할 사이트 주소/)).toBeNull();
+    expect(screen.queryByLabelText(/^사이트 주소$/)).toBeNull();
     expect(useUrl.getState().cap.kind).toBe("unavailable");
     expect(u.createURLDraft).not.toHaveBeenCalled();
   });
@@ -943,9 +943,9 @@ describe("서버 방식 확인 (catalog)", () => {
     u.readURLCatalog.mockRejectedValueOnce(new ApiError(503, "preparation_service_unavailable"));
     mount("new");
     expect(await screen.findByRole("alert")).toHaveTextContent("준비 서비스의 응답을 확인하지 못했어요");
-    expect(screen.queryByLabelText(/점검할 사이트 주소/)).toBeNull();
+    expect(screen.queryByLabelText(/^사이트 주소$/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "다시 조회" }));
-    expect(await screen.findByLabelText(/점검할 사이트 주소/)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/^사이트 주소$/)).toBeInTheDocument();
     expect(u.readURLCatalog).toHaveBeenCalledTimes(2);
     expect(u.createURLDraft).not.toHaveBeenCalled();
   });
@@ -970,7 +970,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     };
     u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const order = ["대상", "분석 모델", "로그인", "점검 설정"].map((name) => screen.getByRole("heading", { name }));
     for (let i = 1; i < order.length; i++)
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1005,7 +1005,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("요약 패널 사이트 줄은 친 주소 그대로 — https:// 까지 친 뒤 더 쳐도 앞이 사라지지 않는다(사용자 12/14)", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const summary = screen.getByRole("complementary", { name: "점검 요약" });
     const siteRow = () => within(summary).getByText("사이트").nextElementSibling;
     expect(siteRow()).toHaveTextContent(/^—$/);
@@ -1017,7 +1017,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("바닥 줄에는 [승인 범위 확인] 하나와 막힌 이유뿐 · 입력 묶음과 요약 패널에는 진행 버튼이 없다", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const form = target.closest("form") as HTMLFormElement;
     const group = screen.getByRole("group", { name: "대상 / 분석 모델 / 로그인" });
     const summary = screen.getByRole("complementary", { name: "점검 요약" });
@@ -1039,7 +1039,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("외부 API 는 설치된 외부 프로필이 없어도 눌러 칸 모양(제공자 · API 키 · 경고)을 보고, 범위 확인은 보내지 않는다", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     fireEvent.change(target, { target: { value: "https://target.example/" } });
     // 분석 모델은 1쪽 대상 밑(사용자 11/24)
     const ext = screen.getByRole("radio", { name: "외부 API" });
@@ -1062,7 +1062,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("탐색 흐름이 없는 옛 설치 프로필은 진단 모드를 그리지 않고 초안에 넣지 않는다 (사용자 12/07)", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     fireEvent.change(target, { target: { value: "https://target.example/" } });
     expect(screen.queryByRole("radiogroup", { name: "진단 모드" })).toBeNull();
     tickStartConfirm();
@@ -1082,19 +1082,19 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     mount("new");
     await waitFor(() => expect(screen.getByText(/범위 확인한 입력은 잠겨 있습니다/)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "새로 입력" })).toBeEnabled();
-    expect(screen.getByLabelText(/점검할 사이트 주소/)).toBeDisabled();
+    expect(screen.getByLabelText(/^사이트 주소$/)).toBeDisabled();
   });
 
   it("끝난 점검을 보다가 새 점검에 오면 그 점검을 떼고 바로 빈 입력 — 잠금 안내 · [새로 입력] 없음(사용자 11/24)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     mount("new");
-    await waitFor(() => expect(screen.getByLabelText(/점검할 사이트 주소/)).toBeEnabled());
-    expect(screen.getByLabelText(/점검할 사이트 주소/)).toHaveValue("");
+    await waitFor(() => expect(screen.getByLabelText(/^사이트 주소$/)).toBeEnabled());
+    expect(screen.getByLabelText(/^사이트 주소$/)).toHaveValue("");
     expect(useUrl.getState().handle).toBeNull();
     expect(screen.queryByText(/입력이 잠겨 있습니다/)).toBeNull();
     expect(screen.queryByRole("button", { name: "새로 입력" })).toBeNull();
-    fireEvent.change(screen.getByLabelText(/점검할 사이트 주소/), { target: { value: "https://target.example/" } });
+    fireEvent.change(screen.getByLabelText(/^사이트 주소$/), { target: { value: "https://target.example/" } });
     // 입력이 잠기지 않았다: 모델을 고를 수 있다
     expect(screen.getByLabelText("모델")).toBeEnabled();
   });
@@ -1105,7 +1105,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     mount("new");
     const again = await screen.findByRole("button", { name: "승인 범위 다시 확인" });
     const summary = screen.getByRole("complementary", { name: "점검 요약" });
-    const form = (await screen.findByLabelText(/점검할 사이트 주소/)).closest("form") as HTMLFormElement;
+    const form = (await screen.findByLabelText(/^사이트 주소$/)).closest("form") as HTMLFormElement;
     expect(summary.contains(again)).toBe(true);
     expect(form.contains(again)).toBe(false);
     // 패널을 접어도 바닥 줄에 패널 여는 버튼('시작 단계 보기')을 두지 않는다
@@ -1116,7 +1116,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("주소를 지우면 주소 밑에 입력 안내, 처음 빈 칸에는 띄우지 않는다 (시안 #nHost)", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const line = document.getElementById("luHost") as HTMLElement;
     expect(line).toBeEmptyDOMElement();
     fireEvent.change(target, { target: { value: "https://target.example/" } });
@@ -1129,7 +1129,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("주소를 치는 동안은 주소 밑 형식 안내가 생겼다 사라지지 않는다 — 멈추거나 칸을 떠나면 보인다 (사용자 12/11)", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const line = document.getElementById("luHost") as HTMLElement;
     // 치는 중간 모양(형식 틀림 · 맞음이 번갈아)마다 줄이 생기면 밑 칸이 흔들린다
     for (const v of [
@@ -1155,7 +1155,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
 
   it("주소를 치는 동안은 대상 승인 · 시험 계정 유무를 글자마다 묻지 않고, 멈추면 그 주소로 묻는다 (사용자 12/11)", async () => {
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     const asked = () =>
       vi
         .mocked(teamApi.apiFetch)
@@ -1187,7 +1187,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     const link = await screen.findByRole("link", { name: "진행 중 점검 보기" });
     expect(link).toHaveAttribute("href", "#running");
     expect(document.getElementById("luHost")).toHaveTextContent("이미 점검 중인 사이트");
-    expect(screen.getByLabelText(/점검할 사이트 주소/)).toBeDisabled();
+    expect(screen.getByLabelText(/^사이트 주소$/)).toBeDisabled();
   });
 
   it("URL · 프로필로 초안을 한 번 만들고 범위 확인까지 한 뒤 서버가 정한 범위를 오른쪽에 보인다", async () => {
@@ -1198,7 +1198,7 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     u.commandURLDiagnosis.mockResolvedValue(confirmedReady);
     u.readURLStatus.mockResolvedValue(confirmedReady);
     const { goTo } = mount("new");
-    const target = (await screen.findByLabelText(/점검할 사이트 주소/)) as HTMLInputElement;
+    const target = (await screen.findByLabelText(/^사이트 주소$/)) as HTMLInputElement;
     const send = () => screen.getAllByRole("button", { name: "승인 범위 확인" });
     // 주소가 없거나 틀리면 범위 확인 버튼이 꺼져 있다(한 쪽, 사용자 11/24)
     expect(send()[0]).toBeDisabled();
@@ -1886,7 +1886,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(u.createURLDraft).not.toHaveBeenCalled();
     // 이어 보는 진단이 있으면 입력을 잠그고 그 주소를 보인다
     expect(await screen.findByRole("button", { name: "새로 입력" })).toBeInTheDocument();
-    expect(screen.getByLabelText(/점검할 사이트 주소/)).toBeDisabled();
+    expect(screen.getByLabelText(/^사이트 주소$/)).toBeDisabled();
   });
 
   it("조회 권한이 없으면(403) 핸들을 지운다", async () => {
@@ -3343,12 +3343,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     saveHandle();
     mount("new");
     const again = await screen.findByRole("button", { name: "새로 입력" });
-    expect((screen.getByLabelText(/점검할 사이트 주소/) as HTMLInputElement).value).toBe("https://target.example/");
+    expect((screen.getByLabelText(/^사이트 주소$/) as HTMLInputElement).value).toBe("https://target.example/");
     act(() => {
       fireEvent.click(again);
     });
     expect(url.readURLHandle(owner)).toBeNull();
-    const target = screen.getByLabelText(/점검할 사이트 주소/) as HTMLInputElement;
+    const target = screen.getByLabelText(/^사이트 주소$/) as HTMLInputElement;
     expect(target.value).toBe("");
     expect(target).toBeEnabled();
     expect(u.commandURLDiagnosis).not.toHaveBeenCalled();
@@ -4098,7 +4098,7 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
     });
     u.createURLDraft.mockImplementation(async (input) => ({ ...draft, input }));
     const view = mount("new");
-    const url = await screen.findByLabelText(/점검할 사이트 주소/);
+    const url = await screen.findByLabelText(/^사이트 주소$/);
     fireEvent.change(url, { target: { value: "https://target.example/app" } });
     fireEvent.blur(url);
     await screen.findByText("등록됨");
@@ -4193,7 +4193,7 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
           : { credential: { configured: true, model: externalModel.model } }) as never,
     );
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/app" },
     });
     expect(await within(summary()).findByRole("alert")).toHaveTextContent("외부 전송 동의 상태를 확인하지 못했습니다");
@@ -4201,7 +4201,7 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
   it("로컬 모델은 외부 전송 동의를 읽지 않는다", async () => {
     vi.mocked(teamApi.apiFetch).mockImplementation(async () => ({ configured: true }) as never);
     mount("new");
-    fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+    fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
       target: { value: "https://target.example/app" },
     });
     tickStartConfirm();
@@ -4235,10 +4235,10 @@ it("로컬 모델 회차도 대상에 시험 계정이 있으면 '시험 계정 
     return { configured: true } as never;
   });
   mount("new");
-  fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+  fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
     target: { value: "https://target.example/app" },
   });
-  fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+  fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
   await waitFor(() => expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인"));
   // 로컬은 외부 전송 동의 칸을 만들지 않는다(동의 없이 결속)
@@ -4366,11 +4366,11 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
     return { configured: true } as never;
   });
   mount("new");
-  const urlInput = await screen.findByLabelText(/점검할 사이트 주소/);
+  const urlInput = await screen.findByLabelText(/^사이트 주소$/);
   // 주소 전에는 눌러도 갈 곳이 없어 꺼 둔다
   expect(screen.getByRole("button", { name: "URL 인증" })).toBeDisabled();
   fireEvent.change(urlInput, { target: { value: "https://target.example/app" } });
-  fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+  fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
   const auth = screen.getByRole("button", { name: "URL 인증" });
   await waitFor(() => expect(auth).toBeEnabled());
   // 주소와 같은 줄
@@ -4394,10 +4394,10 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
   cleanup();
   resolveReply = { target: approvedTarget };
   mount("new");
-  fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+  fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
     target: { value: "https://target.example/app" },
   });
-  fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
+  fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
   expect(await screen.findByText("인증됨")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
   expect(screen.getByRole("button", { name: "승인 철회" })).toBeInTheDocument();
@@ -4409,17 +4409,20 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
     return { configured: true } as never;
   });
   mount("new");
-  fireEvent.change(await screen.findByLabelText(/점검할 사이트 주소/), {
+  fireEvent.change(await screen.findByLabelText(/^사이트 주소$/), {
     target: { value: "https://target.example/app" },
   });
-  fireEvent.blur(screen.getByLabelText(/점검할 사이트 주소/));
-  const retry = await screen.findByRole("button", { name: "대상 승인 다시 조회" });
-  expect(retry).toBeInTheDocument();
+  fireEvent.blur(screen.getByLabelText(/^사이트 주소$/));
+  // 주소 밑엔 실패 글만 두고 [대상 승인 다시 조회]는 [URL 인증] 상자 안에만 있다(사용자 12/14)
+  expect(await screen.findByText("대상 승인을 확인하지 못했습니다.")).toBeInTheDocument();
+  expect(screen.queryByText(/대상 목록을 다시 조회/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "대상 승인 다시 조회" })).toBeNull();
   const again = screen.getByRole("button", { name: "URL 인증" });
   await waitFor(() => expect(again).toBeEnabled());
   fireEvent.click(again);
   expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeInTheDocument();
 });
 
 describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () => {
@@ -4760,7 +4763,7 @@ describe("새 점검의 시작 확인 (제외 경로 검토 · 복사본/백업)
   async function page2() {
     u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
     mount("new");
-    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const target = await screen.findByLabelText(/^사이트 주소$/);
     fireEvent.change(target, { target: { value: "https://target.example/" } });
     return target;
   }
