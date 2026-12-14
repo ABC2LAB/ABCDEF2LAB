@@ -627,7 +627,8 @@ export function UrlNewScanLive() {
   // 범위 확인 뒤 단계 (승인 대기 · 승인 범위 다시 확인 · 동의 · 시작 · 점검 보기). 오른쪽 요약 패널에 들어간다
   let action: ReactNode;
   if (!job) {
-    action = <p className={s.help}>{busy ? "진단 상태를 확인하는 중…" : "진단 상태를 확인하지 못했습니다."}</p>;
+    // 확인하지 못했을 때 글('진단 상태를 확인하지 못했습니다.')은 새 점검에선 뺐다(사용자 12/15). 점검 진행 화면엔 남는다
+    action = busy ? <p className={s.help}>진단 상태를 확인하는 중…</p> : null;
   } else if (job.state === "awaiting_approval") {
     action = (
       <>
@@ -1343,7 +1344,8 @@ export function UrlNewScanLive() {
             </fieldset>
             {transferConsentBox}
             <ApprovedWriteNotice scope={scope} />
-            <UrlNotices />
+            {/* 준비 서비스 503 글과 재전송 안내 줄은 새 점검에선 띄우지 않는다(사용자 12/15, 다른 화면은 그대로) */}
+            <UrlNotices quiet />
           </div>
           {/* 범위 확인 뒤 다음 단계(시작 동의 · [점검 시작] · 승인 대기 · 점검 보기)는 패널 바닥에 붙인다 — 위 요약 · 안전 장치가
               길어져도 패널을 끝까지 내리지 않고 바로 동의 · 시작한다(사용자 11/25) */}

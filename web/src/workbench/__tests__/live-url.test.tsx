@@ -157,7 +157,7 @@ import {
   LOGIN_WITH_ACCOUNTS,
   LOGIN_WITHOUT_ACCOUNTS,
 } from "../views/live/UrlNewScanLive";
-import { UrlFacts } from "../views/live/urlParts";
+import { UrlFacts, UrlNotices } from "../views/live/urlParts";
 import { WorkflowCrawlLive } from "../views/live/workflowViews";
 import s from "../workbench.module.css";
 
@@ -1390,7 +1390,8 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("자동 재전송하지 않고");
     expect(goTo).not.toHaveBeenCalled();
-    expect(screen.getByText(/시작 \/ 모델 호출을 자동으로 다시 보내지 않습니다/)).toBeInTheDocument();
+    // 재전송 안내 줄은 새 점검에선 띄우지 않는다(사용자 12/15). 오류 글이 자동 재전송하지 않는다고 말한다
+    expect(screen.queryByText(/시작 \/ 모델 호출을 자동으로 다시 보내지 않습니다/)).toBeNull();
     expect(useUrl.getState().uncertain).toBe(true);
     expect(url.readURLHandle(owner)?.startKey).toBeTruthy();
     expect(u.commandURLDiagnosis).toHaveBeenCalledTimes(1);
@@ -4041,6 +4042,29 @@ it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 �
   fireEvent.click(tip);
   fireEvent.mouseDown(document.body);
   expect(note).not.toBeVisible();
+});
+
+it("새 점검은 상태 조회가 준비 서비스 503 으로 실패해도 그 글과 '진단 상태를 확인하지 못했습니다.'를 띄우지 않는다 (사용자 12/15)", async () => {
+  saveHandle();
+  u.readURLStatus.mockRejectedValue(new ApiError(503, "preparation_service_unavailable"));
+  mount("new");
+  await waitFor(() => expect(useUrl.getState().error).toBe(url.URL_SERVICE_UNAVAILABLE_TEXT));
+  expect(screen.queryByText(url.URL_SERVICE_UNAVAILABLE_TEXT)).toBeNull();
+  expect(screen.queryByText("진단 상태를 확인하지 못했습니다.")).toBeNull();
+  expect(screen.queryByText(/시작 \/ 모델 호출을 자동으로 다시 보내지 않습니다/)).toBeNull();
+});
+
+it("UrlNotices quiet 는 503 글과 재전송 안내 줄만 숨기고, 다른 오류 글은 그대로 띄운다. 기본(다른 화면)은 다 띄운다", () => {
+  act(() => useUrl.setState({ error: url.URL_SERVICE_UNAVAILABLE_TEXT, uncertain: true }));
+  const view = render(<UrlNotices />);
+  expect(screen.getByRole("alert")).toHaveTextContent(url.URL_SERVICE_UNAVAILABLE_TEXT);
+  expect(screen.getByText(/시작 \/ 모델 호출을 자동으로 다시 보내지 않습니다/)).toBeInTheDocument();
+  view.rerender(<UrlNotices quiet />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/시작 \/ 모델 호출을 자동으로 다시 보내지 않습니다/)).toBeNull();
+  const other = url.urlDiagnosisError(new ApiError(409, "conflict"));
+  act(() => useUrl.setState({ error: other }));
+  expect(screen.getByRole("alert")).toHaveTextContent(other);
 });
 
 describe("실행 결과 한 줄(urlOutcomeText)", () => {
