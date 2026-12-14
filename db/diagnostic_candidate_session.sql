@@ -55,8 +55,9 @@ CREATE TRIGGER diagnostic_candidate_session_hypothesis_bind_insert
 BEFORE INSERT ON diagnostic_candidate_verification_hypotheses
 FOR EACH ROW EXECUTE FUNCTION diagnostic_candidate_session_hypothesis_bind();
 
--- 모델 검토 하나 = 모델 호출 하나. 모델 출력(proposal)과 프로그램이 정한 전이(transition: 다음 단계·사실 검토·뺀 행동·결론)를 함께
--- 남긴다. 사용량은 여기에만 있다(llm/v2 판정 행은 0). 한 세션은 한 모델 설정으로만 돈다.
+-- 모델 검토 하나 = 모델 단계 하나. 단계 하나는 제공자 요청 하나이고, 요청 한도(429) 뒤에만 한 번 다시 보내 둘이 된다
+-- (model_requests 1~2, server.CandidateSessionStepModelRequests). 모델 출력(proposal)과 프로그램이 정한 전이(transition: 다음
+-- 단계·사실 검토·뺀 행동·결론)를 함께 남긴다. 사용량은 여기에만 있다(llm/v2 판정 행은 0). 한 세션은 한 모델 설정으로만 돈다.
 CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_reviews (
     request_id bigint NOT NULL REFERENCES diagnostic_candidate_verification_requests(id) ON DELETE CASCADE,
     seq integer NOT NULL CHECK (seq BETWEEN 1 AND 16),
@@ -68,7 +69,7 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_reviews (
     transition_digest text NOT NULL CHECK (transition_digest ~ '^[0-9a-f]{64}$'),
     next text NOT NULL CHECK (next IN ('plan_round','await_operator','conclude')),
     profile_id bigint NOT NULL CHECK (profile_id > 0),
-    model_requests integer NOT NULL CHECK (model_requests = 1),
+    model_requests integer NOT NULL CONSTRAINT candidate_review_model_requests_check CHECK (model_requests IN (1,2)),
     input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
     output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
     cost_usd_micros bigint NOT NULL CHECK (cost_usd_micros >= 0),
@@ -77,6 +78,22 @@ CREATE TABLE IF NOT EXISTS diagnostic_candidate_verification_reviews (
     FOREIGN KEY (request_id, hypothesis_revision)
         REFERENCES diagnostic_candidate_verification_hypotheses(request_id, revision) ON DELETE CASCADE
 );
+-- 이미 있는 표의 옛 열 CHECK(model_requests = 1)를 1~2로 바꾼다(D-57 (가), 2026-12-15). 옛 자동 이름은 63자 상한에서 잘려
+-- 이름으로 찾지 않고 정의로 찾는다(판정 표 model_requests 변경과 같은 방식). 두 번 돌려도 같은 결과다.
+DO $reviewrequests$
+DECLARE
+    c record;
+BEGIN
+    FOR c IN SELECT conname FROM pg_constraint WHERE conrelid='diagnostic_candidate_verification_reviews'::regclass
+        AND contype='c' AND pg_get_constraintdef(oid) LIKE '%model_requests = 1)%' LOOP
+        EXECUTE format('ALTER TABLE diagnostic_candidate_verification_reviews DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='diagnostic_candidate_verification_reviews'::regclass
+        AND contype='c' AND conname='candidate_review_model_requests_check') THEN
+        ALTER TABLE diagnostic_candidate_verification_reviews ADD CONSTRAINT candidate_review_model_requests_check CHECK (model_requests IN (1,2));
+    END IF;
+END
+$reviewrequests$;
 CREATE OR REPLACE FUNCTION diagnostic_candidate_session_review_bind() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

@@ -295,13 +295,28 @@ func candidateSessionVerdict(view CandidateSessionView, t claimverify.Transition
 	return out, nil
 }
 
-// CompleteCandidateSessionStep은 모델 호출 하나의 결과를 트랜잭션 하나로 저장한다: (바뀐 경우) 가설 판본 → 검토(모델 출력·전이·
+// CandidateSessionModelRequestsLeft는 세션 설치 예산 예약에서 아직 쓰지 않은 모델 요청 수다(예약 − 검토 행 model_requests 합).
+// 단계 예산이 이 값을 넘지 않아야 429 뒤 다시 보낸 요청이 예약 밖으로 나가지 않는다. 예약이 없으면 오류다.
+func CandidateSessionModelRequestsLeft(ctx context.Context, pool *sql.DB, requestID int64) (int64, error) {
+	if ctx == nil || ctx.Err() != nil || pool == nil || requestID <= 0 {
+		return 0, ErrCandidateSession
+	}
+	var reserved, used int64
+	if pool.QueryRowContext(ctx, `SELECT b.model_requests,
+COALESCE((SELECT sum(model_requests) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),0)
+FROM diagnostic_candidate_budget_reservations b WHERE b.request_id=$1`, requestID).Scan(&reserved, &used) != nil || used < 0 || reserved < used {
+		return 0, ErrCandidateSession
+	}
+	return reserved - used, nil
+}
+
+// CompleteCandidateSessionStep은 모델 단계 하나의 결과를 트랜잭션 하나로 저장한다: (바뀐 경우) 가설 판본 → 검토(모델 출력·전이·
 // 사용량) → 결론이면 판정과 완료 사건, 아니면 분석 준비 사건. 그 사이 세션이 다른 상태로 갔으면(취소 등) 쓰지 않는다. 설치 예산
 // 예약을 넘는 누적 사용량이면 저장하지 않는다.
 func CompleteCandidateSessionStep(ctx context.Context, pool *sql.DB, step CandidateSessionStep, out CandidateSessionOutcome,
 	profileID int64, usage diagnosisprep.ModelUsage) error {
 	if ctx == nil || ctx.Err() != nil || pool == nil || step.RequestID <= 0 || profileID <= 0 ||
-		!usage.UsageKnown || usage.Requests != 1 || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CostUSDMicros < 0 ||
+		!usage.UsageKnown || usage.Requests < 1 || usage.Requests > CandidateSessionStepModelRequests || usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CostUSDMicros < 0 ||
 		(out.Transition.Next == claimverify.NextConclude) != (out.Verdict != nil) {
 		return ErrCandidateSession
 	}
@@ -334,18 +349,21 @@ func CompleteCandidateSessionStep(ctx context.Context, pool *sql.DB, step Candid
 		return err
 	}
 	var calls, reviews, currentRevision int
-	var usedInput, usedOutput, usedCost int64
+	var usedRequests, usedInput, usedOutput, usedCost int64
 	var reservedRequests, reservedInput, reservedOutput, reservedCost int64
+	// 단계 하나가 제공자 요청을 둘까지 쓸 수 있어(429 뒤 다시 보내기) 요청 수는 검토 수가 아니라 검토 행 model_requests 합으로
+	// 예약과 견준다.
 	if tx.QueryRowContext(ctx, `SELECT diagnostic_candidate_session_model_calls($1),
 (SELECT count(*) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),
 COALESCE((SELECT max(revision) FROM diagnostic_candidate_verification_hypotheses WHERE request_id=$1),0),
+COALESCE((SELECT sum(model_requests) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),0),
 COALESCE((SELECT sum(input_tokens) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),0),
 COALESCE((SELECT sum(output_tokens) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),0),
 COALESCE((SELECT sum(cost_usd_micros) FROM diagnostic_candidate_verification_reviews WHERE request_id=$1),0),
 b.model_requests,b.input_tokens,b.output_tokens,b.cost_usd_micros
 FROM diagnostic_candidate_budget_reservations b WHERE b.request_id=$1`, step.RequestID).
-		Scan(&calls, &reviews, &currentRevision, &usedInput, &usedOutput, &usedCost, &reservedRequests, &reservedInput, &reservedOutput, &reservedCost) != nil ||
-		calls != reviews+1 || int64(calls) > reservedRequests || usedInput+usage.InputTokens > reservedInput ||
+		Scan(&calls, &reviews, &currentRevision, &usedRequests, &usedInput, &usedOutput, &usedCost, &reservedRequests, &reservedInput, &reservedOutput, &reservedCost) != nil ||
+		calls != reviews+1 || int64(calls) > reservedRequests || usedRequests+usage.Requests > reservedRequests || usedInput+usage.InputTokens > reservedInput ||
 		usedOutput+usage.OutputTokens > reservedOutput || usedCost+usage.CostUSDMicros > reservedCost {
 		return ErrCandidateSession
 	}
@@ -361,8 +379,8 @@ VALUES($1,$2,$3,$4::jsonb,$5)`, step.RequestID, revision, calls, hypothesisRaw, 
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO diagnostic_candidate_verification_reviews
 (request_id,seq,round,hypothesis_revision,proposal,proposal_digest,transition,transition_digest,next,profile_id,model_requests,input_tokens,output_tokens,cost_usd_micros)
-VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,$9,$10,1,$11,$12,$13)`, step.RequestID, calls, step.Round, revision, proposalRaw, proposalDigest,
-		transitionRaw, transitionDigest, out.Transition.Next, profileID, usage.InputTokens, usage.OutputTokens, usage.CostUSDMicros); err != nil {
+VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14)`, step.RequestID, calls, step.Round, revision, proposalRaw, proposalDigest,
+		transitionRaw, transitionDigest, out.Transition.Next, profileID, usage.Requests, usage.InputTokens, usage.OutputTokens, usage.CostUSDMicros); err != nil {
 		return ErrCandidateSession
 	}
 	if out.Verdict == nil {
