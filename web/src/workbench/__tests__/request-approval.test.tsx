@@ -115,7 +115,7 @@ it.each(["run_ref", "attempt_id", "request_sha256"])("changed %s in fresh GET bl
 it.each([
   ["expired", { state: "expired", live: false, can_decide: false }, "승인 기한이 지나 닫힌 요청입니다"],
   ["cancelled", { state: "cancelled", live: false, can_decide: false }, "취소돼 닫힌 요청입니다"],
-  ["allowed", { state: "allowed", live: false, can_decide: false }, "이미 허용된 요청입니다"],
+  ["allowed", { state: "allowed", live: false, can_decide: false }, "이미 승인된 요청입니다"],
   ["denied", { state: "denied", live: false, can_decide: false }, "이미 거부된 요청입니다"],
   ["pending but closed run", { live: false, can_decide: false }, "더 이상 결정할 수 없는 요청입니다"],
   ["pending, cannot decide", { can_decide: false }, "더 이상 결정할 수 없는 요청입니다"],

@@ -21,10 +21,10 @@ import { RequestSendResult } from "./workflowViews";
 /** 경로를 잇느라 읽는 요청 전체 기록 쪽 수 상한(100줄 × 이만큼). 넘으면 나머지 승인은 경로 없이 보인다 */
 const MAX_PATH_PAGES = 10;
 
-// 거르기 칸은 결과 그대로(사용자 11/26: '만료'를 누르면 만료만 — 취소는 따로)
+// 거르기 칸은 결과 그대로(사용자 11/26: '만료'를 누르면 만료만, 취소는 따로). 이름은 카드 버튼 [승인]과 맞춘다(사용자 12/15)
 type Group = SavedApproval["state"];
 const GROUPS: readonly (readonly [Group, string])[] = [
-  ["allowed", "허용"],
+  ["allowed", "승인"],
   ["denied", "거부"],
   ["expired", "만료"],
   ["cancelled", "취소"],
@@ -33,8 +33,18 @@ const GROUPS: readonly (readonly [Group, string])[] = [
 const groupOf = (r: SavedApproval): Group => r.state;
 /** 머리 줄에 0 이어도 보이는 칸(취소 · 결정 안 됨은 있을 때만) */
 const ALWAYS_COUNTED: readonly Group[] = ["allowed", "denied", "expired"];
+// 사람이 누른 결과(승인 / 거부)는 거르기 버튼을 0건이어도 둔다(사용자 12/15, 점검 중 요청 완료 패널과 같게)
+const ALWAYS_FILTER: readonly Group[] = ["allowed", "denied"];
+// 0건 버튼을 눌렀을 때 목록 자리에 두는 글
+const EMPTY_FILTER_TEXT: Readonly<Record<Group, string>> = {
+  allowed: "승인한 요청이 없습니다.",
+  denied: "거부한 요청이 없습니다.",
+  expired: "만료된 요청이 없습니다.",
+  cancelled: "취소된 요청이 없습니다.",
+  pending: "결정 안 된 요청이 없습니다.",
+};
 const STATE_TEXT: Readonly<Record<SavedApproval["state"], string>> = {
-  allowed: "허용",
+  allowed: "승인",
   denied: "거부",
   expired: "만료",
   cancelled: "취소",
@@ -185,7 +195,7 @@ export function SavedApprovalHistory({
   if (!rows.length) return <p className={s.empty}>승인 기록이 없습니다.</p>;
   const sorted = [...rows].sort((x, y) => (Date.parse(y.created_at) || 0) - (Date.parse(x.created_at) || 0));
   const count = (g: Group) => rows.filter((r) => groupOf(r) === g).length;
-  const chips = GROUPS.filter(([g]) => count(g) > 0);
+  const chips = GROUPS.filter(([g]) => ALWAYS_FILTER.includes(g) || count(g) > 0);
   const filtered = only ? sorted.filter((r) => groupOf(r) === only) : sorted;
   const more = preview === undefined ? 0 : filtered.length - preview;
   const shown = all || more <= 0 ? filtered : filtered.slice(0, preview);
@@ -202,6 +212,7 @@ export function SavedApprovalHistory({
       </div>
       {paths.data?.partial ? <p className={s.help}>전송 기록이 많아 앞 1000줄까지만 경로를 이었어요.</p> : null}
       {need && paths.error ? <p className={s.help}>전송 기록을 읽지 못해 경로를 잇지 못했어요.</p> : null}
+      {only && !filtered.length ? <p className={s.empty}>{EMPTY_FILTER_TEXT[only]}</p> : null}
       <ul className={cx(s.sap, wide && s["sap-wide"])} aria-label="승인 기록" id={listId}>
         {shown.map((r) => {
           const sent = sentOf(r);

@@ -410,7 +410,7 @@ def drive_approval_scan(page: Page, rec: Recorder, plan: dict, limit_s: int, res
             seen_running = True
             read_candidates(page, rec.state, "scan3")
             goto(page, "#live", 2000)
-        blocks = page.locator('[class*="decide"]').filter(has=page.get_by_role("button", name="승인하고 보내기"))
+        blocks = page.locator('[class*="decide"]').filter(has=page.get_by_role("button", name="승인", exact=True))
         if blocks.count():
             # F13: '승인 필요로 보류' 칸의 설명이 실제 대기 요청 메서드로 쓰였는지 보려고, 대기 중인 요청 메서드와 그 칸 글을 같이 남긴다
             cell = page.locator('[class*="cell"]').filter(has_text="승인 필요로 보류")
@@ -437,7 +437,7 @@ def drive_approval_scan(page: Page, rec: Recorder, plan: dict, limit_s: int, res
             else:
                 action = "deny"
             rec.shot(f"20-approval-{len(log['decisions']) + 1}-before")
-            btn = b.get_by_role("button", name="승인하고 보내기" if action == "allow" else "거부", exact=True)
+            btn = b.get_by_role("button", name="승인" if action == "allow" else "거부", exact=True)
             if btn.count() == 0:
                 break  # 목록이 그새 바뀜 — 다시 읽는다(1차: 여기서 20초 기다리다 예외로 승인 처리가 끊김)
             if not btn.first.is_enabled():

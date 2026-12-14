@@ -4103,6 +4103,138 @@ select.inp {
 .lr.cov-cols {
   grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
 }
+/* 전송 통제 흐름: 시간 / 메서드 / 경로 / 결과(딱지 + 까닭) / 횟수 / 응답(사용자 12/15 가독성 — 판정과 사유를 한 칸으로,
+   같은 요청은 한 줄로 묶어 횟수). 남는 폭은 경로만 가져간다 — 결과 칸이 늘면 횟수, 응답이 오른쪽 끝에 붙어 횟수와 상태 코드가
+   한 덩어리로 읽혔다(사용자 12/15 '횟수 응답이 왜 저래'). 횟수는 가운데 */
+.lh.ef-cols,
+.lr.ef-cols {
+  grid-template-columns: 62px 56px minmax(140px, 1fr) 150px 48px 100px;
+}
+/* 오른쪽 패널이 열려 본문 칸이 좁을 때(1280 폭 등): 칸을 줄여 응답 칸이 상자 밖으로 나가지 않게, 경로 칸 폭을 남긴다 */
+@container (max-width: 760px) {
+  .lh.ef-cols,
+  .lr.ef-cols {
+    grid-template-columns: 56px 60px minmax(120px, 1fr) 96px 36px 84px;
+    column-gap: 8px;
+  }
+}
+/* 오른쪽 패널 제목(메서드 + 경로): 띄어쓰기 없는 긴 경로도 패널 안에서 줄을 바꾼다 */
+.ef-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+/* 오른쪽 패널 '요청 n회': 시간 / 잘림 / 시도 ID 한 줄씩, 길면 칸 안에서 스크롤 */
+.ef-tries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.ef-tries > li {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 10px;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}
+.ef-tries > li:first-child {
+  border-top: 0;
+}
+.ef-tries > li > code {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.ef-n {
+  text-align: center;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.lh .ef-n {
+  font-family: inherit;
+}
+.ef-codes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+/* 위 숫자 칸 넷 = 거르기 버튼. 칸 모양은 그대로(.meters .cell), 누른 칸은 옅은 강조 바탕 + 밑줄 */
+.ef-cells {
+  overflow: hidden;
+}
+.ef-cells > button.cell {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border-style: solid;
+  border-color: var(--rule);
+  border-width: 0 0 0 1px;
+  cursor: pointer;
+}
+.ef-cells > button.cell:first-child {
+  border-left-width: 0;
+}
+.ef-cells > button.cell:hover {
+  background: var(--well);
+}
+.ef-cells > button.cell[aria-pressed="true"] {
+  background: var(--accent-bg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+/* (?) 안 딱지 뜻: 딱지 | 설명 두 칸 */
+.ef-legend {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: baseline;
+  font-weight: 400;
+}
+.ef-legend-note {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+}
+.help-tip-note:has(.ef-legend) {
+  width: min(460px, calc(100vw - 48px));
+}
+.ef-res {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.ef-why {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+/* 결과 딱지: 보냄 파랑, 막음 초록(막아야 할 것을 막음, 대시보드 원과 같은 뜻), 보내지 못함 주황, 결과 불명 회색 */
+.tag.ef-allow {
+  background: var(--lo-bg);
+  color: var(--lo);
+}
+.tag.ef-deny {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.tag.ef-transient {
+  background: var(--mid-bg);
+  color: var(--mid);
+}
+.tag.ef-unknown {
+  background: var(--und-bg);
+  color: var(--und);
+}
+.ef-warn {
+  margin-top: 12px;
+}
 .lh {
   position: sticky;
   top: 0;

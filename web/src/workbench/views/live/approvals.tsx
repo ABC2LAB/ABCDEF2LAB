@@ -151,7 +151,7 @@ export function useRequestApprovals(taskId: string, active: boolean): Approvals 
       setUnconfirmed(null);
       setMessage(
         decision === "allow"
-          ? "이 요청 한 번만 허용했습니다. 실제 전송 결과는 진행 기록에서 따로 확인하세요."
+          ? "이 요청 한 번만 승인했습니다. 실제 전송 결과는 진행 기록에서 따로 확인하세요."
           : "이 요청을 거부했습니다.",
       );
       poll.reload();
@@ -188,7 +188,7 @@ export const NOT_SENT_TEXT = {
 /** 이미 끝난 요청의 안내(서버 상태 그대로). 결정을 보내지 않았다는 말을 붙인다. */
 const CLOSED_TEXT: Record<RequestApproval["state"], string> = {
   pending: "더 이상 결정할 수 없는 요청입니다(실행이 끝났거나 닫혔습니다)",
-  allowed: "이미 허용된 요청입니다",
+  allowed: "이미 승인된 요청입니다",
   denied: "이미 거부된 요청입니다",
   expired: "승인 기한이 지나 닫힌 요청입니다",
   cancelled: "취소돼 닫힌 요청입니다",
@@ -318,7 +318,8 @@ function ApprovalRow({
 }) {
   const panel = `apq-${r.id}`;
   return (
-    <li className={cx(s["apq-item"], open && s.on)}>
+    // attempt 는 화면 글로 보이지 않지만 브라우저 인수 대본(scripts/workbench-workflow-browser.cjs)이 이 값으로 결정할 줄을 찾는다
+    <li className={cx(s["apq-item"], open && s.on)} data-attempt={r.attempt_id}>
       <button className={s["apq-row"]} type="button" aria-expanded={open} aria-controls={panel} onClick={onToggle}>
         <span className={cx(s.m, s[r.method])}>{r.method}</span>
         <span className={s.p}>{r.path}</span>
@@ -329,7 +330,9 @@ function ApprovalRow({
       {open ? (
         <div className={s["lv-aprev"]} id={panel}>
           <ApprovalRequestCode row={r} />
-          <ApprovalFacts row={r} />
+          {/* 대기 요청은 보낼 요청과 버튼만(사용자 12/15: 본문 크기 / 승인 만료 / attempt / 상태 줄은 승인 판단에 쓰지 않음,
+              상태는 줄 딱지에 있다). 처리된 요청 목록과 대시보드 상세는 그대로 다 보인다 */}
+          {r.state === "pending" ? null : <ApprovalFacts row={r} />}
           {r.state === "pending" ? (
             <div className={s.acts}>
               <button
@@ -338,7 +341,7 @@ function ApprovalRow({
                 disabled={!a.canDecide(r)}
                 onClick={() => void a.decide(r, "allow")}
               >
-                {a.busy === r.id ? "보내는 중…" : "승인하고 보내기"}
+                {a.busy === r.id ? "보내는 중…" : "승인"}
               </button>
               <button
                 className={cx(s.btn, s.sm)}
@@ -366,7 +369,7 @@ export const doneApprovals = (rows: readonly RequestApproval[]) =>
 
 /**
  * 점검 진행 가운데의 승인 요청 칸(사용자 11/24 목록, 11/25): 승인 대기 요청만 목록으로 둔다 — 처리된 요청이 계속 쌓여 대기
- * 요청이 묻혔다. 처리된 요청(허용 · 거부 · 만료 · 취소)은 머리의 [처리된 요청 n]을 누르면 오른쪽 패널에 목록으로 뜨고, 패널의
+ * 요청이 묻혔다. 처리된 요청(허용 / 거부 / 만료 / 취소)은 머리의 [요청 완료 n]을 누르면 오른쪽 패널에 목록으로 뜨고, 패널의
  * [← 진행 요약]으로 돌아온다(발견 목록에서 취약점을 누를 때와 같은 방식).
  */
 export function ApprovalQueue({
@@ -400,7 +403,7 @@ export function ApprovalQueue({
             aria-pressed={doneShown}
             onClick={onShowDone}
           >
-            {`처리된 요청 ${doneN}`}
+            {`요청 완료 ${doneN}`}
           </button>
         ) : null}
       </div>
@@ -428,19 +431,29 @@ export function ApprovalQueue({
   );
 }
 
-/** 처리된 요청 거르기: 허용 · 거부 · 만료 · 취소(사용자 11/26: '만료'를 누르면 만료만 모이게 — 취소는 따로) */
+/** 처리된 요청 거르기: 승인 / 거부 / 만료 / 취소(사용자 11/26: '만료'를 누르면 만료만 모이게, 취소는 따로).
+ * 이름은 카드 버튼 [승인]과 맞춘다(사용자 12/15, 전엔 '허용') */
 type DoneFilter = Exclude<RequestApproval["state"], "pending">;
 const DONE_FILTERS: readonly (readonly [DoneFilter, string])[] = [
-  ["allowed", "허용"],
+  ["allowed", "승인"],
   ["denied", "거부"],
   ["expired", "만료"],
   ["cancelled", "취소"],
 ];
+// 사람이 누른 결과(승인 / 거부)는 0건이어도 버튼을 둔다(사용자 12/15). 만료 / 취소는 있을 때만
+const ALWAYS_SHOWN: ReadonlySet<DoneFilter> = new Set(["allowed", "denied"]);
+// 0건 버튼을 눌렀을 때 목록 자리에 두는 글
+const EMPTY_FILTER_TEXT: Readonly<Record<DoneFilter, string>> = {
+  allowed: "승인한 요청이 없습니다.",
+  denied: "거부한 요청이 없습니다.",
+  expired: "만료된 요청이 없습니다.",
+  cancelled: "취소된 요청이 없습니다.",
+};
 // done 은 대기(pending)를 뺀 줄만 받는다(doneApprovals)
 const doneGroup = (r: RequestApproval): DoneFilter | null => (r.state === "pending" ? null : r.state);
 
 /**
- * 오른쪽 패널의 처리된 요청 목록(최근 것부터). 위 거르기(허용 · 거부 · 만료 · 취소, 수와 함께 — 있는 것만)로 나눠 보고, 다시 누르면
+ * 오른쪽 패널의 처리된 요청 목록(최근 것부터). 위 거르기(승인 / 거부는 늘, 만료 / 취소는 있을 때만, 수와 함께)로 나눠 보고, 다시 누르면
  * 전체. 줄을 누르면 미리보기 · 승인 정보가 펼쳐진다(승인 · 거부 버튼은 없다).
  */
 export function ApprovalHistory({
@@ -453,9 +466,9 @@ export function ApprovalHistory({
   const [open, setOpen] = useState<string | null>(null);
   const [only, setOnly] = useState<DoneFilter | null>(null);
   const done = doneApprovals(a.rows);
-  if (!done.length) return <p className={s.empty}>처리된 요청이 없습니다.</p>;
+  if (!done.length) return <p className={s.empty}>완료된 요청이 없습니다.</p>;
   const countOf = (k: DoneFilter) => done.filter((r) => doneGroup(r) === k).length;
-  const chips = DONE_FILTERS.filter(([k]) => countOf(k) > 0);
+  const chips = DONE_FILTERS.filter(([k]) => ALWAYS_SHOWN.has(k) || countOf(k) > 0);
   const shown = only ? done.filter((r) => doneGroup(r) === only) : done;
   return (
     <>
@@ -467,7 +480,11 @@ export function ApprovalHistory({
           </button>
         ))}
       </div>
-      <ApprovalHistoryList a={a} rows={shown} open={open} setOpen={setOpen} planTitle={planTitle} />
+      {only && !shown.length ? (
+        <p className={s.empty}>{EMPTY_FILTER_TEXT[only]}</p>
+      ) : (
+        <ApprovalHistoryList a={a} rows={shown} open={open} setOpen={setOpen} planTitle={planTitle} />
+      )}
     </>
   );
 }
@@ -486,7 +503,7 @@ function ApprovalHistoryList({
   planTitle: (intentId: RequestApproval["intent_id"]) => string | undefined;
 }) {
   return (
-    <ul className={cx(s.apq, s["apq-side"])} aria-label="처리된 요청">
+    <ul className={cx(s.apq, s["apq-side"])} aria-label="요청 완료">
       {rows.map((r) => (
         <ApprovalRow
           key={r.id}
@@ -532,7 +549,7 @@ export function approvalTagText(r: RequestApproval): string {
 /** 결정 결과 글 (지난 요청 목록). */
 export const APPROVAL_STATE_TEXT: Readonly<Record<RequestApproval["state"], string>> = {
   pending: "승인 대기",
-  allowed: "허용",
+  allowed: "승인",
   denied: "거부",
   expired: "만료",
   cancelled: "취소",
