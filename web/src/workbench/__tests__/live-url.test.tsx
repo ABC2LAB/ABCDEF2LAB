@@ -582,7 +582,7 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     const loginHead = screen.getByRole("heading", { name: "로그인" }).parentElement as HTMLElement;
     expect(loginHead).not.toHaveTextContent("연결 전");
-    // 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장한다(대상 승인 전이라 막힘)
+    // 아이디 · 비밀번호는 A · B 일반 회원 2줄(계정 C 관리자 선택은 뺌 — 사용자 12/14)이고 실제로 저장한다(대상 승인 전이라 막힘)
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
     expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
@@ -590,7 +590,7 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(box).not.toHaveTextContent("검증 전용으로 설정해");
     expect(box).not.toHaveTextContent("진행 중인 선택 검증의 로그인");
     const accounts = screen.getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/);
-    expect(accounts).toHaveLength(6);
+    expect(accounts).toHaveLength(4);
     for (const el of accounts) {
       expect(el).toBeEnabled();
       expect(el).toHaveValue("");
@@ -4610,7 +4610,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
 
   // 사용자 12/07: 새 점검 로그인 칸의 아이디 · 비밀번호는 시안 두 줄(A 관리자 · B 일반 — 저장되지 않고 역할도 시험 계정 화면과
   // 반대)이 아니라 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택)로 실제 저장한다. 줄 모양은 시안 그대로
-  it("로그인 칸 아이디 · 비밀번호는 A · B 일반 회원 · C 관리자 3줄이고, 저장하면 등록 → 자격 → 칸 역할 진술 뒤 '시험 계정 로그인'", async () => {
+  it("로그인 칸 아이디 · 비밀번호는 A · B 일반 회원 2줄(계정 C 없음, 사용자 12/14)이고, 저장하면 등록 → 자격 → 칸 역할 진술 뒤 '시험 계정 로그인'", async () => {
     const { calls, sent } = serveQuick([]);
     saveHandle();
     mount("new");
@@ -4626,7 +4626,9 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     const row = (k: string) => within(box).getByRole("group", { name: `계정 ${k}` });
     expect(row("A")).toHaveTextContent(/^계정 A일반 회원$/);
     expect(row("B")).toHaveTextContent(/^계정 B일반 회원$/);
-    expect(row("C")).toHaveTextContent(/^계정 C관리자 \/ 선택$/);
+    // 관리자 계정 C 줄 · 검증 전용 버튼은 새 점검에 없다(시험 계정 화면에서 넣는다)
+    expect(within(box).queryByRole("group", { name: "계정 C" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: /계정 C 검증 전용/ })).toBeNull();
     // 별칭은 선언의 소유 · 교차 계정 이름(마우스 글)
     await waitFor(() => expect(within(row("A")).getByText("계정 A")).toHaveAttribute("title", "별칭 tester-a"));
     expect(within(row("B")).getByText("계정 B")).toHaveAttribute("title", "별칭 tester-b");
@@ -4636,9 +4638,9 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     fireEvent.change(within(row("A")).getByLabelText("계정 A 비밀번호"), {
       target: { value: "synthetic-pass-a-1234" },
     });
-    fireEvent.change(within(row("C")).getByLabelText("계정 C 아이디"), { target: { value: "admin-user" } });
-    fireEvent.change(within(row("C")).getByLabelText("계정 C 비밀번호"), {
-      target: { value: "synthetic-pass-c-1234" },
+    fireEvent.change(within(row("B")).getByLabelText("계정 B 아이디"), { target: { value: "member-user-b" } });
+    fireEvent.change(within(row("B")).getByLabelText("계정 B 비밀번호"), {
+      target: { value: "synthetic-pass-b-1234" },
     });
     fireEvent.click(save);
     expect(await within(box).findByText("저장함")).toBeInTheDocument();
@@ -4646,18 +4648,15 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
       "POST /accounts",
       "PUT /accounts/tester-a/credential",
       "POST /accounts",
-      "PUT /accounts/tester-c/verification-only",
-      "PUT /accounts/tester-c/credential",
+      "PUT /accounts/tester-b/credential",
       "PUT /accounts/tester-a/role",
-      "PUT /accounts/tester-c/role",
+      "PUT /accounts/tester-b/role",
     ]);
-    expect(sent.slice(-2).map((b) => JSON.parse(b).role)).toEqual(["member", "admin"]);
+    expect(sent.slice(-2).map((b) => JSON.parse(b).role)).toEqual(["member", "member"]);
     // 칸 값은 보내자마자 비운다. 저장한 줄은 '저장됨'
     for (const el of within(box).getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/)) expect(el).toHaveValue("");
     expect(row("A")).toHaveTextContent("저장됨");
-    expect(row("C")).toHaveTextContent("저장됨");
-    expect(row("B")).not.toHaveTextContent("저장됨");
-    expect(within(box).getByRole("button", { name: "계정 C 검증 전용 해제" })).toBeInTheDocument();
+    expect(row("B")).toHaveTextContent("저장됨");
     // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다(상태 줄 · 요약)
     await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));
     expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITH_ACCOUNTS);
