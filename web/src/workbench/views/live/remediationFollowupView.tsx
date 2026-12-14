@@ -54,6 +54,16 @@ const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
   inconclusive: "ap",
   pending: "ex",
 };
+/** 결과마다 아이콘(상태는 색만으로 말하지 않는다 — 요약 칸, 표 딱지, 판정 단추가 같은 모양, 12/15). 미점검은 가로줄 */
+const STATE_ICON = { fixed: "check", reproduced: "x", inconclusive: "alert" } as const;
+function StateIcon({ st }: { st: FollowupState }) {
+  if (st !== "pending") return <Icon name={STATE_ICON[st]} />;
+  return (
+    <svg className={s.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 12h10" />
+    </svg>
+  );
+}
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");
 const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) => followupState(i) === st).length;
 /** 표 위험도 순서(높은 것부터, 위험도 없는 조치는 맨 뒤) */
@@ -142,27 +152,28 @@ function ClosureBar({ page, name }: { page: FollowupPage; name: string }) {
   const pct = total ? Math.round((fixed / total) * 100) : 0;
   return (
     <section className={s["fu-close"]} aria-label="종결 현황">
+      {/* 시연 화면용 요약(12/15): 왼쪽 주소와 큰 %, 오른쪽 결과마다 아이콘 붙은 숫자 칸(범례를 겸함), 밑에 칸 색 그대로 막대 */}
       <div className={s["fu-close-h"]}>
         <b className={s["fu-close-t"]}>{name}</b>
-        <span className={s["fu-pct"]}>
-          <b>{`${pct}%`}</b>
-        </span>
+        <span className={s["fu-pct"]}>{`${pct}%`}</span>
       </div>
+      <ul className={s["fu-stats"]}>
+        {FOLLOWUP_STATES.map((st) => (
+          <li key={st} className={s[`fu-stat-${st}`]}>
+            <span className={s["fu-sic"]}>
+              <StateIcon st={st} />
+            </span>
+            <span className={s["fu-stat-l"]}>{STATE_TEXT[st]}</span>
+            <b className={s["fu-stat-n"]}>{stateCount(page, st)}</b>
+          </li>
+        ))}
+      </ul>
       <div className={s["fu-bar"]} aria-hidden="true">
         {FOLLOWUP_STATES.map((st) => {
           const n = stateCount(page, st);
           return n ? <span key={st} className={s[`fu-seg-${st}`]} style={{ flexGrow: n }} /> : null;
         })}
       </div>
-      <ul className={s["fu-legend"]}>
-        {FOLLOWUP_STATES.map((st) => (
-          <li key={st}>
-            <i className={cx(s["fu-dot"], s[`fu-seg-${st}`])} aria-hidden="true" />
-            <span>{STATE_TEXT[st]}</span>
-            <b className={s["fu-legend-n"]}>{stateCount(page, st)}</b>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
@@ -265,6 +276,7 @@ function FollowupPanel({
             [
               "결과",
               <span key="r" className={cx(s.tag, s[RESULT_TONE[state]])}>
+                <StateIcon st={state} />
                 {STATE_TEXT[state]}
               </span>,
             ],
@@ -350,6 +362,7 @@ function FollowupPanel({
                   disabled={r !== "inconclusive" && !evidence.length}
                   onChange={() => setResult(r)}
                 />
+                <StateIcon st={r} />
                 <span>{RESULT_TEXT[r]}</span>
               </label>
             ))}
@@ -567,7 +580,10 @@ export function useReportFollowup(
                             {st === "pending" ? (
                               <span className={s.help}>{STATE_TEXT[st]}</span>
                             ) : (
-                              <span className={cx(s.tag, s[RESULT_TONE[st]])}>{STATE_TEXT[st]}</span>
+                              <span className={cx(s.tag, s[RESULT_TONE[st]])}>
+                                <StateIcon st={st} />
+                                {STATE_TEXT[st]}
+                              </span>
                             )}
                           </span>
                           <span className={s.help}>{basisText(i)}</span>

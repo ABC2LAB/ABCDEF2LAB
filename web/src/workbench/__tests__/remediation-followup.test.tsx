@@ -315,6 +315,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       ["미점검", 2],
     ] as const)
       expect(within(close).getByText(k).closest("li")).toHaveTextContent(`${k}${n}`);
+    // 숫자 칸마다 결과 아이콘(색만으로 말하지 않게, 12/15) — 표 결과 딱지, 판정 단추와 같은 모양
+    for (const k of ["조치 확인", "여전히 취약", "확인 불가", "미점검"])
+      expect(within(close).getByText(k).closest("li")?.querySelector(`.${s["fu-sic"]} svg`)).not.toBeNull();
     for (const old of ["수정 확인", "다시 관찰됨", "판정 전"]) expect(close).not.toHaveTextContent(old);
     // 조치별 표: 위험도 · 취약점 · 이행점검 결과 · 판정 근거 · 원래 판정, 위험도 높은 순
     const table = screen.getByRole("region", { name: "조치별 이행점검 결과" });

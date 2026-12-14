@@ -3824,46 +3824,104 @@ select.inp {
   align-items: center;
   gap: 8px 16px;
 }
+/* 요약 칸(시연 화면용, 12/15): 왼쪽 주소와 큰 %, 오른쪽 결과 숫자 칸 넷, 밑에 막대 */
 .fu-close {
   display: grid;
-  gap: 12px;
-  padding: 16px 18px;
+  grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 28px;
+  padding: 20px 22px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--bg);
 }
 .fu-close-h {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
-  font-size: 13px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
-/* 요약 칸 제목(비교한 점검 주소)은 시연 화면에서 바로 읽히게 굵게(12/15) */
 .fu-close-t {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--ink);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .fu-pct {
-  margin-left: auto;
-  font-size: 12px;
+  font-size: 44px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.fu-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-stats > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "i l" "i n";
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-sic {
+  grid-area: i;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.fu-sic > .ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+.fu-stat-l {
+  grid-area: l;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fu-stat-n {
+  grid-area: n;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.fu-stat-fixed .fu-sic {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-stat-reproduced .fu-sic {
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-stat-inconclusive .fu-sic {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.fu-stat-pending .fu-sic {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink-3);
 }
-.fu-pct > b {
-  font-size: 24px;
-  line-height: 1;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-/* 막대는 결과마다 2px 틈을 둔 조각(12/15): 한두 건씩이어도 조각이 갈려 보인다 */
+/* 막대는 칸 폭 전체, 결과마다 2px 틈을 둔 조각, 양 끝은 둥글게(12/15) */
 .fu-bar {
+  grid-column: 1 / -1;
   display: flex;
   gap: 2px;
-  height: 10px;
+  height: 8px;
 }
 .fu-bar > span {
-  border-radius: 3px;
+  border-radius: 4px;
 }
 .fu-seg-fixed {
   background: var(--ok);
@@ -3876,30 +3934,6 @@ select.inp {
 }
 .fu-seg-pending {
   background: var(--rule-2);
-}
-.fu-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 20px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-.fu-legend > li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.fu-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-.fu-legend-n {
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
 }
 .fu-tools {
   display: flex;
@@ -4044,6 +4078,12 @@ select.inp {
   .fu-row {
     grid-template-columns: 104px minmax(0, 1fr) 128px;
   }
+  .fu-close {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fu-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .fu-th > :nth-child(n + 4),
   .fu-row > :nth-child(n + 4) {
     display: none;
@@ -4176,6 +4216,7 @@ select.inp {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-height: 34px;
   padding: 6px 8px;
   border: 1px solid var(--rule-2);
