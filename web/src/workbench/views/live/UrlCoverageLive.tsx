@@ -21,9 +21,10 @@ import {
 
 import { useUrl } from "../../live/urlDiagnosis";
 import { cx } from "../../lib/cx";
+import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
-import { UrlHead } from "./urlParts";
+import { BackButton, UrlHead } from "./urlParts";
 
 /**
  * status → 색(인라인 React.CSSProperties). coverage.ts 의 STATUS_STYLE 은 옛 abc2lab.css 토큰
@@ -176,6 +177,7 @@ function AreaBlock({ a }: { a: CoverageArea }) {
 
 /** 실제 task/job 결속이 있는 workflow만 표시한다. */
 export function UrlCoverageLive() {
+  const { goTo } = useShell();
   const job = useUrl((st) => st.job);
   const available = !!job?.task_id && !!job.input.workflow_mode;
   const flow = useUrl((st) => st.flow);
@@ -199,7 +201,12 @@ export function UrlCoverageLive() {
 
   return (
     <>
-      <UrlHead title="커버리지" crumb="커버리지" />
+      {/* 점검별 대시보드 카드 버튼으로 오므로 돌아가는 버튼을 둔다(사용자 12/14, 접근통제 지도 화면과 같은 방식) */}
+      <UrlHead
+        title="커버리지"
+        crumb="커버리지"
+        acts={<BackButton to="대시보드" onClick={() => goTo("dashboard")} />}
+      />
       <div className={s.vb}>
         <div className={s.vm}>
           {data?.mock ? (

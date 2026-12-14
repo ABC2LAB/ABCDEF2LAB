@@ -240,6 +240,7 @@ export function UrlNewScanLive() {
   const resetSeq = useUrl((st) => st.resetSeq);
   const g = useUrlGates();
   const prefill = useWb((st) => st.prefill);
+  const focusTargetOn = useWb((st) => st.focusTargetOn);
   const profiles = cap.kind === "v2" ? cap.catalog.profiles : [];
   const locals = profiles.filter((p) => !p.model?.external_transfer);
   const externals = profiles.filter((p) => p.model?.external_transfer);
@@ -1085,6 +1086,21 @@ export function UrlNewScanLive() {
                         onAdded={() => setAccountsGen((n) => n + 1)}
                         compact
                       />
+                      {/* 시험 계정 화면(로그인 방식 등록 · 자격 지우기 · 다른 계정)은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14
+                          '버튼 없는 화면 다 버튼'). 승인된 대상이면 그 대상을 미리 고른 채 연다 */}
+                      <div className={s["acct-open"]}>
+                        <button
+                          className={cx(s.btn, s.sm)}
+                          type="button"
+                          onClick={() => {
+                            if (approvedTargetId) focusTargetOn(approvedTargetId);
+                            goTo("classify");
+                          }}
+                        >
+                          시험 계정 화면 열기
+                          <Icon name="arrow" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1179,9 +1195,16 @@ export function UrlNewScanLive() {
             {/* 전송 통제 정책은 결과가 아니라 범위라 여기서 연다(작업대 실데이터 계약 §7-(1)) */}
             <div className={s.sh}>
               <h3>안전 장치</h3>
-              <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("controlpolicy")}>
-                정책 전체 보기
-              </button>
+              <div className={s["sh-acts"]}>
+                {/* 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 확정 단계가 시작 때 읽는
+                    선언이라 시작 전 이 자리에서 연다 — 그 화면의 돌아가기도 새 점검이다 */}
+                <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("declaration")}>
+                  정책 선언
+                </button>
+                <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("controlpolicy")}>
+                  정책 전체 보기
+                </button>
+              </div>
             </div>
             {scope ? (
               <ul className={s.policy} id="luPolicy">

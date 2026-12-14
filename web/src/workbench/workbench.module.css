@@ -1413,6 +1413,16 @@ a.ph:hover {
   gap: 10px;
   flex-wrap: wrap;
 }
+/* 소제목 줄 오른쪽 버튼 묶음 (새 점검 안전 장치 [정책 선언] [정책 전체 보기]) */
+.sh-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* 새 점검 로그인 칸 밑 [시험 계정 화면 열기] — 계정 줄과 같은 왼쪽 끝 */
+.acct-open {
+  margin-top: 10px;
+}
 .sh h2 {
   font-size: 14.5px;
 }
@@ -8018,6 +8028,21 @@ select.dash-pick {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
+}
+/* 제목 줄: 제목 왼쪽 · 자세한 화면 버튼 오른쪽. 높이는 작은 버튼(.btn.sm 28px)에 맞춰 버튼 없는 카드도 같게 */
+.dring-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+}
+.dring-a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .dring-b {
   display: flex;

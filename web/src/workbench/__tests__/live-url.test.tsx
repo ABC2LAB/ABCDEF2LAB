@@ -671,6 +671,40 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(u.createURLDraft.mock.calls[0][0]).not.toHaveProperty("without_test_accounts");
   });
 
+  // 시험 계정 화면은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14). 로그인 칸 계정 줄 밑에서 열고, 승인된 대상이면 미리 고른다
+  it("로그인 칸 [시험 계정 화면 열기]는 시험 계정 화면으로 가고, 승인된 대상이면 그 대상을 미리 고른다", async () => {
+    // 대상 승인 칸이 승인으로 읽는 모양(주소 · TLS 고정값 · 경로 · 만료)이어야 새 점검이 그 대상을 승인된 대상으로 쓴다
+    const approved = {
+      id: `target-${"d".repeat(32)}`,
+      origin: "https://target.example",
+      state: "approved",
+      path_prefixes: ["/"],
+      methods: ["GET"],
+      addresses: ["10.200.1.10"],
+      tls_spki_sha256: "c".repeat(64),
+      expires_at: "2099-01-01T00:00:00Z",
+    };
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
+      const p = String(path);
+      if (p.includes("targets/resolve")) return { target: approved } as never;
+      if (p.endsWith("/accounts")) return { accounts: [{ label: "tester", credential_configured: true }] } as never;
+      return { configured: true } as never;
+    });
+    const { goTo } = mount("new");
+    const field = await screen.findByLabelText(/점검할 사이트 주소/);
+    // 주소 전(대상 모름): 화면만 연다 — 고른 대상은 그대로
+    const before = useWb.getState().focusTarget;
+    fireEvent.click(screen.getByRole("button", { name: "시험 계정 화면 열기" }));
+    expect(goTo).toHaveBeenLastCalledWith("classify");
+    expect(useWb.getState().focusTarget).toBe(before);
+    fireEvent.change(field, { target: { value: "https://target.example/app" } });
+    fireEvent.blur(field);
+    expect(await screen.findByText("인증됨")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "시험 계정 화면 열기" }));
+    expect(goTo).toHaveBeenLastCalledWith("classify");
+    expect(useWb.getState().focusTarget?.id).toBe(approved.id);
+  });
+
   it("대상에 시험 계정이 있어도 '로그인 없이 점검'을 고르면 계정 상자를 숨기고 서버 입력에 without_test_accounts 를 싣는다 (사용자 12/07)", async () => {
     vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
       const p = String(path);
@@ -3535,6 +3569,27 @@ describe("대시보드 · 인증 (URL 진단)", () => {
     const rings = await screen.findByRole("region", { name: "분포" });
     return within(rings).getByRole("region", { name: "전송 통제" });
   };
+  // 탐색 결과 · 커버리지 · 전송 통제 흐름 화면은 들어가는 버튼이 없었다(사용자 12/14, 발견 기록 F19)
+  it("대시보드 탐색 카드 [탐색 결과] [커버리지] · 전송 통제 카드 [흐름 보기]는 그 화면으로 간다", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    vi.mocked(teamApi.apiFetch).mockImplementation(
+      async (path) => (String(path) === "/api/tasks/42/e2-flow" ? e2View("verified", {}) : {}) as never,
+    );
+    const { goTo } = mount("dashboard");
+    const rings = await screen.findByRole("region", { name: "분포" });
+    const ring = (k: string) => within(rings).getByRole("region", { name: k });
+    for (const [k, name, to] of [
+      ["탐색", "탐색 결과", "explore"],
+      ["탐색", "커버리지", "coverage"],
+      ["전송 통제", "흐름 보기", "e2flow"],
+    ] as const) {
+      fireEvent.click(within(ring(k)).getByRole("button", { name }));
+      expect(goTo).toHaveBeenLastCalledWith(to);
+    }
+    // 위험도 · 판정 원은 아래 목록이 곧 자세한 내용이라 버튼이 없다
+    for (const k of ["위험도", "판정"]) expect(within(ring(k)).queryByRole("button")).toBeNull();
+  });
   it("대시보드 전송 통제 원: 허용이면서 결과 불명인 시도를 두 번 세지 않는다(조각 합 = 진단 요청)", async () => {
     // 시도 5 = 허용 4 + 거부 1, 허용 4 중 1은 결과 불명 · 1은 송신 실패 → 허용(응답까지) 2 · 막음 1 · 결과 불명 · 실패 2
     const ring = await mountE2Ring(
@@ -3828,6 +3883,21 @@ it("안전 장치 제목 옆 '정책 전체 보기'는 전송 통제 정책 화�
   await screen.findByRole("heading", { name: "안전 장치" });
   fireEvent.click(screen.getByRole("button", { name: "정책 전체 보기" }));
   expect(goTo).toHaveBeenCalledWith("controlpolicy");
+});
+
+// 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 안전 장치 제목 옆 [정책 전체 보기] 앞에 둔다
+it("안전 장치 제목 옆 '정책 선언'은 정책 선언 화면으로 간다", async () => {
+  u.readURLStatus.mockResolvedValue(ready);
+  saveHandle(handle);
+  const { goTo } = mount("new");
+  const head = (await screen.findByRole("heading", { name: "안전 장치" })).parentElement as HTMLElement;
+  expect(
+    within(head)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["정책 선언", "정책 전체 보기"]);
+  fireEvent.click(within(head).getByRole("button", { name: "정책 선언" }));
+  expect(goTo).toHaveBeenCalledWith("declaration");
 });
 
 it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 구분해 표시한다", async () => {

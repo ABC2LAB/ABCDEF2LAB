@@ -21,9 +21,10 @@ import {
   type WorkflowDiscovery,
 } from "../../live/exploration";
 import { useUrl } from "../../live/urlDiagnosis";
+import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
-import { UrlHead } from "./urlParts";
+import { BackButton, UrlHead } from "./urlParts";
 
 // ── 인라인 스타일(뼈대) — 전송 통제 정책 · 커버리지 화면과 같은 칩 · 테두리 상자. 색은 실재 workbench 토큰만.
 const chipRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 };
@@ -109,6 +110,7 @@ function Row({ d }: { d: WorkflowDiscovery }) {
 
 /** 탐색 결과 (운영자 전용 · 현재 Job 의 공유 워크플로 스냅샷). */
 export function UrlExploreLive() {
+  const { goTo } = useShell();
   const job = useUrl((st) => st.job);
   const flow = useUrl((st) => st.flow);
   const flowVerified = useUrl((st) => st.flowVerified);
@@ -140,7 +142,12 @@ export function UrlExploreLive() {
 
   return (
     <>
-      <UrlHead title="탐색 결과" crumb="탐색 결과" />
+      {/* 점검별 대시보드 카드 버튼으로 오므로 돌아가는 버튼을 둔다(사용자 12/14, 접근통제 지도 화면과 같은 방식) */}
+      <UrlHead
+        title="탐색 결과"
+        crumb="탐색 결과"
+        acts={<BackButton to="대시보드" onClick={() => goTo("dashboard")} />}
+      />
       <div className={s.vb}>
         <div className={s.vm}>
           {/* §4 운영자 전용 고지 — 내보내기·공유·모델 입력 금지 */}
