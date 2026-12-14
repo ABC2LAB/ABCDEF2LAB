@@ -369,7 +369,7 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
 });
 
 // 새 점검 주소 밑 인증 줄(사용자 12/15): 상자 없이 서버 답을 받으면 바로 주소 밑에 두고, 상태는 onStatus 로 부모('사이트 주소'
-// 옆 딱지)에 알린다. 누르면 바로 등록하는 [URL 인증]은 부모가 준 자리(actionHost, 새 점검은 '대상' 제목 줄 오른쪽)에 둔다
+// 옆 딱지)에 알린다. 누르면 바로 등록하는 [URL 인증]은 부모가 준 자리(actionHost, 새 점검은 '사이트 주소' 줄 오른쪽 끝)에 둔다
 describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
   /** 소유 확인 상자(테두리 칸)가 없는지 */
   const boxless = () => expect(document.getElementById("targetApproval")?.querySelector(`.${s.verify}`)).toBeNull();

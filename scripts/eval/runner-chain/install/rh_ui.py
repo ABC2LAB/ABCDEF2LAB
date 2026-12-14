@@ -489,7 +489,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             page.wait_for_timeout(2500)
             # 11/24 화면 개편(#920, #922): 경로, 근거, 유효 시간 칸 없이 동의 두 칸(#targetAttest, #targetReversible)만 있다.
             # 승인 경로는 입력한 주소의 경로다. 12/15 부터 권한 확인 줄(#targetAttest)은 오른쪽 약관 동의 맨 위에 늘 있고,
-            # '대상' 제목 줄 오른쪽 'URL 인증'을 누르면 바로 등록한다(전엔 '대상 등록').
+            # '사이트 주소' 줄 오른쪽 끝 'URL 인증'을 누르면 바로 등록한다(전엔 '대상 등록').
             page.locator("#targetAttest").check()
             consent = page.locator("label:has(#targetReversible)").inner_text()
             for text in plan["consent_must_have"]:

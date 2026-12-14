@@ -98,28 +98,30 @@ it("새 점검 제목은 두 단 폼의 단 폭으로 가운데 여백을 셈한
   expect(col?.[1]).toBe(two?.[1]);
 });
 
-it("'대상' 제목 줄 오른쪽 [URL 인증]은 작은 버튼이고 제목 줄 높이를 늘리지 않는다 — 인증되어 사라져도 밑 칸이 그대로(사용자 12/15)", () => {
+it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 작은 버튼이고, 줄을 버튼 높이로 잡아 인증되어 사라져도 밑 칸이 그대로다. 폭은 주소 칸에 맞춘다(사용자 12/15)", () => {
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
   // 쉼표로 묶인 선택자 중 하나가 sel 인 규칙
   const ruleOf = (sel: string) =>
     rules.find(([, s]) => s.split(",").some((one) => one.replace(/\s+/g, " ").trim() === sel))?.[2] ?? "";
   const height = (body: string) => Number(/(?:^|;)\s*height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const minHeight = (body: string) => Number(/(?:^|;)\s*min-height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
   const fontSize = (body: string) => Number(/(?:^|;)\s*font-size:\s*([\d.]+)px/.exec(body)?.[1] ?? Number.NaN);
-  const marginBlock = (body: string) => Number(/(?:^|;)\s*margin-block:\s*(-?\d+)px/.exec(body)?.[1] ?? Number.NaN);
-  const lineHeight = (body: string) => Number(/(?:^|;)\s*line-height:\s*([\d.]+)\s*;/.exec(body)?.[1] ?? Number.NaN);
-  const button = ruleOf(".fsec-hact > .consent-slot > .btn");
-  // 다른 작은 버튼(.btn.sm)과 같은 크기
+  const button = ruleOf(".lblrow-act > .consent-slot > .btn");
+  // 다른 작은 버튼(.btn.sm)과 같은 크기, 줄 오른쪽 끝
   expect(height(button)).toBe(28);
   expect(height(button)).toBe(height(ruleOf(".btn.sm")));
   expect(fontSize(button)).toBe(fontSize(ruleOf(".btn.sm")));
-  // 버튼이 차지하는 높이(높이 + 위아래 음수 여백)가 제목 글 줄 높이(17px × 1.3)를 넘지 않는다
-  const h2 = ruleOf(".fsec-h h2");
-  expect(height(button) + 2 * marginBlock(button)).toBeLessThanOrEqual(fontSize(h2) * lineHeight(h2));
-  expect(ruleOf(".fsec-hact")).toMatch(/justify-content:\s*space-between/);
-  // 주소 칸 줄과 칸 이름 줄엔 더는 그리지 않는다
+  expect(button).toMatch(/margin-left:\s*auto/);
+  // 줄 높이는 처음부터 버튼 높이 — 버튼이 사라져도(인증됨 / TXT 대기) 줄 높이가 같다
+  expect(minHeight(ruleOf(".lblrow-act"))).toBe(height(button));
+  // 폭은 주소 칸과 같아 버튼 오른쪽 끝이 주소 칸 오른쪽 끝에 맞는다
+  expect(ruleOf(".nform .lblrow-act")).toMatch(/max-width:\s*var\(--field-w\)/);
+  expect(ruleOf(".nform .inp")).toMatch(/max-width:\s*var\(--field-w\)/);
+  // 섹션 제목 줄, 주소 칸 줄엔 더는 그리지 않는다. 다른 칸 이름 줄(.lblrow)은 딱지 높이 그대로
+  expect(ruleOf(".fsec-hact > .consent-slot > .btn")).toBe("");
   expect(ruleOf(".nform .urlrow > .consent-slot > .btn")).toBe("");
   expect(ruleOf(".lblrow .btn")).toBe("");
-  expect(ruleOf(".lblrow")).toMatch(/min-height:\s*22px/);
+  expect(minHeight(ruleOf(".lblrow"))).toBe(22);
 });
 
 it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 — 미인증 줄은 그대로 붙어 있다(사용자 12/15 '살짝 아래로')", () => {

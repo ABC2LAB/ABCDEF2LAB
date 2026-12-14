@@ -207,7 +207,7 @@ export function TargetApprovalPanel({
    */
   consentHost?: HTMLElement | null;
   /**
-   * 주소 밑 인증 줄 모드의 [URL 인증]을 그릴 곳(새 점검 '대상' 제목 줄 오른쪽, 사용자 12/15). 주면 승인 / TXT 대기 말고는
+   * 주소 밑 인증 줄 모드의 [URL 인증]을 그릴 곳(새 점검 '사이트 주소' 줄 오른쪽 끝, 사용자 12/15). 주면 승인 / TXT 대기 말고는
    * 늘 그 자리에 두고(주소 전 / 묻는 중엔 꺼 둔 채 까닭을 마우스 글로), 없으면(undefined) 인증 줄 안에 두고, null 이면 자리가
    * 아직 없어 그리지 않는다.
    */
@@ -357,7 +357,7 @@ export function TargetApprovalPanel({
     }
   }
   const off = disabled || busy || uncertain;
-  // 새 점검 '대상' 제목 줄 오른쪽 [URL 인증](사용자 12/15, 그사이엔 칸 이름 옆 [대상 등록]): 누르면 바로 대상을 등록한다 — 동의 줄은
+  // 새 점검 '사이트 주소' 줄 오른쪽 끝 [URL 인증](사용자 12/15, 그사이엔 칸 이름 옆 [대상 등록]): 누르면 바로 대상을 등록한다 — 동의 줄은
   // 오른쪽 약관 동의에 있다. 승인됐거나 TXT 를 기다리면 버튼 없이 칸 이름 옆 딱지가 말하고, 꺼진 까닭은 마우스 글로
   const canRegister = status === "none" || status === "revoked";
   const consentElsewhere = attested !== undefined || consentHost !== undefined;
@@ -515,7 +515,7 @@ export function TargetApprovalPanel({
   );
 
   // 주소 밑 인증 줄(새 점검, 사용자 12/15): 상자 없이 주소 바로 밑에 한 줄로 '아직 인증되지 않은 대상입니다'. 누르면 바로
-  // 등록하는 [URL 인증]은 '대상' 제목 줄 오른쪽(actionHost)에 둔다. 서버 답을 받기 전엔 줄을 두지 않는다('등록 안 됨'으로 단정하지
+  // 등록하는 [URL 인증]은 '사이트 주소' 줄 오른쪽 끝(actionHost)에 둔다. 서버 답을 받기 전엔 줄을 두지 않는다('등록 안 됨'으로 단정하지
   // 않게, 규칙 5). 등록 뒤엔 같은 자리에 TXT 레코드와 [TXT 레코드 확인]
   if (inline) {
     if (!pending && !resolved && !uncertain) return <>{authSlot}</>;
@@ -527,7 +527,7 @@ export function TargetApprovalPanel({
             <Icon name="alert" />
             {/* 서버 답을 못 받았으면 '인증 안 됨'으로 단정하지 않는다(규칙 5) */}
             <b>{uncertain && !pending ? "인증 상태를 확인하지 못했습니다" : "아직 인증되지 않은 대상입니다"}</b>
-            {/* [URL 인증]은 '대상' 제목 줄 오른쪽(actionHost)에 그린다(사용자 12/15), 자리를 받지 않았으면 이 줄에 */}
+            {/* [URL 인증]은 '사이트 주소' 줄 오른쪽 끝(actionHost)에 그린다(사용자 12/15), 자리를 받지 않았으면 이 줄에 */}
             {pending ? null : (
               <>
                 {actionHost === undefined ? authButton : null}

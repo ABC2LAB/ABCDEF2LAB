@@ -4374,7 +4374,7 @@ describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'
   });
 });
 
-it("'대상' 제목 줄 오른쪽 [URL 인증]은 권한 확인 줄에 체크해야 켜지고 누르면 바로 등록한다. 미인증 줄은 주소 밑, 인증 딱지는 '사이트 주소' 이름 옆 (사용자 12/15)", async () => {
+it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 권한 확인 줄에 체크해야 켜지고 누르면 바로 등록한다. 미인증 줄은 주소 밑, 인증 딱지는 '사이트 주소' 이름 옆 (사용자 12/15)", async () => {
   const approvedTarget = {
     id: `target-${"b".repeat(32)}`,
     origin: "https://target.example",
@@ -4407,12 +4407,13 @@ it("'대상' 제목 줄 오른쪽 [URL 인증]은 권한 확인 줄에 체크해
   mount("new");
   const urlInput = await screen.findByLabelText(/^사이트 주소$/);
   const nameLabel = screen.getByText("사이트 주소", { selector: "label" });
-  // [URL 인증]은 '대상' 제목 줄 오른쪽(주소 칸 옆도, 칸 이름 옆 [대상 등록]도 없다). 주소 전엔 꺼져 있고 까닭은 마우스 글로,
-  // 인증 줄은 아직 없다
+  // [URL 인증]은 '사이트 주소' 줄 오른쪽 끝(칸 이름 밖이라 이름은 그대로, 주소 칸 옆도 섹션 제목 줄도 아니다, [대상 등록]은
+  // 없다). 주소 전엔 꺼져 있고 까닭은 마우스 글로, 인증 줄은 아직 없다
   const auth = await screen.findByRole("button", { name: "URL 인증" });
-  expect(screen.getByRole("heading", { name: "대상" }).parentElement).toContainElement(auth);
+  expect(nameLabel.parentElement).toContainElement(auth);
+  expect(nameLabel).not.toContainElement(auth);
   expect(urlInput.parentElement).not.toContainElement(auth);
-  expect(nameLabel.parentElement).not.toContainElement(auth);
+  expect(screen.getByRole("heading", { name: "대상" }).parentElement).not.toContainElement(auth);
   expect(auth).toBeDisabled();
   expect(auth).toHaveAttribute("title", "점검할 사이트 주소를 먼저 넣으세요");
   expect(document.getElementById("targetApproval")).toBeNull();

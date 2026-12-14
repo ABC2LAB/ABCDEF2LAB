@@ -184,7 +184,7 @@ function profileChoiceLabel(p: URLDiagnosisProfile): string {
 /** live 새 점검 (URL 진단). */
 /**
  * '사이트 주소' 이름 옆 인증 딱지(사용자 12/15). 상태는 대상 승인 칸(TargetApprovalPanel onStatus)이 서버 답으로 알린다.
- * 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 딱지 없이 '대상' 제목 줄 오른쪽 [URL 인증]과 주소 밑 인증 줄이
+ * 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 딱지 없이 같은 줄 오른쪽 끝 [URL 인증]과 주소 밑 인증 줄이
  * 말한다
  */
 function UrlAuthTag({ status }: { status: TargetStatus }) {
@@ -238,7 +238,7 @@ export function UrlNewScanLive() {
   const [resetAgreedRef, setResetAgreedRef] = useState("");
   // 쓰기 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 권한 확인 줄 밑, 사용자 12/15)
   const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
-  // [URL 인증]을 그릴 자리('대상' 제목 줄 오른쪽 끝, 사용자 12/15)
+  // [URL 인증]을 그릴 자리('사이트 주소' 줄 오른쪽 끝, 사용자 12/15)
   const [urlAuthActionHost, setUrlAuthActionHost] = useState<HTMLSpanElement | null>(null);
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
@@ -845,11 +845,8 @@ export function UrlNewScanLive() {
               {/* 두 세로 단(사용자 11/24 한눈에): 왼쪽 대상 → 분석 모델, 오른쪽 로그인 → 점검 설정. 좁으면 한 줄로 이어진다 */}
               <div className={s.fcol}>
                 <div className={s.fsec}>
-                  {/* 인증 전 [URL 인증](누르면 바로 등록)은 제목 줄 오른쪽 끝(사용자 12/15, 그사이엔 주소 칸 오른쪽). 대상 승인
-                      칸이 그린다 */}
-                  <div className={cx(s["fsec-h"], s["fsec-hact"])}>
+                  <div className={s["fsec-h"]}>
                     <h2>대상</h2>
-                    <span ref={setUrlAuthActionHost} className={s["consent-slot"]} />
                   </div>
                   <div className={s["fsec-b"]}>
                     {/* 점검 이름(선택): 사이트 주소보다 위(사용자 11/25). 점검 목록 · 오른쪽 패널에 이 이름으로 보인다(사용자 11/18). 서버는 160바이트 · 제어 문자 없는
@@ -872,13 +869,14 @@ export function UrlNewScanLive() {
                     </div>
                     <div className={s.field}>
                       {/* 칸 이름은 '사이트 주소'('점검할' 은 뺐다, 사용자 12/14) */}
-                      {/* 인증됨 / TXT 확인 대기 딱지는 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어 이름은 '사이트 주소'
-                          그대로 */}
-                      <div className={s.lblrow}>
+                      {/* 인증됨 / TXT 확인 대기 딱지는 칸 이름 옆, 인증 전 [URL 인증](누르면 바로 등록)은 같은 줄 오른쪽 끝(사용자
+                          12/15). 둘 다 칸 이름(label) 밖에 두어 이름은 '사이트 주소' 그대로. [URL 인증]은 대상 승인 칸이 그린다 */}
+                      <div className={cx(s.lblrow, s["lblrow-act"])}>
                         <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
                           사이트 주소
                         </label>
                         <UrlAuthTag status={urlAuth} />
+                        <span ref={setUrlAuthActionHost} className={s["consent-slot"]} />
                       </div>
                       <div className={s.urlrow}>
                         <input
