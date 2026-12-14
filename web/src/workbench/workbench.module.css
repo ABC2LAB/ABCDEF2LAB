@@ -4021,14 +4021,6 @@ select.inp {
   gap: 8px;
   font-size: 13px;
 }
-.fu-more > summary {
-  font-size: 13px;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.fu-more > .help {
-  margin: 6px 0;
-}
 .fu-mono {
   font-family: var(--mono);
   white-space: pre-wrap;

@@ -150,23 +150,6 @@ function ClosureBar({ page, name }: { page: FollowupPage; name: string }) {
   );
 }
 
-/** 판정 근거로 잇지 않은 뒤 점검 발견(서버 additional). 0건이면 '추가 발견 0건'(계약) — 제목은 접어 둔다 */
-function AdditionalFindings({ page }: { page: FollowupPage }) {
-  if (!page.additional.length) return <p className={s.help}>추가 발견 0건</p>;
-  const all = [...page.current.findings, ...page.general.findings];
-  return (
-    <details className={s["fu-more"]}>
-      <summary>{`추가 발견 ${page.additional.length}건`}</summary>
-      <p className={s.help}>판정 근거로 잇지 않은 뒤 점검 발견이에요.</p>
-      <ul className={s["fu-list"]}>
-        {page.additional.map((a) => (
-          <li key={`${a.task_id}:${a.entry_id}`}>{all.find((f) => f.entry_id === a.entry_id)?.title ?? a.entry_id}</li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
 /** 조치 하나의 오른쪽 패널: 원래 조치와 판정 저장 */
 function FollowupPanel({
   source,
@@ -567,7 +550,6 @@ export function useReportFollowup(
                 <p className={cx(s.empty, s["fu-none"])}>맞는 조치가 없어요</p>
               )}
             </section>
-            {page.general.results_state === "available" ? <AdditionalFindings page={page} /> : null}
           </>
         ) : null}
         <ProgramSection

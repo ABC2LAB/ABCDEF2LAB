@@ -330,7 +330,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
     expect(within(table).getByText("판정")).toBeInTheDocument();
     expect(within(table).queryByText("원래 판정")).toBeNull();
-    expect(screen.getByText("추가 발견 0건")).toBeInTheDocument();
+    // '추가 발견' 칸은 뺐다(사용자 12/15 — 뒤 점검의 다른 발견은 그 점검 보고서에서 본다)
+    expect(screen.queryByText(/추가 발견/)).toBeNull();
   });
 
   it("뒤 끝난 점검이 여럿이면 고르지 않고 가장 최근 회차와 비교한다(사용자 12/15)", async () => {
