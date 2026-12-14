@@ -489,6 +489,19 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(side).getByRole("heading", { name: "다른 계정 주문 조회" })).toBeInTheDocument();
     expect(within(side).getByText("주문 조회에 소유자 검사 추가")).toBeInTheDocument();
+    // 머리 글은 '이행점검'만(회차 번호 뺌), 유형은 원래 요청 줄 끝이 아니라 따로, 결과 단추 셋은 결과 색(12/15)
+    expect(within(side).getByText("이행점검")).toBeInTheDocument();
+    expect(side).not.toHaveTextContent("후속 #");
+    expect(within(side).getByText("GET /api/orders/{id}")).toBeInTheDocument();
+    expect(within(side).getByText("idor")).toBeInTheDocument();
+    for (const [name, tone] of [
+      ["조치 확인", "fu-choice-fixed"],
+      ["여전히 취약", "fu-choice-reproduced"],
+      ["확인 불가", "fu-choice-inconclusive"],
+    ] as const)
+      expect(within(side).getByRole("radio", { name }).closest("label")).toHaveClass(s[tone]);
+    // 패널 글은 낱말 중간에서 꺾지 않는 칸(12/15)
+    expect(within(side).getByRole("region", { name: "이행점검 다른 계정 주문 조회" })).toHaveClass(s["fu-panel"]);
     const save = within(side).getByRole("button", { name: "판정 저장" });
     expect(save).toBeDisabled(); // 결과를 미리 고르지 않는다
     fireEvent.click(within(side).getByRole("radio", { name: "조치 확인" }));
@@ -518,6 +531,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     ]);
     expect(await within(items).findByText(/운영자 \/ \d\d\/\d\d \d\d:\d\d/)).toBeInTheDocument();
     expect(items).not.toHaveTextContent("판본");
+    // 패널 '마지막 판정'도 판본 번호 없이 담당자 / 시각(12/15)
+    expect(await within(side).findByText(/^운영자 \/ \d\d\/\d\d \d\d:\d\d$/)).toBeInTheDocument();
+    expect(side).not.toHaveTextContent("판본");
     const close = screen.getByRole("region", { name: "종결 현황" });
     expect(within(close).getByText("조치 확인").closest("li")).toHaveTextContent("조치 확인1");
     // 저장된 쪽은 조치 하나(조치 확인)라 100% 종결

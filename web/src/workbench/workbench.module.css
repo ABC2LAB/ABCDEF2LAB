@@ -4104,7 +4104,8 @@ select.inp {
   .fu-run-moving {
     animation: none;
   }
-  .fu-go {
+  .fu-go,
+  .fu-choice {
     transition: none;
   }
 }
@@ -4153,6 +4154,86 @@ select.inp {
   align-items: baseline;
   gap: 8px;
   font-size: 13px;
+}
+/* 오른쪽 패널 글은 낱말 중간에서 꺾지 않는다(12/15, 제목 '항목을'이 '항목 / 을'로 갈리던 것) */
+.fu-panel {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 근거 관찰 고르기: 줄마다 테두리 칸, 고른 줄은 강조색(12/15) */
+.fu-ev {
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.fu-ev:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+/* 판정 결과 고르기는 색 단추 셋(12/15): 고르면 표의 결과 딱지 색으로 칠한다. 동그라미는 단추 밑에 덮어 두어 키보드, 화면 읽기는 그대로 */
+.fu-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.fu-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.fu-choice > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.fu-choice:hover {
+  border-color: var(--ink-3);
+}
+.fu-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fu-choice:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fu-choice:has(input:disabled):hover {
+  border-color: var(--rule-2);
+}
+.fu-choice-fixed:has(input:checked) {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-choice-reproduced:has(input:checked) {
+  border-color: var(--hi);
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-choice-inconclusive:has(input:checked) {
+  border-color: var(--ring-mid);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .fu-mono {
   font-family: var(--mono);

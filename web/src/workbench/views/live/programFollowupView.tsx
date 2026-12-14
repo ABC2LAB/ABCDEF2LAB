@@ -394,7 +394,7 @@ export function ProgramPanel({
   const recordOk =
     /^[1-9][0-9]*$/.test(item.record_id) && Number.isSafeInteger(Number(item.record_id)) && !!item.original_digest;
   return (
-    <section aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
+    <section className={s["fu-panel"]} aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
       <div className={s["vi-head"]}>
         <div>
           <div className={s.eyebrow}>프로그램 재현 / 담당자 판정과 별도</div>

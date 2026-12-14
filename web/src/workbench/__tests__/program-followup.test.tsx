@@ -704,11 +704,13 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     fireEvent.click(within(program).getByRole("button"));
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
+    // 패널 글은 낱말 중간에서 꺾지 않는 칸(12/15)
+    expect(within(panel).getByRole("region", { name: /^프로그램 재현 / })).toHaveClass(s["fu-panel"]);
     const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(review).getAllByRole("button")[0] as HTMLElement);
     await settle();
     expect(within(panel).queryByText("프로그램 재현 / 담당자 판정과 별도")).toBeNull();
-    expect(within(panel).getByText("이행점검 / 후속 #50 기준")).toBeInTheDocument();
+    expect(within(panel).getByText("이행점검")).toBeInTheDocument();
     // 다시 프로그램 줄을 누르면 프로그램 패널(담당자 표의 고른 줄은 풀린다)
     fireEvent.click(within(program).getByRole("button"));
     expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();

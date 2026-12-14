@@ -182,6 +182,7 @@ function FollowupPanel({
   onSaved: (p: FollowupPage) => void;
 }) {
   const evidence = evidenceFor(item, page.current);
+  const kinds = [...new Set(item.original_requests.map((r) => r.vuln_class).filter(Boolean))].join(", ");
   // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '확인 불가'로 보이지 않는다(절대규칙 5)
   const state = followupState(item);
   // 담당자가 직접 고르게 미리 고르지 않는다 — 저장된 판정이 아직 유효하면 그 판정, 근거가 하나뿐이면 그 근거만 채운다
@@ -250,10 +251,10 @@ function FollowupPanel({
       .finally(() => setBusy(false));
   };
   return (
-    <section aria-label={`이행점검 ${item.title}`}>
+    <section className={s["fu-panel"]} aria-label={`이행점검 ${item.title}`}>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`이행점검 / 후속 #${current} 기준`}</div>
+          <div className={s.eyebrow}>이행점검</div>
           <h2>{item.title}</h2>
         </div>
         <CloseInspButton label="이행점검 상세" />
@@ -268,26 +269,21 @@ function FollowupPanel({
               </span>,
             ],
             ...(shownReason(item) ? ([["이유", reasonText(item.reason as string)]] as [string, ReactNode][]) : []),
-            [
-              "마지막 판정",
-              item.review
-                ? `판본 ${item.review.revision} / ${item.review.reviewer} / ${when(item.review.reviewed_at)}`
-                : "판정 전",
-            ],
+            ["마지막 판정", item.review ? `${item.review.reviewer} / ${when(item.review.reviewed_at)}` : "판정 전"],
           ]}
         />
       </Isec>
       <Isec t="원래 조치">
         <Kv
           rows={[
+            // 유형은 요청 줄 끝에 붙이지 않고 따로(12/15) — 좁은 패널에서 '/ idor'가 글자 중간에서 꺾이던 것
+            ...(kinds ? ([["취약점 유형", kinds]] as [string, ReactNode][]) : []),
             ["원래 관찰", item.original_observation || "—"],
             [
               "원래 요청",
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
-                  {item.original_requests
-                    .map((r) => `${r.method} ${r.path}${r.vuln_class ? ` / ${r.vuln_class}` : ""}`)
-                    .join("\n")}
+                  {item.original_requests.map((r) => `${r.method} ${r.path}`).join("\n")}
                 </span>
               ) : (
                 "비교할 원래 요청 없음"
@@ -327,7 +323,7 @@ function FollowupPanel({
           <legend>근거 관찰(후속 점검에서 같은 요청)</legend>
           {evidence.length ? (
             evidence.map(({ finding, obs }) => (
-              <label key={obs.step_id} className={s["fu-opt"]}>
+              <label key={obs.step_id} className={cx(s["fu-opt"], s["fu-ev"])}>
                 <input type="radio" name="fuEv" checked={pick === obs.step_id} onChange={() => setPick(obs.step_id)} />
                 <span>
                   <span
@@ -343,18 +339,21 @@ function FollowupPanel({
         </fieldset>
         <fieldset className={s["fu-set"]}>
           <legend>결과</legend>
-          {FOLLOWUP_RESULTS.map((r) => (
-            <label key={r} className={s["fu-opt"]}>
-              <input
-                type="radio"
-                name="fuRes"
-                checked={result === r}
-                disabled={r !== "inconclusive" && !evidence.length}
-                onChange={() => setResult(r)}
-              />
-              <span>{RESULT_TEXT[r]}</span>
-            </label>
-          ))}
+          {/* 고르면 표의 결과 딱지 색으로 칠하는 단추 셋(12/15, 시연 화면에서 고른 결과가 바로 보이게) */}
+          <div className={s["fu-choices"]}>
+            {FOLLOWUP_RESULTS.map((r) => (
+              <label key={r} className={cx(s["fu-choice"], s[`fu-choice-${r}`])}>
+                <input
+                  type="radio"
+                  name="fuRes"
+                  checked={result === r}
+                  disabled={r !== "inconclusive" && !evidence.length}
+                  onChange={() => setResult(r)}
+                />
+                <span>{RESULT_TEXT[r]}</span>
+              </label>
+            ))}
+          </div>
         </fieldset>
         {withEvidence ? (
           <div className={s["fu-set"]}>
