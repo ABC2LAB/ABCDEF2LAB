@@ -1419,16 +1419,19 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(screen.queryByText("탐색 기록을 읽지 못했습니다.")).toBeNull();
   });
 
+  // 130줄을 두 번 그려 여러 시험이 같이 돌아 바쁠 때 5초를 넘긴 적이 있다(12/15) — 시간 상한을 넉넉히 두고, 기다리는 동안
+  // 줄 수는 역할 검색(줄마다 접근성 이름을 셈) 대신 버튼 수로 센다
   it("탐색 기록: 오래된 줄은 '이전 기록 더 보기'로 서버에서 이어 읽는다(몇 줄 중 몇 줄인지 보인다)", async () => {
     serveFixed({ entries: ledgerEntries(Array.from({ length: 130 }, (_, i) => visitN(i + 1))) });
     const { log } = await mount([]);
-    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(100));
+    const rows = () => log.querySelectorAll("button");
+    await waitFor(() => expect(rows()).toHaveLength(100), { timeout: 5000 });
     expect(screen.getByText("탐색 기록 100 / 전체 130줄")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "이전 기록 더 보기" }));
-    await waitFor(() => expect(within(log).getAllByRole("button")).toHaveLength(130));
-    expect(within(log).getAllByRole("button").at(-1)).toHaveTextContent("/p1");
+    await waitFor(() => expect(rows()).toHaveLength(130), { timeout: 5000 });
+    expect(rows()[129]).toHaveTextContent("/p1");
     expect(screen.queryByRole("button", { name: "이전 기록 더 보기" })).toBeNull();
-  });
+  }, 20000);
 
   it("탐색 기록: 원장 전 점검(부분 이력) · 빈 순번(불완전 이력)은 서버에 없는 줄이라고 따로 알린다", async () => {
     serveFixed({ entries: ledgerEntries([visitN(1)], { stage: null }), state: "partial", reason: "legacy_run" });
