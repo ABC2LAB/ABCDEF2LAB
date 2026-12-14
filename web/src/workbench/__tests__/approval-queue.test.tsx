@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 
+import type { SavedApproval } from "../live/savedApprovals";
 import {
   APPROVAL_CLOSED_REASON_TEXT,
   ApprovalFacts,
@@ -16,6 +17,7 @@ import {
   approvalTagText,
   precheck,
 } from "../views/live/approvals";
+import { SavedApprovalHistory } from "../views/live/savedApprovals";
 
 afterEach(cleanup);
 
@@ -105,6 +107,30 @@ it("요청 완료 거르기: 승인 / 거부는 0건이어도 두고, 누르면 
   expect(within(list() as HTMLElement).getAllByRole("listitem")).toHaveLength(2);
   fireEvent.click(within(fil).getByRole("button", { name: "거부 0" }));
   expect(screen.getByText("거부한 요청이 없습니다.")).toBeInTheDocument();
+});
+
+it("끝난 점검 승인 기록도 승인 / 거부 거르기를 0건이어도 두고, 누르면 빈 안내(사용자 12/15)", () => {
+  const expired = (n: number): SavedApproval => ({
+    id: String(n).repeat(32),
+    attempt_ref: String(n).repeat(32),
+    method: "POST",
+    state: "expired",
+    execution_state: "not_sent",
+    created_at: `2026-11-11T01:00:0${n}Z`,
+    expires_at: "2026-11-11T01:10:00Z",
+  });
+  render(<SavedApprovalHistory rows={[expired(1), expired(2)]} task="42" />);
+  const fil = screen.getByRole("group", { name: "결과로 거르기" });
+  expect(
+    within(fil)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["승인 0", "거부 0", "만료 2"]);
+  fireEvent.click(within(fil).getByRole("button", { name: "승인 0" }));
+  expect(screen.getByText("승인한 요청이 없습니다.")).toBeInTheDocument();
+  fireEvent.click(within(fil).getByRole("button", { name: "승인 0" }));
+  expect(screen.queryByText("승인한 요청이 없습니다.")).toBeNull();
+  expect(within(screen.getByRole("list", { name: "승인 기록" })).getAllByRole("listitem")).toHaveLength(2);
 });
 
 it("닫힌 까닭(closed_reason, #953): 줄 상태 글 · 승인 정보 · 결정 직전 안내에 서버 까닭을 붙인다", () => {

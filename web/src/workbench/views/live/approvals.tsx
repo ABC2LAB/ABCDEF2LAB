@@ -151,7 +151,7 @@ export function useRequestApprovals(taskId: string, active: boolean): Approvals 
       setUnconfirmed(null);
       setMessage(
         decision === "allow"
-          ? "이 요청 한 번만 허용했습니다. 실제 전송 결과는 진행 기록에서 따로 확인하세요."
+          ? "이 요청 한 번만 승인했습니다. 실제 전송 결과는 진행 기록에서 따로 확인하세요."
           : "이 요청을 거부했습니다.",
       );
       poll.reload();
@@ -188,7 +188,7 @@ export const NOT_SENT_TEXT = {
 /** 이미 끝난 요청의 안내(서버 상태 그대로). 결정을 보내지 않았다는 말을 붙인다. */
 const CLOSED_TEXT: Record<RequestApproval["state"], string> = {
   pending: "더 이상 결정할 수 없는 요청입니다(실행이 끝났거나 닫혔습니다)",
-  allowed: "이미 허용된 요청입니다",
+  allowed: "이미 승인된 요청입니다",
   denied: "이미 거부된 요청입니다",
   expired: "승인 기한이 지나 닫힌 요청입니다",
   cancelled: "취소돼 닫힌 요청입니다",
@@ -549,7 +549,7 @@ export function approvalTagText(r: RequestApproval): string {
 /** 결정 결과 글 (지난 요청 목록). */
 export const APPROVAL_STATE_TEXT: Readonly<Record<RequestApproval["state"], string>> = {
   pending: "승인 대기",
-  allowed: "허용",
+  allowed: "승인",
   denied: "거부",
   expired: "만료",
   cancelled: "취소",

@@ -899,7 +899,7 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
       within(screen.getByRole("group", { name: "결과로 거르기" }))
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["허용 3", "거부 2", "만료 1", "취소 1"]);
+    ).toEqual(["승인 3", "거부 2", "만료 1", "취소 1"]);
     // '만료'를 누르면 만료만, 취소는 따로(사용자 11/26)
     const chip = (name: string) =>
       within(screen.getByRole("group", { name: "결과로 거르기" })).getByRole("button", { name });
@@ -919,8 +919,8 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     expect(rows()[0]).not.toHaveAttribute("aria-expanded");
     expect(within(screen.getByRole("list", { name: "승인 기록" })).queryByText("결정 시간")).toBeNull();
     expect(within(side).getByText("결정 시간")).toBeInTheDocument();
-    // 머리 딱지와 '결과' 칸 둘 다 허용
-    expect(within(side).getAllByText("허용")).toHaveLength(2);
+    // 머리 딱지와 '결과' 칸 둘 다 승인(사용자 12/15, 전엔 허용)
+    expect(within(side).getAllByText("승인")).toHaveLength(2);
     fireEvent.click(rows()[1]);
     expect(rows()[0]).not.toHaveAttribute("aria-current");
     expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
@@ -1959,10 +1959,10 @@ describe("점검 진행", () => {
     const rows = within(within(side).getByRole("list", { name: "요청 완료" })).getAllByRole("button");
     expect(rows.map((r) => r.textContent?.match(/\/api\/items\/\d/)?.[0])).toEqual(["/api/items/2", "/api/items/1"]);
     expect(rows[0]).toHaveTextContent("거부");
-    expect(rows[1]).toHaveTextContent("허용");
+    expect(rows[1]).toHaveTextContent("승인");
     // 거부는 빨강 · 허용은 초록 딱지로 갈린다(사용자 11/25)
     expect(within(rows[0]).getByText("거부").className).toMatch(/deny/);
-    expect(within(rows[1]).getByText("허용").className).toMatch(/\bin\b|_in_/);
+    expect(within(rows[1]).getByText("승인").className).toMatch(/\bin\b|_in_/);
     // 결과로 거르기: 승인 / 거부는 늘, 만료 / 취소는 있을 때만. 누르면 그것만, 다시 누르면 전체
     const fil = within(side).getByRole("group", { name: "결과로 거르기" });
     expect(
@@ -2045,7 +2045,7 @@ describe("점검 진행", () => {
       </ShellContext.Provider>,
     );
     const queue = await screen.findByRole("region", { name: "승인 요청" });
-    expect(within(queue).getByText("허용 1 / 거부 1 / 만료 1")).toBeInTheDocument();
+    expect(within(queue).getByText("승인 1 / 거부 1 / 만료 1")).toBeInTheDocument();
     expect(within(queue).queryByText(/대기/)).toBeNull();
     // 끝난 회차는 실시간 승인 API 를 부르지 않는다(계약: 저장 이력 경로만)
     expect(vi.mocked(api.fetchRequestApprovals)).not.toHaveBeenCalled();
@@ -2057,7 +2057,7 @@ describe("점검 진행", () => {
     await within(list).findByText("/api/items/{id}");
     const rows = within(list).getAllByRole("button");
     // 최근 것부터: 만료 → 거부 → 허용. 보낸 허용 요청만 경로가 있다
-    expect(rows.map((r) => r.querySelector("[class*='tag']")?.textContent)).toEqual(["만료", "거부", "허용"]);
+    expect(rows.map((r) => r.querySelector("[class*='tag']")?.textContent)).toEqual(["만료", "거부", "승인"]);
     expect(rows[2]).toHaveTextContent("/api/items/{id}");
     expect(rows[2]).toHaveTextContent("보냄 / 결과 기록됨");
     expect(rows[1]).toHaveTextContent("경로 기록 없음");
@@ -2067,7 +2067,7 @@ describe("점검 진행", () => {
       within(within(side).getByRole("group", { name: "결과로 거르기" }))
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["허용 1", "거부 1", "만료 1"]);
+    ).toEqual(["승인 1", "거부 1", "만료 1"]);
     fireEvent.click(rows[1]);
     expect(rows[1]).toHaveAttribute("aria-expanded", "true");
     expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
