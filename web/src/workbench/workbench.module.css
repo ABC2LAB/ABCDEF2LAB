@@ -1419,7 +1419,7 @@ a.ph:hover {
   flex-wrap: wrap;
   gap: 6px;
 }
-/* 새 점검 로그인 칸 밑 [시험 계정 화면 열기] — 계정 줄과 같은 왼쪽 끝 */
+/* 새 점검 로그인 칸 밑 [계정 관리] — 계정 줄과 같은 왼쪽 끝 */
 .acct-open {
   margin-top: 10px;
 }

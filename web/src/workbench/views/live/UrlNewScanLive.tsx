@@ -1097,7 +1097,7 @@ export function UrlNewScanLive() {
                             goTo("classify");
                           }}
                         >
-                          시험 계정 화면 열기
+                          계정 관리
                           <Icon name="arrow" />
                         </button>
                       </div>

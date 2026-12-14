@@ -672,7 +672,7 @@ describe("서버 방식 확인 (catalog)", () => {
   });
 
   // 시험 계정 화면은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14). 로그인 칸 계정 줄 밑에서 열고, 승인된 대상이면 미리 고른다
-  it("로그인 칸 [시험 계정 화면 열기]는 시험 계정 화면으로 가고, 승인된 대상이면 그 대상을 미리 고른다", async () => {
+  it("로그인 칸 [계정 관리]는 시험 계정 화면으로 가고, 승인된 대상이면 그 대상을 미리 고른다", async () => {
     // 대상 승인 칸이 승인으로 읽는 모양(주소 · TLS 고정값 · 경로 · 만료)이어야 새 점검이 그 대상을 승인된 대상으로 쓴다
     const approved = {
       id: `target-${"d".repeat(32)}`,
@@ -694,13 +694,13 @@ describe("서버 방식 확인 (catalog)", () => {
     const field = await screen.findByLabelText(/점검할 사이트 주소/);
     // 주소 전(대상 모름): 화면만 연다 — 고른 대상은 그대로
     const before = useWb.getState().focusTarget;
-    fireEvent.click(screen.getByRole("button", { name: "시험 계정 화면 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));
     expect(goTo).toHaveBeenLastCalledWith("classify");
     expect(useWb.getState().focusTarget).toBe(before);
     fireEvent.change(field, { target: { value: "https://target.example/app" } });
     fireEvent.blur(field);
     expect(await screen.findByText("인증됨")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "시험 계정 화면 열기" }));
+    fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));
     expect(goTo).toHaveBeenLastCalledWith("classify");
     expect(useWb.getState().focusTarget?.id).toBe(approved.id);
   });
