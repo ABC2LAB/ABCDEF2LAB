@@ -260,16 +260,16 @@ it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조�
   fireEvent.blur(target);
   // 분석 모델은 1쪽 대상 밑(사용자 11/24). 설치된 프로필이 외부 모델뿐이면 '외부 API' 가 골라져 있다
   expect(screen.getByRole("radio", { name: "외부 API" })).toBeChecked();
-  // 범위 확인 전에도 외부 모델 전송은 미리 보인다 (리뷰 #507, 절대규칙 8). '범위 확인 전 기본 원칙' 안내 글은 뺐다(사용자 11/18)
+  // 범위 확인 전에도 외부 모델 전송은 미리 보인다 (리뷰 #507, 절대규칙 8): 요약 분석 모델 줄 괄호에 연결 방식(OpenRouter).
+  // 안전 장치의 '외부 모델로 대상 응답 전송' 줄은 뺐다(사용자 12/15). '범위 확인 전 기본 원칙' 안내 글도 뺐다(사용자 11/18)
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
   expect(within(sum).queryByText(/^범위 확인 전 기본 원칙/)).toBeNull();
-  expect(within(sum).getByText("외부 모델로 대상 응답 전송")).toBeInTheDocument();
+  expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(OpenRouter\)$/);
+  expect(within(sum).queryByText("외부 모델로 대상 응답 전송")).toBeNull();
   // 시안 #nApi: 외부 API 는 모델 대신 제공자와 API 키. 제공자 칸은 연결 방식 이름만(그 안의 실제 제공자는 적지 않는다,
   // 사용자 12/15 ARTEX, OFFen 처럼)
   expect(screen.getByLabelText("제공자")).toHaveDisplayValue("OpenRouter");
   expect(screen.queryByText(externalModel.provider, { exact: false })).toBeNull();
-  const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-  expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
   expect(screen.queryByLabelText("모델")).toBeNull();
   const key = screen.getByLabelText("API 키");
   fireEvent.change(key, { target: { value: "synthetic-input-provider-key" } });
@@ -1334,10 +1334,11 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     const consent = await screen.findByRole("checkbox", { name: /비용 상한 안에서 위 범위로 점검을 시작합니다/ });
     expect(consent).toHaveAccessibleName(/이 설치의 외부 전송 동의를 따릅니다/);
     expect(consent).not.toHaveAccessibleName(/책임은 사용자에게/);
-    // 서버가 돌려준 범위의 연결 방식은 요약 패널에 (분석 모델 칸의 제공자 고르기와 별개). 실제 제공자 이름은 적지 않는다
+    // 범위 확인 뒤에도 요약 분석 모델 줄이 연결 방식(OpenRouter)을 말하고 안전 장치의 외부 전송 줄은 없다(사용자 12/15).
+    // 실제 제공자 이름은 적지 않는다
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
-    const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-    expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
+    expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(OpenRouter\)$/);
+    expect(within(sum).queryByText("외부 모델로 대상 응답 전송")).toBeNull();
     expect(within(sum).queryByText(externalModel.provider, { exact: false })).toBeNull();
     expect(consent).not.toBeChecked();
     const start = screen.getByRole("button", { name: "점검 시작" });
@@ -1373,9 +1374,8 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(
       await screen.findByText(/브라우저 탐색은 외부 자원\(CDN 등\)을 외부 호스트에서 받습니다/),
     ).toBeInTheDocument();
-    // 범위 확인 뒤에는 전송 연결 방식(OpenRouter)을, 승인된 비용 상한은 상한 줄에 함께 보인다.
-    const ext = screen.getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-    expect(ext.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
+    // 범위 확인 뒤 안전 장치에 외부 전송 줄은 없고(사용자 12/15, 요약 분석 모델 줄이 말한다) 승인된 비용 상한은 상한 줄에 보인다.
+    expect(screen.queryByText("외부 모델로 대상 응답 전송")).toBeNull();
     const limit = screen.getByText("상한").parentElement as HTMLElement;
     expect(limit.querySelector("small")).toHaveTextContent(/ \/ 비용 \$6 \/ 승인 만료 (\d\d-\d\d )?\d\d:\d\d$/);
   });
@@ -1394,6 +1394,9 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     // 안전 장치(scope)는 떠도 CDN 고지는 없다
     expect(await screen.findByText("승인된 사이트 및 경로에만 요청")).toBeInTheDocument();
     expect(screen.queryByText(/브라우저 탐색은 외부 자원/)).toBeNull();
+    // 로컬 모델이면 요약 분석 모델 줄 괄호는 '로컬'(사용자 12/15 외부만 OpenRouter)
+    const sum = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(로컬\)$/);
   });
   it("시작 결과가 불명이면 다시 보내지 않고 상태 조회만 남긴다", async () => {
     saveHandle();

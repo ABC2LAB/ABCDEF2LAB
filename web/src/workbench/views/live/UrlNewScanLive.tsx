@@ -993,8 +993,8 @@ export function UrlNewScanLive() {
                       </select>
                     </div>
                     {modelSide}
-                    {/* 외부 제공자 전송 안내 상자는 뺐다(사용자 11/24, 팀 공유). 외부 전송은 오른쪽 요약 안전 장치 줄과 시작
-                      동의 문장이 알린다 */}
+                    {/* 외부 제공자 전송 안내 상자는 뺐다(사용자 11/24, 팀 공유). 외부 전송은 오른쪽 요약 분석 모델 줄의
+                      'OpenRouter'와 시작 동의 문장이 알린다(안전 장치의 외부 전송 줄도 뺐다, 사용자 12/15) */}
                   </div>
                 </div>
               </div>
@@ -1165,7 +1165,13 @@ export function UrlNewScanLive() {
               <dt>로그인</dt>
               <dd>{loginSummary}</dd>
               <dt>분석 모델</dt>
-              <dd>{profile ? `${profile.model_label} (${external ? "외부 API" : "로컬"})` : "—"}</dd>
+              {/* 외부 모델은 괄호에 연결 방식 이름(OpenRouter, 사용자 12/15 OFFen 'Bedrock (LiteLLM)' 처럼). 그 안의 실제 제공자는
+                  적지 않는다 */}
+              <dd>
+                {profile
+                  ? `${profile.model_label} (${external && profile.model ? PROVIDER_NAME[profile.model.mode] : "로컬"})`
+                  : "—"}
+              </dd>
               <dt>점검 범위</dt>
               <dd>
                 — <Unwired why={NO_INPUT} />
@@ -1221,8 +1227,6 @@ export function UrlNewScanLive() {
                     .filter(Boolean)
                     .join(" / ")}
                 />
-                {/* 받는 곳은 연결 방식 이름만(사용자 12/15, 실제 제공자는 적지 않는다) */}
-                {scope.model ? <Rule t="외부 모델로 대상 응답 전송" sub={PROVIDER_NAME[scope.model.mode]} /> : null}
                 {/* E③ 확정 단계 안내: 이 대상의 현재 정책 선언이 확정 단계를 켤 모양일 때. 서버가 실행 때 최종으로 정하므로
                     조건은 (?) 메모에 둔다. 선언을 못 읽으면 '없음'으로 추정하지 않고 모른다고 보인다(규칙 5) */}
                 {confirmationPlan ? (
@@ -1281,9 +1285,6 @@ export function UrlNewScanLive() {
               // 범위 확인 전 (시안 #pTarget · #pSendT · #pExcl): 범위 · 상한 수치는 확인 뒤에 나온다. 사이트 · 쓰기 요청은 위
               // 요약 줄이 말한다
               <ul className={s.policy} id="luPolicy">
-                {external && profile?.model ? (
-                  <Rule t="외부 모델로 대상 응답 전송" sub={PROVIDER_NAME[profile.model.mode]} />
-                ) : null}
                 {profile?.workflow && excludedCount ? (
                   <Rule t="제외한 경로는 요청 안 함" sub={`직접 넣은 ${excludedCount}개`} />
                 ) : null}
