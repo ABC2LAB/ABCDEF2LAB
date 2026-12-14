@@ -5,7 +5,7 @@
 // 서버가 주지 않는 시안 칸(로그인 필요 여부 · 경로 기능 설명 · 요청 횟수 · 시작 전 점검 · 새 경로 처리 규칙 · 기록 한 줄 설명)은
 // 자리를 두지 않고 뺀다. 탐색 막대는 서버 진행률이 아니라 페이지 상한 대비 방문 수다.
 
-import { Fragment, type ReactElement, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { type E2Flow, e2PathPlaceholderText, REASON_LABEL } from "@/lib/diagnosis/e2flow";
@@ -529,16 +529,9 @@ function NoneCard({ title, text }: { title: string; text: ReactNode }) {
   );
 }
 
-/** 탭 줄 화살표 → 옮길 칸 수. */
-const TAB_STEP: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowLeft: -1 };
-const EP_TABS = [
-  ["info", "기본 정보"],
-  ["http", "요청/응답"],
-] as const;
-
 /**
- * 경로 상세 (범위 확인 오른쪽 패널, 시안 apiDetail): 기본 정보 · 실제 요청 · 응답 탭.
- * 시안의 요청 횟수 · 근거 · 기능(AI 추정)은 서버가 경로마다 주지 않아 뺀다. 요청 · 응답은 예시가 아니라 서버가 저장한 관찰이다.
+ * 경로 상세 (범위 확인 오른쪽 패널, 시안 apiDetail): 관찰한 사실과 그 밑 요청 / 응답을 한 화면에 둔다
+ * ('기본 정보 | 요청/응답' 탭은 뺐다, 사용자 12/14). 요청 / 응답은 예시가 아니라 서버가 저장한 관찰이다.
  */
 function EndpointDetail({
   endpoint,
@@ -551,12 +544,8 @@ function EndpointDetail({
   /** 딱지 줄 아래 (범위 확인의 점검 포함 체크) */
   extra?: ReactNode;
 }) {
-  const [tab, setTab] = useState<"info" | "http">("info");
-  const uid = useId();
   const e = endpoint;
   const k = kindOf(e);
-  const tabId = (id: string) => `${uid}-t-${id}`;
-  const panelId = (id: string) => `${uid}-p-${id}`;
   return (
     <>
       <div className={s["vi-head"]}>
@@ -577,37 +566,7 @@ function EndpointDetail({
         {hasId(e.path) ? <span className={cx(s.tag, s.out)}>ID 포함</span> : null}
       </div>
       {extra}
-      <div
-        className={cx(s["seg-tabs"], s["api-tabs"])}
-        role="tablist"
-        aria-label="경로 상세"
-        onKeyDown={(ev) => {
-          // 시안: 왼쪽 · 오른쪽 화살표로 탭 이동
-          const d = TAB_STEP[ev.key] ?? 0;
-          if (!d) return;
-          ev.preventDefault();
-          const i = EP_TABS.findIndex(([id]) => id === tab);
-          const next = EP_TABS[(i + d + EP_TABS.length) % EP_TABS.length][0];
-          setTab(next);
-          document.getElementById(tabId(next))?.focus();
-        }}
-      >
-        {EP_TABS.map(([id, label]) => (
-          <button
-            key={id}
-            id={tabId(id)}
-            type="button"
-            role="tab"
-            aria-controls={panelId(id)}
-            aria-selected={tab === id}
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" id={panelId("info")} aria-labelledby={tabId("info")} hidden={tab !== "info"}>
+      <div>
         <div className={s.isec}>
           <h3>관찰한 사실</h3>
           <Kv
@@ -628,9 +587,6 @@ function EndpointDetail({
           />
         </div>
         {/* 'AI 추정' 칸(기능 '연결 전', 묶음)은 뺐다(사용자 12/14): 기능은 서버가 주지 않아 늘 비고, 묶음은 머리 위 글과 같다 */}
-      </div>
-      <div role="tabpanel" id={panelId("http")} aria-labelledby={tabId("http")} hidden={tab !== "http"}>
-        {/* 서버가 가린 값이지만 화면 쪽에서도 한 번 더 가린다 (대시보드와 같은 방어 · 리뷰 #473) */}
         <div className={s.expanel}>
           {e.request ? (
             <CodeCard title="요청" src="실제 관찰" text={e.request} id={`ep-req-${e.id}`} />

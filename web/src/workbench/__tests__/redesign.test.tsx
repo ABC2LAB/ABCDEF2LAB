@@ -350,6 +350,13 @@ describe("범위 확인", () => {
     expect(getPill).toHaveAttribute("aria-current", "true");
     expect(within(insp).getByRole("checkbox", { name: "GET /api/products/1 점검에 포함" })).toBeChecked();
     expect(within(insp).getByText("자동 포함")).toBeInTheDocument();
+    // '기본 정보 | 요청/응답' 탭 없이 관찰한 사실과 요청 / 응답이 한 화면에 같이 보인다(사용자 12/14)
+    expect(within(insp).queryByRole("tablist")).toBeNull();
+    expect(within(insp).queryByRole("tab")).toBeNull();
+    for (const t of ["관찰한 사실", "요청", "응답"]) {
+      const el = within(insp).getByText(t, { selector: "h3" });
+      expect(el.closest("[hidden]")).toBeNull();
+    }
     // 'AI 추정' 칸(기능, 묶음)은 없다(사용자 12/14 — 기능은 늘 비고 묶음은 머리 위 글과 같다)
     expect(within(insp).queryByText("AI 추정")).toBeNull();
     expect(within(insp).queryByText("묶음")).toBeNull();
