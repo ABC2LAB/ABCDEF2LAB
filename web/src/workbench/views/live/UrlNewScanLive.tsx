@@ -78,13 +78,10 @@ function draftInput(
   }
 }
 
+// 진단 모드 고르기: 이름만(사용자 12/14 — 두 모드 밑 설명 문장 뺌)
 const MODES = [
-  ["user_approval_v1", "사용자 승인", "탐색 뒤 점검할 경로를 고르고, 쓰기 메서드 요청은 한 건씩 승인합니다"],
-  [
-    "ai_auto_v1",
-    "AI 자동",
-    "승인 범위 안에서 탐색과 점검을 이어 갑니다 / 대상에 승인한 쓰기는 건별 확인 없이 보냅니다",
-  ],
+  ["user_approval_v1", "사용자 승인"],
+  ["ai_auto_v1", "AI 자동"],
 ] as const;
 
 // 요약 '쓰기 요청' 줄의 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
@@ -1118,7 +1115,7 @@ export function UrlNewScanLive() {
                           진단 모드
                         </span>
                         <div className={s.opts} role="radiogroup" aria-labelledby="nModeL">
-                          {MODES.map(([id, label, help]) => (
+                          {MODES.map(([id, label]) => (
                             <label className={s.opt} key={id}>
                               <input
                                 type="radio"
@@ -1129,7 +1126,6 @@ export function UrlNewScanLive() {
                                 onChange={() => setWorkflowMode(id)}
                               />
                               <b>{label}</b>
-                              <small>{help}</small>
                             </label>
                           ))}
                         </div>

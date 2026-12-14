@@ -966,7 +966,10 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     for (let i = 1; i < order.length; i++)
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "LLM 실행 위치" })).toBeVisible();
-    expect(screen.getByRole("radiogroup", { name: "진단 모드" })).toBeVisible();
+    const modes = screen.getByRole("radiogroup", { name: "진단 모드" });
+    expect(modes).toBeVisible();
+    // 두 모드는 이름만 — 밑 설명 문장은 뺐다(사용자 12/14)
+    expect(modes).toHaveTextContent(/^사용자 승인AI 자동$/);
     // 2쪽 칸(추가 설정 · 점검 범위 · 워커 수)과 쪽 이동 버튼은 없다
     expect(screen.queryByRole("heading", { name: "추가 설정" })).toBeNull();
     expect(screen.queryByLabelText("워커 수")).toBeNull();
