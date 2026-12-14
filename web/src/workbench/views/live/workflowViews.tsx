@@ -42,10 +42,11 @@ import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { reasonText, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from "./urlParts";
 
 /**
- * 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + 정적 자원).
+ * 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + 스크립트).
+ * 스크립트 = 화면이 불러오는 JS 파일(예전 이름 '정적 자원', 사용자 12/14).
  * 이름은 한 낱말로 쓴다(사용자 12/14 — '공개 페이지/API' 처럼 둘을 붙이지 않음)
  */
-export const GROUPS = ["API", "상품", "계정", "주문", "결제", "관리자", "정적 자원"] as const;
+export const GROUPS = ["API", "상품", "계정", "주문", "결제", "관리자", "스크립트"] as const;
 /** 찾은 경로가 아직 없는 묶음. */
 export const missingGroups = (endpoints: readonly WorkflowEndpoint[]) =>
   GROUPS.filter((g) => !endpoints.some((e) => group(e) === g));
@@ -76,7 +77,7 @@ export function group(e: WorkflowEndpoint): string {
   if (/user|account|auth|login/i.test(e.path)) return "계정";
   if (/cart|basket|order/i.test(e.path)) return "주문";
   if (/product|review/i.test(e.path)) return "상품";
-  if (e.kind === "script") return "정적 자원";
+  if (e.kind === "script") return "스크립트";
   return "API";
 }
 /** 보이는 묶음을 정해진 순서로 (목록에 없는 이름은 뒤에). */
