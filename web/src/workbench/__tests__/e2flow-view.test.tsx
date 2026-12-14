@@ -142,7 +142,7 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
   // 경로 틀 안내는 '요청 기록' 제목 옆 (?) 안으로
   expect(container.textContent).toMatch(/이전 회차 기록은 경로의 값을 가린 틀\(\/users\/\{id\}\)로 보일 수 있습니다/);
 });
-it("위 숫자 칸 넷은 서버 누계로 센다: 보낸 요청 = 전체 − 막음 − 결과 불명 / 실패, 맞지 않으면 '—'(사용자 12/15)", async () => {
+it("위 숫자 칸 넷은 서버 누계로 센다: 보낸 요청 = 전체 − 막음 − 실패(결과 불명 + 보내지 못함), 맞지 않으면 '—'(사용자 12/15)", async () => {
   const f = e2Flow();
   f.counts = { ...f.counts, attempts: 10, allowed: 7, denied: 2, unsupported: 1, unknown: 1, transient: 1 };
   vi.mocked(apiFetch).mockResolvedValue(f);
@@ -150,6 +150,8 @@ it("위 숫자 칸 넷은 서버 누계로 센다: 보낸 요청 = 전체 − �
   await shownRow();
   const cell = (id: string) => container.querySelector(`#${id}`)?.textContent;
   expect([cell("efTotal"), cell("efSent"), cell("efBlocked"), cell("efUnsure")]).toEqual(["10", "5", "3", "2"]);
+  // 칸 이름은 '실패' 하나(사용자 12/15)
+  expect(document.getElementById("efUnsure")?.previousElementSibling).toHaveTextContent(/^실패$/);
   expect(screen.queryByText("수가 맞지 않음")).toBeNull();
   unmount();
   f.counts = { ...f.counts, attempts: 2 };
@@ -177,7 +179,7 @@ it("숫자 칸이 곧 거르기: 누르면 그 결과만, 다시 누르면 전�
   expect(cell(/^전체 요청/)).toHaveAttribute("aria-pressed", "true");
   const paths = () => [...list.querySelectorAll("[data-class]")].map((b) => b.children[2]?.textContent);
   expect(paths()).toEqual(["/c", "/b", "/a"]);
-  fireEvent.click(cell(/^결과 불명 \/ 실패/));
+  fireEvent.click(cell(/^실패/));
   expect(paths()).toEqual(["/b"]);
   expect(cell(/^전체 요청/)).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(cell(/^막은 요청/));
@@ -190,32 +192,34 @@ it("숫자 칸이 곧 거르기: 누르면 그 결과만, 다시 누르면 전�
   fireEvent.click(cell(/^전체 요청/));
   expect(paths()).toEqual(["/c", "/b", "/a"]);
 });
-it("같은 메서드 / 경로 / 결과는 한 줄로 묶고 횟수, 응답은 많은 상태 코드 둘까지 + 나머지 수(사용자 12/15)", async () => {
+it("같은 메서드 / 경로 / 결과 / 응답 코드는 한 줄로 묶고 횟수, 응답 코드가 다르면 줄이 갈린다(사용자 12/15)", async () => {
   const f = e2Flow({ last_index: 9 });
   f.calls[0].attempts = [
     e2Attempt({ attempt_id: "1".repeat(32), index: 1, path_pattern: "/x", status_code: 200 }),
     e2Attempt({ attempt_id: "2".repeat(32), index: 2, path_pattern: "/x", status_code: 404 }),
     e2Attempt({ attempt_id: "3".repeat(32), index: 3, path_pattern: "/x", status_code: 200 }),
-    e2Attempt({ attempt_id: "4".repeat(32), index: 4, path_pattern: "/x", status_code: 500 }),
-    e2Attempt({ attempt_id: "5".repeat(32), index: 5, path_pattern: "/y" }),
-    e2Attempt({ attempt_id: "6".repeat(32), index: 6, method: "POST", path_pattern: "/x" }),
+    e2Attempt({ attempt_id: "4".repeat(32), index: 4, path_pattern: "/y" }),
+    e2Attempt({ attempt_id: "5".repeat(32), index: 5, method: "POST", path_pattern: "/x" }),
   ];
   vi.mocked(apiFetch).mockResolvedValue(f);
   render(at());
   const list = await screen.findByRole("region", { name: "요청 기록" });
   const rows = () => [...list.querySelectorAll("[data-class]")] as HTMLElement[];
-  expect(rows().map((r) => r.children[1]?.textContent + (r.children[2]?.textContent ?? ""))).toEqual([
-    "POST/x",
-    "GET/y",
-    "GET/x",
+  // 메서드 + 경로 / 횟수 / 응답
+  expect(
+    rows().map((r) => [
+      r.children[1]?.textContent + (r.children[2]?.textContent ?? ""),
+      r.children[4]?.textContent,
+      r.children[5]?.textContent,
+    ]),
+  ).toEqual([
+    ["POST/x", "1", "200"],
+    ["GET/y", "1", "200"],
+    ["GET/x", "2", "200"],
+    ["GET/x", "1", "404"],
   ]);
-  const x = rows()[2];
-  // 묶음 줄은 마지막 요청(사건 번호 4)을 가리키고 횟수 4
-  expect(x).toHaveAttribute("data-attempt", "4".repeat(32));
-  expect(x.children[4]).toHaveTextContent(/^4$/);
-  expect(x.children[5]).toHaveTextContent(/^200404\+1$/);
-  expect(x.children[5].firstElementChild).toHaveAttribute("title", "200 2회, 404 1회, 500 1회");
-  expect(rows()[1].children[4]).toHaveTextContent(/^1$/);
+  // 묶음 줄은 마지막 요청(사건 번호 3)을 가리킨다
+  expect(rows()[2]).toHaveAttribute("data-attempt", "3".repeat(32));
 });
 it("승인 기록을 이어 결과를 가른다: 승인 후 보냄 / 사용자 거부 / 자동 차단(사용자 12/15)", async () => {
   const f = e2Flow({ last_index: 9 });
@@ -297,7 +301,7 @@ it("끝난 점검은 저장 승인 이력으로 가른다(실시간 승인 목�
   render(at());
   await waitFor(() => expect(attemptRow()?.querySelector("[class*='tag']")?.textContent).toBe("자동 차단"));
 });
-it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승인 / 규칙 / 횟수 / 응답 / 시간, 요청마다 시간 / 응답 / 시도 ID(사용자 12/15)", async () => {
+it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승인 / 규칙 / 횟수 / 응답, 요청마다 시간 / 잘림 / 시도 ID(사용자 12/15)", async () => {
   const f = e2Flow({ last_index: 9 });
   f.calls[0].attempts = [
     e2Attempt({
@@ -322,6 +326,7 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
     e2Attempt({ attempt_id: "3".repeat(32), index: 3, path_pattern: "/r", rule_ref: "", at: "2026-11-13T00:59:00Z" }),
   ];
   vi.mocked(apiFetch).mockResolvedValue(f);
+  f.calls[0].attempts[0].status_code = 400;
   vi.mocked(fetchRequestApprovals).mockResolvedValue(
     liveApprovals([
       ["1".repeat(32), "allowed"],
@@ -341,25 +346,19 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
     승인: "승인",
     규칙: "write-held",
     횟수: "2회",
-    응답: "201 1회400 1회",
-    처음: expect.any(String),
-    마지막: expect.any(String),
+    // 응답은 코드 하나(횟수는 위 줄에), 잘린 응답 수만 덧붙임. 처음 / 마지막 시간 줄은 없다(사용자 12/15)
+    응답: "400 잘림 1회",
   });
   const tries = within(panel).getByRole("list", { name: "묶음 안 요청" });
   const items = within(tries).getAllByRole("listitem");
   // 최근 것이 위, 시도 ID 는 앞 12자(마우스 글에 전체와 호출 참조)
   expect(items.map((li) => li.querySelector("code")?.textContent)).toEqual(["2".repeat(12), "1".repeat(12)]);
-  expect(items[0]).toHaveTextContent("400 잘림");
+  expect(items[0]).toHaveTextContent("잘림");
+  expect(items[1]).not.toHaveTextContent("잘림");
   expect(items[0]).toHaveAttribute("title", `호출 call-1, 시도 ${"2".repeat(32)}`);
   // 규칙이 비고 승인 기록이 없는 줄은 그 칸을 두지 않는다(지어 넣지 않음)
   fireEvent.click(document.querySelector(`[data-attempt="${"3".repeat(32)}"]`) as HTMLElement);
-  expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
-    "판정",
-    "사유",
-    "횟수",
-    "응답",
-    "시간",
-  ]);
+  expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["판정", "사유", "횟수", "응답"]);
   // 거르기로 고른 줄이 사라지면 남은 맨 위 줄
   fireEvent.click(
     within(screen.getByRole("group", { name: "결과로 거르기" })).getByRole("button", { name: /^막은 요청/ }),

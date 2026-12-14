@@ -86,7 +86,7 @@ const BUCKET_OF: Record<Kind, Bucket | null> = {
 const EMPTY_FILTER_TEXT: Record<Bucket, string> = {
   sent: "보낸 요청이 없습니다.",
   blocked: "막은 요청이 없습니다.",
-  unsure: "결과 불명이거나 보내지 못한 요청이 없습니다.",
+  unsure: "실패한 요청이 없습니다.",
 };
 type Mark = "pending" | "allowed" | "denied" | "expired" | "cancelled";
 const MARK_TEXT: Record<Mark, string> = {
@@ -247,7 +247,7 @@ export function UrlE2FlowLive() {
                   </p>
                 ) : null}
               </section>
-              {/* 같은 메서드 / 경로 / 결과는 한 줄로 묶고 횟수를 적는다(실제 점검 312줄이 79줄로). 최근 것이 위 */}
+              {/* 같은 메서드 / 경로 / 결과 / 응답 코드는 한 줄로 묶고 횟수를 적는다. 최근 것이 위 */}
               <section className={s.isec} aria-label="요청 기록">
                 <h2 className={s.tipline}>
                   요청 기록{" "}
@@ -368,7 +368,8 @@ function groupsOf(flow: E2Flow, marks: ReadonlyMap<string, Mark> | null): Group[
       const mark = marks?.get(a.attempt_id);
       const kind = kindOf(decisionClass(a), mark, marks !== null);
       const why = whyOf(a, kind);
-      const key = [a.method, a.path_pattern, kind, why].join("\n");
+      // 응답 코드가 다르면 줄도 따로(사용자 12/15 — 200 과 400 이 한 줄에 붙어 있어 어느 쪽이 몇 번인지 안 보였다)
+      const key = [a.method, a.path_pattern, kind, why, a.status_code].join("\n");
       const at = Date.parse(a.at) || 0;
       const g: Group = by.get(key) ?? {
         key,
@@ -414,7 +415,8 @@ function SummaryCells({
     [null, "efTotal", "전체 요청", c.attempts, ""],
     ["sent", "efSent", "보낸 요청", mismatch ? "—" : c.attempts - blocked - unsure, mismatch ? "수가 맞지 않음" : ""],
     ["blocked", "efBlocked", "막은 요청", blocked, ""],
-    ["unsure", "efUnsure", "결과 불명 / 실패", unsure, ""],
+    // 결과 불명 + 보내지 못함. 칸 이름은 '실패' 하나로(사용자 12/15)
+    ["unsure", "efUnsure", "실패", unsure, ""],
   ];
   return (
     // biome-ignore lint/a11y/useSemanticElements: 켜고 끄는 거르기 버튼 묶음 (fieldset 은 폼 입력 묶음이라 맞지 않음)
@@ -450,7 +452,7 @@ function Legend() {
         </Fragment>
       ))}
       <span className={s["ef-legend-note"]}>
-        같은 메서드, 경로, 결과는 한 줄로 묶고 횟수를 적습니다. 이전 회차 기록은 경로의 값을 가린
+        같은 메서드, 경로, 결과, 응답 코드는 한 줄로 묶고 횟수를 적습니다. 이전 회차 기록은 경로의 값을 가린
         틀(/users/&#123;id&#125;)로 보일 수 있습니다.
       </span>
     </span>
@@ -512,25 +514,18 @@ function reasonText(a: E2Attempt): string {
   return REASON_LABEL[a.reason];
 }
 
-/** 묶음 안 요청 하나의 응답 칸: 상태 코드(없으면 '응답 없음'), 잘렸으면 '잘림' */
-function responseText(a: E2Attempt): ReactNode {
-  if (!a.status_code) return a.response_received ? "코드 없음" : "응답 없음";
-  return (
-    <>
-      <StatusCode code={a.status_code} />
-      {a.response_truncated ? <span className={s["ef-why"]}> 잘림</span> : null}
-    </>
-  );
+/** 응답 코드가 없는 요청의 응답 칸 */
+function responseText(a: E2Attempt): string {
+  return a.response_received ? "코드 없음" : "응답 없음";
 }
 
 /**
- * 오른쪽 패널: 고른 줄(묶음)의 실제 기록만(사용자 12/15). 전송 통제 판정 / 사유 / 승인 / 규칙 / 응답 코드, 그리고 묶음 안 요청
- * 하나하나의 시간 / 응답 / 시도 ID. 설명 문장은 두지 않는다
+ * 오른쪽 패널: 고른 줄(묶음)의 실제 기록만(사용자 12/15). 전송 통제 판정 / 사유 / 승인 / 규칙 / 횟수 / 응답 코드, 그리고 묶음 안
+ * 요청 하나하나의 시간 / 시도 ID(응답이 잘렸으면 '잘림'). 처음 / 마지막 시간 줄은 뺐다(사용자 12/15). 설명 문장은 두지 않는다
  */
 function GroupDetail({ g }: { g: Group }) {
   const a = g.last;
-  const first = g.items[g.items.length - 1]?.a ?? a;
-  const codes = [...g.codes.entries()].sort((x, y) => y[1] - x[1] || x[0] - y[0]);
+  const cut = g.items.filter(({ a: t }) => t.response_truncated).length;
   const rows: [string, ReactNode][] = [
     ["판정", DECISION_TEXT[a.decision]],
     ["사유", reasonText(a)],
@@ -538,22 +533,18 @@ function GroupDetail({ g }: { g: Group }) {
   if (g.mark) rows.push(["승인", MARK_TEXT[g.mark]]);
   if (a.rule_ref) rows.push(["규칙", <code key="rule">{a.rule_ref}</code>]);
   rows.push(["횟수", `${g.n}회`]);
+  // 응답: 줄마다 응답 코드가 하나(코드가 다르면 줄이 갈린다). 잘린 응답이 있으면 그 수만 덧붙임. 시간은 밑 요청 목록에
   rows.push([
     "응답",
-    codes.length ? (
-      <span key="codes" className={s["ef-codes"]}>
-        {codes.map(([c, n]) => (
-          <span key={c}>
-            <StatusCode code={c} /> {n}회
-          </span>
-        ))}
+    a.status_code ? (
+      <span key="code">
+        <StatusCode code={a.status_code} />
+        {cut ? <span className={s["ef-why"]}> 잘림 {cut}회</span> : null}
       </span>
     ) : (
-      "없음"
+      responseText(a)
     ),
   ]);
-  if (g.n > 1) rows.push(["처음", clockOf(first.at) || "—"], ["마지막", clockOf(a.at) || "—"]);
-  else rows.push(["시간", clockOf(a.at) || "—"]);
   return (
     <>
       <InspHead
@@ -572,7 +563,7 @@ function GroupDetail({ g }: { g: Group }) {
           {g.items.map(({ a: t, call }) => (
             <li key={t.attempt_id} title={`호출 ${call}, 시도 ${t.attempt_id}`}>
               <span className={s.t}>{clockOf(t.at) || "—"}</span>
-              <span>{responseText(t)}</span>
+              <span className={s["ef-why"]}>{t.response_truncated ? "잘림" : ""}</span>
               <code>{t.attempt_id.slice(0, 12)}</code>
             </li>
           ))}

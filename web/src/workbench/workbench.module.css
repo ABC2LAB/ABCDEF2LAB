@@ -4107,7 +4107,7 @@ select.inp {
     column-gap: 8px;
   }
 }
-/* 오른쪽 패널 '요청 n회': 시간 / 응답 / 시도 ID 한 줄씩, 길면 칸 안에서 스크롤 */
+/* 오른쪽 패널 '요청 n회': 시간 / 잘림 / 시도 ID 한 줄씩, 길면 칸 안에서 스크롤 */
 .ef-tries {
   list-style: none;
   margin: 0;
