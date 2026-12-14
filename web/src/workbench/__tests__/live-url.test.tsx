@@ -187,7 +187,9 @@ function candPage(ids: number[], opts: { truncated?: boolean; sev?: Record<numbe
 const noop = () => undefined;
 /** 시작 확인 두 진술이 기록된 입력 칸. */
 const START_CONFIRMED = { exclusions_reviewed: true, backup_confirmed: true } as const;
-const exclusionsBox = () => screen.getByRole("checkbox", { name: EXCLUSIONS_REVIEWED_STATEMENT });
+// 제외 경로 줄은 (?) 메모가 같은 줄에 있어 이름이 그 버튼 이름까지 이어진다(사용자 12/15) — 문장으로 시작하는 칸
+const exclusionsBox = () =>
+  screen.getByRole("checkbox", { name: (n: string) => n.startsWith(EXCLUSIONS_REVIEWED_STATEMENT) });
 const backupBox = () => screen.getByRole("checkbox", { name: BACKUP_CONFIRMED_STATEMENT });
 
 it("시작 확인 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)", () => {
@@ -3998,21 +4000,27 @@ it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 �
   expect(screen.getByText("https://target.example / / / GET")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "안전 장치" })).toBeInTheDocument();
   expect(screen.queryByText("모든 요청 / 승인 기록 남김")).toBeNull();
-  // 절대규칙 6 고지 (시안 v52): 할 일을 경고 줄 제목으로, 자세한 설명과 원래 고지 문장은 (?) 메모에
-  expect(screen.getByText("열면 지워지는 주소는 빼 두세요")).toBeInTheDocument();
-  const tip = screen.getByRole("button", { name: "설명 보기" });
+  // 절대규칙 6 고지: 안전 장치의 경고 줄('열면 지워지는 주소는 빼 두세요')과 그 밑 짧은 고지는 뺐다(사용자 12/15). 같은 뜻은
+  // 약관 동의의 제외 경로 체크 줄이 받고, 예시 / 제외 경로 쓰는 법 / 원래 고지 문장은 그 줄 (?) 메모에 있다
+  expect(screen.queryByText("열면 지워지는 주소는 빼 두세요")).toBeNull();
+  expect(screen.queryByText("조회 요청도 데이터를 바꿀 수 있고, 서버는 검증하지 않음")).toBeNull();
+  const line = exclusionsBox().closest("label") as HTMLElement;
+  const tip = within(line).getByRole("button", { name: "위험한 주소 설명 보기" });
   const note = document.getElementById(tip.getAttribute("aria-controls") ?? "") as HTMLElement;
+  expect(line).toContainElement(note);
   expect(tip).toHaveAttribute("aria-expanded", "false");
   expect(note).not.toBeVisible();
+  const checked = (exclusionsBox() as HTMLInputElement).checked;
   fireEvent.click(tip);
+  // (?)를 눌러도 체크는 그대로다
+  expect((exclusionsBox() as HTMLInputElement).checked).toBe(checked);
   expect(tip).toHaveAttribute("aria-expanded", "true");
   expect(note).toBeVisible();
   expect(note).toHaveTextContent("GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다");
   expect(note).toHaveTextContent("/delete?id=3");
-  // 제외 경로는 경로 단위: query 없이 넣으면 된다는 안내
+  // 제외 경로는 경로 단위: query 없이 넣으면 된다는 안내. 그런 주소가 없으면 그대로 체크한다
   expect(note).toHaveTextContent("/delete처럼 경로만 넣으면 query 와 상관없이 빠집니다");
-  // 경고 줄 아래 짧은 고지는 기본으로 보인다 (비차단 리뷰 반영)
-  expect(screen.getByText("조회 요청도 데이터를 바꿀 수 있고, 서버는 검증하지 않음")).toBeVisible();
+  expect(note).toHaveTextContent("그런 주소가 없으면 그대로 체크하세요");
   // Esc 로 메모만 닫힌다: 바깥(상세 서랍을 닫는 전역 Esc)으로 퍼지지 않고, 포커스는 (?) 버튼으로
   const outer = vi.fn();
   document.addEventListener("keydown", outer);

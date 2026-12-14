@@ -791,32 +791,6 @@ export function UrlNewScanLive() {
     // 이미 동의한 설치는 아무 글도 두지 않는다('외부 전송 동의됨' 한마디도 뺐다, 사용자 12/15)
   }
 
-  // 절대규칙 6 고지 (시안 v52): 할 일을 제목으로, 자세한 설명 · 원래 고지 문장은 (?) 메모에. 범위 확인 앞뒤 모두 보인다
-  const warnRule = (
-    <Rule
-      warn
-      t="열면 지워지는 주소는 빼 두세요"
-      sub="조회 요청도 데이터를 바꿀 수 있고, 서버는 검증하지 않음"
-      tip={
-        <HelpTip label="설명 보기">
-          <b>어떤 사이트는 주소를 열기만 해도 데이터가 지워집니다.</b>
-          <br />
-          예: <span className={s.mono}>/logout</span> (로그아웃) / <span className={s.mono}>/delete?id=3</span> (3번 글
-          삭제)
-          <br />
-          <br />
-          JinDo는 찾은 주소를 직접 열어 보며 점검합니다. 이런 주소가 섞여 있으면 점검하는 도중에 실제 글이 지워지거나
-          계정이 로그아웃될 수 있습니다.
-          <br />
-          <br />
-          GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에 <b>제외 경로</b>에
-          넣어 두세요. 제외 경로에는 <span className={s.mono}>/delete</span>처럼 경로만 넣으면 query 와 상관없이
-          빠집니다(<span className={s.mono}>?</span> 가 든 값은 받지 않습니다).
-        </HelpTip>
-      }
-    />
-  );
-
   return (
     <>
       <UrlHead
@@ -1279,7 +1253,6 @@ export function UrlNewScanLive() {
                     }
                   />
                 ) : null}
-                {warnRule}
               </ul>
             ) : (
               // 범위 확인 전 (시안 #pTarget · #pSendT · #pExcl): 범위 · 상한 수치는 확인 뒤에 나온다. 사이트 · 쓰기 요청은 위
@@ -1291,7 +1264,6 @@ export function UrlNewScanLive() {
                 {profile?.workflow && excludedCount ? (
                   <Rule t="제외한 경로는 요청 안 함" sub={`직접 넣은 ${excludedCount}개`} />
                 ) : null}
-                {warnRule}
               </ul>
             )}
           </div>
@@ -1305,7 +1277,9 @@ export function UrlNewScanLive() {
             <fieldset className={s.confirmset} aria-labelledby="nConfirmL">
               {/* 대상 등록 동의 체크 줄 자리(주소 밑 인증 줄이 미인증 대상을 알릴 때만 채워진다) */}
               <div ref={setUrlAuthConsentHost} className={s["consent-slot"]} />
-              <label className={s.ckline}>
+              {/* 절대규칙 6 고지: 안전 장치의 경고 줄('열면 지워지는 주소는 빼 두세요')은 뺐고(사용자 12/15), 같은 뜻은 이 체크
+                  줄이 받는다. 예시와 제외 경로 쓰는 법, 원래 고지 문장은 (?) 메모에 */}
+              <label className={cx(s.ckline, s.tipline)}>
                 <input
                   type="checkbox"
                   checked={exclusionsReviewed}
@@ -1314,7 +1288,25 @@ export function UrlNewScanLive() {
                     setStartConfirm({ key: confirmKey, exclusions: e.target.checked, backup: backupConfirmed })
                   }
                 />
-                <span>{EXCLUSIONS_REVIEWED_STATEMENT}</span>
+                <span>
+                  {EXCLUSIONS_REVIEWED_STATEMENT}{" "}
+                  <HelpTip label="위험한 주소 설명 보기">
+                    <b>위험한 주소는 열기만 해도 데이터가 바뀌는 주소입니다.</b>
+                    <br />
+                    예: <span className={s.mono}>/logout</span> (로그아웃) /{" "}
+                    <span className={s.mono}>/delete?id=3</span> (3번 글 삭제)
+                    <br />
+                    <br />
+                    JinDo는 찾은 주소를 직접 열어 보며 점검합니다. 이런 주소가 섞여 있으면 점검하는 도중에 실제 글이
+                    지워지거나 계정이 로그아웃될 수 있습니다.
+                    <br />
+                    <br />
+                    GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에{" "}
+                    <b>제외 경로</b>에 넣어 두세요. 제외 경로에는 <span className={s.mono}>/delete</span>처럼 경로만
+                    넣으면 query 와 상관없이 빠집니다(<span className={s.mono}>?</span> 가 든 값은 받지 않습니다). 그런
+                    주소가 없으면 그대로 체크하세요.
+                  </HelpTip>
+                </span>
               </label>
               <label className={s.ckline}>
                 <input
