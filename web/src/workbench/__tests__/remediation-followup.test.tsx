@@ -324,6 +324,10 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(rows[0]).toHaveTextContent("확정");
     // 위험도 딱지는 보고서 목록처럼 칸을 채우는 자리(.fu-sevc > .sev) — 높음 · 위험도 미평가가 같은 폭 · 자리(사용자 11/30)
     expect(rows[0]?.querySelector(`.${s["fu-sevc"]} > .${s.sev}`)).toHaveTextContent("높음");
+    // OFFen 처럼: 미점검은 딱지 없이 글자만, 판정은 보고서 목록과 같은 판정 딱지, 줄 끝 ›(사용자 12/15)
+    expect(within(rows[0] as HTMLElement).getByText("미점검")).not.toHaveClass(s.tag);
+    expect(within(rows[0] as HTMLElement).getByText("확정")).toHaveClass(s.vd);
+    expect(rows[0]?.querySelector(`.${s["fu-go"]}`)).not.toBeNull();
     // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
     // 아직 판정하지 않은 조치도 근거 칸을 '—'로 두지 않고 '아직 판정하지 않음'(사용자 12/15, OFFen 이행점검처럼)

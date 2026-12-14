@@ -3938,13 +3938,15 @@ select.inp {
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 84px 16px;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
 }
+/* 머리 줄은 OFFen 이행점검처럼 옅은 바탕(사용자 12/15) */
 .fu-th {
   border-bottom: 1px solid var(--rule);
+  background: var(--well);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-3);
@@ -3988,6 +3990,10 @@ select.inp {
 }
 .fu-none {
   padding: 16px 14px;
+}
+/* 줄 끝 ›: 누르면 오른쪽에서 원래 조치를 보고 판정한다(사용자 12/15, OFFen 이행점검처럼) */
+.fu-go {
+  color: var(--ink-3);
 }
 /* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
 @media (max-width: 900px) {
