@@ -379,7 +379,66 @@ export function TargetApprovalPanel({
   // 남의 자리(actionHost)에 그리는 [URL 인증]은 늘 맨 앞에 둔다 — 상태가 바뀌어도(주소 전 → 묻는 중 → 등록 안 됨) 같은 버튼이
   // 다시 만들어지지 않게
   const authSlot = inline && actionHost && authButton ? createPortal(authButton, actionHost) : null;
-  if (!origin) return <>{authSlot}</>;
+  // 쓰기 동의 줄을 오른쪽 약관 동의(consentHost)에 그리는 새 점검은 주소 전 / 묻는 중 / 등록한 뒤에도 그 줄을 늘 둔다(사용자 12/15
+  // '계속 뜨게'). 등록할 수 있을 때(none / revoked)만 켜고, 등록한 대상(pending / approved)은 그때 보낸 메서드대로 꺼진 채 보인다.
+  // 늘 맨 앞 둘째 자리(consentSlot)에 그려 상태가 바뀌어도 같은 체크 칸이 다시 만들어지지 않게 한다
+  const keepConsent = inline && consentHost !== undefined;
+  const registered = selected?.state === "approved" || selected?.state === "pending";
+  const registeredWrites = selected?.methods?.some((m) => m !== "GET" && m !== "HEAD") ?? false;
+  let writeWhy: string | undefined;
+  if (keepConsent) writeWhy = registered ? "등록할 때 고른 값입니다" : URL_AUTH_WAIT[status];
+  const writeLine = allowStateChanges ? (
+    // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경, 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
+    // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로.
+    // 꺼진 까닭은 마우스 글로(주소 전 / 묻는 중 / 등록한 대상)
+    <label className={cx(s.ckline, s.tipline)} title={writeWhy}>
+      <input
+        id="targetReversible"
+        type="checkbox"
+        checked={keepConsent && registered ? registeredWrites : reversible}
+        disabled={off || (keepConsent && !canRegister)}
+        onChange={(e) => setReversible(e.target.checked)}
+      />
+      <span>
+        {TARGET_WRITE_STATEMENT}{" "}
+        <HelpTip label="쓰기 승인 설명 보기">
+          POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인은 요청마다 전송 전에 확인합니다. 어떤
+          쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
+          <br />
+          <br />
+          정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 / DELETE 요청은 보내지
+          않습니다 / 초기화/결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야 막힙니다
+        </HelpTip>
+      </span>
+    </label>
+  ) : null;
+  // 대상 등록 동의 체크 줄(한 묶음, 사용자 12/14). 새 점검은 권한 확인 줄을 직접 그리고(attested), 쓰기 동의 줄만 오른쪽
+  // 패널 '약관 동의'에 그린다(consentHost, 사용자 12/15)
+  const attestLine =
+    attested === undefined ? (
+      <TargetAttestLine
+        inputRef={firstField}
+        checked={ownAttested}
+        disabled={off}
+        onChange={setOwnAttested}
+        requestLimit={requestLimit}
+      />
+    ) : null;
+  const checks =
+    attestLine || writeLine ? (
+      <div className={s["v-checks"]}>
+        {attestLine}
+        {writeLine}
+      </div>
+    ) : null;
+  const consentSlot = keepConsent && consentHost && checks ? createPortal(checks, consentHost) : null;
+  if (!origin)
+    return (
+      <>
+        {authSlot}
+        {consentSlot}
+      </>
+    );
   const pending = selected?.state === "pending" ? selected : null;
   // 결과 글과 다시 조회 (승인된 줄은 맨 아래 tail, 소유 확인 상자와 주소 밑 인증 줄은 다시 조회를 버튼 줄에 같이 둔다)
   const boxShown = selected?.state !== "approved";
@@ -408,61 +467,22 @@ export function TargetApprovalPanel({
   // 오른쪽 안전 장치에 다시 나온다
   if (selected?.state === "approved") {
     return (
-      // [승인 철회]는 주소 칸에 붙지 않게 살짝 띄운다(tgt-ok, 사용자 12/15)
-      <div className={cx(s.tgt, s.field, s["tgt-ok"])} id="targetApproval">
-        <div className={s.hostline}>
-          {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
-          <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>
-            승인 철회
-          </button>
+      <>
+        {authSlot}
+        {consentSlot}
+        {/* [승인 철회]는 주소 칸에 붙지 않게 살짝 띄운다(tgt-ok, 사용자 12/15) */}
+        <div className={cx(s.tgt, s.field, s["tgt-ok"])} id="targetApproval">
+          <div className={s.hostline}>
+            {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
+            <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>
+              승인 철회
+            </button>
+          </div>
+          {tail}
         </div>
-        {tail}
-      </div>
+      </>
     );
   }
-
-  // 대상 등록 동의 체크 줄(한 묶음, 사용자 12/14). 새 점검은 권한 확인 줄을 직접 그리고(attested), 쓰기 동의 줄만 오른쪽
-  // 패널 '약관 동의'에 그린다(consentHost, 사용자 12/15)
-  const attestLine =
-    attested === undefined ? (
-      <TargetAttestLine
-        inputRef={firstField}
-        checked={ownAttested}
-        disabled={off}
-        onChange={setOwnAttested}
-        requestLimit={requestLimit}
-      />
-    ) : null;
-  const checks =
-    attestLine || allowStateChanges ? (
-      <div className={s["v-checks"]}>
-        {attestLine}
-        {allowStateChanges ? (
-          // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경, 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
-          // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로
-          <label className={cx(s.ckline, s.tipline)}>
-            <input
-              id="targetReversible"
-              type="checkbox"
-              checked={reversible}
-              disabled={off}
-              onChange={(e) => setReversible(e.target.checked)}
-            />
-            <span>
-              {TARGET_WRITE_STATEMENT}{" "}
-              <HelpTip label="쓰기 승인 설명 보기">
-                POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인은 요청마다 전송 전에
-                확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
-                <br />
-                <br />
-                정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 / DELETE 요청은
-                보내지 않습니다 / 초기화/결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야 막힙니다
-              </HelpTip>
-            </span>
-          </label>
-        ) : null}
-      </div>
-    ) : null;
 
   // 소유 확인 대기의 TXT 레코드(이름 / 유형 / 값)와 회차당 요청 상한. 소유 확인 상자와 주소 밑 인증 줄이 같이 쓴다
   const challenge = pending ? (
@@ -507,7 +527,7 @@ export function TargetApprovalPanel({
     </p>
   );
   // 동의 체크 줄: 새 점검은 오른쪽 패널 약관 동의로 옮겨 그린다(사용자 12/15), 그 밖엔 등록 칸 안에
-  const consent = (
+  const consent = keepConsent ? null : (
     <>
       {consentHost === undefined ? checks : null}
       {consentHost && checks ? createPortal(checks, consentHost) : null}
@@ -518,10 +538,17 @@ export function TargetApprovalPanel({
   // 등록하는 [URL 인증]은 '사이트 주소' 줄 오른쪽 끝(actionHost)에 둔다. 서버 답을 받기 전엔 줄을 두지 않는다('등록 안 됨'으로 단정하지
   // 않게, 규칙 5). 등록 뒤엔 같은 자리에 TXT 레코드와 [TXT 레코드 확인]
   if (inline) {
-    if (!pending && !resolved && !uncertain) return <>{authSlot}</>;
+    if (!pending && !resolved && !uncertain)
+      return (
+        <>
+          {authSlot}
+          {consentSlot}
+        </>
+      );
     return (
       <>
         {authSlot}
+        {consentSlot}
         <div className={cx(s.tgt, s.field)} id="targetApproval">
           <div className={s["v-line"]}>
             <Icon name="alert" />
