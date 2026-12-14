@@ -123,7 +123,7 @@ it("shows two sections in order and never offers remediation generation or promp
   // 검증 방식 · 실행 · 단계별 근거 ID 같은 기록 값('기술 정보')은 화면에 두지 않는다(사용자 11/19 — 내부 사본에 남음)
   expect(screen.queryByText("기술 정보")).toBeNull();
   expect(screen.queryByText(/e3_structured|owner-proof/)).toBeNull();
-  // 요청은 요약(요청 수 · 결과별 수)과 [요청 보기]만 — 요청 줄 · 캡처 안내는 창에서(사용자 12/09 요청 보기)
+  // 요청은 요약(요청 수)과 [요청 보기]만 — 요청 줄, 캡처 안내는 창에서(사용자 12/09 요청 보기)
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.getByRole("button", { name: "요청 보기" })).toBeVisible();
   expect(screen.queryByText(/스크린샷 미확보/)).toBeNull();
@@ -366,7 +366,7 @@ it.each([
   renderPanel(entry);
   expect(screen.getByRole("heading", { name: "② AI 분석" })).toBeVisible();
   // ① 은 E②가 기록한 시도와 관찰이며 미송신·응답 없음도 포함할 수 있다.
-  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "① 요청 / 응답" })).toBeVisible();
   expect(screen.queryByText(/① 확인된 취약점/)).not.toBeInTheDocument();
   // 상세 보고는 ARTEX 발견 상세처럼 카드에 펼쳐 둔다(높이를 묶은 상자) — 저장된 글 그대로 보인다
   expect(
@@ -376,6 +376,15 @@ it.each([
   expect(screen.getByText(/실제 도구 출력이 잘렸습니다/)).toBeVisible();
 });
 
+it("① 칸: 이름은 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다 (사용자 12/15 시연 영상)", () => {
+  renderPanel({ ...fixture(), steps_truncated: true });
+  const head = screen.getByRole("heading", { name: "① 요청 / 응답" });
+  expect(head).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /요청 시도|응답 관찰/ })).toBeNull();
+  expect(head.parentElement).not.toHaveTextContent("실행 관측이 잘렸습니다");
+  expect(screen.getByRole("button", { name: "요청 보기" })).toBeVisible();
+});
+
 it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다", () => {
   const entry = fixture();
   const step = entry.steps?.[0];
@@ -383,10 +392,11 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   entry.outcome = "review";
   entry.steps = [{ ...step, path: "/api/me", observation: "전송 시도=false, HTTP 상태=0, 응답 완료=false" }];
   const panel = renderPanel(entry);
-  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
-  expect(screen.getByRole("list", { name: "결과별 수" })).toHaveTextContent(/^결과 모름1$/);
+  expect(screen.getByRole("heading", { name: "① 요청 / 응답" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   const dialog = screen.getByRole("dialog", { name: "요청 보기" });
+  // 결과는 패널(결과별 수는 12/15 뺌)이 아니라 창 표의 상태 칸에
+  expect(within(dialog).getByRole("navigation", { name: "요청 1개" })).toHaveTextContent("결과 모름");
   expect(within(dialog).getByText("전송 시도=false, HTTP 상태=0, 응답 완료=false")).toBeVisible();
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
   panel.unmount();
@@ -395,8 +405,11 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
-  expect(pocCopyText(entry)).toContain("요청 시도 / 응답 관찰:");
+  expect(pocCopyText(entry)).toContain("요청 / 응답:");
   expect(pocCopyText(entry)).not.toContain("실제 요청 / 응답:");
+  // 복사 글도 화면처럼: 칸 이름 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장 없음(사용자 12/15)
+  const cut = pocCopyText({ ...entry, steps_truncated: true });
+  expect(cut).not.toMatch(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
 });
 
 it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {

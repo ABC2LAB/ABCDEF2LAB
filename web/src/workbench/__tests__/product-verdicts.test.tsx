@@ -3,8 +3,12 @@
 // 읽히지 않게, 진위 실패 행은 값을 숨긴 채로 보인다.
 
 import "@testing-library/jest-dom/vitest";
+
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
@@ -14,7 +18,7 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { ACCESS_ORACLE_REASON_CODES } from "../live/candidateVerification";
-import { clockOf } from "../live/map";
+import { dateTimeOf } from "../live/map";
 import { isOracleReason, isProductVerdictsShapeError, parseProductVerdicts } from "../live/productVerdicts";
 import { ProductVerdictReport } from "../views/live/productVerdictViews";
 import golden from "./product-verdicts.server-golden.json";
@@ -265,23 +269,29 @@ describe("ProductVerdictReport", () => {
   it("평가 목록과 따로, 출처 · 확정 단계 결과와 함께 행을 보이고 진위 실패 행은 값을 숨긴다", async () => {
     serve(cases.mixed_integrity);
     render(<ProductVerdictReport taskId="2" active />);
-    const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/2/product-verdicts");
-    // 목록은 짧게(사용자 11/23): 확정 단계가 정상으로 마쳤으면 그 말은 두지 않는다. 출처는 머리 오른쪽 'n건 · 정책 선언 기준',
-    // 긴 참조는 마우스를 올렸을 때만(사용자 11/25)
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 기준/);
-    expect(within(sec).getByTitle("정책 선언 declaration-job-synthetic")).toHaveTextContent(/^정책 선언 기준/);
+    // 목록은 짧게(사용자 11/23): 확정 단계가 정상으로 마쳤으면 그 말은 두지 않는다. 제목 맞은편 'n건 / 정책 선언 기준'도
+    // 뺐다(사용자 12/15 시연 영상) — 머리에는 제목만
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/^재현 검증 결과$/);
+    expect(sec).not.toHaveTextContent("정책 선언 기준");
     expect(sec).not.toHaveTextContent("대상 승인 판");
     expect(sec).not.toHaveTextContent("섞지 않습니다");
     expect(sec).not.toHaveTextContent("확정 단계 마침");
     const [ok, failed] = within(sec).getAllByRole("listitem");
     expect(ok).toHaveTextContent("확정");
-    expect(ok).toHaveTextContent("document");
-    // 검사가 다 '예'면 검사 줄과 판정 번호는 두지 않고, 사유는 ✓ 칩 · 관찰 시각은 오른쪽(사용자 11/25)
+    // 줄 제목은 어느 계정으로 누구의 무엇을 조회했는지(사용자 12/15 시연 영상: 'document / 교차 계정 조회'가 안 읽힘)
+    // 역할 글자만, 등록 이름과 괄호는 두지 않는다(사용자 12/15)
+    expect(ok.querySelector("[class*='pv-t']")).toHaveTextContent(/^B 계정으로 A 계정의 document 조회$/);
+    expect(ok.querySelector("[class*='pv-t']")?.textContent).not.toMatch(/[()]|tester-/);
+    expect(ok).not.toHaveTextContent("교차 계정 조회");
+    // 검사가 다 '예'면 검사 줄과 판정 번호는 두지 않고, 사유는 ✓ 칩 / 관찰 시각은 오른쪽 날짜까지(사용자 11/25, 12/15)
     expect(ok).not.toHaveTextContent("검사:");
     expect(ok).not.toHaveTextContent("판정 #");
-    expect(ok.querySelector("time")).toHaveTextContent(clockOf("2026-11-18T09:00:00.000000Z"));
+    expect(ok.querySelector("time")).toHaveTextContent(
+      dateTimeOf("2026-11-18T09:00:00.000000Z").slice(5, 16).replace("-", "/"),
+    );
     for (const chip of ok.querySelectorAll("[data-reason]")) expect(chip.className).toMatch(/\bok\b|_ok_/);
     expect(ok).toHaveTextContent("확정 판정 / 검토 대상 취약점 1건");
     expect(ok).not.toHaveTextContent("수동 검토 필요 그대로");
@@ -293,7 +303,7 @@ describe("ProductVerdictReport", () => {
   it("봉인 확인 표시: 확인됨 · 미확인은 값과 함께, 포함 실패는 값을 숨기고 그 사유를 보인다", async () => {
     serve(cases.seal_confirmed);
     const a = render(<ProductVerdictReport taskId="2" active />);
-    let sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    let sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     let [first, second] = within(sec).getAllByRole("listitem");
     // 목록에서 봉인 확인됨은 따로 두지 않는다(계약 e3-product-verdict-store: 확인됨은 '그대로'). 판정 상세는 보인다
@@ -303,7 +313,7 @@ describe("ProductVerdictReport", () => {
     a.unmount();
     serve(cases.seal_not_recorded);
     const b = render(<ProductVerdictReport taskId="2" active />);
-    sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
     expect(first).toHaveTextContent("봉인 미확인 / 봉인 확인 기록 없음 / 판정 값은 저장된 그대로");
@@ -311,19 +321,56 @@ describe("ProductVerdictReport", () => {
     b.unmount();
     serve(cases.seal_checkpoint_missing);
     const c = render(<ProductVerdictReport taskId="2" active />);
-    sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
     expect(first).toHaveTextContent("봉인 미확인 / 근거 체크포인트 없음 / 판정 값은 저장된 그대로");
     c.unmount();
     serve(cases.seal_inclusion_failed);
     render(<ProductVerdictReport taskId="2" active />);
-    sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     [first] = within(sec).getAllByRole("listitem");
     expect(first).toHaveTextContent("값 숨김");
     expect(first).toHaveTextContent("봉인 포함 실패 / 값 숨김");
     expect(first).not.toHaveTextContent("document");
+  });
+
+  it("확정 딱지는 채운 모양, 칸은 위 취약점 목록과 띄운다(사용자 12/15 시연 영상)", async () => {
+    const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8");
+    const rule = (sel: string) =>
+      css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+    // 의심, 판단 불가, 정책상 허용 딱지는 그대로, 확정만 글자색과 바탕을 뒤집어 채운다
+    expect(rule(".pv-row > .vd:not(.sus):not(.und):not(.neg)")).toMatch(
+      /background: var\(--ink\);[\s\S]*color: var\(--bg\);/,
+    );
+    expect(rule(".sec.pv-sec")).toMatch(/margin-top: \d+px;/);
+    serve(cases.mixed_integrity);
+    render(<ProductVerdictReport taskId={cases.mixed_integrity.task_id} active />);
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
+    expect(sec.className).toMatch(/pv-sec/);
+  });
+
+  it("확정 사유 세 칸은 쉬운 말로, 코드는 마우스를 올렸을 때만", async () => {
+    // 사용자 12/15 시연 영상: '정책상 교차 계정 접근 금지' / '두 계정이 서로 다른 사용자임을 확인' / '다른 계정이 소유자 데이터를
+    // 읽음'이 안 읽힘
+    const raw = clone(cases.mixed_integrity);
+    (raw.items[0] as Json).oracle_reason_codes = [
+      "policy_deny_resolved",
+      "subjects_distinct_verified",
+      "data_nontrivial_match",
+    ];
+    serve(raw);
+    render(<ProductVerdictReport taskId={raw.task_id} active />);
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
+    await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
+    const [ok] = within(sec).getAllByRole("listitem");
+    expect([...ok.querySelectorAll("[data-reason]")].map((c) => [c.textContent, c.getAttribute("title")])).toEqual([
+      ["다른 계정은 볼 수 없어야 함", "policy_deny_resolved"],
+      ["두 계정은 서로 다른 사람", "subjects_distinct_verified"],
+      ["다른 계정에서 실제로 보임", "data_nontrivial_match"],
+    ]);
+    expect(ok.textContent).not.toMatch(/교차 계정 접근 금지|서로 다른 사용자임을 확인|소유자 데이터를 읽음/);
   });
 
   it("판정 사유 · 세부 사유는 한국어 문구로, 코드는 마우스를 올렸을 때만, 표에 없는 코드는 '서버 사유 있음'", async () => {
@@ -334,12 +381,12 @@ describe("ProductVerdictReport", () => {
     item.product_reason_codes = ["product_request_timeout", "product_future_reason"];
     serve(raw);
     render(<ProductVerdictReport taskId={raw.task_id} active />);
-    const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     const second = within(sec).getAllByRole("listitem")[1];
     // 사유는 칩으로(사용자 11/25): 판정 사유 다음 세부 사유, 표에 없는 코드는 '서버 사유 있음'
     expect([...second.querySelectorAll("[data-reason]")].map((c) => c.textContent)).toEqual([
-      "정책상 교차 계정 접근 금지",
+      "다른 계정은 볼 수 없어야 함",
       "데이터를 확인할 수 없음",
       "요청 시간 초과",
       "서버 사유 있음",
@@ -355,8 +402,8 @@ describe("ProductVerdictReport", () => {
     }
   });
 
-  // 연결이 0건이면 '0건'이 확정이 없다는 말처럼 읽혀 따로 쓰고, 검사가 '아니오 · 모름'이면 그 검사를 칩으로(사용자 11/25)
-  it("연결 없는 확정은 '위 취약점 목록과 연결된 항목 없음', 실패한 검사는 빨강 · 모름은 점선 칩", async () => {
+  // 연결이 0건이면 그 줄을 두지 않고(사용자 12/15, '0건'도 '연결된 항목 없음'도 안 씀), 검사가 '아니오 / 모름'이면 그 검사를 칩으로(11/25)
+  it("연결 없는 확정은 연결 줄이 없고, 실패한 검사는 빨강 / 모름은 점선 칩", async () => {
     const raw = clone(cases.verified);
     (raw.items[0] as Json).candidate_refs = [];
     const second = raw.items[1] as Json;
@@ -365,11 +412,12 @@ describe("ProductVerdictReport", () => {
     second.oracle_reason_codes = ["policy_deny_resolved", "data_unverifiable"];
     serve(raw);
     render(<ProductVerdictReport taskId={raw.task_id} active />);
-    const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     const [first, other] = within(sec).getAllByRole("listitem");
-    expect(first).toHaveTextContent("위 취약점 목록과 연결된 항목 없음");
+    expect(first).not.toHaveTextContent("연결된 항목 없음");
     expect(first).not.toHaveTextContent("0건");
+    expect(first.querySelector("[class*='pv-link']")).toBeNull();
     const bad = within(other).getByText("신원 검사 아니오");
     const unk = within(other).getByText("데이터 검사 모름");
     expect(bad.className).toMatch(/bad/);
@@ -381,7 +429,7 @@ describe("ProductVerdictReport", () => {
   it("빈 목록은 '취약점 없음'으로 읽히지 않고, 확정 단계 결과가 없으면 꺼졌다고 하지 않는다", async () => {
     serve(cases.empty);
     render(<ProductVerdictReport taskId="4" active />);
-    const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() =>
       expect(sec).toHaveTextContent("제품 판정 없음 / 확정 단계 결과 미확인 / 취약점이 없다는 뜻이 아닙니다"),
     );
@@ -391,7 +439,7 @@ describe("ProductVerdictReport", () => {
   it("확정 단계 꺼짐 · 사유와 당시 원본 미확인을 보인다", async () => {
     serve(cases.disabled_no_labels);
     const { unmount } = render(<ProductVerdictReport taskId="2" active />);
-    const off = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const off = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(off).toHaveTextContent("확정 단계 꺼짐 / 정책 선언 없음"));
     // 사유 코드 원문은 글에 두지 않고 마우스를 올렸을 때만(title)
     expect(off).not.toHaveTextContent("declaration_missing");
@@ -399,9 +447,13 @@ describe("ProductVerdictReport", () => {
     unmount();
     serve(cases.source_not_found);
     render(<ProductVerdictReport taskId="2" active />);
-    const sec = await screen.findByRole("region", { name: "제품 확정 단계 판정" });
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 동결본 미확인/);
+    // 머리에는 제목만, 동결본을 못 읽은 건 줄마다 '당시 원본 미확인'이 말한다
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/^재현 검증 결과$/);
+    // 동결본을 못 읽어도 줄 제목은 같다
+    for (const row of within(sec).getAllByRole("listitem"))
+      expect(row.querySelector("[class*='pv-t']")).toHaveTextContent(/^B 계정으로 A 계정의 \S+ 조회$/);
     expect(within(sec).getAllByText(/당시 원본 미확인 \/ 당시 정책 동결본을 읽지 못해/)).toHaveLength(2);
   });
 

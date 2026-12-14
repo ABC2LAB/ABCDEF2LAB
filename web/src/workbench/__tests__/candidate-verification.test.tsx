@@ -327,6 +327,10 @@ describe("취약점 상세 선택 검증 칸", () => {
   it("검증 요청: 원본 근거 판본 · llm/v1 · 요청 키를 보내고 다시 읽는다", async () => {
     serve(page(), page([verification("requested")]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
+    // 모델 검증 칸은 'AI 검증', 저장 관찰 수 / 처음 진단 줄과 요청 안내 문장은 두지 않는다(사용자 12/15 시연 영상)
+    expect(await screen.findByRole("heading", { name: "AI 검증" })).toBeInTheDocument();
+    expect(card()).not.toHaveTextContent("저장 관찰");
+    expect(card()).not.toHaveTextContent("계획을 따로 승인해야");
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 검증 요청" }));
     await waitFor(() => expect(within(card()).getByText("요청됨")).toBeInTheDocument());
     const post = calls().findIndex((c) => c[1] === "POST");
@@ -343,6 +347,8 @@ describe("취약점 상세 선택 검증 칸", () => {
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(await screen.findByText("합성 응답에서 내부 정보가 보임")).toBeInTheDocument();
     expect(within(card()).getByRole("list", { name: "검증 단계" })).toBeInTheDocument();
+    // 업무 질문 밑 안내 문장은 두지 않는다(사용자 12/15)
+    expect(card()).not.toHaveTextContent("업무 진술로 남고");
     const save = within(card()).getByRole("button", { name: "답 저장" });
     expect(save).toBeDisabled();
     fireEvent.change(within(card()).getByRole("textbox", { name: "질문 1 답" }), {
@@ -475,10 +481,12 @@ describe("취약점 상세 선택 검증 칸", () => {
     });
     serve(page([unconfirmed]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByText("call-followup / attempt-followup")).toBeInTheDocument();
+    // 내부 관찰 ID 는 글에 두지 않고 건수만, ID 는 마우스 글(사용자 12/15)
+    expect(await screen.findByText("관찰 1건")).toHaveAttribute("title", "call-followup / attempt-followup");
+    expect(card()).not.toHaveTextContent("call-followup");
     expect(within(card()).getByText(/이번 실행에서는 인증을 확인하지 못함/)).toBeInTheDocument();
     expect(within(card()).getByText(/이 관찰로는 판정하지 않았어요/)).toBeInTheDocument();
-    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+    expect(within(card()).queryByText(/AI 판단이라/)).toBeNull();
   });
 
   it("인증 미확인이 아닌 실패는 관찰 칸을 두지 않는다", async () => {
@@ -492,7 +500,9 @@ describe("취약점 상세 선택 검증 칸", () => {
     serve(page([verification("model_supported"), verification("cancelled", { id: "100" })]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
     expect(await screen.findByText("관찰 확인됨 / 모델 판정")).toBeInTheDocument();
-    expect(within(card()).getByText(/프로그램 확정\(E③\)과 따로 세요/)).toBeInTheDocument();
+    // 모델 판정은 재현 검증 결과(프로그램 판정)에 넣지 않는다고 쉬운 말로, E③ 같은 내부 말 없이(사용자 12/15)
+    expect(within(card()).getByText("AI 판단이라 재현 검증 결과에는 넣지 않아요.")).toBeInTheDocument();
+    expect(card()).not.toHaveTextContent("E③");
     expect(within(card()).queryByText("확정")).toBeNull();
     expect(within(card()).getByText("내부 정보 제거")).toBeInTheDocument();
     expect(within(card()).getByText("이전 검증 1건")).toBeInTheDocument();
@@ -585,7 +595,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     vi.mocked(getCandidateAccessPolicy).mockResolvedValue(objectPolicy());
     serve(page(), page([review("requested")]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByRole("heading", { name: "선택 검증 / 프로그램 확정" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "재현 검증" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "권한 정책 확인" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "이 후보 재현 검증" }));
     await waitFor(() => expect(within(card()).getByText("조건 확인 / 대기")).toBeInTheDocument());
@@ -625,7 +635,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     const bfla = { access_class: { class: "bfla", direct_object_reference: false, source: "candidate" } };
     serve(page([], bfla), page([review("requested")], bfla));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    expect(await screen.findByRole("heading", { name: "선택 검증 / 프로그램 확정" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "재현 검증" })).toBeInTheDocument();
     expect(screen.getByText(/관리자 \/ 일반 회원 \/ 비로그인으로 조회만 해서 비교해요/)).toBeInTheDocument();
     // 분류(D4)는 보고서와 같은 문구로 보인다(최초 후보 표기, 미검증)
     expect(
@@ -732,7 +742,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
       await within(await screen.findByRole("region", { name: "선택 검증" })).findByText("확정 / 프로그램(E③)"),
     ).toBeInTheDocument();
     expect(within(card()).getByText("프로그램(E③) 판정이에요 — 모델 판정과 따로 세요.")).toBeInTheDocument();
-    expect(within(card()).queryByText(/모델 판정이에요/)).toBeNull();
+    expect(within(card()).queryByText(/AI 판단이라/)).toBeNull();
     expect(
       within(card()).getByText(
         "접근통제 분류 / BOLA(객체 수준 권한 위반) / 세부 IDOR(직접 객체 참조) — 재현 검증이 실제로 비교한 종류",
@@ -1108,7 +1118,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
     const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
     expect(
-      within(hist).getByText(/— 비교 조회까지 관찰함 \/ 정책상 교차 계정 접근 금지 \(policy_deny_resolved\)$/),
+      within(hist).getByText(/— 비교 조회까지 관찰함 \/ 다른 계정은 볼 수 없어야 함 \(policy_deny_resolved\)$/),
     ).toBeInTheDocument();
   });
 

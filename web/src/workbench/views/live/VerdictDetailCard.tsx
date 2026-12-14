@@ -15,7 +15,7 @@ import { usePoll } from "../../live/usePoll";
 import { REQUIREMENT_TEXT } from "../../live/verdictReasons";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
-import { HiddenVerdict, VerdictBody } from "./productVerdictViews";
+import { HiddenVerdict, REPORT_SECTION_TITLE, VerdictBody } from "./productVerdictViews";
 
 function failText(error: unknown): string {
   if (isProductVerdictsShapeError(error)) return "판정 상세 응답 형식을 확인하지 못해 표시하지 않습니다.";
@@ -45,10 +45,11 @@ export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId
   if (candidate === null) return null;
   // 404 = 제품 관리 중계가 아니라 경로가 없거나 후보를 못 찾음 → 두지 않는다
   if (poll.error instanceof ApiError && poll.error.status === 404) return null;
-  const title = <h3>확정 단계 판정</h3>;
+  // 보고서 목록 밑 칸과 같은 이름(사용자 12/15 시연 영상)
+  const title = <h3>{REPORT_SECTION_TITLE}</h3>;
   if (poll.error)
     return (
-      <section className={s.isec} aria-label="확정 단계 판정">
+      <section className={s.isec} aria-label={REPORT_SECTION_TITLE}>
         {title}
         <div className={cx(s.note, s.warn)} role="alert">
           <Icon name="alert" />
@@ -63,14 +64,14 @@ export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId
   if (!d) return null;
   if (d.availability === "no_link")
     return (
-      <section className={s.isec} aria-label="확정 단계 판정">
+      <section className={s.isec} aria-label={REPORT_SECTION_TITLE}>
         {title}
         <p className={s.help}>{NO_LINK_TEXT}</p>
       </section>
     );
   const r = d.row;
   return (
-    <section className={s.isec} aria-label="확정 단계 판정">
+    <section className={s.isec} aria-label={REPORT_SECTION_TITLE}>
       {title}
       {r.recordStatus === "record_integrity_failed" ? (
         <p>

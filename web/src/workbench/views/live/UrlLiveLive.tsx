@@ -49,6 +49,7 @@ import {
 } from "../../live/diagnosticCandidates";
 import type { E2RequestRow } from "../../live/e2Requests";
 import { clearFindingPick, pickFinding, usePickedFinding } from "../../live/findingPick";
+import { observationText } from "../../live/findingRequests";
 import {
   approvalCounts,
   clockOf,
@@ -1759,10 +1760,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   const list = entries.filter((e) => diagnosticOutcome(e) !== "negative");
   const count = (o: DiagnosticOutcome) => list.filter((e) => diagnosticOutcome(e) === o).length;
   const out: string[] = [`# 취약점 점검 보고서: ${mdInline(info.targetUrl ?? "대상 미확인")}`, ""];
-  out.push(
-    "승인한 대상 안에서 전송 통제(E②)를 거쳐 보낸 요청과 저장된 결과로 만든 문서입니다. '검토 필요'는 확정이 아니며, 판정은 저장된 E③ 근거만 따릅니다.",
-    "",
-  );
+  // 제목 밑 안내 문장은 뺐다(사용자 12/15 시연 영상)
   if (info.mode) out.push(`- **점검 방식**: ${mdInline(info.mode)}`);
   if (info.model) out.push(`- **모델**: ${mdInline(info.model)}`);
   if (info.excluded) out.push(`- **제외 경로**: ${mdInline(info.excluded)}`);
@@ -1793,17 +1791,19 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
     if (e.summary) out.push(e.summary, "");
-    out.push("**요청 시도 / 응답 관찰:**", "");
+    // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
+    out.push("**요청 / 응답:**", "");
     if (e.source_load_failed)
       out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
     else if (e.steps?.length) {
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
         if (st.prerequisites) out.push(`  - 사전 조건: ${mdInline(st.prerequisites)}`);
-        if (st.observation) out.push(`  - 관찰: ${mdInline(st.observation)}`);
+        const obs = observationText(st.observation ?? "");
+        if (obs) out.push(`  - 관찰: ${mdInline(obs)}`);
         if (st.truncated) out.push("  - 이 단계의 관측이 잘렸습니다.");
       }
-      if (e.steps_truncated) out.push("", "실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.");
+      // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 오른쪽 상세와 같게)
       out.push("");
     } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 만들지 않습니다.", "");
     out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");

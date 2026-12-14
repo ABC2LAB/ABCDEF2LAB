@@ -2654,7 +2654,7 @@ select.inp {
   color: var(--hi);
   font-weight: 500;
 }
-/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 · 결과별 수 + [요청 보기]. 요청 줄 · 명령 · 응답은 넓은 창에서 */
+/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 + [요청 보기](결과별 수는 12/15 뺌). 요청 줄, 명령, 응답은 넓은 창에서 */
 .rq-sum {
   display: flex;
   flex-wrap: wrap;
@@ -2667,25 +2667,6 @@ select.inp {
 .rq-sum > b {
   font-size: 13px;
   font-weight: 600;
-}
-.rq-tally {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.rq-tally li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-.rq-tn {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--ink-2);
 }
 .rq-open {
   margin-left: auto;
@@ -2980,17 +2961,20 @@ select.inp {
 .rqv-ins h3 + * {
   margin-top: 0;
 }
+/* 칸 이름 '전송 통제'가 한 줄에 들고 값은 같은 자리에서 시작하게, 목록 전체를 두 칸 격자로
+   (사용자 12/15, 전엔 결정 / 응답 / 시간이라 줄마다 40px 칸) */
 .rqv-ins dl {
   margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
 }
 .rqv-ins dl > div {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  gap: 8px;
-  padding: 2px 0;
+  display: contents;
 }
 .rqv-ins dt {
   color: var(--ink-3);
+  white-space: nowrap;
 }
 .rqv-ins dd {
   margin: 0;
@@ -3732,8 +3716,7 @@ select.inp {
   font-weight: 600;
   color: var(--ink-2);
 }
-.cv-list,
-.cv-src {
+.cv-list {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
@@ -6596,6 +6579,16 @@ button.smm:hover {
 .pv-row > .vd {
   justify-content: center;
 }
+/* 재현 검증 결과의 확정은 채운 딱지로(사용자 12/15 시연 영상: 테두리만 있어 약해 보임). 의심, 판단 불가, 정책상 허용은 그대로 */
+.pv-row > .vd:not(.sus):not(.und):not(.neg) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+/* 위 취약점 목록 상자에 제목이 붙어 보여 띄운다(사용자 12/15) */
+.sec.pv-sec {
+  margin-top: 24px;
+}
 .pv-main {
   display: flex;
   flex-direction: column;
@@ -6655,12 +6648,6 @@ button.smm:hover {
   font-size: 12px;
   color: var(--ink-3);
   padding-top: 3px;
-}
-.pv-src {
-  font-family: var(--sans);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  cursor: help;
 }
 .pv-box > .empty {
   margin: 0;
