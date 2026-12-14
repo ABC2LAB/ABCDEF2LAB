@@ -1096,6 +1096,88 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
+  it("화면용 요청/응답 기록이 있으면 요청 / 응답 칸에 실제 원문(첫 줄, Host, 헤더, 본문)과 짧은 알림을 보인다(12/14)", async () => {
+    vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
+      ok: true,
+      detail: detail(A1, {
+        method: "POST",
+        request_host: "target.test",
+        request_target: "/api/products/1?debug=1",
+        fields: {
+          request_headers: {
+            state: "stored",
+            code: "stored",
+            headers: [{ name: "Cookie", value: "sid=target-session" }],
+            truncated: false,
+          },
+          request_body: { state: "withheld", code: "withheld", reason: "binary", size: 4 },
+          response_headers: {
+            state: "stored",
+            code: "stored",
+            headers: [{ name: "Content-Type", value: "application/json" }],
+            truncated: true,
+          },
+          response_body: { state: "stored", code: "stored", text: '{"id":1}', size: 40000, truncated: true },
+        },
+      }),
+    });
+    const { log, aside } = await mount([
+      {
+        at: "2026-11-11T01:00:01Z",
+        kind: "request",
+        method: "GET",
+        path: "/api/products/1",
+        status: 200,
+        call_ref: "call-1",
+        attempt_id: A1,
+      },
+    ]);
+    fireEvent.click(within(log).getByRole("button", { name: /GET\s*\/api\/products\/1/ }));
+    const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
+    await within(box).findByText("허용");
+    const req = document.getElementById(`e2-req-${A1}`) as HTMLElement;
+    const res = document.getElementById(`e2-res-${A1}`) as HTMLElement;
+    expect(req.textContent).toBe("POST /api/products/1?debug=1\nHost: target.test\nCookie: sid=target-session");
+    expect(res.textContent).toBe('HTTP 200\nContent-Type: application/json\n\n{"id":1}');
+    expect(within(box).getByText("본문 4바이트: 글이 아닌 본문이라 싣지 않았어요")).toBeInTheDocument();
+    expect(within(box).getByText("헤더는 앞부분만 실었어요")).toBeInTheDocument();
+    expect(within(box).getByText("본문은 앞부분만 실었어요(전체 40000바이트)")).toBeInTheDocument();
+    expect(box).not.toHaveTextContent("원문 기록이 없어요");
+  });
+
+  it("응답 원문 기록만 없으면(도구에 주지 않은 응답) 요청은 원문, 응답은 기록 없음 이유를 보인다(12/14)", async () => {
+    const ns = { state: "not_stored" as const, code: "not_stored" };
+    vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
+      ok: true,
+      detail: detail(A1, {
+        fields: {
+          request_headers: { state: "stored", code: "stored", headers: [], truncated: false },
+          request_body: { state: "stored", code: "stored", text: "", size: 0, truncated: false },
+          response_headers: ns,
+          response_body: ns,
+        },
+      }),
+    });
+    const { log, aside } = await mount([
+      {
+        at: "2026-11-11T01:00:01Z",
+        kind: "request",
+        method: "GET",
+        path: "/api/products/1",
+        status: 200,
+        call_ref: "call-1",
+        attempt_id: A1,
+      },
+    ]);
+    fireEvent.click(within(log).getByRole("button", { name: /GET\s*\/api\/products\/1/ }));
+    const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
+    await within(box).findByText("허용");
+    // 요청 대상 기록이 없으면 경로 틀로 첫 줄을 채운다
+    expect(document.getElementById(`e2-req-${A1}`)?.textContent).toBe("GET /api/products/{id}");
+    expect(document.getElementById(`e2-res-${A1}`)).toBeNull();
+    expect(within(box).getAllByText("이 요청은 원문 기록이 없어요")).toHaveLength(1);
+  });
+
   it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
@@ -1135,7 +1217,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       expect(result).not.toHaveTextContent(gone);
     // 헤더 / 본문 칸은 이유 글과 이유 코드만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
     expect(box).not.toHaveTextContent("저장 안 함");
-    expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
+    expect(within(box).getAllByText("이 요청은 원문 기록이 없어요")).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
