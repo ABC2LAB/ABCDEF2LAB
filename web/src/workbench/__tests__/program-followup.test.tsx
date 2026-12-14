@@ -36,6 +36,7 @@ import { parseFollowup } from "../live/remediationFollowup";
 import { resetUrlRuns, useUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext } from "../shell";
 import { useReportFollowup } from "../views/live/remediationFollowupView";
+import s from "../workbench.module.css";
 
 const noop = () => undefined;
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
@@ -429,6 +430,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
     expect(within(table).getByRole("button")).toHaveTextContent("E③ 확정");
+    // 판정은 위 담당자 표와 같은 판정 딱지, 줄 끝 ›(사용자 12/15, OFFen 이행점검처럼)
+    expect(within(table).getByText("E③ 확정")).toHaveClass(s.vd);
+    expect(within(table).getByRole("button").querySelector(`.${s["fu-go"]}`)).not.toBeNull();
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
     expect(within(table).getByText("판정")).toBeInTheDocument();

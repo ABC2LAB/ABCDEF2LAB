@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
+import { type DiagnosticOutcome, diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
@@ -33,8 +33,10 @@ import {
 } from "../../live/programFollowup";
 import type { FollowupItem } from "../../live/remediationFollowup";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { Icon } from "../../ui/icons";
 import { CloseInspButton, HelpTip, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { VerdictTag } from "./verdictTag";
 
 /** 서버가 혼자 다음 단계로 넘기는 동안(계획 · 실행) 다시 읽는 간격. 후보 재현 검증 카드와 같다 */
 const ACTIVE_POLL_MS = 4000;
@@ -169,6 +171,7 @@ export function ProgramSection({
           <span>처리 상태</span>
           <span>까닭</span>
           <span>판정</span>
+          <span />
         </div>
         {!hasRemediation ? (
           // 읽는 중은 '—', 읽지 못했으면 까닭을 말한다(#1107 경준 리뷰). 대상 여부는 조치 자료를 읽은 뒤에만 정한다
@@ -186,10 +189,11 @@ export function ProgramSection({
               const k = e ? sevKey(entrySeverity(e) ?? "") : null;
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
-              let originalVerdict = "—";
+              // 판정은 위 담당자 표와 같은 판정 딱지(사용자 12/15, OFFen 이행점검처럼). E③ 확정은 확정 모양에 이름만 'E③ 확정'
+              let verdict: { o: DiagnosticOutcome; text?: string } | null = null;
               if (product || (e?.verification === ACCESS_REVIEW_VERIFICATION && e.outcome === "confirmed"))
-                originalVerdict = "E③ 확정";
-              else if (e) originalVerdict = diagnosticOutcomeLabels[diagnosticOutcome(e)];
+                verdict = { o: "confirmed", text: "E③ 확정" };
+              else if (e) verdict = { o: diagnosticOutcome(e) };
               return (
                 <li key={i.entry_id}>
                   <button
@@ -218,7 +222,8 @@ export function ProgramSection({
                       )}
                     </span>
                     <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
-                    <span className={s.help}>{originalVerdict}</span>
+                    <span>{verdict ? <VerdictTag {...verdict} /> : <span className={s.help}>—</span>}</span>
+                    <Icon name="chev" className={s["fu-go"]} />
                   </button>
                 </li>
               );

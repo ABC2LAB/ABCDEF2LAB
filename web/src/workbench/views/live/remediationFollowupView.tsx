@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import { type DiagnosticOutcome, diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
+import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
@@ -42,6 +42,7 @@ import { Icon } from "../../ui/icons";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { ProgramPanel, ProgramSection, useProgramFollowups } from "./programFollowupView";
+import { VerdictTag } from "./verdictTag";
 
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
@@ -59,22 +60,6 @@ const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) =>
 const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
-
-/** 판정 딱지: 보고서 취약점 목록(UrlLiveLive Outcome)과 같은 모양. 그 파일이 이 파일을 불러 쓰므로 순환 import 를 피해 여기 둔다 */
-function VerdictTag({ o }: { o: DiagnosticOutcome }) {
-  return (
-    <span
-      className={cx(
-        s.vd,
-        o === "review" && s.sus,
-        o === "negative" && s.neg,
-        (o === "not_executed" || o === "unknown") && s.und,
-      )}
-    >
-      {diagnosticOutcomeLabels[o]}
-    </span>
-  );
-}
 
 /** 원래 보고서의 조치 목록(뒤 회차 없이). 탭을 둘지 정한다 */
 function useFollowupBase(task: string, enabled: boolean): Poll<FollowupPage> {
