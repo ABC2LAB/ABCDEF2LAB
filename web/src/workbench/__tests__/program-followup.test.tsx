@@ -514,7 +514,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
     const row = within(table).getByRole("button");
-    expect(row).toHaveTextContent(/제품 확정 원본 제목.*bola.*GET \/api\/orders\/\{id\}.*요청 전/);
+    expect(row).toHaveTextContent(/제품 확정 원본 제목.*GET \/api\/orders\/\{id\}.*요청 전/);
+    // 유형 줄은 뺐다(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널에
+    expect(row).not.toHaveTextContent("bola");
     expect(row).toHaveTextContent("E③ 확정");
     expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();

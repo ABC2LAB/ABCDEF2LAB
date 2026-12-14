@@ -259,7 +259,7 @@ export function ProgramSection({
                     </span>
                     <span className={s["fu-name"]}>
                       <b>{product?.title ?? i.title}</b>
-                      {product?.vuln_class ? <span className={s["fu-mono"]}>{product.vuln_class}</span> : null}
+                      {/* 유형 줄은 뺌(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널 '원래 조치'에 있다 */}
                       {req ? (
                         <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
                       ) : null}
