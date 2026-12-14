@@ -713,6 +713,31 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(within(review).getAllByRole("button")[0]).not.toHaveAttribute("aria-current");
   });
 
+  it("담당자 표에서도 제품 E③ 확정 조치의 판정은 'E③ 확정' 딱지(사용자 12/15 — '—'로 비우지 않음)", async () => {
+    useUrlRuns.setState({
+      owner: "o",
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
+    });
+    serve({ list: () => [] });
+    render(<Harness />);
+    const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    const row = within(review).getByRole("button", { name: /다른 계정 주문 조회/ });
+    expect(within(row).getByText("E③ 확정")).toHaveClass(s.vd);
+    // 원래 보고서에 없는 일반 조치는 그대로 '—'
+    expect(within(review).getByRole("button", { name: /검색어 반사/ })).not.toHaveTextContent("E③ 확정");
+  });
+
+  it("확정을 확인하지 못한 제품 행은 담당자 표에서도 'E③ 확정'으로 올리지 않는다", async () => {
+    useUrlRuns.setState({
+      owner: "o",
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
+    });
+    serve({ list: () => [] });
+    render(<Harness productEntries={[{ ...PRODUCT_ENTRIES[0], outcome: "unknown" } as ProductRemediationEntry]} />);
+    const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    expect(within(review).getByRole("button", { name: /다른 계정 주문 조회/ })).not.toHaveTextContent("E③ 확정");
+  });
+
   it("접수 응답을 못 받고 다시 누르면 같은 키로, 그 접수가 목록에 끝난 요청으로 보이면 새 키로 보낸다", async () => {
     let list: unknown[] = [];
     let creates = 0;

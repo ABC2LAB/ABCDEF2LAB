@@ -61,6 +61,16 @@ const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
 
+/**
+ * 표 '판정' 칸: 원래 보고서의 판정 딱지. 제품 E③ 확정 조치는 취약점 목록 줄이 없어 '—'로 비던 것을 확정 모양에 'E③ 확정'으로
+ * 보인다(프로그램 재현 표와 같게, 사용자 12/15). 확정을 확인하지 못한 제품 행(outcome unknown)은 올리지 않는다(규칙 5)
+ */
+function VerdictCell({ e, product }: { e?: RemediationEntry; product?: ProductRemediationEntry }) {
+  if (e) return <VerdictTag o={diagnosticOutcome(e)} />;
+  if (product?.outcome === "confirmed") return <VerdictTag o="confirmed" text="E③ 확정" />;
+  return <span className={s.help}>—</span>;
+}
+
 /** 원래 보고서의 조치 목록(뒤 회차 없이). 탭을 둘지 정한다 */
 function useFollowupBase(task: string, enabled: boolean): Poll<FollowupPage> {
   return usePoll((signal) => readFollowup(task, undefined, undefined, signal), [task], { enabled });
@@ -524,6 +534,7 @@ export function useReportFollowup(
                 <ul className={s["fu-rows"]}>
                   {rows.map((i) => {
                     const e = entryOf(i.entry_id);
+                    const product = productEntries?.find((p) => p.entry_id === i.entry_id);
                     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
                     const st = followupState(i);
                     const req = i.original_requests[0];
@@ -559,7 +570,9 @@ export function useReportFollowup(
                             )}
                           </span>
                           <span className={s.help}>{basisText(i)}</span>
-                          <span>{e ? <VerdictTag o={diagnosticOutcome(e)} /> : <span className={s.help}>—</span>}</span>
+                          <span>
+                            <VerdictCell e={e} product={product} />
+                          </span>
                           <Icon name="chev" className={s["fu-go"]} />
                         </button>
                       </li>
