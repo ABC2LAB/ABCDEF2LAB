@@ -326,8 +326,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(rows[0]?.querySelector(`.${s["fu-sevc"]} > .${s.sev}`)).toHaveTextContent("높음");
     // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
-    // '아직 판정하지 않음'은 결과 칸 '미점검'과 같은 말이라 근거 칸에 다시 쓰지 않는다
-    expect(within(table).queryByText("아직 판정하지 않음")).toBeNull();
+    // 아직 판정하지 않은 조치도 근거 칸을 '—'로 두지 않고 '아직 판정하지 않음'(사용자 12/15, OFFen 이행점검처럼)
+    expect(rows[0]).toHaveTextContent(/미점검.*아직 판정하지 않음/);
+    expect(within(table).getAllByText("아직 판정하지 않음")).toHaveLength(2);
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
     expect(within(table).getByText("판정")).toBeInTheDocument();
     expect(within(table).queryByText("원래 판정")).toBeNull();
