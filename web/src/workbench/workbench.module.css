@@ -3189,6 +3189,10 @@ select.inp {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+.v-checks {
+  display: grid;
+  gap: 4px;
+}
 .v-foot {
   justify-content: flex-end;
   margin-top: 2px;
