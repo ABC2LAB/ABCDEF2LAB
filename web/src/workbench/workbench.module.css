@@ -3817,28 +3817,12 @@ select.inp {
   overflow-wrap: anywhere;
 }
 /* 보고서 이행점검 탭(11/26): 뒤에 돌린 점검 카드 줄 · 고른 회차의 조치별 결과 목록 · 오른쪽 패널 판정 칸 */
-/* 이행점검 탭(사용자 11/30): 비교할 회차 · 종결 막대 · 거르기 · 조치별 표 */
+/* 이행점검 탭(사용자 11/30): 종결 막대 / 거르기 / 조치별 표. 비교할 회차 고르기는 뺐다(사용자 12/15) */
 .fu-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-}
-.fu-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.fu-pick > select {
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-2);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
 }
 .fu-close {
   display: grid;

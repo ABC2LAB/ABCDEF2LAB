@@ -113,8 +113,8 @@ function basisText(i: FollowupItem): string {
 }
 
 /**
- * 종결 현황(사용자 11/30): 조치 n건 기준으로 수정 확인 · 다시 관찰됨 · 확인 불가 · 판정 전을 쌓은 막대 하나와 '% 종결'.
- * 종결 = 수정 확인 / 전체 — 다시 관찰됨 · 확인 불가는 아직 닫히지 않은 조치다
+ * 종결 현황(사용자 11/30): 조치 n건 기준으로 수정 확인 / 다시 관찰됨 / 확인 불가 / 판정 전을 쌓은 막대 하나와 '%'.
+ * % = 수정 확인 / 전체 — 다시 관찰됨, 확인 불가는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐다(사용자 12/15)
  */
 function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
   const total = page.items.length;
@@ -123,10 +123,9 @@ function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
   return (
     <section className={s["fu-close"]} aria-label="종결 현황">
       <div className={s["fu-close-h"]}>
-        <b>종결 현황</b>
         <span className={s.help}>{`조치 ${total}건 기준 / 비교 회차 #${run}`}</span>
         <span className={s["fu-pct"]}>
-          <b>{`${pct}%`}</b> 종결
+          <b>{`${pct}%`}</b>
         </span>
       </div>
       <div className={s["fu-bar"]} aria-hidden="true">
@@ -410,11 +409,7 @@ export function useReportFollowup(
   const base = useFollowupBase(source, visible);
   const none = nothingToFollow(base);
   const later = useLater(source, visible && active && !!base.data && !none);
-  const [sel, setSel] = useState<{ source: string; run: string | null; item: string | null }>({
-    source,
-    run: null,
-    item: null,
-  });
+  const [sel, setSel] = useState<{ source: string; item: string | null }>({ source, item: null });
   const [saved, setSaved] = useState<Record<string, FollowupPage>>({});
   // 프로그램 재현 칸에서 고른 조치(위 담당자 표의 고른 조치와 하나만 연다 — 두 실행 목적을 한 패널에 섞지 않는다)
   const [prog, setProg] = useState<{ source: string; entry: string | null }>({ source, entry: null });
@@ -422,12 +417,13 @@ export function useReportFollowup(
   // 표 거르기(결과 칩) · 찾기(취약점 이름 · 경로)
   const [only, setOnly] = useState<FollowupState | null>(null);
   const [query, setQuery] = useState("");
-  const mine = sel.source === source ? sel : { source, run: null, item: null };
+  const mine = sel.source === source ? sel : { source, item: null };
   const runs = (later.data ?? []).map((x) =>
     x.page && saved[x.row.task_id as string] ? { ...x, page: saved[x.row.task_id as string] } : x,
   );
   const usable = runs.filter((x) => x.page);
-  const chosen = usable.find((x) => x.row.task_id === mine.run) ?? usable[0] ?? null;
+  // 이 대상으로 뒤에 돌린 끝난 점검 중 가장 최근 것과 비교한다. 고르는 칸은 뺐다(사용자 12/15 — 다시 점검한 회차로 하는 일이라 따로 정할 까닭이 없음)
+  const chosen = usable[0] ?? null;
   const page = chosen?.page ?? null;
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
   const progEntry = prog.source === source ? prog.entry : null;
@@ -455,6 +451,13 @@ export function useReportFollowup(
   else {
     const scope = base.data.current_scope;
     const failed = runs.filter((x) => !x.page);
+    // 위 줄엔 대상 승인 문제와 읽지 못한 회차만 남긴다('조치 n개'는 뺐다, 사용자 12/15)
+    const notes = [
+      scope.state === "review_required" ? null : (SCOPE_TEXT[scope.state] ?? scope.state),
+      failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
+    ]
+      .filter(Boolean)
+      .join(" / ");
     const q = query.trim().toLowerCase();
     const rows = (page?.items ?? [])
       .filter((i) => !only || followupState(i) === only)
@@ -467,33 +470,11 @@ export function useReportFollowup(
       .sort((a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"));
     body = (
       <div className={s["fu-wrap"]}>
-        <div className={s["fu-top"]}>
-          {usable.length ? (
-            <label className={s["fu-pick"]}>
-              <span>비교할 회차</span>
-              <select
-                aria-label="비교할 회차"
-                value={chosen?.row.task_id ?? ""}
-                onChange={(e) => setSel({ source, run: e.target.value, item: null })}
-              >
-                {usable.map(({ row }) => (
-                  <option key={row.id} value={row.task_id}>
-                    {`#${row.task_id} / ${when(row.finished_at ?? row.started_at)}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <span className={s.help}>
-            {[
-              `조치 ${base.data.items.length}개`,
-              scope.state === "review_required" ? null : (SCOPE_TEXT[scope.state] ?? scope.state),
-              failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
-            ]
-              .filter(Boolean)
-              .join(" / ")}
-          </span>
-        </div>
+        {notes ? (
+          <div className={s["fu-top"]}>
+            <span className={s.help}>{notes}</span>
+          </div>
+        ) : null}
         {!runs.length ? (
           <p className={s.empty}>
             이 대상으로 뒤에 돌린 점검이 없어요. 완료된 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
@@ -553,7 +534,7 @@ export function useReportFollowup(
                           className={s["fu-row"]}
                           aria-current={item?.entry_id === i.entry_id ? "true" : undefined}
                           onClick={() => {
-                            setSel({ source, run: chosen.row.task_id ?? null, item: i.entry_id });
+                            setSel({ source, item: i.entry_id });
                             setProg({ source, entry: null });
                             openInsp();
                           }}

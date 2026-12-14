@@ -275,7 +275,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     });
   }
 
-  it("비교할 회차는 같은 대상의 뒤 끝난 점검만(다른 대상 409 는 뺌), 종결 막대와 조치별 표를 보인다(사용자 11/30)", async () => {
+  it("같은 대상의 뒤 끝난 점검과 비교하고(다른 대상 409 는 뺌), 종결 막대와 조치별 표를 보인다(사용자 11/30)", async () => {
     seedRuns();
     // 첫 조치는 원래 보고서의 확정 취약점(finding-1)
     const mine = (current?: string) =>
@@ -291,15 +291,18 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       return parseFollowup(mine(current), source);
     });
     render(<Harness />);
-    const pick = await screen.findByRole("combobox", { name: "비교할 회차" });
-    await waitFor(() => expect(within(pick).getAllByRole("option")).toHaveLength(1));
-    expect(pick).toHaveValue("50");
-    expect(within(pick).getByRole("option")).toHaveTextContent("#50");
+    const close = await screen.findByRole("region", { name: "종결 현황" });
+    // 고르는 칸 없이 비교한다: #60 은 다른 대상(409)이라 빠지고 #50 과 비교(사용자 12/15)
+    expect(screen.queryByRole("combobox", { name: "비교할 회차" })).toBeNull();
+    expect(close).toHaveTextContent("비교 회차 #50");
     const asked = vi.mocked(fu.readFollowup).mock.calls.map((c) => c[1] ?? null);
     expect(asked.sort()).toEqual(["50", "60", null]);
-    // 종결 막대: 조치 n건 기준, 수정 확인 / 전체 = % 종결, 네 칸 범례(아직 판정하지 않은 조치는 '판정 전')
-    const close = screen.getByRole("region", { name: "종결 현황" });
+    // 위 줄의 '조치 n개'는 뺐다(사용자 12/15)
+    expect(screen.queryAllByText(/조치 \d+개/)).toHaveLength(0);
+    // 종결 막대: 조치 n건 기준, 수정 확인 / 전체 = %, 네 칸 범례(아직 판정하지 않은 조치는 '판정 전').
+    // 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐다(사용자 12/15)
     expect(close).toHaveTextContent("조치 2건 기준");
+    expect(close).not.toHaveTextContent("종결");
     expect(within(close).getByText("0%")).toBeInTheDocument();
     for (const [k, n] of [
       ["수정 확인", 0],
@@ -321,6 +324,19 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     // '아직 판정하지 않음'은 결과 칸 '판정 전'과 같은 말이라 근거 칸에 다시 쓰지 않는다
     expect(within(table).queryByText("아직 판정하지 않음")).toBeNull();
     expect(screen.getByText("추가 발견 0건")).toBeInTheDocument();
+  });
+
+  it("뒤 끝난 점검이 여럿이면 고르지 않고 가장 최근 회차와 비교한다(사용자 12/15)", async () => {
+    seedRuns();
+    // #50, #60 둘 다 같은 대상으로 읽힌다
+    vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
+      parseFollowup(current ? page(current) : page(), source),
+    );
+    render(<Harness />);
+    const close = await screen.findByRole("region", { name: "종결 현황" });
+    expect(close).toHaveTextContent("비교 회차 #60");
+    expect(close).not.toHaveTextContent("#50");
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("결과 칩으로 거르고 취약점 이름 · 경로로 찾는다(사용자 11/30)", async () => {
@@ -386,7 +402,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     seedRuns();
     serve();
     render(<Harness />);
-    await screen.findByRole("combobox", { name: "비교할 회차" });
+    await screen.findByRole("region", { name: "종결 현황" });
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(panel).toHaveTextContent("가운데 조치를 누르면");
     expect(panel).not.toHaveTextContent("조치를 고르세요");
