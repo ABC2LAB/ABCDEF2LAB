@@ -995,6 +995,18 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(u.createURLDraft).toHaveBeenCalledTimes(1);
   });
 
+  it("요약 패널 사이트 줄은 친 주소 그대로 — https:// 까지 친 뒤 더 쳐도 앞이 사라지지 않는다(사용자 12/14)", async () => {
+    mount("new");
+    const target = await screen.findByLabelText(/점검할 사이트 주소/);
+    const summary = screen.getByRole("complementary", { name: "점검 요약" });
+    const siteRow = () => within(summary).getByText("사이트").nextElementSibling;
+    expect(siteRow()).toHaveTextContent(/^—$/);
+    for (const typed of ["https://", "https://s", "https://shop.example.test", "https://shop.example.test/api"]) {
+      fireEvent.change(target, { target: { value: typed } });
+      expect(siteRow()).toHaveTextContent(new RegExp(`^${typed.replaceAll(".", "\\.")}$`));
+    }
+  });
+
   it("바닥 줄에는 [승인 범위 확인] 하나와 막힌 이유뿐 · 입력 묶음과 요약 패널에는 진행 버튼이 없다", async () => {
     mount("new");
     const target = await screen.findByLabelText(/점검할 사이트 주소/);

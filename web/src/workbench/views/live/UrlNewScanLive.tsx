@@ -601,7 +601,8 @@ export function UrlNewScanLive() {
   };
 
   const excludedCount = ev.split("\n").filter((l) => l.trim()).length;
-  const site = shown?.target_url ?? input?.target_url ?? tv.trim();
+  // 요약 사이트 줄: 범위 확인 뒤엔 서버가 받은 주소, 그 전엔 친 글 그대로(다듬은 주소는 끝에 / 가 붙어 치는 동안 글이 튄다)
+  const site = shown?.target_url ?? tv.trim();
   const scope = job?.scope;
   // 요약 '쓰기 요청': 범위 확인 뒤에는 서버 승인 방식, 그 전에는 진단 모드 기준
   let writeSummary = "승인 후 전송";
@@ -1171,9 +1172,9 @@ export function UrlNewScanLive() {
               {/* 로그인 줄은 고른 로그인 여부와 대상 시험 계정 유무를 읽은 그대로(모르면 '—'). 시안의 점검 범위 줄은 서버 진단 입력에 칸이 없어 값 대신
                 '—' 와 연결 전 딱지. 점검 목표 줄은 뺐다(사용자 12/07) */}
               <dt>사이트</dt>
-              <dd className={s.mono} title={site || undefined}>
-                {site ? urlHost(site) : "—"}
-              </dd>
+              {/* 친 주소 그대로(https:// 까지). 호스트만 보이면 'https://'까지 칠 땐 그 글이 보이다가 한 글자 더 치면 앞이
+                  사라져 보였다(사용자 12/14) */}
+              <dd className={s.mono}>{site || "—"}</dd>
               <dt>로그인</dt>
               <dd>{loginSummary}</dd>
               <dt>분석 모델</dt>
