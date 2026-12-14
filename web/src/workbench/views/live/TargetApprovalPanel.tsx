@@ -41,7 +41,7 @@ export const TARGET_APPROVAL_HOURS = 4;
  * 체크해야만 진술로 보낸다 — 체크 없이 프로그램이 대신 채우지 않는다.
  */
 export const TARGET_READONLY_STATEMENT =
-  "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다";
+  "이 대상의 점검 권한이 있고, 인증 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다";
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
 export const TARGET_WRITE_STATEMENT =
   "복구 가능한 시험 환경이라 쓰기(POST / PUT / PATCH)로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
@@ -375,8 +375,9 @@ export function TargetApprovalPanel({
             {/* 서버 답을 못 받았으면 '승인 안 됨'으로 단정하지 않는다(규칙 5) */}
             {uncertain && !pending ? (
               <>
-                {/* 설명 줄('다시 조회해 확인되면 …')은 뺐다(사용자 12/14) — 바로 밑 [대상 승인 다시 조회] 버튼이 말한다 */}
-                <b>승인 상태를 확인하지 못했습니다</b>
+                {/* 설명 줄('다시 조회해 확인되면 …')은 뺐다(사용자 12/14) — 바로 밑 [대상 승인 다시 조회] 버튼이 말한다.
+                    [URL 인증]에서 여는 상자라 '승인 상태' · '승인 경로' 대신 '인증 상태' · '인증 경로'(사용자 12/14) */}
+                <b>인증 상태를 확인하지 못했습니다</b>
               </>
             ) : (
               <>
@@ -422,7 +423,7 @@ export function TargetApprovalPanel({
         {!pending && open ? (
           <div className={s["fsec-b"]} id="targetRegister">
             <p className={s["v-kv"]} id="targetScopeLine">
-              <span>승인 경로</span> <code>{`${hostPort}${approvePath}`}</code> 아래 전체
+              <span>인증 경로</span> <code>{`${hostPort}${approvePath}`}</code> 아래 전체
             </p>
             {/* 동의 체크 줄은 한 묶음으로 붙여 둔다(사용자 12/14) */}
             <div className={s["v-checks"]}>
