@@ -4126,21 +4126,8 @@ select.inp {
   background: var(--und-bg);
   color: var(--und);
 }
-.ef-say {
-  margin: 0 0 8px;
-  font-size: 14px;
-  color: var(--ink);
-}
 .ef-warn {
   margin-top: 12px;
-}
-.ef-ids {
-  margin-top: 8px;
-}
-.ef-ids > summary {
-  font-size: 13px;
-  color: var(--ink-2);
-  cursor: pointer;
 }
 .lh {
   position: sticky;

@@ -18,10 +18,10 @@ import {
 } from "@/lib/diagnosis/e2flow";
 
 import { cx } from "../../lib/cx";
-import { clockOf, dateTimeOf } from "../../live/map";
+import { clockOf } from "../../live/map";
 import { useUrl } from "../../live/urlDiagnosis";
 import { useShell } from "../../shell";
-import { CloseInspButton, HelpTip, InspHead, Isec, Kv, PaneToggle } from "../../ui/parts";
+import { HelpTip } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { BackButton, UrlHead } from "./urlParts";
 import { Pth } from "./workflowViews";
@@ -45,8 +45,6 @@ const EMPTY_FILTER_TEXT: Record<DecisionClass, string> = {
   transient: "보내지 못한 요청이 없습니다.",
   unknown: "결과 불명 요청이 없습니다.",
 };
-/** 보내기 전 정책 검사 결과(정책 검사 → 연결 → 요청 → 응답 순서로 읽게) */
-const POLICY_TEXT = { allowed: "통과", denied: "막음", unsupported: "지원 안 함", unknown: "불명" };
 /** 첫 진단 의도 전에는 실행 저널이 없어 서버가 journal "none"(이전 서버는 404 "전송 통제 기록이 아직 없습니다")을 준다 — 실패가 아니라 대기 상태다. */
 const PRE_DIAGNOSIS_RETRY_MS = 10000;
 const FLOW_RETRY_MS = 2000;
@@ -67,7 +65,7 @@ function noRecordText(ended: boolean, bound: boolean, flow: E2Flow | null): stri
 }
 
 export function UrlE2FlowLive() {
-  const { goTo, route, openInsp } = useShell();
+  const { goTo, route } = useShell();
   const task = useUrl((st) => st.job?.task_id ?? null);
   // 끝난 회차(completed · cancelled · failed)는 저널이 더 생기지 않는다. 기록 없음(none · 404)을 받으면 다시 읽지 않는다.
   // 보는 중에 회차가 끝나면 effect 가 다시 돌아 한 번 더 읽고 멈춘다(그사이 저널이 생겼을 수 있다).
@@ -125,17 +123,12 @@ export function UrlE2FlowLive() {
   const flow = state.task === task ? state.flow : null;
   const failed = state.task === task && state.failed;
   const waiting = state.task === task && state.waiting;
-  // 오른쪽 패널에 보이는 요청. 고른 적이 없거나 고른 요청이 목록에서 사라지면(다른 점검 / 검증 실패 / 거르기) 맨 위 요청을
-  // 보인다. 패널을 빈 채 두지 않는다(사용자 12/14)
-  const [pickId, setPickId] = useState<string | null>(null);
   // 거르기는 점검마다 따로(다른 점검으로 가면 전체부터)
   const [filter, setFilter] = useState<{ task: string | null; only: DecisionClass | null }>({ task: null, only: null });
   const only = filter.task === task ? filter.only : null;
   const pickFilter = (k: DecisionClass | null) => setFilter({ task, only: k });
   const rows = flow?.journal === "verified" ? rowsOf(flow) : [];
   const shown = only ? rows.filter((r) => r.a && r.cls === only) : rows;
-  const attempts = shown.flatMap((r) => (r.a ? [{ call: r.call, a: r.a }] : []));
-  const picked = attempts.find((x) => x.a.attempt_id === pickId) ?? attempts[0] ?? null;
   return (
     <>
       <UrlHead
@@ -151,7 +144,8 @@ export function UrlE2FlowLive() {
           </>
         }
       />
-      <div className={s.vb}>
+      {/* 오른쪽 요청 상세 패널은 뺐다(사용자 12/15 '필요 없는 내용') — 본문만 폭 전체로(.solo) */}
+      <div className={cx(s.vb, s.solo)}>
         <div className={s.vm}>
           {!task ? <p className={s.empty}>실제 진단 작업을 선택하세요.</p> : null}
           {task && !flow && !failed && !waiting ? <p className={s.empty}>불러오는 중…</p> : null}
@@ -182,8 +176,8 @@ export function UrlE2FlowLive() {
                   </p>
                 ) : null}
               </section>
-              {/* 한 요청 = 한 줄(시간 / 메서드 / 경로 / 결과 / 응답), 최근 것이 위(자산 탐색 탐색 기록과 같이). 누르면 오른쪽
-                  패널에 그 요청의 자세한 내용(사용자 12/14). 판정과 사유는 '결과' 한 칸으로 합쳤다(사용자 12/15) */}
+              {/* 한 요청 = 한 줄(시간 / 메서드 / 경로 / 결과 / 응답), 최근 것이 위(자산 탐색 탐색 기록과 같이). 판정과 사유는
+                  '결과' 한 칸으로 합쳤다(사용자 12/15) */}
               <section className={s.isec} aria-label="요청 기록">
                 <h2>
                   요청 기록{" "}
@@ -221,16 +215,7 @@ export function UrlE2FlowLive() {
                         </div>
                         {shown.map((r) =>
                           r.a ? (
-                            <AttemptRow
-                              key={r.key}
-                              a={r.a}
-                              cls={r.cls}
-                              on={picked?.a.attempt_id === r.a.attempt_id}
-                              onPick={(id) => {
-                                setPickId(id);
-                                openInsp();
-                              }}
-                            />
+                            <AttemptRow key={r.key} a={r.a} cls={r.cls} />
                           ) : (
                             <div key={r.key} className={cx(s.lr, s.sys)}>
                               <span>—</span>
@@ -253,22 +238,6 @@ export function UrlE2FlowLive() {
             </>
           ) : null}
         </div>
-        <aside className={s.vi} aria-label="요청 상세">
-          {picked ? (
-            <AttemptDetail call={picked.call} a={picked.a} />
-          ) : (
-            <>
-              <div className={s["vi-head"]}>
-                <div>
-                  <h2>요청 상세</h2>
-                </div>
-                <CloseInspButton label="요청 상세" />
-              </div>
-              <p className={s.empty}>요청 기록 줄을 누르면 여기에 나옵니다.</p>
-            </>
-          )}
-        </aside>
-        <PaneToggle />
       </div>
     </>
   );
@@ -326,10 +295,14 @@ function SummaryCells({ counts: c }: { counts: E2Counts }) {
   );
 }
 
-/** 결과 칸 밑 짧은 까닭. 보내고 다 받은 요청은 응답 칸의 상태 코드로 충분해 비운다 */
+/**
+ * 결과 칸 옆 짧은 까닭. 보내고 다 받은 요청은 응답 칸의 상태 코드로 충분해 비운다. 정책에 걸려 막은 요청도 비운다 — 딱지
+ * '막음'으로 충분하다(사용자 12/15, '정책 밖(…)' 글 뺌)
+ */
 function whyOf(a: E2Attempt, cls: DecisionClass): string {
   if (a.stage === "intent") return "보내기 전 판정만 있음";
   if (a.reason === "complete") return a.response_received ? "" : "응답 미확인";
+  if (a.reason === "policy_denied") return "";
   if (cls === "allow" && a.reason === "withheld") return "응답 잘림 / 보류";
   return REASON_LABEL[a.reason];
 }
@@ -342,28 +315,12 @@ function StatusCode({ code }: { code: number }) {
   return <span className={cx(s.sc, s[`s${String(code)[0]}`])}>{code}</span>;
 }
 
-function AttemptRow({
-  a,
-  cls,
-  on,
-  onPick,
-}: {
-  a: E2Attempt;
-  cls: DecisionClass | null;
-  on: boolean;
-  onPick: (id: string) => void;
-}) {
+function AttemptRow({ a, cls }: { a: E2Attempt; cls: DecisionClass | null }) {
   const c = cls ?? decisionClass(a);
   const why = whyOf(a, c);
   const hidden = e2PathPlaceholderText(a.path_pattern);
   return (
-    <button
-      className={cx(s.lr, s["ef-cols"], on && s.on)}
-      type="button"
-      data-class={c}
-      aria-current={on ? "true" : undefined}
-      onClick={() => onPick(a.attempt_id)}
-    >
+    <div className={cx(s.lr, s["ef-cols"])} data-class={c} data-attempt={a.attempt_id}>
       <span className={s.t}>{clockOf(a.at) || "—"}</span>
       <span className={cx(s.m, s[a.method])}>{a.method}</span>
       <span className={s.p}>{hidden ?? <Pth p={a.path_pattern} />}</span>
@@ -372,104 +329,6 @@ function AttemptRow({
         {why ? <span className={s["ef-why"]}>{why}</span> : null}
       </span>
       <span>{a.status_code ? <StatusCode code={a.status_code} /> : "—"}</span>
-    </button>
-  );
-}
-
-/** 오른쪽 패널 맨 위 한 문장: 이 요청이 어떻게 됐는지 */
-function resultSentence(a: E2Attempt, cls: DecisionClass): string {
-  if (a.stage === "intent") return "보내기 전 판정만 기록됐습니다. 보냈는지, 응답이 왔는지는 모릅니다.";
-  if (cls === "allow")
-    return a.reason === "withheld"
-      ? "보냈고 응답을 받았지만 응답이 잘렸거나 보류됐습니다."
-      : "보냈고 대상이 응답했습니다.";
-  if (cls === "deny") return "보내기 전에 막았습니다. 대상에는 나가지 않았습니다.";
-  if (cls === "transient") return "대상에 연결하지 못해 보내지 못했습니다.";
-  return "결과를 알 수 없습니다. 대상이 받았을 수 있습니다.";
-}
-
-/** 응답 줄: 받았으면 상태 코드와 끝까지 받았는지, 못 받았으면 보냈는지에 따라 '확인 안 됨' / '없음' */
-function responseCell(a: E2Attempt): ReactNode {
-  if (!a.response_received) return a.request_written ? "확인 안 됨" : "없음";
-  let tail = "일부만 받음";
-  if (a.response_truncated) tail = "잘림";
-  else if (a.response_complete) tail = "끝까지 받음";
-  return (
-    <span key="res" className={s["ef-res"]}>
-      {a.status_code ? <StatusCode code={a.status_code} /> : null}
-      {tail}
-    </span>
-  );
-}
-
-/**
- * 오른쪽 패널: 고른 요청 하나. 맨 위 한 문장 → 보낸 과정(정책 검사 / 연결 / 요청 / 응답) → 시간과 적용 규칙. 기록 번호(시도 /
- * 호출 / 의도 / 사건 번호)는 접어 둔다(사용자 12/15 가독성)
- */
-function AttemptDetail({ call, a }: { call: E2Call; a: E2Attempt }) {
-  const cls = decisionClass(a);
-  const why = cls === "allow" ? "" : whyOf(a, cls);
-  return (
-    <>
-      <InspHead
-        eyebrow="요청 상세"
-        title={
-          <code>
-            {a.method} {e2PathPlaceholderText(a.path_pattern) ?? a.path_pattern}
-          </code>
-        }
-        chips={<ResultTag cls={cls} />}
-      />
-      <Isec t="결과">
-        <p className={s["ef-say"]}>{resultSentence(a, cls)}</p>
-        {why && a.stage !== "intent" ? <Kv rows={[["까닭", why]]} /> : null}
-        {/* 아직 마감 안 된 호출은 뒤 사건으로 결과가 바뀔 수 있다(최종 집계가 아님) */}
-        {!call.closed ? <p className={s.help}>아직 끝나지 않은 호출이라 결과가 바뀔 수 있습니다.</p> : null}
-      </Isec>
-      {a.stage === "intent" ? null : (
-        // 보내기 전 판정만 있는 요청은 이 칸을 두지 않는다. false 값이 '보내지 않음'의 증거가 아니라서(응답 받음 / 송신 없음으로
-        // 읽히지 않게)
-        <Isec t="보낸 과정">
-          <Kv
-            rows={[
-              ["정책 검사", POLICY_TEXT[a.decision]],
-              ["연결", a.forward_attempted ? "함" : "안 함"],
-              ["요청", a.request_written ? "보냄" : "안 보냄"],
-              ["응답", responseCell(a)],
-            ]}
-          />
-        </Isec>
-      )}
-      <Isec t="기록">
-        <Kv
-          rows={[
-            ["시간", dateTimeOf(a.at) || a.at],
-            ["적용 규칙", a.rule_ref || "없음"],
-          ]}
-        />
-        <details className={s["ef-ids"]}>
-          <summary>기록 번호</summary>
-          <Kv
-            rows={[
-              [
-                "시도",
-                <code key="att" className={s.mono}>
-                  {a.attempt_id}
-                </code>,
-              ],
-              ["사건 / 시도 번호", `${a.index} / ${a.sequence}`],
-              [
-                "호출",
-                <code key="call" className={s.mono}>
-                  {call.call_ref}
-                </code>,
-              ],
-              ["의도", call.intent_id],
-              ["호출 상태", call.closed ? `마감(사건 ${call.closed_index})` : "진행 중"],
-            ]}
-          />
-        </details>
-      </Isec>
-    </>
+    </div>
   );
 }
