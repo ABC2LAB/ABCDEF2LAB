@@ -4093,13 +4093,14 @@ select.inp {
   grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
 }
 /* 전송 통제 흐름: 시간 / 메서드 / 경로 / 결과(딱지 + 까닭) / 횟수 / 응답(사용자 12/15 가독성 — 판정과 사유를 한 칸으로,
-   같은 요청은 한 줄로 묶어 횟수) */
+   같은 요청은 한 줄로 묶어 횟수). 남는 폭은 경로만 가져간다 — 결과 칸이 늘면 횟수, 응답이 오른쪽 끝에 붙어 횟수와 상태 코드가
+   한 덩어리로 읽혔다(사용자 12/15 '횟수 응답이 왜 저래'). 횟수는 가운데 */
 .lh.ef-cols,
 .lr.ef-cols {
-  grid-template-columns: 62px 56px minmax(200px, 1.4fr) minmax(170px, 1fr) 44px 88px;
+  grid-template-columns: 62px 56px minmax(200px, 1fr) 190px 52px 112px;
 }
 .ef-n {
-  text-align: right;
+  text-align: center;
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
