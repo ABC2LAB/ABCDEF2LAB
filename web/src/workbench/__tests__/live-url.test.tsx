@@ -2428,6 +2428,44 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toContain("제품 E③ 확정 단계");
   });
 
+  it("보고서 Markdown: 제목 밑 안내 문장 없음, 관찰 글 끝 '이 관찰만으로 …' 맺음 문장은 빼고 나머지는 그대로 (사용자 12/15)", () => {
+    const obs =
+      "실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete. 이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다.";
+    const step = {
+      task_id: 42,
+      entry_id: "candidate-1",
+      id: `step-${"c".repeat(24)}`,
+      number: 1,
+      title: "",
+      source_step_id: "s1",
+      run_ref: "run-1",
+      call_ref: "",
+      evidence_ref: "e1",
+      evidence_version: 1,
+      evidence_digest: "e".repeat(64),
+      binding_digest: "b".repeat(64),
+      observed_at: "2026-11-09T12:10:00Z",
+      method: "GET",
+      path: "/users/v1/name1",
+      prerequisites: "",
+      observation: obs,
+      truncated: false,
+      capture: { status: "not_captured" as const },
+    };
+    const md = buildPocMarkdown([{ ...candidate(1), steps: [step] }], {
+      targetUrl: "https://target.example/",
+      mode: null,
+      model: null,
+      excluded: null,
+      crawl: null,
+    });
+    expect(md).not.toMatch(/승인한 대상 안에서|E②|E③/);
+    expect(md).not.toContain("이 관찰만으로");
+    expect(md).toContain(
+      "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
+    );
+  });
+
   it("에이전트 활동의 작업 번호: 계획 목록에서의 순서(1부터), 목록에 없으면 없음 — 뒤에 계획이 붙어도 앞 번호는 그대로(사용자 12/02)", () => {
     const plan = [{ id: 71 }, { id: 83 }, { id: 84 }];
     expect([71, 83, 84, 99].map((id) => planNoOf(plan, id))).toEqual([1, 2, 3, undefined]);
@@ -3074,7 +3112,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(doc).getByRole("heading", { level: 1 })).toHaveTextContent(
       "취약점 점검 보고서: https://target.example/",
     );
-    expect(doc).toHaveTextContent("'검토 필요'는 확정이 아니며");
+    // 제목 밑 안내 문장은 없다(사용자 12/15) — '검토 필요'는 판정 이름과 요약 판정별 수가 말한다
+    expect(doc).not.toHaveTextContent("'검토 필요'는 확정이 아니며");
     expect(doc).toHaveTextContent("점검 방식: 설치 범위");
     expect(doc).toHaveTextContent("모델: 합성 모델 / 로컬");
     // 요약은 확정 · 검토 필요를 나눠 센다(정상 대조는 빼고). '확인된 취약점'으로 묶지 않는다

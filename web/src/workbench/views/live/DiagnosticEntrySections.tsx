@@ -11,7 +11,7 @@ import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
-import { stepTitleOf } from "../../live/findingRequests";
+import { observationText, stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
 import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -136,7 +136,8 @@ export function pocCopyText(entry: RemediationEntry): string {
     for (const st of entry.steps) {
       out.push(stepHeading(st), `${st.method} ${st.path || "비민감 경로 미기록"}`);
       if (st.prerequisites) out.push(`사전 조건: ${st.prerequisites}`);
-      if (st.observation) out.push(`관찰: ${st.observation}`);
+      const obs = observationText(st.observation ?? "");
+      if (obs) out.push(`관찰: ${obs}`);
       if (st.truncated) out.push("이 단계의 관측이 잘렸습니다.");
       out.push("");
     }

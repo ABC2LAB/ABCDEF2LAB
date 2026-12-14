@@ -12,6 +12,7 @@ import {
   callReadOf,
   findingRequestsOf,
   markedLines,
+  observationText,
   pairCurls,
   pathHit,
   pathQueryOf,
@@ -275,6 +276,15 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   const side = within(dialog).getByRole("complementary", { name: "자세히" });
   expect(side).toHaveTextContent("전송 통제허용결과HTTP 200");
   expect(side).not.toHaveTextContent(/응답 다 받음|시간/);
+});
+
+it("관찰 글: 끝의 '이 관찰만으로 …' 맺음 문장만 빼고 나머지는 그대로 (사용자 12/15)", () => {
+  expect(observationText(OBS("GET", "/a", true, 200, true, "allowed"))).toBe(
+    "실제 통제 요청 GET /a: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.",
+  );
+  expect(observationText("200 응답에 계정 A 주문")).toBe("200 응답에 계정 A 주문");
+  // 맺음 문장으로 결과 칸을 읽는 규칙은 그대로(서버 원문에서 읽는다)
+  expect(stepObsOf(OBS("GET", "/a", true, 200, true, "allowed"))?.status).toBe(200);
 });
 
 it("전송 기록 결과: 받은 응답은 상태 코드로, 덜 받았거나 잘렸을 때만 덧붙인다 (사용자 12/15)", async () => {

@@ -23,6 +23,10 @@ export function stepTitleOf(step: Pick<ReproductionStep, "title">): string | nul
 const STEP_OBS =
   /^실제 통제 요청 \S+ .+?: 전송 시도=(true|false), HTTP 상태=(\d+), 응답 완료=(true|false), 승인 판단=([A-Za-z_]+), 결과=([A-Za-z_]+)\./;
 export type StepObs = { sent: boolean; status: number; complete: boolean; decision: string; result: string };
+/** 서버 관찰 글 끝에 늘 붙는 맺음 문장. 요청마다 되풀이돼 화면 글에서는 뺀다(사용자 12/15 시연 영상) */
+const OBS_DISCLAIMER = /\s*이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다\.?/g;
+/** 화면과 보고서에 보일 관찰 글: 맺음 문장을 뺀 서버 글 그대로 */
+export const observationText = (text: string) => text.replace(OBS_DISCLAIMER, "").trim();
 export function stepObsOf(text: string): StepObs | null {
   const m = STEP_OBS.exec(text);
   if (!m) return null;

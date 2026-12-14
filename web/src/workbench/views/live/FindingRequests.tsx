@@ -33,6 +33,7 @@ import {
   type MediaClass,
   type MsgLine,
   markedLines,
+  observationText,
   pairCurls,
   pathQueryOf,
   prettyOutput,
@@ -757,7 +758,7 @@ function RequestViewer({
                 <h3>단계</h3>
                 {title ? <p>{title}</p> : null}
                 {prereq ? <p className={s.help}>사전 조건: {prereq}</p> : null}
-                {r.obs ? null : <p className={s.help}>{r.step.observation}</p>}
+                {r.obs ? null : <p className={s.help}>{observationText(r.step.observation ?? "")}</p>}
                 {r.step.truncated ? <p role="status">이 단계의 관측이 잘렸습니다.</p> : null}
               </>
             ) : null}

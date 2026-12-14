@@ -49,6 +49,7 @@ import {
 } from "../../live/diagnosticCandidates";
 import type { E2RequestRow } from "../../live/e2Requests";
 import { clearFindingPick, pickFinding, usePickedFinding } from "../../live/findingPick";
+import { observationText } from "../../live/findingRequests";
 import {
   approvalCounts,
   clockOf,
@@ -1762,10 +1763,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   const list = entries.filter((e) => diagnosticOutcome(e) !== "negative");
   const count = (o: DiagnosticOutcome) => list.filter((e) => diagnosticOutcome(e) === o).length;
   const out: string[] = [`# 취약점 점검 보고서: ${mdInline(info.targetUrl ?? "대상 미확인")}`, ""];
-  out.push(
-    "승인한 대상 안에서 전송 통제(E②)를 거쳐 보낸 요청과 저장된 결과로 만든 문서입니다. '검토 필요'는 확정이 아니며, 판정은 저장된 E③ 근거만 따릅니다.",
-    "",
-  );
+  // 제목 밑 안내 문장은 뺐다(사용자 12/15 시연 영상)
   if (info.mode) out.push(`- **점검 방식**: ${mdInline(info.mode)}`);
   if (info.model) out.push(`- **모델**: ${mdInline(info.model)}`);
   if (info.excluded) out.push(`- **제외 경로**: ${mdInline(info.excluded)}`);
@@ -1803,7 +1801,8 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
         if (st.prerequisites) out.push(`  - 사전 조건: ${mdInline(st.prerequisites)}`);
-        if (st.observation) out.push(`  - 관찰: ${mdInline(st.observation)}`);
+        const obs = observationText(st.observation ?? "");
+        if (obs) out.push(`  - 관찰: ${mdInline(obs)}`);
         if (st.truncated) out.push("  - 이 단계의 관측이 잘렸습니다.");
       }
       if (e.steps_truncated) out.push("", "실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.");
