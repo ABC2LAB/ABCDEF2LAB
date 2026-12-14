@@ -324,8 +324,9 @@ export function TargetApprovalPanel({
       <div className={cx(s.tgt, s.field)} id="targetApproval">
         <div className={s.hostline}>
           {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
-          <span className={s.help}>
-            {`${(selected.path_prefixes ?? []).join(", ")} / ${(selected.methods ?? []).join("/")} / 회차당 요청 상한 ${selected.requests} / 만료 ${dateTimeOf(selected.expires_at) || selected.expires_at}`}
+          {/* 칸마다 이름을 붙이고 쉼표로 나눈다. 경로가 '/' 일 때 '/ / GET …'처럼 구분자와 겹쳐 읽히던 것(사용자 12/15) */}
+          <span className={s.help} id="targetApprovedLine">
+            {`인증 경로 ${(selected.path_prefixes ?? []).join(", ")}, 메서드 ${(selected.methods ?? []).join("/")}, 회차당 요청 상한 ${selected.requests}, 만료 ${dateTimeOf(selected.expires_at) || selected.expires_at}`}
           </span>
           <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>
             승인 철회

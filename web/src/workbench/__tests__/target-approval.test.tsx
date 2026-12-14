@@ -348,9 +348,13 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body)).requests).toBe(400);
   expect(document.getElementById("targetPendingRequestLimit")).toHaveTextContent("회차당 요청 상한 400");
   cleanup();
-  vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400 } });
+  vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400, path_prefixes: ["/"] } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);
-  await screen.findByText(/회차당 요청 상한 400 \/ 만료/);
+  await screen.findByText(/회차당 요청 상한 400, 만료/);
+  // 칸마다 이름이 붙어 경로 '/' 가 구분자와 겹치지 않는다(사용자 12/15)
+  const line = document.getElementById("targetApprovedLine") as HTMLElement;
+  expect(line.textContent).toMatch(/^인증 경로 \/, 메서드 GET\/HEAD, 회차당 요청 상한 400, 만료 /);
+  expect(line.textContent).not.toMatch(/\/ \//);
 });
 
 // 새 점검 주소 옆 인증 칸(사용자 11/24): 상자는 머리 딱지 · 접힌 상자 없이 열리고, 상태는 onStatus 로 부모에 알린다
