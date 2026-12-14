@@ -1112,7 +1112,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(전송 통제 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1133,11 +1133,12 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
-    expect(within(box).getByText("응답 받음")).toBeInTheDocument();
-    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와
-    // 사유 코드는 두지 않는다. 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
+    // 보내고 응답을 받은 요청은 '사유 응답 받음' 줄이 없다 — 응답 줄의 코드가 그 결과(사용자 12/15)
+    expect(within(box).queryByText("응답 받음")).toBeNull();
+    // 전송 결과 칸은 전송 통제 / 응답 두 줄뿐('결정' → '전송 통제', 사용자 12/15): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류,
+    // 기록 번호와 사유 코드는 두지 않는다(사용자 12/14). 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
     const result = within(box).getByRole("heading", { name: "전송 결과" }).parentElement as HTMLElement;
-    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["결정", "사유", "응답"]);
+    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["전송 통제", "응답"]);
     for (const gone of [
       "보냄",
       "받은 응답",
@@ -1223,7 +1224,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(aside).queryByText("거부")).toBeNull();
     fireEvent.click(later);
     expect(await within(aside).findByText("거부")).toBeInTheDocument();
+    // 막은 요청은 사유를 그대로 보인다
     expect(within(aside).getByText(/정책 밖/)).toBeInTheDocument();
+    expect(within(aside).getByText("사유")).toBeInTheDocument();
     expect(within(aside).queryByText("허용")).toBeNull();
   });
 
