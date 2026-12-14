@@ -317,9 +317,9 @@ const plainLines = (text: string, marks?: readonly boolean[]): ViewLine[] =>
   text.split("\n").map((t, i) => ({ text: t, kind: "plain", hit: marks?.[i] === true }));
 const linesText = (lines: readonly ViewLine[]) => lines.map((l) => l.text).join("\n");
 
-/** 칸 하나(요청, 응답)의 보기 갈래: 보기 좋게 / 그대로 / 실행 명령 또는 출력 전체(전 이름 정리 / 원문 / 명령, 사용자 12/15) */
-const TAB_PRETTY = "보기 좋게";
-const TAB_RAW = "그대로";
+/** 칸 하나(요청, 응답)의 보기 갈래: Pretty / Raw / 실행 명령 또는 출력 전체. Pretty, Raw 는 버프슈트와 같은 이름(전 이름 정리 / 원문, 사용자 12/15) */
+const TAB_PRETTY = "Pretty";
+const TAB_RAW = "Raw";
 const TAB_CMD = "실행 명령";
 type PaneTab = {
   key: string;

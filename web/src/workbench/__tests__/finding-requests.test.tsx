@@ -309,15 +309,15 @@ it("요청 칸: 명령의 curl 을 다시 그린 요청 글 — 경로는 E② �
     "Host: target.test",
     "Authorization: Bearer synthetic-cmd-token",
   ]);
-  expect(pressed(req)).toEqual(["보기 좋게"]);
+  expect(pressed(req)).toEqual(["Pretty"]);
   // 칸 머리엔 이름 · 보기 · (?) · 복사뿐 — 출처 · 한계 글은 (?) 안에(사용자 12/09)
-  expect(headText(req)).toBe("요청보기 좋게그대로실행 명령?복사");
+  expect(headText(req)).toBe("요청PrettyRaw실행 명령?복사");
   expect(req).not.toHaveTextContent("명령에서 다시 그림");
   // 칠하기: 메서드 · 헤더 이름
   expect(req.querySelector(`.${s["rqv-tm"]}`)).toHaveTextContent("GET");
   expect([...req.querySelectorAll(`.${s["rqv-hn"]}`)].map((x) => x.textContent)).toEqual(["Host", "Authorization"]);
   tab(req, "실행 명령");
-  expect(headText(req)).toBe("요청보기 좋게그대로실행 명령복사");
+  expect(headText(req)).toBe("요청PrettyRaw실행 명령복사");
   expect(req).not.toHaveTextContent("호출 1 전체");
   expect(hits(req)).toEqual([
     'curl -sk https://target.test/users/v1/_debug -H "Authorization: Bearer $TOKEN" -w "\\nHTTP_STATUS:%{http_code}\\n"',
@@ -339,15 +339,15 @@ it("응답 칸: 받은 출력에서 그 요청 몫(구분 줄 사이)을 잘라 
     "  ]",
     "}",
   ]);
-  expect(headText(res)).toBe("응답보기 좋게그대로출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(res).not.toHaveTextContent(/출력에서 자름|헤더 기록 없음/);
   expect(res.querySelector(`.${s.sc}.${s.s2}`)).toHaveTextContent("200");
   expect([...res.querySelectorAll(`.${s["rqv-jk"]}`)].map((x) => x.textContent)).toEqual(['"users"', '"username"']);
   expect(res.querySelector(`.${s["rqv-js"]}`)).toHaveTextContent('"a"');
-  tab(res, "그대로");
+  tab(res, "Raw");
   expect(textLines(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
   tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답보기 좋게그대로출력 전체복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체복사");
   expect(res).not.toHaveTextContent("호출 1 출력 전체");
   expect(hits(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
 });
@@ -357,15 +357,15 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
   await waitFor(() => expect(cells(rows()[1] as HTMLElement)[5]).toBe("404"));
   const req = pane(dialog, "요청");
   const res = pane(dialog, "응답");
-  tab(res, "그대로");
+  tab(res, "Raw");
   fireEvent.keyDown(rows()[0] as HTMLElement, { key: "ArrowDown" });
   expect(rows()[1]).toHaveAttribute("aria-current", "true");
   expect(document.activeElement).toBe(rows()[1]);
   expect(textLines(req)).toEqual(["GET /users/v1?page=2", "Host: target.test"]);
   expect(req.querySelector(`.${s["rqv-qk"]}`)).toHaveTextContent("page");
-  expect(pressed(res)).toEqual(["그대로"]);
+  expect(pressed(res)).toEqual(["Raw"]);
   expect(textLines(res)).toEqual(['{"users":[]}']);
-  tab(res, "보기 좋게");
+  tab(res, "Pretty");
   expect(textLines(res)).toEqual(["HTTP 404", " ", "{", '  "users": []', "}"]);
 
   fireEvent.click(rows()[2] as HTMLElement);
@@ -379,15 +379,15 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
     '  "secret": "s"',
     "}",
   ]);
-  tab(req, "그대로");
+  tab(req, "Raw");
   expect(textLines(req).slice(-1)).toEqual(['{"book_title":"x","secret":"s"}']);
   // 막은 시도는 대상이 답하지 않아 상태 줄을 지어내지 않는다
   expect(textLines(res)).toEqual(["{", '  "status": "fail"', "}"]);
   // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [출력 전체]도 같다
-  expect(headText(res)).toBe("응답보기 좋게그대로출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답보기 좋게그대로출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/전송 통제거부/);
 });
