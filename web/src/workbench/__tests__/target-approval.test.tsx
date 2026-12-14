@@ -132,6 +132,8 @@ it("등록의 읽기 범위와 TLS 사전 접촉을 안내한다", async () => {
     valid_hours: 4,
   });
   expect(screen.queryByText(/승인된 대상:/)).toBeNull();
+  // 등록 뒤 '등록했습니다 …' 글은 없다(사용자 12/15) — 칸 이름 옆 딱지와 TXT 레코드만
+  expect(screen.queryByText(/등록했습니다/)).toBeNull();
 });
 it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를 계약 기본 4시간으로 등록한다 (사용자 11/24)", async () => {
   // 서버 상한(diagnosisprep.MaxTargetApprovalHours 720) 안, 대상 승인 계약의 UI 기본값
@@ -336,7 +338,7 @@ it("설치 상한이 없으면 등록하지 않고 이유를 보인다", async (
   expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
-it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 상한을 보인다", async () => {
+it("설치 상한으로 등록하고, 등록 칸 / TXT 확인 대기 / 승인 화면엔 회차당 요청 상한 줄이 없다", async () => {
   vi.mocked(apiFetch)
     .mockResolvedValueOnce({})
     .mockResolvedValueOnce({ target: { ...pending, requests: 400 } });
@@ -349,7 +351,11 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   fireEvent.click(screen.getByRole("button", { name: "대상 등록" }));
   await screen.findByRole("button", { name: "TXT 레코드 확인" });
   expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body)).requests).toBe(400);
-  expect(document.getElementById("targetPendingRequestLimit")).toHaveTextContent("회차당 요청 상한 400");
+  // TXT 확인 대기에도 상한 줄은 없다(사용자 12/15) — TXT 레코드만
+  expect(document.getElementById("targetPendingRequestLimit")).toBeNull();
+  expect(document.getElementById("targetChallengeName")?.closest("p, div")?.parentElement).not.toHaveTextContent(
+    "회차당 요청 상한",
+  );
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400, path_prefixes: ["/"] } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);
@@ -488,6 +494,105 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
       readonly_basis: TARGET_READONLY_STATEMENT,
       methods: ["GET", "HEAD"],
     });
+  });
+
+  it("오른쪽 약관 동의(consentHost)의 쓰기 동의 줄은 주소 전 / 묻는 중 / 등록한 뒤에도 같은 칸으로 늘 남는다 (사용자 12/15 '계속 뜨게')", async () => {
+    const host = document.createElement("span");
+    const consent = document.createElement("div");
+    document.body.append(host, consent);
+    onTestFinished(() => {
+      host.remove();
+      consent.remove();
+    });
+    const writes = ["GET", "HEAD", "POST", "PUT", "PATCH"];
+    let answer: (value: unknown) => void = () => undefined;
+    vi.mocked(apiFetch)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }) as never,
+      )
+      .mockResolvedValueOnce({ target: { ...pending, methods: writes } })
+      .mockResolvedValueOnce({ target: { ...approved, methods: writes } });
+    const view = (address: string) => (
+      <TargetApprovalPanel
+        requestLimit={4}
+        url={address}
+        disabled={false}
+        inline
+        actionHost={host}
+        consentHost={consent}
+        attested
+        allowStateChanges
+      />
+    );
+    const write = () => within(consent).getByRole("checkbox", { name: new RegExp(`^${TARGET_WRITE_STATEMENT}`) });
+    const why = (box: HTMLElement) => box.closest("label")?.getAttribute("title") ?? null;
+    const { rerender } = render(view(""));
+    // 주소 전: 꺼진 채 있고 까닭은 마우스 글
+    const box = write();
+    expect(box).toBeDisabled();
+    expect(why(box)).toBe("점검할 사이트 주소를 먼저 넣으세요");
+    // 묻는 중에도 같은 칸 그대로
+    rerender(view(url));
+    expect(write()).toBe(box);
+    expect(box).toBeDisabled();
+    expect(why(box)).toBe("이 주소의 승인 상태를 확인하는 중입니다");
+    await act(async () => answer({}));
+    await screen.findByText("아직 인증되지 않은 대상입니다");
+    // 등록할 수 있을 때만 켜진다
+    expect(write()).toBe(box);
+    expect(box).toBeEnabled();
+    expect(why(box)).toBeNull();
+    fireEvent.click(box);
+    fireEvent.click(within(host).getByRole("button", { name: "URL 인증" }));
+    await screen.findByRole("button", { name: "TXT 레코드 확인" });
+    expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body))).toMatchObject({
+      methods: writes,
+      reversible_writes: true,
+    });
+    // 등록한 뒤(TXT 대기, 승인): 보낸 메서드대로 체크된 채 꺼진다
+    expect(write()).toBe(box);
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+    expect(why(box)).toBe("등록할 때 고른 값입니다");
+    fireEvent.click(screen.getByRole("button", { name: "TXT 레코드 확인" }));
+    await screen.findByRole("button", { name: "승인 철회" });
+    expect(write()).toBe(box);
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+  });
+
+  it("이미 인증된 대상을 열면 쓰기 동의 줄은 그 승인의 메서드대로 체크 여부를 보이고 꺼져 있다 (사용자 12/15)", async () => {
+    const consent = document.createElement("div");
+    document.body.append(consent);
+    onTestFinished(() => consent.remove());
+    const write = () => within(consent).getByRole("checkbox", { name: new RegExp(`^${TARGET_WRITE_STATEMENT}`) });
+    const view = (
+      <TargetApprovalPanel
+        requestLimit={4}
+        url={url}
+        disabled={false}
+        inline
+        consentHost={consent}
+        attested={false}
+        allowStateChanges
+      />
+    );
+    // 쓰기까지 승인된 대상: 체크된 채
+    vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, methods: ["GET", "HEAD", "POST"] } });
+    render(view);
+    await screen.findByRole("button", { name: "승인 철회" });
+    expect(write()).toBeChecked();
+    expect(write()).toBeDisabled();
+    cleanup();
+    // 조회만 승인된 대상: 체크 없이
+    vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
+    render(view);
+    await screen.findByRole("button", { name: "승인 철회" });
+    expect(write()).not.toBeChecked();
+    expect(write()).toBeDisabled();
   });
 
   it("등록 뒤 TXT 대기 / 승인 상태를 알리고, TXT 레코드도 상자 없이 같은 자리에 둔다", async () => {

@@ -81,16 +81,6 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchCoverage: vi.fn(),
   fetchTasks: vi.fn(),
 }));
-// 단가 상한 한 줄은 제 시험(price-caps-line.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
-vi.mock("../views/live/PriceCapsLine", async () => {
-  const { createElement } = await import("react");
-  return {
-    PriceCapsLine: ({ taskId, ready }: { taskId: string; ready: boolean }) =>
-      ready
-        ? createElement("span", { "data-testid": "price-caps", "data-task": taskId }, "단가 상한 입 $0.2 출 $1.5")
-        : null,
-  };
-});
 vi.mock("../live/diagnosticCandidates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/diagnosticCandidates")>()),
   fetchLiveCandidates: vi.fn(),
@@ -150,11 +140,9 @@ import {
   EXCLUDE_EXAMPLE,
   excludedLines,
   excludedOneLine,
-  LOCAL_MODEL_NOTE,
   LOGIN_NEEDS_ACCOUNTS,
   LOGIN_UNKNOWN,
   LOGIN_WITH_ACCOUNTS,
-  LOGIN_WITHOUT_ACCOUNTS,
 } from "../views/live/UrlNewScanLive";
 import { UrlFacts, UrlNotices } from "../views/live/urlParts";
 import { WorkflowCrawlLive } from "../views/live/workflowViews";
@@ -260,16 +248,16 @@ it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조�
   fireEvent.blur(target);
   // 분석 모델은 1쪽 대상 밑(사용자 11/24). 설치된 프로필이 외부 모델뿐이면 '외부 API' 가 골라져 있다
   expect(screen.getByRole("radio", { name: "외부 API" })).toBeChecked();
-  // 범위 확인 전에도 외부 모델 전송은 미리 보인다 (리뷰 #507, 절대규칙 8). '범위 확인 전 기본 원칙' 안내 글은 뺐다(사용자 11/18)
+  // 범위 확인 전에도 외부 모델 전송은 미리 보인다 (리뷰 #507, 절대규칙 8): 요약 분석 모델 줄 괄호에 연결 방식(OpenRouter).
+  // 안전 장치의 '외부 모델로 대상 응답 전송' 줄은 뺐다(사용자 12/15). '범위 확인 전 기본 원칙' 안내 글도 뺐다(사용자 11/18)
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
   expect(within(sum).queryByText(/^범위 확인 전 기본 원칙/)).toBeNull();
-  expect(within(sum).getByText("외부 모델로 대상 응답 전송")).toBeInTheDocument();
+  expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(OpenRouter\)$/);
+  expect(within(sum).queryByText("외부 모델로 대상 응답 전송")).toBeNull();
   // 시안 #nApi: 외부 API 는 모델 대신 제공자와 API 키. 제공자 칸은 연결 방식 이름만(그 안의 실제 제공자는 적지 않는다,
   // 사용자 12/15 ARTEX, OFFen 처럼)
   expect(screen.getByLabelText("제공자")).toHaveDisplayValue("OpenRouter");
   expect(screen.queryByText(externalModel.provider, { exact: false })).toBeNull();
-  const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-  expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
   expect(screen.queryByLabelText("모델")).toBeNull();
   const key = screen.getByLabelText("API 키");
   fireEvent.change(key, { target: { value: "synthetic-input-provider-key" } });
@@ -601,13 +589,15 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(screen.queryByRole("region", { name: "계정 분류" })).toBeNull();
     expect(screen.queryByRole("region", { name: "정책 선언" })).toBeNull();
     // 로그인 칸(사용자 12/07): 로그인 없이 / 로그인해서 점검을 고르고, 로그인 방법(쿠키 붙여넣기)은 없다. 처음엔 늘
-    // '로그인 없이'(왼쪽, 사용자 12/15 — 계정 세 줄 없이 깔끔하게)라 계정 상자는 숨어 있고 빠지는 점검을 알린다
+    // '로그인 없이'(왼쪽, 사용자 12/15 — 계정 세 줄 없이 깔끔하게)라 계정 상자는 숨어 있고 상태 줄도 없다
+    // ('IDOR / 관리자 기능 점검은 빠집니다' 문장 뺌, 사용자 12/15)
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
     const radios = within(login).getAllByRole("radio");
     for (const r of radios) expect(r).toBeEnabled();
     expect(radios.map((r) => r.closest("label")?.textContent)).toEqual(["로그인 없이 점검", "로그인해서 점검"]);
     expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
+    expect(screen.queryByText(/IDOR/)).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "로그인 방법" })).toBeNull();
     expect(screen.queryByPlaceholderText("Cookie: session=…")).toBeNull();
@@ -644,9 +634,10 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(blocked).toBeDisabled();
     expect(blocked.parentElement).toHaveTextContent("시험 계정을 저장하거나 '로그인 없이 점검'을 고르세요");
     fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
-    // 모델: LLM 서버 주소 칸 대신 설치가 정한 서버로만 보낸다는 안내 한 줄(사용자 12/07 Q4). 연결 상태는 지어내지 않는다
+    // 모델: LLM 서버 주소 칸(사용자 12/07 Q4)도, 그 자리의 '설치 때 정한 로컬 모델 …' 안내 줄(사용자 12/15)도 없다.
+    // 연결 상태는 지어내지 않는다
     expect(screen.queryByLabelText("LLM 서버 주소")).toBeNull();
-    expect(screen.getByText(LOCAL_MODEL_NOTE)).toBeInTheDocument();
+    expect(screen.queryByText(/설치 때 정한/)).toBeNull();
     expect(screen.queryByText(/연결됨/)).toBeNull();
     // 점검 목표 · '기타'는 없다(사용자 12/07 Q3)
     expect(screen.queryByRole("group", { name: "점검 목표" })).toBeNull();
@@ -765,7 +756,7 @@ describe("서버 방식 확인 (catalog)", () => {
     const login = screen.getByRole("radiogroup", { name: "로그인 여부" });
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
     expect(within(login).getByRole("radio", { name: "로그인 없이 점검" })).toBeChecked();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     await waitFor(() => expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/));
     // 로그인해서를 고르면 저장된 계정으로 로그인함을 알린다
@@ -775,7 +766,7 @@ describe("서버 방식 확인 (catalog)", () => {
     );
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
     fireEvent.click(within(login).getByRole("radio", { name: "로그인 없이 점검" }));
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("region", { name: "시험 계정" })).toBeNull();
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/);
     tickStartConfirm();
@@ -950,6 +941,24 @@ describe("서버 방식 확인 (catalog)", () => {
     // 사이트 줄과 겹치는 '이 사이트에만 요청' · 늘 같은 '모든 요청 · 승인 기록 남김'도 없다
     expect(within(sum).queryByText("이 사이트에만 요청")).toBeNull();
     expect(within(sum).queryByText("모든 요청 / 승인 기록 남김")).toBeNull();
+  });
+
+  // 쓰기 동의 줄은 주소를 넣기 전부터 오른쪽 약관 동의에 늘 있다(사용자 12/15 '계속 뜨게'). 주소 전엔 꺼져 있다
+  it("쓰기를 허용한 설치면 쓰기 동의 줄이 주소 전부터 약관 동의에 꺼진 채 있다 (사용자 12/15)", async () => {
+    const limits = {
+      format: "abc2lab.workbench-flow/v1" as const,
+      max_pages: 10,
+      max_endpoints: 20,
+      max_response_bytes: 1000,
+      allow_reversible_writes: true,
+    };
+    u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], workflow: limits }] });
+    mount("new");
+    expect(await screen.findByLabelText(/^사이트 주소$/)).toHaveValue("");
+    const terms = screen.getByRole("group", { name: "약관 동의" });
+    const write = await within(terms).findByRole("checkbox", { name: /^시험 환경입니다/ });
+    expect(write).toBeDisabled();
+    expect(write.closest("label")).toHaveAttribute("title", "점검할 사이트 주소를 먼저 넣으세요");
   });
 
   it("제외 경로 흐린 예시는 실제 입력 검사를 통과하고, query 가 든 값은 막힌다 (경로 단위)", () => {
@@ -1334,10 +1343,11 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     const consent = await screen.findByRole("checkbox", { name: /비용 상한 안에서 위 범위로 점검을 시작합니다/ });
     expect(consent).toHaveAccessibleName(/이 설치의 외부 전송 동의를 따릅니다/);
     expect(consent).not.toHaveAccessibleName(/책임은 사용자에게/);
-    // 서버가 돌려준 범위의 연결 방식은 요약 패널에 (분석 모델 칸의 제공자 고르기와 별개). 실제 제공자 이름은 적지 않는다
+    // 범위 확인 뒤에도 요약 분석 모델 줄이 연결 방식(OpenRouter)을 말하고 안전 장치의 외부 전송 줄은 없다(사용자 12/15).
+    // 실제 제공자 이름은 적지 않는다
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
-    const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-    expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
+    expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(OpenRouter\)$/);
+    expect(within(sum).queryByText("외부 모델로 대상 응답 전송")).toBeNull();
     expect(within(sum).queryByText(externalModel.provider, { exact: false })).toBeNull();
     expect(consent).not.toBeChecked();
     const start = screen.getByRole("button", { name: "점검 시작" });
@@ -1373,9 +1383,8 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(
       await screen.findByText(/브라우저 탐색은 외부 자원\(CDN 등\)을 외부 호스트에서 받습니다/),
     ).toBeInTheDocument();
-    // 범위 확인 뒤에는 전송 연결 방식(OpenRouter)을, 승인된 비용 상한은 상한 줄에 함께 보인다.
-    const ext = screen.getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-    expect(ext.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
+    // 범위 확인 뒤 안전 장치에 외부 전송 줄은 없고(사용자 12/15, 요약 분석 모델 줄이 말한다) 승인된 비용 상한은 상한 줄에 보인다.
+    expect(screen.queryByText("외부 모델로 대상 응답 전송")).toBeNull();
     const limit = screen.getByText("상한").parentElement as HTMLElement;
     expect(limit.querySelector("small")).toHaveTextContent(/ \/ 비용 \$6 \/ 승인 만료 (\d\d-\d\d )?\d\d:\d\d$/);
   });
@@ -1394,6 +1403,9 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     // 안전 장치(scope)는 떠도 CDN 고지는 없다
     expect(await screen.findByText("승인된 사이트 및 경로에만 요청")).toBeInTheDocument();
     expect(screen.queryByText(/브라우저 탐색은 외부 자원/)).toBeNull();
+    // 로컬 모델이면 요약 분석 모델 줄 괄호는 '로컬'(사용자 12/15 외부만 OpenRouter)
+    const sum = screen.getByRole("complementary", { name: "점검 요약" });
+    expect(within(sum).getByText("분석 모델").nextElementSibling).toHaveTextContent(/^합성 모델 \(로컬\)$/);
   });
   it("시작 결과가 불명이면 다시 보내지 않고 상태 조회만 남긴다", async () => {
     saveHandle();
@@ -1501,7 +1513,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(insp).getByRole("heading", { level: 2, name: "진행 요약" })).toBeInTheDocument();
     // 모델 사용량: 이 진단의 예산 기록(model_usage) 입 · 출 칩 한 줄 (캐시는 없음), 가운데 상태 카드 안 (오른쪽에는 없다).
     // 제품 서버가 열지 않는 원본 토큰 집계(/api/exploration/tokens)는 부르지 않는다
-    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입 51M 출 868k$/);
+    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입력 51M 출력 868k$/);
     expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/exploration/tokens"))).toBe(
       false,
     );
@@ -1576,7 +1588,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const line = (await screen.findByText(/^작업 합계/)).parentElement as HTMLElement;
     // 예약량으로 센 호출이 있어도 점검 진행 칩 옆엔 '(최대)'(사용자 11/18) · (?) 설명(사용자 11/19)을 두지 않고,
     // 마우스를 올린 정확한 값에 최대치를 남긴다
-    expect(line).toHaveTextContent(/^작업 합계 \/ 입 1.2k 출 300$/);
+    expect(line).toHaveTextContent(/^작업 합계 \/ 입력 1.2k 출력 300$/);
     expect(within(line).queryByRole("button")).toBeNull();
     expect(line).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     cleanup();
@@ -3385,7 +3397,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).toContain("`````text\na ```` b\n`````");
   });
 
-  it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입 · 출 칩, 마우스를 올리면 정확한 값과 최대치", async () => {
+  it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입력 / 출력 수, 마우스를 올리면 정확한 값과 최대치", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({
       ...completed,
@@ -3406,12 +3418,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       "header",
     ) as HTMLElement;
     const use = await within(header).findByText(/^토큰/);
-    expect(use).toHaveTextContent(/^토큰 입 1.2k 출 300 \(최대\)$/);
+    expect(use).toHaveTextContent(/^토큰 입력 1.2k 출력 300 \(최대\)$/);
     expect(use).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     expect(header).not.toHaveTextContent("자산 커버리지");
   });
 
-  it("단가 상한은 보고서 머리의 토큰 줄 바로 밑에 한 줄 — 점검 진행 화면에는 두지 않는다(사용자 12/03)", async () => {
+  it("단가 상한은 어디에도 없다 — 보고서 머리는 모델 줄, 토큰 줄 두 줄에서 끝난다(사용자 12/15, 12/03 의 토큰 밑 한 줄도 뺌)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
@@ -3419,17 +3431,23 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const header = (await screen.findByRole("heading", { level: 1, name: "target.example 보고서" })).closest(
       "header",
     ) as HTMLElement;
-    const caps = await within(header).findByTestId("price-caps");
-    expect(caps).toHaveAttribute("data-task", "42");
-    // 토큰이 든 줄 다음 줄(같은 메타 묶음)
     const tokenLine = (await within(header).findByText(/^토큰/)).parentElement as HTMLElement;
-    expect(tokenLine.nextElementSibling).toBe(caps);
+    expect(tokenLine.nextElementSibling).toBeNull();
+    // 모델과 토큰은 따로 두 줄(사용자 12/15): 모델 줄 바로 다음 줄이 토큰 줄
+    const modelLine = within(header).getByText(/^모델/).parentElement as HTMLElement;
+    expect(modelLine).not.toBe(tokenLine);
+    expect(modelLine.nextElementSibling).toBe(tokenLine);
+    expect(modelLine).not.toHaveTextContent("토큰");
+    expect(header).not.toHaveTextContent("단가 상한");
+    // 회차 기록(단가 상한이 든 model 칸)을 머리 때문에 따로 읽지 않는다
+    expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/diagnosis-run"))).toBe(
+      false,
+    );
     view.unmount();
     cleanup();
     saveHandle();
     mount("live");
     expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
-    expect(screen.queryByTestId("price-caps")).toBeNull();
     expect(screen.queryByText(/단가 상한/)).toBeNull();
   });
 
@@ -4508,8 +4526,9 @@ it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 권한 확인 줄에 �
     name: "약관 동의",
   });
   expect(within(terms).getAllByRole("checkbox")[0]).toBe(authBox());
-  // 등록할 수 있는 대상이면 권한 확인 줄에 조회 승인 범위 (?) 메모가 붙는다
-  expect(within(terms).getByRole("button", { name: "읽기 승인 설명 보기" })).toBeInTheDocument();
+  // 등록할 수 있는 대상이면 권한 확인 줄에 조회 승인 범위 (?) 메모가 붙는다. 부모는 칸의 상태 알림(onStatus 효과)을 받은 뒤에
+  // 그리므로 줄이 나온 바로 그때가 아니라 기다려 본다(한 번 흔들렸다, 12/15)
+  expect(await within(terms).findByRole("button", { name: "읽기 승인 설명 보기" })).toBeInTheDocument();
   expect(auth).toBeDisabled();
   expect(auth).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
   fireEvent.click(authBox());
@@ -4536,6 +4555,9 @@ it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 권한 확인 줄에 �
   expect(nameLabel.parentElement).toContainElement(waitTag);
   expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
   expect(screen.getByRole("button", { name: "TXT 레코드 확인" })).toBeInTheDocument();
+  // 주소 밑 TXT 대기 줄엔 TXT 레코드만, '회차당 요청 상한' 줄은 없다(사용자 12/15)
+  expect(document.getElementById("targetChallengeName")).toHaveTextContent(pendingTarget.challenge_name);
+  expect(document.getElementById("targetApproval")).not.toHaveTextContent("회차당 요청 상한");
   expect(authBox()).toBeChecked();
   cleanup();
   resolveReply = { target: approvedTarget };
@@ -4873,7 +4895,7 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     fireEvent.click(anon);
     expect(anon).toBeChecked();
     expect(screen.queryByText(/이번에는 익명으로 점검'을 고르면 시작할 수 있습니다/)).toBeNull();
-    expect(screen.getByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
   });
 
@@ -4882,9 +4904,11 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     saveHandle();
     u.readURLStatus.mockResolvedValue(running);
     mount("new");
-    expect(await screen.findByRole("status", { name: "로그인 상태" })).toHaveTextContent(LOGIN_WITHOUT_ACCOUNTS);
-    const summary = screen.getByRole("complementary", { name: "점검 요약" });
-    expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이");
+    const summary = await screen.findByRole("complementary", { name: "점검 요약" });
+    await waitFor(() =>
+      expect(within(summary).getByText("로그인").nextElementSibling).toHaveTextContent("로그인 없이"),
+    );
+    expect(screen.queryByRole("status", { name: "로그인 상태" })).toBeNull();
     expect(screen.queryByRole("note", { name: "로그인 방식 없음" })).toBeNull();
   });
 
