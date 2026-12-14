@@ -2203,17 +2203,19 @@ export function UrlReportLive() {
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
   const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 / 토큰 한 줄(사용자 11/30). 시작 / 종료 / 소요는 아래 회차 요약 줄에 있다. 그 밑의 단가 상한 한 줄은
-  // 뺐다(사용자 12/15 '단가 상한 나온 거 다 지워')
+  // 머리 메타는 모델 줄, 토큰 줄 두 줄(사용자 12/15 — 11/30 엔 한 줄). 시작 / 종료 / 소요는 아래 회차 요약 줄에 있다.
+  // 그 밑의 단가 상한 한 줄은 뺐다(사용자 12/15 '단가 상한 나온 거 다 지워')
   const meta = (
     <>
-      <span className={s["vh-meta-ln"]}>
-        {profile ? (
+      {profile ? (
+        <span className={s["vh-meta-ln"]}>
           <span>
             모델 <b>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
           </span>
-        ) : null}
-        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+        </span>
+      ) : null}
+      <span className={s["vh-meta-ln"]}>
+        {/* 머리는 토큰(입력 / 출력)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
         <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
       </span>
     </>

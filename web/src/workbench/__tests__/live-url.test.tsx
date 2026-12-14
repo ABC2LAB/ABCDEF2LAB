@@ -3385,7 +3385,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(header).not.toHaveTextContent("자산 커버리지");
   });
 
-  it("단가 상한은 어디에도 없다 — 보고서 머리는 모델 / 토큰 한 줄에서 끝난다(사용자 12/15, 12/03 의 토큰 밑 한 줄도 뺌)", async () => {
+  it("단가 상한은 어디에도 없다 — 보고서 머리는 모델 줄, 토큰 줄 두 줄에서 끝난다(사용자 12/15, 12/03 의 토큰 밑 한 줄도 뺌)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
@@ -3395,6 +3395,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     ) as HTMLElement;
     const tokenLine = (await within(header).findByText(/^토큰/)).parentElement as HTMLElement;
     expect(tokenLine.nextElementSibling).toBeNull();
+    // 모델과 토큰은 따로 두 줄(사용자 12/15): 모델 줄 바로 다음 줄이 토큰 줄
+    const modelLine = within(header).getByText(/^모델/).parentElement as HTMLElement;
+    expect(modelLine).not.toBe(tokenLine);
+    expect(modelLine.nextElementSibling).toBe(tokenLine);
+    expect(modelLine).not.toHaveTextContent("토큰");
     expect(header).not.toHaveTextContent("단가 상한");
     // 회차 기록(단가 상한이 든 model 칸)을 머리 때문에 따로 읽지 않는다
     expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/diagnosis-run"))).toBe(
