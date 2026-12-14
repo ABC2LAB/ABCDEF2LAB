@@ -1952,7 +1952,8 @@ describe("점검 진행", () => {
     expect(doneBtn).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(doneBtn);
     const side = screen.getByRole("complementary", { name: "승인 요청 완료" });
-    expect(within(side).getByRole("heading", { level: 2, name: "요청 완료 2" })).toBeInTheDocument();
+    // 점검 중 패널엔 제목 '요청 완료 n'이 없다(사용자 12/15)
+    expect(within(side).queryByRole("heading", { level: 2 })).toBeNull();
     expect(doneBtn).toHaveAttribute("aria-pressed", "true");
     // 최근 것부터: 거부(01:00:02) → 허용(01:00:01). 줄을 펼쳐도 승인 · 거부 버튼은 없다
     const rows = within(within(side).getByRole("list", { name: "요청 완료" })).getAllByRole("button");

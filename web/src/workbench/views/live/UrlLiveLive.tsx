@@ -1076,13 +1076,10 @@ export function UrlLiveLive() {
               <div className={s["vi-back"]}>
                 <BackButton to="진행 요약" onClick={() => setApTask(null)} />
               </div>
+              {/* 점검 중엔 제목 '요청 완료 n'을 두지 않는다(사용자 12/15: 가운데 버튼과 거르기 수에 이미 있음) */}
               <InspHead
                 eyebrow={<span className={s.host}>{host}</span>}
-                title={
-                  ended
-                    ? `승인 기록 ${savedAp.data?.approvals.length ?? 0}`
-                    : `요청 완료 ${a.rows.filter((r) => r.state !== "pending").length}`
-                }
+                title={ended ? `승인 기록 ${savedAp.data?.approvals.length ?? 0}` : null}
               />
               {ended && job.task_id ? (
                 <SavedApprovalHistory rows={savedAp.data?.approvals ?? []} task={job.task_id} />

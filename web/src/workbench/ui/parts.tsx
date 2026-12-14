@@ -65,13 +65,14 @@ export function has(x: ReactNode): boolean {
 }
 
 /** 상세 패널 머리 (작은 제목 · h2 · 닫기 버튼 '상세 닫기' · 딱지 줄). 원본 `head(eyebrow,title,chips)`. */
-export function InspHead({ eyebrow, title, chips }: { eyebrow?: ReactNode; title: ReactNode; chips?: ReactNode }) {
+export function InspHead({ eyebrow, title, chips }: { eyebrow?: ReactNode; title?: ReactNode; chips?: ReactNode }) {
   return (
     <>
       <div className={s["vi-head"]}>
         <div>
           {has(eyebrow) ? <div className={s.eyebrow}>{eyebrow}</div> : null}
-          <h2>{title}</h2>
+          {/* 제목 없는 패널은 빈 h2 를 두지 않는다(점검 진행 요청 완료 목록, 사용자 12/15) */}
+          {has(title) ? <h2>{title}</h2> : null}
         </div>
         <CloseInspButton label="상세" />
       </div>
