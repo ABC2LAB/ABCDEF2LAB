@@ -303,29 +303,30 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(asked.sort()).toEqual(["50", "60", null]);
     // 위 줄의 '조치 n개'는 뺐다(사용자 12/15)
     expect(screen.queryAllByText(/조치 \d+개/)).toHaveLength(0);
-    // 종결 막대: 수정 확인 / 전체 = %, 네 칸 범례(아직 판정하지 않은 조치는 '판정 전').
+    // 종결 막대: 조치 확인 / 전체 = %, 네 칸 범례(아직 판정하지 않은 조치는 '미점검'). 이름은 OFFen 처럼 쉬운 말(사용자 12/15)
     // 제목 '종결 현황', % 옆 '종결', '조치 n건 기준'은 뺐다(사용자 12/15 — 조치 수는 아래 '전체 n')
     expect(close).not.toHaveTextContent("건 기준");
     expect(close).not.toHaveTextContent("종결");
     expect(within(close).getByText("0%")).toBeInTheDocument();
     for (const [k, n] of [
-      ["수정 확인", 0],
-      ["다시 관찰됨", 0],
+      ["조치 확인", 0],
+      ["여전히 취약", 0],
       ["확인 불가", 0],
-      ["판정 전", 2],
+      ["미점검", 2],
     ] as const)
       expect(within(close).getByText(k).closest("li")).toHaveTextContent(`${k}${n}`);
+    for (const old of ["수정 확인", "다시 관찰됨", "판정 전"]) expect(close).not.toHaveTextContent(old);
     // 조치별 표: 위험도 · 취약점 · 이행점검 결과 · 판정 근거 · 원래 판정, 위험도 높은 순
     const table = screen.getByRole("region", { name: "조치별 이행점검 결과" });
     const rows = within(table).getAllByRole("button");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent(/높음.*다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*판정 전/);
+    expect(rows[0]).toHaveTextContent(/높음.*다른 계정 주문 조회.*GET \/api\/orders\/\{id\}.*미점검/);
     expect(rows[0]).toHaveTextContent("확정");
     // 위험도 딱지는 보고서 목록처럼 칸을 채우는 자리(.fu-sevc > .sev) — 높음 · 위험도 미평가가 같은 폭 · 자리(사용자 11/30)
     expect(rows[0]?.querySelector(`.${s["fu-sevc"]} > .${s.sev}`)).toHaveTextContent("높음");
     // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
-    // '아직 판정하지 않음'은 결과 칸 '판정 전'과 같은 말이라 근거 칸에 다시 쓰지 않는다
+    // '아직 판정하지 않음'은 결과 칸 '미점검'과 같은 말이라 근거 칸에 다시 쓰지 않는다
     expect(within(table).queryByText("아직 판정하지 않음")).toBeNull();
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
     expect(within(table).getByText("판정")).toBeInTheDocument();
@@ -339,7 +340,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       owner: "o",
       page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50"), summary("60")] },
     });
-    // #60(가장 최근)에서만 첫 조치가 수정 확인 — 그 회차와 비교하면 범례 '수정 확인 1'
+    // #60(가장 최근)에서만 첫 조치가 조치 확인 — 그 회차와 비교하면 범례 '조치 확인 1'
     vi.mocked(fu.readFollowup).mockImplementation(async (source, current) =>
       parseFollowup(
         current === "60"
@@ -355,7 +356,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     );
     render(<Harness />);
     const close = await screen.findByRole("region", { name: "종결 현황" });
-    await waitFor(() => expect(within(close).getByText("수정 확인").closest("li")).toHaveTextContent("수정 확인1"));
+    await waitFor(() => expect(within(close).getByText("조치 확인").closest("li")).toHaveTextContent("조치 확인1"));
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
@@ -396,10 +397,10 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(2));
     // 저장된 판정은 근거 칸에 담당자 · 판본 · 시각, 자동으로 정해진 확인 불가는 까닭
     expect(within(table).getByRole("button", { name: /다른 계정 주문 조회/ })).toHaveTextContent(
-      /다시 관찰됨.*op \/ 판본 1/,
+      /여전히 취약.*op \/ 판본 1/,
     );
     expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
-    // 종결은 수정 확인만 센다 — 다시 관찰됨 · 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
+    // 종결은 조치 확인만 센다 — 여전히 취약, 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
     expect(within(screen.getByRole("region", { name: "종결 현황" })).getByText("0%")).toBeInTheDocument();
     const chips = screen.getByRole("group", { name: "이행점검 결과 거르기" });
     fireEvent.click(within(chips).getByRole("button", { name: /^확인 불가/ }));
@@ -429,7 +430,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(panel).queryByRole("heading")).toBeNull();
   });
 
-  it("조치를 누르면 오른쪽 패널에서 근거 관찰 · 조건 확인 뒤에만 '수정 확인'을 저장하고, 저장 결과를 다시 그린다", async () => {
+  it("조치를 누르면 오른쪽 패널에서 근거 관찰, 조건 확인 뒤에만 '조치 확인'을 저장하고, 저장 결과를 다시 그린다", async () => {
     seedRuns();
     serve();
     const savedPage = page("50", {
@@ -467,7 +468,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByText("주문 조회에 소유자 검사 추가")).toBeInTheDocument();
     const save = within(side).getByRole("button", { name: "판정 저장" });
     expect(save).toBeDisabled(); // 결과를 미리 고르지 않는다
-    fireEvent.click(within(side).getByRole("radio", { name: "수정 확인" }));
+    fireEvent.click(within(side).getByRole("radio", { name: "조치 확인" }));
     expect(within(side).getByRole("radio", { name: /#3 GET \/api\/orders\/\{id\} \/ 200/ })).toBeChecked();
     expect(save).toBeDisabled();
     fireEvent.click(within(side).getByRole("checkbox", { name: /조건이 원래 관찰과 같아요/ }));
@@ -494,8 +495,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     ]);
     expect(await within(items).findByText(/운영자 \/ 판본 1/)).toBeInTheDocument();
     const close = screen.getByRole("region", { name: "종결 현황" });
-    expect(within(close).getByText("수정 확인").closest("li")).toHaveTextContent("수정 확인1");
-    // 저장된 쪽은 조치 하나(수정 확인)라 100% 종결
+    expect(within(close).getByText("조치 확인").closest("li")).toHaveTextContent("조치 확인1");
+    // 저장된 쪽은 조치 하나(조치 확인)라 100% 종결
     expect(within(close).getByText("100%")).toBeInTheDocument();
     expect(vi.mocked(fu.readFollowup).mock.calls.at(-1)).toEqual(["42", "50", "50"]);
   });
@@ -508,8 +509,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     const items = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(items).getByRole("button", { name: /관리자 화면 열람/ }));
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
-    expect(within(side).getByRole("radio", { name: "수정 확인" })).toBeDisabled();
-    expect(within(side).getByRole("radio", { name: "다시 관찰됨" })).toBeDisabled();
+    expect(within(side).getByRole("radio", { name: "조치 확인" })).toBeDisabled();
+    expect(within(side).getByRole("radio", { name: "여전히 취약" })).toBeDisabled();
     fireEvent.click(within(side).getByRole("radio", { name: "확인 불가" }));
     fireEvent.change(within(side).getByRole("combobox"), { target: { value: "outside_scope" } });
     fireEvent.click(within(side).getByRole("button", { name: "판정 저장" }));

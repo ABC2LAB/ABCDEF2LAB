@@ -227,7 +227,7 @@ export const PROGRAM_STATE_TEXT: Readonly<Record<ProgramState, string>> = {
   expired: "기한 지남",
 };
 
-/** 프로그램 결과 이름 — 담당자 판정(수정 확인 · 다시 관찰됨 · 확인 불가)과 섞어 읽히지 않게 '프로그램'을 붙여 보인다 */
+/** 프로그램 결과 이름 — 담당자 판정(조치 확인 / 여전히 취약 / 확인 불가)과 섞어 읽히지 않게 '프로그램'을 붙여 보인다 */
 export const PROGRAM_OUTCOME_TEXT: Readonly<Record<ProgramOutcome, string>> = {
   fixed: "프로그램: 고쳐짐",
   reproduced: "프로그램: 다시 재현됨",

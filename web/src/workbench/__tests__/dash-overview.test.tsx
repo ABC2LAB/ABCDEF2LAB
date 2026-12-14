@@ -981,8 +981,8 @@ it("전체 취약점 표: 이행점검 칸은 점검 · 미점검 두 가지만 
   const cell = (i: number) =>
     (screen.getAllByRole("listitem")[i] as HTMLElement).querySelector("button > :nth-child(5)");
   expect([0, 1, 2, 3].map((i) => cell(i)?.textContent)).toEqual(["미점검", "점검", "점검", "—"]);
-  expect(cell(1)).toHaveAttribute("title", "다시 관찰됨");
-  expect(cell(2)).toHaveAttribute("title", "수정 확인");
+  expect(cell(1)).toHaveAttribute("title", "여전히 취약");
+  expect(cell(2)).toHaveAttribute("title", "조치 확인");
 });
 
 it("전체 취약점 표: 위험도 버튼은 전체 + 있는 위험도만(위험도 순), 누르면 그 위험도만 · 다시 누르거나 전체를 누르면 다(사용자 12/01)", () => {
