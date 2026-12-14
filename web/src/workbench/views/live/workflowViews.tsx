@@ -569,7 +569,8 @@ function EndpointDetail({
     <>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`발견한 API / ${group(e)}`}</div>
+          {/* 머리 위 작은 글은 묶음 이름만('발견한 API /' 앞말은 뺐다, 사용자 12/14) */}
+          <div className={s.eyebrow}>{group(e)}</div>
           <h2>
             <span className={cx(s.m, s[e.method])}>{e.method}</span>{" "}
             <span className={s.p}>

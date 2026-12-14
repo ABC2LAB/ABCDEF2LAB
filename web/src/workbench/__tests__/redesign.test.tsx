@@ -438,6 +438,9 @@ describe("범위 확인 · 한 번에 고르기", () => {
     // 상세의 점검 포함 체크와 경로 네모칸은 같은 상태다
     const insp = screen.getByRole("complementary", { name: "경로 상세" });
     expect(within(insp).getByRole("checkbox", { name: "GET /api/products/1 점검에 포함" })).not.toBeChecked();
+    // 상세 머리 위 작은 글은 묶음 이름만, '발견한 API /' 앞말은 없다(사용자 12/14)
+    expect(within(insp).getByText(products)).toBeInTheDocument();
+    expect(insp).not.toHaveTextContent(/발견한 API \//);
     // 여러 개 고르기 버튼 · 포함하기 / 제외하기 줄은 없다
     expect(within(found).queryByRole("button", { name: "제외 경로" })).toBeNull();
     expect(within(found).queryByRole("button", { name: "포함하기" })).toBeNull();
