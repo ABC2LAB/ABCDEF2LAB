@@ -143,7 +143,7 @@ describe("VerdictDetailCard", () => {
     expect(card).toHaveTextContent("확정");
     expect(card).toHaveTextContent("document");
     expect(card).toHaveTextContent("검사: 정책 예 / 신원 예 / 데이터 예 / 근거 호출 1건");
-    expect(card).toHaveTextContent("판정 사유 정책상 교차 계정 접근 금지");
+    expect(card).toHaveTextContent("판정 사유 다른 계정은 볼 수 없어야 함");
     expect(within(card).getByTitle("policy_deny_resolved")).toBeInTheDocument();
     expect(card).toHaveTextContent("봉인 확인됨");
     expect(card).toHaveTextContent("확정 판정 / 검토 대상 취약점");

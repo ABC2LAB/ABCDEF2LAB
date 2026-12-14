@@ -361,7 +361,7 @@ describe("ProductAccessMapSection — 그래프 보기", () => {
     fireEvent.click(within(svg).getByRole("button", { name: /tester-b\(교차\(B\)\) → document: 취약 확정/ }));
     expect(detail()).toHaveTextContent(/판정 177/);
     expect(detail()).toHaveTextContent("봉인 미확인");
-    expect(detail()).toHaveTextContent("정책상 교차 계정 접근 금지");
+    expect(detail()).toHaveTextContent("다른 계정은 볼 수 없어야 함");
     // 키보드로도 고른다
     const owner = within(svg).getByRole("button", { name: /tester-a\(소유\(A\)\) → document/ });
     fireEvent.keyDown(owner, { key: "Enter" });

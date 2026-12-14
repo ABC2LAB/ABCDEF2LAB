@@ -330,6 +330,28 @@ describe("ProductVerdictReport", () => {
     expect(first).not.toHaveTextContent("document");
   });
 
+  it("확정 사유 세 칸은 쉬운 말로, 코드는 마우스를 올렸을 때만", async () => {
+    // 사용자 12/15 시연 영상: '정책상 교차 계정 접근 금지' / '두 계정이 서로 다른 사용자임을 확인' / '다른 계정이 소유자 데이터를
+    // 읽음'이 안 읽힘
+    const raw = clone(cases.mixed_integrity);
+    (raw.items[0] as Json).oracle_reason_codes = [
+      "policy_deny_resolved",
+      "subjects_distinct_verified",
+      "data_nontrivial_match",
+    ];
+    serve(raw);
+    render(<ProductVerdictReport taskId={raw.task_id} active />);
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
+    await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
+    const [ok] = within(sec).getAllByRole("listitem");
+    expect([...ok.querySelectorAll("[data-reason]")].map((c) => [c.textContent, c.getAttribute("title")])).toEqual([
+      ["다른 계정은 볼 수 없어야 함", "policy_deny_resolved"],
+      ["두 계정은 서로 다른 사람", "subjects_distinct_verified"],
+      ["다른 계정에서 실제로 보임", "data_nontrivial_match"],
+    ]);
+    expect(ok.textContent).not.toMatch(/교차 계정 접근 금지|서로 다른 사용자임을 확인|소유자 데이터를 읽음/);
+  });
+
   it("판정 사유 · 세부 사유는 한국어 문구로, 코드는 마우스를 올렸을 때만, 표에 없는 코드는 '서버 사유 있음'", async () => {
     const raw = clone(cases.verified);
     const item = raw.items[1] as Json;
@@ -343,7 +365,7 @@ describe("ProductVerdictReport", () => {
     const second = within(sec).getAllByRole("listitem")[1];
     // 사유는 칩으로(사용자 11/25): 판정 사유 다음 세부 사유, 표에 없는 코드는 '서버 사유 있음'
     expect([...second.querySelectorAll("[data-reason]")].map((c) => c.textContent)).toEqual([
-      "정책상 교차 계정 접근 금지",
+      "다른 계정은 볼 수 없어야 함",
       "데이터를 확인할 수 없음",
       "요청 시간 초과",
       "서버 사유 있음",

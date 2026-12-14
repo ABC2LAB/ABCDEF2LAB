@@ -1108,7 +1108,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     ).toBeInTheDocument();
     const hist = within(region).getByText("이전 검증 1건").closest("details") as HTMLElement;
     expect(
-      within(hist).getByText(/— 비교 조회까지 관찰함 \/ 정책상 교차 계정 접근 금지 \(policy_deny_resolved\)$/),
+      within(hist).getByText(/— 비교 조회까지 관찰함 \/ 다른 계정은 볼 수 없어야 함 \(policy_deny_resolved\)$/),
     ).toBeInTheDocument();
   });
 
