@@ -1302,7 +1302,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(screen.queryByRole("radiogroup", { name: "기록 보기" })).toBeNull();
     expect(screen.queryByText(/진단 요청 전체/)).toBeNull();
     // 저널을 끝까지 이어 읽는다(더 보기 없음)
-    await within(log).findByText("프로그램 로그인");
+    await within(log).findByText("로그인");
     expect(vi.mocked(e2req.readE2Requests).mock.calls.map((c) => c[1])).toEqual([null, 4]);
     expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
     // 한 목록에 최근 것이 위: 5번(흐름 기록 줄 — 저널의 같은 시도는 겹쳐 싣지 않음) → 4 → 3 → 2 → 1 → 탐색 방문
@@ -1318,7 +1318,9 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     ]);
     expect(within(log).getAllByText("/api/items/500")).toHaveLength(1);
     // 진단 요청 줄: 기록 칸은 요청 종류. 원문이 없는 경로는 지어내지 않고 까닭만, 이전 기록 틀은 그대로(#963 계약)
-    expect(within(log).getByText("프로그램 대조 요청")).toBeInTheDocument();
+    expect(within(log).getByText("대조 요청")).toBeInTheDocument();
+    // 종류 이름은 쉬운 말(사용자 12/15) — '프로그램 …', '확정 단계', '모델 진단 요청'은 없다
+    expect(log).not.toHaveTextContent(/프로그램|확정 단계|모델 진단 요청/);
     expect(within(log).getByText("경로가 너무 김(원문 미기록)")).toHaveAttribute(
       "title",
       "경로가 너무 길어 원문을 남기지 않았어요",
