@@ -111,6 +111,9 @@ const (
 	MaxObservedBodyBytes = 64 << 10
 	maxRecentBodyBytes   = 64 << 10
 	maxSentAsPrefix      = 16
+	// maxSentAsCookieName은 토큰을 값 그대로 실은 쿠키 이름의 길이 상한이다(`Cookie:<이름>=` 행 칸 크기). 이름이 더 길면
+	// 그 쿠키로는 전달 방식을 적지 않는다.
+	maxSentAsCookieName = 64
 )
 
 var ErrConfig = errors.New("loginattempt: invalid config")
@@ -705,13 +708,49 @@ func sessionHeader(a *attempt) http.Header {
 	if !ok || name == "" {
 		return nil
 	}
+	value, ok := sessionToken(a)
+	if !ok {
+		return nil
+	}
+	h.Set(name, prefix+value)
+	return h
+}
+
+// sessionToken은 성공 대조에서 확인한 세션 자리(session_source·session_names)의 토큰 값이다.
+func sessionToken(a *attempt) (string, bool) {
 	for _, tk := range a.tokens {
 		if tk.source == a.row.SessionSource && (len(a.row.SessionNames) == 0 || a.row.SessionNames[0] == tk.name) {
-			h.Set(name, prefix+tk.value)
-			return h
+			return tk.value, true
 		}
 	}
-	return nil
+	return "", false
+}
+
+// cookieTokenSentAs는 토큰을 쿠키 name의 값 그대로 실은 전달 방식이다(`Cookie:<이름>=`).
+func cookieTokenSentAs(name string) string { return "Cookie:" + name + "=" }
+
+// tokenCookieOf는 `Cookie:<이름>=` 전달 방식의 쿠키 이름이다. 다른 모양(쿠키 값 안에 토큰이 섞인 접두 등)이면 false다.
+func tokenCookieOf(sentAs string) (string, bool) {
+	header, prefix, ok := strings.Cut(sentAs, ":")
+	if !ok || http.CanonicalHeaderKey(header) != "Cookie" {
+		return "", false
+	}
+	name, rest, ok := strings.Cut(prefix, "=")
+	if !ok || name == "" || rest != "" || strings.ContainsAny(name, "; ") {
+		return "", false
+	}
+	return name, true
+}
+
+// sentTokenAs는 토큰 값 value가 전달 방식 sentAs로 정확히 실렸는지 본다. 쿠키로 실은 토큰은 그 이름 쿠키의 값만 본다:
+// Cookie 헤더 전체는 다른 쿠키가 붙거나 순서가 바뀌면 달라진다(qwen4 3차 탐색에서 B 세션 요청이 하나도 귀속되지 않음, 12/15).
+// 헤더로 실은 토큰은 그 헤더 값이 접두+토큰과 정확히 같아야 한다.
+func sentTokenAs(h sentView, sentAs, value string) bool {
+	if name, ok := tokenCookieOf(sentAs); ok {
+		return h.cookieIs(name, value)
+	}
+	header, prefix, ok := strings.Cut(sentAs, ":")
+	return ok && header != "" && h.headerHas(header, prefix+value)
 }
 
 // AccountOf는 요청 헤더가 실은 세션이 성공한 등록 계정 로그인의 것이면 그 라벨을 준다. 둘 이상의 계정 세션이 맞거나
@@ -826,12 +865,12 @@ func (t *Tracker) carriedLabelsLocked(h sentView) map[string]bool {
 func (t *Tracker) sessionMarkersLocked(a *attempt, h sentView) []string {
 	var out []string
 	if a.row.Outcome == OutcomeSucceeded && a.row.SessionSentAs != "cookie" {
-		for name, values := range sessionHeader(a) {
-			if h.headerHas(name, values[0]) {
-				return []string{"header:" + http.CanonicalHeaderKey(name) + "\x00" + values[0]}
-			}
+		value, ok := sessionToken(a)
+		if !ok || !sentTokenAs(h, a.row.SessionSentAs, value) {
+			return nil
 		}
-		return nil
+		header, prefix, _ := strings.Cut(a.row.SessionSentAs, ":")
+		return []string{"header:" + http.CanonicalHeaderKey(header) + "\x00" + prefix + value}
 	}
 	for name, value := range a.cookies {
 		if h.cookieIs(name, value) && !t.sharedCookieLocked(a, name, value) {
@@ -892,15 +931,14 @@ func (t *Tracker) carriesSessionAsLocked(a *attempt, sentAs string, names []stri
 		}
 		return own > 0
 	}
-	header, prefix, ok := strings.Cut(sentAs, ":")
-	if !ok || header == "" || len(names) == 0 {
+	if header, _, ok := strings.Cut(sentAs, ":"); !ok || header == "" || len(names) == 0 {
 		return false
 	}
 	for _, tk := range a.tokens {
 		if tk.source != a.row.SessionSource || tk.name != names[0] {
 			continue
 		}
-		if h.headerHas(header, prefix+tk.value) {
+		if sentTokenAs(h, sentAs, tk.value) {
 			return true
 		}
 	}
@@ -932,16 +970,8 @@ func (t *Tracker) carriesSessionLocked(a *attempt, h sentView) bool {
 		}
 		return false
 	}
-	want := sessionHeader(a)
-	if len(want) != 1 {
-		return false
-	}
-	for name, values := range want {
-		if h.headerHas(name, values[0]) {
-			return true
-		}
-	}
-	return false
+	value, ok := sessionToken(a)
+	return ok && sentTokenAs(h, a.row.SessionSentAs, value)
 }
 
 // cookieValue는 쿠키 이름·값 한 쌍이다.
@@ -1041,20 +1071,58 @@ func (t *Tracker) carrierLocked(h http.Header) (*attempt, string, *token) {
 		}
 		for k := range a.tokens {
 			tk := &a.tokens[k]
-			for name, values := range h {
-				for _, v := range values {
-					if idx := strings.Index(v, tk.value); idx >= 0 {
-						prefix := v[:idx]
-						if len(prefix) > maxSentAsPrefix {
-							prefix = prefix[:maxSentAsPrefix]
-						}
-						return a, http.CanonicalHeaderKey(name) + ":" + prefix, tk
-					}
-				}
+			if sentAs, ok := tokenCarrier(h, sent, tk.value); ok {
+				return a, sentAs, tk
 			}
 		}
 	}
 	return nil, "", nil
+}
+
+// tokenCarrier는 토큰 값 value가 실린 자리를 정해진 순서로 찾아 전달 방식(session_sent_as)으로 준다. Cookie가 아닌 헤더를
+// 이름 순으로 먼저 본다(Authorization과 쿠키에 함께 실리면 Authorization). 다음은 값이 토큰과 정확히 같은 쿠키를 이름 순으로
+// 보고 `Cookie:<이름>=`으로 적는다. 헤더 맵을 그냥 돌면 같은 요청에서도 실행마다 다른 자리가 잡혔고, 쿠키에 실린 토큰은
+// Cookie 헤더 앞부분(다른 쿠키들)을 접두로 잘라 적어 뒤 요청과 맞지 않았다(qwen4 3차 탐색 B 세션 미귀속, 12/15). 쿠키 값
+// 안에 토큰이 섞여 있으면 전처럼 Cookie 헤더 접두로 적는다(그 요청을 세션 실은 요청으로 보는 데만 쓰인다).
+func tokenCarrier(h http.Header, cookies map[string]string, value string) (string, bool) {
+	names := make([]string, 0, len(h))
+	for name := range h {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	prefixIn := func(name string) (string, bool) {
+		for _, v := range h[name] {
+			if idx := strings.Index(v, value); idx >= 0 {
+				prefix := v[:idx]
+				if len(prefix) > maxSentAsPrefix {
+					prefix = prefix[:maxSentAsPrefix]
+				}
+				return http.CanonicalHeaderKey(name) + ":" + prefix, true
+			}
+		}
+		return "", false
+	}
+	for _, name := range names {
+		if http.CanonicalHeaderKey(name) == "Cookie" {
+			continue
+		}
+		if sentAs, ok := prefixIn(name); ok {
+			return sentAs, true
+		}
+	}
+	for _, name := range sortedKeys(cookies) {
+		if cookies[name] == value && len(name) <= maxSentAsCookieName {
+			return cookieTokenSentAs(name), true
+		}
+	}
+	for _, name := range names {
+		if http.CanonicalHeaderKey(name) == "Cookie" {
+			if sentAs, ok := prefixIn(name); ok {
+				return sentAs, true
+			}
+		}
+	}
+	return "", false
 }
 
 // Observe는 로그인 시도가 아닌 요청을 보내고 받은 응답마다 부른다(정적 크롤·모델 요청 모두).
