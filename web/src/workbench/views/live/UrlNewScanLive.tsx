@@ -23,7 +23,6 @@ import {
   type URLDiagnosisInput,
   type URLDiagnosisModel,
   type URLDiagnosisProfile,
-  type URLStartConfirmation,
   urlDiagnosisInput,
   type WorkflowMode,
 } from "@/lib/diagnosis/diagnosis-url";
@@ -51,7 +50,7 @@ import { ExternalModelSettings } from "./ExternalModelSettings";
 import { QuickTestAccount } from "./QuickTestAccount";
 import { ResetConsentLine, useResetConfirmation } from "./ResetConsentLine";
 import { StuckReleaseBox } from "./StuckReleaseBox";
-import { TargetApprovalPanel, type TargetStatus } from "./TargetApprovalPanel";
+import { originOf, TargetApprovalPanel, TargetAttestLine, type TargetStatus } from "./TargetApprovalPanel";
 import { reasonText, UrlHead, UrlNotices, UrlPill } from "./urlParts";
 
 /** 입력 → 서버에 보낼 초안 입력 (팀 lib 검사를 통과해야만). */
@@ -60,18 +59,19 @@ import { reasonText, UrlHead, UrlNotices, UrlPill } from "./urlParts";
 type ApprovalMode = "preauthorized_scope" | "confirm_every_request" | "workbench_selective_v1";
 // 점검 이름(display_name)은 선택 칸으로 받는다(사용자 11/18 — 서버 목록은 원문 URL 을 주지 않아 이름이 없으면 줄이
 // 'prep-…' 진단 ID 로만 보였다). 비우면 보내지 않는다.
+// 시작 확인 두 진술(exclusions_reviewed, backup_confirmed)은 보내지 않는다 — 그 체크 줄을 뺐다(사용자 12/15). 운영자가 하지 않은
+// 진술을 준비 기록에 남기지 않게 비워 두고, 서버는 두 값이 없는 초안도 받는다
 function draftInput(
   target: string,
   profile: string,
   name: string,
   mode?: WorkflowMode,
   excludes = "",
-  startConfirmation: URLStartConfirmation = {},
   withoutTestAccounts = false,
 ): URLDiagnosisInput | null {
   if (!profile) return null;
   try {
-    return urlDiagnosisInput(target, profile, name, mode, excludes, startConfirmation, withoutTestAccounts);
+    return urlDiagnosisInput(target, profile, name, mode, excludes, {}, withoutTestAccounts);
   } catch {
     return null;
   }
@@ -173,13 +173,6 @@ export function excludedOneLine(lines: string): string {
     .filter(Boolean)
     .join(", ");
 }
-/** 시작 확인 두 진술의 문장. 초안 입력(exclusions_reviewed · backup_confirmed)에 이 진술 여부가 기록된다. */
-// 아주 짧게(사용자 12/15 '약관 동의 말 다 줄이자'). 서버엔 참/거짓만 가서 화면 글만 바꿔도 된다. 위험한 주소가 뭔지, 없으면
-// 그대로 체크한다는 말은 제외 경로 줄 (?) 메모에 있다
-export const EXCLUSIONS_REVIEWED_STATEMENT = "위험한 주소는 제외 경로에 넣었습니다";
-// 체크 줄 글엔 괄호 덧말을 두지 않는다(사용자 12/14)
-export const BACKUP_CONFIRMED_STATEMENT = "복사본이거나 백업이 있습니다";
-
 /** 외부 모델 연결 방식(mode)의 화면 이름 (시안 #nProv). */
 const PROVIDER_NAME: Readonly<Record<URLDiagnosisModel["mode"], string>> = { openrouter: "OpenRouter" };
 
@@ -190,9 +183,9 @@ function profileChoiceLabel(p: URLDiagnosisProfile): string {
 
 /** live 새 점검 (URL 진단). */
 /**
- * '사이트 주소' 이름 옆 인증 딱지(사용자 12/15, 전엔 주소 칸 오른쪽 [URL 인증]). 상태는 대상 승인 칸(TargetApprovalPanel
- * onStatus)이 서버 답으로 알린다. 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 딱지 없이 주소 밑
- * 인증 줄이 말한다
+ * '사이트 주소' 이름 옆 인증 딱지(사용자 12/15). 상태는 대상 승인 칸(TargetApprovalPanel onStatus)이 서버 답으로 알린다.
+ * 승인되면 '인증됨', 등록 뒤 TXT 를 기다리면 'TXT 확인 대기', 그 밖엔 딱지 없이 주소 칸 오른쪽 [URL 인증]과 주소 밑 인증 줄이
+ * 말한다
  */
 function UrlAuthTag({ status }: { status: TargetStatus }) {
   if (status === "approved") return <span className={cx(s.pill, s.ok)}>인증됨</span>;
@@ -243,9 +236,9 @@ export function UrlNewScanLive() {
   const resetState = reset.state;
   // 리셋 진술에 동의한 기록 줄 참조. 기록이 바뀌면 참조가 달라 체크가 풀린다
   const [resetAgreedRef, setResetAgreedRef] = useState("");
-  // 대상 등록 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 맨 위, 사용자 12/15)
+  // 쓰기 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 권한 확인 줄 밑, 사용자 12/15)
   const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
-  // [대상 등록]을 그릴 자리('사이트 주소' 이름 옆 인증됨 자리, 사용자 12/15)
+  // [URL 인증]을 그릴 자리(주소 칸 오른쪽, 사용자 12/15 되살림)
   const [urlAuthActionHost, setUrlAuthActionHost] = useState<HTMLSpanElement | null>(null);
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
@@ -305,14 +298,17 @@ export function UrlNewScanLive() {
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentSaving, setConsentSaving] = useState(false);
   const [consentError, setConsentError] = useState("");
-  // 시작 확인 두 진술. 초안 입력에 들어가 초안을 만들 때 굳으므로 '승인 범위 확인' 전에 받는다.
-  const [startConfirm, setStartConfirm] = useState({ key: "", exclusions: false, backup: false });
+  // 리셋 진술을 받은 판(대상 / 모델 / 진단 모드 / 제외 경로). 판이 바뀌면 리셋 체크를 다시 받는다
+  const [confirmSeen, setConfirmSeen] = useState("");
+  // 권한 확인 한 줄(약관 동의 맨 위, OFFen 처럼 한 문장, 사용자 12/15). 이 대상을 보고 한 진술이라 대상(origin)이 바뀌거나
+  // 입력을 새로 하면 다시 받는다. 미인증 대상이면 [URL 인증]의 점검 근거로도 쓴다
+  const [authorized, setAuthorized] = useState({ key: "", on: false });
   // 주소 칸을 한 번이라도 고쳤는가: 처음 들어온 빈 칸에는 빨간 안내를 띄우지 않고, 지웠을 때만 띄운다 (시안 #nHost)
   const [touched, setTouched] = useState(false);
   // 주소를 치는 중인가: 치는 동안은 주소 밑 안내 줄을 띄우지 않고, 주소로 서버에 묻는 일(대상 승인 · 시험 계정 유무)도 치기
   // 전 주소(heldUrl)의 답을 그대로 둔다. 'https://' · 'vampi.' · 'vampi.test:' 처럼 치는 중간 모양마다 안내 줄 · 대상 승인 칸 ·
   // 로그인 상태 줄이 생겼다 사라지며 밑 칸 전체가 위아래로 흔들렸다(사용자 12/11). 손을 멈추거나 칸을 떠나면 그 주소로 보이고
-  // 묻는다. 버튼 막힘(canSend) · 바닥 줄 이유 · 시작 확인 진술은 그대로 지금 주소를 바로 따른다
+  // 묻는다. 버튼 막힘(canSend), 바닥 줄 이유, 권한 확인 진술은 그대로 지금 주소를 바로 따른다
   const [urlTyping, setUrlTyping] = useState(false);
   const [heldUrl, setHeldUrl] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: target 은 한 글자 칠 때마다 멈춤 시계를 다시 거는 트리거
@@ -360,7 +356,7 @@ export function UrlNewScanLive() {
   // 다른 화면의 '이 주소로 다시 점검' (이어 보는 진단이 없을 때만). 그 버튼은 값을 넘긴 뒤 이 화면을 여니 열릴 때 남아 있는
   // 값도 받는다 — 전에는 열릴 때의 값을 이미 본 것으로 쳐서 칸이 비었다(사용자 11/27). 받은 값은 지워 한 번만 쓴다.
   // 주소 · 이름 · 모델 · 진단 모드 · 제외 경로 · 로그인 여부를 다 채운다(사용자 11/27, 로그인 여부 12/07). 모델은 설치 목록이 아직 없거나 그 프로필이 없어졌으면
-  // 목록이 온 뒤에 고르고(pendingProfile), 없으면 기본값 그대로 둔다. 시작 확인 진술은 채우지 않는다.
+  // 목록이 온 뒤에 고르고(pendingProfile), 없으면 기본값 그대로 둔다. 권한 확인 진술은 채우지 않는다.
   // 주소가 채워지면 대상 승인 칸이 그 주소로 서버에 물어, 승인이 살아 있으면 URL 인증을 다시 하지 않는다
   const pendingProfile = useRef<string | null>(null);
   useEffect(() => {
@@ -402,20 +398,16 @@ export function UrlNewScanLive() {
   // 대상 승인 · 시험 계정 유무를 묻는 주소: 치는 동안은 치기 전 주소, 멈추면 지금 주소
   const lookupUrl = urlTyping && !shown ? heldUrl : tv;
   const consentKey = `${lookupUrl}\u0000${pv}\u0000${resetSeq}\u0000${accountRevision}`;
-  // 시작 확인은 대상 · 모델 · 진단 모드 · 제외 경로를 보고 한 진술이라, 그중 하나라도 바뀌면 다시 받는다.
+  // 리셋 진술은 대상, 모델, 진단 모드, 제외 경로를 보고 한 진술이라, 그중 하나라도 바뀌면 다시 받는다.
   const confirmKey = `${tv}\u0000${pv}\u0000${mv}\u0000${ev}\u0000${resetSeq}`;
-  if (startConfirm.key !== confirmKey) {
-    setStartConfirm({ key: confirmKey, exclusions: false, backup: false });
-    // 리셋 진술도 같은 판에서 다시 받는다
+  if (confirmSeen !== confirmKey) {
+    setConfirmSeen(confirmKey);
     setResetAgreedRef("");
   }
-  // 초안이 있으면 서버가 기록한 진술을 그대로 보인다(없는 진술을 체크된 것처럼 보이지 않는다).
-  const exclusionsReviewed = shown
-    ? shown.exclusions_reviewed === true
-    : startConfirm.key === confirmKey && startConfirm.exclusions;
-  const backupConfirmed = shown
-    ? shown.backup_confirmed === true
-    : startConfirm.key === confirmKey && startConfirm.backup;
+  // 대상이 바뀌면 체크를 지운다 — 다른 대상에 갔다가 같은 주소로 돌아와도 앞서 한 확인은 살아나지 않는다
+  const authKey = `${originOf(tv)}\u0000${resetSeq}`;
+  if (authorized.key !== authKey) setAuthorized({ key: authKey, on: false });
+  const authorizedOn = authorized.key === authKey && authorized.on;
   // 대상에 시험 계정이 있는지는 로컬·외부 모두 조회한다. 서버는 로컬 모델이면 바로, 외부 모델이면 설치 외부 전송 동의가
   // 있을 때 시험 계정을 결속한다(동의가 없으면 외부 모델 점검 자체가 시작하지 않는다).
   const hasTestAccounts = accountPresence.key === consentKey && accountPresence.value;
@@ -534,7 +526,6 @@ export function UrlNewScanLive() {
         profile?.workflow ? workflowMode : undefined,
         // 칸의 한 줄(쉼표)을 서버 형식(줄마다 하나)으로
         profile?.workflow ? excludedLines(excluded) : "",
-        { exclusionsReviewed, backupConfirmed },
         withoutAccounts,
       );
 
@@ -544,9 +535,9 @@ export function UrlNewScanLive() {
   const resetShown = declarationActive && (reset.failed || !!resetState?.resetRequired);
   const resetNeeded = declarationActive && !!resetState?.resetRequired;
   const resetAgreed = !!resetState && resetAgreedRef === resetState.lastWritesRef;
-  // 두 진술(+ 리셋이 필요하면 리셋 진술)이 다 있어야 초안을 만든다. 서버는 두 진술로 막지 않으므로(CLI, 평가 러너는 보내지
-  // 않는다) 화면이 받는다.
-  const startConfirmed = exclusionsReviewed && backupConfirmed && (!!shown || !resetNeeded || resetAgreed);
+  // 권한 확인 한 줄(+ 리셋이 필요하면 리셋 진술)이 있어야 초안을 만든다. 서버는 이 줄을 받지 않으므로(초안에 기록 칸이 없다)
+  // 화면이 받는다.
+  const startConfirmed = authorizedOn && (!!shown || !resetNeeded || resetAgreed);
   // 약관 동의 밑 안내 글('두 확인은 … 둘 다 체크해야 …', '모두 체크해야 …', '… 기록된 확인입니다')은 뺐다(사용자 12/15)
   // 막힌 이유: 주소 이유(why1) 다음에 모델 / 키 / 로그인 이유(why2). 바닥 줄 [승인 범위 확인] 옆에 함께 보인다
   const why1: string[] = [];
@@ -878,14 +869,13 @@ export function UrlNewScanLive() {
                     </div>
                     <div className={s.field}>
                       {/* 칸 이름은 '사이트 주소'('점검할' 은 뺐다, 사용자 12/14) */}
-                      {/* 인증됨 / TXT 확인 대기 딱지와 인증 전 [대상 등록]은 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어
-                          이름은 '사이트 주소' 그대로 */}
+                      {/* 인증됨 / TXT 확인 대기 딱지는 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어 이름은 '사이트 주소'
+                          그대로 */}
                       <div className={s.lblrow}>
                         <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
                           사이트 주소
                         </label>
                         <UrlAuthTag status={urlAuth} />
-                        <span ref={setUrlAuthActionHost} className={s["consent-slot"]} />
                       </div>
                       <div className={s.urlrow}>
                         <input
@@ -909,6 +899,8 @@ export function UrlNewScanLive() {
                           }}
                           onBlur={() => setUrlTyping(false)}
                         />
+                        {/* 인증 전 [URL 인증](사용자 12/15 되살림, 누르면 바로 등록) 자리. 대상 승인 칸이 그린다 */}
+                        <span ref={setUrlAuthActionHost} className={s["consent-slot"]} />
                       </div>
                       <div className={s.hostline} id="luHost" aria-live="polite">
                         {hostLine}
@@ -924,6 +916,7 @@ export function UrlNewScanLive() {
                       onStatus={setUrlAuth}
                       consentHost={urlAuthConsentHost}
                       actionHost={urlAuthActionHost}
+                      attested={authorizedOn}
                       onChanged={() => {
                         setAccountRevision((value) => value + 1);
                         if (handle && !job?.preparation_started) void runUrlAction("validate");
@@ -1069,7 +1062,7 @@ export function UrlNewScanLive() {
                   </div>
                 </div>
                 {/* 점검 설정: 진단 모드 · 제외 경로(사용자 11/24, 원래 2쪽). 탐색 흐름이 있는 설치만 받으므로 그때만 그린다(사용자
-                  12/07 — 새 설치는 탐색 흐름 필수). 점검 목표 칸은 서버로 가지 않아 뺐다(사용자 12/07). 시작 확인 두 칸은 오른쪽
+                  12/07 — 새 설치는 탐색 흐름 필수). 점검 목표 칸은 서버로 가지 않아 뺐다(사용자 12/07). 권한 확인 줄은 오른쪽
                   요약 '약관 동의' */}
                 {profile?.workflow ? (
                   <div className={s.fsec}>
@@ -1098,10 +1091,30 @@ export function UrlNewScanLive() {
                         </div>
                       </div>
                       <div className={s.field}>
-                        {/* 칸 이름은 '제외 경로'만(' / 선택'은 뺐다, 사용자 12/15) */}
-                        <label className={s.lbl} htmlFor="nExcl">
-                          제외 경로
-                        </label>
+                        {/* 칸 이름은 '제외 경로'만(' / 선택'은 뺐다, 사용자 12/15). 위험한 주소 설명은 이름 옆 (?) 메모(사용자 12/15,
+                            전엔 약관 동의의 제외 경로 체크 줄) — 메모는 칸 이름(label) 밖에 두어 이름은 '제외 경로' 그대로.
+                            절대규칙 6 고지(GET 도 상태를 바꿀 수 있음)도 이 메모에 있다 */}
+                        <div className={cx(s.lblrow, s.tipline)}>
+                          <label className={s.lbl} htmlFor="nExcl">
+                            제외 경로
+                          </label>
+                          <HelpTip label="위험한 주소 설명 보기">
+                            <b>위험한 주소는 열기만 해도 데이터가 바뀌는 주소입니다.</b>
+                            <br />
+                            예: <span className={s.mono}>/logout</span> (로그아웃) /{" "}
+                            <span className={s.mono}>/delete?id=3</span> (3번 글 삭제)
+                            <br />
+                            <br />
+                            JinDo는 찾은 주소를 직접 열어 보며 점검합니다. 이런 주소가 섞여 있으면 점검하는 도중에 실제
+                            글이 지워지거나 계정이 로그아웃될 수 있습니다.
+                            <br />
+                            <br />
+                            GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에{" "}
+                            <b>제외 경로</b>에 넣어 두세요. 제외 경로에는 <span className={s.mono}>/delete</span>처럼
+                            경로만 넣으면 query 와 상관없이 빠집니다(<span className={s.mono}>?</span> 가 든 값은 받지
+                            않습니다).
+                          </HelpTip>
+                        </div>
                         <input
                           id="nExcl"
                           className={cx(s.inp, s.mono, s["w-url"])}
@@ -1270,61 +1283,26 @@ export function UrlNewScanLive() {
             )}
           </div>
           <div className={s.isec}>
-            {/* 약관 동의(사용자 11/24): 범위 확인 전 시작 확인 두 칸 · 외부 전송 동의, 범위 확인 뒤 같은 자리 밑에 시작 동의 */}
+            {/* 약관 동의(사용자 11/24): 범위 확인 전 권한 확인 한 줄, 외부 전송 동의, 범위 확인 뒤 같은 자리 밑에 시작 동의 */}
             <div className={s.sh}>
               <h3 id="nConfirmL" className={s.must}>
                 약관 동의
               </h3>
             </div>
             <fieldset className={s.confirmset} aria-labelledby="nConfirmL">
-              {/* 대상 등록 동의 체크 줄 자리(주소 밑 인증 줄이 미인증 대상을 알릴 때만 채워진다) */}
+              {/* 권한 확인 한 줄(OFFen 처럼 한 문장, 사용자 12/15). 제외 경로 / 백업 두 줄은 뺐다 — 위험한 주소 설명은 제외 경로
+                  칸 이름 옆 (?) 메모로. 범위 확인 뒤엔 이번에 체크한 줄만 그대로 보인다(초안에 남는 진술이 아니다) */}
+              {shown && !authorizedOn ? null : (
+                <TargetAttestLine
+                  checked={authorizedOn}
+                  disabled={g.inputLocked || busy}
+                  onChange={(on) => setAuthorized({ key: authKey, on })}
+                  requestLimit={profile?.workflow_request_limit}
+                  explain={urlAuth === "none" || urlAuth === "revoked"}
+                />
+              )}
+              {/* 쓰기 동의 체크 줄 자리(미인증 대상이고 설치가 되돌릴 수 있는 쓰기를 허용할 때만 채워진다) */}
               <div ref={setUrlAuthConsentHost} className={s["consent-slot"]} />
-              {/* 절대규칙 6 고지: 안전 장치의 경고 줄('열면 지워지는 주소는 빼 두세요')은 뺐고(사용자 12/15), 같은 뜻은 이 체크
-                  줄이 받는다. 예시와 제외 경로 쓰는 법, 원래 고지 문장은 (?) 메모에 */}
-              <label className={cx(s.ckline, s.tipline)}>
-                <input
-                  type="checkbox"
-                  checked={exclusionsReviewed}
-                  disabled={g.inputLocked || busy}
-                  onChange={(e) =>
-                    setStartConfirm({ key: confirmKey, exclusions: e.target.checked, backup: backupConfirmed })
-                  }
-                />
-                <span>
-                  {EXCLUSIONS_REVIEWED_STATEMENT}{" "}
-                  <HelpTip label="위험한 주소 설명 보기">
-                    <b>위험한 주소는 열기만 해도 데이터가 바뀌는 주소입니다.</b>
-                    <br />
-                    예: <span className={s.mono}>/logout</span> (로그아웃) /{" "}
-                    <span className={s.mono}>/delete?id=3</span> (3번 글 삭제)
-                    <br />
-                    <br />
-                    JinDo는 찾은 주소를 직접 열어 보며 점검합니다. 이런 주소가 섞여 있으면 점검하는 도중에 실제 글이
-                    지워지거나 계정이 로그아웃될 수 있습니다.
-                    <br />
-                    <br />
-                    GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에{" "}
-                    <b>제외 경로</b>에 넣어 두세요. 제외 경로에는 <span className={s.mono}>/delete</span>처럼 경로만
-                    넣으면 query 와 상관없이 빠집니다(<span className={s.mono}>?</span> 가 든 값은 받지 않습니다). 그런
-                    주소가 없으면 그대로 체크하세요.
-                  </HelpTip>
-                </span>
-              </label>
-              <label className={s.ckline}>
-                <input
-                  type="checkbox"
-                  checked={backupConfirmed}
-                  disabled={g.inputLocked || busy}
-                  onChange={(e) =>
-                    setStartConfirm({
-                      key: confirmKey,
-                      exclusions: exclusionsReviewed,
-                      backup: e.target.checked,
-                    })
-                  }
-                />
-                <span>{BACKUP_CONFIRMED_STATEMENT}</span>
-              </label>
               {/* 대상 리셋 확인(사용자 12/15 '약관 동의에 넣자'). 범위 확인 전엔 [승인 범위 확인] 때 같이 남기고, 범위 확인 뒤엔
                   [승인 범위 확인]이 없으니 체크하면 바로 남긴다 */}
               {resetShown ? (

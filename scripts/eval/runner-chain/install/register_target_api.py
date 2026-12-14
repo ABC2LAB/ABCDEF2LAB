@@ -19,8 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jindo_paths as jp  # noqa: E402
 R = jp.STATE
 BASE = "http://127.0.0.1:" + (os.environ.get("JINDO_PRODUCT_PORT") or os.environ.get("PRODUCT_PORT") or "48787")
-# web/src/workbench/views/live/TargetApprovalPanel.tsx TARGET_READONLY_STATEMENT · TARGET_APPROVAL_HOURS (dev 2d17c151)
-READONLY = "점검 권한이 있고 조회는 안전합니다"
+# web/src/workbench/views/live/TargetApprovalPanel.tsx TARGET_READONLY_STATEMENT, TARGET_APPROVAL_HOURS (12/15 권한 확인 한 줄)
+READONLY = "이 대상에 모의 점검을 수행할 권한이 있음을 확인합니다"
 HOURS = 4
 
 

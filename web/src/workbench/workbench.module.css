@@ -2448,7 +2448,7 @@ a.ph:hover {
 }
 /*
  * 새 점검 입력 칸 크기 통일(사용자 11/24 '네모 크기 통일'): 한 줄 칸 · 고르기 칸 · 여러 줄 칸은 같은 폭(--field-w),
- * 한 줄 칸 옆 버튼([키 등록] 등)은 칸과 같은 높이. 계정 아이디, 비밀번호처럼 한 줄에 둘 놓는 칸과
+ * 한 줄 칸 옆 버튼([URL 인증], [키 등록])은 칸과 같은 높이. 계정 아이디, 비밀번호처럼 한 줄에 둘 놓는 칸과
  * 점검 목표 칩 줄의 '기타' 칸은 줄 모양을 따른다.
  */
 .nform {
@@ -2461,6 +2461,7 @@ a.ph:hover {
   max-width: none;
 }
 .nform .urlrow > .btn,
+.nform .urlrow > .consent-slot > .btn,
 .nform .keyrow > .btn {
   height: 38px;
 }
@@ -2535,7 +2536,8 @@ a.ph:hover {
 .inp.w-url {
   max-width: 420px;
 }
-/* 새 점검 주소 칸 줄. 인증 딱지(인증됨, TXT 확인 대기)는 칸 이름 옆 .lblrow 로 옮겼다(사용자 12/15) */
+/* 새 점검 주소 칸 + 오른쪽 [URL 인증](사용자 12/15 되살림, 대상 승인 칸이 .consent-slot 자리에 그린다). 좁으면 버튼이 다음 줄로
+   내려간다. 인증 딱지(인증됨, TXT 확인 대기)는 칸 이름 옆 .lblrow */
 .urlrow {
   display: flex;
   flex-wrap: wrap;
@@ -2582,12 +2584,6 @@ a.ph:hover {
   align-items: center;
   gap: 8px;
   min-height: 22px;
-}
-/* 칸 이름 옆 [대상 등록](사용자 12/15)도 딱지와 같은 높이로 — 인증됨으로 바뀌어도 줄 높이가 그대로 */
-.lblrow .btn {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 12px;
 }
 /* 꼭 넣어야 하는 칸 이름 뒤 빨간 별(사용자 11/25). 화면 읽기에는 별을 읽히지 않고(대체 글 ""), 입력칸의 aria-required 가 알린다 */
 .must::after {
@@ -3180,7 +3176,7 @@ select.inp {
 .verify .fsec-b {
   gap: 10px;
 }
-/* 새 점검 주소 밑 인증 줄(상자 없이, 사용자 12/15): 경고 아이콘 + 굵은 글 + [대상 등록] 한 줄 */
+/* 새 점검 주소 밑 인증 줄(상자 없이, 사용자 12/15): 경고 아이콘 + 굵은 글 한 줄([URL 인증]은 주소 칸 오른쪽) */
 .v-line {
   display: flex;
   flex-wrap: wrap;
@@ -3358,7 +3354,8 @@ select.inp {
   accent-color: var(--accent);
 }
 /* 새 점검 '시작 전 확인' 두 체크 줄 (fieldset 테두리 · 여백 없이 줄 묶음으로) */
-/* 새 점검 약관 동의 맨 위 대상 등록 동의 자리: 비었을 땐 칸 사이 간격도 만들지 않게 상자 없이 둔다 */
+/* 대상 승인 칸이 남의 자리에 그리는 곳(새 점검 약관 동의의 쓰기 동의 줄, 주소 칸 오른쪽 [URL 인증]): 비었을 땐 칸 사이 간격도
+   만들지 않게 상자 없이 둔다 */
 .consent-slot {
   display: contents;
 }

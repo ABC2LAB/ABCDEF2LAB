@@ -98,12 +98,17 @@ it("새 점검 제목은 두 단 폼의 단 폭으로 가운데 여백을 셈한
   expect(col?.[1]).toBe(two?.[1]);
 });
 
-it("'사이트 주소' 이름 옆 [대상 등록]은 인증됨 딱지와 같은 높이다 — 인증되어 딱지로 바뀌어도 줄 높이가 그대로(사용자 12/15)", () => {
-  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+it("주소 칸 오른쪽 [URL 인증]은 대상 승인 칸이 그리는 자리(.consent-slot) 안에서도 주소 칸과 같은 높이다(사용자 12/15 되살림)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  // 쉼표로 묶인 선택자 중 하나가 sel 인 규칙
+  const ruleOf = (sel: string) =>
+    rules.find(([, s]) => s.split(",").some((one) => one.replace(/\s+/g, " ").trim() === sel))?.[2] ?? "";
   const height = (body: string) => Number(/(?:^|;)\s*height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
-  expect(height(rule(".pill"))).toBe(22);
-  expect(height(rule(".lblrow .btn"))).toBe(height(rule(".pill")));
-  expect(rule(".lblrow")).toMatch(/min-height:\s*22px/);
+  expect(height(ruleOf(".inp"))).toBe(38);
+  expect(height(ruleOf(".nform .urlrow > .consent-slot > .btn"))).toBe(height(ruleOf(".inp")));
+  // 칸 이름 옆엔 딱지만 남아, 딱지가 생겨도 줄 높이가 그대로다
+  expect(ruleOf(".lblrow")).toMatch(/min-height:\s*22px/);
+  expect(ruleOf(".lblrow .btn")).toBe("");
 });
 
 it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 — 미인증 줄은 그대로 붙어 있다(사용자 12/15 '살짝 아래로')", () => {

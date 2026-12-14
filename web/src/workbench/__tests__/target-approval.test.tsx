@@ -37,8 +37,9 @@ const approved = {
   expires_at: "2099-01-01T00:00:00Z",
 };
 const url = `${pending.origin}/read`;
-/** 점검 근거 진술 체크(글 칸 대신, 사용자 11/24) */
-const attest = () => screen.getByRole("checkbox", { name: /점검 권한이 있고/ });
+/** 점검 근거 진술 체크(글 칸 대신, 사용자 11/24). 권한 확인 한 줄(사용자 12/15) */
+const ATTEST = /^이 대상에 모의 점검을 수행할 권한이 있음을 확인합니다/;
+const attest = () => screen.getByRole("checkbox", { name: ATTEST });
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 it.each([
@@ -94,8 +95,8 @@ it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않�
   // 진술 체크 한 줄은 늘 보이고, 무해성 미검증 고지 등 원래 고지 문장은 (?) 메모를 열면 보인다(사용자 11/18 · 11/24)
   const note = document.getElementById("targetHarmlessNote") as HTMLElement;
   expect(note).toHaveTextContent(TARGET_READONLY_STATEMENT);
-  // 아주 짧게(사용자 12/15)
-  expect(TARGET_READONLY_STATEMENT).toBe("점검 권한이 있고 조회는 안전합니다");
+  // OFFen 처럼 권한 확인 한 문장(사용자 12/15)
+  expect(TARGET_READONLY_STATEMENT).toBe("이 대상에 모의 점검을 수행할 권한이 있음을 확인합니다");
   // 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)
   expect(TARGET_READONLY_STATEMENT).not.toMatch(/[()]/);
   expect(TARGET_WRITE_STATEMENT).not.toMatch(/[()]/);
@@ -294,11 +295,11 @@ it("시안 v91 모양: 소유 확인 필요 딱지 · 등록 칸은 접혀 있�
   expect(screen.queryByText(/아직 승인되지 않은 대상/)).toBeNull();
   expect(screen.queryByText(/대상을 등록하면/)).toBeNull();
   // 접혀 있을 때는 입력칸이 없다 (시안처럼 한 줄 + 버튼)
-  expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: ATTEST })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
   await waitFor(() => expect(attest()).toHaveFocus());
   fireEvent.click(screen.getByRole("button", { name: "접기" }));
-  expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: ATTEST })).toBeNull();
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 it("시안 v91 모양: 소유 확인 대기는 TXT 레코드 이름 · 유형 · 값과 복사 버튼", async () => {
@@ -367,13 +368,13 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
     expect(box).not.toHaveTextContent(t);
 });
 
-// 새 점검 주소 밑 인증 줄(사용자 12/15): [URL 인증] 버튼도 상자도 없이 서버 답을 받으면 바로 주소 밑에 두고, 상태는
-// onStatus 로 부모('사이트 주소' 옆 딱지)에 알린다
+// 새 점검 주소 밑 인증 줄(사용자 12/15): 상자 없이 서버 답을 받으면 바로 주소 밑에 두고, 상태는 onStatus 로 부모('사이트 주소'
+// 옆 딱지)에 알린다. 누르면 바로 등록하는 [URL 인증]은 부모가 준 자리(actionHost, 주소 칸 오른쪽)에 둔다
 describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
   /** 소유 확인 상자(테두리 칸)가 없는지 */
   const boxless = () => expect(document.getElementById("targetApproval")?.querySelector(`.${s.verify}`)).toBeNull();
 
-  it("답 전엔 아무것도 없고, '등록 안 됨'이면 누를 것 없이 상자 없는 한 줄에 '아직 인증되지 않은 대상입니다'와 [대상 등록]을 둔다", async () => {
+  it("답 전엔 아무것도 없고, '등록 안 됨'이면 상자 없는 한 줄에 '아직 인증되지 않은 대상입니다'와 (자리를 받지 않았으면) [URL 인증]을 둔다", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({});
     const onStatus = vi.fn();
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
@@ -382,10 +383,10 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
     expect(document.getElementById("targetApproval")).toBeNull();
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("none"));
     const line = screen.getByText("아직 인증되지 않은 대상입니다");
-    const register = screen.getByRole("button", { name: "대상 등록" });
+    const register = screen.getByRole("button", { name: "URL 인증" });
     expect(register.parentElement).toBe(line.parentElement);
     boxless();
-    expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "대상 등록" })).toBeNull();
     expect(screen.queryByRole("button", { name: "대상 등록하기" })).toBeNull();
     expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
     expect(screen.queryByText("소유 확인 필요")).toBeNull();
@@ -396,27 +397,97 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
     expect(register).toBeEnabled();
   });
 
-  it("[대상 등록]을 그릴 곳(actionHost)을 주면 줄이 아니라 거기에 그리고, TXT 대기면 거기 아무것도 두지 않는다", async () => {
+  it("[URL 인증]을 그릴 곳(actionHost)을 주면 줄이 아니라 거기에 그리고, 주소 전 / 묻는 중엔 꺼 둔 채 까닭을 마우스 글로, TXT 대기면 거기 아무것도 두지 않는다", async () => {
     const host = document.createElement("span");
     document.body.append(host);
     onTestFinished(() => host.remove());
-    vi.mocked(apiFetch).mockResolvedValueOnce({});
+    // 쓸 수 없는 주소: 서버에 묻지 않고 꺼진 [URL 인증]만
     const { rerender } = render(
-      <TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />,
+      <TargetApprovalPanel requestLimit={4} url="ftp://x.test/" disabled={false} inline actionHost={host} />,
     );
+    const invalid = within(host).getByRole("button", { name: "URL 인증" });
+    expect(invalid).toBeDisabled();
+    expect(invalid).toHaveAttribute("title", "점검할 사이트 주소를 먼저 넣으세요");
+    expect(document.getElementById("targetApproval")).toBeNull();
+    expect(apiFetch).not.toHaveBeenCalled();
+    // 묻는 중: 줄은 아직 없고 [URL 인증]은 꺼진 채
+    let answer: (value: unknown) => void = () => undefined;
+    vi.mocked(apiFetch).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          answer = done;
+        }),
+    );
+    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />);
+    const asking = within(host).getByRole("button", { name: "URL 인증" });
+    expect(asking).toBeDisabled();
+    expect(asking).toHaveAttribute("title", "이 주소의 승인 상태를 확인하는 중입니다");
+    expect(document.getElementById("targetApproval")).toBeNull();
+    await act(async () => answer({}));
     const line = await screen.findByText("아직 인증되지 않은 대상입니다");
-    const register = screen.getByRole("button", { name: "대상 등록" });
+    const register = screen.getByRole("button", { name: "URL 인증" });
     expect(host).toContainElement(register);
     expect(line.parentElement).not.toContainElement(register);
     // 자리가 아직 없으면(null) 어디에도 그리지 않는다
     rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={null} />);
-    expect(screen.queryByRole("button", { name: "대상 등록" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
     expect(screen.getByText("아직 인증되지 않은 대상입니다")).toBeInTheDocument();
     cleanup();
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: pending });
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />);
     expect(await screen.findByRole("button", { name: "TXT 레코드 확인" })).toBeInTheDocument();
     expect(host).toBeEmptyDOMElement();
+    cleanup();
+    vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />);
+    expect(await screen.findByRole("button", { name: "승인 철회" })).toBeInTheDocument();
+    expect(host).toBeEmptyDOMElement();
+  });
+
+  it("부모가 권한 확인 줄을 그리면(attested) 그 줄을 다시 그리지 않고 그 값으로 바로 등록하며, 쓰기 동의 줄만 동의 자리에 둔다", async () => {
+    const host = document.createElement("span");
+    const consent = document.createElement("div");
+    document.body.append(host, consent);
+    onTestFinished(() => {
+      host.remove();
+      consent.remove();
+    });
+    vi.mocked(apiFetch).mockResolvedValueOnce({}).mockResolvedValueOnce({ target: pending });
+    const view = (attested: boolean, allowStateChanges = false) => (
+      <TargetApprovalPanel
+        requestLimit={4}
+        url={url}
+        disabled={false}
+        inline
+        actionHost={host}
+        consentHost={consent}
+        attested={attested}
+        allowStateChanges={allowStateChanges}
+      />
+    );
+    const { rerender } = render(view(false));
+    await screen.findByText("아직 인증되지 않은 대상입니다");
+    expect(screen.queryByRole("checkbox", { name: ATTEST })).toBeNull();
+    // 쓰기 동의가 없는 설치면 동의 자리에 빈 묶음도 두지 않는다(약관 동의 칸 사이 간격이 생기지 않게)
+    expect(consent).toBeEmptyDOMElement();
+    const register = within(host).getByRole("button", { name: "URL 인증" });
+    expect(register).toBeDisabled();
+    expect(register).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
+    rerender(view(true, true));
+    expect(
+      within(consent).getByRole("checkbox", { name: new RegExp(`^${TARGET_WRITE_STATEMENT}`) }),
+    ).toBeInTheDocument();
+    expect(within(consent).queryByRole("checkbox", { name: ATTEST })).toBeNull();
+    expect(register).toBeEnabled();
+    expect(register).not.toHaveAttribute("title");
+    fireEvent.click(register);
+    await screen.findByRole("button", { name: "TXT 레코드 확인" });
+    const [path, init] = vi.mocked(apiFetch).mock.calls[1];
+    expect(path).toBe("/api/product/targets");
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      readonly_basis: TARGET_READONLY_STATEMENT,
+      methods: ["GET", "HEAD"],
+    });
   });
 
   it("등록 뒤 TXT 대기 / 승인 상태를 알리고, TXT 레코드도 상자 없이 같은 자리에 둔다", async () => {
@@ -429,7 +500,7 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
     expect(screen.getByText("아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요.")).toBeInTheDocument();
     boxless();
     expect(screen.queryByText("소유 확인 필요")).toBeNull();
-    expect(screen.queryByRole("button", { name: "대상 등록" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
     cleanup();
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline onStatus={onStatus} />);
@@ -465,7 +536,7 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
     boxless();
     const retry = screen.getByRole("button", { name: "대상 승인 다시 조회" });
     expect(retry.parentElement).toBe(line.parentElement);
-    expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "URL 인증" })).toBeDisabled();
     expect(attest()).toBeDisabled();
     // 다시 물어 답을 받으면 등록할 수 있다
     vi.mocked(apiFetch).mockResolvedValueOnce({});

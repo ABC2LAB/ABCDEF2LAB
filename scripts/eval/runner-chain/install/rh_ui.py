@@ -263,13 +263,13 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     else:
         st.note("시험 계정 외부 전송 동의 칸 없음")
     st.state_flags = {"external": external, "consented": consented}
-    # 시작 확인 두 칸(#866: 제외 경로 검토·복사본/백업). 둘 다 체크해야 '승인 범위 확인'이 켜진다. 리허설 대상(VAmPI)은
-    # 매번 새로 띄운 연습 대상이고 제외 경로를 넣었으므로 운영자 확인을 대신 체크한다.
-    for label in ("위험한 주소는 제외 경로에", "복사본이거나 백업이"):
+    # 권한 확인 한 줄(12/15, 전엔 #866 시작 확인 두 칸: 제외 경로 검토, 복사본/백업). 체크해야 '승인 범위 확인'이 켜진다.
+    # 리허설 대상(VAmPI)은 매번 새로 띄운 연습 대상이라 운영자 확인을 대신 체크한다.
+    for label in ("이 대상에 모의 점검을 수행할 권한이",):
         box = page.get_by_role("checkbox", name=re.compile(label))
         if box.count():
             box.first.check()
-            st.note(f"시작 확인 체크: {label}")
+            st.note(f"권한 확인 체크: {label}")
     page.get_by_role("button", name="승인 범위 확인", exact=True).click()
     page.wait_for_timeout(5000)
 
@@ -488,10 +488,8 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
             # 11/24 화면 개편(#920, #922): 경로, 근거, 유효 시간 칸 없이 동의 두 칸(#targetAttest, #targetReversible)만 있다.
-            # 승인 경로는 입력한 주소의 경로다. 12/15 부터 'URL 인증' 버튼 없이 주소 밑에 바로 나온다(옛 화면이면 누른다).
-            if page.get_by_role("button", name="URL 인증").count():
-                page.get_by_role("button", name="URL 인증").click()
-                page.wait_for_timeout(1500)
+            # 승인 경로는 입력한 주소의 경로다. 12/15 부터 권한 확인 줄(#targetAttest)은 오른쪽 약관 동의 맨 위에 늘 있고,
+            # 주소 칸 오른쪽 'URL 인증'을 누르면 바로 등록한다(전엔 '대상 등록').
             page.locator("#targetAttest").check()
             consent = page.locator("label:has(#targetReversible)").inner_text()
             for text in plan["consent_must_have"]:
@@ -502,7 +500,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             if plan["reversible"]:
                 page.locator("#targetReversible").check()
             rec.shot("2-form")
-            page.get_by_role("button", name="대상 등록", exact=True).click()
+            page.get_by_role("button", name="URL 인증", exact=True).click()
             page.wait_for_timeout(3000)
             name = page.locator("#targetChallengeName").inner_text(timeout=10000).strip()
             value = page.locator("#targetChallengeValue").inner_text().strip()
@@ -521,9 +519,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             goto(page, "#new")
             page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
-            if not page.get_by_role("button", name="TXT 레코드 확인").count() and page.get_by_role("button", name="URL 인증").count():
-                page.get_by_role("button", name="URL 인증").click()
-                page.wait_for_timeout(1500)
+            # 등록한 대상은 주소 밑에 TXT 레코드와 'TXT 레코드 확인'이 바로 나온다('URL 인증'은 새로 등록하니 누르지 않는다)
             page.get_by_role("button", name="TXT 레코드 확인").click()
             page.wait_for_timeout(8000)
             text = main_text(page)
