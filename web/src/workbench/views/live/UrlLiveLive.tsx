@@ -115,7 +115,7 @@ import { VerdictDetailCard } from "./VerdictDetailCard";
 import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
-const FINISHED = { href: "#finished", label: "끝난 점검" };
+const FINISHED = { href: "#finished", label: "점검 완료" };
 
 /** 목록 칸에 맞춘 짧은 판정 글. */
 const SHORT: Readonly<Record<DiagnosticOutcome, string>> = {
@@ -389,7 +389,7 @@ function LiveCandidates({
       <div className={s.note} role="status" id="lFindsClosed">
         <Icon name="info" />
         <span className={s["lv-grow"]}>
-          {`점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 끝난 점검의 결과와 판정은 보고서에서 봅니다.`}
+          {`점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다.${page ? " 아래는 마지막으로 읽은 목록입니다." : ""} 완료된 점검의 결과와 판정은 보고서에서 봅니다.`}
         </span>
       </div>
     );
@@ -1117,8 +1117,8 @@ export function UrlLiveLive() {
                     </div>
                     <div className={s.cell}>
                       <div className={s.k}>막은 요청</div>
+                      {/* 밑 설명 글 '범위 밖 / 안전 규칙'은 뺐다(사용자 12/14, 자산 탐색 숫자 칸과 같이) */}
                       <div className={s.v}>{known(ap.blocked)}</div>
-                      <div className={s.sub}>범위 밖 / 안전 규칙</div>
                     </div>
                     <div className={s.cell}>
                       <div className={s.k}>승인 필요로 보류</div>
@@ -1601,7 +1601,7 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
           </div>
         ) : null}
         <div>
-          <dt>발견 시각</dt>
+          <dt>발견 시간</dt>
           <dd>{dateTimeOf(e.observed_at) || "—"}</dd>
         </div>
         {save ? <FixSaveRow key={e.entry_id} e={e} save={save} /> : null}
@@ -1792,7 +1792,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     const facts = [
       e.vuln_class ? `유형 ${mdInline(e.vuln_class)}` : "",
       ep ? `${entryPathLabel(e)} ${ep.m ? `${ep.m} ` : ""}${mdInline(ep.p)}${ep.more ? ` 외 ${ep.more}개` : ""}` : "",
-      at ? `발견 시각 ${at}` : "",
+      at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
     if (e.summary) out.push(e.summary, "");
@@ -2175,8 +2175,8 @@ export function UrlReportLive() {
             <select className={s.inp} value={order} onChange={(ev) => setOrder(ev.target.value as EntryOrder)}>
               <option value="verdict">판정 순</option>
               <option value="sev">위험도 순</option>
-              <option value="new">발견 시각 최신 순</option>
-              <option value="old">발견 시각 오래된 순</option>
+              <option value="new">발견 시간 최신 순</option>
+              <option value="old">발견 시간 오래된 순</option>
             </select>
           </label>
           <span className={s.n}>{`${shown.length} / ${sorted.length}건`}</span>

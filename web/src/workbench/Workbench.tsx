@@ -372,7 +372,7 @@ export function Workbench() {
           <main className={s.work}>
             {section("dashboard", pick("대시보드", <DashboardByMode />))}
             {section("running", pick("진행 중인 점검", <RunningByMode />))}
-            {section("finished", pick("끝난 점검", <FinishedByMode />))}
+            {section("finished", pick("점검 완료", <FinishedByMode />))}
             {section("new", pick("새 점검", <NewScanByMode />))}
             {section("crawl", pick("자산 탐색", <UrlAssetsLive />))}
             {section("explore", pick("탐색 결과", <UrlExploreLive />))}

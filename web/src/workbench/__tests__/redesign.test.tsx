@@ -55,6 +55,7 @@ import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiv
 import {
   crawlBar,
   eventText,
+  GROUPS,
   group,
   Pth,
   WorkflowCrawlLive,
@@ -437,6 +438,9 @@ describe("범위 확인 · 한 번에 고르기", () => {
     // 상세의 점검 포함 체크와 경로 네모칸은 같은 상태다
     const insp = screen.getByRole("complementary", { name: "경로 상세" });
     expect(within(insp).getByRole("checkbox", { name: "GET /api/products/1 점검에 포함" })).not.toBeChecked();
+    // 상세 머리 위 작은 글은 묶음 이름만, '발견한 API /' 앞말은 없다(사용자 12/14)
+    expect(within(insp).getByText(products)).toBeInTheDocument();
+    expect(insp).not.toHaveTextContent(/발견한 API \//);
     // 여러 개 고르기 버튼 · 포함하기 / 제외하기 줄은 없다
     expect(within(found).queryByRole("button", { name: "제외 경로" })).toBeNull();
     expect(within(found).queryByRole("button", { name: "포함하기" })).toBeNull();
@@ -587,7 +591,7 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
     const found = screen.getByRole("region", { name: /^발견한 API/ });
     // 탐색 중 상품·리뷰 하나만 나왔으면 나머지 묶음이 '아직 찾지 못한 묶음' (시안 카드 순서)
     expect(within(found).getByText(/^아직 찾지 못한 묶음 \/ /)).toHaveTextContent(
-      "공개 페이지/API, 계정/인증, 장바구니/주문, 결제/쿠폰, 관리자, 정적 자원",
+      "API, 계정, 주문, 결제, 관리자, JS 파일",
     );
     fireEvent.click(within(found).getByRole("radio", { name: "승인 필요" }));
     expect(within(found).getByText("승인이 필요한 경로가 아직 없습니다.")).toBeInTheDocument();
@@ -712,9 +716,9 @@ describe("자산 탐색", () => {
     // 방문 1 / 페이지 상한 4 → 25%
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.getByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeInTheDocument();
-    // 탐색 단계에서는 GET 만 보낸다 (서버 Controller.Before)
-    expect(document.getElementById("cSent")?.nextElementSibling).toHaveTextContent(/^조회만$/);
+    // 숫자 칸 밑 설명 글(조회 / 데이터 변경 / 제외, '조회만')은 뺐다(사용자 12/14)
+    expect(screen.queryByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeNull();
+    expect(document.getElementById("cSent")?.nextElementSibling).toBeNull();
     // 첫 탐색 단계가 끝나면 막대는 끝까지 채우되(사용자 11/18 — 상한 대비 25% 로 멈춘 것처럼 보이지 않게), 서버가 탐색
     // 완료라고 하지 않았으니 다 돈 것으로 적지 않는다(리뷰 #479): 글이 '완료 확인 안 됨'과 실제 방문 수를 말한다.
     // '첫 탐색 단계 끝남' 글은 위 '탐색을 마쳤습니다'와 겹쳐 적지 않는다
@@ -901,8 +905,8 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     fireEvent.click(rows()[0]);
     expect(rows()[0]).toHaveAttribute("aria-current", "true");
     expect(rows()[0]).not.toHaveAttribute("aria-expanded");
-    expect(within(screen.getByRole("list", { name: "승인 기록" })).queryByText("결정 시각")).toBeNull();
-    expect(within(side).getByText("결정 시각")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "승인 기록" })).queryByText("결정 시간")).toBeNull();
+    expect(within(side).getByText("결정 시간")).toBeInTheDocument();
     // 머리 딱지와 '결과' 칸 둘 다 허용
     expect(within(side).getAllByText("허용")).toHaveLength(2);
     fireEvent.click(rows()[1]);
@@ -1096,7 +1100,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 · 사유 · 응답)와 헤더 · 본문 '저장 안 함'이 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1118,11 +1122,23 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
     expect(within(box).getByText("응답 받음")).toBeInTheDocument();
-    expect(within(box).getByText("다 받음")).toBeInTheDocument();
-    // 경로 틀 · 저장 안 된 이유(전수조사 11/26): 경로와 그 모양, 헤더 · 본문 칸의 이유 글 · 이유 코드
-    expect(within(box).getByText("/api/products/{id}")).toBeInTheDocument();
-    expect(within(box).getByText(/값을 가린 경로 틀/)).toBeInTheDocument();
-    expect(within(box).getAllByText(/헤더 \/ 본문 저장 안 함/)).toHaveLength(2);
+    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와
+    // 사유 코드는 두지 않는다. 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
+    const result = within(box).getByRole("heading", { name: "전송 결과" }).parentElement as HTMLElement;
+    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["결정", "사유", "응답"]);
+    for (const gone of [
+      "보냄",
+      "받은 응답",
+      "다 받음",
+      "경로 표시",
+      "규칙",
+      "요청 종류",
+      "전송 기록 #",
+      "/api/products/{id}",
+    ])
+      expect(result).not.toHaveTextContent(gone);
+    // 헤더 / 본문 칸은 이유 글과 이유 코드만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
+    expect(box).not.toHaveTextContent("저장 안 함");
     expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
@@ -1139,7 +1155,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(vi.mocked(e2req.readE2RequestDetail)).toHaveBeenCalledTimes(1);
   });
 
-  it("경로 상태 칸이 없는 이전 서버 응답이면 경로만 보이고 '경로 표시'는 두지 않는다(계약 §4.1)", async () => {
+  it("경로 상태 칸이 없는 이전 서버 응답도 전송 결과를 보인다(계약 §4.1)", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
       ok: true,
       detail: { ...detail(A1), path_detail_state: null },
@@ -1156,7 +1172,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       },
     ]);
     fireEvent.click(within(log).getByRole("button", { name: /GET/ }));
-    expect(await within(aside).findByText("/api/products/{id}")).toBeInTheDocument();
+    expect(await within(aside).findByText("허용")).toBeInTheDocument();
     expect(within(aside).queryByText("경로 표시")).toBeNull();
   });
 
@@ -1472,7 +1488,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(eventText("page_failed")).toBe("관찰 실패");
     // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록도 코드가 아니라 글로 보인다
     expect(eventText("exploration_observed_time_ahead")).toBe("관찰함 / 시계 어긋남");
-    expect(eventText("exploration_observed_skipped_time_missing")).toBe("시각 없는 기록이라 목록에 안 올림");
+    expect(eventText("exploration_observed_skipped_time_missing")).toBe("시간 없는 기록이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_not_forwarded")).toBe("보내지 않은 요청이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_shape_invalid")).toBe("형식이 틀린 기록이라 목록에 안 올림");
     expect(eventText("awaiting_selection")).toBe("탐색 완료 / 범위 확인 대기");
@@ -1482,8 +1498,13 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
 
   it("묶음 규칙: 관리자 · 결제를 먼저 보고, {변수}는 따로 표시한다", () => {
     expect(group(ep("a", "GET", "/admin/users", "attested_read"))).toBe("관리자");
-    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제/쿠폰");
-    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("장바구니/주문");
+    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제");
+    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("주문");
+    // 묶음 이름은 한 낱말: '공개 페이지/API' 처럼 둘을 '/' 로 붙이지 않는다(사용자 12/14). 규칙에 안 걸리면 'API'
+    expect(GROUPS.filter((g) => g.includes("/"))).toEqual([]);
+    expect(group(ep("d", "GET", "/api/v1/status", "attested_read"))).toBe("API");
+    // 화면이 불러오는 스크립트 파일은 'JS 파일'(예전 '정적 자원' → '스크립트', 사용자 12/14)
+    expect(group({ ...ep("e", "GET", "/static/js/main.js", "attested_read"), kind: "script" })).toBe("JS 파일");
     render(<Pth p="/api/orders/{id}/items" />);
     expect(screen.getByText("{id}").tagName).toBe("I");
   });
@@ -1548,7 +1569,7 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(within(log).queryByText(/심화 점검/)).toBeNull();
     // 같은 경로의 서버 값(출처 칸)을 줄마다, 결과는 맨 끝(사용자 11/25). 요청 · 응답 원문 · 근거 · 찾은 곳 ·
     // 데이터 변경 칸은 없다(서버 원문이 한 줄뿐 · 값 없음 · 모두 '/' · 범위 확인 딱지와 같은 분류)
-    expect(log.firstElementChild).toHaveTextContent(/^시각메서드경로기록출처결과$/);
+    expect(log.firstElementChild).toHaveTextContent(/^시간메서드경로기록출처결과$/);
     // 최근 기록이 맨 위(사용자 12/02 — 탐색 중 방금 찾은 줄이 위에 보이게): 서버가 준 순서(a → e)의 거꾸로 그린다.
     // 끝 줄(점검 완료)이 시작 줄(점검 시작)보다 위다
     expect(
@@ -1566,14 +1587,12 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     // 추정한 경로에도 딱지는 없고, 본문 칸도 없다(사용자 11/25)
     expect(e).toHaveTextContent(/\/api\/users\/2관찰함api_recon_static—$/);
     expect(e).not.toHaveTextContent(/secret-value/);
-    // 숫자 칸 상자 (이름 · 수 · 설명): 발견한 API 설명은 종류별 합이 발견 수와 맞는다(읽기 1 + 쓰기 1 + 범위 밖 1 = 3)
-    expect(document.getElementById("cFound")?.parentElement).toHaveTextContent(
-      /^발견한 API3조회 1 \/ 데이터 변경 1 \/ 제외 1$/,
-    );
+    // 숫자 칸 상자는 이름과 수만(사용자 12/14 — '발견한 API' 는 'API', 밑 설명 글 없음)
+    expect(document.getElementById("cFound")?.parentElement).toHaveTextContent(/^API3$/);
     // '승인 후 전송'은 데이터 변경과 같은 수라 칸이 없고, 막은 요청은 전송 통제가 막은 요청 수
     expect(document.getElementById("cAp")).toBeNull();
     expect(screen.queryByText(/^승인 후 전송/)).toBeNull();
-    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0범위 밖 \/ 안전 규칙$/);
+    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0$/);
     // 위 줄에 '알려진 링크'(방문 + 방문 대기)는 없다
     expect(screen.queryByText(/알려진 링크/)).toBeNull();
     expect(document.getElementById("cKnown")).toBeNull();

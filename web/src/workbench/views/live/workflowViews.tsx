@@ -41,16 +41,12 @@ import s from "../../workbench.module.css";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
 import { reasonText, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from "./urlParts";
 
-/** 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + 정적 자원). */
-export const GROUPS = [
-  "공개 페이지/API",
-  "상품/리뷰",
-  "계정/인증",
-  "장바구니/주문",
-  "결제/쿠폰",
-  "관리자",
-  "정적 자원",
-] as const;
+/**
+ * 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + JS 파일).
+ * JS 파일 = 화면이 불러오는 스크립트 파일(예전 이름 '정적 자원' → '스크립트' → 'JS 파일', 사용자 12/14).
+ * 이름은 한 낱말로 쓴다(사용자 12/14 — '공개 페이지/API' 처럼 둘을 붙이지 않음)
+ */
+export const GROUPS = ["API", "상품", "계정", "주문", "결제", "관리자", "JS 파일"] as const;
 /** 찾은 경로가 아직 없는 묶음. */
 export const missingGroups = (endpoints: readonly WorkflowEndpoint[]) =>
   GROUPS.filter((g) => !endpoints.some((e) => group(e) === g));
@@ -77,12 +73,12 @@ function treeEmpty(filter: string, total: number): string {
 export function group(e: WorkflowEndpoint): string {
   // 관리자 · 결제를 먼저 본다: /admin/users 는 관리자, /checkout 은 주문보다 결제 (시안 묶음과 같게)
   if (/admin/i.test(e.path)) return "관리자";
-  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제/쿠폰";
-  if (/user|account|auth|login/i.test(e.path)) return "계정/인증";
-  if (/cart|basket|order/i.test(e.path)) return "장바구니/주문";
-  if (/product|review/i.test(e.path)) return "상품/리뷰";
-  if (e.kind === "script") return "정적 자원";
-  return "공개 페이지/API";
+  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제";
+  if (/user|account|auth|login/i.test(e.path)) return "계정";
+  if (/cart|basket|order/i.test(e.path)) return "주문";
+  if (/product|review/i.test(e.path)) return "상품";
+  if (e.kind === "script") return "JS 파일";
+  return "API";
 }
 /** 보이는 묶음을 정해진 순서로 (목록에 없는 이름은 뒤에). */
 function orderGroups(names: Iterable<string>, order: readonly string[]): string[] {
@@ -307,7 +303,7 @@ const EVENT_TEXT: Readonly<Record<string, readonly [string, "in" | "ex" | "out" 
   exploration_observed_skipped: ["형식 밖 경로라 목록에 안 올림", ""],
   // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록(diagnosisflow, 2026-12-08). 탐색은 계속된다
   exploration_observed_time_ahead: ["관찰함 / 시계 어긋남", "in"],
-  exploration_observed_skipped_time_missing: ["시각 없는 기록이라 목록에 안 올림", ""],
+  exploration_observed_skipped_time_missing: ["시간 없는 기록이라 목록에 안 올림", ""],
   exploration_observed_skipped_not_forwarded: ["보내지 않은 요청이라 목록에 안 올림", ""],
   exploration_observed_skipped_shape_invalid: ["형식이 틀린 기록이라 목록에 안 올림", ""],
   exploration_partial: ["탐색 일부만 끝남", ""],
@@ -573,7 +569,8 @@ function EndpointDetail({
     <>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`발견한 API / ${group(e)}`}</div>
+          {/* 머리 위 작은 글은 묶음 이름만('발견한 API /' 앞말은 뺐다, 사용자 12/14) */}
+          <div className={s.eyebrow}>{group(e)}</div>
           <h2>
             <span className={cx(s.m, s[e.method])}>{e.method}</span>{" "}
             <span className={s.p}>
@@ -685,9 +682,8 @@ type FlowEvent = WorkflowSnapshot["events"][number];
 const LOG_SYSTEM_KINDS: ReadonlySet<string> = new Set(["created", "completed", "stopped", "failed"]);
 
 /**
- * 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청). 자산 탐색 화면과 보고서가 같이 쓴다(사용자 11/25 — 보고서에도).
- * 보고서 판정 집계 · 점검 진행 전송 통제와 같은 모양: 이름 · 수 · 설명. 발견한 API 설명은 경로 종류(조회 · 데이터 변경 · 제외)로
- * 나눠 합이 발견 수와 맞게 적는다. '승인 후 전송'은 데이터 변경과 같은 경로를 다시 센 수라 두지 않는다
+ * 자산 탐색 숫자 칸 3개(API / 보낸 요청 / 막은 요청). 자산 탐색 화면과 보고서가 같이 쓴다(사용자 11/25, 보고서에도).
+ * 이름과 수만 둔다. 칸 밑 설명 글은 뺐다(사용자 12/14). 결과 불명 요청이 있을 때만 보낸 요청 밑에 그 수를 적는다
  */
 export function CrawlMeters({
   flow,
@@ -699,28 +695,20 @@ export function CrawlMeters({
   /** e2-flow 조회 실패(보낸 요청 칸이 '0건'이 아니라 '읽기 실패') */
   e2Failed?: boolean;
 }) {
-  const count = (k: Kind) => flow.endpoints.filter((e) => kindOf(e) === k).length;
-  // 탐색 단계에서는 GET 만 보낸다(서버 Controller.Before). 심화 점검이 시작되면 보낸 요청에 그 요청도 들어간다
-  const readOnly = flow.deep_runs === 0 && (flow.stage === "crawling" || flow.stage === "awaiting_selection");
   return (
     <div className={cx(s.meters, s.m3)}>
       {(
         [
-          [
-            "cFound",
-            "발견한 API",
-            flow.counts.found,
-            `조회 ${count("get")} / 데이터 변경 ${count("ap")} / 제외 ${count("ex")}`,
-          ],
+          ["cFound", "API", flow.counts.found, ""],
           [
             "cSent",
             "보낸 요청",
             // 대상에 나간 요청 총계(탐색 경계 + E② 모델 · 로그인 · 확정), 마우스 올리면 내역(사용자 11/25)
             <SentRequestsValue key="sent" flow={e2} failed={e2Failed} />,
-            `${readOnly ? "조회만" : "심화 점검 포함"}${flow.counts.unknown ? ` / 결과 불명 ${flow.counts.unknown}` : ""}`,
+            flow.counts.unknown ? `결과 불명 ${flow.counts.unknown}` : "",
           ],
           // 서버 counts.blocked 는 경로 수가 아니라 전송 통제가 거부 · 미지원으로 막은 요청 수
-          ["cSkip", "막은 요청", flow.counts.blocked, "범위 밖 / 안전 규칙"],
+          ["cSkip", "막은 요청", flow.counts.blocked, ""],
         ] as const
       ).map(([id, label, value, sub]) => (
         <div className={s.cell} key={id}>
@@ -728,7 +716,7 @@ export function CrawlMeters({
           <div className={s.v} id={id}>
             {value}
           </div>
-          <div className={s.sub}>{sub}</div>
+          {sub ? <div className={s.sub}>{sub}</div> : null}
         </div>
       ))}
     </div>
@@ -741,12 +729,9 @@ export function CrawlMeters({
  */
 const logKeyOf = (job: string, ev: Pick<WorkflowLogEntry, "seq">) => `${job}:${ev.seq}`;
 
-/** 헤더 · 본문 칸 글: 지금 서버는 저장하지 않는다(not_stored). 모르는 모양은 지어내지 않고 모른다고 적는다 */
-const fieldText = (f: E2Field) => (f.state === "not_stored" ? "저장 안 함" : "이 화면이 모르는 상태");
-
 /**
- * 요청 · 응답 헤더 · 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 같이 보인다(전수조사 11/26).
- * 값이 오는 판(DLP 폐기 뒤 헤더 · 본문 저장)이 되면 이 칸을 채운다
+ * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 보인다(전수조사 11/26).
+ * 그 위의 '헤더 / 본문 저장 안 함' 줄은 뺐다(사용자 12/14). 값이 오는 판(DLP 폐기 뒤 헤더 / 본문 저장)이 되면 이 칸을 채운다
  */
 function StoredFields({ title, head, body }: { title: string; head: E2Field; body: E2Field }) {
   const codes = [...new Set([head.code, body.code])];
@@ -759,28 +744,12 @@ function StoredFields({ title, head, body }: { title: string; head: E2Field; bod
       </div>
       <div className={s["cb-none"]}>
         <Icon name="lock" />
-        <span>
-          {head.code === body.code
-            ? `헤더 / 본문 ${fieldText(head)}`
-            : `헤더 ${fieldText(head)} / 본문 ${fieldText(body)}`}
-          <span className={s["cb-why"]}>
-            {why} <span className={s.mono}>{codes.join(" / ")}</span>
-          </span>
+        <span className={s["cb-why"]}>
+          {why} <span className={s.mono}>{codes.join(" / ")}</span>
         </span>
       </div>
     </div>
   );
-}
-
-/** 보냄 칸: 대상에 요청을 썼는가 */
-function sentText(d: { forward_attempted: boolean; request_written: boolean }): string {
-  if (d.request_written) return "보냄";
-  return d.forward_attempted ? "보내려 했으나 쓰지 못함" : "보내지 않음";
-}
-/** 응답 칸: 받음 · 다 받음 · 잘림 */
-function receivedText(d: { response_received: boolean; response_complete: boolean; response_truncated: boolean }) {
-  if (!d.response_received) return "받지 못함";
-  return `${d.response_complete ? "다 받음" : "일부만 받음"}${d.response_truncated ? " / 잘림" : ""}`;
 }
 
 const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why"], string>> = {
@@ -791,8 +760,9 @@ const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why
 };
 
 /**
- * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 호출 · 시도 하나를 읽어 결정 · 사유 · 보냄 · 응답을 보인다.
- * 서버 판정 그대로이고 화면은 다시 판정하지 않는다. 헤더 · 본문은 서버가 저장하지 않아 '저장 안 함' 칸만 둔다
+ * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 시도 하나를 읽어 결정, 사유, 응답 코드만 보인다.
+ * 서버 판정 그대로이고 화면은 다시 판정하지 않는다. 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호는 뺐다(사용자 12/14
+ * '필요 없는 것 다 지워'). 경로와 요청 종류는 패널 머리와 목록 줄이 이미 보인다. 그 밑 요청/응답 헤더/본문 칸은 남긴다(사용자 12/14)
  */
 export function RequestSendResult({ task, callRef, attemptId }: { task: string; callRef: string; attemptId: string }) {
   const read = usePoll((signal) => readE2RequestDetail(task, callRef, attemptId, signal), [task, callRef, attemptId]);
@@ -831,41 +801,8 @@ export function RequestSendResult({ task, callRef, attemptId }: { task: string; 
                 {DECISION_TEXT[d.decision]}
               </span>,
             ],
-            [
-              "사유",
-              <span key="why">
-                {reason} <span className={cx(s.mono, s.help)}>{d.reasonCode}</span>
-              </span>,
-            ],
-            ["보냄", sentText(d)],
+            ["사유", reason],
             ["응답", d.status_code ? <Sc key="sc" status={d.status_code} /> : "코드 없음"],
-            ["받은 응답", receivedText(d)],
-            [
-              "경로",
-              d.path_pattern && d.path_detail_state !== "unavailable" ? (
-                <span key="pp" className={s.mono}>
-                  {d.path_pattern}
-                </span>
-              ) : (
-                NONE
-              ),
-            ],
-            // 상태 칸이 없는 이전 서버 응답이면 '경로 표시'를 두지 않는다(모양을 지어내지 않음)
-            ...(d.path_detail_state
-              ? ([["경로 표시", pathDetailText(d.path_detail_state, d.path_pattern)]] as [string, ReactNode][])
-              : []),
-            [
-              "규칙",
-              d.rule_ref ? (
-                <span key="rule" className={s.mono}>
-                  {d.rule_ref}
-                </span>
-              ) : (
-                NONE
-              ),
-            ],
-            ["요청 종류", requestKindText(d.kind)],
-            ["기록", `${hms(d.at)} / 전송 기록 #${d.index}`],
           ]}
         />
       </Isec>
@@ -1488,7 +1425,7 @@ export function WorkflowCrawlLive() {
                       칸(사용자 11/25): 같은 경로의 서버 출처를 줄마다, 결과는 맨 끝. 진단 요청 줄의 기록 칸은 요청 종류,
                       출처 칸은 없다(—). 응답 · 요청 원문 칸은 서버가 저장하지 않아 두지 않는다(오른쪽 패널에 이유) */}
                   <div className={s.lh}>
-                    <span>시각</span>
+                    <span>시간</span>
                     <span>메서드</span>
                     <span>경로</span>
                     <span>기록</span>

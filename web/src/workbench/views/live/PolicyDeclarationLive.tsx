@@ -448,7 +448,7 @@ function StoredSummary({ d }: { d: StoredDeclaration }) {
   return (
     <>
       <p className={s.help}>
-        선언자 <span className={s.mono}>{d.declaredBy}</span> / 선언 시각 <span className={s.mono}>{d.declaredAt}</span>{" "}
+        선언자 <span className={s.mono}>{d.declaredBy}</span> / 선언 시간 <span className={s.mono}>{d.declaredAt}</span>{" "}
         / 대상 승인 판 <span className={s.mono}>{d.targetApprovalRevision}</span> / 자원 종류 {d.types.length}개(시험
         대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
       </p>

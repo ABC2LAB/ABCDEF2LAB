@@ -376,7 +376,7 @@ export function ProgramPanel({
                 </span>,
               ],
               ["까닭", programReasonText(result.reason)],
-              ["끝난 시각", dateTimeOf(result.completed_at)],
+              ["끝난 시간", dateTimeOf(result.completed_at)],
             ]}
           />
           <p className={s.help}>

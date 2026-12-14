@@ -57,9 +57,9 @@ function ApprovalBody({ r, sent, task }: { r: SavedApproval; sent: E2RequestRow 
         rows={[
           ["결과", STATE_TEXT[r.state]],
           ["보냄", EXECUTION_TEXT[r.execution_state]],
-          ["요청 시각", at(r.created_at)],
-          ["결정 시각", at(r.decided_at)],
-          ["만료 시각", at(r.expires_at)],
+          ["요청 시간", at(r.created_at)],
+          ["결정 시간", at(r.decided_at)],
+          ["만료 시간", at(r.expires_at)],
           [
             "승인 ID",
             <span key="id" className={s.mono}>

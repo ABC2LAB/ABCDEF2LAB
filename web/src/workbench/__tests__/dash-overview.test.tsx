@@ -776,17 +776,17 @@ it("전체 취약점 표: 머리 줄 '발견'을 누르면 발견 시각 순서 
   const keys = () =>
     screen.getAllByRole("listitem").map((li) => li.querySelector("button > :nth-child(2) > span")?.textContent);
   expect(keys()).toEqual(["취약점 a", "취약점 b", "취약점 c"]);
-  const sort = screen.getByRole("button", { name: /^발견 시각 순서/ });
+  const sort = screen.getByRole("button", { name: /^발견 시간 순서/ });
   // 누를 수 있다는 옅은 ▼ 가 처음부터 있다(사용자 12/01), 누르면 진하게
   const arrow = () => sort.querySelector(`.${s["ov-varr"]}`);
   expect(arrow()).toHaveTextContent("▼");
   expect(arrow()).toHaveClass(s["ov-varr-idle"] as string);
   fireEvent.click(sort);
   expect(arrow()).not.toHaveClass(s["ov-varr-idle"] as string);
-  expect(sort).toHaveAccessibleName("발견 시각 순서: 최근 순");
+  expect(sort).toHaveAccessibleName("발견 시간 순서: 최근 순");
   expect(keys()).toEqual(["취약점 b", "취약점 c", "취약점 a"]);
   fireEvent.click(sort);
-  expect(sort).toHaveAccessibleName("발견 시각 순서: 오래된 순");
+  expect(sort).toHaveAccessibleName("발견 시간 순서: 오래된 순");
   expect(arrow()).toHaveTextContent("▲");
   expect(keys()).toEqual(["취약점 a", "취약점 c", "취약점 b"]);
   fireEvent.click(sort);

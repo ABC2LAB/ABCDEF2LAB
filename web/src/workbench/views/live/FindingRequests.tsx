@@ -693,7 +693,7 @@ function RequestViewer({
             <span>상태</span>
             <span>형식</span>
             <span>인증</span>
-            <span>시각</span>
+            <span>시간</span>
           </div>
           <nav ref={list} aria-label={`요청 ${reqs.length}개`} onKeyDown={onListKey}>
             {reqs.map((q, i) => {
@@ -743,7 +743,7 @@ function RequestViewer({
                 </div>
               ))}
               <div>
-                <dt>시각</dt>
+                <dt>시간</dt>
                 <dd>{sh.clock || "—"}</dd>
               </div>
             </dl>

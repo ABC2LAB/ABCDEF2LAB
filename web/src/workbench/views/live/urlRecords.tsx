@@ -38,7 +38,7 @@ export const RUN_CHIPS: ReadonlyArray<Chip<RunKind>> = [
   ["scope", "범위 확인 대기", false, "탐색을 마치고 점검할 경로 선택을 기다리는 점검"],
 ];
 export const DONE_CHIPS: ReadonlyArray<Chip<DoneKind>> = [
-  ["all", "전체", true, "끝난 점검 모두"],
+  ["all", "전체", true, "완료된 점검 모두"],
   ["hit", "발견 있음", true, "확정 발견이 있는 점검"],
   ["review", "검토 필요", false, "사람이 검토할 취약점이 있는 점검"],
   [
@@ -136,7 +136,7 @@ function PickLoading({ title, name }: { title: string; name: string }) {
 
 function RecordList({ finished }: { finished: boolean }) {
   const { route, goTo } = useShell();
-  const title = finished ? "끝난 점검" : "진행 중인 점검";
+  const title = finished ? "점검 완료" : "진행 중인 점검";
   const visible = route === (finished ? "finished" : "running");
   const page = useUrlRuns((st) => st.page);
   const owner = useUrlRuns((st) => st.owner);
@@ -183,14 +183,14 @@ function RecordList({ finished }: { finished: boolean }) {
     );
   else if (picking) detail = <PickLoading title={title} name={picking.display_name?.trim() || picking.id} />;
 
-  let emptyText = finished ? "이 상태의 끝난 점검이 없습니다." : "이 상태의 점검이 없습니다.";
+  let emptyText = finished ? "이 상태의 완료된 점검이 없습니다." : "이 상태의 점검이 없습니다.";
   if (showHidden) emptyText = "삭제한 점검이 없습니다.";
   return (
     <>
       <UrlHead title={title} crumb={title} acts={<InspOpenButton>상세</InspOpenButton>} />
       <div className={s.vb}>
         <div className={s.vm}>
-          <section className={s.sec} aria-label={finished ? "끝난 점검 목록" : "진행 중인 점검 목록"}>
+          <section className={s.sec} aria-label={finished ? "완료된 점검 목록" : "진행 중인 점검 목록"}>
             <div className={cx(s.sh, s["rec-sh"])}>
               <Chips
                 label="상태로 거르기"
@@ -206,7 +206,7 @@ function RecordList({ finished }: { finished: boolean }) {
                   <button
                     className={s.aside}
                     type="button"
-                    title="화면에서 삭제한 끝난 점검(기록은 남아 있음)"
+                    title="화면에서 삭제한 완료된 점검(기록은 남아 있음)"
                     aria-pressed={showHidden}
                     onClick={() => {
                       setShowingHiddenRuns(!showHidden);

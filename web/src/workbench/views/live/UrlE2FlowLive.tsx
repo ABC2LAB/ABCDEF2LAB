@@ -196,7 +196,7 @@ export function UrlE2FlowLive() {
                 ) : (
                   <div className={s.log}>
                     <div className={s.lh}>
-                      <span>시각</span>
+                      <span>시간</span>
                       <span>메서드</span>
                       <span>경로</span>
                       <span>판정</span>
@@ -345,7 +345,7 @@ function AttemptDetail({ call, a }: { call: E2Call; a: E2Attempt }) {
         <Kv
           rows={[
             ["규칙", a.rule_ref || "없음"],
-            ["시각", a.at],
+            ["시간", a.at],
             [
               "시도",
               <code key="att" className={s.mono}>

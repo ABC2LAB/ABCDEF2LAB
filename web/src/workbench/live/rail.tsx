@@ -270,14 +270,14 @@ export function LiveRailTasks() {
   const doneBody: ReactNode = doneCount ? (
     <RailRows items={doneItems} list="finished" />
   ) : (
-    <div className={s["lv-rempty"]}>끝난 점검 없음</div>
+    <div className={s["lv-rempty"]}>완료된 점검 없음</div>
   );
   return (
     <>
       <RailSection id="run" title="진행 중" count={runCount}>
         {runBody}
       </RailSection>
-      <RailSection id="done" title="끝난 점검" count={doneCount}>
+      <RailSection id="done" title="점검 완료" count={doneCount}>
         {doneBody}
       </RailSection>
     </>

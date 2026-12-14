@@ -1687,7 +1687,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const calls = c.fetchLiveCandidates.mock.calls.length;
     expect(within(finds).queryByRole("alert")).toBeNull();
     expect(within(finds).getByRole("status")).toHaveTextContent(
-      "점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다. 아래는 마지막으로 읽은 목록입니다. 끝난 점검의 결과와 판정은 보고서에서 봅니다.",
+      "점검 실행이 닫혀(시작 확인 전 / 마감 / 결과 불명) 취약점을 더 읽지 않습니다. 아래는 마지막으로 읽은 목록입니다. 완료된 점검의 결과와 판정은 보고서에서 봅니다.",
     );
     expect(within(finds).getByText("1건 / 마지막으로 읽은 목록")).toBeInTheDocument();
     expect(within(finds).queryByRole("button", { name: "다시 읽기" })).toBeNull();
@@ -2050,6 +2050,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const cell = container.querySelector("#luAllowed")?.parentElement as HTMLElement;
     expect(within(cell).getByText("허용 범위 안 전송")).toBeInTheDocument();
     expect(within(cell).getByText("허용 판정 1")).toBeInTheDocument();
+    // 막은 요청 칸은 이름과 수만, 밑 설명 글 '범위 밖 / 안전 규칙'은 없다(사용자 12/14)
+    const blocked = within(cell.parentElement as HTMLElement).getByText("막은 요청").parentElement as HTMLElement;
+    expect(blocked).toHaveTextContent(/^막은 요청0$/);
+    expect(screen.queryByText("범위 밖 / 안전 규칙")).toBeNull();
   });
 
   it("결과 불명(unknown · 마감 미확인)을 끝난 진단으로 안내하지 않는다 — 화면 · 레일", async () => {
@@ -2071,7 +2075,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.getByText(/결과 불명인 점검은 전송 상태를 이어 조회하지 않습니다/)).toBeInTheDocument();
     expect(a.fetchRequestApprovals).not.toHaveBeenCalled();
     // 레일: 최근 끝난 점검이 아니라 위(진행 중) 묶음에
-    expect(screen.getByText("끝난 점검 없음")).toBeInTheDocument();
+    expect(screen.getByText("완료된 점검 없음")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /target\.example/ })).toHaveTextContent("결과 불명");
     // 종료는 보내지 않는다(준비 · 실행 중만)
     expect(screen.queryByRole("button", { name: /종료/ })).toBeNull();
@@ -2451,8 +2455,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("heading", { name: "우선 조치" })).toBeNull();
     // 위치: 끝난 점검 / 주소 (시안: 보고서 이름은 제목에만, "작업대" 뿌리는 뺐다)
     const crumb = screen.getByRole("navigation", { name: "위치" });
-    expect(within(crumb).getByRole("link", { name: "끝난 점검" })).toHaveAttribute("href", "#finished");
-    expect(crumb).toHaveTextContent(/^끝난 점검\/target\.example$/);
+    expect(within(crumb).getByRole("link", { name: "점검 완료" })).toHaveAttribute("href", "#finished");
+    expect(crumb).toHaveTextContent(/^점검 완료\/target\.example$/);
     expect(crumb).not.toHaveTextContent("작업대");
     await waitFor(() => expect(a.fetchRemediation).toHaveBeenCalledWith("42"));
     // 저장된 실행 기록(diagnosis-run)은 보고서에서 쓰지 않아 부르지 않는다(사용자 11/19 — 실행 종료 기록 · 요청 수를 뺌)
@@ -2506,7 +2510,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
     const state = within(insp).getByRole("heading", { name: "상태" }).parentElement as HTMLElement;
     expect(state).toHaveTextContent(
-      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시각\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검대상에 넣기$/,
+      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검대상에 넣기$/,
     );
     expect(within(state).queryByRole("combobox")).toBeNull();
     // 상세는 정리했다(사용자 11/17): '연결 전' 자리(계정별 응답 비교 · 다음 단계)와 머리와 겹치는 분류는 두지 않는다
@@ -2767,7 +2771,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     mount("live");
     fireEvent.click(await screen.findByRole("button", { name: /다른 계정 책 조회 1/ }));
     const insp = await screen.findByRole("complementary", { name: /취약점 상세|진행 요약/ });
-    await waitFor(() => expect(within(insp).getByText("발견 시각")).toBeInTheDocument());
+    await waitFor(() => expect(within(insp).getByText("발견 시간")).toBeInTheDocument());
     expect(within(insp).queryByText("이행점검")).toBeNull();
     expect(within(insp).queryByRole("button", { name: /대상에 넣기|다시 넣기/ })).toBeNull();
   });
@@ -3131,7 +3135,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(view.container).queryByText("취약한 경로")).toBeNull();
     view.unmount();
     // 문서도 오른쪽 상세와 같은 이름: 발견 시각, 내부 ID 없음, 서버 기본 단계 제목은 '요청 n'(사용자 11/19 · 11/20)
-    expect(md).toMatch(/발견 시각 \d{4}-/);
+    expect(md).toMatch(/발견 시간 \d{4}-/);
     expect(md).not.toMatch(/ID candidate-|저장된 실행 관찰/);
     const withStep = buildPocMarkdown(
       [
@@ -3362,7 +3366,7 @@ describe("레일 (URL 진단)", () => {
     // 진행 중 점검의 레일 줄은 진행 중인 점검 화면으로 간다 (시안 v54)
     fireEvent.click(row);
     expect(goTo).toHaveBeenCalledWith("running");
-    expect(screen.getByText("끝난 점검 없음")).toBeInTheDocument();
+    expect(screen.getByText("완료된 점검 없음")).toBeInTheDocument();
     // 대시보드는 이 점검을 오른쪽에 보이므로 빨간 현재 표시를 단다(사용자 11/24)
     expect(row).toHaveAttribute("aria-current", "true");
   });

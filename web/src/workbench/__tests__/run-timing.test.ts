@@ -46,7 +46,7 @@ describe("점검 시작 · 경과 · 소요 표시 (diagnosis-run-timing.md 화�
     expect(runElapsedSec(j, 0)).toBeNull();
     expect(runElapsedSec(j, START - 5_000)).toBe(0);
     expect(runDurationSec(j)).toBeNull();
-    expect(runDurationMissingWhy(j)).toMatch(/마감 시각이 아직 없습니다/);
+    expect(runDurationMissingWhy(j)).toMatch(/마감 시간이 아직 없습니다/);
   });
 
   it("결과 불명은 마감 시각이 없어도 실행 중으로 읽지 않는다(경과 없음)", () => {
@@ -54,9 +54,9 @@ describe("점검 시작 · 경과 · 소요 표시 (diagnosis-run-timing.md 화�
     expect(runElapsedSec(j, START + 90_000)).toBeNull();
     expect(runStartText(j)).not.toBeNull(); // 확인된 시작 시각은 그대로 보인다
     // 소요 이유도 '아직 없음'(곧 생길 값)이 아니라 '남기지 않음'
-    expect(runDurationMissingWhy(j)).toMatch(/^서버가 마감 시각을 남기지 않았습니다/);
-    expect(runDurationMissingWhy({ ...j, state: "completed" })).toMatch(/^서버가 마감 시각을 남기지 않았습니다/);
-    expect(runDurationMissingWhy({ ...j, state: "stopping" })).toMatch(/^마감 시각이 아직 없습니다/);
+    expect(runDurationMissingWhy(j)).toMatch(/^서버가 마감 시간을 남기지 않았습니다/);
+    expect(runDurationMissingWhy({ ...j, state: "completed" })).toMatch(/^서버가 마감 시간을 남기지 않았습니다/);
+    expect(runDurationMissingWhy({ ...j, state: "stopping" })).toMatch(/^마감 시간이 아직 없습니다/);
   });
 
   it("시작 전 · 시작 전 마감: 마감 시각 하나만으로 소요를 만들지 않고, 끝난 회차를 곧 시작될 것처럼 쓰지 않는다", () => {
@@ -79,9 +79,9 @@ describe("점검 시작 · 경과 · 소요 표시 (diagnosis-run-timing.md 화�
   it("구 기록(사실은 true, 시각 없음): '이전 회차'로 알리고 추정하지 않는다", () => {
     const j = job("legacy_completed_without_times");
     expect(runStartText(j)).toBeNull();
-    expect(runStartMissingWhy(j)).toBe("서버가 시작 시각을 남기지 않은 이전 회차입니다");
+    expect(runStartMissingWhy(j)).toBe("서버가 시작 시간을 남기지 않은 이전 회차입니다");
     expect(runDurationSec(j)).toBeNull();
-    expect(runDurationMissingWhy(j)).toBe("시작/마감 시각이 둘 다 있을 때만 셉니다");
+    expect(runDurationMissingWhy(j)).toBe("시작/마감 시간이 둘 다 있을 때만 셉니다");
   });
 
   it("상태를 아직 못 읽었으면 값이 없다", () => {
@@ -126,8 +126,8 @@ describe("남은 시간 (diagnosis-run-timing.md §시간 상한, #991 화면 �
   it("'연결 전' 이유는 시작 전 · 상한 없는 회차 · 서버 시각 대기 · 끝난 점검 · 결과 불명을 나눈다", () => {
     expect(runTimeLeftMissingWhy(job("ready_without_times"))).toBe("점검이 시작되면 서버가 시간 상한을 정합니다");
     expect(runTimeLeftMissingWhy(job("running_with_start"))).toMatch(/시간 상한을 주지 않았습니다/);
-    expect(runTimeLeftMissingWhy(job("running_with_time_limit"))).toBe("서버 시각을 받으면 셉니다");
-    expect(runTimeLeftMissingWhy(job("cancelled_keeps_time_limit"))).toBe("끝난 점검은 남은 시간을 세지 않습니다");
+    expect(runTimeLeftMissingWhy(job("running_with_time_limit"))).toBe("서버 시간을 받으면 셉니다");
+    expect(runTimeLeftMissingWhy(job("cancelled_keeps_time_limit"))).toBe("완료된 점검은 남은 시간을 세지 않습니다");
     expect(runTimeLeftMissingWhy({ ...job("running_with_start"), state: "unknown" })).toMatch(/확인하지 못해/);
     expect(runTimeLeftMissingWhy(null)).toBe("점검 상태를 아직 읽지 못했습니다");
   });
