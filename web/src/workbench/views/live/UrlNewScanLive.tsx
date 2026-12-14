@@ -269,6 +269,8 @@ export function UrlNewScanLive() {
   const resetState = reset.state;
   // 리셋 진술에 동의한 기록 줄 참조. 기록이 바뀌면 참조가 달라 체크가 풀린다
   const [resetAgreedRef, setResetAgreedRef] = useState("");
+  // [URL 인증]의 대상 등록 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 맨 위, 사용자 12/15)
+  const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
   const approvedTargetId = productTarget?.state === "approved" ? productTarget.id : null;
@@ -977,6 +979,7 @@ export function UrlNewScanLive() {
                       openSignal={urlAuthOpen}
                       onStatus={setUrlAuth}
                       onOpenChange={setUrlAuthExpanded}
+                      consentHost={urlAuthConsentHost}
                       onChanged={() => {
                         setAccountRevision((value) => value + 1);
                         if (handle && !job?.preparation_started) void runUrlAction("validate");
@@ -1330,6 +1333,8 @@ export function UrlNewScanLive() {
               </h3>
             </div>
             <fieldset className={s.confirmset} aria-labelledby="nConfirmL">
+              {/* [URL 인증] 동의 체크 줄 자리(등록 칸이 펼쳐졌을 때만 채워진다) */}
+              <div ref={setUrlAuthConsentHost} className={s["consent-slot"]} />
               <label className={s.ckline}>
                 <input
                   type="checkbox"

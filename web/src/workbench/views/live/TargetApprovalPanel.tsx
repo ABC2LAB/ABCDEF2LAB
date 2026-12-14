@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { createPortal } from "react-dom";
+
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { cx } from "../../lib/cx";
@@ -122,6 +124,7 @@ export function TargetApprovalPanel({
   openSignal,
   onStatus,
   onOpenChange,
+  consentHost,
 }: {
   url: string;
   disabled: boolean;
@@ -139,6 +142,11 @@ export function TargetApprovalPanel({
   onStatus?: (status: TargetStatus) => void;
   /** 등록 칸이 펼쳐졌는지(주소 옆 [URL 인증]의 aria-expanded) */
   onOpenChange?: (open: boolean) => void;
+  /**
+   * 대상 등록 동의 체크 줄을 그릴 곳(새 점검 오른쪽 '약관 동의', 사용자 12/15). 없으면(undefined) 상자 안에 그리고,
+   * null 이면 자리가 아직 없어 그리지 않는다.
+   */
+  consentHost?: HTMLElement | null;
 }) {
   const inline = openSignal !== undefined;
   const generation = useRef(0);
@@ -334,6 +342,60 @@ export function TargetApprovalPanel({
     );
   }
 
+  // 대상 등록 동의 체크 줄(한 묶음, 사용자 12/14). 새 점검은 오른쪽 패널 '약관 동의'에 그린다(consentHost, 사용자 12/15)
+  const checks = (
+    <div className={s["v-checks"]}>
+      {/* 점검 근거: 운영자 진술 체크 한 줄 + 원래 고지 문장은 (?) 메모에(글 칸, 경로 칸은 뺐다, 사용자 11/24) */}
+      <label className={cx(s.ckline, s.tipline)} id="targetHarmlessNote">
+        <input
+          ref={firstField}
+          id="targetAttest"
+          type="checkbox"
+          checked={attested}
+          disabled={off}
+          onChange={(e) => setAttested(e.target.checked)}
+        />
+        <span>
+          {TARGET_READONLY_STATEMENT}{" "}
+          <HelpTip label="읽기 승인 설명 보기">
+            주소 칸의 경로 아래 전체와 모든 query 를 조회 승인합니다. 서버는 query 의 무해성을 검증하지 않으니, 조회로
+            상태가 바뀔 수 있는 경로가 있으면 주소를 그보다 좁게 넣으세요. 승인할 때 후보 IP별 연결(https 대상은 TLS
+            확인)을 최대 32회 합니다.
+            <br />
+            <br />이 확인은 운영자 진술입니다 / 서버는 GET/HEAD 의 무해성을 검증하지 않습니다 / 등록 후 DNS TXT 소유를
+            확인합니다 / 승인은 {TARGET_APPROVAL_HOURS}시간 동안 유효합니다
+            {requestLimit ? ` / 회차당 요청 상한 ${requestLimit}` : ""} / 상태 변경 범위는 별도 동의한 설치에서만 등록할
+            수 있습니다
+          </HelpTip>
+        </span>
+      </label>
+      {allowStateChanges ? (
+        // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경, 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
+        // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로
+        <label className={cx(s.ckline, s.tipline)}>
+          <input
+            id="targetReversible"
+            type="checkbox"
+            checked={reversible}
+            disabled={off}
+            onChange={(e) => setReversible(e.target.checked)}
+          />
+          <span>
+            {TARGET_WRITE_STATEMENT}{" "}
+            <HelpTip label="쓰기 승인 설명 보기">
+              POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인은 요청마다 전송 전에 확인합니다.
+              어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
+              <br />
+              <br />
+              정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 / DELETE 요청은
+              보내지 않습니다 / 초기화/결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야 막힙니다
+            </HelpTip>
+          </span>
+        </label>
+      ) : null}
+    </div>
+  );
+
   // 주소 옆 인증 칸 모드에서 등록 전 / 접힘: 상자 없이 결과 글만(있을 때). [대상 승인 다시 조회]는 여기 두지 않는다 —
   // [URL 인증]으로 여는 상자의 버튼 줄에 같은 버튼이 있다(사용자 12/14)
   if (inline && !pending && !open)
@@ -405,58 +467,9 @@ export function TargetApprovalPanel({
         {!pending && open ? (
           <div className={s["fsec-b"]} id="targetRegister">
             {/* '인증 경로 … 아래 전체' 줄은 뺐다(사용자 12/14) — 인증 경로는 바로 위 주소 칸의 경로 그대로다 */}
-            {/* 동의 체크 줄은 한 묶음으로 붙여 둔다(사용자 12/14) */}
-            <div className={s["v-checks"]}>
-              {/* 점검 근거: 운영자 진술 체크 한 줄 + 원래 고지 문장은 (?) 메모에(글 칸 · 경로 칸은 뺐다, 사용자 11/24) */}
-              <label className={cx(s.ckline, s.tipline)} id="targetHarmlessNote">
-                <input
-                  ref={firstField}
-                  id="targetAttest"
-                  type="checkbox"
-                  checked={attested}
-                  disabled={off}
-                  onChange={(e) => setAttested(e.target.checked)}
-                />
-                <span>
-                  {TARGET_READONLY_STATEMENT}{" "}
-                  <HelpTip label="읽기 승인 설명 보기">
-                    주소 칸의 경로 아래 전체와 모든 query 를 조회 승인합니다. 서버는 query 의 무해성을 검증하지 않으니,
-                    조회로 상태가 바뀔 수 있는 경로가 있으면 주소를 그보다 좁게 넣으세요. 승인할 때 후보 IP별 연결(https
-                    대상은 TLS 확인)을 최대 32회 합니다.
-                    <br />
-                    <br />이 확인은 운영자 진술입니다 / 서버는 GET/HEAD 의 무해성을 검증하지 않습니다 / 등록 후 DNS TXT
-                    소유를 확인합니다 / 승인은 {TARGET_APPROVAL_HOURS}시간 동안 유효합니다
-                    {requestLimit ? ` / 회차당 요청 상한 ${requestLimit}` : ""} / 상태 변경 범위는 별도 동의한
-                    설치에서만 등록할 수 있습니다
-                  </HelpTip>
-                </span>
-              </label>
-              {allowStateChanges ? (
-                // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경 · 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
-                // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로
-                <label className={cx(s.ckline, s.tipline)}>
-                  <input
-                    id="targetReversible"
-                    type="checkbox"
-                    checked={reversible}
-                    disabled={off}
-                    onChange={(e) => setReversible(e.target.checked)}
-                  />
-                  <span>
-                    {TARGET_WRITE_STATEMENT}{" "}
-                    <HelpTip label="쓰기 승인 설명 보기">
-                      POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인은 요청마다 전송 전에
-                      확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
-                      <br />
-                      <br />
-                      정책 선언이 있으면 확정 단계에서 프로그램이 소유자 전용 종류마다 시험 객체를 만듭니다 / DELETE
-                      요청은 보내지 않습니다 / 초기화/결제처럼 상태를 크게 바꾸는 경로는 점검 시작 때 제외 경로에 넣어야
-                      막힙니다
-                    </HelpTip>
-                  </span>
-                </label>
-              ) : null}
-            </div>
+            {/* 동의 체크 줄: 새 점검은 오른쪽 패널 약관 동의로 옮겨 그린다(사용자 12/15), 그 밖엔 여기 */}
+            {consentHost === undefined ? checks : null}
+            {consentHost ? createPortal(checks, consentHost) : null}
             {/* 회차당 요청 상한 줄은 뺐다(사용자 11/18) — 상한을 못 받아 등록할 수 없을 때만 이유를 보인다 */}
             {requestLimit ? null : (
               <p className={s.help} id="targetRequestLimit">
@@ -469,6 +482,8 @@ export function TargetApprovalPanel({
                 className={cx(s.btn, s.pri, s.sm)}
                 type="button"
                 disabled={off || !attested || !requestLimit}
+                // 체크 줄이 오른쪽 약관 동의에 있으면 막힌 까닭을 마우스 글로(사용자 12/15)
+                title={consentHost !== undefined && !attested ? "오른쪽 약관 동의에 체크하세요" : undefined}
                 onClick={() => void change("register")}
               >
                 대상 등록

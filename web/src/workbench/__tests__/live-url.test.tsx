@@ -4384,10 +4384,25 @@ it("주소 옆 [URL 인증]: 등록 전엔 버튼, 누르면 주소 바로 밑�
   fireEvent.click(auth);
   const basis = await screen.findByRole("checkbox", { name: /점검 권한이 있고/ });
   expect(auth).toHaveAttribute("aria-expanded", "true");
-  // 점검 이름은 사이트 주소보다 위(사용자 11/25), 등록 칸은 주소 바로 밑
+  // 점검 이름은 사이트 주소보다 위(사용자 11/25)
   const name = screen.getByLabelText(/점검 이름/);
   expect(name.compareDocumentPosition(urlInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(urlInput.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // 등록 칸(제목 / [대상 등록])은 주소 바로 밑, 동의 체크 줄은 오른쪽 패널 약관 동의 맨 위(사용자 12/15)
+  const box = document.getElementById("targetApproval") as HTMLElement;
+  expect(urlInput.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(box).not.toContainElement(basis);
+  const terms = within(screen.getByRole("complementary", { name: "점검 요약" })).getByRole("group", {
+    name: "약관 동의",
+  });
+  expect(terms).toContainElement(basis);
+  expect(basis.compareDocumentPosition(exclusionsBox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const register = within(box).getByRole("button", { name: "대상 등록" });
+  expect(register).toBeDisabled();
+  expect(register).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
+  // 체크하면 마우스 글은 사라진다(이 설치 시험 틀엔 회차당 요청 상한이 없어 등록 자체는 꺼진 채)
+  fireEvent.click(basis);
+  expect(basis).toBeChecked();
+  expect(register).not.toHaveAttribute("title");
   // 다시 누르면 닫히고, 또 누르면 열린다(접기 버튼 없음)
   expect(screen.queryByRole("button", { name: "접기" })).toBeNull();
   fireEvent.click(auth);
