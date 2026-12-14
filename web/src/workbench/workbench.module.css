@@ -3997,6 +3997,17 @@ select.inp {
   padding: 6px 12px;
   align-items: baseline;
 }
+/* 같은 줄 목록을 칸만 바꿔 쓴다(사용자 12/14 — 탐색 결과 · 커버리지도 한 줄 목록 + 오른쪽 상세)
+   탐색 결과: 메서드 · 경로 · 범위 · 상태 · 출처 · 근거 */
+.lh.ex-cols,
+.lr.ex-cols {
+  grid-template-columns: 56px minmax(180px, 2fr) 64px minmax(96px, 1fr) minmax(96px, 1fr) minmax(72px, 0.7fr);
+}
+/* 커버리지: 메서드 · 경로 · 출처 · 관찰(방문 · 선택 · 관찰 오류) · 응답 · 커버리지 */
+.lh.cov-cols,
+.lr.cov-cols {
+  grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
+}
 .lh {
   position: sticky;
   top: 0;
